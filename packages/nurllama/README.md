@@ -803,10 +803,12 @@ Not by trusting itself:
   a tiny random checkpoint (`tests/qwen4_ref.py` writes it, llama.cpp's
   converter makes it a GGUF) gives the reference's logits inside the
   sparse-attention budget, past it, far past it and across a prefill
-  chunk, on CUDA and the CPU backend, f32 and q8_0, and its greedy text
-  (`tests/qwen4_test.sh`; greedy text runs on the host's default backend,
-  and `tests/qwen35_test.sh` checks the CPU backend's decode on every
-  host). The real Qwen4-35B-A3B Q4_K_M gives llama.cpp's
+  chunk, f32 on the default backend and the CPU backend, and its greedy
+  text on the default backend; the same checkpoint at q8_0 gives the
+  reference's logits (transformers on the q8_0 weights) for the prompts
+  past the budget and far past it, on the default backend only, with the
+  int8 prefill GEMM off and on (`tests/qwen4_test.sh`;
+  `tests/qwen35_test.sh` checks the CPU backend's decode on every host). The real Qwen4-35B-A3B Q4_K_M gives llama.cpp's
   greedy text, a 2980-token prompt with the indexer selecting blocks
   included.
 - ASan/UBSan/LeakSanitizer-clean.
@@ -821,7 +823,8 @@ Not by trusting itself:
 NURL_STDLIB=../.. ../../nurl.sh tests/history_test.nu /tmp/ht && /tmp/ht   # the conversation store: ids, attachments, branches
 ./tests/qwen35_test.sh   # QWEN35_GGUF=… (or NURL_NET_TESTS=1); QWEN35_TOKENIZER=tokenizer.json adds the split
 ./tests/split_test.sh    # one model across devices: bit-identical split on one device, two devices within tolerance (CUDA)
-./tests/qwen4_test.sh    # qwen4exp: a tiny random checkpoint against HF transformers (PYTHON=… with torch + transformers, LLAMA_CPP=…)
+./tests/qwen4_test.sh    # qwen4exp: a tiny random checkpoint against HF transformers (PYTHON=… with torch + transformers, LLAMA_CPP=…,
+                         # QWEN4_TOKENIZER_DIR=… holding Qwen4's tokenizer.json + tokenizer_config.json, or NURL_NET_TESTS=1 with curl to fetch them)
 ./tests/quant_mv_test.sh # every quant type's device matvec, GEMM (split along K too) and grouped expert GEMM, on every CUDA device
 ```
 

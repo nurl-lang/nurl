@@ -128,8 +128,11 @@ $ `deps/tokenizer/src/tokenizer.nu`
     // qwen35 (Qwen3.5, Qwen3.8) is qwen2's split with combining marks in the
     // word class: `[\p{L}\p{M}]+` where qwen2 reads `\p{L}+`. Qwen4 ships the
     // same vocabulary and the same split (its tokenizer-compat/tokenizer.json
-    // states the regex character for character), named `qwen4`.
-    : b pre_q35 | != 0 ( nurl_str_eq pre `qwen35` ) != 0 ( nurl_str_eq pre `qwen4` )
+    // states the regex character for character), named `qwen4` — and its
+    // BPE has ignore_merges, which Qwen3.5's does not: a pre-token that is
+    // a whole piece is that piece (`anjutnya` one id, not three)
+    : b pre_q35 != 0 ( nurl_str_eq pre `qwen35` )
+    : b pre_q4 != 0 ( nurl_str_eq pre `qwen4` )
     // llama3's split (llama.cpp `llama-bpe`), which GLM-4.x / 5.x share
     // (`glm4`, `glm5`): qwen2's with digits in threes, and whole-piece
     // pre-tokens taken as they are (ignore_merges) — what llama.cpp reads
@@ -140,7 +143,7 @@ $ `deps/tokenizer/src/tokenizer.nu`
     // the file says — the model was trained so)
     : TokSpec spec @ TokSpec {
         mode
-        ? g4 PRE_GEMMA4 ? pre_glm PRE_LLAMA3 ? pre_q35 PRE_QWEN35 ? pre_q2 PRE_QWEN2 PRE_DEFAULT
+        ? g4 PRE_GEMMA4 ? pre_glm PRE_LLAMA3 ? pre_q4 PRE_QWEN4 ? pre_q35 PRE_QWEN35 ? pre_q2 PRE_QWEN2 PRE_DEFAULT
         ( gguf_kv_int_or g `tokenizer.ggml.bos_token_id` -1 )
         ( gguf_kv_int_or g `tokenizer.ggml.eos_token_id` -1 )
         ( gguf_kv_int_or g `tokenizer.ggml.unknown_token_id` -1 )

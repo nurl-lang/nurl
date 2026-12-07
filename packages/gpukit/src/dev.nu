@@ -266,8 +266,19 @@ unsafe @ __gk_owned_buf GpuKit h i dptr i n i dtype → GkBuf {
 // Let go of `b` now rather than at the end of its owner's scope.
 @ gk_dbuf_free sink GkBuf b → v {}
 
+// The kit a buffer's block came from (the one _gk_mem_gpu names its device
+// by), or `kit` for a buffer over memory of no block (a gk_buf_wrap).
+@ __gk_mem_kit ? GkMem m GpuKit kit → GpuKit {
+    ?? m {
+        T x → { ^ ( GpuKit_share . ( arc_get [GkMemImpl] . x a ) kit ) }
+        F → { ^ ( GpuKit_share kit ) }
+    }
+}
+
 // An f32 buffer `b` filled from (`up`) or read into an f64 Vec through a
-// staging f64 buffer and one cast kernel. F when the staging buffer or the
+// staging f64 buffer and one cast kernel. `kit` must be the buffer's own
+// (__gk_mem_kit): the staging buffer is allocated through it, and a
+// checked launch refuses a buffer of another device than its kit's. F when the staging buffer or the
 // kernel is not to be had (the caller takes the host path).
 @ __gk_f32_dev GpuKit kit GkBuf b ( Vec f ) host b up → b {
     : i n . b n
@@ -304,8 +315,12 @@ unsafe @ gk_dbuf_upload GpuKit kit GkBuf b ( Vec f ) src → b {
     // buffer and one cast kernel on the device. The host loop below makes
     // one foreign call per element — minutes for a model's weights. (Under
     // 4096 elements the launch costs more than the loop.)
-    ? & & & == . b dtype GK_F32 >= m n >= n 4096 ! ( _gk_census kit ) {
-        ? ( __gk_f32_dev kit b src T ) { ^ T } {}
+    // (staged and cast on the buffer's own device, whatever kit it came
+    // through: another device's kit would stage on its device, and its
+    // checked launch would refuse `b`, leaving the host loop)
+    : GpuKit bk ( __gk_mem_kit . b mem kit )
+    ? & & & == . b dtype GK_F32 >= m n >= n 4096 ! ( _gk_census bk ) {
+        ? ( __gk_f32_dev bk b src T ) { ^ T } {}
     } {}
     // stage-convert on the host, then one upload
     : GpuHost stage ( gpu_host_alloc * n ( _gk_esz . b dtype ) )
@@ -333,8 +348,10 @@ unsafe @ gk_dbuf_download GpuKit kit GkBuf b ( Vec f ) dst → b {
         ^ == ( gpu_download # *u ( vec_data [f] dst ) gb ) 0
     } {}
     // f32: cast to f64 on the device, then one memcpy (see gk_dbuf_upload).
-    ? & & == . b dtype GK_F32 >= n 4096 ! ( _gk_census kit ) {
-        ? ( __gk_f32_dev kit b dst F ) { ^ T } {}
+    // (on the buffer's own device, as gk_dbuf_upload)
+    : GpuKit bk ( __gk_mem_kit . b mem kit )
+    ? & & == . b dtype GK_F32 >= n 4096 ! ( _gk_census bk ) {
+        ? ( __gk_f32_dev bk b dst F ) { ^ T } {}
     } {}
     : GpuHost stage ( gpu_host_alloc * n ( _gk_esz . b dtype ) )
     : *u sp ( gpu_host_ptr stage )

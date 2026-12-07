@@ -20,14 +20,17 @@
 #       one far past it, and one past a prefill chunk (512 positions):
 #       final-position logits on the default backend and on the CPU backend
 #       (same argmax, same top-5, delta small against the span)
-#    2. greedy continuations on the default backend, text-identical
-#    3. the same checkpoint at q8_0, against transformers running the
-#       weights as q8_0 stores them, on the float path (NURLLAMA_G8=0) and
-#       the default one (CUDA's int8 prefill GEMM rounds x)
+#    2. greedy continuations on the default backend (short, mid and long
+#       prompts), text-identical
+#    3. the same checkpoint at q8_0 on the default backend, mid and long
+#       prompts' logits, against transformers running the weights as q8_0
+#       stores them, on the float path (NURLLAMA_G8=0) and the default one
+#       (CUDA's int8 prefill GEMM rounds x)
 #    4. the tokenizer gives HF's ids (Qwen4's split is Qwen3.5's)
 #
-#  The CPU backend's greedy decode of hybrid models is AGORA-1147: its
-#  prefill is held here, its decode is not yet.
+#  The CPU backend runs the logits of 1 here, not a greedy decode: its
+#  decode of the hybrid (DeltaNet) layers — AGORA-1147, fixed — is checked
+#  by tests/qwen35_test.sh.
 #
 #  Needs python3 (PYTHON=…) with torch + transformers >= 5.17 (Qwen4Exp),
 #  the llama.cpp source tree for its converter (LLAMA_CPP=/path/to/llama.cpp),
@@ -38,13 +41,20 @@
 #  Run from the package dir:  ./tests/qwen4_test.sh
 # ============================================================
 set -u
+# (a PYTHON with a slash in it is a path from the caller's directory: made
+# absolute before the cd below and the converter's cd into LLAMA_CPP; a
+# bare name stays a PATH lookup)
+PY="${PYTHON:-python3}"
+case "$PY" in
+    /*) ;;
+    */*) if PYD="$(cd "$(dirname -- "$PY")" 2>/dev/null && pwd)"; then PY="$PYD/$(basename -- "$PY")"; fi ;;
+esac
 cd "$(dirname "$0")/.."
 REPO_ROOT="$(cd ../.. && pwd)"
 
 if [ -n "${NURL:-}" ]; then :;
 elif [ -x "$REPO_ROOT/nurl.sh" ]; then NURL="$REPO_ROOT/nurl.sh"; export NURL_STDLIB="${NURL_STDLIB:-$REPO_ROOT}";
 else NURL="nurl"; fi
-PY="${PYTHON:-python3}"
 
 WORK="$(mktemp -d -t nurllama-qwen4.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
@@ -105,13 +115,18 @@ ok "made and converted (f32, q8_0)"
 logits_close() {
     "$PY" - "$1" "$2" "$3" <<'PYEOF'
 import sys, numpy as np
-a = np.loadtxt(sys.argv[1]); b = np.loadtxt(sys.argv[2]); tol = float(sys.argv[3])
+# (explicit checks, not assert: python -O would strip those and pass)
+def fail(m):
+    print("    " + m); sys.exit(1)
+a = np.loadtxt(sys.argv[1], ndmin=1); b = np.loadtxt(sys.argv[2], ndmin=1); tol = float(sys.argv[3])
+if a.ndim != 1 or b.ndim != 1 or a.size == 0 or a.shape != b.shape:
+    fail("logits shapes: ours %s, reference %s (want one non-empty vector each, of one length)" % (a.shape, b.shape))
 span = b.max() - b.min()
 d = np.abs(a-b).max()
 print("    max delta %.3g (span %.3g)" % (d, span))
-assert a.argmax() == b.argmax(), "argmax differs"
-assert list(np.argsort(-a)[:5]) == list(np.argsort(-b)[:5]), "top-5 differ"
-assert d < span*tol, "max delta %g vs span %g" % (d, span)
+if a.argmax() != b.argmax(): fail("argmax differs")
+if list(np.argsort(-a)[:5]) != list(np.argsort(-b)[:5]): fail("top-5 differ")
+if not d < span*tol: fail("max delta %g vs span %g" % (d, span))
 PYEOF
 }
 ntok() { "$NL" tokenize "$M" "$1" | wc -w; }
@@ -175,9 +190,12 @@ if "$PY" -c 'import tokenizers' >/dev/null 2>&1; then
 and a newline
 
 " "Hyvää päivää, mitä kuuluu?" "中文和English混合" "emoji 😀🎉 ok" "x = f(42) + 3.14159;" "<|im_start|>user
-hi<|im_end|>" "naïve café — déjà vu" "$(printf 'cafe\314\201 decomposed')" "$(printf 'tab\there')"; do
-        O=$("$NL" tokenize "$M" "$S")
-        R=$("$PY" -c "import sys;from tokenizers import Tokenizer;t=Tokenizer.from_file(sys.argv[1]);print(' '.join(map(str,t.encode(sys.argv[2], add_special_tokens=False).ids)))" "$TOK/tokenizer.json" "$S")
+hi<|im_end|>" "naïve café — déjà vu" "$(printf 'cafe\314\201 decomposed')" "$(printf 'tab\there')" "anjutnya"; do
+        # (both must succeed: two failed runs' empty outputs compare equal)
+        if ! O=$("$NL" tokenize "$M" "$S"); then bad "our tokenizer failed for: $(printf %q "$S")"; continue; fi
+        if ! R=$("$PY" -c "import sys;from tokenizers import Tokenizer;t=Tokenizer.from_file(sys.argv[1]);print(' '.join(map(str,t.encode(sys.argv[2], add_special_tokens=False).ids)))" "$TOK/tokenizer.json" "$S"); then
+            bad "HF's tokenizer failed for: $(printf %q "$S")"; continue
+        fi
         [ "$O" = "$R" ] && ok "ids == HF for: $(printf %q "$S")" || { bad "ids differ for: $(printf %q "$S")"; echo "    ours: $O"; echo "    hf  : $R"; }
     done
 else

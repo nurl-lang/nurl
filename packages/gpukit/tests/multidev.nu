@@ -3,7 +3,8 @@
 // device whatever kit it is asked of, a checked launch on another device's
 // kit refuses it (rather than handing a kernel an address it cannot use),
 // gk_dbuf_copy across the two is a peer copy, ordered after both devices'
-// earlier work, and a graph is captured and replayed on its own device's
+// earlier work (autosync on, and off on both kits with work pending on
+// both), and a graph is captured and replayed on its own device's
 // stream while the other device was used last. Prints `ok …` / `FAIL …`
 // lines and a summary; SKIP with fewer than two CUDA devices.
 //
@@ -84,6 +85,27 @@ $ `src/dev.nu`
     = j 0
     ~ < j n { ( vec_push [f] want * 3.0 + * 2.0 # f % j 977 1.0 ) = j + j 1 }
     ( check ( same back want ) `x = 3(2x + 1): launch, peer copy and launch ran in order` )
+    // the same with both kits async, so no autosync orders anything: work
+    // pending on device 1 (the source) and on device 0 (the destination,
+    // c0 ← 5x + 7) when the copy is submitted, and a launch on device 0
+    // after it. Only the copy's own ordering gives 3(2x + 1): a copy ahead
+    // of the source's launch, behind the destination's or the next launch
+    // ahead of it each leaves another value.
+    : GkBuf c0 ( gk_dbuf_new k0 n GK_F32 )
+    : GkBuf c1 ( gk_dbuf_new k1 n GK_F32 )
+    ( check & ( gk_dbuf_upload k0 c0 x ) ( gk_dbuf_upload k1 c1 x ) `upload the async pair` )
+    ( gk_async k0 T )
+    ( gk_async k1 T )
+    : b l1 ( axpb k1 c1 2.0 1.0 )
+    : b l0 ( axpb k0 c0 5.0 7.0 )
+    : b cp ( gk_dbuf_copy k0 c0 c1 )
+    : b l2 ( axpb k0 c0 3.0 0.0 )
+    ( gk_async k0 F )
+    ( gk_async k1 F )
+    ( check & ( gk_sync k0 ) ( gk_sync k1 ) `sync both devices after the async run` )
+    ( check & & & l1 l0 cp l2 `launch, launch, peer copy and launch, both kits async` )
+    ( check ( gk_dbuf_download k0 c0 back ) `download the async copy's destination` )
+    ( check ( same back want ) `x = 3(2x + 1) async: the copy waited for both devices' pending work` )
     // a graph captured on device 1's own stream, with device 0 used last,
     // and replayed there: device 1's buffer, 2x + 1, becomes 2(2x + 1) + 1
     : GkLaunch rec ( axpb_rec k1 b1 2.0 1.0 )

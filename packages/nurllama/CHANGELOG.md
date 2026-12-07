@@ -2,6 +2,48 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.34.1] — 2026-12-07
+
+### Fixed
+
+- A recurrent snapshot also saves and restores the token history the
+  n-gram embeddings read; a failed restore, or a failed reset of the
+  recurrent and PLE state, restarts the sequence.
+- `--gpus N` names a CUDA device: one that does not open fails the load
+  ("CUDA device N … does not open") where it ran on the CPU backend, and
+  every member of a split must be a CUDA device. With no `--gpus`, and
+  under `NURL_GPU=cpu|static|webgpu`, the CPU fallback is unchanged.
+  An empty `--gpus=` / `--split=` overrides the config and the
+  environment.
+- A split's planner budgets the weights of the source the model loads
+  from (safetensors as well as GGUF), and counts f32 KV rows
+  (`NURLLAMA_KV=f32`) and their score rows. A share total that is not
+  finite is refused. An automatic plan whose MoE would overflow its last
+  device stays on one device, its experts streamed through the cache.
+- `--ctx max` with `NURLLAMA_EXPERT_CACHE` / `NURLLAMA_EXPERT_SLOTS`
+  reserves the cache asked for, not the whole expert bank.
+- Host routing stops when the router's download fails (it routed on a
+  stale buffer).
+- A panic in a generation (the stream hook, `/web/chat`, `/web/model`)
+  unlocks the generation lock, drops the prompt cache and answers 500
+  when the stream had not opened; the server keeps serving.
+- The CUDA expert kernels read x through the byte-wide forms when a row
+  of x is not a multiple of four floats long (they read the wrong group),
+  and `NURLLAMA_TC=0` turns the grouped expert GEMM to its SIMT form.
+- The qwen4 tokenizer looks up a whole piece before merging
+  (`ignore_merges`, tokenizer 0.6.4): `anjutnya` is one token.
+- Requires gpu ^0.19.1, gpukit ^0.13.1, tokenizer ^0.6.4, grad ^0.13.5
+  and tensor ^0.6.8.
+
+### Tests
+
+- `tests/qwen4_test.sh` has 30 checks (the tokenizer's whole-piece
+  lookup among them).
+- `tests/quant_mv_test.sh` fails when the CUDA device probe fails, or
+  when nvidia-smi lists a GPU this process should see and CUDA sees
+  none, rather than skipping the GPU phase; it covers rows of x that are
+  not a multiple of four floats.
+
 ## [0.34.0] — 2026-12-05
 
 ### Added

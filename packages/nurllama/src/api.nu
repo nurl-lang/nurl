@@ -63,6 +63,7 @@ $ `assets.nu`
 $ `webui.nu`
 $ `stdlib/ext/uuid.nu`
 $ `stdlib/std/thread.nu`
+$ `stdlib/std/panic.nu`
 $ `stdlib/std/utf8.nu`
 $ `stdlib/std/time.nu`
 $ `weblog.nu`
@@ -111,6 +112,44 @@ $ `deps/hub/src/hub.nu`
 // web UI's log, model list and download progress answer during a long
 // generation. Every path that loads or runs the model holds this.
 : Mutex g_api_gen ( mutex_new )
+
+// Set (under g_api_gen) once a generation's stream has begun: a failure
+// after that has no response of its own to answer on.
+: ~ b g_api_opened F
+
+// Run `gen` — a generation, or a model load — under g_api_gen. An
+// evaluation the device failed is raised as a panic once the model's own
+// locks are back (model.nu __lm_give); it stops here, at the generation's
+// boundary: g_api_gen is given back on every exit, a streaming route (no
+// handler `recover` covers one) does not take the server down, and the
+// cached prompt prefix goes, so the next request evaluates from position 0.
+// `why`: the panic's message (F: `gen` returned); `opened`: whether its
+// stream had begun.
+: ApiGenEnd {
+    ? String why
+    b opened
+}
+
+@ __api_gen_locked ( @ v ) gen → ApiGenEnd {
+    ( mutex_lock g_api_gen )
+    = g_api_opened F
+    : !v PanicInfo pr ( recover gen )
+    : b opened g_api_opened
+    : ~ ? String why @ ?String { F }
+    ?? pr {
+        T _ → {}
+        F pi → {
+            ( __api_prefix_clear )
+            : String wm ( string_from `generation failed: ` )
+            ( string_push_str wm ( string_data . pi msg ) )
+            ( weblog ( string_data wm ) )
+            = why @ ?String { T ( string_clone . pi msg ) }
+        }
+    }
+    ( mutex_unlock g_api_gen )
+    ^ @ ApiGenEnd { why opened }
+}
+
 // A conversation's delete (and its files') and a branch of it one at a
 // time: the history's snapshot isolation would let a branch copy the rows
 // of a conversation a delete is removing, and keep files it unlinks.
@@ -1434,6 +1473,7 @@ $ `deps/hub/src/hub.nu`
         ? & . rq stream ! opened {
             ? ( __api_begin_stream c rq ) {} { ^ T }
             = opened T
+            = g_api_opened T
         } {}
         // a later choice's stream opens with its role
         ? & & . rq stream > ci 0 == . rq proto API_OAI_CHAT { ? ( __api_write_str c ( __oai_chunk rq `` T `` F ) ) {} { = broken T } } {}
@@ -2073,17 +2113,28 @@ $ `deps/hub/src/hub.nu`
             : String ua ?? ( header_get . req headers `User-Agent` ) { T v → v F → ( string_new ) }
             // … and the browser it is shown to (none: it is not kept)
             : String owner ?? ( header_get . req headers `X-Nurllama-Client` ) { T v → ( string_trim v ) F → ( string_new ) }
-            // one generation (and model load) at a time
-            ( mutex_lock g_api_gen )
-            : b r ( __api_hook_gen c proto j skey ua owner )
-            ( mutex_unlock g_api_gen )
+            // one generation (and model load) at a time; a failed one
+            // answers 500 if its stream had not begun, else the connection
+            // closes on the cut stream
+            : ~ b r T
+            : ~ i sess -1
+            : ApiGenEnd ge ( __api_gen_locked \ → v { = r ( __api_hook_gen c proto j skey ua owner sess ) } )
+            ?? . ge why {
+                T why → {
+                    ? >= sess 0 { ( apis_end sess `` 0 0 ) } {}
+                    ? . ge opened {} { = r ( __api_error_chunked c proto 500 ( string_data why ) `` ) }
+                }
+                F → {}
+            }
             ^ r
         }
     }
 }
 
 // An API generation request, under g_api_gen.
-@ __api_hook_gen TcpConn c i proto Json j String skey String ua String owner → b {
+// `sess`: the API session it opened (-1: none), for a caller whose
+// generation failed to close.
+@ __api_hook_gen TcpConn c i proto Json j String skey String ua String owner inout i sess → b {
     : i t_req0 ( monotonic_ns )
     // the request's own model, or the server's default
     : ~ String model ( __api_str j `model` `` )
@@ -2141,6 +2192,7 @@ $ `deps/hub/src/hub.nu`
         ?? ( json_obj_get j `messages` ) {
             T ms → {
                 = . rq sess ( apis_begin ( string_data owner ) ( string_data skey ) ( string_data ua ) ( __api_proto_name proto ) ( string_data model ) ( __api_n_ctx ) ms ( string_data . rq prefill ) . rq think_open ( chat_think_open . rq style ) ( chat_think_close . rq style ) )
+                = sess . rq sess
             }
             F → {}
         }
@@ -2652,24 +2704,30 @@ $ `deps/hub/src/hub.nu`
                 // (one generation at a time, and the turns of it stored
                 // under the same lock: two requests of a conversation can
                 // neither interleave their turns nor miss each other's)
-                ( mutex_lock g_api_gen )
-                // the prior turns (before adding this one) are the context
-                : Json history ( hist_get_messages conv )
-                // (the client's system prompt is read first: a failed read
-                // refuses the turn — not stored, not answered without it)
+                // (a generation that failed answers 500 with why, and the
+                // lock is given back: __api_gen_locked)
                 : ~ ! String String wr @ !String String { F ( string_from `could not read your system prompt — try again` ) }
-                ?? ( hist_read_system ( string_data guid ) ) {
-                    T sys → {
-                        : b _u ( hist_add_message conv `user` ( string_data content ) ( hist_now ) )
-                        = wr ( __web_reply sys history ( string_data content ) )
+                : ApiGenEnd ge ( __api_gen_locked \ → v {
+                    // the prior turns (before adding this one) are the context
+                    : Json history ( hist_get_messages conv )
+                    // (the client's system prompt is read first: a failed read
+                    // refuses the turn — not stored, not answered without it)
+                    ?? ( hist_read_system ( string_data guid ) ) {
+                        T sys → {
+                            : b _u ( hist_add_message conv `user` ( string_data content ) ( hist_now ) )
+                            = wr ( __web_reply sys history ( string_data content ) )
+                        }
+                        F _ → {}
                     }
-                    F _ → {}
+                    ?? wr {
+                        T rp → { : b _a ( hist_add_message conv `assistant` ( string_data rp ) ( hist_now ) ) }
+                        F _ → {}
+                    }
+                } )
+                ?? . ge why {
+                    T why → { = wr @ !String String { F ( string_clone why ) } }
+                    F → {}
                 }
-                ?? wr {
-                    T rp → { : b _a ( hist_add_message conv `assistant` ( string_data rp ) ( hist_now ) ) }
-                    F _ → {}
-                }
-                ( mutex_unlock g_api_gen )
                 ?? wr {
                     T reply → {
                         : Json o ( json_obj_new )
@@ -2720,9 +2778,13 @@ $ `deps/hub/src/hub.nu`
             }
             : b think ( __api_bool j `think` F )
             : i npredict ( __api_num_i j `max_tokens` 8192 )
-            ( mutex_lock g_api_gen )
-            : b r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) atts think npredict )
-            ( mutex_unlock g_api_gen )
+            // (a failed generation as the API routes': __api_stream_hook)
+            : ~ b r T
+            : ApiGenEnd ge ( __api_gen_locked \ → v { = r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) atts think npredict ) } )
+            ?? . ge why {
+                T why → { ? . ge opened {} { = r ( __api_error_chunked c API_WEB 500 ( string_data why ) `` ) } }
+                F → {}
+            }
             ^ r
         }
     }
@@ -3283,9 +3345,12 @@ $ `deps/hub/src/hub.nu`
     : String sm ( string_from `switching the default model to ` )
     ( string_push_str sm ( string_data ( __api_disp ( string_data model ) ) ) )
     ( weblog ( string_data sm ) )
-    ( mutex_lock g_api_gen )
-    : String lerr ( __api_ensure ( string_data model ) )
-    ( mutex_unlock g_api_gen )
+    : ~ String lerr ( string_new )
+    : ApiGenEnd ge ( __api_gen_locked \ → v { = lerr ( __api_ensure ( string_data model ) ) } )
+    ?? . ge why {
+        T why → { = lerr ( string_clone why ) }
+        F → {}
+    }
     : Json o ( json_obj_new )
     ? > ( string_len lerr ) 0 {
         : b _e ( json_obj_set o `error` ( json_str_lit ( string_data lerr ) ) )

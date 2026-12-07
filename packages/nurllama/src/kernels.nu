@@ -4016,8 +4016,11 @@ if (gid < rows) {
 }` `` )
 }
 
+// (The word-wide block loop LD4s x from x0 = (a / xk) · xs: an xs that is
+// not a multiple of 4 puts x0 off the float4 LD4 reads, so it takes the
+// byte loop — xs is uniform, the test costs no divergence.)
 @ __lk_mv_exp_q8_0 → String {
-    ^ ( __lk_cat3 ( string_data ( __lk_exp_head `` ) ) ( string_data ( __lk_q8_row `0` `1` ) ) `
+    ^ ( __lk_cat3 ( string_data ( __lk_exp_head `` ) ) ( string_data ( string_replace ( __lk_q8_row `0` `1` ) `if ((nb & 1) == 0) {` `if ((nb & 1) == 0 && (xs & 3) == 0) {` ) ) `
     ST(y, a * ys + rr, acc);
 }` )
 }
@@ -4110,6 +4113,16 @@ if (ex >= 0) {
     // CUDA, a K-quant or IQ4 stack: a warp a (row, assignment)
     ? & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) | | | | == gt 12 == gt 13 == gt 14 == gt 20 == gt 23 {
         : i wg ( gk_grid * * rows n_assign 32 128 )
+        // The word-wide bodies LD4 x from x0 = (asg / xk) · xs, and LD4
+        // reads the float4 at index >> 2: only an xs that is a multiple of 4
+        // keeps every position's x0 on one (lk_matvec's `al` gate). Any
+        // other xs takes the byte-wide warp bodies, as lk_matvec does.
+        ? != % xs 4 0 {
+            ? | == gt 12 == gt 13 { ^ ( _lk_rec kit c ? == gt 13 `nl_mv_exp_q5_k_wb` `nl_mv_exp_q4_k_wb` ( string_data ( __lk_warp_exp ( __lk_mv_qk_warp == gt 13 ) ) ) wg 128 plan ) } {}
+            ? == gt 14 { ^ ( _lk_rec kit c `nl_mv_exp_q6_k_wb` ( string_data ( __lk_warp_exp ( __lk_mv_q6_k_w ) ) ) wg 128 plan ) } {}
+            ? == gt 20 { ^ ( _lk_rec kit c `nl_mv_exp_iq4_nl_wb` ( string_data ( __lk_warp_exp ( __lk_mv_iq4_nl_w ) ) ) wg 128 plan ) } {}
+            ^ ( _lk_rec kit c `nl_mv_exp_iq4_xs_wb` ( string_data ( __lk_warp_exp ( __lk_mv_iq4_xs_w ) ) ) wg 128 plan )
+        } {}
         ? == gt 12 { ^ ( _lk_rec kit c `nl_mv_exp_q4_k_w` ( string_data ( __lk_warp_exp ( __lk_mv_qk_w2 F F ) ) ) wg 128 plan ) } {}
         ? == gt 13 { ^ ( _lk_rec kit c `nl_mv_exp_q5_k_w` ( string_data ( __lk_warp_exp ( __lk_mv_qk_w2 T F ) ) ) wg 128 plan ) } {}
         ? == gt 14 { ^ ( _lk_rec kit c `nl_mv_exp_q6_k_w` ( string_data ( __lk_warp_exp ( __lk_mv_q6_k_w2 F ) ) ) wg 128 plan ) } {}
@@ -6606,15 +6619,24 @@ long long xrow = xoff + (xlive ? gpos : 0) * cols;
 // are work for nothing. The tensor cores' tile is fixed (g_lk_gemm_n); the
 // SIMT form's, whose every column is FMAs, is 16.
 @ lk_gemm_experts_tn GpuKit kit → i {
-    ( _lk_env )
-    ? ( gk_tensor_cores kit ) { ^ g_lk_gemm_n } {}
+    ? ( __lk_gexp_tc kit ) { ^ g_lk_gemm_n } {}
     ^ 16
+}
+
+// Does the grouped experts' GEMM take the tensor cores? Where the device
+// has them and NURLLAMA_TC does not turn them off (g_lk_tc, as the dense
+// GEMMs gate). One predicate for the tile (lk_gemm_experts_tn, which the
+// sort lays the segments out by) and the kernel (__lk_gemm_xfor), so the
+// two cannot disagree; NURLLAMA_TC=0 takes the f32 SIMT form.
+@ __lk_gexp_tc GpuKit kit → b {
+    ( _lk_env )
+    ^ & ( gk_tensor_cores kit ) >= g_lk_tc 1
 }
 
 // The grouped experts' GEMM text for this device (__lk_gemm_for, at
 // lk_gemm_experts_tn's tile).
 @ __lk_gemm_xfor GpuKit kit i bs i blkel s dq → String {
-    ? ( gk_tensor_cores kit ) { ^ ( __lk_gemm bs blkel dq ) } {}
+    ? ( __lk_gexp_tc kit ) { ^ ( __lk_gemm bs blkel dq ) } {}
     ^ ( __lk_sgemm 16 bs blkel dq )
 }
 

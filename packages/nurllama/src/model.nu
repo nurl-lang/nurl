@@ -661,6 +661,7 @@ $ `stdlib/core/slice.nu`
     GkBuf ple_slots
     GkBuf ple_emb  // LM_CHUNK × ple_nh · ple_hd: the gathered rows (on the PLE layer's device)
     ( Vec i ) seq_tok  // the sequence's tokens so far (the hash reads a token's predecessors)
+    ( Vec i ) snap_tok  // seq_tok as it was at snap_pos (llm_snap_save)
     LmQ4S q4s
     b q4sp  // this evaluation has a position past QSA's budget (its plan selects keys)
 }
@@ -781,7 +782,7 @@ $ `stdlib/core/slice.nu`
         ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) ( vec_new [LmW] ) 0 ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] )
         ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1 0 0 0 0 -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) -1 ( __lm_w_none ) ( __lm_w_none )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
-        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( __lm_q4s_none ) F } )
+        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( __lm_q4s_none ) F } )
 }
 
 @ __lm_handle sink LlmImpl m → Llm {
@@ -1849,27 +1850,42 @@ $ `stdlib/core/slice.nu`
 // order. The first device keeps the token embeddings, the output and the
 // MTP block: the residual comes back to it for the output projection, so
 // the largest matvec of a step runs on the best device.
-@ __lm_str0 → ( Locked String ) { ^ ( locked_new [String] ( string_new ) ) }
+// (F: never set — an empty value set, `--split=`, is a choice: the
+// default, over the config's and the environment's)
+@ __lm_str0 → ( Locked ? String ) { ^ ( locked_new [? String] @ ?String { F } ) }
 
-: ( Locked String ) g_lm_gpus ( __lm_str0 )
+: ( Locked ? String ) g_lm_gpus ( __lm_str0 )
 
-: ( Locked String ) g_lm_split ( __lm_str0 )
+: ( Locked ? String ) g_lm_split ( __lm_str0 )
 
-@ llm_set_gpus s v → v { ( locked_set [String] g_lm_gpus ( string_from v ) ) }
+@ llm_set_gpus s v → v { ( locked_set [? String] g_lm_gpus @ ?String { T ( string_from v ) } ) }
 
-@ llm_set_split s v → v { ( locked_set [String] g_lm_split ( string_from v ) ) }
+@ llm_set_split s v → v { ( locked_set [? String] g_lm_split @ ?String { T ( string_from v ) } ) }
 
 // The same as a default: each only when it was not set already (a server's
-// config, under the command line's --gpus / --split).
+// config, under the command line's --gpus / --split) and says something
+// (the config's "" leaves the environment variable its say).
 @ llm_gpus_default s gpus s split → v {
-    ? == 0 ( string_len ( locked_get [String] g_lm_gpus ) ) { ( llm_set_gpus gpus ) } {}
-    ? == 0 ( string_len ( locked_get [String] g_lm_split ) ) { ( llm_set_split split ) } {}
+    ( __lm_set_default g_lm_gpus gpus )
+    ( __lm_set_default g_lm_split split )
 }
 
-// The setting: what was set, else the environment variable, else ``.
-@ __lm_setting ( Locked String ) g s env → String {
-    : String v ( locked_get [String] g )
-    ? > ( string_len v ) 0 { ^ v } {}
+@ __lm_set_default ( Locked ? String ) g s v → v {
+    : ?String cur ( locked_take [? String] g )
+    : ~ b set F
+    ?? cur { T _c → { = set T } F → {} }
+    ( locked_restore [? String] g ? | set == 0 ( nurl_str_len v ) cur @ ?String { T ( string_from v ) } )
+}
+
+// The setting: what was set (if only ``), else the environment variable,
+// else ``.
+@ __lm_setting ( Locked ? String ) g s env → String {
+    : ?String cur ( locked_take [? String] g )
+    : ~ b set F
+    : ~ String v ( string_new )
+    ?? cur { T c → { = set T = v ( string_clone c ) } F → {} }
+    ( locked_restore [? String] g cur )
+    ? set { ^ v } {}
     ?? ( env_get env ) { T e → { ^ ( string_trim e ) } F → {} }
     ^ ( string_new )
 }
@@ -1887,6 +1903,37 @@ $ `stdlib/core/slice.nu`
         = k + k 1
     }
     ^ @ ?( Vec i ) { T r }
+}
+
+// The devices --gpus / NURLLAMA_GPUS names, each one there: empty for the
+// default (auto), and when NURL_GPU asks for a host backend (cpu, static,
+// webgpu — the list is not read then, as the default's CPU fallback does
+// not read it). F, with why, for a list it cannot honour.
+@ __lm_gpu_list → !( Vec i ) String {
+    : String gs ( __lm_setting g_lm_gpus `NURLLAMA_GPUS` )
+    ? | == 0 ( string_len gs ) ( string_eq_raw gs `auto` ) { ^ @ !( Vec i ) String { T ( vec_new [i] ) } } {}
+    ?? ( env_get `NURL_GPU` ) {
+        T gv → { ? | | ( string_eq_raw gv `cpu` ) ( string_eq_raw gv `static` ) ( string_eq_raw gv `webgpu` ) { ^ @ !( Vec i ) String { T ( vec_new [i] ) } } {} }
+        F → {}
+    }
+    : ~ ( Vec i ) ords ( vec_new [i] )
+    ?? ( __lm_ord_list gs ) {
+        T l → { = ords l }
+        F → { ^ @ !( Vec i ) String { F ( string_from `nurllama: --gpus / NURLLAMA_GPUS takes auto or a comma-separated list of device numbers` ) } }
+    }
+    : i ndev ( gpu_device_count )
+    : ~ i o 0
+    ~ < o ( vec_len [i] ords ) {
+        : i oo ( vec_at [i] ords o )
+        ? >= oo ndev {
+            : String ue ( string_from `nurllama: there is no CUDA device ` )
+            ( string_push_int ue oo ) ( string_push_str ue ` (this machine has ` ) ( string_push_int ue ndev ) ( string_push_str ue `)` )
+            ^ @ !( Vec i ) String { F ue }
+        } {}
+        = o + o 1
+    }
+    ? == ( vec_len [i] ords ) 0 { ^ @ !( Vec i ) String { F ( string_from `nurllama: --gpus / NURLLAMA_GPUS names no device` ) } } {}
+    ^ @ !( Vec i ) String { T ords }
 }
 
 // The same for positive proportions.
@@ -1921,8 +1968,19 @@ $ `stdlib/core/slice.nu`
 
 @ __lm_tensor_layer String name → i {
     ? ( string_starts_with name `blk.` ) {} { ^ -1 }
+    ^ ( __lm_layer_at name 4 )
+}
+
+// The same for a safetensors tensor (`model.layers.N.…`).
+@ __lm_st_layer String name → i {
+    ? ( string_starts_with name `model.layers.` ) {} { ^ -1 }
+    ^ ( __lm_layer_at name 13 )
+}
+
+// The number `name` has at byte k, ended by a dot; -1 when there is none.
+@ __lm_layer_at String name i k0 → i {
     : ~ i v 0
-    : ~ i k 4
+    : ~ i k k0
     : ~ b any F
     ~ < k ( string_len name ) {
         : i c ( string_get name k )
@@ -2325,9 +2383,17 @@ $ `stdlib/core/slice.nu`
     ( __lm_eog_texts . m tok . m eog )
 
     // the device — the best GPU on the box, not merely the first one the
-    // driver enumerates ($NURL_GPU_DEVICE overrides)
+    // driver enumerates ($NURL_GPU_DEVICE overrides) — or the first of an
+    // explicit --gpus list, resolved before anything opens: the default's
+    // CPU fallback (a NURL_GPU_DEVICE naming no device) must not stand in
+    // for the CUDA devices the list asks for
     ( __lm_lp `tok` )
-    = . m kit ( gk_open_best )
+    : ~ ( Vec i ) gords ( vec_new [i] )
+    ?? ( __lm_gpu_list ) {
+        T gl → { = gords gl }
+        F e → { ^ @ !Llm String { F e } }
+    }
+    = . m kit ? == ( vec_len [i] gords ) 0 ( gk_open_best ) ( gk_open ( vec_at [i] gords 0 ) )
     // NURLLAMA_PROF=2: every kernel timed on the device, ranked at the end
     ( __lm_prof_kit . m kit )
     ( __lm_lp `gpu_open` )
@@ -2339,6 +2405,13 @@ $ `stdlib/core/slice.nu`
     // The warp-per-row matvecs use warp shuffles — CUDA only. On the CPU
     // backend the portable kernels stay in charge.
     = . m warp != 0 ( nurl_str_eq ( gk_backend . m kit ) `cuda` )
+    // (gk_open falls back to the CPU backend when a CUDA context will not
+    // open: a device the list names is CUDA's or the load fails)
+    ? & > ( vec_len [i] gords ) 0 ! . m warp {
+        : String ge ( string_from `nurllama: CUDA device ` )
+        ( string_push_int ge ( vec_at [i] gords 0 ) ) ( string_push_str ge ` of --gpus / NURLLAMA_GPUS does not open` )
+        ^ @ !Llm String { F ge }
+    } {}
 
     // The second weight source, when one was named. Opened AFTER the
     // architecture is known: whether the norm weights need the +1 fold depends
@@ -2392,7 +2465,7 @@ $ `stdlib/core/slice.nu`
     : b tied < ( gguf_find_tensor gg `output.weight` ) 0
     // the devices, and across several each layer's (after the chunk mode:
     // every device's set starts with it)
-    ?? ( __lm_devplan m gg mtp_off tied ? ctx_max ? < model_ctx 4096 model_ctx 4096 . m n_ctx ) {
+    ?? ( __lm_devplan m gg mtp_off tied ? ctx_max ? < model_ctx 4096 model_ctx 4096 . m n_ctx gords ) {
         T _ → {}
         F e → { ^ @ !Llm String { F e } }
     }
@@ -2691,13 +2764,12 @@ $ `stdlib/core/slice.nu`
     // KV cache + activation scratch (kvdim: the widest layer's KV row —
     // gemma4's differ layer to layer)
     : i kvdim kvmax
-    = . m kv16 & & . m warp ! . m mla ( __lm_kv16_shapes m )
+    = . m kv16 & . m warp ! ( __lm_kv32 m )
     // the rows' type: NURLLAMA_KV (f32, f16, q8, q4) or the caller's
     // (llm_set_kv_type), f16 by default; q8 and q4 need head dims of 128+
     = . m kvt g_lm_kvt
     ?? ( env_get `NURLLAMA_KV` ) {
         T kvv → {
-            ? ( string_eq_raw kvv `f32` ) { = . m kv16 F } {}
             ? ( string_eq_raw kvv `f16` ) { = . m kvt 16 } {}
             ? ( string_eq_raw kvv `q8` ) { = . m kvt 8 } {}
             ? ( string_eq_raw kvv `q4` ) { = . m kvt 4 } {}
@@ -2776,8 +2848,21 @@ $ `stdlib/core/slice.nu`
             : ~ i xpb 0
             ? > . m n_expert 0 {
                 : ~ i L3 0
-                ~ < L3 . m n_layer { ? == ( __lm_ldev m L3 ) cd { = xpb + xpb ( vec_at [i] xpl L3 ) } {} = L3 + L3 1 }
-                = xpb + xpb / xpb 10
+                // (one expert's largest share of a layer: an expert-cache slot)
+                : ~ i xone 0
+                ~ < L3 . m n_layer {
+                    ? == ( __lm_ldev m L3 ) cd { = xpb + xpb ( vec_at [i] xpl L3 ) } {}
+                    ? > / ( vec_at [i] xpl L3 ) . m n_expert xone { = xone / ( vec_at [i] xpl L3 ) . m n_expert } {}
+                    = L3 + L3 1
+                }
+                : i xslots ( __lm_env_int `NURLLAMA_EXPERT_SLOTS` 0 )
+                : i xmib ( __lm_env_int `NURLLAMA_EXPERT_CACHE` 0 )
+                ? & ! ( __lm_split m ) | > xslots 0 > xmib 0 {
+                    // streamed through the cache asked for (one device's):
+                    // that cache, and its staging slot, not the bank
+                    : i xc + ? > xslots 0 * xslots xone * xmib 1048576 xone
+                    ? < xc xpb { = xpb xc } {}
+                } { = xpb + xpb / xpb 10 }
             } {}
             ( vec_push [i] dpp per_pos )
             ( vec_push [i] dres + reserve xpb )
@@ -3947,7 +4032,8 @@ $ `stdlib/core/slice.nu`
     // one matvec per (position, expert), routed on the host — the
     // all-resident fallback's arithmetic, over the slots' weights
     ( __lm_flush m p keep )
-    : b _d1 ( gk_dbuf_download_host kit . m rlogitsd . m router_host )
+    // (no routing from router logits that did not come down)
+    = ok & ok ( gk_dbuf_download_host kit . m rlogitsd . m router_host )
     ( xc_next_pass . m xc )
     : ~ i b2 0
     ~ & ok < b2 count {
@@ -3978,6 +4064,15 @@ $ `stdlib/core/slice.nu`
 
 // Does every layer's head take the f16 cache's kernels — a multiple of 64
 // wide, its KV heads dividing the query heads?
+// Does the KV cache keep f32 rows on CUDA (kv16 F)? MLA's, a head shape
+// the f16 kernels do not read, or NURLLAMA_KV=f32 — what __lm_devplan
+// sizes a device's cache by before the load decides kv16.
+@ __lm_kv32 LlmImpl m → b {
+    ? | . m mla ! ( __lm_kv16_shapes m ) { ^ T } {}
+    ?? ( env_get `NURLLAMA_KV` ) { T kvv → { ^ ( string_eq_raw kvv `f32` ) } F → {} }
+    ^ F
+}
+
 @ __lm_kv16_shapes LlmImpl m → b {
     : ~ i L 0
     ~ < L . m n_layer {
@@ -4258,39 +4353,19 @@ $ `stdlib/core/slice.nu`
 // to the next device, and back for the output), so the default splits only
 // a model that does not fit on the best device alone. `pctx`: the context
 // to plan the KV caches for. F, with why, for a setting it cannot honour.
-@ __lm_devplan inout LlmImpl m Gguf gg b mtp_off b tied i pctx → !v String {
+@ __lm_devplan inout LlmImpl m Gguf gg b mtp_off b tied i pctx ( Vec i ) gords → !v String {
     ? . m warp {} { ^ @ !v String { T 0 } }
-    : String gs ( __lm_setting g_lm_gpus `NURLLAMA_GPUS` )
-    : b auto | == 0 ( string_len gs ) ( string_eq_raw gs `auto` )
+    // (`gords`: the --gpus list, checked and its first device m.kit
+    // already — __lm_gpu_list; empty for the default)
+    : b auto == 0 ( vec_len [i] gords )
     : i ndev ( gpu_device_count )
-    : ~ ( Vec i ) ords ( vec_new [i] )
+    : ~ ( Vec i ) ords ( vec_clone [i] gords )
     ? auto {
         : i best ( gpu_best_device )
         ( vec_push [i] ords best )
         : ~ i o 0
         ~ < o ndev { ? != o best { ( vec_push [i] ords o ) } {} = o + o 1 }
-    } {
-        ?? ( __lm_ord_list gs ) {
-            T l → { = ords l }
-            F → { ^ @ !v String { F ( string_from `nurllama: --gpus / NURLLAMA_GPUS takes auto or a comma-separated list of device numbers` ) } }
-        }
-        : ~ i o 0
-        ~ < o ( vec_len [i] ords ) {
-            : i oo ( vec_at [i] ords o )
-            ? >= oo ndev {
-                : String ue ( string_from `nurllama: there is no CUDA device ` )
-                ( string_push_int ue oo ) ( string_push_str ue ` (this machine has ` ) ( string_push_int ue ndev ) ( string_push_str ue `)` )
-                ^ @ !v String { F ue }
-            } {}
-            = o + o 1
-        }
-        ? == ( vec_len [i] ords ) 0 { ^ @ !v String { F ( string_from `nurllama: --gpus / NURLLAMA_GPUS names no device` ) } } {}
-        // (a list that does not start with the best device opens its own)
-        = . m kit ( gk_open ( vec_at [i] ords 0 ) )
-        ? ( gk_ok . m kit ) {} { ^ @ !v String { F ( string_from `nurllama: the first device of --gpus / NURLLAMA_GPUS does not open` ) } }
-        ( __lm_prof_kit . m kit )
-        ( gk_async . m kit T )
-    }
+    } {}
     ? < ( vec_len [i] ords ) 2 { ^ @ !v String { T 0 } } {}
 
     // what each layer takes on a device: its weights as the arena lays them
@@ -4300,24 +4375,60 @@ $ `stdlib/core/slice.nu`
     : i nl . m n_layer
     : ~ ( Vec i ) lb ( vec_zeroed [i] nl )
     : ~ i rest 0
-    : String mpre ( __lm_tname nl `` )
-    : ( Vec GgufTensor ) tts ( gguf_tensors gg )
-    : ~ i ti 0
-    ~ < ti ( vec_len [GgufTensor] tts ) {
-        : GgufTensor tt ( vec_at [GgufTensor] tts ti )
-        : b skip | | | & ! tied ( string_eq_raw . tt name `token_embd.weight` ) & mtp_off ( string_starts_with . tt name ( string_data mpre ) ) < . tt nbytes 0 ( string_eq_raw . tt name `per_layer_token_embd.weight` )
-        ? skip {} {
-            : i rb * / + . tt nbytes 255 256 256
-            : i tl ( __lm_tensor_layer . tt name )
-            ? & >= tl 0 < tl nl { ( vec_set [i] lb tl + ( vec_at [i] lb tl ) rb ) } { = rest + rest rb }
+    // (the layers' weights summed: none known, and the plan needs shares)
+    : ~ i wsum 0
+    ?? . m st {
+        T sset → {
+            // the tensors come from the safetensors source (beside a
+            // checkpoint directory's GGUF of metadata alone): each as it
+            // goes up — f32, an EXL3 trellis as it is stored
+            : ~ i fi 0
+            ~ < fi ( vec_len [St] . sset files ) {
+                : ( Vec StTensor ) sts ( st_tensors ( vec_at [St] . sset files fi ) )
+                : ~ i ti 0
+                ~ < ti ( vec_len [StTensor] sts ) {
+                    : StTensor tt ( vec_at [StTensor] sts ti )
+                    : i tl ( __lm_st_layer . tt name )
+                    : b skip | & ! tied ( string_eq_raw . tt name `model.embed_tokens.weight` ) & mtp_off >= tl nl
+                    ? skip {} {
+                        : i rb * / + ? ( string_ends_with . tt name `.trellis` ) . tt nbytes * . tt nelems 4 255 256 256
+                        ? & >= tl 0 < tl nl { ( vec_set [i] lb tl + ( vec_at [i] lb tl ) rb ) = wsum + wsum rb } { = rest + rest rb }
+                    }
+                    = ti + ti 1
+                }
+                = fi + fi 1
+            }
         }
-        = ti + ti 1
+        F → {
+            : String mpre ( __lm_tname nl `` )
+            : ( Vec GgufTensor ) tts ( gguf_tensors gg )
+            : ~ i ti 0
+            ~ < ti ( vec_len [GgufTensor] tts ) {
+                : GgufTensor tt ( vec_at [GgufTensor] tts ti )
+                : b skip | | | & ! tied ( string_eq_raw . tt name `token_embd.weight` ) & mtp_off ( string_starts_with . tt name ( string_data mpre ) ) < . tt nbytes 0 ( string_eq_raw . tt name `per_layer_token_embd.weight` )
+                ? skip {} {
+                    : i rb * / + . tt nbytes 255 256 256
+                    : i tl ( __lm_tensor_layer . tt name )
+                    ? & >= tl 0 < tl nl { ( vec_set [i] lb tl + ( vec_at [i] lb tl ) rb ) = wsum + wsum rb } { = rest + rest rb }
+                }
+                = ti + ti 1
+            }
+        }
     }
+    : String ss ( __lm_setting g_lm_split `NURLLAMA_SPLIT` )
+    // (weights of no known size are not planned as weightless: the
+    // default keeps the best device alone, a list asks for the shares)
+    ? & == wsum 0 == 0 ( string_len ss ) {
+        ? auto { ^ @ !v String { T 0 } } {}
+        ^ @ !v String { F ( string_from `nurllama: the weights' sizes are not known here — give --split / NURLLAMA_SPLIT shares for --gpus` ) }
+    } {}
+    // (rows of f16 — a bound for q8 / q4 — or f32, as the load will keep)
+    : b kv32 ( __lm_kv32 m )
     : ~ i L 0
     ~ < L nl {
         : b attends | ! . m hybrid == 0 % + L 1 . m full_every
         : ~ i st 0
-        ? attends { = st * * 4 pctx ( __lm_l_kvd m L ) } {
+        ? attends { = st * * ? kv32 8 4 pctx ( __lm_l_kvd m L ) } {
             : i cdim + * * 2 . m ssm_nk . m ssm_dk * . m ssm_nv . m ssm_dv
             = st * 8 + * - . m ssm_kconv 1 cdim * * . m ssm_nv . m ssm_dk . m ssm_dv
         }
@@ -4328,7 +4439,9 @@ $ `stdlib/core/slice.nu`
     // beside its layers — and for a MoE the margin __lm_experts keeps before
     // it loads the routed experts whole (a tenth of what is free, 512 MB at
     // least), so that "fits" means here what it means there
-    : i reserve * 640 1048576
+    // (+ f32 attention's score rows, LM_CHUNK × n_head a position, on
+    // every device: __lm_dev_scratch)
+    : i reserve + * 640 1048576 ? kv32 * * * LM_CHUNK . m n_head pctx 4 0
     : i xmargin0 ? > . m n_expert 0 ? > / ( gk_mem_free . m kit ) 10 536870912 / ( gk_mem_free . m kit ) 10 536870912 0
     : ~ i total + + rest reserve xmargin0
     = L 0
@@ -4348,7 +4461,14 @@ $ `stdlib/core/slice.nu`
     : ~ i d 0
     ~ < d ( vec_len [i] ords ) {
         : GpuKit kd ? == d 0 ( GpuKit_share . m kit ) ( gk_open ( vec_at [i] ords d ) )
-        ? ( gk_ok kd ) {} { ^ @ !v String { F ( string_from `nurllama: a device of the split does not open` ) } }
+        // (gk_open falls back to the CPU backend — the process's — when a
+        // CUDA context will not open: a split's device is CUDA's, as the
+        // first is, or the load fails)
+        ? & ( gk_ok kd ) != 0 ( nurl_str_eq ( gk_backend kd ) `cuda` ) {} {
+            : String de ( string_from `nurllama: CUDA device ` )
+            ( string_push_int de ( vec_at [i] ords d ) ) ( string_push_str de ` of the split does not open` )
+            ^ @ !v String { F de }
+        }
         ( gk_async kd T )
         ? > d 0 { ( __lm_prof_kit kd ) } {}
         : i fr ( gk_mem_free kd )
@@ -4367,7 +4487,6 @@ $ `stdlib/core/slice.nu`
     // each layer's device: in proportion to the shares asked for, or as
     // many as each one holds, in order (the last takes what is left)
     : ~ ( Vec i ) ld ( vec_zeroed [i] nl )
-    : String ss ( __lm_setting g_lm_split `NURLLAMA_SPLIT` )
     ? > ( string_len ss ) 0 {
         ?? ( __lm_share_list ss ) {
             T sh → {
@@ -4377,12 +4496,16 @@ $ `stdlib/core/slice.nu`
                 : ~ f tot 0.0
                 = d 0
                 ~ < d nd { = tot + tot ( vec_at [f] sh d ) = d + d 1 }
+                // (shares whose sum overflows have no proportion)
+                ? | ( float_is_inf tot ) ( float_is_nan tot ) {
+                    ^ @ !v String { F ( string_from `nurllama: --split / NURLLAMA_SPLIT takes comma-separated positive shares (3,1)` ) }
+                } {}
                 : ~ f acc 0.0
                 : ~ i first 0
                 = d 0
                 ~ < d nd {
                     = acc + acc ( vec_at [f] sh d )
-                    : i upto ? == d - nd 1 nl # i + / * acc # f nl tot 0.5
+                    : i upto ? == d - nd 1 nl # i + * / acc tot # f nl 0.5
                     = L first
                     ~ < L upto { ( vec_set [i] ld L d ) = L + L 1 }
                     ? > upto first { = first upto } {}
@@ -4416,6 +4539,11 @@ $ `stdlib/core/slice.nu`
             = used + used need
             = L + L 1
         }
+        // (a MoE the devices cannot hold whole between them is not split:
+        // across a split its routed experts are whole stacks, and the
+        // best device alone streams them through its expert cache — so an
+        // automatic plan whose last device overflows keeps that device)
+        ? & & auto > . m n_expert 0 > used room { ^ @ !v String { T 0 } } {}
     }
     // (a device left without a layer is not used: the others renumber)
     : ~ ( Vec i ) keep ( vec_zeroed [i] nd )
@@ -5068,7 +5196,9 @@ $ `stdlib/core/slice.nu`
     // (a weight type without the batched expert kernel: routed on the host,
     // one matvec a (position, expert))
     ( __lm_flush m p keep )
-    : b _d1 ( gk_dbuf_download_host kit . m rlogitsd . m router_host )
+    // (no routing from router logits that did not come down: stale ones
+    // would pick the experts)
+    ? ( gk_dbuf_download_host kit . m rlogitsd . m router_host ) {} { ^ F }
     : i stride_g * rst ( __lm_row_bytes . . wg w gt ne )
     : i stride_u * rst ( __lm_row_bytes . . wu w gt ne )
     : i stride_d * ne ( __lm_row_bytes . . wdn w gt . m moe_ff )
@@ -5299,12 +5429,13 @@ $ `stdlib/core/slice.nu`
                 // ── fallback: host routing + per-(position, expert)
                 // launches (any weight type without a batched kernel) ──
                 ( __lm_flush m p keep )
-                : b _d1 ( gk_dbuf_download_host kit . m rlogitsd . m router_host )
+                // (no routing from router logits that did not come down)
+                = ok & ok ( gk_dbuf_download_host kit . m rlogitsd . m router_host )
                 : i stride_g * rst ( __lm_row_bytes . . wg w gt ne )
                 : i stride_u * rst ( __lm_row_bytes . . wu w gt ne )
                 : i stride_d * ne ( __lm_row_bytes . . wdn w gt . m moe_ff )
                 : ~ i b2 0
-                ~ < b2 count {
+                ~ & ok < b2 count {
                     : ( Vec i ) sel ( vec_new [i] )
                     : ( Vec f ) wts ( vec_new [f] )
                     ( __lm_moe_route m L b2 sel wts )
@@ -5508,7 +5639,13 @@ $ `stdlib/core/slice.nu`
             }
             // (and qwen4exp's PLE conv history)
             ? ( gk_buf_ok . m ple_st ) { = zok & zok ( lk_zero ( __lm_lkit m . m ple_L ) . m ple_st ( gk_buf_len . m ple_st ) zp ) } {}
-            : b _z ( lk_run zp )
+            // (states not reset are no position's: the sequence has to
+            // start at 0 again)
+            ? & zok ( lk_run zp ) {} {
+                = . m ssm_pos -1
+                ( __lm_fail `nurllama: the device failed resetting a recurrent model's states for a new sequence` )
+                ^
+            }
         } {
             ? != pos0 . m ssm_pos {
                 ( __lm_fail `nurllama: a qwen35 model's recurrent state cannot go back to an earlier position — evaluate the sequence from position 0 again` )
@@ -5941,6 +6078,11 @@ $ `stdlib/core/slice.nu`
         ? ( gk_buf_ok . m ple_st ) { = ok & ok ( lk_copyat ( __lm_lkit m . m ple_L ) . m ple_snap . m ple_st 0 ( gk_buf_len . m ple_st ) p ) } {}
         = ok & ok ( lk_run p )
         = . m snap_pos ? ok . m ssm_pos -1
+        // (and the tokens the PLE hash reads back to, up to the snapshot)
+        ? & ok >= . m ple_L 0 {
+            = . m snap_tok ( vec_clone [i] . m seq_tok )
+            ? > ( vec_len [i] . m snap_tok ) . m snap_pos { ( vec_truncate [i] . m snap_tok . m snap_pos ) } {}
+        } {}
         = r . m snap_pos
     } {}
     ( __lm_give h m )
@@ -5972,8 +6114,13 @@ $ `stdlib/core/slice.nu`
         ? ok {
             = . m ssm_pos . m snap_pos
             = . m spec_sin -1
+            ? >= . m ple_L 0 { = . m seq_tok ( vec_clone [i] . m snap_tok ) } {}
             = r . m snap_pos
-        } {}
+        } {
+            // (states partly restored are no position's: the sequence
+            // starts at 0 again)
+            = . m ssm_pos -1
+        }
     } {}
     ( __lm_give h m )
     ^ r

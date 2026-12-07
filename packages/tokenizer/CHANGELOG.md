@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.4] — 2026-12-07
+
+### Added
+
+- `PRE_QWEN4`: Qwen3.5's pre-split (the combining-mark split, single
+  digits) with a whole-piece vocabulary lookup before merging, the
+  `ignore_merges` of Qwen4's tokenizer. `anjutnya` is one token (155791),
+  as HF's tokenizer gives it.
+
 ## [0.6.3] — 2026-12-07
 
 ### Fixed
