@@ -937,21 +937,24 @@
   async function send() {
     if (remCur !== null) { remSay(); return; }
     if (apiCur !== null) return;
+    // (an effort picked for the model another browser has since replaced
+    // is not sent: the menu is the new model's, and the message waits.
+    // Checked before the draft is read — edits made meanwhile go with it —
+    // and a send whose conversation was left meanwhile does not go)
+    if (efforts.length && g("think").checked && current) {
+      var from = cur, mv = null; sendWait = true;
+      // (null: a later model check overtook this one — asked again; the
+      // server's 409 still covers a check that never gets an answer)
+      for (var tries = 0; mv === null && tries < 3; tries++) { try { mv = await modelsMoved(); } catch (ignored) { break; } }
+      sendWait = false;
+      if (cur !== from || remCur !== null || apiCur !== null) return;
+      if (mv === "moved") { toast("The model was changed to " + base(current) + " — check Effort, then send again.", true); return; }
+    }
     var text = val("inp");
     if (pending.some(function (p) { return !p.id && !p.err; })) { toast("Wait for the uploads to finish.", true); return; }
     var ready = pending.filter(function (p) { return p.id && !p.err; });
     if (!text && !ready.length) return;
     if (!current) { toast("Pick a model first.", true); return; }
-    // (an effort picked for the model another browser has since replaced
-    // is not sent: the menu is the new model's, and the message waits)
-    if (efforts.length && g("think").checked) {
-      // (null: a later model check overtook this one — asked again; the
-      // server's 409 still covers a check that never gets an answer)
-      var mv = null; sendWait = true;
-      for (var tries = 0; mv === null && tries < 3; tries++) { try { mv = await modelsMoved(); } catch (ignored) { break; } }
-      sendWait = false;
-      if (mv === "moved") { toast("The model was changed to " + base(current) + " — check Effort, then send again.", true); return; }
-    }
     var atts = ready.map(function (p) { return { id: p.id, name: p.name, mime: p.mime, size: p.size }; });
     // (the draft comes back if the server never took the turn)
     var sentFiles = pending.slice(), started = false;
