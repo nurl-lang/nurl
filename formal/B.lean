@@ -24,6 +24,7 @@ public import B.Deque
 public import B.SymTab
 public import B.Mmap
 public import B.RwLock
+public import B.PFile
 
 @[expose] public section
 
@@ -62,4 +63,7 @@ of the bytes, and the last drop releases them once, unmapped or freed with the
 the reader-writer lock, its steps interleaved across threads: a write guard
 is the only guard, readers share with no writer, every unlock gives up a lock
 held, and the lock is destroyed once, unheld, after everything that could
-touch it is gone (`B/RwLock.lean`). -/
+touch it is gone (`B/RwLock.lean`). B19: `PFile`'s positional I/O loops,
+against any kernel that answers at most the count asked: a read stores only
+inside its buffer and commits only bytes it wrote, and a write hands the
+kernel only ranges of its slice (`B/PFile.lean`). -/
