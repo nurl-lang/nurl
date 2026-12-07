@@ -103,7 +103,11 @@ unsafe @ test_device → v {
 // device-B buffer while device A is current answers success with stale
 // bytes (measured: rc 0, wrong data). And a device-to-device copy across
 // the two goes peer to peer, ordered after both devices' earlier work.
-// CUDA with two or more devices only.
+// CUDA with two or more devices only. `unsafe`: it hands gpu_upload and
+// gpu_download host memory as the raw pointer gpu_host_ptr gives, as the
+// other tests of this raw layer do. There is no safe form of the layer to
+// test it through; gpukit is the safe one, and its tests/multidev.nu checks
+// the same through it.
 unsafe @ test_two_devices → v {
     ( nurl_print `[two devices]\n` )
     ? < ( gpu_device_count ) 2 { ( nurl_print `  skip (fewer than two CUDA devices)\n` ) ^ {} } {}

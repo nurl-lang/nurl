@@ -487,6 +487,7 @@ fi
 # back to the CPU backend. Cheap to always build; only linked when needed.
 step "cuda-stubs"    "$CLANG" -O2 -fPIC -c stdlib/cuda_stubs.c  -o stdlib/cuda_stubs.o
 step "nvrtc-stubs"   "$CLANG" -O2 -fPIC -c stdlib/nvrtc_stubs.c -o stdlib/nvrtc_stubs.o
+step "cuda-stubs-check" tools/cuda_stubs_check.sh
 
 # Always build canvas.o. With SDL2 headers present we get the real
 # native back-end (-DNURL_HAVE_SDL2); otherwise we compile a stub that

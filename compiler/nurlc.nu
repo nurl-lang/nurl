@@ -103426,30 +103426,34 @@ unsafe @ emit_vabi s ir → v {
 // leaf) and instruction selection takes it apart again. nurllama's model
 // state, 300 fields, made one function of its loader 27 s of a 72 s
 // link (25 calls passing it: 22 400 insertvalues). Clang passes such a
-// struct through memory; so does this pass, over the module as it is
-// written (__dce_emit_module), as `byval` — the callee still gets its
+// struct through memory; so does this pass, over the module before it is
+// written (dce_ready_module), as `byval` — the callee still gets its
 // own copy, made at the call, so nothing about the value semantics
 // changes:
 //   * a parameter of a large struct type is `ptr byval(%T) align A
-//     %m.bv`, A the type's own alignment (__ty_align). Its prologue's copy into a stack slot becomes that memory
-//     itself (the slot is the byval copy); a body that reads `%m` some
-//     other way loads it once at entry.
+//     %m.bv`, A the type's own alignment (__ty_align). Its prologue's
+//     copy into a stack slot becomes that memory itself (the slot is the
+//     byval copy); a body that reads `%m` some other way loads it once at
+//     entry.
 //   * an argument of one is `ptr byval(%T) align A %p`: the memory it
 //     was loaded from just before the call (nothing written in between,
 //     the load used only there, aligned to A at least), or else a stack
 //     slot it is stored to.
-// A call to a declared function — C, whose ABI is the platform's — keeps
-// the aggregate, and so does a struct whose name does not start with a
-// capital (nurlc's structs do; the prefilter below looks for those) or
-// that holds an over-aligned vector (its ABI is __vabi's). Large: at
-// least BSV_LEAVES scalar leaves.
+// A call to a declared function — C, whose ABI is the platform's — or to
+// a `dllexport` one (whose header is the platform's too), or to one of the
+// memory model's copy and drop helpers (the late flag fold rewrites their
+// calls by text, after this pass: __bsv_types), keeps the aggregate, and
+// so does such a function's own header. A struct whose name does not
+// start with a capital (nurlc's structs do; the prefilter below looks for
+// those) or that holds an over-aligned vector (its ABI is __vabi's) is
+// never moved. Large: at least BSV_LEAVES scalar leaves.
 : i BSV_LEAVES 64
 : ~ i g_bsv_leaf 0  // type → its leaf count (memo)
 : ~ i g_bsv_ext 0  // the module's declared functions
 : ~ i g_bsv_big 0  // the large types, name (no `%`) → `1`
 : ~ i g_bsv_nbig 0
 : ~ i g_bsv_hash 0  // the large types' name hashes (as text) → `1`
-: ~ b g_bsv_done F
+: ~ b g_tf_done F  // dce_ready_module put the types first
 
 // Scalar leaves of the LLVM type `t` (an aggregate's, all the way down).
 @ __bsv_leaves s t i depth → i {
@@ -103523,16 +103527,26 @@ unsafe @ emit_vabi s ir → v {
 }
 
 // The large types: every named struct defined in the module (`%Name =
-// type …` lines — __types_first puts them first) whose name starts with
-// a capital, that has BSV_LEAVES leaves and no over-aligned vector.
+// type …` lines) whose name starts with a capital, that has BSV_LEAVES
+// leaves and no over-aligned vector. __types_first has put every type
+// line at the top — after a banner comment, if the module has one — so
+// the walk stops at the first line that is none: a module with no large
+// type (nearly every one) costs its type lines, not its every line.
+// Where there is one, the functions whose aggregates stay are read off
+// the whole module too (__bsv_keeps).
 @ __bsv_types s mod i n → v {
     : ( Slice u ) v ( slice_of_str mod )
     : ~ i k 0
-    ~ < k n {
-        // a line
+    // the banner
+    ? & > n 0 == ( slice_byte v 0 ) 59 {
+        ~ & < k n != ( slice_byte v k ) 10 { = k + k 1 }
+        = k + k 1
+    } {}
+    ~ & < k n == ( slice_byte v k ) 37 {
+        // a type line
         : ~ i e k
         ~ & < e n != ( slice_byte v e ) 10 { = e + e 1 }
-        ? & & < + k 2 e == ( slice_byte v k ) 37 & >= ( slice_byte v + k 1 ) 65 <= ( slice_byte v + k 1 ) 90 {
+        ? & < + k 2 e & >= ( slice_byte v + k 1 ) 65 <= ( slice_byte v + k 1 ) 90 {
             : ~ i q + k 1
             ~ & < q e ( __bsv_idb ( slice_byte v q ) ) { = q + q 1 }
             ? ( __bsv_at v q ` = type ` ) {
@@ -103545,13 +103559,36 @@ unsafe @ emit_vabi s ir → v {
                 } {}
             } {}
         } {}
-        // the declared functions: `declare … @name(`
-        ? & < + k 8 e ( __bsv_at v k `declare ` ) {
-            : ~ i q + k 8
+        = k + e 1
+    }
+    ? > g_bsv_nbig 0 { ( __bsv_keeps v n ) } {}
+}
+
+// The functions whose aggregates stay, into g_bsv_ext: the declared ones
+// (`declare … @name(`, C, whose ABI is the platform's); and those defined
+// that keep them (__bsv_fn leaves their headers as written, and their
+// callers' calls with them): one for the platform's ABI, `dllexport`; and
+// the memory model's copy and drop helpers, `__nurl_cloneif…` and
+// `__dropif…`, whose calls the late flag fold rewrites when the module is
+// printed, after this pass — a copy that is not made becomes its operand,
+// which must still be the value.
+@ __bsv_keeps ( Slice u ) v i n → v {
+    : ~ i k 0
+    ~ < k n {
+        : ~ i e k
+        ~ & < e n != ( slice_byte v e ) 10 { = e + e 1 }
+        : b dcl & < + k 8 e ( __bsv_at v k `declare ` )
+        ? | dcl & < + k 7 e ( __bsv_at v k `define ` ) {
+            : ~ i q + k 7
             ~ & < q e != ( slice_byte v q ) 64 { = q + q 1 }
             : ~ i r + q 1
             ~ & < r e ( __bsv_idb ( slice_byte v r ) ) { = r + r 1 }
-            ? > r + q 1 { ( nurl_sym_def g_bsv_ext ( __bsv_text + q 1 r ) `1` ) } {}
+            ? > r + q 1 {
+                : s fnm ( __bsv_text + q 1 r )
+                ? | | | dcl >= ( nurl_str_find ( __bsv_text k q ) `dllexport` ) 0 != 0 ( nurl_str_starts fnm `__nurl_cloneif` ) != 0 ( nurl_str_starts fnm `__dropif` ) {
+                    ( nurl_sym_def g_bsv_ext fnm `1` )
+                } {}
+            } {}
         } {}
         = k + e 1
     }
@@ -103684,7 +103721,7 @@ unsafe @ emit_vabi s ir → v {
     : i at ( nurl_str_find hdr ( nurl_str_cat3 `@` nm `(` ) )
     : i lp + + at ( nurl_str_len nm ) 1
     : i rp ? & >= at 0 > ( nurl_str_len nm ) 0 ( __bsv_close hdr lp ) -1
-    ? & & >= rp 0 ! ( seq nm `main` ) < ( nurl_str_find hdr `dllexport` ) 0 {
+    ? & & >= rp 0 ! ( seq nm `main` ) == 0 ( nurl_str_len ( nurl_sym_get g_bsv_ext nm ) ) {
         : i ps ( nurl_sym_new )
         : i np ( __bsv_split ( nurl_str_slice hdr + lp 1 - - rp lp 1 ) ps )
         : ~ s plist ``
@@ -103888,7 +103925,8 @@ unsafe @ emit_vabi s ir → v {
     }
     ( __dce_print_range done n )
     : s out ( nurl_print_buf_stop )
-    ^ ? any out ``
+    ? ! any { ^ `` } {}
+    ^ out
 }
 
 // ── A recursion through wide signatures (AGORA-1092) ────────────────
@@ -129583,9 +129621,38 @@ unsafe @ __types_first s mod i mlen → v {
 unsafe @ dce_emit_module s mod0 → v {
     : i mlen ( strlen mod0 )
     // Every type definition goes first (see __types_first), in place:
-    // the caller's module is not read again after it is emitted.
-    ( __types_first mod0 mlen )
+    // the caller's module is not read again after it is emitted. A
+    // module dce_ready_module readied has them there already.
+    ? ! g_tf_done { ( __types_first mod0 mlen ) } {}
     ( __dce_emit_module mod0 mlen )
+}
+
+// Write the module out, to stdout or to the coverage modules; F where
+// a coverage module could not be written.
+unsafe @ emit_module_out s mod → b {
+    ? != 0 ( nurl_str_len g_coverage_prefix ) { ^ ( emit_coverage_modules mod ) } {}
+    ( dce_emit_module mod )
+    ^ T
+}
+
+// Ready the module to be written: every type definition first
+// (__types_first), in place, then the large structs through memory
+// (__bsv_module) — a module of its own, or `` where no struct is large.
+// The caller writes that one in the place of the one it was made from,
+// which it lets go first: the two are each tens of megabytes for a large
+// program, and only one is held while it is written.
+unsafe @ dce_ready_module s mod → s {
+    : i mlen ( strlen mod )
+    ( __types_first mod mlen )
+    = g_tf_done T
+    // (__bsv_module prints from it by range, __dce_print_range; nothing
+    // reads it after, as the caller may let it go.)
+    = g_dce_mod # i mod
+    = g_dce_mod_len mlen
+    : s bm ( __bsv_module mod mlen )
+    = g_dce_mod 0
+    = g_dce_mod_len 0
+    ^ bm
 }
 
 unsafe @ __dce_emit_module s mod i mlen → v {
@@ -129593,14 +129660,6 @@ unsafe @ __dce_emit_module s mod i mlen → v {
     : *u g_dce_keep_p # *u g_dce_keep
     = g_dce_mod # i mod
     = g_dce_mod_len mlen
-    // Large structs go through memory first (__bsv_module), once, when the
-    // module is written: the pass that only asks which calls may panic
-    // reads it as it is.
-    ? & ! g_bsv_done ! g_dce_unw_pass {
-        = g_bsv_done T
-        : s bm ( __bsv_module mod mlen )
-        ? > ( nurl_str_len bm ) 0 { ( __dce_emit_module bm ( strlen bm ) ) ^ v } {}
-    } {}
     // A recursion through wide signatures is split first (__vabi_cycles),
     // when the module is written — the pass that only asks which calls
     // may panic reads it as it is. The split module is written instead.
@@ -131258,10 +131317,15 @@ unsafe @ main → i {
         ? != 0 g_core_on { ? != 0 g_eng_decide { = g_eng_on 0 } {} ( core_flush syms ) } {}
     } {
         ? ! __unw_ask { ( flush_simd_deferred ) = __mod ( nurl_print_buf_stop ) } {}
+        // (Large structs through memory, in a module of its own, written
+        // in this one's place — see dce_ready_module. The one it was made
+        // from goes first.)
+        : s __bm ( dce_ready_module __mod )
+        : b __own_bm > ( nurl_str_len __bm ) 0
+        ? __own_bm { = __mod `` } {}
         ? != g_dbg_enabled 0 { ( nurl_print_buf_start ) } {}
-        ? != 0 ( nurl_str_len g_coverage_prefix ) {
-            ? ! ( emit_coverage_modules __mod ) { = compile_error 2 } {}
-        } { ( dce_emit_module __mod ) }
+        : b __wrote ? __own_bm ( emit_module_out __bm ) ( emit_module_out __mod )
+        ? ! __wrote { = compile_error 2 } {}
         ? != g_dbg_enabled 0 {
             : s __out ( nurl_print_buf_stop )
             ( dbg_fix_module_locations __out )
