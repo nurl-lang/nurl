@@ -3509,6 +3509,17 @@ $ `stdlib/core/slice.nu`
 }
 
 // Does the model read images (a Qwen-VL language model: M-RoPE's sections)?
+// T when the model whose metadata is `gg` reads image rows (M-RoPE's
+// sections given: qwen35, qwen4exp) — llm_media_ok before it is loaded.
+@ llm_meta_media_ok Gguf gg → b {
+    : s arch ( gguf_kv_str_or gg `general.architecture` `` )
+    ? | != 0 ( nurl_str_eq arch `qwen35` ) != 0 ( nurl_str_eq arch `qwen4exp` ) {} { ^ F }
+    : String sk ( __lm_key arch `rope.dimension_sections` )
+    : i ski ( gguf_find_kv gg ( string_data sk ) )
+    ? < ski 0 { ^ F } {}
+    ?? ( gguf_kv_at gg ski ) { T a → { ^ >= ( vec_len [i] . a ai ) 3 } F → { ^ F } }
+}
+
 @ llm_media_ok Llm h → b {
     : LlmImpl m ( __lm_take h )
     : b r > ( vec_len [i] . m msec ) 0

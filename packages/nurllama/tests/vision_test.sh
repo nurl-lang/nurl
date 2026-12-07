@@ -12,14 +12,15 @@
 #  token rows the language model gets, and they must match the
 #  reference's:
 #    1. a square PNG (169 tokens)
-#    2. a wide RGBA PNG that is resized to fit the token budget
+#    2. a wide RGBA PNG past the token budget, scaled down to fit it
 #    3. a tiny PNG scaled up to the minimum token count
 #    4. a JPEG — looser: the image package's decoder rounds its IDCT
 #       differently from libjpeg's, so the pixels themselves differ
 #  each the same token grid, relative error and per-row cosine within
 #  bounds.
 #
-#  Needs a CUDA device, a Qwen3-VL-style mmproj GGUF
+#  Both run with one token budget (1024, NURLLAMA_IMAGE_TOKENS for
+#  nurllama). Needs a CUDA device, a Qwen3-VL-style mmproj GGUF
 #  (NURLLAMA_TEST_MMPROJ=/path/to/mmproj-…-BF16.gguf) and python3
 #  (PYTHON=…) with numpy, torch, transformers and Pillow, and gguf-py
 #  (`pip install gguf`, or GGUF_PY=<llama.cpp>/gguf-py). SKIPs without them.
@@ -82,18 +83,25 @@ def scene(W, H, mode="RGB"):
         d.line((k, 0, k + H // 3, H // 5), fill=(250, 250, 250) + ((255,) if mode == "RGBA" else ()), width=2)
     return im
 scene(416, 416).save(f"{w}/square.png")
-scene(1224, 528, "RGBA").save(f"{w}/wide.png")
+scene(2448, 1056, "RGBA").save(f"{w}/wide.png")
 scene(40, 30).save(f"{w}/tiny.png")
 scene(640, 480).save(f"{w}/photo.jpg", quality=92)
 PY
 
+BUDGET=1024
+# (no CUDA device: a skip, not four failures — any other error fails below)
+if ! NURLLAMA_IMAGE_TOKENS=$BUDGET "$WORK/nurllama" vision-embed "$MM" "$WORK/tiny.png" "$WORK/probe.f32" >/dev/null 2>"$WORK/probe.err" &&
+   grep -q "needs a CUDA device" "$WORK/probe.err"; then
+    echo "  SKIP (no CUDA device: $(tail -1 "$WORK/probe.err"))"; exit 0
+fi
+
 echo "[2/2] vision-embed against transformers"
 check() {  # name file rel_max cos_min
     local nm="$1" img="$2"
-    if ! "$WORK/nurllama" vision-embed "$MM" "$img" "$WORK/ours.f32" > "$WORK/ours.txt" 2> "$WORK/ours.err"; then
+    if ! NURLLAMA_IMAGE_TOKENS=$BUDGET "$WORK/nurllama" vision-embed "$MM" "$img" "$WORK/ours.f32" > "$WORK/ours.txt" 2> "$WORK/ours.err"; then
         bad "$nm: vision-embed failed: $(tail -1 "$WORK/ours.err")"; return
     fi
-    if ! CUDA_VISIBLE_DEVICES="" GGUF_PY="${GGUF_PY:-}" "$PY" tests/vision_ref.py "$MM" "$img" "$WORK/ref.f32" > "$WORK/ref.txt" 2> "$WORK/ref.err"; then
+    if ! CUDA_VISIBLE_DEVICES="" GGUF_PY="${GGUF_PY:-}" "$PY" tests/vision_ref.py "$MM" "$img" "$WORK/ref.f32" "$BUDGET" > "$WORK/ref.txt" 2> "$WORK/ref.err"; then
         bad "$nm: reference failed: $(tail -1 "$WORK/ref.err")"; return
     fi
     local r
@@ -118,7 +126,7 @@ PY
     case "$r" in ok*) ok "$nm: ${r#ok }";; *) bad "$nm: $r";; esac
 }
 check "square PNG" "$WORK/square.png" 1e-4 0.9999
-check "wide RGBA PNG, resized to the budget" "$WORK/wide.png" 1e-4 0.9999
+check "wide RGBA PNG, scaled down to the budget" "$WORK/wide.png" 1e-4 0.9999
 check "tiny PNG, scaled up to the minimum" "$WORK/tiny.png" 1e-4 0.9999
 check "JPEG (decoders round apart)" "$WORK/photo.jpg" 5e-2 0.95
 

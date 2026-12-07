@@ -642,7 +642,8 @@ NUL bytes and at most 256 KiB — any other file is attached all the same,
 and the model learns only its name, type and size. A PNG or JPEG goes to
 a model that has a vision projector as an image it sees (see *Images*);
 any other model learns only its name. Pictures and video are shown in the
-conversation. A remote session's files reach the agent the same way.
+conversation. A remote session's files reach the agent as text the same
+way; a PNG or JPEG among them reaches it only by name, type and size.
 
 **Light and dark.** The page follows the system's theme; the ◐ button in
 the bar picks light or dark instead (☀ / ☾; a third click goes back to
@@ -859,7 +860,8 @@ NURL_STDLIB=../.. ../../nurl.sh tests/history_test.nu /tmp/ht && /tmp/ht   # the
 ./tests/qwen4_test.sh    # qwen4exp: a tiny random checkpoint against HF transformers (PYTHON=… with torch + transformers, LLAMA_CPP=…,
                          # QWEN4_TOKENIZER_DIR=… holding Qwen4's tokenizer.json + tokenizer_config.json, or NURL_NET_TESTS=1 with curl to fetch them)
 ./tests/quant_mv_test.sh # every quant type's device matvec, GEMM (split along K too) and grouped expert GEMM, on every CUDA device
-./tests/vision_test.sh   # the vision tower against HF transformers (NURLLAMA_TEST_MMPROJ=…, PYTHON=… with torch + transformers, GGUF_PY=…)
+./tests/vision_test.sh   # the vision tower against HF transformers: a CUDA device, NURLLAMA_TEST_MMPROJ=…, PYTHON=… with numpy, torch,
+                         # Pillow and transformers, and gguf-py (GGUF_PY=<llama.cpp>/gguf-py when it is not installed)
 ```
 
 ## Built on

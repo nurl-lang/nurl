@@ -389,7 +389,7 @@ $ `kernels.nu`
 // The size an image of w × h is resized to (HF's smart_resize for Qwen-VL,
 // as llama.cpp's mtmd does it): each side rounded (half to even) to a
 // multiple of 32, then scaled down or up by one factor until the pixels
-// fit the token budget. [width, height].
+// fit the token budget — and the final grid held to it. [width, height].
 @ vis_size Vis v i w i h → ( Vec i ) {
     : i fac * . v ps . v merge
     : f fd # f fac
@@ -412,9 +412,36 @@ $ `kernels.nu`
     }
     ? < hb fac { = hb fac } {}
     ? < wb fac { = wb fac } {}
+    // (the rounding, the clamp and an extreme aspect ratio can leave the
+    // grid outside the budget — a tiny one, or 32 × 8192: it gives up a
+    // row or a column until it fits, and gains one while it is short and
+    // one fits, each time the one that keeps the image's shape best; a
+    // grid already in range is left as it is)
+    : ~ i gw / wb fac
+    : ~ i gh / hb fac
+    ~ > * gw gh . v max_tok {
+        ? == gw 1 { = gh - gh 1 } {
+            ? | == gh 1 <= ( __vis_skew - gw 1 gh w h ) ( __vis_skew gw - gh 1 w h ) { = gw - gw 1 } { = gh - gh 1 }
+        }
+    }
+    : ~ b grow T
+    ~ & grow < * gw gh . v min_tok {
+        : b ca <= * + gw 1 gh . v max_tok
+        : b cb <= * gw + gh 1 . v max_tok
+        ? & ca | ! cb <= ( __vis_skew + gw 1 gh w h ) ( __vis_skew gw + gh 1 w h ) { = gw + gw 1 } {
+            ? cb { = gh + gh 1 } { = grow F }
+        }
+    }
     : ~ ( Vec i ) o ( vec_new [i] )
-    ( vec_push [i] o wb ) ( vec_push [i] o hb )
+    ( vec_push [i] o * gw fac ) ( vec_push [i] o * gh fac )
     ^ o
+}
+
+// How far a grid of gw × gh is from an image of w × h's shape: 1 the same,
+// more the further (either way).
+@ __vis_skew i gw i gh i w i h → f {
+    : f r / # f * gw h # f * gh w
+    ^ ? > r 1.0 r / 1.0 r
 }
 
 // The token grid of an image of w × h: [tokens across, tokens down].

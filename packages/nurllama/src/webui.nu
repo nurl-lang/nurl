@@ -87,8 +87,9 @@
   .conv span { flex:1; overflow:hidden; text-overflow:ellipsis; }
   .conv i { font-style:normal; color:var(--muted); flex:none; font-size:13px; }
   .conv small { color:var(--muted); flex:none; font-size:11px; max-width:70px; overflow:hidden; text-overflow:ellipsis; }
-  .conv .del { visibility:hidden; border:none; background:none; color:var(--muted); cursor:pointer; padding:0 4px; }
-  .conv:hover .del { visibility:visible; }
+  .conv .del { opacity:0; border:none; background:none; color:var(--muted); cursor:pointer; padding:0 4px; }
+  .conv:hover .del, .conv .del:focus-visible { opacity:1; }
+  .linkbtn { border:none; background:none; padding:0; font:inherit; color:var(--accent); text-decoration:underline; cursor:pointer; }
   .conv:hover { background:var(--hover); } .conv.active { background:var(--active); color:var(--strong); }
   .conv span.live { flex:none; }
   .live { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--muted); flex:none; }
@@ -224,7 +225,7 @@
   /* ── small screens: the sidebar slides in, the bar is icons ── */
   #menubtn, #scrim { display:none; }
   .ico { display:none; }
-  @media (hover:none) { .conv .del { visibility:visible; } .actions { opacity:1; } }
+  @media (hover:none) { .conv .del { opacity:1; } .actions { opacity:1; } }
   @media (max-width: 760px) {
     body { height:100dvh; }
     #side { position:fixed; left:0; top:0; bottom:0; width:min(84vw,300px); z-index:35; transform:translateX(-100%); transition:transform .22s ease; box-shadow:0 0 30px var(--shadow); }
@@ -879,7 +880,7 @@
       d.style.paddingLeft = (16 + Math.min(depth, 4) * 14) + "px";
       if (c.parent_id >= 0) { var ic = el("i", "", "⎇"); ic.title = "A branch"; d.appendChild(ic); }
       d.appendChild(el("span", "", c.title || "New chat"));
-      var x = el("button", "del", "×"); x.title = "Delete";
+      var x = el("button", "del", "×"); x.type = "button"; x.title = "Delete";
       x.onclick = async function (ev) {
         ev.stopPropagation(); if (busy) return;
         if (!confirm("Delete this conversation?" + (kids[c.id] ? " Its branches stay." : ""))) return;
@@ -1145,7 +1146,7 @@
       d.appendChild(el("span", "", remName(s)));
       d.appendChild(el("small", "", st === "working" ? "working" : st === "closed" ? "closed" : ago(s.updated)));
       d.title = (s.client || "ncode") + " · " + s.cwd + " · " + s.model + " · " + st;
-      var x = el("button", "del", "×"); x.title = "Delete";
+      var x = el("button", "del", "×"); x.type = "button"; x.title = "Delete";
       x.onclick = function (ev) { ev.stopPropagation(); remDelete(s.id); };
       d.appendChild(x);
       d.onclick = function () { if (!busy) openRem(s.id); };
@@ -1208,7 +1209,7 @@
       (st === "closed" ? "closed: ncode left this session, or was disconnected" : st === "away" ? "ncode is not answering (away?)" : st === "working" ? "working" : "connected — write below");
     if (st !== "closed") {
       b.appendChild(document.createTextNode(" · "));
-      var a = el("a", "", "Disconnect"); a.title = "Close the session: ncode stops mirroring it here"; a.onclick = remClose;
+      var a = el("button", "linkbtn", "Disconnect"); a.type = "button"; a.title = "Close the session: ncode stops mirroring it here"; a.onclick = remClose;
       b.appendChild(a);
     }
     return b;

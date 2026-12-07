@@ -75,6 +75,7 @@ $ `weblog.nu`
 : i REM_NONE 0  // no such open session of this browser's
 : i REM_FULL -1  // the agent has not taken its inbox: try again later
 : i REM_STALE -2  // an answer to a question the agent no longer asks
+: i REM_FAIL -3  // the history could not delete it: still there, closed (try again)
 
 : RemSess {
     i id
@@ -709,9 +710,10 @@ $ `weblog.nu`
 
 // The owner `guid` ends session `id`: it closes as the agent's own close
 // closes it — the agent's next push or poll finds no session and stops
-// mirroring — and with `drop` it is gone too, from the list and from the
-// history (rows a failed delete leaves are deleted by the next open, as an
-// eviction's are). REM_NONE when it is not this browser's.
+// mirroring — and with `drop` it is gone too, from the history and then
+// from the list. REM_NONE when it is not this browser's; REM_FAIL when the
+// history could not delete it — it stays, closed, for its owner to delete
+// again (a restart brings it back closed, never deleted in part).
 @ rem_end i id s guid b drop → i {
     : ~ RemList st ( locked_take [RemList] g_rem )
     : ~ i at -1
@@ -736,19 +738,19 @@ $ `weblog.nu`
     = . x ask_id 0
     = . x ask_text ( string_new )
     = . x ver + . x ver 1
+    : ~ b failed F
     ? drop {
         // (only one whose rows exist has rows to delete: see rem_open)
-        ? & ( hist_open_p ) ! . x evicted {
-            ? ( hist_rem_drop id ) {} { ( vec_push [i] . st gone id ) }
-        } {}
-        = . x evicted T
-    } { ( __rem_save x ) }
+        ? & ( hist_open_p ) ! . x evicted { = failed ! ( hist_rem_drop id ) } {}
+        ? failed {} { = . x evicted T }
+    } {}
+    ? | ! drop failed { ( __rem_save x ) } {}
     ( locked_restore [RemSess] h x )
-    ? drop {
+    ? & drop ! failed {
         ?? ( vec_remove [( Locked RemSess )] . st list at ) { T _d → {} F → {} }
     } {}
     ( locked_restore [RemList] g_rem st )
-    ^ REM_SENT
+    ^ ? failed REM_FAIL REM_SENT
 }
 
 // ── persistence ─────────────────────────────────────────────────────

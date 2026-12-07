@@ -331,10 +331,12 @@ $ `deps/hub/src/hub.nu`
             // the chat style comes from the model's own metadata
             : ~ i style CHAT_PLAIN
             : ~ i tfmt TOOLS_JSON
+            : ~ b media F
             ?? ( model_meta ( string_data path ) ) {
                 T gg → {
                     = style ( chat_style_of gg )
                     = tfmt ( chat_tool_fmt_of gg )
+                    = media ( llm_meta_media_ok gg )
                 }
                 F _e → {}
             }
@@ -349,17 +351,19 @@ $ `deps/hub/src/hub.nu`
             // when one has room (loaded first, so a model that spreads out
             // sees what is left), else on the model's — its memory then
             // comes off the context
+            // (none looked for when the model reads no images: an unrelated
+            // mmproj beside it takes nothing off its context)
             : ~ String mmdisp ( string_new )
-            : ?String mmp ( __api_mmproj name path mmdisp )
+            : ?String mmp ? media ( __api_mmproj name path mmdisp ) @ ?String { F }
             : ~ b vis_done F
             ?? mmp {
                 T mp → {
                     : i need ( vis_reserve ( string_data mp ) ( vis_max_tokens ) )
                     : GpuKit sk ( llm_spare_kit + need 268435456 )
-                    ? ( gk_ok sk ) {
-                        = vis_done T
-                        ( __api_vis_open sk T mp mmdisp )
-                    } { ( llm_set_reserve need ) }
+                    // (a spare device that cannot take it after all: the
+                    // model's device, its memory off the context)
+                    ? ( gk_ok sk ) { = vis_done ( __api_vis_open sk T mp mmdisp ) } {}
+                    ? vis_done {} { ( llm_set_reserve need ) }
                 }
                 F → {}
             }
@@ -500,12 +504,13 @@ $ `deps/hub/src/hub.nu`
         ( weblog ( string_data nm ) )
         ^
     }
-    ( __api_vis_open ( llm_kit m ) ( llm_warp m ) mp disp )
+    : b _ok ( __api_vis_open ( llm_kit m ) ( llm_warp m ) mp disp )
     ( __api_vis_check m )
 }
 
-// The projector at `mp` onto `kit` as the vision tower (logged).
-@ __api_vis_open GpuKit kit b warp String mp String disp → v {
+// The projector at `mp` onto `kit` as the vision tower (logged); T when
+// it loaded.
+@ __api_vis_open GpuKit kit b warp String mp String disp → b {
     ?? ( vis_open kit warp ( string_data mp ) ) {
         T v → {
             : String lm ( string_from `vision: ` )
@@ -515,10 +520,12 @@ $ `deps/hub/src/hub.nu`
             ( string_push_int lm . v max_tok ) ( string_push_str lm ` tokens an image` )
             ( weblog ( string_data lm ) )
             ( locked_set [? Vis] g_api_vis @ ?Vis { T v } )
+            ^ T
         }
         F e → {
             : String fm ( string_from `vision projector not loaded: ` ) ( string_push_str fm ( string_data e ) )
             ( weblog ( string_data fm ) )
+            ^ F
         }
     }
 }
@@ -1603,6 +1610,20 @@ $ `deps/hub/src/hub.nu`
     ^ r
 }
 
+// Why prompt `ids` cannot carry `nimg` images ("" it can): one image
+// placeholder each (a prompt without images may spell any).
+@ __api_pad_check Tok t ( Vec i ) ids i nimg → String {
+    ? == nimg 0 { ^ ( string_new ) } {}
+    : i pad ( __api_pad_id t )
+    : ~ i np 0
+    : ~ i k 0
+    ~ < k ( vec_len [i] ids ) { ? == ( vec_at [i] ids k ) pad { = np + np 1 } {} = k + k 1 }
+    ? == np nimg { ^ ( string_new ) } {}
+    : String em ( string_from `the prompt has ` ) ( string_push_int em np ) ( string_push_str em ` image placeholder(s) for ` )
+    ( string_push_int em nimg ) ( string_push_str em ` image(s)` )
+    ^ em
+}
+
 // The tokens the images take in a prompt beyond their placeholders, each
 // read through the vision tower now (the memo keeps them for the
 // generation that follows; under g_api_gen). Negative: an image could not
@@ -1683,15 +1704,10 @@ $ `deps/hub/src/hub.nu`
         ^ ( string_new )
     } {}
     ? ( llm_media_ok m ) {} { ^ ( string_from `this model cannot see images` ) }
+    : String pe ( __api_pad_check t ids nimg )
+    ? > ( string_len pe ) 0 { ^ pe } {}
     : i pad ( __api_pad_id t )
-    : ~ i np 0
     : ~ i k 0
-    ~ < k ( vec_len [i] ids ) { ? == ( vec_at [i] ids k ) pad { = np + np 1 } {} = k + k 1 }
-    ? != np nimg {
-        : String em ( string_from `the prompt has ` ) ( string_push_int em np ) ( string_push_str em ` image placeholder(s) for ` )
-        ( string_push_int em nimg ) ( string_push_str em ` image(s)` )
-        ^ em
-    } {}
     : ~ ( Vec u ) rows ( vec_new [u] )
     : ~ ( Vec i ) grid ( vec_new [i] )
     : ~ ( Vec i ) hs ( vec_new [i] )
@@ -2508,10 +2524,9 @@ $ `deps/hub/src/hub.nu`
 }
 
 // ollama's `images` of `mo` (base64 strings): to `imgs`, a placeholder each
-// into `out`. (One that does not decode is left out: ollama's own answer to
-// it is a 400 before the model runs, which a missing image then gets from
-// __api_media's count.)
-@ __ollama_images Json mo inout String out inout ( Vec ( Vec u ) ) imgs → v {
+// into `out`. One that does not decode refuses the request (why; "" none
+// did), as ollama answers it with a 400 before the model runs.
+@ __ollama_images Json mo inout String out inout ( Vec ( Vec u ) ) imgs → String {
     ?? ( json_obj_get mo `images` ) {
         T ia → {
             ? ( json_is_arr ia ) {
@@ -2519,9 +2534,19 @@ $ `deps/hub/src/hub.nu`
                 ~ < k ( json_arr_len ia ) {
                     ?? ( json_arr_get ia k ) {
                         T iv → {
-                            ? ( json_is_str iv ) {
-                                ? == 0 ( string_len ( __api_img_data ( json_str_data iv ) imgs ) ) { ( string_push_str out API_IMG_MARK ) } {}
+                            // (one that is not an image refuses the request:
+                            // answered without it, the reply would be about
+                            // the others only)
+                            : ~ String e ( string_from `not a base64 string` )
+                            ? ( json_is_str iv ) { = e ( __api_img_data ( json_str_data iv ) imgs ) } {}
+                            ? > ( string_len e ) 0 {
+                                : String m ( string_from `images[` )
+                                ( string_push_int m k )
+                                ( string_push_str m `]: ` )
+                                ( string_push_str m ( string_data e ) )
+                                ^ m
                             } {}
+                            ( string_push_str out API_IMG_MARK )
                         }
                         F → {}
                     }
@@ -2531,13 +2556,16 @@ $ `deps/hub/src/hub.nu`
         }
         F → {}
     }
+    ^ ( string_new )
 }
 
-// The ollama fields of `j` into `rq`.
-@ __ollama_parse Json j inout GenReq rq → v {
+// The ollama fields of `j` into `rq`; why the request is refused ("" it
+// is not).
+@ __ollama_parse Json j inout GenReq rq → String {
     ? == . rq proto API_OLLAMA_GEN {
         : ~ String gp ( string_new )
-        ( __ollama_images j gp . rq images )
+        : String ie ( __ollama_images j gp . rq images )
+        ? > ( string_len ie ) 0 { ^ ie } {}
         ( string_push_str gp ( string_data ( __api_str j `prompt` `` ) ) )
         = . rq prompt gp
     } {
@@ -2552,7 +2580,8 @@ $ `deps/hub/src/hub.nu`
                             : String role ( __api_str mo `role` `user` )
                             // (ollama's `images`, base64: before the text)
                             : ~ String content ( string_new )
-                            ( __ollama_images mo content . rq images )
+                            : String ie ( __ollama_images mo content . rq images )
+                            ? > ( string_len ie ) 0 { ^ ie } {}
                             ( string_push_str content ( string_data ( __api_str mo `content` `` ) ) )
                             ( vec_push [ChatMsg] msgs ( _api_chat_msg ( string_data role ) content mo `thinking` ) )
                         }
@@ -2578,6 +2607,7 @@ $ `deps/hub/src/hub.nu`
         T o → { ?? ( json_obj_get o `stop` ) { T sv → { ( __api_stops sv . rq stops ) } F → {} } }
         F → {}
     }
+    ^ ( string_new )
 }
 
 // ── the stream hook: every generating route ─────────────────────────
@@ -2671,7 +2701,10 @@ $ `deps/hub/src/hub.nu`
                 ( string_push_str . rq prompt ( string_data . rq prefill ) )
             } {}
         } {}
-    } { ( __ollama_parse j rq ) }
+    } {
+        : String operr ( __ollama_parse j rq )
+        ? > ( string_len operr ) 0 { ^ ( __api_error_chunked c proto 400 ( string_data operr ) `` ) } {}
+    }
     // a chat prompt that ends inside <think> (GLM's) leaves the reply
     // reasoning from its first token (the loaded model's dialect)
     = . rq style g_api_style
@@ -2921,6 +2954,9 @@ $ `deps/hub/src/hub.nu`
 // Diffusion models denoise a block; others sample autoregressively.
 @ __web_gen_reply Llm m ( Vec i ) ids i npredict f temp i seed → String {
     ( __api_prefix_clear )
+    // (no image of an earlier request stays on the shared model: a text
+    // prompt over its positions would read its rows)
+    : b _m ( llm_set_media m ( vec_new [i] ) ( vec_new [u] ) )
     : Tok t ( Tok_share ( llm_tok m ) )
     : String out ( string_new )
     ? > ( vec_len [i] ids ) ( llm_n_ctx m ) { ^ out } {}
@@ -3369,9 +3405,17 @@ $ `deps/hub/src/hub.nu`
         T m → {
             : Tok t ( Tok_share ( llm_tok m ) )
             : ~ String ierr ( string_new )
+            : ( Vec i ) pids ( tok_encode t ( string_data prompt ) T )
+            // (an image placeholder typed into the text: refused before the
+            // turn is stored, so it can be sent again with its files)
+            : String pe ( __api_pad_check t pids ( vec_len [( Vec u )] imgs ) )
+            ? > ( string_len pe ) 0 {
+                ( string_push_str pe ` — the text spells an image placeholder (<|image_pad|>); take it out` )
+                ^ ( __api_error_chunked c API_WEB 400 ( string_data pe ) `` )
+            } {}
             : i extra ( __api_img_extra m imgs ierr )
             ? < extra 0 { ^ ( __api_error_chunked c API_WEB 400 ( string_data ierr ) `` ) } {}
-            ? >= + extra ( vec_len [i] ( tok_encode t ( string_data prompt ) T ) ) ( llm_n_ctx m ) {
+            ? >= + extra ( vec_len [i] pids ) ( llm_n_ctx m ) {
                 ^ ( __api_error_chunked c API_WEB 400 `this message (with its files) does not fit in the model's context — shorten it, send fewer files, or start a new chat` `context_length_exceeded` )
             } {}
         }
@@ -3472,9 +3516,16 @@ $ `deps/hub/src/hub.nu`
 // A PNG or JPEG file's bytes (what the vision tower reads)?
 @ __web_is_image ( Vec u ) b → b {
     : i n ( vec_len [u] b )
-    ? & >= n 8 & == ( vec_at [u] b 0 ) 137 == ( vec_at [u] b 1 ) 80 { ^ T } {}
-    ? & >= n 3 & == ( vec_at [u] b 0 ) 255 == ( vec_at [u] b 1 ) 216 { ^ T } {}
+    ? & >= n 8 & == ( vec_at [u] b 0 ) 137 & == ( vec_at [u] b 1 ) 80 & == ( vec_at [u] b 2 ) 78 == ( vec_at [u] b 3 ) 71 { ^ T } {}
+    ? & >= n 3 & == ( vec_at [u] b 0 ) 255 & == ( vec_at [u] b 1 ) 216 == ( vec_at [u] b 2 ) 255 { ^ T } {}
     ^ F
+}
+
+// T when an upload of type `mime` may be an image: an image type, or one
+// that says nothing (an upload sent without a Content-Type) — its bytes
+// decide (__web_is_image).
+@ __web_may_be_image s mime → b {
+    ^ | | != 0 ( nurl_str_starts mime `image/` ) == 0 ( nurl_str_len mime ) != 0 ( nurl_str_eq mime `application/octet-stream` )
 }
 
 // The same, `vision` on: a PNG or JPEG goes to `imgs`, its placeholder
@@ -3494,7 +3545,7 @@ $ `deps/hub/src/hub.nu`
                                 : String fpath ( path_join ( string_data ( __web_uploads_dir ) ) ( string_data . ha file ) )
                                 : ~ ? String txt @ ?String { F }
                                 : ~ b seen F
-                                ? & vision != 0 ( nurl_str_starts ( string_data . ha mime ) `image/` ) {
+                                ? & vision ( __web_may_be_image ( string_data . ha mime ) ) {
                                     ?? ( read_file_bytes ( string_data fpath ) ) {
                                         T bs → {
                                             ? ( __web_is_image bs ) {
@@ -4354,6 +4405,10 @@ $ `deps/hub/src/hub.nu`
     : String guid ( __web_guid req resp )
     : i r ( rem_end ( __rem_id ps ) ( string_data guid ) T )
     ? == r REM_NONE { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
+    ? == r REM_FAIL {
+        ( weblog `a remote session could not be deleted: the history refused` )
+        ^ ( response_text 500 `{"error":"the session could not be deleted (it is closed) — try again"}\n` )
+    } {}
     ( weblog `a browser deleted a remote session` )
     ^ ( __web_json resp `{"ok":true}` )
 }

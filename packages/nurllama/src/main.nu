@@ -927,12 +927,21 @@ $ `stdlib/core/slice.nu`
                 T pth → {
                     // keep the user's own name when the store can resolve it
                     // (so the UI and /api echo `qwen3-4b`, not a blob path);
-                    // a hub ref needs the fetched path
+                    // a hub ref too once hub has it — its repository and
+                    // revision find the model's vision projector in hub's
+                    // cache; anything else needs the fetched path
                     ?? ( nl_resolve root ( string_data marg ) ) {
                         T sp → {
                             = mdef ( string_from ( string_data marg ) )
                         }
-                        F → { = mdef pth }
+                        F → {
+                            : ~ b keep F
+                            ?? ( hub_path ( string_data marg ) ) {
+                                T hp → { = keep != 0 ( nurl_str_eq ( string_data hp ) ( string_data pth ) ) }
+                                F → {}
+                            }
+                            = mdef ? keep ( string_from ( string_data marg ) ) pth
+                        }
                     }
                 }
                 F → {
