@@ -31,6 +31,7 @@ public import B.ChaCha
 public import B.Gcm
 public import B.Mlkem
 public import B.RsaMont
+public import B.Tls
 
 @[expose] public section
 
@@ -99,4 +100,8 @@ the output as it was (`B/Mlkem.lean`). B25: RSA's Montgomery rows: the row
 kernels zero only part of their `2 n + 1`-limb scratch, and every row reads
 only limbs written before it, stores its carry where no earlier row's sum
 lies, and leaves `[0, 2 n)` written; the generic multiply overwrites a q
-digit only once no later column reads it (`B/RsaMont.lean`). -/
+digit only once no later column reads it (`B/RsaMont.lean`). B26: TLS's socket
+hand-offs, against any kernel that answers at most the count asked: the
+record writes, over one buffer or a head and a body, hand it only ranges of
+their buffers and stop, and the kTLS read commits and copies only cells
+the receive wrote (`B/Tls.lean`). -/
