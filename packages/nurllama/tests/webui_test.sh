@@ -34,7 +34,12 @@
 #       its id, secret, owner, events and un-acknowledged inbox, a ?v=
 #       from before gets the events again, a closed one stays closed, an
 #       evicted one is not back, and no id is given out twice; the agent
-#       reopens a closed session (its secret only) with its owner and events
+#       reopens a closed session (its secret only) with its owner and events;
+#       the browser that owns a session disconnects the agent (POST
+#       /web/remote/:id/close: its pushes and polls end, the transcript
+#       stays) and deletes it (DELETE /web/remote/:id: gone from the list,
+#       not reopened, not back after a restart); another browser can do
+#       neither
 #    6. /?nl_client=ID moves a browser's session (a malformed id does not)
 #  With a model (NURLLAMA_TEST_GGUF=/path/to/chat-model.gguf):
 #    4. a text attachment reaches the model: it answers from the file; a
@@ -281,6 +286,25 @@ ro=$(curl -s -X POST -H "X-Remote-Secret: $s4" "$base/remote/$r4/reopen")
     && [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Remote-Secret: $s4" -d '{"busy":false}' "$base/remote/$r4/push")" = 200 ] \
     && [ "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Remote-Secret: $s4" "$base/remote/$r4/poll?wait=0")" = 200 ] \
     && ok "… with its events, and push and poll work again" || bad "reopened session"
+# the browser disconnects the agent, then deletes the session
+o5=$(curl -s -X POST -d '{"client":"agent-test"}' "$base/remote/open")
+r5=$(echo "$o5" | jget 'd["id"]'); s5=$(echo "$o5" | jget 'd["secret"]'); c5=$(echo "$o5" | jget 'd["code"]')
+curl -s -b "$WORK/j1" -X POST -d "{\"code\":\"$c5\"}" "$base/web/remote/pair" >/dev/null
+curl -s -o /dev/null -X POST -H "X-Remote-Secret: $s5" -d '{"events":[{"t":"user","text":"five"}],"busy":true,"ask":{"id":4,"text":"ok?"}}' "$base/remote/$r5/push"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j2" -X POST "$base/web/remote/$r5/close")" = 404 ] \
+    && [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j2" -X DELETE "$base/web/remote/$r5")" = 404 ] \
+    && [ "$(curl -s -b "$WORK/j1" "$base/web/remote/$r5" | jget 'd["closed"]')" = False ] \
+    && ok "another browser can neither disconnect nor delete a session" || bad "foreign close/delete"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X POST "$base/web/remote/$r5/close")" = 200 ] \
+    && [ "$(curl -s -b "$WORK/j1" "$base/web/remote/$r5" | jget 'd["closed"] and not d["busy"] and "ask" not in d and [e["text"] for e in d["events"]] == ["five"]')" = True ] \
+    && [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Remote-Secret: $s5" -d '{"busy":true}' "$base/remote/$r5/push")" = 404 ] \
+    && [ "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Remote-Secret: $s5" "$base/remote/$r5/poll?wait=0")" = 404 ] \
+    && ok "the owner disconnects the agent: its pushes and polls end, the transcript stays" || bad "browser close"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X DELETE "$base/web/remote/$r5")" = 200 ] \
+    && [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" "$base/web/remote/$r5")" = 404 ] \
+    && [ "$(curl -s -b "$WORK/j1" "$base/web/remote" | jget '[x for x in d if x["id"] == '"$r5"']')" = "[]" ] \
+    && [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Remote-Secret: $s5" "$base/remote/$r5/reopen")" = 404 ] \
+    && ok "the owner deletes it: gone from the list, and the agent cannot reopen it" || bad "browser delete"
 # the 40 kept: one evicted before a restart is not back after it
 # (41 then: the closed one goes first)
 push2 '{"busy":false}' >/dev/null
@@ -289,6 +313,9 @@ kill "$SRVPID"; wait "$SRVPID" 2>/dev/null
 start_srv
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" "$base/web/remote/$rid")" = 404 ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" "$base/web/remote/$r2")" = 200 ] \
     && ok "an evicted session is not restored (the 40 kept are)" || bad "eviction across a restart"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" "$base/web/remote/$r5")" = 404 ] \
+    && [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Remote-Secret: $s5" "$base/remote/$r5/reopen")" = 404 ] \
+    && ok "a deleted session is not back after a restart" || bad "deleted session restored"
 
 echo "[5/5] chats with a model"
 if [ -z "$MODEL" ]; then

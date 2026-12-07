@@ -1144,6 +1144,9 @@
       d.appendChild(el("span", "", remName(s)));
       d.appendChild(el("small", "", st === "working" ? "working" : st === "closed" ? "closed" : ago(s.updated)));
       d.title = (s.client || "ncode") + " · " + s.cwd + " · " + s.model + " · " + st;
+      var x = el("button", "del", "×"); x.title = "Delete";
+      x.onclick = function (ev) { ev.stopPropagation(); remDelete(s.id); };
+      d.appendChild(x);
       d.onclick = function () { if (!busy) openRem(s.id); };
       box.appendChild(d);
     });
@@ -1180,6 +1183,20 @@
         ". Σ: every request's tokens together — prompts " + fmt(t.prompt || 0) + ", replies " + fmt(t.completion || 0) +
         (t.compressed ? ". Compressed " + t.compressed + " time" + (t.compressed === 1 ? "" : "s") : "") });
   }
+  async function remDelete(id) {
+    if (!confirm("Delete this remote session? ncode is disconnected, and what it said here is gone.")) return;
+    try {
+      await api("DELETE", "/web/remote/" + id);
+      if (remCur === id) newChat();
+      loadRems();
+    } catch (e) { toast("Could not delete: " + e.message, true); }
+  }
+  async function remClose() {
+    var my = remCur;
+    if (my === null || !confirm("Disconnect ncode from this session? It stops mirroring here; the transcript stays.")) return;
+    try { await api("POST", "/web/remote/" + my + "/close"); loadRems(); pollRem(); }
+    catch (e) { toast("Could not disconnect: " + e.message, true); }
+  }
   async function remAnswer(id, yes) {
     try { await api("POST", "/web/remote/" + remCur + "/answer", { id: id, yes: yes }); pollRem(); }
     catch (e) { toast("Could not answer: " + e.message, true); }
@@ -1187,7 +1204,12 @@
   function remBanner(d) {
     var b = el("div", "banner"), st = remState(d);
     b.textContent = (d.client || "ncode") + " · " + d.cwd + " · " + d.model + " · " +
-      (st === "closed" ? "closed: ncode left this session" : st === "away" ? "ncode is not answering (away?)" : st === "working" ? "working" : "connected — write below");
+      (st === "closed" ? "closed: ncode left this session, or was disconnected" : st === "away" ? "ncode is not answering (away?)" : st === "working" ? "working" : "connected — write below");
+    if (st !== "closed") {
+      b.appendChild(document.createTextNode(" · "));
+      var a = el("a", "", "Disconnect"); a.title = "Close the session: ncode stops mirroring it here"; a.onclick = remClose;
+      b.appendChild(a);
+    }
     return b;
   }
   function remEv(e) {

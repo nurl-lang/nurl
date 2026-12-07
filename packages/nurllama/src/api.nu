@@ -3763,6 +3763,30 @@ $ `deps/hub/src/hub.nu`
     ^ ( __web_rem_sent resp ( rem_answer ( __rem_id ps ) ( string_data guid ) ask == yes 1 ) )
 }
 
+// POST /web/remote/:id/close — the browser disconnects the agent: the
+// session closes (ncode stops mirroring it) and its transcript stays.
+@ __web_remote_close HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : i r ( rem_end ( __rem_id ps ) ( string_data guid ) F )
+    ? == r REM_NONE { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
+    ( weblog `a browser disconnected a remote session` )
+    ^ ( __web_json resp `{"ok":true}` )
+}
+
+// DELETE /web/remote/:id — the browser disconnects the agent and deletes
+// the session, its transcript with it.
+@ __web_remote_delete HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    : i r ( rem_end ( __rem_id ps ) ( string_data guid ) T )
+    ? == r REM_NONE { ^ ( response_text 404 `{"error":"no such session"}\n` ) } {}
+    ( weblog `a browser deleted a remote session` )
+    ^ ( __web_json resp `{"ok":true}` )
+}
+
 // Whether an Accept-Encoding takes gzip: listed (or `*`), and not with
 // q=0 (RFC 9110 §12.5.3).
 @ __web_accepts_gzip s a → b {
@@ -3969,6 +3993,8 @@ $ `deps/hub/src/hub.nu`
     ( http_app_get a `/web/remote/:id` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote rq ps ) } )
     ( http_app_post a `/web/remote/:id/say` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_say rq ps ) } )
     ( http_app_post a `/web/remote/:id/answer` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_answer rq ps ) } )
+    ( http_app_post a `/web/remote/:id/close` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_close rq ps ) } )
+    ( http_app_delete a `/web/remote/:id` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_delete rq ps ) } )
     ( http_app_get a `/assets/:name` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_asset rq ps ) } )
     ( http_app_get a `/favicon.svg` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_favicon ) } )
     ( http_app_get a `/favicon.ico` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_favicon ) } )

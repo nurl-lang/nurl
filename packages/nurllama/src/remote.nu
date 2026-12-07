@@ -41,6 +41,9 @@
 //    ( rem_get_json i id s guid i ver )            → String  "" when not this browser's
 //    ( rem_say i id s guid s text Json files s context )  → i  REM_SENT, REM_NONE, REM_FULL
 //    ( rem_answer i id s guid i ask b yes )        → i       … or REM_STALE
+//    ( rem_end i id s guid b drop )                → i       REM_SENT, REM_NONE: the browser
+//                                                            disconnects the agent (drop: and
+//                                                            deletes the session)
 //
 //  The inbox is kept until the agent acknowledges it: every entry has a
 //  `seq`, and a poll that passes `ack` (the last seq the agent took)
@@ -702,6 +705,50 @@ $ `weblog.nu`
     : b _2 ( json_obj_set o `id` ( json_int ask ) )
     : b _3 ( json_obj_set o `yes` ( json_bool yes ) )
     ^ ( __rem_send id guid o ask )
+}
+
+// The owner `guid` ends session `id`: it closes as the agent's own close
+// closes it — the agent's next push or poll finds no session and stops
+// mirroring — and with `drop` it is gone too, from the list and from the
+// history (rows a failed delete leaves are deleted by the next open, as an
+// eviction's are). REM_NONE when it is not this browser's.
+@ rem_end i id s guid b drop → i {
+    : ~ RemList st ( locked_take [RemList] g_rem )
+    : ~ i at -1
+    : ~ i k 0
+    ~ & < at 0 < k ( vec_len [( Locked RemSess )] . st list ) {
+        : ( Locked RemSess ) h ( vec_at [( Locked RemSess )] . st list k )
+        : RemSess x ( locked_take [RemSess] h )
+        ? & == . x id id & > ( string_len . x owner ) 0 != 0 ( nurl_str_eq ( string_data . x owner ) guid ) { = at k } {}
+        ( locked_restore [RemSess] h x )
+        = k + k 1
+    }
+    ? < at 0 {
+        ( locked_restore [RemList] g_rem st )
+        ^ REM_NONE
+    } {}
+    : ( Locked RemSess ) h ( Locked_share [RemSess] ( vec_at [( Locked RemSess )] . st list at ) )
+    : ~ RemSess x ( locked_take [RemSess] h )
+    = . x closed T
+    = . x busy F
+    = . x live ( string_new )
+    = . x think ( string_new )
+    = . x ask_id 0
+    = . x ask_text ( string_new )
+    = . x ver + . x ver 1
+    ? drop {
+        // (only one whose rows exist has rows to delete: see rem_open)
+        ? & ( hist_open_p ) ! . x evicted {
+            ? ( hist_rem_drop id ) {} { ( vec_push [i] . st gone id ) }
+        } {}
+        = . x evicted T
+    } { ( __rem_save x ) }
+    ( locked_restore [RemSess] h x )
+    ? drop {
+        ?? ( vec_remove [( Locked RemSess )] . st list at ) { T _d → {} F → {} }
+    } {}
+    ( locked_restore [RemList] g_rem st )
+    ^ REM_SENT
 }
 
 // ── persistence ─────────────────────────────────────────────────────
