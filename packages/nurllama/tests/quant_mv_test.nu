@@ -263,7 +263,7 @@ $ `src/gemm8.nu`
     : GkBuf sk ( gk_dbuf_new kit ? > nsm 0 * nsm 16384 1 GK_F32 )
     : String what ( string_from ( gguf_type_name gt ) )
     ( string_push_str what ` int8 GEMM batch ` ) ( string_push_int what batch )
-    ? ( lk_g8_ok T w 0 rows cols batch xq ) {} { ( __ok F what ( string_from `lk_g8_ok refused it` ) ) ^ }
+    ? ( lk_g8_ok kit w 0 rows cols batch xq ) {} { ( __ok F what ( string_from `lk_g8_ok refused it` ) ) ^ }
     : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
     : b rec ( lk_gemm8 kit w 0 xb 0 yb 0 rows cols batch xq xd xs T sk nsm F p )
     : b launched & & up ux & rec ( lk_run p )
