@@ -15,8 +15,8 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 23; with none: 8.
-- **Functions in those files**: 1361; named in `formal/B/`: 219.
+- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 24; with none: 7.
+- **Functions in those files**: 1361; named in `formal/B/`: 228.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -37,7 +37,7 @@ function has no model at all.
 | `stdlib/std/channel.nu` | no | 22 | 6 | 16 |
 | `stdlib/std/deque.nu` | yes | 23 | 18 | 5 |
 | `stdlib/std/fs.nu` | yes | 93 | 1 | 92 |
-| `stdlib/std/hash_sha256.nu` | yes | 40 | 0 | 40 |
+| `stdlib/std/hash_sha256.nu` | yes | 40 | 9 | 31 |
 | `stdlib/std/hashmap.nu` | no | 35 | 8 | 27 |
 | `stdlib/std/mlkem.nu` | yes | 61 | 0 | 61 |
 | `stdlib/std/mmap.nu` | yes | 10 | 10 | 0 |
@@ -156,9 +156,9 @@ Not named: `_io_err_of_kind`, `read_file`, `__fs_fopen`, `__write_file_pure`, `w
 
 ## `stdlib/std/hash_sha256.nu`
 
-Named: none.
+Named: `__sha256_transform`, `__sha256_absorb`, `__sha256_absorb_byte`, `__sha256_finish_to`, `sha256_snapshot`, `hmac_sha256_key`, `_hmac_end_to`, `hmac_sha256_mac_in`, `hmac_sha256_pure`.
 
-Not named: `__sha256_rotr`, `__sha256_k_shared`, `__sha256_K`, `__sha256_rnd`, `__sha256_s0x4`, `__sha256_s1x4`, `__sha256_step4`, `__sha256_transform_sw`, `__sha256_blocks_ni`, `__sha256_blocks_ce`, `__sha256_blocks`, `sha256_cpu_tier`, `__sha256_transform`, `Sha256_share`, `Sha256_drop`, `__Sha256_ptr`, `__sha256_iv`, `__sha256_new`, `sha256_init`, `sha256_free`, `sha256_update`, `__sha256_absorb`, `__sha256_absorb_byte`, `__sha256_finish_to`, `__sha256_finish`, `__sha256_digest_to`, `sha256_final`, `sha256_snapshot`, `sha256_pure`, `hmac_sha256_key`, `_hmac_resume`, `_hmac_begin`, `_hmac_absorb`, `_hmac_absorb_byte`, `_hmac_end_to`, `_hmac_words`, `hmac_sha256_mac_in`, `hmac_sha256_mac`, `hmac_sha256_pure`, `sha224_pure`.
+Not named: `__sha256_rotr`, `__sha256_k_shared`, `__sha256_K`, `__sha256_rnd`, `__sha256_s0x4`, `__sha256_s1x4`, `__sha256_step4`, `__sha256_transform_sw`, `__sha256_blocks_ni`, `__sha256_blocks_ce`, `__sha256_blocks`, `sha256_cpu_tier`, `Sha256_share`, `Sha256_drop`, `__Sha256_ptr`, `__sha256_iv`, `__sha256_new`, `sha256_init`, `sha256_free`, `sha256_update`, `__sha256_finish`, `__sha256_digest_to`, `sha256_final`, `sha256_pure`, `_hmac_resume`, `_hmac_begin`, `_hmac_absorb`, `_hmac_absorb_byte`, `_hmac_words`, `hmac_sha256_mac`, `sha224_pure`.
 
 ## `stdlib/std/hashmap.nu`
 

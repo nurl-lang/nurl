@@ -26,6 +26,7 @@ public import B.Mmap
 public import B.RwLock
 public import B.PFile
 public import B.Term
+public import B.Sha256
 
 @[expose] public section
 
@@ -72,4 +73,9 @@ kernel only ranges of its slice; so do the one-shot reads of `fs`, `net` and
 C stores: the termios save, raw switch and restore, the window-size `ioctl`
 and the one-byte `read` store and read only inside their buffers, and the
 restore checks the saved buffer's length first, so a buffer a callee emptied
-is never read (`B/Term.lean`). -/
+is never read (`B/Term.lean`). B21: SHA-256's and HMAC's workspaces, one
+block reached by pointer arithmetic: the regions fit and none overlaps;
+`__sha256_absorb`, `__sha256_absorb_byte` and the padding of
+`__sha256_finish_to` (on the block and on a snapshot's) store only inside
+their regions and keep `blen < 64`; and `hmac_sha256_mac_in` stores the MAC
+only inside `out` (`B/Sha256.lean`). -/
