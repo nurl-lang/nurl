@@ -803,10 +803,10 @@ Not by trusting itself:
   a tiny random checkpoint (`tests/qwen4_ref.py` writes it, llama.cpp's
   converter makes it a GGUF) gives the reference's logits inside the
   sparse-attention budget, past it, far past it and across a prefill
-  chunk, on CUDA and the CPU backend, f32 and q8_0, and its greedy text on
-  CUDA (`tests/qwen4_test.sh`). On the CPU backend the greedy text does not
-  match yet: decoding diverges from the second step on, for qwen35 too
-  (AGORA-1147). The real Qwen4-35B-A3B Q4_K_M gives llama.cpp's
+  chunk, on CUDA and the CPU backend, f32 and q8_0, and its greedy text
+  (`tests/qwen4_test.sh`; greedy text runs on the host's default backend,
+  and `tests/qwen35_test.sh` checks the CPU backend's decode on every
+  host). The real Qwen4-35B-A3B Q4_K_M gives llama.cpp's
   greedy text, a 2980-token prompt with the indexer selecting blocks
   included.
 - ASan/UBSan/LeakSanitizer-clean.
