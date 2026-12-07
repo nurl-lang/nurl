@@ -1,0 +1,7 @@
+### Added
+
+- **formal A2-drop.3b: `vec_truncate`, `vec_clear` and `vec_set` of a `Vec` of destructor values are theorems over the run** (AGORA-1172; `formal/A2/DropCodeRun.lean`). That each dropped element's destructor runs was read off the steps of `letd`'s frame in `formal/CLAIM.md`. Now:
+  - `A2.Dtor.while_runs`: a `while` loop's run is its own steps, each with its marking sweep, and whole runs of the body between them.
+  - `A2.Dtor.trunc_runs`: the truncation's loop runs its elements' frames one after the other, element `k` of the `Vec` as it is each time. A frame whose run panics ends the loop, with the elements not reached still in the `Vec`. `vec_clear` is the truncation to 0.
+  - `A2.Dtor.remove_binds_next`: where the index has one value, the binding step moves that element and nothing else.
+  - `A2.Dtor.set_runs`: `vec_set`'s old element's frame runs to its end before the new value is inserted.

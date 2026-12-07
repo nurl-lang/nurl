@@ -35,7 +35,8 @@ yet dropped still in `x` (its binding's end drains them); nurlc cuts the
 length before it drops (`CLAIM.md`).
 
 Both loops are typed in a context with no live borrow of `x`'s elements,
-which is what a truncation leaves, and leave it as it was.
+which is what a truncation leaves, and leave it as it was. Their runs, each
+element's frame in turn, are theorems in `A2/DropCodeRun.lean` (AGORA-1172).
 -/
 
 namespace A2.Dtor

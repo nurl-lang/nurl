@@ -2492,8 +2492,18 @@ The rules are stricter than nurlc's in these places:
     it; each destructor runs once in both. The body names neither the
     `Vec` nor what the index reads, as `StmtT.withElem` asks, so the
     element goes back where nurlc's never left. That each element's destructor
-    runs is read off the steps of `letd`'s frame; unlike the drain's
-    (`A2.Dtor.drain_runs`), it is no theorem about these forms. Two differences from nurlc's run: nurlc
+    runs is a theorem about these forms, as the drain's is
+    (`A2.Dtor.drain_runs`; AGORA-1172, `A2/DropCodeRun.lean`):
+    `A2.Dtor.trunc_runs` (`vec_clear` is the truncation to 0,
+    `vecClearD_eq`) is the loop's run as its elements' frames' runs,
+    element `k` of the `Vec` as it is each time, each frame run to its
+    end or to a panic that ends the loop with the elements not reached
+    still in the `Vec`; `A2.Dtor.remove_binds_next`, the binding step
+    moves that element and nothing else where the index has one value;
+    `A2.Dtor.set_runs`, `vec_set`'s old element's frame runs to its end
+    before the insert. They are stated where no orphan waits at the
+    loop's own steps, which change no slot; reaps inside an element's
+    frame are part of its run. Two differences from nurlc's run: nurlc
     cuts the length before it drops, so a destructor that reached the
     `Vec` would see it short (none does here: the `Vec` is not lent while
     it drops); and a panic in an element's destructor leaves the loop with
