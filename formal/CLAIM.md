@@ -2412,8 +2412,13 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   `hand_drop_calls`), and the fields' frames' runs are `ends_run` /
   `unwinds_run`; each hand-over in a glue's tail is a forced step
   (`A2.Dtor.letd_var_forced`, `letd_takel_forced`, `letd_taker_forced`,
-  `unpair_forced`). Their composition over a whole glue body is not one
-  theorem.
+  `unpair_forced`), and a glue's tail is one run: its hand-overs, its
+  last statement, then its frames' ends innermost first, each once
+  (`A2.Dtor.glue_tail_runs`); for a struct the whole destructor is one
+  run from its frame's end to its glue's body done
+  (`A2.Dtor.struct_dtor_runs`). The run of each inner frame's end is a
+  premise there (a value's own destructor, `glue_end_calls`, or a
+  drain, `drain_runs`), not one induction over the depth of the value.
   See Agora #542–#544, #609, #611, #616, #632.
 
 The rules are stricter than nurlc's in these places:

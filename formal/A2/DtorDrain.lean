@@ -584,6 +584,145 @@ theorem letd_taker_forced {P : Prog} {m : Mem} {x y : Var} {f : Nat} {s : Stmt} 
   · rintro rfl
     exact Step.letd hx (EvalR.taker hy)
 
+/-! ## A glue's tail and a struct's destructor, each as one run -/
+
+/-- A frame a glue's tail enters: a `letd`'s destructor frame, or one of
+    `unpair`'s two field scopes. -/
+inductive Fr
+  | dtor (x : Var) (f : Nat)
+  | bind (x : Var)
+
+/-- The frame around a statement. -/
+def Fr.wrap : Fr → Stmt → Stmt
+  | .dtor x f, b => .scopeD x f b
+  | .bind x, b => .scope x b
+
+/-- A step lifts through a frame. -/
+theorem Fr.wrap_step {P : Prog} {m m' : Mem} (a : Fr) {s s' : Stmt}
+    (h : Step P m s (.ok m' s')) : Step P m (a.wrap s) (.ok m' (a.wrap s')) := by
+  cases a with
+  | dtor x f => exact Step.scopeDIn h
+  | bind x => exact Step.scopeIn h
+
+/-- `s` under the frames `fs`, the innermost first. -/
+def nestF : List Fr → Stmt → Stmt
+  | [], s => s
+  | a :: fs, s => nestF fs (a.wrap s)
+
+/-- A step lifts through the frames. -/
+theorem nestF_step {P : Prog} {m m' : Mem} :
+    ∀ (fs : List Fr) {s s' : Stmt}, Step P m s (.ok m' s') →
+      Step P m (nestF fs s) (.ok m' (nestF fs s'))
+  | [], _, _, h => h
+  | a :: fs, _, _, h => nestF_step fs (a.wrap_step h)
+
+/-- Frames entered later are outer ones. -/
+theorem nestF_append : ∀ (fs gs : List Fr) (s : Stmt), nestF (fs ++ gs) s = nestF gs (nestF fs s)
+  | [], _, _ => rfl
+  | _ :: fs, gs, _ => nestF_append fs gs _
+
+/-- The entry of a glue's tail: its hand-overs, each a step with its
+    marking sweep and no orphan after it, down to its last statement `u`,
+    under the frames they enter. -/
+inductive EntryRun (P : Prog) : Mem → Stmt → List Fr → Mem → Stmt → Prop
+  | fin {m : Mem} {u : Stmt} : EntryRun P m u [] m u
+  | var {m m' : Mem} {x y : Var} {g : Nat} {k u : Stmt} {v : Val} {fs : List Fr} :
+      m.st y = some ⟨true, some v⟩ → m.st x = none →
+      ¬ Orphan ((m.set y ⟨true, none⟩).set x ⟨true, some v⟩).sweepD →
+      EntryRun P ((m.set y ⟨true, none⟩).set x ⟨true, some v⟩).sweepD k fs m' u →
+      EntryRun P m (.letd x g (.var y) k) (fs ++ [.dtor x g]) m' u
+  | takel {m m' : Mem} {x y : Var} {g : Nat} {k u : Stmt} {v : Val} {fs : List Fr} :
+      m.st y = some ⟨true, some (.inl v)⟩ → m.st x = none →
+      ¬ Orphan ((m.set y ⟨true, none⟩).set x ⟨v.owns, some v⟩).sweepD →
+      EntryRun P ((m.set y ⟨true, none⟩).set x ⟨v.owns, some v⟩).sweepD k fs m' u →
+      EntryRun P m (.letd x g (.takel y) k) (fs ++ [.dtor x g]) m' u
+  | taker {m m' : Mem} {x y : Var} {g : Nat} {k u : Stmt} {v : Val} {fs : List Fr} :
+      m.st y = some ⟨true, some (.inr v)⟩ → m.st x = none →
+      ¬ Orphan ((m.set y ⟨true, none⟩).set x ⟨v.owns, some v⟩).sweepD →
+      EntryRun P ((m.set y ⟨true, none⟩).set x ⟨v.owns, some v⟩).sweepD k fs m' u →
+      EntryRun P m (.letd x g (.taker y) k) (fs ++ [.dtor x g]) m' u
+  | unpair {m m' : Mem} {y x z : Var} {k u : Stmt} {v w : Val} {fs : List Fr} :
+      m.st y = some ⟨true, some (.pair v w)⟩ → m.st x = none → m.st z = none → x ≠ z →
+      ¬ Orphan (((m.set y ⟨true, none⟩).set x ⟨v.owns, some v⟩).set z ⟨w.owns, some w⟩).sweepD →
+      EntryRun P (((m.set y ⟨true, none⟩).set x ⟨v.owns, some v⟩).set z ⟨w.owns, some w⟩).sweepD
+        k fs m' u →
+      EntryRun P m (.unpair y x z k) (fs ++ [.bind z, .bind x]) m' u
+
+/-- **A glue tail's entry is a run** into its last statement, under the
+    frames its hand-overs entered. -/
+theorem entry_runs {P : Prog} {m m' : Mem} {t u : Stmt} {fs : List Fr}
+    (h : EntryRun P m t fs m' u) : Steps P m t (.ok m' (nestF fs u)) := by
+  induction h with
+  | fin => exact .refl
+  | @var _ _ x _ g _ _ _ fs hy hx hno _ ih =>
+    rw [nestF_append]
+    exact .step (Step.letd hx (EvalR.moveOwn hy)) (.done hno)
+      (Steps.liftK (K := fun b => Stmt.scopeD x g b) (fun h => Step.scopeDIn h) ih)
+  | @takel _ _ x _ g _ _ _ fs hy hx hno _ ih =>
+    rw [nestF_append]
+    exact .step (Step.letd hx (EvalR.takel hy)) (.done hno)
+      (Steps.liftK (K := fun b => Stmt.scopeD x g b) (fun h => Step.scopeDIn h) ih)
+  | @taker _ _ x _ g _ _ _ fs hy hx hno _ ih =>
+    rw [nestF_append]
+    exact .step (Step.letd hx (EvalR.taker hy)) (.done hno)
+      (Steps.liftK (K := fun b => Stmt.scopeD x g b) (fun h => Step.scopeDIn h) ih)
+  | @unpair _ _ _ x z _ _ _ _ fs hy hx hz hxz hno _ ih =>
+    rw [nestF_append]
+    exact .step (Step.unpair hy hx hz hxz) (.done hno)
+      (Steps.liftK (K := fun s => Stmt.scope x (Stmt.scope z s))
+        (fun h => Step.scopeIn (Step.scopeIn h)) ih)
+
+/-- The frames' ends, innermost first: a destructor frame's run to its
+    end (its destructor, or its drain), a field scope's end. -/
+inductive EndRunF (P : Prog) : List Fr → Mem → Mem → Prop
+  | nil {m : Mem} : EndRunF P [] m m
+  | cons {a : Fr} {fs : List Fr} {m m1 m2 : Mem} :
+      Steps P m (a.wrap .skip) (.ok m1 .skip) → EndRunF P fs m1 m2 → EndRunF P (a :: fs) m m2
+
+/-- **The frames end innermost first**, each once. -/
+theorem endsF_run {P : Prog} {fs : List Fr} {m m' : Mem} (h : EndRunF P fs m m') :
+    Steps P m (nestF fs .skip) (.ok m' .skip) := by
+  induction h with
+  | nil => exact .refl
+  | @cons a fs _ _ _ hrun _ ih => exact Steps.trans (Steps.liftK (nestF_step fs) hrun) ih
+
+/-- **A glue's tail, as one run** (AGORA-1172): its hand-overs, each into a
+    frame of its own (`entry_runs`; each forced: `letd_var_forced`,
+    `letd_takel_forced`, `letd_taker_forced`, `unpair_forced`), its last
+    statement, then the frames' ends, innermost first, each once
+    (`endsF_run`). -/
+theorem glue_tail_runs {P : Prog} {m m1 m2 m3 : Mem} {t u : Stmt} {fs : List Fr}
+    (he : EntryRun P m t fs m1 u) (hu : Steps P m1 u (.ok m2 .skip)) (hend : EndRunF P fs m2 m3) :
+    Steps P m t (.ok m3 .skip) :=
+  Steps.trans (entry_runs he) (Steps.trans (Steps.liftK (nestF_step fs) hu) (endsF_run hend))
+
+/-- **A struct's destructor, as one run** (AGORA-1172): from its frame's
+    end, through the glue's call and its taking the struct apart
+    (`struct_end_unpairs`), through the glue's tail with every field's
+    frame entered and ended once (`glue_tail_runs`), to the glue's body
+    done, its field scopes and its call's frames left to close. -/
+theorem struct_dtor_runs {P : Prog} {f : Nat} {t : Ty} (h : GlueOK P f t) :
+    ∃ fn y z s, P[f]? = some fn ∧ fn.body = .unpair 0 y z s ∧ s.pureGlue = true ∧
+      ∀ (m : Mem) (x : Var) (a b : Val) {m1 m2 m3 : Mem} {u : Stmt} {fs : List Fr},
+        m.st x = some ⟨true, some (.pair a b)⟩ → m.st m.nv = none →
+        (glueMem m fn x (.pair a b)).st (m.nv + 1 + y) = none →
+        (glueMem m fn x (.pair a b)).st (m.nv + 1 + z) = none → y ≠ z →
+        ¬ Orphan { m with nv := m.nv + 1 }.sweepD → ¬ Orphan (glueMem m fn x (.pair a b)) →
+        ¬ Orphan ((((glueMem m fn x (.pair a b)).set (m.nv + 1) ⟨true, none⟩).set (m.nv + 1 + y)
+            ⟨a.owns, some a⟩).set (m.nv + 1 + z) ⟨b.owns, some b⟩).sweepD →
+        EntryRun P ((((glueMem m fn x (.pair a b)).set (m.nv + 1) ⟨true, none⟩).set (m.nv + 1 + y)
+            ⟨a.owns, some a⟩).set (m.nv + 1 + z) ⟨b.owns, some b⟩).sweepD
+          (s.rename (fun v => m.nv + 1 + v)) fs m1 u →
+        Steps P m1 u (.ok m2 .skip) → EndRunF P fs m2 m3 →
+        Steps P m (.scopeD x f .skip)
+          (.ok m3 (.scope x (glueIn m.nv (.scope (m.nv + 1 + y) (.scope (m.nv + 1 + z) .skip))))) := by
+  obtain ⟨fn, y, z, s, hfn, hb, hg, hrun⟩ := struct_end_unpairs h
+  refine ⟨fn, y, z, s, hfn, hb, hg, fun m x a b _ _ _ _ _ hx hr hy hz hyz h1 h2 h3 he hu hend => ?_⟩
+  exact Steps.trans (hrun m x a b hx hr hy hz hyz h1 h2 h3)
+    (Steps.liftK (K := fun c => Stmt.scope x (glueIn m.nv (.scope (m.nv + 1 + y) (.scope (m.nv + 1 + z) c))))
+      (fun h => Step.scopeIn (glueIn_step (Step.scopeIn (Step.scopeIn h))))
+      (glue_tail_runs he hu hend))
+
 /-! ### A closure's drop method: from the hand-over into the code
 
 A call through a closure package whose code takes its first argument as a

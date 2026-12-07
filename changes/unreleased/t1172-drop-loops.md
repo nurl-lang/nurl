@@ -13,3 +13,4 @@
   - `A2.Dtor.struct_glue_unpairs`: a struct's glue takes its value apart first thing, each field to a binding of its own, and that step is forced (`unpair_forced`).
   - `A2.Dtor.struct_end_unpairs`: a struct's destructor is one run, from its frame's end through the glue's call to its fields bound.
   - `A2.Dtor.letd_var_forced`, `letd_takel_forced`, `letd_taker_forced`: each hand-over in a glue's tail to a `letd` is a forced step.
+  - `A2.Dtor.glue_tail_runs`: a glue's tail is one run: its hand-overs, its last statement, then its frames' ends, innermost first, each once. `A2.Dtor.struct_dtor_runs`: a struct's destructor is one run from its frame's end to its glue's body done.
