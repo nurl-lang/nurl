@@ -306,6 +306,14 @@ example : elabS (irM vsNames (bodyVecS ++ [["let", "2", "use", "c"],
 example : (elabS (irM vsNames (bodyVecS ++ [["let", "2", "use", "c"],
     ["eval", "call", "vec_push__str", "2", "v1", "c"], ["ret", "c"]]) [])).isNone := by decide +kernel
 
+/-- An element of a `Vec` of raw strings read out (`vec_at__str`) is a view
+    of the Vec by its name, whether or not its summary says it views its
+    argument (`rviews=:%0`, as the library's walked body says, AGORA-1114):
+    taken either way, as the translator takes it. -/
+def bodyAtS : SIR := bodyVecS ++ [["let", "2", "call", "vec_at__str", "2", "v1", "c"], ["ret", "c"]]
+example : (elabS (irM vsNames bodyAtS [["sum", "vec_at__str", "2", "rviews=:%0"]])).isSome ∧
+    (elabS (irM vsNames bodyAtS [])).isSome := by decide +kernel
+
 /-- `foreach x v` over a Vec of numbers: a view of the Vec held for the
     loop, each element lent through it (`.sat`), the index stepped first. -/
 def vsEach : SIR := vsVec ++ [["v", "2", "1", "1", "0", "1", "-1", "x", "i64"]]

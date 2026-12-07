@@ -34491,6 +34491,11 @@ unsafe @ origin_guard_retained i root → b {
             ( bck_put `deferred` `1` )
             ( bck_add_word_once `rvcallees` cn )
         } {}
+        // (…and what the value it hands back is read through, g_fn_rcp, once
+        // an Rc's payload has been read in the module: a parked walk asks it
+        // of the callees its rows' source expressions name, so it waits for
+        // the parked ones among them too — `z`, __bck_walk_deferred.)
+        ? != 0 g_rcp_on { ( bck_add_word_once `rcpcallees` cn ) } {}
     } {}
     ( nurl_sym_def syms `__last_call_res_t_llvm__` ( nurl_sym_get2 syms cn `__res_t_llvm` ) )
     ( nurl_sym_def syms `__last_call_res_e_llvm__` ( nurl_sym_get2 syms cn `__res_e_llvm` ) )
@@ -59598,6 +59603,7 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         ( bck_put `stmts` `` )
         ( bck_put `reads` `` )
         ( bck_put `rvcallees` `` )
+        ( bck_put `rcpcallees` `` )
         ( bck_put `pending_kind` `` )
         ( bck_put `pending_fevar` `` )
         ( bck_put `pending_fesx` `` )
@@ -82466,6 +82472,9 @@ unsafe @ __cj_state_at i a → s { ^ ? == a 0 `` # s a }
     // (…and the callees whose g_fn_rviews answer its rows ask for.)
     ( nurl_sym_def g_deferred_bck ( nurl_str_cat `q` ix ) ( nurl_sym_get g_bck `rvcallees` ) )
     ( bck_put `rvcallees` `` )
+    // (…and those whose g_fn_rcp answer they ask, mem_propagate_call_ret_markers.)
+    ( nurl_sym_def g_deferred_bck ( nurl_str_cat `z` ix ) ( nurl_sym_get g_bck `rcpcallees` ) )
+    ( bck_put `rcpcallees` `` )
     ? != 0 ( nurl_str_len g_bck_fn ) {
         ( nurl_sym_def g_fn_vkpend g_bck_fn `1` )
         ( nurl_sym_def g_deferred_bck ( nurl_str_cat `x` g_bck_fn ) ix )
@@ -82509,7 +82518,8 @@ unsafe @ __vbuf_callees s stmts → s {
 
 // Walk parked function `i`, once — after the parked functions whose
 // answers its walk asks (their `bK` rows' g_fn_vkeeps, agora #301; the
-// g_fn_rviews of `q`, #422), so each is final when it is asked. Source
+// g_fn_rviews of `q`, #422; the g_fn_rcp of `z`, #726), so each is final
+// when it is asked. Source
 // order otherwise: a callee defined below its caller is the only one
 // walked out of turn. Functions that ask each other — a recursion, direct
 // or through others: a strongly connected component of the asking, found
@@ -82532,6 +82542,10 @@ unsafe @ __bck_walk_deferred i i → v {
     // own walk, bck_vkeeps_self.)
     : ~ b selfq ( str_contains_word ( nurl_sym_get g_deferred_bck ( nurl_str_cat `q` ix ) ) ( nurl_sym_get g_deferred_bck ( nurl_str_cat `n` ix ) ) )
     : ~ s cs ( __word_union ( __vbuf_callees ( __sym_peek g_deferred_bck ( nurl_str_cat `s` ix ) ) ) ( nurl_sym_get g_deferred_bck ( nurl_str_cat `q` ix ) ) )
+    // (…and, an Rc's payload read in the module, those whose g_fn_rcp its
+    // rows ask, `z`: answered before it asks, not `*` for one parked behind
+    // it.)
+    ? != 0 g_rcp_on { = cs ( __word_union cs ( nurl_sym_get g_deferred_bck ( nurl_str_cat `z` ix ) ) ) } {}
     : ~ s seen ``
     ~ != 0 ( nurl_str_len cs ) {
         : s c ( str_first_word cs ) = cs ( str_skip_word cs )
@@ -95743,6 +95757,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     // closure's own bck_fn_begin clears them, and the enclosing function,
     // parked behind them, must still be walked after them.)
     : ~ s __cl_bck_rvcallees ( nurl_str_cat `` `` )
+    : ~ s __cl_bck_rcpcallees ( nurl_str_cat `` `` )
     // (…and the `~` loops the closure literal sits in: what it does when it
     // runs is checked against them after its body, __iter_closure_effs_check.)
     : ~ s __cl_bck_iterc ( nurl_str_cat `` `` )
@@ -95768,6 +95783,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
         = __cl_bck_warnset ( nurl_sym_get g_bck `warnset` )
         = __cl_bck_deferred ( nurl_sym_get g_bck `deferred` )
         = __cl_bck_rvcallees ( nurl_sym_get g_bck `rvcallees` )
+        = __cl_bck_rcpcallees ( nurl_sym_get g_bck `rcpcallees` )
         = __cl_bck_iterc ( nurl_sym_get g_bck `iter_containers` )
     } {}
     : i __cl_bck_depth g_bck_depth
@@ -95909,6 +95925,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
         ( bck_put `warnset` __cl_bck_warnset )
         ( bck_put `deferred` __cl_bck_deferred )
         ( bck_put `rvcallees` __cl_bck_rvcallees )
+        ( bck_put `rcpcallees` __cl_bck_rcpcallees )
         ( bck_put `iter_containers` __cl_bck_iterc )
     } {}
     = g_bck_iter_live __cl_iter_live

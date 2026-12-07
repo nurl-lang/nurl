@@ -1745,7 +1745,8 @@ def rootId (w : List Nat) : Option Nat := vIdOf (w.takeWhile (· != 47))
     A `let j call string_data …` or `let j call vec_at__str …` adds `j`; so
     does a `let j use vK` of such a `k`. (The translator adds `j` too for a
     call whose summary says its result is lent, `__borrowed`; the subset
-    has no other such call, `letCallOk`: `string_data` is one.) -/
+    has no other such call, `letCallOk`: `string_data` and `vec_at__str`
+    are such.) -/
 def viewVarStep (body : List (List W)) (out : List Nat) : List Nat :=
   body.foldl (fun acc l => match l with
     | kLet :: j :: kCall :: f :: _ =>
@@ -4235,17 +4236,21 @@ def opsOk (l : List W) : Bool :=
             if h == kAgg then decide (n ≤ nops) else n == nops
 
 /-- A `let x call f …` the subset takes: `string_data`, whose result is a
-    view of the text (its summary says so, `ret_unowned=1`); else a call
-    whose summary does not say it lends its result (`__borrowed`), and none
-    named like a view the translator takes it for (`__views_of`'s prefixes)
-    but `slice_from_vec__…` and `vec_at__…`. So the only calls whose result
-    `__view_vars` and `__views_of` take for a view because the summary says
-    so are `string_data`'s, which both take for one by name too. -/
+    view of the text (its summary says so, `ret_unowned=1`), and
+    `vec_at__str`, raw text held in the Vec (its summary says it views
+    its argument, `rviews=:%0`, once the library's body is walked,
+    AGORA-1114); else a call whose summary does not say it lends its
+    result (`__borrowed`), and none named like a view the translator takes
+    it for (`__views_of`'s prefixes) but `slice_from_vec__…` and
+    `vec_at__…`. So the only calls whose result `__view_vars` and
+    `__views_of` take for a view because the summary says so are
+    `string_data`'s and `vec_at__str`'s, which both take for one by name
+    too. -/
 def letCallOk (tops : List (List W)) (l : List W) : Bool :=
   match l with
   | kLet :: _ :: kCall :: f :: _ =>
     let fb := wordOf f
-    fb == stringDataB ||
+    fb == stringDataB || fb == vecAtStrB ||
       (!(viewOutB.any (prefixN · fb) && !prefixN sliceFromVecB fb) && !borrowedB (sumOf tops f))
   | _ => true
 
