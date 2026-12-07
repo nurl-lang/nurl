@@ -45,18 +45,63 @@ theorem EntryWeaker.trans {E1 E2 E3 : Entry} (h1 : EntryWeaker E1 E2) (h2 : Entr
     exact ⟨h3d, h12.trans h23⟩
 
 theorem Weaker.refl {Γ : Ctx} (h : CtxWF Γ) (hn : NameWF Γ) : Weaker Γ Γ := by
-  refine ⟨fun v => ⟨Iff.rfl, fun E E' h1 h2 => ?_⟩, h, hn⟩
+  refine ⟨fun v => ⟨Iff.rfl, fun E E' h1 h2 => ?_⟩, h, hn,
+    fun v E hv _ _ d hd _ => Or.inl ⟨E, hv, hd⟩⟩
   rw [h1] at h2; cases h2; exact EntryWeaker.refl E
 
 theorem Weaker.trans {Γ1 Γ2 Γ3 : Ctx} (h1 : Weaker Γ1 Γ2) (h2 : Weaker Γ2 Γ3) : Weaker Γ1 Γ3 := by
-  refine ⟨fun v => ⟨(h1.1 v).1.trans (h2.1 v).1, fun E E' e1 e3 => ?_⟩, h2.2⟩
-  cases e2 : Γ2 v with
-  | none => exact absurd e2 (by rw [← (h1.1 v).1, e1]; simp)
-  | some E2 => exact ((h1.1 v).2 E E2 e1 e2).trans ((h2.1 v).2 E2 E' e2 e3)
+  refine ⟨fun v => ⟨(h1.1 v).1.trans (h2.1 v).1, fun E E' e1 e3 => ?_⟩, h2.2.1, h2.2.2.1,
+    fun v E3 h3 hl hn d hd hnm => ?_⟩
+  · cases e2 : Γ2 v with
+    | none => exact absurd e2 (by rw [← (h1.1 v).1, e1]; simp)
+    | some E2 => exact ((h1.1 v).2 E E2 e1 e2).trans ((h2.1 v).2 E2 E' e2 e3)
+  · -- AGORA-1077: what the middle context held is the first's, or reaches
+    -- nothing back there, and so in the last (the same borrowed parameters)
+    have hfix : ∀ p Ep, Γ3 p = some Ep → Ep.mode = .rootb → Γ2 p = some Ep := fun p Ep hp hm => by
+      cases e2 : Γ2 p with
+      | none => exact absurd ((h2.1 p).1.mp e2) (by rw [hp]; simp)
+      | some E2 =>
+        have hwe := (h2.1 p).2 E2 Ep e2 hp
+        rw [hwe.fixed (Or.inl (by rw [← hwe.mode]; exact hm))]
+    rcases h2.2.2.2 v E3 h3 hl hn d hd hnm with ⟨E2, e2, hd2⟩ | hX
+    · have hwe := (h2.1 v).2 E2 E3 e2 h3
+      have hn2 : E2.ty ≠ .int ∨ E2.mode = .rootb := by rw [← hwe.ty, ← hwe.mode]; exact hn
+      rcases h1.2.2.2 v E2 e2 (hwe.live hl).1 hn2 d hd2 hnm with h | hX
+      · exact Or.inl h
+      · exact Or.inr (hX.of_rootb hfix)
+    · exact Or.inr hX
 
 theorem Weaker.wf {Γ Γ' : Ctx} (h : Weaker Γ Γ') : CtxWF Γ' := h.2.1
 
-theorem Weaker.names {Γ Γ' : Ctx} (h : Weaker Γ Γ') : NameWF Γ' := h.2.2
+theorem Weaker.names {Γ Γ' : Ctx} (h : Weaker Γ Γ') : NameWF Γ' := h.2.2.1
+
+/-- A weaker context's borrowed parameters are the stronger's. -/
+theorem Weaker.rootb_same {Γ Γ' : Ctx} (h : Weaker Γ Γ') :
+    ∀ p Ep, Γ' p = some Ep → Ep.mode = .rootb → Γ p = some Ep := fun p Ep hp hm => by
+  cases e : Γ p with
+  | none => exact absurd ((h.1 p).1.mp e) (by rw [hp]; simp)
+  | some E =>
+    have hwe := (h.1 p).2 E Ep e hp
+    rw [hwe.fixed (Or.inl (by rw [← hwe.mode]; exact hm))]
+
+/-- AGORA-1077: a weaker context reaches no binding from itself where the
+    stronger one reaches none (`NoSelf.of_new`). -/
+theorem Weaker.noSelf {Γ Γ' : Ctx} (h : Weaker Γ Γ') (hs : NoSelf Γ) : NoSelf Γ' :=
+  hs.of_new h.rootb_same (fun v E' hv hl => by
+    cases e : Γ v with
+    | none => exact absurd ((h.1 v).1.mp e) (by rw [hv]; simp)
+    | some E =>
+      have hwe := (h.1 v).2 E E' e hv
+      exact ⟨E, rfl, (hwe.live hl).1, hwe.ty.symm, hwe.mode.symm⟩) h.2.2.2
+
+/-- AGORA-1159: ... and holds no dependency rooted at itself where the
+    stronger holds none. -/
+theorem Weaker.noSelfDep {Γ Γ' : Ctx} (h : Weaker Γ Γ') (hs : NoSelfDep Γ) : NoSelfDep Γ' := by
+  intro v E' hv hl hn d hd hnm
+  rcases h.2.2.2 v E' hv hl hn d hd hnm with ⟨E, hE, hdE⟩ | hX
+  · have hwe := (h.1 v).2 E E' hE hv
+    exact hs v E hE (hwe.live hl).1 (by rw [← hwe.ty, ← hwe.mode]; exact hn) d hdE hnm
+  · exact hX.1
 
 theorem Weaker.get {Γ Γ' : Ctx} (h : Weaker Γ Γ') {v : Var} {E : Entry} (hv : Γ v = some E) :
     ∃ E', Γ' v = some E' ∧ EntryWeaker E E' := by
@@ -343,6 +388,7 @@ theorem MInv.weaker {m : Mem} {Γ Γ' : Ctx} (hi : MInv m Γ) (hw : Weaker Γ Γ
     obtain ⟨E, hE, hwe⟩ := hw.get' hv
     rw [hwe.mode]; exact hi.noRegion v E hE
   wf := hw.wf
+  noSelf := hw.noSelf hi.noSelf
   fresh := hi.fresh.weaker hw
   rootbLive p E' hp hm := by
     obtain ⟨E, hE, hwe⟩ := hw.get' hp

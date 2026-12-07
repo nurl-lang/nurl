@@ -510,25 +510,25 @@ theorem Redex.plug {s r : Stmt} {K : Stmt → Stmt} (hR : Redex s K r) {P : Prog
     intro ξ Γ F Δ ht hi
     generalize hS : Stmt.scopeD x f s = S at ht hi
     induction ht with
-    | scopeD hxE hxF hs hpx hKO hWd hNd hΔd hself hfd _ =>
+    | scopeD hxE hxF hs hpx hKO hWd hNd hΔd hself hfd hsd _ =>
       cases hS
       have hsp' : (K r').spine = s.spine := by rw [Redex.spine_eq h hsp, ← Redex.eq h]
       obtain ⟨Ex, tx, hx, hmo, hrest⟩ := hxE
       exact StmtT.scopeD ⟨Ex, tx, hx, hmo, hrest⟩ hxF
         (ih hsp hkv hhole _ _ _ _ hs ((Inv.scopeD_iff.mp hi).scopeIn hx (by rw [hmo]; simp))) hpx
-        (by rw [hsp']; exact hKO) hWd hNd hΔd hself hfd
+        (by rw [hsp']; exact hKO) hWd hNd hΔd hself hfd hsd
     | sub hw _ ho ih0 => exact StmtT.sub hw (ih0 hS (hi.weaker hw)) ho
     | _ => cases hS
   | @scopeL k t x s r K h ih =>
     intro ξ Γ F Δ ht hi
     generalize hS : Stmt.scopeL k t x s = S at ht hi
     induction ht with
-    | scopeL hxE hxF hs hpx hKO hWd hNd hfd _ =>
+    | scopeL hxE hxF hs hpx hKO hWd hNd hfd hsd _ =>
       cases hS
       have hsp' : (K r').spine = s.spine := by rw [Redex.spine_eq h hsp, ← Redex.eq h]
       obtain ⟨Ex, hx, hnrb, hty, hdl⟩ := hxE
       exact StmtT.scopeL ⟨Ex, hx, hnrb, hty, hdl⟩ hxF (ih hsp hkv hhole _ _ _ _ hs (hi.scopeLIn hx hnrb)) hpx
-        (by rw [hsp']; exact hKO) hWd hNd hfd
+        (by rw [hsp']; exact hKO) hWd hNd hfd hsd
     | sub hw _ ho ih0 => exact StmtT.sub hw (ih0 hS (hi.weaker hw)) ho
     | _ => cases hS
   | @block s r K _ ih =>
@@ -755,6 +755,14 @@ theorem spawn_hole {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hS : Spawn
         (A2.setE (callPost Γ fn args) x (callRes Γ fn args)) :=
       RSetup.PW.weaker (hPW.setE hEW) (CtxWF.add h.postwf hx1 (fun _ _ r hr => h.reswf r hr))
         h.resnames
+        -- (AGORA-1159: a spawn's call changes no argument, so it keeps no
+        -- binding reaching itself)
+        (noSelf_add h.postwf (callPost_noSelf_of hP hc' hi.wf hi.noSelf
+          fun fn' hf' _ _ _ _ _ _ _ i b t hp => by
+            rw [hf] at hf'; cases hf'
+            have hsi := hsk i (List.getElem?_eq_some_iff.mp hp).1
+            rw [(List.getElem?_eq_some_iff.mp hp).2] at hsi; cases hsi)
+          hx1 (fun _ _ r hr => h.reswf r hr)).newNoReach
     have hlast : StmtT P ξ (callPostAux Γ fn args fn.params args 0 Γ) F (.letv x (.expr (.lit 0)) k)
         (exitScope x Δ) :=
       StmtT.letv hsrc hGx hxF (RhsT.expr ExprT.lit) (StmtT.weakenIn hW hk) hpin
@@ -1040,7 +1048,7 @@ theorem spawnFail_ok {P : Prog} {m : Mem} {s : Stmt} (hok : ThreadOK P m s) {K :
   have ht' := hR.plug hsp (fun v h => by simpa [Stmt.killVars] using h) (fun _ Γ0 F0 Δ0 h0 hi0 =>
     StmtT.seq (letcall_src h0)
       (StmtT.panic hi0.wf hi0.names (fun _ => rfl) (fun _ E h => ⟨E, h, rfl, rfl, fun _ => rfl⟩)
-        (DKeep.refl _ _) (DStay.refl _ _) id) h0) _ Γ F Δ ht hi
+        (DKeep.refl _ _) (DStay.refl _ _) id id) h0) _ Γ F Δ ht hi
   have hi' : Inv m Γ F (K (.seq .panic (.letcall x f args k))) :=
     hi.respine hsp' (hR.vars_sub fun v hv => by simpa [Stmt.vars] using hv)
       (hR.catchOK hsp trivial hi.catchOK) (hR.pinOK hsp trivial hi.pinIn) (hR.dtorPinOK hsp trivial hi.dtorIn)

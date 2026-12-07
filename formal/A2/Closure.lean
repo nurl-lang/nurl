@@ -232,6 +232,7 @@ theorem MInv.addRootb {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x
     · simp only [setE, upd_ne _ _ hwx] at hw; exact hi.noRegion w Ew hw
   · exact hi.wf.add hx (fun _ _ r hr => hwf r hr) (fun _ hos => by rw [hm] at hos; cases hos)
       (fun h => by rw [hdt] at h; cases h) (fun h => by rw [hdb] at h; cases h)
+  · exact noSelf_add hi.wf hi.noSelf hx (fun _ _ r hr => hwf r hr)
   · intro p Ep hp hm'
     by_cases hpx : p = x
     · subst hpx
@@ -630,6 +631,11 @@ theorem cleanC_fresh {Γ : Ctx} (h : FreshOK Γ) : FreshOK (cleanC Γ) := by
 theorem MInv.clean {m : Mem} {Γ : Ctx} (hi : MInv m Γ) : MInv m (cleanC Γ) where
   names := cleanC_names hi.names
   fresh := cleanC_fresh hi.fresh
+  noSelf := hi.noSelf.le
+    (fun w E' hw => by
+      obtain ⟨E0, h0, rfl⟩ := cleanC_some hw
+      exact ⟨E0, h0, clean_mode _, fun h => by rwa [clean_live] at h, fun d hd _ => Entry.clean_vdeps_sub hd⟩)
+    (fun w E' hw => by obtain ⟨E0, h0, rfl⟩ := cleanC_some hw; exact ⟨E0, h0, clean_ty _⟩)
   shares v E sl T hv hsl hown hT := by
     obtain ⟨E0, h0, rfl⟩ := cleanC_some hv
     rw [clean_ty]; exact hi.shares v E0 sl T h0 hsl hown hT
@@ -1756,7 +1762,8 @@ theorem weaker_open {Γ : Ctx} {e c x : Var} {Ec : Entry} {te t0 : Ty} {zs : Lis
       d ∈ mutNames Γ (c :: zs))
     (hse : callPost Γ sig (c :: zs) e = none)
     (hwf : CtxWF (setE (callPost Γ sig (c :: zs)) x (recvRes c Ec (callRes Γ sig (c :: zs)))))
-    (hnf : NameWF (setE (callPost Γ sig (c :: zs)) x (recvRes c Ec (callRes Γ sig (c :: zs))))) :
+    (hnf : NameWF (setE (callPost Γ sig (c :: zs)) x (recvRes c Ec (callRes Γ sig (c :: zs)))))
+    (hNS : NoSelf (setE (callPost Γ sig (c :: zs)) x (recvRes c Ec (callRes Γ sig (c :: zs))))) :
     Weaker (exitRoot e ((envE c Ec te cs).path ++ (envE c Ec te cs).held)
         (setE (callPost (setE (cleanC Γ) e (envE c Ec te cs)) fn (e :: zs ++ cs.map (·.1))) x
           (callRes (setE (cleanC Γ) e (envE c Ec te cs)) fn (e :: zs ++ cs.map (·.1)))))
@@ -1867,7 +1874,7 @@ theorem weaker_open {Γ : Ctx} {e c x : Var} {Ec : Entry} {te t0 : Ty} {zs : Lis
       rw [← hits_congr ht0 hm0 hv0]
       exact hMr v E0 h0 (hm0.trans hrbE) d hd)
   rw [← hd, ← hs] at hR
-  refine ⟨fun v => ?_, hwf, hnf⟩
+  refine ⟨fun v => ?_, hwf, hnf, hNS.newNoReach⟩
   by_cases hve : v = e
   · subst hve
     have h1 : exitRoot v ((envE c Ec te cs).path ++ (envE c Ec te cs).held)
@@ -3257,6 +3264,10 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
     have hW := weaker_open (x := x) (te := te) (cs := cs) hi.wf hi.rootbLive hi.noInout hΓe0 hzs hc hlc
       hnint hxe hps hsp hzr hty hown hl hr ho (fun jk h' => (hlends jk h').2) (fun jk h' => (hrholds jk h').2)
       hnz hbl hbr hbo hrb hio hcapW hMr hMc hse hwf hnf'
+      (noSelf_add hw1 (callPost_noSelf hP hcT0 hi.wf hi.noSelf (RootbAnchS.toRS fun p E hp hm =>
+          (hi.anch p E hp hm (by simp [Stmt.spine])).anti fun v hv => by
+            simp only [List.mem_cons] at hv; simp only [Stmt.killVars]; grind))
+        hx1 (fun _ _ => recvRes_roots hi.wf hdm hc hlc hnint hE))
     -- the residual, typed
     have hIn := h.typedIn (ξ := .none) (StmtT.ctxRel hP)
     have hrbT := StmtT.rbind (P := P) (ξ := .none) hΓ'e rfl rfl

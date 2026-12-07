@@ -101,8 +101,11 @@ theorem NameWF.unheld {Γ : Ctx} (h : NameWF Γ) : NameWF (unheldC Γ) := by
 
 /-- **Clearing every held-freshness bit is a weakening.** -/
 theorem weaker_unheldC {Γ : Ctx} (hw : CtxWF Γ) (hn : NameWF Γ) : Weaker Γ (unheldC Γ) := by
-  refine ⟨fun v => ⟨unheldC_none.symm, fun E E' h1 h2 => ?_⟩, hw.unheld, hn.unheld⟩
-  rw [unheldC_some h1] at h2; cases h2; exact EntryWeaker.unheld E
+  refine ⟨fun v => ⟨unheldC_none.symm, fun E E' h1 h2 => ?_⟩, hw.unheld, hn.unheld,
+    NewNoReach.of_le fun v E' hv => ?_⟩
+  · rw [unheldC_some h1] at h2; cases h2; exact EntryWeaker.unheld E
+  · obtain ⟨E0, h0, rfl⟩ := unheldC_inv hv
+    exact ⟨E0, h0, fun d hd => by simpa using hd⟩
 
 /-- **A view with the bit off asks nothing of its source.** -/
 theorem RhsT.view_unheld {Γ : Ctx} {F : List Var} {y : Var} {E : Entry} {t : Ty}

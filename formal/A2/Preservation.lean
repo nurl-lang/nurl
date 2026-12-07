@@ -918,8 +918,8 @@ def SrcRel (P : Prog) : Prop :=
     and keeps the context well-formed and what it holds by name valid. -/
 def SrcCase (P : Prog) : Prop :=
   ∀ {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}, StmtT P ξ Γ F s Δ → s.src = true →
-    RootbAnchRS Γ F s.killVars → CtxWF Γ → NameWF Γ → FreshOK Γ →
-    KeepOut Γ Δ [] ∧ CtxWF Δ ∧ NameWF Δ ∧ FreshOK Δ
+    RootbAnchRS Γ F s.killVars → CtxWF Γ → NameWF Γ → FreshOK Γ → NoSelfDep Γ →
+    KeepOut Γ Δ [] ∧ CtxWF Δ ∧ NameWF Δ ∧ FreshOK Δ ∧ NoSelfDep Δ
 
 /-- A borrowed parameter outside the step's scopes was there before,
     unchanged: it keeps its anchors. -/
@@ -1200,7 +1200,7 @@ theorem pres_reap {P : Prog} {Γ Δ : Ctx} {F : List Var} {r : Stmt} (ht : StmtT
     hm.wf hm.names
     (fun E' hE' hv' => by
       simp [setE] at hE'; subst hE'; rw [hEty] at hv'; rw [hvf] at hv'; cases hv')
-    (DSelf.of_dbind fun E' hE' => by simp [setE] at hE'; subst hE'; exact hEdb) hm.fresh
+    (DSelf.of_dbind fun E' hE' => by simp [setE] at hE'; subst hE'; exact hEdb) hm.fresh hm.noSelf.noSelfDep
   rw [exitScope_setE_fresh hwf hΓz] at hfr
   refine ⟨setE Γ m.nv E, StmtT.seq hsrc hfr ht, ?_, Nat.le_succ _, ?_, fun v hv => ?_,
     Z, ?_, ZKeep.refl _ _⟩
@@ -1343,10 +1343,14 @@ theorem pres_unpair {P : Prog} {Γ Δ : Ctx} {F : List Var} {y x z : Var} {s : S
     have hyo : ∀ Ax Bz, ∃ Ey, setE (setE (setE (kill .replace false y Γ) y { E with live := false, dtor := false }) x Ax)
         z Bz y = some Ey ∧ Ey.mode.ownSlot = true := fun _ _ =>
       ⟨{ E with live := false, dtor := false }, by simp [setE, upd_ne _ _ (Ne.symm hxy), upd_ne _ _ (Ne.symm hzy)], hos⟩
+    have hyE : ∀ c, ∀ d ∈ (compE E c).held, d.kind.isName = false → d.root ≠ y := fun _ d hd hnm =>
+      hi.toMInv.noSelf.dir hy hl (Or.inl hτ) (List.mem_append_right _ (compE_held_sub hd)) hnm
     have hi4 := hi3'.bindEvar (x := z) (y := y) (E := compE E b) (by simp [setE]) hy3 (hyo _ _)
+      (fun _ _ => hyE b)
     rw [setE_setE_same, setE_comm hxz] at hi4
     have hi3 := hi4.bindEvar (x := x) (y := y) (E := compE E a) (by simp [setE]) hy3
       ⟨{ E with live := false, dtor := false }, by simp [setE, upd_ne _ _ (Ne.symm hxy), upd_ne _ _ (Ne.symm hzy)], hos⟩
+      (fun _ _ => hyE a)
     rw [setE_setE_same, ← setE_comm hxz] at hi3
     have hrel := post.rel
     have hanch1 := hrel.anchS hanchS
@@ -1530,6 +1534,29 @@ theorem revive_self {Γ : Ctx} {x : Var} {Ex : Entry} (hx : Γ x = some Ex) (hos
   obtain ⟨hdb, hdh, hnm, _⟩ := revive_dep hos hd
   exact h Ex hx hdb hos (Or.inl hn) d (by simp [Entry.vdeps, hos, hdh]) hnm hdx
 
+/-- AGORA-1077: ... so, not lent out and no held anchor, it reaches itself
+    through nothing it keeps. -/
+theorem revive_ne {Γ : Ctx} (hw : CtxWF Γ) {x : Var} {Ex : Entry}
+    (hx : Γ x = some Ex) (hos : Ex.mode.ownSlot = true) (hself : DSelf Γ x) :
+    ∀ d ∈ (Ex.revive x).vdeps, d.root ≠ x := fun d hd he => by
+  obtain ⟨hdb, _, _, _⟩ := revive_dep hos hd
+  have hn : Ex.ty ≠ .int := fun h => by have := hw.view x Ex hx hdb; rw [h] at this; cases this
+  have := List.mem_map_of_mem (f := Dep.root) hd
+  rw [he] at this
+  exact revive_self hx hos hn hself this
+
+/-- AGORA-1077: at the end of `x`'s scope, no live borrowed parameter
+    reaches `x`: the last step of such a reach is out of one outside the
+    spine, whose roots are outside it too (`Inv.pinOut`). -/
+theorem Inv.scope_noReach {m : Mem} {Γ : Ctx} {F : List Var} {x : Var} {k : Stmt}
+    (hi : Inv m Γ F (.scope x k)) (hk : k.spine = []) {Ex : Entry} (hx : Γ x = some Ex)
+    (hxm : Ex.mode ≠ .rootb) {p : Var} :
+    ∀ Ep, Γ p = some Ep → Ep.mode = .rootb → Ep.live = true → ¬ Reaches Γ p x := fun Ep hp hm hl hr => by
+  obtain ⟨q, Eq, hq, hqm, _, d, hd, _, hdx⟩ := hr.last Ep hp hm hl
+  have hqx : q ≠ x := fun h => by subst h; rw [hx] at hq; cases hq; exact hxm hqm
+  exact hi.pinOut q Eq hq hqm (by simp [Stmt.spine, hk, hqx]) d.root (List.mem_map_of_mem hd)
+    (by simp [Stmt.spine, hdx])
+
 /-- A value holds no view into its own tree: what it views through its own
     binding, it views through nothing (A3.1: but a share it holds, as
     `viewAt_not_self` has it). -/
@@ -1571,7 +1598,8 @@ theorem revive_views {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : Entry
     valid (`MInv.armed`). Its type holds no closure, so it holds no name. -/
 theorem MInv.revive {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : Entry} (hx : Γ x = some Ex)
     (hmo : Ex.mode = .own) (hfn : Ex.ty.hasFn = false) (hdbv : Ex.ty.holdsView = true → Ex.dbind = true)
-    {v : Val} (hsl : m.st x = some ⟨true, some v⟩) :
+    {v : Val} (hsl : m.st x = some ⟨true, some v⟩)
+    (hS : ∀ d ∈ (Ex.revive x).vdeps, d.kind.isName = false → NoReachX Γ x d) :
     MInv m (setE Γ x (Ex.revive x)) := by
   obtain ⟨sl0, hsl0, hok0, hslot0⟩ := hi.slot x Ex hx
   rw [hsl] at hsl0; cases hsl0
@@ -1651,6 +1679,8 @@ theorem MInv.revive {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : Entry}
         · simp only [setE, upd_ne _ _ hwx] at hw; exact hi.noRegion w E hw
       wf := ⟨fun w E hw hl hni r hr => ?_, fun w E hw hd hos' hni dep hdd hnm => ?_, fun w E hw ha => ?_,
         fun w E hw hd => ?_⟩
+      noSelf := noSelf_upd hi.noSelf (fun hm => by simp [Entry.revive, hmo] at hm)
+        (fun _ _ d hd hnm => hS d hd hnm)
       rootbLive := fun p E hp hm => ?_
       rootbLt := fun p E hp hm => ?_
       names := ?_
@@ -1789,6 +1819,8 @@ theorem MInv.rearm {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : Entry} (
         · exact hi.noRegion w Ew hw'
       wf := ⟨fun w Ew hw hlw hni r hr => ?_, fun w Ew hw hd hos' hni dep hdd hnm => ?_, fun w Ew hw ha => ?_,
         fun w Ew hw hd => ?_⟩
+      noSelf := noSelf_upd hi.noSelf (fun hm => by simp only at hm; rw [hm] at hos; cases hos)
+        (fun _ _ d hd hnm => noSelf_old hi.noSelf hx hl (Or.inl hnint) hd hnm)
       rootbLive := fun p Ep hp hm => ?_
       rootbLt := fun p Ep hp hm => ?_
       names := fun w Ew hw hlw hnw => ?_
@@ -2099,7 +2131,9 @@ theorem MInv.unwind0 {m m1 : Mem} {Γ : Ctx} {F : List Var} {x : Var} {k : Stmt}
     (hfn : Ex.ty.hasFn = false) (hdbv : Ex.ty.holdsView = true → Ex.dbind = true) (hxk : x ∉ k.spine)
     (hout : ∀ v, v ∉ k.spine → m1.st v = m.st v) (hin : ∀ v ∈ k.spine, m1.st v = none)
     (hh1 : HeapOK m1) (hnv : m1.nv = m.nv) (hsl : m1.st x = some ⟨true, some v0⟩)
-    (hkF : ∀ v ∈ k.spine, v ∉ F) (hblk : m1.blk = m.blk) : MInv m1 (unwindCtx k.spine x Γ) := by
+    (hkF : ∀ v ∈ k.spine, v ∉ F) (hblk : m1.blk = m.blk)
+    (hS : ∀ d ∈ (Ex.revive x).vdeps, d.root ≠ x) :
+    MInv m1 (unwindCtx k.spine x Γ) := by
   have hnx : ∀ p E, Γ p = some E → E.mode = .rootb → p ≠ x := fun p E hp hm h => by
     rw [h, hx] at hp; cases hp; simp [hmo] at hm
   have hanch : ∀ p E, Γ p = some E → E.mode = .rootb → p ∉ k.spine → AnchoredH E F :=
@@ -2219,6 +2253,7 @@ theorem MInv.unwind0 {m m1 : Mem} {Γ : Ctx} {F : List Var} {x : Var} {k : Stmt}
         · obtain ⟨_, E0, h0, hc⟩ := unwindCtx_cases hw hwx
           rcases hc with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact hi.noRegion w E0 h0
       wf := ?_
+      noSelf := ?noSelf
       rootbLive := fun p E hp hm => ?_
       rootbLt := fun p E hp hm => ?_
       names := ?_
@@ -2266,6 +2301,53 @@ theorem MInv.unwind0 {m m1 : Mem} {Γ : Ctx} {F : List Var} {x : Var} {k : Stmt}
     · rw [hwx, hux] at hw; cases hw; simp [Entry.revive, hmo]
     · obtain ⟨_, E0, h0, hc⟩ := unwindCtx_cases hw hwx
       rcases hc with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact hi.noInout w E0 b h0
+  case noSelf =>
+    -- AGORA-1077: the frame's binding, revived, reaches itself through
+    -- nothing (`hS`); the rest is as it was, or dead, or gone
+    have hle : ReachLe (upd (unwindCtx k.spine x Γ) x none) Γ := by
+      intro w E' hw
+      by_cases hwx : w = x
+      · subst hwx; simp [upd] at hw
+      rw [upd_ne _ _ hwx] at hw
+      by_cases hwk : w ∈ k.spine
+      · rw [unwindCtx_sp hwk] at hw; cases hw
+      rw [unwindCtx_other hwk hwx] at hw
+      obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.mp hw
+      unfold unwE; split
+      · exact ⟨E, hE, rfl, fun h => by simp at h, fun d hd _ => hd⟩
+      · exact ⟨E, hE, rfl, id, fun d hd _ => hd⟩
+    have hty : ∀ w E', upd (unwindCtx k.spine x Γ) x none w = some E' → ∃ E, Γ w = some E ∧ E'.ty = E.ty := by
+      intro w E' hw
+      by_cases hwx : w = x
+      · subst hwx; simp [upd] at hw
+      rw [upd_ne _ _ hwx] at hw
+      by_cases hwk : w ∈ k.spine
+      · rw [unwindCtx_sp hwk] at hw; cases hw
+      rw [unwindCtx_other hwk hwx] at hw
+      obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.mp hw
+      exact ⟨E, hE, by unfold unwE; split <;> rfl⟩
+    have heq : upd (upd (unwindCtx k.spine x Γ) x none) x (some (Ex.revive x)) = unwindCtx k.spine x Γ := by
+      funext w
+      by_cases hwx : w = x
+      · subst hwx; rw [upd_same, hux]
+      · rw [upd_ne _ _ hwx, upd_ne _ _ hwx]
+    -- the last step of a reach of `x` is out of a borrowed parameter left
+    -- by the unwind, outside the spine, whose roots are outside it too
+    have hX : ∀ d ∈ (Ex.revive x).vdeps, d.kind.isName = false →
+        NoReachX (upd (unwindCtx k.spine x Γ) x none) x d := fun d hd _ =>
+      ⟨hS d hd, fun Ep hp hm hl hr => by
+        obtain ⟨q, Eq, hq, hqm, _, d', hd', _, hdx⟩ := hr.last Ep hp hm hl
+        have hqx : q ≠ x := fun h => by subst h; simp [upd] at hq
+        rw [upd_ne _ _ hqx] at hq
+        have hqk : q ∉ k.spine := fun h => by rw [unwindCtx_sp h] at hq; cases hq
+        rw [unwindCtx_other hqk hqx] at hq
+        obtain ⟨E0, h0, rfl⟩ := Option.map_eq_some_iff.mp hq
+        rw [unwE_mode] at hqm; rw [unwE_vdeps] at hd'
+        exact hi.pinOut q E0 h0 hqm (by simp [Stmt.spine, hqk, hqx]) d'.root (List.mem_map_of_mem hd')
+          (by simp [Stmt.spine, hdx])⟩
+    have := noSelf_upd (hi.noSelf.le hle hty) (fun hm => by simp [Entry.revive, hmo] at hm)
+      (fun _ _ d hd hnm => hX d hd hnm)
+    rwa [heq] at this
   · refine ⟨fun w E hw hl hn r hr => ?_, fun w E hw hd hos' hn d hdd hnm => ?_, fun w E hw ha => ?_,
       fun w E hw hd => ?_⟩
     · by_cases hwx : w = x
@@ -2404,10 +2486,12 @@ theorem MInv.unwind {m m1 : Mem} {Γ : Ctx} {F : List Var} {x : Var} {k : Stmt} 
     (hfn : Ex.ty.hasFn = false) (hdbv : Ex.ty.holdsView = true → Ex.dbind = true) (hxk : x ∉ k.spine)
     (hout : ∀ v, v ∉ k.spine → m1.st v = m.st v) (hin : ∀ v ∈ k.spine, m1.st v = none)
     (hh1 : HeapOK m1) (hnv : m1.nv = m.nv) (hsl : m1.st x = some ⟨true, some v0⟩)
-    (hkF : ∀ v ∈ k.spine, v ∉ F) (hblk : BlkBack m.blk m1.blk) : MInv m1 (unwindCtx k.spine x Γ) := by
+    (hkF : ∀ v ∈ k.spine, v ∉ F) (hblk : BlkBack m.blk m1.blk)
+    (hS : ∀ d ∈ (Ex.revive x).vdeps, d.root ≠ x) :
+    MInv m1 (unwindCtx k.spine x Γ) := by
   have h0 : MInv { m1 with blk := m.blk } (unwindCtx k.spine x Γ) :=
     MInv.unwind0 (m1 := { m1 with blk := m.blk }) hi hx hmo hfn hdbv hxk hout hin (hi.heap.unback hh1 hblk)
-      hnv hsl hkF rfl
+      hnv hsl hkF rfl hS
   exact h0.grow rfl hh1 (Nat.le_refl _) hblk.1 (hi.toMInv.blocks_back hblk)
 
 /-- What a panic leaves at a destructor's frame `x`: no binding `letd`
@@ -2633,7 +2717,8 @@ theorem pres_unwindD {P : Prog} {Γ Δ1 : Ctx} {F : List Var} {x : Var} {f : Nat
     {Ex : Entry} {tx : Ty} (hx : Γ x = some Ex) (hmo : Ex.mode = .own) (htx : ScopeDTy f tx Ex.ty)
     (hhf : Ex.ty.hasFn = false) (hdtor : DropFnOK P f tx) (hstr : tx.isStruct = true)
     (hxF : x ∉ F) {ξb : Exits} (hs : StmtT P ξb Γ F k Δ1) (hpx : EndOK Δ1 x) (hKO : KeepOut Γ Δ1 k.spine)
-    (hWd : CtxWF Δ1) (hNd : NameWF Δ1) (hFd : FreshOK Δ1) (hdbv : Ex.ty.holdsView = true → Ex.dbind = true)
+    (hWd : CtxWF Δ1) (hNd : NameWF Δ1) (hFd : FreshOK Δ1) (hSd : NoSelfDep Δ1)
+    (hdbv : Ex.ty.holdsView = true → Ex.dbind = true)
     (hself : DSelf Γ x) {m m' : Mem} (hiS : Inv m Γ F (.scope x k)) (hp : Step P m k (.panic m'))
     {v : Val} (hsl : m'.st x = some ⟨true, some v⟩) (Z : Var → List Var) (hz : HeldZ m Γ Z (.scope x k)) :
     ∃ Γ', StmtT P ξ Γ' F (.seq (.scopeD x f .skip) .panic) (exitScope x Δ1) ∧
@@ -2689,7 +2774,8 @@ theorem pres_unwindD {P : Prog} {Γ Δ1 : Ctx} {F : List Var} {x : Var} {f : Nat
         (by rw [← hmd]; rwa [killE_mode] at hos') hvk
       exact ⟨killE .replace false x E2, by simp [exitScope, upd_ne _ _ hvx, A2.kill, h2],
         by rw [killE_dbind]; exact hd2, by rw [killE_mode]; exact hos2⟩
-    refine StmtT.panic hwk.2.1 hwk.2.2 (fun v => ?_) (fun v E hv => ?_) hdkP hdsP (fun _ => FreshOK.exitScope hFd x)
+    refine StmtT.panic hwk.2.1 hwk.names (fun v => ?_) (fun v E hv => ?_) hdkP hdsP (fun _ => FreshOK.exitScope hFd x)
+      (fun _ => hSd.exitScope x)
     · by_cases hvx : v = x
       · rw [hvx]; simp [exitScope]
       · simp only [exitScope, upd_ne _ _ hvx, A2.kill, Option.isSome_map]
@@ -2738,6 +2824,7 @@ theorem pres_unwindD {P : Prog} {Γ Δ1 : Ctx} {F : List Var} {x : Var} {f : Nat
   obtain ⟨hout, hin, hh1, hc1, hnv1, _, hblk1⟩ := panic_unwind hp hiS.heap hiS.cover hkn
   have hkF : ∀ v ∈ k.spine, v ∉ F := hs.spine_F
   have hMu := MInv.unwind hiS hx hmo hhf hdbv hxsp hout hin hh1 hnv1 hsl hkF hblk1
+    (revive_ne hiS.wf hx hos hself)
   have hpinU : EndOK (unwindCtx k.spine x Γ) x := by
     refine ⟨fun p E hp hm d hd _ hdx => ?_, DtorSafe.of_dbind hMu.wf hdbU _ _, hdbU⟩
     obtain ⟨hpx, hpk, h0⟩ := hrbU p E hp hm
@@ -2772,7 +2859,7 @@ theorem pres_unwindD {P : Prog} {Γ Δ1 : Ctx} {F : List Var} {x : Var} {f : Nat
         simp only [setE, upd_same, Option.some.injEq] at hE; subst hE; exact hdbv hv)
       (fun E hE _ _ _ d hd hnm => by
         simp only [setE, upd_same, Option.some.injEq] at hE; subst hE; exact hEaway d hd hnm)
-      hMu'.fresh
+      hMu'.fresh hMu'.noSelf.noSelfDep
     rwa [exitScope_setE_over] at h0
   refine ⟨setE (unwindCtx k.spine x Γ) x (Ex.reviveD x), StmtT.seq rfl hsc hpan, ?_,
     by show m.nv ≤ m'.nv; rw [hnv1]; exact Nat.le_refl _,
@@ -2949,7 +3036,7 @@ theorem exit_post {k e0 : Stmt} {n : Nat} (hs : ExitAt k n e0) {Γ Γp : Ctx} {F
     rw [hrb hm0]
     exact hanchk p E0 h0 hm0 (by rw [← hs.spine]; exact hps)
   have hanchP : RootbAnch Γp F := fun p E hp hm => (hanchPF p E hp hm).toH
-  refine ⟨hwk.2.1, hwk.2.2, fun v E hv hvs => ?_, fun v E' hv => ?_⟩
+  refine ⟨hwk.2.1, hwk.names, fun v E hv hvs => ?_, fun v E' hv => ?_⟩
   · simp only [List.mem_cons, not_or] at hvs
     obtain ⟨hvx, hvs'⟩ := hvs
     obtain ⟨E', h', hm, ht, hrb⟩ := h5.1 v E hv hvs'
@@ -2970,15 +3057,17 @@ theorem exit_post {k e0 : Stmt} {n : Nat} (hs : ExitAt k n e0) {Γ Γp : Ctx} {F
 theorem ExitAt.typed {P : Prog} (hsk : SrcCase P) {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     (ht : StmtT P ξ Γ F s Δ) :
     ∀ {n : Nat} {e : Stmt} {Γ0 : Ctx} {V : List Var}, ExitAt s n e → CtxWF Γ → NameWF Γ → FreshOK Γ →
+      NoSelfDep Γ →
       (∀ p E, Γ p = some E → E.mode = .rootb → p ∉ s.spine → AnchoredS Γ0 E F V) →
       -- (AGORA-1058: the anchors' context has the bindings of the statement's,
       -- with their types: an element's give-back is typed where the exit leaves)
       (∀ v E0, Γ0 v = some E0 → ∃ E, Γ v = some E ∧ E.ty = E0.ty) →
       (∀ v ∈ s.killVars, v ∈ V) → ∀ ξ0 : Exits,
-      ∃ Γp, StmtT P ξ0 Γ F e Γp ∧ ξ.up n Γp ∧ CtxWF Γp ∧ NameWF Γp ∧ KeepOut Γ Γp e.spine ∧ FreshOK Γp := by
+      ∃ Γp, StmtT P ξ0 Γ F e Γp ∧ ξ.up n Γp ∧ CtxWF Γp ∧ NameWF Γp ∧ KeepOut Γ Γp e.spine ∧ FreshOK Γp ∧
+        NoSelfDep Γp := by
   induction ht with
   | sub hw0 _ _ ih =>
-    intro n e Γ0 V he _ _ hf hanch hty0 hV ξ0
+    intro n e Γ0 V he _ _ hf hsd hanch hty0 hV ξ0
     have hanch0 : ∀ p E, _ = some E → E.mode = .rootb → p ∉ _ → AnchoredS Γ0 E _ V := fun p E0 hp hm hps => by
       obtain ⟨E, hE, hwe⟩ := hw0.get' hp
       have hm' : E.mode = .rootb := by rw [← hwe.mode]; exact hm
@@ -2988,24 +3077,25 @@ theorem ExitAt.typed {P : Prog} (hsk : SrcCase P) {ξ : Exits} {Γ : Ctx} {F : L
       obtain ⟨E, hE, hty⟩ := hty0 v E0 h0
       obtain ⟨E', hE', hwe⟩ := hw0.get hE
       exact ⟨E', hE', hwe.ty.trans hty⟩
-    obtain ⟨Γp, h1, h2, h3, h4, h5, h6⟩ := ih he hw0.wf hw0.names (hf.weaker hw0) hanch0 hty1 hV ξ0
-    exact ⟨Γp, h1.weakenIn hw0, Exits.up_weaker (Weaker.refl h3 h4) h2, h3, h4, h5.weaker_left hw0, h6⟩
+    obtain ⟨Γp, h1, h2, h3, h4, h5, h6, h7⟩ := ih he hw0.wf hw0.names (hf.weaker hw0) (hw0.noSelfDep hsd)
+      hanch0 hty1 hV ξ0
+    exact ⟨Γp, h1.weakenIn hw0, Exits.up_weaker (Weaker.refl h3 h4) h2, h3, h4, h5.weaker_left hw0, h6, h7⟩
   | exit hup _ _ _ _ _ _ =>
-    intro n e Γ0 V he hw hn hf _ _ _ ξ0
+    intro n e Γ0 V he hw hn hf hsd _ _ _ ξ0
     cases he
-    exact ⟨_, StmtT.skip, hup, hw, hn, KeepOut.refl0 _, hf⟩
+    exact ⟨_, StmtT.skip, hup, hw, hn, KeepOut.refl0 _, hf, hsd⟩
   | seq _ _ _ iha _ =>
-    intro n e Γ0 V he hw hn hf hanch hty0 hV ξ0
+    intro n e Γ0 V he hw hn hf hsd hanch hty0 hV ξ0
     cases he with
-    | seq ha => exact iha ha hw hn hf hanch hty0 (fun v h => hV v (by simp [Stmt.killVars, h])) ξ0
+    | seq ha => exact iha ha hw hn hf hsd hanch hty0 (fun v h => hV v (by simp [Stmt.killVars, h])) ξ0
   | block _ ih =>
-    intro n e Γ0 V he hw hn hf hanch hty0 hV ξ0
+    intro n e Γ0 V he hw hn hf hsd hanch hty0 hV ξ0
     cases he with
     | block hs =>
-      obtain ⟨Γp, h1, h2, h3, h4, h5, h6⟩ := ih hs hw hn hf hanch hty0 hV ξ0
-      exact ⟨Γp, h1, Exits.blk_up h2, h3, h4, h5, h6⟩
+      obtain ⟨Γp, h1, h2, h3, h4, h5, h6, h7⟩ := ih hs hw hn hf hsd hanch hty0 hV ξ0
+      exact ⟨Γp, h1, Exits.blk_up h2, h3, h4, h5, h6, h7⟩
   | @scope ξ Γ Δ1 F x k hxE hxF _ _ ih =>
-    intro n e Γ0 V he hw hn hf hanch hty0 hV ξ0
+    intro n e Γ0 V he hw hn hf hsd hanch hty0 hV ξ0
     cases he with
     | @scope _ _ e0 _ hs =>
       obtain ⟨Ex, hx, hnrb⟩ := hxE
@@ -3014,12 +3104,12 @@ theorem ExitAt.typed {P : Prog} (hsk : SrcCase P) {ξ : Exits} {Γ : Ctx} {F : L
           simp only [Stmt.spine, List.mem_cons, not_or]
           refine ⟨fun h => ?_, hps⟩
           subst h; rw [hx] at hp; cases hp; exact hnrb hm)
-      obtain ⟨Γp, h1, h2, h3, h4, h5, h6⟩ := ih hs hw hn hf hanchk hty0 (fun v h => hV v (by simp [Stmt.killVars, h])) (ξ0.under x)
+      obtain ⟨Γp, h1, h2, h3, h4, h5, h6, h7⟩ := ih hs hw hn hf hsd hanchk hty0 (fun v h => hV v (by simp [Stmt.killVars, h])) (ξ0.under x)
       obtain ⟨hend, hup⟩ := Exits.under_up h2
       obtain ⟨q1, q2, q3⟩ := exit_post hs hx hxF h3 h4 h5 hend hanchk (hV x (by simp [Stmt.killVars]))
-      exact ⟨_, StmtT.scope ⟨Ex, hx, hnrb⟩ hxF h1 hend, hup, q1, q2, q3, FreshOK.exitScope h6 x⟩
-  | @scopeD ξ Γ Δ1 F x f k hxE hxF _ _ _ _ _ _ hself hfd ih =>
-    intro n e Γ0 V he hw hn hf hanch hty0 hV ξ0
+      exact ⟨_, StmtT.scope ⟨Ex, hx, hnrb⟩ hxF h1 hend, hup, q1, q2, q3, FreshOK.exitScope h6 x, h7.exitScope x⟩
+  | @scopeD ξ Γ Δ1 F x f k hxE hxF _ _ _ _ _ _ hself hfd _ ih =>
+    intro n e Γ0 V he hw hn hf hsd hanch hty0 hV ξ0
     cases he with
     | @scopeD _ _ _ e0 _ hs =>
       obtain ⟨Ex, tx, hx, hmo, hrest⟩ := hxE
@@ -3029,18 +3119,18 @@ theorem ExitAt.typed {P : Prog} (hsk : SrcCase P) {ξ : Exits} {Γ : Ctx} {F : L
           simp only [Stmt.spine, List.mem_cons, not_or]
           refine ⟨fun h => ?_, hps⟩
           subst h; rw [hx] at hp; cases hp; exact hnrb hm)
-      obtain ⟨Γp, h1, h2, h3, h4, h5, h6⟩ := ih hs hw hn hf hanchk hty0 (fun v h => hV v (by simp [Stmt.killVars, h])) (ξ0.underD x)
+      obtain ⟨Γp, h1, h2, h3, h4, h5, h6, h7⟩ := ih hs hw hn hf hsd hanchk hty0 (fun v h => hV v (by simp [Stmt.killVars, h])) (ξ0.underD x)
       obtain ⟨hend, hdb, hup⟩ := Exits.underD_up h2
       obtain ⟨q1, q2, q3⟩ := exit_post hs hx hxF h3 h4 h5 hend hanchk (hV x (by simp [Stmt.killVars]))
-      exact ⟨_, StmtT.scopeD ⟨Ex, tx, hx, hmo, hrest⟩ hxF h1 hend h5 h3 h4 hdb hself h6, hup,
-        q1, q2, q3, FreshOK.exitScope h6 x⟩
+      exact ⟨_, StmtT.scopeD ⟨Ex, tx, hx, hmo, hrest⟩ hxF h1 hend h5 h3 h4 hdb hself h6 h7, hup,
+        q1, q2, q3, FreshOK.exitScope h6 x, h7.exitScope x⟩
   | @give ξ Γ Δ1 Δ F w x k0 k hwF _ _ _ ih _ =>
     -- AGORA-1058: the frame is left around the frames inside; where they end,
     -- the element goes back (`Exits.give`), typed as a source push
-    intro n e Γ0 V he hw hn hf hanch hty0 hV ξ0
+    intro n e Γ0 V he hw hn hf hsd hanch hty0 hV ξ0
     cases he with
     | @give _ _ _ _ e0 _ hs =>
-      obtain ⟨Γp, h1, h2, h3, h4, h5, h6⟩ := ih hs hw hn hf hanch hty0
+      obtain ⟨Γp, h1, h2, h3, h4, h5, h6, h7⟩ := ih hs hw hn hf hsd hanch hty0
         (fun v h => hV v (by simp [Stmt.killVars, h])) (ξ0.give F w x)
       obtain ⟨Δe, hpu, hnix, hup⟩ := Exits.give_up (P := P) h3 h4 h2
       have hanchP : RootbAnchRS Γp F (Stmt.push w x).killVars := by
@@ -3063,8 +3153,8 @@ theorem ExitAt.typed {P : Prog} (hsk : SrcCase P) {ξ : Exits} {Γ : Ctx} {F : L
           rcases hin with h | h
           · exact Or.inl h
           · exact Or.inr (Or.inl h)
-      obtain ⟨hKO, hWd, hNd, hFd⟩ := hsk hpu rfl hanchP h3 h4 h6
-      exact ⟨Δe, StmtT.give hwF h1 hpu hnix, hup, hWd, hNd, h5.trans0 hKO, hFd⟩
+      obtain ⟨hKO, hWd, hNd, hFd, hSd⟩ := hsk hpu rfl hanchP h3 h4 h6 h7
+      exact ⟨Δe, StmtT.give hwF h1 hpu hnix, hup, hWd, hNd, h5.trans0 hKO, hFd, hSd⟩
   | _ => intro n e Γ0 V he; cases he
 
 /-- A weaker context's borrowed parameters are the context's, with the same
@@ -3247,9 +3337,9 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       -- (AGORA-937 B2: the body's killable names are the statement's)
       have hanchx : RootbAnchRS (setE Γ x (lockE t)) F k.killVars :=
         (hanch1.toRS.setE hnrb hx1).anti fun v hv => by simp [Stmt.killVars, hv]
-      obtain ⟨hKOd, hWd, hNd, hFd⟩ := hsk hs hsrc hanchx hm.wf hm.names hm.fresh
+      obtain ⟨hKOd, hWd, hNd, hFd, hSd⟩ := hsk hs hsrc hanchx hm.wf hm.names hm.fresh hm.noSelf.noSelfDep
       refine ⟨setE Γ x (lockE t), StmtT.scopeL ⟨lockE t, by simp [setE], hnrb, lockE_ty t, hdl⟩ hxF hs hpx
-        (by rw [hsp]; exact hKOd) hWd hNd hFd, ?_,
+        (by rw [hsp]; exact hKOd) hWd hNd hFd hSd, ?_,
         by simp, ?_,
         fun v hv => ?_, Z, ?_, ZKeep.refl _ _⟩
       rotate_right
@@ -3346,7 +3436,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       -- (AGORA-937 B2: the body's killable names are the statement's)
       have hanchx : RootbAnchRS (setE Γ1 x E2.arm) F k.killVars :=
         (hanch1.toRS.setE (by simp [Entry.arm, hnrb]) hx1).anti fun v hv => by simp [Stmt.killVars, hv]
-      obtain ⟨hKOd, hWd, hNd, hFd⟩ := hsk hs hsrc hanchx hm.wf hm.names hm.fresh
+      obtain ⟨hKOd, hWd, hNd, hFd, hSd⟩ := hsk hs hsrc hanchx hm.wf hm.names hm.fresh hm.noSelf.noSelfDep
       have hsp : k.spine = [] := src_spine hsrc
       -- ... and stays `letd`'s through the body's typing
       have hΔd : ∀ E', Δ x = some E' → E'.ty.holdsView = true → E'.dbind = true := by
@@ -3371,7 +3461,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         obtain ⟨Er, hEr, _⟩ := out2.wf hnt x (by rw [← hdx]; exact List.mem_map_of_mem hd)
         rw [hx1] at hEr; cases hEr
       refine ⟨setE Γ1 x E2.arm, StmtT.scopeD ⟨E2.arm, t, by simp [setE], hmo2, hsd2, hfn2, hdtor.1.1, hstr⟩ hxF hs hpx
-        (by rw [hsp]; exact hKOd) hWd hNd hΔd hself hFd, ?_, by simp [post.nv], ?_, fun v hv => ?_, Z, ?_,
+        (by rw [hsp]; exact hKOd) hWd hNd hΔd hself hFd hSd, ?_, by simp [post.nv], ?_, fun v hv => ?_, Z, ?_,
         ZKeep.refl _ _⟩
       rotate_right
       · -- (AGORA-937 B4: what the right-hand side yields keeps the frame clause)
@@ -3587,6 +3677,9 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           refine ⟨by rw [Mem.set_st, upd_ne _ _ hyx, hst0, h1], killE .realloc t.holdsView x Ey', ?_,
             by rw [killE_mode]; exact h3⟩
           simp [setE, upd_ne _ _ hyx, A2.kill, h2]
+        (fun ho hl' hn' d hd hnm => PushArg.noRootY hi.toMInv.noSelf.noSelfDep hy hly htyy hpa (htyy ▸ ho) hx1
+          (fun h => hyx h.symm) hl' hn' d
+          (List.mem_append.mpr ((List.mem_append.mp hd).imp id (ownHeld_sub _ _ _ ·))) hnm)
       rwa [setE_setE_same] at hpe
     cases hst with
     | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
@@ -4340,7 +4433,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         simp only [Stmt.spine, List.mem_cons, not_or] at hvs
         obtain ⟨hvs', rest⟩ := hk.2.1 v E' hv hvs.2
         exact ⟨by simp only [Stmt.spine, List.mem_cons, not_or]; exact ⟨hvs.1, hvs'⟩, rest⟩
-  | @scopeL ξ Γ Δ1 F kk t x k hxE hxF hs hpx hKO hWd hNd hFd ihs =>
+  | @scopeL ξ Γ Δ1 F kk t x k hxE hxF hs hpx hKO hWd hNd hFd hSd ihs =>
     intro m m' s' hcd hi hst Z hz
     obtain ⟨Ex, hx, hnrb, hty, hdl⟩ := hxE
     have hxsp : x ∉ k.spine := by
@@ -4401,8 +4494,8 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       -- A3.5's second cut: the give-back fails its crossing check: a panic in
       -- the scope, over the same store and context
       refine ⟨Γ, StmtT.scopeL ⟨Ex, hx, hnrb, hty, hdl⟩ hxF ((StmtT.panic hi.wf hi.names (fun _ => rfl)
-          (fun _ E h => ⟨E, h, rfl, rfl, fun _ => rfl⟩) (DKeep.refl _ _) (DStay.refl _ _) id).weakenOut
-          hi.wf hi.names (skip_inv hs)) hpx hKO hWd hNd hFd,
+          (fun _ E h => ⟨E, h, rfl, rfl, fun _ => rfl⟩) (DKeep.refl _ _) (DStay.refl _ _) id id).weakenOut
+          hi.wf hi.names (skip_inv hs)) hpx hKO hWd hNd hFd hSd,
         hi.respine rfl (fun v hv => by simpa [Stmt.vars] using hv) hi.catchOK trivial ⟨hi.dtorIn.1, trivial⟩,
         Nat.le_refl _, ⟨fun v E hv hvs => ⟨hvs, E, hv, rfl, rfl, fun _ => rfl⟩, fun v E' hv hvs => ⟨hvs, E', hv⟩,
           DKeep.refl _ _⟩, fun _ _ => rfl,
@@ -4450,7 +4543,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       rw [hmo] at hso; simp [Mode.ownSlot] at hso; subst hso
       have hsl' : m'.st x = some ⟨true, some v⟩ := by
         rw [hout x hxsp, hsl0]; rw [hout x hxsp, hsl0] at hsl; cases hsl; simp at hv; rw [hv]
-      exact pres_unwindD hx hmo htx (by rw [hty]; exact hfn) hdrop hstr hxF hs hpx hKO hWd hNd hFd
+      exact pres_unwindD hx hmo htx (by rw [hty]; exact hfn) hdrop hstr hxF hs hpx hKO hWd hNd hFd hSd
         (fun h => by rw [hvx] at h; cases h) hself hiS hp hsl' Z (hz.scopeLIn.scopeOut fun q E hq hmq hqk =>
           hz.reach q E hq hmq _ (by simp [Stmt.under, hqk, Stmt.killVars]))
     | scopeLIn hst' =>
@@ -4458,7 +4551,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk⟩ := ihs hs hcd hi0 hst' Z hz.scopeLIn
       obtain ⟨hxsp', Ex', hx', hm', ht'', _⟩ := hk.1 x Ex hx hxsp
       refine ⟨Γ', StmtT.scopeL ⟨Ex', hx', by rw [hm']; exact hnrb, by rw [ht'']; exact hty,
-          ⟨fun hne => by rw [hm']; exact hdl.1 hne, hdl.2⟩⟩ hxF ht' hpx (hKO.step hk) hWd hNd hFd, ?_, hnv,
+          ⟨fun hne => by rw [hm']; exact hdl.1 hne, hdl.2⟩⟩ hxF ht' hpx (hKO.step hk) hWd hNd hFd hSd, ?_, hnv,
         ⟨?_, ?_, hk.2.2.mono fun v hv h => hv (List.mem_cons_of_mem _ h)⟩, hfz, Z', hz'.scopeLOut (fun q E hq hmq hqk => by
           obtain ⟨h0, hqk0⟩ := hk.rootb_back hq hmq hqk
           rw [hzk q E h0 hmq]
@@ -4502,7 +4595,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         simp only [Stmt.spine, List.mem_cons, not_or] at hvs
         obtain ⟨hvs', rest⟩ := hk.2.1 v E' hv hvs.2
         exact ⟨by simp only [Stmt.spine, List.mem_cons, not_or]; exact ⟨hvs.1, hvs'⟩, rest⟩
-  | @scopeD ξ Γ Δ1 F x f k hxE hxF hs hpx hKO hWd hNd hΔd hself hFd ihs =>
+  | @scopeD ξ Γ Δ1 F x f k hxE hxF hs hpx hKO hWd hNd hΔd hself hFd hSd ihs =>
     intro m m' s' hcd hi hst Z hz
     obtain ⟨Ex, tx, hx, hmo, htx, hhf, hdtor, hstr⟩ := hxE
     have hnrb : Ex.mode ≠ .rootb := by rw [hmo]; simp
@@ -4520,6 +4613,9 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       obtain ⟨E0, h0, hd0, _⟩ := StmtT.dkeep hs (DtorOut.inner hiS.dtorOut hiS.dtorIn.1) hiS.dtorIn.2 x E1 hE1
         hd1 (by rw [hm1, hmo]; rfl) (Or.inl hnint) hxsp
       rw [hx] at h0; cases h0; exact hd0
+    -- AGORA-1077: revived at its end, the binding reaches itself through nothing
+    have hSx : k.spine = [] → ∀ d ∈ (Ex.revive x).vdeps, d.kind.isName = false → NoReachX Γ x d :=
+      fun hk d hd _ => ⟨revive_ne hiS.wf hx hos hself d hd, fun Ep hp hm hl => hiS.scope_noReach hk hx hnrb Ep hp hm hl⟩
     cases hst with
     | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
     | scopeDIn hst' =>
@@ -4532,7 +4628,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         obtain ⟨E0, h0, hd0, hos0, hn0, hsub⟩ := hk.2.2 x E' hE' hd hos hn hxsp'
         exact hself E0 h0 hd0 hos0 hn0 d (hsub d hdd hnm) hnm
       refine ⟨Γ', StmtT.scopeD ⟨Ex', tx, hx', by rw [hm', hmo], by rw [ht'']; exact htx, by rw [ht'', hhf],
-          hdtor, hstr⟩ hxF ht' hpx (hKO.step hk) hWd hNd hΔd hself' hFd, Inv.scopeD_iff.mpr ?_, hnv,
+          hdtor, hstr⟩ hxF ht' hpx (hKO.step hk) hWd hNd hΔd hself' hFd hSd, Inv.scopeD_iff.mpr ?_, hnv,
         ⟨?_, ?_, hk.2.2.mono fun v hv h => hv (List.mem_cons_of_mem _ h)⟩, hfz, Z', hz'.scopeDOut (fun q E hq hmq hqk => by
           obtain ⟨h0, hqk0⟩ := hk.rootb_back hq hmq hqk
           rw [hzk q E h0 hmq]
@@ -4629,7 +4725,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       have hsc : StmtT P ξ (setE Γ x (Ex.revive x)) F (.scope x (.letcall m.nv f [x] .skip)) (exitScope x Γ) := by
         rcases hdtor with ⟨hdt, _⟩ | hg
         · obtain ⟨fn, hfn, hps, _, hro, _, _, _, hthr⟩ : DtorOK P f Ex.ty := by rw [htx']; exact hdt
-          have hm1 := hiS.toMInv.revive hx hmo hhf hdbv hsl
+          have hm1 := hiS.toMInv.revive hx hmo hhf hdbv hsl (hSx rfl)
           -- the destructor's result goes to a fresh variable
           have hxn : x < m.nv := hiS.nvS x (by simp [Stmt.vars])
           have hmr : m.st m.nv = none := by
@@ -4717,7 +4813,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
             · subst hpx'; simp [setE] at hp; subst hp; simp [Entry.revive, hmo] at hm
             · simp only [setE, upd_ne _ _ hpx'] at hp; exact hNoPinΓ.1 p E hp hm d hd hb
           -- Agora #633: the binding views nothing of its own (its scope's end asks it)
-          have hsc := glueCall_typed (ξ := ξ) (hiS.toMInv.revive hx hmo hhf hdbv hsl) (by simp [setE])
+          have hsc := glueCall_typed (ξ := ξ) (hiS.toMInv.revive hx hmo hhf hdbv hsl (hSx rfl)) (by simp [setE])
             (by simp [Entry.revive, hmo]) rfl (fun d hd => (revive_dep hos hd).2.2.1)
             (revive_self hx hos (by rw [htx']; simp) hNoPinΓ.2.2.self) hfn
             (by rw [hps]; simp [Entry.revive, htx']) (by simp [Entry.revive, htx', Ty.owning]) hro hxF hrF hNoPinΓ'
@@ -4736,7 +4832,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
             · simp [exitScope, upd_ne _ _ hwx, A2.kill, setE]
           rw [hex] at hsc
           exact hsc
-      have hm1 := hiS.toMInv.revive hx hmo hhf hdbv hsl
+      have hm1 := hiS.toMInv.revive hx hmo hhf hdbv hsl (hSx rfl)
       -- the destructor's result goes to a fresh variable
       have hxn : x < m.nv := hiS.nvS x (by simp [Stmt.vars])
       have hmr : m.st m.nv = none := by
@@ -4858,7 +4954,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       -- Agora #782: revived for the drain, and still armed if `letd`'s: the
       -- elements still to drain hold what it views
       have hm1 : MInv m (setE Γ x (Ex.reviveD x)) := by
-        have := (hiS.toMInv.revive hx hmo hhf hdbv hsl).reviveD (x := x) (Ex := Ex) (by simp [setE]) hos hdbh
+        have := (hiS.toMInv.revive hx hmo hhf hdbv hsl (hSx rfl)).reviveD (x := x) (Ex := Ex) (by simp [setE]) hos hdbh
         rwa [setE_setE_eq] at this
       -- the destructor's result goes to a fresh variable
       have hxn : x < m.nv := hiS.nvS x (by simp [Stmt.vars])
@@ -4967,7 +5063,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           exact hdbv hv)
         (fun E hE _ _ _ d hd hnm => by
           simp only [setE, upd_same, Option.some.injEq] at hE; subst hE; exact hEaway d hd hnm)
-        (by rw [← hΓ1]; exact hm1.fresh.kill _ _ _)
+        (by rw [← hΓ1]; exact hm1.fresh.kill _ _ _) (by rw [← hΓ1]; exact hm1.noSelf.noSelfDep.kill _ _ _)
       have hex : exitScope x (setE Γ x (Ex.reviveD x)) = exitScope x Γ := by
         funext w
         by_cases hwx : w = x
@@ -5077,7 +5173,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     | scopeDP hp hsl _ | scopeDPDrain hp hsl =>
       -- A2-drop.3b: a panic stops at the frame (Agora #790: of any destructor
       -- value, not only a `Vec`'s): it is left at its end, then the panic goes on
-      exact pres_unwindD hx hmo htx hhf hdtor hstr hxF hs hpx hKO hWd hNd hFd hdbv hself hiS hp hsl Z
+      exact pres_unwindD hx hmo htx hhf hdtor hstr hxF hs hpx hKO hWd hNd hFd hSd hdbv hself hiS hp hsl Z
         (hz.scopeDIn.scopeOut fun q E hq hmq hqk => hz.reach q E hq hmq _ (by simp [Stmt.under, hqk, Stmt.killVars]))
   | @rbind ξ Γ Δ1 F p k Ep hp hm hl hroots hpF hs hrr ihs =>
     intro m m' s' hcd hi hst Z hz
@@ -5124,14 +5220,19 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       · rcases skip_inv hs with rfl | hw
         · exact StmtT.skip
         · refine StmtT.skip.weakenOut hinv.wf hinv.names (Or.inr (hw.exitRoot p (Ep.path ++ Ep.held)
-            (fun d hd => ?_) (fun Ep' h => ?_) (fun d hd b t hk => ?_)))
+            (fun d hd => ?_) (fun Ep' h => ?_) (fun d hd b t hk => ?_) (by
+              -- AGORA-1077: the weaker context reaches no binding from
+              -- itself, nor does the end of `p`'s scope in it
+              obtain ⟨E1, h1, hw1⟩ := hw.get hp
+              rw [hw1.fixed (Or.inl hm)] at h1
+              exact NoSelf.newNoReach ((hw.noSelf hi.noSelf).exitRoot h1 hm hl))))
           rotate_left
           · obtain ⟨E1, h1, hw1⟩ := hw.get hp
             rw [h] at h1; cases h1; rw [hw1.fixed (Or.inl hm), hm]; rfl
           · -- `p` is as it was in the weaker context, which names what it holds
             obtain ⟨E1, h1, hw1⟩ := hw.get hp
             rw [hw1.fixed (Or.inl hm)] at h1
-            exact hw.2.2 p Ep h1 hl (Or.inr hm) d
+            exact hw.names p Ep h1 hl (Or.inr hm) d
               (by simp [Entry.vdeps, hos]; exact List.mem_append.mp hd) b t hk
           have hdv : d.root ∈ roots Ep.vdeps := by
             simp only [roots, Entry.vdeps, hos, Bool.false_eq_true, ↓reduceIte, List.mem_map]
@@ -5284,7 +5385,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       · exact StmtT.skip.weakenOut hi.wf hi.names (Or.inr hw)
     | blockExit he =>
       -- Agora #871: the exit is taken; the frames it leaves run their ends
-      obtain ⟨Γp, h1, h2, -, -, -, -⟩ := ExitAt.typed hsk hk he hi.wf hi.names hi.toMInv.fresh hi.anch (fun _ E h => ⟨E, h, rfl⟩) (fun v hv => hv) ξ
+      obtain ⟨Γp, h1, h2, -, -, -, -, -⟩ := ExitAt.typed hsk hk he hi.wf hi.names hi.toMInv.fresh hi.noSelf.noSelfDep hi.anch (fun _ E h => ⟨E, h, rfl⟩) (fun v hv => hv) ξ
       refine ⟨Γ, h1.weakenOut hi.wf hi.names (Exits.blk_up0 h2),
         hik.respine he.spine he.vars (he.catchOK hik.catchOK) (he.pinOK hik.pinIn) (he.dtorPinOK hik.dtorIn) he.killVars,
         Nat.le_refl _, ⟨fun v E hv hvs => ⟨by rw [he.spine]; exact hvs, E, hv, rfl, rfl, fun _ => rfl⟩,
@@ -5332,14 +5433,14 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         Nat.le_refl _, (CtxRel.refl _).keep rfl rfl, fun _ _ => rfl,
         Z, hz.restmt rfl rfl (fun v hv => by simpa [Stmt.killVars, Expr.vars] using hv)
           (fun c hc => by simp [Stmt.catchFrames] at hc), ZKeep.refl _ _⟩
-  | @loop ξ Γ Δ F k hsrc hb hwf hnw hdom hmode hdk hds hfΔ _ =>
+  | @loop ξ Γ Δ F k hsrc hb hwf hnw hdom hmode hdk hds hfΔ hsΔ _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
     | reap hrs hrk _ => exact pres_reap ht0 hrs hcd hi hrk Z hz
     | loop =>
       -- Agora #871: `while T` runs its body, then itself again
       have hsk : (Stmt.seq k (.loop k)).src = true := by simp [Stmt.src, hsrc]
-      refine ⟨Γ, StmtT.seq hsrc hb (StmtT.loop hsrc hb hwf hnw hdom hmode hdk hds hfΔ),
+      refine ⟨Γ, StmtT.seq hsrc hb (StmtT.loop hsrc hb hwf hnw hdom hmode hdk hds hfΔ hsΔ),
         hi.respine (src_spine hsk) (fun v hv => by simpa [Stmt.vars] using hv) (catchOK_src hsk)
           (PinOK.of_spine_nil (src_spine hsk)) (DtorPinOK.of_spine_nil (src_spine hsk)),
         Nat.le_refl _, (CtxRel.refl _).keep rfl (src_spine hsk), fun _ _ => rfl,

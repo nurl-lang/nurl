@@ -5,4 +5,14 @@
   - at the end of a live borrowed parameter's scope (`NoSelf.exitRoot`), the step a direct, one-step form of the invariant could not take;
   - by a weaker context whose extra dependencies reach nothing back (`NewNoReach`, `NoSelf.of_new`).
 
-  `formal/A2/COUNT_DESIGN.md` records why the invariant belongs in `MInv`, the form `Weaker` must carry, and the work that remains: carrying `NewNoReach` across a call's lift in `A2/Rename.lean`.
+  `formal/A2/COUNT_DESIGN.md` records why the invariant belongs in `MInv`, the form `Weaker` must carry, and how it is carried through calls.
+- **formal A2: the memory invariant now proves that no live binding reaches itself** (AGORA-1159, for AGORA-1077 item 1). `MInv.noSelf` is a field of the invariant, and every step, call and weakening proves it.
+  - `Weaker` has a fourth part, `NewNoReach`: whatever the weaker context holds beyond the stronger reaches nothing back.
+  - The typing carries `NoSelfDep`, the one-step form of the property, through calls, panics, exits, loops and scope ends, and across a call's lift (`formal/A2/Rename.lean`).
+  - The checker in `formal/C/` decides the new premises.
+
+  Two changes make the model refuse more; nurlc is unchanged:
+  - A callee's summary may no longer store an `inout` parameter's view into that same parameter. `FnOK` checks `o.2.1 ≠ o.1` for every `outHolds` entry.
+  - The checker accepts a weakening only when it can show that the extra dependency is rooted elsewhere than its binding.
+
+  `formal/A2/COUNT_DESIGN.md` records the design, and `formal/rules/t1159.md` adds the rules row.

@@ -53,19 +53,19 @@ theorem StmtT.mono {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt} 
   | push a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 => intro ξ' hξ; exact StmtT.push a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14
   | free a0 a1 a2 a3 a4 a5 a6 => intro ξ' hξ; exact StmtT.free a0 a1 a2 a3 a4 a5 a6
   | sub a0 a1 a2 ih0 => intro ξ' hξ; exact StmtT.sub a0 (ih0 hξ) a2
-  | panic a0 a1 a2 a3 a4 a5 a6 => intro ξ' hξ; exact StmtT.panic a0 a1 a2 a3 a4 a5 a6
+  | panic a0 a1 a2 a3 a4 a5 a6 a7 => intro ξ' hξ; exact StmtT.panic a0 a1 a2 a3 a4 a5 a6 a7
   | letrec a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 ih0 => intro ξ' hξ; exact StmtT.letrec a0 a1 a2 a3 a4 a5 a6 a7 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a9
   | unpair a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 ih0 => intro ξ' hξ; exact StmtT.unpair a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 (ih0 (fun _ _ h => ⟨h.1, h.2.1, hξ _ _ h.2.2⟩)) a12 a13 a14 a15 a16 a17
   | callc a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 ih0 => intro ξ' hξ; exact StmtT.callc a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a12 a13 a14
   | catchR a0 a1 a2 a3 a4 a5 ih0 => intro ξ' hξ; exact StmtT.catchR a0 a1 a2 a3 a4 a5
   | letd a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 ih0 => intro ξ' hξ; exact StmtT.letd a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 (ih0 (fun _ _ h => ⟨h.1, h.2.1, hξ _ _ h.2.2⟩)) a11 a12
   | withLock a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 ih0 => intro ξ' hξ; exact StmtT.withLock a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11
-  | scopeL a0 a1 a2 a3 a4 a5 a6 a7 ih0 => intro ξ' hξ; exact StmtT.scopeL a0 a1 a2 a3 a4 a5 a6 a7
+  | scopeL a0 a1 a2 a3 a4 a5 a6 a7 a8 ih0 => intro ξ' hξ; exact StmtT.scopeL a0 a1 a2 a3 a4 a5 a6 a7 a8
   | insert a0 a1 a2 a3 ih0 => intro ξ' hξ; exact StmtT.insert a0 a1 a2 a3
   | withElem a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 ih0 ih1 => intro ξ' hξ; exact StmtT.withElem a0 a1 a2 a3 a4 a5 a6 a7 a8 (ih0 (Exits.give_mono (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩))) a10 a11 a12 a13 a14
   | give a0 a1 a2 a3 ih0 ih1 => intro ξ' hξ; exact StmtT.give a0 (ih0 (Exits.give_mono hξ)) a2 a3
   | callcE a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 ih0 => intro ξ' hξ; exact StmtT.callcE a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a17 a18 a19 a20
-  | scopeD a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 ih0 => intro ξ' hξ; exact StmtT.scopeD a0 a1 (ih0 (fun _ _ h => ⟨h.1, h.2.1, hξ _ _ h.2.2⟩)) a3 a4 a5 a6 a7 a8 a9
+  | scopeD a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 ih0 => intro ξ' hξ; exact StmtT.scopeD a0 a1 (ih0 (fun _ _ h => ⟨h.1, h.2.1, hξ _ _ h.2.2⟩)) a3 a4 a5 a6 a7 a8 a9 a10
   | editB a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a11 a12 a13 => intro ξ' hξ; exact StmtT.editB a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a11 a12 a13
   | editBV a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 => intro ξ' hξ; exact StmtT.editBV a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16
   | takeB a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a11 a12 _ a14 ih0 =>
@@ -74,9 +74,9 @@ theorem StmtT.mono {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt} 
   | takeBV a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 _ a15 ih0 =>
     intro ξ' hξ
     exact StmtT.takeBV a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a15
-  | exit a0 a1 a2 a3 a4 a5 a6 a7 => intro ξ' hξ; exact StmtT.exit (a0.elim (fun h => Or.inl (hξ _ _ h)) (fun ⟨Γ0, hw, h⟩ => Or.inr ⟨Γ0, hw, hξ _ _ h⟩)) a1 a2 a3 a4 a5 a6 a7
+  | exit a0 a1 a2 a3 a4 a5 a6 a7 a8 => intro ξ' hξ; exact StmtT.exit (a0.elim (fun h => Or.inl (hξ _ _ h)) (fun ⟨Γ0, hw, h⟩ => Or.inr ⟨Γ0, hw, hξ _ _ h⟩)) a1 a2 a3 a4 a5 a6 a7 a8
   | block a0 ih0 => intro ξ' hξ; exact StmtT.block (ih0 (fun n _ h => by cases n with | zero => exact h | succ n => exact hξ _ _ h))
-  | loop a0 a1 a2 a3 a4 a5 a6 a7 a8 ih0 => intro ξ' hξ; exact StmtT.loop a0 (ih0 hξ) a2 a3 a4 a5 a6 a7 a8
+  | loop a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 ih0 => intro ξ' hξ; exact StmtT.loop a0 (ih0 hξ) a2 a3 a4 a5 a6 a7 a8 a9
 
 /-- ... so one under no exit holds under any. -/
 theorem StmtT.ofNone {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
@@ -202,9 +202,10 @@ theorem CtxWF.kill {Γ : Ctx} (h : CtxWF Γ) (e : Eff) (hv : Bool) (x : Var) : C
   obtain ⟨Er, hEr, hro⟩ := h.dtor v E hE hd hos hn d hdd hnm
   exact kill_root hEr hro
 
-theorem Weaker.kill {Γ Γ' : Ctx} (hw : Weaker Γ Γ') (e : Eff) (hv : Bool) (x : Var) :
-    Weaker (kill e hv x Γ) (kill e hv x Γ') := by
-  refine ⟨fun v => ⟨?_, fun E E' h1 h2 => ?_⟩, hw.wf.kill e hv x, hw.names.kill e hv x⟩
+theorem Weaker.kill_entries {Γ Γ' : Ctx} (hw : Weaker Γ Γ') (e : Eff) (hv : Bool) (x : Var) :
+    ∀ v, (kill e hv x Γ v = none ↔ kill e hv x Γ' v = none) ∧
+      ∀ E E', kill e hv x Γ v = some E → kill e hv x Γ' v = some E' → EntryWeaker E E' := by
+  refine fun v => ⟨?_, fun E E' h1 h2 => ?_⟩
   · simp only [A2.kill, Option.map_eq_none_iff]; exact (hw.1 v).1
   · simp only [A2.kill] at h1 h2
     cases hE : Γ v with
@@ -229,6 +230,77 @@ theorem NewNoReach.kill {Γ Γ' : Ctx} (h : NewNoReach Γ Γ') (e : Eff) (hv : B
   · exact Or.inl ⟨killE e hv x E, by simp [A2.kill, hE], by rw [killE_vdeps]; exact hdE⟩
   · exact Or.inr (hX.le (ReachLe.kill e hv x Γ'))
 
+/-- AGORA-1077: one binding set on both sides, to an entry that is no live
+    borrowed parameter: what the weaker side held beyond the other reaches
+    nothing back still (a reach past the binding's new entry goes through no
+    borrowed parameter there), given that of the binding's own new
+    dependencies. -/
+theorem NewNoReach.setE {Γ Γ' : Ctx} (h : NewNoReach Γ Γ') {x : Var} {E E' : Entry}
+    (hE' : E'.mode = .rootb → E'.live = false)
+    (hx : E'.live = true → (E'.ty ≠ .int ∨ E'.mode = .rootb) → ∀ d ∈ E'.vdeps, d.kind.isName = false →
+      d ∈ E.vdeps ∨ NoReachX (A2.setE Γ' x E') x d) :
+    NewNoReach (A2.setE Γ x E) (A2.setE Γ' x E') := by
+  intro v E1 hv hl hn d hd hnm
+  by_cases hvx : v = x
+  · subst hvx
+    simp only [A2.setE, upd_same, Option.some.injEq] at hv; subst hv
+    rcases hx hl hn d hd hnm with hd' | hX
+    · exact Or.inl ⟨E, by simp [A2.setE], hd'⟩
+    · exact Or.inr hX
+  · simp only [A2.setE, upd_ne _ _ hvx] at hv
+    rcases h v E1 hv hl hn d hd hnm with ⟨E0, h0, hd0⟩ | hX
+    · exact Or.inl ⟨E0, by simp only [A2.setE, upd_ne _ _ hvx]; exact h0, hd0⟩
+    · refine Or.inr ⟨hX.1, fun Ep hp hm hpl hr => ?_⟩
+      by_cases hrx : d.root = x
+      · rw [hrx] at hp; simp only [A2.setE, upd_same, Option.some.injEq] at hp; subst hp
+        rw [hE' hm] at hpl; cases hpl
+      · simp only [A2.setE, upd_ne _ _ hrx] at hp
+        exact hX.2 Ep hp hm hpl (Reaches.setE_ne hE' hr hrx)
+
+/-- ... and the same entry on both sides. -/
+theorem NewNoReach.setE_same {Γ Γ' : Ctx} (h : NewNoReach Γ Γ') {x : Var} {E : Entry}
+    (hE : E.mode = .rootb → E.live = false) : NewNoReach (A2.setE Γ x E) (A2.setE Γ' x E) :=
+  h.setE hE fun _ _ _ hd _ => Or.inl hd
+
+/-- Reflexivity. -/
+theorem NewNoReach.refl (Γ : Ctx) : NewNoReach Γ Γ :=
+  NewNoReach.of_le fun _ E h => ⟨E, h, fun _ hd => hd⟩
+
+/-- AGORA-1077: what a context held at a scope's end it held before. -/
+theorem NewNoReach.of_exitScope {Γ Γ' : Ctx} {x : Var} (h : NewNoReach (exitScope x Γ) Γ') :
+    NewNoReach Γ Γ' := by
+  intro v E' hv hl hn d hd hnm
+  rcases h v E' hv hl hn d hd hnm with ⟨E, hE, hdE⟩ | hX
+  · refine Or.inl ?_
+    by_cases hvx : v = x
+    · subst hvx; simp [A2.exitScope] at hE
+    · simp only [A2.exitScope, upd_ne _ _ hvx, A2.kill] at hE
+      obtain ⟨E0, h0, rfl⟩ := Option.map_eq_some_iff.mp hE
+      exact ⟨E0, h0, by rw [killE_vdeps] at hdE; exact hdE⟩
+  · exact Or.inr hX
+
+/-- ... and a dead entry set on the weaker side holds nothing new. -/
+theorem NewNoReach.setE_dead {Γ Γ' : Ctx} (h : NewNoReach Γ Γ') {x : Var} {E' : Entry}
+    (hl : E'.live = false) : NewNoReach Γ (A2.setE Γ' x E') := by
+  intro v E1 hv hl1 hn d hd hnm
+  by_cases hvx : v = x
+  · subst hvx; simp only [A2.setE, upd_same, Option.some.injEq] at hv; subst hv
+    rw [hl] at hl1; cases hl1
+  · simp only [A2.setE, upd_ne _ _ hvx] at hv
+    rcases h v E1 hv hl1 hn d hd hnm with hE | hX
+    · exact Or.inl hE
+    · refine Or.inr ⟨hX.1, fun Ep hp hm hpl hr => ?_⟩
+      have hE' : E'.mode = .rootb → E'.live = false := fun _ => hl
+      by_cases hrx : d.root = x
+      · rw [hrx] at hp; simp only [A2.setE, upd_same, Option.some.injEq] at hp; subst hp
+        rw [hl] at hpl; cases hpl
+      · simp only [A2.setE, upd_ne _ _ hrx] at hp
+        exact hX.2 Ep hp hm hpl (Reaches.setE_ne hE' hr hrx)
+
+theorem Weaker.kill {Γ Γ' : Ctx} (hw : Weaker Γ Γ') (e : Eff) (hv : Bool) (x : Var) :
+    Weaker (kill e hv x Γ) (kill e hv x Γ') :=
+  ⟨hw.kill_entries e hv x, hw.wf.kill e hv x, hw.names.kill e hv x, hw.2.2.2.kill e hv x⟩
+
 /-- At the end of `x`'s scope, what held `x` by name has ended. -/
 theorem NameWF.exitScope {Γ : Ctx} (h : NameWF Γ) (x : Var) : NameWF (exitScope x Γ) := by
   intro v E' hv' hl hn
@@ -251,8 +323,15 @@ theorem NameWF.exitScope {Γ : Ctx} (h : NameWF Γ) (x : Var) : NameWF (exitScop
 
 theorem Weaker.exitScope {Γ Γ' : Ctx} (hw : Weaker Γ Γ') (x : Var) (hdb : DbindSafe Γ' x) :
     Weaker (exitScope x Γ) (exitScope x Γ') := by
-  have hk := hw.kill .replace false x
-  refine ⟨fun v => ?_, ?_, hw.names.exitScope x⟩
+  have hk := And.intro (hw.kill_entries Eff.replace false x) (hw.wf.kill Eff.replace false x)
+  refine ⟨fun v => ?_, ?_, hw.names.exitScope x, fun v E' hv' hl hn d hd hnm => ?_⟩
+  case refine_3 =>
+    -- AGORA-1077: as for the kill; the binding ended is gone from both
+    have hvx : v ≠ x := fun h => by subst h; simp [A2.exitScope] at hv'
+    simp only [A2.exitScope, upd_ne _ _ hvx] at hv'
+    rcases (hw.2.2.2.kill .replace false x) v E' hv' hl hn d hd hnm with ⟨E, hE, hdE⟩ | hX
+    · exact Or.inl ⟨E, by simp only [A2.exitScope, upd_ne _ _ hvx]; exact hE, hdE⟩
+    · exact Or.inr (hX.le (ReachLe.remove _ _ (ReachLe.refl _) x))
   · by_cases hvx : v = x
     · subst hvx; simp [A2.exitScope]
     · simp only [A2.exitScope, upd_ne _ _ hvx]; exact hk.1 v
@@ -261,17 +340,17 @@ theorem Weaker.exitScope {Γ Γ' : Ctx} (hw : Weaker Γ Γ') (x : Var) (hdb : Db
     intro v E hv' hd
     have hvx : v ≠ x := fun h => by subst h; simp [A2.exitScope] at hv'
     simp only [A2.exitScope, upd_ne _ _ hvx] at hv'
-    exact hk.2.1.arm v E hv' hd
+    exact hk.2.arm v E hv' hd
   case viewc =>
     intro v E hv' hd
     have hvx : v ≠ x := fun h => by subst h; simp [A2.exitScope] at hv'
     simp only [A2.exitScope, upd_ne _ _ hvx] at hv'
-    exact hk.2.1.view v E hv' hd
+    exact hk.2.view v E hv' hd
   case dtorc =>
     intro v E hv' hd hos hn d hdd hnm
     have hvx : v ≠ x := fun h => by subst h; simp [A2.exitScope] at hv'
     simp only [A2.exitScope, upd_ne _ _ hvx] at hv'
-    obtain ⟨Er, hEr, hro⟩ := hk.2.1.dtor v E hv' hd hos hn d hdd hnm
+    obtain ⟨Er, hEr, hro⟩ := hk.2.dtor v E hv' hd hos hn d hdd hnm
     have hrx : d.root ≠ x := by
       obtain ⟨E0, hE0, _, _⟩ := kill_cmode hv'
       simp only [A2.kill, hE0, Option.map_some, Option.some.injEq] at hv'
@@ -283,7 +362,7 @@ theorem Weaker.exitScope {Γ Γ' : Ctx} (hw : Weaker Γ Γ') (x : Var) (hdb : Db
   · intro v E hv' hl hn r hr
     have hvx : v ≠ x := fun h => by subst h; simp [A2.exitScope] at hv'
     simp only [A2.exitScope, upd_ne _ _ hvx] at hv'
-    obtain ⟨Er, hEr, hro⟩ := hk.2.1 v E hv' hl hn r hr
+    obtain ⟨Er, hEr, hro⟩ := hk.2 v E hv' hl hn r hr
     have hrx : r ≠ x := by
       intro hrx; subst hrx
       obtain ⟨E0, hE0, _, _⟩ := kill_cmode hv'
@@ -410,10 +489,14 @@ theorem CtxWF.exitRoot {Γ' : Ctx} (h : CtxWF Γ') (p : Var) (D : List Dep)
 theorem Weaker.exitRoot {Γ Γ' : Ctx} (hw : Weaker Γ Γ') (p : Var) (D : List Dep)
     (hD : ∀ d ∈ D, d.root ≠ p ∧ ∃ Er, Γ' d.root = some Er ∧ Er.mode.isRoot = true)
     (hp : ∀ Ep, Γ' p = some Ep → Ep.mode.ownSlot = false)
-    (hDn : DepsNamed Γ' D) :
+    (hDn : DepsNamed Γ' D)
+    -- (AGORA-1077: what `Γ'` then holds beyond `Γ` reaches nothing back:
+    -- `NoSelf.newNoReach` of `NoSelf.exitRoot`, `D` being what a borrowed
+    -- parameter held)
+    (hR : NewNoReach (exitRoot p D Γ) (exitRoot p D Γ')) :
     Weaker (exitRoot p D Γ) (exitRoot p D Γ') := by
   refine ⟨fun v => ⟨?_, fun E E' h1 h2 => ?_⟩, hw.wf.exitRoot p D hD,
-    hw.names.exitRoot p D hp (fun d hd => (hD d hd).1) hDn⟩
+    hw.names.exitRoot p D hp (fun d hd => (hD d hd).1) hDn, hR⟩
   · by_cases hvp : v = p
     · subst hvp; simp [A2.exitRoot]
     · simp only [A2.exitRoot, upd_ne _ _ hvp, Option.map_eq_none_iff]; exact (hw.1 v).1
@@ -614,13 +697,13 @@ theorem StmtT.spine_F {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     · exact ih v hv
   | frozen _ _ _ _ ih => exact fun v hv hF => ih v hv (List.mem_append_left _ hF)
   | catchR _ _ _ _ _ _ ih => exact fun v hv hF => ih v hv (List.mem_append_left _ hF)
-  | scopeD _ hxF _ _ _ _ _ _ _ _ ih =>
+  | scopeD _ hxF _ _ _ _ _ _ _ _ _ ih =>
     intro v hv
     simp only [Stmt.spine, List.mem_cons] at hv
     rcases hv with rfl | hv
     · exact hxF
     · exact ih v hv
-  | scopeL _ hxF _ _ _ _ _ _ ih =>
+  | scopeL _ hxF _ _ _ _ _ _ _ ih =>
     intro v hv
     simp only [Stmt.spine, List.mem_cons] at hv
     rcases hv with rfl | hv
@@ -925,7 +1008,7 @@ theorem StmtT.dkeep {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
     exact (iha ho hp).trans ((DKeep.of_src hb ihb).mono fun _ _ h => by cases h) fun _ h => h
   | letv hs _ _ hr _ _ _ ih => exact fun _ _ => DKeep.bind hr.dkeep (DKeep.of_src hs ih)
   | withLock hs _ _ _ _ _ _ _ _ _ _ _ ih => exact fun _ _ => DKeep.bind (DKeep.refl _ _) (DKeep.of_src hs ih)
-  | @scopeL _ Γ Δ F k t x s0 _ _ _ _ _ _ _ _ ih =>
+  | @scopeL _ Γ Δ F k t x s0 _ _ _ _ _ _ _ _ _ ih =>
     intro ho hp
     exact ((ih (DtorOut.inner ho hp.1) hp.2).mono fun v hv h => hv (List.mem_cons_of_mem _ h)).exitScope x
   | letcall hs _ _ hc _ _ _ _ ih => exact fun _ _ => DKeep.bind hc.dkeep (DKeep.of_src hs ih)
@@ -989,7 +1072,7 @@ theorem StmtT.dkeep {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
       (((DKeep.refl _ []).kill _ _ _).trans (DKeep.of_src hk ih) fun _ h => h)
   | catchR _ _ _ _ _ _ ih => exact ih
   | letd hs _ _ hr _ _ _ _ _ _ _ _ _ ih => exact fun _ _ => DKeep.bind hr.dkeep (DKeep.of_src hs ih)
-  | @scopeD _ Γ Δ F x f k _ _ _ _ _ _ _ _ _ _ ih =>
+  | @scopeD _ Γ Δ F x f k _ _ _ _ _ _ _ _ _ _ _ ih =>
     intro ho hp
     exact ((ih (DtorOut.inner ho hp.1) hp.2).mono fun v hv h => hv (List.mem_cons_of_mem _ h)).exitScope x
   | editB hx hmx _ _ _ _ harg hyx hx1 hl1 _ =>
@@ -1144,7 +1227,7 @@ theorem StmtT.dstay {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
   | seq hb _ _ iha ihb => exact iha.trans (src0 hb ihb) fun _ _ h => by cases h
   | letv hs hx _ hr _ _ _ ih => exact DStay.bind hx hr.dstay (src0 hs ih)
   | withLock hs hx _ _ _ _ _ _ _ _ _ _ ih => exact DStay.bind hx (DStay.refl _ _) (src0 hs ih)
-  | scopeL _ _ _ _ _ _ _ _ ih => exact ih.exitScope
+  | scopeL _ _ _ _ _ _ _ _ _ ih => exact ih.exitScope
   | letcall hs hx _ hc _ _ _ _ ih => exact DStay.bind hx hc.dstay (src0 hs ih)
   | scope _ _ _ _ ih => exact ih.exitScope
   | rbind _ _ _ _ _ _ _ ih => exact ih.exitRoot _
@@ -1185,7 +1268,7 @@ theorem StmtT.dstay {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
       (((DStay.refl _ []).kill _ _ _).trans (src0 hk ih) fun _ h => h)
   | catchR _ _ _ _ _ hst _ => exact hst
   | letd hs hx _ hr _ _ _ _ _ _ _ _ _ ih => exact DStay.bind hx hr.dstay (src0 hs ih)
-  | scopeD _ _ _ _ _ _ _ _ _ _ ih => exact ih.exitScope
+  | scopeD _ _ _ _ _ _ _ _ _ _ _ ih => exact ih.exitScope
   | editB hx hmx _ _ _ _ harg _ _ _ _ =>
     refine (harg.dstay.killNames _).setE fun E0 h0 _ hos _ => ?_
     rw [hx] at h0; cases h0; rw [hmx] at hos; cases hos

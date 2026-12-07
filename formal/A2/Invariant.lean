@@ -1911,6 +1911,8 @@ structure MInv (m : Mem) (Γ : Ctx) : Prop where
   /-- AGORA-937 (stage 1a): no binding is a parameter's region yet. -/
   noRegion  : ∀ v E, Γ v = some E → E.mode ≠ .region
   wf        : CtxWF Γ
+  /-- AGORA-1077: no live binding reaches itself in memory (`NoSelf`). -/
+  noSelf    : NoSelf Γ
   rootbLive : ∀ p E, Γ p = some E → E.mode = .rootb → E.live = true
   rootbLt   : ∀ p E, Γ p = some E → E.mode = .rootb → ∀ r ∈ roots E.vdeps, r < p
   names     : NameWF Γ
@@ -2621,6 +2623,9 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- Agora #909: ... and its fresh borrows reach only the frame's own
       -- blocks, if `Γ`'s do (a caller's frame, seen from a call, may not)
       (FreshOK Γ → FreshOK Δ) →
+      -- AGORA-1159: ... and no binding of it depends in memory on itself,
+      -- if none of `Γ`'s does (`NoSelfDep`)
+      (NoSelfDep Γ → NoSelfDep Δ) →
       StmtT P ξ Γ F .panic Δ
   | letrec {Γ Γ1 Δ : Ctx} {F : List Var} {x : Var} {f : Nat} {s : Stmt} {E : Entry} {fn : Fn} :
       s.src = true → Γ x = none → x ∉ F → P[f]? = some fn → fn.params = [] → fn.resTy = .int →
@@ -2751,6 +2756,9 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
         ∃ E', Δ x = some E' ∧ E'.live = true) →
       x ∉ F → StmtT P .none Γ F s Δ → EndOK Δ x →
       KeepOut Γ Δ s.spine → CtxWF Δ → NameWF Δ → FreshOK Δ →
+      -- AGORA-1159: (what its unwind's panic is typed to holds no
+      -- dependency rooted at its own binding, `NoSelfDep`)
+      NoSelfDep Δ →
       StmtT P ξ Γ F (.scopeL k t x s) (exitScope x Δ)
   /-- A2-elem (Agora #391): `y`'s value moves into `x` at index `i`: a push
       whose element then moves to index `i`.  The invariant does not see the
@@ -2872,7 +2880,7 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       (∀ E, Δ x = some E → E.ty.holdsView = true → E.dbind = true) →
       -- Agora #633: ... and views nothing of its own (a panic's unwind moves
       -- it into its glue, a `sink` argument)
-      DSelf Γ x → FreshOK Δ →
+      DSelf Γ x → FreshOK Δ → NoSelfDep Δ →
       StmtT P ξ Γ F (.scopeD x f s) (exitScope x Δ)
   /-- Agora #295: a change of a `Vec`'s elements through a borrow `x` (a
       push, a truncation or an element set), of an element type that holds
@@ -3002,7 +3010,7 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       DKeep Γ Δ [] → DStay Γ Δ [] →
       -- Agora #909: ... and its fresh borrows reach only the frame's own
       -- blocks, if `Γ`'s do (a caller's frame, seen from a call, may not)
-      (FreshOK Γ → FreshOK Δ) →
+      (FreshOK Γ → FreshOK Δ) → (NoSelfDep Γ → NoSelfDep Δ) →
       StmtT P ξ Γ F (.exit n) Δ
   /-- Agora #871: a block ends where its body does, or where an `exit 0` of
       it is taken (`Exits.blk`: from a context weaker than its end's). -/
@@ -3020,7 +3028,7 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       DKeep Γ Δ [] → DStay Γ Δ [] →
       -- Agora #909: ... and its fresh borrows reach only the frame's own
       -- blocks, if `Γ`'s do (a caller's frame, seen from a call, may not)
-      (FreshOK Γ → FreshOK Δ) →
+      (FreshOK Γ → FreshOK Δ) → (NoSelfDep Γ → NoSelfDep Δ) →
       StmtT P ξ Γ F (.loop s) Δ
 
 /-- A2-drop.3a: a function's parameters and result of a type that holds a
@@ -3069,7 +3077,8 @@ def FnOK (P : Prog) (fn : Fn) : Prop :=
     (pt.1 = .sink → pt.2.owning = true) ∧ (∀ b, pt.1 = .inout b → pt.2.owning = true)) ∧
   (∀ jk ∈ fn.lends, lendable fn jk.1 ∧ jk.2.isName = false) ∧
   (∀ jk ∈ fn.rholds, lendable fn jk.1 ∧ jk.2.isName = false) ∧
-  (∀ o ∈ fn.outHolds, lendable fn o.2.1 ∧ o.2.2.isName = false) ∧
+  -- AGORA-1159: ... and an `inout` parameter holds no view of itself
+  (∀ o ∈ fn.outHolds, lendable fn o.2.1 ∧ o.2.2.isName = false ∧ o.2.1 ≠ o.1) ∧
   (∀ jk ∈ fn.lends ++ fn.rholds, kindFits fn jk.1 jk.2) ∧ (∀ o ∈ fn.outHolds, kindFits fn o.2.1 o.2.2) ∧
   -- A2-drop.3a: parameters and a result of a type holding a destructor
   DtorParamsOK P fn ∧
@@ -3096,7 +3105,8 @@ def FnOK0 (P : Prog) (fn : Fn) : Prop :=
     (pt.1 = .sink → pt.2.owning = true) ∧ (∀ b, pt.1 = .inout b → pt.2.owning = true)) ∧
   (∀ jk ∈ fn.lends, lendable fn jk.1 ∧ jk.2.isName = false) ∧
   (∀ jk ∈ fn.rholds, lendable fn jk.1 ∧ jk.2.isName = false) ∧
-  (∀ o ∈ fn.outHolds, lendable fn o.2.1 ∧ o.2.2.isName = false) ∧
+  -- AGORA-1159: ... and an `inout` parameter holds no view of itself
+  (∀ o ∈ fn.outHolds, lendable fn o.2.1 ∧ o.2.2.isName = false ∧ o.2.1 ≠ o.1) ∧
   (∀ jk ∈ fn.lends ++ fn.rholds, kindFits fn jk.1 jk.2) ∧ (∀ o ∈ fn.outHolds, kindFits fn o.2.1 o.2.2) ∧
   -- A2-drop.3a: parameters and a result of a type holding a destructor
   DtorParamsOK P fn ∧

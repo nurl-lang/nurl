@@ -128,6 +128,7 @@ theorem MInv.addUnset {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x
     · simp only [setE, upd_ne _ _ hwx] at hw
       obtain ⟨Er, hEr, hro⟩ := hi.wf w Ew hw hlw hn r hr
       exact ⟨Er, by simp [setE, upd_ne _ _ (hroot r Er hEr), hEr], hro⟩
+  · exact noSelf_add hi.wf hi.noSelf hx (fun hl' => by rw [hl] at hl'; cases hl')
   · intro p Ep hp hmp
     by_cases hpx : p = x
     · subst hpx; simp only [setE, upd_same, Option.some.injEq] at hp; subst hp; exact absurd hmp hrb
@@ -1264,6 +1265,35 @@ theorem callT_hand {P : Prog} {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
         rw [hother _ h2 h3 h1] at hEa
         exact hds.2.2 (i + 1) hj1 b' (by rw [← hpar]; exact hb') Ea (by simpa using hEa)
 
+/-- AGORA-1159: a hand-over's call changes no argument a borrowed parameter
+    holds: an argument it changes is not lent out, and no borrowed
+    parameter holds it as a `Vec`'s anchor (`NoHeld`). -/
+theorem hand_anc {P : Prog} {Γ : Ctx} {F : List Var} {c : Var} {zs : List Var} {σ : Nat} {E : Entry}
+    {Γ1 : Ctx} (hanch : RootbAnch Γ F) (hcnh : NoHeld Γ c) (hzn : ∀ z ∈ zs, z ∉ F → NoHeld Γ z)
+    (hcT : CallT P (kill .replace false c Γ) F σ (c :: zs) E Γ1) :
+    ∀ fn, P[σ]? = some fn → ∀ q E0, kill .replace false c Γ q = some E0 → E0.mode = .rootb →
+      ∀ d ∈ E0.vdeps, d.kind.isName = false → ∀ i b t, fn.params[i]? = some (.inout b, t) →
+      (c :: zs).getD i 0 ≠ d.root := by
+  intro fn hf q E0 h0 hm0 d hd0 hnm i b t hp hv
+  obtain ⟨fn', hf', hlen, hargs, -⟩ := hcT
+  rw [hf] at hf'; cases hf'
+  have hb : d.kind.bound = .none := by
+    cases hk : d.kind <;> simp_all [Kind.bound, Kind.isName]
+  have hvl : i < fn.params.length := (List.getElem?_eq_some_iff.mp hp).1
+  have hpv : fn.params[i] = (.inout b, t) := (List.getElem?_eq_some_iff.mp hp).2
+  obtain ⟨Ea, hEa, _, hok, hmvs, _⟩ := hargs i hvl
+  have hnF := (hmvs (by rw [hpv]; rfl)).1
+  simp only [kill] at h0
+  obtain ⟨E1, h1, rfl⟩ := Option.map_eq_some_iff.mp h0
+  rw [killE_mode] at hm0
+  rw [killE_vdeps] at hd0
+  have hmem : (c :: zs).getD i 0 ∈ c :: zs := RSetup.getD_mem' (hlen ▸ hvl)
+  rcases hanch q E1 h1 hm0 d hd0 hb with hF | hH
+  · exact hnF (hv ▸ hF)
+  · rcases List.mem_cons.mp hmem with he | hz
+    · exact hcnh q E1 h1 hm0 d hd0 (hv.symm.trans he) hH
+    · exact hzn _ hz hnF q E1 h1 hm0 d hd0 hv.symm hH
+
 /-- **The hand-over's run-time form is typed** (A2-envhand): in the context
     the hand-over leaves, the environment's scope — the code's call on `y`
     with its result moved to `x`, then `y`'s value back into `c` as a package
@@ -2047,7 +2077,10 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
   have hnsrc := (NameWF.setE hn1 (fun Ex h => by rw [hnone1 x hx] at h; cases h)
     (fun Ex h => by rw [hnone1 x hx] at h; cases h) hEn).kill .replace false c
   rw [hend]
-  refine ⟨fun v => ?_, hwsrc, hnsrc⟩
+  -- (AGORA-1159: the call keeps no binding reaching itself)
+  have hnsS := (noSelf_add hw1 (callPost_noSelf_of hP hcT0 hwk (hi.noSelf.kill _ _ _)
+    (hand_anc hanch hcnh hzn hcT0)) (hnone1 x hx) (fun _ _ => hEroots)).kill .replace false c
+  refine ⟨fun v => ?_, hwsrc, hnsrc, hnsS.newNoReach⟩
   by_cases hvX : v ∈ [x, m.nv, m.nv + 1, c]
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at hvX
     rcases hvX with hv | hv | hv | hv <;> rw [hv]
@@ -2354,7 +2387,11 @@ theorem handD_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Va
   have hnsrc := (NameWF.setE hn1 (fun Ex h => by rw [hnone1 x hx] at h; cases h)
     (fun Ex h => by rw [hnone1 x hx] at h; cases h) hEn).kill .replace false c
   rw [hend]
-  refine ⟨fun v => ?_, hwsrc, hnsrc⟩
+  -- (AGORA-1159: the call keeps no binding reaching itself)
+  have hnsS := (noSelf_add hw1 (callPost_noSelf_of hP hcT0 hwk (hi.noSelf.kill _ _ _)
+    (hand_anc (zs := []) hanch hcnh (fun _ hz => by cases hz) hcT0)) (hnone1 x hx)
+    (fun _ _ => hEroots)).kill .replace false c
+  refine ⟨fun v => ?_, hwsrc, hnsrc, hnsS.newNoReach⟩
   by_cases hvX : v ∈ [x, m.nv, m.nv + 1, c]
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at hvX
     rcases hvX with hv | hv | hv | hv <;> rw [hv]

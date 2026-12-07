@@ -54,6 +54,10 @@ theorem NoDeps.wf {Γ : Ctx} (h : NoDeps Γ) (hf : NoRootb Γ) : CtxWF Γ :=
 theorem NoDeps.names {Γ : Ctx} (h : NoDeps Γ) : NameWF Γ :=
   fun v E hE _ _ => by simp [NameOK, DepsNamed, h v E hE]
 
+/-- AGORA-1159: a context that depends on nothing holds nothing new. -/
+theorem NoDeps.newNoReach {Γ Γ' : Ctx} (h : NoDeps Γ') : NewNoReach Γ Γ' :=
+  fun v E' hv _ _ d hd _ => by rw [h v E' hv] at hd; cases hd
+
 /-- AGORA-937: a context whose bindings depend on nothing but the region `r`
     (a regioned parameter's caller memory), never by name. -/
 def RegDeps (r : Var) (Γ : Ctx) : Prop :=
@@ -96,6 +100,16 @@ theorem RegDeps.kill_eq {r : Var} {Γ : Ctx} (h : RegDeps r Γ) (e : Eff) (hv : 
       rw [(h v E h0 d hd).1] at hdx
       exact absurd hdx.symm hx
     rw [this]; rfl
+
+/-- AGORA-1159: ... nor one that depends only on a dead region, with no
+    borrowed parameter. -/
+theorem RegDeps.newNoReach {r : Var} {Γ Γ' : Ctx} (h : RegDeps r Γ') (hf : NoRootb Γ')
+    (hrl : ∀ E, Γ' r = some E → E.live = false) : NewNoReach Γ Γ' := by
+  intro v E' hv hl _ d hd _
+  refine Or.inr ⟨fun he => ?_, fun Ep hp hm _ _ => absurd hm (hf _ Ep hp).1⟩
+  rw [(h v E' hv d hd).1] at he
+  rw [← he] at hv
+  rw [hrl E' hv] at hl; cases hl
 
 theorem RegDeps.wf {r : Var} {Γ : Ctx} (h : RegDeps r Γ) (hf : NoRootb Γ)
     (hr : ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true) : CtxWF Γ :=
@@ -921,7 +935,7 @@ theorem ofn_body : ∃ Δ, StmtT P ξ (sigCtx ofn) [] ofn.body Δ ∧
     · subst hv; simp at h
     · rw [upd_ne _ _ hv] at h; exact (hKcd.kill _ _ _) v E h
   have hw : Weaker Δ2 Δ1 := by
-    refine ⟨fun v => ?_, hΔ1d.wf hΔ1r, hΔ1d.names⟩
+    refine ⟨fun v => ?_, hΔ1d.wf hΔ1r, hΔ1d.names, hΔ1d.newNoReach⟩
     have e1 : Δ1 v = if v = 2 then none else if v = 1 then some I else if v = 0 then
         some { E0 with live := false, dtor := false } else none := by
       simp only [Δ1, exitScope, hKcd.kill_eq]
@@ -1070,7 +1084,7 @@ theorem gfn_body : ∃ Δ, StmtT P ξ (sigCtx gfn) [] gfn.body Δ ∧
     · subst hv; simp at h
     · rw [upd_ne _ _ hv] at h; exact (hKcd.kill _ _ _) v E h
   have hw : Weaker Δ2 Δ1 := by
-    refine ⟨fun v => ?_, hΔ1d.wf hΔ1r, hΔ1d.names⟩
+    refine ⟨fun v => ?_, hΔ1d.wf hΔ1r, hΔ1d.names, hΔ1d.newNoReach⟩
     have e1 : Δ1 v = if v = 2 then none else if v = 1 then some I else if v = 0 then
         some { E0 with live := false, dtor := false } else none := by
       simp only [Δ1, exitScope, hKcd.kill_eq]
@@ -1260,7 +1274,8 @@ theorem ofnV_body : ∃ Δ, StmtT P ξ (sigCtx ofnV) [] ofnV.body Δ ∧
     · rw [upd_ne _ _ hv1]; simp [hv1]
   have hΔ13 : Δ1 3 = some regionE := by rw [e1 3]; simpa using h3
   have hw : Weaker Δ2 Δ1 := by
-    refine ⟨fun v => ?_, hΔ1d.wf hΔ1r ⟨regionE, hΔ13, rfl⟩, hΔ1d.names⟩
+    refine ⟨fun v => ?_, hΔ1d.wf hΔ1r ⟨regionE, hΔ13, rfl⟩, hΔ1d.names,
+      hΔ1d.newNoReach hΔ1r fun E h => by rw [hΔ13] at h; cases h; rfl⟩
     rw [e1, e2]
     by_cases hv2 : v = 2
     · subst hv2; simp [h2 2 (by decide) (by decide) (by decide)]
@@ -1632,7 +1647,7 @@ theorem ofnR_body : ∃ Δ, StmtT P ξ (sigCtx ofnR) [] ofnR.body Δ ∧
     · subst hv; simp at h
     · rw [upd_ne _ _ hv] at h; exact (hKcd.kill _ _ _) v E h
   have hw : Weaker Δ2 Δ1 := by
-    refine ⟨fun v => ?_, hΔ1d.wf hΔ1r, hΔ1d.names⟩
+    refine ⟨fun v => ?_, hΔ1d.wf hΔ1r, hΔ1d.names, hΔ1d.newNoReach⟩
     have e1 : Δ1 v = if v = 2 then none else if v = 1 then some I else if v = 0 then
         some { E0 with live := false, dtor := false } else none := by
       simp only [Δ1, exitScope, hKcd.kill_eq]

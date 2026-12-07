@@ -55,7 +55,7 @@ theorem underDB_sound {Γ : Ctx} {x : Var} (h : underDB Γ x = true) :
 /-- An exit from `Γ` may end in `Δ` (`StmtT.exit`'s conditions on the two),
     decided over the domain (kept for `XSound`'s external signature). -/
 def exitToB (D : List Var) (Γ Δ : Ctx) : Bool :=
-  ctxWF2B D Δ && nameWFB D Δ && freshOKB D Δ &&
+  ctxWF2B D Δ && nameWFB D Δ && freshOKB D Δ && noSelfDepB D Δ &&
   D.all fun v => (Γ v).isSome == (Δ v).isSome &&
     (match Δ v, Γ v with
      | some E, some E0 => decide (E.mode = E0.mode) && decide (E.ty = E0.ty) &&
@@ -75,13 +75,14 @@ theorem exitToB_parts {D : List Var} {Γ Δ : Ctx}
     (hs : Supported2 Γ D) (hsΔ : Supported2 Δ D) (h : exitToB D Γ Δ = true) :
     PanicPrem Γ Δ := by
   simp only [exitToB, Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨⟨⟨hwf, hnw⟩, hfr⟩, hall⟩ := h
+  obtain ⟨⟨⟨⟨hwf, hnw⟩, hfr⟩, hsd⟩, hall⟩ := h
   have hv : ∀ v, ((Γ v).isSome == (Δ v).isSome) = true ∧ _ := fun v => by
     by_cases hd : v ∈ D
     · exact hall v hd
     · simp [hs v hd, hsΔ v hd]
   refine ⟨ctxWF2B_sound hsΔ hwf, nameWFB_sound hsΔ hnw, fun v => ?_, fun v E hE => ?_,
-    fun v E hE hdb hos hty _ => ?_, fun v E0 hE0 hdb hos _ => ?_, fun _ => freshOKB_sound hsΔ hfr⟩
+    fun v E hE hdb hos hty _ => ?_, fun v E0 hE0 hdb hos _ => ?_, fun _ => freshOKB_sound hsΔ hfr,
+    fun _ => noSelfDepB_sound hsΔ hsd⟩
   · have := (hv v).1; simpa using this
   · have := (hv v).2; rw [hE] at this
     revert this
@@ -126,16 +127,17 @@ theorem exitToB_parts {D : List Var} {Γ Δ : Ctx}
 
 theorem exit_of_prem {P : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : List Var} {n : Nat}
     (hp : PanicPrem Γ Δ) (hx : ξ n Γ) : StmtT P ξ Γ F (.exit n) Δ :=
-  .exit (Or.inl hx) hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1 hp.2.2.2.2.1 hp.2.2.2.2.2.1 hp.2.2.2.2.2.2
+  .exit (Or.inl hx) hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1 hp.2.2.2.2.1 hp.2.2.2.2.2.1 hp.2.2.2.2.2.2.1
+    hp.2.2.2.2.2.2.2
 
 /-- (AGORA-1105) What an exit allows composes: an exit from Γ1 that may end
     in Γ2, from where an exit may end in Γ3, may end in Γ3. -/
 theorem PanicPrem.trans {Γ1 Γ2 Γ3 : Ctx} (h1 : PanicPrem Γ1 Γ2) (h2 : PanicPrem Γ2 Γ3) :
     PanicPrem Γ1 Γ3 := by
-  obtain ⟨_, _, hs1, he1, hk1, hd1, hf1⟩ := h1
-  obtain ⟨w2, n2, hs2, he2, hk2, hd2, hf2⟩ := h2
+  obtain ⟨_, _, hs1, he1, hk1, hd1, hf1, hn1⟩ := h1
+  obtain ⟨w2, n2, hs2, he2, hk2, hd2, hf2, hn2⟩ := h2
   refine ⟨w2, n2, fun v => (hs1 v).trans (hs2 v), fun v E3 h3 => ?_,
-    hk1.trans hk2 (fun _ h => h), hd1.trans hd2 (fun _ h => h), fun h => hf2 (hf1 h)⟩
+    hk1.trans hk2 (fun _ h => h), hd1.trans hd2 (fun _ h => h), fun h => hf2 (hf1 h), fun h => hn2 (hn1 h)⟩
   obtain ⟨E2, h2v, hm2, ht2, hx2⟩ := he2 v E3 h3
   obtain ⟨E1, h1v, hm1, ht1, hx1⟩ := he1 v E2 h2v
   refine ⟨E1, h1v, hm2.trans hm1, ht2.trans ht1, fun hfx => ?_⟩
@@ -144,7 +146,8 @@ theorem PanicPrem.trans {Γ1 Γ2 Γ3 : Ctx} (h1 : PanicPrem Γ1 Γ2) (h2 : Panic
 
 theorem panic_of_prem {P : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : List Var}
     (hp : PanicPrem Γ Δ) : StmtT P ξ Γ F .panic Δ :=
-  .panic hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1 hp.2.2.2.2.1 hp.2.2.2.2.2.1 hp.2.2.2.2.2.2
+  .panic hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1 hp.2.2.2.2.1 hp.2.2.2.2.2.1 hp.2.2.2.2.2.2.1
+    hp.2.2.2.2.2.2.2
 
 /-- Single-slot `exitTo` check on two `Option Entry` values. -/
 def exitToOpt (oΓ oΔ : Option Entry) : Bool :=
@@ -227,23 +230,23 @@ theorem exitToEntriesTree_sound : ∀ {TΓ TΔ : CtxT Entry}, exitToEntriesTree 
 
 /-- Tree-native `exitToB` / `panicToB`. -/
 def exitToTree (TΓ TΔ : CtxT Entry) : Bool :=
-  wfTree TΔ && freshOKTree TΔ && exitToEntriesTree TΓ TΔ
+  wfTree TΔ && freshOKTree TΔ && noSelfDepTree TΔ && exitToEntriesTree TΓ TΔ
 
 theorem exitToTree_parts {TΓ TΔ : CtxT Entry} (h : exitToTree TΓ TΔ = true) :
     PanicPrem TΓ.get TΔ.get := by
   simp only [exitToTree, Bool.and_eq_true] at h
-  obtain ⟨⟨hwf, hfr⟩, hent⟩ := h
+  obtain ⟨⟨⟨hwf, hfr⟩, hsd⟩, hent⟩ := h
   obtain ⟨hcw, hnw⟩ := wfTree_sound hwf
   have hall := fun v => exitToOpt_sound (exitToEntriesTree_sound hent v)
   refine ⟨hcw, hnw, fun v => (hall v).1, fun v E hE => (hall v).2.1 E hE,
     fun v E hE hdb hos hty _ => (hall v).2.2.1 E hE hdb hos hty,
     fun v E0 hE0 hdb hos _ => (hall v).2.2.2 E0 hE0 hdb hos,
-    fun _ => freshOKTree_sound hfr⟩
+    fun _ => freshOKTree_sound hfr, fun _ => noSelfDepTree_sound hsd⟩
 
 theorem exitToSelf_prem {T : CtxT Entry} (h : wfTree T = true) : PanicPrem T.get T.get := by
   obtain ⟨hwf, hnw⟩ := wfTree_sound h
   exact ⟨hwf, hnw, fun _ => rfl, fun _ E hE => ⟨E, hE, rfl, rfl, fun _ => rfl⟩,
-    DKeep.refl _ [], DStay.refl _ [], id⟩
+    DKeep.refl _ [], DStay.refl _ [], id, id⟩
 
 /-! ### Tree-backed exit obligations -/
 
@@ -1368,9 +1371,9 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
             hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hrs
           have heq := CtxT.eq_sound hag
           have hsl := loopEndT_supported hs e0
-          obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := exitToTree_parts hto
+          obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := exitToTree_parts hto
           refine ⟨hsl, e0, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
-          exact .loop hsrc (heq ▸ t0 ξ hξ) h1 h2 h3 h4 h5 h6 h7
+          exact .loop hsrc (heq ▸ t0 ξ hξ) h1 h2 h3 h4 h5 h6 h7 h8
         · split at h
           · rename_i hc
             simp only [Bool.and_eq_true] at hc
@@ -1381,9 +1384,9 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
             obtain ⟨n, Te, ht, hte⟩ := loopTailOK_some htl
             obtain ⟨_, _, _, _, hre⟩ := tl0 n Te ht
             have hsl := loopEndT_supported hs e0
-            obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := exitToTree_parts hto
+            obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := exitToTree_parts hto
             refine ⟨hsl, e0, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
-            exact .loop hsrc (hre T.get (exitToTree_parts hte) ξ hξ) h1 h2 h3 h4 h5 h6 h7
+            exact .loop hsrc (hre T.get (exitToTree_parts hte) ξ hξ) h1 h2 h3 h4 h5 h6 h7 h8
           · split at h
             · rename_i hwj
               split at h
@@ -1397,11 +1400,11 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
                   obtain ⟨_, e0, t0, _⟩ := ih (srcInh hck (fun h => by simp [Stmt.src] at h; exact h))
                     sJ (fun v hv => hD v (by simp [Stmt.vars, hv])) hrj
                   have hsl := loopEndT_supported sJ e0
-                  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := exitToTree_parts hto
+                  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := exitToTree_parts hto
                   refine ⟨hsl, e0, fun ξ hξ => ?_, fun _ _ ht => by cases ht⟩
                   exact .sub (weaker2Tree_sound hwj)
                     (.loop hsrc (.sub (weaker2Tree_sound hjj) (t0 ξ hξ)
-                      (Or.inr (weaker2Tree_sound hwd))) h1 h2 h3 h4 h5 h6 h7)
+                      (Or.inr (weaker2Tree_sound hwd))) h1 h2 h3 h4 h5 h6 h7 h8)
                     (Or.inl rfl)
                 · cases h
               · cases h

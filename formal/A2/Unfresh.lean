@@ -113,8 +113,11 @@ theorem NameWF.unfresh {Γ : Ctx} (h : NameWF Γ) : NameWF (unfreshC Γ) := by
 
 /-- **Clearing every fresh bit is a weakening.** -/
 theorem weaker_unfreshC {Γ : Ctx} (hw : CtxWF Γ) (hn : NameWF Γ) : Weaker Γ (unfreshC Γ) := by
-  refine ⟨fun v => ⟨unfreshC_none.symm, fun E E' h1 h2 => ?_⟩, hw.unfresh, hn.unfresh⟩
-  rw [unfreshC_some h1] at h2; cases h2; exact EntryWeaker.unfresh E
+  refine ⟨fun v => ⟨unfreshC_none.symm, fun E E' h1 h2 => ?_⟩, hw.unfresh, hn.unfresh,
+    NewNoReach.of_le fun v E' hv => ?_⟩
+  · rw [unfreshC_some h1] at h2; cases h2; exact EntryWeaker.unfresh E
+  · obtain ⟨E0, h0, rfl⟩ := unfreshC_inv hv
+    exact ⟨E0, h0, fun d hd => by simpa using hd⟩
 
 /-- **... that keeps what `panic` asks to keep**: every binding, with its mode
     and type, and every fixed entry as it was. -/

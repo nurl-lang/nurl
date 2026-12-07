@@ -279,6 +279,7 @@ theorem newThread_inv {P : Prog} {fn : Fn} (hok : FnOK P fn)
       · exact fun h => (by cases h)
       · exact resMode_region fn
     wf := sigCtx_wf fn hnv
+    noSelf := (sigCtx_noSelfDep fn hnv).noSelf_of_noRootb hrb
     rootbLive := fun p E hp hm => absurd hm (hrb p E hp)
     rootbLt := fun p E hp hm => absurd hm (hrb p E hp)
     names := sigCtx_names fn

@@ -2,6 +2,7 @@ module
 
 public import A2.Call
 public import A2.Fresh
+public import A2.SelfDep
 
 @[expose] public section
 
@@ -514,7 +515,7 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
   | sub hw _ ho ih =>
     intro hs hanch _
     have h0 := CtxRel.weaker hw
-    have h1 := ih hs (h0.anchRS hanch) hw.2.2
+    have h1 := ih hs (h0.anchRS hanch) hw.2.2.1
     rcases ho with rfl | hwo
     · exact h0.trans h1
     · exact (h0.trans h1).trans (CtxRel.weaker hwo)
@@ -577,8 +578,8 @@ theorem CtxRel.keepOut {Γ Δ : Ctx} (h : CtxRel Γ Δ) : KeepOut Γ Δ [] := by
 /-- **What a destructor's frame needs of its body**, from the body's typing
     alone: `letd` takes no premise for it. -/
 theorem srcCase {P : Prog} (hP : ProgOK P) : SrcCase P :=
-  fun ht hs hanch hw hn hf =>
+  fun ht hs hanch hw hn hf hsd =>
     ⟨(StmtT.ctxRelS hP ht hs hanch hn).keepOut, StmtT.wf hP ht hw, StmtT.names hP ht hs hn,
-      StmtT.freshOK hP ht hs hf⟩
+      StmtT.freshOK hP ht hs hf, StmtT.noSelfDep hP ht hs hw hsd⟩
 
 end A2

@@ -474,6 +474,7 @@ theorem MInv.sweepR {Γ : Ctx} (hi : MInv m Γ) : MInv (m.sweepR R) Γ where
   noInout := hi.noInout
   noRegion := hi.noRegion
   wf := hi.wf
+  noSelf := hi.noSelf
   rootbLive := hi.rootbLive
   rootbLt := hi.rootbLt
   names := hi.names

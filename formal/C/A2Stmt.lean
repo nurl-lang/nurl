@@ -1176,6 +1176,14 @@ theorem EntryWeaker.of_dedup2 (E : Entry) : EntryWeaker E.dedup2 E := by
       fun _ _ _ hfr => ⟨hfr, sub_dedupL⟩, fun _ _ h => h⟩
   · simp only [ite_true]; exact EntryWeaker.refl E
 
+/-- AGORA-1077: a deduplicated entry holds what it held. -/
+theorem Entry.dedup2_vdeps (E : Entry) (d : Dep) : d ∈ E.dedup2.vdeps ↔ d ∈ E.vdeps := by
+  unfold Entry.dedup2
+  split
+  · exact Iff.rfl
+  · simp only [Entry.vdeps, List.mem_append]
+    split <;> simp [mem_dedupL]
+
 /-- Does dropping duplicates change one of the entries of `vs`? -/
 def dupsAt2 (vs : List Var) (Γ : Ctx) : Bool :=
   vs.any fun v => match Γ v with
@@ -1192,7 +1200,13 @@ theorem supported2_tbl {D : List Var} (L : Var → Option Entry) : Supported2 (c
 theorem weaker_dedup2 {Γ : Ctx} {D : List Var} (hs : Supported2 Γ D) (vs : List Var)
     (hw : CtxWF (ctxOfTbl (dedupTbl2 D vs Γ))) (hn : NameWF (ctxOfTbl (dedupTbl2 D vs Γ))) :
     Weaker Γ (ctxOfTbl (dedupTbl2 D vs Γ)) := by
-  refine ⟨fun v => ?_, hw, hn⟩
+  refine ⟨fun v => ?_, hw, hn, NewNoReach.of_le fun v E' hv => ?_⟩
+  rotate_left
+  · unfold dedupTbl2 at hv
+    rcases ctxOfTbl_mapAt hs Entry.dedup2 vs v with e | e <;> rw [e] at hv
+    · exact ⟨E', hv, fun _ hd => hd⟩
+    · obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.mp hv
+      exact ⟨E, hE, fun d hd => (Entry.dedup2_vdeps E d).mp hd⟩
   unfold dedupTbl2
   rcases ctxOfTbl_mapAt hs Entry.dedup2 vs v with e | e <;> rw [e]
   · exact ⟨Iff.rfl, fun E E' h1 h2 => by rw [h1] at h2; cases h2; exact EntryWeaker.refl E⟩
@@ -1203,7 +1217,12 @@ theorem weaker_dedup2 {Γ : Ctx} {D : List Var} (hs : Supported2 Γ D) (vs : Lis
     the context and its deduplicated table are `Weaker` of each other. -/
 theorem weaker_of_dedup2 {Γ : Ctx} {D : List Var} (hs : Supported2 Γ D) (vs : List Var)
     (hw : CtxWF Γ) (hn : NameWF Γ) : Weaker (ctxOfTbl (dedupTbl2 D vs Γ)) Γ := by
-  refine ⟨fun v => ?_, hw, hn⟩
+  refine ⟨fun v => ?_, hw, hn, NewNoReach.of_le fun v E hv => ?_⟩
+  rotate_left
+  · unfold dedupTbl2
+    rcases ctxOfTbl_mapAt hs Entry.dedup2 vs v with e | e <;> rw [e]
+    · exact ⟨E, hv, fun _ hd => hd⟩
+    · rw [hv]; exact ⟨E.dedup2, rfl, fun d hd => (Entry.dedup2_vdeps E d).mpr hd⟩
   unfold dedupTbl2
   rcases ctxOfTbl_mapAt hs Entry.dedup2 vs v with e | e <;> rw [e]
   · exact ⟨Iff.rfl, fun E E' h1 h2 => by rw [h1] at h2; cases h2; exact EntryWeaker.refl E⟩
@@ -1248,6 +1267,29 @@ theorem dedupAtT_rel (vs : List Var) (T : CtxT Entry) (v : Var) :
           exact (ih.2 E Ea h1 ha).trans (EntryWeaker.dedup2 Ea)
       · simp only [hv, ↓reduceIte]; exact ih
 
+/-- AGORA-1077: ... and holds what the tree's own held. -/
+theorem dedupAtT_mem (vs : List Var) (T : CtxT Entry) (v : Var) :
+    ∀ E', (dedupAtT vs T).get v = some E' → ∃ E, T.get v = some E ∧ ∀ d, d ∈ E'.vdeps ↔ d ∈ E.vdeps := by
+  induction vs with
+  | nil => intro E' h; exact ⟨E', by simpa [dedupAtT] using h, fun _ => Iff.rfl⟩
+  | cons a vs ih =>
+    have hstep : dedupAtT (a :: vs) T = (match (dedupAtT vs T).get a with
+        | some E => (dedupAtT vs T).set a (some E.dedup2)
+        | none => dedupAtT vs T) := rfl
+    rw [hstep]
+    cases ha : (dedupAtT vs T).get a with
+    | none => exact ih
+    | some Ea =>
+      intro E' h
+      change ((dedupAtT vs T).set a (some Ea.dedup2)).get v = some E' at h
+      rw [CtxT.get_set] at h
+      by_cases hv : v = a
+      · subst hv
+        simp only [↓reduceIte, Option.some.injEq] at h; subst h
+        obtain ⟨E, hE, hi⟩ := ih Ea ha
+        exact ⟨E, hE, fun d => (Entry.dedup2_vdeps Ea d).trans (hi d)⟩
+      · simp only [hv, ↓reduceIte] at h; exact ih E' h
+
 /-- The tree a call answers, settled (AGORA-1075): its duplicates dropped
     at the entries of `vs`, the call's result and its arguments, if that
     changes them and keeps the context well formed; else the tree itself. No
@@ -1275,7 +1317,9 @@ theorem settleT_weaker (T : CtxT Entry) (vs : List Var) :
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
       exact Or.inr ⟨fun v => ⟨(dedupAtT_rel vs T v).1.symm, (dedupAtT_rel vs T v).2⟩,
-        ctxWF2BTree_sound hc.1, nameWFBTree_sound hc.2⟩
+        ctxWF2BTree_sound hc.1, nameWFBTree_sound hc.2, NewNoReach.of_le fun v E' hv => by
+          obtain ⟨E, hE, hi⟩ := dedupAtT_mem vs T v E' hv
+          exact ⟨E, hE, fun d hd => (hi d).mp hd⟩⟩
     · exact Or.inl rfl
   · exact Or.inl rfl
 
@@ -2480,7 +2524,8 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
           decide (x ∉ F) then
         match checkStmt2Tc chk P RT C D T F s with
         | some TΔ =>
-          if liveAtB TΔ.get x && keepOutB D T.get TΔ.get s.spine && wfTree TΔ && freshOKB D TΔ.get then
+          if liveAtB TΔ.get x && keepOutB D T.get TΔ.get s.spine && wfTree TΔ && freshOKB D TΔ.get &&
+              noSelfDepTree TΔ then
             exitScopeTree TΔ x
           else none
         | none => none
@@ -2555,7 +2600,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
           match checkStmt2Tc chk P RT C D T F s with
           | some TΔ =>
             if keepOutB D T.get TΔ.get s.spine && wfTree TΔ &&
-                viewDbindB TΔ.get x && freshOKB D TΔ.get then exitScopeTree TΔ x else none
+                viewDbindB TΔ.get x && freshOKB D TΔ.get && noSelfDepTree TΔ then exitScopeTree TΔ x else none
           | none => none
         else none
       | none => none
@@ -2940,7 +2985,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
       simp only [Option.some.injEq] at h; subst h
       obtain ⟨hwf, hnw⟩ := wfTree_sound hc
       exact ⟨.panic hwf hnw (fun _ => rfl) (fun _ E hE => ⟨E, hE, rfl, rfl, fun _ => rfl⟩)
-        (DKeep.refl _ []) (DStay.refl _ []) id, hs⟩
+        (DKeep.refl _ []) (DStay.refl _ []) id id, hs⟩
     · cases h
   | rbind p s ih =>
     intro ξ T F TΔ hck hs hD h
@@ -2980,13 +3025,14 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
           split at h
           · rename_i he
             simp only [Bool.and_eq_true] at he
-            obtain ⟨⟨⟨hl, hko⟩, hwf⟩, hfr⟩ := he
+            obtain ⟨⟨⟨⟨hl, hko⟩, hwf⟩, hfr⟩, hsd⟩ := he
             obtain ⟨t0, s0⟩ := ih (ξ := .none) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) hs (fun v hv => hD v (by simp [Stmt.vars, hv])) h0
             obtain ⟨hend, hΔ⟩ := exitScopeTree_sound h
             obtain ⟨hw, hn⟩ := wfTree_sound hwf
             rw [hΔ]
             exact ⟨.scopeL ⟨E, hE, hm, ht, hti, liveAtB_sound hl⟩ hxF t0 hend
-              (keepOutB_sound hs s0 hko) hw hn (freshOKB_sound s0 hfr), supported2_exitScope s0 x⟩
+              (keepOutB_sound hs s0 hko) hw hn (freshOKB_sound s0 hfr) (noSelfDepTree_sound hsd),
+              supported2_exitScope s0 x⟩
           · cases h
         · cases h
       · cases h
@@ -3146,7 +3192,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
             split at h
             · rename_i he
               simp only [Bool.and_eq_true] at he
-              obtain ⟨⟨⟨hko, hwf⟩, hvd⟩, hfr⟩ := he
+              obtain ⟨⟨⟨⟨hko, hwf⟩, hvd⟩, hfr⟩, hsd⟩ := he
               obtain ⟨t0, s0⟩ := ih (ξ := ξ.underD x) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) hs (fun v hv => hD v (by simp [Stmt.vars, hv])) h0
               obtain ⟨hend, hΔ⟩ := exitScopeTree_sound h
               obtain ⟨hw, hn⟩ := wfTree_sound hwf
@@ -3154,7 +3200,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
               rw [hΔ]
               exact ⟨.scopeD ⟨E, t, hE, hm, hty, hfn, dropFnOKB_sound hdt, hst⟩ hxF t0
                 hend (keepOutB_sound hs s0 hko) hw hn (viewDbindB_sound hvd)
-                (dSelfB_sound hE hds) (freshOKB_sound s0 hfr), supported2_exitScope s0 x⟩
+                (dSelfB_sound hE hds) (freshOKB_sound s0 hfr) (noSelfDepTree_sound hsd), supported2_exitScope s0 x⟩
             · cases h
           · cases h
         · cases h
@@ -3339,8 +3385,8 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
           obtain ⟨t0, _⟩ := ih (ξ := ξ) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) hs (fun v hv => hD v (by simp [Stmt.vars, hv])) h0
           have heq := CtxT.eq_sound hc.1
           rw [heq] at t0
-          obtain ⟨p1, p2, p3, p4, p5, p6, p7⟩ := panicToB_prem hs hs hc.2
-          exact ⟨.loop hsrc t0 p1 p2 p3 p4 p5 p6 p7, hs⟩
+          obtain ⟨p1, p2, p3, p4, p5, p6, p7, p8⟩ := panicToB_prem hs hs hc.2
+          exact ⟨.loop hsrc t0 p1 p2 p3 p4 p5 p6 p7 p8, hs⟩
         · cases h
       · cases h
     · cases h

@@ -668,7 +668,7 @@ theorem CallT.names {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {f 
   have hout : ∀ i, DepsNamed Γ (outHeld Γ fn args i) := by
     intro i
     refine DepsNamed.flatMap fun o ho => ?_
-    obtain ⟨⟨hj, _⟩, hk⟩ := houts o (List.mem_filter.mp ho).1
+    obtain ⟨⟨hj, _⟩, hk, _⟩ := houts o (List.mem_filter.mp ho).1
     exact hdeps _ hj hk
   -- what the call ends, no argument depends on
   let S := sunkArgs fn.params args
@@ -698,7 +698,7 @@ theorem CallT.names {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {f 
   have hDS : ∀ i, ∀ d ∈ outHeld Γ fn args i, d.kind.isName = true → d.root ∉ S := by
     intro i d hd hn
     obtain ⟨o, ho, hdo⟩ := List.mem_flatMap.mp hd
-    obtain ⟨⟨hj, _⟩, hk⟩ := houts o (List.mem_filter.mp ho).1
+    obtain ⟨⟨hj, _⟩, hk, _⟩ := houts o (List.mem_filter.mp ho).1
     exact hdS _ hj hk d hdo hn
   obtain ⟨Y, hYS, hkY, hIY⟩ := callPostAux_names (fn := fn) (args := args) S hout hheld hDS hHS
     fn.params args 0 Γ []

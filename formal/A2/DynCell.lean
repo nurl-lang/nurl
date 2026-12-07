@@ -124,7 +124,27 @@ theorem ctx_weaker {R R' : Entry} (hR' : RootsOK R') (ht : R'.ty = R.ty) (hm : R
     (hf' : R'.dtor = false ∧ R'.dbind = false) (hfz : R'.fresh = false := by rfl)
     (hhz : R'.heldFresh = false := by rfl) :
     Weaker (ctx R) (ctx R') := by
-  refine ⟨fun v => ⟨?_, ?_⟩, ctx_wf hR' hf', ctx_names hR'⟩
+  -- (AGORA-1159: the result slot holds the cell or `p`, which hold nothing)
+  have hnnr : NewNoReach (ctx R) (ctx R') := by
+    intro v E' hv _ _ d hd _
+    refine Or.inr ?_
+    simp only [ctx] at hv
+    split at hv
+    · cases hv; simp [Entry.vdeps, Ecell, Mode.ownSlot] at hd
+    split at hv
+    · cases hv; simp [Entry.vdeps, Ep, Mode.ownSlot] at hd
+    split at hv
+    · cases hv; simp [Entry.vdeps, Ec, Mode.ownSlot] at hd
+    split at hv
+    · rename_i h3; cases hv
+      have hr := hR'.1 d.root (List.mem_map_of_mem hd)
+      refine ⟨by rcases hr with h | h <;> rw [h, h3] <;> decide, fun Ep' hp hm _ hre => ?_⟩
+      obtain ⟨E1, d1, hv1, hd1, -⟩ := hre.first
+      rcases hr with h | h <;> rw [h] at hp hv1 <;> simp [ctx] at hp hv1 <;> subst hp
+      · simp [Ecell] at hm
+      · subst hv1; simp [Entry.vdeps, Ep, Mode.ownSlot] at hd1
+    · cases hv
+  refine ⟨fun v => ⟨?_, ?_⟩, ctx_wf hR' hf', ctx_names hR', hnnr⟩
   · rcases v with _ | _ | _ | _ | v <;> simp [ctx]
   · intro E E' h h'
     rcases v with _ | _ | _ | _ | v <;> simp [ctx] at h h' <;> subst h <;> subst h'

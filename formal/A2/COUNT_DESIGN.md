@@ -167,39 +167,73 @@ Proven, in `A2/Typing.lean`, `A2/Steps.lean` and `A2/TypingFacts.lean`:
 * `NoSelf.kill`, `exitScope`, `rootTo`, `bindE`, `bindEM`, `pushE`,
   `noSelf_upd` and `noSelf_add`, for the steps' new contexts.
 
-A working copy carried the field `MInv.noSelf` through `A2/Frame.lean`,
-`A2/Rhs.lean`, `A2/Steps.lean`, `A2/EditB.lean`, `A2/EditBV.lean` and
-`A2/Preservation.lean`; each step proves `NoSelf` of its new context. It
-stops at `MInv.weaker`. A weaker context may hold more dependencies, so
-`NoSelf` of the stronger does not give it. `Weaker` therefore needs a
-fourth part, and its form is constrained:
+`MInv.noSelf` is now a field of the memory invariant (AGORA-1159). Every
+step proves `NoSelf` of its new context (`A2/Frame.lean`, `A2/Rhs.lean`,
+`A2/Steps.lean`, `A2/EditB.lean`, `A2/EditBV.lean`, `A2/Preservation.lean`).
+`MInv.weaker` gets it from `Weaker.noSelf`, through `Weaker`'s fourth part:
 
-* `NoSelf Γ'` outright fails. `Weaker.refl` is used at typing level, for
-  example in `StmtT.weakenOut`, `A2/Unfresh.lean` and `A2/Rename.lean`,
-  where no `NoSelf` is known.
-* `NoSelf Γ → NoSelf Γ'` fails too. It is not kept by `Weaker.kill` and
-  `Weaker.exitScope`, which `Exits.under_up` uses at typing level.
-* `NewNoReach Γ Γ'` works for these. Every memory dependency `Γ'` holds
-  beyond `Γ` reaches nothing back. Refl, trans, kill, exitScope, unfresh
-  and a join of two paths keep it. With the borrowed parameters kept, it
-  gives `NoSelf Γ'` from `NoSelf Γ` (`NoSelf.of_new`). At `exitRoot` it
-  comes from `NoSelf.newNoReach` of `NoSelf.exitRoot`.
+* `NewNoReach Γ Γ'`: every memory dependency `Γ'` holds beyond `Γ` reaches
+  nothing back. Refl, trans, kill, exitScope, unfresh and a join of two
+  paths keep it. With the borrowed parameters kept, it gives `NoSelf Γ'`
+  from `NoSelf Γ` (`NoSelf.of_new`).
+* `NoSelf Γ'` outright and `NoSelf Γ → NoSelf Γ'` both fail. `Weaker.refl`
+  is used at typing level where no `NoSelf` is known (`StmtT.weakenOut`,
+  `A2/Unfresh.lean`, `A2/Rename.lean`). `Weaker.kill` and
+  `Weaker.exitScope`, used by `Exits.under_up`, do not keep the implication.
 
-What remains is `NewNoReach` across a call's lift. `A2/Rename.lean`
-builds about twenty weakenings of a lifted callee context:
+A weakening site proves `NewNoReach` in one of three ways:
 
-* `canon_weaker_sub`;
-* the `PW.setE` sites, whose lifted entries hold more than the callee's
-  (`liftE` adds what the arguments hold, `S.A`, to a borrow that is not
-  fresh).
+* from `NoSelf` of the weaker context (`NoSelf.newNoReach`). This covers
+  `exitRoot`, the call sites of `A2/Closure.lean`, `A2/EnvHand.lean` and
+  `A3/SpawnOld.lean`, and the witnesses;
+* entry by entry, where the weaker context holds what the stronger held
+  (`NewNoReach.of_le`, the frame in `A2/Call.lean`);
+* through the call's lift, in `A2/Rename.lean`.
 
-Each needs a reach argument through `canon`. A frame entry may depend on an
-`inout` argument (`RSetup.OK.Φsat`), so the frame does not separate from
-the callee's bindings for free. `A2/Call.lean`, `A2/Closure.lean` and the
-witnesses follow. The call-entry invariant (`A2/CallInv.lean`) needs
-`NoSelf` of the lifted context in either design.
+The lift needs a fact of the typing alone. `NoSelfDep Γ`: no live binding
+holds a memory dependency rooted at itself, `NoSelf`'s first step. A lifted
+borrowed parameter holds the frame's dependencies and its regions, and a
+lifted binding holds what the callee's held, renamed. So a lifted context
+reaches nothing back where the callee context depends on no binding of its
+own (`canon_self_ne`, `canon_newNoReach_of`). The typing carries
+`NoSelfDep` as follows:
 
-Once `MInv` has `NoSelf`, `keep_except`'s self-share case is vacuous. The
+* `sigCtx_noSelfDep`: the callee's start context has it.
+* `CallT.noSelfDep`: a call keeps it. A callee's summary may not store an
+  `inout` parameter's view into that parameter itself: `FnOK` asks
+  `o.2.1 ≠ o.1` of every `outHolds` entry.
+* `StmtT.panic`, `exit` and `loop` premises: a statement that leaves keeps
+  it (the checker's `PanicPrem` asks it too).
+* `StmtT.scopeD` and `scopeL` premises: the context an unwind's panic is
+  typed to has it.
+* `S.liftX`: it carries `NoSelfDep` of the callee context it lifts.
+
+The call-entry invariant builds `MInv.noSelf` of the lifted context from
+`canon_noSelf` (`A2/CallMem.lean`). The callee frame keeps `NoSelf` through
+the call (`callPost_noSelf`, `callPost_noSelf_of`), since no borrowed
+parameter holds an argument the call changes.
+
+The checker in `C/` decides the new premises, conservatively:
+
+* `noSelfDepB` and `noSelfDepTree` decide `NoSelfDep`.
+* `newNoReach2B` and `newNoReachTree` decide `NewNoReach`: an extra
+  dependency must be rooted elsewhere than its binding. Either its root is
+  not a live borrowed parameter, or no live borrowed parameter holds a
+  dependency rooted at the binding.
+* `weaker2B`, the join checks, `exitToB`, `panicToB` and the scope checks
+  ask them.
+
+With `MInv.noSelf`, `keep_except`'s self-share case is vacuous for a live
+owner. `ViewsOK.keep_noSelf` is `keep_except` without that case. It asks
+that no non-name dependency of the owner be rooted at the owner itself
+(`MInv.held_ne`), and nothing of the owner's slot. `editB` uses it for a live
+owner. The other sites still use `keep_except`:
+
+* the armed owner, which may be dead;
+* the `Rhs` moves and takes;
+* the `vkeep_share` uses in `EditBV`, `Steps` and `TakeB`.
+
+They move over next. The
 other half of the gap stays:
 
 * a dead borrow's slot keeps its value until its scope ends;

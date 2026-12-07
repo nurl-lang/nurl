@@ -589,6 +589,7 @@ theorem callH_of {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {x : Var} 
     noio := hi.noInout
     Flt := hi.nvF
     wf := hi.wf
+    noSelf := hi.noSelf
     noInout := hi.noInout
     rbLive := hi.rootbLive
     -- AGORA-937 (B3): the arguments are killable names of the `letcall`

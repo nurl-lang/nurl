@@ -408,7 +408,7 @@ def fnOK2B (P : Prog) (f : Nat) (fn : Fn) : Bool :=
     (match pt.1 with | .inout _ => pt.2.owning | _ => true)) &&
   fn.lends.all (fun jk => lendable2B fn jk.1 && !jk.2.isName) &&
   fn.rholds.all (fun jk => lendable2B fn jk.1 && !jk.2.isName) &&
-  fn.outHolds.all (fun o => lendable2B fn o.2.1 && !o.2.2.isName) &&
+  fn.outHolds.all (fun o => lendable2B fn o.2.1 && !o.2.2.isName && !decide (o.2.1 = o.1)) &&
   (fn.lends ++ fn.rholds).all (fun jk => kindFitsB fn jk.1 jk.2) &&
   fn.outHolds.all (fun o => kindFitsB fn o.2.1 o.2.2) &&
   dtorParamsB P f fn &&
@@ -442,7 +442,7 @@ theorem fnOK2B_sound {P : Prog} {f : Nat} {fn : Fn} (hf : P[f]? = some fn) (h : 
   · have := hr jk hjk
     exact ⟨lendable2B_sound this.1, this.2⟩
   · have := ho o hoo
-    exact ⟨lendable2B_sound this.1, this.2⟩
+    exact ⟨lendable2B_sound this.1.1, this.1.2, of_decide_eq_false this.2⟩
   · split at hchk
     · rename_i r hr
       have hD : ∀ v ∈ fn.body.vars, v ∈ fnDom fn := fun v hv =>
