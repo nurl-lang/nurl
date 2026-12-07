@@ -50,10 +50,9 @@ is migrated.
 
 ### Tests
 
-- `tests/gpu_test.nu` [two devices]: compile, upload, download and launch
-  on device 1 with device 0 bound last; launch → peer copy → launch across
-  the two in order; a graph captured and replayed on device 1. SKIPs with
-  fewer than two CUDA devices.
+- Two devices are tested through gpukit (its `tests/multidev.nu`), whose
+  transfers, launches, copies and graphs are this layer's calls. A test
+  here would need an `unsafe` function for its raw pointers and launches.
 
 ## [0.17.12] — 2026-12-04
 

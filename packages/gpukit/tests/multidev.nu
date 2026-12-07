@@ -2,9 +2,14 @@
 // device of the kit it was allocated through: a transfer goes through that
 // device whatever kit it is asked of, a checked launch on another device's
 // kit refuses it (rather than handing a kernel an address it cannot use),
-// and gk_dbuf_copy across the two is a peer copy, ordered after both
-// devices' earlier work. Prints `ok …` / `FAIL …` lines and a summary;
-// SKIP with fewer than two CUDA devices.
+// gk_dbuf_copy across the two is a peer copy, ordered after both devices'
+// earlier work, and a graph is captured and replayed on its own device's
+// stream while the other device was used last. Prints `ok …` / `FAIL …`
+// lines and a summary; SKIP with fewer than two CUDA devices.
+//
+// (It is the two-device test of the gpu layer too: every call through a
+// gpu handle binds the handle's context, and gpukit's transfers, launches
+// and copies are those calls. It needs no `unsafe`.)
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -28,6 +33,17 @@ $ `src/dev.nu`
     : b ok ( gk_run_checked_dev kit c `axpb` `if (gid < n) { ST(y, gid, a * LD(y, gid) + b); }` ( gk_grid ( gk_buf_len y ) 256 ) 256 )
     ? ok {} { ( nurl_print `    (` ) ( nurl_print ( gk_checked_error c ) ) ( nurl_println `)` ) }
     ^ ok
+}
+
+// The same launch, recorded (gk_record_dev) to be made later — inside a
+// graph capture, where nothing but the launch itself may run.
+@ axpb_rec GpuKit kit GkBuf y f a f b → GkLaunch {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev c `y` y )
+    ( gk_call_f64 c `a` a )
+    ( gk_call_f64 c `b` b )
+    ( gk_call_i64 c `n` ( gk_buf_len y ) )
+    ^ ( gk_record_dev kit c `axpb` `if (gid < n) { ST(y, gid, a * LD(y, gid) + b); }` ( gk_grid ( gk_buf_len y ) 256 ) 256 )
 }
 
 @ same ( Vec f ) got ( Vec f ) want → b {
@@ -68,6 +84,23 @@ $ `src/dev.nu`
     = j 0
     ~ < j n { ( vec_push [f] want * 3.0 + * 2.0 # f % j 977 1.0 ) = j + j 1 }
     ( check ( same back want ) `x = 3(2x + 1): launch, peer copy and launch ran in order` )
+    // a graph captured on device 1's own stream, with device 0 used last,
+    // and replayed there: device 1's buffer, 2x + 1, becomes 2(2x + 1) + 1
+    : GkLaunch rec ( axpb_rec k1 b1 2.0 1.0 )
+    ( check ( gk_launch_ok rec ) `record a launch on device 1` )
+    : Gpu g1 ( gk_gpu k1 )
+    ? ( gpu_graph_begin g1 ) {
+        : b replayed ( gk_replay rec )
+        : GpuGraph gr ( gpu_graph_end g1 )
+        ( check & replayed ( gpu_graph_ok gr ) `capture it as a graph on device 1` )
+        ( check ( gk_dbuf_download k0 b0 back ) `use device 0 in between` )
+        ( check == 0 ( gpu_graph_launch g1 gr ) `replay the graph on device 1` )
+        ( check ( gk_dbuf_download k1 b1 back ) `download device 1's buffer` )
+        : ~ ( Vec f ) want2 ( vec_new [f] )
+        = j 0
+        ~ < j n { ( vec_push [f] want2 + * 2.0 + * 2.0 # f % j 977 1.0 1.0 ) = j + j 1 }
+        ( check ( same back want2 ) `the graph ran once, on device 1` )
+    } { ( check F `begin a capture on device 1` ) }
     ? == g_fail 0 { ( nurl_println `ALL PASS` ) ^ 0 } {}
     ( nurl_print ( nurl_str_int g_fail ) ) ( nurl_println ` FAILED` )
     ^ 1

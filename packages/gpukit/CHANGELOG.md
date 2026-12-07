@@ -33,7 +33,8 @@ Several devices in one process (gpu 0.18.0).
 - `tests/multidev.nu` (in `tests/gpukit_test.sh`): a device-1 buffer
   uploaded and read back through device 0's kit, a launch on device 0
   refusing it and the same launch on device 1 running, launch → peer copy
-  → launch in order. SKIPs with fewer than two CUDA devices.
+  → launch in order, a graph captured and replayed on device 1 with
+  device 0 used in between. SKIPs with fewer than two CUDA devices.
 
 ## [0.11.17] — 2026-12-05
 

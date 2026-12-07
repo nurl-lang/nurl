@@ -103427,7 +103427,7 @@ unsafe @ emit_vabi s ir → v {
 // state, 300 fields, made one function of its loader 27 s of a 72 s
 // link (25 calls passing it: 22 400 insertvalues). Clang passes such a
 // struct through memory; so does this pass, over the module before it is
-// written (dce_ready_module), as `byval` — the callee still gets its
+// written (main, before dce_emit_module), as `byval` — the callee still gets its
 // own copy, made at the call, so nothing about the value semantics
 // changes:
 //   * a parameter of a large struct type is `ptr byval(%T) align A
@@ -103453,7 +103453,7 @@ unsafe @ emit_vabi s ir → v {
 : ~ i g_bsv_big 0  // the large types, name (no `%`) → `1`
 : ~ i g_bsv_nbig 0
 : ~ i g_bsv_hash 0  // the large types' name hashes (as text) → `1`
-: ~ b g_tf_done F  // dce_ready_module put the types first
+: ~ b g_tf_done F  // main put the types first
 
 // Scalar leaves of the LLVM type `t` (an aggregate's, all the way down).
 @ __bsv_leaves s t i depth → i {
@@ -129622,37 +129622,9 @@ unsafe @ dce_emit_module s mod0 → v {
     : i mlen ( strlen mod0 )
     // Every type definition goes first (see __types_first), in place:
     // the caller's module is not read again after it is emitted. A
-    // module dce_ready_module readied has them there already.
+    // module main readied has them there already (g_tf_done).
     ? ! g_tf_done { ( __types_first mod0 mlen ) } {}
     ( __dce_emit_module mod0 mlen )
-}
-
-// Write the module out, to stdout or to the coverage modules; F where
-// a coverage module could not be written.
-unsafe @ emit_module_out s mod → b {
-    ? != 0 ( nurl_str_len g_coverage_prefix ) { ^ ( emit_coverage_modules mod ) } {}
-    ( dce_emit_module mod )
-    ^ T
-}
-
-// Ready the module to be written: every type definition first
-// (__types_first), in place, then the large structs through memory
-// (__bsv_module) — a module of its own, or `` where no struct is large.
-// The caller writes that one in the place of the one it was made from,
-// which it lets go first: the two are each tens of megabytes for a large
-// program, and only one is held while it is written.
-unsafe @ dce_ready_module s mod → s {
-    : i mlen ( strlen mod )
-    ( __types_first mod mlen )
-    = g_tf_done T
-    // (__bsv_module prints from it by range, __dce_print_range; nothing
-    // reads it after, as the caller may let it go.)
-    = g_dce_mod # i mod
-    = g_dce_mod_len mlen
-    : s bm ( __bsv_module mod mlen )
-    = g_dce_mod 0
-    = g_dce_mod_len 0
-    ^ bm
 }
 
 unsafe @ __dce_emit_module s mod i mlen → v {
@@ -131317,15 +131289,29 @@ unsafe @ main → i {
         ? != 0 g_core_on { ? != 0 g_eng_decide { = g_eng_on 0 } {} ( core_flush syms ) } {}
     } {
         ? ! __unw_ask { ( flush_simd_deferred ) = __mod ( nurl_print_buf_stop ) } {}
-        // (Large structs through memory, in a module of its own, written
-        // in this one's place — see dce_ready_module. The one it was made
-        // from goes first.)
-        : s __bm ( dce_ready_module __mod )
+        // Ready the module to be written: every type definition first
+        // (__types_first), in place — dce_emit_module does not do it
+        // again (g_tf_done) — then the large structs through memory
+        // (__bsv_module, which prints from it by range): a module of its
+        // own, or `` where no struct is large. That one is written in
+        // this one's place, and this one goes first: the two are each
+        // tens of megabytes for a large program, and only one is held
+        // while it is written.
+        : i __ml ( strlen __mod )
+        ( __types_first __mod __ml )
+        = g_tf_done T
+        = g_dce_mod # i __mod
+        = g_dce_mod_len __ml
+        : s __bm ( __bsv_module __mod __ml )
+        = g_dce_mod 0
+        = g_dce_mod_len 0
         : b __own_bm > ( nurl_str_len __bm ) 0
         ? __own_bm { = __mod `` } {}
         ? != g_dbg_enabled 0 { ( nurl_print_buf_start ) } {}
-        : b __wrote ? __own_bm ( emit_module_out __bm ) ( emit_module_out __mod )
-        ? ! __wrote { = compile_error 2 } {}
+        ? != 0 ( nurl_str_len g_coverage_prefix ) {
+            : b __cov ? __own_bm ( emit_coverage_modules __bm ) ( emit_coverage_modules __mod )
+            ? ! __cov { = compile_error 2 } {}
+        } { ? __own_bm { ( dce_emit_module __bm ) } { ( dce_emit_module __mod ) } }
         ? != g_dbg_enabled 0 {
             : s __out ( nurl_print_buf_stop )
             ( dbg_fix_module_locations __out )
