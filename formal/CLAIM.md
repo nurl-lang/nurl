@@ -1685,8 +1685,23 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
 
   What follows from **reading the rules**, not from a theorem: that these
   binders are all the places an owned destructor value comes to rest in a
-  binding, so its destructor runs where the binding ends, as nurlc runs it
-  (a check-out binding holds none, A2-drop.3d below). And what a call's
+  binding (a check-out binding holds none, A2-drop.3d below). That its
+  destructor then runs where the binding ends, as nurlc runs it, and
+  nowhere else, is a theorem (AGORA-1176, `A2.dtor_places`,
+  `A2/DtorPlaces.lean`). At every configuration a run of a `ProgOK`
+  program from source code reaches:
+  - a step makes a destructor frame `scopeD x f` only from a `letd x f`,
+    a call's owned result of a type whose destructor is `f`, a reaped
+    orphan of such a type, or a lock check-out of such a payload
+    (`A2.Step.frame_starts`);
+  - it leaves one only by calling `f` on `x` in its place where `x` owns
+    a value, or where `x` owns an empty `Vec` or nothing
+    (`A2.Step.frame_ends`);
+  - a panic leaves only frames whose binding owns nothing
+    (`A2.Step.panic_frames_moved`).
+  The step lemmas need only that run-time forms are where execution is
+  (`A2.Stmt.spined`), which every run keeps (`A2.Steps.spined`), the
+  orphans' reaps included (`A2.Settle.spined`). And what a call's
   result frame does: a panic in the callee after it has set its result
   (in nurlc, where `^ v` returns at once, the destructor of one of the
   callee's own bindings) stops at the frame with the slot owning, and the
@@ -2413,7 +2428,9 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   uncaught panic, not nurlc's: with no `recover` frame nurlc aborts before
   any drain (below), where the model runs the unwinding's frames (an
   over-approximation older than #790). The runs are not traced. That these are all
-  the places is read off the rules, not a single theorem (above). The
+  the places is a theorem (AGORA-1176, `A2.dtor_places`, above): every
+  destructor frame comes from one of them, and leaves only by running its
+  destructor, unless its binding owns nothing or an empty `Vec`. The
   destructors INSIDE a value are shown for a struct's fields (Agora #616),
   an enum's payload (Agora #632) and a closure's environment (Agora
   #609), above, as shapes of the glue the typing forces plus the frames'
