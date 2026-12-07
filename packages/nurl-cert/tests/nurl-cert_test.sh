@@ -2040,20 +2040,21 @@ sys.exit(0 if ok else 1)
 EOF3
 then ok "lib-summary: the proved vec_clear summary in the ledger with its theorem, not in M.safe's premises"
 else bad "lib-summary: the proved vec_clear summary in the ledger with its theorem, not in M.safe's premises"; fi
-# (b) assumed summary (pkg/main.cert calls nurl_str_len): ledger has lib-summary:nurl_str_len
-#     with [assumed], and M.safe premises names lib-summary:nurl_str_len.
+# (b) a runtime text primitive proved over libc's strlen (AGORA-1164; pkg/main.cert calls
+#     nurl_str_len): ledger has lib-summary:nurl_str_len [proved] with its theorem, and it is
+#     no premise of M.safe (an assumed runtime call is one: (a1b)).
 if python3 - "$PK/main.cert/manifest.json" <<'EOF3'
 import json, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))
 lrows = {r["id"]: r for r in m["ledger"] if r["id"].startswith("lib-summary:")}
 msafe = [c for c in m["claims"] if c["id"] == "M.safe"][0]
-ok = ("lib-summary:nurl_str_len" in lrows
-      and "[assumed]" in lrows["lib-summary:nurl_str_len"]["what"]
-      and "lib-summary:nurl_str_len" in msafe["premises"])
+r = lrows.get("lib-summary:nurl_str_len")
+ok = (r is not None and "[proved]" in r["what"] and "B.nurl_str_len_refines" in r["vouches"]
+      and "lib-summary:nurl_str_len" not in msafe["premises"])
 sys.exit(0 if ok else 1)
 EOF3
-then ok "lib-summary: assumed nurl_str_len in ledger and M.safe premises"
-else bad "lib-summary: assumed nurl_str_len in ledger and M.safe premises"; fi
+then ok "lib-summary: the proved nurl_str_len summary in the ledger with its theorem, not in M.safe's premises"
+else bad "lib-summary: the proved nurl_str_len summary in the ledger with its theorem, not in M.safe's premises"; fi
 # (c) tampering: dropping a lib-summary:* row from the ledger is refused by verify.
 rm -rf "$TMP/ls_tamper.cert"; cp -r "$PK/main.cert" "$TMP/ls_tamper.cert"
 python3 - "$TMP/ls_tamper.cert/manifest.json" <<'EOF3'

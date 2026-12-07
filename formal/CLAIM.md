@@ -2920,8 +2920,18 @@ Even when every phase is done, these remain trusted rather than proven
   for a `String`, anything of its bytes (A2's node for a string is a list of numbers that stands
   for no content, so the number `string_len` binds in A2 and the length of `string_data`'s view
   there are A2's own, not the model's: `enc-numbers`).
-  24 C-runtime, libc and OS primitives (the library's thin wrappers over them included:
-  `nurl_str_eq` over `strcmp`) are `assumed`. A `model` or `assumed` row appears in the ledger and
+  The runtime's text primitives over libc's `strlen` and `memcpy` are `proved` (AGORA-1164,
+  `B/StrRt.lean`): `nurl_str_len` counts a text's bytes, every read inside its block
+  (`B.nurl_str_len_refines`); `nurl_str_cat`, `nurl_str_cat3`, `nurl_str_cat4` and `nurl_strdup`
+  copy their texts into one fresh block, NUL-terminated, or answer the runtime's shared empty
+  string (a static block) for an empty result, the sources as they were (`B.catM_ok`,
+  `B.nurl_str_cat_refines`, …). Its comparisons over libc's `strcmp`, `strncmp`, `memcmp` and
+  `strstr` are `proved` too (`B/StrCmp.lean`): `nurl_str_eq` answers 1 exactly for equal texts,
+  `nurl_str_cmp` their lexicographic order, `nurl_str_starts` / `nurl_str_ends` 1 exactly for a
+  prefix / suffix, `nurl_str_find` the first offset of the needle or -1, every read inside the
+  texts' blocks and memory unchanged (`B.strcmpM_ok`, `B.strncmpM_prefix`, `B.strEndsM_ok`,
+  `B.strstrM_ok`, `B.nurl_str_eq_refines`, …). 14 C-runtime, libc and OS primitives are
+  `assumed`. A `model` or `assumed` row appears in the ledger and
   the premises of `M.safe`, `M.leak` and (for a threaded program) `M.race` in every certificate that
   uses it.
   `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic of

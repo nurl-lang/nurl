@@ -91,7 +91,12 @@ run_cmd liftTermElabM do
     ("string_free", ``B.stringFreeOp),
     ("chan_new__", ``B.chanNewOp), ("Channel_share__", ``B.chanShareOp),
     ("chan_send__", ``B.chanSendOp), ("chan_recv__", ``B.chanRecvOp),
-    ("chan_try_recv__", ``B.chanTryRecvOp), ("chan_close__", ``B.chanCloseOp)]
+    ("chan_try_recv__", ``B.chanTryRecvOp), ("chan_close__", ``B.chanCloseOp),
+    ("nurl_str_len", ``B.nurlStrLenOp), ("nurl_str_cat", ``B.nurlStrCatOp),
+    ("nurl_str_cat3", ``B.nurlStrCat3Op), ("nurl_str_cat4", ``B.nurlStrCat4Op),
+    ("nurl_strdup", ``B.nurlStrdupOp), ("nurl_str_eq", ``B.nurlStrEqOp),
+    ("nurl_str_cmp", ``B.nurlStrCmpOp), ("nurl_str_starts", ``B.nurlStrStartsOp),
+    ("nurl_str_ends", ``B.nurlStrEndsOp), ("nurl_str_find", ``B.nurlStrFindOp)]
   let mut l ← whnf (mkConst ``B.summaryTable)
   let mut proved : Nat := 0
   let mut model : Nat := 0

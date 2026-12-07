@@ -1,0 +1,12 @@
+### Added
+
+- **formal B10: the runtime's text primitives are proved, no longer assumed** (AGORA-1164; `formal/B/StrRt.lean`, `formal/B/Summaries.lean`). `nurl_str_len`, `nurl_str_cat`, `nurl_str_cat3`, `nurl_str_cat4` (`stdlib/core/string.nu`) and `nurl_strdup` (`stdlib/runtime_core.c`) now hold a refinement to the A2 form the translation writes for them (`B.nurl_str_len_refines`, `B.nurl_str_cat_refines`, `B.nurl_str_cat3_refines`, `B.nurl_str_cat4_refines`, `B.nurl_strdup_refines`). libc's `strlen` is modelled by its specification (`B.strlenM`: it reads up to the NUL, inside the block) and `memcpy` as `copyAt`.
+  - `B.strlenM_ok`: `strlen` of a text answers its length.
+  - `B.catM_ok`: the copy and the concatenations do not go wrong. Their result is one fresh block that holds the texts' bytes one after the other and then the NUL. An empty result is the runtime's shared empty string, a static block, with nothing allocated. The sources stay as they were.
+
+- **formal B10: the runtime's text comparisons are proved, no longer assumed** (AGORA-1164; `formal/B/StrCmp.lean`, `formal/B/Summaries.lean`). `nurl_str_eq`, `nurl_str_cmp`, `nurl_str_starts`, `nurl_str_ends` and `nurl_str_find` (`stdlib/core/string.nu`) now hold a refinement to the A2 form the translation writes for them: the texts' reads, then a number A2 does not track (`B.nurl_str_eq_refines`, … `B.nurl_str_find_refines`). libc's `strcmp`, `strncmp`, `memcmp` and `strstr` are modelled by their specifications, each read inside its block.
+  - `B.strcmpM_ok`: `strcmp` of two texts answers their lexicographic order (`B.lexCmp`), 0 exactly for equal texts.
+  - `B.strncmpM_prefix` and `B.strEndsM_ok`: `nurl_str_starts` and `nurl_str_ends` answer 1 exactly for a prefix and a suffix.
+  - `B.strstrM_ok` and `B.firstAt_spec`: `nurl_str_find` answers the first offset at which the needle starts the haystack, or -1.
+
+  `formal/B/SUMMARIES.md` now has 34 proved rows and 14 assumed, where it had 24 and 24. A certificate of a program that calls one of these ten functions no longer lists it among the premises of `M.safe`, `M.leak` and `M.race`. Forms in the table changed text, not meaning: `nurl_str_len`'s is `(.letv x (.expr i) rest)` (the read of the argument, either a view's length or an owner's), and the cats', `nurl_strdup`'s and the five comparisons' drop their bracketed note (a comparison's reads of its arguments are statements before it, as the note said).
