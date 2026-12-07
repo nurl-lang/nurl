@@ -92,6 +92,11 @@ cat > "$L/stdlib/ext/zz_lib_raw_reads.nu" <<'EOF'
 
 @ zz_box_first ( ZZBox i ) b → i { ^ . . b Ptr 0 }
 @ zz_block_first ( ZZBox i ) b → i { ^ . . { b } Ptr 0 }
+@ zz_clo_ptr → i {
+    : ?*( @ i ) p @ ?*( @ i ) { F }
+    ? . p 0 { : ( @ i ) f . . p 1 0 } {}
+    ^ 0
+}
 EOF
 
 # A narrowing cast to `u` (and `u8`) is no raw construct: safe code.
@@ -154,7 +159,7 @@ else
     bad "$T" "refused: $(head -c 400 "$WORK/lib.err")"
 fi
 
-T="raw reads behind a capital field name and out of a block"
+T="raw reads behind a capital field name, out of a block and through a closure pointer"
 if (cd "$L" && NURL_STDLIB="$L" "$NURLC" --no-dce stdlib/ext/zz_lib_raw_reads.nu) > /dev/null 2> "$WORK/reads.err"; then
     ok "$T"
 else

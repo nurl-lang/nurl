@@ -61215,7 +61215,9 @@ unsafe @ bck_core_file_name s path → s {
             ? == ( nurl_lex_cur_start lex ) + sp 1 {
                 ? | == nt TT_TYPE_KW & == nt TT_IDENT ( __lib_type_word ( nurl_lex_val lex ) syms ) { = raw T } {}
                 ? == nt TT_LPAREN {
-                    ? | == ( nurl_lex_peek_type lex ) TT_TYPE_KW & == ( nurl_lex_peek_type lex ) TT_IDENT ( __lib_type_word ( nurl_lex_peek_val lex ) syms ) { = raw T } {}
+                    // (…or a closure type, `*( @ i )`.)
+                    : i pt ( nurl_lex_peek_type lex )
+                    ? | | == pt TT_TYPE_KW == pt TT_AT & == pt TT_IDENT ( __lib_type_word ( nurl_lex_peek_val lex ) syms ) { = raw T } {}
                 } {}
             } {}
             = prev tt
