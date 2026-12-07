@@ -285,6 +285,7 @@
       </div>
       <div class="opts">
         <label><input type="checkbox" id="think" onchange="saveOpts()"> Think (stream the model's reasoning)</label>
+        <label id="effortl" style="display:none" title="How long the model reasons before it answers (while Think is on)">Effort <select id="effort" onchange="saveOpts()"></select></label>
         <label>Max tokens <select id="maxtok" onchange="saveOpts()"><option>1024</option><option>4096</option><option selected>8192</option><option>32768</option></select></label>
       </div>
       <div id="rono">Read-only: an API client drives this session. It updates here as the client works.</div>
@@ -950,7 +951,7 @@
     setBusy(true); status("busy", "generating…");
     ctl = new AbortController();
     try {
-      var r = await raw("POST", "/web/chat/stream", { conversation_id: cur, content: text, attachments: atts.map(function (a) { return a.id; }), think: g("think").checked, max_tokens: +g("maxtok").value }, ctl.signal);
+      var r = await raw("POST", "/web/chat/stream", { conversation_id: cur, content: text, attachments: atts.map(function (a) { return a.id; }), think: g("think").checked, effort: efforts.length ? g("effort").value : "", max_tokens: +g("maxtok").value }, ctl.signal);
       var rd = r.body.getReader(), dec = new TextDecoder(), buf = "", done = null;
       for (;;) {
         var x = await rd.read(); if (x.done) break;
@@ -1274,6 +1275,7 @@
   async function loadModels() {
     var m = await api("GET", "/web/models");
     models = m.models; current = m.current;
+    drawEfforts(m.efforts || []);
     var sel = g("modelsel"); sel.innerHTML = "";
     if (!current) { var o0 = el("option", "", "— pick a model —"); o0.value = ""; sel.appendChild(o0); }
     var groups = { file: "Models directory", hub: "Hugging Face cache", pulled: "nurllama pull store" }, seen = false;
@@ -1287,6 +1289,17 @@
     if (current && !seen) { var o = el("option", "", base(current)); o.value = current; o.selected = true; sel.insertBefore(o, sel.firstChild); }
     sel.title = current;
     refreshStatus(m.resident);
+  }
+  // the reasoning efforts the model's template takes (none: Think is on/off only)
+  var efforts = [];
+  function drawEfforts(list) {
+    efforts = list;
+    var sel = g("effort"), want = localStorage.getItem("nl_effort") || "high";
+    sel.innerHTML = "";
+    list.forEach(function (e) { var o = el("option", "", e); o.value = e; sel.appendChild(o); });
+    sel.value = list.indexOf(want) >= 0 ? want : (list.indexOf("high") >= 0 ? "high" : list[0] || "");
+    g("effortl").style.display = list.length ? "" : "none";
+    sel.disabled = !g("think").checked;
   }
   function refreshStatus(resident) {
     if (resident === undefined) { api("GET", "/web/models").then(function (m) { refreshStatus(m.resident); }).catch(function () {}); return; }
@@ -1466,7 +1479,11 @@
       updateCtx();
     } catch (e) { toast("could not save: " + e.message, true); if (my === sysSeq) sysLock(false); }
   }
-  function saveOpts() { localStorage.setItem("nl_think", g("think").checked ? "1" : "0"); localStorage.setItem("nl_maxtok", g("maxtok").value); }
+  function saveOpts() {
+    localStorage.setItem("nl_think", g("think").checked ? "1" : "0"); localStorage.setItem("nl_maxtok", g("maxtok").value);
+    if (efforts.length) localStorage.setItem("nl_effort", g("effort").value);
+    g("effort").disabled = !g("think").checked;
+  }
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") { closeDl(); closeSys(); g("lightbox").classList.remove("show"); sideOpen(false); }
     if ((e.key === "l" || e.key === "L") && document.activeElement.tagName !== "TEXTAREA" && document.activeElement.tagName !== "INPUT" && !e.ctrlKey && !e.metaKey) toggleLog();

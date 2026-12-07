@@ -2762,7 +2762,9 @@ $ `deps/hub/src/hub.nu`
 
 // ── the web UI's model management, downloads and live log ────────────
 
-// POST /web/chat/stream  { conversation_id, content, attachments?, think?, max_tokens? }
+// POST /web/chat/stream  { conversation_id, content, attachments?, think?, effort?, max_tokens? }
+// (`effort`: the reasoning effort while thinking, one of the model's
+// /web/models `efforts`; "" its template's default)
 // The chat as the page wants it: the reasoning and the answer stream as
 // they are generated (API_WEB frames), the answer is kept in the
 // conversation when the reply is over. `attachments` are ids of the
@@ -2783,10 +2785,11 @@ $ `deps/hub/src/hub.nu`
                 F → {}
             }
             : b think ( __api_bool j `think` F )
+            : String effort ( __api_str j `effort` `` )
             : i npredict ( __api_num_i j `max_tokens` 8192 )
             // (a failed generation as the API routes': __api_stream_hook)
             : ~ b r T
-            : ApiGenEnd ge ( __api_gen_locked \ → v { = r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) atts think npredict ) } )
+            : ApiGenEnd ge ( __api_gen_locked \ → v { = r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) atts think ( string_data effort ) npredict ) } )
             ?? . ge why {
                 T why → { ? . ge opened {} { = r ( __api_error_chunked c API_WEB 500 ( string_data why ) `` ) } }
                 F → {}
@@ -2833,7 +2836,7 @@ $ `deps/hub/src/hub.nu`
 
 // The web stream's generation, under g_api_gen (`atts`: the uploads the
 // message names; `conv0`: the conversation it goes on, -1 a new one).
-@ __web_stream_gen TcpConn c s guid i conv1 s content ( Vec i ) atts0 b think i npredict → b {
+@ __web_stream_gen TcpConn c s guid i conv1 s content ( Vec i ) atts0 b think s effort i npredict → b {
     // (under the lock: two streams cannot both send one upload; only this
     // client's that no message has taken yet)
     : ( Vec i ) atts ( hist_att_unsent atts0 guid )
@@ -2875,6 +2878,7 @@ $ `deps/hub/src/hub.nu`
     : ( Vec ChatMsg ) msgs ( __web_msgs_all sys history )
     : ~ ChatOpts opts ( chat_opts_none )
     = . opts thinking ? think 1 0
+    ? think { = . opts effort ( string_from effort ) } {}
     : String prompt ( chat_render_opts g_api_style msgs opts )
     ?? ( __api_llm_opt ) {
         T m → {
@@ -3275,7 +3279,8 @@ $ `deps/hub/src/hub.nu`
 // GET /web/models — what the model menu offers: the *.gguf files in the
 // configured models directory, the GGUF files in hub's shared cache
 // (~/.nurl/models: what the page downloads lands there) and the
-// `nurllama pull` store; the default model and the one resident.
+// `nurllama pull` store; the default model and the one resident, and the
+// reasoning efforts the default one takes (__api_efforts).
 @ __web_models HttpRequest req Params ps → HttpResponse {
     ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
     : Json arr ( json_arr_new )
@@ -3336,9 +3341,35 @@ $ `deps/hub/src/hub.nu`
     : b _1 ( json_obj_set o `current` ( json_str_lit ( string_data ( __api_cfg_model ) ) ) )
     : b _2 ( json_obj_set o `resident` ( json_str_lit ( string_data ( __api_cfg_name ) ) ) )
     : b _3 ( json_obj_set o `models` arr )
+    : b _4 ( json_obj_set o `efforts` ( __api_efforts ( string_data ( __api_cfg_model ) ) ) )
     : HttpResponse resp ( response_new 200 )
     : String txt ( json_stringify o )
     ^ ( __web_json resp ( string_data txt ) )
+}
+
+// The reasoning efforts model `name`'s chat template takes while it
+// thinks (the web chat's Effort menu, the default `high` among them):
+// Qwen4's low/high/xhigh, GLM-5.3's low/high/max; none for any other
+// template, whose thinking is only on or off. The resident model's are
+// its style's; another's are read from its metadata.
+@ __api_efforts s name → Json {
+    : Json arr ( json_arr_new )
+    ? == 0 ( nurl_str_len name ) { ^ arr } {}
+    : ~ i style CHAT_PLAIN
+    ? ( nurl_str_eq ( string_data ( __api_cfg_name ) ) name ) { = style g_api_style } {
+        : ~ ? String rp ( nl_resolve ( __api_cfg_root ) name )
+        ? ( opt_is_some [String] rp ) {} { = rp ( __api_hub_cached name ) }
+        ?? rp {
+            T path → { ?? ( model_meta ( string_data path ) ) { T gg → { = style ( chat_style_of gg ) } F _e → {} } }
+            F → {}
+        }
+    }
+    ? | == style CHAT_QWEN4 == style CHAT_GLM53 {
+        : b _1 ( json_arr_push arr ( json_str_lit `low` ) )
+        : b _2 ( json_arr_push arr ( json_str_lit `high` ) )
+        : b _3 ( json_arr_push arr ( json_str_lit ? == style CHAT_QWEN4 `xhigh` `max` ) )
+    } {}
+    ^ arr
 }
 
 // POST /web/model { model } — make `model` the default and load it now (the

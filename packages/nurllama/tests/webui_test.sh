@@ -110,6 +110,10 @@ for _ in $(seq 1 100); do curl -s -m 1 -o /dev/null "$base/api/tags" && break; s
 echo "[2/5] uploads (no model needed)"
 curl -s -c "$WORK/j1" "$base/web/session" >/dev/null
 curl -s -c "$WORK/j2" "$base/web/session" >/dev/null
+# (a template with only thinking on/off — or no model — offers no effort
+# menu; Qwen4's and GLM-5.3's offer theirs, which tests/qwen4_chat_test.sh
+# renders)
+[ "$(curl -s "$base/web/models" | jget 'd["efforts"]')" = "[]" ] && ok "no reasoning efforts offered for a model without them" || bad "efforts: $(curl -s "$base/web/models" | head -c 200)"
 printf 'the password is swordfish\n' > "$WORK/note.txt"
 up=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: text/plain' --data-binary @"$WORK/note.txt" "$base/web/uploads?name=..%2F..%2Fnote.txt")
 aid=$(echo "$up" | jget 'd["id"]')
