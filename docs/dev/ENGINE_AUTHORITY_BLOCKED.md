@@ -281,4 +281,47 @@ What the flip itself needs, once those are closed, is mechanical and was done on
     - Two-part lookups read a candidate name's length from the interner, where they called `strlen`: 26.27 G to 26.24 G. The empty string now has an arena entry too, so every name has its length stored before it.
     - `nurl_str_int` (3.9 M calls) writes two digits at a time into its result: 26.24 G to 26.10 G.
     - Measured and dropped: interning `nurl_llty`'s result, which would remove a copy and a free per call (5.4 M calls). The probe costs more than the copy: +0.03 G net. It also needs the bootstrap refreshed in two steps, because the bootstrap compiler registers `nurl_llty` as returning an owned string. A wider crossing-window fast path for the two-part hash was also slower (+0.02 G).
+- *The open holes, one by one (2026-12-07, fe78bed).* AGORA-869's corpus was the 37 `tools/fuzz/holes/open/t<N>.md` of main 3358873a. That commit is not an ancestor of this branch, whose `open/` directory holds no `t*.md`. So each hole was traced by content: the probes in today's `tools/fuzz/holes/` whose `// map:` line or header names its task, and `tools/fuzz/holes/check.sh`'s verdict on each (ASan build; 4825 lines; `holes: 0`). AGORA-839's one probe is named on the map line of AGORA-846's (`agora #846, #839`). Every hole has probes, and none faults: each is refused, or accepted and runs clean.
+
+  | task | probes | refused | accepted, ASan-clean | HOLE |
+  |---|---:|---:|---:|---:|
+  | AGORA-242 | 21 | 7 | 14 | 0 |
+  | AGORA-280 | 20 | 20 | 0 | 0 |
+  | AGORA-382 | 8 | 6 | 2 | 0 |
+  | AGORA-384 | 5 | 3 | 2 | 0 |
+  | AGORA-395 | 12 | 10 | 2 | 0 |
+  | AGORA-428 | 27 | 25 | 2 | 0 |
+  | AGORA-479 | 22 | 16 | 6 | 0 |
+  | AGORA-481 | 5 | 4 | 1 | 0 |
+  | AGORA-489 | 8 | 6 | 2 | 0 |
+  | AGORA-495 | 9 | 7 | 2 | 0 |
+  | AGORA-557 | 6 | 6 | 0 | 0 |
+  | AGORA-563 | 11 | 6 | 5 | 0 |
+  | AGORA-569 | 16 | 10 | 6 | 0 |
+  | AGORA-580 | 25 | 21 | 4 | 0 |
+  | AGORA-606 | 13 | 8 | 5 | 0 |
+  | AGORA-689 | 2 | 1 | 1 | 0 |
+  | AGORA-696 | 5 | 5 | 0 | 0 |
+  | AGORA-762 | 7 | 0 | 7 | 0 |
+  | AGORA-766 | 40 | 26 | 14 | 0 |
+  | AGORA-774 | 5 | 4 | 1 | 0 |
+  | AGORA-789 | 7 | 4 | 3 | 0 |
+  | AGORA-793 | 17 | 14 | 3 | 0 |
+  | AGORA-811 | 12 | 11 | 1 | 0 |
+  | AGORA-812 | 11 | 8 | 3 | 0 |
+  | AGORA-813 | 37 | 24 | 13 | 0 |
+  | AGORA-832 | 8 | 5 | 3 | 0 |
+  | AGORA-838 | 42 | 33 | 9 | 0 |
+  | AGORA-839 | 1 | 1 | 0 | 0 |
+  | AGORA-840 | 15 | 4 | 11 | 0 |
+  | AGORA-841 | 6 | 0 | 6 | 0 |
+  | AGORA-842 | 38 | 33 | 5 | 0 |
+  | AGORA-844 | 11 | 11 | 0 | 0 |
+  | AGORA-846 | 11 | 9 | 2 | 0 |
+  | AGORA-847 | 4 | 4 | 0 | 0 |
+  | AGORA-848 | 5 | 0 | 5 | 0 |
+  | AGORA-851 | 8 | 4 | 4 | 0 |
+  | AGORA-868 | 4 | 1 | 3 | 0 |
+
+  Wall time of the same self-compiles, the median of 7 alternating runs: main 3358873a on its own source 4.30 s; this branch on its own source 3.95 s (-8%), on main's source 3.34 s.
 - *Left:* `deque_clone_of_a_deque_of_views`. `Deque_clone` stores each copied element through a pointer into a block it has already moved into its result's literal; the pointer's alias still names the moved binding, and the store reaches nothing the result holds. It is the gap tools/ncore lists as false accepts for a Vec moved into a struct or an Rc while a view of it lives (`disagree.tsv`): a loan does not follow its owner's move. Then the 52 false refusals above, the one function the self-compile still summarises from the walk's tables (`vec_resize_zeroed`), and in the tree every raw library function that reads the representation word of a Vec, a String or a slice (`. v ctl`, `. s data`: 38 functions over the packages sampled), which the engine's types have no field for.

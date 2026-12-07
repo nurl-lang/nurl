@@ -18,6 +18,7 @@ public import B.Summaries
 public import B.Callback
 public import B.BTree
 public import B.Layout
+public import B.Box
 
 @[expose] public section
 
@@ -39,4 +40,6 @@ call the container holds each of its elements once (`B/Callback.lean`:
 `sort_by`'s insertion and merge, `HashMap` / `Set` rehash,
 `map_clone_with`; `B/BTree.lean`: `btree_remove`). B12: where a
 payload sits in its block and the alignment its accesses claim, on the
-16-aligned blocks every storage place has (`B/Layout.lean`). -/
+16-aligned blocks every storage place has (`B/Layout.lean`). B13: `Box`, the
+owned one-value block: one owner, the value handed out once, no access after its
+release (`B/Box.lean`). -/

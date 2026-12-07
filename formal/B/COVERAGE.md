@@ -15,12 +15,12 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 12; with none: 19.
-- **Functions in those files**: 1361; named in `formal/B/`: 114.
+- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 13; with none: 18.
+- **Functions in those files**: 1361; named in `formal/B/`: 126.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
-| `stdlib/core/box.nu` | yes | 17 | 0 | 17 |
+| `stdlib/core/box.nu` | yes | 17 | 12 | 5 |
 | `stdlib/core/builtins.nu` | yes | 0 | 0 | 0 |
 | `stdlib/core/cell.nu` | yes | 15 | 0 | 15 |
 | `stdlib/core/mem.nu` | yes | 7 | 3 | 4 |
@@ -54,9 +54,9 @@ function has no model at all.
 
 ## `stdlib/core/box.nu`
 
-Named: none.
+Named: `box_new`, `box_zero`, `box_null`, `box_get`, `box_set`, `box_replace`, `box_into`, `box_clone`, `Box_drop`, `Box_clone`, `box_free`, `box_free_with`.
 
-Not named: `box_new`, `box_zero`, `box_null`, `box_is_null`, `box_get`, `box_set`, `box_replace`, `box_ptr`, `box_into`, `box_clone`, `Box_drop`, `Box_trace`, `Box_sendck`, `Box_clone`, `box_clone_with`, `box_free`, `box_free_with`.
+Not named: `box_is_null`, `box_ptr`, `Box_trace`, `Box_sendck`, `box_clone_with`.
 
 ## `stdlib/core/builtins.nu`
 
