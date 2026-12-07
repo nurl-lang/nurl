@@ -2,6 +2,126 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.34.0] — 2026-12-05
+
+### Added
+
+- **The qwen4exp architecture** — Qwen4 (Qwen4-35B-A3B and its finetunes):
+  four hyper-connected residual streams (the grouped stream norm, the
+  low-rank `silu` mix, the stream gate, `2σ` injections, the output mixer
+  as the final norm); Gated DeltaNet with a sigmoid output gate; **Qwen
+  Sparse Attention** (an indexer keeps every position's key and a pooled
+  key a block of four; past its budget a position attends its best blocks
+  and its tail, through `lk_fattn_sel`, flash attention over a key list);
+  a softmax-routed MoE with a sigmoid-gated shared expert; and per-layer
+  embeddings (an n-gram hash over a 14 GB table kept in host memory, a
+  stream gate, a dilated convolution with its history). The tokenizer
+  split is Qwen3.5's. The separate MTP file is not used yet.
+  `tests/qwen4_test.sh` holds it to HF transformers on a tiny random
+  checkpoint; the real Q4_K_M gives llama.cpp's greedy text, a
+  2980-token prompt included. On an RTX 4090 with one layer on a GTX 970:
+  ~780 tok/s prefill, ~115 tok/s decode.
+- **BF16 weights stay BF16 on the device** (they were expanded to f32):
+  a warp a row, a block a row past 2048 columns, and the prefill GEMM.
+- **A MoE prefill chunk runs its experts as GEMMs**: the chunk's
+  assignments gathered by expert (`lk_moe_sort`), each expert's rows one
+  grouped GEMM over its positions (`lk_gemm_experts`), every K-quant,
+  Q8_0 and IQ4. They were a matvec a (position, expert).
+- **K-quant experts on the batched warp kernels** (Q4_K, Q5_K, Q6_K,
+  IQ4_NL, IQ4_XS) where only Q8_0 had them; and a block-wide router
+  (`nl_moe_route_b`: softmax or sigmoid scoring, top-k, renormalising —
+  bit-identical to the serial one) for up to 256 experts.
+- **A prefill GEMM of few tiles splits along K** (`lk_matvec_sk`, the
+  int8 GEMM's parts scratch): a long K over few rows — Qwen4's 260-row
+  mixer down-projection, 8192 wide, was 12 blocks on a 128-SM device —
+  runs S ways, and a second kernel sums the splits in order: the result
+  does not depend on timing.
+- **SIMT GEMMs for a device without tensor cores** (before sm_80): f32
+  FMAs on the tensor-core GEMM's tiling and weight decoding. There the
+  int8 GEMM, the skinny tensor-core matvecs and the tensor-core flash
+  attention stand aside too — their MMAs were shuffles. A GTX 970's
+  prefill of one Qwen4 layer: 504 ms → ~270 ms.
+- `NURLLAMA_PROF=2` profiles every device of a split, a report each.
+
+### Fixed
+
+- `--ctx max` on a MoE left no room for the routed experts, which load
+  after the context is sized ("out of device memory while loading the
+  experts"): each device's context now leaves its layers' expert stacks
+  and a tenth more free.
+- The CPU backend decoded hybrid models (qwen35, qwen4exp) wrongly from
+  the second step on (AGORA-1147). A decode plan's replay patches `sfrom`
+  into every recurrence launch, and the portable DeltaNet kernel had no
+  such parameter: the patch failed, and the step returned the previous
+  step's logits. The portable kernel now takes `sk`, `keep` and `sfrom` as
+  the CUDA forms do. A failed run of a plan (a patch, a launch, a split's
+  boundary copy) now fails the evaluation instead of handing back stale
+  logits, and a hybrid model restarts its sequence after one.
+- Qwen4's routed experts are softmax-routed (sigmoid-renormalised before).
+- BF16 norms and `rope_freqs` (and F16 ones) are uploaded as f32: their
+  consumers read f32. A model with a BF16 `output_norm` failed to load.
+- BF16 prefill uses the SIMT GEMM on every device: the tensor-core GEMM
+  packs its operand to f16, and a BF16 weight past 65504 became infinite.
+- A split: `--ctx max` charges QSA scratch to every device, and
+  repeated ordinals (`--gpus 0,0`) to one GPU's memory; the layer planner
+  passes over a device a layer does not fit; the home device's live PRM
+  is the one uploaded; `NURLLAMA_EXPERT_CACHE` / `NURLLAMA_EXPERT_SLOTS`
+  are refused on a split, and stop an automatic one.
+- A grouped expert GEMM that takes the gate but not the up projection
+  runs the up projection as a matvec (the evaluation failed). Tiles with
+  no assignments skip the grouped GEMM's body.
+- A recurrent snapshot saves and restores the PLE convolution history.
+
+### Tests
+
+- `tests/qwen4_test.sh` (28 checks): logits inside the QSA budget, past
+  it, far past it and across a prefill chunk, on CUDA and the CPU
+  backend, f32 and q8_0 on the float and int8 paths; greedy text, each
+  step's exit status checked; the tokenizer, a combining mark included.
+- `tests/quant_mv_test.sh`: BF16 (portable, warp, block, GEMM), every
+  type's GEMM split along K and grouped expert GEMM — on every CUDA
+  device, so a pre-sm_80 card checks the SIMT forms.
+
+## [0.33.0] — 2026-12-05
+
+### Added
+
+- **One model across several GPUs.** Its layers divide between the
+  devices; each holds its layers' weights (its own arena), KV cache and
+  recurrent states, plus its own activation scratch, per-replay scalars and
+  MoE tables. At each boundary the residual moves on as a peer copy,
+  ordered after the earlier device's work and before the next one's: no
+  host sync. The first device keeps the token embeddings, the output and
+  the MTP block, and the residual comes back to it for the output
+  projection. A decode step replays as one CUDA graph a device.
+  - `--gpus auto|N|N,M,…` (`NURLLAMA_GPUS`, config `gpus`): auto (the
+    default) splits only a model that does not fit on the best device
+    alone; a list splits across those devices in that order; one number is
+    that device alone.
+  - `--split W,W,…` (`NURLLAMA_SPLIT`, config `split`): the layers' shares;
+    by default each device takes as many layers as its free memory holds,
+    in order.
+  - `--ctx max` sizes the context by the tightest device.
+  - Devices of different generations mix: an RTX 4090 beside a GTX 970
+    runs, the 970's layers through the pre-tensor-core kernel forms
+    (Qwen3.8-27B with 8 of 64 layers there: 19 tok/s decode, 45 tok/s
+    prefill, against 42 / ~3070 on the 4090 alone — worth it when a model
+    would not load otherwise).
+  - A split MoE keeps its routed experts whole on their layers' devices;
+    the expert cache (EXL3 experts, `NURLLAMA_EXPERT_CACHE`) is one
+    device's, and a split asks for it is refused with that reason.
+- `tests/split_test.sh`: a split on one device (`--gpus 0,0,0`) is the
+  unsplit model bit for bit — logits, and greedy text through prefill,
+  decode and MTP speculation; across two devices the logits agree to the
+  cross-generation tolerance and the greedy tokens match; bad settings
+  are refused (llama, gemma3, qwen35).
+
+### Changed
+
+- Requires gpu 0.18.0 and gpukit 0.12.0: every kernel's buffers are
+  checked to be its kit's device's, so a wrong device is an error at
+  record time, not a fault.
+
 ## [0.32.0] — 2026-12-05
 
 ### Added

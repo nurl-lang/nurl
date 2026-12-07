@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.13.0] — 2026-12-05
+
+### Added
+
+- `gk_compute_cap kit` (the device's compute capability, read once when
+  the kit opens) and `gk_tensor_cores kit` (sm_80 and up). Before sm_80
+  checked.nu builds `MMA16816` / `IMMA16832` / `IMMA16816` from shuffles —
+  the same sums, many times slower than plain FMAs — so a kernel family
+  with a SIMT form picks it there.
+
+## [0.12.0] — 2026-12-05
+
+Several devices in one process (gpu 0.18.0).
+
+### Changed
+
+- A buffer's transfers go through the device it lives on — its block's
+  kit's — whatever kit they are asked of (`gk_dbuf_upload*`,
+  `gk_dbuf_download*`, `gk_hbuf_upload_bytes`, `gk_bbuf_upload_bytes`).
+- A checked launch refuses a buffer that lives on another device than the
+  kit's (`gk_checked_error`: "a buffer on another device than the kit's"),
+  before anything is built or launched: an address of another device is
+  not one a kernel can use, and was a device fault or wrong results.
+- `gk_dbuf_copy` across two devices is a peer copy, ordered after both
+  devices' earlier work and before their later work.
+- `gk_upload_batch` / `gk_dbuf_upload_batch` refuse a destination on
+  another device than the kit's.
+
+### Tests
+
+- `tests/multidev.nu` (in `tests/gpukit_test.sh`): a device-1 buffer
+  uploaded and read back through device 0's kit, a launch on device 0
+  refusing it and the same launch on device 1 running, launch → peer copy
+  → launch in order, a graph captured and replayed on device 1 with
+  device 0 used in between. SKIPs with fewer than two CUDA devices.
+
 ## [0.11.17] — 2026-12-05
 
 ### Added

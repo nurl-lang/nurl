@@ -62,3 +62,21 @@ raw : GkMemImpl { i dptr GpuKit kit ( Vec u ) host }
 @ GkMem_share GkMem h → GkMem { ^ @ GkMem { ( arc_clone [GkMemImpl] . h a ) } }
 
 @ GkMem_drop sink GkMem h → v {}
+
+// The device a buffer lives on: its block's kit's — the kit it was
+// allocated through — or, for a buffer over memory something else owns (a
+// gk_buf_wrap: no block), `kit`'s, which its wrapper vouched for. Every
+// transfer goes through this device's context, whatever kit it is asked
+// of, and a checked launch refuses a buffer of another device than its own.
+@ _gk_mem_gpu ? GkMem m GpuKit kit → Gpu {
+    ?? m {
+        T x → { ^ ( gk_gpu . ( arc_get [GkMemImpl] . x a ) kit ) }
+        F → { ^ ( gk_gpu kit ) }
+    }
+}
+
+@ _gk_buf_gpu GkBuf b GpuKit kit → Gpu { ^ ( _gk_mem_gpu . b mem kit ) }
+
+@ _gk_hbuf_gpu GkHBuf b GpuKit kit → Gpu { ^ ( _gk_mem_gpu . b mem kit ) }
+
+@ _gk_bbuf_gpu GkBBuf b GpuKit kit → Gpu { ^ ( _gk_mem_gpu . b mem kit ) }

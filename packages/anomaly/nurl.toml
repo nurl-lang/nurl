@@ -7,10 +7,10 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 iforest = { path = "../iforest", version = "^0.1.9" }
-gpu = { path = "../gpu", version = "^0.17" }
+gpu = { path = "../gpu", version = "^0.19" }
 http = { path = "../http", version = "^0.7" }
 cli = { path = "../cli", version = "^0.4" }
-gpukit = { path = "../gpukit", version = "^0.11.7" }
+gpukit = { path = "../gpukit", version = "^0.13" }
 mlp = { path = "../mlp", version = "^0.3.8" }
 oauth = { path = "../oauth", version = "^0.3" }
 http-client = { path = "../http-client", version = "^0.3" }

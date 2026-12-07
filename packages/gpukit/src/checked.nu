@@ -1634,6 +1634,20 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
 
 // Is device, half or byte buffer binding `k` there, with an element (a
 // byte buffer: a whole word)?
+// Binding k lives on the kit's own device: a pointer into another device's
+// memory is not an address a kernel on this one can use (the driver gives a
+// kernel no access to a device it has no peer mapping with), so it is
+// refused like a dead buffer, before anything is built or launched. (A
+// census kit's buffers are host memory: it launches nothing.)
+@ __gkc_ondev GpuKit kit GkCall c i k → b {
+    ? ( _gk_census kit ) { ^ T } {}
+    : i want . ( gk_gpu kit ) ctx
+    : i kd ( vec_at [i] . c kinds k )
+    ? | == kd 13 == kd 14 { ^ == . ( _gk_bbuf_gpu ( __gkc_bbuf c k ) kit ) ctx want } {}
+    ? == kd 12 { ^ == . ( _gk_hbuf_gpu ( __gkc_hbuf c k ) kit ) ctx want } {}
+    ^ == . ( _gk_buf_gpu ( __gkc_dbuf c k ) kit ) ctx want
+}
+
 @ __gkc_live GkCall c i k → b {
     ? | == ( vec_at [i] . c kinds k ) 13 == ( vec_at [i] . c kinds k ) 14 {
         : GkBBuf q ( __gkc_bbuf c k )
@@ -2228,6 +2242,7 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
         ( string_push_char key 1 ) ( string_push_str key nm ) ( string_push_char key + 48 kd )
         ? | | | | == kd 8 == kd 9 == kd 12 == kd 13 == kd 14 {
             ? ( __gkc_live c k ) {} { = . c err ( __gkc_why `an empty or failed device buffer` nm ) ^ ( __gkc_none ) }
+            ? ( __gkc_ondev kit c k ) {} { = . c err ( __gkc_why `a buffer on another device than the kit's` nm ) ^ ( __gkc_none ) }
             ( string_push_char key ( __gkc_dtch c k ) )
             // (an alignment matters only to LD4 — and differs from process
             // to process, which would rename a kernel a static build links)

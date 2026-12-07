@@ -126,8 +126,10 @@ $ `deps/tokenizer/src/tokenizer.nu`
     // against HF tokenizers by tests/bailing_tok_test.sh.
     : b pre_q2 | != 0 ( nurl_str_eq pre `qwen2` ) != 0 ( nurl_str_eq pre `bailingmoe2` )
     // qwen35 (Qwen3.5, Qwen3.8) is qwen2's split with combining marks in the
-    // word class: `[\p{L}\p{M}]+` where qwen2 reads `\p{L}+`.
-    : b pre_q35 != 0 ( nurl_str_eq pre `qwen35` )
+    // word class: `[\p{L}\p{M}]+` where qwen2 reads `\p{L}+`. Qwen4 ships the
+    // same vocabulary and the same split (its tokenizer-compat/tokenizer.json
+    // states the regex character for character), named `qwen4`.
+    : b pre_q35 | != 0 ( nurl_str_eq pre `qwen35` ) != 0 ( nurl_str_eq pre `qwen4` )
     // llama3's split (llama.cpp `llama-bpe`), which GLM-4.x / 5.x share
     // (`glm4`, `glm5`): qwen2's with digits in threes, and whole-piece
     // pre-tokens taken as they are (ignore_merges) — what llama.cpp reads

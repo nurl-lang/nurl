@@ -56,8 +56,10 @@ $ `kernels.nu`
 
 // Can lk_gemm8 take this product? (xq: the quantised x's buffer, viewed as
 // bytes — batch·cols of them must fit.)
-@ lk_g8_ok b warp LkW w i woff i rows i cols i batch GkBuf xq → b {
-    ? | | ! warp ! ( lk_g8_on ) ! ( gk_buf_ok xq ) { ^ F } {}
+// (int8 tensor-core MMAs: a device without them — before sm_80 — builds
+// them from shuffles, slower than the matvecs it would replace)
+@ lk_g8_ok GpuKit kit LkW w i woff i rows i cols i batch GkBuf xq → b {
+    ? | | ! ( gk_tensor_cores kit ) ! ( lk_g8_on ) ! ( gk_buf_ok xq ) { ^ F } {}
     : i gt . w gt
     : b kq | | | == gt 12 == gt 13 == gt 14 == gt 23
     : b q8 == gt 8

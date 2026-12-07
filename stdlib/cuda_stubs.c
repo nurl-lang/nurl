@@ -34,8 +34,15 @@ int cuCtxCreate_v2(void *p)  { if (p) *(void **)p = 0; return CUDA_ERROR_NO_DEVI
 int cuCtxDestroy_v2()        { return CUDA_ERROR_NO_DEVICE; }
 int cuCtxSetCurrent()        { return CUDA_ERROR_NO_DEVICE; }
 int cuCtxSynchronize()       { return CUDA_ERROR_NO_DEVICE; }
+int cuCtxGetCurrent(void *p) { if (p) *(void **)p = 0; return CUDA_ERROR_NO_DEVICE; }
 int cuDevicePrimaryCtxRetain(void *p) { if (p) *(void **)p = 0; return CUDA_ERROR_NO_DEVICE; }
 int cuDevicePrimaryCtxRelease_v2()    { return CUDA_ERROR_NO_DEVICE; }
+int cuDevicePrimaryCtxGetState(int d, void *f, void *a) {
+    (void)d;
+    if (f) *(unsigned *)f = 0;
+    if (a) *(int *)a = 0;
+    return CUDA_ERROR_NO_DEVICE;
+}
 
 /* ── modules / kernels ───────────────────────────────────────── */
 int cuModuleLoadData(void *m){ if (m) *(void **)m = 0; return CUDA_ERROR_NO_DEVICE; }
@@ -54,6 +61,7 @@ int cuMemGetInfo_v2(void *f, void *t) {
 int cuMemcpyHtoD_v2()        { return CUDA_ERROR_NO_DEVICE; }
 int cuMemcpyDtoH_v2()        { return CUDA_ERROR_NO_DEVICE; }
 int cuMemcpyDtoD_v2()        { return CUDA_ERROR_NO_DEVICE; }
+int cuMemcpyPeer()           { return CUDA_ERROR_NO_DEVICE; }
 int cuMemcpyHtoDAsync_v2()   { return CUDA_ERROR_NO_DEVICE; }
 
 /* ── pinned / registered host memory ─────────────────────────── */
