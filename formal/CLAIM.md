@@ -2465,17 +2465,19 @@ The rules are stricter than nurlc's in these places:
     glue over the channel's state. (`Locked (Vec D)`, a cell of a `Vec D`
     and a channel of `D` under its glue are typed since Agora #755, above;
     `Arc (Vec D)` too: its orphaned payload is reaped and drained.)
-  Not refused: the in-place drops (the lemmas below are stated for
-    elements that hold no views; a `Vec` of view-holding destructor
-    values, Agora #782, is typed by the same rules, with no lemma stated).
+  Not refused: the in-place drops (the first lemmas below are stated for
+    elements that hold no views; for a `Vec` of view-holding destructor
+    values, Agora #782, the `…DN_typed` lemmas hold too (AGORA-1172): each
+    element moved out is bound armed with what the `Vec` views, of older
+    bindings, `A2.Dtor.endOK_bind_views`).
     (`vec_free`, `vec_clear`,
     `vec_truncate` and `vec_set` of such a `Vec` — the lemmas below are
     stated for a `Vec` of destructor values, `.vec (.dtor f t)`, and (AGORA-1172)
     for a `Vec` of such `Vec`s at any depth, `.vec (Ty.nest n (.dtor f t))`,
     `letd` binding each moved-out inner `Vec` at its own type
     (`A2.Dtor.vecFreeDN_typed`, `removeDN_typed`, `vecTruncDN_typed`,
-    `vecClearDN_typed`, `vecSetDN_typed`; the first lemmas are their
-    `n = 0`) —
+    `vecClearDN_typed`, `vecSetDN_typed`, which ask no element type free of
+    views; the first lemmas are their `n = 0`) —
     and handing an element to
     a callee that changes it (`withElem`), are code the calculus types,
     each element's destructor running:
