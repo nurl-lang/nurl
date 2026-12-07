@@ -359,4 +359,60 @@ theorem glue_kinds_end_calls {P : Prog} {f : Nat} {t : Ty}
   obtain ⟨fn, hfn, hps, _, _⟩ := sinkOf hg
   exact ⟨fn, hfn, hps, fun h1 h2 => glue_end_calls hfn hps hx hv hr h1 h2⟩
 
+/-! ## An enum's glue: the arm of the variant that is there -/
+
+/-- **The test on the variant takes the arm of the variant that is there.**
+    From a store with no orphan, where `p` holds a left value, the step of
+    `ite (isl p) a b` is to `a`, and nothing else. -/
+theorem isl_arm {P : Prog} {m : Mem} {p : Var} {o : Bool} {v : Val} {a b : Stmt}
+    (hp : m.st p = some ⟨o, some (.inl v)⟩) (hno : ¬ Orphan m) :
+    ∀ r, Step P m (.ite (.isl p) a b) r ↔ r = .ok m a := by
+  intro r
+  constructor
+  · intro h
+    cases h with
+    | reap _ hb _ => exact (hno ⟨_, _, _, _, _, hb⟩).elim
+    | iteT he _ => rfl
+    | iteF he =>
+      cases he with
+      | isr hp' => rw [hp] at hp'; cases hp'
+    | waitPanic hw => exact hw.elim
+  · rintro rfl
+    exact Step.iteT (Eval.isl hp) (by decide)
+
+/-- Where `p` holds a right value, the step is to `b`, and nothing else. -/
+theorem isr_arm {P : Prog} {m : Mem} {p : Var} {o : Bool} {v : Val} {a b : Stmt}
+    (hp : m.st p = some ⟨o, some (.inr v)⟩) (hno : ¬ Orphan m) :
+    ∀ r, Step P m (.ite (.isl p) a b) r ↔ r = .ok m b := by
+  intro r
+  constructor
+  · intro h
+    cases h with
+    | reap _ hb _ => exact (hno ⟨_, _, _, _, _, hb⟩).elim
+    | iteT he hn =>
+      cases he with
+      | isl hp' => rw [hp] at hp'; cases hp'
+      | isr _ => exact absurd rfl hn
+    | iteF he => rfl
+    | waitPanic hw => exact hw.elim
+  · rintro rfl
+    exact Step.iteF (Eval.isr hp)
+
+/-- **An enum's glue runs the arm of the variant its value is** (AGORA-1172).
+    The glue's body tests its parameter's tag (`EnumGlueOK`: `ite (isl 0)
+    sa sb`). Under any renaming a call applies, from a store with no
+    orphan, its first step is to `sa` where the parameter holds a left
+    value, to `sb` where it holds a right one, and nothing else. -/
+theorem enum_glue_arm {P : Prog} {f : Nat} {a b : Ty} (h : EnumGlueOK P f (.sum a b)) :
+    ∃ fn sa sb, P[f]? = some fn ∧ fn.body = .ite (.isl 0) sa sb ∧
+      ∀ (ρ : Var → Var) (m : Mem) (o : Bool) (v : Val), ¬ Orphan m →
+        (m.st (ρ 0) = some ⟨o, some (.inl v)⟩ →
+          ∀ r, Step P m (fn.body.rename ρ) r ↔ r = .ok m (sa.rename ρ)) ∧
+        (m.st (ρ 0) = some ⟨o, some (.inr v)⟩ →
+          ∀ r, Step P m (fn.body.rename ρ) r ↔ r = .ok m (sb.rename ρ)) := by
+  obtain ⟨fn, sa, sb, hfn, _, hb, _⟩ := enum_glue_body h
+  refine ⟨fn, sa, sb, hfn, hb, fun ρ m o v hno => ⟨fun hp => ?_, fun hp => ?_⟩⟩
+  · rw [hb]; exact isl_arm hp hno
+  · rw [hb]; exact isr_arm hp hno
+
 end A2.Dtor

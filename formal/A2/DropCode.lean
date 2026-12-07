@@ -34,6 +34,10 @@ A panic in an element's destructor leaves either loop with the elements not
 yet dropped still in `x` (its binding's end drains them); nurlc cuts the
 length before it drops (`CLAIM.md`).
 
+Each lemma is stated for a `Vec` of `Vec`s of destructor values at any
+depth too (`Ty.nest n`; the `…DN_typed` lemmas, AGORA-1172): each element
+moved out is bound at its own type, a drained `Vec` in turn.
+
 Both loops are typed in a context with no live borrow of `x`'s elements,
 which is what a truncation leaves, and leave it as it was. Their runs, each
 element's frame in turn, are theorems in `A2/DropCodeRun.lean` (AGORA-1172).
@@ -63,15 +67,12 @@ def _root_.A2.Stmt.vecSetD (y : Var) (f : Nat) (x : Var) (i : Expr) (z : Var) : 
 def _root_.A2.Stmt.vecClearD (y : Var) (f : Nat) (x : Var) : Stmt :=
   .while (.lt (.lit 0) (.len x)) (.letd y f (.remove x (.lit 0)) .skip)
 
-/-- **`vec_free` of a `Vec` of destructor values is typed code.**  Where
-    `StmtT.free` would free an owned `Vec` `x` (live, not lent, not pinned,
-    viewed by no binding that may run a destructor) but for its elements
-    being destructor values, `Stmt.vecFreeD` is typed, and leaves the context
-    `free` leaves: `x` moved out, what viewed it ended.  (`y` is a fresh
-    name, which nothing in `Γ` speaks of.) -/
-theorem vecFreeD_typed {P : Prog} {Γ : Ctx} {F : List Var} {x y : Var} {f : Nat} {t : Ty} {E : Entry}
+/-- **`vec_free` of a `Vec` of destructor values, or of such `Vec`s at any
+    depth (`Ty.nest n`), is typed code** (AGORA-1172): `vecFreeD_typed`'s
+    premises at the element type `Ty.nest n (.dtor f t)`. -/
+theorem vecFreeDN_typed {P : Prog} {Γ : Ctx} {F : List Var} {x y : Var} {f n : Nat} {t : Ty} {E : Entry}
     (hw : CtxWF Γ) (hx : Γ x = some E) (hl : E.live = true) (hm : E.mode = .own)
-    (hty : E.ty = .vec (.dtor f t)) (hxF : x ∉ F) (hnp : NoPin Γ x) (hds : DtorSafe Γ .replace false x)
+    (hty : E.ty = .vec (Ty.nest n (.dtor f t))) (hxF : x ∉ F) (hnp : NoPin Γ x) (hds : DtorSafe Γ .replace false x)
     (hv : t.holdsView = false) (hst : t.isStruct = true) (hfn : t.hasFn = false)
     (hok : DropFnOK P f t) (hy : Γ y = none) (hyF : y ∉ F) (he : EndOK Γ y) :
     StmtT P ξ Γ F (Stmt.vecFreeD y f x)
@@ -94,13 +95,57 @@ theorem vecFreeD_typed {P : Prog} {Γ : Ctx} {F : List Var} {x y : Var} {f : Nat
         refine ⟨E0, rfl, ?_, ?_, ?_, ?_, ?_⟩ <;> (unfold killE; split <;> first | rfl | exact id | simp [Entry.vdeps])
   have hr : RhsT Γ F (.var x) ⟨E.ty, .own, true, [], E.held, false, false, false, false⟩ Γ1 :=
     RhsT.moveOwn hx hl (Or.inl hm) hxF hnp hds
-  have hτ : LetdTy f t E.ty (.vec (.dtor f t)) := Or.inr ⟨0, rfl, hty⟩
-  have hdv : (Ty.vec (.dtor f t)).dtorViews = false := by rw [hτ.scopeD.dtorViews, hτ.scopeD.holdsView, hv]
+  have hτ : LetdTy f t E.ty (.vec (Ty.nest n (.dtor f t))) := Or.inr ⟨n, rfl, hty⟩
+  have hdv : (Ty.vec (Ty.nest n (.dtor f t))).dtorViews = false := by rw [hτ.scopeD.dtorViews, hτ.scopeD.holdsView, hv]
   have hlet := StmtT.letd (ξ := .none) (P := P) (Γ := Γ) (Γ1 := Γ1) (F := F) (x := y) (f := f) (r := .var x)
     (s := .skip) (E := ⟨E.ty, .own, true, [], E.held, false, false, false, false⟩) (t := t) (H := E.held)
-    (τ := .vec (.dtor f t)) rfl hy hyF hr rfl hτ hst hfn (letd_fn hok) (HeldUp.refl _ _) StmtT.skip
-    (endOK_bind he1 hy1 (by simp [Entry.arm]) (by simp [Entry.arm, hdv]) (by simp [Entry.arm, hdv]))
+    (τ := .vec (Ty.nest n (.dtor f t))) rfl hy hyF hr rfl hτ hst hfn
+    ⟨LetdFn.of hok (fun g hg => by rw [hty] at hg; cases hg), TakeOK.triv (fun y => ⟨(by intro h; cases h), (by intro h; cases h)⟩)⟩ (HeldUp.refl _ _) StmtT.skip
+    (endOK_bind he1 hy1 (by simp [Entry.arm]) (by simp only [Entry.arm, hdv]) (by simp only [Entry.arm, hdv]))
   rw [exitScope_setE_fresh hw1 hy1] at hlet
+  exact hlet.ofNone
+
+/-- **`vec_free` of a `Vec` of destructor values is typed code.**  Where
+    `StmtT.free` would free an owned `Vec` `x` (live, not lent, not pinned,
+    viewed by no binding that may run a destructor) but for its elements
+    being destructor values, `Stmt.vecFreeD` is typed, and leaves the context
+    `free` leaves: `x` moved out, what viewed it ended.  (`y` is a fresh
+    name, which nothing in `Γ` speaks of.) -/
+theorem vecFreeD_typed {P : Prog} {Γ : Ctx} {F : List Var} {x y : Var} {f : Nat} {t : Ty} {E : Entry}
+    (hw : CtxWF Γ) (hx : Γ x = some E) (hl : E.live = true) (hm : E.mode = .own)
+    (hty : E.ty = .vec (.dtor f t)) (hxF : x ∉ F) (hnp : NoPin Γ x) (hds : DtorSafe Γ .replace false x)
+    (hv : t.holdsView = false) (hst : t.isStruct = true) (hfn : t.hasFn = false)
+    (hok : DropFnOK P f t) (hy : Γ y = none) (hyF : y ∉ F) (he : EndOK Γ y) :
+    StmtT P ξ Γ F (Stmt.vecFreeD y f x)
+      (setE (kill .replace false x Γ) x { E with live := false, dtor := false }) :=
+  vecFreeDN_typed (n := 0) hw hx hl hm hty hxF hnp hds hv hst hfn hok hy hyF he
+
+/-- Element `i` of a `Vec` of destructor values, or of such `Vec`s at any
+    depth (`Ty.nest n`), moved out to a destructor binding whose scope is
+    empty, bound at its own type (`LetdTy.elem`), is typed and leaves the
+    context as it was (AGORA-1172). -/
+theorem removeDN_typed {P : Prog} {Γ : Ctx} {F : List Var} {x y : Var} {f n : Nat} {t : Ty} {E : Entry}
+    {i : Expr} (hw : CtxWF Γ) (hx : Γ x = some E) (hl : E.live = true) (hcd : canDo E.mode .drop)
+    (hty : E.ty = .vec (Ty.nest n (.dtor f t))) (hxF : x ∉ F) (hds : DtorSafe Γ .drop false x)
+    (hfix : kill .drop false x Γ = Γ) (hi : ExprT Γ i)
+    (hv : t.holdsView = false) (hst : t.isStruct = true) (hfn : t.hasFn = false)
+    (hok : DropFnOK P f t) (hy : Γ y = none) (hyF : y ∉ F) (he : EndOK Γ y) :
+    StmtT P ξ Γ F (.letd y f (.remove x i) .skip) Γ := by
+  have hr : RhsT Γ F (.remove x i) (popE x E (Ty.nest n (.dtor f t)))
+      (kill .drop (Ty.nest n (.dtor f t)).holdsView x Γ) :=
+    RhsT.remove hx hl hty hcd hxF (by simpa [Ty.holdsView, hv] using hds) hi
+  have hhv : (Ty.nest n (.dtor f t)).holdsView = false := by simpa [Ty.holdsView] using hv
+  rw [hhv, hfix, popE_nest] at hr
+  have hτ : LetdTy f t (Ty.nest n (.dtor f t)) (Ty.nest n (.dtor f t)) := LetdTy.elem
+  have hdv : (Ty.nest n (.dtor f t)).dtorViews = false := by simp [hv]
+  have hlet := StmtT.letd (ξ := .none) (P := P) (Γ := Γ) (Γ1 := Γ) (F := F) (x := y) (f := f) (r := .remove x i)
+    (s := .skip) (E := ⟨Ty.nest n (.dtor f t), .own, true, [], E.held, false, false, false, false⟩)
+    (t := t) (H := E.held)
+    (τ := Ty.nest n (.dtor f t)) rfl hy hyF hr rfl hτ hst hfn
+    ⟨LetdFn.of hok (fun g hg => Ty.nest_eq_dtor hg),
+      TakeOK.triv (fun y => ⟨(by intro h; cases h), (by intro h; cases h)⟩)⟩ (HeldUp.refl _ _) StmtT.skip
+    (endOK_bind he hy (by simp [Entry.arm]) (by simp only [Entry.arm, hdv]) (by simp only [Entry.arm, hdv]))
+  rw [exitScope_setE_fresh hw hy] at hlet
   exact hlet.ofNone
 
 /-- Element `i` of a `Vec` of destructor values moved out to a destructor
@@ -112,19 +157,8 @@ theorem removeD_typed {P : Prog} {Γ : Ctx} {F : List Var} {x y : Var} {f : Nat}
     (hfix : kill .drop false x Γ = Γ) (hi : ExprT Γ i)
     (hv : t.holdsView = false) (hst : t.isStruct = true) (hfn : t.hasFn = false)
     (hok : DropFnOK P f t) (hy : Γ y = none) (hyF : y ∉ F) (he : EndOK Γ y) :
-    StmtT P ξ Γ F (.letd y f (.remove x i) .skip) Γ := by
-  have hr : RhsT Γ F (.remove x i) (popE x E (.dtor f t)) (kill .drop (Ty.dtor f t).holdsView x Γ) :=
-    RhsT.remove hx hl hty hcd hxF (by simpa [Ty.holdsView, hv] using hds) hi
-  have hhv : (Ty.dtor f t).holdsView = false := by simpa [Ty.holdsView] using hv
-  rw [hhv, hfix] at hr
-  have hτ : LetdTy f t (popE x E (.dtor f t)).ty (.dtor f t) := Or.inl ⟨rfl, Or.inr ⟨f, rfl⟩⟩
-  have hdv : (Ty.dtor f t).dtorViews = false := by rw [hτ.scopeD.dtorViews, hτ.scopeD.holdsView, hv]
-  have hlet := StmtT.letd (ξ := .none) (P := P) (Γ := Γ) (Γ1 := Γ) (F := F) (x := y) (f := f) (r := .remove x i)
-    (s := .skip) (E := popE x E (.dtor f t)) (t := t) (H := (popE x E (.dtor f t)).held)
-    (τ := .dtor f t) rfl hy hyF hr rfl hτ hst hfn (letd_fn hok) (HeldUp.refl _ _) StmtT.skip
-    (endOK_bind he hy (by simp [Entry.arm, popE]) (by simp [Entry.arm, hdv]) (by simp [Entry.arm, hdv]))
-  rw [exitScope_setE_fresh hw hy] at hlet
-  exact hlet.ofNone
+    StmtT P ξ Γ F (.letd y f (.remove x i) .skip) Γ :=
+  removeDN_typed (n := 0) hw hx hl hcd hty hxF hds hfix hi hv hst hfn hok hy hyF he
 
 /-- **`vec_truncate` of a `Vec` of destructor values is typed code**, its
     elements going in index order, as nurlc's.  Where the `Vec` `x` may drop elements (it is live, an owner or
@@ -170,6 +204,41 @@ theorem vecSetD_typed {P : Prog} {Γ Δ : Ctx} {F : List Var} {x y z : Var} {f :
     (hpush : StmtT P .none Γ F (.push x z) Δ) (hnix : NoIdx Δ x) :
     StmtT P ξ Γ F (Stmt.vecSetD y f x i z) Δ :=
   StmtT.seq rfl (removeD_typed hw hx hl hcd hty hxF hds hfix hi hv hst hfn hok hy hyF he)
+    (StmtT.insert hi hxF hpush hnix)
+
+/-- **`vec_truncate`, `vec_clear` and `vec_set` of a `Vec` of `Vec`s of
+    destructor values, at any depth (`Ty.nest n`), are typed code**
+    (AGORA-1172): each element moved out is bound at its own type, a
+    drained `Vec` in turn (`removeDN_typed`). -/
+theorem vecTruncDN_typed {P : Prog} {Γ : Ctx} {F : List Var} {x y : Var} {f n : Nat} {t : Ty} {E : Entry}
+    {k : Expr} (hw : CtxWF Γ) (hx : Γ x = some E) (hl : E.live = true) (hcd : canDo E.mode .drop)
+    (hty : E.ty = .vec (Ty.nest n (.dtor f t))) (hxF : x ∉ F) (hds : DtorSafe Γ .drop false x)
+    (hfix : kill .drop false x Γ = Γ) (hk : ExprT Γ k)
+    (hv : t.holdsView = false) (hst : t.isStruct = true) (hfn : t.hasFn = false)
+    (hok : DropFnOK P f t) (hy : Γ y = none) (hyF : y ∉ F) (he : EndOK Γ y) :
+    StmtT P ξ Γ F (Stmt.vecTruncD y f x k) Γ :=
+  StmtT.while rfl (ExprT.lt hk (ExprT.len hx hl hty))
+    (removeDN_typed hw hx hl hcd hty hxF hds hfix hk hv hst hfn hok hy hyF he)
+
+theorem vecClearDN_typed {P : Prog} {Γ : Ctx} {F : List Var} {x y : Var} {f n : Nat} {t : Ty} {E : Entry}
+    (hw : CtxWF Γ) (hx : Γ x = some E) (hl : E.live = true) (hcd : canDo E.mode .drop)
+    (hty : E.ty = .vec (Ty.nest n (.dtor f t))) (hxF : x ∉ F) (hds : DtorSafe Γ .drop false x)
+    (hfix : kill .drop false x Γ = Γ)
+    (hv : t.holdsView = false) (hst : t.isStruct = true) (hfn : t.hasFn = false)
+    (hok : DropFnOK P f t) (hy : Γ y = none) (hyF : y ∉ F) (he : EndOK Γ y) :
+    StmtT P ξ Γ F (Stmt.vecClearD y f x) Γ :=
+  vecTruncDN_typed hw hx hl hcd hty hxF hds hfix ExprT.lit hv hst hfn hok hy hyF he
+
+theorem vecSetDN_typed {P : Prog} {Γ Δ : Ctx} {F : List Var} {x y z : Var} {f n : Nat} {t : Ty}
+    {E : Entry} {i : Expr} (hw : CtxWF Γ) (hx : Γ x = some E) (hl : E.live = true)
+    (hcd : canDo E.mode .drop)
+    (hty : E.ty = .vec (Ty.nest n (.dtor f t))) (hxF : x ∉ F) (hds : DtorSafe Γ .drop false x)
+    (hfix : kill .drop false x Γ = Γ) (hi : ExprT Γ i)
+    (hv : t.holdsView = false) (hst : t.isStruct = true) (hfn : t.hasFn = false)
+    (hok : DropFnOK P f t) (hy : Γ y = none) (hyF : y ∉ F) (he : EndOK Γ y)
+    (hpush : StmtT P .none Γ F (.push x z) Δ) (hnix : NoIdx Δ x) :
+    StmtT P ξ Γ F (Stmt.vecSetD y f x i z) Δ :=
+  StmtT.seq rfl (removeDN_typed hw hx hl hcd hty hxF hds hfix hi hv hst hfn hok hy hyF he)
     (StmtT.insert hi hxF hpush hnix)
 
 /-- `withElem v i x s` over a `Vec` of destructor values (an element handed

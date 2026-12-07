@@ -6,3 +6,5 @@
   - `A2.Dtor.remove_binds_next`: where the index has one value, the binding step moves that element and nothing else.
   - `A2.Dtor.set_runs`: `vec_set`'s old element's frame runs to its end before the new value is inserted.
   - `A2.Dtor.glue_kinds_end_calls`: a destructor frame's end runs into its glue's body in two steps, for every glue kind. The frame's end calls the glue, and the call binds the value to the glue's `sink` parameter, the binding left moved (`A2.Dtor.sink_call_binds`: that step is forced).
+  - `A2.Dtor.enum_glue_arm`: an enum's glue runs the arm of the variant its value is (`isl_arm` / `isr_arm`). This was "the step's, not a theorem".
+  - `vec_free`, `vec_truncate`, `vec_clear` and `vec_set` of a `Vec` of `Vec`s of destructor values are typed code at any depth (`A2.Dtor.vecFreeDN_typed`, `removeDN_typed`, `vecTruncDN_typed`, `vecClearDN_typed`, `vecSetDN_typed`); there was no lemma for them before. The one-level lemmas are their depth-0 case.

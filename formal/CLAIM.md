@@ -1777,8 +1777,10 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   out of the arm stops there, is the run over that one frame
   (`A2.Dtor.ends_run`, `A2.Dtor.unwinds_run`).
   Which arm runs is the tag's test at run time: the typing does not tie
-  the arm to the variant (an `ite` on `isl`), so "the arm that takes is
-  the arm of the variant that is there" is the step's, not a theorem.
+  the arm to the variant (an `ite` on `isl`), and the step does: under
+  any renaming a call applies, the glue body's first step is to the arm of
+  the variant the parameter holds, and nothing else
+  (`A2.Dtor.enum_glue_arm`, over `A2.Dtor.isl_arm` / `isr_arm`; AGORA-1172).
   An enum with a `% Drop` of its own beside such a payload has the
   struct's two functions (`ImplGlueOK` is over a struct or an enum): its
   glue rebinds it under the payload's glue and runs the impl on it lent;
@@ -2468,9 +2470,12 @@ The rules are stricter than nurlc's in these places:
     values, Agora #782, is typed by the same rules, with no lemma stated).
     (`vec_free`, `vec_clear`,
     `vec_truncate` and `vec_set` of such a `Vec` — the lemmas below are
-    stated for a `Vec` of destructor values, `.vec (.dtor f t)`; for a
-    `Vec (Vec D)` the same code is typed by the same rules, `letd` binding
-    each moved-out inner `Vec` at its own type, with no lemma stated —
+    stated for a `Vec` of destructor values, `.vec (.dtor f t)`, and (AGORA-1172)
+    for a `Vec` of such `Vec`s at any depth, `.vec (Ty.nest n (.dtor f t))`,
+    `letd` binding each moved-out inner `Vec` at its own type
+    (`A2.Dtor.vecFreeDN_typed`, `removeDN_typed`, `vecTruncDN_typed`,
+    `vecClearDN_typed`, `vecSetDN_typed`; the first lemmas are their
+    `n = 0`) —
     and handing an element to
     a callee that changes it (`withElem`), are code the calculus types,
     each element's destructor running:
