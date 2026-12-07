@@ -1,0 +1,6 @@
+COMPILE OK
+LINK OK
+EXIT 134
+OUTPUT
+nurl: out of memory (requested 4611686018427387904 bytes)
+asking for a cell no allocator can serve

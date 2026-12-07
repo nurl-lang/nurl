@@ -296,6 +296,10 @@ static void *nurl__xcalloc(size_t a, size_t b) {
     if (!p && a && b) nurl__oom((unsigned long long)a * b);
     return p;
 }
+/* Out of memory for NURL code that calls libc's allocator itself
+ * (`RawBlock`, stdlib/core/mem.nu, keeps malloc's own result for the
+ * optimiser's sake): the same report and abort as nurl_alloc's. */
+void nurl_oom(long long bytes) { nurl__oom((unsigned long long)bytes); }
 /* The owned empty string (§9a): nurl_strdup and nurl_strdup_n give every
  * empty copy this one immortal block instead of a fresh allocation, and
  * releasing it does nothing. Declared ahead of the libc wrappers so they

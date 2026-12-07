@@ -31,7 +31,7 @@
 //   ( cell_size Cell c )           → i         capacity in bytes
 //   ( cell_ptr  Cell c )           → *u        raw byte pointer (FFI)
 //   ( cell_ptr_as [T] Cell c )     → *T        same pointer, typed (FFI)
-//   ( cell_is_null Cell c )        → b         T iff allocation failed
+//   ( cell_is_null Cell c )        → b         T iff the cell has no bytes
 //   ( cell_read_u8  Cell c i off ) → i         byte read at offset
 //   ( cell_write_u8 Cell c i off i v ) → v     byte write at offset
 //   ( cell_zero_fill Cell c )      → v         memset to 0

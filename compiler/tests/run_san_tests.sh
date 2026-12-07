@@ -240,8 +240,14 @@ run_one_san() {
     # release build that this run called clean (agora #622). With the
     # quarantine off malloc hands the address straight back, as it does in
     # a release build, and LeakSanitizer sees the block.
+    #
+    # The oom_* tests ask for a block no allocator can serve, to see what the
+    # program does when malloc answers NULL. ASan's own malloc does not
+    # answer: it reports the size and stops, so the code under test never
+    # runs. allocator_may_return_null=1 makes it answer NULL as libc does.
     local pass passes=("")
     [[ "$name" == panic_* ]] && passes+=("quarantine_size_mb=0")
+    [[ "$name" == oom_* ]] && passes=("allocator_may_return_null=1")
     for pass in "${passes[@]}"; do
         # Each test runs in its OWN scratch dir, as in run_tests.sh: relative-path
         # file side effects (a test writing `out.txt`, creating `pkg/`, …) would
@@ -302,7 +308,14 @@ run_one_san() {
         # hang is not lost — the watchdog's .hang dump makes the report section
         # say so, which matters when the memory bug is fixed and the hang is
         # still there.
-        if grep -qE "$SAN_MARKERS" "$stderr_log"; then
+        #
+        # An oom_* test's pass asks ASan to answer NULL, and ASan says so on
+        # stderr ("WARNING: AddressSanitizer failed to allocate 0x… bytes").
+        # That line is the answer the pass asked for, not a finding: it alone
+        # is left out of the scan, and only for those tests.
+        local scan_skip='^$'
+        [[ "$name" == oom_* ]] && scan_skip='^==[0-9]+==WARNING: AddressSanitizer failed to allocate 0x[0-9a-f]+ bytes$'
+        if grep -vE "$scan_skip" "$stderr_log" | grep -qE "$SAN_MARKERS"; then
             [[ -n "$pass" ]] && printf '(the pass with ASAN_OPTIONS+=%s)\n' "$pass" >> "$stderr_log"
             echo "$name SAN_FAIL"; return
         fi
