@@ -173,4 +173,83 @@ theorem MInv.count_blk {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {k : Nat} (h : 0 < 
     ∃ bl, m.blk k = some bl :=
   hi.counted_blk (Mem.counted_of_count h)
 
+/-! ### AGORA-1077: a block reached through counted shares has a count above zero
+
+The other half of the item reduces to one invariant (`formal/A2/COUNT_DESIGN.md`):
+every block the sweep keeps is reached through counted shares from an owned
+slot (`SReached`), or is `dead` awaiting its reap, or is a `static` literal's.
+Given that, `MInv.count_iff` is the item's statement. Today's sweep keeps
+more: it follows handles and views, which the runtime does not count, so the
+invariant is not yet proven of the steps. -/
+
+theorem Val.nshare_le_L {k : Nat} : ∀ {es : List Val} {e : Val}, e ∈ es → e.nshare k ≤ Val.nshareL k es
+  | _ :: es, _, .head _ => by simp only [Val.nshareL]; omega
+  | _ :: es, _, .tail _ h => by
+    simp only [Val.nshareL]; have := Val.nshare_le_L (k := k) h; omega
+
+/-- What holds a counted share counts it. -/
+theorem Val.nshare_mono {k : Nat} {w v : Val} (hs : Sub w v) (h : 0 < w.nshare k) : 0 < v.nshare k := by
+  induction hs with
+  | refl => exact h
+  | child he _ ih => simp only [Val.nshare]; exact Nat.lt_of_lt_of_le ih (Val.nshare_le_L he)
+  | fst _ ih => simp only [Val.nshare]; omega
+  | snd _ ih => simp only [Val.nshare]; omega
+  | inl _ ih => simp only [Val.nshare]; exact ih
+  | inr _ ih => simp only [Val.nshare]; exact ih
+  | pkg _ ih => simp only [Val.nshare]; exact ih
+
+/-- A value that holds a share of `k` counts it: the converse of
+    `Val.shareIn_of_nshare`. -/
+theorem Val.nshare_pos {k : Nat} {v : Val} (h : ShareIn k v) : 0 < v.nshare k := by
+  rcases h with ⟨p, hp⟩ | hc
+  · exact Val.nshare_mono hp (by cases p <;> simp [Val.share, Val.nshare])
+  · exact Val.nshare_mono hc (by simp [Val.nshare])
+
+theorem sum_pos_of_mem : ∀ {l : List Nat} {a : Nat}, a ∈ l → 0 < a → 0 < l.sum
+  | _ :: _, _, .head _, h => by simp only [List.sum_cons]; omega
+  | _ :: _, _, .tail _ hm, h => by simp only [List.sum_cons]; have := sum_pos_of_mem hm h; omega
+
+/-- **Reached through counted shares**: a block an owned slot's tree holds a
+    share of, or one the payload of a block so reached does. -/
+inductive SReached (m : Mem) : Nat → Prop
+  | root {x : Var} {T : Val} {k : Nat} : m.st x = some ⟨true, some T⟩ → ShareIn k T → SReached m k
+  | pay {k k' : Nat} {bl : Blk} {p : Val} :
+      SReached m k' → m.blk k' = some bl → bl.pay = some p → ShareIn k p → SReached m k
+
+/-- **A block reached through counted shares has a count above zero**: the
+    last share on the way is in an owned slot's tree or in a block's
+    payload, both of which `Mem.count` counts. -/
+theorem MInv.count_pos {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {k : Nat} (h : SReached m k) : 0 < m.count k := by
+  unfold Mem.count
+  cases h with
+  | @root x T _ hx hs =>
+    have hlt : x < m.nv := hi.nvSt x (by rw [hx]; rfl)
+    have : 0 < ((List.range m.nv).map fun x => Slot.nshare k (m.st x)).sum :=
+      sum_pos_of_mem (List.mem_map.mpr ⟨x, List.mem_range.mpr hlt, rfl⟩)
+        (by rw [hx]; exact Val.nshare_pos hs)
+    omega
+  | @pay _ k' bl p _ hk hp hs =>
+    have hlt : k' < m.nid := hi.heap.bkey k' bl hk
+    have : 0 < ((List.range m.nid).map fun j => Blk.nshare k (m.blk j)).sum :=
+      sum_pos_of_mem (List.mem_map.mpr ⟨k', List.mem_range.mpr hlt, rfl⟩)
+        (by rw [hk]; simp only [Blk.nshare, hp, Option.map_some, Option.getD_some]; exact Val.nshare_pos hs)
+    omega
+
+/-- **AGORA-1077, item 1, given the share-reach invariant**: where every block
+    of the store is reached through counted shares, or is `dead`, or is a
+    `static` literal's, a block is in the store exactly when its count is
+    above zero or it is one of those. -/
+theorem MInv.count_iff {m : Mem} {Γ : Ctx} (hi : MInv m Γ)
+    (hsr : ∀ k bl, m.blk k = some bl → SReached m k ∨ bl.kind = .dead ∨ bl.kind = .static) (k : Nat) :
+    (∃ bl, m.blk k = some bl) ↔
+      0 < m.count k ∨ ∃ bl, m.blk k = some bl ∧ (bl.kind = .dead ∨ bl.kind = .static) := by
+  constructor
+  · rintro ⟨bl, hk⟩
+    rcases hsr k bl hk with h | h
+    · exact .inl (hi.count_pos h)
+    · exact .inr ⟨bl, hk, h⟩
+  · rintro (h | ⟨bl, hk, _⟩)
+    · exact hi.count_blk h
+    · exact ⟨bl, hk⟩
+
 end A2

@@ -77,12 +77,20 @@ binding, so it cannot end one stored view of a tree that stays live.
 
    Weakening the theorem to "count above zero, or some view refers to it"
    is not an option: it would not state that the runtime frees the block.
-4. **The iff.** Once 1–3 hold, a block in the swept store is reached
-   through shares from an owned root or a pin. So it has a counted share in
-   an owned tree or in a kept payload, which makes the count positive; or
-   it is pinned, `dead`, or `static`. The other direction is
-   `MInv.count_blk`. No premise on cycles is needed: the model's sweep
-   frees an unreached cycle, so it is not in the swept store.
+4. **The iff.** Its last step is proven in `A2/Count.lean`:
+   * `MInv.count_pos`: a block reached through counted shares (`SReached`)
+     has a count above zero;
+   * `MInv.count_iff`: given that every block is so reached, `dead` or
+     `static`, a block is in the store exactly when its count is above zero
+     or it is one of those.
+
+   What remains is that premise of the swept store, steps 1–3. Once they
+   hold, a block in the swept store is reached through shares from an owned
+   root or a pin. So it has a counted share in an owned tree or in a kept
+   payload, which makes the count positive; or it is pinned, `dead`, or
+   `static`. The other direction is `MInv.count_blk`. No premise on cycles
+   is needed: the model's sweep frees an unreached cycle, so it is not in
+   the swept store.
 
 ## A first attempt, and why it stopped
 
