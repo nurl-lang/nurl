@@ -1254,6 +1254,9 @@ class FnCheck:
         if self.loan_ix and eff in ("realloc", "permute"):
             self.ix_shift(st, vid, path, eff, eix, line)
         # what the place held is gone with what the effect released
+        # (read again: swap_loan and revive above may have given the place's
+        # own holdings new loan ids, which the value read before them lacks)
+        av = st.vals.get(vid, av)
         if eff in ("drop", "replace", "take") and av.held and not weak:
             keep = set()
             for hp, l in av.held:
