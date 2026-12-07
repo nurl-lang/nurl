@@ -15,6 +15,7 @@
 //
 // Run from the package root (tests/quant_mv_test.sh does):
 //   NURL_STDLIB=<repo> ../../nurl.sh tests/quant_mv_test.nu /tmp/qmv && QMV_FIXTURE=f.gguf /tmp/qmv
+// (QMV_COUNT_DEVICES=1 /tmp/qmv prints the CUDA devices it can see.)
 
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
@@ -84,6 +85,8 @@ $ `src/gemm8.nu`
     : i nsm ( gk_sm_count kit )
     : GkBuf sk ? split ( gk_dbuf_new kit * ? > nsm 0 nsm 1 16384 GK_F32 ) ( gk_buf_none GK_F32 )
     : b rec ? x8 ( lk_matvec_x8 kit w 0 xb 0 yb 0 rows cols batch xq xd T p ) ? split ( lk_matvec_sk kit warp w 0 xb 0 yb 0 rows cols batch sk nsm p ) ( lk_matvec kit warp w 0 xb 0 yb 0 rows cols batch p )
+    // (the launches recorded: a split-K GEMM is two, the split and its join)
+    : i nl ( vec_len [GkLaunch] p )
     : b launched & up & rec ( lk_run p )
     : ( Vec u ) yg ( vec_zeroed [u] * * batch rows 4 )
     : b dn ( gk_dbuf_download_bytes kit yb ( slice_from_vec [u] yg ) )
@@ -139,9 +142,21 @@ $ `src/gemm8.nu`
     // int8 x: against x rounded as lk_quant_x8 rounds it, f32's own error
     // (measured on an RTX A2000: 0.9e-7 to 3e-7, Q4_K and Q5_K included)
     : f tol ? x8 0.000001 ? | gemm skinny 0.002 0.00001
-    ? & gemm ! x8 { ( string_push_str what ? ( gk_tensor_cores kit ) ` [tensor-core GEMM, f16 tolerance]` ` [SIMT GEMM]` ) } {}
+    // (BF16 takes the SIMT GEMM on every device: f16 would overflow it)
+    ? & gemm ! x8 { ( string_push_str what ? & ( gk_tensor_cores kit ) != gt 30 ` [tensor-core GEMM, f16 tolerance]` ` [SIMT GEMM]` ) } {}
     ? & skinny ! x8 { ( string_push_str what ` [skinny tensor-core matvec, f16 tolerance]` ) } {}
-    ( __ok & ran & > maxy 0.0 < rel tol what det )
+    // a split the check must see taken: BF16 at least 1024 wide (a split
+    // is at least 512 k) — the 2304-wide fixture, 2 or 4 tiles at batch 13
+    // / 70 — on a device of SMs enough for two splits a tile
+    // (__lk_gemm_rec). The others may stay one launch (too few K blocks):
+    // they are compared all the same.
+    : i ntile * / + rows 127 128 / + batch - g_lk_gemm_n 1 g_lk_gemm_n
+    : b want2 & & & & split gemm == gt 30 >= cols 1024 >= nsm * 2 ntile
+    ? want2 { ( string_push_str what ` [split + join]` ) } {}
+    ? & want2 != nl 2 {
+        ( string_push_str det `; recorded ` ) ( string_push_int det nl ) ( string_push_str det ` launches, not the split and its join` )
+    } {}
+    ( __ok & & ran | ! want2 == nl 2 & > maxy 0.0 < rel tol what det )
 }
 
 // The batched expert matvec (lk_matvec_experts_r) over a fused [gate | up]
@@ -339,8 +354,14 @@ $ `src/gemm8.nu`
 // The experts' grouped prefill GEMM (lk_moe_sort + lk_gemm_experts): the
 // tensor's rows as a fused [gate | up] stack of experts (as __check_exp),
 // 37 assignments routed by a fixed pattern over them — uneven segments, a
-// short last tile — each with its own x row. CUDA only; F from
-// lk_gemm_experts (a type without the GEMM) is nothing to check.
+// short last tile — each with its own x row. CUDA only; a type or width
+// lk_gemm_experts has no GEMM for is nothing to check (__gexp_takes), and
+// for one it has, a record that fails is a failure.
+@ __gexp_takes i gt i cols → b {
+    ? | | | | | == gt 8 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23 {} { ^ F }
+    ^ == 0 % cols ? | == gt 8 == gt 20 32 256
+}
+
 @ __check_gexp GpuKit kit Gguf gg i ti b up → v {
     : GgufTensor t ( vec_at [GgufTensor] ( gguf_tensors gg ) ti )
     : i cols . t d0
@@ -352,6 +373,7 @@ $ `src/gemm8.nu`
     : i rstride * ff 2
     : i off ? up ff 0
     : i nasn 37
+    ? & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) ( __gexp_takes gt cols ) {} { ^ }
     : ( Vec u ) wd ?? ( gguf_dequant gg ti ) { T v → v F e → { ( nurl_eprintln ( string_data e ) ) ( nurl_exit 2 ) ^ } }
     : ( Slice u ) wv ( slice_from_vec [u] wd )
     : ( Vec u ) xh ( vec_zeroed [u] * * nasn cols 4 )
@@ -379,8 +401,7 @@ $ `src/gemm8.nu`
     : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
     : b sorted ( lk_moe_sort kit eb perm seg toff nasn ne ( lk_gemm_experts_tn kit ) p )
     : b rec ( lk_gemm_experts kit w * off / nb rows xb cols yb ff perm seg toff ff rstride cols 1 nasn ne p )
-    ? rec {} { ^ }
-    : b launched & & & & upw ux ue sorted ( lk_run p )
+    : b launched & & & & & upw ux ue sorted rec ( lk_run p )
     : ( Vec u ) yg ( vec_zeroed [u] * * nasn ff 4 )
     : b dn ( gk_dbuf_download_bytes kit yb ( slice_from_vec [u] yg ) )
     : ( Slice u ) ygv ( slice_from_vec [u] yg )
@@ -410,7 +431,7 @@ $ `src/gemm8.nu`
     : String what ( string_from ( gguf_type_name gt ) )
     ( string_push_str what ? up ` grouped expert GEMM, up view` ` grouped expert GEMM, gate view` )
     ( string_push_str what ? ( gk_tensor_cores kit ) ` [tensor cores, f16 tolerance]` ` [SIMT]` )
-    : String det ( string_from ? & launched dn `` `(not run) ` )
+    : String det ( string_from ? sorted ? rec ? & launched dn `` `(not run) ` `(the GEMM record failed) ` `(the sort record failed) ` )
     ( string_push_str det `max |Δ| ` )
     ( string_push_float det maxd ) ( string_push_str det ` of max |y| ` ) ( string_push_float det maxy )
     ( string_push_str det `, relative ` ) ( string_push_float det rel )
@@ -418,6 +439,17 @@ $ `src/gemm8.nu`
 }
 
 @ main → i {
+    // (QMV_COUNT_DEVICES: print the CUDA devices this process can open —
+    // CUDA_VISIBLE_DEVICES honoured — for the script's per-device loop)
+    ?? ( env_get `QMV_COUNT_DEVICES` ) {
+        T _ → {
+            : String nd ( string_from `` )
+            ( string_push_int nd ( gpu_device_count ) )
+            ( nurl_println ( string_data nd ) )
+            ^ 0
+        }
+        F → {}
+    }
     : String path ?? ( env_get `QMV_FIXTURE` ) { T p → p F → { ( nurl_eprintln `quant_mv_test: set QMV_FIXTURE` ) ^ 2 } }
     : Gguf gg ?? ( gguf_open ( string_data path ) ) { T g → g F e → { ( nurl_eprintln ( string_data e ) ) ^ 2 } }
     : GpuKit kit ( gk_open_best )
@@ -427,7 +459,10 @@ $ `src/gemm8.nu`
     : ~ i ti 0
     ~ < ti ( gguf_n_tensors gg ) {
         : i gt . ( vec_at [GgufTensor] ( gguf_tensors gg ) ti ) gtype
-        ? & cuda ( __g8_type gt ) {
+        // (the int8 GEMM's MMAs need tensor cores: a device without them —
+        // before sm_80 — has no int8 GEMM to check; on one with them a
+        // refusal is a failure, __check_g8's)
+        ? & & cuda ( gk_tensor_cores kit ) ( __g8_type gt ) {
             ( __check_g8 kit gg ti 13 )
             ( __check_g8 kit gg ti 70 )
             ( __check_g8 kit gg ti 200 )

@@ -512,8 +512,12 @@ unsafe @ __cuda_gstream → i {
 }
 
 // Begin capturing: every cuda_launch until cuda_graph_end records into the
-// graph instead of executing. 0 = ok.
+// graph instead of executing. 0 = ok. One capture at a time per process:
+// g_cuda_stream names the one stream launches ride, so a second begin while
+// a capture is open (another device, or a nested begin) is refused rather
+// than overwriting it and stranding the first capture.
 unsafe @ cuda_graph_begin → i {
+    ? != g_cuda_stream 0 { ^ 1 } {}
     : i st ( __cuda_gstream )
     ? != st 0 {} { ^ 1 }
     : i rc # i ( cuStreamBeginCapture_v2 st # i32 1 )

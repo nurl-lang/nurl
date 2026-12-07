@@ -49,13 +49,35 @@ All notable changes to the `nurllama` package.
   after the context is sized ("out of device memory while loading the
   experts"): each device's context now leaves its layers' expert stacks
   and a tenth more free.
+- The CPU backend decoded hybrid models (qwen35, qwen4exp) wrongly from
+  the second step on (AGORA-1147). A decode plan's replay patches `sfrom`
+  into every recurrence launch, and the portable DeltaNet kernel had no
+  such parameter: the patch failed, and the step returned the previous
+  step's logits. The portable kernel now takes `sk`, `keep` and `sfrom` as
+  the CUDA forms do. A failed run of a plan (a patch, a launch, a split's
+  boundary copy) now fails the evaluation instead of handing back stale
+  logits, and a hybrid model restarts its sequence after one.
+- Qwen4's routed experts are softmax-routed (sigmoid-renormalised before).
+- BF16 norms and `rope_freqs` (and F16 ones) are uploaded as f32: their
+  consumers read f32. A model with a BF16 `output_norm` failed to load.
+- BF16 prefill uses the SIMT GEMM on every device: the tensor-core GEMM
+  packs its operand to f16, and a BF16 weight past 65504 became infinite.
+- A split: `--ctx max` charges QSA scratch to every device, and
+  repeated ordinals (`--gpus 0,0`) to one GPU's memory; the layer planner
+  passes over a device a layer does not fit; the home device's live PRM
+  is the one uploaded; `NURLLAMA_EXPERT_CACHE` / `NURLLAMA_EXPERT_SLOTS`
+  are refused on a split, and stop an automatic one.
+- A grouped expert GEMM that takes the gate but not the up projection
+  runs the up projection as a matvec (the evaluation failed). Tiles with
+  no assignments skip the grouped GEMM's body.
+- A recurrent snapshot saves and restores the PLE convolution history.
 
 ### Tests
 
 - `tests/qwen4_test.sh` (28 checks): logits inside the QSA budget, past
   it, far past it and across a prefill chunk, on CUDA and the CPU
-  backend, f32 and q8_0 on the float and int8 paths; greedy text; the
-  tokenizer.
+  backend, f32 and q8_0 on the float and int8 paths; greedy text, each
+  step's exit status checked; the tokenizer, a combining mark included.
 - `tests/quant_mv_test.sh`: BF16 (portable, warp, block, GEMM), every
   type's GEMM split along K and grouped expert GEMM — on every CUDA
   device, so a pre-sm_80 card checks the SIMT forms.

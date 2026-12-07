@@ -9,7 +9,7 @@ license = "Apache-2.0"
 torchpt = { path = "../torchpt", version = "^0.4" }
 hub = { path = "../hub", version = "^0" }
 http = { path = "../http", version = "^0" }
-gpukit = { path = "../gpukit", version = "^0.11.13" }
+gpukit = { path = "../gpukit", version = "^0.13" }
 image = { path = "../image", version = "^0" }
 ply = { path = "../ply", version = "^0.4" }
 video = { path = "../video", version = "^0.3" }

@@ -126,9 +126,19 @@ parity() {
     NURL_GPU=cpu "$NL" logits "$M" "$prompt" --ctx 2048 > "$WORK/cpu.logits"
     logits_close "$WORK/cpu.logits" "$WORK/ref.logits" 2e-4 && ok "$label: logits match transformers (CPU backend)" || bad "$label: logits parity (CPU backend)"
     [ "$n" -gt 0 ] || return 0
-    ref_ids=$("$PY" tests/qwen4_ref.py greedy "$HF" "$ids" "$n" 2>/dev/null)
-    ref_txt=$("$NL" detok "$M" $ref_ids)
-    our_txt=$("$NL" run "$M" "$prompt" -n "$n" --temp 0 --ctx 2048 | grep -v '^\[run\]')
+    # (each step must succeed and give text: two empty strings, from two
+    # failed runs, would compare equal)
+    if ! ref_ids=$("$PY" tests/qwen4_ref.py greedy "$HF" "$ids" "$n" 2>"$WORK/greedy.err") || [ -z "$ref_ids" ]; then
+        bad "$label: transformers' greedy run failed"; tail -3 "$WORK/greedy.err"; return 0
+    fi
+    # (word splitting wanted: the ids are separate arguments)
+    # shellcheck disable=SC2086
+    if ! ref_txt=$("$NL" detok "$M" $ref_ids) || [ -z "$ref_txt" ]; then
+        bad "$label: detok of transformers' ids failed or gave no text"; return 0
+    fi
+    if ! our_txt=$(set -o pipefail; "$NL" run "$M" "$prompt" -n "$n" --temp 0 --ctx 2048 | grep -v '^\[run\]') || [ -z "$our_txt" ]; then
+        bad "$label: our greedy run failed or gave no text"; return 0
+    fi
     if [ "$our_txt" = "$ref_txt" ]; then ok "$label: $n-token greedy text == transformers'"; else
         bad "$label: greedy parity"; echo "    ours: $our_txt"; echo "    ref : $ref_txt"; fi
 }
@@ -165,7 +175,7 @@ if "$PY" -c 'import tokenizers' >/dev/null 2>&1; then
 and a newline
 
 " "Hyvää päivää, mitä kuuluu?" "中文和English混合" "emoji 😀🎉 ok" "x = f(42) + 3.14159;" "<|im_start|>user
-hi<|im_end|>" "naïve café — déjà vu" "$(printf 'tab\there')"; do
+hi<|im_end|>" "naïve café — déjà vu" "$(printf 'cafe\314\201 decomposed')" "$(printf 'tab\there')"; do
         O=$("$NL" tokenize "$M" "$S")
         R=$("$PY" -c "import sys;from tokenizers import Tokenizer;t=Tokenizer.from_file(sys.argv[1]);print(' '.join(map(str,t.encode(sys.argv[2], add_special_tokens=False).ids)))" "$TOK/tokenizer.json" "$S")
         [ "$O" = "$R" ] && ok "ids == HF for: $(printf %q "$S")" || { bad "ids differ for: $(printf %q "$S")"; echo "    ours: $O"; echo "    hf  : $R"; }

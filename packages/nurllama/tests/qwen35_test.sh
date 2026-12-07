@@ -111,6 +111,11 @@ PYEOF
     # (both empty — a model neither side could load — is no match)
     if [ -n "$ref_txt" ] && [ "$our_txt" = "$ref_txt" ]; then ok "$label: $n-token greedy text == numpy greedy"; else
         bad "$label: greedy parity"; echo "    ours: $our_txt"; echo "    ref : $ref_txt"; fi
+    # the CPU backend's decode too: its replayed decode plan once went
+    # wrong from the second step on while its prefill was right (AGORA-1147)
+    our_txt=$(NURL_GPU=cpu "$NL" run "$M" "$prompt" -n "$n" --temp 0 --ctx 1024 2>/dev/null)
+    if [ -n "$ref_txt" ] && [ "$our_txt" = "$ref_txt" ]; then ok "$label: $n-token greedy text == numpy greedy (CPU backend)"; else
+        bad "$label: greedy parity (CPU backend)"; echo "    ours: $our_txt"; echo "    ref : $ref_txt"; fi
 }
 
 echo "[2/4] qwen35 vs the independent numpy reference"

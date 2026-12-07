@@ -3076,10 +3076,15 @@ if (gid < n) {
 
 // BF16 weights (Qwen4's hyper-connection mixers and indexer projections):
 // kept as stored, half the bytes of their f32 expansion. A prefill chunk
-// (CUDA): the tensor-core GEMM, each row's 32-element "block" its 64 bytes
+// (CUDA): the SIMT GEMM, each row's 32-element "block" its 64 bytes
 // (__lk_gemm_dq_bf16); a few positions: a warp a (row, position); the CPU
 // backend: the half matvec. The kernels read W through LD, which decodes
-// bf16 for a half binding made with `bf`.
+// bf16 for a half binding made with `bf`. (Not the tensor-core GEMM, even
+// where the device has one: it packs the weights as f16, whose range ends
+// at 65504 — a finite bf16 weight past it would turn infinite. The SIMT
+// form keeps them f32, slower than the MMAs but on tensors a small part of
+// a chunk's work beside its quantised projections and experts; an MMA
+// would need bf16 x too, coarser than f16.)
 @ __lk_matvec_bf16 GpuKit kit b warp LkW w i woff GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf sk i nsm inout ( Vec GkLaunch ) plan → b {
     : b gemm & & & & & warp >= g_lk_tc 1 >= batch g_lk_gemm_min >= rows 128 == % xoff 4 0 == % cols 32 0
     : ~ GkCall c ( gk_call_new )
@@ -3088,7 +3093,7 @@ if (gid < n) {
     ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `batch` batch )
     ( gk_call_i64 c `woff` ? gemm woff / woff 2 ) ( gk_call_i64 c `xoff` xoff ) ( gk_call_i64 c `yoff` yoff )
     ? gemm {
-        ^ ( __lk_gemm_rec kit c `nl_gemm_bf16` ( __lk_gemm_for kit 64 32 ( string_data ( __lk_gemm_dq_bf16 ) ) ) y yoff rows cols batch 32 sk nsm plan )
+        ^ ( __lk_gemm_rec kit c `nl_sgemm_bf16` ( __lk_sgemm g_lk_gemm_n 64 32 ( string_data ( __lk_gemm_dq_bf16 ) ) ) y yoff rows cols batch 32 sk nsm plan )
     } {}
     // (a long row — the mixers' down-inject, 8192 wide and a few hundred
     // rows — a block of 256 a (row, position): a warp a row left too few
@@ -5773,12 +5778,23 @@ if (live) {
     for (int u = 0; u < 32; u++) { ST(st, so + (long long)u * dv, LD(sr, u)); }
 }` ) ) ) ( gk_grid * * nv dv 4 128 ) 128 plan )
     } {}
-    ^ ( __lk_ew kit c `nl_deltanet` `if (gid < nv * dv) {
+    // (the thread-per-column form takes `sk`, `keep` and `sfrom` as the
+    // CUDA forms do: a decode plan's replay patches `sfrom` into every
+    // recurrence launch it lists (pl_sin), whichever backend recorded it.
+    // Without the parameter the patch failed and the CPU backend's replayed
+    // decode ran on a stale plan: AGORA-1147.)
+    ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
+    : String psf ( __lk_psfrom c sk sfrom )
+    ^ ( __lk_ew kit c `nl_deltanet` ( string_data ( string_concat psf ( string_from `if (gid < nv * dv) {
     long long h = gid / dv;
     long long j = gid % dv;
     long long kh = h % nk;
     long long C = 2 * nk * dk + nv * dv;
     long long so = h * dk * dv + j;
+    // (the thread's column of slot sfrom, read before any slot is written)
+    if (sfrom >= 0) {
+        for (long long i = 0; i < dk; i++) { ST(st, so + i * dv, LD(sk, sfrom * nv * dk * dv + so + i * dv)); }
+    }
     for (long long t = 0; t < batch; t++) {
         long long qo = t * C + kh * dk;
         long long ko = t * C + nk * dk + kh * dk;
@@ -5810,8 +5826,11 @@ if (live) {
             acc += s * LD(x, qo + i) * qs;
         }
         ST(o, t * nv * dv + h * dv + j, acc);
+        if (keep != 0 && t < batch - 1) {
+            for (long long i = 0; i < dk; i++) { ST(sk, t * nv * dk * dv + so + i * dv, LD(st, so + i * dv)); }
+        }
     }
-}` * nv dv plan )
+}` ) ) ) * nv dv plan )
 }
 
 // A DeltaNet head's output norm, gated: y = RMSNorm(x)·w · silu(z), per row
@@ -6439,6 +6458,11 @@ long long row0 = bm * 128;` )
     = o ( string_replace o `bool xlive = gpos < batch;
 long long xrow = xoff + (xlive ? gpos : 0) * cols;` `bool xlive = gpos < segn;
 long long xrow = ((xlive ? LD(XPERM, seg0 + gpos) : 0) / xk) * gxs;` )
+    // a tile past the last segment (the grid counts each expert a partial
+    // tile it may not have) skips the K loop — no decoding, no products:
+    // gex is the block's, so every thread leaves it alike and the loop's
+    // SYNCs stay convergent; its stores find segn 0
+    = o ( string_replace o `for (long long kk = 0; kk < cols; kk += 32) {` `for (long long kk = 0; gex >= 0 && kk < cols; kk += 32) {` )
     ^ ( string_replace o `if (rr < rows && pp < batch) { ST(y, yoff + pp * rows + rr, ` `if (rr < rows && pp < segn) { ST(y, LD(XPERM, seg0 + pp) * gys + rr, ` )
 }
 

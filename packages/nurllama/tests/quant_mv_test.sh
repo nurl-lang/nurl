@@ -57,7 +57,10 @@ specs = [('q2_k', 10, 84, 256, [80, 82], 768, 139),
          ('q8_0', 8, 34, 32, [0], 512, 143),
          # (bf16: Qwen4's mixer weights — 2304 wide, so a few positions take
          # the block-a-row form, past 2048)
-         ('bf16', 30, 2, 1, [], 2304, 135)]
+         ('bf16', 30, 2, 1, [], 2304, 135),
+         # (bf16 past f16's range — up to 2^17: the prefill GEMM must keep
+         # them finite, as an f16 one would not)
+         ('bf16_wide', 30, 2, 1, [], 256, 129)]
 rng = np.random.default_rng(7)
 def s(x):
     b = x.encode(); return struct.pack('<Q', len(b)) + b
@@ -66,8 +69,10 @@ for name, ty, bsz, blk, doffs, cols, rows in specs:
     nb = cols // blk * rows
     B = rng.integers(0, 256, size=(nb, bsz), dtype=np.uint8)
     if ty == 30:
-        # (finite values: the top halves of f32s in [-1, 1))
-        B = (rng.uniform(-1, 1, nb).astype('<f4').view('<u4') >> 16).astype('<u2').view(np.uint8).reshape(nb, 2)
+        # (finite values: the top halves of f32s in [-1, 1), or 2^17 times
+        # that)
+        u = rng.uniform(-1, 1, nb) * (131072.0 if name == 'bf16_wide' else 1.0)
+        B = (u.astype('<f4').view('<u4') >> 16).astype('<u2').view(np.uint8).reshape(nb, 2)
     for o in doffs:
         B[:, o:o+2] = rng.uniform(-0.02, 0.02, nb).astype('<f2').view(np.uint8).reshape(nb, 2)
     data += b'\0' * ((-len(data)) % 32)
@@ -87,11 +92,14 @@ echo "[cpu]"
 export NURLLAMA_GEMM_MIN=9 NURLLAMA_G8=1
 unset NURLLAMA_X8 NURLLAMA_X8_MIN NURLLAMA_X8_MAX NURLLAMA_BT_ROWS NURLLAMA_GEMM_N
 NURL_GPU=cpu QMV_FIXTURE="$WORK/q.gguf" "$WORK/qmv" || FAIL=1
-if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+# (the devices this process can open — the driver's count, so that
+# CUDA_VISIBLE_DEVICES is honoured, as nvidia-smi's list would not be)
+NDEV=$(QMV_COUNT_DEVICES=1 "$WORK/qmv" 2>/dev/null) || NDEV=0
+case "$NDEV" in ''|*[!0-9]*) NDEV=0 ;; esac
+if [ "$NDEV" -gt 0 ]; then
     echo "[gpu]"
     # (CUDA asked for, not inherited: a NURL_GPU=cpu in the environment would
     # turn this phase into a second CPU run — and it must say it ran on cuda)
-    NDEV=$(nvidia-smi -L | grep -c '^GPU ')
     for d in $(seq 0 $((NDEV - 1))); do
         echo "[gpu $d]"
         NURL_GPU=cuda NURL_GPU_DEVICE=$d QMV_FIXTURE="$WORK/q.gguf" "$WORK/qmv" > "$WORK/gpu.out" 2>&1 || FAIL=1
@@ -99,7 +107,7 @@ if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
         grep -q '^backend cuda' "$WORK/gpu.out" || { echo "  FAIL the GPU phase did not run on CUDA"; FAIL=1; }
     done
 else
-    echo "SKIP gpu: no NVIDIA device"
+    echo "SKIP gpu: no CUDA device visible"
 fi
 [ "$FAIL" = 0 ] && echo "== quant_mv_test: PASS" || echo "== quant_mv_test: FAIL"
 [ "$FAIL" = 0 ]

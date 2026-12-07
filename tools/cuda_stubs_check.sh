@@ -18,10 +18,14 @@ set -u -o pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 2
 miss=0
+# (a Mach-O symbol carries C's leading underscore — macOS's nm lists cuInit
+# as _cuInit — so it is stripped there, to compare with the C names)
+upfx=""
+[ "$(uname -s)" = Darwin ] && upfx="_"
 for lib in cuda nvrtc; do
     obj="stdlib/${lib}_stubs.o"
     [ -f "$obj" ] || { echo "cuda_stubs_check: $obj not built — run ./build.sh" >&2; exit 2; }
-    have="$(nm "$obj" | awk '$2 == "T" {print $3}')" || exit 2
+    have="$(nm "$obj" | awk -v p="$upfx" '$2 == "T" { s = $3; if (p != "" && substr(s, 1, 1) == p) s = substr(s, 2); print s }')" || exit 2
     for f in $(grep -rhoE "^& \`$lib\` @ [A-Za-z0-9_]+" packages --include='*.nu' | awk '{print $4}' | sort -u); do
         if ! grep -qx "$f" <<< "$have"; then
             echo "cuda_stubs_check: $f is declared from \`$lib\` but stdlib/${lib}_stubs.c has no stub" >&2

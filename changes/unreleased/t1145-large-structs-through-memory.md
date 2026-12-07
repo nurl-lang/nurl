@@ -7,8 +7,13 @@
   loader function took 27 s of a 72 s link. A struct of 64 or more scalar
   leaves is now passed `ptr byval(%T)`, as clang passes one. The callee still
   gets its own copy, made at the call, so the value semantics do not change.
-  Calls to C (declared) functions, to `dllexport` functions and to the memory
-  model's copy and drop helpers keep the platform's aggregate ABI.
+  Only the program's own functions (`@__nurl_fn.<name>`), called directly,
+  are rewritten. A struct holding an over-aligned vector (a `v256` field)
+  keeps its vector ABI. Everything that can be reached from outside the
+  module keeps the platform's aggregate ABI: calls to C (declared)
+  functions, exported (`&`, `--keep`) and `dllexport` functions, the memory
+  model's copy and drop helpers, any function whose address is taken, and
+  every function of a module without `main` (a library linked on its own).
   Measured on nurllama with `clang -O2`: 61.6 s / 3.14 GB → 50.8 s /
   1.79 GB. nurlc's own front end pays about 37 MB of peak RSS while it writes
   the rewritten module (202 → 239 MB on nurllama). The module it was made

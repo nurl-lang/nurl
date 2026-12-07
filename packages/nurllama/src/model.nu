@@ -577,7 +577,7 @@ $ `stdlib/core/slice.nu`
     // expert, each branch normed on its way out; the router reads its own
     // norm of the residual and softmax-gates; an expert's output has its
     // own scale; and the experts' gate and up are one stack.
-    i gating  // 0: sigmoid (llada2, glm-dsa); 1: softmax (gemma4)
+    i gating  // 0: sigmoid (llada2, glm-dsa); 1: softmax (gemma4, qwen4exp)
     b xp_fused  // each expert's gate and up rows are one [gate | up] stack
     i xp_rstride  // rows from one expert's gate (or up) to the next's
     ( Vec f ) exp_scale  // n_layer × n_expert: an expert's output scale
@@ -720,6 +720,14 @@ $ `stdlib/core/slice.nu`
 @ __lm_fail s why → v {
     : String cur ( locked_take [String] g_lm_fail )
     ( locked_restore [String] g_lm_fail ? > ( string_len cur ) 0 cur ( string_from why ) )
+}
+
+// Has the evaluation under way failed (__lm_fail)?
+@ __lm_failing → b {
+    : String cur ( locked_take [String] g_lm_fail )
+    : b f > ( string_len cur ) 0
+    ( locked_restore [String] g_lm_fail cur )
+    ^ f
 }
 
 @ __lm_take Llm h → LlmImpl {
@@ -1421,14 +1429,21 @@ $ `stdlib/core/slice.nu`
 // a bias is a single row, so the dequant cost is nil.
 @ __lm_upload_opt inout LlmImpl m Gguf gg i layer s suffix → GkBuf {
     : String nm ( __lm_tname layer suffix )
+    ^ ( __lm_upload_f m gg ( string_data nm ) )
+}
+// Tensor `name` for a reader of f32 (a norm, a bias, rope factors): f32 on
+// the device, none when absent or failed. __lm_upload keeps f16 / bf16 in
+// their own type for the matmuls, with no f32 view; so here every type is
+// widened on the host — these are single rows, the cost is nil.
+@ __lm_upload_f inout LlmImpl m Gguf gg s name → GkBuf {
     ?? . m st {
         T ss → {
-            : LkW d ( __lm_upload_st m ( string_data nm ) )
+            : LkW d ( __lm_upload_st m name )
             ? ( lk_w_ok d ) { ^ . d f } {}
         }
         F → {}
     }
-    : i ti ( gguf_find_tensor gg ( string_data nm ) )
+    : i ti ( gguf_find_tensor gg name )
     ? < ti 0 { ^ ( gk_buf_none GK_F32 ) } {}
     ?? ( gguf_dequant gg ti ) {
         T raw → {
@@ -1446,10 +1461,9 @@ $ `stdlib/core/slice.nu`
     ^ @ LmW { ( __lm_upload m gg ( string_data nm ) ) 0 }
 }
 
-// A norm or bias: its f32 view (none when missing).
+// A norm or bias, as f32 (none when missing).
 @ __lm_upload_layer_f inout LlmImpl m Gguf gg i layer s suffix → GkBuf {
-    : LmW u ( __lm_upload_layer m gg layer suffix )
-    ^ . . u w f
+    ^ ( __lm_upload_opt m gg layer suffix )
 }
 
 // gemma4's router reads its own norm of the residual: an RMSNorm without a
@@ -2419,13 +2433,12 @@ $ `stdlib/core/slice.nu`
     // weights
     // (qwen4exp has no output norm: its output mixer is)
     ? . m q4 {
-        = . m hco_norm . ( __lm_upload m gg `output_hc_norm.weight` ) f
+        = . m hco_norm ( __lm_upload_f m gg `output_hc_norm.weight` )
         = . m hco_down @ LmW { ( __lm_upload m gg `output_hc_down.weight` ) 0 }
         = . m hco_up @ LmW { ( __lm_upload m gg `output_hc_up.weight` ) 0 }
         = ok & & & ok ( gk_buf_ok . m hco_norm ) ( __lm_w_ok . m hco_down ) ( __lm_w_ok . m hco_up )
     } {
-        : LkW onw ( __lm_upload m gg `output_norm.weight` )
-        = . m out_norm . onw f
+        = . m out_norm ( __lm_upload_f m gg `output_norm.weight` )
         ? ( gk_buf_ok . m out_norm ) {} { = ok F }
     }
     = . m w_output @ LmW { ( __lm_upload m gg `output.weight` ) 0 }
@@ -2438,13 +2451,13 @@ $ `stdlib/core/slice.nu`
     // of them): llama3's long-context scaling on every layer, gemma4's
     // proportional RoPE on its global layers only
     // (across a split every device has its own copy)
-    : LkW rffw ( __lm_upload m gg `rope_freqs.weight` )
-    = . m rff . rffw f
+    = . m rff ( __lm_upload_f m gg `rope_freqs.weight` )
+    : b has_rff ( gk_buf_ok . m rff )
     : ~ i L 0
     ~ & ok < L . m n_layer {
         // (a layer's weights on its own device)
         ( __lm_dev_use m ( __lm_ldev m L ) )
-        ? & ( lk_w_ok rffw ) ! ( gk_buf_ok . m rff ) { = . m rff . ( __lm_upload m gg `rope_freqs.weight` ) f } {}
+        ? & has_rff ! ( gk_buf_ok . m rff ) { = . m rff ( __lm_upload_f m gg `rope_freqs.weight` ) } {}
         ? . m q4 {
             ? ( __lm_q4_layer m gg L ) {} { = ok F }
             = L + L 1
@@ -2644,8 +2657,9 @@ $ `stdlib/core/slice.nu`
             }
         } {}
     } {}
-    // gemma4 gates its experts by a softmax over the router's logits
-    = . m gating ? is_gemma4 1 0
+    // gemma4 and qwen4exp gate their experts by a softmax over the router's
+    // logits (HF Qwen4ExpTextTopKRouter: softmax, top-k, renormalised)
+    = . m gating ? | is_gemma4 is_q4 1 0
     // The mapping stays open for the model's lifetime — the embedding
     // rows are dequantised straight out of it per step (see llm_eval).
     // The model's last owner unmaps it.
@@ -2710,6 +2724,12 @@ $ `stdlib/core/slice.nu`
         : ~ i free0 0
         : ~ i per0 0
         : ~ i res0 0
+        // (each device's bytes a position, what it keeps besides, its free
+        // memory, and its GPU)
+        : ~ ( Vec i ) dpp ( vec_new [i] )
+        : ~ ( Vec i ) dres ( vec_new [i] )
+        : ~ ( Vec i ) dfree ( vec_new [i] )
+        : ~ ( Vec i ) dphys ( vec_new [i] )
         : ~ i cd 0
         ~ < cd ndc {
             ( __lm_dev_use m cd )
@@ -2738,8 +2758,13 @@ $ `stdlib/core/slice.nu`
             ? . m kv16 {} { = per_pos + per_pos * * LM_CHUNK . m n_head 4 } {}
             ? . m mla { = per_pos + per_pos + * * 2 LM_CHUNK 4 * * nfull . m idx_hd 4 } {}
             // (QSA's block scores and their selection scratch, LM_CHUNK
-            // rows of a block's — on the home device)
-            ? & & == cd 0 . m q4 > . m qkp 0 { = per_pos + per_pos / * * 2 LM_CHUNK 4 . m qkp } {}
+            // rows of a block's, and the f32 cache's selection mask, LM_CHUNK
+            // rows of a position's — on every device, as __lm_dev_scratch
+            // allocates them)
+            ? & . m q4 > . m qkp 0 {
+                = per_pos + per_pos / * * 2 LM_CHUNK 4 . m qkp
+                ? . m kv16 {} { = per_pos + per_pos * LM_CHUNK 4 }
+            } {}
             // (+ the DeltaNet states and their snapshot, allocated below)
             : i ssm_cd + * * 2 . m ssm_nk . m ssm_dk * . m ssm_nv . m ssm_dv
             : i st_bytes ? . m hybrid * * + 8 ? >= . m mtp_L 0 * 4 LM_MTP_MAX 0 nlin + * - . m ssm_kconv 1 ssm_cd * * . m ssm_nv . m ssm_dk . m ssm_dv 0
@@ -2754,10 +2779,37 @@ $ `stdlib/core/slice.nu`
                 ~ < L3 . m n_layer { ? == ( __lm_ldev m L3 ) cd { = xpb + xpb ( vec_at [i] xpl L3 ) } {} = L3 + L3 1 }
                 = xpb + xpb / xpb 10
             } {}
-            : i avail - - ( gk_mem_free . m kit ) reserve xpb
-            : i fd ? > per_pos 0 / avail per_pos . m n_ctx
-            ? < fd fit { = fit fd } {}
+            ( vec_push [i] dpp per_pos )
+            ( vec_push [i] dres + reserve xpb )
+            ( vec_push [i] dfree ( gk_mem_free . m kit ) )
+            ( vec_push [i] dphys . ( gk_gpu . m kit ) dev )
             ? == cd 0 { = free0 ( gk_mem_free . m kit ) = per0 per_pos = res0 reserve } {}
+            = cd + cd 1
+        }
+        // the context each GPU holds: devices on one GPU (--gpus 0,0) draw
+        // on one free pool, so their rows and reserves add up against it
+        = cd 0
+        ~ < cd ndc {
+            : i ph ( vec_at [i] dphys cd )
+            : ~ b first T
+            : ~ i pp 0
+            : ~ i rs 0
+            : ~ i fr 0
+            : ~ i c2 0
+            ~ < c2 ndc {
+                ? == ( vec_at [i] dphys c2 ) ph {
+                    ? < c2 cd { = first F } {}
+                    = pp + pp ( vec_at [i] dpp c2 )
+                    = rs + rs ( vec_at [i] dres c2 )
+                    // (the latest reading: each device's pool release only adds)
+                    = fr ( vec_at [i] dfree c2 )
+                } {}
+                = c2 + c2 1
+            }
+            ? first {
+                : i fd ? > pp 0 / - fr rs pp . m n_ctx
+                ? < fd fit { = fit fd } {}
+            } {}
             = cd + cd 1
         }
         ( __lm_dev_use m 0 )
@@ -3237,7 +3289,7 @@ $ `stdlib/core/slice.nu`
     : ( Vec f ) sc ( vec_new [f] )
     : ( Vec f ) biased ( vec_new [f] )
     // the gate: a sigmoid of each logit (llada2, glm-dsa), or the softmax
-    // over all of them (gemma4: gating 1)
+    // over all of them (gemma4, qwen4exp: gating 1)
     : ~ f lmax -1.0e30
     : ~ f lsum 0.0
     : ~ i e 0
@@ -3530,6 +3582,12 @@ $ `stdlib/core/slice.nu`
     ? <= free 0 { = budget 4611686018427387904 } {}
     : i forced ( __lm_env_int `NURLLAMA_EXPERT_SLOTS` 0 )
     : i mib ( __lm_env_int `NURLLAMA_EXPERT_CACHE` 0 )
+    // (the expert cache is one device's: asked for beside a split the user
+    // chose, it is refused, not ignored — an automatic split never takes
+    // one, __lm_devplan)
+    ? & ( __lm_split m ) | > forced 0 > mib 0 {
+        ^ @ !v String { F ( string_from `nurllama: NURLLAMA_EXPERT_CACHE / NURLLAMA_EXPERT_SLOTS stream the routed experts through one device's cache, and a model split across devices keeps them whole on their layers' devices — unset them, or run this model on one device (--gpus N)` ) }
+    } {}
     ? > mib 0 { = budget * mib 1048576 } {}
     : ~ i slots ? > per 0 / budget per 0
     ? > forced 0 { = slots forced } {
@@ -4276,10 +4334,17 @@ $ `stdlib/core/slice.nu`
     = L 0
     ~ < L nl { = total + total ( vec_at [i] lb L ) = L + L 1 }
     ? & auto <= total ( gk_mem_free . m kit ) { ^ @ !v String { T 0 } } {}
+    // (an expert cache asked for streams a MoE's experts through the best
+    // device alone: the automatic plan does not split it)
+    ? & & auto > . m n_expert 0 | > ( __lm_env_int `NURLLAMA_EXPERT_SLOTS` 0 ) 0 > ( __lm_env_int `NURLLAMA_EXPERT_CACHE` 0 ) 0 { ^ @ !v String { T 0 } } {}
 
-    // the devices' kits and the room each has
+    // the devices' kits and the room each has (a GPU named twice — --gpus
+    // 0,0 — is one pool: an entry's room is less what the earlier entries
+    // on that GPU keep beside their layers)
     : ~ ( Vec GpuKit ) kits ( vec_new [GpuKit] )
     : ~ ( Vec i ) cap ( vec_new [i] )
+    : ~ ( Vec i ) phys ( vec_new [i] )
+    : ~ ( Vec i ) ovh ( vec_new [i] )
     : ~ i d 0
     ~ < d ( vec_len [i] ords ) {
         : GpuKit kd ? == d 0 ( GpuKit_share . m kit ) ( gk_open ( vec_at [i] ords d ) )
@@ -4288,7 +4353,13 @@ $ `stdlib/core/slice.nu`
         ? > d 0 { ( __lm_prof_kit kd ) } {}
         : i fr ( gk_mem_free kd )
         : i xm ? > . m n_expert 0 ? > / fr 10 536870912 / fr 10 536870912 0
-        ( vec_push [i] cap - - - fr reserve xm ? == d 0 rest 0 )
+        : i ph . ( gk_gpu kd ) dev
+        : ~ i shared 0
+        : ~ i d2 0
+        ~ < d2 d { ? == ( vec_at [i] phys d2 ) ph { = shared + shared ( vec_at [i] ovh d2 ) } {} = d2 + d2 1 }
+        ( vec_push [i] ovh + + reserve xm ? == d 0 rest 0 )
+        ( vec_push [i] cap - - fr ( vec_at [i] ovh d ) shared )
+        ( vec_push [i] phys ph )
         ( vec_push [GpuKit] kits kd )
         = d + d 1
     }
@@ -4323,10 +4394,24 @@ $ `stdlib/core/slice.nu`
     } {
         = d 0
         : ~ i used 0
+        : ~ i room ( vec_at [i] cap 0 )
+        // (the layers each entry was given: a later entry on the same GPU
+        // has that much less room)
+        : ~ ( Vec i ) placed ( vec_zeroed [i] nd )
         = L 0
         ~ < L nl {
             : i need ( vec_at [i] lb L )
-            ? & > + used need ( vec_at [i] cap d ) < d - nd 1 { = d + d 1 = used 0 } {}
+            // (on past every device that cannot hold the layer — a small
+            // one between larger ones takes none; the last takes what is
+            // left, and the load fails, out of device memory, if it cannot)
+            ~ & > + used need room < d - nd 1 {
+                ( vec_set [i] placed d used )
+                = d + d 1
+                = used 0
+                = room ( vec_at [i] cap d )
+                : ~ i d2 0
+                ~ < d2 d { ? == ( vec_at [i] phys d2 ) ( vec_at [i] phys d ) { = room - room ( vec_at [i] placed d2 ) } {} = d2 + d2 1 }
+            }
             ( vec_set [i] ld L d )
             = used + used need
             = L + L 1
@@ -4557,7 +4642,8 @@ $ `stdlib/core/slice.nu`
 @ __lm_flush inout LlmImpl m inout ( Vec GkLaunch ) p inout b keep → v {
     = . m x8_ptr 0
     = . m g8_ptr 0
-    : b _r ( __lm_run_cut . m kit p . m pl_cut . m pl_cdst . m pl_csrc )
+    // (a launch or a split's boundary copy that failed fails the evaluation)
+    ? ( __lm_run_cut . m kit p . m pl_cut . m pl_cdst . m pl_csrc ) {} { ( __lm_fail `nurllama: the device failed in an evaluation (a launch, or the copy between a split's devices)` ) }
     ( vec_clear [GkLaunch] p )
     ( __lm_cut_reset m )
     = keep F
@@ -4962,7 +5048,11 @@ $ `stdlib/core/slice.nu`
             = ok & ok ( lk_moe_sort kit . m moe_expid . q xperm . q xseg . q xtoff nasn ne_ ( lk_gemm_experts_tn kit ) p )
             : b gg ( lk_gemm_experts kit . wg w . wg off . m xnd ne . m moe_gate . m moe_ff . q xperm . q xseg . q xtoff . m moe_ff rst ne K nasn ne_ p )
             ? gg {
-                = ok & ok ( lk_gemm_experts kit . wu w . wu off . m xnd ne . m moe_up . m moe_ff . q xperm . q xseg . q xtoff . m moe_ff rst ne K nasn ne_ p )
+                // (each projection's own type: one the grouped GEMM does not
+                // read goes through the batched matvec, as the down one may —
+                // both write the rows in assignment order)
+                : b gu ( lk_gemm_experts kit . wu w . wu off . m xnd ne . m moe_up . m moe_ff . q xperm . q xseg . q xtoff . m moe_ff rst ne K nasn ne_ p )
+                ? gu {} { = ok & ok ( lk_matvec_experts_r kit . wu w . wu off . m xnd ne . m moe_up . m moe_ff . m moe_expid . m moe_ff rst ne K nasn p ) }
                 = ok & ok ( __lm_xp_act m . m moe_gate . m moe_up * nasn . m moe_ff p )
                 : b gd ( lk_gemm_experts kit . wdn w . wdn off . m moe_gate . m moe_ff . m moe_downb ne . q xperm . q xseg . q xtoff ne ne . m moe_ff 1 nasn ne_ p )
                 ? gd {} { = ok & ok ( lk_matvec_experts kit . wdn w . m moe_gate . m moe_ff . m moe_downb ne . m moe_expid ne . m moe_ff 1 nasn p ) }
@@ -5538,8 +5628,11 @@ $ `stdlib/core/slice.nu`
         ? ( __lm_split m ) {
             : ~ i dp 0
             ~ < dp ( vec_len [LmDev] . m devs ) {
+                // (the current device's set is the live fields, not its
+                // entry: that one is saved only when another is made current)
                 : LmDev dd ( vec_at [LmDev] . m devs dp )
-                = prm_up & prm_up ( gk_dbuf_upload_bytes . dd kit . dd prm ( slice_from_vec [u] pv ) )
+                : b here == dp . m cur_dev
+                = prm_up & prm_up ( gk_dbuf_upload_bytes ? here . m kit . dd kit ? here . m prm . dd prm ( slice_from_vec [u] pv ) )
                 = dp + dp 1
             }
         } { = prm_up ( gk_dbuf_upload_bytes . m kit . m prm ( slice_from_vec [u] pv ) ) }
@@ -5647,6 +5740,14 @@ $ `stdlib/core/slice.nu`
     // that failed half way leaves states no later step can trust)
     ? & & eat_sin >= ssin 0 ! ran { ( __lm_fail `nurllama: the device failed in the evaluation that takes back a rejected draft's states` ) } {}
     ? eat_sin { = . m spec_sin -1 } {}
+    // (an evaluation that failed part way — a launch, or the copy between a
+    // split's devices — hands back no logits: the last ones are stale, and a
+    // hybrid model's states went on part way, so its sequence starts again)
+    ? | ! ran ( __lm_failing ) {
+        ? & . m hybrid < logits_mode 13 { = . m ssm_pos -1 } {}
+        ( __lm_fail `nurllama: the device failed in an evaluation (a launch, or the copy between a split's devices)` )
+        ^
+    } {}
 
     // what the mode asks back: the logits (one row or the window), or the
     // window's argmax ids and confidences — count·2 small values instead
@@ -5836,6 +5937,8 @@ $ `stdlib/core/slice.nu`
             } {}
             = L + L 1
         }
+        // (and qwen4exp's PLE conv history: state the sequence carries too)
+        ? ( gk_buf_ok . m ple_st ) { = ok & ok ( lk_copyat ( __lm_lkit m . m ple_L ) . m ple_snap . m ple_st 0 ( gk_buf_len . m ple_st ) p ) } {}
         = ok & ok ( lk_run p )
         = . m snap_pos ? ok . m ssm_pos -1
         = r . m snap_pos
@@ -5862,6 +5965,7 @@ $ `stdlib/core/slice.nu`
             } {}
             = L + L 1
         }
+        ? ( gk_buf_ok . m ple_st ) { = ok & ok ( lk_copyat ( __lm_lkit m . m ple_L ) . m ple_st . m ple_snap 0 ( gk_buf_len . m ple_st ) p ) } {}
         = ok & ok ( lk_run p )
         // (the snapshot replaces the states: a pending rollback is moot —
         // only once the restore succeeded)

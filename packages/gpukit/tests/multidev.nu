@@ -89,9 +89,13 @@ $ `src/dev.nu`
     : GkLaunch rec ( axpb_rec k1 b1 2.0 1.0 )
     ( check ( gk_launch_ok rec ) `record a launch on device 1` )
     : Gpu g1 ( gk_gpu k1 )
+    // (device 1's kit runs async across the capture: an autosync after the
+    // replay would synchronize the capturing stream and void the capture)
+    ( gk_async k1 T )
     ? ( gpu_graph_begin g1 ) {
         : b replayed ( gk_replay rec )
         : GpuGraph gr ( gpu_graph_end g1 )
+        ( gk_async k1 F )
         ( check & replayed ( gpu_graph_ok gr ) `capture it as a graph on device 1` )
         ( check ( gk_dbuf_download k0 b0 back ) `use device 0 in between` )
         ( check == 0 ( gpu_graph_launch g1 gr ) `replay the graph on device 1` )
@@ -100,7 +104,7 @@ $ `src/dev.nu`
         = j 0
         ~ < j n { ( vec_push [f] want2 + * 2.0 + * 2.0 # f % j 977 1.0 1.0 ) = j + j 1 }
         ( check ( same back want2 ) `the graph ran once, on device 1` )
-    } { ( check F `begin a capture on device 1` ) }
+    } { ( gk_async k1 F ) ( check F `begin a capture on device 1` ) }
     ? == g_fail 0 { ( nurl_println `ALL PASS` ) ^ 0 } {}
     ( nurl_print ( nurl_str_int g_fail ) ) ( nurl_println ` FAILED` )
     ^ 1

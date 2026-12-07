@@ -103516,7 +103516,12 @@ unsafe @ emit_vabi s ir → v {
 // a `dllexport` one (whose header is the platform's too), or to one of the
 // memory model's copy and drop helpers (the late flag fold rewrites their
 // calls by text, after this pass: __bsv_types), keeps the aggregate, and
-// so does such a function's own header. A struct whose name does not
+// so does such a function's own header. So does every function outside
+// the program's own namespace (`@__nurl_fn.…`, llvm_source_fn): an export
+// (`&`, `--keep`) another module or C calls with the aggregate, and a
+// `linkonce_odr` helper another module may define with it too. A module
+// with no `main` is a library, all of whose functions are exports: the
+// pass leaves it as it is. A struct whose name does not
 // start with a capital (nurlc's structs do; the prefilter below looks for
 // those) or that holds an over-aligned vector (its ABI is __vabi's) is
 // never moved. Large: at least BSV_LEAVES scalar leaves.
@@ -103644,7 +103649,9 @@ unsafe @ emit_vabi s ir → v {
 // the memory model's copy and drop helpers, `__nurl_cloneif…` and
 // `__dropif…`, whose calls the late flag fold rewrites when the module is
 // printed, after this pass — a copy that is not made becomes its operand,
-// which must still be the value.
+// which must still be the value; every other one outside the program's
+// namespace (`@__nurl_fn.…`), an export or a `linkonce_odr` helper; and a
+// function of the program's whose address is taken.
 @ __bsv_keeps ( Slice u ) v i n → v {
     : ~ i k 0
     ~ < k n {
@@ -103658,11 +103665,26 @@ unsafe @ emit_vabi s ir → v {
             ~ & < r e ( __bsv_idb ( slice_byte v r ) ) { = r + r 1 }
             ? > r + q 1 {
                 : s fnm ( __bsv_text + q 1 r )
-                ? | | | dcl >= ( nurl_str_find ( __bsv_text k q ) `dllexport` ) 0 != 0 ( nurl_str_starts fnm `__nurl_cloneif` ) != 0 ( nurl_str_starts fnm `__dropif` ) {
+                // (an export, a helper, `dllexport`, `__nurl_cloneif…`,
+                // `__dropif…`: all outside the program's namespace)
+                ? | dcl == 0 ( nurl_str_starts fnm `__nurl_fn.` ) {
                     ( nurl_sym_def g_bsv_ext fnm `1` )
                 } {}
             } {}
-        } {}
+        } {
+            // a function of the program's named other than as a direct
+            // call's callee: its address taken, an indirect call (which
+            // keeps the aggregate) may reach it
+            : ~ i j k
+            ~ < j e {
+                ? & == ( slice_byte v j ) 64 & < + j 11 e ( __bsv_at v + j 1 `__nurl_fn.` ) {
+                    : ~ i r + j 1
+                    ~ & < r e ( __bsv_idb ( slice_byte v r ) ) { = r + r 1 }
+                    ? | >= r e != ( slice_byte v r ) 40 { ( nurl_sym_def g_bsv_ext ( __bsv_text + j 1 r ) `1` ) } {}
+                    = j r
+                } { = j + j 1 }
+            }
+        }
         = k + e 1
     }
 }
@@ -103851,7 +103873,8 @@ unsafe @ emit_vabi s ir → v {
         : i ap ? & >= ci 0 < ( nurl_str_find ln ` asm ` ) 0 ( __bsv_callee ln ci ) -1
         : i ac ? >= ap 0 ( __bsv_close ln ap ) -1
         : s cal ? >= ap 0 ( __bsv_callee_name ln ap ) ``
-        ? & & >= ac 0 > ( nurl_str_len cal ) 0 & == 0 ( nurl_str_starts cal `@llvm.` ) == 0 ( nurl_str_len ( nurl_sym_get g_bsv_ext ( nurl_str_slice cal 1 - ( nurl_str_len cal ) 1 ) ) ) {
+        // (a direct call: an indirect one keeps the aggregate, __bsv_keeps)
+        ? & & & >= ac 0 > ( nurl_str_len cal ) 0 == ( nurl_str_get cal 0 ) 64 & == 0 ( nurl_str_starts cal `@llvm.` ) == 0 ( nurl_str_len ( nurl_sym_get g_bsv_ext ( nurl_str_slice cal 1 - ( nurl_str_len cal ) 1 ) ) ) {
             : i as ( nurl_sym_new )
             : i na ( __bsv_split ( nurl_str_slice ln + ap 1 - - ac ap 1 ) as )
             : ~ s alist ``
@@ -103958,6 +103981,8 @@ unsafe @ emit_vabi s ir → v {
 // The module `mod` (`n` bytes) with its large structs through memory, or
 // `` when it passes none.
 @ __bsv_module s mod i n → s {
+    // (a library: every function an export)
+    ? ! g_fn_link_program { ^ `` } {}
     = g_bsv_leaf ( nurl_sym_new )
     = g_bsv_ext ( nurl_sym_new )
     = g_bsv_big ( nurl_sym_new )
