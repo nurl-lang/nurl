@@ -67,6 +67,7 @@ $ `hfmodel.nu`
 $ `exl3.nu`
 $ `stdlib/ext/env.nu`
 $ `stdlib/std/time.nu`
+$ `stdlib/std/panic.nu`
 $ `deps/gpu/src/gpu.nu`
 $ `deps/gpukit/src/gpukit.nu`
 $ `deps/gpukit/src/dev.nu`
@@ -731,6 +732,21 @@ $ `stdlib/core/slice.nu`
     ^ f
 }
 
+// g_lm_gpu, held while this lives (a model's load: llm_open_st). Its drop
+// gives it back — at its holder's end, and on a panic a `recover` catches,
+// whose journal drops it — and a failure no one raised goes with it.
+: LmGpuHold { i _n }
+
+@ LmGpuHold_drop sink LmGpuHold g → v {
+    ( locked_set [String] g_lm_fail ( string_new ) )
+    ( locked_restore [i] g_lm_gpu 0 )
+}
+
+@ __lm_gpu_hold → LmGpuHold {
+    : i _g ( locked_take [i] g_lm_gpu )
+    ^ @ LmGpuHold { 0 }
+}
+
 @ __lm_take Llm h → LlmImpl {
     : i _g ( locked_take [i] g_lm_gpu )
     ^ ( locked_take [LlmImpl] . h l )
@@ -744,6 +760,20 @@ $ `stdlib/core/slice.nu`
     ( locked_restore [LlmImpl] . h l m )
     ( locked_restore [i] g_lm_gpu 0 )
     ? > ( string_len f ) 0 { ( nurl_panic ( string_data f ) ) } {}
+}
+
+// Run `f` on the model's engine, the model taken (__lm_take): every call
+// into a model goes through here. A device failure is recorded
+// (__lm_fail) and raised once both locks are back (__lm_give); any other
+// panic in `f` gives them back too — the engine as `f` left it, every
+// store into it whole — before it goes on to the `recover` that catches
+// it (the HTTP server's: api.nu __api_gen_locked), so the next request
+// finds the model, and the device, free.
+@ __lm_with Llm h ( @ v inout LlmImpl ) f → v {
+    : ~ LlmImpl m ( __lm_take h )
+    : !v PanicInfo pr ( recover \ → v { ( f m ) } )
+    ( __lm_give h m )
+    ?? pr { T _ → {} F pi → { ( nurl_panic ( string_data . pi msg ) ) } }
 }
 
 @ __lm_blank → ( Locked LlmImpl ) {
@@ -903,7 +933,7 @@ $ `stdlib/core/slice.nu`
 // token 0 forever, instead of an error naming the cause.)
 @ __lm_block inout LlmImpl m i bytes → GkBuf {
     // (from the weights' arena while it has room: 256-byte aligned views)
-    : i rb * / + bytes 255 256 256
+    : i rb ( __lm_block_bytes bytes )
     ? & > . m arena_len 0 <= + . m arena_off rb . m arena_len {
         : GkBuf av ( gk_buf_view . m arena / . m arena_off 4 / + bytes 3 4 )
         = . m arena_off + . m arena_off rb
@@ -926,6 +956,9 @@ $ `stdlib/core/slice.nu`
     } {}
     ^ ( __lm_block_own m bytes )
 }
+
+// The bytes __lm_block takes for `bytes`: whole 256-byte views.
+@ __lm_block_bytes i bytes → i { ^ * / + bytes 255 256 256 }
 
 // A block of its own (not the arena's): a temporary given back soon.
 @ __lm_has_st LlmImpl m → b {
@@ -1241,6 +1274,46 @@ $ `stdlib/core/slice.nu`
         T raw → { ^ ( __lm_up_f32 m raw ) }
         F → { ^ ( lk_w_none ) }
     }
+}
+
+// Does the safetensors source `ss` supply tensor `name` (a GGUF name)?
+// The lookups __lm_upload_st and __lm_st_f32 make, without reading: an
+// EXL3 group, the routed experts' stack (per expert, fused, or EXL3 groups
+// the expert cache reads), MLA's kv_b_proj, or the one HF tensor. A tensor
+// it does not supply is the GGUF's (__lm_upload, __lm_upload_f).
+@ __lm_st_supplies inout LlmImpl m StSet ss s name → b {
+    : String hf ( __lm_hf_name name . m st_norm_add1 )
+    ? & > ( string_len hf ) 7 != 0 ( nurl_str_ends ( string_data hf ) `.weight` ) {
+        : String tn ( string_substr hf 0 - ( string_len hf ) 7 )
+        ( string_push_str tn `.trellis` )
+        ? >= ( stset_find ss ( string_data tn ) ) 0 { ^ T } {}
+    } {}
+    ? != 0 ( nurl_str_starts name `blk.` ) {
+        : i dot ( __lm_find_from name 4 46 )
+        : s num ( nurl_str_slice name 4 - dot 4 )
+        : s suf ( nurl_str_slice name + dot 1 - ( nurl_str_len name ) + dot 1 )
+        : String pre ( string_from `model.layers.` )
+        ( string_push_str pre num )
+        ( string_push_char pre 46 )
+        ? | | ( nurl_str_eq suf `ffn_gate_exps.weight` ) ( nurl_str_eq suf `ffn_up_exps.weight` ) ( nurl_str_eq suf `ffn_down_exps.weight` ) {
+            : s proj ? ( nurl_str_eq suf `ffn_gate_exps.weight` ) `gate_proj` ? ( nurl_str_eq suf `ffn_up_exps.weight` ) `up_proj` `down_proj`
+            : String e0 ( string_clone pre )
+            ( string_push_str e0 `mlp.experts.0.` )
+            ( string_push_str e0 proj )
+            ? | >= ( _exl3_part ss ( string_data e0 ) -1 `trellis` ) 0 >= ( _exl3_part ss ( string_data e0 ) 0 `trellis` ) 0 { ^ T } {}
+            ( string_push_str e0 `.weight` )
+            : String fz ( string_clone pre )
+            ( string_push_str fz ? ( nurl_str_eq proj `down_proj` ) `mlp.experts.down_proj` `mlp.experts.gate_up_proj` )
+            ^ | >= ( stset_find ss ( string_data e0 ) ) 0 >= ( stset_find ss ( string_data fz ) ) 0
+        } {}
+        ? | ( nurl_str_eq suf `attn_k_b.weight` ) ( nurl_str_eq suf `attn_v_b.weight` ) {
+            : String kvn ( string_clone pre )
+            ( string_push_str kvn `self_attn.kv_b_proj.weight` )
+            ^ >= ( stset_find ss ( string_data kvn ) ) 0
+        } {}
+    } {}
+    ? == 0 ( string_len hf ) { ^ F } {}
+    ^ >= ( stset_find ss ( string_data hf ) ) 0
 }
 
 // Tensor `name` (a GGUF name) from the safetensors source as f32 bytes in
@@ -2030,11 +2103,10 @@ $ `stdlib/core/slice.nu`
 
 @ llm_open_st s path s weights i want_ctx → !Llm String {
     // (a load launches kernels too — the q8_0 repack, the token table: it
-    // holds the process-wide device lock, as a model's taking does)
-    : i _g ( locked_take [i] g_lm_gpu )
-    : !Llm String r ( __llm_open_st1 path weights want_ctx )
-    ( locked_restore [i] g_lm_gpu 0 )
-    ^ r
+    // holds the process-wide device lock, as a model's taking does; a
+    // panic in it gives the lock back too: LmGpuHold)
+    : LmGpuHold _g ( __lm_gpu_hold )
+    ^ ( __llm_open_st1 path weights want_ctx )
 }
 
 @ __llm_open_st1 s path s weights i want_ctx → !Llm String {
@@ -2844,25 +2916,43 @@ $ `stdlib/core/slice.nu`
             // (a MoE's routed experts load after this — __lm_experts — and
             // whole they are this device's layers' expert stacks: what the
             // context may not take; a tenth of them more for __lm_experts'
-            // own margin)
+            // own margin. Sized from the shape __lm_experts allocates from:
+            // a checkpoint's experts go up as f32, EXL3's through the cache)
             : ~ i xpb 0
             ? > . m n_expert 0 {
-                : ~ i L3 0
-                // (one expert's largest share of a layer: an expert-cache slot)
-                : ~ i xone 0
-                ~ < L3 . m n_layer {
-                    ? == ( __lm_ldev m L3 ) cd { = xpb + xpb ( vec_at [i] xpl L3 ) } {}
-                    ? > / ( vec_at [i] xpl L3 ) . m n_expert xone { = xone / ( vec_at [i] xpl L3 ) . m n_expert } {}
-                    = L3 + L3 1
-                }
                 : i xslots ( __lm_env_int `NURLLAMA_EXPERT_SLOTS` 0 )
                 : i xmib ( __lm_env_int `NURLLAMA_EXPERT_CACHE` 0 )
-                ? & ! ( __lm_split m ) | > xslots 0 > xmib 0 {
-                    // streamed through the cache asked for (one device's):
-                    // that cache, and its staging slot, not the bank
-                    : i xc + ? > xslots 0 * xslots xone * xmib 1048576 xone
-                    ? < xc xpb { = xpb xc } {}
-                } { = xpb + xpb / xpb 10 }
+                : i xall * - . m n_layer . m first_dense . m n_expert
+                : ~ i xsrc XC_GGUF
+                : ~ i xper 0
+                : ~ b xcache F
+                ?? ( __lm_xc_shape m ) {
+                    T x → {
+                        = xsrc . x src
+                        = xper ( __lm_xc_per x )
+                        ? & ! ( __lm_split m ) | | > xslots 0 > xmib 0 == xsrc XC_EXL3 {
+                            // streamed through one device's cache (the one
+                            // asked for; EXL3's, every expert where they
+                            // fit): what __lm_experts allocates for it — its
+                            // slots, no more than there are experts, and
+                            // their staging buffer — not the bank
+                            : i xn ? | > xslots 0 > xmib 0 ( __lm_xc_slots x xall * xmib 1048576 xslots ) xall
+                            = xpb ( __lm_xc_bytes m x xn )
+                            = xcache T
+                        } {}
+                    }
+                    F _ → {}
+                }
+                ? xcache {} {
+                    : ~ i L3 0
+                    ~ < L3 . m n_layer {
+                        ? & == ( __lm_ldev m L3 ) cd >= L3 . m first_dense {
+                            = xpb + xpb ? == xsrc XC_GGUF ( vec_at [i] xpl L3 ) * . m n_expert xper
+                        } {}
+                        = L3 + L3 1
+                    }
+                    = xpb + xpb / xpb 10
+                }
             } {}
             ( vec_push [i] dpp per_pos )
             ( vec_push [i] dres + reserve xpb )
@@ -3301,17 +3391,15 @@ $ `stdlib/core/slice.nu`
 // are per thread): a server whose worker threads take turns with one
 // model calls this before each of them touches it.
 @ llm_bind_thread Llm h → b {
-    : LlmImpl m ( __lm_take h )
-    : b r ( gk_bind_thread . m kit )
-    ( __lm_give h m )
+    : ~ b r F
+    ( __lm_with h \ inout LlmImpl m → v { = r ( gk_bind_thread . m kit ) } )
     ^ r
 }
 
 // Device memory the model holds, in bytes.
 @ llm_dev_bytes Llm h → i {
-    : LlmImpl m ( __lm_take h )
-    : i r . m dev_bytes
-    ( __lm_give h m )
+    : ~ i r 0
+    ( __lm_with h \ inout LlmImpl m → v { = r . m dev_bytes } )
     ^ r
 }
 
@@ -3322,9 +3410,8 @@ $ `stdlib/core/slice.nu`
 @ llm_n_ctx Llm h → i { ^ . ( arc_get [LlmInfo] . h info ) n_ctx }
 
 @ llm_logit Llm h i idx → f {
-    : LlmImpl m ( __lm_take h )
-    : f r ( gpu_host_get_f32 . m logits_host idx )
-    ( __lm_give h m )
+    : ~ f r 0.0
+    ( __lm_with h \ inout LlmImpl m → v { = r ( gpu_host_get_f32 . m logits_host idx ) } )
     ^ r
 }
 
@@ -3344,9 +3431,7 @@ $ `stdlib/core/slice.nu`
 // causal window differs per position). Logits are produced for the LAST
 // position only, which is all a prefill or a decode step needs.
 @ llm_eval_n Llm h ( Vec i ) ids i first i count i pos0 → v {
-    : ~ LlmImpl m ( __lm_take h )
-    ( __lm_eval_core m ids first count pos0 0 T 1 )
-    ( __lm_give h m )
+    ( __lm_with h \ inout LlmImpl m → v { ( __lm_eval_core m ids first count pos0 0 T 1 ) } )
 }
 
 // Diffusion window evaluation (llada2): the batch is a block window at
@@ -3357,9 +3442,7 @@ $ `stdlib/core/slice.nu`
 // cache at pos0.., overwriting the previous step's; earlier (frozen)
 // blocks keep theirs, which is exactly the block-diffusion mask.
 @ llm_eval_win Llm h ( Vec i ) ids i first i count i pos0 i kvlen b want_logits → v {
-    : ~ LlmImpl m ( __lm_take h )
-    ( __lm_eval_core m ids first count pos0 kvlen F ? want_logits 2 0 )
-    ( __lm_give h m )
+    ( __lm_with h \ inout LlmImpl m → v { ( __lm_eval_core m ids first count pos0 kvlen F ? want_logits 2 0 ) } )
 }
 
 // MoE routing for window row `b2` of the just-downloaded router logits:
@@ -3585,21 +3668,10 @@ $ `stdlib/core/slice.nu`
     ^ def
 }
 
-// The routed experts of every MoE layer: whole when they fit, else the
-// expert cache (see above). Runs once the rest of the model is up, so what
-// is free is what they can have.
-@ __lm_experts inout LlmImpl m → !v String {
-    : Gguf gg ( Gguf_share . m gg )
-    : i nl . m n_layer
-    : i ne . m n_expert
+// Where the routed experts are read from: a checkpoint's EXL3 groups
+// (XC_EXL3) or tensors (XC_ST), else the GGUF (XC_GGUF).
+@ __lm_xc_src inout LlmImpl m → i {
     : i L0 . m first_dense
-    : i nmoe - nl L0
-    ? < nmoe 1 { ^ @ !v String { T 0 } } {}
-    // gemma4's experts: gate and up one stack (rows ff apart, 2·ff an expert)
-    : b fused & ! ( __lm_has_st m ) >= ( gguf_find_tensor gg ( string_data ( __lm_tname L0 `ffn_gate_up_exps.weight` ) ) ) 0
-    = . m xp_fused fused
-    = . m xp_rstride ? fused * 2 . m moe_ff . m moe_ff
-    // where they are: a checkpoint's EXL3 groups or tensors, else the GGUF
     : ~ i src XC_GGUF
     ?? . m st {
         T ss → {
@@ -3618,6 +3690,32 @@ $ `stdlib/core/slice.nu`
         }
         F → {}
     }
+    ^ src
+}
+
+// The expert cache's shape — what __lm_experts allocates it from, and
+// --ctx max's reservation for it, so the two cannot drift: where the
+// experts are read from (XC_*), gemma4's one [gate | up] stack, and each
+// projection's slot stride — the largest expert of any layer's, f32 where
+// the kernels do not read the file's type — with EXL3's per-slot scale
+// words; `batched`: every layer's experts are of the one type the
+// batched matvec reads. F: a MoE layer has no routed expert stack.
+: LmXcShape {
+    i src
+    b fused
+    ( Vec i ) stride
+    ( Vec i ) sstride
+    b batched
+}
+
+@ __lm_xc_shape inout LlmImpl m → !LmXcShape String {
+    : Gguf gg ( Gguf_share . m gg )
+    : i nl . m n_layer
+    : i ne . m n_expert
+    : i L0 . m first_dense
+    // gemma4's experts: gate and up one stack (rows ff apart, 2·ff an expert)
+    : b fused & ! ( __lm_has_st m ) >= ( gguf_find_tensor gg ( string_data ( __lm_tname L0 `ffn_gate_up_exps.weight` ) ) ) 0
+    : i src ( __lm_xc_src m )
     // device bytes an expert's projection takes (the largest of any layer),
     // and whether every layer's has the one type the batched matvec reads
     : ( Vec i ) stride ( vec_new [i] )
@@ -3640,7 +3738,7 @@ $ `stdlib/core/slice.nu`
             : ~ i L L0
             ~ < L nl {
                 : i ti ( gguf_find_tensor gg ( string_data ( __lm_tname L ( __lm_xp_gguf fused p ) ) ) )
-                ? < ti 0 { ^ @ !v String { F ( string_from `nurllama: a MoE layer has no routed expert stack` ) } } {}
+                ? < ti 0 { ^ @ !LmXcShape String { F ( string_from `nurllama: a MoE layer has no routed expert stack` ) } } {}
                 : GgufTensor t ( vec_at [GgufTensor] ( gguf_tensors gg ) ti )
                 : i gt ? ( __lm_native . t gtype ) . t gtype 0
                 // (a fused stack's projection: half an expert's bytes)
@@ -3656,7 +3754,61 @@ $ `stdlib/core/slice.nu`
         ( vec_push [i] sstride sst )
         = p + p 1
     }
-    : i per + + + ( vec_at [i] stride 0 ) ( vec_at [i] stride 1 ) ( vec_at [i] stride 2 ) * 2 + + ( vec_at [i] sstride 0 ) ( vec_at [i] sstride 1 ) ( vec_at [i] sstride 2 )
+    ^ @ !LmXcShape String { T @ LmXcShape { src fused stride sstride batched } }
+}
+
+// An expert-cache slot's device bytes: its three projections, and EXL3's
+// scale words (two pools of them).
+@ __lm_xc_per LmXcShape x → i {
+    ^ + + + ( vec_at [i] . x stride 0 ) ( vec_at [i] . x stride 1 ) ( vec_at [i] . x stride 2 ) * 2 + + ( vec_at [i] . x sstride 0 ) ( vec_at [i] . x sstride 1 ) ( vec_at [i] . x sstride 2 )
+}
+
+// The staging buffer an expert is read into before its slot: the larger
+// of a gate's and a down projection's.
+@ __lm_xc_stage LmXcShape x → i { ^ ? > ( vec_at [i] . x stride 0 ) ( vec_at [i] . x stride 2 ) ( vec_at [i] . x stride 0 ) ( vec_at [i] . x stride 2 ) }
+
+// The cache's slots: `forced` (NURLLAMA_EXPERT_SLOTS) when given, else as
+// many as `budget` bytes hold — never more than the `all` experts there are.
+@ __lm_xc_slots LmXcShape x i all i budget i forced → i {
+    : i per ( __lm_xc_per x )
+    : ~ i n ? > forced 0 forced ? > per 0 / budget per 0
+    ? > n all { = n all } {}
+    ^ n
+}
+
+// The device bytes __lm_experts allocates for a cache of `slots`: the
+// slots' pools, EXL3's scale pools, the staging buffer and EXL3's decode
+// scratch, each a block as __lm_block rounds it.
+@ __lm_xc_bytes inout LlmImpl m LmXcShape x i slots → i {
+    : ~ i b 0
+    : ~ i p 0
+    ~ < p 3 {
+        = b + b ( __lm_block_bytes * slots ( vec_at [i] . x stride p ) )
+        : i ssb * 2 * slots ( vec_at [i] . x sstride p )
+        ? > ssb 0 { = b + b ( __lm_block_bytes ssb ) } {}
+        = p + p 1
+    }
+    = b + b ( __lm_block_bytes ( __lm_xc_stage x ) )
+    ? == . x src XC_EXL3 { = b + b ( __lm_block_bytes * 4 + ( lk_exl3_pad . m n_embd ) ( lk_exl3_pad . m moe_ff ) ) } {}
+    ^ b
+}
+
+// The routed experts of every MoE layer: whole when they fit, else the
+// expert cache (see above). Runs once the rest of the model is up, so what
+// is free is what they can have.
+@ __lm_experts inout LlmImpl m → !v String {
+    : Gguf gg ( Gguf_share . m gg )
+    : i nl . m n_layer
+    : i ne . m n_expert
+    : i L0 . m first_dense
+    : i nmoe - nl L0
+    ? < nmoe 1 { ^ @ !v String { T 0 } } {}
+    : LmXcShape x ?? ( __lm_xc_shape m ) { T x0 → x0 F e → { ^ @ !v String { F e } } }
+    : b fused . x fused
+    : i src . x src
+    = . m xp_fused fused
+    = . m xp_rstride ? fused * 2 . m moe_ff . m moe_ff
+    : i per ( __lm_xc_per x )
     : i all * nmoe ne
     : i free ( gk_mem_free . m kit )
     : i margin ? > / free 10 536870912 / free 10 536870912
@@ -3674,8 +3826,8 @@ $ `stdlib/core/slice.nu`
         ^ @ !v String { F ( string_from `nurllama: NURLLAMA_EXPERT_CACHE / NURLLAMA_EXPERT_SLOTS stream the routed experts through one device's cache, and a model split across devices keeps them whole on their layers' devices — unset them, or run this model on one device (--gpus N)` ) }
     } {}
     ? > mib 0 { = budget * mib 1048576 } {}
-    : ~ i slots ? > per 0 / budget per 0
-    ? > forced 0 { = slots forced } {
+    : i slots ( __lm_xc_slots x all budget forced )
+    ? > forced 0 {} {
         // they all fit: up whole, as any weight (EXL3 still per expert) —
         // across a split always, each layer's on its own device (the split
         // was sized with them)
@@ -3719,21 +3871,20 @@ $ `stdlib/core/slice.nu`
             ^ @ !v String { F msg }
         } {}
     }
-    ? > slots all { = slots all } {}
-    // the cache
+    // the cache (__lm_xc_bytes counts what it takes)
     : ~ LmExp c ( xc_none )
     = . c on T
     = . c src src
-    = . c batched batched
+    = . c batched . x batched
     ( xc_tables c slots * nl ne )
-    = p 0
+    : ~ i p 0
     ~ < p 3 {
-        : i sb ( vec_at [i] stride p )
+        : i sb ( vec_at [i] . x stride p )
         : GkBuf blk ( __lm_block m * slots sb )
         ? ( gk_buf_ok blk ) {} { ^ @ !v String { F ( string_from `nurllama: out of device memory for the expert cache — lower NURLLAMA_EXPERT_CACHE` ) } }
         ( vec_push [i] . c stride sb )
-        ( vec_push [i] . c sstride ( vec_at [i] sstride p ) )
-        : i ssb * 2 * slots ( vec_at [i] sstride p )
+        ( vec_push [i] . c sstride ( vec_at [i] . x sstride p ) )
+        : i ssb * 2 * slots ( vec_at [i] . x sstride p )
         ? > ssb 0 {
             : GkBuf sblk ( __lm_block m ssb )
             ? ( gk_buf_ok sblk ) {} { ^ @ !v String { F ( string_from `nurllama: out of device memory for the expert cache — lower NURLLAMA_EXPERT_CACHE` ) } }
@@ -3749,8 +3900,7 @@ $ `stdlib/core/slice.nu`
         ( vec_push [GkBuf] . c pool blk )
         = p + p 1
     }
-    : i smax ? > ( vec_at [i] stride 0 ) ( vec_at [i] stride 2 ) ( vec_at [i] stride 0 ) ( vec_at [i] stride 2 )
-    = . c stage ( __lm_block m smax )
+    = . c stage ( __lm_block m ( __lm_xc_stage x ) )
     ? == src XC_EXL3 {
         ? . m exl3_on {} {
             = . m exl3 ( exl3_luts . m kit )
@@ -4377,11 +4527,13 @@ $ `stdlib/core/slice.nu`
     : ~ i rest 0
     // (the layers' weights summed: none known, and the plan needs shares)
     : ~ i wsum 0
+    // each weight from the source the loader takes it from: the
+    // safetensors source's tensors as each goes up — f32, an EXL3 trellis
+    // as it is stored — and every GGUF tensor that source does not supply
+    // (a partial --weights file; a checkpoint directory's GGUF holds
+    // metadata alone) as the GGUF stores it
     ?? . m st {
         T sset → {
-            // the tensors come from the safetensors source (beside a
-            // checkpoint directory's GGUF of metadata alone): each as it
-            // goes up — f32, an EXL3 trellis as it is stored
             : ~ i fi 0
             ~ < fi ( vec_len [St] . sset files ) {
                 : ( Vec StTensor ) sts ( st_tensors ( vec_at [St] . sset files fi ) )
@@ -4391,7 +4543,7 @@ $ `stdlib/core/slice.nu`
                     : i tl ( __lm_st_layer . tt name )
                     : b skip | & ! tied ( string_eq_raw . tt name `model.embed_tokens.weight` ) & mtp_off >= tl nl
                     ? skip {} {
-                        : i rb * / + ? ( string_ends_with . tt name `.trellis` ) . tt nbytes * . tt nelems 4 255 256 256
+                        : i rb ( __lm_block_bytes ? ( string_ends_with . tt name `.trellis` ) . tt nbytes * . tt nelems 4 )
                         ? & >= tl 0 < tl nl { ( vec_set [i] lb tl + ( vec_at [i] lb tl ) rb ) = wsum + wsum rb } { = rest + rest rb }
                     }
                     = ti + ti 1
@@ -4399,21 +4551,21 @@ $ `stdlib/core/slice.nu`
                 = fi + fi 1
             }
         }
-        F → {
-            : String mpre ( __lm_tname nl `` )
-            : ( Vec GgufTensor ) tts ( gguf_tensors gg )
-            : ~ i ti 0
-            ~ < ti ( vec_len [GgufTensor] tts ) {
-                : GgufTensor tt ( vec_at [GgufTensor] tts ti )
-                : b skip | | | & ! tied ( string_eq_raw . tt name `token_embd.weight` ) & mtp_off ( string_starts_with . tt name ( string_data mpre ) ) < . tt nbytes 0 ( string_eq_raw . tt name `per_layer_token_embd.weight` )
-                ? skip {} {
-                    : i rb * / + . tt nbytes 255 256 256
-                    : i tl ( __lm_tensor_layer . tt name )
-                    ? & >= tl 0 < tl nl { ( vec_set [i] lb tl + ( vec_at [i] lb tl ) rb ) = wsum + wsum rb } { = rest + rest rb }
-                }
-                = ti + ti 1
-            }
+        F → {}
+    }
+    : String mpre ( __lm_tname nl `` )
+    : ( Vec GgufTensor ) tts ( gguf_tensors gg )
+    : ~ i ti 0
+    ~ < ti ( vec_len [GgufTensor] tts ) {
+        : GgufTensor tt ( vec_at [GgufTensor] tts ti )
+        : ~ b skip | | | & ! tied ( string_eq_raw . tt name `token_embd.weight` ) & mtp_off ( string_starts_with . tt name ( string_data mpre ) ) < . tt nbytes 0 ( string_eq_raw . tt name `per_layer_token_embd.weight` )
+        ?? . m st { T sset → { ? skip {} { = skip ( __lm_st_supplies m sset ( string_data . tt name ) ) } } F → {} }
+        ? skip {} {
+            : i rb ( __lm_block_bytes . tt nbytes )
+            : i tl ( __lm_tensor_layer . tt name )
+            ? & >= tl 0 < tl nl { ( vec_set [i] lb tl + ( vec_at [i] lb tl ) rb ) = wsum + wsum rb } { = rest + rest rb }
         }
+        = ti + ti 1
     }
     : String ss ( __lm_setting g_lm_split `NURLLAMA_SPLIT` )
     // (weights of no known size are not planned as weightless: the
@@ -4448,8 +4600,9 @@ $ `stdlib/core/slice.nu`
     ~ < L nl { = total + total ( vec_at [i] lb L ) = L + L 1 }
     ? & auto <= total ( gk_mem_free . m kit ) { ^ @ !v String { T 0 } } {}
     // (an expert cache asked for streams a MoE's experts through the best
-    // device alone: the automatic plan does not split it)
-    ? & & auto > . m n_expert 0 | > ( __lm_env_int `NURLLAMA_EXPERT_SLOTS` 0 ) 0 > ( __lm_env_int `NURLLAMA_EXPERT_CACHE` 0 ) 0 { ^ @ !v String { T 0 } } {}
+    // device alone, and so do EXL3 experts, always — a split keeps whole
+    // stacks, __lm_experts: the automatic plan does not split either)
+    ? & & auto > . m n_expert 0 | | > ( __lm_env_int `NURLLAMA_EXPERT_SLOTS` 0 ) 0 > ( __lm_env_int `NURLLAMA_EXPERT_CACHE` 0 ) 0 == ( __lm_xc_src m ) XC_EXL3 { ^ @ !v String { T 0 } } {}
 
     // the devices' kits and the room each has (a GPU named twice — --gpus
     // 0,0 — is one pool: an entry's room is less what the earlier entries
@@ -5906,33 +6059,28 @@ $ `stdlib/core/slice.nu`
 // After a mode-3 (greedy) window eval: the argmax token id and its
 // softmax probability for window row `row`.
 @ llm_win_id Llm h i row → i {
-    : LlmImpl m ( __lm_take h )
-    : i r ?? ( vec_get [i] . m amid_v row ) { T x → x F → 0 }
-    ( __lm_give h m )
+    : ~ i r 0
+    ( __lm_with h \ inout LlmImpl m → v { = r ?? ( vec_get [i] . m amid_v row ) { T x → x F → 0 } } )
     ^ r
 }
 
 @ llm_win_prob Llm h i row → f {
-    : LlmImpl m ( __lm_take h )
-    : f r ( gpu_host_get_f32 . m amprob_h row )
-    ( __lm_give h m )
+    : ~ f r 0.0
+    ( __lm_with h \ inout LlmImpl m → v { = r ( gpu_host_get_f32 . m amprob_h row ) } )
     ^ r
 }
 
 // Greedy window eval: run the forward and reduce to (id, prob) per
 // position on the device (no full-vocab download).
 @ llm_win_greedy Llm h ( Vec i ) ids i first i count i pos0 i kvlen → v {
-    : ~ LlmImpl m ( __lm_take h )
-    ( __lm_eval_core m ids first count pos0 kvlen F 3 )
-    ( __lm_give h m )
+    ( __lm_with h \ inout LlmImpl m → v { ( __lm_eval_core m ids first count pos0 kvlen F 3 ) } )
 }
 
 // Logit `idx` of window row `row` after an all-positions eval
 // (llm_eval_win with logits). Row 0 = the window's first position.
 @ llm_logit_at Llm h i row i idx → f {
-    : LlmImpl m ( __lm_take h )
-    : f r ( gpu_host_get_f32 . m logits_host + * row . m n_vocab idx )
-    ( __lm_give h m )
+    : ~ f r 0.0
+    ( __lm_with h \ inout LlmImpl m → v { = r ( gpu_host_get_f32 . m logits_host + * row . m n_vocab idx ) } )
     ^ r
 }
 
@@ -5958,15 +6106,16 @@ $ `stdlib/core/slice.nu`
 // n_vocab of them, copied out with the engine held once — a sampler that
 // reads every logit should not take the lock per logit.
 @ llm_logits_row Llm h i row → ( Vec f ) {
-    : LlmImpl m ( __lm_take h )
-    : i nv . m n_vocab
-    : ( Vec f ) out ( vec_zeroed [f] nv )
-    : ( Slice f32 ) lg ( gpu_host_f32 . m logits_host )
-    : ( Slice f ) o ( slice_from_vec [f] out )
-    : ( Slice f32 ) src ( slice_window [f32] lg * row nv nv )
-    : ~ i k 0
-    ~ < k nv { ( slice_put [f] o k # f ( slice_at [f32] src k ) ) = k + k 1 }
-    ( __lm_give h m )
+    : ~ ( Vec f ) out ( vec_new [f] )
+    ( __lm_with h \ inout LlmImpl m → v {
+        : i nv . m n_vocab
+        = out ( vec_zeroed [f] nv )
+        : ( Slice f32 ) lg ( gpu_host_f32 . m logits_host )
+        : ( Slice f ) o ( slice_from_vec [f] out )
+        : ( Slice f32 ) src ( slice_window [f32] lg * row nv nv )
+        : ~ i k 0
+        ~ < k nv { ( slice_put [f] o k # f ( slice_at [f32] src k ) ) = k + k 1 }
+    } )
     ^ out
 }
 
@@ -6002,26 +6151,22 @@ $ `stdlib/core/slice.nu`
 }
 
 @ __lm_mtp_filling Llm h → b {
-    : LlmImpl m ( __lm_take h )
-    : b r & . m mtp_fill >= . m mtp_L 0
-    ( __lm_give h m )
+    : ~ b r F
+    ( __lm_with h \ inout LlmImpl m → v { = r & . m mtp_fill >= . m mtp_L 0 } )
     ^ r
 }
 
 // Keep the MTP block's KV cache filled through prefill (a decoder drafting
 // with it — src/spec.nu — needs every position's).
 @ llm_mtp_fill Llm h b on → v {
-    : ~ LlmImpl m ( __lm_take h )
-    = . m mtp_fill on
-    ( __lm_give h m )
+    ( __lm_with h \ inout LlmImpl m → v { = . m mtp_fill on } )
 }
 
 // How many positions the last main-model evaluation took (its last h row
 // is this − 1).
 @ llm_last_count Llm h → i {
-    : LlmImpl m ( __lm_take h )
-    : i r . m last_count
-    ( __lm_give h m )
+    : ~ i r 0
+    ( __lm_with h \ inout LlmImpl m → v { = r . m last_count } )
     ^ r
 }
 
@@ -6057,7 +6202,12 @@ $ `stdlib/core/slice.nu`
 // position, -1 when the model keeps no state to copy (any position can be
 // gone back to) or the copy failed.
 @ llm_snap_save Llm h → i {
-    : ~ LlmImpl m ( __lm_take h )
+    : ~ i r -1
+    ( __lm_with h \ inout LlmImpl m → v { = r ( __lm_snap_save m ) } )
+    ^ r
+}
+
+@ __lm_snap_save inout LlmImpl m → i {
     // (a pending rollback first; a failed one publishes no snapshot)
     : b sin_ok ( __lm_sin_apply m )
     : ~ i r -1
@@ -6085,14 +6235,18 @@ $ `stdlib/core/slice.nu`
         } {}
         = r . m snap_pos
     } {}
-    ( __lm_give h m )
     ^ r
 }
 
 // Back to the last snapshot: the states as they were, the sequence at its
 // position (returned; -1 when there is none).
 @ llm_snap_restore Llm h → i {
-    : ~ LlmImpl m ( __lm_take h )
+    : ~ i r -1
+    ( __lm_with h \ inout LlmImpl m → v { = r ( __lm_snap_restore m ) } )
+    ^ r
+}
+
+@ __lm_snap_restore inout LlmImpl m → i {
     : ~ i r -1
     ? & . m hybrid >= . m snap_pos 0 {
         : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
@@ -6122,15 +6276,13 @@ $ `stdlib/core/slice.nu`
             = . m ssm_pos -1
         }
     } {}
-    ( __lm_give h m )
     ^ r
 }
 
 // Has the model a multi-token-prediction block loaded (qwen35's nextn)?
 @ llm_mtp_on Llm h → b {
-    : LlmImpl m ( __lm_take h )
-    : b r >= . m mtp_L 0
-    ( __lm_give h m )
+    : ~ b r F
+    ( __lm_with h \ inout LlmImpl m → v { = r >= . m mtp_L 0 } )
     ^ r
 }
 
@@ -6143,7 +6295,12 @@ $ `stdlib/core/slice.nu`
 
 // The same with the head cut to the first llm_draft_cut ids (`cut`).
 @ llm_mtp_draft_c Llm h ( Vec i ) ids i first i count i pos0 i hoff b cut → i {
-    : ~ LlmImpl m ( __lm_take h )
+    : ~ i r -1
+    ( __lm_with h \ inout LlmImpl m → v { = r ( __lm_mtp_draft_c m ids first count pos0 hoff cut ) } )
+    ^ r
+}
+
+@ __lm_mtp_draft_c inout LlmImpl m ( Vec i ) ids i first i count i pos0 i hoff b cut → i {
     : i ne . m n_embd
     : ~ ( Vec GkLaunch ) cp ( vec_new [GkLaunch] )
     ? >= hoff 0 {
@@ -6154,7 +6311,6 @@ $ `stdlib/core/slice.nu`
     : b _r ( lk_run cp )
     ( __lm_eval_core m ids first count pos0 0 T ? cut 14 13 )
     : i r ?? ( vec_get [i] . m amid_v 0 ) { T x → x F → -1 }
-    ( __lm_give h m )
     ^ r
 }
 
@@ -6163,14 +6319,18 @@ $ `stdlib/core/slice.nu`
 // after position pos0 + keep, out of the slots the step filled. (Rows of
 // the KV cache past it are just overwritten later.)
 @ llm_spec_rollback Llm h i pos0 i keep i count → b {
-    : ~ LlmImpl m ( __lm_take h )
+    : ~ b r F
+    ( __lm_with h \ inout LlmImpl m → v { = r ( __lm_spec_rollback m pos0 keep count ) } )
+    ^ r
+}
+
+@ __lm_spec_rollback inout LlmImpl m i pos0 i keep i count → b {
     : ~ b ok T
     // (where the kernels can start from a slot, the next evaluation does —
     // no 150 MB copy)
     ? & & . m hybrid < keep - count 1 ( lk_deltanet_sin_ok . m kit . m ssm_dk ) {
         = . m spec_sin keep
         = . m ssm_pos + + pos0 keep 1
-        ( __lm_give h m )
         ^ T
     } {}
     ? & . m hybrid < keep - count 1 {
@@ -6190,7 +6350,6 @@ $ `stdlib/core/slice.nu`
         = ok & ok ( lk_run p )
         ? ok { = . m ssm_pos + + pos0 keep 1 } {}
     } {}
-    ( __lm_give h m )
     ^ ok
 }
 
@@ -6199,9 +6358,7 @@ $ `stdlib/core/slice.nu`
 // speculative step's verification.
 @ llm_eval_rows Llm h ( Vec i ) ids i first i count i pos0 → v {
     ? | < count 1 > count + LM_MTP_MAX 1 { ( nurl_panic `llm_eval_rows: 1 … llm_mtp_max + 1 positions` ) } {}
-    : ~ LlmImpl m ( __lm_take h )
-    ( __lm_eval_core m ids first count pos0 0 T 2 )
-    ( __lm_give h m )
+    ( __lm_with h \ inout LlmImpl m → v { ( __lm_eval_core m ids first count pos0 0 T 2 ) } )
 }
 
 @ llm_mtp_max → i { ^ LM_MTP_MAX }
@@ -6210,16 +6367,13 @@ $ `stdlib/core/slice.nu`
 // greedy next token (llm_win_id row) — a speculative step's verification.
 @ llm_eval_argmax Llm h ( Vec i ) ids i first i count i pos0 → v {
     ? | < count 1 > count + LM_MTP_MAX 1 { ( nurl_panic `llm_eval_argmax: 1 … llm_mtp_max + 1 positions` ) } {}
-    : ~ LlmImpl m ( __lm_take h )
-    ( __lm_eval_core m ids first count pos0 0 T 3 )
-    ( __lm_give h m )
+    ( __lm_with h \ inout LlmImpl m → v { ( __lm_eval_core m ids first count pos0 0 T 3 ) } )
 }
 
 // Does the model keep state that only a snapshot can take back (qwen35)?
 @ llm_is_recurrent Llm h → b {
-    : LlmImpl m ( __lm_take h )
-    : b r . m hybrid
-    ( __lm_give h m )
+    : ~ b r F
+    ( __lm_with h \ inout LlmImpl m → v { = r . m hybrid } )
     ^ r
 }
 

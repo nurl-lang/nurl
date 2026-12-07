@@ -61,8 +61,28 @@ hasnt "$WORK/lib.ll" 'byval(%Big)'                                 "and passes n
 
 # the program runs, and every crossing carried the value — built from the
 # very module checked above (the same compiler: nurl.sh picks its own)
-if "$CLANG" -O2 -flto -Wno-override-module "$WORK/a.ll" "$ROOT/stdlib/runtime.o" -lm -lpthread -ldl -lsqlite3 \
-        -o "$WORK/prog" > "$WORK/build.log" 2>&1; then
+# The link takes what nurl.sh's would: the opaque-pointer flags build.sh
+# chose (exported as OPAQUE_FLAGS; probed here when the test runs on its
+# own), and a feature library only where the runtime was built with it
+# (its stdlib/runtime.<feature> sentinel) and this host links it.
+if [ -z "${OPAQUE_FLAGS+x}" ]; then
+    OPAQUE_FLAGS=""
+    printf 'declare void @nurl_opaque_probe(i8*, ptr)\n' > "$WORK/probe.ll"
+    if ! "$CLANG" -c "$WORK/probe.ll" -o "$WORK/probe.o" > /dev/null 2>&1 \
+        && "$CLANG" -Xclang -opaque-pointers -c "$WORK/probe.ll" -o "$WORK/probe.o" > /dev/null 2>&1; then
+        OPAQUE_FLAGS="-Xclang -opaque-pointers"
+    fi
+fi
+FEATURE_LIBS=""
+printf 'int main(void){return 0;}\n' > "$WORK/probe.c"
+for f in "sqlite3 -lsqlite3" "pq -lpq"; do
+    set -- $f
+    [ -f "$ROOT/stdlib/runtime.$1" ] || continue
+    "$CLANG" "$WORK/probe.c" "$2" -o "$WORK/probe" > /dev/null 2>&1 && FEATURE_LIBS="$FEATURE_LIBS $2"
+done
+# shellcheck disable=SC2086  # (flag lists, split on purpose)
+if "$CLANG" -O2 -flto $OPAQUE_FLAGS -Wno-override-module "$WORK/a.ll" "$ROOT/stdlib/runtime.o" \
+        -lm -lpthread ${DL_LIB--ldl} $FEATURE_LIBS -o "$WORK/prog" > "$WORK/build.log" 2>&1; then
     "$WORK/prog" > "$WORK/out.txt" 2>&1
     rc=$?
     out="$(tr '\n' ' ' < "$WORK/out.txt")"

@@ -15,18 +15,34 @@ All notable changes to the `nurllama` package.
   under `NURL_GPU=cpu|static|webgpu`, the CPU fallback is unchanged.
   An empty `--gpus=` / `--split=` overrides the config and the
   environment.
-- A split's planner budgets the weights of the source the model loads
-  from (safetensors as well as GGUF), and counts f32 KV rows
+- A split's planner budgets each weight from the source the load takes
+  it from: the safetensors source's tensors as they go up (f32, an EXL3
+  trellis as stored), and the GGUF's for every tensor that source does
+  not supply (a partial `--weights` file); and it counts f32 KV rows
   (`NURLLAMA_KV=f32`) and their score rows. A share total that is not
-  finite is refused. An automatic plan whose MoE would overflow its last
-  device stays on one device, its experts streamed through the cache.
-- `--ctx max` with `NURLLAMA_EXPERT_CACHE` / `NURLLAMA_EXPERT_SLOTS`
-  reserves the cache asked for, not the whole expert bank.
+  finite is refused. An automatic plan keeps a MoE on one device, its
+  experts streamed through the cache, when it would overflow its last
+  device, and always when its experts are EXL3 (a split holds only whole
+  expert stacks).
+- `--ctx max` reserves for a MoE's routed experts what the load
+  allocates for them, from the slot sizes the expert cache uses (each
+  projection's largest expert of any layer, f32 where the kernels do not
+  read the file's type): with `NURLLAMA_EXPERT_CACHE` /
+  `NURLLAMA_EXPERT_SLOTS` the cache asked for — at most every expert —
+  and its staging buffer, not the whole bank; for EXL3 experts a cache
+  of every expert; a checkpoint's experts as f32 stacks.
 - Host routing stops when the router's download fails (it routed on a
   stale buffer).
 - A panic in a generation (the stream hook, `/web/chat`, `/web/model`)
   unlocks the generation lock, drops the prompt cache and answers 500
-  when the stream had not opened; the server keeps serving.
+  when the stream had not opened; the server keeps serving. A panic in
+  a model's load or in a call into a model gives the model and the
+  process-wide device lock back before it goes on (after a load's, the
+  device lock stayed held and every later load and evaluation waited
+  for it), and
+  the API session the failed request kept live is closed before the
+  generation lock goes (the session's next request could begin first
+  and have its live reply closed).
 - The CUDA expert kernels read x through the byte-wide forms when a row
   of x is not a multiple of four floats long (they read the wrong group),
   and `NURLLAMA_TC=0` turns the grouped expert GEMM to its SIMT form.
@@ -41,8 +57,10 @@ All notable changes to the `nurllama` package.
   lookup among them).
 - `tests/quant_mv_test.sh` fails when the CUDA device probe fails, or
   when nvidia-smi lists a GPU this process should see and CUDA sees
-  none, rather than skipping the GPU phase; it covers rows of x that are
-  not a multiple of four floats.
+  none, rather than skipping the GPU phase (a `CUDA_VISIBLE_DEVICES`
+  UUID counts only when it is, or uniquely begins, the UUID of a GPU
+  `nvidia-smi -L` lists); it covers rows of x that are not a multiple of
+  four floats.
 
 ## [0.34.0] — 2026-12-05
 

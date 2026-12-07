@@ -117,12 +117,20 @@ $ `deps/hub/src/hub.nu`
 // after that has no response of its own to answer on.
 : ~ b g_api_opened F
 
+// The API session (apisess.nu) the generation under g_api_gen keeps live
+// (-1: none): one that fails is closed before the lock goes, so the next
+// request of the session cannot begin first and have it closed under it.
+: ~ i g_api_sess -1
+
 // Run `gen` — a generation, or a model load — under g_api_gen. An
 // evaluation the device failed is raised as a panic once the model's own
-// locks are back (model.nu __lm_give); it stops here, at the generation's
-// boundary: g_api_gen is given back on every exit, a streaming route (no
-// handler `recover` covers one) does not take the server down, and the
-// cached prompt prefix goes, so the next request evaluates from position 0.
+// locks are back (model.nu __lm_give), and any other panic in a load or a
+// call into a model gives them back before it goes on (model.nu
+// LmGpuHold, __lm_with); it stops here, at the generation's boundary: the
+// API session it kept live is closed with no reply, g_api_gen is given
+// back on every exit, a streaming route (no handler `recover` covers one)
+// does not take the server down, and the cached prompt prefix goes, so
+// the next request evaluates from position 0.
 // `why`: the panic's message (F: `gen` returned); `opened`: whether its
 // stream had begun.
 : ApiGenEnd {
@@ -133,12 +141,15 @@ $ `deps/hub/src/hub.nu`
 @ __api_gen_locked ( @ v ) gen → ApiGenEnd {
     ( mutex_lock g_api_gen )
     = g_api_opened F
+    = g_api_sess -1
     : !v PanicInfo pr ( recover gen )
     : b opened g_api_opened
     : ~ ? String why @ ?String { F }
     ?? pr {
         T _ → {}
         F pi → {
+            ? >= g_api_sess 0 { ( apis_end g_api_sess `` 0 0 ) } {}
+            = g_api_sess -1
             ( __api_prefix_clear )
             : String wm ( string_from `generation failed: ` )
             ( string_push_str wm ( string_data . pi msg ) )
@@ -2117,13 +2128,9 @@ $ `deps/hub/src/hub.nu`
             // answers 500 if its stream had not begun, else the connection
             // closes on the cut stream
             : ~ b r T
-            : ~ i sess -1
-            : ApiGenEnd ge ( __api_gen_locked \ → v { = r ( __api_hook_gen c proto j skey ua owner sess ) } )
+            : ApiGenEnd ge ( __api_gen_locked \ → v { = r ( __api_hook_gen c proto j skey ua owner ) } )
             ?? . ge why {
-                T why → {
-                    ? >= sess 0 { ( apis_end sess `` 0 0 ) } {}
-                    ? . ge opened {} { = r ( __api_error_chunked c proto 500 ( string_data why ) `` ) }
-                }
+                T why → { ? . ge opened {} { = r ( __api_error_chunked c proto 500 ( string_data why ) `` ) } }
                 F → {}
             }
             ^ r
@@ -2132,9 +2139,7 @@ $ `deps/hub/src/hub.nu`
 }
 
 // An API generation request, under g_api_gen.
-// `sess`: the API session it opened (-1: none), for a caller whose
-// generation failed to close.
-@ __api_hook_gen TcpConn c i proto Json j String skey String ua String owner inout i sess → b {
+@ __api_hook_gen TcpConn c i proto Json j String skey String ua String owner → b {
     : i t_req0 ( monotonic_ns )
     // the request's own model, or the server's default
     : ~ String model ( __api_str j `model` `` )
@@ -2192,7 +2197,7 @@ $ `deps/hub/src/hub.nu`
         ?? ( json_obj_get j `messages` ) {
             T ms → {
                 = . rq sess ( apis_begin ( string_data owner ) ( string_data skey ) ( string_data ua ) ( __api_proto_name proto ) ( string_data model ) ( __api_n_ctx ) ms ( string_data . rq prefill ) . rq think_open ( chat_think_open . rq style ) ( chat_think_close . rq style ) )
-                = sess . rq sess
+                = g_api_sess . rq sess
             }
             F → {}
         }
@@ -2201,6 +2206,7 @@ $ `deps/hub/src/hub.nu`
     ? >= . rq sess 0 {
         : String last ( __api_get_last )
         ( apis_end . rq sess ( string_data last ) . rq ctx_prompt . rq ctx_out )
+        = g_api_sess -1
     } {}
     ^ r
 }

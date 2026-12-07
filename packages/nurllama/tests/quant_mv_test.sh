@@ -97,16 +97,22 @@ NURL_GPU=cpu QMV_FIXTURE="$WORK/q.gguf" "$WORK/qmv" || FAIL=1
 PROBE_OK=1
 NDEV=$(QMV_COUNT_DEVICES=1 "$WORK/qmv" 2>"$WORK/count.err") || PROBE_OK=0
 case "$NDEV" in ''|*[!0-9]*) PROBE_OK=0 ;; esac
-# Does CUDA_VISIBLE_DEVICES leave this process a device of the $1 nvidia-smi
-# lists? Unset: all of them. Set: the driver reads the list up to its first
-# entry that names no device — a UUID (GPU-…, MIG-…) or an ordinal below
-# $1 names one; empty, -1, NoDevFiles or a past-the-end ordinal hides all.
+# Does CUDA_VISIBLE_DEVICES leave this process a device of the $1 GPUs
+# nvidia-smi lists ($2: its `nvidia-smi -L`)? Unset: all of them. Set: the
+# driver reads the list up to its first entry that names no device — an
+# ordinal below $1 names one, and a UUID (GPU-…, MIG-…) one when it, or a
+# prefix of it no other shares, is a listed device's; empty, -1, NoDevFiles,
+# a past-the-end ordinal or another host's UUID hides all.
 cvd_shows_one() {
     [ -z "${CUDA_VISIBLE_DEVICES+x}" ] && return 0
     local first="${CUDA_VISIBLE_DEVICES%%,*}"
     first="${first// /}"
     case "$first" in
-        GPU-*|MIG-*) return 0 ;;
+        GPU-*|MIG-*)
+            local n
+            n=$(printf '%s\n' "$2" | sed -n 's/.*(UUID: \([^)]*\)).*/\1/p' \
+                | awk -v p="$first" 'index($0, p) == 1' | wc -l)
+            [ "$n" -eq 1 ]; return ;;
         ''|*[!0-9]*) return 1 ;;
     esac
     [ "$((10#$first))" -lt "$1" ]
@@ -119,8 +125,9 @@ elif [ "$NDEV" = 0 ] && command -v nvidia-smi >/dev/null 2>&1; then
     # enumerate as for no device at all: where nvidia-smi lists GPUs this
     # process should see, a 0 is a broken CUDA setup, not a GPU-less host,
     # and skipping the GPU phase would pass it)
-    NSMI=$(nvidia-smi -L 2>/dev/null | grep -c '^GPU ') || NSMI=0
-    if [ "$NSMI" -gt 0 ] && cvd_shows_one "$NSMI"; then
+    SMIL=$(nvidia-smi -L 2>/dev/null) || SMIL=
+    NSMI=$(printf '%s\n' "$SMIL" | grep -c '^GPU ') || NSMI=0
+    if [ "$NSMI" -gt 0 ] && cvd_shows_one "$NSMI" "$SMIL"; then
         echo "  FAIL nvidia-smi lists $NSMI GPU(s) (CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES-<unset>}) but CUDA sees none: the driver did not initialise"
         FAIL=1
     fi
