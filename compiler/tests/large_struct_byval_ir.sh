@@ -11,6 +11,8 @@
 #    - the clone helper (`linkonce_odr`, which another module may define
 #      too, with the aggregate) is rewritten under its own name,
 #      `__nurl_clone_Big.bv`, and the plain name is gone from the module;
+#    - a closure's body, whose address is taken, keeps the aggregate, and
+#      so does the indirect call through the closure;
 #    - a module with no `main` (a library) is left as it is: no byval.
 #  Then the program runs and prints what it should.
 #
@@ -35,6 +37,7 @@ fails=0
 note() { printf '  %-62s %s\n' "$1" "$2"; }
 bad() { note "$1" "FAIL — $2"; fails=$((fails + 1)); }
 has() { if grep -qF -- "$2" "$1"; then note "$3" ok; else bad "$3" "no \`$2\`"; fi; }
+hasre() { if grep -qE -- "$2" "$1"; then note "$3" ok; else bad "$3" "no match for \`$2\`"; fi; }
 hasnt() { if grep -qF -- "$2" "$1"; then bad "$3" "found \`$2\`"; else note "$3" ok; fi; }
 
 (cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" --keep=kept_total "$SRC") > "$WORK/a.ll" 2> "$WORK/a.err" \
@@ -45,6 +48,8 @@ has   "$WORK/a.ll" 'call i64 @__nurl_fn.total(ptr byval(%Big)'     "its call pas
 has   "$WORK/a.ll" 'define i64 @kept_total(%Big '                  "a --keep function keeps the aggregate"
 has   "$WORK/a.ll" 'call i64 @kept_total(%Big '                    "and so does its call"
 has   "$WORK/a.ll" '@__nurl_clone_Big.bv(ptr byval(%Big)'          "the clone helper is rewritten as NAME.bv"
+has   "$WORK/a.ll" 'define i64 @__closure_1(i8* %__env, %Big %x)'  "a closure body (its address taken) keeps the aggregate"
+hasre "$WORK/a.ll" 'call i64 %r[0-9]+\(i8\* %r[0-9]+, %Big %r[0-9]+\)' "and so does the call through the closure"
 hasnt "$WORK/a.ll" '@__nurl_clone_Big('                            "the plain clone helper's name is gone"
 
 # a library: the same struct and function, no main
@@ -62,7 +67,7 @@ if "$CLANG" -O2 -flto -Wno-override-module "$WORK/a.ll" "$ROOT/stdlib/runtime.o"
     rc=$?
     out="$(tr '\n' ' ' < "$WORK/out.txt")"
     if [ "$rc" -ne 0 ]; then bad "the program exits 0" "exit $rc: $out"
-    elif [ "$out" = "63 68 1 5 " ]; then note "the program exits 0 and prints 63 68 1 5" ok
+    elif [ "$out" = "63 68 1 5 2 " ]; then note "the program exits 0 and prints 63 68 1 5 2" ok
     else bad "the program's output" "$out"; fi
 else
     bad "the program builds" "$(tail -3 "$WORK/build.log")"
