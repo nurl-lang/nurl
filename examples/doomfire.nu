@@ -1,39 +1,35 @@
 // doomfire.nu — Classic Doom Fire Effect
+//
+// Lämpöpuskuri, paletti ja kehyspuskuri ovat Vec-taulukoita (vec_at /
+// vec_put): rajat tarkistetaan, ei raakoja osoittimia, ja muisti
+// vapautuu itsestään. Ikkuna tulee moduulista stdlib/ext/canvas.nu.
 
-$ `stdlib/core/mem.nu`
-
-& `libc` @ rand → i
-
-& `canvas` @ canvas_open i w i h → *i
-
-& `canvas` @ canvas_present → v
-
-& `canvas` @ canvas_sleep i ms → v
-
-& `canvas` @ canvas_should_close → i
-
-& `canvas` @ canvas_close → v
+$ `stdlib/ext/canvas.nu`
 
 : i W 320
 : i H 180
 : i FPS 60
 
-unsafe @ main → i {
-    : i total_px * W H
-    // Lämpöpuskuri (0 = musta, 36 = valkoinen/kuumin)
-    : RawBlock fire__blk ( raw_block * total_px 8 )
-    : *i fire # *i ( raw_block_ptr fire__blk )
+// ─── Satunnaisluvut: C-standardin esimerkki-rand(), 0..32767 ───
+: ~ i RNG 1
 
-    // Alustetaan taulukko nollilla
-    : ~ i i 0
-    ~ < i total_px {
-        = . fire i 0
-        = i + i 1
-    }
+@ rand_next → i {
+    = RNG & + * RNG 1103515245 12345 2147483647
+    ^ % / RNG 65536 32768
+}
 
-    // Luodaan 37 värin paletti (mustasta punaiseen, keltaiseen ja valkoiseen)
-    : RawBlock pal__blk ( raw_block * 37 8 )
-    : *i pal # *i ( raw_block_ptr pal__blk )
+// N nollaa sisältävä Vec.
+@ zeros i n → ( Vec i ) {
+    : ~ ( Vec i ) v ( vec_new [i] )
+    ( vec_reserve [i] v n )
+    : ~ i k 0
+    ~ < k n { ( vec_push [i] v 0 ) = k + k 1 }
+    ^ v
+}
+
+// Luodaan 37 värin paletti (mustasta punaiseen, keltaiseen ja valkoiseen)
+@ palette → ( Vec i ) {
+    : ( Vec i ) pal ( zeros 37 )
     : ~ i p 0
     ~ < p 37 {
         : ~ i r 0 : ~ i g 0 : ~ i b 0
@@ -57,64 +53,77 @@ unsafe @ main → i {
         ? > b 255 { = b 255 } {}
 
         // Pakataan NURLin ARGB-muotoon: 0xFF000000 | R<<16 | G<<8 | B
-        : i color | 4278190080 | | * r 65536 * g 256 b
-        = . pal p color
+        ( vec_put [i] pal p | 4278190080 | | * r 65536 * g 256 b )
         = p + p 1
     }
+    ^ pal
+}
 
-    : *i fb ( canvas_open W H )
+// Liekkialgoritmi: alimmalle riville maksimilämpö (36), ja lämpö
+// levitetään alhaalta ylöspäin
+@ burn ( Vec i ) fire → v {
+    : i bottom_offset * - H 1 W
+    : ~ i bx 0
+    ~ < bx W {
+        ( vec_put [i] fire + bottom_offset bx 36 )
+        = bx + bx 1
+    }
+
+    : ~ i x 0
+    ~ < x W {
+        : ~ i y 1
+        ~ < y H {
+            : i src + * y W x
+            : i pixel ( vec_at [i] fire src )
+
+            ? == pixel 0 {
+                // Jos pikseli on musta, yläpuolikin pysyy mustana
+                ( vec_put [i] fire - src W 0 )
+            } {
+                // Arvotaan tuulen sivuttaissiirtymä (0-2) ja lämmön hiipuminen (0-1)
+                : i r % ( rand_next ) 3
+                : i heat - pixel & r 1
+
+                // X-koordinaatti johon liekki siirtyy: x - r + 1
+                : i dst_x + - x r 1
+
+                // Kohdeindeksi muistissa
+                : i dst + - - src W r 1
+
+                // Varmistetaan ettei liekki kiedo ruudun reunojen yli
+                ? & >= dst_x 0 < dst_x W {
+                    ( vec_put [i] fire dst heat )
+                } {}
+            }
+            = y + y 1
+        }
+        = x + x 1
+    }
+}
+
+// Piirretään liekkipuskuri ruudulle paletin läpi: luetaan lämpötila ->
+// haetaan väri -> kirjoitetaan ruudulle
+@ paint ( Vec i ) fire ( Vec i ) pal ( Vec i ) fb → v {
+    : i total_px ( vec_len [i] fire )
+    : ~ i idx 0
+    ~ < idx total_px {
+        ( vec_put [i] fb idx ( vec_at [i] pal ( vec_at [i] fire idx ) ) )
+        = idx + idx 1
+    }
+}
+
+@ main → i {
+    // Lämpöpuskuri (0 = musta, 36 = valkoinen/kuumin)
+    : ( Vec i ) fire ( zeros * W H )
+    : ( Vec i ) pal ( palette )
+
+    : ( Vec i ) fb ( canvas_open W H )
     : i frame_ms / 1000 FPS
 
-    ~ == 0 ( canvas_should_close ) {
-        // 1. Asetetaan alimmalle riville aina maksimilämpö (36)
-        : i bottom_offset * - H 1 W
-        : ~ i bx 0
-        ~ < bx W {
-            = . fire + bottom_offset bx 36
-            = bx + bx 1
-        }
-
-        // 2. Liekkialgoritmi: levitetään lämpöä alhaalta ylöspäin
-        : ~ i x 0
-        ~ < x W {
-            : ~ i y 1
-            ~ < y H {
-                : i src + * y W x
-                : i pixel . fire src
-
-                ? == pixel 0 {
-                    // Jos pikseli on musta, yläpuolikin pysyy mustana
-                    = . fire - src W 0
-                } {
-                    // Arvotaan tuulen sivuttaissiirtymä (0-2) ja lämmön hiipuminen (0-1)
-                    : i r % ( rand ) 3
-                    : i heat - pixel & r 1
-
-                    // X-koordinaatti johon liekki siirtyy: x - r + 1
-                    : i dst_x + - x r 1
-
-                    // Kohdeindeksi muistissa
-                    : i dst + - - src W r 1
-
-                    // Varmistetaan ettei liekki kiedo ruudun reunojen yli
-                    ? & >= dst_x 0 < dst_x W {
-                        = . fire dst heat
-                    } {}
-                }
-                = y + y 1
-            }
-            = x + x 1
-        }
-
-        // 3. Piirretään liekkipuskuri ruudulle paletin läpi
-        : ~ i idx 0
-        ~ < idx total_px {
-            // luetaan lämpötila -> haetaan väri -> kirjoitetaan ruudulle
-            = . fb idx . pal . fire idx
-            = idx + idx 1
-        }
-
-        ( canvas_present )
+    ~ ! ( canvas_should_close ) {
+        ( burn fire )
+        ( paint fire pal fb )
+        ( canvas_present fb )
         ( canvas_sleep frame_ms )
     }
 

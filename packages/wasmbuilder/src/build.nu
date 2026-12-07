@@ -168,8 +168,9 @@ $ `stdlib/core/slice.nu`
 }
 
 // Post-rewrite IR scan for canvas/audio host imports (same patterns as
-// nurlapi — a program can declare `& canvas` FFI directly without the
-// stdlib import, so scanning the source string would miss it).
+// nurlapi — the host functions are declared by stdlib/ext/canvas.nu and
+// stdlib/ext/audio.nu, which a program may reach through another import,
+// so scanning the source string would miss it).
 @ __wb_ir_uses s pattern String ir → b {
     : ~ b uses F
     : !Regex ParseErr re ( regex_compile pattern )
@@ -214,8 +215,8 @@ $ `stdlib/core/slice.nu`
     ( __wb_say . opts quiet `wasmbuilder: rewriting IR for wasm32-wasi` )
     : String ir_fixed ( wb_prepare_ir_for_wasi_opts ir . opts threads )
 
-    : b uses_canvas ( __wb_ir_uses `@canvas_(open|present|sleep|should_close|close|mouse_x|mouse_y|mouse_btn)\(` ir_fixed )
-    : b uses_audio ( __wb_ir_uses `@audio_(level|bin|bin_count|peak_bin|centroid|freq_of|sample_rate|is_silent|ready)\(` ir_fixed )
+    : b uses_canvas ( __wb_ir_uses `@nurl_canvas_(open|present|sleep|should_close|close|mouse_x|mouse_y|mouse_btn)\(` ir_fixed )
+    : b uses_audio ( __wb_ir_uses `@nurl_audio_(level|bin|bin_count|peak_bin|centroid|freq_of|sample_rate|is_silent|ready)\(` ir_fixed )
 
     // 3. wasm compiler + runtime objects
     : !WbCompiler String cr ( wb_find_compiler T )

@@ -1,26 +1,22 @@
 // examples/audio_tone.nu — chiptune square-wave melody + oscilloscope.
 //
 // Demonstrates AUDIO OUTPUT in the NURL playground's WebAssembly runner.
-// Each frame we synthesize a block of PCM and hand it to the browser's
-// Web Audio sink via the `audio_out_push` host shim, while drawing the
-// waveform on the canvas. Press Build, then Run.
+// Each frame we synthesize a block of PCM into a Vec and hand it to the
+// browser's Web Audio sink (stdlib/ext/audio_out.nu), while drawing the
+// waveform on the canvas (stdlib/ext/canvas.nu). Press Build, then Run.
 //
 // Audio format: packed-stereo i64 samples — low 16 bits = left, high 16
 // bits = right (both signed 16-bit) — pushed at 48 kHz.
+//
+// The sample blocks and the framebuffer are Vecs written with vec_put:
+// bounds-checked, no raw pointers, and every buffer frees itself.
 
-$ `stdlib/core/mem.nu`
+$ `stdlib/ext/canvas.nu`
+$ `stdlib/ext/audio_out.nu`
 
-& `canvas` @ canvas_open i w i h → *i
-
-& `canvas` @ canvas_present → v
-
-& `canvas` @ canvas_sleep i ms → v
-
-& `canvas` @ canvas_should_close → i
-
-// Audio output sink (provided by the playground; a no-op import elsewhere).
-// Push `n` packed-stereo samples from the buffer at `buf`.
-& `canvas` @ audio_out_push i buf i n → v
+: i W 320
+: i H 140
+: i SPF 800  // samples per frame (≈ 48000 / 60)
 
 // A one-octave major scale (C4..C5), in Hz.
 @ note_freq i n → i {
@@ -31,56 +27,64 @@ $ `stdlib/core/mem.nu`
     }
 }
 
-unsafe @ main → i {
-    : i W 320
-    : i H 140
-    : *i fb ( canvas_open W H )
-    : RawBlock sbuf__blk ( raw_block * 2048 8 )  // packed samples handed to audio
-    : s sbuf # s ( raw_block_ptr sbuf__blk )
-    : RawBlock scope__blk ( raw_block * 2048 8 )  // raw signed samples for the scope
-    : *i scope # *i ( raw_block_ptr scope__blk )
+// A Vec of `n` zeros.
+@ zeros i n → ( Vec i ) {
+    : ~ ( Vec i ) v ( vec_new [i] )
+    ( vec_reserve [i] v n )
+    : ~ i k 0
+    ~ < k n { ( vec_push [i] v 0 ) = k + k 1 }
+    ^ v
+}
+
+// Draw: clear, then plot the waveform held in `scope`.
+@ draw ( Vec i ) fb ( Vec i ) scope → v {
+    : i tot * W H
+    : ~ i p 0
+    ~ < p tot { ( vec_put [i] fb p 0xFF101418 ) = p + p 1 }
+
+    : ~ i x 0
+    ~ < x W {
+        : i si / * x SPF W
+        : i s ( vec_at [i] scope si )
+        : ~ i y + / H 2 / * s / H 2 32768
+        ? < y 0 { = y 0 } {}
+        ? >= y H { = y - H 1 } {}
+        ( vec_put [i] fb + * y W x 0xFF33FF66 )
+        = x + x 1
+    }
+}
+
+@ main → i {
+    : ( Vec i ) fb ( canvas_open W H )
+    : ( Vec i ) sbuf ( zeros SPF )  // packed samples handed to audio
+    : ( Vec i ) scope ( zeros SPF )  // raw signed samples for the scope
     : i rate 48000
-    : i spf 800  // samples per frame (≈ 48000 / 60)
     : i amp 5000  // square-wave amplitude (modest)
 
     : ~ i phase 0
     : ~ i note 0
     : ~ i frame 0
 
-    ~ == 0 ( canvas_should_close ) {
+    ~ ! ( canvas_should_close ) {
         : i freq ( note_freq note )
         : i period / rate freq
         : i half / period 2
 
         // ── synthesize one frame of a square wave ──
         : ~ i i 0
-        ~ < i spf {
+        ~ < i SPF {
             : i ph % phase period
             : i s ? < ph half amp - 0 amp
-            = . scope i s
-            ( nurl_poke sbuf i | & s 0xFFFF << & s 0xFFFF 16 )
+            ( vec_put [i] scope i s )
+            ( vec_put [i] sbuf i | & s 0xFFFF << & s 0xFFFF 16 )
             = phase + phase 1
             = i + i 1
         }
-        ( audio_out_push # i sbuf spf )
+        ( audio_out_push sbuf )
 
-        // ── draw: clear, then plot the waveform ──
-        : i tot * W H
-        : ~ i p 0
-        ~ < p tot { = . fb p 0xFF101418 = p + p 1 }
+        ( draw fb scope )
 
-        : ~ i x 0
-        ~ < x W {
-            : i si / * x spf W
-            : i s . scope si
-            : ~ i y + / H 2 / * s / H 2 32768
-            ? < y 0 { = y 0 } {}
-            ? >= y H { = y - H 1 } {}
-            = . fb + * y W x 0xFF33FF66
-            = x + x 1
-        }
-
-        ( canvas_present )
+        ( canvas_present fb )
         ( canvas_sleep 16 )
 
         = frame + frame 1

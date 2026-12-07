@@ -18,7 +18,7 @@
 //   - Multi-pattern matching: literal substrings OR regex, with the
 //     match span (column + length) reported and highlighted
 //   - Case-insensitive matching by default (literal mode)
-//   - TTY-aware ANSI colour (stdlib/runtime: isatty + enable_vt)
+//   - TTY-aware ANSI colour (stdlib/std/term.nu term_is_tty + enable_vt)
 //
 // Usage:
 //   find [OPTIONS] TERM [TERM ...]
@@ -67,12 +67,15 @@ $ `stdlib/core/string.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/ext/regex.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/term.nu`
 
-// Terminal helpers added to stdlib/runtime.c: report whether stdout is
-// a real terminal, and (Windows only) turn on ANSI escape processing.
-& `c` @ nurl_stdout_isatty → i
-
+// Windows only (a no-op elsewhere): turn on ANSI escape processing in
+// the console. A runtime helper the standard library has no safe wrapper
+// for yet, so this one call is vouched for here: it is handed no memory
+// and changes only the console mode.
 & `c` @ nurl_enable_vt → v
+
+unsafe @ enable_vt → v { ( nurl_enable_vt ) }
 
 // ── ANSI colour ─────────────────────────────────────────────────────
 //
@@ -195,7 +198,7 @@ $ `stdlib/core/slice.nu`
 
 // ── Path utilities (OS-agnostic) ────────────────────────────────────
 
-unsafe @ find_first_byte s name → i { ^ & # i . # *u name 0 255 }
+@ find_first_byte s name → i { ^ ( nurl_str_get name 0 ) }
 
 // Skip "." / ".." and dotfiles — the first byte is '.' (46).
 @ find_is_dot s name → b { ^ == 46 ( find_first_byte name ) }
@@ -204,11 +207,11 @@ unsafe @ find_first_byte s name → i { ^ & # i . # *u name 0 255 }
 // reusing whichever separator the parent already uses. Backslash wins
 // only when the parent actually contains one; otherwise we default to
 // '/', which every Windows file API also accepts.
-unsafe @ join_path s parent s name → String {
+@ join_path s parent s name → String {
     : ~ String out ( string_from parent )
     : i pl ( nurl_str_len parent )
     ? > pl 0 {
-        : i lastc & # i . # *u parent - pl 1 255
+        : i lastc ( nurl_str_get parent - pl 1 )
         ? | == lastc 47 == lastc 92 {
             : String t ( string_substr out 0 - pl 1 )
             = out t
@@ -345,7 +348,7 @@ unsafe @ join_path s parent s name → String {
 
 @ is_flag s a → b { ^ == 45 ( find_first_byte a ) }
 
-unsafe @ main → i {
+@ main → i {
     : i argc ( nurl_argv_count )
 
     : ( Vec String ) terms ( vec_new [String] )
@@ -399,8 +402,8 @@ unsafe @ main → i {
     : ~ b use_color F
     ? == color_mode 1 { = use_color T } {
         ? == color_mode 2 { = use_color F } {
-            = use_color == ( nurl_stdout_isatty ) 1 } }
-    ? use_color { ( nurl_enable_vt ) } {}
+            = use_color ( term_is_tty 1 ) } }
+    ? use_color { ( enable_vt ) } {}
 
     : ( Vec i ) flag ( vec_new [i] ) ( vec_push [i] flag 0 )
     : i nterms ( vec_len [String] terms )

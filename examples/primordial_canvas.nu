@@ -18,18 +18,13 @@
 // When a compound is rendered, its colour is the OR of its bits' colours,
 // so AC (red + blue) draws purple, ABCD draws all-channel-on = white,
 // and so on. Catalysts punch bright white pixels through the soup.
+//
+// The particle arrays and the framebuffer are Vecs, read with vec_at and
+// written with vec_put: bounds-checked, no raw pointers, and every buffer
+// frees itself (nothing is freed by hand). The window is
+// stdlib/ext/canvas.nu.
 
-$ `stdlib/core/vec.nu`
-
-& `canvas` @ canvas_open i w i h → *i
-
-& `canvas` @ canvas_present → v
-
-& `canvas` @ canvas_sleep i ms → v
-
-& `canvas` @ canvas_should_close → i
-
-& `canvas` @ canvas_close → v
+$ `stdlib/ext/canvas.nu`
 
 // ── Config ────────────────────────────────────────────────────
 : i W 180
@@ -92,21 +87,32 @@ $ `stdlib/core/vec.nu`
     ^ c
 }
 
-unsafe @ find_free * i bs i N → i {
+// A Vec of `n` zeros.
+@ zeros i n → ( Vec i ) {
+    : ~ ( Vec i ) v ( vec_new [i] )
+    ( vec_reserve [i] v n )
+    : ~ i k 0
+    ~ < k n { ( vec_push [i] v 0 ) = k + k 1 }
+    ^ v
+}
+
+@ find_free ( Vec i ) bs → i {
+    : i N ( vec_len [i] bs )
     : ~ i k 0
     ~ < k N {
-        ? == . bs k 0 { ^ k } {}
+        ? == ( vec_at [i] bs k ) 0 { ^ k } {}
         = k + k 1
     }
     ^ - 0 1
 }
 
 // ── One simulation tick ───────────────────────────────────────
-unsafe @ tick * i xs * i ys * i bs i N → v {
+@ tick ( Vec i ) xs ( Vec i ) ys ( Vec i ) bs → v {
+    : i N ( vec_len [i] bs )
     // 1) Move
     : ~ i k 0
     ~ < k N {
-        : i b . bs k
+        : i b ( vec_at [i] bs k )
         ? != 0 b {
             : ~ i vx ( vel_x b )
             : ~ i vy ( vel_y b )
@@ -114,39 +120,39 @@ unsafe @ tick * i xs * i ys * i bs i N → v {
                 = vx + vx - ( rand_range 3 ) 1
                 = vy + vy - ( rand_range 3 ) 1
             } {}
-            = . xs k ( wrap + . xs k vx W )
-            = . ys k ( wrap + . ys k vy H )
+            ( vec_put [i] xs k ( wrap + ( vec_at [i] xs k ) vx W ) )
+            ( vec_put [i] ys k ( wrap + ( vec_at [i] ys k ) vy H ) )
         } {}
         = k + k 1
     }
     // 2) Collisions
     : ~ i i_ 0
     ~ < i_ N {
-        ? != 0 . bs i_ {
+        ? != 0 ( vec_at [i] bs i_ ) {
             : ~ i j_ + i_ 1
             ~ < j_ N {
-                ? & != 0 . bs j_ & == . xs i_ . xs j_ == . ys i_ . ys j_ {
-                    : i merged | . bs i_ . bs j_
-                    : i xm . xs i_
-                    : i ym . ys i_
+                ? & != 0 ( vec_at [i] bs j_ ) & == ( vec_at [i] xs i_ ) ( vec_at [i] xs j_ ) == ( vec_at [i] ys i_ ) ( vec_at [i] ys j_ ) {
+                    : i merged | ( vec_at [i] bs i_ ) ( vec_at [i] bs j_ )
+                    : i xm ( vec_at [i] xs i_ )
+                    : i ym ( vec_at [i] ys i_ )
                     ? != 0 & merged BIT_X {
-                        = . bs i_ BIT_X
-                        = . bs j_ 0
+                        ( vec_put [i] bs i_ BIT_X )
+                        ( vec_put [i] bs j_ 0 )
                         : ~ i bit 1
                         ~ <= bit 8 {
                             ? != 0 & merged bit {
-                                : i free ( find_free bs N )
+                                : i free ( find_free bs )
                                 ? >= free 0 {
-                                    = . bs free bit
-                                    = . xs free ( wrap + xm - ( rand_range 3 ) 1 W )
-                                    = . ys free ( wrap + ym - ( rand_range 3 ) 1 H )
+                                    ( vec_put [i] bs free bit )
+                                    ( vec_put [i] xs free ( wrap + xm - ( rand_range 3 ) 1 W ) )
+                                    ( vec_put [i] ys free ( wrap + ym - ( rand_range 3 ) 1 H ) )
                                 } {}
                             } {}
                             = bit * bit 2
                         }
                     } {
-                        = . bs i_ merged
-                        = . bs j_ 0
+                        ( vec_put [i] bs i_ merged )
+                        ( vec_put [i] bs j_ 0 )
                     }
                 } {}
                 = j_ + j_ 1
@@ -157,75 +163,64 @@ unsafe @ tick * i xs * i ys * i bs i N → v {
 }
 
 // ── Render one frame into the framebuffer ────────────────────
-unsafe @ render * i fb * i xs * i ys * i bs i N → v {
+@ render ( Vec i ) fb ( Vec i ) xs ( Vec i ) ys ( Vec i ) bs → v {
     // Clear to background
     : ~ i g 0
     ~ < g * W H {
-        = . fb g COL_BG
+        ( vec_put [i] fb g COL_BG )
         = g + g 1
     }
     // Plot each live particle
+    : i N ( vec_len [i] bs )
     : ~ i k 0
     ~ < k N {
-        : i b . bs k
+        : i b ( vec_at [i] bs k )
         ? != 0 b {
-            : i x . xs k
-            : i y . ys k
+            : i x ( vec_at [i] xs k )
+            : i y ( vec_at [i] ys k )
             : i idx + * y W x
-            = . fb idx ( colour_of b )
+            ( vec_put [i] fb idx ( colour_of b ) )
             // 2x2 block so pixels are visible even at small FPS
-            ? < + x 1 W { = . fb + idx 1 ( colour_of b ) } {}
-            ? < + y 1 H { = . fb + idx W ( colour_of b ) } {}
-            ? & < + x 1 W < + y 1 H { = . fb + idx + W 1 ( colour_of b ) } {}
+            ? < + x 1 W { ( vec_put [i] fb + idx 1 ( colour_of b ) ) } {}
+            ? < + y 1 H { ( vec_put [i] fb + idx W ( colour_of b ) ) } {}
+            ? & < + x 1 W < + y 1 H { ( vec_put [i] fb + idx + W 1 ( colour_of b ) ) } {}
         } {}
         = k + k 1
     }
 }
 
-unsafe @ main → i {
-    // The particle arrays are Vecs: they free themselves when main returns.
-    // The simulation reads and writes them through their data pointers.
-    : ( Vec i ) xv ( vec_zeroed [i] SLOTS )
-    : ( Vec i ) yv ( vec_zeroed [i] SLOTS )
-    : ( Vec i ) bv ( vec_zeroed [i] SLOTS )
-    : *i xs ( vec_data [i] xv )
-    : *i ys ( vec_data [i] yv )
-    : *i bs ( vec_data [i] bv )
-
-    : ~ i k 0
-    ~ < k SLOTS {
-        = . xs k 0
-        = . ys k 0
-        = . bs k 0
-        = k + k 1
-    }
+@ main → i {
+    // The particle arrays: every slot starts empty (0).
+    : ( Vec i ) xs ( zeros SLOTS )
+    : ( Vec i ) ys ( zeros SLOTS )
+    : ( Vec i ) bs ( zeros SLOTS )
 
     // Seed particles
     : ~ i p 0
     ~ < p PARTICLES {
         : i w ( rand_range 4 )
         : i bit ? == w 0 BIT_A ? == w 1 BIT_B ? == w 2 BIT_C BIT_D
-        = . bs p bit
-        = . xs p ( rand_range W )
-        = . ys p ( rand_range H )
+        ( vec_put [i] bs p bit )
+        ( vec_put [i] xs p ( rand_range W ) )
+        ( vec_put [i] ys p ( rand_range H ) )
         = p + p 1
     }
     : ~ i c 0
     ~ < c CATALYSTS {
         : i slot + PARTICLES c
-        = . bs slot BIT_X
-        = . xs slot ( rand_range W )
-        = . ys slot ( rand_range H )
+        ( vec_put [i] bs slot BIT_X )
+        ( vec_put [i] xs slot ( rand_range W ) )
+        ( vec_put [i] ys slot ( rand_range H ) )
         = c + c 1
     }
 
-    : *i fb ( canvas_open W H )
+    : ( Vec i ) fb ( canvas_open W H )
     : i frame_ms / 1000 FPS
 
-    ~ == 0 ( canvas_should_close ) {
-        ( render fb xs ys bs SLOTS )
-        ( tick xs ys bs SLOTS )
-        ( canvas_present )
+    ~ ! ( canvas_should_close ) {
+        ( render fb xs ys bs )
+        ( tick xs ys bs )
+        ( canvas_present fb )
         ( canvas_sleep frame_ms )
     }
 

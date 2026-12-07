@@ -570,9 +570,12 @@ async function build() {
 
 // ── Canvas host: <canvas> element bound to wasm framebuffer ────
 //
-// NURL programs call into this via 5 FFI functions (module "canvas"):
-//   open(w, h, fbPtr)      — sizes the <canvas>, remembers the fb ptr
-//   present()              — read wasm memory at fbPtr and blit to canvas
+// stdlib/canvas_wasm.c calls into this via these imports (module "canvas"):
+//   open(w, h, fbPtr)      — sizes the <canvas> (fbPtr: 0 from the current
+//                            runtime; an address from a module built before
+//                            the framebuffer became the program's Vec)
+//   present(ptr, n)        — blit n pixels read from wasm memory at ptr
+//                            (no arguments: an older module's, read at fbPtr)
 //   sleep(ms)              — async yield (Asyncify-wrapped)
 //   should_close() -> i64  — returns 1 once user pressed Stop
 //   close()                — detach
@@ -664,7 +667,7 @@ class CanvasHost {
     this.img = this.ctx.createImageData(this.w, this.h);
     this.show();
   }
-  present() {
+  present(ptr, count) {
     if (!this.ctx || !this.memory) return;
     // NURL stores each pixel as an i64; its low 32 bits carry an
     // ARGB8888 value (0xAARRGGBB) in wasm's little-endian memory.
@@ -674,8 +677,16 @@ class CanvasHost {
     // Using typed-array views over the raw buffers lets V8/SpiderMonkey
     // inline the whole loop to plain memory ops — ~3-4× faster than a
     // DataView + byte-at-a-time write would be.
-    const n = this.w * this.h;
-    const src32 = new Uint32Array(this.memory.buffer, this.fbPtr, n * 2);
+    //
+    // The pixels are the program's framebuffer Vec, handed over by address
+    // and count on every present and read only during this call: at most
+    // w*h of them, never past `count`, never past the end of memory.
+    const base = (ptr === undefined) ? this.fbPtr : (Number(ptr) >>> 0);
+    const want = (count === undefined) ? this.w * this.h : Number(count);
+    const fit = Math.floor((this.memory.buffer.byteLength - base) / 8);
+    const n = Math.max(0, Math.min(this.w * this.h, want, fit));
+    if (base === 0 || n === 0) return;
+    const src32 = new Uint32Array(this.memory.buffer, base, n * 2);
     const dst32 = new Uint32Array(this.img.data.buffer);
     for (let i = 0, j = 0; i < n; i++, j += 2) {
       const argb = src32[j];                            // ignore the high-32
@@ -692,12 +703,13 @@ const canvasHost = new CanvasHost(nurlCanvas);
 
 // ── Audio output sink ──────────────────────────────────────────
 //
-// A NURL program can emit sound by filling a buffer of packed-stereo
-// i64 samples (low 16 bits = left, high 16 bits = right, both signed
-// 16-bit) and calling the host import:
+// A NURL program can emit sound by filling a ( Vec i ) of packed-stereo
+// samples (low 16 bits = left, high 16 bits = right, both signed 16-bit)
+// and handing it to stdlib/ext/audio.nu, whose wrappers call these host
+// imports (module "env"):
 //
-//   & `canvas` @ audio_out_push i buf i n → v   // n samples from buf
-//   & `canvas` @ audio_out_open  i rate i ch → v // optional: set rate
+//   nurl_audio_out_push(ptr, n)    // n samples read from ptr, during the call
+//   nurl_audio_out_open(rate, ch)  // optional: set the rate
 //
 // We copy each pushed block into a 1-second float ring that a 48 kHz
 // ScriptProcessor drains. The AudioContext is created lazily on the
@@ -896,7 +908,7 @@ async function run() {
   // following sleep yield.
   const canvasImports = {
     open: (w, h, fbPtr) => { canvasHost.open(w, h, fbPtr); },
-    present: () => { canvasHost.present(); },
+    present: (ptr, n) => { canvasHost.present(ptr, n); },
     sleep: asy.wrap((ms) => new Promise((r) => setTimeout(r, Number(ms)))),
     should_close: () => BigInt(canvasHost.shouldClose | (asy.stopped ? 1 : 0)),
     close: () => { canvasHost.hide(); },
@@ -924,8 +936,8 @@ async function run() {
   // resolved by a linked lib import from "env"). Always provided; unused
   // by programs that don't import it.
   const audioOutImports = {
-    audio_out_push: (ptr, n) => audioSink.push(Number(ptr), Number(n)),
-    audio_out_open: (rate, ch) => audioSink.open(Number(rate), Number(ch)),
+    nurl_audio_out_push: (ptr, n) => audioSink.push(Number(ptr), Number(n)),
+    nurl_audio_out_open: (rate, ch) => audioSink.open(Number(rate), Number(ch)),
   };
 
   const imports = { wasi_snapshot_preview1: wasi.wasiImport, env: audioOutImports };
