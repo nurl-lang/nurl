@@ -4,7 +4,7 @@
 
 ### Added
 
-- **nurllama: `NURLLAMA_TC=0` turns the tensor-core matmuls off** (AGORA-1144). These are the prefill GEMM, the skinny matvecs of 5–8 positions and the flash attention of `fattn_tc.nu`. With it, every product is f32. The default is unchanged, and its logits are bit-identical to before.
+- **nurllama: `NURLLAMA_TC=0` turns the tensor-core matmuls off** (AGORA-1144). These are the f16 prefill GEMM, the skinny matvecs of 5–8 positions, the flash attention of `fattn_tc.nu` and the int8 prefill GEMM of `gemm8.nu`. The int8 x of the 1–8-position matvecs (`NURLLAMA_X8`) and the f16 KV cache (`NURLLAMA_KV`) are separate knobs: only with all three set (`NURLLAMA_TC=0 NURLLAMA_X8=0 NURLLAMA_KV=f32`) is every product f32, which is what the float-reference checks below run. The default is unchanged, and its logits are bit-identical to before.
 
 ### Changed
 

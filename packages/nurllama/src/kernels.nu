@@ -1529,10 +1529,11 @@ if (gid < rows) {
 // batched matvecs). A variable so a test can run the GEMM at any batch.
 : ~ i g_lk_gemm_min 9
 
-// The tensor-core matmuls (CUDA), whose products are f16's: the prefill
-// GEMM, the skinny matvecs of 5..8 positions and the flash attention of
-// fattn_tc.nu. NURLLAMA_TC=0: none of them - every product in f32, what a
-// float reference checks (tests/qwen3_test.sh, infer_test.sh).
+// The tensor-core matmuls (CUDA): the f16 prefill GEMM, the skinny
+// matvecs of 5..8 positions, the flash attention of fattn_tc.nu (f16
+// products) and the int8 prefill GEMM of gemm8.nu. NURLLAMA_TC=0: none of
+// them. With NURLLAMA_X8=0 and NURLLAMA_KV=f32 too, every product is in
+// f32, what a float reference checks (tests/qwen3_test.sh, infer_test.sh).
 : ~ i g_lk_tc 1
 
 // The NURLLAMA_* tuning knobs, read once (before the first kernel is built

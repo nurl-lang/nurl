@@ -57,7 +57,8 @@ $ `kernels.nu`
 @ lk_g8_ok b warp LkW w i woff i rows i cols i batch GkBuf xq → b {
     ( _lk_env )
     ( __lk_g8_env )
-    ? | | ! warp < g_lk_g8 1 ! ( gk_buf_ok xq ) { ^ F } {}
+    // (NURLLAMA_TC=0: no tensor-core matmul, this one included)
+    ? | | | ! warp < g_lk_g8 1 < g_lk_tc 1 ! ( gk_buf_ok xq ) { ^ F } {}
     : i gt . w gt
     : b kq | | | == gt 12 == gt 13 == gt 14 == gt 23
     : b q8 == gt 8
