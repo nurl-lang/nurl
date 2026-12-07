@@ -100,6 +100,13 @@ cat > "$L/stdlib/ext/zz_lib_casts.nu" <<'EOF'
 @ zz_low_u8 i x → u8 { ^ # u8 & x 255 }
 EOF
 
+# A `*` written against a value multiplies: spacing alone does not make
+# it a pointer type.
+cat > "$L/stdlib/ext/zz_lib_stars.nu" <<'EOF'
+@ zz_sq i a → i { ^ *a a }
+@ zz_sq_call i a → i { ^ *( zz_sq a ) a }
+EOF
+
 cat > "$WORK/bad.nu" <<'EOF'
 $ `stdlib/ext/zz_lib_safe_fn.nu`
 @ main → i {
@@ -161,6 +168,14 @@ if (cd "$L" && NURL_STDLIB="$L" "$NURLC" --no-dce --emit-core stdlib/ext/zz_lib_
     ok "$T"
 else
     bad "$T" "$(grep '^fn.zz_low' "$WORK/casts.core" | tr '\n' ' ') $(head -c 300 "$WORK/casts.err")"
+fi
+
+T="a \`*\` against a value leaves a library function safe (flag bit 0 clear)"
+if (cd "$L" && NURL_STDLIB="$L" "$NURLC" --no-dce --emit-core stdlib/ext/zz_lib_stars.nu) > "$WORK/stars.core" 2> "$WORK/stars.err" \
+    && [ "$(awk -F'\t' '$1 == "fn" && ($2 == "zz_sq" || $2 == "zz_sq_call") && $7 % 2 == 0' "$WORK/stars.core" | wc -l)" -eq 2 ]; then
+    ok "$T"
+else
+    bad "$T" "$(grep '^fn.zz_sq' "$WORK/stars.core" | tr '\n' ' ') $(head -c 300 "$WORK/stars.err")"
 fi
 
 if [ $fails -ne 0 ]; then

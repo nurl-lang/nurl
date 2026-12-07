@@ -61111,6 +61111,19 @@ unsafe @ bck_core_file_name s path → s {
     }
 }
 
+// Does a word written against a `*` in a library body name a type, so
+// that the `*` makes a pointer type of it (__lib_body_raw)? A type the
+// program or the library declares (scan_type_names put it in syms as
+// `%Name`), a generic struct, or a capitalised word: a type parameter,
+// which nothing registers, is one. A local or a function is not.
+@ __lib_type_word s w i syms → b {
+    ? == 0 ( nurl_str_len w ) { ^ F } {}
+    : i c ( slice_byte ( slice_of_str w ) 0 )
+    ? & >= c 65 <= c 90 { ^ T } {}
+    ? != 0 ( nurl_str_starts ( nurl_sym_get syms w ) `%` ) { ^ T } {}
+    ^ != 0 ( nurl_str_len ( nurl_sym_get2 g_generic_struct_syms w `__sfile` ) )
+}
+
 // A byte of an identifier: a letter, a digit or `_`.
 @ __ident_byte i c → b {
     ^ | | | & >= c 97 <= c 122 & >= c 65 <= c 90 & >= c 48 <= c 57 == c 95
@@ -61191,12 +61204,20 @@ unsafe @ bck_core_file_name s path → s {
         ? == tt TT_STAR {
             // (In the signature a `*` is a pointer type. In the body `* a b`
             // multiplies; a binding's type, `: * u p`, and one written
-            // against its type, `*u`, are pointers.)
+            // against its type, `*u`, `*Node`, `*( Vec u )`, are pointers.
+            // Written against a value, `*a b` or `*( f x ) y`, it still
+            // multiplies: what follows it decides, not the spacing alone,
+            // __lib_type_word. `**u`: the second `*` decides.)
             : i sp ( nurl_lex_cur_start lex )
             ? | | | ! inbody == prev TT_COLON == prev TT_TILDE == prev TT_LBRACK { = raw T } {}
             ( nurl_lex_advance lex )
             : i nt ( nurl_lex_type lex )
-            ? & == ( nurl_lex_cur_start lex ) + sp 1 | | | == nt TT_TYPE_KW == nt TT_IDENT == nt TT_LPAREN == nt TT_STAR { = raw T } {}
+            ? == ( nurl_lex_cur_start lex ) + sp 1 {
+                ? | == nt TT_TYPE_KW & == nt TT_IDENT ( __lib_type_word ( nurl_lex_val lex ) syms ) { = raw T } {}
+                ? == nt TT_LPAREN {
+                    ? | == ( nurl_lex_peek_type lex ) TT_TYPE_KW & == ( nurl_lex_peek_type lex ) TT_IDENT ( __lib_type_word ( nurl_lex_peek_val lex ) syms ) { = raw T } {}
+                } {}
+            } {}
             = prev tt
             continue
         } {}
