@@ -1750,8 +1750,25 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
     with the elements after it, and the panic is raised again after the
     frame (`A2.Dtor.drain_runs`, over `A2.Dtor.DrainRun`: the real runs,
     with the marking sweep and the reaps between steps). What it takes as
-    given is each element's own run: that the destructor's code ends, and
-    where it leaves the `Vec`'s slot, is that code's, not the drain's;
+    given is each element's own run: that the destructor's code ends is
+    that code's, not the drain's. Where the run leaves the `Vec`'s slot is
+    a theorem (AGORA-1175; `A2/SlotFrame.lean`, `A2/RunFrame.lean`,
+    `A2/DrainFrame.lean`) for a `Vec` whose element type holds no view: in
+    a typed configuration with no reap pending, the elements' runs as the
+    semantics takes them (`A2.DrainRun'`, no slot premise) are
+    `DrainRun`'s, every slot premise it takes holding
+    (`A2.DrainRun'.drainRun`, `A2.drain_runs_typed`). A step writes a slot
+    only if its statement may kill it, it is fresh, or a handle or a
+    package a killable slot holds reaches it (`A2.Step.st_frame`); an
+    element's run starts at the fresh name its element is bound to, with
+    nothing of an older slot's tree, no handle, view or capturing package
+    in its slots, and keeps that through every step and reap
+    (`A2.Step.runFrame`, `A2.Steps.runFrame`), so no older slot changes;
+    the drain step reaps nothing before the element's `letd`
+    (`A2.Mem.sweepD_twice`). An armed drain (Agora #782: elements that view
+    other bindings) is still taken as given: the element's destructor
+    reads other owned trees through its views, and no fact of the
+    invariant rules out one of them reaching back to the `Vec`;
   - what drops a `Vec`'s elements with no code takes no `Vec` of
     destructor values: in the context it is typed in, the `Vec` of a typed
     `vec_free` (`A2.Dtor.free_dtor_free`), of a typed change that drops

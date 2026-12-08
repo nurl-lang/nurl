@@ -98,6 +98,7 @@ public import A2.ArcSelfWitness
 public import A2.NestedArcWitness
 public import A2.SlotFrame
 public import A2.RunFrame
+public import A2.DrainFrame
 public import A2.HeldKeep
 public import A2.DtorPlaces
 public import A2.ThruLiftKinds
