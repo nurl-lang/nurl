@@ -942729,9 +942729,10 @@ and_end_29:
 @.str.40565 = private unnamed_addr constant [5 x i8] c"ptr \00"
 define i1 @__nurl_fn.__vctl_loop_entry__fp3(i64 %ls, i64 %le) sanitize_address {
 entry:
-  %r6 = alloca i64
-  %r8 = alloca i64
-  %r16 = alloca i64
+  %r5 = alloca i64
+  %r17 = alloca i64
+  %r19 = alloca i64
+  %r27 = alloca i64
   %r0 = getelementptr [24 x i8], [24 x i8]* @.str.40566, i64 0, i64 0
   %r2 = call i1 @__nurl_fn.__fold_at__fp3(i64 %ls, i8* %r0, i64 23)
   %r3 = xor i1 %r2, 1
@@ -942741,51 +942742,73 @@ then_1:
 else_2:
   br label %end_3
 end_3:
-  %r4 = add i64 %ls, 12
-  %r5 = sub i64 %le, %r4
-  store i64 %r5, i64* %r6
-  %r7 = add i64 %le, 1
-  store i64 %r7, i64* %r8
-  %r9 = load i64, i64* %r8
-  %r10 = load i64, i64* %r6
-  %r11 = add i64 %r9, %r10
-  %r12 = getelementptr [2 x i8], [2 x i8]* @.str.40567, i64 0, i64 0
-  %r14 = call i1 @__nurl_fn.__fold_at__fp3(i64 %r11, i8* %r12, i64 1)
-  %r15 = xor i1 %r14, 1
-  br i1 %r15, label %then_4, label %else_5
-then_4:
-  ret i1 0
-else_5:
-  br label %end_6
-end_6:
-  store i64 0, i64* %r16
-  br label %loop_check_7
-loop_check_7:
-  %r17 = load i64, i64* %r16
-  %r18 = load i64, i64* %r6
-  %r19 = icmp slt i64 %r17, %r18
-  br i1 %r19, label %loop_body_8, label %loop_exit_9
-loop_body_8:
-  %r20 = add i64 %ls, 12
-  %r21 = load i64, i64* %r16
+  %r4 = add i64 %ls, 23
+  store i64 %r4, i64* %r5
+  br label %loop_check_4
+loop_check_4:
+  %r6 = load i64, i64* %r5
+  %r7 = icmp slt i64 %r6, %le
+  br i1 %r7, label %and_right_7, label %and_end_8
+and_right_7:
+  %r8 = load i64, i64* %r5
+  %r9 = call i64 @__nurl_fn.__fold_byte__fp3(i64 %r8)
+  %r10 = icmp ne i64 %r9, 44
+  br label %and_end_8
+and_end_8:
+  %r11 = phi i1 [ 0, %loop_check_4 ], [ %r10, %and_right_7 ]
+  br i1 %r11, label %loop_body_5, label %loop_exit_6
+loop_body_5:
+  %r12 = load i64, i64* %r5
+  %r13 = add i64 %r12, 1
+  store i64 %r13, i64* %r5
+  br label %loop_check_4
+loop_exit_6:
+  %r14 = load i64, i64* %r5
+  %r15 = add i64 %ls, 12
+  %r16 = sub i64 %r14, %r15
+  store i64 %r16, i64* %r17
+  %r18 = add i64 %le, 1
+  store i64 %r18, i64* %r19
+  %r20 = load i64, i64* %r19
+  %r21 = load i64, i64* %r17
   %r22 = add i64 %r20, %r21
-  %r23 = call i64 @__nurl_fn.__fold_byte__fp3(i64 %r22)
-  %r24 = load i64, i64* %r8
-  %r25 = load i64, i64* %r16
-  %r26 = add i64 %r24, %r25
-  %r27 = call i64 @__nurl_fn.__fold_byte__fp3(i64 %r26)
-  %r28 = icmp ne i64 %r23, %r27
-  br i1 %r28, label %then_10, label %else_11
-then_10:
+  %r23 = getelementptr [2 x i8], [2 x i8]* @.str.40567, i64 0, i64 0
+  %r25 = call i1 @__nurl_fn.__fold_at__fp3(i64 %r22, i8* %r23, i64 1)
+  %r26 = xor i1 %r25, 1
+  br i1 %r26, label %then_9, label %else_10
+then_9:
   ret i1 0
-else_11:
-  br label %end_12
-end_12:
-  %r29 = load i64, i64* %r16
-  %r30 = add i64 %r29, 1
-  store i64 %r30, i64* %r16
-  br label %loop_check_7
-loop_exit_9:
+else_10:
+  br label %end_11
+end_11:
+  store i64 0, i64* %r27
+  br label %loop_check_12
+loop_check_12:
+  %r28 = load i64, i64* %r27
+  %r29 = load i64, i64* %r17
+  %r30 = icmp slt i64 %r28, %r29
+  br i1 %r30, label %loop_body_13, label %loop_exit_14
+loop_body_13:
+  %r31 = add i64 %ls, 12
+  %r32 = load i64, i64* %r27
+  %r33 = add i64 %r31, %r32
+  %r34 = call i64 @__nurl_fn.__fold_byte__fp3(i64 %r33)
+  %r35 = load i64, i64* %r19
+  %r36 = load i64, i64* %r27
+  %r37 = add i64 %r35, %r36
+  %r38 = call i64 @__nurl_fn.__fold_byte__fp3(i64 %r37)
+  %r39 = icmp ne i64 %r34, %r38
+  br i1 %r39, label %then_15, label %else_16
+then_15:
+  ret i1 0
+else_16:
+  br label %end_17
+end_17:
+  %r40 = load i64, i64* %r27
+  %r41 = add i64 %r40, 1
+  store i64 %r41, i64* %r27
+  br label %loop_check_12
+loop_exit_14:
   ret i1 1
 }
 

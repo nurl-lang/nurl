@@ -67,16 +67,22 @@
 
 - **Program-internal definitions** (AGORA-1165, inside a program's own
   module only). A looping `@__nurl_fn.F` that borrows a Vec or String is
-  emitted as `@__nurl_fn.F` plus its body `@__nurl_fn.F.ctl`. Nothing
-  outside the module can name these functions: a library (a module with no
-  `main`) and every export are unchanged, so no source code or linked
-  object changes.
+  emitted as `@__nurl_fn.F` plus its body `@__nurl_fn.F.ctl`. Both are
+  outside the supported source API: no NURL source can name them. In the
+  whole-module IR, `F.ctl` has default linkage, so another LLVM module
+  linked with it could name it, as it could any `@__nurl_fn.` symbol. A
+  library (a module with no `main`) and every export are unchanged, so no
+  source code or linked object changes.
   - Migrated in the same change:
     - nurl-cert's Phase D reader (`packages/nurl-cert/src/llvm_ir.nu`)
       reads `F.ctl`'s parameters and `F`'s arguments back to the handle.
-      It accepts only the exact lines nurlc writes, in order, and leaves
-      any function with another shape `unsupported` (`formal/CLAIM.md`,
-      Phase D).
+      It accepts only the exact crossing lines nurlc writes, in order, and
+      leaves any function with another shape `unsupported` (`formal/CLAIM.md`,
+      Phase D). For the loop-entry statement it checks the contents (each
+      rebuilt block, 24 bytes, in parameter order), not where or how often
+      it stands, and drops it after the rebuild. What the statement says
+      holds at every point of the body, whose blocks are borrowed for the
+      whole call.
     - `tv_own_defs` (`tv_core.nu`) takes `F.ctl` as a definition of `F`,
       checked and called with `F`'s summary, as it does a `simd` tier.
     - The TV selftest (`tools/ncore/tv/selftest.sh`, part 0b, with

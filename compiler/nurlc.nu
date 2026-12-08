@@ -129499,9 +129499,13 @@ unsafe @ __fold_zeroes_next i ls i le → b {
 // Is the line [ls, le) a branch into a loop, `  br label %loop_check_N`
 // with `loop_check_N:` the next line? A loop's back edge and a `continue`
 // branch there too, but from inside the loop, where another line follows.
+// The label ends at the line's end or at the `,` of an attachment
+// (`, !dbg !N` under --g or --coverage).
 @ __vctl_loop_entry i ls i le → b {
     ? ! ( __fold_at ls `  br label %loop_check_` 23 ) { ^ F } {}
-    : i n - le + ls 12
+    : ~ i lend + ls 23
+    ~ & < lend le != ( __fold_byte lend ) 44 { = lend + lend 1 }
+    : i n - lend + ls 12
     : i nx + le 1
     ? ! ( __fold_at + nx n `:` 1 ) { ^ F } {}
     : ~ i k 0

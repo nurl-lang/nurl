@@ -380,7 +380,10 @@ prog.cert/
   `i8* %vcN.s` as the `%T V` they were made from. Where a loop of `F.ctl` is
   entered, it states its blocks 24 dereferenceable bytes (`llvm.assume`, a
   `dereferenceable` bundle per block, in order), what each parameter's
-  `dereferenceable(24)` states already; that line, exactly, is dropped. `F.ctl` is
+  `dereferenceable(24)` states already. That line is dropped wherever it stands after
+  the rebuild, if its contents are exactly those blocks and that size. Its place is
+  not checked: it holds at every point of the body, whose blocks are borrowed for the
+  whole call. `F.ctl` is
   a definition of `F`, checked and called with `F`'s summary, as a `simd` tier is;
   what the core IR says of `F` (its sinks, lends, forgets, protected temporaries and
   arm bindings) is looked up under `F` for each of its definitions (`tv_def_of`).

@@ -62,12 +62,24 @@ has   "$WORK/a.ll" "%a.vz = icmp eq i8* %a.ctl, $Z"                          "th
 has   "$WORK/a.ll" '%a.vh = select i1 %a.vz, i8* null, i8* %a.ctl'          "to null"
 has   "$WORK/a.ll" '%a = insertvalue %Vec__i64 undef, i8* %a.vh, 0'          "and rebuilds the handle"
 A="call void @llvm.assume(i1 true) [ \"dereferenceable\"(i8* %x.ctl, i64 24), \"dereferenceable\"(i8* %y.ctl, i64 24), \"dereferenceable\"(i8* %out.ctl, i64 24) ]"
-nas=$(awk -v a="  $A" '/^define .*@__nurl_fn\.blend\.ctl\(/ { on = 1 } on && prev == a && /^  br label %loop_check_/ { lab = $3; sub(/^%/, "", lab); want = lab ":" } on && want != "" && $0 == want { n++; want = "" } on { prev = $0 } on && /^}/ { print n + 0; exit }' "$WORK/a.ll")
+# (how many of blend.ctl's loop entries the statement precedes, and how
+# many times it is made; under --g a line carries `, !dbg !N`, read without)
+entries() { awk -v a="  $A" '/^define .*@__nurl_fn\.blend\.ctl\(/ { on = 1 } { l = $0; sub(/, !dbg ![0-9]+$/, "", l) } on && prev == a && l ~ /^  br label %loop_check_[0-9]+$/ { lab = l; sub(/^  br label %/, "", lab); want = lab ":" } on && want != "" && l == want { n++; want = "" } on { prev = l } on && /^}/ { print n + 0; exit }' "$1"; }
+made() { awk -v a="  $A" '/^define .*@__nurl_fn\.blend\.ctl\(/ { on = 1 } { l = $0; sub(/, !dbg ![0-9]+$/, "", l) } on && l == a { n++ } on && /^}/ { print n + 0; exit }' "$1"; }
+nas=$(entries "$WORK/a.ll")
 if [ "$nas" = 2 ]; then note "states its blocks where each of its two loops is entered" ok
 else bad "states its blocks where each of its two loops is entered" "${nas:-no function}"; fi
-nall=$(awk -v a="  $A" '/^define .*@__nurl_fn\.blend\.ctl\(/ { on = 1 } on && $0 == a { n++ } on && /^}/ { print n + 0; exit }' "$WORK/a.ll")
+nall=$(made "$WORK/a.ll")
 if [ "$nall" = 2 ]; then note "and nowhere else (no back edge)" ok
 else bad "and nowhere else (no back edge)" "${nall:-no function} assumptions"; fi
+# with debug info (--g, and so --coverage) a branch carries `, !dbg !N`:
+# the loops are entered there just the same
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" --g --keep=kept_len "$SRC") > "$WORK/g.ll" 2> "$WORK/g.err" \
+    || { echo "vec_ctl_param_ir: compiling $SRC with --g failed:"; cat "$WORK/g.err"; exit 1; }
+hasre "$WORK/g.ll" '^  br label %loop_check_[0-9]+, !dbg ' "(under --g, a branch carries its location)"
+ng=$(entries "$WORK/g.ll"); nga=$(made "$WORK/g.ll")
+if [ "$ng" = 2 ] && [ "$nga" = 2 ]; then note "and under --g its blocks are stated where its loops are entered" ok
+else bad "and under --g its blocks are stated where its loops are entered" "${ng:-no function} entries, ${nga:-no} assumptions"; fi
 hasre "$WORK/a.ll" 'call i64 @__nurl_fn\.dot\(%Vec__i64 %r[0-9]+, %Vec__i64 %r[0-9]+\)' "a call is as it was"
 has   "$WORK/a.ll" 'define i64 @__nurl_fn.name_len(%String %s) {'           "a function with no loop keeps the handle"
 has   "$WORK/a.ll" 'define i64 @__nurl_fn.consume(%Vec__i64 %v) {'          "and so does one that takes the Vec over"
