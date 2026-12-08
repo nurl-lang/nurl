@@ -3162,7 +3162,7 @@ def DtorParamsOK (P : Prog) (fn : Fn) : Prop :=
 /-- AGORA-1174: a kept parameter `j` is a `sink` one of a `Vec` type whose
     buffer the result holds whole, at its top, on every return: the body,
     typed once more beside a ghost view of `j` (`sigCtxK`), ends as `FnOK`
-    asks and leaves the ghost live, viewing the result slot only. -/
+    asks and leaves the ghost as it was, but viewing the result slot. -/
 def KeepOK (P : Prog) (fn : Fn) (j : Nat) : Prop :=
   ∃ (hj : j < fn.params.length) (u : Ty), fn.params[j] = (.sink, .vec u) ∧
   ∃ Δ, StmtT P .none (sigCtxK fn j u) [] fn.body Δ ∧
@@ -3175,8 +3175,7 @@ def KeepOK (P : Prog) (fn : Fn) (j : Nat) : Prop :=
     (∀ i (h : i < fn.params.length) b, fn.params[i].1 = .inout b →
       ∃ Ei, Δ i = some Ei ∧ Ei.live = true ∧ (∀ d ∈ Ei.held, isRegionIdx fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
         (fn.params[i].2.holdsView = false → Ei.held = [])) ∧
-    ∃ G, Δ (keepIdx fn j) = some G ∧ G.live = true ∧ G.ty = .slice u ∧ G.mode = .bor ∧
-      ∀ d ∈ G.vdeps, d = ⟨fn.params.length, .view⟩
+    Δ (keepIdx fn j) = some (ghostE u fn.params.length)
 
 /-- A function that keeps no parameter asks nothing more. -/
 theorem KeepOK.nil {P : Prog} {fn : Fn} (h : fn.keeps = []) : ∀ j ∈ fn.keeps, KeepOK P fn j := by

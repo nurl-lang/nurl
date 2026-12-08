@@ -164,9 +164,9 @@ theorem wrap_keeps : KeepOK P wrap 0 := by
   have h4 : sigCtxK wrap 0 .int 4 = some (ghostE .int 0) := by rw [sigK_eq]; simp [upd]
   refine ⟨by decide, .int, rfl, D (sigCtxK wrap 0 .int),
     wrap_body h0 h1 h2 sigK_noRootb sigK_deps, D_end sigK_noRootb |>.1, D_end sigK_noRootb |>.2.1,
-    D_end sigK_noRootb |>.2.2, _, D_ghost _ h4, rfl, rfl, rfl, fun d hd => ?_⟩
-  simp [ghostE, Entry.vdeps, Mode.ownSlot, rootToL, Dep.moveToL, Kind.isName, wrap] at hd ⊢
-  exact hd
+    D_end sigK_noRootb |>.2.2, ?_⟩
+  rw [show keepIdx wrap 0 = 4 from rfl, D_ghost _ h4]
+  simp [ghostE, Entry.moveAllL, rootToL, Dep.moveToL, Kind.isName, wrap]
 
 theorem wrap_ok : FnOK P wrap := by
   have h0 : sigCtx wrap 0 = some Ea := by rw [sig_eq]; simp
