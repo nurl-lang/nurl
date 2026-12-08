@@ -14,7 +14,9 @@
 #    - an index read from another Vec keeps its check (gather: one of its
 #      two accesses is stated), and a counter that steps by 2 is not
 #      copied (every_other);
-#    - the module verifies, and every name of a copy is its own.
+#    - the module verifies, and every name of a copy is its own;
+#    - at -O2 no index check is left in a copy (each function keeps its
+#      original loop's).
 #  Then the program runs at -O2 and prints what it should — the guard of
 #  first_at_least fails (its bound is past the end) and the loop as it was
 #  returns in range — and a loop that shrinks its Vec as it goes is copied
@@ -114,6 +116,22 @@ elif build "$WORK/a.ll" "$WORK/prog"; then
     else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 "; fi
 else
     bad "the program builds" "$(tail -3 "$WORK/build.log")"
+fi
+
+# At -O2 the copy's checks are gone: each function keeps the one call of
+# the index panic its original loop has (gather: its two accesses in the
+# loop as it was, and the lookup's in the copy, three), where the copy with
+# its checks would add one more. (Without the assumes, LLVM keeps the
+# copy's: 2, 2, 2 and 4.)
+# shellcheck disable=SC2086  # (a flag list)
+if "$CLANG" -O2 -S -emit-llvm $OPAQUE_FLAGS -Wno-override-module "$WORK/a.ll" -o "$WORK/a.opt.ll" > "$WORK/opt.log" 2>&1; then
+    for e in fill:1 sum_prev:1 first_at_least:1 gather:3; do
+        fn "$WORK/a.opt.ll" "${e%%:*}" > "$WORK/opt_${e%%:*}.ll"
+        eq "${e%%:*} at -O2: the copy keeps no index check" \
+            "$(cnt "$WORK/opt_${e%%:*}.ll" 'call .*@__nurl_fn\.__vec_index_panic_at__')" "${e#*:}"
+    done
+else
+    bad "the module optimises at -O2" "$(tail -3 "$WORK/opt.log")"
 fi
 
 # A loop that shrinks its Vec as it goes: the guard holds at entry (the
