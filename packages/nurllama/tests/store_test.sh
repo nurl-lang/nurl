@@ -120,11 +120,15 @@ head -c 4096 /dev/urandom > "$NURLLAMA_HOME/blobs/m9.part"
 if command -v flock >/dev/null 2>&1; then
     SP="$(stage "$URL")"
     head -c 1000 "$WORK/www/model.gguf" > "$SP"
-    flock "$SP.lock" sleep 3 &
+    # (the holder says when it has the lock, and lets go only when told:
+    # no timing in it)
+    rm -f "$WORK/lk.held" "$WORK/lk.go"
+    flock "$SP.lock" sh -c 'touch "$1"; while [ ! -f "$2" ]; do sleep 0.05; done' _ "$WORK/lk.held" "$WORK/lk.go" &
     FLPID=$!
-    sleep 0.5
+    for _ in $(seq 1 200); do [ -f "$WORK/lk.held" ] && break; sleep 0.05; done
     if "$NL" pull "$URL" --name m8 >"$WORK/m8.out" 2>&1; then bad "a pull ran beside another of the same URL"
     else grep -q "another pull is downloading this file" "$WORK/m8.out" && [ "$(stat -c %s "$SP")" = 1000 ] && ok "a second pull of one URL is refused while the first holds it, the part untouched" || bad "lock: $(tail -1 "$WORK/m8.out")"; fi
+    touch "$WORK/lk.go"
     wait $FLPID
     "$NL" pull "$URL" --name m8 >/dev/null 2>&1 && "$NL" verify m8 >/dev/null && ok "once the first is done, the pull resumes and finishes" || bad "the pull after the lock failed"
     "$NL" rm m8 >/dev/null
