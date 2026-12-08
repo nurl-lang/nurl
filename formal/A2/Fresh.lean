@@ -58,6 +58,9 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
   | @letk _ Γ Δ F x y z k Ey Ez H zs sw hks hx _ _ _ _ _ _ _ hsw _ _ ih =>
     intro _ h
     exact FreshOK.exitScope (ih hks (h.keep hx)) x
+  | @letks _ Γ Δ F x y z k Ey Ez u sw hks hx _ _ _ _ _ _ _ _ _ ih =>
+    intro _ h
+    exact FreshOK.exitScope (ih hks (h.keepSelf hx)) x
   | @assignk _ Γ F x y z Ex Ey Ez H zs sw hx hxl _ _ _ _ _ hxn =>
     intro _ h
     have := (unbind_of_exit hxn (h.exitScope x)).keep (ys := y :: zs) (Ey := Ey) (tz := Ty.kprod sw Ey.ty Ez.ty)

@@ -328,6 +328,9 @@ theorem StmtT.noSelfDep {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s 
   | @letk _ Γ Δ F x y z k Ey Ez H zs sw hks hx _ _ _ _ _ _ hH hsw _ _ ih =>
     intro _ hw h
     exact (ih hks (hw.keep hx hH) (h.keep hx hH)).exitScope x
+  | @letks _ Γ Δ F x y z k Ey Ez u sw hks hx _ _ _ _ _ _ hH _ _ ih =>
+    intro _ hw h
+    exact (ih hks (hw.keepSelf hx hH) (h.keepSelf hx hH)).exitScope x
   | @assignk _ Γ F x y z Ex Ey Ez H zs sw hx hxl _ _ _ _ _ hxn _ hy hys hz hzl hzk hH =>
     intro _ _ h
     obtain ⟨_, _, _, hxH⟩ := assignk_ne hx hxl hxn hy hys hz hzl hzk

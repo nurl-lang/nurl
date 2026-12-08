@@ -284,6 +284,18 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     simp only [Stmt.src, Bool.and_eq_true] at hs
     have h1 := iha hs.1 (hanch.anti (fun v hv => by simp [Stmt.killVars, hv])) hn
     exact h1.trans (ihb hs.2 ((h1.anchRS hanch).anti (fun v hv => by simp [Stmt.killVars, hv])) (StmtT.names hP ha hs.1 hn))
+  | @letks _ Γ Δ F x y z k Ey Ez u sw hks hx hxF hy hys _ _ _ hH _ he ih =>
+    intro _ hanch hn
+    have hnk := hn.keepSelf (sw := sw) (u := u) hx hy hys hH
+    have hys' : ∀ w ∈ [y], ∃ Ew, Γ w = some Ew ∧ Ew.mode = .own ∧ w ∉ F ∧
+        w ∈ (Stmt.letv x (Rhs.kpair sw y z) k).killVars ∧ EndOK Γ w := fun w hw => by
+      obtain ⟨Ew, h1, _, h3, _, _, hwF, hend, _⟩ := hys w hw
+      refine ⟨Ew, h1, h3, hwF, ?_, hend⟩
+      rw [List.mem_singleton] at hw; subst hw
+      cases sw <;> simp [Stmt.killVars, Rhs.kpair, Rhs.vars]
+    exact CtxRel.bindS (E := keepE Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩]) hanch (by simp [Stmt.killVars]) hx hxF
+      (CtxRel.keepPre hanch hys') (by simp [keepE])
+      (by simp [keepE]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnk) he.1
   | @letk _ Γ Δ F x y z k Ey Ez H zs sw hks hx hxF hy hys _ _ hzk hH hsw _ he ih =>
     intro _ hanch hn
     have hnk := hn.keep (tz := Ty.kprod sw Ey.ty Ez.ty) hx hys.names hH

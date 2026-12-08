@@ -1542,6 +1542,17 @@ Outside A2:
   stays ended. A callee that may release the owner on some path keeps
   nothing (`KeepOK` fails), and the views end at the call as A2's move
   ends them.
+- A literal of an owner and a fresh view of the owner's own buffer
+  (`: t @ Two { a s }`, `s` a `slice_from_vec` of `a`), inside A2 since
+  AGORA-1179 (`A2.StmtT.letks`, rules/t1179-self-view.md). The literal
+  owns the buffer and a view of it, and its entry records that view as
+  one of its own tree (`Kind.own`, `A2.SelfView`). Every rule that could
+  free, move or edit the tree asks that its root hold no such view
+  (`OwnFree`), so the view never outlives what it views. A field read of
+  it (`. t s`) is a view of the literal: the program is typed, safe and
+  leak-free (`A2.SelfKeepWitness.main_safe`,
+  `A2.SelfKeepWitness.main_no_leak`). Still outside: such a literal
+  moved further, into a field, a container or an `Arc` payload.
 - The same for a value that views its own storage (`= . o v (
   slice_from_vec . o buf )`, Agora #563), as nurlc accepts it since
   github#2074. Moved into a struct field, a literal or a container, it

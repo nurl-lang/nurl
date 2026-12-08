@@ -2386,6 +2386,17 @@ def SwapOK (sw : Bool) (zs : List Var) (Ey : Entry) : Prop :=
 
 theorem SwapOK.false (zs : List Var) (Ey : Entry) : SwapOK false zs Ey := fun h => absurd h (by decide)
 
+/-- AGORA-1179: what `letks` asks of its second field `z`: a live view of
+    element type `u` into the tree of the owner `y` the literal moves, and
+    nothing else: each memory dependency of its path is rooted at `y`, by
+    no share, and it holds nothing, a fresh view of a frame's own buffer
+    (`RhsT.view`), so it is that wherever a call places it. Moved into the
+    literal beside `y`'s tree, the view is of the literal's own tree
+    (`Kind.own`). -/
+def SelfView (y : Var) (Ez : Entry) (u : Ty) : Prop :=
+  Ez.ty = .slice u ∧ Ez.mode = .bor ∧ Ez.held = [] ∧ Ez.fresh = true ∧ Ez.heldFresh = true ∧
+    u.holdsView = false ∧ ∀ d ∈ Ez.path, d.root = y ∧ d.kind.isName = false ∧ d.kind ≠ .share
+
 /-- AGORA-1174: what the literal holds, `D`: dependencies named as a
     closure's capture may be named (`DepsNamed`), each rooted at a root of
     `Γ` other than the moved owners `ys`, and not at a live borrowed

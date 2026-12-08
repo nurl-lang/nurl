@@ -1908,7 +1908,8 @@ theorem main5_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 4) main5 (.ok 
 theorem main5_letv_refused {Γ Δ : Ctx} {F : List Var} {x : Var} {s : Stmt} :
     ¬ StmtT P ξ Γ F (.letv x (.new DT) s) Δ := by
   intro h
-  obtain ⟨Γ0, E, Γ1, hr, hnd⟩ := A2.Dtor.letv_owned_no_dtor h
+  obtain ⟨Γ0, E, Γ1, hr, hnd⟩ | ⟨sw, _, _, _, _, _, hkp, _⟩ := A2.Dtor.letv_owned_no_dtor h
+  rotate_left; · cases sw <;> cases hkp
   cases hr with
   | new _ => exact absurd (hnd rfl) (by decide)
 
@@ -2451,7 +2452,8 @@ theorem main4_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 2) main4 (.ok 
 theorem main4_letv_refused {Γ Δ : Ctx} {F : List Var} {x : Var} {s : Stmt} :
     ¬ StmtT P ξ Γ F (.letv x (.inr AT 0) s) Δ := by
   intro h
-  obtain ⟨_, E, _, hr, hnd⟩ := A2.Dtor.letv_owned_no_dtor h
+  obtain ⟨_, E, _, hr, hnd⟩ | ⟨sw, _, _, _, _, _, hkp, _⟩ := A2.Dtor.letv_owned_no_dtor h
+  rotate_left; · cases sw <;> cases hkp
   cases hr
   simp [AT, DT, Ty.holdsDtor] at hnd
 

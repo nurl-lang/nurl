@@ -58,6 +58,7 @@ public import A2.DtorDrain
 public import A2.DropCode
 public import A2.DropCodeRun
 public import A2.MoveKeep
+public import A2.SelfKeep
 public import A2.ClosureDropWitness
 public import A2.ThruClosureWitness
 public import A2.ThruDtorWitness
@@ -91,6 +92,7 @@ public import A2.MoveKeepArmedWitness
 public import A2.SinkKeepWitness
 public import A2.SinkKeepSwapWitness
 public import A2.MoveKeepSwapWitness
+public import A2.SelfKeepWitness
 public import A2.ArcKeepWitness
 public import A2.HeldKeep
 public import A2.DtorPlaces

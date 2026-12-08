@@ -398,7 +398,8 @@ theorem main_safe {m' : Mem} {s' : Stmt} (hr : Steps Pc (emptyMem 4) main (.ok m
 theorem main_letv_refused {Γ Δ : Ctx} {F : List Var} {x : Var} {s : Stmt} :
     ¬ StmtT Pc ξ Γ F (.letv x (.pack [1] DT [2] 2 []) s) Δ := by
   intro h
-  obtain ⟨Γ0, E, Γ1, hr, hnd⟩ := A2.Dtor.letv_owned_no_dtor h
+  obtain ⟨Γ0, E, Γ1, hr, hnd⟩ | ⟨sw, _, _, _, _, _, hkp, _⟩ := A2.Dtor.letv_owned_no_dtor h
+  rotate_left; · cases sw <;> cases hkp
   cases hr with
   | pack _ _ _ _ _ hq =>
     have := env_fits_only _ hq

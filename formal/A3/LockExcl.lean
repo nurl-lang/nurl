@@ -132,6 +132,7 @@ theorem _root_.A2.StmtT.letv_src {x : Var} {r : Rhs} {s : Stmt} (ht : StmtT P ξ
   induction ht with
   | letv h1 => cases hs; exact h1
   | letk h1 => cases hs; exact h1
+  | letks h1 => cases hs; exact h1
   | letak h1 => cases hs; exact h1
   | sub _ _ _ ih => exact ih hs
   | _ => cases hs

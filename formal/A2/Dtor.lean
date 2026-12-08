@@ -72,23 +72,32 @@ theorem skip_no_step {P : Prog} {m : Mem} {r : Res} (hno : ¬ Orphan m) (h : Ste
 
 /-- A typed `letv` binds no owned value of a destructor type (nor of a struct
     or an enum holding one). (In the context its rule was applied in, under
-    any `sub`sumptions.) -/
+    any `sub`sumptions.) AGORA-1179: or it is `letks`'s literal, which no
+    `RhsT` types, of the moved owner's type, which holds no destructor value
+    (`MoveOK`), and a view. -/
 theorem letv_owned_no_dtor {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {r : Rhs} {s : Stmt}
     (h : StmtT P ξ Γ F (.letv x r s) Δ) :
-    ∃ Γ0 E Γ1, RhsT Γ0 F r E Γ1 ∧ (E.mode = .own → E.ty.holdsDtor = false) := by
+    (∃ Γ0 E Γ1, RhsT Γ0 F r E Γ1 ∧ (E.mode = .own → E.ty.holdsDtor = false)) ∨
+      ∃ (sw : Bool) (y z : Var) (Γ0 : Ctx) (Ey : Entry) (u : Ty), r = Rhs.kpair sw y z ∧ Γ0 y = some Ey ∧
+        (Ty.kprod sw Ey.ty (.slice u)).holdsDtor = false := by
   generalize hst : Stmt.letv x r s = st at h
   induction h with
-  | letv _ _ _ hr _ _ hnd => cases hst; exact ⟨_, _, _, hr, hnd⟩
+  | letv _ _ _ hr _ _ hnd => cases hst; exact .inl ⟨_, _, _, hr, hnd⟩
   | @letk _ Γ Δ F x y z k Ey Ez H zs sw _ _ _ hy hys hz hzl hzk hH hsw _ _ =>
     cases hst
     obtain ⟨_, hr, _⟩ := RhsT.keepPair hy hys.d hz hzl hzk hH hsw
     obtain ⟨Ey', hy', _, _, _, hyd, _⟩ := hys y (by simp)
     rw [hy] at hy'; cases hy'
-    exact ⟨_, _, _, hr, fun _ => by cases sw <;> simp [keepE, Ty.kprod, Ty.holdsDtor, hyd, hzk.noDtor hys hz]⟩
+    exact .inl ⟨_, _, _, hr, fun _ => by cases sw <;> simp [keepE, Ty.kprod, Ty.holdsDtor, hyd, hzk.noDtor hys hz]⟩
+  | @letks _ Γ Δ F x y z k Ey Ez u sw _ _ _ hy hys _ _ _ _ _ _ =>
+    cases hst
+    obtain ⟨Ey', hy', _, _, _, hyd, _⟩ := hys y (by simp)
+    rw [hy] at hy'; cases hy'
+    exact .inr ⟨sw, y, z, Γ, Ey, u, rfl, hy, by cases sw <;> simp [Ty.kprod, Ty.holdsDtor, hyd]⟩
   | letak _ _ _ hy hys hty hpl hnc hng _ _ =>
     cases hst
     obtain ⟨_, hr, _⟩ := RhsT.keepArc hy hys hty hpl hnc hng
-    exact ⟨_, _, _, hr, fun _ => by simp [arcOwnE, Ty.holdsDtor]⟩
+    exact .inl ⟨_, _, _, hr, fun _ => by simp [arcOwnE, Ty.holdsDtor]⟩
   | sub _ _ _ ih => exact ih hst
   | _ => cases hst
 
@@ -1078,11 +1087,16 @@ theorem holdsDtor_deep {a b : Ty} (h : a.holdsDtor = true) :
     as what holds it is (`A2.DtorWitness.main4_safe`). -/
 theorem letv_owned_dtor_free {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {r : Rhs} {s : Stmt}
     (h : StmtT P ξ Γ F (.letv x r s) Δ) :
-    ∃ Γ0 E Γ1, RhsT Γ0 F r E Γ1 ∧ (E.mode = .own → E.ty.dtorFree = true) := by
-  obtain ⟨Γ0, E, Γ1, hr, hnd⟩ := letv_owned_no_dtor h
-  refine ⟨Γ0, E, Γ1, hr, fun hm => ?_⟩
-  have h1 := hnd hm
-  rw [Ty.holdsDtor_eq_not_free] at h1
-  simpa using h1
+    (∃ Γ0 E Γ1, RhsT Γ0 F r E Γ1 ∧ (E.mode = .own → E.ty.dtorFree = true)) ∨
+      ∃ (sw : Bool) (y z : Var) (Γ0 : Ctx) (Ey : Entry) (u : Ty), r = Rhs.kpair sw y z ∧ Γ0 y = some Ey ∧
+        (Ty.kprod sw Ey.ty (.slice u)).dtorFree = true := by
+  rcases letv_owned_no_dtor h with ⟨Γ0, E, Γ1, hr, hnd⟩ | ⟨sw, y, z, Γ0, Ey, u, hr, hy, hnd⟩
+  · refine .inl ⟨Γ0, E, Γ1, hr, fun hm => ?_⟩
+    have h1 := hnd hm
+    rw [Ty.holdsDtor_eq_not_free] at h1
+    simpa using h1
+  · refine .inr ⟨sw, y, z, Γ0, Ey, u, hr, hy, ?_⟩
+    rw [Ty.holdsDtor_eq_not_free] at hnd
+    simpa using hnd
 
 end A2.Dtor

@@ -644,7 +644,7 @@ end
     was, its dependencies on a moved owner rooted at `x` (`MovedInto`):
     those the kills ended are live again, valid in the store after the
     move. -/
-theorem MInv.moveKeep {m m' : Mem} {Γ K : Ctx} {ys : List Var} {x : Var} {Ey : Entry} {tz : Ty}
+theorem MInv.moveKeepWith {m m' : Mem} {Γ K : Ctx} {ys : List Var} {x : Var} {Ey : Entry} {tz : Ty}
     {H : List Dep} {T' : Val}
     (hi : MInv m Γ) (hK : KillCtx Γ K ys) (hk : MInv m' (setE K x (keepE Ey tz H)))
     (hmv : MovedInto m m' ys x T')
@@ -653,7 +653,8 @@ theorem MInv.moveKeep {m m' : Mem} {Γ K : Ctx} {ys : List Var} {x : Var} {Ey : 
     (hpkgT : ∀ i, PkgFreeId m i → PkgFreeIn T' i)
     (hown : OwnersLive Γ ys)
     (hyn : ∀ w ∈ ys, ∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ w)
-    (hH : KeepH Γ ys (Ey.held ++ H)) :
+    (hwf : CtxWF (keepCtx ys x Γ Ey tz H)) (hns : NoSelf (keepCtx ys x Γ Ey tz H))
+    (hnm : NameWF (keepCtx ys x Γ Ey tz H)) :
     MInv m' (keepCtx ys x Γ Ey tz H) := by
   have hxy := hmv.yne
   have hx : Γ x = none := by
@@ -717,11 +718,11 @@ theorem MInv.moveKeep {m m' : Mem} {Γ K : Ctx} {ys : List Var} {x : Var} {Ey : 
       nvSt := hk.nvSt
       noInout := fun v E b hv => ?_
       noRegion := fun v E hv => ?_
-      wf := hi.wf.keep hx hH
-      noSelf := hi.noSelf.keep hi.wf hx hH
+      wf := hwf
+      noSelf := hns
       rootbLive := fun p E hp hm => ?_
       rootbLt := fun p E hp hm => ?_
-      names := hi.names.keep hx hyn hH
+      names := hnm
       fresh := hi.fresh.keep hx
       held := fun v E sl T0 hv hl hsl hT => ?_
       pkgs := hk.pkgs
@@ -868,6 +869,24 @@ theorem MInv.moveKeep {m m' : Mem} {Γ K : Ctx} {ys : List Var} {x : Var} {Ey : 
           unfold Dep.moveToL; rw [if_neg (fun h => hvy (hr ▸ h.1))]
         exact he ▸ mem_rootToL_of hd
       · exact Or.inr hdb
+
+/-- `MInv.moveKeepWith`, the context facts the literal's recorded holdings
+    give (`KeepH`). -/
+theorem MInv.moveKeep {m m' : Mem} {Γ K : Ctx} {ys : List Var} {x : Var} {Ey : Entry} {tz : Ty}
+    {H : List Dep} {T' : Val}
+    (hi : MInv m Γ) (hK : KillCtx Γ K ys) (hk : MInv m' (setE K x (keepE Ey tz H)))
+    (hmv : MovedInto m m' ys x T')
+    (hsubT : ∀ t c d es, Sub (.node t c d es) T' →
+      ∃ r T, m.st r = some ⟨true, some T⟩ ∧ Sub (.node t c d es) T)
+    (hpkgT : ∀ i, PkgFreeId m i → PkgFreeIn T' i)
+    (hown : OwnersLive Γ ys)
+    (hyn : ∀ w ∈ ys, ∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ w)
+    (hH : KeepH Γ ys (Ey.held ++ H)) :
+    MInv m' (keepCtx ys x Γ Ey tz H) := by
+  have hx : Γ x = none := by
+    have := hi.dom x; rw [hmv.wnone] at this; cases h : Γ x <;> simp_all
+  exact hi.moveKeepWith hK hk hmv hsubT hpkgT hown hyn (hi.wf.keep hx hH) (hi.noSelf.keep hi.wf hx hH)
+    (hi.names.keep hx hyn hH)
 
 /-! ### The second field (AGORA-1174) -/
 
