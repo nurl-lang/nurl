@@ -99,26 +99,32 @@ $ `config.nu`
     // session (a --wizard) may have saved to it meanwhile. Only the
     // approvals change; a file that cannot be read is left alone.
     ? & changed have_user {
-        ?? ( config_user_load ufile ) {
-            T fresh → {
-                : ~ Json all ( json_obj_new )
-                ?? ( json_obj_get fresh `approved_mcp` ) { T a → { ? ( json_is_obj a ) { = all ( json_clone a ) } {} } F → {} }
-                // this directory's approvals as saved now (another session
-                // may have added its own), with this session's merged in
-                : ~ Json dir ( json_obj_new )
-                ?? ( json_obj_get all ( string_data here ) ) { T d → { ? ( json_is_obj d ) { = dir ( json_clone d ) } {} } F → {} }
-                : ( Vec String ) new_names ( json_obj_keys added )
-                : ~ i q 0
-                ~ < q ( vec_len [String] new_names ) {
-                    : String an ( vec_at [String] new_names q )
-                    ?? ( json_obj_get added ( string_data an ) ) { T e → { ( json_obj_set dir ( string_data an ) ( json_clone e ) ) } F → {} }
-                    = q + q 1
-                }
-                ( json_obj_set all ( string_data here ) dir )
-                ( json_obj_set fresh `approved_mcp` all )
-                ? ( config_user_store ufile fresh ) {} {}
-            }
-            F → {}
-        }
+        // (read, changed and stored under the file's lock:
+        // config_user_update)
+        : String why ( config_user_update ufile \ Json fresh → v { ( __trust_merge fresh ( string_data here ) added ) } )
+        ? > ( string_len why ) 0 {
+            ( nurl_eprint `ncode: the approvals are not saved: ` )
+            ( nurl_eprint ( string_data why ) )
+            ( nurl_eprint `\n` )
+        } {}
     } {}
+}
+
+// `added` (this session's approvals in directory `here`) merged into the
+// user's config `fresh`, with the approvals saved there now (another
+// session may have added its own).
+@ __trust_merge Json fresh s here Json added → v {
+    : ~ Json all ( json_obj_new )
+    ?? ( json_obj_get fresh `approved_mcp` ) { T a → { ? ( json_is_obj a ) { = all ( json_clone a ) } {} } F → {} }
+    : ~ Json dir ( json_obj_new )
+    ?? ( json_obj_get all here ) { T d → { ? ( json_is_obj d ) { = dir ( json_clone d ) } {} } F → {} }
+    : ( Vec String ) new_names ( json_obj_keys added )
+    : ~ i q 0
+    ~ < q ( vec_len [String] new_names ) {
+        : String an ( vec_at [String] new_names q )
+        ?? ( json_obj_get added ( string_data an ) ) { T e → { ( json_obj_set dir ( string_data an ) ( json_clone e ) ) } F → {} }
+        = q + q 1
+    }
+    ( json_obj_set all here dir )
+    ( json_obj_set fresh `approved_mcp` all )
 }

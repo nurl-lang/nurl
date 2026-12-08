@@ -1463,38 +1463,32 @@ $ `stdlib/core/option.nu`
 @ __mcp_save s name ? Json ent → String {
     : String uf ( config_user_file )
     ? == ( string_len uf ) 0 { ^ ( string_from `the system names no config directory to save it in` ) } {}
-    ?? ( config_user_load ( string_data uf ) ) {
-        T j → {
-            : Json ms ( json_obj_new )
-            ?? ( json_obj_get j `mcpServers` ) {
-                T old → {
-                    ? ( json_is_obj old ) {
-                        : ( Vec String ) ks ( json_obj_keys old )
-                        : ~ i k 0
-                        ~ < k ( vec_len [String] ks ) {
-                            : s kn ( string_data ( vec_at [String] ks k ) )
-                            ? ( nurl_str_eq kn name ) {} {
-                                ?? ( json_obj_get old kn ) { T e → { ( json_obj_set ms kn ( json_clone e ) ) } F → {} }
-                            }
-                            = k + k 1
-                        }
-                    } {}
+    // (read, changed and stored under the file's lock: config_user_update)
+    ^ ( config_user_update ( string_data uf ) \ Json j → v { ( __mcp_set_server j name ent ) } )
+}
+
+// `j`'s "mcpServers" with server `name` set to `ent` (F: taken out), the
+// others as they were.
+@ __mcp_set_server Json j s name ? Json ent → v {
+    : Json ms ( json_obj_new )
+    ?? ( json_obj_get j `mcpServers` ) {
+        T old → {
+            ? ( json_is_obj old ) {
+                : ( Vec String ) ks ( json_obj_keys old )
+                : ~ i k 0
+                ~ < k ( vec_len [String] ks ) {
+                    : s kn ( string_data ( vec_at [String] ks k ) )
+                    ? ( nurl_str_eq kn name ) {} {
+                        ?? ( json_obj_get old kn ) { T e → { ( json_obj_set ms kn ( json_clone e ) ) } F → {} }
+                    }
+                    = k + k 1
                 }
-                F → {}
-            }
-            ?? ent { T e → { ( json_obj_set ms name ( json_clone e ) ) } F → {} }
-            ( json_obj_set j `mcpServers` ms )
-            ? ( config_user_store ( string_data uf ) j ) { ^ ( string_new ) } {}
-            : String m ( string_from `cannot write ` )
-            ( string_push_str m ( string_data uf ) )
-            ^ m
+            } {}
         }
-        F → {
-            : String m ( string_clone uf )
-            ( string_push_str m ` cannot be read as a JSON object` )
-            ^ m
-        }
+        F → {}
     }
+    ?? ent { T e → { ( json_obj_set ms name ( json_clone e ) ) } F → {} }
+    ( json_obj_set j `mcpServers` ms )
 }
 
 // Add server `name` (`ent`, as .mcp.json writes one); `web`: a /remote

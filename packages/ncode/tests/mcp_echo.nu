@@ -1,8 +1,10 @@
 // tests/mcp_echo.nu — a small MCP server over stdio for ncode's tests.
 // One tool, `echo` (or the name --tool gives), answers its `text` back.
 // --paged lists it on a second tools/list page, behind a nextCursor;
-// --mark FILE writes FILE as the server starts; --die exits at a tool
-// call without answering it (as a server that crashed mid-call). Like the Python SDK's
+// --mark FILE writes FILE as the server starts; --calls FILE adds a line
+// to FILE for each tools/call it is sent (before it answers, or dies);
+// --die exits at a tool call without answering it (as a server that
+// crashed mid-call). Like the Python SDK's
 // servers, it refuses every request that comes before the client's
 // `notifications/initialized`, so a client that skips that part of the
 // handshake sees its tool calls fail.
@@ -49,10 +51,12 @@ $ `stdlib/std/fs.nu`
     ( args_opt ap `mark` 109 `FILE` `write FILE as the server starts` )
     ( args_flag ap `paged` 112 `list the tool on a second tools/list page` )
     ( args_flag ap `die` 100 `exit at a tool call, with no answer` )
+    ( args_opt ap `calls` 99 `FILE` `add a line to FILE for each tools/call` )
     ? ( args_parse_argv ap ) {} { ^ 2 }
     : String tool ( args_value_or ap `tool` `echo` )
     : b paged ( args_present ap `paged` )
     : b die ( args_present ap `die` )
+    : String calls ( args_value_or ap `calls` `` )
     ?? ( args_value ap `mark` ) { T m → { : !v IoErr _w ( write_file ( string_data m ) `started\n` ) } F → {} }
     : ~ b ready F
     : ~ b going T
@@ -72,6 +76,7 @@ $ `stdlib/std/fs.nu`
                             ? != 0 ( nurl_str_eq ( string_data method ) `tools/list` ) {
                                 ( mcp_send_message ( mcp_response_result id ( tools ( string_data tool ) paged req ) ) )
                             } {
+                                ? & > ( string_len calls ) 0 != 0 ( nurl_str_eq ( string_data method ) `tools/call` ) { : !v IoErr _a ( append_file ( string_data calls ) `call\n` ) } {}
                                 ? & die != 0 ( nurl_str_eq ( string_data method ) `tools/call` ) { ^ 3 } {}
                                 ? != 0 ( nurl_str_eq ( string_data method ) `tools/call` ) {
                                     : Json params ?? ( json_obj_get req `params` ) { T p → ( json_clone p ) F → ( json_obj_new ) }

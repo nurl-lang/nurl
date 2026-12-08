@@ -5,6 +5,8 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/path.nu`
+$ `stdlib/std/pfile.nu`
+$ `stdlib/std/time.nu`
 $ `stdlib/ext/env.nu`
 $ `stdlib/ext/json.nu`
 
@@ -192,6 +194,68 @@ $ `stdlib/ext/json.nu`
     ( nurl_eprint file )
     ( nurl_eprint ` cannot be read as a JSON object: left as it is, nothing saved to it\n` )
     ^ @ ?Json { F }
+}
+
+// How long a change to the user's config file waits for another ncode
+// process's to end (its lock).
+: i CONFIG_LOCK_WAIT_MS 10000
+
+// Change the user's config file: `edit` is given it as it is now (an
+// empty object when there is none) and changes it in place, and it is
+// stored again — from the read to the store under the file's lock
+// (`<file>.lock`, kept; the kernel lets go of it with the process), so
+// two ncode processes that change it at once each keep their change
+// instead of the later store taking the other's away. "" when it is
+// saved, else why not; a file that cannot be read as a JSON object is
+// left as it is.
+@ config_user_update s file ( @ v Json ) edit → String {
+    : !v IoErr _d ( dir_create_all ( string_data ( path_dirname file ) ) )
+    : String lockp ( string_from file )
+    ( string_push_str lockp `.lock` )
+    ?? ( pfile_open ( string_data lockp ) PFILE_CREATE ) {
+        T pf → {
+            : ~ b held F
+            : i until + ( now_ms ) CONFIG_LOCK_WAIT_MS
+            ~ ! held {
+                ?? ( pfile_try_lock pf ) {
+                    T h → { = held h }
+                    F _ → {
+                        : String m ( string_from `cannot lock ` )
+                        ( string_push_str m ( string_data lockp ) )
+                        ^ m
+                    }
+                }
+                ? held {} {
+                    ? > ( now_ms ) until {
+                        : String m ( string_from `another ncode has been saving ` )
+                        ( string_push_str m file )
+                        ( string_push_str m ` for 10 s: nothing saved, try again` )
+                        ^ m
+                    } {}
+                    ( sleep_ms 10 )
+                }
+            }
+            ?? ( config_user_load file ) {
+                T j → {
+                    ( edit j )
+                    ? ( config_user_store file j ) { ^ ( string_new ) } {}
+                    : String m ( string_from `cannot write ` )
+                    ( string_push_str m file )
+                    ^ m
+                }
+                F → {
+                    : String m ( string_from file )
+                    ( string_push_str m ` cannot be read as a JSON object` )
+                    ^ m
+                }
+            }
+        }
+        F _ → {
+            : String m ( string_from `cannot create ` )
+            ( string_push_str m ( string_data lockp ) )
+            ^ m
+        }
+    }
 }
 
 // Store `j` as the user's config file (its directory made if need be):

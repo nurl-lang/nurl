@@ -181,10 +181,13 @@ grep -q '"tool_call_id":"m1","content":"echo: ping"' "$WORK/requests.log" || fai
 # a server that exits in the middle of a call: the call is not sent again
 # (it may have been done), and the model is told so
 start_mock --mcp
-printf '{"mcpServers": {"echo": {"command": "%s", "args": ["--die", "--mark", "%s"]}}}' "$WORK/mcp_echo" "$WORK/mcp/died" >"$WORK/mcp/die.json"
+printf '{"mcpServers": {"echo": {"command": "%s", "args": ["--die", "--mark", "%s", "--calls", "%s"]}}}' "$WORK/mcp_echo" "$WORK/mcp/died" "$WORK/mcp/calls" >"$WORK/mcp/die.json"
+rm -f "$WORK/mcp/calls"
 (cd "$WORK/mcp" && NO_COLOR=1 "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --mcp-config die.json -p "ping the echo server" </dev/null >"$WORK/mcp_die.out" 2>&1)
 grep -q '"tool_call_id":"m1","content":"Error: MCP call failed: it exited — whether the call was done is not known; it is not sent again"' "$WORK/requests.log" \
     || fail "mcp: a server that exited mid-call: $(grep -o '"tool_call_id":"m1","content":"[^"]*"' "$WORK/requests.log") $(tail -c 400 "$WORK/mcp_die.out")"
+# (counted by the server itself: the call reached it once, not again)
+[ "$(cat "$WORK/mcp/calls" 2>/dev/null)" = call ] || fail "mcp: the call that may have been done was sent again: $(wc -l <"$WORK/mcp/calls" 2>/dev/null) tools/call"
 
 echo "[7/12] the setup wizard (on a pseudo-terminal)"
 if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2>&1; then
@@ -419,6 +422,29 @@ if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2
     grep -qF "mcp: 'echo' stopped and taken out of $F" <<<"$O4" || fail "/mcp remove of a server /mcp add replaced: $(tail -c 600 <<<"$O4")"
     python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["mcpServers"] == {} else 1)' "$F" || fail "/mcp remove: the replaced server is still in the user's file: $(cat "$F")"
     rm -f "$MC/proj/.mcp.json"
+    # another process changing the user's file (its lock held, the file
+    # read, written back 3 s later with a server of its own): /mcp add
+    # waits for it and reads the file after — neither change is lost
+    printf '{"mcpServers": {}}' >"$F"
+    rm -f "$F.held"
+    python3 -c '
+import fcntl, json, sys, time
+f = sys.argv[1]
+with open(f + ".lock", "a") as lk:
+    fcntl.flock(lk, fcntl.LOCK_EX)
+    d = json.load(open(f))
+    open(f + ".held", "w").close()
+    time.sleep(3)
+    d["mcpServers"]["other"] = {"command": "x"}
+    json.dump(d, open(f, "w"))
+' "$F" &
+    LP=$!
+    for _ in $(seq 1 50); do [ -e "$F.held" ] && break; sleep 0.1; done
+    (sleep 1; for a in "/mcp add web http://127.0.0.1:9/mcp" /exit; do printf '%s\r' "$a"; sleep 1; done) |
+        (cd "$MC/proj" && XDG_CONFIG_HOME="$MC/cfg" NO_COLOR=1 NCODE_API_KEY_ENV= timeout 30 script -q -c "'$WORK/ncode' --base-url http://127.0.0.1:$PORT/v1 -m mock --no-save" /dev/null >"$MC/out5" 2>&1)
+    wait "$LP"
+    python3 -c 'import json,sys; sys.exit(0 if sorted(json.load(open(sys.argv[1]))["mcpServers"]) == ["other", "web"] else 1)' "$F" \
+        || fail "/mcp add beside another process's change: the file holds $(cat "$F") $(tail -c 300 "$MC/out5" | tr -d '\r')"
 else
     echo "  SKIP: no script(1) for a pseudo-terminal"
 fi

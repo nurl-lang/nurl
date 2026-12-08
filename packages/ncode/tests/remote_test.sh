@@ -104,7 +104,7 @@ def curl(jar, *a):
     return p.stdout
 A, B = W + "/a.jar", W + "/b.jar"
 def web(path, body=None, jar=A):
-    out = curl(jar, *(["-X", "POST", "-d", json.dumps(body)] if body is not None else []), R + path)
+    out = curl(jar, *(["-X", "POST", "-H", "Content-Type: application/json", "-d", json.dumps(body)] if body is not None else []), R + path)
     try: return json.loads(out)
     except ValueError: return None
 until(lambda: "/help for commands" in buf)
@@ -253,7 +253,7 @@ def curl(jar, *a):
     return p.stdout
 A = W + "/c.jar"
 def web(path, body=None):
-    out = curl(A, *(["-X", "POST", "-d", json.dumps(body)] if body is not None else []), R + path)
+    out = curl(A, *(["-X", "POST", "-H", "Content-Type: application/json", "-d", json.dumps(body)] if body is not None else []), R + path)
     try: return json.loads(out)
     except ValueError: return None
 def wait(f, t=30):

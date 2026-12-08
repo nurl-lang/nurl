@@ -16,26 +16,40 @@ All notable changes to this package are documented here.
   Where each server came from (the user's file, the project's, or
   `--mcp-config`) is kept as it is loaded or replaced, and is what the
   list shows and what remove goes by. The user's config file is written
-  owner-only (it holds the servers' headers and environments).
+  owner-only (it holds the servers' headers and environments), and every
+  change to it (`/mcp`, the wizard, a project's approvals) is read,
+  changed and stored under its lock (`config.json.lock`): two ncode
+  processes that change it at once each keep their change.
 - A `/remote` browser's *MCP servers…* dialog runs the same code: ncode
   pushes its servers with its state, and a server the browser adds is
   asked about first, at the terminal and in the browser, unless tools run
   unasked (`auto_yes`, `--yes`); a no neither saves nor starts it. That
   question, like a project file's, shows the server whole: the command,
   each argument quoted, the environment; a URL and the names of its
-  headers.
+  headers — a control character, a C1 control or a bidi override in any
+  of it shown escaped (`\u001b`), not sent to the terminal.
 - **HTTP MCP servers** (`"url"`, `"headers"`): the Streamable HTTP
   transport, its session id kept, a reply as JSON or an event stream, no
   redirect followed. A server's `"env"` is added to its environment
   (through `env(1)`; on Windows it is said to be left out). The client is
   the standard library's `stdlib/ext/mcp_conn.nu`, as nurllama's is.
-  Credentials are refused over plain `http://` to another machine. A
-  server that ended its session is opened again and the call sent again;
-  a call cut off (the program exited, the connection broke) is not sent
-  again — its result says its outcome is not known — and the program is
-  started again for the next call.
+  A header's name must be a token and its value hold no line break or
+  control character. A credential in one of the forms recognised — an `Authorization`,
+  `Proxy-Authorization` or `Cookie` header, a header whose name holds
+  `token`, `secret`, `password`, `api-key` or `apikey`, or a user or
+  password in the URL — is refused over plain `http://` to a machine
+  other than this one (localhost, 127.x.x.x, `[::1]`). A credential in
+  the query string (`?token=…`) or under another header name is not
+  recognised, and is sent as given. A server that ended its session is opened again
+  and the call sent again; a program that exited before a call (asked
+  of the system, not only what the last read found) is started again
+  first; a call cut off (the program exited, the connection broke) is
+  not sent again — its result says its outcome is not known — and the
+  program is started again for the next call.
 - `tests/agent_test.sh` [12/12] and `tests/remote_test.sh`: `/mcp` at the
-  prompt and from a browser.
+  prompt and from a browser; a call cut off is counted by the server
+  (`tests/mcp_echo.nu --calls`) and reached it once; `/mcp add` beside
+  another process holding the config's lock.
 
 ### Changed
 
