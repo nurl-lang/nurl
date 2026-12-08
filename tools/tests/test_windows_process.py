@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -66,6 +67,33 @@ class WindowsProcess(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         expected = ''.join(f'{len(arg.encode())}:{arg}\n' for arg in args).encode()
         self.assertEqual(result.stdout.replace(b'\r\n', b'\n'), expected)
+
+    def tied_child_after_runner_killed(self, flags):
+        """Kill a runner of `probe linger` (nurl_proc_run_ex with `flags`)
+        and answer whether its child ended with it."""
+        pidfile = self.directory / f'linger-{flags}.pid'
+        runner = subprocess.Popen([str(self.probe), 'tied', str(self.probe), str(pidfile),
+                                   str(flags)], env=self.env)
+        try:
+            for _ in range(1000):
+                if pidfile.exists():
+                    break
+                self.assertIsNone(runner.poll(), 'the runner ended before its child started')
+                time.sleep(0.01)
+            self.assertTrue(pidfile.exists(), 'the child never started')
+        finally:
+            runner.kill()
+            runner.wait(timeout=60)
+        gone = subprocess.run([str(self.probe), 'gone', pidfile.read_text()], env=self.env,
+                              timeout=60)
+        return gone.returncode == 0
+
+    def test_tied_child_ends_when_its_runner_is_killed(self):
+        # process_run_tied (flag 2): the job dies with the runner, so does
+        # the child (nurl-cert's lake build of formal/ under its lock)
+        self.assertTrue(self.tied_child_after_runner_killed(2))
+        # the control: an untied, untimed child outlives a killed runner
+        self.assertFalse(self.tied_child_after_runner_killed(0))
 
     def test_try_wait_sees_a_child_end_without_waiting(self):
         result = subprocess.run([str(self.probe), 'trywait', str(self.probe)], env=self.env,

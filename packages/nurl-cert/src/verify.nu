@@ -96,7 +96,16 @@ $ `summaries.nu`
     : String schema ( mj_get_str m `schema` )
     ( __vf_check t ( nc_is schema CERT_SCHEMA ) `the manifest's schema is nurl-cert/3` ( string_data schema ) )
     : String prof ( mj_get_str m `profile` )
-    ( __vf_check t ( cert_profile_ok ( string_data prof ) ) `the profile is kernel or fast` ( string_data prof ) )
+    // (which one, and what it trusts: the verdict's and Drops.lean's
+    // records' decides are the kernel's, or under fast compiled code's)
+    ? ( cert_profile_ok ( string_data prof ) ) {
+        : String pw ( string_from `the profile is kernel or fast: ` )
+        ( string_push_str pw ( string_data prof ) )
+        ? != 0 ( nurl_str_eq ( string_data prof ) `fast` ) {
+            ( string_push_str pw ` (native_decide: compiled code decides the verdict and the embedding records, Lean.ofReduceBool)` )
+        } { ( string_push_str pw ` (the kernel decides the verdict and the embedding records)` ) }
+        ( __vf_ok ( string_data pw ) )
+    } { ( __vf_bad t `the profile is kernel or fast` ( string_data prof ) ) }
     ( __vf_portable t m )
     // A threaded program's claims are A3's (one more, M.race): it is
     // threaded when its Program.lean, held to the grammar, names spawns.

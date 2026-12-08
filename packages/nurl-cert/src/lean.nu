@@ -517,30 +517,39 @@ $ `stdlib/std/time.nu`
 // as not its sources' and dropped Drops.lean. A run now waits for an
 // exclusive lock on `formal/.lake/nurl-cert-build.lock` (pfile_try_lock,
 // asked every 20 ms) and holds it through its `lake build`, so the later
-// one finds the module made and its build does nothing. Lake holds it too
-// (pfile_keep_in_children): a run killed while lake builds leaves the lock
-// with lake until lake ends, not to the next run (on POSIX; on Windows a
-// lock goes with the process that took it). The kernel lets go of it when
-// the last holder ends, killed or not, and the file stays. A lock file
-// this run may only read is locked as it is. A lock that cannot be had
-// fails closed: lake does not run, and the result says why (not started).
-// Only where `.lake/` takes no new file (the lock file is not there and
-// cannot be made) does lake run unlocked: it cannot write its build there
-// either.
+// one finds the module made and its build does nothing. A lock file this
+// run may only read is locked as it is.
+//
+// The lock lasts as long as lake, not as this run: a run killed while lake
+// builds leaves no lake building unlocked. On POSIX lake holds the lock too
+// (pfile_keep_in_children), so it is free once lake ends; the kernel lets
+// go of it when the last holder ends, killed or not, and the file stays.
+// On Windows a lock goes with the process that took it, so lake runs tied
+// to this run (nc_run_tied: a job object killed when this run ends).
+//
+// A run that cannot have the lock (the lock file cannot be made or opened,
+// or it cannot be locked) builds nothing: lake runs with `--no-build`,
+// which makes no module and fails where one is stale. A build that is the
+// tree's is checked as before; one that is not fails closed, saying why
+// the lock could not be had. Lake's own access to `.lake/build/` is not
+// asked: a workspace whose `.lake/` takes no new file may still let lake
+// write its build, and two runs there would build it at once.
 @ __lt_lake_locked s lake ( Vec String ) a s formal → Run {
     : String dir ( nc_join formal `.lake` )
     : b _made ( nc_mkdirs ( string_data dir ) )
     : String lp ( nc_join ( string_data dir ) `nurl-cert-build.lock` )
+    // (why the lock file could not be made: what a run that cannot open it
+    // either reports)
+    : String why ( string_new )
     : !PFile IoErr lo ?? ( pfile_open ( string_data lp ) PFILE_CREATE ) {
         T h → @ !PFile IoErr { T h }
-        F _ → ( pfile_open ( string_data lp ) PFILE_READ )
+        F e → {
+            ( string_push_str why ( io_err_msg e ) )
+            ( pfile_open ( string_data lp ) PFILE_READ )
+        }
     }
     ?? lo {
-        F e → {
-            : b there ?? ( fs_stat ( string_data lp ) ) { T _ → T F _ → F }
-            ? there { ^ ( __lt_lock_fail ( io_err_msg e ) ) } {}
-            ^ ( nc_run lake a )
-        }
+        F _ → { ^ ( __lt_lake_unlocked lake a ( string_data why ) ) }
         T lk → {
             : ~ b held F
             ~ ! held {
@@ -549,23 +558,40 @@ $ `stdlib/std/time.nu`
                         = held h
                         ? ! h { ( sleep_ms 20 ) } {}
                     }
-                    F e → { ^ ( __lt_lock_fail ( io_err_msg e ) ) }
+                    F e → { ^ ( __lt_lake_unlocked lake a ( io_err_msg e ) ) }
                 }
             }
+            // (T F on Windows, which has no such flag: there nc_run_tied
+            // ends lake with this run)
             ?? ( pfile_keep_in_children lk ) {
                 T _ → {}
-                F e → { ^ ( __lt_lock_fail ( io_err_msg e ) ) }
+                F e → { ^ ( __lt_lake_unlocked lake a ( io_err_msg e ) ) }
             }
             // (lk, and with it the lock, lives to the end of this arm)
-            ^ ( nc_run lake a )
+            ^ ( nc_run_tied lake a )
         }
     }
 }
 
-// A build not started for want of its lock, and why.
-@ __lt_lock_fail s why → Run {
-    : String m ( string_from `cannot lock formal/.lake/nurl-cert-build.lock, which keeps two builds of formal/ apart: ` )
+// Lake with `a` and `--no-build`, for a run that could not have the lock
+// (`why`): it builds nothing, and where a module is stale the run did not
+// start, for want of the lock.
+@ __lt_lake_unlocked s lake ( Vec String ) a s why → Run {
+    : ( Vec String ) b ( vec_new [String] )
+    : i n ( vec_len [String] a )
+    : ~ i k 0
+    ~ < k n { ( vec_push [String] b ( string_clone ( vec_at [String] a k ) ) ) = k + k 1 }
+    ( vec_push [String] b ( string_from `--no-build` ) )
+    : Run r ( nc_run_tied lake b )
+    ? & . r started == . r code 0 { ^ r } {}
+    : String m ( string_from `cannot lock formal/.lake/nurl-cert-build.lock, which keeps two builds of formal/ apart (` )
     ( string_push_str m why )
+    ( string_push_str m `), and without it nothing is built: ` )
+    ? . r started {
+        ( string_push_str m `lake build --no-build exited ` )
+        ( string_push_int m . r code )
+        ( string_push_str m ` (a module is stale)` )
+    } { ( string_push_str m ( string_data ( string_trim . r err ) ) ) }
     ^ @ Run { F -1 ( string_new ) m }
 }
 

@@ -128,9 +128,29 @@ $ `stdlib/std/fs.nu`
     // taken on it (pfile_try_lock), past the handle's owner.
     : i cx ( posix_const `O_CLOEXEC` )
     ? > cx 0 { = flags | flags cx } {}
-    : i32 fd ( nurl_fd_open path # i32 flags # i32 420 )
-    ? < # i fd 0 { ^ @ !PFile IoErr { F ( __pfile_err ) } } {}
-    ^ @ !PFile IoErr { T @ PFile { ( shared_new [PFileImpl] @ PFileImpl { # i fd } ) } }
+    : i32 fd0 ( nurl_fd_open path # i32 flags # i32 420 )
+    ? < # i fd0 0 { ^ @ !PFile IoErr { F ( __pfile_err ) } } {}
+    // Never 0, 1 or 2 (POSIX): a process started with a standard stream
+    // closed gets the file there, and a child's standard streams are put
+    // there (std/process dup2s its pipes over 0, 1 and 2), which would
+    // close the file in a child that is to hold it, and a lock taken on
+    // it (pfile_keep_in_children). It moves to the lowest free descriptor
+    // from 3, still closed on exec; the open file, and so a lock, is the
+    // same. (On Windows a child's streams are handles given to it, not
+    // descriptors written over.)
+    : ~ i fd # i fd0
+    : i dupc ( posix_const `F_DUPFD_CLOEXEC` )
+    ? & <= fd 2 != dupc -1 {
+        : i moved ( fcntl fd dupc 3 )
+        ? < moved 0 {
+            : IoErr e ( __pfile_err )
+            : i32 _c ( close # i32 fd )
+            ^ @ !PFile IoErr { F e }
+        } {}
+        : i32 _c2 ( close # i32 fd )
+        = fd moved
+    } {}
+    ^ @ !PFile IoErr { T @ PFile { ( shared_new [PFileImpl] @ PFileImpl { fd } ) } }
 }
 
 unsafe @ pfile_read_at PFile f ( Slice u ) dst i off → !i IoErr {

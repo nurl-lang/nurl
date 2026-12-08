@@ -1017,37 +1017,105 @@ $ `tv_core.nu`
     ^ @ TeSh { F steps k z }
 }
 
-// A shadow that refuses. Its sets are empty: they are read only where it is
-// ok, and a copy per refused prefix would hold memory quadratic in the
-// line's length (N parameters lent at the entry, N prefixes refused).
-@ __te_sh_no i steps → TeSh { ^ @ TeSh { F steps ( vec_new [i] ) ( vec_new [i] ) } }
+// `__te_shadow_all`'s answer, per prefix of the line: whether its shadow
+// is ok, the steps it took, and where asked (`chk`) whether its sets at the
+// end keep the promise (w1, w2). No prefix keeps sets: N prefixes of a line
+// that touches N slots would hold N^2 of them.
+: TeShs {
+    ( Vec b ) ok
+    ( Vec i ) steps
+    ( Vec b ) kept
+}
+
+// `__te_add_in` and `__te_del_in`, where they change the set putting on
+// `jr` the set (0: k, 1: z), the slot and whether it was there.
+@ __te_add_jr ( Vec i ) v i s i x ( Vec i ) jr → v {
+    ? ! ( __te_has v x ) {
+        ( vec_push [i] v x )
+        ( vec_push [i] jr s )
+        ( vec_push [i] jr x )
+        ( vec_push [i] jr 0 )
+    } {}
+}
+
+@ __te_del_jr ( Vec i ) v i s i x ( Vec i ) jr → v {
+    ? ( __te_has v x ) {
+        ( __te_del_in v x )
+        ( vec_push [i] jr s )
+        ( vec_push [i] jr x )
+        ( vec_push [i] jr 1 )
+    } {}
+}
+
+// `__te_zs_in` and `__te_taint_in`, journaled on `jr`.
+@ __te_zs_jr TvOp o ( Vec i ) z ( Vec i ) jr → v {
+    : i k . o kind
+    ? == k OP_NEW { ( __te_del_jr z 1 . o a jr ) ^ } {}
+    ? | | | == k OP_PUT == k OP_LENT == k OP_OFF == k OP_CLR { ( __te_add_jr z 1 . o a jr ) ^ } {}
+    ? == k OP_COPY {
+        ? ( __te_has z . o b ) { ( __te_add_jr z 1 . o a jr ) } { ( __te_del_jr z 1 . o a jr ) }
+    } {}
+}
+
+@ __te_taint_jr TvOp o ( Vec i ) k ( Vec i ) jr → v {
+    : i d ( __te_wr o )
+    ? >= d 0 { ( __te_add_jr k 0 d jr ) } {}
+}
+
+// Puts `k` and `z` back as they were before the changes on `jr`, the last
+// first.
+@ __te_undo ( Vec i ) k ( Vec i ) z ( Vec i ) jr → v {
+    : ~ i t ( vec_len [i] jr )
+    ~ > t 0 {
+        = t - t 3
+        : i x ( vec_at [i] jr + t 1 )
+        : b had == 1 ( vec_at [i] jr + t 2 )
+        ? == 0 ( vec_at [i] jr t ) {
+            ? had { ( __te_add_in k x ) } { ( __te_del_in k x ) }
+        } {
+            ? had { ( __te_add_in z x ) } { ( __te_del_in z x ) }
+        }
+    }
+}
 
 // `__te_shadow`'s walk from (pi, k, z), the fuel `n` left and `steps`
 // taken, once `q` has ended: the rest of `p` alone, each operation a drop
-// of a slot that is off or quiet. The sets are copied, not changed.
-@ __te_sh_tail b j i n0 i steps0 ( Vec i ) k0 ( Vec i ) z0 ( Vec TvOp ) p i pi0 → TeSh {
+// of a slot that is off or quiet. Its answer goes on `out`. It changes `k`
+// and `z` in place and puts them back as they were, so it costs its own
+// steps and no copy of the sets.
+@ __te_sh_tail b j i n0 i steps0 ( Vec i ) k ( Vec i ) z ( Vec TvOp ) p i pi0 b ck ( Vec i ) w1 ( Vec i ) w2 TeShs out → v {
     : i np ( vec_len [TvOp] p )
-    : ~ ( Vec i ) k ( __te_copy k0 )
-    : ~ ( Vec i ) z ( __te_copy z0 )
+    : ( Vec i ) jr ( vec_new [i] )
     : ~ i pi pi0
     : ~ i n n0
     : ~ i steps steps0
-    ~ T {
-        ? >= pi np { ^ @ TeSh { T steps k z } } {}
-        ? == n 0 { ^ ( __te_sh_no steps ) } {}
-        = n - n 1
-        = steps + steps 1
-        : TvOp o ( vec_at [TvOp] p pi )
-        ? & == . o kind OP_DROP ( __te_has z . o a ) {
-            = pi + pi 1
+    : ~ b ok F
+    : ~ b go T
+    ~ go {
+        ? >= pi np {
+            = ok T
+            = go F
         } {
-            ? ! ( __te_quiet j o ) { ^ ( __te_sh_no steps ) } {}
-            ( __te_taint_in o k )
-            ( __te_zs_in o z )
-            = pi + pi 1
+            ? == n 0 { = go F } {
+                = n - n 1
+                = steps + steps 1
+                : TvOp o ( vec_at [TvOp] p pi )
+                ? & == . o kind OP_DROP ( __te_has z . o a ) { = pi + pi 1 } {
+                    ? ! ( __te_quiet j o ) { = go F } {
+                        ( __te_taint_jr o k jr )
+                        ( __te_zs_jr o z jr )
+                        = pi + pi 1
+                    }
+                }
+            }
         }
     }
-    ^ ( __te_sh_no steps )
+    : ~ b kept F
+    ? & ok ck { = kept & ( __te_sub k w1 ) ( __te_sub w2 z ) } {}
+    ( vec_push [b] . out ok ok )
+    ( vec_push [i] . out steps steps )
+    ( vec_push [b] . out kept kept )
+    ( __te_undo k z jr )
 }
 
 // `__te_shadow j fuel k0 z0 p0 q'` for `q'` each prefix of `q`, the first
@@ -1057,9 +1125,12 @@ $ `tv_core.nu`
 // the walk is about to read `q`'s operation m; from there the m-th goes on
 // over `p` alone (`__te_sh_tail`), and where the walk stops short of m,
 // the m-th stops there too. So a chunk's search costs one walk and a tail
-// per prefix, not a walk per prefix.
-@ __te_shadow_all b j i fuel ( Vec i ) k0 ( Vec i ) z0 ( Vec TvOp ) p0 ( Vec TvOp ) q → ( Vec TeSh ) {
-    : ( Vec TeSh ) out ( vec_new [TeSh] )
+// per prefix, not a walk per prefix, and keeps no prefix's sets: where
+// `chk` holds for m (one element per prefix), the m-th tells whether its
+// sets keep (w1, w2), and `__te_shadow` gives the sets of the one prefix
+// the search takes.
+@ __te_shadow_all b j i fuel ( Vec i ) k0 ( Vec i ) z0 ( Vec TvOp ) p0 ( Vec TvOp ) q ( Vec b ) chk ( Vec i ) w1 ( Vec i ) w2 → TeShs {
+    : TeShs out @ TeShs { ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) }
     : ( Vec TvOp ) p ( vec_clone [TvOp] p0 )
     : i np ( vec_len [TvOp] p0 )
     : i nq ( vec_len [TvOp] q )
@@ -1071,8 +1142,8 @@ $ `tv_core.nu`
     : ~ i steps 0
     : ~ b failed F
     ~ ! failed {
-        ? == qi ( vec_len [TeSh] out ) {
-            ( vec_push [TeSh] out ( __te_sh_tail j n steps k z p pi ) )
+        ? == qi ( vec_len [b] . out ok ) {
+            ( __te_sh_tail j n steps k z p pi ( vec_at [b] chk qi ) w1 w2 out )
             ? == qi nq { ^ out } {}
         } {}
         // (here qi < nq: the walk over the whole of q, which has not ended)
@@ -1128,7 +1199,11 @@ $ `tv_core.nu`
         }
     }
     // (the walk stopped before q's operation m: so does every walk past it)
-    ~ <= ( vec_len [TeSh] out ) nq { ( vec_push [TeSh] out ( __te_sh_no steps ) ) }
+    ~ <= ( vec_len [b] . out ok ) nq {
+        ( vec_push [b] . out ok F )
+        ( vec_push [i] . out steps steps )
+        ( vec_push [b] . out kept F )
+    }
     ^ out
 }
 
@@ -1335,6 +1410,13 @@ $ `tv_core.nu`
 
 @ __te_ch_bad → TeCh { ^ @ TeCh { F ( vec_new [TvOp] ) 0 0 ( vec_new [i] ) ( vec_new [i] ) } }
 
+// Where the line's first `cur` operations leave the graph: the position
+// after them, moved on over the blocks' ends (`__te_adv`).
+@ __te_ch_pos TeCtx c TeStream st i ai i ak i cur → TePos {
+    ? == cur 0 { ^ ( __te_adv c ai ak ) } {}
+    ^ ( __te_adv c ( vec_at [i] . st pi - cur 1 ) ( vec_at [i] . st pk - cur 1 ) )
+}
+
 // The ideal operations `p` from (ai, ak) promising (k1, k2): the fewest
 // emitted operations that shadow them and the quiet ones after, ending
 // where the line is normalized. With `want` the end is (wi, wk) and, with
@@ -1348,13 +1430,24 @@ $ `tv_core.nu`
     : TeStream st ( __te_stream c ai ak )
     : i ns ( vec_len [TvOp] . st ops )
     : i big 1000000000
+    // (with `wantk`, the prefixes that end at (wi, wk), whose sets must
+    // keep the promise)
+    : ( Vec b ) chk ( vec_new [b] )
+    : ~ i t0 0
+    ~ <= t0 ns {
+        ? wantk {
+            : TePos e0 ( __te_ch_pos c st ai ak t0 )
+            ( vec_push [b] chk & == . e0 bi wi == . e0 bk wk )
+        } { ( vec_push [b] chk F ) }
+        = t0 + t0 1
+    }
     // (the shadow over each prefix of the line, from one walk)
-    : ( Vec TeSh ) shs ( __te_shadow_all . c j big k1 k2 p . st ops )
+    : TeShs shs ( __te_shadow_all . c j big k1 k2 p . st ops chk w1 w2 )
     // the fewest
     : ~ i m0 -1
     : ~ i m 0
     ~ & < m0 0 <= m ns {
-        ? . ( vec_at [TeSh] shs m ) ok { = m0 m } { = m + m 1 }
+        ? ( vec_at [b] . shs ok m ) { = m0 m } { = m + m 1 }
     }
     ? < m0 0 {
         ? == 0 ( vec_len [String] . c why ) {
@@ -1369,26 +1462,25 @@ $ `tv_core.nu`
     // try from the longest down (from the fewest up for a given end)
     : ~ i cur ? want m0 m2
     ~ ? want <= cur ns >= cur m0 {
-        : TeSh sh ( vec_at [TeSh] shs cur )
-        ? . sh ok {
-            : ~ i pi ai
-            : ~ i pk ak
+        ? ( vec_at [b] . shs ok cur ) {
             : ~ i ne 0
-            ? > cur 0 {
-                = pi ( vec_at [i] . st pi - cur 1 )
-                = pk ( vec_at [i] . st pk - cur 1 )
-                = ne ( vec_at [i] . st ne - cur 1 )
-            } {}
-            : TePos e ( __te_adv c pi pk )
+            ? > cur 0 { = ne ( vec_at [i] . st ne - cur 1 ) } {}
+            : TePos e ( __te_ch_pos c st ai ak cur )
             : b at | ! want & == . e bi wi == . e bk wk
-            : b kept | ! wantk & ( __te_sub . sh k w1 ) ( __te_sub w2 . sh z )
+            : b kept | ! wantk ( vec_at [b] . shs kept cur )
             ? & at kept {
                 : ( Vec TvOp ) qq ( vec_new [TvOp] )
                 : ~ i t 0
                 ~ < t cur { ( vec_push [TvOp] qq ( vec_at [TvOp] . st ops t ) ) = t + t 1 }
-                ( __te_need c + . sh steps 1 )
+                ( __te_need c + ( vec_at [i] . shs steps cur ) 1 )
                 ( __te_need c + + + cur ne . e ne 1 )
                 ? wantk { ^ @ TeCh { T qq . e bi . e bk ( __te_copy w1 ) ( __te_copy w2 ) } } {}
+                // (the sets at its end: the walk over this prefix alone)
+                : TeSh sh ( __te_shadow . c j big k1 k2 p qq )
+                ? ! . sh ok {
+                    ? == 0 ( vec_len [String] . c why ) { ( vec_push [String] . c why ( string_from `a chunk's shadow differs from its prefix's` ) ) } {}
+                    ^ ( __te_ch_bad )
+                } {}
                 ^ @ TeCh { T qq . e bi . e bk ( __te_sorted . sh k ) ( __te_sorted . sh z ) }
             } {}
         } {}
@@ -2149,9 +2241,41 @@ $ `tv_core.nu`
     // at least 5 bytes, `.skip`: past `TE_REC_MAX` / 5 nodes the record would
     // be too long to state, so the search is not run)
     ? > * 5 ( vec_len [i] . sk kind ) TE_REC_MAX { ^ ( __te_no `its record is too long to state` ) } {}
+    // (the term's variables, `nvars`, which the slot maps count: the body
+    // names none past them, and a record writes a set of numbers below n
+    // as a mask of n / 4 hex digits (`__te_mask`), so past 4 * TE_REC_MAX
+    // a record is too long to state. Checked before any set is made: a
+    // number in Program.lean has no bound of its own.)
+    : i nv ( vec_at [i] mp 0 )
+    ? >= nv * 4 TE_REC_MAX { ^ ( __te_no `its record is too long to state` ) } {}
+    : i nsk0 ( vec_len [i] . sk kind )
+    : ~ i t0 0
+    ~ < t0 nsk0 {
+        : i kd ( vec_at [i] . sk kind t0 )
+        : ~ i bad -1
+        ? ! | | | | | | == kd SKN_SKIP == kd SKN_SEQ == kd SKN_ITE == kd SKN_WHILE == kd SKN_BLOCK == kd SKN_LOOP == kd SKN_EXIT {
+            ? >= ( vec_at [i] . sk x t0 ) nv { = bad ( vec_at [i] . sk x t0 ) } {}
+        } {}
+        ? & | == kd SKN_LETVAR == kd SKN_ASGV >= ( vec_at [i] . sk y t0 ) nv { = bad ( vec_at [i] . sk y t0 ) } {}
+        ? == kd SKN_LETCALL {
+            : ( Vec i ) av ( vec_at [( Vec i )] . sk args t0 )
+            : i na ( vec_len [i] av )
+            : ~ i u 0
+            ~ < u na {
+                ? >= ( vec_at [i] av u ) nv { = bad ( vec_at [i] av u ) } {}
+                = u + u 1
+            }
+        } {}
+        ? >= bad 0 {
+            : String w ( string_from `variable ` )
+            ( string_push_int w bad )
+            ( string_push_str w ` of its body is past the term's nvars` )
+            ^ @ TeEmb { F ( string_new ) w }
+        } {}
+        = t0 + t0 1
+    }
     // the graph in the term's variables (`D.SlotMap.φ`)
     : i nm - ( vec_len [i] mp ) 1
-    : i nv ( vec_at [i] mp 0 )
     : ~ i mx 0
     : ~ i t 1
     ~ <= t nm { ? > ( vec_at [i] mp t ) mx { = mx ( vec_at [i] mp t ) } {} = t + t 1 }
@@ -2222,6 +2346,8 @@ $ `tv_core.nu`
     = t 0
     : i nz ( vec_len [i] z0 )
     ~ < t nz { ? >= ( vec_at [i] z0 t ) fresh { = fresh + ( vec_at [i] z0 t ) 1 } {} = t + t 1 }
+    // (the slots' numbers too: a mask of n / 4 hex digits, as above)
+    ? >= fresh * 4 TE_REC_MAX { ^ ( __te_no `its record is too long to state` ) } {}
     : ( Vec i ) ctr ( vec_new [i] )
     ( vec_push [i] ctr 1 )
     ( vec_push [i] ctr 0 )

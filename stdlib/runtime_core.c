@@ -10538,6 +10538,7 @@ long long nurl_native_constant(const char *name) {
     if (strcmp(name, "F_GETFD")     == 0) return F_GETFD;
     if (strcmp(name, "F_SETFD")     == 0) return F_SETFD;
     if (strcmp(name, "FD_CLOEXEC")  == 0) return FD_CLOEXEC;
+    if (strcmp(name, "F_DUPFD_CLOEXEC") == 0) return F_DUPFD_CLOEXEC;
     if (strcmp(name, "O_NONBLOCK")  == 0) return O_NONBLOCK;
     /* The open(2) mode and creation flags. They are NOT the same numbers
      * on every platform this compiles for — O_CREAT is 0100 on Linux and

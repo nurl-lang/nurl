@@ -21,6 +21,10 @@
 //                                                  → ! Output ProcessErr
 //       …in `cwd` (`` = inherit), killed with what it started (see
 //       process_run_ex) once it outlives `timeout_ms` (0 = no limit)
+//   ( process_run_tied s cmd ( Vec s ) args s stdin_str s cwd i timeout_ms )
+//                                                  → ! Output ProcessErr
+//       …and on Windows ended, with what it started, when this process
+//       ends, killed or not (a kill-on-close job); POSIX: process_run_ex
 //
 //   ( output_exit_code Output o )                  → i
 //   ( output_stdout    Output o )                  → s    BORROWED view
@@ -135,8 +139,9 @@ $ `stdlib/std/time.nu`
 raw : __CProcResult { i res }
 
 // The runtime's run with a working directory and a timeout (Win32; a
-// link-time stub elsewhere): `shell` 1 runs `cmd` through cmd.exe.
-& `c` @ nurl_proc_run_ex in s cmd in s argv_buf i argc in s stdin_blob in s cwd i timeout_ms i shell → i
+// link-time stub elsewhere). `flags`: 1 runs `cmd` through cmd.exe; 2
+// ties the child to this process (process_run_tied).
+& `c` @ nurl_proc_run_ex in s cmd in s argv_buf i argc in s stdin_blob in s cwd i timeout_ms i flags → i
 
 // 1 when that run was killed at its timeout.
 & `c` @ nurl_proc_timed_out i handle → i
@@ -684,6 +689,23 @@ raw : __CProcResult { i res }
     : i argc ( vec_len [s] args )
     : s argv_buf # s argv
     ^ ( __process_dispatch ( __proc_result_from_c ( nurl_proc_run_ex cmd argv_buf argc stdin_str cwd timeout_ms 0 ) ) )
+}
+
+// process_run_ex, with the child tied to this process on Windows: there
+// it runs, with everything it starts, in a job object that is killed when
+// its last handle closes, and only this process holds one, so the child
+// ends when this process does, killed or not, as a timed run's does
+// (a run whose job cannot be made does not start: ProcessExecFailed).
+// On POSIX it is process_run_ex: there a killed parent's child goes on,
+// reparented, and keeps what it inherited (pfile_keep_in_children).
+@ process_run_tied s cmd ( Vec s ) args s stdin_str s cwd i timeout_ms → !Output ProcessErr {
+    ? != ( posix_const `O_NONBLOCK` ) -1 {
+        ^ ( __process_run_posix cmd args stdin_str cwd timeout_ms )
+    } {}
+    : *s argv ( vec_data [s] args )
+    : i argc ( vec_len [s] args )
+    : s argv_buf # s argv
+    ^ ( __process_dispatch ( __proc_result_from_c ( nurl_proc_run_ex cmd argv_buf argc stdin_str cwd timeout_ms 2 ) ) )
 }
 
 @ __min_i i a i b → i { ? < a b { ^ a } {} ^ b }

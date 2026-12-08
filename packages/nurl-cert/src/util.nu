@@ -280,6 +280,35 @@ $ `stdlib/std/path.nu`
     ^ ( nc_run_stdin cmd args `` )
 }
 
+// `nc_run`, the child tied to this process on Windows: it ends, with what
+// it starts, when this process does, killed or not (process_run_tied; on
+// POSIX the same as nc_run).
+@ nc_run_tied s cmd ( Vec String ) args → Run {
+    : i n ( vec_len [String] args )
+    : ( Vec s ) av ( vec_with_cap [s] n )
+    : ~ i k 0
+    ~ < k n {
+        ?? ( vec_get [String] args k ) { T a → ( vec_push [s] av ( string_data a ) ) F → {} }
+        = k + k 1
+    }
+    ^ ?? ( process_run_tied cmd av `` `` 0 ) {
+        T o → {
+            : String so ( string_new )
+            ( string_push_str so ( output_stdout o ) )
+            : String se ( string_new )
+            ( string_push_str se ( output_stderr o ) )
+            @ Run { T ( output_exit_code o ) so se }
+        }
+        F e → {
+            : String se ( string_from `could not start ` )
+            ( string_push_str se ( string_data ( path_basename cmd ) ) )
+            ( string_push_str se `: ` )
+            ( string_push_str se ( process_err_name e ) )
+            @ Run { F -1 ( string_new ) se }
+        }
+    }
+}
+
 @ nc_run_stdin s cmd ( Vec String ) args s stdin_text → Run {
     ^ ?? ( process_run_strings cmd args stdin_text ) {
         T o → {

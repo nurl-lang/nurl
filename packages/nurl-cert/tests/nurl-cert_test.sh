@@ -2398,6 +2398,22 @@ dfresh; edit_manifest 'm["coverage"]["functions"][0]["binary"] = "validated"'
 expect_fail "Phase D tamper: coverage.functions[0].binary edited" "coverage.functions binary statuses match Phase D extraction"
 dfresh; edit_manifest 'm["claims"][0]["binary_status"] = "unsupported"'
 expect_fail "Phase D tamper: claims[0].binary_status edited" "M claims binary_status and effective_status match Phase D"
+# (AGORA-1127) A binder past the term's variables in an embedded function's
+# body, Program.lean's hash updated: a record would write its sets as masks
+# of a hex digit per 4 numbers, 2.5e11 of them for 10^12. The extractor
+# refuses the body before any set is made (`variable … is past the term's
+# nvars`), so Drops.lean is not the bundle's: verify fails there, quickly
+# and within 4 GB of address space (it aborted on the allocation before).
+rm -rf "$P/w"; cp -r "$TMP/progs/while_loop_summing/while_loop_summing.cert" "$P/w"
+sed -i '0,/\.letv 1 (\.expr \.any)/s//.letv 1000000000000 (.expr .any)/' "$P/w/Program.lean"; rehash program_lean "$P/w/Program.lean"
+grep -q "letv 1000000000000 " "$P/w/Program.lean" || bad "the huge binder is in while_loop_summing's Program.lean"
+hb_s=$(date +%s)
+hb_out="$( ulimit -v 4000000; timeout 120 "$C" verify "$P/w" --formal "$ROOT/formal" 2>&1 )"; hb_rc=$?
+hb_t=$(( $(date +%s) - hb_s ))
+if [ "$hb_rc" = 1 ] && [ "$hb_t" -le 30 ] \
+    && printf '%s\n' "$hb_out" | grep -q "FAIL  Drops.lean is what the Phase D extractor makes of Program.ll"; then
+    ok "Phase D tamper: a binder of 10^12 in an embedded body is refused before a set is made (${hb_t} s)"
+else bad "Phase D tamper: a binder of 10^12 in an embedded body (verify rc $hb_rc, ${hb_t} s)"; printf '%s\n' "$hb_out" | grep -v "^  ok" | head -5 | sed 's/^/        /'; fi
 # (c2) AGORA-1082: a long `dropCFGs` literal carries the bound Lean's
 # elaborator needs for it, on the definition alone (`set_option … in`:
 # 4 × the literal's commas + 512, past 2000 commas); a short one carries
@@ -2990,6 +3006,35 @@ else bad "that bundle's reasons name no machine's path (verify rc $svrc)"; grep 
 if "$C" verify "$TMP/progs/vec_push_len/vec_push_len.cert" --formal "$ROOT/formal" > "$ST/v2" 2>&1; then
     ok "C/Cert.lean put back: the build is the tree's again, and a fresh bundle verifies"
 else bad "C/Cert.lean put back: a fresh bundle verifies"; grep FAIL "$ST/v2" | head -3; fi
+# A run that cannot have formal/'s build lock builds nothing (AGORA-1127):
+# a formal/ (links to the real tree's files) whose .lake/ takes no new file
+# while .lake/build/'s directories stay writable, with no lock file and
+# D.EmbCert's build gone. Lake could write the build there, and two runs
+# would build it at once: the run does not build it, says why, and checks
+# the rest without Drops.lean. With the build there, nothing is stale and
+# the run without the lock embeds as before.
+LB="$TMP/lockless"; mkdir -p "$LB"; F3="$LB/formal"; cp -rs "$ROOT/formal" "$F3"
+rm -f "$F3/.lake/nurl-cert-build.lock"
+cp tools/ncore/certify/while_loop_summing.nu "$LB/p.nu"
+chmod 555 "$F3/.lake"
+if ( : > "$F3/.lake/probe" ) 2> /dev/null; then
+    rm -f "$F3/.lake/probe"; chmod 755 "$F3/.lake"
+    ok "(skipped: a .lake/ of mode 555 takes new files here, as root's does)"
+else
+    "$C" certify "$LB/p.nu" --nurlc "$NURLC" --formal "$F3" --out "$LB/fresh.cert" > "$LB/fresh.out" 2>&1; frc=$?
+    find "$F3/.lake/build" -path "*/D/EmbCert.*" -exec rm -f {} +
+    "$C" certify "$LB/p.nu" --nurlc "$NURLC" --formal "$F3" --out "$LB/stale.cert" > "$LB/stale.out" 2>&1; lrc=$?
+    chmod 755 "$F3/.lake"
+    if [ "$frc" = 0 ] && grep -q "embedded: 1/1 validated" "$LB/fresh.out"; then
+        ok "no build lock, the build the tree's: nothing is built and the function embeds"
+    else bad "no build lock, the build the tree's: the function embeds (rc $frc)"; grep -i "cannot lock\|embedded" "$LB/fresh.out" | head -3; fi
+    if [ "$lrc" = 0 ] && [ -z "$(find "$F3/.lake/build" -path "*/D/EmbCert.olean")" ] \
+        && grep -q "cannot lock formal/.lake/nurl-cert-build.lock, which keeps two builds of formal/ apart (.*), and without it nothing is built: lake build --no-build exited 3" "$LB/stale.out" \
+        && grep -q "Cert.drops_safe not proved" "$LB/stale.out" && grep -q "M.safe proved" "$LB/stale.out"; then
+        ok "no build lock, a module stale: it is not built unlocked, the run says why and checks the rest"
+    else bad "no build lock, a module stale: it is not built unlocked (rc $lrc)"; grep -i "cannot lock\|embedded\|proved" "$LB/stale.out" | head -4; fi
+fi
+rm -rf "$LB"
 
 echo "== 3f. F.model: the functional model in the bundle (AGORA-1022)"
 FM="$TMP/fmodel"; mkdir -p "$FM"
