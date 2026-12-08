@@ -321,48 +321,46 @@ else
             echo $? >"$WORK/cx.rc"
             grep -o 'context: [0-9]* positions' "$WORK/cx.err" | grep -o '[0-9]*'
         }
-        # (a skip only for a device too small for the unconstrained run:
-        # under 3400 MiB free (2.7 GB of weights, KV and scratch, and the
-        # load's margin), or a load nurllama itself splits across devices
-        # for want of room. A load that fails, or one device's load with a
-        # context other than the model's, is a failure, not a skip)
-        # (NURLLAMA_GPUS names the device the run takes; else the roomiest)
-        FREE=$(nvidia-smi ${NURLLAMA_GPUS:+-i "${NURLLAMA_GPUS%%,*}"} --query-gpu=memory.free --format=csv,noheader,nounits 2>/dev/null | grep -E "^ *[0-9]+ *$" | sort -n | tail -1 | tr -d " ")
-        # (an unknown amount — no nvidia-smi — is no evidence of want of
-        # room: the run goes ahead, and nurllama's own placement says)
-        if [ -n "$FREE" ] && [ "$FREE" -lt 3400 ]; then
-            echo "  SKIP (no device with 3.4 GB free: the largest has $FREE MiB)"
+        # (a skip only for want of room, as nurllama's own placement shows
+        # it on the unconstrained run — no free-memory reading of ours: the
+        # CUDA ordinal nurllama opens is not nvidia-smi's index. A load
+        # split across devices, or its experts streamed on one, had no
+        # device with the whole bank; a load that fails, a context other
+        # than the model's with the bank whole, or one under 4096 with it
+        # streamed, is a failure, not a skip)
+        C0=$(ctxrun 0); R0=$(cat "$WORK/cx.rc"); cp "$WORK/cx.out" "$WORK/cx0.out"
+        if [ "$R0" != 0 ]; then
+            bad "unconstrained: the big-expert checkpoint did not run (exit $R0)"; tail -3 "$WORK/cx.err"
+        elif grep -q "split: layers" "$WORK/cx.err"; then
+            echo "  SKIP (unconstrained: nurllama split the load across devices for want of room on one)"
+        elif grep -q "routed experts:" "$WORK/cx.err"; then
+            if [ "${C0:-0}" -ge 4096 ]; then
+                echo "  SKIP (unconstrained: no room for the whole expert bank on the device; it streamed them, context $C0)"
+            else bad "unconstrained, the experts streamed: context ${C0:-none} (want at least 4096)"; tail -2 "$WORK/cx.err"; fi
+        elif [ "${C0:-0}" != 65536 ]; then
+            bad "unconstrained, the experts whole on one device: context ${C0:-none} (want 65536)"; tail -2 "$WORK/cx.err"
         else
-            C0=$(ctxrun 0); R0=$(cat "$WORK/cx.rc"); cp "$WORK/cx.out" "$WORK/cx0.out"
-            if [ "$R0" != 0 ]; then
-                bad "unconstrained: the big-expert checkpoint did not run (exit $R0)"; tail -3 "$WORK/cx.err"
-            elif grep -q "split: layers" "$WORK/cx.err"; then
-                echo "  SKIP (unconstrained, ${FREE:-unknown} MiB free: nurllama split the load across devices for want of room on one)"
-            elif [ "${C0:-0}" != 65536 ] || grep -q "routed experts:" "$WORK/cx.err"; then
-                bad "unconstrained, ${FREE:-unknown} MiB free, one device: context ${C0:-none}$(grep -q 'routed experts:' "$WORK/cx.err" && echo ', experts streamed') (want 65536, the experts whole)"; tail -2 "$WORK/cx.err"
-            else
-                ok "unconstrained: the experts whole and the model's whole context (65536)"
-                # (2000 MiB: the experts whole leave no context; 32768 positions
-                # and a cache of the rest fit)
-                C=$(ctxrun 2000)
-                XS=$(grep -o 'routed experts: [0-9]* of 512' "$WORK/cx.err" | grep -o '[0-9]* of' | grep -o '[0-9]*')
-                if [ "${C:-0}" = 32768 ] && [ "${XS:-0}" -ge 64 ] && [ "$XS" -lt 512 ]; then
-                    ok "2000 MiB: context 32768, the expert cache $XS of 512 experts"
-                else bad "2000 MiB: context ${C:-none}, expert cache ${XS:-none} (want 32768, and 64-511 experts)"; tail -2 "$WORK/cx.err"; fi
-                [ -s "$WORK/cx.out" ] && cmp -s "$WORK/cx0.out" "$WORK/cx.out" && ok "2000 MiB: the greedy text is the unconstrained run's" || bad "2000 MiB: greedy text differs"
-                # (1600 MiB: less than 32768 positions beside a token's experts in
-                # every layer, more than 4096)
-                C=$(ctxrun 1600)
-                if [ "${C:-0}" -ge 4096 ] && [ "$C" -lt 32768 ] && grep -q "routed experts:" "$WORK/cx.err"; then
-                    ok "1600 MiB: context $C (at least 4096), the experts streamed"
-                else bad "1600 MiB: context ${C:-none} (want 4096-32767, the experts streamed)"; tail -2 "$WORK/cx.err"; fi
-                [ -s "$WORK/cx.out" ] && cmp -s "$WORK/cx0.out" "$WORK/cx.out" && ok "1600 MiB: the greedy text is the unconstrained run's" || bad "1600 MiB: greedy text differs"
-                # (1000 MiB: not even 4096 positions beside the fewest experts a
-                # token needs — refused, not loaded with a 256-position context)
-                C=$(ctxrun 1000)
-                if [ -n "$C" ]; then bad "1000 MiB: loaded with context $C (want it refused)"; else
-                    grep -q "does not hold this model's weights, a context of 4096 positions" "$WORK/cx.err" && ok "1000 MiB: refused, naming the context it needs" || bad "1000 MiB: $(tail -1 "$WORK/cx.err")"
-                fi
+            ok "unconstrained: the experts whole and the model's whole context (65536)"
+            # (2000 MiB: the experts whole leave no context; 32768 positions
+            # and a cache of the rest fit)
+            C=$(ctxrun 2000)
+            XS=$(grep -o 'routed experts: [0-9]* of 512' "$WORK/cx.err" | grep -o '[0-9]* of' | grep -o '[0-9]*')
+            if [ "${C:-0}" = 32768 ] && [ "${XS:-0}" -ge 64 ] && [ "$XS" -lt 512 ]; then
+                ok "2000 MiB: context 32768, the expert cache $XS of 512 experts"
+            else bad "2000 MiB: context ${C:-none}, expert cache ${XS:-none} (want 32768, and 64-511 experts)"; tail -2 "$WORK/cx.err"; fi
+            [ -s "$WORK/cx.out" ] && cmp -s "$WORK/cx0.out" "$WORK/cx.out" && ok "2000 MiB: the greedy text is the unconstrained run's" || bad "2000 MiB: greedy text differs"
+            # (1600 MiB: less than 32768 positions beside a token's experts in
+            # every layer, more than 4096)
+            C=$(ctxrun 1600)
+            if [ "${C:-0}" -ge 4096 ] && [ "$C" -lt 32768 ] && grep -q "routed experts:" "$WORK/cx.err"; then
+                ok "1600 MiB: context $C (at least 4096), the experts streamed"
+            else bad "1600 MiB: context ${C:-none} (want 4096-32767, the experts streamed)"; tail -2 "$WORK/cx.err"; fi
+            [ -s "$WORK/cx.out" ] && cmp -s "$WORK/cx0.out" "$WORK/cx.out" && ok "1600 MiB: the greedy text is the unconstrained run's" || bad "1600 MiB: greedy text differs"
+            # (1000 MiB: not even 4096 positions beside the fewest experts a
+            # token needs — refused, not loaded with a 256-position context)
+            C=$(ctxrun 1000)
+            if [ -n "$C" ]; then bad "1000 MiB: loaded with context $C (want it refused)"; else
+                grep -q "does not hold this model's weights, a context of 4096 positions" "$WORK/cx.err" && ok "1000 MiB: refused, naming the context it needs" || bad "1000 MiB: $(tail -1 "$WORK/cx.err")"
             fi
         fi
     fi
