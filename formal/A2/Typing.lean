@@ -1981,11 +1981,18 @@ theorem Entry.moveAll_vdeps (y x : Var) (E : Entry) : (E.moveAll y x).vdeps = A2
 /-- AGORA-1173: every entry's memory dependencies rooted at `y`, rooted at `x`. -/
 def moveCtx (y x : Var) (Γ : Ctx) : Ctx := fun v => (Γ v).map (Entry.moveAll y x)
 
-/-- AGORA-1173: the binding a literal `pair y z` binds to `x`, the owned `y`
-    moved into its first field and `z` copied into its second: an integer,
-    or (AGORA-1174) a view, whose dependencies `H` the literal holds too. -/
-def keepE (Ey : Entry) (tz : Ty) (H : List Dep) : Entry :=
-  ⟨.prod Ey.ty tz, .own, true, [], Ey.held ++ H, false, false, false, false⟩
+/-- AGORA-1173: the binding a literal `pair y z` binds to `x`, of the type
+    `t`, the owned `y` moved into its first field and `z` copied into its
+    second: an integer, or (AGORA-1174) a view, whose dependencies `H` the
+    literal holds too, or another moved owner. `t` is the literal's type,
+    `prod Ey.ty Ez.ty` (`letk`), or (AGORA-1174) a destructor type over it
+    (`letdk`): then the binding is armed as `letd` arms it (`Entry.arm`). -/
+def keepE (Ey : Entry) (t : Ty) (H : List Dep) : Entry :=
+  ⟨t, .own, true, [], Ey.held ++ H, t.dtorViews, t.dtorViews, false, false⟩
+
+/-- `letk`'s literal is armed by nothing. -/
+@[simp] theorem Ty.dtorViews_prod (a b : Ty) : (Ty.prod a b).dtorViews = false := by
+  simp [Ty.dtorViews, Ty.dnest]
 
 /-- AGORA-1174: one dependency, moved from any of the owners `ys` to `x`. -/
 def Dep.moveToL (ys : List Var) (x : Var) (d : Dep) : Dep :=

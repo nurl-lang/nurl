@@ -55,7 +55,7 @@ def K4 : Ctx := setE K3 3 intE
 def K5 : Ctx := setE K4 4 Es
 def K6 : Ctx := setE K5 5 Et
 /-- After the literal, as `StmtT.letk` has it. -/
-def K7 : Ctx := keepCtx [0, 2] 6 K6 Ea Ea.ty Ea.held
+def K7 : Ctx := keepCtx [0, 2] 6 K6 Ea (.prod Ea.ty Ea.ty) Ea.held
 
 theorem Es_vdeps : Es.vdeps = [⟨0, .view⟩] := by
   unfold Entry.vdeps; rw [show Es.path = [⟨0, .view⟩] from derive_own_vec (E := Ea) (t := .int) rfl rfl _]; rfl
@@ -85,7 +85,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
   have hK5 : NoRootb K5 := hK4.setE (by simp [Es])
   have hK6 : NoRootb K6 := hK5.setE (by simp [Et])
   have hy0 : K6 0 = some Ea := by simp [K6, K5, K4, K3, K2, K1, setE, upd]
-  have hK7 : NoRootb K7 := noRootb_keep hK6 _ _
+  have hK7 : NoRootb K7 := noRootb_keep hK6 _ _ (by simp)
   -- the reads `slice_at t 0`, then `slice_at s 0`
   have hK8 := hK7.setE (x := 7) (E := intE) (by simp [intE])
   have hK9 := hK8.setE (x := 8) (E := intE) (by simp [intE])

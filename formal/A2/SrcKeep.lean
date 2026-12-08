@@ -271,44 +271,6 @@ theorem CallT.ctxRelS {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args : Lis
   obtain ⟨fn, _, ha, _, rfl⟩ := hc.toA hn hanch
   exact CtxRel.ofDomTy hdt (fun p Ep hp hrb => ha.post_rootb hp hrb) hdk
 
-/-- AGORA-1173: a borrowed parameter depends on no owner the statement moves
-    out of a slot outside the frame: what it may change by name is not the
-    owner (`NoPin`), and what it views is anchored elsewhere (`RootbAnchRS`). -/
-theorem RootbAnchRS.noRoot {Γ : Ctx} {F V : List Var} (hanch : RootbAnchRS Γ F V) {y : Var} {Ey : Entry}
-    (hy : Γ y = some Ey) (hyr : Ey.mode ≠ .region) (hyF : y ∉ F) (hyV : y ∈ V) (hpin : NoPin Γ y)
-    {p : Var} {Ep : Entry} (hp : Γ p = some Ep) (hm : Ep.mode = .rootb) : ∀ d ∈ Ep.vdeps, d.root ≠ y := by
-  intro d hd hr
-  by_cases hb : d.kind.bound = .none
-  · rcases hanch p Ep hp hm d hd hb with h | ⟨_, Er, hEr, hrg⟩ | ⟨_, hV, _⟩
-    · exact hyF (hr ▸ h)
-    · rw [hr, hy] at hEr; cases hEr; exact hyr hrg
-    · exact hV (hr ▸ hyV)
-  · exact hpin p Ep hp hm d hd hb hr
-
-/-- AGORA-1173: the move into a literal, before the literal is bound, keeps
-    every binding's mode and type and every borrowed parameter's entry. -/
-theorem CtxRel.keepPre {Γ : Ctx} {F V : List Var} (hanch : RootbAnchRS Γ F V) {ys : List Var} {x : Var}
-    (hys : ∀ w ∈ ys, ∃ Ew, Γ w = some Ew ∧ Ew.mode = .own ∧ w ∉ F ∧ w ∈ V ∧ EndOK Γ w) :
-    CtxRel Γ (keepPre ys x Γ) where
-  dom v := by unfold A2.keepPre; split <;> simp
-  mode v E1 h := by
-    rcases keepPre_get h with ⟨_, E0, h0, rfl⟩ | ⟨_, E0, h0, rfl⟩
-    · exact ⟨E0, h0, rfl, rfl⟩
-    · exact ⟨E0, h0, rfl, rfl⟩
-  rootb p Ep hp hm := by
-    have hpy : p ∉ ys := fun hw => by
-      obtain ⟨Ew, h1, h2, _⟩ := hys p hw
-      rw [hp] at h1; cases h1; rw [h2] at hm; cases hm
-    have hno : ∀ d ∈ Ep.vdeps, d.root ∉ ys := fun d hd hw => by
-      obtain ⟨Ew, h1, h2, h3, h4, h5⟩ := hys _ hw
-      exact hanch.noRoot h1 (by rw [h2]; simp) h3 h4 h5.1 hp hm d hd rfl
-    have hos : Ep.mode.ownSlot = false := by rw [hm]; rfl
-    simp only [A2.keepPre, if_neg hpy, hp, Option.map_some, Option.some.injEq]
-    unfold Entry.moveAllL
-    rw [rootToL_of_not fun d hd => hno d (by unfold Entry.vdeps; rw [hos]; exact List.mem_append_left _ hd),
-      rootToL_of_not fun d hd => hno d (by unfold Entry.vdeps; exact List.mem_append_right _ hd)]
-  dkeep := DKeep.keepPre fun w hw => by obtain ⟨_, _, _, _, _, h5⟩ := hys w hw; exact h5.2.2
-
 /-- **Source typing keeps the borrowed parameters**: every binding stays with
     its mode and type, nothing new is bound, and a borrowed parameter keeps
     its entry where what it borrows from is lent out, a region, or (AGORA-937
@@ -324,7 +286,7 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     exact h1.trans (ihb hs.2 ((h1.anchRS hanch).anti (fun v hv => by simp [Stmt.killVars, hv])) (StmtT.names hP ha hs.1 hn))
   | @letk _ Γ Δ F x y z k Ey Ez H zs hks hx hxF hy hys _ _ hzk hH _ he ih =>
     intro _ hanch hn
-    have hnk := hn.keep (tz := Ez.ty) hx hys.names hH
+    have hnk := hn.keep (tz := .prod Ey.ty Ez.ty) hx hys.names hH
     have hys' : ∀ w ∈ y :: zs, ∃ Ew, Γ w = some Ew ∧ Ew.mode = .own ∧ w ∉ F ∧
         w ∈ (Stmt.letv x (.pair y z) k).killVars ∧ EndOK Γ w := fun w hw => by
       obtain ⟨Ew, h1, _, h3, _, _, hwF, hend, _⟩ := hys w hw
@@ -332,7 +294,20 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
       rcases List.mem_cons.mp hw with rfl | hw
       · simp [Stmt.killVars, Rhs.vars]
       · rw [hzk.mem hw]; simp [Stmt.killVars, Rhs.vars]
-    exact CtxRel.bindS (E := keepE Ey Ez.ty H) hanch (by simp [Stmt.killVars]) hx hxF
+    exact CtxRel.bindS (E := keepE Ey (.prod Ey.ty Ez.ty) H) hanch (by simp [Stmt.killVars]) hx hxF
+      (CtxRel.keepPre hanch hys') (by simp [keepE])
+      (by simp [keepE]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnk) he.1
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs hks hx hxF hy hys _ _ hzk hH _ _ _ _ he _ ih =>
+    intro _ hanch hn
+    have hnk := hn.keep (tz := .dtor f (.prod Ey.ty Ez.ty)) hx hys.names hH
+    have hys' : ∀ w ∈ y :: zs, ∃ Ew, Γ w = some Ew ∧ Ew.mode = .own ∧ w ∉ F ∧
+        w ∈ (Stmt.letd x f (.pair y z) k).killVars ∧ EndOK Γ w := fun w hw => by
+      obtain ⟨Ew, h1, _, h3, _, _, hwF, hend, _⟩ := hys w hw
+      refine ⟨Ew, h1, h3, hwF, ?_, hend⟩
+      rcases List.mem_cons.mp hw with rfl | hw
+      · simp [Stmt.killVars, Rhs.vars]
+      · rw [hzk.mem hw]; simp [Stmt.killVars, Rhs.vars]
+    exact CtxRel.bindS (E := keepE Ey (.dtor f (.prod Ey.ty Ez.ty)) H) hanch (by simp [Stmt.killVars]) hx hxF
       (CtxRel.keepPre hanch hys') (by simp [keepE])
       (by simp [keepE]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnk) he.1
   | @letv _ Γ Γ1 Δ F x r k E hks hx hxF hr _ hpin _ ih =>

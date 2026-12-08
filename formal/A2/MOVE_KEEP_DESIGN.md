@@ -148,10 +148,34 @@ through the renaming (`RSetup.KeepZ.ren`, `RSetup.AbsOK.keep`).
 `two_views_kept_in_a_literal_of_both_their_moved_owners_runs_clean` and
 runs it safe and leak-free.
 
+## A literal bound with its destructor (AGORA-1174)
+
+`:drop W w @ W { a 1 }` is `letd w f (pair a one)`. `StmtT.letdk` takes
+`letk`'s premises (`MoveOK`, `KeepZ`, `KeepH`) and `letd`'s (`LetdFn`,
+`hasFn = false`, `x ∉ s.assigns`), and types the body under
+`keepCtx ys w Γ Ea (.dtor f (.prod …)) H`: `keepE` now takes the literal's
+full type, so `w` is bound at `Ty.dtor f` and its scope runs the
+destructor (`.scopeD`). The literal must hold no view (`holdsView =
+false`). Its binding is then not armed (`Ty.dtorViews = false`), and
+`keepE`'s `dtor` and `view` flags stay `false` as `letk`'s do
+(`Ty.dtorViews_prod`).
+
+At run time `Step.letd` sets `w` and pushes the `scopeD` frame, as for a
+plain `letd`. Preservation goes through `pres_letd_core`, which the plain
+`letd` case shares now, and then `MInv.keepStep` re-roots from the kill
+context at either type (`letk`'s product or `letdk`'s destructor type).
+Where a call places the body the rule renames as `letk` does
+(`RSetup.keepE_weaker` takes the full type). `A2/MoveKeepDtorWitness.lean`
+types the probe
+`view_of_a_vec_kept_across_its_move_into_a_struct_literal_with_a_destructor_runs_clean`
+and runs it safe and leak-free.
+
 ## Then
 
-- `letd w g (pair …)`, a struct of destructor values: its `DtorSafe`
-  and `EndOK` premises.
+- An armed `letdk`: a destructor-bound literal whose type holds a view.
+  Its binding would carry `dtor` and `view` flags, and `Rename`'s
+  `EntryWeaker` needs the literal's held set to grow there (`HeldUp`, as
+  `letd` has it).
 - The `sink` callee that hands the value back whole: a "held whole at
   `p` on every return" post-condition on `FnOK`, and `callPost`
   re-rooting there.

@@ -665,6 +665,17 @@ theorem progress {P : Prog} (hsk : SrcCase P)
     cases res with
     | ok v o m1 => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letv hmx hres⟩
     | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letvP hres⟩
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs _ hx _ hy hys hzz hzl hzk hH _ _ _ _ _ _ _ =>
+    intro m hcd hi
+    obtain ⟨_, hr, _⟩ := RhsT.keepPair (F := F) hy hys hzz hzl hzk hH
+    have hmx : m.st x = none := by
+      have h1 := hi.dom x; rw [hx] at h1; exact Option.isSome_eq_false_iff.mp h1.symm |> fun h => by simpa using h
+    by_cases hrb : RBlocked m (.pair y z)
+    · exact Or.inr (Or.inl hrb)
+    obtain ⟨res, hres⟩ := evalR_exists hi.toMInv (hi.leafAnchS rfl) (fun y hy => by simp [Stmt.killVars, hy]) hr hrb
+    cases res with
+    | ok v o m1 => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letd hmx hres⟩
+    | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letdP hres⟩
   | @letcall _ Γ Γ1 Δ F x f args k E _ hx _ hc _ _ _ _ _ =>
     intro m hcd hi
     exact Or.inr <| Or.inr <| Or.inr (hcall (k := k) hx hc hi.toMInv)

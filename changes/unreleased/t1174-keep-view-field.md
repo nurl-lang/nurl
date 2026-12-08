@@ -9,3 +9,7 @@
   - `KeepZ.own` and `MoveOK`: the literal moves the list of owners, and each of them is killed.
   - `keepCtx` roots the views of every moved owner at the literal.
   - `A2/MoveKeepTwoWitness.lean`: the probe `two_views_kept_in_a_literal_of_both_their_moved_owners_runs_clean` is typed, safe and leak-free.
+- **formal A2: a literal bound with its struct's destructor keeps the moved owner's views** (AGORA-1174). The new rule `StmtT.letdk` types `:drop W w @ W { a 1 }`. It keeps the views the way `letk` does and binds the literal at its destructor type, so the destructor runs where the scope ends.
+  - The literal must hold no view, so its binding is not armed.
+  - `keepE` now takes the literal's full type.
+  - `A2/MoveKeepDtorWitness.lean`: the probe `view_of_a_vec_kept_across_its_move_into_a_struct_literal_with_a_destructor_runs_clean` is typed, safe and leak-free.

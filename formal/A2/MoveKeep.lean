@@ -289,7 +289,9 @@ theorem CtxWF.keep (hwf : CtxWF Γ) (hx : Γ x = none) (hH : KeepH Γ ys (Ey.hel
         exact hroot r Er h1 h2
       · exact hxr
   · rcases keepCtx_get hv with ⟨rfl, rfl⟩ | ⟨_, _, E0, h0, rfl⟩ | ⟨_, _, E0, h0, rfl⟩
-    · simp [keepE] at hdb
+    · rw [keepE_vdeps] at hd
+      obtain ⟨_, Er, h1, h2⟩ := hH.2 d hd
+      exact hroot _ Er h1 h2
     · obtain ⟨Er, h1, h2⟩ := hwf.dtor _ E0 h0 hdb hos hn d (by simpa [Entry.vdeps] using hd) hnm
       exact hroot _ Er h1 h2
     · rw [Entry.moveAllL_vdeps] at hd
@@ -298,11 +300,11 @@ theorem CtxWF.keep (hwf : CtxWF Γ) (hx : Γ x = none) (hH : KeepH Γ ys (Ey.hel
         exact hroot _ Er h1 h2
       · rw [hr]; exact hxr
   · rcases keepCtx_get hv with ⟨rfl, rfl⟩ | ⟨_, _, E0, h0, rfl⟩ | ⟨_, _, E0, h0, rfl⟩
-    · simp [keepE] at hd
+    · exact hd
     · simp at hd
     · exact hwf.arm v E0 h0 hd
   · rcases keepCtx_get hv with ⟨rfl, rfl⟩ | ⟨_, _, E0, h0, rfl⟩ | ⟨_, _, E0, h0, rfl⟩
-    · simp [keepE] at hdb
+    · simp only [keepE, Ty.dtorViews, Bool.and_eq_true] at hdb; exact hdb.2
     · exact hwf.view _ E0 h0 hdb
     · exact hwf.view v E0 h0 hdb
 
@@ -997,7 +999,7 @@ theorem RhsT.keepPair {Γ : Ctx} {F : List Var} {y z : Var} {Ey Ez : Entry} {H :
     (hy : Γ y = some Ey) (hys : MoveOK Γ F (y :: zs))
     (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H zs)
     (hH : KeepH Γ (y :: zs) (Ey.held ++ H)) :
-    ∃ K, RhsT Γ F (.pair y z) (keepE Ey Ez.ty H) K ∧ KillCtx Γ K (y :: zs) := by
+    ∃ K, RhsT Γ F (.pair y z) (keepE Ey (.prod Ey.ty Ez.ty) H) K ∧ KillCtx Γ K (y :: zs) := by
   obtain ⟨Ey', hy', hyl, hym, hyo, _, hyF, hyend, _⟩ := hys y (by simp)
   rw [hy] at hy'; cases hy'
   have hzy : z ≠ y := hzk.ne hy hym hz
@@ -1043,10 +1045,17 @@ theorem MInv.keepStep {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {Ey E
     (hy : Γ y = some Ey) (hys : MoveOK Γ F (y :: zs))
     (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H zs)
     (hH : KeepH Γ (y :: zs) (Ey.held ++ H))
-    (hx : Γ x = none) (hxn : x < m.nv) (he : EvalR m (.pair y z) (.ok v o m1)) :
-    MInv (m1.set x ⟨o, some v⟩) (keepCtx (y :: zs) x Γ Ey Ez.ty H) := by
+    (hx : Γ x = none) (hxn : x < m.nv) (he : EvalR m (.pair y z) (.ok v o m1))
+    {t : Ty} (ht : t = .prod Ey.ty Ez.ty ∨ ∃ f, t = .dtor f (.prod Ey.ty Ez.ty)) (hdv : t.dtorViews = false) :
+    MInv (m1.set x ⟨o, some v⟩) (keepCtx (y :: zs) x Γ Ey t H) := by
   obtain ⟨K, hr, hK⟩ := RhsT.keepPair hy hys hz hzl hzk hH
-  obtain ⟨post, out⟩ := rhs_pres hi hanch hr he hno
+  obtain ⟨post, out0⟩ := rhs_pres hi hanch hr he hno
+  -- AGORA-1174: the literal of a destructor type (`letdk`) is the pair, retyped
+  have out : RhsOut m1 K (keepE Ey t H) v o := by
+    rcases ht with rfl | ⟨f, rfl⟩
+    · exact out0
+    · have := out0.retype (f := f) rfl (Or.inl rfl) rfl
+      simpa [keepE, hdv] using this
   have hown := hys.owners
   have hxy : x ∉ y :: zs := hown.not_mem hx
   have hx1 : K x = none := by
@@ -1054,8 +1063,8 @@ theorem MInv.keepStep {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {Ey E
     · exact h
     · rw [hx] at h0; cases h0
   have hxn1 : x < m1.nv := by rw [post.nv]; exact hxn
-  have hk := post.inv.add hx1 hxn1 out (fun h => by simp [keepE] at h) (fun h => by simp [keepE] at h)
-    (fun h => by simp [keepE] at h) (hr.freshOK hi.fresh).2.1
+  have hk := post.inv.add hx1 hxn1 out (fun h => by simp [keepE, hdv] at h) (fun h => by simp [keepE, hdv] at h)
+    (fun h => by simp [keepE, hdv] at h) (FreshE.of_ownSlot (by simp [keepE, Mode.ownSlot]))
   obtain ⟨Ey', hy', hyl, hym, _⟩ := hys y (by simp)
   rw [hy] at hy'; cases hy'
   have hzy : z ≠ y := hzk.ne hy hym hz

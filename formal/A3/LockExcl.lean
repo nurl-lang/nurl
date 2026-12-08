@@ -172,6 +172,7 @@ theorem _root_.A2.StmtT.letd_src {x : Var} {f : Nat} {r : Rhs} {s : Stmt} (ht : 
   generalize hs : Stmt.letd x f r s = s0 at ht
   induction ht with
   | letd h1 => cases hs; exact h1
+  | letdk h1 => cases hs; exact h1
   | sub _ _ _ ih => exact ih hs
   | _ => cases hs
 

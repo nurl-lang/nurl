@@ -1476,8 +1476,15 @@ Outside A2:
   `a :: zs` (`MoveOK`) and roots the views of each at the literal. The
   probe `two_views_kept_in_a_literal_of_both_their_moved_owners_runs_clean`
   is typed, safe and leak-free (`A2.MoveKeepTwoWitness.main_safe`,
-  `A2.MoveKeepTwoWitness.main_no_leak`). A struct of destructor values
-  (`letd`) stays outside: there A2's move ends the owner's views
+  `A2.MoveKeepTwoWitness.main_no_leak`). The literal may also be bound
+  with its struct's destructor, `:drop W w @ W { a 1 }` (`letd`):
+  `StmtT.letdk` keeps the views as `letk` does and binds the literal at
+  `Ty.dtor f`, so its destructor runs where its scope ends. The probe
+  `view_of_a_vec_kept_across_its_move_into_a_struct_literal_with_a_destructor_runs_clean`
+  is typed, safe and leak-free (`A2.MoveKeepDtorWitness.main_safe`,
+  `A2.MoveKeepDtorWitness.main_no_leak`). A destructor-bound literal
+  whose type holds a view stays outside (`letdk`'s `holdsView` premise):
+  its binding would be armed, and there A2's move ends the owner's views
   (`RhsT.moveOwn`, `PushArg.move`). The same across a call
   that takes the owner by `sink` and holds it whole and untouched at one
   place in its result on every return: a core library constructor

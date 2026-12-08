@@ -1182,7 +1182,14 @@ theorem StmtT.keepF {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
   | @letk _ Γ Δ F x y z k Ey Ez H zs _ hx hxF hy _ _ _ _ _ _ _ ih =>
     intro r hr E h
     have hrx : r ≠ x := fun e => hxF (e ▸ hr)
-    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (ys := y :: zs) (Ey := Ey) (tz := Ez.ty) (H := H) hx h
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (ys := y :: zs) (Ey := Ey) (tz := .prod Ey.ty Ez.ty) (H := H) hx h
+    obtain ⟨E2, h2, hm2⟩ := ih r hr E1 h1
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2, hm1]⟩
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs _ hx hxF hy _ _ _ _ _ _ _ _ _ _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hxF (e ▸ hr)
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (ys := y :: zs) (Ey := Ey) (tz := .dtor f (.prod Ey.ty Ez.ty)) (H := H) hx h
     obtain ⟨E2, h2, hm2⟩ := ih r hr E1 h1
     exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
       by rw [killE_mode, hm2, hm1]⟩
@@ -1376,7 +1383,14 @@ theorem StmtT.keepKV {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
   | @letk _ Γ Δ F x y z k Ey Ez H zs _ hx hxF hy _ _ _ _ _ _ _ ih =>
     intro r hr E h
     have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
-    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (ys := y :: zs) (Ey := Ey) (tz := Ez.ty) (H := H) hx h
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (ys := y :: zs) (Ey := Ey) (tz := .prod Ey.ty Ez.ty) (H := H) hx h
+    obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E1 h1
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2, hm1]⟩
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs _ hx hxF hy _ _ _ _ _ _ _ _ _ _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (ys := y :: zs) (Ey := Ey) (tz := .dtor f (.prod Ey.ty Ez.ty)) (H := H) hx h
     obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E1 h1
     exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
       by rw [killE_mode, hm2, hm1]⟩
@@ -1648,6 +1662,9 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
       (fun ha => absurd ha (by simp [hr.dtor_false.1])) (fun hd => absurd hd (by simp [hr.dtor_false.2]))).bindE r)).exitScope
       x hpx.2.2
   | @letk _ Γ Δ F x y z k Ey Ez H zs _ hx _ _ _ _ _ _ hH _ hpx ih =>
+    intro h
+    exact (ih (h.keep hx hH)).exitScope x hpx.2.2
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs _ hx _ _ _ _ _ _ hH _ _ _ _ hpx _ ih =>
     intro h
     exact (ih (h.keep hx hH)).exitScope x hpx.2.2
   | @letcall _ Γ Γ1 Δ F x f args k E _ hx _ hc _ hpx _ _ ih =>

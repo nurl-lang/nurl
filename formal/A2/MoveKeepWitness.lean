@@ -49,7 +49,7 @@ def K2 : Ctx := setE K1 1 intE
 def K4 : Ctx := setE K2 2 Es
 def K5 : Ctx := setE K4 3 intE
 /-- After the literal, as `StmtT.letk` has it. -/
-def K6 : Ctx := keepCtx [0] 4 K5 Ea .int []
+def K6 : Ctx := keepCtx [0] 4 K5 Ea (.prod Ea.ty .int) []
 
 theorem Es_path : Es.path = [⟨0, .view⟩] := derive_own_vec (E := Ea) (t := .int) rfl rfl _
 
@@ -72,10 +72,10 @@ theorem s_kept_by_letk : K6 2 = some (Es.moveAllL [0] 4) ∧ (Es.moveAllL [0] 4)
 /-- A context with no borrowed parameter and no destructor binding keeps
     being one after the move. -/
 theorem noRootb_keep {Γ : Ctx} (h : NoRootb Γ) {ys : List Var} {x : Var} {Ey : Entry}
-    (tz : Ty) (H : List Dep) : NoRootb (keepCtx ys x Γ Ey tz H) := by
+    (tz : Ty) (H : List Dep) (hdv : tz.dtorViews = false) : NoRootb (keepCtx ys x Γ Ey tz H) := by
   intro v E hv
   rcases keepCtx_get hv with ⟨rfl, rfl⟩ | ⟨_, _, E0, h0, rfl⟩ | ⟨_, _, E0, h0, rfl⟩
-  · simp [keepE]
+  · simp [keepE, hdv]
   · obtain ⟨h1, _, h3⟩ := h _ _ h0; exact ⟨h1, rfl, h3⟩
   · exact h v E0 h0
 
@@ -86,7 +86,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
   have hK4 : NoRootb K4 := hK2.setE (by simp [Es])
   have hK5 : NoRootb K5 := hK4.setE (by simp [intE])
   have hy0 : K5 0 = some Ea := by simp [K5, K4, K2, K1, setE, upd]
-  have hK6 : NoRootb K6 := noRootb_keep hK5 .int []
+  have hK6 : NoRootb K6 := noRootb_keep hK5 _ [] (by simp)
   -- the read `slice_at s 0`
   have hsat : RhsT K6 [] (.sat 2 (.lit 0)) intE K6 :=
     RhsT.sat (f := false) s_kept_by_letk.1 rfl rfl ExprT.lit (fun h => by cases h)

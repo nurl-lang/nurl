@@ -2582,7 +2582,7 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       (hy : Γ y = some Ey) (hys : MoveOK Γ F (y :: zs))
       (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H zs)
       (hH : KeepH Γ (y :: zs) (Ey.held ++ H))
-      (hb : StmtT P (ξ.under x) (keepCtx (y :: zs) x Γ Ey Ez.ty H) F s Δ) (he : EndOK Δ x) :
+      (hb : StmtT P (ξ.under x) (keepCtx (y :: zs) x Γ Ey (.prod Ey.ty Ez.ty) H) F s Δ) (he : EndOK Δ x) :
       StmtT P ξ Γ F (.letv x (.pair y z) s) (exitScope x Δ)
   | letcall {Γ Γ1 Δ : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var} {s : Stmt}
       {E : Entry}
@@ -2764,6 +2764,25 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- the old value's drop would run no destructor
       (hna : x ∉ s.assigns := by simp [Stmt.assigns]) →
       StmtT P ξ Γ F (.letd x f r s) (exitScope x Δ)
+  /-- AGORA-1174: `letd x f (pair y z) s`, a struct of a destructor type
+      built of the owners `y :: zs` moved in (and `z` copied, if it is not
+      one of them), keeps their views as `letk` does: they are rooted at
+      `x` (`keepCtx`) instead of ended. The binding is `letd`'s, of the
+      destructor type over the literal's, and given no other value in its
+      scope. -/
+  | letdk {Γ Δ : Ctx} {F : List Var} {x y z : Var} {f : Nat} {s : Stmt} {Ey Ez : Entry} {H : List Dep}
+      {zs : List Var}
+      (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F)
+      (hy : Γ y = some Ey) (hys : MoveOK Γ F (y :: zs))
+      (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H zs)
+      (hH : KeepH Γ (y :: zs) (Ey.held ++ H))
+      (hfn : (Ty.prod Ey.ty Ez.ty).hasFn = false)
+      -- (a literal that holds no views: its binding is not armed)
+      (hnv : (Ty.prod Ey.ty Ez.ty).holdsView = false)
+      (hdf : LetdFn P f (.prod Ey.ty Ez.ty) (.prod Ey.ty Ez.ty) x s)
+      (hb : StmtT P (ξ.underD x) (keepCtx (y :: zs) x Γ Ey (.dtor f (.prod Ey.ty Ez.ty)) H) F s Δ)
+      (he : EndOK Δ x) (hna : x ∉ s.assigns := by simp [Stmt.assigns]) :
+      StmtT P ξ Γ F (.letd x f (.pair y z) s) (exitScope x Δ)
   /-- A3.2: `locked_update a f`: the lock `a` (a live lock share) shares is
       taken, and its payload, a `t`, is checked out to `x` for the body:
       owned (an integer is a plain integer binding), holding nothing (the
