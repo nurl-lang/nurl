@@ -362,6 +362,6 @@ killed, and after it ended).
 ## Built on
 
 - the [`openai`](../openai) package: the OpenAI-compatible client
-- `stdlib/ext/mcp_stdio.nu`: MCP over stdio
+- `stdlib/ext/mcp_conn.nu`: an MCP server over stdio or Streamable HTTP
 - `stdlib/std/process.nu`: `process_run_shell_ex` (working directory and a
   timeout that kills the process group, or the job on Windows)

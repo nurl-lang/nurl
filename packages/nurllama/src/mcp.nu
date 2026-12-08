@@ -3,7 +3,7 @@
 //
 // They are kept in the config file's "mcp_servers" (src/config.nu), as
 // .mcp.json writes them: a program to start ({"command", "args", "env"})
-// or a server at an address ({"url", "headers"}) — src/mcp_conn.nu speaks
+// or a server at an address ({"url", "headers"}) — stdlib/ext/mcp_conn.nu speaks
 // to either. The web UI's MCP dialog adds and removes them (POST /web/mcp,
 // DELETE /web/mcp/:name). A command runs on this machine, as the user
 // nurllama runs as: whoever may use the web UI (its token, when it has
@@ -30,7 +30,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/ext/json.nu`
-$ `mcp_conn.nu`
+$ `stdlib/ext/mcp_conn.nu`
 $ `config.nu`
 $ `weblog.nu`
 
@@ -58,10 +58,8 @@ $ `weblog.nu`
 
 : ( Locked ( Vec McpSrv ) ) g_mcp ( __mcp0 )
 
-@ __mcp_none → McpConn { ^ @ McpConn { F ( vec_new [McpStdioClient] ) @ McpHttp { ( string_new ) ( string_new ) ( string_new ) ( string_new ) } } }
-
 @ __mcp_srv s name Json ent → McpSrv {
-    ^ @ McpSrv { ( string_from name ) ( json_clone ent ) MCP_IDLE ( string_new ) 0 ( locked_new [McpConn] ( __mcp_none ) ) ( vec_new [Json] ) }
+    ^ @ McpSrv { ( string_from name ) ( json_clone ent ) MCP_IDLE ( string_new ) 0 ( locked_new [McpConn] ( mcp_conn_none ) ) ( vec_new [Json] ) }
 }
 
 @ __mcp_log McpSrv x s what → v {
@@ -75,7 +73,7 @@ $ `weblog.nu`
 // (Re)start `x`: up with its tools, or failed with why.
 @ __mcp_start inout McpSrv x → v {
     = . x tried ( now_ms )
-    ( locked_set [McpConn] . x conn ( __mcp_none ) )
+    ( locked_set [McpConn] . x conn ( mcp_conn_none ) )
     = . x tools ( vec_new [Json] )
     : ~ String warn ( string_new )
     : !McpConn String got ( mcp_conn_open . x ent `nurllama` ( pkg_version ) warn )
@@ -361,7 +359,7 @@ $ `weblog.nu`
 @ __mcp_pick s name → McpPick {
     : ( Vec McpSrv ) v ( locked_take [( Vec McpSrv )] g_mcp )
     : ( Vec McpName ) ns ( __mcp_names v )
-    : ~ McpPick p @ McpPick { -1 ( string_new ) ( string_new ) ( locked_new [McpConn] ( __mcp_none ) ) }
+    : ~ McpPick p @ McpPick { -1 ( string_new ) ( string_new ) ( locked_new [McpConn] ( mcp_conn_none ) ) }
     : ~ i k 0
     ~ < k ( vec_len [McpName] ns ) {
         : McpName nm ( vec_at [McpName] ns k )

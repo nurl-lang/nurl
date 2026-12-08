@@ -15,7 +15,7 @@
 //
 // A server is a program ncode starts and talks to over its stdin and
 // stdout (the stdio transport), or one at an address (Streamable HTTP):
-// src/mcp_conn.nu. One that will not start or answer is reported and
+// stdlib/ext/mcp_conn.nu. One that will not start or answer is reported and
 // kept as failed (/mcp lists it); the session goes on without it.
 //
 // /mcp adds and removes servers while the session runs (main.nu keeps
@@ -27,7 +27,7 @@ $ `stdlib/core/io.nu`
 $ `stdlib/ext/json.nu`
 $ `deps/openai/src/openai.nu`
 $ `tools.nu`
-$ `mcp_conn.nu`
+$ `stdlib/ext/mcp_conn.nu`
 
 : McpServer {
     String name
@@ -103,8 +103,6 @@ $ `mcp_conn.nu`
     ( nurl_eprint `\n` )
 }
 
-@ __mcp_none → McpConn { ^ @ McpConn { F ( vec_new [McpStdioClient] ) @ McpHttp { ( string_new ) ( string_new ) ( string_new ) ( string_new ) } } }
-
 // Start one server from its config entry: up with its tools, or kept as
 // failed with why (what of the entry went unused is said here).
 @ __mcp_start s name Json ent s ver → McpServer {
@@ -118,11 +116,11 @@ $ `mcp_conn.nu`
                 F e → {
                     : String m ( string_from `tools/list: ` )
                     ( string_push_str m ( string_data e ) )
-                    ^ @ McpServer { ( string_from name ) ( json_clone ent ) F m ( __mcp_none ) ( vec_new [Json] ) ( vec_new [String] ) }
+                    ^ @ McpServer { ( string_from name ) ( json_clone ent ) F m ( mcp_conn_none ) ( vec_new [Json] ) ( vec_new [String] ) }
                 }
             }
         }
-        F e → { ^ @ McpServer { ( string_from name ) ( json_clone ent ) F e ( __mcp_none ) ( vec_new [Json] ) ( vec_new [String] ) } }
+        F e → { ^ @ McpServer { ( string_from name ) ( json_clone ent ) F e ( mcp_conn_none ) ( vec_new [Json] ) ( vec_new [String] ) } }
     }
 }
 

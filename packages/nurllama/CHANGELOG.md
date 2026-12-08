@@ -28,9 +28,10 @@ All notable changes to the `nurllama` package.
   `POST /web/remote/:id/mcp {op, name, server}` reaches the agent's poll
   as `{t: "mcp", …}`, and the servers the agent pushes (`mcp`) reach the
   browser.
-- `src/mcp_conn.nu`: one MCP server over stdio or Streamable HTTP (the
-  same file as ncode's); `tests/mcp_echo.py`, a stdio and HTTP test server;
-  `tests/webui_test.sh` [5/6] and a tool turn with a model.
+- The servers are spoken to through the standard library's
+  `stdlib/ext/mcp_conn.nu` (stdio or Streamable HTTP), as ncode's are;
+  `tests/mcp_echo.py`, a stdio and HTTP test server; `tests/webui_test.sh`
+  [5/6] and a tool turn with a model.
 
 ## [0.36.0] — 2026-12-08
 

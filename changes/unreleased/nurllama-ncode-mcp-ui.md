@@ -1,5 +1,19 @@
 ### Added
 
+- **`stdlib/ext/mcp_conn.nu`: an MCP client of one server, whichever way it
+  is reached.** It takes a server as `.mcp.json` writes one: a program to
+  start (`command`, `args`, `env`) or an address (`url`, `headers`).
+  `mcp_conn_open` starts and initializes it, `mcp_conn_tools` lists its
+  tools (every page), `mcp_conn_call` calls one and `mcp_result_text` reads
+  the result; `mcp_entry_check` says why an entry is no server. Over HTTP it
+  speaks the Streamable HTTP transport, which `mcp_client.nu` (one request,
+  no state) does not: the `Mcp-Session-Id` the server gives at initialize
+  and the protocol version it agreed to go with every request after it, and
+  a reply may be JSON or an event stream (the first event that is the
+  response). Its errors are sentences a host can show its user. A program's
+  `env` goes through `env(1)`; on Windows it is not applied and the open
+  says so. ncode and nurllama use it; `compiler/tests/mcp_conn.nu` drives a
+  program and an HTTP server with a session and event-stream replies.
 - **nurllama: the web chat's model calls the tools of MCP servers.** The
   page's *MCP servers…* dialog lists, adds and removes them: a command the
   server starts (stdio, with an optional environment) or a URL (Streamable

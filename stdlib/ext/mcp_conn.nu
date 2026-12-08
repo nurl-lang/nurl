@@ -1,13 +1,23 @@
-// mcp_conn.nu — one MCP server, as `.mcp.json` writes it:
+// stdlib/ext/mcp_conn.nu — an MCP client of one server, whichever way
+// it is reached, given as `.mcp.json` (Claude Code, ncode, nurllama's
+// config) writes one:
 //
 //   { "command": "npx", "args": ["-y", "…"], "env": { "KEY": "value" } }
 //       a program started here, spoken to over its stdin and stdout
+//       (mcp_stdio.nu); `env` is added to its environment
 //   { "url": "https://…/mcp", "headers": { "Authorization": "Bearer …" } }
-//       a server at that address (the Streamable HTTP transport: its
-//       Mcp-Session-Id kept, a reply as JSON or as an event stream)
+//       a server at that address: the Streamable HTTP transport — the
+//       Mcp-Session-Id the server gives at initialize sent with every
+//       request after it, with the protocol version it agreed to, and a
+//       reply read as JSON or as an event stream (text/event-stream: the
+//       first event that is the request's response). A redirect is not
+//       followed (the headers may carry a token).
 //
-// The same file is ncode's (src/mcp_conn.nu) and nurllama's: both packages
-// start the servers a user names and call their tools.
+// A host that starts the servers its user names (ncode, nurllama) opens
+// each with mcp_conn_open, lists its tools and calls them; the session
+// state an HTTP server needs is the client's, so a call is one function
+// whatever the transport. mcp_client.nu stays the stateless one-request
+// HTTP client; this one is the session.
 //
 //   ( mcp_entry_check Json ent )             → String  why `ent` is no server ("" it is one)
 //   ( mcp_entry_line Json ent )              → String  "command arg …", or the URL
@@ -18,7 +28,16 @@
 //   ( mcp_conn_call McpConn c s tool Json args ) → !Json String  the call's result object
 //   ( mcp_conn_alive McpConn c )             → b  (a program that exited is not)
 //   ( mcp_conn_share McpConn c )             → McpConn  the same server
+//   ( mcp_conn_none )                        → McpConn  a client of no server (a placeholder)
 //   ( mcp_result_text Json result )          → McpText  its text, and whether it failed
+//
+// Errors are messages for the user ("cannot reach it: …", "the server
+// answered HTTP 401 (does it want a token in "headers"?)"), as a host
+// shows them beside the server. `env` is applied through env(1), so on
+// Windows a server with one starts without it and `warn` says so.
+//
+// Tested by compiler/tests/mcp_conn.nu (a program and an HTTP server
+// with a session id and event-stream replies).
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -28,7 +47,7 @@ $ `stdlib/ext/http.nu`
 $ `stdlib/ext/json.nu`
 $ `stdlib/ext/mcp_stdio.nu`
 
-: McpHttp {
+: McpConnHttp {
     String url
     String hdrs  // the entry's headers, as a header blob
     String sid  // the Mcp-Session-Id the server gave ("": none)
@@ -38,7 +57,7 @@ $ `stdlib/ext/mcp_stdio.nu`
 : McpConn {
     b web
     ( Vec McpStdioClient ) io  // a program's client (none for a URL)
-    McpHttp http
+    McpConnHttp http
 }
 
 : McpText {
@@ -194,12 +213,12 @@ $ `stdlib/ext/mcp_stdio.nu`
     }
     : ~ ( Vec McpStdioClient ) io ( vec_new [McpStdioClient] )
     ( vec_push [McpStdioClient] io cli )
-    ^ @ !McpConn String { T @ McpConn { F io @ McpHttp { ( string_new ) ( string_new ) ( string_new ) ( string_new ) } } }
+    ^ @ !McpConn String { T @ McpConn { F io @ McpConnHttp { ( string_new ) ( string_new ) ( string_new ) ( string_new ) } } }
 }
 
 // ── Streamable HTTP ─────────────────────────────────────────────────
 
-: McpReply {
+: McpConnReply {
     Json msg  // the JSON-RPC response (null for a notification)
     String sid  // the Mcp-Session-Id the server sent with it ("": none)
 }
@@ -249,7 +268,7 @@ $ `stdlib/ext/mcp_stdio.nu`
 
 // POST one message; `want`: a response is awaited (else it is a
 // notification, which the server takes with 202 Accepted).
-@ __mh_post McpHttp h Json msg b want → !McpReply String {
+@ __mh_post McpConnHttp h Json msg b want → !McpConnReply String {
     : String hd ( string_from `Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n` )
     ? > ( string_len . h sid ) 0 {
         ( string_push_str hd `Mcp-Session-Id: ` )
@@ -273,26 +292,26 @@ $ `stdlib/ext/mcp_stdio.nu`
                 : String m ( string_from `the server answered HTTP ` )
                 ( string_push_int m st )
                 ? | == st 401 == st 403 { ( string_push_str m ` (does it want a token in "headers"?)` ) } {}
-                ^ @ !McpReply String { F m }
+                ^ @ !McpConnReply String { F m }
             } {}
             : String sid ( __mh_header r `mcp-session-id` )
-            ? want {} { ^ @ !McpReply String { T @ McpReply { ( json_null ) sid } } }
+            ? want {} { ^ @ !McpConnReply String { T @ McpConnReply { ( json_null ) sid } } }
             : String ct ( string_to_lower ( __mh_header r `content-type` ) )
             ? ( string_starts_with ct `text/event-stream` ) {
                 ?? ( __mh_sse ( http_body_str r ) ) {
-                    T j → { ^ @ !McpReply String { T @ McpReply { j sid } } }
-                    F → { ^ @ !McpReply String { F ( string_from `its event stream held no response` ) } }
+                    T j → { ^ @ !McpConnReply String { T @ McpConnReply { j sid } } }
+                    F → { ^ @ !McpConnReply String { F ( string_from `its event stream held no response` ) } }
                 }
             } {}
             ?? ( json_parse ( http_body_str r ) ) {
-                T j → { ^ @ !McpReply String { T @ McpReply { j sid } } }
-                F _ → { ^ @ !McpReply String { F ( string_from `its answer is not JSON` ) } }
+                T j → { ^ @ !McpConnReply String { T @ McpConnReply { j sid } } }
+                F _ → { ^ @ !McpConnReply String { F ( string_from `its answer is not JSON` ) } }
             }
         }
         F e → {
             : String m ( string_from `cannot reach it: ` )
             ( string_push_str m ( http_err_name e ) )
-            ^ @ !McpReply String { F m }
+            ^ @ !McpConnReply String { F m }
         }
     }
 }
@@ -335,7 +354,7 @@ $ `stdlib/ext/mcp_stdio.nu`
         }
         F → {}
     }
-    : McpHttp h0 @ McpHttp { ( string_from ( __mc_str ent `url` ) ) hb ( string_new ) ( string_new ) }
+    : McpConnHttp h0 @ McpConnHttp { ( string_from ( __mc_str ent `url` ) ) hb ( string_new ) ( string_new ) }
     : Json info ( json_obj_new )
     ( json_obj_set info `name` ( json_str_lit client ) )
     ( json_obj_set info `version` ( json_str_lit ver ) )
@@ -347,7 +366,7 @@ $ `stdlib/ext/mcp_stdio.nu`
         T rep → {
             ? ( json_obj_has . rep msg `error` ) { ^ @ !McpConn String { F ( __mc_rpc_err . rep msg ) } } {}
             : String proto ?? ( json_get . rep msg `result.protocolVersion` ) { T v → ( string_from ( json_as_str v ) ) F → ( string_new ) }
-            : McpHttp h @ McpHttp { ( string_clone . h0 url ) ( string_clone . h0 hdrs ) ( string_clone . rep sid ) proto }
+            : McpConnHttp h @ McpConnHttp { ( string_clone . h0 url ) ( string_clone . h0 hdrs ) ( string_clone . rep sid ) proto }
             // the handshake ends with the client's notifications/initialized
             : Json note ( json_obj_new )
             ( json_obj_set note `jsonrpc` ( json_str_lit `2.0` ) )
@@ -364,6 +383,10 @@ $ `stdlib/ext/mcp_stdio.nu`
 
 // ── Either ──────────────────────────────────────────────────────────
 
+@ mcp_conn_none → McpConn {
+    ^ @ McpConn { F ( vec_new [McpStdioClient] ) @ McpConnHttp { ( string_new ) ( string_new ) ( string_new ) ( string_new ) } }
+}
+
 @ mcp_conn_open Json ent s client s ver inout String warn → !McpConn String {
     : String why ( mcp_entry_check ent )
     ? > ( string_len why ) 0 { ^ @ !McpConn String { F why } } {}
@@ -377,7 +400,7 @@ $ `stdlib/ext/mcp_stdio.nu`
         : McpStdioClient x ( vec_at [McpStdioClient] . c io 0 )
         ( vec_push [McpStdioClient] io @ McpStdioClient { ( ProcChild_share . x child ) . x default_timeout_ms } )
     } {}
-    : McpHttp h @ McpHttp { ( string_clone . . c http url ) ( string_clone . . c http hdrs ) ( string_clone . . c http sid ) ( string_clone . . c http proto ) }
+    : McpConnHttp h @ McpConnHttp { ( string_clone . . c http url ) ( string_clone . . c http hdrs ) ( string_clone . . c http sid ) ( string_clone . . c http proto ) }
     ^ @ McpConn { . c web io h }
 }
 
@@ -414,6 +437,12 @@ $ `stdlib/ext/mcp_stdio.nu`
     }
 }
 
+// A tools/list page's nextCursor ("": the last page).
+@ __mc_cursor Json res → String {
+    ?? ( json_obj_get res `nextCursor` ) { T v → { ^ ( string_from ( json_as_str v ) ) } F → {} }
+    ^ ( string_new )
+}
+
 @ mcp_conn_tools McpConn c → !( Vec Json ) String {
     : ~ ( Vec Json ) out ( vec_new [Json] )
     : ~ String cursor ( string_new )
@@ -433,7 +462,7 @@ $ `stdlib/ext/mcp_stdio.nu`
                     }
                     F → {}
                 }
-                = cursor ?? ( json_obj_get res `nextCursor` ) { T v → ( string_from ( json_as_str v ) ) F → ( string_new ) }
+                = cursor ( __mc_cursor res )
                 ? == ( string_len cursor ) 0 { ^ @ !( Vec Json ) String { T out } } {}
             }
             F e → { ^ @ !( Vec Json ) String { F e } }

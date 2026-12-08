@@ -20,7 +20,8 @@ All notable changes to this package are documented here.
 - **HTTP MCP servers** (`"url"`, `"headers"`): the Streamable HTTP
   transport, its session id kept, a reply as JSON or an event stream, no
   redirect followed. A server's `"env"` is added to its environment
-  (through `env(1)`; on Windows it is said to be left out).
+  (through `env(1)`; on Windows it is said to be left out). The client is
+  the standard library's `stdlib/ext/mcp_conn.nu`, as nurllama's is.
 - `tests/agent_test.sh` [12/12] and `tests/remote_test.sh`: `/mcp` at the
   prompt and from a browser.
 

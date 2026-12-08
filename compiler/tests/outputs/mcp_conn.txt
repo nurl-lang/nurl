@@ -1,0 +1,20 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+stdio_check=
+stdio_alive=T
+stdio_tools=echo,mark
+stdio_echo=stdio:hi
+stdio_shared=stdio:again
+stdio_unknown=error: no such tool
+env=T
+http_line=http://127.0.0.1:19061/mcp
+http_alive=T
+http_tools=echo,fail
+http_echo=web:hey
+http_shared=web:twice
+http_fail=error: it failed on purpose
+http_bad_token=the server answered HTTP 401 (does it want a token in "headers"?)
+missing_program=it cannot be started (is the command installed, and on the PATH?)
+neither=no "command" to start (or "url" to reach)
