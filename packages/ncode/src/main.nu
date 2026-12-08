@@ -1330,9 +1330,11 @@ $ `stdlib/core/option.nu`
 @ ask inout Session ss s text0 → b {
     ( remote_busy T )
     : ~ String text ( string_from text0 )
+    // (the turn to come counts: compressed before it, it is kept whole —
+    // and its images are taken after, as a refusal there leaves them: as
+    // notes for the model)
+    ? ( __should_compress ss + + ( string_len text ) 32 * IMG_EST_BYTES ( vec_len [Img] . ss pend ) ) { : b _c ( compress ss `` `the context is nearly full` ) } {}
     : ( Vec Img ) ims ( __img_take ss text )
-    // (the turn to come counts: compressed before it, it is kept whole)
-    ? ( __should_compress ss + + ( string_len text ) 32 * IMG_EST_BYTES ( vec_len [Img] ims ) ) { : b _c ( compress ss `` `the context is nearly full` ) } {}
     ( vec_push [Json] . ss msgs ( img_user_msg ( string_data text ) ims ) )
     : b ok ( run_turns ss )
     ( session_save ss )

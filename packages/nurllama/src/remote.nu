@@ -693,14 +693,21 @@ $ `weblog.nu`
     }
 }
 
-// The upload ids of a say message's files, added to `ids`.
+// `id` added to `ids` when it is not there yet.
+@ __rem_add_id inout ( Vec i ) ids i id → v {
+    : ~ i j 0
+    ~ < j ( vec_len [i] ids ) { ? == ( vec_at [i] ids j ) id { ^ } {} = j + j 1 }
+    ( vec_push [i] ids id )
+}
+
+// The upload ids of a say message's files, added to `ids` (each once).
 @ __rem_add_files inout ( Vec i ) ids Json msg → v {
     ?? ( json_obj_get msg `files` ) {
         T fa → {
             : ~ i k 0
             ~ < k ( json_arr_len fa ) {
                 ?? ( json_arr_get fa k ) {
-                    T f → { ?? ( json_obj_get f `id` ) { T v → { ( vec_push [i] ids ( json_as_int v ) ) } F → {} } }
+                    T f → { ?? ( json_obj_get f `id` ) { T v → { ( __rem_add_id ids ( json_as_int v ) ) } F → {} } }
                     F → {}
                 }
                 = k + k 1
@@ -719,13 +726,15 @@ $ `weblog.nu`
     ?? ( json_obj_get o `files` ) {
         T fa → {
             : ~ i j 0
-            ~ < j ( json_arr_len fa ) { ?? ( json_arr_get fa j ) { T v → { ( vec_push [i] ids ( json_as_int v ) ) } F → {} } = j + j 1 }
+            ~ < j ( json_arr_len fa ) { ?? ( json_arr_get fa j ) { T v → { ( __rem_add_id ids ( json_as_int v ) ) } F → {} } = j + j 1 }
         }
         F → {}
     }
+    // (each id once, in the order first seen: the newest REM_FILES are kept)
     : ( Vec i ) more ( __rem_inbox_files inbox )
     : ~ i k 0
-    ~ < k ( vec_len [i] more ) { ( vec_push [i] ids ( vec_at [i] more k ) ) = k + k 1 }
+    ~ < k ( vec_len [i] more ) { ( __rem_add_id ids ( vec_at [i] more k ) ) = k + k 1 }
+    ~ > ( vec_len [i] ids ) REM_FILES { ?? ( vec_remove [i] ids 0 ) { T _o → {} F → {} } }
     ^ ids
 }
 
