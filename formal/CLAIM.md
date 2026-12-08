@@ -1767,10 +1767,25 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
     in its slots, and keeps that through every step and reap
     (`A2.Step.runFrame`, `A2.Steps.runFrame`), so no slot but its own
     changes; the drain step reaps nothing before the element's `letd`
-    (`A2.Mem.sweepD_twice`). An armed drain (Agora #782: elements that view
-    other bindings) is still taken as given: the element's destructor
-    reads other owned trees through its views, and no fact of the
-    invariant rules out one of them reaching back to the `Vec`;
+    (`A2.Mem.sweepD_twice`). For an armed drain (Agora #782: elements
+    that view other bindings) it is a theorem too (AGORA-1188), from the
+    typing rather than the store: once the drain step has moved the
+    element out, the destructor frame left in the `Vec`'s body names
+    nothing of the `Vec`, so it types with the `Vec`'s name added to its
+    frozen list (`A2.CfgF.addSkipD`), and preservation keeps every
+    frozen slot through the element's whole run, its destructor's call
+    and the reaps after each step (`A2.Steps.frz`, `A2.Settle.frz`, from
+    `preserve`'s `Frz`); a panic out of the run drops only the scopes it
+    leaves (`A2.Step.panic_spine`), none of them a frozen name
+    (`A2.StmtT.spine_F`). So the elements' runs are `DrainRun`'s for
+    every element type (`A2.DrainRun'.drainRunT`,
+    `A2.drain_runs_typedT`), and `vec_truncate`'s rounds `TruncRun`'s
+    (`A2.TruncRun'.truncRunT`, `A2.trunc_runs_typedT`), in a context that
+    types its hole where it is (`hKin`: no context, and the frames a run
+    sits in, `A2.CfgOK.seqIn`, `scopeIn`, `scopeDIn`, `frozenIn`,
+    `catchIn`, `wrapPIn`). The typed configuration these take
+    (`A2.CfgOK`) is preservation's invariant without `Closed`, which no
+    step needs;
   - what drops a `Vec`'s elements with no code takes no `Vec` of
     destructor values: in the context it is typed in, the `Vec` of a typed
     `vec_free` (`A2.Dtor.free_dtor_free`), of a typed change that drops
