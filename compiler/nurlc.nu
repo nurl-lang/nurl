@@ -72521,7 +72521,8 @@ unsafe @ __bck_try_exit_check s st i p i line → v {
                     = svn ( str_first_word __svl ) = __svl ( str_skip_word __svl )
                     = svid ( nurl_str_to_int svn )
                     ? & takes s_moves {
-                        : i mcur ( bck_st_get st svid )
+                        : ~ i mcur ( bck_st_get st svid )
+                        ? & == mcur BCK_BORROWED_SHARED ( __bck_d_owner st svid ) { = mcur BCK_OWNED } {}
                         ? == mcur BCK_STORED { ( bck_diag_stored svid ( bck_field_int rec 3 ) F ) } {}
                         ? | == mcur BCK_OWNED == mcur BCK_UNINIT {
                             = st ( bck_st_set st svid BCK_MOVED )
@@ -72544,7 +72545,14 @@ unsafe @ __bck_try_exit_check s st i p i line → v {
                         ? & ! s_self != 0 ( nurl_sym_len g_bck ( bck_bkey `vsv_` ( nurl_str_int ( bck_path_root svid ) ) ) ) {
                             ? == 0 ( nurl_sym_len g_bck ( nurl_str_cat4 `sk_` ( nurl_sym_get2 g_bck `rv_` svn ) `_` ( bck_field rec 3 ) ) ) { ( __bck_sv_carry svid s_own ? == 0 ( nurl_str_len s_pko ) ( bck_field rec 6 ) `` ( bck_field_int rec 3 ) ) } {}
                         } {}
-                        : i cur ? s_self BCK_UNINIT ( bck_st_get st svid )
+                        : ~ i cur ? s_self BCK_UNINIT ( bck_st_get st svid )
+                        // (An owner that holds views, of a struct type that
+                        // owns storage — `: E x @ E { xa ( slice_from_vec z ) }`
+                        // — is a borrow to the walk for the views it holds, but
+                        // its value is its own: kept, it goes into the keeper
+                        // as an owner does, and what views its fields is the
+                        // keeper's from here — bck_borrow_sweep0; AGORA-1183.)
+                        ? & & ! s_self == cur BCK_BORROWED_SHARED ( __bck_d_owner st svid ) { = cur BCK_OWNED } {}
                         ? & ! s_self == cur BCK_STORED { ( bck_diag_stored svid ( bck_field_int rec 3 ) T ) } {}
                         ? & ! s_self | == cur BCK_OWNED == cur BCK_UNINIT {
                             = st ( bck_st_set st svid BCK_STORED )
@@ -76897,6 +76905,16 @@ unsafe @ __bck_row_sl s rec → s {
     }
 }
 
+// Does binding `id`, an owner that may hold views (`bty_`), own storage of
+// its own — a struct literal of a type that drops (a Vec, a String, an Arc
+// field)? A struct of views only owns nothing, and is the borrow the walk
+// tracks it as.
+@ __bck_d_owner s st i id → b {
+    ? | == 0 g_bck_bty_any != BCK_BORROWED_SHARED ( bck_st_raw st id ) { ^ F } {}
+    : s lty ( nurl_sym_get g_bck ( bck_bkey `bty_` ( nurl_str_int id ) ) )
+    ^ & != 0 ( nurl_str_len lty ) ( bck_is_heap_lty lty )
+}
+
 // Does field path `id` of binding `r` (not `r` itself) hold storage of its
 // own, not a part of what `r` borrows? An owner stored into it (`sfo_`,
 // agora #563), or a field whose declared type owns a heap value — a Vec, a
@@ -80246,7 +80264,9 @@ unsafe @ __bck_rcp_ret s st s sx s wn → v {
     : ~ i k ( bck_st_next_borrow ist n 0 )
     ~ < k n {
         : i ok ( bck_st_get out k )
-        ? && | | == BCK_MOVED ok == BCK_STORED ok == BCK_MAYBE_MOVED ok ! & == k amv_k ( bck_st_may_own ist k ) {
+        // (…nor an owner of a struct value that holds views, moved whole
+        // by the walk — __bck_d_owner; AGORA-1183.)
+        ? && && | | == BCK_MOVED ok == BCK_STORED ok == BCK_MAYBE_MOVED ok ! & == k amv_k ( bck_st_may_own ist k ) ! ( __bck_d_owner ist k ) {
             : s ks ( nurl_str_int k )
             : s fbk ( nurl_sym_get g_bck ( bck_bkey `fb_` ks ) )
             ? == 0 ( nurl_str_len fbk ) {

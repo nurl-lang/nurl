@@ -1,5 +1,6 @@
 // view_of_a_field_of_a_view_holding_struct_pushed_then_removed_is_refused: w views x's own Vec field, x (whose other field is a view) is pushed into a Vec and removed, then w is read
-// The ownership engine refuses it (x moved at the push ends w). --walk-decides accepts it (valgrind: Invalid read of size 1): the walk tracks a value whose type holds a view as a borrow, so the push neither moves x nor hands w's source to the Vec's element.
+// The ownership engine refuses it (x moved at the push ends w).
+// --walk-decides closed by AGORA-1183: x, an owner of storage whose type holds a view, is a borrow to the walk for its views, but the push now stores it (__bck_d_owner), so w's source goes to the Vec's element and the remove ends w.
 // map: §2.10 | A2 | rejected | - | a view of a field of a struct that holds views, the struct moved into a container and released there
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
