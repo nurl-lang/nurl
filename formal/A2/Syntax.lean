@@ -857,6 +857,7 @@ inductive Kind where
   | view
   | name (b : Eff) (t : Ty)
   | share
+  | own
 deriving DecidableEq, Repr
 
 def Kind.isName : Kind → Bool
@@ -903,6 +904,7 @@ def Eff.kills (e : Eff) (hv : Bool) (k : Kind) : Bool :=
   | .realloc, .inner => false
   | .realloc, .innerAt _ => true   -- AGORA-374: a push may be an insert's first step (`StmtT.insert`), which moves elements up one index; so may a callee's push through an `inout` bound
   | .realloc, .share => false
+  | .realloc, .own => true
   | .realloc, .self => hv
   | .dropIn, .self => hv
   | .dropIn, .view => hv
@@ -915,6 +917,16 @@ def Eff.kills (e : Eff) (hv : Bool) (k : Kind) : Bool :=
   | .dropIn, _ => true
   | .dropInAt _, _ => true
   | .drop, _ => true
+
+/-- AGORA-1179: a view of the holder's own tree (`.own`) ends at every
+    change of the holder. -/
+theorem Eff.kills_own {e : Eff} (h : e ≠ .none) (hv : Bool) : e.kills hv .own = true := by
+  cases e <;> simp_all [Eff.kills]
+
+/-- ... so whatever ends what lies inside it ends it too. -/
+theorem Eff.kills_own_of_inner {e : Eff} {hv : Bool} (h : e.kills hv .inner = true) :
+    e.kills hv .own = true :=
+  Eff.kills_own (by rintro rfl; simp [Eff.kills] at h) hv
 
 /-- Integer expressions.  They read but never move. -/
 inductive Expr where

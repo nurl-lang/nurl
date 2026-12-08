@@ -150,17 +150,17 @@ theorem envE0_held_sub (c : Var) (Ec : Entry) (te : Ty) (cs : List (Var × PMode
     root it holds is a share however it is reached. -/
 theorem envE_heldComp {c : Var} {Ec : Entry} {te : Ty} {cs : List (Var × PMode × Ty)} {d : Dep}
     (hd : d ∈ memDeps (envE c Ec te cs).held) {k : Kind}
-    (hk : k = .self ∨ k = .inner ∨ k = .view ∨ k = .share) :
+    (hk : k = .self ∨ k = .inner ∨ k = .view ∨ k = .share ∨ k = .own) :
     (⟨d.root, comp d.kind k⟩ : Dep) ∈ compAll (memDeps Ec.held) := by
   obtain ⟨hd, hn⟩ := List.mem_filter.mp hd
   rcases List.mem_append.mp (envDeps_sub _ _ hd) with hd | hd
   · exact mem_compAll.mpr ⟨d, List.mem_filter.mpr ⟨hd, hn⟩, k, hk, rfl⟩
   · obtain ⟨hks, d0, hd0, hr0⟩ := mem_shareOf.mp hd
     have hn0 : d0.kind.isName = false := by simpa using (List.mem_filter.mp hd0).2
-    refine mem_compAll.mpr ⟨d0, hd0, .share, Or.inr (Or.inr (Or.inr rfl)), ?_⟩
+    refine mem_compAll.mpr ⟨d0, hd0, .share, Or.inr (Or.inr (Or.inr (Or.inl rfl))), ?_⟩
     obtain ⟨r, a⟩ := d; obtain ⟨r0, a0⟩ := d0
     simp only at hks hr0 hn0 ⊢; subst hks; subst hr0
-    cases a0 <;> rcases hk with rfl | rfl | rfl | rfl <;> simp_all [comp, Kind.isName]
+    cases a0 <;> rcases hk with rfl | rfl | rfl | rfl | rfl <;> simp_all [comp, Kind.isName]
 
 /-- The roots the environment holds in memory, the package holds. -/
 theorem envE_heldRoots {c : Var} {Ec : Entry} {te : Ty} {cs : List (Var × PMode × Ty)} {r : Var}
@@ -1192,8 +1192,8 @@ theorem heldOfArgs_open (hw : CtxWF Γ) (hrl : ∀ p E, Γ p = some E → E.mode
       -- (AGORA-374: in the four memory ways, the environment's coarse image)
       obtain ⟨d2, hm2, rfl⟩ := mem_coarseMem.mp hm
       obtain ⟨d1, hd1, k1, hk1, he1⟩ := mem_compAll.mp (envE_heldComp hm2 hk)
-      have hki : k.isIdx = false := by rcases hk with rfl | rfl | rfl | rfl <;> rfl
-      have hk1i : k1.isIdx = false := by rcases hk1 with rfl | rfl | rfl | rfl <;> rfl
+      have hki : k.isIdx = false := by rcases hk with rfl | rfl | rfl | rfl | rfl <;> rfl
+      have hk1i : k1.isIdx = false := by rcases hk1 with rfl | rfl | rfl | rfl | rfl <;> rfl
       refine mem_compAll.mpr ⟨d1.coarse, mem_argMem.mpr ⟨c, List.mem_cons_self .., by rw [hEc]; exact htc,
         by rw [hEc]; exact mem_coarseMem.mpr ⟨d1, hd1, rfl⟩⟩, k1, hk1, ?_⟩
       have := congrArg Dep.coarse he1
@@ -1277,7 +1277,7 @@ theorem deps_open (hw : CtxWF Γ) (hrl : ∀ p E, Γ p = some E → E.mode = .ro
         · obtain ⟨jk, _, hkj⟩ := List.mem_flatMap.mp hke
           exact argDeps_notIdx hkj
         · exact heldOfArgs_notIdx hke
-      have hk4 : k = .self ∨ k = .inner ∨ k = .view ∨ k = .share := by
+      have hk4 : k = .self ∨ k = .inner ∨ k = .view ∨ k = .share ∨ k = .own := by
         cases k <;> simp_all [Kind.isName, Kind.isIdx]
       have hmem : ∀ d0 ∈ memDeps (derive c Ec .self ++ Ec.held),
           d0 ∈ memDeps (derive c Ec .self) ++ memDeps Ec.held := fun d0 h => by
@@ -1290,7 +1290,7 @@ theorem deps_open (hw : CtxWF Γ) (hrl : ∀ p E, Γ p = some E → E.mode = .ro
       · exact ⟨d', hmem d' (List.mem_filter.mpr ⟨List.mem_append_right _ hd', by simp [hd'n]⟩), k, hk4, rfl⟩
       · -- a share of a root it reaches: a share, however it is reached inside
         have hd0n : d0.kind.isName = false := by simpa using (List.mem_filter.mp hd0).2
-        refine ⟨d0, hmem d0 hd0, .share, Or.inr (Or.inr (Or.inr rfl)), ?_⟩
+        refine ⟨d0, hmem d0 hd0, .share, Or.inr (Or.inr (Or.inr (Or.inl rfl))), ?_⟩
         obtain ⟨r, a⟩ := d'; obtain ⟨r0, a0⟩ := d0
         simp only at hks hr0 hd0n ⊢; subst hks; subst hr0
         cases a0 <;> cases k <;> simp_all [comp, Kind.isName]

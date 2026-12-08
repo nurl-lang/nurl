@@ -553,7 +553,7 @@ def RootMem (m : Mem) (r : Var) : Prop :=
     root's node itself, or strictly inside it. -/
 def Lands (k : Kind) (n n0 : Val) : Prop :=
   k = .self ∧ n = n0 ∨ k = .view ∧ n = n0 ∨ k = .inner ∧ Below n n0 ∨
-    (∃ i, k = .innerAt i ∧ BelowAt i n n0)
+    (∃ i, k = .innerAt i ∧ BelowAt i n n0) ∨ k = .own ∧ Below n n0
 
 /-- A3.1: a value inside a live block's payload. -/
 def InPay (m : Mem) (n : Val) : Prop := ∃ k bl, m.blk k = some bl ∧ Sub n bl.rd
@@ -633,12 +633,12 @@ theorem CellLanded.landed {m : Mem} {dep : Dep} {k : Nat} (h : CellLanded m dep 
 
 theorem CellLanded.bound {m : Mem} {dep : Dep} {k : Nat} (h : CellLanded m dep k) : dep.kind.bound = .none := by
   obtain ⟨_, _, hk⟩ := h
-  rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ <;> rw [hk] <;> rfl
+  rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ <;> rw [hk] <;> rfl
 
 theorem CellLanded.notName {m : Mem} {dep : Dep} {k : Nat} (h : CellLanded m dep k) :
     dep.kind.isName = false := by
   obtain ⟨_, _, hk⟩ := h
-  rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ <;> rw [hk] <;> rfl
+  rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ <;> rw [hk] <;> rfl
 
 /-- A cell share that lands off a payload lands where its root's node puts it. -/
 theorem CellLanded.of_landed {m : Mem} {dep : Dep} {k : Nat} (h : Landed m dep (.cell k))

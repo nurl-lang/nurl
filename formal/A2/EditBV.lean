@@ -1337,11 +1337,12 @@ theorem MInv.editBV_push {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
       obtain ⟨cT, dT, esT, hTe⟩ : ∃ cT dT esT, T = .node t cT dT esT := by
         cases hwT with | node _ => exact ⟨_, _, _, rfl⟩
       have hTn : T = .node t c d es := by
-        rcases hla with ⟨_, hnn⟩ | ⟨hkv, _⟩ | ⟨hki, _⟩ | ⟨_, hki, _⟩
+        rcases hla with ⟨_, hnn⟩ | ⟨hkv, _⟩ | ⟨hki, _⟩ | ⟨_, hki, _⟩ | ⟨hki_o, _⟩
         · rw [hnn]; rw [hTe] at htop ⊢; exact htop.node.symm
         · rw [hk] at hkv; cases hkv
         · rw [hk] at hki; cases hki
         · rw [hk] at hki; cases hki
+        · rw [hk] at hki_o; cases hki_o
       subst hTn
       have hT'n : T' = .node t c d' (es ++ [v]) := hr.here_inv
       subst hT'n

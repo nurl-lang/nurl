@@ -500,7 +500,7 @@ omit hR in
 /-- No dependency by name lands. -/
 theorem Landed.not_name {dep : Dep} {n : Val} (h : Landed m dep n) : dep.kind.isName = false := by
   rcases h with ⟨_, _, hk⟩ | ⟨hk, _⟩
-  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ <;> rw [hk] <;> rfl
+  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ <;> rw [hk] <;> rfl
   · rw [hk]; rfl
 
 /-- The views a kept tree holds stay valid, given that the roots of what it

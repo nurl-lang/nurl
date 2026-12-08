@@ -457,7 +457,7 @@ theorem RSetup.name_mem_heldA {S : RSetup} (hS : S.OK) {E : Entry} {d : Dep} (hd
     · obtain ⟨d0, hd0, k, hk, rfl⟩ := mem_compAll.mp h
       have hn0 := (hS.Rd_sub d0 (hS.Rf_sub d0 hd0)).2
       obtain ⟨r, a⟩ := d0; simp only at hn hn0
-      rcases hk with rfl | rfl | rfl | rfl <;> cases a <;> simp_all [comp, Kind.isName]
+      rcases hk with rfl | rfl | rfl | rfl | rfl <;> cases a <;> simp_all [comp, Kind.isName]
     · exact h
   · rw [ite_eq_right hc]; exact hd
 
@@ -638,14 +638,14 @@ theorem mem_allKinds {rs : List Var} {d : Dep} (h : d ∈ allKinds rs) : d.root 
   simp only [allKinds, List.mem_flatMap, List.mem_cons, List.not_mem_nil,
     or_false] at h
   obtain ⟨r, hr, hd⟩ := h
-  rcases hd with rfl | rfl | rfl | rfl <;> exact hr
+  rcases hd with rfl | rfl | rfl | rfl | rfl <;> exact hr
 
 /-- AGORA-374: the four memory ways name no index. -/
 theorem allKinds_notIdx {rs : List Var} {d : Dep} (h : d ∈ allKinds rs) : d.kind.isIdx = false := by
   simp only [allKinds, List.mem_flatMap, List.mem_cons, List.not_mem_nil,
     or_false] at h
   obtain ⟨r, hr, hd⟩ := h
-  rcases hd with rfl | rfl | rfl | rfl <;> rfl
+  rcases hd with rfl | rfl | rfl | rfl | rfl <;> rfl
 
 /-- AGORA-937: what a region stands for is rooted in the caller's frame: no
     callee binding is its root, and the frame binds it as a root. -/
@@ -711,11 +711,11 @@ theorem compAll_Rd (h : S.OK) {d : Dep} (hd : d ∈ compAll S.Rd) : d.root ∈ S
   obtain ⟨hr, hn⟩ := h.Rd_sub d0 hd0
   refine ⟨hr, ?_⟩
   obtain ⟨r, a⟩ := d0; simp only at hn ⊢
-  rcases hk with rfl | rfl | rfl | rfl <;> cases a <;> simp_all [comp, Kind.isName]
+  rcases hk with rfl | rfl | rfl | rfl | rfl <;> cases a <;> simp_all [comp, Kind.isName]
 
 theorem compAll_Rd_idx (h : S.OK) {d : Dep} (hd : d ∈ compAll S.Rd) : d.kind.isIdx = false := by
   obtain ⟨d0, hd0, k, hk, rfl⟩ := mem_compAll.mp hd
-  exact comp_notIdx (h.Rd_idx d0 hd0) (by rcases hk with rfl | rfl | rfl | rfl <;> rfl)
+  exact comp_notIdx (h.Rd_idx d0 hd0) (by rcases hk with rfl | rfl | rfl | rfl | rfl <;> rfl)
 
 theorem compAll_Rd_ak (h : S.OK) {d : Dep} (hd : d ∈ compAll S.Rd) : d ∈ allKinds S.R := by
   obtain ⟨hr, hn⟩ := S.compAll_Rd h hd
@@ -731,19 +731,19 @@ theorem mem_A_ak (h : S.OK) {d : Dep} (hd : d ∈ S.A) : d ∈ allKinds S.R ∨ 
 
 /-- ... and stays so composed with a memory way (`comp_assoc`). -/
 theorem compAll_comp {D : List Dep} {d : Dep} (hd : d ∈ compAll D) {k : Kind}
-    (hk : k = .self ∨ k = .inner ∨ k = .view ∨ k = .share) :
+    (hk : k = .self ∨ k = .inner ∨ k = .view ∨ k = .share ∨ k = .own) :
     (⟨d.root, comp d.kind k⟩ : Dep) ∈ compAll D := by
   obtain ⟨d0, hd0, k0, hk0, rfl⟩ := mem_compAll.mp hd
   refine mem_compAll.mpr ⟨d0, hd0, comp k0 k, ?_, by simp [comp_assoc]⟩
-  rcases hk0 with rfl | rfl | rfl | rfl <;> rcases hk with rfl | rfl | rfl | rfl <;> simp [comp]
+  rcases hk0 with rfl | rfl | rfl | rfl | rfl <;> rcases hk with rfl | rfl | rfl | rfl | rfl <;> simp [comp]
 
 theorem kind4 {k : Kind} (hk : k.isName = false) (hi : k.isIdx = false) :
-    k = .self ∨ k = .inner ∨ k = .view ∨ k = .share := by
+    k = .self ∨ k = .inner ∨ k = .view ∨ k = .share ∨ k = .own := by
   cases k <;> simp_all [Kind.isName, Kind.isIdx]
 
 /-- AGORA-374: a memory way is one of the four, or inside an element by index. -/
 theorem kind5 {k : Kind} (hk : k.isName = false) :
-    k = .self ∨ k = .inner ∨ k = .view ∨ k = .share ∨ ∃ i, k = .innerAt i := by
+    k = .self ∨ k = .inner ∨ k = .view ∨ k = .share ∨ k = .own ∨ ∃ i, k = .innerAt i := by
   cases k <;> simp_all [Kind.isName]
 
 theorem Rf_nil (h : S.OK) (hR : S.R = []) : S.Rf = [] :=
@@ -1616,7 +1616,7 @@ theorem canon_wf_sub (h : S.OK) (hab : S.AbsOK Γa) (hw : CtxWF Γa) (hnW : Name
 theorem allKinds_notName {rs : List Var} {d : Dep} (h : d ∈ allKinds rs) : d.kind.isName = false := by
   simp only [allKinds, List.mem_flatMap, List.mem_cons, List.not_mem_nil, or_false] at h
   obtain ⟨r, _, hd⟩ := h
-  rcases hd with rfl | rfl | rfl | rfl <;> rfl
+  rcases hd with rfl | rfl | rfl | rfl | rfl <;> rfl
 
 /-- A symbolic name, where the call places it, names a binding the caller's
     view has: the `inout` argument, lifted, owns its slot, holds nothing and
@@ -2060,18 +2060,18 @@ theorem allKinds_comp {R : List Var} {k : Kind} (hk : k.isName = false) (hki : k
   intro d hd
   obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd
   have hr := mem_allKinds hd0
-  have hk0 : d0.kind = .self ∨ d0.kind = .inner ∨ d0.kind = .view ∨ d0.kind = .share := by
+  have hk0 : d0.kind = .self ∨ d0.kind = .inner ∨ d0.kind = .view ∨ d0.kind = .share ∨ d0.kind = .own := by
     simp only [allKinds, List.mem_flatMap, List.mem_cons, List.not_mem_nil,
       or_false] at hd0
     obtain ⟨r, _, h⟩ := hd0
-    rcases h with rfl | rfl | rfl | rfl <;> simp
+    rcases h with rfl | rfl | rfl | rfl | rfl <;> simp
   simp only [allKinds, List.mem_flatMap, List.mem_cons, List.not_mem_nil,
     or_false]
   refine ⟨d0.root, hr, ?_⟩
   cases k with
   | name b t => cases hk
   | innerAt _ => simp [Kind.isIdx] at hki
-  | _ => rcases hk0 with h | h | h | h <;> rw [h] <;> simp [comp]
+  | _ => rcases hk0 with h | h | h | h | h <;> rw [h] <;> simp [comp]
 
 theorem A_comp (h : S.OK) {k : Kind} (hk : k.isName = false) (hki : k.isIdx = false) :
     S.A.map (fun d => (⟨d.root, comp d.kind k⟩ : Dep)) ⊆ S.A := by
@@ -4180,7 +4180,7 @@ theorem mem_allKinds_iff {L : List Var} {d : Dep} :
     simp only [allKinds, List.mem_flatMap, List.mem_cons, List.not_mem_nil,
       or_false] at h
     obtain ⟨r, _, h⟩ := h
-    rcases h with rfl | rfl | rfl | rfl <;> rfl
+    rcases h with rfl | rfl | rfl | rfl | rfl <;> rfl
   · intro ⟨hd, hk, hi⟩
     simp only [allKinds, List.mem_flatMap, List.mem_cons, List.not_mem_nil, or_false]
     exact ⟨d.root, hd, by obtain ⟨r, k⟩ := d; cases k <;> simp_all [Kind.isName, Kind.isIdx]⟩
@@ -5120,7 +5120,7 @@ theorem recvRes_lift (h : S.OK) (hab : S.AbsOK Γa) {c : Var} {Ec E E' : Entry} 
       rds S.ρ (recvDeps c Ec) ++ S.A := by
     intro d hd
     obtain ⟨d0, hd0, k, hk, rfl⟩ := mem_recvDeps.mp hd
-    have hkn : k.isName = false := by rcases hk with rfl | rfl | rfl | rfl <;> rfl
+    have hkn : k.isName = false := by rcases hk with rfl | rfl | rfl | rfl | rfl <;> rfl
     -- a dependency of the lifted receiver: one of the receiver's, renamed, or the arguments'
     have hcase : ∀ {X Y : List Dep}, X ⊆ rds S.ρ Y ++ S.A → (∀ d1 ∈ memDeps Y,
         (⟨d1.root, comp d1.kind k⟩ : Dep) ∈ recvDeps c Ec) → d0 ∈ memDeps X →
@@ -5465,8 +5465,8 @@ theorem heldOfArgs_lift (h : S.OK) (hab : S.AbsOK Γa) {args : List Var}
   rcases List.mem_append.mp hd with hd | hd
   · -- AGORA-937 (3d): an argument's own memory dependency, substituted, composed
     obtain ⟨d0, hd0, k, hk, rfl⟩ := mem_compAll.mp hd
-    have hkn : k.isName = false := by rcases hk with rfl | rfl | rfl | rfl <;> rfl
-    have hki : k.isIdx = false := by rcases hk with rfl | rfl | rfl | rfl <;> rfl
+    have hkn : k.isName = false := by rcases hk with rfl | rfl | rfl | rfl | rfl <;> rfl
+    have hki : k.isIdx = false := by rcases hk with rfl | rfl | rfl | rfl | rfl <;> rfl
     obtain ⟨a', ha', hni, hm⟩ := mem_argMem.mp hd0
     obtain ⟨a, ha, rfl⟩ := List.mem_map.mp ha'
     obtain ⟨Ea, hEa⟩ := hargs a ha
@@ -6743,8 +6743,8 @@ theorem allKinds_recvRoots_subE (h : S.OK) {c : Var} (hnp : S.isPi c = false) (L
     recvDeps (S.ρ c) (S.subE L) ⊆ (recvDeps (S.ρ c) L).flatMap S.subD := by
   intro d hd
   obtain ⟨d0, hd0, k, hk, rfl⟩ := mem_recvDeps.mp hd
-  have hkn : k.isName = false := by rcases hk with rfl | rfl | rfl | rfl <;> rfl
-  have hki : k.isIdx = false := by rcases hk with rfl | rfl | rfl | rfl <;> rfl
+  have hkn : k.isName = false := by rcases hk with rfl | rfl | rfl | rfl | rfl <;> rfl
+  have hki : k.isIdx = false := by rcases hk with rfl | rfl | rfl | rfl | rfl <;> rfl
   -- AGORA-937 (3d): the substitution composes kinds, and composing is associative
   have hsrc : ∃ e ∈ memDeps (derive (S.ρ c) L .self) ++ memDeps L.held, d0 ∈ S.subD e := by
     rcases List.mem_append.mp hd0 with h1 | h1
@@ -7190,9 +7190,9 @@ theorem hits_subE_region (h : S.OK) (hab : S.AbsOK Γa) {v u r : Var} {E : Entry
     (hA : ∀ d ∈ S.A, d.root = r → d.kind.isName = true)
     (hpe : ∀ w, ∀ d ∈ (S.pe w).vdeps, d.root = r → d.kind = .view ∨ d.kind = .self ∨ d.kind.isName = true) :
     hits .dropIn false r (S.subE (S.liftE v E)) = hits .dropIn false u E := by
-  have hce : ∀ {a k : Kind}, (a = .view ∨ a = .self) → (k = .view ∨ k = .inner ∨ k = .share) →
+  have hce : ∀ {a k : Kind}, (a = .view ∨ a = .self) → (k = .view ∨ k = .inner ∨ k = .share ∨ k = .own) →
       Eff.dropIn.kills false (comp a k) = Eff.dropIn.kills false k := by
-    intro a k ha hk; rcases ha with rfl | rfl <;> rcases hk with rfl | rfl | rfl <;> rfl
+    intro a k ha hk; rcases ha with rfl | rfl <;> rcases hk with rfl | rfl | rfl | rfl <;> rfl
   have hk0 : ∀ k : Kind, k = .view ∨ k = .self ∨ k.isName = true → Eff.dropIn.kills false k = false := by
     intro k hk; rcases hk with rfl | rfl | hk
     · rfl
@@ -7252,11 +7252,12 @@ theorem hits_subE_region (h : S.OK) (hab : S.AbsOK Γa) {v u r : Var} {E : Entry
       simp only [Dep.ren] at hk
       -- (AGORA-374: a dependency inside an element by index comes back inside
       -- an element, which the change ends too)
-      rcases kind5 (k := d0.kind) (by simpa [Dep.ren] using hek) with hs | hs | hs | hs | ⟨i, hs⟩
+      rcases kind5 (k := d0.kind) (by simpa [Dep.ren] using hek) with hs | hs | hs | hs | hs | ⟨i, hs⟩
       · exfalso
         rw [hs] at hk; simp only [Kind.coarse, comp_self_r] at hk
         rw [hk0 _ ((hσk e0 he0).elim (fun h => Or.inl h) (fun h => Or.inr (Or.inl h)))] at hk
         cases hk
+      · rw [hs] at hk ⊢; simp only [Kind.coarse] at hk; rwa [hce (hσk e0 he0) (by simp)] at hk
       · rw [hs] at hk ⊢; simp only [Kind.coarse] at hk; rwa [hce (hσk e0 he0) (by simp)] at hk
       · rw [hs] at hk ⊢; simp only [Kind.coarse] at hk; rwa [hce (hσk e0 he0) (by simp)] at hk
       · rw [hs] at hk ⊢; simp only [Kind.coarse] at hk; rwa [hce (hσk e0 he0) (by simp)] at hk
@@ -7266,8 +7267,8 @@ theorem hits_subE_region (h : S.OK) (hab : S.AbsOK Γa) {v u r : Var} {E : Entry
       cases hk0' : d0.kind.isName
       · rfl
       · rw [hk0 _ (Or.inr (Or.inr hk0'))] at hk; cases hk
-    have hrem : d0.kind.coarse = .inner ∨ d0.kind.coarse = .share := by
-      rcases kind5 hn0 with h1 | h1 | h1 | h1 | ⟨_, h1⟩ <;> rw [h1] at hk ⊢ <;> simp_all [Eff.kills, Kind.coarse]
+    have hrem : d0.kind.coarse = .inner ∨ d0.kind.coarse = .share ∨ d0.kind.coarse = .own := by
+      rcases kind5 hn0 with h1 | h1 | h1 | h1 | h1 | ⟨_, h1⟩ <;> rw [h1] at hk ⊢ <;> simp_all [Eff.kills, Kind.coarse]
     have hlift : d0.ren S.ρ ∈ (S.liftE v E).vdeps := by
       by_cases hrb : E.mode = .rootb
       · obtain ⟨_, hp, R, _, hh⟩ := hab.1 v E hE hrb
@@ -7284,8 +7285,8 @@ theorem hits_subE_region (h : S.OK) (hab : S.AbsOK Γa) {v u r : Var} {E : Entry
       refine List.mem_flatMap.mpr ⟨d0.ren S.ρ, hlift, ?_⟩
       simp only [subD, Dep.ren, hd0r, inv_ρ h, hu, hn0, ↓reduceIte, Bool.false_eq_true, List.mem_map]
       exact ⟨e0, he0, rfl⟩
-    · rw [hce (hσk e0 he0) (by rcases hrem with h1 | h1 <;> simp [h1])]
-      rcases hrem with h1 | h1 <;> rw [h1] <;> rfl
+    · rw [hce (hσk e0 he0) (by rcases hrem with h1 | h1 | h1 <;> simp [h1])]
+      rcases hrem with h1 | h1 | h1 <;> rw [h1] <;> rfl
 
 /-- AGORA-937 (3d): ... so the callee's change inside the region's elements,
     where the call places it, is the caller's on `r`: the frame holds nothing

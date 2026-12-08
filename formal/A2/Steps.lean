@@ -3693,7 +3693,7 @@ theorem reroot_sub {D D' ds : List Dep} (h : D ⊆ D') : reroot p D ds ⊆ reroo
   · exact mem_reroot_of_eq hk (h hd')
 
 theorem lands_notName {k : Kind} {n n0 : Val} (h : Lands k n n0) : k.isName = false := by
-  rcases h with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> rfl
+  rcases h with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩ <;> rfl
 
 /-- What lands through `p`, a borrowed slot, lands through one of `p`'s own
     dependencies, composed: `p` reaches memory only through them. A3.1: so

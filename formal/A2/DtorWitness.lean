@@ -1496,7 +1496,7 @@ theorem glueS2_body : ∃ Δ, StmtT P ξ (sigCtx glueS2) [] glueS2.body Δ ∧
     simp [callRes, resMode, implS, heldOfArgs, argNames, argE, hb2, hEW, Entry.vdeps, ownHeld, Mode.ownSlot,
       memDeps, nameDeps, Kind.isName, argMem, coarseMem, Dep.coarse, Kind.coarse, compAll, comp]
     intro d _ hd
-    rcases hd with rfl | rfl | rfl | rfl <;> exact ⟨rfl, rfl⟩
+    rcases hd with rfl | rfl | rfl | rfl | rfl <;> exact ⟨rfl, rfl⟩
   let Kc : Ctx := A2.setE Kb 3 (callRes Kb implS [2])
   have hKcD : NoRootbD 4 Kc := hKbD.setE hER.1 hER.2
   have hc1 : Kc 1 = some R0 := by

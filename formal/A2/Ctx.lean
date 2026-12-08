@@ -125,25 +125,25 @@ theorem Weaker.isSome {Γ Γ' : Ctx} (h : Weaker Γ Γ') (v : Var) : (Γ v).isSo
 theorem Landed.notName {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) :
     dep.kind.isName = false := by
   rcases h with ⟨_, _, hk⟩ | ⟨hk, _⟩
-  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ <;> rw [hk] <;> rfl
+  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ <;> rw [hk] <;> rfl
   · rw [hk]; rfl
 
 theorem Landed.bound {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) :
     dep.kind.bound = .none := by
   rcases h with ⟨_, _, hk⟩ | ⟨hk, _⟩
-  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ <;> rw [hk] <;> rfl
+  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ <;> rw [hk] <;> rfl
   · rw [hk]; rfl
 
 theorem ArcLanded.notName {m : Mem} {dep : Dep} {n : Val} (h : ArcLanded m dep n) :
     dep.kind.isName = false := by
   rcases h with ⟨_, _, hk⟩ | ⟨hk, _⟩
-  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ <;> rw [hk] <;> rfl
+  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ <;> rw [hk] <;> rfl
   · rw [hk]; rfl
 
 theorem ArcLanded.bound {m : Mem} {dep : Dep} {n : Val} (h : ArcLanded m dep n) :
     dep.kind.bound = .none := by
   rcases h with ⟨_, _, hk⟩ | ⟨hk, _⟩
-  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ <;> rw [hk] <;> rfl
+  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ <;> rw [hk] <;> rfl
   · rw [hk]; rfl
 
 theorem ViewsOK.mono {m : Mem} {τ : Ty} {T : Val} {H H' : List Dep} (hs : H ⊆ H')
@@ -217,11 +217,12 @@ whatever it does. This is what a call's boundary relies on: it speaks of
 its arguments in the four memory ways. -/
 
 theorem Lands.coarse {k : Kind} {n n0 : Val} (h : Lands k n n0) : Lands k.coarse n n0 := by
-  rcases h with ⟨rfl, h⟩ | ⟨rfl, h⟩ | ⟨rfl, h⟩ | ⟨i, rfl, h⟩
+  rcases h with ⟨rfl, h⟩ | ⟨rfl, h⟩ | ⟨rfl, h⟩ | ⟨i, rfl, h⟩ | ⟨rfl, h⟩
   · exact Or.inl ⟨rfl, h⟩
   · exact Or.inr (Or.inl ⟨rfl, h⟩)
   · exact Or.inr (Or.inr (Or.inl ⟨rfl, h⟩))
   · exact Or.inr (Or.inr (Or.inl ⟨rfl, h.below⟩))
+  · exact Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, h⟩)))
 
 theorem Landed.coarse {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) : Landed m dep.coarse n := by
   rcases h with ⟨n0, hr, hl⟩ | ⟨hk, hr, hp⟩

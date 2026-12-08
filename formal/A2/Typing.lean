@@ -147,6 +147,9 @@ def comp : Kind → Kind → Kind
   -- element `i` lies in the element buffer, as it does through the handle
   | .innerAt i, _ => .innerAt i
   | .view, .innerAt i => .innerAt i
+  -- AGORA-1179: what lies inside the holder's own tree, reached through a
+  -- view of a whole value, lies inside the holder's own tree
+  | .view, .own => .own
   | _, _ => .inner
 
 theorem comp_self_r (a : Kind) : comp a .self = a := by cases a <;> rfl
@@ -2923,7 +2926,7 @@ def argDeps (Γ : Ctx) (args : List Var) (jk : Nat × Kind) : List Dep :=
 
 /-- Every dependency of every kind on the given roots. -/
 def allKinds (rs : List Var) : List Dep :=
-  rs.flatMap (fun r => [⟨r, .self⟩, ⟨r, .inner⟩, ⟨r, .view⟩, ⟨r, .share⟩])
+  rs.flatMap (fun r => [⟨r, .self⟩, ⟨r, .inner⟩, ⟨r, .view⟩, ⟨r, .share⟩, ⟨r, .own⟩])
 
 
 /-- What the arguments hold by name: the bindings the closures among them
@@ -3079,10 +3082,10 @@ theorem NoWriters.names {Γ : Ctx} {args : List Var} (h : NoWriters Γ args) :
 /-- AGORA-937 (3d): each dependency of a list, composed with every way of
     reaching inside it. -/
 def compAll (D : List Dep) : List Dep :=
-  D.flatMap fun d => [Kind.self, .inner, .view, .share].map fun k => ⟨d.root, comp d.kind k⟩
+  D.flatMap fun d => [Kind.self, .inner, .view, .share, .own].map fun k => ⟨d.root, comp d.kind k⟩
 
 theorem mem_compAll {D : List Dep} {d : Dep} :
-    d ∈ compAll D ↔ ∃ d0 ∈ D, ∃ k, (k = .self ∨ k = .inner ∨ k = .view ∨ k = .share) ∧
+    d ∈ compAll D ↔ ∃ d0 ∈ D, ∃ k, (k = .self ∨ k = .inner ∨ k = .view ∨ k = .share ∨ k = .own) ∧
       d = ⟨d0.root, comp d0.kind k⟩ := by
   unfold compAll
   simp only [List.mem_flatMap, List.mem_map, List.mem_cons, List.mem_nil_iff, or_false]
@@ -3124,7 +3127,7 @@ theorem compAll_argMem_notName {Γ : Ctx} {args : List Var} {d : Dep} (hd : d �
   have hn : d0.kind.isName = false := coarseMem_notName hm
   obtain ⟨r, a⟩ := d0
   simp only at hn ⊢
-  rcases hk with rfl | rfl | rfl | rfl <;> cases a <;> simp_all [comp, Kind.isName]
+  rcases hk with rfl | rfl | rfl | rfl | rfl <;> cases a <;> simp_all [comp, Kind.isName]
 
 /-- What the arguments hold: views, each of the arguments' own composed with
     every way a callee may come to depend on it (AGORA-937 3d: precise, as
@@ -3145,7 +3148,7 @@ def recvRoots (c : Var) (Ec : Entry) : List Var :=
     gives it back exactly, `comp_assoc`; it was every kind of each root). -/
 def recvDeps (c : Var) (Ec : Entry) : List Dep :=
   (memDeps (derive c Ec .self) ++ memDeps Ec.held).flatMap fun d =>
-    [Kind.self, .inner, .view, .share].map fun k => ⟨d.root, comp d.kind k⟩
+    [Kind.self, .inner, .view, .share, .own].map fun k => ⟨d.root, comp d.kind k⟩
 
 /-- What a call through a package returns: what its interface says, and, as
     the method may lend part of the receiver, anything the package reaches. -/
@@ -3155,7 +3158,7 @@ def recvRes (c : Var) (Ec : Entry) (E : Entry) : Entry :=
 
 theorem mem_recvDeps {c : Var} {Ec : Entry} {d : Dep} :
     d ∈ recvDeps c Ec ↔ ∃ d0 ∈ memDeps (derive c Ec .self) ++ memDeps Ec.held,
-      ∃ k, (k = .self ∨ k = .inner ∨ k = .view ∨ k = .share) ∧ d = ⟨d0.root, comp d0.kind k⟩ := by
+      ∃ k, (k = .self ∨ k = .inner ∨ k = .view ∨ k = .share ∨ k = .own) ∧ d = ⟨d0.root, comp d0.kind k⟩ := by
   unfold recvDeps
   simp only [List.mem_flatMap, List.mem_map, List.mem_cons, List.mem_nil_iff, or_false]
   constructor
@@ -3175,7 +3178,7 @@ theorem recvDeps_root {c : Var} {Ec : Entry} {d : Dep} (hd : d ∈ recvDeps c Ec
     · exact List.mem_append_right _ (List.mem_map.mpr ⟨d0, h, rfl⟩)
   · obtain ⟨r, a⟩ := d0
     simp only at hn ⊢
-    rcases hk with rfl | rfl | rfl | rfl <;> cases a <;> simp_all [comp, Kind.isName]
+    rcases hk with rfl | rfl | rfl | rfl | rfl <;> cases a <;> simp_all [comp, Kind.isName]
 
 /-- The call's result: it borrows what the summary says it borrows, and
     may hold whatever the arguments held. -/

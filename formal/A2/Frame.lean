@@ -1871,7 +1871,7 @@ theorem PkgKeep.of_edit {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
                 rw [hs] at hw; cases hw
                 rw [hty] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
               rw [hnt, Bool.true_and, List.any_eq_true]
-              exact ⟨dep, hdv, by rcases hdk with h | h | h | ⟨j, h⟩ <;> simp [hdr, h, hks, hkv, hki, hkj]⟩
+              exact ⟨dep, hdv, by rcases hdk with h | h | h | ⟨j, h⟩ | h <;> simp [hdr, h, hks, hkv, hki, hkj, Eff.kills_own_of_inner hki]⟩
             exact hl.killed hhit hos
         · rw [hst r hrx] at hT1
           exact Or.inr (Or.inr (Or.inl ⟨hm, hc, c, r, T1, t, d, es, hb, hT1, hs1, o', l, hvn⟩))
@@ -1968,7 +1968,7 @@ theorem PkgKeep.of_edit_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
                 rw [hs] at hw; cases hw
                 rw [hty] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
               rw [hnt, Bool.true_and, List.any_eq_true]
-              exact ⟨dep, hdv, by rcases hdk with h | h | h | ⟨j, h⟩ <;> simp [hdr, h, hks, hkv, hki, hkj]⟩
+              exact ⟨dep, hdv, by rcases hdk with h | h | h | ⟨j, h⟩ | h <;> simp [hdr, h, hks, hkv, hki, hkj, Eff.kills_own_of_inner hki]⟩
             exact hl.killed hhit hos
         · rw [hst r hrx] at hT1
           exact Or.inr (Or.inr (Or.inl ⟨hm, hc, c, r, T1, t, d, es, hb, hT1, hs1, o', l, hvn⟩))

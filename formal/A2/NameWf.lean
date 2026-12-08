@@ -416,7 +416,7 @@ theorem allKinds_named (Γ : Ctx) (rs : List Var) : DepsNamed Γ (allKinds rs) :
   intro d hd b t hk
   simp only [allKinds, List.mem_flatMap, List.mem_cons, List.not_mem_nil, or_false] at hd
   obtain ⟨r, _, hd⟩ := hd
-  rcases hd with rfl | rfl | rfl | rfl <;> cases hk
+  rcases hd with rfl | rfl | rfl | rfl | rfl <;> cases hk
 
 /-- AGORA-937 (3d): what a package's environment reaches is in memory: no names. -/
 theorem recvDeps_named (Γ : Ctx) (c : Var) (Ec : Entry) : DepsNamed Γ (recvDeps c Ec) := by

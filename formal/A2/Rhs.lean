@@ -1757,7 +1757,7 @@ theorem out_atIdx {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} {s
     | node hes =>
       rename_i c1 d1 es1
       have hlands : Lands (.innerAt n) (.node s c1 d1 es1) (.node (.vec s) c d es) :=
-        Or.inr (Or.inr (Or.inr ⟨n, rfl, _, _, _, _, _, rfl, hget, Sub.refl _⟩))
+        Or.inr (Or.inr (Or.inr (Or.inl ⟨n, rfl, _, _, _, _, _, rfl, hget, Sub.refl _⟩)))
       have := derive_hrefAt (k := .innerAt n) (hroot ·) hbor (by rw [hty]; rfl) hlands (WFv.node hes)
         (hvs.elem hmem) (hns.sub (names_elem hmem)) (hshv.elem hmem)
       rw [hder] at this
@@ -2982,7 +2982,7 @@ theorem Evolve.perm_vkeep {m m' : Mem} {x : Var} {t : Ty} {c d : Nat} {es es' : 
   rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _, k0, bl, hk0, hs⟩
   · have := rootNode_node hev.before hr
     subst this
-    rcases hkk with ⟨hv, _⟩ | ⟨hv, heq⟩ | ⟨hki, hb⟩ | ⟨i, hia, _⟩
+    rcases hkk with ⟨hv, _⟩ | ⟨hv, heq⟩ | ⟨hki, hb⟩ | ⟨i, hia, _⟩ | ⟨hki_o, hb_o⟩
     · exact absurd hv hks
     · cases heq
       exact ⟨c, es', hks, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inr (Or.inl ⟨hv, rfl⟩)⟩,
@@ -2993,6 +2993,11 @@ theorem Evolve.perm_vkeep {m m' : Mem} {x : Var} {t : Ty} {c d : Nat} {es es' : 
         exact ⟨c', es2, hks, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
           Or.inr (Or.inr (Or.inl ⟨hki, e, Child.elem (hp.subset he), hs⟩))⟩, hl, hw⟩
     · exact absurd hia (hnx i)
+    · obtain ⟨e, hc, hs⟩ := hb_o
+      cases hc with
+      | elem he =>
+        exact ⟨c', es2, hks, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
+          Or.inr (Or.inr (Or.inr (Or.inr ⟨hki_o, e, Child.elem (hp.subset he), hs⟩)))⟩, hl, hw⟩
   · exact ⟨c', es2, hks, Or.inr ⟨hsk, RootMem.own hev.after, k0, bl, by rw [hev.blk]; exact hk0, hs.1,
       hev.shReach (fun _ h => hp.subset h) hs.2⟩, hl, hw⟩
 
@@ -3005,7 +3010,7 @@ theorem Evolve.perm_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d : Nat} {es es' : 
   · rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _, hsr⟩
     · have := rootNode_node hev.before hr
       subst this
-      rcases hkk with ⟨_, heq⟩ | ⟨_, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hia, _⟩
+      rcases hkk with ⟨_, heq⟩ | ⟨_, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hia, _⟩ | ⟨hin_o, hbl_o⟩
       · scases heq
       · scases heq
       · obtain ⟨e, hc, hs⟩ := hbl
@@ -3014,11 +3019,16 @@ theorem Evolve.perm_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d : Nat} {es es' : 
           exact Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
             Or.inr (Or.inr (Or.inl ⟨hin, e, Child.elem (hp.subset he), hs⟩))⟩
       · exact absurd hia (hnx i)
+      · obtain ⟨e, hc, hs⟩ := hbl_o
+        cases hc with
+        | elem he =>
+          exact Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
+            Or.inr (Or.inr (Or.inr (Or.inr ⟨hin_o, e, Child.elem (hp.subset he), hs⟩)))⟩
     · exact Or.inr ⟨hsk, RootMem.own hev.after, fun k hs => hev.shReach (fun _ h => hp.subset h) (hsr k hs)⟩
   · obtain ⟨n0, hr, hkk⟩ := hla
     have := rootNode_node hev.before hr
     subst this
-    rcases hkk with ⟨_, heq⟩ | ⟨_, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hia, _⟩
+    rcases hkk with ⟨_, heq⟩ | ⟨_, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hia, _⟩ | ⟨hin_o, hbl_o⟩
     · cases heq
     · cases heq
     · obtain ⟨e, hc, hs⟩ := hbl
@@ -3026,10 +3036,14 @@ theorem Evolve.perm_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d : Nat} {es es' : 
       | elem he =>
         exact ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inr (Or.inr (Or.inl ⟨hin, e, Child.elem (hp.subset he), hs⟩))⟩
     · exact absurd hia (hnx i)
+    · obtain ⟨e, hc, hs⟩ := hbl_o
+      cases hc with
+      | elem he =>
+        exact ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inr (Or.inr (Or.inr (Or.inr ⟨hin_o, e, Child.elem (hp.subset he), hs⟩)))⟩
   rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _, k0, bl, hk0, hs⟩
   · have := rootNode_node hev.before hr
     subst this
-    rcases hkk with ⟨hs, heq⟩ | ⟨hvw, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hia, _⟩
+    rcases hkk with ⟨hs, heq⟩ | ⟨hvw, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hia, _⟩ | ⟨hin_o, hbl_o⟩
     · cases heq
       exact ⟨d, es', Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inl ⟨hs, rfl⟩⟩, hw.perm hp,
         (hv.keep hH (BlkLe.of_eq hb)).perm hp, hn.perm hp, hsh'⟩
@@ -3042,6 +3056,11 @@ theorem Evolve.perm_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d : Nat} {es es' : 
         exact ⟨d2, es2, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
           Or.inr (Or.inr (Or.inl ⟨hin, e, Child.elem (hp.subset he), hs⟩))⟩, hw, hv.keep hH (BlkLe.of_eq hb), hn, hsh.of_blk hb⟩
     · exact absurd hia (hnx i)
+    · obtain ⟨e, hc, hs⟩ := hbl_o
+      cases hc with
+      | elem he =>
+        exact ⟨d2, es2, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
+          Or.inr (Or.inr (Or.inr (Or.inr ⟨hin_o, e, Child.elem (hp.subset he), hs⟩)))⟩, hw, hv.keep hH (BlkLe.of_eq hb), hn, hsh.of_blk hb⟩
   · exact ⟨d2, es2, Or.inr ⟨hsk, RootMem.own hev.after, k0, bl, by rw [hb]; exact hk0, hs.1,
       hev.shReach (fun _ h => hp.subset h) hs.2⟩, hw, hv.keep hH (BlkLe.of_eq hb), hn,
       hsh.of_blk hb⟩
