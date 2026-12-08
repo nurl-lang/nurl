@@ -420,3 +420,86 @@ $ `stdlib/core/slice.nu`
     }
     ^ @ StubRead { T sig callees has_thru }
 }
+
+// (AGORA-1127) What Drops.lean's slot maps read off Program.lean: each
+// `def fn<k>`'s `nvars`, at k (-1 where its count does not read), and
+// whether function k is assumed (`def assumed`: its term a stub).
+: FnVars {
+    ( Vec i ) nvars
+    ( Vec b ) stub
+}
+
+// The digits [a, z) of `t` as a number; -1 where they are none, not all
+// digits, or more than 18 (past every count a term has).
+@ __sh_num ( Slice u ) t i a i z → i {
+    ? | >= a z > - z a 18 { ^ -1 } {}
+    : ~ i v 0
+    : ~ i k a
+    ~ < k z {
+        : i c ( slice_byte t k )
+        ? ! ( __sh_is_digit c ) { ^ -1 } {}
+        = v + * v 10 - c 48
+        = k + k 1
+    }
+    ^ v
+}
+
+// Program.lean `text`'s FnVars: a definition is its `def fn<k> : Fn :=`
+// line and the lines after it, the last of them ending `, nvars := <n> }`
+// (tolean.nu's `__lean`, `__fn_stub` and the interfaces `__emit` adds).
+// The translation numbers its definitions in order: from a k that is not
+// the next one on, no definition is read (its functions get no maps, and
+// the work is in proportion to the definitions, never to an index; the
+// capabilities refuse such a file, caps.nu's `cert_runs`). An assumed
+// function no definition read names is a file the translation did not
+// make: none read at all.
+@ cert_fn_nvars s text → FnVars {
+    : ( Vec i ) nv ( vec_new [i] )
+    : ( Vec b ) st ( vec_new [b] )
+    : ( Slice u ) t ( slice_of_str text )
+    : i n ( slice_len [u] t )
+    : ~ i a 0
+    : ~ i cur -1
+    : ~ b ordered T
+    ~ < a n {
+        : ~ i z a
+        ~ & < z n != ( slice_byte t z ) 10 { = z + z 1 }
+        ? ( __sh_starts t a z `def fn` ) {
+            : ~ i q + a 6
+            ~ & < q z ( __sh_is_digit ( slice_byte t q ) ) { = q + q 1 }
+            = cur -1
+            ? & ordered ( __sh_line_is t q z ` : Fn :=` ) { = cur ( __sh_num t + a 6 q ) } {}
+            ? & ordered == cur ( vec_len [i] nv ) {
+                ( vec_push [i] nv -1 )
+                ( vec_push [b] st F )
+            } {
+                = ordered F
+                = cur -1
+            }
+        } {
+            ? ( __sh_starts t a z `def assumed : List Nat := [` ) {
+                : ( Vec i ) ks ( vec_new [i] )
+                ? ( __sh_nat_list_parse t + a 27 z ks ) {
+                    : i nk ( vec_len [i] ks )
+                    : ~ i j 0
+                    ~ < j nk {
+                        : i k ( vec_at [i] ks j )
+                        ? >= k ( vec_len [b] st ) { ^ @ FnVars { ( vec_new [i] ) ( vec_new [b] ) } } {}
+                        ( vec_put [b] st k T )
+                        = j + j 1
+                    }
+                } {}
+            } {}
+            ? & >= cur 0 & >= - z a 2 ( __sh_line_is t - z 2 z ` }` ) {
+                : i e - z 2
+                : ~ i q e
+                ~ & > q a ( __sh_is_digit ( slice_byte t - q 1 ) ) { = q - q 1 }
+                : i v ( __sh_num t q e )
+                ? & >= v 0 & >= - q a 11 ( __sh_line_is t - q 11 q `, nvars := ` ) { ( vec_put [i] nv cur v ) } {}
+                = cur -1
+            } {}
+        }
+        = a + z 1
+    }
+    ^ @ FnVars { nv st }
+}
