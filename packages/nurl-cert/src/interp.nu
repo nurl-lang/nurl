@@ -81,6 +81,9 @@ $ `llvm_ir.nu`
     ( HashMap String i ) fpos
     ( HashMap String i ) ftyp
     ( Vec String ) ftyv
+    // per function: 1 once its computations' types are checked
+    // (_ix_check_types, before its first run)
+    ( Vec i ) fchk
 }
 
 // (AGORA-1108) A value of the heap is IX_HB + its index: `_ix_obj` checks
@@ -526,6 +529,90 @@ $ `llvm_ir.nu`
 @ _ix_panic inout IState st s why → i {
     = . st why ( string_from why )
     ^ IX_PANIC
+}
+
+@ _ix_streq s a s b → b { ^ != 0 ( nurl_str_eq a b ) }
+
+// The source line statement `k` of `fn` is on: its last `line` before it,
+// else the function's own.
+@ _ix_line_of CoreFn fn i k → i {
+    : ~ i q k
+    ~ >= q 0 {
+        ? ( _ix_streq ( _ix_w fn q 0 ) `line` ) {
+            ^ ?? ( _ix_num ( _ix_w fn q 1 ) 0 ) { T x → x F _ → . fn line }
+        } {}
+        = q - q 1
+    }
+    ^ . fn line
+}
+
+// The binary operators of the IR's values (`:: <op> <type>`), and those of
+// them that compare (their stated type is their result's, `i1`).
+@ _ix_binop s op → b {
+    ^ | | | | ( _ix_cmpop op ) ( _ix_streq op `add` ) ( _ix_streq op `sub` ) | | ( _ix_streq op `mul` ) ( _ix_streq op `div` ) ( _ix_streq op `rem` ) | | | ( _ix_streq op `shl` ) ( _ix_streq op `shr` ) ( _ix_streq op `and` ) | ( _ix_streq op `or` ) ( _ix_streq op `xor` )
+}
+
+// A variable or a place of the frame, `v<n>` or `v<n>/…`.
+@ _ix_frame_word s w → b { ^ & > ( nurl_str_len w ) 1 == ( nurl_str_get w 0 ) 118 }
+
+@ _ix_cmpop s op → b {
+    ^ | | | ( _ix_streq op `eq` ) ( _ix_streq op `ne` ) | ( _ix_streq op `lt` ) ( _ix_streq op `le` ) | ( _ix_streq op `gt` ) ( _ix_streq op `ge` )
+}
+
+// Function `fn`'s binary computations, checked once before its first run:
+// each operator computes at one type, and the IR binds an operand of
+// another through a `conv` to it first (__core_val_coerce). Two operands
+// of different types, or an operator whose stated type is not its
+// operands' (but a comparison's `i1`), is an IR the binary does not
+// compute: read at the first operand's type it would give another answer,
+// so the run is refused, naming the statement's function and line.
+// IX_NEXT when every one holds.
+@ _ix_check_types CoreFn fn inout IState st → i {
+    : i ns ( _ix_nst fn )
+    : ~ i k 0
+    ~ < k ns {
+        ? & > ( core_nvwords fn k ) 1 ( _ix_binop ( core_vword fn k 0 ) ) {
+            : i nw ( core_nwords fn k )
+            : ~ i j 0
+            ~ & < j nw ! ( _ix_streq ( _ix_w fn k j ) `scalar` ) { = j + j 1 }
+            ? & < + j 3 nw ( _ix_streq ( _ix_w fn k + j 1 ) `2` ) {
+                : s wa ( _ix_w fn k + j 2 )
+                : s wb ( _ix_w fn k + j 3 )
+                // (only operands of the frame: an untracked `c` or a global
+                // is refused where it is read, _ix_op)
+                ? & ( _ix_frame_word wa ) ( _ix_frame_word wb ) {
+                    : s op ( core_vword fn k 0 )
+                    : s rty ( core_vword fn k 1 )
+                    : String ta ( _ix_opty fn st wa )
+                    : String tb ( _ix_opty fn st wb )
+                    // (numbers only: an address or an aggregate is refused
+                    // where a computation reads it, as one the run has no
+                    // model of)
+                    : b nums & > ( _ix_width ( string_data ta ) ) 0 > ( _ix_width ( string_data tb ) ) 0
+                    ? & nums | ! ( _ix_streq ( string_data ta ) ( string_data tb ) ) & ! ( _ix_cmpop op ) ! ( _ix_streq ( string_data ta ) rty ) {
+                        ^ ( _ix_unsup_mixed fn st k op ( string_data ta ) ( string_data tb ) rty )
+                    } {}
+                } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+    ^ IX_NEXT
+}
+
+// Refused: binary operator `op` of statement `k` on operands of types `a`
+// and `b`, said to compute at `rty` - a core IR whose operands are not of
+// the type the operator computes at. Named with its function and line.
+@ _ix_unsup_mixed CoreFn fn inout IState st i k s op s a s b s rty → i {
+    : String m ( string_from `operands of another type than the operator's: ` )
+    ( string_push_str m op ) ( string_push_str m ` ` ) ( string_push_str m rty )
+    ( string_push_str m ` of ` ) ( string_push_str m a )
+    ( string_push_str m ` and ` ) ( string_push_str m b )
+    ( string_push_str m `, in ` ) ( string_push_str m ( string_data . fn name ) )
+    ( string_push_str m ` at ` ) ( string_push_str m ( string_data . fn file ) )
+    ( string_push_str m `:` ) ( string_push_int m ( _ix_line_of fn k ) )
+    = . st why m
+    ^ IX_UNSUP
 }
 
 // A computation: operator `op` of the IR (`:: <op> <type>`) on the
@@ -1334,6 +1421,11 @@ $ `llvm_ir.nu`
     : CoreFn fn ( vec_at [CoreFn] . ir fns fi )
     ? != na . fn np { ^ ( _ix_unsup2 st `a call with another number of arguments than parameters: ` callee ) } {}
     ? > . st depth 300 { ^ ( _ix_unsup st `a call deeper than the interpreter's bound` ) } {}
+    ? == 0 ( vec_at [i] . st fchk fi ) {
+        : i tc ( _ix_check_types fn st )
+        ? != tc IX_NEXT { ^ tc } {}
+        ( vec_put [i] . st fchk fi 1 )
+    } {}
     = . st depth + . st depth 1
     : IBlocks bl ( _ix_blocks fn )
     : ~ i k 0
@@ -1400,7 +1492,7 @@ $ `llvm_ir.nu`
         ( string_new ) ( string_new ) 0 0 0 0 0 ( vec_new [String] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [String] )
         ( map_new [String i] ) ( vec_new [i] )
-        ( map_new [String i] ) ( map_new [String i] ) ( vec_new [String] )
+        ( map_new [String i] ) ( map_new [String i] ) ( vec_new [String] ) ( vec_new [i] )
     }
     // (AGORA-1108) the functions by name, each one's library model, and
     // every type's fields
@@ -1409,6 +1501,7 @@ $ `llvm_ir.nu`
         : CoreFn f ( vec_at [CoreFn] . ir fns k )
         ( ll_map_set . st fidx ( string_data . f name ) k )
         ( vec_push [i] . st fapi ( _ix_api f ) )
+        ( vec_push [i] . st fchk 0 )
         = k + k 1
     }
     = k 0

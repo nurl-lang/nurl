@@ -30872,7 +30872,10 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     : s res ( nurl_cg_reg cg )
     : b isf | ( seq lt `double` ) ( seq lt `float` )
     : s ins ( binop_instr tt isf F )
-    ? != 0 g_core_vals { = g_core_bin_aty ? isf 0 ( __core_in lt ) } {}
+    // (values: the type it computes at is its result's - the operands'
+    // signedness joined, as below - so an operand of the other one is
+    // bound through a conv to it, core_expr_exit)
+    ? != 0 g_core_vals { = g_core_bin_aty ? isf 0 ( __core_in ? | ( ty_is_unsigned lt ) ( ty_is_unsigned rt ) ( ty_to_unsigned lt ) lt ) } {}
     ( nurl_print `  ` ) ( nurl_print res ) ( nurl_print ` = ` )
     ( nurl_print ins ) ( nurl_print ` ` )
     ( nurl_print ( nurl_llty lt ) ) ( nurl_print ` ` )

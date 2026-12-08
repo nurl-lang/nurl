@@ -382,7 +382,11 @@ first through `conv` to that type (`__core_val_coerce`). A field path
 (`v5/a`, `v14/p/a`) is of the type at its end (`__core_place_ty`); an
 operand already of the computation's type is left as it is.
 `== . x a . x b` on an `i8` and a `u8` field is
-`let t scalar 1 v5/a :: conv u8`, then `eq` of `t` and `v5/b`.
+`let t scalar 1 v5/a :: conv u8`, then `eq` of `t` and `v5/b`. A bitwise
+`&` / `|` computes at its result's type, the operands' signedness joined.
+So the two operands of a binary computation on numbers are of one type,
+and it is the stated one but for a comparison's `i1`: `nurl-cert interp`
+and `fmodel` refuse an IR where they are not.
 `<< 1 count` on an `i8` count is `let t1 … :: const i64 1`,
 `let t2 scalar 1 t1 :: conv i8`, then `shl i8` of `t2`, so
 its limit is 8 on both paths. A float computation, including a comparison

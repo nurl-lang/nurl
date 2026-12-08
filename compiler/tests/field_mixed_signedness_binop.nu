@@ -12,7 +12,8 @@
 // operands at one type, compute what the binary does. That was done for
 // operands that are whole variables only: a field path (`v5/a`), at any
 // depth, kept its own type, and the interpreter compared -1 with 255 (F),
-// ordered them signed and shifted and divided signed. tools/ncore/interp.sh
+// ordered them signed and shifted and divided signed. nurl-cert's
+// interpreter now refuses such an IR rather than run it. tools/ncore/interp.sh
 // runs this program through the interpreter and compares it with this
 // golden.
 
@@ -53,5 +54,9 @@
     ( showi `fld shr u8` # i >> . x b . w c )
     ( showi `fld div` # i / . x a . x b )
     ( showi `fld add` # i + . x a . x b )
+    // (a bitwise operator computes at its result's type, the operands'
+    // signedness joined: an `i8` and a `u8` give a `u8`)
+    ( showi `fld and` # i & . x a . x b )
+    ( showi `fld or` # i | . x b . w c )
     ^ 0
 }
