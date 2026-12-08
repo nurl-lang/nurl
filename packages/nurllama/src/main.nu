@@ -186,11 +186,10 @@ $ `stdlib/core/slice.nu`
             ( string_push_str msrc ( string_data . hr repo ) )
             ( string_push_char msrc 47 )
             ( string_push_str msrc ( string_data . hr subpath ) )
-            // (staged under its published digest, not a name: a model a
-            // user names can resume no part of it, and the bytes are
-            // checked against that digest)
-            : ~ String stage ( string_from `mtp-` )
-            ? == ( string_len msha ) 64 { ( string_push_str stage ( string_data msha ) ) } { = stage ( nl_default_name ( string_data msrc ) ) }
+            // (checked against its published digest; staged by its URL,
+            // as every download is)
+            : String stage ( string_clone name )
+            ( string_push_str stage ` (MTP)` )
             : String msg ( string_from `nurllama: pulling its MTP file too: ` )
             ( string_push_str msg ( string_data msrc ) )
             ( nurl_eprintln ( string_data msg ) )

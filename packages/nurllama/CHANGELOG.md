@@ -15,8 +15,7 @@ All notable changes to the `nurllama` package.
   hub ref, `pull` and the web UI's download fetch it with the model (a
   `pull` records one hub's cache holds without fetching it again, keeps
   it when the same file is pulled again, and checks a download of it
-  against its published sha256: its staging file is named by that
-  digest, so no model a user names resumes a part of it), and `rm`
+  against its published sha256), and `rm`
   removes it with the last model holding it. Companion files
   (`mtp-*`, `mmproj-*`) are left out of the model menus.
   The sidecar's output and token tables are not loaded, and the block is
@@ -46,6 +45,10 @@ All notable changes to the `nurllama` package.
 ### Changed
 
 - `nurllama pull hf.co/…` reads `$HF_ENDPOINT` (a mirror), as hub does.
+- A download stages as `blobs/src-<sha256 of its URL>.part`, not
+  `blobs/<name>.part`: only the same source resumes a part, so a pull
+  under any name never appends to another file's bytes. A part an older
+  nurllama left under a name is not resumed (the pull starts over).
 - The mmproj and MTP sidecar search is one function (`src/sidecar.nu`).
 
 ### Fixed

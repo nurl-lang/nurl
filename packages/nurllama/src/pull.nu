@@ -3,7 +3,8 @@
 // The whole transfer is constant-memory: HTTP chunks flow straight to
 // disk through file_write_chunk while the incremental sha256 consumes
 // the same bytes and a tty-gated progress bar narrates. An interrupted
-// pull leaves blobs/<name>.part; the next attempt sends
+// pull leaves blobs/src-<sha256 of its URL>.part (a source's own: no other
+// download, whatever it is named, resumes it); the next attempt sends
 // `Range: bytes=<size>-` — a 206 re-hashes the existing part
 // (streamed) and appends, a 200 (server without Range) restarts
 // cleanly. The finished file is renamed to its content address
@@ -15,10 +16,13 @@
 //                                             http(s):// passes through
 //   ( nl_default_name src )      → String   basename minus .gguf
 //   ( nl_pull root src name )    → !v String
-//   ( nl_pull_blob root src stage want ) → !String String  the download
+//   ( nl_pull_blob root src label want ) → !String String  the download
 //                                             alone: its blob's hex, no
 //                                             manifest; `want` ("" none) the
 //                                             sha256 it must have
+//   ( nl_stage_path root url )    → String   where a download of `url`
+//                                             stages (blobs/src-<sha256 of
+//                                             the URL>.part)
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -179,24 +183,31 @@ $ `stdlib/core/slice.nu`
     }
 }
 
-// Download `src` into the store's blobs (staged as blobs/<stage>.part,
-// resumed from it) and return its hex — the content address it now has.
-// With `want` (a published sha256) a file of other bytes is refused and its
-// staging file dropped: what was resumed was not this file's start.
-@ nl_pull_blob String root s src s stage s want → !String String {
+// Where a download of `url` stages: named by the URL's own sha256, so the
+// same source resumes its part and no other download — a model of any
+// name, another model's MTP file — ever does.
+@ nl_stage_path String root s url → String {
+    : Sha256 h ( sha256_init )
+    ( sha256_update h ( bytes_from_str url ) )
+    : String nm ( string_from `src-` )
+    ( string_push_str nm ( string_data ( bytes_to_hex ( sha256_final h ) ) ) )
+    ( string_push_str nm `.part` )
+    ^ ( path_join ( string_data ( path_join ( string_data root ) `blobs` ) ) ( string_data nm ) )
+}
+
+// Download `src` into the store's blobs (staged by its URL, resumed from
+// there: nl_stage_path) and return its hex — the content address it now
+// has. `label` names it on the progress bar. With `want` (a published
+// sha256) a file of other bytes is refused and its staging file dropped.
+@ nl_pull_blob String root s src s label s want → !String String {
     : !v String ir ( nl_store_init root )
     ?? ir {
         T _ → {}
         F e → { ^ @ !String String { F e } }
     }
     : String url ( nl_resolve_url src )
-    : String name ( string_from stage )
-
-    // staging path: blobs/<safe-name>.part
-    : String bdir ( path_join ( string_data root ) `blobs` )
-    : String part0 ( path_join ( string_data bdir ) ( string_data name ) )
-    : String part ( string_from ( string_data part0 ) )
-    ( string_push_str part `.part` )
+    : String name ( string_from label )
+    : String part ( nl_stage_path root ( string_data url ) )
 
     // resume offset = existing partial size
     : ~ i off 0

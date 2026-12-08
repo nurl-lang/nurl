@@ -7,7 +7,9 @@
 #       list/verify agree
 #    2. THE POINT — resume: a pre-seeded .part makes the client send
 #       `Range: bytes=N-`; the server log proves 206 + only the tail
-#       was transferred; the final digest is still exact
+#       was transferred; the final digest is still exact. A part is its
+#       source's (staged by the URL's sha256): another source's part, or
+#       one under the pull's name, is never resumed
 #    3. a server WITHOUT Range support answers 200 → clean restart,
 #       digest still exact
 #    4. tamper: flip one blob byte → verify refuses
@@ -88,14 +90,29 @@ BLOB="$NURLLAMA_HOME/blobs/sha256-$REF_SHA"
 "$NL" list | grep -q "m1" && ok "list shows the model" || bad "list"
 "$NL" verify m1 >/dev/null && ok "verify proves the blob" || bad "verify"
 
+# a download stages by its source: blobs/src-<sha256 of the URL>.part
+stage() { printf '%s/blobs/src-%s.part' "$NURLLAMA_HOME" "$(printf '%s' "$1" | sha256sum | cut -d' ' -f1)"; }
+URL="http://127.0.0.1:$PORT/model.gguf"
+
 # resume: seed a half .part, re-pull under a new name — server must see
 # the Range header, answer 206, and serve ONLY the tail
-head -c 1048576 "$WORK/www/model.gguf" > "$NURLLAMA_HOME/blobs/m2.part"
+head -c 1048576 "$WORK/www/model.gguf" > "$(stage "$URL")"
 : > "$WORK/req.log"
 "$NL" pull "http://127.0.0.1:$PORT/model.gguf" --name m2 >/dev/null || bad "resume pull rc"
 grep -q "Range=bytes=1048576-" "$WORK/req.log" && ok "resume sends Range: bytes=1048576-" || bad "resume Range header"
 grep -q "SERVED 1048576$" "$WORK/req.log" && ok "server sent only the missing tail (206)" || bad "tail-only transfer"
 "$NL" verify m2 >/dev/null && ok "resumed digest still exact" || bad "resumed digest"
+
+# another source's part, and a part under the pull's own name, are not
+# resumed: a pull of a second file never appends to them
+cp "$WORK/www/model.gguf" "$WORK/www/other.gguf"; printf 'Z' | dd of="$WORK/www/other.gguf" bs=1 seek=5 conv=notrunc 2>/dev/null
+head -c 4096 /dev/urandom > "$(stage "http://127.0.0.1:$PORT/elsewhere.gguf")"
+head -c 4096 /dev/urandom > "$NURLLAMA_HOME/blobs/m9.part"
+: > "$WORK/req.log"
+"$NL" pull "http://127.0.0.1:$PORT/other.gguf" --name m9 >/dev/null || bad "other pull rc"
+! grep -q "Range=bytes" "$WORK/req.log" && "$NL" verify m9 >/dev/null && ok "no other download's part is resumed (the source's own only)" || bad "a foreign part was resumed"
+[ -f "$(stage "http://127.0.0.1:$PORT/elsewhere.gguf")" ] && ok "another source's part is left for its own source" || bad "another source's part was taken"
+"$NL" rm m9 >/dev/null; rm -f "$NURLLAMA_HOME/blobs/m9.part" "$(stage "http://127.0.0.1:$PORT/elsewhere.gguf")"
 
 # two names, one blob: removing one keeps the blob
 "$NL" rm m2 >/dev/null || bad "rm m2 rc"
@@ -108,7 +125,7 @@ kill $SRV_PID 2>/dev/null; wait $SRV_PID 2>/dev/null
 python3 "$WORK/rangesrv.py" "$PORT" "$WORK/req.log" "$WORK/www" norange &
 SRV_PID=$!
 sleep 0.5
-head -c 700000 "$WORK/www/model.gguf" > "$NURLLAMA_HOME/blobs/m3.part"
+head -c 700000 "$WORK/www/model.gguf" > "$(stage "$URL")"
 "$NL" pull "http://127.0.0.1:$PORT/model.gguf" --name m3 >/dev/null || bad "200-restart pull rc"
 "$NL" verify m3 >/dev/null && ok "Range-less server → clean restart, digest exact" || bad "200-restart digest"
 

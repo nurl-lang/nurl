@@ -320,14 +320,15 @@ hfnl pull hf.co/O/R/tiny-F32.gguf --name q4b >/dev/null 2>&1
 hfnl pull hf.co/O/R/tiny-F32.gguf --name q4b >/dev/null 2>&1
 "$PY" -c "import json,sys; sys.exit(json.load(open(sys.argv[1])).get('mtp') != 'sha256:' + sys.argv[2])" "$WORK/store/manifests/q4b" "$MTPSHA" \
     && ok "a pull of the same file again keeps the block recorded with it" || bad "the re-pull lost the block"
-# a block's download resumes only its own bytes: a staging file of other
-# bytes under its name (a part of something else) is refused by its
-# published digest and dropped, and the next pull fetches it whole
+# a block's download is checked against its published digest: its
+# staging file (its URL's) holding other bytes is refused and dropped, and
+# the next pull fetches it whole
 hfnl rm q4b >/dev/null 2>&1
 SZ=$(stat -c %s "$WORK/hf/O/R/mtp-tiny-Q8_0.gguf")
-head -c $((SZ / 2)) /dev/urandom > "$WORK/store/blobs/mtp-$MTPSHA.part"
+MPART="$WORK/store/blobs/src-$(printf '%s' "http://127.0.0.1:$HFPORT/O/R/resolve/main/mtp-tiny-Q8_0.gguf" | sha256sum | cut -d' ' -f1).part"
+head -c $((SZ / 2)) /dev/urandom > "$MPART"
 hfnl pull hf.co/O/R/tiny-F32.gguf --name q6 >"$WORK/pull6.out" 2>&1
-grep -q "not the published file" "$WORK/pull6.out" && [ ! -f "$WORK/store/blobs/mtp-$MTPSHA.part" ] && ok "a block resumed from other bytes is refused by its digest and its part dropped" || { bad "a mixed block download was not refused"; tail -2 "$WORK/pull6.out"; }
+grep -q "not the published file" "$WORK/pull6.out" && [ ! -f "$MPART" ] && ok "a block resumed from other bytes is refused by its digest and its part dropped" || { bad "a mixed block download was not refused"; tail -2 "$WORK/pull6.out"; }
 hfnl rm q6 >/dev/null 2>&1
 hfnl pull hf.co/O/R/tiny-F32.gguf --name q6 >/dev/null 2>&1
 "$PY" -c "import json,sys; sys.exit(json.load(open(sys.argv[1])).get('mtp') != 'sha256:' + sys.argv[2])" "$WORK/store/manifests/q6" "$MTPSHA" \
