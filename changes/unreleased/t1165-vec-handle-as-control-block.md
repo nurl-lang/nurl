@@ -62,6 +62,14 @@
   - nurl-cert's `.text` +0.78% (same source): each call into a split
     function maps a null block to the zero block where the handle is not
     known non-null.
+  - nurl-cert's Phase D reader copies each line once (its comment and
+    trailing attachments are taken off in one pass, `__ll_strip_line`,
+    into a buffer of exactly the line's size, which a block keeps), and
+    asks whether it is blank without another copy. `nurl-cert tv --sums`
+    on nurlc's own IR (4153 functions), against the reader before this
+    change's checks were added: 1.7% fewer instructions (callgrind), and
+    peak RSS 177.3 MB vs 185.0 MB (-4.2%). On nurl-cert's own IR: 5.7%
+    fewer instructions.
 
 ### Changed
 

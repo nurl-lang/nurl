@@ -1046,52 +1046,50 @@ $ `util.nu`
     ^ @ ?String { T lab }
 }
 
-// Strip `;` comment and trailing whitespace.
-@ __ll_strip_comment s raw → String {
-    : ( Slice u ) t ( slice_of_str raw )
+// Is `s` empty or all blanks (as string_trim takes them)? Asked without a
+// copy of the line.
+@ __ll_blank s line → b {
+    : ( Slice u ) t ( slice_of_str line )
     : i n ( slice_len [u] t )
-    : ~ i z n
     : ~ i k 0
-    ~ & < k n == z n {
-        ? == ( slice_byte t k ) 59 { = z k } {}
-        = k + k 1
-    }
-    ~ & > z 0 ( ll_is_ws ( slice_byte t - z 1 ) ) { = z - z 1 }
-    : String o ( string_new )
-    ( string_push_window o t 0 z )
-    ^ o
+    ~ & < k n != 0 ( is_space ( slice_byte t k ) ) { = k + k 1 }
+    ^ >= k n
 }
 
-// Drop trailing metadata attachments (`, !dbg !12`, `, !llvm.loop !7`) from an
-// instruction line, so a terminator's operands are read without them. Only
-// the `, !<kind> !<N>` form is taken off; any other trailing text stays, and
-// a line the matchers then cannot read is unsupported, not skipped.
-@ __ll_strip_attach String line → String {
-    : ~ String o ( string_clone line )
+// `raw` without its comment (from `;`, with the blanks before it) and its
+// trailing metadata attachments (`, !dbg !12`, `, !llvm.loop !7`), so a
+// terminator's operands are read without them; one copy of the line. Only
+// the `, !<kind> !<N>` form is taken off; any other trailing text stays,
+// and a line the matchers then cannot read is unsupported, not skipped.
+@ __ll_strip_line s raw → String {
+    : ( Slice u ) t ( slice_of_str raw )
+    : i n ( slice_len [u] t )
+    : i sc ( nurl_str_find raw `;` )
+    : ~ i z ? < sc 0 n sc
+    ~ & > z 0 ( ll_is_ws ( slice_byte t - z 1 ) ) { = z - z 1 }
     : ~ b more T
     ~ more {
         = more F
-        : ( Slice u ) t ( slice_of_str ( string_data o ) )
-        : i n ( slice_len [u] t )
         // `![0-9]+` at the end
-        : ~ i z n
-        ~ & > z 0 ( ll_is_digit ( slice_byte t - z 1 ) ) { = z - z 1 }
-        ? & & < z n > z 1 == ( slice_byte t - z 1 ) 33 {
+        : ~ i d z
+        ~ & > d 0 ( ll_is_digit ( slice_byte t - d 1 ) ) { = d - d 1 }
+        ? & & < d z > d 1 == ( slice_byte t - d 1 ) 33 {
             // ` ` before it, then `!<kind>`
-            : i sp - z 2
+            : i sp - d 2
             ? & >= sp 0 == ( slice_byte t sp ) 32 {
                 : ~ i q sp
                 ~ & > q 0 ( ll_is_reg_ch ( slice_byte t - q 1 ) ) { = q - q 1 }
                 // q points at the kind's first char; `!` before it, `, ` before that
                 ? & & & < q sp >= - q 3 0 == ( slice_byte t - q 1 ) 33 & == ( slice_byte t - q 2 ) 32 == ( slice_byte t - q 3 ) 44 {
-                    : String cut ( string_new )
-                    ( string_push_window cut t 0 - q 3 )
-                    = o cut
+                    = z - q 3
                     = more T
                 } {}
             } {}
         } {}
     }
+    // (exactly the line's room: a block keeps it)
+    : String o ( string_with_cap z )
+    ( string_push_window o t 0 z )
     ^ o
 }
 
@@ -1327,21 +1325,19 @@ $ `util.nu`
 // list by blanks (`@F (`, which the call reader does not take for a call
 // of F)? A function with such a line is unread.
 @ __ll_odd_global s line → b {
+    // (from `@` to `@`: most lines name no global)
+    : ~ i k ( nurl_str_find line `@` )
+    ? < k 0 { ^ F } {}
     : ( Slice u ) t ( slice_of_str line )
     : i n ( slice_len [u] t )
-    : ~ i k 0
-    ~ < k n {
-        ? == ( slice_byte t k ) 64 {
-            : ~ i e + k 1
-            ? & < e n == ( slice_byte t e ) 34 { ^ T } {}
-            ~ & < e n ( ll_is_id_ch ( slice_byte t e ) ) { = e + e 1 }
-            : ~ i w e
-            ~ & < w n ( ll_is_ws ( slice_byte t w ) ) { = w + w 1 }
-            ? & & > w e < w n == ( slice_byte t w ) 40 { ^ T } {}
-            = k e
-        } {
-            = k + k 1
-        }
+    ~ >= k 0 {
+        : ~ i e + k 1
+        ? & < e n == ( slice_byte t e ) 34 { ^ T } {}
+        ~ & < e n ( ll_is_id_ch ( slice_byte t e ) ) { = e + e 1 }
+        : ~ i w e
+        ~ & < w n ( ll_is_ws ( slice_byte t w ) ) { = w + w 1 }
+        ? & & > w e < w n == ( slice_byte t w ) 40 { ^ T } {}
+        = k ( nurl_str_find_from line e `@` )
     }
     ^ F
 }
@@ -1661,8 +1657,8 @@ $ `util.nu`
                 ? ( string_starts_with raw `  ; nurl.slot ` ) {
                     ( vec_push [String] . st cur_slots ( string_substr raw 14 - ( string_len raw ) 14 ) )
                 } {}
-                : ~ String line ( __ll_strip_attach ( __ll_strip_comment rs ) )
-                ? > ( string_len ( string_trim line ) ) 0 {
+                : ~ String line ( __ll_strip_line rs )
+                ? ! ( __ll_blank ( string_data line ) ) {
                     ?? ( __ll_label ( string_data line ) ) {
                         T lab → {
                             : i ncb ( vec_len [LlBlock] . st cur_blocks )
