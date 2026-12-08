@@ -157,6 +157,18 @@ All notable changes to the `nurllama` package.
   Qwen3.5-397B-A17B with 512. A model routing more than 32 experts a token
   or with more than 64 groups is refused at load (the arrays left), where
   it ran wrong before.
+- `--ctx max` (`"ctx": -1` in `nurllama start`'s config) no longer gives
+  a MoE whose routed experts do not fit the device a 256-position context.
+  The context was sized with every expert counted on the device, so the
+  expert cache took the memory and the context its floor: a web chat's
+  system prompt alone did not fit (Qwen3.6-35B-A3B Q6_K on a 24 GB card).
+  Now such a model's context is reserved first, 32768 positions or the
+  model's own, and the expert cache takes the rest. If that leaves fewer
+  slots than a token's experts in every MoE layer, the context gives, down
+  to 4096 positions; below that the load is refused with the sizes it
+  needs. `nurllama serve` logs the split (`context 32768, experts
+  SLOTS/EXPERTS on the device`); `NURLLAMA_DEVICE_MIB` sizes them for a
+  smaller device than the real one (tests).
 
 ### Changed
 

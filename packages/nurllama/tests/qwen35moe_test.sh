@@ -37,6 +37,12 @@
 #       accepting side: the same identity with most drafts kept. On a host
 #       backend (NURL_GPU=cpu, or no CUDA device) the block is not loaded
 #       — drafting is CUDA-only — and the test holds that instead.
+#    7. --ctx max on a device the routed experts do not fit (a smaller one
+#       made of the real one, NURLLAMA_DEVICE_MIB), on CUDA: the context is
+#       reserved first — 32768 positions, or down to 4096 — and the expert
+#       cache takes the rest, the greedy text unchanged; where not even 4096
+#       positions fit beside a token's experts the load is refused, not
+#       made with a 256-position context
 #
 #  Needs python3 (PYTHON=…) with torch + transformers >= 5.17
 #  (Qwen3_5Moe), the llama.cpp source tree for its converter
@@ -91,13 +97,13 @@ if [ -z "$TOK" ]; then
     done
 fi
 
-echo "[1/7] build nurllama"
+echo "[1/8] build nurllama"
 if ! $NURL src/main.nu "$WORK/nurllama" >/dev/null 2>"$WORK/build.err"; then
     echo "FAIL: could not build nurllama:"; tail -5 "$WORK/build.err"; exit 1
 fi
 NL="$WORK/nurllama"
 
-echo "[2/7] the tiny checkpoint, through llama.cpp's converter"
+echo "[2/8] the tiny checkpoint, through llama.cpp's converter"
 HF="$WORK/hf"
 if ! "$PY" tests/qwen35moe_ref.py make "$HF" "$TOK" >"$WORK/make.log" 2>&1 || ! "$PY" tests/qwen35moe_ref.py mtp "$HF" >>"$WORK/make.log" 2>&1; then
     echo "FAIL: could not make the checkpoint:"; tail -5 "$WORK/make.log"; exit 1
@@ -161,7 +167,7 @@ parity() {
     done
 }
 
-echo "[3/7] a short prompt, a longer one, one past a prefill chunk"
+echo "[3/8] a short prompt, a longer one, one past a prefill chunk"
 SHORT="The capital of France is"
 parity "short prompt" "$SHORT" 16
 LONG="In 1905 Albert Einstein published four papers that changed physics: on the photoelectric effect, on Brownian motion, on special relativity, and on the equivalence of mass and energy. Each of them answered a question that had puzzled physicists for years. A century later, the photoelectric effect underlies every digital camera, Brownian motion is the basis of how we model diffusion in cells and markets, and special relativity is corrected for in every GPS receiver. The fourth paper gave us the most famous equation in science, and together they"
@@ -171,7 +177,7 @@ for i in 1 2 3 4 5 6 7 8 9; do BIG="$BIG Section $i. $LONG"; done
 N=$(ntok "$BIG"); [ "$N" -gt 512 ] && ok "the big prompt is $N tokens (more than one 512-position chunk)" || bad "big prompt only $N tokens"
 parity "big prompt" "$BIG" 8
 
-echo "[4/7] q8_0"
+echo "[4/8] q8_0"
 for P in "$LONG" "$BIG"; do
     "$PY" tests/qwen35moe_ref.py logits "$HF" "$("$NL" tokenize "$Q" "$P")" q8_0 > "$WORK/ref.logits" 2>/dev/null
     NURLLAMA_G8=0 "$NL" logits "$Q" "$P" > "$WORK/q8.logits"
@@ -182,7 +188,7 @@ for P in "$LONG" "$BIG"; do
     logits_close "$WORK/q8g.logits" "$WORK/ref.logits" 1e-2 && ok "q8_0 ($(ntok "$P") tokens): the default path's logits too" || bad "q8_0 default path ($(ntok "$P") tokens)"
 done
 
-echo "[5/7] the routed experts streamed through the expert cache"
+echo "[5/8] the routed experts streamed through the expert cache"
 for MX in "$M" "$Q"; do
     TAG=$(basename "$MX" .gguf)
     "$NL" logits "$MX" "$BIG" > "$WORK/whole.logits"
@@ -196,7 +202,7 @@ for MX in "$M" "$Q"; do
     done
 done
 
-echo "[6/7] more experts than 256 (Qwen3.5-397B-A17B has 512)"
+echo "[6/8] more experts than 256 (Qwen3.5-397B-A17B has 512)"
 # (the router once held 256 scores a position: past them its picks were
 # wrong — a checked kernel stores nothing out of range, and reads clamp)
 HF3="$WORK/hf300"
@@ -212,7 +218,7 @@ else
     M="$M0"; HF="$HF0"
 fi
 
-echo "[7/7] the MTP block"
+echo "[7/8] the MTP block"
 # (the block drafts on CUDA only: on a host backend it is not loaded —
 # README, *Drafts* — so there the test holds that, and the CUDA checks are
 # not run. A host backend is the one that gives NURL_GPU=cpu's device.)
@@ -288,6 +294,59 @@ else
         awk -v a="${A:-0}" 'BEGIN { exit !(a > 0.5) }' && ok "QWEN35MOE_MODEL: drafting 3, $A of them kept a step" || bad "QWEN35MOE_MODEL: only ${A:-0} drafts kept a step"
     else
         echo "  SKIP the accepting side (QWEN35MOE_MODEL=<a qwen35moe GGUF with its MTP block>)"
+    fi
+fi
+
+echo "[8/8] --ctx max on a device the experts do not fit: the context first"
+# (the context was sized with every routed expert counted on the device:
+# a model whose experts do not fit loaded with the 256-position floor, too
+# short for a chat's system prompt. Now the context is reserved first, up
+# to 32768 positions, and the expert cache takes what is left. A smaller
+# device is made of a larger one with NURLLAMA_DEVICE_MIB; the checkpoint
+# has 1.2 GB of f32 experts, a context of 65536, and ~9.5 KB a position.
+# CUDA only: a host backend sizes no context to the device.)
+if [ -z "$DEVL" ] || [ "$DEVL" = "$HOSTL" ]; then
+    echo "  SKIP (CUDA only: a host backend sizes no context to the device)"
+else
+    HFB="$WORK/hfbig"
+    if ! "$PY" tests/qwen35moe_ref.py make "$HFB" "$TOK" 64 8 2048 65536 >"$WORK/makeb.log" 2>&1 || ! "$PY" tests/qwen35moe_ref.py mtp "$HFB" >>"$WORK/makeb.log" 2>&1 \
+        || ! (cd "$LLAMA_CPP" && PYTHONPATH=gguf-py "$PY" convert_hf_to_gguf.py "$HFB" --outtype f32 --outfile "$WORK/big-f32.gguf") >"$WORK/convb.log" 2>&1; then
+        bad "could not make the big-expert checkpoint"; tail -3 "$WORK/makeb.log" "$WORK/convb.log"
+    else
+        MB="$WORK/big-f32.gguf"
+        # ctxrun <MiB, 0 = the device's own>: the greedy text to $WORK/cx.out,
+        # the load's report to $WORK/cx.err; prints the context it loaded with
+        ctxrun() {
+            NURLLAMA_DEVICE_MIB=$1 NURLLAMA_VERBOSE=1 "$NL" run "$MB" "$LONG" -n 12 --temp 0 --draft 0 --ctx max >"$WORK/cx.out" 2>"$WORK/cx.err"
+            grep -o 'context: [0-9]* positions' "$WORK/cx.err" | grep -o '[0-9]*'
+        }
+        C0=$(ctxrun 0); cp "$WORK/cx.out" "$WORK/cx0.out"
+        if [ "${C0:-0}" != 65536 ] || grep -q "routed experts:\|split: layers" "$WORK/cx.err"; then
+            echo "  SKIP (no one device with 2.5 GB free: unconstrained, context ${C0:-none}$(grep -q 'split: layers' "$WORK/cx.err" && echo ', split across devices'))"
+        else
+            ok "unconstrained: the experts whole and the model's whole context (65536)"
+            # (2000 MiB: the experts whole leave no context; 32768 positions
+            # and a cache of the rest fit)
+            C=$(ctxrun 2000)
+            XS=$(grep -o 'routed experts: [0-9]* of 512' "$WORK/cx.err" | grep -o '[0-9]* of' | grep -o '[0-9]*')
+            if [ "${C:-0}" = 32768 ] && [ "${XS:-0}" -ge 64 ] && [ "$XS" -lt 512 ]; then
+                ok "2000 MiB: context 32768, the expert cache $XS of 512 experts"
+            else bad "2000 MiB: context ${C:-none}, expert cache ${XS:-none} (want 32768, and 64-511 experts)"; tail -2 "$WORK/cx.err"; fi
+            [ -s "$WORK/cx.out" ] && cmp -s "$WORK/cx0.out" "$WORK/cx.out" && ok "2000 MiB: the greedy text is the unconstrained run's" || bad "2000 MiB: greedy text differs"
+            # (1600 MiB: less than 32768 positions beside a token's experts in
+            # every layer, more than 4096)
+            C=$(ctxrun 1600)
+            if [ "${C:-0}" -ge 4096 ] && [ "$C" -lt 32768 ] && grep -q "routed experts:" "$WORK/cx.err"; then
+                ok "1600 MiB: context $C (at least 4096), the experts streamed"
+            else bad "1600 MiB: context ${C:-none} (want 4096-32767, the experts streamed)"; tail -2 "$WORK/cx.err"; fi
+            [ -s "$WORK/cx.out" ] && cmp -s "$WORK/cx0.out" "$WORK/cx.out" && ok "1600 MiB: the greedy text is the unconstrained run's" || bad "1600 MiB: greedy text differs"
+            # (1000 MiB: not even 4096 positions beside the fewest experts a
+            # token needs — refused, not loaded with a 256-position context)
+            C=$(ctxrun 1000)
+            if [ -n "$C" ]; then bad "1000 MiB: loaded with context $C (want it refused)"; else
+                grep -q "does not hold this model's weights, a context of 4096 positions" "$WORK/cx.err" && ok "1000 MiB: refused, naming the context it needs" || bad "1000 MiB: $(tail -1 "$WORK/cx.err")"
+            fi
+        fi
     fi
 fi
 

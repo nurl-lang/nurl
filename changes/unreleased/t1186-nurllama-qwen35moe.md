@@ -28,3 +28,8 @@
   - Past 256 experts a second serial router writes the scores over its logits, and a second CUDA router gives each thread every 256th expert. Up to 256 experts the router runs the same kernels as before, so its speed there is unchanged.
   - A model routing more than 32 experts a token, or with more than 64 groups, is refused at load.
   - `tests/qwen35moe_test.sh` checks a 300-expert, top-8 checkpoint against transformers.
+- **nurllama: `--ctx max` gives a MoE whose experts do not fit a usable context** (AGORA-1186). It gave such a model 256 positions, too few for a web chat's system prompt (Qwen3.6-35B-A3B Q6_K on a 24 GB card).
+  - The context was sized with every routed expert counted on the device; the expert cache then took the memory.
+  - Now the context is reserved first, 32768 positions or the model's own, and the expert cache takes the rest. If that leaves fewer slots than a token's experts in every MoE layer, the context gives, down to 4096 positions; below that the load is refused.
+  - `nurllama serve` logs the split: `context 32768, experts SLOTS/EXPERTS on the device`.
+  - `NURLLAMA_DEVICE_MIB` sizes the context and the cache as if the device were smaller; `tests/qwen35moe_test.sh` uses it.

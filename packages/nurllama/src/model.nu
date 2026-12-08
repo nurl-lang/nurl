@@ -962,6 +962,13 @@ $ `stdlib/core/slice.nu`
 : i LM_CHUNK 512
 // the most drafts a speculative step verifies (llm_eval_argmax rows - 1)
 : i LM_MTP_MAX 3
+// "As large as the device holds" (--ctx max) for a MoE whose routed experts
+// do not all stay up beside LM_CTX_MIN positions: the context is sized
+// first, up to LM_XC_CTX positions (or the model's own), and the expert
+// cache takes what is left — at least a token's experts in every MoE layer
+// (n_expert_used of each), else the context gives down to LM_CTX_MIN.
+: i LM_XC_CTX 32768
+: i LM_CTX_MIN 4096
 
 // A fresh device block of `bytes` (whole f32 words), counted; none — and
 // `alloc_failed` set — when the device is out of memory. (A failure here
@@ -3200,6 +3207,12 @@ $ `stdlib/core/slice.nu`
         : ~ i free0 0
         : ~ i per0 0
         : ~ i res0 0
+        // (one device's MoE whose experts may go through the cache: the
+        // cache's bytes for a token's experts in every MoE layer, and for
+        // the fewest a token needs, n_expert_used)
+        : ~ b xel F
+        : ~ i xws 0
+        : ~ i xhard 0
         // (each device's bytes a position, what it keeps besides, its free
         // memory, and its GPU)
         : ~ ( Vec i ) dpp ( vec_new [i] )
@@ -3276,6 +3289,15 @@ $ `stdlib/core/slice.nu`
                             = xpb ( __lm_xc_bytes m x xn )
                             = xcache T
                         } {}
+                        // (no cache size asked for, one device: what
+                        // __lm_experts streams them through when they do
+                        // not fit whole)
+                        ? & & ! ( __lm_split m ) == xslots 0 == xmib 0 {
+                            : i ws * . m n_expert_used - . m n_layer . m first_dense
+                            = xel T
+                            = xws ( __lm_xc_bytes m x ? > ws xall xall ws )
+                            = xhard ( __lm_xc_bytes m x . m n_expert_used )
+                        } {}
                     }
                     F _ → {}
                 }
@@ -3292,9 +3314,9 @@ $ `stdlib/core/slice.nu`
             } {}
             ( vec_push [i] dpp per_pos )
             ( vec_push [i] dres + reserve xpb )
-            ( vec_push [i] dfree ( gk_mem_free . m kit ) )
+            ( vec_push [i] dfree ( __lm_mem_free m ) )
             ( vec_push [i] dphys . ( gk_gpu . m kit ) dev )
-            ? == cd 0 { = free0 ( gk_mem_free . m kit ) = per0 per_pos = res0 reserve } {}
+            ? == cd 0 { = free0 ( __lm_mem_free m ) = per0 per_pos = res0 reserve } {}
             = cd + cd 1
         }
         // the context each GPU holds: devices on one GPU (--gpus 0,0) draw
@@ -3324,6 +3346,41 @@ $ `stdlib/core/slice.nu`
             = cd + cd 1
         }
         ( __lm_dev_use m 0 )
+        // a MoE whose routed experts, whole, leave less than LM_CTX_MIN
+        // positions: they go through the expert cache (__lm_experts), and
+        // the cache is what gives — the context first, up to LM_XC_CTX, then
+        // the cache what is left (not the other way round: the experts took
+        // the memory and left the context its 256-position floor, too short
+        // for a chat's system prompt)
+        : i cmin ? < . m n_ctx LM_CTX_MIN . m n_ctx LM_CTX_MIN
+        ? & & xel == ndc 1 < fit cmin {
+            : i base - free0 res0
+            : i cws ( __lm_xc_ctx base per0 xws )
+            : ~ i c ? < cws LM_XC_CTX cws LM_XC_CTX
+            ? > c . m n_ctx { = c . m n_ctx } {}
+            // (not room for a token's experts in every layer beside
+            // LM_CTX_MIN: the fewest a token needs)
+            ? < c cmin {
+                : i chd ( __lm_xc_ctx base per0 xhard )
+                = c ? < chd cmin chd cmin
+            } {}
+            ? < c cmin {
+                : String em ( string_from `nurllama: the device does not hold this model's weights, a context of ` )
+                ( string_push_int em cmin )
+                ( string_push_str em ` positions and the fewest routed experts a token needs (` )
+                ( string_push_int em / xhard 1048576 )
+                ( string_push_str em ` MiB) — free device memory, use a smaller quantisation, or split it across devices (--gpus)` )
+                ^ ( __lm_err ( string_data em ) )
+            } {}
+            ? ( __lm_verbose ) {
+                : String xm ( string_from `[nurllama] the routed experts, whole, leave the context ` )
+                ( string_push_int xm ? < fit 0 0 fit )
+                ( string_push_str xm ` positions: the expert cache takes what is left beside ` )
+                ( string_push_int xm c )
+                ( nurl_eprintln ( string_data xm ) )
+            } {}
+            = fit c
+        } {}
         = fit * / fit 256 256
         ? < fit 256 { = fit 256 } {}
         ? < fit . m n_ctx { = . m n_ctx fit } {}
@@ -3331,7 +3388,7 @@ $ `stdlib/core/slice.nu`
         : i reserve res0
         ? ( __lm_verbose ) {
             : String fm ( string_from `[nurllama] free ` )
-            ( string_push_int fm / ( gk_mem_free . m kit ) 1048576 ) ( string_push_str fm ` MiB, reserve ` ) ( string_push_int fm / reserve 1048576 )
+            ( string_push_int fm / ( __lm_mem_free m ) 1048576 ) ( string_push_str fm ` MiB, reserve ` ) ( string_push_int fm / reserve 1048576 )
             ( string_push_str fm ` MiB, ` ) ( string_push_int fm per_pos ) ( string_push_str fm ` B a position` )
             ( nurl_eprintln ( string_data fm ) )
             : String cm ( string_from `[nurllama] context: ` )
@@ -3753,6 +3810,21 @@ $ `stdlib/core/slice.nu`
     ^ r
 }
 
+// The routed experts the expert cache holds on the device, and how many
+// there are (MoE layers × experts); 0 slots when they are up whole (or the
+// model has none).
+@ llm_expert_slots Llm h → i {
+    : ~ i r 0
+    ( __lm_with h \ inout LlmImpl m → v { = r ? . . m xc on . . m xc slots 0 } )
+    ^ r
+}
+
+@ llm_expert_count Llm h → i {
+    : ~ i r 0
+    ( __lm_with h \ inout LlmImpl m → v { = r ? > . m n_expert 0 * - . m n_layer . m first_dense . m n_expert 0 } )
+    ^ r
+}
+
 // Does the model read images (a Qwen-VL language model: M-RoPE's sections)?
 // T when the model whose metadata is `gg` reads image rows (M-RoPE's
 // sections given: qwen35, qwen35moe, qwen4exp) — llm_media_ok before it
@@ -4070,6 +4142,19 @@ $ `stdlib/core/slice.nu`
     ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) }
 }
 
+// The device memory free for the model: the device's, or — under
+// NURLLAMA_DEVICE_MIB (tests: a smaller device on a large one) — what that
+// many MiB leave beside what the model holds, whichever is less.
+@ __lm_mem_free inout LlmImpl m → i {
+    : i fr ( gk_mem_free . m kit )
+    : i cap ( __lm_env_int `NURLLAMA_DEVICE_MIB` 0 )
+    ? == cap 0 { ^ fr } {}
+    // (at least a byte: 0 is a backend that cannot say, to __lm_experts)
+    : ~ i left - * cap 1048576 . m dev_bytes
+    ? < left 1 { = left 1 } {}
+    ^ ? < left fr left fr
+}
+
 @ __lm_env_int s name i def → i {
     ?? ( env_get name ) {
         T v → {
@@ -4191,6 +4276,16 @@ $ `stdlib/core/slice.nu`
     ^ n
 }
 
+// The context positions, `per_pos` bytes each, that `base` bytes hold
+// beside an expert cache of `need` bytes: __lm_experts gives the cache what
+// is free when it runs less a tenth of it, at least 512 MiB, so that much
+// has to be left over the cache (≤ 0: none).
+@ __lm_xc_ctx i base i per_pos i need → i {
+    : i left ? > + need 536870912 / * need 10 9 + need 536870912 / * need 10 9
+    ? <= per_pos 0 { ^ ? >= base left 4611686018427387904 0 } {}
+    ^ / - base left per_pos
+}
+
 // The device bytes __lm_experts allocates for a cache of `slots`: the
 // slots' pools, EXL3's scale pools, the staging buffer and EXL3's decode
 // scratch, each a block as __lm_block rounds it.
@@ -4225,7 +4320,7 @@ $ `stdlib/core/slice.nu`
     = . m xp_rstride ? fused * 2 . m moe_ff . m moe_ff
     : i per ( __lm_xc_per x )
     : i all * nmoe ne
-    : i free ( gk_mem_free . m kit )
+    : i free ( __lm_mem_free m )
     : i margin ? > / free 10 536870912 / free 10 536870912
     // (less a vision tower's reserve, llm_set_reserve: it goes on this
     // device after the model)

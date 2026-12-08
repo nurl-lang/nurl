@@ -496,7 +496,14 @@ $ hub dir fiore-lab/GLM-5.3-EXL3-Experts-3bit     # the routed experts, 3 bits
 $ nurllama run <Base directory> "…" --weights <Experts directory>
 ```
 
-The cache takes what is free once the rest is up (less a margin);
+The cache takes what is free once the rest is up (less a margin) — the
+context included: under `--ctx max` (`"ctx": -1` in `nurllama start`'s
+config), a model whose experts, whole, would leave less than 4096
+positions has its context reserved first, 32768 positions (or the
+model's own, if smaller), and the cache gets the rest; where that leaves
+too few slots, the context gives, down to 4096, and below that the load
+is refused. `nurllama serve` logs the split: `context 32768, experts
+SLOTS/EXPERTS on the device`.
 `NURLLAMA_EXPERT_CACHE` (MiB) or `NURLLAMA_EXPERT_SLOTS` (experts) sets it,
 and `NURLLAMA_VERBOSE=1` / `NURLLAMA_PROF=1` report it — slots, loads,
 hits, and the bytes and time read. `tests/expert_stream_test.sh` holds every
@@ -608,6 +615,7 @@ which is what `tests/vision_test.sh` compares with HF transformers.
 | `NURLLAMA_VERBOSE=1` | report device memory at load (and the expert cache) |
 | `NURLLAMA_EXPERT_CACHE=MiB` | stream a MoE's routed experts through a device cache of this size |
 | `NURLLAMA_EXPERT_SLOTS=N` | …or of N experts (by default: only when they do not fit) |
+| `NURLLAMA_DEVICE_MIB=N` | size the context and the expert cache as if the device had N MiB (tests) |
 | `NURLLAMA_DEQUANT=host` | force the f32 reference path (debugging) |
 | `NURLLAMA_MMPROJ=FILE` | the vision projector to load with the model (`off`: none; default: found beside the model or in hub's cache) |
 | `--mtp FILE` | a Qwen4 model's MTP file (`off`: none; default: found beside the model, pulled with it or in hub's cache); `NURLLAMA_MTP=0` turns any MTP block off |

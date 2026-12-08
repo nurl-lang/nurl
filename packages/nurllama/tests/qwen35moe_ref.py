@@ -19,7 +19,7 @@
 # changes the output.
 #
 # usage:
-#   qwen35moe_ref.py make <outdir> <tokenizer-dir> [<experts> <top-k>]
+#   qwen35moe_ref.py make <outdir> <tokenizer-dir> [<experts> <top-k> [<expert-ff> [<context>]]]
 #                                                   write the HF checkpoint
 #                                                   (16 experts, 4 a token)
 #   qwen35moe_ref.py mtp <outdir>                   give it an MTP block
@@ -40,7 +40,7 @@ import sys
 import torch
 
 
-def make(outdir, tokdir, n_exp=16, top_k=4):
+def make(outdir, tokdir, n_exp=16, top_k=4, moe_ff=64, max_pos=4096):
     from transformers import Qwen3_5MoeTextConfig, Qwen3_5MoeForCausalLM
     torch.manual_seed(3535)
     cfg = Qwen3_5MoeTextConfig(
@@ -55,7 +55,7 @@ def make(outdir, tokdir, n_exp=16, top_k=4):
         linear_value_head_dim=128,
         linear_num_key_heads=2,
         linear_num_value_heads=4,
-        moe_intermediate_size=64,
+        moe_intermediate_size=moe_ff,
         shared_expert_intermediate_size=48,
         num_experts=n_exp,
         num_experts_per_tok=top_k,
@@ -63,7 +63,7 @@ def make(outdir, tokdir, n_exp=16, top_k=4):
         bos_token_id=248044,
         rope_parameters={"rope_type": "default", "rope_theta": 10_000_000.0, "partial_rotary_factor": 0.25,
                          "mrope_section": [2, 1, 1], "mrope_interleaved": True},
-        max_position_embeddings=4096,
+        max_position_embeddings=max_pos,
         tie_word_embeddings=False,
     )
     m = Qwen3_5MoeForCausalLM(cfg).to(torch.float32)
@@ -226,7 +226,7 @@ def mtp_logits(m, hfdir, ids):
 def main():
     cmd = sys.argv[1]
     if cmd == "make":
-        make(sys.argv[2], sys.argv[3], *[int(a) for a in sys.argv[4:6]])
+        make(sys.argv[2], sys.argv[3], *[int(a) for a in sys.argv[4:8]])
         return
     if cmd == "mtp":
         add_mtp(sys.argv[2])
