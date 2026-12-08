@@ -102,7 +102,7 @@ formal/
                    C/Complete.lean, C/Complete3.lean;
                    C16: which functions a program's runs can enter, N.cap, C/Caps.lean,
                    C/Caps3.lean, on A2/Reach.lean and A3/Reach.lean)
-  B.lean, B/       phase B: the unsafe base against the rules' types (B1: `Vec`, B2: `String`, B3: `rcbox`, B4: `HashMap`, B5: `Arc`, B6: `Channel`, B7: cycle collection, B8: sizes, B9: `Rc`, B10: the library-boundary summary table `B/Summaries.lean` + generated `B/SUMMARIES.md`: 24 rows that hold a refinement to the A2 step (`B.Refines`, `B/Sim.lean`), 24 assumed; AGORA-1072; B11: a caller's closure that panics part-way, `B/Callback.lean` and `B/BTree.lean`; B12: payload offsets and access alignment, `B/Layout.lean`)
+  B.lean, B/       phase B: the unsafe base against the rules' types (B1: `Vec`, B2: `String`, B3: `rcbox`, B4: `HashMap`, B5: `Arc`, B6: `Channel`, B7: cycle collection, B8: sizes, B9: `Rc`, B10: the library-boundary summary table `B/Summaries.lean` + generated `B/SUMMARIES.md`: 26 rows that hold a refinement to the A2 step (`B.Refines`, `B/Sim.lean`), 43 assumed; AGORA-1072; B11: a caller's closure that panics part-way, `B/Callback.lean` and `B/BTree.lean`; B12: payload offsets and access alignment, `B/Layout.lean`)
   D.lean, D/       phase D: LLVM drop-path validation (D2: `D/Drops.lean` single-path model; D3: `D/Path.lean` CFG + panic-journal + read/sink/borrow checker `D.checkCFGs_sound`; D4: `D/Tie.lean` per-operation lemmas relating the path model to A2's frame/scope-end/panic semantics)
   F.lean, F/       the functional model (AGORA-1022): the operator table (`F/Ops.lean`), value
                    expressions over A2's store (`F/Expr.lean`), structs and options
@@ -447,8 +447,8 @@ hand.
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (483) | 40 (8.3 %) | 0 (0.0 %) | 58 (12.0 %) | 0 (0.0 %) | 71 (14.7 %) | 314 (65.0 %) | 0 (0.0 %) |
-| by lines (7994) | 573 (7.2 %) | 0 (0.0 %) | 838 (10.5 %) | 0 (0.0 %) | 519 (6.5 %) | 6064 (75.9 %) | 0 (0.0 %) |
+| by count (483) | 89 (18.4 %) | 0 (0.0 %) | 17 (3.5 %) | 0 (0.0 %) | 71 (14.7 %) | 306 (63.4 %) | 0 (0.0 %) |
+| by lines (7996) | 1532 (19.2 %) | 0 (0.0 %) | 174 (2.2 %) | 0 (0.0 %) | 519 (6.5 %) | 5771 (72.2 %) | 0 (0.0 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
@@ -458,7 +458,6 @@ hand.
 | 15 | 399 | `type %Shared__TcpConnImpl: a raw string held in a field of the standard library's type` | `distributed_map.cert run_worker` |
 | 9 | 172 | `closure type { i1 (…)*, i8* }: a raw string argument or result` | `dict_coder.cert make_eq` |
 | 8 | 183 | `type %Shared__TcpListenerImpl: a raw string held in a field of the standard library's type` | `async_http_server.cert main` |
-| 6 | 187 | `call of canvas_sleep, not in the program` | `audio_tone.cert main` |
 | 6 | 110 | `call of env_arg, not in the program` | `cluster_rpc.cert main` |
 | 6 | 167 | `type %Shared__RegexImpl: a raw string held in a field of the standard library's type` | `find.cert __closure_5` |
 | 5 | 73 | `call of string_push_int, not in the program` | `dchannel.cert print_kv` |
@@ -472,12 +471,15 @@ hand.
 | 3 | 93 | `call of parse_err_msg, not in the program` | `json_basic.cert show_err` |
 | 3 | 58 | `call of slice_of_str, not in the program` | `jira_manager.cert __jira_ieq__fp45` |
 | 3 | 27 | `closure type { { %HttpResponse (…)*, i8* } (…)*, i8* }: a nested or pointer type` | `h3_server.cert __httpapp_banner__fp81` |
-| 3 | 138 | `type %Shared__HpResult: a raw string held in a field of the standard library's type` | `http_basic.cert main` |
+| 3 | 140 | `type %Shared__HpResult: a raw string held in a field of the standard library's type` | `http_basic.cert main` |
 | 3 | 91 | `type %Shared__RouteImpl: a raw string held in a field of the standard library's type` | `async_http_server.cert __closure_23` |
 | 3 | 37 | `type %Shared__TransportImpl: a raw string held in a field of the standard library's type` | `membership.cert send_msg` |
 | 2 | 4 | `a capture of type %Vec__String` | `find.cert __closure_3` |
 | 2 | 28 | `a closure inside a value (…)` | `mcp_echo_server.cert main` |
-| 92 | 1696 | 72 other reasons | |
+| 2 | 44 | `call of eq_int, not in the program` | `dict_coder.cert __closure_7` |
+| 88 | 1544 | 70 other reasons | |
+
+Certified on Linux.
 
 ### tests
 

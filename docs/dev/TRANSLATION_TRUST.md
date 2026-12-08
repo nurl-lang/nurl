@@ -1536,6 +1536,38 @@ A program that calls `thread_spawn_owned` is translated for A3 and gets
   `nurl_print` as its construct outside the subset; it now uses raw text
   assigned from another binding (`= x a`), which is.
 
+## The host's canvas and audio calls (AGORA-1187)
+
+- The canvas and audio programs of `examples/` were certified only
+  conditionally: their `main` called `canvas_open`, `canvas_sleep`,
+  `canvas_present` and the audio reads, which are library functions with
+  no construct, so `main` was assumed and every other function only
+  `conditional`. These calls are now constructs, in the translator
+  (`__intrinsic_`: `__host_num`, `__host_vec_read`) and in `C.Elab.intrP`
+  (`intrHostP`: `hostNumB`, `numReadsS`, `textOutP`), rule for rule:
+  - `canvas_sleep`, `canvas_should_close`, `canvas_close`,
+    `canvas_mouse_x`, `canvas_mouse_y`, `canvas_mouse_btn`, `audio_level`,
+    `audio_bin`, `audio_bin_count`, `audio_peak_bin`, `audio_centroid`,
+    `audio_freq_of`, `audio_sample_rate`, `audio_is_silent`,
+    `audio_ready`, `audio_out_open`: numbers in, a number or nothing out.
+    Each is the read of each number it is handed, in order (a literal:
+    nothing), then a number the model does not track (`.expr .any`);
+  - `canvas_open`: its two numbers read, then a panic or nothing
+    (`.ite .any .skip .panic`: the window cannot be opened, before anything
+    changes), then a fresh `Vec` of numbers (`.new .int`, whose elements
+    A2.NewEls leaves free);
+  - `canvas_present`, `audio_out_push`: as `nurl_println`, the read of the
+    `Vec` lent for the call (its length). The host reads the buffer during
+    the call and keeps nothing (`stdlib/ext/canvas.nu`, `audio_out.nu`).
+- **The library boundary.** Each has a row in `B.summaryTable`,
+  `assumed` (the C runtime's window and audio device), with its A2 form;
+  `formal/Check.lean` keeps the table and the names one list.
+- **Fail closed.** A call of one with another operand count is no
+  construct (`unsupported`; `elabIR`: `none`).
+- **Cost.** Two families, `canv` and `audi` (`intrinsicFam`): a call of
+  another name pays two more comparisons of numbers and reads no byte of
+  these names.
+
 ## Code the binary runs that no statement of the core IR shows (AGORA-1068)
 
 The term's entry is a call of `main` from the empty store, and a function

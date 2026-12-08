@@ -88,7 +88,7 @@ This file:
      `chan_recv__`, `chan_try_recv__`, `chan_close__`.
 2. Publishes the machine-readable `B.summaryTable` covering every library
    call of `C.Elab`'s subset, the runtime's read-only calls among them
-   (26 `proved`, 24 `assumed`).
+   (26 `proved`, 43 `assumed`).
    `formal/Check.lean` proves by kernel reduction that every entry in
    `C.Elab.intrinsicExact` and `C.Elab.intrinsicPrefix` has a row in
    `B.summaryTable` and every row is one of them, so adding a new trusted
@@ -2686,7 +2686,46 @@ def summaryTable : List SummaryRow := [
   ⟨"nurl_str_cat4", false, "(.letv x (.new .int) rest) [reads its four args]", "—", .assumed,
     "stdlib/core/string.nu over the C runtime: fresh string concatenation", .assumed⟩,
   ⟨"nurl_strdup", false, "(.letv x (.new .int) rest) [reads its arg]", "—", .assumed,
-    "C runtime fresh copy of a NUL-terminated text (stdlib/runtime.c)", .assumed⟩
+    "C runtime fresh copy of a NUL-terminated text (stdlib/runtime.c)", .assumed⟩,
+  -- The host's canvas and audio calls (19 assumed, AGORA-1187)
+  ⟨"canvas_sleep", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "stdlib/ext/canvas.nu over the C runtime's host device: sleeps for its number of milliseconds; numbers in, a number or nothing out, nothing of the program's memory handed over", .assumed⟩,
+  ⟨"canvas_should_close", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "stdlib/ext/canvas.nu over the C runtime's host device: reads the window's close flag; numbers in, a number or nothing out, nothing of the program's memory handed over", .assumed⟩,
+  ⟨"canvas_close", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "stdlib/ext/canvas.nu over the C runtime's host device: closes the window; numbers in, a number or nothing out, nothing of the program's memory handed over", .assumed⟩,
+  ⟨"canvas_mouse_x", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "stdlib/ext/canvas.nu over the C runtime's host device: reads the pointer's column; numbers in, a number or nothing out, nothing of the program's memory handed over", .assumed⟩,
+  ⟨"canvas_mouse_y", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "stdlib/ext/canvas.nu over the C runtime's host device: reads the pointer's row; numbers in, a number or nothing out, nothing of the program's memory handed over", .assumed⟩,
+  ⟨"canvas_mouse_btn", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "stdlib/ext/canvas.nu over the C runtime's host device: reads the pointer's button; numbers in, a number or nothing out, nothing of the program's memory handed over", .assumed⟩,
+  ⟨"audio_level", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "stdlib/ext/audio.nu over the C runtime's host device: reads the input level; numbers in, a number or nothing out, nothing of the program's memory handed over", .assumed⟩,
+  ⟨"audio_bin", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "stdlib/ext/audio.nu over the C runtime's host device: reads one spectrum bin; numbers in, a number or nothing out, nothing of the program's memory handed over", .assumed⟩,
+  ⟨"audio_bin_count", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "stdlib/ext/audio.nu over the C runtime's host device: reads the number of bins; numbers in, a number or nothing out, nothing of the program's memory handed over", .assumed⟩,
+  ⟨"audio_peak_bin", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "stdlib/ext/audio.nu over the C runtime's host device: reads the loudest bin; numbers in, a number or nothing out, nothing of the program's memory handed over", .assumed⟩,
+  ⟨"audio_centroid", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "stdlib/ext/audio.nu over the C runtime's host device: reads the spectral centroid; numbers in, a number or nothing out, nothing of the program's memory handed over", .assumed⟩,
+  ⟨"audio_freq_of", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "stdlib/ext/audio.nu over the C runtime's host device: reads a bin's frequency; numbers in, a number or nothing out, nothing of the program's memory handed over", .assumed⟩,
+  ⟨"audio_sample_rate", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "stdlib/ext/audio.nu over the C runtime's host device: reads the sample rate; numbers in, a number or nothing out, nothing of the program's memory handed over", .assumed⟩,
+  ⟨"audio_is_silent", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "stdlib/ext/audio.nu over the C runtime's host device: reads whether the input is below a level; numbers in, a number or nothing out, nothing of the program's memory handed over", .assumed⟩,
+  ⟨"audio_ready", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "stdlib/ext/audio.nu over the C runtime's host device: reads whether the input is open; numbers in, a number or nothing out, nothing of the program's memory handed over", .assumed⟩,
+  ⟨"audio_out_open", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "stdlib/ext/audio_out.nu over the C runtime's host device: opens the output device; numbers in, a number or nothing out, nothing of the program's memory handed over", .assumed⟩,
+  ⟨"canvas_open", false, "(.seq (.ite .any .skip .panic) (.letv x (.new .int) rest)) [reads its numbers]", "—", .assumed,
+    "stdlib/ext/canvas.nu over the C runtime's window: a fresh Vec of the window's pixels (A2.NewEls), or a panic before anything changes when the window cannot be opened", .assumed⟩,
+  ⟨"canvas_present", false, "(.letv _ (.expr (.len v)) rest)", "—", .assumed,
+    "stdlib/ext/canvas.nu over the C runtime's host device: reads the Vec it is lent, for the call alone (the host keeps nothing)", .assumed⟩,
+  ⟨"audio_out_push", false, "(.letv _ (.expr (.len v)) rest)", "—", .assumed,
+    "stdlib/ext/audio_out.nu over the C runtime's host device: reads the Vec it is lent, for the call alone (the host keeps nothing)", .assumed⟩
 ]
 
 end B

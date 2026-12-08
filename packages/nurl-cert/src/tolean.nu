@@ -2945,6 +2945,29 @@ $ `coreir.nu`
     ^ | | | ( __eq f `nurl_println_int` ) ( __eq f `nurl_print_int` ) ( __eq f `nurl_eprint_int` ) ( __eq f `nurl_eprintln_int` )
 }
 
+// The host's canvas and audio calls (AGORA-1187: stdlib/ext/canvas.nu,
+// audio.nu, audio_out.nu, each over the C runtime's canvas or audio
+// device): numbers in, a number or nothing out. Each is the reads of its
+// numbers and a number the model does not track; nothing of the
+// program's memory is handed to the host (B.summaryTable). Its operand
+// count; -1: none of them.
+@ __host_num s f → i {
+    ? | | | | | ( __eq f `canvas_should_close` ) ( __eq f `canvas_close` ) ( __eq f `canvas_mouse_x` )
+    ( __eq f `canvas_mouse_y` ) ( __eq f `canvas_mouse_btn` ) ( __eq f `audio_level` ) { ^ 0 } {}
+    ? | | | | ( __eq f `audio_bin_count` ) ( __eq f `audio_peak_bin` ) ( __eq f `audio_centroid` )
+    ( __eq f `audio_sample_rate` ) ( __eq f `audio_ready` ) { ^ 0 } {}
+    ? | | | ( __eq f `canvas_sleep` ) ( __eq f `audio_bin` ) ( __eq f `audio_freq_of` ) ( __eq f `audio_is_silent` ) { ^ 1 } {}
+    ? ( __eq f `audio_out_open` ) { ^ 2 } {}
+    ^ -1
+}
+
+// A framebuffer or a block of samples handed to the host for the call
+// alone (canvas_present, audio_out_push): the Vec's length read, checked
+// live, as a text written out is; the host keeps nothing.
+@ __host_vec_read s f → b {
+    ^ | ( __eq f `canvas_present` ) ( __eq f `audio_out_push` )
+}
+
 // Two texts compared or searched: a number answered.
 @ __rt_text_cmp s f → b {
     ^ | | | | ( __eq f `nurl_str_eq` ) ( __eq f `nurl_str_cmp` ) ( __eq f `nurl_str_starts` ) ( __eq f `nurl_str_ends` ) ( __eq f `nurl_str_find` )
@@ -3202,7 +3225,7 @@ $ `coreir.nu`
         : String o \ ( __operand0 m t ( __opw m t r off 3 n 0 ) )
         ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns y ) ) ( string_data o ) rest ) )
     } {}
-    ? & & ( __rt_text_out f ) == n 1 == x ( __nil ) {
+    ? & & | ( __rt_text_out f ) ( __host_vec_read f ) == n 1 == x ( __nil ) {
         // it reads its argument: the read checked live
         ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ @ !String String { T ( string_from rest ) } } {}
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
@@ -3272,6 +3295,39 @@ $ `coreir.nu`
         // the runtime's counters: a number the model does not track
         ? == x ( __nil ) { ^ ( __ok ( string_from rest ) ) } {}
         ^ ( __ok ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest ) )
+    } {}
+    ? | == n ( __host_num f ) & ( __eq f `canvas_open` ) == n 2 {
+        // (AGORA-1187) a host call: the reads of its numbers, in order, then
+        // a number the model does not track; canvas_open's a fresh Vec of
+        // numbers (A2.NewEls: any), after a panic it may make first (the
+        // window not opened: nothing changed yet)
+        : b op ( __eq f `canvas_open` )
+        ? op { = x ( __xf t x ) } {}
+        : ( Vec String ) ys ( vec_new [String] )
+        : ( Vec String ) es ( vec_new [String] )
+        : ~ i j 0
+        ~ < j n {
+            : s o ( __opw m t r off 3 n j )
+            ? ! ( __isc o ) {
+                : i y ( __fresh t )
+                : String e \ ( __operand0 m t o )
+                ( vec_push [String] ys ( __ns y ) )
+                ( vec_push [String] es e )
+            } {}
+            = j + j 1
+        }
+        : ~ String st ( string_new )
+        ? op {
+            = st ( __f2 `(.seq (.ite .any .skip .panic) (.letv % (.new .int) %))` ( string_data ( __ns x ) ) rest )
+        } {
+            = st ? == x ( __nil ) ( string_from rest ) ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest )
+        }
+        : ~ i k - ( vec_len [String] ys ) 1
+        ~ >= k 0 {
+            = st ( __f3 `(.letv % (.expr %) %)` ( string_data ( vec_at [String] ys k ) ) ( string_data ( vec_at [String] es k ) ) ( string_data st ) )
+            = k - k 1
+        }
+        ^ ( __ok st )
     } {}
     ? & ( __eq f `nurl_str_int` ) == n 1 {
         // a number's digits: a fresh string, the number read first
@@ -6141,6 +6197,7 @@ $ `coreir.nu`
     ? | | | | ( __sw f `slice_from_vec__` ) ( __sw f `slice_len__` ) ( __sw f `chan_new__` )
     ( __sw f `Channel_share__` ) ( __sw f `chan_send__` ) { ^ T } {}
     ? | | ( __sw f `chan_recv__` ) ( __sw f `chan_try_recv__` ) ( __sw f `chan_close__` ) { ^ T } {}
+    ? | | >= ( __host_num f ) 0 ( __host_vec_read f ) ( __eq f `canvas_open` ) { ^ T } {}
     ^ | ( __eq f `thread_join` ) ( __eq f `slice_byte` )
 }
 

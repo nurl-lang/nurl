@@ -316,6 +316,37 @@ printf '@ vec_push__mine i q → i { ^ + q 1 }\n\n@ main → i {\n    ^ 0\n}\n' 
 "$NURLC" --emit-core "$TMP/own3.nu" > "$TMP/own3.core" 2> /dev/null || bad "own3: nurlc --emit-core"
 expect_unsupported "a program's own vec_push__mine, never called" "$TMP/own3.core" "a function of the program named like the library call vec_push__mine"
 
+echo "== 1a2. the host's canvas and audio calls (AGORA-1187)"
+# The host's calls are the reads they make: a number read, an untracked
+# number answered; canvas_open a panic or nothing, then a fresh Vec;
+# canvas_present the read of the Vec it is lent.
+cat > "$TMP/host.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/ext/canvas.nu`
+$ `stdlib/ext/audio.nu`
+@ main → i {
+    : ( Vec i ) fb ( canvas_open 4 3 )
+    : i mx ( canvas_mouse_x )
+    ( canvas_sleep mx )
+    ? ( audio_is_silent 5 ) { ( canvas_close ) } {}
+    ( canvas_present fb )
+    ^ 0
+}
+NU
+"$NURLC" --emit-core "$TMP/host.nu" > "$TMP/host.core" 2> /dev/null || bad "host: nurlc --emit-core"
+rc=$(tl "$TMP/host.core")
+if [ "$rc" = 0 ] && grep -q '(\.seq (\.ite \.any \.skip \.panic) (\.letv [0-9]* (\.new \.int)' "$TMP/out" \
+    && grep -q '(\.expr \.any)' "$TMP/out" && grep -q '(\.expr (\.len ' "$TMP/out"; then
+    ok "a program that opens a window, sleeps and presents translates, main whole"
+else bad "a program that opens a window, sleeps and presents translates (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3; fi
+# Another operand count: no construct, refused.
+awk '/^fn\tmain\t/{m=1} m && /^eval call canvas_sleep 1 / && !d {print "eval call canvas_sleep 2 " $5 " " $5; d=1; next} {print}' \
+    "$TMP/host.core" > "$TMP/host2.core"
+expect_unsupported "canvas_sleep of two operands" "$TMP/host2.core" "call of canvas_sleep, not in the program"
+awk '/^fn\tmain\t/{m=1} m && /^let [0-9]* call canvas_open 2 / && !d {$5 = "1"; NF = 6; print; d=1; next} {print}' \
+    "$TMP/host.core" > "$TMP/host3.core"
+expect_unsupported "canvas_open of one operand" "$TMP/host3.core" "call of canvas_open, not in the program"
+
 echo "== 1b. threads (A3)"
 # A program that spawns (`thread_spawn_owned`) is translated for A3: the
 # closure of class `send`, a spawn wrapper, `def spawns`, the claim

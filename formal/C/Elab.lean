@@ -1091,6 +1091,43 @@ def strCat4B : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 95, 99, 97, 1
 def strdupB : List Nat := [110, 117, 114, 108, 95, 115, 116, 114, 100, 117, 112]
 def textCmpB : List (List Nat) := [strEqB, strCmpB, strStartsB, strEndsB, strFindB]
 
+/-! #### The host's canvas and audio calls (AGORA-1187)
+
+`stdlib/ext/canvas.nu`, `audio.nu` and `audio_out.nu` over the C runtime's
+window and audio device (`__host_num`, `__host_vec_read` in the
+translator). Numbers in, a number or nothing out: the reads of its numbers,
+then a number the model does not track (`hostNumB`). `canvas_open`: a fresh
+`Vec` of numbers, after a panic it may make before anything changes.
+`canvas_present`, `audio_out_push`: the `Vec` handed for the call alone,
+its length read (`textOutP`). -/
+
+def canvasOpenB : List Nat := [99, 97, 110, 118, 97, 115, 95, 111, 112, 101, 110]
+def canvasPresentB : List Nat := [99, 97, 110, 118, 97, 115, 95, 112, 114, 101, 115, 101, 110, 116]
+def canvasSleepB : List Nat := [99, 97, 110, 118, 97, 115, 95, 115, 108, 101, 101, 112]
+def canvasShouldCloseB : List Nat := [99, 97, 110, 118, 97, 115, 95, 115, 104, 111, 117, 108, 100, 95, 99, 108, 111, 115, 101]
+def canvasCloseB : List Nat := [99, 97, 110, 118, 97, 115, 95, 99, 108, 111, 115, 101]
+def canvasMouseXB : List Nat := [99, 97, 110, 118, 97, 115, 95, 109, 111, 117, 115, 101, 95, 120]
+def canvasMouseYB : List Nat := [99, 97, 110, 118, 97, 115, 95, 109, 111, 117, 115, 101, 95, 121]
+def canvasMouseBtnB : List Nat := [99, 97, 110, 118, 97, 115, 95, 109, 111, 117, 115, 101, 95, 98, 116, 110]
+def audioLevelB : List Nat := [97, 117, 100, 105, 111, 95, 108, 101, 118, 101, 108]
+def audioBinB : List Nat := [97, 117, 100, 105, 111, 95, 98, 105, 110]
+def audioBinCountB : List Nat := [97, 117, 100, 105, 111, 95, 98, 105, 110, 95, 99, 111, 117, 110, 116]
+def audioPeakBinB : List Nat := [97, 117, 100, 105, 111, 95, 112, 101, 97, 107, 95, 98, 105, 110]
+def audioCentroidB : List Nat := [97, 117, 100, 105, 111, 95, 99, 101, 110, 116, 114, 111, 105, 100]
+def audioFreqOfB : List Nat := [97, 117, 100, 105, 111, 95, 102, 114, 101, 113, 95, 111, 102]
+def audioSampleRateB : List Nat := [97, 117, 100, 105, 111, 95, 115, 97, 109, 112, 108, 101, 95, 114, 97, 116, 101]
+def audioIsSilentB : List Nat := [97, 117, 100, 105, 111, 95, 105, 115, 95, 115, 105, 108, 101, 110, 116]
+def audioReadyB : List Nat := [97, 117, 100, 105, 111, 95, 114, 101, 97, 100, 121]
+def audioOutOpenB : List Nat := [97, 117, 100, 105, 111, 95, 111, 117, 116, 95, 111, 112, 101, 110]
+def audioOutPushB : List Nat := [97, 117, 100, 105, 111, 95, 111, 117, 116, 95, 112, 117, 115, 104]
+/-- The numeric host calls and their operand counts (a call of one with
+    another count is no construct). -/
+def hostNumB : List (List Nat × Nat) := [(canvasSleepB, 1), (canvasShouldCloseB, 0),
+  (canvasCloseB, 0), (canvasMouseXB, 0), (canvasMouseYB, 0), (canvasMouseBtnB, 0),
+  (audioLevelB, 0), (audioBinB, 1), (audioBinCountB, 0), (audioPeakBinB, 0), (audioCentroidB, 0),
+  (audioFreqOfB, 1), (audioSampleRateB, 0), (audioIsSilentB, 1), (audioReadyB, 0),
+  (audioOutOpenB, 2)]
+
 /-! #### Channels (step 9)
 
 A `Channel T` (`%Channel__T`) is A2's lock share whose payload is its queue
@@ -1119,9 +1156,9 @@ Standard-library calls the translator makes A2 constructs of
 (`__intrinsic_`): a function of the program of such a name, or with such a
 prefix, is refused. The names are kept by family: the first four bytes of
 a family's names, as the number they are in a word (its low 32 bits;
-`vec_`, `nurl`, `stri`, `slic`, `chan`, `Chan`, `thre`), then the family's
+`vec_`, `nurl`, `stri`, `slic`, `chan`, `Chan`, `thre`, `canv`, `audi`), then the family's
 exact names and its prefixes. A call's name is asked for its family first,
-by one remainder and at most seven comparisons of numbers, and its bytes
+by one remainder and at most nine comparisons of numbers, and its bytes
 are read only against that family's names: a call of a function of the
 program's own, which most calls are, reads no byte, and a `vec_…` call
 none of the `nurl_…` names. Inside a family the names the list had before
@@ -1140,7 +1177,11 @@ def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
   (0x63696c73, [sliceByteB], [sliceFromVecB, sliceLenB]),
   (0x6e616863, [], [chanSendB, chanRecvB, chanNewB, chanTryRecvB, chanCloseB]),
   (0x6e616843, [], [chanShareB]),
-  (0x65726874, [threadJoinB, threadSpawnB], [])]
+  (0x65726874, [threadJoinB, threadSpawnB], []),
+  (0x766e6163, [canvasOpenB, canvasPresentB, canvasSleepB, canvasShouldCloseB, canvasCloseB,
+    canvasMouseXB, canvasMouseYB, canvasMouseBtnB], []),
+  (0x69647561, [audioLevelB, audioBinB, audioBinCountB, audioPeakBinB, audioCentroidB,
+    audioFreqOfB, audioSampleRateB, audioIsSilentB, audioReadyB, audioOutOpenB, audioOutPushB], [])]
 
 /-- The exact names, and the prefixes, of every family. -/
 def intrinsicExact : List (List Nat) := intrinsicFam.flatMap (·.2.1)
@@ -1153,7 +1194,7 @@ def lo4 : List Nat → Nat
 
 /-- The families' keys are their names' first four bytes, and the two
     lists are the names `__intrinsic_` tests. -/
-example : intrinsicFam.map (·.1) = ["vec_", "nurl", "stri", "slic", "chan", "Chan", "thre"].map
+example : intrinsicFam.map (·.1) = ["vec_", "nurl", "stri", "slic", "chan", "Chan", "thre", "canv", "audi"].map
     (fun w => lo4 (bytesOf w)) := by decide +kernel
 example : intrinsicExact = [
     "nurl_println", "nurl_println_int", "nurl_str_cat", "nurl_str_len", "nurl_print",
@@ -1161,7 +1202,11 @@ example : intrinsicExact = [
     "nurl_str_to_int", "nurl_str_cmp", "nurl_str_starts", "nurl_str_ends", "nurl_str_find",
     "nurl_str_cat3", "nurl_str_cat4", "nurl_strdup", "nurl_eprint_int", "nurl_eprintln_int",
     "nurl_free_count", "nurl_alloc_count", "string_data", "string_from", "string_len",
-    "string_push_str", "string_push_char", "string_free", "slice_byte", "thread_join", "thread_spawn_owned"].map bytesOf := by
+    "string_push_str", "string_push_char", "string_free", "slice_byte", "thread_join", "thread_spawn_owned",
+    "canvas_open", "canvas_present", "canvas_sleep", "canvas_should_close", "canvas_close",
+    "canvas_mouse_x", "canvas_mouse_y", "canvas_mouse_btn", "audio_level", "audio_bin",
+    "audio_bin_count", "audio_peak_bin", "audio_centroid", "audio_freq_of", "audio_sample_rate",
+    "audio_is_silent", "audio_ready", "audio_out_open", "audio_out_push"].map bytesOf := by
   decide +kernel
 example : intrinsicPrefix = [
     "vec_push__", "vec_len__", "vec_at__", "vec_new__", "vec_free__", "vec_clear__",
@@ -3512,6 +3557,32 @@ def intrThreadP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt)
     | _ => M.fail
   else M.fail
 
+/-- (AGORA-1187) The reads of a host call's numbers, in order (a literal:
+    nothing), each into a fresh variable, around `st`. -/
+def numReadsS (c : Ctx) : List W → Stmt → M Stmt
+  | [], st => pure st
+  | o :: os, st => if o == kC then numReadsS c os st else do
+      let y ← M.fresh
+      let e ← M.lift (operandE c o)
+      let st' ← numReadsS c os st
+      pure (.letv y (.expr e) st')
+
+/-- The host's canvas and audio calls (`intrP`; AGORA-1187). -/
+def intrHostP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+    M (List (Nat × Rhs) × Stmt) :=
+  if hostNumB.contains (fb, ops.length) then do
+    let st ← numReadsS c ops (anyS x0 rest)
+    pure ([], st)
+  else if fb == canvasOpenB then
+    match ops with
+    | [_, _] => do
+      let x ← xfS x0
+      let st ← numReadsS c ops (.seq (.ite .any .skip .panic) (.letv x (.new .int) rest))
+      pure ([], st)
+    | _ => M.fail
+  else if fb == canvasPresentB || fb == audioOutPushB then textOutP c ops x0 rest
+  else M.fail
+
 /-- A library call of the subset as A2's construct (`__intrinsic_`), into
     `x0` (`none`: no variable), then `rest`: `vec_new` (`.new`), `vec_push`
     (`.push`), `vec_len` and `string_len` (`.len`), `vec_free` and
@@ -3551,6 +3622,7 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
   else if k == 0x6e616863 then intrChanP c (wordOf f) ops x0 rest
   else if k == 0x6e616843 then intrShareP c (wordOf f) ops x0 rest
   else if k == 0x65726874 then intrThreadP c f ops x0 rest
+  else if k == 0x766e6163 || k == 0x69647561 then intrHostP c (wordOf f) ops x0 rest
   else M.fail
 
 def intrS (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) : M Stmt := do
