@@ -15,7 +15,10 @@ All notable changes to this package are documented here.
   stopped). A server that does not start is listed as failed, with why.
   Where each server came from (the user's file, the project's, or
   `--mcp-config`) is kept as it is loaded or replaced, and is what the
-  list shows and what remove goes by. The user's config file is written
+  list shows and what remove goes by. A name shown in a refusal or a
+  removal has its control characters and bidi overrides escaped
+  (`\u001b`, `mcp_escape`): a `/remote` browser's name cannot clear or
+  retitle the terminal; it is looked up as given. The user's config file is written
   owner-only (it holds the servers' headers and environments), and every
   change to it (`/mcp`, the wizard, a project's approvals) is read,
   changed and stored under its lock (`config.json.lock`): two ncode

@@ -1495,8 +1495,9 @@ $ `stdlib/core/option.nu`
 // browser asks, and the user's answer decides unless tools act unasked.
 @ __mcp_add inout Session ss s name Json ent b web → v {
     ? ( __mcp_name_ok name ) {} {
+        // (shown escaped: a browser's name may hold what a terminal acts on)
         : String m ( string_from `mcp: '` )
-        ( string_push_str m name )
+        ( string_push_str m ( string_data ( mcp_escape name ) ) )
         ( string_push_str m `' is not a server name (1 to 64 of letters, digits, _ . -)` )
         ( __mcp_say ss ( string_data m ) T )
         ( __mcp_push ss )
@@ -1568,8 +1569,9 @@ $ `stdlib/core/option.nu`
     : String from ( mcp_hub_source . ss hub name )
     : b running ( mcp_hub_remove . ss hub name )
     ( __mcp_retool ss )
+    // (the name shown escaped, looked up as given)
     : String m ( string_from `mcp: '` )
-    ( string_push_str m name )
+    ( string_push_str m ( string_data ( mcp_escape name ) ) )
     ? | ! running != 0 ( nurl_str_eq ( string_data from ) `user` ) {
         : String why ( __mcp_save name @ ?Json { F } )
         ? > ( string_len why ) 0 {
