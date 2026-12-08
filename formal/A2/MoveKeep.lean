@@ -113,7 +113,7 @@ theorem MovedInto.arcLanded {m m' : Mem} {ys : List Var} {w : Var} {T' : Val} (h
   have hnm : d.kind.isName = false := by
     rcases hl with ⟨_, _, hla⟩ | ⟨hk, _, _⟩
     · exact lands_notName hla
-    · rw [hk]; rfl
+    · rcases Kind.viaPay_cases hk with hk | hk <;> rw [hk] <;> rfl
   rw [Dep.moveToL_of_notName hnm]
   rcases hl with ⟨n0, hn, hla⟩ | ⟨hk, hr, hp⟩
   · exact .inl ⟨n0, h.rootNode hn, hla⟩

@@ -505,7 +505,7 @@ theorem ArcLanded.shReach {m : Mem} {dep : Dep} {n : Val} (h : ArcLanded m dep n
   · exact .node hr (hs.sub hl.sub)
   · exact hsr k hs
 
-theorem ArcLanded.root {m : Mem} {dep : Dep} {n : Val} (h : ArcLanded m dep n) (hk : dep.kind ≠ .share) :
+theorem ArcLanded.root {m : Mem} {dep : Dep} {n : Val} (h : ArcLanded m dep n) (hk : dep.kind.viaPay ≠ true) :
     ∃ n0, RootNode m dep.root n0 ∧ Lands dep.kind n n0 := by
   rcases h with h | ⟨h, _⟩
   · exact h
@@ -516,7 +516,7 @@ theorem RootMem.own {m : Mem} {r : Var} {o : Option Val} (h : m.st r = some ⟨t
   Or.inl ⟨o, h⟩
 
 /-- Off a share, what lands does so through the root's node. -/
-theorem Landed.root {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) (hk : dep.kind ≠ .share) :
+theorem Landed.root {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) (hk : dep.kind.viaPay ≠ true) :
     ∃ n0, RootNode m dep.root n0 ∧ Lands dep.kind n n0 := by
   rcases h with h | ⟨h, _⟩
   · exact h
@@ -834,7 +834,7 @@ theorem lands_bound {k : Kind} {n n0 : Val} (h : Lands k n n0) : k.bound = .none
 theorem lands_bound' {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) : dep.kind.bound = .none := by
   rcases h with ⟨_, _, hl⟩ | ⟨hk, _⟩
   · exact lands_bound hl
-  · rw [hk]; rfl
+  · rcases Kind.viaPay_cases hk with hk | hk <;> rw [hk] <;> rfl
 
 /-- AGORA-937 (3d, route U): what a borrowed slot's top lands through is no
     held anchor (`HeldAnch`): a `Vec` lands through its path
@@ -1638,5 +1638,11 @@ theorem lands_comp {n0 n1 N : Val} {kp k : Kind} (hp : Lands kp n0 n1) (hk : Lan
     | exact Or.inr (Or.inr (Or.inl ⟨rfl, Below.of_sub_below hbo'.sub hbo⟩))
     | exact Or.inr (Or.inr (Or.inl ⟨rfl, Below.of_sub_below hbo'.sub hb⟩))
     | exact Or.inr (Or.inr (Or.inr (Or.inl ⟨_, rfl, hba.of_sub hbo'.sub⟩)))
+    -- (AGORA-1180: composed after it, the holder's own view stays `.own`)
+    | exact Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, Below.of_sub_below hb'.sub hbo⟩)))
+    | exact Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, Below.of_sub_below hba'.below.sub hbo⟩)))
+    | exact Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, Below.of_sub_below hbo'.sub hbo⟩)))
+    | exact Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, Below.of_sub_below hbo'.sub hb⟩)))
+    | exact Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, Below.of_sub_below hbo'.sub hba.below⟩)))
 
 end A2

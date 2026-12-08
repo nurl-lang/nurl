@@ -13,7 +13,7 @@ namespace A2
     (but through a share of it, A3.1): no tree views itself. -/
 theorem viewAt_not_self {m : Mem} {x : Var} {T : Val} (hT : m.st x = some ⟨true, some T⟩)
     (hsf : SelfFree T) {τ s : Ty} {d o l : Nat} (hin : ViewIn τ T s (.view d o l)) {k : Kind}
-    (hks : k ≠ .share) (ha : ViewAt m ⟨x, k⟩ d o l s) : False := by
+    (hks : k.viaPay ≠ true) (ha : ViewAt m ⟨x, k⟩ d o l s) : False := by
   obtain ⟨c, es, _, hla, _, _⟩ := ha
   obtain ⟨n0, hr, hk⟩ := hla.root hks
   have ht := rootNode_own hT hr
@@ -31,7 +31,11 @@ theorem ViewsOK.keep_except {m m' : Mem} {x : Var} {τ : Ty} {T U : Val}
     (hk : ∀ dep ∈ H, dep.root ≠ x → VKeep m m' dep) (hv : ViewsOK m τ T H)
     (hx' : ∃ o, m'.st x = some ⟨true, o⟩)
     (hsr : (⟨x, .share⟩ : Dep) ∈ H → ∀ k, ShReach m x k → ShReach m' x k)
-    (hb : BlkLe m.blk m'.blk := by exact BlkLe.of_le fun _ _ h => h) :
+    (hb : BlkLe m.blk m'.blk := by exact BlkLe.of_le fun _ _ h => h)
+    -- AGORA-1180: a view of the owner's own tree it holds lies, by
+    -- `SelfFree`, in a payload the tree reaches through its shares, which
+    -- the change must keep reached as a share's dependency does
+    (hso : (⟨x, .own⟩ : Dep) ∈ H → ∀ k, ShReach m x k → ShReach m' x k) :
     ViewsOK m' τ' U H := by
   intro s v hin
   obtain ⟨d, o, l, rfl, ⟨dep, hd, ha⟩ | hsv⟩ := hv s v (hsub s v hin)
@@ -39,11 +43,19 @@ theorem ViewsOK.keep_except {m m' : Mem} {x : Var} {τ : Ty} {T U : Val}
     obtain ⟨r, k⟩ := dep
     by_cases hrx : r = x
     · subst hrx
+      obtain ⟨o', ho'⟩ := hx'
       by_cases hks : k = .share
       · subst hks
-        obtain ⟨o', ho'⟩ := hx'
         exact vkeep_share hb (RootMem.own ho') (hsr hd) d o l s ha
-      · exact (viewAt_not_self hT hsf (hsub s _ hin) hks ha).elim
+      · by_cases hko : k = .own
+        · subst hko
+          obtain ⟨c, es, hks', hla, hl, hw⟩ := ha
+          rcases hla with ⟨n0, hr, hlk⟩ | ⟨hk', _, hin'⟩
+          · have ht := rootNode_own hT hr
+            exact (hsf d o l (hsub s _ hin).sub s c es (hlk.sub.trans ht.sub)).elim
+          · exact ⟨c, es, hks', .inr ⟨hk', RootMem.own ho', hin'.mono (hso hd) hb⟩, hl, hw⟩
+        · exact (viewAt_not_self hT hsf (hsub s _ hin)
+            (fun h => (Kind.viaPay_cases h).elim hks hko) ha).elim
     · exact hk ⟨r, k⟩ hd hrx d o l s ha
   · exact ⟨d, o, l, rfl, .inr (hsv.blkLe hb)⟩
 

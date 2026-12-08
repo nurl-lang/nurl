@@ -931,7 +931,7 @@ theorem rhs_arcNewS {m m1 : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (han
     {y : Var} {Ey : Entry} {t : Ty} {v : Val} (hy : Γ y = some Ey) (hl : Ey.live = true) (hty : Ey.ty = t)
     (hm : Ey.mode = .own) (hyF : y ∉ F) (hmn : NoPin Γ y) (hhs : HeldSpared Γ .replace false y)
     (hds : DtorSafe Γ .replace false y) (hdf : t.dtorFree = true) (hfn : t.hasFn = false)
-    (hnc : t.hasCell = false) (hng : t.hasGuard = false) (has : ArcSelf y Ey)
+    (hnc : t.hasCell = false) (hng : t.hasGuard = false) (hna : t.hasArc = false) (has : ArcSelf y Ey)
     (hv : m.st y = some ⟨true, some v⟩) (hm1 : m.set y ⟨true, none⟩ = m1) (hfr : m1.blk m1.nid = none) :
     RhsPost m { m1 with nid := m1.nid + 1, blk := upd m1.blk m1.nid (some ⟨t, .arc, some v⟩) } Γ
         (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) F ∧
@@ -961,7 +961,7 @@ theorem rhs_arcNewS {m m1 : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (han
     · rcases has.2.2 dep hdep with hnm | rfl
       · rw [Landed.notName hland] at hnm; cases hnm
       · refine Or.inl ⟨c, es, ?_, hlen, hwv⟩
-        rcases hland with ⟨n0, hrn, hld⟩ | ⟨hk, _⟩
+        rcases hland with ⟨n0, hrn, hld⟩ | ⟨_, _, hin'⟩
         · rcases hrn with ⟨T', hT', htop⟩ | ⟨_, _, h, _⟩ | ⟨_, _, _, _, h, _⟩ | ⟨_, _, _, h, _⟩ | ⟨_, _, h, _⟩
           · rw [hT] at hT'; cases hT'
             rcases hld with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨_, hb'⟩
@@ -971,7 +971,8 @@ theorem rhs_arcNewS {m m1 : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (han
             · cases h
             · exact hb'.sub.trans htop.sub
           all_goals (rw [hT] at h; cases h)
-        · cases hk
+        · -- AGORA-1180: a tree that holds no share reaches no payload
+          exact (hin'.noArc hT hwT hna).elim
     · obtain ⟨ht, k, bl, c, es, hk, hks, hs, hl', hw⟩ := hsv.blkLe (m' := { m with blk := B }) hb
       exact Or.inr ⟨ht, k, bl, c, es, hk, hks, hs, hl', hw⟩
 
@@ -3062,13 +3063,13 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
     | arcNew htk hfr =>
       obtain ⟨post, pu⟩ := push_take hi hanch hy hly hty (hno _ (by simp [Rhs.vars])) hpa htk
       exact rhs_arcNew post pu hpl hnc hvd hng (hty ▸ hi.tyok hy) hfr
-  | arcNewS hy hly hty hym _ hyF hpin hds hdf hfn hnc hng has =>
+  | arcNewS hy hly hty hym _ hyF hpin hds hdf hfn hnc hng hna has =>
     cases he with
     | arcNew htk hfr =>
       cases htk with
       | own hv =>
         exact rhs_arcNewS hi hanch hy hly hty hym hyF hpin
-          (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) _ _) hds hdf hfn hnc hng has hv rfl hfr
+          (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) _ _) hds hdf hfn hnc hng hna has hv rfl hfr
       | bor hv =>
         obtain ⟨T, hT, _⟩ := hi.own_val hy hly (by rw [hym]; rfl)
         rw [hT] at hv; cases hv
@@ -3564,7 +3565,10 @@ theorem push_growN {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
           by_cases hks : k = .share
           · -- (AGORA-1159: none of its views is through `x`, `MInv.noSelf`)
             subst hks; exact absurd rfl (hi.noSelf.noSelfDep _ Ex hx hl (Or.inl hnint) _ (List.mem_append_right _ hd) rfl (fun h => by cases h))
-          · exact (viewAt_not_self hT hsfT (ViewIn.child h hin) hks ha).elim
+          · by_cases hko : k = .own
+            · subst hko; exact absurd rfl (hof _ hd rfl)
+            · exact (viewAt_not_self hT hsfT (ViewIn.child h hin)
+                (fun h => (Kind.viaPay_cases h).elim hks hko) ha).elim
         exact (keep_notx hi hanch hxF hst (hrootH _ hd) hne).1 d0 o0 l0 s ha
       · simp at h; subst h
         obtain ⟨d0, o0, l0, rfl, hvo⟩ := hp.vs s _ hin
@@ -3826,16 +3830,17 @@ theorem reroot_landed (hh : HeapOK m) (hp : m.st p = some ⟨false, some w⟩)
   · have hn0 : ∀ k q, n0 ≠ Val.share k q := fun k q h => hn k q (lands_share (h ▸ hl))
     obtain ⟨d', hd', hla1⟩ := rootb_lands hh hp hok hr hn0
     exact ⟨d', hd', hla1.notName, hla1.comp hl⟩
-  · simp only at hk; subst hk
+  · simp only at hk
     -- AGORA-1158: the payload is reached through a share in a node `p`
     -- reaches, which lands through one of `p`'s dependencies
     obtain ⟨kb, bl, hkb, hsub, hsr⟩ := hin
     obtain ⟨n0, k1, hr, hs1, f⟩ := hsr.first
     obtain ⟨d', hd', hla1⟩ := bor_arcLanded hh hp hok hr
     refine ⟨d', hd', hla1.notName, Or.inr ⟨?_, hla1.rootMem, kb, bl, hkb, hsub, f _ (hla1.shReach hs1)⟩⟩
-    show comp d'.kind .share = .share
+    show (comp d'.kind k).viaPay = true
     have := hla1.notName
-    cases hk : d'.kind <;> simp_all [comp, Kind.isName]
+    rcases Kind.viaPay_cases hk with rfl | rfl <;>
+      cases hk : d'.kind <;> simp_all [comp, Kind.isName, Kind.viaPay]
 
 /-- ... and so does a share (`ArcLanded`). -/
 theorem reroot_arcLanded (hh : HeapOK m) (hp : m.st p = some ⟨false, some w⟩)
@@ -3845,15 +3850,16 @@ theorem reroot_arcLanded (hh : HeapOK m) (hp : m.st p = some ⟨false, some w⟩
   rcases hla with ⟨n0, hr, hl⟩ | ⟨hk, _, hsr⟩
   · obtain ⟨d', hd', hla1⟩ := bor_arcLanded hh hp hok hr
     exact ⟨d', hd', hla1.notName, hla1.comp hl⟩
-  · simp only at hk; subst hk
+  · simp only at hk
     -- AGORA-1158: the share's block is reached through a share in a node
     -- `p` reaches, which lands through one of `p`'s dependencies
     obtain ⟨n0, k1, hr, hs1, f⟩ := (hsr k0 (Or.inl ⟨q, Sub.refl _⟩)).first
     obtain ⟨d', hd', hla1⟩ := bor_arcLanded hh hp hok hr
     refine ⟨d', hd', hla1.notName, Or.inr ⟨?_, hla1.rootMem, fun k' hs' => ?_⟩⟩
-    · show comp d'.kind .share = .share
+    · show (comp d'.kind k).viaPay = true
       have := hla1.notName
-      cases hk : d'.kind <;> simp_all [comp, Kind.isName]
+      rcases Kind.viaPay_cases hk with rfl | rfl <;>
+        cases hk : d'.kind <;> simp_all [comp, Kind.isName, Kind.viaPay]
     rw [hs'.share_eq]; exact f _ (hla1.shReach hs1)
 
 /-- ... and so does a cell share (A3.5's third cut): off a payload, which holds

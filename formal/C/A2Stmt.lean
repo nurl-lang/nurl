@@ -1684,7 +1684,7 @@ def thruOKRB (T1 : CtxT Entry) (F : List Var) (op : Edit) (tx : Ty) (Ps : List D
       (canDoB2 Er.mode (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) ||
         (decide (Er.mode = .region) && decide (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec = .dropIn))) &&
       dtorSafeT T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) false d.root &&
-      decide (d.kind ≠ .share) &&
+      decide (d.kind.viaPay ≠ true) &&
       heldOKB T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root &&
       ownFreeB d.root Er
     | none => false
@@ -1919,7 +1919,7 @@ def thruOKB (T1 : CtxT Entry) (F : List Var) (op : Edit) (tx : Ty) (Ps : List De
     | some Er =>
       Er.live && canDoB2 Er.mode (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) &&
       dtorSafeT T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) false d.root &&
-      decide (d.kind ≠ .share) &&
+      decide (d.kind.viaPay ≠ true) &&
       heldOKB T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root &&
       ownFreeB d.root Er
     | none => false

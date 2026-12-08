@@ -17,51 +17,6 @@ open A2.DynCell (NoRootb noRootb_empty)
 
 /-! ### The give-back of a payload that holds no share (before Agora #803) -/
 
-/-- A part of a tree of a type that holds no share is no share and no
-    handle. -/
-theorem _root_.A2.WFv.leaf_noArc {τ : Ty} {v : Val} (hw : WFv τ v) (h : τ.hasArc = false) {w : Val}
-    (hs : Sub w v) :
-    (∀ k p, w ≠ .arc k p) ∧ (∀ k, w ≠ .lk k) ∧ (∀ k, w ≠ .cell k) ∧ (∀ c, w ≠ .href c) := by
-  induction hw generalizing w with
-  | int => cases hs; exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
-      fun _ e => (nomatch e)⟩
-  | view => cases hs; exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
-      fun _ e => (nomatch e)⟩
-  | node _ ih =>
-    cases hs with
-    | refl => exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
-        fun _ e => (nomatch e)⟩
-    | child he hs' => exact ih _ he (by simpa [Ty.hasArc] using h) hs'
-  | pair _ _ iha ihb =>
-    simp only [Ty.hasArc, Bool.or_eq_false_iff] at h
-    cases hs with
-    | refl => exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
-        fun _ e => (nomatch e)⟩
-    | fst hs' => exact iha h.1 hs'
-    | snd hs' => exact ihb h.2 hs'
-  | inl _ ih =>
-    simp only [Ty.hasArc, Bool.or_eq_false_iff] at h
-    cases hs with
-    | refl => exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
-        fun _ e => (nomatch e)⟩
-    | inl hs' => exact ih h.1 hs'
-  | inr _ ih =>
-    simp only [Ty.hasArc, Bool.or_eq_false_iff] at h
-    cases hs with
-    | refl => exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
-        fun _ e => (nomatch e)⟩
-    | inr hs' => exact ih h.2 hs'
-  | pkg _ hq ih =>
-    cases hs with
-    | refl => exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
-        fun _ e => (nomatch e)⟩
-    | pkg hs' => exact ih (hq.2.2.1 (by simpa [Ty.hasArc] using h)) hs'
-  | arc => simp [Ty.hasArc] at h
-  | rguard => simp [Ty.hasArc] at h
-  | lk => simp [Ty.hasArc] at h
-  | cell => simp [Ty.hasArc] at h
-  | dtor _ _ ih => exact ih h hs
-
 /-- **A tree of a type that holds no share and no view refers to no block**:
     no share, no view (`Refers`). -/
 theorem _root_.A2.WFv.noRefers {τ : Ty} {v : Val} (hw : WFv τ v) (h : τ.hasArc = false) (hvf : τ.holdsView = false)

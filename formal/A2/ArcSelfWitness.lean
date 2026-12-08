@@ -120,7 +120,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
     exact ⟨_, t_at, rfl, rfl, by decide, by decide, by simp, hK4.endOK 3, hyn⟩
   have h4 := StmtT.letak (P := P) (ξ := .none) (F := []) (x := 4) (y := 3) (Ey := Et) (t := Tt)
     (Γ := K4) rfl (by simp [K4, selfCtx, keepCtxB, keepPre, setE, upd, K3, K2, K1]) (by simp) t_at hys rfl
-    ⟨by decide, Or.inr ⟨by decide, t_arcSelf⟩⟩ (by decide) (by decide) h5.ofNone ((hK6.exitScope 5).endOK _)
+    ⟨by decide, Or.inr ⟨by decide, by decide, t_arcSelf⟩⟩ (by decide) (by decide) h5.ofNone ((hK6.exitScope 5).endOK _)
   -- the literal `@ Two { p buf }`, the view first
   have hy0 : K3 0 = some Ea := by simp [K3, K2, K1, setE, upd]
   have hyn0 : ∀ v E, K3 v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ 0 :=

@@ -1587,7 +1587,8 @@ theorem Inv.scope_noReach {m : Mem} {Γ : Ctx} {F : List Var} {x : Var} {k : Stm
     binding, it views through nothing (A3.1: but a share it holds, as
     `viewAt_not_self` has it). -/
 theorem ViewsOK.dropSelf {m : Mem} {x : Var} {T : Val} (hT : m.st x = some ⟨true, some T⟩)
-    (hsf : SelfFree T) {τ : Ty} {H : List Dep} (h : ViewsOK m τ T H) :
+    (hsf : SelfFree T) {τ : Ty} {H : List Dep} (h : ViewsOK m τ T H)
+    (hno : ∀ d ∈ H, d.root = x → d.kind ≠ .own) :
     ViewsOK m τ T (H.filter (fun d => d.root != x || d.kind == .share)) := by
   intro s v hin
   obtain ⟨d, o, l, rfl, hvo⟩ := h s v hin
@@ -1598,20 +1599,26 @@ theorem ViewsOK.dropSelf {m : Mem} {x : Var} {T : Val} (hT : m.st x = some ⟨tr
   · by_cases hks : dep.kind = .share
     · simp [hks]
     · exfalso
+      have hko := hno dep hd hrx
       obtain ⟨r, k⟩ := dep
-      simp only at hrx hks; subst hrx
-      exact viewAt_not_self hT hsf hin hks ha
+      simp only at hrx hks hko; subst hrx
+      exact viewAt_not_self hT hsf hin (fun h => (Kind.viaPay_cases h).elim hks hko) ha
   · simp [hrx]
 
 /-- The value of a destructor's binding, revived: its views are valid
     (`MInv.armed`), or it has none. -/
 theorem revive_views {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : Entry} (hx : Γ x = some Ex)
     (hos : Ex.mode.ownSlot = true) (hdbv : Ex.ty.holdsView = true → Ex.dbind = true) {v : Val}
-    (hsl : m.st x = some ⟨true, some v⟩) : ViewsOK m Ex.ty v (Ex.revive x).held := by
+    (hsl : m.st x = some ⟨true, some v⟩) (hds : DSelf Γ x) : ViewsOK m Ex.ty v (Ex.revive x).held := by
   by_cases hdb : Ex.dbind = true
   · obtain ⟨_, hvs⟩ := hi.armed x Ex _ hx hsl hdb hos v rfl
     simp only [Entry.revive, hdb, ↓reduceIte]
-    exact hvs.memDeps.dropSelf hsl (hi.selfOwn x Ex v hx hsl (Or.inr hdb))
+    have hnint : Ex.ty ≠ .int := fun h => by have := hi.wf.view x Ex hx hdb; rw [h] at this; cases this
+    -- AGORA-1180: a destructor binding holds no view of its own tree (`DSelf`)
+    refine hvs.memDeps.dropSelf hsl (hi.selfOwn x Ex v hx hsl (Or.inr hdb)) fun d hd hdx hko => ?_
+    have hd' : d ∈ Ex.held := (List.mem_filter.mp hd).1
+    exact hds Ex hx hdb hos (Or.inl hnint) d (by unfold Entry.vdeps; exact List.mem_append_right _ hd')
+      (by rw [hko]; rfl) hdx
   · have hhv : Ex.ty.holdsView = false := by
       cases h : Ex.ty.holdsView with
       | false => rfl
@@ -1625,7 +1632,8 @@ theorem revive_views {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : Entry
 theorem MInv.revive {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : Entry} (hx : Γ x = some Ex)
     (hmo : Ex.mode = .own) (hfn : Ex.ty.hasFn = false) (hdbv : Ex.ty.holdsView = true → Ex.dbind = true)
     {v : Val} (hsl : m.st x = some ⟨true, some v⟩)
-    (hS : ∀ d ∈ (Ex.revive x).vdeps, d.kind.isName = false → (d.kind = .own → d.root ≠ x) → NoReachX Γ x d) :
+    (hS : ∀ d ∈ (Ex.revive x).vdeps, d.kind.isName = false → (d.kind = .own → d.root ≠ x) → NoReachX Γ x d)
+    (hds : DSelf Γ x) :
     MInv m (setE Γ x (Ex.revive x)) := by
   obtain ⟨sl0, hsl0, hok0, hslot0⟩ := hi.slot x Ex hx
   rw [hsl] at hsl0; cases hsl0
@@ -1633,7 +1641,7 @@ theorem MInv.revive {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : Entry}
   have hos : Ex.mode.ownSlot = true := by rw [hmo]; rfl
   obtain ⟨howning, hwf, _⟩ := hown0 hos
   have hwfv : WFv Ex.ty v := hwf v rfl
-  have hvs := revive_views hi hx hos hdbv hsl
+  have hvs := revive_views hi hx hos hdbv hsl hds
   -- what the revived binding depends on: bound roots (`x` itself, through a share)
   have hroots : ∀ d ∈ (Ex.revive x).vdeps, ∃ Er, Γ d.root = some Er ∧ Er.mode.isRoot = true := by
     intro d hd
@@ -2178,7 +2186,7 @@ theorem MInv.unwind0 {m m1 : Mem} {Γ : Ctx} {F : List Var} {x : Var} {k : Stmt}
     (hout : ∀ v, v ∉ k.spine → m1.st v = m.st v) (hin : ∀ v ∈ k.spine, m1.st v = none)
     (hh1 : HeapOK m1) (hnv : m1.nv = m.nv) (hsl : m1.st x = some ⟨true, some v0⟩)
     (hkF : ∀ v ∈ k.spine, v ∉ F) (hblk : m1.blk = m.blk)
-    (hS : ∀ d ∈ (Ex.revive x).vdeps, d.root ≠ x) :
+    (hS : ∀ d ∈ (Ex.revive x).vdeps, d.root ≠ x) (hds : DSelf Γ x) :
     MInv m1 (unwindCtx k.spine x Γ) := by
   have hnx : ∀ p E, Γ p = some E → E.mode = .rootb → p ≠ x := fun p E hp hm h => by
     rw [h, hx] at hp; cases hp; simp [hmo] at hm
@@ -2216,7 +2224,7 @@ theorem MInv.unwind0 {m m1 : Mem} {Γ : Ctx} {F : List Var} {x : Var} {k : Stmt}
     exact ⟨hi.dtorIn.1 Ex hx hdb hos (Or.inl hnint) d hdv hnm,
       hi.wf.dtor x Ex hx hdb hos (Or.inl hnint) d hdv hnm⟩
   have hvs1 : ViewsOK m1 Ex.ty v0 (Ex.revive x).held := by
-    refine (revive_views hi.toMInv hx hos hdbv hslm).keep (hb := BlkLe.of_eq hblk) fun d hd => ?_
+    refine (revive_views hi.toMInv hx hos hdbv hslm hds).keep (hb := BlkLe.of_eq hblk) fun d hd => ?_
     have hdv : d ∈ (Ex.revive x).vdeps := by unfold Entry.vdeps; exact List.mem_append_right _ hd
     obtain ⟨hrs, Er, hEr, hro⟩ := hxd d hdv
     exact (rootKeep_frame_sp hi.toMInv hanch hpin hF hEr hrs hro (hout _ hrs) (BlkLe.of_eq hblk)).vkeep
@@ -2553,11 +2561,11 @@ theorem MInv.unwind {m m1 : Mem} {Γ : Ctx} {F : List Var} {x : Var} {k : Stmt} 
     (hout : ∀ v, v ∉ k.spine → m1.st v = m.st v) (hin : ∀ v ∈ k.spine, m1.st v = none)
     (hh1 : HeapOK m1) (hnv : m1.nv = m.nv) (hsl : m1.st x = some ⟨true, some v0⟩)
     (hkF : ∀ v ∈ k.spine, v ∉ F) (hblk : BlkBack m.blk m1.blk)
-    (hS : ∀ d ∈ (Ex.revive x).vdeps, d.root ≠ x) :
+    (hS : ∀ d ∈ (Ex.revive x).vdeps, d.root ≠ x) (hds : DSelf Γ x) :
     MInv m1 (unwindCtx k.spine x Γ) := by
   have h0 : MInv { m1 with blk := m.blk } (unwindCtx k.spine x Γ) :=
     MInv.unwind0 (m1 := { m1 with blk := m.blk }) hi hx hmo hfn hdbv hxk hout hin (hi.heap.unback hh1 hblk)
-      hnv hsl hkF rfl hS
+      hnv hsl hkF rfl hS hds
   exact h0.grow rfl hh1 (Nat.le_refl _) hblk.1 (hi.toMInv.blocks_back hblk)
 
 /-- What a panic leaves at a destructor's frame `x`: no binding `letd`
@@ -2890,7 +2898,7 @@ theorem pres_unwindD {P : Prog} {Γ Δ1 : Ctx} {F : List Var} {x : Var} {f : Nat
   obtain ⟨hout, hin, hh1, hc1, hnv1, _, hblk1⟩ := panic_unwind hp hiS.heap hiS.cover hkn
   have hkF : ∀ v ∈ k.spine, v ∉ F := hs.spine_F
   have hMu := MInv.unwind hiS hx hmo hhf hdbv hxsp hout hin hh1 hnv1 hsl hkF hblk1
-    (revive_ne hiS.wf hx hos hself)
+    (revive_ne hiS.wf hx hos hself) hself
   have hpinU : EndOK (unwindCtx k.spine x Γ) x := by
     refine ⟨fun p E hp hm d hd _ hdx => ?_, DtorSafe.of_dbind hMu.wf hdbU _ _, hdbU⟩
     obtain ⟨hpx, hpk, h0⟩ := hrbU p E hp hm
@@ -5364,7 +5372,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       have hsc : StmtT P ξ (setE Γ x (Ex.revive x)) F (.scope x (.letcall m.nv f [x] .skip)) (exitScope x Γ) := by
         rcases hdtor with ⟨hdt, _⟩ | hg
         · obtain ⟨fn, hfn, hps, _, hro, _, _, _, hthr⟩ : DtorOK P f Ex.ty := by rw [htx']; exact hdt
-          have hm1 := hiS.toMInv.revive hx hmo hhf hdbv hsl (hSx rfl)
+          have hm1 := hiS.toMInv.revive hx hmo hhf hdbv hsl (hSx rfl) hself
           -- the destructor's result goes to a fresh variable
           have hxn : x < m.nv := hiS.nvS x (by simp [Stmt.vars])
           have hmr : m.st m.nv = none := by
@@ -5452,7 +5460,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
             · subst hpx'; simp [setE] at hp; subst hp; simp [Entry.revive, hmo] at hm
             · simp only [setE, upd_ne _ _ hpx'] at hp; exact hNoPinΓ.1 p E hp hm d hd hb
           -- Agora #633: the binding views nothing of its own (its scope's end asks it)
-          have hsc := glueCall_typed (ξ := ξ) (hiS.toMInv.revive hx hmo hhf hdbv hsl (hSx rfl)) (by simp [setE])
+          have hsc := glueCall_typed (ξ := ξ) (hiS.toMInv.revive hx hmo hhf hdbv hsl (hSx rfl) hself) (by simp [setE])
             (by simp [Entry.revive, hmo]) rfl (fun d hd => (revive_dep hos hd).2.2.1)
             (revive_self hx hos (by rw [htx']; simp) hNoPinΓ.2.2.self) hfn
             (by rw [hps]; simp [Entry.revive, htx']) (by simp [Entry.revive, htx', Ty.owning]) hro hxF hrF hNoPinΓ'
@@ -5471,7 +5479,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
             · simp [exitScope, upd_ne _ _ hwx, A2.kill, setE]
           rw [hex] at hsc
           exact hsc
-      have hm1 := hiS.toMInv.revive hx hmo hhf hdbv hsl (hSx rfl)
+      have hm1 := hiS.toMInv.revive hx hmo hhf hdbv hsl (hSx rfl) hself
       -- the destructor's result goes to a fresh variable
       have hxn : x < m.nv := hiS.nvS x (by simp [Stmt.vars])
       have hmr : m.st m.nv = none := by
@@ -5593,7 +5601,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       -- Agora #782: revived for the drain, and still armed if `letd`'s: the
       -- elements still to drain hold what it views
       have hm1 : MInv m (setE Γ x (Ex.reviveD x)) := by
-        have := (hiS.toMInv.revive hx hmo hhf hdbv hsl (hSx rfl)).reviveD (x := x) (Ex := Ex) (by simp [setE]) hos hdbh
+        have := (hiS.toMInv.revive hx hmo hhf hdbv hsl (hSx rfl) hself).reviveD (x := x) (Ex := Ex) (by simp [setE]) hos hdbh
         rwa [setE_setE_eq] at this
       -- the destructor's result goes to a fresh variable
       have hxn : x < m.nv := hiS.nvS x (by simp [Stmt.vars])

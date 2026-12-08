@@ -2361,9 +2361,9 @@ theorem MInv.share_lands {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {a : Var} {E : En
         | rguard _ _ _ hla => exact hla
     obtain ⟨dep, hd, hl'⟩ := hla
     refine ⟨_, ⟨dep, hd, rfl⟩, Or.inr ⟨?_, hl'.rootMem, hin dep.root (hl'.shReach hsk)⟩⟩
-    show comp dep.kind .share = .share
+    show (comp dep.kind .share).viaPay = true
     have := hl'.notName
-    cases hk : dep.kind <;> simp_all [comp, Kind.isName]
+    cases hk : dep.kind <;> simp_all [comp, Kind.isName, Kind.viaPay]
 
 /-- A share, owned: it holds nothing, and its block holds its payload. -/
 theorem out_share {m : Mem} {Γ : Ctx} {t : Ty} {k : Nat} {p : Val} (htok : t.ok = true)
@@ -3193,7 +3193,7 @@ theorem MInv.perm_gen {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
   have hviews : ∀ H : List Dep, Ex.dbind = true → H = Ex.held → (∀ dep ∈ H, dep.root ≠ x → VKeep m m' dep) →
       ViewsOK m (.vec t) (.node t c d es) H → ViewsOK m' (.vec t) (.node t c d es') H :=
     fun H hd _ hk hv => hv.keep_except hT (hsfT hd) (fun s w h => h.perm hp) hk ⟨_, hm'x⟩
-      (fun _ _ => hev.shReach (fun _ h => hp.subset h))
+      (fun _ _ => hev.shReach (fun _ h => hp.subset h)) (hso := fun _ _ => hev.shReach (fun _ h => hp.subset h))
   refine ⟨Ex, hx, ?_⟩
   refine hi.change (e := e) (hv := hv) (ox := some Ex) hanch hx hxF hmn hhs hnrb hst (hi.heap.perm hT hp) rfl
     (fun k hk hu => ⟨hev.perm_vkeep hp k (hnix k hk hu), hev.perm_hkeep hp k (hnix k hk hu) hshN⟩) ?_ hds
@@ -3460,7 +3460,8 @@ theorem rhs_pop {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
             | child hm' hin => exact ViewIn.child (List.mem_append_left _ hm') hin) hkeepF ⟨_, hm1y⟩
             -- AGORA-1158: the pop may drop a share, so no armed owner views through one of `y`
             (fun hmem => absurd (by simp only [Entry.vdeps, hos', ↓reduceIte]; exact hmem)
-              (hds.no_share (by simp [Eff.kills]) hy hdt hos' (Or.inl (by rw [hty]; simp))))),
+              (hds.no_share (by simp [Eff.kills]) hy hdt hos' (Or.inl (by rw [hty]; simp))))
+            (hso := fun hmem => absurd rfl (hof _ hmem rfl))),
         fun _ T hT' => by
           simp only [Option.some.injEq] at hT'; subst hT'; rw [killE_ty, hty]; exact hshS,
         FreshE.of_ownSlot (by rw [killE_mode]; exact hos),
@@ -3530,7 +3531,10 @@ theorem rhs_pop {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
           · subst hry
             by_cases hks : k = .share
             · subst hks; exact absurd rfl (hi.held_ne hy hl hnint hof _ hd rfl)
-            · exact (viewAt_not_self hT hsfT (ViewIn.child hemem ViewIn.here) hks ha).elim
+            · by_cases hko : k = .own
+              · subst hko; exact absurd rfl (hof _ hd rfl)
+              · exact (viewAt_not_self hT hsfT (ViewIn.child hemem ViewIn.here)
+                  (fun h => (Kind.viaPay_cases h).elim hks hko) ha).elim
           exact .view ⟨_, hd, hkeepF _ hd hry _ _ _ s ha⟩
     | vec s =>
       cases hwe with

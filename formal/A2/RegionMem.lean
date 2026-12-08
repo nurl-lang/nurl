@@ -141,8 +141,8 @@ theorem RegionLanded.landed {m : Mem} {D : Nat → Prop} {S : List Dep}
   rcases hL with ⟨n1, hr, hl1⟩ | ⟨hks, hrm, hip⟩
   · exact Or.inl ⟨n1, hr, lands_comp' hl1 hl⟩
   · refine Or.inr ⟨?_, hrm, hip.sub hl.sub⟩
-    show A2.comp dep.kind k = .share
-    rw [hks]; exact comp_share_left hk
+    show (A2.comp dep.kind k).viaPay = true
+    rcases Kind.viaPay_cases hks with h | h <;> rw [h] <;> cases k <;> simp_all [A2.comp, Kind.viaPay, Kind.isName]
 
 /-- ... and the hypothesis holds of an argument's region at the call's entry:
     every node at an address of a view the argument stores, valid as the

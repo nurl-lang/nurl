@@ -896,6 +896,21 @@ def Kind.isName : Kind → Bool
   | .name _ _ => true
   | _ => false
 
+/-- AGORA-1180: a dependency whose value may lie in a payload its root
+    reaches through shares (`Landed`): one through a share (`share`), or a
+    view an owner's tree holds of itself (`own`), which a share inside the
+    tree may carry into a payload (a literal whose own field is the `Arc`
+    the view's buffer went into). -/
+@[simp] def Kind.viaPay : Kind → Bool
+  | .share => true
+  | .own => true
+  | _ => false
+
+theorem Kind.viaPay_cases {k : Kind} (h : k.viaPay = true) : k = .share ∨ k = .own := by
+  cases k <;> simp_all [Kind.viaPay]
+
+theorem Kind.ne_share_of_viaPay {k : Kind} (h : k.viaPay ≠ true) : k ≠ .share := fun e => h (by rw [e]; rfl)
+
 /-- AGORA-374: a dependency inside one element by its index. -/
 def Kind.isIdx : Kind → Bool
   | .innerAt _ => true

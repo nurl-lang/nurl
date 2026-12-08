@@ -4162,7 +4162,7 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
       fun x => S.subE_weaker (E := ⟨.arc t, .own, true, [], [], false, false, false, false⟩) ?_⟩
     exact EntryWeaker.mk' (by simp [liftE]) (by simp [liftE, liftMode]) (by simp) (by simp [liftE])
       (fun h' => by simp [Mode.ownSlot] at h') (by simp)
-  | @arcNewS t y Ey hy hly hty hym hyo hyF hpin hds hdf hfn hnc hng has =>
+  | @arcNewS t y Ey hy hly hty hym hyo hyF hpin hds hdf hfn hnc hng hna has =>
     have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
     have hrb : Ey.mode ≠ .rootb := by rw [hym]; simp
     have hc1 := canon_some h hy hpy
@@ -4175,7 +4175,7 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
     refine ⟨_, RhsT.arcNewS hc1 (by rw [subE_live, liftE_live]; exact hly)
       (by rw [subE_ty, liftE_ty' h hab hy]; exact hty) (by rw [subE_mode, liftE_mode y hrb, hym]; rfl) hyo
       (h.Fcout y) (NoPin.lift h hab (bnd_own hab hy hym)) (DtorSafe.canon h (allowed_own hab hy hym _ _) hds)
-      hdf hfn hnc hng (RSetup.ArcSelf.lift (S := S) h hym hpy has),
+      hdf hfn hnc hng hna (RSetup.ArcSelf.lift (S := S) h hym hpy has),
       fun x => S.subE_weaker (E := ⟨.arc t, .own, true, [], [], false, false, false, false⟩) ?_⟩
     exact EntryWeaker.mk' (by simp [liftE]) (by simp [liftE, liftMode]) (by simp) (by simp [liftE])
       (fun h' => by simp [Mode.ownSlot] at h') (by simp)
@@ -7987,7 +7987,7 @@ theorem editB_ren_facts_thru (h : S.OK) (hab : S.AbsOK Γa)
       have hds' : DtorSafe Γa1 .dropIn false d0.root := by
         have hae0 : argE Γa1 d0.root = Eu := by unfold argE; rw [hEu]; rfl
         have he' := heff; rw [hae0] at he'; rw [he'] at hds; exact hds
-      refine ⟨hFc, fun y hy => ?_, Er, hcan, Or.inl hErl, ?_, ?_, by simp [hck], ?_, hErof⟩
+      refine ⟨hFc, fun y hy => ?_, Er, hcan, Or.inl hErl, ?_, ?_, by simp [hck, Kind.viaPay], ?_, hErof⟩
       · rw [Edit.stored_rename] at hy
         obtain ⟨y0, _, rfl⟩ := Option.map_eq_some_iff.mp hy
         exact fun e' => hout y0 e'.symm
@@ -10429,9 +10429,9 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
         EndOK.lift h hab (hab.bnd_none_own h1 h3) h7, canon_noName h hab h1 h3 h8⟩
     have hplc : ArcPay (S.ρ y) (S.subE (S.liftE y Ey)) t := by
       refine ⟨hpl.1, ?_⟩
-      rcases hpl.2 with ⟨hv, hof⟩ | ⟨hdf, has⟩
+      rcases hpl.2 with ⟨hv, hof⟩ | ⟨hdf, hna, has⟩
       · exact Or.inl ⟨hv, OwnFree.lift h hrby hof⟩
-      · exact Or.inr ⟨hdf, RSetup.ArcSelf.lift (S := S) h hym hnpy has⟩
+      · exact Or.inr ⟨hdf, hna, RSetup.ArcSelf.lift (S := S) h hym hnpy has⟩
     have tb : StmtT P ((S.liftX ξ0).under (S.ρ x)) (arcKeepCtx (S.ρ y) (S.ρ x) (S.canon Γ) t) S.Fc
         (k.rename S.ρ) (S.canon Δ) :=
       StmtT.weakenIn ⟨canon_arcKeep_pw h hab hy hym hx, hwc, hnc',

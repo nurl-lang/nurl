@@ -608,7 +608,7 @@ theorem InPayOf.share {m : Mem} {r : Var} {n : Val} (h : InPayOf m r n) {k : Nat
     pass on to when its scope ends. -/
 def Landed (m : Mem) (dep : Dep) (n : Val) : Prop :=
   (∃ n0, RootNode m dep.root n0 ∧ Lands dep.kind n n0) ∨
-    (dep.kind = .share ∧ RootMem m dep.root ∧ InPayOf m dep.root n)
+    (dep.kind.viaPay = true ∧ RootMem m dep.root ∧ InPayOf m dep.root n)
 
 /-- A3.1: where a share reached through `dep` lies: where the node its root
     reaches puts it, or, through a share, anywhere, as long as the root
@@ -618,7 +618,7 @@ def Landed (m : Mem) (dep : Dep) (n : Val) : Prop :=
     parameter's end passes on (`reroot`). -/
 def ArcLanded (m : Mem) (dep : Dep) (n : Val) : Prop :=
   (∃ n0, RootNode m dep.root n0 ∧ Lands dep.kind n n0) ∨
-    (dep.kind = .share ∧ RootMem m dep.root ∧ ∀ k, ShareIn k n → ShReach m dep.root k)
+    (dep.kind.viaPay = true ∧ RootMem m dep.root ∧ ∀ k, ShareIn k n → ShReach m dep.root k)
 
 /-- A3.5's third cut: where a cell share reached through `dep` lies: where
     the node its root reaches puts it, never in a payload (no payload its

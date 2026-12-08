@@ -466,7 +466,7 @@ theorem NSE_viewIn' {n n' T T' : Val} (hr : Repl n n' T T') {Q : Ty → Val → 
     but through a share of it (`viewAt_not_self`, of a part). -/
 theorem viewAt_not_self' {m : Mem} {x : Var} {T : Val} (hT : m.st x = some ⟨true, some T⟩)
     (hsf : SelfFree T) {s : Ty} {d o l : Nat} (hs : Sub (.view d o l) T) {k : Kind}
-    (hks : k ≠ .share) (ha : ViewAt m ⟨x, k⟩ d o l s) : False := by
+    (hks : k.viaPay ≠ true) (ha : ViewAt m ⟨x, k⟩ d o l s) : False := by
   obtain ⟨c, es, _, hla, _, _⟩ := ha
   obtain ⟨n0, hr, hk⟩ := hla.root hks
   have ht := rootNode_own hT hr
@@ -482,8 +482,8 @@ theorem keepV {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1) (hanch
     (hst : ∀ v, v ≠ o → m'.st v = m1.st v) {T' : Val} (hT' : m'.st o = some ⟨true, some T'⟩)
     (hblk : m'.blk = m1.blk) {dep : Dep} (hr : ∃ Er, Γ1 dep.root = some Er ∧ Er.mode.isRoot = true)
     {s : Ty} {d0 o0 l0 : Nat} (ha : ViewAt m1 dep d0 o0 l0 s)
-    (hin : dep.root = o → dep.kind ≠ .share → Sub (.view d0 o0 l0) T)
-    (hsh : dep.root = o → dep.kind ≠ .share) (hsf : SelfFree T) : ViewAt m' dep d0 o0 l0 s := by
+    (hin : dep.root = o → dep.kind.viaPay ≠ true → Sub (.view d0 o0 l0) T)
+    (hsh : dep.root = o → dep.kind.viaPay ≠ true) (hsf : SelfFree T) : ViewAt m' dep d0 o0 l0 s := by
   obtain ⟨r, k⟩ := dep
   by_cases hro : r = o
   · subst hro
@@ -666,7 +666,11 @@ theorem NewSlot.editV {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
       · exact ⟨d0, o0, l0, rfl, .inr (by sview_keep hsv)⟩
       exact ⟨d0, o0, l0, rfl, .inl ⟨dep, List.mem_append_left _ hd,
         keepV hi hanch hoF hT hst hT' hblk (wf_held hi ho hl hnint dep.root (List.mem_map_of_mem hd)) ha
-          (fun _ _ => hin0.sub) (fun h hks => hi.noSelf.noSelfDep o Eo ho hl (Or.inl hnint) dep (List.mem_append_right _ hd) (by obtain ⟨_, _, _, hla, _⟩ := ha; exact hla.notName) (by rw [hks]; decide) h) hsf⟩⟩
+          (fun _ _ => hin0.sub) (fun h hks => by
+            rcases Kind.viaPay_cases hks with hk | hk
+            · exact hi.noSelf.noSelfDep o Eo ho hl (Or.inl hnint) dep (List.mem_append_right _ hd)
+                (by obtain ⟨_, _, _, hla, _⟩ := ha; exact hla.notName) (by rw [hk]; decide) h
+            · exact killE_live_own_held hl' (by decide) (Or.inl hnint) dep hd hk h) hsf⟩⟩
     · refine ⟨d0, o0, l0, rfl, .inl ⟨dep, List.mem_append_right _ hd,
         keepV hi hanch hoF hT hst hT' hblk (hDr dep.root (List.mem_map_of_mem hd)) ha (fun h => ?_)
           (fun h _ => absurd (by rw [← h]; exact List.mem_map_of_mem hd) hoD) hsf⟩⟩
@@ -1185,7 +1189,7 @@ theorem MInv.editBV_fin {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 �
     (hes : ∀ e ∈ es', e ∈ es ∨ ∀ i ∈ e.ids, FreshAddr m1 i)
     (hvf : ∀ i o l, Sub (.view i o l) (.node t c d' es') → Sub (.view i o l) (.node t c d es) ∨
       (CleanDeps Γ1 D → PkgFreeId m1 i ∧ ¬ FreshAddr m1 i))
-    (hxh : ∀ d ∈ Ex.held, d.root = dep.root → d.kind ≠ .share) :
+    (hxh : ∀ d ∈ Ex.held, d.root = dep.root → d.kind.viaPay ≠ true) :
     MInv m' (A2.setE (holdThru D Ex.path (killThruV op Ex.ty Ex.path Γ1)) x
       { Ex with held := Ex.held ++ D }) := by
   have hoF := (hthru dep hdep).1
@@ -1389,7 +1393,7 @@ theorem MInv.editBV_push {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
   exact MInv.editBV_fin hi hanch hx hmx hl hty hthru hnoV hV hDn hp.root hdm hxs hT0 htop hla hhref0
     hno.sub hst hT' rfl hr hw' (fun cc hcc => (hsplit cc hcc).imp id fun h => (hvn cc h).1) hsh' hnew hown
     hes' hvf (fun d hd hr hk => (hVh dep hdm).2.2 (List.mem_map.mpr ⟨d, List.mem_append_right _
-      (List.mem_filter.mpr ⟨hd, by simp [hk, Kind.isName]⟩), hr⟩))
+      (List.mem_filter.mpr ⟨hd, by rcases Kind.viaPay_cases hk with hk | hk <;> simp [hk, Kind.isName]⟩), hr⟩))
 
 /-- A change whose effect on every root is `.drop` (a truncation, an element
     set), its node rewritten in place to one of the same cell and buffer,
@@ -1491,7 +1495,7 @@ theorem MInv.editBV_drops {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ
       hoD hDn hDr hr hw' hnew rfl hsh' hfree hes' hvf
   exact MInv.editBV_fin hi hanch hx hmx hl hty hthru hnoV hV hDn hDr hdm hxs hT0 htop hla hhref0
     hno.sub hst hT' rfl hr hw' (fun cc hcc => (hsplit cc hcc).imp id And.left) hsh' hnew hown hes' hvf (fun d hd hr hk => (hVh dep hdm).2.2 (List.mem_map.mpr ⟨d, List.mem_append_right _
-      (List.mem_filter.mpr ⟨hd, by simp [hk, Kind.isName]⟩), hr⟩))
+      (List.mem_filter.mpr ⟨hd, by rcases Kind.viaPay_cases hk with hk | hk <;> simp [hk, Kind.isName]⟩), hr⟩))
 
 /-- `editTrunc` through a borrow of elements that hold views: the node's
     elements from the `n`-th on are freed; nothing is stored. -/

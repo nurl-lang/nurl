@@ -173,9 +173,83 @@ theorem InPayOf.sub {m : Mem} {r : Var} {n n' : Val} (h : InPayOf m r n) (hs : S
   obtain ⟨k, bl, hk, h, hr⟩ := h
   exact ⟨k, bl, hk, hs.trans h, hr⟩
 
+/-- A part of a tree of a type that holds no share is no share and no
+    handle. -/
+theorem WFv.leaf_noArc {τ : Ty} {v : Val} (hw : WFv τ v) (h : τ.hasArc = false) {w : Val}
+    (hs : Sub w v) :
+    (∀ k p, w ≠ .arc k p) ∧ (∀ k, w ≠ .lk k) ∧ (∀ k, w ≠ .cell k) ∧ (∀ c, w ≠ .href c) := by
+  induction hw generalizing w with
+  | int => cases hs; exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
+      fun _ e => (nomatch e)⟩
+  | view => cases hs; exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
+      fun _ e => (nomatch e)⟩
+  | node _ ih =>
+    cases hs with
+    | refl => exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
+        fun _ e => (nomatch e)⟩
+    | child he hs' => exact ih _ he (by simpa [Ty.hasArc] using h) hs'
+  | pair _ _ iha ihb =>
+    simp only [Ty.hasArc, Bool.or_eq_false_iff] at h
+    cases hs with
+    | refl => exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
+        fun _ e => (nomatch e)⟩
+    | fst hs' => exact iha h.1 hs'
+    | snd hs' => exact ihb h.2 hs'
+  | inl _ ih =>
+    simp only [Ty.hasArc, Bool.or_eq_false_iff] at h
+    cases hs with
+    | refl => exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
+        fun _ e => (nomatch e)⟩
+    | inl hs' => exact ih h.1 hs'
+  | inr _ ih =>
+    simp only [Ty.hasArc, Bool.or_eq_false_iff] at h
+    cases hs with
+    | refl => exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
+        fun _ e => (nomatch e)⟩
+    | inr hs' => exact ih h.2 hs'
+  | pkg _ hq ih =>
+    cases hs with
+    | refl => exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
+        fun _ e => (nomatch e)⟩
+    | pkg hs' => exact ih (hq.2.2.1 (by simpa [Ty.hasArc] using h)) hs'
+  | arc => simp [Ty.hasArc] at h
+  | rguard => simp [Ty.hasArc] at h
+  | lk => simp [Ty.hasArc] at h
+  | cell => simp [Ty.hasArc] at h
+  | dtor _ _ ih => exact ih h hs
+
+/-- AGORA-1180: what a root reaches through shares starts at a share in
+    its own node. -/
+theorem ShReach.base {m : Mem} {r : Var} {k : Nat} (h : ShReach m r k) :
+    ∃ n0 k0, RootNode m r n0 ∧ ShareIn k0 n0 := by
+  induction h with
+  | node hr hs => exact ⟨_, _, hr, hs⟩
+  | pay _ _ _ ih => exact ih
+
+/-- AGORA-1180: an owner whose tree is of a type that holds no share
+    reaches no payload. -/
+theorem InPayOf.noArc {m : Mem} {x : Var} {T n : Val} {τ : Ty} (hT : m.st x = some ⟨true, some T⟩)
+    (hw : WFv τ T) (ha : τ.hasArc = false) (h : InPayOf m x n) : False := by
+  obtain ⟨_, _, _, _, hr⟩ := h
+  obtain ⟨n0, k0, hrn, hs⟩ := hr.base
+  have htop := rootNode_own hT hrn
+  rcases hs with ⟨p, hp⟩ | hc
+  · have h1 := hw.leaf_noArc ha (hp.trans htop.sub)
+    cases p with
+    | some q => exact h1.1 _ _ rfl
+    | none => exact h1.2.1 _ rfl
+  · exact (hw.leaf_noArc ha (hc.trans htop.sub)).2.2.1 _ rfl
+
 /-- What is reached inside a payload stays inside it. -/
 theorem comp_share_lands {k : Kind} {N n0 : Val} (hk : Lands k N n0) : comp .share k = .share := by
   rcases hk with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩ <;> rfl
+
+/-- AGORA-1180: ... and so is what is reached inside a holder's own tree, or
+    a payload it reaches. -/
+theorem comp_viaPay_lands {k k0 : Kind} {N n0 : Val} (hk : Lands k N n0) (h : k0.viaPay = true) :
+    (comp k0 k).viaPay = true := by
+  rcases Kind.viaPay_cases h with rfl | rfl <;>
+    rcases hk with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩ <;> rfl
 
 /-- What lands in what a dependency lands, in way `k`, lands through it with
     the composed kind. -/
@@ -184,16 +258,14 @@ theorem Landed.comp {m : Mem} {dep : Dep} {N N' : Val} {k : Kind} (h : Landed m 
   rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro, hp⟩
   · exact Or.inl ⟨n0, hr, lands_comp' hl hk⟩
   · refine Or.inr ⟨?_, hro, hp.sub hk.sub⟩
-    show A2.comp dep.kind k = .share
-    rw [hs]; exact comp_share_lands hk
+    exact comp_viaPay_lands hk hs
 
 theorem ArcLanded.comp {m : Mem} {dep : Dep} {N N' : Val} {k : Kind} (h : ArcLanded m dep N)
     (hk : Lands k N' N) : ArcLanded m ⟨dep.root, comp dep.kind k⟩ N' := by
   rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro, hsr⟩
   · exact Or.inl ⟨n0, hr, lands_comp' hl hk⟩
   · refine Or.inr ⟨?_, hro, fun k' h' => hsr k' (h'.sub hk.sub)⟩
-    show A2.comp dep.kind k = .share
-    rw [hs]; exact comp_share_lands hk
+    exact comp_viaPay_lands hk hs
 
 /-- A borrow taken from `y` in way `k` reaches memory through `derive y E k`. -/
 theorem derive_lands {m : Mem} {y : Var} {E : Entry} {N N' : Val} {k : Kind}
@@ -221,7 +293,7 @@ theorem derive_lands {m : Mem} {y : Var} {E : Entry} {N N' : Val} {k : Kind}
 theorem MInv.thru_owner {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : Entry} {t : Ty}
     (hx : Γ x = some Ex) (hmx : Ex.mode = .bor) (hl : Ex.live = true) (hty : Ex.ty = .vec t)
     (hro : ∀ d ∈ memDeps Ex.path, ∃ Er, Γ d.root = some Er ∧ Er.mode.ownSlot = true)
-    (hnsh : ∀ d ∈ memDeps Ex.path, d.kind ≠ .share) :
+    (hnsh : ∀ d ∈ memDeps Ex.path, d.kind.viaPay ≠ true) :
     ∃ dep ∈ memDeps Ex.path, ∃ T n0 c d es,
       m.st x = some ⟨false, some (.href c)⟩ ∧ m.st dep.root = some ⟨true, some T⟩ ∧
       Top n0 T ∧ Lands dep.kind (.node t c d es) n0 ∧ HrefAt m dep c t Ex.held ∧

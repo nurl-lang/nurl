@@ -756,9 +756,9 @@ theorem RhsT.keepArc {Γ : Ctx} {F : List Var} {y : Var} {Ey : Entry} {t : Ty}
   have hdf : t.dtorFree = true := by
     have := Ty.holdsDtor_eq_not_free t; rw [← hty, hyd] at *; simpa using this.symm
   subst hty
-  rcases hpl with ⟨hfn, ⟨hv, hyof⟩ | ⟨hdf', has⟩⟩
+  rcases hpl with ⟨hfn, ⟨hv, hyof⟩ | ⟨hdf', hna, has⟩⟩
   · exact RhsT.arcNew hy hyl rfl (Or.inl hdf) ⟨hv, hfn⟩ hnc hng (.move hyo hym hyF hyend.1 hyend.2.1 hyof)
-  · exact RhsT.arcNewS hy hyl rfl hym hyo hyF hyend.1 hyend.2.1 hdf' hfn hnc hng has
+  · exact RhsT.arcNewS hy hyl rfl hym hyo hyF hyend.1 hyend.2.1 hdf' hfn hnc hng hna has
 
 /-- **The invariant after `letv x (arcNew t y)`, `y` an owner moved whole
     into a new block, with every view of `y` kept as a share of `x`.** -/

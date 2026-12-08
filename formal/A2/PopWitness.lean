@@ -114,7 +114,7 @@ macro_rules
     drop elements, typed by `StmtT.editB`. -/
 theorem thru_ok {Γ : Ctx} (hn : NoRootb Γ) {op : Edit} {k : Kind} {tx : Ty}
     (h0 : Γ 0 = some ⟨vstr, .own, true, [], [], false, false, false, false⟩) (hst : ∀ y, op.stored = some y → y ≠ 0)
-    (hkn : k.isName = false) (hk : k ≠ .share) :
+    (hkn : k.isName = false) (hk : k.viaPay ≠ true) :
     ThruOK Γ [] op tx [⟨0, k⟩] := by
   intro d hd
   simp only [memDeps, hkn, Bool.not_false, List.filter_cons_of_pos, List.filter_nil,
@@ -140,7 +140,7 @@ macro_rules
 theorem pop_typed {ξ : Exits} {Γ : Ctx} (hn : NoRootb Γ) {x : Var} {E : Entry} {u : Ty} {k : Kind}
     (hx : Γ x = some E) (hE : E = ⟨.vec u, .bor, true, [⟨0, k⟩], [], false, false, false, false⟩)
     (h0 : Γ 0 = some ⟨vstr, .own, true, [], [], false, false, false, false⟩) (hu : u.holdsView = false)
-    (hud : u.dtorFree = true) (hkn : k.isName = false) (hk : k ≠ .share) :
+    (hud : u.dtorFree = true) (hkn : k.isName = false) (hk : k.viaPay ≠ true) :
     StmtT P ξ Γ [] (popB x) (A2.setE (A2.killThru (.trunc (.dec (.len x))) (.vec u) [⟨0, k⟩] Γ) x E) := by
   subst hE
   have h := StmtT.editB (b := true) (P := P) (ξ := ξ) (F := []) (op := .trunc (.dec (.len x))) (t := u) (D := [])
@@ -160,7 +160,7 @@ theorem set_typed {ξ : Exits} {Γ : Ctx} (hn : NoRootb Γ) {x f : Var} {E : Ent
     hx rfl rfl rfl rfl (by simp)
     (EditArg.set ExprT.lit hf rfl rfl PushArg.int) (fun y hy => by simp [Edit.stored] at hy; subst hy; exact hfx)
     hx rfl
-    (thru_ok hn h0 (fun y hy => by simp [Edit.stored] at hy; subst hy; exact hf0) rfl (by simp)).toR
+    (thru_ok hn h0 (fun y hy => by simp [Edit.stored] at hy; subst hy; exact hf0) rfl (by decide)).toR
     (fun _ => rfl)
   exact h
 
@@ -218,7 +218,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
             · -- `vec_pop b`: the truncation through the borrow
               refine' StmtT.seq rfl ?_ ?_
               rotate_left 2
-              · exact pop_typed (u := .int) (k := .inner) (by noroot) (by look) rfl (by look) rfl rfl rfl (by simp)
+              · exact pop_typed (u := .int) (k := .inner) (by noroot) (by look) rfl (by look) rfl rfl rfl (by decide)
               -- `vec_remove b 0`: `: i f ( vec_at b 1 )`, `b[0] := f`, one less
               refine' StmtT.letv (x := 5) (E := intE) rfl (by look) (by simp)
                 (RhsT.at (E := Eb) (t := .int) (by look) rfl rfl ExprT.lit) ?_ ?_
@@ -226,7 +226,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
               · refine' StmtT.seq rfl ?_ ?_
                 rotate_left 2
                 · exact set_typed (by noroot) (by look) rfl (by look) (by look) (by decide) (by decide)
-                exact pop_typed (u := .int) (k := .inner) (by noroot) (by look) rfl (by look) rfl rfl rfl (by simp)
+                exact pop_typed (u := .int) (k := .inner) (by noroot) (by look) rfl (by look) rfl rfl rfl (by decide)
               · exact nrEnd (by noroot) _
             · exact nrEnd (by noroot) _
           · exact nrEnd (by noroot) _
@@ -234,7 +234,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
           refine' StmtT.letv (x := 6) (E := Ec) rfl (by look) (by simp)
             (RhsT.borrow (E := Evv) (t := str) (by look) rfl rfl) ?_ ?_
           rotate_left
-          · exact pop_typed (u := str) (k := .self) (by noroot) (by look) rfl (by look) rfl rfl rfl (by simp)
+          · exact pop_typed (u := str) (k := .self) (by noroot) (by look) rfl (by look) rfl rfl rfl (by decide)
           · exact nrEnd (by noroot) _
       · exact nrEnd (by noroot) _
     · exact nrEnd (by noroot) _

@@ -207,7 +207,7 @@ theorem thru_ok {Γ : Ctx} (hc : Calm Γ) {n : Var} {E : Entry} (h2 : Γ 2 = som
   simp only [memDeps, Kind.isName, Bool.not_false, List.filter_cons_of_pos, List.filter_nil,
     List.mem_singleton] at hd
   subst hd
-  refine ⟨by simp, fun y hy => ?_, _, h2, hl, Or.inl hm, hc.dtor _ _ _, by simp,
+  refine ⟨by simp, fun y hy => ?_, _, h2, hl, Or.inl hm, hc.dtor _ _ _, by decide,
     by simp only [Edit.effAt, Edit.inEff, hv]; exact HeldOK.of_kills _ rfl rfl, hof⟩
   simp [Edit.stored] at hy
   subst hy

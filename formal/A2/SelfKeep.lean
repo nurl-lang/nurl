@@ -637,7 +637,7 @@ theorem MInv.keepStepSelf {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {
   have hpf0 : PkgFreeId m d := by
     have hcd : CleanDeps Γ Ez.path := fun dp hdp => by
       obtain ⟨hr, _, hns⟩ := hzp dp (List.mem_filter.mp hdp).1
-      exact ⟨ShareOK.of_kind hns, by rw [hr]; exact .own hy (by rw [hym]; rfl)⟩
+      exact ⟨ShareOK.of_kind (fun h => hns (by rw [h]; rfl)), by rw [hr]; exact .own hy (by rw [hym]; rfl)⟩
     exact hi.pkgFree z Ez false _ hz (Or.inl hzl) hslz d (PkgNames.view (Or.inl hzm) hcd d vo vl)
   have hpf : PkgFreeId ((m.set y ⟨true, none⟩).set x ⟨true, some T⟩) d := by
     intro r T0 hr

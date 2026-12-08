@@ -238,7 +238,7 @@ theorem compE_vdeps_sub (E : Entry) (t : Ty) : ∀ d ∈ (compE E t).vdeps, d �
 theorem MInv.thru_owner_views {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : Entry} {t : Ty}
     (hx : Γ x = some Ex) (hmx : Ex.mode = .bor) (hl : Ex.live = true) (hty : Ex.ty = .vec t)
     (hro : ∀ d ∈ memDeps Ex.path, ∃ Er, Γ d.root = some Er ∧ Er.mode.ownSlot = true)
-    (hnsh : ∀ d ∈ memDeps Ex.path, d.kind ≠ .share)
+    (hnsh : ∀ d ∈ memDeps Ex.path, d.kind.viaPay ≠ true)
     {o : Var} {T : Val} {t' : Ty} {c d : Nat} {es : List Val} (hno : NodeOf m x o T t' c d es) :
     ViewsOK m (.vec t') (.node t' c d es) Ex.held ∧ NamesIn (.node t' c d es) Ex.held := by
   obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, _, _, ⟨d1, es1, hlan, _, hvs, hns, _⟩, _, _, huniq, _⟩ :=
@@ -279,10 +279,9 @@ theorem takeB_viewsOK {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
   obtain ⟨r, k⟩ := dep
   by_cases hro : r = o
   · subst hro
-    by_cases hks : k = .share
-    · subst hks
-      exact absurd (List.mem_map_of_mem (f := Dep.root)
-        (List.mem_filter.mpr ⟨hd, by simp [Kind.isName]⟩)) hoh
+    by_cases hks : k.viaPay = true
+    · exact absurd (List.mem_map_of_mem (f := Dep.root)
+        (List.mem_filter.mpr ⟨hd, by rcases Kind.viaPay_cases hks with rfl | rfl <;> simp [Kind.isName]⟩)) hoh
     · exfalso
       obtain ⟨c', es', _, hla, _, _⟩ := ha
       obtain ⟨n0, hr, hk⟩ := hla.root hks

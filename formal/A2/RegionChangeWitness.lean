@@ -55,7 +55,7 @@ theorem thru_region : ThruOKR K [] (.push 4) Ee.ty Ee.path := by
   simp only [Ee, memDeps, Kind.isName, Bool.not_false, List.filter_cons_of_pos, List.filter_nil,
     List.mem_singleton] at hd
   subst hd
-  refine ⟨by simp, fun y hy => ?_, regionE, rfl, Or.inr rfl, Or.inr ⟨rfl, ?_⟩, ?_, by simp, ?_⟩
+  refine ⟨by simp, fun y hy => ?_, regionE, rfl, Or.inr rfl, Or.inr ⟨rfl, ?_⟩, ?_, by decide, ?_⟩
   · simp [Edit.stored] at hy; subst hy; decide
   · exact eff_dropIn
   · intro v E hE hd _

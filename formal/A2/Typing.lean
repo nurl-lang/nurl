@@ -145,13 +145,14 @@ def comp : Kind → Kind → Kind
   | _, .name b t => .name b t
   | .share, _ => .share   -- A3.1: what is reached inside a payload stays inside it
   | _, .share => .share
+  -- AGORA-1180: what is reached inside a holder's own tree, or a payload
+  -- that tree reaches through its shares, stays there
+  | .own, _ => .own
+  | _, .own => .own
   -- AGORA-374: what is reached inside element `i` stays inside element `i`;
   -- element `i` lies in the element buffer, as it does through the handle
   | .innerAt i, _ => .innerAt i
   | .view, .innerAt i => .innerAt i
-  -- AGORA-1179: what lies inside the holder's own tree, reached through a
-  -- view of a whole value, lies inside the holder's own tree
-  | .view, .own => .own
   | _, _ => .inner
 
 theorem comp_self_r (a : Kind) : comp a .self = a := by cases a <;> rfl
@@ -268,6 +269,20 @@ theorem DtorSafe.no_share {Γ : Ctx} {e : Eff} {hv : Bool} {x : Var} (h : DtorSa
   rw [hg, Bool.true_and, List.any_eq_false] at h1
   have := h1 _ hm
   simp [Kind.isName, hk] at this
+
+/-- AGORA-1180: ... nor one of `x`'s own tree, which every change ends. -/
+theorem DtorSafe.no_own {Γ : Ctx} {e : Eff} {hv : Bool} {x : Var} (h : DtorSafe Γ e hv x)
+    (he : e ≠ .none) {v : Var} {E : Entry} (hE : Γ v = some E) (hd : E.dtor = true)
+    (hos : E.mode.ownSlot = true) (hn : E.ty ≠ .int ∨ E.mode = .rootb) :
+    (⟨x, .own⟩ : Dep) ∉ E.vdeps := by
+  intro hm
+  have h1 := h v E hE hd hos
+  unfold hitsMem at h1
+  have hg : (E.ty != .int || E.mode == .rootb) = true := by
+    rcases hn with h | h <;> simp [h]
+  rw [hg, Bool.true_and, List.any_eq_false] at h1
+  have := h1 _ hm
+  simp [Kind.isName, Eff.kills_own he] at this
 
 /-- A memory view of `r` that `hitsMem` does not hit is one `e` spares. -/
 theorem hitsMem_kills {e : Eff} {hv : Bool} {r : Var} {E : Entry} (h : hitsMem e hv r E = false)
@@ -1654,7 +1669,8 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
   | arcNewS {t : Ty} {y : Var} {Ey : Entry} :
       Γ y = some Ey → Ey.live = true → Ey.ty = t → Ey.mode = .own → t.owning = true → y ∉ F →
       NoPin Γ y → DtorSafe Γ .replace false y →
-      t.dtorFree = true → t.hasFn = false → t.hasCell = false → t.hasGuard = false → ArcSelf y Ey →
+      t.dtorFree = true → t.hasFn = false → t.hasCell = false → t.hasGuard = false → t.hasArc = false →
+      ArcSelf y Ey →
       RhsT Γ F (.arcNew t y) ⟨.arc t, .own, true, [], [], false, false, false, false⟩
         (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false })
   /-- A3.1: a new share of the block `a` shares: owned, holding nothing. -/
@@ -2443,7 +2459,7 @@ theorem SwapOK.false (zs : List Var) (Ey : Entry) : SwapOK false zs Ey := fun h 
     (`Kind.own`). -/
 def SelfView (y : Var) (Ez : Entry) (u : Ty) : Prop :=
   Ez.ty = .slice u ∧ Ez.mode = .bor ∧ Ez.held = [] ∧ Ez.fresh = true ∧ Ez.heldFresh = true ∧
-    u.holdsView = false ∧ ∀ d ∈ Ez.path, d.root = y ∧ d.kind.isName = false ∧ d.kind ≠ .share
+    u.holdsView = false ∧ ∀ d ∈ Ez.path, d.root = y ∧ d.kind.isName = false ∧ d.kind.viaPay ≠ true
 
 /-- AGORA-1174: what the literal holds, `D`: dependencies named as a
     closure's capture may be named (`DepsNamed`), each rooted at a root of
@@ -2493,11 +2509,12 @@ theorem MoveOK.s {Γ : Ctx} {F ys : List Var} (h : MoveOK Γ F ys) : MoveOKs Γ 
 
 /-- AGORA-1179: what `arc_new` asks of the payload's type `t` and the owner
     `y` it moves: no closure, and either no view, `y` holding none of its own
-    tree (`RhsT.arcNew`), or no destructor value, `y` holding in memory only
-    views of its own tree (`ArcSelf`, `RhsT.arcNewS`): the payload then views
-    only itself. -/
+    tree (`RhsT.arcNew`), or no destructor value and no share (AGORA-1180:
+    a view of the owner's own tree may then lie in no payload), `y` holding
+    in memory only views of its own tree (`ArcSelf`, `RhsT.arcNewS`): the
+    payload then views only itself. -/
 def ArcPay (y : Var) (Ey : Entry) (t : Ty) : Prop :=
-  t.hasFn = false ∧ (t.holdsView = false ∧ OwnFree y Ey ∨ t.dtorFree = true ∧ ArcSelf y Ey)
+  t.hasFn = false ∧ (t.holdsView = false ∧ OwnFree y Ey ∨ t.dtorFree = true ∧ t.hasArc = false ∧ ArcSelf y Ey)
 
 theorem KeepH.nil (Γ : Ctx) (ys : List Var) : KeepH Γ ys [] := ⟨fun _ h => (by cases h), fun _ h => (by cases h)⟩
 
@@ -3611,8 +3628,9 @@ theorem HeldOK.of_noRootb {Γ : Ctx} (h : ∀ v E, Γ v = some E → E.mode ≠ 
     argument is handed over: the root is not lent out, is not the value
     stored (`Edit.stored`), is live, allows its effect (`Edit.effAt`; so it
     owns its slot), and that effect ends no view a destructor will read.
-    A3.1: no dependency is through a share (`Kind.share`): what such a
-    borrow reaches may lie in a block's payload, which nothing writes.
+    A3.1: no dependency is through a share (`Kind.share`), or (AGORA-1180) a
+    view of an owner's own tree (`Kind.own`): what such a borrow reaches may
+    lie in a block's payload, which nothing writes (`Kind.viaPay`).
     AGORA-1179: the root holds no view of its own tree (`OwnFree`), so that
     tree views none of itself (`MInv.selfOwn`) and the change ends no view
     the borrow holds of it. -/
@@ -3621,11 +3639,11 @@ def ThruOK (Γ1 : Ctx) (F : List Var) (op : Edit) (tx : Ty) (P : List Dep) : Pro
     ∃ Er, Γ1 d.root = some Er ∧ Er.live = true ∧
       canDo Er.mode (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) ∧
       DtorSafe Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) false d.root ∧
-      d.kind ≠ .share ∧ HeldOK Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root ∧
+      d.kind.viaPay ≠ true ∧ HeldOK Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root ∧
       OwnFree d.root Er
 
 theorem ThruOK.noShare {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List Dep}
-    (h : ThruOK Γ1 F op tx P) : ∀ d ∈ memDeps P, d.kind ≠ .share := fun d hd => by
+    (h : ThruOK Γ1 F op tx P) : ∀ d ∈ memDeps P, d.kind.viaPay ≠ true := fun d hd => by
   obtain ⟨_, _, _, _, _, _, _, h⟩ := h d hd
   exact h.1
 
@@ -3639,7 +3657,7 @@ def ThruOKR (Γ1 : Ctx) (F : List Var) (op : Edit) (tx : Ty) (P : List Dep) : Pr
     ∃ Er, Γ1 d.root = some Er ∧ ThruLive Er ∧
       ThruCanDo Er (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) ∧
       DtorSafe Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) false d.root ∧
-      d.kind ≠ .share ∧ HeldOK Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root ∧
+      d.kind.viaPay ≠ true ∧ HeldOK Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root ∧
       OwnFree d.root Er
 
 theorem ThruOK.toR {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List Dep}
@@ -3655,7 +3673,7 @@ theorem ThruOKR.toOK {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List 
     exact ⟨h1, h2, Er, hEr, hl.live (hnr _ _ hEr), hc.toCanDo (hnr _ _ hEr), hds, hsh⟩
 
 theorem ThruOKR.noShare {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List Dep}
-    (h : ThruOKR Γ1 F op tx P) : ∀ d ∈ memDeps P, d.kind ≠ .share := fun d hd => by
+    (h : ThruOKR Γ1 F op tx P) : ∀ d ∈ memDeps P, d.kind.viaPay ≠ true := fun d hd => by
   obtain ⟨_, _, _, _, _, _, _, h⟩ := h d hd
   exact h.1
 
