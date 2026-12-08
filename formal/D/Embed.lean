@@ -116,6 +116,9 @@ inductive Emb (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option
   | letExpr {x : Var} {e : Expr} {s : SK} {A B C : Nat × Nat} :
       Walk cfg A [.put x] B → Emb P cfg own rv (.scope x s) B C →
       Emb P cfg own rv (.letExpr x e s) A C
+  | letView {x y : Var} {s : SK} {A B C : Nat × Nat} :
+      Walk cfg A [.put x] B → Emb P cfg own rv (.scope x s) B C →
+      Emb P cfg own rv (.letView x y s) A C
   | letVar {x y : Var} {s : SK} {A B C : Nat × Nat} :
       Walk cfg A (if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]) B →
       Emb P cfg own rv (.scope x s) B C → Emb P cfg own rv (.letVar x y s) A C
@@ -156,6 +159,9 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Op
   | letExpr _ ih =>
     intro A C he; cases he with
     | letExpr hw h2 => exact hw.trans (ih hn h2)
+  | letView _ ih =>
+    intro A C he; cases he with
+    | letView hw h2 => exact hw.trans (ih hn h2)
   | letVar ho _ ih =>
     intro A C he; cases he with
     | letVar hw h2 => rw [ho] at hw; exact hw.trans (ih hn h2)
@@ -267,6 +273,7 @@ def embB (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var)
   | .letNew x _ s, .bind B e, A, C =>
     wk cfg n A [.new x, .jpush x x] B && embB P cfg own rv n (.scope x s) e B C
   | .letExpr x _ s, .bind B e, A, C => wk cfg n A [.put x] B && embB P cfg own rv n (.scope x s) e B C
+  | .letView x _ s, .bind B e, A, C => wk cfg n A [.put x] B && embB P cfg own rv n (.scope x s) e B C
   | .letVar x y s, .bind B e, A, C =>
     wk cfg n A (if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]) B &&
       embB P cfg own rv n (.scope x s) e B C
@@ -315,6 +322,10 @@ theorem embB_sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → O
       have h : (wk cfg n A [.put x] B && embB P cfg own rv n (.scope x b) e B C) = true := h
       simp only [Bool.and_eq_true] at h
       exact .letExpr (wk_sound h.1) (ih h.2)
+    case letView x y b =>
+      have h : (wk cfg n A [.put x] B && embB P cfg own rv n (.scope x b) e B C) = true := h
+      simp only [Bool.and_eq_true] at h
+      exact .letView (wk_sound h.1) (ih h.2)
     case letVar x y b =>
       have h : (wk cfg n A (if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]) B &&
           embB P cfg own rv n (.scope x b) e B C) = true := h
@@ -394,6 +405,7 @@ def SK.ofStmt (regs : Var → List Var) : Stmt → Option SK
     | _, _ => none
   | .letv x (.new t) s => (SK.ofStmt regs s).map (.letNew x t)
   | .letv x (.expr e) s => (SK.ofStmt regs s).map (.letExpr x e)
+  | .letv x (.view y) s => (SK.ofStmt regs s).map (.letView x y)
   | .letv x (.var y) s => (SK.ofStmt regs s).map (.letVar x y)
   | .ite c a b =>
     match SK.ofStmt regs a, SK.ofStmt regs b with
@@ -484,6 +496,11 @@ example : SK.ofStmt (fun _ => []) (.block (.seq (.assign 2 (.expr (.lit 0))) (.e
 example : (SK.ofStmt (fun _ => [])
     (.block (.seq (.letv 3 (.new .int) (.seq (.assign 2 (.var 3)) (.exit 0))) (.exit 0)))).isSome =
       true := rfl
+
+/-- A view bound for the body after it (a for loop's `slice_from_vec`), and
+    one of a kind the body read does not take (`sat`, an element's view). -/
+example : SK.ofStmt (fun _ => []) (.letv 4 (.view 3) .skip) = some (.letView 4 3 .skip) := rfl
+example : SK.ofStmt (fun _ => []) (.letv 4 (.sat 3 (.lit 0)) .skip) = none := rfl
 
 /-- `while T` as `tolean.nu` emits it, a loop in a block whose round is a
     block: `continue` leaves the round's block (`exit 0`), `break` the loop's

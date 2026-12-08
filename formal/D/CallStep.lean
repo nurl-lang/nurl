@@ -99,6 +99,9 @@ inductive SK where
   | seq (a b : SK)
   | letNew (x : Var) (t : Ty) (body : SK)
   | letExpr (x : Var) (e : Expr) (body : SK)
+  /-- a binding to a view of `y`'s elements (`slice_from_vec`, `string_data`):
+      it owns nothing, like an expression's -/
+  | letView (x y : Var) (body : SK)
   | letVar (x y : Var) (body : SK)
   | scope (x : Var) (body : SK)
   | ite (c : Expr) (a b : SK)
@@ -118,6 +121,7 @@ def SK.stmt : SK → Stmt
   | .seq a b => .seq a.stmt b.stmt
   | .letNew x t s => .letv x (.new t) s.stmt
   | .letExpr x e s => .letv x (.expr e) s.stmt
+  | .letView x y s => .letv x (.view y) s.stmt
   | .letVar x y s => .letv x (.var y) s.stmt
   | .scope x s => .scope x s.stmt
   | .ite c a b => .ite c a.stmt b.stmt
@@ -137,6 +141,7 @@ def SK.vars : SK → List Var
   | .seq a b => a.vars ++ b.vars
   | .letNew x _ s => x :: s.vars
   | .letExpr x _ s => x :: s.vars
+  | .letView x _ s => x :: s.vars
   | .letVar x y s => x :: y :: s.vars
   | .scope x s => x :: s.vars
   | .ite _ a b => a.vars ++ b.vars
@@ -156,6 +161,7 @@ def SK.noMid : SK → Prop
   | .seq a b => a.noMid ∧ b.noMid
   | .letNew _ _ s => s.noMid
   | .letExpr _ _ s => s.noMid
+  | .letView _ _ s => s.noMid
   | .letVar _ _ s => s.noMid
   | .scope _ s => s.noMid
   | .ite _ a b => a.noMid ∧ b.noMid
@@ -181,6 +187,7 @@ def SK.WF : SK → Prop
   | .skip => True
   | .letNew _ _ s => s.noMid
   | .letExpr _ _ s => s.noMid
+  | .letView _ _ s => s.noMid
   | .letVar _ _ s => s.noMid
   | .ite _ a b => a.noMid ∧ b.noMid
   | .while _ s => s.noMid
@@ -208,6 +215,7 @@ def SK.Calls (P : Prog) (R : List Var) (own : Var → Bool) : SK → Prop
   | .seq a b => a.Calls P R own ∧ b.Calls P R own
   | .letNew x _ s => own x = true ∧ s.Calls P R own
   | .letExpr x _ s => own x = false ∧ s.Calls P R own
+  | .letView x _ s => own x = false ∧ s.Calls P R own
   | .letVar x y s => own x = own y ∧ s.Calls P R own
   | .scope _ s => s.Calls P R own
   | .ite _ a b => a.Calls P R own ∧ b.Calls P R own
@@ -304,6 +312,9 @@ inductive LowK (P : Prog) (own : Var → Bool) (rv : Var → Option Var) :
       LowK P own rv (.scope x s) o q → LowK P own rv (.letNew x t s) o (.new x :: .jpush x x :: q)
   | letExpr {x : Var} {e : Expr} {s : SK} {o : Option Nat} {q : List D.JOp} :
       LowK P own rv (.scope x s) o q → LowK P own rv (.letExpr x e s) o (.put x :: q)
+  /-- a view: a borrowing slot, as an expression's -/
+  | letView {x y : Var} {s : SK} {o : Option Nat} {q : List D.JOp} :
+      LowK P own rv (.scope x s) o q → LowK P own rv (.letView x y s) o (.put x :: q)
   /-- a `let` that moves an owner in -/
   | letVar {x y : Var} {s : SK} {o : Option Nat} {q : List D.JOp} : own x = true →
       LowK P own rv (.scope x s) o q →
@@ -1005,6 +1016,33 @@ theorem letExpr_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var 
          exact ⟨hr2, hj.x.bind (JReg.fresh hr hj hnone) (fun z _ hzx => ownBit_set_ne hzx)
            (.inr ⟨hjr, not_ownBit_set⟩), ho.set hcl.1.symm⟩⟩
 
+/-- The step of a binding to a view: `put x`, as an expression's. -/
+theorem letView_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var → Option Var}
+    {x y : Var} {body : SK}
+    {m m' : Mem} {s' : Stmt} {st : D.JState} {ownMap : Nat → List Nat}
+    (h : Step P m (SK.letView x y body).stmt (.ok m' s')) (hwf : (SK.letView x y body).WF)
+    (hcl : (SK.letView x y body).Calls P R own) (hS : ∀ z ∈ (SK.letView x y body).vars, z ∈ S)
+    (hlt : ∀ y ∈ S, y < m.nv) (hr : RelK own S R (SK.letView x y body) m st ownMap) :
+    DeadX s' ∨ ∃ s2 : SK, s2.stmt = s' ∧ s2.WF ∧ s2.Calls P R own ∧ (∀ z ∈ s2.vars, z ∈ S) ∧
+      ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 →
+        LowK P own rv (SK.letView x y body) o (ops ++ p2)) ∧
+        runJOps ops st = some st' ∧ RelK own S R s2 m' st' ownMap' := by
+  have hx : x ∈ S := hS x List.mem_cons_self
+  obtain ⟨hr, hj, ho⟩ : FrameRelR S R m st ownMap ∧ JReg S m st ∧ OwnAgree own S m := hr
+  cases h with
+  | reap hs _ _ => exact .inr (reap_low hwf hs hcl hS hlt hr hj ho)
+  | letv hnone hev =>
+    cases hev
+    obtain ⟨fr', live', hst, hr'⟩ := tie_letv_unowned hr.rel hx hnone _
+    obtain ⟨st', hrun, hr2⟩ := lift1 hr (o := .put x) (by simp [D.Op.slots, hx]) hst hr'
+    have hjr : st'.jr = st.jr := runJOps_jr (by simp [jfree, D.Op.toJOp]) hrun
+    refine .inr ⟨.scope x body, rfl, SK.WF.of_noMid (s := body) hwf, hcl.2,
+      fun y hy => hS y hy, [.put x], st', _,
+      fun _ p2 h2 => .letView h2, hrun,
+      by rw [RelK.of_noMid (s := .scope x body) hwf]
+         exact ⟨hr2, hj.x.bind (JReg.fresh hr hj hnone) (fun z _ hzx => ownBit_set_ne hzx)
+           (.inr ⟨hjr, not_ownBit_set⟩), ho.set hcl.1.symm⟩⟩
+
 /-- The step of a binding to a variable: an owner moves in and is registered,
     or a borrow is copied. -/
 theorem letVar_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var → Option Var}
@@ -1417,6 +1455,9 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
   | letExpr =>
     intro m m' s' st ownMap h hwf hcl hS hlt hcd ht hck hnv hh hr
     exact letExpr_lowK h hwf hcl hS hlt hr
+  | letView =>
+    intro m m' s' st ownMap h hwf hcl hS hlt hcd ht hck hnv hh hr
+    exact letView_lowK h hwf hcl hS hlt hr
   | letVar =>
     intro m m' s' st ownMap h hwf hcl hS hlt hcd ht hck hnv hh hr
     exact letVar_lowK h hwf hcl hS hlt hr

@@ -143,4 +143,42 @@ example : FnEmb.ok
     (.block (.letv 1 (.expr (.lit 0)) (.seq (.assign 2 (.var 1)) (.exit 0)))) = false := by
   decide
 
+/-- A binding to a view of a vector's elements (`slice_from_vec`): `{ v = s[..];
+    r = 0; ^ }`. Like an expression's, it owns nothing and has no emitted
+    operation; its `put` runs on the ideal side only. -/
+example : FnEmb.ok
+    { J := false, own := [], rv := [], regs := [], n := 4,
+      e := .block (.bind [] (0, 0) ([1], [1])
+        (.scope (0, 0) ([1], [1]) []
+          (.seq (0, 0) ([1], [1]) (.assign []) (.exit [])))),
+      z0 := [], C := (0, 0), KC := ([1], [1]), R := [] }
+    [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
+    (.block (.letv 1 (.view 0) (.seq (.assign 2 (.expr (.lit 0))) (.exit 0)))) = true := by
+  decide
+
+/-- A binding to a part of a view (`.sat`) is a form `SK.ofStmt` does not
+    read: the same record is refused. -/
+example : FnEmb.ok
+    { J := false, own := [], rv := [], regs := [], n := 4,
+      e := .block (.bind [] (0, 0) ([1], [1])
+        (.scope (0, 0) ([1], [1]) []
+          (.seq (0, 0) ([1], [1]) (.assign []) (.exit [])))),
+      z0 := [], C := (0, 0), KC := ([1], [1]), R := [] }
+    [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
+    (.block (.letv 1 (.sat 0 (.lit 0)) (.seq (.assign 2 (.expr (.lit 0))) (.exit 0)))) =
+      false := by
+  decide
+
+/-- The view's record with its binding placed past the block's last
+    operation is refused: no walk reaches it. -/
+example : FnEmb.ok
+    { J := false, own := [], rv := [], regs := [], n := 4,
+      e := .block (.bind [] (0, 1) ([1], [1])
+        (.scope (0, 1) ([1], [1]) []
+          (.seq (0, 1) ([1], [1]) (.assign []) (.exit [])))),
+      z0 := [], C := (0, 0), KC := ([1], [1]), R := [] }
+    [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
+    (.block (.letv 1 (.view 0) (.seq (.assign 2 (.expr (.lit 0))) (.exit 0)))) = false := by
+  decide
+
 end D.Tie

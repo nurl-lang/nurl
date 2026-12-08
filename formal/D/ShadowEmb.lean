@@ -197,6 +197,7 @@ def SK.noNormal : SK → Bool
   | .scope _ s => s.noNormal
   | .letNew _ _ s => s.noNormal
   | .letExpr _ _ s => s.noNormal
+  | .letView _ _ s => s.noNormal
   | .letVar _ _ s => s.noNormal
   | .letcall _ _ _ _ k => k.noNormal
   | _ => false
@@ -213,6 +214,7 @@ theorem LowK.ne_none_of_noNormal {P : Prog} {own : Var → Bool} {rv : Var → O
     · exact ihb h
   | letNew _ ih => exact ih
   | letExpr _ ih => exact ih
+  | letView _ ih => exact ih
   | letVar _ _ ih => exact ih
   | letVarB _ _ ih => exact ih
   | scope _ _ ih => exact ih
@@ -246,6 +248,12 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
       Walk cfg A q B → ShRun J KA [.put x] q KB →
       EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
       EmbE J P cfg own rv Γ (.letExpr x e s) A KA C KC
+  /-- a view's binding: a borrowing slot's, as an expression's -/
+  | letView {Γ : XS} {x y : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
+      {q : List D.JOp} :
+      Walk cfg A q B → ShRun J KA [.put x] q KB →
+      EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
+      EmbE J P cfg own rv Γ (.letView x y s) A KA C KC
   | letVar {Γ : XS} {x y : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
       Walk cfg A q B → ShRun J KA (varOps own x y) q KB →
       EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
@@ -342,6 +350,9 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   | letExpr _ ih =>
     intro Γ A C KA KC he; cases he with
     | letExpr hw hs h2 => simpa using (ih h2).pre hw hs
+  | letView _ ih =>
+    intro Γ A C KA KC he; cases he with
+    | letView hw hs h2 => simpa using (ih h2).pre hw hs
   | letVar ho _ ih =>
     intro Γ A C KA KC he; cases he with
     | letVar hw hs h2 =>
@@ -546,6 +557,8 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
         embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
     | .letExpr x _ s =>
       chunkB J cfg n A KA [.put x] q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
+    | .letView x _ s =>
+      chunkB J cfg n A KA [.put x] q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
     | .letVar x y s =>
       chunkB J cfg n A KA (varOps own x y) q B KB &&
         embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
@@ -630,6 +643,12 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       simp only [Bool.and_eq_true] at h
       obtain ⟨hw, hs⟩ := chunkB_sound h.1
       exact .letExpr hw hs (ih h.2)
+    case letView x y b =>
+      have h : (chunkB J cfg n A KA [.put x] q B KB &&
+          embBX J P cfg own rv n Γ (.scope x b) e B KB C KC) = true := h
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨hw, hs⟩ := chunkB_sound h.1
+      exact .letView hw hs (ih h.2)
     case letVar x y b =>
       have h : (chunkB J cfg n A KA (varOps own x y) q B KB &&
           embBX J P cfg own rv n Γ (.scope x b) e B KB C KC) = true := h
