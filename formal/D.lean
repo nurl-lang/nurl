@@ -25,6 +25,7 @@ public import D.Embed
 public import D.ForceFlag
 public import D.Shadow
 public import D.ShadowEmb
+public import D.EmbCert
 
 @[expose] public section
 
@@ -271,5 +272,13 @@ public import D.ShadowEmb
   already emits (`D.SlotMap`, `D.Lowers`): the checker's verdict on the extracted graph carries
   to the graph renamed into the body's variables (`D.Tie.runJCPreF_ren`,
   `D.Tie.checkCFG_prefix_flags_ren`), the booleans are decided on that renamed graph, and the run
-  found is an execution of the extracted graph, renamed. Still to come: nurl-cert emitting the
-  positions (`D.Tie.EAE`) and deciding those booleans in the bundle check. -/
+  found is an execution of the extracted graph, renamed.
+- **D/EmbCert.lean (AGORA-1127)**: those booleans as a certificate decides them. nurl-cert's
+  `Drops.lean` records, per validated function whose body `D.Tie.SK.ofStmt` reads, what the
+  extractor decides and the term does not say (`D.Tie.FnEmb`: the drop flag per variable, the
+  register of an owned call result, each call's registers, the positions `D.Tie.EAE`, the end
+  and the registers), and decides `D.Tie.FnEmb.ok` against the term's body and the graph read
+  through its slot map (`D.Tie.embCfg`) with one `decide +kernel` per function;
+  `D.Tie.FnEmb.ok_sound` gives the body, its embedding (`EmbE`) to the end of a returning block
+  (`D.Tie.retAtB`) and the booleans `stepsK_lowered` takes. A function whose body `SK.ofStmt`
+  does not read, or that nurl-cert finds no positions for, gets no such claim. -/
