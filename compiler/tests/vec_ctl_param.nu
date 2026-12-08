@@ -7,7 +7,7 @@
 // (a push: its loop writes the header it would read), an `inout` handle,
 // a closure's and a --keep function's keep the handle. Borrowed, taken
 // over, kept and emptied. vec_ctl_param_ir.sh checks how each one crosses.
-// Prints 35, 0, 0, 5, 12, 3, 7, 6, 4, 9, 41, 2, 5, 3, 0 and 0.
+// Prints 35, 0, 0, 5, 12, 3, 7, 6, 4, 9, 41, 2, 5, 3, 0, 0 and 35.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -54,6 +54,18 @@ $ `stdlib/core/vec.nu`
 @ fill ( Vec i ) v i n → v {
     : ~ i k 0
     ~ < k n { ( vec_push [i] v k ) = k + k 1 }
+}
+
+// an iteration over one Vec that reads a second, and no `~ <` loop: the
+// second's header reads stayed in the iteration the same way
+@ weigh ( Vec i ) a ( Vec i ) w → i {
+    : ~ i s 0
+    : ~ i k 0
+    ~ x a {
+        = s + s * x ( vec_at [i] w k )
+        = k + k 1
+    }
+    ^ s
 }
 
 // no loop: the handle, as it always was
@@ -133,5 +145,6 @@ $ `stdlib/core/vec.nu`
     ( nurl_println ( nurl_str_int ( take z ) ) )
     ( nurl_println ( nurl_str_int ( dot . z v . z v ) ) )
     ( nurl_println ( nurl_str_int ( vlen . z v ) ) )
+    ( nurl_println ( nurl_str_int ( weigh a b ) ) )
     ^ 0
 }

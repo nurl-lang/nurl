@@ -379,7 +379,7 @@ prog.cert/
   its three entry lines, and `F`'s `%vcN.e/.z/.s` lines and the argument
   `i8* %vcN.s` as the `%T V` they were made from. Where a loop of `F.ctl` is
   entered, it states its blocks 24 dereferenceable bytes (`llvm.assume`, a
-  `dereferenceable` bundle per block, in order), what each parameter's
+  `dereferenceable` bundle per block, in the order of the rebuilds), what each parameter's
   `dereferenceable(24)` states already. That line is dropped wherever it stands after
   the rebuild, if its contents are exactly those blocks and that size. Its place is
   not checked: it holds at every point of the body, whose blocks are borrowed for the

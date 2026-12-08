@@ -9,8 +9,8 @@
   the loop, which makes the read "conditionally executed") stayed in the
   loop: one reload per iteration and per Vec, for every Vec but the first.
   Now, when the module is written and every ownership summary is final, a
-  program function (`@__nurl_fn.F`) with a loop that borrows a Vec or
-  String by value (neither takes it over, `sink`, nor keeps it, nor may
+  program function (`@__nurl_fn.F`) with a loop (a `~` or an iteration
+  `~ x xs`) that borrows a Vec or String by value (neither takes it over, `sink`, nor keeps it, nor may
   grow it: a push writes the header a loop would read) is written as two
   definitions:
   - `F.ctl`, its body, takes each such handle as the block itself,
@@ -79,7 +79,8 @@
       It accepts only the exact crossing lines nurlc writes, in order, and
       leaves any function with another shape `unsupported` (`formal/CLAIM.md`,
       Phase D). For the loop-entry statement it checks the contents (each
-      rebuilt block, 24 bytes, in parameter order), not where or how often
+      rebuilt block, 24 bytes, in the order of the rebuilds, which nurlc
+      writes in parameter order), not where or how often
       it stands, and drops it after the rebuild. What the statement says
       holds at every point of the body, whose blocks are borrowed for the
       whole call.

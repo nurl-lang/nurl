@@ -1261,12 +1261,13 @@ $ `util.nu`
                 } {}
             } {}
         } {}
-        // a call's argument: `.e`, `.z`, `.s`, in that order
+        // a call's argument: `.e`, `.z`, `.s`, in that order, of a name
+        // nurlc writes (`%vcN`, __ll_vc_name; any other is read as it stands)
         ? & > rn 5 ( string_starts_with r `%vc` ) {
             : String b ( string_substr r 0 - rn 2 )
             : s bs ( string_data b )
-            : i ci ( __ll_ix_of . st cur_vc_from bs )
-            ? & < ci 0 ( string_ends_with r `.e` ) {
+            : i ci ? ( __ll_vc_name b ) ( __ll_ix_of . st cur_vc_from bs ) -2
+            ? & == ci -1 ( string_ends_with r `.e` ) {
                 : s pre ( nurl_str_cat rs ` = extractvalue ` )
                 : i tn ( string_len tl )
                 : i pn ( nurl_str_len pre )
@@ -1298,6 +1299,21 @@ $ `util.nu`
     ? ( __ll_vctl_assume st tl ) { ^ F } {}
     ( __ll_vctl_subst st line )
     ? ( __ll_vctl_left st line ) { = . st cur_unread T } {}
+    ^ T
+}
+
+// Is `b` a crossing's name as nurlc writes it: `%vc` and decimal digits?
+// (Its `.e`/`.z`/`.s` lines are dropped; a register of another name is
+// the program's own, and read as it stands.)
+@ __ll_vc_name String b → b {
+    : ( Slice u ) t ( slice_of_str ( string_data b ) )
+    : i n ( slice_len [u] t )
+    ? < n 4 { ^ F } {}
+    : ~ i k 3
+    ~ < k n {
+        ? ! ( ll_is_digit ( slice_byte t k ) ) { ^ F } {}
+        = k + k 1
+    }
     ^ T
 }
 

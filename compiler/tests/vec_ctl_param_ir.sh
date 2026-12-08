@@ -64,14 +64,22 @@ has   "$WORK/a.ll" '%a = insertvalue %Vec__i64 undef, i8* %a.vh, 0'          "an
 A="call void @llvm.assume(i1 true) [ \"dereferenceable\"(i8* %x.ctl, i64 24), \"dereferenceable\"(i8* %y.ctl, i64 24), \"dereferenceable\"(i8* %out.ctl, i64 24) ]"
 # (how many of blend.ctl's loop entries the statement precedes, and how
 # many times it is made; under --g a line carries `, !dbg !N`, read without)
-entries() { awk -v a="  $A" '/^define .*@__nurl_fn\.blend\.ctl\(/ { on = 1 } { l = $0; sub(/, !dbg ![0-9]+$/, "", l) } on && prev == a && l ~ /^  br label %loop_check_[0-9]+$/ { lab = l; sub(/^  br label %/, "", lab); want = lab ":" } on && want != "" && l == want { n++; want = "" } on { prev = l } on && /^}/ { print n + 0; exit }' "$1"; }
-made() { awk -v a="  $A" '/^define .*@__nurl_fn\.blend\.ctl\(/ { on = 1 } { l = $0; sub(/, !dbg ![0-9]+$/, "", l) } on && l == a { n++ } on && /^}/ { print n + 0; exit }' "$1"; }
+entries() { awk -v a="  $A" -v f="${2:-blend}" 'index($0, "define ") == 1 && index($0, "@__nurl_fn." f ".ctl(") { on = 1 } { l = $0; sub(/, !dbg ![0-9]+$/, "", l) } on && prev == a && l ~ /^  br label %(loop|foreach)_check_[0-9]+$/ { lab = l; sub(/^  br label %/, "", lab); want = lab ":" } on && want != "" && l == want { n++; want = "" } on { prev = l } on && /^}/ { print n + 0; exit }' "$1"; }
+made() { awk -v a="  $A" -v f="${2:-blend}" 'index($0, "define ") == 1 && index($0, "@__nurl_fn." f ".ctl(") { on = 1 } { l = $0; sub(/, !dbg ![0-9]+$/, "", l) } on && l == a { n++ } on && /^}/ { print n + 0; exit }' "$1"; }
 nas=$(entries "$WORK/a.ll")
 if [ "$nas" = 2 ]; then note "states its blocks where each of its two loops is entered" ok
 else bad "states its blocks where each of its two loops is entered" "${nas:-no function}"; fi
 nall=$(made "$WORK/a.ll")
 if [ "$nall" = 2 ]; then note "and nowhere else (no back edge)" ok
 else bad "and nowhere else (no back edge)" "${nall:-no function} assumptions"; fi
+# an iteration (`~ x a`), not a `~ <` loop: split the same, its blocks
+# stated where it is entered (`foreach_check_N`)
+hasre "$WORK/a.ll" "^define i64 @__nurl_fn\.weigh\.ctl\($D %a\.ctl, $D %w\.ctl\) \{" "a body whose only loop is an iteration takes its blocks"
+AB="$A"; A="call void @llvm.assume(i1 true) [ \"dereferenceable\"(i8* %a.ctl, i64 24), \"dereferenceable\"(i8* %w.ctl, i64 24) ]"
+nw=$(entries "$WORK/a.ll" weigh); nwa=$(made "$WORK/a.ll" weigh)
+if [ "$nw" = 1 ] && [ "$nwa" = 1 ]; then note "and states them where the iteration is entered" ok
+else bad "and states them where the iteration is entered" "${nw:-no function} entries, ${nwa:-no} assumptions"; fi
+A="$AB"
 # with debug info (--g, and so --coverage) a branch carries `, !dbg !N`:
 # the loops are entered there just the same
 (cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" --g --keep=kept_len "$SRC") > "$WORK/g.ll" 2> "$WORK/g.err" \
@@ -205,7 +213,7 @@ elif "$CLANG" -O2 -flto $OPAQUE_FLAGS -Wno-override-module "$WORK/a.ll" "$RUNTIM
     rc=$?
     out="$(tr '\n' ' ' < "$WORK/out.txt")"
     if [ "$rc" -ne 0 ]; then bad "the program exits 0" "exit $rc: $out"
-    elif [ "$out" = "35 0 0 5 12 3 7 6 4 9 41 2 5 3 0 0 " ]; then note "the program exits 0 and prints 35 0 0 5 12 3 7 6 4 9 41 2 5 3 0 0" ok
+    elif [ "$out" = "35 0 0 5 12 3 7 6 4 9 41 2 5 3 0 0 35 " ]; then note "the program exits 0 and prints 35 0 0 5 12 3 7 6 4 9 41 2 5 3 0 0 35" ok
     else bad "the program's output" "$out"; fi
 else
     bad "the program builds" "$(tail -3 "$WORK/build.log")"

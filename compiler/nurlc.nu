@@ -129497,12 +129497,14 @@ unsafe @ __fold_zeroes_next i ls i le → b {
 
 // Write function [st, en) with its flags folded.
 // Is the line [ls, le) a branch into a loop, `  br label %loop_check_N`
-// with `loop_check_N:` the next line? A loop's back edge and a `continue`
-// branch there too, but from inside the loop, where another line follows.
-// The label ends at the line's end or at the `,` of an attachment
-// (`, !dbg !N` under --g or --coverage).
+// (a `~`) or `  br label %foreach_check_N` (an iteration), with that
+// label and `:` the next line? A loop's back edge and a `continue` branch
+// there too, but from inside the loop, where another line follows. The
+// label ends at the line's end or at the `,` of an attachment (`, !dbg !N`
+// under --g or --coverage).
 @ __vctl_loop_entry i ls i le → b {
-    ? ! ( __fold_at ls `  br label %loop_check_` 23 ) { ^ F } {}
+    ? ! ( __fold_at ls `  br label %` 12 ) { ^ F } {}
+    ? ! | ( __fold_at + ls 12 `loop_check_` 11 ) ( __fold_at + ls 12 `foreach_check_` 14 ) { ^ F } {}
     : ~ i lend + ls 23
     ~ & < lend le != ( __fold_byte lend ) 44 { = lend + lend 1 }
     : i n - lend + ls 12
@@ -129617,7 +129619,8 @@ unsafe @ __ir_fold_range i st i en i part → v {
 //
 // So, when the module is written and every summary is final, a program
 // function (`@__nurl_fn.F`: never called from another module, never named
-// as a value) with a loop (`loop_check_`, the head of every `~`) that
+// as a value) with a loop (`loop_check_`, the head of every `~`, or
+// `foreach_check_`, the head of every iteration over a container) that
 // borrows a Vec or String by value — neither takes it over nor keeps it
 // (g_fn_sink, g_fn_keeps: one it could release while it runs), nor may
 // reallocate it (g_fn_reallocs: a push writes the header a loop would
@@ -129858,7 +129861,9 @@ unsafe @ __ir_write_function i st i en i part → v {
     ? & > hl 0 >= ( nurl_memmem_range ms hl `@__nurl_fn.` 11 ) 0 {
         ? | >= ( nurl_memmem_range ms hl `%Vec__` 6 ) 0 >= ( nurl_memmem_range ms hl `%String ` 8 ) 0 {
             ? < ( nurl_memmem_range ms hl `alwaysinline` 12 ) 0 {
-                = vc >= ( nurl_memmem_range # s + g_dce_mod + st hl - - en st hl `\nloop_check_` 12 ) 0
+                : s bdy # s + g_dce_mod + st hl
+                : i bn - - en st hl
+                = vc | >= ( nurl_memmem_range bdy bn `\nloop_check_` 12 ) 0 >= ( nurl_memmem_range bdy bn `\nforeach_check_` 15 ) 0
             } {}
         } {}
     } {}

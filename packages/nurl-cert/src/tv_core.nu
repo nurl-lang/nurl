@@ -1083,6 +1083,16 @@ $ `llvm_ir.nu`
         F _ → { ^ ( string_new ) }
     }
     : ( Vec LlDbgSlot ) dslots ( ll_dbg_slots g_ll_text )
+    // (each slot under the function it is of: a `.ctl` body's or a simd
+    // tier's bindings are the function's, and protected in each of its
+    // definitions, tv_def_of)
+    : ( Vec String ) dfns ( vec_new [String] )
+    : i ndf ( vec_len [LlDbgSlot] dslots )
+    : ~ i dfi 0
+    ~ < dfi ndf {
+        ( vec_push [String] dfns ( tv_def_of ( string_data . ( vec_at [LlDbgSlot] dslots dfi ) fn_name ) ) )
+        = dfi + dfi 1
+    }
     // Build dropping types set
     : ( HashMap String i ) drops ( map_new [String i] )
     : i nt ( vec_len [CoreTy] . ir tys )
@@ -1316,7 +1326,7 @@ $ `llvm_ir.nu`
                     : ~ i di 0
                     ~ < di nd {
                         : LlDbgSlot ds ( vec_at [LlDbgSlot] dslots di )
-                        ? & ( string_eq . ds fn_name lln ) ( string_eq . ds var_name . cv name ) {
+                        ? & ( string_eq ( vec_at [String] dfns di ) lln ) ( string_eq . ds var_name . cv name ) {
                             // dedup (line, slot)
                             : ~ b dup F
                             : i nc ( vec_len [String] cand_slots )
@@ -2699,7 +2709,8 @@ $ `llvm_ir.nu`
     ~ < k nr {
         : TvFnRes r ( vec_at [TvFnRes] res k )
         : ( Vec i ) mp ( vec_new [i] )
-        : i ci ( ll_map_get cidx ( string_data . r name ) )
+        // (a `.ctl` body's or a simd tier's core function is its function's)
+        : i ci ( ll_map_get cidx ( string_data ( tv_def_of ( string_data . r name ) ) ) )
         : i li ( ll_map_get lidx ( string_data . r name ) )
         ? & & == . r status 0 >= ci 0 >= li 0 {
             : CoreFn cf ( vec_at [CoreFn] . ir fns ci )

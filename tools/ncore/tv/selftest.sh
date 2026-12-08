@@ -322,6 +322,11 @@ unsup a_block_parameter_never_rebuilt total.ctl 'if (m && /^  %v = insertvalue /
 unsup the_block_named_before_its_rebuild total.ctl 'if (m && /^  %v\.vz = icmp eq /) print "  %kp = getelementptr i8, i8* %v.ctl, i64 8"'
 unsup a_block_stated_of_another_size total.ctl 'if (m && /^  call void @llvm.assume\(i1 true\) \[ "dereferenceable"/) sub(/i64 24\)/, "i64 32)")'
 unsup a_block_stated_twice total.ctl 'if (m && /^  call void @llvm.assume\(i1 true\) \[ "dereferenceable"/) sub(/ \]$/, ", \"dereferenceable\"(i8* %v.ctl, i64 24) ]")'
+# a crossing under a name nurlc does not write (`%vcx`, not `%vcN`) is read
+# as it stands, so a release of its block is seen (taken for a crossing,
+# its lines were dropped and the release named a register nothing
+# defined: the function validated)
+unsup a_block_released_under_a_crossing_nurlc_does_not_name total 'if (m) gsub(/%vc0\./, "%vcx."); if (m && /^  ret /) print "  call void @nurl_free(i8* %vcx.e)"'
 # D1, the panic journal: flat's registrations, edited
 J="$D/bindings_journaled_across_a_call_that_may_panic.nu"
 "$NURLC" "$J" > "$TMP/j.ll" || exit 1
@@ -761,20 +766,25 @@ case "$("$NURL_CERT" tv "$TMP/ttwice.ll" --protect "$TMP/t.protect" --sums "$TMP
   *"mismatch 1") echo "ok: a_temporary_released_twice caught" ;;
   *) echo "FAIL: a_temporary_released_twice not caught"; fail=1 ;;
 esac
-# D0d through the split (AGORA-1165): `g` borrows a Vec and loops, so its
-# body is `g.ctl`; the protection of `mk`'s temporary, recorded for `g`,
-# holds in that body too (a lookup by the definition's own name missed it)
+# D0b/D0d through the split (AGORA-1165): `g` borrows a Vec and loops, so
+# its body is `g.ctl`. The binding `u`, whose debug slot is in `g.ctl`, is
+# protected for `g` (a match by the definition's own name recorded
+# nothing), and the protection of `mk`'s temporary, recorded for `g`, holds
+# in that body too (a lookup by the definition's own name missed it).
 T="$D/temporary_read_in_a_split_function.nu"
 "$NURLC" "$T" > "$TMP/ts.ll" || exit 1
 "$NURLC" --emit-core "$T" > "$TMP/ts.core" || exit 1
 "$NURLC" --g "$T" > "$TMP/ts.g.ll" || exit 1
 "$NURL_CERT" tvir "$TMP/ts.core" "$TMP/ts.g.ll" > "$TMP/ts.protect"
-grep -q "^__nurl_fn.g call:mk:1:" "$TMP/ts.protect" || { echo "FAIL: D0d found no never-moved temporary in g"; fail=1; }
+awk '$1 == "__nurl_fn.g" && NF == 3 && $2 !~ /^call:/ && $3 == "u" { f = 1 } END { exit !f }' "$TMP/ts.protect" \
+  && echo "ok: a_binding_of_a_ctl_body_protected_for_its_function (D0b)" \
+  || { echo "FAIL: D0b found no never-moved binding u in g (its slot is in g.ctl)"; fail=1; }
+grep -q "^__nurl_fn.g call:mk:2:" "$TMP/ts.protect" || { echo "FAIL: D0d found no never-moved temporary in g"; fail=1; }
 grep -q "define i64 @__nurl_fn.g.ctl(" "$TMP/ts.ll" || { echo "FAIL: g is not split"; fail=1; }
 vok __nurl_fn.g.ctl "$TMP/ts.ll" --protect "$TMP/ts.protect" --sums "$TMP/ts.core" || { echo "FAIL: the split temporary program does not validate"; fail=1; }
 treg=$(awk '/define i64 @__nurl_fn.g.ctl\(/{m=1} m && /^}/{m=0} m && /call [^@]*@__nurl_fn.look\(/ { sub(/.*@__nurl_fn.look\(/, ""); sub(/\).*/, ""); n = split($0, a, " "); print a[n]; exit }' "$TMP/ts.ll")
 awk -v R="$treg" '/define i64 @__nurl_fn.g.ctl\(/{m=1} m && /^}/{m=0}
-  { if (m && /@__nurl_fn.look\(/) sub(/@__nurl_fn.look\(/, "@__nurl_fn.eat(")
+  { if (m && !d && /@__nurl_fn.look\(/) { sub(/@__nurl_fn.look\(/, "@__nurl_fn.eat("); d = 1 }
     if (m && /call void @__dropifv_/ && index($0, R ")")) next
     print }' "$TMP/ts.ll" > "$TMP/tshand.ll"
 grep -q "@__nurl_fn.eat(%Vec__i64 $treg)" "$TMP/tshand.ll" || { echo "FAIL: the split temporary hand-on edit did not apply"; fail=1; }
