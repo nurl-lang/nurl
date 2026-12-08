@@ -14,12 +14,19 @@
 //     "kv":         "f16" | "q8" | "q4",
 //     "gpus":       "" (auto) | "0" | "0,1",
 //     "split":      "" (by free memory) | "3,1",
-//     "mtp":        "" (found with the model) | "off" | "<mtp-*.gguf>" }
+//     "mtp":        "" (found with the model) | "off" | "<mtp-*.gguf>",
+//     "mcp_servers": { NAME: {"command", "args", "env"} | {"url", "headers"} } }
+//
+// `mcp_servers` (the web chat's MCP servers, src/mcp.nu, as .mcp.json
+// writes them) is kept by `serve` too: a file that holds only it is not a
+// wizard's config (cfg_exists), and saving one keeps the other.
 //
 //   ( cfg_path root )        → String   the config file path (owned)
-//   ( cfg_exists root )      → b
+//   ( cfg_exists root )      → b        a wizard's config is there
 //   ( cfg_load root )        → ?NlConfig
 //   ( cfg_save root cfg )    → b
+//   ( cfg_mcp_load root )    → Json     the MCP servers ({} none)
+//   ( cfg_mcp_store root servers ) → b
 
 $ `stdlib/core/string.nu`
 $ `stdlib/std/fs.nu`
@@ -46,8 +53,46 @@ $ `stdlib/ext/json.nu`
 
 @ cfg_exists String root → b {
     : String p ( cfg_path root )
-    : b e ( file_exists ( string_data p ) )
-    ^ e
+    ? ( file_exists ( string_data p ) ) {} { ^ F }
+    // (a file `serve` wrote with only the MCP servers is not one)
+    ^ ( json_obj_has ( __cfg_file root ) `host` )
+}
+
+// The config file as a JSON object: {} when there is none, or it is not
+// one.
+@ __cfg_file String root → Json {
+    : String p ( cfg_path root )
+    ?? ( read_file ( string_data p ) ) {
+        T txt → {
+            ?? ( json_parse ( string_data txt ) ) {
+                T j → { ? ( json_is_obj j ) { ^ j } {} }
+                F _ → {}
+            }
+        }
+        F _ → {}
+    }
+    ^ ( json_obj_new )
+}
+
+// Write `j` as the config file (its directory made if need be).
+@ __cfg_write String root Json j → b {
+    ?? ( dir_create_all ( string_data root ) ) { T _ → {} F _ → {} }
+    : String txt ( json_pretty j )
+    ( string_push_char txt 10 )
+    : String p ( cfg_path root )
+    ^ ?? ( write_file ( string_data p ) ( string_data txt ) ) { T _ → T F _ → F }
+}
+
+@ cfg_mcp_load String root → Json {
+    ?? ( json_obj_get ( __cfg_file root ) `mcp_servers` ) { T v → { ? ( json_is_obj v ) { ^ ( json_clone v ) } {} } F → {} }
+    ^ ( json_obj_new )
+}
+
+// The MCP servers saved, the rest of the file as it was.
+@ cfg_mcp_store String root Json servers → b {
+    : Json j ( __cfg_file root )
+    : b _1 ( json_obj_set j `mcp_servers` ( json_clone servers ) )
+    ^ ( __cfg_write root j )
 }
 
 @ __cfg_str Json j s key s def → String {
@@ -96,9 +141,9 @@ $ `stdlib/ext/json.nu`
 
 // Serialise + write. Returns T on success. Creates $NURLLAMA_HOME if
 // it does not exist (the store already does, but a fresh box may not).
+// What else the file holds (the MCP servers) stays.
 @ cfg_save String root NlConfig c → b {
-    ?? ( dir_create_all ( string_data root ) ) { T _ → {} F _ → {} }
-    : Json j ( json_obj_new )
+    : Json j ( __cfg_file root )
     : b _1 ( json_obj_set j `model` ( json_str_lit ( string_data . c model ) ) )
     : b _2 ( json_obj_set j `host` ( json_str_lit ( string_data . c host ) ) )
     : b _3 ( json_obj_set j `port` ( json_int . c port ) )
@@ -110,9 +155,5 @@ $ `stdlib/ext/json.nu`
     : b _9 ( json_obj_set j `gpus` ( json_str_lit ( string_data . c gpus ) ) )
     : b _10 ( json_obj_set j `split` ( json_str_lit ( string_data . c split ) ) )
     : b _11 ( json_obj_set j `mtp` ( json_str_lit ( string_data . c mtp ) ) )
-    : String txt ( json_pretty j )
-    ( string_push_char txt 10 )
-    : String p ( cfg_path root )
-    : b ok ?? ( write_file ( string_data p ) ( string_data txt ) ) { T _ → { T } F _ → { F } }
-    ^ ok
+    ^ ( __cfg_write root j )
 }

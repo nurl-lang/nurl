@@ -30,7 +30,7 @@ $ `stdlib/std/time.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/core/option.nu`
 
-@ VERSION → s { ^ `0.4.0` }
+@ VERSION → s { ^ `0.5.0` }
 
 // ── Output ──────────────────────────────────────────────────────────
 
@@ -1350,6 +1350,7 @@ $ `stdlib/core/option.nu`
     ( nurl_print `  /model [NAME]  show or change the model\n` )
     ( nurl_print `  /models        the models the server offers\n` )
     ( nurl_print `  /tools         the tools the model can use\n` )
+    ( nurl_print `  /mcp [add NAME COMMAND ARGS… | add NAME URL | remove NAME]  the MCP servers (an added one is saved to your config)\n` )
     ( nurl_print `  /tokens        how full the context is, and the tokens used so far\n` )
     ( nurl_print `  /compress [FOCUS]  replace the conversation with the model's summary of it\n` )
     ( nurl_print `  /thinking [enable|disable]  show or hide the model's reasoning\n` )
@@ -1368,6 +1369,348 @@ $ `stdlib/core/option.nu`
         }
         = k + k 1
     }
+}
+
+// ── /mcp: the MCP servers, listed, added and removed ────────────────
+//
+// Typed at the prompt (`/mcp`, `/mcp add NAME COMMAND ARGS…`, `/mcp add
+// NAME URL`, `/mcp remove NAME`) or asked for by a /remote browser (its
+// MCP dialog: rin_next's "M…"), the same code runs. An added server is
+// saved to the user's own config file (config_user_file, "mcpServers")
+// and started at once: its tools are the model's from the next turn. One
+// the browser adds is asked about first, as a tool is, unless tools act
+// unasked (auto_yes, --yes): it may run a command on this machine.
+
+// A line's words: white space apart, '…' or "…" one word.
+@ __words String line → ( Vec String ) {
+    : ~ ( Vec String ) out ( vec_new [String] )
+    : ~ String cur ( string_new )
+    : ~ b inw F
+    : ~ i q 0  // the quote open (34 or 39), 0 none
+    : ~ i k 0
+    ~ < k ( string_len line ) {
+        : i c ( string_get line k )
+        ? > q 0 {
+            ? == c q { = q 0 } { ( string_push_char cur c ) }
+        } {
+            ? | == c 34 == c 39 {
+                = q c
+                = inw T
+            } {
+                ? | == c 32 == c 9 {
+                    ? inw {
+                        ( vec_push [String] out ( string_clone cur ) )
+                        = cur ( string_new )
+                        = inw F
+                    } {}
+                } {
+                    ( string_push_char cur c )
+                    = inw T
+                }
+            }
+        }
+        = k + k 1
+    }
+    ? inw { ( vec_push [String] out ( string_clone cur ) ) } {}
+    ^ out
+}
+
+// A server's name: 1 to 64 of [A-Za-z0-9_.-].
+@ __mcp_name_ok s name → b {
+    : i n ( nurl_str_len name )
+    ? | == n 0 > n 64 { ^ F } {}
+    : String t ( string_from name )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( string_get t k )
+        ? | | & >= c 48 <= c 57 & >= c 65 <= c 90 | | & >= c 97 <= c 122 == c 95 | == c 45 == c 46 {} { ^ F }
+        = k + k 1
+    }
+    ^ T
+}
+
+// Where each server of the session comes from: "project" (the checkout's
+// own file), "user" (the user's config file), "flag" (--config,
+// --mcp-config).
+@ __mcp_sources Session ss → Json {
+    : Json src ( json_obj_new )
+    : ~ Json mine ( json_obj_new )
+    : String uf ( config_user_file )
+    ? & > ( string_len uf ) 0 ( file_exists ( string_data uf ) ) {
+        ?? ( config_user_load ( string_data uf ) ) {
+            T j → { ?? ( json_obj_get j `mcpServers` ) { T m → { = mine ( json_clone m ) } F → {} } }
+            F → {}
+        }
+    } {}
+    : ~ i k 0
+    ~ < k ( vec_len [McpServer] . . ss hub servers ) {
+        : s nm ( string_data . ( vec_at [McpServer] . . ss hub servers k ) name )
+        : b proj ?? ( json_obj_get . . ss cfg mcp_project nm ) { T v → ( json_bool_val v ) F → F }
+        ( json_obj_set src nm ( json_str_lit ? proj `project` ? ( json_obj_has mine nm ) `user` `flag` ) )
+        = k + k 1
+    }
+    ^ src
+}
+
+// The servers as a /remote browser's dialog shows them.
+@ __mcp_state Session ss → Json {
+    : Json o ( json_obj_new )
+    ( json_obj_set o `servers` ( mcp_hub_json . ss hub ( __mcp_sources ss ) ) )
+    ( json_obj_set o `auto_yes` ( json_bool . . ss ctx auto_yes ) )
+    ( json_obj_set o `file` ( json_str_lit ( string_data ( config_user_file ) ) ) )
+    ^ o
+}
+
+@ __mcp_push Session ss → v {
+    ? ( remote_on ) { ( remote_mcp ( string_data ( json_stringify ( __mcp_state ss ) ) ) ) } {}
+}
+
+// The tools the model is offered: the built-in ones, then the servers'.
+@ __mcp_retool inout Session ss → v {
+    : ~ ( Vec Json ) t ( builtin_tool_defs )
+    ( mcp_hub_tool_defs . ss hub t )
+    = . ss tools t
+}
+
+// What /mcp has to say: here, and in a /remote browser's transcript.
+@ __mcp_say Session ss s text b err → v {
+    ? err { ( ui_err . ss ui ) } {}
+    ( nurl_print text )
+    ? err { ( ui_reset . ss ui ) } {}
+    ( nurl_print `\n` )
+    ? ( remote_on ) { ? err { ( remote_error text ) } { ( remote_note text ) } } {}
+}
+
+// The user's config file with server `name` set to `ent` (F: taken out):
+// "" when it is saved, else why not.
+@ __mcp_save s name ? Json ent → String {
+    : String uf ( config_user_file )
+    ? == ( string_len uf ) 0 { ^ ( string_from `the system names no config directory to save it in` ) } {}
+    ?? ( config_user_load ( string_data uf ) ) {
+        T j → {
+            : Json ms ( json_obj_new )
+            ?? ( json_obj_get j `mcpServers` ) {
+                T old → {
+                    ? ( json_is_obj old ) {
+                        : ( Vec String ) ks ( json_obj_keys old )
+                        : ~ i k 0
+                        ~ < k ( vec_len [String] ks ) {
+                            : s kn ( string_data ( vec_at [String] ks k ) )
+                            ? ( nurl_str_eq kn name ) {} {
+                                ?? ( json_obj_get old kn ) { T e → { ( json_obj_set ms kn ( json_clone e ) ) } F → {} }
+                            }
+                            = k + k 1
+                        }
+                    } {}
+                }
+                F → {}
+            }
+            ?? ent { T e → { ( json_obj_set ms name ( json_clone e ) ) } F → {} }
+            ( json_obj_set j `mcpServers` ms )
+            ? ( config_user_store ( string_data uf ) j ) { ^ ( string_new ) } {}
+            : String m ( string_from `cannot write ` )
+            ( string_push_str m ( string_data uf ) )
+            ^ m
+        }
+        F → {
+            : String m ( string_clone uf )
+            ( string_push_str m ` cannot be read as a JSON object` )
+            ^ m
+        }
+    }
+}
+
+// Add server `name` (`ent`, as .mcp.json writes one); `web`: a /remote
+// browser asks, and the user's answer decides unless tools act unasked.
+@ __mcp_add inout Session ss s name Json ent b web → v {
+    ? ( __mcp_name_ok name ) {} {
+        : String m ( string_from `mcp: '` )
+        ( string_push_str m name )
+        ( string_push_str m `' is not a server name (1 to 64 of letters, digits, _ . -)` )
+        ( __mcp_say ss ( string_data m ) T )
+        ( __mcp_push ss )
+        ^
+    }
+    : String bad ( mcp_entry_check ent )
+    ? > ( string_len bad ) 0 {
+        : String m ( string_from `mcp: '` )
+        ( string_push_str m name )
+        ( string_push_str m `' not added: ` )
+        ( string_push_str m ( string_data bad ) )
+        ( __mcp_say ss ( string_data m ) T )
+        ( __mcp_push ss )
+        ^
+    } {}
+    : String uf ( config_user_file )
+    ? web {
+        : String q ( string_from `The browser adds the MCP server '` )
+        ( string_push_str q name )
+        ( string_push_str q `', saved to ` )
+        ( string_push_str q ( string_data uf ) )
+        ( string_push_str q ` and started now:\n  ` )
+        ( string_push_str q ( string_data ( mcp_entry_line ent ) ) )
+        ? ( approve . ss ctx ( string_data q ) ) {} {
+            : String m ( string_from `mcp: '` )
+            ( string_push_str m name )
+            ( string_push_str m `' not added (not allowed)` )
+            ( __mcp_say ss ( string_data m ) F )
+            ( __mcp_push ss )
+            ^
+        }
+    } {}
+    : String why ( __mcp_save name @ ?Json { T ( json_clone ent ) } )
+    ? > ( string_len why ) 0 {
+        : String m ( string_from `mcp: '` )
+        ( string_push_str m name )
+        ( string_push_str m `' not added: ` )
+        ( string_push_str m ( string_data why ) )
+        ( __mcp_say ss ( string_data m ) T )
+        ( __mcp_push ss )
+        ^
+    } {}
+    : String err ( mcp_hub_add . ss hub name ent ( VERSION ) )
+    ( __mcp_retool ss )
+    : String m ( string_from `mcp: '` )
+    ( string_push_str m name )
+    ( string_push_str m `' saved to ` )
+    ( string_push_str m ( string_data uf ) )
+    ? > ( string_len err ) 0 {
+        ( string_push_str m `, but it did not start: ` )
+        ( string_push_str m ( string_data err ) )
+    } {
+        : i at ( mcp_hub_find . ss hub name )
+        : i nt ? < at 0 0 ( vec_len [String] . ( vec_at [McpServer] . . ss hub servers at ) names )
+        ( string_push_str m ` and started: ` )
+        ( string_push_int m nt )
+        ( string_push_str m ? == nt 1 ` tool, the model's from the next turn` ` tools, the model's from the next turn` )
+    }
+    ( __mcp_say ss ( string_data m ) > ( string_len err ) 0 )
+    ( __mcp_push ss )
+    ( session_save ss )
+}
+
+// Stop server `name` and take it out of the user's config file (a server
+// another file names is stopped for this session only).
+@ __mcp_remove inout Session ss s name → v {
+    : Json src ( __mcp_sources ss )
+    : s from ?? ( json_obj_get src name ) { T v → ( json_str_data v ) F → `` }
+    : b running ( mcp_hub_remove . ss hub name )
+    ( __mcp_retool ss )
+    : String m ( string_from `mcp: '` )
+    ( string_push_str m name )
+    ? | ! running != 0 ( nurl_str_eq from `user` ) {
+        : String why ( __mcp_save name @ ?Json { F } )
+        ? > ( string_len why ) 0 {
+            ( string_push_str m `' stopped, but not taken out of your config: ` )
+            ( string_push_str m ( string_data why ) )
+            ( __mcp_say ss ( string_data m ) T )
+        } {
+            ( string_push_str m ? running `' stopped and taken out of ` `' taken out of ` )
+            ( string_push_str m ( string_data ( config_user_file ) ) )
+            ( __mcp_say ss ( string_data m ) F )
+        }
+    } {
+        ( string_push_str m ? ( nurl_str_eq from `project` ) `' stopped for this session: this project's own file (.mcp.json, .ncode.json) names it` `' stopped for this session: the file named with --config or --mcp-config names it` )
+        ( __mcp_say ss ( string_data m ) F )
+    }
+    ( __mcp_push ss )
+}
+
+@ __mcp_list Session ss → v {
+    : Json arr ( mcp_hub_json . ss hub ( __mcp_sources ss ) )
+    ? == 0 ( json_arr_len arr ) {
+        ( nurl_print `no MCP servers; /mcp add NAME COMMAND ARGS… (or NAME URL) adds one to ` )
+        ( nurl_print ( string_data ( config_user_file ) ) )
+        ( nurl_print `\n` )
+        ^
+    } {}
+    : ~ i k 0
+    ~ < k ( json_arr_len arr ) {
+        ?? ( json_arr_get arr k ) {
+            T o → {
+                : b up != 0 ( nurl_str_eq ( string_data ( saved_str o `status` ) ) `running` )
+                ( nurl_print `  ` )
+                ( nurl_print ( string_data ( saved_str o `name` ) ) )
+                ? up {
+                    : i nt ?? ( json_obj_get o `tools` ) { T t → ( json_arr_len t ) F → 0 }
+                    ( nurl_print `  running, ` )
+                    ( nurl_print ( nurl_str_int nt ) )
+                    ( nurl_print ? == nt 1 ` tool` ` tools` )
+                } {
+                    ( ui_err . ss ui )
+                    ( nurl_print `  failed: ` )
+                    ( nurl_print ( string_data ( saved_str o `error` ) ) )
+                    ( ui_reset . ss ui )
+                }
+                ( ui_dim . ss ui )
+                ( nurl_print `  ` )
+                ( nurl_print ( string_data ( saved_str o `line` ) ) )
+                ( nurl_print `  (` )
+                ( nurl_print ( string_data ( saved_str o `source` ) ) )
+                ( nurl_print `)` )
+                ( ui_reset . ss ui )
+                ( nurl_print `\n` )
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+}
+
+// `/mcp …` typed (`web`: sent from a /remote browser as a message).
+@ __mcp_cmd inout Session ss String line b web → v {
+    : ( Vec String ) w ( __words line )
+    : i n ( vec_len [String] w )
+    : s op ? > n 1 ( string_data ( vec_at [String] w 1 ) ) `list`
+    ? ( nurl_str_eq op `list` ) { ( __mcp_list ss ) ( __mcp_push ss ) ^ } {}
+    ? & != 0 ( nurl_str_eq op `remove` ) == n 3 {
+        ( __mcp_remove ss ( string_data ( vec_at [String] w 2 ) ) )
+        ( session_save ss )
+        ^
+    } {}
+    ? & != 0 ( nurl_str_eq op `add` ) >= n 4 {
+        : String what ( vec_at [String] w 3 )
+        : String lw ( string_to_lower ( string_clone what ) )
+        : Json ent ( json_obj_new )
+        ? & == n 4 | ( string_starts_with lw `https://` ) ( string_starts_with lw `http://` ) {
+            ( json_obj_set ent `url` ( json_str_lit ( string_data what ) ) )
+        } {
+            ( json_obj_set ent `command` ( json_str_lit ( string_data what ) ) )
+            : Json args ( json_arr_new )
+            : ~ i k 4
+            ~ < k n {
+                ( json_arr_push args ( json_str_lit ( string_data ( vec_at [String] w k ) ) ) )
+                = k + k 1
+            }
+            ( json_obj_set ent `args` args )
+        }
+        ( __mcp_add ss ( string_data ( vec_at [String] w 2 ) ) ent web )
+        ^
+    } {}
+    ( nurl_print `usage: /mcp [list] | /mcp add NAME COMMAND [ARGS…] | /mcp add NAME URL | /mcp remove NAME\n` )
+}
+
+// A /remote browser's MCP dialog: {op: "list" | "add" | "remove", name,
+// server} (an "M…" message's JSON).
+@ __mcp_remote inout Session ss s text → v {
+    ?? ( json_parse text ) {
+        T j → {
+            : String op ( saved_str j `op` )
+            : String name ( saved_str j `name` )
+            ? ( nurl_str_eq ( string_data op ) `add` ) {
+                : Json ent ?? ( json_obj_get j `server` ) { T e → ( json_clone e ) F → ( json_null ) }
+                ( __mcp_add ss ( string_data name ) ent T )
+                ^
+            } {}
+            ? ( nurl_str_eq ( string_data op ) `remove` ) {
+                ( __mcp_remove ss ( string_data name ) )
+                ( session_save ss )
+                ^
+            } {}
+        }
+        F _ → {}
+    }
+    ( __mcp_push ss )
 }
 
 // A line from the user; F at the end of input (or Ctrl-D / Ctrl-C at
@@ -1461,6 +1804,7 @@ $ `stdlib/core/option.nu`
             ( nurl_print `\n` )
             : i _w ( __ctx_window ss F )
             ( __push_tokens ss )
+            ( __mcp_push ss )
         }
         F why → {
             ( nurl_print `remote: the saved session cannot be taken up (` )
@@ -1503,6 +1847,7 @@ $ `stdlib/core/option.nu`
             } {}
             : i _w ( __ctx_window ss F )
             ( __push_tokens ss )
+            ( __mcp_push ss )
         }
         F e → {
             ( ui_err . ss ui )
@@ -1629,6 +1974,11 @@ $ `stdlib/core/option.nu`
     ~ T {
         : String got ( __next_input ss history )
         ? | == ( string_len got ) 0 == ( string_get got 0 ) 69 { ( nurl_print `\n` ) ^ } {}
+        // a /remote browser's MCP dialog
+        ? == ( string_get got 0 ) 77 {
+            ( __mcp_remote ss ( string_data ( string_substr got 1 - ( string_len got ) 1 ) ) )
+            continue
+        } {}
         : b web == ( string_get got 0 ) 87
         : ( Vec String ) parts ( __rs_split ( string_substr got 1 - ( string_len got ) 1 ) )
         : String line ( string_trim ( vec_at [String] parts 0 ) )
@@ -1681,6 +2031,7 @@ $ `stdlib/core/option.nu`
             continue
         } {}
         ? != 0 ( nurl_str_eq l `/tools` ) { ( __list_tools ss ) continue } {}
+        ? | != 0 ( nurl_str_eq l `/mcp` ) != 0 ( nurl_str_starts l `/mcp ` ) { ( __mcp_cmd ss line web ) continue } {}
         ? | != 0 ( nurl_str_eq l `/image` ) != 0 ( nurl_str_starts l `/image ` ) {
             : String ip ( string_trim ( string_substr line 6 - ( string_len line ) 6 ) )
             ? > ( string_len ip ) 0 { : b _a ( __img_attach ss ( string_data ip ) ) } {
@@ -1952,7 +2303,7 @@ $ `stdlib/core/option.nu`
     ? skip_perms {
         ( nurl_eprint `ncode: --dangerously-skip-permissions: nothing is asked — every write, command and MCP server of this project goes ahead\n` )
     } { ( trust_project_servers cfg ( string_data ufile ) & stdin_tty ( term_is_tty 1 ) ) }
-    : McpHub hub ( mcp_hub_start . cfg mcp_servers )
+    : McpHub hub ( mcp_hub_start . cfg mcp_servers ( VERSION ) )
     : ~ ( Vec Json ) tools ( builtin_tool_defs )
     ( mcp_hub_tool_defs hub tools )
     : Ui ui ( ui_new )

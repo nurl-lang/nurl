@@ -70,6 +70,7 @@ $ `stdlib/std/panic.nu`
 $ `stdlib/std/utf8.nu`
 $ `stdlib/std/time.nu`
 $ `weblog.nu`
+$ `mcp.nu`
 $ `deps/hub/src/store.nu`
 $ `deps/hub/src/hf.nu`
 $ `deps/hub/src/pull.nu`
@@ -112,6 +113,7 @@ $ `deps/hub/src/hub.nu`
 
 : ~ i g_api_style 0
 : ~ i g_api_tfmt 1  // how the resident model writes a function call (TOOLS_*)
+: ~ b g_api_tools F  // its template takes tools (chat_takes_tools): the web chat offers it MCP tools
 
 // Config for the wizard-started server (`nurllama start`): the default
 // model the web UI chats with and the bearer token (empty = open access).
@@ -332,11 +334,13 @@ $ `deps/hub/src/hub.nu`
             // the chat style comes from the model's own metadata
             : ~ i style CHAT_PLAIN
             : ~ i tfmt TOOLS_JSON
+            : ~ b takes F
             : ~ b media F
             ?? ( model_meta ( string_data path ) ) {
                 T gg → {
                     = style ( chat_style_of gg )
                     = tfmt ( chat_tool_fmt_of gg )
+                    = takes & != style CHAT_PLAIN ( chat_takes_tools gg )
                     = media ( llm_meta_media_ok gg )
                 }
                 F _e → {}
@@ -400,6 +404,7 @@ $ `deps/hub/src/hub.nu`
                     ( locked_set [? Llm] g_api_llm @ ?Llm { T ( Llm_share m ) } )
                     = g_api_style style
                     = g_api_tfmt tfmt
+                    = g_api_tools takes
                     ( __api_set_name name )
                     ^ ( string_new )
                 }
@@ -740,6 +745,16 @@ $ `deps/hub/src/hub.nu`
     // the images the prompt's <|image_pad|> placeholders stand for, in
     // order (their files' bytes: PNG or JPEG)
     ( Vec ( Vec u ) ) images
+    // the web chat's MCP tools (__web_stream_gen): `more` a reply's calls
+    // are run and the reply goes on — the stream stays open and `called`
+    // says so; `round` the rounds before (> 0: the stream is open);
+    // `note` the start frame's word on the tools; `steps` the rounds'
+    // messages (each reply that called, each result), kept with the reply
+    b more
+    b called
+    i round
+    String note
+    Json steps
 }
 
 // An error in the asking protocol's shape — ollama's {"error": msg}, or
@@ -770,6 +785,20 @@ $ `deps/hub/src/hub.nu`
     : b _w ( __api_write_str c ( __api_error_body proto status msg code ) )
     : !v NetErr _e ( response_end_chunked c )
     ^ T
+}
+
+// A request refused before it generates: its error response — or, when
+// its stream is open already (a web chat's later round), an error frame
+// that ends it.
+@ __api_fail TcpConn c GenReq rq i status s msg s code → b {
+    ? > . rq round 0 {
+        : Json j ( json_obj_new )
+        : b _1 ( json_obj_set j `error` ( json_str_lit msg ) )
+        : b _2 ( __api_write_str c ( __web_frame j ) )
+        : !v NetErr _e ( response_end_chunked c )
+        ^ T
+    } {}
+    ^ ( __api_error_chunked c . rq proto status msg code )
 }
 
 // The same error as a plain response (the non-streaming routes).
@@ -1171,6 +1200,7 @@ $ `deps/hub/src/hub.nu`
         : b _4 ( json_obj_set j `prompt_tokens` ( json_int . rq nprompt ) )
         : b _5 ( json_obj_set j `think_open` ( json_bool . rq think_open ) )
         : b _6 ( json_obj_set j `user_message_id` ( json_int . rq umsg ) )
+        ? > ( string_len . rq note ) 0 { : b _7 ( json_obj_set j `note` ( json_str_lit ( string_data . rq note ) ) ) } {}
         ^ ( __api_write_str c ( __web_frame j ) )
     } {}
     ^ T
@@ -1764,7 +1794,7 @@ $ `deps/hub/src/hub.nu`
     : ~ ( Vec i ) icounts ( vec_new [i] )
     : i tm0 ( monotonic_ns )
     : String merr ( __api_media m t ids keys icounts . rq images )
-    ? > ( string_len merr ) 0 { ^ ( __api_error_chunked c . rq proto 400 ( string_data merr ) `` ) } {}
+    ? > ( string_len merr ) 0 { ^ ( __api_fail c rq 400 ( string_data merr ) `` ) } {}
     ? > ( vec_len [i] icounts ) 0 {
         : String vm ( string_from `  (` )
         ( string_push_int vm ( vec_len [i] icounts ) ) ( string_push_str vm ` image(s) read in ` )
@@ -1775,7 +1805,7 @@ $ `deps/hub/src/hub.nu`
     = . rq ctx_prompt nprompt
     = . rq ctx_out 0
     ? >= nprompt ( llm_n_ctx m ) {
-        ^ ( __api_error_chunked c . rq proto 400 `prompt is longer than the model's context` `context_length_exceeded` )
+        ^ ( __api_fail c rq 400 ? > . rq round 0 `the conversation with the tools' results no longer fits in the model's context` `prompt is longer than the model's context` `context_length_exceeded` )
     } {}
     : ~ i limit - ( llm_n_ctx m ) nprompt
     ? & > . rq npredict 0 < . rq npredict limit { = limit . rq npredict } {}
@@ -1789,7 +1819,8 @@ $ `deps/hub/src/hub.nu`
     : ~ i gen_ns 0
     : ~ i prompt_new nprompt
     : ~ b broken F
-    : ~ b opened F
+    // (a web chat's later round goes on in the stream the first opened)
+    : ~ b opened > . rq round 0
     : ~ i ci 0
     ~ & ! broken < ci . rq n {
         = . rq choice ci
@@ -1928,7 +1959,13 @@ $ `deps/hub/src/hub.nu`
                 // the first <tool_call>): what the parse kept as content
                 ? called {
                     : String extra ( __api_after_calls rq full )
-                    ? > ( string_len extra ) 0 { ? ( __api_write_str c ( __oai_chunk rq ( string_data ( __api_utf8 extra ) ) F `` F ) ) {} { ^ T } } {}
+                    ? > ( string_len extra ) 0 {
+                        : String ex ( __api_utf8 extra )
+                        : String fr ? == . rq proto API_WEB ( __web_piece `text` ( string_data ex ) ) ( __oai_chunk rq ( string_data ex ) F `` F )
+                        ? ( __api_write_str c fr ) {} { ^ T }
+                    } {}
+                    // (the web chat runs them, and the reply goes on)
+                    = . rq called . rq more
                 } {}
                 ? & want_lp < lsent ( vec_len [i] tends ) {
                     : i a ( __api_answer_at rq full )
@@ -1946,6 +1983,9 @@ $ `deps/hub/src/hub.nu`
     ? broken { ^ T } {}
     = . rq ctx_out total
     ( __api_set_last ( string_data . ( vec_at [Choice] outs 0 ) full ) )
+    // (a web chat's reply that called: its stream stays open for the
+    // results and the rest of the reply)
+    ? . rq called { ^ T } {}
     // the web chat keeps the answer before its stream ends, so the last
     // frame can name the stored message (a branch starts from it)
     : ~ i amsg -1
@@ -2613,7 +2653,7 @@ $ `deps/hub/src/hub.nu`
     : String idp ( string_from ? == proto API_OAI_CHAT `chatcmpl-` `cmpl-` )
     ( string_push_str idp ( string_data ( uuid_v4 ) ) )
     : b chat | == proto API_OAI_CHAT == proto API_OLLAMA_CHAT
-    : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F g_api_style -1 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 -1 0 0 t_req0 0 0 ( vec_new [( Vec u )] ) }
+    : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F g_api_style -1 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 -1 0 0 t_req0 0 0 ( vec_new [( Vec u )] ) F F 0 ( string_new ) ( json_arr_new ) }
     : ~ ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
     : ~ ChatOpts opts ( chat_opts_none )
     ? oai {
@@ -3100,9 +3140,91 @@ $ `deps/hub/src/hub.nu`
         ^ ( response_text 404 `{"error":"not found"}\n` )
     }
     : Json arr ( hist_get_messages conv )
+    // (a reply that called MCP tools: its text, and its calls apart)
+    : ~ i k 0
+    ~ < k ( json_arr_len arr ) {
+        ?? ( json_arr_get arr k ) {
+            T mo → {
+                : String content ( __api_str mo `content` `` )
+                ? & != 0 ( nurl_str_eq ( string_data ( __api_str mo `role` `` ) ) `assistant` ) >= ( nurl_str_find ( string_data content ) `<tool_call>` ) 0 {
+                    : ToolParse tp ( chat_parse_tools content ( json_arr_new ) )
+                    : Json cs ( json_arr_new )
+                    : ~ i q 0
+                    ~ < q ( vec_len [ToolCall] . tp calls ) {
+                        : ToolCall tc ( vec_at [ToolCall] . tp calls q )
+                        : Json co ( json_obj_new )
+                        : b _n ( json_obj_set co `name` ( json_str_lit ( string_data . tc name ) ) )
+                        : b _a ( json_obj_set co `args` ( json_str_lit ( string_data . tc args ) ) )
+                        : b _p ( json_arr_push cs co )
+                        = q + q 1
+                    }
+                    ? > ( json_arr_len cs ) 0 {
+                        : b _c ( json_obj_set mo `content` ( json_str_lit ( string_data . tp content ) ) )
+                        : b _l ( json_obj_set mo `calls` cs )
+                    } {}
+                } {}
+            }
+            F → {}
+        }
+        = k + k 1
+    }
     : String txt ( json_stringify arr )
     : HttpResponse r ( __web_json resp ( string_data txt ) )
     ^ r
+}
+
+// ── the web chat's MCP servers (src/mcp.nu) ─────────────────────────
+
+// {servers: [{name, type, line, status, error, tools}], model_tools}: 1
+// the model's template takes tools, 0 it does not, -1 no model is loaded.
+@ __web_mcp_reply HttpResponse resp → HttpResponse {
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `servers` ( mcp_list_json ) )
+    : b up ?? ( __api_llm_opt ) { T _m → T F → F }
+    : b _2 ( json_obj_set o `model_tools` ( json_int ? up ? g_api_tools 1 0 -1 ) )
+    : String txt ( json_stringify o )
+    ^ ( __web_json resp ( string_data txt ) )
+}
+
+// GET /web/mcp
+@ __web_mcp HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    ^ ( __web_mcp_reply ( response_new 200 ) )
+}
+
+@ __web_err i status s msg → HttpResponse {
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `error` ( json_str_lit msg ) )
+    : String txt ( json_stringify o )
+    ( string_push_char txt 10 )
+    ^ ( response_text status ( string_data txt ) )
+}
+
+// POST /web/mcp  {name, server: {command, args, env} | {url, headers}}
+// Saved to the config and started (a command runs here, as this server's
+// user); the list as GET's.
+@ __web_mcp_add HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    ?? ( __api_body_json req ) {
+        F _ → { ^ ( __web_err 400 `invalid JSON body` ) }
+        T j → {
+            : String name ( string_trim ( __api_str j `name` `` ) )
+            : Json ent ?? ( json_obj_get j `server` ) { T e → ( json_clone e ) F → ( json_null ) }
+            : String why ( mcp_add ( __api_cfg_root ) ( string_data name ) ent )
+            ? > ( string_len why ) 0 { ^ ( __web_err 400 ( string_data why ) ) } {}
+            ^ ( __web_mcp_reply ( response_new 200 ) )
+        }
+    }
+}
+
+// DELETE /web/mcp/:name — stopped, and no longer in the config.
+@ __web_mcp_delete HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : String name ?? ( params_get ps `name` ) { T v → v F → ( string_new ) }
+    : i r ( mcp_remove ( __api_cfg_root ) ( string_data name ) )
+    ? == r 0 { ^ ( __web_err 404 `no such MCP server` ) } {}
+    ? < r 0 { ^ ( __web_err 500 `the config file cannot be written` ) } {}
+    ^ ( __web_mcp_reply ( response_new 200 ) )
 }
 
 // DELETE /web/conversations/:id — only if this client owns it.
@@ -3268,6 +3390,7 @@ $ `deps/hub/src/hub.nu`
 }
 
 : i WEB_ATT_MAX 16  // files one message sends (the rest are left out)
+: i WEB_TOOL_ROUNDS 16  // a web chat reply's rounds of tool calls at most (src/mcp.nu's tools)
 
 // The uploads a message names (`attachments`: ids): each once, in order,
 // WEB_ATT_MAX at most — whose they are is looked at by the caller.
@@ -3370,10 +3493,22 @@ $ `deps/hub/src/hub.nu`
     : b _a ( json_obj_set turn `attachments` refs )
     : b _h ( json_arr_push history turn )
     : ~ ( Vec ( Vec u ) ) imgs ( vec_new [( Vec u )] )
-    : ( Vec ChatMsg ) msgs ( __web_msgs_img sys history ( __api_vision_on ) imgs )
+    : ~ ( Vec ChatMsg ) msgs ( __web_msgs_img sys history ( __api_vision_on ) imgs )
     : ~ ChatOpts opts ( chat_opts_none )
     = . opts thinking ? think 1 0
     ? think { = . opts effort ( string_from effort ) } {}
+    // the MCP servers' tools (src/mcp.nu), when the model's template takes
+    // tools; else the page is told why there are none
+    : ~ String note ( string_new )
+    ? ( mcp_any ) {
+        ? g_api_tools {
+            ( mcp_ensure )
+            = . opts tools ( mcp_tools_json )
+            = . opts tfmt g_api_tfmt
+            ? == 0 ( json_arr_len . opts tools ) { = note ( string_from `no MCP server is running: open MCP servers… to see why` ) } {}
+        } { = note ( string_from `this model's chat template takes no tools: the MCP servers' tools are not offered to it` ) }
+    } {}
+    : b tools_on > ( json_arr_len . opts tools ) 0
     : String prompt ( chat_render_opts g_api_style msgs opts )
     ?? ( __api_llm_opt ) {
         T m → {
@@ -3408,20 +3543,95 @@ $ `deps/hub/src/hub.nu`
     ? < umsg 0 { ^ ( __api_error_chunked c API_WEB 500 `could not store your message — try again` `` ) } {}
     : b open ( chat_think_opened g_api_style prompt )
     // Qwen's own advice for a thinking model: no greedy decoding (it loops)
-    : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open g_api_style conv 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 umsg 0 0 ( monotonic_ns ) 0 0 imgs }
-    ^ ( __api_generate c rq )
+    : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open g_api_style conv 0 0 tools_on ( json_clone . opts tools ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 umsg 0 0 ( monotonic_ns ) 0 0 imgs tools_on F 0 note ( json_arr_new ) }
+    : ~ b r ( __api_generate c rq )
+    // a reply that called: each call run, its result sent and given to the
+    // model, and the reply goes on — WEB_TOOL_ROUNDS times at most (the
+    // last round's calls are kept, not run)
+    ~ . rq called {
+        = . rq called F
+        : String full ( __api_get_last )
+        : Parts ps ( _api_parts full T . rq think_open . rq style )
+        : String ans ( __api_utf8 . ps answer )
+        : ToolParse tp ( __api_reply_tools rq ans )
+        ( __web_step rq `assistant` ( string_data ans ) )
+        ( vec_push [ChatMsg] msgs @ ChatMsg { ( string_from `assistant` ) ( string_clone . tp content ) F ( string_new ) ( __web_calls . tp calls ) } )
+        : ~ i k 0
+        ~ < k ( vec_len [ToolCall] . tp calls ) {
+            : ToolCall tc ( vec_at [ToolCall] . tp calls k )
+            : Json f1 ( json_obj_new )
+            : b _1 ( json_obj_set f1 `t` ( json_str_lit `tool` ) )
+            : b _2 ( json_obj_set f1 `name` ( json_str_lit ( string_data . tc name ) ) )
+            : b _3 ( json_obj_set f1 `args` ( json_str_lit ( string_data . tc args ) ) )
+            ? ( __api_write_str c ( __web_frame f1 ) ) {} { ^ T }
+            : Json args ?? ( json_parse ( string_data . tc args ) ) { T a → a F _ → ( json_obj_new ) }
+            : McpText res ( mcp_call ( string_data . tc name ) args )
+            : String lm ( string_from `  (tool ` )
+            ( string_push_str lm ( string_data . tc name ) )
+            ( string_push_str lm ? . res err `: failed)` `)` )
+            ( weblog ( string_data lm ) )
+            : Json f2 ( json_obj_new )
+            : b _4 ( json_obj_set f2 `t` ( json_str_lit `tool_result` ) )
+            : b _5 ( json_obj_set f2 `name` ( json_str_lit ( string_data . tc name ) ) )
+            : b _6 ( json_obj_set f2 `text` ( json_str_lit ( string_data . res text ) ) )
+            : b _7 ( json_obj_set f2 `error` ( json_bool . res err ) )
+            ? ( __api_write_str c ( __web_frame f2 ) ) {} { ^ T }
+            // (a failed call's result says so, to the model as to the page)
+            : String said ? . res err ( string_from `Error: ` ) ( string_new )
+            ( string_push_str said ( string_data . res text ) )
+            ( __web_step rq `tool` ( string_data said ) )
+            ( vec_push [ChatMsg] msgs ( chat_msg `tool` ( string_data said ) ) )
+            = k + k 1
+        }
+        = . rq round + . rq round 1
+        ? >= + . rq round 1 WEB_TOOL_ROUNDS { = . rq more F } {}
+        = . rq prompt ( chat_render_opts g_api_style msgs opts )
+        = . rq think_open ( chat_think_opened g_api_style . rq prompt )
+        = r ( __api_generate c rq )
+    }
+    ^ r
+}
+
+// A copy of `cs`, each call its own.
+@ __web_calls ( Vec ToolCall ) cs → ( Vec ToolCall ) {
+    : ~ ( Vec ToolCall ) out ( vec_new [ToolCall] )
+    : ~ i k 0
+    ~ < k ( vec_len [ToolCall] cs ) {
+        : ToolCall tc ( vec_at [ToolCall] cs k )
+        ( vec_push [ToolCall] out @ ToolCall { ( string_clone . tc id ) ( string_clone . tc name ) ( string_clone . tc args ) } )
+        = k + k 1
+    }
+    ^ out
+}
+
+// A message of a reply's tool rounds, kept with the reply
+// (__web_store_reply).
+@ __web_step inout GenReq rq s role s content → v {
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `role` ( json_str_lit role ) )
+    : b _2 ( json_obj_set o `content` ( json_str_lit content ) )
+    : b _3 ( json_arr_push . rq steps o )
 }
 
 // The web chat's reply is over: keep its answer (a reasoning model's
 // reasoning is cut off as the APIs cut it). The stored message's id, -1
 // when there was nothing to keep.
 @ __web_store_reply GenReq rq s full → i {
-    ? == 0 ( nurl_str_len full ) { ^ -1 } {}
     : String fs ( string_from full )
     : Parts ps ( _api_parts fs T . rq think_open . rq style )
     // (not into a conversation deleted while it was written)
     ( mutex_lock g_web_conv )
-    : i id ? == 0 ( string_len ( hist_conversation_owner . rq conv ) ) -1 ( hist_add_message_id . rq conv `assistant` ( string_data ( __api_utf8 . ps answer ) ) ( hist_now ) )
+    : b live > ( string_len ( hist_conversation_owner . rq conv ) ) 0
+    // the tool rounds before it: each reply that called, each result
+    : ~ i k 0
+    ~ & live < k ( json_arr_len . rq steps ) {
+        ?? ( json_arr_get . rq steps k ) {
+            T o → { : i _s ( hist_add_message_id . rq conv ( string_data ( __api_str o `role` `` ) ) ( string_data ( __api_str o `content` `` ) ) ( hist_now ) ) }
+            F → {}
+        }
+        = k + k 1
+    }
+    : i id ? | ! live == 0 ( nurl_str_len full ) -1 ( hist_add_message_id . rq conv `assistant` ( string_data ( __api_utf8 . ps answer ) ) ( hist_now ) )
     ( mutex_unlock g_web_conv )
     ^ id
 }
@@ -3596,7 +3806,17 @@ $ `deps/hub/src/hub.nu`
             T mo → {
                 : String role ( __api_str mo `role` `user` )
                 : String text ( __web_turn_text_img mo ? vision 1 0 imgs )
-                ( vec_push [ChatMsg] msgs ( chat_msg ( string_data role ) ( string_data text ) ) )
+                // (a reply that called MCP tools keeps its calls as the model
+                // wrote them: they are its calls again)
+                : ~ ChatMsg cm ( chat_msg ( string_data role ) ( string_data text ) )
+                ? ( nurl_str_eq ( string_data role ) `assistant` ) {
+                    : ToolParse tp ( chat_parse_tools text ( json_arr_new ) )
+                    ? > ( vec_len [ToolCall] . tp calls ) 0 {
+                        = . cm content ( string_clone . tp content )
+                        = . cm calls ( __web_calls . tp calls )
+                    } {}
+                } {}
+                ( vec_push [ChatMsg] msgs cm )
             }
             F → {}
         }
@@ -3781,7 +4001,13 @@ $ `deps/hub/src/hub.nu`
         T m → {
             // (the tokenizer is read-only: no need to wait for a generation)
             : Tok t ( Tok_share ( llm_tok m ) )
-            : String prompt ( chat_render g_api_style msgs )
+            // (the MCP tools a chat offers the model now are in its prompt)
+            : ~ ChatOpts opts ( chat_opts_none )
+            ? & g_api_tools ( mcp_any ) {
+                = . opts tools ( mcp_tools_json )
+                = . opts tfmt g_api_tfmt
+            } {}
+            : String prompt ( chat_render_opts g_api_style msgs opts )
             : ( Vec i ) ids ( tok_encode t ( string_data prompt ) T )
             : ~ i extra 0
             : ~ b exact T
@@ -4417,6 +4643,29 @@ $ `deps/hub/src/hub.nu`
     ^ ( __web_rem_sent resp ( rem_answer ( __rem_id ps ) ( string_data guid ) ask == yes 1 ) )
 }
 
+// POST /web/remote/:id/mcp {op: "list" | "add" | "remove", name, server}
+// — the MCP dialog of a remote session: the agent (ncode) does it, asking
+// its user first when it should, and pushes its servers as `mcp`.
+@ __web_remote_mcp HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : HttpResponse resp ( response_new 200 )
+    : String guid ( __web_guid req resp )
+    ?? ( __api_body_json req ) {
+        T j → {
+            : String op ( __api_str j `op` `` )
+            : s ops ( string_data op )
+            ? | | != 0 ( nurl_str_eq ops `list` ) != 0 ( nurl_str_eq ops `add` ) != 0 ( nurl_str_eq ops `remove` ) {} {
+                ^ ( response_text 400 `{"error":"op must be list, add or remove"}\n` )
+            }
+            : String name ( string_trim ( __api_str j `name` `` ) )
+            : Json server ?? ( json_obj_get j `server` ) { T v → ( json_clone v ) F → ( json_null ) }
+            ? & != 0 ( nurl_str_eq ops `add` ) ! ( json_is_obj server ) { ^ ( response_text 400 `{"error":"add needs a server"}\n` ) } {}
+            ^ ( __web_rem_sent resp ( rem_mcp ( __rem_id ps ) ( string_data guid ) ops ( string_data name ) server ) )
+        }
+        F _ → { ^ ( response_text 400 `{"error":"invalid JSON body"}\n` ) }
+    }
+}
+
 // POST /web/remote/:id/close — the browser disconnects the agent: the
 // session closes (ncode stops mirroring it) and its transcript stays.
 @ __web_remote_close HttpRequest req Params ps → HttpResponse {
@@ -4613,6 +4862,8 @@ $ `deps/hub/src/hub.nu`
     } {}
     // the remote sessions the history keeps, back before anyone can ask
     : i _rr ( rem_restore )
+    // the web chat's MCP servers (each starts when a chat first wants it)
+    ( mcp_load root )
 
     : HttpApp a ( http_app_new )
     // several workers: the log, the model list and a download's progress
@@ -4653,6 +4904,10 @@ $ `deps/hub/src/hub.nu`
     ( http_app_post a `/web/remote/:id/say` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_say rq ps ) } )
     ( http_app_post a `/web/remote/:id/answer` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_answer rq ps ) } )
     ( http_app_post a `/web/remote/:id/close` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_close rq ps ) } )
+    ( http_app_post a `/web/remote/:id/mcp` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_mcp rq ps ) } )
+    ( http_app_get a `/web/mcp` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_mcp rq ps ) } )
+    ( http_app_post a `/web/mcp` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_mcp_add rq ps ) } )
+    ( http_app_delete a `/web/mcp/:name` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_mcp_delete rq ps ) } )
     ( http_app_delete a `/web/remote/:id` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_delete rq ps ) } )
     ( http_app_get a `/assets/:name` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_asset rq ps ) } )
     ( http_app_get a `/favicon.svg` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_favicon ) } )

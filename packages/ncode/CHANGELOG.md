@@ -2,6 +2,40 @@
 
 All notable changes to this package are documented here.
 
+## [0.5.0]
+
+### Added
+
+- **`/mcp`: MCP servers added and removed while the session runs.**
+  `/mcp` lists them (status, tool count, command or URL, which file names
+  them); `/mcp add NAME COMMAND ARGS…` and `/mcp add NAME URL` save one to
+  the user's own config file (`mcpServers`) and start it, its tools the
+  model's from the next turn; `/mcp remove NAME` stops one and takes it
+  out of that file (one a project's file or `--mcp-config` names is only
+  stopped). A server that does not start is listed as failed, with why.
+- A `/remote` browser's *MCP servers…* dialog runs the same code: ncode
+  pushes its servers with its state, and a server the browser adds is
+  asked about first, at the terminal and in the browser, unless tools run
+  unasked (`auto_yes`, `--yes`); a no neither saves nor starts it.
+- **HTTP MCP servers** (`"url"`, `"headers"`): the Streamable HTTP
+  transport, its session id kept, a reply as JSON or an event stream, no
+  redirect followed. A server's `"env"` is added to its environment
+  (through `env(1)`; on Windows it is said to be left out).
+- `tests/agent_test.sh` [12/12] and `tests/remote_test.sh`: `/mcp` at the
+  prompt and from a browser.
+
+## [0.4.0] — 2026-12-08
+
+### Added
+
+- **The model sees images** (AGORA-1138): an image goes as an OpenAI
+  `image_url` part with a data URL, named in a text part before it —
+  from `read_file` of a PNG or JPEG (after the round's tool results, in a
+  user message), `/image PATH`, `--image FILE`, and the images a `/remote`
+  browser sends. A server that refuses an image (400, 415, 422) is told
+  of once: every image in the conversation becomes a note that the model
+  was not given it, and none is sent again in that session.
+
 ## [0.3.0] — 2026-12-04
 
 ### Added

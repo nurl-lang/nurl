@@ -2,6 +2,36 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.37.0]
+
+### Added
+
+- **The web chat's model calls the tools of MCP servers.** The page's
+  *MCP servers…* dialog (beside *System prompt…*) lists the servers with
+  their status and tools, adds one — a command started on the server's
+  machine (stdio, with an optional environment) or a URL (Streamable
+  HTTP: session id, event-stream replies, optional headers) — and
+  removes one. They are kept in `$NURLLAMA_HOME/config.json` under
+  `mcp_servers`, as `.mcp.json` writes them (`cfg_save` keeps them; a
+  file with only them is not a `start` config), start when added or when
+  a chat first wants them, and are started again when they exit.
+  `GET`/`POST /web/mcp`, `DELETE /web/mcp/:name`. The dialog says that a
+  command runs as nurllama's user, for anyone with the token.
+- A web chat offers the model the servers' tools through its own chat
+  template, runs each call it makes and goes on with the result — 16
+  rounds at most. The stream carries `tool` and `tool_result` frames,
+  shown folded in the reply; the conversation keeps the calls and the
+  results (`calls` on a stored reply, `tool` messages), so a later turn
+  and the context count see them. A model whose template takes no tools
+  is not offered them: the start frame's `note` and the dialog say so.
+- A remote session's MCP dialog acts on ncode's servers:
+  `POST /web/remote/:id/mcp {op, name, server}` reaches the agent's poll
+  as `{t: "mcp", …}`, and the servers the agent pushes (`mcp`) reach the
+  browser.
+- `src/mcp_conn.nu`: one MCP server over stdio or Streamable HTTP (the
+  same file as ncode's); `tests/mcp_echo.py`, a stdio and HTTP test server;
+  `tests/webui_test.sh` [5/6] and a tool turn with a model.
+
 ## [0.36.0] — 2026-12-08
 
 ### Added

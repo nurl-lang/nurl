@@ -169,6 +169,15 @@ $ `deps/gguf/src/gguf.nu`
 // A tool's result goes back as <tool_response>\n…\n</tool_response> in a
 // user turn, in both.
 
+// Whether the model's own template takes tools (it names them): a
+// template that does not was not trained to call any, and the web chat
+// does not offer it its MCP servers' (an API client may still send tools:
+// they are given in the convention above).
+@ chat_takes_tools Gguf g → b {
+    : s tpl ( gguf_kv_str_or g `tokenizer.chat_template` `` )
+    ^ >= ( nurl_str_find tpl `tools` ) 0
+}
+
 @ chat_tool_fmt_of Gguf g → i {
     : s tpl ( gguf_kv_str_or g `tokenizer.chat_template` `` )
     ? >= ( nurl_str_find tpl `<function=` ) 0 { ^ TOOLS_XML } {}

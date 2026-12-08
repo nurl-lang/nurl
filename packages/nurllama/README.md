@@ -655,6 +655,10 @@ remembers it).
 | `GET /web/remote` | this browser's remote sessions |
 | `GET /web/remote/:id?v=N` | one: its state, the reply streaming, the question waiting, and its events when they changed since `events_version` `N` |
 | `POST /web/remote/:id/say` · `/answer` | `{text}` for the agent · `{id, yes}` to its question |
+| `POST /web/remote/:id/mcp` | `{op: "list" \| "add" \| "remove", name, server}` — the agent's MCP servers (ncode does it, and pushes its list as `mcp`) |
+| `GET /web/mcp` | the web chat's MCP servers: `{servers: [{name, type, line, status, error, tools}], model_tools}` (`model_tools`: 1 the model's template takes tools, 0 it does not, -1 no model loaded) |
+| `POST /web/mcp` | `{name, server}` (`server` as `.mcp.json` writes one) → saved to the config, started; the list |
+| `DELETE /web/mcp/:name` | stopped and taken out of the config; the list |
 | `POST /remote/open` · `/remote/:id/push` · `GET /remote/:id/poll?wait=S&ack=SEQ` · `POST /remote/:id/close` | the agent's side (token as for the API, plus `X-Remote-Secret`); a poll's messages stay until a later poll acknowledges their `seq` |
 
 The page's **System prompt…** button edits that prompt; it is per browser
@@ -738,6 +742,40 @@ exit closed, with `POST /remote/:id/reopen` (its secret). The session's
 secret and the browser it belongs to are stored with
 it in `$NURLLAMA_HOME/history`, beside the token config, and never
 logged.
+
+**MCP servers.** The page's **MCP servers…** button lists the servers
+whose tools the web chat's model may call — each with its status and its
+tools — and adds and removes them. A server is a command the server
+starts (`npx -y @modelcontextprotocol/server-filesystem /tmp`, with an
+optional environment) or a URL (the Streamable HTTP transport, with
+optional headers such as `Authorization: Bearer …`). They are kept in
+`$NURLLAMA_HOME/config.json` under `mcp_servers`, as `.mcp.json` writes
+them:
+
+```json
+{ "mcp_servers": {
+    "fs":   { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"] },
+    "docs": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer …" } } } }
+```
+
+**A command runs on the server's machine, as the user nurllama runs
+as: anyone who may use the web UI — whoever has its token — can start
+one.** Do not offer the page to people you would not give a shell.
+
+A server starts when it is added (the dialog shows whether it did, and
+why not), or after a restart the first time a chat wants it, and then
+keeps running; one that exited is started again. Every web chat offers
+the model their tools (a tool another server's tool already names goes
+as `server__tool`) through the model's own chat template; a model whose
+template takes no tools is not offered them, and the reply says so. The
+model's calls run as it makes them: each call and its result stream into
+the conversation, folded, and the reply goes on — 16 rounds of calls at
+most. The conversation keeps them, so a later turn sees them too.
+
+In a remote session the same dialog acts on ncode's servers instead
+(`POST /web/remote/:id/mcp`): ncode saves one to its own config file and
+starts it — asking first, as before a tool runs, unless it runs with
+`--yes`.
 
 **API sessions.** The chats API clients have with the server
 (`/v1/chat/completions`, `/api/chat`) show, read-only, to the browser a

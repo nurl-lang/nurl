@@ -41,6 +41,14 @@
 #       not reopened, not back after a restart); another browser can do
 #       neither
 #    6. /?nl_client=ID moves a browser's session (a malformed id does not)
+#    7. MCP servers (src/mcp.nu, tests/mcp_echo.py): a command and an HTTP
+#       server (a token in its headers, a session id, event-stream replies)
+#       are added and started, their tools listed; one that will not start
+#       is kept as failed, with why; a bad name or entry is refused; they
+#       are saved in the config file, removed from it, and back after a
+#       restart (started when a chat wants them); a removed command's
+#       program ends. A remote session's MCP dialog reaches the agent's
+#       poll, and the servers the agent pushes reach the browser
 #  With a model (NURLLAMA_TEST_GGUF=/path/to/chat-model.gguf):
 #    4. a text attachment reaches the model: it answers from the file; a
 #       file already sent is not sent again, and a turn too long for the
@@ -59,6 +67,9 @@
 #       the page shows of a message; OpenAI's usage counts the
 #       whole prompt (the cached part apart); /v1/models tells the loaded
 #       model's context_length
+#    8. a web chat turn calls an MCP tool (its env applied): the call and
+#       its result stream as frames and the reply goes on; the conversation
+#       keeps the call and the result; the context count has the tools
 #
 #  Run from the package dir:  ./tests/webui_test.sh
 # ============================================================
@@ -87,7 +98,7 @@ for d in gguf safetensor gpu tokenizer http http-client grad nn gpukit tensor hu
     [ -e "deps/$d" ] || { mkdir -p deps && ln -s "../../$d" "deps/$d"; }
 done
 
-echo "[1/5] build nurllama"
+echo "[1/6] build nurllama"
 if ! $NURL src/main.nu "$WORK/nurllama" >/dev/null 2>"$WORK/build.err"; then
     echo "FAIL: could not build nurllama:"; tail -5 "$WORK/build.err"; exit 1
 fi
@@ -123,7 +134,7 @@ else
     echo "  SKIP the served script's syntax (needs node)"
 fi
 
-echo "[2/5] uploads (no model needed)"
+echo "[2/6] uploads (no model needed)"
 curl -s -c "$WORK/j1" "$base/web/session" >/dev/null
 curl -s -c "$WORK/j2" "$base/web/session" >/dev/null
 # (no model offers no effort menu; a template with only thinking on/off
@@ -163,7 +174,7 @@ grep -qi '^Content-Type: image/png' <<<"$h" && grep -qi '^Content-Disposition: i
 [ "$(curl -s -b "$WORK/j1" "$base/web/api-sessions")" = "[]" ] && ok "no API sessions yet" || bad "api sessions not empty"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" "$base/web/api-sessions/7")" = 404 ] && ok "an unknown API session is 404" || bad "unknown api session"
 
-echo "[3/5] mermaid.js"
+echo "[3/6] mermaid.js"
 src=$(curl -s -H 'Accept: text/html' "$base/" | python3 -c 'import sys; s=sys.stdin.read(); i=s.find("MERMAID_SRC = "); print(s[i+15:s.index(chr(34), i+15)] if i >= 0 else "")')
 case "$src" in /assets/mermaid-*.min.js) ok "the page names the served mermaid.js";; *) bad "page mermaid src: '$src'";; esac
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/assets/other.js")" = 404 ] && ok "no other asset" || bad "other asset"
@@ -189,7 +200,7 @@ else
     echo "  SKIP the release itself (NURL_NET_TESTS=1 fetches it from the CDN)"
 fi
 
-echo "[4/5] remote sessions"
+echo "[4/6] remote sessions"
 o=$(curl -s -X POST -d '{"client":"agent-test","cwd":"/w","model":"m"}' "$base/remote/open")
 rid=$(echo "$o" | jget 'd["id"]'); rsec=$(echo "$o" | jget 'd["secret"]'); rcode=$(echo "$o" | jget 'd["code"]')
 push() { curl -s -X POST -H "X-Remote-Secret: $1" -d "$2" "$base/remote/$rid/push"; }
@@ -231,6 +242,17 @@ sq=$(echo "$q1" | jget 'd["inbox"][0]["seq"]')
 q3=$(curl -s -H "X-Remote-Secret: $rsec" "$base/remote/$rid/poll?wait=1&ack=$sq")
 [ "$(echo "$q1" | jget '[m["text"] for m in d["inbox"]]')" = "['again']" ] && [ "$q2" = "$q1" ] && [ "$(echo "$q3" | jget 'd["inbox"]')" = "[]" ] \
     && ok "the inbox stays until the agent acknowledges it" || bad "ack: $q1 / $q2 / $q3"
+# the MCP dialog of a remote session: the agent's servers
+rmcp() { curl -s -o /dev/null -w '%{http_code}' -b "$1" -X POST -d "$2" "$base/web/remote/$rid/mcp"; }
+[ "$(rmcp "$WORK/j1" '{"op":"nuke"}')" = 400 ] && [ "$(rmcp "$WORK/j1" '{"op":"add","name":"x"}')" = 400 ] && [ "$(rmcp "$WORK/j2" '{"op":"list"}')" = 404 ] \
+    && ok "the MCP dialog: its op is checked, an add needs a server, another browser cannot ask" || bad "remote mcp refusals"
+[ "$(rmcp "$WORK/j1" '{"op":"add","name":"fs","server":{"command":"npx","args":["-y","fs"]}}')" = 200 ] && [ "$(rmcp "$WORK/j1" '{"op":"remove","name":"old"}')" = 200 ] \
+    && pm=$(curl -s -H "X-Remote-Secret: $rsec" "$base/remote/$rid/poll?wait=1") \
+    && [ "$(echo "$pm" | jget '[{k: v for k, v in m.items() if k != "seq"} for m in d["inbox"]] == [{"t":"mcp","op":"add","name":"fs","server":{"command":"npx","args":["-y","fs"]}},{"t":"mcp","op":"remove","name":"old"}]')" = True ] \
+    && ok "… its add and remove reach the agent's poll" || bad "remote mcp poll: ${pm:-}"
+push "$rsec" '{"busy":false,"mcp":{"servers":[{"name":"fs","status":"running","tools":["read"]}],"auto_yes":false,"file":"/h/.config/ncode/config.json"}}' >/dev/null
+[ "$(curl -s -b "$WORK/j1" "$base/web/remote/$rid" | jget 'd["mcp"]["servers"][0]["tools"] == ["read"] and d["mcp"]["file"].endswith("config.json")')" = True ] \
+    && ok "… and the servers the agent pushes reach the browser" || bad "remote mcp state: $(curl -s -b "$WORK/j1" "$base/web/remote/$rid" | head -c 300)"
 # bounded: an agent that stopped polling
 n=0; code=200
 while [ "$code" = 200 ] && [ $n -lt 100 ]; do code=$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X POST -d '{"text":"x"}' "$base/web/remote/$rid/say"); n=$((n + 1)); done
@@ -360,7 +382,44 @@ start_srv
     && [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Remote-Secret: $s5" "$base/remote/$r5/reopen")" = 404 ] \
     && ok "a deleted session is not back after a restart" || bad "deleted session restored"
 
-echo "[5/5] chats with a model"
+echo "[5/6] MCP servers"
+ECHO="$PWD/tests/mcp_echo.py"
+MPORT=$((PORT + 301))
+(exec python3 "$ECHO" --http "$MPORT") &
+MCPPID=$!
+trap 'kill $CDNPID $MCPPID 2>/dev/null; cleanup' EXIT
+for _ in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:$MPORT/" && break; sleep 0.1; done
+madd() { curl -s -o "$WORK/madd.json" -w '%{http_code}' -b "$WORK/j1" -X POST -d "$1" "$base/web/mcp"; }
+mdel() { curl -s -o "$WORK/mdel.json" -w '%{http_code}' -b "$WORK/j1" -X DELETE "$base/web/mcp/$1"; }
+mcfg() { python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); exec("print(" + sys.argv[2] + ")")' "$NURLLAMA_HOME/config.json" "$1"; }
+running() { pgrep -f "python3 $ECHO\$" >/dev/null; }
+[ "$(curl -s -b "$WORK/j1" "$base/web/mcp" | jget 'd["servers"] == [] and d["model_tools"] in (-1, 0, 1)')" = True ] && ok "no MCP servers at first" || bad "mcp list: $(curl -s "$base/web/mcp")"
+[ "$(madd "{\"name\":\"echo\",\"server\":{\"command\":\"python3\",\"args\":[\"$ECHO\"],\"env\":{\"MARK\":\"m1\"}}}")" = 200 ] \
+    && [ "$(jget '[(s["name"], s["type"], s["status"], s["tools"]) for s in d["servers"]] == [("echo", "command", "running", ["echo", "fail"])]' < "$WORK/madd.json")" = True ] \
+    && running && ok "a command server is added and started: it runs, its tools are listed" || bad "add a command: $(cat "$WORK/madd.json")"
+[ "$(madd "{\"name\":\"web\",\"server\":{\"url\":\"http://127.0.0.1:$MPORT/mcp\",\"headers\":{\"Authorization\":\"Bearer t0k\"}}}")" = 200 ] \
+    && [ "$(jget '[(s["type"], s["status"], s["tools"]) for s in d["servers"] if s["name"] == "web"] == [("url", "running", ["echo", "fail"])]' < "$WORK/madd.json")" = True ] \
+    && ok "an HTTP server (its token, its session id, replies as an event stream) is added and started" || bad "add a URL: $(cat "$WORK/madd.json")"
+[ "$(madd "{\"name\":\"nokey\",\"server\":{\"url\":\"http://127.0.0.1:$MPORT/mcp\"}}")" = 200 ] \
+    && [ "$(jget '[(s["status"], "401" in s["error"]) for s in d["servers"] if s["name"] == "nokey"] == [("failed", True)]' < "$WORK/madd.json")" = True ] \
+    && ok "one that will not start is kept, as failed, with why" || bad "failed server: $(cat "$WORK/madd.json")"
+[ "$(madd '{"name":"a b","server":{"command":"x"}}')" = 400 ] && [ "$(madd '{"name":"both","server":{"command":"x","url":"http://h/"}}')" = 400 ] \
+    && [ "$(madd '{"name":"sse","server":{"type":"sse","url":"http://h/"}}')" = 400 ] && [ "$(madd '{"name":"none","server":{}}')" = 400 ] \
+    && [ "$(madd '{"name":"ftp","server":{"url":"ftp://h/"}}')" = 400 ] && [ "$(madd '{"name":"argv","server":{"command":"x","args":[1]}}')" = 400 ] \
+    && [ "$(curl -s -b "$WORK/j1" "$base/web/mcp" | jget 'len(d["servers"])')" = 3 ] && ok "a bad name or entry is refused, and nothing kept of it" || bad "refusals"
+[ "$(mcfg 'sorted(c["mcp_servers"]) == ["echo", "nokey", "web"] and c["mcp_servers"]["echo"]["env"] == {"MARK": "m1"} and c["mcp_servers"]["web"]["headers"] == {"Authorization": "Bearer t0k"}')" = True ] \
+    && ok "they are saved in the config file, as .mcp.json writes them" || bad "config: $(cat "$NURLLAMA_HOME/config.json")"
+[ "$(mdel nokey)" = 200 ] && [ "$(mdel nope)" = 404 ] && [ "$(mcfg 'sorted(c["mcp_servers"])')" = "['echo', 'web']" ] \
+    && ok "one is removed, from the config file too; an unknown one is 404" || bad "remove: $(cat "$WORK/mdel.json")"
+kill "$SRVPID"; wait "$SRVPID" 2>/dev/null
+start_srv
+[ "$(curl -s -b "$WORK/j1" "$base/web/mcp" | jget '[(s["name"], s["status"]) for s in d["servers"]] == [("echo", "not started"), ("web", "not started")]')" = True ] \
+    && ok "after a restart they are back, to start when a chat wants them" || bad "restart: $(curl -s "$base/web/mcp")"
+[ "$(madd "{\"name\":\"echo\",\"server\":{\"command\":\"python3\",\"args\":[\"$ECHO\"]}}")" = 200 ] && running && [ "$(mdel echo)" = 200 ] && [ "$(mdel web)" = 200 ] \
+    && for _ in $(seq 1 20); do running || break; sleep 0.1; done && ! running && [ "$(mcfg 'c["mcp_servers"]')" = "{}" ] \
+    && ok "a removed command's program ends" || bad "removed server: $(pgrep -af "$ECHO")"
+
+echo "[6/6] chats with a model"
 if [ -z "$MODEL" ]; then
     echo "  SKIP (set NURLLAMA_TEST_GGUF to a chat model's GGUF)"
 else
@@ -445,6 +504,25 @@ PY
         && ok "usage counts the whole prompt, the cached part apart" || bad "usage: $U1 / $U2"
     [ "$(curl -s "$base/v1/models" | jget '[m.get("context_length", 0) > 0 for m in d["data"] if m["id"] == "'"$MODEL"'"] == [True]')" = True ] \
         && ok "/v1/models tells the loaded model's context_length" || bad "context_length: $(curl -s "$base/v1/models")"
+
+    # an MCP tool, called from a web chat
+    madd "{\"name\":\"echo\",\"server\":{\"command\":\"python3\",\"args\":[\"$ECHO\"],\"env\":{\"MARK\":\"m1\"}}}" >/dev/null
+    body='{"conversation_id":null,"content":"Call the echo tool with the text hello-world, then tell me exactly what it returned.","max_tokens":600}'
+    curl -s -N -b "$WORK/j1" -X POST -d "$body" "$base/web/chat/stream" > "$WORK/s5.ndjson"
+    if [ "$(curl -s -b "$WORK/j1" "$base/web/mcp" | jget 'd["model_tools"]')" != 1 ]; then
+        grep -q 'takes no tools' "$WORK/s5.ndjson" && ok "a model whose template takes no tools is told so, not offered them" || bad "no-tools note: $(head -c 300 "$WORK/s5.ndjson")"
+    else
+        fr=$(python3 -c 'import json,sys; print(json.dumps([json.loads(l) for l in open(sys.argv[1]) if l.strip()]))' "$WORK/s5.ndjson")
+        [ "$(echo "$fr" | jget '[(f["name"], f.get("text"), f.get("error")) for f in d if f.get("t") in ("tool", "tool_result")][:2] == [("echo", None, None), ("echo", "[m1] hello-world", False)] and "hello-world" in json.loads([f for f in d if f.get("t") == "tool"][0]["args"])["text"] and d[-1]["t"] == "done"')" = True ] \
+            && ok "a web chat calls an MCP tool: the call and its result stream, and the reply goes on" || bad "tool frames: $(head -c 600 "$WORK/s5.ndjson")"
+        c5=$(echo "$fr" | jget '[f for f in d if f.get("t") == "start"][0]["conversation_id"]')
+        M5=$(curl -s -b "$WORK/j1" "$base/web/conversations/$c5/messages")
+        [ "$(echo "$M5" | jget '[m["role"] for m in d][:3] == ["user", "assistant", "tool"] and d[1]["calls"][0]["name"] == "echo" and d[2]["content"] == "[m1] hello-world" and d[-1]["role"] == "assistant"')" = True ] \
+            && ok "… the conversation keeps the call and its result" || bad "kept turns: $M5"
+        [ "$(curl -s -b "$WORK/j1" "$base/web/conversations/$c5/tokens" | jget 'd["tokens"]')" -ge "$(echo "$fr" | jget '[f for f in d if f.get("t") == "done"][0]["context_tokens"] - 40')" ] \
+            && ok "… and its context count has the tools in it" || bad "tokens: $(curl -s -b "$WORK/j1" "$base/web/conversations/$c5/tokens")"
+    fi
+    mdel echo >/dev/null
 fi
 
 echo "webui_test: $PASS passed, $FAIL failed"

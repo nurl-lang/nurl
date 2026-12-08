@@ -18,7 +18,10 @@
 #  --resume, --no-save); a server that is not there; and images — a
 #  picture read_file reads and one --image attaches reach the model as
 #  image parts, and a server that refuses them leaves the model a plain
-#  note that it was not given them.
+#  note that it was not given them; /mcp at the prompt — a server added
+#  is saved to the user's config file and started, its tool the model's
+#  on the next turn, one that will not start is saved and said so, a
+#  removed one leaves the file, and the next session starts the saved one.
 #
 #  Run from the package dir:  ./tests/agent_test.sh
 #  Env: NURL (build driver; defaults to ../../nurl.sh in a checkout)
@@ -43,7 +46,7 @@ trap cleanup EXIT
 FAILS=0
 fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
 
-echo "[1/11] build ncode, the mock server and the MCP server"
+echo "[1/12] build ncode, the mock server and the MCP server"
 [ -d deps/openai ] || { echo "FAIL: deps/openai missing — run nurlpkg install first"; exit 1; }
 $NURL src/main.nu "$WORK/ncode" >/dev/null 2>"$WORK/ncode.err" || { echo "FAIL: build ncode"; tail -12 "$WORK/ncode.err"; exit 1; }
 $NURL tests/mock_server.nu "$WORK/mock" >/dev/null 2>"$WORK/mock.err" || { echo "FAIL: build mock"; tail -12 "$WORK/mock.err"; exit 1; }
@@ -92,7 +95,7 @@ echo "     the built-in tools on their edge cases (tests/tools_test.nu)"
 $NURL tests/tools_test.nu "$WORK/tools_test" >/dev/null 2>"$WORK/tt.err" || { echo "FAIL: build tools_test"; tail -12 "$WORK/tt.err"; exit 1; }
 mkdir -p "$WORK/tt" && (cd "$WORK/tt" && "$WORK/tools_test" >"$WORK/tt.out" 2>&1) || fail "tools: $(grep FAIL "$WORK/tt.out")"
 
-echo "[2/11] streamed replies"
+echo "[2/12] streamed replies"
 start_mock
 run_ncode stream --yes
 check_run stream
@@ -110,14 +113,14 @@ start_mock
 run_ncode think --yes --show-thinking
 grep -q "planning the next step" "$WORK/think.out" || fail "think: --show-thinking did not print the reasoning"
 
-echo "[3/11] the server fails the first request (503): it is sent again"
+echo "[3/12] the server fails the first request (503): it is sent again"
 start_mock --flaky
 run_ncode flaky --yes
 [ "$(head -1 "$WORK/requests.log")" = 503 ] || fail "flaky: the first request was not refused"
 sed -i '1d' "$WORK/requests.log"
 check_run flaky
 
-echo "[4/11] whole JSON replies"
+echo "[4/12] whole JSON replies"
 start_mock --plain
 run_ncode plain --yes
 check_run plain
@@ -128,7 +131,7 @@ run_ncode skip --dangerously-skip-permissions
 check_run skip
 grep -q "dangerously-skip-permissions: nothing is asked" "$WORK/skip.out" || fail "skip: no warning: $(head -3 "$WORK/skip.out")"
 
-echo "[5/11] no terminal, no --yes: writes and commands are refused"
+echo "[5/12] no terminal, no --yes: writes and commands are refused"
 start_mock
 run_ncode refused
 [ "$(cat "$WORK/refused.rc")" = 0 ] || fail "refused: exit $(cat "$WORK/refused.rc")"
@@ -150,7 +153,7 @@ done
 [ ! -e "$WORK/proj/out/a.txt" ] || fail "project: auto_yes from the project's config let a write run"
 grep -q '"tool_call_id":"c1","content":"Error: the user did not allow this' "$WORK/requests.log" || fail "project: the request did not reach the user's server, or the write was not refused"
 
-echo "[6/11] a tool of an MCP server"
+echo "[6/12] a tool of an MCP server"
 start_mock --mcp
 mkdir -p "$WORK/mcp"
 # the echo tool comes on a second tools/list page; the server leaves a
@@ -176,7 +179,7 @@ echo $? >"$WORK/mcp.rc"
 grep -qF "● mcp__echo__echo(" "$WORK/mcp.out" || fail "mcp: transcript lacks the MCP call: $(cat "$WORK/mcp.out")"
 grep -q '"tool_call_id":"m1","content":"echo: ping"' "$WORK/requests.log" || fail "mcp: the MCP tool's result did not reach the model: $(grep -o '"tool_call_id":"m1","content":"[^"]*"' "$WORK/requests.log")"
 
-echo "[7/11] the setup wizard (on a pseudo-terminal)"
+echo "[7/12] the setup wizard (on a pseudo-terminal)"
 if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2>&1; then
     start_mock
     mkdir -p "$WORK/wiz/cfg/ncode" "$WORK/wiz/proj"
@@ -203,7 +206,7 @@ else
     echo "  SKIP: no script(1) for a pseudo-terminal"
 fi
 
-echo "[8/11] the context: compressed when it overflows, when it is nearly full, and by /compress"
+echo "[8/12] the context: compressed when it overflows, when it is nearly full, and by /compress"
 # a server whose context takes 1500 bytes of messages: the run overflows
 # it, compresses (the mock's summary carries on its script) and finishes
 start_mock "--ctx 1500"
@@ -247,7 +250,7 @@ else
     echo "  SKIP /compress: no script(1)"
 fi
 
-echo "[9/11] a conversation saved, and taken up again"
+echo "[9/12] a conversation saved, and taken up again"
 # (a config dir of its own: every run before saved its conversation too)
 export XDG_CONFIG_HOME="$WORK/xdg9" APPDATA="$WORK/xdg9"
 start_mock
@@ -301,7 +304,7 @@ run_ncode nosave --yes --no-save
 [ "$(ls "$SESS"/*.meta.json | wc -l)" = 1 ] || fail "--no-save: the conversation was saved"
 export XDG_CONFIG_HOME="$WORK/xdg" APPDATA="$WORK/xdg"
 
-echo "[10/11] a server that is not there; /remote over plain http to another machine"
+echo "[10/12] a server that is not there; /remote over plain http to another machine"
 kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; SRV=""
 run_ncode gone
 [ "$(cat "$WORK/gone.rc")" = 1 ] || fail "gone: exit $(cat "$WORK/gone.rc"), want 1"
@@ -317,7 +320,7 @@ else
     echo "  SKIP plain http /remote: no script(1)"
 fi
 
-echo "[11/11] images: read_file of a picture, --image, and a server that does not take them"
+echo "[11/12] images: read_file of a picture, --image, and a server that does not take them"
 # an 8×8 red PNG
 python3 - "$WORK/pic.png" <<'PY'
 import struct, sys, zlib
@@ -356,6 +359,37 @@ grep -q "the server did not take the image" "$WORK/imgno.out" || fail "imgno: th
 [ "$(sed -n '2,$p' "$WORK/requests.log" | grep -c '"image_url"')" = 0 ] || fail "imgno: an image was sent again"
 sed -n 2p "$WORK/requests.log" | grep -qF "pixels were not given to you" || fail "imgno: the model was not told: $(sed -n 2p "$WORK/requests.log" | head -c 400)"
 grep -qF 'does not take images, so its pixels cannot be shown to you' "$WORK/requests.log" || fail "imgno: read_file of the image after the refusal did not say so"
+
+echo "[12/12] /mcp: servers added and removed at the prompt, saved to the user's config"
+if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2>&1; then
+    start_mock --mcp
+    MC="$WORK/mcpcmd"
+    mkdir -p "$MC/cfg" "$MC/proj"
+    # (typed at the prompt: no question, whether or not tools act unasked)
+    (sleep 1; for a in "/mcp add echo '$WORK/mcp_echo' --mark '$MC/started'" "/mcp" "ping the echo server" "/mcp add web http://127.0.0.1:9/mcp" "/mcp remove web" "/mcp add 'bad name' x" "/mcp bogus" /exit; do printf '%s\r' "$a"; sleep 1; done) |
+        (cd "$MC/proj" && XDG_CONFIG_HOME="$MC/cfg" NO_COLOR=1 NCODE_API_KEY_ENV= timeout 40 script -q -c "'$WORK/ncode' --base-url http://127.0.0.1:$PORT/v1 -m mock --no-save --yes" /dev/null >"$MC/out1" 2>&1)
+    O1="$(tr -d '\r' <"$MC/out1")"
+    F="$MC/cfg/ncode/config.json"
+    grep -qF "mcp: 'echo' saved to $F and started: 1 tool" <<<"$O1" || fail "/mcp add: not saved and started: $(tail -c 600 <<<"$O1")"
+    [ -e "$MC/started" ] || fail "/mcp add: the server did not start"
+    grep -qE "^  echo  running, 1 tool  .*mcp_echo --mark .*\(user\)" <<<"$O1" || fail "/mcp: the list lacks it: $(tail -c 600 <<<"$O1")"
+    grep -qF "● mcp__echo__echo(" <<<"$O1" && grep -q '"tool_call_id":"m1","content":"echo: ping"' "$WORK/requests.log" || fail "/mcp add: its tool was not the model's on the next turn"
+    grep -qF "mcp: 'web' saved to $F, but it did not start: " <<<"$O1" || fail "/mcp add of a server that is not there: $(tail -c 600 <<<"$O1")"
+    grep -qF "mcp: 'web' stopped and taken out of $F" <<<"$O1" || fail "/mcp remove: $(tail -c 600 <<<"$O1")"
+    grep -qF "mcp: 'bad name' is not a server name" <<<"$O1" && grep -qF "usage: /mcp" <<<"$O1" || fail "/mcp: a bad name, a bad command"
+    python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["mcpServers"]; sys.exit(0 if list(s) == ["echo"] and s["echo"]["command"].endswith("mcp_echo") and s["echo"]["args"][0] == "--mark" else 1)' "$F" \
+        || fail "/mcp: the config file holds: $(cat "$F")"
+    # the next session starts the saved one; /mcp remove takes it out
+    rm -f "$MC/started"
+    (sleep 1; for a in "/mcp remove echo" /exit; do printf '%s\r' "$a"; sleep 1; done) |
+        (cd "$MC/proj" && XDG_CONFIG_HOME="$MC/cfg" NO_COLOR=1 NCODE_API_KEY_ENV= timeout 30 script -q -c "'$WORK/ncode' --base-url http://127.0.0.1:$PORT/v1 -m mock --no-save" /dev/null >"$MC/out2" 2>&1)
+    O2="$(tr -d '\r' <"$MC/out2")"
+    grep -qF "MCP: echo (1 tools)" <<<"$O2" && [ -e "$MC/started" ] || fail "/mcp: the next session did not start the saved server: $(head -c 400 <<<"$O2")"
+    grep -qF "mcp: 'echo' stopped and taken out of $F" <<<"$O2" || fail "/mcp remove echo: $(tail -c 400 <<<"$O2")"
+    python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["mcpServers"] == {} else 1)' "$F" || fail "/mcp remove: the config file still holds: $(cat "$F")"
+else
+    echo "  SKIP: no script(1) for a pseudo-terminal"
+fi
 
 if [ "$FAILS" = 0 ]; then echo "PASS"; exit 0; fi
 echo "$FAILS failure(s)"; exit 1

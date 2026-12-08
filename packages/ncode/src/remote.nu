@@ -28,11 +28,12 @@
 //   ( remote_user s text b web s files )   ( remote_reply s text s think )   ( remote_live s text s think )
 //   ( remote_tokens i context b estimate i prompt i completion i n_ctx i compressed )
 //   ( remote_tool s call s result s output b err )   ( remote_note s text )   ( remote_busy b on )
-//   ( remote_model s model )
+//   ( remote_model s model )   ( remote_mcp s state )
 //   ( rin_next s prompt ( Vec String ) history )  → String  "L…" typed, "E" end of input,
 //                                       "S…" the browser said (text, the files' heads as JSON and
 //                                       what the model gets of them, apart by RS), "A<id> <0|1>"
-//                                       its answer, "N…" a notice
+//                                       its answer, "M…" its MCP dialog's request (JSON:
+//                                       {op, name, server}), "N…" a notice
 //   ( remote_approve s what )           → b      ask both sides
 
 $ `stdlib/core/string.nu`
@@ -71,12 +72,13 @@ $ `stdlib/ext/json.nu`
     b close_due  // stopped here, but the server was not told: /remote off tries again
     i down_ms  // when an outage was last said (now_ms)
     i taken  // the last browser message (its seq) the main thread took
+    String mcp  // the MCP servers as the browser's dialog shows them (JSON; "": not said yet)
 }
 
 @ __rs0 → ( Locked RemState ) {
     ^ ( locked_new [RemState] @ RemState {
         F 0 ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( vec_new [String] ) ( string_new ) ( string_new )
-        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0 0
+        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0 0 ( string_new )
     } )
 }
 
@@ -601,6 +603,15 @@ $ `stdlib/ext/json.nu`
     ( locked_restore [RemState] g_rs st )
 }
 
+// The MCP servers as they are now (a JSON object's text: main.nu's
+// __mcp_state), for the browser's MCP dialog.
+@ remote_mcp s state → v {
+    : ~ RemState st ( locked_take [RemState] g_rs )
+    = . st mcp ( string_from state )
+    = . st dirty T
+    ( locked_restore [RemState] g_rs st )
+}
+
 // ── The threads ─────────────────────────────────────────────────────
 
 // The push request for `st`: its unsent events and its state now.
@@ -622,6 +633,9 @@ $ `stdlib/ext/json.nu`
     : b _5 ( json_obj_set o `model` ( json_str_lit ( string_data . st model ) ) )
     ? > ( string_len . st tokens ) 0 {
         ?? ( json_parse ( string_data . st tokens ) ) { T t → { : b _9 ( json_obj_set o `tokens` t ) } F _ → {} }
+    } {}
+    ? > ( string_len . st mcp ) 0 {
+        ?? ( json_parse ( string_data . st mcp ) ) { T t → { : b _10 ( json_obj_set o `mcp` t ) } F _ → {} }
     } {}
     ? > . st ask_id 0 {
         : Json a ( json_obj_new )
@@ -864,6 +878,14 @@ $ `stdlib/ext/json.nu`
         }
         ( string_push_char o 30 )
         ( string_push_int o seq )
+        : b _s ( chan_send [String] g_rin o )
+        ^
+    } {}
+    // (the MCP dialog's request: main.nu's __mcp_remote)
+    ? != 0 ( nurl_str_eq t `mcp` ) {
+        : String o ( __rem_tag gen )
+        ( string_push_str o `M` )
+        ( string_push_str o ( string_data ( json_stringify m ) ) )
         : b _s ( chan_send [String] g_rin o )
         ^
     } {}
