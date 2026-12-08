@@ -575,7 +575,9 @@ $ `llvm_ir.nu`
             : i nw ( core_nwords fn k )
             : ~ i j 0
             ~ & < j nw ! ( _ix_streq ( _ix_w fn k j ) `scalar` ) { = j + j 1 }
-            ? & < + j 3 nw ( _ix_streq ( _ix_w fn k + j 1 ) `2` ) {
+            // (the count read as the run reads it, _ix_rv: `02` is two)
+            : i cnt ? < + j 1 nw ?? ( _ix_num ( _ix_w fn k + j 1 ) 0 ) { T x → x F _ → -1 } -1
+            ? & < + j 3 nw == cnt 2 {
                 : s wa ( _ix_w fn k + j 2 )
                 : s wb ( _ix_w fn k + j 3 )
                 // (only operands of the frame: an untracked `c` or a global

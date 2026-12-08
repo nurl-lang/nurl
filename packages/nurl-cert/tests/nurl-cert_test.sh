@@ -3070,12 +3070,22 @@ if NURL_STDLIB="$ROOT" "$NURLC" --emit-core=values "$PP/fst.nu" > "$PP/fst.core"
          { print }' "$PP/fst.core" > "$PP/fstx.core"
     "$C" interp "$PP/fstx.core" > "$PP/fstx.out" 2> "$PP/fstx.err"; fstx_rc=$?
     "$C" fmodel "$PP/fstx.core" > /dev/null 2> "$PP/fstx.ferr"; fstx_frc=$?
-else fst_rc=x; fst_frc=x; fstx_rc=x; fstx_frc=x; fi
+    # (the operand count read as the run reads it: `scalar 02` is two
+    # operands too, and is refused the same (CodeRabbit on github#2680))
+    sed -E 's/ scalar 2 (v[0-9]+\/a) / scalar 02 \1 /' "$PP/fstx.core" > "$PP/fsty.core"
+    if grep -q ' scalar 02 ' "$PP/fsty.core"; then
+        "$C" interp "$PP/fsty.core" > "$PP/fsty.out" 2> "$PP/fsty.err"; fsty_rc=$?
+    else fsty_rc=x; fi
+else fst_rc=x; fst_frc=x; fstx_rc=x; fstx_frc=x; fsty_rc=x; fi
 if [ "$fst_rc" = 1 ] && [ "$fst_frc" = 0 ] && [ "$fstx_rc" = 3 ] && [ ! -s "$PP/fstx.out" ] \
     && grep -qE "^interp-unsupported: operands of another type than the operator's: eq i1 of i8 and u8, in main at .*fst\.nu:5$" "$PP/fstx.err" \
     && [ "$fstx_frc" = 2 ] && grep -q "operands of another type than the operator's: eq i1 of v[0-9]*/a (i8) and v[0-9]*/b (u8)" "$PP/fstx.ferr"; then
     ok "an operator on an i8 and a u8 with no conv: the interpreter and the model's translation refuse it, naming it"
 else bad "an operator on an i8 and a u8 with no conv is refused (interp exit $fst_rc then $fstx_rc, fmodel exit $fst_frc then $fstx_frc)"; sed 's/^/        /' "$PP/fstx.out" "$PP/fstx.err" "$PP/fstx.ferr" 2> /dev/null; fi
+if [ "$fsty_rc" = 3 ] && [ ! -s "$PP/fsty.out" ] \
+    && grep -qE "^interp-unsupported: operands of another type than the operator's: eq i1 of i8 and u8, in main at .*fst\.nu:5$" "$PP/fsty.err"; then
+    ok "the same operator with its operand count written 02: the interpreter refuses it too"
+else bad "an operator whose count is written 02 is refused (interp exit $fsty_rc)"; sed 's/^/        /' "$PP/fsty.out" "$PP/fsty.err" 2> /dev/null; fi
 # (a float cast to an integer beside a listed division (CodeRabbit on
 # github#2636): the cast is a `conv i64` statement of its own and is
 # listed by it, not only by the function's fallback, which the division's
