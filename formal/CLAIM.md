@@ -1534,9 +1534,7 @@ Outside A2:
   typed, safe and leak-free (`A2.HeldKeep.main_safe`,
   `A2.HeldKeep.main_no_leak`). The `Box`'s or `Rc`'s block itself is
   B's: in A2 the value made is the `Vec` it holds, as it is at the
-  call. Still outside: a view copied into a
-  literal beside the owner it views, moved deeper into the same literal
-  (AGORA-1180). Only a view alive at the move follows; one
+  call. Only a view alive at the move follows; one
   that had ended before (the buffer grown, the owner given a new value)
   stays ended. A callee that may release the owner on some path keeps
   nothing (`KeepOK` fails), and the views end at the call as A2's move
@@ -1561,8 +1559,19 @@ Outside A2:
   is read as a share of the new `Arc`: the probe
   `view_kept_beside_its_vec_in_a_literal_moved_into_an_arc_runs_clean`
   is typed, safe and leak-free (`A2.ArcSelfWitness.main_safe`,
-  `A2.ArcSelfWitness.main_no_leak`). Still outside: such a literal moved
-  further, into a field or a container.
+  `A2.ArcSelfWitness.main_no_leak`). A view of a `Vec` that follows it
+  through nested literals into an `Arc` (`StmtT.letk`, `StmtT.letak`, and
+  `StmtT.letki` for an enum literal such as `T x`) is fresh still, a share
+  of the frame's own binding (`A2.FreshE`), and may be copied into the
+  outer literal beside the tree that reaches the payload (`A2.SelfView`,
+  by shares of the moved owner only), since AGORA-1180
+  (rules/t1180-nested-arc.md). The literal's view of its own tree then
+  lands in that payload (`A2.Landed`, `Kind.viaPay`), and an edit through
+  a borrowed path refuses it as it refuses a share (`ThruOK`). The probe
+  `view_of_a_vec_moved_through_nested_literals_into_an_arc_runs_clean`
+  is typed, safe and leak-free (`A2.NestedArcWitness.main_safe`,
+  `A2.NestedArcWitness.main_no_leak`). Still outside: such a literal
+  moved further, into a field or a container.
 - The same for a value that views its own storage (`= . o v (
   slice_from_vec . o buf )`, Agora #563), as nurlc accepts it since
   github#2074. Moved into a struct field, a literal or a container, it
