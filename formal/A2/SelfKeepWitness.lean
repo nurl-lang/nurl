@@ -29,7 +29,7 @@ Every run of it is safe (`main_safe`), and when it finishes it leaks nothing
 namespace A2.SelfKeepWitness
 open A2
 open A2.DynCell (NoRootb noRootb_empty)
-open A2.MoveKeepWitness (Ea noRootb_keep)
+open A2.MoveKeepWitness (Ea noRootb_keepB)
 
 def P : Prog := []
 
@@ -49,7 +49,7 @@ def Es : Entry := ⟨.slice .int, .bor, true, derive 0 Ea .view, Ea.held, false,
 def Tt : Ty := .prod Ea.ty (.slice .int)
 
 /-- `t`: `letks`'s literal, holding the view of its own tree. -/
-def Et : Entry := keepE Ea Tt [⟨3, .own⟩]
+def Et : Entry := keepEB Ea Tt [⟨3, .own⟩] true
 
 /-- `p`: the field read `. t s`. -/
 def Ep : Entry := { projE 3 Et (.slice .int) with fresh := false, heldFresh := false }
@@ -58,7 +58,7 @@ def K1 : Ctx := setE (fun _ => none) 0 Ea
 def K2 : Ctx := setE K1 1 intE
 def K3 : Ctx := setE K2 2 Es
 /-- After the literal, as `StmtT.letks` has it. -/
-def K4 : Ctx := keepCtx [0] 3 K3 Ea Tt [⟨3, .own⟩]
+def K4 : Ctx := selfCtx 0 3 K3 Ea Tt
 def K5 : Ctx := setE K4 4 Ep
 
 theorem Es_path : Es.path = [⟨0, .view⟩] := derive_own_vec (E := Ea) (t := .int) rfl rfl _
@@ -72,37 +72,37 @@ theorem s_selfView : SelfView 0 Es .int := by
 /-- **The literal views itself**: `t`'s entry records a view of its own
     tree. -/
 theorem t_views_itself : K4 3 = some Et ∧ (⟨3, .own⟩ : Dep) ∈ Et.held :=
-  ⟨keepCtx_x, by simp [Et, keepE]⟩
+  ⟨by rw [K4, selfCtx]; exact keepCtx_xB, by simp [Et, keepEB]⟩
 
 /-- **`letks` keeps `s`**, a view of `t` now. -/
 theorem s_kept : K4 2 = some (Es.moveAllL [0] 3) ∧ (Es.moveAllL [0] 3).live = true ∧
     (Es.moveAllL [0] 3).path = [⟨3, .view⟩] := by
-  refine ⟨by rw [K4, keepCtx_ne (by decide) (by decide)]; rfl, rfl, ?_⟩
+  refine ⟨by rw [K4, selfCtx, keepCtx_neB (by decide) (by decide)]; rfl, rfl, ?_⟩
   simp [Entry.moveAllL, Es_path, rootToL, Dep.moveToL, Kind.isName]
 
 /-- **The field read is a view of `t`'s own tree**. -/
 theorem p_views_t : (⟨3, .own⟩ : Dep) ∈ Ep.path := by
-  simp [Ep, projE, Et, keepE, projHeld, Mode.ownSlot, Ty.holdsView]
+  simp [Ep, projE, Et, keepEB, projHeld, Mode.ownSlot, Ty.holdsView]
 
 /-- **The program is typed**, with the literal by `StmtT.letks`. -/
 theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
   have hK1 : NoRootb K1 := noRootb_empty.setE (by simp [Ea])
   have hK2 : NoRootb K2 := hK1.setE (by simp [intE])
   have hK3 : NoRootb K3 := hK2.setE (by simp [Es])
-  have hK4 : NoRootb K4 := noRootb_keep hK3 _ _ (by simp [Tt])
+  have hK4 : NoRootb K4 := noRootb_keepB hK3 _ _ _ (by simp [Tt])
   have hK5 : NoRootb K5 := hK4.setE (by simp [Ep])
   have hK6 := hK5.setE (x := 5) (E := intE) (by simp [intE])
   -- the read `slice_at p 0`
   have hsat : RhsT K5 [] (.sat 4 (.lit 0)) intE K5 :=
     RhsT.sat (f := false) (E := Ep) (by simp [K5, setE]) rfl rfl ExprT.lit (fun h => by cases h)
   have h5 := StmtT.letv (P := P) (ξ := .none) (F := []) (x := 5) (s := .skip) rfl
-    (by simp [K5, K4, keepCtx, keepPre, setE, upd, K3, K2, K1]) (by simp) hsat StmtT.skip
+    (by simp [K5, K4, selfCtx, keepCtxB, keepPre, setE, upd, K3, K2, K1]) (by simp) hsat StmtT.skip
     (hK6.endOK _) (fun h => by simp [intE] at h)
   -- the field read `. t s`
   have hsnd : RhsT K4 [] (.snd 3) Ep K4 :=
-    RhsT.snd (f := false) (E := Et) (a := Ea.ty) keepCtx_x rfl rfl (fun h => by cases h)
+    RhsT.snd (f := false) (E := Et) (a := Ea.ty) (by rw [K4, selfCtx]; exact keepCtx_xB) rfl rfl (fun h => by cases h)
   have h4 := StmtT.letv (P := P) (ξ := .none) (F := []) (x := 4) rfl
-    (by simp [K4, keepCtx, keepPre, setE, upd, K3, K2, K1]) (by simp) hsnd h5.ofNone
+    (by simp [K4, selfCtx, keepCtxB, keepPre, setE, upd, K3, K2, K1]) (by simp) hsnd h5.ofNone
     ((hK6.exitScope 5).endOK _) (fun h => by simp [Ep] at h)
   -- the literal `@ Two { a s }`
   have hy0 : K3 0 = some Ea := by simp [K3, K2, K1, setE, upd]

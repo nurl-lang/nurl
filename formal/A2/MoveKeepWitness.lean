@@ -71,13 +71,18 @@ theorem s_kept_by_letk : K6 2 = some (Es.moveAllL [0] 4) ∧ (Es.moveAllL [0] 4)
 
 /-- A context with no borrowed parameter and no destructor binding keeps
     being one after the move. -/
-theorem noRootb_keep {Γ : Ctx} (h : NoRootb Γ) {ys : List Var} {x : Var} {Ey : Entry}
-    (tz : Ty) (H : List Dep) (hdv : tz.dtorViews = false) : NoRootb (keepCtx ys x Γ Ey tz H) := by
+theorem noRootb_keepB {Γ : Ctx} (h : NoRootb Γ) {ys : List Var} {x : Var} {Ey : Entry}
+    (tz : Ty) (H : List Dep) (hf : Bool) (hdv : tz.dtorViews = false) :
+    NoRootb (keepCtxB ys x Γ Ey tz H hf) := by
   intro v E hv
-  rcases keepCtx_get hv with ⟨rfl, rfl⟩ | ⟨_, _, E0, h0, rfl⟩ | ⟨_, _, E0, h0, rfl⟩
-  · simp [keepE, hdv]
+  rcases keepCtx_getB hv with ⟨rfl, rfl⟩ | ⟨_, _, E0, h0, rfl⟩ | ⟨_, _, E0, h0, rfl⟩
+  · simp [keepEB, hdv]
   · obtain ⟨h1, _, h3⟩ := h _ _ h0; exact ⟨h1, rfl, h3⟩
   · exact h v E0 h0
+
+theorem noRootb_keep {Γ : Ctx} (h : NoRootb Γ) {ys : List Var} {x : Var} {Ey : Entry}
+    (tz : Ty) (H : List Dep) (hdv : tz.dtorViews = false) : NoRootb (keepCtx ys x Γ Ey tz H) :=
+  noRootb_keepB h tz H false hdv
 
 /-- **The program is typed**, with the literal by `StmtT.letk`. -/
 theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by

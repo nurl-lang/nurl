@@ -2686,12 +2686,13 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       tree (`SelfView`): `x` owns `y`'s tree and, beside it, a view of it.
       What viewed `y` views it in `x` (`keepCtx`), `z` too, and `x`'s entry
       records the view of its own tree (`⟨x, .own⟩`), which ends whatever
-      would edit, move or free the tree (`OwnFree`, `Eff.kills_own`). -/
+      would edit, move or free the tree (`OwnFree`, `Eff.kills_own`); it is
+      held-fresh when `y`'s type holds no view (`selfCtx`). -/
   | letks {Γ Δ : Ctx} {F : List Var} {x y z : Var} {s : Stmt} {Ey Ez : Entry} {u : Ty} {sw : Bool}
       (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F)
       (hy : Γ y = some Ey) (hys : MoveOK Γ F [y])
       (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzv : SelfView y Ez u) (hH : KeepH Γ [y] Ey.held)
-      (hb : StmtT P (ξ.under x) (keepCtx [y] x Γ Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩]) F s Δ)
+      (hb : StmtT P (ξ.under x) (selfCtx y x Γ Ey (Ty.kprod sw Ey.ty (.slice u))) F s Δ)
       (he : EndOK Δ x) :
       StmtT P ξ Γ F (.letv x (Rhs.kpair sw y z) s) (exitScope x Δ)
   /-- AGORA-1177: `arc_new` of an owner `y` keeps what viewed `y`: it views

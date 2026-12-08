@@ -23,42 +23,42 @@ namespace A2
 
 /-- AGORA-1179: an owner's entry, of the type `τ`, that records a view of
     its own tree. -/
-def Entry.selfAt (x : Var) (τ : Ty) (E : Entry) : Entry :=
-  { E with ty := τ, held := E.held ++ [⟨x, .own⟩] }
+def Entry.selfAt (x : Var) (τ : Ty) (b : Bool) (E : Entry) : Entry :=
+  { E with ty := τ, held := E.held ++ [⟨x, .own⟩], heldFresh := b }
 
-@[simp] theorem Entry.selfAt_mode (x : Var) (τ : Ty) (E : Entry) : (E.selfAt x τ).mode = E.mode := rfl
-@[simp] theorem Entry.selfAt_live (x : Var) (τ : Ty) (E : Entry) : (E.selfAt x τ).live = E.live := rfl
-@[simp] theorem Entry.selfAt_path (x : Var) (τ : Ty) (E : Entry) : (E.selfAt x τ).path = E.path := rfl
-@[simp] theorem Entry.selfAt_ty (x : Var) (τ : Ty) (E : Entry) : (E.selfAt x τ).ty = τ := rfl
-@[simp] theorem Entry.selfAt_held (x : Var) (τ : Ty) (E : Entry) :
-    (E.selfAt x τ).held = E.held ++ [⟨x, .own⟩] := rfl
-@[simp] theorem Entry.selfAt_dbind (x : Var) (τ : Ty) (E : Entry) : (E.selfAt x τ).dbind = E.dbind := rfl
-@[simp] theorem Entry.selfAt_dtor (x : Var) (τ : Ty) (E : Entry) : (E.selfAt x τ).dtor = E.dtor := rfl
-@[simp] theorem Entry.selfAt_fresh (x : Var) (τ : Ty) (E : Entry) : (E.selfAt x τ).fresh = E.fresh := rfl
+@[simp] theorem Entry.selfAt_mode (x : Var) (τ : Ty) (b : Bool) (E : Entry) : (E.selfAt x τ b).mode = E.mode := rfl
+@[simp] theorem Entry.selfAt_live (x : Var) (τ : Ty) (b : Bool) (E : Entry) : (E.selfAt x τ b).live = E.live := rfl
+@[simp] theorem Entry.selfAt_path (x : Var) (τ : Ty) (b : Bool) (E : Entry) : (E.selfAt x τ b).path = E.path := rfl
+@[simp] theorem Entry.selfAt_ty (x : Var) (τ : Ty) (b : Bool) (E : Entry) : (E.selfAt x τ b).ty = τ := rfl
+@[simp] theorem Entry.selfAt_held (x : Var) (τ : Ty) (b : Bool) (E : Entry) :
+    (E.selfAt x τ b).held = E.held ++ [⟨x, .own⟩] := rfl
+@[simp] theorem Entry.selfAt_dbind (x : Var) (τ : Ty) (b : Bool) (E : Entry) : (E.selfAt x τ b).dbind = E.dbind := rfl
+@[simp] theorem Entry.selfAt_dtor (x : Var) (τ : Ty) (b : Bool) (E : Entry) : (E.selfAt x τ b).dtor = E.dtor := rfl
+@[simp] theorem Entry.selfAt_fresh (x : Var) (τ : Ty) (b : Bool) (E : Entry) : (E.selfAt x τ b).fresh = E.fresh := rfl
 
-theorem Entry.selfAt_vdeps (x : Var) (τ : Ty) (E : Entry) :
-    (E.selfAt x τ).vdeps = E.vdeps ++ [⟨x, .own⟩] := by
+theorem Entry.selfAt_vdeps (x : Var) (τ : Ty) (b : Bool) (E : Entry) :
+    (E.selfAt x τ b).vdeps = E.vdeps ++ [⟨x, .own⟩] := by
   unfold Entry.vdeps Entry.selfAt; simp only [List.append_assoc]
 
 /-- ... which it does not hold free of (`OwnFree` fails). -/
-theorem Entry.selfAt_not_ownFree (x : Var) (τ : Ty) (E : Entry) : ¬ OwnFree x (E.selfAt x τ) :=
+theorem Entry.selfAt_not_ownFree (x : Var) (τ : Ty) (b : Bool) (E : Entry) : ¬ OwnFree x (E.selfAt x τ b) :=
   fun h => h ⟨x, .own⟩ (by simp) rfl rfl
 
 /-- `letks`'s literal: `keepE` holding the view of its own tree. -/
-theorem keepE_own (Ey : Entry) (t : Ty) (x : Var) :
-    keepE Ey t [⟨x, .own⟩] = (keepE Ey t []).selfAt x t := by
-  simp [keepE, Entry.selfAt]
+theorem keepE_own (Ey : Entry) (t : Ty) (x : Var) (b : Bool) :
+    keepEB Ey t [⟨x, .own⟩] b = (keepE Ey t []).selfAt x t b := by
+  simp [keepE, keepEB, Entry.selfAt]
 
 /-- ... and its context: `keepCtx`'s, `x`'s entry holding it. -/
-theorem keepCtx_own (ys : List Var) (x : Var) (Γ : Ctx) (Ey : Entry) (t : Ty) :
-    keepCtx ys x Γ Ey t [⟨x, .own⟩] = setE (keepCtx ys x Γ Ey t []) x ((keepE Ey t []).selfAt x t) := by
-  simp only [keepCtx, keepE_own, setE_setE_same]
+theorem selfCtx_eq (y x : Var) (Γ : Ctx) (Ey : Entry) (t : Ty) :
+    selfCtx y x Γ Ey t = setE (keepCtx [y] x Γ Ey t []) x ((keepE Ey t []).selfAt x t (!Ey.ty.holdsView)) := by
+  simp only [selfCtx, keepCtxB, keepCtx, keepE_own, setE_setE_same]
 
 section
-variable {Γ : Ctx} {x : Var} {E : Entry} {τ : Ty}
+variable {Γ : Ctx} {x : Var} {E : Entry} {τ : Ty} {bf : Bool}
 
-theorem selfAt_get (hx : Γ x = some E) {v : Var} {E' : Entry} (h : setE Γ x (E.selfAt x τ) v = some E') :
-    (v = x ∧ E' = E.selfAt x τ) ∨ (v ≠ x ∧ Γ v = some E') := by
+theorem selfAt_get (hx : Γ x = some E) {v : Var} {E' : Entry} (h : setE Γ x (E.selfAt x τ bf) v = some E') :
+    (v = x ∧ E' = E.selfAt x τ bf) ∨ (v ≠ x ∧ Γ v = some E') := by
   by_cases hv : v = x
   · subst hv; simp [setE] at h; exact Or.inl ⟨rfl, h.symm⟩
   · simp [setE, upd_ne _ _ hv] at h; exact Or.inr ⟨hv, h⟩
@@ -66,7 +66,7 @@ theorem selfAt_get (hx : Γ x = some E) {v : Var} {E' : Entry} (h : setE Γ x (E
 /-- **The view of its own tree makes no reach**: what reaches what in the
     context with it recorded, reached it before. -/
 theorem Reaches.of_selfAt (hx : Γ x = some E) {a b : Var}
-    (h : Reaches (setE Γ x (E.selfAt x τ)) a b) : Reaches Γ a b := by
+    (h : Reaches (setE Γ x (E.selfAt x τ bf)) a b) : Reaches Γ a b := by
   induction h with
   | @dir v E' d hv hd hnm ho =>
     rcases selfAt_get hx hv with ⟨rfl, rfl⟩ | ⟨_, hv'⟩
@@ -81,7 +81,7 @@ theorem Reaches.of_selfAt (hx : Γ x = some E) {a b : Var}
     · exact .thru ih1 hp' hm hl ih2
 
 theorem NoSelf.selfAt (h : NoSelf Γ) (hx : Γ x = some E) (hEt : E.ty ≠ .int) :
-    NoSelf (A2.setE Γ x (E.selfAt x τ)) := by
+    NoSelf (A2.setE Γ x (E.selfAt x τ bf)) := by
   intro v E' hv hl hn hr
   have hr' := Reaches.of_selfAt hx hr
   rcases selfAt_get hx hv with ⟨rfl, rfl⟩ | ⟨_, hv'⟩
@@ -89,7 +89,7 @@ theorem NoSelf.selfAt (h : NoSelf Γ) (hx : Γ x = some E) (hEt : E.ty ≠ .int)
   · exact h v E' hv' hl hn hr'
 
 theorem NoSelfDep.selfAt (h : NoSelfDep Γ) (hx : Γ x = some E) (hEt : E.ty ≠ .int) :
-    NoSelfDep (A2.setE Γ x (E.selfAt x τ)) := by
+    NoSelfDep (A2.setE Γ x (E.selfAt x τ bf)) := by
   intro v E' hv hl hn d hd hnm ho
   rcases selfAt_get hx hv with ⟨rfl, rfl⟩ | ⟨_, hv'⟩
   · rw [Entry.selfAt_vdeps] at hd
@@ -99,15 +99,15 @@ theorem NoSelfDep.selfAt (h : NoSelfDep Γ) (hx : Γ x = some E) (hEt : E.ty ≠
   · exact h v E' hv' hl hn d hd hnm ho
 
 theorem CtxWF.selfAt (h : CtxWF Γ) (hx : Γ x = some E) (hm : E.mode = .own) (hEt : E.ty ≠ .int)
-    (hdb : E.dbind = false) : CtxWF (A2.setE Γ x (E.selfAt x τ)) := by
+    (hdb : E.dbind = false) : CtxWF (A2.setE Γ x (E.selfAt x τ bf)) := by
   have hget : ∀ r Er, Γ r = some Er → Er.mode.isRoot = true →
-      ∃ Er', setE Γ x (E.selfAt x τ) r = some Er' ∧ Er'.mode.isRoot = true := by
+      ∃ Er', setE Γ x (E.selfAt x τ bf) r = some Er' ∧ Er'.mode.isRoot = true := by
     intro r Er hr hro
     by_cases hrx : r = x
-    · subst hrx; rw [hx] at hr; cases hr; exact ⟨E.selfAt r τ, by simp [setE], by simpa using hro⟩
+    · subst hrx; rw [hx] at hr; cases hr; exact ⟨E.selfAt r τ bf, by simp [setE], by simpa using hro⟩
     · exact ⟨Er, by simp [setE, upd_ne _ _ hrx, hr], hro⟩
-  have hxr : ∃ Er', setE Γ x (E.selfAt x τ) x = some Er' ∧ Er'.mode.isRoot = true :=
-    ⟨E.selfAt x τ, by simp [setE], by simp [hm, Mode.isRoot]⟩
+  have hxr : ∃ Er', setE Γ x (E.selfAt x τ bf) x = some Er' ∧ Er'.mode.isRoot = true :=
+    ⟨E.selfAt x τ bf, by simp [setE], by simp [hm, Mode.isRoot]⟩
   refine ⟨fun v E' hv hl hn r hr => ?_, fun v E' hv hdb' hos hn d hd hnm => ?_,
     fun v E' hv hdt => ?_, fun v E' hv hdb' => ?_⟩
   · rcases selfAt_get hx hv with ⟨rfl, rfl⟩ | ⟨_, hv'⟩
@@ -133,7 +133,7 @@ theorem CtxWF.selfAt (h : CtxWF Γ) (hx : Γ x = some E) (hm : E.mode = .own) (h
 /-- What names `x` by name would read an entry that holds nothing; `x`'s
     holds the view of its own tree, so nothing may name it. -/
 theorem DepsNamed.selfAt (h : DepsNamed Γ D)
-    (hnx : ∀ d ∈ D, d.kind.isName = true → d.root ≠ x) : DepsNamed (A2.setE Γ x (E.selfAt x τ)) D := by
+    (hnx : ∀ d ∈ D, d.kind.isName = true → d.root ≠ x) : DepsNamed (A2.setE Γ x (E.selfAt x τ bf)) D := by
   intro d hd b t hk
   obtain ⟨Er, h1, h2⟩ := h d hd b t hk
   have hrx : d.root ≠ x := hnx d hd (by rw [hk]; rfl)
@@ -142,7 +142,7 @@ theorem DepsNamed.selfAt (h : DepsNamed Γ D)
 theorem NameWF.selfAt (h : NameWF Γ) (hx : Γ x = some E) (hEt : E.ty ≠ .int)
     (hnx : ∀ v E', Γ v = some E' → E'.live = true → (E'.ty ≠ .int ∨ E'.mode = .rootb) →
       ∀ d ∈ E'.vdeps, d.kind.isName = true → d.root ≠ x) :
-    NameWF (A2.setE Γ x (E.selfAt x τ)) := by
+    NameWF (A2.setE Γ x (E.selfAt x τ bf)) := by
   intro v E' hv hl hn
   rcases selfAt_get hx hv with ⟨rfl, rfl⟩ | ⟨_, hv'⟩
   · unfold NameOK; rw [Entry.selfAt_vdeps]
@@ -153,7 +153,7 @@ theorem NameWF.selfAt (h : NameWF Γ) (hx : Γ x = some E) (hEt : E.ty ≠ .int)
   · exact (h v E' hv' hl hn).selfAt (hnx v E' hv' hl hn)
 
 theorem FreshOK.selfAt (h : FreshOK Γ) (hx : Γ x = some E) (hm : E.mode = .own) :
-    FreshOK (A2.setE Γ x (E.selfAt x τ)) := by
+    FreshOK (A2.setE Γ x (E.selfAt x τ bf)) := by
   intro v E' hv hl hne hbor hf
   rcases selfAt_get hx hv with ⟨rfl, rfl⟩ | ⟨hvx, hv'⟩
   · simp [hm] at hbor
@@ -161,7 +161,7 @@ theorem FreshOK.selfAt (h : FreshOK Γ) (hx : Γ x = some E) (hm : E.mode = .own
     refine ⟨h1, fun d hd => ⟨(h2 d hd).1, ?_⟩⟩
     obtain ⟨Er, hEr, hfr⟩ := (h2 d hd).2
     by_cases hrx : d.root = x
-    · rw [hrx] at hEr ⊢; rw [hx] at hEr; cases hEr; exact ⟨E.selfAt x τ, by simp [A2.setE], hfr⟩
+    · rw [hrx] at hEr ⊢; rw [hx] at hEr; cases hEr; exact ⟨E.selfAt x τ bf, by simp [A2.setE], hfr⟩
     · exact ⟨Er, by simp [A2.setE, upd_ne _ _ hrx, hEr], hfr⟩
 
 end
@@ -272,7 +272,7 @@ end
     its own tree (`Entry.selfAt`). Every other binding reaches what it did;
     `x`'s tree holds the same addresses, packages and shares. -/
 theorem MInv.wrapSelf {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {T : Val} {u : Ty} {d o l : Nat}
-    {sw : Bool}
+    {sw bf : Bool}
     (hi : MInv m Γ) (hx : Γ x = some E) (hm : E.mode = .own) (hl : E.live = true) (hdb : E.dbind = false)
     (hT : m.st x = some ⟨true, some T⟩) (hu : (Ty.slice u).ok = true)
     (hv : (∃ c es, Sub (.node u c d es) T ∧ o + l ≤ es.length ∧ WFv (.vec u) (.node u c d es)) ∨
@@ -281,14 +281,14 @@ theorem MInv.wrapSelf {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {T : Val} {u : 
     (hnx : ∀ v E', Γ v = some E' → E'.live = true → (E'.ty ≠ .int ∨ E'.mode = .rootb) →
       ∀ dp ∈ E'.vdeps, dp.kind.isName = true → dp.root ≠ x) :
     MInv (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩)
-      (A2.setE Γ x (E.selfAt x (Ty.kprod sw E.ty (.slice u)))) := by
+      (A2.setE Γ x (E.selfAt x (Ty.kprod sw E.ty (.slice u)) bf)) := by
   have hrk : ∀ r, RootKeep m (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩) r := RootKeep.wrap hT (fun n h => Top.kpair_of h)
   have hbl : BlkLe m.blk (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩).blk := BlkLe.of_le fun _ _ h => h
   have hvk : ∀ dep, VKeep m (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩) dep := fun dep => (hrk dep.root).vkeep hbl
   have hhk : ∀ dep, VKeep m (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩) dep ∧ HKeep m (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩) dep := fun dep => ⟨hvk dep, (hrk dep.root).hkeep⟩
   have hst : ∀ v, v ≠ x → (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩).st v = m.st v := fun v hv => by simp [upd_ne _ _ hv]
-  have hΓ'x : (A2.setE Γ x (E.selfAt x (Ty.kprod sw E.ty (.slice u)))) x = some (E.selfAt x (Ty.kprod sw E.ty (.slice u))) := by simp [A2.setE]
-  have hΓ'v : ∀ v, v ≠ x → (A2.setE Γ x (E.selfAt x (Ty.kprod sw E.ty (.slice u)))) v = Γ v := fun v hv => by simp [A2.setE, upd_ne _ _ hv]
+  have hΓ'x : (A2.setE Γ x (E.selfAt x (Ty.kprod sw E.ty (.slice u)) bf)) x = some (E.selfAt x (Ty.kprod sw E.ty (.slice u)) bf) := by simp [A2.setE]
+  have hΓ'v : ∀ v, v ≠ x → (A2.setE Γ x (E.selfAt x (Ty.kprod sw E.ty (.slice u)) bf)) v = Γ v := fun v hv => by simp [A2.setE, upd_ne _ _ hv]
   obtain ⟨sl, hsl, hok, hso⟩ := hi.slot x E hx
   rw [hT] at hsl; cases hsl
   have hos : E.mode.ownSlot = true := by rw [hm]; rfl
@@ -304,7 +304,7 @@ theorem MInv.wrapSelf {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {T : Val} {u : 
     PkgFreeId.frame (fun o ho => hst o ho)
       (fun U hU fs te ms ev cs hs => by
         simp at hU; subst hU; exact ⟨T, hT, hpk fs te ms ev cs hs⟩) h
-  have hcle : CleanLe (A2.setE Γ x (E.selfAt x (Ty.kprod sw E.ty (.slice u)))) Γ := CleanLe.of_entries fun v E' hv => by
+  have hcle : CleanLe (A2.setE Γ x (E.selfAt x (Ty.kprod sw E.ty (.slice u)) bf)) Γ := CleanLe.of_entries fun v E' hv => by
     by_cases hvx : v = x
     · subst v; rw [hΓ'x] at hv; cases hv
       exact ⟨E, hx, rfl, fun h => by rw [hm] at h; cases h⟩
@@ -458,7 +458,7 @@ theorem MInv.wrapSelf {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {T : Val} {u : 
   · by_cases hvx : v = x
     · subst v; rw [hΓ'x] at hv; cases hv
       rcases ho with ⟨_, hof⟩ | hdb'
-      · exact absurd hof (Entry.selfAt_not_ownFree _ _ _)
+      · exact absurd hof (Entry.selfAt_not_ownFree _ _ _ _)
       · simp [hdb] at hdb'
     · rw [hΓ'v v hvx] at hv; rw [hst v hvx] at hT0; exact hi.selfOwn v E' T0 hv hT0 ho
 
@@ -467,10 +467,10 @@ theorem MInv.wrapSelf {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {T : Val} {u : 
 
 /-- `letks`'s literal: the moved owner's `keepE`, retyped as the pair and
     holding the view of its own tree. Neither type arms it. -/
-theorem keepE_self {Ey : Entry} (hdv : Ey.ty.dtorViews = false) (x : Var) (sw : Bool) (u : Ty) :
-    (keepE Ey Ey.ty []).selfAt x (Ty.kprod sw Ey.ty (.slice u)) =
-      keepE Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩] := by
-  cases sw <;> simp [keepE, Entry.selfAt, hdv]
+theorem keepE_self {Ey : Entry} (hdv : Ey.ty.dtorViews = false) (x : Var) (sw b : Bool) (u : Ty) :
+    (keepE Ey Ey.ty []).selfAt x (Ty.kprod sw Ey.ty (.slice u)) b =
+      keepEB Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩] b := by
+  cases sw <;> simp [keepE, keepEB, Entry.selfAt, hdv]
 
 /-- A live binding's dependencies are rooted at bindings of `Γ`. -/
 theorem CtxWF.root_ne {Γ : Ctx} {x : Var} (h : CtxWF Γ) (hx : Γ x = none) {v : Var} {E : Entry}
@@ -487,18 +487,18 @@ variable {Γ : Ctx} {F : List Var} {x y : Var} {Ey : Entry} {sw : Bool} {u : Ty}
 theorem keepSelf_ty : (keepE Ey (Ty.kprod sw Ey.ty (.slice u)) []).ty ≠ .int := by cases sw <;> simp [keepE]
 
 theorem CtxWF.keepSelf (h : CtxWF Γ) (hx : Γ x = none) (hH : KeepH Γ [y] Ey.held) :
-    CtxWF (keepCtx [y] x Γ Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩]) := by
-  rw [keepCtx_own]
+    CtxWF (selfCtx y x Γ Ey (Ty.kprod sw Ey.ty (.slice u))) := by
+  rw [selfCtx_eq]
   exact (h.keep hx (by simpa using hH)).selfAt keepCtx_x rfl keepSelf_ty (by cases sw <;> simp [keepE])
 
 theorem NoSelf.keepSelf (h : NoSelf Γ) (hwf : CtxWF Γ) (hx : Γ x = none) (hH : KeepH Γ [y] Ey.held) :
-    NoSelf (keepCtx [y] x Γ Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩]) := by
-  rw [keepCtx_own]
+    NoSelf (selfCtx y x Γ Ey (Ty.kprod sw Ey.ty (.slice u))) := by
+  rw [selfCtx_eq]
   exact (h.keep hwf hx (by simpa using hH)).selfAt keepCtx_x keepSelf_ty
 
 theorem NoSelfDep.keepSelf (h : NoSelfDep Γ) (hx : Γ x = none) (hH : KeepH Γ [y] Ey.held) :
-    NoSelfDep (keepCtx [y] x Γ Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩]) := by
-  rw [keepCtx_own]
+    NoSelfDep (selfCtx y x Γ Ey (Ty.kprod sw Ey.ty (.slice u))) := by
+  rw [selfCtx_eq]
   exact (h.keep hx (by simpa using hH)).selfAt keepCtx_x keepSelf_ty
 
 /-- A live binding's names are of bindings of `Γ`. -/
@@ -532,13 +532,13 @@ theorem keepSelf_unnamed (hnw : NameWF Γ) (hx : Γ x = none) (hy : Γ y = some 
 
 theorem NameWF.keepSelf (h : NameWF Γ) (hx : Γ x = none) (hy : Γ y = some Ey)
     (hys : MoveOK Γ F [y]) (hH : KeepH Γ [y] Ey.held) :
-    NameWF (keepCtx [y] x Γ Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩]) := by
-  rw [keepCtx_own]
+    NameWF (selfCtx y x Γ Ey (Ty.kprod sw Ey.ty (.slice u))) := by
+  rw [selfCtx_eq]
   exact (h.keep hx hys.names (by simpa using hH)).selfAt keepCtx_x keepSelf_ty (keepSelf_unnamed h hx hy hys)
 
 theorem FreshOK.keepSelf (h : FreshOK Γ) (hx : Γ x = none) :
-    FreshOK (keepCtx [y] x Γ Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩]) := by
-  rw [keepCtx_own]
+    FreshOK (selfCtx y x Γ Ey (Ty.kprod sw Ey.ty (.slice u))) := by
+  rw [selfCtx_eq]
   exact (h.keep hx).selfAt keepCtx_x rfl
 
 end
@@ -556,8 +556,8 @@ theorem MInv.keepStepSelf {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {
     (hx : Γ x = none) (hxn : x < m.nv) (he : EvalR m (Rhs.kpair sw y z) (.ok v o m1)) :
     ∃ K T d vo vl, KillCtx Γ K [y] ∧ RhsPost m m1 Γ K F ∧ m.st y = some ⟨true, some T⟩ ∧
       v = Val.kpair sw T (.view d vo vl) ∧ o = true ∧ m1 = m.set y ⟨true, none⟩ ∧
-      MInv (m1.set x ⟨o, some v⟩) (setE K x (keepE Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩])) ∧
-      MInv (m1.set x ⟨o, some v⟩) (keepCtx [y] x Γ Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩]) := by
+      MInv (m1.set x ⟨o, some v⟩) (setE K x (keepEB Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩] (!Ey.ty.holdsView))) ∧
+      MInv (m1.set x ⟨o, some v⟩) (selfCtx y x Γ Ey (Ty.kprod sw Ey.ty (.slice u))) := by
   obtain ⟨Ey', hy', hyl, hym, hyo, hyd, _⟩ := hys y (by simp)
   rw [hy] at hy'; cases hy'
   obtain ⟨hzt, hzm, _, _, _, _, hzp⟩ := hzv
@@ -663,7 +663,7 @@ theorem MInv.keepStepSelf {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {
           rcases hkf.1 with rfl | ⟨rfl, _⟩
           · exact hi.wf.root_ne hx h0 hl hn hdp
           · simp at hl
-  have hw := hk.wrapSelf (sw := sw) (E := keepE Ey Ey.ty []) (T := T) (by simp [setE]) rfl rfl (by simp [keepE, hdv]) (by simp) hu hv' hpf hnxK
+  have hw := hk.wrapSelf (sw := sw) (bf := !Ey.ty.holdsView) (E := keepE Ey Ey.ty []) (T := T) (by simp [setE]) rfl rfl (by simp [keepE, hdv]) (by simp) hu hv' hpf hnxK
   simp only [setE_setE_same, Mem.set_set] at hw
   rw [show (keepE Ey Ey.ty []).ty = Ey.ty from rfl, keepE_self hdv] at hw
   -- every other view of `y` re-rooted at `x`
@@ -708,14 +708,14 @@ theorem MInv.keepStepSelf {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {
         unfold Dep.moveToL at hnm; split at hnm <;> simp_all
       rw [Dep.moveToL_name hn0]
       exact hi.wf.root_ne hx h0 (by simpa using hl) (by simpa using hn) hd0
-  have hwf : CtxWF (keepCtx [y] x Γ Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩]) := by
-    rw [keepCtx_own]
+  have hwf : CtxWF (selfCtx y x Γ Ey (Ty.kprod sw Ey.ty (.slice u))) := by
+    rw [selfCtx_eq]
     exact (hi.wf.keep hx hH0).selfAt keepCtx_x rfl hEt (by cases sw <;> simp [keepE])
-  have hns : NoSelf (keepCtx [y] x Γ Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩]) := by
-    rw [keepCtx_own]
+  have hns : NoSelf (selfCtx y x Γ Ey (Ty.kprod sw Ey.ty (.slice u))) := by
+    rw [selfCtx_eq]
     exact (hi.noSelf.keep hi.wf hx hH0).selfAt keepCtx_x hEt
-  have hnm : NameWF (keepCtx [y] x Γ Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩]) := by
-    rw [keepCtx_own]
+  have hnm : NameWF (selfCtx y x Γ Ey (Ty.kprod sw Ey.ty (.slice u))) := by
+    rw [selfCtx_eq]
     exact (hi.names.keep hx hys.names hH0).selfAt keepCtx_x hEt hnxC
   exact ⟨K, T, d, vo, vl, hK, post, hT, rfl, rfl, rfl, hw,
     hi.moveKeepWith hK hw hmv hsubT hpkgT hown hys.names hwf hns hnm⟩

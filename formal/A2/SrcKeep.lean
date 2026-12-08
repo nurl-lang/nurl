@@ -293,9 +293,9 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
       refine ⟨Ew, h1, h3, hwF, ?_, hend⟩
       rw [List.mem_singleton] at hw; subst hw
       cases sw <;> simp [Stmt.killVars, Rhs.kpair, Rhs.vars]
-    exact CtxRel.bindS (E := keepE Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩]) hanch (by simp [Stmt.killVars]) hx hxF
-      (CtxRel.keepPre hanch hys') (by simp [keepE])
-      (by simp [keepE]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnk) he.1
+    exact CtxRel.bindS (E := keepEB Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩] (!Ey.ty.holdsView)) hanch
+      (by simp [Stmt.killVars]) hx hxF (CtxRel.keepPre hanch hys') (by simp [keepEB])
+      (by simp [keepEB]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnk) he.1
   | @letk _ Γ Δ F x y z k Ey Ez H zs sw hks hx hxF hy hys _ _ hzk hH hsw _ he ih =>
     intro _ hanch hn
     have hnk := hn.keep (tz := Ty.kprod sw Ey.ty Ez.ty) hx hys.names hH

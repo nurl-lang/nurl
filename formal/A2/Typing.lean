@@ -2059,6 +2059,10 @@ def moveCtx (y x : Var) (Γ : Ctx) : Ctx := fun v => (Γ v).map (Entry.moveAll y
 def keepE (Ey : Entry) (t : Ty) (H : List Dep) : Entry :=
   ⟨t, .own, true, [], Ey.held ++ H, t.dtorViews, t.dtorViews, false, false⟩
 
+/-- AGORA-1179: `keepE`, held-fresh as `hf` says (`selfCtx`). -/
+def keepEB (Ey : Entry) (t : Ty) (H : List Dep) (hf : Bool) : Entry :=
+  ⟨t, .own, true, [], Ey.held ++ H, t.dtorViews, t.dtorViews, false, hf⟩
+
 /-- `letk`'s literal is armed by nothing. -/
 @[simp] theorem Ty.dtorViews_prod (a b : Ty) : (Ty.prod a b).dtorViews = false := by
   simp [Ty.dtorViews, Ty.dnest]
@@ -2219,6 +2223,23 @@ def keepPre (ys : List Var) (x : Var) (Γ : Ctx) : Ctx := fun v =>
 /-- ... `x` bound to the literal (`keepPre` is the context before it is). -/
 def keepCtx (ys : List Var) (x : Var) (Γ : Ctx) (Ey : Entry) (tz : Ty) (H : List Dep) : Ctx :=
   setE (keepPre ys x Γ) x (keepE Ey tz H)
+
+/-- AGORA-1179: `keepCtx`, its literal `keepEB`. -/
+def keepCtxB (ys : List Var) (x : Var) (Γ : Ctx) (Ey : Entry) (tz : Ty) (H : List Dep) (hf : Bool) : Ctx :=
+  setE (keepPre ys x Γ) x (keepEB Ey tz H hf)
+
+theorem keepEB_false (Ey : Entry) (t : Ty) (H : List Dep) : keepEB Ey t H false = keepE Ey t H := rfl
+
+theorem keepCtxB_false (ys : List Var) (x : Var) (Γ : Ctx) (Ey : Entry) (tz : Ty) (H : List Dep) :
+    keepCtxB ys x Γ Ey tz H false = keepCtx ys x Γ Ey tz H := rfl
+
+/-- AGORA-1179: `letks`'s context, `keepCtx`'s with the literal recording
+    the view of its own tree (`⟨x, .own⟩`). The literal is held-fresh when
+    the moved owner's type holds no view: every view its tree holds is then
+    the one of its own tree, which its `held` records, so a call lifts it
+    with no view of what the arguments hold (`RSetup.heldA`). -/
+def selfCtx (y x : Var) (Γ : Ctx) (Ey : Entry) (tz : Ty) : Ctx :=
+  keepCtxB [y] x Γ Ey tz [⟨x, .own⟩] (!Ey.ty.holdsView)
 
 /-! ### AGORA-1177: `arc_new` keeps the moved owner's views
 

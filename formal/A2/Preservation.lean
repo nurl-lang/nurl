@@ -3303,16 +3303,16 @@ theorem Keep.reshape {Γ0 Γ Γ' : Ctx} {s s' : Stmt} (hk : Keep Γ0 Γ s s') (h
 /-- AGORA-1173: the context `letk` binds has the shape of the one the
     move-and-kill typing would (`RhsT.pair`): the kill changes no borrowed
     parameter (`hrb`), and no `letd` owner views `y` in memory (`DbindSafe`). -/
-theorem SameShape.keep {Γ K : Ctx} {ys : List Var} {x : Var} {Ey : Entry} {tz : Ty} {H : List Dep}
+theorem SameShape.keepB {Γ K : Ctx} {ys : List Var} {x : Var} {Ey : Entry} {tz : Ty} {H : List Dep} {hf : Bool}
     (hK : KillCtx Γ K ys) (hxy : x ∉ ys)
     (hds : ∀ w ∈ ys, DbindSafe Γ w) (hrl : ∀ p E, Γ p = some E → E.mode = .rootb → E.live = true)
     (hrb : ∀ p Ep, Γ p = some Ep → Ep.mode = .rootb → K p = some Ep) :
-    SameShape (setE K x (keepE Ey tz H)) (keepCtx ys x Γ Ey tz H) := by
+    SameShape (setE K x (keepEB Ey tz H hf)) (keepCtxB ys x Γ Ey tz H hf) := by
   have hkE : ∀ E0 E : Entry, KilledFrom ys E0 E → E.ty = E0.ty ∧ E.mode = E0.mode ∧
       E.dbind = E0.dbind ∧ E.vdeps = E0.vdeps := by
     intro E0 E h; rcases h.1 with rfl | ⟨rfl, _⟩ <;> exact ⟨rfl, rfl, rfl, rfl⟩
   refine ⟨fun v E' hv => ?_, fun v E hv => ?_⟩
-  · rcases keepCtx_get hv with ⟨rfl, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩
+  · rcases keepCtx_getB hv with ⟨rfl, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩
     · exact ⟨_, by simp [setE], rfl, rfl, rfl, fun _ => rfl, fun _ _ _ d hd _ => hd⟩
     · obtain ⟨Ew, h1, h2⟩ := hK.dead v hvy
       rw [h0] at h1; cases h1
@@ -3337,14 +3337,21 @@ theorem SameShape.keep {Γ K : Ctx} {ys : List Var} {x : Var} {Ey : Entry} {tz :
         · rw [hdb] at hd; rw [hmo] at hos; rw [hty, hmo] at hn
           exact absurd rfl (hds w hw v E0 h0 hd hos hn _ hdy hnm')
   · by_cases hvx : v = x
-    · subst hvx; exact ⟨_, keepCtx_x⟩
+    · subst hvx; exact ⟨_, keepCtx_xB⟩
     by_cases hvy : v ∈ ys
     · obtain ⟨Ew, h1, _⟩ := hK.dead v hvy
-      exact ⟨_, by rw [keepCtx_mem hvx hvy, h1]; rfl⟩
+      exact ⟨_, by rw [keepCtx_memB hvx hvy, h1]; rfl⟩
     · simp only [setE, upd_ne _ _ hvx] at hv
       rcases hK.rest v hvy with ⟨_, h2⟩ | ⟨E0, _, h0, _⟩
       · rw [h2] at hv; cases hv
-      · exact ⟨E0.moveAllL ys x, by rw [keepCtx_ne hvx hvy, h0]; rfl⟩
+      · exact ⟨E0.moveAllL ys x, by rw [keepCtx_neB hvx hvy, h0]; rfl⟩
+
+theorem SameShape.keep {Γ K : Ctx} {ys : List Var} {x : Var} {Ey : Entry} {tz : Ty} {H : List Dep}
+    (hK : KillCtx Γ K ys) (hxy : x ∉ ys)
+    (hds : ∀ w ∈ ys, DbindSafe Γ w) (hrl : ∀ p E, Γ p = some E → E.mode = .rootb → E.live = true)
+    (hrb : ∀ p Ep, Γ p = some Ep → Ep.mode = .rootb → K p = some Ep) :
+    SameShape (setE K x (keepE Ey tz H)) (keepCtx ys x Γ Ey tz H) :=
+  SameShape.keepB (hf := false) hK hxy hds hrl hrb
 
 
 /-- AGORA-1177: `letak`'s context has the shape of the move and kill's:
@@ -3817,12 +3824,13 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         · exact h
         · rw [hx] at h0; cases h0
       obtain ⟨hinv, hnv, hkeep, hfz, hZ⟩ := pres_letv_gen hsrc hx hxF hi hmx he Z hz post hx1 hw
-        (by simp [keepE]) (fun D w hcw hD _ => hcw.wrapSelf (hD y hyv) hT)
-      have hsh := SameShape.keep (tz := Ty.kprod sw Ey.ty (.slice u)) (H := [⟨x, .own⟩]) (Ey := Ey) hK hxy
+        (by simp [keepEB]) (fun D w hcw hD _ => hcw.wrapSelf (hD y hyv) hT)
+      have hsh := SameShape.keepB (tz := Ty.kprod sw Ey.ty (.slice u)) (H := [⟨x, .own⟩]) (Ey := Ey)
+        (hf := !Ey.ty.holdsView) hK hxy
         (fun w hw => by obtain ⟨_, _, _, _, _, _, _, hend, _⟩ := hys w hw; exact hend.2.2)
         hi.rootbLive post.rel.rootb
-      exact ⟨keepCtx [y] x Γ Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩],
-        StmtT.scope ⟨keepE Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩], keepCtx_x, by simp [keepE]⟩ hxF hs hpx,
+      exact ⟨selfCtx y x Γ Ey (Ty.kprod sw Ey.ty (.slice u)),
+        StmtT.scope ⟨keepEB Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩] _, keepCtx_xB, by simp [keepEB]⟩ hxF hs hpx,
         hinv.reshape hmk hsh, hnv, hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _⟩
   | @letak ξ Γ Δ F x y k Ey t hsrc hx hxF hy hys hty hpl hnc hng hs hpx _ =>
     intro m m' s' hcd hi hst Z hz
