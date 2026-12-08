@@ -500,45 +500,146 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
       Walk cfg A q C → ShRun J KA (asgOps own x y) q KC →
       EmbE J P cfg own rv Γ (.assignVar x y) A KA C KC
 
-/-- The positions of an emitted embedding, each with the slots that may differ
-    there, and each chunk's emitted operations. A block's end is the body's;
-    an exit's target is its block's. A loop with no condition has a `while`'s
-    positions, its head and its body's start, and no edge out. -/
-inductive EAE where
-  | skip
-  | seq (B : Nat × Nat) (KB : SZ) (a b : EAE)
-  | bind (q : List D.JOp) (B : Nat × Nat) (KB : SZ) (body : EAE)
-  | scope (B : Nat × Nat) (KB : SZ) (q : List D.JOp) (body : EAE)
-  | ite (A1 A2 : Nat × Nat) (a b : EAE)
-  | while (B : Nat × Nat) (H : SZ) (body : EAE)
-  | block (body : EAE)
-  | exit (q : List D.JOp)
-  | assign (q : List D.JOp)
-deriving Repr
-
 /-- A set of slots as a number: bit `x` set for each `x` of `l`. The kernel
     tests a bit of a number in one step; it finds a member of a list by
     walking it. -/
 def toMask (l : List D.Slot) : Nat := l.foldr (fun x m => m ||| 2 ^ x) 0
 
+/-- The slots of mask `m`, ascending: slot `i` where bit `i` of `m` is set. -/
+def ofMask (m : Nat) : List D.Slot := (List.range (m.log2 + 1)).filter m.testBit
+
+/-- What a position promises, as masks: the slots that may differ (`.1`) and
+    those whose flag is off on the ideal side (`.2`), each the bits of a
+    number (`SZ.toM`). -/
+abbrev SM := Nat × Nat
+
+/-- A promise as masks. -/
+def SZ.toM (x : SZ) : SM := (toMask x.1, toMask x.2)
+
+/-- The promise of masks `k`: the slots of each. -/
+def SM.sz (k : SM) : SZ := (ofMask k.1, ofMask k.2)
+
+/-- `SZ.le` on masks: no bit of `x.1` outside `y.1`, none of `y.2` outside
+    `x.2`. -/
+def SM.leB (x y : SM) : Bool := (x.1 ||| y.1) == y.1 && (y.2 ||| x.2) == x.2
+
+/-- Mask `k` with slot `x` added. -/
+def mset (k x : Nat) : Nat := k ||| 2 ^ x
+
+/-- Mask `k` without slot `x`. -/
+def mclr (k x : Nat) : Nat := k ^^^ (k &&& 2 ^ x)
+
+/-- `JOp.after` on a mask. -/
+def _root_.D.JOp.afterM (o : D.JOp) (k : Nat) : Nat :=
+  match o.made with
+  | some d => mclr k d
+  | none => k
+
+/-- `JOp.taint` on a mask. -/
+def _root_.D.JOp.taintM (o : D.JOp) (k : Nat) : Nat :=
+  match o.wr with
+  | some d => mset k d
+  | none => k
+
+/-- `JOp.zs` on a mask. -/
+def _root_.D.JOp.zsM (o : D.JOp) (z : Nat) : Nat :=
+  match o with
+  | .new s => mclr z s
+  | .put s | .lent s | .off s | .clr s => mset z s
+  | .copy d s => if z.testBit s then mset z d else mclr z d
+  | _ => z
+
+/-- `forceB` on a mask. -/
+def forceM (k : Nat) : D.JOp → D.JOp → Bool
+  | .drop x, .dropForce y => x == y && !k.testBit x
+  | _, _ => false
+
+/-- `goneB` on a mask. -/
+def goneM (z : Nat) : D.JOp → Bool
+  | .drop x => z.testBit x
+  | _ => false
+
+/-- `shadowB` on masks: the same moves, the slots that may differ and those
+    whose flag is off each the bits of a number (`shadowM_toMask`). -/
+def shadowM (J : Bool) : Nat → Nat → Nat → List D.JOp → List D.JOp → Option SM
+  | _, k, z, [], [] => some (k, z)
+  | 0, _, _, _, _ => none
+  | n + 1, k, z, p, q =>
+    match p, q with
+    | o :: p', o' :: q' =>
+      if o = o' ∧ o.rd.all (fun s => !k.testBit s) then shadowM J n (o.afterM k) (o.zsM z) p' q'
+      else if forceM k o o' then shadowM J n k z p' q'
+      else if o'.quiet J then shadowM J n (o'.taintM k) z p q'
+      else if goneM z o then shadowM J n k z p' q
+      else if o.quiet J then shadowM J n (o.taintM k) (o.zsM z) p' q
+      else match p' with
+        | .jpush s f :: p'' => if o.jfree then shadowM J n k z (.jpush s f :: o :: p'') q else none
+        | _ => none
+    | [], o' :: q' => if o'.quiet J then shadowM J n (o'.taintM k) z [] q' else none
+    | o :: p', [] =>
+      if goneM z o then shadowM J n k z p' []
+      else if o.quiet J then shadowM J n (o.taintM k) (o.zsM z) p' [] else none
+    | [], [] => some (k, z)
+
+/-- The positions of an emitted embedding, each with the slots that may differ
+    there as masks (`SM`), and each chunk's emitted operations. A block's end
+    is the body's; an exit's target is its block's. A loop with no condition
+    has a `while`'s positions, its head and its body's start, and no edge
+    out. -/
+inductive EAE where
+  | skip
+  | seq (B : Nat × Nat) (KB : SM) (a b : EAE)
+  | bind (q : List D.JOp) (B : Nat × Nat) (KB : SM) (body : EAE)
+  | scope (B : Nat × Nat) (KB : SM) (q : List D.JOp) (body : EAE)
+  | ite (A1 A2 : Nat × Nat) (a b : EAE)
+  | while (B : Nat × Nat) (H : SM) (body : EAE)
+  | block (body : EAE)
+  | exit (q : List D.JOp)
+  | assign (q : List D.JOp)
+deriving Repr
+
+/-- A block around a point as `embBX` carries it: `XT` with its promise as
+    masks. -/
+structure XTM where
+  pos : Nat × Nat
+  sz : SM
+  scopes : List Var
+
+/-- A block around a point, its promise as masks. -/
+def XT.toM (t : XT) : XTM := ⟨t.pos, t.sz.toM, t.scopes⟩
+
+/-- `XS.push`, on blocks carried as masks. -/
+def XTM.push (x : Var) : List XTM → List XTM
+  | [] => []
+  | t :: ts => { t with scopes := x :: t.scopes } :: ts
+
+/-- `tgt`, on blocks carried as masks. -/
+def tgtM (Γ : List XTM) (n : Nat) : Option ((Nat × Nat) × SM) := Γ[n]?.map fun t => (t.pos, t.sz)
+
+/-- `exitOps`, on blocks carried as masks. -/
+def exitOpsM (own : Var → Bool) : List XTM → Nat → List D.JOp
+  | [], _ => []
+  | t :: _, 0 => t.scopes.flatMap (endOps own)
+  | t :: ts, n + 1 => t.scopes.flatMap (endOps own) ++ exitOpsM own ts n
+
 /-- One chunk, checked: its emitted operations `q` along a walk from `A` to
     `B`, shadowing the ideal `p` from `KA`, with the slots at its end within
-    `KB` (each list read once, into a mask). -/
-def chunkB (J : Bool) (cfg : D.CFG) (n : Nat) (A : Nat × Nat) (KA : SZ)
-    (p q : List D.JOp) (B : Nat × Nat) (KB : SZ) : Bool :=
+    `KB`, all as masks. -/
+def chunkB (J : Bool) (cfg : D.CFG) (n : Nat) (A : Nat × Nat) (KA : SM)
+    (p q : List D.JOp) (B : Nat × Nat) (KB : SM) : Bool :=
   wk cfg n A q B &&
-    match shadowB J n KA.1 KA.2 p q with
-    | some (K', Z') =>
-      K'.all (fun x => (toMask KB.1).testBit x) && KB.2.all (fun x => (toMask Z').testBit x)
+    match shadowM J n KA.1 KA.2 p q with
+    | some K' => SM.leB K' KB
     | none => false
 
 /-- The emitted embedding inside the blocks `Γ`, checked against the
-    positions, with `n` moves allowed per walk and per shadow. -/
+    positions, with `n` moves allowed per walk and per shadow, each promise as
+    masks. -/
 def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var)
-    (n : Nat) : XS → SK → EAE → Nat × Nat → SZ → Nat × Nat → SZ → Bool
+    (n : Nat) : List XTM → SK → EAE → Nat × Nat → SM → Nat × Nat → SM → Bool
   | _, s, .skip, A, KA, C, KC =>
     match s with
-    | .skip => A == C && SZ.leB KA KC
+    | .skip => A == C && SM.leB KA KC
     | _ => false
   | Γ, s, .seq B KB ea eb, A, KA, C, KC =>
     match s with
@@ -567,8 +668,8 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
   | Γ, s, .scope B KB q e, A, KA, C, KC =>
     match s with
     | .scope x s =>
-      if s.noNormal then embBX J P cfg own rv n (XS.push x Γ) s e A KA B KB
-      else embBX J P cfg own rv n (XS.push x Γ) s e A KA B KB &&
+      if s.noNormal then embBX J P cfg own rv n (XTM.push x Γ) s e A KA B KB
+      else embBX J P cfg own rv n (XTM.push x Γ) s e A KA B KB &&
         chunkB J cfg n B KB (endOps own x) q C KC
     | _ => false
   | Γ, s, .ite A1 A2 ea eb, A, KA, C, KC =>
@@ -580,9 +681,9 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
   | Γ, s, .while B H e, A, KA, C, KC =>
     match s with
     | .while _ s =>
-      SZ.leB KA H && KC == H && wk cfg n A [] B && embBX J P cfg own rv n Γ s e B H A H &&
+      SM.leB KA H && KC == H && wk cfg n A [] B && embBX J P cfg own rv n Γ s e B H A H &&
         wk cfg n A [] C
-    | .loop s => SZ.leB KA H && wk cfg n A [] B && embBX J P cfg own rv n Γ s e B H A H
+    | .loop s => SM.leB KA H && wk cfg n A [] B && embBX J P cfg own rv n Γ s e B H A H
     | _ => false
   | Γ, s, .block e, A, KA, C, KC =>
     match s with
@@ -591,8 +692,8 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
   | Γ, s, .exit q, A, KA, _, _ =>
     match s with
     | .exit k =>
-      match tgt Γ k with
-      | some (T, KT) => chunkB J cfg n A KA (exitOps own Γ k) q T KT
+      match tgtM Γ k with
+      | some (T, KT) => chunkB J cfg n A KA (exitOpsM own Γ k) q T KT
       | none => false
     | _ => false
   | _, s, .assign q, A, KA, C, KC =>
@@ -602,10 +703,11 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
     | _ => false
 
 /-- The emitted embedding of a whole body, checked against the positions,
-    with `n` moves allowed per walk and per shadow: no block around it. -/
+    with `n` moves allowed per walk and per shadow: no block around it, the
+    promises at its ends read into masks. -/
 def embBE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var)
     (n : Nat) (s : SK) (e : EAE) (A : Nat × Nat) (KA : SZ) (C : Nat × Nat) (KC : SZ) : Bool :=
-  embBX J P cfg own rv n [] s e A KA C KC
+  embBX J P cfg own rv n [] s e A KA.toM C KC.toM
 
 /-- A slot that may differ at the end is a register or off on the ideal side. -/
 def endB (R : List D.Slot) (KC : SZ) : Bool := KC.1.all fun x => R.contains x || KC.2.contains x

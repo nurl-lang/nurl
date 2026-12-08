@@ -1,7 +1,7 @@
 module
 
 public import D.EmbDefs
-import D.ShadowEmb
+import D.EmbCheck
 
 @[expose] public section
 
@@ -26,20 +26,20 @@ graph `ix` (`FnEmb.ok`); `FnEmb.ok_sound` gives the body read off the term and
 its embedding.
 
 A certificate decides one `ok` per function with `decide +kernel` and states
-`Holds` through `FnEmb.ok_sound`. It writes a set of slots in a record as its
-mask (`ofMask`): one numeral for Lean to read, not a list of them.
+`Holds` through `FnEmb.ok_sound`. A record's positions carry each promise as
+masks (`SM`), which the check reads as they are; its entry's and end's sets it
+writes as `ofMask` of a mask. Either is one numeral for Lean to read, not a list
+of slots.
 
 The definitions `ok` and `Holds` reach are in `D.EmbDefs`, which this module
-exports; the proofs it imports privately, so a certificate loads the
-definitions and not the theorems about them.
+exports; the theorems `ok_sound` rests on are in `D.EmbCheck`, which it imports
+privately. A certificate loads the definitions and not the theorems, and its
+check builds only the modules they rest on, none about whole runs.
 -/
 
 namespace D.Tie
 
 open A2
-
-/-- The slots of mask `m`, ascending: slot `i` where bit `i` of `m` is set. -/
-def ofMask (m : Nat) : List D.Slot := (List.range (m.log2 + 1)).filter m.testBit
 
 example : ofMask 0 = [] := by decide
 example : ofMask 0x16 = [1, 2, 4] := by decide
@@ -135,9 +135,9 @@ theorem FnEmb.ok_sound {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List
     off and needs no emitted operation. -/
 example : FnEmb.ok
     { J := false, own := [], rv := [], regs := [], n := 4,
-      e := .block (.bind [] (0, 0) ([1], [1])
-        (.scope (0, 0) ([1], [1]) []
-          (.seq (0, 0) ([1], [1]) (.assign []) (.exit [])))),
+      e := .block (.bind [] (0, 0) (2, 2)
+        (.scope (0, 0) (2, 2) []
+          (.seq (0, 0) (2, 2) (.assign []) (.exit [])))),
       z0 := [], C := (0, 0), KC := ([1], [1]), R := [] }
     [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
     (.block (.letv 1 (.expr (.lit 0)) (.seq (.assign 2 (.var 1)) (.exit 0)))) = true := by
@@ -147,9 +147,9 @@ example : FnEmb.ok
     refused: no walk reaches it. -/
 example : FnEmb.ok
     { J := false, own := [], rv := [], regs := [], n := 4,
-      e := .block (.bind [] (0, 0) ([1], [1])
-        (.scope (0, 0) ([1], [1]) []
-          (.seq (0, 0) ([1], [1]) (.assign []) (.exit [])))),
+      e := .block (.bind [] (0, 0) (2, 2)
+        (.scope (0, 0) (2, 2) []
+          (.seq (0, 0) (2, 2) (.assign []) (.exit [])))),
       z0 := [], C := (0, 1), KC := ([1], [1]), R := [] }
     [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
     (.block (.letv 1 (.expr (.lit 0)) (.seq (.assign 2 (.var 1)) (.exit 0)))) = false := by
@@ -160,9 +160,9 @@ example : FnEmb.ok
     operation; its `put` runs on the ideal side only. -/
 example : FnEmb.ok
     { J := false, own := [], rv := [], regs := [], n := 4,
-      e := .block (.bind [] (0, 0) ([1], [1])
-        (.scope (0, 0) ([1], [1]) []
-          (.seq (0, 0) ([1], [1]) (.assign []) (.exit [])))),
+      e := .block (.bind [] (0, 0) (2, 2)
+        (.scope (0, 0) (2, 2) []
+          (.seq (0, 0) (2, 2) (.assign []) (.exit [])))),
       z0 := [], C := (0, 0), KC := ([1], [1]), R := [] }
     [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
     (.block (.letv 1 (.view 0) (.seq (.assign 2 (.expr (.lit 0))) (.exit 0)))) = true := by
@@ -172,9 +172,9 @@ example : FnEmb.ok
     read: the same record is refused. -/
 example : FnEmb.ok
     { J := false, own := [], rv := [], regs := [], n := 4,
-      e := .block (.bind [] (0, 0) ([1], [1])
-        (.scope (0, 0) ([1], [1]) []
-          (.seq (0, 0) ([1], [1]) (.assign []) (.exit [])))),
+      e := .block (.bind [] (0, 0) (2, 2)
+        (.scope (0, 0) (2, 2) []
+          (.seq (0, 0) (2, 2) (.assign []) (.exit [])))),
       z0 := [], C := (0, 0), KC := ([1], [1]), R := [] }
     [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
     (.block (.letv 1 (.sat 0 (.lit 0)) (.seq (.assign 2 (.expr (.lit 0))) (.exit 0)))) =
@@ -185,9 +185,9 @@ example : FnEmb.ok
     operation is refused: no walk reaches it. -/
 example : FnEmb.ok
     { J := false, own := [], rv := [], regs := [], n := 4,
-      e := .block (.bind [] (0, 1) ([1], [1])
-        (.scope (0, 1) ([1], [1]) []
-          (.seq (0, 1) ([1], [1]) (.assign []) (.exit [])))),
+      e := .block (.bind [] (0, 1) (2, 2)
+        (.scope (0, 1) (2, 2) []
+          (.seq (0, 1) (2, 2) (.assign []) (.exit [])))),
       z0 := [], C := (0, 0), KC := ([1], [1]), R := [] }
     [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
     (.block (.letv 1 (.view 0) (.seq (.assign 2 (.expr (.lit 0))) (.exit 0)))) = false := by

@@ -1770,9 +1770,38 @@ $ `tv_core.nu`
     ( string_push_char o 41 )
 }
 
-// A set of slots: ascending, as its mask `D.Tie.ofMask (nat_lit 0x..)` (bit
-// `s` for slot `s`), one numeral for Lean to read where a list is one per
-// slot; empty or not ascending, as the list.
+// A set of slots as its mask, `nat_lit 0x..`: bit `s` for slot `s`, one
+// numeral for Lean to read where a list is one per slot. Slots are not
+// negative (a slot map's); a repeated one sets its bit once.
+@ __te_mask String o ( Vec i ) v → v {
+    : i n ( vec_len [i] v )
+    : ~ i top 0
+    : ~ i k 0
+    ~ < k n { ? > ( vec_at [i] v k ) top { = top ( vec_at [i] v k ) } {} = k + k 1 }
+    // the hex digits, lowest first
+    : i nd + / top 4 1
+    : ( Vec i ) dg ( vec_with_cap [i] nd )
+    = k 0
+    ~ < k nd { ( vec_push [i] dg 0 ) = k + k 1 }
+    = k 0
+    ~ < k n {
+        : i x ( vec_at [i] v k )
+        ? >= x 0 {
+            : i r % x 4
+            : i bv ? == r 0 1 ? == r 1 2 ? == r 2 4 8
+            : i d ( vec_at [i] dg / x 4 )
+            ? == % / d bv 2 0 { ( vec_put [i] dg / x 4 + d bv ) } {}
+        } {}
+        = k + k 1
+    }
+    ( string_push_str o `nat_lit 0x` )
+    : ( Slice u ) hx ( slice_of_str `0123456789abcdef` )
+    = k - nd 1
+    ~ >= k 0 { ( string_push_char o ( slice_byte hx ( vec_at [i] dg k ) ) ) = k - k 1 }
+}
+
+// A set of slots as a list: ascending, `D.Tie.ofMask (nat_lit 0x..)` (bit
+// `s` for slot `s`, `__te_mask`); empty or not ascending, the list.
 @ __te_set String o ( Vec i ) v → v {
     : i n ( vec_len [i] v )
     : ~ b asc > n 0
@@ -1782,26 +1811,23 @@ $ `tv_core.nu`
         = k + k 1
     }
     ? ! asc { ( __te_ints o v ) ^ } {}
-    // the hex digits, lowest first
-    : i nd + / ( vec_at [i] v - n 1 ) 4 1
-    : ( Vec i ) dg ( vec_new [i] )
-    = k 0
-    ~ < k nd { ( vec_push [i] dg 0 ) = k + k 1 }
-    = k 0
-    ~ < k n {
-        : i x ( vec_at [i] v k )
-        : i r % x 4
-        ( vec_put [i] dg / x 4 + ( vec_at [i] dg / x 4 ) ? == r 0 1 ? == r 1 2 ? == r 2 4 8 )
-        = k + k 1
-    }
-    ( string_push_str o `D.Tie.ofMask (nat_lit 0x` )
-    : ( Slice u ) hx ( slice_of_str `0123456789abcdef` )
-    = k - nd 1
-    ~ >= k 0 { ( string_push_char o ( slice_byte hx ( vec_at [i] dg k ) ) ) = k - k 1 }
+    ( string_push_str o `D.Tie.ofMask (` )
+    ( __te_mask o v )
     ( string_push_char o 41 )
 }
 
+// A position's promise in a record's positions (`D.Tie.SM`): the two sets
+// as masks.
 @ __te_sz String o ( Vec i ) k1 ( Vec i ) k2 → v {
+    ( string_push_char o 40 )
+    ( __te_mask o k1 )
+    ( string_push_str o `, ` )
+    ( __te_mask o k2 )
+    ( string_push_char o 41 )
+}
+
+// The end's promise (`D.Tie.SZ`): the two sets as lists (`__te_set`).
+@ __te_szl String o ( Vec i ) k1 ( Vec i ) k2 → v {
     ( string_push_char o 40 )
     ( __te_set o k1 )
     ( string_push_str o `, ` )
@@ -2192,7 +2218,7 @@ $ `tv_core.nu`
     ( string_push_str o `, C := ` )
     ( __te_pos o . r ci . r ck )
     ( string_push_str o `, KC := ` )
-    ( __te_sz o . r k1 . r k2 )
+    ( __te_szl o . r k1 . r k2 )
     ( string_push_str o `, R := ` )
     ( __te_set o rr )
     ( string_push_str o ` }` )

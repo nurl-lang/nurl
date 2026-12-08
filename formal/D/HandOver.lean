@@ -2,6 +2,7 @@ module
 
 public import D.CallWhole
 public import D.EmbDefs
+public import D.EmbCheck
 
 @[expose] public section
 
@@ -33,14 +34,6 @@ namespace D.Tie
 
 open A2 A3
 
-
-theorem runJOps_append_some {A B : List D.JOp} {st st' : D.JState} :
-    runJOps (A ++ B) st = some st' ↔ ∃ s, runJOps A st = some s ∧ runJOps B s = some st' := by
-  rw [runJOps_append, Option.bind_eq_some_iff]
-
-theorem runJOps_cons_some {o : D.JOp} {os : List D.JOp} {st st' : D.JState} :
-    runJOps (o :: os) st = some st' ↔ ∃ s, D.stepJC st o = some s ∧ runJOps os s = some st' := by
-  simp [runJOps, Option.bind_eq_some_iff]
 
 theorem runJOps_two {o1 o2 : D.JOp} {st st'' : D.JState} :
     runJOps [o1, o2] st = some st'' ↔ ∃ s, D.stepJC st o1 = some s ∧ D.stepJC s o2 = some st'' := by

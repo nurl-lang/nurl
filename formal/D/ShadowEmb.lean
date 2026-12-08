@@ -4,6 +4,7 @@ public import D.Shadow
 public import D.Embed
 public import D.Rename
 public import D.EmbDefs
+public import D.EmbCheck
 
 @[expose] public section
 
@@ -27,7 +28,9 @@ run's order) has a walk of the graph from where the body starts to where it
 ends whose operations shadow it. `embBE` checks an embedding by evaluation:
 each chunk's emitted operations along a walk (`wk`) and its shadow
 (`shadowB`), promising at its end at least what the next position does
-(`SZ.le`, `embBE_sound`).
+(`SZ.le`, `embBE_sound`). It carries each promise as masks (`SM`): the kernel
+tests a bit of a number in one step, where it finds a slot in a list by walking
+it. `shadowM` is `shadowB` on masks (`shadowM_toMask`).
 
 `stepsK_emb` reaches `stepsK_emitted`'s conclusion through `ShRun`, not
 through its obligation `hem` (an indexed `Shadow`): with such an embedding
@@ -49,62 +52,11 @@ namespace D.Tie
 
 open A2 A3
 
-/-! ## The shadow of a run -/
+/-! ## The embedding of the emitted chunks
 
-
-theorem SZ.le_refl (x : SZ) : SZ.le x x := ⟨fun _ h => h, fun _ h => h⟩
-
-
-theorem SZ.leB_sound {x y : SZ} (h : SZ.leB x y = true) : SZ.le x y := by
-  simp only [SZ.leB, Bool.and_eq_true, List.all_eq_true] at h
-  exact ⟨fun s hs => by simpa using h.1 s hs, fun s hs => by simpa using h.2 s hs⟩
-
-
-theorem Shadow.shRun {J : Bool} {K Z K' Z' : List D.Slot} {p q : List D.JOp}
-    (h : Shadow J K Z p q K' Z') : ShRun J (K, Z) p q (K', Z') :=
-  fun _ _ _ _ hab hz hp hq hf => h.run hab hz hp hq hf
-
-theorem ShRun.nil (J : Bool) (A : SZ) : ShRun J A [] [] A := by
-  intro a b a' b' h hz hp hq _
-  simp only [runJOps, Option.some.injEq] at hp hq; subst hp hq; exact ⟨h, hz⟩
-
-/-- A position may promise less at the start, and less at the end. -/
-theorem ShRun.weaken {J : Bool} {A A0 B B1 : SZ} {p q : List D.JOp}
-    (h : ShRun J A p q B) (h0 : SZ.le A0 A) (h1 : SZ.le B B1) : ShRun J A0 p q B1 :=
-  fun _ _ _ _ hab hz hp hq hf =>
-    have r := h _ _ _ _ (hab.mono h0.1) (fun x hx => hz x (h0.2 x hx)) hp hq hf
-    ⟨r.1.mono h1.1, fun x hx => r.2 x (h1.2 x hx)⟩
-
-theorem runJCPreF_append {q1 q2 : List D.JOp} :
-    ∀ {b b1 : D.JState}, D.runJCPreF (q1 ++ q2) b = true → runJOps q1 b = some b1 →
-      D.runJCPreF q1 b = true ∧ D.runJCPreF q2 b1 = true := by
-  induction q1 with
-  | nil =>
-    intro b b1 h hq
-    simp only [runJOps, Option.some.injEq] at hq; subst hq
-    exact ⟨rfl, h⟩
-  | cons o os ih =>
-    intro b b1 h hq
-    obtain ⟨s1, hs, hq⟩ := runJOps_cons_some.mp hq
-    obtain ⟨hok, h'⟩ := runJCPreF_cons (q := os ++ q2) h hs
-    obtain ⟨h1, h2⟩ := ih h' hq
-    refine ⟨?_, h2⟩
-    simp only [D.runJCPreF, hok, hs, Bool.true_and]
-    exact h1
-
-/-- **Shadows compose** along a sequence. -/
-theorem ShRun.append {J : Bool} {A B C : SZ} {p1 p2 q1 q2 : List D.JOp}
-    (h1 : ShRun J A p1 q1 B) (h2 : ShRun J B p2 q2 C) :
-    ShRun J A (p1 ++ p2) (q1 ++ q2) C := by
-  intro a b a' b' hab hz hp hq hf
-  obtain ⟨a1, hp1, hp2⟩ := runJOps_append_some.mp hp
-  obtain ⟨b1, hq1, hq2⟩ := runJOps_append_some.mp hq
-  obtain ⟨hf1, hf2⟩ := runJCPreF_append hf hq1
-  obtain ⟨hab1, hz1⟩ := h1 _ _ _ _ hab hz hp1 hq1 hf1
-  exact h2 _ _ _ _ hab1 hz1 hp2 hq2 hf2
-
-/-! ## The embedding of the emitted chunks -/
-
+`ShRun` and its laws (`ShRun.weaken`, `ShRun.append`) are in D/EmbCheck.lean,
+with the check of positions (`embBE_sound`), which a certificate's check
+needs without the rest of this file. -/
 
 /-! ## Where an exit lands
 
@@ -351,167 +303,6 @@ theorem EmbE.sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       ∃ q, Walk cfg A q C ∧ ShRun J KA p q KC :=
   fun he => EmbE.sound_out hl he
 
-/-! ## The check nurl-cert's emitted positions go through -/
-
-
-/-- A bit of `toMask l` is set exactly for a slot of `l`. -/
-theorem testBit_toMask {l : List D.Slot} {x : D.Slot} : (toMask l).testBit x = true ↔ x ∈ l := by
-  induction l with
-  | nil => simp [toMask]
-  | cons a l ih =>
-    simp only [toMask, List.foldr_cons, Nat.testBit_or, Nat.testBit_two_pow, Bool.or_eq_true,
-      decide_eq_true_eq, List.mem_cons] at ih ⊢
-    rw [ih]; exact ⟨fun h => h.elim Or.inr (fun h => Or.inl h.symm), fun h => h.elim (fun h => Or.inr h.symm) Or.inl⟩
-
-theorem chunkB_sound {J : Bool} {cfg : D.CFG} {n : Nat} {A B : Nat × Nat} {KA KB : SZ}
-    {p q : List D.JOp} (h : chunkB J cfg n A KA p q B KB = true) :
-    Walk cfg A q B ∧ ShRun J KA p q KB := by
-  simp only [chunkB, Bool.and_eq_true] at h
-  obtain ⟨hw, hs⟩ := h
-  refine ⟨wk_sound hw, ?_⟩
-  split at hs
-  · rename_i K' Z' hK'
-    simp only [Bool.and_eq_true, List.all_eq_true] at hs
-    exact ShRun.weaken (shadowB_sound hK').shRun ⟨fun _ h => h, fun _ h => h⟩
-      ⟨fun x hx => testBit_toMask.1 (hs.1 x hx), fun x hx => testBit_toMask.1 (hs.2 x hx)⟩
-  · cases hs
-
-
-/-- **The check is sound**: positions it accepts embed the body. -/
-theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
-    {rv : Var → Option Var} {n : Nat} :
-    ∀ {e : EAE} {Γ : XS} {s : SK} {A C : Nat × Nat} {KA KC : SZ},
-      embBX J P cfg own rv n Γ s e A KA C KC = true → EmbE J P cfg own rv Γ s A KA C KC := by
-  intro e
-  induction e with
-  | skip =>
-    intro Γ s A C KA KC h
-    cases s <;> try exact (Bool.false_ne_true h).elim
-    have h : (A == C && SZ.leB KA KC) = true := h
-    simp only [Bool.and_eq_true, beq_iff_eq] at h
-    obtain ⟨rfl, hle⟩ := h
-    exact .skip (SZ.leB_sound hle)
-  | seq B KB ea eb iha ihb =>
-    intro Γ s A C KA KC h
-    cases s <;> try exact (Bool.false_ne_true h).elim
-    rename_i a b
-    have h : (embBX J P cfg own rv n Γ a ea A KA B KB &&
-        embBX J P cfg own rv n Γ b eb B KB C KC) = true := h
-    simp only [Bool.and_eq_true] at h
-    exact .seq (iha h.1) (ihb h.2)
-  | bind q B KB e ih =>
-    intro Γ s A C KA KC h
-    cases s <;> try exact (Bool.false_ne_true h).elim
-    case letNew x t b =>
-      have h : (chunkB J cfg n A KA [.new x, .jpush x x] q B KB &&
-          embBX J P cfg own rv n Γ (.scope x b) e B KB C KC) = true := h
-      simp only [Bool.and_eq_true] at h
-      obtain ⟨hw, hs⟩ := chunkB_sound h.1
-      exact .letNew hw hs (ih h.2)
-    case letExpr x e0 b =>
-      have h : (chunkB J cfg n A KA [.put x] q B KB &&
-          embBX J P cfg own rv n Γ (.scope x b) e B KB C KC) = true := h
-      simp only [Bool.and_eq_true] at h
-      obtain ⟨hw, hs⟩ := chunkB_sound h.1
-      exact .letExpr hw hs (ih h.2)
-    case letView x y b =>
-      have h : (chunkB J cfg n A KA [.put x] q B KB &&
-          embBX J P cfg own rv n Γ (.scope x b) e B KB C KC) = true := h
-      simp only [Bool.and_eq_true] at h
-      obtain ⟨hw, hs⟩ := chunkB_sound h.1
-      exact .letView hw hs (ih h.2)
-    case letVar x y b =>
-      have h : (chunkB J cfg n A KA (varOps own x y) q B KB &&
-          embBX J P cfg own rv n Γ (.scope x b) e B KB C KC) = true := h
-      simp only [Bool.and_eq_true] at h
-      obtain ⟨hw, hs⟩ := chunkB_sound h.1
-      exact .letVar hw hs (ih h.2)
-    case letcall x f args rs k =>
-      cases hf : P[f]? with
-      | none =>
-        have h : (match P[f]? with
-          | some fn => chunkB J cfg n A KA (callOps rv fn x args rs) q B KB &&
-              embBX J P cfg own rv n Γ (.scope x (.seq .skip k)) e B KB C KC
-          | none => false) = true := h
-        rw [hf] at h; cases h
-      | some fn =>
-        have h : (match P[f]? with
-          | some fn => chunkB J cfg n A KA (callOps rv fn x args rs) q B KB &&
-              embBX J P cfg own rv n Γ (.scope x (.seq .skip k)) e B KB C KC
-          | none => false) = true := h
-        rw [hf] at h
-        simp only [Bool.and_eq_true] at h
-        obtain ⟨hw, hs⟩ := chunkB_sound h.1
-        exact .letcall hf hw hs (ih h.2)
-  | scope B KB q e ih =>
-    intro Γ s A C KA KC h
-    cases s <;> try exact (Bool.false_ne_true h).elim
-    rename_i x b
-    have h : (if b.noNormal then embBX J P cfg own rv n (XS.push x Γ) b e A KA B KB
-      else embBX J P cfg own rv n (XS.push x Γ) b e A KA B KB &&
-        chunkB J cfg n B KB (endOps own x) q C KC) = true := h
-    cases hn : b.noNormal
-    · simp only [hn, Bool.false_eq_true, ite_false, Bool.and_eq_true] at h
-      obtain ⟨hw, hs⟩ := chunkB_sound h.2
-      exact .scope (ih h.1) hw hs
-    · simp only [hn, ite_true] at h
-      exact .scopeX hn (ih h)
-  | ite A1 A2 ea eb iha ihb =>
-    intro Γ s A C KA KC h
-    cases s <;> try exact (Bool.false_ne_true h).elim
-    rename_i c a b
-    have h : (wk cfg n A [] A1 && embBX J P cfg own rv n Γ a ea A1 KA C KC && wk cfg n A [] A2 &&
-        embBX J P cfg own rv n Γ b eb A2 KA C KC) = true := h
-    simp only [Bool.and_eq_true] at h
-    exact .ite (wk_sound h.1.1.1) (iha h.1.1.2) (wk_sound h.1.2) (ihb h.2)
-  | «while» B H e ih =>
-    intro Γ s A C KA KC h
-    cases s <;> try exact (Bool.false_ne_true h).elim
-    case «while» c b =>
-      have h : (SZ.leB KA H && KC == H && wk cfg n A [] B && embBX J P cfg own rv n Γ b e B H A H &&
-          wk cfg n A [] C) = true := h
-      simp only [Bool.and_eq_true, beq_iff_eq] at h
-      obtain ⟨⟨⟨⟨hle, rfl⟩, h1⟩, h2⟩, h3⟩ := h
-      exact .while (SZ.leB_sound hle) (wk_sound h1) (ih h2) (wk_sound h3)
-    case loop b =>
-      have h : (SZ.leB KA H && wk cfg n A [] B && embBX J P cfg own rv n Γ b e B H A H) = true := h
-      simp only [Bool.and_eq_true] at h
-      exact .loop (SZ.leB_sound h.1.1) (wk_sound h.1.2) (ih h.2)
-  | block e ih =>
-    intro Γ s A C KA KC h
-    cases s <;> try exact (Bool.false_ne_true h).elim
-    exact .block (ih h)
-  | exit q =>
-    intro Γ s A C KA KC h
-    cases s <;> try exact (Bool.false_ne_true h).elim
-    rename_i k
-    have h : (match tgt Γ k with
-      | some (T, KT) => chunkB J cfg n A KA (exitOps own Γ k) q T KT
-      | none => false) = true := h
-    cases ht : tgt Γ k with
-    | none => rw [ht] at h; cases h
-    | some T =>
-      obtain ⟨T, KT⟩ := T
-      rw [ht] at h
-      obtain ⟨hw, hs⟩ := chunkB_sound h
-      exact .exit ht hw hs
-  | assign q =>
-    intro Γ s A C KA KC h
-    cases s <;> try exact (Bool.false_ne_true h).elim
-    case assignExpr =>
-      obtain ⟨hw, hs⟩ := chunkB_sound h
-      exact .assignExpr hw hs
-    case assignVar =>
-      obtain ⟨hw, hs⟩ := chunkB_sound h
-      exact .assignVar hw hs
-
-
-/-- **The check is sound**: positions it accepts embed the body. -/
-theorem embBE_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
-    {rv : Var → Option Var} {n : Nat} {s : SK} {e : EAE} {A C : Nat × Nat} {KA KC : SZ}
-    (h : embBE J P cfg own rv n s e A KA C KC = true) : EmbE J P cfg own rv [] s A KA C KC :=
-  embBX_sound h
-
 /-! ## The whole run, from the embedding -/
 
 /-- `frameRelR_shadow`, from a run-level shadow. -/
@@ -726,13 +517,13 @@ example : D.Lowers ⟨2, [7, 0]⟩ = true := by decide
 example : embBE true []
     (D.CFG.ren (D.SlotMap.φ ⟨2, [7, 0]⟩) [⟨[.jpush 1 1, .new 1, .jforget 1, .dropForce 1], [], true⟩])
     (fun _ => true) (fun _ => none) 8 (.letNew 0 (.vec .int) .skip)
-    (.bind [.jpush 0 0, .new 0] (0, 2) ([], [])
-      (.scope (0, 2) ([], []) [.jforget 0, .dropForce 0] .skip))
+    (.bind [.jpush 0 0, .new 0] (0, 2) (0, 0)
+      (.scope (0, 2) (0, 0) [.jforget 0, .dropForce 0] .skip))
     (0, 0) ([], []) (0, 4) ([0], [0]) = true := by decide
 example : embBE true [] [⟨[.jpush 1 1, .new 1, .jforget 1, .dropForce 1], [], true⟩]
     (fun _ => true) (fun _ => none) 8 (.letNew 0 (.vec .int) .skip)
-    (.bind [.jpush 0 0, .new 0] (0, 2) ([], [])
-      (.scope (0, 2) ([], []) [.jforget 0, .dropForce 0] .skip))
+    (.bind [.jpush 0 0, .new 0] (0, 2) (0, 0)
+      (.scope (0, 2) (0, 0) [.jforget 0, .dropForce 0] .skip))
     (0, 0) ([], []) (0, 4) ([0], [0]) = false := by decide
 
 /-! ## Bodies checked against a graph
@@ -744,14 +535,14 @@ one: a dead slot, as `stepsK_emb` takes it. -/
 
 example : embBE true [] [⟨[.jpush 0 0, .new 0, .jforget 0, .dropForce 0], [], true⟩]
     (fun _ => true) (fun _ => none) 8 (.letNew 0 (.vec .int) .skip)
-    (.bind [.jpush 0 0, .new 0] (0, 2) ([], [])
-      (.scope (0, 2) ([], []) [.jforget 0, .dropForce 0] .skip))
+    (.bind [.jpush 0 0, .new 0] (0, 2) (0, 0)
+      (.scope (0, 2) (0, 0) [.jforget 0, .dropForce 0] .skip))
     (0, 0) ([], []) (0, 4) ([0], [0]) = true := by decide
 
 /-- A scope end that frees nothing where the slot still owns is refused. -/
 example : embBE true [] [⟨[.jpush 0 0, .new 0, .jforget 0], [], true⟩]
     (fun _ => true) (fun _ => none) 8 (.letNew 0 (.vec .int) .skip)
-    (.bind [.jpush 0 0, .new 0] (0, 2) ([], []) (.scope (0, 2) ([], []) [.jforget 0] .skip))
+    (.bind [.jpush 0 0, .new 0] (0, 2) (0, 0) (.scope (0, 2) (0, 0) [.jforget 0] .skip))
     (0, 0) ([], []) (0, 3) ([0], []) = false := by decide
 
 /-- `let x = new; let y = x`: `y`'s scope end frees the block (`dropForce`),
@@ -761,10 +552,10 @@ example : embBE true []
     [⟨[.jpush 0 0, .new 0, .copy 1 0, .off 0, .jpush 1 1, .jforget 1, .dropForce 1,
       .jforget 0], [], true⟩]
     (fun _ => true) (fun _ => none) 8 (.letNew 0 (.vec .int) (.letVar 1 0 .skip))
-    (.bind [.jpush 0 0, .new 0] (0, 2) ([], [])
-      (.scope (0, 7) ([1], [1, 0]) [.jforget 0]
-        (.bind [.copy 1 0, .off 0, .jpush 1 1] (0, 5) ([], [0])
-          (.scope (0, 5) ([], [0]) [.jforget 1, .dropForce 1] .skip))))
+    (.bind [.jpush 0 0, .new 0] (0, 2) (0, 0)
+      (.scope (0, 7) (2, 3) [.jforget 0]
+        (.bind [.copy 1 0, .off 0, .jpush 1 1] (0, 5) (0, 1)
+          (.scope (0, 5) (0, 1) [.jforget 1, .dropForce 1] .skip))))
     (0, 0) ([], []) (0, 8) ([0, 1], [0, 1]) = true := by decide
 
 /-- The same scope end where `y` is bound from another slot (`let y = z`) is
@@ -773,10 +564,10 @@ example : embBE true []
     [⟨[.jpush 0 0, .new 0, .copy 1 2, .off 2, .jpush 1 1, .jforget 1, .dropForce 1,
       .jforget 0], [], true⟩]
     (fun _ => true) (fun _ => none) 8 (.letNew 0 (.vec .int) (.letVar 1 2 .skip))
-    (.bind [.jpush 0 0, .new 0] (0, 2) ([], [])
-      (.scope (0, 7) ([1], [2]) [.jforget 0]
-        (.bind [.copy 1 2, .off 2, .jpush 1 1] (0, 5) ([], [2])
-          (.scope (0, 5) ([], [2]) [.jforget 1, .dropForce 1] .skip))))
+    (.bind [.jpush 0 0, .new 0] (0, 2) (0, 0)
+      (.scope (0, 7) (2, 4) [.jforget 0]
+        (.bind [.copy 1 2, .off 2, .jpush 1 1] (0, 5) (0, 4)
+          (.scope (0, 5) (0, 4) [.jforget 1, .dropForce 1] .skip))))
     (0, 0) ([], []) (0, 8) ([0, 1], []) = false := by decide
 
 /-- `while c { let x = new }`: the loop's head (block `0`) promises
@@ -787,9 +578,9 @@ example : embBE true []
     [⟨[], [1, 2], true⟩, ⟨[.jpush 0 0, .new 0, .jforget 0, .dropForce 0], [0], true⟩,
       ⟨[], [], true⟩]
     (fun _ => true) (fun _ => none) 8 (.while (.lit 1) (.letNew 0 (.vec .int) .skip))
-    (.while (1, 0) ([0], [0])
-      (.bind [.jpush 0 0, .new 0] (1, 2) ([], [])
-        (.scope (1, 2) ([], []) [.jforget 0, .dropForce 0] .skip)))
+    (.while (1, 0) (1, 1)
+      (.bind [.jpush 0 0, .new 0] (1, 2) (0, 0)
+        (.scope (1, 2) (0, 0) [.jforget 0, .dropForce 0] .skip)))
     (0, 0) ([], [0]) (2, 0) ([0], [0]) = true := by decide
 
 /-- The same loop entered with no promise that slot `0` is off is refused:
@@ -798,9 +589,9 @@ example : embBE true []
     [⟨[], [1, 2], true⟩, ⟨[.jpush 0 0, .new 0, .jforget 0, .dropForce 0], [0], true⟩,
       ⟨[], [], true⟩]
     (fun _ => true) (fun _ => none) 8 (.while (.lit 1) (.letNew 0 (.vec .int) .skip))
-    (.while (1, 0) ([0], [0])
-      (.bind [.jpush 0 0, .new 0] (1, 2) ([], [])
-        (.scope (1, 2) ([], []) [.jforget 0, .dropForce 0] .skip)))
+    (.while (1, 0) (1, 1)
+      (.bind [.jpush 0 0, .new 0] (1, 2) (0, 0)
+        (.scope (1, 2) (0, 0) [.jforget 0, .dropForce 0] .skip)))
     (0, 0) ([], []) (2, 0) ([0], [0]) = false := by decide
 
 /-- `if c { let x = new } else { }`: the arm that makes `0` releases it
@@ -812,8 +603,8 @@ example : embBE true []
       ⟨[], [3], true⟩, ⟨[], [], true⟩]
     (fun _ => true) (fun _ => none) 8 (.ite (.lit 1) (.letNew 0 (.vec .int) .skip) .skip)
     (.ite (1, 0) (3, 0)
-      (.bind [.jpush 0 0, .new 0] (1, 2) ([], [])
-        (.scope (1, 2) ([], []) [.jforget 0, .dropForce 0] .skip))
+      (.bind [.jpush 0 0, .new 0] (1, 2) (0, 0)
+        (.scope (1, 2) (0, 0) [.jforget 0, .dropForce 0] .skip))
       .skip)
     (0, 0) ([], [0]) (3, 0) ([0], [0]) = true := by decide
 
@@ -824,8 +615,8 @@ example : embBE true []
       ⟨[], [3], true⟩, ⟨[], [], true⟩]
     (fun _ => true) (fun _ => none) 8 (.ite (.lit 1) (.letNew 0 (.vec .int) .skip) .skip)
     (.ite (1, 0) (3, 0)
-      (.bind [.jpush 0 0, .new 0] (1, 2) ([], [])
-        (.scope (1, 2) ([], []) [.jforget 0, .dropForce 0] .skip))
+      (.bind [.jpush 0 0, .new 0] (1, 2) (0, 0)
+        (.scope (1, 2) (0, 0) [.jforget 0, .dropForce 0] .skip))
       .skip)
     (0, 0) ([], []) (3, 0) ([0], [0]) = false := by decide
 
@@ -837,7 +628,7 @@ result's assignment. The block's end is where the exit lands. -/
 /-- `{ r = 0; ^ }`: the assignment and the exit run no operation. -/
 example : embBE true [] [⟨[], [], true⟩]
     (fun _ => false) (fun _ => none) 8 (.block (.seq (.assignExpr 2 (.lit 0)) (.exit 0)))
-    (.block (.seq (0, 0) ([], []) (.assign []) (.exit [])))
+    (.block (.seq (0, 0) (0, 0) (.assign []) (.exit [])))
     (0, 0) ([], []) (0, 0) ([], []) = true := by decide
 
 /-- `{ let x = new; r = 0; ^ }`: the exit leaves `x`'s scope, so its emitted
@@ -848,9 +639,9 @@ example : embBE true [] [⟨[], [], true⟩]
 example : embBE true [] [⟨[.jpush 0 0, .new 0, .jforget 0, .dropForce 0], [], true⟩]
     (fun x => x == 0) (fun _ => none) 8
     (.block (.letNew 0 (.vec .int) (.seq (.assignExpr 2 (.lit 0)) (.exit 0))))
-    (.block (.bind [.jpush 0 0, .new 0] (0, 2) ([], [])
-      (.scope (0, 2) ([], []) [.jforget 0, .dropForce 0]
-        (.seq (0, 2) ([], []) (.assign []) (.exit [.jforget 0, .dropForce 0])))))
+    (.block (.bind [.jpush 0 0, .new 0] (0, 2) (0, 0)
+      (.scope (0, 2) (0, 0) [.jforget 0, .dropForce 0]
+        (.seq (0, 2) (0, 0) (.assign []) (.exit [.jforget 0, .dropForce 0])))))
     (0, 0) ([], []) (0, 4) ([0], [0]) = true := by decide
 
 /-- `{ let x = new; if c { r = 0; ^ } }`: the scope can end normally (the
@@ -862,9 +653,9 @@ example : embBE true []
     (fun x => x == 0) (fun _ => none) 8
     (.block (.letNew 0 (.vec .int)
       (.ite (.lit 1) (.seq (.assignExpr 2 (.lit 0)) (.exit 0)) .skip)))
-    (.block (.bind [.jpush 0 0, .new 0] (0, 2) ([], [])
-      (.scope (0, 2) ([], []) [.jforget 0, .dropForce 0]
-        (.ite (0, 2) (0, 2) (.seq (0, 2) ([], []) (.assign []) (.exit [.jforget 0, .dropForce 0]))
+    (.block (.bind [.jpush 0 0, .new 0] (0, 2) (0, 0)
+      (.scope (0, 2) (0, 0) [.jforget 0, .dropForce 0]
+        (.ite (0, 2) (0, 2) (.seq (0, 2) (0, 0) (.assign []) (.exit [.jforget 0, .dropForce 0]))
           .skip))))
     (0, 0) ([], []) (3, 0) ([0], [0]) = true := by decide
 
@@ -877,9 +668,9 @@ example : embBE true []
     (fun x => x == 0) (fun _ => none) 8
     (.block (.letNew 0 (.vec .int)
       (.ite (.lit 1) (.seq (.assignExpr 2 (.lit 0)) (.exit 0)) .skip)))
-    (.block (.bind [.jpush 0 0, .new 0] (0, 2) ([], [])
-      (.scope (0, 2) ([], []) [.jforget 0, .dropForce 0]
-        (.ite (0, 2) (0, 2) (.seq (0, 2) ([], []) (.assign []) (.exit [.jforget 0]))
+    (.block (.bind [.jpush 0 0, .new 0] (0, 2) (0, 0)
+      (.scope (0, 2) (0, 0) [.jforget 0, .dropForce 0]
+        (.ite (0, 2) (0, 2) (.seq (0, 2) (0, 0) (.assign []) (.exit [.jforget 0]))
           .skip))))
     (0, 0) ([], []) (3, 0) ([0], [0]) = false := by decide
 
@@ -903,9 +694,9 @@ example : embBE true []
       ⟨[], [], true⟩]
     (fun _ => true) (fun _ => none) 8
     (.block (.loop (.block (.letNew 0 (.vec .int) (.ite (.lit 1) (.exit 1) (.exit 0))))))
-    (.block (.while (1, 0) ([0], [0]) (.block
-      (.bind [.jpush 0 0, .new 0] (1, 2) ([], [])
-        (.scope (1, 2) ([], []) [.jforget 0, .dropForce 0]
+    (.block (.while (1, 0) (1, 1) (.block
+      (.bind [.jpush 0 0, .new 0] (1, 2) (0, 0)
+        (.scope (1, 2) (0, 0) [.jforget 0, .dropForce 0]
           (.ite (1, 2) (1, 2) (.exit [.jforget 0, .dropForce 0])
             (.exit [.jforget 0, .dropForce 0])))))))
     (0, 0) ([], [0]) (2, 0) ([0], [0]) = true := by decide
@@ -917,9 +708,9 @@ example : embBE true []
       ⟨[.dropForce 0], [0, 2], true⟩]
     (fun _ => true) (fun _ => none) 8
     (.block (.loop (.block (.letNew 0 (.vec .int) (.ite (.lit 1) (.exit 1) (.exit 0))))))
-    (.block (.while (1, 0) ([0], [0]) (.block
-      (.bind [.jpush 0 0, .new 0] (1, 2) ([], [])
-        (.scope (1, 2) ([], []) [.jforget 0, .dropForce 0]
+    (.block (.while (1, 0) (1, 1) (.block
+      (.bind [.jpush 0 0, .new 0] (1, 2) (0, 0)
+        (.scope (1, 2) (0, 0) [.jforget 0, .dropForce 0]
           (.ite (1, 2) (1, 2) (.exit [.jforget 0])
             (.exit [.jforget 0, .dropForce 0])))))))
     (0, 0) ([], [0]) (2, 0) ([0], [0]) = false := by decide
@@ -933,9 +724,9 @@ example : embBE true []
       ⟨[], [], true⟩]
     (fun _ => true) (fun _ => none) 8
     (.block (.loop (.block (.letNew 0 (.vec .int) (.exit 1)))))
-    (.block (.while (1, 0) ([0], [0]) (.block
-      (.bind [.jpush 0 0, .new 0] (1, 2) ([], [])
-        (.scope (1, 2) ([], []) [] (.exit [.jforget 0, .dropForce 0]))))))
+    (.block (.while (1, 0) (1, 1) (.block
+      (.bind [.jpush 0 0, .new 0] (1, 2) (0, 0)
+        (.scope (1, 2) (0, 0) [] (.exit [.jforget 0, .dropForce 0]))))))
     (0, 0) ([], [0]) (2, 0) ([0], [0]) = true := by decide
 
 /-- The same loop whose `break` does not drop `x` is refused. -/
@@ -943,9 +734,9 @@ example : embBE true []
     [⟨[], [1], true⟩, ⟨[.jpush 0 0, .new 0, .jforget 0], [2], true⟩, ⟨[], [], true⟩]
     (fun _ => true) (fun _ => none) 8
     (.block (.loop (.block (.letNew 0 (.vec .int) (.exit 1)))))
-    (.block (.while (1, 0) ([0], [0]) (.block
-      (.bind [.jpush 0 0, .new 0] (1, 2) ([], [])
-        (.scope (1, 2) ([], []) [] (.exit [.jforget 0]))))))
+    (.block (.while (1, 0) (1, 1) (.block
+      (.bind [.jpush 0 0, .new 0] (1, 2) (0, 0)
+        (.scope (1, 2) (0, 0) [] (.exit [.jforget 0]))))))
     (0, 0) ([], [0]) (2, 0) ([0], [0]) = false := by decide
 
 end D.Tie

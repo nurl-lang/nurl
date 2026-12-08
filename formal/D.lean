@@ -26,6 +26,7 @@ public import D.ForceFlag
 public import D.Shadow
 public import D.ShadowEmb
 public import D.EmbDefs
+public import D.EmbCheck
 public import D.EmbCert
 
 @[expose] public section
@@ -257,7 +258,9 @@ public import D.EmbCert
   to where it ends whose operations shadow it (a `ShRun`, not the indexed `Shadow` that
   `stepsK_emitted`'s `hem` names); `D.Tie.EmbE.sound_out` also covers every lowering that
   takes an exit, with a walk to the exit's recorded target. `D.Tie.embBE` checks an embedding by evaluation
-  (`D.Tie.chunkB`: a walk and a shadow per chunk; `D.Tie.embBE_sound`). `D.Tie.stepsK_emb`
+  (`D.Tie.chunkB`: a walk and a shadow per chunk; `D.Tie.embBE_sound`), each promise
+  carried as masks (`D.Tie.SM`, the bits of a number per set of slots): the shadow
+  is `D.Tie.shadowM`, `D.Tie.shadowB` on masks (`D.Tie.shadowM_toMask`). `D.Tie.stepsK_emb`
   reaches `stepsK_emitted`'s conclusion through `ShRun`: with such an embedding from the graph's
   entry (no slot differing there, any slots promised off, as every flag starts off), the
   checker's verdict on every path from the entry (`hchk`), every slot that may differ at the end
@@ -283,9 +286,16 @@ public import D.EmbCert
   `D.Tie.FnEmb.ok_sound` gives the body, its embedding (`EmbE`) to the end of a returning block
   (`D.Tie.retAtB`) and the booleans `stepsK_lowered` takes. A function whose body `SK.ofStmt`
   does not read, or that nurl-cert finds no positions for, gets no such claim. A record writes
-  a set of slots as its mask (`D.Tie.ofMask`), one numeral for Lean to read.
+  each position's promise as masks (`D.Tie.SM`) and the entry's and the end's sets as
+  `D.Tie.ofMask` of one: one numeral for Lean to read, not a list of slots.
 - **D/EmbDefs.lean (AGORA-1127)**: the definitions `FnEmb.ok` and `FnEmb.Holds` reach, moved
   out of the modules that prove things of them (`D.CallStep`, `D.Embed`, `D.Shadow`,
   `D.ShadowEmb`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag`, `D.TieReg`) with their names and
   text, each of which imports it. `D.EmbCert` exports it and imports `D.ShadowEmb` privately,
-  so a certificate's `Drops.lean` loads these definitions and not the theorems. -/
+  so a certificate's `Drops.lean` loads these definitions and not the theorems.
+- **D/EmbCheck.lean (AGORA-1127)**: the theorems `D.Tie.FnEmb.ok_sound` rests on, moved with
+  their names and text out of `D.Shadow` (`D.Tie.Shadow`, `D.Tie.Shadow.run`,
+  `D.Tie.shadowB_sound`), `D.Embed` (`D.Tie.wk_sound`, `D.Tie.SK.ofStmt_sound`), `D.ShadowEmb`
+  (`D.Tie.ShRun.weaken`, `D.Tie.shadowM_toMask`, `D.Tie.embBE_sound`), `D.HandOver` and
+  `D.TieReg`, each of which imports it. It imports `D.EmbDefs` only; `D.EmbCert` imports it
+  privately, so a certificate's check builds no module about whole runs. -/

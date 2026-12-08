@@ -2,6 +2,7 @@ module
 
 public import D.CallStep
 public import D.EmbDefs
+public import D.EmbCheck
 
 @[expose] public section
 
@@ -201,34 +202,9 @@ theorem LowK.pathPre {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var →
     D.PathPre cfg i p :=
   (Emb.sound hl he).toPathPre hb
 
-/-! ## The check nurl-cert's positions go through -/
+/-! ## The check nurl-cert's positions go through
 
-
-theorem wk_sound {cfg : D.CFG} :
-    ∀ {n : Nat} {p : Nat × Nat} {os : List D.JOp} {q : Nat × Nat},
-      wk cfg n p os q = true → Walk cfg p os q
-  | 0, p, os, q, h => by
-    simp only [wk, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at h
-    obtain ⟨rfl, rfl⟩ := h; exact .refl
-  | n + 1, (i, k), os, q, h => by
-    simp only [wk, Bool.or_eq_true, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at h
-    rcases h with ⟨rfl, rfl⟩ | h
-    · exact .refl
-    · cases hb : cfg[i]? with
-      | none => rw [hb] at h; cases h
-      | some b =>
-        rw [hb] at h
-        simp only at h
-        split at h
-        · cases os with
-          | nil => cases h
-          | cons o os' =>
-            simp only [Bool.and_eq_true, beq_iff_eq] at h
-            exact .op hb h.1 (wk_sound h.2)
-        · simp only [Bool.and_eq_true, beq_iff_eq, List.any_eq_true] at h
-          obtain ⟨hk, j, hj, hjs, hw⟩ := h
-          obtain ⟨bj, hbj⟩ := Option.isSome_iff_exists.mp hjs
-          exact .edge hb hk hj hbj (wk_sound hw)
+`wk` decides a walk (`wk_sound`, D/EmbCheck.lean). -/
 
 /-- The positions in the graph for a body: after each binding's
     operations, after each scope's body, each branch's arms, each loop's body. -/
@@ -370,74 +346,10 @@ theorem ownBit_iff_mode {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : Ent
   · intro he
     exact ⟨v, by rw [hsl, ho, he]⟩
 
-/-! ## A body read off A2's term -/
+/-! ## A body read off A2's term
 
-
-/-- **The body read off a statement is that statement**, with nothing in
-    flight. -/
-theorem SK.ofStmt_sound {regs : Var → List Var} :
-    ∀ {t : Stmt} {k : SK}, SK.ofStmt regs t = some k → k.stmt = t ∧ k.noMid := by
-  intro t
-  induction t with
-  | skip => intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
-  | seq a b iha ihb =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    split at h
-    · rename_i a' b' ha hb
-      simp only [Option.some.injEq] at h; subst h
-      obtain ⟨h1, h2⟩ := iha ha
-      obtain ⟨h3, h4⟩ := ihb hb
-      exact ⟨by simp [SK.stmt, h1, h3], h2, h4⟩
-    · cases h
-  | letv x r s ih =>
-    intro k h
-    cases r <;> simp only [SK.ofStmt] at h <;> try cases h
-    all_goals
-      obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
-      obtain ⟨h1, h2⟩ := ih hs
-      exact ⟨by simp [SK.stmt, h1], h2⟩
-  | ite c a b iha ihb =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    split at h
-    · rename_i a' b' ha hb
-      simp only [Option.some.injEq] at h; subst h
-      obtain ⟨h1, h2⟩ := iha ha
-      obtain ⟨h3, h4⟩ := ihb hb
-      exact ⟨by simp [SK.stmt, h1, h3], h2, h4⟩
-    · cases h
-  | «while» c s ih =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨h1, h2⟩ := ih hs
-    exact ⟨by simp [SK.stmt, h1], h2⟩
-  | letcall x f args s ih =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨h1, h2⟩ := ih hs
-    exact ⟨by simp [SK.stmt, h1], h2⟩
-  | block s ih =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨h1, h2⟩ := ih hs
-    exact ⟨by simp [SK.stmt, h1], h2⟩
-  | exit n =>
-    intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
-  | assign x r =>
-    intro k h
-    cases r <;> simp only [SK.ofStmt, Option.some.injEq, reduceCtorEq] at h
-    all_goals first | (subst h; exact ⟨rfl, trivial⟩) | cases h
-  | loop s ih =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨h1, h2⟩ := ih hs
-    exact ⟨by simp [SK.stmt, h1], h2⟩
-  | _ => intro k h; simp [SK.ofStmt] at h
+`SK.ofStmt_sound` (D/EmbCheck.lean): the body read off a statement is that
+statement, with nothing in flight. -/
 
 /-- A `void` function's body as nurl-cert's `tolean.nu` emits it: a block
     around the result's assignment and the exit of the block. -/
