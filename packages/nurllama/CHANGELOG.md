@@ -2,6 +2,40 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.36.0] — 2026-12-08
+
+### Added
+
+- Qwen4's multi-token-prediction block, a GGUF of its own
+  (`mtp-<model>-<quant>.gguf`), drafts for speculative decoding: found
+  through `--mtp FILE`, the config's `mtp` key, beside the model, pulled
+  with it (`<name>.mtp` in the store) or in hub's cache; `--mtp off` /
+  `NURLLAMA_MTP=0` leave it. Fetching a Qwen4 GGUF by its hub ref, `pull`
+  and the web UI's download fetch it with the model, and `rm` removes it.
+  The sidecar's output and token tables are not loaded, and the block is
+  left off under `--ctx max` (the context takes its room). Greedy text is
+  the plain decode's; Qwen4-35B-A3B Q4_K_M on an RTX 4090 decodes at
+  ~170 tok/s with it, ~130 without.
+- `spec`, `run`, `chat` and the server draft 1 token a step for a MoE MTP
+  block, 3 for a dense one (`dec_k_for`; `NURLLAMA_DRAFT` and `--draft`
+  override).
+- The per-layer-embedding convolution keeps each verified position's
+  history (`ple_slots`), and a rollback restores it.
+- `tests/qwen4_test.sh` [6/6]: the MTP block found, named and refused,
+  and greedy text drafting 1 and 3 a step against the plain decode;
+  `QWEN4_MTP_MODEL` adds a real model's acceptance.
+
+### Changed
+
+- The mmproj and MTP sidecar search is one function (`src/sidecar.nu`).
+
+### Performance
+
+- Tensor records are read one at a time (gguf 0.6.5's `gguf_tensor_at`)
+  instead of through a copy of the whole tensor table: Qwen4's
+  per-layer-embedding rows made a 2048-token prefill copy it 65536
+  times. Qwen4-35B-A3B prefill 800 → 2370 tok/s, decode 117 → 130 tok/s.
+
 ## [0.34.1] — 2026-12-07
 
 ### Fixed

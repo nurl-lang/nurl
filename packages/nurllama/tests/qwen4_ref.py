@@ -114,6 +114,46 @@ def make(outdir, tokdir):
             shutil.copy(os.path.join(tokdir, f), os.path.join(outdir, f))
 
 
+def add_mtp(outdir):
+    """Give the checkpoint an MTP block, as the published ones carry under
+    `mtp.*` (transformers' model ignores it on load; llama.cpp's converter
+    --mtp writes it as the mtp-*.gguf sidecar): the last full-attention
+    layer (a copy), random projections and norms, and a copy of the
+    trunk's output mixer. Its drafts are random: a verification rejects
+    them, and the decoder rolls every drafted position back."""
+    import json
+    from safetensors.torch import load_file, save_file
+    cp = os.path.join(outdir, "config.json")
+    c = json.load(open(cp))
+    last = max(i for i, t in enumerate(c["layer_types"]) if t == "full_attention")
+    g = torch.Generator().manual_seed(4343)
+    files = [f for f in os.listdir(outdir) if f.endswith(".safetensors")]
+    sd = {}
+    for f in files:
+        sd.update(load_file(os.path.join(outdir, f)))
+    d = c["hidden_size"]
+    hc = c["hc_count"]
+    mtp = {}
+    for k, v in sd.items():
+        if k.startswith("model.layers.%d." % last):
+            mtp["mtp.layers.0." + k.split(".", 3)[3]] = v.clone()
+        elif k.startswith("model.hyper_connection_mixer."):
+            mtp["mtp.hyper_connection_mixer." + k.split(".", 2)[2]] = v.clone()
+    mtp["mtp.fc_embedding.weight"] = torch.randn(d, d, generator=g) / d ** 0.5
+    mtp["mtp.fc_hidden.weight"] = torch.randn(d, d, generator=g) / d ** 0.5
+    mtp["mtp.pre_fc_norm_embedding.weight"] = -0.4 + 0.8 * torch.rand(d, generator=g)
+    mtp["mtp.pre_fc_norm_hidden.weight"] = -0.4 + 0.8 * torch.rand(d * hc, generator=g)
+    save_file({k: v.contiguous() for k, v in mtp.items()}, os.path.join(outdir, "model-mtp.safetensors"), metadata={"format": "pt"})
+    idx = os.path.join(outdir, "model.safetensors.index.json")
+    if os.path.exists(idx):
+        ix = json.load(open(idx))
+        for k in mtp:
+            ix["weight_map"][k] = "model-mtp.safetensors"
+        json.dump(ix, open(idx, "w"), indent=2)
+    c["mtp_num_hidden_layers"] = 1
+    json.dump(c, open(cp, "w"), indent=2)
+
+
 def q8_0(w):
     # gguf-py's Q8_0, step for step in float32 (see gemma4_ref.py)
     sh = w.shape
@@ -150,6 +190,9 @@ def main():
     cmd = sys.argv[1]
     if cmd == "make":
         make(sys.argv[2], sys.argv[3])
+        return
+    if cmd == "mtp":
+        add_mtp(sys.argv[2])
         return
     ids = [int(t) for t in sys.argv[3].split()]
     if cmd == "logits":

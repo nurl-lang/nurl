@@ -27,6 +27,15 @@
 #       stores them, on the float path (NURLLAMA_G8=0) and the default one
 #       (CUDA's int8 prefill GEMM rounds x)
 #    4. the tokenizer gives HF's ids (Qwen4's split is Qwen3.5's)
+#    5. the MTP block (a sidecar mtp-*.gguf, as the published repositories
+#       carry one): found beside the model, named by --mtp, refused by
+#       --mtp off; drafting 1 and 3 a step, past the QSA budget and past a
+#       prefill chunk, the greedy text is the plain decode's. The tiny
+#       block's drafts are random — every one rejected, every drafted
+#       position (the PLE conv's history among them) rolled back.
+#       QWEN4_MTP_MODEL=<a real qwen4exp GGUF, its MTP file beside it or
+#       pulled with it> adds the accepting side: the same identity with
+#       most drafts kept.
 #
 #  The CPU backend runs the logits of 1 here, not a greedy decode: its
 #  decode of the hybrid (DeltaNet) layers — AGORA-1147, fixed — is checked
@@ -84,13 +93,13 @@ if [ -z "$TOK" ]; then
     done
 fi
 
-echo "[1/5] build nurllama"
+echo "[1/6] build nurllama"
 if ! $NURL src/main.nu "$WORK/nurllama" >/dev/null 2>"$WORK/build.err"; then
     echo "FAIL: could not build nurllama:"; tail -5 "$WORK/build.err"; exit 1
 fi
 NL="$WORK/nurllama"
 
-echo "[2/5] the tiny checkpoint, through llama.cpp's converter"
+echo "[2/6] the tiny checkpoint, through llama.cpp's converter"
 HF="$WORK/hf"
 if ! "$PY" tests/qwen4_ref.py make "$HF" "$TOK" >"$WORK/make.log" 2>&1; then
     echo "FAIL: could not make the checkpoint:"; tail -5 "$WORK/make.log"; exit 1
@@ -103,13 +112,23 @@ CONV="$WORK/conv"; mkdir -p "$CONV"
 for f in "$HF"/*; do ln -s "$f" "$CONV/"; done
 rm "$CONV/config.json"
 "$PY" -c 'import json,sys; c=json.load(open(sys.argv[1])); c["model_type"]="qwen4_exp_text_raw"; json.dump(c, open(sys.argv[2], "w"), indent=2)' "$HF/config.json" "$CONV/config.json"
+# (the MTP block, as the published repositories ship it: a file of its own)
+if ! "$PY" tests/qwen4_ref.py mtp "$HF" >"$WORK/mtp.log" 2>&1; then
+    echo "FAIL: could not add the MTP block:"; tail -5 "$WORK/mtp.log"; exit 1
+fi
+ln -s "$HF/model-mtp.safetensors" "$CONV/"
+"$PY" -c 'import json,sys; c=json.load(open(sys.argv[1])); c["model_type"]="qwen4_exp_text_raw"; json.dump(c, open(sys.argv[2], "w"), indent=2)' "$HF/config.json" "$CONV/config.json"
+mkdir -p "$WORK/mtp"
+if ! (cd "$LLAMA_CPP" && PYTHONPATH=gguf-py "$PY" convert_hf_to_gguf.py "$CONV" --mtp --outtype q8_0 --outfile "$WORK/mtp/mtp-tiny-Q8_0.gguf") >"$WORK/conv-mtp.log" 2>&1; then
+    echo "FAIL: llama.cpp could not convert the MTP block:"; tail -5 "$WORK/conv-mtp.log"; exit 1
+fi
 for t in f32 q8_0; do
     if ! (cd "$LLAMA_CPP" && PYTHONPATH=gguf-py "$PY" convert_hf_to_gguf.py "$CONV" --no-mtp --outtype "$t" --outfile "$WORK/tiny-$t.gguf") >"$WORK/conv-$t.log" 2>&1; then
         echo "FAIL: llama.cpp could not convert ($t):"; tail -5 "$WORK/conv-$t.log"; exit 1
     fi
 done
 M="$WORK/tiny-f32.gguf"
-ok "made and converted (f32, q8_0)"
+ok "made and converted (f32, q8_0, the MTP block)"
 
 # logits_close <ours> <ref> <tolerance, of the span>
 logits_close() {
@@ -158,7 +177,7 @@ parity() {
         bad "$label: greedy parity"; echo "    ours: $our_txt"; echo "    ref : $ref_txt"; fi
 }
 
-echo "[3/5] inside the QSA budget, past it, far past it, past a prefill chunk"
+echo "[3/6] inside the QSA budget, past it, far past it, past a prefill chunk"
 SHORT="The capital of France is"
 N=$(ntok "$SHORT"); [ "$N" -lt 16 ] && ok "the short prompt is $N tokens (inside the budget of 16)" || bad "short prompt is $N tokens"
 parity "short prompt" "$SHORT" 12
@@ -172,7 +191,7 @@ for i in 1 2 3 4 5 6 7 8 9; do BIG="$BIG Section $i. $LONG"; done
 N=$(ntok "$BIG"); [ "$N" -gt 512 ] && ok "the big prompt is $N tokens (more than one 512-position chunk)" || bad "big prompt only $N tokens"
 parity "big prompt" "$BIG" 0
 
-echo "[4/5] q8_0"
+echo "[4/6] q8_0"
 Q="$WORK/tiny-q8_0.gguf"
 for P in "$MID" "$LONG"; do
     "$PY" tests/qwen4_ref.py logits "$HF" "$("$NL" tokenize "$Q" "$P")" q8_0 > "$WORK/ref.logits" 2>/dev/null
@@ -184,7 +203,7 @@ for P in "$MID" "$LONG"; do
     logits_close "$WORK/q8g.logits" "$WORK/ref.logits" 1e-3 && ok "q8_0 ($(ntok "$P") tokens): the default path's logits too" || bad "q8_0 default path ($(ntok "$P") tokens)"
 done
 
-echo "[5/5] the tokenizer vs HF"
+echo "[5/6] the tokenizer vs HF"
 if "$PY" -c 'import tokenizers' >/dev/null 2>&1; then
     for S in "The capital of France is" "  two  spaces
 and a newline
@@ -200,6 +219,40 @@ hi<|im_end|>" "naïve café — déjà vu" "$(printf 'cafe\314\201 decomposed')"
     done
 else
     echo "  SKIP (python3 tokenizers)"
+fi
+
+echo "[6/6] the MTP block's drafts"
+# (beside the model: the main file linked into the MTP file's directory)
+ln -s "$M" "$WORK/mtp/tiny.gguf"
+MM="$WORK/mtp/tiny.gguf"
+NURLLAMA_VERBOSE=1 "$NL" spec "$MM" "$SHORT" -n 4 --ctx 2048 2>"$WORK/mtp-found.err" >/dev/null
+grep -q "MTP file mtp-tiny-Q8_0.gguf: the MTP block drafts" "$WORK/mtp-found.err" && ok "the MTP file beside the model is found" || { bad "the MTP file beside the model was not found"; tail -3 "$WORK/mtp-found.err"; }
+NURLLAMA_VERBOSE=1 "$NL" spec "$M" "$SHORT" -n 4 --ctx 2048 --mtp "$WORK/mtp/mtp-tiny-Q8_0.gguf" 2>"$WORK/mtp-named.err" >/dev/null
+grep -q "the MTP block drafts" "$WORK/mtp-named.err" && ok "--mtp FILE loads it" || bad "--mtp FILE did not load it"
+if "$NL" spec "$MM" "$SHORT" -n 4 --ctx 2048 --mtp off >/dev/null 2>"$WORK/mtp-off.err"; then bad "--mtp off still drafts"; else
+    grep -q "no MTP block" "$WORK/mtp-off.err" && ok "--mtp off leaves it" || bad "--mtp off: $(tail -1 "$WORK/mtp-off.err")"
+fi
+# spec_same <label> <model> <prompt> <n>: greedy, drafting 1 and 3 a step
+# == the plain decode (MTP off); prints the last run's acceptance
+spec_same() {
+    local label="$1" model="$2" prompt="$3" n="$4" k plain
+    plain=$("$NL" run "$model" "$prompt" -n "$n" --temp 0 --ctx 4096 --mtp off 2>/dev/null)
+    [ -n "$plain" ] || { bad "$label: the plain decode gave nothing"; return; }
+    for k in 1 3; do
+        if [ "$("$NL" spec "$model" "$prompt" -n "$n" --draft "$k" --ctx 4096 2>"$WORK/spec.err")" = "$plain" ]; then
+            ok "$label: drafting $k a step, the greedy text is the plain decode's ($(grep -o '([0-9.]* drafts accepted a step)' "$WORK/spec.err"))"
+        else bad "$label: drafting $k a step changed the greedy text"; fi
+    done
+}
+spec_same "short prompt" "$MM" "$SHORT" 24
+spec_same "mid prompt (past the QSA budget)" "$MM" "$MID" 24
+spec_same "big prompt (past a prefill chunk)" "$MM" "$BIG" 16
+if [ -n "${QWEN4_MTP_MODEL:-}" ]; then
+    spec_same "QWEN4_MTP_MODEL" "$QWEN4_MTP_MODEL" "Write a Python function that checks whether a number is prime." 128
+    A=$(grep -o '[0-9.]* drafts accepted a step' "$WORK/spec.err" | cut -d' ' -f1)
+    awk -v a="${A:-0}" 'BEGIN { exit !(a > 1.0) }' && ok "QWEN4_MTP_MODEL: drafting 3, $A of them kept a step" || bad "QWEN4_MTP_MODEL: only ${A:-0} drafts kept a step"
+else
+    echo "  SKIP the accepting side (QWEN4_MTP_MODEL=<a qwen4exp GGUF with its MTP file>)"
 fi
 
 echo "== nurllama qwen4 tests: PASS=$PASS FAIL=$FAIL"

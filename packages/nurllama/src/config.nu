@@ -13,7 +13,8 @@
 //     "ctx":        0 | -1 | N,
 //     "kv":         "f16" | "q8" | "q4",
 //     "gpus":       "" (auto) | "0" | "0,1",
-//     "split":      "" (by free memory) | "3,1" }
+//     "split":      "" (by free memory) | "3,1",
+//     "mtp":        "" (found with the model) | "off" | "<mtp-*.gguf>" }
 //
 //   ( cfg_path root )        → String   the config file path (owned)
 //   ( cfg_exists root )      → b
@@ -36,6 +37,7 @@ $ `stdlib/ext/json.nu`
     String kv  // the KV cache: f16 (default), q8 (about twice the context), q4 (four times)
     String gpus  // the devices a model may use (llm_set_gpus): "" = auto
     String split  // how its layers divide across them (llm_set_split): "" = by free memory
+    String mtp  // a qwen4exp model's MTP file (sidecar.nu: nl_set_mtp): "" = the one found with it, off = none
 }
 
 @ cfg_path String root → String {
@@ -81,6 +83,7 @@ $ `stdlib/ext/json.nu`
                             ( __cfg_str j `kv` `f16` )
                             ( __cfg_str j `gpus` `` )
                             ( __cfg_str j `split` `` )
+                            ( __cfg_str j `mtp` `` )
                         } }
                 }
                 F _e → {}
@@ -106,6 +109,7 @@ $ `stdlib/ext/json.nu`
     : b _8 ( json_obj_set j `kv` ( json_str_lit ( string_data . c kv ) ) )
     : b _9 ( json_obj_set j `gpus` ( json_str_lit ( string_data . c gpus ) ) )
     : b _10 ( json_obj_set j `split` ( json_str_lit ( string_data . c split ) ) )
+    : b _11 ( json_obj_set j `mtp` ( json_str_lit ( string_data . c mtp ) ) )
     : String txt ( json_pretty j )
     ( string_push_char txt 10 )
     : String p ( cfg_path root )

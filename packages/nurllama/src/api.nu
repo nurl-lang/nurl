@@ -57,6 +57,7 @@ $ `sample.nu`
 $ `spec.nu`
 $ `chat.nu`
 $ `store.nu`
+$ `sidecar.nu`
 $ `config.nu`
 $ `history.nu`
 $ `apisess.nu`
@@ -200,7 +201,7 @@ $ `deps/hub/src/hub.nu`
 // the new default (`nurllama start` sets g_api_persist; a plain `serve`
 // does not write the config).
 @ __api_nlcfg0 → ( Locked NlConfig ) {
-    ^ ( locked_new [NlConfig] @ NlConfig { ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( string_new ) 0 ( string_from `f16` ) ( string_new ) ( string_new ) } )
+    ^ ( locked_new [NlConfig] @ NlConfig { ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( string_new ) 0 ( string_from `f16` ) ( string_new ) ( string_new ) ( string_new ) } )
 }
 
 : ( Locked NlConfig ) g_api_nlcfg ( __api_nlcfg0 )
@@ -367,6 +368,11 @@ $ `deps/hub/src/hub.nu`
                 }
                 F → {}
             }
+            // a qwen4exp model's MTP block (its own file): --mtp's, the
+            // config's, else the one beside it or pulled with it
+            : ~ String mtpdisp ( string_new )
+            : String mtpf ( nl_mtp_for name path ( string_data . ncf mtp ) mtpdisp )
+            ( llm_set_mtp_file ( string_data mtpf ) )
             : !Llm String lr ? > ( nurl_str_len ( string_data ( __api_cfg_weights ) ) ) 0
             ( llm_open_st ( string_data path ) ( string_data ( __api_cfg_weights ) ) wctx )
             ( llm_open ( string_data path ) wctx )
@@ -382,8 +388,13 @@ $ `deps/hub/src/hub.nu`
                     ( string_push_str dm ` MiB on the device, context ` )
                     ( string_push_int dm ( llm_n_ctx m ) )
                     ( weblog ( string_data dm ) )
+                    ? & ( llm_mtp_on m ) > ( string_len mtpf ) 0 {
+                        : String mm ( string_from `drafts with the MTP file ` )
+                        ( string_push_str mm ( string_data mtpdisp ) )
+                        ( weblog ( string_data mm ) )
+                    } {}
                     // the MTP block's KV through every prefill, for the decoder's drafts
-                    ( llm_mtp_fill m > ( dec_default_k ) 0 )
+                    ( llm_mtp_fill m > ( dec_k_for m ) 0 )
                     ? vis_done { ( __api_vis_check m ) } { ?? mmp { T mp → { ( __api_vis_load m mp mmdisp ) } F → {} } }
                     : b _rb ( llm_bind_thread m )
                     ( locked_set [? Llm] g_api_llm @ ?Llm { T ( Llm_share m ) } )
@@ -412,7 +423,8 @@ $ `deps/hub/src/hub.nu`
 // The vision projector (mmproj) for model `name` at `path`, if there is
 // one: NURLLAMA_MMPROJ (a file, or `off`); an mmproj*.gguf beside the model
 // file; or, for a model in hub's cache, one of the same repository and
-// revision cached there. Of several, the widest: BF16, F16, F32, the rest.
+// revision cached there (sidecar.nu). Of several, the widest: BF16, F16,
+// F32, the rest.
 @ __api_mmproj s name String path inout String disp → ?String {
     ?? ( env_get `NURLLAMA_MMPROJ` ) {
         T v → {
@@ -427,73 +439,7 @@ $ `deps/hub/src/hub.nu`
         }
         F → {}
     }
-    : ~ String best ( string_new )
-    : ~ i rank 99
-    : String dir ( path_dirname ( string_data path ) )
-    ?? ( dir_list ( string_data dir ) ) {
-        T names → {
-            : ~ i k 0
-            ~ < k ( vec_len [String] names ) {
-                : s nm ( string_data ( vec_at [String] names k ) )
-                ? & != 0 ( nurl_str_starts nm `mmproj` ) != 0 ( nurl_str_ends nm `.gguf` ) {
-                    : i r ( __api_mm_rank nm )
-                    ? < r rank { = rank r = best ( path_join ( string_data dir ) nm ) = disp ( string_from nm ) } {}
-                } {}
-                = k + k 1
-            }
-        }
-        F _e → {}
-    }
-    ? > ( string_len best ) 0 { ^ @ ?String { T best } } {}
-    : HubRef hr ( hub_ref_parse name )
-    ? | . hr is_url == 0 ( string_len . hr repo ) { ^ @ ?String { F } } {}
-    : String root ( hub_store_root )
-    ?? ( dir_list ( string_data ( path_join ( string_data root ) `manifests` ) ) ) {
-        T mans → {
-            : ~ i k 0
-            ~ < k ( vec_len [String] mans ) {
-                ?? ( hub_manifest_read root ( string_data ( vec_at [String] mans k ) ) ) {
-                    T j → {
-                        : String src ( __api_str j `source` `` )
-                        : String rev ( __api_str j `rev` `` )
-                        ? & ( nurl_str_eq ( string_data src ) ( string_data . hr repo ) ) ( nurl_str_eq ( string_data rev ) ( string_data . hr rev ) ) {
-                            ?? ( json_obj_get j `files` ) {
-                                T fa → {
-                                    ?? ( json_arr_get fa 0 ) {
-                                        T fe → {
-                                            : String fp ( __api_str fe `path` `` )
-                                            : String sha ( __api_str fe `sha` `` )
-                                            : String fpb ( path_basename ( string_data fp ) )
-                                            : s fpn ( string_data fpb )
-                                            ? & & != 0 ( nurl_str_starts fpn `mmproj` ) != 0 ( nurl_str_ends fpn `.gguf` ) > ( string_len sha ) 0 {
-                                                : String bp ( hub_blob_path root ( string_data sha ) )
-                                                : i r ( __api_mm_rank fpn )
-                                                ? & < r rank ( file_exists ( string_data bp ) ) { = rank r = best bp = disp ( string_from fpn ) } {}
-                                            } {}
-                                        }
-                                        F → {}
-                                    }
-                                }
-                                F → {}
-                            }
-                        } {}
-                    }
-                    F → {}
-                }
-                = k + k 1
-            }
-        }
-        F _e → {}
-    }
-    ? > ( string_len best ) 0 { ^ @ ?String { T best } } {}
-    ^ @ ?String { F }
-}
-
-@ __api_mm_rank s nm → i {
-    ? | >= ( nurl_str_find nm `BF16` ) 0 >= ( nurl_str_find nm `bf16` ) 0 { ^ 0 } {}
-    ? | >= ( nurl_str_find nm `F16` ) 0 >= ( nurl_str_find nm `f16` ) 0 { ^ 1 } {}
-    ? | >= ( nurl_str_find nm `F32` ) 0 >= ( nurl_str_find nm `f32` ) 0 { ^ 2 } {}
-    ^ 3
+    ^ ( nl_sidecar name path `mmproj` disp )
 }
 
 // The projector at `mp` as model m's vision tower, on the model's own
@@ -1908,7 +1854,7 @@ $ `deps/hub/src/hub.nu`
         // a later choice's stream opens with its role
         ? & & . rq stream > ci 0 == . rq proto API_OAI_CHAT { ? ( __api_write_str c ( __oai_chunk rq `` T `` F ) ) {} { = broken T } } {}
         // the tokens: one a step, or (an MTP block) up to K + 1 (src/spec.nu)
-        : ~ Dec dc ( dec_new ( Llm_share m ) nprompt rng . rq temp . rq topk . rq topp ( dec_default_k ) )
+        : ~ Dec dc ( dec_new ( Llm_share m ) nprompt rng . rq temp . rq topk . rq topp ( dec_k_for m ) )
         ? | | | | != . rq presence 0.0 != . rq frequency 0.0 > ( vec_len [i] . rq bias_id ) 0 . rq json >= . rq ntop 0 {
             ( dec_set_proc dc ( lproc_new . rq presence . rq frequency ( vec_clone [i] . rq bias_id ) ( vec_clone [f] . rq bias_v ) . rq json . rq obj_only ? . rq think_open ( chat_think_close . rq style ) `` . rq ntop ) )
         } {}
@@ -2984,7 +2930,7 @@ $ `deps/hub/src/hub.nu`
     ( llm_prefill m ids )
     : Rng rng ( rng_seed seed )
     : i nprompt ( vec_len [i] ids )
-    : ~ Dec dc ( dec_new ( Llm_share m ) nprompt rng temp 40 0.95 ( dec_default_k ) )
+    : ~ Dec dc ( dec_new ( Llm_share m ) nprompt rng temp 40 0.95 ( dec_k_for m ) )
     : ~ i pos nprompt
     : ~ i produced 0
     : ~ b stop F
@@ -4110,6 +4056,22 @@ $ `deps/hub/src/hub.nu`
             ( __api_push_secs dm ( elapsed_ms_since t0 ) )
             ( string_push_str dm ` s` )
             ( weblog ( string_data dm ) )
+            // a qwen4exp model's MTP file comes along (its drafts); the
+            // model is usable without it
+            : String mref ( nl_mtp_ref ( string_data ref ) fpath )
+            ? > ( string_len mref ) 0 {
+                : String mm ( string_from `downloading its MTP file: ` )
+                ( string_push_str mm ( string_data mref ) )
+                ( weblog ( string_data mm ) )
+                ?? ( hub_get ( string_data mref ) ) {
+                    T _p → { ( weblog `MTP file downloaded` ) }
+                    F e → {
+                        : String me ( string_from `the MTP file did not download (the model runs without its drafts): ` )
+                        ( string_push_str me ( string_data e ) )
+                        ( weblog ( string_data me ) )
+                    }
+                }
+            } {}
             ( locked_set [PullJob] g_pull_job @ PullJob { F T ref path ( string_new ) } )
         }
         F e → {
@@ -4623,7 +4585,7 @@ $ `deps/hub/src/hub.nu`
 @ api_serve String root s host i port s model i ctx → i {
     : NlConfig cfg @ NlConfig {
         ( string_from model ) ( string_from host ) port
-        ( string_from `open` ) ( string_new ) ( string_new ) ctx ( string_from `f16` ) ( string_new ) ( string_new )
+        ( string_from `open` ) ( string_new ) ( string_new ) ctx ( string_from `f16` ) ( string_new ) ( string_new ) ( string_new )
     }
     : i rc ( api_serve_cfg root cfg )
     ^ rc
@@ -4636,7 +4598,7 @@ $ `deps/hub/src/hub.nu`
     ( locked_set [NlConfig] g_api_nlcfg @ NlConfig {
         ( string_clone . cfg model ) ( string_clone . cfg host ) . cfg port
         ( string_clone . cfg auth ) ( string_clone . cfg token ) ( string_clone . cfg models_dir ) . cfg ctx ( string_clone . cfg kv )
-        ( string_clone . cfg gpus ) ( string_clone . cfg split )
+        ( string_clone . cfg gpus ) ( string_clone . cfg split ) ( string_clone . cfg mtp )
     } )
     = g_api_auth ? ( nurl_str_eq ( string_data . cfg auth ) `token` ) 1 0
     ( __api_set_token ( string_data . cfg token ) )

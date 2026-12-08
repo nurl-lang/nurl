@@ -77,6 +77,7 @@ $ `model.nu`
 $ `sample.nu`
 $ `spec.nu`
 $ `store.nu`
+$ `sidecar.nu`
 $ `pull.nu`
 $ `chat.nu`
 $ `vision.nu`
@@ -145,9 +146,72 @@ $ `stdlib/core/slice.nu`
         ^ @ ?String { F }
     }
     ?? ( hub_get arg ) {
-        T p → { ^ @ ?String { T p } }
+        T p → {
+            // (a qwen4exp model's MTP file comes along: its drafts)
+            ( __nl_fetch_mtp arg p )
+            ^ @ ?String { T p }
+        }
         F e → { ( nurl_eprintln ( string_data e ) ) ^ @ ?String { F } }
     }
+}
+
+// `nurllama pull` of hf.co/ORG/REPO/FILE.gguf: a qwen4exp model's MTP file
+// stored beside it as `<name>.mtp` (sidecar.nu: nl_mtp_for finds it).
+@ __nl_pull_mtp String root s src String name → v {
+    ? != 0 ( nurl_str_starts src `hf.co/` ) {} { ^ }
+    ?? ( nl_resolve root ( string_data name ) ) {
+        T mp → {
+            : String mref ( nl_mtp_ref src mp )
+            ? == ( string_len mref ) 0 { ^ } {}
+            // (org/repo@rev/path → hf.co/org/repo/path: the main file's
+            // branch, as nl_resolve_url reads it)
+            : HubRef hr ( hub_ref_parse ( string_data mref ) )
+            : String msrc ( string_from `hf.co/` )
+            ( string_push_str msrc ( string_data . hr repo ) )
+            ( string_push_char msrc 47 )
+            ( string_push_str msrc ( string_data . hr subpath ) )
+            : String mn ( string_clone name )
+            ( string_push_str mn `.mtp` )
+            : String msg ( string_from `nurllama: pulling its MTP file too: ` )
+            ( string_push_str msg ( string_data msrc ) )
+            ( nurl_eprintln ( string_data msg ) )
+            ?? ( nl_pull root ( string_data msrc ) ( string_data mn ) ) {
+                T _ → {}
+                F e → {
+                    : String em ( string_from `nurllama: the MTP file did not download (the model runs without its drafts): ` )
+                    ( string_push_str em ( string_data e ) )
+                    ( nurl_eprintln ( string_data em ) )
+                }
+            }
+        }
+        F → {}
+    }
+}
+
+// Pull the MTP file a qwen4exp main file fetched from `ref` drafts with
+// (sidecar.nu: nl_mtp_ref) — a failure said, the model usable without it.
+@ __nl_fetch_mtp s ref String path → v {
+    : String mref ( nl_mtp_ref ref path )
+    ? == ( string_len mref ) 0 { ^ } {}
+    : String msg ( string_from `nurllama: fetching its MTP file too: ` )
+    ( string_push_str msg ( string_data mref ) )
+    ( nurl_eprintln ( string_data msg ) )
+    ?? ( hub_get ( string_data mref ) ) {
+        T _p → {}
+        F e → {
+            : String em ( string_from `nurllama: the MTP file did not download (the model runs without its drafts): ` )
+            ( string_push_str em ( string_data e ) )
+            ( nurl_eprintln ( string_data em ) )
+        }
+    }
+}
+
+// The MTP file the model `name` (at `path`) opens with, for llm_open —
+// a qwen4exp model drafts with it (sidecar.nu: nl_mtp_for).
+@ __nl_mtp_set s name s path → v {
+    : ~ String disp ( string_new )
+    : String f ( nl_mtp_for name ( string_from path ) `` disp )
+    ( llm_set_mtp_file ( string_data f ) )
 }
 
 @ __nl_print_ids ( Vec i ) ids → v {
@@ -632,7 +696,8 @@ $ `stdlib/core/slice.nu`
     ( args_opt p `n-predict` 110 `N` `run: max tokens to generate (default 64)` )
     ( args_opt p `temp` 0 `F` `run: temperature; 0 = greedy (default 0.8)` )
     ( args_opt p `topk` 0 `N` `run: top-k filter (default 40; 0 = off)` )
-    ( args_opt p `draft` 0 `K` `run/spec: tokens the MTP block drafts a step (default 3, NURLLAMA_DRAFT; 0 off)` )
+    ( args_opt p `draft` 0 `K` `run/spec: tokens the MTP block drafts a step (default 3, 1 for a MoE block; NURLLAMA_DRAFT; 0 off)` )
+    ( args_opt p `mtp` 0 `FILE` `run/serve/spec/bench/chat: the MTP file a qwen4exp model drafts with (its repository's mtp-*.gguf) — default: the one beside the model or pulled with it; off: none` )
     ( args_opt p `topp` 0 `F` `run: top-p nucleus (default 0.95; 1 = off)` )
     ( args_opt p `seed` 0 `N` `run: RNG seed (default 42)` )
     ( args_opt p `ctx` 0 `N` `run/serve/bench: context positions (default 4096; max = as large as the device holds, up to the model's own)` )
@@ -663,6 +728,7 @@ $ `stdlib/core/slice.nu`
     } {}
     ? ( args_present p `gpus` ) { ( llm_set_gpus ( string_data ( args_value_or p `gpus` `` ) ) ) } {}
     ? ( args_present p `split` ) { ( llm_set_split ( string_data ( args_value_or p `split` `` ) ) ) } {}
+    ? ( args_present p `mtp` ) { ( nl_set_mtp ( string_data ( args_value_or p `mtp` `` ) ) ) } {}
     ? < ( args_positional_count p ) 1 {
         ( nurl_eprintln `usage: nurllama <tokenize|detok|vocab|selftest> … (nurllama --help)` )
         ^ 2
@@ -1048,14 +1114,20 @@ $ `stdlib/core/slice.nu`
             : String nn ( args_value_or p `name` `` )
             : !v String r ( nl_pull root a1 ( string_data nn ) )
             ?? r {
-                T _ → {}
+                T _ → { ( __nl_pull_mtp root a1 ? > ( string_len nn ) 0 ( string_clone nn ) ( nl_default_name a1 ) ) }
                 F e → { = rc ( __nl_err e ) }
             }
         } {
             ? ( nurl_str_eq cmd `rm` ) {
                 : !v String r ( nl_store_rm root a1 )
                 ?? r {
-                    T _ → { ( nurl_print `removed\n` ) }
+                    T _ → {
+                        // (and the MTP file pulled with it)
+                        : String mn ( string_from a1 )
+                        ( string_push_str mn `.mtp` )
+                        ?? ( nl_resolve root ( string_data mn ) ) { T _m → { ?? ( nl_store_rm root ( string_data mn ) ) { T _ → {} F _ → {} } } F → {} }
+                        ( nurl_print `removed\n` )
+                    }
                     F e → { = rc ( __nl_err e ) }
                 }
             } {
@@ -1094,6 +1166,7 @@ $ `stdlib/core/slice.nu`
             // __nl_resolve_or_fetch already reported why
             ^ 1
         }
+        ( __nl_mtp_set carg ( string_data cres ) )
         : i rc ( __nl_chat ( string_data cres ) p )
         ^ rc
     } {}
@@ -1208,16 +1281,18 @@ $ `stdlib/core/slice.nu`
         ?? ( vec_get [String] pos 2 ) { T c → { = sprompt ( string_data c ) } F → {} }
         : ~ i sn 128
         ?? ( string_to_int ( args_value_or p `n-predict` `128` ) ) { T v → { = sn v } F _ → {} }
-        // (the default as run's: dec_default_k, NURLLAMA_DRAFT included)
-        : ~ i dk ( dec_default_k )
+        // (the default as run's: dec_k_for, NURLLAMA_DRAFT included)
+        : ~ i dk -1
         ?? ( string_to_int ( args_value_or p `draft` `-1` ) ) { T v → { ? >= v 0 { = dk v } {} } F _ → {} }
         : String sroot ( nl_store_root )
         : ~ String sres ( string_new )
         ?? ( __nl_resolve_or_fetch sroot smarg ) { T pth → { = sres pth } F → {} }
         ? > ( string_len sres ) 0 {} { ^ 1 }
+        ( __nl_mtp_set smarg ( string_data sres ) )
         ?? ( llm_open ( string_data sres ) 0 ) {
             T m → {
                 ? ( llm_mtp_on m ) {} { ( nurl_eprintln `spec: the model has no MTP block` ) ^ 1 }
+                ? < dk 0 { = dk ( dec_k_for m ) } {}
                 : Tok t ( Tok_share ( llm_tok m ) )
                 : ( Vec i ) ids ( tok_encode t sprompt T )
                 : i np ( vec_len [i] ids )
@@ -1290,6 +1365,7 @@ $ `stdlib/core/slice.nu`
         : ~ String bres ( string_new )
         ?? ( __nl_resolve_or_fetch broot bmarg ) { T pth → { = bres pth } F → {} }
         ? > ( string_len bres ) 0 {} { ^ 1 }
+        ( __nl_mtp_set bmarg ( string_data bres ) )
         ?? ( llm_open ( string_data bres ) bwant ) {
             T m → {
                 // (the context the device gave must hold the prompt and the
@@ -1377,6 +1453,7 @@ $ `stdlib/core/slice.nu`
         ? ( nurl_str_eq ( string_data sctx ) `max` ) { = want_ctx -1 } {}
         : ~ i rc2 0
         : String wpath ( args_value_or p `weights` `` )
+        ( __nl_mtp_set mparg mp )
         ?? ( llm_open_st mp ( string_data wpath ) want_ctx ) {
             T m → {
                 : Tok t ( Tok_share ( llm_tok m ) )
@@ -1424,7 +1501,7 @@ $ `stdlib/core/slice.nu`
                         // prefill: the whole prompt in batched chunks
 
                         : i rdraft ?? ( string_to_int ( args_value_or p `draft` `-1` ) ) { T v2 → v2 F _ → -1 }
-                        : i rk ? < rdraft 0 ( dec_default_k ) rdraft
+                        : i rk ? < rdraft 0 ( dec_k_for m ) rdraft
                         ( llm_mtp_fill m & > rk 0 == 0 ( nurl_str_eq cmd `logits` ) )
                         ( llm_prefill m ids )
                         ? ( nurl_str_eq cmd `logits` ) {

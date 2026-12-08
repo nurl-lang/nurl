@@ -66,7 +66,8 @@ of before `gws_finish` closes its file).
 |---|---|
 | `gguf_open path` → `!Gguf String` | mmap + parse (metadata and the tensor table only) |
 | `gguf_parse_bytes v` | the same, from a buffer (the `Gguf` keeps it) |
-| `gguf_kvs` / `gguf_tensors` | the metadata and tensor tables (borrowed) |
+| `gguf_kvs` / `gguf_tensors` | the metadata and tensor tables (copies) |
+| `gguf_kv_at` / `gguf_tensor_at` | one entry of either table (a copy of that entry alone) |
 | `gguf_kv_int_or` / `_f_or` / `_str_or` | metadata with a default |
 | `gguf_find_tensor` / `gguf_tensor_ptr` | locate a tensor; borrow its bytes in place |
 | `gguf_dequant g i` | whole tensor → little-endian f32 |
