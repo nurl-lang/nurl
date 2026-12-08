@@ -140,7 +140,7 @@
   .mmwrap pre { display:none; } .mmwrap.showsrc pre, .mmwrap.failed pre { display:block; } .mmwrap.showsrc .mmd { display:none; }
   .mmd { background:var(--code); border:1px solid var(--line); border-radius:0 0 8px 8px; padding:12px; overflow-x:auto; text-align:center; }
   .mmwrap.failed .mmd { border-radius:0; border-bottom:none; text-align:left; } .mmwrap.failed .mmtoggle, .mmwrap.failed .mmsvg { display:none; }
-  .mmd svg { max-width:100%; height:auto; cursor:zoom-in; } .mmwait { color:var(--muted); font-size:13px; } .mmerr { color:var(--mmerr); font-size:13px; white-space:pre-wrap; }
+  .mmd svg { max-width:100%; height:auto; cursor:zoom-in; } .mmd img.svgimg { max-width:100%; max-height:70vh; cursor:zoom-in; } .mmwait { color:var(--muted); font-size:13px; } .mmerr { color:var(--mmerr); font-size:13px; white-space:pre-wrap; }
   #lightbox img.svg { width:92vw; height:92vh; object-fit:contain; background:var(--svgbg); }
   .body table { border-collapse:collapse; font-size:14px; }
   .body th, .body td { border:1px solid var(--b2); padding:5px 10px; vertical-align:top; }
@@ -365,7 +365,7 @@
   function mergeDraft(refused, typed) {
     if (!String(typed).trim()) return refused;
     if (!String(refused).trim() || typed.indexOf(refused) === 0) return typed;
-    return refused + "\n\n" + typed;
+    return refused + NL + NL + typed;
   }
   function human(n) { if (!n) return ""; var u = ["B","KB","MB","GB","TB"], i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + " " + u[i]; }
   function fmt(n) { return Number(n).toLocaleString("en-US"); }
@@ -508,6 +508,7 @@
   function codeBlock(code, lang, closed) {
     // a finished mermaid block is drawn; one still streaming in is code
     if (closed && lang.toLowerCase() === "mermaid" && code.trim()) return mermaidBlock(code);
+    if (closed && isSvg(lang, code)) return svgBlock(code);
     return "<div class='codewrap'><div class='codehead'><span>" + esc(lang || "code") + "</span><button class='copybtn' type='button' title='Copy the code'>Copy</button></div><pre><code>" + esc(code) + "</code></pre></div>";
   }
   function table(lines, i) {
@@ -631,6 +632,33 @@
     return blocks(ls);
   }
 
+  // ── SVG images: a finished svg block (or an xml/html one that is an
+  // <svg>) is shown as an image of a data: URL — never put into the page
+  // as markup, so a script or a link in it neither runs nor loads (an
+  // image runs no script and fetches nothing) ──
+  function isSvg(lang, code) {
+    var l = lang.toLowerCase(), t = code.trim();
+    if (!t) return false;
+    if (l === "svg") return true;
+    if (l !== "xml" && l !== "html") return false;
+    if (t.indexOf("<?xml") === 0) t = t.slice(t.indexOf("?>") + 2).trim();
+    return t.indexOf("<svg") === 0;
+  }
+  function svgUrl(code) { return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(code.trim()); }
+  function svgBlock(code) {
+    return "<div class='codewrap mmwrap svgwrap'><div class='codehead'><span>svg</span>" +
+      "<button class='copybtn mmtoggle' type='button' title='Show the image or its source'>Source</button>" +
+      "<button class='copybtn mmsvg' type='button' title='Download the image as SVG'>SVG</button>" +
+      "<button class='copybtn' type='button' title='Copy the source'>Copy</button></div><div class='mmd'><img class='svgimg' alt='SVG image' src='" + escA(svgUrl(code)) + "'></div><pre><code>" + esc(code) + "</code></pre></div>";
+  }
+  // an SVG that does not parse: its source, said so
+  if (typeof document !== "undefined") document.addEventListener("error", function (e) {
+    var t = e.target;
+    if (!t || !t.classList || !t.classList.contains("svgimg")) return;
+    var w = t.closest(".svgwrap"); if (!w) return;
+    t.closest(".mmd").innerHTML = "<div class='mmerr'>This SVG does not draw (not well-formed SVG)</div>"; w.classList.add("failed");
+  }, true);
+
   // ── mermaid diagrams: the library is loaded on the first diagram, and
   // each source is drawn once (a streaming reply re-renders on every
   // token; a drawn diagram comes back from mmCache) ──
@@ -673,7 +701,7 @@
     if (!mmLib) return;
     mmLib.then(function () {
       mmInit(); mmCache = {};
-      document.querySelectorAll(".mmwrap").forEach(function (w) { if (!w.classList.contains("failed")) w.setAttribute("data-mm", "1"); });
+      document.querySelectorAll(".mmwrap:not(.svgwrap)").forEach(function (w) { if (!w.classList.contains("failed")) w.setAttribute("data-mm", "1"); });
       mmDraw();
     }, function () {});
   }
@@ -708,14 +736,18 @@
   }
   function mmClick(e) {
     var t = e.target.closest(".mmtoggle"), w;
-    if (t) { w = t.closest(".mmwrap"); t.textContent = w.classList.toggle("showsrc") ? "Diagram" : "Source"; return true; }
+    if (t) { w = t.closest(".mmwrap"); t.textContent = w.classList.toggle("showsrc") ? (w.classList.contains("svgwrap") ? "Image" : "Diagram") : "Source"; return true; }
     t = e.target.closest(".mmsvg");
     if (t) {
-      var sv = t.closest(".mmwrap").querySelector(".mmd svg"); if (!sv) return true;
-      var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([sv.outerHTML], { type: "image/svg+xml" })); a.download = "diagram.svg";
+      // (an SVG block's file is its source; a diagram's, the drawing)
+      var sw = t.closest(".mmwrap"), sv = sw.querySelector(".mmd svg"), txt = sw.classList.contains("svgwrap") ? sw.querySelector("code").textContent : sv ? sv.outerHTML : "";
+      if (!txt) return true;
+      var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], { type: "image/svg+xml" })); a.download = sw.classList.contains("svgwrap") ? "image.svg" : "diagram.svg";
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
       return true;
     }
+    t = e.target.closest(".mmd img.svgimg");
+    if (t) { var li = g("lbimg"); li.className = "svg"; li.src = t.src; g("lightbox").classList.add("show"); return true; }
     t = e.target.closest(".mmd svg");
     if (t) {
       var c = t.cloneNode(true), vb = t.viewBox && t.viewBox.baseVal;

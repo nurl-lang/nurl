@@ -62,15 +62,19 @@ $ `lproc.nu`
 
 @ __dec_saw inout Dec d i t → v { = . d since_hi ? >= t . d cut 0 + . d since_hi 1 }
 
-// The default drafts a step: 3 (NURLLAMA_DRAFT overrides; 0 is off). On a
-// 27B qwen35 a verification of 4 positions costs ~1.35 single steps, of 3
-// ~1.25; ~2.3 of 3 drafts survive greedy, ~2 sampling.
-@ dec_default_k → i {
+// The drafts a step for model m (NURLLAMA_DRAFT overrides; 0 is off). A
+// dense block drafts 3: on a 27B qwen35 a verification of 4 positions
+// costs ~1.35 single steps, of 3 ~1.25; ~2.3 of 3 drafts survive greedy,
+// ~2 sampling. A MoE's verification reads every position's own experts —
+// on Qwen4-35B-A3B (RTX 4090) 4 positions cost ~2.1 single steps — so it
+// drafts 1 (~0.85 of it survives greedy: +30 % tokens a second, where 3
+// drafts gain ~0).
+@ dec_k_for Llm m → i {
     ?? ( env_get `NURLLAMA_DRAFT` ) {
         T v → { ?? ( string_to_int v ) { T n → { ^ n } F _ → {} } }
         F → {}
     }
-    ^ 3
+    ^ ? ( llm_mtp_moe m ) 1 3
 }
 
 // A step drafts no further than a draft the MTP block itself gives less

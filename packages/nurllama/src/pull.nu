@@ -3,17 +3,26 @@
 // The whole transfer is constant-memory: HTTP chunks flow straight to
 // disk through file_write_chunk while the incremental sha256 consumes
 // the same bytes and a tty-gated progress bar narrates. An interrupted
-// pull leaves blobs/<name>.part; the next attempt sends
+// pull leaves blobs/src-<sha256 of its URL>.part (a source's own: no other
+// download, whatever it is named, resumes it); the next attempt sends
 // `Range: bytes=<size>-` — a 206 re-hashes the existing part
 // (streamed) and appends, a 200 (server without Range) restarts
 // cleanly. The finished file is renamed to its content address
 // (blobs/sha256-<hex>) and a manifest records name → digest.
 //
 //   ( nl_resolve_url src )        → String   hf.co/ORG/REPO/FILE shorthand
-//                                             → the HF resolve URL;
+//                                             → the HF resolve URL
+//                                             ($HF_ENDPOINT's host);
 //                                             http(s):// passes through
 //   ( nl_default_name src )      → String   basename minus .gguf
 //   ( nl_pull root src name )    → !v String
+//   ( nl_pull_blob root src label want ) → !String String  the download
+//                                             alone: its blob's hex, no
+//                                             manifest; `want` ("" none) the
+//                                             sha256 it must have
+//   ( nl_stage_path root url )    → String   where a download of `url`
+//                                             stages (blobs/src-<sha256 of
+//                                             the URL>.part)
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -21,12 +30,15 @@ $ `stdlib/std/bytes.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/path.nu`
 $ `stdlib/std/hash_sha256.nu`
+$ `stdlib/std/pfile.nu`
 $ `stdlib/std/progress.nu`
 $ `stdlib/ext/http.nu`
 $ `store.nu`
+$ `deps/hub/src/hf.nu`
 $ `stdlib/core/slice.nu`
 
 // hf.co/ORG/REPO/path/to/file.gguf → https://huggingface.co/ORG/REPO/resolve/main/path/to/file.gguf
+// ($HF_ENDPOINT, a mirror, for huggingface.co: as hub reads it)
 @ nl_resolve_url s src → String {
     : ( Slice u ) src_v ( slice_of_str src )
     ? | != ( nurl_str_starts src `http://` ) 0 != ( nurl_str_starts src `https://` ) 0 {
@@ -46,7 +58,8 @@ $ `stdlib/core/slice.nu`
             = k + k 1
         }
         ? > cut 0 {
-            : String out ( string_from `https://huggingface.co/` )
+            : String out ( hub_hf_endpoint )
+            ( string_push_char out 47 )
             : ~ i j 6
             ~ < j cut {
                 ( string_push_char out ( slice_byte src_v j ) )
@@ -132,12 +145,6 @@ $ `stdlib/core/slice.nu`
 }
 
 @ nl_pull String root s src s name_override → !v String {
-    : !v String ir ( nl_store_init root )
-    ?? ir {
-        T _ → {}
-        F e → { ^ @ !v String { F e } }
-    }
-    : String url ( nl_resolve_url src )
     : ~ String name ( string_new )
     ? > ( nurl_str_len name_override ) 0 {
         = name ( string_from name_override )
@@ -148,12 +155,82 @@ $ `stdlib/core/slice.nu`
         ^ @ !v String { F ( string_from `nurllama: cannot derive a model name — pass --name` ) }
     }
 
-    // staging path: blobs/<safe-name>.part
-    : String bdir ( path_join ( string_data root ) `blobs` )
-    : String part0 ( path_join ( string_data bdir ) ( string_data name ) )
-    : String part ( string_from ( string_data part0 ) )
-    ( string_push_str part `.part` )
+    ?? ( nl_pull_blob root src ( string_data name ) `` ) {
+        T hex → {
+            : String url ( nl_resolve_url src )
+            : ~ i done_bytes 0
+            ?? ( file_size ( string_data ( nl_blob_path root ( string_data hex ) ) ) ) { T sz → { = done_bytes sz } F _ → {} }
+            : !v String ar ( nl_store_add root ( string_data name ) ( string_data url ) ( string_data hex ) done_bytes )
+            ?? ar {
+                T _ → {}
+                F e → {
+                    ^ @ !v String { F e }
+                }
+            }
+            : String msg ( string_from `pulled ` )
+            ( string_push_str msg ( string_data name ) )
+            ( string_push_str msg ` (sha256:` )
+            : String short ( string_substr hex 0 12 )
+            ( string_push_str msg ( string_data short ) )
+            ( string_push_str msg `…, ` )
+            : String hs ( progress_human done_bytes )
+            ( string_push_str msg ( string_data hs ) )
+            ( string_push_str msg `)` )
+            ( nurl_print ( string_data msg ) )
+            ( nurl_print `\n` )
+            ^ @ !v String { T 0 }
+        }
+        F e → { ^ @ !v String { F e } }
+    }
+}
 
+// Where a download of `url` stages: named by the URL's own sha256, so the
+// same source resumes its part and no other download — a model of any
+// name, another model's MTP file — ever does.
+@ nl_stage_path String root s url → String {
+    : Sha256 h ( sha256_init )
+    ( sha256_update h ( bytes_from_str url ) )
+    : String nm ( string_from `src-` )
+    ( string_push_str nm ( string_data ( bytes_to_hex ( sha256_final h ) ) ) )
+    ( string_push_str nm `.part` )
+    ^ ( path_join ( string_data ( path_join ( string_data root ) `blobs` ) ) ( string_data nm ) )
+}
+
+// Download `src` into the store's blobs (staged by its URL, resumed from
+// there: nl_stage_path) and return its hex — the content address it now
+// has. `label` names it on the progress bar. With `want` (a published
+// sha256) a file of other bytes is refused and its staging file dropped.
+@ nl_pull_blob String root s src s label s want → !String String {
+    : !v String ir ( nl_store_init root )
+    ?? ir {
+        T _ → {}
+        F e → { ^ @ !String String { F e } }
+    }
+    : String url ( nl_resolve_url src )
+    : String part ( nl_stage_path root ( string_data url ) )
+    // One download of a source at a time, another process's included: the
+    // lock (blobs/src-<…>.lock, kept) is held from reading the part's size
+    // until its blob is in place or the download failed — two pulls of one
+    // URL would write one part. The kernel drops it with its descriptor,
+    // when this returns or the process dies.
+    : String lockp ( string_clone part )
+    ( string_push_str lockp `.lock` )
+    ?? ( pfile_open ( string_data lockp ) PFILE_CREATE ) {
+        T pf → {
+            ?? ( pfile_try_lock pf ) {
+                T held → {
+                    ? held {} { ^ @ !String String { F ( string_from `nurllama: another pull is downloading this file right now — try again when it is done` ) } }
+                }
+                F _ → { ^ @ !String String { F ( string_from `nurllama: cannot lock the staging file` ) } }
+            }
+            ^ ( __nl_pull_locked root url ( string_from label ) part want )
+        }
+        F _ → { ^ @ !String String { F ( string_from `nurllama: cannot create the staging lock` ) } }
+    }
+}
+
+// nl_pull_blob's download, its source's lock held.
+@ __nl_pull_locked String root String url String name String part s want → !String String {
     // resume offset = existing partial size
     : ~ i off 0
     ?? ( file_size ( string_data part ) ) {
@@ -178,7 +255,7 @@ $ `stdlib/core/slice.nu`
                 : String msg ( string_from `nurllama: download failed (HTTP ` )
                 ( string_push_int msg status )
                 ( string_push_str msg `)` )
-                ^ @ !v String { F msg }
+                ^ @ !String String { F msg }
             }
 
             // total size for the bar: Content-Length (+ resume offset)
@@ -263,45 +340,36 @@ $ `stdlib/core/slice.nu`
             ( http_stream_close st )
             : ( Vec u ) dg ( sha256_final h )
             ? failed {
-                ^ @ !v String { F ferr }
+                ^ @ !String String { F ferr }
             } {}
 
             // content-length sanity: a short body is a broken download
             ? & > total 0 != done_bytes total {
-                ^ @ !v String { F ( string_from `nurllama: transfer ended short — rerun to resume from the partial file` ) }
+                ^ @ !String String { F ( string_from `nurllama: transfer ended short — rerun to resume from the partial file` ) }
             } {}
 
             : String hex ( bytes_to_hex dg )
+            ? & > ( nurl_str_len want ) 0 == 0 ( nurl_str_eq ( string_data hex ) want ) {
+                ( file_delete ( string_data part ) )
+                : String wm ( string_from `nurllama: the download is not the published file (sha256 ` )
+                ( string_push_str wm ( string_data ( string_substr hex 0 12 ) ) )
+                ( string_push_str wm `…, published ` )
+                ( string_push_str wm ( string_data ( string_substr ( string_from want ) 0 12 ) ) )
+                ( string_push_str wm `…) — dropped` )
+                ^ @ !String String { F wm }
+            } {}
             : String bp ( nl_blob_path root ( string_data hex ) )
             : !v IoErr mv ( fs_rename ( string_data part ) ( string_data bp ) )
             ?? mv {
                 T _ → {}
                 F _ → {
-                    ^ @ !v String { F ( string_from `nurllama: cannot move the finished blob into place` ) }
+                    ^ @ !String String { F ( string_from `nurllama: cannot move the finished blob into place` ) }
                 }
             }
-            : !v String ar ( nl_store_add root ( string_data name ) ( string_data url ) ( string_data hex ) done_bytes )
-            ?? ar {
-                T _ → {}
-                F e → {
-                    ^ @ !v String { F e }
-                }
-            }
-            : String msg ( string_from `pulled ` )
-            ( string_push_str msg ( string_data name ) )
-            ( string_push_str msg ` (sha256:` )
-            : String short ( string_substr hex 0 12 )
-            ( string_push_str msg ( string_data short ) )
-            ( string_push_str msg `…, ` )
-            : String hs ( progress_human done_bytes )
-            ( string_push_str msg ( string_data hs ) )
-            ( string_push_str msg `)` )
-            ( nurl_print ( string_data msg ) )
-            ( nurl_print `\n` )
-            ^ @ !v String { T 0 }
+            ^ @ !String String { T hex }
         }
         F _ → {
-            ^ @ !v String { F ( string_from `nurllama: cannot reach the download URL` ) }
+            ^ @ !String String { F ( string_from `nurllama: cannot reach the download URL` ) }
         }
     }
 }

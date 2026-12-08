@@ -20,6 +20,7 @@
 //   ( gguf_close g )                  → v   early release (optional)
 //   ( gguf_kvs g ) ( gguf_tensors g ) → the metadata / tensor tables (copies)
 //   ( gguf_kv_at g idx )              → ?GgufKv   one metadata entry
+//   ( gguf_tensor_at g idx )          → ?GgufTensor   one tensor's record
 //   ( gguf_kv_int_at g key at def )   → i   entry `at` of an int array KV
 //   an empty slot is a ?Gguf
 //   ( gguf_n_kv g ) ( gguf_n_tensors g )            → i
@@ -714,6 +715,14 @@ $ `stdlib/core/slice.nu`
 @ gguf_kv_at Gguf g__h i idx → ?GgufKv {
     : GgufImpl g ( arc_get [GgufImpl] . g__h a )
     ^ ( vec_get [GgufKv] . g kvs idx )
+}
+
+// Tensor `idx` (as gguf_find_tensor numbers them), none past the end: a
+// copy of that record alone — gguf_tensors copies the whole table, which
+// a per-row read (gguf_dequant_range) cannot afford.
+@ gguf_tensor_at Gguf g__h i idx → ?GgufTensor {
+    : GgufImpl g ( arc_get [GgufImpl] . g__h a )
+    ^ ( vec_get [GgufTensor] . g tensors idx )
 }
 
 // Entry `at` of the integer array `key` (a per-layer value, such as

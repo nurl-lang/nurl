@@ -178,7 +178,7 @@ $ `kernels.nu`
     : ~ i cols 0
     : ~ i rows 0
     : ~ i gt -1
-    ?? ( vec_get [GgufTensor] ( gguf_tensors g ) ti ) {
+    ?? ( gguf_tensor_at g ti ) {
         T t → {
             = cols . t d0
             = rows . t d1
@@ -191,7 +191,7 @@ $ `kernels.nu`
     : ~ ( Vec u ) out ( vec_with_cap [u] + nb 4 )
     : i padc * - pcols cols 2
     ? == gt 30 {
-        ?? ( vec_get [GgufTensor] ( gguf_tensors g ) ti ) {
+        ?? ( gguf_tensor_at g ti ) {
             T t → {
                 : ( Slice u ) raw ( gguf_tensor_bytes g t )
                 ? < ( slice_len [u] raw ) * * rows cols 2 { ^ ( lk_w_none ) } {}

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.6.5] — 2026-12-08
+
+### Added
+
+- `gguf_tensor_at g idx`: one tensor's record, none past the end.
+
+### Performance
+
+- `gguf_dequant_range` and `gguf_dequant` read the tensor they decode
+  through `gguf_tensor_at`. They read it through `gguf_tensors`, a copy
+  of the whole tensor table, on every call: a caller that dequantises one
+  row at a time (nurllama's Qwen4 per-layer embeddings, 16 rows a token)
+  spent most of its time copying and freeing the table.
+
 ## [0.6.4] — 2026-12-05
 
 ### Added

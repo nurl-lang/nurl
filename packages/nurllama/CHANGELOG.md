@@ -2,6 +2,74 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.36.0] — 2026-12-08
+
+### Added
+
+- Qwen4's multi-token-prediction block, a GGUF of its own
+  (`mtp-<model>-<quant>.gguf`), drafts for speculative decoding: found
+  through `--mtp FILE`, the config's `mtp` key, pulled with the model
+  (recorded in its manifest: a blob, no model of its own), beside the
+  model or in hub's cache — the best of the files that fit the model;
+  `--mtp off` / `NURLLAMA_MTP=0` leave it. Fetching a Qwen4 GGUF by its
+  hub ref, `pull` and the web UI's download fetch it with the model (a
+  `pull` records one hub's cache holds without fetching it again, keeps
+  it when the same file is pulled again, and checks a download of it
+  against its published sha256), and `rm`
+  removes it with the last model holding it. Companion files
+  (`mtp-*`, `mmproj-*`) are left out of the model menus.
+  The sidecar's output and token tables are not loaded, and the block is
+  left off under `--ctx max` (the context takes its room). Greedy text is
+  the plain decode's; Qwen4-35B-A3B Q4_K_M on an RTX 4090 decodes at
+  ~170 tok/s with it, ~130 without.
+- `spec`, `run`, `chat` and the server draft 1 token a step for a MoE MTP
+  block, 3 for a dense one (`dec_k_for`; `NURLLAMA_DRAFT` and `--draft`
+  override).
+- The per-layer-embedding convolution keeps each verified position's
+  history (`ple_slots`), and a rollback restores it.
+- `tests/qwen4_test.sh` [6/6]: the MTP block found (a fitting file over
+  a better-named misfit), named and refused; pulled from a local stand-in
+  for Hugging Face and recorded, kept by `rm` while another model holds
+  it, recorded from hub's cache without a second download; greedy text
+  drafting 1 and 3 a step against the plain decode; `QWEN4_MTP_MODEL`
+  adds a real model's acceptance.
+- `chat` drafts with the MTP block, as `run` does.
+- **SVG images in the web chat.** A finished ```` ```svg ```` block in a
+  reply (or an `xml`/`html` block that is an `<svg>`) is shown as the
+  image, like a mermaid diagram: *Source* / *SVG* / *Copy* in its header,
+  larger on a click, an SVG that does not draw shown as its source. It is
+  an `<img>` of a data: URL, never markup in the page, so a script or an
+  external reference in it neither runs nor loads; one still streaming in
+  is code. `tests/webui_md_test.sh` checks it.
+
+### Changed
+
+- `nurllama pull hf.co/…` reads `$HF_ENDPOINT` (a mirror), as hub does.
+- A download stages as `blobs/src-<sha256 of its URL>.part`, not
+  `blobs/<name>.part`: only the same source resumes a part, so a pull
+  under any name never appends to another file's bytes. A part an older
+  nurllama left under a name is not resumed (the pull starts over). One
+  download of a source runs at a time, another process's included: a
+  second pull of the same URL is refused while the first holds its lock
+  (`blobs/src-<…>.lock`, flock), so two writers never share a part.
+- The mmproj and MTP sidecar search is one function (`src/sidecar.nu`).
+
+### Fixed
+
+- The web chat page ran none of its script (0.35.0): the composer's
+  draft merge spelled a line break `\n` inside the page's NURL string,
+  which put a raw line break in a JavaScript string literal — a syntax
+  error, so the page stood at "connecting…" with no model menu. It is
+  `NL + NL` now, and `tests/webui_test.sh` runs `node --check` on the
+  script as the server sends it.
+
+### Performance
+
+- Tensor records are read one at a time (gguf 0.6.5's `gguf_tensor_at`)
+  instead of through a copy of the whole tensor table: Qwen4's
+  per-layer-embedding rows made a 2048-token prefill copy it 65536
+  times. Qwen4-35B-A3B prefill 800 → 2370 tok/s, decode 117 → 130 tok/s.
+
 ## [0.34.1] — 2026-12-07
 
 ### Fixed
