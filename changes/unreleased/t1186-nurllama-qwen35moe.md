@@ -25,6 +25,6 @@
 - **nurllama: the on-device MoE router takes any number of experts** (AGORA-1186). Past 256 experts it picked the wrong ones. Qwen3.5-397B-A17B has 512.
   - The serial router kept 256 scores a position in per-thread arrays, but its loops ran over every expert. The checked kernel never wrote or read out of bounds: a store out of range does nothing and a read clamps. The routing was still wrong: on a 300-expert checkpoint the logits were 0.13 of the span off.
   - The CUDA router ran only up to 256 experts.
-  - Now the serial router writes the scores over its logits, and the CUDA router gives each thread every 256th expert. Up to 256 experts the CUDA router chooses exactly as before.
+  - Past 256 experts a second serial router writes the scores over its logits, and a second CUDA router gives each thread every 256th expert. Up to 256 experts the router runs the same kernels as before, so its speed there is unchanged.
   - A model routing more than 32 experts a token, or with more than 64 groups, is refused at load.
   - `tests/qwen35moe_test.sh` checks a 300-expert, top-8 checkpoint against transformers.

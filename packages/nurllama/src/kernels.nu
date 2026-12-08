@@ -4152,10 +4152,83 @@ if (ex >= 0) {
 // table — expid[pos·n_used + j] and its weight (the UNBIASED score,
 // normalised, scaled, and times the expert's own scale: `escale` at
 // `boff`, all ones but gemma4's) — written straight to the device.
-// The scores take the place of the logits, row for row (the router is
-// their last reader), so any number of experts fits; the per-thread arrays
-// bound n_group ≤ 64 and n_used ≤ 32 (lk_moe_route refuses more).
+// Per-thread arrays bound n_expert ≤ 256, n_group ≤ 64, n_used ≤ 32 (the
+// LLaDA2 shapes: 256 / 8 / 8).
 @ __lk_moe_route → s {
+    ^ `LOCAL_F(sc, 256);
+LOCAL_F(bs, 256);
+LOCAL_L(allowed, 256);
+LOCAL_F(gsc, 64);
+LOCAL_L(gkeep, 64);
+LOCAL_L(chosen, 32);
+if (gid < count) {
+    long long lg = gid * n_expert;
+    float lmax = -1e30f;
+    float lsum = 0.0f;
+    if (gating == 1) {
+        for (long long e = 0; e < n_expert; e++) { float v = LD(logits, lg + e); if (v > lmax) { lmax = v; } }
+        for (long long e = 0; e < n_expert; e++) { lsum += expf(LD(logits, lg + e) - lmax); }
+    }
+    for (long long e = 0; e < n_expert; e++) {
+        float s = (gating == 1) ? expf(LD(logits, lg + e) - lmax) / lsum : 1.0f / (1.0f + expf(-LD(logits, lg + e)));
+        ST(sc, e, s);
+        ST(bs, e, s + LD(bias, boff + e));
+    }
+    long long per = (n_group > 0) ? n_expert / n_group : n_expert;
+    if (n_group > 1) {
+        for (long long g = 0; g < n_group; g++) {
+            float m1 = -1e30f;
+            float m2 = -1e30f;
+            for (long long k = 0; k < per; k++) {
+                float v = LD(bs, g * per + k);
+                if (v > m1) { m2 = m1; m1 = v; } else { if (v > m2) { m2 = v; } }
+            }
+            ST(gsc, g, m1 + m2);
+        }
+        for (long long g = 0; g < n_group; g++) { ST(gkeep, g, 0); }
+        for (long long r = 0; r < topk_group; r++) {
+            long long best = -1;
+            float bv = -1e30f;
+            for (long long g = 0; g < n_group; g++) {
+                if (LD(gkeep, g) == 0 && LD(gsc, g) > bv) { bv = LD(gsc, g); best = g; }
+            }
+            if (best >= 0) { ST(gkeep, best, 1); }
+        }
+        for (long long e = 0; e < n_expert; e++) { ST(allowed, e, LD(gkeep, e / per)); }
+    } else {
+        for (long long e = 0; e < n_expert; e++) { ST(allowed, e, 1); }
+    }
+    for (long long r = 0; r < n_used; r++) {
+        long long best = -1;
+        float bv = -1e30f;
+        for (long long e = 0; e < n_expert; e++) {
+            if (LD(allowed, e) != 0) {
+                long long taken = 0;
+                for (long long t = 0; t < r; t++) { if (LD(chosen, t) == e) { taken = 1; } }
+                if (taken == 0 && LD(bs, e) > bv) { bv = LD(bs, e); best = e; }
+            }
+        }
+        ST(chosen, r, best);
+    }
+    float wsum = 0.0f;
+    for (long long r = 0; r < n_used; r++) { if (LD(chosen, r) >= 0) { wsum += LD(sc, LD(chosen, r)); } }
+    for (long long r = 0; r < n_used; r++) {
+        long long e = LD(chosen, r);
+        float w = (e >= 0) ? LD(sc, e) : 0.0f;
+        if (norm != 0) { w = w / (wsum + 1e-20f); }
+        w *= (float)scale;
+        if (e >= 0) { w *= LD(escale, boff + e); }
+        ST(expid, gid * n_used + r, (e >= 0) ? e : 0);
+        ST(wts, gid * n_used + r, w);
+    }
+}`
+}
+
+// The same router for more than 256 experts: the scores take the place of
+// the logits, row for row (the router is their last reader), so any number
+// fits; the per-thread arrays bound n_group ≤ 64 and n_used ≤ 32
+// (lk_moe_route refuses more).
+@ __lk_moe_route_ip → s {
     ^ `LOCAL_F(gsc, 64);
 LOCAL_L(gkeep, 64);
 LOCAL_L(chosen, 32);
@@ -4196,12 +4269,19 @@ if (gid < count) {
     for (long long r = 0; r < n_used; r++) {
         long long best = -1;
         float bv = -1e30f;
-        for (long long e = 0; e < n_expert; e++) {
-            if (n_group <= 1 || LD(gkeep, e / per) != 0) {
-                long long taken = 0;
-                for (long long t = 0; t < r; t++) { if (LD(chosen, t) == e) { taken = 1; } }
-                float b = LD(logits, lg + e) + LD(bias, boff + e);
-                if (taken == 0 && b > bv) { bv = b; best = e; }
+        // (group by group, the kept ones — no division an expert; the
+        // experts still in ascending order, so of equal scores the first)
+        long long ng = (n_group > 1) ? n_group : 1;
+        long long pg = (n_group > 1) ? per : n_expert;
+        for (long long g = 0; g < ng; g++) {
+            if (n_group <= 1 || LD(gkeep, g) != 0) {
+                for (long long k = 0; k < pg; k++) {
+                    long long e = g * pg + k;
+                    long long taken = 0;
+                    for (long long t = 0; t < r; t++) { if (LD(chosen, t) == e) { taken = 1; } }
+                    float b = LD(logits, lg + e) + LD(bias, boff + e);
+                    if (taken == 0 && b > bv) { bv = b; best = e; }
+                }
             }
         }
         ST(chosen, r, best);
@@ -4226,20 +4306,90 @@ if (gid < count) {
         ( nurl_eprintln `nurllama: the MoE router takes at most 64 expert groups and 32 experts a token` )
         ^ F
     } {}
+    // (every form but the serial one past 256 experts only reads the
+    // logits; that one writes its scores over them)
+    : b batched & & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) <= n_group 1 <= n_used 32
     : ~ GkCall c ( gk_call_new )
-    ( gk_call_dev c `logits` logits ) ( gk_call_dev_in c `bias` bias ) ( gk_call_dev_in c `escale` escale ) ( gk_call_dev c `expid` expid ) ( gk_call_dev c `wts` wts )
+    ? | batched <= n_expert 256 { ( gk_call_dev_in c `logits` logits ) } { ( gk_call_dev c `logits` logits ) }
+    ( gk_call_dev_in c `bias` bias ) ( gk_call_dev_in c `escale` escale ) ( gk_call_dev c `expid` expid ) ( gk_call_dev c `wts` wts )
     ( gk_call_i64 c `gating` gating )
     ( gk_call_i64 c `boff` boff ) ( gk_call_i64 c `n_expert` n_expert ) ( gk_call_i64 c `n_group` n_group ) ( gk_call_i64 c `topk_group` topk_group )
     ( gk_call_i64 c `n_used` n_used ) ( gk_call_f64 c `scale` scale ) ( gk_call_i64 c `norm` norm ) ( gk_call_i64 c `count` count )
-    // CUDA, no expert groups: a block a position, its 256 threads taking
-    // the experts in turn (expert e on thread e mod 256 — one each up to
-    // 256 experts; one thread walking 256 experts n_used times took 470 µs
-    // a layer, most of Qwen4-35B-A3B's decode step). The same choice as
-    // the serial form: the n_used best biased scores, of equal ones the
-    // lowest index; the weights normalised in the order chosen. (It reads
-    // the logits and leaves them.)
-    ? & & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) <= n_group 1 <= n_used 32 {
-        ^ ( _lk_rec kit c `nl_moe_route_b` `SHARED_F(rv, 256);
+    // CUDA, no expert groups, 256 experts at most: a block a position and
+    // a thread an expert (one thread walking 256 experts n_used times took
+    // 470 µs a layer — most of Qwen4-35B-A3B's decode step). The same
+    // choice as the serial form: the n_used best biased scores, of equal
+    // ones the lowest index; the weights normalised in the order chosen.
+    ? & batched <= n_expert 256 {
+        ^ ( _lk_rec kit c `nl_moe_route_b` `SHARED_F(sc, 256);
+SHARED_F(bs, 256);
+SHARED_F(rv, 256);
+SHARED_L(ri, 256);
+SHARED_L(taken, 256);
+SHARED_L(chosen, 32);
+long long p = bid;
+int e = (int)tid;
+bool live = e < n_expert;
+long long lg = p * n_expert;
+float v = live ? LD(logits, lg + e) : -1e30f;
+// (the softmax's max and sum: formed whatever the gating, a uniform
+// sequence of barriers; the sigmoid gating ignores them)
+ST(rv, e, v);
+SYNC();
+for (int s = 128; s > 0; s >>= 1) { if (e < s) { ST(rv, e, fmaxf(LD(rv, e), LD(rv, e + s))); } SYNC(); }
+float mx = LD(rv, 0);
+SYNC();
+ST(rv, e, live ? expf(v - mx) : 0.0f);
+SYNC();
+for (int s = 128; s > 0; s >>= 1) { if (e < s) { ST(rv, e, LD(rv, e) + LD(rv, e + s)); } SYNC(); }
+float sum = LD(rv, 0);
+SYNC();
+float sco = gating == 1 ? expf(v - mx) / sum : 1.0f / (1.0f + expf(-v));
+ST(sc, e, live ? sco : 0.0f);
+ST(bs, e, live ? sco + LD(bias, boff + e) : -1e30f);
+ST(taken, e, live ? 0 : 1);
+SYNC();
+for (long long r = 0; r < n_used; r++) {
+    ST(rv, e, LD(taken, e) == 0 ? LD(bs, e) : -3e38f);
+    ST(ri, e, e);
+    SYNC();
+    for (int s = 128; s > 0; s >>= 1) {
+        if (e < s) {
+            float a1 = LD(rv, e);
+            float a2 = LD(rv, e + s);
+            long long i1 = LD(ri, e);
+            long long i2 = LD(ri, e + s);
+            if (a2 > a1 || (a2 == a1 && i2 < i1)) { ST(rv, e, a2); ST(ri, e, i2); }
+        }
+        SYNC();
+    }
+    long long best = LD(rv, 0) > -2e38f ? LD(ri, 0) : -1;
+    if (e == 0) { ST(chosen, r, best); }
+    if (best >= 0 && e == best) { ST(taken, e, 1); }
+    SYNC();
+}
+// (q, not r: a name the whole block keeps in step stays one — the barrier
+// checker reads names, not scopes)
+if (e == 0) {
+    float wsum = 0.0f;
+    for (long long q = 0; q < n_used; q++) { if (LD(chosen, q) >= 0) { wsum += LD(sc, LD(chosen, q)); } }
+    for (long long q = 0; q < n_used; q++) {
+        long long ce = LD(chosen, q);
+        float w = (ce >= 0) ? LD(sc, ce) : 0.0f;
+        if (norm != 0) { w = w / (wsum + 1e-20f); }
+        w *= (float)scale;
+        if (ce >= 0) { w *= LD(escale, boff + ce); }
+        ST(expid, p * n_used + q, (ce >= 0) ? ce : 0);
+        ST(wts, p * n_used + q, w);
+    }
+}` count 256 plan )
+    } {}
+    // CUDA, no expert groups, more experts: the same choice, each of the
+    // 256 threads taking every 256th expert, its scores formed as it goes
+    // (a launch ~20 % slower than the form above: only where that one
+    // cannot go)
+    ? batched {
+        ^ ( _lk_rec kit c `nl_moe_route_bt` `SHARED_F(rv, 256);
 SHARED_L(ri, 256);
 SHARED_L(chosen, 32);
 long long p = bid;
@@ -4308,7 +4458,8 @@ if (t == 0) {
     }
 }` count 256 plan )
     } {}
-    ^ ( _lk_rec kit c `nl_moe_route` ( __lk_moe_route ) ( gk_grid count 64 ) 64 plan )
+    ? <= n_expert 256 { ^ ( _lk_rec kit c `nl_moe_route` ( __lk_moe_route ) ( gk_grid count 64 ) 64 plan ) } {}
+    ^ ( _lk_rec kit c `nl_moe_route_ip` ( __lk_moe_route_ip ) ( gk_grid count 64 ) 64 plan )
 }
 
 // Scatter-accumulate the experts' down-projections onto the residual:
