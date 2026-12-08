@@ -9,6 +9,9 @@
 #    headings h1–h6 (and setext), emphasis (bold, italic, both, strike;
 #    snake_case left alone), code spans and fenced blocks (with a copy
 #    button, the language named, an unclosed fence while streaming),
+#    svg blocks (a finished one an image of a data: URL — never markup,
+#    a quote in it escaped — one still streaming in code; an xml/html
+#    block that is an <svg> too),
 #    mermaid blocks (a finished one is a diagram to draw, one still
 #    streaming in is code), GFM tables (alignment, a | inside a code span), nested and ordered
 #    lists, task lists, block quotes, rules, links (inline, <auto>, bare)
@@ -61,6 +64,11 @@ check('an unclosed fence (streaming) is code', F + 'js\nlet a = 1', ['<code>let 
 check('a mermaid block is a diagram to draw, its source kept escaped', F + 'mermaid\ngraph LR\n  A[<b>x</b>] --> B\n' + F,
   ["class='codewrap mmwrap'", "data-mm='1'", 'mmtoggle', '<code>graph LR\n  A[&lt;b&gt;x&lt;/b&gt;] --&gt; B</code>'], ['<b>x']);
 check('a mermaid block still streaming in is code', F + 'mermaid\ngraph LR\n  A --> B', ['<code>graph LR'], ['mmwrap']);
+check('an svg block is an image of a data: URL, never markup (its script cannot run)', F + "svg\n<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><script>alert(1)</script><circle r='4'/></svg>\n" + F,
+  ["class='codewrap mmwrap svgwrap'", "<img class='svgimg' alt='SVG image' src='data:image/svg+xml;charset=utf-8,%3Csvg", '&#39;', '<code>&lt;svg'], ['<svg', '<script', "src='data:image/svg+xml;charset=utf-8,%3Csvg xmlns='"]);
+check('an xml block that is an <svg> (after its <?xml?>) is an image too', F + 'xml\n<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"/>\n' + F, ['svgwrap', 'svgimg']);
+check('an xml block that is no svg is code', F + 'xml\n<note>hi</note>\n' + F, ['<code>&lt;note&gt;'], ['svgwrap']);
+check('an svg block still streaming in is code', F + 'svg\n<svg>', ['<code>&lt;svg&gt;'], ['svgwrap']);
 check('table with alignment', '| L | R | C |\n|:--|--:|:-:|\n| 1 | 2 | 3 |',
   ["<th style='text-align:left'>L</th>", "<td style='text-align:right'>2</td>", "<td style='text-align:center'>3</td>"]);
 check('a | inside a code span stays in its cell', '| a | b |\n|---|---|\n| ' + BT + 'x|y' + BT + ' | z |', ['<td><code>x|y</code></td><td>z</td>']);
