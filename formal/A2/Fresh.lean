@@ -42,10 +42,9 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
   | scopeL => intro hs; simp [Stmt.src] at hs
   | rbind => intro hs; simp [Stmt.src] at hs
   | frozen => intro hs; simp [Stmt.src] at hs
-  | @letk _ Γ Δ F x y z k Ey Ez H hks hx _ hy _ _ _ _ _ _ _ _ _ _ _ _ _ ih =>
+  | @letk _ Γ Δ F x y z k Ey Ez H zs hks hx _ _ _ _ _ _ _ _ _ ih =>
     intro _ h
-    have hyx : y ≠ x := fun e => by rw [e, hx] at hy; cases hy
-    exact FreshOK.exitScope (ih hks (h.keep hyx hy hx)) x
+    exact FreshOK.exitScope (ih hks (h.keep hx)) x
   | @letv _ Γ Γ1 Δ F x r k E hks hx _ hr _ _ _ ih =>
     intro _ h
     obtain ⟨h1, hE, _⟩ := hr.freshOK h

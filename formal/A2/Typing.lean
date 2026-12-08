@@ -1987,35 +1987,191 @@ def moveCtx (y x : Var) (Γ : Ctx) : Ctx := fun v => (Γ v).map (Entry.moveAll y
 def keepE (Ey : Entry) (tz : Ty) (H : List Dep) : Entry :=
   ⟨.prod Ey.ty tz, .own, true, [], Ey.held ++ H, false, false, false, false⟩
 
-/-- AGORA-1173: the context after `letv x (pair y z)` keeps what viewed `y`:
-    `y` is dead, `x` is bound, and every dependency rooted at `y` is rooted
-    at `x`, which now owns `y`'s value as its first field. -/
-def keepPre (y x : Var) (Γ : Ctx) (Ey : Entry) : Ctx :=
-  setE (moveCtx y x Γ) y { Ey with live := false, dtor := false }
+/-- AGORA-1174: one dependency, moved from any of the owners `ys` to `x`. -/
+def Dep.moveToL (ys : List Var) (x : Var) (d : Dep) : Dep :=
+  if d.root ∈ ys ∧ d.kind.isName = false then ⟨x, d.kind⟩ else d
+
+/-- ... in a list of them. -/
+def rootToL (ys : List Var) (x : Var) (ds : List Dep) : List Dep := ds.map (Dep.moveToL ys x)
+
+/-- ... in an entry's path and in what it holds. -/
+def Entry.moveAllL (ys : List Var) (x : Var) (E : Entry) : Entry :=
+  { E with path := A2.rootToL ys x E.path, held := A2.rootToL ys x E.held }
+
+@[simp] theorem Entry.moveAllL_ty (ys : List Var) (x : Var) (E : Entry) : (E.moveAllL ys x).ty = E.ty := rfl
+@[simp] theorem Entry.moveAllL_mode (ys : List Var) (x : Var) (E : Entry) : (E.moveAllL ys x).mode = E.mode := rfl
+@[simp] theorem Entry.moveAllL_live (ys : List Var) (x : Var) (E : Entry) : (E.moveAllL ys x).live = E.live := rfl
+@[simp] theorem Entry.moveAllL_path (ys : List Var) (x : Var) (E : Entry) :
+    (E.moveAllL ys x).path = A2.rootToL ys x E.path := rfl
+@[simp] theorem Entry.moveAllL_held (ys : List Var) (x : Var) (E : Entry) :
+    (E.moveAllL ys x).held = A2.rootToL ys x E.held := rfl
+@[simp] theorem Entry.moveAllL_dtor (ys : List Var) (x : Var) (E : Entry) : (E.moveAllL ys x).dtor = E.dtor := rfl
+@[simp] theorem Entry.moveAllL_dbind (ys : List Var) (x : Var) (E : Entry) :
+    (E.moveAllL ys x).dbind = E.dbind := rfl
+@[simp] theorem Entry.moveAllL_fresh (ys : List Var) (x : Var) (E : Entry) :
+    (E.moveAllL ys x).fresh = E.fresh := rfl
+@[simp] theorem Entry.moveAllL_heldFresh (ys : List Var) (x : Var) (E : Entry) :
+    (E.moveAllL ys x).heldFresh = E.heldFresh := rfl
+
+theorem Dep.moveToL_kind (ys : List Var) (x : Var) (d : Dep) : (d.moveToL ys x).kind = d.kind := by
+  unfold Dep.moveToL; split <;> rfl
+
+theorem Dep.moveToL_cases (ys : List Var) (x : Var) (d : Dep) :
+    (d.moveToL ys x = d ∧ ¬ (d.root ∈ ys ∧ d.kind.isName = false)) ∨
+      (d.moveToL ys x = ⟨x, d.kind⟩ ∧ d.root ∈ ys ∧ d.kind.isName = false) := by
+  unfold Dep.moveToL; split
+  · rename_i h; exact Or.inr ⟨rfl, h⟩
+  · rename_i h; exact Or.inl ⟨rfl, h⟩
+
+theorem Dep.moveToL_name {ys : List Var} {x : Var} {d : Dep} (h : d.kind.isName = true) : d.moveToL ys x = d := by
+  unfold Dep.moveToL; rw [if_neg (by rw [h]; simp)]
+
+theorem Dep.moveToL_of_notName {ys : List Var} {x : Var} {d : Dep} (h : d.kind.isName = false) :
+    d.moveToL ys x = ⟨if d.root ∈ ys then x else d.root, d.kind⟩ := by
+  unfold Dep.moveToL
+  by_cases hr : d.root ∈ ys <;> simp [hr, h]
+
+/-- One owner moved: the single move. -/
+theorem Dep.moveToL_single (y x : Var) (d : Dep) : d.moveToL [y] x = d.moveTo y x := by
+  unfold Dep.moveToL Dep.moveTo; simp
+
+/-- Moving from `y :: ys` is moving from `y`, then from `ys`. -/
+theorem Dep.moveToL_cons (y : Var) (ys : List Var) (x : Var) (d : Dep) :
+    d.moveToL (y :: ys) x = (d.moveTo y x).moveToL ys x := by
+  rcases Dep.moveTo_cases y x d with ⟨he, hn⟩ | ⟨he, hr, hnm⟩
+  · rw [he]; unfold Dep.moveToL
+    by_cases hry : d.root = y
+    · have : d.kind.isName = true := by cases h : d.kind.isName <;> simp_all
+      simp [this]
+    · simp [hry]
+  · rw [he]; unfold Dep.moveToL; simp [hr, hnm]
+
+theorem mem_rootToL {ys : List Var} {x : Var} {ds : List Dep} {d : Dep} :
+    d ∈ rootToL ys x ds ↔ ∃ d0 ∈ ds, d0.moveToL ys x = d := by
+  simp [rootToL]
+
+theorem mem_rootToL_of {ys : List Var} {x : Var} {ds : List Dep} {d : Dep} (h : d ∈ ds) :
+    d.moveToL ys x ∈ rootToL ys x ds :=
+  mem_rootToL.mpr ⟨d, h, rfl⟩
+
+/-- What a moved entry holds: what it held, or a memory dependency on `x`
+    that it held on one of the moved owners. -/
+theorem rootToL_mem_cases {ys : List Var} {x : Var} {ds : List Dep} {d : Dep} (h : d ∈ rootToL ys x ds) :
+    (d ∈ ds ∧ ¬ (d.root ∈ ys ∧ d.kind.isName = false)) ∨
+      (d.root = x ∧ d.kind.isName = false ∧ ∃ y ∈ ys, (⟨y, d.kind⟩ : Dep) ∈ ds) := by
+  obtain ⟨d0, h0, rfl⟩ := mem_rootToL.mp h
+  rcases Dep.moveToL_cases ys x d0 with ⟨he, hn⟩ | ⟨he, hr, hnm⟩
+  · rw [he]; exact Or.inl ⟨h0, hn⟩
+  · rw [he]; refine Or.inr ⟨rfl, hnm, d0.root, hr, ?_⟩
+    obtain ⟨r, k⟩ := d0; exact h0
+
+theorem rootToL_name_iff {ys : List Var} {x : Var} {ds : List Dep} {d : Dep} (hn : d.kind.isName = true) :
+    d ∈ rootToL ys x ds ↔ d ∈ ds := by
+  constructor
+  · intro h
+    rcases rootToL_mem_cases h with ⟨h, _⟩ | ⟨_, hnm, _⟩
+    · exact h
+    · rw [hn] at hnm; cases hnm
+  · intro h; have := mem_rootToL_of (ys := ys) (x := x) h; rwa [Dep.moveToL_name hn] at this
+
+theorem rootToL_subset {ys : List Var} {x : Var} {a b : List Dep} (h : a ⊆ b) : rootToL ys x a ⊆ rootToL ys x b :=
+  fun d hd => by obtain ⟨d0, h0, rfl⟩ := mem_rootToL.mp hd; exact mem_rootToL_of (h h0)
+
+theorem rootToL_append (ys : List Var) (x : Var) (a b : List Dep) :
+    rootToL ys x (a ++ b) = rootToL ys x a ++ rootToL ys x b := by
+  simp [rootToL]
+
+theorem rootToL_nil (ys : List Var) (x : Var) : rootToL ys x [] = [] := rfl
+
+/-- Where nothing is rooted at a moved owner, nothing moves. -/
+theorem rootToL_of_not {ys : List Var} {x : Var} {ds : List Dep} (h : ∀ d ∈ ds, d.root ∉ ys) :
+    rootToL ys x ds = ds := by
+  unfold rootToL
+  conv => rhs; rw [← List.map_id ds]
+  apply List.map_congr_left
+  intro d hd; unfold Dep.moveToL; rw [if_neg (fun hc => h d hd hc.1)]; rfl
+
+/-- ... and where nothing there is a memory dependency on one. -/
+theorem rootToL_of_not' {ys : List Var} {x : Var} {ds : List Dep}
+    (h : ∀ d ∈ ds, ¬ (d.root ∈ ys ∧ d.kind.isName = false)) : rootToL ys x ds = ds := by
+  unfold rootToL
+  conv => rhs; rw [← List.map_id ds]
+  apply List.map_congr_left
+  intro d hd; unfold Dep.moveToL; rw [if_neg (h d hd)]; rfl
+
+/-- The roots after a move: those before, or `x`. -/
+theorem roots_rootToL {ys : List Var} {x r : Var} {ds : List Dep} (h : r ∈ roots (rootToL ys x ds)) :
+    r ∈ roots ds ∨ r = x := by
+  obtain ⟨d, hd, rfl⟩ := List.mem_map.mp h
+  rcases rootToL_mem_cases hd with ⟨h, _⟩ | ⟨h, _, _⟩
+  · exact Or.inl (List.mem_map_of_mem h)
+  · exact Or.inr h
+
+theorem rootToL_single (y x : Var) (ds : List Dep) : rootToL [y] x ds = rootTo y x ds := by
+  simp [rootToL, rootTo, Dep.moveToL_single]
+
+theorem rootToL_cons (y : Var) (ys : List Var) (x : Var) (ds : List Dep) :
+    rootToL (y :: ys) x ds = rootToL ys x (rootTo y x ds) := by
+  simp [rootToL, rootTo, Dep.moveToL_cons, Function.comp_def]
+
+theorem Entry.moveAllL_vdeps (ys : List Var) (x : Var) (E : Entry) :
+    (E.moveAllL ys x).vdeps = A2.rootToL ys x E.vdeps := by
+  unfold Entry.vdeps; simp only [moveAllL_mode, moveAllL_path, moveAllL_held, rootToL_append]
+  by_cases h : E.mode.ownSlot = true <;> simp [h, A2.rootToL]
+
+theorem Entry.moveAllL_cons (y : Var) (ys : List Var) (x : Var) (E : Entry) :
+    E.moveAllL (y :: ys) x = (E.moveAll y x).moveAllL ys x := by
+  simp [Entry.moveAllL, Entry.moveAll, rootToL_cons]
+
+theorem rootToL_nilL (x : Var) (ds : List Dep) : rootToL [] x ds = ds :=
+  rootToL_of_not (fun _ _ h => by cases h)
+
+theorem Entry.moveAllL_nil (x : Var) (E : Entry) : E.moveAllL [] x = E := by
+  simp only [Entry.moveAllL, rootToL_nilL]
+
+/-- AGORA-1173: the context after `letv x (pair y z)` keeps what viewed the
+    moved owners `ys` (`y`, and, AGORA-1174, `z` where it is one too): each
+    is dead, and every dependency rooted at one is rooted at `x`, which now
+    owns its value as a field. -/
+def keepPre (ys : List Var) (x : Var) (Γ : Ctx) : Ctx := fun v =>
+  if v ∈ ys then (Γ v).map (fun E => { E with live := false, dtor := false })
+  else (Γ v).map (Entry.moveAllL ys x)
 
 /-- ... `x` bound to the literal (`keepPre` is the context before it is). -/
-def keepCtx (y x : Var) (Γ : Ctx) (Ey : Entry) (tz : Ty) (H : List Dep) : Ctx :=
-  setE (keepPre y x Γ Ey) x (keepE Ey tz H)
+def keepCtx (ys : List Var) (x : Var) (Γ : Ctx) (Ey : Entry) (tz : Ty) (H : List Dep) : Ctx :=
+  setE (keepPre ys x Γ) x (keepE Ey tz H)
 
 /-- AGORA-1174: the literal's second field `z`, beside the moved owner `y`:
     an integer, copied, or a view (a slice, borrowed or a borrowed
     parameter) of nothing rooted at `y`, copied as `RhsT.pair` copies one
     (`PushArg.slice`), whose dependencies `H` the literal holds. -/
-inductive KeepZ (y z : Var) (Ez : Entry) : List Dep → Prop
-  | int : Ez.ty = .int → Ez.mode = .bor → KeepZ y z Ez []
+inductive KeepZ (y z : Var) (Ez : Entry) : List Dep → List Var → Prop
+  | int : Ez.ty = .int → Ez.mode = .bor → KeepZ y z Ez [] []
   | slice {s : Ty} : Ez.ty = .slice s → (Ez.mode = .bor ∨ Ez.mode = .rootb) →
-      (∀ d ∈ Ez.vdeps, d.root ≠ y) → KeepZ y z Ez (derive z Ez .self ++ Ez.held)
+      (∀ d ∈ Ez.vdeps, d.root ≠ y) → KeepZ y z Ez (derive z Ez .self ++ Ez.held) []
+  /-- ... or (AGORA-1174) an owner other than `y`, moved in too, whose views
+      follow it as `y`'s do, and what it holds the literal holds. -/
+  | own : Ez.mode = .own → z ≠ y → KeepZ y z Ez Ez.held [z]
 
-/-- AGORA-1174: what the literal's second field, a view, adds to what the
-    literal holds: dependencies in memory, each named as a closure's capture
-    may be named (`DepsNamed`), rooted at a root of `Γ` other than the moved
-    `y`, and not at a live borrowed parameter that reaches `y` (`NoReachX`):
-    `y`'s dependents follow it into the literal, which must not then reach
-    itself. -/
-def KeepH (Γ : Ctx) (y : Var) (H : List Dep) : Prop :=
-  DepsNamed Γ H ∧ ∀ d ∈ H, NoReachX Γ y d ∧ ∃ Er, Γ d.root = some Er ∧ Er.mode.isRoot = true
+/-- AGORA-1174: what the literal holds, `D`: dependencies named as a
+    closure's capture may be named (`DepsNamed`), each rooted at a root of
+    `Γ` other than the moved owners `ys`, and not at a live borrowed
+    parameter that reaches one of them (`NoReachX`): their dependents follow
+    them into the literal, which must not then reach itself. -/
+def KeepH (Γ : Ctx) (ys : List Var) (D : List Dep) : Prop :=
+  DepsNamed Γ D ∧ ∀ d ∈ D, (∀ w ∈ ys, NoReachX Γ w d) ∧ ∃ Er, Γ d.root = some Er ∧ Er.mode.isRoot = true
 
-theorem KeepH.nil (Γ : Ctx) (y : Var) : KeepH Γ y [] := ⟨fun _ h => (by cases h), fun _ h => (by cases h)⟩
+/-- AGORA-1174: what `letk` asks of each owner it moves into the literal:
+    as `RhsT.pair` asks of a moved owner (`PushArg.move`): a live owner of
+    a type that holds memory and no destructor, no borrowed parameter's, no
+    destructor binding's view of it (`EndOK`), and no live binding names
+    it. -/
+def MoveOK (Γ : Ctx) (F : List Var) (ys : List Var) : Prop :=
+  ∀ w ∈ ys, ∃ Ew, Γ w = some Ew ∧ Ew.live = true ∧ Ew.mode = .own ∧ Ew.ty.owning = true ∧
+    Ew.ty.holdsDtor = false ∧ w ∉ F ∧ EndOK Γ w ∧
+    ∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ w
+
+theorem KeepH.nil (Γ : Ctx) (ys : List Var) : KeepH Γ ys [] := ⟨fun _ h => (by cases h), fun _ h => (by cases h)⟩
 
 /-- An owner's dependencies are what it holds. -/
 theorem Entry.rootTo_vdeps {y x : Var} {E : Entry} (h : E.mode.ownSlot = true) :

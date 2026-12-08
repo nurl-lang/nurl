@@ -59,7 +59,7 @@ def K4 : Ctx := setE K3 3 intE
 def K5 : Ctx := setE K4 4 Es
 def K6 : Ctx := setE K5 5 Et
 /-- After the literal, as `StmtT.letk` has it. -/
-def K7 : Ctx := keepCtx 0 6 K6 Ea Et.ty Ht
+def K7 : Ctx := keepCtx [0] 6 K6 Ea Et.ty Ht
 
 theorem Es_vdeps : Es.vdeps = [⟨0, .view⟩] := by
   unfold Entry.vdeps; rw [show Es.path = [⟨0, .view⟩] from derive_own_vec (E := Ea) (t := .int) rfl rfl _]; rfl
@@ -75,23 +75,25 @@ theorem w_holds_b : K7 6 = some (keepE Ea (.slice .int) Ht) ∧ ⟨2, comp .view
   ⟨keepCtx_x, by rw [keepE_vdeps, Ht_eq]; simp [Ea]⟩
 
 /-- **`letk` keeps both views**: `s`, now of `w`, and `t`, as it was. -/
-theorem views_kept_by_letk : K7 4 = some (Es.moveAll 0 6) ∧ (Es.moveAll 0 6).live = true ∧
-    K7 5 = some (Et.moveAll 0 6) ∧ (Et.moveAll 0 6).live = true := by
+theorem views_kept_by_letk : K7 4 = some (Es.moveAllL [0] 6) ∧ (Es.moveAllL [0] 6).live = true ∧
+    K7 5 = some (Et.moveAllL [0] 6) ∧ (Et.moveAllL [0] 6).live = true := by
   refine ⟨by rw [K7, keepCtx_ne (by decide) (by decide)]; rfl, rfl,
     by rw [K7, keepCtx_ne (by decide) (by decide)]; rfl, rfl⟩
 
 /-- The view's form (`KeepZ.slice`): no dependency of `t` is rooted at `a`. -/
-theorem t_keepZ : KeepZ 0 5 Et Ht :=
+theorem t_keepZ : KeepZ 0 5 Et Ht [] :=
   KeepZ.slice rfl (Or.inl rfl) (by rw [Et_vdeps]; simp)
 
 /-- ... and what it adds is fit for the literal: rooted at the owner `b`. -/
-theorem t_keepH : KeepH K6 0 Ht := by
+theorem t_keepH : KeepH K6 [0] (Ea.held ++ Ht) := by
   have hb : K6 2 = some Ea := by simp [K6, K5, K4, K3, setE, upd]
-  rw [Ht_eq]
+  rw [show Ea.held ++ Ht = Ht from rfl, Ht_eq]
   refine ⟨fun d hd b t hk => ?_, fun d hd => ?_⟩
   · simp at hd; subst hd; cases hk
   · simp at hd; subst hd
-    exact ⟨⟨by decide, fun Ep hp hm _ => by rw [hb] at hp; cases hp; cases hm⟩, Ea, hb, rfl⟩
+    refine ⟨fun w hw => ?_, Ea, hb, rfl⟩
+    rw [List.mem_singleton] at hw; subst hw
+    exact ⟨by decide, fun Ep hp hm _ => by rw [hb] at hp; cases hp; cases hm⟩
 
 /-- **The program is typed**, with the literal by `StmtT.letk`. -/
 theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
@@ -102,12 +104,12 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
   have hK5 : NoRootb K5 := hK4.setE (by simp [Es])
   have hK6 : NoRootb K6 := hK5.setE (by simp [Et])
   have hy0 : K6 0 = some Ea := by simp [K6, K5, K4, K3, K2, K1, setE, upd]
-  have hK7 : NoRootb K7 := noRootb_keep hK6 (by decide) hy0 _ _
+  have hK7 : NoRootb K7 := noRootb_keep hK6 _ _
   -- the reads `slice_at t 0`, then `slice_at s 0`
   have hK8 := hK7.setE (x := 7) (E := intE) (by simp [intE])
   have hK9 := hK8.setE (x := 8) (E := intE) (by simp [intE])
   have hsat8 : RhsT (setE K7 7 intE) [] (.sat 5 (.lit 0)) intE (setE K7 7 intE) :=
-    RhsT.sat (f := false) (E := Et.moveAll 0 6)
+    RhsT.sat (f := false) (E := Et.moveAllL [0] 6)
       (by show setE K7 7 intE 5 = _; rw [setE, upd_ne _ _ (by decide)]; exact views_kept_by_letk.2.2.1) rfl rfl ExprT.lit
       (fun h => by cases h)
   have h8 := StmtT.letv (P := P) (ξ := .none) (F := []) (x := 8) (s := .skip) rfl
@@ -135,10 +137,13 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
     split at hv
     · cases hv; simp [Ea, Entry.vdeps, Mode.ownSlot] at hd
     · cases hv
+  have hys : MoveOK K6 [] [0] := fun w hw => by
+    rw [List.mem_singleton] at hw; subst hw
+    exact ⟨Ea, hy0, rfl, rfl, rfl, rfl, by simp, hK6.endOK 0, hyn⟩
   have hk := StmtT.letk (P := P) (ξ := .none) (F := []) (x := 6) (y := 0) (z := 5) (Ey := Ea) (Ez := Et) (H := Ht)
-    (Γ := K6) rfl (by simp [K6, K5, K4, K3, K2, K1, setE, upd]) (by simp) hy0 rfl rfl rfl (by simp)
-    (hK6.endOK 0) hyn (by simp [K6, setE, upd]) rfl t_keepZ t_keepH h7.ofNone
-    (((hK9.exitScope 8).exitScope 7).endOK _) rfl
+    (zs := []) (Γ := K6) rfl (by simp [K6, K5, K4, K3, K2, K1, setE, upd]) (by simp) hy0 hys
+    (by simp [K6, setE, upd]) rfl t_keepZ t_keepH h7.ofNone
+    (((hK9.exitScope 8).exitScope 7).endOK _)
   -- `slice_from_vec b`, then `slice_from_vec a`
   have hviewt : RhsT K5 [] (.view 2) Et K5 :=
     RhsT.view (f := false) (h := false) (by simp [K5, K4, K3, setE, upd]) rfl rfl rfl

@@ -897,10 +897,9 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
     rcases ho with rfl | ho
     · exact ih hs hw.names
     · exact ho.names
-  | @letk _ Γ Δ F x y z k Ey Ez H hks hx _ hy hyl hym hyo _ _ hyn _ _ _ hH _ _ _ ih =>
+  | @letk _ Γ Δ F x y z k Ey Ez H zs hks hx _ hy hys _ _ _ hH _ _ ih =>
     intro _ hn
-    have hyx : y ≠ x := fun e => by rw [e, hx] at hy; cases hy
-    exact (ih hks (hn.keep hyx hy hx hyl hym (fun e => by rw [e] at hyo; cases hyo) hyn hH)).exitScope x
+    exact (ih hks (hn.keep hx hys.names hH)).exitScope x
   | @letv _ Γ Γ1 Δ F x r k E hks hx _ hr _ _ _ ih =>
     intro _ hn
     obtain ⟨hn1, hE, _⟩ := hr.names hn

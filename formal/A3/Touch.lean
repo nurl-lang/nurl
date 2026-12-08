@@ -295,10 +295,10 @@ theorem TypedAt.letv_rhs {P : Prog} {m : Mem} {x : Var} {r : Rhs} {s : Stmt}
   generalize hs : Stmt.letv x r s = s0 at ht
   induction ht with
   | letv _ _ _ hr _ _ _ => cases hs; exact ⟨_, hi, rhsT_rLive hr⟩
-  | @letk _ Γ Δ F x y z k Ey Ez H _ _ _ hy hyl hym hyo hyF hyend _ hz hzl hzk _ _ _ _ =>
+  | @letk _ Γ Δ F x y z k Ey Ez H zs _ _ _ hy hys hz hzl hzk hH _ _ =>
     cases hs
-    have hzy : z ≠ y := hzk.ne hy hym hz
-    exact ⟨_, hi, rhsT_rLive (RhsT.keepPair (F := F) hy hyl hym hyo hyF hyend.1 hyend.2.1 hz hzl hzk hzy)⟩
+    obtain ⟨_, hr, _⟩ := RhsT.keepPair (F := F) hy hys hz hzl hzk hH
+    exact ⟨_, hi, rhsT_rLive hr⟩
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
 

@@ -49,7 +49,7 @@ def K2 : Ctx := setE K1 1 intE
 def K4 : Ctx := setE K2 2 Es
 def K5 : Ctx := setE K4 3 intE
 /-- After the literal, as `StmtT.letk` has it. -/
-def K6 : Ctx := keepCtx 0 4 K5 Ea .int []
+def K6 : Ctx := keepCtx [0] 4 K5 Ea .int []
 
 theorem Es_path : Es.path = [⟨0, .view⟩] := derive_own_vec (E := Ea) (t := .int) rfl rfl _
 
@@ -64,19 +64,19 @@ theorem s_ended_by_pair : kill .replace false 0 K5 2 = some { Es with live := fa
   simp [kill, K5, K4, setE, upd, killE, hh]
 
 /-- **`letk` keeps it**: a live view of `w`, which owns the buffer now. -/
-theorem s_kept_by_letk : K6 2 = some (Es.moveAll 0 4) ∧ (Es.moveAll 0 4).live = true ∧
-    (Es.moveAll 0 4).path = [⟨4, .view⟩] := by
+theorem s_kept_by_letk : K6 2 = some (Es.moveAllL [0] 4) ∧ (Es.moveAllL [0] 4).live = true ∧
+    (Es.moveAllL [0] 4).path = [⟨4, .view⟩] := by
   refine ⟨by rw [K6, keepCtx_ne (by decide) (by decide)]; rfl, rfl, ?_⟩
-  rw [Entry.moveAll_path, Es_path]; rfl
+  rw [Entry.moveAllL_path, Es_path]; decide
 
 /-- A context with no borrowed parameter and no destructor binding keeps
     being one after the move. -/
-theorem noRootb_keep {Γ : Ctx} (h : NoRootb Γ) {y x : Var} {Ey : Entry} (hyx : y ≠ x) (hy : Γ y = some Ey)
-    (tz : Ty) (H : List Dep) : NoRootb (keepCtx y x Γ Ey tz H) := by
+theorem noRootb_keep {Γ : Ctx} (h : NoRootb Γ) {ys : List Var} {x : Var} {Ey : Entry}
+    (tz : Ty) (H : List Dep) : NoRootb (keepCtx ys x Γ Ey tz H) := by
   intro v E hv
-  rcases keepCtx_get hyx hv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨_, _, E0, h0, rfl⟩
+  rcases keepCtx_get hv with ⟨rfl, rfl⟩ | ⟨_, _, E0, h0, rfl⟩ | ⟨_, _, E0, h0, rfl⟩
   · simp [keepE]
-  · obtain ⟨h1, _, h3⟩ := h _ _ hy; exact ⟨h1, rfl, h3⟩
+  · obtain ⟨h1, _, h3⟩ := h _ _ h0; exact ⟨h1, rfl, h3⟩
   · exact h v E0 h0
 
 /-- **The program is typed**, with the literal by `StmtT.letk`. -/
@@ -86,7 +86,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
   have hK4 : NoRootb K4 := hK2.setE (by simp [Es])
   have hK5 : NoRootb K5 := hK4.setE (by simp [intE])
   have hy0 : K5 0 = some Ea := by simp [K5, K4, K2, K1, setE, upd]
-  have hK6 : NoRootb K6 := noRootb_keep hK5 (by decide) hy0 .int []
+  have hK6 : NoRootb K6 := noRootb_keep hK5 .int []
   -- the read `slice_at s 0`
   have hsat : RhsT K6 [] (.sat 2 (.lit 0)) intE K6 :=
     RhsT.sat (f := false) s_kept_by_letk.1 rfl rfl ExprT.lit (fun h => by cases h)
@@ -107,10 +107,13 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
     split at hv
     · cases hv; simp [Ea, Entry.vdeps, Mode.ownSlot] at hd
     · cases hv
+  have hys : MoveOK K5 [] [0] := fun w hw => by
+    rw [List.mem_singleton] at hw; subst hw
+    exact ⟨Ea, hy0, rfl, rfl, rfl, rfl, by simp, hK5.endOK 0, hyn⟩
   have hk := StmtT.letk (P := P) (ξ := .none) (F := []) (x := 4) (y := 0) (z := 3) (Ey := Ea) (Ez := intE) (H := [])
-    (Γ := K5) rfl (by simp [K5, K4, K2, K1, setE, upd]) (by simp) hy0 rfl rfl rfl (by simp)
-    (hK5.endOK 0) hyn (by simp [K5, setE, upd]) rfl (KeepZ.int rfl rfl) (KeepH.nil _ _) h5.ofNone
-    ((hK7.exitScope 5).endOK _) rfl
+    (zs := []) (Γ := K5) rfl (by simp [K5, K4, K2, K1, setE, upd]) (by simp) hy0 hys
+    (by simp [K5, setE, upd]) rfl (KeepZ.int rfl rfl) (KeepH.nil _ _) h5.ofNone
+    ((hK7.exitScope 5).endOK _)
   -- `: i one 1`
   have h3 := StmtT.letv (P := P) (ξ := .none) (F := []) (x := 3) (r := .expr (.lit 1)) (Γ := K4) (Γ1 := K4) rfl
     (by simp [K4, K2, K1, setE, upd]) (by simp) (RhsT.expr ExprT.lit) hk.ofNone

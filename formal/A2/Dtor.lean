@@ -79,11 +79,12 @@ theorem letv_owned_no_dtor {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {r 
   generalize hst : Stmt.letv x r s = st at h
   induction h with
   | letv _ _ _ hr _ _ hnd => cases hst; exact ⟨_, _, _, hr, hnd⟩
-  | @letk _ Γ Δ F x y z k Ey Ez H _ _ _ hy hyl hym hyo hyF hyend _ hz hzl hzk _ _ _ hnd =>
+  | @letk _ Γ Δ F x y z k Ey Ez H zs _ _ _ hy hys hz hzl hzk hH _ _ =>
     cases hst
-    have hzy : z ≠ y := hzk.ne hy hym hz
-    exact ⟨_, _, _, RhsT.keepPair hy hyl hym hyo hyF hyend.1 hyend.2.1 hz hzl hzk hzy,
-      fun _ => by rcases hzk.ty with h | ⟨s, h⟩ <;> simp [keepE, Ty.holdsDtor, hnd, h]⟩
+    obtain ⟨_, hr, _⟩ := RhsT.keepPair hy hys hz hzl hzk hH
+    obtain ⟨Ey', hy', _, _, _, hyd, _⟩ := hys y (by simp)
+    rw [hy] at hy'; cases hy'
+    exact ⟨_, _, _, hr, fun _ => by simp [keepE, Ty.holdsDtor, hyd, hzk.noDtor hys hz]⟩
   | sub _ _ _ ih => exact ih hst
   | _ => cases hst
 

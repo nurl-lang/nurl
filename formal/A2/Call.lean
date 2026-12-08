@@ -39,12 +39,12 @@ theorem StmtT.domTy {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
   | seq _ _ _ iha ihb =>
     intro hs; simp only [Stmt.src, Bool.and_eq_true] at hs; exact (iha hs.1).trans (ihb hs.2)
   | letv hks hx _ hr _ _ _ ih => exact fun _ => DomTy.exitScope_fresh hx hr.domTy (ih hks)
-  | @letk _ Γ Δ F x y z k Ey Ez H hks hx _ hy _ _ _ _ _ _ _ _ _ _ _ _ _ ih =>
+  | @letk _ Γ Δ F x y z k Ey Ez H zs hks hx _ _ _ _ _ _ _ _ _ ih =>
     intro _
-    have hm : DomTy Γ (A2.moveCtx y x Γ) := ⟨fun v => by simp [A2.moveCtx], fun v E hv => by
-      obtain ⟨E0, h0, rfl⟩ := Option.map_eq_some_iff.mp hv; exact ⟨E0, h0, rfl, rfl⟩⟩
-    exact DomTy.exitScope_fresh hx (hm.setE (E := { Ey with live := false, dtor := false }) ⟨Ey, hy, rfl, rfl⟩)
-      (ih hks)
+    have hm : DomTy Γ (A2.keepPre (y :: zs) x Γ) := ⟨fun v => by unfold A2.keepPre; split <;> simp,
+      fun v E hv => by
+        rcases keepPre_get hv with ⟨_, E0, h0, rfl⟩ | ⟨_, E0, h0, rfl⟩ <;> exact ⟨E0, h0, rfl, rfl⟩⟩
+    exact DomTy.exitScope_fresh hx hm (ih hks)
   | withLock hks hx _ _ _ _ _ _ _ _ _ _ ih => exact fun _ => DomTy.exitScope_fresh hx (DomTy.refl _) (ih hks)
   | withElem hks hx _ _ _ _ _ _ hr _ _ _ _ _ _ ihs ihp =>
     exact fun _ => DomTy.exitScope_fresh hx (((DomTy.refl _).kill _ _ _).trans hr.domTy)

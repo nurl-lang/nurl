@@ -287,26 +287,27 @@ theorem RootbAnchRS.noRoot {Γ : Ctx} {F V : List Var} (hanch : RootbAnchRS Γ F
 
 /-- AGORA-1173: the move into a literal, before the literal is bound, keeps
     every binding's mode and type and every borrowed parameter's entry. -/
-theorem CtxRel.keepPre {Γ : Ctx} {F V : List Var} (hanch : RootbAnchRS Γ F V) {y x : Var} {Ey : Entry}
-    (hy : Γ y = some Ey) (hym : Ey.mode = .own) (hyF : y ∉ F) (hyV : y ∈ V) (hend : EndOK Γ y) :
-    CtxRel Γ (keepPre y x Γ Ey) where
-  dom v := by
-    by_cases hvy : v = y
-    · subst hvy; simp [A2.keepPre, A2.setE, hy]
-    · simp [A2.keepPre, A2.setE, upd_ne _ _ hvy, A2.moveCtx]
+theorem CtxRel.keepPre {Γ : Ctx} {F V : List Var} (hanch : RootbAnchRS Γ F V) {ys : List Var} {x : Var}
+    (hys : ∀ w ∈ ys, ∃ Ew, Γ w = some Ew ∧ Ew.mode = .own ∧ w ∉ F ∧ w ∈ V ∧ EndOK Γ w) :
+    CtxRel Γ (keepPre ys x Γ) where
+  dom v := by unfold A2.keepPre; split <;> simp
   mode v E1 h := by
-    rcases keepPre_get h with ⟨rfl, rfl⟩ | ⟨_, E0, h0, rfl⟩
-    · exact ⟨Ey, hy, rfl, rfl⟩
+    rcases keepPre_get h with ⟨_, E0, h0, rfl⟩ | ⟨_, E0, h0, rfl⟩
+    · exact ⟨E0, h0, rfl, rfl⟩
     · exact ⟨E0, h0, rfl, rfl⟩
   rootb p Ep hp hm := by
-    have hpy : p ≠ y := fun e => by rw [e, hy] at hp; cases hp; rw [hym] at hm; cases hm
-    have hno := hanch.noRoot hy (by rw [hym]; simp) hyF hyV hend.1 hp hm
+    have hpy : p ∉ ys := fun hw => by
+      obtain ⟨Ew, h1, h2, _⟩ := hys p hw
+      rw [hp] at h1; cases h1; rw [h2] at hm; cases hm
+    have hno : ∀ d ∈ Ep.vdeps, d.root ∉ ys := fun d hd hw => by
+      obtain ⟨Ew, h1, h2, h3, h4, h5⟩ := hys _ hw
+      exact hanch.noRoot h1 (by rw [h2]; simp) h3 h4 h5.1 hp hm d hd rfl
     have hos : Ep.mode.ownSlot = false := by rw [hm]; rfl
-    simp only [A2.keepPre, A2.setE, upd_ne _ _ hpy, A2.moveCtx, hp, Option.map_some, Option.some.injEq]
-    unfold Entry.moveAll
-    rw [rootTo_of_not fun d hd => hno d (by unfold Entry.vdeps; rw [hos]; exact List.mem_append_left _ hd),
-      rootTo_of_not fun d hd => hno d (by unfold Entry.vdeps; exact List.mem_append_right _ hd)]
-  dkeep := DKeep.keepPre hy hend.2.2
+    simp only [A2.keepPre, if_neg hpy, hp, Option.map_some, Option.some.injEq]
+    unfold Entry.moveAllL
+    rw [rootToL_of_not fun d hd => hno d (by unfold Entry.vdeps; rw [hos]; exact List.mem_append_left _ hd),
+      rootToL_of_not fun d hd => hno d (by unfold Entry.vdeps; exact List.mem_append_right _ hd)]
+  dkeep := DKeep.keepPre fun w hw => by obtain ⟨_, _, _, _, _, h5⟩ := hys w hw; exact h5.2.2
 
 /-- **Source typing keeps the borrowed parameters**: every binding stays with
     its mode and type, nothing new is bound, and a borrowed parameter keeps
@@ -321,13 +322,18 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     simp only [Stmt.src, Bool.and_eq_true] at hs
     have h1 := iha hs.1 (hanch.anti (fun v hv => by simp [Stmt.killVars, hv])) hn
     exact h1.trans (ihb hs.2 ((h1.anchRS hanch).anti (fun v hv => by simp [Stmt.killVars, hv])) (StmtT.names hP ha hs.1 hn))
-  | @letk _ Γ Δ F x y z k Ey Ez H hks hx hxF hy hyl hym hyo hyF hyend hyn _ _ _ hH _ he _ ih =>
+  | @letk _ Γ Δ F x y z k Ey Ez H zs hks hx hxF hy hys _ _ hzk hH _ he ih =>
     intro _ hanch hn
-    have hyx : y ≠ x := fun e => by rw [e, hx] at hy; cases hy
-    have hyt : Ey.ty ≠ .int := fun e => by rw [e] at hyo; cases hyo
-    have hnk := hn.keep (tz := Ez.ty) (H := H) hyx hy hx hyl hym hyt hyn hH
+    have hnk := hn.keep (tz := Ez.ty) hx hys.names hH
+    have hys' : ∀ w ∈ y :: zs, ∃ Ew, Γ w = some Ew ∧ Ew.mode = .own ∧ w ∉ F ∧
+        w ∈ (Stmt.letv x (.pair y z) k).killVars ∧ EndOK Γ w := fun w hw => by
+      obtain ⟨Ew, h1, _, h3, _, _, hwF, hend, _⟩ := hys w hw
+      refine ⟨Ew, h1, h3, hwF, ?_, hend⟩
+      rcases List.mem_cons.mp hw with rfl | hw
+      · simp [Stmt.killVars, Rhs.vars]
+      · rw [hzk.mem hw]; simp [Stmt.killVars, Rhs.vars]
     exact CtxRel.bindS (E := keepE Ey Ez.ty H) hanch (by simp [Stmt.killVars]) hx hxF
-      (CtxRel.keepPre hanch hy hym hyF (by simp [Stmt.killVars, Rhs.vars]) hyend) (by simp [keepE])
+      (CtxRel.keepPre hanch hys') (by simp [keepE])
       (by simp [keepE]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnk) he.1
   | @letv _ Γ Γ1 Δ F x r k E hks hx hxF hr _ hpin _ ih =>
     intro _ hanch hn

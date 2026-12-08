@@ -124,10 +124,32 @@ or kills it: a `.replace` of `a` does not hit it (`KeepZ.noHit`).
 `view_kept_in_a_literal_beside_its_moved_owner_and_a_second_view_runs_clean`
 and runs it safe and leak-free.
 
+## Two moved owners (AGORA-1174)
+
+`@ W { a b }`, `b` another owner whose type holds no destructor, moves
+both. `letk` now moves a list of owners `ys = a :: zs`: `KeepZ` gives
+`zs = []` for an integer or a view and `zs = [b]` for an owner (`KeepZ.own`:
+`b ≠ a`, and the literal holds what `b` held). `MoveOK Γ F ys` asks of
+each owner what the one-owner rule asked of `a`: live, owning, no
+destructor, not frozen, `EndOK`, and named by no dependency.
+
+`keepCtx ys w Γ Ea tz H` kills every owner in `ys` and roots every view
+of any of them at `w` (`Dep.moveToL`, `Entry.moveAllL`). `KeepH Γ ys
+(Ea.held ++ H)` covers what the literal holds against every owner at
+once: no dependency reaches a moved owner through a live borrowed
+parameter. The proofs go through a kill context `KillCtx Γ K ys`: `K`
+is `Γ` with the owners dead and each entry either kept or killed with no
+dependency on them (`KillCtx.snoc` adds one owner). The pair's `RhsT`
+builds it (`RhsT.keepPair`), and `MInv.moveKeep` re-roots from it. At
+run time every owner is emptied and its value is a part of `w`'s
+(`MovedInto` over the list). Where a call places the body the list maps
+through the renaming (`RSetup.KeepZ.ren`, `RSetup.AbsOK.keep`).
+`A2/MoveKeepTwoWitness.lean` types the probe
+`two_views_kept_in_a_literal_of_both_their_moved_owners_runs_clean` and
+runs it safe and leak-free.
+
 ## Then
 
-- A literal whose second field is another moved owner, by the same
-  re-root at each moved field.
 - `letd w g (pair …)`, a struct of destructor values: its `DtorSafe`
   and `EndOK` premises.
 - The `sink` callee that hands the value back whole: a "held whole at

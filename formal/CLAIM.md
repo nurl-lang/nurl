@@ -1471,9 +1471,14 @@ Outside A2:
   (`KeepZ`, `KeepH`). The probe
   `view_kept_in_a_literal_beside_its_moved_owner_and_a_second_view_runs_clean`
   is typed, safe and leak-free (`A2.MoveKeepViewWitness.main_safe`,
-  `A2.MoveKeepViewWitness.main_no_leak`). A literal of two moved owners
-  and a struct of destructor values (`letd`) stay outside: there A2's move ends
-  the owner's views (`RhsT.moveOwn`, `PushArg.move`). The same across a call
+  `A2.MoveKeepViewWitness.main_no_leak`). The second field may also be
+  another moved owner, `@ W { a b }`: `letk` moves the list of owners
+  `a :: zs` (`MoveOK`) and roots the views of each at the literal. The
+  probe `two_views_kept_in_a_literal_of_both_their_moved_owners_runs_clean`
+  is typed, safe and leak-free (`A2.MoveKeepTwoWitness.main_safe`,
+  `A2.MoveKeepTwoWitness.main_no_leak`). A struct of destructor values
+  (`letd`) stays outside: there A2's move ends the owner's views
+  (`RhsT.moveOwn`, `PushArg.move`). The same across a call
   that takes the owner by `sink` and holds it whole and untouched at one
   place in its result on every return: a core library constructor
   (`arc_new`, `rc_new`, `box_new`, …) by its declared summary, or a

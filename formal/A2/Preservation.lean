@@ -3238,45 +3238,48 @@ theorem Keep.reshape {Γ0 Γ Γ' : Ctx} {s s' : Stmt} (hk : Keep Γ0 Γ s s') (h
 /-- AGORA-1173: the context `letk` binds has the shape of the one the
     move-and-kill typing would (`RhsT.pair`): the kill changes no borrowed
     parameter (`hrb`), and no `letd` owner views `y` in memory (`DbindSafe`). -/
-theorem SameShape.keep {Γ : Ctx} {y x : Var} {Ey : Entry} {tz : Ty} {H : List Dep} (hy : Γ y = some Ey) (hyx : y ≠ x)
-    (hds : DbindSafe Γ y) (hrl : ∀ p E, Γ p = some E → E.mode = .rootb → E.live = true)
-    (hrb : ∀ p Ep, Γ p = some Ep → Ep.mode = .rootb →
-      (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) p = some Ep) :
-    SameShape (setE (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) x
-      (keepE Ey tz H)) (keepCtx y x Γ Ey tz H) := by
-  have hkE : ∀ E0 : Entry, (killE .replace false y E0).ty = E0.ty ∧ (killE .replace false y E0).mode = E0.mode ∧
-      (killE .replace false y E0).path = E0.path ∧ (killE .replace false y E0).held = E0.held ∧
-      (killE .replace false y E0).dbind = E0.dbind := by
-    intro E0; unfold killE; split <;> simp
-  have hkv : ∀ E0 : Entry, (killE .replace false y E0).vdeps = E0.vdeps := fun E0 => by
-    simp only [Entry.vdeps, (hkE E0).2.1, (hkE E0).2.2.1, (hkE E0).2.2.2.1]
+theorem SameShape.keep {Γ K : Ctx} {ys : List Var} {x : Var} {Ey : Entry} {tz : Ty} {H : List Dep}
+    (hK : KillCtx Γ K ys) (hxy : x ∉ ys)
+    (hds : ∀ w ∈ ys, DbindSafe Γ w) (hrl : ∀ p E, Γ p = some E → E.mode = .rootb → E.live = true)
+    (hrb : ∀ p Ep, Γ p = some Ep → Ep.mode = .rootb → K p = some Ep) :
+    SameShape (setE K x (keepE Ey tz H)) (keepCtx ys x Γ Ey tz H) := by
+  have hkE : ∀ E0 E : Entry, KilledFrom ys E0 E → E.ty = E0.ty ∧ E.mode = E0.mode ∧
+      E.dbind = E0.dbind ∧ E.vdeps = E0.vdeps := by
+    intro E0 E h; rcases h.1 with rfl | ⟨rfl, _⟩ <;> exact ⟨rfl, rfl, rfl, rfl⟩
   refine ⟨fun v E' hv => ?_, fun v E hv => ?_⟩
-  · rcases keepCtx_get hyx hv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩
+  · rcases keepCtx_get hv with ⟨rfl, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩
     · exact ⟨_, by simp [setE], rfl, rfl, rfl, fun _ => rfl, fun _ _ _ d hd _ => hd⟩
-    · exact ⟨_, by simp [setE, upd_ne _ _ hyx], rfl, rfl, rfl, fun _ => rfl, fun _ _ _ d hd _ => hd⟩
-    · refine ⟨killE .replace false y E0, by simp [setE, upd_ne _ _ hvx, upd_ne _ _ hvy, A2.kill, h0],
-        (hkE E0).2.1.symm, (hkE E0).1.symm, (hkE E0).2.2.2.2.symm, fun hm => ?_, fun hd hos hn d hd' hnm => ?_⟩
-      · rw [(hkE E0).2.1] at hm
-        have h1 := hrb v E0 h0 hm
-        simp only [setE, upd_ne _ _ hvy, A2.kill, h0, Option.map_some, Option.some.injEq] at h1
-        rw [h1]
-        have hnd := killE_replace_live (y := y) (E := E0) (by rw [h1]; exact hrl v E0 h0 hm) (Or.inr hm)
-        unfold Entry.moveAll
-        rw [rootTo_of_not fun d hd => hnd d (by simp [Entry.vdeps, hm, Mode.ownSlot, hd]),
-          rootTo_of_not fun d hd => hnd d (by simp [Entry.vdeps, hd])]
-      · rw [hkv]
-        rw [Entry.moveAll_vdeps] at hd'
-        rcases rootTo_mem_cases hd' with ⟨h, _⟩ | ⟨_, hnm', hdy⟩
+    · obtain ⟨Ew, h1, h2⟩ := hK.dead v hvy
+      rw [h0] at h1; cases h1
+      exact ⟨_, by simp [setE, upd_ne _ _ hvx, h2], rfl, rfl, rfl, fun _ => rfl, fun _ _ _ d hd _ => hd⟩
+    · rcases hK.rest v hvy with ⟨h1, _⟩ | ⟨E1, E, h1, h2, hkf⟩
+      · rw [h0] at h1; cases h1
+      rw [h0] at h1; cases h1
+      obtain ⟨hty, hmo, hdb, hvd⟩ := hkE _ _ hkf
+      refine ⟨E, by simp [setE, upd_ne _ _ hvx, h2], hmo.symm, hty.symm, hdb.symm, fun hm => ?_,
+        fun hd hos hn d hd' hnm => ?_⟩
+      · rw [hmo] at hm
+        have h3 := hrb v E0 h0 hm
+        rw [h2] at h3; cases h3
+        have hnd := hkf.2 (hrl v _ h0 hm) (Or.inr hm)
+        unfold Entry.moveAllL
+        rw [rootToL_of_not fun d hd => hnd d (by simp [Entry.vdeps, hm, Mode.ownSlot, hd]),
+          rootToL_of_not fun d hd => hnd d (by simp [Entry.vdeps, hd])]
+      · rw [hvd]
+        rw [Entry.moveAllL_vdeps] at hd'
+        rcases rootToL_mem_cases hd' with ⟨h, _⟩ | ⟨_, hnm', w, hw, hdy⟩
         · exact h
-        · rw [(hkE E0).2.2.2.2] at hd; rw [(hkE E0).2.1] at hos; rw [(hkE E0).1, (hkE E0).2.1] at hn
-          exact absurd rfl (hds v E0 h0 hd hos hn _ hdy hnm')
+        · rw [hdb] at hd; rw [hmo] at hos; rw [hty, hmo] at hn
+          exact absurd rfl (hds w hw v E0 h0 hd hos hn _ hdy hnm')
   · by_cases hvx : v = x
     · subst hvx; exact ⟨_, keepCtx_x⟩
-    by_cases hvy : v = y
-    · subst hvy; exact ⟨_, keepCtx_y hyx⟩
-    · simp only [setE, upd_ne _ _ hvx, upd_ne _ _ hvy, A2.kill] at hv
-      obtain ⟨E0, h0, _⟩ := Option.map_eq_some_iff.mp hv
-      exact ⟨E0.moveAll y x, by rw [keepCtx_ne hvx hvy, h0]; rfl⟩
+    by_cases hvy : v ∈ ys
+    · obtain ⟨Ew, h1, _⟩ := hK.dead v hvy
+      exact ⟨_, by rw [keepCtx_mem hvx hvy, h1]; rfl⟩
+    · simp only [setE, upd_ne _ _ hvx] at hv
+      rcases hK.rest v hvy with ⟨_, h2⟩ | ⟨E0, _, h0, _⟩
+      · rw [h2] at hv; cases hv
+      · exact ⟨E0.moveAllL ys x, by rw [keepCtx_ne hvx hvy, h0]; rfl⟩
 
 /-- The `letv` step's invariant, kept facts and frame clause in the context
     the right-hand side's typing gives, whatever the body is typed in
@@ -3435,24 +3438,24 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       obtain ⟨hnrb, hinv, hnv, hkeep, hfz, hZ⟩ := pres_letv_core hsrc hx hxF hr hi hmx he Z hz
       exact ⟨_, StmtT.scope ⟨r.bindE x E, by simp [setE], hnrb⟩ hxF hs hpx, hinv, hnv, hkeep, hfz, Z, hZ,
         ZKeep.refl _ _⟩
-  | @letk ξ Γ Δ F x y z k Ey Ez H hsrc hx hxF hy hyl hym hyo hyF hyend hyn hzz hzl hzk hH hs hpx _ =>
+  | @letk ξ Γ Δ F x y z k Ey Ez H zs hsrc hx hxF hy hys hzz hzl hzk hH hs hpx _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
     | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
     | letv hmx he =>
-      have hzy : z ≠ y := hzk.ne hy hym hzz
-      have hyx : y ≠ x := fun h => by rw [h, hx] at hy; cases hy
-      have hr := RhsT.keepPair (F := F) hy hyl hym hyo hyF hyend.1 hyend.2.1 hzz hzl hzk hzy
+      obtain ⟨K, hr, hK⟩ := RhsT.keepPair (F := F) hy hys hzz hzl hzk hH
       obtain ⟨_, hinv, hnv, hkeep, hfz, hZ⟩ := pres_letv_core hsrc hx hxF hr hi hmx he Z hz
       have hanch := hi.leafAnch rfl
       have hanchS := hi.leafAnchS rfl
       have hno : ∀ w ∈ (Rhs.pair y z).vars, w ∉ F → NoHeld Γ w :=
         fun w hw hwF => NoHeld.of_anchS hanchS (by simp [Stmt.killVars, hw]) hwF
-      have hmk := MInv.keepStep hi.toMInv hanch hno hy hyl hym hyo hyF hyend.1 hyend.2.1 hyn hzz hzl hzk hH hx
+      have hmk := MInv.keepStep hi.toMInv hanch hno hy hys hzz hzl hzk hH hx
         (hi.nvS x (by simp [Stmt.vars])) he
       obtain ⟨post, _⟩ := rhs_pres hi.toMInv hanch hr he hno
-      have hsh := SameShape.keep (tz := Ez.ty) (H := H) hy hyx hyend.2.2 hi.rootbLive post.rel.rootb
-      exact ⟨keepCtx y x Γ Ey Ez.ty H, StmtT.scope ⟨keepE Ey Ez.ty H, keepCtx_x, by simp [keepE]⟩ hxF hs hpx,
+      have hsh := SameShape.keep (tz := Ez.ty) (H := H) (Ey := Ey) hK (hys.owners.not_mem hx)
+        (fun w hw => by obtain ⟨_, _, _, _, _, _, _, hend, _⟩ := hys w hw; exact hend.2.2)
+        hi.rootbLive post.rel.rootb
+      exact ⟨keepCtx (y :: zs) x Γ Ey Ez.ty H, StmtT.scope ⟨keepE Ey Ez.ty H, keepCtx_x, by simp [keepE]⟩ hxF hs hpx,
         hinv.reshape hmk hsh, hnv, hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _⟩
   | @withLock ξ Γ Δ F a x k Ea t hsrc hx hxF ha hla hta hs hpx _ _ hlive _ =>
     intro m m' s' hcd hi hst Z hz
