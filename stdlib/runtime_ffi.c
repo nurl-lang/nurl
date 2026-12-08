@@ -911,6 +911,7 @@ long long nurl_proc_spawn_write(long long h, const char *buf, long long n) {
 void nurl_proc_spawn_close_stdin(long long h) { (void)h; }
 const char* nurl_proc_spawn_read_line(long long h, long long t) { (void)h; (void)t; return ""; }
 long long nurl_proc_spawn_wait(long long h) { (void)h; return -1; }
+long long nurl_proc_spawn_try_wait(long long h) { (void)h; return -1; }
 long long nurl_proc_spawn_kill(long long h, long long sig) { (void)h; (void)sig; return -1; }
 
 #elif defined(_WIN32) && !defined(__wasi__)
@@ -1305,6 +1306,31 @@ long long nurl_proc_spawn_wait(long long h) {
     return c->exit_code;
 }
 
+/* proc_wait's question without the wait: the exit code once the child
+ * has ended (reaped now, or by an earlier wait), -1 while it runs or when
+ * it cannot be asked. -1 is no exit code: GetExitCodeProcess gives a
+ * DWORD, which is never negative. */
+long long nurl_proc_spawn_try_wait(long long h) {
+    NurlProcChild *c = (NurlProcChild*)(uintptr_t)h;
+    if (!c) return -1;
+    if (c->waited) return c->exit_code;
+    if (!c->h_proc) return -1;
+    DWORD w = WaitForSingleObject(c->h_proc, 0);
+    if (w == WAIT_TIMEOUT) return -1;
+    if (w != WAIT_OBJECT_0) {
+        c->last_io_err = (long long)GetLastError();
+        return -1;
+    }
+    DWORD ec = 0;
+    if (!GetExitCodeProcess(c->h_proc, &ec)) {
+        c->last_io_err = (long long)GetLastError();
+        return -1;
+    }
+    c->exit_code = (long long)ec;
+    c->waited    = 1;
+    return c->exit_code;
+}
+
 /* Windows has no signals. TerminateProcess is the only lever, and the
  * observable half of `kill` is the status a later `proc_wait` reports —
  * so the child is terminated with the code POSIX would report for that
@@ -1365,6 +1391,7 @@ long long nurl_proc_spawn_write(long long h, const char *buf, long long n) {
 void nurl_proc_spawn_close_stdin(long long h) { (void)h; }
 const char* nurl_proc_spawn_read_line(long long h, long long t) { (void)h; (void)t; return ""; }
 long long nurl_proc_spawn_wait(long long h) { (void)h; return -1; }
+long long nurl_proc_spawn_try_wait(long long h) { (void)h; return -1; }
 long long nurl_proc_spawn_kill(long long h, long long sig) { (void)h; (void)sig; return -1; }
 #endif
 

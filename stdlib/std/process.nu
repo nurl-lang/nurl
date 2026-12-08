@@ -1399,11 +1399,14 @@ raw : ProcChildImpl {
 // Whether the child has ended, without waiting: its exit code (as
 // proc_wait gives it) once it has — reaped now, or by an earlier wait —
 // and None while it runs. A child that exited is seen here before a read
-// meets its closed pipe (proc_eof is only what the last read found). On
-// Win32 / WASI it is None: the runtime's child has no such question.
+// meets its closed pipe (proc_eof is only what the last read found).
+// POSIX asks waitpid (WNOHANG), Win32 the process handle (a wait of 0 ms);
+// on WASI, which starts no program, it is None.
 @ proc_try_wait ProcChild p → ?i {
     ? != ( posix_const `O_NONBLOCK` ) -1 { ^ ( __proc_try_wait_posix ( __proc_st p ) ) } {}
-    ^ @ ?i { F }
+    : i ec ( nurl_proc_spawn_try_wait ( __proc_raw p ) )
+    ? < ec 0 { ^ @ ?i { F } } {}
+    ^ @ ?i { T ec }
 }
 
 @ __proc_try_wait_posix * ProcChildImpl c → ?i {

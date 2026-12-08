@@ -33,8 +33,10 @@
   control character, C1 control or bidi override in it escaped
   (`\u001b`); `mcp_entry_line` escapes them too. `mcp_conn_alive` asks
   the system whether a program has ended (`proc_try_wait`, new in
-  `stdlib/std/process.nu`: a waitpid that does not wait), so one that
-  exited between two calls is started again before the next is sent.
+  `stdlib/std/process.nu`: a waitpid that does not wait on POSIX, a wait
+  of 0 ms on the process handle on Windows — the new runtime function
+  `nurl_proc_spawn_try_wait`), so one that exited between two calls is
+  started again before the next is sent.
   `stdlib/ext/http.nu` gains `http_stream_open_opts` (a streamed request
   with timeouts and limits). The HTTP client (`stdlib/ext/http_pure.nu`)
   sends a header blob only when it is header lines — each `Name: value`,
