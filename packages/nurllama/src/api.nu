@@ -426,6 +426,11 @@ $ `deps/hub/src/hub.nu`
                     ( string_push_int dm / ( llm_dev_bytes m ) 1048576 )
                     ( string_push_str dm ` MiB on the device, context ` )
                     ( string_push_int dm ( llm_n_ctx m ) )
+                    // (a MoE streaming its routed experts: how many stay up)
+                    ? > ( llm_expert_slots m ) 0 {
+                        ( string_push_str dm `, experts ` ) ( string_push_int dm ( llm_expert_slots m ) )
+                        ( string_push_str dm `/` ) ( string_push_int dm ( llm_expert_count m ) ) ( string_push_str dm ` on the device` )
+                    } {}
                     ( weblog ( string_data dm ) )
                     ? & ( llm_mtp_on m ) > ( string_len mtpf ) 0 {
                         : String mm ( string_from `drafts with the MTP file ` )

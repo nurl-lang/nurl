@@ -44,7 +44,10 @@
 // `qwen35` (Qwen3.5, Qwen3.8) is a hybrid: Gated DeltaNet layers with a
 // recurrent state and a causal conv, and every fourth layer gated full
 // attention with a partial rotary (__lm_q35_mix, kernels.nu's lk_ssm_conv
-// / lk_deltanet / lk_gnorm).
+// / lk_deltanet / lk_gnorm). `qwen35moe` (Qwen3.5/3.6-35B-A3B and the
+// larger MoE ones) is that hybrid with a MoE block in place of the dense
+// FFN: softmax-routed experts beside a sigmoid-gated shared expert
+// (__lm_q35_moe), its MTP block likewise.
 // `glm-dsa` (GLM-5.x) is MLA attention, run absorbed (__lm_mla_mix: every
 // head attends one shared [latent | rope] cache row), DeepSeek sparse
 // attention (the lightning indexer's top-k selection) and the llada2 MoE.
@@ -959,6 +962,13 @@ $ `stdlib/core/slice.nu`
 : i LM_CHUNK 512
 // the most drafts a speculative step verifies (llm_eval_argmax rows - 1)
 : i LM_MTP_MAX 3
+// "As large as the device holds" (--ctx max) for a MoE whose routed experts
+// do not all stay up beside LM_CTX_MIN positions: the context is sized
+// first, up to LM_XC_CTX positions (or the model's own), and the expert
+// cache takes what is left — at least a token's experts in every MoE layer
+// (n_expert_used of each), else the context gives down to LM_CTX_MIN.
+: i LM_XC_CTX 32768
+: i LM_CTX_MIN 4096
 
 // A fresh device block of `bytes` (whole f32 words), counted; none — and
 // `alloc_failed` set — when the device is out of memory. (A failure here
@@ -1664,7 +1674,9 @@ $ `stdlib/core/slice.nu`
 //                   ssm_norm
 // and in both, post_attention_norm — here the FFN's input norm, not
 // gemma3's norm of the attention OUTPUT that shares its name — and a dense
-// SwiGLU FFN.
+// SwiGLU FFN, or qwen35moe's MoE block: ffn_gate_inp (the router),
+// ffn_gate_inp_shexp (the shared expert's gate) and ffn_{gate,up,down}_shexp
+// (the routed experts' stacks load later: __lm_experts).
 // A layer block loaded past layer L - 1 taken back (an optional MTP block
 // that did not load whole): every per-layer vector back to L entries, so
 // what it allocated is released.
@@ -1701,6 +1713,10 @@ $ `stdlib/core/slice.nu`
     : b _w16 ( vec_truncate [LmW] . m wq L )
     : b _w17 ( vec_truncate [LmW] . m w_up L )
     : b _w18 ( vec_truncate [LmW] . m wv L )
+    // (qwen35moe's MoE block)
+    : b _w19 ( vec_truncate [LmW] . m shexp_gi L )
+    : b _x0 ( vec_truncate [f] . m exp_bias * L . m n_expert )
+    : b _x1 ( vec_truncate [f] . m exp_scale * L . m n_expert )
 }
 
 @ __lm_q35_layer inout LlmImpl m Gguf gg i L → b {
@@ -1736,6 +1752,30 @@ $ `stdlib/core/slice.nu`
     ( vec_push [GkBuf] . m post_attn_norm ( gk_buf_none GK_F32 ) )
     ( vec_push [GkBuf] . m post_ffn_norm ( gk_buf_none GK_F32 ) )
     ? ( __lm_putf ( __lm_upload_layer_f m gg L `post_attention_norm.weight` ) . m ffn_norm ) {} { = ok F }
+    ? > . m n_expert 0 {
+        // qwen35moe: the MoE block — the router, a shared expert behind
+        // its own sigmoid gate; the routed experts go up with the others'
+        // (__lm_experts; the MTP block's whole, __lm_xp_whole)
+        ( vec_push [LmW] . m w_down ( __lm_w_none ) )
+        ( vec_push [LmW] . m w_gate ( __lm_w_none ) )
+        ( vec_push [LmW] . m w_up ( __lm_w_none ) )
+        ? ( __lm_put ( __lm_upload_layer m gg L `ffn_gate_inp.weight` ) . m gate_inp ) {} { = ok F }
+        ? ( __lm_put ( __lm_upload_layer m gg L `ffn_gate_inp_shexp.weight` ) . m shexp_gi ) {} { = ok F }
+        ? ( __lm_put ( __lm_upload_layer m gg L `ffn_gate_shexp.weight` ) . m gate_shexp ) {} { = ok F }
+        ? ( __lm_put ( __lm_upload_layer m gg L `ffn_up_shexp.weight` ) . m up_shexp ) {} { = ok F }
+        ? ( __lm_put ( __lm_upload_layer m gg L `ffn_down_shexp.weight` ) . m down_shexp ) {} { = ok F }
+        ( vec_push [LmW] . m gate_exps ( __lm_w_none ) )
+        ( vec_push [LmW] . m up_exps ( __lm_w_none ) )
+        ( vec_push [LmW] . m down_exps ( __lm_w_none ) )
+        // (its row of the all-layers router bias and expert scales: none)
+        : ~ i e 0
+        ~ < e . m n_expert {
+            ( vec_push [f] . m exp_bias 0.0 )
+            ( vec_push [f] . m exp_scale 1.0 )
+            = e + e 1
+        }
+        ^ ok
+    } {}
     ? ( __lm_put ( __lm_upload_layer m gg L `ffn_down.weight` ) . m w_down ) {} { = ok F }
     ? ( __lm_put ( __lm_upload_layer m gg L `ffn_gate.weight` ) . m w_gate ) {} { = ok F }
     ? ( __lm_put ( __lm_upload_layer m gg L `ffn_up.weight` ) . m w_up ) {} { = ok F }
@@ -2354,7 +2394,10 @@ $ `stdlib/core/slice.nu`
     : b is_phi3 != 0 ( nurl_str_eq arch `phi3` )
     : b is_llada2 != 0 ( nurl_str_eq arch `llada2` )
     : b is_qwen3 != 0 ( nurl_str_eq arch `qwen3` )
-    : b is_q35 != 0 ( nurl_str_eq arch `qwen35` )
+    // (qwen35moe is the qwen35 hybrid with a MoE block for its FFN: every
+    // qwen35 path takes it, and the MoE one besides)
+    : b is_q35m != 0 ( nurl_str_eq arch `qwen35moe` )
+    : b is_q35 | != 0 ( nurl_str_eq arch `qwen35` ) is_q35m
     : b is_glm != 0 ( nurl_str_eq arch `glm-dsa` )
     : b is_gemma4 != 0 ( nurl_str_eq arch `gemma4` )
     : b is_q4 != 0 ( nurl_str_eq arch `qwen4exp` )
@@ -2365,7 +2408,7 @@ $ `stdlib/core/slice.nu`
         // printing freed bytes.
         : String msg ( string_from `nurllama: unsupported architecture '` )
         ( string_push_str msg arch )
-        ( string_push_str msg `' (supported: llama, qwen2, qwen3, qwen35, qwen4exp, gemma3, gemma4, phi3, llada2, glm-dsa)` )
+        ( string_push_str msg `' (supported: llama, qwen2, qwen3, qwen35, qwen35moe, qwen4exp, gemma3, gemma4, phi3, llada2, glm-dsa)` )
         ^ @ !Llm String { F msg }
     }
 
@@ -2391,9 +2434,12 @@ $ `stdlib/core/slice.nu`
     = . m n_ff ( __lm_kv_i gg arch `feed_forward_length` 0 )
     = . m eps ( __lm_kv_f gg arch `attention.layer_norm_rms_epsilon` 0.00001 )
     = . m rope_base ( __lm_kv_f gg arch `rope.freq_base` 10000.0 )
-    // (qwen4exp has no dense FFN: the scratch its shared expert runs in is
-    // that wide)
-    ? & is_q4 < . m n_ff 1 { = . m n_ff ( __lm_kv_i gg arch `expert_shared_feed_forward_length` 0 ) } {}
+    // (qwen4exp and qwen35moe have no dense FFN: the scratch their shared
+    // expert runs in is that wide)
+    ? | is_q4 is_q35m {
+        : i shf0 ( __lm_kv_i gg arch `expert_shared_feed_forward_length` 0 )
+        ? < . m n_ff shf0 { = . m n_ff shf0 } {}
+    } {}
     ? | | | < . m n_embd 1 < . m n_layer 1 < . m n_head 1 < . m n_ff 1 {
         ^ ( __lm_err `nurllama: model is missing llama.* hyperparameters` )
     } {}
@@ -2450,6 +2496,17 @@ $ `stdlib/core/slice.nu`
         ? != 0 % . m ssm_nv . m ssm_nk {
             ^ ( __lm_err `nurllama: qwen35 model has a value head count that is not a multiple of its key head count` )
         } {}
+        // (a file may list which layers are recurrent, as newer converters
+        // write it: the layers run here are the full_every pattern's, so a
+        // list that says otherwise is a model this does not run)
+        : ~ i Lr 0
+        ~ < Lr . m n_layer {
+            : i rec ( __lm_kv_at gg arch `attention.recurrent_layers` Lr -1 )
+            ? & >= rec 0 != == rec 0 == 0 % + Lr 1 . m full_every {
+                ^ ( __lm_err `nurllama: qwen35 model's recurrent layers are not every layer but each full_attention_interval-th` )
+            } {}
+            = Lr + Lr 1
+        }
     } {}
 
     // ── the llada2 shape ────────────────────────────────────────────────
@@ -2474,8 +2531,24 @@ $ `stdlib/core/slice.nu`
     = . m route_scale ( __lm_kv_f gg arch `expert_weights_scale` 1.0 )
     = . m weights_norm ? != 0 ( __lm_kv_i gg arch `expert_weights_norm` 1 ) T F
     = . m first_dense ( __lm_kv_i gg arch `leading_dense_block_count` ? is_llada2 1 0 )
-    ? & | is_llada2 is_glm | | < . m n_expert 1 < . m n_expert_used 1 < . m moe_ff 1 {
+    ? & | | is_llada2 is_glm is_q35m | | < . m n_expert 1 < . m n_expert_used 1 < . m moe_ff 1 {
         ^ ( __lm_err `nurllama: MoE model is missing its expert hyperparameters` )
+    } {}
+    // (the router's bounds — any number of experts, kernels.nu's
+    // lk_moe_route: at most 32 a token, 64 groups)
+    ? & > . m n_expert 0 | > . m n_expert_used 32 > . m n_group 64 {
+        ^ ( __lm_err `nurllama: MoE model routes more than 32 experts a token, or has more than 64 expert groups` )
+    } {}
+    // qwen35moe's router, as llama.cpp's build_moe_ffn runs it for this
+    // architecture whatever the file states: the softmax over every
+    // expert's logit, the top n_expert_used, their weights renormalised
+    // to sum to one, unscaled (gating, below)
+    ? is_q35m {
+        = . m route_scale 1.0
+        = . m weights_norm T
+        ? | < . m shexp_ff 1 > . m shexp_ff . m n_ff {
+            ^ ( __lm_err `nurllama: qwen35moe model is missing its shared expert's width` )
+        } {}
     } {}
 
     // ── the glm-dsa shape (GLM-5.x) ─────────────────────────────────────
@@ -3023,6 +3096,14 @@ $ `stdlib/core/slice.nu`
             : i db0 . m dev_bytes
             : ~ b mok ( __lm_putf ( __lm_upload_layer_f m gg ML `attn_norm.weight` ) . m attn_norm )
             = mok & mok ( __lm_q35_layer m gg ML )
+            // (qwen35moe: its routed experts up whole, whatever the main
+            // layers' do — the expert cache holds those alone — laid out
+            // as theirs are: experts xp_rstride rows apart)
+            ? & mok > . m n_expert 0 {
+                : b mfz >= ( gguf_find_tensor gg ( string_data ( __lm_tname ML `ffn_gate_up_exps.weight` ) ) ) 0
+                : b fz0 >= ( gguf_find_tensor gg ( string_data ( __lm_tname 0 `ffn_gate_up_exps.weight` ) ) ) 0
+                = mok & == mfz fz0 ( __lm_xp_whole m gg ML mfz )
+            } {}
             = . m mtp_eh ( __lm_upload_layer m gg ML `nextn.eh_proj.weight` )
             = . m mtp_enorm ( __lm_upload_layer_f m gg ML `nextn.enorm.weight` )
             = . m mtp_hnorm ( __lm_upload_layer_f m gg ML `nextn.hnorm.weight` )
@@ -3059,9 +3140,10 @@ $ `stdlib/core/slice.nu`
         } {}
         ? mwant { ( __lm_q4_mtp_load m gg ( string_data mtpf ) ) } {}
     } {}
-    // gemma4 and qwen4exp gate their experts by a softmax over the router's
-    // logits (HF Qwen4ExpTextTopKRouter: softmax, top-k, renormalised)
-    = . m gating ? | is_gemma4 is_q4 1 0
+    // gemma4, qwen4exp and qwen35moe gate their experts by a softmax over
+    // the router's logits (HF Qwen4ExpTextTopKRouter: softmax, top-k,
+    // renormalised)
+    = . m gating ? | | is_gemma4 is_q4 is_q35m 1 0
     // The mapping stays open for the model's lifetime — the embedding
     // rows are dequantised straight out of it per step (see llm_eval).
     // The model's last owner unmaps it.
@@ -3125,6 +3207,12 @@ $ `stdlib/core/slice.nu`
         : ~ i free0 0
         : ~ i per0 0
         : ~ i res0 0
+        // (one device's MoE whose experts may go through the cache: the
+        // cache's bytes for a token's experts in every MoE layer, and for
+        // the fewest a token needs, n_expert_used)
+        : ~ b xel F
+        : ~ i xws 0
+        : ~ i xhard 0
         // (each device's bytes a position, what it keeps besides, its free
         // memory, and its GPU)
         : ~ ( Vec i ) dpp ( vec_new [i] )
@@ -3201,6 +3289,15 @@ $ `stdlib/core/slice.nu`
                             = xpb ( __lm_xc_bytes m x xn )
                             = xcache T
                         } {}
+                        // (no cache size asked for, one device: what
+                        // __lm_experts streams them through when they do
+                        // not fit whole)
+                        ? & & ! ( __lm_split m ) == xslots 0 == xmib 0 {
+                            : i ws * . m n_expert_used - . m n_layer . m first_dense
+                            = xel T
+                            = xws ( __lm_xc_bytes m x ? > ws xall xall ws )
+                            = xhard ( __lm_xc_bytes m x . m n_expert_used )
+                        } {}
                     }
                     F _ → {}
                 }
@@ -3217,9 +3314,9 @@ $ `stdlib/core/slice.nu`
             } {}
             ( vec_push [i] dpp per_pos )
             ( vec_push [i] dres + reserve xpb )
-            ( vec_push [i] dfree ( gk_mem_free . m kit ) )
+            ( vec_push [i] dfree ( __lm_mem_free m ) )
             ( vec_push [i] dphys . ( gk_gpu . m kit ) dev )
-            ? == cd 0 { = free0 ( gk_mem_free . m kit ) = per0 per_pos = res0 reserve } {}
+            ? == cd 0 { = free0 ( __lm_mem_free m ) = per0 per_pos = res0 reserve } {}
             = cd + cd 1
         }
         // the context each GPU holds: devices on one GPU (--gpus 0,0) draw
@@ -3249,6 +3346,41 @@ $ `stdlib/core/slice.nu`
             = cd + cd 1
         }
         ( __lm_dev_use m 0 )
+        // a MoE whose routed experts, whole, leave less than LM_CTX_MIN
+        // positions: they go through the expert cache (__lm_experts), and
+        // the cache is what gives — the context first, up to LM_XC_CTX, then
+        // the cache what is left (not the other way round: the experts took
+        // the memory and left the context its 256-position floor, too short
+        // for a chat's system prompt)
+        : i cmin ? < . m n_ctx LM_CTX_MIN . m n_ctx LM_CTX_MIN
+        ? & & xel == ndc 1 < fit cmin {
+            : i base - free0 res0
+            : i cws ( __lm_xc_ctx base per0 xws )
+            : ~ i c ? < cws LM_XC_CTX cws LM_XC_CTX
+            ? > c . m n_ctx { = c . m n_ctx } {}
+            // (not room for a token's experts in every layer beside
+            // LM_CTX_MIN: the fewest a token needs)
+            ? < c cmin {
+                : i chd ( __lm_xc_ctx base per0 xhard )
+                = c ? < chd cmin chd cmin
+            } {}
+            ? < c cmin {
+                : String em ( string_from `nurllama: the device does not hold this model's weights, a context of ` )
+                ( string_push_int em cmin )
+                ( string_push_str em ` positions and the fewest routed experts a token needs (` )
+                ( string_push_int em / xhard 1048576 )
+                ( string_push_str em ` MiB) — free device memory, use a smaller quantisation, or split it across devices (--gpus)` )
+                ^ ( __lm_err ( string_data em ) )
+            } {}
+            ? ( __lm_verbose ) {
+                : String xm ( string_from `[nurllama] the routed experts, whole, leave the context ` )
+                ( string_push_int xm ? < fit 0 0 fit )
+                ( string_push_str xm ` positions: the expert cache takes what is left beside ` )
+                ( string_push_int xm c )
+                ( nurl_eprintln ( string_data xm ) )
+            } {}
+            = fit c
+        } {}
         = fit * / fit 256 256
         ? < fit 256 { = fit 256 } {}
         ? < fit . m n_ctx { = . m n_ctx fit } {}
@@ -3256,7 +3388,7 @@ $ `stdlib/core/slice.nu`
         : i reserve res0
         ? ( __lm_verbose ) {
             : String fm ( string_from `[nurllama] free ` )
-            ( string_push_int fm / ( gk_mem_free . m kit ) 1048576 ) ( string_push_str fm ` MiB, reserve ` ) ( string_push_int fm / reserve 1048576 )
+            ( string_push_int fm / ( __lm_mem_free m ) 1048576 ) ( string_push_str fm ` MiB, reserve ` ) ( string_push_int fm / reserve 1048576 )
             ( string_push_str fm ` MiB, ` ) ( string_push_int fm per_pos ) ( string_push_str fm ` B a position` )
             ( nurl_eprintln ( string_data fm ) )
             : String cm ( string_from `[nurllama] context: ` )
@@ -3575,7 +3707,8 @@ $ `stdlib/core/slice.nu`
         = . m moe_up ( __lm_scratch m * nasn . m moe_ff )
         = . m moe_downb ( __lm_scratch m * nasn . m n_embd )
         // upload all layers' expert bias (f32) for the on-device router
-        : i nbias * . m n_layer . m n_expert
+        // (the MTP block's row too: it routes as layer mtp_L)
+        : i nbias * + . m n_layer ? >= . m mtp_L 0 1 0 . m n_expert
         : ( Vec u ) bb ( vec_new [u] )
         : ~ i bi 0
         ~ < bi nbias {
@@ -3677,12 +3810,28 @@ $ `stdlib/core/slice.nu`
     ^ r
 }
 
+// The routed experts the expert cache holds on the device, and how many
+// there are (MoE layers × experts); 0 slots when they are up whole (or the
+// model has none).
+@ llm_expert_slots Llm h → i {
+    : ~ i r 0
+    ( __lm_with h \ inout LlmImpl m → v { = r ? . . m xc on . . m xc slots 0 } )
+    ^ r
+}
+
+@ llm_expert_count Llm h → i {
+    : ~ i r 0
+    ( __lm_with h \ inout LlmImpl m → v { = r ? > . m n_expert 0 * - . m n_layer . m first_dense . m n_expert 0 } )
+    ^ r
+}
+
 // Does the model read images (a Qwen-VL language model: M-RoPE's sections)?
 // T when the model whose metadata is `gg` reads image rows (M-RoPE's
-// sections given: qwen35, qwen4exp) — llm_media_ok before it is loaded.
+// sections given: qwen35, qwen35moe, qwen4exp) — llm_media_ok before it
+// is loaded.
 @ llm_meta_media_ok Gguf gg → b {
     : s arch ( gguf_kv_str_or gg `general.architecture` `` )
-    ? | != 0 ( nurl_str_eq arch `qwen35` ) != 0 ( nurl_str_eq arch `qwen4exp` ) {} { ^ F }
+    ? | | != 0 ( nurl_str_eq arch `qwen35` ) != 0 ( nurl_str_eq arch `qwen35moe` ) != 0 ( nurl_str_eq arch `qwen4exp` ) {} { ^ F }
     : String sk ( __lm_key arch `rope.dimension_sections` )
     : i ski ( gguf_find_kv gg ( string_data sk ) )
     ? < ski 0 { ^ F } {}
@@ -3993,6 +4142,19 @@ $ `stdlib/core/slice.nu`
     ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) }
 }
 
+// The device memory free for the model: the device's, or — under
+// NURLLAMA_DEVICE_MIB (tests: a smaller device on a large one) — what that
+// many MiB leave beside what the model holds, whichever is less.
+@ __lm_mem_free inout LlmImpl m → i {
+    : i fr ( gk_mem_free . m kit )
+    : i cap ( __lm_env_int `NURLLAMA_DEVICE_MIB` 0 )
+    ? == cap 0 { ^ fr } {}
+    // (at least a byte: 0 is a backend that cannot say, to __lm_experts)
+    : ~ i left - * cap 1048576 . m dev_bytes
+    ? < left 1 { = left 1 } {}
+    ^ ? < left fr left fr
+}
+
 @ __lm_env_int s name i def → i {
     ?? ( env_get name ) {
         T v → {
@@ -4114,6 +4276,16 @@ $ `stdlib/core/slice.nu`
     ^ n
 }
 
+// The context positions, `per_pos` bytes each, that `base` bytes hold
+// beside an expert cache of `need` bytes: __lm_experts gives the cache what
+// is free when it runs less a tenth of it, at least 512 MiB, so that much
+// has to be left over the cache (≤ 0: none).
+@ __lm_xc_ctx i base i per_pos i need → i {
+    : i left ? > + need 536870912 / * need 10 9 + need 536870912 / * need 10 9
+    ? <= per_pos 0 { ^ ? >= base left 4611686018427387904 0 } {}
+    ^ / - base left per_pos
+}
+
 // The device bytes __lm_experts allocates for a cache of `slots`: the
 // slots' pools, EXL3's scale pools, the staging buffer and EXL3's decode
 // scratch, each a block as __lm_block rounds it.
@@ -4148,7 +4320,7 @@ $ `stdlib/core/slice.nu`
     = . m xp_rstride ? fused * 2 . m moe_ff . m moe_ff
     : i per ( __lm_xc_per x )
     : i all * nmoe ne
-    : i free ( gk_mem_free . m kit )
+    : i free ( __lm_mem_free m )
     : i margin ? > / free 10 536870912 / free 10 536870912
     // (less a vision tower's reserve, llm_set_reserve: it goes on this
     // device after the model)
@@ -4176,18 +4348,7 @@ $ `stdlib/core/slice.nu`
             : ~ i L L0
             ~ < L nl {
                 ( __lm_dev_use m ( __lm_ldev m L ) )
-                ? fused {
-                    // two views of the one stack: the up view ff rows in
-                    : LkW gu ( __lm_upload m gg ( string_data ( __lm_tname L `ffn_gate_up_exps.weight` ) ) )
-                    : i urb ( __lm_row_bytes . gu gt . m n_embd )
-                    : b _g ( vec_set [LmW] . m gate_exps L @ LmW { ( mem_dup gu ) 0 } )
-                    : b _u ( vec_set [LmW] . m up_exps L @ LmW { gu * . m moe_ff urb } )
-                } {
-                    : b _g ( vec_set [LmW] . m gate_exps L ( __lm_upload_layer m gg L `ffn_gate_exps.weight` ) )
-                    : b _u ( vec_set [LmW] . m up_exps L ( __lm_upload_layer m gg L `ffn_up_exps.weight` ) )
-                }
-                : b _d ( vec_set [LmW] . m down_exps L ( __lm_upload_layer m gg L `ffn_down_exps.weight` ) )
-                ? & & ( __lm_w_ok ( vec_at [LmW] . m gate_exps L ) ) ( __lm_w_ok ( vec_at [LmW] . m up_exps L ) ) ( __lm_w_ok ( vec_at [LmW] . m down_exps L ) ) {} {
+                ? ( __lm_xp_whole m gg L fused ) {} {
                     ( __lm_dev_use m 0 )
                     ^ @ !v String { F ( string_from ? . m alloc_failed `nurllama: out of device memory while loading the experts` `nurllama: a MoE layer's routed experts did not load` ) }
                 }
@@ -4265,6 +4426,24 @@ $ `stdlib/core/slice.nu`
         F → {}
     }
     ^ @ !v String { T 0 }
+}
+
+// Layer L's routed experts up whole, as any weight (onto the current
+// device): its three stacks — of `fused`, gemma4's one [gate | up] stack,
+// two views. F when one did not load.
+@ __lm_xp_whole inout LlmImpl m Gguf gg i L b fused → b {
+    ? fused {
+        // two views of the one stack: the up view ff rows in
+        : LkW gu ( __lm_upload m gg ( string_data ( __lm_tname L `ffn_gate_up_exps.weight` ) ) )
+        : i urb ( __lm_row_bytes . gu gt . m n_embd )
+        : b _g ( vec_set [LmW] . m gate_exps L @ LmW { ( mem_dup gu ) 0 } )
+        : b _u ( vec_set [LmW] . m up_exps L @ LmW { gu * . m moe_ff urb } )
+    } {
+        : b _g ( vec_set [LmW] . m gate_exps L ( __lm_upload_layer m gg L `ffn_gate_exps.weight` ) )
+        : b _u ( vec_set [LmW] . m up_exps L ( __lm_upload_layer m gg L `ffn_up_exps.weight` ) )
+    }
+    : b _d ( vec_set [LmW] . m down_exps L ( __lm_upload_layer m gg L `ffn_down_exps.weight` ) )
+    ^ & & ( __lm_w_ok ( vec_at [LmW] . m gate_exps L ) ) ( __lm_w_ok ( vec_at [LmW] . m up_exps L ) ) ( __lm_w_ok ( vec_at [LmW] . m down_exps L ) )
 }
 
 // Load layer L's expert e into slot s: its three projections, each in the
@@ -5483,10 +5662,13 @@ $ `stdlib/core/slice.nu`
     = ok & ok ( lk_rmsnorm_s kit . m mtp_hin ne . m mtp_hnorm ( gk_buf_view . m mtp_hcat ne * - * 2 count 1 ne ) * 2 ne ne . m eps count p )
     = ok & ok ( __lm_mv m . m mtp_eh 0 . m mtp_hcat 0 . m xd ne * 2 ne count p )
     = ok & ok ( __lm_q35_mix m p L count pos0 0 T F )
-    = ok & ok ( __lm_norm m . m xd ( vec_at [GkBuf] . m ffn_norm L ) . m xnd ne count p )
-    = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_gate L ) 0 . m xnd 0 . m gd . m n_ff ne count p )
-    = ok & ok ( __lm_upglu m ( vec_at [LmW] . m w_up L ) . m xnd . m gd . m ud . m n_ff ne count ( vec_at [LmW] . m w_down L ) p )
-    ? ( __lm_mv_res m ( vec_at [LmW] . m w_down L ) . m gd ne . m n_ff count ok p ) { = ok & ok ( __lm_res_tmp m F count p ) } {}
+    // (qwen35moe's block: its MoE, as a main layer's)
+    ? ( __lm_is_moe m L ) { = ok & ok ( __lm_q35_moe m p L count keep ) } {
+        = ok & ok ( __lm_norm m . m xd ( vec_at [GkBuf] . m ffn_norm L ) . m xnd ne count p )
+        = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_gate L ) 0 . m xnd 0 . m gd . m n_ff ne count p )
+        = ok & ok ( __lm_upglu m ( vec_at [LmW] . m w_up L ) . m xnd . m gd . m ud . m n_ff ne count ( vec_at [LmW] . m w_down L ) p )
+        ? ( __lm_mv_res m ( vec_at [LmW] . m w_down L ) . m gd ne . m n_ff count ok p ) { = ok & ok ( __lm_res_tmp m F count p ) } {}
+    }
     = ok & ok ( lk_rmsnorm kit ( gk_buf_view . m xd * - count 1 ne ne ) . m mtp_shn . m mtp_hout ne . m eps 1 p )
     // (cut: the head over the first __lm_draft_cut token ids only — a draft
     // need not be the block's argmax, only likely; 40 % of the 248k-row
@@ -5801,6 +5983,98 @@ $ `stdlib/core/slice.nu`
     ^ & ok ( lk_hc_post kit . m xd . m tmpd . . m q4s hcinj ne hc count p )
 }
 
+// qwen35moe's MoE block over xd's `count` rows (llama.cpp's
+// build_layer_ffn for the architecture): its input norm into xnd; the
+// shared expert (SwiGLU) into tmpd, scaled by the sigmoid of its gate's
+// one logit a position; the routed experts' weighted outputs added onto
+// it; and tmpd onto the residual — xd + (σ(g)·shexp + Σ w·expert). The
+// four projections of xnd go back to back (one quantised x); the gate's
+// logits wait in moe_wts, which the router writes only after they are
+// read.
+@ __lm_q35_moe inout LlmImpl m inout ( Vec GkLaunch ) p i L i count inout b keep → b {
+    : GpuKit kit . m kit
+    : i ne . m n_embd
+    : i shf . m shexp_ff
+    : ~ b ok ( __lm_norm m . m xd ( vec_at [GkBuf] . m ffn_norm L ) . m xnd ne count p )
+    = ok & ok ( __lm_mv m ( vec_at [LmW] . m gate_shexp L ) 0 . m xnd 0 . m gd shf ne count p )
+    = ok & ok ( __lm_mv m ( vec_at [LmW] . m up_shexp L ) 0 . m xnd 0 . m ud shf ne count p )
+    = ok & ok ( __lm_mv m ( vec_at [LmW] . m shexp_gi L ) 0 . m xnd 0 . m moe_wts 1 ne count p )
+    = ok & ok ( __lm_mv m ( vec_at [LmW] . m gate_inp L ) 0 . m xnd 0 . m rlogitsd . m n_expert ne count p )
+    = ok & ok ( lk_silumul kit . m gd . m ud * shf count p )
+    = ok & ok ( __lm_mv m ( vec_at [LmW] . m down_shexp L ) 0 . m gd 0 . m tmpd ne shf count p )
+    = ok & ok ( lk_rowsig kit . m tmpd . m moe_wts ne count p )
+    = ok & ok ( __lm_moe_routed m p L count ( mem_dup . m tmpd ) keep )
+    ^ & ok ( lk_addv kit . m xd . m tmpd * ne count p )
+}
+
+// Layer L's routed experts over `count` positions, the router logits in
+// rlogitsd: their weighted down-projections added onto dst — through the
+// expert cache (a main layer's, when the experts are streamed), the
+// batched on-device path, or the host-routed fallback (a weight type
+// with no batched kernel).
+@ __lm_moe_routed inout LlmImpl m inout ( Vec GkLaunch ) p i L i count GkBuf dst inout b keep → b {
+    : GpuKit kit . m kit
+    : i ne . m n_embd
+    : ~ b ok T
+    : LmW wg ( vec_at [LmW] . m gate_exps L )
+    : LmW wu ( vec_at [LmW] . m up_exps L )
+    : LmW wdn ( vec_at [LmW] . m down_exps L )
+    : i K . m n_expert_used
+    // (gate and up: ff rows of an expert, experts xp_rstride rows
+    // apart — 2·ff in gemma4's one [gate | up] stack)
+    : i rst . m xp_rstride
+    ? & . . m xc on < L . m n_layer {
+        // streamed: through the expert cache
+        = ok & ok ( __lm_moe_cached m p L count ( mem_dup dst ) keep )
+    } ? & ( lk_experts_supported kit . . wg w gt ) & ( lk_experts_supported kit . . wu w gt ) ( lk_experts_supported kit . . wdn w gt ) {
+        // ── fully on-device path ──────────────────────────────
+        // The router runs on the GPU (one thread per position,
+        // writing the assignment table straight to device memory),
+        // then the whole layer's expert FFN is five launches:
+        // batched gate, batched up, silu, batched down, scatter.
+        // Nothing crosses to the host — the CPU only launches.
+        : i nasn * count K
+        = ok & ok ( __lm_route_dev m L count p )
+        // gate/up read x by POSITION (xk = K); down reads the
+        // per-assignment hidden (xk = 1)
+        = ok & ok ( lk_matvec_experts_r kit . wg w . wg off . m xnd ne . m moe_gate . m moe_ff . m moe_expid . m moe_ff rst ne K nasn p )
+        = ok & ok ( lk_matvec_experts_r kit . wu w . wu off . m xnd ne . m moe_up . m moe_ff . m moe_expid . m moe_ff rst ne K nasn p )
+        = ok & ok ( __lm_xp_act m . m moe_gate . m moe_up * nasn . m moe_ff p )
+        = ok & ok ( lk_matvec_experts kit . wdn w . m moe_gate . m moe_ff . m moe_downb ne . m moe_expid ne . m moe_ff 1 nasn p )
+        = ok & ok ( lk_moe_scatter kit . m moe_downb . m moe_wts dst K ne count p )
+    } {
+        // ── fallback: host routing + per-(position, expert)
+        // launches (any weight type without a batched kernel) ──
+        ( __lm_flush m p keep )
+        // (no routing from router logits that did not come down)
+        = ok & ok ( gk_dbuf_download_host kit . m rlogitsd . m router_host )
+        : i stride_g * rst ( __lm_row_bytes . . wg w gt ne )
+        : i stride_u * rst ( __lm_row_bytes . . wu w gt ne )
+        : i stride_d * ne ( __lm_row_bytes . . wdn w gt . m moe_ff )
+        : ~ i b2 0
+        ~ & ok < b2 count {
+            : ( Vec i ) sel ( vec_new [i] )
+            : ( Vec f ) wts ( vec_new [f] )
+            ( __lm_moe_route m L b2 sel wts )
+            : ~ i j 0
+            ~ < j ( vec_len [i] sel ) {
+                : ~ i e2 0
+                ?? ( vec_get [i] sel j ) { T x → { = e2 x } F → {} }
+                : ~ f w 0.0
+                ?? ( vec_get [f] wts j ) { T x → { = w x } F → {} }
+                = ok & ok ( __lm_mv m wg * e2 stride_g . m xnd * b2 ne . m gd . m moe_ff ne 1 p )
+                = ok & ok ( __lm_mv m wu * e2 stride_u . m xnd * b2 ne . m ud . m moe_ff ne 1 p )
+                = ok & ok ( __lm_xp_act m . m gd . m ud . m moe_ff p )
+                = ok & ok ( __lm_mv m wdn * e2 stride_d . m gd 0 . m moe_outd ne . m moe_ff 1 p )
+                = ok & ok ( lk_axpy kit dst * b2 ne . m moe_outd 0 w ne p )
+                = j + j 1
+            }
+            = b2 + b2 1
+        }
+    }
+    ^ ok
+}
+
 @ __lm_emit inout LlmImpl m inout ( Vec GkLaunch ) p i count i pos0 i kvlen b causal i logits_mode inout b keep → b {
     ? | == logits_mode 13 == logits_mode 14 {
         ? . m q4 { ^ ( __lm_q4_mtp_emit m p count pos0 == logits_mode 14 keep ) } {}
@@ -5920,7 +6194,10 @@ $ `stdlib/core/slice.nu`
 
         // ── FFN ──
         : i _pf ( __lm_prof_mark m p keep )
-        ? ( __lm_is_moe m L ) {
+        ? & . m hybrid ( __lm_is_moe m L ) {
+            // qwen35moe: the gated shared expert and the routed experts
+            = ok & ok ( __lm_q35_moe m p L count keep )
+        } ? ( __lm_is_moe m L ) {
             // MoE (llada2): shared expert over the whole batch, then the
             // fp32-sigmoid router picks n_expert_used experts per position
             // out of the fused 3D expert tensors — each expert is a row
@@ -5962,62 +6239,7 @@ $ `stdlib/core/slice.nu`
                 = ok & ok ( __lm_mv m ( vec_at [LmW] . m gate_inp L ) 0 . m xnd 0 . m rlogitsd . m n_expert ne count p )
             }
             ? . m prof_on { = . m prof_shexp_ns + . m prof_shexp_ns - ( __lm_prof_mark m p keep ) _psh } {}
-            : LmW wg ( vec_at [LmW] . m gate_exps L )
-            : LmW wu ( vec_at [LmW] . m up_exps L )
-            : LmW wdn ( vec_at [LmW] . m down_exps L )
-            : i K . m n_expert_used
-            // (gate and up: ff rows of an expert, experts xp_rstride rows
-            // apart — 2·ff in gemma4's one [gate | up] stack)
-            : i rst . m xp_rstride
-            ? . . m xc on {
-                // streamed: through the expert cache
-                = ok & ok ( __lm_moe_cached m p L count ( mem_dup ? g4 . m moe_y . m xd ) keep )
-            } ? & ( lk_experts_supported kit . . wg w gt ) & ( lk_experts_supported kit . . wu w gt ) ( lk_experts_supported kit . . wdn w gt ) {
-                // ── fully on-device path ──────────────────────────────
-                // The router runs on the GPU (one thread per position,
-                // writing the assignment table straight to device memory),
-                // then the whole layer's expert FFN is five launches:
-                // batched gate, batched up, silu, batched down, scatter.
-                // Nothing crosses to the host — the CPU only launches.
-                : i nasn * count K
-                = ok & ok ( __lm_route_dev m L count p )
-                // gate/up read x by POSITION (xk = K); down reads the
-                // per-assignment hidden (xk = 1)
-                = ok & ok ( lk_matvec_experts_r kit . wg w . wg off . m xnd ne . m moe_gate . m moe_ff . m moe_expid . m moe_ff rst ne K nasn p )
-                = ok & ok ( lk_matvec_experts_r kit . wu w . wu off . m xnd ne . m moe_up . m moe_ff . m moe_expid . m moe_ff rst ne K nasn p )
-                = ok & ok ( __lm_xp_act m . m moe_gate . m moe_up * nasn . m moe_ff p )
-                = ok & ok ( lk_matvec_experts kit . wdn w . m moe_gate . m moe_ff . m moe_downb ne . m moe_expid ne . m moe_ff 1 nasn p )
-                = ok & ok ( lk_moe_scatter kit . m moe_downb . m moe_wts dst K ne count p )
-            } {
-                // ── fallback: host routing + per-(position, expert)
-                // launches (any weight type without a batched kernel) ──
-                ( __lm_flush m p keep )
-                // (no routing from router logits that did not come down)
-                = ok & ok ( gk_dbuf_download_host kit . m rlogitsd . m router_host )
-                : i stride_g * rst ( __lm_row_bytes . . wg w gt ne )
-                : i stride_u * rst ( __lm_row_bytes . . wu w gt ne )
-                : i stride_d * ne ( __lm_row_bytes . . wdn w gt . m moe_ff )
-                : ~ i b2 0
-                ~ & ok < b2 count {
-                    : ( Vec i ) sel ( vec_new [i] )
-                    : ( Vec f ) wts ( vec_new [f] )
-                    ( __lm_moe_route m L b2 sel wts )
-                    : ~ i j 0
-                    ~ < j ( vec_len [i] sel ) {
-                        : ~ i e2 0
-                        ?? ( vec_get [i] sel j ) { T x → { = e2 x } F → {} }
-                        : ~ f w 0.0
-                        ?? ( vec_get [f] wts j ) { T x → { = w x } F → {} }
-                        = ok & ok ( __lm_mv m wg * e2 stride_g . m xnd * b2 ne . m gd . m moe_ff ne 1 p )
-                        = ok & ok ( __lm_mv m wu * e2 stride_u . m xnd * b2 ne . m ud . m moe_ff ne 1 p )
-                        = ok & ok ( __lm_xp_act m . m gd . m ud . m moe_ff p )
-                        = ok & ok ( __lm_mv m wdn * e2 stride_d . m gd 0 . m moe_outd ne . m moe_ff 1 p )
-                        = ok & ok ( lk_axpy kit dst * b2 ne . m moe_outd 0 w ne p )
-                        = j + j 1
-                    }
-                    = b2 + b2 1
-                }
-            }
+            = ok & ok ( __lm_moe_routed m p L count ( mem_dup dst ) keep )
             ? g4 {
                 // the experts' sum normed, joined to the MLP's, the two
                 // normed (post_ffw_norm) onto the residual
@@ -6823,6 +7045,20 @@ $ `stdlib/core/slice.nu`
     : ~ i r -1
     ( __lm_with h \ inout LlmImpl m → v { = r ( __lm_mtp_draft_c m ids first count pos0 hoff cut ) } )
     ^ r
+}
+
+// The logits of the last uncut draft (llm_mtp_draft): the MTP block's
+// head over the whole vocabulary, for a check against a reference (the
+// `mtplogits` tap, tests/qwen35moe_test.sh).
+@ llm_mtp_logits Llm h → ( Vec f ) {
+    // (a download that failed leaves logits_host as the last main-model
+    // evaluation wrote it: raised, never printed as the block's)
+    ( __lm_with h \ inout LlmImpl m → v {
+        ? ( gk_dbuf_download_host . m kit ( gk_buf_view . m logitsd 0 . m n_vocab ) . m logits_host ) {} {
+            ( __lm_fail `nurllama: the device failed handing back the MTP block's logits` )
+        }
+    } )
+    ^ ( llm_logits_row h 0 )
 }
 
 @ __lm_mtp_draft_c inout LlmImpl m ( Vec i ) ids i first i count i pos0 i hoff b cut → i {
