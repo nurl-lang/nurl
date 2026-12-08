@@ -1961,6 +1961,18 @@ def Ty.kprod (sw : Bool) (a b : Ty) : Ty := .prod (cond sw b a) (cond sw a b)
 @[simp] theorem Ty.kprod_false (a b : Ty) : Ty.kprod false a b = .prod a b := rfl
 @[simp] theorem Ty.kprod_true (a b : Ty) : Ty.kprod true a b = .prod b a := rfl
 
+/-- AGORA-1180: an enum literal of `y` (`letki`): its first variant
+    (`b = false`), beside the type `a` of its second, or its second. -/
+def Rhs.kinj (b : Bool) (y : Var) (a : Ty) : Rhs := cond b (.inr a y) (.inl y a)
+
+/-- ... and its type. -/
+def Ty.ksum (b : Bool) (t a : Ty) : Ty := cond b (.sum a t) (.sum t a)
+
+@[simp] theorem Rhs.kinj_false (y : Var) (a : Ty) : Rhs.kinj false y a = .inl y a := rfl
+@[simp] theorem Rhs.kinj_true (y : Var) (a : Ty) : Rhs.kinj true y a = .inr a y := rfl
+@[simp] theorem Ty.ksum_false (t a : Ty) : Ty.ksum false t a = .sum t a := rfl
+@[simp] theorem Ty.ksum_true (t a : Ty) : Ty.ksum true t a = .sum a t := rfl
+
 theorem ownHeld_kprod (o sw : Bool) (a b : Ty) (H : List Dep) :
     ownHeld o (Ty.kprod sw a b) H = ownHeld o (.prod a b) H := by
   cases sw <;> simp [ownHeld, Ty.kprod, Ty.holdsView, Bool.or_comm]
@@ -1974,12 +1986,20 @@ def Rhs.bindE (r : Rhs) (x : Var) (E : Entry) : Entry :=
   | some y => if E.mode = .own then E.rootTo y x else E
   | none => E
 
+@[simp] theorem Rhs.kinj_rename (b : Bool) (y : Var) (a : Ty) (ρ : Var → Var) :
+    (Rhs.kinj b y a).rename ρ = Rhs.kinj b (ρ y) a := by
+  cases b <;> rfl
+
 @[simp] theorem Rhs.kpair_rename (sw : Bool) (y z : Var) (ρ : Var → Var) :
     (Rhs.kpair sw y z).rename ρ = Rhs.kpair sw (ρ y) (ρ z) := by
   cases sw <;> rfl
 
 @[simp] theorem Rhs.kpair_bindE (sw : Bool) (y z x : Var) (E : Entry) : (Rhs.kpair sw y z).bindE x E = E := by
   cases sw <;> rfl
+
+@[simp] theorem Rhs.kinj_bindE (b : Bool) (y : Var) (a : Ty) (x : Var) (E : Entry) :
+    (Rhs.kinj b y a).bindE x E = E := by
+  cases b <;> rfl
 
 @[simp] theorem Ty.kprod_isStruct (sw : Bool) (a b : Ty) : (Ty.kprod sw a b).isStruct = true := by
   cases sw <;> rfl

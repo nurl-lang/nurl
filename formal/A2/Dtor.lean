@@ -89,6 +89,12 @@ theorem letv_owned_no_dtor {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {r 
     obtain ⟨Ey', hy', _, _, _, hyd, _⟩ := hys y (by simp)
     rw [hy] at hy'; cases hy'
     exact .inl ⟨_, _, _, hr, fun _ => by cases sw <;> simp [keepE, Ty.kprod, Ty.holdsDtor, hyd, hzk.noDtor hys hz]⟩
+  | @letki _ Γ Δ F x y k Ey a b _ _ _ hy hys ha had _ _ _ =>
+    cases hst
+    obtain ⟨_, hr, _⟩ := RhsT.keepInj (F := F) (b := b) hy hys ha had
+    obtain ⟨Ey', hy', _, _, _, hyd, _⟩ := hys y (by simp)
+    rw [hy] at hy'; cases hy'
+    exact .inl ⟨_, _, _, hr, fun _ => by cases b <;> simp [keepE, Ty.ksum, Ty.holdsDtor, hyd, had]⟩
   | @letks _ Γ Δ F x y z k Ey Ez u sw _ _ _ hy hys _ _ _ _ _ _ =>
     cases hst
     obtain ⟨Ey', hy', _, _, _, hyd, _⟩ := hys y (by simp)

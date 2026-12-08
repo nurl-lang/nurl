@@ -1219,6 +1219,13 @@ theorem StmtT.keepF {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     obtain ⟨E2, h2, hm2⟩ := ih r hr E1 h1
     exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
       by rw [killE_mode, hm2, hm1]⟩
+  | @letki _ Γ Δ F x y k Ey a b _ hx hxF hy _ _ _ _ _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hxF (e ▸ hr)
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (ys := [y]) (Ey := Ey) (tz := Ty.ksum b Ey.ty a) (H := []) hx h
+    obtain ⟨E2, h2, hm2⟩ := ih r hr E1 h1
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2, hm1]⟩
   | @letks _ Γ Δ F x y z k Ey Ez u sw _ hx hxF hy _ _ _ _ _ _ _ ih =>
     intro r hr E h
     have hrx : r ≠ x := fun e => hxF (e ▸ hr)
@@ -1455,6 +1462,13 @@ theorem StmtT.keepKV {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     intro r hr E h
     have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
     obtain ⟨E1, h1, hm1⟩ := keepCtx_root (ys := y :: zs) (Ey := Ey) (tz := Ty.kprod sw Ey.ty Ez.ty) (H := H) hx h
+    obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E1 h1
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2, hm1]⟩
+  | @letki _ Γ Δ F x y k Ey a b _ hx hxF hy _ _ _ _ _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (ys := [y]) (Ey := Ey) (tz := Ty.ksum b Ey.ty a) (H := []) hx h
     obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E1 h1
     exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
       by rw [killE_mode, hm2, hm1]⟩
@@ -1776,6 +1790,9 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
   | @letk _ Γ Δ F x y z k Ey Ez H zs sw _ hx _ _ _ _ _ _ hH hsw _ hpx ih =>
     intro h
     exact (ih (h.keep hx hH)).exitScope x hpx.2.2
+  | @letki _ Γ Δ F x y k Ey a b _ hx _ _ _ _ _ hH _ hpx ih =>
+    intro h
+    exact (ih (h.keep hx (by simpa using hH))).exitScope x hpx.2.2
   | @letks _ Γ Δ F x y z k Ey Ez u sw _ hx _ _ _ _ _ _ hH _ hpx ih =>
     intro h
     exact (ih (h.keepSelf hx hH)).exitScope x hpx.2.2

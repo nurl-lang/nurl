@@ -328,6 +328,10 @@ theorem StmtT.noSelfDep {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s 
   | @letk _ Γ Δ F x y z k Ey Ez H zs sw hks hx _ _ _ _ _ _ hH hsw _ _ ih =>
     intro _ hw h
     exact (ih hks (hw.keep hx hH) (h.keep hx hH)).exitScope x
+  | @letki _ Γ Δ F x y k Ey a b hks hx _ _ _ _ _ hH _ _ ih =>
+    intro _ hw h
+    have hH' : KeepH Γ [y] (Ey.held ++ []) := by simpa using hH
+    exact (ih hks (hw.keep hx hH') (h.keep hx hH')).exitScope x
   | @letks _ Γ Δ F x y z k Ey Ez u sw hks hx _ _ _ _ _ _ hH _ _ ih =>
     intro _ hw h
     exact (ih hks (hw.keepSelf hx hH) (h.keepSelf hx hH)).exitScope x

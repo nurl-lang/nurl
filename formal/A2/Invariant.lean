@@ -2695,6 +2695,19 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       (hb : StmtT P (ξ.under x) (selfCtx y x Γ Ey (Ty.kprod sw Ey.ty (.slice u))) F s Δ)
       (he : EndOK Δ x) :
       StmtT P ξ Γ F (.letv x (Rhs.kpair sw y z) s) (exitScope x Δ)
+  /-- AGORA-1180: an enum literal of an owner `y` (`Rhs.kinj`) keeps what
+      viewed `y`, as `letk` keeps it: it views it in `x`, which owns `y`'s
+      value now, under the variant (`keepCtx`), as nurlc keeps it. The move
+      asks what `RhsT.inl` / `RhsT.inr` ask of a moved owner (`MoveOK`), the
+      other variant's type holds no destructor value (`letv`'s `hnd`), and
+      the literal holds what `y` held, which reaches `y` back in nothing
+      (`KeepH`). -/
+  | letki {Γ Δ : Ctx} {F : List Var} {x y : Var} {s : Stmt} {Ey : Entry} {a : Ty} {b : Bool}
+      (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F)
+      (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) (ha : a.ok = true) (had : a.holdsDtor = false)
+      (hH : KeepH Γ [y] Ey.held)
+      (hb : StmtT P (ξ.under x) (keepCtx [y] x Γ Ey (Ty.ksum b Ey.ty a) []) F s Δ) (he : EndOK Δ x) :
+      StmtT P ξ Γ F (.letv x (Rhs.kinj b y a) s) (exitScope x Δ)
   /-- AGORA-1177: `arc_new` of an owner `y` keeps what viewed `y`: it views
       the tree in the new block's payload through `x`'s share now
       (`arcKeepCtx`), as a view `arc_get` lends of the payload does, as

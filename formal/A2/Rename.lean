@@ -10317,6 +10317,76 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
     simp only [Stmt.rename, Rhs.kpair_rename]
     exact StmtT.letk (by rw [src_rename]; exact hks) (by rw [canon_ρs h _ hnpx, hx]; rfl) (h.Fcout x)
       hyc hysc hzc hzlc hzk' hHc hswc tb (EndOK.lift h abk hbx he)
+  | @letki ξ0 Γ Δ F x y k Ey a b hks hx hxF hy hys ha had hH hb he ih =>
+    intro _ hab hw hn hfo hsd hT hvs
+    obtain ⟨Ey', hy', hyl, hym, hyo, hyd, _, _, _⟩ := hys y (by simp)
+    rw [hy] at hy'; cases hy'
+    have hrby : Ey.mode ≠ .rootb := by rw [hym]; simp
+    have hown : ∀ w ∈ [y], ∃ Ew, Γ w = some Ew ∧ Ew.mode = .own := fun w hw => by
+      obtain ⟨Ew, h1, _, h3, _⟩ := hys w hw; exact ⟨Ew, h1, h3⟩
+    have hH0 : KeepH Γ [y] (Ey.held ++ []) := by simpa using hH
+    have hdv : (Ty.ksum b Ey.ty a).dtorViews = false :=
+      Ty.dtorViews_of_holdsDtor (by cases b <;> simp [Ty.ksum, Ty.holdsDtor, hyd, had])
+    have hnpx := hab.notPiFresh hx
+    have hnrx := hab.notRegFresh hx
+    have hnpy := hab.notPi hy (by rw [hym]; simp)
+    have hbx := hab.fresh hx
+    have habk := hab.keep h hown hx (Ey := Ey) (tz := Ty.ksum b Ey.ty a) (H := [])
+    have hwk := hw.keep (tz := Ty.ksum b Ey.ty a) hx hH0
+    have hnk := hn.keep (tz := Ty.ksum b Ey.ty a) hx hys.names hH0
+    have hsdk := hsd.keep (tz := Ty.ksum b Ey.ty a) hx hH0
+    obtain ⟨tk, abk⟩ := ih hks habk hwk hnk (hfo.keep (ys := [y]) (Ey := Ey) (tz := Ty.ksum b Ey.ty a) (H := []) hx) hsdk
+      (fun ht => (hT ht.letv).sub (fun g hg => by simp [Stmt.calls, hg]))
+      (fun v hv => hvs v (by simp [Stmt.vars, hv]))
+    have tk := tk.mono (S.liftX_under h hbx hnrx)
+    refine ⟨?_, abk.exitScope hbx hnrx⟩
+    rw [canon_exitScopes h abk (Or.inl hbx) hnrx]
+    have hwc := canon_wf_sub h habk hwk hnk
+    have hnc := canon_names_sub h habk hnk
+    have hwc0 := canon_wf_sub h hab hw hn
+    have hnc0 := canon_names_sub h hab hn
+    have hyc := canon_some h hy hnpy
+    have hylc : (S.subE (S.liftE y Ey)).live = true := by rw [subE_live, liftE_live]; exact hyl
+    have hymc : (S.subE (S.liftE y Ey)).mode = .own := by rw [subE_mode, liftE_mode _ hrby, hym]; rfl
+    have hytc : (S.subE (S.liftE y Ey)).ty ≠ .int := by
+      rw [subE_ty, liftE_ty _ hrby]; exact fun e => by rw [e] at hyo; cases hyo
+    have hEy : (S.subE (S.liftE y Ey)).held ⊆ (rds S.ρ Ey.held ++ ownHeld true Ey.ty S.A).flatMap S.subD := by
+      have hos : Ey.mode.ownSlot = true := by rw [hym]; rfl
+      rw [subE_held, liftE_held hrby, hos]
+      exact S.flatMap_subD_mono (append_sub (List.Subset.refl _) (ownHeld_sub_mono (S.heldA_sub _)))
+    have hnr : S.isReg y = false := hab.notReg hy (by rw [hym]; simp)
+    have hnoR : ∀ d ∈ (S.subE (S.liftE y Ey)).held, d.root ≠ S.ρ y := by
+      intro d hd
+      replace hd := hEy hd
+      exact flatMap_rds_noRoot h (ownHeld_sub _ _ _)
+        (fun d0 hd0 => ((hH.2 d0 hd0).1 y (by simp)).1) d hd
+    have hHc : KeepH (S.canon Γ) [S.ρ y] (S.subE (S.liftE y Ey)).held := by
+      refine ⟨(hnc0 _ _ hyc hylc (Or.inl hytc)).held, fun d hd => ⟨fun w' hw' => ?_, ?_⟩⟩
+      · rw [List.mem_singleton] at hw'; subst hw'
+        exact noReachX_canon h hab hnr (hnoR d hd)
+      · exact hwc0.live _ _ hyc hylc (Or.inl hytc) d.root
+          (List.mem_map_of_mem (by rw [own_vdeps hymc]; exact hd))
+    have hysc : MoveOK (S.canon Γ) S.Fc [S.ρ y] := by
+      intro w' hw'
+      rw [List.mem_singleton] at hw'; subst hw'
+      obtain ⟨Ew, h1, h2, h3, h4, h5, _, h7, h8⟩ := hys y (by simp)
+      have hrb : Ew.mode ≠ .rootb := by rw [h3]; simp
+      exact ⟨_, canon_some h h1 (hab.notPi h1 (by rw [h3]; simp)), by rw [subE_live, liftE_live]; exact h2,
+        by rw [subE_mode, liftE_mode _ hrb, h3]; rfl, by rw [subE_ty, liftE_ty _ hrb]; exact h4,
+        by rw [subE_ty, liftE_ty _ hrb]; exact h5, h.Fcout y,
+        EndOK.lift h hab (hab.bnd_none_own h1 h3) h7, canon_noName h hab h1 h3 h8.1, OwnFree.lift h hrb h8.2⟩
+    have tb : StmtT P ((S.liftX ξ0).under (S.ρ x))
+        (keepCtx [S.ρ y] (S.ρ x) (S.canon Γ) (S.subE (S.liftE y Ey)) (Ty.ksum b Ey.ty a) []) S.Fc
+        (k.rename S.ρ) (S.canon Δ) :=
+      StmtT.weakenIn ⟨canon_keep_pw (ys := [y]) h hab hown hym hx
+        (fun hv => by cases b <;> simp [Ty.ksum, Ty.holdsView, hv]) (fun _ h => by simp at h)
+        (fun hd => by rw [hdv] at hd; cases hd), hwc, hnc,
+        canon_newNoReach_of h habk hsdk (keep_frameSup h hab hown _)⟩ tk
+    have hyt' : (S.subE (S.liftE y Ey)).ty = Ey.ty := by rw [subE_ty, liftE_ty _ hrby]
+    rw [← hyt'] at tb
+    simp only [Stmt.rename, Rhs.kinj_rename]
+    exact StmtT.letki (by rw [src_rename]; exact hks) (by rw [canon_ρs h _ hnpx, hx]; rfl) (h.Fcout x)
+      hyc hysc ha had hHc tb (EndOK.lift h abk hbx he)
   | @letks ξ0 Γ Δ F x y z k Ey Ez u sw hks hx hxF hy hys hz hzl hzv hH hb he ih =>
     intro _ hab hw hn hfo hsd hT hvs
     obtain ⟨Ey', hy', hyl, hym, hyo, _, _, _, _⟩ := hys y (by simp)

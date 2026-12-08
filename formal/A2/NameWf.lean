@@ -919,6 +919,9 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
   | @letk _ Γ Δ F x y z k Ey Ez H zs sw hks hx _ hy hys _ _ _ hH hsw _ _ ih =>
     intro _ hn
     exact (ih hks (hn.keep hx hys.names hH)).exitScope x
+  | @letki _ Γ Δ F x y k Ey a b hks hx _ hy hys _ _ hH _ _ ih =>
+    intro _ hn
+    exact (ih hks (hn.keep hx hys.names (by simpa using hH))).exitScope x
   | @letks _ Γ Δ F x y z k Ey Ez u sw hks hx _ hy hys _ _ _ hH _ _ ih =>
     intro _ hn
     exact (ih hks (hn.keepSelf hx hy hys hH)).exitScope x

@@ -1176,6 +1176,99 @@ theorem KillCtx.heldUp {Γ K : Ctx} {ys : List Var} (hK : KillCtx Γ K ys) {E : 
         · exact hro
         · exact hro
 
+/-- AGORA-1180: what an enum literal of `y` types as, `y` moved in: the
+    context it leaves kills what views `y` (`KillCtx`). -/
+theorem RhsT.keepInj {Γ : Ctx} {F : List Var} {y : Var} {Ey : Entry} {a : Ty} {b : Bool}
+    (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) (ha : a.ok = true) (had : a.holdsDtor = false) :
+    ∃ K, RhsT Γ F (Rhs.kinj b y a) (keepE Ey (Ty.ksum b Ey.ty a) []) K ∧ KillCtx Γ K [y] := by
+  obtain ⟨Ey', hy', hyl, hym, hyo, hyd, hyF, hyend, _, hyof⟩ := hys y (by simp)
+  rw [hy] at hy'; cases hy'
+  have hK1 : KillCtx Γ (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) [y] :=
+    (KillCtx.nil Γ).snoc hy (by simp)
+  have hmv := PushArg.move (F := F) (t := Ey.ty) hyo hym hyF hyend.1 hyend.2.1 hyof
+  refine ⟨_, ?_, hK1⟩
+  have hdv : (Ty.ksum b Ey.ty a).dtorViews = false :=
+    Ty.dtorViews_of_holdsDtor (by cases b <;> simp [Ty.ksum, Ty.holdsDtor, hyd, had])
+  cases b
+  · have h := RhsT.inl (F := F) hy hyl hmv ha
+    simp only [Ty.ksum_false] at hdv
+    simpa [keepE, hdv] using h
+  · have h := RhsT.inr (F := F) hy hyl hmv ha
+    simp only [Ty.ksum_true] at hdv
+    simpa [keepE, hdv] using h
+
+/-- AGORA-1180: **the step of `letv x (inl y _)` / `letv x (inr _ y)`
+    keeps the invariant with every view of `y` kept, rooted at `x`**
+    (`MInv.moveKeep`): `y`'s tree is `x`'s, under the variant. -/
+theorem MInv.keepStepInj {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y : Var} {Ey : Entry} {a : Ty} {b : Bool}
+    {v : Val} {o : Bool}
+    (hi : MInv m Γ) (hanch : RootbAnch Γ F) (hno : ∀ w ∈ (Rhs.kinj b y a).vars, w ∉ F → NoHeld Γ w)
+    (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) (ha : a.ok = true) (had : a.holdsDtor = false)
+    (hH : KeepH Γ [y] Ey.held)
+    (hx : Γ x = none) (hxn : x < m.nv) (he : EvalR m (Rhs.kinj b y a) (.ok v o m1)) :
+    MInv (m1.set x ⟨o, some v⟩) (keepCtx [y] x Γ Ey (Ty.ksum b Ey.ty a) []) := by
+  obtain ⟨K, hr, hK⟩ := RhsT.keepInj (b := b) hy hys ha had
+  obtain ⟨post, out⟩ := rhs_pres hi hanch hr he hno
+  obtain ⟨Ey', hy', hyl, hym, _, hyd, _⟩ := hys y (by simp)
+  rw [hy] at hy'; cases hy'
+  have hdv : (Ty.ksum b Ey.ty a).dtorViews = false :=
+    Ty.dtorViews_of_holdsDtor (by cases b <;> simp [Ty.ksum, Ty.holdsDtor, hyd, had])
+  have hown := hys.owners
+  have hxy : x ∉ [y] := hown.not_mem hx
+  have hx1 : K x = none := by
+    rcases hK.rest x hxy with ⟨_, h⟩ | ⟨E0, _, h0, _⟩
+    · exact h
+    · rw [hx] at h0; cases h0
+  have hxn1 : x < m1.nv := by rw [post.nv]; exact hxn
+  have hk := post.inv.add hx1 hxn1 out (fun h => by simp [keepE, hdv] at h)
+    (fun h => by simp [keepE, hdv] at h) (fun h => by simp [keepE, hdv] at h)
+    (FreshE.of_ownSlot (by simp [keepE, Mode.ownSlot]))
+  have hyx : y ≠ x := fun h => hxy (by rw [← h]; simp)
+  have hmx : m.st x = none := by
+    have := hi.dom x; rw [hx] at this; cases h : m.st x <;> simp_all
+  obtain ⟨sly, hsly, _, hsoy⟩ := hi.slot y Ey hy
+  have hyown : sly.own = true := by rw [hsoy.1, hym]; rfl
+  -- the run: `y`'s tree taken, under the variant
+  obtain ⟨T, hT, rfl, rfl, rfl⟩ : ∃ T, m.st y = some ⟨true, some T⟩ ∧
+      v = cond b (.inr T) (.inl T) ∧ o = true ∧ m1 = m.set y ⟨true, none⟩ := by
+    cases b <;> simp only [Rhs.kinj, cond_false, cond_true] at he
+    · cases he with
+      | inl h1 =>
+        cases h1 with
+        | bor hb _ => rw [hsly] at hb; cases hb; simp at hyown
+        | own hb => exact ⟨_, hb, rfl, rfl, rfl⟩
+    · cases he with
+      | inr h1 =>
+        cases h1 with
+        | bor hb _ => rw [hsly] at hb; cases hb; simp at hyown
+        | own hb => exact ⟨_, hb, rfl, rfl, rfl⟩
+  have hmv : MovedInto m ((m.set y ⟨true, none⟩).set x ⟨true, some (cond b (.inr T) (.inl T))⟩) [y] x
+      (cond b (.inr T) (.inl T)) :=
+    { blk := by simp
+      other := fun r h1 h2 => by
+        simp only [List.mem_singleton] at h1
+        simp [upd_ne _ _ h1, upd_ne _ _ h2]
+      yne := hxy
+      wnone := hmx
+      yempty := fun w hw => by
+        rw [List.mem_singleton] at hw; subst hw; simp [upd_ne _ _ hyx]
+      yval := fun w hw => by
+        rw [List.mem_singleton] at hw; subst hw
+        exact ⟨T, hT, fun n h => by cases b; exact .inl h; exact .inr h⟩
+      wval := by simp }
+  refine MInv.moveKeep hi hK hk hmv (fun t c d es h => ?_) (fun i hf => ?_) hown hys.names (by simpa using hH)
+  · cases b
+    · cases h with
+      | inl h => exact ⟨y, T, hT, h⟩
+    · cases h with
+      | inr h => exact ⟨y, T, hT, h⟩
+  · intro fs te ms ev cs hs
+    cases b
+    · cases hs with
+      | inl h => exact hf y T hT fs te ms ev cs h
+    · cases hs with
+      | inr h => exact hf y T hT fs te ms ev cs h
+
 /-- AGORA-1173: **the step of `letv x (pair y z)` keeps the invariant with
     every view of `y` kept, rooted at `x`** (`MInv.moveKeep`); AGORA-1174:
     with `z` an integer, a view, or an owner moved too, and as `letdk`
