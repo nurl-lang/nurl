@@ -3015,6 +3015,37 @@ if [ "$shw_rc" != x ] && awk '/^fn\tfadd\t/,/^endfn/' "$PP/shw.core" | grep -q '
     && ! awk '/^fn\tfadd\t/,/^endfn/' "$PP/shw.core" | grep -q '::'; then
     ok "a float addition keeps the plain scalar form, with no annotation"
 else bad "a float addition keeps the plain scalar form"; awk '/^fn\tfadd\t/,/^endfn/' "$PP/shw.core" | sed 's/^/        /'; fi
+# (an operand that is a field, at any depth, is converted as a whole
+# variable is: `== . x a . x b` on an i8 -1 and a u8 255 compares equal
+# bytes unsigned in the binary, and in the interpreter, which read the two
+# fields at their own types, it compared -1 with 255)
+cat > "$PP/fsg.nu" <<'EOF'
+: P { i8 a u8 b }
+: W { P p i8 c }
+
+@ yes b v → i { ? v { ^ 1 } { ^ 0 } }
+
+@ main → i {
+    : P x @ P { # i8 -1 # u8 255 }
+    : W w @ W { @ P { # i8 -1 # u8 255 } # i8 3 }
+    ( nurl_println_int ( yes == . x a . x b ) )
+    ( nurl_println_int ( yes < . x a . x b ) )
+    ( nurl_println_int ( yes == . . w p a . . w p b ) )
+    ( nurl_println_int # i >> . x a # u8 4 )
+    ( nurl_println_int # i / . . w p a . x b )
+    ^ 0
+}
+EOF
+if NURL_STDLIB="$ROOT" "$NURLC" --emit-core=values "$PP/fsg.nu" > "$PP/fsg.core" 2> /dev/null; then
+    "$C" interp "$PP/fsg.core" > "$PP/fsg.out" 2> "$PP/fsg.err"; fsg_rc=$?
+else fsg_rc=x; fi
+fsg_bin=x
+( cd "$ROOT" && build_prog "$PP/fsg.nu" "$PP/fsg" ) > /dev/null 2>&1 && { "$PP/fsg$EXE" > "$PP/fsg.bin.out" 2>&1; fsg_bin=$?; }
+if [ "$fsg_rc" = 0 ] && [ "$fsg_bin" = 0 ] && cmp -s "$PP/fsg.out" "$PP/fsg.bin.out" \
+    && [ "$(tr -d '\r' < "$PP/fsg.out" | tr '\n' ' ')" = "1 0 1 15 1 " ] \
+    && grep -q 'scalar 1 v[0-9]*/p/a :: conv u8$' "$PP/fsg.core"; then
+    ok "fields of an i8 and a u8: the interpreter compares, shifts and divides them unsigned, as the binary"
+else bad "fields of an i8 and a u8 compute as the binary (interp exit $fsg_rc, binary exit $fsg_bin)"; sed 's/^/        /' "$PP/fsg.out" "$PP/fsg.err" "$PP/fsg.bin.out" 2> /dev/null; fi
 # (a float cast to an integer beside a listed division (CodeRabbit on
 # github#2636): the cast is a `conv i64` statement of its own and is
 # listed by it, not only by the function's fallback, which the division's
