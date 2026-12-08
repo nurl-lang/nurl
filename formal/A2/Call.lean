@@ -300,15 +300,52 @@ theorem argMemF_sub {Γ : Ctx} {ps : List (PMode × Ty)} {args : List Var} : arg
   obtain ⟨i, hi, _, hn, hd⟩ := mem_argMemF.mp hd
   exact mem_argMem.mpr ⟨_, by simp [List.getD, hi], hn, hd⟩
 
+/-- AGORA-1174: what a call keeps of a caller view, if anything: the kept
+    parameter `j`, the element type `u` of its `Vec`, and the caller's view
+    `sv` of the argument, which the callee's ghost (`sigCtxK`) stands for. -/
+abbrev KeptV := Option (Nat × Ty × Var)
+
+/-- The callee's view of its parameters, with the ghost of a kept view. -/
+def sigOf (fn : Fn) : KeptV → Ctx
+  | none => sigCtx fn
+  | some (j, u, _) => sigCtxK fn j u
+
+/-- The caller view a call keeps: of the argument at `j` and nothing else,
+    as the ghost is of `j` (`ghostE`); not lent, not passed, not the
+    result's binding, and depended on by no live binding. -/
+def KeptOK (Γ : Ctx) (F : List Var) (x : Var) (fn : Fn) (args : List Var) : KeptV → Prop
+  | none => True
+  | some (j, u, sv) => j ∈ fn.keeps ∧ fn.params[j]? = some (.sink, .vec u) ∧
+      Γ sv = some (ghostE u (args.getD j 0)) ∧ sv ∉ F ∧ sv ≠ x ∧ sv ∉ args ∧
+      ∀ v E, Γ v = some E → E.live = true → sv ∉ roots E.vdeps
+
+/-- AGORA-1174: the call's renaming, the ghost of a kept view to the view. -/
+def keptRen (fn : Fn) (args : List Var) (base : Nat) : KeptV → Var → Var
+  | none => callRen fn.params args base
+  | some (j, _, sv) => fun v => if v = keepIdx fn j then sv else callRen fn.params args base v
+
+/-- ... and what the call lends: all `zN` lends but a kept view. -/
+def zNk (Γ : Ctx) (fn : Fn) (args : List Var) (base : Nat) : KeptV → List Var
+  | none => zN Γ fn args base
+  | some (_, _, sv) => (zN Γ fn args base).filter (· ≠ sv)
+
+@[simp] theorem keptRen_none (fn : Fn) (args : List Var) (base : Nat) :
+    keptRen fn args base none = callRen fn.params args base := rfl
+@[simp] theorem zNk_none (Γ : Ctx) (fn : Fn) (args : List Var) (base : Nat) :
+    zNk Γ fn args base none = zN Γ fn args base := rfl
+@[simp] theorem sigOf_none (fn : Fn) : sigOf fn none = sigCtx fn := rfl
+
 open Classical in
-noncomputable def callS (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) (base : Nat) (x : Var) :
-    RSetup where
-  ρ := callRen fn.params args base
+/-- AGORA-1174: a kept view `kv` is the ghost's image (`ρ`): so it is no
+    frame binding and the call lends it to nobody (`Fc`). -/
+noncomputable def callS (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) (base : Nat) (x : Var)
+    (kv : KeptV := none) : RSetup where
+  ρ := keptRen fn args base kv
   R := callR Γ args
   pe := callPe Γ fn.params args
-  Φ := fun y => if ∃ v, callRen fn.params args base v = y then none
+  Φ := fun y => if ∃ v, keptRen fn args base kv v = y then none
     else (setE (callPost Γ fn args) x (callX fn) y).map Entry.clean
-  Fc := F ++ zN Γ fn args base
+  Fc := F ++ zNk Γ fn args base kv
   bnd := bndOf fn.params
   pty := fun v => ((fn.params[v]?).map (·.2)).getD .int
   N := (argNames Γ args).filter (fun d => !(inoutArgs fn.params args).contains d.root)
@@ -380,8 +417,11 @@ theorem CallA.inout_notF {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var}
   cases pm <;> simp_all [PMode.moves]
 
 /-- What a well-typed call, in a well-formed configuration, gives. -/
-structure CallH (P : Prog) (Γ : Ctx) (F : List Var) (x : Var) (fn : Fn) (args : List Var) (base : Nat) :
-    Prop extends CallA Γ F fn args where
+structure CallH (P : Prog) (Γ : Ctx) (F : List Var) (x : Var) (fn : Fn) (args : List Var) (base : Nat)
+    (kv : KeptV := none) : Prop extends CallA Γ F fn args where
+  /-- AGORA-1174: the view the call keeps, if any. -/
+  kept    : KeptOK Γ F x fn args kv
+  keptLt  : ∀ j u sv, kv = some (j, u, sv) → sv < base
   prog    : ProgOK P
   fnok    : FnOK P fn
   postdt  : DomTy Γ (callPost Γ fn args)
@@ -3549,7 +3589,7 @@ theorem wrapCond (h : CallH P Γ F x fn args base) :
   have hF : (∀ b' t', (pm, t) ≠ (.inout b', t')) → base + k ∉ F ++ zN Γ fn args base := by
     intro hne
     have := h.sOK.Fcout k
-    simp only [callS] at this
+    simp only [callS, keptRen_none, zNk_none] at this
     rwa [hρ hne] at this
   cases pm with
   | inp =>
@@ -3767,9 +3807,9 @@ theorem inout_end_live (h : CallH P Γ F x fn args base) {Δa : Ctx}
       · obtain ⟨⟨r, k0⟩, hrk, rfl⟩ := List.mem_map.mp hd0
         rcases hheld _ hrk with hreg | hout
         · have hnp' := RSetup.subD_kept h.sOK hdd rfl
-          simp only [callS] at hnp'; rw [hnp'] at hreg; cases hreg
+          simp only [callS, keptRen_none] at hnp'; rw [hnp'] at hreg; cases hreg
         · obtain ⟨⟨hrl, hrm⟩, _⟩ := (h.fnok.2.2.2.2.2.2.2.2.2.1 _ hout)
-          simp only [Dep.ren, callS]
+          simp only [Dep.ren, callS, keptRen_none]
           rcases hrm with hrm | ⟨b', hrm⟩
           · right
             refine ⟨r, hrl, hrm, ?_⟩
@@ -4287,7 +4327,7 @@ theorem lift_nosink (h : CallH P Γ F x fn args base) {v : Var} {E : Entry} (hrb
   · rcases hE d0 hd0 with hE0 | hge
     case inr =>
       -- (AGORA-937: a region's index, past every parameter's)
-      simp only [Dep.ren, callS] at he
+      simp only [Dep.ren, callS, keptRen_none] at he
       rcases callRen_cases fn.params args base d0.root with ⟨b, t', hjp, _⟩ | ⟨_, hr⟩
       · exact absurd (lt_of_get hjp) (Nat.not_lt.mpr hge)
       · rw [hr] at he
@@ -4295,7 +4335,7 @@ theorem lift_nosink (h : CallH P Γ F x fn args base) {v : Var} {E : Entry} (hrb
         rw [he] at hge
         exact absurd (lt_of_get hk) (Nat.not_lt.mpr hge)
     obtain ⟨hjl, hjm⟩ := hE0
-    simp only [Dep.ren, callS] at he
+    simp only [Dep.ren, callS, keptRen_none] at he
     rcases callRen_cases fn.params args base d0.root with ⟨b, t', hjp, hr⟩ | ⟨_, hr⟩
     · rw [hr] at he
       have hlt := h.argLt (lt_of_get hjp)

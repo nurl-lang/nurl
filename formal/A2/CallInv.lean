@@ -577,6 +577,8 @@ theorem callH_of {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {x : Var} 
   rw [hf] at hf'; cases hf'
   exact {
     dsafe := hds
+    kept := trivial
+    keptLt := fun _ _ _ h => by cases h
     thru := fun ht => (hg (ThruFn.of_body hf ht)).imp_left (callR_nil_of_regions hi.noRegion)
     prog := hP
     fnok := hP fn (List.mem_of_getElem? hf)
