@@ -101,7 +101,7 @@ head -c 1048576 "$WORK/www/model.gguf" > "$(stage "$URL")"
 "$NL" pull "http://127.0.0.1:$PORT/model.gguf" --name m2 >/dev/null || bad "resume pull rc"
 grep -q "Range=bytes=1048576-" "$WORK/req.log" && ok "resume sends Range: bytes=1048576-" || bad "resume Range header"
 grep -q "SERVED 1048576$" "$WORK/req.log" && ok "server sent only the missing tail (206)" || bad "tail-only transfer"
-"$NL" verify m2 >/dev/null && ok "resumed digest still exact" || bad "resumed digest"
+"$NL" verify m2 >/dev/null && grep -q "\"sha256:$REF_SHA\"" "$NURLLAMA_HOME/manifests/m2" && ok "resumed digest still exact (the source's own sha256)" || bad "resumed digest"
 
 # another source's part, and a part under the pull's own name, are not
 # resumed: a pull of a second file never appends to them
