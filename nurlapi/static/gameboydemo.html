@@ -101,12 +101,19 @@ class CanvasHost {
     this.ctx = this.el.getContext("2d");
     this.img = this.ctx.createImageData(this.w, this.h);
   }
-  present() {
+  // ptr/count: the program's framebuffer Vec, read during this call only
+  // (stdlib/canvas_wasm.c); a module built before that passes neither and
+  // is read at the address it gave `open`.
+  present(ptr, count) {
     if (!this.ctx || !this.memory) return;
     // Each pixel is an i64 whose low 32 bits hold ARGB8888 (0xAARRGGBB);
     // ImageData wants RGBA little-endian (0xAABBGGRR), so swap R↔B.
-    const n = this.w * this.h;
-    const src32 = new Uint32Array(this.memory.buffer, this.fbPtr, n * 2);
+    const base = (ptr === undefined) ? this.fbPtr : (Number(ptr) >>> 0);
+    const want = (count === undefined) ? this.w * this.h : Number(count);
+    const fit = Math.floor((this.memory.buffer.byteLength - base) / 8);
+    const n = Math.max(0, Math.min(this.w * this.h, want, fit));
+    if (base === 0 || n === 0) return;
+    const src32 = new Uint32Array(this.memory.buffer, base, n * 2);
     const dst32 = new Uint32Array(this.img.data.buffer);
     for (let i = 0, j = 0; i < n; i++, j += 2) {
       const argb = src32[j];
@@ -257,7 +264,7 @@ async function runRom(bytes, label) {
     wasi_snapshot_preview1: wasi.wasiImport,
     canvas: {
       open: (w, h, fb) => canvasHost.open(w, h, fb),
-      present: () => canvasHost.present(),
+      present: (ptr, n) => canvasHost.present(ptr, n),
       sleep: asy.wrap((ms) => new Promise((r) => setTimeout(r, Number(ms)))),
       should_close: () => BigInt(canvasHost.shouldClose | (asy.stopped ? 1 : 0)),
     },

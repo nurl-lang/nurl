@@ -131,7 +131,7 @@ front-ends share it:
 
 * **`gb.nu`** — the native CLI above.
 * **`gb_wasm.nu`** — a `wasm32-wasi` build that renders to a `<canvas>`
-  via the playground's canvas FFI, pulls ROM bytes + live joypad state
+  through `stdlib/ext/canvas.nu`, pulls ROM bytes + live joypad state
   from the host (`env.host_rom_size` / `host_rom_byte` / `host_joypad`),
   and runs one `run_one_frame` per displayed frame.
 

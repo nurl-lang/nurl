@@ -735,8 +735,9 @@ if [ $EMIT_ASM -eq 1 ]; then
     exit 0
 fi
 
-# Auto-link the canvas back-end and SDL2 if the program calls into the
-# canvas_* FFI. Otherwise a plain `clang runtime.o` is enough.
+# Auto-link the canvas back-end and SDL2 if the program reaches the canvas
+# host (nurl_canvas_*, through stdlib/ext/canvas.nu). Otherwise a plain
+# `clang runtime.o` is enough.
 # Extra objects for the link (e.g. a generated kernels_static.o for the
 # gpu package's static backend): NURL_EXTRA_OBJS="a.o b.o".
 EXTRA_OBJS="${NURL_EXTRA_OBJS:-}"
@@ -759,7 +760,7 @@ esac
 # entries the program references no symbol from.
 AS_NEEDED="-Wl,--as-needed"
 case "$(uname -s)" in Darwin) AS_NEEDED="-Wl,-dead_strip_dylibs" ;; esac
-if grep -qE '@canvas_(open|present|sleep|should_close|close|mouse_x|mouse_y|mouse_btn)\b' "$LLFILE"; then
+if grep -qE '@nurl_canvas_(open|present|sleep|should_close|close|mouse_x|mouse_y|mouse_btn)\b' "$LLFILE"; then
     CANVAS_O="$SCRIPT_DIR/stdlib/canvas.o"
     if [ ! -f "$CANVAS_O" ]; then
         echo "ERROR: program uses canvas FFI but $CANVAS_O is missing." >&2
