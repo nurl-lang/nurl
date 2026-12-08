@@ -45,6 +45,12 @@ $ `tv_core.nu`
 // A record's text past this many bytes is not stated: Lean's elaborator
 // takes about 60 ms a kilobyte of it.
 : i TE_REC_MAX 4096
+// (bytes a statement's positions take in a record at least, a little under
+// the shortest text `__te_eae_text` writes for them: `__te_prescan`)
+: i TE_LB_SEQ 20
+: i TE_LB_LET 50
+: i TE_LB_CALL 70
+: i TE_LB_ASSIGN 12
 
 // A body nested deeper than this, statement in statement, gets no record:
 // each level is at least one node of the positions (`D.Tie.EAE`), whose
@@ -184,6 +190,7 @@ $ `tv_core.nu`
 : i TC_EXPR 12
 : i TC_VAR 13
 : i TC_SINK 14
+: i TC_VIEW 15
 
 // Node `n`'s constructor, as one of `TC_*`.
 @ __te_code TeTerm tm i n → i {
@@ -209,6 +216,7 @@ $ `tv_core.nu`
         ? & == c1 115 == c2 105 { = code TC_SINK = w `.sink` } {}
         ? & == c1 108 == c2 101 { = code TC_LETV = w `.letv` } {}
         ? & == c1 108 == c2 111 { = code TC_LOOP = w `.loop` } {}
+        ? & == c1 118 == c2 105 { = code TC_VIEW = w `.view` } {}
         ? & == c1 101 == c2 120 {
             ? == ( slice_byte t + a 3 ) 105 { = code TC_EXIT = w `.exit` } { = code TC_EXPR = w `.expr` }
         } {}
@@ -282,25 +290,6 @@ $ `tv_core.nu`
     i root
     // its body has too many statements for a record to state (not parsed)
     b big
-}
-
-// The start of each `def fn<k> : Fn :=` line of Program.lean, by k, and
-// the text's end last.
-@ te_fn_offsets String text → ( Vec i ) {
-    : ( Vec i ) out ( vec_new [i] )
-    : ( Slice u ) t ( string_bytes text )
-    : i n ( slice_len [u] t )
-    : ~ i a 0
-    ~ < a n {
-        : ~ i z a
-        ~ & < z n != ( slice_byte t z ) 10 { = z + z 1 }
-        ? & > - z a 7 & == ( slice_byte t a ) 100 & == ( slice_byte t + a 1 ) 101 & == ( slice_byte t + a 2 ) 102 & == ( slice_byte t + a 3 ) 32 & == ( slice_byte t + a 4 ) 102 & == ( slice_byte t + a 5 ) 110 ( ll_is_digit ( slice_byte t + a 6 ) ) {
-            ( vec_push [i] out a )
-        } {}
-        = a + z 1
-    }
-    ( vec_push [i] out n )
-    ^ out
 }
 
 // The first `pat` in `text` at or after byte `a` and before `z`; -1: none.
@@ -394,6 +383,187 @@ $ `tv_core.nu`
     }
 }
 
+// ── What rules a function out before its body is read ────────────────
+
+// `t` holds the text `w` at byte `k`.
+@ __te_at ( Slice u ) t i k s w → b {
+    : ( Slice u ) v ( slice_of_str w )
+    : i m ( slice_len [u] v )
+    ? > + k m ( slice_len [u] t ) { ^ F } {}
+    : ~ i j 0
+    ~ & < j m == ( slice_byte t + k j ) ( slice_byte v j ) { = j + j 1 }
+    ^ == j m
+}
+
+// What the tag of `m` bytes at byte `k` of `t` (a `.` and its name) is to
+// the scan: 0 nothing it looks at; 1 a statement `SK.ofStmt` has no form
+// for; 2 `.push`, a statement if two numbers follow (one: an `.edit`'s
+// operation, met after its `.edit`); 3 `.letv`; 4 `.assign`. The names are
+// A2's statements' (A2/Syntax.lean) that no other constructor a body holds
+// shares (an expression's, a type's, an edit's, a mode's): `push` alone
+// does, hence 2.
+@ __te_tag_kind ( Slice u ) t i k i m → i {
+    ? | < m 5 > m 9 { ^ 0 } {}
+    : i c1 ( slice_byte t + k 1 )
+    : i c2 ( slice_byte t + k 2 )
+    ? == m 5 {
+        ? & == c1 102 == c2 114 { ^ ? ( __te_at t k `.free` ) 1 0 } {}
+        ? & == c1 112 == c2 117 { ^ ? ( __te_at t k `.push` ) 2 0 } {}
+        ? & == c1 108 == c2 101 {
+            ? ( __te_at t k `.letv` ) { ^ 3 } {}
+            ^ ? ( __te_at t k `.letd` ) 1 0
+        } {}
+        ? & == c1 101 == c2 100 { ^ ? ( __te_at t k `.edit` ) 1 0 } {}
+        ? & == c1 103 == c2 105 { ^ ? ( __te_at t k `.give` ) 1 0 } {}
+        ^ 0
+    } {}
+    ? == m 6 {
+        ? & == c1 115 == c2 99 { ^ ? ( __te_at t k `.scope` ) 1 0 } {}
+        ? & == c1 114 == c2 98 { ^ ? ( __te_at t k `.rbind` ) 1 0 } {}
+        ? & == c1 112 == c2 97 { ^ ? ( __te_at t k `.panic` ) 1 0 } {}
+        ? & == c1 99 == c2 97 { ^ ? ( __te_at t k `.callc` ) 1 0 } {}
+        ? & == c1 116 == c2 97 { ^ ? ( __te_at t k `.takeB` ) 1 0 } {}
+        ^ 0
+    } {}
+    ? == m 7 {
+        ? & == c1 97 == c2 115 { ^ ? ( __te_at t k `.assign` ) 4 0 } {}
+        ? & == c1 102 == c2 114 { ^ ? ( __te_at t k `.frozen` ) 1 0 } {}
+        ? & == c1 108 == c2 101 { ^ ? ( __te_at t k `.letrec` ) 1 0 } {}
+        ? & == c1 99 == c2 97 { ^ ? | ( __te_at t k `.catchR` ) ( __te_at t k `.callcE` ) 1 0 } {}
+        ? & == c1 117 == c2 110 { ^ ? ( __te_at t k `.unpair` ) 1 0 } {}
+        ? & == c1 115 == c2 99 { ^ ? | ( __te_at t k `.scopeD` ) ( __te_at t k `.scopeL` ) 1 0 } {}
+        ? & == c1 105 == c2 110 { ^ ? ( __te_at t k `.insert` ) 1 0 } {}
+        ^ 0
+    } {}
+    ? & == m 9 & == c1 119 == c2 105 { ^ ? | ( __te_at t k `.withLock` ) ( __te_at t k `.withElem` ) 1 0 } {}
+    ^ 0
+}
+
+// The number after the blanks at byte `k0` of `t`; -1: none there.
+@ __te_num_at ( Slice u ) t i k0 i z → i {
+    : ~ i k k0
+    ~ & < k z == ( slice_byte t k ) 32 { = k + k 1 }
+    : ~ i v 0
+    : i d k
+    ~ & < k z ( ll_is_digit ( slice_byte t k ) ) {
+        = v + * v 10 - ( slice_byte t k ) 48
+        = k + k 1
+    }
+    ? | == k d > - k d 18 { ^ -1 } {}
+    ^ v
+}
+
+// Past the blanks, the number and the blanks after it from byte `k0` of
+// `t`: the byte there; -1 when no number is there.
+@ __te_skip_num ( Slice u ) t i k0 i z → i {
+    : ~ i k k0
+    ~ & < k z == ( slice_byte t k ) 32 { = k + k 1 }
+    : i d k
+    ~ & < k z ( ll_is_digit ( slice_byte t k ) ) { = k + k 1 }
+    ? == k d { ^ -1 } {}
+    ~ & < k z == ( slice_byte t k ) 32 { = k + k 1 }
+    ^ k
+}
+
+// The first thing in the body in `text`'s bytes [a, z) that rules its
+// record out, as its reason reads, found by one pass over the text with
+// nothing built: a statement `SK.ofStmt` has no form for, or a binding's
+// or an assignment's right-hand side it has none for; or a binding to a
+// new value of a variable no slot of the graph is tied to (`vars`: the
+// slot map's variables), whose `new` no emitted operation can shadow (an
+// ideal `new x` is matched only by an emitted `new x`, which the graph
+// read through the map names only for a slot tied to `x`: the map has an
+// entry for each slot of the graph, `tv_slot_maps`); or statements
+// whose positions alone outgrow a record of `TE_REC_MAX` bytes. Each
+// `.seq`, `.letv`, `.letcall` and `.assign` of the body has its own
+// positions in the record (`D.Tie.embBX` matches `SK.seq` with `EAE.seq`,
+// a binding with `.bind` over `.scope`, a call's binding with `.bind` over
+// `.scope` over `.seq .skip`, an assignment with `.assign`), whose text
+// `__te_eae_text` writes in at least 24, 55, 84 and 12 bytes; the pass
+// adds up a little less (`TE_LB_*`). Empty: none found (the body is
+// then read in full, which may still stop). The text
+// is A2's term in prefix order, so the first such tag is the first such
+// construct the read meets, and a tag of a statement name no other
+// constructor shares stands for a statement wherever it is.
+@ __te_prescan String text i a i z ( Vec i ) vars → String {
+    : ( Slice u ) t ( string_bytes text )
+    : ~ i lb 0
+    : ~ i k a
+    ~ < k z {
+        ? == ( slice_byte t k ) 46 {
+            : ~ i e + k 1
+            ~ & < e z ! ( __te_punct ( slice_byte t e ) ) { = e + e 1 }
+            : i kind ( __te_tag_kind t k - e k )
+            : i w ? == kind 3 TE_LB_LET ? == kind 4 TE_LB_ASSIGN ? & == - e k 4 ( __te_at t k `.seq` ) TE_LB_SEQ ? & == - e k 8 ( __te_at t k `.letcall` ) TE_LB_CALL 0
+            ? > w 0 {
+                = lb + lb w
+                ? > lb TE_REC_MAX { ^ ( string_from `its record is too long to state` ) } {}
+            } {}
+            ? == kind 1 {
+                : String w ( string_from `SK.ofStmt does not read its body: a statement ` )
+                ( string_push_str w ( string_data ( string_substr text k - e k ) ) )
+                ^ w
+            } {}
+            ? == kind 2 {
+                : i f ( __te_skip_num t e z )
+                ? & >= f 0 & < f z ( ll_is_digit ( slice_byte t f ) ) { ^ ( string_from `SK.ofStmt does not read its body: a statement .push` ) } {}
+            } {}
+            ? | == kind 3 == kind 4 {
+                // the right-hand side: after the variable, `(.<tag>` or `.<tag>`
+                : ~ i f ( __te_skip_num t e z )
+                ? & >= f 0 & < f z == ( slice_byte t f ) 40 { = f + f 1 } {}
+                ? & >= f 0 & < f z == ( slice_byte t f ) 46 {
+                    : ~ i g + f 1
+                    ~ & < g z ! ( __te_punct ( slice_byte t g ) ) { = g + g 1 }
+                    : b ok ? == kind 3 | | | ( __te_at t f `.new ` ) ( __te_at t f `.expr ` ) ( __te_at t f `.var ` ) ( __te_at t f `.view ` ) | ( __te_at t f `.expr ` ) ( __te_at t f `.var ` )
+                    ? ! ok {
+                        : String w ( string_from ? == kind 3 `SK.ofStmt does not read its body: a binding of ` `SK.ofStmt does not read its body: an assignment of ` )
+                        ( string_push_str w ( string_data ( string_substr text f - g f ) ) )
+                        ^ w
+                    } {}
+                    ? & == kind 3 ( __te_at t f `.new ` ) {
+                        : i x ( __te_num_at t e z )
+                        ? & >= x 0 ! ( __te_has vars x ) {
+                            : String w ( string_from `variable ` )
+                            ( string_push_int w x )
+                            ( string_push_str w ` is bound to a new value no slot of the graph makes` )
+                            ^ w
+                        } {}
+                    } {}
+                } {}
+            } {}
+            = k e
+        } {
+            = k + k 1
+        }
+    }
+    ^ ( string_new )
+}
+
+// Why function `p` of Program.lean `text` (definitions at `offs`, whether
+// each is assumed at `stub`: `TvMaps`) gets no record, found before its
+// body is read; empty: none found. An assumed function's term is a stub,
+// not its body, so no embedding is stated for it.
+@ __te_pre String text ( Vec i ) offs ( Vec b ) stub i p ( Vec i ) mp → String {
+    ? & & >= p 0 < p ( vec_len [b] stub ) ( vec_at [b] stub p ) { ^ ( string_from `its term is a stub (def assumed)` ) } {}
+    ? | < p 0 >= + p 1 ( vec_len [i] offs ) { ^ ( string_new ) } {}
+    : i a ( vec_at [i] offs p )
+    : i z ( vec_at [i] offs + p 1 )
+    : i ba ( __te_find text a z `body := ` )
+    ? < ba 0 { ^ ( string_new ) } {}
+    : i bz ( __te_rfind text ba z `, nvars := ` )
+    ? < bz ba { ^ ( string_new ) } {}
+    // (the map: its count, then each slot's variable)
+    : ( Vec i ) vars ( vec_new [i] )
+    : i nm ( vec_len [i] mp )
+    : ~ i j 1
+    ~ < j nm {
+        ( vec_push [i] vars ( vec_at [i] mp j ) )
+        = j + j 1
+    }
+    ^ ( __te_prescan text + ba 8 bz vars )
+}
+
 // ── The body, as `D.Tie.SK.ofStmt` reads it ──────────────────────────
 
 : i SKN_SKIP 0
@@ -462,6 +632,9 @@ $ `tv_core.nu`
         : ~ i y 0
         ? == rc TC_NEW { = kind SKN_LETNEW } {}
         ? == rc TC_EXPR { = kind SKN_LETEXPR } {}
+        // (a view, `SK.letView`, is checked as an expression's binding is:
+        // the same ideal chunk, `put x`, and a slot that owns nothing)
+        ? == rc TC_VIEW { = kind SKN_LETEXPR } {}
         ? == rc TC_VAR {
             = kind SKN_LETVAR
             = y ( __te_num tm ( __te_kid tm r 1 ) )
@@ -863,6 +1036,8 @@ $ `tv_core.nu`
 : TeCtx {
     ( Vec TvBlock ) cfg
     ( Vec i ) preds
+    // whether a returning block is reachable from each block (`__te_succ_on`)
+    ( Vec b ) live
     b j
     ( Vec i ) own
     i nvars
@@ -963,8 +1138,8 @@ $ `tv_core.nu`
     : i nb ( vec_len [TvBlock] . c cfg )
     ~ < ne nb {
         : TvBlock blk ( vec_at [TvBlock] . c cfg bi )
-        ? | != bk ( vec_len [TvOp] . blk ops ) != ( vec_len [i] . blk succs ) 1 { ^ @ TePos { bi bk ne } } {}
-        : i j ( vec_at [i] . blk succs 0 )
+        ? != bk ( vec_len [TvOp] . blk ops ) { ^ @ TePos { bi bk ne } } {}
+        : i j ( __te_succ_on c blk )
         ? | < j 0 >= j nb { ^ @ TePos { bi bk ne } } {}
         = bi j
         = bk 0
@@ -973,9 +1148,31 @@ $ `tv_core.nu`
     ^ @ TePos { bi bk ne }
 }
 
+// The block a straight line goes on into from the end of `blk`: its one
+// successor, or of two or more the one alone from which a returning block
+// is reachable (the others end in a panic: a division's or a bound's check,
+// whose ways the body's never takes); -1: none.
+@ __te_succ_on TeCtx c TvBlock blk → i {
+    : i ns ( vec_len [i] . blk succs )
+    : i nb ( vec_len [TvBlock] . c cfg )
+    ? == ns 1 { ^ ( vec_at [i] . blk succs 0 ) } {}
+    : ~ i r -1
+    : ~ i u 0
+    ~ < u ns {
+        : i s ( vec_at [i] . blk succs u )
+        ? | < s 0 >= s nb { ^ -1 } {}
+        ? ( vec_at [b] . c live s ) {
+            ? >= r 0 { ^ -1 } {}
+            = r s
+        } {}
+        = u + u 1
+    }
+    ^ r
+}
+
 // The straight line of operations from (bi, bk): each with the position
-// after it and the edges crossed so far; on through an edge only into a
-// block with no other predecessor.
+// after it and the edges crossed so far; on through an edge (`__te_succ_on`)
+// only into a block with no other predecessor.
 : TeStream {
     ( Vec TvOp ) ops
     ( Vec i ) pi
@@ -999,8 +1196,9 @@ $ `tv_core.nu`
             ( vec_push [i] . s pk bk )
             ( vec_push [i] . s ne ne )
         } {
-            ? | | != ( vec_len [i] . blk succs ) 1 >= ne nb != 1 ( vec_at [i] . c preds ( vec_at [i] . blk succs 0 ) ) { ^ s } {}
-            = bi ( vec_at [i] . blk succs 0 )
+            : i nx ( __te_succ_on c blk )
+            ? | | < nx 0 >= ne nb != 1 ( vec_at [i] . c preds nx ) { ^ s } {}
+            = bi nx
             = bk 0
             = ne + ne 1
         }
@@ -1860,7 +2058,35 @@ $ `tv_core.nu`
     ( vec_push [i] ctr 0 )
     ( vec_push [i] ctr fresh )
     ( vec_push [i] ctr 0 )
-    : TeCtx c @ TeCtx { cfg preds j own_s nv . pr sink . pr res ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [i] )
+    // (a block is live when a returning block is reachable from it: the
+    // passes run backwards, as blocks mostly come in order, until none
+    // changes)
+    : ( Vec b ) live ( vec_new [b] )
+    = t 0
+    ~ < t nb { ( vec_push [b] live . ( vec_at [TvBlock] blocks t ) is_ret ) = t + t 1 }
+    : ~ b moved T
+    ~ moved {
+        = moved F
+        = t - nb 1
+        ~ >= t 0 {
+            ? ! ( vec_at [b] live t ) {
+                : TvBlock blk ( vec_at [TvBlock] blocks t )
+                : i ns ( vec_len [i] . blk succs )
+                : ~ i u 0
+                ~ < u ns {
+                    : i s ( vec_at [i] . blk succs u )
+                    ? & & >= s 0 < s nb ( vec_at [b] live s ) {
+                        ( vec_put [b] live t T )
+                        = moved T
+                        = u ns
+                    } {}
+                    = u + u 1
+                }
+            } {}
+            = t - t 1
+        }
+    }
+    : TeCtx c @ TeCtx { cfg preds live j own_s nv . pr sink . pr res ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec TvOp )] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ctr ( vec_new [String] ) }
@@ -1952,6 +2178,12 @@ $ `tv_core.nu`
     : ( Slice u ) t ( string_bytes w )
     : i n ( slice_len [u] t )
     : ~ i k 0
+    ~ & < k n & != ( slice_byte t k ) 10 != ( slice_byte t k ) 13 { = k + k 1 }
+    ? == k n {
+        ( string_push_str o ( string_data w ) )
+        ^
+    } {}
+    = k 0
     ~ < k n {
         : i c ( slice_byte t k )
         ( string_push_char o ? | == c 10 == c 13 32 c )
@@ -1979,8 +2211,10 @@ $ `tv_core.nu`
     : i nf ( vec_len [TvFnRes] fns )
     ? | != ( vec_len [( Vec i )] . tm maps ) nf != ( vec_len [i] . tm prog ) nf { ^ @ TeLean { o 0 0 } } {}
     : String ptext ( string_from ptext0 )
-    : ( Vec i ) offs ( te_fn_offsets ptext )
-    : TeProg pr ( te_prog ptext offs )
+    : ( Vec i ) offs . tm offs
+    // (the signatures are read once a function is past the scan)
+    : ~ TeProg pr @ TeProg { ( vec_new [( Vec b )] ) ( vec_new [b] ) }
+    : ~ b have_pr F
     : String claim ( string_new )
     : String proof ( string_new )
     : String defs ( string_new )
@@ -1997,7 +2231,17 @@ $ `tv_core.nu`
             : ( Vec i ) mp ( vec_at [( Vec i )] . tm maps fi )
             : i p ( vec_at [i] . tm prog fi )
             ? | == 0 ( vec_len [i] mp ) < p 0 { ^ @ TeLean { ( string_new ) 0 0 } } {}
-            : TeEmb em ( te_embed ptext offs pr p . r cfg mp )
+            : String pre ( __te_pre ptext offs . tm stub p mp )
+            : ~ TeEmb em ( __te_no `` )
+            ? > ( string_len pre ) 0 {
+                = em @ TeEmb { F ( string_new ) pre }
+            } {
+                ? ! have_pr {
+                    = pr ( te_prog ptext offs )
+                    = have_pr T
+                } {}
+                = em ( te_embed ptext offs pr p . r cfg mp )
+            }
             : ~ b ok . em ok
             : ~ String why ( string_clone . em why )
             ? & ok > ( string_len . em rec ) TE_REC_MAX {

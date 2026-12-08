@@ -2694,10 +2694,14 @@ $ `llvm_ir.nu`
 // The slot maps of a module's functions, parallel to its results: `maps`
 // per function the term's variable count `nv` first, then each slot's
 // number (empty: none); `prog` per function its index in A2's `Prog`
-// (-1: none).
+// (-1: none); `offs` and `stub` per function of the term where its
+// definition starts (the text's end last) and whether it is assumed
+// (shape.nu's `FnVars`).
 : TvMaps {
     ( Vec ( Vec i ) ) maps
     ( Vec i ) prog
+    ( Vec i ) offs
+    ( Vec b ) stub
 }
 
 // Per function of `res` (parallel to it): its map, empty for a function not
@@ -2716,7 +2720,7 @@ $ `llvm_ir.nu`
                 ( vec_push [i] prog -1 )
                 = e + e 1
             }
-            ^ @ TvMaps { out prog }
+            ^ @ TvMaps { out prog ( vec_new [i] ) ( vec_new [b] ) }
         }
     }
     // (the module the translation makes of the core IR, and a state over
@@ -2788,7 +2792,7 @@ $ `llvm_ir.nu`
         ( vec_push [i] prog p )
         = k + k 1
     }
-    ^ @ TvMaps { out prog }
+    ^ @ TvMaps { out prog ( vec_clone [i] . fv offs ) ( vec_clone [b] . fv stub ) }
 }
 
 // `maps`: tv_slot_maps's, parallel to `fns`, or empty for none. With a map

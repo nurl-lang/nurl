@@ -521,8 +521,8 @@ if "$C" verify "$P/w" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" > "$TMP
 else bad "--rebuild: a fresh bundle's term is its source's"; cat "$TMP/r.out"; fi
 fresh
 # (another program whose one function Drops.lean cannot tell from this one's
-# but by its variable count: its main, like this one's, is not read by
-# `SK.ofStmt` at a push, so neither embeds and both say so alike, AGORA-1127)
+# but by its variable count: its main, like this one's, does not embed, so
+# both say so alike, AGORA-1127)
 cp tools/ncore/certify/vec_push_len.nu "$P/other.nu"
 "$C" certify "$P/other.nu" "${CA[@]}" --out "$P/other.cert" > /dev/null 2>&1
 cp "$P/other.cert/Program.lean" "$P/w/Program.lean"
@@ -2252,8 +2252,9 @@ else bad "Phase D: a split cursor's function has no slot map (certify rc $rc, ve
 # states its record, decides it (`emb0_ok`, one `decide +kernel`) and states
 # what that gives (`drops_embedded`), against the term of Program.lean, which
 # it imports. A record whose end, or whose loop head, is moved is refused by
-# the kernel. vec_push_len's main is not read by `SK.ofStmt` (a push): it gets
-# no claim, and Drops.lean says why.
+# the kernel. vec_push_len's main binds its `vec_new` to a temporary no slot
+# of the graph is tied to, so no emitted `new` can shadow it: it gets no
+# claim, and Drops.lean says why.
 EB="$TMP/progs/while_loop_summing/while_loop_summing.cert"; EW="$TMP/embed"; rm -rf "$EW"; mkdir -p "$EW"
 if grep -q "embedded: 1/1 validated functions' bodies placed in their graphs" "$TMP/progs/while_loop_summing/certify.out" \
     && grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$EB/Drops.lean" \
@@ -2278,12 +2279,89 @@ emb_tamper() {  # NAME FROM TO
 }
 emb_tamper end "C := (3, 0)" "C := (1, 0)"
 emb_tamper loop_head ".while (1, 0)" ".while (3, 0)"
-if grep -q "^-- not embedded: _nurl_main: SK.ofStmt does not read its body: a statement .push$" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
+if grep -q "^-- not embedded: _nurl_main: variable 1 is bound to a new value no slot of the graph makes$" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
     && ! grep -q "drops_embedded :" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
     && grep -q "^import D.Rename$" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
     && grep -q "embedded: 0/1 validated functions' bodies" "$TMP/progs/vec_push_len/certify.out"; then
-    ok "Phase D: a function SK.ofStmt does not read gets no embedding claim, and Drops.lean says why (AGORA-1127)"
+    ok "Phase D: a function that cannot embed gets no embedding claim, and Drops.lean says why (AGORA-1127)"
 else bad "Phase D: vec_push_len's main has no embedding claim"; fi
+# A binding to a view (`slice_from_vec`) is read like an expression's
+# (`SK.letView`): vlen's body is read past it, and the search stops later,
+# at its parameter's entry. A function the translation assumed (a call to a
+# library function it does not translate) is a stub, not its body, and gets
+# no record before its term is read. main's `vec_new` is bound to a
+# temporary no slot of the graph is tied to: no emitted `new` can shadow
+# its ideal one, so the pass before the body is read rules it out. (The
+# view's accepted and refused records are D/EmbCert.lean's examples: no
+# function of the corpora with a view binding embeds yet.)
+EV="$TMP/embview"; rm -rf "$EV"; mkdir -p "$EV"
+cat > "$EV/view_len.nu" <<'EOF'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+
+@ vlen ( Vec i ) v → i {
+    : ( Slice i ) s ( slice_from_vec [i] v )
+    ^ ( slice_len [i] s )
+}
+
+@ llen → i {
+    : ( Slice u ) s ( slice_of_str `abc` )
+    ^ ( slice_len [u] s )
+}
+
+@ main → i {
+    : ( Vec i ) v ( vec_new [i] )
+    ^ + ( vlen v ) ( llen )
+}
+EOF
+"$C" certify "$EV/view_len.nu" "${CA[@]}" > "$EV/certify.out" 2>&1; rc=$?
+"$C" verify "$EV/view_len.cert" --formal "$ROOT/formal" > "$EV/verify.out" 2>&1; vrc=$?
+ED="$EV/view_len.cert/Drops.lean"
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 0/3 validated functions' bodies" "$EV/certify.out" \
+    && grep -q "(.letv 2 (.view 0) " "$EV/view_len.cert/Program.lean" \
+    && grep -q "^-- not embedded: __nurl_fn.vlen: the body does not end where the function returns$" "$ED" \
+    && grep -q "^-- not embedded: __nurl_fn.llen: its term is a stub (def assumed)$" "$ED" \
+    && grep -q "^-- not embedded: _nurl_main: variable 1 is bound to a new value no slot of the graph makes$" "$ED" \
+    && ! grep -q "SK.ofStmt does not read" "$ED"; then
+    ok "Phase D: a view binding is read, a stub and a new value no slot makes are ruled out before the body is read (AGORA-1127)"
+else bad "Phase D: view binding, stub and slotless new (certify rc $rc, verify rc $vrc)"; grep "embedded" "$ED" "$EV/certify.out"; fi
+# A division's graph branches twice into a block that panics (by zero, and
+# the least value by -1), which the body's straight line never takes: the
+# search goes on into the one successor a returning block is reachable
+# from, so quot embeds. Its end moved into the division-by-zero block, or
+# its binding into the overflow block, is refused by the kernel.
+cat > "$EV/quot.nu" <<'EOF'
+@ quot i a i b → i {
+    ^ / a b
+}
+
+@ main → i {
+    ^ ( quot 7 2 )
+}
+EOF
+"$C" certify "$EV/quot.nu" "${CA[@]}" > "$EV/q_certify.out" 2>&1; rc=$?
+EQ="$EV/quot.cert"
+if [ "$rc" = 0 ] && grep -q "embedded: 2/2 validated functions' bodies" "$EV/q_certify.out" \
+    && grep -q "^  ⟨0, \[⟨\[\], \[1, 2\], false⟩, ⟨\[\], \[\], false⟩, ⟨\[\], \[3, 4\], false⟩, ⟨\[\], \[\], false⟩, ⟨\[\], \[\], true⟩\]" "$EQ/Drops.lean" \
+    && grep -q "^-- embedded: __nurl_fn.quot (fn0, graph 0)$" "$EQ/Drops.lean" \
+    && grep -q "C := (4, 0)" "$EQ/Drops.lean" \
+    && ( cd "$ROOT/formal" && lake env lean --root="$EQ" -o "$EV/Program.olean" "$EQ/Program.lean" > "$EV/qp.log" 2>&1 ) \
+    && ( cd "$ROOT/formal" && LEAN_PATH="$EV" lake env lean "$EQ/Drops.lean" > "$EV/qd.log" 2>&1 ) \
+    && grep -q "'Cert.drops_embedded' depends on axioms: \[propext, Quot.sound\]\|'Cert.drops_embedded' depends on axioms: \[propext, Classical.choice, Quot.sound\]" "$EV/qd.log"; then
+    ok "Phase D: a body's straight line goes on past a division's panic branches (AGORA-1127)"
+else bad "Phase D: quot's embedding past its panic branches (certify rc $rc)"; grep "embedded" "$EQ/Drops.lean" "$EV/q_certify.out"; head -5 "$EV/qd.log" 2>/dev/null; fi
+quot_tamper() {  # NAME FROM TO
+    sed "s/$2/$3/" "$EQ/Drops.lean" > "$EV/$1.lean"
+    if grep -q "$2" "$EQ/Drops.lean" && ! grep -q "$2" "$EV/$1.lean" \
+        && ! ( cd "$ROOT/formal" && LEAN_PATH="$EV" lake env lean "$EV/$1.lean" > "$EV/$1.log" 2>&1 ) \
+        && grep -q "error: Tactic \`decide\` proved that the proposition" "$EV/$1.log" \
+        && grep -q "emb0.ok P dropCFGs dropMaps 0 fn0.body = true" "$EV/$1.log" \
+        && [ "$(grep -c 'error' "$EV/$1.log")" = 1 ]; then
+        ok "Phase D tamper: quot's $1 is refused by the kernel (AGORA-1127)"
+    else bad "Phase D tamper: quot's $1"; head -8 "$EV/$1.log"; fi
+}
+quot_tamper end_in_the_panic_block "C := (4, 0)" "C := (1, 0)"
+quot_tamper binding_in_the_overflow_block ".bind \[\] (4, 0)" ".bind [] (3, 0)"
 
 # (c) Phase D tamper cases on vec_push_len.cert
 D_SRC="$TMP/progs/vec_push_len/vec_push_len.cert"
