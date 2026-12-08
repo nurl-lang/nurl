@@ -387,6 +387,16 @@ $ `stdlib/ext/mcp_stdio.nu`
     ( string_push_char m 34 )
 }
 
+// `v` as a host may show it inside its own message (a server's name, a
+// reason from elsewhere): a control byte, a C1 control and a bidi
+// override written as \uXXXX, as mcp_entry_text writes them; the rest as
+// it is.
+@ mcp_escape s v → String {
+    : ~ String out ( string_new )
+    ( __mc_esc out v F )
+    ^ out
+}
+
 // `v` quoted: nothing in it can pass for two words, another line, or
 // anything a terminal would act on.
 @ __mc_quote s v → String {
@@ -496,9 +506,11 @@ $ `stdlib/ext/mcp_stdio.nu`
 }
 
 @ __mc_open_stdio Json ent s client s ver inout String warn → !McpConn String {
-    // the environment as `env NAME=value … command args`: the runtime
+    // the environment as `env -- NAME=value … command args`: the runtime
     // starts a program with this one's own environment, and env(1) is how a
-    // POSIX system starts one with more
+    // POSIX system starts one with more. The `--` ends env's options, so a
+    // name such as `--chdir` or `-i` is a name, not an option (GNU and BSD
+    // env both read their options with getopt)
     : ~ ( Vec String ) kvs ( vec_new [String] )
     ?? ( json_obj_get ent `env` ) {
         T ev → {
@@ -518,6 +530,7 @@ $ `stdlib/ext/mcp_stdio.nu`
     ? & > ( vec_len [String] kvs ) 0 ! wrap { = warn ( string_from `"env" is not supported on Windows yet: the server starts with this program's own environment` ) } {}
     : ~ ( Vec s ) argv ( vec_new [s] )
     ? wrap {
+        ( vec_push [s] argv `--` )
         : ~ i k 0
         ~ < k ( vec_len [String] kvs ) {
             ( vec_push [s] argv ( string_data ( vec_at [String] kvs k ) ) )

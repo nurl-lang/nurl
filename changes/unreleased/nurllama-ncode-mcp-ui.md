@@ -22,7 +22,9 @@
   refused. `tools/list` past 64 pages is an error, not a partial list.
   `mcp_entry_check` refuses a header name that is not a token, a header
   value with a line break or control character, and an environment name
-  that is empty or holds `=`; and a credential in one of the forms recognised — an `Authorization`,
+  that is empty or holds `=` (and a program's environment goes to
+  `env(1)` after `--`, so a name such as `--chdir` is a name, not an
+  option); and a credential in one of the forms recognised — an `Authorization`,
   `Proxy-Authorization` or `Cookie` header, a header whose name holds
   `token`, `secret`, `password`, `api-key` or `apikey`, or a user or
   password in the URL — is refused over plain `http://` to a machine
@@ -31,7 +33,8 @@
   recognised, and is sent as given.
   `mcp_entry_text` shows an entry whole for a host to ask about it, a
   control character, C1 control or bidi override in it escaped
-  (`\u001b`); `mcp_entry_line` escapes them too. `mcp_conn_alive` asks
+  (`\u001b`); `mcp_entry_line` escapes them too, and `mcp_escape` escapes
+  any text the same way, for a host's own messages. `mcp_conn_alive` asks
   the system whether a program has ended (`proc_try_wait`, new in
   `stdlib/std/process.nu`: a waitpid that does not wait on POSIX, a wait
   of 0 ms on the process handle on Windows — the new runtime function
@@ -63,7 +66,13 @@
   that changes something under `/web/` from another site's page (a
   foreign `Origin`, `Sec-Fetch-Site: cross-site`) or with a body not sent
   as `application/json` is refused; a server with no token that the
-  network reaches adds no command server.
+  network reaches adds no command server, and one on this machine
+  answers only a request made to it as `localhost`, `127.x.x.x` or
+  `[::1]` (DNS rebinding; a server with a token answers any name, as a
+  TLS proxy in front of it forwards). A server is started before a
+  reply takes the model, and only for a model that may be offered tools;
+  never inside a reply: one that ended its session or had exited is
+  started again on its own and the call fails at once, not made.
 - **ncode: `/mcp`.** `/mcp` lists the MCP servers; `/mcp add NAME COMMAND
   ARGS…` or `/mcp add NAME URL` saves one to the user's config file and
   starts it (its tools are the model's from the next turn); `/mcp remove
@@ -72,7 +81,8 @@
   unasked (`--yes`), showing the server whole (command, arguments,
   environment). ncode now speaks to HTTP MCP servers (`url`, `headers`)
   and passes a server's `env`; it keeps where each server came from, and
-  writes the user's config owner-only, each change under its lock.
+  writes the user's config owner-only, each change under its lock. A
+  server name it shows is escaped.
 
 ### Changed
 

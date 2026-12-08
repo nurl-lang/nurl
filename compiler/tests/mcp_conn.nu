@@ -425,6 +425,9 @@ $ `stdlib/ext/mcp_conn.nu`
     ( json_arr_push args ( json_str_lit `--mcp-stdio` ) )
     : Json env ( json_obj_new )
     ( json_obj_set env `MCP_CONN_MARK` ( json_str_lit `m-7` ) )
+    // a name shaped like one of env(1)'s options is a name: were it read
+    // as GNU env's --chdir, the server would not start
+    ( json_obj_set env `--chdir` ( json_str_lit `/nonexistent-mcp-conn-dir` ) )
     : Json ent ( json_obj_new )
     ( json_obj_set ent `command` ( json_str_lit ( string_data self ) ) )
     ( json_obj_set ent `args` args )
