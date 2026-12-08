@@ -14,22 +14,24 @@ that every row names one.
 
 | function | A2/A3 summary (`tolean.nu` / `C.Elab`) | Phase B theorem | status | certify | examples |
 |---|---|---|---|---:|---:|
+| `vec_new__*` | `(.letv x (.new T) rest)` | `B.vec_new_refines` | `proved` | 39 | 37 |
+| `vec_push__*` | `(seqS (.push v e) rest)` | `B.vec_push_refines` | `proved` | 37 | 36 |
 | `nurl_print` | `(.letv _ (.expr (.var/.len/.slen a)) rest)` | — | `assumed` | 2 | 66 |
-| `vec_new__*` | `(.letv x (.new T) rest)` | `B.vec_new_refines` | `proved` | 39 | 26 |
-| `vec_push__*` | `(seqS (.push v e) rest)` | `B.vec_push_refines` | `proved` | 37 | 25 |
+| `vec_len__*` | `(.letv x (.expr (.len v)) rest)` | `B.vec_len_refines` | `proved` | 22 | 34 |
 | `string_data` | `(.letv x (.view s) rest)` | `B.string_data_refines` | `proved` | 18 | 37 |
-| `vec_len__*` | `(.letv x (.expr (.len v)) rest)` | `B.vec_len_refines` | `proved` | 22 | 26 |
 | `string_from` | `(.letv x (.new .int) rest)` | `B.string_from_refines` | `proved` | 28 | 18 |
 | `nurl_str_int` | `(.letv x (.new .int) rest) [reads its number]` | — | `assumed` | 2 | 29 |
 | `string_len` | `(.letv x (.expr (.len s)) rest)` | `B.string_len_refines` | `proved` | 16 | 6 |
+| `vec_at__*` | `(.letv x (.at v i) rest)` | `B.vec_at_refines` | `proved` | 6 | 16 |
 | `string_push_char` | `(seqS (.letv b (.borrow v) (.edit true b (.push c))) rest)` | `B.string_push_char_refines` | `proved` | 5 | 16 |
 | `nurl_str_len` | `(.letv x (.expr (.slen/.len a)) rest)` | — | `assumed` | 8 | 12 |
 | `nurl_println_int` | `(.letv _ (.expr a) rest)` | — | `assumed` | 7 | 12 |
 | `nurl_str_to_int` | `(.letv x (.expr .any) rest) [reads its arg]` | — | `assumed` | 1 | 17 |
 | `nurl_println` | `(.letv _ (.expr (.var/.len/.slen a)) rest)` | — | `assumed` | 14 | 3 |
+| `vec_put__*` | `(seqS (.ite .any (.letv b (.borrow v) (.edit true b (.set i e))) .panic) rest)` | `B.vec_put_refines` | `proved` | 2 | 15 |
 | `string_push_str` | `(seqS (.letv b (.borrow v) (.edit true b (.push c))) rest)` | `B.string_push_str_refines` | `proved` | 3 | 13 |
 | `nurl_str_eq` | `(.letv x (.expr .any) rest) [reads both args]` | — | `assumed` | 2 | 14 |
-| `vec_at__*` | `(.letv x (.at v i) rest)` | `B.vec_at_refines` | `proved` | 6 | 5 |
+| `vec_reserve__*` | `(seqS (.ite .any (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) .panic) rest)` | `B.vec_reserve_refines` | `proved` | 2 | 11 |
 | `nurl_print_int` | `(.letv _ (.expr a) rest)` | — | `assumed` | 1 | 10 |
 | `slice_from_vec__*` | `(.letv x (.view v) rest)` | `B.slice_from_vec_refines` | `proved` | 8 | 1 |
 | `nurl_str_cat` | `(.letv x (.new .int) rest) [reads both args]` | — | `assumed` | 7 | 2 |
@@ -48,8 +50,6 @@ that every row names one.
 | `vec_clear__*` | `(seqS (.letv b (.borrow v) (.edit true b (.trunc (.lit 0)))) rest)` | `B.vec_clear_refines` | `proved` | 2 | 1 |
 | `nurl_str_find` | `(.letv x (.expr .any) rest) [reads both args]` | — | `assumed` | 1 | 2 |
 | `string_free` | `(seqS (.free s) rest)` | `B.string_free_refines` | `proved` | 2 | 0 |
-| `vec_put__*` | `(seqS (.ite .any (.letv b (.borrow v) (.edit true b (.set i e))) .panic) rest)` | `B.vec_put_refines` | `proved` | 2 | 0 |
-| `vec_reserve__*` | `(seqS (.ite .any (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) .panic) rest)` | `B.vec_reserve_refines` | `proved` | 2 | 0 |
 | `nurl_eprintln` | `(.letv _ (.expr (.var/.len/.slen a)) rest)` | — | `assumed` | 1 | 1 |
 | `Channel_share__*` | `(.letv x (.lockClone c) rest)` | `B.chan_share_refines` | `proved` | 1 | 0 |
 | `nurl_eprint_int` | `(.letv _ (.expr a) rest)` | — | `assumed` | 1 | 0 |
