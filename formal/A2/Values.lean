@@ -877,9 +877,9 @@ theorem HeapOK.pkgFree_of_pay {m : Mem} (hh : HeapOK m) {i : Nat} (hp : PayAddr 
     fun e => hh.notPay hT (by rw [e]; exact hsT.ids d (by simp [Val.ids])) hp⟩
 
 /-- AGORA-1179: a view a payload holders read holds names an address of
-    that payload (`MInv.blocks`: a block's type holds no view, or the block
-    is an `arc` block whose views read its own payload, `PaySelf`), so no
-    package of an owned tree holds it (`BlkOwn`). -/
+    a payload (`MInv.blocks`: a block's type holds no view, or the block is
+    an `arc` block whose views read its own payload or static text,
+    `PaySelf`), so no package of an owned tree holds it (`BlkOwn`). -/
 theorem MInv.viewPay_free {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {d o l : Nat} (hp : InPay m (.view d o l)) :
     PkgFreeId m d := by
   obtain ⟨k', bl, hk, hs⟩ := hp
@@ -893,14 +893,20 @@ theorem MInv.viewPay_free {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {d o l : Nat} (h
     rcases hvk with hhv | ⟨ha, _, _, hself⟩
     · exact ((hpay p hp).1.noView hhv hs).elim
     obtain ⟨s, hvi⟩ := (hpay p hp).1.viewIn hs
-    obtain ⟨d', o', l', c, es, he, hn, _⟩ := hself p hp s _ hvi
+    obtain ⟨d', o', l', he, hpv⟩ := hself p hp s _ hvi
     cases he
-    have htree : bl.tree = p := by
-      obtain ⟨ty, kd, pay⟩ := bl
-      cases ha; simp only at hp; subst hp; rfl
-    have hdi : d ∈ bl.tree.ids := by
-      rw [htree]; exact hn.ids d (by simp [Val.ids])
-    exact hi.heap.pkgFree_of_pay ⟨k', bl, hk, hdi⟩
+    rcases hpv with ⟨c, es, hn, _⟩ | ⟨_, k2, bl2, c, es, hk2, hks, hs2, _, _⟩
+    · have htree : bl.tree = p := by
+        obtain ⟨ty, kd, pay⟩ := bl
+        cases ha; simp only at hp; subst hp; rfl
+      have hdi : d ∈ bl.tree.ids := by
+        rw [htree]; exact hn.ids d (by simp [Val.ids])
+      exact hi.heap.pkgFree_of_pay ⟨k', bl, hk, hdi⟩
+    · -- AGORA-980: a static literal's text, which its block owns
+      have hdr : d ∈ bl2.rd.ids := hs2.ids d (by simp [Val.ids])
+      refine hi.heap.pkgFree_of_pay ⟨k2, bl2, hk2, ?_⟩
+      obtain ⟨t2, kd2, p2⟩ := bl2
+      cases hks; exact hdr
 
 /-- **The views of the node a live binding names** have addresses no
     package holds, when what it holds reaches memory through clean roots only

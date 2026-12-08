@@ -156,7 +156,7 @@ theorem MInv.of_st {m m' : Mem} {Γ : Ctx} (hi : MInv m Γ) (h : m'.st = m.st) (
   blocks k bl hk := by
     rw [hb] at hk
     obtain ⟨h1, h2, h3, h4⟩ := hi.blocks k bl hk
-    exact ⟨h1, h2, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.of_blk hb⟩, h4⟩
+    exact ⟨h1, h2.of_blk hb, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.of_blk hb⟩, h4⟩
   pkgFree x Ex o v hx hl hs i hn := (hi.pkgFree x Ex o v hx hl (by rw [← h]; exact hs) i (hn.ofSt h)).of_st h
   selfOwn v E T hv hT := hi.selfOwn v E T hv (by rw [← h]; exact hT)
 
@@ -217,7 +217,7 @@ theorem SlotOK.grow {m m' : Mem} (hst : m'.st = m.st) (hb : BlkLe m.blk m'.blk) 
 
 /-- What the invariant asks of the blocks. -/
 def BlocksIn (m : Mem) : Prop :=
-  ∀ k bl, m.blk k = some bl → bl.ty.ok = true ∧ bl.ViewsOK ∧
+  ∀ k bl, m.blk k = some bl → bl.ty.ok = true ∧ bl.ViewsOK m.blk ∧
     (∀ p, bl.pay = some p → WFv bl.ty p ∧ SharesOK m bl.ty p) ∧ (bl.kind = .lock ∨ bl.ty.hasCell = false) ∧
     -- A2-drop.3d, Agora #610: a view owns nothing (Agora #804: its payload,
     -- its lock block's, of a read guard's view type or owning none), a

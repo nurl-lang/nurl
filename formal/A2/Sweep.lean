@@ -441,6 +441,18 @@ theorem SViewAt.sweep {d o l : Nat} {s : Ty} (h : SViewAt m d o l s)
   obtain ⟨ht, k, bl, c, es, hk, hks, hs, hl, hw⟩ := h
   exact ⟨ht, k, bl, c, es, Mem.sweepR_blk.mpr ⟨hk, hd k bl hk hks (hs.ids d (by simp [Val.ids]))⟩, hks, hs, hl, hw⟩
 
+omit hR in
+/-- AGORA-1179: a kept payload's views stay as `PaySelf` says: its own nodes
+    go with it, and the static text it views is reached (`Kept.sview`). -/
+theorem PaySelf.sweep {τ : Ty} {v : Val} (h : PaySelf m.blk τ v) (hkp : Kept R m v) :
+    PaySelf (m.sweepR R).blk τ v := fun s w hw => by
+  obtain ⟨d, o, l, rfl, hpv⟩ := h s w hw
+  refine ⟨d, o, l, rfl, ?_⟩
+  rcases hpv with h | ⟨ht, k, bl, c, es, hk, hks, hs, hl, hwf⟩
+  · exact Or.inl h
+  · exact Or.inr ⟨ht, k, bl, c, es, Mem.sweepR_blk.mpr ⟨hk, hkp.sview hw.sub hk hks (hs.ids d (by simp [Val.ids]))⟩,
+      hks, hs, hl, hwf⟩
+
 /-- What a root kept by counted shares reaches, it reaches in the swept
     store: every node inside it lies where the sweep keeps it. -/
 theorem RootNode.sweep (hu : StaticUniq m.blk) {r : Var} (hr : RootSK m r) {n : Val} (h : RootNode m r n) :
@@ -651,12 +663,14 @@ theorem MInv.sweepR {Γ : Ctx} (hi : MInv m Γ) : MInv (m.sweepR R) Γ where
   blocks k bl hk := by
     obtain ⟨hk0, hr⟩ := Mem.sweepR_blk.mp hk
     obtain ⟨h1, h2, h3, h4⟩ := hi.blocks k bl hk0
-    refine ⟨h1, h2, fun p hp => ⟨(h3 p hp).1, ?_⟩, h4⟩
     -- A3.2's second cut: a payload, a lock's too, keeps what it holds alive
-    have hkp : Kept R m p := by
+    have hkp : ∀ p, bl.pay = some p → Kept R m p := fun p hp => by
       have := Kept.pay hr hk0
       rwa [Blk.keeps, hp, Option.getD_some] at this
-    exact (h3 p hp).2.sweep hkp
+    refine ⟨h1, ?_, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.sweep (hkp p hp)⟩, h4⟩
+    rcases h2 with h2 | ⟨ha, hf, hd, hps⟩
+    · exact Or.inl h2
+    · exact Or.inr ⟨ha, hf, hd, fun p hp => (hps p hp).sweep (hkp p hp)⟩
   pkgFree x E o v hx hl hs i hn := (hi.pkgFree x E o v hx hl hs i (hn.ofSt rfl)).of_st rfl
   selfOwn := hi.selfOwn
 

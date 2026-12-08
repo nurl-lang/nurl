@@ -885,42 +885,71 @@ def OwnedAt (m : Mem) (x : Var) (t : Val) : Prop := m.st x = some ⟨true, some 
 def SelfFree (T : Val) : Prop :=
   ∀ d o l, Sub (.view d o l) T → ∀ u c es, ¬ Sub (.node u c d es) T
 
-/-- AGORA-1179: every view a payload `p` of type `t` stores reads a node of
-    `p` itself, in bounds: a struct moved whole into an `Arc` with a view of
-    its own buffer. The view lives as long as the block (no step changes an
-    `arc` payload, `BlkKeep`). -/
-def PaySelf (t : Ty) (p : Val) : Prop :=
-  ∀ s v, ViewIn t p s v → ∃ d o l c es, v = .view d o l ∧ Sub (.node s c d es) p ∧
-    o + l ≤ es.length ∧ WFv (.vec s) (.node s c d es)
+/-- AGORA-1179: the view `(d, o, l)` of element type `s` a payload `p`
+    stores: of a node of `p` itself, in bounds (a struct moved whole into an
+    `Arc` with a view of its own buffer: the view lives as long as the block,
+    and no step changes an `arc` payload, `BlkKeep`), or (AGORA-980) of a
+    static literal's text among the blocks `B`, as `SViewAt` says of a slot's. -/
+def PayView (B : Nat → Option Blk) (p : Val) (d o l : Nat) (s : Ty) : Prop :=
+  (∃ c es, Sub (.node s c d es) p ∧ o + l ≤ es.length ∧ WFv (.vec s) (.node s c d es)) ∨
+    (s = .int ∧ ∃ k bl c es, B k = some bl ∧ bl.kind = .static ∧ Sub (.node .int c d es) bl.rd ∧
+      o + l ≤ es.length ∧ WFv (.vec .int) (.node .int c d es))
+
+/-- AGORA-1179: every view a payload `p` of type `t` stores is a `PayView`. -/
+def PaySelf (B : Nat → Option Blk) (t : Ty) (p : Val) : Prop :=
+  ∀ s v, ViewIn t p s v → ∃ d o l, v = .view d o l ∧ PayView B p d o l s
 
 /-- AGORA-1179: what a block may hold of views: none, or, an `arc` block of
     a type that holds no closure and no destructor value, only views of its
-    own payload (`PaySelf`). -/
-def Blk.ViewsOK (bl : Blk) : Prop :=
+    own payload or of static text (`PaySelf`). -/
+def Blk.ViewsOK (B : Nat → Option Blk) (bl : Blk) : Prop :=
   bl.ty.holdsView = false ∨
-    bl.kind = .arc ∧ bl.ty.hasFn = false ∧ bl.ty.dtorFree = true ∧ ∀ p, bl.pay = some p → PaySelf bl.ty p
+    bl.kind = .arc ∧ bl.ty.hasFn = false ∧ bl.ty.dtorFree = true ∧ ∀ p, bl.pay = some p → PaySelf B bl.ty p
+
+/-- A payload's view stays one while the blocks are kept. -/
+theorem PayView.blkLe {B B' : Nat → Option Blk} {p : Val} {d o l : Nat} {s : Ty} (h : PayView B p d o l s)
+    (hb : BlkLe B B') : PayView B' p d o l s := by
+  rcases h with h | ⟨ht, k, bl, c, es, hk, hks, hs, hl, hw⟩
+  · exact Or.inl h
+  · obtain ⟨bl', hk', hkp⟩ := hb k _ hk
+    rw [hkp.2.2 (by rw [hks]; exact fun h => by cases h) (by rw [hks]; exact fun h => by cases h)] at hk'
+    exact Or.inr ⟨ht, k, bl, c, es, hk', hks, hs, hl, hw⟩
+
+theorem PaySelf.blkLe {B B' : Nat → Option Blk} {t : Ty} {p : Val} (h : PaySelf B t p) (hb : BlkLe B B') :
+    PaySelf B' t p := fun s v hv => by
+  obtain ⟨d, o, l, he, hp⟩ := h s v hv
+  exact ⟨d, o, l, he, hp.blkLe hb⟩
+
+theorem Blk.ViewsOK.blkLe {B B' : Nat → Option Blk} {bl : Blk} (h : bl.ViewsOK B) (hb : BlkLe B B') :
+    bl.ViewsOK B' := by
+  rcases h with h | ⟨ha, h1, h2, h3⟩
+  · exact Or.inl h
+  · exact Or.inr ⟨ha, h1, h2, fun p hp => (h3 p hp).blkLe hb⟩
+
+theorem Blk.ViewsOK.of_blk {B B' : Nat → Option Blk} {bl : Blk} (h : bl.ViewsOK B) (hb : B' = B) :
+    bl.ViewsOK B' := hb ▸ h
 
 /-- A block that is no `arc` block holds no views. -/
-theorem Blk.ViewsOK.noView {bl : Blk} (h : bl.ViewsOK) (hk : bl.kind ≠ .arc) : bl.ty.holdsView = false := by
+theorem Blk.ViewsOK.noView {B : Nat → Option Blk} {bl : Blk} (h : bl.ViewsOK B) (hk : bl.kind ≠ .arc) : bl.ty.holdsView = false := by
   rcases h with h | ⟨h, _⟩
   · exact h
   · exact absurd h hk
 
 /-- A block's type holds no closure that holds views. -/
-theorem Blk.ViewsOK.noFnView {bl : Blk} (h : bl.ViewsOK) : bl.ty.holdsView = false ∨ bl.ty.hasFn = false := by
+theorem Blk.ViewsOK.noFnView {B : Nat → Option Blk} {bl : Blk} (h : bl.ViewsOK B) : bl.ty.holdsView = false ∨ bl.ty.hasFn = false := by
   rcases h with h | ⟨_, h, _⟩
   · exact Or.inl h
   · exact Or.inr h
 
 /-- ... so its type is one an `Arc`'s payload may be of (`Ty.PayViews`). -/
-theorem Blk.ViewsOK.payViews {bl : Blk} (h : bl.ViewsOK) : bl.ty.PayViews := by
+theorem Blk.ViewsOK.payViews {B : Nat → Option Blk} {bl : Blk} (h : bl.ViewsOK B) : bl.ty.PayViews := by
   rcases h with h | ⟨_, h1, h2, _⟩
   · exact .of_noView h
   · exact ⟨h1, Or.inr h2⟩
 
 /-- The facts are of the block's type, kind and payload. -/
-theorem Blk.ViewsOK.of_eq {bl bl' : Blk} (h : bl.ViewsOK) (ht : bl'.ty = bl.ty) (hk : bl'.kind = bl.kind)
-    (hp : bl'.kind = .arc → bl'.pay = bl.pay) : bl'.ViewsOK := by
+theorem Blk.ViewsOK.of_eq {B : Nat → Option Blk} {bl bl' : Blk} (h : bl.ViewsOK B) (ht : bl'.ty = bl.ty)
+    (hk : bl'.kind = bl.kind) (hp : bl'.kind = .arc → bl'.pay = bl.pay) : bl'.ViewsOK B := by
   rcases h with h | ⟨ha, h1, h2, h3⟩
   · exact Or.inl (ht ▸ h)
   · exact Or.inr ⟨hk.trans ha, ht ▸ h1, ht ▸ h2, fun p hq => ht ▸ h3 p ((hp (hk.trans ha)) ▸ hq)⟩
@@ -2017,7 +2046,7 @@ structure MInv (m : Mem) (Γ : Ctx) : Prop where
       view) is of a type that holds no cell share (`RhsT.arcNew`'s and
       `RhsT.rwRead`'s premise, the Sync question): what its holders are lent
       (a lent cell share being the share) brings no library handle. -/
-  blocks    : ∀ k bl, m.blk k = some bl → bl.ty.ok = true ∧ bl.ViewsOK ∧
+  blocks    : ∀ k bl, m.blk k = some bl → bl.ty.ok = true ∧ bl.ViewsOK m.blk ∧
                 (∀ p, bl.pay = some p → WFv bl.ty p ∧ SharesOK m bl.ty p) ∧
                 (bl.kind = .lock ∨ bl.ty.hasCell = false) ∧
                 -- A2-drop.3d, Agora #610: a view owns nothing (Agora #804:

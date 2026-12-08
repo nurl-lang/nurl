@@ -68,7 +68,7 @@ theorem payPart_false {B : Nat → Option Blk} {i : Nat} : payPart B i = false �
     a well-formed payload at a key below `n`, owning its addresses once,
     below `n` and apart from every other payload's. -/
 structure BlockOK (B : Nat → Option Blk) (n k : Nat) (bl : Blk) : Prop where
-  ok    : bl.ty.ok = true ∧ bl.ViewsOK ∧
+  ok    : bl.ty.ok = true ∧ bl.ViewsOK B ∧
     (∀ p, bl.pay = some p → WFv bl.ty p ∧ SharesIn B bl.ty p) ∧ (bl.kind = .lock ∨ bl.ty.hasCell = false) ∧
     -- A2-drop.3d, Agora #610: a view owns nothing (Agora #804: its payload,
     -- its lock block's, of a read guard's view type or owning none), a

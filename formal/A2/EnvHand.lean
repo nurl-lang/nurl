@@ -180,7 +180,7 @@ theorem MInv.addUnset {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x
       exact (hi.shares w Ew sl T hw hsl0 hown' hT).of_blk rfl
   · intro k bl hk
     obtain ⟨h1, h2, h3, h4⟩ := hi.blocks k bl hk
-    exact ⟨h1, h2, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.of_blk rfl⟩, h4⟩
+    exact ⟨h1, h2.of_blk rfl, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.of_blk rfl⟩, h4⟩
   · exact hi.pkgFree_addNone hx
   · intro w Ew T hw hT ho
     by_cases hwx : w = x

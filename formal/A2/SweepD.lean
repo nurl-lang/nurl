@@ -206,8 +206,8 @@ theorem TopOrphan.ty {R : Val → Prop} {B : Nat → Option Blk} {k : Nat} (h : 
 
 /-- AGORA-1179: a marked block holds no views: a self-viewing payload owns
     no destructor value, so its block is never pinned. -/
-theorem Blk.ViewsOK.mark {bl : Blk} (h : bl.ViewsOK) (hfree : bl.kind ≠ .dead → bl.ty.dtorFree = false) :
-    bl.mark.ViewsOK := by
+theorem Blk.ViewsOK.mark {B B' : Nat → Option Blk} {bl : Blk} (h : bl.ViewsOK B)
+    (hfree : bl.kind ≠ .dead → bl.ty.dtorFree = false) : bl.mark.ViewsOK B' := by
   rcases h with h | ⟨ha, _, hd, _⟩
   · exact Or.inl h
   · rw [hfree (by rw [ha]; simp)] at hd; cases hd
@@ -264,7 +264,7 @@ theorem MInv.sweepDR (hR : ∀ v, m.vals v → R v) {Γ : Ctx} (hi : MInv m Γ) 
   refine hi1.grow rfl hi.heap.sweepDR (Nat.le_refl _) hle fun k bl hk => ?_
   rcases sweepBlkD_some hk with ⟨hk0, hr⟩ | ⟨bl0, hk0, _, hp, rfl⟩
   · obtain ⟨h1, h2, h3, h4⟩ := hi1.blocks k bl (Mem.sweepR_blk.mpr ⟨hk0, hr⟩)
-    exact ⟨h1, h2, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.grow hle⟩, h4⟩
+    exact ⟨h1, h2.blkLe hle, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.grow hle⟩, h4⟩
   · obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hi.blocks k bl0 hk0
     have hkd := hp.kind hk0
     refine ⟨h1, h2.mark (hp.arc_ty hk0), fun p hpay => ⟨(h3 p hpay).1, ?_⟩, ?_, h5.mark hkd (hp.arc_ty hk0), h6⟩
