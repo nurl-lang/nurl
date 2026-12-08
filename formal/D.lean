@@ -25,6 +25,7 @@ public import D.Embed
 public import D.ForceFlag
 public import D.Shadow
 public import D.ShadowEmb
+public import D.RangeVersion
 
 @[expose] public section
 

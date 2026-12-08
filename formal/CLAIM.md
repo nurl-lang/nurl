@@ -1370,6 +1370,23 @@ the LLVM / C11 memory model rather than redefining it.
   memory-safe) gives `D.refutesKeep_sound`: a run that hands the protected
   slot's live block on where its protection forbids it. The protections
   themselves are read from the core IR by the extractor (trusted).
+  **A loop versioned by its range checks** (AGORA-1182) is read as any
+  other code: nurlc gives an innermost `~ <` loop whose Vec accesses index
+  the counter plus an offset fixed for the loop a guard
+  (`loop_check_N.rvg`) and a copy (`loop_check_N.rv`), and copies no
+  loop with a drop, a flag helper, or a call that returns more than a
+  number, so the copy adds paths but no release, and no call whose result
+  a D0d protection finds by its ordinal. Ahead of each such access the
+  copy states `llvm.assume(icmp ult idx, len)`, `len` the length the guard
+  read. `D.RangeVersion.index_below_length` proves the statement true in
+  LLVM's 64-bit arithmetic whenever the guard holds (`lo`, `B`, the offset
+  in `[-2^62, 2^62)`, `lo + c >= 0`, `B + c <= len`) and the counter is in
+  `[lo, B)`, and `D.RangeVersion.step_keeps_start` that its `+1` step keeps
+  it at or above `lo`. That the counter changes only at that step, and
+  that the bound and the offsets are fixed in the loop (nurlc's
+  `__rv_loop`: slots that never escape, stored nowhere else in the loop),
+  is nurlc's reading of its own IR, trusted like the rest of the code
+  generator. The access keeps its own check against the length it reads.
   **`M.safe`'s premise chain, the binary link.** A certificate's
   `coverage.functions[].binary` says, per own function, which link holds:
   `proved-path-model` (its `D.FnCFG` is in `Drops.lean` and Lean proved

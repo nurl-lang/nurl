@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026 The NURL Project Developers
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# ============================================================
+#  compiler/tests/vec_range_version_ir.sh — a `~ <` loop whose Vec
+#  accesses index the counter plus an offset fixed for the loop runs as a
+#  copy without their checks, entered only when every index the loop can
+#  form is inside its Vec (AGORA-1182):
+#    - the loop's entry goes to a guard, `loop_check_N.rvg`, that reads
+#      the counter's first value, the bound and each Vec's length, and
+#      branches to the copy, `loop_check_N.rv`, or to the loop as it was;
+#    - the copy states, ahead of each such access, that the index is
+#      below the length the guard read (`llvm.assume`);
+#    - an index read from another Vec keeps its check (gather: one of its
+#      two accesses is stated), and a counter that steps by 2 is not
+#      copied (every_other);
+#    - the module verifies, and every name of a copy is its own.
+#  Then the program runs at -O2 and prints what it should — the guard of
+#  first_at_least fails (its bound is past the end) and the loop as it was
+#  returns in range — and a loop that shrinks its Vec as it goes is copied
+#  and still stops at the first index past the new end.
+#
+#  Exit 0 iff every assertion holds.
+# ============================================================
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+NURLC="${NURLC:-$ROOT/build/nurlc}"
+case "$NURLC" in /*) ;; */*) NURLC="$PWD/$NURLC" ;; esac
+CLANG="${CLANG:-clang}"
+if [ -z "${DL_LIB+set}" ]; then
+    DL_LIB=""
+    case "$(uname -s)" in Linux) DL_LIB="-ldl" ;; esac
+fi
+SRC="$SCRIPT_DIR/vec_range_version.nu"
+
+[ -x "$NURLC" ] || { echo "vec_range_version_ir: $NURLC not found — run ./build.sh" >&2; exit 2; }
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+fails=0
+note() { printf '  %-62s %s\n' "$1" "$2"; }
+bad() { note "$1" "FAIL — $2"; fails=$((fails + 1)); }
+eq() { if [ "$2" = "$3" ]; then note "$1" ok; else bad "$1" "$2, not $3"; fi; }
+
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" "$SRC") > "$WORK/a.ll" 2> "$WORK/a.err" \
+    || { echo "vec_range_version_ir: compiling $SRC failed:"; cat "$WORK/a.err"; exit 1; }
+
+# fn <file> <name>: the body of @__nurl_fn.<name>.ctl, the function's body
+# when it borrows a Vec in a loop (AGORA-1165), else of @__nurl_fn.<name>
+fn() {
+    if grep -qF "@__nurl_fn.$2.ctl(" "$1"; then set -- "$1" "$2.ctl"; fi
+    awk -v f="@__nurl_fn.$2(" 'index($0, "define ") == 1 && index($0, f) { on = 1 } on { print } on && /^}/ { exit }' "$1"
+}
+cnt() { grep -cE -- "$2" "$1"; }
+
+for f in fill sum_prev first_at_least gather; do
+    fn "$WORK/a.ll" "$f" > "$WORK/$f.ll"
+    eq "$f: one guard" "$(cnt "$WORK/$f.ll" '^loop_check_[0-9]+\.rvg:$')" 1
+    eq "$f: one copy" "$(cnt "$WORK/$f.ll" '^loop_check_[0-9]+\.rv:$')" 1
+    eq "$f: the entry branches to the guard" "$(cnt "$WORK/$f.ll" '^  br label %loop_check_[0-9]+\.rvg$')" 1
+    eq "$f: the guard reads the length" "$(cnt "$WORK/$f.ll" '= call i64 @nurl_vctl_get\(i8\* %r[0-9]+, i64 1\)$')" 1
+    eq "$f: the guard picks the copy or the loop" "$(cnt "$WORK/$f.ll" '^  br i1 %r[0-9]+, label %(loop_check_[0-9]+)\.rv, label %loop_check_[0-9]+$')" 1
+done
+eq "fill: its one access is stated" "$(cnt "$WORK/fill.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
+eq "sum_prev: its one access is stated" "$(cnt "$WORK/sum_prev.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
+eq "gather: the index list's access is stated, the lookup not" "$(cnt "$WORK/gather.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
+eq "gather: both accesses are in the copy" "$(awk '/^loop_check_[0-9]+\.rv:$/{on=1} on && /^loop_check_[0-9]+:$/{on=0} on && /@__nurl_fn\.vec_at_loc__i64\(/{n++} END{print n+0}' "$WORK/gather.ll")" 2
+fn "$WORK/a.ll" every_other > "$WORK/eo.ll"
+eq "every_other (a step of 2): no copy" "$(cnt "$WORK/eo.ll" '\.rvg?:$')" 0
+# each copy's labels and registers are defined once in the module's function
+dup=$(awk 'index($0, "define ") == 1 { delete seen } /^[A-Za-z0-9_.]+:$/ { if ($0 in seen) d++; seen[$0] = 1 } /^  %[A-Za-z0-9_.]+ = / { r = $1; if (r in seen) d++; seen[r] = 1 } END { print d + 0 }' "$WORK/a.ll")
+eq "no label or register is defined twice in a function" "$dup" 0
+
+FEATURE_LIBS=""
+printf 'int main(void){return 0;}\n' > "$WORK/probe.c"
+for f in "sqlite3 -lsqlite3" "pq -lpq"; do
+    set -- $f
+    [ -f "$ROOT/stdlib/runtime.$1" ] || continue
+    "$CLANG" "$WORK/probe.c" "$2" -o "$WORK/probe" > /dev/null 2>&1 && FEATURE_LIBS="$FEATURE_LIBS $2"
+done
+if [ -z "${OPAQUE_FLAGS+x}" ]; then
+    OPAQUE_FLAGS=""
+    printf 'declare void @nurl_opaque_probe(i8*, ptr)\n' > "$WORK/probe.ll"
+    if ! "$CLANG" -c "$WORK/probe.ll" -o "$WORK/probe.o" > /dev/null 2>&1 \
+        && "$CLANG" -Xclang -opaque-pointers -c "$WORK/probe.ll" -o "$WORK/probe.o" > /dev/null 2>&1; then
+        OPAQUE_FLAGS="-Xclang -opaque-pointers"
+    fi
+fi
+# runtime.o is bitcode from the compiler that built the toolchain; a CLANG
+# that is another compiler links a runtime of its own (vec_ctl_param_ir.sh).
+RUNTIME_O="$ROOT/stdlib/runtime.o"
+if [ -f "$ROOT/stdlib/runtime.cc" ] && [ -f "$ROOT/stdlib/runtime.cflags" ] \
+        && [ "$("$CLANG" --version 2>/dev/null | head -1)" != "$(cat "$ROOT/stdlib/runtime.cc")" ]; then
+    RUNTIME_O="$WORK/runtime.o"
+    # shellcheck disable=SC2046  # (runtime.cflags: a flag list)
+    "$CLANG" -O2 -flto $(cat "$ROOT/stdlib/runtime.cflags") -c "$ROOT/stdlib/runtime.c" \
+        -o "$RUNTIME_O" > "$WORK/runtime.log" 2>&1 \
+        || { bad "a runtime for $CLANG builds" "$(tail -3 "$WORK/runtime.log")"; RUNTIME_O=""; }
+fi
+# build <ll> <exe>
+build() {
+    # shellcheck disable=SC2086  # (flag lists, split on purpose)
+    "$CLANG" -O2 -flto $OPAQUE_FLAGS -Wno-override-module "$1" "$RUNTIME_O" \
+        -lm -lpthread $DL_LIB $FEATURE_LIBS -o "$2" > "$WORK/build.log" 2>&1
+}
+if [ -z "$RUNTIME_O" ]; then :
+elif build "$WORK/a.ll" "$WORK/prog"; then
+    "$WORK/prog" > "$WORK/out.txt" 2>&1
+    rc=$?
+    out="$(tr '\n' ' ' < "$WORK/out.txt")"
+    if [ "$rc" -ne 0 ]; then bad "the program exits 0" "exit $rc: $out"
+    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 "; fi
+else
+    bad "the program builds" "$(tail -3 "$WORK/build.log")"
+fi
+
+# A loop that shrinks its Vec as it goes: the guard holds at entry (the
+# length is 8), so the copy runs, and its access keeps the check against
+# the length it reads, which the truncate lowered to 4.
+cat > "$WORK/shrink.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+
+@ main → i {
+    : ( Vec i ) v ( vec_new [i] )
+    : ~ i k 0
+    ~ < k 8 { ( vec_push [i] v k ) = k + k 1 }
+    : ~ i s 0
+    = k 0
+    ~ < k 8 {
+        = s + s ( vec_at [i] v k )
+        : b cut ( vec_truncate [i] v 4 )
+        = k + k 1
+    }
+    ( nurl_println ( nurl_str_int s ) )
+    ^ 0
+}
+NU
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" "$WORK/shrink.nu") > "$WORK/s.ll" 2> "$WORK/s.err" \
+    || bad "the shrinking loop compiles" "$(head -3 "$WORK/s.err")"
+eq "the shrinking loop is copied" "$(cnt "$WORK/s.ll" '^loop_check_[0-9]+\.rvg:$')" 1
+if [ -z "$RUNTIME_O" ]; then :
+elif build "$WORK/s.ll" "$WORK/shrink"; then
+    # (the abort's report from the shell, not the program, kept out)
+    rc=$( { "$WORK/shrink" > "$WORK/s.out" 2>&1; echo $?; } 2> /dev/null )
+    if [ "$rc" -ne 0 ] && grep -q 'the index is 4 but the length is 4' "$WORK/s.out"; then
+        note "and stops at the first index past the new end" ok
+    else bad "and stops at the first index past the new end" "exit $rc: $(head -2 "$WORK/s.out" | tr '\n' ' ')"; fi
+else
+    bad "the shrinking loop builds" "$(tail -3 "$WORK/build.log")"
+fi
+
+[ "$fails" -eq 0 ] && { echo "vec_range_version_ir: all checks hold"; exit 0; }
+echo "vec_range_version_ir: $fails check(s) failed"
+exit 1
