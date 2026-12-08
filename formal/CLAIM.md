@@ -1347,7 +1347,9 @@ the LLVM / C11 memory model rather than redefining it.
   in nurlc's order, and only for a type whose layout is the one-pointer
   handle; a function left with a block parameter it never rebuilt, a
   half-written argument, a line that names a block before or past its
-  rebuild, or a call of the body (under its bare or its quoted name)
+  rebuild, or a call of the body (under any spelling of its name: the
+  reader names a global as LLVM does, a quoted `@"..."` with its `\XX`
+  escapes as the bare name, for every call and definition it reads)
   that is not its wrapper's, handing on each of the wrapper's
   parameters exactly as its header writes it (attributes, such as a
   large struct's `byval`, included), is `unsupported`,

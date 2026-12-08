@@ -101,8 +101,13 @@
       function whose loop runs beside a by-memory struct parameter
       validates split: its wrapper hands the body each parameter exactly
       as its header writes it.
+      `tools/ncore/tv/vec_block_beside_a_sink.nu` checks that a body
+      called twice with a String the function takes over is a mismatch
+      under the body's bare name, its quoted name and its quoted name
+      with an escaped `.` (`\2E`).
   - New gate: `compiler/tests/vec_ctl_param_ir.sh`, run by `build.sh`.
 
 ### Fixed
 
 - **nurl-cert checks each definition of a function against what the core IR records for that function** (AGORA-1165). Phase D looked the function's sinks, lends, forgets, protected temporaries and arm bindings up under the LLVM definition's own name. A `simd` tier (`F.base`, `F.x86v3`, `F.x86v4`) and the new `F.ctl` body found none of them, so a temporary the core IR never moves could be handed on in such a body without a mismatch. Each definition is now looked up under its function (`tv_def_of`). The TV selftest refuses a `.ctl` body that hands a protected temporary to a sink; it validated before.
+- **nurl-cert reads a quoted global name as the symbol it names** (AGORA-1165). LLVM reads `@"F"`, with its `\\` and `\XX` escapes, as the same symbol as `@F`. Phase D kept the quoted spelling as the callee's name, so a call under it matched no summary, no destructor and no `.ctl` body. It was read as a call of an unsummarized callee, which borrows what it is passed, so a value handed on twice under the quoted name validated. `ll_parse_call` and the `define` reader now decode the spelling (`__ll_push_global_name`), so every check by name sees the call or definition as the symbol it is. nurlc writes no quoted names; this closes the gap for IR it does not write. The TV selftest refuses a String handed to a split body twice under the quoted and the escaped name; the quoted case validated before.

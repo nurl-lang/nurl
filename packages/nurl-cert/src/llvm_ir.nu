@@ -553,7 +553,12 @@ $ `util.nu`
                     }
                     ? & > e + i 1 & < e n == ( slice_byte t e ) 40 {
                         : String callee ( string_new )
-                        ( string_push_window callee t i - e i )
+                        ? == ( slice_byte t i ) 64 {
+                            ( string_push_char callee 64 )
+                            ( __ll_push_global_name callee t + i 1 e )
+                        } {
+                            ( string_push_window callee t i - e i )
+                        }
                         : i close ( ll_balanced t e )
                         ? < close 0 {
                             ^ @ LlCall { T T F res callee ( vec_new [String] ) ( vec_new [String] ) }
@@ -977,12 +982,20 @@ $ `util.nu`
     }
     ? < at 0 { ^ ( string_new ) } {}
     : ~ i par + at 1
-    ~ & < par n & ! ( ll_is_ws ( slice_byte t par ) ) != ( slice_byte t par ) 40 {
+    // (a quoted name runs to its closing quote, spaces and `(` included)
+    ? & < par n == ( slice_byte t par ) 34 {
         = par + par 1
+        ~ & < par n != ( slice_byte t par ) 34 { = par + par 1 }
+        ? < par n { = par + par 1 } {}
+    } {
+        ~ & < par n & ! ( ll_is_ws ( slice_byte t par ) ) != ( slice_byte t par ) 40 {
+            = par + par 1
+        }
     }
     ? | >= par n != ( slice_byte t par ) 40 { ^ ( string_new ) } {}
+    // (named as ll_parse_call names a callee: `@"F"` is `@F`)
     : String fname ( string_new )
-    ( string_push_window fname t + at 1 - par + at 1 )
+    ( __ll_push_global_name fname t + at 1 par )
     : i close ( ll_balanced t par )
     ? < close 0 {
         = unread T
@@ -1317,17 +1330,17 @@ $ `util.nu`
 // made in the wrapper) or a call from another function leaves the caller
 // unread: the walk would take the block for an untracked pointer.
 @ __ll_vctl_call_bad LlParse st String line → b {
-    // (one scan of the line: `.ctl(` and the quoted `.ctl"(` both hold it)
-    ? ! ( string_contains line `.ctl` ) { ^ F } {}
+    // (a line with neither `.ctl` nor a quoted global names no body: a
+    // quoted name may spell its `.` as `\2E`)
+    ? ! | ( string_contains line `.ctl` ) ( string_contains line `@"` ) { ^ F } {}
     : LlCall c ( ll_parse_call ( string_data line ) )
     ? ! . c has_callee { ^ F } {}
-    // `@"F.ctl"` names what `@F.ctl` does
-    : String callee ( __ll_unquote_global . c callee )
-    ? ! ( string_ends_with callee `.ctl` ) { ^ F } {}
+    // (ll_parse_call names `@"F.ctl"` as `@F.ctl`)
+    ? ! ( string_ends_with . c callee `.ctl` ) { ^ F } {}
     : String own ( string_from `@` )
     ( string_push_str own ( string_data . st cur_name ) )
     ( string_push_str own `.ctl` )
-    ? ! ( string_eq callee own ) { ^ T } {}
+    ? ! ( string_eq . c callee own ) { ^ T } {}
     : i na ( vec_len [String] . c raw_args )
     : i np ( vec_len [String] . st cur_praw )
     ? | != na np != np ( vec_len [String] . st cur_params ) { ^ T } {}
@@ -1341,19 +1354,44 @@ $ `util.nu`
     ^ F
 }
 
-// `@"name"` as `@name`: LLVM's quoted spelling of a global names the same
-// symbol as the bare one.
-@ __ll_unquote_global String g → String {
-    : ( Slice u ) t ( slice_of_str ( string_data g ) )
-    : i n ( slice_len [u] t )
-    : String r ( string_new )
-    : ~ i k 0
-    ~ < k n {
-        : u b ( slice_byte t k )
-        ? != b 34 { ( string_push_char r b ) } {}
-        = k + k 1
+// Push the name a global's spelling `t[b, e)` (the text after its `@`)
+// gives the symbol onto `r`: LLVM reads `"..."`, with its `\\` and `\XX` (hex) escapes, as the
+// same name the bare spelling writes. The reader keeps one spelling, the
+// bare one, so that each check by name (a summary, a destructor, a wrapper's
+// body) sees a quoted call as the call it is.
+@ __ll_push_global_name String r ( Slice u ) t i b i e → v {
+    ? | >= b e != ( slice_byte t b ) 34 {
+        ( string_push_window r t b - e b )
+        ^
+    } {}
+    // (the closing quote is not part of the name)
+    : i last ? & > e + b 1 == ( slice_byte t - e 1 ) 34 - e 1 e
+    : ~ i k + b 1
+    ~ < k last {
+        : i c ( slice_byte t k )
+        : i h1 ? < + k 2 last ( __ll_hex_digit ( slice_byte t + k 1 ) ) -1
+        : i h2 ? < + k 2 last ( __ll_hex_digit ( slice_byte t + k 2 ) ) -1
+        ? & == c 92 & >= h1 0 >= h2 0 {
+            ( string_push_char r + * h1 16 h2 )
+            = k + k 3
+        } {
+            ? & == c 92 & < + k 1 last == ( slice_byte t + k 1 ) 92 {
+                ( string_push_char r 92 )
+                = k + k 2
+            } {
+                ( string_push_char r c )
+                = k + k 1
+            }
+        }
     }
-    ^ r
+}
+
+// An ASCII hex digit's value, or -1.
+@ __ll_hex_digit i c → i {
+    ? ( ll_is_digit c ) { ^ - c 48 } {}
+    ? & >= c 65 <= c 70 { ^ - c 55 } {}
+    ? & >= c 97 <= c 102 { ^ - c 87 } {}
+    ^ -1
 }
 
 // A `define` line's parameters, each trimmed, as written (`...` too); none
@@ -1370,6 +1408,12 @@ $ `util.nu`
     }
     ? < at 0 { ^ out } {}
     : ~ i par + at 1
+    // (past a quoted name first, as __ll_parse_define reads it)
+    ? & < par n == ( slice_byte t par ) 34 {
+        = par + par 1
+        ~ & < par n != ( slice_byte t par ) 34 { = par + par 1 }
+        ? < par n { = par + par 1 } {}
+    } {}
     ~ & < par n != ( slice_byte t par ) 40 { = par + par 1 }
     ? >= par n { ^ out } {}
     : i close ( ll_balanced t par )

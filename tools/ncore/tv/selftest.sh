@@ -354,6 +354,32 @@ awk -v F="@__nurl_fn.heavy(" 'index($0, "define ") == 1 && index($0, F) {m=1} m 
 if cmp -s "$TMP/hv.ll" "$TMP/hv.nobv.ll"; then echo "FAIL: a_struct_handed_on_without_its_byval: the edit did not apply"; fail=1
 elif "$NURL_CERT" tv "$TMP/hv.nobv.ll" --sums "$TMP/hv.core" -v | grep -q '^unsupported: __nurl_fn.heavy: '; then echo "ok: a_struct_handed_on_without_its_byval unsupported"
 else echo "FAIL: a_struct_handed_on_without_its_byval not unsupported"; fail=1; fi
+# a String the function takes over beside the Vec: the wrapper hands its
+# body both, and the body consumes the String. A second call of the body
+# consumes it twice, under the bare name, under the quoted name and under
+# the quoted name with its `.` escaped (`\2E`): the reader names each call
+# as the symbol it calls, so the second is seen (under a quoted name it was
+# taken for an unsummarized callee, which borrows, and the wrapper
+# validated)
+SK="$D/vec_block_beside_a_sink.nu"
+"$NURLC" "$SK" > "$TMP/sk.ll" || exit 1
+"$NURLC" --emit-core "$SK" > "$TMP/sk.core" || exit 1
+grep -q '^  %ret\.vc = call i64 @__nurl_fn\.tally\.ctl(i8\* %vc0\.s, %String %s)$' "$TMP/sk.ll" \
+  || { echo "FAIL: tally does not hand its body the block and the String"; fail=1; }
+for fnv in tally tally.ctl keep; do
+  vok "__nurl_fn.$fnv" "$TMP/sk.ll" --sums "$TMP/sk.core" || { echo "FAIL: $fnv does not validate as nurlc writes it"; fail=1; }
+done
+for sp in bare quoted escaped; do
+  awk -v SP="$sp" 'index($0, "define ") == 1 && index($0, "@__nurl_fn.tally(") {m=1} m && /^}/{m=0}
+    { if (m && /%ret\.vc = call i64 @__nurl_fn\.tally\.ctl\(/) {
+        if (SP == "quoted") sub(/@__nurl_fn\.tally\.ctl\(/, "@\"__nurl_fn.tally.ctl\"(")
+        if (SP == "escaped") sub(/@__nurl_fn\.tally\.ctl\(/, "@\"__nurl_fn.tally\\2Ectl\"(")
+        d = $0; sub(/%ret\.vc =/, "%ret.vd =", d); print d
+      } print }' "$TMP/sk.ll" > "$TMP/sk.$sp.ll"
+  if [ "$(grep -c 'ret\.v[cd] = call' "$TMP/sk.$sp.ll")" != 2 ] || { [ "$sp" != bare ] && ! grep -q 'call i64 @"__nurl_fn\.tally' "$TMP/sk.$sp.ll"; }; then echo "FAIL: a_sink_handed_to_its_body_twice_$sp: the edit did not apply"; fail=1
+  elif "$NURL_CERT" tv "$TMP/sk.$sp.ll" --sums "$TMP/sk.core" -v | grep -q '^mismatch: __nurl_fn.tally '; then echo "ok: a_sink_handed_to_its_body_twice_$sp mismatch"
+  else echo "FAIL: a_sink_handed_to_its_body_twice_$sp not a mismatch"; fail=1; fi
+done
 # D1, the panic journal: flat's registrations, edited
 J="$D/bindings_journaled_across_a_call_that_may_panic.nu"
 "$NURLC" "$J" > "$TMP/j.ll" || exit 1

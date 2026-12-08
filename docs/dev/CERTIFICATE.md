@@ -387,7 +387,9 @@ prog.cert/
   a definition of `F`, checked and called with `F`'s summary, as a `simd` tier is;
   what the core IR says of `F` (its sinks, lends, forgets, protected temporaries and
   arm bindings) is looked up under `F` for each of its definitions (`tv_def_of`).
-  `F.ctl` is called from `F` alone (under its bare or its quoted name), handed
+  `F.ctl` is called from `F` alone (under any spelling of its name: the reader
+  takes a quoted `@"..."`, with its `\XX` escapes, as the bare name it is, for
+  every call and definition it reads), handed
   each of `F`'s parameters exactly as `F`'s header writes it, attributes such as
   a large struct's `byval` included.
   The reading is strict: any other shape of those lines leaves the function
