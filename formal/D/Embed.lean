@@ -288,58 +288,74 @@ def embB (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var)
 
 /-- **The check is sound**: positions it accepts place the body in the graph. -/
 theorem embB_sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Option Var} {n : Nat} :
-    ∀ {s : SK} {e : EA} {A C : Nat × Nat}, embB P cfg own rv n s e A C = true → Emb P cfg own rv s A C
-  | .skip, .skip, A, C, h => by
-    simp only [embB, beq_iff_eq] at h; subst h; exact .skip
-  | .seq a b, .seq B ea eb, A, C, h => by
-    simp only [embB, Bool.and_eq_true] at h
-    exact .seq (embB_sound h.1) (embB_sound h.2)
-  | .letNew x t s, .bind B e, A, C, h => by
-    simp only [embB, Bool.and_eq_true] at h
-    exact .letNew (wk_sound h.1) (embB_sound h.2)
-  | .letExpr x ex s, .bind B e, A, C, h => by
-    simp only [embB, Bool.and_eq_true] at h
-    exact .letExpr (wk_sound h.1) (embB_sound h.2)
-  | .letVar x y s, .bind B e, A, C, h => by
-    simp only [embB, Bool.and_eq_true] at h
-    exact .letVar (wk_sound h.1) (embB_sound h.2)
-  | .scope x s, .scope B e, A, C, h => by
-    simp only [embB, Bool.and_eq_true] at h
-    exact .scope (embB_sound h.1) (wk_sound h.2)
-  | .ite c a b, .ite A1 A2 ea eb, A, C, h => by
-    simp only [embB, Bool.and_eq_true] at h
-    exact .ite (wk_sound h.1.1.1) (embB_sound h.1.1.2) (wk_sound h.1.2) (embB_sound h.2)
-  | .while c s, .while B e, A, C, h => by
-    simp only [embB, Bool.and_eq_true] at h
-    exact .while (wk_sound h.1.1) (embB_sound h.1.2) (wk_sound h.2)
-  | .letcall x f args rs k, .bind B e, A, C, h => by
-    simp only [embB] at h
-    cases hf : P[f]? with
-    | none => rw [hf] at h; cases h
-    | some fn =>
-      rw [hf] at h
+    ∀ {s : SK} {e : EA} {A C : Nat × Nat}, embB P cfg own rv n s e A C = true → Emb P cfg own rv s A C := by
+  intro s e
+  induction e generalizing s with
+  | skip =>
+    intro A C h
+    cases s <;> try exact (Bool.false_ne_true h).elim
+    have h : (A == C) = true := h
+    simp only [beq_iff_eq] at h; subst h; exact .skip
+  | seq B ea eb iha ihb =>
+    intro A C h
+    cases s <;> try exact (Bool.false_ne_true h).elim
+    rename_i a b
+    have h : (embB P cfg own rv n a ea A B && embB P cfg own rv n b eb B C) = true := h
+    simp only [Bool.and_eq_true] at h
+    exact .seq (iha h.1) (ihb h.2)
+  | bind B e ih =>
+    intro A C h
+    cases s <;> try exact (Bool.false_ne_true h).elim
+    case letNew x t b =>
+      have h : (wk cfg n A [.new x, .jpush x x] B &&
+          embB P cfg own rv n (.scope x b) e B C) = true := h
       simp only [Bool.and_eq_true] at h
-      exact .letcall hf (wk_sound h.1) (embB_sound h.2)
-  | .skip, .seq .., _, _, h | .skip, .bind .., _, _, h | .skip, .scope .., _, _, h
-  | .skip, .ite .., _, _, h | .skip, .while .., _, _, h => by simp [embB] at h
-  | .seq .., .skip, _, _, h | .seq .., .bind .., _, _, h | .seq .., .scope .., _, _, h
-  | .seq .., .ite .., _, _, h | .seq .., .while .., _, _, h => by simp [embB] at h
-  | .letNew .., .skip, _, _, h | .letNew .., .seq .., _, _, h | .letNew .., .scope .., _, _, h
-  | .letNew .., .ite .., _, _, h | .letNew .., .while .., _, _, h => by simp [embB] at h
-  | .letExpr .., .skip, _, _, h | .letExpr .., .seq .., _, _, h | .letExpr .., .scope .., _, _, h
-  | .letExpr .., .ite .., _, _, h | .letExpr .., .while .., _, _, h => by simp [embB] at h
-  | .letVar .., .skip, _, _, h | .letVar .., .seq .., _, _, h | .letVar .., .scope .., _, _, h
-  | .letVar .., .ite .., _, _, h | .letVar .., .while .., _, _, h => by simp [embB] at h
-  | .scope .., .skip, _, _, h | .scope .., .seq .., _, _, h | .scope .., .bind .., _, _, h
-  | .scope .., .ite .., _, _, h | .scope .., .while .., _, _, h => by simp [embB] at h
-  | .ite .., .skip, _, _, h | .ite .., .seq .., _, _, h | .ite .., .bind .., _, _, h
-  | .ite .., .scope .., _, _, h | .ite .., .while .., _, _, h => by simp [embB] at h
-  | .while .., .skip, _, _, h | .while .., .seq .., _, _, h | .while .., .bind .., _, _, h
-  | .while .., .scope .., _, _, h | .while .., .ite .., _, _, h => by simp [embB] at h
-  | .letcall .., .skip, _, _, h | .letcall .., .seq .., _, _, h | .letcall .., .scope .., _, _, h
-  | .letcall .., .ite .., _, _, h | .letcall .., .while .., _, _, h => by simp [embB] at h
-  | .mid .., _, _, _, h | .dtor .., _, _, _, h | .block .., _, _, _, h | .exit .., _, _, _, h
-  | .assignExpr .., _, _, _, h | .assignVar .., _, _, _, h => by simp [embB] at h
+      exact .letNew (wk_sound h.1) (ih h.2)
+    case letExpr x ex b =>
+      have h : (wk cfg n A [.put x] B && embB P cfg own rv n (.scope x b) e B C) = true := h
+      simp only [Bool.and_eq_true] at h
+      exact .letExpr (wk_sound h.1) (ih h.2)
+    case letVar x y b =>
+      have h : (wk cfg n A (if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]) B &&
+          embB P cfg own rv n (.scope x b) e B C) = true := h
+      simp only [Bool.and_eq_true] at h
+      exact .letVar (wk_sound h.1) (ih h.2)
+    case letcall x f args rs k =>
+      have h : (match P[f]? with
+        | some fn =>
+          wk cfg n A (loadsR fn.params args rs ++ (sinksR fn.params args rs ++
+            .panicPt :: (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x))) B &&
+            embB P cfg own rv n (.scope x (.seq .skip k)) e B C
+        | none => false) = true := h
+      cases hf : P[f]? with
+      | none => rw [hf] at h; cases h
+      | some fn =>
+        rw [hf] at h
+        simp only [Bool.and_eq_true] at h
+        exact .letcall hf (wk_sound h.1) (ih h.2)
+  | scope B e ih =>
+    intro A C h
+    cases s <;> try exact (Bool.false_ne_true h).elim
+    rename_i x b
+    have h : (embB P cfg own rv n b e A B &&
+        wk cfg n B (if own x then [.jforget x, .drop x, .off x] else [.drop x, .off x]) C) = true := h
+    simp only [Bool.and_eq_true] at h
+    exact .scope (ih h.1) (wk_sound h.2)
+  | ite A1 A2 ea eb iha ihb =>
+    intro A C h
+    cases s <;> try exact (Bool.false_ne_true h).elim
+    rename_i c a b
+    have h : (wk cfg n A [] A1 && embB P cfg own rv n a ea A1 C && wk cfg n A [] A2 &&
+        embB P cfg own rv n b eb A2 C) = true := h
+    simp only [Bool.and_eq_true] at h
+    exact .ite (wk_sound h.1.1.1) (iha h.1.1.2) (wk_sound h.1.2) (ihb h.2)
+  | «while» B e ih =>
+    intro A C h
+    cases s <;> try exact (Bool.false_ne_true h).elim
+    rename_i c b
+    have h : (wk cfg n A [] B && embB P cfg own rv n b e B A && wk cfg n A [] C) = true := h
+    simp only [Bool.and_eq_true] at h
+    exact .while (wk_sound h.1.1) (ih h.1.2) (wk_sound h.2)
 
 /-- A small graph and body, checked by evaluation: `let x = new; drop x`
     in one block. -/

@@ -451,39 +451,66 @@ theorem chunkB_sound {J : Bool} {cfg : D.CFG} {n : Nat} {A B : Nat × Nat} {KA K
     positions, with `n` moves allowed per walk and per shadow. -/
 def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var)
     (n : Nat) : XS → SK → EAE → Nat × Nat → SZ → Nat × Nat → SZ → Bool
-  | _, .skip, .skip, A, KA, C, KC => A == C && SZ.leB KA KC
-  | Γ, .seq a b, .seq B KB ea eb, A, KA, C, KC =>
-    embBX J P cfg own rv n Γ a ea A KA B KB && embBX J P cfg own rv n Γ b eb B KB C KC
-  | Γ, .letNew x _ s, .bind q B KB e, A, KA, C, KC =>
-    chunkB J cfg n A KA [.new x, .jpush x x] q B KB &&
-      embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
-  | Γ, .letExpr x _ s, .bind q B KB e, A, KA, C, KC =>
-    chunkB J cfg n A KA [.put x] q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
-  | Γ, .letVar x y s, .bind q B KB e, A, KA, C, KC =>
-    chunkB J cfg n A KA (varOps own x y) q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
-  | Γ, .scope x s, .scope B KB q e, A, KA, C, KC =>
-    embBX J P cfg own rv n (XS.push x Γ) s e A KA B KB && chunkB J cfg n B KB (endOps own x) q C KC
-  | Γ, .ite _ a b, .ite A1 A2 ea eb, A, KA, C, KC =>
-    wk cfg n A [] A1 && embBX J P cfg own rv n Γ a ea A1 KA C KC && wk cfg n A [] A2 &&
-      embBX J P cfg own rv n Γ b eb A2 KA C KC
-  | Γ, .while _ s, .while B H e, A, KA, C, KC =>
-    SZ.leB KA H && KC == H && wk cfg n A [] B && embBX J P cfg own rv n Γ s e B H A H &&
-      wk cfg n A [] C
-  | Γ, .letcall x f args rs k, .bind q B KB e, A, KA, C, KC =>
-    match P[f]? with
-    | some fn =>
-      chunkB J cfg n A KA (callOps rv fn x args rs) q B KB &&
-        embBX J P cfg own rv n Γ (.scope x (.seq .skip k)) e B KB C KC
-    | none => false
-  | Γ, .block s, .block e, A, KA, C, KC =>
-    embBX J P cfg own rv n (⟨C, KC, []⟩ :: Γ) s e A KA C KC
-  | Γ, .exit k, .exit q, A, KA, _, _ =>
-    match tgt Γ k with
-    | some (T, KT) => chunkB J cfg n A KA (exitOps own Γ k) q T KT
-    | none => false
-  | _, .assignExpr _ _, .assign q, A, KA, C, KC => chunkB J cfg n A KA [] q C KC
-  | _, .assignVar x y, .assign q, A, KA, C, KC => chunkB J cfg n A KA (asgOps own x y) q C KC
-  | _, _, _, _, _, _, _ => false
+  | _, s, .skip, A, KA, C, KC =>
+    match s with
+    | .skip => A == C && SZ.leB KA KC
+    | _ => false
+  | Γ, s, .seq B KB ea eb, A, KA, C, KC =>
+    match s with
+    | .seq a b =>
+      embBX J P cfg own rv n Γ a ea A KA B KB && embBX J P cfg own rv n Γ b eb B KB C KC
+    | _ => false
+  | Γ, s, .bind q B KB e, A, KA, C, KC =>
+    match s with
+    | .letNew x _ s =>
+      chunkB J cfg n A KA [.new x, .jpush x x] q B KB &&
+        embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
+    | .letExpr x _ s =>
+      chunkB J cfg n A KA [.put x] q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
+    | .letVar x y s =>
+      chunkB J cfg n A KA (varOps own x y) q B KB &&
+        embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
+    | .letcall x f args rs k =>
+      match P[f]? with
+      | some fn =>
+        chunkB J cfg n A KA (callOps rv fn x args rs) q B KB &&
+          embBX J P cfg own rv n Γ (.scope x (.seq .skip k)) e B KB C KC
+      | none => false
+    | _ => false
+  | Γ, s, .scope B KB q e, A, KA, C, KC =>
+    match s with
+    | .scope x s =>
+      embBX J P cfg own rv n (XS.push x Γ) s e A KA B KB &&
+        chunkB J cfg n B KB (endOps own x) q C KC
+    | _ => false
+  | Γ, s, .ite A1 A2 ea eb, A, KA, C, KC =>
+    match s with
+    | .ite _ a b =>
+      wk cfg n A [] A1 && embBX J P cfg own rv n Γ a ea A1 KA C KC && wk cfg n A [] A2 &&
+        embBX J P cfg own rv n Γ b eb A2 KA C KC
+    | _ => false
+  | Γ, s, .while B H e, A, KA, C, KC =>
+    match s with
+    | .while _ s =>
+      SZ.leB KA H && KC == H && wk cfg n A [] B && embBX J P cfg own rv n Γ s e B H A H &&
+        wk cfg n A [] C
+    | _ => false
+  | Γ, s, .block e, A, KA, C, KC =>
+    match s with
+    | .block s => embBX J P cfg own rv n (⟨C, KC, []⟩ :: Γ) s e A KA C KC
+    | _ => false
+  | Γ, s, .exit q, A, KA, _, _ =>
+    match s with
+    | .exit k =>
+      match tgt Γ k with
+      | some (T, KT) => chunkB J cfg n A KA (exitOps own Γ k) q T KT
+      | none => false
+    | _ => false
+  | _, s, .assign q, A, KA, C, KC =>
+    match s with
+    | .assignExpr _ _ => chunkB J cfg n A KA [] q C KC
+    | .assignVar x y => chunkB J cfg n A KA (asgOps own x y) q C KC
+    | _ => false
 
 /-- **The check is sound**: positions it accepts embed the body. -/
 theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
@@ -494,65 +521,104 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   induction e with
   | skip =>
     intro Γ s A C KA KC h
-    cases s <;> simp only [embBX, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at h
+    cases s <;> try exact (Bool.false_ne_true h).elim
+    have h : (A == C && SZ.leB KA KC) = true := h
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨rfl, hle⟩ := h
     exact .skip (SZ.leB_sound hle)
   | seq B KB ea eb iha ihb =>
     intro Γ s A C KA KC h
-    cases s <;> simp only [embBX, Bool.and_eq_true, Bool.false_eq_true] at h
+    cases s <;> try exact (Bool.false_ne_true h).elim
+    rename_i a b
+    have h : (embBX J P cfg own rv n Γ a ea A KA B KB &&
+        embBX J P cfg own rv n Γ b eb B KB C KC) = true := h
+    simp only [Bool.and_eq_true] at h
     exact .seq (iha h.1) (ihb h.2)
   | bind q B KB e ih =>
     intro Γ s A C KA KC h
-    cases s <;> simp only [embBX, Bool.and_eq_true, Bool.false_eq_true] at h
-    case letNew =>
+    cases s <;> try exact (Bool.false_ne_true h).elim
+    case letNew x t b =>
+      have h : (chunkB J cfg n A KA [.new x, .jpush x x] q B KB &&
+          embBX J P cfg own rv n Γ (.scope x b) e B KB C KC) = true := h
+      simp only [Bool.and_eq_true] at h
       obtain ⟨hw, hs⟩ := chunkB_sound h.1
       exact .letNew hw hs (ih h.2)
-    case letExpr =>
+    case letExpr x e0 b =>
+      have h : (chunkB J cfg n A KA [.put x] q B KB &&
+          embBX J P cfg own rv n Γ (.scope x b) e B KB C KC) = true := h
+      simp only [Bool.and_eq_true] at h
       obtain ⟨hw, hs⟩ := chunkB_sound h.1
       exact .letExpr hw hs (ih h.2)
-    case letVar =>
+    case letVar x y b =>
+      have h : (chunkB J cfg n A KA (varOps own x y) q B KB &&
+          embBX J P cfg own rv n Γ (.scope x b) e B KB C KC) = true := h
+      simp only [Bool.and_eq_true] at h
       obtain ⟨hw, hs⟩ := chunkB_sound h.1
       exact .letVar hw hs (ih h.2)
     case letcall x f args rs k =>
       cases hf : P[f]? with
-      | none => rw [hf] at h; cases h
+      | none =>
+        have h : (match P[f]? with
+          | some fn => chunkB J cfg n A KA (callOps rv fn x args rs) q B KB &&
+              embBX J P cfg own rv n Γ (.scope x (.seq .skip k)) e B KB C KC
+          | none => false) = true := h
+        rw [hf] at h; cases h
       | some fn =>
+        have h : (match P[f]? with
+          | some fn => chunkB J cfg n A KA (callOps rv fn x args rs) q B KB &&
+              embBX J P cfg own rv n Γ (.scope x (.seq .skip k)) e B KB C KC
+          | none => false) = true := h
         rw [hf] at h
         simp only [Bool.and_eq_true] at h
         obtain ⟨hw, hs⟩ := chunkB_sound h.1
         exact .letcall hf hw hs (ih h.2)
   | scope B KB q e ih =>
     intro Γ s A C KA KC h
-    cases s <;> simp only [embBX, Bool.and_eq_true, Bool.false_eq_true] at h
+    cases s <;> try exact (Bool.false_ne_true h).elim
+    rename_i x b
+    have h : (embBX J P cfg own rv n (XS.push x Γ) b e A KA B KB &&
+        chunkB J cfg n B KB (endOps own x) q C KC) = true := h
+    simp only [Bool.and_eq_true] at h
     obtain ⟨hw, hs⟩ := chunkB_sound h.2
     exact .scope (ih h.1) hw hs
   | ite A1 A2 ea eb iha ihb =>
     intro Γ s A C KA KC h
-    cases s <;> simp only [embBX, Bool.and_eq_true, Bool.false_eq_true] at h
+    cases s <;> try exact (Bool.false_ne_true h).elim
+    rename_i c a b
+    have h : (wk cfg n A [] A1 && embBX J P cfg own rv n Γ a ea A1 KA C KC && wk cfg n A [] A2 &&
+        embBX J P cfg own rv n Γ b eb A2 KA C KC) = true := h
+    simp only [Bool.and_eq_true] at h
     exact .ite (wk_sound h.1.1.1) (iha h.1.1.2) (wk_sound h.1.2) (ihb h.2)
   | «while» B H e ih =>
     intro Γ s A C KA KC h
-    cases s <;> simp only [embBX, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at h
+    cases s <;> try exact (Bool.false_ne_true h).elim
+    rename_i c b
+    have h : (SZ.leB KA H && KC == H && wk cfg n A [] B && embBX J P cfg own rv n Γ b e B H A H &&
+        wk cfg n A [] C) = true := h
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨⟨⟨⟨hle, rfl⟩, h1⟩, h2⟩, h3⟩ := h
     exact .while (SZ.leB_sound hle) (wk_sound h1) (ih h2) (wk_sound h3)
   | block e ih =>
     intro Γ s A C KA KC h
-    cases s <;> simp only [embBX, Bool.false_eq_true] at h
+    cases s <;> try exact (Bool.false_ne_true h).elim
     exact .block (ih h)
   | exit q =>
     intro Γ s A C KA KC h
-    cases s <;> simp only [embBX, Bool.false_eq_true] at h
-    case exit k =>
-      cases ht : tgt Γ k with
-      | none => rw [ht] at h; cases h
-      | some T =>
-        obtain ⟨T, KT⟩ := T
-        rw [ht] at h
-        obtain ⟨hw, hs⟩ := chunkB_sound h
-        exact .exit ht hw hs
+    cases s <;> try exact (Bool.false_ne_true h).elim
+    rename_i k
+    have h : (match tgt Γ k with
+      | some (T, KT) => chunkB J cfg n A KA (exitOps own Γ k) q T KT
+      | none => false) = true := h
+    cases ht : tgt Γ k with
+    | none => rw [ht] at h; cases h
+    | some T =>
+      obtain ⟨T, KT⟩ := T
+      rw [ht] at h
+      obtain ⟨hw, hs⟩ := chunkB_sound h
+      exact .exit ht hw hs
   | assign q =>
     intro Γ s A C KA KC h
-    cases s <;> simp only [embBX, Bool.false_eq_true] at h
+    cases s <;> try exact (Bool.false_ne_true h).elim
     case assignExpr =>
       obtain ⟨hw, hs⟩ := chunkB_sound h
       exact .assignExpr hw hs
