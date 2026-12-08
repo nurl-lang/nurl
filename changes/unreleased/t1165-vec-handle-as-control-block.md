@@ -89,7 +89,12 @@
     - The TV selftest (`tools/ncore/tv/selftest.sh`, part 0b, with
       `tools/ncore/tv/vec_borrowed_in_a_loop_through_its_block.nu`)
       validates the module as written and as its handle form, and checks
-      that each corrupted line of the crossing is refused.
+      that selected corruptions of the crossing are refused (among them
+      the null map, its test and its argument, a body that keeps the zero
+      block, a block named before or past its rebuild or never rebuilt, a
+      loop-entry statement of another size or stated twice, a crossing
+      under a name nurlc does not write, and a block handed to its body
+      untraced).
   - New gate: `compiler/tests/vec_ctl_param_ir.sh`, run by `build.sh`.
 
 ### Fixed

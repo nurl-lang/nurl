@@ -1299,7 +1299,37 @@ $ `util.nu`
     ? ( __ll_vctl_assume st tl ) { ^ F } {}
     ( __ll_vctl_subst st line )
     ? ( __ll_vctl_left st line ) { = . st cur_unread T } {}
+    ? ( __ll_vctl_call_bad st line ) { = . st cur_unread T } {}
     ^ T
+}
+
+// Is `line` a call of a `.ctl` body other than as nurlc writes one? nurlc
+// calls `F.ctl` from `F` alone (its wrapper), and hands it each of F's
+// parameters, as F has it: a handle a crossing was read back to (after
+// __ll_vctl_subst) or a parameter passed on as is. An argument that is
+// anything else (a block the reader did not trace to a handle, a value
+// made in the wrapper) or a call from another function leaves the caller
+// unread: the walk would take the block for an untracked pointer.
+@ __ll_vctl_call_bad LlParse st String line → b {
+    ? ! ( string_contains line `.ctl(` ) { ^ F } {}
+    : LlCall c ( ll_parse_call ( string_data line ) )
+    ? | ! . c has_callee ! ( string_ends_with . c callee `.ctl` ) { ^ F } {}
+    : String own ( string_from `@` )
+    ( string_push_str own ( string_data . st cur_name ) )
+    ( string_push_str own `.ctl` )
+    ? ! ( string_eq . c callee own ) { ^ T } {}
+    : i na ( vec_len [String] . c raw_args )
+    : i np ( vec_len [String] . st cur_params )
+    ? != na np { ^ T } {}
+    : ~ i j 0
+    ~ < j na {
+        : String want ( string_clone ( vec_at [String] . st cur_ptypes j ) )
+        ( string_push_str want ` ` )
+        ( string_push_str want ( string_data ( vec_at [String] . st cur_params j ) ) )
+        ? ! ( string_eq ( vec_at [String] . c raw_args j ) want ) { ^ T } {}
+        = j + j 1
+    }
+    ^ F
 }
 
 // Is `b` a crossing's name as nurlc writes it: `%vc` and decimal digits?

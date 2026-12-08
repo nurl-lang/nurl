@@ -1346,10 +1346,12 @@ the LLVM / C11 memory model rather than redefining it.
   The reading is strict: only the exact crossing lines nurlc writes,
   in nurlc's order, and only for a type whose layout is the one-pointer
   handle; a function left with a block parameter it never rebuilt, a
-  half-written argument, or a line that names a block before or past its rebuild is
-  `unsupported`, never read as it stands (`tools/ncore/tv/selftest.sh`
-  part 0b corrupts each and checks the refusal, and that the module gives
-  the same verdicts as its handle form). The two maps are each other's
+  half-written argument, a line that names a block before or past its
+  rebuild, or a call of the body that is not its wrapper's, handing on
+  each of the wrapper's parameters as it has them, is `unsupported`,
+  never read as it stands (`tools/ncore/tv/selftest.sh` part 0b checks
+  the refusal of selected corruptions of each kind, and that the module
+  gives the same verdicts as its handle form). The two maps are each other's
   inverse because no handle's block is that constant. Values (that the LLVM computes what
   the model says) are not in D yet.
   A refusal is the kernel's too (AGORA-1056): for a function the extractor

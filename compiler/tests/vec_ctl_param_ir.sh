@@ -34,6 +34,12 @@ NURLC="${NURLC:-$ROOT/build/nurlc}"
 # it before the compile runs from the repository root.
 case "$NURLC" in /*) ;; */*) NURLC="$PWD/$NURLC" ;; esac
 CLANG="${CLANG:-clang}"
+# (build.sh exports DL_LIB; run alone, the host's: -ldl on Linux only, and
+# an explicit value, empty included, stands)
+if [ -z "${DL_LIB+set}" ]; then
+    DL_LIB=""
+    case "$(uname -s)" in Linux) DL_LIB="-ldl" ;; esac
+fi
 SRC="$SCRIPT_DIR/vec_ctl_param.nu"
 
 [ -x "$NURLC" ] || { echo "vec_ctl_param_ir: $NURLC not found — run ./build.sh" >&2; exit 2; }
@@ -208,7 +214,7 @@ fi
 # shellcheck disable=SC2086  # (flag lists, split on purpose)
 if [ -z "$RUNTIME_O" ]; then :
 elif "$CLANG" -O2 -flto $OPAQUE_FLAGS -Wno-override-module "$WORK/a.ll" "$RUNTIME_O" \
-        -lm -lpthread ${DL_LIB--ldl} $FEATURE_LIBS -o "$WORK/prog" > "$WORK/build.log" 2>&1; then
+        -lm -lpthread $DL_LIB $FEATURE_LIBS -o "$WORK/prog" > "$WORK/build.log" 2>&1; then
     "$WORK/prog" > "$WORK/out.txt" 2>&1
     rc=$?
     out="$(tr '\n' ' ' < "$WORK/out.txt")"

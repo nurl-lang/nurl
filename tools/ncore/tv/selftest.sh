@@ -326,6 +326,9 @@ unsup a_block_stated_twice total.ctl 'if (m && /^  call void @llvm.assume\(i1 tr
 # as it stands, so a release of its block is seen (taken for a crossing,
 # its lines were dropped and the release named a register nothing
 # defined: the function validated)
+# a block handed to its body that the reader did not trace to the wrapper's
+# handle: the walk would take it for an untracked pointer
+unsup a_block_handed_to_its_body_untraced total 'if (m) gsub(/%vc0\./, "%raw.")'
 unsup a_block_released_under_a_crossing_nurlc_does_not_name total 'if (m) gsub(/%vc0\./, "%vcx."); if (m && /^  ret /) print "  call void @nurl_free(i8* %vcx.e)"'
 # D1, the panic journal: flat's registrations, edited
 J="$D/bindings_journaled_across_a_call_that_may_panic.nu"
