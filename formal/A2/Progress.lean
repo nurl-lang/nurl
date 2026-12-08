@@ -849,6 +849,20 @@ theorem progress {P : Prog} (hsk : SrcCase P)
       obtain ⟨Ex1, hEx1⟩ := Option.isSome_iff_exists.mp hx1
       obtain ⟨sl, a', hsl, hd⟩ := dropSlot_exists post.inv hEx1
       exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.assign (by rw [← hi.dom x, hx]; rfl) hres hsl hd⟩
+  | @assignk _ Γ F x y z Ex Ey Ez H zs hx _ _ _ _ _ _ _ _ hy hys hzz hzl hzk hH =>
+    intro m hcd hi
+    obtain ⟨K, hr, _⟩ := RhsT.keepPair (F := F) hy hys.d hzz hzl hzk hH
+    by_cases hrb : RBlocked m (.pair y z)
+    · exact Or.inr (Or.inl hrb)
+    obtain ⟨res, hres⟩ := evalR_exists hi.toMInv (hi.leafAnchS rfl) (fun y hy => by simp [Stmt.killVars, hy]) hr hrb
+    cases res with
+    | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.assignP hres⟩
+    | ok v o m1 =>
+      obtain ⟨post, _⟩ := rhs_pres hi.toMInv (hi.leafAnch rfl) hr hres (fun _ hy hyF => NoHeld.of_anchS (hi.leafAnchS rfl) (by simp [Stmt.killVars, hy]) hyF)
+      have hx1 : (K x).isSome := by rw [post.cdom, hx]; rfl
+      obtain ⟨Ex1, hEx1⟩ := Option.isSome_iff_exists.mp hx1
+      obtain ⟨sl, a', hsl, hd⟩ := dropSlot_exists post.inv hEx1
+      exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.assign (by rw [← hi.dom x, hx]; rfl) hres hsl hd⟩
   | ite _ _ hc _ _ _ _ =>
     intro m hcd hi
     obtain ⟨n, hn⟩ := eval_exists hi.toMInv hc

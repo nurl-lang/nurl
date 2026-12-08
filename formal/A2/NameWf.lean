@@ -900,6 +900,12 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
   | @letk _ Γ Δ F x y z k Ey Ez H zs hks hx _ hy hys _ _ _ hH _ _ ih =>
     intro _ hn
     exact (ih hks (hn.keep hx hys.names hH)).exitScope x
+  | @assignk _ Γ F x y z Ex Ey Ez H zs hx hxl _ _ _ _ _ hxn _ hy hys hz hzl hzk hH =>
+    intro _ hn
+    obtain ⟨_, _, hxys, hxH⟩ := assignk_ne hx hxl hxn hy hys hz hzl hzk
+    have := (unbind_of_exit hxn (hn.exitScope x)).keep (tz := .prod Ey.ty Ez.ty) (upd_same _ _ _)
+      (hys.unbind hxys).names (hH.unbind hxH)
+    rwa [keepCtx_unbind] at this
   | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz hks hx _ hy hys _ _ _ hH _ _ _ _ _ _ ih =>
     intro _ hn
     exact (ih hks (hn.keep hx hys.names hH)).exitScope x

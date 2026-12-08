@@ -255,6 +255,10 @@ theorem assign_take_is_glue {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {r
   generalize hst : Stmt.assign x r = st at h
   induction h with
   | assign _ _ _ hr _ _ _ _ _ _ htk => cases hst; exact ⟨_, _, _, hr, htk⟩
+  | assignk _ _ _ _ _ _ _ _ _ hy hys hz hzl hzk hH =>
+    cases hst
+    obtain ⟨_, hr, _⟩ := RhsT.keepPair hy hys.d hz hzl hzk hH
+    exact ⟨_, _, _, hr, TakeOK.triv fun _ => ⟨by simp, by simp⟩⟩
   | sub _ _ _ ih => exact ih hst
   | _ => cases hst
 

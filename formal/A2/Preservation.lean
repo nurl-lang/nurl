@@ -3831,6 +3831,59 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       rcases hi.anch p Ep hp hmp (by simp [Stmt.spine]) d hd hb with h' | ⟨_, hnk, _⟩
       · exact Or.inr h'
       · exact Or.inl fun h => hnk (by simp [Stmt.killVars, h])
+  | @assignk ξ Γ F x y z Ex Ey Ez H zs hx hxl hxm hxF hxt hxd hxb hxn hend hy hys hzz hzl hzk hH =>
+    intro m m' s' hcd hi hst Z hz
+    cases hst with
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | assign _ he hsl hd =>
+      have hanch := hi.leafAnch rfl
+      have hanchS := hi.leafAnchS rfl
+      obtain ⟨Ey', hy', hyl, hym, _⟩ := hys y (by simp)
+      rw [hy] at hy'; cases hy'
+      obtain ⟨hyx, hzx, hxys, hxH⟩ := assignk_ne hx hxl hxn hy hys hzz hzl hzk
+      have hno : ∀ w ∈ (Rhs.pair y z).vars, w ∉ F → NoHeld Γ w :=
+        fun w hw hwF => NoHeld.of_anchS hanchS (by simp [Stmt.killVars, hw]) hwF
+      have hnox : NoHeld Γ x := NoHeld.of_anchS hanchS (by simp [Stmt.killVars]) hxF
+      -- the literal, typed as `letk` types it, into the context `K`
+      obtain ⟨K, hr, hK⟩ := RhsT.keepPair (F := F) hy hys.d hzz hzl hzk hH
+      obtain ⟨post0, _⟩ := rhs_pres hi.toMInv hanch hr he hno
+      have post := step_assign hi.toMInv hanch hx hxF hnox hno (Or.inl ⟨hxm, by simp [keepE]⟩) hr
+        (by simp [keepE, hxt]) (by
+          rw [keepE_vdeps]; intro hm; obtain ⟨d, hd, e⟩ := List.mem_map.mp hm; exact hxH d hd e)
+        he hsl hd hend.1 (hK.dtorSafe hend.2.1)
+      have hctx : setE (kill .replace false x K) x
+          { (Rhs.pair y z).bindE x (keepE Ey (.prod Ey.ty Ez.ty) H) with mode := Ex.mode } =
+          setE K x (keepE Ey (.prod Ey.ty Ez.ty) H) := by
+        rw [kill_unref (hK.unref hxn)]; simp [Rhs.bindE, keepE, hxm]
+      rw [hctx] at post
+      -- `x` unbound first, its value dropped: then the literal is bound as by `letk`
+      obtain ⟨ha1, hs1⟩ := he.pair_frame hyx hzx
+      have hi0 := step_scopeExit hi.toMInv hanch hx (by rw [hxm]; simp) hxF hnox
+        (by rw [← hs1]; exact hsl) (by rw [← ha1]; exact hd) hend
+      rw [exitScope_unref hxn] at hi0
+      have hmk := MInv.keepStep (m := m.unbind _ x) hi0 (fun p E hp => hanch p E (upd_none_get hp).1)
+        (fun w hw hwF p E hp => hno w hw hwF p E (upd_none_get hp).1)
+        (by rw [upd_ne _ _ hyx]; exact hy) (hys.unbind hxys).d (by rw [upd_ne _ _ hzx]; exact hzz) hzl hzk
+        (hH.unbind hxH) (KeepUp.refl _) (by simp) (hi.nvS x (by simp [Stmt.vars])) (he.pair_unbind hyx hzx _)
+        (Or.inl rfl)
+      rw [keepCtx_unbind, Mem.unbind_set] at hmk
+      have hsh := SameShape.keep (tz := .prod Ey.ty Ez.ty) (H := H) (Ey := Ey) hK hxys
+        (fun w hw => by obtain ⟨_, _, _, _, _, _, _, hend, _⟩ := hys w hw; exact hend.2.2)
+        hi.rootbLive post0.rel.rootb
+      refine ⟨keepCtx (y :: zs) x Γ Ey (.prod Ey.ty Ez.ty) H, StmtT.skip,
+        (show Inv _ _ F .skip from Inv.ofLeaf hi post.inv (by rw [post.nv]; simp) (by simp [Stmt.vars])
+          (post.rel.anchS hanchS |>.anti fun _ h => by simp [Stmt.killVars] at h) rfl
+          (covers_assign (covers_evalR hi.cover he) hsl hd) trivial).reshape hmk hsh,
+        by rw [post.nv]; simp, (post.rel.keep rfl rfl).reshape hsh, post.frz, Z, ?_, ZKeep.refl _ _⟩
+      refine (hz.leaf rfl rfl (by rw [post.nv]; simp) (fun p Ep hp hmp => post.rel.rootb_back hp hmp)
+        (by simp [Stmt.spine]) (fun v hv => by simp [Stmt.killVars] at hv) (fun p Ep w hp hmp hW hD hcw => ?_)).of_rootb
+        hsh.rootb
+      refine (hr.frameCapsSet he hi.toMInv hcw (fun y hy => hD y (by simp [Stmt.killVars, hy])) ?_).of_st rfl
+      rcases hW with hwz | ⟨d, hd, hb, -, rfl⟩
+      · exact Or.inl fun h => hD _ (by simp [Stmt.killVars, h]) hwz
+      rcases hi.anch p Ep hp hmp (by simp [Stmt.spine]) d hd hb with h' | ⟨_, hnk, _⟩
+      · exact Or.inr h'
+      · exact Or.inl fun h => hnk (by simp [Stmt.killVars, h])
   | ite hsa hsb _ ha hb _ _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with

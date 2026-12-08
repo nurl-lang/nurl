@@ -291,6 +291,7 @@ theorem StmtT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {ξ 
   case rbind => apply StmtT.rbind <;> transfer_premise
   case frozen => apply StmtT.frozen <;> transfer_premise
   case assign => apply StmtT.assign <;> transfer_premise
+  case assignk => apply StmtT.assignk <;> transfer_premise
   case ite => apply StmtT.ite <;> transfer_premise
   case «while» => apply StmtT.«while» <;> transfer_premise
   case push => apply StmtT.push <;> transfer_premise

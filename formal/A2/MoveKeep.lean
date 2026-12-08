@@ -1236,4 +1236,215 @@ theorem DStay.keepPre : DStay Γ (keepPre ys x Γ) [] := by
 
 end
 
+/-! ### AGORA-1174 (item 3): a literal assigned to a binding nothing depends on
+
+`StmtT.assignk` binds the literal to `x`, which `Γ` binds already: owned,
+holding nothing, and depended on by nothing. Taken out of `Γ`, that leaves
+a context `letk` would bind `x` in (`upd Γ x none`), with the literal's
+context the same (`keepCtx_unbind`), and every premise of `letk` holding
+there (`MoveOK.unbind`, `KeepH.unbind`). -/
+
+section
+variable {Γ : Ctx} {x : Var}
+
+theorem upd_none_get {v : Var} {E : Entry} (h : upd Γ x none v = some E) : Γ v = some E ∧ v ≠ x := by
+  by_cases hvx : v = x
+  · subst hvx; simp at h
+  · rw [upd_ne _ _ hvx] at h; exact ⟨h, hvx⟩
+
+theorem keepCtx_unbind (ys : List Var) (Ey : Entry) (tz : Ty) (H : List Dep) :
+    keepCtx ys x (upd Γ x none) Ey tz H = keepCtx ys x Γ Ey tz H := by
+  funext v
+  by_cases hvx : v = x
+  · subst hvx; simp [keepCtx, setE]
+  · simp [keepCtx, keepPre, setE, upd_ne _ _ hvx]
+
+/-- No live binding depends on `x`: a change of `x` kills nothing (a dead
+    entry killed is as it was). -/
+theorem kill_unref (hn : ∀ v E, Γ v = some E → E.live = true → x ∉ roots E.vdeps) (e : Eff) (hv : Bool) :
+    A2.kill e hv x Γ = Γ := by
+  funext v
+  simp only [A2.kill]
+  cases hg : Γ v with
+  | none => rfl
+  | some E =>
+    simp only [Option.map_some, Option.some.injEq]
+    unfold killE
+    split
+    · rename_i hh
+      cases hl : E.live
+      · cases E; simp_all
+      · exfalso
+        unfold hits at hh
+        simp only [Bool.and_eq_true, List.any_eq_true, beq_iff_eq] at hh
+        obtain ⟨_, d, hd, hdx, _⟩ := hh
+        exact hn v E hg hl (by rw [← hdx]; exact List.mem_map_of_mem hd)
+    · rfl
+
+theorem exitScope_unref (hn : ∀ v E, Γ v = some E → E.live = true → x ∉ roots E.vdeps) :
+    exitScope x Γ = upd Γ x none := by
+  rw [exitScope, kill_unref hn]
+
+theorem EndOK.unbind {w : Var} (h : EndOK Γ w) : EndOK (upd Γ x none) w :=
+  ⟨fun p E hp => h.1 p E (upd_none_get hp).1, fun v E hv => h.2.1 v E (upd_none_get hv).1,
+    fun v E hv => h.2.2 v E (upd_none_get hv).1⟩
+
+theorem MoveOK.unbind {F ys : List Var} (h : MoveOK Γ F ys) (hx : x ∉ ys) : MoveOK (upd Γ x none) F ys :=
+  fun w hw => by
+    obtain ⟨Ew, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h w hw
+    have hwx : w ≠ x := fun e => hx (e ▸ hw)
+    exact ⟨Ew, by rw [upd_ne _ _ hwx]; exact h1, h2, h3, h4, h5, h6, h7.unbind,
+      fun v E hv => h8 v E (upd_none_get hv).1⟩
+
+theorem KeepH.unbind {ys : List Var} {D : List Dep} (h : KeepH Γ ys D) (hD : ∀ d ∈ D, d.root ≠ x) :
+    KeepH (upd Γ x none) ys D := by
+  refine ⟨fun d hd b t hk => ?_, fun d hd => ?_⟩
+  · rw [upd_ne _ _ (hD d hd)]; exact h.1 d hd b t hk
+  · obtain ⟨hr, Er, hEr, hm⟩ := h.2 d hd
+    exact ⟨fun w hw => (hr w hw).le (ReachLe.remove _ _ (ReachLe.refl _) x),
+      Er, by rw [upd_ne _ _ (hD d hd)]; exact hEr, hm⟩
+
+/-- What the literal holds is rooted at no `x` nothing depends on: what the
+    moved owner holds, and what the second field holds or is. -/
+theorem keepH_root_ne (hn : ∀ v E, Γ v = some E → E.live = true → x ∉ roots E.vdeps)
+    {y z : Var} {Ey Ez : Entry} {H : List Dep} {zs : List Var}
+    (hy : Γ y = some Ey) (hyl : Ey.live = true) (hym : Ey.mode = .own) (hz : Γ z = some Ez)
+    (hzl : Ez.live = true) (hzx : z ≠ x)
+    (hzk : KeepZ y z Ez H zs) : ∀ d ∈ Ey.held ++ H, d.root ≠ x := by
+  have hvd : ∀ {v : Var} {E : Entry} {d : Dep}, Γ v = some E → E.live = true → d ∈ E.vdeps → d.root ≠ x :=
+    fun hv hl hd e => hn _ _ hv hl (by rw [← e]; exact List.mem_map_of_mem hd)
+  intro d hd
+  rcases List.mem_append.mp hd with hd | hd
+  · exact hvd hy hyl (by rw [own_vdeps hym]; exact hd)
+  cases hzk with
+  | int => cases hd
+  | slice _ hm _ =>
+    have hzo : Ez.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
+    rcases List.mem_append.mp hd with hd | hd
+    · unfold derive at hd
+      split at hd
+      · simp only [List.mem_singleton] at hd; subst hd; exact hzx
+      · obtain ⟨e, he, rfl⟩ := List.mem_map.mp hd
+        exact hvd (d := e) hz hzl (by simp [Entry.vdeps, hzo, he])
+    · exact hvd hz hzl (by unfold Entry.vdeps; exact List.mem_append_right _ hd)
+  | own hm _ => exact hvd hz hzl (by rw [own_vdeps hm]; exact hd)
+
+/-- `x` unbound, its value dropped: what the literal's evaluation sees,
+    beside `x`, is as it was. -/
+def Mem.unbind (m : Mem) (a : Nat → Bool) (x : Var) : Mem := { m with alloc := a }.remove x
+
+theorem TakeVal.unbind {m m1 : Mem} {y x : Var} {v : Val} (h : TakeVal m y v m1) (hyx : y ≠ x)
+    (a : Nat → Bool) : TakeVal (m.unbind a x) y v (m1.unbind a x) := by
+  cases h with
+  | own hy =>
+    have h1 : (m.unbind a x).st y = some ⟨true, some v⟩ := by
+      simp [Mem.unbind, Mem.remove, upd_ne _ _ hyx, hy]
+    have h2 : (m.set y ⟨true, none⟩).unbind a x = (m.unbind a x).set y ⟨true, none⟩ := by
+      simp only [Mem.unbind, Mem.remove, Mem.set, Mem.mk.injEq, and_true, true_and]
+      funext w
+      by_cases hwx : w = x
+      · subst hwx; simp [upd, hyx.symm]
+      · by_cases hwy : w = y
+        · subst hwy; simp [upd, hwx]
+        · simp [upd, hwx, hwy]
+    rw [h2]; exact .own h1
+  | bor hy hc =>
+    exact .bor (by simp [Mem.unbind, Mem.remove, upd_ne _ _ hyx, hy]) hc
+
+theorem TakeVal.st_alloc {m m1 : Mem} {y : Var} {v : Val} (h : TakeVal m y v m1) :
+    m1.alloc = m.alloc ∧ ∀ w, w ≠ y → m1.st w = m.st w := by
+  cases h with
+  | own _ => exact ⟨rfl, fun w hw => by simp [Mem.set, upd_ne _ _ hw]⟩
+  | bor _ _ => exact ⟨rfl, fun _ _ => rfl⟩
+
+/-- **The literal's evaluation does not read `x`**: it is the same with `x`
+    unbound and its value dropped first. -/
+theorem EvalR.pair_unbind {m m1 : Mem} {y z x : Var} {v : Val} {o : Bool}
+    (h : EvalR m (.pair y z) (.ok v o m1)) (hyx : y ≠ x) (hzx : z ≠ x) (a : Nat → Bool) :
+    EvalR (m.unbind a x) (.pair y z) (.ok v o (m1.unbind a x)) := by
+  cases h with
+  | pair h1 h2 => exact .pair (h1.unbind hyx a) (h2.unbind hzx a)
+
+theorem EvalR.pair_frame {m m1 : Mem} {y z x : Var} {v : Val} {o : Bool}
+    (h : EvalR m (.pair y z) (.ok v o m1)) (hyx : y ≠ x) (hzx : z ≠ x) :
+    m1.alloc = m.alloc ∧ m1.st x = m.st x := by
+  cases h with
+  | pair h1 h2 =>
+    obtain ⟨a1, s1⟩ := h1.st_alloc
+    obtain ⟨a2, s2⟩ := h2.st_alloc
+    exact ⟨a2.trans a1, (s2 x hzx.symm).trans (s1 x hyx.symm)⟩
+
+theorem Mem.unbind_set (m : Mem) (a : Nat → Bool) (x : Var) (sl : Slot) :
+    (m.unbind a x).set x sl = { m with alloc := a }.set x sl := by
+  simp only [Mem.unbind, Mem.remove, Mem.set, Mem.mk.injEq, and_true, true_and]
+  funext w
+  by_cases hwx : w = x
+  · subst hwx; simp [upd]
+  · simp [upd, hwx]
+
+/-- What `keepPair` leaves depends on nothing `Γ`'s bindings did not. -/
+theorem KillCtx.vdeps_of {Γ K : Ctx} {ys : List Var} (hK : KillCtx Γ K ys) {v : Var} {E : Entry}
+    (hv : K v = some E) : ∃ E0, Γ v = some E0 ∧ E.vdeps = E0.vdeps := by
+  by_cases hvy : v ∈ ys
+  · obtain ⟨Ew, h1, h2⟩ := hK.dead v hvy
+    rw [hv] at h2; cases h2
+    exact ⟨Ew, h1, by simp [Entry.vdeps]⟩
+  · rcases hK.rest v hvy with ⟨_, h⟩ | ⟨E0, E', h0, h', hk⟩
+    · rw [hv] at h; cases h
+    · rw [hv] at h'; cases h'
+      refine ⟨E0, h0, ?_⟩
+      rcases hk.1 with rfl | ⟨rfl, _⟩
+      · rfl
+      · simp [Entry.vdeps]
+
+/-- What `keepPair` leaves runs no destructor viewing what `Γ`'s did not. -/
+theorem KillCtx.dtorSafe {Γ K : Ctx} {ys : List Var} (hK : KillCtx Γ K ys) {x : Var} {e : Eff} {hv : Bool}
+    (hd : DtorSafe Γ e hv x) : DtorSafe K e hv x := fun v E h hdt hos => by
+  by_cases hvy : v ∈ ys
+  · obtain ⟨Ew, _, h2⟩ := hK.dead v hvy
+    rw [h] at h2; cases h2; simp at hdt
+  · rcases hK.rest v hvy with ⟨_, h'⟩ | ⟨E0, E', h0, h', hk⟩
+    · rw [h] at h'; cases h'
+    · rw [h] at h'; cases h'
+      rcases hk.1 with rfl | ⟨rfl, _⟩
+      · exact hd v E h0 hdt hos
+      · have := hd v E0 h0 hdt hos; simpa [hitsMem, Entry.vdeps] using this
+
+/-- ... and no live binding of it depends on what none of `Γ`'s did. -/
+theorem KillCtx.unref {Γ K : Ctx} {ys : List Var} (hK : KillCtx Γ K ys) {x : Var}
+    (hn : ∀ v E, Γ v = some E → E.live = true → x ∉ roots E.vdeps) :
+    ∀ v E, K v = some E → E.live = true → x ∉ roots E.vdeps := fun v E hv hl => by
+  by_cases hvy : v ∈ ys
+  · obtain ⟨Ew, _, h2⟩ := hK.dead v hvy
+    rw [hv] at h2; cases h2; simp at hl
+  · rcases hK.rest v hvy with ⟨_, h'⟩ | ⟨E0, E', h0, h', hk⟩
+    · rw [hv] at h'; cases h'
+    · rw [hv] at h'; cases h'
+      rcases hk.1 with rfl | ⟨rfl, _⟩
+      · exact hn v E h0 hl
+      · simp at hl
+
+/-- What `assignk`'s premises give: the binding is none of the moved owners
+    nor the second field, and the literal holds nothing rooted at it. -/
+theorem assignk_ne {Γ : Ctx} {F : List Var} {x y z : Var} {Ex Ey Ez : Entry} {H : List Dep} {zs : List Var}
+    (hx : Γ x = some Ex) (hxl : Ex.live = false)
+    (hxn : ∀ v E, Γ v = some E → E.live = true → x ∉ roots E.vdeps)
+    (hy : Γ y = some Ey) (hys : MoveOK Γ F (y :: zs)) (hz : Γ z = some Ez) (hzl : Ez.live = true)
+    (hzk : KeepZ y z Ez H zs) :
+    y ≠ x ∧ z ≠ x ∧ x ∉ y :: zs ∧ ∀ d ∈ Ey.held ++ H, d.root ≠ x := by
+  obtain ⟨Ey', hy', hyl, hym, _⟩ := hys y (by simp)
+  rw [hy] at hy'; cases hy'
+  have hzx : z ≠ x := fun h => by subst h; rw [hz] at hx; cases hx; rw [hzl] at hxl; cases hxl
+  have hyx : y ≠ x := fun h => by subst h; rw [hy] at hx; cases hx; rw [hyl] at hxl; cases hxl
+  refine ⟨hyx, hzx, fun hm => ?_, keepH_root_ne hxn hy hyl hym hz hzl hzx hzk⟩
+  obtain ⟨Ew, h1, h2, _⟩ := hys x hm
+  rw [hx] at h1; cases h1; rw [hxl] at h2; cases h2
+
+/-- A property `exitScope` keeps holds of `Γ` without `x`. -/
+theorem unbind_of_exit {Γ : Ctx} {x : Var} (hxn : ∀ v E, Γ v = some E → E.live = true → x ∉ roots E.vdeps)
+    {Q : Ctx → Prop}
+    (h : Q (exitScope x Γ)) : Q (upd Γ x none) := by rwa [exitScope_unref hxn] at h
+
+end
+
 end A2

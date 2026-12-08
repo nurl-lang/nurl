@@ -14,3 +14,4 @@
   - `keepE` now takes the literal's full type.
   - `A2/MoveKeepDtorWitness.lean`: the probe `view_of_a_vec_kept_across_its_move_into_a_struct_literal_with_a_destructor_runs_clean` is typed, safe and leak-free.
   - The moved owner's type may hold destructor values (`MoveOKd`). The literal is then bound under its glue: the probe `view_of_a_vec_of_destructor_values_kept_across_its_move_into_a_literal_runs_clean` is typed, safe and leak-free (`A2/MoveKeepGlueWitness.lean`).
+- **formal A2: a literal assigned to a dead owner keeps the moved owner's views** (AGORA-1174). The new rule `StmtT.assignk` types `= w @ W { a t }` when `w` is a dead owner of the struct's type that no live binding depends on. It keeps the views the way `letk` does, rooted at `w` (`keepCtx`). A callee sets its result slot this way, `^ @ W { v 1 }`, which is the first step towards a `sink` callee that hands the value back whole.

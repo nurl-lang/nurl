@@ -2636,6 +2636,19 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- rooted at `y` in memory as rooted at `x` (`Rhs.bindE`, as `letv`'s);
       -- `x ∉ roots E.vdeps` is asked of the value as it was
       StmtT P ξ Γ F (.assign x r) (setE (kill .replace false x Γ1) x { r.bindE x E with mode := Ex.mode })
+  /-- AGORA-1174 (item 3): a literal of moved owners assigned to an owned
+      binding that holds nothing and that nothing depends on (a callee's
+      result slot, `^ @ W { v 1 }`) keeps the owners' views as `letk` does:
+      they are rooted at the binding (`keepCtx`). No live binding depends on
+      it, and ending it is fine (`EndOK`, as `letk`'s end asks). -/
+  | assignk {Γ : Ctx} {F : List Var} {x y z : Var} {Ex Ey Ez : Entry} {H : List Dep} {zs : List Var}
+      (hx : Γ x = some Ex) (hxl : Ex.live = false) (hxm : Ex.mode = .own) (hxF : x ∉ F)
+      (hxt : Ex.ty = .prod Ey.ty Ez.ty) (hxd : Ex.dtor = false) (hxb : Ex.dbind = false)
+      (hxn : ∀ v E, Γ v = some E → E.live = true → x ∉ roots E.vdeps) (hxe : EndOK Γ x)
+      (hy : Γ y = some Ey) (hys : MoveOK Γ F (y :: zs))
+      (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H zs)
+      (hH : KeepH Γ (y :: zs) (Ey.held ++ H)) :
+      StmtT P ξ Γ F (.assign x (.pair y z)) (keepCtx (y :: zs) x Γ Ey (.prod Ey.ty Ez.ty) H)
   | ite {Γ Δ : Ctx} {F : List Var} {c : Expr} {a b : Stmt} :
       a.src = true → b.src = true → ExprT Γ c → StmtT P ξ Γ F a Δ → StmtT P ξ Γ F b Δ →
       StmtT P ξ Γ F (.ite c a b) Δ

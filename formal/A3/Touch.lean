@@ -321,6 +321,10 @@ theorem TypedAt.assign_rhs {P : Prog} {m : Mem} {x : Var} {r : Rhs} (h : TypedAt
   generalize hs : Stmt.assign x r = s0 at ht
   induction ht with
   | assign _ _ _ hr _ _ _ _ => cases hs; exact ⟨_, hi, rhsT_rLive hr⟩
+  | @assignk _ Γ F x y z Ex Ey Ez H zs _ _ _ _ _ _ _ _ _ hy hys hz hzl hzk hH =>
+    cases hs
+    obtain ⟨_, hr, _⟩ := RhsT.keepPair (F := F) hy hys.d hz hzl hzk hH
+    exact ⟨_, hi, rhsT_rLive hr⟩
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
 

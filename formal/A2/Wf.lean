@@ -1257,6 +1257,13 @@ theorem StmtT.keepF {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     obtain ⟨E1, h1, hm1⟩ := hrh.domMode.get h
     exact ⟨killE .replace false x E1, by simp [A2.setE, upd_ne _ _ hrx, A2.kill, h1],
       by rw [killE_mode, hm1]⟩
+  | @assignk _ Γ F x y z Ex Ey Ez H zs hx _ _ hxF =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hxF (e ▸ hr)
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (Γ := upd Γ x none) (ys := y :: zs) (Ey := Ey)
+      (tz := .prod Ey.ty Ez.ty) (H := H) (upd_same _ _ _) (by rw [upd_ne _ _ hrx]; exact h)
+    rw [keepCtx_unbind] at h1
+    exact ⟨E1, h1, hm1⟩
   | ite _ _ _ _ _ iha _ => exact iha
   | «while» _ _ _ _ => exact fun r _ E h => ⟨E, h, rfl⟩
   | @push _ Γ Γ1 F x y Ex Ey Ex1 t D _ _ _ _ hxF hy _ _ _ hpa _ _ _ =>
@@ -1460,6 +1467,13 @@ theorem StmtT.keepKV {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     obtain ⟨E1, h1, hm1⟩ := hrh.domMode.get h
     exact ⟨killE .replace false x E1, by simp [A2.setE, upd_ne _ _ hrx, A2.kill, h1],
       by rw [killE_mode, hm1]⟩
+  | @assignk _ Γ F x y z Ex Ey Ez H zs hx _ _ hxF =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (Γ := upd Γ x none) (ys := y :: zs) (Ey := Ey)
+      (tz := .prod Ey.ty Ez.ty) (H := H) (upd_same _ _ _) (by rw [upd_ne _ _ hrx]; exact h)
+    rw [keepCtx_unbind] at h1
+    exact ⟨E1, h1, hm1⟩
   | ite _ _ _ _ _ iha _ => exact fun r hr => iha r (fun h' => hr (by simp [Stmt.killVars, h']))
   | «while» _ _ _ _ => exact fun r _ E h => ⟨E, h, rfl⟩
   | @push _ Γ Γ1 F x y Ex Ey Ex1 t D _ _ _ _ hxF hy _ _ _ hpa _ _ _ =>
@@ -1781,6 +1795,12 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
         · simp at h'; rcases hmodes with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨h1, _⟩ <;> rw [h1] at h' <;> cases h'
       obtain ⟨Er, hEr, hro⟩ := hE hl hn' r hr'
       exact ⟨fun h => hxd (h ▸ hr'), kill_root hEr hro⟩
+  | @assignk _ Γ F x y z Ex Ey Ez H zs hx hxl _ _ _ _ _ hxn hxe hy hys hz hzl hzk hH =>
+    intro h
+    obtain ⟨_, _, _, hxH⟩ := assignk_ne hx hxl hxn hy hys hz hzl hzk
+    have h0 : CtxWF (upd Γ x none) := unbind_of_exit hxn (h.exitScope x hxe.2.2)
+    have := h0.keep (ys := y :: zs) (tz := .prod Ey.ty Ez.ty) (upd_same _ _ _) (hH.unbind hxH)
+    rwa [keepCtx_unbind] at this
   | ite _ _ _ _ _ iha _ => exact iha
   | «while» _ _ _ _ => exact id
   | @push _ Γ Γ1 F x y Ex Ey Ex1 t D hx hl hty hcan hxF hy hly htyy hyx hpa hxD hx1 hl1 _ hdb =>

@@ -51,6 +51,7 @@ theorem StmtT.mono {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt} 
   | rbind a0 a1 a2 a3 a4 a5 a6 ih0 => intro ξ' hξ; exact StmtT.rbind a0 a1 a2 a3 a4 a5 a6
   | frozen a0 a1 a2 a3 ih0 => intro ξ' hξ; exact StmtT.frozen a0 a1 a2 a3
   | assign a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 => intro ξ' hξ; exact StmtT.assign a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10
+  | assignk a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 => intro ξ' hξ; exact StmtT.assignk a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14
   | ite a0 a1 a2 a3 a4 ih0 ih1 => intro ξ' hξ; exact StmtT.ite a0 a1 a2 (ih0 hξ) (ih1 hξ)
   | «while» a0 a1 a2 ih0 => intro ξ' hξ; exact StmtT.«while» a0 a1 (ih0 hξ)
   | push a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 => intro ξ' hξ; exact StmtT.push a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14
@@ -1033,6 +1034,11 @@ theorem StmtT.dkeep {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
   | assign _ _ _ hr =>
     intro _ _
     exact (hr.dkeep.kill _ _ _).setE fun hd => absurd hd (by simp [hr.dtor_false.2])
+  | assignk _ _ _ _ _ _ _ _ _ _ hys =>
+    intro _ _
+    exact (DKeep.keepPre fun w hw => by
+      obtain ⟨_, _, _, _, _, _, _, hend, _⟩ := hys w hw; exact hend.2.2).setE
+      fun hd => absurd hd (by simp [keepE, Ty.dtorViews_prod])
   | ite ha _ _ _ _ iha _ => exact fun _ _ => DKeep.of_src ha iha
   | «while» => exact fun _ _ => DKeep.refl _ _
   | @push _ _ _ _ _ _ _ _ Ex1 t D hx _ _ _ _ hy _ _ _ hpa _ hx1 _ _ hdb =>
@@ -1245,6 +1251,8 @@ theorem StmtT.dstay {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
   | frozen _ _ _ _ ih => exact ih
   | assign hx _ _ hr _ _ _ _ _ hdb =>
     exact (hr.dstay.kill _ _ _).setE fun E0 h0 hd _ _ => by rw [hx] at h0; cases h0; rw [hdb] at hd; cases hd
+  | assignk hx _ _ _ _ _ hxb =>
+    exact DStay.keepPre.setE fun E0 h0 hd _ _ => by rw [hx] at h0; cases h0; rw [hxb] at hd; cases hd
   | ite ha _ _ _ _ iha _ => exact src0 ha iha
   | «while» => exact DStay.refl _ _
   | push hx _ _ _ _ hy _ _ _ hpa _ hx1 _ _ _ =>
