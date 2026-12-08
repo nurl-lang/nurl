@@ -279,6 +279,15 @@ theorem evalR_exists {m : Mem} {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : En
       | none => rfl
       | some bl => exact absurd (hi.heap.bkey _ bl h) (Nat.lt_irrefl _)
     exact ⟨_, EvalR.arcNew htk hfr⟩
+  | @arcNewS _ y _ hy hly _ hym =>
+    obtain ⟨v, hv, _⟩ := hi.own_val hy hly (by rw [hym]; rfl)
+    have htk := TakeVal.own hv
+    have hfr : (m.set y ⟨true, none⟩).blk (m.set y ⟨true, none⟩).nid = none := by
+      show m.blk m.nid = none
+      cases h : m.blk m.nid with
+      | none => rfl
+      | some bl => exact absurd (hi.heap.bkey _ bl h) (Nat.lt_irrefl _)
+    exact ⟨_, EvalR.arcNew htk hfr⟩
   | lockNew hy hly hty _ _ _ hpa =>
     obtain ⟨v, m1, htk⟩ := takeVal_exists hi hy hly hpa hty
     -- the key `nid` is fresh: every block's key is below it

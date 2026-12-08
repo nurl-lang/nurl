@@ -1189,6 +1189,14 @@ def OwnFree (y : Var) (E : Entry) : Prop := ∀ d ∈ E.held, d.kind = .own → 
 theorem OwnFree.of_noOwn {y : Var} {E : Entry} (h : ∀ d ∈ E.held, d.kind ≠ .own) : OwnFree y E :=
   fun d hd hk => absurd hk (h d hd)
 
+/-- AGORA-1179: `E`, the entry of `y`, holds in memory only views of `y`'s
+    own tree (`⟨y, .own⟩`), and it is held-fresh and no `letd` binding's, so
+    a call lifts it with no more than names (`RSetup.heldA`): `y`'s tree
+    views only itself, or a static literal's text. `RhsT.arcNewS` moves such
+    a tree into an `Arc`, whose payload then views only itself (`PaySelf`). -/
+def ArcSelf (y : Var) (E : Entry) : Prop :=
+  E.heldFresh = true ∧ E.dbind = false ∧ ∀ d ∈ E.held, d.kind.isName = true ∨ d = ⟨y, .own⟩
+
 /-- `OwnFree`, computed (the checkers' test before a move out of `y`). -/
 def ownFreeB (y : Var) (E : Entry) : Bool := E.held.all fun d => decide (d.kind = .own → d.root ≠ y)
 
@@ -1638,6 +1646,17 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       t.hasGuard = false →
       PushArg Γ F y Ey t D Γ1 →
       RhsT Γ F (.arcNew t y) ⟨.arc t, .own, true, [], [], false, false, false, false⟩ Γ1
+  /-- AGORA-1179: `arc_new` of an owner whose tree views itself (`ArcSelf`):
+      it moves as `PushArg.move` moves it, but for `OwnFree`, into a fresh
+      block of a type that holds no closure and no destructor value, whose
+      payload then views only itself or a static literal's text
+      (`Blk.ViewsOK`, `PaySelf`). -/
+  | arcNewS {t : Ty} {y : Var} {Ey : Entry} :
+      Γ y = some Ey → Ey.live = true → Ey.ty = t → Ey.mode = .own → t.owning = true → y ∉ F →
+      NoPin Γ y → DtorSafe Γ .replace false y →
+      t.dtorFree = true → t.hasFn = false → t.hasCell = false → t.hasGuard = false → ArcSelf y Ey →
+      RhsT Γ F (.arcNew t y) ⟨.arc t, .own, true, [], [], false, false, false, false⟩
+        (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false })
   /-- A3.1: a new share of the block `a` shares: owned, holding nothing. -/
   | arcClone {a : Var} {E : Entry} {t : Ty} :
       Γ a = some E → E.live = true → E.ty = .arc t →
@@ -1861,6 +1880,7 @@ theorem RhsT.out {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT 
   | @takel _ _ a => cases a <;> first | exact ⟨Or.inl rfl, rfl⟩ | exact ⟨Or.inr rfl, rfl⟩
   | @taker _ _ _ b => cases b <;> first | exact ⟨Or.inl rfl, rfl⟩ | exact ⟨Or.inr rfl, rfl⟩
   | arcNew => exact ⟨Or.inl rfl, rfl⟩
+  | arcNewS => exact ⟨Or.inl rfl, rfl⟩
   | arcClone => exact ⟨Or.inl rfl, rfl⟩
   | @arcGet _ _ t => cases t <;> exact ⟨Or.inr rfl, rfl⟩
   | lockNew => exact ⟨Or.inl rfl, rfl⟩
@@ -2458,6 +2478,26 @@ def MoveOKd (Γ : Ctx) (F : List Var) (ys : List Var) : Prop :=
 theorem MoveOK.d {Γ : Ctx} {F ys : List Var} (h : MoveOK Γ F ys) : MoveOKd Γ F ys := fun w hw => by
   obtain ⟨Ew, h1, h2, h3, h4, _, h6, h7, h8⟩ := h w hw
   exact ⟨Ew, h1, h2, h3, h4, h6, h7, h8⟩
+
+/-- AGORA-1179: what `letak` asks of the owner it moves into an `Arc`:
+    `MoveOK`'s conditions but `OwnFree`, which `ArcPay` asks where the
+    payload must view nothing. -/
+def MoveOKs (Γ : Ctx) (F : List Var) (ys : List Var) : Prop :=
+  ∀ w ∈ ys, ∃ Ew, Γ w = some Ew ∧ Ew.live = true ∧ Ew.mode = .own ∧ Ew.ty.owning = true ∧
+    Ew.ty.holdsDtor = false ∧ w ∉ F ∧ EndOK Γ w ∧
+    (∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ w)
+
+theorem MoveOK.s {Γ : Ctx} {F ys : List Var} (h : MoveOK Γ F ys) : MoveOKs Γ F ys := fun w hw => by
+  obtain ⟨Ew, h1, h2, h3, h4, h5, h6, h7, h8, _⟩ := h w hw
+  exact ⟨Ew, h1, h2, h3, h4, h5, h6, h7, h8⟩
+
+/-- AGORA-1179: what `arc_new` asks of the payload's type `t` and the owner
+    `y` it moves: no closure, and either no view, `y` holding none of its own
+    tree (`RhsT.arcNew`), or no destructor value, `y` holding in memory only
+    views of its own tree (`ArcSelf`, `RhsT.arcNewS`): the payload then views
+    only itself. -/
+def ArcPay (y : Var) (Ey : Entry) (t : Ty) : Prop :=
+  t.hasFn = false ∧ (t.holdsView = false ∧ OwnFree y Ey ∨ t.dtorFree = true ∧ ArcSelf y Ey)
 
 theorem KeepH.nil (Γ : Ctx) (ys : List Var) : KeepH Γ ys [] := ⟨fun _ h => (by cases h), fun _ h => (by cases h)⟩
 

@@ -384,6 +384,8 @@ theorem RhsT.names {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : Rhs
   | arcNew hy hly hty _ _ _ _ hpa =>
     obtain ⟨hn1, _, hk⟩ := hpa.names hy hly hty hn
     exact ⟨hn1, fun _ _ => DepsNamed.nil _, ⟨_, hk⟩⟩
+  | arcNewS hy =>
+    exact ⟨hn.moved hy, fun _ _ => DepsNamed.nil _, ⟨_, Keeps.moved Γ hy⟩⟩
   | lockNew hy hly hty _ _ _ hpa =>
     obtain ⟨hn1, _, hk⟩ := hpa.names hy hly hty hn
     exact ⟨hn1, fun _ _ => DepsNamed.nil _, ⟨_, hk⟩⟩

@@ -641,6 +641,16 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
   | @arcNew t y Ey Γ1 D hy hly hty _ _ _ _ hpa =>
     obtain ⟨hw1, hd1, hm1, _⟩ := hpa.wf h hy hly hty
     exact ⟨hw1, hd1, hm1, fun _ _ r hr => by simp [roots, Entry.vdeps, Mode.ownSlot] at hr⟩
+  | @arcNewS t y Ey hy =>
+    refine ⟨h.moveOut hy .replace false, fun x => ?_, fun x E1 h1 => ?_,
+      fun _ _ r hr => by simp [roots, Entry.vdeps, Mode.ownSlot] at hr⟩
+    · by_cases hxy : x = y
+      · subst hxy; simp [A2.setE, hy]
+      · simp only [A2.setE, upd_ne _ _ hxy]; exact kill_dom ..
+    · by_cases hxy : x = y
+      · subst hxy; simp only [A2.setE, upd_same, Option.some.injEq] at h1; subst h1; exact ⟨Ey, hy, rfl⟩
+      · simp only [A2.setE, upd_ne _ _ hxy] at h1
+        obtain ⟨E0, h0, hm0, _⟩ := kill_cmode h1; exact ⟨E0, h0, hm0⟩
   | @lockNew t y Ey Γ1 D hy hly hty _ _ _ hpa =>
     obtain ⟨hw1, hd1, hm1, _⟩ := hpa.wf h hy hly hty
     exact ⟨hw1, hd1, hm1, fun _ _ r hr => by simp [roots, Entry.vdeps, Mode.ownSlot] at hr⟩
@@ -1026,6 +1036,7 @@ theorem RhsT.domMode {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : R
   | inr hy _ hpa _ => exact PushArg.domMode hy hpa
   | pack hy _ _ hpa => exact PushArg.domMode hy hpa
   | arcNew hy _ _ _ _ _ _ hpa => exact PushArg.domMode hy hpa
+  | @arcNewS _ y Ey hy => exact (DomMode.refl Γ |>.kill .replace false y).setE ⟨Ey, hy, rfl⟩
   | lockNew hy _ _ _ _ _ hpa => exact PushArg.domMode hy hpa
   | cellNew hy _ _ _ _ _ hpa => exact PushArg.domMode hy hpa
   | chanSend _ _ _ hy _ _ hpa => exact PushArg.domMode hy hpa

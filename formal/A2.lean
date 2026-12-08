@@ -94,6 +94,7 @@ public import A2.SinkKeepSwapWitness
 public import A2.MoveKeepSwapWitness
 public import A2.SelfKeepWitness
 public import A2.ArcKeepWitness
+public import A2.ArcSelfWitness
 public import A2.HeldKeep
 public import A2.DtorPlaces
 public import A2.ThruLiftKinds

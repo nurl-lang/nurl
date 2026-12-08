@@ -2704,8 +2704,8 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       owner holds nothing, as the share does. -/
   | letak {Γ Δ : Ctx} {F : List Var} {x y : Var} {s : Stmt} {Ey : Entry} {t : Ty}
       (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F)
-      (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) (hty : Ey.ty = t)
-      (hpl : t.holdsView = false ∧ t.hasFn = false) (hnc : t.hasCell = false) (hng : t.hasGuard = false)
+      (hy : Γ y = some Ey) (hys : MoveOKs Γ F [y]) (hty : Ey.ty = t)
+      (hpl : ArcPay y Ey t) (hnc : t.hasCell = false) (hng : t.hasGuard = false)
       (hb : StmtT P (ξ.under x) (arcKeepCtx y x Γ t) F s Δ) (he : EndOK Δ x) :
       StmtT P ξ Γ F (.letv x (.arcNew t y) s) (exitScope x Δ)
   | letcall {Γ Γ1 Δ : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var} {s : Stmt}

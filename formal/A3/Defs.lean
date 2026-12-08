@@ -1443,7 +1443,9 @@ theorem pack_names_any {Γ Γ1 : Ctx} {F : List Var} {fs : List Nat} {te : Ty} {
     thread that reaches it) ... -/
 theorem arcNew_not_any {Γ Γ1 : Ctx} {F : List Var} {ms : List Nat} {y : Var} {E : Entry} :
     ¬ RhsT Γ F (.arcNew (.fn ms .any) y) E Γ1 := fun h => by
-  cases h with | arcNew _ _ _ _ hp _ _ _ => exact absurd hp.1 (by simp [Ty.holdsView])
+  cases h with
+  | arcNew _ _ _ _ hp _ _ _ => exact absurd hp.1 (by simp [Ty.holdsView])
+  | arcNewS _ _ _ _ _ _ _ _ _ hfn => simp [Ty.hasFn] at hfn
 
 /-- ... and no spawn takes: a thread's body may run it only on the thread
     that captured the binding.  (A closure's own code is handed its
@@ -1495,6 +1497,7 @@ theorem arcNew_fn {Γ Γ1 : Ctx} {F : List Var} {ms : List Nat} {q : Cross} {y :
     (h : RhsT Γ F (.arcNew (.fn ms q) y) E Γ1) : q = .sync ∨ q = .bare := by
   cases h with
   | arcNew _ _ _ _ hc _ => cases q <;> simp_all [Ty.hasCell, Ty.dtorFree, Ty.dnest, Cross.drops]
+  | arcNewS _ _ _ _ _ _ _ _ hdf _ hc => cases q <;> simp_all [Ty.hasCell, Ty.dtorFree, Ty.dnest, Cross.drops]
 
 /-- h340 (`closure_sent_on_a_channel_captures_a_kept_handle`): a channel's
     element may hold a library handle (A3.5's second cut), so a closure sent on

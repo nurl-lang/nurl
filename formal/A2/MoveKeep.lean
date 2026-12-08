@@ -221,6 +221,14 @@ theorem MoveOKd.names {Γ : Ctx} {F ys : List Var} (h : MoveOKd Γ F ys) :
     ∀ w ∈ ys, ∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ w :=
   fun w hw => by obtain ⟨_, _, _, _, _, _, _, hn⟩ := h w hw; exact hn.1
 
+theorem MoveOKs.owners {Γ : Ctx} {F ys : List Var} (h : MoveOKs Γ F ys) : OwnersLive Γ ys := fun w hw => by
+  obtain ⟨Ew, h1, h2, h3, h4, _⟩ := h w hw
+  exact ⟨Ew, h1, h2, h3, fun e => by rw [e] at h4; cases h4⟩
+
+theorem MoveOKs.names {Γ : Ctx} {F ys : List Var} (h : MoveOKs Γ F ys) :
+    ∀ w ∈ ys, ∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ w :=
+  fun w hw => by obtain ⟨_, _, _, _, _, _, _, _, hn⟩ := h w hw; exact hn
+
 theorem MoveOK.owners {Γ : Ctx} {F ys : List Var} (h : MoveOK Γ F ys) : OwnersLive Γ ys := h.d.owners
 
 theorem MoveOK.names {Γ : Ctx} {F ys : List Var} (h : MoveOK Γ F ys) :

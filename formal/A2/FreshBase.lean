@@ -268,6 +268,7 @@ theorem RhsT.freshOK {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : R
   | inr hy _ hp _ => obtain ⟨h1, k1⟩ := hp.freshOK hy h; exact ⟨h1, FreshE.of_fresh rfl, k1⟩
   | pack hy _ _ hp _ _ => obtain ⟨h1, k1⟩ := hp.freshOK hy h; exact ⟨h1, FreshE.of_fresh rfl, k1⟩
   | arcNew hy _ _ _ _ _ _ hp => obtain ⟨h1, k1⟩ := hp.freshOK hy h; exact ⟨h1, FreshE.of_fresh rfl, k1⟩
+  | arcNewS hy => obtain ⟨h1, k1⟩ := h.moved hy; exact ⟨h1, FreshE.of_fresh rfl, k1⟩
   | lockNew hy _ _ _ _ _ hp => obtain ⟨h1, k1⟩ := hp.freshOK hy h; exact ⟨h1, FreshE.of_fresh rfl, k1⟩
   | chanSend _ _ _ hy _ _ hp => obtain ⟨h1, k1⟩ := hp.freshOK hy h; exact ⟨h1, FreshE.of_fresh rfl, k1⟩
   | cellNew hy _ _ _ _ _ hp => obtain ⟨h1, k1⟩ := hp.freshOK hy h; exact ⟨h1, FreshE.of_fresh rfl, k1⟩

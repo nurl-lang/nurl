@@ -982,7 +982,9 @@ theorem share_new_dtor_free {Γ Γ1 : Ctx} {F : List Var} {t : Ty} {y : Var} {E 
     (RhsT Γ F (.lockNew t y) E Γ1 → t.lkPay = true) ∧
     (RhsT Γ F (.cellNew t y) E Γ1 → t.lkPay = true) := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
-  · cases h with | arcNew _ _ _ hdf _ _ _ _ => exact hdf
+  · cases h with
+    | arcNew _ _ _ hdf _ _ _ _ => exact hdf
+    | arcNewS _ _ _ _ _ _ _ _ hdf => exact Or.inl hdf
   · cases h with | lockNew _ _ _ hdf _ _ _ => exact hdf
   · cases h with | cellNew _ _ _ hdf _ _ _ => exact hdf
 

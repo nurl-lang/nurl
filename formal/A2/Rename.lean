@@ -3468,6 +3468,37 @@ theorem pushArg_ren_helds (h : S.OK) (hab : S.AbsOK Γa) {Fa : List Var} {y : Va
   exact hm0.trans ((S.memDeps_flatMap_subD D0).trans
     (S.flatMap_subD_mono (pushArg_ren_held h hab hy hn hp hpa0 hfs hhs)))
 
+/-- AGORA-1179: an owner that holds in memory only views of its own tree,
+    held-fresh, holds lifted only those, renamed: the lift adds what the
+    arguments hold by name only (`heldA`, `HeldP`). -/
+theorem ArcSelf.lift (h : S.OK) {y : Var} {Ey : Entry} (hym : Ey.mode = .own) (hpy : S.isPi y = false)
+    (has : ArcSelf y Ey) : ArcSelf (S.ρ y) (S.subE (S.liftE y Ey)) := by
+  have hrb : Ey.mode ≠ .rootb := by rw [hym]; simp
+  refine ⟨by rw [subE_heldFresh, liftE_heldFresh, if_neg hrb]; exact has.1,
+    by rw [subE_dbind, liftE_dbind h, if_neg hrb]; exact has.2.1, fun d hd => ?_⟩
+  rw [subE_held, liftE_held hrb] at hd
+  obtain ⟨d0, hd0, hdd⟩ := List.mem_flatMap.mp hd
+  rcases List.mem_append.mp hd0 with h1 | h2
+  · obtain ⟨e, he, rfl⟩ := List.mem_map.mp h1
+    rcases has.2.2 e he with hn | rfl
+    · left
+      have hn' : (Dep.ren S.ρ e).kind.isName = true := hn
+      rw [S.mem_subD_name hn' hdd]; exact hn'
+    · right
+      rw [S.subD_of_not fun v hv => by simp only [Dep.ren] at hv; rw [S.inv_ρ h] at hv; cases hv; exact hpy] at hdd
+      simpa [Dep.ren] using hdd
+  · left
+    have hos : Ey.mode.ownSlot = true := by rw [hym]; rfl
+    rw [hos] at h2
+    unfold ownHeld at h2
+    cases hv : Ey.ty.holdsView
+    · simp [hv] at h2
+    · simp only [hv, Bool.not_true, Bool.and_false, Bool.false_eq_true, ↓reduceIte] at h2
+      have hti : Ey.ty ≠ .int := fun e => by rw [e] at hv; simp [Ty.holdsView] at hv
+      have hp : HeldP Ey := ⟨has.1, Or.inr ⟨hym, has.2.1, hv⟩, hti⟩
+      have hn := h.N_name d0 (S.heldA_P_sub hp h2)
+      rw [S.mem_subD_name hn hdd]; exact hn
+
 /-- A right-hand side of the callee, where the call places it. AGORA-937: it
     reads no region (`hvs`), and its result is the lift substituted; a fresh
     borrow is on no region (`FreshOK`). -/
@@ -4128,6 +4159,23 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
     have hty1 := liftE_ty' h hab hy
     refine ⟨_, RhsT.arcNew hc1 (by rw [subE_live, liftE_live]; exact hly) (by rw [subE_ty, hty1]; exact hty)
       hvd hpl hpc hng hp1,
+      fun x => S.subE_weaker (E := ⟨.arc t, .own, true, [], [], false, false, false, false⟩) ?_⟩
+    exact EntryWeaker.mk' (by simp [liftE]) (by simp [liftE, liftMode]) (by simp) (by simp [liftE])
+      (fun h' => by simp [Mode.ownSlot] at h') (by simp)
+  | @arcNewS t y Ey hy hly hty hym hyo hyF hpin hds hdf hfn hnc hng has =>
+    have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
+    have hrb : Ey.mode ≠ .rootb := by rw [hym]; simp
+    have hc1 := canon_some h hy hpy
+    have hctx : S.canon (setE (kill .replace false y Γa) y { Ey with live := false, dtor := false }) =
+        setE (kill .replace false (S.ρ y) (S.canon Γa)) (S.ρ y)
+          { S.subE (S.liftE y Ey) with live := false, dtor := false } := by
+      rw [canon_setEs h _ hpy, canon_kill h hab (allowed_own hab hy hym _ _) hpy (hab.notReg hy (by rw [hym]; simp)),
+        liftE_moved _ hrb]; rfl
+    rw [hctx]
+    refine ⟨_, RhsT.arcNewS hc1 (by rw [subE_live, liftE_live]; exact hly)
+      (by rw [subE_ty, liftE_ty' h hab hy]; exact hty) (by rw [subE_mode, liftE_mode y hrb, hym]; rfl) hyo
+      (h.Fcout y) (NoPin.lift h hab (bnd_own hab hy hym)) (DtorSafe.canon h (allowed_own hab hy hym _ _) hds)
+      hdf hfn hnc hng (RSetup.ArcSelf.lift (S := S) h hym hpy has),
       fun x => S.subE_weaker (E := ⟨.arc t, .own, true, [], [], false, false, false, false⟩) ?_⟩
     exact EntryWeaker.mk' (by simp [liftE]) (by simp [liftE, liftMode]) (by simp) (by simp [liftE])
       (fun h' => by simp [Mode.ownSlot] at h') (by simp)
@@ -6759,6 +6807,7 @@ theorem RhsT.absOK {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : Rhs
   | inr hy _ hpa _ => exact PushArg.absOK hy hpa hab
   | pack hy _ _ hpa => exact PushArg.absOK hy hpa hab
   | arcNew hy _ _ _ _ _ _ hpa => exact PushArg.absOK hy hpa hab
+  | arcNewS hy _ _ hm => exact (hab.kill _ _ _).setE' hab hy rfl rfl (by rw [hm]; simp) (by simp [hm])
   | lockNew hy _ _ _ _ _ hpa => exact PushArg.absOK hy hpa hab
   | cellNew hy _ _ _ _ _ hpa => exact PushArg.absOK hy hpa hab
   | chanSend _ _ _ hy _ _ hpa => exact PushArg.absOK hy hpa hab
@@ -10013,7 +10062,7 @@ theorem AbsOK.arcKeep (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {y x : Var} {Ey
 /-- **`letak`'s context, where a call places it**: pointwise at least as
     strong as the lift of the callee's. -/
 theorem canon_arcKeep_pw (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {y x : Var} {Ey : Entry}
-    (hy : Γa y = some Ey) (hym : Ey.mode = .own) (hx : Γa x = none) {t : Ty} (hvt : t.holdsView = false) :
+    (hy : Γa y = some Ey) (hym : Ey.mode = .own) (hx : Γa x = none) {t : Ty} :
     PW (arcKeepCtx (S.ρ y) (S.ρ x) (S.canon Γa) t) (S.canon (arcKeepCtx y x Γa t)) := by
   have hpx := hab.notPiFresh hx
   have hpy : S.isPi y = false := hab.notPi hy (by rw [hym]; simp)
@@ -10032,7 +10081,7 @@ theorem canon_arcKeep_pw (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {y x : Var} 
       rw [hc, arcKeepCtx_x, arcKeepCtx_x]
       simp only [Option.map_some, Function.comp, Option.some.injEq]
       rw [liftE_of_ne v (by simp [arcOwnE])]
-      simp [arcOwnE, subE, liftMode, Mode.ownSlot, rds, ownHeld, Ty.holdsView, hvt]
+      simp [arcOwnE, subE, liftMode, Mode.ownSlot, rds, ownHeld, Ty.holdsView]
     have hρvx : S.ρ v ≠ S.ρ x := fun e => hvx (h.inj _ _ e)
     by_cases hvy : v = y
     · subst hvy
@@ -10358,7 +10407,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
     have hbx := hab.fresh hx
     have habk : S.AbsOK (arcKeepCtx y x Γ t) := hab.arcKeep h hy hym hx
     have hwk := hw.arcKeep (y := y) (t := t) hx
-    have hnk := hn.arcKeep (y := y) (t := t) hx hyn.1
+    have hnk := hn.arcKeep (y := y) (t := t) hx hyn
     have hsdk := hsd.arcKeep (x := x) (t := t) ⟨Ey, hy⟩
     obtain ⟨tk, abk⟩ := ih hks habk hwk hnk (hfo.arcKeep (y := y) (t := t) hx) hsdk
       (fun ht => (hT ht.letv).sub (fun g hg => by simp [Stmt.calls, hg]))
@@ -10369,7 +10418,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
     have hwc := canon_wf_sub h habk hwk hnk
     have hnc' := canon_names_sub h habk hnk
     have hyc := canon_some h hy hnpy
-    have hysc : MoveOK (S.canon Γ) S.Fc [S.ρ y] := by
+    have hysc : MoveOKs (S.canon Γ) S.Fc [S.ρ y] := by
       intro w' hw'
       obtain ⟨w, hw, rfl⟩ := List.mem_map.mp (show w' ∈ [y].map S.ρ from hw')
       obtain ⟨Ew, h1, h2, h3, h4, h5, _, h7, h8⟩ := hys w hw
@@ -10377,14 +10426,19 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
       exact ⟨_, canon_some h h1 (hab.notPi h1 (by rw [h3]; simp)), by rw [subE_live, liftE_live]; exact h2,
         by rw [subE_mode, liftE_mode _ hrb, h3]; rfl, by rw [subE_ty, liftE_ty _ hrb]; exact h4,
         by rw [subE_ty, liftE_ty _ hrb]; exact h5, h.Fcout w,
-        EndOK.lift h hab (hab.bnd_none_own h1 h3) h7, canon_noName h hab h1 h3 h8.1, OwnFree.lift h hrb h8.2⟩
+        EndOK.lift h hab (hab.bnd_none_own h1 h3) h7, canon_noName h hab h1 h3 h8⟩
+    have hplc : ArcPay (S.ρ y) (S.subE (S.liftE y Ey)) t := by
+      refine ⟨hpl.1, ?_⟩
+      rcases hpl.2 with ⟨hv, hof⟩ | ⟨hdf, has⟩
+      · exact Or.inl ⟨hv, OwnFree.lift h hrby hof⟩
+      · exact Or.inr ⟨hdf, RSetup.ArcSelf.lift (S := S) h hym hnpy has⟩
     have tb : StmtT P ((S.liftX ξ0).under (S.ρ x)) (arcKeepCtx (S.ρ y) (S.ρ x) (S.canon Γ) t) S.Fc
         (k.rename S.ρ) (S.canon Δ) :=
-      StmtT.weakenIn ⟨canon_arcKeep_pw h hab hy hym hx hpl.1, hwc, hnc',
+      StmtT.weakenIn ⟨canon_arcKeep_pw h hab hy hym hx, hwc, hnc',
         canon_newNoReach_of h habk hsdk (arcKeep_frameSup h hab hy hym)⟩ tk
     simp only [Stmt.rename, Rhs.rename]
     exact StmtT.letak (by rw [src_rename]; exact hks) (by rw [canon_ρs h _ hnpx, hx]; rfl) (h.Fcout x)
-      hyc hysc (by rw [subE_ty, liftE_ty _ hrby]; exact hty) hpl hnc hng tb (EndOK.lift h abk hbx he)
+      hyc hysc (by rw [subE_ty, liftE_ty _ hrby]; exact hty) hplc hnc hng tb (EndOK.lift h abk hbx he)
   | @assignk ξ0 Γ F x y z Ex Ey Ez H zs sw hx hxl hxm hxF hxt hxd hxb hxn hxe hy hys hz hzl hzk hH hsw =>
     intro _ hab hw hn hfo hsd _ hvs
     obtain ⟨Ey', hy', hyl, hym, hyo, _, _, _, _⟩ := hys y (by simp)

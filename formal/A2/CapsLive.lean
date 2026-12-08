@@ -72,6 +72,7 @@ theorem RhsT.liveBack {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : 
   | inr hy _ hpa _ => exact hpa.liveBack
   | pack hy _ _ hpa => exact hpa.liveBack
   | arcNew hy _ _ _ _ _ _ hpa => exact hpa.liveBack
+  | arcNewS => exact (LiveBack.kill Γ .replace false _).setDead _ _ rfl
   | lockNew hy _ _ _ _ _ hpa => exact hpa.liveBack
   | cellNew hy _ _ _ _ _ hpa => exact hpa.liveBack
   | chanSend _ _ _ hy _ _ hpa => exact hpa.liveBack
@@ -301,6 +302,7 @@ theorem RhsT.liveCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
           · exact absurd (hqw ▸ hwF) hnF
       · cases hc with | pkg => exact h.val hy hl hs1
   case arcNew => cases he; exact lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h)
+  case arcNewS => cases he; exact lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h)
   case lockNew => cases he; exact lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h)
   case cellNew => cases he; exact lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h)
   case pop =>
@@ -900,6 +902,10 @@ theorem RhsT.st_back {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : Entry
       obtain ⟨t', hx', hs'⟩ := htv h2 x t n hx hsn
       exact Or.inl (htv h1 x t' n hx' hs')
   case arcNew =>
+    cases he
+    obtain ht : TakeVal _ _ _ _ := by assumption
+    exact Or.inl (htv ht x t n hx hsn)
+  case arcNewS =>
     cases he
     obtain ht : TakeVal _ _ _ _ := by assumption
     exact Or.inl (htv ht x t n hx hsn)
@@ -1590,6 +1596,7 @@ theorem RhsT.readsCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
           · exact absurd (hqw ▸ hwF) hnF
       · cases hc with | pkg => exact (h _ _ _ _ hy hl (by simp [Rhs.vars]) hs1).1
   case arcNew => cases he; exact lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h)
+  case arcNewS => cases he; exact lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h)
   case lockNew => cases he; exact lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h)
   case cellNew => cases he; exact lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h)
   case pop =>
@@ -2011,6 +2018,10 @@ theorem RhsT.readsSt_back {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
       obtain ⟨t', hx', hs'⟩ := htv h2 x t n hx hsn
       exact Or.inl (htv h1 x t' n hx' hs')
   case arcNew =>
+    cases he
+    obtain ht : TakeVal _ _ _ _ := by assumption
+    exact Or.inl (htv ht x t n hx hsn)
+  case arcNewS =>
     cases he
     obtain ht : TakeVal _ _ _ _ := by assumption
     exact Or.inl (htv ht x t n hx hsn)

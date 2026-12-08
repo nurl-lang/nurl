@@ -745,10 +745,10 @@ theorem MInv.arcKeep {m m' : Mem} {Γ K : Ctx} {y x : Var} {k : Nat} {V : Val} {
 /-- AGORA-1177: `letak`'s move and kill is `RhsT.arcNew`'s: `y` an owner
     moved whole into the block, its binding dead. -/
 theorem RhsT.keepArc {Γ : Ctx} {F : List Var} {y : Var} {Ey : Entry} {t : Ty}
-    (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) (hty : Ey.ty = t)
-    (hpl : t.holdsView = false ∧ t.hasFn = false) (hnc : t.hasCell = false) (hng : t.hasGuard = false) :
+    (hy : Γ y = some Ey) (hys : MoveOKs Γ F [y]) (hty : Ey.ty = t)
+    (hpl : ArcPay y Ey t) (hnc : t.hasCell = false) (hng : t.hasGuard = false) :
     ∃ K, RhsT Γ F (.arcNew t y) (arcOwnE t) K ∧ KillCtx Γ K [y] := by
-  obtain ⟨Ey', hy', hyl, hym, hyo, hyd, hyF, hyend, _, hyof⟩ := hys y (by simp)
+  obtain ⟨Ey', hy', hyl, hym, hyo, hyd, hyF, hyend, _⟩ := hys y (by simp)
   rw [hy] at hy'; cases hy'
   have hK1 : KillCtx Γ (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) [y] :=
     (KillCtx.nil Γ).snoc hy (by simp)
@@ -756,15 +756,17 @@ theorem RhsT.keepArc {Γ : Ctx} {F : List Var} {y : Var} {Ey : Entry} {t : Ty}
   have hdf : t.dtorFree = true := by
     have := Ty.holdsDtor_eq_not_free t; rw [← hty, hyd] at *; simpa using this.symm
   subst hty
-  exact RhsT.arcNew hy hyl rfl (Or.inl hdf) hpl hnc hng (.move hyo hym hyF hyend.1 hyend.2.1 hyof)
+  rcases hpl with ⟨hfn, ⟨hv, hyof⟩ | ⟨hdf', has⟩⟩
+  · exact RhsT.arcNew hy hyl rfl (Or.inl hdf) ⟨hv, hfn⟩ hnc hng (.move hyo hym hyF hyend.1 hyend.2.1 hyof)
+  · exact RhsT.arcNewS hy hyl rfl hym hyo hyF hyend.1 hyend.2.1 hdf' hfn hnc hng has
 
 /-- **The invariant after `letv x (arcNew t y)`, `y` an owner moved whole
     into a new block, with every view of `y` kept as a share of `x`.** -/
 theorem MInv.arcKeepStep {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y : Var} {Ey : Entry} {t : Ty}
     {v : Val} {o : Bool}
     (hi : MInv m Γ) (hanch : RootbAnch Γ F) (hno : ∀ w ∈ (Rhs.arcNew t y).vars, w ∉ F → NoHeld Γ w)
-    (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) (hty : Ey.ty = t)
-    (hpl : t.holdsView = false ∧ t.hasFn = false) (hnc : t.hasCell = false) (hng : t.hasGuard = false)
+    (hy : Γ y = some Ey) (hys : MoveOKs Γ F [y]) (hty : Ey.ty = t)
+    (hpl : ArcPay y Ey t) (hnc : t.hasCell = false) (hng : t.hasGuard = false)
     (hx : Γ x = none) (hxn : x < m.nv) (he : EvalR m (.arcNew t y) (.ok v o m1)) :
     MInv (m1.set x ⟨o, some v⟩) (arcKeepCtx y x Γ t) := by
   obtain ⟨Ey', hy', _, hym, _⟩ := hys y (by simp)

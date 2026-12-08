@@ -154,6 +154,7 @@ theorem RhsT.ctxRelS {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : Entry}
   | taker hy _ hm _ hyF hpin => exact CtxRel.movedH hrh hy (by rw [hm]; simp) hyF hpin (by rw [hm]; simp) (hnh _ _ (by simp [Rhs.vars]) hy (by rw [hm]; simp) hyF)
   | pack hy _ _ hp _ => exact hp.ctxRelH hy hrh (fun hyF hr' => hnh _ _ (by simp [Rhs.vars]) hy hr' hyF)
   | arcNew hy _ _ _ _ _ _ hp => exact hp.ctxRelH hy hrh (fun hyF hr' => hnh _ _ (by simp [Rhs.vars]) hy hr' hyF)
+  | arcNewS hy _ _ hm _ hyF hpin => exact CtxRel.movedH hrh hy (by rw [hm]; simp) hyF hpin (by rw [hm]; simp) (hnh _ _ (by simp [Rhs.vars]) hy (by rw [hm]; simp) hyF)
   | lockNew hy _ _ _ _ _ hp => exact hp.ctxRelH hy hrh (fun hyF hr' => hnh _ _ (by simp [Rhs.vars]) hy hr' hyF)
   | cellNew hy _ _ _ _ _ hp => exact hp.ctxRelH hy hrh (fun hyF hr' => hnh _ _ (by simp [Rhs.vars]) hy hr' hyF)
   | chanSend _ _ _ hy _ _ hp => exact hp.ctxRelH hy hrh (fun hyF hr' => hnh _ _ (by simp [Rhs.vars]) hy hr' hyF)
@@ -313,7 +314,7 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     intro _ hanch hn
     obtain ⟨Ey', hy', _, hym, _, _, hyF, hend, hyn⟩ := hys y (by simp)
     rw [hy] at hy'; cases hy'
-    have hnk := hn.arcKeep (y := y) (t := t) hx hyn.1
+    have hnk := hn.arcKeep (y := y) (t := t) hx hyn
     exact CtxRel.bindS (E := arcOwnE t) hanch (by simp [Stmt.killVars]) hx hxF
       (CtxRel.arcPre hanch hy hym hyF (by simp [Stmt.killVars, Rhs.vars]) hend) (by simp [arcOwnE])
       (by simp [arcOwnE]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnk) he.1

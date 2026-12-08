@@ -858,15 +858,19 @@ theorem push_take {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} (hi : MInv m Γ)
     its addresses leave the owned trees (`y`'s slot is empty) and become the
     block's payload, which owns them (`BlkOwn`: they were in no other owned
     tree and no payload, `Pushed`); every slot is as it was. -/
-theorem rhs_arcNew {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {t : Ty} {v : Val} {D : List Dep}
-    (post : RhsPost m m1 Γ Γ1 F) (pu : Pushed m1 Γ1 t v D) (hpl : t.holdsView = false ∧ t.hasFn = false)
+theorem rhs_arcNewG {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {t : Ty} {v : Val}
+    (post : RhsPost m m1 Γ Γ1 F) (hwf : WFv t v) (hnd : v.ids.Nodup)
+    (hal : ∀ i ∈ v.ids, m1.alloc i = true ∧ i < m1.nid)
+    (hdis : ∀ o U, OwnedAt m1 o U → ∀ i ∈ v.ids, i ∉ U.ids) (hnp : ∀ i ∈ v.ids, ¬ PayAddr m1 i)
+    (hsh : SharesOK m1 t v) (hpv : t.PayViews)
+    -- (AGORA-1179: what the payload views, while the blocks are kept)
+    (hvk : ∀ B, BlkLe m1.blk B → Blk.ViewsOK B ⟨t, .arc, some v⟩)
     (hnc : t.hasCell = false) (hvd : t.dtorFree = true ∨ t.dnest = true) (hng : t.hasGuard = false)
     (htok : t.ok = true) (hfr : m1.blk m1.nid = none) :
     RhsPost m { m1 with nid := m1.nid + 1, blk := upd m1.blk m1.nid (some ⟨t, .arc, some v⟩) } Γ Γ1 F ∧
     RhsOut { m1 with nid := m1.nid + 1, blk := upd m1.blk m1.nid (some ⟨t, .arc, some v⟩) } Γ1
       ⟨.arc t, .own, true, [], [], false, false, false, false⟩ (.arc m1.nid v) true := by
   let m2 : Mem := { m1 with nid := m1.nid + 1, blk := upd m1.blk m1.nid (some ⟨t, .arc, some v⟩) }
-  have hvf := hpl.1
   have hb : BlkLe m1.blk m2.blk := by
     refine BlkLe.of_le fun k bl hk => ?_
     have hne : k ≠ m1.nid := fun h => by rw [h, hfr] at hk; cases hk
@@ -885,29 +889,91 @@ theorem rhs_arcNew {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {t : Ty} {v : Val}
   have hbo : BlkOwn m2 := by
     intro k bl hk
     rcases hcases k bl hk with ⟨rfl, rfl⟩ | ⟨hkn, h⟩
-    · refine ⟨Nat.lt_succ_self _, pu.nd, fun i hi => ⟨(pu.al i hi).1, Nat.lt_succ_of_lt (pu.al i hi).2,
-        fun x T hT => pu.dis x T hT i hi, fun k' bl' hk' hk'' => ?_⟩⟩
+    · refine ⟨Nat.lt_succ_self _, hnd, fun i hi => ⟨(hal i hi).1, Nat.lt_succ_of_lt (hal i hi).2,
+        fun x T hT => hdis x T hT i hi, fun k' bl' hk' hk'' => ?_⟩⟩
       rcases hcases k' bl' hk'' with ⟨rfl, _⟩ | ⟨_, h'⟩
       · exact absurd rfl hk'
-      · exact fun hi' => pu.np i hi ⟨k', bl', h', hi'⟩
+      · exact fun hi' => hnp i hi ⟨k', bl', h', hi'⟩
     · obtain ⟨hkey, hnd, hall⟩ := post.inv.heap.blk k bl h
       refine ⟨Nat.lt_succ_of_lt hkey, hnd, fun i hi => ?_⟩
       obtain ⟨ha, hlt, hsl, hoth⟩ := hall i hi
       refine ⟨ha, Nat.lt_succ_of_lt hlt, hsl, fun k' bl' hk' hk'' => ?_⟩
       rcases hcases k' bl' hk'' with ⟨rfl, rfl⟩ | ⟨_, h'⟩
-      · exact fun hi' => pu.np i hi' ⟨k, bl, h, hi⟩
+      · exact fun hi' => hnp i hi' ⟨k, bl, h, hi⟩
       · exact hoth k' bl' hk' h'
   have hheap : HeapOK m2 := HeapOK.mono post.inv.heap rfl (fun _ h => h) (Nat.le_succ _) hbo (post.inv.heap.views.fresh hfr (by simp))
   have hB : BlocksIn m2 := fun k bl hk => by
     rcases hcases k bl hk with ⟨rfl, rfl⟩ | ⟨_, h⟩
-    · refine ⟨htok, Or.inl hvf, fun p hp => ?_, Or.inr hnc, arcDtorOK hvd hpl.2, hng⟩
+    · refine ⟨htok, hvk _ hb, fun p hp => ?_, Or.inr hnc, arcDtorOK hvd hpv.1, hng⟩
       obtain rfl : v = p := Option.some.inj hp
-      exact ⟨pu.wf, pu.sh.grow hb⟩
+      exact ⟨hwf, hsh.grow hb⟩
     · obtain ⟨h1, h2, h3, h4⟩ := post.inv.blocks k bl h
       exact ⟨h1, h2.blkLe hb, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.grow hb⟩, h4⟩
   refine ⟨⟨post.inv.grow rfl hheap (Nat.le_refl _) hb hB, post.nv, Nat.le_trans post.nid (Nat.le_succ _),
     post.dom, post.frz, post.rootb, post.cdom, post.cmode, post.dkeep, post.blk.trans hb⟩, ?_⟩
-  exact out_share htok hvd hng (.of_noView hvf) pu.wf (ArcBlk.of_arc (Ty.isGuard_of_hasGuard hng) hnew)
+  exact out_share htok hvd hng hpv hwf (ArcBlk.of_arc (Ty.isGuard_of_hasGuard hng) hnew)
+
+theorem rhs_arcNew {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {t : Ty} {v : Val} {D : List Dep}
+    (post : RhsPost m m1 Γ Γ1 F) (pu : Pushed m1 Γ1 t v D) (hpl : t.holdsView = false ∧ t.hasFn = false)
+    (hnc : t.hasCell = false) (hvd : t.dtorFree = true ∨ t.dnest = true) (hng : t.hasGuard = false)
+    (htok : t.ok = true) (hfr : m1.blk m1.nid = none) :
+    RhsPost m { m1 with nid := m1.nid + 1, blk := upd m1.blk m1.nid (some ⟨t, .arc, some v⟩) } Γ Γ1 F ∧
+    RhsOut { m1 with nid := m1.nid + 1, blk := upd m1.blk m1.nid (some ⟨t, .arc, some v⟩) } Γ1
+      ⟨.arc t, .own, true, [], [], false, false, false, false⟩ (.arc m1.nid v) true :=
+  rhs_arcNewG post pu.wf pu.nd pu.al pu.dis pu.np pu.sh (.of_noView hpl.1) (fun _ _ => Or.inl hpl.1)
+    hnc hvd hng htok hfr
+
+/-- AGORA-1179, `arc_new` of an owner whose tree views itself (`ArcSelf`):
+    the tree moves into the block as `rhs_arcNew` moves it. What it views it
+    views through `⟨y, .own⟩`, so a node of itself, or a static literal's
+    text: the payload views only itself (`PaySelf`). -/
+theorem rhs_arcNewS {m m1 : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : RootbAnch Γ F)
+    {y : Var} {Ey : Entry} {t : Ty} {v : Val} (hy : Γ y = some Ey) (hl : Ey.live = true) (hty : Ey.ty = t)
+    (hm : Ey.mode = .own) (hyF : y ∉ F) (hmn : NoPin Γ y) (hhs : HeldSpared Γ .replace false y)
+    (hds : DtorSafe Γ .replace false y) (hdf : t.dtorFree = true) (hfn : t.hasFn = false)
+    (hnc : t.hasCell = false) (hng : t.hasGuard = false) (has : ArcSelf y Ey)
+    (hv : m.st y = some ⟨true, some v⟩) (hm1 : m.set y ⟨true, none⟩ = m1) (hfr : m1.blk m1.nid = none) :
+    RhsPost m { m1 with nid := m1.nid + 1, blk := upd m1.blk m1.nid (some ⟨t, .arc, some v⟩) } Γ
+        (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) F ∧
+    RhsOut { m1 with nid := m1.nid + 1, blk := upd m1.blk m1.nid (some ⟨t, .arc, some v⟩) }
+      (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false })
+      ⟨.arc t, .own, true, [], [], false, false, false, false⟩ (.arc m1.nid v) true := by
+  subst hm1
+  have hos : Ey.mode.ownSlot = true := by rw [hm]; rfl
+  have post := rhs_move_post hi hanch hy hl hos hyF hmn hhs hv hds
+  obtain ⟨T, hT, hwT, hvsT⟩ := hi.own_val hy hl hos
+  rw [hT] at hv; cases hv
+  subst hty
+  refine rhs_arcNewG post hwT (hi.heap.nodup y v hT) (fun i hi' => hi.heap.alloc y v hT i hi') ?_
+    (fun i hi' => hi.heap.notPay hT hi') ((hi.shares y Ey _ v hy hT rfl rfl).of_blk rfl) ⟨hfn, Or.inr hdf⟩ ?_
+    hnc (Or.inl hdf) hng (hi.tyok hy) hfr
+  · intro x U hU i hi' hiU
+    rcases ownedAt_set.mp hU with ⟨_, h⟩ | ⟨hxy, h⟩
+    · cases h
+    · exact hi.heap.disj y x v U (Ne.symm hxy) hT h i hi' hiU
+  · intro B hb
+    refine Or.inr ⟨rfl, hfn, hdf, fun p hp => ?_⟩
+    cases hp
+    intro s w hin
+    obtain ⟨d, o, l, rfl, hvw⟩ := hvsT s w hin
+    refine ⟨d, o, l, rfl, ?_⟩
+    rcases hvw with ⟨dep, hdep, c, es, hks, hland, hlen, hwv⟩ | hsv
+    · rcases has.2.2 dep hdep with hnm | rfl
+      · rw [Landed.notName hland] at hnm; cases hnm
+      · refine Or.inl ⟨c, es, ?_, hlen, hwv⟩
+        rcases hland with ⟨n0, hrn, hld⟩ | ⟨hk, _⟩
+        · rcases hrn with ⟨T', hT', htop⟩ | ⟨_, _, h, _⟩ | ⟨_, _, _, _, h, _⟩ | ⟨_, _, _, h, _⟩ | ⟨_, _, h, _⟩
+          · rw [hT] at hT'; cases hT'
+            rcases hld with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨_, hb'⟩
+            · cases h
+            · cases h
+            · cases h
+            · cases h
+            · exact hb'.sub.trans htop.sub
+          all_goals (rw [hT] at h; cases h)
+        · cases hk
+    · obtain ⟨ht, k, bl, c, es, hk, hks, hs, hl', hw⟩ := hsv.blkLe (m' := { m with blk := B }) hb
+      exact Or.inr ⟨ht, k, bl, c, es, hk, hks, hs, hl', hw⟩
 
 /-- A3.2, `locked_new`: as `arc_new` (`rhs_arcNew`), into a lock block: the tree taken from `y`, of a type that holds no view
     and no closure, moves into a fresh block, whose key no share names yet:
@@ -2996,6 +3062,16 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
     | arcNew htk hfr =>
       obtain ⟨post, pu⟩ := push_take hi hanch hy hly hty (hno _ (by simp [Rhs.vars])) hpa htk
       exact rhs_arcNew post pu hpl hnc hvd hng (hty ▸ hi.tyok hy) hfr
+  | arcNewS hy hly hty hym _ hyF hpin hds hdf hfn hnc hng has =>
+    cases he with
+    | arcNew htk hfr =>
+      cases htk with
+      | own hv =>
+        exact rhs_arcNewS hi hanch hy hly hty hym hyF hpin
+          (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) _ _) hds hdf hfn hnc hng has hv rfl hfr
+      | bor hv =>
+        obtain ⟨T, hT, _⟩ := hi.own_val hy hly (by rw [hym]; rfl)
+        rw [hT] at hv; cases hv
   | arcClone ha hl hty =>
     cases he with
     | arcClone hv => exact ⟨RhsPost.same hi, out_arcClone hi ha hl hty hv⟩

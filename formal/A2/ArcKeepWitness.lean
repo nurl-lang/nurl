@@ -108,8 +108,8 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
     rw [List.mem_singleton] at hw; subst hw
     exact ⟨_, hy4, rfl, rfl, rfl, rfl, by simp, hK6.endOK 4, hyn, by own_free⟩
   have h5 := StmtT.letak (P := P) (ξ := .none) (F := []) (x := 5) (y := 4) (Ey := keepE Ea T []) (t := T)
-    (Γ := K6) rfl (by simp [K6, keepCtx, keepPre, moveCtx, setE, upd, K5, K4, K2, K1]) (by simp) hy4 hys rfl
-    (by decide) (by decide) (by decide) h6.ofNone ((hK8.exitScope 6).endOK _)
+    (Γ := K6) rfl (by simp [K6, keepCtx, keepPre, moveCtx, setE, upd, K5, K4, K2, K1]) (by simp) hy4 hys.s rfl
+    ⟨by decide, Or.inl ⟨by decide, by own_free⟩⟩ (by decide) (by decide) h6.ofNone ((hK8.exitScope 6).endOK _)
   -- the literal `@ Impl { 3 buf }`, keeping `p`: the owner second (`SwapOK`)
   have hyn0 : ∀ v E, K5 v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ 0 :=
     fun v E hv _ d hd hn => by rw [K5_noName v E hv d hd] at hn; cases hn

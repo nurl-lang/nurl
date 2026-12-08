@@ -952,6 +952,7 @@ theorem RhsT.dkeep {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (h : RhsT
   | taker hy => exact DKeep.moveOut hy _ _
   | pack hy _ _ hp _ => exact hp.dkeep hy
   | arcNew hy _ _ _ _ _ _ hp => exact hp.dkeep hy
+  | arcNewS hy => exact DKeep.moveOut hy _ _
   | lockNew hy _ _ _ _ _ hp => exact hp.dkeep hy
   | cellNew hy _ _ _ _ _ hp => exact hp.dkeep hy
   | chanSend _ _ _ hy _ _ hp => exact hp.dkeep hy
@@ -1263,6 +1264,7 @@ theorem RhsT.dstay {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (h : RhsT
   | taker hy => exact DStay.moveOut hy _ _
   | pack hy _ _ hp _ => exact hp.dstay hy
   | arcNew hy _ _ _ _ _ _ hp => exact hp.dstay hy
+  | arcNewS hy => exact DStay.moveOut hy _ _
   | lockNew hy _ _ _ _ _ hp => exact hp.dstay hy
   | cellNew hy _ _ _ _ _ hp => exact hp.dstay hy
   | chanSend _ _ _ hy _ _ hp => exact hp.dstay hy

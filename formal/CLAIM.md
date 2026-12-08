@@ -1534,8 +1534,7 @@ Outside A2:
   typed, safe and leak-free (`A2.HeldKeep.main_safe`,
   `A2.HeldKeep.main_no_leak`). The `Box`'s or `Rc`'s block itself is
   B's: in A2 the value made is the `Vec` it holds, as it is at the
-  call. Still outside: a payload that
-  holds a view of its own buffer (AGORA-1179), and a view copied into a
+  call. Still outside: a view copied into a
   literal beside the owner it views, moved deeper into the same literal
   (AGORA-1180). Only a view alive at the move follows; one
   that had ended before (the buffer grown, the owner given a new value)
@@ -1551,8 +1550,19 @@ Outside A2:
   (`OwnFree`), so the view never outlives what it views. A field read of
   it (`. t s`) is a view of the literal: the program is typed, safe and
   leak-free (`A2.SelfKeepWitness.main_safe`,
-  `A2.SelfKeepWitness.main_no_leak`). Still outside: such a literal
-  moved further, into a field, a container or an `Arc` payload.
+  `A2.SelfKeepWitness.main_no_leak`). Such a literal may be moved whole
+  by `arc_new` into a new block (`A2.StmtT.letak` through
+  `A2.RhsT.arcNewS`, rules/t1179-arc-self.md), if what it holds in memory
+  is only its own tree (`A2.ArcSelf`: the literal is held-fresh, made by
+  `letks` from an owner whose type holds no view, `A2.selfCtx`) and its
+  type holds no closure, destructor value, cell or guard (`A2.ArcPay`).
+  The block's payload then views only itself or a static literal's text
+  (`A2.PaySelf`, `A2.rhs_arcNewS`), and the view kept beside the literal
+  is read as a share of the new `Arc`: the probe
+  `view_kept_beside_its_vec_in_a_literal_moved_into_an_arc_runs_clean`
+  is typed, safe and leak-free (`A2.ArcSelfWitness.main_safe`,
+  `A2.ArcSelfWitness.main_no_leak`). Still outside: such a literal moved
+  further, into a field or a container.
 - The same for a value that views its own storage (`= . o v (
   slice_from_vec . o buf )`, Agora #563), as nurlc accepts it since
   github#2074. Moved into a struct field, a literal or a container, it
