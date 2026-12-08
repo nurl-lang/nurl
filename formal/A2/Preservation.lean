@@ -3884,6 +3884,64 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       rcases hi.anch p Ep hp hmp (by simp [Stmt.spine]) d hd hb with h' | ⟨_, hnk, _⟩
       · exact Or.inr h'
       · exact Or.inl fun h => hnk (by simp [Stmt.killVars, h])
+  | @assignm ξ Γ F x y Ex Ey hx hxl hxm hxF hxt hxd hxb hxn hend hy hys hH =>
+    intro m m' s' hcd hi hst Z hz
+    cases hst with
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | assign _ he hsl hd =>
+      have hanch := hi.leafAnch rfl
+      have hanchS := hi.leafAnchS rfl
+      obtain ⟨Ey', hy', hyl, hym, _⟩ := hys y (by simp)
+      rw [hy] at hy'; cases hy'
+      obtain ⟨hyx, hxys, hxH⟩ := assignm_ne hx hxl hxn hy hys
+      have hH' : KeepH Γ [y] (Ey.held ++ []) := by rw [List.append_nil]; exact hH
+      have hno : ∀ w ∈ (Rhs.var y).vars, w ∉ F → NoHeld Γ w :=
+        fun w hw hwF => NoHeld.of_anchS hanchS (by simp [Stmt.killVars, hw]) hwF
+      have hnox : NoHeld Γ x := NoHeld.of_anchS hanchS (by simp [Stmt.killVars]) hxF
+      -- the move, typed as `RhsT.moveOwn` types it, into the context `K`
+      obtain ⟨K, hr, hK⟩ := RhsT.keepVar (F := F) hy hys
+      obtain ⟨post0, _⟩ := rhs_pres hi.toMInv hanch hr he hno
+      have post := step_assign hi.toMInv hanch hx hxF hnox hno (Or.inl ⟨hxm, by simp [keepE]⟩) hr
+        (by simp [keepE, hxt]) (by
+          rw [keepE_vdeps]; intro hm; obtain ⟨d, hd, e⟩ := List.mem_map.mp hm; exact hxH d hd e)
+        he hsl hd hend.1 (hK.dtorSafe hend.2.1)
+      have hctx : setE (kill .replace false x K) x
+          { (Rhs.var y).bindE x (keepE Ey Ey.ty []) with mode := Ex.mode } =
+          setE K x (keepE Ey Ey.ty []) := by
+        rw [kill_unref (hK.unref hxn)]
+        have hHy : ∀ d ∈ Ey.held ++ [], d.root ≠ y := fun d hd => ((hH'.2 d hd).1 y (by simp)).1
+        have hro : (keepE Ey Ey.ty []).rootTo y x = keepE Ey Ey.ty [] := by
+          simp only [Entry.rootTo, keepE]; rw [rootTo_of_not hHy]
+        simp only [Rhs.bindE, Rhs.movesFrom, keepE, ↓reduceIte] at hro ⊢
+        rw [hro, hxm]
+      rw [hctx] at post
+      -- `x` unbound first, its value dropped: then the owner is moved in as by `letk`
+      obtain ⟨ha1, hs1⟩ := he.var_frame hyx
+      have hi0 := step_scopeExit hi.toMInv hanch hx (by rw [hxm]; simp) hxF hnox
+        (by rw [← hs1]; exact hsl) (by rw [← ha1]; exact hd) hend
+      rw [exitScope_unref hxn] at hi0
+      have hmk := MInv.keepStepVar (m := m.unbind _ x) hi0 (fun p E hp => hanch p E (upd_none_get hp).1)
+        (fun w hw hwF p E hp => hno w hw hwF p E (upd_none_get hp).1)
+        (by rw [upd_ne _ _ hyx]; exact hy) (hys.unbind hxys) (hH'.unbind hxH)
+        (by simp) (hi.nvS x (by simp [Stmt.vars])) (he.var_unbind hyx _)
+      rw [keepCtx_unbind, Mem.unbind_set] at hmk
+      have hsh := SameShape.keep (tz := Ey.ty) (H := []) (Ey := Ey) hK hxys
+        (fun w hw => by obtain ⟨_, _, _, _, _, _, _, hend, _⟩ := hys w hw; exact hend.2.2)
+        hi.rootbLive post0.rel.rootb
+      refine ⟨keepCtx [y] x Γ Ey Ey.ty [], StmtT.skip,
+        (show Inv _ _ F .skip from Inv.ofLeaf hi post.inv (by rw [post.nv]; simp) (by simp [Stmt.vars])
+          (post.rel.anchS hanchS |>.anti fun _ h => by simp [Stmt.killVars] at h) rfl
+          (covers_assign (covers_evalR hi.cover he) hsl hd) trivial).reshape hmk hsh,
+        by rw [post.nv]; simp, (post.rel.keep rfl rfl).reshape hsh, post.frz, Z, ?_, ZKeep.refl _ _⟩
+      refine (hz.leaf rfl rfl (by rw [post.nv]; simp) (fun p Ep hp hmp => post.rel.rootb_back hp hmp)
+        (by simp [Stmt.spine]) (fun v hv => by simp [Stmt.killVars] at hv) (fun p Ep w hp hmp hW hD hcw => ?_)).of_rootb
+        hsh.rootb
+      refine (hr.frameCapsSet he hi.toMInv hcw (fun y hy => hD y (by simp [Stmt.killVars, hy])) ?_).of_st rfl
+      rcases hW with hwz | ⟨d, hd, hb, -, rfl⟩
+      · exact Or.inl fun h => hD _ (by simp [Stmt.killVars, h]) hwz
+      rcases hi.anch p Ep hp hmp (by simp [Stmt.spine]) d hd hb with h' | ⟨_, hnk, _⟩
+      · exact Or.inr h'
+      · exact Or.inl fun h => hnk (by simp [Stmt.killVars, h])
   | ite hsa hsb _ ha hb _ _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with

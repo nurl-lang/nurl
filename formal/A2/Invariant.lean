@@ -2649,6 +2649,17 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H zs)
       (hH : KeepH Γ (y :: zs) (Ey.held ++ H)) :
       StmtT P ξ Γ F (.assign x (.pair y z)) (keepCtx (y :: zs) x Γ Ey (.prod Ey.ty Ez.ty) H)
+  /-- AGORA-1174 (item 3): an owner moved whole into an owned binding that
+      holds nothing and that nothing depends on keeps the owner's views, as
+      `assignk` keeps a literal's: they are rooted at the binding
+      (`keepCtx`). A call that keeps a view of its `sink` argument moves its
+      result slot so (`callIn`). -/
+  | assignm {Γ : Ctx} {F : List Var} {x y : Var} {Ex Ey : Entry}
+      (hx : Γ x = some Ex) (hxl : Ex.live = false) (hxm : Ex.mode = .own) (hxF : x ∉ F)
+      (hxt : Ex.ty = Ey.ty) (hxd : Ex.dtor = false) (hxb : Ex.dbind = false)
+      (hxn : ∀ v E, Γ v = some E → E.live = true → x ∉ roots E.vdeps) (hxe : EndOK Γ x)
+      (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) (hH : KeepH Γ [y] Ey.held) :
+      StmtT P ξ Γ F (.assign x (.var y)) (keepCtx [y] x Γ Ey Ey.ty [])
   | ite {Γ Δ : Ctx} {F : List Var} {c : Expr} {a b : Stmt} :
       a.src = true → b.src = true → ExprT Γ c → StmtT P ξ Γ F a Δ → StmtT P ξ Γ F b Δ →
       StmtT P ξ Γ F (.ite c a b) Δ

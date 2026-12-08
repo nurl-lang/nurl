@@ -325,6 +325,10 @@ theorem TypedAt.assign_rhs {P : Prog} {m : Mem} {x : Var} {r : Rhs} (h : TypedAt
     cases hs
     obtain ⟨_, hr, _⟩ := RhsT.keepPair (F := F) hy hys.d hz hzl hzk hH
     exact ⟨_, hi, rhsT_rLive hr⟩
+  | @assignm _ Γ F x y Ex Ey _ _ _ _ _ _ _ _ _ hy hys hH =>
+    cases hs
+    obtain ⟨_, hr, _⟩ := RhsT.keepVar (F := F) hy hys
+    exact ⟨_, hi, rhsT_rLive hr⟩
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
 

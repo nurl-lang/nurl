@@ -183,6 +183,14 @@ theorem move_res {Q : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : List Var} {d : Dep}
     | copyBor hy hl => have := h0 _ hy hl; exact this
     | moveUp hy hl => have := h0 _ hy hl; exact this
     | copyUp hy hl => have := h0 _ hy hl; exact this
+  | assignm _ _ _ _ _ _ _ _ _ hy hys _ =>
+    cases hst
+    intro h0 E hE _
+    obtain ⟨Ey', hy', hyl, _⟩ := hys _ (List.mem_singleton_self _)
+    rw [hy] at hy'; cases hy'
+    simp only [keepCtx, setE, upd, ↓reduceIte, Option.some.injEq] at hE
+    subst hE
+    simpa [keepE] using h0 _ hy hyl
   | sub hw _ hΔ ih =>
     intro h0
     rcases hΔ with rfl | hΔ

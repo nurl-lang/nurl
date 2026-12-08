@@ -259,6 +259,10 @@ theorem assign_take_is_glue {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {r
     cases hst
     obtain ⟨_, hr, _⟩ := RhsT.keepPair hy hys.d hz hzl hzk hH
     exact ⟨_, _, _, hr, TakeOK.triv fun _ => ⟨by simp, by simp⟩⟩
+  | assignm _ _ _ _ _ _ _ _ _ hy hys _ =>
+    cases hst
+    obtain ⟨_, hr, _⟩ := RhsT.keepVar hy hys
+    exact ⟨_, _, _, hr, TakeOK.triv fun _ => ⟨by simp, by simp⟩⟩
   | sub _ _ _ ih => exact ih hst
   | _ => cases hst
 

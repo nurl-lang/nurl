@@ -494,6 +494,22 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     exact (CtxRel.keepPre hanch hys').trans (CtxRel.setE (Ex := Ex.moveAllL (y :: zs) x)
       (by simp [A2.keepPre, hxys, hx]) (by simp [keepE, hxm]) (by simp [keepE, hxt]) (by simp [hxm])
       fun hd => absurd hd (by simp [keepE, Ty.dtorViews_prod]))
+  | @assignm _ Γ F x y Ex Ey hx hxl hxm hxF hxt _ hxb hxn _ hy hys hH =>
+    intro _ hanch _
+    obtain ⟨_, hxys, _⟩ := assignm_ne hx hxl hxn hy hys
+    have hys' : ∀ w ∈ [y], ∃ Ew, Γ w = some Ew ∧ Ew.mode = .own ∧ w ∉ F ∧
+        w ∈ (Stmt.assign x (.var y)).killVars ∧ EndOK Γ w := fun w hw => by
+      obtain ⟨Ew, h1, _, h3, _, _, hwF, hend, _⟩ := hys w hw
+      refine ⟨Ew, h1, h3, hwF, ?_, hend⟩
+      rcases List.mem_cons.mp hw with rfl | hw
+      · simp [Stmt.killVars, Rhs.vars]
+      · cases hw
+    exact (CtxRel.keepPre hanch hys').trans (CtxRel.setE (Ex := Ex.moveAllL ([y]) x)
+      (by simp [A2.keepPre, hxys, hx]) (by simp [keepE, hxm]) (by simp [keepE, hxt]) (by simp [hxm])
+      fun hd => absurd hd (by
+        obtain ⟨Ey', hy', _, _, _, hyd, _⟩ := hys y (by simp)
+        rw [hy] at hy'; cases hy'
+        simp [keepE, Ty.dtorViews_of_holdsDtor hyd]))
   | ite ha _ _ _ _ iha _ => exact fun _ hanch hn => iha ha (hanch.anti (fun v hv => by simp [Stmt.killVars, hv])) hn
   | «while» => exact fun _ _ _ => CtxRel.refl _
   | @push _ Γ Γ1 F x y Ex Ey Ex1 t D hx _ hxt hcan hxF hy _ _ _ hpa _ hx1 _ _ hdb =>

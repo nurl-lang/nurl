@@ -89,6 +89,12 @@ theorem StmtT.domTy {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
       fun v E hv => by
         rcases keepPre_get hv with ⟨_, E0, h0, rfl⟩ | ⟨_, E0, h0, rfl⟩ <;> exact ⟨E0, h0, rfl, rfl⟩⟩
     exact hm.setE ⟨Ex, hx, by simp [keepE, hxm], by simp [keepE, hxt]⟩
+  | @assignm _ Γ F x y Ex Ey hx _ hxm _ hxt =>
+    intro _
+    have hm : DomTy Γ (A2.keepPre ([y]) x Γ) := ⟨fun v => by unfold A2.keepPre; split <;> simp,
+      fun v E hv => by
+        rcases keepPre_get hv with ⟨_, E0, h0, rfl⟩ | ⟨_, E0, h0, rfl⟩ <;> exact ⟨E0, h0, rfl, rfl⟩⟩
+    exact hm.setE ⟨Ex, hx, by simp [keepE, hxm], by simp [keepE, hxt]⟩
   | ite _ _ _ _ _ iha _ => intro _; exact iha (by assumption)
   | «while» => exact fun _ => DomTy.refl _
   | @push _ Γ Γ1 F x y Ex Ey Ex1 t D hx _ _ _ _ hy _ _ _ hpa _ hx1 _ =>

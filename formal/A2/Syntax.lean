@@ -408,6 +408,12 @@ def Ty.nest : Nat → Ty → Ty
     whose elements' destructors read them where its frame drains it. -/
 def Ty.dtorViews (t : Ty) : Bool := t.dnest && t.holdsView
 
+/-- A type that holds no destructor value is armed by nothing. -/
+theorem Ty.dtorViews_of_holdsDtor {t : Ty} (h : t.holdsDtor = false) : t.dtorViews = false := by
+  have hn : ∀ t : Ty, t.holdsDtor = false → t.dnest = false := by
+    intro t; induction t <;> simp_all [Ty.holdsDtor, Ty.dnest]
+  simp [Ty.dtorViews, hn t h]
+
 @[simp] theorem Ty.dtorViews_dtor (f : Nat) (t : Ty) : (Ty.dtor f t).dtorViews = t.holdsView := by
   simp [Ty.dtorViews, Ty.holdsView]
 

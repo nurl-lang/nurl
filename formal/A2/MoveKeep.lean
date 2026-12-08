@@ -1382,6 +1382,95 @@ theorem Mem.unbind_set (m : Mem) (a : Nat → Bool) (x : Var) (sl : Slot) :
   · subst hwx; simp [upd]
   · simp [upd, hwx]
 
+/-! ### AGORA-1174 (item 3): an owner moved whole into a binding (`assignm`)
+
+`x := y`, `y` an owner, is `letk`'s move with the owner's value as the
+whole of `x`'s (`Top` is the identity): the typing of the move and kill is
+`RhsT.moveOwn`'s (`RhsT.keepVar`), and the views of `y` are rooted at `x`
+(`MInv.moveKeep`). -/
+
+theorem RhsT.keepVar {Γ : Ctx} {F : List Var} {y : Var} {Ey : Entry}
+    (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) :
+    ∃ K, RhsT Γ F (.var y) (keepE Ey Ey.ty []) K ∧ KillCtx Γ K [y] := by
+  obtain ⟨Ey', hy', hyl, hym, _, hyd, hyF, hyend, _⟩ := hys y (by simp)
+  rw [hy] at hy'; cases hy'
+  have hK1 : KillCtx Γ (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) [y] :=
+    (KillCtx.nil Γ).snoc hy (by simp)
+  refine ⟨_, ?_, hK1⟩
+  have h := RhsT.moveOwn (F := F) hy hyl (Or.inl hym) hyF hyend.1 hyend.2.1
+  simpa [keepE, Ty.dtorViews_of_holdsDtor hyd] using h
+
+theorem EvalR.var_unbind {m m1 : Mem} {y x : Var} {v : Val} {o : Bool}
+    (h : EvalR m (.var y) (.ok v o m1)) (hyx : y ≠ x) (a : Nat → Bool) :
+    EvalR (m.unbind a x) (.var y) (.ok v o (m1.unbind a x)) := by
+  cases h with
+  | moveOwn hy =>
+    have h1 := (TakeVal.own hy).unbind hyx a
+    have h2 : (m.set y ⟨true, none⟩).unbind a x = (m.unbind a x).set y ⟨true, none⟩ := by
+      simp only [Mem.unbind, Mem.remove, Mem.set, Mem.mk.injEq, and_true, true_and]
+      funext w
+      by_cases hwx : w = x
+      · subst hwx; simp [upd, hyx.symm]
+      · by_cases hwy : w = y
+        · subst hwy; simp [upd, hwx]
+        · simp [upd, hwx, hwy]
+    rw [h2]
+    exact .moveOwn (by simp [Mem.unbind, Mem.remove, upd_ne _ _ hyx, hy])
+  | copy hy => exact .copy (by simp [Mem.unbind, Mem.remove, upd_ne _ _ hyx, hy])
+
+theorem EvalR.var_frame {m m1 : Mem} {y x : Var} {v : Val} {o : Bool}
+    (h : EvalR m (.var y) (.ok v o m1)) (hyx : y ≠ x) :
+    m1.alloc = m.alloc ∧ m1.st x = m.st x := by
+  cases h with
+  | moveOwn _ => exact ⟨rfl, by simp [Mem.set, upd_ne _ _ hyx.symm]⟩
+  | copy _ => exact ⟨rfl, rfl⟩
+
+/-- **The invariant after `x := y`, `y` an owner moved whole, with every
+    view of `y` kept, re-rooted at `x`.** -/
+theorem MInv.keepStepVar {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y : Var} {Ey : Entry}
+    {v : Val} {o : Bool}
+    (hi : MInv m Γ) (hanch : RootbAnch Γ F) (hno : ∀ w ∈ (Rhs.var y).vars, w ∉ F → NoHeld Γ w)
+    (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) (hH : KeepH Γ [y] (Ey.held ++ []))
+    (hx : Γ x = none) (hxn : x < m.nv) (he : EvalR m (.var y) (.ok v o m1)) :
+    MInv (m1.set x ⟨o, some v⟩) (keepCtx [y] x Γ Ey Ey.ty []) := by
+  obtain ⟨Ey', hy', hyl, hym, _, hyd, _⟩ := hys y (by simp)
+  rw [hy] at hy'; cases hy'
+  obtain ⟨K, hr, hK⟩ := RhsT.keepVar hy hys
+  obtain ⟨post, out⟩ := rhs_pres hi hanch hr he hno
+  have hown := hys.owners
+  have hxy : x ∉ [y] := hown.not_mem hx
+  have hx1 : K x = none := by
+    rcases hK.rest x hxy with ⟨_, h⟩ | ⟨E0, _, h0, _⟩
+    · exact h
+    · rw [hx] at h0; cases h0
+  have hxn1 : x < m1.nv := by rw [post.nv]; exact hxn
+  have hdv := Ty.dtorViews_of_holdsDtor hyd
+  have hk := post.inv.add hx1 hxn1 out (fun h => by simp [keepE, hdv] at h)
+    (fun h => by simp [keepE, hdv] at h) (fun h => by simp [keepE, hdv] at h)
+    (FreshE.of_ownSlot (by simp [keepE, Mode.ownSlot]))
+  have hyx : y ≠ x := fun h => hxy (by rw [← h]; simp)
+  have hmx : m.st x = none := by
+    have := hi.dom x; rw [hx] at this; cases h : m.st x <;> simp_all
+  obtain ⟨sly, hsly, _, hsoy⟩ := hi.slot y Ey hy
+  have hyown : sly.own = true := by rw [hsoy.1, hym]; rfl
+  cases he with
+  | copy hb => rw [hsly] at hb; cases hb; simp at hyown
+  | moveOwn hb =>
+  have hmv : MovedInto m ((m.set y ⟨true, none⟩).set x ⟨true, some v⟩) [y] x v :=
+    { blk := by simp
+      other := fun r h1 h2 => by
+        simp only [List.mem_singleton] at h1
+        simp [upd_ne _ _ h1, upd_ne _ _ h2]
+      yne := hxy
+      wnone := hmx
+      yempty := fun w hw => by
+        rw [List.mem_singleton] at hw; subst hw; simp [upd_ne _ _ hyx]
+      yval := fun w hw => by
+        rw [List.mem_singleton] at hw; subst hw; exact ⟨v, hb, fun _ h => h⟩
+      wval := by simp }
+  exact MInv.moveKeep hi hK hk hmv (fun t c d es h => ⟨_, v, hb, h⟩)
+    (fun i hf fs te ms ev cs hs => hf _ v hb fs te ms ev cs hs) hown hys.names hH
+
 /-- What `keepPair` leaves depends on nothing `Γ`'s bindings did not. -/
 theorem KillCtx.vdeps_of {Γ K : Ctx} {ys : List Var} (hK : KillCtx Γ K ys) {v : Var} {E : Entry}
     (hv : K v = some E) : ∃ E0, Γ v = some E0 ∧ E.vdeps = E0.vdeps := by
@@ -1439,6 +1528,20 @@ theorem assignk_ne {Γ : Ctx} {F : List Var} {x y z : Var} {Ex Ey Ez : Entry} {H
   refine ⟨hyx, hzx, fun hm => ?_, keepH_root_ne hxn hy hyl hym hz hzl hzx hzk⟩
   obtain ⟨Ew, h1, h2, _⟩ := hys x hm
   rw [hx] at h1; cases h1; rw [hxl] at h2; cases h2
+
+/-- What `assignm`'s premises give: the binding is not the moved owner, and
+    the owner holds nothing rooted at it. -/
+theorem assignm_ne {Γ : Ctx} {F : List Var} {x y : Var} {Ex Ey : Entry}
+    (hx : Γ x = some Ex) (hxl : Ex.live = false)
+    (hxn : ∀ v E, Γ v = some E → E.live = true → x ∉ roots E.vdeps)
+    (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) :
+    y ≠ x ∧ x ∉ [y] ∧ ∀ d ∈ Ey.held ++ [], d.root ≠ x := by
+  obtain ⟨Ey', hy', hyl, hym, _⟩ := hys y (by simp)
+  rw [hy] at hy'; cases hy'
+  have hyx : y ≠ x := fun h => by subst h; rw [hy] at hx; cases hx; rw [hyl] at hxl; cases hxl
+  refine ⟨hyx, by simpa using hyx.symm, fun d hd e => hxn y Ey hy hyl ?_⟩
+  rw [List.append_nil] at hd
+  exact e ▸ List.mem_map_of_mem (by unfold Entry.vdeps; exact List.mem_append_right _ hd)
 
 /-- A property `exitScope` keeps holds of `Γ` without `x`. -/
 theorem unbind_of_exit {Γ : Ctx} {x : Var} (hxn : ∀ v E, Γ v = some E → E.live = true → x ∉ roots E.vdeps)
