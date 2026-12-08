@@ -156,6 +156,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     owners_rotated_in_a_loop raw_string_given_to_a_sink raw_strings_literal_and_fresh \
     temporary_dropped_in_an_if_arm vec_elements_read_between_pushes vec_push_len while_loop_summing \
     view_taken_after_the_pushes vec_cleared_then_pushed vec_reserved_then_pushed foreach_summing_a_vec \
+    vec_numbers_stored_by_index \
     raw_strings_held_in_a_vec clo_called_in_a_loop clo_changes_a_captured_vec clo_no_captures_two_arguments \
     clo_number_capture_called clo_returned_owning_a_vec_capture clo_returned_with_a_number_capture \
     clo_string_captured_and_read_after clo_two_captures_passed_to_a_function \
@@ -170,8 +171,8 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     struct_raw_text_field_viewing_a_string struct_raw_text_field_handed_to_a_reader \
     struct_raw_text_field_given_owned_text \
     | sort | tr '\n' ' ')
-if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 48 accepted certify programs in the subset have Elab.lean (Cert.elab)"
-else bad "exactly the 48 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
+if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 49 accepted certify programs in the subset have Elab.lean (Cert.elab)"
+else bad "exactly the 49 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
 # (since step 10 every certify program is in the subset: none keeps the
 # translator's term; the selftest's own program outside it is part 2's)
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
@@ -513,8 +514,8 @@ fi
 fi
 
 # The term swapped for another program's, every hash made to agree: a
-# plain verify cannot see it (the translation is a ledger row), --rebuild
-# must.
+# plain verify sees it only where Drops.lean's maps do (the translation is
+# a ledger row), --rebuild must.
 fresh
 if "$C" verify "$P/w" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" > "$TMP/r.out" 2>&1; then ok "--rebuild: a fresh bundle's term is its source's"
 else bad "--rebuild: a fresh bundle's term is its source's"; cat "$TMP/r.out"; fi
@@ -522,12 +523,24 @@ fresh
 cp tools/ncore/certify/while_loop_summing.nu "$P/other.nu"
 "$C" certify "$P/other.nu" "${CA[@]}" --out "$P/other.cert" > /dev/null 2>&1
 cp "$P/other.cert/Program.lean" "$P/w/Program.lean"
+swap_hash() {
 python3 - "$P/w/manifest.json" "$P/w/Program.lean" <<'EOF2'
 import hashlib, json, sys
 p = sys.argv[1]; m = json.load(open(p))
 m["hashes"]["program_lean"] = hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest()
 open(p, "w").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
 EOF2
+}
+swap_hash
+# (AGORA-1127) Drops.lean's slot maps are Program.lean's numbering of the
+# variables (each term's `nvars`): a term whose counts are not the
+# bundle's fails a plain verify there
+grep -q "nvars := 6 }" "$B/Program.lean" && grep -q "nvars := 7 }" "$P/w/Program.lean" \
+    || bad "the swapped term's variable count is not the bundle's (6 and 7)"
+expect_fail "another program's term with other counts, every hash updated: Drops.lean's maps" "Drops.lean is what the Phase D extractor makes"
+# The same term with the bundle's own count: the maps agree, and only
+# --rebuild sees the term is not the source's
+sed -i 's/nvars := 7 }/nvars := 6 }/' "$P/w/Program.lean"; swap_hash
 if "$C" verify "$P/w" --formal "$ROOT/formal" > /dev/null 2>&1; then
     echo "  note  another program's term with its hash updated passes a plain verify (the translation ledger row)"
 fi
@@ -1051,10 +1064,10 @@ cat > "$KP/keeper.nu" <<'EOF3'
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 
-: ~ i g_n 0
-
 @ keep ( Vec s ) h s x → v {
-    = g_n + g_n 1
+    : s a `hi`
+    : ~ s y `yo`
+    = y a
     ( vec_push [s] h x )
 }
 
@@ -1588,12 +1601,38 @@ else bad "a list missing a called function: the kernel refuses Cert.runs_closed"
 # (i) a `def fn<k>` with a huge index, its hash updated: the capabilities
 # are not made from it (an index is the next declaration's, so the work grows
 # with the declarations, not with the index: verify ends at once), and Lean
-# is not run.
+# is not run. (AGORA-1127: Drops.lean's maps read the counts off the same
+# definitions, in the same order, and refuse it first: no maps, so the
+# capabilities are not run; a bundle with no Drops.lean is refused by the
+# capabilities' own order check.)
 kfresh; sed -i 's/^def fn0 : Fn :=/def fn1000000000 : Fn :=/' "$NC/k/Program.lean"; krehash program_lean "$NC/k/Program.lean"
 out="$(timeout 60 "$C" verify "$NC/k" --formal "$ROOT/formal" 2>&1)"; rc=$?
-if [ "$rc" != 0 ] && [ "$rc" != 124 ] && printf '%s\n' "$out" | grep -q "FAIL  the capabilities can be made again from the bundle: .*out of order"; then
+if [ "$rc" != 0 ] && [ "$rc" != 124 ] && printf '%s\n' "$out" | grep -q "FAIL  Lean checks Program.lean and Claims.lean: not run" \
+    && printf '%s\n' "$out" | grep -q "FAIL  the capabilities can be made again from the bundle: .*\(out of order\|not run: the bundle failed the checks above\)"; then
     ok "a def fn<k> with a huge index: refused at once, the capabilities not made"
 else bad "a def fn<k> with a huge index: refused at once, the capabilities not made (rc $rc)"; printf '%s\n' "$out" | grep -v "^  ok" | head -5; fi
+# (i1) the capabilities' own order check: the closure program's last
+# definition (its closure type's interface, no function of the program's,
+# so no Drops.lean graph) renumbered past the next index, its hash
+# updated. Drops.lean's maps read the definitions before it and agree; the
+# capabilities refuse the order.
+rm -rf "$NC/k"; cp -r "$KB" "$NC/k"
+python3 - "$NC/k/Program.lean" <<'EOF3'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+ks = [int(m) for m in re.findall(r"^def fn(\d+) : Fn :=$", s, re.M)]
+last = max(ks); assert ks == list(range(last + 1)) and last >= 2
+s = s.replace("def fn%d : Fn :=" % last, "def fn%d : Fn :=" % (last + 5), 1)
+open(p, "w").write(s)
+EOF3
+krehash program_lean "$NC/k/Program.lean"
+out="$(timeout 60 "$C" verify "$NC/k" --formal "$ROOT/formal" 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && [ "$rc" != 124 ] \
+    && printf '%s\n' "$out" | grep -q "ok    Drops.lean is what the Phase D extractor makes of Program.ll, byte for byte" \
+    && printf '%s\n' "$out" | grep -q "FAIL  the capabilities can be made again from the bundle: .*out of order" \
+    && printf '%s\n' "$out" | grep -q "FAIL  Lean checks Program.lean and Claims.lean: not run"; then
+    ok "a def fn<k> out of order past every graph: Drops.lean agrees, the capabilities refuse the order"
+else bad "a def fn<k> out of order past every graph: Drops.lean agrees, the capabilities refuse the order (rc $rc)"; printf '%s\n' "$out" | grep -v "^  ok" | head -5; fi
 # (i2) a definition no run reaches that names a function the term does not
 # declare: refused too (every definition's names are checked, not only
 # those the closure walks).
@@ -2145,7 +2184,7 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
 j22 = json.load(open(os.path.join(root, "joins_each_freeing_a_different_vec", "joins_each_freeing_a_different_vec.cert", "manifest.json"), encoding="utf-8"))
 assert j22["claims"][0]["binary_status"] == "proved-path-model"
 assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["functions"])
-assert acc == 48, f"expected 48 accepted certify programs, got {acc}"
+assert acc == 49, f"expected 49 accepted certify programs, got {acc}"
 assert own_proved >= 53, f"expected >= 53 proved-path-model own functions, got {own_proved}"
 # (string_lent_back_by_a_forwarder's main binds a lent result in a view
 # slot: no drop flag, never released, AGORA-1126)
@@ -2154,7 +2193,7 @@ s1126 = json.load(open(os.path.join(root, "string_lent_back_by_a_forwarder", "st
 m1126 = [f for f in s1126["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1126) == 1 and m1126[0]["binary"] == "proved-path-model", f"string_lent_back_by_a_forwarder main is not proved-path-model: {m1126}"
 EOF3
-then ok "Phase D: all 48 accepted certify programs verified (>=53 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec and string_lent_back_by_a_forwarder main)"
+then ok "Phase D: all 49 accepted certify programs verified (>=53 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec and string_lent_back_by_a_forwarder main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
@@ -2162,10 +2201,65 @@ if ( cd "$ROOT/formal" && lake env lean "$TMP/progs/joins_each_freeing_a_differe
     && grep -q "'Cert.drops_safe' depends on axioms: \[propext, Classical.choice, Quot.sound\]\|'Cert.drops_safe' depends on axioms: \[propext, Quot.sound\]\|'Cert.drops_safe' does not depend on any axioms" "$TMP/drops_mod.log"; then
     ok "Phase D: standalone Drops.lean for joins_each_freeing_a_different_vec proves Cert.drops_safe on standard axioms"
     if grep -q "'Cert.drops_lowered' depends on axioms: \[propext, Classical.choice, Quot.sound\]" "$TMP/drops_mod.log" \
-        && grep -q "⟨67, \[44, 42, 40," "$TMP/progs/joins_each_freeing_a_different_vec/joins_each_freeing_a_different_vec.cert/Drops.lean"; then
+        && grep -q "⟨91, \[45, 43, 41," "$TMP/progs/joins_each_freeing_a_different_vec/joins_each_freeing_a_different_vec.cert/Drops.lean"; then
         ok "Phase D: its graph in A2's numbering, Cert.drops_lowered, on standard axioms (AGORA-1100)"
     else bad "Phase D: Cert.drops_lowered for joins_each_freeing_a_different_vec"; fi
 else bad "Phase D: standalone Drops.lean check"; cat "$TMP/drops_mod.log" | head -8; fi
+
+# (b2) AGORA-1127: the slot map names A2's variables as Program.lean numbers
+# them. main's map counts main's `nvars`; its numbers below that are exactly
+# the variables main's term binds `w` (the call of mk) and `u` (a new Vec)
+# to, and every other slot's number is past them, so none is a temporary of
+# the term.
+SM="$TMP/slotmap"; mkdir -p "$SM"; cp packages/nurl-cert/tests/slot_map_names_a2_variables.nu "$SM/"
+"$C" certify "$SM/slot_map_names_a2_variables.nu" "${CA[@]}" > "$SM/certify.out" 2>&1; rc=$?
+"$C" verify "$SM/slot_map_names_a2_variables.cert" --formal "$ROOT/formal" > "$SM/verify.out" 2>&1; vrc=$?
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean" "$SM/certify.out" \
+    && python3 - "$SM/slot_map_names_a2_variables.cert" <<'EOF2'
+import os, re, sys
+b = sys.argv[1]
+prog = open(os.path.join(b, "Program.lean"), encoding="utf-8").read()
+drops = open(os.path.join(b, "Drops.lean"), encoding="utf-8").read()
+mi = re.search(r"def entry : Stmt := \.letcall 0 (\d+)", prog).group(1)
+body = re.search(r"def fn" + mi + r" : Fn :=\n(.*?)(?=\ndef |\Z)", prog, re.S).group(1)
+nvars = int(re.search(r"nvars := (\d+) \}", body).group(1))
+w = int(re.search(r"\.letcall (\d+) \d+ \[\] \(\.letv (\d+) \(\.var \1\)", body).group(2))
+u = int(re.search(r"\.letv (\d+) \(\.new \.int\) \(\.letv (\d+) \(\.var \1\)", body).group(2))
+cfgs = drops.split("private def dropCFGs", 1)[1].split("\n]\n", 1)[0]
+names = re.findall(r"^  -- (\S+)$", cfgs, re.M)
+maps = drops.split("private def dropMaps", 1)[1].split("\n]\n", 1)[0]
+sms = re.findall(r"⟨(\d+), \[([0-9, ]*)\]⟩", maps)
+assert len(names) == len(sms), (names, sms)
+nv, m = sms[names.index("_nurl_main")]
+nv, m = int(nv), [int(x) for x in m.split(", ")]
+assert nv == nvars, f"the map counts {nv} variables, main's term {nvars}"
+assert sorted(x for x in m if x < nv) == sorted([w, u]), f"map {m}: w is {w}, u is {u}"
+assert len(set(m)) == len(m), f"map {m} repeats a number"
+EOF2
+then ok "Phase D: the slot map names main's w and u as Program.lean does, the rest past its nvars (AGORA-1127)"
+else bad "Phase D: the slot map in Program.lean's numbering (certify rc $rc, verify rc $vrc)"; fi
+# An assumed function's stub has no variables (`nvars := 0`): each of its
+# slots has a number of its own. A cursor split at its `assign` stands for
+# two of A2's variables: no one map names them, so Drops.lean states no slot
+# maps, only `drops_safe`.
+cp packages/nurl-cert/tests/slot_map_of_an_assumed_function.nu packages/nurl-cert/tests/slot_map_none_for_a_split_cursor.nu "$SM/"
+"$C" certify "$SM/slot_map_of_an_assumed_function.nu" "${CA[@]}" > "$SM/stub.out" 2>&1; rc=$?
+"$C" verify "$SM/slot_map_of_an_assumed_function.cert" --formal "$ROOT/formal" > "$SM/stub_verify.out" 2>&1; vrc=$?
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (2/2" "$SM/stub.out" \
+    && grep -q "fn0 : Fn :=" "$SM/slot_map_of_an_assumed_function.cert/Program.lean" \
+    && grep -q "^def assumed : List Nat := \[0\]" "$SM/slot_map_of_an_assumed_function.cert/Program.lean" \
+    && [ "$(grep -c 'nvars := 0 }' "$SM/slot_map_of_an_assumed_function.cert/Program.lean")" = 1 ] \
+    && grep -q "^  ⟨0, \[0, 1, 2\]⟩,$" "$SM/slot_map_of_an_assumed_function.cert/Drops.lean" \
+    && grep -q "^theorem drops_lowered" "$SM/slot_map_of_an_assumed_function.cert/Drops.lean"; then
+    ok "Phase D: an assumed function's slots name none of its stub's variables (AGORA-1127)"
+else bad "Phase D: an assumed function's slot map (certify rc $rc, verify rc $vrc)"; fi
+"$C" certify "$SM/slot_map_none_for_a_split_cursor.nu" "${CA[@]}" > "$SM/split.out" 2>&1; rc=$?
+"$C" verify "$SM/slot_map_none_for_a_split_cursor.cert" --formal "$ROOT/formal" > "$SM/split_verify.out" 2>&1; vrc=$?
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (2/3" "$SM/split.out" \
+    && grep -q "^theorem drops_safe" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean" \
+    && ! grep -q "dropMaps\|drops_lowered" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean"; then
+    ok "Phase D: a cursor split at its assign: no slot map, drops_safe alone (AGORA-1127)"
+else bad "Phase D: a split cursor's function has no slot map (certify rc $rc, verify rc $vrc)"; fi
 
 # (c) Phase D tamper cases on vec_push_len.cert
 D_SRC="$TMP/progs/vec_push_len/vec_push_len.cert"
@@ -2903,6 +2997,126 @@ else bad "a vec_at: its index check is listed"; sed 's/^/        /' "$PP/at.pp";
 if pp_list "$PP/sh.nu" && [ "$(grep -c '^panic point' "$PP/sh.pp")" = 1 ] && grep -q ': a shift by the width or more, in main → f$' "$PP/sh.pp"; then
     ok "a shift by a constant below the width is not listed; one by a variable is"
 else bad "a shift by a constant below the width is not listed; one by a variable is"; sed 's/^/        /' "$PP/sh.pp"; fi
+# (an `i8` shift: its constant count is an `i64` literal bound through a
+# `conv i8`, as codegen narrows it (AGORA-1152), and is still seen as one)
+cat > "$PP/sh8.nu" <<'EOF'
+@ g i8 a i8 b → i8 { ^ + << a 3 >> a b }
+
+@ main → i { ^ # i ( g # i8 1 # i8 2 ) }
+EOF
+if pp_list "$PP/sh8.nu" && grep -q ':: conv i8$' "$PP/sh8.core" && [ "$(grep -c '^panic point' "$PP/sh8.pp")" = 1 ] \
+    && grep -q ': a shift by the width or more, in main → g$' "$PP/sh8.pp"; then
+    ok "an i8 shift by a constant converted to i8 is not listed; one by a variable is"
+else bad "an i8 shift by a constant converted to i8 is not listed; one by a variable is"; sed 's/^/        /' "$PP/sh8.pp"; fi
+# (the values IR computes as the binary does (AGORA-1152): an operand
+# of another width is converted to the operator's type first, so the
+# interpreter's `i8` shift of the literal 1 stops at a count of 8 as the
+# binary does; a float computation keeps the plain form)
+cat > "$PP/shw.nu" <<'EOF'
+@ shift i8 count → i8 { ^ << 1 count }
+@ fadd f a f b → f { ^ + a b }
+
+@ main → i {
+    ( nurl_println_int # i ( shift # i8 1 ) )
+    ( nurl_println_int # i ( shift # i8 8 ) )
+    ^ 0
+}
+EOF
+if NURL_STDLIB="$ROOT" "$NURLC" --emit-core=values "$PP/shw.nu" > "$PP/shw.core" 2> /dev/null; then
+    "$C" interp "$PP/shw.core" > "$PP/shw.out" 2> "$PP/shw.err"; shw_rc=$?
+else shw_rc=x; fi
+if [ "$shw_rc" != 0 ] && [ "$shw_rc" != x ] && [ "$(cat "$PP/shw.out")" = 2 ] && grep -q 'shift amount out of range' "$PP/shw.err"; then
+    ok "the interpreter's i8 shift of the literal 1: 2 at count 1, a panic at count 8, as the binary"
+else bad "the interpreter's i8 shift of the literal 1 (exit $shw_rc)"; sed 's/^/        /' "$PP/shw.out" "$PP/shw.err"; fi
+if [ "$shw_rc" != x ] && awk '/^fn\tfadd\t/,/^endfn/' "$PP/shw.core" | grep -q ' scalar 2 ' \
+    && ! awk '/^fn\tfadd\t/,/^endfn/' "$PP/shw.core" | grep -q '::'; then
+    ok "a float addition keeps the plain scalar form, with no annotation"
+else bad "a float addition keeps the plain scalar form"; awk '/^fn\tfadd\t/,/^endfn/' "$PP/shw.core" | sed 's/^/        /'; fi
+# (an operand that is a field, at any depth, is converted as a whole
+# variable is: `== . x a . x b` on an i8 -1 and a u8 255 compares equal
+# bytes unsigned in the binary, and in the interpreter, which read the two
+# fields at their own types, it compared -1 with 255)
+cat > "$PP/fsg.nu" <<'EOF'
+: P { i8 a u8 b }
+: W { P p i8 c }
+
+@ yes b v → i { ? v { ^ 1 } { ^ 0 } }
+
+@ main → i {
+    : P x @ P { # i8 -1 # u8 255 }
+    : W w @ W { @ P { # i8 -1 # u8 255 } # i8 3 }
+    ( nurl_println_int ( yes == . x a . x b ) )
+    ( nurl_println_int ( yes < . x a . x b ) )
+    ( nurl_println_int ( yes == . . w p a . . w p b ) )
+    ( nurl_println_int # i >> . x a # u8 4 )
+    ( nurl_println_int # i / . . w p a . x b )
+    ^ 0
+}
+EOF
+if NURL_STDLIB="$ROOT" "$NURLC" --emit-core=values "$PP/fsg.nu" > "$PP/fsg.core" 2> /dev/null; then
+    "$C" interp "$PP/fsg.core" > "$PP/fsg.out" 2> "$PP/fsg.err"; fsg_rc=$?
+else fsg_rc=x; fi
+fsg_bin=x
+( cd "$ROOT" && build_prog "$PP/fsg.nu" "$PP/fsg" ) > /dev/null 2>&1 && { "$PP/fsg$EXE" > "$PP/fsg.bin.out" 2>&1; fsg_bin=$?; }
+if [ "$fsg_rc" = 0 ] && [ "$fsg_bin" = 0 ] && cmp -s "$PP/fsg.out" "$PP/fsg.bin.out" \
+    && [ "$(tr -d '\r' < "$PP/fsg.out" | tr '\n' ' ')" = "1 0 1 15 1 " ] \
+    && grep -q 'scalar 1 v[0-9]*/p/a :: conv u8$' "$PP/fsg.core"; then
+    ok "fields of an i8 and a u8: the interpreter compares, shifts and divides them unsigned, as the binary"
+else bad "fields of an i8 and a u8 compute as the binary (interp exit $fsg_rc, binary exit $fsg_bin)"; sed 's/^/        /' "$PP/fsg.out" "$PP/fsg.err" "$PP/fsg.bin.out" 2> /dev/null; fi
+# (an IR whose operator reads operands of two types - the conv taken out of
+# a comparison of an i8 and a u8 field, as nurlc wrote it before - is
+# refused by the interpreter before main runs, naming the operator, the
+# types, the function and the line, and by the functional model's
+# translation, which takes the same IR whole: read at the first operand's
+# type, it would compute what the binary does not)
+cat > "$PP/fst.nu" <<'EOF'
+: P { i8 a u8 b }
+
+@ main → i {
+    : P x @ P { # i8 -1 # u8 255 }
+    : b e == . x a . x b
+    : i q # i / . x a . x b
+    ? e { ^ q } { ^ 7 }
+}
+EOF
+if NURL_STDLIB="$ROOT" "$NURLC" --emit-core=values "$PP/fst.nu" > "$PP/fst.core" 2> /dev/null; then
+    "$C" interp "$PP/fst.core" > /dev/null 2>&1; fst_rc=$?
+    "$C" fmodel "$PP/fst.core" > /dev/null 2>&1; fst_frc=$?
+    awk '/ scalar 1 v[0-9]+\/a :: conv u8$/ && !done { split($0, w, " "); src = w[5]; tmp = "v" w[2]; done = 1; next }
+         done == 1 && index($0, " " tmp " ") { sub(" " tmp " ", " " src " "); done = 2 }
+         { print }' "$PP/fst.core" > "$PP/fstx.core"
+    "$C" interp "$PP/fstx.core" > "$PP/fstx.out" 2> "$PP/fstx.err"; fstx_rc=$?
+    "$C" fmodel "$PP/fstx.core" > /dev/null 2> "$PP/fstx.ferr"; fstx_frc=$?
+    # (the operand count read as the run reads it: `scalar 02` is two
+    # operands too, and is refused the same (CodeRabbit on github#2680))
+    sed -E 's/ scalar 2 (v[0-9]+\/a) / scalar 02 \1 /' "$PP/fstx.core" > "$PP/fsty.core"
+    if grep -q ' scalar 02 ' "$PP/fsty.core"; then
+        "$C" interp "$PP/fsty.core" > "$PP/fsty.out" 2> "$PP/fsty.err"; fsty_rc=$?
+    else fsty_rc=x; fi
+else fst_rc=x; fst_frc=x; fstx_rc=x; fstx_frc=x; fsty_rc=x; fi
+if [ "$fst_rc" = 1 ] && [ "$fst_frc" = 0 ] && [ "$fstx_rc" = 3 ] && [ ! -s "$PP/fstx.out" ] \
+    && grep -qE "^interp-unsupported: operands of another type than the operator's: eq i1 of i8 and u8, in main at .*fst\.nu:5$" "$PP/fstx.err" \
+    && [ "$fstx_frc" = 2 ] && grep -q "operands of another type than the operator's: eq i1 of v[0-9]*/a (i8) and v[0-9]*/b (u8)" "$PP/fstx.ferr"; then
+    ok "an operator on an i8 and a u8 with no conv: the interpreter and the model's translation refuse it, naming it"
+else bad "an operator on an i8 and a u8 with no conv is refused (interp exit $fst_rc then $fstx_rc, fmodel exit $fst_frc then $fstx_frc)"; sed 's/^/        /' "$PP/fstx.out" "$PP/fstx.err" "$PP/fstx.ferr" 2> /dev/null; fi
+if [ "$fsty_rc" = 3 ] && [ ! -s "$PP/fsty.out" ] \
+    && grep -qE "^interp-unsupported: operands of another type than the operator's: eq i1 of i8 and u8, in main at .*fst\.nu:5$" "$PP/fsty.err"; then
+    ok "the same operator with its operand count written 02: the interpreter refuses it too"
+else bad "an operator whose count is written 02 is refused (interp exit $fsty_rc)"; sed 's/^/        /' "$PP/fsty.out" "$PP/fsty.err" 2> /dev/null; fi
+# (a float cast to an integer beside a listed division (CodeRabbit on
+# github#2636): the cast is a `conv i64` statement of its own and is
+# listed by it, not only by the function's fallback, which the division's
+# listing turns off)
+cat > "$PP/fc.nu" <<'EOF'
+@ f f x i n → i { ^ + / 10 n # i x }
+
+@ main → i { ^ ( f 2.5 3 ) }
+EOF
+if pp_list "$PP/fc.nu" && grep -q ':: conv i64$' "$PP/fc.core" \
+    && grep -q ': a conversion of a float to an integer, out of range, in main → f$' "$PP/fc.pp" \
+    && grep -q ': a division by zero, or of the least value by -1, in main → f$' "$PP/fc.pp"; then
+    ok "a float cast to an integer is listed beside a listed division"
+else bad "a float cast to an integer is listed beside a listed division"; sed 's/^/        /' "$PP/fc.pp"; fi
 # (a struct cast stored into a field, `assign v6/n use v3`, with a listed
 # division beside it: the cast's inline check is listed, not lost under it)
 cat > "$PP/fd.nu" <<'EOF'

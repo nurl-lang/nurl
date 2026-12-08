@@ -13,8 +13,8 @@
 #  experts go through in rounds) the logits and the greedy text are those
 #  of the all-resident run, BYTE for byte — for every way experts are held:
 #    1. a GGUF's stacks (tiny glm-dsa via llama.cpp's converter): f32 and
-#       q8_0 (the batched expert matvec), f16 (one matvec per position and
-#       expert) and bf16 (dequantised to f32 at load)
+#       q8_0 (the batched expert matvec), f16 and bf16 (one matvec per
+#       position and expert)
 #    2. a checkpoint directory's per-expert tensors
 #    3. a checkpoint directory's EXL3 experts (3 bits, MCG — fiore-lab's
 #       banks), whole, and cut into tensor-parallel shares by whole tiles
@@ -47,7 +47,7 @@ PASS=0; FAIL=0
 ok()  { echo "  PASS $1"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL $1"; FAIL=$((FAIL+1)); }
 
-for d in gguf safetensor tokenizer gpu http grad nn gpukit tensor hub nurldb; do
+for d in gguf safetensor tokenizer gpu http grad nn gpukit tensor hub nurldb image; do
     [ -e "deps/$d" ] || { mkdir -p deps && ln -s "../../$d" "deps/$d"; }
 done
 

@@ -159,7 +159,7 @@ fi
 
 EXTRA_OBJS=()
 EXTRA_LIBS=()
-if grep -qE '@canvas_(open|present|sleep|should_close|close|mouse_x|mouse_y|mouse_btn)\b' "$LLFILE"; then
+if grep -qE '@nurl_canvas_(open|present|sleep|should_close|close|mouse_x|mouse_y|mouse_btn)\b' "$LLFILE"; then
     CANVAS_O="$SCRIPT_DIR/stdlib/canvas.o"
     if [[ ! -f "$CANVAS_O" ]]; then
         echo "ERROR: program uses canvas FFI but $CANVAS_O is missing." >&2

@@ -372,7 +372,29 @@ prog.cert/
   `simd` tiers, every one checked), it reads from `Program.core`, never from the LLVM
   it checks (AGORA-1067); every function is walked, and an owned value it does not
   track at a hand-on, or one passed to a callee whose modes it does not know, makes
-  the function `unsupported` (`formal/CLAIM.md`, Phase D). Each entry in `coverage.functions[]` records `binary`
+  the function `unsupported` (`formal/CLAIM.md`, Phase D). A program function
+  with a loop that borrows a Vec or String is two definitions (AGORA-1165): `F.ctl`,
+  its body, which takes the handle's control block, and `F`, which hands it on. Both
+  are read in the handle form: `F.ctl`'s parameter `i8* … %x.ctl` as `%T %x` with
+  its three entry lines, and `F`'s `%vcN.e/.z/.s` lines and the argument
+  `i8* %vcN.s` as the `%T V` they were made from. Where a loop of `F.ctl` is
+  entered, it states its blocks 24 dereferenceable bytes (`llvm.assume`, a
+  `dereferenceable` bundle per block, in the order the rebuilds begin), what each parameter's
+  `dereferenceable(24)` states already. That line is dropped wherever it stands after
+  the rebuild, if its contents are exactly those blocks and that size. Its place is
+  not checked: it holds at every point of the body, whose blocks are borrowed for the
+  whole call. `F.ctl` is
+  a definition of `F`, checked and called with `F`'s summary, as a `simd` tier is;
+  what the core IR says of `F` (its sinks, lends, forgets, protected temporaries and
+  arm bindings) is looked up under `F` for each of its definitions (`tv_def_of`).
+  `F.ctl` is called from `F` alone, under its bare name, handed
+  each of `F`'s parameters exactly as `F`'s header writes it, attributes such as
+  a large struct's `byval` included.
+  A function whose body names a global as nurlc never writes one (quoted,
+  `@"..."`, or a callee parted from its arguments by blanks) is `unsupported`:
+  each check by name would read it as another symbol.
+  The reading is strict: any other shape of those lines leaves the function
+  `unsupported`. Each entry in `coverage.functions[]` records `binary`
   (`proved-path-model`, `validated`, or `unsupported`) and `binary_reason`, and each
   M claim records `binary_status` (the aggregate across own functions) and
   `effective_status` (`assumed` when model claims hold, reflecting the assumed LLVM,
@@ -451,7 +473,9 @@ prog.cert/
   text, `String`s and `Vec`s of numbers; views: slices of `Vec`s of
   numbers, raw text viewed by `string_data`, `Vec`s of raw strings; and
   `foreach` and the changes of a `Vec` through a borrow, `vec_clear`,
-  `vec_truncate`, `vec_reserve`, `string_push_str`; closures over numbers
+  `vec_truncate`, `vec_reserve`, `string_push_str`, and a number stored
+  at an index, `vec_set` and `vec_put`; stores to scalar globals;
+  closures over numbers
   and buffers of numbers, their literals and calls through them; options
   and structs of those types, their literals, a struct's fields read
   through its pairs, an option's match; and structs with a `% Drop` of

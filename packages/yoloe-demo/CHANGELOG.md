@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.11] — 2026-12-07
+
+### Changed
+
+- Requires onnx 0.13.1 and yoloe 0.8.6, the releases built on gpu 0.19 and
+  gpukit 0.13, so one dependency graph holds a single gpu and gpukit.
+  No code changed in this package.
+
 ## [0.3.10] — 2026-11-11
 
 ### Changed

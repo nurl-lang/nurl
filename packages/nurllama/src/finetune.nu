@@ -132,7 +132,7 @@ $ `stdlib/std/arc.nu`
 @ __ft_raw Gguf gg s name inout i rows inout i cols → ( Vec f ) {
     : i idx ( gguf_find_tensor gg name )
     ? >= idx 0 {} { ^ ( vec_new [f] ) }
-    : GgufTensor t ?? ( vec_get [GgufTensor] ( gguf_tensors gg ) idx ) {
+    : GgufTensor t ?? ( gguf_tensor_at gg idx ) {
         T x → x
         F → @ GgufTensor { ( string_new ) 0 0 0 0 0 0 0 0 0 }
     }
@@ -216,7 +216,7 @@ $ `stdlib/std/arc.nu`
     : String nm ( __ft_lname layer suffix )
     : i idx ( gguf_find_tensor gg ( string_data nm ) )
     ? >= idx 0 {} { ^ v }
-    ?? ( vec_get [GgufTensor] ( gguf_tensors gg ) idx ) {
+    ?? ( gguf_tensor_at gg idx ) {
         T t → {
             = rows . t d0
             = cols . t d1

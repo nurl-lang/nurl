@@ -16,8 +16,16 @@
 #       (allowed, then refused) and at the terminal; the browser sees the
 #       question go
 #    4. the browser sees the turns and the tool calls as events
-#    5. /remote off closes it
-#    6. a saved conversation taken up again (--continue) takes its
+#    5. an image the browser sends reaches the model as an image part
+#       (ncode fetches it from the relay with the session's secret; the
+#       relay gives it to no one else)
+#    6. the browser's MCP dialog: ncode tells it its servers; a server it
+#       adds is asked about first (no --yes) — refused, it is neither saved
+#       nor started; allowed, it is saved to ncode's own config file and
+#       started, and the browser sees it running; one it removes leaves
+#       the file. With --yes, one is added unasked
+#    7. /remote off closes it
+#    8. a saved conversation taken up again (--continue) takes its
 #       /remote session up with it: after ncode was killed, the same
 #       session, still the browser's; after it ended (the session closed),
 #       the same one reopened where the relay can, else a new one with
@@ -42,10 +50,11 @@ trap cleanup EXIT
 echo "[1/3] build ncode, the mock model and the relay"
 $NURL src/main.nu "$WORK/ncode" >/dev/null 2>"$WORK/b.err" || { echo "FAIL: build ncode"; tail -12 "$WORK/b.err"; exit 1; }
 $NURL tests/mock_server.nu "$WORK/mock" >/dev/null 2>"$WORK/b.err" || { echo "FAIL: build mock"; tail -12 "$WORK/b.err"; exit 1; }
+$NURL tests/mcp_echo.nu "$WORK/mcp_echo" >/dev/null 2>"$WORK/b.err" || { echo "FAIL: build mcp_echo"; tail -12 "$WORK/b.err"; exit 1; }
 NL="${NCODE_TEST_NURLLAMA:-}"
 if [ -z "$NL" ]; then
     [ -d ../nurllama/src ] || { echo "  SKIP (no ../nurllama to build the relay from; set NCODE_TEST_NURLLAMA)"; exit 0; }
-    (cd ../nurllama && for d in gguf safetensor gpu tokenizer http http-client grad nn gpukit tensor hub nurldb; do
+    (cd ../nurllama && for d in gguf safetensor gpu tokenizer http http-client grad nn gpukit tensor hub nurldb image; do
         [ -e "deps/$d" ] || { mkdir -p deps && ln -s "../../$d" "deps/$d"; }; done
      $NURL src/main.nu "$WORK/nurllama" >/dev/null 2>"$WORK/b.err") || { echo "FAIL: build nurllama"; tail -12 "$WORK/b.err"; exit 1; }
     NL="$WORK/nurllama"
@@ -95,7 +104,7 @@ def curl(jar, *a):
     return p.stdout
 A, B = W + "/a.jar", W + "/b.jar"
 def web(path, body=None, jar=A):
-    out = curl(jar, *(["-X", "POST", "-d", json.dumps(body)] if body is not None else []), R + path)
+    out = curl(jar, *(["-X", "POST", "-H", "Content-Type: application/json", "-d", json.dumps(body)] if body is not None else []), R + path)
     try: return json.loads(out)
     except ValueError: return None
 until(lambda: "/help for commands" in buf)
@@ -136,6 +145,64 @@ ok(any(c.startswith("write_file(") for c in calls) and any(c.startswith("run_com
 ok(any(e["t"] == "tool" and e.get("call", "").startswith("run_command(") and not e.get("error") and "hello from the shell" in e.get("output", "") for e in ev),
    "the command allowed at the terminal ran", [e for e in ev if e["t"] == "tool"])
 ok(open(W + "/proj/out/a.txt").read() == "one\ntwo\n", "the refused edit did not happen")
+# an image the browser sends: ncode fetches it from the relay (with the
+# session's secret only) and the model gets it as an image part
+import struct, zlib
+def png(w, h, rgb):
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+open(W + "/dot.png", "wb").write(png(8, 8, (255, 0, 0)))
+up = json.loads(curl(A, "-X", "POST", "-H", "Content-Type: image/png", "--data-binary", "@" + W + "/dot.png", R + "/web/uploads?name=dot.png") or "{}")
+fid = up.get("id")
+nreq = len(open(W + "/requests.log").read().splitlines())
+web(f"/web/remote/{sid}/say", {"text": "what color is this?", "attachments": [fid]})
+ok(until(lambda: "what color is this?" in buf and "dot.png" in buf), "a browser's image is the next turn, named", buf[-300:])
+def img_req():
+    ls = open(W + "/requests.log").read().splitlines()[nreq:]
+    return [l for l in ls if "what color is this?" in l]
+got = until(img_req, 20)
+ok(got and '"image_url"' in got[0] and "data:image/png;base64," in got[0] and "[image: dot.png]" in got[0], "the model gets the image as an image part", (got or [""])[0][:400])
+ok(got and "not text, so its contents are not shown" not in got[0], "… and no note that it was not shown", (got or [""])[0][:400])
+p = subprocess.run(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "5", f"{R}/remote/{sid}/files/{fid}"], capture_output=True, text=True)
+ok(p.stdout == "404", "the file is not given out without the session's secret", p.stdout)
+until(lambda: (lambda d: d if d and not d["busy"] else None)(web(f"/web/remote/{sid}")), 20)
+# the browser's MCP dialog: ncode's servers, kept in its own config file
+CF = W + "/cfg/ncode/config.json"
+def mcp_state():
+    return (web(f"/web/remote/{sid}") or {}).get("mcp")
+st = until(mcp_state)
+ok(st and st["servers"] == [] and st["auto_yes"] is False and st["file"] == CF, "ncode tells the browser its MCP servers", st)
+def saved():
+    try: return json.load(open(CF)).get("mcpServers") or {}
+    except (OSError, ValueError): return {}
+srv = {"command": W + "/mcp_echo", "args": ["--mark", W + "/mcp_started"], "env": {"NCODE_T": "v 1"}}
+web(f"/web/remote/{sid}/mcp", {"op": "add", "name": "echo", "server": srv})
+a4 = until(lambda: (lambda x: x if x and "MCP server 'echo'" in x["text"] else None)(ask()))
+ok(a4 and CF in a4["text"], "a server the browser adds is asked about first", a4)
+# (the exact command, each argument and the environment, quoted)
+ok(a4 and ('command:  "' + W + '/mcp_echo"') in a4["text"] and ('args:     "--mark" "' + W + '/mcp_started"') in a4["text"] and 'env:      NCODE_T="v 1"' in a4["text"],
+   "… showing its exact command, arguments and environment", a4)
+if a4: web(f"/web/remote/{sid}/answer", {"id": a4["id"], "yes": False})
+ok(until(lambda: "mcp: 'echo' not added (not allowed)" in buf), "refused: it is not added", buf[-300:])
+ok(not os.path.exists(W + "/mcp_started") and "echo" not in saved(), "… neither started nor saved", saved())
+web(f"/web/remote/{sid}/mcp", {"op": "add", "name": "echo", "server": srv})
+a5 = until(lambda: (lambda x: x if x and "MCP server 'echo'" in x["text"] and x["id"] != a4["id"] else None)(ask()))
+if a5: web(f"/web/remote/{sid}/answer", {"id": a5["id"], "yes": True})
+ok(until(lambda: "mcp: 'echo' saved to " + CF + " and started: 1 tool" in buf), "allowed: saved and started", buf[-300:])
+ok(saved().get("echo") == srv and os.path.exists(W + "/mcp_started"), "… to ncode's own config file, as the browser gave it", saved())
+st = until(lambda: (lambda m: m if m and m["servers"] else None)(mcp_state()))
+ok(st and [(s["name"], s["status"], s["tools"], s["source"]) for s in st["servers"]] == [("echo", "running", ["echo"], "user")], "the browser sees it running, with its tools", st)
+ok(until(lambda: any(e["t"] == "note" and "'echo' saved to" in e.get("text", "") for e in (web(f"/web/remote/{sid}?v=-1") or {}).get("events", []))), "… and what ncode said of it")
+web(f"/web/remote/{sid}/mcp", {"op": "remove", "name": "echo"})
+ok(until(lambda: "mcp: 'echo' stopped and taken out of " + CF in buf), "a server the browser removes is stopped", buf[-300:])
+ok(until(lambda: (lambda m: m is not None and m["servers"] == [])(mcp_state())) and saved() == {}, "… and taken out of the file", saved())
+# a name a terminal would act on is shown escaped, in a refusal and a removal
+web(f"/web/remote/{sid}/mcp", {"op": "add", "name": "\x1b]0;PWNED\x07", "server": {"command": "x"}})
+ok(until(lambda: "mcp: '\\u001b]0;PWNED\\u0007' is not a server name" in buf), "a bad name in a refusal is shown escaped", buf[-300:])
+web(f"/web/remote/{sid}/mcp", {"op": "remove", "name": "‮evil\x1b[2J"})
+ok(until(lambda: "mcp: '\\u202eevil\\u001b[2J' taken out of " in buf), "… and in a removal", buf[-300:])
+ok("\x1b]0;PWNED" not in buf and "‮evil" not in buf, "… neither reaches the terminal as it was sent", buf[-300:])
 os.write(fd, b"/remote off\r")
 ok(until(lambda: re.search(r"remote: closed\r?\n", buf)), "/remote off (the server told)", buf[-300:])
 ok(until(lambda: (web("/web/remote") or [{}])[0].get("closed")), "the browser sees it closed")
@@ -192,7 +259,7 @@ def curl(jar, *a):
     return p.stdout
 A = W + "/c.jar"
 def web(path, body=None):
-    out = curl(A, *(["-X", "POST", "-d", json.dumps(body)] if body is not None else []), R + path)
+    out = curl(A, *(["-X", "POST", "-H", "Content-Type: application/json", "-d", json.dumps(body)] if body is not None else []), R + path)
     try: return json.loads(out)
     except ValueError: return None
 def wait(f, t=30):
@@ -239,6 +306,10 @@ d = web(f"/web/remote/{sid}")
 ok(d and not d.get("closed"), "the browser still has it, open", d)
 web(f"/web/remote/{sid}/say", {"text": "and once more"})
 ok(wait(lambda: (s2.pump(0.1), done_turn(sid, 2))[1]), "the browser's message is the taken-up session's next turn", s2.buf[-300:])
+# with --yes, a server the browser adds is not asked about
+web(f"/web/remote/{sid}/mcp", {"op": "add", "name": "echo2", "server": {"command": W + "/mcp_echo"}})
+ok(s2.until(lambda b: "mcp: 'echo2' saved to " in b and "and started: 1 tool" in b), "with --yes, a server the browser adds is saved and started unasked", s2.buf[-300:])
+ok(not (web(f"/web/remote/{sid}") or {}).get("ask"), "… no question asked")
 ok(s2.quit(), "ncode ends on Ctrl-D")
 ok(wait(lambda: (web("/web/remote") or [{}])[0].get("closed")), "ending closed the session")
 # ended: the relay reopens it where it can (POST /remote/:id/reopen),

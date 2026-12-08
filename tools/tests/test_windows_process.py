@@ -67,6 +67,12 @@ class WindowsProcess(unittest.TestCase):
         expected = ''.join(f'{len(arg.encode())}:{arg}\n' for arg in args).encode()
         self.assertEqual(result.stdout.replace(b'\r\n', b'\n'), expected)
 
+    def test_try_wait_sees_a_child_end_without_waiting(self):
+        result = subprocess.run([str(self.probe), 'trywait', str(self.probe)], env=self.env,
+                                capture_output=True, timeout=180)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        self.assertEqual(result.stdout.strip(), b'try_wait: ok')
+
     def test_native_executable_never_expands_shell_characters(self):
         target = self.directory / 'native %NURL_TEST_VALUE% & !keep!.exe'
         shutil.copy2(self.probe, target)

@@ -45,19 +45,21 @@ $ `kernels.nu`
     ?? ( env_get `NURLLAMA_G8` ) { T gv → { ?? ( string_to_int gv ) { T gn → { = g_lk_g8 gn } F _ → {} } } F → {} }
 }
 
-// Is the int8 GEMM on (NURLLAMA_G8)? (A model allocates its x buffers
-// only then.)
+// Is the int8 GEMM on? Off with NURLLAMA_G8=0, and with NURLLAMA_TC=0, which
+// turns every tensor-core matmul off. (A model allocates its x buffers, and
+// quantises x into them, only then.)
 @ lk_g8_on → b {
+    ( _lk_env )
     ( __lk_g8_env )
-    ^ >= g_lk_g8 1
+    ^ & >= g_lk_g8 1 >= g_lk_tc 1
 }
 
 // Can lk_gemm8 take this product? (xq: the quantised x's buffer, viewed as
 // bytes — batch·cols of them must fit.)
-@ lk_g8_ok b warp LkW w i woff i rows i cols i batch GkBuf xq → b {
-    ( _lk_env )
-    ( __lk_g8_env )
-    ? | | ! warp < g_lk_g8 1 ! ( gk_buf_ok xq ) { ^ F } {}
+// (int8 tensor-core MMAs: a device without them — before sm_80 — builds
+// them from shuffles, slower than the matvecs it would replace)
+@ lk_g8_ok GpuKit kit LkW w i woff i rows i cols i batch GkBuf xq → b {
+    ? | | ! ( gk_tensor_cores kit ) ! ( lk_g8_on ) ! ( gk_buf_ok xq ) { ^ F } {}
     : i gt . w gt
     : b kq | | | == gt 12 == gt 13 == gt 14 == gt 23
     : b q8 == gt 8

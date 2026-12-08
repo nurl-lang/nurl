@@ -82,9 +82,9 @@ This file:
      string reads for a node that holds the bytes (`string_data_bytes`,
      `string_len_bytes`).
    The operations:
-   * Vec (9): `vec_new__`, `vec_push__`, `vec_len__`, `vec_at__`,
+   * Vec (11): `vec_new__`, `vec_push__`, `vec_len__`, `vec_at__`,
      `vec_free__`, `vec_clear__`, `vec_truncate__`, `vec_reserve__`,
-     `vec_shrink_to_fit__`;
+     `vec_shrink_to_fit__`, `vec_set__`, `vec_put__`;
    * Slice (2): `slice_from_vec__`, `slice_len__`;
    * String (5): `string_from`, `string_data`, `string_len`,
      `string_push_str`, `string_free`;
@@ -92,7 +92,7 @@ This file:
      `chan_recv__`, `chan_try_recv__`, `chan_close__`.
 2. Publishes the machine-readable `B.summaryTable` covering every library
    call of `C.Elab`'s subset, the runtime's read-only calls among them
-   (22 `proved`, 24 `assumed`).
+   (26 `proved`, 24 `assumed`).
    `formal/Check.lean` proves by kernel reduction that every entry in
    `C.Elab.intrinsicExact` and `C.Elab.intrinsicPrefix` has a row in
    `B.summaryTable` and every row is one of them, so adding a new trusted
@@ -161,7 +161,7 @@ private theorem takeVal_alloc {m m1 : A2.Mem} {y : A2.Var} {v : A2.Val} (h : A2.
   | own _ => exact ⟨rfl, rfl⟩
   | bor _ _ => exact ⟨rfl, rfl⟩
 
-/-! ### Vec refinements (9) -/
+/-! ### Vec refinements (11) -/
 
 /-- `vec_new__`: an empty `RVec` (`data = none, len = 0, cap = 0`), matching
     `stdlib/core/vec.nu`. -/
@@ -579,6 +579,120 @@ theorem vec_truncate_refines :
       vecTruncPost :=
   ⟨fun _ _ _ _ hp => vec_trunc_run hp⟩
 
+/-! ### `vec_set__` and `vec_put__`: a store through a borrow (AGORA-1102) -/
+
+/-- The run of `editForm` for an edit whose step leaves a store `M` that
+    still lends `b`: the binding, the step, and the end of `b`'s scope,
+    which only unbinds it. -/
+private theorem edit_borrow_run' {P : A2.Prog} {a : Operands} {m M : A2.Mem} {e : A2.Edit}
+    {c : Nat} (hb : m.st a.b = none)
+    (hbor : A2.EvalR m (.borrow a.v) (.ok (.href c) false m))
+    (hMb : M.st a.b = some ⟨false, some (.href c)⟩)
+    (hstep : A2.Step P (m.set a.b ⟨false, some (.href c)⟩) (.edit true a.b e) (.ok M .skip)) :
+    Run P m (editForm e a) (.ok (M.remove a.b) a.rest) :=
+  (Run.more (.letv hb hbor) (Run.trans (Run.scopeIn (.one hstep))
+    (.one (A2.Step.scopeSkip hMb .borrowed)))).withRest
+
+/-- Taking a value leaves every borrowed slot as it was. -/
+private theorem takeVal_keeps_bor {m m1 : A2.Mem} {y x : A2.Var} {v : A2.Val} {w : Option A2.Val}
+    (ht : A2.TakeVal m y v m1) (hx : m.st x = some ⟨false, w⟩) : m1.st x = some ⟨false, w⟩ := by
+  cases ht with
+  | own hy =>
+    have hxy : x ≠ y := fun e => by rw [e, hy] at hx; cases hx
+    simp [A2.Mem.set, A2.upd, hxy, hx]
+  | bor _ _ => exact hx
+
+def vecSetForm (a : Operands) : A2.Stmt := editForm (.set a.i a.e) a
+
+/-- The value a `vec_set` drops: the element it replaces, or, at or past
+    the length, the value it was handed (stored nowhere). -/
+def setDropped (s : VecSt × Nat × A2.Val) : A2.Val := (s.1.es[s.2.1]?).getD s.2.2
+
+/-- What a store asks: `b` is fresh and the borrow of `v` is a handle to
+    the node at `c`; the index's value `n` and the stored value, taken, with
+    `b` bound; the slot whose tree holds the node; that the dropped value
+    can be released; and in range, the node rewritten where it lies. -/
+def vecSetPre (a : Operands) (m : A2.Mem) (s : VecSt × Nat × A2.Val) : Prop :=
+  m.st a.b = none ∧ A2.EvalR m (.borrow a.v) (.ok (.href s.1.c) false m) ∧
+  A2.Eval (m.set a.b ⟨false, some (.href s.1.c)⟩) a.i s.2.1 ∧
+  (∃ m1 o T a', A2.TakeVal (m.set a.b ⟨false, some (.href s.1.c)⟩) a.e s.2.2 m1 ∧
+    A2.NodeOf m1 a.b o T s.1.t s.1.c s.1.d s.1.es ∧ A2.Frees m1.alloc (setDropped s) a' ∧
+    (s.2.1 < s.1.es.length → ∃ T', A2.Repl (.node s.1.t s.1.c s.1.d s.1.es)
+      (.node s.1.t s.1.c s.1.d (s.1.es.set s.2.1 s.2.2)) T T')) ∧
+  Sim s.1.ψ m.alloc m.nid s.1.h ∧ VRel s.1.ψ s.1.h s.1.rv s.1.c s.1.d s.1.es
+
+/-- `vec_set` as the runtime runs it (`setC`), then the drop of the value
+    it lets go. -/
+def vecSetOp (_ : Operands) (s : VecSt × Nat × A2.Val) : Option (Bool × Heap A2.Val) :=
+  (setC s.1.h s.1.rv s.2.1 s.2.2).bind fun r =>
+    (dropVal s.1.ψ r.2 (setDropped s)).map fun h' => (r.1, h')
+
+def vecSetPost (a : Operands) (m : A2.Mem) (s : VecSt × Nat × A2.Val) (r : Bool × Heap A2.Val)
+    (res : A2.Res) : Prop :=
+  r.1 = decide (s.2.1 < s.1.es.length) ∧
+  ∃ m1 o T a', A2.TakeVal (m.set a.b ⟨false, some (.href s.1.c)⟩) a.e s.2.2 m1 ∧
+    m1.st o = some ⟨true, some T⟩ ∧ A2.Frees m1.alloc (setDropped s) a' ∧
+    Sim s.1.ψ a' m.nid r.2 ∧
+    ((s.2.1 < s.1.es.length ∧ ∃ T', A2.Repl (.node s.1.t s.1.c s.1.d s.1.es)
+        (.node s.1.t s.1.c s.1.d (s.1.es.set s.2.1 s.2.2)) T T' ∧
+      res = .ok ((({ m1 with alloc := a' } : A2.Mem).set o ⟨true, some T'⟩).remove a.b) a.rest ∧
+      (a' s.1.d = true → VRel s.1.ψ r.2 s.1.rv s.1.c s.1.d (s.1.es.set s.2.1 s.2.2))) ∨
+     (s.1.es.length ≤ s.2.1 ∧
+      res = .ok (({ m1 with alloc := a' } : A2.Mem).remove a.b) a.rest ∧
+      (a' s.1.d = true → VRel s.1.ψ r.2 s.1.rv s.1.c s.1.d s.1.es)))
+
+private theorem vec_set_run {P : A2.Prog} {a : Operands} {m : A2.Mem} {s : VecSt × Nat × A2.Val}
+    (hp : vecSetPre a m s) :
+    ∃ r res, vecSetOp a s = some r ∧ Run P m (vecSetForm a) res ∧ vecSetPost a m s r res := by
+  obtain ⟨hb, hbor, he, ⟨m1, o, T, a', ht, hno, hfr, hrepl⟩, hs, hr⟩ := hp
+  obtain ⟨hal, hnid⟩ := takeVal_alloc ht
+  have hal' : m1.alloc = m.alloc := by rw [hal]; rfl
+  have hnid' : m1.nid = m.nid := by rw [hnid]; rfl
+  have hbb : m1.st a.b = some ⟨false, some (.href s.1.c)⟩ :=
+    takeVal_keeps_bor ht (by simp [A2.Mem.set, A2.upd])
+  have hob : o ≠ a.b := fun e => by
+    have h := hno.2.2.1; rw [e, hbb] at h; cases h
+  have hs1 : Sim s.1.ψ m1.alloc m.nid s.1.h := hal' ▸ hs
+  have hrep := hr.1
+  obtain ⟨hin, hout⟩ := setC_ok s.2.2 hrep (i := s.2.1)
+  by_cases hn : s.2.1 < s.1.es.length
+  · obtain ⟨h1, hset, hrep1, hl1, hn1, hz1, _⟩ := hin hn
+    have hs1' : Sim s.1.ψ m1.alloc m.nid h1 := hs1.congr hl1 hn1
+    obtain ⟨h2, hdv, hs2, hc2, hz2⟩ := dropVal_frees hs1' hfr
+    obtain ⟨T', hrp⟩ := hrepl hn
+    have hdrop : setDropped s = s.1.es[s.2.1] := by
+      simp [setDropped, List.getElem?_eq_getElem hn]
+    have hfr' : A2.Frees m1.alloc s.1.es[s.2.1] a' := hdrop ▸ hfr
+    have hstep := A2.Step.editSet (P := P) (b := true) hn he ht hno hfr' hrp
+    have hMb : ((({ m1 with alloc := a' } : A2.Mem).set o ⟨true, some T'⟩)).st a.b =
+        some ⟨false, some (.href s.1.c)⟩ := by
+      simp [A2.Mem.set, A2.upd, Ne.symm hob, hbb]
+    refine ⟨(true, h2), _, by simp [vecSetOp, hset, hdv], edit_borrow_run' hb hbor hMb hstep,
+      by simp [hn], m1, o, T, a', ht, hno.2.2.1, hfr, hs2, Or.inl ⟨hn, T', hrp, rfl, fun hd => ?_⟩⟩
+    exact vrel_keep ⟨hrep1, hr.2.1, hr.2.2.1, hr.2.2.2⟩ hs2 hc2 hz2 hd
+  · have hn' : s.1.es.length ≤ s.2.1 := by omega
+    have hset := hout hn'
+    obtain ⟨h2, hdv, hs2, hc2, hz2⟩ := dropVal_frees hs1 hfr
+    have hdrop : setDropped s = s.2.2 := by
+      simp [setDropped, List.getElem?_eq_none hn']
+    have hfr' : A2.Frees m1.alloc s.2.2 a' := hdrop ▸ hfr
+    have hstep := A2.Step.editSetOOB (P := P) (b := true) he ht hno hn' hfr'
+    have hMb : (({ m1 with alloc := a' } : A2.Mem)).st a.b = some ⟨false, some (.href s.1.c)⟩ := hbb
+    refine ⟨(false, h2), _, by simp [vecSetOp, hset, hdv], edit_borrow_run' hb hbor hMb hstep,
+      by simp [hn], m1, o, T, a', ht, hno.2.2.1, hfr, hs2, Or.inr ⟨hn', rfl, fun hd => ?_⟩⟩
+    exact vrel_keep hr hs2 hc2 hz2 hd
+
+/-- `vec_set__`, against A2's step (AGORA-1102).  In range the model's
+    store replaces the element the node holds at `n` and drops the one it
+    replaces; A2's step stores the value it takes there, frees the old one
+    and rewrites the node where it lies in its owner's tree.  At or past the
+    length the model stores nothing and drops the value it was handed, and
+    A2's step frees it.  Either way the heap stays related to the allocation
+    map the step leaves, the answer is whether `n` was in range, and the
+    control block stands for the node (while its buffer address is live). -/
+theorem vec_set_refines : Refines vecSetForm vecSetPre vecSetOp vecSetPost :=
+  ⟨fun _ _ _ _ hp => vec_set_run hp⟩
+
 /-! ### `vec_reserve__` and `vec_shrink_to_fit__`: one form, several steps (AGORA-1072)
 
 Both may move the `Vec`'s buffer and change no element.  The translation
@@ -975,6 +1089,33 @@ theorem Run.itePanic {P : A2.Prog} {m : A2.Mem} {X rest : A2.Stmt} :
   cases rest <;> first
     | exact .more (.iteF .any) (.one .panic)
     | exact .more (.seqL (.iteF .any)) (.one (.seqP .panic))
+
+/-- `vec_put`: `vec_set`'s store after the length check, whose failure is a
+    panic before anything changes. -/
+def vecPutForm (a : Operands) : A2.Stmt :=
+  seqS (.ite .any (.letv a.b (.borrow a.v) (.edit true a.b (.set a.i a.e))) .panic) a.rest
+
+/-- `vec_put` as the runtime runs it: in range, `vec_set`'s run (`some`);
+    out of range, the panic (`none`). -/
+def vecPutOp (a : Operands) (s : VecSt × Nat × A2.Val) : Option (Option (Bool × Heap A2.Val)) :=
+  if s.2.1 < s.1.rv.len then (vecSetOp a s).map some else some none
+
+def vecPutPost (a : Operands) (m : A2.Mem) (s : VecSt × Nat × A2.Val)
+    (r : Option (Bool × Heap A2.Val)) (res : A2.Res) : Prop :=
+  match r with
+  | some r => s.2.1 < s.1.es.length ∧ vecSetPost a m s r res
+  | none => s.1.es.length ≤ s.2.1 ∧ res = .panic m
+
+/-- `vec_put__`, against A2's step (AGORA-1102): in range it is
+    `vec_set_refines`'s store, one step on (`.ite .any`); out of range the
+    model panics where A2's other arm does, with the store as it was. -/
+theorem vec_put_refines : Refines vecPutForm vecSetPre vecPutOp vecPutPost := by
+  refine ⟨fun P a m s hp => ?_⟩
+  have hl : s.1.rv.len = s.1.es.length := hp.2.2.2.2.2.1.1
+  by_cases hn : s.2.1 < s.1.es.length
+  · obtain ⟨r, res, he, hrun, hpost⟩ := vec_set_run (P := P) hp
+    exact ⟨some r, res, by simp [vecPutOp, hl, hn, he], Run.iteAny hrun, hn, hpost⟩
+  · exact ⟨none, .panic m, by simp [vecPutOp, hl, hn], Run.itePanic, by omega, rfl⟩
 
 /-- Off the growth path, or with both checks passed, `reserveZ` is
     `reserve`. -/
@@ -2895,7 +3036,7 @@ structure SummaryRow where
 /-- Every standard-library function that `tolean.nu` / `C.Elab` translates as
     an A2/A3 construct (the runtime's read-only calls among them, AGORA-1059). -/
 def summaryTable : List SummaryRow := [
-  -- Vec (9 proved)
+  -- Vec (11 proved)
   ⟨"vec_new__", true, "(.letv x (.new T) rest)", "B.vec_new_refines", .proved,
     "stdlib/core/vec.nu: empty RVec (data=none, len=0, cap=0)", .proved (.of vec_new_refines)⟩,
   ⟨"vec_push__", true, "(seqS (.push v e) rest)", "B.vec_push_refines", .proved,
@@ -2914,6 +3055,10 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/vec.nu: keeps buffer, allocates from empty, or reallocates, to hold at least len+n; or the size checks' panic, before anything changes", .proved (.of vec_reserve_refines)⟩,
   ⟨"vec_shrink_to_fit__", true, "(seqS (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)", "B.vec_shrink_to_fit_refines", .proved,
     "stdlib/core/vec.nu: keeps, frees (if empty), or reallocates to len", .proved (.of vec_shrink_to_fit_refines)⟩,
+  ⟨"vec_set__", true, "(seqS (.letv b (.borrow v) (.edit true b (.set i e))) rest)", "B.vec_set_refines", .proved,
+    "stdlib/core/vec.nu: in range stores the value and drops the element it replaces once; past the length stores nothing and drops the value", .proved (.of vec_set_refines)⟩,
+  ⟨"vec_put__", true, "(seqS (.ite .any (.letv b (.borrow v) (.edit true b (.set i e))) .panic) rest)", "B.vec_put_refines", .proved,
+    "stdlib/core/vec.nu: vec_set's store in range; out of range the length check's panic, before anything changes", .proved (.of vec_put_refines)⟩,
   -- Slice (2 proved)
   ⟨"slice_from_vec__", true, "(.letv x (.view v) rest)", "B.slice_from_vec_refines", .proved,
     "stdlib/core/slice.nu: borrowed VView over live Vec buffer", .proved (.of slice_from_vec_refines)⟩,

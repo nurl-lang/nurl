@@ -1283,17 +1283,19 @@ i clang_rc s build_stdout s build_stderr → v {
 
                     // NURL regex doesn't support \b (unknown-escape falls through
                     // to literal 'b'), so the trailing `(` of the IR call/decl
-                    // serves as the word boundary instead. Examples that import
-                    // canvas/audio via direct `& \`canvas\`` declarations (not
-                    // via stdlib/ext/canvas.nu) only show up in the post-IR scan,
-                    // so this matters — sand.nu and doomfire.nu silently failed
-                    // to link canvas.wasm.o until this fix.
+                    // serves as the word boundary instead. The host functions
+                    // (nurl_canvas_*, nurl_audio_*) are declared by
+                    // stdlib/ext/canvas.nu and stdlib/ext/audio.nu, which a
+                    // program may reach through another import, so the IR —
+                    // not the source text — is what says whether to link
+                    // canvas.wasm.o (sand.nu and doomfire.nu once silently
+                    // failed to link it).
                     : ~ b uses_canvas F
-                    : !Regex ParseErr re_canv ( regex_compile `@canvas_(open|present|sleep|should_close|close|mouse_x|mouse_y|mouse_btn)\(` )
+                    : !Regex ParseErr re_canv ( regex_compile `@nurl_canvas_(open|present|sleep|should_close|close|mouse_x|mouse_y|mouse_btn)\(` )
                     ?? re_canv { T rc → { = uses_canvas ( regex_test rc ( string_data ir_fixed ) ) } F _ → {} }
 
                     : ~ b uses_audio F
-                    : !Regex ParseErr re_aud ( regex_compile `@audio_(level|bin|bin_count|peak_bin|centroid|freq_of|sample_rate|is_silent|ready)\(` )
+                    : !Regex ParseErr re_aud ( regex_compile `@nurl_audio_(level|bin|bin_count|peak_bin|centroid|freq_of|sample_rate|is_silent|ready)\(` )
                     ?? re_aud { T ra → { = uses_audio ( regex_test ra ( string_data ir_fixed ) ) } F _ → {} }
 
                     // (The runtime objects' paths outlive the argument list

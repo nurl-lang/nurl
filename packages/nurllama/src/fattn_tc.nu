@@ -1000,9 +1000,12 @@ if (lb) { ST(out, ob + 248 + 2 * t4, o31_2 * ib); ST(out, ob + 248 + 2 * t4 + 1,
 
 // Can lk_fattn_tc take this attention? (CUDA, 256-wide heads, q4 or f16
 // rows, a prefill chunk, at most 8 query heads a kv head; NURLLAMA_FA_TC=0
-// keeps lk_fattn)
-@ lk_fattn_tc_ok b warp i kvt i nh i nkv i hd i batch → b {
-    ? ! warp { ^ F } {}
+// or NURLLAMA_TC=0 keeps lk_fattn)
+@ lk_fattn_tc_ok GpuKit kit i kvt i nh i nkv i hd i batch → b {
+    // (the tensor cores: before sm_80 the MMAs are shuffles, slower than
+    // the plain kernel)
+    ( _lk_env )
+    ? | ! ( gk_tensor_cores kit ) < g_lk_tc 1 { ^ F } {}
     ?? ( env_get `NURLLAMA_FA_TC` ) { T v → { ? != 0 ( nurl_str_eq ( string_data v ) `0` ) { ^ F } {} } F → {} }
     ? | != hd 256 & != kvt 4 != kvt 16 { ^ F } {}
     ? | < batch 16 != % nh nkv 0 { ^ F } {}

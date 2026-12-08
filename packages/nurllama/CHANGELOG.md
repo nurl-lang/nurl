@@ -2,6 +2,376 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.37.0]
+
+### Added
+
+- **The web chat's model calls the tools of MCP servers.** The page's
+  *MCP servers…* dialog (beside *System prompt…*) lists the servers with
+  their status and tools, adds one — a command started on the server's
+  machine (stdio, with an optional environment) or a URL (Streamable
+  HTTP: session id, event-stream replies, optional headers) — and
+  removes one. They are kept in `$NURLLAMA_HOME/config.json` under
+  `mcp_servers`, as `.mcp.json` writes them (`cfg_save` keeps them; a
+  file with only them is not a `start` config), start when added or when
+  a chat first wants them, and are started again when they exit.
+  `GET`/`POST /web/mcp`, `DELETE /web/mcp/:name`. The dialog says that a
+  command runs as nurllama's user, for anyone with the token.
+  A server is started (its program or handshake, and `tools/list`) with
+  no lock held: the list, the other servers' calls and the chats go on
+  meanwhile (`starting` in the list), and what came of it is kept only
+  when the server is still the one started — one removed or added again
+  meanwhile is not changed; a chat starts the servers it wants before it
+  takes the generation lock, so a slow start holds up that reply only —
+  and only when its model may be offered tools (a model whose template
+  takes none, or no model, waits for no server). The default model is
+  asked again under the lock and the reply is made with that one; if it
+  was changed meanwhile to one that takes tools, the lock is given back,
+  the servers are started, and the reply takes the lock again.
+  A header's name must be a token and its value hold no line break or
+  control character. A credential in one of the forms recognised — an `Authorization`,
+  `Proxy-Authorization` or `Cookie` header, a header whose name holds
+  `token`, `secret`, `password`, `api-key` or `apikey`, or a user or
+  password in the URL — is refused over plain `http://` to a machine
+  other than this one (localhost, 127.x.x.x, `[::1]`). A credential in
+  the query string (`?token=…`) or under another header name is not
+  recognised, and is sent as given.
+- Every request that changes something under `/web/` (POST, PUT, PATCH,
+  DELETE) is refused (403) when a browser sent it from another site's
+  page: an `Origin` that is not this server's own (`http://` or
+  `https://` and the request's `Host`), or `Sec-Fetch-Site` other than
+  `same-origin` / `none`; and a body (all but an upload's) must be sent
+  as `application/json`, which no page can send to another site without
+  a CORS preflight the server does not grant. A client that is not a
+  browser (curl, ncode) sends no `Origin` and is not refused for it. A
+  server with no token that the network reaches (not bound to
+  localhost) adds no command server through the page — anyone there
+  could run commands as nurllama's user; a URL server is added.
+- An open server (no token) that listens on this machine only answers
+  only a request made to it by such a name — a `Host` of `localhost`,
+  `127.0.0.0/8` written as four numbers or `[::1]`, with a port of digits
+  or none — and refuses every other request (403, whatever its route):
+  a page whose name was made to point at `127.0.0.1` (DNS rebinding)
+  sends its own name as `Host`, and as an `Origin` that then agrees. A
+  server with a token answers any `Host` (the token is what is asked; a
+  TLS proxy in front of the loopback listener forwards the public name),
+  and so does an open one the network reaches. The README says which
+  names a server answers to.
+- A web chat offers the model the servers' tools through its own chat
+  template, runs each call it makes and goes on with the result — 16
+  rounds at most: the last is offered no tools, and a `note` frame says
+  why. The stream carries `tool` and `tool_result` frames, shown folded
+  in the reply (a failed call's result does not end the reply); the
+  conversation keeps each call as it was sent — its name and its JSON
+  arguments, a `tool_call` message — and each result (`tool`), so a
+  later turn, the context count and the page see them as made (`calls`
+  on the stored reply). Each round is kept when it ends: a round after it
+  that fails, or a client that leaves, does not take it away. A model
+  whose template takes no tools is not offered them: the start frame's
+  `note` and the dialog say so.
+- Every tool has a name of its own for the model: its own, else
+  `<server>__<tool>`, numbered when that is taken too — made names
+  counted. A reply's calls go to the server and tool each name meant
+  when the reply began; one removed or replaced since is not called.
+- A call is sent once. A call runs inside a reply, which holds the
+  generation lock, so no server is started inside one: a server that
+  ended its HTTP session (HTTP 404 to its session id — it did not take
+  the call) or a program that had exited before the call is started
+  again on a thread of its own, and the call fails at once, not made,
+  its result telling the model it may call again. A call cut off — the
+  program exited, the connection broke, an answer over 16 MiB — is not
+  sent again: its result says its outcome is not known, and the program
+  is started again the same way for the next call.
+- A remote session's MCP dialog acts on ncode's servers:
+  `POST /web/remote/:id/mcp {op, name, server}` reaches the agent's poll
+  as `{t: "mcp", …}`, and the servers the agent pushes (`mcp`) reach the
+  browser.
+- The servers are spoken to through the standard library's
+  `stdlib/ext/mcp_conn.nu` (stdio or Streamable HTTP), as ncode's are;
+  `tests/mcp_echo.py`, a stdio and HTTP test server; `tests/mcp_test.nu`
+  (src/mcp.nu by itself: names, a reply's servers, cut-off calls, ended
+  sessions, slow starts, a server removed while it starts), run by
+  `tests/webui_test.sh` [5/6] with cross-site requests, an open server on
+  the network, requests under another name (DNS rebinding), a server
+  with a token behind a proxy's name, a slow start beside a generation
+  (with a model: that generation completes) and a chat no model can
+  give; a tool turn with a model, and a client that leaves after a call.
+
+### Changed
+
+- Needs toolchain 0.100.0 (`nurl-version`): the MCP client is the
+  standard library's `stdlib/ext/mcp_conn.nu`, new in it.
+- The config file is written owner-only (it holds the token and the MCP
+  servers' headers and environments), and every change to it is one
+  read-change-write under one lock (`cfg_save`, the MCP servers' saves).
+  A config file that is there but is not a JSON object is an error — the
+  MCP servers are not loaded from it, and no save writes over it —
+  instead of being taken as empty.
+- The MCP dialog's answers change only the dialog they were asked from:
+  one that comes after it was closed, opened again or opened for another
+  session draws, clears and closes nothing.
+
+## [0.36.0] — 2026-12-08
+
+### Added
+
+- Qwen4's multi-token-prediction block, a GGUF of its own
+  (`mtp-<model>-<quant>.gguf`), drafts for speculative decoding: found
+  through `--mtp FILE`, the config's `mtp` key, pulled with the model
+  (recorded in its manifest: a blob, no model of its own), beside the
+  model or in hub's cache — the best of the files that fit the model;
+  `--mtp off` / `NURLLAMA_MTP=0` leave it. Fetching a Qwen4 GGUF by its
+  hub ref, `pull` and the web UI's download fetch it with the model (a
+  `pull` records one hub's cache holds without fetching it again, keeps
+  it when the same file is pulled again, and checks a download of it
+  against its published sha256), and `rm`
+  removes it with the last model holding it. Companion files
+  (`mtp-*`, `mmproj-*`) are left out of the model menus.
+  The sidecar's output and token tables are not loaded, and the block is
+  left off under `--ctx max` (the context takes its room). Greedy text is
+  the plain decode's; Qwen4-35B-A3B Q4_K_M on an RTX 4090 decodes at
+  ~170 tok/s with it, ~130 without.
+- `spec`, `run`, `chat` and the server draft 1 token a step for a MoE MTP
+  block, 3 for a dense one (`dec_k_for`; `NURLLAMA_DRAFT` and `--draft`
+  override).
+- The per-layer-embedding convolution keeps each verified position's
+  history (`ple_slots`), and a rollback restores it.
+- `tests/qwen4_test.sh` [6/6]: the MTP block found (a fitting file over
+  a better-named misfit), named and refused; pulled from a local stand-in
+  for Hugging Face and recorded, kept by `rm` while another model holds
+  it, recorded from hub's cache without a second download; greedy text
+  drafting 1 and 3 a step against the plain decode; `QWEN4_MTP_MODEL`
+  adds a real model's acceptance.
+- `chat` drafts with the MTP block, as `run` does.
+- **SVG images in the web chat.** A finished ```` ```svg ```` block in a
+  reply (or an `xml`/`html` block that is an `<svg>`) is shown as the
+  image, like a mermaid diagram: *Source* / *SVG* / *Copy* in its header,
+  larger on a click, an SVG that does not draw shown as its source. It is
+  an `<img>` of a data: URL, never markup in the page, so a script or an
+  external reference in it neither runs nor loads; one still streaming in
+  is code. `tests/webui_md_test.sh` checks it.
+
+### Changed
+
+- `nurllama pull hf.co/…` reads `$HF_ENDPOINT` (a mirror), as hub does.
+- A download stages as `blobs/src-<sha256 of its URL>.part`, not
+  `blobs/<name>.part`: only the same source resumes a part, so a pull
+  under any name never appends to another file's bytes. A part an older
+  nurllama left under a name is not resumed (the pull starts over). One
+  download of a source runs at a time, another process's included: a
+  second pull of the same URL is refused while the first holds its lock
+  (`blobs/src-<…>.lock`, flock), so two writers never share a part.
+- The mmproj and MTP sidecar search is one function (`src/sidecar.nu`).
+
+### Fixed
+
+- The web chat page ran none of its script (0.35.0): the composer's
+  draft merge spelled a line break `\n` inside the page's NURL string,
+  which put a raw line break in a JavaScript string literal — a syntax
+  error, so the page stood at "connecting…" with no model menu. It is
+  `NL + NL` now, and `tests/webui_test.sh` runs `node --check` on the
+  script as the server sends it.
+
+### Performance
+
+- Tensor records are read one at a time (gguf 0.6.5's `gguf_tensor_at`)
+  instead of through a copy of the whole tensor table: Qwen4's
+  per-layer-embedding rows made a 2048-token prefill copy it 65536
+  times. Qwen4-35B-A3B prefill 800 → 2370 tok/s, decode 117 → 130 tok/s.
+
+## [0.34.1] — 2026-12-07
+
+### Fixed
+
+- A panic in a model call, recovered (the HTTP server's), leaves no PRM
+  binding in force for a later plan and a hybrid model's recurrent
+  states at no position, as a device failure does: the next evaluation
+  starts the sequence at 0. A snapshot being saved is none until it is
+  whole, so one that fails part way is never restored.
+- A checkpoint directory whose safetensors carry `lm_head.weight` (or an
+  EXL3 `lm_head`) is untied: the split planner no longer counts its
+  host-side token table as device memory, and the arena leaves it out.
+- The split planner takes a routed experts' stack as the safetensors
+  source's only when the load does: every expert's tensor, or (with no
+  expert 0) the fused one. A source with expert 0 but a later expert
+  missing loads the GGUF's stack, and the planner now counts it
+  (`tests/st_supplies_test.sh`).
+- A recurrent snapshot also saves and restores the token history the
+  n-gram embeddings read; a failed restore, or a failed reset of the
+  recurrent and PLE state, restarts the sequence.
+- `--gpus N` names a CUDA device: one that does not open fails the load
+  ("CUDA device N … does not open") where it ran on the CPU backend, and
+  every member of a split must be a CUDA device. With no `--gpus`, and
+  under `NURL_GPU=cpu|static|webgpu`, the CPU fallback is unchanged.
+  An empty `--gpus=` / `--split=` overrides the config and the
+  environment.
+- A split's planner budgets each weight from the source the load takes
+  it from: the safetensors source's tensors as they go up (f32, an EXL3
+  trellis as stored), and the GGUF's for every tensor that source does
+  not supply (a partial `--weights` file); and it counts f32 KV rows
+  (`NURLLAMA_KV=f32`) and their score rows. A share total that is not
+  finite is refused. An automatic plan keeps a MoE on one device, its
+  experts streamed through the cache, when it would overflow its last
+  device, and always when its experts are EXL3 (a split holds only whole
+  expert stacks).
+- `--ctx max` reserves for a MoE's routed experts what the load
+  allocates for them, from the slot sizes the expert cache uses (each
+  projection's largest expert of any layer, f32 where the kernels do not
+  read the file's type): with `NURLLAMA_EXPERT_CACHE` /
+  `NURLLAMA_EXPERT_SLOTS` the cache asked for — at most every expert —
+  and its staging buffer, not the whole bank; for EXL3 experts a cache
+  of every expert; a checkpoint's experts as f32 stacks.
+- Host routing stops when the router's download fails (it routed on a
+  stale buffer).
+- A panic in a generation (the stream hook, `/web/chat`, `/web/model`)
+  unlocks the generation lock, drops the prompt cache and answers 500
+  when the stream had not opened; the server keeps serving. A panic in
+  a model's load or in a call into a model gives the model and the
+  process-wide device lock back before it goes on (after a load's, the
+  device lock stayed held and every later load and evaluation waited
+  for it), and
+  the API session the failed request kept live is closed before the
+  generation lock goes (the session's next request could begin first
+  and have its live reply closed).
+- The CUDA expert kernels read x through the byte-wide forms when a row
+  of x is not a multiple of four floats long (they read the wrong group),
+  and `NURLLAMA_TC=0` turns the grouped expert GEMM to its SIMT form.
+- The qwen4 tokenizer looks up a whole piece before merging
+  (`ignore_merges`, tokenizer 0.6.4): `anjutnya` is one token.
+- Requires gpu ^0.19.1, gpukit ^0.13.1, tokenizer ^0.6.4, grad ^0.13.5
+  and tensor ^0.6.8.
+
+### Tests
+
+- `tests/qwen4_test.sh` has 30 checks (the tokenizer's whole-piece
+  lookup among them).
+- `tests/quant_mv_test.sh` fails when the CUDA device probe fails, or
+  when nvidia-smi lists a GPU this process should see and CUDA sees
+  none, rather than skipping the GPU phase (a `CUDA_VISIBLE_DEVICES`
+  UUID counts only when it is, or uniquely begins, the UUID of a GPU
+  `nvidia-smi -L` lists); it covers rows of x that are not a multiple of
+  four floats.
+
+## [0.34.0] — 2026-12-05
+
+### Added
+
+- **The qwen4exp architecture** — Qwen4 (Qwen4-35B-A3B and its finetunes):
+  four hyper-connected residual streams (the grouped stream norm, the
+  low-rank `silu` mix, the stream gate, `2σ` injections, the output mixer
+  as the final norm); Gated DeltaNet with a sigmoid output gate; **Qwen
+  Sparse Attention** (an indexer keeps every position's key and a pooled
+  key a block of four; past its budget a position attends its best blocks
+  and its tail, through `lk_fattn_sel`, flash attention over a key list);
+  a softmax-routed MoE with a sigmoid-gated shared expert; and per-layer
+  embeddings (an n-gram hash over a 14 GB table kept in host memory, a
+  stream gate, a dilated convolution with its history). The tokenizer
+  split is Qwen3.5's. The separate MTP file is not used yet.
+  `tests/qwen4_test.sh` holds it to HF transformers on a tiny random
+  checkpoint; the real Q4_K_M gives llama.cpp's greedy text, a
+  2980-token prompt included. On an RTX 4090 with one layer on a GTX 970:
+  ~780 tok/s prefill, ~115 tok/s decode.
+- **BF16 weights stay BF16 on the device** (they were expanded to f32):
+  a warp a row, a block a row past 2048 columns, and the prefill GEMM.
+- **A MoE prefill chunk runs its experts as GEMMs**: the chunk's
+  assignments gathered by expert (`lk_moe_sort`), each expert's rows one
+  grouped GEMM over its positions (`lk_gemm_experts`), every K-quant,
+  Q8_0 and IQ4. They were a matvec a (position, expert).
+- **K-quant experts on the batched warp kernels** (Q4_K, Q5_K, Q6_K,
+  IQ4_NL, IQ4_XS) where only Q8_0 had them; and a block-wide router
+  (`nl_moe_route_b`: softmax or sigmoid scoring, top-k, renormalising —
+  bit-identical to the serial one) for up to 256 experts.
+- **A prefill GEMM of few tiles splits along K** (`lk_matvec_sk`, the
+  int8 GEMM's parts scratch): a long K over few rows — Qwen4's 260-row
+  mixer down-projection, 8192 wide, was 12 blocks on a 128-SM device —
+  runs S ways, and a second kernel sums the splits in order: the result
+  does not depend on timing.
+- **SIMT GEMMs for a device without tensor cores** (before sm_80): f32
+  FMAs on the tensor-core GEMM's tiling and weight decoding. There the
+  int8 GEMM, the skinny tensor-core matvecs and the tensor-core flash
+  attention stand aside too — their MMAs were shuffles. A GTX 970's
+  prefill of one Qwen4 layer: 504 ms → ~270 ms.
+- `NURLLAMA_PROF=2` profiles every device of a split, a report each.
+
+### Fixed
+
+- `--ctx max` on a MoE left no room for the routed experts, which load
+  after the context is sized ("out of device memory while loading the
+  experts"): each device's context now leaves its layers' expert stacks
+  and a tenth more free.
+- The CPU backend decoded hybrid models (qwen35, qwen4exp) wrongly from
+  the second step on (AGORA-1147). A decode plan's replay patches `sfrom`
+  into every recurrence launch, and the portable DeltaNet kernel had no
+  such parameter: the patch failed, and the step returned the previous
+  step's logits. The portable kernel now takes `sk`, `keep` and `sfrom` as
+  the CUDA forms do. A failed run of a plan (a patch, a launch, a split's
+  boundary copy) now fails the evaluation instead of handing back stale
+  logits, and a hybrid model restarts its sequence after one.
+- Qwen4's routed experts are softmax-routed (sigmoid-renormalised before).
+- BF16 norms and `rope_freqs` (and F16 ones) are uploaded as f32: their
+  consumers read f32. A model with a BF16 `output_norm` failed to load.
+- BF16 prefill uses the SIMT GEMM on every device: the tensor-core GEMM
+  packs its operand to f16, and a BF16 weight past 65504 became infinite.
+- A split: `--ctx max` charges QSA scratch to every device, and
+  repeated ordinals (`--gpus 0,0`) to one GPU's memory; the layer planner
+  passes over a device a layer does not fit; the home device's live PRM
+  is the one uploaded; `NURLLAMA_EXPERT_CACHE` / `NURLLAMA_EXPERT_SLOTS`
+  are refused on a split, and stop an automatic one.
+- A grouped expert GEMM that takes the gate but not the up projection
+  runs the up projection as a matvec (the evaluation failed). Tiles with
+  no assignments skip the grouped GEMM's body.
+- A recurrent snapshot saves and restores the PLE convolution history.
+
+### Tests
+
+- `tests/qwen4_test.sh` (28 checks): logits inside the QSA budget, past
+  it, far past it and across a prefill chunk, on CUDA and the CPU
+  backend, f32 and q8_0 on the float and int8 paths; greedy text, each
+  step's exit status checked; the tokenizer, a combining mark included.
+- `tests/quant_mv_test.sh`: BF16 (portable, warp, block, GEMM), every
+  type's GEMM split along K and grouped expert GEMM — on every CUDA
+  device, so a pre-sm_80 card checks the SIMT forms.
+
+## [0.33.0] — 2026-12-05
+
+### Added
+
+- **One model across several GPUs.** Its layers divide between the
+  devices; each holds its layers' weights (its own arena), KV cache and
+  recurrent states, plus its own activation scratch, per-replay scalars and
+  MoE tables. At each boundary the residual moves on as a peer copy,
+  ordered after the earlier device's work and before the next one's: no
+  host sync. The first device keeps the token embeddings, the output and
+  the MTP block, and the residual comes back to it for the output
+  projection. A decode step replays as one CUDA graph a device.
+  - `--gpus auto|N|N,M,…` (`NURLLAMA_GPUS`, config `gpus`): auto (the
+    default) splits only a model that does not fit on the best device
+    alone; a list splits across those devices in that order; one number is
+    that device alone.
+  - `--split W,W,…` (`NURLLAMA_SPLIT`, config `split`): the layers' shares;
+    by default each device takes as many layers as its free memory holds,
+    in order.
+  - `--ctx max` sizes the context by the tightest device.
+  - Devices of different generations mix: an RTX 4090 beside a GTX 970
+    runs, the 970's layers through the pre-tensor-core kernel forms
+    (Qwen3.8-27B with 8 of 64 layers there: 19 tok/s decode, 45 tok/s
+    prefill, against 42 / ~3070 on the 4090 alone — worth it when a model
+    would not load otherwise).
+  - A split MoE keeps its routed experts whole on their layers' devices;
+    the expert cache (EXL3 experts, `NURLLAMA_EXPERT_CACHE`) is one
+    device's, and a split asks for it is refused with that reason.
+- `tests/split_test.sh`: a split on one device (`--gpus 0,0,0`) is the
+  unsplit model bit for bit — logits, and greedy text through prefill,
+  decode and MTP speculation; across two devices the logits agree to the
+  cross-generation tolerance and the greedy tokens match; bad settings
+  are refused (llama, gemma3, qwen35).
+
+### Changed
+
+- Requires gpu 0.18.0 and gpukit 0.12.0: every kernel's buffers are
+  checked to be its kit's device's, so a wrong device is an error at
+  record time, not a fault.
+
 ## [0.32.0] — 2026-12-05
 
 ### Added

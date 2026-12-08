@@ -16,7 +16,7 @@ other half: **a function that is not named is cited by no model**, and a file wi
 function has no model at all.
 
 - **Files listed**: 31, of which 26 hold raw code; with at least one named function: 29; with none: 2.
-- **Functions in those files**: 1361; named in `formal/B/`: 271.
+- **Functions in those files**: 1362; named in `formal/B/`: 272.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -28,7 +28,7 @@ function has no model at all.
 | `stdlib/core/slice.nu` | no | 32 | 4 | 28 |
 | `stdlib/core/string.nu` | yes | 76 | 19 | 57 |
 | `stdlib/core/symtab.nu` | yes | 11 | 10 | 1 |
-| `stdlib/core/vec.nu` | yes | 81 | 37 | 44 |
+| `stdlib/core/vec.nu` | yes | 81 | 38 | 43 |
 | `stdlib/std/aes_gcm.nu` | yes | 96 | 8 | 88 |
 | `stdlib/std/arc.nu` | yes | 19 | 10 | 9 |
 | `stdlib/std/async_ffi.nu` | yes | 0 | 0 | 0 |
@@ -47,7 +47,7 @@ function has no model at all.
 | `stdlib/std/rsa_mont.nu` | yes | 56 | 6 | 50 |
 | `stdlib/std/rwlock.nu` | yes | 18 | 17 | 1 |
 | `stdlib/std/sort.nu` | no | 15 | 4 | 11 |
-| `stdlib/std/term.nu` | yes | 41 | 5 | 36 |
+| `stdlib/std/term.nu` | yes | 42 | 5 | 37 |
 | `stdlib/std/thread.nu` | yes | 55 | 2 | 53 |
 | `stdlib/std/tls.nu` | yes | 189 | 4 | 185 |
 | `stdlib/std/udp.nu` | yes | 42 | 3 | 39 |
@@ -102,9 +102,9 @@ Not named: `__sym_hash_n`.
 
 ## `stdlib/core/vec.nu`
 
-Named: `alloc_size`, `alloc_count_add`, `alloc_grow_cap`, `alloc_grow_pow2`, `__vec_grow_cap`, `__vec_place`, `__vec_grow`, `__vec_grow_to`, `vec_new`, `vec_with_cap`, `_vec_with_room`, `vec_borrow_raw`, `vec_zeroed`, `vec_len`, `vec_data`, `vec_get`, `vec_at`, `vec_set`, `vec_push`, `vec_insert`, `vec_remove`, `vec_pop`, `vec_clear`, `__vec_release_from`, `vec_truncate`, `vec_set_len`, `vec_swap`, `vec_reserve`, `_vec_reserve_more`, `vec_shrink_to_fit`, `__vec_extend_move`, `vec_append`, `vec_split_off_packed`, `vec_with_cap_packed`, `__vec_pack_new`, `vec_free`, `vec_clone`.
+Named: `alloc_size`, `alloc_count_add`, `alloc_grow_cap`, `alloc_grow_pow2`, `__vec_grow_cap`, `__vec_place`, `__vec_grow`, `__vec_grow_to`, `vec_new`, `vec_with_cap`, `_vec_with_room`, `vec_borrow_raw`, `vec_zeroed`, `vec_len`, `vec_data`, `vec_get`, `vec_at`, `vec_put`, `vec_set`, `vec_push`, `vec_insert`, `vec_remove`, `vec_pop`, `vec_clear`, `__vec_release_from`, `vec_truncate`, `vec_set_len`, `vec_swap`, `vec_reserve`, `_vec_reserve_more`, `vec_shrink_to_fit`, `__vec_extend_move`, `vec_append`, `vec_split_off_packed`, `vec_with_cap_packed`, `__vec_pack_new`, `vec_free`, `vec_clone`.
 
-Not named: `__vec_data_raw`, `__vec_len_raw`, `__vec_cap_raw`, `__vec_is_borrowed`, `__alloc_size_panic`, `__alloc_count_panic`, `vec_borrow_into`, `__vec_point_at`, `_vec_ctl_reserve`, `_vec_ctl_reserve_to`, `vec_unstash`, `vec_stash`, `vec_cap`, `vec_is_empty`, `__vec_index_panic`, `__vec_index_panic_at`, `vec_at_loc`, `vec_put`, `vec_put_loc`, `vec_update`, `vec_apply`, `vec_replace`, `vec_push_word_u8`, `vec_iota`, `vec_reverse`, `vec_resize_zeroed`, `vec_extend_range`, `vec_extend`, `vec_free_with`, `vec_clone_with`, `vec_each`, `vec_fold`, `vec_map`, `vec_filter`, `vec_filter_with`, `vec_find`, `vec_any`, `vec_contains`, `vec_index_of`, `vec_eq`, `vec_all`, `vec_retain`, `vec_put_back`, `vec_publish_once`.
+Not named: `__vec_data_raw`, `__vec_len_raw`, `__vec_cap_raw`, `__vec_is_borrowed`, `__alloc_size_panic`, `__alloc_count_panic`, `vec_borrow_into`, `__vec_point_at`, `_vec_ctl_reserve`, `_vec_ctl_reserve_to`, `vec_unstash`, `vec_stash`, `vec_cap`, `vec_is_empty`, `__vec_index_panic`, `__vec_index_panic_at`, `vec_at_loc`, `vec_put_loc`, `vec_update`, `vec_apply`, `vec_replace`, `vec_push_word_u8`, `vec_iota`, `vec_reverse`, `vec_resize_zeroed`, `vec_extend_range`, `vec_extend`, `vec_free_with`, `vec_clone_with`, `vec_each`, `vec_fold`, `vec_map`, `vec_filter`, `vec_filter_with`, `vec_find`, `vec_any`, `vec_contains`, `vec_index_of`, `vec_eq`, `vec_all`, `vec_retain`, `vec_put_back`, `vec_publish_once`.
 
 ## `stdlib/std/aes_gcm.nu`
 
@@ -218,7 +218,7 @@ Not named: `__sort_swap`, `__sort_median3`, `__sort_partition`, `__sort_hoare`, 
 
 Named: `term_raw_enable`, `term_raw_disable`, `__term_getb`, `__term_read_byte`, `__term_winsz`.
 
-Not named: `term_read_password`, `term_is_tty`, `__ansi_csi`, `ansi_reset`, `ansi_sgr`, `ansi_fg`, `ansi_bg`, `ansi_clear`, `ansi_clear_line`, `ansi_cursor_to`, `__ansi_move`, `ansi_cursor_up`, `ansi_cursor_down`, `ansi_cursor_right`, `ansi_cursor_left`, `__term_cp_width`, `_term_cols_from`, `__term_is_cont`, `__term_prev_scalar`, `_term_prev_pos`, `_term_next_pos`, `_term_repaint_str`, `__term_repaint`, `__term_setbuf`, `__term_delete_range`, `__term_insert_at`, `__term_insert_str`, `__term_truncate`, `_term_ed_new`, `_term_feed`, `term_read_line`, `__term_edit`, `__term_ioctl_word`, `__term_env_dim`, `term_width`, `term_height`.
+Not named: `term_read_password`, `term_is_tty`, `term_enable_vt`, `__ansi_csi`, `ansi_reset`, `ansi_sgr`, `ansi_fg`, `ansi_bg`, `ansi_clear`, `ansi_clear_line`, `ansi_cursor_to`, `__ansi_move`, `ansi_cursor_up`, `ansi_cursor_down`, `ansi_cursor_right`, `ansi_cursor_left`, `__term_cp_width`, `_term_cols_from`, `__term_is_cont`, `__term_prev_scalar`, `_term_prev_pos`, `_term_next_pos`, `_term_repaint_str`, `__term_repaint`, `__term_setbuf`, `__term_delete_range`, `__term_insert_at`, `__term_insert_str`, `__term_truncate`, `_term_ed_new`, `_term_feed`, `term_read_line`, `__term_edit`, `__term_ioctl_word`, `__term_env_dim`, `term_width`, `term_height`.
 
 ## `stdlib/std/thread.nu`
 

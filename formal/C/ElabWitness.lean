@@ -88,6 +88,14 @@ example : (elabS (irRet [] [] ++
     [["ty", "%X", "1", "0-----", "", "A", "0", "F", "2", "a", "i64", "b", "i64", "V", "0"]])).isSome := by
   decide +kernel
 
+/-- (AGORA-1102) A store to a scalar global (`assign c …`, a relaxed atomic
+    A2 never tracks) is in the subset, its right-hand side evaluated and
+    dropped as an `eval`'s; miscounted, it is refused as an `eval` is. -/
+example : (elabS (irRet [["assign", "c", "use", "c"]] [])).isSome := by decide +kernel
+example : (elabS (irRet [["assign", "c", "scalar", "1", "c"]] [])).isSome := by decide +kernel
+example : (elabS (irRet [["assign", "c", "scalar", "2", "c"]] [])).isNone := by decide +kernel
+example : (elabS (irRet [["assign", "c"]] [])).isNone := by decide +kernel
+
 /-! ### Code the binary runs that the term's entry does not (AGORA-1068)
 
 Refused, each beside the neighbour that is in the subset:
@@ -306,6 +314,14 @@ example : elabS (irM vsNames (bodyVecS ++ [["let", "2", "use", "c"],
 example : (elabS (irM vsNames (bodyVecS ++ [["let", "2", "use", "c"],
     ["eval", "call", "vec_push__str", "2", "v1", "c"], ["ret", "c"]]) [])).isNone := by decide +kernel
 
+/-- An element of a `Vec` of raw strings read out (`vec_at__str`) is a view
+    of the Vec by its name, whether or not its summary says it views its
+    argument (`rviews=:%0`, as the library's walked body says, AGORA-1114):
+    taken either way, as the translator takes it. -/
+def bodyAtS : SIR := bodyVecS ++ [["let", "2", "call", "vec_at__str", "2", "v1", "c"], ["ret", "c"]]
+example : (elabS (irM vsNames bodyAtS [["sum", "vec_at__str", "2", "rviews=:%0"]])).isSome ∧
+    (elabS (irM vsNames bodyAtS [])).isSome := by decide +kernel
+
 /-- `foreach x v` over a Vec of numbers: a view of the Vec held for the
     loop, each element lent through it (`.sat`), the index stepped first. -/
 def vsEach : SIR := vsVec ++ [["v", "2", "1", "1", "0", "1", "-1", "x", "i64"]]
@@ -367,6 +383,18 @@ example : (elabS (irM vsVec (bodyVec ++ [["eval", "call", "vec_clear__i64", "1",
 example : (elabS (irM vsVec (bodyVec ++ [["eval", "call", "vec_truncate__i64", "2", "v1", "c"], ["ret", "c"]])
     [])).isSome := by decide +kernel
 example : (elabS (irM vsVec (bodyVec ++ [["eval", "call", "vec_clear__i64", "2", "v1", "c"], ["ret", "c"]])
+    [])).isNone := by decide +kernel
+
+/-- (AGORA-1102) `vec_set` and `vec_put` of a number, at an index, through a
+    borrow (`B.vec_set_refines`, `B.vec_put_refines`); of a Vec of Strings,
+    of the wrong count, or a `vec_put` bound to a value, refused. -/
+example : (elabS (irM vsVec (bodyVec ++ [["eval", "call", "vec_set__i64", "3", "v1", "c", "c"], ["ret", "c"]])
+    [])).isSome := by decide +kernel
+example : (elabS (irM vsVec (bodyVec ++ [["eval", "call", "vec_put__i64", "3", "v1", "c", "c"], ["ret", "c"]])
+    [])).isSome := by decide +kernel
+example : (elabS (irM vsVec (bodyVec ++ [["eval", "call", "vec_put__i64", "2", "v1", "c"], ["ret", "c"]])
+    [])).isNone := by decide +kernel
+example : (elabS (irM vsVecS (bodyVecS ++ [["eval", "call", "vec_set__str", "3", "v1", "c", "c"], ["ret", "c"]])
     [])).isNone := by decide +kernel
 
 /-- `string_push_str` of text (here the String itself) reads its length

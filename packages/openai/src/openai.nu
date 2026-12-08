@@ -162,6 +162,7 @@ $ `stdlib/std/time.nu`
             HttpTimeout → T
             HttpInvalidUrl → T
             HttpTooLarge → T
+            HttpInvalidHeader → T
             HttpConnect → F
             HttpTls → F
             HttpDns → F
@@ -189,6 +190,7 @@ $ `stdlib/std/time.nu`
         HttpInvalidUrl → `invalid URL`
         HttpOther → `request failed`
         HttpTooLarge → `reply too large`
+        HttpInvalidHeader → `invalid request header`
     }
 }
 

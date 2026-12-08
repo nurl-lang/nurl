@@ -25,11 +25,12 @@ $ `wizard.nu`
 $ `trust.nu`
 $ `remote.nu`
 $ `saved.nu`
+$ `images.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/core/option.nu`
 
-@ VERSION → s { ^ `0.3.0` }
+@ VERSION → s { ^ `0.5.0` }
 
 // ── Output ──────────────────────────────────────────────────────────
 
@@ -247,6 +248,14 @@ $ `stdlib/core/option.nu`
     // the saved /remote session (JSON), kept while /remote is not on: a
     // conversation taken up that could not rejoin it, or a one-shot turn
     String remote_keep
+    // images (images.nu): those attached for the next message (/image,
+    // --image, a /remote browser's), those read_file returned this round
+    // (sent after its results), whether the server takes them (0 not known
+    // yet, 1 it took one, -1 it refused them), and the last request's error
+    ( Vec Img ) pend
+    ( Vec Img ) round
+    i vision
+    String req_err
 }
 
 @ __os_name → s {
@@ -324,7 +333,7 @@ $ `stdlib/core/option.nu`
     ~ < k ( vec_len [Json] msgs ) {
         : Json m ( vec_at [Json] msgs k )
         ? != 0 ( nurl_str_eq ( string_data ( saved_str m `role` ) ) `user` ) {
-            ^ ( saved_title ( string_data ( saved_str m `content` ) ) )
+            ^ ( saved_title ( string_data ( img_msg_text m ) ) )
         } {}
         = k + k 1
     }
@@ -471,7 +480,7 @@ $ `stdlib/core/option.nu`
         : Json m ( vec_at [Json] . ss msgs k )
         : String role ( saved_str m `role` )
         ? != 0 ( nurl_str_eq ( string_data role ) `user` ) { = lu k } {}
-        ? & != 0 ( nurl_str_eq ( string_data role ) `assistant` ) > ( string_len ( string_trim ( saved_str m `content` ) ) ) 0 { = la k } {}
+        ? & != 0 ( nurl_str_eq ( string_data role ) `assistant` ) > ( string_len ( string_trim ( img_msg_text m ) ) ) 0 { = la k } {}
         = k + k 1
     }
     ( ui_dim . ss ui )
@@ -484,12 +493,12 @@ $ `stdlib/core/option.nu`
     ( nurl_print `\n` )
     ? >= lu 0 {
         ( nurl_print `› ` )
-        ( nurl_print ( string_data ( saved_title ( string_data ( saved_str ( vec_at [Json] . ss msgs lu ) `content` ) ) ) ) )
+        ( nurl_print ( string_data ( saved_title ( string_data ( img_msg_text ( vec_at [Json] . ss msgs lu ) ) ) ) ) )
         ( nurl_print `\n` )
     } {}
     ( ui_reset . ss ui )
     ? > la lu {
-        ( nurl_print ( string_data ( string_trim ( saved_str ( vec_at [Json] . ss msgs la ) `content` ) ) ) )
+        ( nurl_print ( string_data ( string_trim ( img_msg_text ( vec_at [Json] . ss msgs la ) ) ) ) )
         ( nurl_print `\n` )
     } {}
     ( nurl_print `\n` )
@@ -520,6 +529,208 @@ $ `stdlib/core/option.nu`
     ^ 0
 }
 
+// ── Images (images.nu) ──────────────────────────────────────────────
+
+// T when `path` is named as a PNG or JPEG is.
+@ __img_named s path → b {
+    : String lo ( string_to_lower ( string_from path ) )
+    ^ | | ( string_ends_with lo `.png` ) ( string_ends_with lo `.jpg` ) ( string_ends_with lo `.jpeg` )
+}
+
+// The text the model gets for an image it is not given: plain, so it
+// cannot answer as if it had seen it.
+@ __img_not_given s name s why → String {
+    : String t ( string_from `[image: ` )
+    ( string_push_str t name )
+    ( string_push_str t ` — its pixels were not given to you: ` )
+    ( string_push_str t why )
+    ( string_push_str t `; you cannot see it]` )
+    ^ t
+}
+
+: s IMG_REFUSED `the server or its model does not take images`
+
+// read_file of a PNG or JPEG: the image goes to the model after this
+// round's tool results (run_turns); F for any other file (read as text).
+@ __read_image inout Session ss Json a → ?ToolOut {
+    : s path ( arg_str a `path` )
+    ? ( __img_named path ) {} { ^ @ ?ToolOut { F } }
+    ?? ( read_file_bytes path ) {
+        T b → {
+            ? == 0 ( nurl_str_len ( img_mime b ) ) { ^ @ ?ToolOut { F } } {}
+            ?? ( img_of path b ) {
+                T im → {
+                    : String t ( string_from path )
+                    ( string_push_str t ` is an image (` )
+                    ( string_push_str t ( string_data . im mime ) )
+                    ( string_push_str t `, ` )
+                    ( string_push_int t ( img_kib im ) )
+                    ( string_push_str t ` KiB)` )
+                    ? == . ss vision -1 {
+                        ( string_push_str t `. ` )
+                        ( string_push_str t IMG_REFUSED )
+                        ( string_push_str t `, so its pixels cannot be shown to you: you cannot see it.` )
+                        ^ @ ?ToolOut { T ( tool_ok ( string_data t ) ) }
+                    } {}
+                    ( string_push_str t `: it is shown to you in the message that follows these tool results.` )
+                    ( vec_push [Img] . ss round im )
+                    ^ @ ?ToolOut { T ( tool_ok ( string_data t ) ) }
+                }
+                F e → { ^ @ ?ToolOut { T ( tool_fail ( string_data e ) ) } }
+            }
+        }
+        F e → { ^ @ ?ToolOut { T ( tool_fail2 `cannot read the file: ` ( io_err_msg e ) ) } }
+    }
+}
+
+// T when a message of the conversation holds an image.
+@ __msgs_have_images ( Vec Json ) msgs → b {
+    : ~ i k 0
+    ~ < k ( vec_len [Json] msgs ) { ? ( img_has ( vec_at [Json] msgs k ) ) { ^ T } {} = k + k 1 }
+    ^ F
+}
+
+// The server refused a request with images in it as malformed (400, 415
+// or 422 — what servers answer an image part they do not take): from now
+// on the conversation holds none — each is named instead, with a note that
+// the model was not given it — and the user is told.
+@ __img_refused inout Session ss → v {
+    = . ss vision -1
+    : ~ ( Vec Json ) out ( vec_new [Json] )
+    : ~ i k 0
+    ~ < k ( vec_len [Json] . ss msgs ) {
+        ( vec_push [Json] out ( img_strip ( vec_at [Json] . ss msgs k ) IMG_REFUSED ) )
+        = k + k 1
+    }
+    = . ss msgs out
+    : String m ( string_from `(the server did not take the image: ` )
+    ( string_push_str m ( string_data ( __first_line ( string_data . ss req_err ) 160 ) ) )
+    ( string_push_str m ` — images are left out of this conversation, and the model is told it cannot see them)` )
+    ( ui_err . ss ui )
+    ( nurl_print ( string_data m ) )
+    ( nurl_print `\n` )
+    ( ui_reset . ss ui )
+    ( remote_note ( string_data m ) )
+}
+
+// Images attached for the next message: `ims` the ones to send — none
+// when the server does not take them (`text` then names each instead).
+@ __img_take inout Session ss inout String text → ( Vec Img ) {
+    : ~ ( Vec Img ) ims ( vec_new [Img] )
+    : ~ i j 0
+    ~ < j ( vec_len [Img] . ss pend ) { ( vec_push [Img] ims ( img_copy ( vec_at [Img] . ss pend j ) ) ) = j + j 1 }
+    = . ss pend ( vec_new [Img] )
+    ? | == 0 ( vec_len [Img] ims ) != . ss vision -1 { ^ ims } {}
+    : ~ i k 0
+    ~ < k ( vec_len [Img] ims ) {
+        ? > ( string_len text ) 0 { ( string_push_str text `\n\n` ) } {}
+        ( string_push_str text ( string_data ( __img_not_given ( string_data . ( vec_at [Img] ims k ) name ) IMG_REFUSED ) ) )
+        = k + k 1
+    }
+    ( ui_err . ss ui )
+    ( nurl_print `(the image(s) were not sent: ` )
+    ( nurl_print IMG_REFUSED )
+    ( nurl_print `)\n` )
+    ( ui_reset . ss ui )
+    ^ ( vec_new [Img] )
+}
+
+// /image PATH (and --image): attached to the next message.
+@ __img_attach inout Session ss s path → b {
+    ? == . ss vision -1 {
+        ( ui_err . ss ui )
+        ( nurl_print `not attached: ` )
+        ( nurl_print IMG_REFUSED )
+        ( nurl_print `\n` )
+        ( ui_reset . ss ui )
+        ^ F
+    } {}
+    ?? ( img_load path ) {
+        T im → {
+            ( ui_dim . ss ui )
+            ( nurl_print `attached ` )
+            ( nurl_print ( string_data . im name ) )
+            ( nurl_print ` (` )
+            ( nurl_print ( nurl_str_int ( img_kib im ) ) )
+            ( nurl_print ` KiB) — it goes with your next message\n` )
+            ( ui_reset . ss ui )
+            ( vec_push [Img] . ss pend im )
+            ^ T
+        }
+        F e → {
+            ( ui_err . ss ui )
+            ( nurl_print ( string_data e ) )
+            ( nurl_print `\n` )
+            ( ui_reset . ss ui )
+            ^ F
+        }
+    }
+}
+
+// The heads ([{name, mime, size}], JSON) of the images attached here,
+// for a /remote browser's transcript; "" when there are none.
+@ __img_heads ( Vec Img ) ims → String {
+    ? == 0 ( vec_len [Img] ims ) { ^ ( string_new ) } {}
+    : Json a ( json_arr_new )
+    : ~ i k 0
+    ~ < k ( vec_len [Img] ims ) {
+        : Img im ( vec_at [Img] ims k )
+        : Json f ( json_obj_new )
+        ( json_obj_set f `name` ( json_str_lit ( string_data . im name ) ) )
+        ( json_obj_set f `mime` ( json_str_lit ( string_data . im mime ) ) )
+        ( json_obj_set f `size` ( json_int ( vec_len [u] . im bytes ) ) )
+        ( json_arr_push a f )
+        = k + k 1
+    }
+    ^ ( json_stringify a )
+}
+
+// A /remote browser's files: each image (its head says `image`) fetched
+// from the server and attached; one that cannot be is named in `text`,
+// with a note that the model is not given it.
+@ __img_remote inout Session ss s files inout String text → v {
+    ? == ( nurl_str_len files ) 0 { ^ } {}
+    ?? ( json_parse files ) {
+        T a → {
+            : ~ i k 0
+            ~ < k ( json_arr_len a ) {
+                ?? ( json_arr_get a k ) {
+                    T f → {
+                        : b isimg ?? ( json_obj_get f `image` ) { T v → ( json_bool_val v ) F → F }
+                        ? isimg {
+                            : String nm ( saved_str f `name` )
+                            : i fid ?? ( json_obj_get f `id` ) { T v → ( json_as_int v ) F → -1 }
+                            : ~ String why ( string_new )
+                            ? == . ss vision -1 { = why ( string_from IMG_REFUSED ) } {
+                                ?? ( remote_file fid ) {
+                                    T b → {
+                                        ?? ( img_of ( string_data nm ) b ) {
+                                            T im → { ( vec_push [Img] . ss pend im ) }
+                                            F e → { = why e }
+                                        }
+                                    }
+                                    F e → {
+                                        = why ( string_from `it could not be fetched from the server (` )
+                                        ( string_push_str why ( string_data e ) )
+                                        ( string_push_str why `)` )
+                                    }
+                                }
+                            }
+                            ? > ( string_len why ) 0 {
+                                ? > ( string_len text ) 0 { ( string_push_str text `\n\n` ) } {}
+                                ( string_push_str text ( string_data ( __img_not_given ( string_data nm ) ( string_data why ) ) ) )
+                            } {}
+                        } {}
+                    }
+                    F → {}
+                }
+                = k + k 1
+            }
+        }
+        F _ → {}
+    }
+}
+
 // Run one tool call; its result goes into the conversation.
 @ run_call inout Session ss Json call i n → v {
     : ~ String id ( string_from ( openai_call_id call ) )
@@ -540,14 +751,17 @@ $ `stdlib/core/option.nu`
     : String src ? == ( string_len raw ) 0 ( string_from `{}` ) raw
     : ToolOut out ?? ( json_parse ( string_data src ) ) {
         T a → {
-            ? ( is_builtin ( string_data name ) ) {
-                ( builtin_run . ss ctx ( string_data name ) a )
-            } {
-                ?? ( mcp_hub_call . ss hub ( string_data name ) a ) {
-                    T o → o
-                    F → ( tool_fail2 `no such tool: ` ( string_data name ) )
-                }
-            }
+            : ?ToolOut iout ? ( nurl_str_eq ( string_data name ) `read_file` ) ( __read_image ss a ) @ ?ToolOut { F }
+            ?? iout { T io → io F → {
+                    ? ( is_builtin ( string_data name ) ) {
+                        ( builtin_run . ss ctx ( string_data name ) a )
+                    } {
+                        ?? ( mcp_hub_call . ss hub ( string_data name ) a ( VERSION ) ) {
+                            T o → o
+                            F → ( tool_fail2 `no such tool: ` ( string_data name ) )
+                        }
+                    }
+                } }
         }
         F _ → ( tool_fail `the arguments are not a valid JSON object: write them as JSON` )
     }
@@ -570,6 +784,7 @@ $ `stdlib/core/option.nu`
 // One model round trip, streamed to the terminal; the reply, or F (the
 // error printed) when there is none.
 @ ask_model inout Session ss → ?Json {
+    = . ss req_err ( string_new )
     : Json req ( openai_request ( string_data . . ss cfg model ) . ss msgs . ss tools )
     ? > . . ss cfg max_tokens 0 { ( json_obj_set req `max_tokens` ( json_int . . ss cfg max_tokens ) ) } {}
     ? >= . . ss cfg temperature 0.0 { ( json_obj_set req `temperature` ( json_float . . ss cfg temperature ) ) } {}
@@ -581,6 +796,10 @@ $ `stdlib/core/option.nu`
                 = . ss overflow T
                 ^ @ ?Json { F }
             } {}
+            // (what a server says of an image it does not take: the
+            // request refused as malformed — 400, 415 or 422)
+            : i est . e status
+            ? | | == est 400 == est 415 == est 422 { = . ss req_err ( openai_err_text e ) } {}
             ( ui_err . ss ui )
             ( nurl_print `error: ` )
             ( nurl_print ( string_data ( openai_err_text e ) ) )
@@ -660,6 +879,8 @@ $ `stdlib/core/option.nu`
         ^ @ ?Json { F }
     } {}
     : Json r ( openai_stream_reply st )
+    // (an image went and an answer came: the server takes them)
+    ? & == . ss vision 0 ( __msgs_have_images . ss msgs ) { = . ss vision 1 } {}
     : i pt ( openai_prompt_tokens r )
     : i ct ( openai_completion_tokens r )
     = . ss prompt_tokens + . ss prompt_tokens pt
@@ -681,7 +902,7 @@ $ `stdlib/core/option.nu`
     : ~ i n 0
     : ~ i k 0
     ~ < k ( vec_len [Json] msgs ) {
-        = n + n ( string_len ( json_stringify ( vec_at [Json] msgs k ) ) )
+        = n + n ( img_msg_bytes ( vec_at [Json] msgs k ) )
         = k + k 1
     }
     ^ / + n 3 4
@@ -699,7 +920,7 @@ $ `stdlib/core/option.nu`
     : ~ i k ? > . ss ctx_msgs ( vec_len [Json] . ss msgs ) ( vec_len [Json] . ss msgs ) . ss ctx_msgs
     ? == . ss ctx_tokens 0 { = k 0 } {}
     ~ < k ( vec_len [Json] . ss msgs ) {
-        = n + n ( string_len ( json_stringify ( vec_at [Json] . ss msgs k ) ) )
+        = n + n ( img_msg_bytes ( vec_at [Json] . ss msgs k ) )
         = k + k 1
     }
     ^ + . ss ctx_tokens / + + n extra 3 4
@@ -802,29 +1023,67 @@ $ `stdlib/core/option.nu`
     ^ `Write a summary of this conversation so far, for yourself: the conversation will be replaced by it, and you will carry on from the summary alone. Include the user's requests and goals (their exact words where they matter), what was decided and why, the files read or changed (paths) and what in them matters, the commands run and what they showed, what is done, what remains, and the next step. Keep exact names, paths, numbers and error messages. Call no tools; write only the summary.`
 }
 
+// `c` cut to `max` bytes (its start and its end), F when it fits.
+@ __cut_text s c0 i max → ?String {
+    : String c ( string_from c0 )
+    ? > ( string_len c ) max {} { ^ @ ?String { F } }
+    : String t ( string_substr c 0 / max 2 )
+    ( string_push_str t `\n…(cut)…\n` )
+    ( string_push_str t ( string_data ( string_substr c - ( string_len c ) / max 4 / max 4 ) ) )
+    ^ @ ?String { T t }
+}
+
 // `msgs` with each message's text cut to `max` bytes (its start and its
-// end): long tool results are what fills a context.
+// end): long tool results are what fills a context. A message with images
+// keeps them; its text parts are cut.
 @ __msgs_cut ( Vec Json ) msgs i max → ( Vec Json ) {
     : ~ ( Vec Json ) out ( vec_new [Json] )
     : ~ i k 0
     ~ < k ( vec_len [Json] msgs ) {
         : Json m ( json_clone ( vec_at [Json] msgs k ) )
         : ~ ? String cut @ ?String { F }
+        : ~ ? Json parts @ ?Json { F }
         ?? ( json_obj_get m `content` ) {
             T v → {
-                ? ( json_is_str v ) {
-                    : String c ( string_from ( json_str_data v ) )
-                    ? > ( string_len c ) max {
-                        : String t ( string_substr c 0 / max 2 )
-                        ( string_push_str t `\n…(cut)…\n` )
-                        ( string_push_str t ( string_data ( string_substr c - ( string_len c ) / max 4 / max 4 ) ) )
-                        = cut @ ?String { T t }
-                    } {}
+                ? ( json_is_str v ) { = cut ( __cut_text ( json_str_data v ) max ) } {}
+                ? ( json_is_arr v ) {
+                    : Json arr ( json_arr_new )
+                    : ~ b any F
+                    : ~ i j 0
+                    ~ < j ( json_arr_len v ) {
+                        ?? ( json_arr_get v j ) {
+                            T pt → {
+                                : ~ b done F
+                                ?? ( json_obj_get pt `text` ) {
+                                    T tv → {
+                                        ? ( json_is_str tv ) {
+                                            ?? ( __cut_text ( json_str_data tv ) max ) {
+                                                T t → {
+                                                    : Json np ( json_clone pt )
+                                                    ( json_obj_set np `text` ( json_str_lit ( string_data t ) ) )
+                                                    ( json_arr_push arr np )
+                                                    = any T
+                                                    = done T
+                                                }
+                                                F → {}
+                                            }
+                                        } {}
+                                    }
+                                    F → {}
+                                }
+                                ? done {} { ( json_arr_push arr ( json_clone pt ) ) }
+                            }
+                            F → {}
+                        }
+                        = j + j 1
+                    }
+                    ? any { = parts @ ?Json { T arr } } {}
                 } {}
             }
             F → {}
         }
         ?? cut { T t → { ( json_obj_set m `content` ( json_str_lit ( string_data t ) ) ) } F → {} }
+        ?? parts { T a → { ( json_obj_set m `content` a ) } F → {} }
         ( vec_push [Json] out m )
         = k + k 1
     }
@@ -844,16 +1103,16 @@ $ `stdlib/core/option.nu`
     : ~ i bytes 0
     : ~ i k 0
     ~ < k ( vec_len [Json] ms ) {
-        = bytes + bytes ( string_len ( json_stringify ( vec_at [Json] ms k ) ) )
+        = bytes + bytes ( img_msg_bytes ( vec_at [Json] ms k ) )
         = k + k 1
     }
     : ~ b dropped F
     ~ & > bytes total > ( vec_len [Json] ms ) 2 {
-        ?? ( vec_remove [Json] ms 1 ) { T m → { = bytes - bytes ( string_len ( json_stringify m ) ) } F → {} }
+        ?? ( vec_remove [Json] ms 1 ) { T m → { = bytes - bytes ( img_msg_bytes m ) } F → {} }
         = dropped T
         // (results whose call went go too)
         ~ & > ( vec_len [Json] ms ) 1 ( __is_tool_msg ( vec_at [Json] ms 1 ) ) {
-            ?? ( vec_remove [Json] ms 1 ) { T m → { = bytes - bytes ( string_len ( json_stringify m ) ) } F → {} }
+            ?? ( vec_remove [Json] ms 1 ) { T m → { = bytes - bytes ( img_msg_bytes m ) } F → {} }
         }
     }
     ? dropped {
@@ -926,6 +1185,14 @@ $ `stdlib/core/option.nu`
             T t → { = sum @ ?String { T t } }
             F e → {
                 = err ( openai_err_text e )
+                // (images the server refuses, as in run_turns: out, the
+                // model told, and the summary asked again)
+                : i est0 . e status
+                ? & & & ! ( __is_overflow e ) < tries 6 == . ss vision 0 & | | == est0 400 == est0 415 == est0 422 ( __msgs_have_images . ss msgs ) {
+                    = . ss req_err ( openai_err_text e )
+                    ( __img_refused ss )
+                    = again T
+                } {}
                 ? & ( __is_overflow e ) < tries 6 {
                     = again T
                     ? > max 4000 {
@@ -936,7 +1203,7 @@ $ `stdlib/core/option.nu`
                         : ( Vec Json ) cur ( __msgs_fit . ss msgs max total )
                         : ~ i k 0
                         ~ < k ( vec_len [Json] cur ) {
-                            = was + was ( string_len ( json_stringify ( vec_at [Json] cur k ) ) )
+                            = was + was ( img_msg_bytes ( vec_at [Json] cur k ) )
                             = k + k 1
                         }
                         = total / was 2
@@ -1009,6 +1276,12 @@ $ `stdlib/core/option.nu`
                 continue
             } { ^ F }
         } {}
+        // a request with images the server refused (it never took one):
+        // the images out, the model told so, and asked again
+        ? & & ! ( opt_is_some [Json] got ) ! . ss overflow & == . ss vision 0 & > ( string_len . ss req_err ) 0 ( __msgs_have_images . ss msgs ) {
+            ( __img_refused ss )
+            continue
+        } {}
         ? ( opt_is_some [Json] got ) { = retried F } {}  // (a new overflow later may be compressed again)
         : Json r ?? got {
             T v → v
@@ -1038,6 +1311,11 @@ $ `stdlib/core/option.nu`
             ( run_call ss ( vec_at [Json] calls k ) + * turn 100 k )
             = k + k 1
         }
+        // the images read_file returned, after the results that name them
+        ? > ( vec_len [Img] . ss round ) 0 {
+            ( vec_push [Json] . ss msgs ( img_user_msg `(The images read_file returned, as named in its results.)` . ss round ) )
+            = . ss round ( vec_new [Img] )
+        } {}
         ( session_save ss )
         = turn + turn 1
     }
@@ -1049,11 +1327,15 @@ $ `stdlib/core/option.nu`
     ^ F
 }
 
-@ ask inout Session ss s text → b {
+@ ask inout Session ss s text0 → b {
     ( remote_busy T )
-    // (the turn to come counts: compressed before it, it is kept whole)
-    ? ( __should_compress ss + ( nurl_str_len text ) 32 ) { : b _c ( compress ss `` `the context is nearly full` ) } {}
-    ( vec_push [Json] . ss msgs ( openai_msg `user` text ) )
+    : ~ String text ( string_from text0 )
+    // (the turn to come counts: compressed before it, it is kept whole —
+    // and its images are taken after, as a refusal there leaves them: as
+    // notes for the model)
+    ? ( __should_compress ss + + ( string_len text ) 32 * IMG_EST_BYTES ( vec_len [Img] . ss pend ) ) { : b _c ( compress ss `` `the context is nearly full` ) } {}
+    : ( Vec Img ) ims ( __img_take ss text )
+    ( vec_push [Json] . ss msgs ( img_user_msg ( string_data text ) ims ) )
     : b ok ( run_turns ss )
     ( session_save ss )
     ( remote_busy F )
@@ -1068,9 +1350,11 @@ $ `stdlib/core/option.nu`
     ( nurl_print `  /model [NAME]  show or change the model\n` )
     ( nurl_print `  /models        the models the server offers\n` )
     ( nurl_print `  /tools         the tools the model can use\n` )
+    ( nurl_print `  /mcp [add NAME COMMAND ARGS… | add NAME URL | remove NAME]  the MCP servers (an added one is saved to your config)\n` )
     ( nurl_print `  /tokens        how full the context is, and the tokens used so far\n` )
     ( nurl_print `  /compress [FOCUS]  replace the conversation with the model's summary of it\n` )
     ( nurl_print `  /thinking [enable|disable]  show or hide the model's reasoning\n` )
+    ( nurl_print `  /image PATH    attach a PNG or JPEG to your next message (/image alone lists them)\n` )
     ( nurl_print `  /remote [off]  follow and drive this session from a browser (a link to open), or stop\n` )
     ( nurl_print `  /exit          leave (or Ctrl-D)\n` )
 }
@@ -1085,6 +1369,322 @@ $ `stdlib/core/option.nu`
         }
         = k + k 1
     }
+}
+
+// ── /mcp: the MCP servers, listed, added and removed ────────────────
+//
+// Typed at the prompt (`/mcp`, `/mcp add NAME COMMAND ARGS…`, `/mcp add
+// NAME URL`, `/mcp remove NAME`) or asked for by a /remote browser (its
+// MCP dialog: rin_next's "M…"), the same code runs. An added server is
+// saved to the user's own config file (config_user_file, "mcpServers")
+// and started at once: its tools are the model's from the next turn. One
+// the browser adds is asked about first, as a tool is, unless tools act
+// unasked (auto_yes, --yes): it may run a command on this machine.
+
+// A line's words: white space apart, '…' or "…" one word.
+@ __words String line → ( Vec String ) {
+    : ~ ( Vec String ) out ( vec_new [String] )
+    : ~ String cur ( string_new )
+    : ~ b inw F
+    : ~ i q 0  // the quote open (34 or 39), 0 none
+    : ~ i k 0
+    ~ < k ( string_len line ) {
+        : i c ( string_get line k )
+        ? > q 0 {
+            ? == c q { = q 0 } { ( string_push_char cur c ) }
+        } {
+            ? | == c 34 == c 39 {
+                = q c
+                = inw T
+            } {
+                ? | == c 32 == c 9 {
+                    ? inw {
+                        ( vec_push [String] out ( string_clone cur ) )
+                        = cur ( string_new )
+                        = inw F
+                    } {}
+                } {
+                    ( string_push_char cur c )
+                    = inw T
+                }
+            }
+        }
+        = k + k 1
+    }
+    ? inw { ( vec_push [String] out ( string_clone cur ) ) } {}
+    ^ out
+}
+
+// A server's name: 1 to 64 of [A-Za-z0-9_.-].
+@ __mcp_name_ok s name → b {
+    : i n ( nurl_str_len name )
+    ? | == n 0 > n 64 { ^ F } {}
+    : String t ( string_from name )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( string_get t k )
+        ? | | & >= c 48 <= c 57 & >= c 65 <= c 90 | | & >= c 97 <= c 122 == c 95 | == c 45 == c 46 {} { ^ F }
+        = k + k 1
+    }
+    ^ T
+}
+
+// The servers as a /remote browser's dialog shows them.
+@ __mcp_state Session ss → Json {
+    : Json o ( json_obj_new )
+    ( json_obj_set o `servers` ( mcp_hub_json . ss hub ) )
+    ( json_obj_set o `auto_yes` ( json_bool . . ss ctx auto_yes ) )
+    ( json_obj_set o `file` ( json_str_lit ( string_data ( config_user_file ) ) ) )
+    ^ o
+}
+
+@ __mcp_push Session ss → v {
+    ? ( remote_on ) { ( remote_mcp ( string_data ( json_stringify ( __mcp_state ss ) ) ) ) } {}
+}
+
+// The tools the model is offered: the built-in ones, then the servers'.
+@ __mcp_retool inout Session ss → v {
+    : ~ ( Vec Json ) t ( builtin_tool_defs )
+    ( mcp_hub_tool_defs . ss hub t )
+    = . ss tools t
+}
+
+// What /mcp has to say: here, and in a /remote browser's transcript.
+@ __mcp_say Session ss s text b err → v {
+    ? err { ( ui_err . ss ui ) } {}
+    ( nurl_print text )
+    ? err { ( ui_reset . ss ui ) } {}
+    ( nurl_print `\n` )
+    ? ( remote_on ) { ? err { ( remote_error text ) } { ( remote_note text ) } } {}
+}
+
+// The user's config file with server `name` set to `ent` (F: taken out):
+// "" when it is saved, else why not.
+@ __mcp_save s name ? Json ent → String {
+    : String uf ( config_user_file )
+    ? == ( string_len uf ) 0 { ^ ( string_from `the system names no config directory to save it in` ) } {}
+    // (read, changed and stored under the file's lock: config_user_update)
+    ^ ( config_user_update ( string_data uf ) \ Json j → v { ( __mcp_set_server j name ent ) } )
+}
+
+// `j`'s "mcpServers" with server `name` set to `ent` (F: taken out), the
+// others as they were.
+@ __mcp_set_server Json j s name ? Json ent → v {
+    : Json ms ( json_obj_new )
+    ?? ( json_obj_get j `mcpServers` ) {
+        T old → {
+            ? ( json_is_obj old ) {
+                : ( Vec String ) ks ( json_obj_keys old )
+                : ~ i k 0
+                ~ < k ( vec_len [String] ks ) {
+                    : s kn ( string_data ( vec_at [String] ks k ) )
+                    ? ( nurl_str_eq kn name ) {} {
+                        ?? ( json_obj_get old kn ) { T e → { ( json_obj_set ms kn ( json_clone e ) ) } F → {} }
+                    }
+                    = k + k 1
+                }
+            } {}
+        }
+        F → {}
+    }
+    ?? ent { T e → { ( json_obj_set ms name ( json_clone e ) ) } F → {} }
+    ( json_obj_set j `mcpServers` ms )
+}
+
+// Add server `name` (`ent`, as .mcp.json writes one); `web`: a /remote
+// browser asks, and the user's answer decides unless tools act unasked.
+@ __mcp_add inout Session ss s name Json ent b web → v {
+    ? ( __mcp_name_ok name ) {} {
+        // (shown escaped: a browser's name may hold what a terminal acts on)
+        : String m ( string_from `mcp: '` )
+        ( string_push_str m ( string_data ( mcp_escape name ) ) )
+        ( string_push_str m `' is not a server name (1 to 64 of letters, digits, _ . -)` )
+        ( __mcp_say ss ( string_data m ) T )
+        ( __mcp_push ss )
+        ^
+    }
+    : String bad ( mcp_entry_check ent )
+    ? > ( string_len bad ) 0 {
+        : String m ( string_from `mcp: '` )
+        ( string_push_str m name )
+        ( string_push_str m `' not added: ` )
+        ( string_push_str m ( string_data bad ) )
+        ( __mcp_say ss ( string_data m ) T )
+        ( __mcp_push ss )
+        ^
+    } {}
+    : String uf ( config_user_file )
+    ? web {
+        : String q ( string_from `The browser adds the MCP server '` )
+        ( string_push_str q name )
+        ( string_push_str q `', saved to ` )
+        ( string_push_str q ( string_data uf ) )
+        ( string_push_str q ` and started now:\n` )
+        ( string_push_str q ( string_data ( mcp_entry_text ent `  ` ) ) )
+        ? ( approve . ss ctx ( string_data q ) ) {} {
+            : String m ( string_from `mcp: '` )
+            ( string_push_str m name )
+            ( string_push_str m `' not added (not allowed)` )
+            ( __mcp_say ss ( string_data m ) F )
+            ( __mcp_push ss )
+            ^
+        }
+    } {}
+    : String why ( __mcp_save name @ ?Json { T ( json_clone ent ) } )
+    ? > ( string_len why ) 0 {
+        : String m ( string_from `mcp: '` )
+        ( string_push_str m name )
+        ( string_push_str m `' not added: ` )
+        ( string_push_str m ( string_data why ) )
+        ( __mcp_say ss ( string_data m ) T )
+        ( __mcp_push ss )
+        ^
+    } {}
+    : String err ( mcp_hub_add . ss hub name ent `user` ( VERSION ) )
+    ( __mcp_retool ss )
+    : String m ( string_from `mcp: '` )
+    ( string_push_str m name )
+    ( string_push_str m `' saved to ` )
+    ( string_push_str m ( string_data uf ) )
+    ? > ( string_len err ) 0 {
+        ( string_push_str m `, but it did not start: ` )
+        ( string_push_str m ( string_data err ) )
+    } {
+        : i at ( mcp_hub_find . ss hub name )
+        : i nt ? < at 0 0 ( vec_len [String] . ( vec_at [McpServer] . . ss hub servers at ) names )
+        ( string_push_str m ` and started: ` )
+        ( string_push_int m nt )
+        ( string_push_str m ? == nt 1 ` tool, the model's from the next turn` ` tools, the model's from the next turn` )
+    }
+    ( __mcp_say ss ( string_data m ) > ( string_len err ) 0 )
+    ( __mcp_push ss )
+    ( session_save ss )
+}
+
+// Stop server `name` and take it out of the user's config file (a server
+// another file names is stopped for this session only).
+@ __mcp_remove inout Session ss s name → v {
+    // (where the running one came from: the file it was read from, or
+    // /mcp add — not what the files say now)
+    : String from ( mcp_hub_source . ss hub name )
+    : b running ( mcp_hub_remove . ss hub name )
+    ( __mcp_retool ss )
+    // (the name shown escaped, looked up as given)
+    : String m ( string_from `mcp: '` )
+    ( string_push_str m ( string_data ( mcp_escape name ) ) )
+    ? | ! running != 0 ( nurl_str_eq ( string_data from ) `user` ) {
+        : String why ( __mcp_save name @ ?Json { F } )
+        ? > ( string_len why ) 0 {
+            ( string_push_str m `' stopped, but not taken out of your config: ` )
+            ( string_push_str m ( string_data why ) )
+            ( __mcp_say ss ( string_data m ) T )
+        } {
+            ( string_push_str m ? running `' stopped and taken out of ` `' taken out of ` )
+            ( string_push_str m ( string_data ( config_user_file ) ) )
+            ( __mcp_say ss ( string_data m ) F )
+        }
+    } {
+        ( string_push_str m ? ( nurl_str_eq ( string_data from ) `project` ) `' stopped for this session: this project's own file (.mcp.json, .ncode.json) names it` `' stopped for this session: the file named with --config or --mcp-config names it` )
+        ( __mcp_say ss ( string_data m ) F )
+    }
+    ( __mcp_push ss )
+}
+
+@ __mcp_list Session ss → v {
+    : Json arr ( mcp_hub_json . ss hub )
+    ? == 0 ( json_arr_len arr ) {
+        ( nurl_print `no MCP servers; /mcp add NAME COMMAND ARGS… (or NAME URL) adds one to ` )
+        ( nurl_print ( string_data ( config_user_file ) ) )
+        ( nurl_print `\n` )
+        ^
+    } {}
+    : ~ i k 0
+    ~ < k ( json_arr_len arr ) {
+        ?? ( json_arr_get arr k ) {
+            T o → {
+                : b up != 0 ( nurl_str_eq ( string_data ( saved_str o `status` ) ) `running` )
+                ( nurl_print `  ` )
+                ( nurl_print ( string_data ( saved_str o `name` ) ) )
+                ? up {
+                    : i nt ?? ( json_obj_get o `tools` ) { T t → ( json_arr_len t ) F → 0 }
+                    ( nurl_print `  running, ` )
+                    ( nurl_print ( nurl_str_int nt ) )
+                    ( nurl_print ? == nt 1 ` tool` ` tools` )
+                } {
+                    ( ui_err . ss ui )
+                    ( nurl_print `  failed: ` )
+                    ( nurl_print ( string_data ( saved_str o `error` ) ) )
+                    ( ui_reset . ss ui )
+                }
+                ( ui_dim . ss ui )
+                ( nurl_print `  ` )
+                ( nurl_print ( string_data ( saved_str o `line` ) ) )
+                ( nurl_print `  (` )
+                ( nurl_print ( string_data ( saved_str o `source` ) ) )
+                ( nurl_print `)` )
+                ( ui_reset . ss ui )
+                ( nurl_print `\n` )
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+}
+
+// `/mcp …` typed (`web`: sent from a /remote browser as a message).
+@ __mcp_cmd inout Session ss String line b web → v {
+    : ( Vec String ) w ( __words line )
+    : i n ( vec_len [String] w )
+    : s op ? > n 1 ( string_data ( vec_at [String] w 1 ) ) `list`
+    ? ( nurl_str_eq op `list` ) { ( __mcp_list ss ) ( __mcp_push ss ) ^ } {}
+    ? & != 0 ( nurl_str_eq op `remove` ) == n 3 {
+        ( __mcp_remove ss ( string_data ( vec_at [String] w 2 ) ) )
+        ( session_save ss )
+        ^
+    } {}
+    ? & != 0 ( nurl_str_eq op `add` ) >= n 4 {
+        : String what ( vec_at [String] w 3 )
+        : String lw ( string_to_lower ( string_clone what ) )
+        : Json ent ( json_obj_new )
+        ? & == n 4 | ( string_starts_with lw `https://` ) ( string_starts_with lw `http://` ) {
+            ( json_obj_set ent `url` ( json_str_lit ( string_data what ) ) )
+        } {
+            ( json_obj_set ent `command` ( json_str_lit ( string_data what ) ) )
+            : Json args ( json_arr_new )
+            : ~ i k 4
+            ~ < k n {
+                ( json_arr_push args ( json_str_lit ( string_data ( vec_at [String] w k ) ) ) )
+                = k + k 1
+            }
+            ( json_obj_set ent `args` args )
+        }
+        ( __mcp_add ss ( string_data ( vec_at [String] w 2 ) ) ent web )
+        ^
+    } {}
+    ( nurl_print `usage: /mcp [list] | /mcp add NAME COMMAND [ARGS…] | /mcp add NAME URL | /mcp remove NAME\n` )
+}
+
+// A /remote browser's MCP dialog: {op: "list" | "add" | "remove", name,
+// server} (an "M…" message's JSON).
+@ __mcp_remote inout Session ss s text → v {
+    ?? ( json_parse text ) {
+        T j → {
+            : String op ( saved_str j `op` )
+            : String name ( saved_str j `name` )
+            ? ( nurl_str_eq ( string_data op ) `add` ) {
+                : Json ent ?? ( json_obj_get j `server` ) { T e → ( json_clone e ) F → ( json_null ) }
+                ( __mcp_add ss ( string_data name ) ent T )
+                ^
+            } {}
+            ? ( nurl_str_eq ( string_data op ) `remove` ) {
+                ( __mcp_remove ss ( string_data name ) )
+                ( session_save ss )
+                ^
+            } {}
+        }
+        F _ → {}
+    }
+    ( __mcp_push ss )
 }
 
 // A line from the user; F at the end of input (or Ctrl-D / Ctrl-C at
@@ -1146,7 +1746,7 @@ $ `stdlib/core/option.nu`
     ~ < k ( vec_len [Json] . ss msgs ) {
         : Json m ( vec_at [Json] . ss msgs k )
         : String role ( saved_str m `role` )
-        : String content ( saved_str m `content` )
+        : String content ( img_msg_text m )
         : s r ( string_data role )
         ? != 0 ( nurl_str_eq r `user` ) { ( remote_user ( string_data content ) F `` ) } {}
         ? != 0 ( nurl_str_eq r `assistant` ) {
@@ -1178,6 +1778,7 @@ $ `stdlib/core/option.nu`
             ( nurl_print `\n` )
             : i _w ( __ctx_window ss F )
             ( __push_tokens ss )
+            ( __mcp_push ss )
         }
         F why → {
             ( nurl_print `remote: the saved session cannot be taken up (` )
@@ -1220,6 +1821,7 @@ $ `stdlib/core/option.nu`
             } {}
             : i _w ( __ctx_window ss F )
             ( __push_tokens ss )
+            ( __mcp_push ss )
         }
         F e → {
             ( ui_err . ss ui )
@@ -1346,12 +1948,17 @@ $ `stdlib/core/option.nu`
     ~ T {
         : String got ( __next_input ss history )
         ? | == ( string_len got ) 0 == ( string_get got 0 ) 69 { ( nurl_print `\n` ) ^ } {}
+        // a /remote browser's MCP dialog
+        ? == ( string_get got 0 ) 77 {
+            ( __mcp_remote ss ( string_data ( string_substr got 1 - ( string_len got ) 1 ) ) )
+            continue
+        } {}
         : b web == ( string_get got 0 ) 87
         : ( Vec String ) parts ( __rs_split ( string_substr got 1 - ( string_len got ) 1 ) )
         : String line ( string_trim ( vec_at [String] parts 0 ) )
         : String files ( string_clone ( vec_at [String] parts 1 ) )
         : String attached ( string_clone ( vec_at [String] parts 2 ) )
-        ? & == ( string_len line ) 0 == ( string_len attached ) 0 { continue } {}
+        ? & & == ( string_len line ) 0 == ( string_len attached ) 0 == ( string_len files ) 0 { continue } {}
         ( vec_push [String] history ( string_clone line ) )
         : s l ( string_data line )
         ? | != 0 ( nurl_str_eq l `/exit` ) != 0 ( nurl_str_eq l `/quit` ) { ^ } {}
@@ -1398,6 +2005,22 @@ $ `stdlib/core/option.nu`
             continue
         } {}
         ? != 0 ( nurl_str_eq l `/tools` ) { ( __list_tools ss ) continue } {}
+        ? | != 0 ( nurl_str_eq l `/mcp` ) != 0 ( nurl_str_starts l `/mcp ` ) { ( __mcp_cmd ss line web ) continue } {}
+        ? | != 0 ( nurl_str_eq l `/image` ) != 0 ( nurl_str_starts l `/image ` ) {
+            : String ip ( string_trim ( string_substr line 6 - ( string_len line ) 6 ) )
+            ? > ( string_len ip ) 0 { : b _a ( __img_attach ss ( string_data ip ) ) } {
+                ? == 0 ( vec_len [Img] . ss pend ) { ( nurl_print `no images attached; /image PATH attaches one to your next message\n` ) } {
+                    : ~ i k 0
+                    ~ < k ( vec_len [Img] . ss pend ) {
+                        ( nurl_print `  ` )
+                        ( nurl_print ( string_data . ( vec_at [Img] . ss pend k ) name ) )
+                        ( nurl_print `\n` )
+                        = k + k 1
+                    }
+                }
+            }
+            continue
+        } {}
         ? != 0 ( nurl_str_eq l `/tokens` ) {
             : i win ( __ctx_window ss F )
             : i cur ( __ctx_now ss 0 )
@@ -1457,9 +2080,11 @@ $ `stdlib/core/option.nu`
             ? > ( string_len rest ) 0 {
                 ( remote_model ( string_data rest ) )
                 = . . ss cfg model rest
-                // (another model, another context)
+                // (another model, another context — and whether it takes
+                // images is not known yet: a refusal then takes them out)
                 = . ss n_ctx 0
                 = . ss win_tries 0
+                = . ss vision 0
             } {}
             ( nurl_print `model: ` )
             ( nurl_print ( string_data . . ss cfg model ) )
@@ -1470,12 +2095,14 @@ $ `stdlib/core/option.nu`
             ( nurl_print `unknown command; /help lists them\n` )
             continue
         } {}
-        ( remote_user l web ( string_data files ) )
-        : String said ( string_clone line )
+        : String heads ? web ( string_clone files ) ( __img_heads . ss pend )
+        ( remote_user l web ( string_data heads ) )
+        : ~ String said ( string_clone line )
         ? > ( string_len attached ) 0 {
             ? > ( string_len said ) 0 { ( string_push_str said `\n\n` ) } {}
             ( string_push_str said ( string_data attached ) )
         } {}
+        ? web { ( __img_remote ss ( string_data files ) said ) } {}
         ( ask ss ( string_data said ) )
         ( nurl_print `\n` )
     }
@@ -1498,6 +2125,7 @@ $ `stdlib/core/option.nu`
     ( args_flag p `yes` 121 `let tools write files and run commands without asking` )
     ( args_flag p `dangerously-skip-permissions` 0 `ask for nothing: tools write and run without asking, and the project's MCP servers start unapproved` )
     ( args_flag p `show-thinking` 0 `print the model's reasoning as it streams` )
+    ( args_opt p `image` 105 `FILE` `attach a PNG or JPEG to the first message (again for more)` )
     ( args_flag p `remote` 0 `start with /remote on: the session can be followed and driven from a browser` )
     ( args_opt p `remote-url` 0 `URL` `the nurllama server /remote uses (NCODE_REMOTE_URL; default: the API root without /v1)` )
     ( args_flag p `continue` 99 `take up this directory's latest conversation again` )
@@ -1522,12 +2150,12 @@ $ `stdlib/core/option.nu`
     // file and .mcp.json, NCODE_* variables, then the flags
     : ~ Config cfg ( config_default )
     : String ufile ( config_user_file )
-    ? > ( string_len ufile ) 0 { ( config_load_file cfg ( string_data ufile ) F F ) } {}
-    ( config_load_file cfg `.ncode.json` F T )
-    ( config_load_file cfg `.mcp.json` T T )
+    ? > ( string_len ufile ) 0 { ( config_load_file cfg ( string_data ufile ) F `user` ) } {}
+    ( config_load_file cfg `.ncode.json` F `project` )
+    ( config_load_file cfg `.mcp.json` T `project` )
     // the files the user names are theirs
-    ?? ( args_value p `config` ) { T f → { ( config_load_file cfg ( string_data f ) F F ) } F → {} }
-    ?? ( args_value p `mcp-config` ) { T f → { ( config_load_file cfg ( string_data f ) T F ) } F → {} }
+    ?? ( args_value p `config` ) { T f → { ( config_load_file cfg ( string_data f ) F `flag` ) } F → {} }
+    ?? ( args_value p `mcp-config` ) { T f → { ( config_load_file cfg ( string_data f ) T `flag` ) } F → {} }
     ( _env_set_str . cfg base_url `NCODE_BASE_URL` )
     ( _env_set_str . cfg model `NCODE_MODEL` )
     ( _env_set_str . cfg key_env `NCODE_API_KEY_ENV` )
@@ -1649,11 +2277,11 @@ $ `stdlib/core/option.nu`
     ? skip_perms {
         ( nurl_eprint `ncode: --dangerously-skip-permissions: nothing is asked — every write, command and MCP server of this project goes ahead\n` )
     } { ( trust_project_servers cfg ( string_data ufile ) & stdin_tty ( term_is_tty 1 ) ) }
-    : McpHub hub ( mcp_hub_start . cfg mcp_servers )
+    : McpHub hub ( mcp_hub_start . cfg mcp_servers . cfg mcp_source ( VERSION ) )
     : ~ ( Vec Json ) tools ( builtin_tool_defs )
     ( mcp_hub_tool_defs hub tools )
     : Ui ui ( ui_new )
-    : ~ Session ss @ Session { cfg api ctx hub tools ( vec_new [Json] ) ui 0 0 0 0 0 0 F T 0 ( string_new ) ( string_new ) ( string_new ) 0 F ( string_new ) }
+    : ~ Session ss @ Session { cfg api ctx hub tools ( vec_new [Json] ) ui 0 0 0 0 0 0 F T 0 ( string_new ) ( string_new ) ( string_new ) 0 F ( string_new ) ( vec_new [Img] ) ( vec_new [Img] ) 0 ( string_new ) }
     ( session_reset ss )
     : ~ ? Json rremote @ ?Json { F }
     : ~ b resumed F
@@ -1674,6 +2302,13 @@ $ `stdlib/core/option.nu`
         F → {}
     }
 
+    // --image: with the first message
+    : ( Vec String ) imgs ( args_values p `image` )
+    = k 0
+    ~ < k ( vec_len [String] imgs ) {
+        ? ( __img_attach ss ( string_data ( vec_at [String] imgs k ) ) ) {} { ^ 2 }
+        = k + k 1
+    }
     ? one_shot {
         ^ ? ( ask ss ( string_data task ) ) 0 1
     } {}

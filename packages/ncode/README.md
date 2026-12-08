@@ -89,7 +89,7 @@ Such a key is reported and ignored. Set them in your own file, with
 
 | Tool | Does |
 |---|---|
-| `read_file` | a text file with line numbers, or a window of it (`offset`, `limit`) |
+| `read_file` | a text file with line numbers, or a window of it (`offset`, `limit`); a PNG or JPEG is shown to the model as an image (see Images) |
 | `write_file` | creates a file (and its directories) or replaces its content |
 | `edit_file` | replaces an exact piece of a file's text (once, or every occurrence) |
 | `list_dir` | a directory's entries; subdirectories end with `/` |
@@ -120,16 +120,30 @@ named with `--mcp-config FILE` — and offers their tools to the model as
 ```json
 {
   "mcpServers": {
-    "nurl": { "command": "nurl-mcp" },
-    "fs":   { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."] }
+    "nurl": { "command": "nurl-mcp", "env": { "NURL_HOME": "/opt/nurl" } },
+    "fs":   { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."] },
+    "docs": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer …" } }
   }
 }
 ```
 
 A server is a program ncode starts and talks to over stdin and stdout (the
-stdio transport). One that does not start or answer is reported and left out.
-`--no-mcp` starts none. Not yet supported: HTTP servers (`"url"`) and an
-`"env"` of the server's own.
+stdio transport; `env` is added to its environment), or one at a URL (the
+Streamable HTTP transport: its session id kept, a reply as JSON or as an
+event stream; `headers` go with every request, and a redirect is not
+followed). One that does not start or answer is reported, and `/mcp`
+lists it as failed. `--no-mcp` starts none from the config files.
+
+`/mcp` lists the servers, with their status and tools. `/mcp add NAME
+COMMAND ARGS…` and `/mcp add NAME URL` add one while the session runs:
+it is saved to your own config file (`mcpServers` in the config
+directory's `ncode/config.json`) and started at once, and its tools are
+the model's from the next turn. `/mcp remove NAME` stops one and takes
+it out of that file; one a project's file or `--mcp-config` names is
+only stopped, for this session. A `/remote` browser has the same in its
+*MCP servers…* dialog: there ncode asks first, as before a tool runs
+(at the terminal and in the browser), unless tools run unasked
+(`--yes`); a no adds nothing.
 
 A tool's name for the model is at most 64 characters, as the API allows. A
 name that would be longer, or that two servers would share (server `a` with
@@ -155,8 +169,10 @@ without asking.
 | `/model [NAME]` | shows or changes the model |
 | `/models` | the models the server offers |
 | `/tools` | the tools the model can use |
+| `/mcp [add NAME COMMAND ARGS… \| add NAME URL \| remove NAME]` | the MCP servers; an added one is saved to your config file and started (see MCP servers) |
 | `/tokens` | how full the context is (of the model's, when it is known), the tokens of all requests, and how often the conversation was compressed |
 | `/compress [FOCUS]` | replaces the conversation with the model's summary of it; `FOCUS` says what the summary should keep most of |
+| `/image [PATH]` | attaches a PNG or JPEG to your next message; with no path, lists the ones attached |
 | `/remote [off]` | the session in a browser: prints a link; the browser that opens it follows the session and can write to ncode and answer its questions (see below); `off` closes it |
 | `/thinking [enable\|disable]` | shows or hides the model's reasoning for the rest of the session (with no argument, says which); `show_thinking` in a config file, or `--show-thinking`, sets where it starts |
 | `/exit` | leaves (so does Ctrl-D) |
@@ -211,6 +227,30 @@ was on. Both are written whole, readable by you only. `--no-save` keeps
 one conversation in memory only; `"save_sessions": false` in your config
 file saves none (a project's `.ncode.json` cannot set it).
 
+## Images
+
+A model that sees images (a vision model, on a server that takes OpenAI
+`image_url` parts — nurllama with the model's mmproj, among others) gets
+them from three places:
+
+- `read_file` of a `.png`, `.jpg` or `.jpeg` file that is one: its result
+  says so, and the image follows the round's tool results in a user
+  message (a tool result cannot hold an image);
+- `/image PATH` at the prompt, or `--image FILE` (again for more), which
+  attach it to your next message;
+- the images a `/remote` browser sends with a message.
+
+Each is sent as a data URL, after a text part that names it
+(`[image: NAME]`). An image may be 20 MiB at most.
+
+A server that refuses a request with an image in it as malformed (400,
+415 or 422) is taken not to take images: ncode says so, every image in the
+conversation is replaced by a note telling the model it was not given that
+image's pixels and cannot see it, and the request is sent again. For the
+rest of the session no image is sent; `read_file` of one and `/image` say
+why. The model is never left to answer as if it had seen an image it was
+not given.
+
 ## Remote: the session in a browser
 
 `/remote` (or starting with `--remote`) opens the session on a
@@ -229,7 +269,9 @@ tool call and its output) and write to ncode: what you send is its next
 turn, taken as soon as it is free. When a tool wants to write or run
 something, the question is asked at the terminal **and** in the browser;
 the first answer counts. Files attached in the browser go with the
-message (a text file's contents reach the model). The browser's meter
+message (a text file's contents reach the model; an image is fetched
+from the server with the session's secret and goes to the model as an
+image, see Images). The browser's meter
 shows how full the context is. You can keep typing at the terminal: a line
 half typed when the browser speaks waits for you at the next prompt.
 `/remote off` closes the session.
@@ -275,6 +317,7 @@ a new session, and the conversation so far is shown in it.
     --dangerously-skip-permissions
                        ask for nothing: --yes, and the project's MCP servers start unapproved
     --show-thinking    print the model's reasoning as it streams
+    --image FILE       attach a PNG or JPEG to the first message (again for more)
     --remote           start with /remote on (see Remote, above)
     --remote-url URL   the nurllama server /remote uses (NCODE_REMOTE_URL)
 -c, --continue         take up the newest conversation saved in this directory
@@ -306,17 +349,19 @@ pseudo-terminal), `/thinking` and real color escapes on a terminal, a tool of an
 unreachable server, and the context compressed (when the server refuses
 a request as too long, when the model's `context_length` is nearly full,
 and by `/compress`, with `/tokens`), and a conversation saved and taken up
-again (`--sessions`, `--continue`, `--resume`, `--no-save`).
+again (`--sessions`, `--continue`, `--resume`, `--no-save`), and images
+(`read_file` of a PNG, `--image`, and a server that refuses them).
 `tests/remote_test.sh` runs `/remote` on a
 pseudo-terminal against a nurllama relay (built from `../nurllama`, or
 `NCODE_TEST_NURLLAMA=…`) with curl as the browser: the link, a message
-from the browser, questions answered on either side, the events, closing,
+from the browser, questions answered on either side, the events, an
+image the browser sends (fetched with the session's secret only), closing,
 and a conversation taken up again with its session (after ncode was
 killed, and after it ended).
 
 ## Built on
 
 - the [`openai`](../openai) package: the OpenAI-compatible client
-- `stdlib/ext/mcp_stdio.nu`: MCP over stdio
+- `stdlib/ext/mcp_conn.nu`: an MCP server over stdio or Streamable HTTP
 - `stdlib/std/process.nu`: `process_run_shell_ex` (working directory and a
   timeout that kills the process group, or the job on Windows)

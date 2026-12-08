@@ -64,6 +64,10 @@ $ `stdlib/std/unicat.nu`
 // symbol no piece covers falls back to `<0xNN>` byte pieces, and a run of
 // newlines that is a piece is that piece. Decoded as SentencePiece is.
 : i PRE_GEMMA4 4
+// qwen4's: qwen35's split, and the BPE's `ignore_merges` as llama3's —
+// a pre-token that is a whole piece is that piece (its tokenizer.json
+// says so where Qwen3.5's does not: `anjutnya` is one id, not three).
+: i PRE_QWEN4 5
 
 : TokImpl {
     i mode
@@ -178,7 +182,7 @@ $ `stdlib/std/unicat.nu`
 // Everything a vocabulary needs to say about itself, whatever file it came in.
 : TokSpec {
     i mode  // TOK_SPM | TOK_BPE
-    i pre  // PRE_DEFAULT | PRE_QWEN2 | PRE_QWEN35 | PRE_LLAMA3 | PRE_GEMMA4
+    i pre  // PRE_DEFAULT | PRE_QWEN2 | PRE_QWEN35 | PRE_LLAMA3 | PRE_GEMMA4 | PRE_QWEN4
     i bos
     i eos
     i unk
@@ -603,10 +607,12 @@ $ `stdlib/std/unicat.nu`
         ? > cl 0 { ^ cl } {}
     } {}
 
-    // 2 — the lead char must not be a letter, a digit or a newline
+    // 2 — the lead char must not be a letter, a digit or a newline; the
+    // letters start after the whole of it (a CJK comma `，` is 3 bytes)
     ? & ! ( __tk_letter_at text_v p n ) & ! ( __tk_digit_at text_v p n ) & != b0 10 != b0 13 {
-        ? & < + p 1 n ( __tk_word_at text_v + p 1 n marks ) {
-            : ~ i r + p 1
+        : i lc ( __tk_cp_len text_v p n )
+        ? & < + p lc n ( __tk_word_at text_v + p lc n marks ) {
+            : ~ i r + p lc
             ~ & < r n ( __tk_word_at text_v r n marks ) { = r + r 1 }
             ^ - r p
         } {}
@@ -758,8 +764,8 @@ $ `stdlib/std/unicat.nu`
         }
         = j + j 1
     }
-    // ignore_merges (llama3, glm4): a pre-token that is a whole piece is that piece
-    ? == . t pre PRE_LLAMA3 {
+    // ignore_merges (llama3, glm4, qwen4): a pre-token that is a whole piece is that piece
+    ? | == . t pre PRE_LLAMA3 == . t pre PRE_QWEN4 {
         : String whole ( string_new )
         : ~ i w 0
         ~ < w ( vec_len [String] word ) {
@@ -841,10 +847,13 @@ $ `stdlib/std/unicat.nu`
 @ __tk_bpe_encode TokImpl t s text ( Vec i ) out → v {
     : ( Slice u ) text_v ( slice_of_str text )
     : i n ( slice_len [u] text_v )
+    // (qwen35 and qwen4 split alike: combining marks in the word class)
+    : b marks | == . t pre PRE_QWEN35 == . t pre PRE_QWEN4
+    : b q2 | | == . t pre PRE_QWEN2 marks == . t pre PRE_LLAMA3
     : ~ i p 0
     ~ < p n {
-        : i len ? | | == . t pre PRE_QWEN2 == . t pre PRE_QWEN35 == . t pre PRE_LLAMA3
-        ( __tk_pretoken_len_qwen2 text_v p n == . t pre PRE_QWEN35 ? == . t pre PRE_LLAMA3 3 1 ) ( __tk_pretoken_len text_v p n )
+        : i len ? q2
+        ( __tk_pretoken_len_qwen2 text_v p n marks ? == . t pre PRE_LLAMA3 3 1 ) ( __tk_pretoken_len text_v p n )
         ( __tk_bpe_word t text_v p ? < len 1 1 len out )
         = p + p ? < len 1 1 len
     }

@@ -38,6 +38,13 @@
 //                 asked for; the model reasons in <|channel>thought\n…
 //                 <channel|>, and the generation prompt closes an empty
 //                 such channel unless thinking is on)
+//   CHAT_QWEN4    Qwen4: ChatML opened by the template's own system turn
+//                 `Reasoning effort is set to E.` (xhigh | high | low |
+//                 off; the tools follow it there), every assistant turn
+//                 written <think>reasoning</think>answer, tool results in
+//                 turns of their own role; the generation prompt opens
+//                 <think> (closes it at once when the effort is off), so
+//                 the reply reasons from its first token.
 //   CHAT_PLAIN    no template — the messages are concatenated; a base
 //                 (non-chat) model gets its raw prompt, which is the
 //                 honest thing to do rather than inventing turns.
@@ -71,6 +78,7 @@ $ `deps/gguf/src/gguf.nu`
 : i CHAT_GLM5 8
 : i CHAT_GLM53 9
 : i CHAT_GEMMA4 10
+: i CHAT_QWEN4 11
 
 : i TOOLS_JSON 1
 : i TOOLS_XML 2
@@ -135,6 +143,9 @@ $ `deps/gguf/src/gguf.nu`
             ^ CHAT_GLM5
         } {}
         ? >= ( nurl_str_find tpl `<|im_start|>` ) 0 {
+            // Qwen4 before the other ChatML dialects: its system turn
+            // always states the reasoning effort
+            ? >= ( nurl_str_find tpl `Reasoning effort is set to ` ) 0 { ^ CHAT_QWEN4 } {}
             ? >= ( nurl_str_find tpl `enable_thinking is defined and enable_thinking is true` ) 0 { ^ CHAT_CHATML_NT } {}
             ^ CHAT_CHATML
         } {}
@@ -157,6 +168,15 @@ $ `deps/gguf/src/gguf.nu`
 //               instruction-tuned models follow
 // A tool's result goes back as <tool_response>\n…\n</tool_response> in a
 // user turn, in both.
+
+// Whether the model's own template takes tools (it names them): a
+// template that does not was not trained to call any, and the web chat
+// does not offer it its MCP servers' (an API client may still send tools:
+// they are given in the convention above).
+@ chat_takes_tools Gguf g → b {
+    : s tpl ( gguf_kv_str_or g `tokenizer.chat_template` `` )
+    ^ >= ( nurl_str_find tpl `tools` ) 0
+}
 
 @ chat_tool_fmt_of Gguf g → i {
     : s tpl ( gguf_kv_str_or g `tokenizer.chat_template` `` )
@@ -406,6 +426,156 @@ $ `deps/gguf/src/gguf.nu`
     ^ out
 }
 
+// Qwen4's reasoning effort as its template settles it from the request:
+// enable_thinking false is `off`; else the reasoning_effort given, `high`
+// when none is. The template refuses a value of its own set (xhigh, high,
+// low, off) it was not given and a conflict between the two switches; an
+// API request is answered instead: OpenAI's `none` is off, `minimal` low,
+// any other value (`medium`) high, and enable_thinking true with effort
+// off thinks at high.
+@ __chat_q4_effort ChatOpts o → s {
+    ? == . o thinking 0 { ^ `off` } {}
+    ? == 0 ( string_len . o effort ) { ^ `high` } {}
+    : s e ( string_data . o effort )
+    ? | ( nurl_str_eq e `off` ) ( nurl_str_eq e `none` ) { ^ ? == . o thinking 1 `high` `off` } {}
+    ? | ( nurl_str_eq e `low` ) ( nurl_str_eq e `minimal` ) { ^ `low` } {}
+    ? ( nurl_str_eq e `xhigh` ) { ^ `xhigh` } {}
+    ^ `high`
+}
+
+// Qwen4's tool list, inside its opening system turn: each tool as
+// `{"type": "function", "function": …}` (a bare function is wrapped so),
+// then the call format. A forced tool_choice is said after it, as for the
+// other dialects (the template has no switch for it).
+@ __chat_q4_tools ChatOpts o inout String out → v {
+    ( string_push_str out `\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n` )
+    : ~ i k 0
+    ~ < k ( json_arr_len . o tools ) {
+        ?? ( json_arr_get . o tools k ) {
+            T t → {
+                : ~ b as_is F
+                : ~ b has_fn F
+                ? ( json_is_obj t ) {
+                    ?? ( json_obj_get t `function` ) { T _f → { = has_fn T } F → {} }
+                    ?? ( json_obj_get t `type` ) {
+                        T ty → { ? & has_fn & ( json_is_str ty ) != 0 ( nurl_str_eq ( json_str_data ty ) `function` ) { = as_is T } {} }
+                        F → {}
+                    }
+                } {}
+                ? as_is { ( __chat_pyjson t out ) } {
+                    : Json w ( json_obj_new )
+                    : b _1 ( json_obj_set w `type` ( json_str_lit `function` ) )
+                    ?? ( json_obj_get t `function` ) {
+                        T f → { : b _2 ( json_obj_set w `function` ( json_clone f ) ) }
+                        F → { : b _3 ( json_obj_set w `function` ( json_clone t ) ) }
+                    }
+                    ( __chat_pyjson w out )
+                }
+                ( string_push_char out 10 )
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ( string_push_str out `</tools>\n\nIf you choose to call a function, use exactly this format:\n<tool_call>\n<function={function-name}>\n<parameter={parameter-name}>\n{parameter-value}\n</parameter>\n</function>\n</tool_call>` )
+    ? > ( string_len . o force ) 0 {
+        ? ( nurl_str_eq ( string_data . o force ) ( chat_force_any ) ) {
+            ( string_push_str out `\n\nYou MUST call at least one of these functions.` )
+        } {
+            ( string_push_str out `\n\nYou MUST call the function ` )
+            ( string_push_str out ( string_data . o force ) )
+            ( string_push_str out `.` )
+        }
+    } {}
+}
+
+// An assistant turn's calls as Qwen4 writes them: right after its answer,
+// one <tool_call> block after another with nothing between, each argument
+// a <parameter=…> (a string as it is, any other value as JSON).
+@ __chat_q4_calls ChatMsg m inout String out → v {
+    : ~ i k 0
+    ~ < k ( vec_len [ToolCall] . m calls ) {
+        : ToolCall tc ( vec_at [ToolCall] . m calls k )
+        ( string_push_str out `<tool_call>\n<function=` )
+        ( string_push_str out ( string_data . tc name ) )
+        ( string_push_str out `>\n` )
+        ?? ( json_parse ( string_data . tc args ) ) {
+            T args → {
+                ? ( json_is_obj args ) {
+                    : ( Vec String ) ks ( json_obj_keys args )
+                    : ~ i p 0
+                    ~ < p ( vec_len [String] ks ) {
+                        : String key ( string_clone ( vec_at [String] ks p ) )
+                        ( string_push_str out `<parameter=` )
+                        ( string_push_str out ( string_data key ) )
+                        ( string_push_str out `>\n` )
+                        ?? ( json_obj_get args ( string_data key ) ) {
+                            T v → { ? ( json_is_str v ) { ( string_push_str out ( json_str_data v ) ) } { ( __chat_pyjson v out ) } }
+                            F → {}
+                        }
+                        ( string_push_str out `\n</parameter>\n` )
+                        = p + p 1
+                    }
+                } {}
+            }
+            F _ → {}
+        }
+        ( string_push_str out `</function>\n</tool_call>` )
+        = k + k 1
+    }
+}
+
+// Qwen4 (its template, preserve_thinking at its default true): the opening
+// system turn states the effort (and lists the tools); a system or
+// developer message is a system turn of its own, a user one a user turn,
+// both as given. An assistant turn is <think> + its reasoning given apart
+// (trimmed; none is empty) + </think> + its trimmed answer + its calls; a
+// tool result is a `tool` turn, its text followed by a newline. The
+// generation prompt opens <think>, and closes it at once when the effort is
+// off. Tool results are kept in the order given (the template sorts a run
+// of them by their tool_call_id).
+@ __chat_qwen4 ( Vec ChatMsg ) msgs ChatOpts o → String {
+    : s eff ( __chat_q4_effort o )
+    : ~ String out ( string_from `<|im_start|>system\nReasoning effort is set to ` )
+    ( string_push_str out eff )
+    ( string_push_char out 46 )
+    ? > ( json_arr_len . o tools ) 0 { ( __chat_q4_tools o out ) } {}
+    ( string_push_str out `<|im_end|>\n` )
+    : ~ i k 0
+    ~ < k ( vec_len [ChatMsg] msgs ) {
+        : ChatMsg m ( vec_at [ChatMsg] msgs k )
+        : b user ( __chat_is m `user` )
+        ? | | user ( __chat_is m `system` ) ( __chat_is m `developer` ) {
+            ( string_push_str out `<|im_start|>` )
+            ( string_push_str out ? user `user` `system` )
+            ( string_push_char out 10 )
+            ( string_push_str out ( __chat_text m ) )
+            ( string_push_str out `<|im_end|>\n` )
+        } {}
+        ? ( __chat_is m `assistant` ) {
+            ( string_push_str out `<|im_start|>assistant\n<think>` )
+            ? . m has_reasoning {
+                : String r ( string_trim . m reasoning )
+                ( string_push_str out ( string_data r ) )
+            } {}
+            ( string_push_str out `</think>` )
+            : String c ( string_trim . m content )
+            ( string_push_str out ( string_data c ) )
+            ( __chat_q4_calls m out )
+            ( string_push_str out `<|im_end|>\n` )
+        } {}
+        ? ( __chat_is m `tool` ) {
+            ( string_push_str out `<|im_start|>tool\n` )
+            ( string_push_str out ( __chat_text m ) )
+            ( string_push_str out `\n<|im_end|>\n` )
+        } {}
+        = k + k 1
+    }
+    ( string_push_str out `<|im_start|>assistant\n<think>` )
+    ? ( nurl_str_eq eff `off` ) { ( string_push_str out `</think>` ) } {}
+    ^ out
+}
+
 // Base model: no invented turns — system + user text, blank-line
 // separated, which is what a completion model actually expects.
 @ __chat_plain ( Vec ChatMsg ) msgs → String {
@@ -601,7 +771,8 @@ $ `deps/gguf/src/gguf.nu`
 
 // ── function calls (OpenAI tools) ────────────────────────────────────
 //
-// Every template gets them the same way: the messages are lowered to plain
+// Every template but Qwen4's (which writes tools, calls and results in its
+// own turns: __chat_qwen4) gets them the same way: the messages are lowered to plain
 // system / user / assistant turns first — the tool list into the system
 // turn, an assistant turn's calls into its text, a run of tool results into
 // one user turn of <tool_response> blocks — and the dialect renders those.
@@ -1061,6 +1232,8 @@ $ `deps/gguf/src/gguf.nu`
 // The same, with the template's switches (see ChatOpts); a style without
 // such a switch ignores it, as its template does.
 @ chat_render_opts i style ( Vec ChatMsg ) msgs ChatOpts o → String {
+    // (Qwen4's template writes tools and their results itself)
+    ? == style CHAT_QWEN4 { ^ ( __chat_qwen4 msgs o ) } {}
     ? ( __chat_has_tools msgs o ) {
         : ( Vec ChatMsg ) low ( __chat_lower msgs o )
         : ChatOpts plain @ ChatOpts { ( string_clone . o effort ) . o thinking ( json_arr_new ) . o tfmt ( string_new ) }
@@ -1095,7 +1268,7 @@ $ `deps/gguf/src/gguf.nu`
 // style without one.
 @ chat_history_end i style String prompt → i {
     : ~ s mk ``
-    ? | == style CHAT_CHATML == style CHAT_CHATML_NT { = mk `<|im_start|>assistant` } {}
+    ? | | == style CHAT_CHATML == style CHAT_CHATML_NT == style CHAT_QWEN4 { = mk `<|im_start|>assistant` } {}
     ? == style CHAT_LLAMA3 { = mk `<|start_header_id|>assistant` } {}
     ? == style CHAT_GEMMA { = mk `<start_of_turn>model` } {}
     ? == style CHAT_GEMMA4 { = mk `<|turn>model` } {}
@@ -1117,7 +1290,7 @@ $ `deps/gguf/src/gguf.nu`
 // than the EOS id (a finetune whose eos_token_id was left at the base
 // value). Treat the dialect's terminator as a stop sequence too.
 @ chat_stop_matches i style s piece → b {
-    ? | == style CHAT_CHATML == style CHAT_CHATML_NT { ^ ? >= ( nurl_str_find piece `<|im_end|>` ) 0 T F } {}
+    ? | | == style CHAT_CHATML == style CHAT_CHATML_NT == style CHAT_QWEN4 { ^ ? >= ( nurl_str_find piece `<|im_end|>` ) 0 T F } {}
     ? == style CHAT_LLAMA3 { ^ ? >= ( nurl_str_find piece `<|eot_id|>` ) 0 T F } {}
     ? == style CHAT_LLAMA2 { ^ ? >= ( nurl_str_find piece `</s>` ) 0 T F } {}
     ? == style CHAT_GEMMA { ^ ? >= ( nurl_str_find piece `<end_of_turn>` ) 0 T F } {}

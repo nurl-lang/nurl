@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1] — 2026-12-07
+
+### Changed
+
+- Requires tensor 0.6.8 and grad 0.13.5, the releases built on gpu 0.19 and
+  gpukit 0.13, so one dependency graph holds a single gpu and gpukit.
+  No code changed in this package.
+
 ## [0.3.0] — 2026-10-14
 
 ### Changed

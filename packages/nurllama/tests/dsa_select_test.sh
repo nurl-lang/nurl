@@ -25,7 +25,7 @@ WORK="$(mktemp -d -t nurllama-dsa.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 PASS=0; FAIL=0
 
-for d in gguf safetensor tokenizer gpu http grad nn gpukit tensor hub nurldb; do
+for d in gguf safetensor tokenizer gpu http grad nn gpukit tensor hub nurldb image; do
     [ -e "deps/$d" ] || { mkdir -p deps && ln -s "../../$d" "deps/$d"; }
 done
 

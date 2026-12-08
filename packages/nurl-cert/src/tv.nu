@@ -602,11 +602,13 @@ $ `tv_core.nu`
 
 // D0d: check never-moved call temporaries. Returns empty string if ok, else mismatch message.
 @ __tv_check_temps LlFn f LlMod m TvCtx ctx TvPtrInfo pi inout String treg → String {
+    // (a temporary is protected in the function, so in each of its definitions)
+    : String fkey ( tv_def_of ( string_data . f name ) )
     : i nt ( vec_len [TvProtTemp] . ctx prot_temps )
     : ~ i ti 0
     ~ < ti nt {
         : TvProtTemp pt ( vec_at [TvProtTemp] . ctx prot_temps ti )
-        ? ( string_eq . pt fn_name . f name ) {
+        ? ( string_eq . pt fn_name fkey ) {
             : String c1 ( string_from `@__nurl_fn.` )
             ( string_push_str c1 ( string_data . pt callee ) )
             : String c2 ( string_from `@` )
@@ -1650,7 +1652,7 @@ $ `tv_core.nu`
     // graph is the one certified where it validates; a refusal of it, or
     // no guarded join, leaves the first answer. A function the first walk
     // validates is never copied.
-    ? & | == . r status 2 > ( string_len lax ) 0 ( __td_retry_ok ctx ( string_data . f name ) ) {
+    ? & | == . r status 2 > ( string_len lax ) 0 ( __td_retry_ok ctx ( string_data ( tv_def_of ( string_data . f name ) ) ) ) {
         ?? ( __tv_tail_dup f ) {
             T g → {
                 : ~ String lax2 ( string_new )
@@ -2416,6 +2418,10 @@ $ `tv_core.nu`
 
 @ __tv_check_fn_lax LlFn f LlMod m TvCtx ctx b journal inout String lax_mis → TvFnRes {
     : s fname ( string_data . f name )
+    // (what the core IR says of it is keyed by the function this is a
+    // definition of: a `.ctl` body's or a simd tier's is the function's)
+    : String fkey_s ( tv_def_of fname )
+    : s fkey ( string_data fkey_s )
     : i nb ( vec_len [LlBlock] . f blocks )
     // (a definition has a block at least: none read is no graph to certify)
     ? == nb 0 { ^ ( __tv_res_unsup fname `a definition with no block read` ) } {}
@@ -2443,8 +2449,11 @@ $ `tv_core.nu`
     : ~ b takes_env F
 
     // Static pre-checks (exact parity with tvdrops.py)
+    // (the reader leaves a function unread for a parameter list whose
+    // types it does not read, a Vec block crossing not as nurlc writes one,
+    // or a global named as nurlc never writes one: llvm_ir.nu)
     ? . f unread {
-        ^ ( __tv_res_unsup fname `a parameter list whose types are not read` )
+        ^ ( __tv_res_unsup fname `a parameter list, block crossing or global name not as nurlc writes it` )
     } {}
     : ~ i bi 0
     ~ < bi nb {
@@ -2780,7 +2789,7 @@ $ `tv_core.nu`
     // Borrowed parameters & borrowed-only slots (from D0c `--sums`)
     : ( HashMap String i ) lent_params ( map_new [String i] )
     : ( HashMap String i ) borrowed ( map_new [String i] )
-    : i fn_si ( ll_map_get . ctx sink_of fname )
+    : i fn_si ( ll_map_get . ctx sink_of fkey )
     ? & >= fn_si 0 == ( vec_at [i] . ctx sink_arity fn_si ) np {
         : ( Vec i ) fn_sidxs ( vec_at [( Vec i )] . ctx sink_idxs fn_si )
         : ~ i pi 0
@@ -3285,7 +3294,7 @@ $ `tv_core.nu`
 
     : ( Vec i ) work ( vec_new [i] )
     ( vec_push [i] work 0 )
-    : b has_forget ( ll_map_has . ctx forgets fname )
+    : b has_forget ( ll_map_has . ctx forgets fkey )
     : ( Vec i ) fail_tgt ( vec_new [i] )
     : ( Vec TvAbs ) fail_abs ( vec_new [TvAbs] )
     // (AGORA-1126) a join that failed where the paths' borrowed slots hold
@@ -3554,7 +3563,7 @@ $ `tv_core.nu`
                         : s sl_name ( string_data ( vec_at [String] slot_names si ) )
                         : b is_own | == ( vec_at [i] . abs sk si ) SS_LIVE | == ( vec_at [i] . abs sk si ) SS_MAYBE_F == ( vec_at [i] . abs sk si ) SS_MAYBE_T
                         ? & is_own ! ( vec_at [b] . meta fresh_put si ) {
-                            : String pk ( tv_pair_key fname sl_name )
+                            : String pk ( tv_pair_key fkey sl_name )
                             ? ( ll_map_has . ctx prot_of ( string_data pk ) ) {
                                 ( __tv_soft_prot lax_mis `never-moved binding flag cleared while owning` prot_s prot_b si ( vec_new [i] ) )
                             } {}
@@ -3927,7 +3936,7 @@ $ `tv_core.nu`
                                 // `store i1 false/0, %flag`
                                 : b is_own | == ( vec_at [i] . abs sk si ) SS_LIVE | == ( vec_at [i] . abs sk si ) SS_MAYBE_F == ( vec_at [i] . abs sk si ) SS_MAYBE_T
                                 ? & is_own ! ( vec_at [b] . meta fresh_put si ) {
-                                    : String pk ( tv_pair_key fname sl_name )
+                                    : String pk ( tv_pair_key fkey sl_name )
                                     ? ( ll_map_has . ctx prot_of ( string_data pk ) ) {
                                         ( __tv_soft_prot lax_mis `never-moved binding flag cleared while owning` prot_s prot_b si ( vec_new [i] ) )
                                     } {}
@@ -5159,7 +5168,7 @@ $ `tv_core.nu`
                                                 = pj + pj 1
                                             }
                                         } {}
-                                        ? ( tv_result_lends ctx fname lpi ) {
+                                        ? ( tv_result_lends ctx fkey lpi ) {
                                             : TvOp rlop @ TvOp { OP_READ vs 0 }
                                             ( vec_push [TvOp] ops rlop )
                                             : b _rl ( tv_step_abs abs rlop )
@@ -5202,7 +5211,7 @@ $ `tv_core.nu`
                                                     }
                                                 } {}
                                             } {}
-                                            ? | < mpi 0 ! ( tv_result_lends ctx fname mpi ) {
+                                            ? | < mpi 0 ! ( tv_result_lends ctx fkey mpi ) {
                                                 ^ ( __tv_res_unsup fname `returns a view that may be of a block its summary does not say the result lends` )
                                             } {}
                                             : TvOp mrop @ TvOp { OP_READ mvs 0 }
@@ -5235,7 +5244,7 @@ $ `tv_core.nu`
                         }
                     } {}
                     // (a constant handed back, with no register: lends no block either)
-                    ? & ! ret_lent ( ll_map_has . ctx lend_whole fname ) {
+                    ? & ! ret_lent ( ll_map_has . ctx lend_whole fkey ) {
                         ^ ( __tv_res_unsup fname `returns a value other than a block its summary says the result lends` )
                     } {}
                     // Clean up dead virtual slots before `retOK`

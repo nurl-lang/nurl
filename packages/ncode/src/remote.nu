@@ -28,11 +28,12 @@
 //   ( remote_user s text b web s files )   ( remote_reply s text s think )   ( remote_live s text s think )
 //   ( remote_tokens i context b estimate i prompt i completion i n_ctx i compressed )
 //   ( remote_tool s call s result s output b err )   ( remote_note s text )   ( remote_busy b on )
-//   ( remote_model s model )
+//   ( remote_model s model )   ( remote_mcp s state )
 //   ( rin_next s prompt ( Vec String ) history )  → String  "L…" typed, "E" end of input,
 //                                       "S…" the browser said (text, the files' heads as JSON and
 //                                       what the model gets of them, apart by RS), "A<id> <0|1>"
-//                                       its answer, "N…" a notice
+//                                       its answer, "M…" its MCP dialog's request (JSON:
+//                                       {op, name, server}), "N…" a notice
 //   ( remote_approve s what )           → b      ask both sides
 
 $ `stdlib/core/string.nu`
@@ -71,12 +72,13 @@ $ `stdlib/ext/json.nu`
     b close_due  // stopped here, but the server was not told: /remote off tries again
     i down_ms  // when an outage was last said (now_ms)
     i taken  // the last browser message (its seq) the main thread took
+    String mcp  // the MCP servers as the browser's dialog shows them (JSON; "": not said yet)
 }
 
 @ __rs0 → ( Locked RemState ) {
     ^ ( locked_new [RemState] @ RemState {
         F 0 ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( vec_new [String] ) ( string_new ) ( string_new )
-        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0 0
+        F 0 ( string_new ) F F ( string_new ) F 0 F ( string_new ) F 0 0 ( string_new )
     } )
 }
 
@@ -243,6 +245,37 @@ $ `stdlib/ext/json.nu`
     ( string_push_int t id )
     ( string_push_str t tail )
     ^ t
+}
+
+// A file the browser sent with a message (its upload id `fid`), fetched
+// from the server with the session's secret: its bytes, or why not.
+@ remote_file i fid → !( Vec u ) String {
+    : RemState st ( locked_take [RemState] g_rs )
+    : String url ( __rem_url . st url ( string_data ( __rem_sid . st id `/files/` ) ) )
+    : String key ( string_clone . st key )
+    : String secret ( string_clone . st secret )
+    ( locked_restore [RemState] g_rs st )
+    ( string_push_int url fid )
+    : String h ( string_with_cap 160 )
+    ? > ( string_len key ) 0 {
+        ( string_push_str h `Authorization: Bearer ` )
+        ( string_push_str h ( string_data key ) )
+        ( string_push_str h `\r\n` )
+    } {}
+    ( string_push_str h `X-Remote-Secret: ` )
+    ( string_push_str h ( string_data secret ) )
+    ( string_push_str h `\r\n` )
+    : HttpOptions opt @ HttpOptions { 60000 10000 0 0 1 `` }
+    ?? ( http_request_with_opts `GET` ( string_data url ) `` ( string_data h ) opt ) {
+        T r → {
+            : i code ( http_status r )
+            ? == code 200 { ^ @ !( Vec u ) String { T ( http_body_bytes r ) } } {}
+            : String m ( string_from `HTTP ` )
+            ( string_push_int m code )
+            ^ @ !( Vec u ) String { F m }
+        }
+        F e → { ^ @ !( Vec u ) String { F ( string_from ( http_err_name e ) ) } }
+    }
 }
 
 // ── Start, stop ─────────────────────────────────────────────────────
@@ -570,6 +603,15 @@ $ `stdlib/ext/json.nu`
     ( locked_restore [RemState] g_rs st )
 }
 
+// The MCP servers as they are now (a JSON object's text: main.nu's
+// __mcp_state), for the browser's MCP dialog.
+@ remote_mcp s state → v {
+    : ~ RemState st ( locked_take [RemState] g_rs )
+    = . st mcp ( string_from state )
+    = . st dirty T
+    ( locked_restore [RemState] g_rs st )
+}
+
 // ── The threads ─────────────────────────────────────────────────────
 
 // The push request for `st`: its unsent events and its state now.
@@ -591,6 +633,9 @@ $ `stdlib/ext/json.nu`
     : b _5 ( json_obj_set o `model` ( json_str_lit ( string_data . st model ) ) )
     ? > ( string_len . st tokens ) 0 {
         ?? ( json_parse ( string_data . st tokens ) ) { T t → { : b _9 ( json_obj_set o `tokens` t ) } F _ → {} }
+    } {}
+    ? > ( string_len . st mcp ) 0 {
+        ?? ( json_parse ( string_data . st mcp ) ) { T t → { : b _10 ( json_obj_set o `mcp` t ) } F _ → {} }
     } {}
     ? > . st ask_id 0 {
         : Json a ( json_obj_new )
@@ -825,9 +870,22 @@ $ `stdlib/ext/json.nu`
         ( string_push_char o 30 )
         ?? ( json_obj_get m `files` ) { T v → { ( string_push_str o ( string_data ( json_stringify v ) ) ) } F → {} }
         ( string_push_char o 30 )
-        ?? ( json_obj_get m `context` ) { T v → { ( string_push_str o ( json_str_data v ) ) } F → {} }
+        // (the context without the images when the server sent one: they
+        // are fetched and sent to the model as images, main.nu: __img_remote)
+        ?? ( json_obj_get m `context_images` ) {
+            T v → { ( string_push_str o ( json_str_data v ) ) }
+            F → { ?? ( json_obj_get m `context` ) { T v → { ( string_push_str o ( json_str_data v ) ) } F → {} } }
+        }
         ( string_push_char o 30 )
         ( string_push_int o seq )
+        : b _s ( chan_send [String] g_rin o )
+        ^
+    } {}
+    // (the MCP dialog's request: main.nu's __mcp_remote)
+    ? != 0 ( nurl_str_eq t `mcp` ) {
+        : String o ( __rem_tag gen )
+        ( string_push_str o `M` )
+        ( string_push_str o ( string_data ( json_stringify m ) ) )
         : b _s ( chan_send [String] g_rin o )
         ^
     } {}

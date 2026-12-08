@@ -116,11 +116,11 @@ unsafe @ gk_hbuf_of GkBuf b i boff i n b bf → GkHBuf {
 @ gk_hbuf_upload_bytes GpuKit kit GkHBuf h ( Slice u ) src → b {
     ? ( gk_hbuf_ok h ) {} { ^ F }
     ? < ( slice_len [u] src ) * . h n 2 { ^ F } {}
-    ^ ( __gk_hupload_view h src )
+    ^ ( __gk_hupload_view kit h src )
 }
 
-unsafe @ __gk_hupload_view GkHBuf h ( Slice u ) src → b {
-    ^ == ( gpu_upload ( gpu_buffer_view . h dptr * . h n 2 ) ( slice_data [u] src ) ) 0
+unsafe @ __gk_hupload_view GpuKit kit GkHBuf h ( Slice u ) src → b {
+    ^ == ( gpu_upload ( gpu_buffer_view ( _gk_hbuf_gpu h kit ) . h dptr * . h n 2 ) ( slice_data [u] src ) ) 0
 }
 
 // ── byte buffers (GkBBuf) ───────────────────────────────────────────
@@ -158,11 +158,11 @@ unsafe @ gk_bbuf_of GkBuf b i boff i n → GkBBuf {
 @ gk_bbuf_upload_bytes GpuKit kit GkBBuf q ( Slice u ) src → b {
     ? ( gk_bbuf_ok q ) {} { ^ F }
     ? != ( slice_len [u] src ) . q n { ^ F } {}
-    ^ ( __gk_bupload_view q src )
+    ^ ( __gk_bupload_view kit q src )
 }
 
-unsafe @ __gk_bupload_view GkBBuf q ( Slice u ) src → b {
-    ^ == ( gpu_upload ( gpu_buffer_view . q dptr . q n ) ( slice_data [u] src ) ) 0
+unsafe @ __gk_bupload_view GpuKit kit GkBBuf q ( Slice u ) src → b {
+    ^ == ( gpu_upload ( gpu_buffer_view ( _gk_bbuf_gpu q kit ) . q dptr . q n ) ( slice_data [u] src ) ) 0
 }
 
 // A buffer over device memory something else owns (another package's
@@ -266,8 +266,19 @@ unsafe @ __gk_owned_buf GpuKit h i dptr i n i dtype → GkBuf {
 // Let go of `b` now rather than at the end of its owner's scope.
 @ gk_dbuf_free sink GkBuf b → v {}
 
+// The kit a buffer's block came from (the one _gk_mem_gpu names its device
+// by), or `kit` for a buffer over memory of no block (a gk_buf_wrap).
+@ __gk_mem_kit ? GkMem m GpuKit kit → GpuKit {
+    ?? m {
+        T x → { ^ ( GpuKit_share . ( arc_get [GkMemImpl] . x a ) kit ) }
+        F → { ^ ( GpuKit_share kit ) }
+    }
+}
+
 // An f32 buffer `b` filled from (`up`) or read into an f64 Vec through a
-// staging f64 buffer and one cast kernel. F when the staging buffer or the
+// staging f64 buffer and one cast kernel. `kit` must be the buffer's own
+// (__gk_mem_kit): the staging buffer is allocated through it, and a
+// checked launch refuses a buffer of another device than its kit's. F when the staging buffer or the
 // kernel is not to be had (the caller takes the host path).
 @ __gk_f32_dev GpuKit kit GkBuf b ( Vec f ) host b up → b {
     : i n . b n
@@ -296,7 +307,7 @@ unsafe @ gk_dbuf_upload GpuKit kit GkBuf b ( Vec f ) src → b {
     ? ( gk_buf_ok b ) {} { ^ F }
     : i n . b n
     : i m ( vec_len [f] src )
-    : GpuBuffer gb ( gpu_buffer_view . b dptr * n ( _gk_esz . b dtype ) )
+    : GpuBuffer gb ( gpu_buffer_view ( _gk_buf_gpu b kit ) . b dptr * n ( _gk_esz . b dtype ) )
     ? & == . b dtype GK_F64 >= m n {
         ^ == ( gpu_upload gb # *u ( vec_data [f] src ) ) 0
     } {}
@@ -304,8 +315,12 @@ unsafe @ gk_dbuf_upload GpuKit kit GkBuf b ( Vec f ) src → b {
     // buffer and one cast kernel on the device. The host loop below makes
     // one foreign call per element — minutes for a model's weights. (Under
     // 4096 elements the launch costs more than the loop.)
-    ? & & & == . b dtype GK_F32 >= m n >= n 4096 ! ( _gk_census kit ) {
-        ? ( __gk_f32_dev kit b src T ) { ^ T } {}
+    // (staged and cast on the buffer's own device, whatever kit it came
+    // through: another device's kit would stage on its device, and its
+    // checked launch would refuse `b`, leaving the host loop)
+    : GpuKit bk ( __gk_mem_kit . b mem kit )
+    ? & & & == . b dtype GK_F32 >= m n >= n 4096 ! ( _gk_census bk ) {
+        ? ( __gk_f32_dev bk b src T ) { ^ T } {}
     } {}
     // stage-convert on the host, then one upload
     : GpuHost stage ( gpu_host_alloc * n ( _gk_esz . b dtype ) )
@@ -328,13 +343,15 @@ unsafe @ gk_dbuf_download GpuKit kit GkBuf b ( Vec f ) dst → b {
     ? ( gk_buf_ok b ) {} { ^ F }
     : i n . b n
     ? >= ( vec_len [f] dst ) n {} { ^ F }
-    : GpuBuffer gb ( gpu_buffer_view . b dptr * n ( _gk_esz . b dtype ) )
+    : GpuBuffer gb ( gpu_buffer_view ( _gk_buf_gpu b kit ) . b dptr * n ( _gk_esz . b dtype ) )
     ? == . b dtype GK_F64 {
         ^ == ( gpu_download # *u ( vec_data [f] dst ) gb ) 0
     } {}
     // f32: cast to f64 on the device, then one memcpy (see gk_dbuf_upload).
-    ? & & == . b dtype GK_F32 >= n 4096 ! ( _gk_census kit ) {
-        ? ( __gk_f32_dev kit b dst F ) { ^ T } {}
+    // (on the buffer's own device, as gk_dbuf_upload)
+    : GpuKit bk ( __gk_mem_kit . b mem kit )
+    ? & & == . b dtype GK_F32 >= n 4096 ! ( _gk_census bk ) {
+        ? ( __gk_f32_dev bk b dst F ) { ^ T } {}
     } {}
     : GpuHost stage ( gpu_host_alloc * n ( _gk_esz . b dtype ) )
     : *u sp ( gpu_host_ptr stage )
@@ -366,7 +383,7 @@ unsafe @ gk_dbuf_download GpuKit kit GkBuf b ( Vec f ) dst → b {
 // that has them as a checked view uploads with gk_dbuf_upload_bytes.
 raw @ gk_dbuf_upload_raw GpuKit kit GkBuf b * u src → b {
     ? & ( gk_buf_ok b ) != # i src 0 {} { ^ F }
-    ^ == ( gpu_upload ( gpu_buffer_view . b dptr * . b n ( _gk_esz . b dtype ) ) src ) 0
+    ^ == ( gpu_upload ( gpu_buffer_view ( _gk_buf_gpu b kit ) . b dptr * . b n ( _gk_esz . b dtype ) ) src ) 0
 }
 
 // The same from a checked view of the bytes (a tensor's bytes in a mapped
@@ -375,14 +392,15 @@ raw @ gk_dbuf_upload_raw GpuKit kit GkBuf b * u src → b {
 @ gk_dbuf_upload_bytes GpuKit kit GkBuf b ( Slice u ) src → b {
     ? ( gk_buf_ok b ) {} { ^ F }
     ? < ( slice_len [u] src ) * . b n ( _gk_esz . b dtype ) { ^ F } {}
-    ^ ( __gk_upload_view b src )
+    ^ ( __gk_upload_view kit b src )
 }
 
 // Many uploads as ONE batch: srcs[k] into dsts[k], each a checked view
 // holding exactly its buffer's bytes. On CUDA the batch streams through a
 // pinned double buffer, so a model's hundreds of tensors cost one pass
 // instead of a synchronous copy each. F, with nothing sent, when the
-// lengths differ, a buffer is none or a source is not its buffer's size.
+// lengths differ, a buffer is none, a source is not its buffer's size or a
+// buffer lives on another device than the kit's.
 // `release` gives the staging pair (128 MB of page-locked host memory)
 // back afterwards — for a one-off load; a caller sending batch after
 // batch keeps it.
@@ -405,6 +423,7 @@ unsafe @ gk_upload_batch GpuKit kit ( Vec GkBuf ) dsts ( Vec ( Slice u ) ) srcs 
         : GkBuf d ( vec_at [GkBuf] dsts k )
         : ( Slice u ) sv ( vec_at [( Slice u )] srcs k )
         ? & ( gk_buf_ok d ) == ( slice_len [u] sv ) ( _gk_p2 . d n ( _gk_esz . d dtype ) ) {} { ^ F }
+        ? == . ( _gk_buf_gpu d kit ) ctx . ( gk_gpu kit ) ctx {} { ^ F }
         ( vec_push [GpuCopy] q @ GpuCopy { . d dptr # i ( slice_data [u] sv ) ( slice_len [u] sv ) } )
         = k + k 1
     }
@@ -413,18 +432,19 @@ unsafe @ gk_upload_batch GpuKit kit ( Vec GkBuf ) dsts ( Vec ( Slice u ) ) srcs 
         : GkHBuf d ( vec_at [GkHBuf] hdsts k )
         : ( Slice u ) sv ( vec_at [( Slice u )] hsrcs k )
         ? & ( gk_hbuf_ok d ) == ( slice_len [u] sv ) ( _gk_p2 . d n 2 ) {} { ^ F }
+        ? == . ( _gk_hbuf_gpu d kit ) ctx . ( gk_gpu kit ) ctx {} { ^ F }
         ( vec_push [GpuCopy] q @ GpuCopy { . d dptr # i ( slice_data [u] sv ) ( slice_len [u] sv ) } )
         = k + k 1
     }
     ? ( _gk_census kit ) { ^ T } {}
-    : b ok == ( gpu_upload_batch q ) 0
+    : b ok == ( gpu_upload_batch ( gk_gpu kit ) q ) 0
     ? release { ( gpu_staging_free ) } {}
     ^ ok
 }
 
 // (`src` holds the buffer's bytes: checked by the caller above.)
-unsafe @ __gk_upload_view GkBuf b ( Slice u ) src → b {
-    ^ == ( gpu_upload ( gpu_buffer_view . b dptr * . b n ( _gk_esz . b dtype ) ) ( slice_data [u] src ) ) 0
+unsafe @ __gk_upload_view GpuKit kit GkBuf b ( Slice u ) src → b {
+    ^ == ( gpu_upload ( gpu_buffer_view ( _gk_buf_gpu b kit ) . b dptr * . b n ( _gk_esz . b dtype ) ) ( slice_data [u] src ) ) 0
 }
 
 // Device → a checked view of host bytes: F unless `dst` has room for the
@@ -432,12 +452,12 @@ unsafe @ __gk_upload_view GkBuf b ( Slice u ) src → b {
 @ gk_dbuf_download_bytes GpuKit kit GkBuf b ( Slice u ) dst → b {
     ? ( gk_buf_ok b ) {} { ^ F }
     ? < ( slice_len [u] dst ) * . b n ( _gk_esz . b dtype ) { ^ F } {}
-    ^ ( __gk_download_view b dst )
+    ^ ( __gk_download_view kit b dst )
 }
 
 // (`dst` has room for the buffer's bytes: checked by the caller above.)
-unsafe @ __gk_download_view GkBuf b ( Slice u ) dst → b {
-    ^ == ( gpu_download ( slice_data [u] dst ) ( gpu_buffer_view . b dptr * . b n ( _gk_esz . b dtype ) ) ) 0
+unsafe @ __gk_download_view GpuKit kit GkBuf b ( Slice u ) dst → b {
+    ^ == ( gpu_download ( slice_data [u] dst ) ( gpu_buffer_view ( _gk_buf_gpu b kit ) . b dptr * . b n ( _gk_esz . b dtype ) ) ) 0
 }
 
 // Device → page-locked host memory (a GpuHost from gpu_host_alloc): all of
@@ -447,25 +467,28 @@ unsafe @ __gk_download_view GkBuf b ( Slice u ) dst → b {
     ? ( gk_buf_ok b ) {} { ^ F }
     : i bytes ( _gk_p2 . b n ( _gk_esz . b dtype ) )
     ? | < bytes 1 > bytes ( gpu_host_bytes h ) { ^ F } {}
-    ^ ( __gk_download_host b h bytes )
+    ^ ( __gk_download_host kit b h bytes )
 }
 
 // (`h` holds at least `bytes`, the buffer's own size: checked above.)
-unsafe @ __gk_download_host GkBuf b GpuHost h i bytes → b {
-    ^ == ( gpu_download ( gpu_host_ptr h ) ( gpu_buffer_view . b dptr bytes ) ) 0
+unsafe @ __gk_download_host GpuKit kit GkBuf b GpuHost h i bytes → b {
+    ^ == ( gpu_download ( gpu_host_ptr h ) ( gpu_buffer_view ( _gk_buf_gpu b kit ) . b dptr bytes ) ) 0
 }
 
 // Device → device: all of `src` into the front of `dst`. F unless both are
-// there, share a dtype and `dst` holds at least src.n elements.
+// there, share a dtype and `dst` holds at least src.n elements. The two may
+// live on two devices: the copy is then peer to peer, ordered after all work
+// already submitted on either device and before any submitted after it.
 @ gk_dbuf_copy GpuKit kit GkBuf dst GkBuf src → b {
     ? & ( gk_buf_ok dst ) ( gk_buf_ok src ) {} { ^ F }
     ? | != . dst dtype . src dtype < . dst n . src n { ^ F } {}
-    ^ ( __gk_copy_in dst src )
+    ^ ( __gk_copy_in kit dst src )
 }
 
 // (Both live, one dtype, `dst` large enough: checked by the caller above.)
-unsafe @ __gk_copy_in GkBuf dst GkBuf src → b {
-    ^ == ( gpu_dtod ( gpu_buffer_view . dst dptr * . src n ( _gk_esz . src dtype ) ) . src dptr ) 0
+unsafe @ __gk_copy_in GpuKit kit GkBuf dst GkBuf src → b {
+    : i nb * . src n ( _gk_esz . src dtype )
+    ^ == ( gpu_dtod ( gpu_buffer_view ( _gk_buf_gpu dst kit ) . dst dptr nb ) ( gpu_buffer_view ( _gk_buf_gpu src kit ) . src dptr nb ) ) 0
 }
 
 // Exact i64 host view (GK_I64 buffers only — index tensors must never make
@@ -474,7 +497,7 @@ unsafe @ gk_dbuf_upload_i GpuKit kit GkBuf b ( Vec i ) src → b {
     ? & ( gk_buf_ok b ) == . b dtype GK_I64 {} { ^ F }
     : i n . b n
     : i m ( vec_len [i] src )
-    : GpuBuffer gb ( gpu_buffer_view . b dptr * n 8 )
+    : GpuBuffer gb ( gpu_buffer_view ( _gk_buf_gpu b kit ) . b dptr * n 8 )
     ? >= m n { ^ == ( gpu_upload gb # *u ( vec_data [i] src ) ) 0 } {}
     : GpuHost stage ( gpu_host_alloc * n 8 )
     : *u sp ( gpu_host_ptr stage )
@@ -491,7 +514,7 @@ unsafe @ gk_dbuf_download_i GpuKit kit GkBuf b ( Vec i ) dst → b {
     ? & ( gk_buf_ok b ) == . b dtype GK_I64 {} { ^ F }
     : i n . b n
     ? >= ( vec_len [i] dst ) n {} { ^ F }
-    ^ == ( gpu_download # *u ( vec_data [i] dst ) ( gpu_buffer_view . b dptr * n 8 ) ) 0
+    ^ == ( gpu_download # *u ( vec_data [i] dst ) ( gpu_buffer_view ( _gk_buf_gpu b kit ) . b dptr * n 8 ) ) 0
 }
 
 // ── Raw device launch (no marshalling) ────────────────────────────────

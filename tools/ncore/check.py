@@ -845,24 +845,30 @@ class FnCheck:
             lid = lid + (("ix",) + tuple(ix),)
             self.loan_ix[lid] = tuple(ix)
         self.add_deep(lid, dt)
-        if lid in st.dead:
-            # made again at the same site in a later round of a loop: whatever
-            # still holds the old one keeps a dead loan; the new one is live
-            stale = ("stale", lid)
-            sw = lambda l: stale if l == lid else l
-            for vid, av in list(st.vals.items()):
-                if lid in av.loans or lid in hloans(av.held):
-                    st.vals[vid] = AV(av.own, {sw(l) for l in av.loans}, av.alias,
-                                      {(p, sw(l)) for p, l in av.held})
-            st.dead = (st.dead - {lid}) | {stale}
-            self.loans[stale] = (place, kind)
-            self.add_deep(stale, self.deep.get(lid, frozenset()))
-            if ix is not None:
-                self.loan_ix[stale] = tuple(ix)
-            # (with no record, the stand-in's earlier one is cleared)
-            self.end_set(stale, self.ended.get(lid))
         self.loans[lid] = (place, kind)
+        if lid in st.dead:
+            # made again at the same site in a later round of a loop
+            self.revive(st, lid)
         return lid
+
+    def revive(self, st, lid):
+        """Loan `lid`, ended, live again: made anew in a later round of a
+        loop, or taken over by a loan's holders (swap_loan). Whatever still
+        holds the old one holds a dead stand-in instead, ended where `lid`
+        did. A holder never takes an ended loan as a live one."""
+        stale = ("stale", lid)
+        sw = lambda l: stale if l == lid else l
+        for vid, av in list(st.vals.items()):
+            if lid in av.loans or lid in hloans(av.held):
+                st.vals[vid] = AV(av.own, {sw(l) for l in av.loans}, av.alias,
+                                  {(p, sw(l)) for p, l in av.held}, call=av.call)
+        st.dead = (st.dead - {lid}) | {stale}
+        self.loans[stale] = self.loans[lid]
+        self.add_deep(stale, self.deep.get(lid, frozenset()))
+        if lid in self.loan_ix:
+            self.loan_ix[stale] = self.loan_ix[lid]
+        # (with no record, the stand-in's earlier one is cleared)
+        self.end_set(stale, self.ended.get(lid))
 
     def end_set(self, l, rec):
         """Loan `l` ended where and why `rec` says (None: no record), the
@@ -1148,7 +1154,11 @@ class FnCheck:
                   {(hp, self.twin(l) if l in cands else l) for hp, l in av.held}, av.call)
 
     def swap_loan(self, st, l, l2):
-        """Every value that is loan `l` or holds it is or holds `l2` instead."""
+        """Every value that is loan `l` or holds it is or holds `l2` instead,
+        `l2` live: one that ended - made under the same key in an earlier
+        round of a loop, and ended there - is made live again first."""
+        if l2 in st.dead:
+            self.revive(st, l2)
         sw = lambda x: l2 if x == l else x
         for v, av in list(st.vals.items()):
             if l in av.loans or l in hloans(av.held):
@@ -1516,6 +1526,9 @@ class FnCheck:
         if self.loan_ix and eff in ("realloc", "permute"):
             self.ix_shift(st, vid, path, eff, eix, line)
         # what the place held is gone with what the effect released
+        # (read again: swap_loan and revive above may have given the place's
+        # own holdings new loan ids, which the value read before them lacks)
+        av = st.vals.get(vid, av)
         if eff in ("drop", "replace", "take") and av.held and not weak:
             keep = set()
             for hp, l in av.held:
@@ -2319,6 +2332,18 @@ class FnCheck:
     # -- calls -----------------------------------------------------------------
     def summary(self, name):
         if name in self.summ:
+            # (a library function with no raw memory is checked as the
+            # program's own (AGORA-1114), but one whose summary is declared
+            # answers its callers by that declaration, as nurlc's engine
+            # does (g_fc_decl): the declaration says what the walk of its
+            # body cannot - what a `vec_at` lends of the elements' buffers)
+            f = getattr(self.prog, "fn_file", {}).get(name)
+            if f is not None and (f.startswith("stdlib/") or "/stdlib/" in f):
+                if PRIMS.get(name) is not None:
+                    return PRIMS[name]
+                tmpl = getattr(self.prog, "fn_tmpl", {}).get(name)
+                if tmpl and PRIMS.get(tmpl) is not None:
+                    return PRIMS[tmpl]
             return self.summ[name]
         derived = getattr(self.prog, "derived", None)
         if derived is not None and DERIVE_FIRST and derived(name) is not None:
@@ -5818,8 +5843,13 @@ class FnCheck:
                 if dest_vid is not None:
                     sub = self.rebase_self(sub, op[1], tag, dest_vid)
                 # (…of a call's temporary that is its own on some calls and a
-                # lend on the others: the payload is that lend there, #679)
-                return self.lent_part(AV("O", av.loans, (), sub, av.call and bool(av.loans)))
+                # lend on the others: the payload is that lend there, #679 -
+                # a second name of the payload of what the call lent, so what
+                # is done through it is done there too)
+                tv = st.vals.get(op[1])
+                palias = frozenset(q if self.pay_wrapped(q, pty, op) else (q[0], (q[1] + (tag,))[:PATH_MAX])
+                                   for q in (tv.alias if tv is not None else ()))
+                return self.lent_part(AV("O", av.loans, palias, sub, av.call and bool(av.loans)))
             if pty is not None and not self.T.owning(pty) and not self.T.view_capable(pty):
                 # (a payload with no room for a view or a handle - an error
                 # code and an offset - borrows nothing, whatever its option
@@ -5842,17 +5872,7 @@ class FnCheck:
                 return NONE
             loans, alias = set(av.loans), set()
             for a in av.alias:
-                aty = self.ty_of_place(a)
-                wrapped = (aty is not None and aty[0] not in ("opt", "res")
-                           and not (aty[0] == "named" and aty[1] in self.prog.enums))
-                # (an option a callee made around a lend of an element -
-                # `vec_get` - is no place of its own: its payload is the
-                # element. So is one around a lend of a place whose type is
-                # the payload's - an enum of the program's too: `json_get`
-                # lends `?Json` around an element `Json`)
-                if (not wrapped and aty is not None and pty is not None and aty == pty
-                        and aty != self.fn.vars[op[1]].ty):
-                    wrapped = True
+                wrapped = self.pay_wrapped(a, pty, op)
                 pl = a if wrapped else (a[0], (a[1] + (tag,))[:PATH_MAX])
                 if wrapped:
                     # (…and what the element holds is what the payload
@@ -5874,6 +5894,20 @@ class FnCheck:
                 self.slot_vars.add(dest_vid)
             return AV("L", loans, alias, sub, lent_by_fn or shared)
         raise CheckError(f"rvalue {k}")
+
+    def pay_wrapped(self, a, pty, op):
+        """Is `a`, a place the matched value `op` lends, the payload itself?
+        An option a callee made around a lend of an element - `vec_get` - is
+        no place of its own: its payload is the element. So is one around a
+        lend of a place whose type is the payload's `pty` - an enum of the
+        program's too: `json_get` lends `?Json` around an element `Json`
+        (nurlc's pay_wrapped)."""
+        aty = self.ty_of_place(a)
+        if aty is None:
+            return False
+        if aty[0] not in ("opt", "res") and not (aty[0] == "named" and aty[1] in self.prog.enums):
+            return True
+        return pty is not None and aty == pty and aty != self.fn.vars[op[1]].ty
 
     def agg_paths(self, ty, variant, n):
         if variant is not None:
@@ -6812,7 +6846,9 @@ class FnCheck:
                 cur = st.vals.get(op[1])
                 mty = self.fn.vars[op[1]].ty
                 if cur is not None and cur.own == "L" and mty is not None and mty[0] not in VIEW_TYPES:
-                    st.vals[op[1]] = AV("O", cur.loans, frozenset(), cur.held)
+                    # (…keeping what it names: a change through the payload is
+                    # one to what the call may lend)
+                    st.vals[op[1]] = AV("O", cur.loans, cur.alias, cur.held)
             out = State(bottom=True)
             for vname, body in arms:
                 out = join(out, self.run_arm(st.copy(), body), self)
@@ -6986,6 +7022,10 @@ class FnCheck:
                     # (a value of its own that holds something: an option's
                     # `None` hands no storage over, nor does a binding that
                     # was only ever given one)
+                    self.ret_fresh = True
+                if op[0] == "v" and not op[2] and op[1] in self.call_mixed:
+                    # (…and a call's result that is the caller's own on some
+                    # calls, handed back as it is: so is this function's)
                     self.ret_fresh = True
                 # (…and what the frame's destructors change as it is left: a
                 # `% Drop` of a local that clears a shared payload the
@@ -7443,6 +7483,11 @@ def check_program(prog, max_rounds=40):
             # { ^ a }`; a part of it, a view into it, stays a lend)
             if (not path and k < len(fn.modes) and fn.modes[k] == "sink" and ty is not None
                     and ty[0] != "closure" and (kind == "handle" or (kind == "view" and ty[0] in VIEW_TYPES))):
+                return True
+            # (…or what a `sink` parameter holds, handed on whole - the raw
+            # string a `sink ?s` holds: none of the parameter's own storage)
+            if (not path and k < len(fn.modes) and fn.modes[k] == "sink" and ty is not None
+                    and kind == "held"):
                 return True
             return (not path and kind == "handle" and k < len(fn.modes) and fn.modes[k] != "sink"
                     and ty is not None and ty[0] not in VIEW_TYPES and ty[0] != "closure")

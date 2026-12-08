@@ -1,0 +1,21 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+var eq=T
+var lt=F
+fld eq=T
+fld ne=F
+fld lt=F
+fld gt=F
+fld var eq=T
+var fld eq=T
+nest eq=T
+nest lt=F
+fld shr=15
+nest shr=-1
+fld shr u8=31
+fld div=1
+fld add=254
+fld and=255
+fld or=255

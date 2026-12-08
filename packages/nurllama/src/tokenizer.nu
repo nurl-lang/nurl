@@ -94,6 +94,22 @@ $ `deps/tokenizer/src/tokenizer.nu`
             F → {}
         }
     } {}
+    // A control token decodes to nothing — but Qwen4's reasoning and call
+    // tags are control tokens (`special` in its tokenizer.json), and a
+    // reply's </think> and <tool_call> must reach the text the reasoning
+    // split and the call parser read (llama.cpp's server keeps them as its
+    // template's preserved tokens). Typed user-defined instead, each still
+    // encodes as its one token and decodes as its text.
+    : ~ i pk 0
+    ~ < pk ( vec_len [i] types ) {
+        ? == ( vec_at [i] types pk ) TT_CONTROL {
+            : s pt ( string_data ( vec_at [String] pieces pk ) )
+            ? | | | ( nurl_str_eq pt `<think>` ) ( nurl_str_eq pt `</think>` ) ( nurl_str_eq pt `<tool_call>` ) ( nurl_str_eq pt `</tool_call>` ) {
+                : b _ok ( vec_set [i] types pk TT_USER )
+            } {}
+        } {}
+        = pk + pk 1
+    }
 
     : ( Vec String ) merges ( vec_new [String] )
     ? == mode TOK_BPE {
@@ -126,8 +142,13 @@ $ `deps/tokenizer/src/tokenizer.nu`
     // against HF tokenizers by tests/bailing_tok_test.sh.
     : b pre_q2 | != 0 ( nurl_str_eq pre `qwen2` ) != 0 ( nurl_str_eq pre `bailingmoe2` )
     // qwen35 (Qwen3.5, Qwen3.8) is qwen2's split with combining marks in the
-    // word class: `[\p{L}\p{M}]+` where qwen2 reads `\p{L}+`.
+    // word class: `[\p{L}\p{M}]+` where qwen2 reads `\p{L}+`. Qwen4 ships the
+    // same vocabulary and the same split (its tokenizer-compat/tokenizer.json
+    // states the regex character for character), named `qwen4` — and its
+    // BPE has ignore_merges, which Qwen3.5's does not: a pre-token that is
+    // a whole piece is that piece (`anjutnya` one id, not three)
     : b pre_q35 != 0 ( nurl_str_eq pre `qwen35` )
+    : b pre_q4 != 0 ( nurl_str_eq pre `qwen4` )
     // llama3's split (llama.cpp `llama-bpe`), which GLM-4.x / 5.x share
     // (`glm4`, `glm5`): qwen2's with digits in threes, and whole-piece
     // pre-tokens taken as they are (ignore_merges) — what llama.cpp reads
@@ -138,7 +159,7 @@ $ `deps/tokenizer/src/tokenizer.nu`
     // the file says — the model was trained so)
     : TokSpec spec @ TokSpec {
         mode
-        ? g4 PRE_GEMMA4 ? pre_glm PRE_LLAMA3 ? pre_q35 PRE_QWEN35 ? pre_q2 PRE_QWEN2 PRE_DEFAULT
+        ? g4 PRE_GEMMA4 ? pre_glm PRE_LLAMA3 ? pre_q4 PRE_QWEN4 ? pre_q35 PRE_QWEN35 ? pre_q2 PRE_QWEN2 PRE_DEFAULT
         ( gguf_kv_int_or g `tokenizer.ggml.bos_token_id` -1 )
         ( gguf_kv_int_or g `tokenizer.ggml.eos_token_id` -1 )
         ( gguf_kv_int_or g `tokenizer.ggml.unknown_token_id` -1 )

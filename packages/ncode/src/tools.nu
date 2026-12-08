@@ -117,7 +117,7 @@ $ `remote.nu`
     ( __prop p1 `path` `string` `File to read.` )
     ( __prop p1 `offset` `integer` `First line to show, counted from 1 (default 1).` )
     ( __prop p1 `limit` `integer` `How many lines to show (default 2000).` )
-    ( vec_push [Json] out ( openai_tool `read_file` `Read a text file. Lines come numbered; read a large file in windows with offset and limit.` ( __schema p1 ( __req1 `path` ) ) ) )
+    ( vec_push [Json] out ( openai_tool `read_file` `Read a text file. Lines come numbered; read a large file in windows with offset and limit. A PNG or JPEG image is shown to you as an image.` ( __schema p1 ( __req1 `path` ) ) ) )
 
     : Json p2 ( json_obj_new )
     ( __prop p2 `path` `string` `File to write; missing parent directories are created.` )

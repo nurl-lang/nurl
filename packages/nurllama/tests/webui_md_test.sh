@@ -9,11 +9,18 @@
 #    headings h1–h6 (and setext), emphasis (bold, italic, both, strike;
 #    snake_case left alone), code spans and fenced blocks (with a copy
 #    button, the language named, an unclosed fence while streaming),
+#    svg blocks (a finished one an image of a data: URL — never markup,
+#    a quote in it escaped — one still streaming in code; an xml/html
+#    block that is an <svg> too),
 #    mermaid blocks (a finished one is a diagram to draw, one still
 #    streaming in is code), GFM tables (alignment, a | inside a code span), nested and ordered
 #    lists, task lists, block quotes, rules, links (inline, <auto>, bare)
 #    — and what must NOT render: javascript: links, raw HTML, a quote
 #    breaking out of an attribute.
+#    Beside the markdown: which stream frames end a reply (a failed tool
+#    call's result does not), and which MCP dialog an answer may still
+#    change (the one it was asked from: not after it closed, nor once it
+#    is opened again or for another session).
 #
 #  Run from the package dir:  ./tests/webui_md_test.sh
 # ============================================================
@@ -31,11 +38,22 @@ js = s[a + 8:s.index("</script>", a)]
 head = js[:js.index("function g(id)")]
 esc = js[js.index("function esc(s)"):js.index("function human(n)")]
 md = js[js.index("// ── markdown"):js.index("// ── clipboard")]
-open(sys.argv[2], "w", encoding="utf-8").write(head + esc + md + "\nmodule.exports = { md: md };\n")
+a = js.index("function streamErr(f)")
+serr = js[a:js.index("\n", a)]
+# the dialog's state, with a stand-in for the page's one element it reads
+mcp = js[js.index("var mcpSeq = 0;"):js.index("// (a command line's words")]
+mcp += js[js.index("function closeMcp()"):js.index("async function addMcp()")]
+dom = ("var remCur = null, shown = false;\n"
+       "function g(id) { return { classList: { contains: function () { return shown; }, add: function () { shown = true; }, remove: function () { shown = false; } } }; }\n")
+mcpmod = ("var mcpT = (function () {\n" + dom + mcp +
+          "\nreturn { at: mcpAt, still: mcpStill, close: closeMcp,"
+          " open: function (rem) { remCur = rem; ++mcpSeq; shown = true; }, view: function (rem) { remCur = rem; } };\n})();\n")
+open(sys.argv[2], "w", encoding="utf-8").write(head + esc + md + serr + "\n" + mcpmod +
+    "\nmodule.exports = { md: md, mergeDraft: mergeDraft, streamErr: streamErr, mcp: mcpT };\n")
 PY
 
 cat > "$WORK/run.js" <<'JS'
-const { md } = require(process.argv[2]);
+const { md, mergeDraft, streamErr, mcp } = require(process.argv[2]);
 const BT = String.fromCharCode(96), F = BT + BT + BT;
 let pass = 0, fail = 0;
 function check(name, src, wants, nots) {
@@ -61,6 +79,11 @@ check('an unclosed fence (streaming) is code', F + 'js\nlet a = 1', ['<code>let 
 check('a mermaid block is a diagram to draw, its source kept escaped', F + 'mermaid\ngraph LR\n  A[<b>x</b>] --> B\n' + F,
   ["class='codewrap mmwrap'", "data-mm='1'", 'mmtoggle', '<code>graph LR\n  A[&lt;b&gt;x&lt;/b&gt;] --&gt; B</code>'], ['<b>x']);
 check('a mermaid block still streaming in is code', F + 'mermaid\ngraph LR\n  A --> B', ['<code>graph LR'], ['mmwrap']);
+check('an svg block is an image of a data: URL, never markup (its script cannot run)', F + "svg\n<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><script>alert(1)</script><circle r='4'/></svg>\n" + F,
+  ["class='codewrap mmwrap svgwrap'", "<img class='svgimg' alt='SVG image' src='data:image/svg+xml;charset=utf-8,%3Csvg", '&#39;', '<code>&lt;svg'], ['<svg', '<script', "src='data:image/svg+xml;charset=utf-8,%3Csvg xmlns='"]);
+check('an xml block that is an <svg> (after its <?xml?>) is an image too', F + 'xml\n<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"/>\n' + F, ['svgwrap', 'svgimg']);
+check('an xml block that is no svg is code', F + 'xml\n<note>hi</note>\n' + F, ['<code>&lt;note&gt;'], ['svgwrap']);
+check('an svg block still streaming in is code', F + 'svg\n<svg>', ['<code>&lt;svg&gt;'], ['svgwrap']);
 check('table with alignment', '| L | R | C |\n|:--|--:|:-:|\n| 1 | 2 | 3 |',
   ["<th style='text-align:left'>L</th>", "<td style='text-align:right'>2</td>", "<td style='text-align:center'>3</td>"]);
 check('a | inside a code span stays in its cell', '| a | b |\n|---|---|\n| ' + BT + 'x|y' + BT + ' | z |', ['<td><code>x|y</code></td><td>z</td>']);
@@ -74,6 +97,36 @@ check('javascript: link is text only', '[x](javascript:alert(1))', ['x'], ['<a',
 check('raw HTML is escaped', '<img src=x onerror=alert(1)> <script>', ['&lt;img src=x onerror=alert(1)&gt;'], ['<img', '<script']);
 check('a quote cannot leave the href', '[x](https://a.example/"onmouseover=alert(1))', ['&quot;onmouseover'], ['"onmouseover']);
 check('tool call block', '<tool_call>\n{"name":"f"}\n</tool_call>\nafter', ["class='toolcall'", '<p>after</p>']);
+// a refused message back in the composer beside what was typed meanwhile
+function draft(name, refused, typed, want) {
+  const got = mergeDraft(refused, typed);
+  if (got === want) { pass++; console.log('  PASS ' + name); } else { fail++; console.log('  FAIL ' + name + '\n    got: ' + JSON.stringify(got)); }
+}
+draft('refused draft into an empty composer', 'hello', '', 'hello');
+draft('refused draft kept beside text typed while it was out', 'hello', 'and more', 'hello\n\nand more');
+draft('a composer that already holds the refused draft is left as it is', 'hello', 'hello there', 'hello there');
+draft('an empty refused draft leaves the typed text', '', 'typed', 'typed');
+// what a frame does to the stream, what an answer may do to the dialog
+function is(name, got, want) {
+  if (got === want) { pass++; console.log('  PASS ' + name); } else { fail++; console.log('  FAIL ' + name + '\n    got: ' + JSON.stringify(got)); }
+}
+is('a failed tool call does not end the reply', streamErr({ t: 'tool_result', name: 'echo', text: 'no', error: true }), '');
+is('a call that went well does not either', streamErr({ t: 'tool_result', name: 'echo', text: 'ok', error: false }), '');
+is('the stream\'s own error ends it', streamErr({ error: 'this conversation was deleted' }), 'this conversation was deleted');
+mcp.open(null);
+const a1 = mcp.at();
+is('an answer to the open dialog may change it', mcp.still(a1), true);
+mcp.close();
+is('… not once the dialog is closed', mcp.still(a1), false);
+mcp.open(null);
+is('… nor when it is opened again', mcp.still(a1), false);
+const a2 = mcp.at();
+mcp.open('r-7');
+is('… nor when it is opened for a remote session', mcp.still(a2), false);
+const a3 = mcp.at();
+is('… and that session\'s own answer may', mcp.still(a3), true);
+mcp.view('r-8');
+is('… but not once the page shows another session', mcp.still(a3), false);
 console.log('webui_md_test: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
 JS

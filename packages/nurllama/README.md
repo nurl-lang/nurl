@@ -54,13 +54,13 @@ resident at a time.
 | | |
 |---|---|
 | `start [-y]` | interactive setup wizard → config + a **web chat server** (below). `-y` reuses the saved config. |
-| `pull <src> [--name N]` | `hf.co/ORG/REPO/FILE.gguf` or any URL. Resumes an interrupted download. |
+| `pull <src> [--name N]` | `hf.co/ORG/REPO/FILE.gguf` (`$HF_ENDPOINT` for a mirror) or any URL. Resumes an interrupted download. A Qwen4 model's MTP file comes along, recorded in N's manifest (not a model of its own; `rm N` removes it with N). |
 | `run <model> "<prompt>"` | `-n` tokens, `--temp` (0 = greedy), `--topk`, `--topp`, `--seed`, `--ctx` |
 | `chat <model>` | interactive; uses the model's own chat template |
 | `serve [model] [--host] [--port] [--weights F]` | ollama- and OpenAI-compatible APIs + web chat UI on 11434; `model` is the default the web UI and the APIs use |
 | `list` · `rm <name>` · `verify <name>` | the local store |
 | `convert <hf-dir> <out.gguf> [--type T]` | HF checkpoint → GGUF (`q8_0` default, `f16`, `bf16`, `f32`) |
-| `tokenize` · `detok` · `vocab` · `logits` | inspection taps |
+| `tokenize` · `detok` · `vocab` · `logits` · `vision-embed` | inspection taps |
 
 `<model>` is one of three things, tried in this order:
 
@@ -180,8 +180,13 @@ data: [DONE]
   `frequency_penalty` (−2…2) and `logit_bias` (token id → −100…100).
   These run under speculative decoding too: the drafts are verified
   against the adjusted distribution.
+* **Images**, for a model with a vision projector (see *Images* below):
+  an `image_url` content part whose URL is a `data:image/…;base64,` URL
+  (OpenAI), and a message's `images` array of base64 strings (ollama).
+  An `http(s)://` image URL is refused rather than fetched.
 * What the server cannot do is refused with OpenAI's error shape rather
-  than ignored: `best_of` other than `n`, image or audio content.
+  than ignored: `best_of` other than `n`, audio content, an image for a
+  model without a vision projector.
 * `stop` (as `options.stop`) and `finish_reason` (as `done_reason`) work
   on ollama's routes too: both protocols run one generation loop.
 
@@ -189,6 +194,27 @@ A server started with a token (`nurllama start`) answers every data
 route — `/api/*`, `/v1/*` and `/web/*` — only with
 `Authorization: Bearer <token>`; an OpenAI client sends its `api_key`
 exactly that way.
+
+**Which names a server answers to.** An open server (no token) that
+listens on this machine only (`127.0.0.1`, `localhost`, `::1`) answers
+only a request made to it by such a name: its `Host` must be
+`localhost`, an address of `127.0.0.0/8` or `[::1]`, with a port or
+none; every other request is refused (403), whatever its route. A page
+whose own name was made to point at `127.0.0.1` (DNS rebinding) is, to
+the browser, its own site, so its `Origin` and `Host` agree; its `Host`
+alone gives it away, and with no token nothing else is asked. A server
+with a token answers any `Host` — the token is what is asked — so a TLS
+reverse proxy in front of it can forward to the loopback listener with
+the public name as `Host`. An open server the network reaches answers
+any `Host` too, and adds no command MCP server (see below).
+
+Behind a reverse proxy, give the server a token and have the proxy
+forward the public `Host` as it came, port included (nginx:
+`proxy_set_header Host $http_host;` — `$host` drops a non-default port). The page's own requests then carry an `Origin` that matches
+that `Host` (`https://` and the public name), as the `/web/` guard
+requires. Do not put an open server behind a proxy that rewrites `Host`
+to `localhost`: the browser's `Origin` would no longer match it, and
+every chat, setting and MCP change from the page would be refused.
 
 ## Serving a finetuned model
 
@@ -212,7 +238,7 @@ opens uses these weights — serve one model when using it.
 
 ## What it runs
 
-**Architectures:** `llama`, `qwen2`, `qwen3`, `qwen35`, `gemma3`, `gemma4`, `phi3`, `llada2` and `glm-dsa`. Each model's own
+**Architectures:** `llama`, `qwen2`, `qwen3`, `qwen35`, `qwen4exp`, `gemma3`, `gemma4`, `phi3`, `llada2` and `glm-dsa`. Each model's own
 metadata decides the details that actually change the output — get one
 wrong and the model still runs while quietly producing nonsense, so
 nurllama reads them from the file rather than guessing:
@@ -299,6 +325,32 @@ nurllama reads them from the file rather than guessing:
   `<think></think>` its own generation prompt adds by default. Dense
   models only for now (Qwen3.5-0.8B…27B, Qwen3.8-27B); the MoE
   variants (35B-A3B and up) are not supported yet.
+
+* **qwen4exp** — Qwen4 (Qwen4-35B-A3B and its finetunes, `model_type
+  qwen4_exp`): qwen35's hybrid of Gated DeltaNet and gated full
+  attention, carried by **hyper-connections** and three new pieces.
+  - The residual is four streams (`hc`). Before each mixer a grouped
+    RMSNorm over the streams feeds a low-rank down-projection whose
+    `silu` mixes them into the mixer's input; an up-projection gates the
+    mix by stream (`σ`); the mixer's output goes back into each stream
+    scaled by `2σ` of its injection. The output's own mixer stands in for
+    the final norm.
+  - The full-attention layers are **Qwen Sparse Attention**: an indexer
+    keeps every position's key and a pooled key a block of four; past its
+    budget a position attends only the blocks the indexer ranks highest,
+    plus its own tail.
+  - The FFN is a softmax-routed MoE (256 experts, 8 a token, renormalised)
+    with a sigmoid-gated shared expert.
+  - Layer 1 adds **per-layer embeddings**: an n-gram hash of the recent
+    tokens picks rows of a 14 GB table that stays in host memory (only the
+    rows a chunk needs go up); they gate a value into every stream, and a
+    dilated convolution over the recent history adds local context.
+  The tokenizer split is Qwen3.5's. On an RTX 4090 with the last layer on
+  a GTX 970 (the Q4_K_M needs both cards' memory) it prefills at ~2370
+  tok/s and decodes at ~130 tok/s, ~170 with the drafts of its
+  multi-token-prediction block (`mtp-*.gguf`, a file of its own: see
+  *Drafts* below); llama.cpp on the 4090 alone, four layers' experts on
+  the CPU, measured 47–77 tok/s decode and ~1400 prefill.
 
 * **llada2** — LLaDA2.x, a **diffusion** MoE, and a different *decode*,
   not just a different shape. Attention is bidirectional; generation
@@ -437,6 +489,93 @@ hits, and the bytes and time read. `tests/expert_stream_test.sh` holds every
 form to its all-resident run at 8, 3 and 1 slots, on CUDA and on the CPU
 backend, and the EXL3 experts to transformers.
 
+### Several GPUs: one model across devices
+
+A model that does not fit on the best GPU runs across several: its layers
+divide between the devices, each holding its own layers' weights, KV cache
+and recurrent states, and the residual moves on at each boundary — a peer
+copy of `n_embd` floats a position, ordered after the earlier device's work
+and before the next one's, so a boundary costs no host sync. The first
+device keeps the token embeddings, the output and the MTP block; the
+residual comes back to it for the output projection, the largest matvec of
+a step. Every device records its own CUDA graph for a decode step.
+
+```sh
+$ nurllama run model.gguf "…"                        # auto: split only when it does not fit
+$ nurllama --gpus 0,1 run model.gguf "…"             # these devices, split by free memory
+$ nurllama --gpus 0,1 --split 3,1 run model.gguf "…" # three quarters of the layers on 0
+$ nurllama --gpus 1 run model.gguf "…"               # device 1 alone
+```
+
+`--gpus` / `--split` take the same values as `NURLLAMA_GPUS` /
+`NURLLAMA_SPLIT` and the `gpus` / `split` keys of `nurllama start`'s config;
+`NURLLAMA_VERBOSE=1` prints which layers went where. The devices may be of
+different generations — an RTX 4090 beside a GTX 970 works. A device
+without tensor cores (before sm_80) runs a prefill chunk through SIMT GEMMs
+(f32 FMAs) and its few-position products through the plain matvecs, never
+the tensor-core kernels' emulated MMAs; it is still the slower card
+(Qwen3.8-27B with 8 of its 64 layers on the 970 decodes at 19 tok/s against
+42 on the 4090 alone), so a split pays when the model would not load at
+all. A device named twice splits on itself: the same arithmetic as
+unsplit, boundaries and all, which is how `tests/split_test.sh` holds a
+split to the unsplit model bit for bit. The routed experts of a split MoE
+stay whole on their layers' devices (the expert cache streams through one).
+
+### Drafts: the model's own multi-token-prediction block
+
+Qwen3.5/3.8 and Qwen4 carry a multi-token-prediction (MTP) block: one more
+layer that reads the trunk's last hidden state and the next token and
+predicts the token after it. `run`, `chat`, `spec` and the server decode
+speculatively with it: each step the block drafts, the model verifies the
+drafts in one batch, and the rejection rule of speculative sampling keeps
+the model's own distribution — greedy text is the plain decode's byte for
+byte. A Qwen3.5 GGUF holds the block itself. Qwen4's repositories ship it
+as a file of its own, `mtp-<model>-<quant>.gguf`: nurllama loads the one
+named by `--mtp FILE` (or the `mtp` key of `nurllama start`'s config),
+else the one pulled with a store name (recorded in its manifest), else
+one beside a local model file, else one hub has cached from the model's
+repository and revision — of the files that fit the model, Q8_0 first,
+then BF16, F16, F32. Fetching a Qwen4 GGUF by
+its hub ref, or `nurllama pull hf.co/…`, fetches its MTP file too. The
+sidecar's own output and token tables equal the model's up to rounding and
+are not loaded; its block takes ~1.2 GB of device memory beside the model
+and its context. Under `--ctx max` the context takes that room (the block
+would cost ~80k positions of Qwen4's, or push layers to a slower device of
+a split), so the block is left off: give an explicit `--ctx N` to draft
+with it. `--mtp off` (or `NURLLAMA_MTP=0`) runs without it.
+
+A step drafts `NURLLAMA_DRAFT` tokens (`--draft N` for `run` and `spec`;
+0 is off). The default is 3 for a dense block and 1 for a MoE one: a
+verification batch of Qwen4-35B-A3B reads every position's own experts,
+so 4 positions cost ~2.1 single steps, and on an RTX 4090 one draft a step
+(~0.85 of them kept, greedy) gives ~170 tok/s against ~130 without, where
+three give no gain.
+
+### Images: a vision projector beside the model
+
+Qwen3.5 and Qwen4 read images through a vision tower that ships as a
+separate GGUF, the model's `mmproj-*.gguf` (a Qwen3-VL merger tower:
+`clip.projector_type` `qwen3vl_merger`). The server loads it with the
+model when it finds one: `NURLLAMA_MMPROJ` (a file, or `off`), else an
+`mmproj*.gguf` beside a local model file, else one cached by hub from the
+same repository and revision as the model (`hub file
+org/repo/mmproj-….gguf` fetches it). Of several, BF16 is taken first,
+then F16, F32 and the rest. The log names the projector and the device
+it went to.
+
+The tower runs on a CUDA device that the model does not use when one has
+room, and it is loaded before the model there. A model that spreads
+across devices then sees what is left. Otherwise the tower runs on the
+model's own device, and its memory comes off the context sized to the
+device. An image is resized as Qwen-VL's own processor resizes it, to at
+most 1024 tokens (`NURLLAMA_IMAGE_TOKENS`, 8 to 16384) and at least 8.
+Its tokens take M-RoPE positions in the language model as llama.cpp
+gives them. The last 16 images read are kept, so a conversation that
+sends its earlier images again with every turn does not run them
+through the tower again, and its cached prefix stays valid across them.
+`nurllama vision-embed MMPROJ IMAGE OUT.f32` writes an image's token rows,
+which is what `tests/vision_test.sh` compares with HF transformers.
+
 ## Configuration
 
 | | |
@@ -444,10 +583,16 @@ backend, and the EXL3 experts to transformers.
 | `NURLLAMA_HOME` | store location (default `~/.nurllama`) |
 | `--ctx N` | context length (default 4096, or the model's own if smaller) |
 | `NURL_GPU=cpu` | run on the CPU backend |
+| `--gpus LIST` | the CUDA devices to use: `auto` (default), one number, or a list to split across (`NURLLAMA_GPUS`) |
+| `--split W,W` | how the layers divide across `--gpus`, one share a device (`NURLLAMA_SPLIT`; default: by free memory) |
 | `NURLLAMA_VERBOSE=1` | report device memory at load (and the expert cache) |
 | `NURLLAMA_EXPERT_CACHE=MiB` | stream a MoE's routed experts through a device cache of this size |
 | `NURLLAMA_EXPERT_SLOTS=N` | …or of N experts (by default: only when they do not fit) |
 | `NURLLAMA_DEQUANT=host` | force the f32 reference path (debugging) |
+| `NURLLAMA_MMPROJ=FILE` | the vision projector to load with the model (`off`: none; default: found beside the model or in hub's cache) |
+| `--mtp FILE` | a Qwen4 model's MTP file (`off`: none; default: found beside the model, pulled with it or in hub's cache); `NURLLAMA_MTP=0` turns any MTP block off |
+| `NURLLAMA_DRAFT=N` | drafts a step under speculative decoding (default 3, 1 for a MoE MTP block; 0 is off) |
+| `NURLLAMA_IMAGE_TOKENS=N` | the most tokens an image takes (default 1024) |
 | `NURL_GPU_CACHE=off` | disable the compiled-kernel cache |
 
 The store is content-addressed — `blobs/sha256-<hex>` plus one manifest
@@ -531,6 +676,10 @@ remembers it).
 | `GET /web/remote` | this browser's remote sessions |
 | `GET /web/remote/:id?v=N` | one: its state, the reply streaming, the question waiting, and its events when they changed since `events_version` `N` |
 | `POST /web/remote/:id/say` · `/answer` | `{text}` for the agent · `{id, yes}` to its question |
+| `POST /web/remote/:id/mcp` | `{op: "list" \| "add" \| "remove", name, server}` — the agent's MCP servers (ncode does it, and pushes its list as `mcp`) |
+| `GET /web/mcp` | the web chat's MCP servers: `{servers: [{name, type, line, status, error, tools}], model_tools}` (`model_tools`: 1 the model's template takes tools, 0 it does not, -1 no model loaded) |
+| `POST /web/mcp` | `{name, server}` (`server` as `.mcp.json` writes one) → saved to the config, started; the list |
+| `DELETE /web/mcp/:name` | stopped and taken out of the config; the list |
 | `POST /remote/open` · `/remote/:id/push` · `GET /remote/:id/poll?wait=S&ack=SEQ` · `POST /remote/:id/close` | the agent's side (token as for the API, plus `X-Remote-Secret`); a poll's messages stay until a later poll acknowledges their `seq` |
 
 The page's **System prompt…** button edits that prompt; it is per browser
@@ -538,7 +687,11 @@ The page's **System prompt…** button edits that prompt; it is per browser
 
 In the page: replies render as markdown — tables, headings, lists,
 emphasis, links — and every code block has a **Copy** button; a code
-block marked `mermaid` is drawn as a diagram. The bar
+block marked `mermaid` is drawn as a diagram, and one marked `svg` (or an
+`xml`/`html` block that is an `<svg>`) is shown as the image it is —
+through an image's data: URL, never as markup, so a script or a link in it
+neither runs nor loads. Both have *Source* / *SVG* / *Copy* and open
+larger on a click. The bar
 shows how many tokens the conversation takes of the model's context.
 **⎇ Branch** under a reply starts a new conversation from it, keeping the
 turns before and dropping the ones after; branches nest under their
@@ -547,9 +700,13 @@ them on the chat, or by pasting an image (16 files a message at most). A
 file may be up to 64 MiB;
 the model is given a file's text whole when it is valid UTF-8 with no
 NUL bytes and at most 256 KiB — any other file is attached all the same,
-and the model learns only its name, type and size. Pictures and video
-are shown in the conversation (the model itself reads text only). A
-remote session's files reach the agent the same way.
+and the model learns only its name, type and size. A PNG or JPEG goes to
+a model that has a vision projector as an image it sees (see *Images*);
+any other model learns only its name. Pictures and video are shown in the
+conversation. A remote session's files reach the agent as text the same
+way; a PNG or JPEG among them is marked as an image, and the agent fetches
+it (`GET /remote/:id/files/:fid`, with the session's secret) to send to
+its model as one (ncode 0.4.0 does).
 
 **Light and dark.** The page follows the system's theme; the ◐ button in
 the bar picks light or dark instead (☀ / ☾; a third click goes back to
@@ -606,6 +763,50 @@ exit closed, with `POST /remote/:id/reopen` (its secret). The session's
 secret and the browser it belongs to are stored with
 it in `$NURLLAMA_HOME/history`, beside the token config, and never
 logged.
+
+**MCP servers.** The page's **MCP servers…** button lists the servers
+whose tools the web chat's model may call — each with its status and its
+tools — and adds and removes them. A server is a command the server
+starts (`npx -y @modelcontextprotocol/server-filesystem /tmp`, with an
+optional environment) or a URL (the Streamable HTTP transport, with
+optional headers such as `Authorization: Bearer …`). They are kept in
+`$NURLLAMA_HOME/config.json` under `mcp_servers`, as `.mcp.json` writes
+them:
+
+```json
+{ "mcp_servers": {
+    "fs":   { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"] },
+    "docs": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer …" } } } }
+```
+
+**A command runs on the server's machine, as the user nurllama runs
+as: anyone who may use the web UI — whoever has its token — can start
+one.** Do not offer the page to people you would not give a shell. An
+open server (no token) that the network reaches adds no command server
+at all, and one on this machine answers only requests made to it as
+`localhost`, `127.x.x.x` or `[::1]` (see *Which names a server answers
+to* above); a request under `/web/` that changes something must come
+from the page itself (its `Origin`, `Sec-Fetch-Site`, and a JSON body).
+
+A server starts when it is added (the dialog shows whether it did, and
+why not), or after a restart the first time a chat wants it — before the
+reply takes the model, and only when the model may be offered tools —
+and then keeps running. A server is never started inside a reply: one
+that had exited before a call, or ended its HTTP session, is started
+again on its own, and that call fails at once, not made (the model is
+told it may call again); a call cut off in the middle is reported as of
+unknown outcome and never sent again. Every web chat offers
+the model their tools (a tool another server's tool already names goes
+as `server__tool`) through the model's own chat template; a model whose
+template takes no tools is not offered them, and the reply says so. The
+model's calls run as it makes them: each call and its result stream into
+the conversation, folded, and the reply goes on — 16 rounds of calls at
+most. The conversation keeps them, so a later turn sees them too.
+
+In a remote session the same dialog acts on ncode's servers instead
+(`POST /web/remote/:id/mcp`): ncode saves one to its own config file and
+starts it — asking first, as before a tool runs, unless it runs with
+`--yes`.
 
 **API sessions.** The chats API clients have with the server
 (`/v1/chat/completions`, `/api/chat`) show, read-only, to the browser a
@@ -739,6 +940,18 @@ Not by trusting itself:
   heads two to one, is checked too: the GGUF's tiled head order was
   matched tensor by tensor against the HF checkpoint, and its greedy text
   matches the reference.
+- The qwen4exp path is checked against HF transformers' own Qwen4 model:
+  a tiny random checkpoint (`tests/qwen4_ref.py` writes it, llama.cpp's
+  converter makes it a GGUF) gives the reference's logits inside the
+  sparse-attention budget, past it, far past it and across a prefill
+  chunk, f32 on the default backend and the CPU backend, and its greedy
+  text on the default backend; the same checkpoint at q8_0 gives the
+  reference's logits (transformers on the q8_0 weights) for the prompts
+  past the budget and far past it, on the default backend only, with the
+  int8 prefill GEMM off and on (`tests/qwen4_test.sh`;
+  `tests/qwen35_test.sh` checks the CPU backend's decode on every host). The real Qwen4-35B-A3B Q4_K_M gives llama.cpp's
+  greedy text, a 2980-token prompt with the indexer selecting blocks
+  included.
 - ASan/UBSan/LeakSanitizer-clean.
 
 ```sh
@@ -750,6 +963,12 @@ Not by trusting itself:
 ./tests/webui_md_test.sh # the page's markdown renderer, under node
 NURL_STDLIB=../.. ../../nurl.sh tests/history_test.nu /tmp/ht && /tmp/ht   # the conversation store: ids, attachments, branches
 ./tests/qwen35_test.sh   # QWEN35_GGUF=… (or NURL_NET_TESTS=1); QWEN35_TOKENIZER=tokenizer.json adds the split
+./tests/split_test.sh    # one model across devices: bit-identical split on one device, two devices within tolerance (CUDA)
+./tests/qwen4_test.sh    # qwen4exp: a tiny random checkpoint against HF transformers (PYTHON=… with torch + transformers, LLAMA_CPP=…,
+                         # QWEN4_TOKENIZER_DIR=… holding Qwen4's tokenizer.json + tokenizer_config.json, or NURL_NET_TESTS=1 with curl to fetch them)
+./tests/quant_mv_test.sh # every quant type's device matvec, GEMM (split along K too) and grouped expert GEMM, on every CUDA device
+./tests/vision_test.sh   # the vision tower against HF transformers: a CUDA device, NURLLAMA_TEST_MMPROJ=…, PYTHON=… with numpy, torch,
+                         # Pillow and transformers, and gguf-py (GGUF_PY=<llama.cpp>/gguf-py when it is not installed)
 ```
 
 ## Built on

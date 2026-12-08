@@ -2,6 +2,18 @@
 
 All notable changes to this package are documented here.
 
+## [0.1.1]
+
+Requires NURL 0.100.0.
+
+### Changed
+
+- A request whose header the HTTP client refuses (a line break or control
+  byte in a value, which would add a header of its own) fails as
+  `invalid request header`, not `invalid URL`: the toolchain's `HttpErr`
+  names it now (`HttpInvalidHeader`). Like an invalid URL it is not sent
+  again.
+
 ## [0.1.0] — 2026-12-02
 
 Requires NURL 0.96.0.

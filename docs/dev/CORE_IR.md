@@ -84,8 +84,10 @@ version 2
   flag (h236), so the body takes the value over only where it moves it
   out, the frame releases it otherwise, and releasing the closure releases
   nothing of it.
-- `fn` flags: bit 0 the body may use raw memory (`unsafe`, or a file of the
-  standard library); bit 1 it crosses the raw boundary itself (a read or a
+- `fn` flags: bit 0 the body may use raw memory (`unsafe`, or a function
+  of the standard library whose signature or body holds a raw construct,
+  `__lib_body_raw`: a library function with none is safe code, AGORA-1114);
+  bit 1 it crosses the raw boundary itself (a read or a
   store through a pointer, a cast that makes an address, a call only
   `unsafe` code may make: `bck_check_raw_call`'s rules, asked of every
   call); bit 2 it calls a foreign function; bit 3 it may start a panic
@@ -374,9 +376,27 @@ the line's operands, counted from 0 in the order they are printed.
 
 `<op>` is one of `add sub mul div rem shl shr and or xor eq ne lt le gt ge
 not bnot conv` (`__core_val_op`, from the operator's token). The operands'
-types are their variables' (`v` lines): every operand of a computation is
-a variable in this IR, so its type is known; signedness follows the type
-(`u8`…`u64` unsigned, `i1` a `b`). A join of numbers (`? c a b`, `?? … {}`)
+types are their places': a variable's (`v` lines), or a field's, through
+its struct's `ty` line; signedness follows the type
+(`u8`…`u64` unsigned, `i1` a `b`). A binary operator's operands are of the
+type it computes at: codegen reads an integer constant at the other
+operand's width and widens a `b` it adds to a number, and an `i8` beside a
+`u8` computes unsigned, so an operand of another integer type is bound
+first through `conv` to that type (`__core_val_coerce`). A field path
+(`v5/a`, `v14/p/a`) is of the type at its end (`__core_place_ty`); an
+operand already of the computation's type is left as it is.
+`== . x a . x b` on an `i8` and a `u8` field is
+`let t scalar 1 v5/a :: conv u8`, then `eq` of `t` and `v5/b`. A bitwise
+`&` / `|` computes at its result's type, the operands' signedness joined.
+So the two operands of a binary computation on numbers are of one type,
+and it is the stated one but for a comparison's `i1`: `nurl-cert interp`
+and `fmodel` refuse an IR where they are not.
+`<< 1 count` on an `i8` count is `let t1 … :: const i64 1`,
+`let t2 scalar 1 t1 :: conv i8`, then `shl i8` of `t2`, so
+its limit is 8 on both paths. A float computation, including a comparison
+of floats and a cast to a float, keeps the plain form (§8.3). A cast of a
+float to an integer is `conv` to the integer type: codegen checks it
+(out of range), and `nurl-cert panics` lists it by that statement. A join of numbers (`? c a b`, `?? … {}`)
 is the temporary its arms assign, not `c`; so is a short-circuit `&` / `|`
 of flags (`core_sc_begin`: `b`'s value in the arm `b` runs in, the
 deciding constant in the other). A cast of a number, `!` and `~`

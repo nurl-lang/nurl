@@ -1,0 +1,59 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+stdio_check=
+stdio_alive=T
+stdio_tools=echo,mark
+stdio_echo=stdio:hi
+stdio_shared=stdio:again
+stdio_unknown=error: no such tool
+stdio_ids=1 2 3 4 5 6
+env=T
+stdio_exit=unknown: it exited
+stdio_alive_after=F
+stdio_bye=bye
+stdio_ended_between_calls=T
+http_line=http://127.0.0.1:19061/mcp
+http_alive=T
+http_tools=echo,fail
+http_echo=web:hey
+http_shared=web:twice
+http_fail=error: it failed on purpose
+http_sse_cr=cr-only
+http_sse_split_crlf=split crlf
+http_ids=2 3 4 5 6 7 8 9
+http_huge=unknown: its answer is over 16 MiB: it was not read to its end
+http_end=the session is over
+http_after_end=expired: the server answered HTTP 404: it ended the session
+http_new_session=web:back
+http_endless=its tools do not end within 64 pages of tools/list
+http_bad_token=the server answered HTTP 401 (does it want a token in "headers"?)
+missing_program=it cannot be started (is the command installed, and on the PATH?)
+neither=no "command" to start (or "url" to reach)
+plain_remote_token=its "Authorization" header would cross the network unencrypted: give the https:// address (plain http:// is for a server on this machine)
+plain_remote_key=its "X-Api-Key" header would cross the network unencrypted: give the https:// address (plain http:// is for a server on this machine)
+plain_lookalike=its "Cookie" header would cross the network unencrypted: give the https:// address (plain http:// is for a server on this machine)
+plain_userinfo=its address holds a password, which would cross the network unencrypted: give the https:// address
+plain_remote_open=T
+plain_local=T
+plain_v6_local=T
+https_remote=T
+plain_query_token_not_seen=T
+header_crlf=the value of its "X-Test" header holds a line break or a control character
+header_name_space=the header name "X Test" is not one: letters, digits and ! # $ % & ' * + - . ^ _ | ~ only (no space, colon or line break)
+header_ok_https=T
+env_name_eq=the environment name "A=B" is not one: it is empty or holds "="
+entry_text_hostile:
+  command:  "run\u202e"
+  args:     "x\u001b\u000a\u000d"
+  env:      "K\u001b[2"="v\u009b"
+entry_line_hostile=run\u202e x\u001b\u000a\u000d
+hostile_header_name=the header name "X-\u001b" is not one: letters, digits and ! # $ % & ' * + - . ^ _ | ~ only (no space, colon or line break)
+entry_text:
+  command:  "nurl-mcp"
+  args:     "--root" "a b" "x\"y"
+  env:      PATH="./bin"
+            K="v"
+  url:      "https://mcp.example.com/mcp"
+  headers:  Authorization (values not shown)

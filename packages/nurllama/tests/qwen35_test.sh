@@ -43,7 +43,7 @@ PASS=0; FAIL=0
 ok()  { echo "  PASS $1"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL $1"; FAIL=$((FAIL+1)); }
 
-for d in gguf safetensor tokenizer gpu http grad nn gpukit tensor hub nurldb; do
+for d in gguf safetensor tokenizer gpu http grad nn gpukit tensor hub nurldb image; do
     [ -e "deps/$d" ] || { mkdir -p deps && ln -s "../../$d" "deps/$d"; }
 done
 
@@ -111,6 +111,11 @@ PYEOF
     # (both empty — a model neither side could load — is no match)
     if [ -n "$ref_txt" ] && [ "$our_txt" = "$ref_txt" ]; then ok "$label: $n-token greedy text == numpy greedy"; else
         bad "$label: greedy parity"; echo "    ours: $our_txt"; echo "    ref : $ref_txt"; fi
+    # the CPU backend's decode too: its replayed decode plan once went
+    # wrong from the second step on while its prefill was right (AGORA-1147)
+    our_txt=$(NURL_GPU=cpu "$NL" run "$M" "$prompt" -n "$n" --temp 0 --ctx 1024 2>/dev/null)
+    if [ -n "$ref_txt" ] && [ "$our_txt" = "$ref_txt" ]; then ok "$label: $n-token greedy text == numpy greedy (CPU backend)"; else
+        bad "$label: greedy parity (CPU backend)"; echo "    ours: $our_txt"; echo "    ref : $ref_txt"; fi
 }
 
 echo "[2/4] qwen35 vs the independent numpy reference"

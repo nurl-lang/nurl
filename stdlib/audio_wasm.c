@@ -17,6 +17,10 @@
  * first `audio_level`/`audio_bin`/... just works (returning 0 while
  * permission is still pending).
  *
+ * NURL programs reach these through the safe wrappers of
+ * stdlib/ext/audio.nu (audio_level, audio_bin, …), which call the
+ * `nurl_audio_*` functions below.
+ *
  * All entry points are synchronous pollers of the analyser's latest
  * frame; there's no need for Asyncify wrapping.
  */
@@ -62,34 +66,34 @@ extern int64_t _host_audio_is_silent(int64_t threshold_pct);
 __attribute__((import_module("audio"), import_name("ready")))
 extern int64_t _host_audio_ready(void);
 
-/* ── Public NURL-visible API ─────────────────────────────────────── */
+/* ── The host side of stdlib/ext/audio.nu ────────────────────────── */
 
 /* audio_level: RMS amplitude of the most recent frame, 0.0–1.0. */
-double audio_level(void)                      { return _host_audio_level(); }
+double nurl_audio_level(void)                      { return _host_audio_level(); }
 
 /* audio_bin: linear magnitude of frequency bin `i`, 0.0–1.0.
  * Returns 0 if `i` is out of range. */
-double audio_bin(int64_t i)                   { return _host_audio_bin(i); }
+double nurl_audio_bin(int64_t i)                   { return _host_audio_bin(i); }
 
 /* audio_bin_count: total number of frequency bins available. */
-int64_t audio_bin_count(void)                 { return _host_audio_bin_count(); }
+int64_t nurl_audio_bin_count(void)                 { return _host_audio_bin_count(); }
 
 /* audio_peak_bin: index of the loudest bin in the current frame. */
-int64_t audio_peak_bin(void)                  { return _host_audio_peak_bin(); }
+int64_t nurl_audio_peak_bin(void)                  { return _host_audio_peak_bin(); }
 
 /* audio_centroid: spectral centroid in Hz (perceived brightness). */
-double audio_centroid(void)                   { return _host_audio_centroid(); }
+double nurl_audio_centroid(void)                   { return _host_audio_centroid(); }
 
 /* audio_freq_of: centre frequency of bin `i` in Hz. */
-double audio_freq_of(int64_t i)               { return _host_audio_freq_of(i); }
+double nurl_audio_freq_of(int64_t i)               { return _host_audio_freq_of(i); }
 
 /* audio_sample_rate: the AudioContext sample rate in Hz. */
-double audio_sample_rate(void)                { return _host_audio_sample_rate(); }
+double nurl_audio_sample_rate(void)                { return _host_audio_sample_rate(); }
 
 /* audio_is_silent: 1 if current-frame RMS is below `threshold_pct`% of
  * full scale, 0 otherwise. */
-int64_t audio_is_silent(int64_t threshold_pct){ return _host_audio_is_silent(threshold_pct); }
+int64_t nurl_audio_is_silent(int64_t threshold_pct){ return _host_audio_is_silent(threshold_pct); }
 
 /* audio_ready: 1 once microphone permission has been granted and at
  * least one analyser frame is available. */
-int64_t audio_ready(void)                     { return _host_audio_ready(); }
+int64_t nurl_audio_ready(void)                     { return _host_audio_ready(); }

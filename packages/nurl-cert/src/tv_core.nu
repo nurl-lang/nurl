@@ -124,20 +124,51 @@ $ `llvm_ir.nu`
     ^ ( ll_owns_type m ty )
 }
 
-// The tiers nurlc emits for a `simd` function besides its dispatcher (the
-// function's own name): `.base`, `.x86v3`, `.x86v4`.
+// The definitions nurlc emits for a function besides the one named as it
+// is: the tiers of a `simd` one, `.base`, `.x86v3`, `.x86v4`, whose own
+// name is its dispatcher; and `.ctl`, the body of one with a loop that
+// borrows a Vec or String, which takes it as its control block and whose
+// own name hands it on (AGORA-1165, llvm_ir.nu).
+: i TV_DEFS 4
+
 @ tv_tier_suffix i k → s {
     ? == k 0 { ^ `.base` } {}
     ? == k 1 { ^ `.x86v3` } {}
-    ^ `.x86v4`
+    ? == k 2 { ^ `.x86v4` } {}
+    ^ `.ctl`
+}
+
+// The function the definition `name` is of: `lln` for its simd tiers and
+// its `.ctl` body (tv_own_defs), else `name` itself. What the core IR says
+// of a function (its sinks, lends, forgets, protected temporaries and arm
+// bindings, D0b-D0d) is keyed by its own name and holds for each of its
+// definitions: a tier or a `.ctl` body is its body, so every lookup takes
+// this name, and a result still names the definition that was checked.
+// A suffix is one only after a whole function name: a core name has no
+// `.`, so what is left is a name unless it is the namespace alone, and a
+// source function named `ctl` (`__nurl_fn.ctl`) stays its own while its
+// body `__nurl_fn.ctl.ctl` is its.
+@ tv_def_of s name → String {
+    : String n ( string_from name )
+    : ~ i ti 0
+    ~ < ti TV_DEFS {
+        : s suf ( tv_tier_suffix ti )
+        ? ( string_ends_with n suf ) {
+            : String o ( string_substr n 0 - ( string_len n ) ( nurl_str_len suf ) )
+            ? & > ( string_len o ) 0 == 0 ( nurl_str_eq ( string_data o ) `__nurl_fn` ) { ^ o } {}
+        } {}
+        = ti + ti 1
+    }
+    ^ n
 }
 
 // The LLVM definitions of the own function `lln` (AGORA-1067): itself and
-// the tiers of a `simd` one. Every one is checked, and the function's
-// status is the worst of theirs. Another definition named `lln.…`, or a
-// tier whose parameter types are not the dispatcher's (the pointer form of
-// a vector signature, which would shift the summary's indices), is put in
-// `why`: the function is then unsupported.
+// the tiers of a `simd` one, or its `.ctl` body (AGORA-1165). Every one is
+// checked, and the function's status is the worst of theirs. Another
+// definition named `lln.…`, or one whose parameter types are not those
+// `lln` has (the pointer form of a vector signature, which would shift
+// the summary's indices; a `.ctl` body's handles are read as handles), is
+// put in `why`: the function is then unsupported.
 @ tv_own_defs LlMod m s lln inout String why → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
     : String pre ( string_from lln )
@@ -156,14 +187,14 @@ $ `llvm_ir.nu`
         ? ( string_starts_with . f name ( string_data pre ) ) {
             : ~ b tier F
             : ~ i ti 0
-            ~ < ti 3 {
+            ~ < ti TV_DEFS {
                 : String tn ( string_from lln )
                 ( string_push_str tn ( tv_tier_suffix ti ) )
                 ? ( nc_is . f name ( string_data tn ) ) { = tier T } {}
                 = ti + ti 1
             }
             ? ! tier {
-                ? == 0 ( string_len why ) { = why ( string_from `a definition of it that is no simd tier: ` ) ( string_push_str why ( string_data . f name ) ) } {}
+                ? == 0 ( string_len why ) { = why ( string_from `a definition of it that is no simd tier nor its .ctl body: ` ) ( string_push_str why ( string_data . f name ) ) } {}
             } {
                 : ~ b same >= di 0
                 ? same {
@@ -177,7 +208,7 @@ $ `llvm_ir.nu`
                         }
                     }
                 } {}
-                ? & ! same == 0 ( string_len why ) { = why ( string_from `a simd tier whose parameters are not its dispatcher's: ` ) ( string_push_str why ( string_data . f name ) ) } {}
+                ? & ! same == 0 ( string_len why ) { = why ( string_from `a definition whose parameters are not the function's: ` ) ( string_push_str why ( string_data . f name ) ) } {}
                 ( vec_push [String] out ( string_clone . f name ) )
             }
         } {}
@@ -421,7 +452,7 @@ $ `llvm_ir.nu`
                     // call of one, its dispatcher's, is read with its summary
                     // (`tv_own_defs` refuses a tier whose parameters differ)
                     : ~ i ti 0
-                    ~ < ti 3 {
+                    ~ < ti TV_DEFS {
                         : String tn ( string_clone lln )
                         ( string_push_str tn ( tv_tier_suffix ti ) )
                         ( ll_map_set . ctx sink_of ( string_data tn ) slot_i )
@@ -433,7 +464,7 @@ $ `llvm_ir.nu`
                     ? rdyn {
                         ( ll_map_set . ctx ret_dyn ( string_data lln ) 1 )
                         : ~ i dti 0
-                        ~ < dti 3 {
+                        ~ < dti TV_DEFS {
                             : String dtn ( string_clone lln )
                             ( string_push_str dtn ( tv_tier_suffix dti ) )
                             ( ll_map_set . ctx ret_dyn ( string_data dtn ) 1 )
@@ -448,7 +479,7 @@ $ `llvm_ir.nu`
                     ? > lm 0 {
                         ( ll_map_set . ctx lend_of ( string_data lln ) lm )
                         : ~ i lti 0
-                        ~ < lti 3 {
+                        ~ < lti TV_DEFS {
                             : String ltn ( string_clone lln )
                             ( string_push_str ltn ( tv_tier_suffix lti ) )
                             ( ll_map_set . ctx lend_of ( string_data ltn ) lm )
@@ -478,7 +509,7 @@ $ `llvm_ir.nu`
         ? & >= fi 0 ( ll_map_has . ctx own_ty ( string_data ( vec_at [String] frets fi ) ) ) {
             ( ll_map_set . ctx lend_whole lln 1 )
             : ~ i lwi 0
-            ~ < lwi 3 {
+            ~ < lwi TV_DEFS {
                 : String lwn ( string_from lln )
                 ( string_push_str lwn ( tv_tier_suffix lwi ) )
                 ( ll_map_set . ctx lend_whole ( string_data lwn ) 1 )
@@ -1057,6 +1088,16 @@ $ `llvm_ir.nu`
         F _ → { ^ ( string_new ) }
     }
     : ( Vec LlDbgSlot ) dslots ( ll_dbg_slots g_ll_text )
+    // (each slot under the function it is of: a `.ctl` body's or a simd
+    // tier's bindings are the function's, and protected in each of its
+    // definitions, tv_def_of)
+    : ( Vec String ) dfns ( vec_new [String] )
+    : i ndf ( vec_len [LlDbgSlot] dslots )
+    : ~ i dfi 0
+    ~ < dfi ndf {
+        ( vec_push [String] dfns ( tv_def_of ( string_data . ( vec_at [LlDbgSlot] dslots dfi ) fn_name ) ) )
+        = dfi + dfi 1
+    }
     // Build dropping types set
     : ( HashMap String i ) drops ( map_new [String i] )
     : i nt ( vec_len [CoreTy] . ir tys )
@@ -1290,7 +1331,7 @@ $ `llvm_ir.nu`
                     : ~ i di 0
                     ~ < di nd {
                         : LlDbgSlot ds ( vec_at [LlDbgSlot] dslots di )
-                        ? & ( string_eq . ds fn_name lln ) ( string_eq . ds var_name . cv name ) {
+                        ? & ( string_eq ( vec_at [String] dfns di ) lln ) ( string_eq . ds var_name . cv name ) {
                             // dedup (line, slot)
                             : ~ b dup F
                             : i nc ( vec_len [String] cand_slots )
@@ -2594,10 +2635,17 @@ $ `llvm_ir.nu`
 // slots to A2's variables (`D.SlotMap`, formal/D/Rename.lean). A slot is
 // tied to its core-IR variable through nurlc's `--slot-names` notes (an
 // alloca: `; nurl.slot %rN name line|param`) or its parameter's name (an
-// owning parameter's slot); A2 numbers a function's variables as the core IR
-// does. A slot tied to none (a register, or a note that names no variable
-// once) is given a number past the variables, one of its own, so the map has
-// no repeats; `D.Lowers` checks that in the kernel.
+// owning parameter's slot), and the core variable to A2's as the term in
+// Program.lean numbers them (tolean.nu's `tolean_num`, AGORA-1127: a
+// parameter keeps its id, the result is variable `np`, any other variable
+// is its id + 1, a closure's code is numbered afresh). A slot tied to none
+// (a register, or a note that names no variable once) is given a number of
+// its own past the term's `nvars`, so it names no variable of A2's and the
+// map has no repeats; `D.Lowers` checks the latter in the kernel. An
+// assumed function's stub has no variables (`nvars := 0`): each of its
+// slots gets a number of its own. A function with no one numbering (a
+// cursor split at its `assign`, `A2Num.split`) or no term in Program.lean
+// has no map.
 
 // Core variable `kind` (0 a parameter, 1 a binding) named `nm`, at line
 // `line` (-1: any), if exactly one: its id; else -1.
@@ -2643,13 +2691,14 @@ $ `llvm_ir.nu`
     ^ -1
 }
 
-// Per function of `res` (parallel to it): the variable count `nv` first,
-// then each slot's number; empty for a function not validated. All empty
+// Per function of `res` (parallel to it): the term's variable count `nv`
+// first, then each slot's number; empty for a function not validated or
+// with no one numbering in the term of Program.lean `ptext`. All empty
 // when the core IR does not read.
-@ tv_slot_maps ( Vec TvFnRes ) res LlMod lm s core_text → ( Vec ( Vec i ) ) {
+@ tv_slot_maps ( Vec TvFnRes ) res LlMod lm s core_text s ptext → ( Vec ( Vec i ) ) {
     : ( Vec ( Vec i ) ) out ( vec_new [( Vec i )] )
     : i nr ( vec_len [TvFnRes] res )
-    : CoreIR ir ?? ( core_read core_text ) {
+    : CoreIR ir0 ?? ( core_read core_text ) {
         T x → x
         F _ → {
             : ~ i e 0
@@ -2657,11 +2706,18 @@ $ `llvm_ir.nu`
             ^ out
         }
     }
+    // (the module the translation makes of the core IR, and a state over
+    // it: the numbering is made from them, not from the term)
+    : ~ TlMod m ( tolean_mod ir0 )
+    : ~ TlSt t ( tolean_st m )
+    : ~ b filled F
+    : FnVars fv ( cert_fn_nvars ptext )
+    : i nfv ( vec_len [i] . fv nvars )
     : ( HashMap String i ) cidx ( map_new [String i] )
-    : i nc ( vec_len [CoreFn] . ir fns )
+    : i nc ( vec_len [CoreFn] . . m ir fns )
     : ~ i k 0
     ~ < k nc {
-        : String ln ( tv_ll_name ( string_data . ( vec_at [CoreFn] . ir fns k ) name ) )
+        : String ln ( tv_ll_name ( string_data . ( vec_at [CoreFn] . . m ir fns k ) name ) )
         ( ll_map_set cidx ( string_data ln ) k )
         = k + k 1
     }
@@ -2673,32 +2729,47 @@ $ `llvm_ir.nu`
     ~ < k nr {
         : TvFnRes r ( vec_at [TvFnRes] res k )
         : ( Vec i ) mp ( vec_new [i] )
-        : i ci ( ll_map_get cidx ( string_data . r name ) )
+        // (a `.ctl` body's or a simd tier's core function is its function's)
+        : i ci ( ll_map_get cidx ( string_data ( tv_def_of ( string_data . r name ) ) ) )
         : i li ( ll_map_get lidx ( string_data . r name ) )
-        ? & & == . r status 0 >= ci 0 >= li 0 {
-            : CoreFn cf ( vec_at [CoreFn] . ir fns ci )
-            : LlFn lf ( vec_at [LlFn] . lm fns li )
-            : ~ i nv 0
-            : i nvi ( vec_len [i] . cf vids )
-            ? > nvi 0 { = nv + ( vec_at [i] . cf vids - nvi 1 ) 1 } {}
-            ( vec_push [i] mp nv )
-            : ~ i fresh nv
-            : ( HashMap String i ) used ( map_new [String i] )
-            : i nsk ( vec_len [String] . r slot_keys )
-            : ~ i si 0
-            ~ < si nsk {
-                : ~ i v ( __tv_key_var ( vec_at [String] . r slot_keys si ) lf cf )
-                : String vk ( string_new )
-                ( string_push_int vk v )
-                ? | < v 0 ( ll_map_has used ( string_data vk ) ) {
-                    = v fresh
-                    = fresh + fresh 1
-                } {
-                    ( ll_map_set used ( string_data vk ) 1 )
+        // (its index in A2's `Prog`, and its term's `nvars`)
+        : ~ i p -1
+        ? >= ci 0 { = p ( tolean_prog_ix m ( string_data . ( vec_at [CoreFn] . . m ir fns ci ) name ) ) } {}
+        : ~ i nv -1
+        ? & >= p 0 < p nfv { = nv ( vec_at [i] . fv nvars p ) } {}
+        ? & & & == . r status 0 >= li 0 >= p 0 >= nv 0 {
+            : b stub ( vec_at [b] . fv stub p )
+            ? & & ! filled ! stub ( tolean_is_closure m p ) {
+                ( tolean_fill m )
+                = t ( tolean_st m )
+                = filled T
+            } {}
+            : A2Num an ( tolean_num m t p nv stub )
+            ? ! . an split {
+                : CoreFn cf ( vec_at [CoreFn] . . m ir fns ci )
+                : LlFn lf ( vec_at [LlFn] . lm fns li )
+                ( vec_push [i] mp nv )
+                : ~ i fresh nv
+                : ( HashMap String i ) used ( map_new [String i] )
+                : i nsk ( vec_len [String] . r slot_keys )
+                : ~ i si 0
+                ~ < si nsk {
+                    : i cv ( __tv_key_var ( vec_at [String] . r slot_keys si ) lf cf )
+                    : i q ( core_bsearch . an ids cv )
+                    : ~ i v -1
+                    ? >= q 0 { = v ( vec_at [i] . an a2 q ) } {}
+                    : String vk ( string_new )
+                    ( string_push_int vk v )
+                    ? | < v 0 ( ll_map_has used ( string_data vk ) ) {
+                        = v fresh
+                        = fresh + fresh 1
+                    } {
+                        ( ll_map_set used ( string_data vk ) 1 )
+                    }
+                    ( vec_push [i] mp v )
+                    = si + si 1
                 }
-                ( vec_push [i] mp v )
-                = si + si 1
-            }
+            } {}
         } {}
         ( vec_push [( Vec i )] out mp )
         = k + k 1

@@ -243,7 +243,7 @@ unsafe @ test_batch → v {
         = t + t 1
     }
     ( check alloc_ok `allocate 7 device buffers (94 MB)` )
-    : i rc ( gpu_upload_batch items )
+    : i rc ( gpu_upload_batch g items )
     ( check == rc 0 `gpu_upload_batch returns 0` )
     : ~ i bad 0
     = t 0
@@ -251,7 +251,7 @@ unsafe @ test_batch → v {
         ?? ( vec_get [GpuCopy] items t ) {
             T c → {
                 : GpuHost back ( gpu_host_alloc . c bytes )
-                ( gpu_download ( gpu_host_ptr back ) ( gpu_buffer_view . c dptr . c bytes ) )
+                ( gpu_download ( gpu_host_ptr back ) ( gpu_buffer_view g . c dptr . c bytes ) )
                 : i nf / . c bytes 4
                 // first, middle, last — and every 1013th element in between
                 : ~ i j 0

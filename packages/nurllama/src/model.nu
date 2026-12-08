@@ -67,6 +67,7 @@ $ `hfmodel.nu`
 $ `exl3.nu`
 $ `stdlib/ext/env.nu`
 $ `stdlib/std/time.nu`
+$ `stdlib/std/panic.nu`
 $ `deps/gpu/src/gpu.nu`
 $ `deps/gpukit/src/gpukit.nu`
 $ `deps/gpukit/src/dev.nu`
@@ -100,8 +101,131 @@ $ `stdlib/core/slice.nu`
     ( Vec i ) npos
     ( Vec i ) sin
     b prm  // recorded with PRM: its replays upload PRM and patch nothing
-    b gtry  // (prm) a CUDA graph capture is still worth trying
-    GpuGraph gr  // that graph, once captured
+    b gtry  // (prm) CUDA graph captures are still worth trying
+    // Across a layer split (LmDev): where the launches change device —
+    // launch index `cut[k]`, after which `cdst[k]` (on device `cdev[k]`) takes
+    // a copy of `csrc[k]` — and, replayed as graphs, one graph a segment,
+    // once captured (grs[0] runs from the plan's first launch, on device
+    // dev0; one device: one segment, one graph).
+    ( Vec i ) cut
+    ( Vec i ) cdev
+    ( Vec GkBuf ) cdst
+    ( Vec GkBuf ) csrc
+    i dev0
+    ( Vec GpuGraph ) grs
+    b sp  // (qwen4exp) recorded past QSA's budget: it selects keys
+}
+
+// Qwen4's activation scratch on one device (LmDev's, like the rest):
+// the hyper-connection mixer's and PLE's rows, and QSA's selection.
+: LmQ4S {
+    GkBuf embin  // LM_CHUNK × n_embd: the token rows, before they become the streams
+    GkBuf hcn  // LM_CHUNK × hc × n_embd: the normed streams
+    GkBuf hcg  // …the mixing gate
+    GkBuf hcli  // LM_CHUNK × (hc_lr + hc): [lo | inj] before lk_hc_act
+    GkBuf hclo  // LM_CHUNK × hc_lr
+    GkBuf hcinj  // LM_CHUNK × hc
+    GkBuf sgd  // LM_CHUNK: the shared expert's gate logit
+    GkBuf pkd  // LM_CHUNK × hc × n_embd: PLE's key, its norm, the gated value, its norm
+    GkBuf pkn
+    GkBuf pqn
+    GkBuf pgv
+    GkBuf pgn
+    GkBuf pvd  // LM_CHUNK × n_embd: PLE's value
+    GkBuf qisc  // LM_CHUNK × maxblk: QSA's block scores
+    GkBuf qscr  // …quickselect's scratch
+    GkBuf qidx  // LM_CHUNK × (lmax + 1): the key lists
+    GkBuf iqn  // LM_CHUNK × idx_nh × idx_hd: the indexer's normed queries
+    GkBuf xperm  // i64, LM_CHUNK × n_expert_used: a chunk's assignments by expert (lk_moe_sort)
+    GkBuf xseg  // i64, n_expert + 1: each expert's segment
+    GkBuf xtoff  // i64, n_expert + 1: the GEMM tiles before each expert's
+}
+
+@ __lm_q4s_none → LmQ4S {
+    ^ @ LmQ4S { ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
+        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
+        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
+        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) }
+}
+
+// One device's share of a model split across several (llm_open with more
+// than one device): the kit, and everything an evaluation allocates per
+// device — its weights' arena and small-block chunk, the per-replay scalars,
+// the activation scratch, the batched MoE's tables, the EXL3 codebooks and
+// the RoPE frequency factors. LlmImpl's fields of the same names are the
+// CURRENT device's (cur_dev): a layer's launches are recorded with them, and
+// moving to a layer on another device swaps the set in (__lm_dev_use). On one
+// device there is no LmDev at all and nothing is ever swapped.
+: LmDev {
+    GpuKit kit
+    i nsm
+    GkBuf prm
+    GkBuf arena
+    i arena_off
+    i arena_len
+    GkBuf chunk
+    i chunk_off
+    i chunk_len
+    GkBuf xd
+    GkBuf xnd
+    GkBuf qd
+    GkBuf kd
+    GkBuf vd
+    GkBuf aod
+    GkBuf tmpd
+    GkBuf qn2d
+    GkBuf kn2d
+    GkBuf tn2d
+    GkBuf gd
+    GkBuf ud
+    GkBuf scored
+    GkBuf fpart
+    GkBuf ones
+    GkBuf qkvd
+    GkBuf convd
+    GkBuf zd
+    GkBuf betad
+    GkBuf alphad
+    GkBuf dnd
+    GkBuf dnn
+    GkBuf qgd
+    GkBuf gated
+    GkBuf dnsc
+    GkBuf qad
+    GkBuf qrd
+    GkBuf iqd
+    GkBuf ikd
+    GkBuf ikn
+    GkBuf iwd
+    GkBuf iscd
+    GkBuf seld
+    GkBuf headid
+    GkBuf x8q
+    GkBuf x8d
+    GkBuf g8q
+    GkBuf g8d
+    GkBuf g8s
+    GkBuf g8q2
+    GkBuf g8d2
+    GkBuf g8s2
+    GkBuf g8p
+    GkBuf rlogitsd
+    GpuHost router_host
+    GkBuf moe_outd
+    GkBuf moe_expid
+    GkBuf moe_wts
+    GkBuf moe_gate
+    GkBuf moe_up
+    GkBuf moe_downb
+    GkBuf bias_all
+    GkBuf escale_all
+    GkBuf moe_y
+    b exl3_on
+    Exl3Luts exl3
+    GkBuf exl3_aux
+    GkBuf rff
+    LmQ4S q4s
+    GkBuf rtab
 }
 
 : i LM_EMB_SLOTS 1024
@@ -364,10 +488,10 @@ $ `stdlib/core/slice.nu`
     GkBuf mtp_enorm
     GkBuf mtp_hnorm
     GkBuf mtp_shn  // shared_head_norm
-    GkBuf hn  // LM_CHUNK × n_embd: the main model's output-normed rows of its last evaluation
-    GkBuf mtp_hin  // LM_CHUNK × n_embd: the MTP block's h input rows (copied in per call)
-    GkBuf mtp_hout  // n_embd: the MTP block's last output row (a chained draft's h)
-    GkBuf mtp_hcat  // LM_CHUNK × 2·n_embd
+    GkBuf hn  // LM_CHUNK rows of h: the main model's rows of its last evaluation (qwen35: output-normed; qwen4exp: its hc streams, xw wide)
+    GkBuf mtp_hin  // LM_CHUNK rows of h: the MTP block's h input rows (copied in per call)
+    GkBuf mtp_hout  // one row of h: the MTP block's last output row (a chained draft's h)
+    GkBuf mtp_hcat  // LM_CHUNK × 2·n_embd (qwen4exp: a stream's each)
     // a verification step's DeltaNet states after each of its positions but
     // the last (LM_MTP_MAX slots a layer), so it can stop at any of them
     ( Vec GkBuf ) conv_slots
@@ -455,7 +579,7 @@ $ `stdlib/core/slice.nu`
     // expert, each branch normed on its way out; the router reads its own
     // norm of the residual and softmax-gates; an expert's output has its
     // own scale; and the experts' gate and up are one stack.
-    i gating  // 0: sigmoid (llada2, glm-dsa); 1: softmax (gemma4)
+    i gating  // 0: sigmoid (llada2, glm-dsa); 1: softmax (gemma4, qwen4exp)
     b xp_fused  // each expert's gate and up rows are one [gate | up] stack
     i xp_rstride  // rows from one expert's gate (or up) to the next's
     ( Vec f ) exp_scale  // n_layer × n_expert: an expert's output scale
@@ -465,6 +589,105 @@ $ `stdlib/core/slice.nu`
     ( Vec GkBuf ) mlp_post_norm  // the dense MLP's output norm
     ( Vec GkBuf ) router_norm  // the router's input norm (its scale / √n_embd)
     GkBuf moe_y  // LM_CHUNK × n_embd: the experts' weighted sum
+    // ── several devices (a layer split) ─────────────────────────────────
+    // devs: one LmDev a device, in order — none on one device. l_dev: each
+    // layer's device (the MTP block's, mtp_L, included). Device 0 holds the
+    // first layers and the token embeddings (the HOME device: between
+    // evaluations the fields hold its set), the last holds the last layers,
+    // the output and the MTP block (out_dev).
+    ( Vec LmDev ) devs
+    i cur_dev
+    ( Vec i ) l_dev
+    i out_dev
+    // while __lm_emit records: the plan's device changes so far (LmPlan.cut …)
+    ( Vec i ) pl_cut
+    ( Vec i ) pl_cdev
+    ( Vec GkBuf ) pl_cdst
+    ( Vec GkBuf ) pl_csrc
+    i pl_dev0
+    GkBuf rff  // RoPE frequency factors on the current device (none: all one)
+    // ── qwen4exp (Qwen4-35B-A3B) ────────────────────────────────────────
+    // Hyper-connections: `hc` residual streams a position in place of one
+    // (xd is LM_CHUNK × xw, xw = hc · n_embd), every block reading a mix of
+    // them and writing back into all of them, each with its own two mixers
+    // (stream gains, [down | inject] and up — lk_hc_*); the output mixer is
+    // the output norm. Gated DeltaNet layers (sigmoid output gate) and every
+    // full_every-th one Qwen Sparse Attention: [q | gate] heads with Q/K
+    // norms and a partial rotary, plus the QSA indexer — raw keys a position
+    // (qraw), pooled a block of qkp (qpool), and past qtopk tokens a position
+    // attends only its best qtopk / qkp blocks and its incomplete tail. A
+    // softmax-routed MoE with a sigmoid-gated shared expert on every layer.
+    // PLE on layer ple_L: an n-gram hash (the token and its ple_ng − 1
+    // predecessors, ple_hpg heads a gram) picks rows of a table kept on the
+    // host (ple_tab), projected to a key a stream and a value, gating the
+    // value into the streams, through a causal conv dilated by ple_ng.
+    b q4
+    i xw
+    i hc
+    i hc_lr
+    ( Vec GkBuf ) hca_norm
+    ( Vec LmW ) hca_di
+    ( Vec LmW ) hca_up
+    ( Vec GkBuf ) hcf_norm
+    ( Vec LmW ) hcf_di
+    ( Vec LmW ) hcf_up
+    GkBuf hco_norm
+    LmW hco_down
+    LmW hco_up
+    ( Vec LmW ) shexp_gi
+    i qkp
+    ( Vec LmW ) qidx_q
+    ( Vec LmW ) qidx_k
+    ( Vec GkBuf ) qidx_qn
+    ( Vec GkBuf ) qidx_kn
+    ( Vec GkBuf ) qraw
+    ( Vec GkBuf ) qpool
+    i ple_L
+    i ple_ng
+    i ple_hpg
+    i ple_hd
+    i ple_ck
+    i ple_eos
+    ( Vec i ) ple_mul
+    ( Vec i ) ple_off
+    ( Vec i ) ple_vs
+    i ple_tab
+    LmW ple_key
+    LmW ple_val
+    GkBuf ple_nk
+    GkBuf ple_nq
+    GkBuf ple_nc
+    GkBuf ple_cw
+    GkBuf ple_st  // (ple_ck − 1) · ple_ng rows of hc · n_embd: the conv's history
+    GkBuf ple_snap
+    GkBuf ple_slots
+    GkBuf ple_emb  // LM_CHUNK × ple_nh · ple_hd: the gathered rows (on the PLE layer's device)
+    ( Vec i ) seq_tok  // the sequence's tokens so far (the hash reads a token's predecessors)
+    ( Vec i ) snap_tok  // seq_tok as it was at snap_pos (llm_snap_save)
+    LmQ4S q4s
+    b q4sp  // this evaluation has a position past QSA's budget (its plan selects keys)
+    // ── images (llm_set_media) ──────────────────────────────────────────
+    // A Qwen-VL language model rotates each position by three positions —
+    // time, row, column — interleaved over its rotary pairs (M-RoPE,
+    // `rope.dimension_sections` [t, h, w]: pair j turns with h when j % 3 is
+    // 1 and j < 3h, with w when j % 3 is 2 and j < 3w, else with t). Text
+    // has all three the same, the cache row plus the images' shift; an image
+    // token has t at its image's start and h, w that start plus its row and
+    // column. rtab holds the three of every cache row (f32, n_ctx × 3), on
+    // every device: each evaluation writes its rows, the rotations read
+    // them (lk_rope_mt), and so does QSA's pooled key — at its block's first
+    // row. msp: the sequence's images, four numbers each (first cache row,
+    // tokens, tokens across, tokens down); mrows their rows (f32, n_embd
+    // each), read in place of the image tokens' embeddings.
+    GkBuf rtab
+    ( Vec i ) msec
+    ( Vec i ) msp
+    ( Vec u ) mrows
+    // qwen4exp's MTP block (a file of its own, llm_set_mtp_file): its output
+    // mixer
+    GkBuf mtp_hcn
+    LmW mtp_hcd
+    LmW mtp_hcu
 }
 
 // What a loaded model is and never changes: read without waiting for an
@@ -524,6 +747,29 @@ $ `stdlib/core/slice.nu`
     ( locked_restore [String] g_lm_fail ? > ( string_len cur ) 0 cur ( string_from why ) )
 }
 
+// Has the evaluation under way failed (__lm_fail)?
+@ __lm_failing → b {
+    : String cur ( locked_take [String] g_lm_fail )
+    : b f > ( string_len cur ) 0
+    ( locked_restore [String] g_lm_fail cur )
+    ^ f
+}
+
+// g_lm_gpu, held while this lives (a model's load: llm_open_st). Its drop
+// gives it back — at its holder's end, and on a panic a `recover` catches,
+// whose journal drops it — and a failure no one raised goes with it.
+: LmGpuHold { i _n }
+
+@ LmGpuHold_drop sink LmGpuHold g → v {
+    ( locked_set [String] g_lm_fail ( string_new ) )
+    ( locked_restore [i] g_lm_gpu 0 )
+}
+
+@ __lm_gpu_hold → LmGpuHold {
+    : i _g ( locked_take [i] g_lm_gpu )
+    ^ @ LmGpuHold { 0 }
+}
+
 @ __lm_take Llm h → LlmImpl {
     : i _g ( locked_take [i] g_lm_gpu )
     ^ ( locked_take [LlmImpl] . h l )
@@ -537,6 +783,28 @@ $ `stdlib/core/slice.nu`
     ( locked_restore [LlmImpl] . h l m )
     ( locked_restore [i] g_lm_gpu 0 )
     ? > ( string_len f ) 0 { ( nurl_panic ( string_data f ) ) } {}
+}
+
+// Run `f` on the model's engine, the model taken (__lm_take): every call
+// into a model goes through here. A device failure is recorded
+// (__lm_fail) and raised once both locks are back (__lm_give); any other
+// panic in `f` gives them back too — the engine as `f` left it, every
+// store into it whole — before it goes on to the `recover` that catches
+// it (the HTTP server's: api.nu __api_gen_locked), so the next request
+// finds the model, and the device, free. A panic part way leaves no PRM
+// binding in force (a later plan's kernels must not read this one's
+// PRM) and a hybrid model's recurrent states at no position (they may
+// have gone on part way: its sequence, and any snapshot saved from it,
+// starts again at 0), as a recorded device failure does.
+@ __lm_with Llm h ( @ v inout LlmImpl ) f → v {
+    : ~ LlmImpl m ( __lm_take h )
+    : !v PanicInfo pr ( recover \ → v { ( f m ) } )
+    ?? pr { T _ → {} F _ → {
+            ( lk_prm_off )
+            = . m ssm_pos -1
+        } }
+    ( __lm_give h m )
+    ?? pr { T _ → {} F pi → { ( nurl_panic ( string_data . pi msg ) ) } }
 }
 
 @ __lm_blank → ( Locked LlmImpl ) {
@@ -569,7 +837,15 @@ $ `stdlib/core/slice.nu`
         ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) F 0 F ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 -1 ( vec_new [i] ) -1 ( vec_new [i] ) ( gk_buf_none GK_F32 ) F F
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) -1 0 ( gk_buf_none GK_F32 ) 0 0 ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) 0 0 0 0 0 0 0 0 ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) F
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [f] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [f] ) ( gk_buf_none GK_F32 ) 0.0
-        0 F 0 ( vec_new [f] ) ( gk_buf_none GK_F32 ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( gk_buf_none GK_F32 ) } )
+        0 F 0 ( vec_new [f] ) ( gk_buf_none GK_F32 ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( gk_buf_none GK_F32 )
+        ( vec_new [LmDev] ) 0 ( vec_new [i] ) 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) 0 ( gk_buf_none GK_F32 )
+        F 0 0 0 ( vec_new [GkBuf] ) ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [GkBuf] ) ( vec_new [LmW] ) ( vec_new [LmW] )
+        ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) ( vec_new [LmW] ) 0 ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] )
+        ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1 0 0 0 0 -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) -1 ( __lm_w_none ) ( __lm_w_none )
+        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
+        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( __lm_q4s_none ) F
+        ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [u] )
+        ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) } )
 }
 
 @ __lm_handle sink LlmImpl m → Llm {
@@ -667,7 +943,7 @@ $ `stdlib/core/slice.nu`
         }
         F → {}
     }
-    ^ | | | | | | | | | | | | == gt 0 == gt 1 == gt 2 == gt 6 == gt 7 == gt 8 == gt 10 == gt 11 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23
+    ^ | | | | | | | | | | | | | == gt 0 == gt 1 == gt 2 == gt 6 == gt 7 == gt 8 == gt 10 == gt 11 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23 == gt 30
 }
 
 @ string_eq_raw String a s raw → b {
@@ -690,7 +966,7 @@ $ `stdlib/core/slice.nu`
 // token 0 forever, instead of an error naming the cause.)
 @ __lm_block inout LlmImpl m i bytes → GkBuf {
     // (from the weights' arena while it has room: 256-byte aligned views)
-    : i rb * / + bytes 255 256 256
+    : i rb ( __lm_block_bytes bytes )
     ? & > . m arena_len 0 <= + . m arena_off rb . m arena_len {
         : GkBuf av ( gk_buf_view . m arena / . m arena_off 4 / + bytes 3 4 )
         = . m arena_off + . m arena_off rb
@@ -714,6 +990,9 @@ $ `stdlib/core/slice.nu`
     ^ ( __lm_block_own m bytes )
 }
 
+// The bytes __lm_block takes for `bytes`: whole 256-byte views.
+@ __lm_block_bytes i bytes → i { ^ * / + bytes 255 256 256 }
+
 // A block of its own (not the arena's): a temporary given back soon.
 @ __lm_has_st LlmImpl m → b {
     ?? . m st { T _s → { ^ T } F → { ^ F } }
@@ -727,11 +1006,7 @@ $ `stdlib/core/slice.nu`
 
 // The weight in `blk` (its first `nb` bytes): as bytes, and for f32 / f16
 // as floats / halves too.
-@ __lm_w_of GkBuf blk i gt i nb → LkW {
-    ? == gt 0 { ^ @ LkW { gt ( gk_bbuf_of blk 0 nb ) ( gk_buf_view blk 0 / nb 4 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) } } {}
-    ? == gt 1 { ^ @ LkW { gt ( gk_bbuf_of blk 0 nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_of blk 0 / nb 2 F ) ( gk_buf_none GK_F32 ) } } {}
-    ^ @ LkW { gt ( gk_bbuf_of blk 0 nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) }
-}
+@ __lm_w_of GkBuf blk i gt i nb → LkW { ^ ( __lm_w_at blk 0 gt nb ) }
 
 // `raw` (host f32 bytes) onto the device, as an f32 weight.
 @ __lm_up_f32 inout LlmImpl m ( Vec u ) raw → LkW {
@@ -759,7 +1034,7 @@ $ `stdlib/core/slice.nu`
     : ~ i gt -1
     : ~ i nb -1
     : ~ i ne0 0
-    ?? ( vec_get [GgufTensor] ( gguf_tensors gg ) ti ) {
+    ?? ( gguf_tensor_at gg ti ) {
         T t → {
             = gt . t gtype
             = nb . t nbytes
@@ -773,7 +1048,7 @@ $ `stdlib/core/slice.nu`
         ? ( gk_buf_ok bq ) {} { ^ ( lk_w_none ) }
         : i _t0 ( monotonic_ns )
         // every native type is a whole number of 16-bit words: up as halves
-        : b up ?? ( vec_get [GgufTensor] ( gguf_tensors gg ) ti ) { T t → ( gk_hbuf_upload_bytes . m kit ( gk_hbuf_of bq 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) ) F → F }
+        : b up ?? ( gguf_tensor_at gg ti ) { T t → ( gk_hbuf_upload_bytes . m kit ( gk_hbuf_of bq 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) ) F → F }
         = __lm_up_ns + __lm_up_ns - ( monotonic_ns ) _t0
         ? up {} { ^ ( lk_w_none ) }
         // q8_0 goes to the device in the SPLIT per-row layout the matvec
@@ -816,7 +1091,7 @@ $ `stdlib/core/slice.nu`
 @ __lm_tensor_rows Gguf gg s name → i {
     : i ti ( gguf_find_tensor gg name )
     ? < ti 0 { ^ -1 } {}
-    ?? ( vec_get [GgufTensor] ( gguf_tensors gg ) ti ) { T t → { ^ . t d1 } F → { ^ -1 } }
+    ?? ( gguf_tensor_at gg ti ) { T t → { ^ . t d1 } F → { ^ -1 } }
 }
 
 // Allocate an f32 scratch/cache device buffer of n floats (tracked).
@@ -1034,6 +1309,64 @@ $ `stdlib/core/slice.nu`
     }
 }
 
+// Does the safetensors source `ss` supply tensor `name` (a GGUF name)?
+// The lookups __lm_upload_st and __lm_st_f32 make, without reading: an
+// EXL3 group, the routed experts' stack (per expert, fused, or EXL3 groups
+// the expert cache reads), MLA's kv_b_proj, or the one HF tensor. A tensor
+// it does not supply is the GGUF's (__lm_upload, __lm_upload_f).
+@ __lm_st_supplies inout LlmImpl m StSet ss s name → b {
+    : String hf ( __lm_hf_name name . m st_norm_add1 )
+    ? & > ( string_len hf ) 7 != 0 ( nurl_str_ends ( string_data hf ) `.weight` ) {
+        : String tn ( string_substr hf 0 - ( string_len hf ) 7 )
+        ( string_push_str tn `.trellis` )
+        ? >= ( stset_find ss ( string_data tn ) ) 0 { ^ T } {}
+    } {}
+    ? != 0 ( nurl_str_starts name `blk.` ) {
+        : i dot ( __lm_find_from name 4 46 )
+        : s num ( nurl_str_slice name 4 - dot 4 )
+        : s suf ( nurl_str_slice name + dot 1 - ( nurl_str_len name ) + dot 1 )
+        : String pre ( string_from `model.layers.` )
+        ( string_push_str pre num )
+        ( string_push_char pre 46 )
+        ? | | ( nurl_str_eq suf `ffn_gate_exps.weight` ) ( nurl_str_eq suf `ffn_up_exps.weight` ) ( nurl_str_eq suf `ffn_down_exps.weight` ) {
+            : s proj ? ( nurl_str_eq suf `ffn_gate_exps.weight` ) `gate_proj` ? ( nurl_str_eq suf `ffn_up_exps.weight` ) `up_proj` `down_proj`
+            : String e0 ( string_clone pre )
+            ( string_push_str e0 `mlp.experts.0.` )
+            ( string_push_str e0 proj )
+            ? | >= ( _exl3_part ss ( string_data e0 ) -1 `trellis` ) 0 >= ( _exl3_part ss ( string_data e0 ) 0 `trellis` ) 0 { ^ T } {}
+            ( string_push_str e0 `.weight` )
+            // as __lm_st_experts reads the stack: every expert's own tensor,
+            // or, with no expert 0, the fused one. An expert 0 with a later
+            // expert missing is not the source's stack: the load takes the
+            // GGUF's (__lm_upload), and the planner counts it.
+            ? >= ( stset_find ss ( string_data e0 ) ) 0 {
+                : ~ i e 1
+                ~ < e . m n_expert {
+                    : String en ( string_clone pre )
+                    ( string_push_str en `mlp.experts.` )
+                    ( string_push_int en e )
+                    ( string_push_char en 46 )
+                    ( string_push_str en proj )
+                    ( string_push_str en `.weight` )
+                    ? < ( stset_find ss ( string_data en ) ) 0 { ^ F } {}
+                    = e + e 1
+                }
+                ^ T
+            } {}
+            : String fz ( string_clone pre )
+            ( string_push_str fz ? ( nurl_str_eq proj `down_proj` ) `mlp.experts.down_proj` `mlp.experts.gate_up_proj` )
+            ^ >= ( stset_find ss ( string_data fz ) ) 0
+        } {}
+        ? | ( nurl_str_eq suf `attn_k_b.weight` ) ( nurl_str_eq suf `attn_v_b.weight` ) {
+            : String kvn ( string_clone pre )
+            ( string_push_str kvn `self_attn.kv_b_proj.weight` )
+            ^ >= ( stset_find ss ( string_data kvn ) ) 0
+        } {}
+    } {}
+    ? == 0 ( string_len hf ) { ^ F } {}
+    ^ >= ( stset_find ss ( string_data hf ) ) 0
+}
+
 // Tensor `name` (a GGUF name) from the safetensors source as f32 bytes in
 // the GGUF's layout, or F when the source has none. Most are one HF tensor
 // (permuted for a NORM rotary, +1 for gemma's norms); two are composed:
@@ -1221,14 +1554,21 @@ $ `stdlib/core/slice.nu`
 // a bias is a single row, so the dequant cost is nil.
 @ __lm_upload_opt inout LlmImpl m Gguf gg i layer s suffix → GkBuf {
     : String nm ( __lm_tname layer suffix )
+    ^ ( __lm_upload_f m gg ( string_data nm ) )
+}
+// Tensor `name` for a reader of f32 (a norm, a bias, rope factors): f32 on
+// the device, none when absent or failed. __lm_upload keeps f16 / bf16 in
+// their own type for the matmuls, with no f32 view; so here every type is
+// widened on the host — these are single rows, the cost is nil.
+@ __lm_upload_f inout LlmImpl m Gguf gg s name → GkBuf {
     ?? . m st {
         T ss → {
-            : LkW d ( __lm_upload_st m ( string_data nm ) )
+            : LkW d ( __lm_upload_st m name )
             ? ( lk_w_ok d ) { ^ . d f } {}
         }
         F → {}
     }
-    : i ti ( gguf_find_tensor gg ( string_data nm ) )
+    : i ti ( gguf_find_tensor gg name )
     ? < ti 0 { ^ ( gk_buf_none GK_F32 ) } {}
     ?? ( gguf_dequant gg ti ) {
         T raw → {
@@ -1246,10 +1586,9 @@ $ `stdlib/core/slice.nu`
     ^ @ LmW { ( __lm_upload m gg ( string_data nm ) ) 0 }
 }
 
-// A norm or bias: its f32 view (none when missing).
+// A norm or bias, as f32 (none when missing).
 @ __lm_upload_layer_f inout LlmImpl m Gguf gg i layer s suffix → GkBuf {
-    : LmW u ( __lm_upload_layer m gg layer suffix )
-    ^ . . u w f
+    ^ ( __lm_upload_opt m gg layer suffix )
 }
 
 // gemma4's router reads its own norm of the residual: an RMSNorm without a
@@ -1389,40 +1728,7 @@ $ `stdlib/core/slice.nu`
         ( vec_push [LmW] . m wo ( __lm_w_none ) )
         ( vec_push [GkBuf] . m q_norm ( gk_buf_none GK_F32 ) )
         ( vec_push [GkBuf] . m k_norm ( gk_buf_none GK_F32 ) )
-        // Newer converters fuse them: attn_qkv_gate rows [qkv | z],
-        // ssm_beta_alpha rows [beta | alpha] — row ranges of one upload, as
-        // phi3's attn_qkv is.
-        : i nv_ . m ssm_nv
-        : i cdim_ + * * 2 . m ssm_nk . m ssm_dk * nv_ . m ssm_dv
-        : String qgn ( __lm_tname L `attn_qkv_gate.weight` )
-        ? >= ( __lm_tensor_rows gg ( string_data qgn ) ) 0 {
-            : LkW qb ( __lm_upload m gg ( string_data qgn ) )
-            ? ( lk_w_ok qb ) {
-                : i rb ( __lm_row_bytes . qb gt . m n_embd )
-                ( vec_push [LmW] . m ssm_qkv @ LmW { ( mem_dup qb ) 0 } )
-                ( vec_push [LmW] . m ssm_z @ LmW { qb * cdim_ rb } )
-            } { = ok F }
-        } {
-            ? ( __lm_put ( __lm_upload_layer m gg L `attn_qkv.weight` ) . m ssm_qkv ) {} { = ok F }
-            ? ( __lm_put ( __lm_upload_layer m gg L `attn_gate.weight` ) . m ssm_z ) {} { = ok F }
-        }
-        : String ban ( __lm_tname L `ssm_beta_alpha.weight` )
-        ? >= ( __lm_tensor_rows gg ( string_data ban ) ) 0 {
-            : LkW bb ( __lm_upload m gg ( string_data ban ) )
-            ? ( lk_w_ok bb ) {
-                : i rb2 ( __lm_row_bytes . bb gt . m n_embd )
-                ( vec_push [LmW] . m ssm_beta @ LmW { ( mem_dup bb ) 0 } )
-                ( vec_push [LmW] . m ssm_alpha @ LmW { bb * nv_ rb2 } )
-            } { = ok F }
-        } {
-            ? ( __lm_put ( __lm_upload_layer m gg L `ssm_beta.weight` ) . m ssm_beta ) {} { = ok F }
-            ? ( __lm_put ( __lm_upload_layer m gg L `ssm_alpha.weight` ) . m ssm_alpha ) {} { = ok F }
-        }
-        ? ( __lm_put ( __lm_upload_layer m gg L `ssm_out.weight` ) . m ssm_out ) {} { = ok F }
-        ? ( __lm_putf ( __lm_upload_layer_f m gg L `ssm_conv1d.weight` ) . m ssm_conv ) {} { = ok F }
-        ? ( __lm_putf ( __lm_upload_layer_f m gg L `ssm_dt.bias` ) . m ssm_dt ) {} { = ok F }
-        ? ( __lm_putf ( __lm_upload_layer_f m gg L `ssm_a` ) . m ssm_a ) {} { = ok F }
-        ? ( __lm_putf ( __lm_upload_layer_f m gg L `ssm_norm.weight` ) . m ssm_norm ) {} { = ok F }
+        = ok & ok ( __lm_gdn_load m gg L )
     }
     ( vec_push [GkBuf] . m bq ( gk_buf_none GK_F32 ) )
     ( vec_push [GkBuf] . m bk ( gk_buf_none GK_F32 ) )
@@ -1443,6 +1749,261 @@ $ `stdlib/core/slice.nu`
     ^ ok
 }
 
+// A Gated DeltaNet layer's weights (qwen35, qwen4exp).
+@ __lm_gdn_load inout LlmImpl m Gguf gg i L → b {
+    : ~ b ok T
+    // Newer converters fuse them: attn_qkv_gate rows [qkv | z],
+    // ssm_beta_alpha rows [beta | alpha] — row ranges of one upload, as
+    // phi3's attn_qkv is.
+    : i nv_ . m ssm_nv
+    : i cdim_ + * * 2 . m ssm_nk . m ssm_dk * nv_ . m ssm_dv
+    : String qgn ( __lm_tname L `attn_qkv_gate.weight` )
+    ? >= ( __lm_tensor_rows gg ( string_data qgn ) ) 0 {
+        : LkW qb ( __lm_upload m gg ( string_data qgn ) )
+        ? ( lk_w_ok qb ) {
+            : i rb ( __lm_row_bytes . qb gt . m n_embd )
+            ( vec_push [LmW] . m ssm_qkv @ LmW { ( mem_dup qb ) 0 } )
+            ( vec_push [LmW] . m ssm_z @ LmW { qb * cdim_ rb } )
+        } { = ok F }
+    } {
+        ? ( __lm_put ( __lm_upload_layer m gg L `attn_qkv.weight` ) . m ssm_qkv ) {} { = ok F }
+        ? ( __lm_put ( __lm_upload_layer m gg L `attn_gate.weight` ) . m ssm_z ) {} { = ok F }
+    }
+    : String ban ( __lm_tname L `ssm_beta_alpha.weight` )
+    ? >= ( __lm_tensor_rows gg ( string_data ban ) ) 0 {
+        : LkW bb ( __lm_upload m gg ( string_data ban ) )
+        ? ( lk_w_ok bb ) {
+            : i rb2 ( __lm_row_bytes . bb gt . m n_embd )
+            ( vec_push [LmW] . m ssm_beta @ LmW { ( mem_dup bb ) 0 } )
+            ( vec_push [LmW] . m ssm_alpha @ LmW { bb * nv_ rb2 } )
+        } { = ok F }
+    } {
+        ? ( __lm_put ( __lm_upload_layer m gg L `ssm_beta.weight` ) . m ssm_beta ) {} { = ok F }
+        ? ( __lm_put ( __lm_upload_layer m gg L `ssm_alpha.weight` ) . m ssm_alpha ) {} { = ok F }
+    }
+    ? ( __lm_put ( __lm_upload_layer m gg L `ssm_out.weight` ) . m ssm_out ) {} { = ok F }
+    ? ( __lm_putf ( __lm_upload_layer_f m gg L `ssm_conv1d.weight` ) . m ssm_conv ) {} { = ok F }
+    ? ( __lm_putf ( __lm_upload_layer_f m gg L `ssm_dt.bias` ) . m ssm_dt ) {} { = ok F }
+    ? ( __lm_putf ( __lm_upload_layer_f m gg L `ssm_a` ) . m ssm_a ) {} { = ok F }
+    ? ( __lm_putf ( __lm_upload_layer_f m gg L `ssm_norm.weight` ) . m ssm_norm ) {} { = ok F }
+    ^ ok
+}
+
+// A qwen4exp layer's weights (see LlmImpl): its two hyper-connection
+// mixers, the token mixer (QSA attention with its indexer, or a Gated
+// DeltaNet), the MoE block, and on ple_L the PLE block. Every per-layer
+// column the other architectures fill gets this layer's entry (none where
+// it has none), so they stay index-aligned.
+@ __lm_q4_layer inout LlmImpl m Gguf gg i L → b {
+    : ~ b ok T
+    ( vec_push [GkBuf] . m attn_norm ( gk_buf_none GK_F32 ) )
+    ( vec_push [GkBuf] . m l_rff ( gk_buf_none GK_F32 ) )
+    ( vec_push [f] . m l_oscale 1.0 )
+    ( vec_push [GkBuf] . m moe_pre_norm ( gk_buf_none GK_F32 ) )
+    ( vec_push [GkBuf] . m moe_post_norm ( gk_buf_none GK_F32 ) )
+    ( vec_push [GkBuf] . m mlp_post_norm ( gk_buf_none GK_F32 ) )
+    ( vec_push [GkBuf] . m router_norm ( gk_buf_none GK_F32 ) )
+    // the mixers (the converter writes [down | inject] as one weight)
+    ? ( __lm_putf ( __lm_upload_opt m gg L `hc_attn_norm.weight` ) . m hca_norm ) {} { = ok F }
+    ? ( __lm_put ( __lm_upload_layer m gg L `hc_attn_down_inject.weight` ) . m hca_di ) {} { = ok F }
+    ? ( __lm_put ( __lm_upload_layer m gg L `hc_attn_up.weight` ) . m hca_up ) {} { = ok F }
+    ? ( __lm_putf ( __lm_upload_opt m gg L `hc_ffn_norm.weight` ) . m hcf_norm ) {} { = ok F }
+    ? ( __lm_put ( __lm_upload_layer m gg L `hc_ffn_down_inject.weight` ) . m hcf_di ) {} { = ok F }
+    ? ( __lm_put ( __lm_upload_layer m gg L `hc_ffn_up.weight` ) . m hcf_up ) {} { = ok F }
+    // (the MTP block, mtp_L, attends as a QSA layer does)
+    ? | == 0 % + L 1 . m full_every == L . m mtp_L {
+        ? ( __lm_put ( __lm_upload_layer m gg L `attn_q.weight` ) . m wq ) {} { = ok F }
+        ? ( __lm_put ( __lm_upload_layer m gg L `attn_k.weight` ) . m wk ) {} { = ok F }
+        ? ( __lm_put ( __lm_upload_layer m gg L `attn_v.weight` ) . m wv ) {} { = ok F }
+        ? ( __lm_put ( __lm_upload_layer m gg L `attn_output.weight` ) . m wo ) {} { = ok F }
+        ? ( __lm_putf ( __lm_upload_opt m gg L `attn_q_norm.weight` ) . m q_norm ) {} { = ok F }
+        ? ( __lm_putf ( __lm_upload_opt m gg L `attn_k_norm.weight` ) . m k_norm ) {} { = ok F }
+        // (a layer with no compress ratio attends densely: no indexer)
+        ? > ( __lm_kv_at gg `qwen4exp` `attention.compress_ratios` L 0 ) 0 {
+            ? ( __lm_put ( __lm_upload_layer m gg L `indexer.q_proj.weight` ) . m qidx_q ) {} { = ok F }
+            ? ( __lm_put ( __lm_upload_layer m gg L `indexer.k_proj.weight` ) . m qidx_k ) {} { = ok F }
+            ? ( __lm_putf ( __lm_upload_opt m gg L `indexer.q_norm.weight` ) . m qidx_qn ) {} { = ok F }
+            ? ( __lm_putf ( __lm_upload_opt m gg L `indexer.k_norm.weight` ) . m qidx_kn ) {} { = ok F }
+        } {
+            ( vec_push [LmW] . m qidx_q ( __lm_w_none ) )
+            ( vec_push [LmW] . m qidx_k ( __lm_w_none ) )
+            ( vec_push [GkBuf] . m qidx_qn ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qidx_kn ( gk_buf_none GK_F32 ) )
+        }
+        ( vec_push [LmW] . m ssm_qkv ( __lm_w_none ) )
+        ( vec_push [LmW] . m ssm_z ( __lm_w_none ) )
+        ( vec_push [LmW] . m ssm_beta ( __lm_w_none ) )
+        ( vec_push [LmW] . m ssm_alpha ( __lm_w_none ) )
+        ( vec_push [LmW] . m ssm_out ( __lm_w_none ) )
+        ( vec_push [GkBuf] . m ssm_conv ( gk_buf_none GK_F32 ) )
+        ( vec_push [GkBuf] . m ssm_dt ( gk_buf_none GK_F32 ) )
+        ( vec_push [GkBuf] . m ssm_a ( gk_buf_none GK_F32 ) )
+        ( vec_push [GkBuf] . m ssm_norm ( gk_buf_none GK_F32 ) )
+    } {
+        ( vec_push [LmW] . m wq ( __lm_w_none ) )
+        ( vec_push [LmW] . m wk ( __lm_w_none ) )
+        ( vec_push [LmW] . m wv ( __lm_w_none ) )
+        ( vec_push [LmW] . m wo ( __lm_w_none ) )
+        ( vec_push [GkBuf] . m q_norm ( gk_buf_none GK_F32 ) )
+        ( vec_push [GkBuf] . m k_norm ( gk_buf_none GK_F32 ) )
+        ( vec_push [LmW] . m qidx_q ( __lm_w_none ) )
+        ( vec_push [LmW] . m qidx_k ( __lm_w_none ) )
+        ( vec_push [GkBuf] . m qidx_qn ( gk_buf_none GK_F32 ) )
+        ( vec_push [GkBuf] . m qidx_kn ( gk_buf_none GK_F32 ) )
+        = ok & ok ( __lm_gdn_load m gg L )
+    }
+    ( vec_push [GkBuf] . m bq ( gk_buf_none GK_F32 ) )
+    ( vec_push [GkBuf] . m bk ( gk_buf_none GK_F32 ) )
+    ( vec_push [GkBuf] . m bv ( gk_buf_none GK_F32 ) )
+    ( vec_push [GkBuf] . m post_attn_norm ( gk_buf_none GK_F32 ) )
+    ( vec_push [GkBuf] . m post_ffn_norm ( gk_buf_none GK_F32 ) )
+    ( vec_push [GkBuf] . m ffn_norm ( gk_buf_none GK_F32 ) )
+    ( vec_push [LmW] . m w_down ( __lm_w_none ) )
+    ( vec_push [LmW] . m w_gate ( __lm_w_none ) )
+    ( vec_push [LmW] . m w_up ( __lm_w_none ) )
+    // the MoE block: the router, a shared expert behind its own sigmoid
+    // gate; the routed experts go up with the others' (__lm_experts)
+    ? ( __lm_put ( __lm_upload_layer m gg L `ffn_gate_inp.weight` ) . m gate_inp ) {} { = ok F }
+    ? ( __lm_put ( __lm_upload_layer m gg L `ffn_gate_inp_shexp.weight` ) . m shexp_gi ) {} { = ok F }
+    ? ( __lm_put ( __lm_upload_layer m gg L `ffn_gate_shexp.weight` ) . m gate_shexp ) {} { = ok F }
+    ? ( __lm_put ( __lm_upload_layer m gg L `ffn_up_shexp.weight` ) . m up_shexp ) {} { = ok F }
+    ? ( __lm_put ( __lm_upload_layer m gg L `ffn_down_shexp.weight` ) . m down_shexp ) {} { = ok F }
+    ( vec_push [LmW] . m gate_exps ( __lm_w_none ) )
+    ( vec_push [LmW] . m up_exps ( __lm_w_none ) )
+    ( vec_push [LmW] . m down_exps ( __lm_w_none ) )
+    : ~ i e 0
+    ~ < e . m n_expert {
+        ( vec_push [f] . m exp_bias 0.0 )
+        ( vec_push [f] . m exp_scale 1.0 )
+        = e + e 1
+    }
+    // PLE
+    ? == L . m ple_L {
+        = . m ple_key ( __lm_upload_layer m gg L `ple_key.weight` )
+        = . m ple_val ( __lm_upload_layer m gg L `ple_value.weight` )
+        = . m ple_nk ( __lm_upload_opt m gg L `ple_norm_key.weight` )
+        = . m ple_nq ( __lm_upload_opt m gg L `ple_norm_query.weight` )
+        = . m ple_nc ( __lm_upload_opt m gg L `ple_norm_conv.weight` )
+        = . m ple_cw ( __lm_upload_opt m gg L `ple_conv1d.weight` )
+        = ok & & & & & & ok ( __lm_w_ok . m ple_key ) ( __lm_w_ok . m ple_val ) ( gk_buf_ok . m ple_nk ) ( gk_buf_ok . m ple_nq ) ( gk_buf_ok . m ple_nc ) ( gk_buf_ok . m ple_cw )
+    } {}
+    ^ ok
+}
+
+// qwen4exp's MTP block out of its own file (the converter's mtp-*.gguf:
+// the main file is converted --no-mtp): its blk.<n_layer> — a QSA layer
+// with its indexer, its MoE and stream mixers — and nextn's eh_proj, enorm,
+// hnorm and output mixer, as layer mtp_L. Its token table and output head
+// are the main model's: the same weights (the file carries its own copies
+// to be a draft model by itself), so they take no second gigabyte. The
+// block's routed experts go up whole whatever the main ones do. A file
+// that does not match the model, or a block that does not load whole,
+// leaves it off — said on stderr — with nothing of it kept.
+@ __lm_q4_mtp_load inout LlmImpl m Gguf gg s path → v {
+    ?? ( gguf_open path ) {
+        T g2 → {
+            : String why ( llm_mtp_misfit gg g2 ! ( __lm_has_st m ) )
+            ? > ( string_len why ) 0 { ( __lm_mtp_note path ( string_data why ) ) ^ } {}
+            = . m mtp_L . m n_layer
+            : i ML . m mtp_L
+            : b af0 . m alloc_failed
+            : i db0 . m dev_bytes
+            : ~ b mok ( __lm_q4_layer m g2 ML )
+            ? mok {
+                : b _g ( vec_set [LmW] . m gate_exps ML ( __lm_upload_layer m g2 ML `ffn_gate_exps.weight` ) )
+                : b _u ( vec_set [LmW] . m up_exps ML ( __lm_upload_layer m g2 ML `ffn_up_exps.weight` ) )
+                : b _d ( vec_set [LmW] . m down_exps ML ( __lm_upload_layer m g2 ML `ffn_down_exps.weight` ) )
+                = mok & & & mok ( __lm_w_ok ( vec_at [LmW] . m gate_exps ML ) ) ( __lm_w_ok ( vec_at [LmW] . m up_exps ML ) ) ( __lm_w_ok ( vec_at [LmW] . m down_exps ML ) )
+            } {}
+            = . m mtp_eh ( __lm_upload_layer m g2 ML `nextn.eh_proj.weight` )
+            = . m mtp_enorm ( __lm_upload_layer_f m g2 ML `nextn.enorm.weight` )
+            = . m mtp_hnorm ( __lm_upload_layer_f m g2 ML `nextn.hnorm.weight` )
+            = . m mtp_hcn ( __lm_upload_layer_f m g2 ML `nextn.hc_head_norm.weight` )
+            = . m mtp_hcd ( __lm_upload_layer m g2 ML `nextn.hc_head_down.weight` )
+            = . m mtp_hcu ( __lm_upload_layer m g2 ML `nextn.hc_head_up.weight` )
+            = mok & & & & & & mok ( __lm_w_ok . m mtp_eh ) ( gk_buf_ok . m mtp_enorm ) ( gk_buf_ok . m mtp_hnorm ) ( gk_buf_ok . m mtp_hcn ) ( __lm_w_ok . m mtp_hcd ) ( __lm_w_ok . m mtp_hcu )
+            // (its tensors are on the device now: the file's mapping goes
+            // when this returns, its pages with it)
+            ? mok {
+                ? ( __lm_verbose ) { ( __lm_mtp_note path `the MTP block drafts for this model` ) } {}
+                ^
+            } {}
+            // (what did load goes, and the main model's allocation status
+            // is as it was)
+            = . m mtp_L -1
+            ( __lm_drop_q4_from m ML )
+            = . m mtp_eh ( __lm_w_none )
+            = . m mtp_enorm ( gk_buf_none GK_F32 )
+            = . m mtp_hnorm ( gk_buf_none GK_F32 )
+            = . m mtp_hcn ( gk_buf_none GK_F32 )
+            = . m mtp_hcd ( __lm_w_none )
+            = . m mtp_hcu ( __lm_w_none )
+            : b nroom & . m alloc_failed ! af0
+            = . m alloc_failed af0
+            = . m dev_bytes db0
+            ( __lm_mtp_note path ? nroom `no room for its block on the device — left off` `a tensor of its block is missing — left off` )
+        }
+        F e → { ( __lm_mtp_note path ( string_data e ) ) }
+    }
+}
+
+// Why the MTP file g2 does not fit the qwen4exp model file gg ("" when it
+// does): another architecture or width, not one block past the main ones,
+// other streams; or, when `stacked` (the experts read from gg itself, not
+// --weights), main experts stored [gate | up] (the block's are apart, and
+// a layer's row stride is the model's). The loader and the sidecar search
+// (sidecar.nu, which picks among several files) ask the same question.
+@ llm_mtp_misfit Gguf gg Gguf g2 b stacked → String {
+    ? ( nurl_str_eq ( gguf_kv_str_or g2 `general.architecture` `` ) `qwen4exp` ) {} { ^ ( string_from `not a qwen4exp file` ) }
+    ? ( nurl_str_eq ( gguf_kv_str_or gg `general.architecture` `` ) `qwen4exp` ) {} { ^ ( string_from `the model is not qwen4exp` ) }
+    : i nl ( __lm_kv_i gg `qwen4exp` `block_count` 0 )
+    ? == ( __lm_kv_i g2 `qwen4exp` `embedding_length` 0 ) ( __lm_kv_i gg `qwen4exp` `embedding_length` -1 ) {} { ^ ( string_from `another embedding width than the model's` ) }
+    ? == ( __lm_kv_i g2 `qwen4exp` `block_count` 0 ) + nl 1 {} { ^ ( string_from `its block is not the one after the model's last` ) }
+    ? == ( __lm_kv_i g2 `qwen4exp` `nextn_predict_layers` 0 ) 1 {} { ^ ( string_from `not one MTP block` ) }
+    ? == ( __lm_kv_i g2 `qwen4exp` `hyper_connection.count` 0 ) ( __lm_kv_i gg `qwen4exp` `hyper_connection.count` -1 ) {} { ^ ( string_from `another number of residual streams than the model's` ) }
+    ? stacked {
+        : ~ i L 0
+        ~ < L nl {
+            ? >= ( gguf_find_tensor gg ( string_data ( __lm_tname L `ffn_gate_up_exps.weight` ) ) ) 0 { ^ ( string_from `the model's experts are stored [gate | up]` ) } {}
+            = L + L 1
+        }
+    } {}
+    ^ ( string_new )
+}
+
+@ __lm_mtp_note s path s what → v {
+    : String msg ( string_from `[nurllama] MTP file ` )
+    ( string_push_str msg ( string_data ( path_basename path ) ) )
+    ( string_push_str msg `: ` )
+    ( string_push_str msg what )
+    ( nurl_eprintln ( string_data msg ) )
+}
+
+// Every per-layer column a qwen4exp layer pushed (__lm_q4_layer), from
+// layer L on — and its experts' gate biases and scales.
+@ __lm_drop_q4_from inout LlmImpl m i L → v {
+    ( __lm_drop_layers_from m L )
+    : b _a0 ( vec_truncate [GkBuf] . m l_rff L )
+    : b _a1 ( vec_truncate [f] . m l_oscale L )
+    : b _a2 ( vec_truncate [GkBuf] . m moe_pre_norm L )
+    : b _a3 ( vec_truncate [GkBuf] . m moe_post_norm L )
+    : b _a4 ( vec_truncate [GkBuf] . m mlp_post_norm L )
+    : b _a5 ( vec_truncate [GkBuf] . m router_norm L )
+    : b _a6 ( vec_truncate [GkBuf] . m hca_norm L )
+    : b _a7 ( vec_truncate [LmW] . m hca_di L )
+    : b _a8 ( vec_truncate [LmW] . m hca_up L )
+    : b _a9 ( vec_truncate [GkBuf] . m hcf_norm L )
+    : b _a10 ( vec_truncate [LmW] . m hcf_di L )
+    : b _a11 ( vec_truncate [LmW] . m hcf_up L )
+    : b _a12 ( vec_truncate [LmW] . m shexp_gi L )
+    : b _a13 ( vec_truncate [LmW] . m qidx_q L )
+    : b _a14 ( vec_truncate [LmW] . m qidx_k L )
+    : b _a15 ( vec_truncate [GkBuf] . m qidx_qn L )
+    : b _a16 ( vec_truncate [GkBuf] . m qidx_kn L )
+    : b _a17 ( vec_truncate [f] . m exp_bias * L . m n_expert )
+    : b _a18 ( vec_truncate [f] . m exp_scale * L . m n_expert )
+}
+
 // A stack of per-head (or per-expert) matrices for lk_matvec_experts, which
 // reads f32 and q8_0: those types go up as they are, any other is
 // dequantised to f32 on the host (MLA's k_b / v_b are small — a few MB a
@@ -1453,7 +2014,7 @@ $ `stdlib/core/slice.nu`
     ?? ( __lm_st_f32 m ( string_data nm ) ) { T raw → { ^ @ LmW { ( __lm_up_f32 m raw ) 0 } } F → {} }
     : i ti ( gguf_find_tensor gg ( string_data nm ) )
     ? < ti 0 { ^ ( __lm_w_none ) } {}
-    : i gt ?? ( vec_get [GgufTensor] ( gguf_tensors gg ) ti ) { T t → . t gtype F → -1 }
+    : i gt ?? ( gguf_tensor_at gg ti ) { T t → . t gtype F → -1 }
     ? & ( lk_experts_supported . m kit gt ) ( __lm_native gt ) { ^ @ LmW { ( __lm_upload m gg ( string_data nm ) ) 0 } } {}
     ?? ( gguf_dequant gg ti ) {
         T raw → { ^ @ LmW { ( __lm_up_f32 m raw ) 0 } }
@@ -1512,7 +2073,215 @@ $ `stdlib/core/slice.nu`
 // 8 (q8) or 4 (q4 — a quarter of f16's memory: the longest contexts).
 : ~ i g_lm_kvt 16
 
+// Device bytes the next llm_open leaves free on its first device beyond
+// what it measures for itself — a vision tower's (vision.nu: vis_reserve),
+// loaded after the model, when the context is sized to the device.
+: ~ i g_lm_reserve 0
+
+@ llm_set_reserve i bytes → v { = g_lm_reserve ? > bytes 0 bytes 0 }
+
+// The MTP file the next llm_open of a qwen4exp model drafts with ("" none):
+// the converter's mtp-<name>-<quant>.gguf, which the main file (converted
+// --no-mtp) does not hold. The caller finds it (a flag, the config, the
+// file beside the model) — the loader only takes what it is given.
+@ __lm_mtpf0 → ( Locked String ) { ^ ( locked_new [String] ( string_new ) ) }
+
+: ( Locked String ) g_lm_mtp_file ( __lm_mtpf0 )
+
+@ llm_set_mtp_file s path → v { ( locked_set [String] g_lm_mtp_file ( string_from path ) ) }
+
 @ llm_set_kv_type i kvt → v { = g_lm_kvt ? | | == kvt 16 == kvt 8 == kvt 4 kvt 16 }
+
+// ── several devices ─────────────────────────────────────────────────────
+// Which CUDA devices a model may use (llm_set_gpus, else $NURLLAMA_GPUS):
+//   ``, `auto`   every device, the best first — and the model split across
+//                them only when it does not fit on the best one alone
+//   `1`          that device alone
+//   `0,1`        those devices, in that order, the model split across them
+//                (a device named twice is split on: the same arithmetic as
+//                unsplit, boundaries and all — how the split is tested)
+// How the layers divide (llm_set_split, else $NURLLAMA_SPLIT): proportions,
+// one per device (`3,1`: three quarters of the layers on the first); by
+// default each device takes as many layers as its free memory holds, in
+// order. The first device keeps the token embeddings, the output and the
+// MTP block: the residual comes back to it for the output projection, so
+// the largest matvec of a step runs on the best device.
+// (F: never set — an empty value set, `--split=`, is a choice: the
+// default, over the config's and the environment's)
+@ __lm_str0 → ( Locked ? String ) { ^ ( locked_new [? String] @ ?String { F } ) }
+
+: ( Locked ? String ) g_lm_gpus ( __lm_str0 )
+
+: ( Locked ? String ) g_lm_split ( __lm_str0 )
+
+@ llm_set_gpus s v → v { ( locked_set [? String] g_lm_gpus @ ?String { T ( string_from v ) } ) }
+
+// A CUDA device the next llm_open does not put the model on first, with
+// `bytes` free — where a vision tower goes rather than taking the model's
+// context (opened, current on this thread). gk_none when there is none:
+// one device, or every device named in --gpus / NURLLAMA_GPUS.
+@ llm_spare_kit i bytes → GpuKit {
+    : i ndev ( gpu_device_count )
+    ? < ndev 2 { ^ ( gk_none ) } {}
+    : String gs ( __lm_setting g_lm_gpus `NURLLAMA_GPUS` )
+    : ~ ( Vec i ) used ( vec_new [i] )
+    ? | == 0 ( string_len gs ) ( string_eq_raw gs `auto` ) { ( vec_push [i] used ( gpu_best_device ) ) } {
+        ?? ( __lm_ord_list gs ) { T l → { = used l } F → { ^ ( gk_none ) } }
+    }
+    : ~ i o 0
+    ~ < o ndev {
+        : ~ b taken F
+        : ~ i k 0
+        ~ < k ( vec_len [i] used ) { ? == ( vec_at [i] used k ) o { = taken T } {} = k + k 1 }
+        ? taken {} {
+            : GpuKit kit ( gk_open o )
+            ? & & ( gk_ok kit ) != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) >= ( gk_mem_free kit ) bytes { ^ kit } {}
+        }
+        = o + o 1
+    }
+    ^ ( gk_none )
+}
+
+@ llm_set_split s v → v { ( locked_set [? String] g_lm_split @ ?String { T ( string_from v ) } ) }
+
+// The same as a default: each only when it was not set already (a server's
+// config, under the command line's --gpus / --split) and says something
+// (the config's "" leaves the environment variable its say).
+@ llm_gpus_default s gpus s split → v {
+    ( __lm_set_default g_lm_gpus gpus )
+    ( __lm_set_default g_lm_split split )
+}
+
+@ __lm_set_default ( Locked ? String ) g s v → v {
+    : ?String cur ( locked_take [? String] g )
+    : ~ b set F
+    ?? cur { T _c → { = set T } F → {} }
+    ( locked_restore [? String] g ? | set == 0 ( nurl_str_len v ) cur @ ?String { T ( string_from v ) } )
+}
+
+// The setting: what was set (if only ``), else the environment variable,
+// else ``.
+@ __lm_setting ( Locked ? String ) g s env → String {
+    : ?String cur ( locked_take [? String] g )
+    : ~ b set F
+    : ~ String v ( string_new )
+    ?? cur { T c → { = set T = v ( string_clone c ) } F → {} }
+    ( locked_restore [? String] g cur )
+    ? set { ^ v } {}
+    ?? ( env_get env ) { T e → { ^ ( string_trim e ) } F → {} }
+    ^ ( string_new )
+}
+
+// A comma-separated list of non-negative integers; F when any item is not one.
+@ __lm_ord_list String v → ?( Vec i ) {
+    : ~ ( Vec i ) r ( vec_new [i] )
+    : ( Vec String ) parts ( string_split v `,` )
+    : ~ i k 0
+    ~ < k ( vec_len [String] parts ) {
+        ?? ( string_to_int ( string_trim ( vec_at [String] parts k ) ) ) {
+            T n → { ? < n 0 { ^ @ ?( Vec i ) { F } } {} ( vec_push [i] r n ) }
+            F _ → { ^ @ ?( Vec i ) { F } }
+        }
+        = k + k 1
+    }
+    ^ @ ?( Vec i ) { T r }
+}
+
+// The devices --gpus / NURLLAMA_GPUS names, each one there: empty for the
+// default (auto), and when NURL_GPU asks for a host backend (cpu, static,
+// webgpu — the list is not read then, as the default's CPU fallback does
+// not read it). F, with why, for a list it cannot honour.
+@ __lm_gpu_list → !( Vec i ) String {
+    : String gs ( __lm_setting g_lm_gpus `NURLLAMA_GPUS` )
+    ? | == 0 ( string_len gs ) ( string_eq_raw gs `auto` ) { ^ @ !( Vec i ) String { T ( vec_new [i] ) } } {}
+    ?? ( env_get `NURL_GPU` ) {
+        T gv → { ? | | ( string_eq_raw gv `cpu` ) ( string_eq_raw gv `static` ) ( string_eq_raw gv `webgpu` ) { ^ @ !( Vec i ) String { T ( vec_new [i] ) } } {} }
+        F → {}
+    }
+    : ~ ( Vec i ) ords ( vec_new [i] )
+    ?? ( __lm_ord_list gs ) {
+        T l → { = ords l }
+        F → { ^ @ !( Vec i ) String { F ( string_from `nurllama: --gpus / NURLLAMA_GPUS takes auto or a comma-separated list of device numbers` ) } }
+    }
+    : i ndev ( gpu_device_count )
+    : ~ i o 0
+    ~ < o ( vec_len [i] ords ) {
+        : i oo ( vec_at [i] ords o )
+        ? >= oo ndev {
+            : String ue ( string_from `nurllama: there is no CUDA device ` )
+            ( string_push_int ue oo ) ( string_push_str ue ` (this machine has ` ) ( string_push_int ue ndev ) ( string_push_str ue `)` )
+            ^ @ !( Vec i ) String { F ue }
+        } {}
+        = o + o 1
+    }
+    ? == ( vec_len [i] ords ) 0 { ^ @ !( Vec i ) String { F ( string_from `nurllama: --gpus / NURLLAMA_GPUS names no device` ) } } {}
+    ^ @ !( Vec i ) String { T ords }
+}
+
+// The same for positive proportions.
+@ __lm_share_list String v → ?( Vec f ) {
+    : ~ ( Vec f ) r ( vec_new [f] )
+    : ( Vec String ) parts ( string_split v `,` )
+    : ~ i k 0
+    ~ < k ( vec_len [String] parts ) {
+        ?? ( string_to_float ( string_trim ( vec_at [String] parts k ) ) ) {
+            T x → { ? <= x 0.0 { ^ @ ?( Vec f ) { F } } {} ( vec_push [f] r x ) }
+            F → { ^ @ ?( Vec f ) { F } }
+        }
+        = k + k 1
+    }
+    ^ @ ?( Vec f ) { T r }
+}
+
+// Tensor ti's record (gguf_tensor_at; an index the caller found: an empty
+// record past the end).
+@ __lm_tensor Gguf gg i ti → GgufTensor {
+    ?? ( gguf_tensor_at gg ti ) {
+        T t → { ^ t }
+        F → { ^ @ GgufTensor { ( string_new ) -1 0 0 0 0 0 0 0 -1 } }
+    }
+}
+
+// The layer a GGUF tensor belongs to (`blk.N.…`), -1 for any other.
+// Each layer's routed-expert stacks' bytes (blk.L.ffn_*_exps).
+@ __lm_xp_layer_bytes Gguf gg i nl → ( Vec i ) {
+    : ~ ( Vec i ) v ( vec_zeroed [i] nl )
+    : ( Vec GgufTensor ) tts ( gguf_tensors gg )
+    : ~ i ti 0
+    ~ < ti ( vec_len [GgufTensor] tts ) {
+        : GgufTensor tt ( vec_at [GgufTensor] tts ti )
+        : i tl ( __lm_tensor_layer . tt name )
+        ? & & & >= tl 0 < tl nl ( string_ends_with . tt name `_exps.weight` ) > . tt nbytes 0 { ( vec_set [i] v tl + ( vec_at [i] v tl ) . tt nbytes ) } {}
+        = ti + ti 1
+    }
+    ^ v
+}
+
+@ __lm_tensor_layer String name → i {
+    ? ( string_starts_with name `blk.` ) {} { ^ -1 }
+    ^ ( __lm_layer_at name 4 )
+}
+
+// The same for a safetensors tensor (`model.layers.N.…`).
+@ __lm_st_layer String name → i {
+    ? ( string_starts_with name `model.layers.` ) {} { ^ -1 }
+    ^ ( __lm_layer_at name 13 )
+}
+
+// The number `name` has at byte k, ended by a dot; -1 when there is none.
+@ __lm_layer_at String name i k0 → i {
+    : ~ i v 0
+    : ~ i k k0
+    : ~ b any F
+    ~ < k ( string_len name ) {
+        : i c ( string_get name k )
+        ? & >= c 48 <= c 57 { = v + * v 10 - c 48 = any T = k + k 1 } {
+            ? & any == c 46 { ^ v } {}
+            ^ -1
+        }
+    }
+    ^ -1
+}
 
 @ llm_open s path i want_ctx → !Llm String {
     ^ ( llm_open_st path `` want_ctx )
@@ -1552,11 +2321,10 @@ $ `stdlib/core/slice.nu`
 
 @ llm_open_st s path s weights i want_ctx → !Llm String {
     // (a load launches kernels too — the q8_0 repack, the token table: it
-    // holds the process-wide device lock, as a model's taking does)
-    : i _g ( locked_take [i] g_lm_gpu )
-    : !Llm String r ( __llm_open_st1 path weights want_ctx )
-    ( locked_restore [i] g_lm_gpu 0 )
-    ^ r
+    // holds the process-wide device lock, as a model's taking does; a
+    // panic in it gives the lock back too: LmGpuHold)
+    : LmGpuHold _g ( __lm_gpu_hold )
+    ^ ( __llm_open_st1 path weights want_ctx )
 }
 
 @ __llm_open_st1 s path s weights i want_ctx → !Llm String {
@@ -1589,14 +2357,15 @@ $ `stdlib/core/slice.nu`
     : b is_q35 != 0 ( nurl_str_eq arch `qwen35` )
     : b is_glm != 0 ( nurl_str_eq arch `glm-dsa` )
     : b is_gemma4 != 0 ( nurl_str_eq arch `gemma4` )
-    ? | | | | | | | | != 0 ( nurl_str_eq arch `llama` ) != 0 ( nurl_str_eq arch `qwen2` )
-    is_qwen3 is_gemma3 is_phi3 is_llada2 is_q35 is_glm is_gemma4 {} {
+    : b is_q4 != 0 ( nurl_str_eq arch `qwen4exp` )
+    ? | | | | | | | | | != 0 ( nurl_str_eq arch `llama` ) != 0 ( nurl_str_eq arch `qwen2` )
+    is_qwen3 is_gemma3 is_phi3 is_llada2 is_q35 is_glm is_gemma4 is_q4 {} {
         // `arch` BORROWS the Gguf's kv string, so the message has to be
         // built while the file is still open — closing first left this
         // printing freed bytes.
         : String msg ( string_from `nurllama: unsupported architecture '` )
         ( string_push_str msg arch )
-        ( string_push_str msg `' (supported: llama, qwen2, qwen3, qwen35, gemma3, gemma4, phi3, llada2, glm-dsa)` )
+        ( string_push_str msg `' (supported: llama, qwen2, qwen3, qwen35, qwen4exp, gemma3, gemma4, phi3, llada2, glm-dsa)` )
         ^ @ !Llm String { F msg }
     }
 
@@ -1622,6 +2391,9 @@ $ `stdlib/core/slice.nu`
     = . m n_ff ( __lm_kv_i gg arch `feed_forward_length` 0 )
     = . m eps ( __lm_kv_f gg arch `attention.layer_norm_rms_epsilon` 0.00001 )
     = . m rope_base ( __lm_kv_f gg arch `rope.freq_base` 10000.0 )
+    // (qwen4exp has no dense FFN: the scratch its shared expert runs in is
+    // that wide)
+    ? & is_q4 < . m n_ff 1 { = . m n_ff ( __lm_kv_i gg arch `expert_shared_feed_forward_length` 0 ) } {}
     ? | | | < . m n_embd 1 < . m n_layer 1 < . m n_head 1 < . m n_ff 1 {
         ^ ( __lm_err `nurllama: model is missing llama.* hyperparameters` )
     } {}
@@ -1637,7 +2409,23 @@ $ `stdlib/core/slice.nu`
     // span (NEOX). llada2's rotation is PARTIAL on top: rope.dimension_count
     // (64) covers only half of head_dim (128), the rest passes through —
     // the rope kernel already takes rope_dim separately.
-    = . m rope_style ? | | | | | | != 0 ( nurl_str_eq arch `qwen2` ) is_qwen3 is_gemma3 is_phi3 is_llada2 is_q35 is_gemma4 1 0
+    = . m rope_style ? | | | | | | | != 0 ( nurl_str_eq arch `qwen2` ) is_qwen3 is_gemma3 is_phi3 is_llada2 is_q35 is_gemma4 is_q4 1 0
+    // (qwen35, qwen4exp: M-RoPE's sections — the same rotation as NEOX for
+    // text, but an image's tokens turn by their row and column)
+    ? | is_q35 is_q4 {
+        : String sk ( __lm_key arch `rope.dimension_sections` )
+        : i ski ( gguf_find_kv gg ( string_data sk ) )
+        ? >= ski 0 {
+            ?? ( gguf_kv_at gg ski ) {
+                T a → {
+                    ? >= ( vec_len [i] . a ai ) 3 {
+                        ( vec_push [i] . m msec ( vec_at [i] . a ai 0 ) ) ( vec_push [i] . m msec ( vec_at [i] . a ai 1 ) ) ( vec_push [i] . m msec ( vec_at [i] . a ai 2 ) )
+                    } {}
+                }
+                F → {}
+            }
+        } {}
+    } {}
 
     // ── the qwen35 shape ────────────────────────────────────────────────
     // A hybrid: of every `full_attention_interval` layers, the last is full
@@ -1646,8 +2434,8 @@ $ `stdlib/core/slice.nu`
     // it) and gate their output; the norms carry the `1 + w` already folded
     // in, as gemma's do. The file's last nextn_predict_layers blocks are the
     // multi-token-prediction head: plain decoding does not run them.
-    = . m hybrid is_q35
-    ? is_q35 {
+    = . m hybrid | is_q35 is_q4
+    ? | is_q35 is_q4 {
         = . m n_layer - . m n_layer ( __lm_kv_i gg arch `nextn_predict_layers` 0 )
         = . m full_every ( __lm_kv_i gg arch `full_attention_interval` 0 )
         = . m ssm_kconv ( __lm_kv_i gg arch `ssm.conv_kernel` 0 )
@@ -1719,6 +2507,72 @@ $ `stdlib/core/slice.nu`
         } {}
         ? != . m n_kv 1 {
             ^ ( __lm_err `nurllama: glm-dsa model states more than one KV head — MLA attends one shared latent` )
+        } {}
+    } {}
+
+    // ── the qwen4exp shape (Qwen4) ──────────────────────────────────────
+    // The qwen35 hybrid above (its DeltaNet hyperparameters, read there),
+    // with hyper-connections, the QSA indexer on the full layers, the MoE
+    // block on every layer and PLE on one (see LlmImpl). The rotary is the
+    // interleaved M-RoPE, which for text (every section at the same
+    // position) is the NEOX rotation of the first rope_dim dims.
+    = . m q4 is_q4
+    = . m xw . m n_embd
+    ? is_q4 {
+        = . m hc ( __lm_kv_i gg arch `hyper_connection.count` 0 )
+        = . m hc_lr ( __lm_kv_i gg arch `hyper_connection.low_rank` 0 )
+        = . m xw * . m hc . m n_embd
+        = . m idx_nh ( __lm_kv_i gg arch `attention.indexer.head_count` 0 )
+        = . m idx_hd ( __lm_kv_i gg arch `attention.indexer.key_length` 0 )
+        = . m idx_topk ( __lm_kv_i gg arch `attention.indexer.top_k` 0 )
+        // (one block size for the whole model: every nonzero ratio)
+        = . m qkp 0
+        : ~ i Lq 0
+        ~ < Lq . m n_layer {
+            : i r ( __lm_kv_at gg arch `attention.compress_ratios` Lq 0 )
+            ? > r 0 {
+                ? & > . m qkp 0 != r . m qkp { ^ ( __lm_err `nurllama: qwen4exp model states two QSA block sizes` ) } {}
+                = . m qkp r
+            } {}
+            = Lq + Lq 1
+        }
+        ? | | | < . m hc 2 < . m hc_lr 1 < . m n_expert 1 < . m n_expert_used 1 {
+            ^ ( __lm_err `nurllama: qwen4exp model is missing its hyper-connection or expert hyperparameters` )
+        } {}
+        ? & > . m qkp 0 | | | < . m idx_nh 1 < . m idx_hd . m rope_dim < . m idx_topk . m qkp != 0 % . m idx_topk . m qkp {
+            ^ ( __lm_err `nurllama: qwen4exp model is missing its QSA indexer hyperparameters (or they disagree)` )
+        } {}
+        // PLE (one layer at most, as llama.cpp reads it)
+        = . m ple_L ( __lm_kv_at gg arch `ple.layers` 0 -1 )
+        ? >= . m ple_L 0 {
+            = . m ple_ng ( __lm_kv_i gg arch `ple.ngram_size` 0 )
+            = . m ple_hpg ( __lm_kv_i gg arch `ple.heads_per_ngram` 0 )
+            = . m ple_ck ( __lm_kv_i gg arch `ple.conv_kernel` 0 )
+            = . m ple_eos ( __lm_kv_i gg arch `ple.eos_token_id` -1 )
+            = . m ple_hd ( __lm_kv_i gg arch `embedding_length_per_layer_input` 0 )
+            = . m ple_tab ( gguf_find_tensor gg `per_layer_token_embd.weight` )
+            : i nph * - . m ple_ng 1 . m ple_hpg
+            : ~ i j 0
+            ~ < j . m ple_ng { ( vec_push [i] . m ple_mul ( __lm_kv_at gg arch `ple.layer_multipliers` j 0 ) ) = j + j 1 }
+            = j 0
+            ~ < j nph {
+                ( vec_push [i] . m ple_off ( __lm_kv_at gg arch `ple.head_offsets` j -1 ) )
+                ( vec_push [i] . m ple_vs ( __lm_kv_at gg arch `ple.head_vocab_sizes` j 0 ) )
+                = j + j 1
+            }
+            : ~ b pok & & & & & & < . m ple_ng 8 >= . m ple_ng 2 > . m ple_hpg 0 > . m ple_ck 1 > . m ple_hd 0 >= . m ple_tab 0 >= . m ple_eos 0
+            = j 0
+            ~ < j nph { ? | < ( vec_at [i] . m ple_off j ) 0 < ( vec_at [i] . m ple_vs j ) 1 { = pok F } {} = j + j 1 }
+            // (the table holds every row a hash head can pick)
+            ?? ( gguf_tensor_at gg . m ple_tab ) {
+                T pt → {
+                    ? != . pt d0 . m ple_hd { = pok F } {}
+                    = j 0
+                    ~ < j nph { ? > + ( vec_at [i] . m ple_off j ) ( vec_at [i] . m ple_vs j ) . pt d1 { = pok F } {} = j + j 1 }
+                }
+                F → { = pok F }
+            }
+            ? | ! pok >= . m ple_L . m n_layer { ^ ( __lm_err `nurllama: qwen4exp model's PLE hyperparameters are missing or out of range` ) } {}
         } {}
     } {}
 
@@ -1835,11 +2689,19 @@ $ `stdlib/core/slice.nu`
     ( __lm_eog_texts . m tok . m eog )
 
     // the device — the best GPU on the box, not merely the first one the
-    // driver enumerates ($NURL_GPU_DEVICE overrides)
+    // driver enumerates ($NURL_GPU_DEVICE overrides) — or the first of an
+    // explicit --gpus list, resolved before anything opens: the default's
+    // CPU fallback (a NURL_GPU_DEVICE naming no device) must not stand in
+    // for the CUDA devices the list asks for
     ( __lm_lp `tok` )
-    = . m kit ( gk_open_best )
+    : ~ ( Vec i ) gords ( vec_new [i] )
+    ?? ( __lm_gpu_list ) {
+        T gl → { = gords gl }
+        F e → { ^ @ !Llm String { F e } }
+    }
+    = . m kit ? == ( vec_len [i] gords ) 0 ( gk_open_best ) ( gk_open ( vec_at [i] gords 0 ) )
     // NURLLAMA_PROF=2: every kernel timed on the device, ranked at the end
-    ?? ( env_get `NURLLAMA_PROF` ) { T v → { ? ( nurl_str_eq ( string_data v ) `2` ) { ( gk_prof . m kit T ) } {} } F → {} }
+    ( __lm_prof_kit . m kit )
     ( __lm_lp `gpu_open` )
     ? ( gk_ok . m kit ) {} {
         ^ ( __lm_err `nurllama: no compute device (set NURL_GPU=cpu for the host backend)` )
@@ -1849,6 +2711,13 @@ $ `stdlib/core/slice.nu`
     // The warp-per-row matvecs use warp shuffles — CUDA only. On the CPU
     // backend the portable kernels stay in charge.
     = . m warp != 0 ( nurl_str_eq ( gk_backend . m kit ) `cuda` )
+    // (gk_open falls back to the CPU backend when a CUDA context will not
+    // open: a device the list names is CUDA's or the load fails)
+    ? & > ( vec_len [i] gords ) 0 ! . m warp {
+        : String ge ( string_from `nurllama: CUDA device ` )
+        ( string_push_int ge ( vec_at [i] gords 0 ) ) ( string_push_str ge ` of --gpus / NURLLAMA_GPUS does not open` )
+        ^ @ !Llm String { F ge }
+    } {}
 
     // The second weight source, when one was named. Opened AFTER the
     // architecture is known: whether the norm weights need the +1 fold depends
@@ -1897,28 +2766,67 @@ $ `stdlib/core/slice.nu`
     : ~ i arena_mode 3
     ?? ( env_get `NURLLAMA_ARENA` ) { T av → { ?? ( string_to_int av ) { T an → { = arena_mode an } F _ → {} } } F → {} }
     = . m chunk_len ? == 0 & arena_mode 2 -1 0
+    : ~ b mtp_off F
+    ?? ( env_get `NURLLAMA_MTP` ) { T mv → { ? ( string_eq_raw mv `0` ) { = mtp_off T } {} } F → {} }
+    // tied: the output projection is the token table — neither source
+    // carries one of its own (a checkpoint directory's GGUF holds metadata
+    // alone: its lm_head, plain or an EXL3 trellis, is the safetensors')
+    : ~ b tied < ( gguf_find_tensor gg `output.weight` ) 0
+    ?? . m st {
+        T ss → { ? | >= ( stset_find ss `lm_head.weight` ) 0 >= ( stset_find ss `lm_head.trellis` ) 0 { = tied F } {} }
+        F → {}
+    }
+    // the devices, and across several each layer's (after the chunk mode:
+    // every device's set starts with it)
+    ?? ( __lm_devplan m gg mtp_off tied ? ctx_max ? < model_ctx 4096 model_ctx 4096 . m n_ctx gords ) {
+        T _ → {}
+        F e → { ^ @ !Llm String { F e } }
+    }
     ? & & & . m warp ! ( __lm_has_st m ) == . m n_expert 0 != 0 & arena_mode 1 {
-        : ~ b mtp_off F
-        ?? ( env_get `NURLLAMA_MTP` ) { T mv → { ? ( string_eq_raw mv `0` ) { = mtp_off T } {} } F → {} }
         : String mpre ( __lm_tname . m n_layer `` )
-        : b tied < ( gguf_find_tensor gg `output.weight` ) 0
-        : ~ i est 0
+        // (an arena a device: each takes its layers' tensors, the first
+        // everything else, every other one its own RoPE factors)
+        : i nd ? ( __lm_split m ) ( vec_len [LmDev] . m devs ) 1
+        : ~ ( Vec i ) est ( vec_zeroed [i] nd )
         : ( Vec GgufTensor ) tts ( gguf_tensors gg )
         : ~ i ti2 0
         ~ < ti2 ( vec_len [GgufTensor] tts ) {
             : GgufTensor tt ( vec_at [GgufTensor] tts ti2 )
-            : b skip | & ! tied ( string_eq_raw . tt name `token_embd.weight` ) & mtp_off ( string_starts_with . tt name ( string_data mpre ) )
-            ? | skip < . tt nbytes 0 {} { = est + est * / + . tt nbytes 255 256 256 }
+            : b skip | | & ! tied ( string_eq_raw . tt name `token_embd.weight` ) & mtp_off ( string_starts_with . tt name ( string_data mpre ) ) ( string_eq_raw . tt name `per_layer_token_embd.weight` )
+            ? | skip < . tt nbytes 0 {} {
+                : i rb * / + . tt nbytes 255 256 256
+                : i tl ( __lm_tensor_layer . tt name )
+                : i td ? & >= tl 0 < tl . m n_layer ( __lm_ldev m tl ) 0
+                ( vec_set [i] est td + ( vec_at [i] est td ) rb )
+                ? & > nd 1 ( string_eq_raw . tt name `rope_freqs.weight` ) {
+                    : ~ i od 1
+                    ~ < od nd { ( vec_set [i] est od + ( vec_at [i] est od ) rb ) = od + od 1 }
+                } {}
+            }
             = ti2 + ti2 1
         }
-        = . m arena ( gk_dbuf_new . m kit / est 4 GK_F32 )
-        ? ( gk_buf_ok . m arena ) { = . m arena_len est = . m arena_off 0 } {}
+        : ~ i ad 0
+        ~ < ad nd {
+            ( __lm_dev_use m ad )
+            : i e ( vec_at [i] est ad )
+            = . m arena ( gk_dbuf_new . m kit / e 4 GK_F32 )
+            ? ( gk_buf_ok . m arena ) { = . m arena_len e = . m arena_off 0 } {}
+            = ad + ad 1
+        }
+        ( __lm_dev_use m 0 )
     } {}
 
     // weights
-    : LkW onw ( __lm_upload m gg `output_norm.weight` )
-    = . m out_norm . onw f
-    ? ( gk_buf_ok . m out_norm ) {} { = ok F }
+    // (qwen4exp has no output norm: its output mixer is)
+    ? . m q4 {
+        = . m hco_norm ( __lm_upload_f m gg `output_hc_norm.weight` )
+        = . m hco_down @ LmW { ( __lm_upload m gg `output_hc_down.weight` ) 0 }
+        = . m hco_up @ LmW { ( __lm_upload m gg `output_hc_up.weight` ) 0 }
+        = ok & & & ok ( gk_buf_ok . m hco_norm ) ( __lm_w_ok . m hco_down ) ( __lm_w_ok . m hco_up )
+    } {
+        = . m out_norm ( __lm_upload_f m gg `output_norm.weight` )
+        ? ( gk_buf_ok . m out_norm ) {} { = ok F }
+    }
     = . m w_output @ LmW { ( __lm_upload m gg `output.weight` ) 0 }
     ? ( __lm_w_ok . m w_output ) {} {
         // tied embeddings: reuse token_embd as the output projection
@@ -1928,12 +2836,21 @@ $ `stdlib/core/slice.nu`
     // RoPE frequency factors (rope_freqs.weight, rope.dimension_count / 2
     // of them): llama3's long-context scaling on every layer, gemma4's
     // proportional RoPE on its global layers only
-    : LkW rffw ( __lm_upload m gg `rope_freqs.weight` )
-    : GkBuf rff . rffw f
+    // (across a split every device has its own copy)
+    = . m rff ( __lm_upload_f m gg `rope_freqs.weight` )
+    : b has_rff ( gk_buf_ok . m rff )
     : ~ i L 0
     ~ & ok < L . m n_layer {
+        // (a layer's weights on its own device)
+        ( __lm_dev_use m ( __lm_ldev m L ) )
+        ? & has_rff ! ( gk_buf_ok . m rff ) { = . m rff ( __lm_upload_f m gg `rope_freqs.weight` ) } {}
+        ? . m q4 {
+            ? ( __lm_q4_layer m gg L ) {} { = ok F }
+            = L + L 1
+            continue
+        } {}
         ? ( __lm_putf ( __lm_upload_layer_f m gg L `attn_norm.weight` ) . m attn_norm ) {} { = ok F }
-        ( vec_push [GkBuf] . m l_rff ? & is_gemma4 > ( __lm_l_i . m l_window L 0 ) 0 ( gk_buf_none GK_F32 ) rff )
+        ( vec_push [GkBuf] . m l_rff ? & is_gemma4 > ( __lm_l_i . m l_window L 0 ) 0 ( gk_buf_none GK_F32 ) . m rff )
         // gemma4: the layer's output scale, and its MoE block's norms —
         // the experts' input and output norms, the dense MLP's output norm
         // and the router's (none / 1.0 where a model has none)
@@ -2088,6 +3005,8 @@ $ `stdlib/core/slice.nu`
         }
         = L + L 1
     }
+    // (the output's device from here on — the MTP block's too)
+    ( __lm_dev_use m 0 )
     // qwen35's multi-token-prediction block — the file's last layer, which
     // the main stack stops short of — as layer mtp_L, a draft model riding
     // on this one (CUDA; NURLLAMA_MTP=0 leaves it on disk). Missing tensors
@@ -2124,8 +3043,25 @@ $ `stdlib/core/slice.nu`
             }
         } {}
     } {}
-    // gemma4 gates its experts by a softmax over the router's logits
-    = . m gating ? is_gemma4 1 0
+    // qwen4exp's MTP block, from the file given for it (llm_set_mtp_file):
+    // on CUDA, where a verification can keep every position's states. It
+    // goes in the room the model leaves at the context asked for, and
+    // never in a context sized to the device (--ctx max): there it would
+    // take ~80k positions' room, the whole context, or push layers to a
+    // slower device of a split, and either costs more than its drafts gain.
+    ? & & & ok is_q4 . m warp ( lk_deltanet_sin_ok . m kit . m ssm_dk ) {
+        : String mtpf ( locked_get [String] g_lm_mtp_file )
+        : ~ b mwant > ( string_len mtpf ) 0
+        ?? ( env_get `NURLLAMA_MTP` ) { T mv → { ? ( string_eq_raw mv `0` ) { = mwant F } {} } F → {} }
+        ? & mwant ctx_max {
+            = mwant F
+            ? ( __lm_verbose ) { ( __lm_mtp_note ( string_data mtpf ) `left off: --ctx max gives the context its room (an explicit --ctx loads it)` ) } {}
+        } {}
+        ? mwant { ( __lm_q4_mtp_load m gg ( string_data mtpf ) ) } {}
+    } {}
+    // gemma4 and qwen4exp gate their experts by a softmax over the router's
+    // logits (HF Qwen4ExpTextTopKRouter: softmax, top-k, renormalised)
+    = . m gating ? | is_gemma4 is_q4 1 0
     // The mapping stays open for the model's lifetime — the embedding
     // rows are dequantised straight out of it per step (see llm_eval).
     // The model's last owner unmaps it.
@@ -2157,13 +3093,12 @@ $ `stdlib/core/slice.nu`
     // KV cache + activation scratch (kvdim: the widest layer's KV row —
     // gemma4's differ layer to layer)
     : i kvdim kvmax
-    = . m kv16 & & . m warp ! . m mla ( __lm_kv16_shapes m )
+    = . m kv16 & . m warp ! ( __lm_kv32 m )
     // the rows' type: NURLLAMA_KV (f32, f16, q8, q4) or the caller's
     // (llm_set_kv_type), f16 by default; q8 and q4 need head dims of 128+
     = . m kvt g_lm_kvt
     ?? ( env_get `NURLLAMA_KV` ) {
         T kvv → {
-            ? ( string_eq_raw kvv `f32` ) { = . m kv16 F } {}
             ? ( string_eq_raw kvv `f16` ) { = . m kvt 16 } {}
             ? ( string_eq_raw kvv `q8` ) { = . m kvt 8 } {}
             ? ( string_eq_raw kvv `q4` ) { = . m kvt 4 } {}
@@ -2182,34 +3117,143 @@ $ `stdlib/core/slice.nu`
     // them and the context by gigabytes' worth of positions)
     ? & ctx_max . m warp {
         ( gpu_staging_free )
-        ( gk_pool_release . m kit )
-        : ~ i nfull ? >= . m mtp_L 0 1 0
-        // (each attending layer's rows at its own width)
-        : ~ i per_pos ? >= . m mtp_L 0 * 2 ? . m kv16 ( lk_kv_row_bytes . m kvt kvdim ) * 4 kvdim 0
-        : ~ i L2 0
-        ~ < L2 . m n_layer {
-            ? | ! . m hybrid == 0 % + L2 1 . m full_every {
-                = nfull + nfull 1
-                : i kvd2 ( __lm_l_kvd m L2 )
-                = per_pos + per_pos * ? . m mla 1 2 ? . m kv16 ( lk_kv_row_bytes . m kvt kvd2 ) * 4 kvd2
+        : ( Vec i ) xpl ( __lm_xp_layer_bytes . m gg . m n_layer )
+        // (each device holds its own layers' rows: the context is what the
+        // tightest one holds)
+        : i ndc ? ( __lm_split m ) ( vec_len [LmDev] . m devs ) 1
+        : ~ i fit 4611686018427387904
+        : ~ i free0 0
+        : ~ i per0 0
+        : ~ i res0 0
+        // (each device's bytes a position, what it keeps besides, its free
+        // memory, and its GPU)
+        : ~ ( Vec i ) dpp ( vec_new [i] )
+        : ~ ( Vec i ) dres ( vec_new [i] )
+        : ~ ( Vec i ) dfree ( vec_new [i] )
+        : ~ ( Vec i ) dphys ( vec_new [i] )
+        : ~ i cd 0
+        ~ < cd ndc {
+            ( __lm_dev_use m cd )
+            ( gk_pool_release . m kit )
+            : ~ i nfull ? & == cd 0 >= . m mtp_L 0 1 0
+            // (each attending layer's rows at its own width)
+            : ~ i per_pos ? & == cd 0 >= . m mtp_L 0 * 2 ? . m kv16 ( lk_kv_row_bytes . m kvt kvdim ) * 4 kvdim 0
+            // (qwen4exp's MTP block is a QSA layer: its indexer's rows too)
+            ? & & & == cd 0 >= . m mtp_L 0 . m q4 > . m qkp 0 { = per_pos + per_pos / * * 4 . m idx_hd + . m qkp 1 . m qkp } {}
+            : ~ i nlin 0
+            : ~ i L2 0
+            ~ < L2 . m n_layer {
+                ? == ( __lm_ldev m L2 ) cd {
+                    ? | ! . m hybrid == 0 % + L2 1 . m full_every {
+                        = nfull + nfull 1
+                        : i kvd2 ( __lm_l_kvd m L2 )
+                        = per_pos + per_pos * ? . m mla 1 2 ? . m kv16 ( lk_kv_row_bytes . m kvt kvd2 ) * 4 kvd2
+                        // (qwen4exp's QSA layers: the indexer's raw key a
+                        // position and pooled key a block of qkp)
+                        ? & . m q4 > . m qkp 0 { = per_pos + per_pos / * * 4 . m idx_hd + . m qkp 1 . m qkp } {}
+                    } { = nlin + nlin 1 }
+                } {}
+                = L2 + L2 1
+            }
+            // (what else grows with the context: f32 attention's score rows,
+            // LM_CHUNK × n_head of them; MLA's index scores and selection,
+            // LM_CHUNK each, and its indexer keys)
+            ? . m kv16 {} { = per_pos + per_pos * * LM_CHUNK . m n_head 4 } {}
+            // (M-RoPE's rotary positions, three floats a row)
+            ? > ( vec_len [i] . m msec ) 0 { = per_pos + per_pos 12 } {}
+            ? . m mla { = per_pos + per_pos + * * 2 LM_CHUNK 4 * * nfull . m idx_hd 4 } {}
+            // (QSA's block scores and their selection scratch, LM_CHUNK
+            // rows of a block's, and the f32 cache's selection mask, LM_CHUNK
+            // rows of a position's — on every device, as __lm_dev_scratch
+            // allocates them)
+            ? & . m q4 > . m qkp 0 {
+                = per_pos + per_pos / * * 2 LM_CHUNK 4 . m qkp
+                ? . m kv16 {} { = per_pos + per_pos * LM_CHUNK 4 }
             } {}
-            = L2 + L2 1
+            // (+ the DeltaNet states and their snapshot, allocated below)
+            : i ssm_cd + * * 2 . m ssm_nk . m ssm_dk * . m ssm_nv . m ssm_dv
+            : i st_bytes ? . m hybrid * * + 8 ? >= . m mtp_L 0 * 4 LM_MTP_MAX 0 nlin + * - . m ssm_kconv 1 ssm_cd * * . m ssm_nv . m ssm_dk . m ssm_dv 0
+            : i reserve + + * 576 1048576 st_bytes ? == cd 0 g_lm_reserve 0
+            // (a MoE's routed experts load after this — __lm_experts — and
+            // whole they are this device's layers' expert stacks: what the
+            // context may not take; a tenth of them more for __lm_experts'
+            // own margin. Sized from the shape __lm_experts allocates from:
+            // a checkpoint's experts go up as f32, EXL3's through the cache)
+            : ~ i xpb 0
+            ? > . m n_expert 0 {
+                : i xslots ( __lm_env_int `NURLLAMA_EXPERT_SLOTS` 0 )
+                : i xmib ( __lm_env_int `NURLLAMA_EXPERT_CACHE` 0 )
+                : i xall * - . m n_layer . m first_dense . m n_expert
+                : ~ i xsrc XC_GGUF
+                : ~ i xper 0
+                : ~ b xcache F
+                ?? ( __lm_xc_shape m ) {
+                    T x → {
+                        = xsrc . x src
+                        = xper ( __lm_xc_per x )
+                        ? & ! ( __lm_split m ) | | > xslots 0 > xmib 0 == xsrc XC_EXL3 {
+                            // streamed through one device's cache (the one
+                            // asked for; EXL3's, every expert where they
+                            // fit): what __lm_experts allocates for it — its
+                            // slots, no more than there are experts, and
+                            // their staging buffer — not the bank
+                            : i xn ? | > xslots 0 > xmib 0 ( __lm_xc_slots x xall * xmib 1048576 xslots ) xall
+                            = xpb ( __lm_xc_bytes m x xn )
+                            = xcache T
+                        } {}
+                    }
+                    F _ → {}
+                }
+                ? xcache {} {
+                    : ~ i L3 0
+                    ~ < L3 . m n_layer {
+                        ? & == ( __lm_ldev m L3 ) cd >= L3 . m first_dense {
+                            = xpb + xpb ? == xsrc XC_GGUF ( vec_at [i] xpl L3 ) * . m n_expert xper
+                        } {}
+                        = L3 + L3 1
+                    }
+                    = xpb + xpb / xpb 10
+                }
+            } {}
+            ( vec_push [i] dpp per_pos )
+            ( vec_push [i] dres + reserve xpb )
+            ( vec_push [i] dfree ( gk_mem_free . m kit ) )
+            ( vec_push [i] dphys . ( gk_gpu . m kit ) dev )
+            ? == cd 0 { = free0 ( gk_mem_free . m kit ) = per0 per_pos = res0 reserve } {}
+            = cd + cd 1
         }
-        // (what else grows with the context: f32 attention's score rows,
-        // LM_CHUNK × n_head of them; MLA's index scores and selection,
-        // LM_CHUNK each, and its indexer keys)
-        ? . m kv16 {} { = per_pos + per_pos * * LM_CHUNK . m n_head 4 } {}
-        ? . m mla { = per_pos + per_pos + * * 2 LM_CHUNK 4 * * nfull . m idx_hd 4 } {}
-        // (+ the DeltaNet states and their snapshot, allocated below)
-        : i nlin - - . m n_layer nfull ? >= . m mtp_L 0 -1 0
-        : i ssm_cd + * * 2 . m ssm_nk . m ssm_dk * . m ssm_nv . m ssm_dv
-        : i st_bytes ? . m hybrid * * + 8 ? >= . m mtp_L 0 * 4 LM_MTP_MAX 0 nlin + * - . m ssm_kconv 1 ssm_cd * * . m ssm_nv . m ssm_dk . m ssm_dv 0
-        : i reserve + * 576 1048576 st_bytes
-        : i avail - ( gk_mem_free . m kit ) reserve
-        : ~ i fit ? > per_pos 0 / avail per_pos . m n_ctx
+        // the context each GPU holds: devices on one GPU (--gpus 0,0) draw
+        // on one free pool, so their rows and reserves add up against it
+        = cd 0
+        ~ < cd ndc {
+            : i ph ( vec_at [i] dphys cd )
+            : ~ b first T
+            : ~ i pp 0
+            : ~ i rs 0
+            : ~ i fr 0
+            : ~ i c2 0
+            ~ < c2 ndc {
+                ? == ( vec_at [i] dphys c2 ) ph {
+                    ? < c2 cd { = first F } {}
+                    = pp + pp ( vec_at [i] dpp c2 )
+                    = rs + rs ( vec_at [i] dres c2 )
+                    // (the latest reading: each device's pool release only adds)
+                    = fr ( vec_at [i] dfree c2 )
+                } {}
+                = c2 + c2 1
+            }
+            ? first {
+                : i fd ? > pp 0 / - fr rs pp . m n_ctx
+                ? < fd fit { = fit fd } {}
+            } {}
+            = cd + cd 1
+        }
+        ( __lm_dev_use m 0 )
         = fit * / fit 256 256
         ? < fit 256 { = fit 256 } {}
         ? < fit . m n_ctx { = . m n_ctx fit } {}
+        : i per_pos per0
+        : i reserve res0
         ? ( __lm_verbose ) {
             : String fm ( string_from `[nurllama] free ` )
             ( string_push_int fm / ( gk_mem_free . m kit ) 1048576 ) ( string_push_str fm ` MiB, reserve ` ) ( string_push_int fm / reserve 1048576 )
@@ -2227,6 +3271,7 @@ $ `stdlib/core/slice.nu`
     : i ssm_cdim + * * 2 . m ssm_nk . m ssm_dk * . m ssm_nv . m ssm_dv
     = L 0
     ~ < L . m n_layer {
+        ( __lm_dev_use m ( __lm_ldev m L ) )
         : b lin & . m hybrid != 0 % + L 1 . m full_every
         ? lin {
             ( vec_push [GkBuf] . m kcache ( gk_buf_none GK_F32 ) )
@@ -2258,8 +3303,25 @@ $ `stdlib/core/slice.nu`
                 ( vec_push [GkBuf] . m rec_slots ( gk_buf_none GK_F32 ) )
             } {}
         }
+        // qwen4exp: a QSA layer's indexer keys — raw a position, pooled a
+        // block — and the PLE layer's conv history and gathered rows
+        ? . m q4 {
+            : b qsa & ! lin ( __lm_w_ok ( vec_at [LmW] . m qidx_q L ) )
+            ( vec_push [GkBuf] . m qraw ? qsa ( __lm_scratch m * . m n_ctx . m idx_hd ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qpool ? qsa ( __lm_scratch m * + / . m n_ctx . m qkp 1 . m idx_hd ) ( gk_buf_none GK_F32 ) )
+            ? == L . m ple_L {
+                : i ph * * - . m ple_ck 1 . m ple_ng . m xw
+                = . m ple_st ( __lm_scratch m ph )
+                = . m ple_snap ( __lm_scratch m ph )
+                // (a verification's history after each of its positions but
+                // the last, as the DeltaNet layers' conv_slots)
+                = . m ple_slots ? >= . m mtp_L 0 ( __lm_scratch m * LM_MTP_MAX ph ) ( gk_buf_none GK_F32 )
+                = . m ple_emb ( __lm_scratch m * * LM_CHUNK * - . m ple_ng 1 . m ple_hpg . m ple_hd )
+            } {}
+        } {}
         = L + L 1
     }
+    ( __lm_dev_use m 0 )
     // the MTP block's own KV cache, and its input / scratch rows
     ? >= . m mtp_L 0 {
         ( vec_push [GkBuf] . m kcache ( __lm_scratch m kvel ) )
@@ -2270,11 +3332,90 @@ $ `stdlib/core/slice.nu`
         ( vec_push [GkBuf] . m snap_rec ( gk_buf_none GK_F32 ) )
         ( vec_push [GkBuf] . m conv_slots ( gk_buf_none GK_F32 ) )
         ( vec_push [GkBuf] . m rec_slots ( gk_buf_none GK_F32 ) )
-        = . m hn ( __lm_scratch m * LM_CHUNK . m n_embd )
-        = . m mtp_hin ( __lm_scratch m * LM_CHUNK . m n_embd )
-        = . m mtp_hout ( __lm_scratch m . m n_embd )
-        = . m mtp_hcat ( __lm_scratch m * * LM_CHUNK 2 . m n_embd )
+        // (qwen4exp: the block's indexer keys; its h a row of the hc
+        // streams, and [enorm(e) | hnorm(h)] a stream's each)
+        ? . m q4 {
+            : b mqsa ( __lm_w_ok ( vec_at [LmW] . m qidx_q . m mtp_L ) )
+            ( vec_push [GkBuf] . m qraw ? mqsa ( __lm_scratch m * . m n_ctx . m idx_hd ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qpool ? mqsa ( __lm_scratch m * + / . m n_ctx . m qkp 1 . m idx_hd ) ( gk_buf_none GK_F32 ) )
+        } {}
+        : i hw ? . m q4 . m xw . m n_embd
+        = . m hn ( __lm_scratch m * LM_CHUNK hw )
+        = . m mtp_hin ( __lm_scratch m * LM_CHUNK hw )
+        = . m mtp_hout ( __lm_scratch m hw )
+        = . m mtp_hcat ( __lm_scratch m * * * LM_CHUNK 2 . m n_embd ? . m q4 . m hc 1 )
     } {}
+    // every device's activation scratch, per-replay scalars and MoE tables
+    // (__lm_dev_scratch), the first one last: it stays current
+    : i nds ? ( __lm_split m ) ( vec_len [LmDev] . m devs ) 1
+    : ~ i dsc - nds 1
+    ~ >= dsc 0 {
+        ( __lm_dev_use m dsc )
+        ( __lm_dev_scratch m is_gemma4 hd_swa kvdim )
+        = dsc - dsc 1
+    }
+    // the token table's raw rows for a chunk (CUDA, a GGUF table of a type
+    // lk_embd_dequant reads)
+    = . m embq_gt -1
+    ? & . m warp >= . m embd_idx 0 {
+        ?? ( gguf_tensor_at . m gg . m embd_idx ) {
+            T et → {
+                : i blk_ ( gguf_type_blck . et gtype )
+                : i bsz_ ( gguf_type_size . et gtype )
+                ? & & ( lk_embd_ok . et gtype ) > blk_ 0 == % . m n_embd blk_ 0 {
+                    = . m embq_rb * / . m n_embd blk_ bsz_
+                    = . m embq ( __lm_scratch m + / * LM_CHUNK . m embq_rb 4 1 )
+                    = . m embq_gt . et gtype
+                } {}
+            }
+            F → {}
+        }
+    } {}
+    // (a speculative step verifies up to LM_MTP_MAX drafts + 1 at once)
+    : i logit_rows ? . m bidir LM_CHUNK + LM_MTP_MAX 1
+    = . m logitsd ( __lm_scratch m * logit_rows . m n_vocab )
+    = . m logits_host ( gpu_host_alloc * * logit_rows . m n_vocab 4 )
+    // (the device argmax buffers: every model's greedy decode uses them)
+    = . m amid_d ( gk_buf_view_as ( __lm_scratch m * LM_CHUNK 2 ) 0 LM_CHUNK GK_I64 )
+    = . m amprob_d ( __lm_scratch m LM_CHUNK )
+    = . m amid_v ( vec_zeroed [i] LM_CHUNK )
+    = . m amprob_h ( gpu_host_alloc * LM_CHUNK 4 )
+    ? > . m n_expert 0 {
+        ?? ( __lm_experts m ) {
+            T _ → {}
+            F e → { ^ @ !Llm String { F e } }
+        }
+    } {}
+    ? . m alloc_failed {
+        ^ ( __lm_err `nurllama: out of device memory while loading the model — free GPU memory (close other GPU programs) or use a smaller quantisation` )
+    } {}
+    // the weights are up — release the upload path's pinned staging, and
+    // the pool's idle blocks (the interleaved q8_0 copies)
+    ( gpu_staging_free )
+    ( gk_pool_release . m kit )
+    ( __lm_lp `scratch+bias` )
+    ?? ( env_get `NURLLAMA_VERBOSE` ) {
+        T v → {
+            : String dmsg ( string_from `[nurllama] device: ` )
+            ( string_push_str dmsg ( gpu_name ( gk_gpu . m kit ) ) )
+            ( nurl_eprintln ( string_data dmsg ) )
+            : String msg ( string_from `[nurllama] device memory: ` )
+            ( string_push_int msg / . m dev_bytes 1048576 )
+            ( string_push_str msg ` MiB (weights + KV cache + scratch)` )
+            ( nurl_eprintln ( string_data msg ) )
+        }
+        F → {}
+    }
+    ^ @ !Llm String { T ( __lm_handle m ) }
+}
+
+// One device's activation scratch (sized for a whole prefill chunk; decode
+// uses the first row of each), its per-replay scalars, the integer paths'
+// quantised x and the batched MoE's tables — into the current device's set.
+@ __lm_dev_scratch inout LlmImpl m b is_gemma4 i hd_swa i kvdim → v {
+    : i ssm_cdim + * * 2 . m ssm_nk . m ssm_dk * . m ssm_nv . m ssm_dv
+    // (M-RoPE: every cache row's three rotary positions)
+    ? > ( vec_len [i] . m msec ) 0 { = . m rtab ( __lm_scratch m * 3 . m n_ctx ) } {}
     ? . m mla {
         : i nh_ . m n_head
         = . m qad ( __lm_scratch m * LM_CHUNK . m q_lora )
@@ -2315,8 +3456,34 @@ $ `stdlib/core/slice.nu`
     } {}
     // Activation scratch is sized for a whole prefill chunk; decode uses
     // the first row of each.
-    = . m xd ( __lm_scratch m * LM_CHUNK . m n_embd )
+    // (the residual: xw a position — hc streams of n_embd for qwen4exp)
+    = . m xd ( __lm_scratch m * LM_CHUNK . m xw )
     = . m xnd ( __lm_scratch m * LM_CHUNK . m n_embd )
+    ? . m q4 {
+        : i ne4 . m n_embd
+        : i hw * . m hc ne4
+        : b has_ple & >= . m ple_L 0 == ( __lm_ldev m . m ple_L ) . m cur_dev
+        : i maxblk ? > . m qkp 0 + / . m n_ctx . m qkp 1 1
+        : i lmax + . m idx_topk . m qkp
+        = . m q4s @ LmQ4S { ( __lm_scratch m * LM_CHUNK ne4 ) ( __lm_scratch m * LM_CHUNK hw ) ( __lm_scratch m * LM_CHUNK hw )
+            ( __lm_scratch m * LM_CHUNK + . m hc_lr . m hc ) ( __lm_scratch m * LM_CHUNK . m hc_lr ) ( __lm_scratch m * LM_CHUNK . m hc )
+            ( __lm_scratch m LM_CHUNK )
+            ? has_ple ( __lm_scratch m * LM_CHUNK hw ) ( gk_buf_none GK_F32 ) ? has_ple ( __lm_scratch m * LM_CHUNK hw ) ( gk_buf_none GK_F32 )
+            ? has_ple ( __lm_scratch m * LM_CHUNK hw ) ( gk_buf_none GK_F32 ) ? has_ple ( __lm_scratch m * LM_CHUNK hw ) ( gk_buf_none GK_F32 )
+            ? has_ple ( __lm_scratch m * LM_CHUNK hw ) ( gk_buf_none GK_F32 ) ? has_ple ( __lm_scratch m * LM_CHUNK ne4 ) ( gk_buf_none GK_F32 )
+            ? > . m qkp 0 ( __lm_scratch m * LM_CHUNK maxblk ) ( gk_buf_none GK_F32 ) ? > . m qkp 0 ( __lm_scratch m * LM_CHUNK maxblk ) ( gk_buf_none GK_F32 )
+            ? > . m qkp 0 ( __lm_scratch m * LM_CHUNK + lmax 1 ) ( gk_buf_none GK_F32 )
+            ? > . m qkp 0 ( __lm_scratch m * * LM_CHUNK . m idx_nh . m idx_hd ) ( gk_buf_none GK_F32 )
+            ( gk_buf_view_as ( __lm_scratch m * * LM_CHUNK . m n_expert_used 2 ) 0 * LM_CHUNK . m n_expert_used GK_I64 )
+            ( gk_buf_view_as ( __lm_scratch m * + . m n_expert 1 2 ) 0 + . m n_expert 1 GK_I64 )
+            ( gk_buf_view_as ( __lm_scratch m * + . m n_expert 1 2 ) 0 + . m n_expert 1 GK_I64 ) }
+        ? > . m qkp 0 {
+            = . m iqd ( __lm_scratch m * * LM_CHUNK . m idx_nh . m idx_hd )
+            = . m ikd ( __lm_scratch m * LM_CHUNK . m idx_hd )
+            // (the f32 cache's selection: lk_attn's mask)
+            ? . m kv16 {} { = . m seld ( __lm_scratch m * LM_CHUNK . m n_ctx ) }
+        } {}
+    } {}
     // (MLA's q is each head's [nope | rope] before absorption, and qd later
     // holds every head's up-projected value — neither has to fit in q_dim)
     : i mla_q ? . m mla * . m n_head ? > + . m qk_nope . m rope_dim . m v_mla + . m qk_nope . m rope_dim . m v_mla 0
@@ -2368,23 +3535,6 @@ $ `stdlib/core/slice.nu`
     // the integer batched matvecs' quantised x: 8 positions of up to 32768
     = . m x8q ( __lm_scratch m * 8 8192 )
     = . m x8d ( __lm_scratch m * 8 1024 )
-    // the token table's raw rows for a chunk (CUDA, a GGUF table of a type
-    // lk_embd_dequant reads)
-    = . m embq_gt -1
-    ? & . m warp >= . m embd_idx 0 {
-        ?? ( vec_get [GgufTensor] ( gguf_tensors . m gg ) . m embd_idx ) {
-            T et → {
-                : i blk_ ( gguf_type_blck . et gtype )
-                : i bsz_ ( gguf_type_size . et gtype )
-                ? & & ( lk_embd_ok . et gtype ) > blk_ 0 == % . m n_embd blk_ 0 {
-                    = . m embq_rb * / . m n_embd blk_ bsz_
-                    = . m embq ( __lm_scratch m + / * LM_CHUNK . m embq_rb 4 1 )
-                    = . m embq_gt . et gtype
-                } {}
-            }
-            F → {}
-        }
-    } {}
     // the int8 GEMM's quantised x: a prefill chunk of the widest input a
     // matvec takes (CUDA)
     // (NURLLAMA_G8=0: none of them — the f16 GEMM takes the float x)
@@ -2394,6 +3544,12 @@ $ `stdlib/core/slice.nu`
         ? > . m q_dim g8c { = g8c . m q_dim } {}
         ? > . m moe_ff g8c { = g8c . m moe_ff } {}
         ? . m hybrid { ? > * . m ssm_nv . m ssm_dv g8c { = g8c * . m ssm_nv . m ssm_dv } {} } {}
+        // (qwen4exp's mixers read all hc streams, its PLE the gathered rows)
+        ? . m q4 {
+            ? > . m xw g8c { = g8c . m xw } {}
+            : i pw * * - . m ple_ng 1 . m ple_hpg . m ple_hd
+            ? > pw g8c { = g8c pw } {}
+        } {}
         = . m g8q ( __lm_scratch m / * LM_CHUNK g8c 4 )
         = . m g8d ( __lm_scratch m / * LM_CHUNK g8c 32 )
         = . m g8s ( __lm_scratch m / * LM_CHUNK g8c 32 )
@@ -2407,15 +3563,6 @@ $ `stdlib/core/slice.nu`
     } {}
     // (the per-replay scalars of graph-replayed plans)
     ? . m warp { = . m prm ( gk_buf_view_as ( __lm_scratch m 8 ) 0 4 GK_I64 ) } {}
-    // (a speculative step verifies up to LM_MTP_MAX drafts + 1 at once)
-    : i logit_rows ? . m bidir LM_CHUNK + LM_MTP_MAX 1
-    = . m logitsd ( __lm_scratch m * logit_rows . m n_vocab )
-    = . m logits_host ( gpu_host_alloc * * logit_rows . m n_vocab 4 )
-    // (the device argmax buffers: every model's greedy decode uses them)
-    = . m amid_d ( gk_buf_view_as ( __lm_scratch m * LM_CHUNK 2 ) 0 LM_CHUNK GK_I64 )
-    = . m amprob_d ( __lm_scratch m LM_CHUNK )
-    = . m amid_v ( vec_zeroed [i] LM_CHUNK )
-    = . m amprob_h ( gpu_host_alloc * LM_CHUNK 4 )
     ? > . m n_expert 0 {
         = . m rlogitsd ( __lm_scratch m * LM_CHUNK . m n_expert )
         = . m router_host ( gpu_host_alloc * * LM_CHUNK . m n_expert 4 )
@@ -2453,32 +3600,13 @@ $ `stdlib/core/slice.nu`
             T pn → { ? ( gk_buf_ok pn ) { = . m moe_y ( __lm_scratch m * LM_CHUNK . m n_embd ) } {} }
             F → {}
         }
-        ?? ( __lm_experts m ) {
-            T _ → {}
-            F e → { ^ @ !Llm String { F e } }
-        }
     } {}
-    ? . m alloc_failed {
-        ^ ( __lm_err `nurllama: out of device memory while loading the model — free GPU memory (close other GPU programs) or use a smaller quantisation` )
-    } {}
-    // the weights are up — release the upload path's pinned staging, and
-    // the pool's idle blocks (the interleaved q8_0 copies)
-    ( gpu_staging_free )
-    ( gk_pool_release . m kit )
-    ( __lm_lp `scratch+bias` )
-    ?? ( env_get `NURLLAMA_VERBOSE` ) {
-        T v → {
-            : String dmsg ( string_from `[nurllama] device: ` )
-            ( string_push_str dmsg ( gpu_name ( gk_gpu . m kit ) ) )
-            ( nurl_eprintln ( string_data dmsg ) )
-            : String msg ( string_from `[nurllama] device memory: ` )
-            ( string_push_int msg / . m dev_bytes 1048576 )
-            ( string_push_str msg ` MiB (weights + KV cache + scratch)` )
-            ( nurl_eprintln ( string_data msg ) )
-        }
-        F → {}
-    }
-    ^ @ !Llm String { T ( __lm_handle m ) }
+}
+
+// NURLLAMA_PROF=2: every kernel `kit` runs timed on its device, ranked
+// when the model goes.
+@ __lm_prof_kit GpuKit kit → v {
+    ?? ( env_get `NURLLAMA_PROF` ) { T v → { ? ( nurl_str_eq ( string_data v ) `2` ) { ( gk_prof kit T ) } {} } F → {} }
 }
 
 // The profiler's totals (NURLLAMA_PROF) are printed when the model goes:
@@ -2501,7 +3629,12 @@ $ `stdlib/core/slice.nu`
             ( string_push_int pm / . m prof_out_ns 1000000 )
             ( string_push_str pm `ms` )
             ( nurl_eprintln ( string_data pm ) )
-            ? ( gk_prof_on ) { ( gk_prof_report . m kit ) } {}
+            ? ( gk_prof_on ) {
+                ( gk_prof_report . m kit )
+                // (a split's other devices: each its own kit, its own report)
+                : ~ i dv 1
+                ~ < dv ( vec_len [LmDev] . m devs ) { ( gk_prof_report . ( vec_at [LmDev] . m devs dv ) kit ) = dv + dv 1 }
+            } {}
         } {}
         : b loud | . m prof_on ( __lm_verbose )
         ? & loud . . m xc on {
@@ -2532,18 +3665,80 @@ $ `stdlib/core/slice.nu`
 // are per thread): a server whose worker threads take turns with one
 // model calls this before each of them touches it.
 @ llm_bind_thread Llm h → b {
-    : LlmImpl m ( __lm_take h )
-    : b r ( gk_bind_thread . m kit )
-    ( __lm_give h m )
+    : ~ b r F
+    ( __lm_with h \ inout LlmImpl m → v { = r ( gk_bind_thread . m kit ) } )
     ^ r
 }
 
 // Device memory the model holds, in bytes.
 @ llm_dev_bytes Llm h → i {
+    : ~ i r 0
+    ( __lm_with h \ inout LlmImpl m → v { = r . m dev_bytes } )
+    ^ r
+}
+
+// Does the model read images (a Qwen-VL language model: M-RoPE's sections)?
+// T when the model whose metadata is `gg` reads image rows (M-RoPE's
+// sections given: qwen35, qwen4exp) — llm_media_ok before it is loaded.
+@ llm_meta_media_ok Gguf gg → b {
+    : s arch ( gguf_kv_str_or gg `general.architecture` `` )
+    ? | != 0 ( nurl_str_eq arch `qwen35` ) != 0 ( nurl_str_eq arch `qwen4exp` ) {} { ^ F }
+    : String sk ( __lm_key arch `rope.dimension_sections` )
+    : i ski ( gguf_find_kv gg ( string_data sk ) )
+    ? < ski 0 { ^ F } {}
+    ?? ( gguf_kv_at gg ski ) { T a → { ^ >= ( vec_len [i] . a ai ) 3 } F → { ^ F } }
+}
+
+@ llm_media_ok Llm h → b {
     : LlmImpl m ( __lm_take h )
-    : i r . m dev_bytes
+    : b r > ( vec_len [i] . m msec ) 0
     ( __lm_give h m )
     ^ r
+}
+
+@ llm_n_embd Llm h → i {
+    : LlmImpl m ( __lm_take h )
+    : i r . m n_embd
+    ( __lm_give h m )
+    ^ r
+}
+
+// The model's (first) device, and whether it runs the CUDA kernel shapes —
+// where its vision tower runs (vision.nu).
+@ llm_kit Llm h → GpuKit {
+    : LlmImpl m ( __lm_take h )
+    : GpuKit r ( GpuKit_share . m kit )
+    ( __lm_give h m )
+    ^ r
+}
+
+@ llm_warp Llm h → b {
+    : LlmImpl m ( __lm_take h )
+    : b r . m warp
+    ( __lm_give h m )
+    ^ r
+}
+
+// The images of the sequence evaluated from here on: `spans` four numbers
+// an image — its first cache row, its tokens, its tokens across and down —
+// in order, and `rows` their tokens' rows (f32, n_embd each, in the same
+// order), read in place of the image tokens' embeddings. Every later
+// evaluation rotates its rows by the positions they make (M-RoPE). No spans:
+// a text-only sequence. F (and nothing set) when the model reads no images
+// or the rows are not the spans'.
+@ llm_set_media Llm h ( Vec i ) spans ( Vec u ) rows → b {
+    : ~ LlmImpl m ( __lm_take h )
+    : i ns / ( vec_len [i] spans ) 4
+    : ~ i nt 0
+    : ~ i k 0
+    ~ < k ns { = nt + nt ( vec_at [i] spans + * k 4 1 ) = k + k 1 }
+    : b ok & & == % ( vec_len [i] spans ) 4 0 == ( vec_len [u] rows ) * * nt . m n_embd 4 | == ns 0 > ( vec_len [i] . m msec ) 0
+    ? ok {
+        = . m msp ( vec_clone [i] spans )
+        = . m mrows ( vec_clone [u] rows )
+    } {}
+    ( __lm_give h m )
+    ^ ok
 }
 
 @ llm_tok Llm h → Tok { ^ ( Tok_share . ( arc_get [LlmInfo] . h info ) tok ) }
@@ -2553,9 +3748,8 @@ $ `stdlib/core/slice.nu`
 @ llm_n_ctx Llm h → i { ^ . ( arc_get [LlmInfo] . h info ) n_ctx }
 
 @ llm_logit Llm h i idx → f {
-    : LlmImpl m ( __lm_take h )
-    : f r ( gpu_host_get_f32 . m logits_host idx )
-    ( __lm_give h m )
+    : ~ f r 0.0
+    ( __lm_with h \ inout LlmImpl m → v { = r ( gpu_host_get_f32 . m logits_host idx ) } )
     ^ r
 }
 
@@ -2575,9 +3769,7 @@ $ `stdlib/core/slice.nu`
 // causal window differs per position). Logits are produced for the LAST
 // position only, which is all a prefill or a decode step needs.
 @ llm_eval_n Llm h ( Vec i ) ids i first i count i pos0 → v {
-    : ~ LlmImpl m ( __lm_take h )
-    ( __lm_eval_core m ids first count pos0 0 T 1 )
-    ( __lm_give h m )
+    ( __lm_with h \ inout LlmImpl m → v { ( __lm_eval_core m ids first count pos0 0 T 1 ) } )
 }
 
 // Diffusion window evaluation (llada2): the batch is a block window at
@@ -2588,9 +3780,7 @@ $ `stdlib/core/slice.nu`
 // cache at pos0.., overwriting the previous step's; earlier (frozen)
 // blocks keep theirs, which is exactly the block-diffusion mask.
 @ llm_eval_win Llm h ( Vec i ) ids i first i count i pos0 i kvlen b want_logits → v {
-    : ~ LlmImpl m ( __lm_take h )
-    ( __lm_eval_core m ids first count pos0 kvlen F ? want_logits 2 0 )
-    ( __lm_give h m )
+    ( __lm_with h \ inout LlmImpl m → v { ( __lm_eval_core m ids first count pos0 kvlen F ? want_logits 2 0 ) } )
 }
 
 // MoE routing for window row `b2` of the just-downloaded router logits:
@@ -2605,7 +3795,7 @@ $ `stdlib/core/slice.nu`
     : ( Vec f ) sc ( vec_new [f] )
     : ( Vec f ) biased ( vec_new [f] )
     // the gate: a sigmoid of each logit (llada2, glm-dsa), or the softmax
-    // over all of them (gemma4: gating 1)
+    // over all of them (gemma4, qwen4exp: gating 1)
     : ~ f lmax -1.0e30
     : ~ f lsum 0.0
     : ~ i e 0
@@ -2794,9 +3984,12 @@ $ `stdlib/core/slice.nu`
 
 // A weight of type gt, nb bytes at byte `off` of `blk` (as bytes, and for
 // f32 / f16 as floats / halves too).
+// The weight of type `gt` in `nb` bytes of `blk` from byte `off`: its bytes,
+// and the view its kernels read — f32 words, or halves (F16; BF16, read as
+// bfloat16 — its GEMM reads the bytes).
 @ __lm_w_at GkBuf blk i off i gt i nb → LkW {
     ? == gt 0 { ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_view blk / off 4 / nb 4 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) } } {}
-    ? == gt 1 { ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_of blk off / nb 2 F ) ( gk_buf_none GK_F32 ) } } {}
+    ? | == gt 1 == gt 30 { ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_of blk off / nb 2 == gt 30 ) ( gk_buf_none GK_F32 ) } } {}
     ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) }
 }
 
@@ -2813,21 +4006,10 @@ $ `stdlib/core/slice.nu`
     ^ def
 }
 
-// The routed experts of every MoE layer: whole when they fit, else the
-// expert cache (see above). Runs once the rest of the model is up, so what
-// is free is what they can have.
-@ __lm_experts inout LlmImpl m → !v String {
-    : Gguf gg ( Gguf_share . m gg )
-    : i nl . m n_layer
-    : i ne . m n_expert
+// Where the routed experts are read from: a checkpoint's EXL3 groups
+// (XC_EXL3) or tensors (XC_ST), else the GGUF (XC_GGUF).
+@ __lm_xc_src inout LlmImpl m → i {
     : i L0 . m first_dense
-    : i nmoe - nl L0
-    ? < nmoe 1 { ^ @ !v String { T 0 } } {}
-    // gemma4's experts: gate and up one stack (rows ff apart, 2·ff an expert)
-    : b fused & ! ( __lm_has_st m ) >= ( gguf_find_tensor gg ( string_data ( __lm_tname L0 `ffn_gate_up_exps.weight` ) ) ) 0
-    = . m xp_fused fused
-    = . m xp_rstride ? fused * 2 . m moe_ff . m moe_ff
-    // where they are: a checkpoint's EXL3 groups or tensors, else the GGUF
     : ~ i src XC_GGUF
     ?? . m st {
         T ss → {
@@ -2846,6 +4028,32 @@ $ `stdlib/core/slice.nu`
         }
         F → {}
     }
+    ^ src
+}
+
+// The expert cache's shape — what __lm_experts allocates it from, and
+// --ctx max's reservation for it, so the two cannot drift: where the
+// experts are read from (XC_*), gemma4's one [gate | up] stack, and each
+// projection's slot stride — the largest expert of any layer's, f32 where
+// the kernels do not read the file's type — with EXL3's per-slot scale
+// words; `batched`: every layer's experts are of the one type the
+// batched matvec reads. F: a MoE layer has no routed expert stack.
+: LmXcShape {
+    i src
+    b fused
+    ( Vec i ) stride
+    ( Vec i ) sstride
+    b batched
+}
+
+@ __lm_xc_shape inout LlmImpl m → !LmXcShape String {
+    : Gguf gg ( Gguf_share . m gg )
+    : i nl . m n_layer
+    : i ne . m n_expert
+    : i L0 . m first_dense
+    // gemma4's experts: gate and up one stack (rows ff apart, 2·ff an expert)
+    : b fused & ! ( __lm_has_st m ) >= ( gguf_find_tensor gg ( string_data ( __lm_tname L0 `ffn_gate_up_exps.weight` ) ) ) 0
+    : i src ( __lm_xc_src m )
     // device bytes an expert's projection takes (the largest of any layer),
     // and whether every layer's has the one type the batched matvec reads
     : ( Vec i ) stride ( vec_new [i] )
@@ -2868,8 +4076,8 @@ $ `stdlib/core/slice.nu`
             : ~ i L L0
             ~ < L nl {
                 : i ti ( gguf_find_tensor gg ( string_data ( __lm_tname L ( __lm_xp_gguf fused p ) ) ) )
-                ? < ti 0 { ^ @ !v String { F ( string_from `nurllama: a MoE layer has no routed expert stack` ) } } {}
-                : GgufTensor t ( vec_at [GgufTensor] ( gguf_tensors gg ) ti )
+                ? < ti 0 { ^ @ !LmXcShape String { F ( string_from `nurllama: a MoE layer has no routed expert stack` ) } } {}
+                : GgufTensor t ( __lm_tensor gg ti )
                 : i gt ? ( __lm_native . t gtype ) . t gtype 0
                 // (a fused stack's projection: half an expert's bytes)
                 : i nbe ? ( __lm_native . t gtype ) / / . t nbytes ne ? & fused < p 2 2 1 * * rows cols 4
@@ -2884,24 +4092,90 @@ $ `stdlib/core/slice.nu`
         ( vec_push [i] sstride sst )
         = p + p 1
     }
-    : i per + + + ( vec_at [i] stride 0 ) ( vec_at [i] stride 1 ) ( vec_at [i] stride 2 ) * 2 + + ( vec_at [i] sstride 0 ) ( vec_at [i] sstride 1 ) ( vec_at [i] sstride 2 )
+    ^ @ !LmXcShape String { T @ LmXcShape { src fused stride sstride batched } }
+}
+
+// An expert-cache slot's device bytes: its three projections, and EXL3's
+// scale words (two pools of them).
+@ __lm_xc_per LmXcShape x → i {
+    ^ + + + ( vec_at [i] . x stride 0 ) ( vec_at [i] . x stride 1 ) ( vec_at [i] . x stride 2 ) * 2 + + ( vec_at [i] . x sstride 0 ) ( vec_at [i] . x sstride 1 ) ( vec_at [i] . x sstride 2 )
+}
+
+// The staging buffer an expert is read into before its slot: the larger
+// of a gate's and a down projection's.
+@ __lm_xc_stage LmXcShape x → i { ^ ? > ( vec_at [i] . x stride 0 ) ( vec_at [i] . x stride 2 ) ( vec_at [i] . x stride 0 ) ( vec_at [i] . x stride 2 ) }
+
+// The cache's slots: `forced` (NURLLAMA_EXPERT_SLOTS) when given, else as
+// many as `budget` bytes hold — never more than the `all` experts there are.
+@ __lm_xc_slots LmXcShape x i all i budget i forced → i {
+    : i per ( __lm_xc_per x )
+    : ~ i n ? > forced 0 forced ? > per 0 / budget per 0
+    ? > n all { = n all } {}
+    ^ n
+}
+
+// The device bytes __lm_experts allocates for a cache of `slots`: the
+// slots' pools, EXL3's scale pools, the staging buffer and EXL3's decode
+// scratch, each a block as __lm_block rounds it.
+@ __lm_xc_bytes inout LlmImpl m LmXcShape x i slots → i {
+    : ~ i b 0
+    : ~ i p 0
+    ~ < p 3 {
+        = b + b ( __lm_block_bytes * slots ( vec_at [i] . x stride p ) )
+        : i ssb * 2 * slots ( vec_at [i] . x sstride p )
+        ? > ssb 0 { = b + b ( __lm_block_bytes ssb ) } {}
+        = p + p 1
+    }
+    = b + b ( __lm_block_bytes ( __lm_xc_stage x ) )
+    ? == . x src XC_EXL3 { = b + b ( __lm_block_bytes * 4 + ( lk_exl3_pad . m n_embd ) ( lk_exl3_pad . m moe_ff ) ) } {}
+    ^ b
+}
+
+// The routed experts of every MoE layer: whole when they fit, else the
+// expert cache (see above). Runs once the rest of the model is up, so what
+// is free is what they can have.
+@ __lm_experts inout LlmImpl m → !v String {
+    : Gguf gg ( Gguf_share . m gg )
+    : i nl . m n_layer
+    : i ne . m n_expert
+    : i L0 . m first_dense
+    : i nmoe - nl L0
+    ? < nmoe 1 { ^ @ !v String { T 0 } } {}
+    : LmXcShape x ?? ( __lm_xc_shape m ) { T x0 → x0 F e → { ^ @ !v String { F e } } }
+    : b fused . x fused
+    : i src . x src
+    = . m xp_fused fused
+    = . m xp_rstride ? fused * 2 . m moe_ff . m moe_ff
+    : i per ( __lm_xc_per x )
     : i all * nmoe ne
     : i free ( gk_mem_free . m kit )
     : i margin ? > / free 10 536870912 / free 10 536870912
-    : ~ i budget - free margin
+    // (less a vision tower's reserve, llm_set_reserve: it goes on this
+    // device after the model)
+    : ~ i budget - - free margin g_lm_reserve
+    ? < budget 0 { = budget 0 } {}
     // 0 is a backend that cannot say how much it has (gpu_mem_free: wasm's
     // CPU backend): not "no room" but "do not second-guess the allocator",
     // so every expert goes up whole, as with any other weight.
     ? <= free 0 { = budget 4611686018427387904 } {}
     : i forced ( __lm_env_int `NURLLAMA_EXPERT_SLOTS` 0 )
     : i mib ( __lm_env_int `NURLLAMA_EXPERT_CACHE` 0 )
+    // (the expert cache is one device's: asked for beside a split the user
+    // chose, it is refused, not ignored — an automatic split never takes
+    // one, __lm_devplan)
+    ? & ( __lm_split m ) | > forced 0 > mib 0 {
+        ^ @ !v String { F ( string_from `nurllama: NURLLAMA_EXPERT_CACHE / NURLLAMA_EXPERT_SLOTS stream the routed experts through one device's cache, and a model split across devices keeps them whole on their layers' devices — unset them, or run this model on one device (--gpus N)` ) }
+    } {}
     ? > mib 0 { = budget * mib 1048576 } {}
-    : ~ i slots ? > per 0 / budget per 0
-    ? > forced 0 { = slots forced } {
-        // they all fit: up whole, as any weight (EXL3 still per expert)
-        ? & != src XC_EXL3 & == mib 0 <= * all per budget {
+    : i slots ( __lm_xc_slots x all budget forced )
+    ? > forced 0 {} {
+        // they all fit: up whole, as any weight (EXL3 still per expert) —
+        // across a split always, each layer's on its own device (the split
+        // was sized with them)
+        ? & != src XC_EXL3 | ( __lm_split m ) & == mib 0 <= * all per budget {
             : ~ i L L0
             ~ < L nl {
+                ( __lm_dev_use m ( __lm_ldev m L ) )
                 ? fused {
                     // two views of the one stack: the up view ff rows in
                     : LkW gu ( __lm_upload m gg ( string_data ( __lm_tname L `ffn_gate_up_exps.weight` ) ) )
@@ -2914,11 +4188,18 @@ $ `stdlib/core/slice.nu`
                 }
                 : b _d ( vec_set [LmW] . m down_exps L ( __lm_upload_layer m gg L `ffn_down_exps.weight` ) )
                 ? & & ( __lm_w_ok ( vec_at [LmW] . m gate_exps L ) ) ( __lm_w_ok ( vec_at [LmW] . m up_exps L ) ) ( __lm_w_ok ( vec_at [LmW] . m down_exps L ) ) {} {
+                    ( __lm_dev_use m 0 )
                     ^ @ !v String { F ( string_from ? . m alloc_failed `nurllama: out of device memory while loading the experts` `nurllama: a MoE layer's routed experts did not load` ) }
                 }
                 = L + L 1
             }
+            ( __lm_dev_use m 0 )
             ^ @ !v String { T 0 }
+        } {}
+        // (the expert cache is one device's: a split model's experts are
+        // its layers', on their devices, whole)
+        ? ( __lm_split m ) {
+            ^ @ !v String { F ( string_from `nurllama: a model split across devices keeps its routed experts whole on their layers' devices — EXL3 experts and NURLLAMA_EXPERT_CACHE stream through one device's cache; run this model on one device (--gpus N)` ) }
         } {}
         ? < slots . m n_expert_used {
             : String msg ( string_from `nurllama: the device has room for ` )
@@ -2931,21 +4212,20 @@ $ `stdlib/core/slice.nu`
             ^ @ !v String { F msg }
         } {}
     }
-    ? > slots all { = slots all } {}
-    // the cache
+    // the cache (__lm_xc_bytes counts what it takes)
     : ~ LmExp c ( xc_none )
     = . c on T
     = . c src src
-    = . c batched batched
+    = . c batched . x batched
     ( xc_tables c slots * nl ne )
-    = p 0
+    : ~ i p 0
     ~ < p 3 {
-        : i sb ( vec_at [i] stride p )
+        : i sb ( vec_at [i] . x stride p )
         : GkBuf blk ( __lm_block m * slots sb )
         ? ( gk_buf_ok blk ) {} { ^ @ !v String { F ( string_from `nurllama: out of device memory for the expert cache — lower NURLLAMA_EXPERT_CACHE` ) } }
         ( vec_push [i] . c stride sb )
-        ( vec_push [i] . c sstride ( vec_at [i] sstride p ) )
-        : i ssb * 2 * slots ( vec_at [i] sstride p )
+        ( vec_push [i] . c sstride ( vec_at [i] . x sstride p ) )
+        : i ssb * 2 * slots ( vec_at [i] . x sstride p )
         ? > ssb 0 {
             : GkBuf sblk ( __lm_block m ssb )
             ? ( gk_buf_ok sblk ) {} { ^ @ !v String { F ( string_from `nurllama: out of device memory for the expert cache — lower NURLLAMA_EXPERT_CACHE` ) } }
@@ -2954,15 +4234,14 @@ $ `stdlib/core/slice.nu`
         // batched: the slots as one stack of the layers' (one) type
         : ~ i gtp 0
         ? == src XC_GGUF {
-            : GgufTensor t ( vec_at [GgufTensor] ( gguf_tensors gg ) ( gguf_find_tensor gg ( string_data ( __lm_tname L0 ( __lm_xp_gguf fused p ) ) ) ) )
+            : GgufTensor t ( __lm_tensor gg ( gguf_find_tensor gg ( string_data ( __lm_tname L0 ( __lm_xp_gguf fused p ) ) ) ) )
             = gtp ? ( __lm_native . t gtype ) . t gtype 0
         } {}
         ( vec_push [LkW] . c poolw ( __lm_w_at blk 0 gtp * slots sb ) )
         ( vec_push [GkBuf] . c pool blk )
         = p + p 1
     }
-    : i smax ? > ( vec_at [i] stride 0 ) ( vec_at [i] stride 2 ) ( vec_at [i] stride 0 ) ( vec_at [i] stride 2 )
-    = . c stage ( __lm_block m smax )
+    = . c stage ( __lm_block m ( __lm_xc_stage x ) )
     ? == src XC_EXL3 {
         ? . m exl3_on {} {
             = . m exl3 ( exl3_luts . m kit )
@@ -3069,7 +4348,7 @@ $ `stdlib/core/slice.nu`
     : b fz & . m xp_fused < p 2
     : i ti ( gguf_find_tensor gg ( string_data ( __lm_tname L ( __lm_xp_gguf . m xp_fused p ) ) ) )
     ? < ti 0 { ^ F } {}
-    : GgufTensor t ( vec_at [GgufTensor] ( gguf_tensors gg ) ti )
+    : GgufTensor t ( __lm_tensor gg ti )
     : i gt . t gtype
     ? ( __lm_native gt ) {} {
         ?? ( gguf_dequant_range gg ti ? fz + * * e 2 nf ? == p 1 nf 0 * e nf nf ) {
@@ -3149,7 +4428,7 @@ $ `stdlib/core/slice.nu`
 // Layer L's routed experts through the cache, the router logits for the
 // count positions in rlogitsd: their weighted down-projections land on xd
 // (to_y: on gemma4's moe_y, normed before it joins the residual).
-@ __lm_moe_cached inout LlmImpl m inout ( Vec GkLaunch ) p i L i count b to_y inout b keep → b {
+@ __lm_moe_cached inout LlmImpl m inout ( Vec GkLaunch ) p i L i count GkBuf dst inout b keep → b {
     : GpuKit kit . m kit
     : i ne . m n_embd
     : i ff . m moe_ff
@@ -3238,13 +4517,14 @@ $ `stdlib/core/slice.nu`
                 ( xc_next_pass . m xc )
             } {}
         }
-        = ok & ok ( lk_moe_scatter kit . m moe_downb . m moe_wts ? to_y . m moe_y . m xd K ne count p )
+        = ok & ok ( lk_moe_scatter kit . m moe_downb . m moe_wts dst K ne count p )
         ^ ok
     } {}
     // one matvec per (position, expert), routed on the host — the
     // all-resident fallback's arithmetic, over the slots' weights
     ( __lm_flush m p keep )
-    : b _d1 ( gk_dbuf_download_host kit . m rlogitsd . m router_host )
+    // (no routing from router logits that did not come down)
+    = ok & ok ( gk_dbuf_download_host kit . m rlogitsd . m router_host )
     ( xc_next_pass . m xc )
     : ~ i b2 0
     ~ & ok < b2 count {
@@ -3264,7 +4544,7 @@ $ `stdlib/core/slice.nu`
                 = ok & ok ( __lm_mv m wu 0 . m xnd * b2 ne . m ud ff ne 1 p )
                 = ok & ok ( __lm_xp_act m . m gd . m ud ff p )
                 = ok & ok ( __lm_mv m wdn 0 . m gd 0 . m moe_outd ne ff 1 p )
-                = ok & ok ( lk_axpy kit ? to_y . m moe_y . m xd * b2 ne . m moe_outd 0 w ne p )
+                = ok & ok ( lk_axpy kit dst * b2 ne . m moe_outd 0 w ne p )
             }
             = j + j 1
         }
@@ -3275,6 +4555,15 @@ $ `stdlib/core/slice.nu`
 
 // Does every layer's head take the f16 cache's kernels — a multiple of 64
 // wide, its KV heads dividing the query heads?
+// Does the KV cache keep f32 rows on CUDA (kv16 F)? MLA's, a head shape
+// the f16 kernels do not read, or NURLLAMA_KV=f32 — what __lm_devplan
+// sizes a device's cache by before the load decides kv16.
+@ __lm_kv32 LlmImpl m → b {
+    ? | . m mla ! ( __lm_kv16_shapes m ) { ^ T } {}
+    ?? ( env_get `NURLLAMA_KV` ) { T kvv → { ^ ( string_eq_raw kvv `f32` ) } F → {} }
+    ^ F
+}
+
 @ __lm_kv16_shapes LlmImpl m → b {
     : ~ i L 0
     ~ < L . m n_layer {
@@ -3316,7 +4605,7 @@ $ `stdlib/core/slice.nu`
 // cache is, lk_attn's score matrix otherwise. Two launches either way, both
 // taking `npos0`.
 @ __lm_attend inout LlmImpl m GkBuf q GkBuf kc GkBuf vc i nh i nkv i hd i npos0 i count i window i causal inout ( Vec GkLaunch ) p → b {
-    ? & . m kv16 ( lk_fattn_tc_ok . m warp . m kvt nh nkv hd count ) { ^ ( lk_fattn_tc . m kit . m kvt q kc vc . m aod nh nkv npos0 count . m attn_scale window causal p ) } {}
+    ? & . m kv16 ( lk_fattn_tc_ok . m kit . m kvt nh nkv hd count ) { ^ ( lk_fattn_tc . m kit . m kvt q kc vc . m aod nh nkv npos0 count . m attn_scale window causal p ) } {}
     ? . m kv16 { ^ ( lk_fattn . m kit . m kvt q kc vc . m aod . m fpart nh nkv hd npos0 count . m attn_scale window causal p ) } {}
     ^ ( lk_attn . m kit . m warp q kc vc . m aod . m scored . m seld 0 nh nkv hd npos0 count . m n_ctx . m attn_scale window causal p )
 }
@@ -3331,7 +4620,7 @@ $ `stdlib/core/slice.nu`
     : i gt . . w w gt
     : i boff . w off
     : i woff ? == gt 0 / boff 4 ? == gt 1 / boff 2 boff
-    : b g8 ( lk_g8_ok . m warp . w w woff rows cols count . m g8q )
+    : b g8 ( lk_g8_ok . m kit . w w woff rows cols count . m g8q )
     : b x8 & & & ! g8 ( lk_x8_ok . m kit . m warp . w w 0 cols count . m x8q ) | != gt 8 >= rows 256 <= count 8
     : b acc & ( __lm_acc_on ) | g8 x8
     ? acc {
@@ -3403,7 +4692,7 @@ $ `stdlib/core/slice.nu`
     ? ( __lm_g8_shape m n count ) {
         : i wgt . . wd w gt
         : i wbo . wd off
-        : b eaten ( lk_g8_ok . m warp . wd w ? == wgt 0 / wbo 4 ? == wgt 1 / wbo 2 wbo . m n_embd n count . m g8q )
+        : b eaten ( lk_g8_ok . m kit . wd w ? == wgt 0 / wbo 4 ? == wgt 1 / wbo 2 wbo . m n_embd n count . m g8q )
         : b ok ( lk_silumul_x8 . m kit g u * n count . m g8q . m g8d . m g8s ! eaten p )
         ( __lm_g8_mark m g n count p )
         ^ ok
@@ -3450,7 +4739,7 @@ $ `stdlib/core/slice.nu`
     : i dwoff ? == dgt 0 / dbo 4 ? == dgt 1 / dbo 2 dbo
     : b g8_live == . m g8_plen ( vec_len [GkLaunch] p )
     : b gsame & & & & & == . m g8_ptr . x dptr == . m g8_off 0 == . m g8_cols ne == . m g8_batch count g8_live != . m g8_ptr 0
-    : b fuse & & & & & & ( gk_buf_ok . m g8q2 ) == % n 32 0 <= * count n * 4 ( gk_buf_len . m g8q2 ) ! & gsame . m g8_alt ( __lm_g8_shape m n count ) ( lk_g8_ok . m warp . wu w woff n ne count . m g8q ) ( lk_g8_ok . m warp . wd w dwoff ne n count . m g8q )
+    : b fuse & & & & & & ( gk_buf_ok . m g8q2 ) == % n 32 0 <= * count n * 4 ( gk_buf_len . m g8q2 ) ! & gsame . m g8_alt ( __lm_g8_shape m n count ) ( lk_g8_ok . m kit . wu w woff n ne count . m g8q ) ( lk_g8_ok . m kit . wd w dwoff ne n count . m g8q )
     ? fuse {
         : b ok ( lk_gemm8_glu . m kit . wu w woff x 0 g n ne count . m g8q . m g8d . m g8s ! gsame . m g8p . m nsm . m g8q2 . m g8d2 . m g8s2 p )
         = . m g8_ptr . g dptr
@@ -3484,7 +4773,7 @@ $ `stdlib/core/slice.nu`
     // (the tag holds only while nothing but matvecs ran since it was set)
     : b tag_live == . m x8_plen ( vec_len [GkLaunch] p )
     : b g8_live == . m g8_plen ( vec_len [GkLaunch] p )
-    : b g8 ( lk_g8_ok . m warp . w w woff rows cols batch . m g8q )
+    : b g8 ( lk_g8_ok . m kit . w w woff rows cols batch . m g8q )
     ? g8 {
         // a prefill chunk on the int8 tensor cores, x quantised once for
         // the matvecs that read it in a row
@@ -3508,7 +4797,7 @@ $ `stdlib/core/slice.nu`
         = . m x8_cols cols
         = . m x8_batch batch
     } {
-        = ok ( lk_matvec . m kit . m warp . w w woff x xoff y 0 rows cols batch p )
+        = ok ( lk_matvec_sk . m kit . m warp . w w woff x xoff y 0 rows cols batch . m g8p . m nsm p )
     }
     // a matvec writing where the quantised x came from spoils it; a float
     // matvec carries the tag on only when it was live (an x rewritten by a
@@ -3544,11 +4833,443 @@ $ `stdlib/core/slice.nu`
 // Run what `p` holds now and start it afresh — the host needs a result
 // mid-evaluation (the profiler's clock, the host MoE router). An
 // evaluation that does this is not kept as a plan.
+// ── a layer split: the device whose set the fields hold ─────────────────
+
+// Is the model split across devices?
+@ __lm_split LlmImpl m → b { ^ > ( vec_len [LmDev] . m devs ) 1 }
+
+// Decide the devices (llm_set_gpus) and, across several, every layer's:
+// fills m.devs, m.l_dev and m.out_dev; m.kit is the first device's. A model
+// split across devices costs two small copies an evaluation (the residual
+// to the next device, and back for the output), so the default splits only
+// a model that does not fit on the best device alone. `pctx`: the context
+// to plan the KV caches for. F, with why, for a setting it cannot honour.
+@ __lm_devplan inout LlmImpl m Gguf gg b mtp_off b tied i pctx ( Vec i ) gords → !v String {
+    ? . m warp {} { ^ @ !v String { T 0 } }
+    // (`gords`: the --gpus list, checked and its first device m.kit
+    // already — __lm_gpu_list; empty for the default)
+    : b auto == 0 ( vec_len [i] gords )
+    : i ndev ( gpu_device_count )
+    : ~ ( Vec i ) ords ( vec_clone [i] gords )
+    ? auto {
+        : i best ( gpu_best_device )
+        ( vec_push [i] ords best )
+        : ~ i o 0
+        ~ < o ndev { ? != o best { ( vec_push [i] ords o ) } {} = o + o 1 }
+    } {}
+    ? < ( vec_len [i] ords ) 2 { ^ @ !v String { T 0 } } {}
+
+    // what each layer takes on a device: its weights as the arena lays them
+    // out, its KV cache at pctx positions (f16 rows: a bound for q8 / q4) and
+    // its recurrent state; the rest — the output, the MTP block, a tied
+    // token table — is the first device's
+    : i nl . m n_layer
+    : ~ ( Vec i ) lb ( vec_zeroed [i] nl )
+    : ~ i rest 0
+    // (the layers' weights summed: none known, and the plan needs shares)
+    : ~ i wsum 0
+    // each weight from the source the loader takes it from: the
+    // safetensors source's tensors as each goes up — f32, an EXL3 trellis
+    // as it is stored — and every GGUF tensor that source does not supply
+    // (a partial --weights file; a checkpoint directory's GGUF holds
+    // metadata alone) as the GGUF stores it
+    ?? . m st {
+        T sset → {
+            : ~ i fi 0
+            ~ < fi ( vec_len [St] . sset files ) {
+                : ( Vec StTensor ) sts ( st_tensors ( vec_at [St] . sset files fi ) )
+                : ~ i ti 0
+                ~ < ti ( vec_len [StTensor] sts ) {
+                    : StTensor tt ( vec_at [StTensor] sts ti )
+                    : i tl ( __lm_st_layer . tt name )
+                    : b skip | & ! tied ( string_eq_raw . tt name `model.embed_tokens.weight` ) & mtp_off >= tl nl
+                    ? skip {} {
+                        : i rb ( __lm_block_bytes ? ( string_ends_with . tt name `.trellis` ) . tt nbytes * . tt nelems 4 )
+                        ? & >= tl 0 < tl nl { ( vec_set [i] lb tl + ( vec_at [i] lb tl ) rb ) = wsum + wsum rb } { = rest + rest rb }
+                    }
+                    = ti + ti 1
+                }
+                = fi + fi 1
+            }
+        }
+        F → {}
+    }
+    : String mpre ( __lm_tname nl `` )
+    : ( Vec GgufTensor ) tts ( gguf_tensors gg )
+    : ~ i ti 0
+    ~ < ti ( vec_len [GgufTensor] tts ) {
+        : GgufTensor tt ( vec_at [GgufTensor] tts ti )
+        : ~ b skip | | | & ! tied ( string_eq_raw . tt name `token_embd.weight` ) & mtp_off ( string_starts_with . tt name ( string_data mpre ) ) < . tt nbytes 0 ( string_eq_raw . tt name `per_layer_token_embd.weight` )
+        ?? . m st { T sset → { ? skip {} { = skip ( __lm_st_supplies m sset ( string_data . tt name ) ) } } F → {} }
+        ? skip {} {
+            : i rb ( __lm_block_bytes . tt nbytes )
+            : i tl ( __lm_tensor_layer . tt name )
+            ? & >= tl 0 < tl nl { ( vec_set [i] lb tl + ( vec_at [i] lb tl ) rb ) = wsum + wsum rb } { = rest + rest rb }
+        }
+        = ti + ti 1
+    }
+    : String ss ( __lm_setting g_lm_split `NURLLAMA_SPLIT` )
+    // (weights of no known size are not planned as weightless: the
+    // default keeps the best device alone, a list asks for the shares)
+    ? & == wsum 0 == 0 ( string_len ss ) {
+        ? auto { ^ @ !v String { T 0 } } {}
+        ^ @ !v String { F ( string_from `nurllama: the weights' sizes are not known here — give --split / NURLLAMA_SPLIT shares for --gpus` ) }
+    } {}
+    // (rows of f16 — a bound for q8 / q4 — or f32, as the load will keep)
+    : b kv32 ( __lm_kv32 m )
+    : ~ i L 0
+    ~ < L nl {
+        : b attends | ! . m hybrid == 0 % + L 1 . m full_every
+        : ~ i st 0
+        ? attends { = st * * ? kv32 8 4 pctx ( __lm_l_kvd m L ) } {
+            : i cdim + * * 2 . m ssm_nk . m ssm_dk * . m ssm_nv . m ssm_dv
+            = st * 8 + * - . m ssm_kconv 1 cdim * * . m ssm_nv . m ssm_dk . m ssm_dv
+        }
+        ( vec_set [i] lb L + ( vec_at [i] lb L ) st )
+        = L + L 1
+    }
+    // activation scratch, a prefill chunk's, and slack: what a device keeps
+    // beside its layers — and for a MoE the margin __lm_experts keeps before
+    // it loads the routed experts whole (a tenth of what is free, 512 MB at
+    // least), so that "fits" means here what it means there
+    // (+ f32 attention's score rows, LM_CHUNK × n_head a position, on
+    // every device: __lm_dev_scratch)
+    : i reserve + * 640 1048576 ? kv32 * * * LM_CHUNK . m n_head pctx 4 0
+    : i xmargin0 ? > . m n_expert 0 ? > / ( gk_mem_free . m kit ) 10 536870912 / ( gk_mem_free . m kit ) 10 536870912 0
+    // (+ a vision tower's reserve on the first device: llm_set_reserve)
+    : ~ i total + + + rest reserve xmargin0 g_lm_reserve
+    = L 0
+    ~ < L nl { = total + total ( vec_at [i] lb L ) = L + L 1 }
+    ? & auto <= total ( gk_mem_free . m kit ) { ^ @ !v String { T 0 } } {}
+    // (an expert cache asked for streams a MoE's experts through the best
+    // device alone, and so do EXL3 experts, always — a split keeps whole
+    // stacks, __lm_experts: the automatic plan does not split either)
+    ? & & auto > . m n_expert 0 | | > ( __lm_env_int `NURLLAMA_EXPERT_SLOTS` 0 ) 0 > ( __lm_env_int `NURLLAMA_EXPERT_CACHE` 0 ) 0 == ( __lm_xc_src m ) XC_EXL3 { ^ @ !v String { T 0 } } {}
+
+    // the devices' kits and the room each has (a GPU named twice — --gpus
+    // 0,0 — is one pool: an entry's room is less what the earlier entries
+    // on that GPU keep beside their layers)
+    : ~ ( Vec GpuKit ) kits ( vec_new [GpuKit] )
+    : ~ ( Vec i ) cap ( vec_new [i] )
+    : ~ ( Vec i ) phys ( vec_new [i] )
+    : ~ ( Vec i ) ovh ( vec_new [i] )
+    : ~ i d 0
+    ~ < d ( vec_len [i] ords ) {
+        : GpuKit kd ? == d 0 ( GpuKit_share . m kit ) ( gk_open ( vec_at [i] ords d ) )
+        // (gk_open falls back to the CPU backend — the process's — when a
+        // CUDA context will not open: a split's device is CUDA's, as the
+        // first is, or the load fails)
+        ? & ( gk_ok kd ) != 0 ( nurl_str_eq ( gk_backend kd ) `cuda` ) {} {
+            : String de ( string_from `nurllama: CUDA device ` )
+            ( string_push_int de ( vec_at [i] ords d ) ) ( string_push_str de ` of the split does not open` )
+            ^ @ !v String { F de }
+        }
+        ( gk_async kd T )
+        ? > d 0 { ( __lm_prof_kit kd ) } {}
+        : i fr ( gk_mem_free kd )
+        : i xm ? > . m n_expert 0 ? > / fr 10 536870912 / fr 10 536870912 0
+        : i ph . ( gk_gpu kd ) dev
+        : ~ i shared 0
+        : ~ i d2 0
+        ~ < d2 d { ? == ( vec_at [i] phys d2 ) ph { = shared + shared ( vec_at [i] ovh d2 ) } {} = d2 + d2 1 }
+        ( vec_push [i] ovh + + reserve xm ? == d 0 + rest g_lm_reserve 0 )
+        ( vec_push [i] cap - - fr ( vec_at [i] ovh d ) shared )
+        ( vec_push [i] phys ph )
+        ( vec_push [GpuKit] kits kd )
+        = d + d 1
+    }
+    : i nd ( vec_len [GpuKit] kits )
+    // each layer's device: in proportion to the shares asked for, or as
+    // many as each one holds, in order (the last takes what is left)
+    : ~ ( Vec i ) ld ( vec_zeroed [i] nl )
+    ? > ( string_len ss ) 0 {
+        ?? ( __lm_share_list ss ) {
+            T sh → {
+                ? != ( vec_len [f] sh ) nd {
+                    ^ @ !v String { F ( string_from `nurllama: --split / NURLLAMA_SPLIT needs one share per device` ) }
+                } {}
+                : ~ f tot 0.0
+                = d 0
+                ~ < d nd { = tot + tot ( vec_at [f] sh d ) = d + d 1 }
+                // (shares whose sum overflows have no proportion)
+                ? | ( float_is_inf tot ) ( float_is_nan tot ) {
+                    ^ @ !v String { F ( string_from `nurllama: --split / NURLLAMA_SPLIT takes comma-separated positive shares (3,1)` ) }
+                } {}
+                : ~ f acc 0.0
+                : ~ i first 0
+                = d 0
+                ~ < d nd {
+                    = acc + acc ( vec_at [f] sh d )
+                    : i upto ? == d - nd 1 nl # i + * / acc tot # f nl 0.5
+                    = L first
+                    ~ < L upto { ( vec_set [i] ld L d ) = L + L 1 }
+                    ? > upto first { = first upto } {}
+                    = d + d 1
+                }
+            }
+            F → { ^ @ !v String { F ( string_from `nurllama: --split / NURLLAMA_SPLIT takes comma-separated positive shares (3,1)` ) } }
+        }
+    } {
+        = d 0
+        : ~ i used 0
+        : ~ i room ( vec_at [i] cap 0 )
+        // (the layers each entry was given: a later entry on the same GPU
+        // has that much less room)
+        : ~ ( Vec i ) placed ( vec_zeroed [i] nd )
+        = L 0
+        ~ < L nl {
+            : i need ( vec_at [i] lb L )
+            // (on past every device that cannot hold the layer — a small
+            // one between larger ones takes none; the last takes what is
+            // left, and the load fails, out of device memory, if it cannot)
+            ~ & > + used need room < d - nd 1 {
+                ( vec_set [i] placed d used )
+                = d + d 1
+                = used 0
+                = room ( vec_at [i] cap d )
+                : ~ i d2 0
+                ~ < d2 d { ? == ( vec_at [i] phys d2 ) ( vec_at [i] phys d ) { = room - room ( vec_at [i] placed d2 ) } {} = d2 + d2 1 }
+            }
+            ( vec_set [i] ld L d )
+            = used + used need
+            = L + L 1
+        }
+        // (a MoE the devices cannot hold whole between them is not split:
+        // across a split its routed experts are whole stacks, and the
+        // best device alone streams them through its expert cache — so an
+        // automatic plan whose last device overflows keeps that device)
+        ? & & auto > . m n_expert 0 > used room { ^ @ !v String { T 0 } } {}
+    }
+    // (a device left without a layer is not used: the others renumber)
+    : ~ ( Vec i ) keep ( vec_zeroed [i] nd )
+    = L 0
+    ~ < L nl { ( vec_set [i] keep ( vec_at [i] ld L ) 1 ) = L + L 1 }
+    ( vec_set [i] keep 0 1 )
+    : ~ ( Vec i ) renum ( vec_zeroed [i] nd )
+    : ~ i nk 0
+    = d 0
+    ~ < d nd { ? == ( vec_at [i] keep d ) 1 { ( vec_set [i] renum d nk ) = nk + nk 1 } {} = d + d 1 }
+    ? < nk 2 { ^ @ !v String { T 0 } } {}
+    = L 0
+    ~ < L nl { ( vec_set [i] ld L ( vec_at [i] renum ( vec_at [i] ld L ) ) ) = L + L 1 }
+    // every device's set starts as the first one's, empty, with its own kit
+    = d 0
+    ~ < d nd {
+        ? == ( vec_at [i] keep d ) 1 {
+            : ~ LmDev dv ( mem_dup ( __lm_dev_save m ) )
+            = . dv kit ( GpuKit_share ( vec_at [GpuKit] kits d ) )
+            ( vec_push [LmDev] . m devs dv )
+        } {}
+        = d + d 1
+    }
+    = . m l_dev ( vec_clone [i] ld )
+    = . m cur_dev 0
+    = . m out_dev 0
+    ? ( __lm_verbose ) {
+        = d 0
+        ~ < d nk {
+            : ~ i lo -1
+            : ~ i hi -1
+            = L 0
+            ~ < L nl { ? == ( vec_at [i] ld L ) d { ? < lo 0 { = lo L } {} = hi L } {} = L + L 1 }
+            : String sm ( string_from `[nurllama] split: layers ` )
+            ( string_push_int sm lo ) ( string_push_str sm `-` ) ( string_push_int sm hi )
+            ( string_push_str sm ` on ` ) ( string_push_str sm ( gpu_name ( gk_gpu . ( vec_at [LmDev] . m devs d ) kit ) ) )
+            ? == d 0 { ( string_push_str sm ` (with the embeddings and the output)` ) } {}
+            ( nurl_eprintln ( string_data sm ) )
+            = d + d 1
+        }
+    } {}
+    ^ @ !v String { T 0 }
+}
+
+// The current device's set, as an LmDev.
+@ __lm_dev_save LlmImpl m → LmDev {
+    ^ @ LmDev { . m kit . m nsm . m prm . m arena . m arena_off . m arena_len . m chunk . m chunk_off . m chunk_len
+        . m xd . m xnd . m qd . m kd . m vd . m aod . m tmpd . m qn2d . m kn2d . m tn2d . m gd . m ud . m scored . m fpart . m ones
+        . m qkvd . m convd . m zd . m betad . m alphad . m dnd . m dnn . m qgd . m gated . m dnsc
+        . m qad . m qrd . m iqd . m ikd . m ikn . m iwd . m iscd . m seld . m headid
+        . m x8q . m x8d . m g8q . m g8d . m g8s . m g8q2 . m g8d2 . m g8s2 . m g8p
+        . m rlogitsd . m router_host . m moe_outd . m moe_expid . m moe_wts . m moe_gate . m moe_up . m moe_downb . m bias_all . m escale_all . m moe_y
+        . m exl3_on . m exl3 . m exl3_aux . m rff . m q4s . m rtab }
+}
+
+// Device d's set into the fields.
+@ __lm_dev_load inout LlmImpl m i k → v {
+    : LmDev d ( mem_dup ( vec_at [LmDev] . m devs k ) )
+    = . m kit . d kit
+    = . m nsm . d nsm
+    = . m prm . d prm
+    = . m arena . d arena
+    = . m arena_off . d arena_off
+    = . m arena_len . d arena_len
+    = . m chunk . d chunk
+    = . m chunk_off . d chunk_off
+    = . m chunk_len . d chunk_len
+    = . m xd . d xd
+    = . m xnd . d xnd
+    = . m qd . d qd
+    = . m kd . d kd
+    = . m vd . d vd
+    = . m aod . d aod
+    = . m tmpd . d tmpd
+    = . m qn2d . d qn2d
+    = . m kn2d . d kn2d
+    = . m tn2d . d tn2d
+    = . m gd . d gd
+    = . m ud . d ud
+    = . m scored . d scored
+    = . m fpart . d fpart
+    = . m ones . d ones
+    = . m qkvd . d qkvd
+    = . m convd . d convd
+    = . m zd . d zd
+    = . m betad . d betad
+    = . m alphad . d alphad
+    = . m dnd . d dnd
+    = . m dnn . d dnn
+    = . m qgd . d qgd
+    = . m gated . d gated
+    = . m dnsc . d dnsc
+    = . m qad . d qad
+    = . m qrd . d qrd
+    = . m iqd . d iqd
+    = . m ikd . d ikd
+    = . m ikn . d ikn
+    = . m iwd . d iwd
+    = . m iscd . d iscd
+    = . m seld . d seld
+    = . m headid . d headid
+    = . m x8q . d x8q
+    = . m x8d . d x8d
+    = . m g8q . d g8q
+    = . m g8d . d g8d
+    = . m g8s . d g8s
+    = . m g8q2 . d g8q2
+    = . m g8d2 . d g8d2
+    = . m g8s2 . d g8s2
+    = . m g8p . d g8p
+    = . m rlogitsd . d rlogitsd
+    = . m router_host . d router_host
+    = . m moe_outd . d moe_outd
+    = . m moe_expid . d moe_expid
+    = . m moe_wts . d moe_wts
+    = . m moe_gate . d moe_gate
+    = . m moe_up . d moe_up
+    = . m moe_downb . d moe_downb
+    = . m bias_all . d bias_all
+    = . m escale_all . d escale_all
+    = . m moe_y . d moe_y
+    = . m exl3_on . d exl3_on
+    = . m exl3 . d exl3
+    = . m exl3_aux . d exl3_aux
+    = . m rff . d rff
+    = . m q4s . d q4s
+    = . m rtab . d rtab
+}
+
+// Make device d's set the current one (the current one saved first). The
+// quantised-x tags name buffers of the device they were made on: forgotten.
+@ __lm_dev_use inout LlmImpl m i d → v {
+    ? | ! ( __lm_split m ) == d . m cur_dev { ^ } {}
+    ( vec_set [LmDev] . m devs . m cur_dev ( __lm_dev_save m ) )
+    ( __lm_dev_load m d )
+    = . m cur_dev d
+    = . m x8_ptr 0
+    = . m g8_ptr 0
+    = . m g8_alt F
+}
+
+// Layer L's device (0 on one device).
+@ __lm_ldev LlmImpl m i L → i { ? ( __lm_split m ) { ^ ( __lm_l_i . m l_dev L 0 ) } {} ^ 0 }
+
+// The kit of layer L's device — what a launch over that layer's own buffers
+// (its KV cache, its recurrent states) is made with.
+@ __lm_lkit LlmImpl m i L → GpuKit {
+    ? ( __lm_split m ) { ^ ( GpuKit_share . ( vec_at [LmDev] . m devs ( __lm_ldev m L ) ) kit ) } {}
+    ^ ( GpuKit_share . m kit )
+}
+
+// The output device's kit (the output projection, the MTP block, the
+// logits and argmax buffers live there).
+@ __lm_okit LlmImpl m → GpuKit {
+    ? ( __lm_split m ) { ^ ( GpuKit_share . ( vec_at [LmDev] . m devs . m out_dev ) kit ) } {}
+    ^ ( GpuKit_share . m kit )
+}
+
+// Recording: the launches that follow run on device d. The residual so far
+// (the batch's xd rows, its pending add flushed first) goes along — a copy
+// the replay makes between the two devices' launches (__lm_run_cut) —
+// and, for MLA, the last indexer's selection a shared layer attends.
+@ __lm_seg_enter inout LlmImpl m inout ( Vec GkLaunch ) p i d i count → b {
+    ? | ! ( __lm_split m ) == d . m cur_dev { ^ T } {}
+    : b ok ( __lm_res_flush m p count )
+    : i rows * count . m xw
+    : GkBuf xs ( gk_buf_view . m xd 0 rows )
+    : GkBuf ss ( gk_buf_view . m seld 0 * count . m n_ctx )
+    : b xok ( gk_buf_ok xs )
+    ( __lm_dev_use m d )
+    ( vec_push [i] . m pl_cut ( vec_len [GkLaunch] p ) )
+    ( vec_push [i] . m pl_cdev d )
+    ( vec_push [GkBuf] . m pl_csrc xs )
+    ( vec_push [GkBuf] . m pl_cdst ( gk_buf_view . m xd 0 rows ) )
+    ? . m mla {
+        ( vec_push [i] . m pl_cut ( vec_len [GkLaunch] p ) )
+        ( vec_push [i] . m pl_cdev d )
+        ( vec_push [GkBuf] . m pl_csrc ss )
+        ( vec_push [GkBuf] . m pl_cdst ( gk_buf_view . m seld 0 * count . m n_ctx ) )
+    } {}
+    // (a PRM recording reads its scalars from this device's PRM from here on)
+    ? ( lk_prm_active ) { ( lk_prm_on . m prm ) } {}
+    ^ & & ok xok ( gk_buf_ok ( gk_buf_view . m xd 0 rows ) )
+}
+
+// Launches l[from .. to), in order (F on the first that fails).
+@ __lm_run_range ( Vec GkLaunch ) l i from i to → b {
+    : ~ i j from
+    ~ < j to {
+        ? ( gk_replay ( vec_at [GkLaunch] l j ) ) {} { ^ F }
+        = j + j 1
+    }
+    ^ T
+}
+
+// Run a recorded plan: launch by launch, and across a split segment by
+// segment with each boundary's copy between them — gk_dbuf_copy, peer to
+// peer: ordered after everything the earlier device was given and before
+// anything the next one is, so the boundary costs no host sync.
+@ __lm_run_cut GpuKit kit ( Vec GkLaunch ) l ( Vec i ) cut ( Vec GkBuf ) cdst ( Vec GkBuf ) csrc → b {
+    : i nc ( vec_len [i] cut )
+    ? == nc 0 { ^ ( lk_run l ) } {}
+    : ~ i j 0
+    : ~ i s 0
+    ~ < s nc {
+        : i c ( vec_at [i] cut s )
+        ? ( __lm_run_range l j c ) {} { ^ F }
+        = j c
+        ? ( gk_dbuf_copy kit ( vec_at [GkBuf] cdst s ) ( vec_at [GkBuf] csrc s ) ) {} { ^ F }
+        = s + s 1
+    }
+    ^ ( __lm_run_range l j ( vec_len [GkLaunch] l ) )
+}
+
+// The recording's device changes, forgotten (a new recording starts at the
+// current device).
+@ __lm_cut_reset inout LlmImpl m → v {
+    ( vec_clear [i] . m pl_cut )
+    ( vec_clear [i] . m pl_cdev )
+    ( vec_clear [GkBuf] . m pl_cdst )
+    ( vec_clear [GkBuf] . m pl_csrc )
+    = . m pl_dev0 . m cur_dev
+}
+
 @ __lm_flush inout LlmImpl m inout ( Vec GkLaunch ) p inout b keep → v {
     = . m x8_ptr 0
     = . m g8_ptr 0
-    : b _r ( lk_run p )
+    // (a launch or a split's boundary copy that failed fails the evaluation)
+    ? ( __lm_run_cut . m kit p . m pl_cut . m pl_cdst . m pl_csrc ) {} { ( __lm_fail `nurllama: the device failed in an evaluation (a launch, or the copy between a split's devices)` ) }
     ( vec_clear [GkLaunch] p )
+    ( __lm_cut_reset m )
     = keep F
 }
 
@@ -3591,9 +5312,9 @@ $ `stdlib/core/slice.nu`
         = ok & ok ( lk_rmsnorm kit . m qd ( vec_at [GkBuf] . m q_norm L ) . m qn2d hd . m eps * nh count p )
         = ok & ok ( lk_rmsnorm kit . m kd ( vec_at [GkBuf] . m k_norm L ) . m kn2d hd . m eps * nkv count p )
         ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
-        = ok & ok ( lk_rope kit . m qn2d nh hd 0 . m rope_dim pos0 . m rope_base . m rope_style count p )
+        = ok & ok ( __lm_rope_m m kit . m qn2d nh hd count pos0 p )
         ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
-        = ok & ok ( lk_rope kit . m kn2d nkv hd 0 . m rope_dim pos0 . m rope_base . m rope_style count p )
+        = ok & ok ( __lm_rope_m m kit . m kn2d nkv hd count pos0 p )
         ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
         ( vec_push [i] . m pl_copyw kvdim )
         = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m kcache L ) . m kn2d * pos0 kvdim * count kvdim kvdim p )
@@ -3746,7 +5467,6 @@ $ `stdlib/core/slice.nu`
 @ llm_draft_cut Llm h → i { ^ ( __lm_draft_cut ( llm_n_vocab h ) ) }
 
 @ __lm_mtp_emit inout LlmImpl m inout ( Vec GkLaunch ) p i count i pos0 b cut inout b keep → b {
-    : GpuKit kit . m kit
     : i ne . m n_embd
     : i L . m mtp_L
     ( vec_clear [i] . m pl_rope )
@@ -3755,7 +5475,11 @@ $ `stdlib/core/slice.nu`
     ( vec_clear [i] . m pl_attn )
     ( vec_clear [i] . m pl_npos )
     ( vec_clear [i] . m pl_sin )
-    : ~ b ok ( lk_rmsnorm_s kit . m xd ne . m mtp_enorm . m mtp_hcat * 2 ne ne . m eps count p )
+    ( __lm_cut_reset m )
+    // (split: the block is the output device's; the token rows go there)
+    : b sok ( __lm_seg_enter m p . m out_dev count )
+    : GpuKit kit . m kit
+    : ~ b ok & sok ( lk_rmsnorm_s kit . m xd ne . m mtp_enorm . m mtp_hcat * 2 ne ne . m eps count p )
     = ok & ok ( lk_rmsnorm_s kit . m mtp_hin ne . m mtp_hnorm ( gk_buf_view . m mtp_hcat ne * - * 2 count 1 ne ) * 2 ne ne . m eps count p )
     = ok & ok ( __lm_mv m . m mtp_eh 0 . m mtp_hcat 0 . m xd ne * 2 ne count p )
     = ok & ok ( __lm_q35_mix m p L count pos0 0 T F )
@@ -3770,12 +5494,321 @@ $ `stdlib/core/slice.nu`
     : i dv ? cut ( __lm_draft_cut . m n_vocab ) . m n_vocab
     = ok & ok ( __lm_mv m . m w_output 0 . m mtp_hout 0 . m logitsd dv ne 1 p )
     = ok & ok ( lk_argmax_conf kit . m warp . m logitsd . m amid_d . m amprob_d dv 1 p )
+    ( __lm_dev_use m 0 )
     ^ ok
 }
 
-@ __lm_emit inout LlmImpl m inout ( Vec GkLaunch ) p i count i pos0 i kvlen b causal i logits_mode inout b keep → b {
-    ? | == logits_mode 13 == logits_mode 14 { ^ ( __lm_mtp_emit m p count pos0 == logits_mode 14 keep ) } {}
+// qwen4exp's MTP block over `count` rows at MTP positions pos0..: the
+// token rows (embin) are the embeddings of the tokens that follow,
+// mtp_hin the main model's streams (xw a row) —
+//   streams = eh_proj · [enorm(e) | hnorm_s(h_s)] a stream each, then the
+//   block as a QSA layer (stream mixers, attention with its indexer and
+//   own KV cache, MoE); the last row's streams → mtp_hout (the next
+//   draft's h), and through the block's output mixer the output
+//   projection and argmax (mode 13 downloads it).
+@ __lm_q4_mtp_emit inout LlmImpl m inout ( Vec GkLaunch ) p i count i pos0 b cut inout b keep → b {
+    : i ne . m n_embd
+    : i hc . m hc
+    : i hw . m xw
+    : i L . m mtp_L
+    ( vec_clear [i] . m pl_rope )
+    ( vec_clear [i] . m pl_copy )
+    ( vec_clear [i] . m pl_copyw )
+    ( vec_clear [i] . m pl_attn )
+    ( vec_clear [i] . m pl_npos )
+    ( vec_clear [i] . m pl_sin )
+    ( __lm_cut_reset m )
+    : b sok ( __lm_seg_enter m p . m out_dev count )
     : GpuKit kit . m kit
+    : GkBuf emb . . m q4s embin
+    : i cw * * hc 2 ne
+    : i cn * count cw
+    : ~ b ok sok
+    : ~ i s 0
+    ~ < s hc {
+        : i co * * s 2 ne
+        = ok & ok ( lk_rmsnorm_s kit emb ne . m mtp_enorm ( gk_buf_view . m mtp_hcat co - cn co ) cw ne . m eps count p )
+        = ok & ok ( lk_rmsnorm_s kit ( gk_buf_view . m mtp_hin * s ne - * count hw * s ne ) hw ( gk_buf_view . m mtp_hnorm * s ne ne ) ( gk_buf_view . m mtp_hcat + co ne - cn + co ne ) cw ne . m eps count p )
+        = s + s 1
+    }
+    = ok & ok ( __lm_mv m . m mtp_eh 0 . m mtp_hcat 0 . m xd ne * 2 ne * count hc p )
+    = ok & ok ( __lm_q4_block m p L count pos0 0 T keep )
+    = ok & ok ( lk_copyat kit . m mtp_hout ( gk_buf_view . m xd * - count 1 hw hw ) 0 hw p )
+    = ok & ok ( __lm_hc_mix m p . m mtp_hcn . m mtp_hcd . m mtp_hcu F count )
+    // (cut: the head over the first __lm_draft_cut token ids only)
+    : i dv ? cut ( __lm_draft_cut . m n_vocab ) . m n_vocab
+    = ok & ok ( __lm_mv m . m w_output 0 . m xnd * - count 1 ne . m logitsd dv ne 1 p )
+    = ok & ok ( lk_argmax_conf kit . m warp . m logitsd . m amid_d . m amprob_d dv 1 p )
+    ( __lm_dev_use m 0 )
+    ^ ok
+}
+
+// ── qwen4exp: a layer's launches ─────────────────────────────────────
+
+// A hyper-connection mixer over the streams in xd: the block's input into
+// xnd, and (inj) the streams' injection weights into hcinj.
+@ __lm_hc_mix inout LlmImpl m inout ( Vec GkLaunch ) p GkBuf wn LmW wdi LmW wup b inj i count → b {
+    : GpuKit kit . m kit
+    : i ne . m n_embd
+    : i hc . m hc
+    : i lr . m hc_lr
+    : i hw . m xw
+    : i ni ? inj hc 0
+    : LmQ4S q . m q4s
+    : ~ b ok ( lk_rmsnorm_g kit . m xd wn . q hcn ne hc . m eps * count hc p )
+    = ok & ok ( __lm_mv m wdi 0 . q hcn 0 . q hcli + lr ni hw count p )
+    = ok & ok ( lk_hc_act kit . q hcli . q hclo . q hcinj lr ni hc count p )
+    = ok & ok ( __lm_mv m wup 0 . q hclo 0 . q hcg hw lr count p )
+    ^ & ok ( lk_hc_pre kit . q hcn . q hcg . m xnd ne hc count p )
+}
+
+// PLE: the gathered n-gram rows (ple_emb, uploaded for this call) gate a
+// value into every stream, and the dilated conv adds its local context.
+@ __lm_q4_ple inout LlmImpl m inout ( Vec GkLaunch ) p i count → b {
+    : GpuKit kit . m kit
+    : i ne . m n_embd
+    : i hc . m hc
+    : i hw . m xw
+    : i pw * * - . m ple_ng 1 . m ple_hpg . m ple_hd
+    : LmQ4S q . m q4s
+    : ~ b ok ( __lm_mv m . m ple_key 0 . m ple_emb 0 . q pkd hw pw count p )
+    = ok & ok ( __lm_mv m . m ple_val 0 . m ple_emb 0 . q pvd ne pw count p )
+    = ok & ok ( lk_rmsnorm_g kit . q pkd . m ple_nk . q pkn ne hc . m eps * count hc p )
+    = ok & ok ( lk_rmsnorm_g kit . m xd . m ple_nq . q pqn ne hc . m eps * count hc p )
+    = ok & ok ( lk_ple_gate kit . q pkn . q pqn . q pvd . q pgv ne hc count p )
+    = ok & ok ( lk_rmsnorm_g kit . q pgv . m ple_nc . q pgn ne hc . m eps * count hc p )
+    // (a verification keeps the history after each of its positions, as
+    // the DeltaNet layers keep their states, and a pending rollback
+    // starts from one: spec_keep, spec_sin)
+    : i kp ? . m spec_keep 1 0
+    ? <= count + LM_MTP_MAX 1 { ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) ) } {}
+    = ok & ok ( lk_ple_conv kit . q pgn . q pgv . m ple_cw . m ple_st . m xd hw . m ple_ck . m ple_ng count . m ple_slots kp . m spec_sin p )
+    ^ ok
+}
+
+// A QSA layer's token mixer over xnd, into tmpd: the gated attention of a
+// qwen35 full layer, attending — once a position is past its budget — only
+// the keys the indexer picks (q4sp: this evaluation's plan has such a
+// position). The indexer keeps every position's raw key and every complete
+// block's pooled key whatever the regime, so a later position can pick.
+// M-RoPE's section k (0 without sections).
+@ __lm_sec LlmImpl m i k → i { ^ ?? ( vec_get [i] . m msec k ) { T v → v F → 0 } }
+
+// The rotary turn of a qwen35 / qwen4exp attention's heads: by every row's
+// three positions (rtab) when the model has M-RoPE's sections, by the row
+// index otherwise.
+@ __lm_rope_m inout LlmImpl m GpuKit kit GkBuf x i nh i hd i count i pos0 inout ( Vec GkLaunch ) p → b {
+    ? ( gk_buf_ok . m rtab ) {
+        ^ ( lk_rope_mt kit x nh hd . m rope_dim pos0 . m rope_base . m rtab ( __lm_sec m 0 ) ( __lm_sec m 1 ) ( __lm_sec m 2 ) count p )
+    } {}
+    ^ ( lk_rope kit x nh hd 0 . m rope_dim pos0 . m rope_base . m rope_style count p )
+}
+
+@ __lm_q4_attn inout LlmImpl m inout ( Vec GkLaunch ) p i L i count i pos0 i kvlen b causal → b {
+    : GpuKit kit . m kit
+    : i ne . m n_embd
+    : i hd . m head_dim
+    : i nh . m n_head
+    : i nkv . m n_kv
+    : i kvdim * nkv hd
+    : i qd_ . m q_dim
+    : ~ b ok ( __lm_mv m ( vec_at [LmW] . m wq L ) 0 . m xnd 0 . m qgd * 2 qd_ ne count p )
+    = ok & ok ( __lm_mv m ( vec_at [LmW] . m wk L ) 0 . m xnd 0 . m kd kvdim ne count p )
+    = ok & ok ( __lm_mv m ( vec_at [LmW] . m wv L ) 0 . m xnd 0 . m vd kvdim ne count p )
+    = ok & ok ( lk_qgate_split kit . m qgd . m qd . m gated nh hd count p )
+    = ok & ok ( lk_rmsnorm kit . m qd ( vec_at [GkBuf] . m q_norm L ) . m qn2d hd . m eps * nh count p )
+    = ok & ok ( lk_rmsnorm kit . m kd ( vec_at [GkBuf] . m k_norm L ) . m kn2d hd . m eps * nkv count p )
+    ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
+    = ok & ok ( __lm_rope_m m kit . m qn2d nh hd count pos0 p )
+    ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
+    = ok & ok ( __lm_rope_m m kit . m kn2d nkv hd count pos0 p )
+    ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
+    ( vec_push [i] . m pl_copyw kvdim )
+    = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m kcache L ) . m kn2d * pos0 kvdim * count kvdim kvdim p )
+    ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
+    ( vec_push [i] . m pl_copyw kvdim )
+    = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m vcache L ) . m vd * pos0 kvdim * count kvdim kvdim p )
+    : b qsa ( __lm_w_ok ( vec_at [LmW] . m qidx_q L ) )
+    : i dhi . m idx_hd
+    : i nhi . m idx_nh
+    : i kp . m qkp
+    ? qsa {
+        // the indexer's keys: raw into the cache, then the blocks this
+        // batch completes pooled
+        = ok & ok ( __lm_mv m ( vec_at [LmW] . m qidx_k L ) 0 . m xnd 0 . m ikd dhi ne count p )
+        ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
+        ( vec_push [i] . m pl_copyw dhi )
+        = ok & ok ( lk_copyat_pos kit ( vec_at [GkBuf] . m qraw L ) . m ikd * pos0 dhi dhi * count dhi p )
+        ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
+        = ok & ok ( lk_qsa_pool kit ( vec_at [GkBuf] . m qraw L ) ( vec_at [GkBuf] . m qidx_kn L ) ( vec_at [GkBuf] . m qpool L )
+        dhi kp . m rope_dim . m rope_base . m eps pos0 . m rtab ( __lm_sec m 0 ) ( __lm_sec m 1 ) ( __lm_sec m 2 ) count p )
+    } {}
+    ? & qsa . m q4sp {
+        // past the budget: the indexer's queries score the pooled blocks,
+        // and each position's keys are its best blocks and its tail
+        : LmQ4S q . m q4s
+        : i topkb / . m idx_topk kp
+        : i maxblk + / . m n_ctx kp 1
+        : i lmax + . m idx_topk kp
+        = ok & ok ( __lm_mv m ( vec_at [LmW] . m qidx_q L ) 0 . m xnd 0 . m iqd * nhi dhi ne count p )
+        = ok & ok ( lk_rmsnorm kit . m iqd ( vec_at [GkBuf] . m qidx_qn L ) . q iqn dhi . m eps * nhi count p )
+        ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
+        = ok & ok ( __lm_rope_m m kit . q iqn nhi dhi count pos0 p )
+        ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
+        = ok & ok ( lk_qsa_score kit . q iqn ( vec_at [GkBuf] . m qpool L ) . q qisc nhi dhi kp topkb pos0 count maxblk p )
+        ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
+        = ok & ok ( lk_qsa_select kit . q qisc . q qscr . q qidx . m seld ? . m kv16 0 1 kp topkb lmax pos0 count maxblk . m n_ctx p )
+        ( vec_push [i] . m pl_attn ( vec_len [GkLaunch] p ) )
+        ? . m kv16 {
+            = ok & ok ( lk_fattn_sel kit . m kvt . m qn2d ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) . m aod . m fpart nh nkv hd + pos0 1 count . m attn_scale . q qidx lmax p )
+        } {
+            = ok & ok ( lk_attn kit . m warp . m qn2d ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) . m aod . m scored . m seld 1 nh nkv hd + pos0 1 count . m n_ctx . m attn_scale 0 1 p )
+        }
+    } {
+        ( vec_push [i] . m pl_attn ( vec_len [GkLaunch] p ) )
+        = ok & ok ( __lm_attend m . m qn2d ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) nh nkv hd ? causal + pos0 1 kvlen count 0 ? causal 1 0 p )
+    }
+    = ok & ok ( lk_sigmul kit . m aod . m gated * qd_ count p )
+    ^ & ok ( __lm_mv m ( vec_at [LmW] . m wo L ) 0 . m aod 0 . m tmpd ne qd_ count p )
+}
+
+// A Gated DeltaNet layer's token mixer over xnd, into tmpd (qwen35's, with
+// the sigmoid output gate).
+@ __lm_q4_gdn inout LlmImpl m inout ( Vec GkLaunch ) p i L i count → b {
+    : GpuKit kit . m kit
+    : i ne . m n_embd
+    : i nk . m ssm_nk
+    : i nv . m ssm_nv
+    : i dk . m ssm_dk
+    : i dv . m ssm_dv
+    : i vd_ * nv dv
+    : i cdim + * * 2 nk dk vd_
+    : ~ b ok ( __lm_mv m ( vec_at [LmW] . m ssm_qkv L ) 0 . m xnd 0 . m qkvd cdim ne count p )
+    = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_z L ) 0 . m xnd 0 . m zd vd_ ne count p )
+    ? ( __lm_mv2_ok m ( vec_at [LmW] . m ssm_beta L ) ( vec_at [LmW] . m ssm_alpha L ) nv ne count ) {
+        = ok & ok ( __lm_mv2 m ( vec_at [LmW] . m ssm_beta L ) ( vec_at [LmW] . m ssm_alpha L ) . m xnd . m betad . m alphad nv ne count p )
+    } {
+        = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_beta L ) 0 . m xnd 0 . m betad nv ne count p )
+        = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_alpha L ) 0 . m xnd 0 . m alphad nv ne count p )
+    }
+    : i kp ? . m spec_keep 1 0
+    : b sinp <= count + LM_MTP_MAX 1
+    ? sinp { ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) ) } {}
+    = ok & ok ( lk_ssm_conv kit . m qkvd ( vec_at [GkBuf] . m ssm_conv L ) ( vec_at [GkBuf] . m conv_state L ) . m convd cdim . m ssm_kconv count ( vec_at [GkBuf] . m conv_slots L ) kp . m spec_sin p )
+    : b dprep & & & & & . m warp == dk 128 ( gk_buf_ok . m dnsc ) >= count 16 == kp 0 <= / nv nk 32
+    ? dprep { = ok & ok ( lk_deltanet_prep kit . m convd . m betad . m alphad ( vec_at [GkBuf] . m ssm_dt L ) ( vec_at [GkBuf] . m ssm_a L ) . m dnsc nk nv dk dv count p ) } {}
+    ? sinp { ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) ) } {}
+    = ok & ok ( lk_deltanet kit . m convd . m betad . m alphad ( vec_at [GkBuf] . m ssm_dt L ) ( vec_at [GkBuf] . m ssm_a L )
+    ( vec_at [GkBuf] . m rec_state L ) . m dnd nk nv dk dv count ( vec_at [GkBuf] . m rec_slots L ) kp . m spec_sin ? dprep . m dnsc ( gk_buf_none GK_F32 ) p )
+    = ok & ok ( lk_gnorm_sig kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv . m eps * count nv p )
+    ^ & ok ( __lm_mv m ( vec_at [LmW] . m ssm_out L ) 0 . m dnn 0 . m tmpd ne vd_ count p )
+}
+
+// The MoE block over xnd, into tmpd: the shared expert through its sigmoid
+// gate, and the routed experts' weighted outputs added onto it.
+@ __lm_q4_moe inout LlmImpl m inout ( Vec GkLaunch ) p i L i count inout b keep → b {
+    : GpuKit kit . m kit
+    : i ne . m n_embd
+    : i shf . m shexp_ff
+    : LmQ4S q . m q4s
+    : ~ b ok ( __lm_mv m ( vec_at [LmW] . m gate_shexp L ) 0 . m xnd 0 . m gd shf ne count p )
+    = ok & ok ( __lm_mv m ( vec_at [LmW] . m up_shexp L ) 0 . m xnd 0 . m ud shf ne count p )
+    = ok & ok ( lk_silumul kit . m gd . m ud * shf count p )
+    = ok & ok ( __lm_mv m ( vec_at [LmW] . m down_shexp L ) 0 . m gd 0 . m tmpd ne shf count p )
+    = ok & ok ( __lm_mv m ( vec_at [LmW] . m shexp_gi L ) 0 . m xnd 0 . q sgd 1 ne count p )
+    = ok & ok ( lk_rowsig kit . m tmpd . q sgd ne count p )
+    = ok & ok ( __lm_mv m ( vec_at [LmW] . m gate_inp L ) 0 . m xnd 0 . m rlogitsd . m n_expert ne count p )
+    : LmW wg ( vec_at [LmW] . m gate_exps L )
+    : LmW wu ( vec_at [LmW] . m up_exps L )
+    : LmW wdn ( vec_at [LmW] . m down_exps L )
+    : i K . m n_expert_used
+    : i rst . m xp_rstride
+    // (streamed: through the expert cache — the main layers'; the MTP
+    // block's experts are whole, __lm_q4_mtp_load)
+    ? & . . m xc on < L . m n_layer { ^ & ok ( __lm_moe_cached m p L count ( mem_dup . m tmpd ) keep ) } {}
+    ? & ( lk_experts_supported kit . . wg w gt ) & ( lk_experts_supported kit . . wu w gt ) ( lk_experts_supported kit . . wdn w gt ) {
+        : i nasn * count K
+        = ok & ok ( __lm_route_dev m L count p )
+        // a prefill chunk (CUDA): the assignments gathered by expert, each
+        // expert's rows one GEMM over its positions
+        ? & & >= count ( lk_gemm_min ) ( gk_buf_ok . q xperm ) ( lk_moe_sort_ok nasn . m n_expert ) {
+            : i ne_ . m n_expert
+            = ok & ok ( lk_moe_sort kit . m moe_expid . q xperm . q xseg . q xtoff nasn ne_ ( lk_gemm_experts_tn kit ) p )
+            : b gg ( lk_gemm_experts kit . wg w . wg off . m xnd ne . m moe_gate . m moe_ff . q xperm . q xseg . q xtoff . m moe_ff rst ne K nasn ne_ p )
+            ? gg {
+                // (each projection's own type: one the grouped GEMM does not
+                // read goes through the batched matvec, as the down one may —
+                // both write the rows in assignment order)
+                : b gu ( lk_gemm_experts kit . wu w . wu off . m xnd ne . m moe_up . m moe_ff . q xperm . q xseg . q xtoff . m moe_ff rst ne K nasn ne_ p )
+                ? gu {} { = ok & ok ( lk_matvec_experts_r kit . wu w . wu off . m xnd ne . m moe_up . m moe_ff . m moe_expid . m moe_ff rst ne K nasn p ) }
+                = ok & ok ( __lm_xp_act m . m moe_gate . m moe_up * nasn . m moe_ff p )
+                : b gd ( lk_gemm_experts kit . wdn w . wdn off . m moe_gate . m moe_ff . m moe_downb ne . q xperm . q xseg . q xtoff ne ne . m moe_ff 1 nasn ne_ p )
+                ? gd {} { = ok & ok ( lk_matvec_experts kit . wdn w . m moe_gate . m moe_ff . m moe_downb ne . m moe_expid ne . m moe_ff 1 nasn p ) }
+                ^ & ok ( lk_moe_scatter kit . m moe_downb . m moe_wts . m tmpd K ne count p )
+            } {}
+        } {}
+        = ok & ok ( lk_matvec_experts_r kit . wg w . wg off . m xnd ne . m moe_gate . m moe_ff . m moe_expid . m moe_ff rst ne K nasn p )
+        = ok & ok ( lk_matvec_experts_r kit . wu w . wu off . m xnd ne . m moe_up . m moe_ff . m moe_expid . m moe_ff rst ne K nasn p )
+        = ok & ok ( __lm_xp_act m . m moe_gate . m moe_up * nasn . m moe_ff p )
+        = ok & ok ( lk_matvec_experts kit . wdn w . m moe_gate . m moe_ff . m moe_downb ne . m moe_expid ne . m moe_ff 1 nasn p )
+        ^ & ok ( lk_moe_scatter kit . m moe_downb . m moe_wts . m tmpd K ne count p )
+    } {}
+    // (a weight type without the batched expert kernel: routed on the host,
+    // one matvec a (position, expert))
+    ( __lm_flush m p keep )
+    // (no routing from router logits that did not come down: stale ones
+    // would pick the experts)
+    ? ( gk_dbuf_download_host kit . m rlogitsd . m router_host ) {} { ^ F }
+    : i stride_g * rst ( __lm_row_bytes . . wg w gt ne )
+    : i stride_u * rst ( __lm_row_bytes . . wu w gt ne )
+    : i stride_d * ne ( __lm_row_bytes . . wdn w gt . m moe_ff )
+    : ~ i b2 0
+    ~ < b2 count {
+        : ( Vec i ) sel ( vec_new [i] )
+        : ( Vec f ) wts ( vec_new [f] )
+        ( __lm_moe_route m L b2 sel wts )
+        : ~ i j 0
+        ~ < j ( vec_len [i] sel ) {
+            : i e2 ( vec_at [i] sel j )
+            : f w ( vec_at [f] wts j )
+            = ok & ok ( __lm_mv m wg * e2 stride_g . m xnd * b2 ne . m gd . m moe_ff ne 1 p )
+            = ok & ok ( __lm_mv m wu * e2 stride_u . m xnd * b2 ne . m ud . m moe_ff ne 1 p )
+            = ok & ok ( __lm_xp_act m . m gd . m ud . m moe_ff p )
+            = ok & ok ( __lm_mv m wdn * e2 stride_d . m gd 0 . m moe_outd ne . m moe_ff 1 p )
+            = ok & ok ( lk_axpy kit . m tmpd * b2 ne . m moe_outd 0 w ne p )
+            = j + j 1
+        }
+        = b2 + b2 1
+    }
+    ^ ok
+}
+
+// A qwen4exp layer: PLE (on its layer), the token mixer and the MoE block,
+// each between its stream mixer and the injection back into the streams.
+@ __lm_q4_block inout LlmImpl m inout ( Vec GkLaunch ) p i L i count i pos0 i kvlen b causal inout b keep → b {
+    : GpuKit kit . m kit
+    : i ne . m n_embd
+    : i hc . m hc
+    : ~ b ok T
+    ? == L . m ple_L { = ok & ok ( __lm_q4_ple m p count ) } {}
+    = ok & ok ( __lm_hc_mix m p ( vec_at [GkBuf] . m hca_norm L ) ( vec_at [LmW] . m hca_di L ) ( vec_at [LmW] . m hca_up L ) T count )
+    ? | == 0 % + L 1 . m full_every == L . m mtp_L {
+        = ok & ok ( __lm_q4_attn m p L count pos0 kvlen causal )
+    } { = ok & ok ( __lm_q4_gdn m p L count ) }
+    = ok & ok ( lk_hc_post kit . m xd . m tmpd . . m q4s hcinj ne hc count p )
+    = ok & ok ( __lm_hc_mix m p ( vec_at [GkBuf] . m hcf_norm L ) ( vec_at [LmW] . m hcf_di L ) ( vec_at [LmW] . m hcf_up L ) T count )
+    = ok & ok ( __lm_q4_moe m p L count keep )
+    ^ & ok ( lk_hc_post kit . m xd . m tmpd . . m q4s hcinj ne hc count p )
+}
+
+@ __lm_emit inout LlmImpl m inout ( Vec GkLaunch ) p i count i pos0 i kvlen b causal i logits_mode inout b keep → b {
+    ? | == logits_mode 13 == logits_mode 14 {
+        ? . m q4 { ^ ( __lm_q4_mtp_emit m p count pos0 == logits_mode 14 keep ) } {}
+        ^ ( __lm_mtp_emit m p count pos0 == logits_mode 14 keep )
+    } {}
+    ( __lm_cut_reset m )
+    // (split: the current device's kit — reassigned as the layers move on)
+    : ~ GpuKit kit . m kit
     : b wp . m warp
     : i ne . m n_embd
     : i hd . m head_dim
@@ -3794,9 +5827,19 @@ $ `stdlib/core/slice.nu`
 
     // gemma scales the embedding row by sqrt(n_embd) before the first block.
     ? != . m embd_scale 1.0 { = ok & ok ( lk_scale kit . m xd . m embd_scale * ne count p ) } {}
+    // qwen4exp: the streams start as hc copies of the token rows
+    ? . m q4 { = ok & ok ( lk_hc_init kit . . m q4s embin . m xd ne . m hc count p ) } {}
 
     : ~ i L 0
     ~ & ok < L . m n_layer {
+        // (a layer on another device: the residual follows it there)
+        = ok & ok ( __lm_seg_enter m p ( __lm_ldev m L ) count )
+        = kit . m kit
+        ? . m q4 {
+            = ok & ok ( __lm_q4_block m p L count pos0 kvlen causal keep )
+            = L + L 1
+            continue
+        } {}
         // The layer's attention shape (the loader's l_* columns): its head
         // width and KV heads, rotary span, base and factors, and window — 0
         // where it attends every earlier position (llama, qwen2, gemma's
@@ -3928,7 +5971,7 @@ $ `stdlib/core/slice.nu`
             : i rst . m xp_rstride
             ? . . m xc on {
                 // streamed: through the expert cache
-                = ok & ok ( __lm_moe_cached m p L count g4 keep )
+                = ok & ok ( __lm_moe_cached m p L count ( mem_dup ? g4 . m moe_y . m xd ) keep )
             } ? & ( lk_experts_supported kit . . wg w gt ) & ( lk_experts_supported kit . . wu w gt ) ( lk_experts_supported kit . . wdn w gt ) {
                 // ── fully on-device path ──────────────────────────────
                 // The router runs on the GPU (one thread per position,
@@ -3949,12 +5992,13 @@ $ `stdlib/core/slice.nu`
                 // ── fallback: host routing + per-(position, expert)
                 // launches (any weight type without a batched kernel) ──
                 ( __lm_flush m p keep )
-                : b _d1 ( gk_dbuf_download_host kit . m rlogitsd . m router_host )
+                // (no routing from router logits that did not come down)
+                = ok & ok ( gk_dbuf_download_host kit . m rlogitsd . m router_host )
                 : i stride_g * rst ( __lm_row_bytes . . wg w gt ne )
                 : i stride_u * rst ( __lm_row_bytes . . wu w gt ne )
                 : i stride_d * ne ( __lm_row_bytes . . wdn w gt . m moe_ff )
                 : ~ i b2 0
-                ~ < b2 count {
+                ~ & ok < b2 count {
                     : ( Vec i ) sel ( vec_new [i] )
                     : ( Vec f ) wts ( vec_new [f] )
                     ( __lm_moe_route m L b2 sel wts )
@@ -4013,13 +6057,24 @@ $ `stdlib/core/slice.nu`
     }
 
     = ok & ok ( __lm_res_flush m p count )
-    // the MTP block's input: every row's output-normed hidden state
-    ? >= . m mtp_L 0 { = ok & ok ( lk_rmsnorm kit . m xd . m out_norm . m hn ne . m eps count p ) } {}
+    // (split: the residual back to the output's device)
+    = ok & ok ( __lm_seg_enter m p . m out_dev count )
+    = kit . m kit
+    // the MTP block's input: every row's output-normed hidden state —
+    // qwen4exp's, its hc streams before the output mixer
+    ? >= . m mtp_L 0 {
+        ? . m q4 { = ok & ok ( lk_copyat kit . m hn ( gk_buf_view . m xd 0 * count . m xw ) 0 * count . m xw p ) } {
+            = ok & ok ( lk_rmsnorm kit . m xd . m out_norm . m hn ne . m eps count p )
+        }
+    } {}
     // logits: 0 = none (a prefill block), 1 = last position only
     // (autoregressive decode), 2 = every position (diffusion denoise),
     // 3 = greedy argmax + confidence for every position, on the device
     ? > logits_mode 0 {
-        = ok & ok ( __lm_norm m . m xd . m out_norm . m xnd ne count p )
+        // (qwen4exp: the output mixer is the output norm)
+        ? . m q4 { = ok & ok ( __lm_hc_mix m p . m hco_norm . m hco_down . m hco_up F count ) } {
+            = ok & ok ( __lm_norm m . m xd . m out_norm . m xnd ne count p )
+        }
         ? == logits_mode 1 {
             = ok & ok ( __lm_mv m . m w_output 0 . m xnd * - count 1 ne . m logitsd . m n_vocab ne 1 p )
         } {
@@ -4033,11 +6088,162 @@ $ `stdlib/core/slice.nu`
             = ok & ok ( lk_argmax_conf kit wp . m logitsd . m amid_d . m amprob_d . m n_vocab count p )
         } {}
     } {}
+    // (between evaluations the fields hold the home device's set)
+    ( __lm_dev_use m 0 )
     ^ ok
 }
 
 @ __lm_graph_on → b {
     ?? ( env_get `NURLLAMA_GRAPH` ) { T v → { ^ ! ( string_eq_raw v `0` ) } F → { ^ T } }
+}
+
+// Where an evaluation's token rows go: xd, or qwen4exp's embin (its xd
+// holds the hc streams they become).
+@ __lm_embt LlmImpl m → GkBuf {
+    ? . m q4 { ^ ( gk_buf_view . . m q4s embin 0 ( gk_buf_len . . m q4s embin ) ) } {}
+    ^ ( gk_buf_view . m xd 0 ( gk_buf_len . m xd ) )
+}
+
+// qwen4exp's PLE rows for ids[first .. first + count) at pos0 …, into
+// ple_emb: per token, the n-gram hash of it and its ple_ng − 1 predecessors
+// (the sequence's tokens so far, seq_tok — a missing one, an EOS and
+// everything before an EOS read as EOS; the token's own EOS cuts nothing)
+// picks ple_hpg rows of the host table a gram size, each head its range:
+//   mixed_n = t₀·m₀ ⊕ t₁·m₁ ⊕ … ⊕ t_{n−1}·m_{n−1},  row = mixed_n % vs[h] + off[h]
+// (every product is below 2⁶³: the converter's multipliers are bounded by
+// 2⁶³ / vocab). The rows dequantise on the host, the gathered rows go up
+// in one copy. F when the device would not take them.
+@ __lm_ple_rows inout LlmImpl m ( Vec i ) ids i first i count i pos0 → b {
+    ? < . m ple_L 0 { ^ T } {}
+    // the sequence so far: from 0 it starts again; a step back (a rejected
+    // draft) drops what follows it
+    ? == pos0 0 { ( vec_clear [i] . m seq_tok ) } {}
+    ? < pos0 ( vec_len [i] . m seq_tok ) { ( vec_truncate [i] . m seq_tok pos0 ) } {}
+    ? != pos0 ( vec_len [i] . m seq_tok ) { ^ F } {}
+    : ~ i t 0
+    ~ < t count { ( vec_push [i] . m seq_tok ( _lm_geti ids + first t ) ) = t + t 1 }
+    : i ng . m ple_ng
+    : i hpg . m ple_hpg
+    : i nph * - ng 1 hpg
+    : i hd . m ple_hd
+    : i eos . m ple_eos
+    : i rb * hd 4
+    : ~ ( Vec u ) rows ( vec_with_cap [u] * * count nph rb )
+    : ~ ( Vec i ) ctx ( vec_zeroed [i] ng )
+    = t 0
+    ~ < t count {
+        : i pos + pos0 t
+        ( vec_set [i] ctx 0 ( vec_at [i] . m seq_tok pos ) )
+        : ~ b cut F
+        : ~ i s 1
+        ~ < s ng {
+            : i pp - pos s
+            : i tk ? | cut < pp 0 -1 ( vec_at [i] . m seq_tok pp )
+            = cut | | cut < tk 0 == tk eos
+            ( vec_set [i] ctx s ? cut eos tk )
+            = s + s 1
+        }
+        : ~ i n 2
+        ~ <= n ng {
+            : ~ i mixed * ( vec_at [i] ctx 0 ) ( vec_at [i] . m ple_mul 0 )
+            : ~ i j 1
+            ~ < j n { = mixed ^^ mixed * ( vec_at [i] ctx j ) ( vec_at [i] . m ple_mul j ) = j + j 1 }
+            : ~ i g 0
+            ~ < g hpg {
+                : i h + * - n 2 hpg g
+                : i row + % mixed ( vec_at [i] . m ple_vs h ) ( vec_at [i] . m ple_off h )
+                : i at ( vec_len [u] rows )
+                ?? ( gguf_dequant_range . m gg . m ple_tab * row hd hd ) {
+                    T r → { ( vec_extend [u] rows r ) }
+                    F _e → {}
+                }
+                ? == ( vec_len [u] rows ) at { : b _z ( vec_resize_zeroed [u] rows + at rb ) } {}
+                = g + g 1
+            }
+            = n + n 1
+        }
+        = t + t 1
+    }
+    ^ ( gk_dbuf_upload_bytes . m kit ( gk_buf_view . m ple_emb 0 * * count nph hd ) ( slice_from_vec [u] rows ) )
+}
+
+// The image rows of cache rows pos0 … pos0 + count − 1 over their tokens'
+// embeddings (the rows __lm_embt holds for this call). `sync`: the
+// embeddings were dequantised by a kernel still in flight.
+@ __lm_media_rows inout LlmImpl m i pos0 i count b sync → b {
+    : i ns / ( vec_len [i] . m msp ) 4
+    : i ne . m n_embd
+    : ~ i roff 0
+    : ~ b ok T
+    : ~ b synced ! sync
+    : ~ i k 0
+    ~ < k ns {
+        : i st ( vec_at [i] . m msp * k 4 )
+        : i nt ( vec_at [i] . m msp + * k 4 1 )
+        : i lo ? > st pos0 st pos0
+        : i hi ? < + st nt + pos0 count + st nt + pos0 count
+        ? < lo hi {
+            ? synced {} { : b _s ( gk_sync . m kit ) = synced T }
+            : ( Slice u ) src ( slice_window [u] ( slice_from_vec [u] . m mrows ) * * + roff - lo st ne 4 * * - hi lo ne 4 )
+            = ok & ok ( gk_dbuf_upload_bytes . m kit ( gk_buf_view ( __lm_embt m ) * - lo pos0 ne * - hi lo ne ) src )
+        } {}
+        = roff + roff nt
+        = k + k 1
+    }
+    ^ ok
+}
+
+// Cache rows pos0 … pos0 + count − 1's three rotary positions into rtab, on
+// every device. A text row's are its index plus the shift of the images
+// before it (each moves the positions on by its larger side, not by its
+// token count); an image token's are its image's first position, plus its
+// row and its column for the second and third.
+@ __lm_rtab_put inout LlmImpl m i pos0 i count → b {
+    : ~ ( Vec u ) by ( vec_with_cap [u] * count 12 )
+    : i ns / ( vec_len [i] . m msp ) 4
+    : ~ i r 0
+    ~ < r count {
+        : i c + pos0 r
+        : ~ i shift 0
+        : ~ i t 0
+        : ~ i hh -1
+        : ~ i ww -1
+        : ~ b done F
+        : ~ i k 0
+        ~ & ! done < k ns {
+            : i st ( vec_at [i] . m msp * k 4 )
+            : i nt ( vec_at [i] . m msp + * k 4 1 )
+            : i nx ( vec_at [i] . m msp + * k 4 2 )
+            : i ny ( vec_at [i] . m msp + * k 4 3 )
+            ? < c st { = done T } {
+                ? < c + st nt {
+                    : i t0 + st shift
+                    : i ii - c st
+                    = t t0
+                    = hh + t0 / ii nx
+                    = ww + t0 % ii nx
+                    = done T
+                } { = shift + shift - ? > nx ny nx ny nt }
+            }
+            = k + k 1
+        }
+        ? < hh 0 { = t + c shift = hh t = ww t } {}
+        ( bytes_push_f32_le by # f32 # f t ) ( bytes_push_f32_le by # f32 # f hh ) ( bytes_push_f32_le by # f32 # f ww )
+        = r + r 1
+    }
+    : ~ b ok T
+    ? ( __lm_split m ) {
+        : ~ i dp 0
+        ~ < dp ( vec_len [LmDev] . m devs ) {
+            // (the current device's set is the live fields, not its entry)
+            : LmDev dd ( vec_at [LmDev] . m devs dp )
+            : b here == dp . m cur_dev
+            : GkBuf rt ? here . m rtab . dd rtab
+            = ok & ok ( gk_dbuf_upload_bytes ? here . m kit . dd kit ( gk_buf_view rt * pos0 3 * count 3 ) ( slice_from_vec [u] by ) )
+            = dp + dp 1
+        }
+    } { = ok ( gk_dbuf_upload_bytes . m kit ( gk_buf_view . m rtab * pos0 3 * count 3 ) ( slice_from_vec [u] by ) ) }
+    ^ ok
 }
 
 @ __lm_eval_core inout LlmImpl m ( Vec i ) ids i first i count i pos0 i kvlen b causal i logits_mode → v {
@@ -4074,11 +6280,19 @@ $ `stdlib/core/slice.nu`
             ~ < zl . m n_layer {
                 : GkBuf cs ( vec_at [GkBuf] . m conv_state zl )
                 : GkBuf rs ( vec_at [GkBuf] . m rec_state zl )
-                ? ( gk_buf_ok cs ) { = zok & zok ( lk_zero . m kit cs ( gk_buf_len cs ) zp ) } {}
-                ? ( gk_buf_ok rs ) { = zok & zok ( lk_zero . m kit rs ( gk_buf_len rs ) zp ) } {}
+                ? ( gk_buf_ok cs ) { = zok & zok ( lk_zero ( __lm_lkit m zl ) cs ( gk_buf_len cs ) zp ) } {}
+                ? ( gk_buf_ok rs ) { = zok & zok ( lk_zero ( __lm_lkit m zl ) rs ( gk_buf_len rs ) zp ) } {}
                 = zl + zl 1
             }
-            : b _z ( lk_run zp )
+            // (and qwen4exp's PLE conv history)
+            ? ( gk_buf_ok . m ple_st ) { = zok & zok ( lk_zero ( __lm_lkit m . m ple_L ) . m ple_st ( gk_buf_len . m ple_st ) zp ) } {}
+            // (states not reset are no position's: the sequence has to
+            // start at 0 again)
+            ? & zok ( lk_run zp ) {} {
+                = . m ssm_pos -1
+                ( __lm_fail `nurllama: the device failed resetting a recurrent model's states for a new sequence` )
+                ^
+            }
         } {
             ? != pos0 . m ssm_pos {
                 ( __lm_fail `nurllama: a qwen35 model's recurrent state cannot go back to an earlier position — evaluate the sequence from position 0 again` )
@@ -4104,7 +6318,7 @@ $ `stdlib/core/slice.nu`
         // (the raw rows out of the mapping, dequantised on the device)
         : i rq . m embq_rb
         : ~ ( Vec u ) raw ( vec_with_cap [u] + * count rq 4 )
-        ?? ( vec_get [GgufTensor] ( gguf_tensors . m gg ) . m embd_idx ) {
+        ?? ( gguf_tensor_at . m gg . m embd_idx ) {
             T et → {
                 : ( Slice u ) tb ( gguf_tensor_bytes . m gg et )
                 : i nrow / ( slice_len [u] tb ) rq
@@ -4122,7 +6336,7 @@ $ `stdlib/core/slice.nu`
         : b ur ( gk_dbuf_upload_bytes . m kit ( gk_buf_view . m embq 0 / ( vec_len [u] raw ) 4 ) ( slice_from_vec [u] raw ) )
         : ~ ( Vec GkLaunch ) ep ( vec_new [GkLaunch] )
         // (a failed upload or dequantise: the host rows below instead)
-        = dev_embd & ur & ( lk_embd_dequant . m kit . m embq . m embq_gt rq ne count . m xd ep ) ( lk_run ep )
+        = dev_embd & ur & ( lk_embd_dequant . m kit . m embq . m embq_gt rq ne count ( __lm_embt m ) ep ) ( lk_run ep )
     } {}
     ? | dev_embd != ( vec_len [i] . m embd_tag ) 0 {} {
         = . m embd_host ( vec_zeroed [u] * LM_EMB_SLOTS rb )
@@ -4161,7 +6375,20 @@ $ `stdlib/core/slice.nu`
         = bi + bi 1
     }
     : ~ b emb_ok T
-    ? dev_embd {} { = emb_ok ( gk_dbuf_upload_bytes . m kit ( gk_buf_view . m xd 0 * count ne ) ( slice_from_vec [u] rows ) ) }
+    ? dev_embd {} { = emb_ok ( gk_dbuf_upload_bytes . m kit ( gk_buf_view ( __lm_embt m ) 0 * count ne ) ( slice_from_vec [u] rows ) ) }
+    // qwen4exp: PLE's n-gram rows for these tokens (the MTP block reads none)
+    ? & & emb_ok . m q4 < logits_mode 13 {
+        ? ( __lm_ple_rows m ids first count pos0 ) {} { = emb_ok F }
+    } {}
+    // images: their rows in place of their tokens' embeddings (the main
+    // model's evaluations — the MTP block drafts from the placeholder's),
+    // and every row's three rotary positions
+    ? & & emb_ok < logits_mode 13 > ( vec_len [i] . m msp ) 0 {
+        ? ( __lm_media_rows m pos0 count dev_embd ) {} { = emb_ok F }
+    } {}
+    ? & emb_ok ( gk_buf_ok . m rtab ) {
+        ? ( __lm_rtab_put m pos0 count ) {} { = emb_ok F }
+    } {}
     // (a device that will not take the embeddings would hand back stale
     // logits as this step's)
     ? emb_ok {} { ( __lm_fail `nurllama: the device would not take the token embeddings` ) }
@@ -4172,46 +6399,90 @@ $ `stdlib/core/slice.nu`
     : i npos0 ? causal + pos0 1 kvlen
     // A few positions (a decode step, a verification, a draft) on a qwen35
     // model on CUDA: the plan reads its position scalars from PRM, so it
-    // replays as one CUDA graph (NURLLAMA_GRAPH=0: launch by launch)
+    // replays as one CUDA graph (NURLLAMA_GRAPH=0: launch by launch) — one
+    // a device across a split
     : b gok & & & & & . m warp . m hybrid ! . m mla . m kv16 <= count + LM_MTP_MAX 1 ( gk_buf_ok . m prm )
     : b gok2 & gok ( __lm_graph_on )
     // (the upload completes before a graph launch reads it:
     // gpu_graph_launch orders itself after the legacy stream's copies)
     : ~ b prm_up T
+    // every device's Gpu (one entry on one device)
+    : ~ ( Vec Gpu ) dgpu ( vec_new [Gpu] )
+    ? ( __lm_split m ) {
+        : ~ i dk 0
+        ~ < dk ( vec_len [LmDev] . m devs ) {
+            ( vec_push [Gpu] dgpu ( gk_gpu . ( vec_at [LmDev] . m devs dk ) kit ) )
+            = dk + dk 1
+        }
+    } { ( vec_push [Gpu] dgpu ( gk_gpu . m kit ) ) }
     ? gok2 {
         : ~ ( Vec u ) pv ( vec_with_cap [u] 32 )
         ( bytes_push_u64_le pv # u64 pos0 ) ( bytes_push_u64_le pv # u64 npos0 ) ( bytes_push_u64_le pv # u64 . m spec_sin ) ( bytes_push_u64_le pv # u64 0 )
-        = prm_up ( gk_dbuf_upload_bytes . m kit . m prm ( slice_from_vec [u] pv ) )
+        ? ( __lm_split m ) {
+            : ~ i dp 0
+            ~ < dp ( vec_len [LmDev] . m devs ) {
+                // (the current device's set is the live fields, not its
+                // entry: that one is saved only when another is made current)
+                : LmDev dd ( vec_at [LmDev] . m devs dp )
+                : b here == dp . m cur_dev
+                = prm_up & prm_up ( gk_dbuf_upload_bytes ? here . m kit . dd kit ? here . m prm . dd prm ( slice_from_vec [u] pv ) )
+                = dp + dp 1
+            }
+        } { = prm_up ( gk_dbuf_upload_bytes . m kit . m prm ( slice_from_vec [u] pv ) ) }
     } {}
+    // (qwen4exp: does a position of this call attend past QSA's budget —
+    // more complete blocks than it may pick? Its plan then selects keys.)
+    // (the MTP block's attention selects as the main layers' do: it has
+    // an indexer of its own)
+    = . m q4sp & & . m q4 > . m qkp 0 > / + pos0 count . m qkp / . m idx_topk . m qkp
     : ~ i pi -1
     : ~ i k 0
     ~ < k ( vec_len [LmPlan] . m plans ) {
         : LmPlan q ( vec_at [LmPlan] . m plans k )
-        ? & & == . q count count == . q causal causal == . q mode logits_mode { = pi k } {}
+        ? & & & == . q count count == . q causal causal == . q mode logits_mode == . q sp . m q4sp { = pi k } {}
         = k + k 1
     }
     : i ssin . m spec_sin
-    : Gpu ggpu ( gk_gpu . m kit )
+    : GpuKit hkit ( GpuKit_share . m kit )
     // (no embeddings on the device: nothing runs — the evaluation fails)
     : ~ b ran emb_ok
     ? ! emb_ok {} ? >= pi 0 {
         = ran ( vec_apply [LmPlan b] . m plans pi F \ inout LmPlan q → b {
             // A PRM plan: its launches read the uploaded scalars — as one
-            // graph, or (no graph) launch by launch, never patched
+            // graph a segment, or (no graph) launch by launch, never patched
             ? . q prm {
                 ? prm_up {} { ^ F }
-                ? & . q gtry ! ( gpu_graph_ok . q gr ) {
-                    ? ( gpu_graph_begin ggpu ) {
-                        : b rec ( lk_run . q l )
-                        = . q gr ( gpu_graph_end ggpu )
-                        // (a recording that failed part way: no graph)
-                        ? rec {} { = . q gr ( gpu_graph_none ) }
+                : i nseg + ( vec_len [i] . q cut ) 1
+                : ~ i from 0
+                : ~ i sg 0
+                ~ < sg nseg {
+                    : i to ? < sg - nseg 1 ( vec_at [i] . q cut sg ) ( vec_len [GkLaunch] . q l )
+                    : i sd ? == sg 0 . q dev0 ( vec_at [i] . q cdev - sg 1 )
+                    : Gpu sgpu ( vec_at [Gpu] dgpu ? < sd ( vec_len [Gpu] dgpu ) sd 0 )
+                    ? < from to {
+                        ? & . q gtry ! ( gpu_graph_ok ( vec_at [GpuGraph] . q grs sg ) ) {
+                            ? ( gpu_graph_begin sgpu ) {
+                                : b rec ( __lm_run_range . q l from to )
+                                : GpuGraph g1 ( gpu_graph_end sgpu )
+                                // (a recording that failed part way: no graph)
+                                ( vec_set [GpuGraph] . q grs sg ? rec g1 ( gpu_graph_none ) )
+                            } {}
+                            // (no capture: never tried again; the plan runs as is)
+                            ? ( gpu_graph_ok ( vec_at [GpuGraph] . q grs sg ) ) {} { = . q gtry F }
+                        } {}
+                        ? ( gpu_graph_ok ( vec_at [GpuGraph] . q grs sg ) ) {
+                            ? == 0 ( gpu_graph_launch sgpu ( vec_at [GpuGraph] . q grs sg ) ) {} { ^ F }
+                        } {
+                            ? ( __lm_run_range . q l from to ) {} { ^ F }
+                        }
                     } {}
-                    // (no capture: never tried again; the plan runs as is)
-                    ? ( gpu_graph_ok . q gr ) {} { = . q gtry F }
-                } {}
-                ? ( gpu_graph_ok . q gr ) { ^ == 0 ( gpu_graph_launch ggpu . q gr ) } {}
-                ^ ( lk_run . q l )
+                    ? < sg - nseg 1 {
+                        ? ( gk_dbuf_copy hkit ( vec_at [GkBuf] . q cdst sg ) ( vec_at [GkBuf] . q csrc sg ) ) {} { ^ F }
+                    } {}
+                    = from to
+                    = sg + sg 1
+                }
+                ^ T
             } {}
             : ~ b ok T
             : ~ i j 0
@@ -4231,7 +6502,7 @@ $ `stdlib/core/slice.nu`
             ~ < j ( vec_len [i] . q npos ) { = ok & ok ( lk_set . q l ( vec_at [i] . q npos j ) `npos0` npos0 ) = j + j 1 }
             = j 0
             ~ < j ( vec_len [i] . q sin ) { = ok & ok ( lk_set . q l ( vec_at [i] . q sin j ) `sfrom` ssin ) = j + j 1 }
-            ^ & ok ( lk_run . q l )
+            ^ & ok ( __lm_run_cut hkit . q l . q cut . q cdst . q csrc )
         } )
     } {
         : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
@@ -4242,21 +6513,36 @@ $ `stdlib/core/slice.nu`
         // (a PRM plan with a launch only patching could move — none today —
         // is not kept: a replay could not update it)
         ? & gok2 > ( vec_len [i] . m pl_npos ) 0 { = keep F } {}
-        = ran & & ok prm_up ( lk_run p )
+        = ran & & ok prm_up ( __lm_run_cut . m kit p . m pl_cut . m pl_cdst . m pl_csrc )
         ? & ok keep {
             // the oldest shape makes room
             ? >= ( vec_len [LmPlan] . m plans ) LM_PLANS { : ?LmPlan _old ( vec_remove [LmPlan] . m plans 0 ) } {}
+            : ~ ( Vec GpuGraph ) grs ( vec_new [GpuGraph] )
+            : ~ i gs 0
+            ~ <= gs ( vec_len [i] . m pl_cut ) { ( vec_push [GpuGraph] grs ( gpu_graph_none ) ) = gs + gs 1 }
             ( vec_push [LmPlan] . m plans @ LmPlan { p count causal logits_mode ( mem_replace [( Vec i )] . m pl_rope ( vec_new [i] ) )
                 ( mem_replace [( Vec i )] . m pl_copy ( vec_new [i] ) ) ( mem_replace [( Vec i )] . m pl_copyw ( vec_new [i] ) )
                 ( mem_replace [( Vec i )] . m pl_attn ( vec_new [i] ) ) ( mem_replace [( Vec i )] . m pl_npos ( vec_new [i] ) )
-                ( mem_replace [( Vec i )] . m pl_sin ( vec_new [i] ) ) gok2 gok2 ( gpu_graph_none ) } )
+                ( mem_replace [( Vec i )] . m pl_sin ( vec_new [i] ) ) gok2 gok2
+                ( mem_replace [( Vec i )] . m pl_cut ( vec_new [i] ) ) ( mem_replace [( Vec i )] . m pl_cdev ( vec_new [i] ) )
+                ( mem_replace [( Vec GkBuf )] . m pl_cdst ( vec_new [GkBuf] ) ) ( mem_replace [( Vec GkBuf )] . m pl_csrc ( vec_new [GkBuf] ) )
+                . m pl_dev0 grs . m q4sp } )
         } {}
+        ( __lm_cut_reset m )
     }
 
     // (a pending rollback is consumed only by an evaluation that ran: one
     // that failed half way leaves states no later step can trust)
     ? & & eat_sin >= ssin 0 ! ran { ( __lm_fail `nurllama: the device failed in the evaluation that takes back a rejected draft's states` ) } {}
     ? eat_sin { = . m spec_sin -1 } {}
+    // (an evaluation that failed part way — a launch, or the copy between a
+    // split's devices — hands back no logits: the last ones are stale, and a
+    // hybrid model's states went on part way, so its sequence starts again)
+    ? | ! ran ( __lm_failing ) {
+        ? & . m hybrid < logits_mode 13 { = . m ssm_pos -1 } {}
+        ( __lm_fail `nurllama: the device failed in an evaluation (a launch, or the copy between a split's devices)` )
+        ^
+    } {}
 
     // what the mode asks back: the logits (one row or the window), or the
     // window's argmax ids and confidences — count·2 small values instead
@@ -4278,33 +6564,28 @@ $ `stdlib/core/slice.nu`
 // After a mode-3 (greedy) window eval: the argmax token id and its
 // softmax probability for window row `row`.
 @ llm_win_id Llm h i row → i {
-    : LlmImpl m ( __lm_take h )
-    : i r ?? ( vec_get [i] . m amid_v row ) { T x → x F → 0 }
-    ( __lm_give h m )
+    : ~ i r 0
+    ( __lm_with h \ inout LlmImpl m → v { = r ?? ( vec_get [i] . m amid_v row ) { T x → x F → 0 } } )
     ^ r
 }
 
 @ llm_win_prob Llm h i row → f {
-    : LlmImpl m ( __lm_take h )
-    : f r ( gpu_host_get_f32 . m amprob_h row )
-    ( __lm_give h m )
+    : ~ f r 0.0
+    ( __lm_with h \ inout LlmImpl m → v { = r ( gpu_host_get_f32 . m amprob_h row ) } )
     ^ r
 }
 
 // Greedy window eval: run the forward and reduce to (id, prob) per
 // position on the device (no full-vocab download).
 @ llm_win_greedy Llm h ( Vec i ) ids i first i count i pos0 i kvlen → v {
-    : ~ LlmImpl m ( __lm_take h )
-    ( __lm_eval_core m ids first count pos0 kvlen F 3 )
-    ( __lm_give h m )
+    ( __lm_with h \ inout LlmImpl m → v { ( __lm_eval_core m ids first count pos0 kvlen F 3 ) } )
 }
 
 // Logit `idx` of window row `row` after an all-positions eval
 // (llm_eval_win with logits). Row 0 = the window's first position.
 @ llm_logit_at Llm h i row i idx → f {
-    : LlmImpl m ( __lm_take h )
-    : f r ( gpu_host_get_f32 . m logits_host + * row . m n_vocab idx )
-    ( __lm_give h m )
+    : ~ f r 0.0
+    ( __lm_with h \ inout LlmImpl m → v { = r ( gpu_host_get_f32 . m logits_host + * row . m n_vocab idx ) } )
     ^ r
 }
 
@@ -4330,15 +6611,16 @@ $ `stdlib/core/slice.nu`
 // n_vocab of them, copied out with the engine held once — a sampler that
 // reads every logit should not take the lock per logit.
 @ llm_logits_row Llm h i row → ( Vec f ) {
-    : LlmImpl m ( __lm_take h )
-    : i nv . m n_vocab
-    : ( Vec f ) out ( vec_zeroed [f] nv )
-    : ( Slice f32 ) lg ( gpu_host_f32 . m logits_host )
-    : ( Slice f ) o ( slice_from_vec [f] out )
-    : ( Slice f32 ) src ( slice_window [f32] lg * row nv nv )
-    : ~ i k 0
-    ~ < k nv { ( slice_put [f] o k # f ( slice_at [f32] src k ) ) = k + k 1 }
-    ( __lm_give h m )
+    : ~ ( Vec f ) out ( vec_new [f] )
+    ( __lm_with h \ inout LlmImpl m → v {
+        : i nv . m n_vocab
+        = out ( vec_zeroed [f] nv )
+        : ( Slice f32 ) lg ( gpu_host_f32 . m logits_host )
+        : ( Slice f ) o ( slice_from_vec [f] out )
+        : ( Slice f32 ) src ( slice_window [f32] lg * row nv nv )
+        : ~ i k 0
+        ~ < k nv { ( slice_put [f] o k # f ( slice_at [f32] src k ) ) = k + k 1 }
+    } )
     ^ out
 }
 
@@ -4374,26 +6656,22 @@ $ `stdlib/core/slice.nu`
 }
 
 @ __lm_mtp_filling Llm h → b {
-    : LlmImpl m ( __lm_take h )
-    : b r & . m mtp_fill >= . m mtp_L 0
-    ( __lm_give h m )
+    : ~ b r F
+    ( __lm_with h \ inout LlmImpl m → v { = r & . m mtp_fill >= . m mtp_L 0 } )
     ^ r
 }
 
 // Keep the MTP block's KV cache filled through prefill (a decoder drafting
 // with it — src/spec.nu — needs every position's).
 @ llm_mtp_fill Llm h b on → v {
-    : ~ LlmImpl m ( __lm_take h )
-    = . m mtp_fill on
-    ( __lm_give h m )
+    ( __lm_with h \ inout LlmImpl m → v { = . m mtp_fill on } )
 }
 
 // How many positions the last main-model evaluation took (its last h row
 // is this − 1).
 @ llm_last_count Llm h → i {
-    : LlmImpl m ( __lm_take h )
-    : i r . m last_count
-    ( __lm_give h m )
+    : ~ i r 0
+    ( __lm_with h \ inout LlmImpl m → v { = r . m last_count } )
     ^ r
 }
 
@@ -4401,6 +6679,14 @@ $ `stdlib/core/slice.nu`
 // states, for a reader that is not a main evaluation.
 // F when the copies failed — the slot then stays pending (the states are
 // not the accepted prefix's).
+// qwen4exp's PLE conv history back to slot `sl` of the last verification
+// (T when the model has none).
+@ __lm_ple_slot_back inout LlmImpl m i sl inout ( Vec GkLaunch ) p → b {
+    ? ( gk_buf_ok . m ple_slots ) {} { ^ T }
+    : i hn_ ( gk_buf_len . m ple_st )
+    ^ ( lk_copyat ( __lm_lkit m . m ple_L ) . m ple_st ( gk_buf_view . m ple_slots * sl hn_ hn_ ) 0 hn_ p )
+}
+
 @ __lm_sin_apply inout LlmImpl m → b {
     ? < . m spec_sin 0 { ^ T } {}
     : i sl . m spec_sin
@@ -4413,11 +6699,12 @@ $ `stdlib/core/slice.nu`
             : i cn ( gk_buf_len cs )
             : GkBuf rs ( vec_at [GkBuf] . m rec_state L )
             : i rn ( gk_buf_len rs )
-            = ok & ok ( lk_copyat . m kit cs ( gk_buf_view ( vec_at [GkBuf] . m conv_slots L ) * sl cn cn ) 0 cn p )
-            = ok & ok ( lk_copyat . m kit rs ( gk_buf_view ( vec_at [GkBuf] . m rec_slots L ) * sl rn rn ) 0 rn p )
+            = ok & ok ( lk_copyat ( __lm_lkit m L ) cs ( gk_buf_view ( vec_at [GkBuf] . m conv_slots L ) * sl cn cn ) 0 cn p )
+            = ok & ok ( lk_copyat ( __lm_lkit m L ) rs ( gk_buf_view ( vec_at [GkBuf] . m rec_slots L ) * sl rn rn ) 0 rn p )
         } {}
         = L + L 1
     }
+    = ok & ok ( __lm_ple_slot_back m sl p )
     = ok & ok ( lk_run p )
     ? ok { = . m spec_sin -1 } {}
     ^ ok
@@ -4429,35 +6716,54 @@ $ `stdlib/core/slice.nu`
 // position, -1 when the model keeps no state to copy (any position can be
 // gone back to) or the copy failed.
 @ llm_snap_save Llm h → i {
-    : ~ LlmImpl m ( __lm_take h )
+    : ~ i r -1
+    ( __lm_with h \ inout LlmImpl m → v { = r ( __lm_snap_save m ) } )
+    ^ r
+}
+
+@ __lm_snap_save inout LlmImpl m → i {
     // (a pending rollback first; a failed one publishes no snapshot)
     : b sin_ok ( __lm_sin_apply m )
     : ~ i r -1
     ? & sin_ok . m hybrid {
+        // (no snapshot while it is being written: one that fails or
+        // panics part way leaves none, not the last one half replaced)
+        = . m snap_pos -1
         : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
         : ~ b ok T
         : ~ i L 0
         ~ < L . m n_layer {
             : GkBuf cs ( vec_at [GkBuf] . m conv_state L )
             ? ( gk_buf_ok cs ) {
-                = ok & ok ( lk_copyat . m kit ( vec_at [GkBuf] . m snap_conv L ) cs 0 ( gk_buf_len cs ) p )
+                = ok & ok ( lk_copyat ( __lm_lkit m L ) ( vec_at [GkBuf] . m snap_conv L ) cs 0 ( gk_buf_len cs ) p )
                 : GkBuf rs ( vec_at [GkBuf] . m rec_state L )
-                = ok & ok ( lk_copyat . m kit ( vec_at [GkBuf] . m snap_rec L ) rs 0 ( gk_buf_len rs ) p )
+                = ok & ok ( lk_copyat ( __lm_lkit m L ) ( vec_at [GkBuf] . m snap_rec L ) rs 0 ( gk_buf_len rs ) p )
             } {}
             = L + L 1
         }
+        // (and qwen4exp's PLE conv history: state the sequence carries too)
+        ? ( gk_buf_ok . m ple_st ) { = ok & ok ( lk_copyat ( __lm_lkit m . m ple_L ) . m ple_snap . m ple_st 0 ( gk_buf_len . m ple_st ) p ) } {}
         = ok & ok ( lk_run p )
         = . m snap_pos ? ok . m ssm_pos -1
+        // (and the tokens the PLE hash reads back to, up to the snapshot)
+        ? & ok >= . m ple_L 0 {
+            = . m snap_tok ( vec_clone [i] . m seq_tok )
+            ? > ( vec_len [i] . m snap_tok ) . m snap_pos { ( vec_truncate [i] . m snap_tok . m snap_pos ) } {}
+        } {}
         = r . m snap_pos
     } {}
-    ( __lm_give h m )
     ^ r
 }
 
 // Back to the last snapshot: the states as they were, the sequence at its
 // position (returned; -1 when there is none).
 @ llm_snap_restore Llm h → i {
-    : ~ LlmImpl m ( __lm_take h )
+    : ~ i r -1
+    ( __lm_with h \ inout LlmImpl m → v { = r ( __lm_snap_restore m ) } )
+    ^ r
+}
+
+@ __lm_snap_restore inout LlmImpl m → i {
     : ~ i r -1
     ? & . m hybrid >= . m snap_pos 0 {
         : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
@@ -4466,30 +6772,42 @@ $ `stdlib/core/slice.nu`
         ~ < L . m n_layer {
             : GkBuf cs ( vec_at [GkBuf] . m conv_state L )
             ? ( gk_buf_ok cs ) {
-                = ok & ok ( lk_copyat . m kit cs ( vec_at [GkBuf] . m snap_conv L ) 0 ( gk_buf_len cs ) p )
+                = ok & ok ( lk_copyat ( __lm_lkit m L ) cs ( vec_at [GkBuf] . m snap_conv L ) 0 ( gk_buf_len cs ) p )
                 : GkBuf rs ( vec_at [GkBuf] . m rec_state L )
-                = ok & ok ( lk_copyat . m kit rs ( vec_at [GkBuf] . m snap_rec L ) 0 ( gk_buf_len rs ) p )
+                = ok & ok ( lk_copyat ( __lm_lkit m L ) rs ( vec_at [GkBuf] . m snap_rec L ) 0 ( gk_buf_len rs ) p )
             } {}
             = L + L 1
         }
+        ? ( gk_buf_ok . m ple_st ) { = ok & ok ( lk_copyat ( __lm_lkit m . m ple_L ) . m ple_st . m ple_snap 0 ( gk_buf_len . m ple_st ) p ) } {}
         = ok & ok ( lk_run p )
         // (the snapshot replaces the states: a pending rollback is moot —
         // only once the restore succeeded)
         ? ok {
             = . m ssm_pos . m snap_pos
             = . m spec_sin -1
+            ? >= . m ple_L 0 { = . m seq_tok ( vec_clone [i] . m snap_tok ) } {}
             = r . m snap_pos
-        } {}
+        } {
+            // (states partly restored are no position's: the sequence
+            // starts at 0 again)
+            = . m ssm_pos -1
+        }
     } {}
-    ( __lm_give h m )
+    ^ r
+}
+
+// Is its MTP block a MoE one (qwen4exp's): a verification's every
+// position reads experts of its own.
+@ llm_mtp_moe Llm h → b {
+    : ~ b r F
+    ( __lm_with h \ inout LlmImpl m → v { = r & >= . m mtp_L 0 ( __lm_is_moe m . m mtp_L ) } )
     ^ r
 }
 
 // Has the model a multi-token-prediction block loaded (qwen35's nextn)?
 @ llm_mtp_on Llm h → b {
-    : LlmImpl m ( __lm_take h )
-    : b r >= . m mtp_L 0
-    ( __lm_give h m )
+    : ~ b r F
+    ( __lm_with h \ inout LlmImpl m → v { = r >= . m mtp_L 0 } )
     ^ r
 }
 
@@ -4502,18 +6820,23 @@ $ `stdlib/core/slice.nu`
 
 // The same with the head cut to the first llm_draft_cut ids (`cut`).
 @ llm_mtp_draft_c Llm h ( Vec i ) ids i first i count i pos0 i hoff b cut → i {
-    : ~ LlmImpl m ( __lm_take h )
-    : i ne . m n_embd
+    : ~ i r -1
+    ( __lm_with h \ inout LlmImpl m → v { = r ( __lm_mtp_draft_c m ids first count pos0 hoff cut ) } )
+    ^ r
+}
+
+@ __lm_mtp_draft_c inout LlmImpl m ( Vec i ) ids i first i count i pos0 i hoff b cut → i {
+    // (an h row: qwen4exp's is its hc streams)
+    : i ne ? . m q4 . m xw . m n_embd
     : ~ ( Vec GkLaunch ) cp ( vec_new [GkLaunch] )
     ? >= hoff 0 {
-        : b _c ( lk_copyat . m kit . m mtp_hin ( gk_buf_view . m hn * hoff ne * count ne ) 0 * count ne cp )
+        : b _c ( lk_copyat ( __lm_okit m ) . m mtp_hin ( gk_buf_view . m hn * hoff ne * count ne ) 0 * count ne cp )
     } {
-        : b _c2 ( lk_copyat . m kit . m mtp_hin . m mtp_hout 0 ne cp )
+        : b _c2 ( lk_copyat ( __lm_okit m ) . m mtp_hin . m mtp_hout 0 ne cp )
     }
     : b _r ( lk_run cp )
     ( __lm_eval_core m ids first count pos0 0 T ? cut 14 13 )
     : i r ?? ( vec_get [i] . m amid_v 0 ) { T x → x F → -1 }
-    ( __lm_give h m )
     ^ r
 }
 
@@ -4522,14 +6845,18 @@ $ `stdlib/core/slice.nu`
 // after position pos0 + keep, out of the slots the step filled. (Rows of
 // the KV cache past it are just overwritten later.)
 @ llm_spec_rollback Llm h i pos0 i keep i count → b {
-    : ~ LlmImpl m ( __lm_take h )
+    : ~ b r F
+    ( __lm_with h \ inout LlmImpl m → v { = r ( __lm_spec_rollback m pos0 keep count ) } )
+    ^ r
+}
+
+@ __lm_spec_rollback inout LlmImpl m i pos0 i keep i count → b {
     : ~ b ok T
     // (where the kernels can start from a slot, the next evaluation does —
     // no 150 MB copy)
     ? & & . m hybrid < keep - count 1 ( lk_deltanet_sin_ok . m kit . m ssm_dk ) {
         = . m spec_sin keep
         = . m ssm_pos + + pos0 keep 1
-        ( __lm_give h m )
         ^ T
     } {}
     ? & . m hybrid < keep - count 1 {
@@ -4541,15 +6868,15 @@ $ `stdlib/core/slice.nu`
                 : i cn ( gk_buf_len cs )
                 : GkBuf rs ( vec_at [GkBuf] . m rec_state L )
                 : i rn ( gk_buf_len rs )
-                = ok & ok ( lk_copyat . m kit cs ( gk_buf_view ( vec_at [GkBuf] . m conv_slots L ) * keep cn cn ) 0 cn p )
-                = ok & ok ( lk_copyat . m kit rs ( gk_buf_view ( vec_at [GkBuf] . m rec_slots L ) * keep rn rn ) 0 rn p )
+                = ok & ok ( lk_copyat ( __lm_lkit m L ) cs ( gk_buf_view ( vec_at [GkBuf] . m conv_slots L ) * keep cn cn ) 0 cn p )
+                = ok & ok ( lk_copyat ( __lm_lkit m L ) rs ( gk_buf_view ( vec_at [GkBuf] . m rec_slots L ) * keep rn rn ) 0 rn p )
             } {}
             = L + L 1
         }
+        = ok & ok ( __lm_ple_slot_back m keep p )
         = ok & ok ( lk_run p )
         ? ok { = . m ssm_pos + + pos0 keep 1 } {}
     } {}
-    ( __lm_give h m )
     ^ ok
 }
 
@@ -4558,9 +6885,7 @@ $ `stdlib/core/slice.nu`
 // speculative step's verification.
 @ llm_eval_rows Llm h ( Vec i ) ids i first i count i pos0 → v {
     ? | < count 1 > count + LM_MTP_MAX 1 { ( nurl_panic `llm_eval_rows: 1 … llm_mtp_max + 1 positions` ) } {}
-    : ~ LlmImpl m ( __lm_take h )
-    ( __lm_eval_core m ids first count pos0 0 T 2 )
-    ( __lm_give h m )
+    ( __lm_with h \ inout LlmImpl m → v { ( __lm_eval_core m ids first count pos0 0 T 2 ) } )
 }
 
 @ llm_mtp_max → i { ^ LM_MTP_MAX }
@@ -4569,16 +6894,13 @@ $ `stdlib/core/slice.nu`
 // greedy next token (llm_win_id row) — a speculative step's verification.
 @ llm_eval_argmax Llm h ( Vec i ) ids i first i count i pos0 → v {
     ? | < count 1 > count + LM_MTP_MAX 1 { ( nurl_panic `llm_eval_argmax: 1 … llm_mtp_max + 1 positions` ) } {}
-    : ~ LlmImpl m ( __lm_take h )
-    ( __lm_eval_core m ids first count pos0 0 T 3 )
-    ( __lm_give h m )
+    ( __lm_with h \ inout LlmImpl m → v { ( __lm_eval_core m ids first count pos0 0 T 3 ) } )
 }
 
 // Does the model keep state that only a snapshot can take back (qwen35)?
 @ llm_is_recurrent Llm h → b {
-    : LlmImpl m ( __lm_take h )
-    : b r . m hybrid
-    ( __lm_give h m )
+    : ~ b r F
+    ( __lm_with h \ inout LlmImpl m → v { = r . m hybrid } )
     ^ r
 }
 
