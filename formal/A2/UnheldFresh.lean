@@ -63,7 +63,8 @@ theorem unheld_not_heldFresh (E : Entry) (hm : E.mode = .bor) : E.unheld.heldFre
 
 /-- **`EntryWeaker.heldFresh` holds whenever the weaker entry's bit is off.** -/
 theorem EntryWeaker.heldFresh_of_not {E E' : Entry} (h : E'.heldFresh = false) :
-    E'.ty ≠ .int → E'.mode = .bor → E'.heldFresh = true → E.heldFresh = true :=
+    E'.ty ≠ .int → (E'.mode = .bor ∨ E'.mode.ownSlot = true ∧ E'.dbind = false ∧ E'.ty.holdsView = true) → E'.heldFresh = true →
+    E.heldFresh = true :=
   fun _ _ hf => absurd (h ▸ hf) Bool.false_ne_true
 
 /-- Clearing an entry's held-freshness bit weakens it. -/

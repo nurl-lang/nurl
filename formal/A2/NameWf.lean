@@ -864,21 +864,27 @@ theorem takeB_nameWF {Γ : Ctx} (hn : NameWF Γ) {x y : Var} {i : Expr} {Ex : En
 theorem takeBV_nameWF {Γ : Ctx} (hn : NameWF Γ) {x y : Var} {i : Expr} {Ex : Entry} {t : Ty}
     (hy : Γ y = none) (hx : Γ x = some Ex) (hmx : Ex.mode = .bor) (hl : Ex.live = true)
     (hty : Ex.ty = .vec t) :
-    NameWF (A2.setE (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) y (compE Ex t)) := by
+    NameWF (A2.setE (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) y (compE Ex t)) := by
     obtain ⟨E', hE', hE'c⟩ := killHv_entry (thruKills (.trunc i) Γ Ex.ty Ex.path) hx
-    have hn2 : NameWF (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) := by
-      refine NameWF.setE (hn.killHv _) (fun Ex' h => ?_) (fun Ex' h hnm => ?_) (fun hl' hni => ?_)
-      · obtain rfl : E' = Ex' := Option.some.inj (hE'.symm.trans h)
-        rcases hE'c with rfl | rfl <;> exact ⟨rfl, rfl⟩
-      · obtain rfl : E' = Ex' := Option.some.inj (hE'.symm.trans h)
+    have hn2 : NameWF (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) := by
+      refine NameWF.setE ((hn.killHv _).holdOn (fun d hd => by cases hd)) (fun Ex' h => ?_)
+        (fun Ex' h hnm => ?_) (fun hl' hni => ?_)
+      · obtain ⟨E2, h2, rfl⟩ := holdOn_get h
+        have h2' : killHv (thruKills (.trunc i) Γ Ex.ty Ex.path) Γ x = some E2 := h2
+        rw [hE'] at h2'; cases h2'
+        split <;> (rcases hE'c with rfl | rfl <;> exact ⟨rfl, rfl⟩)
+      · obtain ⟨E2, h2, rfl⟩ := holdOn_get h
+        have h2' : killHv (thruKills (.trunc i) Γ Ex.ty Ex.path) Γ x = some E2 := h2
+        rw [hE'] at h2'; cases h2'
         have hos := hnm.2.2.1
-        rcases hE'c with rfl | rfl <;> (rw [hmx] at hos; cases hos)
-      · exact (hn x Ex hx hl hni).keeps ((Keeps.refl Γ []).killHv (thruKills (.trunc i) Γ Ex.ty Ex.path))
+        revert hos; split <;> (rcases hE'c with rfl | rfl <;> (intro hos; simp [hmx, Mode.ownSlot] at hos))
+      · exact (hn x Ex hx hl hni).keeps
+          (((Keeps.refl Γ []).killHv (thruKills (.trunc i) Γ Ex.ty Ex.path)).holdOn _ _)
           (fun _ _ _ h => by cases h)
     have hyx : y ≠ x := fun e => by rw [e, hx] at hy; cases hy
-    have hy2 : (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) y = none := by
-      simp only [A2.setE, upd_ne _ _ hyx, killThruV]; exact killHv_none hy _
-    have hx2 : (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) x = some Ex := by simp [A2.setE]
+    have hy2 : (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) y = none := by
+      simp only [A2.setE, upd_ne _ _ hyx]; exact holdOn_none (killHv_none hy _)
+    have hx2 : (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) x = some Ex := by simp [A2.setE]
     have hnint : Ex.ty ≠ .int := by rw [hty]; simp
     exact NameWF.setE hn2 (fun Ex' h => by rw [hy2] at h; cases h)
       (fun Ex' h => by rw [hy2] at h; cases h)

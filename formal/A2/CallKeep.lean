@@ -152,7 +152,15 @@ theorem fin_key (h : CallH P Γ F x fn args base kv) {Δa : Ctx} (hdt : DomTy (s
           fun hd => absurd (h.postwf.arm _ Et hEt hd) (by rw [hEtb]; simp),
           fun hd => absurd hd (by simp [rrE, liftE_eq _ hrb, (hΔf v Ei hEi).2]),
           fun _ _ hb _ => (by rw [hpm, hown] at hb; cases hb),
-          fun _ hb _ => (by rw [hpm, hown] at hb; cases hb)⟩
+          fun _ hb hf => absurd hf (by
+            -- AGORA-1179: an `inout` argument whose type holds views is not
+            -- held-fresh after the call
+            have htv : t.holdsView = true := by
+              rcases hb with hb | ⟨_, _, hb⟩
+              · rw [hpm, hown] at hb; cases hb
+              · rw [hpt, hty] at hb; exact hb
+            obtain ⟨E3, h3, hf3⟩ := killNames_hf _ hEt
+            rw [hf3, callPostAux_at_hf fn.params args 0 v Γ hak hu hvp htv _ h3]; simp)⟩
         · rw [hpt, hty]; simp [rrE, liftE_eq _ hrb, ht0]
         · rw [hpm, hown]; simp [rrE, liftE_eq _ hrb, hm0, liftMode]
         · simp [rrE, liftE_eq _ hrb, hm0, liftMode, Mode.ownSlot] at ho

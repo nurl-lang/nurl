@@ -131,18 +131,6 @@ theorem MInv.editB_take {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
   exact MInv.editB_rest hi.wf hi.noSelf hi.names hi.fresh hanch hx hmx hl hty hthru hts hdm (by rw [hargE]; exact hown)
     (by rw [hst x hxo]; exact hxs) hhref hpfx
 
-/-- A change that stores nothing leaves its roots holding what they held. -/
-theorem holdThru_nil (P : List Dep) (Γ : Ctx) : holdThru [] P Γ = Γ := by
-  funext v
-  unfold holdThru holdOn
-  cases h : Γ v with
-  | none => rfl
-  | some E =>
-    show some (if v ∈ _ then E.hold [] else E) = some E
-    split
-    · cases E; simp [Entry.hold, ownHeld]
-    · rfl
-
 /-- AGORA-897: **the owner's change, for an element type that holds views**
     (`MInv.editBV_trunc`'s, its node's `n`-th element taken out instead of a
     tail freed): every memory root of `x`'s path ends what a truncation
@@ -156,14 +144,14 @@ theorem MInv.editBV_take {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     {o : Var} {T T' : Val} {t' : Ty} {c d n : Nat} {es : List Val} (hn : n < es.length)
     (hno : NodeOf m x o T t' c d es)
     (hr : Repl (.node t' c d es) (.node t' c d (es.eraseIdx n)) T T') :
-    MInv (m.set o ⟨true, some T'⟩) (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) := by
+    MInv (m.set o ⟨true, some T'⟩) (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) := by
   have h := MInv.editBV_drops (a' := m.alloc) hi hanch hx hmx hl hty hhv (fun _ h => Edit.noConfusion h) hthru hnoV
     (by rwa [List.nil_append])
     (fun _ h => by cases h) (fun _ h => by cases h) hno
     (fun _ _ _ _ _ _ => HeapOK.editTake hi.heap hno.2.2.1 hn hr)
     (fun _ _ _ _ _ _ => HT_selfFree (fun e he => List.mem_of_mem_eraseIdx he) hr)
     (N := []) (fun e he => Or.inl (List.mem_of_mem_eraseIdx he)) hr
-  rw [holdThru_nil, List.append_nil] at h
+  rw [List.append_nil] at h
   exact h
 
 /-! ### The element moved out -/

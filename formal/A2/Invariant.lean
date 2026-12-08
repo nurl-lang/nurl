@@ -2621,7 +2621,7 @@ def PushT (Γ : Ctx) (F : List Var) (x y : Var) (Δ : Ctx) : Prop :=
     PushArg Γ F y Ey t D Γ1 ∧ x ∉ roots D ∧
     Γ1 x = some Ex1 ∧ Ex1.live = true ∧ DtorSafe Γ1 .realloc t.holdsView x ∧
     (Ex1.dbind = true → ownHeld true t D ⊆ Ex1.held) ∧ OwnFree x Ex ∧
-    Δ = setE (kill .realloc t.holdsView x Γ1) x (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D })
+    Δ = setE (kill .realloc t.holdsView x Γ1) x (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D, heldFresh := Ex1.heldFresh && !t.holdsView })
 
 /-- AGORA-1058: the exits of an element frame's body (`give`, `withElem`):
     the element `x` goes back into `v` first, typed as the give-back at the
@@ -2816,7 +2816,7 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- memory) leaves the container holding what was rooted at `y` as
       -- rooted at `x` (`pushE`; a container `letd` made, as it was)
       StmtT P ξ Γ F (.push x y)
-        (setE (kill .realloc t.holdsView x Γ1) x (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D }))
+        (setE (kill .realloc t.holdsView x Γ1) x (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D, heldFresh := Ex1.heldFresh && !t.holdsView }))
   | free {Γ : Ctx} {F : List Var} {x : Var} {E : Entry} {t : Ty} :
       Γ x = some E → E.live = true → E.mode = .own → E.ty = .vec t → x ∉ F → EndOK Γ x →
       -- (A2-drop.3b: the elements it releases own no destructor value: a `Vec`
@@ -3225,14 +3225,16 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       what `x` holds (`compE`: an element's views are valid through what its
       `Vec`'s borrow holds, `HrefAt`), or borrows it through that if it is a
       slice itself, and what it captures by name it holds.  A destructor
-      value that moves out goes to its `letd` first thing, as for `takeB`. -/
+      value that moves out goes to its `letd` first thing, as for `takeB`.
+      AGORA-1179: the roots it goes through hold nothing more, but lose
+      their held-fresh bit as `editBV`'s do (`holdThru []`, `Entry.hold`). -/
   | takeBV {Γ Δ : Ctx} {F : List Var} {x y : Var} {i : Expr} {s : Stmt} {Ex : Entry} {t : Ty} :
       s.src = true → Γ y = none → y ∉ F →
       Γ x = some Ex → Ex.mode = .bor → Ex.live = true → Ex.ty = .vec t → t.holdsView = true →
       x ∉ F → ExprT Γ i → memDeps Ex.path ≠ [] →
       ThruOK Γ F (.trunc i) Ex.ty Ex.path → ThruV Γ (.trunc i) Ex.ty Ex.path (memDeps Ex.held) →
       (t.holdsDtor = true → y ∈ s.movedFirst ∧ y ∉ s.assigns) →
-      StmtT P (ξ.under y) (setE (setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) y (compE Ex t)) F s Δ →
+      StmtT P (ξ.under y) (setE (setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) y (compE Ex t)) F s Δ →
       EndOK Δ y →
       StmtT P ξ Γ F (.takeB x i y s) (exitScope y Δ)
   /-- AGORA-1058: run time: the frame of an element handed over (`withElem`,

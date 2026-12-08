@@ -377,7 +377,7 @@ theorem EntryWeaker.killR {E E' : Entry} (hw : EntryWeaker E E') {e : Eff} {hb :
       rw [killE_live] at hl; simp only [Bool.and_eq_true] at hl
       exact hf hl.1 hn hb h,
     fun hn hb hhf => by
-      rw [killE_heldFresh] at hhf; rw [killE_ty] at hn; rw [killE_mode] at hb
+      rw [killE_heldFresh] at hhf; rw [killE_ty] at hn; rw [killE_mode, killE_dbind, killE_ty] at hb
       exact hg hn hb hhf⟩
   rw [killE_live] at h
   simp only [Bool.and_eq_true] at h
@@ -2049,7 +2049,11 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
       (fun d hd => by simpa [Ec1, Epk, capDeps] using hHyS (by simpa [Epk, capDeps, Ey1] using hd))
       (fun h => by simp [Epk] at h) (by simp [Ec1, Epk, hck, hdbc]) (fun h => by simp [Ec1, hck, hdtc] at h)
       (fun h => by simp [Epk] at h) (fun _ _ hb _ => by simp [Ec1, hck, hmo] at hb)
-      (fun _ hb _ => by simp [Ec1, hck, hmo] at hb)
+      (fun _ hb hhf => by
+        -- AGORA-1179: a receiver whose type holds views is not held-fresh after the call
+        rcases hb with hb | ⟨_, _, hv⟩
+        · simp [Ec1, hck, hmo] at hb
+        · simp only [Ec1, hck, htc] at hv hhf; simp [hv] at hhf)
   -- (AGORA-927: the parameters beside the receiver only end the source's package)
   obtain ⟨Esc, hEsc, hwEsc⟩ := callPostAux_weakR (Γ0 := kill .replace false c Γ) (fn := sig) (args := c :: zs)
     hEpkF ps zs 1 (setE (kill b (Ty.fn ms q).elem.holdsView c (kill .replace false c Γ)) c Ec1)

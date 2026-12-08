@@ -3386,9 +3386,9 @@ theorem push_growN {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
     (hre : (d' = d ∧ A' = m1.alloc ∧ N' = m1.nid) ∨
       (d' = m1.nid ∧ A' = upd (upd m1.alloc d false) m1.nid true ∧ N' = m1.nid + 1))
     (hds : DtorSafe Γ1 .realloc t.holdsView x) (hhs : HeldSpared Γ1 .realloc t.holdsView x) (hnin : NamesIn v (Ex.held ++ D))
-    (hof : OwnFree x Ex) :
+    (hof : OwnFree x Ex) {hf : Bool} :
     MInv ({ m1 with alloc := A', nid := N' }.set x ⟨true, some (.node t' c d' (es ++ [v]))⟩)
-      (setE (kill .realloc t.holdsView x Γ1) x { Ex with held := Ex.held ++ D }) := by
+      (setE (kill .realloc t.holdsView x Γ1) x { Ex with held := Ex.held ++ D, heldFresh := hf }) := by
   have hm : Ex.mode = .own := by
     rcases hcan with h | ⟨b, h, _⟩
     · exact h
@@ -3543,7 +3543,7 @@ theorem push_growN {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
         simp only [Option.some.injEq] at hx'; subst hx'
         simp only [m', Mem.set_st, upd_same, Option.some.injEq, Slot.mk.injEq] at hs
         obtain ⟨_, rfl⟩ := hs
-        obtain ⟨hc, o', l, hvi⟩ := PkgNames.own (E := { Ex with held := Ex.held ++ D }) hos hn
+        obtain ⟨hc, o', l, hvi⟩ := PkgNames.own (E := { Ex with held := Ex.held ++ D, heldFresh := hf }) hos hn
         have hnf : ∀ i, ((∃ r T, m1.st r = some ⟨true, some T⟩ ∧ i ∈ T.ids) ∨ PayAddr m1 i) →
             ¬ FreshAddr m1 i := by
           rintro i (⟨r, T, hT1, hiT⟩ | hpa) ⟨h1, h2⟩
@@ -3621,7 +3621,7 @@ theorem push_growN {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
         · obtain ⟨Er, hEr, hro⟩ := hp.root r hr
           exact kill_root hEr hro
     · have hN := hi.names x Ex hx hl (Or.inl (by rw [hty]; simp))
-      refine NameOK.transport (Γ := Γ1) (E := { Ex with held := Ex.held ++ D }) ?_
+      refine NameOK.transport (Γ := Γ1) (E := { Ex with held := Ex.held ++ D, heldFresh := hf }) ?_
         (fun r Er hrE hr hl' hh' ho' => ?_)
         (List.Subset.refl _)
       · intro d hd
@@ -3662,9 +3662,9 @@ theorem push_grow {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
     (hre : (d' = d ∧ A' = m1.alloc ∧ N' = m1.nid) ∨
       (d' = m1.nid ∧ A' = upd (upd m1.alloc d false) m1.nid true ∧ N' = m1.nid + 1))
     (hds : DtorSafe Γ1 .realloc t.holdsView x) (hhs : HeldSpared Γ1 .realloc t.holdsView x)
-    (hof : OwnFree x Ex) :
+    (hof : OwnFree x Ex) {hf : Bool} :
     MInv ({ m1 with alloc := A', nid := N' }.set x ⟨true, some (.node t' c d' (es ++ [v]))⟩)
-      (setE (kill .realloc t.holdsView x Γ1) x { Ex with held := Ex.held ++ D }) :=
+      (setE (kill .realloc t.holdsView x Γ1) x { Ex with held := Ex.held ++ D, heldFresh := hf }) :=
   push_growN hi hanch hx hl hcan hxF hty hT hp hxD hD hre hds hhs (fun c hc => List.mem_append_right _ (hp.nin c hc))
     hof
 

@@ -304,7 +304,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
     rfl (by simp [K2a, K2, K1c, K1, A2.setE, upd]) (by simp) hview hc.ofNone
     (((hL4.exitScope 4).exitScope 3).endOK _)
   -- `( vec_push src k )`: a number, so nothing moves and nothing ends
-  have hpk : A2.setE (A2.kill .realloc Ty.int.holdsView 1 K2a) 1 { Esrc with held := Esrc.held ++ ownHeld true .int [] }
+  have hpk : A2.setE (A2.kill .realloc Ty.int.holdsView 1 K2a) 1 { Esrc with held := Esrc.held ++ ownHeld true .int [], heldFresh := Esrc.heldFresh && !Ty.int.holdsView }
       = K2a := by
     funext v
     rcases v with _ | _ | _ | _ | _ | _ | _ | v <;>
@@ -328,7 +328,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
   have hK1a : NoRootb K1a := (noRootb_empty.setE (by simp [Evv])).setE (by simp [Esrc])
   have hK1b : NoRootb K1b := NoRootb.setE (fun v E h => A2.DynCell.NoRootb.kill (fun v E h => hK1a v E h)
     .replace false 5 v E h) (by simp [Ew0, Esrc])
-  have hpv : A2.setE (A2.kill .realloc vi.holdsView 0 K1b) 0 { Evv with held := Evv.held ++ ownHeld true vi Esrc.held }
+  have hpv : A2.setE (A2.kill .realloc vi.holdsView 0 K1b) 0 { Evv with held := Evv.held ++ ownHeld true vi Esrc.held, heldFresh := Evv.heldFresh && !vi.holdsView }
       = K1c := by
     funext v
     rcases v with _ | _ | _ | _ | _ | _ | v <;>

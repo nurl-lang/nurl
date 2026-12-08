@@ -85,7 +85,7 @@ theorem edit_false_unfresh_unheld' {Q : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : Li
       cases hb : E.heldFresh with
       | false => rfl
       | true =>
-        have := WD.heldFresh hn hm hb
+        have := WD.heldFresh hn (Or.inl hm) hb
         rw [ih' hE0 (WD.ty ▸ hn) (WD.mode ▸ hm)] at this; cases this
   | editB hx' _ _ hty' hv' =>
     intro x op y hs _ _ Ex t hx hty hv
@@ -124,7 +124,7 @@ theorem heldSrc_of_weaker {Γ Γ0 : Ctx} (hw : Weaker Γ Γ0) {y : Var}
   rcases hc with ⟨hos, hhv⟩ | ⟨hb, hhf, hl⟩
   · left; rw [W.mode] at hos; rw [W.ty] at hhv; exact ⟨hos, hhv⟩
   · right
-    exact ⟨W.mode ▸ hb, W.heldFresh (by rw [W.ty]; exact hyt E hE) hb hhf, (W.live hl).1⟩
+    exact ⟨W.mode ▸ hb, W.heldFresh (by rw [W.ty]; exact hyt E hE) (Or.inl hb) hhf, (W.live hl).1⟩
 
 /-- **The whole negative: no `edit false` storing a value that is not the
     frame's own in path and in what it holds (`¬ (FreshSrc ∧ HeldSrc)`, the
@@ -159,7 +159,7 @@ theorem edit_false_unown_unheld' {Q : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : List
       cases hb : E.heldFresh with
       | false => rfl
       | true =>
-        have := WD.heldFresh hn hm hb
+        have := WD.heldFresh hn (Or.inl hm) hb
         rw [ih' hE0 (WD.ty ▸ hn) (WD.mode ▸ hm)] at this; cases this
   | editB hx' _ _ hty' hv' =>
     intro x op y hs _ _ _ Ex t hx hty hv
@@ -269,13 +269,13 @@ theorem storeP_typed {Q : Prog} {Γ : Ctx} (hc : Calm Γ)
   let G4' := A2.setE (A2.kill .replace false 4 G4) 4 { Ein with live := false, dtor := false }
   have hG4' : Calm G4' := (hG4.kill _ _ _).setE (by simp [Ein])
   have hpush : StmtT Q .none G4 [] (.push 3 4)
-      (A2.setE (A2.kill .realloc vsl.holdsView 3 G4') 3 { Eloc with held := Eloc.held ++ ownHeld true vsl Ein.held }) :=
+      (A2.setE (A2.kill .realloc vsl.holdsView 3 G4') 3 { Eloc with held := Eloc.held ++ ownHeld true vsl Ein.held, heldFresh := Eloc.heldFresh && !vsl.holdsView }) :=
     StmtT.push (Ex := Eloc) (Ey := Ein) (Ex1 := Eloc) (t := vsl) (by simp [G4, G3, A2.setE, upd]) rfl rfl
       (Or.inl rfl) (by simp) (by simp [G4, A2.setE]) rfl rfl (by decide)
       (PushArg.move (by simp [vsl, Ty.owning]) rfl (by simp) (hG4.noPin _) (hG4.dtor _ _ _))
       (by simp [Ein, roots]) (by simp [G4', G4, G3, A2.setE, upd, A2.kill, killE, hits, Eloc, Entry.vdeps,
         Mode.ownSlot]) rfl (hG4'.dtor _ _ _) (fun h => by simp [Eloc] at h)
-  let G5 := A2.setE (A2.kill .realloc vsl.holdsView 3 G4') 3 { Eloc with held := Eloc.held ++ ownHeld true vsl Ein.held }
+  let G5 := A2.setE (A2.kill .realloc vsl.holdsView 3 G4') 3 { Eloc with held := Eloc.held ++ ownHeld true vsl Ein.held, heldFresh := Eloc.heldFresh && !vsl.holdsView }
   have hG5 : Calm G5 := (hG4'.kill _ _ _).setE (by simp [Eloc])
   have hG53 : G5 3 = some Eloc := by simp [G5, A2.setE, Eloc, Ein, ownHeld]
   have hG50 : G5 0 = some Ed := by

@@ -79,6 +79,14 @@ theorem NoRootb.killHv {Γ : Ctx} (h : NoRootb Γ) : ∀ ks, NoRootb (A2.killHv 
 theorem NoRootb.killThruV {Γ : Ctx} (h : NoRootb Γ) (op : Edit) (tx : Ty) (P : List Dep) :
     NoRootb (A2.killThruV op tx P Γ) := NoRootb.killHv h _
 
+/-- AGORA-1179: the roots a truncation goes through lose only their held-fresh bit. -/
+theorem NoRootb.holdThru {Γ : Ctx} (h : NoRootb Γ) (D P : List Dep) : NoRootb (A2.holdThru D P Γ) := by
+  intro v E hE
+  simp only [A2.holdThru, A2.holdOn] at hE
+  obtain ⟨E0, h0, rfl⟩ := Option.map_eq_some_iff.mp hE
+  have := h v E0 h0
+  split <;> simpa using this
+
 syntax "norootV" : tactic
 macro_rules
   | `(tactic| norootV) => `(tactic| first
@@ -86,6 +94,7 @@ macro_rules
       | (apply A2.DynCell.NoRootb.exitScope; norootV)
       | (apply A2.DynCell.NoRootb.kill; norootV)
       | (apply NoRootb.killThruV; norootV)
+      | (apply NoRootb.holdThru; norootV)
       | (refine A2.DynCell.NoRootb.setE ?_ (by simp [str, sl, vs, vvs, intE, Es, Ev, Ew0, Ew1, Ew2,
           Evv0, Evv1, Eb, D0, compE, ownHeld, Ty.holdsView, elemE, derive, Mode.isRoot, rootKind, comp]);
           norootV))
@@ -95,7 +104,7 @@ macro_rules
   | `(tactic| lookV) => `(tactic| simp [A2.setE, upd, A2.kill, killE, hits, A2.exitScope, Entry.vdeps,
       Mode.ownSlot, derive, Mode.isRoot, rootKind, comp, projE, projDeps, str, sl, vs, vvs, intE, Es, Ev,
       Ew0, Ew1, Ew2, Evv0, Evv1, Eb, D0, Eff.kills, roots, A2.killThruV, A2.killHv, thruKills, argE,
-      memDeps, Kind.isName, Kind.bound, Edit.effAt, elemE, compE, ownHeld, Ty.holdsView, Ty.elem,
+      memDeps, Kind.isName, Kind.bound, Edit.effAt, elemE, compE, ownHeld, Ty.holdsView, Ty.elem, A2.holdThru, A2.holdOn, Entry.hold,
       List.foldr_cons, List.foldr_nil, List.map_cons, List.map_nil, List.filter_cons, List.filter_nil])
 
 syntax "finV" : tactic
@@ -138,7 +147,8 @@ theorem thru_v {Γ : Ctx} (hn : NoRootb Γ) {i : Expr} (h3 : Γ 3 = some Evv1) :
 theorem take_typed {ξ : Exits} {Γ Δ : Ctx} (hn : NoRootb Γ) {y : Var} {i : Expr} {s : Stmt}
     (hb : Γ 4 = some Eb) (h3 : Γ 3 = some Evv1) (hy : Γ y = none) (hie : ExprT Γ i)
     (hsrc : s.src = true)
-    (hs : StmtT P (ξ.under y) (A2.setE (A2.setE (A2.killThruV (.trunc i) vs [⟨3, .inner⟩] Γ) 4 Eb) y
+    (hs : StmtT P (ξ.under y) (A2.setE (A2.setE (A2.holdThru [] [⟨3, .inner⟩]
+      (A2.killThruV (.trunc i) vs [⟨3, .inner⟩] Γ)) 4 Eb) y
       (compE Eb sl)) [] s Δ) (hend : EndOK Δ y) :
     StmtT P ξ Γ [] (.takeB 4 i y s) (A2.exitScope y Δ) :=
   StmtT.takeBV hsrc hy (by simp) hb rfl rfl rfl rfl (by simp) hie (by simp [Eb, memDeps, Kind.isName])
@@ -283,7 +293,7 @@ macro_rules
   | `(tactic| lookF) => `(tactic| simp [A2.setE, upd, A2.kill, killE, hits, A2.exitScope, Entry.vdeps,
       Mode.ownSlot, derive, Mode.isRoot, rootKind, comp, str, sl, FT, vF, vvF, intE, Es, Ev, Ef, EwF0,
       EwF1, EvvF0, EvvF1, EbF, D0, Eff.kills, roots, A2.killThruV, A2.killHv, thruKills, argE, memDeps,
-      Kind.isName, Kind.bound, Edit.effAt, elemE, compE, ownHeld, Ty.holdsView, Ty.elem, capDeps,
+      Kind.isName, Kind.bound, Edit.effAt, elemE, compE, ownHeld, Ty.holdsView, Ty.elem, A2.holdThru, A2.holdOn, Entry.hold, capDeps,
       List.foldr_cons, List.foldr_nil, List.map_cons, List.map_nil, List.filter_cons, List.filter_nil])
 
 syntax "norootF" : tactic
@@ -293,6 +303,7 @@ macro_rules
       | (apply A2.DynCell.NoRootb.exitScope; norootF)
       | (apply A2.DynCell.NoRootb.kill; norootF)
       | (apply NoRootb.killThruV; norootF)
+      | (apply NoRootb.holdThru; norootF)
       | (refine A2.DynCell.NoRootb.setE ?_ (by simp [str, sl, FT, vF, vvF, intE, Es, Ev, Ef, EwF0, EwF1,
           EvvF0, EvvF1, EbF, D0, compE, ownHeld, Ty.holdsView, elemE, derive, Mode.isRoot, rootKind, comp,
           capDeps]); norootF))

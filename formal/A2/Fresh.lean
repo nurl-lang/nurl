@@ -164,7 +164,7 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
   | @push _ Γ Γ1 F x y Ex Ey Ex1 t D hx hlx htx _ _ hy hly htyy _ hpa _ hx1 hl1 =>
     intro _ h
     obtain ⟨h1, _⟩ := hpa.freshOK hy h
-    have h2 : FreshOK (A2.setE (A2.kill .realloc t.holdsView x Γ1) x { Ex1 with held := Ex1.held ++ ownHeld true t D }) :=
+    have h2 : FreshOK (A2.setE (A2.kill .realloc t.holdsView x Γ1) x { Ex1 with held := Ex1.held ++ ownHeld true t D, heldFresh := Ex1.heldFresh && !t.holdsView }) :=
       h1.reset ((FreshLe.refl Γ1).trans (FreshLe.kill _ _ _ _)) (KeepsFrame.kill _ _ _ _) hx1 rfl rfl rfl rfl rfl
     exact h2.pushE y Ey
   | @free _ Γ F x E t hx _ _ _ _ _ =>
@@ -189,9 +189,10 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
   | @takeBV _ Γ Δ F x y i k Ex t hks hy _ hx hmx hl hty _ _ _ _ _ _ _ _ _ ih =>
     intro _ h
     have hyx : y ≠ x := fun e => by rw [e, hx] at hy; cases hy
-    have h1 : FreshOK (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) :=
-      h.reset ((FreshLe.refl Γ).killHv _) ((KeepsFrame.refl Γ).killHv _) hx rfl rfl rfl rfl rfl
-    exact FreshOK.exitScope (ih hks (h1.bind (setE_none (killHv_none hy _) hyx)
+    have h1 : FreshOK (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) :=
+      h.reset (((FreshLe.refl Γ).killHv _).trans (FreshLe.holdOn _ _ _))
+        (((KeepsFrame.refl Γ).killHv _).trans (KeepsFrame.holdOn _ _ _)) hx rfl rfl rfl rfl rfl
+    exact FreshOK.exitScope (ih hks (h1.bind (setE_none (holdOn_none (killHv_none hy _)) hyx)
       (FreshE.of_fresh (compE_fresh Ex t)))) y
   | panic _ _ _ _ _ _ hfΔ => exact fun _ h => hfΔ h
   | exit _ _ _ _ _ _ _ hfΔ => exact fun _ h => hfΔ h

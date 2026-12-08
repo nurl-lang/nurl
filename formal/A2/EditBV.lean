@@ -854,9 +854,9 @@ theorem MInv.edit_growV {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
     · exact h
     · exact absurd h (hi.noInout o Eo b ho)
   have h := push_growN hi hanch ho hl hcan hoF hty hT hp hoD (fun h => by rw [hhv] at h; cases h) hre
-    (by rw [hhv]; exact hds) (by rw [hhv]; exact hhs) hnin hof
+    (by rw [hhv]; exact hds) (by rw [hhv]; exact hhs) hnin hof (hf := Eo.heldFresh && !Eo.ty.holdsView)
   rw [hhv] at h
-  have hanch2 : RootbAnch (A2.setE (A2.kill .realloc true o Γ1) o { Eo with held := Eo.held ++ D }) F :=
+  have hanch2 : RootbAnch (A2.setE (A2.kill .realloc true o Γ1) o { Eo with held := Eo.held ++ D, heldFresh := Eo.heldFresh && !Eo.ty.holdsView }) F :=
     fun p Ep hp hm => by
       by_cases hpo : p = o
       · subst hpo; simp only [A2.setE, upd_same, Option.some.injEq] at hp; subst hp
@@ -865,9 +865,9 @@ theorem MInv.edit_growV {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
   have h2 := h.kill_more hanch2 hoF (by decide : Eff.realloc ≠ .replace) true
     ((hhs.of_kill _ _ _).of_setE (by rw [hmo]; simp))
   have hEv : Eo.ty.holdsView = true := by rw [hty]; exact hhv
-  have hhold : ({ Eo with held := Eo.held ++ D } : Entry) = Eo.hold D := by
+  have hhold : ({ Eo with held := Eo.held ++ D, heldFresh := Eo.heldFresh && !Eo.ty.holdsView } : Entry) = Eo.hold D := by
     simp [Entry.hold, ownHeld_views true hEv D]
-  have heq : A2.kill .realloc true o (A2.setE (A2.kill .realloc true o Γ1) o { Eo with held := Eo.held ++ D }) =
+  have heq : A2.kill .realloc true o (A2.setE (A2.kill .realloc true o Γ1) o { Eo with held := Eo.held ++ D, heldFresh := Eo.heldFresh && !Eo.ty.holdsView }) =
       A2.holdOn [o] D (A2.kill .realloc true o Γ1) := by
     funext w
     by_cases hw : w = o

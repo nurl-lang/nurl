@@ -135,13 +135,13 @@ theorem storeE_typed {Q : Prog} {Γ : Ctx} (hc : Calm Γ)
   let G4' := A2.setE (A2.kill .replace false 4 G4) 4 { Ein with live := false, dtor := false }
   have hG4' : Calm G4' := (hG4.kill _ _ _).setE (by simp [Ein])
   have hpush : StmtT Q .none G4 [] (.push 3 4)
-      (A2.setE (A2.kill .realloc vsl.holdsView 3 G4') 3 { Eloc with held := Eloc.held ++ ownHeld true vsl Ein.held }) :=
+      (A2.setE (A2.kill .realloc vsl.holdsView 3 G4') 3 { Eloc with held := Eloc.held ++ ownHeld true vsl Ein.held, heldFresh := Eloc.heldFresh && !vsl.holdsView }) :=
     StmtT.push (Ex := Eloc) (Ey := Ein) (Ex1 := Eloc) (t := vsl) (by simp [G4, G3, A2.setE, upd]) rfl rfl
       (Or.inl rfl) (by simp) (by simp [G4, A2.setE]) rfl rfl (by decide)
       (PushArg.move (by simp [vsl, Ty.owning]) rfl (by simp) (hG4.noPin _) (hG4.dtor _ _ _))
       (by simp [Ein, roots]) (by simp [G4', G4, G3, A2.setE, upd, A2.kill, killE, hits, Eloc, Entry.vdeps,
         Mode.ownSlot]) rfl (hG4'.dtor _ _ _) (fun h => by simp [Eloc] at h)
-  let G5 := A2.setE (A2.kill .realloc vsl.holdsView 3 G4') 3 { Eloc with held := Eloc.held ++ ownHeld true vsl Ein.held }
+  let G5 := A2.setE (A2.kill .realloc vsl.holdsView 3 G4') 3 { Eloc with held := Eloc.held ++ ownHeld true vsl Ein.held, heldFresh := Eloc.heldFresh && !vsl.holdsView }
   have hG5 : Calm G5 := (hG4'.kill _ _ _).setE (by simp [Eloc])
   have hG53 : G5 3 = some Eloc := by simp [G5, A2.setE, Eloc, Ein, ownHeld]
   have hG50 : G5 0 = some Es := by

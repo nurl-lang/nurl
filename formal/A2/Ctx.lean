@@ -29,7 +29,7 @@ theorem EntryWeaker.trans {E1 E2 E3 : Entry} (h1 : EntryWeaker E1 E2) (h2 : Entr
       obtain ⟨h2, p2⟩ := f2 hl hn hb h
       obtain ⟨h1, p1⟩ := f1 hl2 hn2 hb2 h2
       exact ⟨h1, p2.trans p1⟩,
-    fun hn hb hhf => g1 (by rw [← t2]; exact hn) (by rw [← m2]; exact hb) (g2 hn hb hhf)⟩
+    fun hn hb hhf => g1 (by rw [← t2]; exact hn) (by rw [← m2, ← b2, ← t2]; exact hb) (g2 hn hb hhf)⟩
   rotate_right
   · rcases a2 h with h2 | h2
     · exact a1 h2

@@ -282,9 +282,9 @@ theorem NoSelfDep.takeBIn {Γ : Ctx} (h : NoSelfDep Γ) (hw : CtxWF Γ) {x y : V
 
 theorem NoSelfDep.takeBVIn {Γ : Ctx} (h : NoSelfDep Γ) (hw : CtxWF Γ) {x y : Var} {Ex : Entry} {t : Ty}
     {op : Edit} (hy : Γ y = none) (hx : Γ x = some Ex) (hl : Ex.live = true) (hnint : Ex.ty ≠ .int) :
-    NoSelfDep (A2.setE (A2.setE (killThruV op Ex.ty Ex.path Γ) x Ex) y (compE Ex t)) := by
-  have hS : NoSelfDep (A2.setE (killThruV op Ex.ty Ex.path Γ) x Ex) :=
-    (h.killHv _).setE fun _ _ d hd hnm => h x Ex hx hl (Or.inl hnint) d hd hnm
+    NoSelfDep (A2.setE (A2.setE (holdThru [] Ex.path (killThruV op Ex.ty Ex.path Γ)) x Ex) y (compE Ex t)) := by
+  have hS : NoSelfDep (A2.setE (holdThru [] Ex.path (killThruV op Ex.ty Ex.path Γ)) x Ex) :=
+    ((h.killHv _).holdOn fun _ _ d hd => by cases hd).setE fun _ _ d hd hnm => h x Ex hx hl (Or.inl hnint) d hd hnm
   exact hS.setE (x := y) (E' := compE Ex t) fun _ _ d hd _ _ he => by
     obtain ⟨Er, hEr, _⟩ := hw x Ex hx hl (Or.inl hnint) d.root
       (List.mem_map_of_mem (by unfold Entry.vdeps; exact List.mem_append_right _ (compE_vdeps_sub Ex t d hd)))
@@ -462,7 +462,7 @@ theorem StmtT.noSelfDep {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s 
       rw [hm1]; rcases hcan with h' | ⟨b, h', _⟩ <;> rw [h'] <;> rfl
     have hnint : Ex1.ty ≠ .int := by rw [hty1, hty]; simp
     have hS : NoSelfDep (A2.setE (A2.kill .realloc t.holdsView x Γ1) x
-        { Ex1 with held := Ex1.held ++ ownHeld true t D }) :=
+        { Ex1 with held := Ex1.held ++ ownHeld true t D, heldFresh := Ex1.heldFresh && !t.holdsView }) :=
       (h1.kill _ _ _).setE fun _ _ d hd hnm hko => by
         simp only [Entry.vdeps, hos, ↓reduceIte, List.nil_append] at hd
         rcases List.mem_append.mp hd with hd | hd

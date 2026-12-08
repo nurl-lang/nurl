@@ -42,7 +42,8 @@ def entryWeaker2B (E E' : Entry) : Bool :=
      E.held.all (fun d => d.kind.isName || decide (d ∈ E'.held)))) &&
   (!(E'.live && decide (E'.ty ≠ .int) && decide (E'.mode = .bor) && E'.fresh) ||
     (E.fresh && subW E'.path E.path)) &&
-  (!(decide (E'.ty ≠ .int) && decide (E'.mode = .bor) && E'.heldFresh) || E.heldFresh)
+  (!(decide (E'.ty ≠ .int) && (decide (E'.mode = .bor) || E'.mode.ownSlot && !E'.dbind && E'.ty.holdsView) && E'.heldFresh)
+    || E.heldFresh)
 
 theorem entryWeaker2B_sound {E E' : Entry} (h : entryWeaker2B E E' = true) : EntryWeaker E E' := by
   simp only [entryWeaker2B, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
@@ -90,7 +91,9 @@ theorem entryWeaker2B_sound {E E' : Entry} (h : entryWeaker2B E E' = true) : Ent
     · exact ⟨h1, subW_sound h2⟩
   · intro hi hb hf
     rcases hhf with h0 | h0
-    · simp [hi, hb, hf] at h0
+    · rcases hb with hb | ⟨hb1, hb2⟩
+      · simp [hi, hb, hf] at h0
+      · simp [hi, hb1, hb2.1, hb2.2, hf] at h0
     · exact h0
 
 /-- Entrywise `Weaker` over the domain, decided (without `CtxWF`/`NameWF`). -/

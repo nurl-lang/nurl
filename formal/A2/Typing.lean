@@ -107,8 +107,10 @@ theorem Entry.rvec_of_ne {E : Entry} (h : E.mode ≠ .region) : E.rvec = E.ty.is
     destructor of a type that holds no views reads only what its binding
     owns, so such a binding needs no care.)  A2-drop.3a: both flags are read
     off the binding's type, a destructor type (`Ty.dtorViews`): `letd` binds
-    every owned value of one, wherever it came from (`StmtT.letd`). -/
-def Entry.arm (E : Entry) : Entry := { E with dtor := E.ty.dtorViews, dbind := E.ty.dtorViews }
+    every owned value of one, wherever it came from (`StmtT.letd`).  AGORA-1179:
+    it is not held-fresh (it records what `letd` holds, `HeldUp`). -/
+def Entry.arm (E : Entry) : Entry :=
+  { E with dtor := E.ty.dtorViews, dbind := E.ty.dtorViews, heldFresh := false }
 
 def roots (ds : List Dep) : List Var := ds.map (·.root)
 
@@ -493,8 +495,12 @@ structure EntryWeaker (E E' : Entry) : Prop where
   /-- Agora #916: no weakening sets the held-freshness bit of a borrow that
       holds memory: a call lifts such a borrow's `held` without what the
       arguments hold in memory (`RSetup.liftE`), so the stronger entry must
-      be lifted so too. (An owner's type says what it may hold.) -/
-  heldFresh : E'.ty ≠ .int → E'.mode = .bor → E'.heldFresh = true → E.heldFresh = true
+      be lifted so too. AGORA-1179: nor the bit of an owner whose type holds
+      views, which says every view its tree holds is one its `held` records
+      (`letks`'s literal); an owner of any other type holds nothing in
+      memory (`ownHeld`), and its bit says nothing. -/
+  heldFresh : E'.ty ≠ .int → (E'.mode = .bor ∨ E'.mode.ownSlot = true ∧ E'.dbind = false ∧ E'.ty.holdsView = true) → E'.heldFresh = true →
+    E.heldFresh = true
 
 /-- Closes `EntryWeaker.heldFresh` where the weaker entry's bit is not set
     (a literal, a lift): the hypothesis `hhf` is false. -/
@@ -2232,11 +2238,12 @@ def Entry.hitsMem (y : Var) (E : Entry) : Bool :=
   (E.path ++ E.held).any (fun d => d.root == y && !d.kind.isName)
 
 /-- ... re-rooted, and fresh no more; an entry that depends on nothing
-    rooted at `y` is as it was. -/
+    rooted at `y` is as it was. (AGORA-1179: an owner keeps its held-fresh
+    bit: what its tree views it still records, re-rooted.) -/
 def Entry.arcTo (y x : Var) (E : Entry) : Entry :=
   if E.hitsMem y then
     { E with path := E.path.map (Dep.arcTo y x), held := E.held.map (Dep.arcTo y x),
-             fresh := false, heldFresh := false }
+             fresh := false, heldFresh := E.heldFresh && E.mode.ownSlot }
   else E
 
 /-- The owned share `arc_new` makes (`RhsT.arcNew`). -/
@@ -2360,10 +2367,10 @@ theorem Entry.arcTo_fresh {y x : Var} {E : Entry} (h : (E.arcTo y x).fresh = tru
   · rename_i hn; exact ⟨h, by simpa using hn⟩
 
 theorem Entry.arcTo_heldFresh {y x : Var} {E : Entry} (h : (E.arcTo y x).heldFresh = true) :
-    E.heldFresh = true ∧ E.hitsMem y = false := by
+    E.heldFresh = true ∧ (E.hitsMem y = false ∨ E.mode.ownSlot = true) := by
   unfold Entry.arcTo at h; split at h
-  · cases h
-  · rename_i hn; exact ⟨h, by simpa using hn⟩
+  · simp only [Bool.and_eq_true] at h; exact ⟨h.1, Or.inr h.2⟩
+  · rename_i hn; exact ⟨h, Or.inl (by simpa using hn)⟩
 
 /-- AGORA-1174: the literal's second field `z`, beside the moved owner `y`:
     an integer, copied, or a view (a slice, borrowed or a borrowed
@@ -3677,8 +3684,12 @@ theorem killHv_same {Γ : Ctx} {ks : List (Eff × Bool × Var)} {v : Var} {E' : 
     · exact ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => by cases h⟩
 
 /-- An entry that also holds `D`, if its type holds views (`ownHeld`: a
-    value of a type that holds no views holds nothing). -/
-def Entry.hold (D : List Dep) (E : Entry) : Entry := { E with held := E.held ++ ownHeld true E.ty D }
+    value of a type that holds no views holds nothing). AGORA-1179: an
+    owner of a type that holds views loses its held-fresh bit: what it
+    gains may hold views its `held` does not record (a moved value that is
+    not held-fresh holds nothing it records). -/
+def Entry.hold (D : List Dep) (E : Entry) : Entry :=
+  { E with held := E.held ++ ownHeld true E.ty D, heldFresh := E.heldFresh && !E.ty.holdsView }
 
 /-- The bindings of `rs` also hold `D`. -/
 def holdOn (rs : List Var) (D : List Dep) (Γ : Ctx) : Ctx := fun v =>
@@ -3696,6 +3707,8 @@ def holdThru (D P : List Dep) (Γ : Ctx) : Ctx := holdOn (roots (memDeps P)) D �
 @[simp] theorem Entry.hold_path (D : List Dep) (E : Entry) : (E.hold D).path = E.path := rfl
 @[simp] theorem Entry.hold_held (D : List Dep) (E : Entry) :
     (E.hold D).held = E.held ++ ownHeld true E.ty D := rfl
+@[simp] theorem Entry.hold_heldFresh (D : List Dep) (E : Entry) :
+    (E.hold D).heldFresh = (E.heldFresh && !E.ty.holdsView) := rfl
 @[simp] theorem Entry.hold_dtor (D : List Dep) (E : Entry) : (E.hold D).dtor = E.dtor := rfl
 @[simp] theorem Entry.hold_dbind (D : List Dep) (E : Entry) : (E.hold D).dbind = E.dbind := rfl
 

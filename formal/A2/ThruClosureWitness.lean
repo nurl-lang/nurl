@@ -232,13 +232,13 @@ theorem thru_typed {Q : Prog} {Γ : Ctx} (hc : Calm Γ) {n : Var} {En : Entry} (
   let G3' := A2.setE (A2.kill .replace false 3 G3) 3 { Ein with live := false, dtor := false }
   have hG3' : Calm G3' := (hG3.kill _ _ _).setE (by simp [Ein])
   have hpush : StmtT Q .none G3 [] (.push 2 3)
-      (A2.setE (A2.kill .realloc vi.holdsView 2 G3') 2 { Eloc with held := Eloc.held ++ ownHeld true vi Ein.held }) :=
+      (A2.setE (A2.kill .realloc vi.holdsView 2 G3') 2 { Eloc with held := Eloc.held ++ ownHeld true vi Ein.held, heldFresh := Eloc.heldFresh && !vi.holdsView }) :=
     StmtT.push (Ex := Eloc) (Ey := Ein) (Ex1 := Eloc) (t := vi) (by simp [G3, G2, A2.setE, upd]) rfl rfl
       (Or.inl rfl) (by simp) (by simp [G3, A2.setE]) rfl rfl (by decide)
       (PushArg.move (by simp [vi, Ty.owning]) rfl (by simp) (hG3.noPin _) (hG3.dtor _ _ _))
       (by simp [Ein, roots]) (by simp [G3', G3, G2, A2.setE, upd, A2.kill, killE, hits, Eloc, Entry.vdeps,
         Mode.ownSlot]) rfl (hG3'.dtor _ _ _) (fun h => by simp [Eloc] at h)
-  let G4 := A2.setE (A2.kill .realloc vi.holdsView 2 G3') 2 { Eloc with held := Eloc.held ++ ownHeld true vi Ein.held }
+  let G4 := A2.setE (A2.kill .realloc vi.holdsView 2 G3') 2 { Eloc with held := Eloc.held ++ ownHeld true vi Ein.held, heldFresh := Eloc.heldFresh && !vi.holdsView }
   have hG4 : Calm G4 := (hG3'.kill _ _ _).setE (by simp [Eloc])
   have hG42 : G4 2 = some Eloc := by simp [G4, A2.setE, Eloc, ownHeld, vi, Ty.holdsView]
   have hke := killE_int hnt hnv

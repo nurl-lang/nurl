@@ -29,7 +29,7 @@ theorem PushT.mk' {Γ Γ1 : Ctx} {F : List Var} {x y : Var} {Ex Ey Ex1 : Entry} 
     (h14 : DtorSafe Γ1 .realloc t.holdsView x) (h15 : Ex1.dbind = true → ownHeld true t D ⊆ Ex1.held)
     (h16 : OwnFree x Ex) :
     PushT Γ F x y (setE (kill .realloc t.holdsView x Γ1) x
-      (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D })) :=
+      (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D, heldFresh := Ex1.heldFresh && !t.holdsView })) :=
   ⟨Γ1, Ex, Ey, Ex1, t, D, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, rfl⟩
 
 /-- ... and it is the push's typing. -/
@@ -232,7 +232,7 @@ theorem killE_weaker {e : Eff} {hv : Bool} {x : Var} {E E' : Entry} (hw : EntryW
         rw [killE_live] at hl; simp only [Bool.and_eq_true] at hl
         exact hf hl.1 hn hb h,
       fun hn hb hhf => by
-        rw [killE_heldFresh] at hhf ⊢; rw [killE_ty] at hn; rw [killE_mode] at hb
+        rw [killE_heldFresh] at hhf ⊢; rw [killE_ty] at hn; rw [killE_mode, killE_dbind, killE_ty] at hb
         exact hg hn hb hhf⟩
   · unfold Entry.fixed at h; rw [killE_mode, killE_ty] at h; rw [hr h]
   · rw [killE_live] at h
@@ -1191,8 +1191,8 @@ theorem StmtT.dkeep {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
   | takeB hs _ _ _ hmx _ _ _ _ _ _ _ _ _ ih =>
     exact fun _ _ => DKeep.bind ((((DKeep.refl _ []).killNames _).setE fun _ hos _ _ => by
       rw [hmx] at hos; cases hos)) (DKeep.of_src hs ih)
-  | takeBV hs _ _ _ hmx _ _ _ _ _ _ _ _ _ _ _ ih =>
-    exact fun _ _ => DKeep.bind ((((DKeep.refl _ []).killHv _).setE fun _ hos _ _ => by
+  | takeBV hs _ _ _ hmx _ _ _ _ _ _ _ hV _ _ _ ih =>
+    exact fun _ _ => DKeep.bind ((((DKeep.refl _ []).thruV (hV.mono (List.nil_subset _))).setE fun _ hos _ _ => by
       rw [hmx] at hos; cases hos)) (DKeep.of_src hs ih)
 
 /-! ### A2-drop.2: a binding `letd` made stays one -/
@@ -1396,7 +1396,7 @@ theorem StmtT.dstay {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
     exact DStay.bind hy (((DStay.refl _ []).killNames _).setE fun E0 h0 _ hos _ => by
       rw [hx] at h0; cases h0; rw [hmx] at hos; cases hos) (src0 hs ih)
   | takeBV hs hy _ hx hmx _ _ _ _ _ _ _ _ _ _ _ ih =>
-    exact DStay.bind hy (((DStay.refl _ []).killHv _).setE fun E0 h0 _ hos _ => by
+    exact DStay.bind hy ((((DStay.refl _ []).killHv _).holdOn _ _).setE fun E0 h0 _ hos _ => by
       rw [hx] at h0; cases h0; rw [hmx] at hos; cases hos) (src0 hs ih)
 
 theorem HeapOK.set_bor {m : Mem} (hh : HeapOK m) (x : Var) (w : Option Val) :

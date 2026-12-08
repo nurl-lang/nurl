@@ -131,8 +131,8 @@ theorem StmtT.domTy {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     exact fun _ => DomTy.exitScope_fresh hy (((DomTy.refl Γ).killNames
       (thruDeps (.trunc i) Γ Ex.ty Ex.path)).setE ⟨Ex, hx, rfl, rfl⟩) (ih hks)
   | @takeBV _ Γ Δ F x y i k Ex t hks hy _ hx _ _ _ _ _ _ _ _ _ _ _ _ ih =>
-    exact fun _ => DomTy.exitScope_fresh hy (((DomTy.refl Γ).killHv
-      (thruKills (.trunc i) Γ Ex.ty Ex.path)).setE ⟨Ex, hx, rfl, rfl⟩) (ih hks)
+    exact fun _ => DomTy.exitScope_fresh hy ((((DomTy.refl Γ).killHv
+      (thruKills (.trunc i) Γ Ex.ty Ex.path)).holdOn _ _).setE ⟨Ex, hx, rfl, rfl⟩) (ih hks)
   | @free _ Γ F x E t hx _ _ _ _ _ => exact fun _ => ((DomTy.refl Γ).kill _ _ _).setE ⟨E, hx, rfl, rfl⟩
   | insert _ _ _ _ ih => exact fun _ => ih rfl
   | sub hw _ ho ih =>
@@ -1053,6 +1053,91 @@ theorem callPostAux_at {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} :
         | inp => exact this Γ hE
         | sink => exact this _ hE
         | inout b => exact this _ hE
+
+/-- AGORA-1179: `callPostAux_frame`'s held-fresh bit. -/
+theorem callPostAux_frame_hf {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} :
+    ∀ (ps : List (PMode × Ty)) (as : List Var) (i : Nat) (Γ : Ctx),
+      (∀ pa ∈ ps.zip as, pa.1.1.moves = true → pa.2 ≠ y) →
+      ∀ E, callPostAux Γ0 fn args ps as i Γ y = some E →
+        ∃ E0, Γ y = some E0 ∧ E.heldFresh = E0.heldFresh := by
+  intro ps
+  induction ps with
+  | nil =>
+    intro as i Γ _ E hE
+    cases as <;> exact ⟨E, by simpa [callPostAux] using hE, rfl⟩
+  | cons p ps ih =>
+    intro as i Γ hy E hE
+    obtain ⟨pm, t⟩ := p
+    cases as with
+    | nil => cases pm <;> exact ⟨E, by simpa [callPostAux] using hE, rfl⟩
+    | cons a as =>
+      have hy' : ∀ pa ∈ ps.zip as, pa.1.1.moves = true → pa.2 ≠ y :=
+        fun pa hpa => hy pa (by simp [hpa])
+      cases pm with
+      | inp => exact ih as (i + 1) Γ hy' E hE
+      | sink =>
+        have hay : a ≠ y := hy ((.sink, t), a) (by simp) rfl
+        obtain ⟨E1, h0, h1⟩ := ih as (i + 1) _ hy' E hE
+        simp only [setE, upd_ne _ _ hay.symm, A2.kill] at h0
+        obtain ⟨E0, hE0, rfl⟩ := Option.map_eq_some_iff.mp h0
+        exact ⟨E0, hE0, by rw [h1, killE_heldFresh]⟩
+      | inout b =>
+        have hay : a ≠ y := hy ((.inout b, t), a) (by simp) rfl
+        obtain ⟨E1, h0, h1⟩ := ih as (i + 1) _ hy' E hE
+        simp only [setE, upd_ne _ _ hay.symm, A2.kill] at h0
+        obtain ⟨E0, hE0, rfl⟩ := Option.map_eq_some_iff.mp h0
+        exact ⟨E0, hE0, by rw [h1, killE_heldFresh]⟩
+
+/-- AGORA-1179: an `inout` argument whose type holds views is not held-fresh
+    after the call. -/
+theorem callPostAux_at_hf {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} :
+    ∀ (ps : List (PMode × Ty)) (as : List Var) (i k : Nat) (Γ : Ctx) {b : Eff} {t : Ty},
+      as[k]? = some y → (∀ k', k' ≠ k → as[k']? ≠ some y) → ps[k]? = some (.inout b, t) →
+      t.holdsView = true → ∀ E, callPostAux Γ0 fn args ps as i Γ y = some E → E.heldFresh = false := by
+  intro ps
+  induction ps with
+  | nil => intro as i k Γ b t _ _ hp; simp at hp
+  | cons p ps ih =>
+    intro as i k Γ b t ha hu hp htv E hE
+    obtain ⟨pm0, t0⟩ := p
+    cases as with
+    | nil => simp at ha
+    | cons a as =>
+      cases k with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at ha hp
+        subst ha; cases hp
+        have hyn : ∀ pa ∈ ps.zip as, pa.1.1.moves = true → pa.2 ≠ a := by
+          intro pa hpa _ he
+          obtain ⟨k', hk', _, rfl⟩ := RSetup.mem_zip_getD hpa
+          have hk2 : k' < as.length := by
+            have := List.length_zip (l₁ := ps) (l₂ := as); omega
+          refine hu (k' + 1) (by omega) ?_
+          simp only [List.getElem?_cons_succ]
+          rw [← he]; simp [List.getD, hk2]
+        obtain ⟨E0, h0, h1⟩ := callPostAux_frame_hf ps as (i + 1) _ hyn E hE
+        simp only [setE, upd_same, Option.some.injEq] at h0; subst h0
+        simp [h1, htv]
+      | succ k =>
+        simp only [List.getElem?_cons_succ] at ha hp
+        have hu' : ∀ k', k' ≠ k → as[k']? ≠ some y := fun k' hk' => by
+          have := hu (k' + 1) (by omega); simpa using this
+        have := fun Γ' => ih as (i + 1) k Γ' ha hu' hp htv E
+        cases pm0 with
+        | inp => exact this Γ hE
+        | sink => exact this _ hE
+        | inout b => exact this _ hE
+
+/-- AGORA-1179: running the closures keeps the held-fresh bit. -/
+theorem killNames_hf : ∀ (ds : List Dep) {Γ : Ctx} {y : Var} {E1 : Entry}, killNames ds Γ y = some E1 →
+    ∃ E2, Γ y = some E2 ∧ E1.heldFresh = E2.heldFresh
+  | [], _, _, _, h => ⟨_, h, rfl⟩
+  | d :: ds, Γ, y, E1, h => by
+    have h' : (A2.kill d.kind.bound false d.root (killNames ds Γ)) y = some E1 := h
+    simp only [A2.kill] at h'
+    obtain ⟨E3, h3, rfl⟩ := Option.map_eq_some_iff.mp h'
+    obtain ⟨E2, h2, hb⟩ := killNames_hf ds h3
+    exact ⟨E2, h2, by rw [killE_heldFresh]; exact hb⟩
 
 /-! ### The renaming of a call -/
 
@@ -5513,7 +5598,15 @@ theorem fin_weaker (h : CallH P Γ F x fn args base none) {Δa : Ctx} (hdt : Dom
           fun hd => absurd (h.postwf.arm _ Et hEt hd) (by rw [hEtb]; simp),
           fun hd => absurd hd (by simp [rrE, liftE_eq _ hrb, (hΔf v Ei hEi).2]),
           fun _ _ hb _ => (by rw [hpm, hown] at hb; cases hb),
-          fun _ hb _ => (by rw [hpm, hown] at hb; cases hb)⟩
+          fun _ hb hf => absurd hf (by
+            -- AGORA-1179: an `inout` argument whose type holds views is not
+            -- held-fresh after the call
+            have htv : t.holdsView = true := by
+              rcases hb with hb | ⟨_, _, hb⟩
+              · rw [hpm, hown] at hb; cases hb
+              · rw [hpt, hty] at hb; exact hb
+            obtain ⟨E3, h3, hf3⟩ := killNames_hf _ hEt
+            rw [hf3, callPostAux_at_hf fn.params args 0 v Γ hak hu hvp htv _ h3]; simp)⟩
         · rw [hpt, hty]; simp [rrE, liftE_eq _ hrb, ht0]
         · rw [hpm, hown]; simp [rrE, liftE_eq _ hrb, hm0, liftMode]
         · simp [rrE, liftE_eq _ hrb, hm0, liftMode, Mode.ownSlot] at ho

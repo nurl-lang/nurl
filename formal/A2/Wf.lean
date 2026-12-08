@@ -1394,10 +1394,10 @@ theorem StmtT.keepF {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     have hrx : r ≠ x := fun e => hxF (e ▸ hr)
     have hry : r ≠ y := fun e => hyF (e ▸ hr)
     obtain ⟨E2, h2, hE2⟩ := killHv_entry (thruKills (.trunc i) Γ Ex.ty Ex.path) h
-    obtain ⟨E3, h3, hm3⟩ := ih r hr E2 (by
-      simp only [A2.setE, upd_ne _ _ hry, upd_ne _ _ hrx, killThruV]; exact h2)
+    obtain ⟨E3, h3, hm3⟩ := ih r hr _ (by
+      simp only [A2.setE, upd_ne _ _ hry, upd_ne _ _ hrx, killThruV]; exact holdOn_some h2)
     exact ⟨killE .replace false y E3, by simp [A2.exitScope, upd_ne _ _ hry, A2.kill, h3],
-      by rw [killE_mode, hm3]; rcases hE2 with rfl | rfl <;> rfl⟩
+      by rw [killE_mode, hm3]; split <;> (rcases hE2 with rfl | rfl <;> rfl)⟩
 
   | @exit _ Γ Δ F _ _ _ _ hdom hmode =>
     intro r _ E h
@@ -1638,10 +1638,10 @@ theorem StmtT.keepKV {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
     have hry : r ≠ y := fun e => hr (by simp [Stmt.killVars, e])
     obtain ⟨E2, h2, hE2⟩ := killHv_entry (thruKills (.trunc i) Γ Ex.ty Ex.path) h
-    obtain ⟨E3, h3, hm3⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E2 (by
-      simp only [A2.setE, upd_ne _ _ hry, upd_ne _ _ hrx, killThruV]; exact h2)
+    obtain ⟨E3, h3, hm3⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) _ (by
+      simp only [A2.setE, upd_ne _ _ hry, upd_ne _ _ hrx, killThruV]; exact holdOn_some h2)
     exact ⟨killE .replace false y E3, by simp [A2.exitScope, upd_ne _ _ hry, A2.kill, h3],
-      by rw [killE_mode, hm3]; rcases hE2 with rfl | rfl <;> rfl⟩
+      by rw [killE_mode, hm3]; split <;> (rcases hE2 with rfl | rfl <;> rfl)⟩
 
   | @exit _ Γ Δ F _ _ _ _ hdom hmode =>
     intro r _ E h
@@ -1715,34 +1715,37 @@ theorem takeB_ctxWF {Γ : Ctx} (h : CtxWF Γ) {x y : Var} {i : Expr} {Ex : Entry
 theorem takeBV_ctxWF {Γ : Ctx} (h : CtxWF Γ) {x y : Var} {i : Expr} {Ex : Entry} {t : Ty}
     (hy : Γ y = none) (hx : Γ x = some Ex) (hmx : Ex.mode = .bor) (hl : Ex.live = true)
     (hty : Ex.ty = .vec t) :
-    CtxWF (A2.setE (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) y (compE Ex t)) := by
-    have hk := h.killHv (thruKills (.trunc i) Γ Ex.ty Ex.path)
+    CtxWF (A2.setE (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) y (compE Ex t)) := by
+    have hk : CtxWF (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) :=
+      (h.killHv (thruKills (.trunc i) Γ Ex.ty Ex.path)).holdOn fun r hr => by simp [roots] at hr
     obtain ⟨E', hE', hE'c⟩ := killHv_entry (thruKills (.trunc i) Γ Ex.ty Ex.path) hx
     have hroot : ∀ r, (∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true) →
-        r ≠ x ∧ ∃ E2, killHv (thruKills (.trunc i) Γ Ex.ty Ex.path) Γ r = some E2 ∧ E2.mode.isRoot = true := by
+        r ≠ x ∧ ∃ E2, holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ) r = some E2 ∧
+          E2.mode.isRoot = true := by
       rintro r ⟨Er, hEr, hro⟩
       have hrx : r ≠ x := fun e => by subst e; rw [hx] at hEr; cases hEr; rw [hmx] at hro; cases hro
       obtain ⟨E2, h2, hE2⟩ := killHv_entry (thruKills (.trunc i) Γ Ex.ty Ex.path) hEr
-      exact ⟨hrx, E2, h2, by rcases hE2 with rfl | rfl <;> exact hro⟩
-    have h1 : CtxWF (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) :=
-      hk.setE ⟨E', hE', fun hro => by rcases hE'c with rfl | rfl <;> exact hro⟩
+      exact ⟨hrx, _, holdOn_some h2, by split <;> (rcases hE2 with rfl | rfl <;> exact hro)⟩
+    have h1 : CtxWF (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) :=
+      hk.setE ⟨_, holdOn_some hE', fun hro => by
+          revert hro; split <;> (rcases hE'c with rfl | rfl <;> exact id)⟩
         (fun _ hn r hr => Or.inr (hroot r (h x Ex hx hl hn r hr)))
         (fun _ hos => by rw [hmx] at hos; cases hos)
         (fun ha => h.arm x Ex hx ha) (fun hd => h.view x Ex hx hd)
-    have hy1 : (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) y = none := by
+    have hy1 : (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) y = none := by
       have hyx : y ≠ x := fun e => by rw [e, hx] at hy; cases hy
-      simp only [A2.setE, upd_ne _ _ hyx, killThruV]
-      exact killHv_none hy _
+      simp only [A2.setE, upd_ne _ _ hyx]
+      exact holdOn_none (killHv_none hy _)
     have hnint : Ex.ty ≠ .int := by rw [hty]; simp
     have hE : (compE Ex t).live = true → ((compE Ex t).ty ≠ .int ∨ (compE Ex t).mode = .rootb) →
-        ∀ r ∈ roots (compE Ex t).vdeps, ∃ Er, (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) r = some Er ∧
+        ∀ r ∈ roots (compE Ex t).vdeps, ∃ Er, (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) r = some Er ∧
           Er.mode.isRoot = true := by
       intro _ _ r hr
       obtain ⟨dd, hdd, rfl⟩ := List.mem_map.mp hr
       have hd' := compE_vdeps_sub Ex t dd hdd
       obtain ⟨hrx, E2, h2, hro⟩ := hroot dd.root (h x Ex hx hl (Or.inl hnint) dd.root
         (List.mem_map_of_mem (by unfold Entry.vdeps; exact List.mem_append_right _ hd')))
-      exact ⟨E2, by simp only [A2.setE, upd_ne _ _ hrx, killThruV]; exact h2, hro⟩
+      exact ⟨E2, by simp only [A2.setE, upd_ne _ _ hrx]; exact h2, hro⟩
     exact h1.add hy1 hE
 
 /-- Every rule keeps a well-formed context well-formed. -/
@@ -1944,7 +1947,7 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
       rw [hm0]; rcases hcan with h' | ⟨b, h', _⟩ <;> rw [h'] <;> rfl
     have hnint : Ex1.ty ≠ .int := by rw [hty1, hty]; simp
     -- S2b: a moved element's dependencies on `y` re-rooted at the container
-    refine CtxWF.pushE (E := { Ex1 with held := Ex1.held ++ ownHeld true t D }) ?_ hos y Ey
+    refine CtxWF.pushE (E := { Ex1 with held := Ex1.held ++ ownHeld true t D, heldFresh := Ex1.heldFresh && !t.holdsView }) ?_ hos y Ey
     refine (hw1.kill .realloc t.holdsView x).setE ⟨killE .realloc t.holdsView x Ex1,
       by simp [A2.kill, hx1], fun _ => hroot⟩ (fun hl' hn r hr => ?_) (fun hd _ _ d hdd hnm => ?_)
       (fun ha => hw1.arm x Ex1 hx1 ha) (fun hd => hw1.view x Ex1 hx1 hd)

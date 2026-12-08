@@ -330,7 +330,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
     (Γ1 := K6p) rfl (by simp [K6p, K6, K5, K4', K4, K3, K2', K2, K1, A2.setE, upd, A2.kill]) (by simp) hview
     hc.ofNone (((hL8.exitScope 8).exitScope 7).endOK _)
   -- `( vec_push src k )`: a number, so nothing moves and nothing ends
-  have hpk : A2.setE (A2.kill .realloc Ty.int.holdsView 5 K6p) 5 { Ev with held := Ev.held ++ ownHeld true .int [] }
+  have hpk : A2.setE (A2.kill .realloc Ty.int.holdsView 5 K6p) 5 { Ev with held := Ev.held ++ ownHeld true .int [], heldFresh := Ev.heldFresh && !Ty.int.holdsView }
       = K6p := by
     funext v
     rcases v with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | v <;>

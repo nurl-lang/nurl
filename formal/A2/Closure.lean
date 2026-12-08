@@ -1606,7 +1606,7 @@ theorem weaker_killAll_more {Mc M : List Dep} {Ed Es : Entry} (hw : EntryWeaker 
       fun hn hb hhf => by
         have hkh : ∀ (ds : List Dep) (E0 : Entry), (RSetup.killAll ds E0).heldFresh = E0.heldFresh := by
           intro ds E0; unfold RSetup.killAll; split <;> rfl
-        rw [hkh] at hhf ⊢; rw [(hkt _ _).1] at hn; rw [(hkt _ _).2] at hb
+        rw [hkh] at hhf ⊢; rw [(hkt _ _).1] at hn; rw [(hkt _ _).2, (hkd _ _).2.2, (hkt _ _).1] at hb
         exact hw.heldFresh hn hb hhf⟩
   · have hf' := killAll_fixed.mp hf
     have hM := hfix hf'
