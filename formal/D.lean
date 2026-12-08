@@ -18,6 +18,7 @@ public import D.RunCov
 public import D.CallWhole
 public import D.CallSim
 public import D.CallRes
+public import D.ExitFree
 public import D.CallStep
 public import D.HandOver
 public import D.Embed
@@ -185,7 +186,19 @@ public import D.ShadowEmb
   (`D.Tie.LowK.pathPre`). The positions are checked by evaluation: `D.Tie.wk` searches a walk
   within a bound (`D.Tie.wk_sound`), and `D.Tie.embB` checks positions for a body
   (`D.Tie.EA`) against the graph (`D.Tie.embB_sound`). A source statement's body
-  shape is read off A2's term (`D.Tie.SK.ofStmt`, `D.Tie.SK.ofStmt_sound`). Still to come
+  shape is read off A2's term (`D.Tie.SK.ofStmt`, `D.Tie.SK.ofStmt_sound`), with the
+  statement forms nurl-cert's `tolean.nu` builds a body from (AGORA-1127): a block, left by
+  an exit or at its end, the result's assignment (`D.Tie.SK.block`, `D.Tie.SK.exit`,
+  `D.Tie.SK.assignExpr`, `D.Tie.SK.assignVar`), and a loop with no condition, left by an
+  exit, which is `while T` and the control flow of a for loop (`D.Tie.SK.loop`,
+  `D.Tie.LowK.loopRound`, `D.Tie.LowK.loopX`, `D.Tie.loop_lowK`). These are forms, not every
+  emitted body: a for loop binds its element through a view (`.view`, `.sat`) or `withElem`,
+  which `SK.ofStmt` does not read yet. `D.Tie.LowK` is indexed by how a way ends, normally or by an exit
+  that leaves `n` blocks besides the innermost (`D.Tie.LowK.blockX0`, `D.Tie.LowK.blockX`).
+  D/ExitFree.lean: `D.Tie.exitFree` holds of a statement with no exit outside a frozen frame,
+  and every step keeps it (`D.Tie.Step.exitFree`); `D.Tie.SK.WF` asks it of a call's inside
+  and a destructor frame, so no exit reaches into them, and a body that unwinds is
+  `D.Tie.DeadX`, which no exit leaves. Still to come
   (step 2c-iv, AGORA-1130): relating `LowK` to the graph nurl-cert emits, which differs from it
   in order and in which operations it has, so `embB` accepts no extracted function yet; then
   nurl-cert emitting the positions and the maps.
@@ -230,9 +243,18 @@ public import D.ShadowEmb
   each chunk's emitted operations along a walk of the graph, shadowing its ideal chunk from what
   the position before promises to what the position after does; a loop's head makes its own
   promise, which the position it is entered from keeps and each round returns to, and a branch's
-  arms promise the same at the join, an empty arm by giving up promises (`D.Tie.EmbE.skip`). `D.Tie.EmbE.sound`: every lowering of the body has a walk
-  from where it starts to where it ends whose operations shadow it (a `ShRun`, not the indexed
-  `Shadow` that `stepsK_emitted`'s `hem` names). `D.Tie.embBE` checks an embedding by evaluation
+  arms promise the same at the join, an empty arm by giving up promises (`D.Tie.EmbE.skip`).
+  `EmbE` carries the blocks around each point (`D.Tie.XS`): a block's end is where an exit of
+  it lands (`D.Tie.EmbE.block`), and an exit's emitted operations shadow the ends of the scopes
+  it leaves (`D.Tie.exitOps`) along a walk to its target (`D.Tie.EmbE.exit`,
+  `D.Tie.EmbE.sound_out`, `D.Tie.embBX_sound`; AGORA-1127). A loop with no condition has a
+  `while`'s head and no edge out (`D.Tie.EmbE.loop`). A scope whose body cannot end
+  normally (`D.Tie.SK.noNormal`, `D.Tie.LowK.ne_none_of_noNormal`) needs no walk for its
+  normal end; its exits carry its end (`D.Tie.EmbE.scopeX`). `D.Tie.EmbE.sound`: every
+  lowering of the body that ends normally (`LowK … none p`) has a walk from where it starts
+  to where it ends whose operations shadow it (a `ShRun`, not the indexed `Shadow` that
+  `stepsK_emitted`'s `hem` names); `D.Tie.EmbE.sound_out` also covers every lowering that
+  takes an exit, with a walk to the exit's recorded target. `D.Tie.embBE` checks an embedding by evaluation
   (`D.Tie.chunkB`: a walk and a shadow per chunk; `D.Tie.embBE_sound`). `D.Tie.stepsK_emb`
   reaches `stepsK_emitted`'s conclusion through `ShRun`: with such an embedding from the graph's
   entry (no slot differing there, any slots promised off, as every flag starts off), the
