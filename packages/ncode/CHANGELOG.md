@@ -25,6 +25,11 @@ All notable changes to this package are documented here.
 - `tests/agent_test.sh` [12/12] and `tests/remote_test.sh`: `/mcp` at the
   prompt and from a browser.
 
+### Changed
+
+- Needs toolchain 0.100.0 (`nurl-version`): the MCP client is the
+  standard library's `stdlib/ext/mcp_conn.nu`, new in it.
+
 ## [0.4.0] — 2026-12-08
 
 ### Added

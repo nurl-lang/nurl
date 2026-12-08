@@ -33,6 +33,11 @@ All notable changes to the `nurllama` package.
   `tests/mcp_echo.py`, a stdio and HTTP test server; `tests/webui_test.sh`
   [5/6] and a tool turn with a model.
 
+### Changed
+
+- Needs toolchain 0.100.0 (`nurl-version`): the MCP client is the
+  standard library's `stdlib/ext/mcp_conn.nu`, new in it.
+
 ## [0.36.0] — 2026-12-08
 
 ### Added
