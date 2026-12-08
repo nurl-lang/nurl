@@ -262,7 +262,7 @@ theorem dfnA_ok : FnOK P dfnA := by
     by simp [dfnA], by simp [dfnA], ?_, _,
     assign_res (by simp [↓sigCtx_noRegion (fn := dfnA) (by decide), dfnA, R0, resMode]) ?_ sig_dfnA_flags, ?_, ?_, ?_⟩
   · intro pt hpt; simp [dfnA] at hpt; subst hpt
-    simp [DA, TA, Ty.ok, Ty.isStruct, Ty.holdsView, Ty.dtorFree, Ty.hasGuard]
+    simp [DA, TA, Ty.ok, Ty.isStruct, Ty.holdsView, Ty.dtorFree, Ty.hasGuard, Ty.hasFn]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [dfnA] at h⟩
     · simp [dfnA] at hi; subst hi; simp [dfnA] at hs
     · simp [dfnA] at hi; subst hi; simp [dfnA] at hb
@@ -285,7 +285,7 @@ theorem ufnA_ok : FnOK P ufnA := by
     by simp [ufnA], by simp [ufnA], ?_, _,
     assign_res (by simp [↓sigCtx_noRegion (fn := ufnA) (by decide), ufnA, R0, resMode]) ?_ sig_ufnA_flags, ?_, ?_, ?_⟩
   · intro pt hpt; simp [ufnA] at hpt; subst hpt
-    simp [DA, TA, Ty.ok, Ty.isStruct, Ty.owning, Ty.holdsView, Ty.dtorFree, Ty.hasGuard]
+    simp [DA, TA, Ty.ok, Ty.isStruct, Ty.owning, Ty.holdsView, Ty.dtorFree, Ty.hasGuard, Ty.hasFn]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [ufnA] at h⟩
     · simp [ufnA] at hi; subst hi; simp [ufnA] at hs
     · simp [ufnA] at hi; subst hi; simp [ufnA, Stmt.assigns]

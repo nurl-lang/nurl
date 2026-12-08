@@ -900,14 +900,14 @@ theorem rhs_arcNew {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {t : Ty} {v : Val}
   have hheap : HeapOK m2 := HeapOK.mono post.inv.heap rfl (fun _ h => h) (Nat.le_succ _) hbo (post.inv.heap.views.fresh hfr (by simp))
   have hB : BlocksIn m2 := fun k bl hk => by
     rcases hcases k bl hk with ⟨rfl, rfl⟩ | ⟨_, h⟩
-    · refine ⟨htok, hvf, fun p hp => ?_, Or.inr hnc, arcDtorOK hvd hpl.2, hng⟩
+    · refine ⟨htok, Or.inl hvf, fun p hp => ?_, Or.inr hnc, arcDtorOK hvd hpl.2, hng⟩
       obtain rfl : v = p := Option.some.inj hp
       exact ⟨pu.wf, pu.sh.grow hb⟩
     · obtain ⟨h1, h2, h3, h4⟩ := post.inv.blocks k bl h
       exact ⟨h1, h2, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.grow hb⟩, h4⟩
   refine ⟨⟨post.inv.grow rfl hheap (Nat.le_refl _) hb hB, post.nv, Nat.le_trans post.nid (Nat.le_succ _),
     post.dom, post.frz, post.rootb, post.cdom, post.cmode, post.dkeep, post.blk.trans hb⟩, ?_⟩
-  exact out_share htok hvd hng hvf pu.wf (ArcBlk.of_arc (Ty.isGuard_of_hasGuard hng) hnew)
+  exact out_share htok hvd hng (.of_noView hvf) pu.wf (ArcBlk.of_arc (Ty.isGuard_of_hasGuard hng) hnew)
 
 /-- A3.2, `locked_new`: as `arc_new` (`rhs_arcNew`), into a lock block: the tree taken from `y`, of a type that holds no view
     and no closure, moves into a fresh block, whose key no share names yet:
@@ -953,7 +953,7 @@ theorem rhs_lockBlk_post {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {t : Ty} {v 
   have hheap : HeapOK m2 := HeapOK.mono post.inv.heap rfl (fun _ h => h) (Nat.le_succ _) hbo (post.inv.heap.views.fresh hfr (by simp))
   have hB : BlocksIn m2 := fun k bl hk => by
     rcases hcases k bl hk with ⟨rfl, rfl⟩ | ⟨_, h⟩
-    · refine ⟨htok, hvf, fun p hp => ?_, Or.inl rfl, hdk, hng⟩
+    · refine ⟨htok, Or.inl hvf, fun p hp => ?_, Or.inl rfl, hdk, hng⟩
       obtain rfl : v = p := Option.some.inj hp
       exact ⟨pu.wf, pu.sh.grow hb⟩
     · obtain ⟨h1, h2, h3, h4⟩ := post.inv.blocks k bl h
@@ -1033,6 +1033,7 @@ theorem rhs_rwRead {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {k : Nat
       exact ⟨k0, t0, q, rfl, by simp [m2, upd_ne _ _ hkn0, hk0]⟩
   have hheap : HeapOK m2 := HeapOK.mono hi.heap rfl (fun _ h => h) (Nat.le_succ _) hbo hv
   obtain ⟨htok, hvf, hpay, _, hdk, hng⟩ := hi.blocks k _ hk
+  replace hvf := hvf.noView (by simp)
   obtain ⟨hwp, hshp⟩ := hpay p rfl
   -- (Agora #804: the payload is a lock's, `Ty.lkPay`, whatever destructor
   -- value it is: the view reads it in place and owns none of it)
@@ -1055,7 +1056,7 @@ theorem rhs_rwRead {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {k : Nat
     | snd ha => exact (hshp.grow hb) u k' q ha
   have hB : BlocksIn m2 := fun k' bl hk' => by
     rcases hcases k' bl hk' with ⟨rfl, rfl⟩ | ⟨_, h⟩
-    · exact ⟨hok, hvf', fun q hq => by cases hq; exact ⟨hwv, hsh⟩, Or.inr (by simp [Ty.hasCell, hnc]), viewDtorOK hrv,
+    · exact ⟨hok, Or.inl hvf', fun q hq => by cases hq; exact ⟨hwv, hsh⟩, Or.inr (by simp [Ty.hasCell, hnc]), viewDtorOK hrv,
         by simp [Ty.hasGuard, hng]⟩
     · obtain ⟨h1, h2, h3, h4⟩ := hi.blocks k' bl h
       exact ⟨h1, h2, fun q hq => ⟨(h3 q hq).1, (h3 q hq).2.grow hb⟩, h4⟩
@@ -1664,6 +1665,7 @@ theorem atomic_pres {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {k n n'
     RhsPost m { m with blk := upd m.blk k (some ⟨.int, .lock, some (.int n')⟩) } Γ Γ F ∧
     RhsOut { m with blk := upd m.blk k (some ⟨.int, .lock, some (.int n')⟩) } Γ intE (.int r) false := by
   obtain ⟨htok, hvf, _, _⟩ := hi.blocks k _ hk
+  replace hvf := hvf.noView (by simp)
   have hb : BlkLe m.blk (upd m.blk k (some ⟨.int, .lock, some (.int n')⟩)) := BlkLe.setLock hk _
   obtain ⟨hkey, _, _⟩ := hi.heap.blk k _ hk
   have hcases : ∀ k' bl, upd m.blk k (some ⟨.int, .lock, some (.int n')⟩) k' = some bl →
@@ -1687,7 +1689,7 @@ theorem atomic_pres {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {k n n'
     HeapOK.mono hi.heap rfl (fun _ h => h) (Nat.le_refl _) hbo (hi.heap.views.setLock hk hnv _)
   have hB : BlocksIn { m with blk := upd m.blk k (some ⟨.int, .lock, some (.int n')⟩) } := fun k' bl hk' => by
     rcases hcases k' bl hk' with ⟨rfl, rfl⟩ | ⟨_, h⟩
-    · exact ⟨htok, hvf, fun p hp => (by cases hp; exact ⟨.int, SharesOK.of_noArc rfl⟩), Or.inl rfl, noDead (by simp) rfl, rfl⟩
+    · exact ⟨htok, Or.inl hvf, fun p hp => (by cases hp; exact ⟨.int, SharesOK.of_noArc rfl⟩), Or.inl rfl, noDead (by simp) rfl, rfl⟩
     · obtain ⟨h1, h2, h3, h4⟩ := hi.blocks k' bl h
       exact ⟨h1, h2, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.grow hb⟩, h4⟩
   have hinv : MInv { m with blk := upd m.blk k (some ⟨.int, .lock, some (.int n')⟩) } Γ :=
@@ -1805,6 +1807,7 @@ theorem setPay_pres {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {k : Na
     (hsh : SharesOK m t p') :
     RhsPost m { m with blk := upd m.blk k (some ⟨t, .lock, some p'⟩) } Γ Γ F := by
   obtain ⟨htok, hvf, _, _, hdfk⟩ := hi.blocks k _ hk
+  replace hvf := hvf.noView (by simp)
   have hb : BlkLe m.blk (upd m.blk k (some ⟨t, .lock, some p'⟩)) := BlkLe.setLock hk _
   obtain ⟨hkey, _, hall⟩ := hi.heap.blk k _ hk
   have hcases : ∀ k' bl, upd m.blk k (some ⟨t, .lock, some p'⟩) k' = some bl →
@@ -1844,7 +1847,7 @@ theorem setPay_pres {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {k : Na
   have hB : BlocksIn { m with blk := upd m.blk k (some ⟨t, .lock, some p'⟩) } := fun k' bl hk' => by
     rcases hcases k' bl hk' with ⟨hkk, hbl⟩ | ⟨_, h⟩
     · subst hkk hbl
-      exact ⟨htok, hvf, fun q hq => (by cases hq; exact ⟨hw, hsh.grow hb⟩), Or.inl rfl, hdfk⟩
+      exact ⟨htok, Or.inl hvf, fun q hq => (by cases hq; exact ⟨hw, hsh.grow hb⟩), Or.inl rfl, hdfk⟩
     · obtain ⟨h1, h2, h3, h4⟩ := hi.blocks k' bl h
       exact ⟨h1, h2, fun q hq => ⟨(h3 q hq).1, (h3 q hq).2.grow hb⟩, h4⟩
   exact ⟨hi.grow rfl hheap (Nat.le_refl _) hb hB, rfl, Nat.le_refl _, fun _ => rfl, fun _ _ => rfl,
@@ -1912,6 +1915,7 @@ theorem chanSendClosed_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {k : Nat}
     (hk : m1.blk k = some ⟨t, .lock, o⟩) (hfr : m1.blk m1.nid = none) :
     RhsPost m { m1 with nid := m1.nid + 1, blk := upd m1.blk m1.nid (some ⟨s, .lock, some v⟩) } Γ Γ1 F := by
   obtain ⟨htok, hvf, _, _, hdk, hng⟩ := post.inv.blocks k _ hk
+  replace hvf := hvf.noView (by simp)
   obtain ⟨hso, hsv, hdk'⟩ := chan_elem_blk (o' := some v) ht htok hvf hdk
   have hsg : s.hasGuard = false := by
     have := Ty.hasGuard_undtor t; rw [ht, hng] at this; simpa [Ty.hasGuard] using this
@@ -1932,6 +1936,7 @@ theorem chanRecv_pres {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {k : 
         some (.pair (.node u c d es) (.int f))⟩) } Γ ⟨.sum .int s, .own, true, [], [], false, false, false, false⟩
       (.inr v) true := by
   obtain ⟨htok0, hvf0, hpay, _⟩ := hi.blocks k _ hk
+  replace hvf0 := hvf0.noView (by simp)
   obtain ⟨hwp0, hshp0⟩ := hpay _ rfl
   have hwp : WFv (.prod (.vec s) .int) (.pair (.node u c d (v :: es)) (.int f)) := ht ▸ hwp0.undtor
   have hshp : SharesOK m (.prod (.vec s) .int) (.pair (.node u c d (v :: es)) (.int f)) :=
@@ -2052,6 +2057,7 @@ theorem acquire_pres {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {k : N
     RhsPost m { m with blk := upd m.blk k (some ⟨t, .lock, none⟩), taken := T } Γ Γ F ∧
     RhsOut { m with blk := upd m.blk k (some ⟨t, .lock, none⟩), taken := T } Γ (lockE t) v v.owns := by
   obtain ⟨htok, hvf, hpay, _, hdfk⟩ := hi.blocks k _ hk
+  replace hvf := hvf.noView (by simp)
   obtain ⟨hwv, hshv⟩ := hpay v rfl
   have hb : BlkLe m.blk (upd m.blk k (some ⟨t, .lock, none⟩)) := BlkLe.setLock hk none
   obtain ⟨hkey, hnd, hall⟩ := hi.heap.blk k _ hk
@@ -2076,7 +2082,7 @@ theorem acquire_pres {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {k : N
     HeapOK.mono hi.heap rfl (fun _ h => h) (Nat.le_refl _) hbo (hi.heap.views.setLock hk hnv _)
   have hB : BlocksIn { m with blk := upd m.blk k (some ⟨t, .lock, none⟩), taken := T } := fun k' bl hk' => by
     rcases hcases k' bl hk' with ⟨rfl, rfl⟩ | ⟨_, h⟩
-    · exact ⟨htok, hvf, fun p hp => (by cases hp), Or.inl rfl, hdfk⟩
+    · exact ⟨htok, Or.inl hvf, fun p hp => (by cases hp), Or.inl rfl, hdfk⟩
     · obtain ⟨h1, h2, h3, h4⟩ := hi.blocks k' bl h
       exact ⟨h1, h2, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.grow hb⟩, h4⟩
   have hinv : MInv { m with blk := upd m.blk k (some ⟨t, .lock, none⟩), taken := T } Γ := hi.grow rfl hheap (Nat.le_refl _) hb hB
@@ -2136,6 +2142,7 @@ theorem reap_pres {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {k n f : 
     RhsOut { m with blk := upd m.blk k (some ⟨Ty.nest n (.dtor f u), .dead, none⟩) } Γ
       ⟨Ty.nest n (.dtor f u), .own, true, [], [], false, false, false, false⟩ v true := by
   obtain ⟨htok, hvf, hpay, hcell, hdfk⟩ := hi.blocks k _ hk
+  replace hvf := hvf.noView (by simp)
   obtain ⟨hwv, hshv⟩ := hpay v rfl
   have hb : BlkLe m.blk (upd m.blk k (some ⟨Ty.nest n (.dtor f u), .dead, none⟩)) := BlkLe.setDead hk none
   obtain ⟨hkey, hnd, hall⟩ := hi.heap.blk k _ hk
@@ -2160,7 +2167,7 @@ theorem reap_pres {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {k n f : 
     HeapOK.mono hi.heap rfl (fun _ h => h) (Nat.le_refl _) hbo (hi.heap.views.setDead hk _)
   have hB : BlocksIn { m with blk := upd m.blk k (some ⟨Ty.nest n (.dtor f u), .dead, none⟩) } := fun k' bl hk' => by
     rcases hcases k' bl hk' with ⟨rfl, rfl⟩ | ⟨_, h⟩
-    · exact ⟨htok, hvf, fun p hp => (by cases hp), hcell, hdfk⟩
+    · exact ⟨htok, Or.inl hvf, fun p hp => (by cases hp), hcell, hdfk⟩
     · obtain ⟨h1, h2, h3, h4⟩ := hi.blocks k' bl h
       exact ⟨h1, h2, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.grow hb⟩, h4⟩
   have hinv : MInv { m with blk := upd m.blk k (some ⟨Ty.nest n (.dtor f u), .dead, none⟩) } Γ :=
@@ -2754,7 +2761,7 @@ theorem rhs_slit {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {bs : List
   have hB : BlocksIn m2 := fun k b hk => by
     rcases hcases k b hk with ⟨rfl, rfl⟩ | ⟨_, h⟩
     · have hdt : bl.DtorOK := ⟨fun _ _ => Or.inl rfl, fun h => (by cases h), fun h => (by cases h)⟩
-      refine ⟨rfl, rfl, fun p hp => ?_, .inr rfl, hdt, rfl⟩
+      refine ⟨rfl, Or.inl rfl, fun p hp => ?_, .inr rfl, hdt, rfl⟩
       cases hp
       exact ⟨hwN, SharesOK.of_noArc rfl⟩
     · obtain ⟨h1, h2, h3, h4⟩ := hi1.blocks k b h

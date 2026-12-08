@@ -1028,8 +1028,7 @@ theorem ok_vecElems {t : Ty} (h : t.ok = true) :
     · exact ih (Ty.ok_vec_elem h) u hu
   | slice t ih =>
     simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h; simpa only [vecElems] using ih h.1
-  | arc t ih =>
-    simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h; simpa only [vecElems] using ih h.1.1.1
+  | arc t ih => simpa only [vecElems] using ih (Ty.ok_arc h).1
   | rguard t ih =>
     simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h; simpa only [vecElems] using ih h.1.1.1.1
   | lk t ih =>

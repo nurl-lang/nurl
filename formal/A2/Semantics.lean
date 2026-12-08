@@ -328,7 +328,7 @@ inductive WFv : Ty → Val → Prop
       WFv te v → q.Fits te cs → WFv (.fn ms q) (.pkg fs te ms v cs)
   /-- A3.1: a share; its block, in memory, holds the payload it carries, one
       that holds no view. -/
-  | arc {t : Ty} {k : Nat} {p : Val} : WFv t p → t.holdsView = false → WFv (.arc t) (.arc k p)
+  | arc {t : Ty} {k : Nat} {p : Val} : WFv t p → t.PayViews → WFv (.arc t) (.arc k p)
   /-- A3.2: a lock share; its block, in memory, is a lock block of its type. -/
   | lk {t : Ty} {k : Nat} : WFv (.lk t) (.lk k)
   /-- A3.5: a cell share; its block is a lock block of its type too. -/

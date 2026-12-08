@@ -90,9 +90,9 @@ theorem GlobsOK.noDead {P : Prog} {G : Globs} (hG : GlobsOK P G) {k : Nat} {bl :
   · refine ⟨.lk u, WFv.lk, fun u' k'' p' ha => ?_⟩
     cases ha
     exact ⟨o, hk'⟩
-  · have hwp : WFv u p ∧ u.holdsView = false := by
+  · have hwp : WFv u p ∧ u.PayViews := by
       have h := hk'.arc (Ty.isGuard_of_hasGuard (Ty.ok_arc_guard htok))
-      exact ⟨((hB k' _ p h rfl).1), (hG.inv.blocks k' _ h).2.1⟩
+      exact ⟨((hB k' _ p h rfl).1), (hG.inv.blocks k' _ h).2.1.payViews⟩
     refine ⟨.arc u, WFv.arc hwp.1 hwp.2, fun u' k'' p' ha => ?_⟩
     cases ha
     exact hk'

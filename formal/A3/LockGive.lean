@@ -150,14 +150,14 @@ theorem _root_.A2.WFv.not_href {τ : Ty} {v : Val} (hw : WFv τ v) {c : Nat} : �
   | dtor _ _ ih => exact ih
   | _ => intro h; cases h
 
-/-- **Agora #837: a tree of a type that holds no read guard and no view
-    refers to no view**: its shares name `arc` blocks and lock blocks (only
-    a guard's share names a view, `ArcBlk`), and it holds no handle into a
-    payload and no view (`Refers`). -/
+/-- **Agora #837: a tree of a type that holds no read guard refers to no
+    view**: its shares name `arc` blocks and lock blocks (only a guard's
+    share names a view, `ArcBlk`), and a view it holds refers only to a
+    static literal's block (`Refers`). -/
 theorem _root_.A2.WFv.refers_noView {B : Nat → Option Blk} {σ : Ty} {v : Val} (hw : WFv σ v)
-    (hsh : SharesIn B σ v) (hg : σ.hasGuard = false) (hvf : σ.holdsView = false) {k : Nat}
+    (hsh : SharesIn B σ v) (hg : σ.hasGuard = false) {k : Nat}
     (hr : Refers B v k) {bl : Blk} (hk : B k = some bl) : bl.kind ≠ .view := by
-  rcases hr with hs | ⟨bl', _, _, d, o, l, hs, _⟩
+  rcases hr with hs | ⟨bl', hbl, hst, d, o, l, hs, _⟩
   · obtain ⟨u, p, ha⟩ : ∃ u p, ArcIn σ v u k p := by
       rcases hs with ⟨p, hs⟩ | hs
       · exact hw.sub_share (Or.inl ⟨p, rfl⟩) hs
@@ -170,59 +170,60 @@ theorem _root_.A2.WFv.refers_noView {B : Nat → Option Blk} {σ : Ty} {v : Val}
       rcases hf with ⟨_, h⟩ | ⟨w, _, _, rfl, _, _⟩
       · cases h; simp
       · rw [ha.guard_hasGuard hw rfl] at hg; cases hg
-  · obtain ⟨s, hin⟩ := hw.sub_view hs
-    have := hin.holdsView; rw [hvf] at this; cases this
+  · -- a view refers only to a static literal's block (AGORA-1179: so a
+    -- payload's views of itself are no guard's either)
+    rw [hk] at hbl; cases hbl; rw [hst]; simp
 
 /-- What the invariant says of every block's payload (`MInv.blocks`,
     `BlocksIn`): a well-formed tree of the block's type, whose shares name
-    blocks, of a type that holds no read guard (Agora #837) and no view. -/
+    blocks, of a type that holds no read guard (Agora #837). -/
 def BlksFree (B : Nat → Option Blk) : Prop :=
   ∀ k bl p, B k = some bl → bl.pay = some p →
-    WFv bl.ty p ∧ SharesIn B bl.ty p ∧ bl.ty.hasGuard = false ∧ bl.ty.holdsView = false
+    WFv bl.ty p ∧ SharesIn B bl.ty p ∧ bl.ty.hasGuard = false
 
 theorem _root_.A2.BlocksIn.free {m : Mem} (h : BlocksIn m) : BlksFree m.blk := fun k bl p hk hp => by
-  obtain ⟨_, hvf, hpay, _, _, hg⟩ := h k bl hk
-  exact ⟨(hpay p hp).1, (hpay p hp).2, hg, hvf⟩
+  obtain ⟨_, _, hpay, _, _, hg⟩ := h k bl hk
+  exact ⟨(hpay p hp).1, (hpay p hp).2, hg⟩
 
-/-- **Agora #837: a value of a type that holds no read guard and no view
-    reaches no view** (`NoGuard`): not through its own shares
-    (`WFv.refers_noView`), nor through the payloads of the blocks it reaches,
-    whose types hold none either (`BlksFree`). -/
+/-- **Agora #837: a value of a type that holds no read guard reaches no
+    view** (`NoGuard`): not through its own shares (`WFv.refers_noView`), nor
+    through the payloads of the blocks it reaches, whose types hold none
+    either (`BlksFree`). -/
 theorem noGuard_of_free {B : Nat → Option Blk} (hB : BlksFree B) {τ : Ty} {v : Val} (hw : WFv τ v)
-    (hsh : SharesIn B τ v) (hg : τ.hasGuard = false) (hvf : τ.holdsView = false) : NoGuard B [v] := by
+    (hsh : SharesIn B τ v) (hg : τ.hasGuard = false) : NoGuard B [v] := by
   intro k hr bl hk
   cases hr with
   | root hv hr =>
     simp only [List.mem_singleton] at hv; subst hv
-    exact hw.refers_noView hsh hg hvf hr hk
+    exact hw.refers_noView hsh hg hr hk
   | @pay _ k' bl' _ hk' hr =>
     cases hp : bl'.pay with
     | none =>
       simp only [Blk.keeps, hp, Option.getD_none] at hr
-      exact WFv.int.refers_noView (fun _ _ _ ha => ha.not_int.elim) rfl rfl hr hk
+      exact WFv.int.refers_noView (fun _ _ _ ha => ha.not_int.elim) rfl hr hk
     | some p =>
       simp only [Blk.keeps, hp, Option.getD_some] at hr
-      obtain ⟨hw', hsh', hg', hvf'⟩ := hB k' bl' p hk' hp
-      exact hw'.refers_noView hsh' hg' hvf' hr hk
+      obtain ⟨hw', hsh', hg'⟩ := hB k' bl' p hk' hp
+      exact hw'.refers_noView hsh' hg' hr hk
 
 /-- **The crossing check cannot fail on a value of a type that holds no cell
-    share, no read guard and no view** (`SendCheck`): it holds no cell share
+    share and no read guard** (`SendCheck`): it holds no cell share
     (`WFv.noCell_hasCell`) and reaches no view (`noGuard_of_free`).  It may
     hold `arc` and lock shares (Agora #803's `Locked Conn`). -/
 theorem sendCheck_free {B : Nat → Option Blk} (hB : BlksFree B) {τ : Ty} {v : Val} (hw : WFv τ v)
-    (hsh : SharesIn B τ v) (hg : τ.hasGuard = false) (hvf : τ.holdsView = false)
+    (hsh : SharesIn B τ v) (hg : τ.hasGuard = false)
     (hnc : τ.hasCell = false) (st : Var → Option Slot) : SendCheck B [v] st := by
-  refine ⟨fun k ⟨w, hw', hs⟩ => ?_, noGuard_of_free hB hw hsh hg hvf⟩
+  refine ⟨fun k ⟨w, hw', hs⟩ => ?_, noGuard_of_free hB hw hsh hg⟩
   simp only [List.mem_singleton] at hw'; subst hw'
   exact (hw.noCell_hasCell hnc hs).elim
 
 /-- ... so the give-back's check (`GiveCheck`) passes on what a check-out's
     binding can give back (`Giveable`) of such a type. -/
 theorem giveCheck_of {m : Mem} (hB : BlocksIn m) {x : Var} {t : Ty} {o : Bool} {v : Val}
-    (hg : Giveable m.blk t ⟨o, some v⟩) (hng : t.hasGuard = false) (hvf : t.holdsView = false)
+    (hg : Giveable m.blk t ⟨o, some v⟩) (hng : t.hasGuard = false)
     (hnc : t.hasCell = false) : GiveCheck m x ⟨o, some v⟩ := fun w hw => by
   cases hw
-  exact sendCheck_free hB.free hg.wfv hg.shares hng hvf hnc _
+  exact sendCheck_free hB.free hg.wfv hg.shares hng hnc _
 
 /-- A checked-out lock block's payload type holds no read guard and no view
     (`MInv.blocks`, Agora #837), and, if it owns a destructor value, no cell
@@ -230,7 +231,7 @@ theorem giveCheck_of {m : Mem} (hB : BlocksIn m) {x : Var} {t : Ty} {o : Bool} {
 theorem checkedOut_free {m : Mem} (hB : BlocksIn m) {k : Nat} {t : Ty} (hk : CheckedOut m k t) :
     t.hasGuard = false ∧ t.holdsView = false ∧ (t.dtorFree = false → t.hasCell = false) := by
   obtain ⟨_, hvf, _, _, hdk, hg⟩ := hB k _ hk.1
-  refine ⟨hg, hvf, fun hd => ?_⟩
+  refine ⟨hg, hvf.noView (by simp), fun hd => ?_⟩
   rcases hdk.1 (by simp) (by simp) with h | ⟨_, h⟩ | ⟨h, _⟩
   · simp only at h; rw [hd] at h; cases h
   · exact (Ty.lkPay_dtor h hd).2
@@ -276,8 +277,8 @@ theorem giveCheck_typed {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : Ent
     (hw : WFv t v) (ho : o = true ∨ t = .int) (hk : CheckedOut m k t) (hnc : t.hasCell = false) :
     Giveable m.blk t ⟨o, some v⟩ ∧ GiveCheck m x ⟨o, some v⟩ := by
   have hg := giveable_of hi hx hty hsl hw ho
-  obtain ⟨hng, hvf, _⟩ := checkedOut_free hi.blocks hk
-  exact ⟨hg, giveCheck_of hi.blocks hg hng hvf hnc⟩
+  obtain ⟨hng, _, _⟩ := checkedOut_free hi.blocks hk
+  exact ⟨hg, giveCheck_of hi.blocks hg hng hnc⟩
 
 /-- ... for every destructor payload (`Ty.lkPay`'s: no cell share). -/
 theorem giveCheck_typed_dtor {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : Entry} {t : Ty} {k : Nat}
@@ -607,8 +608,8 @@ theorem scopeL_typed_panic_give {P : Prog} {Γ Δ : Ctx} {F : List Var} {k : Nat
   have hback : BlkBack mo.blk m1.blk := by rw [hb0]; exact Step.panic_blkBack hs
   have hg := Giveable.grow hback.1 (giveable_of hi.toMInv hx hty hxm hw ho)
   have hB1 : BlocksIn m1 := MInv.blocks_back hi.toMInv hback
-  obtain ⟨hng, hvf, _⟩ := checkedOut_free hB1 hk1
-  exact ⟨hg, giveCheck_of hB1 hg hng hvf hnc⟩
+  obtain ⟨hng, _, _⟩ := checkedOut_free hB1 hk1
+  exact ⟨hg, giveCheck_of hB1 hg hng hnc⟩
 
 /-- Agora #805, #825, #837: **at every panic point of a typed check-out, `x`
     holds a `t` or nothing**, for every payload type that holds no cell share

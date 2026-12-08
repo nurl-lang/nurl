@@ -1172,6 +1172,7 @@ theorem pres_reap {P : Prog} {Γ Δ : Ctx} {F : List Var} {r : Stmt} (ht : StmtT
   have hanchS := hi.leafAnchS hsp
   -- what the invariant says of the block
   obtain ⟨htok, hvf, _, _, hdead, _⟩ := hi.blocks k _ hk
+  replace hvf := hvf.noView (by simp)
   have hstr : u.isStruct = true := by
     have := Ty.ok_of_nest htok; simp [Ty.ok] at this; exact this.1
   have hfn : (Ty.nest n (.dtor f u)).hasFn = false := by
@@ -5141,6 +5142,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         · exact h
         · cases h
       obtain ⟨htok, hvf, _, _, hdk, _⟩ := hi.blocks kk _ hk
+      replace hvf := hvf.noView (by simp)
       have hstr : u.isStruct = true := by
         have := Ty.ok_of_nest htok; simp [Ty.ok] at this; exact this.1
       have hfn : (Ty.nest n (.dtor f u)).hasFn = false := by

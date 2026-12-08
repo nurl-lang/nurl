@@ -791,42 +791,6 @@ theorem WFv.noHref {τ : Ty} {v : Val} (hw : WFv τ v) {c : Nat} : ¬ Sub (.href
   | inr _ ih => intro h; cases h with | inr h => exact ih h
   | dtor _ _ ih => exact ih
 
-/-- No payload holders read holds a view (`MInv.blocks`: no block's type
-    holds one). -/
-theorem MInv.noViewPay {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {d o l : Nat} : ¬ InPay m (.view d o l) := by
-  rintro ⟨k', bl, hk, hs⟩
-  obtain ⟨_, hhv, hpay, _⟩ := hi.blocks k' bl hk
-  have hrd : bl.rd = .int 0 ∨ ∃ p, bl.pay = some p ∧ bl.rd = p := by
-    obtain ⟨ty, kd, pay⟩ := bl
-    cases kd <;> cases pay <;> simp [Blk.rd, Blk.tree]
-  rcases hrd with h | ⟨p, hp, h⟩
-  · rw [h] at hs; cases hs
-  · rw [h] at hs
-    exact (hpay p hp).1.noView hhv hs
-
-/-- **The views of the node a live binding names** have addresses no
-    package holds, when what it holds reaches memory through clean roots only
-    and no share: an owner's tree's views, or a borrow's pointee's (in an
-    owned tree: no payload holds a view). -/
-theorem MInv.vecOf_views {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
-    (hl : E.live = true) {t : Ty} {c d : Nat} {es : List Val} (hvec : VecOf m y t c d es)
-    (hc : CleanDeps Γ E.held) : ∀ i o l, Sub (.view i o l) (.node t c d es) → PkgFreeId m i := by
-  intro i o l hv
-  obtain ⟨sl, hsl, _, hso, _⟩ := hi.slot y E hy
-  obtain ⟨_, _, hvv⟩ := hvec
-  rcases hvv with hst | ⟨hst, hna⟩
-  · rw [hst] at hsl; cases hsl
-    exact hi.pkgFree y E true _ hy (Or.inl hl) hst i (Or.inr (Or.inr (Or.inr ⟨hso.symm, hc, o, l, hv⟩)))
-  · rw [hst] at hsl; cases hsl
-    have hm : E.mode = .bor ∨ E.mode = .rootb := by
-      have h := hso.symm
-      have hnr := hi.noRegion y E hy
-      cases hm : E.mode <;> simp_all [Mode.ownSlot]
-    rcases hna with ⟨r, T, hT, hs, _⟩ | ⟨k, bl, hk, hs, _⟩
-    · exact hi.pkgFree y E false _ hy (Or.inl hl) hst i
-        (Or.inr (Or.inr (Or.inl ⟨hm, hc, c, r, T, t, d, es, .refl _, hT, hs, o, l, hv⟩)))
-    · exact (hi.noViewPay ⟨k, bl, hk, hv.trans hs⟩).elim
-
 theorem VecOf.home {m : Mem} {y : Var} {t : Ty} {c d : Nat} {es : List Val} (h : VecOf m y t c d es) :
     Home m (.node t c d es) := by
   obtain ⟨_, _, hv⟩ := h
@@ -911,6 +875,55 @@ theorem HeapOK.pkgFree_of_pay {m : Mem} (hh : HeapOK m) {i : Nat} (hp : PayAddr 
   have hsT : Sub (.node t c d es) T := hN.trans ((Sub.pkg (Sub.refl _)).trans hP)
   exact ⟨fun e => hh.notPay hT (by rw [e]; exact hsT.ids c (by simp [Val.ids])) hp,
     fun e => hh.notPay hT (by rw [e]; exact hsT.ids d (by simp [Val.ids])) hp⟩
+
+/-- AGORA-1179: a view a payload holders read holds names an address of
+    that payload (`MInv.blocks`: a block's type holds no view, or the block
+    is an `arc` block whose views read its own payload, `PaySelf`), so no
+    package of an owned tree holds it (`BlkOwn`). -/
+theorem MInv.viewPay_free {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {d o l : Nat} (hp : InPay m (.view d o l)) :
+    PkgFreeId m d := by
+  obtain ⟨k', bl, hk, hs⟩ := hp
+  obtain ⟨_, hvk, hpay, _⟩ := hi.blocks k' bl hk
+  have hrd : bl.rd = .int 0 ∨ ∃ p, bl.pay = some p ∧ bl.rd = p := by
+    obtain ⟨ty, kd, pay⟩ := bl
+    cases kd <;> cases pay <;> simp [Blk.rd, Blk.tree]
+  rcases hrd with h | ⟨p, hp, h⟩
+  · rw [h] at hs; cases hs
+  · rw [h] at hs
+    rcases hvk with hhv | ⟨ha, _, _, hself⟩
+    · exact ((hpay p hp).1.noView hhv hs).elim
+    obtain ⟨s, hvi⟩ := (hpay p hp).1.viewIn hs
+    obtain ⟨d', o', l', c, es, he, hn, _⟩ := hself p hp s _ hvi
+    cases he
+    have htree : bl.tree = p := by
+      obtain ⟨ty, kd, pay⟩ := bl
+      cases ha; simp only at hp; subst hp; rfl
+    have hdi : d ∈ bl.tree.ids := by
+      rw [htree]; exact hn.ids d (by simp [Val.ids])
+    exact hi.heap.pkgFree_of_pay ⟨k', bl, hk, hdi⟩
+
+/-- **The views of the node a live binding names** have addresses no
+    package holds, when what it holds reaches memory through clean roots only
+    and no share: an owner's tree's views, or a borrow's pointee's (in an
+    owned tree: no payload holds a view). -/
+theorem MInv.vecOf_views {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
+    (hl : E.live = true) {t : Ty} {c d : Nat} {es : List Val} (hvec : VecOf m y t c d es)
+    (hc : CleanDeps Γ E.held) : ∀ i o l, Sub (.view i o l) (.node t c d es) → PkgFreeId m i := by
+  intro i o l hv
+  obtain ⟨sl, hsl, _, hso, _⟩ := hi.slot y E hy
+  obtain ⟨_, _, hvv⟩ := hvec
+  rcases hvv with hst | ⟨hst, hna⟩
+  · rw [hst] at hsl; cases hsl
+    exact hi.pkgFree y E true _ hy (Or.inl hl) hst i (Or.inr (Or.inr (Or.inr ⟨hso.symm, hc, o, l, hv⟩)))
+  · rw [hst] at hsl; cases hsl
+    have hm : E.mode = .bor ∨ E.mode = .rootb := by
+      have h := hso.symm
+      have hnr := hi.noRegion y E hy
+      cases hm : E.mode <;> simp_all [Mode.ownSlot]
+    rcases hna with ⟨r, T, hT, hs, _⟩ | ⟨k, bl, hk, hs, _⟩
+    · exact hi.pkgFree y E false _ hy (Or.inl hl) hst i
+        (Or.inr (Or.inr (Or.inl ⟨hm, hc, c, r, T, t, d, es, .refl _, hT, hs, o, l, hv⟩)))
+    · exact hi.viewPay_free ⟨k, bl, hk, hv.trans hs⟩
 
 /-- AGORA-980: ... and so does a view of a static literal's text, in its
     block's payload. -/

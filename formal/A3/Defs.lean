@@ -172,12 +172,12 @@ def SpawnOK (P : Prog) (spawn : Nat → Bool) : Prop :=
     type `arc t` meets it (`Ty.ok` asks it of the payload) ... (A3.3: a read
     guard, a share of a view, is of such a type too, and is `% NotSend`: the
     crossing check refuses it at run time, `NoGuard`, `spawn_guard`.) -/
-theorem arc_spawnOK {t : Ty} (h : (Ty.arc t).ok = true) : (Ty.arc t).holdsView = false :=
-  (Ty.ok_arc h).2
+theorem arc_spawnOK {t : Ty} (_h : (Ty.arc t).ok = true) : (Ty.arc t).holdsView = false :=
+  rfl
 
 /-- ... and so does every share `arc_new` makes: its payload's type holds no
     views (`RhsT.arcNew`), whatever trees it owns. -/
-theorem arc_spawnOK_viewFree {t : Ty} (h : t.holdsView = false) : (Ty.arc t).holdsView = false := h
+theorem arc_spawnOK_viewFree {t : Ty} (_h : t.holdsView = false) : (Ty.arc t).holdsView = false := rfl
 
 /-- A3.2, Send: a lock share crosses to a new thread when its payload holds
     no views, `SpawnOK`'s question again; every A2 type `lk t` meets it

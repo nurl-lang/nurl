@@ -78,6 +78,11 @@ theorem ViewsOK.elem {m : Mem} {t u : Ty} {c d : Nat} {es : List Val} {H : List 
     (hv : ViewsOK m (.vec t) (.node u c d es) H) {e : Val} (he : e ∈ es) : ViewsOK m t e H :=
   fun s v hin => hv s v (ViewIn.child he hin)
 
+/-- AGORA-1179: a share stores no view (what its payload holds is in its
+    block). -/
+theorem ViewsOK.arc {m : Mem} (t : Ty) (T : Val) (H : List Dep) : ViewsOK m (.arc t) T H := by
+  intro s v hin; cases hin
+
 /-- Values that hold no views: nothing inside them can dangle. -/
 theorem ViewsOK.none {m : Mem} {t : Ty} (ht : t.holdsView = false) (T : Val) (H : List Dep) :
     ViewsOK m t T H := by
@@ -212,7 +217,7 @@ theorem SlotOK.grow {m m' : Mem} (hst : m'.st = m.st) (hb : BlkLe m.blk m'.blk) 
 
 /-- What the invariant asks of the blocks. -/
 def BlocksIn (m : Mem) : Prop :=
-  ∀ k bl, m.blk k = some bl → bl.ty.ok = true ∧ bl.ty.holdsView = false ∧
+  ∀ k bl, m.blk k = some bl → bl.ty.ok = true ∧ bl.ViewsOK ∧
     (∀ p, bl.pay = some p → WFv bl.ty p ∧ SharesOK m bl.ty p) ∧ (bl.kind = .lock ∨ bl.ty.hasCell = false) ∧
     -- A2-drop.3d, Agora #610: a view owns nothing (Agora #804: its payload,
     -- its lock block's, of a read guard's view type or owning none), a
@@ -974,13 +979,52 @@ theorem WFv.pkgsOK_noView {τ : Ty} {v : Val} (hw : WFv τ v) (hhv : τ.holdsVie
   obtain ⟨fs', te', ms', e', cs', hs', hc⟩ := names_pkg e c' hc'
   rw [hw.noView_pkg hhv ((Sub.pkg hs').trans hs)] at hc; cases hc
 
+/-- AGORA-1179: ... and so does a value of a type that holds no closure
+    that may hold views (`Ty.hasFn`): each of its packages is Send. -/
+theorem WFv.noFn_pkg {τ : Ty} {v : Val} (hw : WFv τ v) (hhf : τ.hasFn = false) {fs : List Nat}
+    {te : Ty} {ms : List Nat} {e : Val} {cs : List (Var × PMode × Ty)} (hs : Sub (.pkg fs te ms e cs) v) :
+    cs = [] := by
+  induction hw with
+  | int => cases hs
+  | view => cases hs
+  | node _ ih =>
+    cases hs with
+    | child he h => exact ih _ he (by simpa [Ty.hasFn] using hhf) h
+  | pair _ _ iha ihb =>
+    simp only [Ty.hasFn, Bool.or_eq_false_iff] at hhf
+    cases hs with
+    | fst h => exact iha hhf.1 h
+    | snd h => exact ihb hhf.2 h
+  | inl _ ih => simp only [Ty.hasFn, Bool.or_eq_false_iff] at hhf; cases hs with | inl h => exact ih hhf.1 h
+  | inr _ ih => simp only [Ty.hasFn, Bool.or_eq_false_iff] at hhf; cases hs with | inr h => exact ih hhf.2 h
+  | pkg hw' hq _ =>
+    obtain ⟨hv, _, hcs⟩ := hq.send (by simpa [Ty.holdsView, Ty.hasFn] using hhf)
+    cases hs with
+    | refl => exact hcs
+    | pkg h => exact hw'.noView_pkg hv h
+  | arc _ _ => cases hs
+  | rguard _ _ => cases hs
+  | lk => cases hs
+  | cell => cases hs
+  | dtor _ _ ih => exact ih (by simpa [Ty.hasFn] using hhf) hs
+
+/-- ... so its packages are well formed. -/
+theorem WFv.pkgsOK_noFn {τ : Ty} {v : Val} (hw : WFv τ v) (hhf : τ.hasFn = false) : PkgsOK v := by
+  intro fs te ms e cs hs
+  rw [hw.noFn_pkg hhf hs]
+  refine ⟨by simp, by simp, by simp, fun c' hc' => ?_⟩
+  obtain ⟨fs', te', ms', e', cs', hs', hc⟩ := names_pkg e c' hc'
+  rw [hw.noFn_pkg hhf ((Sub.pkg hs').trans hs)] at hc; cases hc
+
 /-- A3.1: a payload's packages are well formed (A3.5b: it holds Sync ones). -/
 theorem MInv.pay_pkgs {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {k : Nat} {bl : Blk} (hk : m.blk k = some bl)
     {n : Val} (hs : Sub n bl.rd) : PkgsOK n := by
   obtain ⟨_, hhv, hw, _⟩ := hi.blocks k bl hk
   intro fs te ms e cs hp
   rcases Blk.sub_rd hs with ⟨_, q, hq, hs'⟩ | rfl
-  · exact (hw q hq).1.pkgsOK_noView hhv _ _ _ _ _ (hp.trans hs')
+  · rcases hhv.noFnView with hhv | hhf
+    · exact (hw q hq).1.pkgsOK_noView hhv _ _ _ _ _ (hp.trans hs')
+    · exact (hw q hq).1.pkgsOK_noFn hhf _ _ _ _ _ (hp.trans hs')
   · cases hp
 
 /-- A3.5's third cut: no payload its holders read holds a cell share: a lock
@@ -2199,7 +2243,7 @@ theorem MInv.guardBlk_shares {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {k : Nat} {w 
 theorem MInv.arc_val {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {a : Var} {E : Entry} (ha : Γ a = some E)
     (hl : E.live = true) {t : Ty} (hty : E.ty = .arc t) {o : Bool} {k : Nat} {p : Val}
     (hv : m.st a = some ⟨o, some (.arc k p)⟩) :
-    ArcBlk (m.blk k) t p ∧ WFv t p ∧ t.holdsView = false := by
+    ArcBlk (m.blk k) t p ∧ WFv t p ∧ t.PayViews := by
   cases hos : E.mode.ownSlot with
   | true =>
     obtain ⟨T, hT, hwT, _⟩ := hi.own_val ha hl hos
@@ -2238,16 +2282,17 @@ theorem MInv.guard_val {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {a : Var} {E : Entr
 
 /-- A3.1, A3.3: what a share lends (`Ty.Lends`: an `Arc`'s payload, or a read
     guard's view), through the binding that holds the share: its block holds
-    it, of its type, holding no view, and its shares name blocks. -/
+    it, of its type, holding no view (AGORA-1179: or only its own), and its
+    shares name blocks. -/
 theorem MInv.lends_val {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {a : Var} {E : Entry} (ha : Γ a = some E)
     (hl : E.live = true) {t : Ty} (hty : E.ty.Lends t) {o : Bool} {k : Nat} {p : Val}
     (hv : m.st a = some ⟨o, some (.arc k p)⟩) :
-    (∃ bl, m.blk k = some bl ∧ bl.rd = p) ∧ SharesOK m t p ∧ WFv t p ∧ t.holdsView = false := by
+    (∃ bl, m.blk k = some bl ∧ bl.rd = p) ∧ SharesOK m t p ∧ WFv t p ∧ t.PayViews := by
   rcases hty with hty | ⟨w, hty, rfl⟩
   · obtain ⟨hk, hwp, hvf⟩ := hi.arc_val ha hl hty hv
     exact ⟨hk.rd, hi.arcBlk_shares hk hwp, hwp, hvf⟩
   · obtain ⟨hk, hwp, hvf⟩ := hi.guard_val ha hl hty hv
-    exact ⟨hk.rd, hi.guardBlk_shares hk, hwp, hvf⟩
+    exact ⟨hk.rd, hi.guardBlk_shares hk, hwp, .of_noView hvf⟩
 
 /-- ... and the share itself: a live binding of type `arc t` holds one. -/
 theorem MInv.arc_slot {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {a : Var} {E : Entry} (ha : Γ a = some E)
@@ -2323,16 +2368,18 @@ theorem MInv.share_lands {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {a : Var} {E : En
 /-- A share, owned: it holds nothing, and its block holds its payload. -/
 theorem out_share {m : Mem} {Γ : Ctx} {t : Ty} {k : Nat} {p : Val} (htok : t.ok = true)
     (hvd : t.dtorFree = true ∨ t.dnest = true) (hng : t.hasGuard = false)
-    (hvf : t.holdsView = false) (hwp : WFv t p) (hk : ArcBlk (m.blk k) t p) :
+    (hvf : t.PayViews) (hwp : WFv t p) (hk : ArcBlk (m.blk k) t p) :
     RhsOut m Γ ⟨.arc t, .own, true, [], [], false, false, false, false⟩ (.arc k p) true where
   own := rfl
   mode := Or.inl rfl
   live := rfl
   tyok := by
     have h2 : (t.dtorFree || t.dnest) = true := by simpa [Bool.or_eq_true] using hvd
-    simp [Ty.ok, htok, hvf, h2, hng]
+    obtain ⟨hf, hv | hd⟩ := hvf
+    · simp [Ty.ok, htok, hf, hv, h2, hng]
+    · simp [Ty.ok, htok, hf, hd, hng]
   wf _ r hr := by simp [roots, Entry.vdeps, Mode.ownSlot] at hr
-  valOwn _ := ⟨rfl, .arc hwp hvf, ViewsOK.none (show (Ty.arc t).holdsView = false from hvf) _ _,
+  valOwn _ := ⟨rfl, .arc hwp hvf, ViewsOK.arc _ _ _,
     List.nodup_nil, fun _ h => (nomatch h), fun _ _ _ _ h => (nomatch h), fun _ _ _ h => (by cases h),
     fun _ h => (nomatch h)⟩
   valBor h := nomatch h
@@ -2512,7 +2559,7 @@ theorem out_glob {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {t : Ty} (htok : t.ok = t
     obtain ⟨_, hvf, hpay, _⟩ := hi.blocks k _ hk'
     have hvd := Ty.ok_arc_dtor htok
     replace htok := Ty.ok_arc htok
-    exact out_share htok.1 hvd hng hvf (hpay p rfl).1 hk
+    exact out_share htok.1 hvd hng hvf.payViews (hpay p rfl).1 hk
 
 /-- A3.2/A3.5: the lock block a `withLock` checks out, through the share its
     binding holds (`Entry.lockOf`): a lock block of the payload's type. -/
@@ -2554,10 +2601,10 @@ theorem out_arcClone {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {a : Var} {E : Entry}
     handle in it lands in the block's payload through that share
     (`MInv.share_lands`); it holds no view and no closure. -/
 theorem out_arcGet {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {a : Var} {E : Entry} (ha : Γ a = some E)
-    (hl : E.live = true) {t : Ty} (hty : E.ty.Lends t) (_hhv : t.holdsView = false) (_hfn : t.hasFn = false)
+    (hl : E.live = true) {t : Ty} (hty : E.ty.Lends t) (hvf : t.holdsView = false) (_hfn : t.hasFn = false)
     {o : Bool} {k : Nat} {p : Val} (hv : m.st a = some ⟨o, some (.arc k p)⟩) :
     RhsOut m Γ (getE a E t) (lendOf p) false := by
-  obtain ⟨hk, hsh, hwp, hvf⟩ := hi.lends_val ha hl hty hv
+  obtain ⟨hk, hsh, hwp, _⟩ := hi.lends_val ha hl hty hv
   have htok : t.ok = true := by
     have hok := hi.tyok ha
     rcases hty with hty | ⟨w, hty, rfl⟩ <;> rw [hty] at hok

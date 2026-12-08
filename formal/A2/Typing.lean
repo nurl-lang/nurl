@@ -4208,7 +4208,7 @@ theorem hasFn_holdsView {t : Ty} (h : t.hasFn = true) : t.holdsView = true := by
     simp only [Ty.holdsView, Bool.or_eq_true]
     exact h.imp iha ihb
   | fn _ _ => exact h
-  | arc t ih => exact ih h
+  | arc t _ => cases h
   | lk t ih => exact ih h
   | cell t ih => exact ih h
   | dtor _ t ih => exact ih h

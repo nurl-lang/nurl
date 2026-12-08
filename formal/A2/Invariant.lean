@@ -742,10 +742,10 @@ inductive ValOK (m : Mem) : Ty → Val → List Dep → List Dep → Prop
       ValOK m te x (P ++ envDeps cs H) (envDeps cs H) → q.Fits te cs →
       ValOK m (.fn ms q) (.pkg fs te ms x cs) P H
   /-- A3.1: a share lent: its block holds the payload it carries, of its
-      type (one that holds no view), and the share lands through a
+      type (one that holds no view, or AGORA-1179 only its own), and the share lands through a
       dependency, as a `Vec` handle does. -/
   | arc {t : Ty} {k : Nat} {p : Val} {P H : List Dep} :
-      ArcBlk (m.blk k) t p → WFv t p → t.holdsView = false →
+      ArcBlk (m.blk k) t p → WFv t p → t.PayViews →
       (∃ dep ∈ P, ArcLanded m dep (.arc k p)) →
       ValOK m (.arc t) (.arc k p) P H
   /-- A3.3, Agora #837: a read guard lent: as an `arc` share, its block (a
@@ -884,6 +884,46 @@ def OwnedAt (m : Mem) (x : Var) (t : Val) : Prop := m.st x = some ⟨true, some 
     never views its own field). -/
 def SelfFree (T : Val) : Prop :=
   ∀ d o l, Sub (.view d o l) T → ∀ u c es, ¬ Sub (.node u c d es) T
+
+/-- AGORA-1179: every view a payload `p` of type `t` stores reads a node of
+    `p` itself, in bounds: a struct moved whole into an `Arc` with a view of
+    its own buffer. The view lives as long as the block (no step changes an
+    `arc` payload, `BlkKeep`). -/
+def PaySelf (t : Ty) (p : Val) : Prop :=
+  ∀ s v, ViewIn t p s v → ∃ d o l c es, v = .view d o l ∧ Sub (.node s c d es) p ∧
+    o + l ≤ es.length ∧ WFv (.vec s) (.node s c d es)
+
+/-- AGORA-1179: what a block may hold of views: none, or, an `arc` block of
+    a type that holds no closure and no destructor value, only views of its
+    own payload (`PaySelf`). -/
+def Blk.ViewsOK (bl : Blk) : Prop :=
+  bl.ty.holdsView = false ∨
+    bl.kind = .arc ∧ bl.ty.hasFn = false ∧ bl.ty.dtorFree = true ∧ ∀ p, bl.pay = some p → PaySelf bl.ty p
+
+/-- A block that is no `arc` block holds no views. -/
+theorem Blk.ViewsOK.noView {bl : Blk} (h : bl.ViewsOK) (hk : bl.kind ≠ .arc) : bl.ty.holdsView = false := by
+  rcases h with h | ⟨h, _⟩
+  · exact h
+  · exact absurd h hk
+
+/-- A block's type holds no closure that holds views. -/
+theorem Blk.ViewsOK.noFnView {bl : Blk} (h : bl.ViewsOK) : bl.ty.holdsView = false ∨ bl.ty.hasFn = false := by
+  rcases h with h | ⟨_, h, _⟩
+  · exact Or.inl h
+  · exact Or.inr h
+
+/-- ... so its type is one an `Arc`'s payload may be of (`Ty.PayViews`). -/
+theorem Blk.ViewsOK.payViews {bl : Blk} (h : bl.ViewsOK) : bl.ty.PayViews := by
+  rcases h with h | ⟨_, h1, h2, _⟩
+  · exact .of_noView h
+  · exact ⟨h1, Or.inr h2⟩
+
+/-- The facts are of the block's type, kind and payload. -/
+theorem Blk.ViewsOK.of_eq {bl bl' : Blk} (h : bl.ViewsOK) (ht : bl'.ty = bl.ty) (hk : bl'.kind = bl.kind)
+    (hp : bl'.kind = .arc → bl'.pay = bl.pay) : bl'.ViewsOK := by
+  rcases h with h | ⟨ha, h1, h2, h3⟩
+  · exact Or.inl (ht ▸ h)
+  · exact Or.inr ⟨hk.trans ha, ht ▸ h1, ht ▸ h2, fun p hq => ht ▸ h3 p ((hp (hk.trans ha)) ▸ hq)⟩
 
 /-- A3.1: every block owns its payload tree, as a slot owns its tree: the
     tree's addresses appear once in it, in no owned tree and in no other
@@ -1968,7 +2008,8 @@ structure MInv (m : Mem) (Γ : Ctx) : Prop where
   shares    : ∀ v E sl T, Γ v = some E → m.st v = some sl → sl.own = true → sl.val = some T →
                 SharesOK m E.ty T
   /-- A3.1: a block's payload is a well-formed tree of a type that holds no
-      views, and the shares it holds name blocks too (A3.2: while it is in
+      views (AGORA-1179: or, an `arc` block's, only views of itself,
+      `Blk.ViewsOK`), and the shares it holds name blocks too (A3.2: while it is in
       the block).  A3.2's second cut: a lock block's may hold `arc` and lock
       shares, which keep their blocks alive (`Blk.keeps`); A3.5's second cut:
       and cell shares, whose owners are then the payload (A3's `CellInv`).
@@ -1976,7 +2017,7 @@ structure MInv (m : Mem) (Γ : Ctx) : Prop where
       view) is of a type that holds no cell share (`RhsT.arcNew`'s and
       `RhsT.rwRead`'s premise, the Sync question): what its holders are lent
       (a lent cell share being the share) brings no library handle. -/
-  blocks    : ∀ k bl, m.blk k = some bl → bl.ty.ok = true ∧ bl.ty.holdsView = false ∧
+  blocks    : ∀ k bl, m.blk k = some bl → bl.ty.ok = true ∧ bl.ViewsOK ∧
                 (∀ p, bl.pay = some p → WFv bl.ty p ∧ SharesOK m bl.ty p) ∧
                 (bl.kind = .lock ∨ bl.ty.hasCell = false) ∧
                 -- A2-drop.3d, Agora #610: a view owns nothing (Agora #804:

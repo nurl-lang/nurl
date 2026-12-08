@@ -127,7 +127,7 @@ theorem step_release {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch
   intro k' bl hk'
   by_cases he : k' = k
   · subst he; simp [upd] at hk'; subst hk'
-    exact ⟨htok, hvf, fun p hp => (by cases hp; exact ⟨hwv.1, hwv.2.grow hb⟩), Or.inl rfl, hdfk⟩
+    exact ⟨htok, Or.inl (hvf.noView (by simp)), fun p hp => (by cases hp; exact ⟨hwv.1, hwv.2.grow hb⟩), Or.inl rfl, hdfk⟩
   · have h' : m.blk k' = some bl := by simpa [upd, he] using hk'
     obtain ⟨h1, h2, h3, h4⟩ := hi.blocks k' bl h'
     exact ⟨h1, h2, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.grow hb⟩, h4⟩
@@ -262,7 +262,7 @@ theorem MInv.blocks_back {m m' : Mem} {Γ : Ctx} (hi : MInv m Γ) (hb : BlkBack 
   · obtain ⟨h1, h2, h3, h4⟩ := hi.blocks k bl h
     exact ⟨h1, h2, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.grow hb.1⟩, h4⟩
   · obtain ⟨h1, h2, _, _, hdfk⟩ := hi.blocks k _ hk0
-    exact ⟨h1, h2, fun p hp => (by cases hp; exact ⟨hw, hsh⟩), Or.inl rfl, hdfk⟩
+    exact ⟨h1, Or.inl (h2.noView (by simp)), fun p hp => (by cases hp; exact ⟨hw, hsh⟩), Or.inl rfl, hdfk⟩
 
 /-- A3.4: an atomic operation waiting reads only the slots and the blocks. -/
 theorem RBlocked.of_eq {m m' : Mem} (hst : m'.st = m.st) (hb : m'.blk = m.blk) {r : Rhs} (h : RBlocked m r) :

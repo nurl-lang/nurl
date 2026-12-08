@@ -128,7 +128,9 @@ def Ty.holdsView : Ty → Bool
   | .sum a b => a.holdsView || b.holdsView
   | .fn _ q => q.views  -- what the environment holds is not part of the type; A3.5b: what
                          -- it may hold is
-  | .arc t => t.holdsView
+  -- AGORA-1179: a share views nothing outside its block: its payload holds
+  -- no view, or only views of itself (`Ty.ok`, `MInv.blocks`)
+  | .arc _ => false
   | .lk t => t.holdsView
   | .cell t => t.holdsView
   | .dtor _ t => t.holdsView
@@ -144,7 +146,7 @@ def Ty.hasFn : Ty → Bool
   | .prod a b => a.hasFn || b.hasFn
   | .sum a b => a.hasFn || b.hasFn
   | .fn _ q => q.views
-  | .arc t => t.hasFn
+  | .arc _ => false  -- AGORA-1179: an `Arc`'s payload holds no such closure (`Ty.ok`)
   | .lk t => t.hasFn
   | .cell t => t.hasFn
   | .dtor _ t => t.hasFn
@@ -517,7 +519,11 @@ def Ty.ok : Ty → Bool
   -- that drains it; a payload holding one in a field is still refused)
   -- (Agora #837: no payload of a share holds a read guard, `Ty.hasGuard`:
   -- a guard is `% NotSend`, nurlc's `RGuard`)
-  | .arc t => t.ok && !t.holdsView && !t.hasGuard && (t.dtorFree || t.dnest)   -- A3.1: a payload holds no views
+  -- A3.1: a payload holds no views and no closure that may; AGORA-1179: or,
+  -- of a type that holds no destructor value, only views of itself
+  -- (`MInv.blocks` carries which: `arc_new` of an owner whose views are its
+  -- own)
+  | .arc t => t.ok && !t.hasFn && (!t.holdsView || t.dtorFree) && !t.hasGuard && (t.dtorFree || t.dnest)
   | .lk t => t.ok && !t.holdsView && !t.hasGuard && t.lkPay  -- A3.2: nor does a lock's (it is Send); A3.2's
                                    -- second cut: it may hold `arc` and lock shares; A3.5's second cut:
                                    -- and cell shares, each value going in past the crossing check
@@ -555,8 +561,34 @@ theorem Ty.ok_sum {a b : Ty} (h : (Ty.sum a b).ok = true) : a.ok = true ∧ b.ok
   simp only [Ty.ok, Bool.and_eq_true] at h; exact h
 theorem Ty.ok_slice {t : Ty} (h : (Ty.slice t).ok = true) : t.ok = true ∧ t.holdsView = false := by
   simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h; exact h
-theorem Ty.ok_arc {t : Ty} (h : (Ty.arc t).ok = true) : t.ok = true ∧ t.holdsView = false := by
-  simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h; exact h.1.1
+/-- AGORA-1179: the views an `Arc` payload of type `t` may hold: none, or,
+    of a type that holds no closure and no destructor value, its own. -/
+def Ty.PayViews (t : Ty) : Prop := t.hasFn = false ∧ (t.holdsView = false ∨ t.dtorFree = true)
+
+/-- A type that holds no view holds no closure that may. -/
+theorem Ty.noFn_of_noView {t : Ty} (h : t.holdsView = false) : t.hasFn = false := by
+  induction t with
+  | prod a b iha ihb =>
+    simp only [Ty.holdsView, Bool.or_eq_false_iff] at h
+    simp only [Ty.hasFn, iha h.1, ihb h.2, Bool.or_self]
+  | sum a b iha ihb =>
+    simp only [Ty.holdsView, Bool.or_eq_false_iff] at h
+    simp only [Ty.hasFn, iha h.1, ihb h.2, Bool.or_self]
+  | vec t ih => exact ih h
+  | slice _ => cases h
+  | fn _ q => exact h
+  | lk t ih => exact ih h
+  | cell t ih => exact ih h
+  | dtor _ t ih => exact ih h
+  | rguard t ih => exact ih h
+  | _ => rfl
+
+theorem Ty.PayViews.of_noView {t : Ty} (h : t.holdsView = false) : t.PayViews :=
+  ⟨Ty.noFn_of_noView h, Or.inl h⟩
+
+theorem Ty.ok_arc {t : Ty} (h : (Ty.arc t).ok = true) : t.ok = true ∧ t.PayViews := by
+  simp only [Ty.ok, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2⟩
 /-- A2-drop.3d, Agora #610: an `Arc`'s payload owns no destructor value, or
     is one at its top, or (Agora #755) a drained `Vec` of them at any depth
     (`Ty.dnest`).  (Agora #804 added a third case, a read guard's view
