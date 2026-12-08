@@ -1020,6 +1020,10 @@
   function grow() { var t = g("inp"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + "px"; }
   function setBusy(b) { busy = b; var s = g("send"); s.textContent = b ? "Stop" : "Send"; s.className = b ? "stop" : ""; g("modelsel").disabled = b; document.querySelectorAll(".usebtn").forEach(function (u) { u.disabled = b; }); }
   function sendOrStop() { if (busy) { if (ctl) ctl.abort(); return; } if (loading) return; send(); }
+  // A stream frame's error that ends the stream ("" none): a frame of no
+  // kind that says why. (A tool_result's error is true when the call
+  // failed: the call's, shown with it, and the reply goes on.)
+  function streamErr(f) { return !f.t && typeof f.error === "string" ? f.error : ""; }
 
   async function send() {
     if (remCur !== null) { remSay(); return; }
@@ -1060,7 +1064,7 @@
           var line = buf.slice(0, k); buf = buf.slice(k + 1);
           if (!line.trim()) continue;
           var f = JSON.parse(line);
-          if (f.error) throw new Error(f.error);
+          if (streamErr(f)) throw new Error(streamErr(f));
           if (f.t === "start") {
             started = true;
             if (f.user_message_id > 0) ucol.parentNode.dataset.id = f.user_message_id;
@@ -1074,6 +1078,8 @@
           } else if (f.t === "tool_result") {
             if (call) toolDone(call, f.text, f.error); call = null;
             status("busy", "generating…");
+          } else if (f.t === "note") {
+            col.insertBefore(el("div", "stats", f.text), body);
           } else if (f.t === "think") {
             if (!think) { think = el("details", "think"); think.open = g("think").checked; think.appendChild(el("summary", "", "Thinking…")); tbody = el("div", "tbody"); think.appendChild(tbody); col.insertBefore(think, body); }
             reasoning += f.d; tbody.textContent = reasoning; if (!firstTok) firstTok = performance.now(); scroll();
@@ -1099,7 +1105,7 @@
         g("inp").value = mergeDraft(text, g("inp").value); grow();
         repending(sentFiles);
       }
-      if (err.name === "AbortError") col.appendChild(el("div", "stats", started ? "stopped — a stopped reply is not kept" : "stopped — the message was not sent"));
+      if (err.name === "AbortError") col.appendChild(el("div", "stats", !started ? "stopped — the message was not sent" : called ? "stopped — the rest of the reply is not kept (its tool calls and their results are)" : "stopped — a stopped reply is not kept"));
       else { var e = el("div", "errtxt", "error: " + err.message + (started ? "" : " — the message was not sent; it is back in the box")); col.appendChild(e); toast(err.message, true); }
     }
     ctl = null; setBusy(false); refreshStatus(); loadConvs(); updateCtx(); g("inp").focus();
@@ -1617,6 +1623,11 @@
   // runs with --yes) and tells its servers back with its state.
   var mcpSeq = 0;
   function mcpRem() { return remCur !== null; }
+  // (the dialog a request was made from: its opening and its session — an
+  // answer that comes after the dialog was closed, or opened for another
+  // session, draws, clears and closes nothing)
+  function mcpAt() { return { seq: mcpSeq, rem: remCur }; }
+  function mcpStill(at) { return at.seq === mcpSeq && at.rem === remCur && g("mcpmodal").classList.contains("show"); }
   // (a command line's words: white space apart, '…' or "…" one word)
   function words(line) {
     var out = [], w = "", inw = false, q = "";
@@ -1641,7 +1652,7 @@
     g("mcpkv").placeholder = url ? "Headers, one a line (optional), e.g.  Authorization: Bearer …" : "Environment, one a line (optional), e.g.  API_KEY=…";
   }
   function drawMcp(d) {
-    var box = g("mcplist"), rem = mcpRem(); box.innerHTML = "";
+    var box = g("mcplist"), rem = mcpRem(), at = mcpAt(); box.innerHTML = "";
     g("mcpnote").textContent = rem ? "ncode's servers, saved in " + (d.file || "its config file") + (d.auto_yes ? ". It adds one at once (it runs with --yes)." : ". It asks before it adds one: answer in the session.")
       : d.model_tools === 0 ? "This model's chat template takes no tools: its chats are not offered these servers' tools."
       : "Every web chat offers the model these servers' tools" + (d.model_tools < 0 ? " (once a model whose template takes tools is loaded)." : ".");
@@ -1653,7 +1664,7 @@
       r.appendChild(el("small", "", up ? s.tools.length + " tool" + (s.tools.length === 1 ? "" : "s") : s.status));
       var own = !s.source || s.source === "user", x = el("button", "btn", own ? "Remove" : "Stop");
       x.title = own ? "Stop it and take it out of the config" : "Stop it for this session: a file of ncode's own names it";
-      x.onclick = function () { delMcp(s.name); }; r.appendChild(x);
+      x.onclick = function () { delMcp(s.name, at); }; r.appendChild(x);
       box.appendChild(r);
       if (s.error) box.appendChild(el("div", "hint errtxt", s.error));
     });
@@ -1676,7 +1687,7 @@
   }
   function closeMcp() { if (g("mcpmodal").classList.contains("show")) mcpSeq++; g("mcpmodal").classList.remove("show"); }
   async function addMcp() {
-    var name = val("mcpname"), url = g("mcptype").value === "url", srv = {}, kv;
+    var name = val("mcpname"), url = g("mcptype").value === "url", srv = {}, kv, at = mcpAt();
     if (!name) { toast("Give the server a name.", true); return; }
     if (url) {
       srv.url = val("mcpurl"); if (!srv.url) { toast("Give the server's URL.", true); return; }
@@ -1688,25 +1699,30 @@
     }
     g("mcpadd").disabled = true;
     try {
-      if (mcpRem()) {
-        await api("POST", "/web/remote/" + remCur + "/mcp", { op: "add", name: name, server: srv });
+      if (at.rem !== null) {
+        var ra = remMcp;
+        await api("POST", "/web/remote/" + at.rem + "/mcp", { op: "add", name: name, server: srv });
         // (ncode asks first: its question shows in the session)
-        if (remMcp && remMcp.auto_yes) toast("Sent to ncode."); else { closeMcp(); toast("Sent to ncode: it asks you first, here in the session."); }
-        pollRem();
+        if (ra && ra.auto_yes) toast("Sent to ncode."); else toast("Sent to ncode: it asks you first, here in the session.");
+        if (mcpStill(at)) { if (!(ra && ra.auto_yes)) closeMcp(); pollRem(); }
       } else {
         var d = await api("POST", "/web/mcp", { name: name, server: srv }), me = d.servers.filter(function (s) { return s.name === name; })[0];
-        drawMcp(d);
         if (me && me.status === "running") toast(name + " added: " + me.tools.length + " tool" + (me.tools.length === 1 ? "" : "s")); else toast(name + " is saved, but it did not start" + (me && me.error ? ": " + me.error : ""), true);
+        if (mcpStill(at)) drawMcp(d);
       }
-      g("mcpname").value = ""; g("mcpcmd").value = ""; g("mcpurl").value = ""; g("mcpkv").value = "";
+      if (mcpStill(at)) { g("mcpname").value = ""; g("mcpcmd").value = ""; g("mcpurl").value = ""; g("mcpkv").value = ""; }
     } catch (e) { toast("Could not add it: " + e.message, true); }
     g("mcpadd").disabled = false;
   }
-  async function delMcp(name) {
+  // (at: the dialog the row was drawn in — a row of another one's list
+  // removes nothing)
+  async function delMcp(name, at) {
+    if (!mcpStill(at)) return;
     if (!confirm("Remove the MCP server " + name + "?")) return;
+    if (!mcpStill(at)) return;
     try {
-      if (mcpRem()) { await api("POST", "/web/remote/" + remCur + "/mcp", { op: "remove", name: name }); pollRem(); }
-      else { drawMcp(await api("DELETE", "/web/mcp/" + encodeURIComponent(name))); toast(name + " removed"); }
+      if (at.rem !== null) { await api("POST", "/web/remote/" + at.rem + "/mcp", { op: "remove", name: name }); if (mcpStill(at)) pollRem(); }
+      else { var d = await api("DELETE", "/web/mcp/" + encodeURIComponent(name)); toast(name + " removed"); if (mcpStill(at)) drawMcp(d); }
     } catch (e) { toast("Could not remove it: " + e.message, true); }
   }
   function saveOpts() {

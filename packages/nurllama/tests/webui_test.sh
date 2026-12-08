@@ -47,8 +47,17 @@
 #       is kept as failed, with why; a bad name or entry is refused; they
 #       are saved in the config file, removed from it, and back after a
 #       restart (started when a chat wants them); a removed command's
-#       program ends. A remote session's MCP dialog reaches the agent's
-#       poll, and the servers the agent pushes reach the browser
+#       program ends; credentials over plain http:// go only to this
+#       machine; the config file is the owner's only. tests/mcp_test.nu:
+#       a config that is not JSON is not written over; every tool gets a
+#       name of its own; a reply's names call the servers they meant (one
+#       removed or replaced since is not called); a call cut off by an
+#       exit or a broken connection is of unknown outcome, not sent again,
+#       and the program is started again; an ended HTTP session is opened
+#       again and the call sent again; a slow start holds nothing up and
+#       does not change a server added meanwhile. A remote session's MCP
+#       dialog reaches the agent's poll, and the servers the agent pushes
+#       reach the browser
 #  With a model (NURLLAMA_TEST_GGUF=/path/to/chat-model.gguf):
 #    4. a text attachment reaches the model: it answers from the file; a
 #       file already sent is not sent again, and a turn too long for the
@@ -69,7 +78,9 @@
 #       model's context_length
 #    8. a web chat turn calls an MCP tool (its env applied): the call and
 #       its result stream as frames and the reply goes on; the conversation
-#       keeps the call and the result; the context count has the tools
+#       keeps the call (its arguments the JSON the tool was sent) and the
+#       result; the context count has the tools; a client that leaves
+#       after a call does not take the call and its result away
 #
 #  Run from the package dir:  ./tests/webui_test.sh
 # ============================================================
@@ -418,6 +429,29 @@ start_srv
 [ "$(madd "{\"name\":\"echo\",\"server\":{\"command\":\"python3\",\"args\":[\"$ECHO\"]}}")" = 200 ] && running && [ "$(mdel echo)" = 200 ] && [ "$(mdel web)" = 200 ] \
     && for _ in $(seq 1 20); do running || break; sleep 0.1; done && ! running && [ "$(mcfg 'c["mcp_servers"]')" = "{}" ] \
     && ok "a removed command's program ends" || bad "removed server: $(pgrep -af "$ECHO")"
+[ "$(madd '{"name":"far","server":{"url":"http://example.com/mcp","headers":{"Authorization":"Bearer x"}}}')" = 400 ] \
+    && jget '"unencrypted" in d["error"]' < "$WORK/madd.json" | grep -q True \
+    && [ "$(madd '{"name":"near","server":{"url":"http://127.0.0.1:9/mcp","headers":{"Cookie":"c=1"}}}')" = 200 ] && [ "$(mdel near)" = 200 ] \
+    && ok "credentials over plain http:// go only to this machine" || bad "plain http: $(cat "$WORK/madd.json")"
+[ "$(stat -c %a "$NURLLAMA_HOME/config.json")" = 600 ] && ok "the config file (the token, the servers' headers) is the owner's only" \
+    || bad "config mode $(stat -c %a "$NURLLAMA_HOME/config.json")"
+# src/mcp.nu by itself: names, a reply's servers, calls of unknown outcome,
+# sessions, slow starts (tests/mcp_test.nu)
+if $NURL tests/mcp_test.nu "$WORK/mcp_test" >/dev/null 2>"$WORK/mcp_build.err"; then
+    MP2=$((PORT + 302)); MP3=$((PORT + 303)); mkdir -p "$WORK/mt"
+    (DIED="$WORK/mt/died" exec python3 "$ECHO" --http "$MP2" --more) & MP2PID=$!
+    (exec python3 "$ECHO" --hang "$MP3") & MP3PID=$!
+    trap 'kill $CDNPID $MCPPID $MP2PID $MP3PID 2>/dev/null; cleanup' EXIT
+    for _ in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:$MP2/" && break; sleep 0.1; done
+    "$WORK/mcp_test" "$WORK/mt" "$ECHO" "$MP2" "$MP3" "$WORK/mt/died" > "$WORK/mcp_test.out" 2>&1
+    while read -r line; do
+        case "$line" in "PASS "*) ok "mcp: ${line#PASS }";; "FAIL "*) bad "mcp: ${line#FAIL }";; esac
+    done < <(sed -n 's/^  \(PASS\|FAIL\) /\1 /p' "$WORK/mcp_test.out")
+    grep -q '^mcp_test: [0-9]* passed, 0 failed' "$WORK/mcp_test.out" || bad "mcp_test did not finish: $(tail -5 "$WORK/mcp_test.out")"
+    kill $MP2PID $MP3PID 2>/dev/null
+else
+    bad "could not build tests/mcp_test.nu: $(tail -5 "$WORK/mcp_build.err")"
+fi
 
 echo "[6/6] chats with a model"
 if [ -z "$MODEL" ]; then
@@ -519,8 +553,21 @@ PY
         M5=$(curl -s -b "$WORK/j1" "$base/web/conversations/$c5/messages")
         [ "$(echo "$M5" | jget '[m["role"] for m in d][:3] == ["user", "assistant", "tool"] and d[1]["calls"][0]["name"] == "echo" and d[2]["content"] == "[m1] hello-world" and d[-1]["role"] == "assistant"')" = True ] \
             && ok "… the conversation keeps the call and its result" || bad "kept turns: $M5"
+        [ "$(echo "$M5" | jget 'json.loads(d[1]["calls"][0]["args"]) == json.loads([f for f in json.loads(sys.argv[2]) if f.get("t") == "tool"][0]["args"]) and "<tool_call>" not in d[1]["content"]' "$fr")" = True ] \
+            && ok "… the call kept as it was sent (its JSON arguments), not as markup" || bad "kept call: $M5"
         [ "$(curl -s -b "$WORK/j1" "$base/web/conversations/$c5/tokens" | jget 'd["tokens"]')" -ge "$(echo "$fr" | jget '[f for f in d if f.get("t") == "done"][0]["context_tokens"] - 40')" ] \
             && ok "… and its context count has the tools in it" || bad "tokens: $(curl -s -b "$WORK/j1" "$base/web/conversations/$c5/tokens")"
+        # a client that leaves right after the result: the call is kept
+        body='{"conversation_id":null,"content":"Call the echo tool with the text bye-now, then write a long poem about it.","max_tokens":800}'
+        curl -s -N -b "$WORK/j1" -X POST -d "$body" "$base/web/chat/stream" > "$WORK/s6.ndjson" &
+        CP6=$!
+        for _ in $(seq 1 600); do grep -q '"tool_result"' "$WORK/s6.ndjson" && break; kill -0 $CP6 2>/dev/null || break; sleep 0.1; done
+        kill $CP6 2>/dev/null; wait $CP6 2>/dev/null
+        sleep 1
+        c6=$(head -1 "$WORK/s6.ndjson" | jget 'd["conversation_id"]')
+        M6=$(curl -s -b "$WORK/j1" "$base/web/conversations/$c6/messages")
+        [ "$(echo "$M6" | jget '[m["role"] for m in d][:3] == ["user", "assistant", "tool"] and d[1]["calls"][0]["name"] == "echo" and d[2]["content"] == "[m1] bye-now"')" = True ] \
+            && ok "a client that leaves after a call: the call and its result are kept" || bad "left: $M6"
     fi
     mdel echo >/dev/null
 fi

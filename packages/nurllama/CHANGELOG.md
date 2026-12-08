@@ -17,26 +17,59 @@ All notable changes to the `nurllama` package.
   a chat first wants them, and are started again when they exit.
   `GET`/`POST /web/mcp`, `DELETE /web/mcp/:name`. The dialog says that a
   command runs as nurllama's user, for anyone with the token.
+  A server is started (its program or handshake, and `tools/list`) with
+  no lock held: the list, the other servers' calls and the chats go on
+  meanwhile (`starting` in the list), and what came of it is kept only
+  when the server is still the one started — one removed or added again
+  meanwhile is not changed. Credentials (`Authorization`, `Cookie`, a
+  header named like a token, key or password) are refused over plain
+  `http://` to another machine.
 - A web chat offers the model the servers' tools through its own chat
   template, runs each call it makes and goes on with the result — 16
-  rounds at most. The stream carries `tool` and `tool_result` frames,
-  shown folded in the reply; the conversation keeps the calls and the
-  results (`calls` on a stored reply, `tool` messages), so a later turn
-  and the context count see them. A model whose template takes no tools
-  is not offered them: the start frame's `note` and the dialog say so.
+  rounds at most: the last is offered no tools, and a `note` frame says
+  why. The stream carries `tool` and `tool_result` frames, shown folded
+  in the reply (a failed call's result does not end the reply); the
+  conversation keeps each call as it was sent — its name and its JSON
+  arguments, a `tool_call` message — and each result (`tool`), so a
+  later turn, the context count and the page see them as made (`calls`
+  on the stored reply). Each round is kept when it ends: a round after it
+  that fails, or a client that leaves, does not take it away. A model
+  whose template takes no tools is not offered them: the start frame's
+  `note` and the dialog say so.
+- Every tool has a name of its own for the model: its own, else
+  `<server>__<tool>`, numbered when that is taken too — made names
+  counted. A reply's calls go to the server and tool each name meant
+  when the reply began; one removed or replaced since is not called.
+- A call is sent once. A server that ended its HTTP session (HTTP 404 to
+  its session id) is opened again and the call sent again — the server
+  did not take it; a program that had exited before it is started first.
+  A call cut off — the program exited, the connection broke, an answer
+  over 16 MiB — is not sent again: its result says its outcome is not
+  known, and the program is started again for the next call.
 - A remote session's MCP dialog acts on ncode's servers:
   `POST /web/remote/:id/mcp {op, name, server}` reaches the agent's poll
   as `{t: "mcp", …}`, and the servers the agent pushes (`mcp`) reach the
   browser.
 - The servers are spoken to through the standard library's
   `stdlib/ext/mcp_conn.nu` (stdio or Streamable HTTP), as ncode's are;
-  `tests/mcp_echo.py`, a stdio and HTTP test server; `tests/webui_test.sh`
-  [5/6] and a tool turn with a model.
+  `tests/mcp_echo.py`, a stdio and HTTP test server; `tests/mcp_test.nu`
+  (src/mcp.nu by itself: names, a reply's servers, cut-off calls, ended
+  sessions, slow starts), run by `tests/webui_test.sh` [5/6]; a tool turn
+  with a model, and a client that leaves after a call.
 
 ### Changed
 
 - Needs toolchain 0.100.0 (`nurl-version`): the MCP client is the
   standard library's `stdlib/ext/mcp_conn.nu`, new in it.
+- The config file is written owner-only (it holds the token and the MCP
+  servers' headers and environments), and every change to it is one
+  read-change-write under one lock (`cfg_save`, the MCP servers' saves).
+  A config file that is there but is not a JSON object is an error — the
+  MCP servers are not loaded from it, and no save writes over it —
+  instead of being taken as empty.
+- The MCP dialog's answers change only the dialog they were asked from:
+  one that comes after it was closed, opened again or opened for another
+  session draws, clears and closes nothing.
 
 ## [0.36.0] — 2026-12-08
 
