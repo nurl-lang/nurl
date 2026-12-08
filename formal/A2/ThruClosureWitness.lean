@@ -320,7 +320,7 @@ theorem sig_body : ∃ Δ, StmtT P .none (sigCtx sig) [] sig.body Δ ∧
 
 theorem code_ok : FnOK P code := by
   obtain ⟨Δ, hb, hfl, hr⟩ := code_body
-  refine ⟨rfl, by decide, by decide, rfl, by simp [code], ?_, by simp [code], by simp [code], by simp [code],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [code], ?_, by simp [code], by simp [code], by simp [code],
     by simp [code], by simp [code], ?_, Δ, hb, hfl, ?_, ?_⟩
   · intro pt hpt; simp [code] at hpt; subst hpt; simp [Ty.ok]
   · exact dtorParamsOK_of (by simp [code, Ty.holdsDtor]) (by simp [code])
@@ -330,7 +330,7 @@ theorem code_ok : FnOK P code := by
 
 theorem sig_ok : FnOK P sig := by
   obtain ⟨Δ, hb, hfl, hr⟩ := sig_body
-  refine ⟨rfl, by decide, by decide, rfl, by simp [sig], ?_, by simp [sig], by simp [sig], by simp [sig],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [sig], ?_, by simp [sig], by simp [sig], by simp [sig],
     by simp [sig], by simp [sig], ?_, Δ, hb, hfl, ?_, ?_⟩
   · intro pt hpt; simp [sig] at hpt; subst hpt; simp [CT, Ty.ok]
   · exact dtorParamsOK_of (by simp [sig, CT, Ty.holdsDtor]) (by simp [sig])

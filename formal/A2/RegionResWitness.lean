@@ -102,7 +102,7 @@ theorem res_region : ∀ d ∈ Er.held, isRegionIdx idv d.root = true := by
 /-- **`idv` is well-typed**: its result holds views of its `sink`
     parameter's region. -/
 theorem idv_ok : FnOK P idv := by
-  refine ⟨rfl, by decide, by decide, rfl, fun _ => rfl, ?_, by simp [idv],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, fun _ => rfl, ?_, by simp [idv],
     by simp [idv], by simp [idv], by simp [idv], by simp [idv],
     dtorParamsOK_of (by simp [idv, vsi, Ty.holdsDtor]) (by simp [idv, vsi, Ty.holdsDtor]), _,
     body_typed, ?_, ⟨{ Er with mode := R1.mode }, rfl, rfl, rfl, rfl, by simp [Er],
@@ -223,7 +223,7 @@ theorem view_res {Q : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : List Var}
     `FnOK0`, its result's view of the region being of no lendable
     parameter. -/
 theorem idv_not_ok0 (rs : List (Nat × Kind)) : ¬ FnOK0 P { idv with rholds := rs } := by
-  rintro ⟨_, _, _, _, _, _, _, hrs, _, _, _, _, Δ, hb, _, ⟨E, hE, hl, _, _, _, hh, _⟩, _⟩
+  rintro ⟨_, _, _, _, _, _, _, _, hrs, _, _, _, _, Δ, hb, _, ⟨E, hE, hl, _, _, _, hh, _⟩, _⟩
   have hsig : sigCtx { idv with rholds := rs } = sigCtx idv := rfl
   rw [hsig] at hb
   have hd := move_res hb (d := ⟨2, .self⟩) (by decide) (fun E' hE' _ => by
@@ -278,7 +278,7 @@ theorem vat_body_typed : StmtT P .none (sigCtx vat) [] vat.body D2 := by
     lendable parameter (`lends`), and the view is of none. -/
 theorem vat_ok : FnOK P vat := by
   have hro : vat.resOwn = false := rfl
-  refine ⟨rfl, by decide, by decide, rfl, fun h => absurd h (by rw [hro]; simp), ?_, by simp [vat],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, fun h => absurd h (by rw [hro]; simp), ?_, by simp [vat],
     by simp [vat], by simp [vat], by simp [vat], by simp [vat],
     dtorParamsOK_of (by simp [vat, vsi, Ty.holdsDtor]) (fun h => absurd h (by rw [hro]; simp)), _,
     vat_body_typed, ?_, ⟨Ea, rfl, rfl, rfl, rfl, ?_, ?_, fun h => absurd h (by rw [hro]; simp)⟩,
@@ -355,7 +355,7 @@ def vw (ls rs : List (Nat × Kind)) : Fn where
     not well-typed under any summary**: the view is of no lendable
     parameter, and the region is not what it views. -/
 theorem vw_not_ok (ls rs : List (Nat × Kind)) : ¬ FnOK P (vw ls rs) := by
-  rintro ⟨_, _, _, _, _, _, hls, _, _, _, _, _, Δ, hb, _, ⟨E, hE, hl, _, _, hp, _, _⟩, _⟩
+  rintro ⟨_, _, _, _, _, _, _, hls, _, _, _, _, _, Δ, hb, _, ⟨E, hE, hl, _, _, hp, _, _⟩, _⟩
   obtain ⟨_, k, hk⟩ := view_res hb (fun E' hE' _ => by
     simp [sigCtx, regionP, regioned, paramE, vw, Ty.holdsView] at hE'; subst hE'; rfl) E hE hl
   rcases hp _ hk with hr | hr

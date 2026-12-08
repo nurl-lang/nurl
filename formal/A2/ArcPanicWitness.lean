@@ -321,7 +321,7 @@ theorem sig_dfn_flags : ∀ v E, sigCtx dfn v = some E → E.dtor = false ∧ E.
   rcases v with _ | _ | v <;> simp [↓sigCtx_noRegion (fn := dfn) (by decide), dfn, paramE, resMode] at h <;> subst h <;> exact ⟨rfl, rfl⟩
 
 theorem dfn_ok : FnOK P dfn := by
-  refine ⟨rfl, by decide, by decide, rfl, by simp [dfn], ?_, by simp [dfn], by simp [dfn], by simp [dfn],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [dfn], ?_, by simp [dfn], by simp [dfn], by simp [dfn],
     by simp [dfn], by simp [dfn], ?_, _,
     assign_res (by simp [↓sigCtx_noRegion (fn := dfn) (by decide), dfn, R0, resMode]) ?_ sig_dfn_flags, ?_, ?_, ?_⟩
   · intro pt hpt; simp [dfn] at hpt; subst hpt; simp [DT, T, Ty.ok, Ty.isStruct]
@@ -357,7 +357,7 @@ theorem pfn_ok : FnOK P pfn := by
       rcases v with _ | _ | v <;> simp [↓sigCtx_noRegion (fn := pfn) (by decide), pfn, paramE, resMode] at h <;> subst h <;> exact ⟨rfl, rfl⟩)
   have hp := panic_typed (ξ := .none) (Γ := Gp) (F := []) (fun v E h => (Gp_flags v E h).2.2)
     (fun v E h => ⟨(Gp_flags v E h).1, (Gp_flags v E h).2.1⟩)
-  refine ⟨rfl, by decide, by decide, rfl, by simp [pfn], ?_, by simp [pfn], by simp [pfn], by simp [pfn],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [pfn], ?_, by simp [pfn], by simp [pfn], by simp [pfn],
     by simp [pfn], by simp [pfn], ?_, Gp, StmtT.seq rfl ha hp,
     fun v E h => ⟨(Gp_flags v E h).1, (Gp_flags v E h).2.1⟩, ?_, ?_⟩
   · intro pt hpt; simp [pfn] at hpt; subst hpt; simp [DP, T, Ty.ok, Ty.isStruct]
@@ -385,7 +385,7 @@ theorem rfn_ok : FnOK P rfn := by
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
     (by rw [Gr_eq]; simp [setE]) (by rw [Gr_eq]; simp [setE]) (by rw [Gr_eq]; simp [setE])
     (by rw [Gr_eq]; simp [setE])
-  refine ⟨rfl, by decide, by decide, rfl, by simp [rfn], by simp [rfn], by simp [rfn], by simp [rfn],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [rfn], by simp [rfn], by simp [rfn], by simp [rfn],
     by simp [rfn], by simp [rfn], by simp [rfn], ?_, Δ, StmtT.seq rfl ha ht,
     fun v E h => ⟨(hΔR v E h).2.1, (hΔR v E h).2.2⟩, ?_, ?_⟩
   · refine ⟨fun i hi _ _ => ?_, fun i hi _ _ _ => ?_, fun h => by simp [rfn] at h⟩
@@ -444,7 +444,7 @@ theorem rfn3_ok : FnOK P rfn3 := by
     unfold Gr; rw [sigCtx_noRegion (fn := rfn3) (by decide), sigCtx_noRegion (fn := rfn) (by decide)]; try rfl
   rw [hG] at ha
   obtain ⟨Δ, ht, hΔR, hΔ0⟩ := rfn3_rest_typed
-  refine ⟨rfl, by decide, by decide, rfl, by simp [rfn3], by simp [rfn3], by simp [rfn3], by simp [rfn3],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [rfn3], by simp [rfn3], by simp [rfn3], by simp [rfn3],
     by simp [rfn3], by simp [rfn3], by simp [rfn3], ?_, Δ, StmtT.seq rfl ha ht,
     fun v E h => ⟨(hΔR v E h).2.1, (hΔR v E h).2.2⟩, ?_, ?_⟩
   · refine ⟨fun i hi _ _ => ?_, fun i hi _ _ _ => ?_, fun h => by simp [rfn3] at h⟩

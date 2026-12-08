@@ -3176,7 +3176,7 @@ theorem canon_inp (h : CallH P Γ F x fn args base) {k : Nat} {t : Ty}
           simp [← memDeps_map_coarse, nameDeps, memDeps, List.filter_append, List.filter_filter]
 
 theorem sig_abs (h : CallH P Γ F x fn args base) : (callS Γ F fn args base x).AbsOK (sigCtx fn) := by
-  obtain ⟨_, hnv, _, _, _, hpar, _⟩ := h.fnok
+  obtain ⟨_, hnv, _, _, _, _, hpar, _⟩ := h.fnok
   -- AGORA-937: a region's index lies past the result slot, where the
   -- signature binds exactly the regions
   have hreg : ∀ v, (callS Γ F fn args base x).isPi v = true → sigCtx fn v = some regionE := by
@@ -3768,7 +3768,7 @@ theorem inout_end_live (h : CallH P Γ F x fn args base) {Δa : Ctx}
         rcases hheld _ hrk with hreg | hout
         · have hnp' := RSetup.subD_kept h.sOK hdd rfl
           simp only [callS] at hnp'; rw [hnp'] at hreg; cases hreg
-        · obtain ⟨⟨hrl, hrm⟩, _⟩ := (h.fnok.2.2.2.2.2.2.2.2.1 _ hout)
+        · obtain ⟨⟨hrl, hrm⟩, _⟩ := (h.fnok.2.2.2.2.2.2.2.2.2.1 _ hout)
           simp only [Dep.ren, callS]
           rcases hrm with hrm | ⟨b', hrm⟩
           · right
@@ -3966,7 +3966,7 @@ theorem typedIn_of (h : CallH P Γ F x fn args base)
   -- (moved-out) result slot added, whose well-formedness is the final one's.
   rw [hrf]
   obtain ⟨_, g', t', hty', htv, htf, hdok⟩ :=
-    h.fnok.2.2.2.2.2.2.2.2.2.2.2.1.2.2 ho hty.holdsDtor
+    h.fnok.2.2.2.2.2.2.2.2.2.2.2.2.1.2.2 ho hty.holdsDtor
   obtain ⟨hg, ht⟩ : g = g' ∧ t = t' := hty.inj hty'
   subst hg; subst ht
   have hstr : t.isStruct = true := by
@@ -4420,7 +4420,7 @@ theorem res_props (h : CallH P Γ F x fn args base) {Er : Entry} (hErl : Er.live
     Er'.live = true ∧ Er'.mode = resMode fn ∧ Er'.ty = fn.resTy ∧
     ((resMode fn).ownSlot = false → ∀ d ∈ Er'.path, (Γ d.root).isSome ∧ d ∈ (callRes Γ fn args).path) ∧
     (∀ d ∈ Er'.held, (Γ d.root).isSome ∧ d ∈ (callRes Γ fn args).held) := by
-  obtain ⟨_, _, _, _, _, _, hlends, hrholds, _, hfits, _⟩ := h.fnok
+  obtain ⟨_, _, _, _, _, _, _, hlends, hrholds, _, hfits, _⟩ := h.fnok
   have hrb : Er.mode ≠ .rootb := by rw [hErm]; exact resMode_ne' fn
   have hl : ∀ jk ∈ fn.lends, argDeps Γ args jk ⊆ (callRes Γ fn args).path := fun jk hjk d hd =>
     List.mem_append_left _ (List.mem_flatMap.mpr ⟨jk, hjk, hd⟩)
@@ -4463,7 +4463,7 @@ theorem inout_at (h : CallH P Γ F x fn args base) {Δa : Ctx} {i : Nat} {b : Ef
         ((callS Γ F fn args base x).subE ((callS Γ F fn args base x).liftE i Ei))).held,
       (Γ d.root).isSome ∧
       d ∈ (argE Γ (args.getD i 0)).held ++ outHeld Γ fn args i ++ heldOfArgs Γ args := by
-  obtain ⟨_, hnv, _, _, _, _, _, _, houts, _, hofits, _⟩ := h.fnok
+  obtain ⟨_, hnv, _, _, _, _, _, _, _, houts, _, hofits, _⟩ := h.fnok
   have hrb : Ei.mode ≠ .rootb := by rw [hEim]; simp
   have hρ : callRen fn.params args base i = args.getD i 0 := by unfold callRen; rw [hip]
   have hil := lt_of_get hip
@@ -5159,7 +5159,7 @@ theorem thruOrReady (h : CallH P Γ F x fn args base) (ht : fn.body.Thru P) :
 theorem typedIn (h : CallH P Γ F x fn args base) (hsr : SrcRel P) :
     StmtT P ξ ((callS Γ F fn args base x).canon (sigCtx fn)) F (callIn fn args base x)
       (setE (callPost Γ fn args) x (callRes Γ fn args)) := by
-  obtain ⟨hsrc, _, _, _, _, _, hlends, hrholds, _, _, _, _, Δa, hbody, hΔf,
+  obtain ⟨hsrc, _, _, _, _, _, _, hlends, hrholds, _, _, _, _, Δa, hbody, hΔf,
     ⟨Er, hEr, hErl, hErt, hErm, hErp, hErh, hEr0⟩, hio⟩ := h.fnok
   have hΔd : ∀ v E, Δa v = some E → E.dtor = false := fun v E h => (hΔf v E h).1
   obtain ⟨hren, habΔ⟩ := RSetup.StmtT.ren h.sOK h.prog hbody hsrc h.sig_abs (sigCtx_wf fn h.fnok.2.1) (sigCtx_names fn) (sigCtx_freshOK fn)

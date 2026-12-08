@@ -150,7 +150,7 @@ theorem spawnSt_val {fn : Fn} {vs : List Val} {v : Nat} {sl : Slot} {T : Val}
 theorem newThread_typed {P : Prog} {fn : Fn} (hok : FnOK P fn)
     (hpar : ∀ pt ∈ fn.params, pt.1 = .sink ∧ pt.2.holdsView = false) :
     ∃ Δ, StmtT P .none (sigCtx fn) [] (wrapParams fn.params 0 0 (.scope fn.params.length fn.body)) Δ := by
-  obtain ⟨hsrc, -, -, -, -, -, -, -, -, -, -, -, Δb, hbody, hfl, -⟩ := hok
+  obtain ⟨hsrc, -, -, -, -, -, -, -, -, -, -, -, -, Δb, hbody, hfl, -⟩ := hok
   have hrb : ∀ p E, sigCtx fn p = some E → E.mode ≠ .rootb := fun p E h =>
     (sigCtx_spawn_mode hpar h).1
   -- the body binds nothing new, so its end has no borrowed parameter either
@@ -229,7 +229,7 @@ theorem newThread_inv {P : Prog} {fn : Fn} (hok : FnOK P fn)
     Inv { alloc := union part (payPart B), nid := N, nv := fn.nvars, st := spawnSt fn vs, blk := B,
           gl := G, taken := T } (sigCtx fn) []
       (wrapParams fn.params 0 0 (.scope fn.params.length fn.body)) := by
-  obtain ⟨hsrc, hnv, hvars, hrok, hrown, hps, -⟩ := hok
+  obtain ⟨hsrc, hnv, hvars, hrok, -, hrown, hps, -⟩ := hok
   have hown : fn.resOwn = false := by
     cases h : fn.resOwn
     · rfl

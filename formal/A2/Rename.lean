@@ -6530,7 +6530,7 @@ theorem callT_ren (h : S.OK) (hab : S.AbsOK Γa) {P : Prog} (hP : ProgOK P) {Fa 
       ∀ x, EntryWeaker E' (S.subE (S.liftE x E)) := by
   obtain ⟨fn, hf, hlen, hargs, hnf, hds, rfl, rfl, hg⟩ := hc
   have hfn : FnOK P fn := hP fn (List.mem_of_getElem? hf)
-  obtain ⟨_, _, _, _, _, _, hlends, hrholds, houts, _⟩ := hfn
+  obtain ⟨_, _, _, _, _, _, _, hlends, hrholds, houts, _⟩ := hfn
   have hex : ∀ j < args.length, ∃ Ea, Γa (args.getD j 0) = some Ea := by
     intro j hj; obtain ⟨Ea, h1, _⟩ := hargs j (hlen ▸ hj); exact ⟨Ea, h1⟩
   have hexA : ∀ a ∈ args, ∃ Ea, Γa a = some Ea := by

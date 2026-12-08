@@ -2600,7 +2600,7 @@ theorem handCaseD {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c 
     | some E0 => exact absurd (hi.nvSt m.nv (by rw [← hi.dom, h]; rfl)) (Nat.lt_irrefl _)
   -- the code
   have hfn : FnOK P fn0 := hP fn0 (List.mem_of_getElem? hf0)
-  obtain ⟨_, _, _, hrok, hrown, hpar, _⟩ := hfn
+  obtain ⟨_, _, _, hrok, _, hrown, hpar, _⟩ := hfn
   have hte := hpar (.sink, te0) (by rw [hps]; simp)
   have hto : te0.owning = true := hte.2.1 rfl
   -- the store
@@ -2854,7 +2854,7 @@ theorem handCase {P : Prog} (hP : ProgOK P) : HandCase P := by
       | some E0 => exact absurd (hi.nvSt m.nv (by rw [← hi.dom, h]; rfl)) (Nat.lt_irrefl _)
     -- the code
     have hfn : FnOK P fn0 := hP fn0 (List.mem_of_getElem? hf0)
-    obtain ⟨_, _, _, hrok, hrown, hpar, _⟩ := hfn
+    obtain ⟨_, _, _, hrok, _, hrown, hpar, _⟩ := hfn
     have hte := hpar (.inout b, te0) (by rw [hps]; simp)
     have hto : te0.owning = true := hte.2.2 b rfl
     have hq : q.Fits te0 [] := pkg_fits hi.toMInv hc hlc (by rw [htc]; rfl) hslot0

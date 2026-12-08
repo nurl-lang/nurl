@@ -653,7 +653,7 @@ theorem spawn_fn {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hS : SpawnOK
   obtain ⟨fn', hf', hres, hall⟩ := hS f hsp
   rw [hf] at hf'; cases hf'
   refine ⟨hres, ?_, hall⟩
-  obtain ⟨_, _, _, _, hro, _⟩ := hP fn (List.mem_of_getElem? hf)
+  obtain ⟨_, _, _, _, _, hro, _⟩ := hP fn (List.mem_of_getElem? hf)
   cases h : fn.resOwn with
   | false => rfl
   | true => have := hro h; rw [hres] at this; cases this

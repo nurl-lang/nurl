@@ -322,7 +322,7 @@ theorem bodyR_typed : StmtT PR .none (sigCtx gR) [] gR.body (ctxR intE) := by
 /-- `g` meets its summary: it lends and holds nothing, and its result is set
     on its one way out, the early `^`. -/
 theorem gR_ok : FnOK PR gR := by
-  refine ⟨rfl, by decide, by decide, rfl, by simp [gR], by simp [gR], by simp [gR], by simp [gR], by simp [gR],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [gR], by simp [gR], by simp [gR], by simp [gR], by simp [gR],
     by simp [gR], by simp [gR], dtorParamsOK_of (by simp [gR]) (by simp [gR]), ctxR intE, bodyR_typed,
     fun v E hE => ?_, ⟨intE, by simp [ctxR, gR], rfl, rfl, rfl, by simp [intE], by simp [intE], by simp [gR]⟩,
     fun i hi => by simp [gR] at hi⟩

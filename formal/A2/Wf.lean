@@ -864,7 +864,7 @@ theorem CallT.wf {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {f : N
     CtxWF Γ1 ∧ DomMode Γ Γ1 ∧ (∀ r ∈ roots E.vdeps, ∃ Er, Γ1 r = some Er ∧ Er.mode.isRoot = true) := by
   obtain ⟨fn, hf, hlen, hargs, _, _, rfl, rfl, _⟩ := hc
   have hfn : FnOK P fn := hP fn (List.mem_of_getElem? hf)
-  obtain ⟨_, _, _, _, _, _, hlends, hrholds, houts, _⟩ := hfn
+  obtain ⟨_, _, _, _, _, _, _, hlends, hrholds, houts, _⟩ := hfn
   have hent : ∀ j < fn.params.length, ∃ Ea, Γ (args.getD j 0) = some Ea ∧ Ea.live = true := by
     intro j hj; obtain ⟨Ea, h1, h2, _⟩ := hargs j hj; exact ⟨Ea, h1, h2⟩
   have hargDeps : ∀ jk : Nat × Kind, jk.1 < fn.params.length →

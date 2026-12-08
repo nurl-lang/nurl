@@ -82,7 +82,7 @@ theorem dfn_body : StmtT P ξ (sigCtx dfn) [] dfn.body
     (DtorSafe.of_none (fun v E h => (sigCtx_flags h).1) _ _ _) rfl
 
 theorem dfn_ok : FnOK P dfn := by
-  refine ⟨rfl, by decide, by decide, rfl, by simp [dfn], ?_, by simp [dfn], by simp [dfn], by simp [dfn],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [dfn], ?_, by simp [dfn], by simp [dfn], by simp [dfn],
     by simp [dfn], by simp [dfn], ?_, _, dfn_body, ?_, ?_, ?_⟩
   · intro pt hpt; simp [dfn] at hpt; subst hpt; simp [DT, T, Ty.ok, Ty.isStruct, Ty.holdsView]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [dfn] at h⟩

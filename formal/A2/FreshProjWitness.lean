@@ -186,7 +186,7 @@ theorem g_not_thru : ¬ ThruFn P 0 := by
 theorem g_ok : FnOK P g := by
   have hΔ0 : Δf 0 = some Ep :=
     keep_setE (by decide) (keep_kill (Δ3_keep (by simp [ctx]) Ep_nodeps (by decide) (by decide)) Ep_nodeps _ _ _)
-  refine ⟨rfl, by decide, by decide, rfl, by simp [g], ?_, by simp [g], by simp [g], by simp [g], by simp [g],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [g], ?_, by simp [g], by simp [g], by simp [g], by simp [g],
     by simp [g], dtorParamsOK_of (by simp [g] <;> decide) (by simp [g]), Δf, body_typed,
     fun v E hE => ⟨(calm_Δf v E hE).2.1, (calm_Δf v E hE).2.2⟩,
     ⟨{ intE with mode := R0.mode }, by simp [Δf, A2.setE, g], rfl, rfl, by simp [R0, resMode, g],

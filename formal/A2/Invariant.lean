@@ -3148,6 +3148,29 @@ def DtorParamsOK (P : Prog) (fn : Fn) : Prop :=
     ∃ g t, ResDTy g t fn.resTy ∧ t.holdsView = false ∧
       t.hasFn = false ∧ DropFnOK P g t)
 
+/-- AGORA-1174: a kept parameter `j` is a `sink` one of a `Vec` type whose
+    buffer the result holds whole, at its top, on every return: the body,
+    typed once more beside a ghost view of `j` (`sigCtxK`), ends as `FnOK`
+    asks and leaves the ghost live, viewing the result slot only. -/
+def KeepOK (P : Prog) (fn : Fn) (j : Nat) : Prop :=
+  ∃ (hj : j < fn.params.length) (u : Ty), fn.params[j] = (.sink, .vec u) ∧
+  ∃ Δ, StmtT P .none (sigCtxK fn j u) [] fn.body Δ ∧
+    (∀ v E, Δ v = some E → E.dtor = false ∧ E.dbind = false) ∧
+    (∃ Er, Δ fn.params.length = some Er ∧ Er.live = true ∧ Er.ty = fn.resTy ∧
+      Er.mode = resMode fn ∧
+      (∀ d ∈ Er.path, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
+      (∀ d ∈ Er.held, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
+      (fn.resOwn = true → fn.resTy.holdsView = false → Er.held = [])) ∧
+    (∀ i (h : i < fn.params.length) b, fn.params[i].1 = .inout b →
+      ∃ Ei, Δ i = some Ei ∧ Ei.live = true ∧ (∀ d ∈ Ei.held, isRegionIdx fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
+        (fn.params[i].2.holdsView = false → Ei.held = [])) ∧
+    ∃ G, Δ (keepIdx fn j) = some G ∧ G.live = true ∧ G.ty = .slice u ∧ G.mode = .bor ∧
+      ∀ d ∈ G.vdeps, d = ⟨fn.params.length, .view⟩
+
+/-- A function that keeps no parameter asks nothing more. -/
+theorem KeepOK.nil {P : Prog} {fn : Fn} (h : fn.keeps = []) : ∀ j ∈ fn.keeps, KeepOK P fn j := by
+  rw [h]; intro j hj; cases hj
+
 /-- A function is well-typed when its body is, from its own view of the
     parameters, and ends as its summary says: the result is set and borrows
     and holds only what `lends` and `rholds` name, every `inout` parameter
@@ -3162,7 +3185,7 @@ def DtorParamsOK (P : Prog) (fn : Fn) : Prop :=
     the caller's result borrows already (`callRes`'s path, `heldOfArgs`). -/
 def FnOK (P : Prog) (fn : Fn) : Prop :=
   fn.body.src = true ∧ fn.params.length < fn.nvars ∧ (∀ v ∈ fn.body.vars, v < fn.nvars) ∧
-  fn.resTy.ok = true ∧ (fn.resOwn = true → fn.resTy.owning = true) ∧
+  fn.resTy.ok = true ∧ (∀ j ∈ fn.keeps, KeepOK P fn j) ∧ (fn.resOwn = true → fn.resTy.owning = true) ∧
   (∀ pt ∈ fn.params, pt.2.ok = true ∧
     (pt.1 = .sink → pt.2.owning = true) ∧ (∀ b, pt.1 = .inout b → pt.2.owning = true)) ∧
   (∀ jk ∈ fn.lends, lendable fn jk.1 ∧ jk.2.isName = false) ∧
@@ -3190,7 +3213,7 @@ def FnOK (P : Prog) (fn : Fn) : Prop :=
     of `FnOK` be given in the old form. -/
 def FnOK0 (P : Prog) (fn : Fn) : Prop :=
   fn.body.src = true ∧ fn.params.length < fn.nvars ∧ (∀ v ∈ fn.body.vars, v < fn.nvars) ∧
-  fn.resTy.ok = true ∧ (fn.resOwn = true → fn.resTy.owning = true) ∧
+  fn.resTy.ok = true ∧ (∀ j ∈ fn.keeps, KeepOK P fn j) ∧ (fn.resOwn = true → fn.resTy.owning = true) ∧
   (∀ pt ∈ fn.params, pt.2.ok = true ∧
     (pt.1 = .sink → pt.2.owning = true) ∧ (∀ b, pt.1 = .inout b → pt.2.owning = true)) ∧
   (∀ jk ∈ fn.lends, lendable fn jk.1 ∧ jk.2.isName = false) ∧
@@ -3217,9 +3240,9 @@ def FnOK0 (P : Prog) (fn : Fn) : Prop :=
 /-- AGORA-937 (turn-on 3): `FnOK`'s end checks only relax: a function that was
     well-typed is. -/
 theorem fnOK_mono {P : Prog} {fn : Fn} (h : FnOK0 P fn) : FnOK P fn := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, Δ, hb, hΔ,
+  obtain ⟨h1, h2, h3, h4, hk, h5, h6, h7, h8, h9, h10, h11, h12, Δ, hb, hΔ,
     ⟨Er, hEr, hl, ht, hm, hp, hh, h0⟩, hio⟩ := h
-  refine ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, Δ, hb, hΔ,
+  refine ⟨h1, h2, h3, h4, hk, h5, h6, h7, h8, h9, h10, h11, h12, Δ, hb, hΔ,
     ⟨Er, hEr, hl, ht, hm, fun d hd => Or.inr (hp d hd), fun d hd => Or.inr (hh d hd), h0⟩,
     fun i hi b hb => ?_⟩
   obtain ⟨Ei, hEi, hEl, hEh, hE0⟩ := hio i hi b hb
@@ -3298,7 +3321,7 @@ theorem CallT.res_rootTo {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {f
     {i : Nat} (hi : i < fn.params.length) (hs : fn.params[i].1 = .sink) (x : Var) :
     E.rootTo (args.getD i 0) x = E := by
   have hok := hP fn (List.mem_of_getElem? hf)
-  have h := hc.res_sink_free hf (fun jk hjk => (hok.2.2.2.2.2.2.2.1 jk hjk).1) hi hs
+  have h := hc.res_sink_free hf (fun jk hjk => (hok.2.2.2.2.2.2.2.2.1 jk hjk).1) hi hs
   show { E with held := A2.rootTo (args.getD i 0) x E.held } = E
   rw [rootTo_of_not h]
 

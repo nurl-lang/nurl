@@ -159,7 +159,7 @@ theorem callPost_noSelfDep {P : Prog} {Γ : Ctx} {fn : Fn} {args : List Var} (hf
         ∀ j < fn.params.length, j ≠ k → args.getD j 0 ≠ args.getD k 0 ∧
           args.getD k 0 ∉ roots (memDeps (argE Γ (args.getD j 0)).vdeps))
     (h : NoSelfDep Γ) : NoSelfDep (callPost Γ fn args) := by
-  obtain ⟨_, _, _, _, _, _, _, _, houts, _⟩ := hfn
+  obtain ⟨_, _, _, _, _, _, _, _, _, houts, _⟩ := hfn
   unfold callPost
   refine NoSelfDep.killNames ?_ _
   refine callPostAux_noSelfDep h fn.params args 0 Γ hdom (fun k b t a hp ha hv d hd hnm => ?_) h

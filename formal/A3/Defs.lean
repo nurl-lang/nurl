@@ -2656,7 +2656,7 @@ theorem accCode_ok : FnOK accP accCode := by
       upd (upd (upd accCtx4 4 none) 3 none) 2 none := by
     rw [hp4.exitScope, hp5.exitScope, hp6.exitScope]
   have hp7 := hp6.upd_none 2
-  refine ⟨rfl, by decide, by decide, rfl, by simp [accCode], ?_, by simp [accCode], by simp [accCode],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [accCode], ?_, by simp [accCode], by simp [accCode],
     by simp [accCode], by simp [accCode], by simp [accCode],
     dtorParamsOK_of (by simp [accCode] <;> decide) (by simp [accCode] <;> decide), _, h2, ?_, ?_, ?_⟩
   · intro pt hpt
@@ -2690,7 +2690,7 @@ theorem accSig_ok : FnOK accP accSig := by
       (h0.endOK 1).1 (h0.endOK 1).2.1 rfl
     rw [h0.kill] at h; exact h
   have hp := h0.setE (x := 1) intE_plain
-  refine ⟨rfl, by decide, by decide, rfl, by simp [accSig], ?_, by simp [accSig], by simp [accSig],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [accSig], ?_, by simp [accSig], by simp [accSig],
     by simp [accSig], by simp [accSig], by simp [accSig],
     dtorParamsOK_of (by simp [accSig] <;> decide) (by simp [accSig] <;> decide), _, hA, ?_, ?_, ?_⟩
   · intro pt hpt

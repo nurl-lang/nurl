@@ -47,8 +47,8 @@ theorem SameSig.outHolds {f f' : Fn} (h : SameSig f f') : f.outHolds = f'.outHol
 theorem SameSig.eq_with {f f' : Fn} (h : SameSig f f') : f' = { f with body := f'.body, nvars := f'.nvars } := by
   cases f; cases f'
   simp only [SameSig, Fn.sig, Fn.mk.injEq] at h
-  obtain ⟨h1, h2, h3, h4, h5, h6, -, -⟩ := h
-  subst h1 h2 h3 h4 h5 h6; rfl
+  obtain ⟨h1, h2, h3, h4, h5, h6, -, -, h9⟩ := h
+  subst h1 h2 h3 h4 h5 h6 h9; rfl
 
 theorem callRes_sig {Γ : Ctx} {f f' : Fn} {args : List Var} (h : SameSig f f') :
     callRes Γ f' args = callRes Γ f args := by
@@ -407,12 +407,18 @@ theorem DtorParamsOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P
   · obtain ⟨hasg, g, t, hr, hv, hfn, hd'⟩ := h3 ho hd
     exact ⟨hasg, g, t, hr, hv, hfn, DropFnOK.complete hc hd'⟩
 
+/-- AGORA-1174: a kept parameter over `P` is kept over a completion. -/
+theorem KeepOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {fn : Fn} {j : Nat} :
+    KeepOK P fn j → KeepOK P' fn j := by
+  intro ⟨hj, u, hp, Δ, hb, rest⟩
+  exact ⟨hj, u, hp, Δ, StmtT.complete hc hb, rest⟩
+
 /-- A function typed over `P` is typed over a completion. -/
 theorem FnOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {fn : Fn} :
     FnOK P fn → FnOK P' fn := by
-  intro ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, Δ, hb, rest⟩
-  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, DtorParamsOK.complete hc h12, Δ,
-    StmtT.complete hc hb, rest⟩
+  intro ⟨h1, h2, h3, h4, hk, h5, h6, h7, h8, h9, h10, h11, h12, Δ, hb, rest⟩
+  exact ⟨h1, h2, h3, h4, fun j hj => KeepOK.complete hc (hk j hj), h5, h6, h7, h8, h9, h10, h11,
+    DtorParamsOK.complete hc h12, Δ, StmtT.complete hc hb, rest⟩
 
 /-- The assumed functions of a completion are well-typed and keep their
     code invariant: the hypothesis a conditional certificate rests on, one

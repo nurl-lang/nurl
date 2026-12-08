@@ -403,7 +403,7 @@ theorem stmtCodesB_sound {P : Prog} : ∀ {s : Stmt}, stmtCodesB P s = true → 
     the summary says. -/
 def fnOK2B (P : Prog) (f : Nat) (fn : Fn) : Bool :=
   fn.body.src && decide (fn.params.length < fn.nvars) && fn.body.vars.all (fun v => decide (v < fn.nvars)) &&
-  fn.resTy.ok && (!fn.resOwn || fn.resTy.owning) &&
+  fn.resTy.ok && fn.keeps.isEmpty && (!fn.resOwn || fn.resTy.owning) &&
   fn.params.all (fun pt => pt.2.ok && (!(decide (pt.1 = .sink)) || pt.2.owning) &&
     (match pt.1 with | .inout _ => pt.2.owning | _ => true)) &&
   fn.lends.all (fun jk => lendable2B fn jk.1 && !jk.2.isName) &&
@@ -421,8 +421,8 @@ theorem fnOK2B_sound {P : Prog} {f : Nat} {fn : Fn} (hf : P[f]? = some fn) (h : 
     FnOK P fn := by
   simp only [fnOK2B, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true',
     List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hsrc, hlen⟩, hvars⟩, hres⟩, hown⟩, hps⟩, hl⟩, hr⟩, ho⟩, hkf⟩, hkfo⟩, hdp⟩, hchk⟩ := h
-  refine ⟨hsrc, hlen, fun v hv => hvars v hv, hres, fun e => ?_, fun pt hpt => ?_,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hsrc, hlen⟩, hvars⟩, hres⟩, hkeep⟩, hown⟩, hps⟩, hl⟩, hr⟩, ho⟩, hkf⟩, hkfo⟩, hdp⟩, hchk⟩ := h
+  refine ⟨hsrc, hlen, fun v hv => hvars v hv, hres, KeepOK.nil (by simpa using hkeep), fun e => ?_, fun pt hpt => ?_,
     fun jk hjk => ?_, fun jk hjk => ?_, fun o hoo => ?_,
     fun jk hjk => kindFitsB_sound (hkf jk hjk), fun o hoo => kindFitsB_sound (hkfo o hoo),
     dtorParamsB_sound hf hdp, ?_⟩

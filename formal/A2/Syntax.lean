@@ -1501,7 +1501,10 @@ def Stmt.storeGlobal (h x : Var) (g : Nat) (e : Expr) (s : Stmt) : Stmt :=
     The summary says what a caller may rely on: which parameters the
     result borrows from (`lends`) and holds views of (`rholds`), and what
     each `inout` parameter holds views of afterwards (`outHolds`), as pairs
-    (parameter index, kind). -/
+    (parameter index, kind).  AGORA-1174: `keeps` names the `sink`
+    parameters whose value the result holds whole, at its top, on every
+    return: a caller's view of such an argument is kept, rooted at the
+    result (`KeepOK`). -/
 structure Fn where
   params   : List (PMode × Ty)
   resTy    : Ty
@@ -1511,6 +1514,7 @@ structure Fn where
   outHolds : List (Nat × Nat × Kind)
   body     : Stmt
   nvars    : Nat
+  keeps    : List Nat := []
 
 abbrev Prog := List Fn
 

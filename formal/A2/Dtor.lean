@@ -281,7 +281,7 @@ theorem glue_takes_apart {P : Prog} (hP : ProgOK P) {f : Nat} {a b : Ty} (h : Gl
       (b.holdsDtor = true → z ∈ s.movedFirst ∧ z ∉ s.assigns) := by
   obtain ⟨fn, a', b', hfn, hab, hps, _, _, _, _, _, _, x, z, s, hbody, hpure⟩ := h
   cases hab
-  obtain ⟨Δ, hb, _⟩ := (hP fn (List.mem_of_getElem? hfn)).2.2.2.2.2.2.2.2.2.2.2.2
+  obtain ⟨Δ, hb, _⟩ := (hP fn (List.mem_of_getElem? hfn)).2.2.2.2.2.2.2.2.2.2.2.2.2
   rw [hbody] at hb
   obtain ⟨E, a1, b1, hy, hty, hdx, hdz⟩ := unpair_typed hb
   have hE : E.ty = .dtor f (.prod a b) := by
@@ -320,7 +320,7 @@ theorem fnOK_dtor_params {P : Prog} {fn : Fn} (h : FnOK P fn) :
     (fn.resOwn = true → fn.resTy.holdsDtor = true → fn.body.asgMax fn.params.length ≤ 1 ∧
       ∃ g t, ResDTy g t fn.resTy ∧ t.holdsView = false ∧
         t.hasFn = false ∧ DropFnOK P g t) :=
-  h.2.2.2.2.2.2.2.2.2.2.2.1
+  h.2.2.2.2.2.2.2.2.2.2.2.2.1
 
 /-- A call's owned result of a destructor type, or that is a `Vec` of
     destructor values, has a destructor frame from the start: the call's

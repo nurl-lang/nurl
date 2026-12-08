@@ -707,7 +707,7 @@ theorem chanGlue_drains {P : Prog} (hP : ProgOK P) {g : Nat} {s : Ty} (h : GlueO
               (.scopeD (ρ w) f (.scopeD y f .skip)))) := by
   obtain ⟨fn, x, z, s', hfn, hps, hbody, hpure, hdx, _⟩ := A2.Dtor.glue_takes_apart hP h
   have hmf := (hdx (by simpa [Ty.holdsDtor] using hs)).1
-  obtain ⟨Δ, hb, _⟩ := (hP fn (List.mem_of_getElem? hfn)).2.2.2.2.2.2.2.2.2.2.2.2
+  obtain ⟨Δ, hb, _⟩ := (hP fn (List.mem_of_getElem? hfn)).2.2.2.2.2.2.2.2.2.2.2.2.2
   rw [hbody] at hb
   obtain ⟨E0, a, b, h0, hty, hxz, _, Γ', F', Δ', Ex, hb', hx', hxt⟩ := unpair_body hb
   have hE0 : E0.ty = .dtor g (.prod (.vec s) .int) := by

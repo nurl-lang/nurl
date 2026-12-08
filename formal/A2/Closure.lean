@@ -2350,7 +2350,7 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
   -- the environment, valid through what the package depends on and holds
   -- but its own captures
   have hteok : te.ok = true := by
-    obtain ⟨_, _, _, _, _, hpar, _⟩ := hfn
+    obtain ⟨_, _, _, _, _, _, hpar, _⟩ := hfn
     exact (hpar (.inp, te) (by rw [hps]; simp)).1
   have hEw : ∀ r ∈ roots (envE c Ec te cs).vdeps, ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true := by
     intro r hr
@@ -2864,7 +2864,7 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
       rcases hmd with h | ⟨b, hb, _, hcan⟩
       · rw [h]; exact htv
       · rw [hb]
-        obtain ⟨_, _, _, _, _, hpar, _⟩ := hfn
+        obtain ⟨_, _, _, _, _, _, hpar, _⟩ := hfn
         obtain ⟨_, _, hvec⟩ := hpar ((cs[k]'hk).2) (List.mem_of_getElem? hpk)
         exact ⟨htv, hcan, hvec b hb⟩
     · rcases hmd with h | ⟨b, hb, hbn, _⟩
@@ -2993,8 +2993,8 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
     have hlc := callT_recv_live hcT hc
     have hcR : Γ c = some Ec := hc
     have hnint : Ec.ty ≠ .int := fun h => by rw [h] at htc; cases htc
-    obtain ⟨_, _, _, _, _, _, hlends, hrholds, _, _⟩ := hP fn (List.mem_of_getElem? hf)
-    obtain ⟨_, _, _, _, _, _, hslends, hsrholds, hsouts, _⟩ := hP sig (List.mem_of_getElem? hσ)
+    obtain ⟨_, _, _, _, _, _, _, hlends, hrholds, _, _⟩ := hP fn (List.mem_of_getElem? hf)
+    obtain ⟨_, _, _, _, _, _, _, hslends, hsrholds, hsouts, _⟩ := hP sig (List.mem_of_getElem? hσ)
     -- where things are
     have hlt : ∀ v E, Γ v = some E → v < m.nv := fun v E h => hi.nvSt v (by rw [← hi.dom, h]; rfl)
     have hΓe0 : Γ m.nv = none := by

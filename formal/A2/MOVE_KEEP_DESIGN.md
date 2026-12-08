@@ -207,9 +207,60 @@ and runs it safe and leak-free. There `w`, armed, views only what is
 rooted at the second `Vec`, so every other end stays `EndOK`
 (`ArmedAt`).
 
+## The `sink` callee that hands the value back whole
+
+```
+@ wrap sink ( Vec i ) v → W { ^ @ W { v 1 } }
+: ( Vec i ) a ( vec_new [i] )
+: ( Slice i ) s ( slice_from_vec [i] a )
+: W w ( wrap a )
+```
+
+nurlc keeps `s`, rooted at `w`. A2 must see why: `wrap` hands the buffer
+of its parameter back, at the top of its result, untouched, on every
+return.
+
+### The result slot
+
+A callee has no return statement. `^ @ W { v 1 }` assigns the literal to
+the result slot, which is bound dead at the start (`sigCtx`). So the
+literal's typing must keep views when it assigns, not only when it binds.
+`StmtT.assignk` is `letk` for an assignment: the target is a dead owner of
+the literal's type, and no live binding depends on it. The views of the
+moved owners are rooted at the target (`keepCtx`). Unbinding the dead target
+changes nothing that `keepCtx` builds (`keepCtx_unbind`), so the proof
+reuses `letk`'s through the unbound context.
+
+### The callee: a ghost view
+
+A caller view is outside the callee's context. The call puts it in the
+frame, and the frame does not change while the callee runs. A view of a
+`sink` argument would point at the moved buffer, so the call ends it
+(`callPost` kills `.replace` at the argument).
+
+To keep it, the callee's typing must carry the view as the buffer moves.
+For a kept parameter `j` (`Fn.keeps`), `sigCtxK fn j` binds a ghost view
+of `j` at index `fn.nvars + fn.params.length + j`. That index is above
+every body variable and every region. `FnOK` types the body once more
+from `sigCtxK` (`KeepOK`). This run must end as the plain one does and,
+in addition, leave the ghost live and rooted at the result slot only. The
+body never names the ghost. Only the typing's kills and re-roots move it:
+`assignk` re-roots it from `j` to the result slot.
+
+### The call
+
+A call that keeps view `s` of its `sink` argument at `j` renames the
+ghost to `s` (`callS`'s `ρ`). So `s` is in the image of the renaming, and
+the callee's typing tracks it. It is not in the frame, nor in the set
+the call lends (`zN`). At the step, `BindParams` moves the argument's
+handle into `base + j`. `s` still views the same buffer, now through
+`base + j`, which is what the lifted ghost says. At the end, the result
+slot moves into `x`, and `s` is rooted at `x`. The caller's rule
+(`letcallk`) types the continuation with `s` live and rooted at `x`. It
+asks that no other binding depend on `s`, and that `s` views the
+argument and nothing else.
+
 ## Then
 
-- The `sink` callee that hands the value back whole: a "held whole at
-  `p` on every return" post-condition on `FnOK`, and `callPost`
-  re-rooting there.
+- Several views of one kept argument (one ghost each).
 - A field step in `Kind`, if per-field precision is wanted.

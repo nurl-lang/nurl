@@ -749,12 +749,12 @@ theorem int_names (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E) (h
     cases hok; rfl
 
 theorem resTy_vec (h : CallH P Γ F x fn args m.nv) (ho : (resMode fn).ownSlot = true) : fn.resTy.owning = true := by
-  obtain ⟨_, _, _, _, hv, _⟩ := h.fnok
+  obtain ⟨_, _, _, _, _, hv, _⟩ := h.fnok
   exact hv (by rw [← resMode_ownSlot]; exact ho)
 
 theorem param_ok (h : CallH P Γ F x fn args m.nv) {k : Nat} {p : PMode × Ty} (hk : fn.params[k]? = some p) :
     p.2.ok = true ∧ (p.1 ≠ .inp → p.2.owning = true) := by
-  obtain ⟨_, _, _, _, _, hpar, _⟩ := h.fnok
+  obtain ⟨_, _, _, _, _, _, hpar, _⟩ := h.fnok
   obtain ⟨hok, hsink, hio⟩ := hpar p (List.mem_of_getElem? hk)
   refine ⟨hok, fun hne => ?_⟩
   obtain ⟨pm, t⟩ := p

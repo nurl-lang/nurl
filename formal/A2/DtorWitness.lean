@@ -389,7 +389,7 @@ theorem dfn_body : StmtT P ξ (sigCtx dfn) [] dfn.body
     (DtorSafe.of_none (fun v E h => (hflags v E h).1) _ _ _) rfl
 
 theorem dfn_ok : FnOK P dfn := by
-  refine ⟨rfl, by decide, by decide, rfl, by simp [dfn], ?_, by simp [dfn], by simp [dfn], by simp [dfn],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [dfn], ?_, by simp [dfn], by simp [dfn], by simp [dfn],
     by simp [dfn], by simp [dfn], ?_, _, dfn_body, ?_, ?_, ?_⟩
   · intro pt hpt; simp [dfn] at hpt; subst hpt; simp [DT, T, Ty.ok, Ty.isStruct]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [dfn] at h⟩
@@ -454,7 +454,7 @@ theorem mk_typed : ∃ Δ, StmtT P ξ (sigCtx mk) [] mk.body Δ ∧ NoRootb Δ �
 
 theorem mk_ok : FnOK P mk := by
   obtain ⟨Δ, ht, hn, h0⟩ := mk_typed
-  refine ⟨rfl, by decide, by decide, by simp [mk, DT, T, Ty.ok, Ty.isStruct], fun _ => rfl, by simp [mk],
+  refine ⟨rfl, by decide, by decide, by simp [mk, DT, T, Ty.ok, Ty.isStruct], KeepOK.nil rfl, fun _ => rfl, by simp [mk],
     by simp [mk], by simp [mk], by simp [mk], by simp [mk], by simp [mk], ?_, Δ, ht,
     fun v E h => ⟨(hn v E h).2.1, (hn v E h).2.2⟩, ⟨_, h0, rfl, rfl, rfl, by simp, by simp, fun _ _ => rfl⟩,
     fun i hi => by simp [mk] at hi⟩
@@ -529,7 +529,7 @@ theorem glue_body : ∃ Δ, StmtT P ξ (sigCtx glue) [] glue.body Δ ∧
 
 theorem glue_ok : FnOK P glue := by
   obtain ⟨Δ, hb, hfl, hr⟩ := glue_body
-  refine ⟨rfl, by decide, by decide, rfl, by simp [glue], ?_, by simp [glue], by simp [glue], by simp [glue],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [glue], ?_, by simp [glue], by simp [glue], by simp [glue],
     by simp [glue], by simp [glue], ?_, Δ, hb, fun v E h => (hfl v E h).2, ?_, ?_⟩
   · intro pt hpt; simp [glue] at hpt; subst hpt; simp [GDT, GT, DT, T, Ty.ok, Ty.isStruct, Ty.owning]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [glue] at h⟩
@@ -611,7 +611,7 @@ theorem glueV_body : ∃ Δ, StmtT P ξ (sigCtx glueV) [] glueV.body Δ ∧
 
 theorem glueV_ok : FnOK P glueV := by
   obtain ⟨Δ, hb, hfl, hr⟩ := glueV_body
-  refine ⟨rfl, by decide, by decide, rfl, by simp [glueV], ?_, by simp [glueV], by simp [glueV], by simp [glueV],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [glueV], ?_, by simp [glueV], by simp [glueV], by simp [glueV],
     by simp [glueV], by simp [glueV], ?_, Δ, hb, fun v E h => (hfl v E h).2, ?_, ?_⟩
   · intro pt hpt; simp [glueV] at hpt; subst hpt; simp [GVD, GV, DT, T, Ty.ok, Ty.isStruct, Ty.owning]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [glueV] at h⟩
@@ -700,7 +700,7 @@ theorem glueS_body : ∃ Δ, StmtT P ξ (sigCtx glueS) [] glueS.body Δ ∧
 
 theorem glueS_ok : FnOK P glueS := by
   obtain ⟨Δ, hb, hfl, hr⟩ := glueS_body
-  refine ⟨rfl, by decide, by decide, rfl, by simp [glueS], ?_, by simp [glueS], by simp [glueS], by simp [glueS],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [glueS], ?_, by simp [glueS], by simp [glueS], by simp [glueS],
     by simp [glueS], by simp [glueS], ?_, Δ, hb, fun v E h => (hfl v E h).2, ?_, ?_⟩
   · intro pt hpt; simp [glueS] at hpt; subst hpt
     simp [GSD, GS, DT, T, Ty.ok, Ty.isStruct, Ty.owning, Ty.holdsView]
@@ -737,7 +737,7 @@ theorem impl_body : StmtT P ξ (sigCtx impl) [] impl.body
     (DtorSafe.of_none (fun v E h => (hflags v E h).1) _ _ _) rfl
 
 theorem impl_ok : FnOK P impl := by
-  refine ⟨rfl, by decide, by decide, rfl, by simp [impl], ?_, by simp [impl], by simp [impl], by simp [impl],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [impl], ?_, by simp [impl], by simp [impl], by simp [impl],
     by simp [impl], by simp [impl], ?_, _, impl_body, ?_, ?_, ?_⟩
   · intro pt hpt; simp [impl] at hpt; subst hpt; simp [GDT, GT, DT, T, Ty.ok, Ty.isStruct]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [impl] at h⟩
@@ -833,7 +833,7 @@ theorem glue2_body : ∃ Δ, StmtT P ξ (sigCtx glue2) [] glue2.body Δ ∧
 
 theorem glue2_ok : FnOK P glue2 := by
   obtain ⟨Δ, hb, hfl, hr⟩ := glue2_body
-  refine ⟨rfl, by decide, by decide, rfl, by simp [glue2], ?_, by simp [glue2], by simp [glue2], by simp [glue2],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [glue2], ?_, by simp [glue2], by simp [glue2], by simp [glue2],
     by simp [glue2], by simp [glue2], ?_, Δ, hb, fun v E h => (hfl v E h).2, ?_, ?_⟩
   · intro pt hpt; simp [glue2] at hpt; subst hpt; simp [SDT2, GT, DT, T, Ty.ok, Ty.isStruct, Ty.owning]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [glue2] at h⟩
@@ -981,7 +981,7 @@ theorem ofn_body : ∃ Δ, StmtT P ξ (sigCtx ofn) [] ofn.body Δ ∧
 
 theorem ofn_ok : FnOK P ofn := by
   obtain ⟨Δ, hb, hfl, hr⟩ := ofn_body
-  refine ⟨rfl, by decide, by decide, rfl, by simp [ofn], ?_, by simp [ofn], by simp [ofn], by simp [ofn],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [ofn], ?_, by simp [ofn], by simp [ofn], by simp [ofn],
     by simp [ofn], by simp [ofn], ?_, Δ, hb, fun v E h => (hfl v E h).2, ?_, ?_⟩
   · intro pt hpt; simp [ofn] at hpt; subst hpt; simp [ODT, OT, DT, T, Ty.ok, Ty.isStruct, Ty.owning]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [ofn] at h⟩
@@ -1130,7 +1130,7 @@ theorem gfn_body : ∃ Δ, StmtT P ξ (sigCtx gfn) [] gfn.body Δ ∧
 
 theorem gfn_ok : FnOK P gfn := by
   obtain ⟨Δ, hb, hfl, hr⟩ := gfn_body
-  refine ⟨rfl, by decide, by decide, rfl, by simp [gfn], ?_, by simp [gfn], by simp [gfn], by simp [gfn],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [gfn], ?_, by simp [gfn], by simp [gfn], by simp [gfn],
     by simp [gfn], by simp [gfn], ?_, Δ, hb, fun v E h => (hfl v E h).2, ?_, ?_⟩
   · intro pt hpt; simp [gfn] at hpt; subst hpt; simp [SDT, ST, AT, DT, T, Ty.ok, Ty.isStruct, Ty.owning]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [gfn] at h⟩
@@ -1302,7 +1302,7 @@ theorem ofnV_body : ∃ Δ, StmtT P ξ (sigCtx ofnV) [] ofnV.body Δ ∧
 
 theorem ofnV_ok : FnOK P ofnV := by
   obtain ⟨Δ, hb, hfl, hr⟩ := ofnV_body
-  refine ⟨rfl, by decide, by decide, rfl, by simp [ofnV], ?_, by simp [ofnV], by simp [ofnV], by simp [ofnV],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [ofnV], ?_, by simp [ofnV], by simp [ofnV], by simp [ofnV],
     by simp [ofnV], by simp [ofnV], ?_, Δ, hb, fun v E h => (hfl v E h).2, ?_, ?_⟩
   · intro pt hpt; simp [ofnV] at hpt; subst hpt
     simp [OVD, OV, DT, T, Ty.ok, Ty.isStruct, Ty.owning, Ty.holdsView]
@@ -1403,7 +1403,7 @@ theorem implS_body : StmtT P ξ (sigCtx implS) [] implS.body
     (DtorSafe.of_none (fun v E h => (sigCtx_flags h).1) _ _ _) rfl
 
 theorem implS_ok : FnOK P implS := by
-  refine ⟨rfl, by decide, by decide, rfl, by simp [implS], ?_, by simp [implS], by simp [implS], by simp [implS],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [implS], ?_, by simp [implS], by simp [implS], by simp [implS],
     by simp [implS], by simp [implS], ?_, _, implS_body, ?_, ?_, ?_⟩
   · intro pt hpt; simp [implS] at hpt; subst hpt
     simp [GSD, GS, DT, T, Ty.ok, Ty.isStruct, Ty.holdsView]
@@ -1548,7 +1548,7 @@ theorem glueS2_body : ∃ Δ, StmtT P ξ (sigCtx glueS2) [] glueS2.body Δ ∧
 
 theorem glueS2_ok : FnOK P glueS2 := by
   obtain ⟨Δ, hb, hfl, hr⟩ := glueS2_body
-  refine ⟨rfl, by decide, by decide, rfl, by simp [glueS2], ?_, by simp [glueS2], by simp [glueS2],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [glueS2], ?_, by simp [glueS2], by simp [glueS2],
     by simp [glueS2], by simp [glueS2], by simp [glueS2], ?_, Δ, hb, hfl, ?_, ?_⟩
   · intro pt hpt; simp [glueS2] at hpt; subst hpt
     simp [GSD2, GS, DT, T, Ty.ok, Ty.isStruct, Ty.owning, Ty.holdsView]
@@ -1693,7 +1693,7 @@ theorem ofnR_body : ∃ Δ, StmtT P ξ (sigCtx ofnR) [] ofnR.body Δ ∧
 
 theorem ofnR_ok : FnOK P ofnR := by
   obtain ⟨Δ, hb, hfl, hr⟩ := ofnR_body
-  refine ⟨rfl, by decide, by decide, rfl, by simp [ofnR], ?_, by simp [ofnR], by simp [ofnR], by simp [ofnR],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [ofnR], ?_, by simp [ofnR], by simp [ofnR], by simp [ofnR],
     by simp [ofnR], by simp [ofnR], ?_, Δ, hb, fun v E h => (hfl v E h).2, ?_, ?_⟩
   · intro pt hpt; simp [ofnR] at hpt; subst hpt; simp [RDT, RT, DT, T, Ty.ok, Ty.isStruct, Ty.owning]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [ofnR] at h⟩

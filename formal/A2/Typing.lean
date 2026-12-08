@@ -4067,6 +4067,20 @@ def sigCtx (fn : Fn) : Ctx := fun v =>
   else if isRegionIdx fn v then some regionE
   else none
 
+/-- AGORA-1174: the index of the ghost view of a kept parameter `j`: above
+    every body variable (`fn.nvars`) and every parameter's region. -/
+def keepIdx (fn : Fn) (j : Nat) : Var := fn.nvars + fn.params.length + j
+
+/-- ... the ghost: a live view of the parameter's buffer, as a caller's
+    `slice_from_vec` view of the argument is (`RhsT.view`), fresh and
+    held-fresh: it reaches only the buffer the parameter owns, so a call's
+    lift adds nothing the arguments hold (`RSetup.liftE`). -/
+def ghostE (u : Ty) (j : Var) : Entry := ⟨.slice u, .bor, true, [⟨j, .view⟩], [], false, false, true, true⟩
+
+/-- ... and the callee's view of its parameters with the ghost beside them.
+    The body never names it; only the typing's kills and re-roots move it. -/
+def sigCtxK (fn : Fn) (j : Nat) (u : Ty) : Ctx := upd (sigCtx fn) (keepIdx fn j) (some (ghostE u j))
+
 /-- AGORA-937: a signature with no regioned parameter binds what it bound
     before regions: its parameters, plainly, and its result slot. -/
 theorem sigCtx_noRegion {fn : Fn} (hpl : fn.params.all (fun pt => !regioned pt) = true) :

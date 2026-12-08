@@ -641,7 +641,7 @@ theorem CallT.names {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {f 
       ∃ X, Keeps Γ Γ1 X := by
   obtain ⟨fn, hf, hlen, hargs, _, _, rfl, rfl, _⟩ := hc
   have hfn : FnOK P fn := hP fn (List.mem_of_getElem? hf)
-  obtain ⟨_, _, _, _, _, _, hlends, hrholds, houts, _⟩ := hfn
+  obtain ⟨_, _, _, _, _, _, _, hlends, hrholds, houts, _⟩ := hfn
   have hargN : ∀ j < fn.params.length, (argE Γ (args.getD j 0)).ty ≠ .int →
       NameOK Γ (argE Γ (args.getD j 0)) := by
     intro j hj hni
