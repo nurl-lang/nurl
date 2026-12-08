@@ -721,13 +721,7 @@ $ `tv_core.nu`
     ^ F
 }
 
-@ __te_copy ( Vec i ) v → ( Vec i ) {
-    : ( Vec i ) o ( vec_new [i] )
-    : i n ( vec_len [i] v )
-    : ~ i k 0
-    ~ < k n { ( vec_push [i] o ( vec_at [i] v k ) ) = k + k 1 }
-    ^ o
-}
+@ __te_copy ( Vec i ) v → ( Vec i ) { ^ ( vec_clone [i] v ) }
 
 // `v` with `x`, as a set.
 @ __te_add ( Vec i ) v i x → ( Vec i ) {
@@ -736,13 +730,23 @@ $ `tv_core.nu`
     ^ o
 }
 
-// `v` without `x`.
-@ __te_del ( Vec i ) v i x → ( Vec i ) {
-    : ( Vec i ) o ( vec_new [i] )
+// `v` with `x` added (a set: order is not kept), in place.
+@ __te_add_in ( Vec i ) v i x → v {
+    ? ! ( __te_has v x ) { ( vec_push [i] v x ) } {}
+}
+
+// `v` without `x` (a set: order is not kept), in place.
+@ __te_del_in ( Vec i ) v i x → v {
     : i n ( vec_len [i] v )
     : ~ i k 0
-    ~ < k n { ? != ( vec_at [i] v k ) x { ( vec_push [i] o ( vec_at [i] v k ) ) } {} = k + k 1 }
-    ^ o
+    ~ < k n {
+        ? == ( vec_at [i] v k ) x {
+            ( vec_put [i] v k ( vec_at [i] v - n 1 ) )
+            ?? ( vec_pop [i] v ) { T _ → {} F → {} }
+            ^
+        } {}
+        = k + k 1
+    }
 }
 
 // Every element of `a` is one of `b`'s.
@@ -755,8 +759,8 @@ $ `tv_core.nu`
 
 // The set `v`, ascending.
 @ __te_sorted ( Vec i ) v → ( Vec i ) {
-    : ( Vec i ) o ( vec_new [i] )
     : i n ( vec_len [i] v )
+    : ( Vec i ) o ( vec_with_cap [i] n )
     : ~ i k 0
     ~ < k n {
         : i x ( vec_at [i] v k )
@@ -918,32 +922,29 @@ $ `tv_core.nu`
     ^ ! | | == k OP_JPUSH == k OP_JFORGET == k OP_PANICPT
 }
 
-// `JOp.zs`.
-@ __te_zs TvOp o ( Vec i ) z → ( Vec i ) {
+// `JOp.zs` and `JOp.taint` on sets, in place (`__te_shadow`).
+@ __te_zs_in TvOp o ( Vec i ) z → v {
     : i k . o kind
-    ? == k OP_NEW { ^ ( __te_del z . o a ) } {}
-    ? | | | == k OP_PUT == k OP_LENT == k OP_OFF == k OP_CLR { ^ ( __te_add z . o a ) } {}
+    ? == k OP_NEW { ( __te_del_in z . o a ) ^ } {}
+    ? | | | == k OP_PUT == k OP_LENT == k OP_OFF == k OP_CLR { ( __te_add_in z . o a ) ^ } {}
     ? == k OP_COPY {
-        ? ( __te_has z . o b ) { ^ ( __te_add z . o a ) } {}
-        ^ ( __te_del z . o a )
+        ? ( __te_has z . o b ) { ( __te_add_in z . o a ) } { ( __te_del_in z . o a ) }
     } {}
-    ^ z
 }
 
-@ __te_taint TvOp o ( Vec i ) k → ( Vec i ) {
+@ __te_taint_in TvOp o ( Vec i ) k → v {
     : i d ( __te_wr o )
-    ? < d 0 { ^ k } {}
-    ^ ( __te_add k d )
+    ? >= d 0 { ( __te_add_in k d ) } {}
 }
 
-// `shadowB j fuel k z p q`: the slots that may differ and those off at the
-// end, and the steps it took; not ok where it refuses or the fuel ends.
-@ __te_shadow b j i fuel ( Vec i ) k0 ( Vec i ) z0 ( Vec TvOp ) p0 ( Vec TvOp ) q → TeSh {
-    : ( Vec TvOp ) p ( vec_new [TvOp] )
+// `shadowB j fuel k z p q'` for `q'` the first `lim` operations of `q`: the
+// slots that may differ and those off at the end (as sets), and the steps it
+// took; not ok where it refuses or the fuel ends.
+@ __te_shadow b j i fuel ( Vec i ) k0 ( Vec i ) z0 ( Vec TvOp ) p0 ( Vec TvOp ) q i lim → TeSh {
+    : ( Vec TvOp ) p ( vec_clone [TvOp] p0 )
     : i np ( vec_len [TvOp] p0 )
-    : ~ i t 0
-    ~ < t np { ( vec_push [TvOp] p ( vec_at [TvOp] p0 t ) ) = t + t 1 }
-    : i nq ( vec_len [TvOp] q )
+    : ~ i nq ( vec_len [TvOp] q )
+    ? < lim nq { = nq lim } {}
     : ~ ( Vec i ) k ( __te_copy k0 )
     : ~ ( Vec i ) z ( __te_copy z0 )
     : ~ i pi 0
@@ -963,8 +964,8 @@ $ `tv_core.nu`
             : i r ( __te_rd o )
             ? & ( __te_op_eq o o2 ) | < r 0 ! ( __te_has k r ) {
                 : i d ( __te_made o )
-                ? >= d 0 { = k ( __te_del k d ) } {}
-                = z ( __te_zs o z )
+                ? >= d 0 { ( __te_del_in k d ) } {}
+                ( __te_zs_in o z )
                 = pi + pi 1
                 = qi + qi 1
             } {
@@ -973,15 +974,15 @@ $ `tv_core.nu`
                     = qi + qi 1
                 } {
                     ? ( __te_quiet j o2 ) {
-                        = k ( __te_taint o2 k )
+                        ( __te_taint_in o2 k )
                         = qi + qi 1
                     } {
                         ? & == . o kind OP_DROP ( __te_has z . o a ) {
                             = pi + pi 1
                         } {
                             ? ( __te_quiet j o ) {
-                                = k ( __te_taint o k )
-                                = z ( __te_zs o z )
+                                ( __te_taint_in o k )
+                                ( __te_zs_in o z )
                                 = pi + pi 1
                             } {
                                 ? & & < + pi 1 np == . ( vec_at [TvOp] p + pi 1 ) kind OP_JPUSH ( __te_jfree o ) {
@@ -999,7 +1000,7 @@ $ `tv_core.nu`
             ? ! qe {
                 : TvOp o2 ( vec_at [TvOp] q qi )
                 ? ! ( __te_quiet j o2 ) { ^ @ TeSh { F steps k z } } {}
-                = k ( __te_taint o2 k )
+                ( __te_taint_in o2 k )
                 = qi + qi 1
             } {
                 : TvOp o ( vec_at [TvOp] p pi )
@@ -1007,8 +1008,8 @@ $ `tv_core.nu`
                     = pi + pi 1
                 } {
                     ? ! ( __te_quiet j o ) { ^ @ TeSh { F steps k z } } {}
-                    = k ( __te_taint o k )
-                    = z ( __te_zs o z )
+                    ( __te_taint_in o k )
+                    ( __te_zs_in o z )
                     = pi + pi 1
                 }
             }
@@ -1236,13 +1237,9 @@ $ `tv_core.nu`
     // the fewest
     : ~ i m0 -1
     : ~ i m 0
-    : ( Vec TvOp ) q ( vec_new [TvOp] )
     ~ & < m0 0 <= m ns {
-        : TeSh sh ( __te_shadow . c j big k1 k2 p q )
-        ? . sh ok { = m0 m } {
-            ? < m ns { ( vec_push [TvOp] q ( vec_at [TvOp] . st ops m ) ) } {}
-            = m + m 1
-        }
+        : TeSh sh ( __te_shadow . c j big k1 k2 p . st ops m )
+        ? . sh ok { = m0 m } { = m + m 1 }
     }
     ? < m0 0 {
         ? == 0 ( vec_len [String] . c why ) {
@@ -1257,10 +1254,7 @@ $ `tv_core.nu`
     // try from the longest down (from the fewest up for a given end)
     : ~ i cur ? want m0 m2
     ~ ? want <= cur ns >= cur m0 {
-        : ( Vec TvOp ) qq ( vec_new [TvOp] )
-        : ~ i t 0
-        ~ < t cur { ( vec_push [TvOp] qq ( vec_at [TvOp] . st ops t ) ) = t + t 1 }
-        : TeSh sh ( __te_shadow . c j big k1 k2 p qq )
+        : TeSh sh ( __te_shadow . c j big k1 k2 p . st ops cur )
         ? . sh ok {
             : ~ i pi ai
             : ~ i pk ak
@@ -1274,6 +1268,9 @@ $ `tv_core.nu`
             : b at | ! want & == . e bi wi == . e bk wk
             : b kept | ! wantk & ( __te_sub . sh k w1 ) ( __te_sub w2 . sh z )
             ? & at kept {
+                : ( Vec TvOp ) qq ( vec_new [TvOp] )
+                : ~ i t 0
+                ~ < t cur { ( vec_push [TvOp] qq ( vec_at [TvOp] . st ops t ) ) = t + t 1 }
                 ( __te_need c + . sh steps 1 )
                 ( __te_need c + + + cur ne . e ne 1 )
                 ? wantk { ^ @ TeCh { T qq . e bi . e bk ( __te_copy w1 ) ( __te_copy w2 ) } } {}
@@ -1674,7 +1671,7 @@ $ `tv_core.nu`
 
 @ __te_chunk_ok TeCtx c i n i ai i ak ( Vec i ) k1 ( Vec i ) k2 ( Vec TvOp ) p ( Vec TvOp ) q i bi i bk ( Vec i ) b1 ( Vec i ) b2 → b {
     ? ! ( __te_wk c n ai ak q 0 bi bk ) { ^ F } {}
-    : TeSh sh ( __te_shadow . c j n k1 k2 p q )
+    : TeSh sh ( __te_shadow . c j n k1 k2 p q ( vec_len [TvOp] q ) )
     ( vec_put [i] . c ctr 3 + ( vec_at [i] . c ctr 3 ) . sh steps )
     ? ! . sh ok { ^ F } {}
     ^ & ( __te_sub . sh k b1 ) ( __te_sub b2 . sh z )
@@ -1773,11 +1770,42 @@ $ `tv_core.nu`
     ( string_push_char o 41 )
 }
 
+// A set of slots: ascending, as its mask `D.Tie.ofMask (nat_lit 0x..)` (bit
+// `s` for slot `s`), one numeral for Lean to read where a list is one per
+// slot; empty or not ascending, as the list.
+@ __te_set String o ( Vec i ) v → v {
+    : i n ( vec_len [i] v )
+    : ~ b asc > n 0
+    : ~ i k 0
+    ~ & asc < k n {
+        ? | < ( vec_at [i] v k ) 0 & > k 0 <= ( vec_at [i] v k ) ( vec_at [i] v - k 1 ) { = asc F } {}
+        = k + k 1
+    }
+    ? ! asc { ( __te_ints o v ) ^ } {}
+    // the hex digits, lowest first
+    : i nd + / ( vec_at [i] v - n 1 ) 4 1
+    : ( Vec i ) dg ( vec_new [i] )
+    = k 0
+    ~ < k nd { ( vec_push [i] dg 0 ) = k + k 1 }
+    = k 0
+    ~ < k n {
+        : i x ( vec_at [i] v k )
+        : i r % x 4
+        ( vec_put [i] dg / x 4 + ( vec_at [i] dg / x 4 ) ? == r 0 1 ? == r 1 2 ? == r 2 4 8 )
+        = k + k 1
+    }
+    ( string_push_str o `D.Tie.ofMask (nat_lit 0x` )
+    : ( Slice u ) hx ( slice_of_str `0123456789abcdef` )
+    = k - nd 1
+    ~ >= k 0 { ( string_push_char o ( slice_byte hx ( vec_at [i] dg k ) ) ) = k - k 1 }
+    ( string_push_char o 41 )
+}
+
 @ __te_sz String o ( Vec i ) k1 ( Vec i ) k2 → v {
     ( string_push_char o 40 )
-    ( __te_ints o k1 )
+    ( __te_set o k1 )
     ( string_push_str o `, ` )
-    ( __te_ints o k2 )
+    ( __te_set o k2 )
     ( string_push_char o 41 )
 }
 
@@ -2160,13 +2188,13 @@ $ `tv_core.nu`
     ( string_push_str o `,\n    e := ` )
     ( __te_eae_text c o . r e )
     ( string_push_str o `,\n    z0 := ` )
-    ( __te_ints o z0 )
+    ( __te_set o z0 )
     ( string_push_str o `, C := ` )
     ( __te_pos o . r ci . r ck )
     ( string_push_str o `, KC := ` )
     ( __te_sz o . r k1 . r k2 )
     ( string_push_str o `, R := ` )
-    ( __te_ints o rr )
+    ( __te_set o rr )
     ( string_push_str o ` }` )
     ^ @ TeEmb { T o ( string_new ) }
 }
@@ -2263,7 +2291,9 @@ $ `tv_core.nu`
                     ( string_push_int defs depth )
                     ( string_push_str defs ` in\n` )
                 } {}
-                ( string_push_str defs `private def emb` )
+                // (the kernel reads a record; only `native_decide` runs code
+                // of it, so elsewhere Lean does not compile it)
+                ( string_push_str defs ? fast `private def emb` `private noncomputable def emb` )
                 ( string_push_int defs ix )
                 ( string_push_str defs ` : D.Tie.FnEmb :=\n` )
                 ( string_push_str defs ( string_data . em rec ) )

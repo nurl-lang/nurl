@@ -2865,7 +2865,9 @@ $ `llvm_ir.nu`
         ( string_push_int o depth )
         ( string_push_str o ` in\n` )
     } {}
-    ( string_push_str o `private def dropCFGs : List D.FnCFG := [\n` )
+    // (the kernel reads the graphs; only `native_decide` runs code of them,
+    // so elsewhere Lean does not compile them)
+    ( string_push_str o ? fast `private def dropCFGs : List D.FnCFG := [\n` `private noncomputable def dropCFGs : List D.FnCFG := [\n` )
     ( string_push_str o ( string_data body ) )
     ( string_push_str o `\n]\n\n` )
     ? fast {
@@ -2890,7 +2892,7 @@ $ `llvm_ir.nu`
             ( string_push_int o mdepth )
             ( string_push_str o ` in\n` )
         } {}
-        ( string_push_str o `private def dropMaps : List D.SlotMap := [\n` )
+        ( string_push_str o ? fast `private def dropMaps : List D.SlotMap := [\n` `private noncomputable def dropMaps : List D.SlotMap := [\n` )
         ( string_push_str o ( string_data mbody ) )
         ( string_push_str o `\n]\n\n` )
         ( string_push_str o ? fast `private theorem maps_ok : dropMaps.all D.Lowers = true := by native_decide\n\n` `private theorem maps_ok : dropMaps.all D.Lowers = true := by decide +kernel\n\n` )

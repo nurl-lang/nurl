@@ -2155,7 +2155,7 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
         # (AGORA-1100) every graph has its slot map, and the bundle states
         # them in A2's numbering
         dl = open(os.path.join(bdir, "Drops.lean"), encoding="utf-8").read()
-        assert "private def dropMaps : List D.SlotMap" in dl and "theorem drops_lowered" in dl, f"no slot map in {bdir}"
+        assert "def dropMaps : List D.SlotMap" in dl and "theorem drops_lowered" in dl, f"no slot map in {bdir}"
         assert "drops_lean" in m["hashes"], f"missing hashes.drops_lean in {bdir}"
         assert "llvm-path-extractor" in lids, f"missing llvm-path-extractor ledger row in {bdir}"
     else:
@@ -2211,9 +2211,9 @@ body = re.search(r"def fn" + mi + r" : Fn :=\n(.*?)(?=\ndef |\Z)", prog, re.S).g
 nvars = int(re.search(r"nvars := (\d+) \}", body).group(1))
 w = int(re.search(r"\.letcall (\d+) \d+ \[\] \(\.letv (\d+) \(\.var \1\)", body).group(2))
 u = int(re.search(r"\.letv (\d+) \(\.new \.int\) \(\.letv (\d+) \(\.var \1\)", body).group(2))
-cfgs = drops.split("private def dropCFGs", 1)[1].split("\n]\n", 1)[0]
+cfgs = drops.split("def dropCFGs", 1)[1].split("\n]\n", 1)[0]
 names = re.findall(r"^  -- (\S+)$", cfgs, re.M)
-maps = drops.split("private def dropMaps", 1)[1].split("\n]\n", 1)[0]
+maps = drops.split("def dropMaps", 1)[1].split("\n]\n", 1)[0]
 sms = re.findall(r"⟨(\d+), \[([0-9, ]*)\]⟩", maps)
 assert len(names) == len(sms), (names, sms)
 nv, m = sms[names.index("_nurl_main")]
@@ -2389,7 +2389,7 @@ expect_fail "Phase D tamper: claims[0].binary_status edited" "M claims binary_st
 # before Lean runs.
 J_SRC="$TMP/progs/joins_each_freeing_a_different_vec/joins_each_freeing_a_different_vec.cert"
 jline="$(sed -n 5p "$J_SRC/Drops.lean")"
-jcommas="$(sed -n '/^private def dropCFGs/,/^]$/p' "$J_SRC/Drops.lean" | sed '1d;$d' | tr -cd ',' | wc -c)"
+jcommas="$(sed -n '/^private \(noncomputable \)\?def dropCFGs/,/^]$/p' "$J_SRC/Drops.lean" | sed '1d;$d' | tr -cd ',' | wc -c)"
 if [ "$jcommas" -gt 2000 ] && [ "$jline" = "set_option maxRecDepth $((4 * jcommas + 512)) in" ] \
     && ! grep -q 'maxRecDepth' "$D_SRC/Drops.lean"; then
     ok "Phase D: a long dropCFGs literal has its bound on the definition, a short one none"
