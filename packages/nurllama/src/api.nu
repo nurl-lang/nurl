@@ -119,6 +119,7 @@ $ `deps/hub/src/hub.nu`
 // model the web UI chats with and the bearer token (empty = open access).
 // The conversation history is history.nu's, opened once at startup.
 : ~ i g_api_auth 0
+: ~ b g_api_loopback T  // the server listens on this machine only (127.x, localhost, ::1)
 
 // The server's text settings: the resident model's name (it changes as
 // requests load and unload models), the model store's root, and the
@@ -2596,9 +2597,83 @@ $ `deps/hub/src/hub.nu`
     ^ ( string_new )
 }
 
+// Whether `host` (what the server listens on) is this machine only.
+@ __api_host_loopback s host → b {
+    ? | | != 0 ( nurl_str_eq host `localhost` ) != 0 ( nurl_str_eq host `::1` ) != 0 ( nurl_str_eq host `[::1]` ) { ^ T } {}
+    ^ ( string_starts_with ( string_from host ) `127.` )
+}
+
+// `v` lower-cased and trimmed, up to a `;` (a media type's parameters).
+@ __web_hval String v → String {
+    : String t ( string_to_lower ( string_trim v ) )
+    ?? ( string_index_of t `;` ) {
+        T k → { ^ ( string_trim ( string_substr t 0 k ) ) }
+        F → {}
+    }
+    ^ t
+}
+
+// Why a request that changes something (POST, PUT, PATCH, DELETE under
+// /web/) is refused: a browser sent it from another site's page ("": it
+// did not). A page can make a browser send a POST anywhere — with the
+// browser's cookies, and to a server with no token nothing else is asked
+// — so such a request must show it came from this server's own page:
+//   - `Origin`, when there is one, is this server's (http:// or https://
+//     and the Host the request names); `Sec-Fetch-Site`, when there is
+//     one, is same-origin or none (typed in, not from a page);
+//   - a body (every POST, PUT and PATCH but an upload, whose body is the
+//     file) is sent as application/json — a type no page can send to
+//     another site without the browser first asking this server, which
+//     does not allow it (no CORS headers).
+// A client that is not a browser (curl, ncode, a script) sends no Origin
+// and is not refused for it.
+@ __web_refusal HttpRequest req → String {
+    : s m ( string_data . req method )
+    : b body | | != 0 ( nurl_str_eq m `POST` ) != 0 ( nurl_str_eq m `PUT` ) != 0 ( nurl_str_eq m `PATCH` )
+    ? | body != 0 ( nurl_str_eq m `DELETE` ) {} { ^ ( string_new ) }
+    ? ( string_starts_with . req path `/web/` ) {} { ^ ( string_new ) }
+    ?? ( header_get . req headers `Sec-Fetch-Site` ) {
+        T v → {
+            : String sf ( __web_hval v )
+            ? | != 0 ( nurl_str_eq ( string_data sf ) `same-origin` ) != 0 ( nurl_str_eq ( string_data sf ) `none` ) {} { ^ ( string_from `refused: the request came from another site's page` ) }
+        }
+        F → {}
+    }
+    ?? ( header_get . req headers `Origin` ) {
+        T o → {
+            : String lo ( __web_hval o )
+            : String host ( __web_hval ?? ( header_get . req headers `Host` ) { T h → h F → ( string_new ) } )
+            : String a ( string_from `http://` )
+            ( string_push_str a ( string_data host ) )
+            : String b2 ( string_from `https://` )
+            ( string_push_str b2 ( string_data host ) )
+            ? & > ( string_len host ) 0 | != 0 ( nurl_str_eq ( string_data lo ) ( string_data a ) ) != 0 ( nurl_str_eq ( string_data lo ) ( string_data b2 ) ) {} { ^ ( string_from `refused: the request came from another site's page` ) }
+        }
+        F → {}
+    }
+    ? & body == 0 ( nurl_str_eq ( string_data . req path ) `/web/uploads` ) {
+        : String ct ( __web_hval ?? ( header_get . req headers `Content-Type` ) { T v → v F → ( string_new ) } )
+        ? ( nurl_str_eq ( string_data ct ) `application/json` ) {} { ^ ( string_from `refused: send the body as Content-Type: application/json` ) }
+    } {}
+    ^ ( string_new )
+}
+
 // ── the stream hook: every generating route ─────────────────────────
 
 @ __api_stream_hook TcpConn c HttpRequest req → b {
+    // (every request comes here first: one that changes something, from
+    // another site's page, goes no further)
+    : String refused ( __web_refusal req )
+    ? > ( string_len refused ) 0 {
+        : String lm ( string_clone refused )
+        ( string_push_str lm ` (` )
+        ( string_push_str lm ( string_data . req method ) )
+        ( string_push_str lm ` ` )
+        ( string_push_str lm ( string_data . req path ) )
+        ( string_push_str lm `)` )
+        ( weblog ( string_data lm ) )
+        ^ ( __api_error_chunked c API_WEB 403 ( string_data refused ) `` )
+    } {}
     : s path ( string_data . req path )
     ? ( nurl_str_eq path `/web/chat/stream` ) {
         ? ( nurl_str_eq ( string_data . req method ) `POST` ) { ^ ( __web_chat_stream c req ) } {}
@@ -3237,6 +3312,11 @@ $ `deps/hub/src/hub.nu`
         T j → {
             : String name ( string_trim ( __api_str j `name` `` ) )
             : Json ent ?? ( json_obj_get j `server` ) { T e → ( json_clone e ) F → ( json_null ) }
+            // a command runs as nurllama's user: a server with no token
+            // that the network reaches would run one for anyone there
+            ? & & == g_api_auth 0 ! g_api_loopback & ( json_is_obj ent ) ( json_obj_has ent `command` ) {
+                ^ ( __web_err 403 `this server has no token and the network reaches it: a command server is not added here (anyone who reaches it could run commands as nurllama's user) — give it a token (nurllama start), or add a server by its URL` )
+            } {}
             : String why ( mcp_add ( __api_cfg_root ) ( string_data name ) ent )
             ? > ( string_len why ) 0 { ^ ( __web_err 400 ( string_data why ) ) } {}
             ^ ( __web_mcp_reply ( response_new 200 ) )
@@ -3405,6 +3485,10 @@ $ `deps/hub/src/hub.nu`
             : String effort ( __api_str j `effort` `` )
             : String want ( __api_str j `model` `` )
             : i npredict ( __api_num_i j `max_tokens` 8192 )
+            // the MCP servers that are due, started before the generation
+            // lock is taken: a slow one holds up this reply, not every
+            // other generation and model load
+            ? ( mcp_any ) { ( mcp_ensure ) } {}
             // (a failed generation as the API routes': __api_stream_hook)
             : ~ b r T
             : ApiGenEnd ge ( __api_gen_locked \ → v { = r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) atts think ( string_data effort ) ( string_data want ) npredict ) } )
@@ -3532,11 +3616,17 @@ $ `deps/hub/src/hub.nu`
     : ~ McpOffer offer ( mcp_offer_none )
     ? ( mcp_any ) {
         ? g_api_tools {
-            ( mcp_ensure )
+            // (started before the lock: __web_chat_stream)
             = offer ( mcp_offer )
             = . opts tools ( json_clone . offer tools )
             = . opts tfmt g_api_tfmt
-            ? == 0 ( json_arr_len . opts tools ) { = note ( string_from `no MCP server is running: open MCP servers… to see why` ) } {}
+            : String st ( mcp_starting_names )
+            ? > ( string_len st ) 0 {
+                = note ( string_from `still starting, not offered to this reply: ` )
+                ( string_push_str note ( string_data st ) )
+            } {
+                ? == 0 ( json_arr_len . opts tools ) { = note ( string_from `no MCP server is running: open MCP servers… to see why` ) } {}
+            }
         } { = note ( string_from `this model's chat template takes no tools: the MCP servers' tools are not offered to it` ) }
     } {}
     : b tools_on > ( json_arr_len . opts tools ) 0
@@ -4935,6 +5025,7 @@ $ `deps/hub/src/hub.nu`
         ( string_clone . cfg gpus ) ( string_clone . cfg split ) ( string_clone . cfg mtp )
     } )
     = g_api_auth ? ( nurl_str_eq ( string_data . cfg auth ) `token` ) 1 0
+    = g_api_loopback ( __api_host_loopback ( string_data . cfg host ) )
     ( __api_set_token ( string_data . cfg token ) )
     ( __api_set_model ( string_data . cfg model ) )
     // The history before the port: a second server on this NURLLAMA_HOME

@@ -48,14 +48,20 @@
 #       are saved in the config file, removed from it, and back after a
 #       restart (started when a chat wants them); a removed command's
 #       program ends; credentials over plain http:// go only to this
-#       machine; the config file is the owner's only. tests/mcp_test.nu:
+#       machine; the config file is the owner's only. A request that
+#       changes something from another site's page (a foreign Origin,
+#       Sec-Fetch-Site: cross-site, a body not sent as application/json)
+#       is refused on every /web route; the page's own goes through. An
+#       open server the network reaches adds no command server. A slow
+#       server's start holds up no other generation. tests/mcp_test.nu:
 #       a config that is not JSON is not written over; every tool gets a
 #       name of its own; a reply's names call the servers they meant (one
 #       removed or replaced since is not called); a call cut off by an
 #       exit or a broken connection is of unknown outcome, not sent again,
 #       and the program is started again; an ended HTTP session is opened
 #       again and the call sent again; a slow start holds nothing up and
-#       does not change a server added meanwhile. A remote session's MCP
+#       does not change a server added meanwhile, nor brings back one
+#       removed meanwhile. A remote session's MCP
 #       dialog reaches the agent's poll, and the servers the agent pushes
 #       reach the browser
 #  With a model (NURLLAMA_TEST_GGUF=/path/to/chat-model.gguf):
@@ -218,7 +224,7 @@ push() { curl -s -X POST -H "X-Remote-Secret: $1" -d "$2" "$base/remote/$rid/pus
 [ "$(push "$rsec" '{"events":[{"t":"user","text":"hi"}],"busy":true,"live":"so far","ask":{"id":7,"text":"run make?"},"tokens":{"context":900,"prompt":5000,"completion":300,"n_ctx":4096,"compressed":1}}')" = '{"adopted":false}' ] && ok "an agent opens a session and pushes to it" || bad "remote push"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Remote-Secret: nope' -d '{}' "$base/remote/$rid/push")" = 403 ] && ok "a wrong secret is refused" || bad "wrong secret"
 [ "$(curl -s -b "$WORK/j1" "$base/web/remote")" = "[]" ] && ok "nobody sees a session nobody took" || bad "unadopted visible"
-[ "$(curl -s -b "$WORK/j1" -X POST -d "{\"code\":\"$rcode\"}" "$base/web/remote/pair" | jget 'd["id"]')" = "$rid" ] && ok "the link adopts it" || bad "pair"
+[ "$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d "{\"code\":\"$rcode\"}" "$base/web/remote/pair" | jget 'd["id"]')" = "$rid" ] && ok "the link adopts it" || bad "pair"
 [ "$(curl -s -b "$WORK/j2" "$base/web/remote")" = "[]" ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j2" "$base/web/remote/$rid")" = 404 ] \
     && ok "another browser neither lists nor opens it" || bad "foreign browser"
 g=$(curl -s -b "$WORK/j1" "$base/web/remote/$rid")
@@ -231,14 +237,14 @@ curl -s -o /dev/null -X POST -H "X-Remote-Secret: $rsec" --data-binary @"$WORK/b
 [ "$(curl -s -b "$WORK/j1" "$base/web/remote/$rid?v=-1" | jget 'd["events"][-1]["t"] == "note" and "too long to keep" in d["events"][-1]["text"]')" = True ] \
     && ok "an event too long to keep is kept as a note saying so" || bad "big event kept: $(curl -s -b "$WORK/j1" "$base/web/remote/$rid?v=-1" | tail -c 300)"
 u2=$(curl -s -b "$WORK/j2" -X POST -H 'Content-Type: text/plain' --data-binary 'not yours' "$base/web/uploads?name=other.txt" | jget 'd["id"]')
-curl -s -b "$WORK/j1" -X POST -d "{\"text\":\"do it\",\"attachments\":[$aid,$aid,$u2,$aid]}" "$base/web/remote/$rid/say" >/dev/null
-answer() { curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X POST -d "$1" "$base/web/remote/$rid/answer"; }
+curl -s -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d "{\"text\":\"do it\",\"attachments\":[$aid,$aid,$u2,$aid]}" "$base/web/remote/$rid/say" >/dev/null
+answer() { curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d "$1" "$base/web/remote/$rid/answer"; }
 [ "$(answer '{"id":7}')" = 400 ] && [ "$(answer '{"id":7,"yes":"true"}')" = 400 ] && ok "an answer must be true or false" || bad "yes not checked"
 [ "$(answer '{"id":6,"yes":true}')" = 409 ] && ok "an answer to a question not asked is refused" || bad "stale question answered"
 [ "$(answer '{"id":7,"yes":true}')" = 200 ] && [ "$(answer '{"id":7,"yes":false}')" = 409 ] && ok "the question asked is answered once" || bad "answer once"
 push "$rsec" '{"busy":true,"ask":{"id":7,"text":"run make?"}}' >/dev/null
 [ "$(curl -s -b "$WORK/j1" "$base/web/remote/$rid" | jget '"ask" in d')" = False ] && ok "… and not shown again before the agent takes the answer" || bad "answered question shown again"
-[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j2" -X POST -d '{"text":"x"}' "$base/web/remote/$rid/say")" = 404 ] && ok "another browser cannot write to it" || bad "foreign say"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j2" -X POST -H 'Content-Type: application/json' -d '{"text":"x"}' "$base/web/remote/$rid/say")" = 404 ] && ok "another browser cannot write to it" || bad "foreign say"
 p=$(curl -s -H "X-Remote-Secret: $rsec" "$base/remote/$rid/poll?wait=2")
 [ "$(echo "$p" | jget 'd["adopted"] and [m["t"] for m in d["inbox"]] == ["say", "answer"] and d["inbox"][0]["text"] == "do it" and {k: v for k, v in d["inbox"][1].items() if k != "seq"} == {"t":"answer","id":7,"yes":True} and [m["seq"] for m in d["inbox"]] == [1, 2]')" = True ] && ok "the agent's poll gets the message and the answer" || bad "poll: $p"
 [ "$(echo "$p" | jget '[(f["id"], f["name"], f["mime"], f["size"]) for f in d["inbox"][0]["files"]] == [('"$aid"', "note.txt", "text/plain", 26)]')" = True ] && ok "… with this browser's file (once), not another's" || bad "files: $p"
@@ -246,7 +252,7 @@ p=$(curl -s -H "X-Remote-Secret: $rsec" "$base/remote/$rid/poll?wait=2")
 t0=$(date +%s%N); p=$(curl -s -H "X-Remote-Secret: $rsec" "$base/remote/$rid/poll?wait=1"); t1=$(date +%s%N)
 [ "$(echo "$p" | jget 'd["inbox"]')" = "[]" ] && [ $(( (t1 - t0) / 1000000 )) -ge 900 ] && ok "an empty poll waits, then answers empty" || bad "empty poll: $p"
 # acknowledged: a poll's reply that was lost comes again
-curl -s -b "$WORK/j1" -X POST -d '{"text":"again"}' "$base/web/remote/$rid/say" >/dev/null
+curl -s -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d '{"text":"again"}' "$base/web/remote/$rid/say" >/dev/null
 q1=$(curl -s -H "X-Remote-Secret: $rsec" "$base/remote/$rid/poll?wait=1&ack=0")
 q2=$(curl -s -H "X-Remote-Secret: $rsec" "$base/remote/$rid/poll?wait=1&ack=0")
 sq=$(echo "$q1" | jget 'd["inbox"][0]["seq"]')
@@ -254,7 +260,7 @@ q3=$(curl -s -H "X-Remote-Secret: $rsec" "$base/remote/$rid/poll?wait=1&ack=$sq"
 [ "$(echo "$q1" | jget '[m["text"] for m in d["inbox"]]')" = "['again']" ] && [ "$q2" = "$q1" ] && [ "$(echo "$q3" | jget 'd["inbox"]')" = "[]" ] \
     && ok "the inbox stays until the agent acknowledges it" || bad "ack: $q1 / $q2 / $q3"
 # the MCP dialog of a remote session: the agent's servers
-rmcp() { curl -s -o /dev/null -w '%{http_code}' -b "$1" -X POST -d "$2" "$base/web/remote/$rid/mcp"; }
+rmcp() { curl -s -o /dev/null -w '%{http_code}' -b "$1" -X POST -H 'Content-Type: application/json' -d "$2" "$base/web/remote/$rid/mcp"; }
 [ "$(rmcp "$WORK/j1" '{"op":"nuke"}')" = 400 ] && [ "$(rmcp "$WORK/j1" '{"op":"add","name":"x"}')" = 400 ] && [ "$(rmcp "$WORK/j2" '{"op":"list"}')" = 404 ] \
     && ok "the MCP dialog: its op is checked, an add needs a server, another browser cannot ask" || bad "remote mcp refusals"
 [ "$(rmcp "$WORK/j1" '{"op":"add","name":"fs","server":{"command":"npx","args":["-y","fs"]}}')" = 200 ] && [ "$(rmcp "$WORK/j1" '{"op":"remove","name":"old"}')" = 200 ] \
@@ -266,7 +272,7 @@ push "$rsec" '{"busy":false,"mcp":{"servers":[{"name":"fs","status":"running","t
     && ok "… and the servers the agent pushes reach the browser" || bad "remote mcp state: $(curl -s -b "$WORK/j1" "$base/web/remote/$rid" | head -c 300)"
 # bounded: an agent that stopped polling
 n=0; code=200
-while [ "$code" = 200 ] && [ $n -lt 100 ]; do code=$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X POST -d '{"text":"x"}' "$base/web/remote/$rid/say"); n=$((n + 1)); done
+while [ "$code" = 200 ] && [ $n -lt 100 ]; do code=$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d '{"text":"x"}' "$base/web/remote/$rid/say"); n=$((n + 1)); done
 [ "$code" = 503 ] && [ $n -eq 65 ] && ok "the inbox of an agent that stopped polling is bounded (64)" || bad "inbox bound: $code after $n"
 curl -s -H "X-Remote-Secret: $rsec" "$base/remote/$rid/poll?wait=0" >/dev/null
 # bounded: polls waiting at once (the other workers are the browsers')
@@ -276,7 +282,7 @@ sleep 0.7
     && [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" "$base/web/remote/$rid")" = 200 ] && ok "at most 8 polls wait; the browser is still answered" || bad "poll bound"
 wait $PP
 curl -s -X POST -H "X-Remote-Secret: $rsec" -d '{}' "$base/remote/$rid/close" >/dev/null
-[ "$(curl -s -b "$WORK/j1" "$base/web/remote" | jget 'd[0]["closed"]')" = True ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X POST -d '{"text":"x"}' "$base/web/remote/$rid/say")" = 404 ] \
+[ "$(curl -s -b "$WORK/j1" "$base/web/remote" | jget 'd[0]["closed"]')" = True ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d '{"text":"x"}' "$base/web/remote/$rid/say")" = 404 ] \
     && ok "a closed session is shown closed and takes nothing" || bad "closed"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Remote-Secret: $rsec" -d '{"busy":true,"ask":{"id":9,"text":"x"}}' "$base/remote/$rid/push")" = 404 ] \
     && [ "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Remote-Secret: $rsec" "$base/remote/$rid/poll?wait=1")" = 404 ] \
@@ -299,9 +305,9 @@ start_srv() {
 o2=$(curl -s -X POST -d '{"client":"agent-test","cwd":"/w","model":"m"}' "$base/remote/open")
 r2=$(echo "$o2" | jget 'd["id"]'); s2=$(echo "$o2" | jget 'd["secret"]'); c2=$(echo "$o2" | jget 'd["code"]')
 push2() { curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Remote-Secret: $s2" -d "$1" "$base/remote/$r2/push"; }
-curl -s -b "$WORK/j1" -X POST -d "{\"code\":\"$c2\"}" "$base/web/remote/pair" >/dev/null
+curl -s -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d "{\"code\":\"$c2\"}" "$base/web/remote/pair" >/dev/null
 push2 '{"events":[{"t":"user","text":"before"},{"t":"assistant","text":"one"}],"busy":true,"live":"streaming","ask":{"id":3,"text":"go on?"}}' >/dev/null
-curl -s -b "$WORK/j1" -X POST -d '{"text":"persist me"}' "$base/web/remote/$r2/say" >/dev/null
+curl -s -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d '{"text":"persist me"}' "$base/web/remote/$r2/say" >/dev/null
 pa=$(curl -s -H "X-Remote-Secret: $s2" "$base/remote/$r2/poll?wait=1&ack=0")
 sqa=$(echo "$pa" | jget 'd["inbox"][0]["seq"]')
 ev0=$(curl -s -b "$WORK/j1" "$base/web/remote/$r2" | jget 'd["events_version"]')
@@ -314,7 +320,7 @@ gb=$(curl -s -b "$WORK/j1" "$base/web/remote/$r2")
 [ "$(push2 '{"busy":false}')" = 200 ] && ok "the agent pushes with the same id and secret" || bad "push after restart"
 pb=$(curl -s -H "X-Remote-Secret: $s2" "$base/remote/$r2/poll?wait=1&ack=0")
 [ "$(echo "$pb" | jget '[(m["seq"], m["text"]) for m in d["inbox"]]')" = "[($sqa, 'persist me')]" ] && ok "… and gets the message it had not acknowledged, same seq" || bad "inbox after restart: $pb"
-curl -s -b "$WORK/j1" -X POST -d '{"text":"after"}' "$base/web/remote/$r2/say" >/dev/null
+curl -s -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d '{"text":"after"}' "$base/web/remote/$r2/say" >/dev/null
 pc=$(curl -s -H "X-Remote-Secret: $s2" "$base/remote/$r2/poll?wait=1&ack=$sqa")
 [ "$(echo "$pc" | jget '[m["text"] for m in d["inbox"]] == ["after"] and d["inbox"][0]["seq"] > '"$sqa"' + 1000')" = True ] \
     && ok "a message sent after the restart gets a seq past any given out before it" || bad "seq after restart: $pc"
@@ -326,9 +332,9 @@ r3=$(curl -s -X POST -d '{"client":"agent-test"}' "$base/remote/open" | jget 'd[
 # restarted; a message whose files hold no image carries one context only
 python3 -c 'import struct,zlib,sys; raw=b"".join(b"\x00"+b"\x10\x80\xf0"*4 for _ in range(4)); c=lambda t,d: struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d)&0xffffffff); sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n"+c(b"IHDR",struct.pack(">IIBBBBB",4,4,8,2,0,0,0))+c(b"IDAT",zlib.compress(raw))+c(b"IEND",b""))' > "$WORK/dot.png"
 fimg=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: image/png' --data-binary @"$WORK/dot.png" "$base/web/uploads?name=dot.png" | jget 'd["id"]')
-curl -s -b "$WORK/j1" -X POST -d "{\"text\":\"see\",\"attachments\":[$fimg]}" "$base/web/remote/$r2/say" >/dev/null
+curl -s -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d "{\"text\":\"see\",\"attachments\":[$fimg]}" "$base/web/remote/$r2/say" >/dev/null
 ftxt=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: text/plain' --data-binary 'plain words' "$base/web/uploads?name=words.txt" | jget 'd["id"]')
-curl -s -b "$WORK/j1" -X POST -d "{\"text\":\"read\",\"attachments\":[$ftxt]}" "$base/web/remote/$r2/say" >/dev/null
+curl -s -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d "{\"text\":\"read\",\"attachments\":[$ftxt]}" "$base/web/remote/$r2/say" >/dev/null
 pi=$(curl -s -H "X-Remote-Secret: $s2" "$base/remote/$r2/poll?wait=1&ack=0")
 [ "$(echo "$pi" | jget '[(m["files"][0].get("image"), "context_images" in m) for m in d["inbox"] if m["text"] in ("see", "read")]')" = "[(True, True), (None, False)]" ] \
     && ok "an image's head says so; context_images only when it differs from context" || bad "image heads: $pi"
@@ -348,7 +354,7 @@ start_srv
 # a resumed agent takes up its closed session again (POST /remote/:id/reopen)
 o4=$(curl -s -X POST -d '{"client":"agent-test"}' "$base/remote/open")
 r4=$(echo "$o4" | jget 'd["id"]'); s4=$(echo "$o4" | jget 'd["secret"]'); c4=$(echo "$o4" | jget 'd["code"]')
-curl -s -b "$WORK/j1" -X POST -d "{\"code\":\"$c4\"}" "$base/web/remote/pair" >/dev/null
+curl -s -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d "{\"code\":\"$c4\"}" "$base/web/remote/pair" >/dev/null
 curl -s -o /dev/null -X POST -H "X-Remote-Secret: $s4" -d '{"events":[{"t":"user","text":"kept"}]}' "$base/remote/$r4/push"
 curl -s -o /dev/null -X POST -H "X-Remote-Secret: $s4" -d '{}' "$base/remote/$r4/close"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Remote-Secret: nope" "$base/remote/$r4/reopen")" = 403 ] \
@@ -365,13 +371,13 @@ ro=$(curl -s -X POST -H "X-Remote-Secret: $s4" "$base/remote/$r4/reopen")
 # the browser disconnects the agent, then deletes the session
 o5=$(curl -s -X POST -d '{"client":"agent-test"}' "$base/remote/open")
 r5=$(echo "$o5" | jget 'd["id"]'); s5=$(echo "$o5" | jget 'd["secret"]'); c5=$(echo "$o5" | jget 'd["code"]')
-curl -s -b "$WORK/j1" -X POST -d "{\"code\":\"$c5\"}" "$base/web/remote/pair" >/dev/null
+curl -s -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d "{\"code\":\"$c5\"}" "$base/web/remote/pair" >/dev/null
 curl -s -o /dev/null -X POST -H "X-Remote-Secret: $s5" -d '{"events":[{"t":"user","text":"five"}],"busy":true,"ask":{"id":4,"text":"ok?"}}' "$base/remote/$r5/push"
-[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j2" -X POST "$base/web/remote/$r5/close")" = 404 ] \
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j2" -X POST -H 'Content-Type: application/json' "$base/web/remote/$r5/close")" = 404 ] \
     && [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j2" -X DELETE "$base/web/remote/$r5")" = 404 ] \
     && [ "$(curl -s -b "$WORK/j1" "$base/web/remote/$r5" | jget 'd["closed"]')" = False ] \
     && ok "another browser can neither disconnect nor delete a session" || bad "foreign close/delete"
-[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X POST "$base/web/remote/$r5/close")" = 200 ] \
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X POST -H 'Content-Type: application/json' "$base/web/remote/$r5/close")" = 200 ] \
     && [ "$(curl -s -b "$WORK/j1" "$base/web/remote/$r5" | jget 'd["closed"] and not d["busy"] and "ask" not in d and [e["text"] for e in d["events"]] == ["five"]')" = True ] \
     && [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Remote-Secret: $s5" -d '{"busy":true}' "$base/remote/$r5/push")" = 404 ] \
     && [ "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Remote-Secret: $s5" "$base/remote/$r5/poll?wait=0")" = 404 ] \
@@ -400,7 +406,7 @@ MPORT=$((PORT + 301))
 MCPPID=$!
 trap 'kill $CDNPID $MCPPID 2>/dev/null; cleanup' EXIT
 for _ in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:$MPORT/" && break; sleep 0.1; done
-madd() { curl -s -o "$WORK/madd.json" -w '%{http_code}' -b "$WORK/j1" -X POST -d "$1" "$base/web/mcp"; }
+madd() { curl -s -o "$WORK/madd.json" -w '%{http_code}' -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d "$1" "$base/web/mcp"; }
 mdel() { curl -s -o "$WORK/mdel.json" -w '%{http_code}' -b "$WORK/j1" -X DELETE "$base/web/mcp/$1"; }
 mcfg() { python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); exec("print(" + sys.argv[2] + ")")' "$NURLLAMA_HOME/config.json" "$1"; }
 running() { pgrep -f "python3 $ECHO\$" >/dev/null; }
@@ -435,6 +441,55 @@ start_srv
     && ok "credentials over plain http:// go only to this machine" || bad "plain http: $(cat "$WORK/madd.json")"
 [ "$(stat -c %a "$NURLLAMA_HOME/config.json")" = 600 ] && ok "the config file (the token, the servers' headers) is the owner's only" \
     || bad "config mode $(stat -c %a "$NURLLAMA_HOME/config.json")"
+# a page on another site cannot make the browser change anything here
+nsrv() { curl -s -b "$WORK/j1" "$base/web/mcp" | jget 'len(d["servers"])'; }
+xpost() { curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" "$@"; }
+n0=$(nsrv)
+[ "$(xpost -X POST -H 'Origin: http://evil.example' -H 'Content-Type: text/plain' -d '{"name":"x","server":{"url":"http://127.0.0.1:9/mcp"}}' "$base/web/mcp")" = 403 ] \
+    && [ "$(xpost -X POST -H 'Origin: http://evil.example' -H 'Content-Type: application/json' -d '{"name":"x","server":{"url":"http://127.0.0.1:9/mcp"}}' "$base/web/mcp")" = 403 ] \
+    && [ "$(xpost -X POST -H 'Sec-Fetch-Site: cross-site' -H 'Content-Type: application/json' -d '{"name":"x","server":{"url":"http://127.0.0.1:9/mcp"}}' "$base/web/mcp")" = 403 ] \
+    && [ "$(nsrv)" = "$n0" ] && ok "a cross-site POST (text/plain, a foreign Origin, Sec-Fetch-Site: cross-site) adds no MCP server" || bad "cross-site add"
+[ "$(xpost -X POST -H 'Content-Type: text/plain' -d '{"name":"x","server":{"url":"http://127.0.0.1:9/mcp"}}' "$base/web/mcp")" = 403 ] \
+    && [ "$(xpost -X POST -d '{"name":"x","server":{"url":"http://127.0.0.1:9/mcp"}}' "$base/web/mcp")" = 403 ] && [ "$(nsrv)" = "$n0" ] \
+    && ok "a body that is not sent as application/json is refused" || bad "content type"
+[ "$(xpost -X POST -H "Origin: http://127.0.0.1:$PORT" -H 'Sec-Fetch-Site: same-origin' -H 'Content-Type: application/json' -d '{"name":"near","server":{"url":"http://127.0.0.1:9/mcp"}}' "$base/web/mcp")" = 200 ] \
+    && [ "$(xpost -X DELETE -H 'Origin: http://evil.example' "$base/web/mcp/near")" = 403 ] \
+    && [ "$(xpost -X DELETE -H "Origin: http://127.0.0.1:$PORT" "$base/web/mcp/near")" = 200 ] \
+    && ok "the page's own requests go through; a cross-site DELETE does not" || bad "same-origin"
+[ "$(xpost -X POST -H 'Origin: http://evil.example' -H 'Content-Type: application/json' -d '{"system_prompt":"pwned"}' "$base/web/settings")" = 403 ] \
+    && [ "$(xpost -X POST -H 'Origin: null' -H 'Content-Type: text/plain' --data-binary 'x' "$base/web/uploads?name=x.txt")" = 403 ] \
+    && [ "$(xpost -X POST -H 'Origin: http://evil.example' -H 'Content-Type: application/json' -d '{"conversation_id":null,"content":"x"}' "$base/web/chat/stream")" = 403 ] \
+    && ok "… on every route that changes something (settings, uploads, a chat)" || bad "other routes"
+# a server with no token that the network reaches adds no command server
+P5=$((PORT + 305)); mkdir -p "$WORK/home5"
+NURLLAMA_HOME="$WORK/home5" "$WORK/nurllama" serve --host 0.0.0.0 --port "$P5" >> "$WORK/srv5.log" 2>&1 &
+S5=$!
+for _ in $(seq 1 100); do curl -s -m 1 -o /dev/null "http://127.0.0.1:$P5/api/tags" && break; sleep 0.2; done
+c5=$(curl -s -o "$WORK/s5.json" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "{\"name\":\"cmd\",\"server\":{\"command\":\"python3\",\"args\":[\"$ECHO\"]}}" "http://127.0.0.1:$P5/web/mcp")
+u5=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"name":"web","server":{"url":"http://127.0.0.1:9/mcp"}}' "http://127.0.0.1:$P5/web/mcp")
+kill "$S5"; wait "$S5" 2>/dev/null
+[ "$c5" = 403 ] && grep -q 'no token' "$WORK/s5.json" && [ "$u5" = 200 ] \
+    && ok "an open server the network reaches adds a URL server, not a command" || bad "open network: $c5 $u5 $(cat "$WORK/s5.json")"
+# a server that is slow to start holds up the reply that wants it, not
+# every other generation (it starts before the generation lock)
+HP4=$((PORT + 304))
+(exec python3 "$ECHO" --hang "$HP4" 10) & HP4PID=$!
+trap 'kill $CDNPID $MCPPID $HP4PID 2>/dev/null; cleanup' EXIT
+for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$HP4") 2>/dev/null && break; sleep 0.1; done
+madd "{\"name\":\"slow\",\"server\":{\"url\":\"http://127.0.0.1:$HP4/mcp\"}}" >/dev/null
+kill "$SRVPID"; wait "$SRVPID" 2>/dev/null
+start_srv
+curl -s -N -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d '{"conversation_id":null,"content":"hi","max_tokens":1}' "$base/web/chat/stream" > "$WORK/s7.ndjson" &
+CP7=$!
+st=""; for _ in $(seq 1 40); do st=$(curl -s -b "$WORK/j1" "$base/web/mcp" | jget '[s["status"] for s in d["servers"] if s["name"] == "slow"][0]'); [ "$st" = starting ] && break; sleep 0.05; done
+# (the start takes 10 s: a generation that waited for it would end after it)
+gc=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"messages":[{"role":"user","content":"x"}],"max_tokens":1}' "$base/v1/chat/completions")
+st2=$(curl -s -b "$WORK/j1" "$base/web/mcp" | jget '[s["status"] for s in d["servers"] if s["name"] == "slow"][0]')
+wait "$CP7"
+[ "$st" = starting ] && [ "$gc" != 000 ] && [ "$st2" = starting ] \
+    && ok "a slow MCP start holds up no other generation (it ended while the server was still starting)" || bad "contention: status $st, generation $gc, then $st2"
+[ "$(mdel slow)" = 200 ] || bad "remove slow"
+kill "$HP4PID" 2>/dev/null
 # src/mcp.nu by itself: names, a reply's servers, calls of unknown outcome,
 # sessions, slow starts (tests/mcp_test.nu)
 if $NURL tests/mcp_test.nu "$WORK/mcp_test" >/dev/null 2>"$WORK/mcp_build.err"; then
@@ -486,11 +541,11 @@ PY
     r=$(curl -s -N -b "$WORK/j1" -X POST -H 'Content-Type: application/json' --data-binary @"$WORK/long.json" "$base/web/chat/stream")
     [ "$(echo "$r" | head -1 | jget '"context" in d.get("error", "")')" = True ] && [ "$(curl -s -b "$WORK/j1" "$base/web/conversations" | jget 'len(d)')" = "$nconv" ] \
         && ok "a turn too long for the context is refused, nothing kept" || bad "long turn: $(echo "$r" | head -c 300)"
-    br=$(curl -s -b "$WORK/j1" -X POST -d "{\"message_id\":$amid}" "$base/web/conversations/$conv/branch" | jget 'd["conversation_id"]')
+    br=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d "{\"message_id\":$amid}" "$base/web/conversations/$conv/branch" | jget 'd["conversation_id"]')
     bm=$(curl -s -b "$WORK/j1" "$base/web/conversations/$br/messages")
     [ "$(echo "$bm" | jget 'len(d) == 2 and d[1]["role"] == "assistant" and len(d[0]["attachments"]) == 1')" = True ] && ok "the branch holds the turns up to the reply, files too" || bad "branch: $bm"
     [ "$(curl -s -b "$WORK/j1" "$base/web/conversations" | jget '[c["parent_id"] for c in d if c["id"] == int(sys.argv[2])][0]' "$br")" = "$conv" ] && ok "the branch names its parent" || bad "parent id"
-    [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j2" -X POST -d "{\"message_id\":$amid}" "$base/web/conversations/$conv/branch")" = 404 ] && ok "another client cannot branch it" || bad "foreign branch"
+    [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j2" -X POST -H 'Content-Type: application/json' -d "{\"message_id\":$amid}" "$base/web/conversations/$conv/branch")" = 404 ] && ok "another client cannot branch it" || bad "foreign branch"
     nfiles() { ls "$NURLLAMA_HOME/uploads" | wc -l; }
     before=$(nfiles)
     curl -s -b "$WORK/j1" -X DELETE "$base/web/conversations/$conv" >/dev/null
@@ -542,7 +597,7 @@ PY
     # an MCP tool, called from a web chat
     madd "{\"name\":\"echo\",\"server\":{\"command\":\"python3\",\"args\":[\"$ECHO\"],\"env\":{\"MARK\":\"m1\"}}}" >/dev/null
     body='{"conversation_id":null,"content":"Call the echo tool with the text hello-world, then tell me exactly what it returned.","max_tokens":600}'
-    curl -s -N -b "$WORK/j1" -X POST -d "$body" "$base/web/chat/stream" > "$WORK/s5.ndjson"
+    curl -s -N -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d "$body" "$base/web/chat/stream" > "$WORK/s5.ndjson"
     if [ "$(curl -s -b "$WORK/j1" "$base/web/mcp" | jget 'd["model_tools"]')" != 1 ]; then
         grep -q 'takes no tools' "$WORK/s5.ndjson" && ok "a model whose template takes no tools is told so, not offered them" || bad "no-tools note: $(head -c 300 "$WORK/s5.ndjson")"
     else
@@ -559,7 +614,7 @@ PY
             && ok "… and its context count has the tools in it" || bad "tokens: $(curl -s -b "$WORK/j1" "$base/web/conversations/$c5/tokens")"
         # a client that leaves right after the result: the call is kept
         body='{"conversation_id":null,"content":"Call the echo tool with the text bye-now, then write a long poem about it.","max_tokens":800}'
-        curl -s -N -b "$WORK/j1" -X POST -d "$body" "$base/web/chat/stream" > "$WORK/s6.ndjson" &
+        curl -s -N -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d "$body" "$base/web/chat/stream" > "$WORK/s6.ndjson" &
         CP6=$!
         for _ in $(seq 1 600); do grep -q '"tool_result"' "$WORK/s6.ndjson" && break; kill -0 $CP6 2>/dev/null || break; sleep 0.1; done
         kill $CP6 2>/dev/null; wait $CP6 2>/dev/null

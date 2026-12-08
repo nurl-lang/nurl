@@ -21,9 +21,27 @@ All notable changes to the `nurllama` package.
   no lock held: the list, the other servers' calls and the chats go on
   meanwhile (`starting` in the list), and what came of it is kept only
   when the server is still the one started — one removed or added again
-  meanwhile is not changed. Credentials (`Authorization`, `Cookie`, a
-  header named like a token, key or password) are refused over plain
-  `http://` to another machine.
+  meanwhile is not changed; a chat starts the servers it wants before it
+  takes the generation lock, so a slow start holds up that reply only.
+  A header's name must be a token and its value hold no line break or
+  control character. A credential in one of the forms recognised — an `Authorization`,
+  `Proxy-Authorization` or `Cookie` header, a header whose name holds
+  `token`, `secret`, `password`, `api-key` or `apikey`, or a user or
+  password in the URL — is refused over plain `http://` to a machine
+  other than this one (localhost, 127.x.x.x, `[::1]`). A credential in
+  the query string (`?token=…`) or under another header name is not
+  recognised, and is sent as given.
+- Every request that changes something under `/web/` (POST, PUT, PATCH,
+  DELETE) is refused (403) when a browser sent it from another site's
+  page: an `Origin` that is not this server's own (`http://` or
+  `https://` and the request's `Host`), or `Sec-Fetch-Site` other than
+  `same-origin` / `none`; and a body (all but an upload's) must be sent
+  as `application/json`, which no page can send to another site without
+  a CORS preflight the server does not grant. A client that is not a
+  browser (curl, ncode) sends no `Origin` and is not refused for it. A
+  server with no token that the network reaches (not bound to
+  localhost) adds no command server through the page — anyone there
+  could run commands as nurllama's user; a URL server is added.
 - A web chat offers the model the servers' tools through its own chat
   template, runs each call it makes and goes on with the result — 16
   rounds at most: the last is offered no tools, and a `note` frame says
@@ -54,8 +72,10 @@ All notable changes to the `nurllama` package.
   `stdlib/ext/mcp_conn.nu` (stdio or Streamable HTTP), as ncode's are;
   `tests/mcp_echo.py`, a stdio and HTTP test server; `tests/mcp_test.nu`
   (src/mcp.nu by itself: names, a reply's servers, cut-off calls, ended
-  sessions, slow starts), run by `tests/webui_test.sh` [5/6]; a tool turn
-  with a model, and a client that leaves after a call.
+  sessions, slow starts, a server removed while it starts), run by
+  `tests/webui_test.sh` [5/6] with cross-site requests, an open server on
+  the network and a slow start beside a generation; a tool turn with a
+  model, and a client that leaves after a call.
 
 ### Changed
 

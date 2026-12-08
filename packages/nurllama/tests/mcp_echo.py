@@ -13,7 +13,8 @@
 #                               --names adds tools of those names that echo too
 #   mcp_echo.py --http PORT [--more]    Streamable HTTP at /mcp: a session id
 #                               from initialize on, each reply as an event stream
-#   mcp_echo.py --hang PORT     takes connections, answers nothing, closes them 3 s later
+#   mcp_echo.py --hang PORT [S] takes connections, answers nothing, closes them S
+#                               (3) seconds later
 import json
 import os
 import socket
@@ -135,21 +136,21 @@ def http(port):
     HTTPServer(("127.0.0.1", port), H).serve_forever()
 
 
-def hang(port):
+def hang(port, secs):
     srv = socket.socket()
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", port))
     srv.listen(16)
     while True:
         c, _ = srv.accept()
-        # (no answer: the connection is closed 3 s later)
-        threading.Timer(3.0, c.close).start()
+        # (no answer: the connection is closed `secs` later)
+        threading.Timer(secs, c.close).start()
 
 
 if len(sys.argv) > 2 and sys.argv[1] == "--http":
     http(int(sys.argv[2]))
 elif len(sys.argv) > 2 and sys.argv[1] == "--hang":
-    hang(int(sys.argv[2]))
+    hang(int(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else 3.0)
 else:
     if "--names" in sys.argv:
         EXTRA.extend(sys.argv[sys.argv.index("--names") + 1].split(","))

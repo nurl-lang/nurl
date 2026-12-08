@@ -13,6 +13,8 @@
 //   6. a server that takes long to start holds nothing up: the list, the
 //      offer and the other servers' calls go on, and a server added
 //      under its name meanwhile is not changed by what came of it
+//   7. one removed while it starts is removed at once, and what came of
+//      its start does not bring it back
 //
 // Run by tests/webui_test.sh:
 //   mcp_test ROOT ECHO_PY HTTP_PORT HANG_PORT DIED_FILE
@@ -216,6 +218,23 @@ $ `src/mcp.nu`
     ?? th { T t → { : i _j ( thread_join t ) } F _ → {} }
     : McpOffer o6 ( mcp_offer )
     ( check `… and what came of it does not change the server added under its name meanwhile` & & == 0 ( string_len w7 ) ( is ( status_of `slow` ) `running` ) ( is ( call_says o6 `slow__echo` `r` ) `[s2] r` ) )
+
+    // 7. a server removed while it starts stays removed
+    : String rt2 ( string_clone root )
+    : !Thread ThreadErr th2 ( thread_spawn_owned \ → v { : String _w ( mcp_add rt2 `slow2` ( ent_url gp `/mcp` F ) ) } )
+    = k 0
+    ~ & < k 50 ! ( is ( status_of `slow2` ) `starting` ) {
+        ( sleep_ms 20 )
+        = k + k 1
+    }
+    : String st2 ( status_of `slow2` )
+    : ~ String why3 ( string_new )
+    : i t2 ( now_ms )
+    : i rm2 ( mcp_remove root `slow2` why3 )
+    : i took2 - ( now_ms ) t2
+    ?? th2 { T t → { : i _j ( thread_join t ) } F _ → {} }
+    : b saved ?? ( cfg_mcp_load root ) { T ms → ( json_obj_has ms `slow2` ) F _ → T }
+    ( check `a server removed while it starts: removed at once, and its start does not bring it back` & & & ( is st2 `starting` ) == rm2 1 < took2 2000 & == 0 ( string_len ( status_of `slow2` ) ) ! saved )
 
     : String sum ( string_from `mcp_test: ` )
     ( string_push_int sum g_pass )

@@ -10,7 +10,8 @@
 // one) may start one.
 //
 // A server starts when it is added, or the first time a chat offers the
-// tools (mcp_ensure); then it keeps running. Starting one (the program,
+// tools (mcp_ensure, before the generation lock is taken: a slow start
+// holds up that reply only); then it keeps running. Starting one (the program,
 // or the HTTP handshake, and its tools/list) runs with no lock held: the
 // list is only taken to mark it starting and to keep what came of it —
 // and only when the server is still the one that was started (`gen`: a
@@ -38,6 +39,7 @@
 //   ( mcp_remove root name inout why ) → i  1 stopped and no longer saved, 0 no such, -1 not saved (why)
 //   ( mcp_ensure )                        every server that is due, started
 //   ( mcp_offer )               → McpOffer the running servers' tools, as OpenAI tools, and what each names
+//   ( mcp_starting_names )      → String  the servers being started now ("a, b")
 //   ( mcp_call offer name args ) → McpText the tool's result, or why it failed
 
 $ `stdlib/core/string.nu`
@@ -428,6 +430,24 @@ $ `weblog.nu`
     }
     ( locked_restore [( Vec McpSrv )] g_mcp v )
     ^ @ McpOffer { arr out }
+}
+
+// The servers being started now (another request started them), by
+// name, comma-separated ("" none).
+@ mcp_starting_names → String {
+    : ( Vec McpSrv ) v ( locked_take [( Vec McpSrv )] g_mcp )
+    : ~ String out ( string_new )
+    : ~ i k 0
+    ~ < k ( vec_len [McpSrv] v ) {
+        : McpSrv x ( vec_at [McpSrv] v k )
+        ? == . x state MCP_STARTING {
+            ? > ( string_len out ) 0 { ( string_push_str out `, ` ) } {}
+            ( string_push_str out ( string_data . x name ) )
+        } {}
+        = k + k 1
+    }
+    ( locked_restore [( Vec McpSrv )] g_mcp v )
+    ^ out
 }
 
 @ mcp_list_json → Json {
