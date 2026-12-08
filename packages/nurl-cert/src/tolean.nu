@@ -1675,6 +1675,22 @@ $ `coreir.nu`
     ^ ( core_vword ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) r j )
 }
 
+// An operand's IR type (values mode): a variable's, or a field's through
+// its struct, `v0/x`; `` for none known.
+@ __vty_word TlMod m TlSt t s w → String {
+    ? & g_tl_vals >= ( nurl_str_find w `/` ) 0 {
+        ?? ( __vty_place m t w ) { T fty → { ^ fty } F _ → { ^ ( string_new ) } }
+    } {}
+    ? ! ( __vref w ) { ^ ( string_new ) } {}
+    ^ ( string_from ( __vtyd m . t p ( __pint_from w 1 ) `` ) )
+}
+
+// …as the value layer's `ITy`, or `` for none.
+@ __opnd_ity TlMod m TlSt t s w → String {
+    : String ty ( __vty_word m t w )
+    ^ ( __vity ( string_data ty ) )
+}
+
 // A number type as the value layer's `ITy` (`⟨64, true⟩`), or `` for none.
 @ __vity s ty → String {
     : ~ i w 0
@@ -1995,12 +2011,7 @@ $ `coreir.nu`
                 } {}
             } {}
             : s w0 ? > no 0 ( __rw m t r off 2 ) ``
-            // (an operand's type: a variable's, or a field's through its
-            // struct, `v0/x`)
-            : ~ String oty ( __vity ? ( __vref w0 ) ( __vtyd m p ( __pint_from w0 1 ) `` ) `` )
-            ? & g_tl_vals >= ( nurl_str_find w0 `/` ) 0 {
-                ?? ( __vty_place m t w0 ) { T fty → { = oty ( __vity ( string_data fty ) ) } F _ → {} }
-            } {}
+            : String oty ( __opnd_ity m t w0 )
             // (plain mode: a checked operator's panic point goes before the
             // statement whatever its operands are - a field's type unknown
             // here too; the values mode names it in the term itself)
@@ -2010,6 +2021,25 @@ $ `coreir.nu`
             ? & == no 2 & > ( string_len oty ) 0 > ( nurl_str_len ( __vbin vop ) ) 0 {
                 ? ! g_tl_vals {
                     ^ @ !String String { T ( __f1 `.expr (.add .any (.lt % (.lit 0)))` ( string_data e ) ) }
+                } {}
+                // (`.bin op t` reads both operands at `t`, the first one's
+                // type: the IR binds an operand of another type through a
+                // `conv` to the type the operator computes at, so one that
+                // is not of it - or a computation whose stated type is not
+                // its operands', but a comparison's `i1` - is no term of
+                // what the binary computes, and is not translated)
+                : String oty2 ( __opnd_ity m t ( __rw m t r off 3 ) )
+                : b cmp_op | | | ( __eq vop `eq` ) ( __eq vop `ne` ) | ( __eq vop `lt` ) ( __eq vop `le` ) | ( __eq vop `gt` ) ( __eq vop `ge` )
+                : String rity ( __vity ( __vw m p r 1 ) )
+                // (an operand of no type known, an untracked `c`, is the
+                // operand reader's to refuse or bound)
+                ? & > ( string_len oty2 ) 0 | ! ( __eq ( string_data oty ) ( string_data oty2 ) ) & ! cmp_op ! ( __eq ( string_data oty ) ( string_data rity ) ) {
+                    : s wa ( __rw m t r off 2 )
+                    : s wb ( __rw m t r off 3 )
+                    : String ta ( __vty_word m t wa )
+                    : String tb ( __vty_word m t wb )
+                    : String why ( __f6 `operands of another type than the operator's: % % of % (%) and % (%)` vop ( __vw m p r 1 ) wa ( string_data ta ) wb ( string_data tb ) )
+                    ^ @ !String String { F ( __u m p ( string_data why ) ) }
                 } {}
                 ^ @ !String String { T ( __f4 `.expr (.bin % % % %)` ( __vbin vop ) ( string_data oty ) ( string_data ( vec_at [String] ops 0 ) ) ( string_data ( vec_at [String] ops 1 ) ) ) }
             } {}

@@ -12133,31 +12133,61 @@ inline @ core_pop → i {
 @ __core_ty_float s ty → b { ^ | ( seq ty `double` ) ( seq ty `float` ) }
 
 // The operands above `h0` of a binary operator that computes at integer
-// type `aty`: one that is a whole variable of another integer type - an
-// integer constant codegen reads at the other operand's width, a `b`
-// codegen widens - is bound through a conv to `aty` first, so the
-// operator's operands are of the type it computes at (a shift's limit is
-// its first operand's width: `<< 1 count` on an i8 count shifts an i8).
+// type `aty`: one whose place is of another integer type - an integer
+// constant codegen reads at the other operand's width, a `b` codegen
+// widens, a field of the other signedness (`== . x a . x b` on an `i8` and
+// a `u8` compares their bytes unsigned) - is bound through a conv to `aty`
+// first, so the operator's operands are of the type it computes at (a
+// shift's limit is its first operand's width: `<< 1 count` on an i8 count
+// shifts an i8). An operand of type `aty` already is left as it is.
 @ __core_val_coerce i h0 s aty → v {
     ? == 0 ( int_width aty ) { ^ } {}
     : ~ i k h0
     ~ < k g_core_os_n {
         : i op ( __ct_get CT_OS k )
         ? >= op 2 {
-            : i ab * - op 2 3
-            : i vid ( __ct_get CT_PL ab )
-            ? & & == ( __ct_get CT_PL + ab 1 ) -1 >= vid 0 < vid g_core_var_n {
-                : s vty ( __core_str ( __ct_get CT_VARS + * vid CORE_VW 1 ) )
-                ? & > ( int_width vty ) 0 ! ( seq vty aty ) {
-                    : i t ( core_temp aty )
-                    ( core_w CO_LET ) ( core_w t ) ( core_w RV_SCALAR ) ( core_w 1 ) ( core_w op )
-                    ( core_w CO_VAL ) ( core_w ( __core_in ( nurl_str_cat `conv ` aty ) ) )
-                    ( __ct_set CT_OS k ( core_op_var t ) )
-                } {}
+            : s vty ( __core_place_ty g_root_syms - op 2 )
+            ? & > ( int_width vty ) 0 ! ( seq vty aty ) {
+                : i t ( core_temp aty )
+                ( core_w CO_LET ) ( core_w t ) ( core_w RV_SCALAR ) ( core_w 1 ) ( core_w op )
+                ( core_w CO_VAL ) ( core_w ( __core_in ( nurl_str_cat `conv ` aty ) ) )
+                ( __ct_set CT_OS k ( core_op_var t ) )
             } {}
         } {}
         = k + k 1
     }
+}
+
+// The type of place `p` as the IR's readers take it (nurl-cert's
+// interpreter, _ix_opty): a variable's own; a field's, as its struct's
+// `ty` line lists it (core_print_types, __core_sty), at any depth
+// (`. . w p a`); an element under a pointer, the type pointed at. `` for
+// any other place: a global, a member of an inline aggregate, a field of a
+// type whose fields are not known.
+@ __core_place_ty i syms i p → s {
+    ? | < p 0 >= p g_core_pl_n { ^ `` } {}
+    : i b * p 3
+    : i var ( __ct_get CT_PL b )
+    : i parent ( __ct_get CT_PL + b 1 )
+    ? == parent -1 {
+        ? | < var 0 >= var g_core_var_n { ^ `` } {}
+        ^ ( __core_str ( __ct_get CT_VARS + * var CORE_VW 1 ) )
+    } {}
+    : s pty ( __core_place_ty syms parent )
+    : i n ( nurl_str_len pty )
+    ? == n 0 { ^ `` } {}
+    : s e ( __core_str ( __ct_get CT_PL + b 2 ) )
+    ? == ( nurl_str_get pty - n 1 ) 42 {
+        ? ( seq e `*` ) { ^ ( nurl_str_slice pty 0 - n 1 ) } {}
+        ^ ``
+    } {}
+    ? != ( nurl_str_get pty 0 ) 37 { ^ `` } {}
+    : s ln ( __lty_layout_name pty )
+    : s fi ( nurl_sym_get2 syms ln ( nurl_str_cat3 `__` e `__idx` ) )
+    ? == 0 ( nurl_str_len fi ) { ^ `` } {}
+    : s ft ( nurl_sym_get syms ( nurl_str_cat3 ln `__idx_` ( nurl_str_cat fi `__type` ) ) )
+    ? == 0 ( nurl_str_len ft ) { ^ `` } {}
+    ^ ( __core_sty ft )
 }
 
 // The operands above `h0` are a computation of type `ty` whose values
@@ -30842,7 +30872,10 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     : s res ( nurl_cg_reg cg )
     : b isf | ( seq lt `double` ) ( seq lt `float` )
     : s ins ( binop_instr tt isf F )
-    ? != 0 g_core_vals { = g_core_bin_aty ? isf 0 ( __core_in lt ) } {}
+    // (values: the type it computes at is its result's - the operands'
+    // signedness joined, as below - so an operand of the other one is
+    // bound through a conv to it, core_expr_exit)
+    ? != 0 g_core_vals { = g_core_bin_aty ? isf 0 ( __core_in ? | ( ty_is_unsigned lt ) ( ty_is_unsigned rt ) ( ty_to_unsigned lt ) lt ) } {}
     ( nurl_print `  ` ) ( nurl_print res ) ( nurl_print ` = ` )
     ( nurl_print ins ) ( nurl_print ` ` )
     ( nurl_print ( nurl_llty lt ) ) ( nurl_print ` ` )

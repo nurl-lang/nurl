@@ -3015,6 +3015,77 @@ if [ "$shw_rc" != x ] && awk '/^fn\tfadd\t/,/^endfn/' "$PP/shw.core" | grep -q '
     && ! awk '/^fn\tfadd\t/,/^endfn/' "$PP/shw.core" | grep -q '::'; then
     ok "a float addition keeps the plain scalar form, with no annotation"
 else bad "a float addition keeps the plain scalar form"; awk '/^fn\tfadd\t/,/^endfn/' "$PP/shw.core" | sed 's/^/        /'; fi
+# (an operand that is a field, at any depth, is converted as a whole
+# variable is: `== . x a . x b` on an i8 -1 and a u8 255 compares equal
+# bytes unsigned in the binary, and in the interpreter, which read the two
+# fields at their own types, it compared -1 with 255)
+cat > "$PP/fsg.nu" <<'EOF'
+: P { i8 a u8 b }
+: W { P p i8 c }
+
+@ yes b v → i { ? v { ^ 1 } { ^ 0 } }
+
+@ main → i {
+    : P x @ P { # i8 -1 # u8 255 }
+    : W w @ W { @ P { # i8 -1 # u8 255 } # i8 3 }
+    ( nurl_println_int ( yes == . x a . x b ) )
+    ( nurl_println_int ( yes < . x a . x b ) )
+    ( nurl_println_int ( yes == . . w p a . . w p b ) )
+    ( nurl_println_int # i >> . x a # u8 4 )
+    ( nurl_println_int # i / . . w p a . x b )
+    ^ 0
+}
+EOF
+if NURL_STDLIB="$ROOT" "$NURLC" --emit-core=values "$PP/fsg.nu" > "$PP/fsg.core" 2> /dev/null; then
+    "$C" interp "$PP/fsg.core" > "$PP/fsg.out" 2> "$PP/fsg.err"; fsg_rc=$?
+else fsg_rc=x; fi
+fsg_bin=x
+( cd "$ROOT" && build_prog "$PP/fsg.nu" "$PP/fsg" ) > /dev/null 2>&1 && { "$PP/fsg$EXE" > "$PP/fsg.bin.out" 2>&1; fsg_bin=$?; }
+if [ "$fsg_rc" = 0 ] && [ "$fsg_bin" = 0 ] && cmp -s "$PP/fsg.out" "$PP/fsg.bin.out" \
+    && [ "$(tr -d '\r' < "$PP/fsg.out" | tr '\n' ' ')" = "1 0 1 15 1 " ] \
+    && grep -q 'scalar 1 v[0-9]*/p/a :: conv u8$' "$PP/fsg.core"; then
+    ok "fields of an i8 and a u8: the interpreter compares, shifts and divides them unsigned, as the binary"
+else bad "fields of an i8 and a u8 compute as the binary (interp exit $fsg_rc, binary exit $fsg_bin)"; sed 's/^/        /' "$PP/fsg.out" "$PP/fsg.err" "$PP/fsg.bin.out" 2> /dev/null; fi
+# (an IR whose operator reads operands of two types - the conv taken out of
+# a comparison of an i8 and a u8 field, as nurlc wrote it before - is
+# refused by the interpreter before main runs, naming the operator, the
+# types, the function and the line, and by the functional model's
+# translation, which takes the same IR whole: read at the first operand's
+# type, it would compute what the binary does not)
+cat > "$PP/fst.nu" <<'EOF'
+: P { i8 a u8 b }
+
+@ main → i {
+    : P x @ P { # i8 -1 # u8 255 }
+    : b e == . x a . x b
+    : i q # i / . x a . x b
+    ? e { ^ q } { ^ 7 }
+}
+EOF
+if NURL_STDLIB="$ROOT" "$NURLC" --emit-core=values "$PP/fst.nu" > "$PP/fst.core" 2> /dev/null; then
+    "$C" interp "$PP/fst.core" > /dev/null 2>&1; fst_rc=$?
+    "$C" fmodel "$PP/fst.core" > /dev/null 2>&1; fst_frc=$?
+    awk '/ scalar 1 v[0-9]+\/a :: conv u8$/ && !done { split($0, w, " "); src = w[5]; tmp = "v" w[2]; done = 1; next }
+         done == 1 && index($0, " " tmp " ") { sub(" " tmp " ", " " src " "); done = 2 }
+         { print }' "$PP/fst.core" > "$PP/fstx.core"
+    "$C" interp "$PP/fstx.core" > "$PP/fstx.out" 2> "$PP/fstx.err"; fstx_rc=$?
+    "$C" fmodel "$PP/fstx.core" > /dev/null 2> "$PP/fstx.ferr"; fstx_frc=$?
+    # (the operand count read as the run reads it: `scalar 02` is two
+    # operands too, and is refused the same (CodeRabbit on github#2680))
+    sed -E 's/ scalar 2 (v[0-9]+\/a) / scalar 02 \1 /' "$PP/fstx.core" > "$PP/fsty.core"
+    if grep -q ' scalar 02 ' "$PP/fsty.core"; then
+        "$C" interp "$PP/fsty.core" > "$PP/fsty.out" 2> "$PP/fsty.err"; fsty_rc=$?
+    else fsty_rc=x; fi
+else fst_rc=x; fst_frc=x; fstx_rc=x; fstx_frc=x; fsty_rc=x; fi
+if [ "$fst_rc" = 1 ] && [ "$fst_frc" = 0 ] && [ "$fstx_rc" = 3 ] && [ ! -s "$PP/fstx.out" ] \
+    && grep -qE "^interp-unsupported: operands of another type than the operator's: eq i1 of i8 and u8, in main at .*fst\.nu:5$" "$PP/fstx.err" \
+    && [ "$fstx_frc" = 2 ] && grep -q "operands of another type than the operator's: eq i1 of v[0-9]*/a (i8) and v[0-9]*/b (u8)" "$PP/fstx.ferr"; then
+    ok "an operator on an i8 and a u8 with no conv: the interpreter and the model's translation refuse it, naming it"
+else bad "an operator on an i8 and a u8 with no conv is refused (interp exit $fst_rc then $fstx_rc, fmodel exit $fst_frc then $fstx_frc)"; sed 's/^/        /' "$PP/fstx.out" "$PP/fstx.err" "$PP/fstx.ferr" 2> /dev/null; fi
+if [ "$fsty_rc" = 3 ] && [ ! -s "$PP/fsty.out" ] \
+    && grep -qE "^interp-unsupported: operands of another type than the operator's: eq i1 of i8 and u8, in main at .*fst\.nu:5$" "$PP/fsty.err"; then
+    ok "the same operator with its operand count written 02: the interpreter refuses it too"
+else bad "an operator whose count is written 02 is refused (interp exit $fsty_rc)"; sed 's/^/        /' "$PP/fsty.out" "$PP/fsty.err" 2> /dev/null; fi
 # (a float cast to an integer beside a listed division (CodeRabbit on
 # github#2636): the cast is a `conv i64` statement of its own and is
 # listed by it, not only by the function's fallback, which the division's
