@@ -1,18 +1,11 @@
 // gameoflife.nu — Conway's Life, classic two-color, big and clear
+//
+// The grids and the framebuffer are Vecs, read with vec_at and written
+// with vec_put: bounds-checked, no raw pointers, and every buffer frees
+// itself (nothing is freed by hand). The window is stdlib/ext/canvas.nu.
 
-$ `stdlib/core/mem.nu`
-
-& libc @ rand → i
-
-& canvas @ canvas_open i w i h → *i
-
-& canvas @ canvas_present → v
-
-& canvas @ canvas_sleep i ms → v
-
-& canvas @ canvas_should_close → i
-
-& canvas @ canvas_close → v
+$ `stdlib/core/vec.nu`
+$ `stdlib/ext/canvas.nu`
 
 : i CELL 8  // pixels per cell side
 : i GW 80  // grid width in cells
@@ -21,22 +14,84 @@ $ `stdlib/core/mem.nu`
 : i H 360  // GH * CELL
 : i FPS 15
 
-unsafe @ main → i {
+: i BLACK 4278190080
+: i WHITE 4294967295
+
+// A Vec of `n` zeros.
+@ zeros i n → ( Vec i ) {
+    : ~ ( Vec i ) v ( vec_new [i] )
+    ( vec_reserve [i] v n )
+    : ~ i k 0
+    ~ < k n { ( vec_push [i] v 0 ) = k + k 1 }
+    ^ v
+}
+
+// Live neighbours of cell (cx, cy) in `cur`, the edges wrapping around.
+@ neighbours ( Vec i ) cur i cx i cy → i {
+    : ~ i count 0
+    : ~ i dy -1
+    ~ <= dy 1 {
+        : ~ i dx -1
+        ~ <= dx 1 {
+            : b is_self & == dx 0 == dy 0
+            ? is_self {} {
+                : i ny0 + cy dy
+                : i nx0 + cx dx
+                : i ny ? < ny0 0 + ny0 GH ? >= ny0 GH - ny0 GH ny0
+                : i nx ? < nx0 0 + nx0 GW ? >= nx0 GW - nx0 GW nx0
+                = count + count ( vec_at [i] cur + * ny GW nx )
+            }
+            = dx + dx 1
+        }
+        = dy + dy 1
+    }
+    ^ count
+}
+
+// One generation: the next state of every cell of `cur` goes to `nxt`,
+// and its CELL × CELL block is painted into `fb` (no trail).
+@ step ( Vec i ) cur ( Vec i ) nxt ( Vec i ) fb → v {
+    : ~ i cy 0
+    ~ < cy GH {
+        : ~ i cx 0
+        ~ < cx GW {
+            : i idx + * cy GW cx
+            : i alive ( vec_at [i] cur idx )
+            : i count ( neighbours cur cx cy )
+
+            : b survives & == alive 1 & >= count 2 <= count 3
+            : b births & == alive 0 == count 3
+            : i alive_next ? | survives births 1 0
+            ( vec_put [i] nxt idx alive_next )
+
+            : i color ? == alive_next 1 WHITE BLACK
+            : i px0 * cx CELL
+            : i py0 * cy CELL
+            : ~ i py 0
+            ~ < py CELL {
+                : i row + * + py0 py W px0
+                : ~ i px 0
+                ~ < px CELL {
+                    ( vec_put [i] fb + row px color )
+                    = px + px 1
+                }
+                = py + py 1
+            }
+
+            = cx + cx 1
+        }
+        = cy + cy 1
+    }
+}
+
+@ main → i {
     : i ncells * GW GH
     : i frame_ms / 1000 FPS
 
-    : RawBlock grid_a__blk ( raw_block * ncells 8 )
-    : *i grid_a # *i ( raw_block_ptr grid_a__blk )
-    : RawBlock grid_b__blk ( raw_block * ncells 8 )
-    : *i grid_b # *i ( raw_block_ptr grid_b__blk )
-    : ~ i ix 0
-    ~ < ix ncells {
-        = . grid_a ix 0
-        = . grid_b ix 0
-        = ix + ix 1
-    }
+    : ( Vec i ) grid_a ( zeros ncells )
+    : ( Vec i ) grid_b ( zeros ncells )
 
-    // Seed: Gosper Glider Gun + three free gliders
+    // Seed: Gosper Glider Gun + three free gliders, as (x, y) pairs
     : [i seed [i |
     29 5
     27 6 29 6
@@ -58,79 +113,17 @@ unsafe @ main → i {
         : i si1 + si 1
         : i sx . seed si
         : i sy . seed si1
-        : i sidx + * sy GW sx
-        = . grid_a sidx 1
+        ( vec_put [i] grid_a + * sy GW sx 1 )
         = si + si 2
     }
 
-    : i BLACK 4278190080
-    : i WHITE 4294967295
-
-    : *i fb ( canvas_open W H )
+    : ( Vec i ) fb ( canvas_open W H )
     : ~ i parity 0
 
-    ~ == 0 ( canvas_should_close ) {
-        : ~ i cy 0
-        ~ < cy GH {
-            : ~ i cx 0
-            ~ < cx GW {
-                : i idx + * cy GW cx
-                : i cur ? == parity 0 . grid_a idx . grid_b idx
-
-                : ~ i count 0
-                : ~ i dy -1
-                ~ <= dy 1 {
-                    : ~ i dx -1
-                    ~ <= dx 1 {
-                        : b is_self & == dx 0 == dy 0
-                        ? is_self {} {
-                            : i ny0 + cy dy
-                            : i nx0 + cx dx
-                            : i ny ? < ny0 0 + ny0 GH ? >= ny0 GH - ny0 GH ny0
-                            : i nx ? < nx0 0 + nx0 GW ? >= nx0 GW - nx0 GW nx0
-                            : i nidx + * ny GW nx
-                            : i nv ? == parity 0 . grid_a nidx . grid_b nidx
-                            = count + count nv
-                        }
-                        = dx + dx 1
-                    }
-                    = dy + dy 1
-                }
-
-                : b survives & == cur 1 & >= count 2 <= count 3
-                : b births & == cur 0 == count 3
-                : i alive_next ? | survives births 1 0
-
-                ? == parity 0 {
-                    = . grid_b idx alive_next
-                } {
-                    = . grid_a idx alive_next
-                }
-
-                // Paint the CELL × CELL block, no trail
-                : i color ? == alive_next 1 WHITE BLACK
-                : i px0 * cx CELL
-                : i py0 * cy CELL
-                : ~ i py 0
-                ~ < py CELL {
-                    : ~ i px 0
-                    ~ < px CELL {
-                        : i fy + py0 py
-                        : i fx + px0 px
-                        : i fidx + * fy W fx
-                        = . fb fidx color
-                        = px + px 1
-                    }
-                    = py + py 1
-                }
-
-                = cx + cx 1
-            }
-            = cy + cy 1
-        }
-
+    ~ ! ( canvas_should_close ) {
+        ? == parity 0 { ( step grid_a grid_b fb ) } { ( step grid_b grid_a fb ) }
         = parity ? == parity 0 1 0
-        ( canvas_present )
+        ( canvas_present fb )
         ( canvas_sleep frame_ms )
     }
 

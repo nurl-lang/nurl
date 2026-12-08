@@ -443,41 +443,41 @@ hand.
 
 | programs | accepted | refused | unsupported | error |
 |---:|---:|---:|---:|---:|
-| 71 | 14 | 0 | 57 | 0 |
+| 71 | 25 | 0 | 46 | 0 |
 
 | own functions | proved | validated | conditional | refused | open | unsupported | error |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| by count (449) | 23 (5.1 %) | 0 (0.0 %) | 11 (2.4 %) | 0 (0.0 %) | 87 (19.4 %) | 328 (73.1 %) | 0 (0.0 %) |
-| by lines (7924) | 261 (3.3 %) | 0 (0.0 %) | 44 (0.6 %) | 0 (0.0 %) | 657 (8.3 %) | 6962 (87.9 %) | 0 (0.0 %) |
+| by count (483) | 40 (8.3 %) | 0 (0.0 %) | 58 (12.0 %) | 0 (0.0 %) | 71 (14.7 %) | 314 (65.0 %) | 0 (0.0 %) |
+| by lines (7994) | 573 (7.2 %) | 0 (0.0 %) | 838 (10.5 %) | 0 (0.0 %) | 519 (6.5 %) | 6064 (75.9 %) | 0 (0.0 %) |
 
 | functions | lines | why unsupported | e.g. |
 |---:|---:|---|---|
-| 71 | 1933 | `an unsafe function, vouched for by the program and not proved` | `audio_sparcles2.cert fade_frame` |
 | 58 | 1579 | `type %Json` | `claude_agent.cert one_string_schema` |
 | 32 | 348 | `type %HttpApp, a handle of the program's own: a hook of it (…) runs where the core IR shows no call` | `h3_server.cert HttpApp_share` |
+| 27 | 230 | `an unsafe function, vouched for by the program and not proved` | `chaotic-showcase.cert ebox` |
 | 15 | 399 | `type %Shared__TcpConnImpl: a raw string held in a field of the standard library's type` | `distributed_map.cert run_worker` |
+| 9 | 172 | `closure type { i1 (…)*, i8* }: a raw string argument or result` | `dict_coder.cert make_eq` |
 | 8 | 183 | `type %Shared__TcpListenerImpl: a raw string held in a field of the standard library's type` | `async_http_server.cert main` |
-| 7 | 89 | `closure type { i1 (…)*, i8* }: a raw string argument or result` | `dict_coder.cert make_eq` |
+| 6 | 187 | `call of canvas_sleep, not in the program` | `audio_tone.cert main` |
 | 6 | 110 | `call of env_arg, not in the program` | `cluster_rpc.cert main` |
+| 6 | 167 | `type %Shared__RegexImpl: a raw string held in a field of the standard library's type` | `find.cert __closure_5` |
 | 5 | 73 | `call of string_push_int, not in the program` | `dchannel.cert print_kv` |
 | 5 | 129 | `closure type { i64 (…)*, i8* }: a raw string argument or result` | `dict_coder.cert make_hash` |
-| 5 | 64 | `type %Shared__RegexImpl: a raw string held in a field of the standard library's type` | `find.cert __closure_5` |
+| 5 | 117 | `type %{ i64*, i64 }` | `enigma.cert x__P` |
 | 4 | 41 | `a result copying a view an argument holds` | `jira_manager.cert jira_err_name` |
 | 4 | 30 | `call of response_text, not in the program` | `async_http_server.cert health_handler` |
 | 4 | 73 | `type %Shared__SwimNodeImpl, with a destructor A2's translation does not see` | `swim.cert print_view` |
 | 3 | 26 | `a result owned or lent per call` | `claude_agent.cert truncate_for_model` |
 | 3 | 28 | `an owner bound before its value` | `math_basic.cert pb` |
 | 3 | 93 | `call of parse_err_msg, not in the program` | `json_basic.cert show_err` |
+| 3 | 58 | `call of slice_of_str, not in the program` | `jira_manager.cert __jira_ieq__fp45` |
 | 3 | 27 | `closure type { { %HttpResponse (…)*, i8* } (…)*, i8* }: a nested or pointer type` | `h3_server.cert __httpapp_banner__fp81` |
 | 3 | 138 | `type %Shared__HpResult: a raw string held in a field of the standard library's type` | `http_basic.cert main` |
 | 3 | 91 | `type %Shared__RouteImpl: a raw string held in a field of the standard library's type` | `async_http_server.cert __closure_23` |
 | 3 | 37 | `type %Shared__TransportImpl: a raw string held in a field of the standard library's type` | `membership.cert send_msg` |
-| 3 | 32 | `type %{ i64*, i64 }` | `enigma.cert x__P` |
 | 2 | 4 | `a capture of type %Vec__String` | `find.cert __closure_3` |
 | 2 | 28 | `a closure inside a value (…)` | `mcp_echo_server.cert main` |
-| 2 | 44 | `call of eq_int, not in the program` | `dict_coder.cert __closure_7` |
-| 2 | 4 | `call of float_to_string, not in the program` | `chaotic-aggressor.cert show__f64` |
-| 72 | 1359 | 57 other reasons | |
+| 92 | 1696 | 72 other reasons | |
 
 ### tests
 

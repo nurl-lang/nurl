@@ -12,14 +12,8 @@
 
 $ `examples/c64/core.nu`
 
-// ── Canvas FFI (module "canvas") — same shape as the Game Boy demo ──
-& `canvas` @ canvas_open i w i h → *i
-
-& `canvas` @ canvas_present → v
-
-& `canvas` @ canvas_sleep i ms → v
-
-& `canvas` @ canvas_should_close → i
+// ── The canvas (stdlib/ext/canvas.nu) — same API as the Game Boy demo ──
+$ `stdlib/ext/canvas.nu`
 
 // ── Host imports wired up by c64demo.html ──
 // bank: 0 = KERNAL (8K), 1 = BASIC (8K), 2 = CHARGEN (4K).
@@ -66,11 +60,11 @@ $ `examples/c64/core.nu`
 
 // Copy the 384x272 colour-index framebuffer into the canvas surface (one
 // i64 per pixel; the low 32 bits carry the ARGB value).
-unsafe @ blit * i fb → v {
+unsafe @ blit ( Vec i ) fb → v {
     : *u src # *u g_fb
     : ~ i i 0
     ~ < i 104448 {
-        = . fb i ( pal_argb & # i . src i 255 )
+        ( vec_put [i] fb i ( pal_argb & # i . src i 255 ) )
         = i + i 1
     }
 }
@@ -91,7 +85,7 @@ unsafe @ main → i {
     : ( Vec u ) cbuf ( pull_rom 2 4096 ) ( load_chargen ( vec_data [u] cbuf ) 4096 )
     ( c64_boot )
 
-    : *i fb ( canvas_open 384 272 )
+    : ( Vec i ) fb ( canvas_open 384 272 )
     : *u kb # *u g_kb
     : ~ i running 1
     ~ != running 0 {
@@ -118,11 +112,11 @@ unsafe @ main → i {
         } {}
         ( run_one_frame )  // also rasterises the frame (framebuffer + collisions)
         ( blit fb )
-        ( canvas_present )
+        ( canvas_present fb )
         ( host_audio # i g_audio g_audio_len )  // drain this frame's SID samples
         = g_audio_len 0
         ( canvas_sleep 20 )
-        ? != 0 ( canvas_should_close ) { = running 0 } {}
+        ? ( canvas_should_close ) { = running 0 } {}
     }
     ^ 0
 }
