@@ -1757,14 +1757,16 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
     a typed configuration with no reap pending, the elements' runs as the
     semantics takes them (`A2.DrainRun'`, no slot premise) are
     `DrainRun`'s, every slot premise it takes holding
-    (`A2.DrainRun'.drainRun`, `A2.drain_runs_typed`). A step writes a slot
-    only if its statement may kill it, it is fresh, or a handle or a
-    package a killable slot holds reaches it (`A2.Step.st_frame`); an
-    element's run starts at the fresh name its element is bound to, with
-    nothing of an older slot's tree, no handle, view or capturing package
+    (`A2.DrainRun'.drainRun`, `A2.drain_runs_typed`), and so for
+    `vec_truncate`'s loop (`A2.TruncRun'.truncRun`,
+    `A2.trunc_runs_typed`). A step writes a slot only if its statement may
+    kill it, it is fresh, or a handle or a package a killable slot holds
+    reaches it (`A2.Step.st_frame`); an element's run, whose own names are
+    the slot its element is moved to and the fresh ones, starts with
+    nothing of another slot's tree, no handle, view or capturing package
     in its slots, and keeps that through every step and reap
-    (`A2.Step.runFrame`, `A2.Steps.runFrame`), so no older slot changes;
-    the drain step reaps nothing before the element's `letd`
+    (`A2.Step.runFrame`, `A2.Steps.runFrame`), so no slot but its own
+    changes; the drain step reaps nothing before the element's `letd`
     (`A2.Mem.sweepD_twice`). An armed drain (Agora #782: elements that view
     other bindings) is still taken as given: the element's destructor
     reads other owned trees through its views, and no fact of the

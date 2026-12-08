@@ -3,29 +3,34 @@ module
 public import A2.RunFrame
 public import A2.Soundness
 public import A2.DtorDrain
+public import A2.DropCodeRun
 
 @[expose] public section
 
 /-! AGORA-1175, part 3: the drain's frame, from typing.
 
-`DrainRun` (A2/DtorDrain.lean) takes, at each element, the fact that the
-element's run leaves the draining slot `x` as the drain step left it: the
-`Vec` without its first element. Here that fact is a theorem for a `Vec`
-whose element type holds no view (the unarmed drain), read off the typed
-configuration the drain runs in:
+`DrainRun` (A2/DtorDrain.lean) and `TruncRun` (A2/DropCodeRun.lean) take,
+at each element, the fact that the element's run leaves the `Vec`'s slot
+`x` as the step that moved the element out left it. Here that fact is a
+theorem for a `Vec` whose element type holds no view (the unarmed drain),
+read off the typed configuration the run is in:
 
 * the drain step reaps nothing before the element's `letd`: a store the
   marking sweep left with no orphan, swept again, has none
   (`Mem.sweepD_twice`);
-* the `letd` moves the first element out of `x` into the fresh slot
-  `m.nv`, and the run from there keeps `RunFrame` at `N0 = m.nv`: the
-  element owns nothing of an older slot's tree (`HeapOK`'s disjointness
-  and the tree's `Nodup`), holds no borrow handle (`WFv`), no view (its
-  type holds none) and no package that captures a name (`MInv.noPkg`);
+* the element moves out of `x` into its own slot, a fresh one in the
+  drain, the loop's `y` in `vec_truncate`, and the run from there keeps
+  `RunFrame` with its own names that slot and the fresh ones: the element
+  owns nothing of another owned tree (`HeapOK`'s disjointness and the
+  tree's `Nodup`), holds no borrow handle (`WFv`), no view (its type holds
+  none) and no package that captures a name (`MInv.noPkg`);
 * every step of the run, and the reaps after it, keep `RunFrame`, the
   typed configuration around it giving `MInv` at each store
-  (`Steps.runFrame`), so no slot below `N0`, `x` among them, changes
-  (`drain_elem_frame`).
+  (`Steps.runFrame`), so no slot but its own, `x` among them, changes
+  (`drain_elem_frame`, `DrainRun'.drainRun`, `TruncRun'.truncRun`).
+
+`set_runs` takes no such premise: it drops one element and reads nothing
+of `x` after its run.
 
 An armed drain (Agora #782: elements that hold views of other bindings) is
 not covered: the element's destructor reads other owned trees through those
@@ -104,8 +109,8 @@ theorem CfgOK.minv {P : Prog} {m : Mem} {s : Stmt} (h : CfgOK P m s) : ∃ Γ, M
   obtain ⟨_, Γ, _, _, _, hi, _⟩ := h; exact ⟨Γ, hi.toMInv⟩
 
 /-- The marking sweep keeps the run's frame: it changes no slot and no name. -/
-theorem RunFrame.sweepD {m : Mem} {s : Stmt} {N0 : Nat} (h : RunFrame m s N0) : RunFrame m.sweepD s N0 :=
-  ⟨h.kv, h.nv, (h.good.of_st rfl).congr fun _ _ => rfl⟩
+theorem RunFrame.sweepD {m : Mem} {s : Stmt} {O : Var → Prop} (h : RunFrame m s O) : RunFrame m.sweepD s O :=
+  ⟨h.kv, h.fresh, (h.good.of_st rfl).congr fun _ _ => rfl⟩
 
 section
 variable {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {K : Stmt → Stmt}
@@ -114,9 +119,9 @@ include hP hPc hK
 
 /-- **The reaps after a step of the run keep its frame**, in a typed
     context whose steps are its hole's. -/
-theorem Settle.runFrame {m m' : Mem} {s s' : Stmt} {N0 : Nat} (h : Settle P m s m' s')
-    (hT : CfgOK P m (K s)) (hf : RunFrame m s N0) :
-    CfgOK P m' (K s') ∧ RunFrame m' s' N0 ∧ ∀ u, u < N0 → m'.st u = m.st u := by
+theorem Settle.runFrame {m m' : Mem} {s s' : Stmt} {O : Var → Prop} (h : Settle P m s m' s')
+    (hT : CfgOK P m (K s)) (hf : RunFrame m s O) :
+    CfgOK P m' (K s') ∧ RunFrame m' s' O ∧ ∀ u, ¬ O u → m'.st u = m.st u := by
   induction h with
   | done _ => exact ⟨hT, hf, fun _ _ => rfl⟩
   | reap hst _ _ ih =>
@@ -127,9 +132,9 @@ theorem Settle.runFrame {m m' : Mem} {s s' : Stmt} {N0 : Nat} (h : Settle P m s 
 /-- **A run that keeps its frame changes no slot below it**: each step
     keeps `RunFrame` (`Step.runFrame`), the typed configuration around the
     run giving `MInv` at its every store, and so do the reaps after it. -/
-theorem Steps.runFrame {m m' : Mem} {s s' : Stmt} {N0 : Nat} (h : Steps P m s (.ok m' s'))
-    (hT : CfgOK P m (K s)) (hf : RunFrame m s N0) :
-    CfgOK P m' (K s') ∧ RunFrame m' s' N0 ∧ ∀ u, u < N0 → m'.st u = m.st u := by
+theorem Steps.runFrame {m m' : Mem} {s s' : Stmt} {O : Var → Prop} (h : Steps P m s (.ok m' s'))
+    (hT : CfgOK P m (K s)) (hf : RunFrame m s O) :
+    CfgOK P m' (K s') ∧ RunFrame m' s' O ∧ ∀ u, ¬ O u → m'.st u = m.st u := by
   generalize hr : (Res.ok m' s') = r at h
   induction h with
   | refl => cases hr; exact ⟨hT, hf, fun _ _ => rfl⟩
@@ -167,34 +172,38 @@ theorem MInv.plain {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : Entry} (
   · exact hw.noHref h
   · exact hw.noView hv h
 
-/-- The first element of an owned plain `Vec`, moved out of it, is good
-    for the run that starts at the fresh name: it owns nothing of an older
-    slot's tree (the tree's addresses are distinct, `HeapOK.nodup`, and no
-    other owned tree's, `HeapOK.disj`), holds no borrow handle or view and
-    no package that captures a name. -/
-theorem elem_good {m : Mem} (hh : HeapOK m) {x : Var} {t : Ty} {c d : Nat} {e : Val} {es : List Val}
-    (hx : m.st x = some ⟨true, some (.node t c d (e :: es))⟩) (hp : Plain (.node t c d (e :: es))) {M : Mem}
-    (hM : ∀ u, u < m.nv → M.st u = upd m.st x (some ⟨true, some (.node t c d es)⟩) u) :
-    Good M m.nv e := by
-  have hsub : Sub e (.node t c d (e :: es)) := .child (List.mem_cons_self ..) (.refl e)
+/-- A value moved out of an owned plain tree `T0`, which leaves `T'` in
+    the slot, is good for the run whose own names are `O` if its addresses
+    are none of `T'`'s: it owns nothing of another owned tree
+    (`HeapOK.disj`), holds no borrow handle or view and no package that
+    captures a name. -/
+theorem elem_good {m : Mem} (hh : HeapOK m) {x : Var} {T0 T' e : Val}
+    (hx : m.st x = some ⟨true, some T0⟩) (hp : Plain T0) (hsub : Sub e T0)
+    (hdis : ∀ i ∈ e.ids, i ∉ T'.ids) {O : Var → Prop} {M : Mem}
+    (hM : ∀ u, ¬ O u → M.st u = upd m.st x (some ⟨true, some T'⟩) u) : Good M O e := by
   refine ⟨fun i hie ⟨u, T, hu, hT, hiu⟩ => ?_, fun a ha => absurd ha ((hp.sub hsub).1 a),
     fun fs te ms env cs hs z hz => ?_⟩
   · rw [hM u hu] at hT
     by_cases hux : u = x
     · subst hux
       unfold upd at hT; rw [if_pos rfl] at hT; cases hT
-      have hnd := hh.nodup u _ hx
-      simp only [Val.ids, idsL, List.nodup_cons, List.mem_cons, List.mem_append, not_or,
-        List.nodup_append] at hnd
-      simp only [Val.ids, List.mem_cons] at hiu
-      rcases hiu with rfl | rfl | hiu
-      · exact hnd.1.2.1 hie
-      · exact hnd.2.1.1 hie
-      · exact hnd.2.2.2.2 i hie i hiu rfl
+      exact hdis i hie hiu
     · rw [upd_ne _ _ hux] at hT
       exact hh.disj x u _ T (Ne.symm hux) hx hT i (hsub.ids i hie) hiu
   · have := (hp.sub hsub).2 fs te ms env cs hs
     subst this; cases hz
+
+/-- The first element's addresses are none of the rest's. -/
+theorem ids_head_disj {t : Ty} {c d : Nat} {e : Val} {es : List Val}
+    (hnd : (Val.node t c d (e :: es)).ids.Nodup) : ∀ i ∈ e.ids, i ∉ (Val.node t c d es).ids := by
+  intro i hie hiu
+  simp only [Val.ids, idsL, List.nodup_cons, List.mem_cons, List.mem_append, not_or,
+    List.nodup_append] at hnd
+  simp only [Val.ids, List.mem_cons] at hiu
+  rcases hiu with rfl | rfl | hiu
+  · exact hnd.1.2.1 hie
+  · exact hnd.2.1.1 hie
+  · exact hnd.2.2.2.2 i hie i hiu rfl
 
 /-- The element's `letd`, from a store with no orphan: `x` loses its first
     element, bound at `N`. -/
@@ -228,7 +237,7 @@ theorem drain_elem_frame {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {K : Stm
     (hse : Settle P { m with nv := m.nv + 1 }.sweepD (.letd m.nv f (.remove x (.lit 0)) .skip) m1 s1) :
     m1 = { m with nv := m.nv + 1 }.sweepD ∧ s1 = .letd m.nv f (.remove x (.lit 0)) .skip ∧
     ∀ m2 s2, Steps P m1 s1 (.ok m2 s2) → (m2 = m1 ∧ s2 = s1) ∨
-      CfgOK P m2 (K (.scopeD x f s2)) ∧ RunFrame m2 s2 m.nv ∧ x < m.nv ∧
+      CfgOK P m2 (K (.scopeD x f s2)) ∧ RunFrame m2 s2 (m.nv ≤ ·) ∧ x < m.nv ∧
       m2.st x = some ⟨true, some (.node t c d es)⟩ := by
   have hno1 : ¬ Orphan { m with nv := m.nv + 1 }.sweepD := hno.sweepD
   cases hse with
@@ -249,18 +258,20 @@ theorem drain_elem_frame {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {K : Stm
   obtain ⟨M, hMdef⟩ : ∃ M, M = (({ m with nv := m.nv + 1 }.sweepD.set x
       ⟨true, some (.node t c d es)⟩).set m.nv ⟨e.owns, some e⟩) := ⟨_, rfl⟩
   rw [← hMdef] at hse' hst
-  have hMst : ∀ u, u < m.nv → M.st u = upd m.st x (some ⟨true, some (.node t c d es)⟩) u := by
+  have hMst : ∀ u, ¬ m.nv ≤ u → M.st u = upd m.st x (some ⟨true, some (.node t c d es)⟩) u := by
     intro u hu
-    simp only [hMdef, Mem.set, upd, if_neg (Nat.ne_of_lt hu)]
+    simp only [hMdef, Mem.set, upd, if_neg (Nat.ne_of_lt (Nat.lt_of_not_le hu))]
     rfl
-  have hge : Good M m.nv e := elem_good hi.heap hx hp hMst
-  have hf0 : RunFrame M (.scopeD m.nv f .skip) m.nv := by
-    refine ⟨fun v hv' => ?_, ?_, fun w hw o val hs => ?_⟩
+  have hge : Good M (m.nv ≤ ·) e := elem_good hi.heap hx hp (.child (List.mem_cons_self ..) (.refl e))
+    (ids_head_disj (hi.heap.nodup x _ hx)) hMst
+  have hxo : ¬ m.nv ≤ x := Nat.not_le.mpr hxn
+  have hf0 : RunFrame M (.scopeD m.nv f .skip) (m.nv ≤ ·) := by
+    refine ⟨fun v hv' => ?_, fun v hv' => ?_, fun w hw o val hs => ?_⟩
     · simp only [Stmt.killVars, List.mem_cons] at hv'
       rcases hv' with rfl | hv'
       · exact Nat.le_refl _
       · cases hv'
-    · simp [hMdef, Mem.set]
+    · simp [hMdef, Mem.set] at hv'; omega
     · by_cases hwn : w = m.nv
       · subst hwn
         simp only [hMdef, Mem.set, upd] at hs
@@ -278,7 +289,7 @@ theorem drain_elem_frame {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {K : Stm
   obtain ⟨hT3, hf3, he3⟩ := Settle.runFrame hP hPc hK' hse' hT2 hf0.sweepD
   obtain ⟨hT4, hf4, he4⟩ := Steps.runFrame hP hPc hK' hrest hT3 hf3
   have hx2 : m2.st x = some ⟨true, some (.node t c d es)⟩ := by
-    rw [he4 x hxn, he3 x hxn, Mem.sweepD_st, hMst x hxn]; simp [upd]
+    rw [he4 x hxo, he3 x hxo, Mem.sweepD_st, hMst x hxo]; simp [upd]
   exact Or.inr ⟨by assumption, hf4, hxn, hx2⟩
 
 /-- The element's `letd` does not panic: the `Vec` has a first element. -/
@@ -294,11 +305,11 @@ theorem letd_drain_noPanic {P : Prog} {m : Mem} {x N : Var} {f : Nat} {t : Ty} {
       simp at hle
   | waitPanic hw => exact hw
 
-/-- A plain `Vec` without its first element is plain. -/
-theorem Plain.tail {t : Ty} {c d : Nat} {e : Val} {es : List Val} (h : Plain (.node t c d (e :: es))) :
-    Plain (.node t c d es) := by
-  have hs : ∀ w, Sub w (.node t c d es) → w = .node t c d es ∨ Sub w (.node t c d (e :: es)) :=
-    fun w hw => (Sub.node_inv hw).imp id fun ⟨e', he', h'⟩ => .child (List.mem_cons_of_mem _ he') h'
+/-- A plain `Vec` with fewer elements is plain. -/
+theorem Plain.sublist {t : Ty} {c d : Nat} {es es' : List Val} (h : Plain (.node t c d es))
+    (hsub : ∀ e ∈ es', e ∈ es) : Plain (.node t c d es') := by
+  have hs : ∀ w, Sub w (.node t c d es') → w = .node t c d es' ∨ Sub w (.node t c d es) :=
+    fun w hw => (Sub.node_inv hw).imp id fun ⟨e', he', h'⟩ => .child (hsub e' he') h'
   refine ⟨fun a ha => ?_, fun fs te ms env cs hp => ?_⟩
   · rcases ha with h' | ⟨o, l, h'⟩
     · rcases hs _ h' with h'' | h''
@@ -310,6 +321,10 @@ theorem Plain.tail {t : Ty} {c d : Nat} {e : Val} {es : List Val} (h : Plain (.n
   · rcases hs _ hp with h'' | h''
     · cases h''
     · exact h.2 fs te ms env cs h''
+
+theorem Plain.tail {t : Ty} {c d : Nat} {e : Val} {es : List Val} (h : Plain (.node t c d (e :: es))) :
+    Plain (.node t c d es) :=
+  h.sublist fun _ he => List.mem_cons_of_mem _ he
 
 /-- `DrainRun` with no slot premises: the elements' runs as the semantics
     takes them, one per element, each from the drain step that moves it
@@ -329,8 +344,8 @@ inductive DrainRun' (P : Prog) (x : Var) (f : Nat) : Mem → List Val → Nat �
 
 /-- A store with no slot from `nv` on is the start of a run's frame at
     `nv`, for a statement that kills nothing. -/
-theorem RunFrame.skip {m : Mem} {Γ : Ctx} (hi : MInv m Γ) : RunFrame m .skip m.nv := by
-  refine ⟨fun v hv => by simp [Stmt.killVars] at hv, Nat.le_refl _, fun w hw o val hs => ?_⟩
+theorem RunFrame.skip {m : Mem} {Γ : Ctx} (hi : MInv m Γ) : RunFrame m .skip (m.nv ≤ ·) := by
+  refine ⟨fun v hv => by simp [Stmt.killVars] at hv, fun _ h => h, fun w hw o val hs => ?_⟩
   exact absurd hw (Nat.not_le.mpr (hi.nvSt w (by rw [hs]; rfl)))
 
 /-- **AGORA-1175: the drain's frame, from typing.** In a typed
@@ -367,7 +382,7 @@ theorem DrainRun'.drainRun {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {K : S
     rcases hall m2 s2 hrun with ⟨rfl, rfl⟩ | ⟨hT2, hf2, hxn, hx2⟩
     · exact (letd_drain_noPanic (m := { m with nv := m.nv + 1 }.sweepD) hx hpn).elim
     have hx3 : m3.st x = some ⟨true, some (.node t c d es)⟩ := by
-      rw [← hx2]; exact hf2.st_eq hpn x hxn
+      rw [← hx2]; exact hf2.st_eq hpn x (Nat.not_le.mpr hxn)
     -- the frame catches the panic, one more pending
     have hcatch : Step P m2 (K (wrapP j (.scopeD x f s2)))
         (.ok m3 (K (wrapP (j + 1) (.scopeD x f .skip)))) :=
@@ -382,7 +397,7 @@ theorem DrainRun'.drainRun {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {K : S
     obtain ⟨hT4, hf4, he4⟩ := Settle.runFrame hP hPc hKj1 hse3 hT3.sweepD (RunFrame.skip hi3).sweepD
     obtain ⟨hT5, _, he5⟩ := Steps.runFrame hP hPc hKj1 hrun3 hT4 hf4
     have hx5 : m5.st x = some ⟨true, some (.node t c d es)⟩ := by
-      rw [he5 x hxn3, he4 x hxn3, Mem.sweepD_st, hx3]
+      rw [he5 x (Nat.not_le.mpr hxn3), he4 x (Nat.not_le.mpr hxn3), Mem.sweepD_st, hx3]
     have hno4 : Settled m4 := by
       rcases hse3.swept with rfl | ⟨W, rfl⟩
       · exact ⟨_, rfl, hse3.noOrphan⟩
@@ -401,5 +416,143 @@ theorem drain_runs_typed {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {K : Stm
     (hx : m.st x = some ⟨true, some (.node t c d es)⟩) (hp : Plain (.node t c d es)) :
     Steps P m (wrapP j (.scopeD x f .skip)) (.ok m' (wrapP (j + k) (.scopeD x f .skip))) :=
   drain_runs (h.drainRun hP hPc hK j hT hno hx hp) j
+
+/-! ### `vec_truncate`'s loop -/
+
+/-- An element's addresses are none of the others'. -/
+theorem idsL_eraseIdx_disj {es : List Val} (hn : (idsL es).Nodup) {k : Nat} (hk : k < es.length) {i : Nat}
+    (hi : i ∈ es[k].ids) : i ∉ idsL (es.eraseIdx k) := by
+  induction es generalizing k with
+  | nil => simp at hk
+  | cons e es ih =>
+    simp only [idsL_cons, List.nodup_append] at hn
+    obtain ⟨_, hxs, hdis⟩ := hn
+    cases k with
+    | zero =>
+      simp only [List.eraseIdx_cons_zero]
+      simp only [List.getElem_cons_zero] at hi
+      exact fun h => hdis i hi i h rfl
+    | succ k =>
+      simp only [List.eraseIdx_cons_succ, idsL_cons, List.mem_append, not_or]
+      simp only [List.getElem_cons_succ] at hi
+      exact ⟨fun h => hdis i h i (mem_idsL (List.getElem_mem _) hi) rfl,
+        ih hxs (by simp at hk; omega) hi⟩
+
+theorem ids_erase_disj {t : Ty} {c d : Nat} {es : List Val} {k : Nat} (hk : k < es.length)
+    (hnd : (Val.node t c d es).ids.Nodup) : ∀ i ∈ es[k].ids, i ∉ (Val.node t c d (es.eraseIdx k)).ids := by
+  intro i hi h
+  simp only [Val.ids, List.nodup_cons, List.mem_cons, not_or] at hnd
+  have hin : i ∈ idsL es := mem_idsL (List.getElem_mem hk) hi
+  simp only [Val.ids, List.mem_cons] at h
+  rcases h with rfl | rfl | h
+  · exact hnd.1.2 hin
+  · exact hnd.2.1 hin
+  · exact idsL_eraseIdx_disj hnd.2.2 hk hi h
+
+/-- `TruncRun` with no slot premise but the first: the loop's rounds as
+    the semantics takes them, element `k` of the `Vec` moved out to `y`
+    each round, the `Vec` left without it. -/
+inductive TruncRun' (P : Prog) (y : Var) (f : Nat) (x : Var) (n : Expr) (t : Ty) (c d : Nat) :
+    Mem → List Val → List Val → Res → Prop
+  | nil {m : Mem} {k : Nat} {es : List Val} :
+      ¬ Orphan m.sweepD → ¬ Orphan m.sweepD.sweepD →
+      m.sweepD.alloc c = true → m.sweepD.alloc d = true → Eval m.sweepD n k → es.length ≤ k →
+      TruncRun' P y f x n t c d m es [] (.ok m.sweepD.sweepD .skip)
+  | ok {m m4 m5 : Mem} {s4 : Stmt} {k : Nat} {es ds : List Val} {r : Res} (hk : k < es.length) :
+      ¬ Orphan m.sweepD → ¬ Orphan m.sweepD.sweepD →
+      m.sweepD.sweepD.alloc c = true → m.sweepD.sweepD.alloc d = true →
+      Eval m.sweepD.sweepD n k → m.st y = none →
+      Settle P (bindOut m.sweepD.sweepD x y t c d es k hk).sweepD (.scopeD y f .skip) m4 s4 →
+      Steps P m4 s4 (.ok m5 .skip) → ¬ Orphan m5.sweepD →
+      TruncRun' P y f x n t c d m5.sweepD (es.eraseIdx k) ds r →
+      TruncRun' P y f x n t c d m es (es[k] :: ds) r
+  | panic {m m4 m5 : Mem} {s4 : Stmt} {k : Nat} {es : List Val} (hk : k < es.length) :
+      ¬ Orphan m.sweepD → ¬ Orphan m.sweepD.sweepD →
+      m.sweepD.sweepD.alloc c = true → m.sweepD.sweepD.alloc d = true →
+      Eval m.sweepD.sweepD n k → m.st y = none →
+      Settle P (bindOut m.sweepD.sweepD x y t c d es k hk).sweepD (.scopeD y f .skip) m4 s4 →
+      Steps P m4 s4 (.panic m5) → TruncRun' P y f x n t c d m es [es[k]] (.panic m5)
+
+/-- **AGORA-1175: `vec_truncate`'s frame, from typing.** In a typed
+    configuration whose `x` owns a plain `Vec` (`MInv.plain`: its type
+    holds no view), the loop's rounds as the semantics takes them are
+    `TruncRun`'s: at the head of each round `x` holds the `Vec` without the
+    elements already dropped. An element's run, at `y`, is the run whose
+    own names are `y` and the fresh ones, and keeps its frame
+    (`Steps.runFrame`), so `x` stays as the round's move left it. -/
+theorem TruncRun'.truncRun {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {K : Stmt → Stmt}
+    (hK : ∀ {m m' : Mem} {s s' : Stmt}, Step P m s (.ok m' s') → Step P m (K s) (.ok m' (K s')))
+    {y : Var} {f : Nat} {x : Var} {n : Expr} {t : Ty} {c d : Nat} {m : Mem} {es ds : List Val} {r : Res}
+    (h : TruncRun' P y f x n t c d m es ds r) :
+    CfgOK P m (K (Stmt.vecTruncD y f x n)) → m.st x = some ⟨true, some (.node t c d es)⟩ →
+      Plain (.node t c d es) → TruncRun P y f x n t c d m ds r := by
+  induction h with
+  | nil h1 h2 hc hd hn hle => intro _ hx _; exact .nil h1 h2 hx hc hd hn hle
+  | @panic m m4 m5 s4 k es hk h1 h2 hc hd hn hy hse hrun =>
+    intro _ hx _; exact .panic hk h1 h2 hx hc hd hn hy hse hrun
+  | @ok m m4 m5 s4 k es ds r hk h1 h2 hc hd hn hy hse hrun h5 _ ih =>
+    intro hT hx hp
+    obtain ⟨Γ, hi⟩ := hT.minv
+    have hxn : x < m.nv := hi.nvSt x (by rw [hx]; rfl)
+    have hxy : x ≠ y := fun e => by rw [e, hy] at hx; cases hx
+    -- the steps to the element's frame
+    have he := Eval.lt (b := .len x) (Eval.of_sweepD hn)
+      (Eval.len (x := x) ⟨alloc_of_sweepD hc, alloc_of_sweepD hd, Or.inl (by simpa using hx)⟩)
+    have hT1 := (hT.step hP hPc (hK Step.while)).sweepD
+    have hT2 := (hT1.step hP hPc (hK (Step.iteT he (by simp [hk])))).sweepD
+    have hT3 := (hT2.step hP hPc (hK (Step.seqL
+      (bind_step hk (by simpa using hx) hc hd hn (by simpa using hy))))).sweepD
+    have hK' : ∀ {m m' : Mem} {s s' : Stmt}, Step P m s (.ok m' s') →
+        Step P m (K (.seq s (Stmt.vecTruncD y f x n))) (.ok m' (K (.seq s' (Stmt.vecTruncD y f x n)))) :=
+      fun h => hK (Step.seqL h)
+    -- the element's run, whose own names are `y` and the fresh ones
+    obtain ⟨M, hMdef⟩ : ∃ M, M = bindOut m.sweepD.sweepD x y t c d es k hk := ⟨_, rfl⟩
+    rw [← hMdef] at hse hT3
+    have hMnv : M.nv = m.nv := by rw [hMdef]; rfl
+    have hMst : ∀ u, u ≠ y → M.st u = upd m.st x (some ⟨true, some (.node t c d (es.eraseIdx k))⟩) u := by
+      intro u hu
+      simp only [hMdef, bindOut, Mem.set, upd, if_neg hu]
+      rfl
+    have hxo : ¬ (x = y ∨ m.nv ≤ x) := fun h => h.elim hxy (Nat.not_le.mpr hxn)
+    have hge : Good M (fun v => v = y ∨ m.nv ≤ v) es[k] :=
+      elem_good hi.heap hx hp (.child (List.getElem_mem hk) (.refl _))
+        (ids_erase_disj hk (hi.heap.nodup x _ hx)) fun u hu => hMst u fun e => hu (Or.inl e)
+    have hf0 : RunFrame M (.scopeD y f .skip) (fun v => v = y ∨ m.nv ≤ v) := by
+      refine ⟨fun v hv => ?_, fun v hv => Or.inr (hMnv ▸ hv), fun w hw o val hs => ?_⟩
+      · simp only [Stmt.killVars, List.mem_cons] at hv
+        rcases hv with rfl | hv
+        · exact Or.inl rfl
+        · cases hv
+      · by_cases hwy : w = y
+        · subst hwy
+          simp only [hMdef, bindOut, Mem.set, upd, if_pos rfl, Option.some.injEq, Slot.mk.injEq] at hs
+          obtain ⟨-, rfl⟩ := hs; exact hge
+        · exfalso
+          rcases hw with hw | hw
+          · exact hwy hw
+          rw [hMst w hwy] at hs
+          by_cases hwx : w = x
+          · exact absurd (hwx ▸ hw) (Nat.not_le.mpr hxn)
+          · simp only [upd, if_neg hwx] at hs
+            exact absurd hw (Nat.not_le.mpr (hi.nvSt w (by rw [hs]; rfl)))
+    obtain ⟨hT4, hf4, he4⟩ := Settle.runFrame hP hPc hK' hse hT3 hf0.sweepD
+    obtain ⟨hT5, _, he5⟩ := Steps.runFrame hP hPc hK' hrun hT4 hf4
+    have hx5 : m5.sweepD.st x = some ⟨true, some (.node t c d (es.eraseIdx k))⟩ := by
+      rw [Mem.sweepD_st, he5 x hxo, he4 x hxo, Mem.sweepD_st, hMst x hxy]; simp [upd]
+    have hT6 := (hT5.step hP hPc (hK Step.seqSkip)).sweepD
+    have hrest := ih hT6 hx5 (hp.sublist fun _ he' => List.mem_of_mem_eraseIdx he')
+    rw [hMdef] at hse
+    exact .ok hk h1 h2 hx hc hd hn hy hse hrun h5 hrest
+
+/-- **AGORA-1175, `vec_truncate` as a run, from typing**: the loop's rounds
+    as the semantics takes them make up the truncation's run
+    (`trunc_runs`). -/
+theorem trunc_runs_typed {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {K : Stmt → Stmt}
+    (hK : ∀ {m m' : Mem} {s s' : Stmt}, Step P m s (.ok m' s') → Step P m (K s) (.ok m' (K s')))
+    {y : Var} {f : Nat} {x : Var} {n : Expr} {t : Ty} {c d : Nat} {m : Mem} {es ds : List Val} {r : Res}
+    (h : TruncRun' P y f x n t c d m es ds r) (hT : CfgOK P m (K (Stmt.vecTruncD y f x n)))
+    (hx : m.st x = some ⟨true, some (.node t c d es)⟩) (hp : Plain (.node t c d es)) :
+    Steps P m (Stmt.vecTruncD y f x n) r :=
+  trunc_runs (h.truncRun hP hPc hK hT hx hp)
 
 end A2
