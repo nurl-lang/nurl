@@ -1017,6 +1017,11 @@ $ `tv_core.nu`
     ^ @ TeSh { F steps k z }
 }
 
+// A shadow that refuses. Its sets are empty: they are read only where it is
+// ok, and a copy per refused prefix would hold memory quadratic in the
+// line's length (N parameters lent at the entry, N prefixes refused).
+@ __te_sh_no i steps → TeSh { ^ @ TeSh { F steps ( vec_new [i] ) ( vec_new [i] ) } }
+
 // `__te_shadow`'s walk from (pi, k, z), the fuel `n` left and `steps`
 // taken, once `q` has ended: the rest of `p` alone, each operation a drop
 // of a slot that is off or quiet. The sets are copied, not changed.
@@ -1029,20 +1034,20 @@ $ `tv_core.nu`
     : ~ i steps steps0
     ~ T {
         ? >= pi np { ^ @ TeSh { T steps k z } } {}
-        ? == n 0 { ^ @ TeSh { F steps k z } } {}
+        ? == n 0 { ^ ( __te_sh_no steps ) } {}
         = n - n 1
         = steps + steps 1
         : TvOp o ( vec_at [TvOp] p pi )
         ? & == . o kind OP_DROP ( __te_has z . o a ) {
             = pi + pi 1
         } {
-            ? ! ( __te_quiet j o ) { ^ @ TeSh { F steps k z } } {}
+            ? ! ( __te_quiet j o ) { ^ ( __te_sh_no steps ) } {}
             ( __te_taint_in o k )
             ( __te_zs_in o z )
             = pi + pi 1
         }
     }
-    ^ @ TeSh { F steps k z }
+    ^ ( __te_sh_no steps )
 }
 
 // `__te_shadow j fuel k0 z0 p0 q'` for `q'` each prefix of `q`, the first
@@ -1123,9 +1128,7 @@ $ `tv_core.nu`
         }
     }
     // (the walk stopped before q's operation m: so does every walk past it)
-    ~ <= ( vec_len [TeSh] out ) nq {
-        ( vec_push [TeSh] out @ TeSh { F steps ( __te_copy k ) ( __te_copy z ) } )
-    }
+    ~ <= ( vec_len [TeSh] out ) nq { ( vec_push [TeSh] out ( __te_sh_no steps ) ) }
     ^ out
 }
 

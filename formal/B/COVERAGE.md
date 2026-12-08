@@ -16,7 +16,7 @@ other half: **a function that is not named is cited by no model**, and a file wi
 function has no model at all.
 
 - **Files listed**: 31, of which 26 hold raw code; with at least one named function: 12; with none: 19.
-- **Functions in those files**: 1362; named in `formal/B/`: 115.
+- **Functions in those files**: 1363; named in `formal/B/`: 115.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -42,7 +42,7 @@ function has no model at all.
 | `stdlib/std/mlkem.nu` | yes | 61 | 0 | 61 |
 | `stdlib/std/mmap.nu` | yes | 10 | 0 | 10 |
 | `stdlib/std/net.nu` | yes | 136 | 0 | 136 |
-| `stdlib/std/pfile.nu` | yes | 16 | 0 | 16 |
+| `stdlib/std/pfile.nu` | yes | 17 | 0 | 17 |
 | `stdlib/std/rc.nu` | yes | 25 | 13 | 12 |
 | `stdlib/std/rsa_mont.nu` | yes | 56 | 0 | 56 |
 | `stdlib/std/rwlock.nu` | yes | 18 | 0 | 18 |
@@ -188,7 +188,7 @@ Not named: `TcpListener_share`, `TcpListener_drop`, `__tli`, `__tcp_listener_mak
 
 Named: none.
 
-Not named: `PFile_share`, `PFile_drop`, `__pfile_fd`, `_pfile_fd`, `__pfile_err`, `pfile_open`, `pfile_read_at`, `pfile_read_exact_at`, `pfile_write_at`, `pfile_read_vec_at`, `pfile_read_vec_into`, `pfile_size`, `pfile_set_len`, `pfile_sync`, `pfile_datasync`, `pfile_try_lock`.
+Not named: `PFile_share`, `PFile_drop`, `__pfile_fd`, `_pfile_fd`, `__pfile_err`, `pfile_open`, `pfile_read_at`, `pfile_read_exact_at`, `pfile_write_at`, `pfile_read_vec_at`, `pfile_read_vec_into`, `pfile_size`, `pfile_set_len`, `pfile_sync`, `pfile_datasync`, `pfile_try_lock`, `pfile_keep_in_children`.
 
 ## `stdlib/std/rc.nu`
 

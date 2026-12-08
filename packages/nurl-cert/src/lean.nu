@@ -517,32 +517,56 @@ $ `stdlib/std/time.nu`
 // as not its sources' and dropped Drops.lean. A run now waits for an
 // exclusive lock on `formal/.lake/nurl-cert-build.lock` (pfile_try_lock,
 // asked every 20 ms) and holds it through its `lake build`, so the later
-// one finds the module made and its build does nothing. The kernel lets go
-// of the lock when the process ends, killed or not, and the file stays.
-// Where the lock cannot be opened or taken (a formal/ that cannot be
-// written) lake runs as before.
+// one finds the module made and its build does nothing. Lake holds it too
+// (pfile_keep_in_children): a run killed while lake builds leaves the lock
+// with lake until lake ends, not to the next run (on POSIX; on Windows a
+// lock goes with the process that took it). The kernel lets go of it when
+// the last holder ends, killed or not, and the file stays. A lock file
+// this run may only read is locked as it is. A lock that cannot be had
+// fails closed: lake does not run, and the result says why (not started).
+// Only where `.lake/` takes no new file (the lock file is not there and
+// cannot be made) does lake run unlocked: it cannot write its build there
+// either.
 @ __lt_lake_locked s lake ( Vec String ) a s formal → Run {
     : String dir ( nc_join formal `.lake` )
     : b _made ( nc_mkdirs ( string_data dir ) )
     : String lp ( nc_join ( string_data dir ) `nurl-cert-build.lock` )
-    ?? ( pfile_open ( string_data lp ) PFILE_CREATE ) {
-        F _ → { ^ ( nc_run lake a ) }
+    : !PFile IoErr lo ?? ( pfile_open ( string_data lp ) PFILE_CREATE ) {
+        T h → @ !PFile IoErr { T h }
+        F _ → ( pfile_open ( string_data lp ) PFILE_READ )
+    }
+    ?? lo {
+        F e → {
+            : b there ?? ( fs_stat ( string_data lp ) ) { T _ → T F _ → F }
+            ? there { ^ ( __lt_lock_fail ( io_err_msg e ) ) } {}
+            ^ ( nc_run lake a )
+        }
         T lk → {
             : ~ b held F
-            : ~ b err F
-            ~ & ! held ! err {
+            ~ ! held {
                 ?? ( pfile_try_lock lk ) {
                     T h → {
                         = held h
                         ? ! h { ( sleep_ms 20 ) } {}
                     }
-                    F _ → { = err T }
+                    F e → { ^ ( __lt_lock_fail ( io_err_msg e ) ) }
                 }
+            }
+            ?? ( pfile_keep_in_children lk ) {
+                T _ → {}
+                F e → { ^ ( __lt_lock_fail ( io_err_msg e ) ) }
             }
             // (lk, and with it the lock, lives to the end of this arm)
             ^ ( nc_run lake a )
         }
     }
+}
+
+// A build not started for want of its lock, and why.
+@ __lt_lock_fail s why → Run {
+    : String m ( string_from `cannot lock formal/.lake/nurl-cert-build.lock, which keeps two builds of formal/ apart: ` )
+    ( string_push_str m why )
+    ^ @ Run { F -1 ( string_new ) m }
 }
 
 // formal/'s build of the modules `text` imports, made from the tree that

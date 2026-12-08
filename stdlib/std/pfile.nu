@@ -36,6 +36,10 @@
 //   ( pfile_try_lock f )              → !b IoErr   T: this handle now holds
 //                                      the file's exclusive lock; F:
 //                                      another holder has it (no wait)
+//   ( pfile_keep_in_children f )      → !b IoErr   T: a child process
+//                                      started from now on holds the file,
+//                                      and a lock on it, too; F: not on
+//                                      this platform
 //
 // A PFile is a shared handle over one open descriptor: every copy is the
 // same file, the last one closes it, and copies may be used from any
@@ -225,4 +229,25 @@ unsafe @ pfile_write_at PFile f ( Slice u ) src i off → !v IoErr {
     ? == r 0 { ^ @ !b IoErr { T T } } {}
     ? == r 1 { ^ @ !b IoErr { T F } } {}
     ^ @ !b IoErr { F ( __pfile_err ) }
+}
+
+// The file held by every child process started from now on (std/process
+// forks and execs; the child keeps each descriptor exec does not close),
+// and with it the lock this handle took (pfile_try_lock): an flock
+// belongs to the open file, not to a process, and is let go when its last
+// holder closes it or ends. A lock held around a child's run so lasts as
+// long as the child, even when the process that took it is killed first.
+// Every child started while the handle lives holds it, from any thread.
+// T on POSIX (the descriptor is no longer closed on exec); F where a child
+// cannot hold it (Windows: a LockFileEx lock goes with the process that
+// took it; WASI: no processes), the handle as it was.
+@ pfile_keep_in_children PFile f → !b IoErr {
+    : i getfd ( posix_const `F_GETFD` )
+    ? == getfd -1 { ^ @ !b IoErr { T F } } {}
+    : i fd # i ( __pfile_fd f )
+    : i fl ( fcntl fd getfd 0 )
+    ? == fl -1 { ^ @ !b IoErr { F ( __pfile_err ) } } {}
+    : i cx ( posix_const `FD_CLOEXEC` )
+    ? == -1 ( fcntl fd ( posix_const `F_SETFD` ) - fl & fl cx ) { ^ @ !b IoErr { F ( __pfile_err ) } } {}
+    ^ @ !b IoErr { T T }
 }
