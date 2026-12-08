@@ -16,7 +16,14 @@
   - `F.ctl`, its body, takes each such handle as the block itself,
     `i8* nonnull dereferenceable(24) align 8`, maps the zero block back to
     null at entry and rebuilds the handle, so the body is the one it always
-    was, and LICM lifts the header reads out of every loop;
+    was. Where each loop is entered it states the blocks dereferenceable
+    again (`llvm.assume` with a `dereferenceable` bundle per block): from
+    LLVM 21 on, a parameter's `dereferenceable` holds at entry only, for
+    any function that may free (one that can panic drains the recover
+    journal). So without that statement clang 23, the pinned toolchain,
+    left the second and third Vec's header reads in the loop. With it,
+    LICM lifts them out of every loop, and the vectoriser can widen the
+    loop;
   - `F`, `alwaysinline` and what every call names, maps a null block to the
     zero block and calls `F.ctl`. In the whole module it is `linkonce_odr`
     as well, so no copy of it is left once it is inlined.
@@ -25,11 +32,16 @@
   where a pointer would buy nothing. `inout` handles, closures, exports
   (`&`, `--keep`), `alwaysinline` functions, `simd` tiers and every
   function of a module without `main` are unchanged. Against main, in
-  instructions (cachegrind): the plasma kernel (a frame buffer and two
-  tables read in one loop) −19.8% with the buffer borrowed, −13.2% with it
-  `inout`; blake2b +0.22% (register allocation where the split body is
-  inlined into its caller's loop) and sha512 +0.06%; every other bench
-  binary unchanged; geomean of 33 −1.08%.
+  instructions (cachegrind, clang 23.1.5):
+  - the plasma kernel (a frame buffer and two tables read in one loop):
+    −11.5% with the buffer borrowed, −16.0% with it `inout`;
+  - blake2b −0.11%, csv_table_pipeline −0.11%;
+  - sha512 +0.10%: LTO's argument promotion turns the one block that
+    `__sha512_transform` only reads into a load at each call, which costs
+    a reload and a register move in its caller's loop;
+  - every other bench within ±0.01%; geomean of the 31 benches whose work
+    is fixed −0.004%. pq, pq_compare, stdlib_hotpath and crypto_hotpath
+    size their runs by time, so their counts do not compare.
 - **Only the data pointer's read states that the block is there**
   (AGORA-1165). Every read of a Vec's control block carried an
   `llvm.assume` with a `dereferenceable` bundle (AGORA-857), and each
@@ -37,10 +49,17 @@
   data pointer's read needs it (it is sunk past a bounds check); a length
   is read ahead of the check it feeds, and a block a looping function
   borrows is now dereferenceable as its parameter. With this change as a
-  whole, against main: clang -O2 on the benches' IR −0.84% in all
-  (geomean −0.49%), on nurl-cert's −0.91%; nurlc +0.05% compiling
-  nurl-cert; peak memory unchanged. No bench binary runs an instruction
-  more for it.
+  whole, against main (clang 23.1.5):
+  - clang -O2 on the benches' IR: −0.37% in all (geomean −0.42%);
+  - on nurl-cert's IR: −0.13%, with this change's reader in it;
+  - nurlc compiling itself (the same input): +0.16% instructions. Its own
+    code is +0.025%; the rest is libc's `strcmp` on the same 35 million
+    calls, landing on other alignments. CPU time is within noise (+0.15%
+    over 25 interleaved runs, sd 4%);
+  - peak memory unchanged;
+  - nurl-cert's `.text` +0.78% (same source): each call into a split
+    function maps a null block to the zero block where the handle is not
+    known non-null.
 
 ### Changed
 

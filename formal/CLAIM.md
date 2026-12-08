@@ -1334,8 +1334,11 @@ the LLVM / C11 memory model rather than redefining it.
   `@.nurl.peek.zero` back to null at entry and rebuilds the handle, and
   `F`, inlined, which maps a null block to the zero block and calls
   `F.ctl`), so the extractor reads `F.ctl`'s parameter as the handle and
-  `F`'s argument as the handle it was made from, dropping those lines, and
-  reads `F.ctl` as a definition of `F`, with `F`'s summary, as it does a
+  `F`'s argument as the handle it was made from, dropping those lines and,
+  where a loop of `F.ctl` is entered, the line stating its blocks 24
+  dereferenceable bytes (an `llvm.assume`, what each parameter's
+  `dereferenceable(24)` states already, said where LLVM 21 on can use it),
+  and reads `F.ctl` as a definition of `F`, with `F`'s summary, as it does a
   `simd` tier. The reading is strict: only the exact lines nurlc writes,
   in nurlc's order, and only for a type whose layout is the one-pointer
   handle; a function left with a block parameter it never rebuilt, a

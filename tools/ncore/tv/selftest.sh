@@ -241,7 +241,9 @@ cmut a_borrowed_parameter_register_handed_to_a_sink "$TMP/lentp.ll" "$TMP/e.core
 # (llvm_ir.nu, __ll_vctl_line): read whole, each function validates, and
 # as its handle form does (hform writes the module that way, by the same
 # rule); each line of it changed, the function holding it is unsupported,
-# never read as the handle.
+# never read as the handle. Where its loop is entered, `total.ctl` states
+# its block dereferenceable (`llvm.assume`, a `dereferenceable` bundle per
+# block): that line, exactly, is dropped as well.
 hform() {
   awk -v Z='bitcast ([3 x i64]* @.nurl.peek.zero to i8*)' '
   function rep(s, f, r,   o, k) {
@@ -249,7 +251,8 @@ hform() {
     while ((k = index(s, f)) > 0) { o = o substr(s, 1, k - 1) r; s = substr(s, k + length(f)) }
     return o s
   }
-  function emit(   i, l, b, ty, k, r) {
+  function emit(   i, l, b, ty, k, r, as) {
+    as = ""
     for (i = 1; i <= n; i++) {
       l = buf[i]
       if (l ~ /^  %[A-Za-z0-9_]+ = insertvalue %[^ ]+ undef, i8\* %[A-Za-z0-9_]+\.vh, 0$/) {
@@ -259,6 +262,7 @@ hform() {
             && buf[i - 1] == "  " b ".vh = select i1 " b ".vz, i8* null, i8* " b ".ctl") {
           drop[i] = drop[i - 1] = drop[i - 2] = 1
           hdr = rep(hdr, "i8* nonnull dereferenceable(24) align 8 " b ".ctl", ty " " b)
+          as = as (as == "" ? "" : ", ") "\"dereferenceable\"(i8* " b ".ctl, i64 24)"
         }
       }
       if (l ~ /^  %vc[0-9]+\.e = extractvalue / && l ~ /, 0$/) {
@@ -273,6 +277,7 @@ hform() {
     print hdr
     for (i = 1; i <= n; i++) {
       if (drop[i]) continue
+      if (as != "" && buf[i] == "  call void @llvm.assume(i1 true) [ " as " ]") continue
       l = buf[i]
       if (index(l, "%vc")) for (k in hv) l = rep(l, k, hv[k])
       print l
@@ -290,6 +295,8 @@ grep -q '^define linkonce_odr i64 @__nurl_fn.total(%Vec__i64 %v) alwaysinline {$
   && grep -q '^define i64 @__nurl_fn.total.ctl(i8\* nonnull dereferenceable(24) align 8 %v.ctl) {$' "$TMP/vb.ll" \
   && grep -q '^define i64 @__nurl_fn.eat(%Vec__i64 %v) {$' "$TMP/vb.ll" \
   || { echo "FAIL: total's body does not take its Vec as its block, or eat's (which takes it over) does"; fail=1; }
+grep -q '^  call void @llvm.assume(i1 true) \[ "dereferenceable"(i8\* %v.ctl, i64 24) \]$' "$TMP/vb.ll" \
+  || { echo "FAIL: total.ctl does not state its block where its loop is entered"; fail=1; }
 for fnv in total total.ctl eat; do
   vok "__nurl_fn.$fnv" "$TMP/vb.ll" --sums "$TMP/vb.core" || { echo "FAIL: $fnv does not validate as nurlc writes it"; fail=1; }
 done
@@ -312,6 +319,8 @@ unsup the_null_map_left_out total 'if (m && /^  %vc0\.z = icmp eq /) next'
 unsup a_body_that_keeps_the_zero_block total.ctl 'if (m && $0 == "  %v.vh = select i1 %v.vz, i8* null, i8* %v.ctl") $0 = "  %v.vh = select i1 %v.vz, i8* %v.ctl, i8* %v.ctl"'
 unsup the_block_named_past_the_rebuild total.ctl 'if (m && /^  ret /) print "  %kq = getelementptr i8, i8* %v.ctl, i64 8"'
 unsup a_block_parameter_never_rebuilt total.ctl 'if (m && /^  %v = insertvalue /) next'
+unsup a_block_stated_of_another_size total.ctl 'if (m && /^  call void @llvm.assume\(i1 true\) \[ "dereferenceable"/) sub(/i64 24\)/, "i64 32)")'
+unsup a_block_stated_twice total.ctl 'if (m && /^  call void @llvm.assume\(i1 true\) \[ "dereferenceable"/) sub(/ \]$/, ", \"dereferenceable\"(i8* %v.ctl, i64 24) ]")'
 # D1, the panic journal: flat's registrations, edited
 J="$D/bindings_journaled_across_a_call_that_may_panic.nu"
 "$NURLC" "$J" > "$TMP/j.ll" || exit 1

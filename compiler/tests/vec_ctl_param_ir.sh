@@ -60,6 +60,13 @@ has   "$WORK/a.ll" '%ret.vc = call i64 @__nurl_fn.dot.ctl(i8* %vc0.s, i8* %vc1.s
 has   "$WORK/a.ll" "%a.vz = icmp eq i8* %a.ctl, $Z"                          "the body maps the zero block back"
 has   "$WORK/a.ll" '%a.vh = select i1 %a.vz, i8* null, i8* %a.ctl'          "to null"
 has   "$WORK/a.ll" '%a = insertvalue %Vec__i64 undef, i8* %a.vh, 0'          "and rebuilds the handle"
+A="call void @llvm.assume(i1 true) [ \"dereferenceable\"(i8* %x.ctl, i64 24), \"dereferenceable\"(i8* %y.ctl, i64 24), \"dereferenceable\"(i8* %out.ctl, i64 24) ]"
+nas=$(awk -v a="  $A" '/^define .*@__nurl_fn\.blend\.ctl\(/ { on = 1 } on && prev == a && /^  br label %loop_check_/ { lab = $3; sub(/^%/, "", lab); want = lab ":" } on && want != "" && $0 == want { n++; want = "" } on { prev = $0 } on && /^}/ { print n + 0; exit }' "$WORK/a.ll")
+if [ "$nas" = 2 ]; then note "states its blocks where each of its two loops is entered" ok
+else bad "states its blocks where each of its two loops is entered" "${nas:-no function}"; fi
+nall=$(awk -v a="  $A" '/^define .*@__nurl_fn\.blend\.ctl\(/ { on = 1 } on && $0 == a { n++ } on && /^}/ { print n + 0; exit }' "$WORK/a.ll")
+if [ "$nall" = 2 ]; then note "and nowhere else (no back edge)" ok
+else bad "and nowhere else (no back edge)" "${nall:-no function} assumptions"; fi
 hasre "$WORK/a.ll" 'call i64 @__nurl_fn\.dot\(%Vec__i64 %r[0-9]+, %Vec__i64 %r[0-9]+\)' "a call is as it was"
 has   "$WORK/a.ll" 'define i64 @__nurl_fn.name_len(%String %s) {'           "a function with no loop keeps the handle"
 has   "$WORK/a.ll" 'define i64 @__nurl_fn.consume(%Vec__i64 %v) {'          "and so does one that takes the Vec over"
@@ -93,16 +100,43 @@ if [ -z "${OPAQUE_FLAGS+x}" ]; then
         OPAQUE_FLAGS="-Xclang -opaque-pointers"
     fi
 fi
-# at -O2 blend's inner loop loads the two elements it reads and nothing
-# else: every header (data pointer, length) is read ahead of it. Before
-# the handles crossed as their blocks, the second and third Vec's headers
-# were reloaded there, behind the first bounds check, every iteration.
+# at -O2 no read of a header (a load from a block parameter `%x.ctl`, or
+# from a getelementptr of one) is left in blend's innermost loops: each is
+# read ahead of them, once a row. Before the handles crossed as their
+# blocks, the second and third Vec's headers were reloaded behind the first
+# bounds check, every iteration; and from LLVM 21 on, without the
+# assumption each loop entry states, the parameter's `dereferenceable`
+# alone did not lift them past that check (it holds at entry only). A
+# block's loop depth is the number of back edges (a branch to a block at or
+# above it) whose span holds it; the vectoriser may add a loop, so what is
+# counted is where the header reads are, not the loads.
 # (dot's single loop was hoisted either way: LLVM peels it.)
 # shellcheck disable=SC2086  # (a flag list)
 if "$CLANG" -O2 -S -emit-llvm $OPAQUE_FLAGS -Wno-override-module "$WORK/a.ll" -o "$WORK/a.opt.ll" > "$WORK/opt.log" 2>&1; then
-    loads=$(awk '/^define .*@__nurl_fn\.blend\.ctl\(/ { on = 1 } on && /^[A-Za-z0-9_.]+:/ { blk = $1 } on && / = phi / && blk ~ /^loop_body/ { inl = 1 } on && inl && /^loop_exit/ { print n + 0; exit } on && inl && / = load / { n++ } on && /^}/ { print "none"; exit }' "$WORK/a.opt.ll")
-    if [ "$loads" = 2 ]; then note "blend's inner loop at -O2 loads the elements, no header" ok
-    else bad "blend's inner loop at -O2 loads the elements, no header" "${loads:-no function} loads"; fi
+    hdr=$(awk '
+        /^define .*@__nurl_fn\.blend\.ctl\(/ { on = 1; nb = 1; pos["entry"] = 1; next }
+        on && /^}/ { on = 0; next }
+        !on { next }
+        /^[A-Za-z0-9_.]+:/ { nb++; b = $1; sub(/:$/, "", b); pos[b] = nb; next }
+        / = getelementptr / && /ptr %[A-Za-z0-9_]+\.ctl,/ { split($0, d, " = "); sub(/^ +/, "", d[1]); g[d[1]] = 1; next }
+        / = load / && match($0, /, ptr %[A-Za-z0-9_.]+/) {
+            a = substr($0, RSTART + 6, RLENGTH - 6)
+            if (a ~ /\.ctl$/ || (a in g)) { nh++; hb[nh] = nb }
+            next
+        }
+        /^  br / {
+            r = $0
+            while (match(r, /label %[A-Za-z0-9_.]+/)) { ne++; ef[ne] = nb; et[ne] = substr(r, RSTART + 7, RLENGTH - 7); r = substr(r, RSTART + RLENGTH) }
+        }
+        END {
+            for (e = 1; e <= ne; e++) { t = pos[et[e]]; if (t && t <= ef[e]) { nl++; lh[nl] = t; ll[nl] = ef[e] } }
+            for (k = 1; k <= nb; k++) { dp = 0; for (l = 1; l <= nl; l++) if (lh[l] <= k && k <= ll[l]) dp++; dep[k] = dp; if (dp > mx) mx = dp }
+            for (h = 1; h <= nh; h++) if (dep[hb[h]] >= mx) bad++
+            print nh + 0, bad + 0, mx + 0
+        }' "$WORK/a.opt.ll")
+    set -- $hdr
+    if [ "${1:-0}" -ge 3 ] && [ "${2:-1}" = 0 ] && [ "${3:-0}" -ge 2 ]; then note "blend's inner loops at -O2 read no header, each read ahead" ok
+    else bad "blend's inner loops at -O2 read no header, each read ahead" "${2:-?} of ${1:-?} header reads at the deepest of ${3:-?} loop levels"; fi
 else
     bad "the module optimises" "$(tail -3 "$WORK/opt.log")"
 fi

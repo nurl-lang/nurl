@@ -1172,7 +1172,10 @@ $ `util.nu`
 // entry lines are read, an argument once its three are. A function left
 // holding any of it — a `….ctl` parameter not rebuilt, a `%vcN.` register
 // or a rebuilt parameter's block named in a line read as it stands — is
-// unread (`unsupported`): __ll_vctl_end, __ll_vctl_left.
+// unread (`unsupported`): __ll_vctl_end, __ll_vctl_left. Where a loop
+// is entered `F.ctl` states its blocks again (`llvm.assume` with a
+// `dereferenceable` bundle each, __ll_vctl_assume): that line, exactly,
+// is dropped too.
 
 : s LL_VCTL_ZERO `bitcast ([3 x i64]* @.nurl.peek.zero to i8*)`
 : i LL_VC_READ 3  // an argument's lines: .e .z .s
@@ -1292,9 +1295,31 @@ $ `util.nu`
             } {}
         } {}
     } {}
+    ? ( __ll_vctl_assume st tl ) { ^ F } {}
     ( __ll_vctl_subst st line )
     ? ( __ll_vctl_left st line ) { = . st cur_unread T } {}
     ^ T
+}
+
+// Is `tl` the line `F.ctl` writes where a loop is entered: every rebuilt
+// parameter's block, in order, stated 24 dereferenceable bytes —
+// `call void @llvm.assume(i1 true) [ "dereferenceable"(i8* %x.ctl, i64 24), … ]`?
+// That is what each parameter's `dereferenceable(24)` states, said again
+// where LLVM 21 on can use it (it reads the parameter's at entry alone);
+// the handle form has no block to state it of, so it is dropped. Any other
+// shape is read as it stands, and naming a block, leaves the function
+// unread (__ll_vctl_left).
+@ __ll_vctl_assume LlParse st String tl → b {
+    : i ne ( vec_len [String] . st cur_vc_ent )
+    ? | == ne 0 ! ( string_starts_with tl `call void @llvm.assume(i1 true) [ ` ) { ^ F } {}
+    : ~ s want `call void @llvm.assume(i1 true) [ `
+    : ~ i j 0
+    ~ < j ne {
+        ? != ( vec_at [i] . st cur_vc_es j ) 3 { ^ F } {}
+        = want ( nurl_str_cat4 want ? == j 0 `` `, ` `"dereferenceable"(i8* ` ( nurl_str_cat ( string_data ( vec_at [String] . st cur_vc_ent j ) ) `.ctl, i64 24)` ) )
+        = j + j 1
+    }
+    ^ ( nc_is tl ( nurl_str_cat want ` ]` ) )
 }
 
 // Is `t` a Vec or String handle type: `%String` or a `%Vec__…` that the

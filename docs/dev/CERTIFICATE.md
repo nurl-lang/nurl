@@ -377,7 +377,10 @@ prog.cert/
   its body, which takes the handle's control block, and `F`, which hands it on. Both
   are read in the handle form: `F.ctl`'s parameter `i8* … %x.ctl` as `%T %x` with
   its three entry lines, and `F`'s `%vcN.e/.z/.s` lines and the argument
-  `i8* %vcN.s` as the `%T V` they were made from. `F.ctl` is
+  `i8* %vcN.s` as the `%T V` they were made from. Where a loop of `F.ctl` is
+  entered, it states its blocks 24 dereferenceable bytes (`llvm.assume`, a
+  `dereferenceable` bundle per block, in order), what each parameter's
+  `dereferenceable(24)` states already; that line, exactly, is dropped. `F.ctl` is
   a definition of `F`, checked and called with `F`'s summary, as a `simd` tier is.
   The reading is strict: any other shape of those lines leaves the function
   `unsupported`. Each entry in `coverage.functions[]` records `binary`
