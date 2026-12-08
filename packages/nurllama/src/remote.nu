@@ -675,7 +675,7 @@ $ `weblog.nu`
                 ^ REM_FULL
             } {}
             ( vec_push [String] . x inbox txt )
-            ( __rem_add_files . x sent msg )
+            ( __rem_add_files . x sent msg T )
             // (the newest REM_FILES kept: an agent fetches a file soon after)
             ~ > ( vec_len [i] . x sent ) REM_FILES { ?? ( vec_remove [i] . x sent 0 ) { T _o → {} F → {} } }
             // (answered: the browser shows no question until the agent asks again)
@@ -700,14 +700,24 @@ $ `weblog.nu`
     ( vec_push [i] ids id )
 }
 
-// The upload ids of a say message's files, added to `ids` (each once).
-@ __rem_add_files inout ( Vec i ) ids Json msg → v {
+// `id` moved to the end of `ids` (the newest: kept the longest), once.
+@ __rem_touch_id inout ( Vec i ) ids i id → v {
+    : ~ i j 0
+    ~ < j ( vec_len [i] ids ) {
+        ? == ( vec_at [i] ids j ) id { ?? ( vec_remove [i] ids j ) { T _o → {} F → {} } } { = j + j 1 }
+    }
+    ( vec_push [i] ids id )
+}
+
+// The upload ids of a say message's files, added to `ids` (each once; with
+// `fresh`, a message sent now: its ids become the newest).
+@ __rem_add_files inout ( Vec i ) ids Json msg b fresh → v {
     ?? ( json_obj_get msg `files` ) {
         T fa → {
             : ~ i k 0
             ~ < k ( json_arr_len fa ) {
                 ?? ( json_arr_get fa k ) {
-                    T f → { ?? ( json_obj_get f `id` ) { T v → { ( __rem_add_id ids ( json_as_int v ) ) } F → {} } }
+                    T f → { ?? ( json_obj_get f `id` ) { T v → { ? fresh { ( __rem_touch_id ids ( json_as_int v ) ) } { ( __rem_add_id ids ( json_as_int v ) ) } } F → {} } }
                     F → {}
                 }
                 = k + k 1
@@ -719,21 +729,21 @@ $ `weblog.nu`
 
 // The files a restored session's agent may still fetch: those its saved
 // state lists — kept apart from the inbox, since an agent acknowledges a
-// message before it fetches the message's images — and those its inbox's
-// messages name.
+// message before it fetches the message's images, and in the order they
+// were sent (the newest last); a state saved before that list was kept:
+// those its inbox's messages name.
 @ __rem_state_files Json o ( Vec String ) inbox → ( Vec i ) {
-    : ~ ( Vec i ) ids ( vec_new [i] )
     ?? ( json_obj_get o `files` ) {
         T fa → {
+            : ~ ( Vec i ) ids ( vec_new [i] )
             : ~ i j 0
             ~ < j ( json_arr_len fa ) { ?? ( json_arr_get fa j ) { T v → { ( __rem_add_id ids ( json_as_int v ) ) } F → {} } = j + j 1 }
+            ~ > ( vec_len [i] ids ) REM_FILES { ?? ( vec_remove [i] ids 0 ) { T _o → {} F → {} } }
+            ^ ids
         }
         F → {}
     }
-    // (each id once, in the order first seen: the newest REM_FILES are kept)
-    : ( Vec i ) more ( __rem_inbox_files inbox )
-    : ~ i k 0
-    ~ < k ( vec_len [i] more ) { ( __rem_add_id ids ( vec_at [i] more k ) ) = k + k 1 }
+    : ~ ( Vec i ) ids ( __rem_inbox_files inbox )
     ~ > ( vec_len [i] ids ) REM_FILES { ?? ( vec_remove [i] ids 0 ) { T _o → {} F → {} } }
     ^ ids
 }
@@ -743,7 +753,7 @@ $ `weblog.nu`
     : ~ ( Vec i ) ids ( vec_new [i] )
     : ~ i k 0
     ~ < k ( vec_len [String] inbox ) {
-        ?? ( json_parse ( string_data ( vec_at [String] inbox k ) ) ) { T m → { ( __rem_add_files ids m ) } F _ → {} }
+        ?? ( json_parse ( string_data ( vec_at [String] inbox k ) ) ) { T m → { ( __rem_add_files ids m F ) } F _ → {} }
         = k + k 1
     }
     ^ ids
