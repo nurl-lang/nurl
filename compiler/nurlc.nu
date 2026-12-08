@@ -75251,7 +75251,7 @@ unsafe @ __sx_mut_roots s st s e b named → s {
     // (…nor one that takes over none: a `sink` parameter's value is the
     // callee's to release, agora #494.)
     // (…nor one that gives none a new value: agora #569.)
-    : b anyrepl & != 0 g_bck_epy_any != 0 ( nurl_sym_len g_fn_replaces cal )
+    : b anyrepl != 0 ( nurl_sym_len g_fn_replaces cal )
     // (…nor one that grows an element of none: agora #923.)
     : b anyirealloc & != 0 g_irealloc_any != 0 ( nurl_sym_len g_fn_ireallocs cal )
     : b anymut | | | | | | anyirealloc anyrepl == lk 1 != 0 ( nurl_sym_len g_fn_reallocs cal ) & != 0 ( nurl_sym_len g_fn_safe cal ) != 0 ( nurl_sym_len g_fn_drops cal ) & & == lk 0 == 0 ( nurl_sym_len g_fn_safe cal ) != 0 ( nurl_sym_len g_fn_mutates cal ) != 0 ( nurl_sym_len g_fn_sink cal )
@@ -75273,7 +75273,7 @@ unsafe @ __sx_mut_roots s st s e b named → s {
         // released, every payload of it with it - one read in place out of
         // it and handed beside it is freed memory inside the call; agora
         // #569.)
-        : b pj & anyrepl != 0 ( nurl_str_len ( __repl_of cal js ) )
+        : b pj & anyrepl ( __repl_any cal js )
         : b dj | | sj pj ( bck_callee_drops_elems cal js )
         : b rj | dj ( nurl_sym_has_word g_fn_reallocs cal js )
         // (…or the buffer of an element of it, `( vec_push ( vec_at vv 0 ) …
@@ -80879,7 +80879,7 @@ unsafe @ __bck_rcp_ret s st s sx s wn → v {
     : s cb ( bck_generic_base cal )
     ? | | ( nurl_sym_has_word g_fn_mutates cal aix ) ( nurl_sym_has_word g_fn_mutates cb aix ) ( nurl_sym_has_word g_fn_reallocs cal aix ) { ^ F } {}
     ? | | ( nurl_sym_has_word g_fn_ireallocs cal aix ) ( nurl_sym_has_word g_fn_sink cal aix ) ( bck_callee_drops_elems cal aix ) { ^ F } {}
-    ^ == 0 ( nurl_str_len ( __repl_of cal aix ) )
+    ^ ! ( __repl_any cal aix )
 }
 
 // Every view's "one element alone" fact ends (__bck_vex_keeps).
@@ -81014,7 +81014,7 @@ unsafe @ __bck_rcp_ret s st s sx s wn → v {
         // place — vec_clear, string_clear — leaves it where it is…)
         // (…a closure that runs here giving it a new value, `@assign`, as
         // well: agora #569.)
-        ? | & == kc 32 ( seq ecal `@assign` ) != 0 ( nurl_str_len ( __repl_of ecal eaix ) ) { = out ( __bck_epy_release out rid line ` !epy` ) } {
+        ? | & == kc 32 ( seq ecal `@assign` ) ( __repl_any ecal eaix ) { = out ( __bck_epy_release out rid line ` !epy` ) } {
             // (…but drops what it holds: a borrow taken from the payload, an
             // element of its Vec, ends with what it borrowed — agora #424,
             // #569.)
@@ -81110,7 +81110,7 @@ unsafe @ __bck_rcp_ret s st s sx s wn → v {
                     ? | ( seq cal `@assign` ) ( seq cal `@opaqueclo` ) {
                         = out ( bck_cursor_end_one out xs os line ? ( seq cal `@assign` ) `a closure that runs here gives it a new value` `a closure called here may give it a new value` )
                     } {
-                        ? | != 0 ( nurl_str_len ( __repl_of cal aix ) ) ( bck_callee_drops_elems cal aix ) {
+                        ? | ( __repl_any cal aix ) ( bck_callee_drops_elems cal aix ) {
                             = out ( bck_cursor_end_one out xs os line ( nurl_str_cat3 pw ( bck_fn_show cal ) `', which may give it a new value or drop what it holds` ) )
                         } {}
                     }
@@ -81215,7 +81215,7 @@ unsafe @ __bck_rcp_ret s st s sx s wn → v {
 @ bck_sx_row_sweep s ist s st s rec i kc → s {
     : s cal ( bck_field rec 5 )
     : s aix ( bck_field rec 6 )
-    ? ! | | | ( bck_callee_drops_elems cal aix ) ( nurl_sym_has_word g_fn_reallocs cal aix ) & != 0 g_irealloc_any ( nurl_sym_has_word g_fn_ireallocs cal aix ) != 0 ( nurl_str_len ( __repl_of cal aix ) ) { ^ st } {}
+    ? ! | | | ( bck_callee_drops_elems cal aix ) ( nurl_sym_has_word g_fn_reallocs cal aix ) & != 0 g_irealloc_any ( nurl_sym_has_word g_fn_ireallocs cal aix ) ( __repl_any cal aix ) { ^ st } {}
     : s w1 ( bck_field rec 1 )
     : s roots ( bck_sx_mut_roots st ( nurl_str_slice w1 1 - ( nurl_str_len w1 ) 1 ) T )
     ? | == 0 ( nurl_str_len roots ) ( seq roots `*` ) { ^ st } {}
@@ -81263,7 +81263,7 @@ unsafe @ __bck_rcp_ret s st s sx s wn → v {
     : s cal ( bck_field rec 5 )
     : s aix ( bck_field rec 6 )
     : s via ( nurl_str_cat3 `its payload '` ( bck_name_show ( nurl_sym_get2 g_bck `rv_` xs ) ) `', or a field of it, was passed to '` )
-    ? | ( bck_callee_drops_elems cal aix ) != 0 ( nurl_str_len ( __repl_of cal aix ) ) {
+    ? | ( bck_callee_drops_elems cal aix ) ( __repl_any cal aix ) {
         = g_bck_end_eonly 1
         : s r ( bck_borrow_end st oid line ( nurl_str_cat4 via ( bck_fn_show cal ) `', which may drop or replace what it holds` `` ) 0 )
         = g_bck_end_eonly 0
@@ -89717,6 +89717,32 @@ unsafe @ __replaces_note_io i syms s name s field → v {
     : s w ? == 0 ( nurl_str_len f ) ( nurl_str_cat k `` ) ( nurl_str_cat3 k `.` f )
     ? ( str_contains_word ws w ) { ^ ( nurl_str_cat ws `` ) } {}
     ^ ? == 0 ( nurl_str_len ws ) ( nurl_str_cat w `` ) ( nurl_str_cat3 ws ` ` w )
+}
+
+// Whether `callee` may replace anything of its parameter `j` — the whole
+// or a field: `__repl_of` is not empty. Asked at every argument of a call
+// to a function that replaces something, so it reads the summary in place
+// and builds no string.
+@ __repl_any s callee s j → b {
+    : s ws ( nurl_sym_get g_fn_replaces callee )
+    : i n ( nurl_str_len ws )
+    ? == 0 n { ^ F } {}
+    : ( Slice u ) wv ( slice_of_str ws )
+    : ( Slice u ) jv ( slice_of_str j )
+    : i m ( nurl_str_len j )
+    : ~ i p 0
+    ~ < p n {
+        : ~ i q 0
+        ~ & & < q m < + p q n == ( slice_byte wv + p q ) ( slice_byte jv q ) { = q + q 1 }
+        ? == q m {
+            ? == + p m n { ^ T } {}
+            : i c ( slice_byte wv + p m )
+            ? | == c 32 == c 46 { ^ T } {}
+        } {}
+        ~ & < p n != ( slice_byte wv p ) 32 { = p + p 1 }
+        = p + p 1
+    }
+    ^ F
 }
 
 // What `callee` may replace of its parameter `j`: `*` for the whole, else
