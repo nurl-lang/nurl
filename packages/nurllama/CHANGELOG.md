@@ -22,7 +22,9 @@ All notable changes to the `nurllama` package.
   meanwhile (`starting` in the list), and what came of it is kept only
   when the server is still the one started — one removed or added again
   meanwhile is not changed; a chat starts the servers it wants before it
-  takes the generation lock, so a slow start holds up that reply only.
+  takes the generation lock, so a slow start holds up that reply only —
+  and only when its model may be offered tools (a model whose template
+  takes none, or no model, waits for no server).
   A header's name must be a token and its value hold no line break or
   control character. A credential in one of the forms recognised — an `Authorization`,
   `Proxy-Authorization` or `Cookie` header, a header whose name holds
@@ -42,6 +44,16 @@ All notable changes to the `nurllama` package.
   server with no token that the network reaches (not bound to
   localhost) adds no command server through the page — anyone there
   could run commands as nurllama's user; a URL server is added.
+- An open server (no token) that listens on this machine only answers
+  only a request made to it by such a name — a `Host` of `localhost`,
+  `127.0.0.0/8` written as four numbers or `[::1]`, with a port of digits
+  or none — and refuses every other request (403, whatever its route):
+  a page whose name was made to point at `127.0.0.1` (DNS rebinding)
+  sends its own name as `Host`, and as an `Origin` that then agrees. A
+  server with a token answers any `Host` (the token is what is asked; a
+  TLS proxy in front of the loopback listener forwards the public name),
+  and so does an open one the network reaches. The README says which
+  names a server answers to.
 - A web chat offers the model the servers' tools through its own chat
   template, runs each call it makes and goes on with the result — 16
   rounds at most: the last is offered no tools, and a `note` frame says
@@ -58,12 +70,15 @@ All notable changes to the `nurllama` package.
   `<server>__<tool>`, numbered when that is taken too — made names
   counted. A reply's calls go to the server and tool each name meant
   when the reply began; one removed or replaced since is not called.
-- A call is sent once. A server that ended its HTTP session (HTTP 404 to
-  its session id) is opened again and the call sent again — the server
-  did not take it; a program that had exited before it is started first.
-  A call cut off — the program exited, the connection broke, an answer
-  over 16 MiB — is not sent again: its result says its outcome is not
-  known, and the program is started again for the next call.
+- A call is sent once. A call runs inside a reply, which holds the
+  generation lock, so no server is started inside one: a server that
+  ended its HTTP session (HTTP 404 to its session id — it did not take
+  the call) or a program that had exited before the call is started
+  again on a thread of its own, and the call fails at once, not made,
+  its result telling the model it may call again. A call cut off — the
+  program exited, the connection broke, an answer over 16 MiB — is not
+  sent again: its result says its outcome is not known, and the program
+  is started again the same way for the next call.
 - A remote session's MCP dialog acts on ncode's servers:
   `POST /web/remote/:id/mcp {op, name, server}` reaches the agent's poll
   as `{t: "mcp", …}`, and the servers the agent pushes (`mcp`) reach the
@@ -74,8 +89,10 @@ All notable changes to the `nurllama` package.
   (src/mcp.nu by itself: names, a reply's servers, cut-off calls, ended
   sessions, slow starts, a server removed while it starts), run by
   `tests/webui_test.sh` [5/6] with cross-site requests, an open server on
-  the network and a slow start beside a generation; a tool turn with a
-  model, and a client that leaves after a call.
+  the network, requests under another name (DNS rebinding), a server
+  with a token behind a proxy's name, a slow start beside a generation
+  (with a model: that generation completes) and a chat no model can
+  give; a tool turn with a model, and a client that leaves after a call.
 
 ### Changed
 

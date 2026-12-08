@@ -11,8 +11,11 @@
 #
 #   mcp_echo.py [--more] [--names a,b]  stdio: one JSON-RPC message a line;
 #                               --names adds tools of those names that echo too
-#   mcp_echo.py --http PORT [--more]    Streamable HTTP at /mcp: a session id
-#                               from initialize on, each reply as an event stream
+#   mcp_echo.py --http PORT [--more] [--slow-reinit S]
+#                               Streamable HTTP at /mcp: a session id from
+#                               initialize on, each reply as an event stream;
+#                               every initialize after the first answers S
+#                               seconds late
 #   mcp_echo.py --hang PORT [S] takes connections, answers nothing, closes them S
 #                               (3) seconds later
 import json
@@ -20,6 +23,10 @@ import os
 import socket
 import sys
 import threading
+import time
+
+INITS = [0]
+SLOW_REINIT = [0.0]
 
 TOOLS = [
     {"name": "echo", "description": "Say the text back.",
@@ -103,6 +110,10 @@ def http(port):
                 return
             msg = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
             init = msg.get("method") == "initialize"
+            if init:
+                INITS[0] += 1
+                if INITS[0] > 1 and SLOW_REINIT[0] > 0:
+                    time.sleep(SLOW_REINIT[0])
             sid = "s-%d" % SESSION[0]
             if not init and self.headers.get("Mcp-Session-Id") is None:
                 self.send_response(400)
@@ -148,6 +159,8 @@ def hang(port, secs):
 
 
 if len(sys.argv) > 2 and sys.argv[1] == "--http":
+    if "--slow-reinit" in sys.argv:
+        SLOW_REINIT[0] = float(sys.argv[sys.argv.index("--slow-reinit") + 1])
     http(int(sys.argv[2]))
 elif len(sys.argv) > 2 and sys.argv[1] == "--hang":
     hang(int(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else 3.0)

@@ -8,8 +8,10 @@
 //      replaced since fails, the call not made
 //   4. a program that exits in a call: that call's outcome is unknown and
 //      it is not sent again; the program is started again for the next
-//   5. a server that ended its HTTP session is opened again and the call
-//      sent again; one that broke off in a call is not sent it again
+//   5. a server that ended its HTTP session: the call fails at once, not
+//      made, while it is opened again on a thread of its own (its
+//      initialize answers 2 s late), and then the call is made; one that
+//      broke off in a call is not sent it again
 //   6. a server that takes long to start holds nothing up: the list, the
 //      offer and the other servers' calls go on, and a server added
 //      under its name meanwhile is not changed by what came of it
@@ -134,6 +136,15 @@ $ `src/mcp.nu`
     }
 }
 
+// Wait (10 s at most) until `name` runs again.
+@ wait_running s name → v {
+    : ~ i k 0
+    ~ & < k 500 ! ( is ( status_of name ) `running` ) {
+        ( sleep_ms 20 )
+        = k + k 1
+    }
+}
+
 @ call_says McpOffer o s name s arg → String {
     : McpText r ( mcp_call o name ( text_arg arg ) )
     : String out ( string_from ? . r err `E:` `` )
@@ -186,15 +197,22 @@ $ `src/mcp.nu`
     : String r3 ( call_says o3 `die` `` )
     ( nurl_println ( string_data r3 ) )
     ( check `a program that exits in a call: the outcome is unknown, the call not sent again` & & == 0 ( string_len w5 ) ( has r3 `whether the call was done is not known; it is not sent again` ) == 1 ( lines_in died ) )
+    ( wait_running `d` )
     ( check `… and it is started again for the next call` ( is ( call_says o3 `d__echo` `y` ) `[d] y` ) )
 
     // 5. an HTTP server's session
     : String w6 ( mcp_add root `w` ( ent_url hport `/mcp` T ) )
     : McpOffer o4 ( mcp_offer )
-    : String r4 ( call_says o4 `end` `` )
+    : String r4 ( call_says o4 `w__end` `` )
+    : i t5 ( now_ms )
     : String r5 ( call_says o4 `w__echo` `z` )
+    : i took5 - ( now_ms ) t5
+    : String st5 ( status_of `w` )
     ( nurl_println ( string_data r5 ) )
-    ( check `a server that ended its session is opened again, and the call sent again` & & == 0 ( string_len w6 ) ( is r4 `the session is over` ) ( is r5 `z` ) )
+    ( check `a server that ended its session: the call fails at once, not made, while it is opened again` & & & == 0 ( string_len w6 ) ( is r4 `the session is over` ) ( has r5 `it is starting again: the call was not made; call the tool again` ) & < took5 1000 ( is st5 `starting` ) )
+    ( wait_running `w` )
+    : String r5b ( call_says o4 `w__echo` `z` )
+    ( check `… and once it runs the call is made` ( is r5b `z` ) )
     : String r6 ( call_says o4 `w__die` `` )
     ( nurl_println ( string_data r6 ) )
     ( check `one that broke off in a call is not sent it again` & ( has r6 `whether the call was done is not known` ) == 2 ( lines_in died ) )

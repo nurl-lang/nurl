@@ -195,6 +195,21 @@ route — `/api/*`, `/v1/*` and `/web/*` — only with
 `Authorization: Bearer <token>`; an OpenAI client sends its `api_key`
 exactly that way.
 
+**Which names a server answers to.** An open server (no token) that
+listens on this machine only (`127.0.0.1`, `localhost`, `::1`) answers
+only a request made to it by such a name: its `Host` must be
+`localhost`, an address of `127.0.0.0/8` or `[::1]`, with a port or
+none; every other request is refused (403), whatever its route. A page
+whose own name was made to point at `127.0.0.1` (DNS rebinding) is, to
+the browser, its own site, so its `Origin` and `Host` agree; its `Host`
+alone gives it away, and with no token nothing else is asked. A server
+with a token answers any `Host` — the token is what is asked — so a TLS
+reverse proxy in front of it can forward to the loopback listener with
+the public name as `Host`. An open server the network reaches answers
+any `Host` too, and adds no command MCP server (see below). To put an
+open loopback server behind a proxy, have the proxy send
+`Host: localhost`, or give the server a token.
+
 ## Serving a finetuned model
 
 `--weights FILE` runs a model with its tensors taken from a safetensors
@@ -760,11 +775,21 @@ them:
 
 **A command runs on the server's machine, as the user nurllama runs
 as: anyone who may use the web UI — whoever has its token — can start
-one.** Do not offer the page to people you would not give a shell.
+one.** Do not offer the page to people you would not give a shell. An
+open server (no token) that the network reaches adds no command server
+at all, and one on this machine answers only requests made to it as
+`localhost`, `127.x.x.x` or `[::1]` (see *Which names a server answers
+to* above); a request under `/web/` that changes something must come
+from the page itself (its `Origin`, `Sec-Fetch-Site`, and a JSON body).
 
 A server starts when it is added (the dialog shows whether it did, and
-why not), or after a restart the first time a chat wants it, and then
-keeps running; one that exited is started again. Every web chat offers
+why not), or after a restart the first time a chat wants it — before the
+reply takes the model, and only when the model may be offered tools —
+and then keeps running. A server is never started inside a reply: one
+that had exited before a call, or ended its HTTP session, is started
+again on its own, and that call fails at once, not made (the model is
+told it may call again); a call cut off in the middle is reported as of
+unknown outcome and never sent again. Every web chat offers
 the model their tools (a tool another server's tool already names goes
 as `server__tool`) through the model's own chat template; a model whose
 template takes no tools is not offered them, and the reply says so. The

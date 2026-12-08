@@ -15,9 +15,8 @@
 // or the HTTP handshake, and its tools/list) runs with no lock held: the
 // list is only taken to mark it starting and to keep what came of it —
 // and only when the server is still the one that was started (`gen`: a
-// server added again under its name is another). One that exited is
-// started again before a call is sent to it; one that would not start is
-// tried again a minute later at the soonest.
+// server added again under its name is another). One that would not start
+// is tried again a minute later at the soonest.
 //
 // A tool goes to the model under its own name; a name already taken (by
 // another server's tool, or by a name made here) goes as
@@ -26,11 +25,14 @@
 // that name meant then, or fail when that server was removed or replaced
 // meanwhile — never to another that has the name now.
 //
-// A call is sent once. A server that ended its HTTP session (it did not
-// take the call) is opened again and sent the call again; one that exited
-// or broke off in the middle of a call may have done it, so that call is
-// reported as of unknown outcome and the server started again for the
-// next one.
+// A call is sent once. A call runs inside a reply, under the generation
+// lock (api.nu), so a server is never started again inside one: one that
+// had exited before the call, or that ended its HTTP session (it did not
+// take the call), is started again on a thread of its own and the call
+// fails at once, not made — the model is told it may call again; one that
+// exited or broke off in the middle of a call may have done it, so that
+// call is reported as of unknown outcome (never sent again) and the
+// server started again the same way for the next one.
 //
 //   ( mcp_load root )             the config's servers (none started yet)
 //   ( mcp_any )                 → b       any configured
@@ -196,7 +198,10 @@ $ `weblog.nu`
 
 @ __mcp_run McpJob j → v { ( __mcp_commit j ( __mcp_open j ) ) }
 
-// The server `name` (its `gen`) started again now: T when it runs after.
+// Start the server `name` (its `gen`) again on a thread of its own, and
+// return at once: T when that start was begun (F: it was removed or
+// replaced, or is being started already). Its state is "starting" until
+// it has run (__mcp_commit keeps what came of it).
 @ __mcp_restart s name i gen → b {
     : ~ ( Vec McpSrv ) v ( locked_take [( Vec McpSrv )] g_mcp )
     : i at ( __mcp_find v name )
@@ -207,12 +212,16 @@ $ `weblog.nu`
     }
     : McpJob j ( __mcp_job v at )
     ( locked_restore [( Vec McpSrv )] g_mcp v )
-    ( __mcp_run j )
-    : ( Vec McpSrv ) v2 ( locked_take [( Vec McpSrv )] g_mcp )
-    : i a2 ( __mcp_find v2 name )
-    : b up ? >= a2 0 & == . ( vec_at [McpSrv] v2 a2 ) gen gen == . ( vec_at [McpSrv] v2 a2 ) state MCP_UP F
-    ( locked_restore [( Vec McpSrv )] g_mcp v2 )
-    ^ up
+    : McpJob j2 @ McpJob { ( string_clone . j name ) ( json_clone . j ent ) . j gen }
+    ?? ( thread_spawn_owned \ → v { ( __mcp_run j2 ) } ) {
+        T t → { ( thread_detach t ) }
+        F _ → {
+            // (no thread: what came of it is that it was not started)
+            ( __mcp_commit j @ McpStarted { F ( string_from `could not start a thread to start it on` ) ( locked_new [McpConn] ( mcp_conn_none ) ) ( vec_new [Json] ) } )
+            ^ F
+        }
+    }
+    ^ T
 }
 
 // ── the list ────────────────────────────────────────────────────────
@@ -568,40 +577,31 @@ $ `weblog.nu`
     } {}
     : McpTool nt ( vec_at [McpTool] . o names at )
     : s server ( string_data . nt server )
-    // twice at most: again after a start that the call needs and that
-    // sent it nothing (a program that had exited, a session the server
-    // ended)
-    : ~ i tries 0
-    ~ < tries 2 {
-        : McpPick p ( __mcp_pick server . nt gen )
-        ? > ( string_len . p why ) 0 { ^ ( __mcp_fail server ( string_data . p why ) ) } {}
-        : ~ b sent F
-        : ~ b alive T
-        ?? ( __mcp_call_on p ( string_data . nt tool ) args sent alive ) {
-            T res → {
-                : McpText t ( mcp_result_text res )
-                ^ @ McpText { ( __mcp_clip . t text ) . t err }
-            }
-            F e → {
-                : b again & == tries 0 | ! sent ( mcp_conn_err_expired e )
-                ? again {
-                    ? ( __mcp_restart server . nt gen ) {} {
-                        : String m ( string_clone . e msg )
-                        ( string_push_str m `, and it does not start again: the call was not made` )
-                        ^ ( __mcp_fail server ( string_data m ) )
-                    }
-                } {
-                    : String m ( string_clone . e msg )
-                    ? ( mcp_conn_err_unknown e ) {
-                        ( string_push_str m ` — whether the call was done is not known; it is not sent again` )
-                        // (a program that exited is started again for the next call)
-                        ? alive {} { : b _r ( __mcp_restart server . nt gen ) }
-                    } {}
-                    ^ ( __mcp_fail server ( string_data m ) )
-                }
-            }
+    : McpPick p ( __mcp_pick server . nt gen )
+    ? > ( string_len . p why ) 0 { ^ ( __mcp_fail server ( string_data . p why ) ) } {}
+    : ~ b sent F
+    : ~ b alive T
+    ?? ( __mcp_call_on p ( string_data . nt tool ) args sent alive ) {
+        T res → {
+            : McpText t ( mcp_result_text res )
+            ^ @ McpText { ( __mcp_clip . t text ) . t err }
         }
-        = tries + tries 1
+        F e → {
+            : String m ( string_clone . e msg )
+            // nothing was sent (a program that had exited, a session the
+            // server ended): it starts again on its own thread — the lock
+            // this reply holds is not held through its start — and the
+            // model may call again
+            ? | ! sent ( mcp_conn_err_expired e ) {
+                ( string_push_str m ? ( __mcp_restart server . nt gen ) ` — it is starting again: the call was not made; call the tool again` `: the call was not made` )
+                ^ ( __mcp_fail server ( string_data m ) )
+            } {}
+            ? ( mcp_conn_err_unknown e ) {
+                ( string_push_str m ` — whether the call was done is not known; it is not sent again` )
+                // (a program that exited is started again for the next call)
+                ? alive {} { : b _r ( __mcp_restart server . nt gen ) }
+            } {}
+            ^ ( __mcp_fail server ( string_data m ) )
+        }
     }
-    ^ ( __mcp_fail server `it ended its session again` )
 }

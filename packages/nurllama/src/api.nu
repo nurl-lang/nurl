@@ -133,10 +133,11 @@ $ `deps/hub/src/hub.nu`
     String token
     String model
     String weights  // serve --weights (empty = none)
+    b tools  // the loaded model (`name`) takes tools: set with its name
 }
 
 @ __api_cfg0 → ( Locked ApiCfg ) {
-    ^ ( locked_new [ApiCfg] @ ApiCfg { ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( string_new ) } )
+    ^ ( locked_new [ApiCfg] @ ApiCfg { ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( string_new ) F } )
 }
 
 : ( Locked ApiCfg ) g_api_cfg ( __api_cfg0 )
@@ -250,7 +251,40 @@ $ `deps/hub/src/hub.nu`
 
 @ __api_set_model s m → v { ( __api_cfg_set 3 m ) }
 
-@ __api_set_name s name → v { ( __api_cfg_set 0 name ) }
+// The model loaded now (`name`, "" none) and whether its template takes
+// tools, set together.
+@ __api_set_loaded s name b takes → v {
+    : ~ ApiCfg c ( locked_take [ApiCfg] g_api_cfg )
+    = . c name ( string_from name )
+    = . c tools takes
+    ( locked_restore [ApiCfg] g_api_cfg c )
+}
+
+// Whether a chat with `model` may be offered tools, asked before the
+// generation lock (__web_chat_stream: the MCP servers are started only
+// for one that may): the loaded model's own answer when it is that one,
+// else its metadata's (chat_takes_tools, as a load decides it); no
+// model, F; one whose metadata cannot be read, T — its load will say.
+@ __api_model_takes_tools s model → b {
+    ? == 0 ( nurl_str_len model ) { ^ F } {}
+    : ~ ApiCfg c ( locked_take [ApiCfg] g_api_cfg )
+    : b loaded != 0 ( nurl_str_eq ( string_data . c name ) model )
+    : b tools . c tools
+    ( locked_restore [ApiCfg] g_api_cfg c )
+    ? loaded { ^ tools } {}
+    : ~ ? String rp ( nl_resolve ( __api_cfg_root ) model )
+    ? ( opt_is_some [String] rp ) {} { = rp ( __api_hub_cached model ) }
+    ?? rp {
+        T path → {
+            ?? ( model_meta ( string_data path ) ) {
+                T gg → { ^ & != ( chat_style_of gg ) CHAT_PLAIN ( chat_takes_tools gg ) }
+                F _e → {}
+            }
+        }
+        F → {}
+    }
+    ^ T
+}
 
 @ api_set_root String root → v { ( __api_cfg_set 1 ( string_data root ) ) }
 
@@ -260,7 +294,7 @@ $ `deps/hub/src/hub.nu`
     // (an image's rows are the projector's: another model's differ)
     ( locked_set [( Vec VisMemo )] g_api_vismemo ( vec_new [VisMemo] ) )
     ( locked_set [? Llm] g_api_llm @ ?Llm { F } )
-    ( __api_cfg_set 0 `` )
+    ( __api_set_loaded `` F )
 }
 
 // serve --weights: when set, every model this server opens takes its
@@ -406,7 +440,7 @@ $ `deps/hub/src/hub.nu`
                     = g_api_style style
                     = g_api_tfmt tfmt
                     = g_api_tools takes
-                    ( __api_set_name name )
+                    ( __api_set_loaded name takes )
                     ^ ( string_new )
                 }
                 F e → {
@@ -2597,6 +2631,78 @@ $ `deps/hub/src/hub.nu`
     ^ ( string_new )
 }
 
+// Whether a request's Host (`h`, with its port) names this machine:
+// `localhost`, an address of 127.0.0.0/8 written as four numbers, or
+// `[::1]` — each with a port of digits, or none.
+@ __api_host_hdr_loopback String h → b {
+    : String t ( string_to_lower ( string_trim h ) )
+    : i n ( string_len t )
+    // (where the name ends: after `]` for a bracketed one, else at `:`)
+    : ~ i end n
+    ? & > n 0 == ( string_get t 0 ) 91 {
+        ?? ( string_index_of t `]` ) {
+            T k → { = end + k 1 }
+            F → { ^ F }
+        }
+    } {
+        ?? ( string_index_of t `:` ) {
+            T k → { = end k }
+            F → {}
+        }
+    }
+    ? < end n {
+        ? & == ( string_get t end ) 58 > n + end 1 {} { ^ F }
+        : ~ i k + end 1
+        ~ < k n {
+            : i c ( string_get t k )
+            ? & >= c 48 <= c 57 {} { ^ F }
+            = k + k 1
+        }
+    } {}
+    : String name ( string_substr t 0 end )
+    ? | != 0 ( nurl_str_eq ( string_data name ) `localhost` ) != 0 ( nurl_str_eq ( string_data name ) `[::1]` ) { ^ T } {}
+    // 127.a.b.c: four numbers of 0 to 255, the first 127
+    : ( Vec String ) parts ( string_split name `.` )
+    ? == ( vec_len [String] parts ) 4 {} { ^ F }
+    : ~ i p 0
+    ~ < p 4 {
+        : String part ( vec_at [String] parts p )
+        : i pl ( string_len part )
+        ? & > pl 0 <= pl 3 {} { ^ F }
+        : ~ i v 0
+        : ~ i q 0
+        ~ < q pl {
+            : i c ( string_get part q )
+            ? & >= c 48 <= c 57 {} { ^ F }
+            = v + * v 10 - c 48
+            = q + q 1
+        }
+        ? | > v 255 & == p 0 != v 127 { ^ F } {}
+        = p + p 1
+    }
+    ^ T
+}
+
+// Why a request is refused for the Host it names ("": it is not). A
+// server with no token that listens on this machine only answers a
+// request made to this machine by name — localhost, 127.x.x.x, [::1] —
+// and no other: a page whose name was made to point at 127.0.0.1 (DNS
+// rebinding) is its own site to the browser, its Origin and its Host
+// agree, and with no token nothing else is asked; only that Host gives
+// it away. A server with a token answers any Host (the token is what is
+// asked — and a TLS proxy in front of it forwards the public name), and
+// one the network reaches with no token answers any too (it adds no
+// command server). A request with no Host (no browser sends one) is
+// not refused for it.
+@ __api_host_refusal HttpRequest req → String {
+    ? & == g_api_auth 0 g_api_loopback {} { ^ ( string_new ) }
+    ?? ( header_get . req headers `Host` ) {
+        T h → { ? ( __api_host_hdr_loopback h ) { ^ ( string_new ) } {} }
+        F → { ^ ( string_new ) }
+    }
+    ^ ( string_from `refused: this server answers only requests made to this machine by name (localhost, 127.0.0.1, [::1])` )
+}
+
 // Whether `host` (what the server listens on) is this machine only.
 @ __api_host_loopback s host → b {
     ? | | != 0 ( nurl_str_eq host `localhost` ) != 0 ( nurl_str_eq host `::1` ) != 0 ( nurl_str_eq host `[::1]` ) { ^ T } {}
@@ -2661,8 +2767,18 @@ $ `deps/hub/src/hub.nu`
 // ── the stream hook: every generating route ─────────────────────────
 
 @ __api_stream_hook TcpConn c HttpRequest req → b {
-    // (every request comes here first: one that changes something, from
-    // another site's page, goes no further)
+    // (every request comes here first: one made to this server under
+    // another name, when it has no token, goes no further)
+    : String hr ( __api_host_refusal req )
+    ? > ( string_len hr ) 0 {
+        : String hm ( string_clone hr )
+        ( string_push_str hm ` (Host ` )
+        ( string_push_str hm ( string_data ( mcp_escape ( string_data ?? ( header_get . req headers `Host` ) { T h → h F → ( string_new ) } ) ) ) )
+        ( string_push_str hm `)` )
+        ( weblog ( string_data hm ) )
+        ^ ( __api_error_chunked c API_WEB 403 ( string_data hr ) `` )
+    } {}
+    // (… and one that changes something, from another site's page)
     : String refused ( __web_refusal req )
     ? > ( string_len refused ) 0 {
         : String lm ( string_clone refused )
@@ -3487,8 +3603,10 @@ $ `deps/hub/src/hub.nu`
             : i npredict ( __api_num_i j `max_tokens` 8192 )
             // the MCP servers that are due, started before the generation
             // lock is taken: a slow one holds up this reply, not every
-            // other generation and model load
-            ? ( mcp_any ) { ( mcp_ensure ) } {}
+            // other generation and model load — and only for a model that
+            // may be offered their tools (one whose template takes none
+            // waits for no server)
+            ? & ( mcp_any ) ( __api_model_takes_tools ( string_data ( __api_cfg_model ) ) ) { ( mcp_ensure ) } {}
             // (a failed generation as the API routes': __api_stream_hook)
             : ~ b r T
             : ApiGenEnd ge ( __api_gen_locked \ → v { = r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) atts think ( string_data effort ) ( string_data want ) npredict ) } )

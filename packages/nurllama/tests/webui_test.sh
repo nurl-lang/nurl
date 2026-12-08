@@ -52,14 +52,20 @@
 #       changes something from another site's page (a foreign Origin,
 #       Sec-Fetch-Site: cross-site, a body not sent as application/json)
 #       is refused on every /web route; the page's own goes through. An
-#       open server the network reaches adds no command server. A slow
-#       server's start holds up no other generation. tests/mcp_test.nu:
+#       open server the network reaches adds no command server, and
+#       answers any Host; an open one on this machine refuses every
+#       request made to it under another name (DNS rebinding) and answers
+#       localhost, 127.x.x.x and [::1]; one with a token answers any Host
+#       with the token. A slow server's start holds up no other
+#       generation (with a model: that generation completes, 200), and a
+#       reply no model can give starts none. tests/mcp_test.nu:
 #       a config that is not JSON is not written over; every tool gets a
 #       name of its own; a reply's names call the servers they meant (one
 #       removed or replaced since is not called); a call cut off by an
 #       exit or a broken connection is of unknown outcome, not sent again,
-#       and the program is started again; an ended HTTP session is opened
-#       again and the call sent again; a slow start holds nothing up and
+#       and the program is started again; an ended HTTP session: the call
+#       fails at once, not made, the server opened again on a thread of
+#       its own, and then the call is made; a slow start holds nothing up and
 #       does not change a server added meanwhile, nor brings back one
 #       removed meanwhile. A remote session's MCP
 #       dialog reaches the agent's poll, and the servers the agent pushes
@@ -467,11 +473,42 @@ S5=$!
 for _ in $(seq 1 100); do curl -s -m 1 -o /dev/null "http://127.0.0.1:$P5/api/tags" && break; sleep 0.2; done
 c5=$(curl -s -o "$WORK/s5.json" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "{\"name\":\"cmd\",\"server\":{\"command\":\"python3\",\"args\":[\"$ECHO\"]}}" "http://127.0.0.1:$P5/web/mcp")
 u5=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"name":"web","server":{"url":"http://127.0.0.1:9/mcp"}}' "http://127.0.0.1:$P5/web/mcp")
+h5=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: nurllama.example' "http://127.0.0.1:$P5/api/tags")
 kill "$S5"; wait "$S5" 2>/dev/null
 [ "$c5" = 403 ] && grep -q 'no token' "$WORK/s5.json" && [ "$u5" = 200 ] \
     && ok "an open server the network reaches adds a URL server, not a command" || bad "open network: $c5 $u5 $(cat "$WORK/s5.json")"
+[ "$h5" = 200 ] && ok "… and answers whatever name it is reached by" || bad "open network Host: $h5"
+# DNS rebinding: a page whose name points at 127.0.0.1 sends its own name
+# as Host (and as Origin, which then agrees). An open server on this
+# machine answers a request made to it by name only — every request, not
+# only those that change something.
+hc() { curl -s -o "$WORK/hc.out" -w '%{http_code}' -b "$WORK/j1" -H "Host: $1" "${@:2}"; }
+n0=$(nsrv)
+[ "$(hc evil.example "$base/")" = 403 ] && grep -q 'by name' "$WORK/hc.out" \
+    && [ "$(hc "evil.example:$PORT" "$base/web/mcp")" = 403 ] \
+    && [ "$(hc "evil.example:$PORT" -X POST -H "Origin: http://evil.example:$PORT" -H 'Content-Type: application/json' -d "{\"name\":\"cmd\",\"server\":{\"command\":\"python3\",\"args\":[\"$ECHO\"]}}" "$base/web/mcp")" = 403 ] \
+    && [ "$(hc 127.evil.example "$base/api/tags")" = 403 ] && [ "$(hc 127.0.0.1.evil.example "$base/api/tags")" = 403 ] \
+    && [ "$(hc "localhost.evil.example:$PORT" "$base/api/tags")" = 403 ] && [ "$(hc "127.0.0.1:x" "$base/api/tags")" = 403 ] \
+    && [ "$(nsrv)" = "$n0" ] \
+    && ok "an open server on this machine refuses a request made to it under another name (DNS rebinding): no command server is added" || bad "rebinding: $(cat "$WORK/hc.out")"
+[ "$(hc "127.0.0.1:$PORT" "$base/api/tags")" = 200 ] && [ "$(hc "localhost:$PORT" "$base/api/tags")" = 200 ] \
+    && [ "$(hc "LocalHost:$PORT" "$base/api/tags")" = 200 ] && [ "$(hc "[::1]:$PORT" "$base/api/tags")" = 200 ] \
+    && [ "$(hc localhost "$base/api/tags")" = 200 ] && [ "$(hc 127.1.2.3 "$base/api/tags")" = 200 ] \
+    && ok "… and answers one made to localhost, 127.x.x.x or [::1], with a port or none" || bad "a loopback Host refused: $(cat "$WORK/hc.out")"
+# … but one with a token answers any Host (a TLS proxy in front of it
+# forwards the public name): the token is what is asked
+P6=$((PORT + 306)); mkdir -p "$WORK/home6"
+printf '{"host":"127.0.0.1","port":%s,"auth":"token","token":"tk6"}\n' "$P6" > "$WORK/home6/config.json"
+NURLLAMA_HOME="$WORK/home6" "$WORK/nurllama" start -y >> "$WORK/srv6.log" 2>&1 &
+S6=$!
+for _ in $(seq 1 100); do curl -s -m 1 -o /dev/null "http://127.0.0.1:$P6/" && break; sleep 0.2; done
+t6=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: chat.example.org' -H 'Authorization: Bearer tk6' "http://127.0.0.1:$P6/api/tags")
+n6=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: chat.example.org' "http://127.0.0.1:$P6/api/tags")
+kill "$S6"; wait "$S6" 2>/dev/null
+[ "$t6" = 200 ] && [ "$n6" = 401 ] && ok "a server with a token answers the name a proxy forwards, with the token, and asks for it without" || bad "token server Host: $t6 $n6 $(tail -3 "$WORK/srv6.log")"
 # a server that is slow to start holds up the reply that wants it, not
-# every other generation (it starts before the generation lock)
+# every other generation (it starts before the generation lock); a reply
+# no model can give waits for no server
 HP4=$((PORT + 304))
 (exec python3 "$ECHO" --hang "$HP4" 10) & HP4PID=$!
 trap 'kill $CDNPID $MCPPID $HP4PID 2>/dev/null; cleanup' EXIT
@@ -479,22 +516,34 @@ for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$HP4") 2>/dev/null && brea
 madd "{\"name\":\"slow\",\"server\":{\"url\":\"http://127.0.0.1:$HP4/mcp\"}}" >/dev/null
 kill "$SRVPID"; wait "$SRVPID" 2>/dev/null
 start_srv
-curl -s -N -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d '{"conversation_id":null,"content":"hi","max_tokens":1}' "$base/web/chat/stream" > "$WORK/s7.ndjson" &
-CP7=$!
-st=""; for _ in $(seq 1 40); do st=$(curl -s -b "$WORK/j1" "$base/web/mcp" | jget '[s["status"] for s in d["servers"] if s["name"] == "slow"][0]'); [ "$st" = starting ] && break; sleep 0.05; done
-# (the start takes 10 s: a generation that waited for it would end after it)
-gc=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"messages":[{"role":"user","content":"x"}],"max_tokens":1}' "$base/v1/chat/completions")
-st2=$(curl -s -b "$WORK/j1" "$base/web/mcp" | jget '[s["status"] for s in d["servers"] if s["name"] == "slow"][0]')
-wait "$CP7"
-[ "$st" = starting ] && [ "$gc" != 000 ] && [ "$st2" = starting ] \
-    && ok "a slow MCP start holds up no other generation (it ended while the server was still starting)" || bad "contention: status $st, generation $gc, then $st2"
+slow_st() { curl -s -b "$WORK/j1" "$base/web/mcp" | jget '[s["status"] for s in d["servers"] if s["name"] == "slow"][0]'; }
+if [ -n "$MODEL" ]; then
+    curl -s -N -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d '{"conversation_id":null,"content":"hi","max_tokens":1}' "$base/web/chat/stream" > "$WORK/s7.ndjson" &
+    CP7=$!
+    st=""; for _ in $(seq 1 40); do st=$(slow_st); [ "$st" = starting ] && break; sleep 0.05; done
+    # (the start takes 10 s: a generation that waited for it would end after it)
+    gc=$(curl -s -o "$WORK/gc.json" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"messages":[{"role":"user","content":"x"}],"max_tokens":1}' "$base/v1/chat/completions")
+    st2=$(slow_st)
+    wait "$CP7"
+    gdone=$(jget 'd["choices"][0]["finish_reason"] in ("stop", "length") and "content" in d["choices"][0]["message"]' < "$WORK/gc.json")
+    [ "$st" = starting ] && [ "$gc" = 200 ] && [ "$gdone" = True ] && [ "$st2" = starting ] \
+        && ok "a slow MCP start holds up no other generation (it ended, complete, while the server was still starting)" || bad "contention: status $st, generation $gc ($(head -c 300 "$WORK/gc.json")), then $st2"
+else
+    # (no model is selected: the reply is refused at once, and no server is
+    # started for it)
+    t7=$(date +%s%N)
+    c7=$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d '{"conversation_id":null,"content":"hi","max_tokens":1}' "$base/web/chat/stream")
+    t8=$(date +%s%N)
+    [ "$c7" = 400 ] && [ $(( (t8 - t7) / 1000000 )) -lt 2000 ] && [ "$(slow_st)" = "not started" ] \
+        && ok "a reply no model can give starts no MCP server and waits for none" || bad "no model: $c7 after $(( (t8 - t7) / 1000000 )) ms, slow $(slow_st)"
+fi
 [ "$(mdel slow)" = 200 ] || bad "remove slow"
 kill "$HP4PID" 2>/dev/null
 # src/mcp.nu by itself: names, a reply's servers, calls of unknown outcome,
 # sessions, slow starts (tests/mcp_test.nu)
 if $NURL tests/mcp_test.nu "$WORK/mcp_test" >/dev/null 2>"$WORK/mcp_build.err"; then
     MP2=$((PORT + 302)); MP3=$((PORT + 303)); mkdir -p "$WORK/mt"
-    (DIED="$WORK/mt/died" exec python3 "$ECHO" --http "$MP2" --more) & MP2PID=$!
+    (DIED="$WORK/mt/died" exec python3 "$ECHO" --http "$MP2" --more --slow-reinit 2) & MP2PID=$!
     (exec python3 "$ECHO" --hang "$MP3") & MP3PID=$!
     trap 'kill $CDNPID $MCPPID $MP2PID $MP3PID 2>/dev/null; cleanup' EXIT
     for _ in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:$MP2/" && break; sleep 0.1; done
