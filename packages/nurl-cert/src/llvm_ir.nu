@@ -1317,7 +1317,8 @@ $ `util.nu`
 // made in the wrapper) or a call from another function leaves the caller
 // unread: the walk would take the block for an untracked pointer.
 @ __ll_vctl_call_bad LlParse st String line → b {
-    ? & ! ( string_contains line `.ctl(` ) ! ( string_contains line `.ctl"(` ) { ^ F } {}
+    // (one scan of the line: `.ctl(` and the quoted `.ctl"(` both hold it)
+    ? ! ( string_contains line `.ctl` ) { ^ F } {}
     : LlCall c ( ll_parse_call ( string_data line ) )
     ? ! . c has_callee { ^ F } {}
     // `@"F.ctl"` names what `@F.ctl` does
@@ -1596,7 +1597,9 @@ $ `util.nu`
             = . st cur_vc_to ( vec_new [String] )
             = . st cur_vc_st ( vec_new [i] )
             = . st cur_vc_ent ( vec_new [String] )
-            = . st cur_praw ( __ll_define_raw_params rs )
+            // (kept only for a wrapper, which nurlc writes `alwaysinline`: no
+            // other function may call a `.ctl` body, __ll_vctl_call_bad)
+            = . st cur_praw ? ( string_contains raw ` alwaysinline` ) ( __ll_define_raw_params rs ) ( vec_new [String] )
             = . st cur_vc_es ( vec_new [i] )
             ( vec_push [LlBlock] . st cur_blocks @ LlBlock { ( string_from `entry` ) ( vec_new [String] ) } )
         } {}
