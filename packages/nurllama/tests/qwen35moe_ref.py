@@ -28,6 +28,8 @@
 #                                                   stores them)
 #   qwen35moe_ref.py greedy <hfdir> "<id id …>" <n> n greedy ids (full
 #                                                   recompute per step)
+#   qwen35moe_ref.py mtplogits <hfdir> "<t0 … tN>"  the MTP block's logits at
+#                                                   its last row (mtp_logits)
 import json
 import os
 import shutil
@@ -101,8 +103,10 @@ def make(outdir, tokdir):
 def add_mtp(outdir):
     """Give the checkpoint an MTP block under mtp.* (transformers' model
     ignores it on load; llama.cpp's converter writes it as blk.<n_layer>
-    with its nextn tensors): a copy of the last full-attention layer —
-    attention and MoE — random eh_proj and norms. Its drafts are random: a
+    with its nextn tensors): the last full-attention layer's shapes —
+    attention and MoE — each tensor that layer's scaled by a random factor
+    per element (so a block that read the trunk's layer in place of its own
+    is caught), random eh_proj and norms. Its drafts are random: a
     verification rejects them, and the decoder rolls every drafted position
     back."""
     from safetensors.torch import load_file, save_file
@@ -118,7 +122,7 @@ def add_mtp(outdir):
     mtp = {}
     for k, v in sd.items():
         if k.startswith("model.layers.%d." % last):
-            mtp["mtp.layers.0." + k.split(".", 3)[3]] = v.clone()
+            mtp["mtp.layers.0." + k.split(".", 3)[3]] = v * (0.5 + torch.rand(v.shape, generator=g))
     mtp["mtp.fc.weight"] = torch.randn(d, 2 * d, generator=g) / (2 * d) ** 0.5
     mtp["mtp.pre_fc_norm_embedding.weight"] = -0.4 + 0.8 * torch.rand(d, generator=g)
     mtp["mtp.pre_fc_norm_hidden.weight"] = -0.4 + 0.8 * torch.rand(d, generator=g)
@@ -173,6 +177,50 @@ def final_logits(m, ids):
     return out.logits[0, -1]
 
 
+def mtp_logits(m, hfdir, ids):
+    """The MTP block's logits after ids t0 … tN, as vLLM's Qwen3-Next MTP
+    and llama.cpp run it: the model's final (normed) hidden h_i over
+    t0 … t(N-1); row i takes [pre_fc_norm_embedding(embed(t(i+1))) |
+    pre_fc_norm_hidden(h_i)] through mtp.fc, then the MTP layer (full
+    attention, causal over the rows, row i at position i; its MoE), then
+    mtp.norm and the shared lm_head: the last row's logits."""
+    from safetensors.torch import load_file
+    from transformers.masking_utils import create_causal_mask
+    from transformers.models.qwen3_5_moe.modeling_qwen3_5_moe import Qwen3_5MoeDecoderLayer, Qwen3_5MoeRMSNorm
+    cfg = m.config
+    sd = load_file(os.path.join(hfdir, "model-mtp.safetensors"))
+    d = cfg.hidden_size
+    full = max(i for i, t in enumerate(cfg.layer_types) if t == "full_attention")
+    layer = Qwen3_5MoeDecoderLayer(cfg, full).to(torch.float32).eval()
+    pre = "mtp.layers.0."
+    ls = {k[len(pre):]: v for k, v in sd.items() if k.startswith(pre)}
+    # (the checkpoint keeps an expert's projections apart; the layer holds
+    # them stacked, [gate | up] in one)
+    ne = cfg.num_experts
+    ls["mlp.experts.gate_up_proj"] = torch.stack([torch.cat([ls.pop("mlp.experts.%d.gate_proj.weight" % e),
+                                                             ls.pop("mlp.experts.%d.up_proj.weight" % e)]) for e in range(ne)])
+    ls["mlp.experts.down_proj"] = torch.stack([ls.pop("mlp.experts.%d.down_proj.weight" % e) for e in range(ne)])
+    layer.load_state_dict(ls, strict=True)
+    norms = {}
+    for n in ("pre_fc_norm_embedding", "pre_fc_norm_hidden", "norm"):
+        nm = Qwen3_5MoeRMSNorm(d, eps=cfg.rms_norm_eps)
+        nm.load_state_dict({"weight": sd["mtp.%s.weight" % n]})
+        norms[n] = nm
+    fc = torch.nn.Linear(2 * d, d, bias=False)
+    fc.load_state_dict({"weight": sd["mtp.fc.weight"]})
+    with torch.no_grad():
+        h = m.model(torch.tensor([ids[:-1]]), use_cache=False).last_hidden_state
+        e = m.model.embed_tokens(torch.tensor([ids[1:]]))
+        x = fc(torch.cat([norms["pre_fc_norm_embedding"](e), norms["pre_fc_norm_hidden"](h)], dim=-1))
+        pos = torch.arange(x.shape[1]).view(1, -1)
+        pe = m.model.rotary_emb(x, pos[None].expand(3, 1, -1))
+        mask = create_causal_mask(config=cfg, inputs_embeds=x, attention_mask=None, past_key_values=None, position_ids=pos)
+        y = layer(x, position_embeddings=pe, attention_mask=mask, position_ids=pos)
+        if isinstance(y, tuple):
+            y = y[0]
+        return m.lm_head(norms["norm"](y))[0, -1]
+
+
 def main():
     cmd = sys.argv[1]
     if cmd == "make":
@@ -185,6 +233,10 @@ def main():
     if cmd == "logits":
         m = load(sys.argv[2], sys.argv[4] if len(sys.argv) > 4 else None)
         for v in final_logits(m, ids).tolist():
+            print("%.6f" % v)
+    elif cmd == "mtplogits":
+        m = load(sys.argv[2])
+        for v in mtp_logits(m, sys.argv[2], ids).tolist():
             print("%.6f" % v)
     elif cmd == "greedy":
         m = load(sys.argv[2])

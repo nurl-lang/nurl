@@ -558,6 +558,12 @@ would cost ~80k positions of Qwen4's, or push layers to a slower device of
 a split), so the block is left off: give an explicit `--ctx N` to draft
 with it. `--mtp off` (or `NURLLAMA_MTP=0`) runs without it.
 
+Drafting runs on CUDA only: its verification keeps every drafted
+position's DeltaNet states, which only the CUDA kernels do. On the CPU
+backend (`NURL_GPU=cpu`, or a machine without a CUDA device) the block is
+not loaded — `run`, `chat` and the server decode one token a step, and
+`spec` says the model has no MTP block.
+
 A step drafts `NURLLAMA_DRAFT` tokens (`--draft N` for `run` and `spec`;
 0 is off). The default is 3 for a dense block and 1 for a MoE one: a
 verification batch of Qwen4-35B-A3B reads every position's own experts,

@@ -17,4 +17,5 @@
     - logits and greedy text, on CUDA and on the CPU backend;
     - q8_0;
     - the expert cache, byte for byte;
-    - the MTP drafts.
+    - on CUDA, the MTP block's logits against a torch forward of the block (the hidden tap `nurllama mtplogits`), and its drafts.
+  - Drafting with an MTP block runs on CUDA only. On the CPU backend the block is not loaded, and the README now says so.

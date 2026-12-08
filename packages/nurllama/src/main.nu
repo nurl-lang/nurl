@@ -43,6 +43,8 @@
 //                                             per line (verification tap)
 //   nurllama dlogits / dgen                   diffusion verification taps
 //                                             (window logits / denoise ids)
+//   nurllama mtplogits <model.gguf> <id> …    the MTP block's logits after
+//                                             the ids (verification tap)
 //   nurllama tokenize <model.gguf> <text>     encode → token ids
 //   nurllama detok <model.gguf> <id> [id …]   decode ids → bytes
 //   nurllama vocab <model.gguf> [n]           dump the first n pieces
@@ -1243,6 +1245,46 @@ $ `stdlib/core/slice.nu`
             F e → {
                 ^ ( __nl_err e )
             }
+        }
+        ^ 0
+    } {}
+
+    // Hidden MTP tap: `mtplogits MODEL ID0 … IDn` prefills ID0…ID(n−1)
+    // with the MTP block filling its cache (each row paired with the next
+    // id, as a drafting decoder runs it), then drafts once from the last
+    // row paired with IDn and prints the block's logits, one a line —
+    // compared against a reference forward (tests/qwen35moe_test.sh).
+    ? ( nurl_str_eq cmd `mtplogits` ) {
+        : ~ s mparg ``
+        ?? ( vec_get [String] pos 1 ) { T c → { = mparg ( string_data c ) } F → {} }
+        : ( Vec i ) mids ( vec_new [i] )
+        : ~ i ai 2
+        ~ < ai ( args_positional_count p ) {
+            ?? ( vec_get [String] pos ai ) { T c → { ( vec_push [i] mids ( nurl_str_to_int ( string_data c ) ) ) } F → {} }
+            = ai + ai 1
+        }
+        : i nm ( vec_len [i] mids )
+        ? < nm 2 { ^ ( __nl_err ( string_from `nurllama: mtplogits needs at least 2 token ids` ) ) } {}
+        ?? ( llm_open mparg ? > nm 2000 + nm 48 2048 ) {
+            T mm → {
+                ? ( llm_mtp_on mm ) {} { ^ ( __nl_err ( string_from `nurllama: mtplogits: the model has no MTP block loaded` ) ) }
+                : ( Vec i ) pre ( vec_new [i] )
+                : ~ i k 0
+                ~ < k - nm 1 { ( vec_push [i] pre ( vec_at [i] mids k ) ) = k + k 1 }
+                ( llm_mtp_fill mm T )
+                ( llm_prefill mm pre )
+                : i _d ( llm_mtp_draft mm mids - nm 1 1 - nm 2 - ( llm_last_count mm ) 1 )
+                : ( Vec f ) lg ( llm_mtp_logits mm )
+                : ~ i j 0
+                ~ < j ( vec_len [f] lg ) {
+                    : String ln ( string_new )
+                    ( string_push_float ln ( vec_at [f] lg j ) )
+                    ( string_push_char ln 10 )
+                    ( nurl_print ( string_data ln ) )
+                    = j + j 1
+                }
+            }
+            F e → { ^ ( __nl_err e ) }
         }
         ^ 0
     } {}

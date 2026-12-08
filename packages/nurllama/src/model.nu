@@ -6947,6 +6947,16 @@ $ `stdlib/core/slice.nu`
     ^ r
 }
 
+// The logits of the last uncut draft (llm_mtp_draft): the MTP block's
+// head over the whole vocabulary, for a check against a reference (the
+// `mtplogits` tap, tests/qwen35moe_test.sh).
+@ llm_mtp_logits Llm h → ( Vec f ) {
+    ( __lm_with h \ inout LlmImpl m → v {
+        : b _d ( gk_dbuf_download_host . m kit ( gk_buf_view . m logitsd 0 . m n_vocab ) . m logits_host )
+    } )
+    ^ ( llm_logits_row h 0 )
+}
+
 @ __lm_mtp_draft_c inout LlmImpl m ( Vec i ) ids i first i count i pos0 i hoff b cut → i {
     // (an h row: qwen4exp's is its hc streams)
     : i ne ? . m q4 . m xw . m n_embd

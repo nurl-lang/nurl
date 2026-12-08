@@ -25,12 +25,16 @@
 #       (NURLLAMA_EXPERT_SLOTS — fewer slots than a token picks, so a
 #       position's experts go through in rounds): the logits and the greedy
 #       text of the all-resident run, byte for byte
-#    5. the MTP block (in the file, as the published GGUFs carry it): it
-#       loads, and drafting 1 and 3 a step the greedy text is the plain
-#       decode's — the tiny block's drafts are random, every one rejected
-#       and its positions rolled back. QWEN35MOE_MODEL=<a real qwen35moe
-#       GGUF> adds the accepting side: the same identity with most drafts
-#       kept.
+#    5. the MTP block (in the file, as the published GGUFs carry it), on
+#       CUDA: it loads; its logits after a short prompt, a longer one and
+#       one past a prefill chunk match a torch forward of the block
+#       (`nurllama mtplogits`, `qwen35moe_ref.py mtplogits`); and drafting
+#       1 and 3 a step the greedy text is the plain decode's — the tiny
+#       block's drafts are random, every one rejected and its positions
+#       rolled back. QWEN35MOE_MODEL=<a real qwen35moe GGUF> adds the
+#       accepting side: the same identity with most drafts kept. On a host
+#       backend (NURL_GPU=cpu, or no CUDA device) the block is not loaded
+#       — drafting is CUDA-only — and the test holds that instead.
 #
 #  Needs python3 (PYTHON=…) with torch + transformers >= 5.17
 #  (Qwen3_5Moe), the llama.cpp source tree for its converter
@@ -190,36 +194,65 @@ for MX in "$M" "$Q"; do
     done
 done
 
-echo "[6/6] the MTP block's drafts"
-# (spec decodes with the MTP block or refuses: it runs, and without the
-# block — NURLLAMA_MTP=0 leaves it on disk — it says there is none)
-if "$NL" spec "$M" "$SHORT" -n 8 --ctx 2048 >/dev/null 2>"$WORK/mtp.err" && grep -q "drafts accepted a step" "$WORK/mtp.err"; then
-    ok "the file's MTP block loads and drafts"; else bad "the MTP block did not draft"; tail -3 "$WORK/mtp.err"; fi
-if NURLLAMA_MTP=0 "$NL" spec "$M" "$SHORT" -n 8 --ctx 2048 >/dev/null 2>"$WORK/mtp-off.err"; then bad "NURLLAMA_MTP=0 still drafts"; else
-    grep -q "no MTP block" "$WORK/mtp-off.err" && ok "NURLLAMA_MTP=0 leaves it off" || bad "NURLLAMA_MTP=0: $(tail -1 "$WORK/mtp-off.err")"
-fi
-# spec_same <label> <model> <prompt> <n>: greedy, drafting 1 and 3 a step
-# == the plain decode (drafting off); prints the last run's acceptance
-spec_same() {
-    local label="$1" model="$2" prompt="$3" n="$4" k plain
-    plain=$("$NL" run "$model" "$prompt" -n "$n" --temp 0 --ctx 4096 --draft 0 2>/dev/null)
-    [ -n "$plain" ] || { bad "$label: the plain decode gave nothing"; return; }
-    for k in 1 3; do
-        if [ "$("$NL" spec "$model" "$prompt" -n "$n" --draft "$k" --ctx 4096 2>"$WORK/spec.err")" = "$plain" ]; then
-            ok "$label: drafting $k a step, the greedy text is the plain decode's ($(grep -o '([0-9.]* drafts accepted a step)' "$WORK/spec.err"))"
-        else bad "$label: drafting $k a step changed the greedy text"; fi
-    done
-}
-spec_same "short prompt" "$M" "$SHORT" 24
-spec_same "long prompt" "$M" "$LONG" 24
-spec_same "big prompt (past a prefill chunk)" "$M" "$BIG" 16
-spec_same "q8_0, long prompt" "$Q" "$LONG" 24
-if [ -n "${QWEN35MOE_MODEL:-}" ]; then
-    spec_same "QWEN35MOE_MODEL" "$QWEN35MOE_MODEL" "Write a Python function that checks whether a number is prime." 128
-    A=$(grep -o '[0-9.]* drafts accepted a step' "$WORK/spec.err" | cut -d' ' -f1)
-    awk -v a="${A:-0}" 'BEGIN { exit !(a > 0.5) }' && ok "QWEN35MOE_MODEL: drafting 3, $A of them kept a step" || bad "QWEN35MOE_MODEL: only ${A:-0} drafts kept a step"
+echo "[6/6] the MTP block"
+# (the block drafts on CUDA only: on a host backend it is not loaded —
+# README, *Drafts* — so there the test holds that, and the CUDA checks are
+# not run. A host backend is the one that gives NURL_GPU=cpu's device.)
+DEVL=$(NURLLAMA_VERBOSE=1 "$NL" run "$M" "x" -n 1 --temp 0 --draft 0 2>&1 >/dev/null | grep '^\[nurllama\] device:')
+HOSTL=$(NURL_GPU=cpu NURLLAMA_VERBOSE=1 "$NL" run "$M" "x" -n 1 --temp 0 --draft 0 2>&1 >/dev/null | grep '^\[nurllama\] device:')
+if [ -z "$DEVL" ]; then
+    bad "the device in use could not be told (no device line)"
+elif [ "$DEVL" = "$HOSTL" ]; then
+    echo "  (${DEVL#\[nurllama\] }: a host backend; the CUDA-only MTP checks are not run)"
+    if "$NL" spec "$M" "$SHORT" -n 8 --ctx 2048 >/dev/null 2>"$WORK/mtp-host.err"; then bad "the host backend drafted (the README says it does not)"; else
+        grep -q "no MTP block" "$WORK/mtp-host.err" && ok "the host backend leaves the MTP block unloaded, and spec says so" || bad "host backend spec: $(tail -1 "$WORK/mtp-host.err")"
+    fi
+    NURL_GPU=cpu "$NL" run "$M" "$SHORT" -n 8 --temp 0 --ctx 2048 >/dev/null 2>&1 && ok "run decodes without it on the host backend" || bad "run failed on the host backend"
 else
-    echo "  SKIP the accepting side (QWEN35MOE_MODEL=<a qwen35moe GGUF with its MTP block>)"
+    # (spec decodes with the MTP block or refuses: it runs, and without the
+    # block — NURLLAMA_MTP=0 leaves it on disk — it says there is none)
+    if "$NL" spec "$M" "$SHORT" -n 8 --ctx 2048 >/dev/null 2>"$WORK/mtp.err" && grep -q "drafts accepted a step" "$WORK/mtp.err"; then
+        ok "the file's MTP block loads and drafts"; else bad "the MTP block did not draft"; tail -3 "$WORK/mtp.err"; fi
+    if NURLLAMA_MTP=0 "$NL" spec "$M" "$SHORT" -n 8 --ctx 2048 >/dev/null 2>"$WORK/mtp-off.err"; then bad "NURLLAMA_MTP=0 still drafts"; else
+        grep -q "no MTP block" "$WORK/mtp-off.err" && ok "NURLLAMA_MTP=0 leaves it off" || bad "NURLLAMA_MTP=0: $(tail -1 "$WORK/mtp-off.err")"
+    fi
+    # The block's own numbers: its logits after a prompt (the cache filled
+    # as a drafting decoder fills it, then one draft from the last row)
+    # against the torch forward of mtp.fc, the pre-fc norms, the MTP layer
+    # with its MoE, and mtp.norm (qwen35moe_ref.py mtplogits) — the random
+    # drafts below are all rejected, so the text checks cannot see a wrong
+    # number in the block
+    for P in "$SHORT" "$LONG" "$BIG"; do
+        ids=$("$NL" tokenize "$M" "$P")
+        n=$(echo $ids | wc -w)
+        "$PY" tests/qwen35moe_ref.py mtplogits "$HF" "$ids" > "$WORK/ref.logits" 2>/dev/null
+        # shellcheck disable=SC2086
+        "$NL" mtplogits "$M" $ids > "$WORK/mtp.logits" 2>"$WORK/mtp.err" || { bad "mtplogits ($n tokens) failed"; tail -2 "$WORK/mtp.err"; continue; }
+        logits_close "$WORK/mtp.logits" "$WORK/ref.logits" 2e-5 && ok "MTP block ($n tokens): its logits match the torch reference" || bad "MTP block ($n tokens): logits parity"
+    done
+    # spec_same <label> <model> <prompt> <n>: greedy, drafting 1 and 3 a step
+    # == the plain decode (drafting off); prints the last run's acceptance
+    spec_same() {
+        local label="$1" model="$2" prompt="$3" n="$4" k plain
+        plain=$("$NL" run "$model" "$prompt" -n "$n" --temp 0 --ctx 4096 --draft 0 2>/dev/null)
+        [ -n "$plain" ] || { bad "$label: the plain decode gave nothing"; return; }
+        for k in 1 3; do
+            if [ "$("$NL" spec "$model" "$prompt" -n "$n" --draft "$k" --ctx 4096 2>"$WORK/spec.err")" = "$plain" ]; then
+                ok "$label: drafting $k a step, the greedy text is the plain decode's ($(grep -o '([0-9.]* drafts accepted a step)' "$WORK/spec.err"))"
+            else bad "$label: drafting $k a step changed the greedy text"; fi
+        done
+    }
+    spec_same "short prompt" "$M" "$SHORT" 24
+    spec_same "long prompt" "$M" "$LONG" 24
+    spec_same "big prompt (past a prefill chunk)" "$M" "$BIG" 16
+    spec_same "q8_0, long prompt" "$Q" "$LONG" 24
+    if [ -n "${QWEN35MOE_MODEL:-}" ]; then
+        spec_same "QWEN35MOE_MODEL" "$QWEN35MOE_MODEL" "Write a Python function that checks whether a number is prime." 128
+        A=$(grep -o '[0-9.]* drafts accepted a step' "$WORK/spec.err" | cut -d' ' -f1)
+        awk -v a="${A:-0}" 'BEGIN { exit !(a > 0.5) }' && ok "QWEN35MOE_MODEL: drafting 3, $A of them kept a step" || bad "QWEN35MOE_MODEL: only ${A:-0} drafts kept a step"
+    else
+        echo "  SKIP the accepting side (QWEN35MOE_MODEL=<a qwen35moe GGUF with its MTP block>)"
+    fi
 fi
 
 echo "== nurllama qwen35moe tests: PASS=$PASS FAIL=$FAIL"

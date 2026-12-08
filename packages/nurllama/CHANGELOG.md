@@ -16,7 +16,9 @@ All notable changes to the `nurllama` package.
   expert kernels, or the expert cache when they do not fit; and a shared
   expert scaled by the sigmoid of its own gate. The file's MTP block is a
   full-attention layer with that MoE and drafts one token a step (its
-  experts load whole beside the cache). The tokenizer split, chat
+  experts load whole beside the cache), on CUDA only, as every MTP block:
+  the CPU backend does not load it and decodes without drafts (the README
+  says so now). The tokenizer split, chat
   template and vision projector are qwen35's, and a file's
   `attention.recurrent_layers` list is checked against the layers run.
   The qwen35, qwen4exp, gemma4 and glm-dsa paths share the routed-expert
@@ -36,9 +38,13 @@ All notable changes to the `nurllama` package.
   llama.cpp's converter) to transformers: logits within 1e-5 of the span
   and text-identical greedy decodes on CUDA and the CPU backend, inside
   and past a prefill chunk; q8_0 on the float and int8 paths; the expert
-  cache at 3 and 6 slots byte-identical to the all-resident run; and the
-  MTP block drafting 1 and 3 a step with the plain decode's greedy text.
-  `QWEN35MOE_MODEL=…` adds a real model's accepting side.
+  cache at 3 and 6 slots byte-identical to the all-resident run; and, on
+  CUDA, the MTP block's logits against a torch forward of the block
+  (within 1e-5 of the span, past a prefill chunk too; the hidden tap
+  `nurllama mtplogits MODEL IDS…` prints them) and drafting 1 and 3 a
+  step with the plain decode's greedy text. On a host backend it checks
+  that the block is left off. `QWEN35MOE_MODEL=…` adds a real model's
+  accepting side.
 
 - **The web chat's model calls the tools of MCP servers.** The page's
   *MCP servers…* dialog (beside *System prompt…*) lists the servers with
