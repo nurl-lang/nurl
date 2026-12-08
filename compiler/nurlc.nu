@@ -30708,13 +30708,18 @@ unsafe @ eng_print_types → v {
 // (a `sink` slice handed back, a struct keeping a view) -, so the temporary
 // given there must outlive the result? `eans#vw#<n>`.
 @ __eng_answer_view s list → v {
-    : ~ s rest ( nurl_str_cat list `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s number ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s callee ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s generic ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s index ( str_first_word rest ) = rest ( str_skip_word rest )
-        = rest ( str_skip_word rest )
+    // (a cursor over the list, as __eng_answer_list: the walk that copied
+    // the rest of the list for each word read moved the whole list once
+    // per word, the engine's largest cost on a library-heavy program)
+    : i ln ( nurl_str_len list )
+    : ~ i lp 0
+    ~ < lp ln {
+        : i e0 ( __word_end list ln lp ) : s number ( __span_dup list lp e0 ) = lp + e0 1
+        : i e1 ( __word_end list ln lp ) : s callee ( __span_dup list lp e1 ) = lp + e1 1
+        : i e2 ( __word_end list ln lp ) : s generic ( __span_dup list lp e2 ) = lp + e2 1
+        : i e3 ( __word_end list ln lp ) : s index ( __span_dup list lp e3 ) = lp + e3 1
+        // (the entry's fifth word, read by no one)
+        = lp + ( __word_end list ln lp ) 1
         : ~ i f ( ef_find ( eng_intern callee ) )
         ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
         : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
@@ -30803,11 +30808,12 @@ unsafe @ eng_print_types → v {
 // not release what it views: the engine's summary says it as a value held
 // by views (SM_RHOLDS), the walk by its rows.
 @ __eng_answer_retown s list → v {
-    : ~ s rest ( nurl_str_cat list `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s number ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s callee ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s generic ( str_first_word rest ) = rest ( str_skip_word rest )
+    : i ln ( nurl_str_len list )
+    : ~ i lp 0
+    ~ < lp ln {
+        : i e0 ( __word_end list ln lp ) : s number ( __span_dup list lp e0 ) = lp + e0 1
+        : i e1 ( __word_end list ln lp ) : s callee ( __span_dup list lp e1 ) = lp + e1 1
+        : i e2 ( __word_end list ln lp ) : s generic ( __span_dup list lp e2 ) = lp + e2 1
         : ~ i f ( ef_find ( eng_intern callee ) )
         ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
         : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
