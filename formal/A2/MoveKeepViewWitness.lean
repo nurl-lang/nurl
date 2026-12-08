@@ -142,7 +142,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
     exact ⟨Ea, hy0, rfl, rfl, rfl, rfl, by simp, hK6.endOK 0, hyn⟩
   have hk := StmtT.letk (P := P) (ξ := .none) (F := []) (x := 6) (y := 0) (z := 5) (Ey := Ea) (Ez := Et) (H := Ht)
     (zs := []) (Γ := K6) rfl (by simp [K6, K5, K4, K3, K2, K1, setE, upd]) (by simp) hy0 hys
-    (by simp [K6, setE, upd]) rfl t_keepZ t_keepH h7.ofNone
+    (by simp [K6, setE, upd]) rfl t_keepZ t_keepH (SwapOK.false _ _) h7.ofNone
     (((hK9.exitScope 8).exitScope 7).endOK _)
   -- `slice_from_vec b`, then `slice_from_vec a`
   have hviewt : RhsT K5 [] (.view 2) Et K5 :=

@@ -1001,7 +1001,7 @@ theorem KeepZ.keepH {Γ : Ctx} {y z : Var} {Ez : Entry} {H : List Dep} (h : Keep
     holds memory, is moved in, and `z` copied (an integer, or AGORA-1174 a
     view) or moved too (AGORA-1174, an owner): the context it leaves kills
     what views a moved owner (`KillCtx`). -/
-theorem RhsT.keepPair {Γ : Ctx} {F : List Var} {y z : Var} {Ey Ez : Entry} {H : List Dep} {zs : List Var}
+theorem RhsT.keepPair0 {Γ : Ctx} {F : List Var} {y z : Var} {Ey Ez : Entry} {H : List Dep} {zs : List Var}
     (hy : Γ y = some Ey) (hys : MoveOKd Γ F (y :: zs))
     (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H zs)
     (hH : KeepH Γ (y :: zs) (Ey.held ++ H)) :
@@ -1038,6 +1038,35 @@ theorem RhsT.keepPair {Γ : Ctx} {F : List Var} {y z : Var} {Ey Ez : Entry} {H :
         obtain ⟨d, hd, hdr⟩ := List.mem_map.mp hr
         exact ((hH.2 d (List.mem_append_left _ hd)).1 z (by simp)).1 hdr)
     simpa [keepE] using h
+
+/-- AGORA-1177: ... and the literal with the owner second (`SwapOK`), behind
+    a field copied in: the same entry, as the owner holds nothing. -/
+theorem RhsT.keepPair {Γ : Ctx} {F : List Var} {y z : Var} {Ey Ez : Entry} {H : List Dep} {zs : List Var}
+    {sw : Bool} (hy : Γ y = some Ey) (hys : MoveOKd Γ F (y :: zs))
+    (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H zs)
+    (hH : KeepH Γ (y :: zs) (Ey.held ++ H)) (hsw : SwapOK sw zs Ey) :
+    ∃ K, RhsT Γ F (Rhs.kpair sw y z) (keepE Ey (Ty.kprod sw Ey.ty Ez.ty) H) K ∧ KillCtx Γ K (y :: zs) := by
+  cases sw
+  · exact RhsT.keepPair0 hy hys hz hzl hzk hH
+  obtain ⟨rfl, hEh, -⟩ := hsw rfl
+  obtain ⟨Ey', hy', hyl, hym, hyo, hyF, hyend, _⟩ := hys y (by simp)
+  rw [hy] at hy'; cases hy'
+  have hzy : z ≠ y := hzk.ne hy hym hz
+  have hHy : ∀ d ∈ H, d.root ≠ y := fun d hd => ((hH.2 d (List.mem_append_right _ hd)).1 y (by simp)).1
+  have hK1 : KillCtx Γ (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) [y] :=
+    (KillCtx.nil Γ).snoc hy (by simp)
+  have hmv := PushArg.move (F := F) (t := Ey.ty) hyo hym hyF hyend.1 hyend.2.1
+  cases hzk with
+  | int ht hm =>
+    refine ⟨_, ?_, hK1⟩
+    have h := RhsT.pair (F := F) hz hzl (by rw [ht]; exact PushArg.int) hy hyl hmv (fun _ h => by simp [roots] at h)
+    simpa [keepE, ht, hEh] using h
+  | slice ht hm _ =>
+    refine ⟨_, ?_, hK1⟩
+    have h := RhsT.pair (F := F) hz hzl (by rw [ht]; exact PushArg.slice hm) hy hyl hmv (fun _ hr => by
+      obtain ⟨d, hd, hdr⟩ := List.mem_map.mp hr
+      exact hHy d hd hdr)
+    simpa [keepE, hEh] using h
 
 theorem Sub.of_int {n : Nat} {v : Val} (h : Sub v (.int n)) : v = .int n := by
   cases h; rfl
@@ -1077,29 +1106,29 @@ theorem KillCtx.heldUp {Γ K : Ctx} {ys : List Var} (hK : KillCtx Γ K ys) {E : 
     with `z` an integer, a view, or an owner moved too, and as `letdk`
     has it: of a destructor type, recorded as holding more (`KeepUp`). -/
 theorem MInv.keepStep {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {Ey Ez : Entry} {H : List Dep}
-    {zs : List Var} {v : Val} {o : Bool} {Hz : List Dep}
-    (hi : MInv m Γ) (hanch : RootbAnch Γ F) (hno : ∀ w ∈ (Rhs.pair y z).vars, w ∉ F → NoHeld Γ w)
+    {zs : List Var} {v : Val} {o : Bool} {Hz : List Dep} {sw : Bool}
+    (hi : MInv m Γ) (hanch : RootbAnch Γ F) (hno : ∀ w ∈ (Rhs.kpair sw y z).vars, w ∉ F → NoHeld Γ w)
     (hy : Γ y = some Ey) (hys : MoveOKd Γ F (y :: zs))
     (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez Hz zs)
-    (hH : KeepH Γ (y :: zs) (Ey.held ++ H)) (hup : KeepUp Hz H)
-    (hx : Γ x = none) (hxn : x < m.nv) (he : EvalR m (.pair y z) (.ok v o m1))
-    {t : Ty} (ht : t = .prod Ey.ty Ez.ty ∨ ∃ f, t = .dtor f (.prod Ey.ty Ez.ty)) :
+    (hH : KeepH Γ (y :: zs) (Ey.held ++ H)) (hup : KeepUp Hz H) (hsw : SwapOK sw zs Ey)
+    (hx : Γ x = none) (hxn : x < m.nv) (he : EvalR m (Rhs.kpair sw y z) (.ok v o m1))
+    {t : Ty} (ht : t = Ty.kprod sw Ey.ty Ez.ty ∨ ∃ f, t = .dtor f (Ty.kprod sw Ey.ty Ez.ty)) :
     MInv (m1.set x ⟨o, some v⟩) (keepCtx (y :: zs) x Γ Ey t H) := by
   have hsub : Ey.held ++ Hz ⊆ Ey.held ++ H := fun d hd => by
     rcases List.mem_append.mp hd with h | h
     · exact List.mem_append_left _ h
     · exact List.mem_append_right _ (hup.1 h)
-  obtain ⟨K, hr, hK⟩ := RhsT.keepPair hy hys hz hzl hzk (hH.mono hsub)
+  obtain ⟨K, hr, hK⟩ := RhsT.keepPair hy hys hz hzl hzk (hH.mono hsub) hsw
   obtain ⟨post, out0⟩ := rhs_pres hi hanch hr he hno
   -- AGORA-1174: recorded as holding `H` (`KeepUp`)
-  have outw := out0.widen rfl (hK.heldUp (E := keepE Ey (.prod Ey.ty Ez.ty) Hz) rfl hH hup)
+  have outw := out0.widen rfl (hK.heldUp (E := keepE Ey (Ty.kprod sw Ey.ty Ez.ty) Hz) rfl hH hup)
   -- AGORA-1174: the literal of a destructor type (`letdk`) is the pair,
   -- retyped, and armed if it holds views
   have out : RhsOut m1 K (keepE Ey t H) v o := by
     rcases ht with rfl | ⟨f, rfl⟩
     · exact outw
-    · have := (outw.retype (f := f) rfl (Or.inl rfl) rfl).setDtor
-        (Ty.dtor f (.prod Ey.ty Ez.ty)).dtorViews (Ty.dtor f (.prod Ey.ty Ez.ty)).dtorViews
+    · have := (outw.retype (f := f) rfl (Or.inl rfl) (by cases sw <;> rfl)).setDtor
+        (Ty.dtor f (Ty.kprod sw Ey.ty Ez.ty)).dtorViews (Ty.dtor f (Ty.kprod sw Ey.ty Ez.ty)).dtorViews
       simpa [keepE] using this
   have hown := hys.owners
   have hxy : x ∉ y :: zs := hown.not_mem hx
@@ -1123,64 +1152,107 @@ theorem MInv.keepStep {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {Ey E
   obtain ⟨sly, hsly, _, hsoy⟩ := hi.slot y Ey hy
   have hyown : sly.own = true := by rw [hsoy.1, hym]; rfl
   obtain ⟨slz, hslz, _, hsoz⟩ := hi.slot z Ez hz
-  cases he with
-  | pair htk1 htk2 =>
-    rename_i Ty Tz' m2
-    cases htk1 with
-    | bor hb _ => rw [hsly] at hb; cases hb; simp at hyown
-    | own hb =>
-    by_cases hzo : Ez.mode.ownSlot = true
-    · -- `z` moved too
-      obtain ⟨_, _, rfl, rfl⟩ := hzk.own_inv hzo
-      have hzown : slz.own = true := by rw [hsoz.1, hzo]
-      have hzx : z ≠ x := fun h => hxy (by rw [← h]; simp)
-      cases htk2 with
-      | bor hb2 _ =>
-        simp only [Mem.set_st, upd_ne _ _ hzy] at hb2; rw [hslz] at hb2; cases hb2; simp at hzown
-      | own hb2 =>
-      simp only [Mem.set_st, upd_ne _ _ hzy] at hb2
-      have hmv : MovedInto m ((((m.set y ⟨true, none⟩)).set z ⟨true, none⟩).set x
-          ⟨true, some (.pair Ty Tz')⟩) [y, z] x (.pair Ty Tz') :=
-        { blk := by simp
-          other := fun r h1 h2 => by
-            simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at h1
-            simp [upd_ne _ _ h1.1, upd_ne _ _ h1.2, upd_ne _ _ h2]
-          yne := hxy
-          wnone := hmx
-          yempty := fun w hw => by
-            simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
-            rcases hw with rfl | rfl
-            · simp [upd_ne _ _ hyx, upd_ne _ _ hzy.symm]
-            · simp [upd_ne _ _ hzx]
-          yval := fun w hw => by
-            simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
-            rcases hw with rfl | rfl
-            · exact ⟨Ty, hb, fun n h => .fst h⟩
-            · exact ⟨Tz', hb2, fun n h => .snd h⟩
-          wval := by simp }
-      refine MInv.moveKeep hi hK hk hmv (fun t c d es h => ?_) (fun i hf => ?_) hown hys.names hH
-      · cases h with
-        | fst h => exact ⟨_, Ty, hb, h⟩
-        | snd h => exact ⟨z, Tz', hb2, h⟩
-      · intro fs te ms ev cs hs
-        cases hs with
-        | fst h => exact hf _ Ty hb fs te ms ev cs h
-        | snd h => exact hf z Tz' hb2 fs te ms ev cs h
-    · -- `z` copied: an integer or a view
-      have hzo' : Ez.mode.ownSlot = false := by simpa using hzo
-      have hzs := hzk.bor_inv hzo'; subst hzs
-      have hzown : slz.own = false := by rw [hsoz.1, hzo']
-      obtain ⟨Tz, hTz, hvz⟩ := hsoz.2.2 hzo' hzl
-      obtain ⟨hnn, hnp⟩ := hzk.flat hzo' hvz
-      cases htk2 with
-      | own hb2 =>
-        simp only [Mem.set_st, upd_ne _ _ hzy] at hb2; rw [hslz] at hb2; cases hb2; simp at hzown
-      | bor hb2 _ =>
-      simp only [Mem.set_st, upd_ne _ _ hzy] at hb2
-      rw [hslz] at hb2; cases hb2
+  cases sw <;> simp only [Rhs.kpair, cond_false, cond_true] at he
+  · -- the owner first
+    cases he with
+    | pair htk1 htk2 =>
+      rename_i Ty Tz' m2
+      cases htk1 with
+      | bor hb _ => rw [hsly] at hb; cases hb; simp at hyown
+      | own hb =>
+      by_cases hzo : Ez.mode.ownSlot = true
+      · -- `z` moved too
+        obtain ⟨_, _, rfl, rfl⟩ := hzk.own_inv hzo
+        have hzown : slz.own = true := by rw [hsoz.1, hzo]
+        have hzx : z ≠ x := fun h => hxy (by rw [← h]; simp)
+        cases htk2 with
+        | bor hb2 _ =>
+          simp only [Mem.set_st, upd_ne _ _ hzy] at hb2; rw [hslz] at hb2; cases hb2; simp at hzown
+        | own hb2 =>
+        simp only [Mem.set_st, upd_ne _ _ hzy] at hb2
+        have hmv : MovedInto m ((((m.set y ⟨true, none⟩)).set z ⟨true, none⟩).set x
+            ⟨true, some (.pair Ty Tz')⟩) [y, z] x (.pair Ty Tz') :=
+          { blk := by simp
+            other := fun r h1 h2 => by
+              simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at h1
+              simp [upd_ne _ _ h1.1, upd_ne _ _ h1.2, upd_ne _ _ h2]
+            yne := hxy
+            wnone := hmx
+            yempty := fun w hw => by
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
+              rcases hw with rfl | rfl
+              · simp [upd_ne _ _ hyx, upd_ne _ _ hzy.symm]
+              · simp [upd_ne _ _ hzx]
+            yval := fun w hw => by
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
+              rcases hw with rfl | rfl
+              · exact ⟨Ty, hb, fun n h => .fst h⟩
+              · exact ⟨Tz', hb2, fun n h => .snd h⟩
+            wval := by simp }
+        refine MInv.moveKeep hi hK hk hmv (fun t c d es h => ?_) (fun i hf => ?_) hown hys.names hH
+        · cases h with
+          | fst h => exact ⟨_, Ty, hb, h⟩
+          | snd h => exact ⟨z, Tz', hb2, h⟩
+        · intro fs te ms ev cs hs
+          cases hs with
+          | fst h => exact hf _ Ty hb fs te ms ev cs h
+          | snd h => exact hf z Tz' hb2 fs te ms ev cs h
+      · -- `z` copied: an integer or a view
+        have hzo' : Ez.mode.ownSlot = false := by simpa using hzo
+        have hzs := hzk.bor_inv hzo'; subst hzs
+        have hzown : slz.own = false := by rw [hsoz.1, hzo']
+        obtain ⟨Tz, hTz, hvz⟩ := hsoz.2.2 hzo' hzl
+        obtain ⟨hnn, hnp⟩ := hzk.flat hzo' hvz
+        cases htk2 with
+        | own hb2 =>
+          simp only [Mem.set_st, upd_ne _ _ hzy] at hb2; rw [hslz] at hb2; cases hb2; simp at hzown
+        | bor hb2 _ =>
+        simp only [Mem.set_st, upd_ne _ _ hzy] at hb2
+        rw [hslz] at hb2; cases hb2
+        simp only [Option.some.injEq] at hTz; subst hTz
+        have hmv : MovedInto m (((m.set y ⟨true, none⟩)).set x ⟨true, some (.pair Ty Tz')⟩) [y] x
+            (.pair Ty Tz') :=
+          { blk := by simp
+            other := fun r h1 h2 => by
+              simp only [List.mem_singleton] at h1
+              simp [upd_ne _ _ h1, upd_ne _ _ h2]
+            yne := hxy
+            wnone := hmx
+            yempty := fun w hw => by
+              rw [List.mem_singleton] at hw; subst hw; simp [upd_ne _ _ hyx]
+            yval := fun w hw => by
+              rw [List.mem_singleton] at hw; subst hw; exact ⟨Ty, hb, fun n h => .fst h⟩
+            wval := by simp }
+        refine MInv.moveKeep hi hK hk hmv (fun t c d es h => ?_) (fun i hf => ?_) hown hys.names hH
+        · cases h with
+          | fst h => exact ⟨_, Ty, hb, h⟩
+          | snd h => exact absurd h (hnn _ _ _ _)
+        · intro fs te ms ev cs hs
+          cases hs with
+          | fst h => exact hf _ Ty hb fs te ms ev cs h
+          | snd h => exact absurd h (hnp _ _ _ _ _)
+  · -- AGORA-1177: the owner second, behind a field copied in
+    obtain ⟨rfl, -, -⟩ := hsw rfl
+    have hzo' : Ez.mode.ownSlot = false := by
+      cases hzk with
+      | int _ hm => rw [hm]; rfl
+      | slice _ hm _ => rcases hm with hm | hm <;> rw [hm] <;> rfl
+    have hzown : slz.own = false := by rw [hsoz.1, hzo']
+    obtain ⟨Tz, hTz, hvz⟩ := hsoz.2.2 hzo' hzl
+    obtain ⟨hnn, hnp⟩ := hzk.flat hzo' hvz
+    cases he with
+    | pair htk1 htk2 =>
+      rename_i Tz' Ty m2
+      cases htk1 with
+      | own hb => rw [hslz] at hb; cases hb; simp at hzown
+      | bor hb _ =>
+      rw [hslz] at hb; cases hb
       simp only [Option.some.injEq] at hTz; subst hTz
-      have hmv : MovedInto m (((m.set y ⟨true, none⟩)).set x ⟨true, some (.pair Ty Tz')⟩) [y] x
-          (.pair Ty Tz') :=
+      cases htk2 with
+      | bor hb2 _ => rw [hsly] at hb2; cases hb2; simp at hyown
+      | own hb2 =>
+      have hmv : MovedInto m ((m.set y ⟨true, none⟩).set x ⟨true, some (.pair Tz' Ty)⟩) [y] x
+          (.pair Tz' Ty) :=
         { blk := by simp
           other := fun r h1 h2 => by
             simp only [List.mem_singleton] at h1
@@ -1190,16 +1262,16 @@ theorem MInv.keepStep {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {Ey E
           yempty := fun w hw => by
             rw [List.mem_singleton] at hw; subst hw; simp [upd_ne _ _ hyx]
           yval := fun w hw => by
-            rw [List.mem_singleton] at hw; subst hw; exact ⟨Ty, hb, fun n h => .fst h⟩
+            rw [List.mem_singleton] at hw; subst hw; exact ⟨Ty, hb2, fun n h => .snd h⟩
           wval := by simp }
       refine MInv.moveKeep hi hK hk hmv (fun t c d es h => ?_) (fun i hf => ?_) hown hys.names hH
       · cases h with
-        | fst h => exact ⟨_, Ty, hb, h⟩
-        | snd h => exact absurd h (hnn _ _ _ _)
+        | fst h => exact absurd h (hnn _ _ _ _)
+        | snd h => exact ⟨_, Ty, hb2, h⟩
       · intro fs te ms ev cs hs
         cases hs with
-        | fst h => exact hf _ Ty hb fs te ms ev cs h
-        | snd h => exact absurd h (hnp _ _ _ _ _)
+        | fst h => exact absurd h (hnp _ _ _ _ _)
+        | snd h => exact hf _ Ty hb2 fs te ms ev cs h
 
 section
 variable {Γ : Ctx} {ys : List Var} {x : Var}
@@ -1359,13 +1431,13 @@ theorem TakeVal.st_alloc {m m1 : Mem} {y : Var} {v : Val} (h : TakeVal m y v m1)
 
 /-- **The literal's evaluation does not read `x`**: it is the same with `x`
     unbound and its value dropped first. -/
-theorem EvalR.pair_unbind {m m1 : Mem} {y z x : Var} {v : Val} {o : Bool}
+theorem EvalR.pair_unbind0 {m m1 : Mem} {y z x : Var} {v : Val} {o : Bool}
     (h : EvalR m (.pair y z) (.ok v o m1)) (hyx : y ≠ x) (hzx : z ≠ x) (a : Nat → Bool) :
     EvalR (m.unbind a x) (.pair y z) (.ok v o (m1.unbind a x)) := by
   cases h with
   | pair h1 h2 => exact .pair (h1.unbind hyx a) (h2.unbind hzx a)
 
-theorem EvalR.pair_frame {m m1 : Mem} {y z x : Var} {v : Val} {o : Bool}
+theorem EvalR.pair_frame0 {m m1 : Mem} {y z x : Var} {v : Val} {o : Bool}
     (h : EvalR m (.pair y z) (.ok v o m1)) (hyx : y ≠ x) (hzx : z ≠ x) :
     m1.alloc = m.alloc ∧ m1.st x = m.st x := by
   cases h with
@@ -1373,6 +1445,20 @@ theorem EvalR.pair_frame {m m1 : Mem} {y z x : Var} {v : Val} {o : Bool}
     obtain ⟨a1, s1⟩ := h1.st_alloc
     obtain ⟨a2, s2⟩ := h2.st_alloc
     exact ⟨a2.trans a1, (s2 x hzx.symm).trans (s1 x hyx.symm)⟩
+
+theorem EvalR.pair_unbind {m m1 : Mem} {y z x : Var} {v : Val} {o : Bool} {sw : Bool}
+    (h : EvalR m (Rhs.kpair sw y z) (.ok v o m1)) (hyx : y ≠ x) (hzx : z ≠ x) (a : Nat → Bool) :
+    EvalR (m.unbind a x) (Rhs.kpair sw y z) (.ok v o (m1.unbind a x)) := by
+  cases sw
+  · exact EvalR.pair_unbind0 h hyx hzx a
+  · exact EvalR.pair_unbind0 h hzx hyx a
+
+theorem EvalR.pair_frame {m m1 : Mem} {y z x : Var} {v : Val} {o : Bool} {sw : Bool}
+    (h : EvalR m (Rhs.kpair sw y z) (.ok v o m1)) (hyx : y ≠ x) (hzx : z ≠ x) :
+    m1.alloc = m.alloc ∧ m1.st x = m.st x := by
+  cases sw
+  · exact EvalR.pair_frame0 h hyx hzx
+  · exact EvalR.pair_frame0 h hzx hyx
 
 theorem Mem.unbind_set (m : Mem) (a : Nat → Bool) (x : Var) (sl : Slot) :
     (m.unbind a x).set x sl = { m with alloc := a }.set x sl := by

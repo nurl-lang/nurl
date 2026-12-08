@@ -255,7 +255,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
     exact ⟨Ea, hy0, rfl, rfl, rfl, by simp, hK6.endOK 0, hyn⟩
   have hk := StmtT.letdk (P := P) (ξ := .none) (F := []) (x := 6) (y := 0) (z := 5) (f := 0) (Ey := Ea) (Ez := Et)
     (H := Ht) (zs := []) (Γ := K6) rfl (by simp [K6, K5, K4, K3, K2, K1, setE, upd]) (by simp) hy0 hys
-    (by simp [K6, setE, upd]) rfl t_keepZ t_keepH rfl (KeepUp.refl _)
+    (by simp [K6, setE, upd]) rfl t_keepZ t_keepH (SwapOK.false _ _) rfl (KeepUp.refl _)
     (LetdFn.of drop_ok (fun g hg => by cases hg)) h7.ofNone (hA7.endOK (by decide))
   have hE := hA7.exitSelf
   -- `slice_from_vec b`, then `slice_from_vec a`

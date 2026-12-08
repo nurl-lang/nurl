@@ -39,13 +39,13 @@ theorem StmtT.domTy {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
   | seq _ _ _ iha ihb =>
     intro hs; simp only [Stmt.src, Bool.and_eq_true] at hs; exact (iha hs.1).trans (ihb hs.2)
   | letv hks hx _ hr _ _ _ ih => exact fun _ => DomTy.exitScope_fresh hx hr.domTy (ih hks)
-  | @letk _ Γ Δ F x y z k Ey Ez H zs hks hx _ _ _ _ _ _ _ _ _ ih =>
+  | @letk _ Γ Δ F x y z k Ey Ez H zs sw hks hx _ _ _ _ _ _ _ hsw _ _ ih =>
     intro _
     have hm : DomTy Γ (A2.keepPre (y :: zs) x Γ) := ⟨fun v => by unfold A2.keepPre; split <;> simp,
       fun v E hv => by
         rcases keepPre_get hv with ⟨_, E0, h0, rfl⟩ | ⟨_, E0, h0, rfl⟩ <;> exact ⟨E0, h0, rfl, rfl⟩⟩
     exact DomTy.exitScope_fresh hx hm (ih hks)
-  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz hks hx _ _ _ _ _ _ _ _ _ _ _ _ _ ih =>
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz sw hks hx _ _ _ _ _ _ _ hsw _ _ _ _ _ _ ih =>
     intro _
     have hm : DomTy Γ (A2.keepPre (y :: zs) x Γ) := ⟨fun v => by unfold A2.keepPre; split <;> simp,
       fun v E hv => by
@@ -88,7 +88,7 @@ theorem StmtT.domTy {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
   | @assign _ Γ Γ1 F x r Ex E hx _ _ hr hty _ _ _ =>
     intro _
     exact (hr.domTy.kill _ _ _).setE ⟨Ex, hx, rfl, by simp [hty]⟩
-  | @assignk _ Γ F x y z Ex Ey Ez H zs hx _ hxm _ hxt =>
+  | @assignk _ Γ F x y z Ex Ey Ez H zs sw hx _ hxm _ hxt =>
     intro _
     have hm : DomTy Γ (A2.keepPre (y :: zs) x Γ) := ⟨fun v => by unfold A2.keepPre; split <;> simp,
       fun v E hv => by

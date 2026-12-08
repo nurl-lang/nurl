@@ -1868,6 +1868,23 @@ def Entry.rootTo (y x : Var) (E : Entry) : Entry := { E with held := A2.rootTo y
   | .taker y => some y
   | _ => none
 
+/-- AGORA-1177: the literal `letk`, `letdk` and `assignk` type: the moved
+    owner `y` as its first field, or (`sw`) as its second, behind the field
+    `z` copied in. -/
+def Rhs.kpair (sw : Bool) (y z : Var) : Rhs := .pair (cond sw z y) (cond sw y z)
+
+/-- ... and its type. -/
+def Ty.kprod (sw : Bool) (a b : Ty) : Ty := .prod (cond sw b a) (cond sw a b)
+
+@[simp] theorem Rhs.kpair_false (y z : Var) : Rhs.kpair false y z = .pair y z := rfl
+@[simp] theorem Rhs.kpair_true (y z : Var) : Rhs.kpair true y z = .pair z y := rfl
+@[simp] theorem Ty.kprod_false (a b : Ty) : Ty.kprod false a b = .prod a b := rfl
+@[simp] theorem Ty.kprod_true (a b : Ty) : Ty.kprod true a b = .prod b a := rfl
+
+theorem ownHeld_kprod (o sw : Bool) (a b : Ty) (H : List Dep) :
+    ownHeld o (Ty.kprod sw a b) H = ownHeld o (.prod a b) H := by
+  cases sw <;> simp [ownHeld, Ty.kprod, Ty.holdsView, Bool.or_comm]
+
 /-- S2a: the entry the binding `x` takes from the right-hand side `r`, typed
     `E`: an owner moved out of `y` (`RhsT.moveOwn`, `RhsT.moveUp`; S2b: or a
     payload taken out of `y`, `RhsT.takel`, `RhsT.taker`) holds what was
@@ -1876,6 +1893,16 @@ def Rhs.bindE (r : Rhs) (x : Var) (E : Entry) : Entry :=
   match r.movesFrom with
   | some y => if E.mode = .own then E.rootTo y x else E
   | none => E
+
+@[simp] theorem Rhs.kpair_rename (sw : Bool) (y z : Var) (ρ : Var → Var) :
+    (Rhs.kpair sw y z).rename ρ = Rhs.kpair sw (ρ y) (ρ z) := by
+  cases sw <;> rfl
+
+@[simp] theorem Rhs.kpair_bindE (sw : Bool) (y z x : Var) (E : Entry) : (Rhs.kpair sw y z).bindE x E = E := by
+  cases sw <;> rfl
+
+@[simp] theorem Ty.kprod_isStruct (sw : Bool) (a b : Ty) : (Ty.kprod sw a b).isStruct = true := by
+  cases sw <;> rfl
 
 
 theorem Dep.moveTo_kind (y x : Var) (d : Dep) : (d.moveTo y x).kind = d.kind := by
@@ -1981,6 +2008,7 @@ theorem Entry.moveAll_vdeps (y x : Var) (E : Entry) : (E.moveAll y x).vdeps = A2
 /-- AGORA-1173: every entry's memory dependencies rooted at `y`, rooted at `x`. -/
 def moveCtx (y x : Var) (Γ : Ctx) : Ctx := fun v => (Γ v).map (Entry.moveAll y x)
 
+
 /-- AGORA-1173: the binding a literal `pair y z` binds to `x`, of the type
     `t`, the owned `y` moved into its first field and `z` copied into its
     second: an integer, or (AGORA-1174) a view, whose dependencies `H` the
@@ -1993,6 +2021,9 @@ def keepE (Ey : Entry) (t : Ty) (H : List Dep) : Entry :=
 /-- `letk`'s literal is armed by nothing. -/
 @[simp] theorem Ty.dtorViews_prod (a b : Ty) : (Ty.prod a b).dtorViews = false := by
   simp [Ty.dtorViews, Ty.dnest]
+
+@[simp] theorem Ty.dtorViews_kprod (sw : Bool) (a b : Ty) : (Ty.kprod sw a b).dtorViews = false := by
+  cases sw <;> simp [Ty.kprod]
 
 /-- AGORA-1174: one dependency, moved from any of the owners `ys` to `x`. -/
 def Dep.moveToL (ys : List Var) (x : Var) (d : Dep) : Dep :=
@@ -2159,6 +2190,15 @@ inductive KeepZ (y z : Var) (Ez : Entry) : List Dep → List Var → Prop
   /-- ... or (AGORA-1174) an owner other than `y`, moved in too, whose views
       follow it as `y`'s do, and what it holds the literal holds. -/
   | own : Ez.mode = .own → z ≠ y → KeepZ y z Ez Ez.held [z]
+
+/-- AGORA-1177: the owner is the second field only beside a field copied in
+    (no other owner moved), and only if it holds nothing, of a type that
+    holds no views (so it holds nothing where a call places it either): the
+    literal then holds what the first field does, as `keepE` records it. -/
+def SwapOK (sw : Bool) (zs : List Var) (Ey : Entry) : Prop :=
+  sw = true → zs = [] ∧ Ey.held = [] ∧ Ey.ty.holdsView = false
+
+theorem SwapOK.false (zs : List Var) (Ey : Entry) : SwapOK false zs Ey := fun h => absurd h (by decide)
 
 /-- AGORA-1174: what the literal holds, `D`: dependencies named as a
     closure's capture may be named (`DepsNamed`), each rooted at a root of
@@ -4192,6 +4232,10 @@ def Rhs.vars : Rhs → List Var
   | .lockTake a => [a]
   | .lockRestore a y => [a, y]
   | .take y => [y]
+
+@[simp] theorem Rhs.mem_kpair_vars {w y z : Var} {sw : Bool} :
+    w ∈ (Rhs.kpair sw y z).vars ↔ w = y ∨ w = z := by
+  cases sw <;> simp [Rhs.kpair, Rhs.vars, or_comm]
 
 theorem Rhs.movesFrom_vars {r : Rhs} {y : Var} (h : r.movesFrom = some y) : y ∈ r.vars := by
   cases r <;> simp [Rhs.movesFrom] at h <;> subst h <;> simp [Rhs.vars]

@@ -295,9 +295,9 @@ theorem TypedAt.letv_rhs {P : Prog} {m : Mem} {x : Var} {r : Rhs} {s : Stmt}
   generalize hs : Stmt.letv x r s = s0 at ht
   induction ht with
   | letv _ _ _ hr _ _ _ => cases hs; exact ⟨_, hi, rhsT_rLive hr⟩
-  | @letk _ Γ Δ F x y z k Ey Ez H zs _ _ _ hy hys hz hzl hzk hH _ _ =>
+  | @letk _ Γ Δ F x y z k Ey Ez H zs sw _ _ _ hy hys hz hzl hzk hH hsw _ _ =>
     cases hs
-    obtain ⟨_, hr, _⟩ := RhsT.keepPair (F := F) hy hys.d hz hzl hzk hH
+    obtain ⟨_, hr, _⟩ := RhsT.keepPair (F := F) hy hys.d hz hzl hzk hH hsw
     exact ⟨_, hi, rhsT_rLive hr⟩
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
@@ -308,9 +308,9 @@ theorem TypedAt.letd_rhs {P : Prog} {m : Mem} {x : Var} {f : Nat} {r : Rhs} {s :
   generalize hs : Stmt.letd x f r s = s0 at ht
   induction ht with
   | letd _ _ _ hr _ _ _ _ _ _ _ => cases hs; exact ⟨_, hi, rhsT_rLive hr⟩
-  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz _ _ _ hy hys hz hzl hzk hH _ hup _ _ _ _ =>
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz sw _ _ _ hy hys hz hzl hzk hH hsw _ hup _ _ _ _ =>
     cases hs
-    obtain ⟨_, hr, _⟩ := RhsT.keepPair (F := F) hy hys hz hzl hzk (hH.ofUp hup)
+    obtain ⟨_, hr, _⟩ := RhsT.keepPair (F := F) hy hys hz hzl hzk (hH.ofUp hup) hsw
     exact ⟨_, hi, rhsT_rLive hr⟩
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
@@ -321,9 +321,9 @@ theorem TypedAt.assign_rhs {P : Prog} {m : Mem} {x : Var} {r : Rhs} (h : TypedAt
   generalize hs : Stmt.assign x r = s0 at ht
   induction ht with
   | assign _ _ _ hr _ _ _ _ => cases hs; exact ⟨_, hi, rhsT_rLive hr⟩
-  | @assignk _ Γ F x y z Ex Ey Ez H zs _ _ _ _ _ _ _ _ _ hy hys hz hzl hzk hH =>
+  | @assignk _ Γ F x y z Ex Ey Ez H zs sw _ _ _ _ _ _ _ _ _ hy hys hz hzl hzk hH hsw =>
     cases hs
-    obtain ⟨_, hr, _⟩ := RhsT.keepPair (F := F) hy hys.d hz hzl hzk hH
+    obtain ⟨_, hr, _⟩ := RhsT.keepPair (F := F) hy hys.d hz hzl hzk hH hsw
     exact ⟨_, hi, rhsT_rLive hr⟩
   | @assignm _ Γ F x y Ex Ey _ _ _ _ _ _ _ _ _ hy hys hH =>
     cases hs

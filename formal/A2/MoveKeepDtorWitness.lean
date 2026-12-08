@@ -147,7 +147,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
     exact ⟨Ea, hy0, rfl, rfl, rfl, rfl, by simp, hK5.endOK 0, hyn⟩
   have hk := StmtT.letdk (P := P) (ξ := .none) (F := []) (x := 4) (y := 0) (z := 3) (f := 0) (Ey := Ea) (Ez := intE)
     (H := []) (zs := []) (Γ := K5) rfl (by simp [K5, K4, K2, K1, setE, upd]) (by simp) hy0 hys.d
-    (by simp [K5, setE, upd]) rfl (KeepZ.int rfl rfl) (KeepH.nil _ _) rfl (KeepUp.refl _)
+    (by simp [K5, setE, upd]) rfl (KeepZ.int rfl rfl) (KeepH.nil _ _) (SwapOK.false _ _) rfl (KeepUp.refl _)
     (LetdFn.of drop_ok (fun g hg => by cases hg)) h5.ofNone ((hK7.exitScope 5).endOK _)
   -- `: i one 1`
   have h3 := StmtT.letv (P := P) (ξ := .none) (F := []) (x := 3) (r := .expr (.lit 1)) (Γ := K4) (Γ1 := K4) rfl

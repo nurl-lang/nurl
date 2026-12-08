@@ -284,30 +284,30 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     simp only [Stmt.src, Bool.and_eq_true] at hs
     have h1 := iha hs.1 (hanch.anti (fun v hv => by simp [Stmt.killVars, hv])) hn
     exact h1.trans (ihb hs.2 ((h1.anchRS hanch).anti (fun v hv => by simp [Stmt.killVars, hv])) (StmtT.names hP ha hs.1 hn))
-  | @letk _ Γ Δ F x y z k Ey Ez H zs hks hx hxF hy hys _ _ hzk hH _ he ih =>
+  | @letk _ Γ Δ F x y z k Ey Ez H zs sw hks hx hxF hy hys _ _ hzk hH hsw _ he ih =>
     intro _ hanch hn
-    have hnk := hn.keep (tz := .prod Ey.ty Ez.ty) hx hys.names hH
+    have hnk := hn.keep (tz := Ty.kprod sw Ey.ty Ez.ty) hx hys.names hH
     have hys' : ∀ w ∈ y :: zs, ∃ Ew, Γ w = some Ew ∧ Ew.mode = .own ∧ w ∉ F ∧
-        w ∈ (Stmt.letv x (.pair y z) k).killVars ∧ EndOK Γ w := fun w hw => by
+        w ∈ (Stmt.letv x (Rhs.kpair sw y z) k).killVars ∧ EndOK Γ w := fun w hw => by
       obtain ⟨Ew, h1, _, h3, _, _, hwF, hend, _⟩ := hys w hw
       refine ⟨Ew, h1, h3, hwF, ?_, hend⟩
       rcases List.mem_cons.mp hw with rfl | hw
-      · simp [Stmt.killVars, Rhs.vars]
-      · rw [hzk.mem hw]; simp [Stmt.killVars, Rhs.vars]
-    exact CtxRel.bindS (E := keepE Ey (.prod Ey.ty Ez.ty) H) hanch (by simp [Stmt.killVars]) hx hxF
+      · simp [Stmt.killVars]
+      · rw [hzk.mem hw]; simp [Stmt.killVars]
+    exact CtxRel.bindS (E := keepE Ey (Ty.kprod sw Ey.ty Ez.ty) H) hanch (by simp [Stmt.killVars]) hx hxF
       (CtxRel.keepPre hanch hys') (by simp [keepE])
       (by simp [keepE]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnk) he.1
-  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz hks hx hxF hy hys _ _ hzk hH _ _ _ _ he _ ih =>
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz sw hks hx hxF hy hys _ _ hzk hH hsw _ _ _ _ he _ ih =>
     intro _ hanch hn
-    have hnk := hn.keep (tz := .dtor f (.prod Ey.ty Ez.ty)) hx hys.names hH
+    have hnk := hn.keep (tz := .dtor f (Ty.kprod sw Ey.ty Ez.ty)) hx hys.names hH
     have hys' : ∀ w ∈ y :: zs, ∃ Ew, Γ w = some Ew ∧ Ew.mode = .own ∧ w ∉ F ∧
-        w ∈ (Stmt.letd x f (.pair y z) k).killVars ∧ EndOK Γ w := fun w hw => by
+        w ∈ (Stmt.letd x f (Rhs.kpair sw y z) k).killVars ∧ EndOK Γ w := fun w hw => by
       obtain ⟨Ew, h1, _, h3, _, hwF, hend, _⟩ := hys w hw
       refine ⟨Ew, h1, h3, hwF, ?_, hend⟩
       rcases List.mem_cons.mp hw with rfl | hw
-      · simp [Stmt.killVars, Rhs.vars]
-      · rw [hzk.mem hw]; simp [Stmt.killVars, Rhs.vars]
-    exact CtxRel.bindS (E := keepE Ey (.dtor f (.prod Ey.ty Ez.ty)) H) hanch (by simp [Stmt.killVars]) hx hxF
+      · simp [Stmt.killVars]
+      · rw [hzk.mem hw]; simp [Stmt.killVars]
+    exact CtxRel.bindS (E := keepE Ey (.dtor f (Ty.kprod sw Ey.ty Ez.ty)) H) hanch (by simp [Stmt.killVars]) hx hxF
       (CtxRel.keepPre hanch hys') (by simp [keepE])
       (by simp [keepE]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnk) he.1
   | @letv _ Γ Γ1 Δ F x r k E hks hx hxF hr _ hpin _ ih =>
@@ -501,16 +501,16 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     · simp [killE_mode, hm0]
     · simp [killE_ty, ht0, hty]
     · simp [killE_mode, hm0, hnrbx]
-  | @assignk _ Γ F x y z Ex Ey Ez H zs hx hxl hxm hxF hxt _ hxb hxn _ hy hys hz hzl hzk hH =>
+  | @assignk _ Γ F x y z Ex Ey Ez H zs sw hx hxl hxm hxF hxt _ hxb hxn _ hy hys hz hzl hzk hH =>
     intro _ hanch _
     obtain ⟨_, _, hxys, _⟩ := assignk_ne hx hxl hxn hy hys hz hzl hzk
     have hys' : ∀ w ∈ y :: zs, ∃ Ew, Γ w = some Ew ∧ Ew.mode = .own ∧ w ∉ F ∧
-        w ∈ (Stmt.assign x (.pair y z)).killVars ∧ EndOK Γ w := fun w hw => by
+        w ∈ (Stmt.assign x (Rhs.kpair sw y z)).killVars ∧ EndOK Γ w := fun w hw => by
       obtain ⟨Ew, h1, _, h3, _, _, hwF, hend, _⟩ := hys w hw
       refine ⟨Ew, h1, h3, hwF, ?_, hend⟩
       rcases List.mem_cons.mp hw with rfl | hw
-      · simp [Stmt.killVars, Rhs.vars]
-      · rw [hzk.mem hw]; simp [Stmt.killVars, Rhs.vars]
+      · simp [Stmt.killVars]
+      · rw [hzk.mem hw]; simp [Stmt.killVars]
     exact (CtxRel.keepPre hanch hys').trans (CtxRel.setE (Ex := Ex.moveAllL (y :: zs) x)
       (by simp [A2.keepPre, hxys, hx]) (by simp [keepE, hxm]) (by simp [keepE, hxt]) (by simp [hxm])
       fun hd => absurd hd (by simp [keepE, Ty.dtorViews_prod]))

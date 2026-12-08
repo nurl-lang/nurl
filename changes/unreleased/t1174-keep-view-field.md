@@ -23,4 +23,4 @@
   - `RSetup.OK` gains `Φdn`: no dead binding of the frame holds anything by name. `RSetup.canon_noRef` uses it.
   - `A2/SinkKeepWitness.lean`: the new probe `view_of_a_vec_kept_across_its_move_into_a_sink_call_that_hands_it_back_whole_runs_clean` is typed, safe and leak-free by `memory_safe` and `no_leak_end`.
   - No break: every existing function keeps nothing (`KeepOK.nil`), and no rule of nurlc changes.
-  - Still outside A2 (AGORA-1177): the owner handed back behind a first field that is not moved, and the core library constructors.
+  - Still outside A2 (AGORA-1177): the core library constructors. The owner handed back behind a copied first field is typed since AGORA-1177.

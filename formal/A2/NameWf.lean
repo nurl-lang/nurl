@@ -908,13 +908,13 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
     rcases ho with rfl | ho
     · exact ih hs hw.names
     · exact ho.names
-  | @letk _ Γ Δ F x y z k Ey Ez H zs hks hx _ hy hys _ _ _ hH _ _ ih =>
+  | @letk _ Γ Δ F x y z k Ey Ez H zs sw hks hx _ hy hys _ _ _ hH hsw _ _ ih =>
     intro _ hn
     exact (ih hks (hn.keep hx hys.names hH)).exitScope x
-  | @assignk _ Γ F x y z Ex Ey Ez H zs hx hxl _ _ _ _ _ hxn _ hy hys hz hzl hzk hH =>
+  | @assignk _ Γ F x y z Ex Ey Ez H zs sw hx hxl _ _ _ _ _ hxn _ hy hys hz hzl hzk hH =>
     intro _ hn
     obtain ⟨_, _, hxys, hxH⟩ := assignk_ne hx hxl hxn hy hys hz hzl hzk
-    have := (unbind_of_exit hxn (hn.exitScope x)).keep (tz := .prod Ey.ty Ez.ty) (upd_same _ _ _)
+    have := (unbind_of_exit hxn (hn.exitScope x)).keep (tz := Ty.kprod sw Ey.ty Ez.ty) (upd_same _ _ _)
       (hys.unbind hxys).names (hH.unbind hxH)
     rwa [keepCtx_unbind] at this
   | @assignm _ Γ F x y Ex Ey hx hxl _ _ _ _ _ hxn _ hy hys hH =>
@@ -923,7 +923,7 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
     have := (unbind_of_exit hxn (hn.exitScope x)).keep (tz := Ey.ty) (upd_same _ _ _)
       (hys.unbind hxys).names (((show KeepH Γ [y] (Ey.held ++ []) by rw [List.append_nil]; exact hH).unbind hxH))
     rwa [keepCtx_unbind] at this
-  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz hks hx _ hy hys _ _ _ hH _ _ _ _ _ _ ih =>
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz sw hks hx _ hy hys _ _ _ hH hsw _ _ _ _ _ _ ih =>
     intro _ hn
     exact (ih hks (hn.keep hx hys.names hH)).exitScope x
   | @letv _ Γ Γ1 Δ F x r k E hks hx _ hr _ _ _ ih =>

@@ -2598,13 +2598,13 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       (`MoveOK`), and the literal holds what the moved owners and the view
       held, which reaches none of them back (`KeepH`). -/
   | letk {Γ Δ : Ctx} {F : List Var} {x y z : Var} {s : Stmt} {Ey Ez : Entry} {H : List Dep}
-      {zs : List Var}
+      {zs : List Var} {sw : Bool}
       (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F)
       (hy : Γ y = some Ey) (hys : MoveOK Γ F (y :: zs))
       (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H zs)
-      (hH : KeepH Γ (y :: zs) (Ey.held ++ H))
-      (hb : StmtT P (ξ.under x) (keepCtx (y :: zs) x Γ Ey (.prod Ey.ty Ez.ty) H) F s Δ) (he : EndOK Δ x) :
-      StmtT P ξ Γ F (.letv x (.pair y z) s) (exitScope x Δ)
+      (hH : KeepH Γ (y :: zs) (Ey.held ++ H)) (hsw : SwapOK sw zs Ey)
+      (hb : StmtT P (ξ.under x) (keepCtx (y :: zs) x Γ Ey (Ty.kprod sw Ey.ty Ez.ty) H) F s Δ) (he : EndOK Δ x) :
+      StmtT P ξ Γ F (.letv x (Rhs.kpair sw y z) s) (exitScope x Δ)
   | letcall {Γ Γ1 Δ : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var} {s : Stmt}
       {E : Entry}
       (h1 : s.src = true) (h2 : Γ x = none) (h3 : x ∉ F) (h4 : CallT P Γ F f args E Γ1)
@@ -2674,13 +2674,14 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       they are rooted at the binding (`keepCtx`). No live binding depends on
       it, and ending it is fine (`EndOK`, as `letk`'s end asks). -/
   | assignk {Γ : Ctx} {F : List Var} {x y z : Var} {Ex Ey Ez : Entry} {H : List Dep} {zs : List Var}
+      {sw : Bool}
       (hx : Γ x = some Ex) (hxl : Ex.live = false) (hxm : Ex.mode = .own) (hxF : x ∉ F)
-      (hxt : Ex.ty = .prod Ey.ty Ez.ty) (hxd : Ex.dtor = false) (hxb : Ex.dbind = false)
+      (hxt : Ex.ty = Ty.kprod sw Ey.ty Ez.ty) (hxd : Ex.dtor = false) (hxb : Ex.dbind = false)
       (hxn : ∀ v E, Γ v = some E → E.live = true → x ∉ roots E.vdeps) (hxe : EndOK Γ x)
       (hy : Γ y = some Ey) (hys : MoveOK Γ F (y :: zs))
       (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H zs)
-      (hH : KeepH Γ (y :: zs) (Ey.held ++ H)) :
-      StmtT P ξ Γ F (.assign x (.pair y z)) (keepCtx (y :: zs) x Γ Ey (.prod Ey.ty Ez.ty) H)
+      (hH : KeepH Γ (y :: zs) (Ey.held ++ H)) (hsw : SwapOK sw zs Ey) :
+      StmtT P ξ Γ F (.assign x (Rhs.kpair sw y z)) (keepCtx (y :: zs) x Γ Ey (Ty.kprod sw Ey.ty Ez.ty) H)
   /-- AGORA-1174 (item 3): an owner moved whole into an owned binding that
       holds nothing and that nothing depends on keeps the owner's views, as
       `assignk` keeps a literal's: they are rooted at the binding
@@ -2827,20 +2828,20 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       destructor type over the literal's, and given no other value in its
       scope. -/
   | letdk {Γ Δ : Ctx} {F : List Var} {x y z : Var} {f : Nat} {s : Stmt} {Ey Ez : Entry} {H : List Dep}
-      {zs : List Var} {Hz : List Dep}
+      {zs : List Var} {Hz : List Dep} {sw : Bool}
       (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F)
       (hy : Γ y = some Ey) (hys : MoveOKd Γ F (y :: zs))
       (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez Hz zs)
-      (hH : KeepH Γ (y :: zs) (Ey.held ++ H))
-      (hfn : (Ty.prod Ey.ty Ez.ty).hasFn = false)
+      (hH : KeepH Γ (y :: zs) (Ey.held ++ H)) (hsw : SwapOK sw zs Ey)
+      (hfn : (Ty.kprod sw Ey.ty Ez.ty).hasFn = false)
       -- (what the literal is recorded as holding: what its fields hold, and
       -- perhaps more memory, of roots bound before it; armed if its type
       -- holds views, `keepE`)
       (hup : KeepUp Hz H)
-      (hdf : LetdFn P f (.prod Ey.ty Ez.ty) (.prod Ey.ty Ez.ty) x s)
-      (hb : StmtT P (ξ.underD x) (keepCtx (y :: zs) x Γ Ey (.dtor f (.prod Ey.ty Ez.ty)) H) F s Δ)
+      (hdf : LetdFn P f (Ty.kprod sw Ey.ty Ez.ty) (Ty.kprod sw Ey.ty Ez.ty) x s)
+      (hb : StmtT P (ξ.underD x) (keepCtx (y :: zs) x Γ Ey (.dtor f (Ty.kprod sw Ey.ty Ez.ty)) H) F s Δ)
       (he : EndOK Δ x) (hna : x ∉ s.assigns := by simp [Stmt.assigns]) :
-      StmtT P ξ Γ F (.letd x f (.pair y z) s) (exitScope x Δ)
+      StmtT P ξ Γ F (.letd x f (Rhs.kpair sw y z) s) (exitScope x Δ)
   /-- A3.2: `locked_update a f`: the lock `a` (a live lock share) shares is
       taken, and its payload, a `t`, is checked out to `x` for the body:
       owned (an integer is a plain integer binding), holding nothing (the

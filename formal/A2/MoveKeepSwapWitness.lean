@@ -1,0 +1,131 @@
+module
+
+public import A2.MoveKeepWitness
+
+@[expose] public section
+
+/-! AGORA-1177, a witness: a view of a `Vec` kept across the `Vec`'s move
+into a literal as its second field, then read. The probe
+`tools/fuzz/holes/view_of_a_vec_kept_across_its_move_into_a_literal_as_its_second_field_runs_clean.nu`:
+
+```
+: ( Vec i ) a ( vec_new [i] )
+( vec_push [i] a 5 )
+: ( Slice i ) s ( slice_from_vec [i] a )
+: W w @ W { 1 a }
+^ - ( slice_at [i] s 0 ) 5
+```
+
+The literal `@ W { 1 a }` is `letv w (pair one a)`. `StmtT.letk` with its
+swap flag set types it (`SwapOK`: the first field is a copied number, and
+`a` holds nothing): `s` is kept as a view of `w`, which owns `a`'s buffer
+now (`s_kept_by_letk`). The program is typed (`main_typed`), and every run
+of it is safe (`main_safe`) and, finished, leaks nothing (`main_no_leak`),
+by the crown theorems. -/
+
+namespace A2.MoveKeepSwapWitness
+open A2
+open A2.DynCell (NoRootb noRootb_empty)
+open A2.MoveKeepWitness (P p_ok p_codes Ea Es K1 K2 K4 K5 Es_path Es_vdeps)
+
+/-- `a` is 0, the number 5 is 1, `s` is 2, the number 1 is 3, `w` is 4, and
+    the element read is 5. -/
+def main : Stmt :=
+  .letv 0 (.new .int) (.letv 1 (.expr (.lit 5)) (.seq (.push 0 1)
+    (.letv 2 (.view 0) (.letv 3 (.expr (.lit 1)) (.letv 4 (.pair 3 0)
+      (.letv 5 (.sat 2 (.lit 0)) .skip))))))
+
+/-- After the literal, as `StmtT.letk` has it: `w` of type `W`, the number
+    first. -/
+def K6 : Ctx := keepCtx [0] 4 K5 Ea (.prod .int Ea.ty) []
+
+/-- **`letk` keeps it**: a live view of `w`, which owns the buffer now. -/
+theorem s_kept_by_letk : K6 2 = some (Es.moveAllL [0] 4) ∧ (Es.moveAllL [0] 4).live = true ∧
+    (Es.moveAllL [0] 4).path = [⟨4, .view⟩] := by
+  refine ⟨by rw [K6, keepCtx_ne (by decide) (by decide)]; rfl, rfl, ?_⟩
+  rw [Entry.moveAllL_path, Es_path]; decide
+
+/-- **The program is typed**, with the literal by `StmtT.letk`. -/
+theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
+  have hK1 : NoRootb K1 := noRootb_empty.setE (by simp [Ea])
+  have hK2 : NoRootb K2 := hK1.setE (by simp [intE])
+  have hK4 : NoRootb K4 := hK2.setE (by simp [Es])
+  have hK5 : NoRootb K5 := hK4.setE (by simp [intE])
+  have hy0 : K5 0 = some Ea := by simp [K5, K4, K2, K1, setE, upd]
+  have hK6 : NoRootb K6 := MoveKeepWitness.noRootb_keep hK5 _ [] (by simp)
+  -- the read `slice_at s 0`
+  have hsat : RhsT K6 [] (.sat 2 (.lit 0)) intE K6 :=
+    RhsT.sat (f := false) s_kept_by_letk.1 rfl rfl ExprT.lit (fun h => by cases h)
+  have hK7 := hK6.setE (x := 5) (E := intE) (by simp [intE])
+  have h5 := StmtT.letv (P := P) (ξ := .none) (F := []) (x := 5) (s := .skip) rfl
+    (by simp [K6, keepCtx, keepPre, moveCtx, setE, upd, K5, K4, K2, K1]) (by simp) hsat StmtT.skip
+    (hK7.endOK _) (fun h => by simp [intE] at h)
+  -- the literal `@ W { 1 a }`, keeping `s`: the owner second (`SwapOK`)
+  have hyn : ∀ v E, K5 v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ 0 := by
+    intro v E hv _ d hd hn
+    simp only [K5, K4, K2, K1, setE, upd] at hv
+    split at hv
+    · cases hv; simp [intE, Entry.vdeps, Mode.ownSlot] at hd
+    split at hv
+    · cases hv; rw [Es_vdeps] at hd; simp at hd; subst hd; simp [Kind.isName] at hn
+    split at hv
+    · cases hv; simp [intE, Entry.vdeps, Mode.ownSlot] at hd
+    split at hv
+    · cases hv; simp [Ea, Entry.vdeps, Mode.ownSlot] at hd
+    · cases hv
+  have hys : MoveOK K5 [] [0] := fun w hw => by
+    rw [List.mem_singleton] at hw; subst hw
+    exact ⟨Ea, hy0, rfl, rfl, rfl, rfl, by simp, hK5.endOK 0, hyn⟩
+  have hk := StmtT.letk (P := P) (ξ := .none) (F := []) (x := 4) (y := 0) (z := 3) (Ey := Ea) (Ez := intE) (H := [])
+    (zs := []) (sw := true) (Γ := K5) rfl (by simp [K5, K4, K2, K1, setE, upd]) (by simp) hy0 hys
+    (by simp [K5, setE, upd]) rfl (KeepZ.int rfl rfl) (KeepH.nil _ _) (fun _ => ⟨rfl, rfl, rfl⟩) h5.ofNone
+    ((hK7.exitScope 5).endOK _)
+  -- `: i one 1`
+  have h3 := StmtT.letv (P := P) (ξ := .none) (F := []) (x := 3) (r := .expr (.lit 1)) (Γ := K4) (Γ1 := K4) rfl
+    (by simp [K4, K2, K1, setE, upd]) (by simp) (RhsT.expr ExprT.lit) hk.ofNone
+    (((hK7.exitScope 5).exitScope 4).endOK _)
+  -- `slice_from_vec a`
+  have hview : RhsT K2 [] (.view 0) Es K2 :=
+    RhsT.view (f := false) (h := false) (by simp [K2, K1, setE, upd]) rfl rfl rfl
+      (fun h => by cases h) (fun h => by cases h)
+  have h2 := StmtT.letv (P := P) (ξ := .none) (F := []) (x := 2) (Γ := K2) (Γ1 := K2) rfl
+    (by simp [K2, K1, setE, upd]) (by simp) hview h3.ofNone
+    ((((hK7.exitScope 5).exitScope 4).exitScope 3).endOK _)
+  -- `vec_push a 5`: the element is a number, so the context is as it was
+  have hpush := StmtT.push (P := P) (ξ := .none) (F := []) (Γ := K2) (Γ1 := K2) (x := 0) (y := 1)
+    (Ex := Ea) (Ey := intE) (Ex1 := Ea) (t := .int) (D := [])
+    (by simp [K2, K1, setE, upd]) rfl rfl (by simp [canDo, Ea]) (by simp) (by simp [K2, setE, upd]) rfl rfl
+    (by decide) PushArg.int (by simp [roots]) (by simp [K2, K1, setE, upd]) rfl
+    (DtorSafe.of_none (fun v E h => (hK2 v E h).2.1) _ _ _) (fun h => by cases h)
+  have hpush2 : StmtT P .none K2 [] (.push 0 1) K2 := by
+    refine (fun Γ' (h : StmtT P .none K2 [] (.push 0 1) Γ') (e : Γ' = K2) => e ▸ h) _ hpush ?_
+    funext v
+    simp only [K2, K1, setE, upd, kill]
+    by_cases h0 : v = 0
+    · subst h0; simp [pushE, intE, Ty.owning, Ea, ownHeld]
+    by_cases h1 : v = 1
+    · subst h1; simp [killE, hits, intE, Entry.vdeps]
+    · simp [h0, h1]
+  have hseq := StmtT.seq (P := P) (ξ := .none) rfl hpush2 h2
+  have h1 := StmtT.letv (P := P) (ξ := .none) (F := []) (x := 1) (r := .expr (.lit 5)) (Γ := K1) (Γ1 := K1) rfl
+    (by simp [K1, setE, upd]) (by simp) (RhsT.expr ExprT.lit) hseq.ofNone
+    (((((hK7.exitScope 5).exitScope 4).exitScope 3).exitScope 2).endOK _)
+  exact ⟨_, StmtT.letv (P := P) (ξ := .none) (F := []) (x := 0) (r := .new .int) (Γ := fun _ => none) (Γ1 := fun _ => none)
+    rfl rfl (by simp) (RhsT.new rfl) h1.ofNone
+    ((((((hK7.exitScope 5).exitScope 4).exitScope 3).exitScope 2).exitScope 1).endOK _)⟩
+
+/-- **Every run of it is safe**: the read through the kept view never gets
+    stuck. -/
+theorem main_safe {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem 6) main (.ok m' s')) :
+    ¬ Stuck P m' s' := by
+  obtain ⟨Δ, ht⟩ := main_typed
+  exact memory_safe p_ok p_codes ht rfl (by simp [main, Stmt.codesOK, Rhs.codeOK]) (by decide) hr
+
+/-- **... and leaks nothing**: when it finishes, the buffer `w` owns has been
+    freed and no block is left. -/
+theorem main_no_leak {m' : Mem} (hr : Steps P (emptyMem 6) main (.ok m' .skip)) :
+    (∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none := by
+  obtain ⟨Δ, ht⟩ := main_typed
+  exact no_leak_end p_ok p_codes ht rfl (by simp [main, Stmt.codesOK, Rhs.codeOK]) (by decide) hr
+
+end A2.MoveKeepSwapWitness

@@ -110,15 +110,15 @@ theorem StmtT.mono {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt} 
   | skip  => intro ξ' hξ; exact StmtT.skip
   | seq a0 a1 a2 ih0 ih1 => intro ξ' hξ; exact StmtT.seq a0 (ih0 hξ) (ih1 hξ)
   | letv a0 a1 a2 a3 a4 a5 a6 ih0 => intro ξ' hξ; exact StmtT.letv a0 a1 a2 a3 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a5 a6
-  | letk a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 ih0 => intro ξ' hξ; exact StmtT.letk a0 a1 a2 a3 a4 a5 a6 a7 a8 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a10
-  | letdk a0 a1 a2 a3 a4 a5 a6 a7 a8 b0 b1 b2 a9 a10 a11 ih0 => intro ξ' hξ; exact StmtT.letdk a0 a1 a2 a3 a4 a5 a6 a7 a8 b0 b1 b2 (ih0 (fun _ _ h => ⟨h.1, h.2.1, hξ _ _ h.2.2⟩)) a10 a11
+  | letk a0 a1 a2 a3 a4 a5 a6 a7 a8 c0 a9 a10 ih0 => intro ξ' hξ; exact StmtT.letk a0 a1 a2 a3 a4 a5 a6 a7 a8 c0 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a10
+  | letdk a0 a1 a2 a3 a4 a5 a6 a7 a8 c0 b0 b1 b2 a9 a10 a11 ih0 => intro ξ' hξ; exact StmtT.letdk a0 a1 a2 a3 a4 a5 a6 a7 a8 c0 b0 b1 b2 (ih0 (fun _ _ h => ⟨h.1, h.2.1, hξ _ _ h.2.2⟩)) a10 a11
   | letcall a0 a1 a2 a3 a4 a5 a6 a7 ih0 => intro ξ' hξ; exact StmtT.letcall a0 a1 a2 a3 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a5 a6 a7
   | letcallk a0 a1 a2 a3 a4 a5 a6 a7 ih0 => intro ξ' hξ; exact StmtT.letcallk a0 a1 a2 a3 a4 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a6 a7
   | scope a0 a1 a2 a3 ih0 => intro ξ' hξ; exact StmtT.scope a0 a1 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a3
   | rbind a0 a1 a2 a3 a4 a5 a6 ih0 => intro ξ' hξ; exact StmtT.rbind a0 a1 a2 a3 a4 a5 a6
   | frozen a0 a1 a2 a3 ih0 => intro ξ' hξ; exact StmtT.frozen a0 a1 a2 a3
   | assign a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 => intro ξ' hξ; exact StmtT.assign a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10
-  | assignk a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 => intro ξ' hξ; exact StmtT.assignk a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14
+  | assignk a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 => intro ξ' hξ; exact StmtT.assignk a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15
   | assignm a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 => intro ξ' hξ; exact StmtT.assignm a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11
   | ite a0 a1 a2 a3 a4 ih0 ih1 => intro ξ' hξ; exact StmtT.ite a0 a1 a2 (ih0 hξ) (ih1 hξ)
   | «while» a0 a1 a2 ih0 => intro ξ' hξ; exact StmtT.«while» a0 a1 (ih0 hξ)
@@ -1079,10 +1079,10 @@ theorem StmtT.dkeep {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
     intro ho hp
     exact (iha ho hp).trans ((DKeep.of_src hb ihb).mono fun _ _ h => by cases h) fun _ h => h
   | letv hs _ _ hr _ _ _ ih => exact fun _ _ => DKeep.bind hr.dkeep (DKeep.of_src hs ih)
-  | letk hs _ _ _ hys _ _ _ _ _ _ ih =>
+  | letk hs _ _ _ hys _ _ _ _ _ _ _ ih =>
     exact fun _ _ => DKeep.bind (DKeep.keepPre fun w hw => by
       obtain ⟨_, _, _, _, _, _, _, hend, _⟩ := hys w hw; exact hend.2.2) (DKeep.of_src hs ih)
-  | letdk hs _ _ _ hys _ _ _ _ _ _ _ _ _ _ ih =>
+  | letdk hs _ _ _ hys _ _ _ _ _ _ _ _ _ _ _ ih =>
     exact fun _ _ => DKeep.bind (DKeep.keepPre fun w hw => by
       obtain ⟨_, _, _, _, _, _, hend, _⟩ := hys w hw; exact hend.2.2) (DKeep.of_src hs ih)
   | withLock hs _ _ _ _ _ _ _ _ _ _ _ ih => exact fun _ _ => DKeep.bind (DKeep.refl _ _) (DKeep.of_src hs ih)
@@ -1109,7 +1109,7 @@ theorem StmtT.dkeep {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
     intro _ _
     exact (DKeep.keepPre fun w hw => by
       obtain ⟨_, _, _, _, _, _, _, hend, _⟩ := hys w hw; exact hend.2.2).setE
-      fun hd => absurd hd (by simp [keepE, Ty.dtorViews_prod])
+      fun hd => absurd hd (by simp [keepE])
   | assignm _ _ _ _ _ _ _ _ _ hy hys =>
     intro _ _
     obtain ⟨Ey', hy', _, _, _, hyd, _, hend, _⟩ := hys _ (List.mem_singleton_self _)
@@ -1319,8 +1319,8 @@ theorem StmtT.dstay {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
   | skip => exact DStay.refl _ _
   | seq hb _ _ iha ihb => exact iha.trans (src0 hb ihb) fun _ _ h => by cases h
   | letv hs hx _ hr _ _ _ ih => exact DStay.bind hx hr.dstay (src0 hs ih)
-  | letk hs hx _ _ _ _ _ _ _ _ _ ih => exact DStay.bind hx DStay.keepPre (src0 hs ih)
-  | letdk hs hx _ _ _ _ _ _ _ _ _ _ _ _ _ ih => exact DStay.bind hx DStay.keepPre (src0 hs ih)
+  | letk hs hx _ _ _ _ _ _ _ _ _ _ ih => exact DStay.bind hx DStay.keepPre (src0 hs ih)
+  | letdk hs hx _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => exact DStay.bind hx DStay.keepPre (src0 hs ih)
   | withLock hs hx _ _ _ _ _ _ _ _ _ _ ih => exact DStay.bind hx (DStay.refl _ _) (src0 hs ih)
   | scopeL _ _ _ _ _ _ _ _ _ ih => exact ih.exitScope
   | letcall hs hx _ hc _ _ _ _ ih => exact DStay.bind hx hc.dstay (src0 hs ih)

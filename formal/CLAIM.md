@@ -1505,12 +1505,18 @@ Outside A2:
   (`A2.keptCase`). The probe
   `view_of_a_vec_kept_across_its_move_into_a_sink_call_that_hands_it_back_whole_runs_clean`
   is typed, safe and leak-free (`A2.SinkKeepWitness.main_safe`,
-  `A2.SinkKeepWitness.main_no_leak`). Still outside (AGORA-1177): the
-  owner moved into a literal, or handed back in one, behind a first
-  field that is not moved (`@ W { 1 v }`, the probe
-  `view_of_a_vec_handed_to_a_sink_that_hands_it_back_whole_runs_clean`),
-  and the core library constructors (`arc_new`, `rc_new`, `box_new`, …)
-  by their declared summaries. Only a view alive at the move follows; one
+  `A2.SinkKeepWitness.main_no_leak`). The owner may be the literal's
+  second field, behind a copied number or view (AGORA-1177: `letk`,
+  `letdk` and `assignk` take a swap flag, `Rhs.kpair`, `Ty.kprod`), if it
+  holds nothing and its type holds no views (`SwapOK`): the probes
+  `view_of_a_vec_kept_across_its_move_into_a_literal_as_its_second_field_runs_clean`
+  (`: W w @ W { 1 a }`) and
+  `view_of_a_vec_handed_to_a_sink_that_hands_it_back_whole_runs_clean`
+  (`^ @ W { 1 v }`) are typed, safe and leak-free
+  (`A2.MoveKeepSwapWitness.main_safe`, `A2.MoveKeepSwapWitness.main_no_leak`,
+  `A2.SinkKeepSwapWitness.main_safe`, `A2.SinkKeepSwapWitness.main_no_leak`).
+  Still outside (AGORA-1177): the core library constructors (`arc_new`,
+  `rc_new`, `box_new`, …) by their declared summaries. Only a view alive at the move follows; one
   that had ended before (the buffer grown, the owner given a new value)
   stays ended. A callee that may release the owner on some path keeps
   nothing (`KeepOK` fails), and the views end at the call as A2's move

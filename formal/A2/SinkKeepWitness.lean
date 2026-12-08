@@ -69,6 +69,7 @@ theorem wrap_body {Γ0 : Ctx} (h0 : Γ0 0 = some Ea) (h1 : Γ0 1 = some Er) (h2 
       obtain ⟨d, hd, hdr⟩ := List.mem_map.mp hm
       rw [(hdeps' v E hv d hd).1] at hdr; cases hdr)
     (hK.endOK 1) hy0 hys (by simp [setE, upd]) rfl (KeepZ.int rfl rfl) (KeepH.nil _ _)
+    (SwapOK.false _ _)
   exact StmtT.letv (P := P) (ξ := .none) (F := []) (x := 2) (r := .expr (.lit 1)) (Γ := Γ0) (Γ1 := Γ0)
     rfl h2 (by simp) (RhsT.expr ExprT.lit) ha
     ((MoveKeepWitness.noRootb_keep hK _ [] (by simp)).endOK _)
