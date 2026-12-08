@@ -138,6 +138,25 @@ $ `llvm_ir.nu`
     ^ `.ctl`
 }
 
+// The function the definition `name` is of: `lln` for its simd tiers and
+// its `.ctl` body (tv_own_defs), else `name` itself. What the core IR says
+// of a function (its sinks, lends, forgets, protected temporaries and arm
+// bindings, D0b-D0d) is keyed by its own name and holds for each of its
+// definitions: a tier or a `.ctl` body is its body, so every lookup takes
+// this name, and a result still names the definition that was checked.
+@ tv_def_of s name → String {
+    : String n ( string_from name )
+    : ~ i ti 0
+    ~ < ti TV_DEFS {
+        : s suf ( tv_tier_suffix ti )
+        ? ( string_ends_with n suf ) {
+            ^ ( string_substr n 0 - ( string_len n ) ( nurl_str_len suf ) )
+        } {}
+        = ti + ti 1
+    }
+    ^ n
+}
+
 // The LLVM definitions of the own function `lln` (AGORA-1067): itself and
 // the tiers of a `simd` one, or its `.ctl` body (AGORA-1165). Every one is
 // checked, and the function's status is the worst of theirs. Another

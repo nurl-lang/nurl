@@ -7,7 +7,7 @@
 // (a push: its loop writes the header it would read), an `inout` handle,
 // a closure's and a --keep function's keep the handle. Borrowed, taken
 // over, kept and emptied. vec_ctl_param_ir.sh checks how each one crosses.
-// Prints 35, 0, 0, 5, 12, 3, 7, 6, 4, 9, 41, 2 and 5.
+// Prints 35, 0, 0, 5, 12, 3, 7, 6, 4, 9, 41, 2, 5, 3, 0 and 0.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -80,14 +80,23 @@ $ `stdlib/core/vec.nu`
 
 : Holder { ( Vec i ) v }
 
+// moves the holder's Vec out: the caller gets the holder back with the
+// field emptied, a null handle
+@ take inout Holder h → i {
+    : ( Vec i ) t . h v
+    ^ ( consume t )
+}
+
+// no loop: the null handle, as it always was
+@ vlen ( Vec i ) v → i { ^ ( vec_len [i] v ) }
+
 @ main → i {
     : ( Vec i ) a ( vec_new [i] )
     ( vec_push [i] a 1 ) ( vec_push [i] a 2 ) ( vec_push [i] a 3 )
     : ( Vec i ) b ( vec_new [i] )
     ( vec_push [i] b 4 ) ( vec_push [i] b 5 ) ( vec_push [i] b 7 )
     ( nurl_println ( nurl_str_int ( dot a b ) ) )
-    // an empty Vec and an empty String: the handle's block is null, the
-    // callee sees the null handle it was given
+    // an empty Vec and an empty String: a block of length 0
     : ( Vec i ) e ( vec_new [i] )
     ( nurl_println ( nurl_str_int ( dot e e ) ) )
     ( nurl_println ( nurl_str_int ( name_len ( string_new ) ) ) )
@@ -117,5 +126,12 @@ $ `stdlib/core/vec.nu`
     ( vec_push [i] f 0 )
     ( fill f 4 )
     ( nurl_println ( nurl_str_int ( vec_len [i] f ) ) )
+    // a genuine null handle (a field moved out through `inout`): `dot`'s
+    // body is handed the zero block for it and reads the empty Vec that
+    // `vlen`, which keeps the handle, reads
+    : ~ Holder z @ Holder { ( vec_clone [i] b ) }
+    ( nurl_println ( nurl_str_int ( take z ) ) )
+    ( nurl_println ( nurl_str_int ( dot . z v . z v ) ) )
+    ( nurl_println ( nurl_str_int ( vlen . z v ) ) )
     ^ 0
 }

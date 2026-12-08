@@ -1339,8 +1339,8 @@ the LLVM / C11 memory model rather than redefining it.
   entered, the line stating its blocks 24 dereferenceable bytes (an
   `llvm.assume`, what each parameter's `dereferenceable(24)` states
   already, said where LLVM 21 on can use it), and reads the body as a
-  definition of `@__nurl_fn.F`, with its summary, as it does a
-  `simd` tier. The reading is strict: only the exact lines nurlc writes,
+  definition of `@__nurl_fn.F`, with its summary and every protection
+  the core IR records for `@__nurl_fn.F`, as it does a `simd` tier. The reading is strict: only the exact lines nurlc writes,
   in nurlc's order, and only for a type whose layout is the one-pointer
   handle; a function left with a block parameter it never rebuilt, a
   half-written argument, or a line that names a block before or past its rebuild is

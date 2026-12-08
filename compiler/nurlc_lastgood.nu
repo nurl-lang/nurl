@@ -122432,7 +122432,8 @@ unsafe @ __ir_calls_level s ir i set → i {
     // pointer an iteration). Only the data pointer's read (nurl_vctl_data)
     // states it: a length or a capacity is read where it is used, ahead
     // of the check it feeds, and a block a looping function borrows is
-    // dereferenceable as its parameter (`F.ctl`, AGORA-1165). Each
+    // dereferenceable as its parameter and where each of its loops is
+    // entered (`F.ctl`, __vctl_assume, AGORA-1165). Each
     // assumption costs every later pass that asks what is known of a
     // value: on every read of the block they were 2.4% of clang's time on
     // nurl-cert, and bought no instruction on any bench.
@@ -127255,6 +127256,9 @@ unsafe @ __dce_print_range i from i to → v {
 : ~ i g_fold_cap 0
 : ~ i g_fold_touched 0
 : ~ i g_fold_nt 0
+// The line `F.ctl`'s body (AGORA-1165) writes ahead of each branch into a
+// loop, stating its blocks there (__vctl_assume); `` in every other body.
+: ~ s g_vctl_as ``
 : ~ i g_fold_tcap 0
 : ~ i g_fold_flist 0
 : ~ i g_fold_nf 0
@@ -129492,9 +129496,43 @@ unsafe @ __fold_zeroes_next i ls i le → b {
 }
 
 // Write function [st, en) with its flags folded.
+// Is the line [ls, le) a branch into a loop, `  br label %loop_check_N`
+// with `loop_check_N:` the next line? A loop's back edge and a `continue`
+// branch there too, but from inside the loop, where another line follows.
+@ __vctl_loop_entry i ls i le → b {
+    ? ! ( __fold_at ls `  br label %loop_check_` 23 ) { ^ F } {}
+    : i n - le + ls 12
+    : i nx + le 1
+    ? ! ( __fold_at + nx n `:` 1 ) { ^ F } {}
+    : ~ i k 0
+    ~ < k n {
+        ? != ( __fold_byte + + ls 12 k ) ( __fold_byte + nx k ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// [st, en) as __ir_write_range writes it, with g_vctl_as ahead of each
+// branch into a loop (__vctl_loop_entry).
+@ __vctl_write_range i st i en i part → v {
+    ? == 0 ( nurl_str_len g_vctl_as ) { ( __ir_write_range st en part ) ^ v } {}
+    : ~ i run st
+    : ~ i p st
+    ~ < p en {
+        : i le ( __fold_next p en 10 )
+        ? & < le en ( __vctl_loop_entry p le ) {
+            ( __ir_write_range run p part )
+            ( __ir_puts g_vctl_as part )
+            = run p
+        } {}
+        = p + le 1
+    }
+    ( __ir_write_range run en part )
+}
+
 unsafe @ __ir_fold_range i st i en i part → v {
     ? | == g_fold_flags 0 < ( __fold_find st en `@.__nurl_` 9 0 ) 0 {
-        ( __ir_write_range st en part ) ^ v
+        ( __vctl_write_range st en part ) ^ v
     } {}
     // The first round reads the function's text and keeps what the rounds
     // after need (g_fold_rec); they read none of it again. The register
@@ -129526,7 +129564,7 @@ unsafe @ __ir_fold_range i st i en i part → v {
         = round + round 1
         = again & > ( __fold_settle_flags ) 0 < round 4
     }
-    ? == g_fold_nt 0 { ( __ir_write_range st en part ) ^ v } {}
+    ? == g_fold_nt 0 { ( __vctl_write_range st en part ) ^ v } {}
     // The same lines again, from pass 1's ends (en: no newline).
     : ~ i p st
     : ~ i k 0
@@ -129534,6 +129572,10 @@ unsafe @ __ir_fold_range i st i en i part → v {
         : i le ( nurl_peek # s g_fold_eols k )
         = k + k 1
         ? >= le en { ( __fold_put_range p en part 0 ) = p en } {
+            ? & != 0 ( nurl_str_len g_vctl_as ) ( __vctl_loop_entry p le ) {
+                ( __fold_flush part )
+                ( __ir_puts g_vctl_as part )
+            } {}
             ( __fold_emit_line p le part )
             = p + le 1
         }
@@ -129581,8 +129623,10 @@ unsafe @ __ir_fold_range i st i en i part → v {
 //     zero block back to null at entry and rebuilds `%x` from it
 //     (__vctl_rebuild): the body is the one it always was, every read,
 //     write and comparison sees the handle the caller had, and its 24
-//     header bytes may be read anywhere in it, so LICM lifts those reads
-//     out of every loop;
+//     header bytes may be read anywhere in it — stated again where each
+//     loop is entered (__vctl_assume: LLVM 21 on reads the parameter's
+//     `dereferenceable` at entry alone) — so LICM lifts those reads out
+//     of every loop;
 //   * `F`, `alwaysinline`, what every call names (__vctl_wrapper), in
 //     the whole module `linkonce_odr` too, gone once inlined: it maps
 //     each such handle's null block to the zero block and calls `F.ctl`.
@@ -129602,10 +129646,20 @@ unsafe @ __ir_fold_range i st i en i part → v {
 
 // Is `t` (an LLVM type) a Vec or String handle passed by value: the
 // library's `%String` or a `%Vec__…` instance, whose one field is the
-// control block? Read off the struct, not the name: a program may define
-// a `String` of its own (`: String { s ptr i len }`, a fat pointer).
+// control block? The library's own, by the file that declares it (a
+// trusted `core/string.nu`, `core/vec.nu`): a program may declare a
+// `String` (or a generic `Vec`) of its own, and one whose single field is
+// a pointer (`: String { s ptr }`) can point at a 3-byte literal, where
+// `dereferenceable(24)` would be false. Then read off the struct as well.
 @ __vctl_ty s t → b {
     ? | ( seq t `%String` ) & == 1 ( nurl_str_starts t `%Vec__` ) < ( nurl_str_find t `*` ) 0 {} { ^ F }
+    // (a generic instance's template and file as __ty_sealed reads them)
+    : b str ( seq t `%String` )
+    : s gbase ( nurl_sym_get2 g_impl_name_syms `libhs##` t )
+    ? & ! str ! ( seq gbase `Vec` ) { ^ F } {}
+    : s df ? str ( nurl_sym_get2 g_vis_syms `String` `__src_file` ) ( nurl_sym_get2 g_generic_struct_syms gbase `__sfile` )
+    ? ! ( bck_trusted_file df ) { ^ F } {}
+    ? == 0 ( nurl_str_ends df ? str `core/string.nu` `core/vec.nu` ) { ^ F } {}
     : s sn ( nurl_str_slice t 1 - ( nurl_str_len t ) 1 )
     ? ! ( seq ( nurl_sym_get2 g_root_syms sn `__field_count` ) `1` ) { ^ F } {}
     ^ ( seq ( nurl_llty ( nurl_sym_get2 g_root_syms sn `__idx_0__type` ) ) `i8*` )
@@ -129759,6 +129813,37 @@ unsafe @ __ir_fold_range i st i en i part → v {
     ^ out
 }
 
+// What `F.ctl` states ahead of each loop it enters: every block it takes
+// is 24 dereferenceable bytes there. The parameter says so already
+// (`dereferenceable(24)`), but from LLVM 21 on that holds where the
+// function is entered and no further: a function that may free (any that
+// can panic: the recover journal is drained) keeps it from any later
+// point, so a header read behind a bounds check stayed in the loop again.
+// Stated where the loop is entered, it holds where LICM hoists to. It is
+// true there for the reason the parameter is: the caller holds the
+// handle for the whole call, `F` neither takes it over, nor keeps it,
+// nor reallocates it (__vctl_which), and a call that hands the same
+// block to `F` twice, one of them to be changed, is refused by the
+// borrow checker; the zero block is a constant.
+@ __vctl_assume s hd s which → s {
+    : i lp ( __vctl_lp hd )
+    : i ps ( nurl_sym_new )
+    : i np ( __vctl_params hd lp ps )
+    : ~ s out ``
+    : ~ i j 0
+    ~ < j np {
+        ? ( str_contains_word which ( nurl_str_int j ) ) {
+            : s p ( nurl_sym_get ps ( nurl_str_int j ) )
+            : i sp ( __str_rfind_char p 32 )
+            : s b ( nurl_str_cat4 `"dereferenceable"(i8* ` ( nurl_str_slice p + sp 1 - - ( nurl_str_len p ) sp 1 ) `.ctl, i64 24)` `` )
+            = out ? == ( nurl_str_len out ) 0 b ( nurl_str_cat3 out `, ` b )
+        } {}
+        = j + j 1
+    }
+    ( nurl_sym_free ps )
+    ^ ( nurl_str_cat3 `  call void @llvm.assume(i1 true) [ ` out ` ]\n` )
+}
+
 unsafe @ __ir_write_function i st i en i part → v {
     // A program function that may borrow a Vec or String in a loop
     // (AGORA-1165, __vctl_which): the header line is searched first, the
@@ -129808,7 +129893,9 @@ unsafe @ __ir_write_function i st i en i part → v {
             ? != 0 g_sanitize_address { ( __ir_puts ` sanitize_address` part ) } {}
             ( __ir_write_range p + q 9 part )
             ( __ir_puts ( __vctl_rebuild hd which ) part )
+            = g_vctl_as ( __vctl_assume hd which )
             ( __ir_fold_range + q 9 en part )
+            = g_vctl_as ``
             ^ v
         } {}
         ? == 0 g_sanitize_address { ( __ir_fold_range st en part ) ^ v } {}

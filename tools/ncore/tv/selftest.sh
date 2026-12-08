@@ -761,6 +761,27 @@ case "$("$NURL_CERT" tv "$TMP/ttwice.ll" --protect "$TMP/t.protect" --sums "$TMP
   *"mismatch 1") echo "ok: a_temporary_released_twice caught" ;;
   *) echo "FAIL: a_temporary_released_twice not caught"; fail=1 ;;
 esac
+# D0d through the split (AGORA-1165): `g` borrows a Vec and loops, so its
+# body is `g.ctl`; the protection of `mk`'s temporary, recorded for `g`,
+# holds in that body too (a lookup by the definition's own name missed it)
+T="$D/temporary_read_in_a_split_function.nu"
+"$NURLC" "$T" > "$TMP/ts.ll" || exit 1
+"$NURLC" --emit-core "$T" > "$TMP/ts.core" || exit 1
+"$NURLC" --g "$T" > "$TMP/ts.g.ll" || exit 1
+"$NURL_CERT" tvir "$TMP/ts.core" "$TMP/ts.g.ll" > "$TMP/ts.protect"
+grep -q "^__nurl_fn.g call:mk:1:" "$TMP/ts.protect" || { echo "FAIL: D0d found no never-moved temporary in g"; fail=1; }
+grep -q "define i64 @__nurl_fn.g.ctl(" "$TMP/ts.ll" || { echo "FAIL: g is not split"; fail=1; }
+vok __nurl_fn.g.ctl "$TMP/ts.ll" --protect "$TMP/ts.protect" --sums "$TMP/ts.core" || { echo "FAIL: the split temporary program does not validate"; fail=1; }
+treg=$(awk '/define i64 @__nurl_fn.g.ctl\(/{m=1} m && /^}/{m=0} m && /call [^@]*@__nurl_fn.look\(/ { sub(/.*@__nurl_fn.look\(/, ""); sub(/\).*/, ""); n = split($0, a, " "); print a[n]; exit }' "$TMP/ts.ll")
+awk -v R="$treg" '/define i64 @__nurl_fn.g.ctl\(/{m=1} m && /^}/{m=0}
+  { if (m && /@__nurl_fn.look\(/) sub(/@__nurl_fn.look\(/, "@__nurl_fn.eat(")
+    if (m && /call void @__dropifv_/ && index($0, R ")")) next
+    print }' "$TMP/ts.ll" > "$TMP/tshand.ll"
+grep -q "@__nurl_fn.eat(%Vec__i64 $treg)" "$TMP/tshand.ll" || { echo "FAIL: the split temporary hand-on edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/tshand.ll" --protect "$TMP/ts.protect" --sums "$TMP/ts.core" | tail -1)" in
+  *"mismatch 1") echo "ok: never_moved_temporary_handed_to_a_sink_in_a_ctl_body caught (D0d)" ;;
+  *) echo "FAIL: never_moved_temporary_handed_to_a_sink_in_a_ctl_body not caught"; fail=1 ;;
+esac
 # D0d: `v` moved into `eat` on the then arm only, in the IR; the LLVM's arms
 # swapped, so it is handed on the else arm (and released on the then arm):
 # each path is consistent, only the IR's arm tells

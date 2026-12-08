@@ -193,7 +193,7 @@ elif "$CLANG" -O2 -flto $OPAQUE_FLAGS -Wno-override-module "$WORK/a.ll" "$RUNTIM
     rc=$?
     out="$(tr '\n' ' ' < "$WORK/out.txt")"
     if [ "$rc" -ne 0 ]; then bad "the program exits 0" "exit $rc: $out"
-    elif [ "$out" = "35 0 0 5 12 3 7 6 4 9 41 2 5 " ]; then note "the program exits 0 and prints 35 0 0 5 12 3 7 6 4 9 41 2 5" ok
+    elif [ "$out" = "35 0 0 5 12 3 7 6 4 9 41 2 5 3 0 0 " ]; then note "the program exits 0 and prints 35 0 0 5 12 3 7 6 4 9 41 2 5 3 0 0" ok
     else bad "the program's output" "$out"; fi
 else
     bad "the program builds" "$(tail -3 "$WORK/build.log")"
