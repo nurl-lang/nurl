@@ -16,8 +16,8 @@ one operation, or, at a block's end, takes an edge to a successor's start.
 A walk from a block's start is a finite execution of the graph
 (`Walk.toPathPre`), the paths `D.checkCFG_prefix_sound` covers.
 
-`LowK P own rv s p` is one way through a source body `s` in an ideal
-lowering's order. A `sink` argument is loaded into its register ahead of the call and
+`LowK P own rv s o p` is one way through a source body `s` in an ideal
+lowering's order; `Emb` covers the ways that end normally (`o = none`). A `sink` argument is loaded into its register ahead of the call and
 sunk at the call (`loadsR`, `sinksR`, D/HandOver.lean). The own bit of each
 binding is the one `own` gives it, the compiler's drop flag. An owning
 binding is registered in the panic journal and forgotten before its drop;
@@ -143,36 +143,37 @@ inductive Emb (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option
     order, with the bindings' own bits `own` gives, is a walk of the graph
     from where the body starts to where it ends. -/
 theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Option Var} {s : SK} {p : List D.JOp}
-    (hl : LowK P own rv s p) : ∀ {A C : Nat × Nat}, Emb P cfg own rv s A C → Walk cfg A p C := by
+    (hl : LowK P own rv s none p) : ∀ {A C : Nat × Nat}, Emb P cfg own rv s A C → Walk cfg A p C := by
+  generalize hn : (none : Option Nat) = o at hl
   induction hl with
   | skip => intro A C he; cases he; exact .refl
   | seq _ _ iha ihb =>
     intro A C he; cases he with
-    | seq h1 h2 => exact (iha h1).trans (ihb h2)
+    | seq h1 h2 => exact (iha rfl h1).trans (ihb hn h2)
   | letNew _ ih =>
     intro A C he; cases he with
-    | letNew hw h2 => exact hw.trans (ih h2)
+    | letNew hw h2 => exact hw.trans (ih hn h2)
   | letExpr _ ih =>
     intro A C he; cases he with
-    | letExpr hw h2 => exact hw.trans (ih h2)
+    | letExpr hw h2 => exact hw.trans (ih hn h2)
   | letVar ho _ ih =>
     intro A C he; cases he with
-    | letVar hw h2 => rw [ho] at hw; exact hw.trans (ih h2)
+    | letVar hw h2 => rw [ho] at hw; exact hw.trans (ih hn h2)
   | letVarB ho _ ih =>
     intro A C he; cases he with
-    | letVar hw h2 => rw [ho] at hw; exact hw.trans (ih h2)
+    | letVar hw h2 => rw [ho] at hw; exact hw.trans (ih hn h2)
   | scope ho _ ih =>
     intro A C he; cases he with
-    | scope h1 hw => rw [ho] at hw; exact (ih h1).trans hw
+    | scope h1 hw => rw [ho] at hw; exact (ih hn h1).trans hw
   | scopeB ho _ ih =>
     intro A C he; cases he with
-    | scope h1 hw => rw [ho] at hw; exact (ih h1).trans hw
+    | scope h1 hw => rw [ho] at hw; exact (ih hn h1).trans hw
   | iteT _ ih =>
     intro A C he; cases he with
-    | ite w1 h1 _ _ => exact w1.trans (ih h1)
+    | ite w1 h1 _ _ => exact w1.trans (ih hn h1)
   | iteF _ ih =>
     intro A C he; cases he with
-    | ite _ _ w2 h2 => exact w2.trans (ih h2)
+    | ite _ _ w2 h2 => exact w2.trans (ih hn h2)
   | whileExit =>
     intro A C he; cases he with
     | «while» _ _ w2 => exact w2
@@ -180,16 +181,17 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Op
     intro A C he
     cases he with
     | «while» w1 hs w2 =>
-      have := (w1.trans (ihs hs)).trans (ihw (.while w1 hs w2))
+      have := (w1.trans (ihs rfl hs)).trans (ihw hn (.while w1 hs w2))
       simpa using this
   | letcall hf _ ih =>
     intro A C he; cases he with
     | letcall hf' hw h2 =>
       rw [hf] at hf'; cases hf'
-      have := hw.trans (ih h2)
+      have := hw.trans (ih hn h2)
       simpa [List.append_assoc] using this
-  | mid _ _ => intro A C he; cases he
-  | dtor _ _ => intro A C he; cases he
+  | seqX _ _ | whileX _ _ | blockX _ _ | exit => cases hn
+  | mid _ _ | dtor _ _ | block _ _ | blockX0 _ _ | assignExpr | assignVar _ | assignVarB _ =>
+    intro A C he; cases he
 
 /-- **A run's lowering is an execution of the graph**: a way through a body
     placed in the graph from a block's start (`stepsK_low` gives the run's) is
@@ -197,7 +199,7 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Op
     `D.checkCFG_prefix_sound` proves safe. -/
 theorem LowK.pathPre {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Option Var}
     {s : SK} {p : List D.JOp} {i : Nat} {b : D.Block} {C : Nat × Nat}
-    (hl : LowK P own rv s p) (he : Emb P cfg own rv s (i, 0) C) (hb : cfg[i]? = some b) :
+    (hl : LowK P own rv s none p) (he : Emb P cfg own rv s (i, 0) C) (hb : cfg[i]? = some b) :
     D.PathPre cfg i p :=
   (Emb.sound hl he).toPathPre hb
 
@@ -336,7 +338,8 @@ theorem embB_sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → O
   | .while .., .scope .., _, _, h | .while .., .ite .., _, _, h => by simp [embB] at h
   | .letcall .., .skip, _, _, h | .letcall .., .seq .., _, _, h | .letcall .., .scope .., _, _, h
   | .letcall .., .ite .., _, _, h | .letcall .., .while .., _, _, h => by simp [embB] at h
-  | .mid .., _, _, _, h | .dtor .., _, _, _, h => by simp [embB] at h
+  | .mid .., _, _, _, h | .dtor .., _, _, _, h | .block .., _, _, _, h | .exit .., _, _, _, h
+  | .assignExpr .., _, _, _, h | .assignVar .., _, _, _, h => by simp [embB] at h
 
 /-- A small graph and body, checked by evaluation: `let x = new; drop x`
     in one block. -/
@@ -382,6 +385,10 @@ def SK.ofStmt (regs : Var → List Var) : Stmt → Option SK
     | _, _ => none
   | .while c s => (SK.ofStmt regs s).map (.while c)
   | .letcall x f args s => (SK.ofStmt regs s).map (.letcall x f args (regs x))
+  | .block s => (SK.ofStmt regs s).map .block
+  | .exit n => some (.exit n)
+  | .assign x (.expr e) => some (.assignExpr x e)
+  | .assign x (.var y) => some (.assignVar x y)
   | _ => none
 
 /-- **The body read off a statement is that statement**, with nothing in
@@ -430,6 +437,29 @@ theorem SK.ofStmt_sound {regs : Var → List Var} :
     obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
     obtain ⟨h1, h2⟩ := ih hs
     exact ⟨by simp [SK.stmt, h1], h2⟩
+  | block s ih =>
+    intro k h
+    simp only [SK.ofStmt] at h
+    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨h1, h2⟩ := ih hs
+    exact ⟨by simp [SK.stmt, h1], h2⟩
+  | exit n =>
+    intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
+  | assign x r =>
+    intro k h
+    cases r <;> simp only [SK.ofStmt, Option.some.injEq, reduceCtorEq] at h
+    all_goals first | (subst h; exact ⟨rfl, trivial⟩) | cases h
   | _ => intro k h; simp [SK.ofStmt] at h
+
+/-- A `void` function's body as nurl-cert's `tolean.nu` emits it: a block
+    around the result's assignment and the exit of the block. -/
+example : SK.ofStmt (fun _ => []) (.block (.seq (.assign 2 (.expr (.lit 0))) (.exit 0))) =
+    some (.block (.seq (.assignExpr 2 (.lit 0)) (.exit 0))) := rfl
+
+/-- An early return from inside a scope: the result from a variable, then the
+    exit; what follows it is read too. -/
+example : (SK.ofStmt (fun _ => [])
+    (.block (.seq (.letv 3 (.new .int) (.seq (.assign 2 (.var 3)) (.exit 0))) (.exit 0)))).isSome =
+      true := rfl
 
 end D.Tie

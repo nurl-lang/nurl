@@ -134,130 +134,284 @@ def callOps (rv : Var → Option Var) (fn : Fn) (x : Var) (args rs : List Var) :
   loadsR fn.params args rs ++ (sinksR fn.params args rs ++
     .panicPt :: (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x))
 
-/-- `EmbE J P cfg own rv s A KA C KC`: the body `s` sits in the graph from
-    `A` to `C`, each chunk's emitted operations along a walk shadowing its
-    ideal chunk, from the slots `KA` that may differ at `A` to `KC` at `C`. -/
+/-- The ideal chunk of an assignment from a variable: into an owning slot,
+    what it held is dropped and the owner moved in; into a borrowing one,
+    no slot's block or flag changes. -/
+def asgOps (own : Var → Bool) (x y : Var) : List D.JOp :=
+  if own x then [.drop x, .off x, .copy x y, .off y] else []
+
+/-! ## Where an exit lands
+
+An exit leaves the blocks around it up to its target and the scopes inside
+them. `XS` is the blocks around a point, innermost first: each block's end
+(where an exit of it lands), what that position promises, and the scopes
+opened inside the block so far, innermost first. An exit that leaves `n`
+blocks besides the innermost runs the ideal ends of every scope it leaves
+(`exitOps`), and lands at the `n`-th block's end (`tgt`). -/
+
+/-- A block around a point: its end, what the end promises, and the scopes
+    opened inside it so far, innermost first. -/
+structure XT where
+  pos : Nat × Nat
+  sz : SZ
+  scopes : List Var
+
+/-- The blocks around a point, innermost first. -/
+abbrev XS := List XT
+
+/-- A scope opened inside the innermost block. -/
+def XS.push (x : Var) : XS → XS
+  | [] => []
+  | t :: ts => { t with scopes := x :: t.scopes } :: ts
+
+/-- Where an exit that leaves `n` blocks besides the innermost lands, and what
+    that position promises. -/
+def tgt (Γ : XS) (n : Nat) : Option ((Nat × Nat) × SZ) := Γ[n]?.map fun t => (t.pos, t.sz)
+
+/-- The ideal ends of the scopes such an exit leaves, innermost first. -/
+def exitOps (own : Var → Bool) : XS → Nat → List D.JOp
+  | [], _ => []
+  | t :: _, 0 => t.scopes.flatMap (endOps own)
+  | t :: ts, n + 1 => t.scopes.flatMap (endOps own) ++ exitOps own ts n
+
+theorem tgt_push {x : Var} {Γ : XS} {n : Nat} : tgt (XS.push x Γ) n = tgt Γ n := by
+  cases Γ with
+  | nil => rfl
+  | cons t ts => cases n <;> rfl
+
+/-- A scope opened inside the innermost block is left first. -/
+theorem exitOps_push {own : Var → Bool} {x : Var} {Γ : XS} {n : Nat} {T : (Nat × Nat) × SZ}
+    (h : tgt Γ n = some T) : exitOps own (XS.push x Γ) n = endOps own x ++ exitOps own Γ n := by
+  cases Γ with
+  | nil => simp [tgt] at h
+  | cons t ts => cases n <;> simp [XS.push, exitOps, List.append_assoc]
+
+/-- `EmbE J P cfg own rv Γ s A KA C KC`: the body `s`, inside the blocks `Γ`,
+    sits in the graph from `A` to `C`, each chunk's emitted operations along a
+    walk shadowing its ideal chunk, from the slots `KA` that may differ at `A`
+    to `KC` at `C`. A block's end is where an exit of it lands; an exit's
+    emitted operations shadow the ends of the scopes it leaves, along a walk
+    to its target. -/
 inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var) :
-    SK → Nat × Nat → SZ → Nat × Nat → SZ → Prop
-  | skip {A : Nat × Nat} {K K' : SZ} : SZ.le K K' → EmbE J P cfg own rv .skip A K A K'
-  | seq {a b : SK} {A B C : Nat × Nat} {KA KB KC : SZ} :
-      EmbE J P cfg own rv a A KA B KB → EmbE J P cfg own rv b B KB C KC →
-      EmbE J P cfg own rv (.seq a b) A KA C KC
-  | letNew {x : Var} {t : Ty} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
+    XS → SK → Nat × Nat → SZ → Nat × Nat → SZ → Prop
+  | skip {Γ : XS} {A : Nat × Nat} {K K' : SZ} : SZ.le K K' → EmbE J P cfg own rv Γ .skip A K A K'
+  | seq {Γ : XS} {a b : SK} {A B C : Nat × Nat} {KA KB KC : SZ} :
+      EmbE J P cfg own rv Γ a A KA B KB → EmbE J P cfg own rv Γ b B KB C KC →
+      EmbE J P cfg own rv Γ (.seq a b) A KA C KC
+  | letNew {Γ : XS} {x : Var} {t : Ty} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
       {q : List D.JOp} :
       Walk cfg A q B → ShRun J KA [.new x, .jpush x x] q KB →
-      EmbE J P cfg own rv (.scope x s) B KB C KC → EmbE J P cfg own rv (.letNew x t s) A KA C KC
-  | letExpr {x : Var} {e : Expr} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
+      EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
+      EmbE J P cfg own rv Γ (.letNew x t s) A KA C KC
+  | letExpr {Γ : XS} {x : Var} {e : Expr} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
       {q : List D.JOp} :
       Walk cfg A q B → ShRun J KA [.put x] q KB →
-      EmbE J P cfg own rv (.scope x s) B KB C KC → EmbE J P cfg own rv (.letExpr x e s) A KA C KC
-  | letVar {x y : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
+      EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
+      EmbE J P cfg own rv Γ (.letExpr x e s) A KA C KC
+  | letVar {Γ : XS} {x y : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
       Walk cfg A q B → ShRun J KA (varOps own x y) q KB →
-      EmbE J P cfg own rv (.scope x s) B KB C KC → EmbE J P cfg own rv (.letVar x y s) A KA C KC
-  | scope {x : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
-      EmbE J P cfg own rv s A KA B KB → Walk cfg B q C → ShRun J KB (endOps own x) q KC →
-      EmbE J P cfg own rv (.scope x s) A KA C KC
-  | ite {c : Expr} {a b : SK} {A A1 A2 C : Nat × Nat} {K KC : SZ} :
-      Walk cfg A [] A1 → EmbE J P cfg own rv a A1 K C KC →
-      Walk cfg A [] A2 → EmbE J P cfg own rv b A2 K C KC →
-      EmbE J P cfg own rv (.ite c a b) A K C KC
-  | while {c : Expr} {s : SK} {A B C : Nat × Nat} {K H : SZ} :
-      SZ.le K H → Walk cfg A [] B → EmbE J P cfg own rv s B H A H → Walk cfg A [] C →
-      EmbE J P cfg own rv (.while c s) A K C H
-  | letcall {x : Var} {f : Nat} {args rs : List Var} {k : SK} {fn : Fn} {A B C : Nat × Nat}
-      {KA KB KC : SZ} {q : List D.JOp} :
+      EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
+      EmbE J P cfg own rv Γ (.letVar x y s) A KA C KC
+  | scope {Γ : XS} {x : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
+      EmbE J P cfg own rv (XS.push x Γ) s A KA B KB → Walk cfg B q C →
+      ShRun J KB (endOps own x) q KC → EmbE J P cfg own rv Γ (.scope x s) A KA C KC
+  | ite {Γ : XS} {c : Expr} {a b : SK} {A A1 A2 C : Nat × Nat} {K KC : SZ} :
+      Walk cfg A [] A1 → EmbE J P cfg own rv Γ a A1 K C KC →
+      Walk cfg A [] A2 → EmbE J P cfg own rv Γ b A2 K C KC →
+      EmbE J P cfg own rv Γ (.ite c a b) A K C KC
+  | while {Γ : XS} {c : Expr} {s : SK} {A B C : Nat × Nat} {K H : SZ} :
+      SZ.le K H → Walk cfg A [] B → EmbE J P cfg own rv Γ s B H A H → Walk cfg A [] C →
+      EmbE J P cfg own rv Γ (.while c s) A K C H
+  | letcall {Γ : XS} {x : Var} {f : Nat} {args rs : List Var} {k : SK} {fn : Fn}
+      {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
       P[f]? = some fn → Walk cfg A q B → ShRun J KA (callOps rv fn x args rs) q KB →
-      EmbE J P cfg own rv (.scope x (.seq .skip k)) B KB C KC →
-      EmbE J P cfg own rv (.letcall x f args rs k) A KA C KC
+      EmbE J P cfg own rv Γ (.scope x (.seq .skip k)) B KB C KC →
+      EmbE J P cfg own rv Γ (.letcall x f args rs k) A KA C KC
+  /-- a block: its end is where an exit of it lands -/
+  | block {Γ : XS} {s : SK} {A C : Nat × Nat} {KA KC : SZ} :
+      EmbE J P cfg own rv (⟨C, KC, []⟩ :: Γ) s A KA C KC →
+      EmbE J P cfg own rv Γ (.block s) A KA C KC
+  /-- an exit: the ends of the scopes it leaves, along a walk to its target;
+      it does not end where it starts -/
+  | exit {Γ : XS} {n : Nat} {A C T : Nat × Nat} {KA KC KT : SZ} {q : List D.JOp} :
+      tgt Γ n = some (T, KT) → Walk cfg A q T → ShRun J KA (exitOps own Γ n) q KT →
+      EmbE J P cfg own rv Γ (.exit n) A KA C KC
+  | assignExpr {Γ : XS} {x : Var} {e : Expr} {A C : Nat × Nat} {KA KC : SZ} {q : List D.JOp} :
+      Walk cfg A q C → ShRun J KA [] q KC → EmbE J P cfg own rv Γ (.assignExpr x e) A KA C KC
+  | assignVar {Γ : XS} {x y : Var} {A C : Nat × Nat} {KA KC : SZ} {q : List D.JOp} :
+      Walk cfg A q C → ShRun J KA (asgOps own x y) q KC →
+      EmbE J P cfg own rv Γ (.assignVar x y) A KA C KC
 
-/-- **The emitted embedding is sound**: every lowering of the body has a walk
-    of the graph, from where the body starts to where it ends, whose
-    operations shadow it. -/
-theorem EmbE.sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
-    {rv : Var → Option Var} {s : SK} {p : List D.JOp} (hl : LowK P own rv s p) :
-    ∀ {A C : Nat × Nat} {KA KC : SZ}, EmbE J P cfg own rv s A KA C KC →
-      ∃ q, Walk cfg A q C ∧ ShRun J KA p q KC := by
+/-- Where a way through a body placed from `A` to `C` inside the blocks `Γ`
+    goes: one that ends normally has a walk to `C` shadowing it; one that
+    takes an exit leaving `n` blocks has a walk to the exit's target
+    shadowing it followed by the ends of the scopes it leaves outside the
+    body. -/
+def EOut (J : Bool) (cfg : D.CFG) (own : Var → Bool) (Γ : XS) (A : Nat × Nat) (KA : SZ)
+    (C : Nat × Nat) (KC : SZ) : Option Nat → List D.JOp → Prop
+  | none, p => ∃ q, Walk cfg A q C ∧ ShRun J KA p q KC
+  | some n, p => ∃ T KT q, tgt Γ n = some (T, KT) ∧ Walk cfg A q T ∧
+      ShRun J KA (p ++ exitOps own Γ n) q KT
+
+/-- A chunk in front of a way. -/
+theorem EOut.pre {J : Bool} {cfg : D.CFG} {own : Var → Bool} {Γ : XS} {A B C : Nat × Nat}
+    {KA KB KC : SZ} {o : Option Nat} {p1 p2 q1 : List D.JOp}
+    (h : EOut J cfg own Γ B KB C KC o p2) (hw : Walk cfg A q1 B) (hs : ShRun J KA p1 q1 KB) :
+    EOut J cfg own Γ A KA C KC o (p1 ++ p2) := by
+  cases o with
+  | none =>
+    obtain ⟨q2, w2, s2⟩ := h
+    exact ⟨q1 ++ q2, hw.trans w2, hs.append s2⟩
+  | some n =>
+    obtain ⟨T, KT, q2, ht, w2, s2⟩ := h
+    exact ⟨T, KT, q1 ++ q2, ht, hw.trans w2, by simpa [List.append_assoc] using hs.append s2⟩
+
+/-- **The emitted embedding is sound**, for every way: one that ends normally
+    has a walk of the graph from where the body starts to where it ends whose
+    operations shadow it; one that takes an exit, a walk to the exit's
+    target. -/
+theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
+    {rv : Var → Option Var} {s : SK} {o : Option Nat} {p : List D.JOp} (hl : LowK P own rv s o p) :
+    ∀ {Γ : XS} {A C : Nat × Nat} {KA KC : SZ}, EmbE J P cfg own rv Γ s A KA C KC →
+      EOut J cfg own Γ A KA C KC o p := by
   induction hl with
   | skip =>
-    intro A C KA KC he
+    intro Γ A C KA KC he
     cases he with
     | skip hle => exact ⟨[], .refl, (ShRun.nil _ _).weaken (SZ.le_refl _) hle⟩
   | seq _ _ iha ihb =>
-    intro A C KA KC he; cases he with
+    intro Γ A C KA KC he; cases he with
     | seq h1 h2 =>
       obtain ⟨q1, w1, s1⟩ := iha h1
-      obtain ⟨q2, w2, s2⟩ := ihb h2
-      exact ⟨q1 ++ q2, w1.trans w2, s1.append s2⟩
+      exact (ihb h2).pre w1 s1
+  | seqX _ iha =>
+    intro Γ A C KA KC he; cases he with
+    | seq h1 _ => have h := iha h1; exact h
   | letNew _ ih =>
-    intro A C KA KC he; cases he with
-    | letNew hw hs h2 =>
-      obtain ⟨q2, w2, s2⟩ := ih h2
-      exact ⟨_, hw.trans w2, by simpa using hs.append s2⟩
+    intro Γ A C KA KC he; cases he with
+    | letNew hw hs h2 => simpa using (ih h2).pre hw hs
   | letExpr _ ih =>
-    intro A C KA KC he; cases he with
-    | letExpr hw hs h2 =>
-      obtain ⟨q2, w2, s2⟩ := ih h2
-      exact ⟨_, hw.trans w2, by simpa using hs.append s2⟩
+    intro Γ A C KA KC he; cases he with
+    | letExpr hw hs h2 => simpa using (ih h2).pre hw hs
   | letVar ho _ ih =>
-    intro A C KA KC he; cases he with
+    intro Γ A C KA KC he; cases he with
     | letVar hw hs h2 =>
-      obtain ⟨q2, w2, s2⟩ := ih h2
       simp only [varOps, ho, ite_true] at hs
-      exact ⟨_, hw.trans w2, by simpa using hs.append s2⟩
+      simpa using (ih h2).pre hw hs
   | letVarB ho _ ih =>
-    intro A C KA KC he; cases he with
+    intro Γ A C KA KC he; cases he with
     | letVar hw hs h2 =>
-      obtain ⟨q2, w2, s2⟩ := ih h2
       simp only [varOps, ho, Bool.false_eq_true, ite_false] at hs
-      exact ⟨_, hw.trans w2, by simpa using hs.append s2⟩
-  | scope ho _ ih =>
-    intro A C KA KC he; cases he with
+      simpa using (ih h2).pre hw hs
+  | @scope x _ o p ho _ ih =>
+    intro Γ A C KA KC he; cases he with
     | scope h1 hw hs =>
-      obtain ⟨q1, w1, s1⟩ := ih h1
       simp only [endOps, ho, ite_true] at hs
-      exact ⟨_, w1.trans hw, s1.append hs⟩
-  | scopeB ho _ ih =>
-    intro A C KA KC he; cases he with
+      cases o with
+      | none =>
+        obtain ⟨q1, w1, s1⟩ := ih h1
+        exact ⟨_, w1.trans hw, s1.append hs⟩
+      | some n =>
+        obtain ⟨T, KT, q1, ht, w1, s1⟩ := ih h1
+        rw [tgt_push] at ht
+        rw [exitOps_push ht] at s1
+        exact ⟨T, KT, q1, ht, w1, by
+          simpa only [endOps, ho, ite_true, List.append_assoc] using s1⟩
+  | @scopeB x _ o p ho _ ih =>
+    intro Γ A C KA KC he; cases he with
     | scope h1 hw hs =>
-      obtain ⟨q1, w1, s1⟩ := ih h1
       simp only [endOps, ho, Bool.false_eq_true, ite_false] at hs
-      exact ⟨_, w1.trans hw, s1.append hs⟩
+      cases o with
+      | none =>
+        obtain ⟨q1, w1, s1⟩ := ih h1
+        exact ⟨_, w1.trans hw, s1.append hs⟩
+      | some n =>
+        obtain ⟨T, KT, q1, ht, w1, s1⟩ := ih h1
+        rw [tgt_push] at ht
+        rw [exitOps_push ht] at s1
+        exact ⟨T, KT, q1, ht, w1, by
+          simpa only [endOps, ho, Bool.false_eq_true, ite_false, List.append_assoc] using s1⟩
   | iteT _ ih =>
-    intro A C KA KC he; cases he with
-    | ite w1 h1 _ _ =>
-      obtain ⟨q, w, s⟩ := ih h1
-      exact ⟨q, w1.trans w, s⟩
+    intro Γ A C KA KC he; cases he with
+    | ite w1 h1 _ _ => simpa using (ih h1).pre w1 (ShRun.nil _ _)
   | iteF _ ih =>
-    intro A C KA KC he; cases he with
-    | ite _ _ w2 h2 =>
-      obtain ⟨q, w, s⟩ := ih h2
-      exact ⟨q, w2.trans w, s⟩
+    intro Γ A C KA KC he; cases he with
+    | ite _ _ w2 h2 => simpa using (ih h2).pre w2 (ShRun.nil _ _)
   | whileExit =>
-    intro A C KA KC he; cases he with
+    intro Γ A C KA KC he; cases he with
     | «while» hle _ _ w2 => exact ⟨[], w2, (ShRun.nil _ _).weaken hle (SZ.le_refl _)⟩
   | whileRound _ _ ihs ihw =>
-    intro A C KA KC he
+    intro Γ A C KA KC he
     cases he with
     | «while» hle w1 hs w2 =>
       obtain ⟨q1, wq1, s1⟩ := ihs hs
-      obtain ⟨q2, wq2, s2⟩ := ihw (.while (SZ.le_refl _) w1 hs w2)
-      exact ⟨q1 ++ q2, (w1.trans wq1).trans wq2,
-        (s1.weaken hle (SZ.le_refl _)).append s2⟩
+      have h2 := ihw (.while (SZ.le_refl _) w1 hs w2)
+      have := (h2.pre (w1.trans wq1) (s1 : ShRun J _ _ _ _)).pre (Walk.refl)
+        ((ShRun.nil _ _).weaken hle (SZ.le_refl _))
+      simpa using this
+  | whileX _ ihs =>
+    intro Γ A C KA KC he
+    cases he with
+    | «while» hle w1 hs _ =>
+      have h1 := ihs hs
+      have := h1.pre w1 ((ShRun.nil _ _).weaken hle (SZ.le_refl _))
+      simp only [List.nil_append] at this
+      exact this
   | letcall hf _ ih =>
-    intro A C KA KC he; cases he with
+    intro Γ A C KA KC he; cases he with
     | letcall hf' hw hs h2 =>
       rw [hf] at hf'; cases hf'
-      obtain ⟨q2, w2, s2⟩ := ih h2
-      refine ⟨_, hw.trans w2, ?_⟩
-      have := hs.append s2
+      have := (ih h2).pre hw hs
       simpa [callOps, List.append_assoc] using this
-  | mid _ _ => intro A C KA KC he; cases he
-  | dtor _ _ => intro A C KA KC he; cases he
+  | mid _ _ => intro Γ A C KA KC he; cases he
+  | dtor _ _ => intro Γ A C KA KC he; cases he
+  | block _ ih =>
+    intro Γ A C KA KC he; cases he with
+    | block h1 => have h := ih h1; exact h
+  | blockX0 _ ih =>
+    intro Γ A C KA KC he; cases he with
+    | block h1 =>
+      obtain ⟨T, KT, q, ht, w, s⟩ := ih h1
+      simp only [tgt, List.getElem?_cons_zero, Option.map_some, Option.some.injEq,
+        Prod.mk.injEq] at ht
+      obtain ⟨rfl, rfl⟩ := ht
+      exact ⟨q, w, by simpa [exitOps] using s⟩
+  | blockX _ ih =>
+    intro Γ A C KA KC he; cases he with
+    | block h1 =>
+      obtain ⟨T, KT, q, ht, w, s⟩ := ih h1
+      exact ⟨T, KT, q, by simpa [tgt] using ht, w, by simpa [exitOps] using s⟩
+  | exit =>
+    intro Γ A C KA KC he; cases he with
+    | exit ht hw hs => exact ⟨_, _, _, ht, hw, by simpa using hs⟩
+  | assignExpr =>
+    intro Γ A C KA KC he; cases he with
+    | assignExpr hw hs => exact ⟨_, hw, hs⟩
+  | assignVar ho =>
+    intro Γ A C KA KC he; cases he with
+    | assignVar hw hs =>
+      simp only [asgOps, ho, ite_true] at hs
+      exact ⟨_, hw, hs⟩
+  | assignVarB ho =>
+    intro Γ A C KA KC he; cases he with
+    | assignVar hw hs =>
+      simp only [asgOps, ho, Bool.false_eq_true, ite_false] at hs
+      exact ⟨_, hw, hs⟩
+
+/-- **The emitted embedding is sound**: every lowering of the body that ends
+    normally has a walk of the graph, from where the body starts to where it
+    ends, whose operations shadow it. -/
+theorem EmbE.sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
+    {rv : Var → Option Var} {s : SK} {p : List D.JOp} (hl : LowK P own rv s none p) :
+    ∀ {Γ : XS} {A C : Nat × Nat} {KA KC : SZ}, EmbE J P cfg own rv Γ s A KA C KC →
+      ∃ q, Walk cfg A q C ∧ ShRun J KA p q KC :=
+  fun he => EmbE.sound_out hl he
 
 /-! ## The check nurl-cert's emitted positions go through -/
 
 /-- The positions of an emitted embedding, each with the slots that may differ
-    there, and each chunk's emitted operations. -/
+    there, and each chunk's emitted operations. A block's end is the body's;
+    an exit's target is its block's. -/
 inductive EAE where
   | skip
   | seq (B : Nat × Nat) (KB : SZ) (a b : EAE)
@@ -265,7 +419,10 @@ inductive EAE where
   | scope (B : Nat × Nat) (KB : SZ) (q : List D.JOp) (body : EAE)
   | ite (A1 A2 : Nat × Nat) (a b : EAE)
   | while (B : Nat × Nat) (H : SZ) (body : EAE)
-deriving DecidableEq, Repr
+  | block (body : EAE)
+  | exit (q : List D.JOp)
+  | assign (q : List D.JOp)
+deriving Repr
 
 /-- One chunk, checked: its emitted operations `q` along a walk from `A` to
     `B`, shadowing the ideal `p` from `KA`, with the slots at its end within
@@ -290,106 +447,130 @@ theorem chunkB_sound {J : Bool} {cfg : D.CFG} {n : Nat} {A B : Nat × Nat} {KA K
       ⟨fun x hx => by simpa using hs.1 x hx, fun x hx => by simpa using hs.2 x hx⟩
   · cases hs
 
-/-- The emitted embedding, checked against the positions, with `n` moves
-    allowed per walk and per shadow. -/
-def embBE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var)
-    (n : Nat) : SK → EAE → Nat × Nat → SZ → Nat × Nat → SZ → Bool
-  | .skip, .skip, A, KA, C, KC => A == C && SZ.leB KA KC
-  | .seq a b, .seq B KB ea eb, A, KA, C, KC =>
-    embBE J P cfg own rv n a ea A KA B KB && embBE J P cfg own rv n b eb B KB C KC
-  | .letNew x _ s, .bind q B KB e, A, KA, C, KC =>
-    chunkB J cfg n A KA [.new x, .jpush x x] q B KB && embBE J P cfg own rv n (.scope x s) e B KB C KC
-  | .letExpr x _ s, .bind q B KB e, A, KA, C, KC =>
-    chunkB J cfg n A KA [.put x] q B KB && embBE J P cfg own rv n (.scope x s) e B KB C KC
-  | .letVar x y s, .bind q B KB e, A, KA, C, KC =>
-    chunkB J cfg n A KA (varOps own x y) q B KB && embBE J P cfg own rv n (.scope x s) e B KB C KC
-  | .scope x s, .scope B KB q e, A, KA, C, KC =>
-    embBE J P cfg own rv n s e A KA B KB && chunkB J cfg n B KB (endOps own x) q C KC
-  | .ite _ a b, .ite A1 A2 ea eb, A, KA, C, KC =>
-    wk cfg n A [] A1 && embBE J P cfg own rv n a ea A1 KA C KC && wk cfg n A [] A2 &&
-      embBE J P cfg own rv n b eb A2 KA C KC
-  | .while _ s, .while B H e, A, KA, C, KC =>
-    SZ.leB KA H && KC == H && wk cfg n A [] B && embBE J P cfg own rv n s e B H A H &&
+/-- The emitted embedding inside the blocks `Γ`, checked against the
+    positions, with `n` moves allowed per walk and per shadow. -/
+def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var)
+    (n : Nat) : XS → SK → EAE → Nat × Nat → SZ → Nat × Nat → SZ → Bool
+  | _, .skip, .skip, A, KA, C, KC => A == C && SZ.leB KA KC
+  | Γ, .seq a b, .seq B KB ea eb, A, KA, C, KC =>
+    embBX J P cfg own rv n Γ a ea A KA B KB && embBX J P cfg own rv n Γ b eb B KB C KC
+  | Γ, .letNew x _ s, .bind q B KB e, A, KA, C, KC =>
+    chunkB J cfg n A KA [.new x, .jpush x x] q B KB &&
+      embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
+  | Γ, .letExpr x _ s, .bind q B KB e, A, KA, C, KC =>
+    chunkB J cfg n A KA [.put x] q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
+  | Γ, .letVar x y s, .bind q B KB e, A, KA, C, KC =>
+    chunkB J cfg n A KA (varOps own x y) q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
+  | Γ, .scope x s, .scope B KB q e, A, KA, C, KC =>
+    embBX J P cfg own rv n (XS.push x Γ) s e A KA B KB && chunkB J cfg n B KB (endOps own x) q C KC
+  | Γ, .ite _ a b, .ite A1 A2 ea eb, A, KA, C, KC =>
+    wk cfg n A [] A1 && embBX J P cfg own rv n Γ a ea A1 KA C KC && wk cfg n A [] A2 &&
+      embBX J P cfg own rv n Γ b eb A2 KA C KC
+  | Γ, .while _ s, .while B H e, A, KA, C, KC =>
+    SZ.leB KA H && KC == H && wk cfg n A [] B && embBX J P cfg own rv n Γ s e B H A H &&
       wk cfg n A [] C
-  | .letcall x f args rs k, .bind q B KB e, A, KA, C, KC =>
+  | Γ, .letcall x f args rs k, .bind q B KB e, A, KA, C, KC =>
     match P[f]? with
     | some fn =>
       chunkB J cfg n A KA (callOps rv fn x args rs) q B KB &&
-        embBE J P cfg own rv n (.scope x (.seq .skip k)) e B KB C KC
+        embBX J P cfg own rv n Γ (.scope x (.seq .skip k)) e B KB C KC
     | none => false
-  | _, _, _, _, _, _ => false
+  | Γ, .block s, .block e, A, KA, C, KC =>
+    embBX J P cfg own rv n (⟨C, KC, []⟩ :: Γ) s e A KA C KC
+  | Γ, .exit k, .exit q, A, KA, _, _ =>
+    match tgt Γ k with
+    | some (T, KT) => chunkB J cfg n A KA (exitOps own Γ k) q T KT
+    | none => false
+  | _, .assignExpr _ _, .assign q, A, KA, C, KC => chunkB J cfg n A KA [] q C KC
+  | _, .assignVar x y, .assign q, A, KA, C, KC => chunkB J cfg n A KA (asgOps own x y) q C KC
+  | _, _, _, _, _, _, _ => false
+
+/-- **The check is sound**: positions it accepts embed the body. -/
+theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
+    {rv : Var → Option Var} {n : Nat} :
+    ∀ {e : EAE} {Γ : XS} {s : SK} {A C : Nat × Nat} {KA KC : SZ},
+      embBX J P cfg own rv n Γ s e A KA C KC = true → EmbE J P cfg own rv Γ s A KA C KC := by
+  intro e
+  induction e with
+  | skip =>
+    intro Γ s A C KA KC h
+    cases s <;> simp only [embBX, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at h
+    obtain ⟨rfl, hle⟩ := h
+    exact .skip (SZ.leB_sound hle)
+  | seq B KB ea eb iha ihb =>
+    intro Γ s A C KA KC h
+    cases s <;> simp only [embBX, Bool.and_eq_true, Bool.false_eq_true] at h
+    exact .seq (iha h.1) (ihb h.2)
+  | bind q B KB e ih =>
+    intro Γ s A C KA KC h
+    cases s <;> simp only [embBX, Bool.and_eq_true, Bool.false_eq_true] at h
+    case letNew =>
+      obtain ⟨hw, hs⟩ := chunkB_sound h.1
+      exact .letNew hw hs (ih h.2)
+    case letExpr =>
+      obtain ⟨hw, hs⟩ := chunkB_sound h.1
+      exact .letExpr hw hs (ih h.2)
+    case letVar =>
+      obtain ⟨hw, hs⟩ := chunkB_sound h.1
+      exact .letVar hw hs (ih h.2)
+    case letcall x f args rs k =>
+      cases hf : P[f]? with
+      | none => rw [hf] at h; cases h
+      | some fn =>
+        rw [hf] at h
+        simp only [Bool.and_eq_true] at h
+        obtain ⟨hw, hs⟩ := chunkB_sound h.1
+        exact .letcall hf hw hs (ih h.2)
+  | scope B KB q e ih =>
+    intro Γ s A C KA KC h
+    cases s <;> simp only [embBX, Bool.and_eq_true, Bool.false_eq_true] at h
+    obtain ⟨hw, hs⟩ := chunkB_sound h.2
+    exact .scope (ih h.1) hw hs
+  | ite A1 A2 ea eb iha ihb =>
+    intro Γ s A C KA KC h
+    cases s <;> simp only [embBX, Bool.and_eq_true, Bool.false_eq_true] at h
+    exact .ite (wk_sound h.1.1.1) (iha h.1.1.2) (wk_sound h.1.2) (ihb h.2)
+  | «while» B H e ih =>
+    intro Γ s A C KA KC h
+    cases s <;> simp only [embBX, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at h
+    obtain ⟨⟨⟨⟨hle, rfl⟩, h1⟩, h2⟩, h3⟩ := h
+    exact .while (SZ.leB_sound hle) (wk_sound h1) (ih h2) (wk_sound h3)
+  | block e ih =>
+    intro Γ s A C KA KC h
+    cases s <;> simp only [embBX, Bool.false_eq_true] at h
+    exact .block (ih h)
+  | exit q =>
+    intro Γ s A C KA KC h
+    cases s <;> simp only [embBX, Bool.false_eq_true] at h
+    case exit k =>
+      cases ht : tgt Γ k with
+      | none => rw [ht] at h; cases h
+      | some T =>
+        obtain ⟨T, KT⟩ := T
+        rw [ht] at h
+        obtain ⟨hw, hs⟩ := chunkB_sound h
+        exact .exit ht hw hs
+  | assign q =>
+    intro Γ s A C KA KC h
+    cases s <;> simp only [embBX, Bool.false_eq_true] at h
+    case assignExpr =>
+      obtain ⟨hw, hs⟩ := chunkB_sound h
+      exact .assignExpr hw hs
+    case assignVar =>
+      obtain ⟨hw, hs⟩ := chunkB_sound h
+      exact .assignVar hw hs
+
+/-- The emitted embedding of a whole body, checked against the positions,
+    with `n` moves allowed per walk and per shadow: no block around it. -/
+def embBE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var)
+    (n : Nat) (s : SK) (e : EAE) (A : Nat × Nat) (KA : SZ) (C : Nat × Nat) (KC : SZ) : Bool :=
+  embBX J P cfg own rv n [] s e A KA C KC
 
 /-- **The check is sound**: positions it accepts embed the body. -/
 theorem embBE_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
-    {rv : Var → Option Var} {n : Nat} :
-    ∀ {s : SK} {e : EAE} {A C : Nat × Nat} {KA KC : SZ},
-      embBE J P cfg own rv n s e A KA C KC = true → EmbE J P cfg own rv s A KA C KC
-  | .skip, .skip, A, C, KA, KC, h => by
-    simp only [embBE, Bool.and_eq_true, beq_iff_eq] at h
-    obtain ⟨rfl, hle⟩ := h; exact .skip (SZ.leB_sound hle)
-  | .seq a b, .seq B KB ea eb, A, C, KA, KC, h => by
-    simp only [embBE, Bool.and_eq_true] at h
-    exact .seq (embBE_sound h.1) (embBE_sound h.2)
-  | .letNew x t s, .bind q B KB e, A, C, KA, KC, h => by
-    simp only [embBE, Bool.and_eq_true] at h
-    obtain ⟨hw, hs⟩ := chunkB_sound h.1
-    exact .letNew hw hs (embBE_sound h.2)
-  | .letExpr x ex s, .bind q B KB e, A, C, KA, KC, h => by
-    simp only [embBE, Bool.and_eq_true] at h
-    obtain ⟨hw, hs⟩ := chunkB_sound h.1
-    exact .letExpr hw hs (embBE_sound h.2)
-  | .letVar x y s, .bind q B KB e, A, C, KA, KC, h => by
-    simp only [embBE, Bool.and_eq_true] at h
-    obtain ⟨hw, hs⟩ := chunkB_sound h.1
-    exact .letVar hw hs (embBE_sound h.2)
-  | .scope x s, .scope B KB q e, A, C, KA, KC, h => by
-    simp only [embBE, Bool.and_eq_true] at h
-    obtain ⟨hw, hs⟩ := chunkB_sound h.2
-    exact .scope (embBE_sound h.1) hw hs
-  | .ite c a b, .ite A1 A2 ea eb, A, C, KA, KC, h => by
-    simp only [embBE, Bool.and_eq_true] at h
-    exact .ite (wk_sound h.1.1.1) (embBE_sound h.1.1.2) (wk_sound h.1.2) (embBE_sound h.2)
-  | .while c s, .while B H e, A, C, KA, KC, h => by
-    simp only [embBE, Bool.and_eq_true, beq_iff_eq] at h
-    obtain ⟨⟨⟨⟨hle, rfl⟩, h1⟩, h2⟩, h3⟩ := h
-    exact .while (SZ.leB_sound hle) (wk_sound h1) (embBE_sound h2) (wk_sound h3)
-  | .letcall x f args rs k, .bind q B KB e, A, C, KA, KC, h => by
-    simp only [embBE] at h
-    cases hf : P[f]? with
-    | none => rw [hf] at h; cases h
-    | some fn =>
-      rw [hf] at h
-      simp only [Bool.and_eq_true] at h
-      obtain ⟨hw, hs⟩ := chunkB_sound h.1
-      exact .letcall hf hw hs (embBE_sound h.2)
-  | .skip, .seq .., _, _, _, _, h | .skip, .bind .., _, _, _, _, h
-  | .skip, .scope .., _, _, _, _, h | .skip, .ite .., _, _, _, _, h
-  | .skip, .while .., _, _, _, _, h => by simp [embBE] at h
-  | .seq .., .skip, _, _, _, _, h | .seq .., .bind .., _, _, _, _, h
-  | .seq .., .scope .., _, _, _, _, h | .seq .., .ite .., _, _, _, _, h
-  | .seq .., .while .., _, _, _, _, h => by simp [embBE] at h
-  | .letNew .., .skip, _, _, _, _, h | .letNew .., .seq .., _, _, _, _, h
-  | .letNew .., .scope .., _, _, _, _, h | .letNew .., .ite .., _, _, _, _, h
-  | .letNew .., .while .., _, _, _, _, h => by simp [embBE] at h
-  | .letExpr .., .skip, _, _, _, _, h | .letExpr .., .seq .., _, _, _, _, h
-  | .letExpr .., .scope .., _, _, _, _, h | .letExpr .., .ite .., _, _, _, _, h
-  | .letExpr .., .while .., _, _, _, _, h => by simp [embBE] at h
-  | .letVar .., .skip, _, _, _, _, h | .letVar .., .seq .., _, _, _, _, h
-  | .letVar .., .scope .., _, _, _, _, h | .letVar .., .ite .., _, _, _, _, h
-  | .letVar .., .while .., _, _, _, _, h => by simp [embBE] at h
-  | .scope .., .skip, _, _, _, _, h | .scope .., .seq .., _, _, _, _, h
-  | .scope .., .bind .., _, _, _, _, h | .scope .., .ite .., _, _, _, _, h
-  | .scope .., .while .., _, _, _, _, h => by simp [embBE] at h
-  | .ite .., .skip, _, _, _, _, h | .ite .., .seq .., _, _, _, _, h
-  | .ite .., .bind .., _, _, _, _, h | .ite .., .scope .., _, _, _, _, h
-  | .ite .., .while .., _, _, _, _, h => by simp [embBE] at h
-  | .while .., .skip, _, _, _, _, h | .while .., .seq .., _, _, _, _, h
-  | .while .., .bind .., _, _, _, _, h | .while .., .scope .., _, _, _, _, h
-  | .while .., .ite .., _, _, _, _, h => by simp [embBE] at h
-  | .letcall .., .skip, _, _, _, _, h | .letcall .., .seq .., _, _, _, _, h
-  | .letcall .., .scope .., _, _, _, _, h | .letcall .., .ite .., _, _, _, _, h
-  | .letcall .., .while .., _, _, _, _, h => by simp [embBE] at h
-  | .mid .., _, _, _, _, _, h | .dtor .., _, _, _, _, _, h => by simp [embBE] at h
+    {rv : Var → Option Var} {n : Nat} {s : SK} {e : EAE} {A C : Nat × Nat} {KA KC : SZ}
+    (h : embBE J P cfg own rv n s e A KA C KC = true) : EmbE J P cfg own rv [] s A KA C KC :=
+  embBX_sound h
 
 /-! ## The whole run, from the embedding -/
 
@@ -423,7 +604,7 @@ theorem stepsK_emb {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bo
     {cfg : D.CFG} {b0 : D.Block} (hb0 : cfg[0]? = some b0)
     (hchk : ∀ ops, D.PathPre cfg 0 ops → D.runJCPreF ops D.JState.init = true)
     {J : Bool} {s : SK} {C : Nat × Nat} {Z0 : List D.Slot} {KC : SZ}
-    (he : EmbE J P cfg own rv s (0, 0) ([], Z0) C KC) (hKC : ∀ x ∈ KC.1, x ∈ R ∨ x ∈ KC.2)
+    (he : EmbE J P cfg own rv [] s (0, 0) ([], Z0) C KC) (hKC : ∀ x ∈ KC.1, x ∈ R ∨ x ∈ KC.2)
     (hJ : J = true ∨ ∀ ops, D.PathPre cfg 0 ops → ∀ o ∈ ops, ∀ s f, o ≠ .jpush s f)
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
     (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.vars, x ∈ S)
@@ -712,5 +893,43 @@ example : embBE true []
         (.scope (1, 2) ([], []) [.jforget 0, .dropForce 0] .skip))
       .skip)
     (0, 0) ([], []) (3, 0) ([0], [0]) = false := by decide
+
+/-! ## Blocks, exits and assignments
+
+A function body as nurl-cert emits it is a block, left by an exit after the
+result's assignment. The block's end is where the exit lands. -/
+
+/-- `{ r = 0; ^ }`: the assignment and the exit run no operation. -/
+example : embBE true [] [⟨[], [], true⟩]
+    (fun _ => false) (fun _ => none) 8 (.block (.seq (.assignExpr 2 (.lit 0)) (.exit 0)))
+    (.block (.seq (0, 0) ([], []) (.assign []) (.exit [])))
+    (0, 0) ([], []) (0, 0) ([], []) = true := by decide
+
+/-- `{ let x = new; r = 0; ^ }`: the exit leaves `x`'s scope, so its emitted
+    operations shadow `x`'s end (`jforget x; dropForce x` against the ideal
+    `jforget x; drop x; off x`) on the way to the block's end, which promises
+    `x` dead, as the scope's own end does. -/
+example : embBE true [] [⟨[.jpush 0 0, .new 0, .jforget 0, .dropForce 0], [], true⟩]
+    (fun x => x == 0) (fun _ => none) 8
+    (.block (.letNew 0 (.vec .int) (.seq (.assignExpr 2 (.lit 0)) (.exit 0))))
+    (.block (.bind [.jpush 0 0, .new 0] (0, 2) ([], [])
+      (.scope (0, 2) ([], []) [.jforget 0, .dropForce 0]
+        (.seq (0, 2) ([], []) (.assign []) (.exit [.jforget 0, .dropForce 0])))))
+    (0, 0) ([], []) (0, 4) ([0], [0]) = true := by decide
+
+/-- The same exit with no drop of `x` on its way is refused: it would leave
+    `x`'s block live. -/
+example : embBE true [] [⟨[.jpush 0 0, .new 0, .jforget 0], [], true⟩]
+    (fun x => x == 0) (fun _ => none) 8
+    (.block (.letNew 0 (.vec .int) (.seq (.assignExpr 2 (.lit 0)) (.exit 0))))
+    (.block (.bind [.jpush 0 0, .new 0] (0, 2) ([], [])
+      (.scope (0, 2) ([], []) [.jforget 0]
+        (.seq (0, 2) ([], []) (.assign []) (.exit [.jforget 0])))))
+    (0, 0) ([], []) (0, 3) ([0], [0]) = false := by decide
+
+/-- An exit with no block around it is refused. -/
+example : embBE true [] [⟨[], [], true⟩]
+    (fun _ => false) (fun _ => none) 8 (.exit 0) (.exit []) (0, 0) ([], []) (0, 0) ([], []) =
+      false := by decide
 
 end D.Tie

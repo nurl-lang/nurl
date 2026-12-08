@@ -1,6 +1,7 @@
 module
 
 public import D.CallRes
+public import D.ExitFree
 public import D.HandOver
 
 @[expose] public section
@@ -13,9 +14,13 @@ public import D.HandOver
 over through the registers `rs`; `mid x fn M c k`, that call in flight: its
 inside `c`, started at the store `M`, runs as `scope x (seq c k)`; and
 `dtor M c k`, a destructor frame `c` that a reap at the store `M` put in
-front of the source code `k`, running as `seq c k`.
+front of the source code `k`, running as `seq c k`. A function body as
+nurl-cert emits it is a `block`, which an `exit n` leaves (an early return,
+a `break`, a `continue`), and returns its result through an assignment:
+`assignExpr x e` into a borrowing slot, `assignVar x y` from a variable
+(AGORA-1127).
 
-`LowK P own rv` is one way through it as journal operations, in an ideal
+`LowK P own rv s o` is one way through it as journal operations, in an ideal
 lowering's order, with each binding's own bit the compiler's drop flag `own`
 gives it. The graph nurl-cert emits differs in order and in which operations
 it has; relating the two is step 2c-iv (AGORA-1130). An owning slot registers in the panic journal as it
@@ -28,7 +33,13 @@ binding or through the register `rv x` (`resOpsO`) and its registration if
 the callee hands back an owned value (`resJ`), then the rest and the drop
 of `x`. `SK.Calls` asks that `own` agree with the body (a new value owns, an
 expression's does not, a variable's is its source's, a call's result is the
-callee's) and that a call's registers are distinct.
+callee's) and that a call's registers are distinct. The index `o` says how
+the way ends: `none` normally, `some n` by an exit that leaves `n` blocks
+around `s` besides the innermost, after the ends of the scopes inside `s`
+that it leaves. A block ends normally when its body does, or when its body
+exits it (`LowK.blockX0`). An assignment into an owning slot drops what the
+slot held and moves the owner in; into a borrowing one it changes no slot's
+block or flag.
 
 `stepK_low` is the step of the caller's simulation. Off a call, a step runs
 a prefix of a way through the body, as `stepC_low` does, with the registers
@@ -36,7 +47,7 @@ untouched (`tie_lift`). At a call it runs the hand-overs and leaves the frame
 related to the call's start (`letcall_frameR`, `midCall_start`). While the
 call runs, it runs nothing, and `MidCall` carries the caller's slots
 (`midCall_stepK`), unless the call unwinds, which leaves the whole body
-`Dead`. At the call's end it runs the panic point and the result's operations
+`DeadX`. At the call's end it runs the panic point and the result's operations
 (`midCall_end_res`, `resOpsO_run`); the loads run ahead of the sinks
 (`sinkOpsR_split`). `RelK` carries `OwnAgree`: each slot in scope has the own
 bit `own` gives it, set at its binding, kept by a call (`KO`), so the scope's
@@ -47,6 +58,11 @@ releases every live block
 (`tie_panicPt`), and a binding's `jpush` never finds its slot registered
 already (`tie_jpush`).
 
+An exit cannot reach into a call in flight or a destructor frame: `SK.WF`
+asks their inside to be `exitFree` (D/ExitFree.lean), which every step
+keeps (`Step.exitFree`). An exit that leaves a block ends the block's way
+with the ends of the scopes it leaves (`SK.exitAt`).
+
 At the call's end `x` owns a value exactly when the callee's result is
 owned: `RelK` tracks `x` through the call (`XInv`, D/CallRes.lean;
 AGORA-1124's `call_res_owns`).
@@ -55,7 +71,7 @@ A reap (A2's `Step.reap`, which runs an orphan's destructor) may step any
 source code. Off a call it puts a destructor frame in flight (`reap_low`):
 the caller's frame runs nothing, each caller slot is covered on the frame
 (`DtRun`), and the frame closes when it returns (`close_ko`); one that
-unwinds leaves the body `Dead`. A call's inside and a destructor frame
+unwinds leaves the body `DeadX`. A call's inside and a destructor frame
 close at the step they return, so no reap can come between their end and
 the caller's next operation. The step takes no premise about orphans.
 
@@ -82,6 +98,10 @@ inductive SK where
   | letcall (x : Var) (f : Nat) (args rs : List Var) (k : SK)
   | mid (x : Var) (fn : Fn) (M : Mem) (c : Stmt) (k : SK)
   | dtor (M : Mem) (c : Stmt) (k : SK)
+  | block (body : SK)
+  | exit (n : Nat)
+  | assignExpr (x : Var) (e : Expr)
+  | assignVar (x y : Var)
 
 def SK.stmt : SK → Stmt
   | .skip => .skip
@@ -95,6 +115,10 @@ def SK.stmt : SK → Stmt
   | .letcall x f args _ k => .letcall x f args k.stmt
   | .mid x _ _ c k => .scope x (.seq c k.stmt)
   | .dtor _ c k => .seq c k.stmt
+  | .block s => .block s.stmt
+  | .exit n => .exit n
+  | .assignExpr x e => .assign x (.expr e)
+  | .assignVar x y => .assign x (.var y)
 
 /-- The caller's slots it names. -/
 def SK.vars : SK → List Var
@@ -109,6 +133,10 @@ def SK.vars : SK → List Var
   | .letcall x _ args _ k => x :: (args ++ k.vars)
   | .mid x _ _ _ k => x :: k.vars
   | .dtor _ _ k => k.vars
+  | .block s => s.vars
+  | .exit _ => []
+  | .assignExpr x _ => [x]
+  | .assignVar x y => [x, y]
 
 /-- Nothing in flight anywhere: no call, no destructor. -/
 def SK.noMid : SK → Prop
@@ -123,14 +151,20 @@ def SK.noMid : SK → Prop
   | .letcall _ _ _ _ k => k.noMid
   | .mid _ _ _ _ _ => False
   | .dtor _ _ _ => False
+  | .block s => s.noMid
+  | .exit _ => True
+  | .assignExpr _ _ => True
+  | .assignVar _ _ => True
 
 /-- A call or a destructor is in flight only where execution is, and a
-    destructor in flight is not source code. -/
+    destructor in flight is not source code. No exit reaches into either
+    (`exitFree`). -/
 def SK.WF : SK → Prop
   | .seq a b => a.WF ∧ b.noMid
   | .scope _ s => s.WF
-  | .mid _ _ _ _ k => k.noMid
-  | .dtor _ c k => c.src = false ∧ k.noMid
+  | .block s => s.WF
+  | .mid _ _ _ c k => exitFree c = true ∧ k.noMid
+  | .dtor _ c k => c.src = false ∧ exitFree c = true ∧ k.noMid
   | .skip => True
   | .letNew _ _ s => s.noMid
   | .letExpr _ _ s => s.noMid
@@ -138,11 +172,15 @@ def SK.WF : SK → Prop
   | .ite _ a b => a.noMid ∧ b.noMid
   | .while _ s => s.noMid
   | .letcall _ _ _ _ k => k.noMid
+  | .exit _ => True
+  | .assignExpr _ _ => True
+  | .assignVar _ _ => True
 
 theorem SK.WF.of_noMid {s : SK} (h : s.noMid) : s.WF := by
   induction s with
   | seq _ _ iha _ => exact ⟨iha h.1, h.2⟩
   | scope _ _ ih => exact ih h
+  | block _ ih => exact ih h
   | mid => exact h.elim
   | dtor => exact h.elim
   | _ => exact h
@@ -165,11 +203,16 @@ def SK.Calls (P : Prog) (R : List Var) (own : Var → Bool) : SK → Prop
         (∀ r ∈ rs, r ∈ R) ∧ k.Calls P R own
   | .mid x fn _ _ k => own x = fn.resOwn ∧ k.Calls P R own
   | .dtor _ _ k => k.Calls P R own
+  | .block s => s.Calls P R own
+  | .exit _ => True
+  | .assignExpr x _ => own x = false
+  | .assignVar x y => x ≠ y ∧ own x = own y
 
 /-- The call in flight: its result binding, callee, start store and inside. -/
 def SK.call? : SK → Option (Var × Fn × Mem × Stmt)
   | .seq a _ => a.call?
   | .scope _ s => s.call?
+  | .block s => s.call?
   | .mid x fn M c _ => some (x, fn, M, c)
   | _ => none
 
@@ -177,6 +220,7 @@ def SK.call? : SK → Option (Var × Fn × Mem × Stmt)
 def SK.dt? : SK → Option (Mem × Stmt)
   | .seq a _ => a.dt?
   | .scope _ s => s.dt?
+  | .block s => s.dt?
   | .dtor M c _ => some (M, c)
   | _ => none
 
@@ -184,6 +228,7 @@ theorem SK.call?_of_noMid {s : SK} (h : s.noMid) : s.call? = none := by
   induction s with
   | seq _ _ iha _ => exact iha h.1
   | scope _ _ ih => exact ih h
+  | block _ ih => exact ih h
   | mid => exact h.elim
   | _ => rfl
 
@@ -191,6 +236,7 @@ theorem SK.dt?_of_noMid {s : SK} (h : s.noMid) : s.dt? = none := by
   induction s with
   | seq _ _ iha _ => exact iha h.1
   | scope _ _ ih => exact ih h
+  | block _ ih => exact ih h
   | dtor => exact h.elim
   | _ => rfl
 
@@ -202,6 +248,10 @@ theorem SK.noMid_of_src : ∀ {s : SK}, s.WF → s.stmt.src = true → s.noMid
   | .scope _ _, _, hs => by simp [SK.stmt, Stmt.src] at hs
   | .mid _ _ _ _ _, _, hs => by simp [SK.stmt, Stmt.src] at hs
   | .dtor _ _ _, h, hs => by simp [SK.stmt, Stmt.src, h.1] at hs
+  | .block b, h, hs => SK.noMid_of_src (s := b) h hs
+  | .exit _, h, _ => h
+  | .assignExpr _ _, h, _ => h
+  | .assignVar _ _, h, _ => h
   | .skip, h, _ => h
   | .letNew _ _ _, h, _ => h
   | .letExpr _ _ _, h, _ => h
@@ -219,48 +269,78 @@ def resJ (resOwn : Bool) (x : Var) : List D.JOp := if resOwn then [.jpush x x] e
 
 /-- `p` is the journal operations of one way through `s`, in the ideal
     lowering's order (not yet the emitted graph's, AGORA-1130), with each binding's own bit the one `own` gives it (the
-    compiler's drop flag). An owning slot is registered in the panic journal
+    compiler's drop flag). A way ends normally (`o = none`), or by an exit
+    that leaves `n` blocks around `s` (`o = some n`), after the ends of the
+    scopes inside `s` it leaves, innermost first; the rest of each sequence
+    it is in does not run. An owning slot is registered in the panic journal
     as it comes into scope (`jpush x x`, its own flag) and forgotten as its
     scope ends (`jforget x`); a borrowing slot is neither. A call loads each
     `sink` argument into its register (`loadsR`), sinks them at the call
     (`sinksR`), then runs its panic point and its result's operations, on the
-    binding or through the register `rv x` (`resOpsO`). -/
-inductive LowK (P : Prog) (own : Var → Bool) (rv : Var → Option Var) : SK → List D.JOp → Prop
-  | skip : LowK P own rv .skip []
-  | seq {a b : SK} {p q : List D.JOp} :
-      LowK P own rv a p → LowK P own rv b q → LowK P own rv (.seq a b) (p ++ q)
-  | letNew {x : Var} {t : Ty} {s : SK} {q : List D.JOp} :
-      LowK P own rv (.scope x s) q → LowK P own rv (.letNew x t s) (.new x :: .jpush x x :: q)
-  | letExpr {x : Var} {e : Expr} {s : SK} {q : List D.JOp} :
-      LowK P own rv (.scope x s) q → LowK P own rv (.letExpr x e s) (.put x :: q)
+    binding or through the register `rv x` (`resOpsO`). An assignment to an
+    owning slot drops what it holds, then moves the owner in; one to a
+    borrowing slot changes no slot's block or flag. -/
+inductive LowK (P : Prog) (own : Var → Bool) (rv : Var → Option Var) :
+    SK → Option Nat → List D.JOp → Prop
+  | skip : LowK P own rv .skip none []
+  | seq {a b : SK} {o : Option Nat} {p q : List D.JOp} :
+      LowK P own rv a none p → LowK P own rv b o q → LowK P own rv (.seq a b) o (p ++ q)
+  /-- an exit in the first part: the second does not run -/
+  | seqX {a b : SK} {n : Nat} {p : List D.JOp} :
+      LowK P own rv a (some n) p → LowK P own rv (.seq a b) (some n) p
+  | letNew {x : Var} {t : Ty} {s : SK} {o : Option Nat} {q : List D.JOp} :
+      LowK P own rv (.scope x s) o q → LowK P own rv (.letNew x t s) o (.new x :: .jpush x x :: q)
+  | letExpr {x : Var} {e : Expr} {s : SK} {o : Option Nat} {q : List D.JOp} :
+      LowK P own rv (.scope x s) o q → LowK P own rv (.letExpr x e s) o (.put x :: q)
   /-- a `let` that moves an owner in -/
-  | letVar {x y : Var} {s : SK} {q : List D.JOp} : own x = true →
-      LowK P own rv (.scope x s) q →
-      LowK P own rv (.letVar x y s) (.copy x y :: .off y :: .jpush x x :: q)
+  | letVar {x y : Var} {s : SK} {o : Option Nat} {q : List D.JOp} : own x = true →
+      LowK P own rv (.scope x s) o q →
+      LowK P own rv (.letVar x y s) o (.copy x y :: .off y :: .jpush x x :: q)
   /-- a `let` that copies a borrow -/
-  | letVarB {x y : Var} {s : SK} {q : List D.JOp} : own x = false →
-      LowK P own rv (.scope x s) q → LowK P own rv (.letVar x y s) (.copy x y :: .off y :: q)
-  /-- the end of an owning slot's scope -/
-  | scope {x : Var} {s : SK} {p : List D.JOp} : own x = true →
-      LowK P own rv s p → LowK P own rv (.scope x s) (p ++ [.jforget x, .drop x, .off x])
+  | letVarB {x y : Var} {s : SK} {o : Option Nat} {q : List D.JOp} : own x = false →
+      LowK P own rv (.scope x s) o q → LowK P own rv (.letVar x y s) o (.copy x y :: .off y :: q)
+  /-- the end of an owning slot's scope, normally or on the way out of an exit -/
+  | scope {x : Var} {s : SK} {o : Option Nat} {p : List D.JOp} : own x = true →
+      LowK P own rv s o p → LowK P own rv (.scope x s) o (p ++ [.jforget x, .drop x, .off x])
   /-- the end of a borrowing slot's scope -/
-  | scopeB {x : Var} {s : SK} {p : List D.JOp} : own x = false →
-      LowK P own rv s p → LowK P own rv (.scope x s) (p ++ [.drop x, .off x])
-  | iteT {c : Expr} {a b : SK} {p : List D.JOp} : LowK P own rv a p → LowK P own rv (.ite c a b) p
-  | iteF {c : Expr} {a b : SK} {p : List D.JOp} : LowK P own rv b p → LowK P own rv (.ite c a b) p
-  | whileExit {c : Expr} {s : SK} : LowK P own rv (.while c s) []
-  | whileRound {c : Expr} {s : SK} {p q : List D.JOp} :
-      LowK P own rv s p → LowK P own rv (.while c s) q → LowK P own rv (.while c s) (p ++ q)
-  | letcall {x : Var} {f : Nat} {args rs : List Var} {k : SK} {fn : Fn} {q : List D.JOp} :
-      P[f]? = some fn → LowK P own rv (.scope x (.seq .skip k)) q →
-      LowK P own rv (.letcall x f args rs k)
+  | scopeB {x : Var} {s : SK} {o : Option Nat} {p : List D.JOp} : own x = false →
+      LowK P own rv s o p → LowK P own rv (.scope x s) o (p ++ [.drop x, .off x])
+  | iteT {c : Expr} {a b : SK} {o : Option Nat} {p : List D.JOp} :
+      LowK P own rv a o p → LowK P own rv (.ite c a b) o p
+  | iteF {c : Expr} {a b : SK} {o : Option Nat} {p : List D.JOp} :
+      LowK P own rv b o p → LowK P own rv (.ite c a b) o p
+  | whileExit {c : Expr} {s : SK} : LowK P own rv (.while c s) none []
+  | whileRound {c : Expr} {s : SK} {o : Option Nat} {p q : List D.JOp} :
+      LowK P own rv s none p → LowK P own rv (.while c s) o q → LowK P own rv (.while c s) o (p ++ q)
+  /-- an exit in a round -/
+  | whileX {c : Expr} {s : SK} {n : Nat} {p : List D.JOp} :
+      LowK P own rv s (some n) p → LowK P own rv (.while c s) (some n) p
+  | letcall {x : Var} {f : Nat} {args rs : List Var} {k : SK} {fn : Fn} {o : Option Nat}
+      {q : List D.JOp} :
+      P[f]? = some fn → LowK P own rv (.scope x (.seq .skip k)) o q →
+      LowK P own rv (.letcall x f args rs k) o
         (loadsR fn.params args rs ++ (sinksR fn.params args rs ++
           .panicPt :: (resOpsO rv fn.resOwn x ++ (resJ fn.resOwn x ++ q))))
-  | mid {x : Var} {fn : Fn} {M : Mem} {c : Stmt} {k : SK} {q : List D.JOp} :
-      LowK P own rv (.scope x (.seq .skip k)) q →
-      LowK P own rv (.mid x fn M c k) (.panicPt :: (resOpsO rv fn.resOwn x ++ (resJ fn.resOwn x ++ q)))
-  | dtor {M : Mem} {c : Stmt} {k : SK} {q : List D.JOp} :
-      LowK P own rv k q → LowK P own rv (.dtor M c k) q
+  | mid {x : Var} {fn : Fn} {M : Mem} {c : Stmt} {k : SK} {o : Option Nat} {q : List D.JOp} :
+      LowK P own rv (.scope x (.seq .skip k)) o q →
+      LowK P own rv (.mid x fn M c k) o (.panicPt :: (resOpsO rv fn.resOwn x ++ (resJ fn.resOwn x ++ q)))
+  | dtor {M : Mem} {c : Stmt} {k : SK} {o : Option Nat} {q : List D.JOp} :
+      LowK P own rv k o q → LowK P own rv (.dtor M c k) o q
+  /-- a block ends where its body does ... -/
+  | block {s : SK} {p : List D.JOp} : LowK P own rv s none p → LowK P own rv (.block s) none p
+  /-- ... or where an exit of it is taken ... -/
+  | blockX0 {s : SK} {p : List D.JOp} : LowK P own rv s (some 0) p → LowK P own rv (.block s) none p
+  /-- ... and an exit of a block around it leaves it too -/
+  | blockX {s : SK} {n : Nat} {p : List D.JOp} :
+      LowK P own rv s (some (n + 1)) p → LowK P own rv (.block s) (some n) p
+  | exit {n : Nat} : LowK P own rv (.exit n) (some n) []
+  /-- an expression's value into a borrowing slot -/
+  | assignExpr {x : Var} {e : Expr} : LowK P own rv (.assignExpr x e) none []
+  /-- an owner moved into an owning slot: what it held is dropped first -/
+  | assignVar {x y : Var} : own x = true →
+      LowK P own rv (.assignVar x y) none [.drop x, .off x, .copy x y, .off y]
+  /-- a borrow copied into a borrowing slot -/
+  | assignVarB {x y : Var} : own x = false → LowK P own rv (.assignVar x y) none []
 
 /-- The slot `y` is an owning slot: its own bit is set, whether or not it
     holds a value now (an owner moved out keeps it). -/
@@ -605,12 +685,12 @@ theorem reap_low {P : Prog} {S R : List Var} {s : SK} {m : Mem} {st : D.JState}
     (hS : ∀ x ∈ s.vars, x ∈ S) (hlt : ∀ y ∈ S, y < m.nv) (hr : FrameRelR S R m st ownMap)
     (hj : JReg S m st) (ho : OwnAgree own S m) {p : Val} {f : Nat} {bl : Nat → Option Blk} :
     ∃ s2 : SK, s2.stmt = .seq (.scopeD m.nv f .skip) s.stmt ∧ s2.WF ∧ s2.Calls P R own ∧
-      (∀ x ∈ s2.vars, x ∈ S) ∧ ∃ ops st' ownMap', (∀ p2, LowK P own rv s2 p2 → LowK P own rv s (ops ++ p2)) ∧
+      (∀ x ∈ s2.vars, x ∈ S) ∧ ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 → LowK P own rv s o (ops ++ p2)) ∧
         runJOps ops st = some st' ∧
         RelK own S R s2 { (m.set m.nv ⟨true, some p⟩) with nv := m.nv + 1, blk := bl } st' ownMap' := by
   have hn := SK.noMid_of_src hwf hsrc
-  refine ⟨.dtor m (.scopeD m.nv f .skip) s, rfl, ⟨rfl, hn⟩, hcl, hS, [], st, ownMap,
-    fun p2 h2 => by cases h2 with | dtor hq => exact hq, rfl, ?_⟩
+  refine ⟨.dtor m (.scopeD m.nv f .skip) s, rfl, ⟨rfl, rfl, hn⟩, hcl, hS, [], st, ownMap,
+    fun _ p2 h2 => by cases h2 with | dtor hq => exact hq, rfl, ?_⟩
   simp only [RelK, SK.call?, SK.dt?]
   refine ⟨hr, hj, fun y hy => ⟨cov_reap (.inl rfl) (hlt y hy), nmx_reap (hlt y hy), ?_⟩,
     .scopeD _ _ _, ho⟩
@@ -622,7 +702,7 @@ theorem reap_lowK {P : Prog} {S R : List Var} {s : SK} {m : Mem} {st : D.JState}
     (hS : ∀ x ∈ s.vars, x ∈ S) (hlt : ∀ y ∈ S, y < m.nv) (hr : RelK own S R s m st ownMap)
     {p : Val} {f : Nat} {bl : Nat → Option Blk} :
     ∃ s2 : SK, s2.stmt = .seq (.scopeD m.nv f .skip) s.stmt ∧ s2.WF ∧ s2.Calls P R own ∧
-      (∀ x ∈ s2.vars, x ∈ S) ∧ ∃ ops st' ownMap', (∀ p2, LowK P own rv s2 p2 → LowK P own rv s (ops ++ p2)) ∧
+      (∀ x ∈ s2.vars, x ∈ S) ∧ ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 → LowK P own rv s o (ops ++ p2)) ∧
         runJOps ops st = some st' ∧
         RelK own S R s2 { (m.set m.nv ⟨true, some p⟩) with nv := m.nv + 1, blk := bl } st' ownMap' :=
   have h := (RelK.of_noMid (SK.noMid_of_src hwf hsrc)).mp hr
@@ -637,9 +717,218 @@ theorem dtor_step {P : Prog} {m m' : Mem} {c k t : Stmt} (h : Step P m (.seq c k
   | seqSkip => cases hc
   | reap hs _ _ => simp [Stmt.src, hc.src] at hs
 
+/-! ## Blocks, exits and assignments (AGORA-1127)
+
+A block runs its body in place (`blockIn`), ends with it, or is left by an
+exit of it (`blockExit`). What an exit leaves behind is the ends of the
+scopes it leaves, around `skip`: a body with nothing in flight, each of
+whose ways is the rest of a way through the block's body that takes the
+exit (`SK.exitAt`). No exit reaches into a call or a destructor in flight
+(`SK.WF` asks their insides `exitFree`), so the frame stays as it was. An
+exit itself has no step of its own: its block takes it.
+
+An assignment drops what its slot held and puts the new value there
+(`Step.assign`). A borrowing slot owns nothing before or after it, so the
+frame and the journal stay (`relK_set_unowned`). An owning slot is
+dropped, then the owner moves in (`tie_dropSlot`, `tie_letv_move`); its
+own bit stays set, so its registration stays. -/
+
+/-- **An exit of a body**: what an exit that leaves `n` blocks around `s`
+    leaves behind is a body too, the ends of the scopes it leaves around
+    `skip`, with nothing in flight; each way through it is the rest of a way
+    through `s` that takes the exit. Nothing is in flight in `s`. -/
+theorem SK.exitAt {P : Prog} {own : Var → Bool} {rv : Var → Option Var} {R : List Var} :
+    ∀ (s : SK) {n : Nat} {e : Stmt}, s.WF → ExitAt s.stmt n e →
+      ∃ e' : SK, e'.stmt = e ∧ e'.noMid ∧ e'.Calls P R own ∧ (∀ x ∈ e'.vars, x ∈ s.vars) ∧
+        s.call? = none ∧ s.dt? = none ∧
+        ∀ o p, LowK P own rv e' o p → o = none ∧ LowK P own rv s (some n) p
+  | .exit _, _, _, _, h => by
+    cases h
+    exact ⟨.skip, rfl, trivial, trivial, by simp [SK.vars], rfl, rfl,
+      fun o p hl => by cases hl; exact ⟨rfl, .exit⟩⟩
+  | .seq a b, n, e, hwf, h => by
+    simp only [SK.stmt] at h
+    cases h with
+    | seq ha =>
+      obtain ⟨e', h1, h2, h3, h4, h5, h6, h7⟩ := SK.exitAt a hwf.1 ha
+      exact ⟨e', h1, h2, h3, fun x hx => by simp [SK.vars, h4 x hx], h5, h6,
+        fun o p hl => ⟨(h7 o p hl).1, .seqX (h7 o p hl).2⟩⟩
+  | .scope x s, n, e, hwf, h => by
+    simp only [SK.stmt] at h
+    cases h with
+    | scope hs =>
+      obtain ⟨e', h1, h2, h3, h4, h5, h6, h7⟩ := SK.exitAt s hwf hs
+      refine ⟨.scope x e', by simp [SK.stmt, h1], h2, h3, fun y hy => ?_, h5, h6, fun o p hl => ?_⟩
+      · simp only [SK.vars, List.mem_cons] at hy ⊢
+        exact hy.imp id (h4 y)
+      · cases hl with
+        | scope ho hp => obtain ⟨rfl, hp'⟩ := h7 _ _ hp; exact ⟨rfl, .scope ho hp'⟩
+        | scopeB ho hp => obtain ⟨rfl, hp'⟩ := h7 _ _ hp; exact ⟨rfl, .scopeB ho hp'⟩
+  | .block s, n, e, hwf, h => by
+    simp only [SK.stmt] at h
+    cases h with
+    | block hs =>
+      obtain ⟨e', h1, h2, h3, h4, h5, h6, h7⟩ := SK.exitAt s hwf hs
+      exact ⟨e', h1, h2, h3, h4, h5, h6, fun o p hl => ⟨(h7 o p hl).1, .blockX (h7 o p hl).2⟩⟩
+  | .mid _ _ _ _ _, _, _, hwf, h => by
+    simp only [SK.stmt] at h
+    cases h with
+    | scope h =>
+      cases h with
+      | seq h =>
+        have h1 := hwf.1
+        rw [exitFree_not_exitAt h] at h1; cases h1
+  | .dtor _ _ _, _, _, hwf, h => by
+    simp only [SK.stmt] at h
+    cases h with
+    | seq h =>
+      have h1 := hwf.2.1
+      rw [exitFree_not_exitAt h] at h1; cases h1
+  | .skip, _, _, _, h | .letNew _ _ _, _, _, _, h | .letExpr _ _ _, _, _, _, h
+  | .letVar _ _ _, _, _, _, h | .ite _ _ _, _, _, _, h | .while _ _, _, _, _, h
+  | .letcall _ _ _ _ _, _, _, _, h | .assignExpr _ _, _, _, _, h
+  | .assignVar _ _, _, _, _, h => by
+    simp only [SK.stmt] at h; cases h
+
+/-- Slots that keep their own bits keep the journal's relation. -/
+theorem JReg.of_ownBit {S : List Var} {m m' : Mem} {st st' : D.JState} (hj : JReg S m st)
+    (h : ∀ z ∈ S, OwnBit m' z ↔ OwnBit m z) (hjr : st'.jr = st.jr) : JReg S m' st' := by
+  intro z hz
+  rw [h z hz, hjr]
+  exact hj z hz
+
+/-- **A borrowing slot given another value**: the frame, the journal and
+    the own bits stay. -/
+theorem relK_set_unowned {own : Var → Bool} {S R : List Var} {m : Mem} {st : D.JState}
+    {ownMap : Nat → List Nat} (hr : FrameRelR S R m st ownMap) (hj : JReg S m st)
+    (ho : OwnAgree own S m) {x : Var} (hx : x ∈ S) {sl : A2.Slot} (hsl : m.st x = some sl)
+    (hox : own x = false) (w : Val) :
+    FrameRelR S R (m.set x ⟨false, some w⟩) st ownMap ∧ JReg S (m.set x ⟨false, some w⟩) st ∧
+      OwnAgree own S (m.set x ⟨false, some w⟩) := by
+  have hso : sl.own = false := (ho x hx sl hsl).trans hox
+  have hnb : ¬ OwnBit m x := fun h => by
+    have := (ho.bit hx hsl).mp h
+    rw [hox] at this; cases this
+  have hnx : ¬ Owns m x := fun h => hnb (ownBit_of_owns h)
+  refine ⟨frameRelR_set hr (.inr ⟨hnx, fun v h => by simp at h⟩),
+    hj.of_ownBit (fun z _ => ?_) rfl, ho.set hox.symm⟩
+  by_cases hzx : z = x
+  · subst hzx
+    exact ⟨fun h => absurd h not_ownBit_set, fun h => absurd h hnb⟩
+  · exact ownBit_set_ne hzx
+
+theorem Mem.remove_set_set {m : Mem} {x y : Var} {a : Nat → Bool} {T V : A2.Slot} :
+    ((({ m with alloc := a } : Mem).remove x).set y T).set x V =
+      ({ (m.set y T) with alloc := a } : Mem).set x V := by
+  simp only [Mem.set, Mem.remove]
+  congr 1
+  funext z
+  simp only [A2.upd]
+  by_cases hzx : z = x
+  · simp [hzx]
+  · by_cases hzy : z = y <;> simp [hzx, hzy]
+
+/-- The step of an assignment from an expression into a borrowing slot: it
+    runs no operation, and the slot owns nothing before or after. -/
+theorem assignExpr_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var → Option Var}
+    {x : Var} {e : Expr} {m m' : Mem} {s' : Stmt} {st : D.JState} {ownMap : Nat → List Nat}
+    (h : Step P m (SK.assignExpr x e).stmt (.ok m' s')) (hwf : (SK.assignExpr x e).WF)
+    (hcl : (SK.assignExpr x e).Calls P R own) (hS : ∀ z ∈ (SK.assignExpr x e).vars, z ∈ S)
+    (hlt : ∀ y ∈ S, y < m.nv) (hr : RelK own S R (.assignExpr x e) m st ownMap) :
+    DeadX s' ∨ ∃ s2 : SK, s2.stmt = s' ∧ s2.WF ∧ s2.Calls P R own ∧ (∀ z ∈ s2.vars, z ∈ S) ∧
+      ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 → LowK P own rv (.assignExpr x e) o (ops ++ p2)) ∧
+        runJOps ops st = some st' ∧ RelK own S R s2 m' st' ownMap' := by
+  have hx : x ∈ S := hS x (by simp [SK.vars])
+  obtain ⟨hr, hj, ho⟩ : FrameRelR S R m st ownMap ∧ JReg S m st ∧ OwnAgree own S m := hr
+  cases h with
+  | reap hs _ _ => exact .inr (reap_low hwf hs hcl hS hlt hr hj ho)
+  | assign _ hev hsl hd =>
+    cases hev
+    have hox : own x = false := hcl
+    have hso := (ho x hx _ hsl).trans hox
+    cases hd with
+    | owned _ => cases hso
+    | moved => cases hso
+    | borrowed =>
+      obtain ⟨hr', hj', ho'⟩ := relK_set_unowned hr hj ho hx hsl hox _
+      exact .inr ⟨.skip, rfl, trivial, trivial, by simp [SK.vars], [], st, ownMap,
+        fun _ p2 h2 => by cases h2; exact .assignExpr, rfl, hr', hj', ho'⟩
+
+/-- The step of an assignment from a variable: into an owning slot it drops
+    what the slot held and moves the owner in (`drop x; off x; copy x y;
+    off y`); into a borrowing one it copies the borrow and runs nothing. -/
+theorem assignVar_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var → Option Var}
+    {x y : Var} {m m' : Mem} {s' : Stmt} {st : D.JState} {ownMap : Nat → List Nat}
+    (h : Step P m (SK.assignVar x y).stmt (.ok m' s')) (hwf : (SK.assignVar x y).WF)
+    (hcl : (SK.assignVar x y).Calls P R own) (hS : ∀ z ∈ (SK.assignVar x y).vars, z ∈ S)
+    (hlt : ∀ y ∈ S, y < m.nv) (hr : RelK own S R (.assignVar x y) m st ownMap) :
+    DeadX s' ∨ ∃ s2 : SK, s2.stmt = s' ∧ s2.WF ∧ s2.Calls P R own ∧ (∀ z ∈ s2.vars, z ∈ S) ∧
+      ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 → LowK P own rv (.assignVar x y) o (ops ++ p2)) ∧
+        runJOps ops st = some st' ∧ RelK own S R s2 m' st' ownMap' := by
+  have hx : x ∈ S := hS x (by simp [SK.vars])
+  have hy : y ∈ S := hS y (by simp [SK.vars])
+  obtain ⟨hr, hj, ho⟩ : FrameRelR S R m st ownMap ∧ JReg S m st ∧ OwnAgree own S m := hr
+  have hcl0 := hcl
+  obtain ⟨hne, hoxy⟩ := hcl
+  cases h with
+  | reap hs _ _ => exact .inr (reap_low hwf hs hcl0 hS hlt hr hj ho)
+  | @assign _ _ _ v _ sl a' _ hev hsl hd =>
+    cases hev with
+    | moveOwn hyv =>
+      -- an owner moves in: what the slot held is dropped first
+      have hsl' : m.st x = some sl := by simpa [Mem.set, upd_ne _ _ hne] using hsl
+      have hoy : own y = true := (ho y hy _ hyv).symm
+      have hox : own x = true := hoxy.trans hoy
+      obtain ⟨fr1, live1, hrun1, hrel1, -⟩ := tie_dropSlot hr.rel hx hsl' hd
+      obtain ⟨st1, hrunJ1, hr1⟩ := lift2 hr (o1 := .drop x) (o2 := .off x)
+        (by intro o ho z hz; simp at ho; rcases ho with rfl | rfl <;> simp_all [D.Op.slots]) hrun1 hrel1
+      have hm0x : ((({ m with alloc := a' } : Mem).remove x)).st x = none := by
+        simp [Mem.remove, A2.upd]
+      have hm0y : ((({ m with alloc := a' } : Mem).remove x)).st y = some ⟨true, some v⟩ := by
+        simpa [Mem.remove, upd_ne _ _ (Ne.symm hne)] using hyv
+      obtain ⟨fr2, live2, hrun2, -, hrel2⟩ := tie_letv_move hr1.rel hx hy hne hm0x hm0y
+      obtain ⟨st2, hrunJ2, hr2⟩ := lift2 hr1 (o1 := .copy x y) (o2 := .off y)
+        (by
+          intro o ho z hz
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
+          rcases ho with rfl | rfl <;> simp [D.Op.slots] at hz <;> rcases hz with rfl | rfl <;>
+            assumption)
+        hrun2 hrel2
+      rw [Mem.remove_set_set] at hr2
+      have hjr1 : st1.jr = st.jr := runJOps_jr (by simp [jfree, D.Op.toJOp]) hrunJ1
+      have hjr2 : st2.jr = st1.jr := runJOps_jr (by simp [jfree, D.Op.toJOp]) hrunJ2
+      refine .inr ⟨.skip, rfl, trivial, trivial, by simp [SK.vars],
+        [.drop x, .off x, .copy x y, .off y], st2, _,
+        fun _ p2 h2 => by cases h2; exact .assignVar hox, ?_, hr2, ?_, ?_⟩
+      · show runJOps ([D.Op.toJOp (.drop x), D.Op.toJOp (.off x)] ++
+          [D.Op.toJOp (.copy x y), D.Op.toJOp (.off y)]) st = some st2
+        rw [runJOps_append, hrunJ1]; exact hrunJ2
+      · refine hj.of_ownBit (fun z _ => ?_) (hjr2.trans hjr1)
+        by_cases hzx : z = x
+        · subst hzx
+          exact ⟨fun _ => (ho.bit hx hsl').mpr hox, fun _ => ownBit_set⟩
+        · rw [ownBit_set_ne hzx]
+          show OwnBit (m.set y _) z ↔ OwnBit m z
+          by_cases hzy : z = y
+          · subst hzy; exact ⟨fun _ => ⟨_, hyv⟩, fun _ => ownBit_set⟩
+          · exact ownBit_set_ne hzy
+      · exact OwnAgree.set (m := ({ (m.set y ⟨true, none⟩) with alloc := a' } : Mem))
+          (OwnAgree.set (m := m) ho hoy.symm) hox.symm
+    | copy hyv =>
+      -- a borrow is copied: the slot owns nothing before or after
+      have hox : own x = false := hoxy.trans (ho y hy _ hyv).symm
+      have hso := (ho x hx _ hsl).trans hox
+      cases hd with
+      | owned _ => cases hso
+      | moved => cases hso
+      | borrowed =>
+        obtain ⟨hr', hj', ho'⟩ := relK_set_unowned hr hj ho hx hsl hox _
+        exact .inr ⟨.skip, rfl, trivial, trivial, by simp [SK.vars], [], st, ownMap,
+          fun _ p2 h2 => by cases h2; exact .assignVarB hox, rfl, hr', hj', ho'⟩
+
 /-- **One step of a body with calls, with registers.** From a frame related
     to the caller (`RelK`), a step of the body either leaves it unable to end
-    normally (`Dead`: the call in flight unwinds), or runs a prefix `ops` of
+    normally (`DeadX`: the call in flight unwinds), or runs a prefix `ops` of
     one way through it, into a frame related to the body it stepped to. A
     call's panic point is safe by the journal (`JReg`, `tie_panicPt`): every
     caller slot that owns a value at the call is registered. -/
@@ -650,8 +939,8 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
       (∀ y ∈ S, y < m.nv) → MemCodes P m →
       TypedAt P m s.stmt → CatchOK m s.stmt → m.nv ≤ m'.nv → HeapOK m' →
       RelK own S R s m st ownMap →
-      Dead s' ∨ ∃ s2 : SK, s2.stmt = s' ∧ s2.WF ∧ s2.Calls P R own ∧ (∀ x ∈ s2.vars, x ∈ S) ∧
-        ∃ ops st' ownMap', (∀ p2, LowK P own rv s2 p2 → LowK P own rv s (ops ++ p2)) ∧
+      DeadX s' ∨ ∃ s2 : SK, s2.stmt = s' ∧ s2.WF ∧ s2.Calls P R own ∧ (∀ x ∈ s2.vars, x ∈ S) ∧
+        ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 → LowK P own rv s o (ops ++ p2)) ∧
           runJOps ops st = some st' ∧ RelK own S R s2 m' st' ownMap'
   | .skip, _, _, _, _, _, h, hwf, hcl, hS, hlt, _, _, _, _, _, hr => by
     cases h with
@@ -668,7 +957,7 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
     | seqSkip =>
       obtain rfl := SK.stmt_skip hA
       refine .inr ⟨b, rfl, SK.WF.of_noMid hwf.2, hcl.2, hSb, [], st, ownMap,
-        fun p2 h2 => .seq .skip h2, rfl, ?_⟩
+        fun _ p2 h2 => .seq .skip h2, rfl, ?_⟩
       exact (RelK.of_noMid hwf.2).mpr ((RelK.of_noMid (s := .seq .skip b) ⟨trivial, hwf.2⟩).mp hr)
     | seqL ha' =>
       subst hA
@@ -679,9 +968,10 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
       · intro x hx
         simp only [SK.vars, List.mem_append] at hx
         exact hx.elim (hS2 x) (hSb x)
-      · intro p2 h2
+      · intro _ p2 h2
         cases h2 with
-        | seq hpa hpb => rw [← List.append_assoc]; exact .seq (hlow _ hpa) hpb
+        | seq hpa hpb => rw [← List.append_assoc]; exact .seq (hlow _ _ hpa) hpb
+        | seqX hpa => exact .seqX (hlow _ _ hpa)
   | .letNew x t body, m, m', s', st, ownMap, h, hwf, hcl, hS, hlt, _, _, _, _, _, hr => by
     have hx : x ∈ S := hS x (by simp [SK.vars])
     obtain ⟨hr, hj, ho⟩ : FrameRelR S R m st ownMap ∧ JReg S m st ∧ OwnAgree own S m := hr
@@ -697,7 +987,7 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
       obtain ⟨st2, hrun2, -, hjr2, hr2⟩ := tie_jpush hr1 hx (by rw [hjr1]; exact hfr)
       refine .inr ⟨.scope x body, rfl, SK.WF.of_noMid (s := body) hwf, hcl.2,
         fun y hy => hS y (by simpa [SK.vars] using hy), [.new x, .jpush x x], st2, _,
-        fun p2 h2 => .letNew h2,
+        fun _ p2 h2 => .letNew h2,
         by show runJOps ([D.Op.toJOp (.new x)] ++ [.jpush x x]) st = some st2
            rw [runJOps_append, hrun1]; exact hrun2,
         by rw [RelK.of_noMid (s := .scope x body) hwf]
@@ -715,7 +1005,7 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
       have hjr : st'.jr = st.jr := runJOps_jr (by simp [jfree, D.Op.toJOp]) hrun
       refine .inr ⟨.scope x body, rfl, SK.WF.of_noMid (s := body) hwf, hcl.2,
         fun y hy => hS y (by simpa [SK.vars] using hy), [.put x], st', _,
-        fun p2 h2 => .letExpr h2, hrun,
+        fun _ p2 h2 => .letExpr h2, hrun,
         by rw [RelK.of_noMid (s := .scope x body) hwf]
            exact ⟨hr2, hj.x.bind (JReg.fresh hr hj hnone) (fun z _ hzx => ownBit_set_ne hzx)
              (.inr ⟨hjr, not_ownBit_set⟩), ho.set hcl.1.symm⟩⟩
@@ -747,7 +1037,7 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
         have hoy : own y = true := (ho y hy _ hyv).symm
         have hox : own x = true := hcl.1.trans hoy
         refine .inr ⟨.scope x body, rfl, SK.WF.of_noMid (s := body) hwf, hcl.2, hSc,
-          [.copy x y, .off y, .jpush x x], st2, ownMap, fun p2 h2 => .letVar hox h2, ?_, ?_⟩
+          [.copy x y, .off y, .jpush x x], st2, ownMap, fun _ p2 h2 => .letVar hox h2, ?_, ?_⟩
         · show runJOps ([D.Op.toJOp (.copy x y), D.Op.toJOp (.off y)] ++ [.jpush x x]) st = some st2
           rw [runJOps_append, hrun1]; exact hrun2
         · rw [RelK.of_noMid (s := .scope x body) hwf]
@@ -765,7 +1055,7 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
         have hjr1 : st1.jr = st.jr := runJOps_jr (by simp [jfree, D.Op.toJOp]) hrun1
         have hox : own x = false := hcl.1.trans (ho y hy _ hyv).symm
         refine .inr ⟨.scope x body, rfl, SK.WF.of_noMid (s := body) hwf, hcl.2, hSc,
-          [.copy x y, .off y], st1, ownMap, fun p2 h2 => .letVarB hox h2, hrun1, ?_⟩
+          [.copy x y, .off y], st1, ownMap, fun _ p2 h2 => .letVarB hox h2, hrun1, ?_⟩
         rw [RelK.of_noMid (s := .scope x body) hwf]
         exact ⟨hr1, hj.x.bind hfr (fun z _ hzx => ownBit_set_ne hzx) (.inr ⟨hjr1, not_ownBit_set⟩),
           ho.set hox.symm⟩
@@ -788,7 +1078,7 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
           (by intro o ho z hz; simp at ho; rcases ho with rfl | rfl <;> simp_all [D.Op.slots]) hrun hr'
         have hjr2 : st'.jr = st1.jr := runJOps_jr (by simp [jfree, D.Op.toJOp]) hrun2
         refine .inr ⟨.skip, rfl, trivial, trivial, by simp [SK.vars], [.jforget x, .drop x, .off x],
-          st', _, fun p2 h2 => by cases h2; exact .scope hox .skip,
+          st', _, fun _ p2 h2 => by cases h2; exact .scope hox .skip,
           by show runJOps ([.jforget x] ++ [D.Op.toJOp (.drop x), D.Op.toJOp (.off x)]) st = some st'
              rw [runJOps_append, hrun1]; exact hrun2,
           ⟨hr2, hj.unbind (x := x) (by simp [Mem.remove, A2.upd]) (fun z hzx => by simp [Mem.remove, upd_ne _ _ hzx])
@@ -803,7 +1093,7 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
           (by intro o ho z hz; simp at ho; rcases ho with rfl | rfl <;> simp_all [D.Op.slots]) hrun hr'
         have hjr2 : st'.jr = st.jr := runJOps_jr (by simp [jfree, D.Op.toJOp]) hrun2
         refine .inr ⟨.skip, rfl, trivial, trivial, by simp [SK.vars], [.drop x, .off x],
-          st', _, fun p2 h2 => by cases h2; exact .scopeB hox .skip, hrun2,
+          st', _, fun _ p2 h2 => by cases h2; exact .scopeB hox .skip, hrun2,
           ⟨hr2, hj.unbind (x := x) (by simp [Mem.remove, A2.upd]) (fun z hzx => by simp [Mem.remove, upd_ne _ _ hzx]) (fun y _ => by rw [hjr2])
             (by rw [hjr2]; exact fun h => hob ((hj x hx).mpr h)), ho.remove⟩⟩
     | scopeIn hb =>
@@ -815,10 +1105,10 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
       · intro z hz
         simp only [SK.vars, List.mem_cons] at hz
         exact hz.elim (fun e => e ▸ hx) (hS2 z)
-      · intro p2 h2
+      · intro _ p2 h2
         cases h2 with
-        | scope ho' hb2 => rw [← List.append_assoc]; exact .scope ho' (hlow _ hb2)
-        | scopeB ho' hb2 => rw [← List.append_assoc]; exact .scopeB ho' (hlow _ hb2)
+        | scope ho' hb2 => rw [← List.append_assoc]; exact .scope ho' (hlow _ _ hb2)
+        | scopeB ho' hb2 => rw [← List.append_assoc]; exact .scopeB ho' (hlow _ _ hb2)
   | .ite c a b, m, m', s', st, ownMap, h, hwf, hcl, hS, hlt, _, _, _, _, _, hr => by
     have hSa : ∀ x ∈ a.vars, x ∈ S := fun x hx => hS x (by simp [SK.vars, hx])
     have hSb : ∀ x ∈ b.vars, x ∈ S := fun x hx => hS x (by simp [SK.vars, hx])
@@ -826,11 +1116,11 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
     | reap hs _ _ => exact .inr (reap_lowK hwf hs hcl hS hlt hr)
     | iteT _ _ =>
       refine .inr ⟨a, rfl, SK.WF.of_noMid hwf.1, hcl.1, hSa, [], st, ownMap,
-        fun p2 h2 => .iteT h2, rfl, ?_⟩
+        fun _ p2 h2 => .iteT h2, rfl, ?_⟩
       exact (RelK.of_noMid hwf.1).mpr ((RelK.of_noMid (s := .ite c a b) hwf).mp hr)
     | iteF _ =>
       refine .inr ⟨b, rfl, SK.WF.of_noMid hwf.2, hcl.2, hSb, [], st, ownMap,
-        fun p2 h2 => .iteF h2, rfl, ?_⟩
+        fun _ p2 h2 => .iteF h2, rfl, ?_⟩
       exact (RelK.of_noMid hwf.2).mpr ((RelK.of_noMid (s := .ite c a b) hwf).mp hr)
   | .while c body, m, m', s', st, ownMap, h, hwf, hcl, hS, hlt, _, _, _, _, _, hr => by
     cases h with
@@ -841,11 +1131,12 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
       · intro x hx
         simp only [SK.vars, List.mem_append, List.not_mem_nil, or_false] at hx
         exact hS x (by simp only [SK.vars]; exact hx.elim id id)
-      · intro p2 h2
+      · intro _ p2 h2
         cases h2 with
         | iteT h2 =>
           cases h2 with
           | seq hp hq => rw [List.nil_append]; exact .whileRound hp hq
+          | seqX hp => exact .whileX hp
         | iteF h2 => cases h2; exact .whileExit
       · exact (RelK.of_noMid (s := .ite c (.seq body (.while c body)) .skip) ⟨⟨hwf, hwf⟩, trivial⟩).mpr
           ((RelK.of_noMid (s := .while c body) hwf).mp hr)
@@ -872,12 +1163,12 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
       have hjM : JRegX S x (callStart m m1 fn x) st' := fun y hy hyx => by
         rw [hjr, OwnBit, callStart_st hyx (hlt y hy)]
         exact (bindParams_ownBit hb (hlt y hy)).trans (hj y hy)
-      refine .inr ⟨.mid x fn (callStart m m1 fn x) (callIn fn args m.nv x) k, rfl, hwf, ⟨hown0, hclk⟩,
+      refine .inr ⟨.mid x fn (callStart m m1 fn x) (callIn fn args m.nv x) k, rfl, ⟨exitFree_callIn _ _ _ _, hwf⟩, ⟨hown0, hclk⟩,
         fun y hy => hS y (by
           simp only [SK.vars, List.mem_cons, List.mem_append] at hy ⊢
           exact hy.elim .inl (fun h => .inr (.inr h))),
         loadsR fn.params args rs ++ sinksR fn.params args rs, st', ownMap, ?_, hrun, ?_⟩
-      · intro p2 h2
+      · intro _ p2 h2
         cases h2 with
         | mid hq => rw [List.append_assoc]; exact .letcall hf hq
       · have hxr : x ≠ m.nv + fn.params.length := fun e =>
@@ -906,8 +1197,8 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
     have hxi' := XInv.step hP hMx hstc hcd ht.scope.seq hck (hlt x hxS) hxi
     rcases hc' with hc' | rfl | hu
     · -- the call runs on
-      exact .inr ⟨.mid x fn M c' k, rfl, hwf, hcl, hS, [], st, ownMap,
-        fun p2 h2 => by cases h2 with | mid hq => exact .mid hq, rfl,
+      exact .inr ⟨.mid x fn M c' k, rfl, ⟨Step.exitFree hstc rfl hwf.1, hwf.2⟩, hcl, hS, [], st, ownMap,
+        fun _ p2 h2 => by cases h2 with | mid hq => exact .mid hq, rfl,
         hrM, hjM, hxj, hmc', hnx, hxS, hc', hMx, hxi', hoM⟩
     · -- the call has returned, and closes at once: its panic point, which
       -- the journal makes safe, the result's `new` and its registration
@@ -925,14 +1216,14 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
           have := (XInv.end_bit hxi').mp ho; rw [hro] at this; cases this
         · obtain ⟨st3, hrun3, -, hj3, hr3⟩ := tie_jpush hr2 hxS (by rw [hjr2]; exact hxj)
           exact ⟨st3, hrun3, .inl ⟨by rw [hj3, hjr2], (XInv.end_bit hxi').mpr hro⟩, hr3⟩
-      refine .inr ⟨.scope x (.seq .skip k), rfl, ⟨trivial, hwf⟩, ⟨trivial, hcl.2⟩,
+      refine .inr ⟨.scope x (.seq .skip k), rfl, ⟨trivial, hwf.2⟩, ⟨trivial, hcl.2⟩,
         fun y hy => hS y hy, .panicPt :: (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x), st3, ow2,
-        fun p2 h2 => by simp only [List.cons_append, List.append_assoc]; exact .mid h2, ?_, ?_⟩
+        fun _ p2 h2 => by simp only [List.cons_append, List.append_assoc]; exact .mid h2, ?_, ?_⟩
       · show runJOps ([.panicPt] ++ (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x)) st = some st3
         rw [runJOps_append, hpp]
         show runJOps (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x) st = some st3
         rw [runJOps_append, hrun2]; exact hrun3
-      · rw [RelK.of_noMid (s := .scope x (.seq .skip k)) ⟨trivial, hwf⟩]
+      · rw [RelK.of_noMid (s := .scope x (.seq .skip k)) ⟨trivial, hwf.2⟩]
         refine ⟨hr3, hjM.bind hxj (fun z hz hzx => (ownBit_iff_of_ko (hmc' z hz hzx).1).symm) hjr3,
           fun y hy sl hsl => ?_⟩
         by_cases hyx : y = x
@@ -946,7 +1237,7 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
             · exact absurd (hb.mpr hro) (fun ⟨w, hw⟩ => by rw [hsl] at hw; simp at hw)
           · exact (hb.mp ⟨v, hsl⟩).symm
         · exact hoM.ko_at hy (hmc' y hy hyx).1 hsl
-    · exact .inl (Dead.ctx hu.dead .hole)
+    · exact .inl (DeadX.ctx hu.deadX .hole)
   | .dtor M c k, m, m', s', st, ownMap, h, hwf, hcl, hS, hlt, hcd, ht, hck, hnv, hh, hr => by
     simp only [RelK, SK.call?, SK.dt?] at hr
     obtain ⟨hrM, hjM, hdt, hfc, hoM⟩ := hr
@@ -959,17 +1250,58 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
       exact ⟨hc', hy', Nat.lt_of_lt_of_le hly hnv⟩
     rcases hfc.step hstc with hc' | rfl | hu
     · -- the destructor runs on
-      refine .inr ⟨.dtor M c' k, rfl, ⟨hc'.src, hwf.2⟩, hcl, hS, [], st, ownMap,
-        fun p2 h2 => by cases h2 with | dtor hq => exact .dtor hq, rfl, ?_⟩
+      refine .inr ⟨.dtor M c' k, rfl, ⟨hc'.src, Step.exitFree hstc rfl hwf.2.1, hwf.2.2⟩, hcl, hS, [], st, ownMap,
+        fun _ p2 h2 => by cases h2 with | dtor hq => exact .dtor hq, rfl, ?_⟩
       simp only [RelK, SK.call?, SK.dt?]
       exact ⟨hrM, hjM, hdt', hc', hoM⟩
     · -- the destructor has returned, and closes at once
       obtain ⟨ow', hr', hj'⟩ := close_ko hrM hjM (fun y hy => (hdt' y hy).1) hh
-      refine .inr ⟨.seq .skip k, rfl, ⟨trivial, hwf.2⟩, ⟨trivial, hcl⟩, fun y hy => hS y hy,
-        [], st, ow', fun p2 h2 => ?_, rfl, (RelK.of_noMid (s := .seq .skip k) ⟨trivial, hwf.2⟩).mpr ⟨hr', hj', hoM.ko (fun y hy => (hdt' y hy).1)⟩⟩
+      refine .inr ⟨.seq .skip k, rfl, ⟨trivial, hwf.2.2⟩, ⟨trivial, hcl⟩, fun y hy => hS y hy,
+        [], st, ow', fun _ p2 h2 => ?_, rfl, (RelK.of_noMid (s := .seq .skip k) ⟨trivial, hwf.2.2⟩).mpr ⟨hr', hj', hoM.ko (fun y hy => (hdt' y hy).1)⟩⟩
       cases h2 with
       | seq h1 hq => cases h1; exact .dtor hq
-    · exact .inl (.seqL _ hu.dead)
+      | seqX h1 => cases h1
+    · exact .inl (.seqL _ hu.deadX)
+  | .block body, m, m', s', st, ownMap, h, hwf, hcl, hS, hlt, hcd, ht, hck, hnv, hh, hr => by
+    have hSb : ∀ z ∈ body.vars, z ∈ S := hS
+    simp only [SK.stmt] at h
+    generalize hB : body.stmt = B at h
+    cases h with
+    | reap hs _ _ =>
+      subst hB
+      exact .inr (reap_lowK (s := .block body) hwf hs hcl hS hlt hr)
+    | blockIn hb =>
+      subst hB
+      rcases stepK_low hP hrv body hb hwf hcl hSb hlt hcd ht.block hck hnv hh hr with
+        hd | ⟨b2, rfl, hwf2, hcl2, hS2, ops, st', ow', hlow, hrun, hr'⟩
+      · exact .inl (.block hd)
+      refine .inr ⟨.block b2, rfl, hwf2, hcl2, hS2, ops, st', ow', ?_, hrun, hr'⟩
+      intro _ p2 h2
+      cases h2 with
+      | block hp => exact .block (hlow _ _ hp)
+      | blockX0 hp => exact .blockX0 (hlow _ _ hp)
+      | blockX hp => exact .blockX (hlow _ _ hp)
+    | blockSkip =>
+      obtain rfl := SK.stmt_skip hB
+      exact .inr ⟨.skip, rfl, trivial, trivial, by simp [SK.vars], [], st, ownMap,
+        fun _ p2 h2 => by cases h2; exact .block .skip, rfl, hr⟩
+    | blockExit hx =>
+      subst hB
+      obtain ⟨e', rfl, hn, hc', hv, hq, hd, hlx⟩ :=
+        SK.exitAt (P := P) (own := own) (rv := rv) (R := R) body hwf hx
+      refine .inr ⟨e', rfl, SK.WF.of_noMid hn, hc', fun z hz => hS z (hv z hz), [], st, ownMap,
+        fun o p2 h2 => ?_, rfl, ?_⟩
+      · obtain ⟨rfl, hp⟩ := hlx o p2 h2
+        exact .blockX0 hp
+      · simp only [RelK, SK.call?, SK.dt?, hq, hd] at hr
+        exact (RelK.of_noMid hn).mpr hr
+  | .exit _, _, _, _, _, _, h, hwf, hcl, hS, hlt, _, _, _, _, _, hr => by
+    cases h with
+    | reap hs _ _ => exact .inr (reap_lowK hwf hs hcl hS hlt hr)
+  | .assignExpr _ _, _, _, _, _, _, h, hwf, hcl, hS, hlt, _, _, _, _, _, hr =>
+    assignExpr_lowK h hwf hcl hS hlt hr
+  | .assignVar _ _, _, _, _, _, _, h, hwf, hcl, hS, hlt, _, _, _, _, _, hr =>
+    assignVar_lowK h hwf hcl hS hlt hr
 
 /-- **A whole run of a body with calls** (`Steps0`), when it ends normally
     (at `skip`; a run that panics is not one), runs one whole way through its
@@ -977,7 +1309,7 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
     step (the typing, the stores' codes). Each call's panic point is safe by
     the journal `RelK` carries (`JReg`), and a destructor a reap puts in
     front runs no operation of the caller's frame (`reap_low`). A call or a
-    destructor that unwinds cannot end the run normally (`Dead`). -/
+    destructor that unwinds cannot end the run normally (`DeadX`). -/
 theorem stepsK0_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bool}
     {rv : Var → Option Var} (hrv : ∀ x v, rv x = some v → v ∈ R) (I : Mem → SK → Prop)
     (hI : ∀ m s, I m s → (∀ y ∈ S, y < m.nv) ∧ MemCodes P m ∧ TypedAt P m s.stmt ∧
@@ -987,7 +1319,7 @@ theorem stepsK0_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → B
     ∀ {m m' : Mem} {t : Stmt}, Steps0 P m t (.ok m' .skip) →
       ∀ (s : SK), s.stmt = t → I m s → s.WF → s.Calls P R own → (∀ x ∈ s.vars, x ∈ S) →
       ∀ {st : D.JState} {ownMap : Nat → List Nat}, RelK own S R s m st ownMap →
-      ∃ p st' ownMap', LowK P own rv s p ∧ runJOps p st = some st' ∧
+      ∃ p st' ownMap', LowK P own rv s none p ∧ runJOps p st = some st' ∧
         FrameRelR S R m' st' ownMap' ∧ JReg S m' st' := by
   intro m m' t h
   generalize hR : (Res.ok m' Stmt.skip) = R0 at h
@@ -1005,10 +1337,10 @@ theorem stepsK0_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → B
     rcases stepK_low hP hrv s hst hwf hcl hS hlt hcd ht hck hnv hh hr with
       hd | ⟨s2, rfl, hwf2, hcl2, hS2, ops, st1, ow1, hlow, hrun, hr1⟩
     · subst hR
-      exact absurd rfl (Dead.steps0 hrest hd).ne_skip
+      exact absurd rfl (DeadX.steps0 hrest hd).ne_skip
     obtain ⟨p2, st', ow', hp2, hrun2, hr'⟩ :=
       ih hR s2 rfl (hpres _ _ _ _ hIs hst) hwf2 hcl2 hS2 hr1
-    refine ⟨ops ++ p2, st', ow', hlow _ hp2, ?_, hr'⟩
+    refine ⟨ops ++ p2, st', ow', hlow _ _ hp2, ?_, hr'⟩
     rw [runJOps_append, hrun]
     exact hrun2
   | panic => cases hR
@@ -1086,15 +1418,15 @@ theorem settleK {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bool}
     ∀ {m m2 : Mem} {t t2 : Stmt}, Settle P m t m2 t2 →
       ∀ (s : SK), s.stmt = t → I m s → s.WF → s.Calls P R own → (∀ x ∈ s.vars, x ∈ S) →
       ∀ {st : D.JState} {ownMap : Nat → List Nat}, RelK own S R s m st ownMap →
-      Dead t2 ∨ ∃ s2 : SK, s2.stmt = t2 ∧ I m2 s2 ∧ s2.WF ∧ s2.Calls P R own ∧
-        (∀ x ∈ s2.vars, x ∈ S) ∧ ∃ ops st' ownMap', (∀ p2, LowK P own rv s2 p2 → LowK P own rv s (ops ++ p2)) ∧
+      DeadX t2 ∨ ∃ s2 : SK, s2.stmt = t2 ∧ I m2 s2 ∧ s2.WF ∧ s2.Calls P R own ∧
+        (∀ x ∈ s2.vars, x ∈ S) ∧ ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 → LowK P own rv s o (ops ++ p2)) ∧
           runJOps ops st = some st' ∧ RelK own S R s2 m2 st' ownMap' := by
   intro m m2 t t2 h
   induction h with
   | done _ =>
     intro s hs hIs hwf hcl hS st ownMap hr
     subst hs
-    exact .inr ⟨s, rfl, hIs, hwf, hcl, hS, [], st, ownMap, fun _ h => h, rfl, hr⟩
+    exact .inr ⟨s, rfl, hIs, hwf, hcl, hS, [], st, ownMap, fun _ _ h => h, rfl, hr⟩
   | reap hst _ hset ih =>
     intro s hs hIs hwf hcl hS st ownMap hr
     subst hs
@@ -1102,12 +1434,12 @@ theorem settleK {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bool}
     obtain ⟨hnv, hh⟩ := hstep _ _ _ _ hIs hst
     rcases stepK_low hP hrv s hst hwf hcl hS hlt hcd ht hck hnv hh hr with
       hd | ⟨s1, rfl, hwf1, hcl1, hS1, ops, st1, ow1, hlow, hrun, hr1⟩
-    · exact .inl (Dead.settle hset hd)
+    · exact .inl (DeadX.settle hset hd)
     rcases ih s1 rfl (hpres _ _ _ _ hIs hst) hwf1 hcl1 hS1 (hr1.sweepD hh) with
       hd | ⟨s2, rfl, hI2, hwf2, hcl2, hS2, ops2, st2, ow2, hlow2, hrun2, hr2⟩
     · exact .inl hd
     refine .inr ⟨s2, rfl, hI2, hwf2, hcl2, hS2, ops ++ ops2, st2, ow2,
-      fun p2 h2 => by rw [List.append_assoc]; exact hlow _ (hlow2 _ h2), ?_, hr2⟩
+      fun _ p2 h2 => by rw [List.append_assoc]; exact hlow _ _ (hlow2 _ _ h2), ?_, hr2⟩
     rw [runJOps_append, hrun]
     exact hrun2
 
@@ -1125,7 +1457,7 @@ theorem stepsK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bo
     ∀ {m m' : Mem} {t : Stmt}, Steps P m t (.ok m' .skip) →
       ∀ (s : SK), s.stmt = t → I m s → s.WF → s.Calls P R own → (∀ x ∈ s.vars, x ∈ S) →
       ∀ {st : D.JState} {ownMap : Nat → List Nat}, RelK own S R s m st ownMap →
-      ∃ p st' ownMap', LowK P own rv s p ∧ runJOps p st = some st' ∧
+      ∃ p st' ownMap', LowK P own rv s none p ∧ runJOps p st = some st' ∧
         FrameRelR S R m' st' ownMap' ∧ JReg S m' st' := by
   intro m m' t h
   generalize hR : (Res.ok m' Stmt.skip) = R0 at h
@@ -1143,14 +1475,14 @@ theorem stepsK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bo
     rcases stepK_low hP hrv s hst hwf hcl hS hlt hcd ht hck hnv hh hr with
       hd | ⟨s1, rfl, hwf1, hcl1, hS1, ops, st1, ow1, hlow, hrun, hr1⟩
     · subst hR
-      exact absurd rfl (Dead.steps hrest (Dead.settle hset hd)).ne_skip
+      exact absurd rfl (DeadX.steps hrest (DeadX.settle hset hd)).ne_skip
     rcases settleK hP hrv I hI hstep hpres hset s1 rfl (hpres _ _ _ _ hIs hst) hwf1 hcl1 hS1
         (hr1.sweepD hh) with
       hd | ⟨s2, rfl, hI2, hwf2, hcl2, hS2, ops2, st2, ow2, hlow2, hrun2, hr2⟩
     · subst hR
-      exact absurd rfl (Dead.steps hrest hd).ne_skip
+      exact absurd rfl (DeadX.steps hrest hd).ne_skip
     obtain ⟨p3, st', ow', hp3, hrun3, hr'⟩ := ih hR s2 rfl hI2 hwf2 hcl2 hS2 hr2
-    refine ⟨ops ++ (ops2 ++ p3), st', ow', hlow _ (hlow2 _ hp3), ?_, hr'⟩
+    refine ⟨ops ++ (ops2 ++ p3), st', ow', hlow _ _ (hlow2 _ _ hp3), ?_, hr'⟩
     rw [runJOps_append, hrun]
     show runJOps (ops2 ++ p3) st1 = some st'
     rw [runJOps_append, hrun2]
