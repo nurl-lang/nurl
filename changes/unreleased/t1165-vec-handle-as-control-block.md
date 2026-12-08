@@ -129,7 +129,10 @@
     closure each keep the handle with a loop in their body. The
     `alwaysinline` and `simd` exclusions have no looping case there. Its
     -O2 check counts header reads in every loop inside `blend`'s row
-    loop, not only the deepest.
+    loop, not only the deepest. It is a heuristic: a loop's depth is read
+    from the order of the blocks and their back branches, and a header
+    read is a load from a block parameter or from an address made of one
+    by any chain of GEPs.
 
 ### Fixed
 

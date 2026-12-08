@@ -168,7 +168,9 @@ fi
 # alone did not lift them past that check (it holds at entry only). A
 # block's loop depth is the number of back edges (a branch to a block at or
 # above it) whose span holds it; the vectoriser may add a loop, so what is
-# counted is where the header reads are, not the loads. The rule: no header
+# counted is where the header reads are, not the loads (a heuristic: depth
+# is read from the blocks' layout, and a header read is a load from a block
+# parameter or an address made from one by GEPs). The rule: no header
 # read in any loop inside the row loop (depth 2 or more, each of them, not
 # only the deepest); the row loop (depth 1) reads them once a row.
 # (dot's single loop was hoisted either way: LLVM peels it.)
@@ -179,7 +181,13 @@ if "$CLANG" -O2 -S -emit-llvm $OPAQUE_FLAGS -Wno-override-module "$WORK/a.ll" -o
         on && /^}/ { on = 0; next }
         !on { next }
         /^[A-Za-z0-9_.]+:/ { nb++; b = $1; sub(/:$/, "", b); pos[b] = nb; next }
-        / = getelementptr / && /ptr %[A-Za-z0-9_]+\.ctl,/ { split($0, d, " = "); sub(/^ +/, "", d[1]); g[d[1]] = 1; next }
+        / = getelementptr / && match($0, /, ptr %[A-Za-z0-9_.]+,/) {
+            # (an address into a block: a GEP of a `.ctl` parameter, or of
+            # such an address, any number deep)
+            a = substr($0, RSTART + 6, RLENGTH - 7)
+            if (a ~ /\.ctl$/ || (a in g)) { split($0, d, " = "); sub(/^ +/, "", d[1]); g[d[1]] = 1 }
+            next
+        }
         / = load / && match($0, /, ptr %[A-Za-z0-9_.]+/) {
             a = substr($0, RSTART + 6, RLENGTH - 6)
             if (a ~ /\.ctl$/ || (a in g)) { nh++; hb[nh] = nb }
