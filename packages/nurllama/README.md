@@ -498,12 +498,15 @@ $ nurllama run <Base directory> "…" --weights <Experts directory>
 
 The cache takes what is free once the rest is up (less a margin) — the
 context included: under `--ctx max` (`"ctx": -1` in `nurllama start`'s
-config), a model whose experts, whole, would leave less than 4096
+config) on one device, with no cache size set by
+`NURLLAMA_EXPERT_CACHE` or `NURLLAMA_EXPERT_SLOTS`, a model whose
+experts, whole, would leave less than 4096
 positions has its context reserved first, 32768 positions (or the
 model's own, if smaller), and the cache gets the rest; where that leaves
 too few slots, the context gives, down to 4096, and below that the load
-is refused. `nurllama serve` logs the split: `context 32768, experts
-SLOTS/EXPERTS on the device`.
+is refused. `nurllama serve` logs the split, for example `context 32768, experts
+7375/10240 on the device` for a 35B-A3B Q6_K on a 24 GB card. A cache
+size set by hand keeps it: the context is then what is left beside it.
 `NURLLAMA_EXPERT_CACHE` (MiB) or `NURLLAMA_EXPERT_SLOTS` (experts) sets it,
 and `NURLLAMA_VERBOSE=1` / `NURLLAMA_PROF=1` report it — slots, loads,
 hits, and the bytes and time read. `tests/expert_stream_test.sh` holds every
