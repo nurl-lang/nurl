@@ -122417,18 +122417,25 @@ unsafe @ __ir_calls_level s ir i set → i {
     ( emit `!93 = !{!"nurl vec elem", !90, i64 0}` )
     ( emit `!94 = !{!93, !93, i64 0}` )
     //
-    // The read states, ahead of its load, that the word it reads is
-    // there: `llvm.assume` with a `dereferenceable` bundle on the very
-    // pointer the next instruction loads 8 bytes from. That claims
-    // nothing the load does not already require: a load from memory that
-    // is not there is undefined in itself. What it buys is where the
-    // claim sits. vec_at_loc reads the data pointer ahead of its bounds
-    // check, but the optimiser sinks that load past the check into the
-    // one block that uses it, and from there it may not lift it out of a
-    // loop: the load no longer runs on every iteration's path, and only
-    // a pointer known to be dereferenceable may be read speculatively.
-    // The assume stays where the read was written, so it can (AGORA-857:
-    // safe_record_array kept one reload of the data pointer an iteration).
+    // The data pointer's read states, ahead of its load, that the word
+    // it reads is there: `llvm.assume` with a `dereferenceable` bundle on
+    // the very pointer the next instruction loads 8 bytes from. That
+    // claims nothing the load does not already require: a load from
+    // memory that is not there is undefined in itself. What it buys is
+    // where the claim sits. vec_at_loc reads the data pointer ahead of
+    // its bounds check, but the optimiser sinks that load past the check
+    // into the one block that uses it, and from there it may not lift it
+    // out of a loop: the load no longer runs on every iteration's path,
+    // and only a pointer known to be dereferenceable may be read
+    // speculatively. The assume stays where the read was written, so it
+    // can (AGORA-857: safe_record_array kept one reload of the data
+    // pointer an iteration). Only the data pointer's read (nurl_vctl_data)
+    // states it: a length or a capacity is read where it is used, ahead
+    // of the check it feeds, and a block a looping function borrows is
+    // dereferenceable as its parameter (`F.ctl`, AGORA-1165). Each
+    // assumption costs every later pass that asks what is known of a
+    // value: on every read of the block they were 2.4% of clang's time on
+    // nurl-cert, and bought no instruction on any bench.
     ( emit `declare void @llvm.assume(i1)` )
     ( emit `define linkonce_odr i64 @nurl_vctl_get(i8* %p, i64 %i) alwaysinline {` )
     ( emit `entry:` )
@@ -122438,13 +122445,16 @@ unsafe @ __ir_calls_level s ir i set → i {
     // the zero block: one select, and the word's offset stays an immediate.)
     ( emit `  %vg.q = select i1 %vg.n, i64* getelementptr ([3 x i64], [3 x i64]* @.nurl.peek.zero, i64 0, i64 0), i64* %vg.b` )
     ( emit `  %vg.e = getelementptr inbounds i64, i64* %vg.q, i64 %i` )
-    ( emit `  call void @llvm.assume(i1 true) [ "dereferenceable"(i64* %vg.e, i64 8) ]` )
     ( emit `  %vg.v = load i64, i64* %vg.e, !tbaa !92` )
     ( emit `  ret i64 %vg.v` )
     ( emit `}` )
     ( emit `define linkonce_odr i8* @nurl_vctl_data(i8* %p) alwaysinline {` )
     ( emit `entry:` )
-    ( emit `  %vd.v = call i64 @nurl_vctl_get(i8* %p, i64 0)` )
+    ( emit `  %vd.n = icmp eq i8* %p, null` )
+    ( emit `  %vd.b = bitcast i8* %p to i64*` )
+    ( emit `  %vd.q = select i1 %vd.n, i64* getelementptr ([3 x i64], [3 x i64]* @.nurl.peek.zero, i64 0, i64 0), i64* %vd.b` )
+    ( emit `  call void @llvm.assume(i1 true) [ "dereferenceable"(i64* %vd.q, i64 8) ]` )
+    ( emit `  %vd.v = load i64, i64* %vd.q, !tbaa !92` )
     ( emit `  %vd.r = inttoptr i64 %vd.v to i8*` )
     ( emit `  ret i8* %vd.r` )
     ( emit `}` )
@@ -129540,8 +129550,230 @@ unsafe @ __ir_fold_range i st i en i part → v {
     ? == part 0 { ( __dce_print_range from to ) } { ( __sp_write from to ) }
 }
 
+// Write `t` to the module, or to split part `part`.
+@ __ir_puts s t i part → v {
+    ? == part 0 { ( nurl_print t ) } { ( __sp_puts t ) }
+}
+
+// ── A Vec or String a looping function borrows, as its control block ──
+// (AGORA-1165)
+//
+// A `( Vec T )` or `String` value is the struct `{ i8* }` holding its
+// control block, null in the empty states a handle can be left in (a
+// field a sink took over, an `inout` slot handed on, a zeroed global). A
+// loop that reads a Vec handed in reads its header (the data pointer, the
+// length) through `nurl_vctl_get`, which maps null to the zero block
+// `@.nurl.peek.zero` with a select. Out of a parameter of struct type
+// nothing tells LLVM the block is there, so a header read that follows a
+// bounds check (a panic edge leaves the loop: the read is "conditionally
+// executed") stays inside the loop, a reload per iteration and per Vec;
+// only the first Vec's reads, ahead of any check, were lifted.
+//
+// So, when the module is written and every summary is final, a program
+// function (`@__nurl_fn.F`: never called from another module, never named
+// as a value) with a loop (`loop_check_`, the head of every `~`) that
+// borrows a Vec or String by value — neither takes it over nor keeps it
+// (g_fn_sink, g_fn_keeps: one it could release while it runs), nor may
+// reallocate it (g_fn_reallocs: a push writes the header a loop would
+// read) — is written as two definitions:
+//   * `F.ctl`, its body, takes each such handle as the control block
+//     itself, `i8* nonnull dereferenceable(24) align 8 %x.ctl`, maps the
+//     zero block back to null at entry and rebuilds `%x` from it
+//     (__vctl_rebuild): the body is the one it always was, every read,
+//     write and comparison sees the handle the caller had, and its 24
+//     header bytes may be read anywhere in it, so LICM lifts those reads
+//     out of every loop;
+//   * `F`, `alwaysinline`, what every call names (__vctl_wrapper), in
+//     the whole module `linkonce_odr` too, gone once inlined: it maps
+//     each such handle's null block to the zero block and calls `F.ctl`.
+//     No real block is the zero block, a constant no handle is made
+//     from, so the two maps are each other's inverse. That is not told
+//     LLVM with an `llvm.assume`: one costs every later pass that asks
+//     what is known of a value (clang +1% on a program with many such
+//     functions), and where `F.ctl` is inlined the maps it leaves are a
+//     compare and a select outside the loops.
+// The call sites are what they always were. A function with no loop
+// keeps the handle: there the pointer buys nothing and the two maps would
+// cost a call a few instructions. `inout` handles (`%Vec__T*`), closures,
+// exports, `alwaysinline` functions, `simd` tiers and a module written
+// without the index (no dead-function pass, no split) are as they were.
+// nurl-cert reads `F.ctl` back to the handle form and as a definition of
+// `F` (packages/nurl-cert/src/llvm_ir.nu, tv_core.nu: tv_own_defs).
+
+// Is `t` (an LLVM type) a Vec or String handle passed by value: the
+// library's `%String` or a `%Vec__…` instance, whose one field is the
+// control block? Read off the struct, not the name: a program may define
+// a `String` of its own (`: String { s ptr i len }`, a fat pointer).
+@ __vctl_ty s t → b {
+    ? | ( seq t `%String` ) & == 1 ( nurl_str_starts t `%Vec__` ) < ( nurl_str_find t `*` ) 0 {} { ^ F }
+    : s sn ( nurl_str_slice t 1 - ( nurl_str_len t ) 1 )
+    ? ! ( seq ( nurl_sym_get2 g_root_syms sn `__field_count` ) `1` ) { ^ F } {}
+    ^ ( seq ( nurl_llty ( nurl_sym_get2 g_root_syms sn `__idx_0__type` ) ) `i8*` )
+}
+
+// `@.nurl.peek.zero` as an `i8*` operand.
+@ __vctl_zero → s { ^ `bitcast ([3 x i64]* @.nurl.peek.zero to i8*)` }
+
+// Where the parameters of the header `hd` (`… @__nurl_fn.F(…)`, to the
+// `)` that closes them) open: the `(` past the name; -1 when the name
+// goes on past a dot (a `simd` tier, a clone: not one to split) or is no
+// program function's.
+@ __vctl_lp s hd → i {
+    : i at ( nurl_str_find hd `@__nurl_fn.` )
+    ? < at 0 { ^ -1 } {}
+    : ( Slice u ) hv ( slice_of_str hd )
+    : i n ( slice_len [u] hv )
+    : ~ i lp + at 11
+    ~ & < lp n != ( slice_byte hv lp ) 40 {
+        ? == ( slice_byte hv lp ) 46 { ^ -1 } {}
+        = lp + lp 1
+    }
+    ? >= lp n { ^ -1 } {}
+    ^ lp
+}
+
+// The parameters of `hd` (opening at `lp`) into `tab` 0…; their count.
+@ __vctl_params s hd i lp i tab → i {
+    ^ ( __bsv_split ( nurl_str_slice hd + lp 1 - - ( nurl_str_len hd ) lp 2 ) tab )
+}
+
+// Which parameters of the function whose header is `hd` its body takes as
+// their control blocks: the Vec or String handles by value it neither
+// takes over nor keeps nor may reallocate, as their indices, a word each;
+// `` for none. A body that may grow, shrink or free a Vec (g_fn_reallocs:
+// a push, a reserve) writes its header: no loop of it reads that header
+// once, so the block would buy it nothing, and the handle it hands on
+// (`F.ctl`'s rebuilt `%x`) would cost every call a select.
+@ __vctl_which s hd → s {
+    : i lp ( __vctl_lp hd )
+    ? < lp 0 { ^ `` } {}
+    : i ns + ( nurl_str_find hd `@__nurl_fn.` ) 11
+    : s nm ( nurl_str_slice hd ns - lp ns )
+    : s own ( nurl_str_cat4 ( nurl_sym_get g_fn_sink nm ) ` ` ( nurl_sym_get g_fn_keeps nm ) ( nurl_str_cat ` ` ( nurl_sym_get g_fn_reallocs nm ) ) )
+    : i ps ( nurl_sym_new )
+    : i np ( __vctl_params hd lp ps )
+    : ~ s out ``
+    : ~ i j 0
+    ~ < j np {
+        : s p ( nurl_sym_get ps ( nurl_str_int j ) )
+        : i sp ( __str_rfind_char p 32 )
+        ? > sp 0 {
+            ? & & ( __vctl_ty ( nurl_str_slice p 0 sp ) ) == ( slice_byte ( slice_of_str p ) + sp 1 ) 37 ! ( str_contains_word own ( nurl_str_int j ) ) {
+                = out ? == ( nurl_str_len out ) 0 ( nurl_str_int j ) ( nurl_str_cat3 out ` ` ( nurl_str_int j ) )
+            } {}
+        } {}
+        = j + j 1
+    }
+    ( nurl_sym_free ps )
+    ^ out
+}
+
+// `F` as every call names it: the header `hd`, `alwaysinline`, handing
+// each parameter `which` names to `F.ctl` as its control block, the zero
+// block for a null one; in the whole module (`whole`) `linkonce_odr` too.
+@ __vctl_wrapper s hd s which b whole → s {
+    : i lp ( __vctl_lp hd )
+    : i at ( nurl_str_find hd `@__nurl_fn.` )
+    : i r0 ? == 1 ( nurl_str_starts hd `define ` ) 7 0
+    : ~ s ret ( nurl_str_slice hd r0 - - at r0 1 )
+    ? == 1 ( nurl_str_starts ret `linkonce_odr ` ) { = ret ( nurl_str_slice ret 13 - ( nurl_str_len ret ) 13 ) } {}
+    : s z ( __vctl_zero )
+    : i ps ( nurl_sym_new )
+    : i np ( __vctl_params hd lp ps )
+    : ~ s body ``
+    : ~ s args ``
+    : ~ i j 0
+    ~ < j np {
+        : s p ( nurl_sym_get ps ( nurl_str_int j ) )
+        : ~ s a p
+        ? ( str_contains_word which ( nurl_str_int j ) ) {
+            : s r ( nurl_str_cat `%vc` ( nurl_str_int j ) )
+            = body ( nurl_str_cat4 body `  ` r ( nurl_str_cat3 `.e = extractvalue ` p `, 0\n` ) )
+            = body ( nurl_str_cat4 body `  ` r ( nurl_str_cat3 `.z = icmp eq i8* ` r `.e, null\n` ) )
+            = body ( nurl_str_cat4 body `  ` r ( nurl_str_cat4 `.s = select i1 ` r `.z, i8* ` ( nurl_str_cat4 z `, i8* ` r `.e\n` ) ) )
+            = a ( nurl_str_cat3 `i8* ` r `.s` )
+        } {}
+        = args ? == j 0 a ( nurl_str_cat3 args `, ` a )
+        = j + j 1
+    }
+    ( nurl_sym_free ps )
+    : s call ( nurl_str_cat4 ( nurl_str_slice hd at - lp at ) `.ctl(` args `)` )
+    : s tail ? ( seq ret `void` )
+    ( nurl_str_cat3 `  call void ` call `\n  ret void\n` )
+    ( nurl_str_cat4 `  %ret.vc = call ` ret ` ` ( nurl_str_cat4 call `\n  ret ` ret ` %ret.vc\n` ) )
+    : s san ? != 0 g_sanitize_address ` sanitize_address` ``
+    // In the whole module, `linkonce_odr`: once it is inlined into every
+    // call it is gone, no copy of it compiled. Not in a split part, whose
+    // copy another part's calls name: a module drops a `linkonce_odr`
+    // definition none of its own code calls any more (each module that
+    // calls one is to hold a copy). A part's own copy comes so already,
+    // its caller writing that ahead of `hd`.
+    : s h ? & & whole == 7 r0 == 0 ( nurl_str_starts hd `define linkonce_odr ` ) ( nurl_str_cat `define linkonce_odr ` ( nurl_str_slice hd 7 - ( nurl_str_len hd ) 7 ) ) hd
+    ^ ( nurl_str_cat4 h san ` alwaysinline {\nentry:\n` ( nurl_str_cat3 body tail `}\n\n` ) )
+}
+
+// The header of `F.ctl`: `hd` renamed, each parameter `which` names its
+// control block.
+@ __vctl_body_head s hd s which → s {
+    : i lp ( __vctl_lp hd )
+    : i ps ( nurl_sym_new )
+    : i np ( __vctl_params hd lp ps )
+    : ~ s out ``
+    : ~ i j 0
+    ~ < j np {
+        : s p ( nurl_sym_get ps ( nurl_str_int j ) )
+        : ~ s q p
+        ? ( str_contains_word which ( nurl_str_int j ) ) {
+            : i sp ( __str_rfind_char p 32 )
+            = q ( nurl_str_cat3 `i8* nonnull dereferenceable(24) align 8 ` ( nurl_str_slice p + sp 1 - - ( nurl_str_len p ) sp 1 ) `.ctl` )
+        } {}
+        = out ? == j 0 q ( nurl_str_cat3 out `, ` q )
+        = j + j 1
+    }
+    ( nurl_sym_free ps )
+    ^ ( nurl_str_cat4 ( nurl_str_slice hd 0 lp ) `.ctl(` out `)` )
+}
+
+// The entry lines of `F.ctl` that rebuild each handle `which` names: the
+// zero block back to null, then the struct.
+@ __vctl_rebuild s hd s which → s {
+    : i lp ( __vctl_lp hd )
+    : s z ( __vctl_zero )
+    : i ps ( nurl_sym_new )
+    : i np ( __vctl_params hd lp ps )
+    : ~ s out ``
+    : ~ i j 0
+    ~ < j np {
+        ? ( str_contains_word which ( nurl_str_int j ) ) {
+            : s p ( nurl_sym_get ps ( nurl_str_int j ) )
+            : i sp ( __str_rfind_char p 32 )
+            : s pty ( nurl_str_slice p 0 sp )
+            : s pnm ( nurl_str_slice p + sp 1 - - ( nurl_str_len p ) sp 1 )
+            = out ( nurl_str_cat4 out `  ` pnm ( nurl_str_cat4 `.vz = icmp eq i8* ` pnm `.ctl, ` ( nurl_str_cat z `\n` ) ) )
+            = out ( nurl_str_cat4 out `  ` pnm ( nurl_str_cat4 `.vh = select i1 ` pnm `.vz, i8* null, i8* ` ( nurl_str_cat pnm `.ctl\n` ) ) )
+            = out ( nurl_str_cat4 out `  ` pnm ( nurl_str_cat4 ` = insertvalue ` pty ` undef, i8* ` ( nurl_str_cat pnm `.vh, 0\n` ) ) )
+        } {}
+        = j + j 1
+    }
+    ( nurl_sym_free ps )
+    ^ out
+}
+
 unsafe @ __ir_write_function i st i en i part → v {
-    ? == 0 g_sanitize_address { ( __ir_fold_range st en part ) ^ v } {}
+    // A program function that may borrow a Vec or String in a loop
+    // (AGORA-1165, __vctl_which): the header line is searched first, the
+    // body only when the header names a handle.
+    : s ms # s + g_dce_mod st
+    : i hl ( nurl_memmem_range ms - en st `\n` 1 )
+    : ~ b vc F
+    ? & > hl 0 >= ( nurl_memmem_range ms hl `@__nurl_fn.` 11 ) 0 {
+        ? | >= ( nurl_memmem_range ms hl `%Vec__` 6 ) 0 >= ( nurl_memmem_range ms hl `%String ` 8 ) 0 {
+            ? < ( nurl_memmem_range ms hl `alwaysinline` 12 ) 0 {
+                = vc >= ( nurl_memmem_range # s + g_dce_mod + st hl - - en st hl `\nloop_check_` 12 ) 0
+            } {}
+        } {}
+    } {}
+    ? & == 0 g_sanitize_address ! vc { ( __ir_fold_range st en part ) ^ v } {}
     : *u mp # *u # s g_dce_mod
     // Return types may contain parentheses (function pointers/closures).
     // The parameter list starts after the function NAME, at the first @.
@@ -129559,6 +129791,27 @@ unsafe @ __ir_write_function i st i en i part → v {
     ? | >= p en != depth 0 {
         ( nurl_eprintln `nurlc: malformed generated function header` )
         ( nurl_exit 1 )
+    } {}
+    ? vc {
+        : s hd ( __bsv_text st p )
+        : s which ( __vctl_which hd )
+        // the body's `{` and its first line, `entry:`, where F.ctl's
+        // rebuild goes
+        : ~ i q p
+        ~ & < q en != # i . mp q 123 { = q + q 1 }
+        ? & > ( nurl_str_len which ) 0 ( __fold_at q `{\nentry:\n` 9 ) {
+            ( __ir_puts ( __vctl_wrapper hd which == part 0 ) part )
+            // (a copy for a split part comes as `linkonce_odr`: its caller
+            // wrote that ahead of the header, `st` past `define `)
+            ? ! ( __fold_at st `define ` 7 ) { ( __ir_puts `define linkonce_odr ` part ) } {}
+            ( __ir_puts ( __vctl_body_head hd which ) part )
+            ? != 0 g_sanitize_address { ( __ir_puts ` sanitize_address` part ) } {}
+            ( __ir_write_range p + q 9 part )
+            ( __ir_puts ( __vctl_rebuild hd which ) part )
+            ( __ir_fold_range + q 9 en part )
+            ^ v
+        } {}
+        ? == 0 g_sanitize_address { ( __ir_fold_range st en part ) ^ v } {}
     } {}
     ( __ir_write_range st p part )
     ? == part 0 { ( nurl_print ` sanitize_address` ) } { ( __sp_puts ` sanitize_address` ) }

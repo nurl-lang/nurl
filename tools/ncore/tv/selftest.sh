@@ -234,6 +234,84 @@ cmut a_known_clone_handed_to_a_sink_twice "$TMP/clone2.ll" "$TMP/e.core"
 awk '/define i64 @__nurl_fn.keep\(/{m=1} m && /^}/{m=0}
   { if (m && /^  ret /) print "  %kz = call i64 @__nurl_fn.eat(%Vec__i64 %v)"; print }' "$TMP/e.ll" > "$TMP/lentp.ll"
 cmut a_borrowed_parameter_register_handed_to_a_sink "$TMP/lentp.ll" "$TMP/e.core"
+# 0b. A loop over a Vec it borrows (AGORA-1165): `total` is written as
+# `total.ctl`, which takes the Vec's control block and rebuilds the handle
+# at entry (`%v.vz`, `%v.vh`, `%v = insertvalue`), and `total`, inlined
+# everywhere, which hands it the block (`%vcN.e/.z/.s`). The validator reads that back to the handle form
+# (llvm_ir.nu, __ll_vctl_line): read whole, each function validates, and
+# as its handle form does (hform writes the module that way, by the same
+# rule); each line of it changed, the function holding it is unsupported,
+# never read as the handle.
+hform() {
+  awk -v Z='bitcast ([3 x i64]* @.nurl.peek.zero to i8*)' '
+  function rep(s, f, r,   o, k) {
+    o = ""
+    while ((k = index(s, f)) > 0) { o = o substr(s, 1, k - 1) r; s = substr(s, k + length(f)) }
+    return o s
+  }
+  function emit(   i, l, b, ty, k, r) {
+    for (i = 1; i <= n; i++) {
+      l = buf[i]
+      if (l ~ /^  %[A-Za-z0-9_]+ = insertvalue %[^ ]+ undef, i8\* %[A-Za-z0-9_]+\.vh, 0$/) {
+        b = l; sub(/^  /, "", b); sub(/ = .*/, "", b)
+        ty = l; sub(/^.* = insertvalue /, "", ty); sub(/ undef, .*/, "", ty)
+        if (buf[i - 2] == "  " b ".vz = icmp eq i8* " b ".ctl, " Z \
+            && buf[i - 1] == "  " b ".vh = select i1 " b ".vz, i8* null, i8* " b ".ctl") {
+          drop[i] = drop[i - 1] = drop[i - 2] = 1
+          hdr = rep(hdr, "i8* nonnull dereferenceable(24) align 8 " b ".ctl", ty " " b)
+        }
+      }
+      if (l ~ /^  %vc[0-9]+\.e = extractvalue / && l ~ /, 0$/) {
+        r = l; sub(/^  /, "", r); sub(/\.e = .*/, "", r)
+        if (buf[i + 1] == "  " r ".z = icmp eq i8* " r ".e, null" \
+            && buf[i + 2] == "  " r ".s = select i1 " r ".z, i8* " Z ", i8* " r ".e") {
+          k = l; sub(/^  %vc[0-9]+\.e = extractvalue /, "", k); sub(/, 0$/, "", k)
+          hv["i8* " r ".s"] = k; drop[i] = drop[i + 1] = drop[i + 2] = 1
+        }
+      }
+    }
+    print hdr
+    for (i = 1; i <= n; i++) {
+      if (drop[i]) continue
+      l = buf[i]
+      if (index(l, "%vc")) for (k in hv) l = rep(l, k, hv[k])
+      print l
+    }
+    n = 0; delete buf; delete drop; delete hv
+  }
+  /^define / { hdr = $0; inf = 1; next }
+  inf { buf[++n] = $0; if ($0 == "}") { emit(); inf = 0 }; next }
+  { print }'
+}
+V="$D/vec_borrowed_in_a_loop_through_its_block.nu"
+"$NURLC" "$V" > "$TMP/vb.ll" || exit 1
+"$NURLC" --emit-core "$V" > "$TMP/vb.core" || exit 1
+grep -q '^define linkonce_odr i64 @__nurl_fn.total(%Vec__i64 %v) alwaysinline {$' "$TMP/vb.ll" \
+  && grep -q '^define i64 @__nurl_fn.total.ctl(i8\* nonnull dereferenceable(24) align 8 %v.ctl) {$' "$TMP/vb.ll" \
+  && grep -q '^define i64 @__nurl_fn.eat(%Vec__i64 %v) {$' "$TMP/vb.ll" \
+  || { echo "FAIL: total's body does not take its Vec as its block, or eat's (which takes it over) does"; fail=1; }
+for fnv in total total.ctl eat; do
+  vok "__nurl_fn.$fnv" "$TMP/vb.ll" --sums "$TMP/vb.core" || { echo "FAIL: $fnv does not validate as nurlc writes it"; fail=1; }
+done
+hform < "$TMP/vb.ll" > "$TMP/vb.h.ll"
+grep -q '^define i64 @__nurl_fn.total.ctl(%Vec__i64 %v) {$' "$TMP/vb.h.ll" || { echo "FAIL: hform did not write total.ctl as the handle"; fail=1; }
+"$NURL_CERT" tv "$TMP/vb.ll" --sums "$TMP/vb.core" -v > "$TMP/vb.tv" 2>&1
+"$NURL_CERT" tv "$TMP/vb.h.ll" --sums "$TMP/vb.core" -v > "$TMP/vb.h.tv" 2>&1
+if cmp -s "$TMP/vb.tv" "$TMP/vb.h.tv"; then echo "ok: the module reads function by function as its handle form does"
+else echo "FAIL: the module and its handle form read differently:"; diff "$TMP/vb.tv" "$TMP/vb.h.tv" | head -5; fail=1; fi
+unsup() {  # unsup <name> <function> <awk edit of that function's lines>
+  awk -v F="@__nurl_fn.$2(" 'index($0, "define ") == 1 && index($0, F) {m=1} m && /^}/{m=0} { '"$3"'; print }' "$TMP/vb.ll" > "$TMP/vb.$1.ll"
+  if cmp -s "$TMP/vb.ll" "$TMP/vb.$1.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1
+  elif "$NURL_CERT" tv "$TMP/vb.$1.ll" --sums "$TMP/vb.core" -v | grep -q "^unsupported: __nurl_fn.$2: "; then echo "ok: $1 unsupported"
+  else echo "FAIL: $1 not unsupported"; fail=1; fi
+}
+unsup a_block_handed_on_without_the_null_map total 'if (m && /call i64 @__nurl_fn.total.ctl\(i8\* %vc0\.s\)/) sub(/%vc0\.s\)/, "%vc0.e)")'
+unsup a_null_block_mapped_to_null total 'if (m && /^  %vc0\.s = select /) sub(/i8\* bitcast \(\[3 x i64\]\* @\.nurl\.peek\.zero to i8\*\)/, "i8* null")'
+unsup a_null_test_of_another_block total 'if (m && /^  %vc0\.z = icmp eq /) sub(/%vc0\.e, null$/, "%vc0.e, %vc0.e")'
+unsup the_null_map_left_out total 'if (m && /^  %vc0\.z = icmp eq /) next'
+unsup a_body_that_keeps_the_zero_block total.ctl 'if (m && $0 == "  %v.vh = select i1 %v.vz, i8* null, i8* %v.ctl") $0 = "  %v.vh = select i1 %v.vz, i8* %v.ctl, i8* %v.ctl"'
+unsup the_block_named_past_the_rebuild total.ctl 'if (m && /^  ret /) print "  %kq = getelementptr i8, i8* %v.ctl, i64 8"'
+unsup a_block_parameter_never_rebuilt total.ctl 'if (m && /^  %v = insertvalue /) next'
 # D1, the panic journal: flat's registrations, edited
 J="$D/bindings_journaled_across_a_call_that_may_panic.nu"
 "$NURLC" "$J" > "$TMP/j.ll" || exit 1

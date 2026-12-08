@@ -1327,7 +1327,23 @@ the LLVM / C11 memory model rather than redefining it.
   (`__dropif`) or a clone does not itself panic; an owning parameter the
   function neither stores, hands on nor releases is not checked for a
   leak; memory the model does not track (raw strings, closure
-  environments) is outside its claim. Values (that the LLVM computes what
+  environments) is outside its claim; and a Vec or String handle a
+  program function's body takes as its control block is the handle
+  itself (AGORA-1165: a function `F` with a loop that borrows one is
+  written as `F.ctl`, its body, which maps the zero block
+  `@.nurl.peek.zero` back to null at entry and rebuilds the handle, and
+  `F`, inlined, which maps a null block to the zero block and calls
+  `F.ctl`), so the extractor reads `F.ctl`'s parameter as the handle and
+  `F`'s argument as the handle it was made from, dropping those lines, and
+  reads `F.ctl` as a definition of `F`, with `F`'s summary, as it does a
+  `simd` tier. The reading is strict: only the exact lines nurlc writes,
+  in nurlc's order, and only for a type whose layout is the one-pointer
+  handle; a function left with a block parameter it never rebuilt, a
+  half-written argument, or a line that names a block past its rebuild is
+  `unsupported`, never read as it stands (`tools/ncore/tv/selftest.sh`
+  part 0b corrupts each and checks the refusal, and that the module gives
+  the same verdicts as its handle form). The two maps are each other's
+  inverse because no handle's block is that constant. Values (that the LLVM computes what
   the model says) are not in D yet.
   A refusal is the kernel's too (AGORA-1056): for a function the extractor
   refuses, `nurl-cert tv --refute-lean` writes the graph it read and a run

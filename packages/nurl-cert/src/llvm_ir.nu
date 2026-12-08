@@ -1135,11 +1135,268 @@ $ `util.nu`
     b cur_unread
     ( Vec LlBlock ) cur_blocks
     ( Vec String ) cur_slots
+    // a control block handed to a program function (__ll_vctl_line): the
+    // call's register `%vcN`, the handle `%T V` it was made from, and how
+    // many of its three lines were read (LL_VC_READ: `i8* %vcN.s` is the
+    // handle)
+    ( Vec String ) cur_vc_from
+    ( Vec String ) cur_vc_to
+    ( Vec i ) cur_vc_st
+    // a parameter taken as its block: its name, and how many of the three
+    // entry lines that rebuild it were read (3: it is the handle)
+    ( Vec String ) cur_vc_ent
+    ( Vec i ) cur_vc_es
 }
 
 @ __ll_parse_new → LlParse {
     ^ @ LlParse { ( vec_new [LlFn] ) ( map_new [String i] ) ( map_new [String i] ) ( vec_new [String] ) ( map_new [String i] )
-        F F ( string_new ) ( vec_new [String] ) ( vec_new [String] ) F ( vec_new [LlBlock] ) ( vec_new [String] ) }
+        F F ( string_new ) ( vec_new [String] ) ( vec_new [String] ) F ( vec_new [LlBlock] ) ( vec_new [String] )
+        ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) }
+}
+
+// ── A Vec or String handle passed as its control block (AGORA-1165) ──
+//
+// A program function `@__nurl_fn.F` with a loop that borrows a `( Vec T )`
+// or `String` by value is written as two definitions: `F.ctl`, its body,
+// takes each such handle as the handle's control block, never null, and
+// `F`, inlined everywhere, hands them on: it maps a null block to the
+// zero block `@.nurl.peek.zero` (`%vcN.e/.z/.s`), and `F.ctl` maps it back at
+// entry and rebuilds the handle there. The two maps are each other's
+// inverse (no handle's block is the zero block), so `F.ctl` is the
+// function written with the handle itself, and that is how it is read:
+// the parameter `i8* … %x.ctl` as `%T %x`, its three entry lines dropped;
+// each argument's three lines dropped and the argument `i8* %vcN.s` read as
+// `%T V`. `F.ctl` is a definition of `F` (tv_own_defs), checked and called
+// with `F`'s summary. Only the exact lines nurlc writes, in the order it
+// writes them, are read so: a parameter is the handle once its three
+// entry lines are read, an argument once its three are. A function left
+// holding any of it — a `….ctl` parameter not rebuilt, a `%vcN.` register
+// or a rebuilt parameter's block named in a line read as it stands — is
+// unread (`unsupported`): __ll_vctl_end, __ll_vctl_left.
+
+: s LL_VCTL_ZERO `bitcast ([3 x i64]* @.nurl.peek.zero to i8*)`
+: i LL_VC_READ 3  // an argument's lines: .e .z .s
+
+// The register a line defines (`%r = …`, trimmed), or ``.
+@ __ll_def_reg String tl → String {
+    : ~ String o ( string_new )
+    : i at ( nurl_str_find ( string_data tl ) ` = ` )
+    ? & > at 1 ( string_starts_with tl `%` ) { = o ( string_substr tl 0 at ) } {}
+    ^ o
+}
+
+// Is `w` the name of one of the function's parameters? Its index, or -1.
+@ __ll_param_ix ( Vec String ) ps s w → i {
+    : i n ( vec_len [String] ps )
+    : ~ i j 0
+    ~ < j n {
+        ? ( nc_is ( vec_at [String] ps j ) w ) { ^ j } {}
+        = j + j 1
+    }
+    ^ -1
+}
+
+// Where `w` is in `names`, or -1.
+@ __ll_ix_of ( Vec String ) names s w → i {
+    : i n ( vec_len [String] names )
+    : ~ i j 0
+    ~ < j n {
+        ? ( nc_is ( vec_at [String] names j ) w ) { ^ j } {}
+        = j + j 1
+    }
+    ^ -1
+}
+
+// `line` read back to the handle form, in place: F when it is dropped.
+@ __ll_vctl_line inout LlParse st inout String line → b {
+    : String tl ( string_trim line )
+    : String r ( __ll_def_reg tl )
+    : i rn ( string_len r )
+    ? > rn 1 {
+        : s rs ( string_data r )
+        // the entry of the callee: only in its first block, each
+        // parameter's three lines in the order nurlc writes them
+        ? == ( vec_len [LlBlock] . st cur_blocks ) 1 {
+            ? ( string_ends_with r `.vz` ) {
+                : String b ( string_substr r 0 - rn 3 )
+                : s bs ( string_data b )
+                ? & & >= ( __ll_param_ix . st cur_params ( nurl_str_cat bs `.ctl` ) ) 0
+                < ( __ll_ix_of . st cur_vc_ent bs ) 0
+                ( nc_is tl ( nurl_str_cat4 rs ` = icmp eq i8* ` bs ( nurl_str_cat3 `.ctl, ` LL_VCTL_ZERO `` ) ) ) {
+                    ( vec_push [String] . st cur_vc_ent b )
+                    ( vec_push [i] . st cur_vc_es 1 )
+                    ^ F
+                } {}
+            } {}
+            ? ( string_ends_with r `.vh` ) {
+                : String b ( string_substr r 0 - rn 3 )
+                : s bs ( string_data b )
+                : i ei ( __ll_ix_of . st cur_vc_ent bs )
+                ? & >= ei 0 ( nc_is tl ( nurl_str_cat4 rs ` = select i1 ` bs ( nurl_str_cat3 `.vz, i8* null, i8* ` bs `.ctl` ) ) ) {
+                    ? == ( vec_at [i] . st cur_vc_es ei ) 1 {
+                        ( vec_set [i] . st cur_vc_es ei 2 )
+                        ^ F
+                    } {}
+                } {}
+            } {}
+            : i pi ( __ll_param_ix . st cur_params ( nurl_str_cat rs `.ctl` ) )
+            : i ei ( __ll_ix_of . st cur_vc_ent rs )
+            ? & >= pi 0 >= ei 0 {
+                : s pre ( nurl_str_cat rs ` = insertvalue ` )
+                : s suf ( nurl_str_cat3 ` undef, i8* ` rs `.vh, 0` )
+                : i tn ( string_len tl )
+                : i pn ( nurl_str_len pre )
+                : i sn ( nurl_str_len suf )
+                ? & & & == ( vec_at [i] . st cur_vc_es ei ) 2 > tn + pn sn ( string_starts_with tl pre ) ( string_ends_with tl suf ) {
+                    : String ty ( string_substr tl pn - - tn pn sn )
+                    ? ( __vctl_handle_ty st ( string_data ty ) ) {
+                        ( vec_set [String] . st cur_params pi ( string_clone r ) )
+                        ( vec_set [String] . st cur_ptypes pi ty )
+                        ( vec_set [i] . st cur_vc_es ei 3 )
+                        ^ F
+                    } {}
+                } {}
+            } {}
+        } {}
+        // a call's argument: `.e`, `.z`, `.s`, in that order
+        ? & > rn 5 ( string_starts_with r `%vc` ) {
+            : String b ( string_substr r 0 - rn 2 )
+            : s bs ( string_data b )
+            : i ci ( __ll_ix_of . st cur_vc_from bs )
+            ? & < ci 0 ( string_ends_with r `.e` ) {
+                : s pre ( nurl_str_cat rs ` = extractvalue ` )
+                : i tn ( string_len tl )
+                : i pn ( nurl_str_len pre )
+                ? & & > tn + pn 3 ( string_starts_with tl pre ) ( string_ends_with tl `, 0` ) {
+                    : String hv ( string_substr tl pn - - tn pn 3 )
+                    : i sp ( nurl_str_find ( string_data hv ) ` ` )
+                    : String hty ( string_substr hv 0 ? > sp 0 sp 0 )
+                    ? & > sp 0 ( __vctl_handle_ty st ( string_data hty ) ) {
+                        ( vec_push [String] . st cur_vc_from b )
+                        ( vec_push [String] . st cur_vc_to hv )
+                        ( vec_push [i] . st cur_vc_st 1 )
+                        ^ F
+                    } {}
+                } {}
+            } {}
+            ? >= ci 0 {
+                : i cs ( vec_at [i] . st cur_vc_st ci )
+                ? & & == cs 1 ( string_ends_with r `.z` ) ( nc_is tl ( nurl_str_cat4 rs ` = icmp eq i8* ` bs `.e, null` ) ) {
+                    ( vec_set [i] . st cur_vc_st ci 2 )
+                    ^ F
+                } {}
+                ? & & == cs 2 ( string_ends_with r `.s` ) ( nc_is tl ( nurl_str_cat4 rs ` = select i1 ` bs ( nurl_str_cat4 `.z, i8* ` LL_VCTL_ZERO `, i8* ` ( nurl_str_cat bs `.e` ) ) ) ) {
+                    ( vec_set [i] . st cur_vc_st ci LL_VC_READ )
+                    ^ F
+                } {}
+            } {}
+        } {}
+    } {}
+    ( __ll_vctl_subst st line )
+    ? ( __ll_vctl_left st line ) { = . st cur_unread T } {}
+    ^ T
+}
+
+// Is `t` a Vec or String handle type: `%String` or a `%Vec__…` that the
+// module defines as the one control block `{ i8* }` (read without blanks,
+// ll_norm_type)? A program may have a `String` of its own, of another shape.
+@ __vctl_handle_ty LlParse st s t → b {
+    : String w ( string_from t )
+    ? ! | ( nc_is w `%String` ) & ( string_starts_with w `%Vec__` ) ! ( string_contains w `*` ) { ^ F } {}
+    : i ni ( ll_map_get . st named_idx t )
+    ? < ni 0 { ^ F } {}
+    ^ ( nc_is ( vec_at [String] . st named_vals ni ) `{i8*}` )
+}
+
+// `line` with each `i8* %vcN.s` whose three lines were read as its handle.
+// The register names it everywhere in the function (SSA): a call written
+// twice hands the handle over twice.
+@ __ll_vctl_subst inout LlParse st inout String line → v {
+    : i n ( vec_len [String] . st cur_vc_from )
+    ? | == n 0 ! ( string_contains line `%vc` ) { ^ v } {}
+    : ~ i j 0
+    ~ < j n {
+        ? == ( vec_at [i] . st cur_vc_st j ) LL_VC_READ {
+            : String f ( string_from ( nurl_str_cat3 `i8* ` ( string_data ( vec_at [String] . st cur_vc_from j ) ) `.s` ) )
+            ? ( string_contains line ( string_data f ) ) {
+                = line ( __ll_replace_tok line ( string_data f ) ( string_data ( vec_at [String] . st cur_vc_to j ) ) )
+            } {}
+        } {}
+        = j + j 1
+    }
+}
+
+// Does `line`, read as it stands, still name what only the handle form
+// explains: a `%vcN.` register, or a block parameter's `….ctl` / `.vz` /
+// `.vh` (a dot is in no NURL name, so nothing else nurlc writes is named
+// so)? Then the function is not read as nurlc wrote it.
+@ __ll_vctl_left LlParse st String line → b {
+    ? ( string_contains line `%vc` ) {} { ^ ( __ll_vctl_left_ent st line ) }
+    : ( Slice u ) v ( slice_of_str ( string_data line ) )
+    : i n ( slice_len [u] v )
+    : ~ i k 0
+    ~ < + k 4 n {
+        ? & == ( slice_byte v k ) 37 ( ll_at v + k 1 `vc` ) {
+            : ~ i d + k 3
+            ~ & < d n ( ll_is_digit ( slice_byte v d ) ) { = d + d 1 }
+            ? & & > d + k 3 < d n == ( slice_byte v d ) 46 { ^ T } {}
+        } {}
+        = k + k 1
+    }
+    ^ ( __ll_vctl_left_ent st line )
+}
+
+// …a rebuilt parameter's block, `.vz` or `.vh`.
+@ __ll_vctl_left_ent LlParse st String line → b {
+    : i ne ( vec_len [String] . st cur_vc_ent )
+    : ~ i j 0
+    ~ < j ne {
+        : s bs ( string_data ( vec_at [String] . st cur_vc_ent j ) )
+        ? | | ( string_contains line ( nurl_str_cat bs `.ctl` ) ) ( string_contains line ( nurl_str_cat bs `.vz` ) ) ( string_contains line ( nurl_str_cat bs `.vh` ) ) { ^ T } {}
+        = j + j 1
+    }
+    ^ F
+}
+
+// At a function's end: is a parameter still its block (its entry not read
+// whole), or a call's argument not read whole? Then it is unread.
+@ __ll_vctl_end LlParse st → b {
+    : i np ( vec_len [String] . st cur_params )
+    : ~ i j 0
+    ~ < j np {
+        ? ( string_ends_with ( vec_at [String] . st cur_params j ) `.ctl` ) { ^ T } {}
+        = j + j 1
+    }
+    : i nc ( vec_len [i] . st cur_vc_st )
+    = j 0
+    ~ < j nc {
+        ? != ( vec_at [i] . st cur_vc_st j ) LL_VC_READ { ^ T } {}
+        = j + j 1
+    }
+    ^ F
+}
+
+// `s` with each `f` followed by `,`, `)` or the end replaced by `t`.
+@ __ll_replace_tok String s s f s t → String {
+    : ( Slice u ) v ( slice_of_str ( string_data s ) )
+    : i n ( slice_len [u] v )
+    : i fn ( nurl_str_len f )
+    : String o ( string_new )
+    : ~ i k 0
+    : ~ i last 0
+    ~ <= + k fn n {
+        ? ( ll_at v k f ) {
+            : i e + k fn
+            ? | >= e n | == ( slice_byte v e ) 44 == ( slice_byte v e ) 41 {
+                ( string_push_window o v last - k last )
+                ( string_push_str o t )
+                = last e
+                = k e
+            } { = k + k 1 }
+        } { = k + k 1 }
+    }
+    ( string_push_window o v last - n last )
+    ^ o
 }
 
 @ __ll_parse_line inout LlParse st String raw → v {
@@ -1200,11 +1457,17 @@ $ `util.nu`
             = . st cur_unread ur
             = . st cur_blocks ( vec_new [LlBlock] )
             = . st cur_slots ( vec_new [String] )
+            = . st cur_vc_from ( vec_new [String] )
+            = . st cur_vc_to ( vec_new [String] )
+            = . st cur_vc_st ( vec_new [i] )
+            = . st cur_vc_ent ( vec_new [String] )
+            = . st cur_vc_es ( vec_new [i] )
             ( vec_push [LlBlock] . st cur_blocks @ LlBlock { ( string_from `entry` ) ( vec_new [String] ) } )
         } {}
     } {
         ? . st in_fn {
             ? ( string_starts_with raw `}` ) {
+                ? ( __ll_vctl_end st ) { = . st cur_unread T } {}
                 ( vec_push [LlFn] . st fns @ LlFn { . st cur_name . st cur_params . st cur_ptypes . st cur_unread . st cur_blocks . st cur_slots } )
                 = . st in_fn F
                 = . st cur_name ( string_new )
@@ -1213,11 +1476,16 @@ $ `util.nu`
                 = . st cur_unread F
                 = . st cur_blocks ( vec_new [LlBlock] )
                 = . st cur_slots ( vec_new [String] )
+                = . st cur_vc_from ( vec_new [String] )
+                = . st cur_vc_to ( vec_new [String] )
+                = . st cur_vc_st ( vec_new [i] )
+                = . st cur_vc_ent ( vec_new [String] )
+                = . st cur_vc_es ( vec_new [i] )
             } {
                 ? ( string_starts_with raw `  ; nurl.slot ` ) {
                     ( vec_push [String] . st cur_slots ( string_substr raw 14 - ( string_len raw ) 14 ) )
                 } {}
-                : String line ( __ll_strip_attach ( __ll_strip_comment rs ) )
+                : ~ String line ( __ll_strip_attach ( __ll_strip_comment rs ) )
                 ? > ( string_len ( string_trim line ) ) 0 {
                     ?? ( __ll_label ( string_data line ) ) {
                         T lab → {
@@ -1229,10 +1497,12 @@ $ `util.nu`
                             }
                         }
                         F → {
-                            : i bi - ( vec_len [LlBlock] . st cur_blocks ) 1
-                            ? >= bi 0 {
-                                : LlBlock blk ( vec_at [LlBlock] . st cur_blocks bi )
-                                ( vec_push [String] . blk lines line )
+                            ? ( __ll_vctl_line st line ) {
+                                : i bi - ( vec_len [LlBlock] . st cur_blocks ) 1
+                                ? >= bi 0 {
+                                    : LlBlock blk ( vec_at [LlBlock] . st cur_blocks bi )
+                                    ( vec_push [String] . blk lines line )
+                                } {}
                             } {}
                         }
                     }

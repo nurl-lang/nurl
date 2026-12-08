@@ -124,20 +124,27 @@ $ `llvm_ir.nu`
     ^ ( ll_owns_type m ty )
 }
 
-// The tiers nurlc emits for a `simd` function besides its dispatcher (the
-// function's own name): `.base`, `.x86v3`, `.x86v4`.
+// The definitions nurlc emits for a function besides the one named as it
+// is: the tiers of a `simd` one, `.base`, `.x86v3`, `.x86v4`, whose own
+// name is its dispatcher; and `.ctl`, the body of one with a loop that
+// borrows a Vec or String, which takes it as its control block and whose
+// own name hands it on (AGORA-1165, llvm_ir.nu).
+: i TV_DEFS 4
+
 @ tv_tier_suffix i k → s {
     ? == k 0 { ^ `.base` } {}
     ? == k 1 { ^ `.x86v3` } {}
-    ^ `.x86v4`
+    ? == k 2 { ^ `.x86v4` } {}
+    ^ `.ctl`
 }
 
 // The LLVM definitions of the own function `lln` (AGORA-1067): itself and
-// the tiers of a `simd` one. Every one is checked, and the function's
-// status is the worst of theirs. Another definition named `lln.…`, or a
-// tier whose parameter types are not the dispatcher's (the pointer form of
-// a vector signature, which would shift the summary's indices), is put in
-// `why`: the function is then unsupported.
+// the tiers of a `simd` one, or its `.ctl` body (AGORA-1165). Every one is
+// checked, and the function's status is the worst of theirs. Another
+// definition named `lln.…`, or one whose parameter types are not those
+// `lln` has (the pointer form of a vector signature, which would shift
+// the summary's indices; a `.ctl` body's handles are read as handles), is
+// put in `why`: the function is then unsupported.
 @ tv_own_defs LlMod m s lln inout String why → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
     : String pre ( string_from lln )
@@ -156,14 +163,14 @@ $ `llvm_ir.nu`
         ? ( string_starts_with . f name ( string_data pre ) ) {
             : ~ b tier F
             : ~ i ti 0
-            ~ < ti 3 {
+            ~ < ti TV_DEFS {
                 : String tn ( string_from lln )
                 ( string_push_str tn ( tv_tier_suffix ti ) )
                 ? ( nc_is . f name ( string_data tn ) ) { = tier T } {}
                 = ti + ti 1
             }
             ? ! tier {
-                ? == 0 ( string_len why ) { = why ( string_from `a definition of it that is no simd tier: ` ) ( string_push_str why ( string_data . f name ) ) } {}
+                ? == 0 ( string_len why ) { = why ( string_from `a definition of it that is no simd tier nor its .ctl body: ` ) ( string_push_str why ( string_data . f name ) ) } {}
             } {
                 : ~ b same >= di 0
                 ? same {
@@ -177,7 +184,7 @@ $ `llvm_ir.nu`
                         }
                     }
                 } {}
-                ? & ! same == 0 ( string_len why ) { = why ( string_from `a simd tier whose parameters are not its dispatcher's: ` ) ( string_push_str why ( string_data . f name ) ) } {}
+                ? & ! same == 0 ( string_len why ) { = why ( string_from `a definition whose parameters are not the function's: ` ) ( string_push_str why ( string_data . f name ) ) } {}
                 ( vec_push [String] out ( string_clone . f name ) )
             }
         } {}
@@ -421,7 +428,7 @@ $ `llvm_ir.nu`
                     // call of one, its dispatcher's, is read with its summary
                     // (`tv_own_defs` refuses a tier whose parameters differ)
                     : ~ i ti 0
-                    ~ < ti 3 {
+                    ~ < ti TV_DEFS {
                         : String tn ( string_clone lln )
                         ( string_push_str tn ( tv_tier_suffix ti ) )
                         ( ll_map_set . ctx sink_of ( string_data tn ) slot_i )
@@ -433,7 +440,7 @@ $ `llvm_ir.nu`
                     ? rdyn {
                         ( ll_map_set . ctx ret_dyn ( string_data lln ) 1 )
                         : ~ i dti 0
-                        ~ < dti 3 {
+                        ~ < dti TV_DEFS {
                             : String dtn ( string_clone lln )
                             ( string_push_str dtn ( tv_tier_suffix dti ) )
                             ( ll_map_set . ctx ret_dyn ( string_data dtn ) 1 )
@@ -448,7 +455,7 @@ $ `llvm_ir.nu`
                     ? > lm 0 {
                         ( ll_map_set . ctx lend_of ( string_data lln ) lm )
                         : ~ i lti 0
-                        ~ < lti 3 {
+                        ~ < lti TV_DEFS {
                             : String ltn ( string_clone lln )
                             ( string_push_str ltn ( tv_tier_suffix lti ) )
                             ( ll_map_set . ctx lend_of ( string_data ltn ) lm )
@@ -478,7 +485,7 @@ $ `llvm_ir.nu`
         ? & >= fi 0 ( ll_map_has . ctx own_ty ( string_data ( vec_at [String] frets fi ) ) ) {
             ( ll_map_set . ctx lend_whole lln 1 )
             : ~ i lwi 0
-            ~ < lwi 3 {
+            ~ < lwi TV_DEFS {
                 : String lwn ( string_from lln )
                 ( string_push_str lwn ( tv_tier_suffix lwi ) )
                 ( ll_map_set . ctx lend_whole ( string_data lwn ) 1 )

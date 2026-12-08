@@ -354,9 +354,12 @@ for clone in base x86v3; do
     fi
 done
 # `schedule` calls next_key but uses no primitive itself: it stays
-# baseline and must call the GATED original, never the copy.
-shdr=$(grep -E "^define .*@__nurl_fn\.schedule[a-z0-9_]*\(" "$WORK/on.ll" | head -1)
-sbody=$(awk -v h="$shdr" '$0==h{p=1;next} p&&/^}/{exit} p' "$WORK/on.ll")
+# baseline and must call the GATED original, never the copy.  It loops
+# over the Vec it borrows, so it is written as the handle-taking wrapper
+# and its `.ctl` body: every definition of it is checked, and the bodies
+# together must make the call.
+shdr=$(grep -E "^define .*@__nurl_fn\.schedule[a-z0-9_]*(\.ctl)?\(" "$WORK/on.ll")
+sbody=$(awk '/^define .*@__nurl_fn\.schedule[a-z0-9_]*(\.ctl)?\(/{p=1;next} p&&/^}/{p=0} p' "$WORK/on.ll")
 case "$shdr" in *target-features*) bad "schedule: stays baseline" "it carries features" ;;
     *) ok "schedule: stays baseline" "no features" ;; esac
 if printf '%s\n' "$sbody" | grep -qE '@__nurl_fn\.next_key[a-z0-9_]*\.tier\('; then

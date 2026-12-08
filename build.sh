@@ -833,8 +833,12 @@ if (( RUN_TESTS == 1 )); then
     # large_struct_byval_ir: a large struct crosses the program's own calls
     # `ptr byval`, and nothing another module can reach changes its ABI —
     # a --keep function, a library, a `linkonce_odr` helper (AGORA-1145).
-    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + nesting limit + large structs byval IR" \
-        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir core_ir engine_end_line unsafe_report import_roots lib_root lib_safe_fn nesting_limit large_struct_byval_ir
+    # vec_ctl_param_ir: a program function with a loop that borrows a Vec
+    # or String runs as a body taking its control block, never null and
+    # `dereferenceable(24)`, behind an inlined `F` the calls name; and an
+    # inner loop over three Vecs reads no header at -O2 (AGORA-1165).
+    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + nesting limit + large structs byval IR + Vec blocks IR" \
+        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir core_ir engine_end_line unsafe_report import_roots lib_root lib_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir
 fi
 
 # Both tools are required outputs of a complete toolchain build. Their

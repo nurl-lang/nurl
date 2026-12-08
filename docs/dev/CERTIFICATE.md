@@ -372,7 +372,15 @@ prog.cert/
   `simd` tiers, every one checked), it reads from `Program.core`, never from the LLVM
   it checks (AGORA-1067); every function is walked, and an owned value it does not
   track at a hand-on, or one passed to a callee whose modes it does not know, makes
-  the function `unsupported` (`formal/CLAIM.md`, Phase D). Each entry in `coverage.functions[]` records `binary`
+  the function `unsupported` (`formal/CLAIM.md`, Phase D). A program function
+  with a loop that borrows a Vec or String is two definitions (AGORA-1165): `F.ctl`,
+  its body, which takes the handle's control block, and `F`, which hands it on. Both
+  are read in the handle form: `F.ctl`'s parameter `i8* … %x.ctl` as `%T %x` with
+  its three entry lines, and `F`'s `%vcN.e/.z/.s` lines and the argument
+  `i8* %vcN.s` as the `%T V` they were made from. `F.ctl` is
+  a definition of `F`, checked and called with `F`'s summary, as a `simd` tier is.
+  The reading is strict: any other shape of those lines leaves the function
+  `unsupported`. Each entry in `coverage.functions[]` records `binary`
   (`proved-path-model`, `validated`, or `unsupported`) and `binary_reason`, and each
   M claim records `binary_status` (the aggregate across own functions) and
   `effective_status` (`assumed` when model claims hold, reflecting the assumed LLVM,
