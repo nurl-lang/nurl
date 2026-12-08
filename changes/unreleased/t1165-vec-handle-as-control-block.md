@@ -92,9 +92,15 @@
       that selected corruptions of the crossing are refused (among them
       the null map, its test and its argument, a body that keeps the zero
       block, a block named before or past its rebuild or never rebuilt, a
-      loop-entry statement of another size or stated twice, a crossing
-      under a name nurlc does not write, and a block handed to its body
-      untraced).
+      loop-entry statement of another size, a block stated twice in one
+      bundle (a repeat of the exact statement after the rebuild is read),
+      a crossing under a name nurlc does not write, a block handed to its
+      body untraced, under the body's bare or quoted name, and a large
+      struct handed on without the `byval` its wrapper's header gives it).
+      `tools/ncore/tv/vec_block_beside_a_large_struct.nu` checks that a
+      function whose loop runs beside a by-memory struct parameter
+      validates split: its wrapper hands the body each parameter exactly
+      as its header writes it.
   - New gate: `compiler/tests/vec_ctl_param_ir.sh`, run by `build.sh`.
 
 ### Fixed

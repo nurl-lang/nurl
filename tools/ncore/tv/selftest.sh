@@ -330,6 +330,30 @@ unsup a_block_stated_twice total.ctl 'if (m && /^  call void @llvm.assume\(i1 tr
 # handle: the walk would take it for an untracked pointer
 unsup a_block_handed_to_its_body_untraced total 'if (m) gsub(/%vc0\./, "%raw.")'
 unsup a_block_released_under_a_crossing_nurlc_does_not_name total 'if (m) gsub(/%vc0\./, "%vcx."); if (m && /^  ret /) print "  call void @nurl_free(i8* %vcx.e)"'
+# `@"F.ctl"` is LLVM's quoted spelling of `@F.ctl`: the wrapper's call
+# under it reads as the call does, and an untraced block handed on under it
+# leaves the wrapper unread as well
+awk -v F="@__nurl_fn.total(" 'index($0, "define ") == 1 && index($0, F) {m=1} m && /^}/{m=0} { if (m) sub(/@__nurl_fn\.total\.ctl\(/, "@\"__nurl_fn.total.ctl\"("); print }' "$TMP/vb.ll" > "$TMP/vb.q.ll"
+grep -q '@"__nurl_fn.total.ctl"(' "$TMP/vb.q.ll" || { echo "FAIL: the quoted call was not written"; fail=1; }
+vok __nurl_fn.total "$TMP/vb.q.ll" --sums "$TMP/vb.core" || { echo "FAIL: total does not validate calling its body under the quoted name"; fail=1; }
+unsup a_block_handed_to_its_body_untraced_under_its_quoted_name total 'if (m) { sub(/@__nurl_fn\.total\.ctl\(/, "@\"__nurl_fn.total.ctl\"("); gsub(/%vc0\./, "%raw.") }'
+# a struct of 64 leaves beside the Vec: nurlc passes it through memory
+# (`ptr byval(%Big) align 8 %m.bv`), and the wrapper hands its body that
+# parameter as its own header writes it (a check of `ptr %m.bv` alone left
+# heavy unread); the same memory handed on without its `byval` leaves it
+# unread
+H="$D/vec_block_beside_a_large_struct.nu"
+"$NURLC" "$H" > "$TMP/hv.ll" || exit 1
+"$NURLC" --emit-core "$H" > "$TMP/hv.core" || exit 1
+grep -q '^  %ret\.vc = call i64 @__nurl_fn\.heavy\.ctl(i8\* %vc0\.s, ptr byval(%Big) align 8 %m\.bv)$' "$TMP/hv.ll" \
+  || { echo "FAIL: heavy does not hand its body the struct's memory as its header has it"; fail=1; }
+for fnv in heavy heavy.ctl; do
+  vok "__nurl_fn.$fnv" "$TMP/hv.ll" --sums "$TMP/hv.core" || { echo "FAIL: $fnv does not validate as nurlc writes it"; fail=1; }
+done
+awk -v F="@__nurl_fn.heavy(" 'index($0, "define ") == 1 && index($0, F) {m=1} m && /^}/{m=0} { if (m && /call i64 @__nurl_fn\.heavy\.ctl\(/) sub(/ptr byval\(%Big\) align 8 %m\.bv\)/, "ptr %m.bv)"); print }' "$TMP/hv.ll" > "$TMP/hv.nobv.ll"
+if cmp -s "$TMP/hv.ll" "$TMP/hv.nobv.ll"; then echo "FAIL: a_struct_handed_on_without_its_byval: the edit did not apply"; fail=1
+elif "$NURL_CERT" tv "$TMP/hv.nobv.ll" --sums "$TMP/hv.core" -v | grep -q '^unsupported: __nurl_fn.heavy: '; then echo "ok: a_struct_handed_on_without_its_byval unsupported"
+else echo "FAIL: a_struct_handed_on_without_its_byval not unsupported"; fail=1; fi
 # D1, the panic journal: flat's registrations, edited
 J="$D/bindings_journaled_across_a_call_that_may_panic.nu"
 "$NURLC" "$J" > "$TMP/j.ll" || exit 1

@@ -1146,12 +1146,16 @@ $ `util.nu`
     // entry lines that rebuild it were read (3: it is the handle)
     ( Vec String ) cur_vc_ent
     ( Vec i ) cur_vc_es
+    // each parameter as the `define` line writes it, attributes and all
+    // (`ptr byval(%T) align 8 %m.bv`): what a wrapper hands its `.ctl`
+    // body (__ll_vctl_call_bad)
+    ( Vec String ) cur_praw
 }
 
 @ __ll_parse_new → LlParse {
     ^ @ LlParse { ( vec_new [LlFn] ) ( map_new [String i] ) ( map_new [String i] ) ( vec_new [String] ) ( map_new [String i] )
         F F ( string_new ) ( vec_new [String] ) ( vec_new [String] ) F ( vec_new [LlBlock] ) ( vec_new [String] )
-        ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) }
+        ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) }
 }
 
 // ── A Vec or String handle passed as its control block (AGORA-1165) ──
@@ -1304,32 +1308,81 @@ $ `util.nu`
 }
 
 // Is `line` a call of a `.ctl` body other than as nurlc writes one? nurlc
-// calls `F.ctl` from `F` alone (its wrapper), and hands it each of F's
-// parameters, as F has it: a handle a crossing was read back to (after
-// __ll_vctl_subst) or a parameter passed on as is. An argument that is
+// calls `F.ctl` from `F` alone (its wrapper), under its bare or quoted
+// name, and hands it each of F's parameters exactly as F's header writes
+// it: a handle a crossing was read back to (after __ll_vctl_subst) or a
+// parameter passed on as is, attributes and all (a large struct's
+// `ptr byval(%T) align A %m.bv`). An argument that is
 // anything else (a block the reader did not trace to a handle, a value
 // made in the wrapper) or a call from another function leaves the caller
 // unread: the walk would take the block for an untracked pointer.
 @ __ll_vctl_call_bad LlParse st String line → b {
-    ? ! ( string_contains line `.ctl(` ) { ^ F } {}
+    ? & ! ( string_contains line `.ctl(` ) ! ( string_contains line `.ctl"(` ) { ^ F } {}
     : LlCall c ( ll_parse_call ( string_data line ) )
-    ? | ! . c has_callee ! ( string_ends_with . c callee `.ctl` ) { ^ F } {}
+    ? ! . c has_callee { ^ F } {}
+    // `@"F.ctl"` names what `@F.ctl` does
+    : String callee ( __ll_unquote_global . c callee )
+    ? ! ( string_ends_with callee `.ctl` ) { ^ F } {}
     : String own ( string_from `@` )
     ( string_push_str own ( string_data . st cur_name ) )
     ( string_push_str own `.ctl` )
-    ? ! ( string_eq . c callee own ) { ^ T } {}
+    ? ! ( string_eq callee own ) { ^ T } {}
     : i na ( vec_len [String] . c raw_args )
-    : i np ( vec_len [String] . st cur_params )
-    ? != na np { ^ T } {}
+    : i np ( vec_len [String] . st cur_praw )
+    ? | != na np != np ( vec_len [String] . st cur_params ) { ^ T } {}
     : ~ i j 0
     ~ < j na {
-        : String want ( string_clone ( vec_at [String] . st cur_ptypes j ) )
-        ( string_push_str want ` ` )
-        ( string_push_str want ( string_data ( vec_at [String] . st cur_params j ) ) )
-        ? ! ( string_eq ( vec_at [String] . c raw_args j ) want ) { ^ T } {}
+        // the parameter exactly as the wrapper's header has it: its type,
+        // its attributes (a large struct's `byval(%T) align A`) and its name
+        ? ! ( string_eq ( vec_at [String] . c raw_args j ) ( vec_at [String] . st cur_praw j ) ) { ^ T } {}
         = j + j 1
     }
     ^ F
+}
+
+// `@"name"` as `@name`: LLVM's quoted spelling of a global names the same
+// symbol as the bare one.
+@ __ll_unquote_global String g → String {
+    : ( Slice u ) t ( slice_of_str ( string_data g ) )
+    : i n ( slice_len [u] t )
+    : String r ( string_new )
+    : ~ i k 0
+    ~ < k n {
+        : u b ( slice_byte t k )
+        ? != b 34 { ( string_push_char r b ) } {}
+        = k + k 1
+    }
+    ^ r
+}
+
+// A `define` line's parameters, each trimmed, as written (`...` too); none
+// when its list is not closed (the line is then unread: __ll_parse_define).
+@ __ll_define_raw_params s raw → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : ( Slice u ) t ( slice_of_str raw )
+    : i n ( slice_len [u] t )
+    : ~ i at -1
+    : ~ i k 7
+    ~ & < k n < at 0 {
+        ? == ( slice_byte t k ) 64 { = at k } {}
+        = k + k 1
+    }
+    ? < at 0 { ^ out } {}
+    : ~ i par + at 1
+    ~ & < par n != ( slice_byte t par ) 40 { = par + par 1 }
+    ? >= par n { ^ out } {}
+    : i close ( ll_balanced t par )
+    ? < close 0 { ^ out } {}
+    : String inner ( ll_trim_window t + par 1 - close 1 )
+    ? == ( string_len inner ) 0 { ^ out } {}
+    : ( Vec String ) ps ( ll_split_top t + par 1 - close 1 )
+    : i np ( vec_len [String] ps )
+    : ~ i j 0
+    ~ < j np {
+        ( vec_push [String] out ( string_trim ( vec_at [String] ps j ) ) )
+        = j + j 1
+    }
+    ^ out
 }
 
 // Is `b` a crossing's name as nurlc writes it: `%vc` and decimal digits?
@@ -1543,6 +1596,7 @@ $ `util.nu`
             = . st cur_vc_to ( vec_new [String] )
             = . st cur_vc_st ( vec_new [i] )
             = . st cur_vc_ent ( vec_new [String] )
+            = . st cur_praw ( __ll_define_raw_params rs )
             = . st cur_vc_es ( vec_new [i] )
             ( vec_push [LlBlock] . st cur_blocks @ LlBlock { ( string_from `entry` ) ( vec_new [String] ) } )
         } {}

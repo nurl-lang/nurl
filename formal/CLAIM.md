@@ -1347,8 +1347,10 @@ the LLVM / C11 memory model rather than redefining it.
   in nurlc's order, and only for a type whose layout is the one-pointer
   handle; a function left with a block parameter it never rebuilt, a
   half-written argument, a line that names a block before or past its
-  rebuild, or a call of the body that is not its wrapper's, handing on
-  each of the wrapper's parameters as it has them, is `unsupported`,
+  rebuild, or a call of the body (under its bare or its quoted name)
+  that is not its wrapper's, handing on each of the wrapper's
+  parameters exactly as its header writes it (attributes, such as a
+  large struct's `byval`, included), is `unsupported`,
   never read as it stands (`tools/ncore/tv/selftest.sh` part 0b checks
   the refusal of selected corruptions of each kind, and that the module
   gives the same verdicts as its handle form). The two maps are each other's
