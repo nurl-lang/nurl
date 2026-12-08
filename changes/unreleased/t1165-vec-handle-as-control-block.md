@@ -124,10 +124,12 @@
       before its arguments. A release helper called under its quoted
       name or with a blank leaves its function unsupported too.
   - New gate: `compiler/tests/vec_ctl_param_ir.sh`, run by `build.sh`.
-    Each function the split leaves alone for a reason other than having
-    no loop has a looping case: a sink, one that grows its Vec, a
-    read-only `inout` Vec, a `--keep` function and a closure each keep
-    the handle with a loop in their body.
+    It has a looping case for five of the exclusions: a sink, one that
+    grows its Vec, a read-only `inout` Vec, a `--keep` function and a
+    closure each keep the handle with a loop in their body. The
+    `alwaysinline` and `simd` exclusions have no looping case there. Its
+    -O2 check counts header reads in every loop inside `blend`'s row
+    loop, not only the deepest.
 
 ### Fixed
 

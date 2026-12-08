@@ -852,6 +852,7 @@ sed -e 's/^@ f i n/@ ctl i n/' -e 's/( f 3 )/( ctl 3 )/' "$D/temporary_read_by_a
 "$NURL_CERT" tvir "$TMP/tc.core" "$TMP/tc.g.ll" > "$TMP/tc.protect"
 grep -q "^__nurl_fn.ctl call:mk:1:" "$TMP/tc.protect" || { echo "FAIL: D0d found no never-moved temporary in ctl"; fail=1; }
 vok __nurl_fn.ctl "$TMP/tc.ll" --protect "$TMP/tc.protect" --sums "$TMP/tc.core" || { echo "FAIL: the program with a function named ctl does not validate"; fail=1; }
+vok _nurl_main "$TMP/tc.ll" --protect "$TMP/tc.protect" --sums "$TMP/tc.core" || { echo "FAIL: the caller of a function named ctl does not validate"; fail=1; }
 treg=$(awk '/define i64 @__nurl_fn.ctl\(/{m=1} m && /^}/{m=0} m && /call [^@]*@__nurl_fn.look\(/ { sub(/.*@__nurl_fn.look\(/, ""); sub(/\).*/, ""); n = split($0, a, " "); print a[n]; exit }' "$TMP/tc.ll")
 awk -v R="$treg" '/define i64 @__nurl_fn.ctl\(/{m=1} m && /^}/{m=0}
   { if (m && /@__nurl_fn.look\(/) sub(/@__nurl_fn.look\(/, "@__nurl_fn.eat(")

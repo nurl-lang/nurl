@@ -168,7 +168,9 @@ fi
 # alone did not lift them past that check (it holds at entry only). A
 # block's loop depth is the number of back edges (a branch to a block at or
 # above it) whose span holds it; the vectoriser may add a loop, so what is
-# counted is where the header reads are, not the loads.
+# counted is where the header reads are, not the loads. The rule: no header
+# read in any loop inside the row loop (depth 2 or more, each of them, not
+# only the deepest); the row loop (depth 1) reads them once a row.
 # (dot's single loop was hoisted either way: LLVM peels it.)
 # shellcheck disable=SC2086  # (a flag list)
 if "$CLANG" -O2 -S -emit-llvm $OPAQUE_FLAGS -Wno-override-module "$WORK/a.ll" -o "$WORK/a.opt.ll" > "$WORK/opt.log" 2>&1; then
@@ -190,12 +192,12 @@ if "$CLANG" -O2 -S -emit-llvm $OPAQUE_FLAGS -Wno-override-module "$WORK/a.ll" -o
         END {
             for (e = 1; e <= ne; e++) { t = pos[et[e]]; if (t && t <= ef[e]) { nl++; lh[nl] = t; ll[nl] = ef[e] } }
             for (k = 1; k <= nb; k++) { dp = 0; for (l = 1; l <= nl; l++) if (lh[l] <= k && k <= ll[l]) dp++; dep[k] = dp; if (dp > mx) mx = dp }
-            for (h = 1; h <= nh; h++) if (dep[hb[h]] >= mx) bad++
+            for (h = 1; h <= nh; h++) if (dep[hb[h]] >= 2) bad++
             print nh + 0, bad + 0, mx + 0
         }' "$WORK/a.opt.ll")
     set -- $hdr
     if [ "${1:-0}" -ge 3 ] && [ "${2:-1}" = 0 ] && [ "${3:-0}" -ge 2 ]; then note "blend's inner loops at -O2 read no header, each read ahead" ok
-    else bad "blend's inner loops at -O2 read no header, each read ahead" "${2:-?} of ${1:-?} header reads at the deepest of ${3:-?} loop levels"; fi
+    else bad "blend's inner loops at -O2 read no header, each read ahead" "${2:-?} of ${1:-?} header reads inside the row loop (${3:-?} loop levels)"; fi
 else
     bad "the module optimises" "$(tail -3 "$WORK/opt.log")"
 fi

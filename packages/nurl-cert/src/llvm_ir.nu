@@ -1360,7 +1360,9 @@ $ `util.nu`
     // a call naming a block whose callee the reader cannot take is not
     // checked: it is bad
     ? ! . c has_callee { ^ T } {}
-    ? ! ( string_ends_with . c callee `.ctl` ) { ^ F } {}
+    // (a body's name is a whole function's and `.ctl`: a source function
+    // named `ctl`, `@__nurl_fn.ctl`, is no body, as tv_def_of reads it)
+    ? | ! ( string_ends_with . c callee `.ctl` ) ( nc_is . c callee `@__nurl_fn.ctl` ) { ^ F } {}
     : String own ( string_from `@` )
     ( string_push_str own ( string_data . st cur_name ) )
     ( string_push_str own `.ctl` )
