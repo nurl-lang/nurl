@@ -234,6 +234,175 @@ cmut a_known_clone_handed_to_a_sink_twice "$TMP/clone2.ll" "$TMP/e.core"
 awk '/define i64 @__nurl_fn.keep\(/{m=1} m && /^}/{m=0}
   { if (m && /^  ret /) print "  %kz = call i64 @__nurl_fn.eat(%Vec__i64 %v)"; print }' "$TMP/e.ll" > "$TMP/lentp.ll"
 cmut a_borrowed_parameter_register_handed_to_a_sink "$TMP/lentp.ll" "$TMP/e.core"
+# 0b. A loop over a Vec it borrows (AGORA-1165): `total` is written as
+# `total.ctl`, which takes the Vec's control block and rebuilds the handle
+# at entry (`%v.vz`, `%v.vh`, `%v = insertvalue`), and `total`, inlined
+# everywhere, which hands it the block (`%vcN.e/.z/.s`). The validator reads that back to the handle form
+# (llvm_ir.nu, __ll_vctl_line): read whole, each function validates, and
+# as its handle form does (hform writes the module that way, by the same
+# rule); with selected corruptions of those lines (below), the function
+# holding them is unsupported, never read as the handle. Where its loop is entered, `total.ctl` states
+# its block dereferenceable (`llvm.assume`, a `dereferenceable` bundle per
+# block): that line, exactly, is dropped as well.
+hform() {
+  awk -v Z='bitcast ([3 x i64]* @.nurl.peek.zero to i8*)' '
+  function rep(s, f, r,   o, k) {
+    o = ""
+    while ((k = index(s, f)) > 0) { o = o substr(s, 1, k - 1) r; s = substr(s, k + length(f)) }
+    return o s
+  }
+  function emit(   i, l, b, ty, k, r, as) {
+    as = ""
+    for (i = 1; i <= n; i++) {
+      l = buf[i]
+      if (l ~ /^  %[A-Za-z0-9_]+ = insertvalue %[^ ]+ undef, i8\* %[A-Za-z0-9_]+\.vh, 0$/) {
+        b = l; sub(/^  /, "", b); sub(/ = .*/, "", b)
+        ty = l; sub(/^.* = insertvalue /, "", ty); sub(/ undef, .*/, "", ty)
+        if (buf[i - 2] == "  " b ".vz = icmp eq i8* " b ".ctl, " Z \
+            && buf[i - 1] == "  " b ".vh = select i1 " b ".vz, i8* null, i8* " b ".ctl") {
+          drop[i] = drop[i - 1] = drop[i - 2] = 1
+          hdr = rep(hdr, "i8* nonnull dereferenceable(24) align 8 " b ".ctl", ty " " b)
+          as = as (as == "" ? "" : ", ") "\"dereferenceable\"(i8* " b ".ctl, i64 24)"
+        }
+      }
+      if (l ~ /^  %vc[0-9]+\.e = extractvalue / && l ~ /, 0$/) {
+        r = l; sub(/^  /, "", r); sub(/\.e = .*/, "", r)
+        if (buf[i + 1] == "  " r ".z = icmp eq i8* " r ".e, null" \
+            && buf[i + 2] == "  " r ".s = select i1 " r ".z, i8* " Z ", i8* " r ".e") {
+          k = l; sub(/^  %vc[0-9]+\.e = extractvalue /, "", k); sub(/, 0$/, "", k)
+          hv["i8* " r ".s"] = k; drop[i] = drop[i + 1] = drop[i + 2] = 1
+        }
+      }
+    }
+    print hdr
+    for (i = 1; i <= n; i++) {
+      if (drop[i]) continue
+      if (as != "" && buf[i] == "  call void @llvm.assume(i1 true) [ " as " ]") continue
+      l = buf[i]
+      if (index(l, "%vc")) for (k in hv) l = rep(l, k, hv[k])
+      print l
+    }
+    n = 0; delete buf; delete drop; delete hv
+  }
+  /^define / { hdr = $0; inf = 1; next }
+  inf { buf[++n] = $0; if ($0 == "}") { emit(); inf = 0 }; next }
+  { print }'
+}
+V="$D/vec_borrowed_in_a_loop_through_its_block.nu"
+"$NURLC" "$V" > "$TMP/vb.ll" || exit 1
+"$NURLC" --emit-core "$V" > "$TMP/vb.core" || exit 1
+grep -q '^define linkonce_odr i64 @__nurl_fn.total(%Vec__i64 %v) alwaysinline {$' "$TMP/vb.ll" \
+  && grep -q '^define i64 @__nurl_fn.total.ctl(i8\* nonnull dereferenceable(24) align 8 %v.ctl) {$' "$TMP/vb.ll" \
+  && grep -q '^define i64 @__nurl_fn.eat(%Vec__i64 %v) {$' "$TMP/vb.ll" \
+  || { echo "FAIL: total's body does not take its Vec as its block, or eat's (which takes it over) does"; fail=1; }
+grep -q '^  call void @llvm.assume(i1 true) \[ "dereferenceable"(i8\* %v.ctl, i64 24) \]$' "$TMP/vb.ll" \
+  || { echo "FAIL: total.ctl does not state its block where its loop is entered"; fail=1; }
+for fnv in total total.ctl eat; do
+  vok "__nurl_fn.$fnv" "$TMP/vb.ll" --sums "$TMP/vb.core" || { echo "FAIL: $fnv does not validate as nurlc writes it"; fail=1; }
+done
+hform < "$TMP/vb.ll" > "$TMP/vb.h.ll"
+grep -q '^define i64 @__nurl_fn.total.ctl(%Vec__i64 %v) {$' "$TMP/vb.h.ll" || { echo "FAIL: hform did not write total.ctl as the handle"; fail=1; }
+"$NURL_CERT" tv "$TMP/vb.ll" --sums "$TMP/vb.core" -v > "$TMP/vb.tv" 2>&1
+"$NURL_CERT" tv "$TMP/vb.h.ll" --sums "$TMP/vb.core" -v > "$TMP/vb.h.tv" 2>&1
+if cmp -s "$TMP/vb.tv" "$TMP/vb.h.tv"; then echo "ok: the module reads function by function as its handle form does"
+else echo "FAIL: the module and its handle form read differently:"; diff "$TMP/vb.tv" "$TMP/vb.h.tv" | head -5; fail=1; fi
+unsup() {  # unsup <name> <function> <awk edit of that function's lines>
+  awk -v F="@__nurl_fn.$2(" 'index($0, "define ") == 1 && index($0, F) {m=1} m && /^}/{m=0} { '"$3"'; print }' "$TMP/vb.ll" > "$TMP/vb.$1.ll"
+  if cmp -s "$TMP/vb.ll" "$TMP/vb.$1.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1
+  elif "$NURL_CERT" tv "$TMP/vb.$1.ll" --sums "$TMP/vb.core" -v | grep -q "^unsupported: __nurl_fn.$2: "; then echo "ok: $1 unsupported"
+  else echo "FAIL: $1 not unsupported"; fail=1; fi
+}
+unsup a_block_handed_on_without_the_null_map total 'if (m && /call i64 @__nurl_fn.total.ctl\(i8\* %vc0\.s\)/) sub(/%vc0\.s\)/, "%vc0.e)")'
+unsup a_null_block_mapped_to_null total 'if (m && /^  %vc0\.s = select /) sub(/i8\* bitcast \(\[3 x i64\]\* @\.nurl\.peek\.zero to i8\*\)/, "i8* null")'
+unsup a_null_test_of_another_block total 'if (m && /^  %vc0\.z = icmp eq /) sub(/%vc0\.e, null$/, "%vc0.e, %vc0.e")'
+unsup the_null_map_left_out total 'if (m && /^  %vc0\.z = icmp eq /) next'
+unsup a_body_that_keeps_the_zero_block total.ctl 'if (m && $0 == "  %v.vh = select i1 %v.vz, i8* null, i8* %v.ctl") $0 = "  %v.vh = select i1 %v.vz, i8* %v.ctl, i8* %v.ctl"'
+unsup the_block_named_past_the_rebuild total.ctl 'if (m && /^  ret /) print "  %kq = getelementptr i8, i8* %v.ctl, i64 8"'
+unsup a_block_parameter_never_rebuilt total.ctl 'if (m && /^  %v = insertvalue /) next'
+unsup the_block_named_before_its_rebuild total.ctl 'if (m && /^  %v\.vz = icmp eq /) print "  %kp = getelementptr i8, i8* %v.ctl, i64 8"'
+unsup a_block_stated_of_another_size total.ctl 'if (m && /^  call void @llvm.assume\(i1 true\) \[ "dereferenceable"/) sub(/i64 24\)/, "i64 32)")'
+unsup a_block_stated_twice total.ctl 'if (m && /^  call void @llvm.assume\(i1 true\) \[ "dereferenceable"/) sub(/ \]$/, ", \"dereferenceable\"(i8* %v.ctl, i64 24) ]")'
+# a crossing under a name nurlc does not write (`%vcx`, not `%vcN`) is read
+# as it stands, so a release of its block is seen (taken for a crossing,
+# its lines were dropped and the release named a register nothing
+# defined: the function validated)
+# a block handed to its body that the reader did not trace to the wrapper's
+# handle: the walk would take it for an untracked pointer
+unsup a_block_handed_to_its_body_untraced total 'if (m) gsub(/%vc0\./, "%raw.")'
+unsup a_block_released_under_a_crossing_nurlc_does_not_name total 'if (m) gsub(/%vc0\./, "%vcx."); if (m && /^  ret /) print "  call void @nurl_free(i8* %vcx.e)"'
+# `@"F.ctl"` is LLVM's quoted spelling of `@F.ctl`, and `@F.ctl (` its
+# call with a blank before the arguments: nurlc writes neither, and each
+# check by name (a summary, a helper, the body's call rule) would take it
+# for another callee, so either leaves the function unread
+unsup the_body_called_under_its_quoted_name total 'if (m) sub(/@__nurl_fn\.total\.ctl\(/, "@\"__nurl_fn.total.ctl\"(")'
+unsup a_block_handed_to_its_body_untraced_under_its_quoted_name total 'if (m) { sub(/@__nurl_fn\.total\.ctl\(/, "@\"__nurl_fn.total.ctl\"("); gsub(/%vc0\./, "%raw.") }'
+unsup the_body_called_with_a_blank_before_its_arguments total 'if (m) sub(/@__nurl_fn\.total\.ctl\(/, "@__nurl_fn.total.ctl (")'
+# a struct of 64 leaves beside the Vec: nurlc passes it through memory
+# (`ptr byval(%Big) align 8 %m.bv`), and the wrapper hands its body that
+# parameter as its own header writes it (a check of `ptr %m.bv` alone left
+# heavy unread); the same memory handed on without its `byval` leaves it
+# unread
+H="$D/vec_block_beside_a_large_struct.nu"
+"$NURLC" "$H" > "$TMP/hv.ll" || exit 1
+"$NURLC" --emit-core "$H" > "$TMP/hv.core" || exit 1
+grep -q '^  %ret\.vc = call i64 @__nurl_fn\.heavy\.ctl(i8\* %vc0\.s, ptr byval(%Big) align 8 %m\.bv)$' "$TMP/hv.ll" \
+  || { echo "FAIL: heavy does not hand its body the struct's memory as its header has it"; fail=1; }
+for fnv in heavy heavy.ctl; do
+  vok "__nurl_fn.$fnv" "$TMP/hv.ll" --sums "$TMP/hv.core" || { echo "FAIL: $fnv does not validate as nurlc writes it"; fail=1; }
+done
+awk -v F="@__nurl_fn.heavy(" 'index($0, "define ") == 1 && index($0, F) {m=1} m && /^}/{m=0} { if (m && /call i64 @__nurl_fn\.heavy\.ctl\(/) sub(/ptr byval\(%Big\) align 8 %m\.bv\)/, "ptr %m.bv)"); print }' "$TMP/hv.ll" > "$TMP/hv.nobv.ll"
+if cmp -s "$TMP/hv.ll" "$TMP/hv.nobv.ll"; then echo "FAIL: a_struct_handed_on_without_its_byval: the edit did not apply"; fail=1
+elif "$NURL_CERT" tv "$TMP/hv.nobv.ll" --sums "$TMP/hv.core" -v | grep -q '^unsupported: __nurl_fn.heavy: '; then echo "ok: a_struct_handed_on_without_its_byval unsupported"
+else echo "FAIL: a_struct_handed_on_without_its_byval not unsupported"; fail=1; fi
+# the struct parameter named `vc0`: its memory is `%vc0.bv`, a parameter,
+# not a crossing's register (`%vcN.e`, `.z`, `.s`), and validates
+sed 's/Big m /Big vc0 /; s/\. m a3/. vc0 a3/' "$H" > "$TMP/hv0.nu"
+"$NURLC" "$TMP/hv0.nu" > "$TMP/hv0.ll" || exit 1
+"$NURLC" --emit-core "$TMP/hv0.nu" > "$TMP/hv0.core" || exit 1
+grep -q '^  %ret\.vc = call i64 @__nurl_fn\.heavy\.ctl(i8\* %vc0\.s, ptr byval(%Big) align 8 %vc0\.bv)$' "$TMP/hv0.ll" \
+  || { echo "FAIL: heavy does not hand its body the struct named vc0 as its header has it"; fail=1; }
+for fnv in heavy heavy.ctl; do
+  vok "__nurl_fn.$fnv" "$TMP/hv0.ll" --sums "$TMP/hv0.core" || { echo "FAIL: $fnv with its struct named vc0 does not validate"; fail=1; }
+done
+# a String the function takes over beside the Vec: the wrapper hands its
+# body both, and the body consumes the String. A second call of the body
+# consumes it twice: under the bare name a mismatch; under the quoted name,
+# the quoted name with its `.` escaped (`\2E`) or a blank before the
+# arguments the wrapper is unread (under a quoted name it was taken for an
+# unsummarized callee, which borrows, and the wrapper validated). A
+# release helper called under its quoted name or with a blank leaves its
+# function unread too (it was read as no release at all)
+SK="$D/vec_block_beside_a_sink.nu"
+"$NURLC" "$SK" > "$TMP/sk.ll" || exit 1
+"$NURLC" --emit-core "$SK" > "$TMP/sk.core" || exit 1
+grep -q '^  %ret\.vc = call i64 @__nurl_fn\.tally\.ctl(i8\* %vc0\.s, %String %s)$' "$TMP/sk.ll" \
+  || { echo "FAIL: tally does not hand its body the block and the String"; fail=1; }
+for fnv in tally tally.ctl keep; do
+  vok "__nurl_fn.$fnv" "$TMP/sk.ll" --sums "$TMP/sk.core" || { echo "FAIL: $fnv does not validate as nurlc writes it"; fail=1; }
+done
+for sp in bare quoted escaped blank; do
+  awk -v SP="$sp" 'index($0, "define ") == 1 && index($0, "@__nurl_fn.tally(") {m=1} m && /^}/{m=0}
+    { if (m && /%ret\.vc = call i64 @__nurl_fn\.tally\.ctl\(/) {
+        if (SP == "quoted") sub(/@__nurl_fn\.tally\.ctl\(/, "@\"__nurl_fn.tally.ctl\"(")
+        if (SP == "escaped") sub(/@__nurl_fn\.tally\.ctl\(/, "@\"__nurl_fn.tally\\2Ectl\"(")
+        if (SP == "blank") sub(/@__nurl_fn\.tally\.ctl\(/, "@__nurl_fn.tally.ctl (")
+        d = $0; sub(/%ret\.vc =/, "%ret.vd =", d); print d
+      } print }' "$TMP/sk.ll" > "$TMP/sk.$sp.ll"
+  want='^mismatch: __nurl_fn.tally '; [ "$sp" = bare ] || want='^unsupported: __nurl_fn.tally: '
+  if [ "$(grep -c 'ret\.v[cd] = call' "$TMP/sk.$sp.ll")" != 2 ] || { [ "$sp" != bare ] && ! grep -q 'call i64 @\("__nurl_fn\.tally\|__nurl_fn\.tally\.ctl (\)' "$TMP/sk.$sp.ll"; }; then echo "FAIL: a_sink_handed_to_its_body_twice_$sp: the edit did not apply"; fail=1
+  elif "$NURL_CERT" tv "$TMP/sk.$sp.ll" --sums "$TMP/sk.core" -v | grep -q "$want"; then echo "ok: a_sink_handed_to_its_body_twice_$sp refused"
+  else echo "FAIL: a_sink_handed_to_its_body_twice_$sp not refused"; fail=1; fi
+done
+for sp in quoted blank; do
+  awk -v SP="$sp" 'index($0, "define ") == 1 && index($0, "@__nurl_fn.keep(") {m=1} m && /^}/{m=0}
+    { if (m && /call void @__dropif_String\(i1 true, /) {
+        if (SP == "quoted") sub(/@__dropif_String\(/, "@\"__dropif_String\"(")
+        if (SP == "blank") sub(/@__dropif_String\(/, "@__dropif_String (")
+      } print }' "$TMP/sk.ll" > "$TMP/sk.rel.$sp.ll"
+  if cmp -s "$TMP/sk.ll" "$TMP/sk.rel.$sp.ll"; then echo "FAIL: a_release_helper_called_$sp: the edit did not apply"; fail=1
+  elif "$NURL_CERT" tv "$TMP/sk.rel.$sp.ll" --sums "$TMP/sk.core" -v | grep -q '^unsupported: __nurl_fn.keep: '; then echo "ok: a_release_helper_called_$sp unsupported"
+  else echo "FAIL: a_release_helper_called_$sp not unsupported"; fail=1; fi
+done
 # D1, the panic journal: flat's registrations, edited
 J="$D/bindings_journaled_across_a_call_that_may_panic.nu"
 "$NURLC" "$J" > "$TMP/j.ll" || exit 1
@@ -672,6 +841,53 @@ awk '/define i64 @__nurl_fn.f\(/{m=1} m && /^}/{m=0} { print; if (m && /call voi
 case "$("$NURL_CERT" tv "$TMP/ttwice.ll" --protect "$TMP/t.protect" --sums "$TMP/t.core" | tail -1)" in
   *"mismatch 1") echo "ok: a_temporary_released_twice caught" ;;
   *) echo "FAIL: a_temporary_released_twice not caught"; fail=1 ;;
+esac
+# A source function named `ctl` is its own, not the `.ctl` body of a
+# function named by the namespace alone: its protected temporary is found
+# under its name, and the same hand-on to a sink is caught
+sed -e 's/^@ f i n/@ ctl i n/' -e 's/( f 3 )/( ctl 3 )/' "$D/temporary_read_by_a_borrowing_call.nu" > "$TMP/tctl.nu"
+"$NURLC" "$TMP/tctl.nu" > "$TMP/tc.ll" || exit 1
+"$NURLC" --emit-core "$TMP/tctl.nu" > "$TMP/tc.core" || exit 1
+"$NURLC" --g "$TMP/tctl.nu" > "$TMP/tc.g.ll" || exit 1
+"$NURL_CERT" tvir "$TMP/tc.core" "$TMP/tc.g.ll" > "$TMP/tc.protect"
+grep -q "^__nurl_fn.ctl call:mk:1:" "$TMP/tc.protect" || { echo "FAIL: D0d found no never-moved temporary in ctl"; fail=1; }
+vok __nurl_fn.ctl "$TMP/tc.ll" --protect "$TMP/tc.protect" --sums "$TMP/tc.core" || { echo "FAIL: the program with a function named ctl does not validate"; fail=1; }
+vok _nurl_main "$TMP/tc.ll" --protect "$TMP/tc.protect" --sums "$TMP/tc.core" || { echo "FAIL: the caller of a function named ctl does not validate"; fail=1; }
+treg=$(awk '/define i64 @__nurl_fn.ctl\(/{m=1} m && /^}/{m=0} m && /call [^@]*@__nurl_fn.look\(/ { sub(/.*@__nurl_fn.look\(/, ""); sub(/\).*/, ""); n = split($0, a, " "); print a[n]; exit }' "$TMP/tc.ll")
+awk -v R="$treg" '/define i64 @__nurl_fn.ctl\(/{m=1} m && /^}/{m=0}
+  { if (m && /@__nurl_fn.look\(/) sub(/@__nurl_fn.look\(/, "@__nurl_fn.eat(")
+    if (m && /call void @__dropifv_/ && index($0, R ")")) next
+    print }' "$TMP/tc.ll" > "$TMP/tchand.ll"
+grep -q "@__nurl_fn.eat(%Vec__i64 $treg)" "$TMP/tchand.ll" || { echo "FAIL: the hand-on edit in ctl did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/tchand.ll" --protect "$TMP/tc.protect" --sums "$TMP/tc.core" | tail -1)" in
+  *"mismatch 1") echo "ok: a_temporary_handed_to_a_sink_in_a_function_named_ctl caught" ;;
+  *) echo "FAIL: a_temporary_handed_to_a_sink_in_a_function_named_ctl not caught"; fail=1 ;;
+esac
+# D0b/D0d through the split (AGORA-1165): `g` borrows a Vec and loops, so
+# its body is `g.ctl`. The binding `u`, whose debug slot is in `g.ctl`, is
+# protected for `g` (a match by the definition's own name recorded
+# nothing), and the protection of `mk`'s temporary, recorded for `g`, holds
+# in that body too (a lookup by the definition's own name missed it).
+T="$D/temporary_read_in_a_split_function.nu"
+"$NURLC" "$T" > "$TMP/ts.ll" || exit 1
+"$NURLC" --emit-core "$T" > "$TMP/ts.core" || exit 1
+"$NURLC" --g "$T" > "$TMP/ts.g.ll" || exit 1
+"$NURL_CERT" tvir "$TMP/ts.core" "$TMP/ts.g.ll" > "$TMP/ts.protect"
+awk '$1 == "__nurl_fn.g" && NF == 3 && $2 !~ /^call:/ && $3 == "u" { f = 1 } END { exit !f }' "$TMP/ts.protect" \
+  && echo "ok: a_binding_of_a_ctl_body_protected_for_its_function (D0b)" \
+  || { echo "FAIL: D0b found no never-moved binding u in g (its slot is in g.ctl)"; fail=1; }
+grep -q "^__nurl_fn.g call:mk:2:" "$TMP/ts.protect" || { echo "FAIL: D0d found no never-moved temporary in g"; fail=1; }
+grep -q "define i64 @__nurl_fn.g.ctl(" "$TMP/ts.ll" || { echo "FAIL: g is not split"; fail=1; }
+vok __nurl_fn.g.ctl "$TMP/ts.ll" --protect "$TMP/ts.protect" --sums "$TMP/ts.core" || { echo "FAIL: the split temporary program does not validate"; fail=1; }
+treg=$(awk '/define i64 @__nurl_fn.g.ctl\(/{m=1} m && /^}/{m=0} m && /call [^@]*@__nurl_fn.look\(/ { sub(/.*@__nurl_fn.look\(/, ""); sub(/\).*/, ""); n = split($0, a, " "); print a[n]; exit }' "$TMP/ts.ll")
+awk -v R="$treg" '/define i64 @__nurl_fn.g.ctl\(/{m=1} m && /^}/{m=0}
+  { if (m && !d && /@__nurl_fn.look\(/) { sub(/@__nurl_fn.look\(/, "@__nurl_fn.eat("); d = 1 }
+    if (m && /call void @__dropifv_/ && index($0, R ")")) next
+    print }' "$TMP/ts.ll" > "$TMP/tshand.ll"
+grep -q "@__nurl_fn.eat(%Vec__i64 $treg)" "$TMP/tshand.ll" || { echo "FAIL: the split temporary hand-on edit did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/tshand.ll" --protect "$TMP/ts.protect" --sums "$TMP/ts.core" | tail -1)" in
+  *"mismatch 1") echo "ok: never_moved_temporary_handed_to_a_sink_in_a_ctl_body caught (D0d)" ;;
+  *) echo "FAIL: never_moved_temporary_handed_to_a_sink_in_a_ctl_body not caught"; fail=1 ;;
 esac
 # D0d: `v` moved into `eat` on the then arm only, in the IR; the LLVM's arms
 # swapped, so it is handed on the else arm (and released on the then arm):
