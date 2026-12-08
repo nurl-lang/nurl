@@ -30,6 +30,7 @@ $ `stdlib/std/bytes.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/path.nu`
 $ `stdlib/std/hash_sha256.nu`
+$ `stdlib/std/pfile.nu`
 $ `stdlib/std/progress.nu`
 $ `stdlib/ext/http.nu`
 $ `store.nu`
@@ -206,9 +207,30 @@ $ `stdlib/core/slice.nu`
         F e → { ^ @ !String String { F e } }
     }
     : String url ( nl_resolve_url src )
-    : String name ( string_from label )
     : String part ( nl_stage_path root ( string_data url ) )
+    // One download of a source at a time, another process's included: the
+    // lock (blobs/src-<…>.lock, kept) is held from reading the part's size
+    // until its blob is in place or the download failed — two pulls of one
+    // URL would write one part. The kernel drops it with its descriptor,
+    // when this returns or the process dies.
+    : String lockp ( string_clone part )
+    ( string_push_str lockp `.lock` )
+    ?? ( pfile_open ( string_data lockp ) PFILE_CREATE ) {
+        T pf → {
+            ?? ( pfile_try_lock pf ) {
+                T held → {
+                    ? held {} { ^ @ !String String { F ( string_from `nurllama: another pull is downloading this file right now — try again when it is done` ) } }
+                }
+                F _ → { ^ @ !String String { F ( string_from `nurllama: cannot lock the staging file` ) } }
+            }
+            ^ ( __nl_pull_locked root url ( string_from label ) part want )
+        }
+        F _ → { ^ @ !String String { F ( string_from `nurllama: cannot create the staging lock` ) } }
+    }
+}
 
+// nl_pull_blob's download, its source's lock held.
+@ __nl_pull_locked String root String url String name String part s want → !String String {
     // resume offset = existing partial size
     : ~ i off 0
     ?? ( file_size ( string_data part ) ) {

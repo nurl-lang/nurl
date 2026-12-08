@@ -114,6 +114,24 @@ head -c 4096 /dev/urandom > "$NURLLAMA_HOME/blobs/m9.part"
 [ -f "$(stage "http://127.0.0.1:$PORT/elsewhere.gguf")" ] && ok "another source's part is left for its own source" || bad "another source's part was taken"
 "$NL" rm m9 >/dev/null; rm -f "$NURLLAMA_HOME/blobs/m9.part" "$(stage "http://127.0.0.1:$PORT/elsewhere.gguf")"
 
+# one download of a source at a time: while another holds its lock (a
+# second pull of the same URL, here flock(1)), a pull is refused and leaves
+# the part alone; once the lock is gone the same pull goes through
+if command -v flock >/dev/null 2>&1; then
+    SP="$(stage "$URL")"
+    head -c 1000 "$WORK/www/model.gguf" > "$SP"
+    flock "$SP.lock" sleep 3 &
+    FLPID=$!
+    sleep 0.5
+    if "$NL" pull "$URL" --name m8 >"$WORK/m8.out" 2>&1; then bad "a pull ran beside another of the same URL"
+    else grep -q "another pull is downloading this file" "$WORK/m8.out" && [ "$(stat -c %s "$SP")" = 1000 ] && ok "a second pull of one URL is refused while the first holds it, the part untouched" || bad "lock: $(tail -1 "$WORK/m8.out")"; fi
+    wait $FLPID
+    "$NL" pull "$URL" --name m8 >/dev/null 2>&1 && "$NL" verify m8 >/dev/null && ok "once the first is done, the pull resumes and finishes" || bad "the pull after the lock failed"
+    "$NL" rm m8 >/dev/null
+else
+    echo "  SKIP the staging lock (needs flock(1))"
+fi
+
 # two names, one blob: removing one keeps the blob
 "$NL" rm m2 >/dev/null || bad "rm m2 rc"
 [ -f "$BLOB" ] && ok "blob survives while m1 still references it" || bad "shared-blob rm"

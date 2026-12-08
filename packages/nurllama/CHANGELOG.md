@@ -48,7 +48,10 @@ All notable changes to the `nurllama` package.
 - A download stages as `blobs/src-<sha256 of its URL>.part`, not
   `blobs/<name>.part`: only the same source resumes a part, so a pull
   under any name never appends to another file's bytes. A part an older
-  nurllama left under a name is not resumed (the pull starts over).
+  nurllama left under a name is not resumed (the pull starts over). One
+  download of a source runs at a time, another process's included: a
+  second pull of the same URL is refused while the first holds its lock
+  (`blobs/src-<…>.lock`, flock), so two writers never share a part.
 - The mmproj and MTP sidecar search is one function (`src/sidecar.nu`).
 
 ### Fixed
