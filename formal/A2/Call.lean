@@ -3570,7 +3570,7 @@ theorem sigCtxK_freshOK {fn : Fn} (hn : fn.params.length < fn.nvars) {j : Nat} {
   refine (sigCtx_freshOK fn).bind (sigCtx_keep hn j) (fun _ _ _ _ => ⟨by simp [ghostE], fun d hd => ?_⟩)
   simp [ghostE] at hd; subst hd
   obtain ⟨E, hE, hm⟩ := sigCtx_kept hj
-  exact ⟨Or.inr (Or.inr rfl), E, hE, Or.inl hm⟩
+  exact ⟨Or.inr (Or.inr (Or.inl rfl)), E, hE, Or.inl hm⟩
 
 theorem sigCtxK_flags {fn : Fn} {j : Nat} {u : Ty} {v : Var} {E : Entry} (hv : sigCtxK fn j u v = some E) :
     E.dtor = false ∧ E.dbind = false := by

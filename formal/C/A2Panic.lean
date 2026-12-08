@@ -172,7 +172,7 @@ theorem isFrame_sound {m : Mode} (h : isFrame m = true) : m.frame := by
 def freshEB (Γ : Ctx) (E : Entry) : Bool :=
   !E.live || !(decide (E.ty ≠ .int)) || !(decide (E.mode = .bor)) || !E.fresh ||
     (!E.path.isEmpty && E.path.all fun d =>
-      decide (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view) &&
+      decide (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view ∨ d.kind = .share) &&
         (match Γ d.root with | some Er => isFrame Er.mode | none => false))
 
 theorem freshEB_sound {Γ : Ctx} {E : Entry} (h : freshEB Γ E = true) : FreshE Γ E := by

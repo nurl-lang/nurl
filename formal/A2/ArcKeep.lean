@@ -185,13 +185,18 @@ theorem FreshOK.arcKeep (hfr : FreshOK Γ) (hx : Γ x = none) : FreshOK (arcKeep
   rcases arcKeepCtx_get hv with ⟨rfl, rfl⟩ | ⟨_, _, E0, h0, rfl⟩ | ⟨_, _, E0, h0, rfl⟩
   · simp [arcOwnE] at hbor
   · simp at hl
-  · obtain ⟨hf0, hnh⟩ := Entry.arcTo_fresh hf
-    rw [Entry.arcTo_of_not hnh] at hl hnt hbor ⊢
-    obtain ⟨hne, hp⟩ := hfr v E0 h0 hl hnt hbor hf0
-    refine ⟨hne, fun d hd => ?_⟩
-    obtain ⟨hk, Er, hr, hfm⟩ := hp d hd
-    obtain ⟨Er', h1, h2⟩ := arcKeepCtx_root (y := y) (t := t) hx hr
-    exact ⟨hk, Er', h1, by rw [h2]; exact hfm⟩
+  · simp only [Entry.arcTo_live, Entry.arcTo_ty, Entry.arcTo_mode, Entry.arcTo_fresh] at hl hnt hbor hf
+    obtain ⟨hne, hp⟩ := hfr v E0 h0 hl hnt hbor hf
+    refine ⟨by rw [Entry.arcTo_path]; simpa using hne, fun d hd => ?_⟩
+    rw [Entry.arcTo_path] at hd
+    obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd
+    obtain ⟨hk, Er, hr, hfm⟩ := hp d0 hd0
+    unfold Dep.arcTo
+    split
+    · -- AGORA-1180: re-rooted to a share of the new owner, a frame binding
+      exact ⟨Or.inr (Or.inr (Or.inr rfl)), arcOwnE t, arcKeepCtx_x, Or.inl rfl⟩
+    · obtain ⟨Er', h1, h2⟩ := arcKeepCtx_root (y := y) (t := t) hx hr
+      exact ⟨hk, Er', h1, by rw [h2]; exact hfm⟩
 
 end
 

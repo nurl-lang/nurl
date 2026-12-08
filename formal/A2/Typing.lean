@@ -549,10 +549,13 @@ def Mode.frame (m : Mode) : Prop := m = .own ∨ ∃ b, m = .inout b
     path is structural (`.self` / `.inner`) and rooted at the frame's own
     bindings (`Mode.frame`), never at a borrowed parameter: a frame cannot
     see what a borrowed parameter views. So nothing the call's arguments
-    hold is reached through it (`RSetup.liftE`). -/
+    hold is reached through it (`RSetup.liftE`). AGORA-1180: or a share of
+    a frame binding (`arc_new`, `Entry.arcTo`): what lands through it is in
+    a block the binding's own tree holds a count of, which no argument's
+    change reaches. -/
 def FreshE (Γ : Ctx) (E : Entry) : Prop :=
   E.live = true → E.ty ≠ .int → E.mode = .bor → E.fresh = true →
-    E.path ≠ [] ∧ ∀ d ∈ E.path, (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view) ∧
+    E.path ≠ [] ∧ ∀ d ∈ E.path, (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view ∨ d.kind = .share) ∧
       ∃ Er, Γ d.root = some Er ∧ Er.mode.frame
 
 def FreshOK (Γ : Ctx) : Prop := ∀ v E, Γ v = some E → FreshE Γ E
@@ -2299,8 +2302,7 @@ def Entry.hitsMem (y : Var) (E : Entry) : Bool :=
     bit: what its tree views it still records, re-rooted.) -/
 def Entry.arcTo (y x : Var) (E : Entry) : Entry :=
   if E.hitsMem y then
-    { E with path := E.path.map (Dep.arcTo y x), held := E.held.map (Dep.arcTo y x),
-             fresh := false, heldFresh := E.heldFresh && E.mode.ownSlot }
+    { E with path := E.path.map (Dep.arcTo y x), held := E.held.map (Dep.arcTo y x) }
   else E
 
 /-- The owned share `arc_new` makes (`RhsT.arcNew`). -/
@@ -2416,18 +2418,12 @@ theorem Entry.arcTo_vdeps (y x : Var) (E : Entry) : (E.arcTo y x).vdeps = E.vdep
   simp only [Entry.vdeps, Entry.arcTo_mode, Entry.arcTo_path, Entry.arcTo_held, List.map_append]
   by_cases h : E.mode.ownSlot = true <;> simp [h]
 
-/-- A re-rooted entry is fresh only where it was and nothing was re-rooted. -/
-theorem Entry.arcTo_fresh {y x : Var} {E : Entry} (h : (E.arcTo y x).fresh = true) :
-    E.fresh = true ∧ E.hitsMem y = false := by
-  unfold Entry.arcTo at h; split at h
-  · cases h
-  · rename_i hn; exact ⟨h, by simpa using hn⟩
-
-theorem Entry.arcTo_heldFresh {y x : Var} {E : Entry} (h : (E.arcTo y x).heldFresh = true) :
-    E.heldFresh = true ∧ (E.hitsMem y = false ∨ E.mode.ownSlot = true) := by
-  unfold Entry.arcTo at h; split at h
-  · simp only [Bool.and_eq_true] at h; exact ⟨h.1, Or.inr h.2⟩
-  · rename_i hn; exact ⟨h, Or.inl (by simpa using hn)⟩
+/-- AGORA-1180: a re-rooted entry keeps its freshness bits: what it was
+    re-rooted to is a share of the frame's new binding (`FreshE`). -/
+@[simp] theorem Entry.arcTo_fresh (y x : Var) (E : Entry) : (E.arcTo y x).fresh = E.fresh := by
+  unfold Entry.arcTo; split <;> rfl
+@[simp] theorem Entry.arcTo_heldFresh (y x : Var) (E : Entry) : (E.arcTo y x).heldFresh = E.heldFresh := by
+  unfold Entry.arcTo; split <;> rfl
 
 /-- AGORA-1174: the literal's second field `z`, beside the moved owner `y`:
     an integer, copied, or a view (a slice, borrowed or a borrowed
@@ -2452,14 +2448,17 @@ theorem SwapOK.false (zs : List Var) (Ey : Entry) : SwapOK false zs Ey := fun h 
 
 /-- AGORA-1179: what `letks` asks of its second field `z`: a live view of
     element type `u` into the tree of the owner `y` the literal moves, and
-    nothing else: each memory dependency of its path is rooted at `y`, by
-    no share, and it holds nothing, a fresh view of a frame's own buffer
-    (`RhsT.view`), so it is that wherever a call places it. Moved into the
-    literal beside `y`'s tree, the view is of the literal's own tree
-    (`Kind.own`). -/
+    nothing else: each memory dependency of its path is rooted at `y`, and
+    it holds nothing, a fresh view of a frame's own buffer (`RhsT.view`), so
+    it is that wherever a call places it. Moved into the literal beside
+    `y`'s tree, the view is of the literal's own tree (`Kind.own`).
+    AGORA-1180: or, by shares of `y` only, of a payload `y`'s tree reaches
+    through its shares (a view of a buffer moved into an `Arc` the owner
+    holds), which the literal's tree then reaches. -/
 def SelfView (y : Var) (Ez : Entry) (u : Ty) : Prop :=
   Ez.ty = .slice u ∧ Ez.mode = .bor ∧ Ez.held = [] ∧ Ez.fresh = true ∧ Ez.heldFresh = true ∧
-    u.holdsView = false ∧ ∀ d ∈ Ez.path, d.root = y ∧ d.kind.isName = false ∧ d.kind.viaPay ≠ true
+    u.holdsView = false ∧ (∀ d ∈ Ez.path, d.root = y ∧ d.kind.isName = false) ∧
+    ((∀ d ∈ Ez.path, d.kind ≠ .share) ∨ ∀ d ∈ Ez.path, d.kind = .share)
 
 /-- AGORA-1174: what the literal holds, `D`: dependencies named as a
     closure's capture may be named (`DepsNamed`), each rooted at a root of

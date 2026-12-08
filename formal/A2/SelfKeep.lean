@@ -276,7 +276,9 @@ theorem MInv.wrapSelf {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {T : Val} {u : 
     (hi : MInv m Γ) (hx : Γ x = some E) (hm : E.mode = .own) (hl : E.live = true) (hdb : E.dbind = false)
     (hT : m.st x = some ⟨true, some T⟩) (hu : (Ty.slice u).ok = true)
     (hv : (∃ c es, Sub (.node u c d es) T ∧ o + l ≤ es.length ∧ WFv (.vec u) (.node u c d es)) ∨
-      SViewAt m d o l u)
+      SViewAt m d o l u ∨
+      -- AGORA-1180: or of memory in a payload `T` reaches through its shares
+      (∃ c es, InPayOf m x (.node u c d es) ∧ o + l ≤ es.length ∧ WFv (.vec u) (.node u c d es)))
     (hpf : PkgFreeId m d)
     (hnx : ∀ v E', Γ v = some E' → E'.live = true → (E'.ty ≠ .int ∨ E'.mode = .rootb) →
       ∀ dp ∈ E'.vdeps, dp.kind.isName = true → dp.root ≠ x) :
@@ -353,11 +355,14 @@ theorem MInv.wrapSelf {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {T : Val} {u : 
             (List.subset_append_left _ _)) s w hin
           exact ⟨d', o', l', rfl, hok'⟩
         · refine ⟨d, o, l, rfl, ?_⟩
-          rcases hv with ⟨c, es, hsn, hle, hw⟩ | hsv
+          rcases hv with ⟨c, es, hsn, hle, hw⟩ | hsv | ⟨c, es, hin, hle, hw⟩
           · refine .inl ⟨⟨x, .own⟩, by simp, c, es, by simp, ?_, hle, hw⟩
             refine .inl ⟨(Val.kpair sw T (.view d o l)), .inl ⟨(Val.kpair sw T (.view d o l)), by simp , .refl _⟩, ?_⟩
             exact Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, T, Child.kpair, hsn⟩)))
           · exact .inr (hsv.of_blk rfl)
+          · -- AGORA-1180: in a payload `x`'s tree still reaches through its shares
+            refine .inl ⟨⟨x, .own⟩, by simp, c, es, by simp, .inr ⟨rfl, RootMem.own (o := some (Val.kpair sw T (.view d o l))) (by simp), ?_⟩, hle, hw⟩
+            exact hin.mono (fun _ => ShReach.keep (hrk x) hbl) hbl
     · rw [hΓ'v v hvx] at hv
       obtain ⟨sl, hsl, hok', hso'⟩ := hi.slot v E' hv
       refine ⟨sl, by rw [hst v hvx]; exact hsl, hok', hso'.1, fun ho => ?_, fun ho hl' => ?_⟩
@@ -560,7 +565,7 @@ theorem MInv.keepStepSelf {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {
       MInv (m1.set x ⟨o, some v⟩) (selfCtx y x Γ Ey (Ty.kprod sw Ey.ty (.slice u))) := by
   obtain ⟨Ey', hy', hyl, hym, hyo, hyd, _⟩ := hys y (by simp)
   rw [hy] at hy'; cases hy'
-  obtain ⟨hzt, hzm, _, _, _, _, hzp⟩ := hzv
+  obtain ⟨hzt, hzm, _, _, _, _, hzp, hzk⟩ := hzv
   have hyt : Ey.ty ≠ .int := fun h => by rw [h] at hyo; simp [Ty.owning] at hyo
   have hzy : z ≠ y := fun h => by rw [h, hy] at hz; cases hz; rw [hym] at hzm; cases hzm
   obtain ⟨sly, hsly, _, hsoy⟩ := hi.slot y Ey hy
@@ -621,24 +626,45 @@ theorem MInv.keepStepSelf {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {
     have := hi.dom x; rw [hx] at this; cases h : m.st x <;> simp_all
   -- ... wrapped into the pair beside the view
   have hu : (Ty.slice u).ok = true := hzt ▸ hzok
+  have hm1b : ((m.set y ⟨true, none⟩).set x ⟨true, some T⟩).blk = m.blk := by simp
+  -- AGORA-1180: what `y`'s tree reaches through shares, `x`'s does
+  have hpay : ∀ n, InPayOf m y n → InPayOf ((m.set y ⟨true, none⟩).set x ⟨true, some T⟩) x n := by
+    intro n ⟨k, bl, hkb, hs, hsr⟩
+    refine ⟨k, bl, by rw [hm1b]; exact hkb, hs, ShReach.moveTo (fun n0 hn0 => ?_) (by rw [hm1b]; exact BlkLe.refl _) hsr⟩
+    rcases hn0 with ⟨T0, hT0, htop⟩ | ⟨_, _, h, _⟩ | ⟨_, _, _, _, h, _⟩ | ⟨_, _, _, h, _⟩ | ⟨_, _, h, _⟩
+    · rw [hT] at hT0; cases hT0; exact .inl ⟨T, by simp, htop⟩
+    all_goals (rw [hT] at h; cases h)
   have hv' : (∃ c es, Sub (.node u c d es) T ∧ vo + vl ≤ es.length ∧ WFv (.vec u) (.node u c d es)) ∨
-      SViewAt ((m.set y ⟨true, none⟩).set x ⟨true, some T⟩) d vo vl u := by
+      SViewAt ((m.set y ⟨true, none⟩).set x ⟨true, some T⟩) d vo vl u ∨
+      (∃ c es, InPayOf ((m.set y ⟨true, none⟩).set x ⟨true, some T⟩) x (.node u c d es) ∧
+        vo + vl ≤ es.length ∧ WFv (.vec u) (.node u c d es)) := by
     rcases hvd with ⟨dep, hdep, c, es, _, hl, hlen, hwf⟩ | hs
-    · left
-      obtain ⟨hr, _, hns⟩ := hzp dep hdep
-      rcases hl with ⟨n0, hrn, hlands⟩ | ⟨hks, _⟩
-      · rw [hr] at hrn
+    · obtain ⟨hr, _⟩ := hzp dep hdep
+      rcases hl with ⟨n0, hrn, hlands⟩ | ⟨_, _, hin⟩
+      · left
+        rw [hr] at hrn
         rcases hrn with ⟨T0, hT0, htop⟩ | ⟨_, _, h, _⟩ | ⟨_, _, _, _, h, _⟩ | ⟨_, _, _, h, _⟩ | ⟨_, _, h, _⟩
         · rw [hT] at hT0; cases hT0
           exact ⟨c, es, hlands.sub.trans htop.sub, hlen, hwf⟩
         all_goals (rw [hT] at h; cases h)
-      · exact absurd hks hns
-    · exact .inr (hs.of_blk (by simp))
+      · rw [hr] at hin
+        exact .inr (.inr ⟨c, es, hpay _ hin, hlen, hwf⟩)
+    · exact .inr (.inl (hs.of_blk (by simp)))
+  -- no package of an owned tree holds the view's memory: as `z`'s entry says
+  -- (AGORA-901), or (AGORA-1180) it lies in a payload, which no owned tree holds
   have hpf0 : PkgFreeId m d := by
-    have hcd : CleanDeps Γ Ez.path := fun dp hdp => by
-      obtain ⟨hr, _, hns⟩ := hzp dp (List.mem_filter.mp hdp).1
-      exact ⟨ShareOK.of_kind (fun h => hns (by rw [h]; rfl)), by rw [hr]; exact .own hy (by rw [hym]; rfl)⟩
-    exact hi.pkgFree z Ez false _ hz (Or.inl hzl) hslz d (PkgNames.view (Or.inl hzm) hcd d vo vl)
+    rcases hzk with hns | hsh
+    · have hcd : CleanDeps Γ Ez.path := fun dp hdp => by
+        obtain ⟨hr, _⟩ := hzp dp (List.mem_filter.mp hdp).1
+        exact ⟨ShareOK.of_kind (hns dp (List.mem_filter.mp hdp).1), by rw [hr]; exact .own hy (by rw [hym]; rfl)⟩
+      exact hi.pkgFree z Ez false _ hz (Or.inl hzl) hslz d (PkgNames.view (Or.inl hzm) hcd d vo vl)
+    · rcases hvd with ⟨dep, hdep, c, es, _, hl, _, _⟩ | ⟨_, k, bl, c, es, hk, _, hs, _, _⟩
+      · rcases hl with ⟨n0, _, hlands⟩ | ⟨_, _, ⟨k, bl, hk, hs, _⟩⟩
+        · exfalso
+          rw [hsh dep hdep] at hlands
+          rcases hlands with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨h, _⟩ <;> cases h
+        · exact PkgFreeId.of_pay hi.heap hk hs
+      · exact PkgFreeId.of_pay hi.heap hk hs
   have hpf : PkgFreeId ((m.set y ⟨true, none⟩).set x ⟨true, some T⟩) d := by
     intro r T0 hr
     by_cases hrx : r = x

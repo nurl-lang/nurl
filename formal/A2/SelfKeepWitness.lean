@@ -65,9 +65,10 @@ theorem Es_path : Es.path = [⟨0, .view⟩] := derive_own_vec (E := Ea) (t := .
 
 /-- **`s` views `a`'s own buffer**, as `letks` asks (`SelfView`). -/
 theorem s_selfView : SelfView 0 Es .int := by
-  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun d hd => ?_⟩
-  rw [Es_path, List.mem_singleton] at hd; subst hd
-  exact ⟨rfl, rfl, by decide⟩
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun d hd => ?_, Or.inl fun d hd => ?_⟩
+  all_goals rw [Es_path, List.mem_singleton] at hd; subst hd
+  · exact ⟨rfl, rfl⟩
+  · decide
 
 /-- **The literal views itself**: `t`'s entry records a view of its own
     tree. -/

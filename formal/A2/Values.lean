@@ -460,6 +460,18 @@ theorem PkgFreeAt.toId {m : Mem} (hh : HeapOK m) {n : Val}
     · exact hh.notPay hT (hsT.ids i (Val.head_ids _ i hi')) (hp.payAddr hh i (Val.head_ids _ i hi))
   exact ⟨fun h1 => key (by simp [Val.head, h1]), fun h2 => key (by simp [Val.head, h2])⟩
 
+/-- AGORA-1180: a node in a block's payload, as its holders read it, has an
+    address no package of an owned tree holds: no owned tree holds a
+    payload's address (`HeapOK.notPay`). -/
+theorem PkgFreeId.of_pay {m : Mem} (hh : HeapOK m) {k : Nat} {bl : Blk} (hk : m.blk k = some bl)
+    {t : Ty} {c d : Nat} {es : List Val} (hs : Sub (.node t c d es) bl.rd) : PkgFreeId m d := by
+  have hpay : PayAddr m d := hh.rd_ids hk (hs.ids d (by simp [Val.ids]))
+  intro r T hT fs te ms ev cs hP t' c' d' es' hN
+  have hsT : Sub (.node t' c' d' es') T := hN.trans ((Sub.pkg (Sub.refl _)).trans hP)
+  constructor
+  · rintro rfl; exact hh.notPay hT (hsT.ids _ (by simp [Val.ids])) hpay
+  · rintro rfl; exact hh.notPay hT (hsT.ids _ (by simp [Val.ids])) hpay
+
 /-- A node of an address no package holds no package holds. -/
 theorem PkgFreeId.at {m : Mem} {i : Nat} (h : PkgFreeId m i) {n : Val} (hn : i ∈ n.head) :
     PkgFreeAt m n := by

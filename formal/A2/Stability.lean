@@ -60,6 +60,17 @@ theorem ShReach.mono {m m' : Mem} {r : Var}
     obtain ⟨bl', hk', hrd⟩ := hb.rd hk
     exact .pay ih hk' (hrd ▸ hs)
 
+/-- AGORA-1180: what `y` reaches through shares, `x` reaches, where every
+    node `y`'s root reaches `x`'s does (a tree moved from `y` to `x`). -/
+theorem ShReach.moveTo {m m' : Mem} {y x : Var}
+    (hn : ∀ n0, RootNode m y n0 → RootNode m' x n0) (hb : BlkLe m.blk m'.blk) {k : Nat}
+    (h : ShReach m y k) : ShReach m' x k := by
+  induction h with
+  | node h0 hs => exact .node (hn _ h0) hs
+  | pay _ hk hs ih =>
+    obtain ⟨bl', hk', hrd⟩ := hb.rd hk
+    exact .pay ih hk' (hrd ▸ hs)
+
 /-- AGORA-1158: where a reach through shares starts: a share in a node the
     root reaches, from whose block every root that reaches it reaches the
     rest of the way. -/

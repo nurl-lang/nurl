@@ -9561,7 +9561,7 @@ theorem KeepZ.ren (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {y z : Var} {Ey Ez 
 theorem SelfView.ren (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {y z : Var} {Ey Ez : Entry} {u : Ty}
     (hy : Γa y = some Ey) (hym : Ey.mode = .own) (hzv : SelfView y Ez u) :
     SelfView (S.ρ y) (S.subE (S.liftE z Ez)) u := by
-  obtain ⟨ht, hm, hh, hf, hhf, hu, hp⟩ := hzv
+  obtain ⟨ht, hm, hh, hf, hhf, hu, hp, hks⟩ := hzv
   have hrb : Ez.mode ≠ .rootb := by rw [hm]; simp
   have hnf : u.hasFn = false := by
     cases h' : u.hasFn
@@ -9571,18 +9571,25 @@ theorem SelfView.ren (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {y z : Var} {Ey 
   have hsub : ∀ d0 ∈ Ez.path, S.subD (Dep.ren S.ρ d0) = [Dep.ren S.ρ d0] := fun d0 hd0 =>
     S.subD_of_not fun v hv => by
       simp only [Dep.ren, (hp d0 hd0).1, S.inv_ρ h] at hv; cases hv; exact hpy
-  refine ⟨by rw [subE_ty, liftE_ty _ hrb, ht], by rw [subE_mode, liftE_mode _ hrb, hm]; rfl, ?_,
-    by simp [liftE, hrb, hf], by rw [subE_heldFresh, liftE_heldFresh, ite_eq_right hrb]; exact hhf, hu, ?_⟩
-  · simp [subE, liftE, hrb, hh, heldA, hf, hhf, hm, ht, Ty.hasFn, hnf, ownHeld, Mode.ownSlot, rds]
-  · intro d hd
+  -- what the lifted path holds: the path renamed, each dependency kept
+  have hpth : ∀ d ∈ (S.subE (S.liftE z Ez)).path, ∃ d0 ∈ Ez.path, d = Dep.ren S.ρ d0 := by
+    intro d hd
     simp only [subE, liftE, hrb, ↓reduceIte, hm, hf, ht, Mode.ownSlot] at hd
     simp only [Bool.false_or, Bool.true_and, ne_eq, reduceCtorEq, not_false_eq_true, bne_iff_ne,
       ↓reduceIte, List.append_nil, rds, List.flatMap_map] at hd
     obtain ⟨d0, hd0, he⟩ := List.mem_flatMap.mp hd
     rw [hsub d0 hd0, List.mem_singleton] at he
-    subst he
-    obtain ⟨h1, h2, h3⟩ := hp d0 hd0
-    exact ⟨by simp [Dep.ren, h1], h2, h3⟩
+    exact ⟨d0, hd0, he⟩
+  refine ⟨by rw [subE_ty, liftE_ty _ hrb, ht], by rw [subE_mode, liftE_mode _ hrb, hm]; rfl, ?_,
+    by simp [liftE, hrb, hf], by rw [subE_heldFresh, liftE_heldFresh, ite_eq_right hrb]; exact hhf, hu, ?_, ?_⟩
+  · simp [subE, liftE, hrb, hh, heldA, hf, hhf, hm, ht, Ty.hasFn, hnf, ownHeld, Mode.ownSlot, rds]
+  · intro d hd
+    obtain ⟨d0, hd0, rfl⟩ := hpth d hd
+    obtain ⟨h1, h2⟩ := hp d0 hd0
+    exact ⟨by simp [Dep.ren, h1], h2⟩
+  · rcases hks with hks | hks
+    · exact Or.inl fun d hd => by obtain ⟨d0, hd0, rfl⟩ := hpth d hd; exact hks d0 hd0
+    · exact Or.inr fun d hd => by obtain ⟨d0, hd0, rfl⟩ := hpth d hd; exact hks d0 hd0
 
 /-- AGORA-1174: what the literal holds, where the call places it, is rooted
     at no moved owner it was not rooted at: renamed, or the frame's. -/
@@ -9911,17 +9918,15 @@ theorem canon_arcTo_weaker (h : S.OK) {v y x : Var} (hpy : S.isPi y = false) (hp
   · rw [Entry.arcTo_of_not hh, Entry.arcTo_of_not (canon_hitsMem h hh)]; exact EntryWeaker.refl _
   have hrb : E.mode ≠ .rootb := fun hm => by rw [hnh hm] at hh; cases hh
   have e1 : E.arcTo y x = ⟨E.ty, E.mode, E.live, E.path.map (Dep.arcTo y x), E.held.map (Dep.arcTo y x),
-      E.dtor, E.dbind, false, E.heldFresh && E.mode.ownSlot⟩ := by unfold Entry.arcTo; rw [if_pos hh]
+      E.dtor, E.dbind, E.fresh, E.heldFresh⟩ := by unfold Entry.arcTo; rw [if_pos hh]
   have hrb1 : (E.arcTo y x).mode ≠ .rootb := by simpa using hrb
-  -- (AGORA-1179: an owner keeps its bit, so is lifted as it was)
+  -- (AGORA-1180: the re-rooted entry keeps both bits, so is lifted as it was)
   have hA : S.heldA E ⊆ S.heldA (E.arcTo y x) := by
-    cases ho : E.mode.ownSlot
-    · rw [S.heldA_of (E := E.arcTo y x) (by rw [e1, ho]; simp)]; exact S.heldA_sub _
-    · have : S.heldA (E.arcTo y x) = S.heldA E := by rw [e1, ho]; unfold heldA; simp
-      rw [this]; exact List.Subset.refl _
+    have : S.heldA (E.arcTo y x) = S.heldA E := by rw [e1]; unfold heldA; simp
+    rw [this]; exact List.Subset.refl _
   have hp1 : (S.subE (S.liftE v (E.arcTo y x))).path = (rds S.ρ (E.path.map (Dep.arcTo y x)) ++
-      (if E.mode.ownSlot then [] else S.A)).flatMap S.subD := by
-    rw [subE_path, liftE_of_ne v hrb1, e1]; simp
+      (if E.mode.ownSlot || (E.fresh && E.ty != .int) then [] else S.A)).flatMap S.subD := by
+    rw [subE_path, liftE_of_ne v hrb1, e1]
   have hh1 : (S.subE (S.liftE v (E.arcTo y x))).held = (rds S.ρ (E.held.map (Dep.arcTo y x)) ++
       ownHeld E.mode.ownSlot E.ty (S.heldA (E.arcTo y x))).flatMap S.subD := by
     rw [subE_held, liftE_of_ne v hrb1]; simp [e1]
@@ -9941,22 +9946,15 @@ theorem canon_arcTo_weaker (h : S.OK) {v y x : Var} (hpy : S.isPi y = false) (hp
     · exact List.mem_append_left _ h1
     · exact List.mem_append_right _ (hBC h1)
   have hpsub : ((S.subE (S.liftE v E)).arcTo (S.ρ y) (S.ρ x)).path ⊆ (S.subE (S.liftE v (E.arcTo y x))).path := by
-    rw [hp0, hp1]
-    refine S.flatMap_subD_mono (happ ?_)
-    cases ho : E.mode.ownSlot
-    · simp only [Bool.false_or, Bool.false_eq_true, ↓reduceIte]
-      split
-      · exact List.nil_subset _
-      · exact List.Subset.refl _
-    · simp
+    rw [hp0, hp1]; exact List.Subset.refl _
   have hhsub : ((S.subE (S.liftE v E)).arcTo (S.ρ y) (S.ρ x)).held ⊆ (S.subE (S.liftE v (E.arcTo y x))).held := by
     rw [hh0, hh1]
     exact S.flatMap_subD_mono (happ (ownHeld_sub_mono hA))
   have hm1 : ((S.subE (S.liftE v E)).arcTo (S.ρ y) (S.ρ x)).mode = liftMode E.mode := by
     simp [liftE_mode v hrb]
-  have hfr : (S.subE (S.liftE v (E.arcTo y x))).fresh = false := by
+  have hfr : (S.subE (S.liftE v (E.arcTo y x))).fresh = E.fresh := by
     rw [subE_fresh, S.liftE_fresh_of hrb1, e1]
-  have hhf : (S.subE (S.liftE v (E.arcTo y x))).heldFresh = (E.heldFresh && E.mode.ownSlot) := by
+  have hhf : (S.subE (S.liftE v (E.arcTo y x))).heldFresh = E.heldFresh := by
     rw [subE_heldFresh, liftE_heldFresh, if_neg hrb1, e1]
   refine
     { ty := by simp [liftE_ty v hrb1, liftE_ty v hrb]
@@ -9967,12 +9965,12 @@ theorem canon_arcTo_weaker (h : S.OK) {v y x : Var} (hpy : S.isPi y = false) (hp
       dbind := by simp [liftE_of_ne v hrb1, liftE_of_ne v hrb]
       raise := fun hd => Or.inl (by simpa [liftE_of_ne v hrb1, liftE_of_ne v hrb] using hd)
       dheld := fun hdb hos _ d _ => ?_
-      fresh := fun _ _ _ hf => by rw [hfr] at hf; cases hf
+      fresh := fun _ _ _ hf => by
+        rw [hfr] at hf
+        refine ⟨by simp [subE_fresh, S.liftE_fresh_of hrb, hf], by rw [hp0, hp1]; exact List.Subset.refl _⟩
       heldFresh := fun _ _ hf => by
-        rw [hhf, Bool.and_eq_true] at hf
-        unfold Entry.arcTo; split
-        · cases hm : E.mode <;> simp_all [liftE_heldFresh, liftE_mode v hrb, liftMode, Mode.ownSlot]
-        · simp [liftE_heldFresh, hrb, hf.1] }
+        rw [hhf] at hf
+        simp [subE_heldFresh, liftE_heldFresh, hrb, hf] }
   · exfalso
     rcases hf with hm | ⟨b, hm, _⟩ <;> rw [hm1] at hm <;> cases hE : E.mode <;> simp_all [liftMode]
   · have hos' : E.mode.ownSlot = true := by
