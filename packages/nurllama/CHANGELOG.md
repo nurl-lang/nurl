@@ -29,6 +29,15 @@ All notable changes to the `nurllama` package.
 
 - The mmproj and MTP sidecar search is one function (`src/sidecar.nu`).
 
+### Fixed
+
+- The web chat page ran none of its script (0.35.0): the composer's
+  draft merge spelled a line break `\n` inside the page's NURL string,
+  which put a raw line break in a JavaScript string literal — a syntax
+  error, so the page stood at "connecting…" with no model menu. It is
+  `NL + NL` now, and `tests/webui_test.sh` runs `node --check` on the
+  script as the server sends it.
+
 ### Performance
 
 - Tensor records are read one at a time (gguf 0.6.5's `gguf_tensor_at`)

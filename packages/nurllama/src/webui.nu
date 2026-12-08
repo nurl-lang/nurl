@@ -365,7 +365,7 @@
   function mergeDraft(refused, typed) {
     if (!String(typed).trim()) return refused;
     if (!String(refused).trim() || typed.indexOf(refused) === 0) return typed;
-    return refused + "\n\n" + typed;
+    return refused + NL + NL + typed;
   }
   function human(n) { if (!n) return ""; var u = ["B","KB","MB","GB","TB"], i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + " " + u[i]; }
   function fmt(n) { return Number(n).toLocaleString("en-US"); }

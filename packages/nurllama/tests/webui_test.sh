@@ -107,6 +107,22 @@ SRVPID=$!
 base="http://127.0.0.1:$PORT"
 for _ in $(seq 1 100); do curl -s -m 1 -o /dev/null "$base/api/tags" && break; sleep 0.2; done
 
+# (the page's script as it is served: the NURL string the page is holds
+# it with its escapes applied — a `\n` there is a line break inside a JS
+# string, and the browser runs none of the script)
+if command -v node >/dev/null 2>&1; then
+    curl -s -H "Accept: text/html" "$base/" > "$WORK/page.html"
+    python3 - "$WORK/page.html" "$WORK/page.js" <<'PY'
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+a = s.index("<script>")  # the page's own script (not the theme boot one)
+open(sys.argv[2], "w", encoding="utf-8").write(s[a + 8:s.index("</script>", a)])
+PY
+    if node --check "$WORK/page.js" 2>"$WORK/page.err"; then ok "the served page's script parses"; else bad "the served page's script does not parse: $(head -c 300 "$WORK/page.err")"; fi
+else
+    echo "  SKIP the served script's syntax (needs node)"
+fi
+
 echo "[2/5] uploads (no model needed)"
 curl -s -c "$WORK/j1" "$base/web/session" >/dev/null
 curl -s -c "$WORK/j2" "$base/web/session" >/dev/null

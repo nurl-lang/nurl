@@ -25,6 +25,14 @@
   from llama.cpp's converter, every draft rolled back);
   `QWEN4_MTP_MODEL=…` adds the real model's accepting side.
 
+### Fixed
+
+- **nurllama: the web chat page runs its script again** (0.35.0 broke
+  it). A `\n` inside the page's NURL string became a raw line break in a
+  JavaScript string literal, so the page stopped at "connecting…" with
+  no model menu. `tests/webui_test.sh` now runs `node --check` on the
+  script the server sends.
+
 ### Performance
 
 - **gguf 0.6.5: `gguf_tensor_at g idx`, one tensor's record.**
