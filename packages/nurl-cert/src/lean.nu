@@ -5,6 +5,8 @@
 $ `util.nu`
 $ `claims.nu`
 $ `stdlib/ext/json.nu`
+$ `stdlib/std/pfile.nu`
+$ `stdlib/std/time.nu`
 
 // ── formal/'s tree ───────────────────────────────────────────────────
 //
@@ -507,6 +509,42 @@ $ `stdlib/ext/json.nu`
     ^ out
 }
 
+// `lake` with `a`, one build of formal/ at a time (AGORA-1127). Lake does
+// not build one workspace from two processes at once: two certify runs that
+// found the same module stale (one no earlier build had made, as a CI cache
+// that predates the module) both made it, and one's build failed on the
+// other's files half-written, so that run checked its Drops.lean's imports
+// as not its sources' and dropped Drops.lean. A run now waits for an
+// exclusive lock on `formal/.lake/nurl-cert-build.lock` (pfile_try_lock,
+// asked every 20 ms) and holds it through its `lake build`, so the later
+// one finds the module made and its build does nothing. The kernel lets go
+// of the lock when the process ends, killed or not, and the file stays.
+// Where the lock cannot be opened or taken (a formal/ that cannot be
+// written) lake runs as before.
+@ __lt_lake_locked s lake ( Vec String ) a s formal → Run {
+    : String dir ( nc_join formal `.lake` )
+    : b _made ( nc_mkdirs ( string_data dir ) )
+    : String lp ( nc_join ( string_data dir ) `nurl-cert-build.lock` )
+    ?? ( pfile_open ( string_data lp ) PFILE_CREATE ) {
+        F _ → { ^ ( nc_run lake a ) }
+        T lk → {
+            : ~ b held F
+            : ~ b err F
+            ~ & ! held ! err {
+                ?? ( pfile_try_lock lk ) {
+                    T h → {
+                        = held h
+                        ? ! h { ( sleep_ms 20 ) } {}
+                    }
+                    F _ → { = err T }
+                }
+            }
+            // (lk, and with it the lock, lives to the end of this arm)
+            ^ ( nc_run lake a )
+        }
+    }
+}
+
 // formal/'s build of the modules `text` imports, made from the tree that
 // was hashed, before Lean reads them from `LEAN_PATH` (AGORA-1069): `lake
 // build` of exactly those modules in formal/ (`-d`, no change of working
@@ -529,7 +567,7 @@ $ `stdlib/ext/json.nu`
     : i n ( vec_len [String] mods )
     : ~ i k 0
     ~ < k n { ( vec_push [String] a ( string_clone ( vec_at [String] mods k ) ) ) = k + k 1 }
-    : Run r ( nc_run ( string_data lake ) a )
+    : Run r ( __lt_lake_locked ( string_data lake ) a formal )
     ? & . r started == . r code 0 { ^ @ ?String { F } } {}
     : String why ( string_from `formal/'s build of ` )
     = k 0

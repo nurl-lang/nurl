@@ -2243,9 +2243,26 @@ else bad "Phase D: an assumed function's slot map (certify rc $rc, verify rc $vr
 "$C" verify "$SM/slot_map_none_for_a_split_cursor.cert" --formal "$ROOT/formal" > "$SM/split_verify.out" 2>&1; vrc=$?
 if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (2/3" "$SM/split.out" \
     && grep -q "^theorem drops_safe" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean" \
+    && grep -q "^-- not embedded: __nurl_fn.f: its graph has no slot map$" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean" \
     && ! grep -q "dropMaps\|drops_lowered" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean"; then
     ok "Phase D: a cursor split at its assign: no slot map, drops_safe alone (AGORA-1127)"
 else bad "Phase D: a split cursor's function has no slot map (certify rc $rc, verify rc $vrc)"; fi
+# A graph with no map does not keep the others from embedding: `sum` beside
+# the split cursor's `f` gets its record, `f`'s graph a map with no slot that
+# no record reads, and still no `drops_lowered`.
+cp packages/nurl-cert/tests/slot_map_none_the_rest_embedded.nu "$SM/"
+"$C" certify "$SM/slot_map_none_the_rest_embedded.nu" "${CA[@]}" > "$SM/rest.out" 2>&1; rc=$?
+"$C" verify "$SM/slot_map_none_the_rest_embedded.cert" --formal "$ROOT/formal" > "$SM/rest_verify.out" 2>&1; vrc=$?
+RD="$SM/slot_map_none_the_rest_embedded.cert/Drops.lean"
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (3/4" "$SM/rest.out" \
+    && grep -q "embedded: 1/3 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$SM/rest.out" \
+    && grep -q "^-- not embedded: __nurl_fn.f: its graph has no slot map$" "$RD" \
+    && grep -q "^-- embedded: __nurl_fn.sum (fn2, graph 1)$" "$RD" \
+    && grep -q "^  ⟨0, \[\]⟩,$" "$RD" \
+    && grep -q "^theorem drops_embedded :$" "$RD" \
+    && ! grep -q "drops_lowered" "$RD"; then
+    ok "Phase D: a graph with no slot map is listed with its reason, the others still embed (AGORA-1127)"
+else bad "Phase D: a graph with no slot map beside one that embeds (certify rc $rc, verify rc $vrc)"; fi
 
 # (b3) AGORA-1127: each validated function's body placed in its graph.
 # while_loop_summing's main (a loop, a branch and an exit) embeds: Drops.lean
@@ -2256,7 +2273,7 @@ else bad "Phase D: a split cursor's function has no slot map (certify rc $rc, ve
 # of the graph is tied to, so no emitted `new` can shadow it: it gets no
 # claim, and Drops.lean says why.
 EB="$TMP/progs/while_loop_summing/while_loop_summing.cert"; EW="$TMP/embed"; rm -rf "$EW"; mkdir -p "$EW"
-if grep -q "embedded: 1/1 validated functions' bodies placed in their graphs" "$TMP/progs/while_loop_summing/certify.out" \
+if grep -q "embedded: 1/1 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/while_loop_summing/certify.out" \
     && grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$EB/Drops.lean" \
     && grep -q "^import Program$" "$EB/Drops.lean" && grep -q "^import D.EmbCert$" "$EB/Drops.lean" \
     && grep -q "^private theorem emb0_ok : emb0.ok P dropCFGs dropMaps 0 fn0.body = true := by$" "$EB/Drops.lean" \
@@ -2282,7 +2299,7 @@ emb_tamper loop_head ".while (1, 0)" ".while (3, 0)"
 if grep -q "^-- not embedded: _nurl_main: variable 1 is bound to a new value no slot of the graph makes$" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
     && ! grep -q "drops_embedded :" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
     && grep -q "^import D.Rename$" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
-    && grep -q "embedded: 0/1 validated functions' bodies" "$TMP/progs/vec_push_len/certify.out"; then
+    && grep -q "embedded: 0/1 validated LLVM graphs have their function's body placed in them$" "$TMP/progs/vec_push_len/certify.out"; then
     ok "Phase D: a function that cannot embed gets no embedding claim, and Drops.lean says why (AGORA-1127)"
 else bad "Phase D: vec_push_len's main has no embedding claim"; fi
 # A binding to a view (`slice_from_vec`) is read like an expression's
@@ -2317,7 +2334,7 @@ EOF
 "$C" certify "$EV/view_len.nu" "${CA[@]}" > "$EV/certify.out" 2>&1; rc=$?
 "$C" verify "$EV/view_len.cert" --formal "$ROOT/formal" > "$EV/verify.out" 2>&1; vrc=$?
 ED="$EV/view_len.cert/Drops.lean"
-if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 0/3 validated functions' bodies" "$EV/certify.out" \
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 0/3 validated LLVM graphs have their function's body placed in them$" "$EV/certify.out" \
     && grep -q "(.letv 2 (.view 0) " "$EV/view_len.cert/Program.lean" \
     && grep -q "^-- not embedded: __nurl_fn.vlen: the body does not end where the function returns$" "$ED" \
     && grep -q "^-- not embedded: __nurl_fn.llen: its term is a stub (def assumed)$" "$ED" \
@@ -2341,7 +2358,7 @@ cat > "$EV/quot.nu" <<'EOF'
 EOF
 "$C" certify "$EV/quot.nu" "${CA[@]}" > "$EV/q_certify.out" 2>&1; rc=$?
 EQ="$EV/quot.cert"
-if [ "$rc" = 0 ] && grep -q "embedded: 2/2 validated functions' bodies" "$EV/q_certify.out" \
+if [ "$rc" = 0 ] && grep -q "embedded: 2/2 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$EV/q_certify.out" \
     && grep -q "^  ⟨0, \[⟨\[\], \[1, 2\], false⟩, ⟨\[\], \[\], false⟩, ⟨\[\], \[3, 4\], false⟩, ⟨\[\], \[\], false⟩, ⟨\[\], \[\], true⟩\]" "$EQ/Drops.lean" \
     && grep -q "^-- embedded: __nurl_fn.quot (fn0, graph 0)$" "$EQ/Drops.lean" \
     && grep -q "C := (4, 0)" "$EQ/Drops.lean" \

@@ -14,8 +14,9 @@ nurl-cert's `Drops.lean` states, for each validated function whose body
 read through its slot map (`EmbE`, decided by `embBE`), every slot that may
 differ at the end is a register or off on the ideal side (`endB`), and the
 journal is compared or no block registers anything (`J || noJpushB`). It also
-states that the body ends at the end of a returning block (`retAtB`), so the
-walk it embeds in is a whole run of the graph, not a prefix of one.
+states that the body ends at the end of a returning block (`retAtB`: one with
+no successor, as `D.PathIn.ret` ends a path), so the walk it embeds in is a
+whole run of the graph, not a prefix of one.
 
 A function's record (`FnEmb`) carries what the extractor decides and the term
 does not say: the drop flag per variable (`own`), the register an owned call
@@ -32,9 +33,12 @@ writes as `ofMask` of a mask. Either is one numeral for Lean to read, not a list
 of slots.
 
 The definitions `ok` and `Holds` reach are in `D.EmbDefs`, which this module
-exports; the theorems `ok_sound` rests on are in `D.EmbCheck`, which it imports
-privately. A certificate loads the definitions and not the theorems, and its
-check builds only the modules they rest on, none about whole runs.
+imports publicly; the theorems `ok_sound` rests on are in `D.EmbCheck`, which it
+imports privately. A certificate loads the definitions and not the theorems.
+Its check builds `D.EmbDefs`, `D.EmbCheck` and what they import (`A2.Syntax`,
+`D.Path`, `D.Drops`, `D.Rename`, `C.Dedup`), and none of the modules about A2's
+steps and their lowering (`D.ShadowEmb`, `D.Shadow`, `D.Embed`, `D.CallStep`,
+`D.HandOver`, `D.CallWhole`, `D.ForceFlag`, `D.TieReg`).
 -/
 
 namespace D.Tie
@@ -61,11 +65,26 @@ def embCfg (cfgs : List D.FnCFG) (maps : List D.SlotMap) (i : Nat) : D.CFG :=
   | some f, some m => f.cfg.ren m.φ
   | _, _ => []
 
-/-- `C` is the end of a returning block of `cfg`. -/
+/-- `C` is the end of a returning block of `cfg`: a block with no successor
+    that returns, as `D.PathIn.ret` ends a path (one with successors returns
+    nothing there, whatever its `isRet`). -/
 def retAtB (cfg : D.CFG) (C : Nat × Nat) : Bool :=
   match cfg[C.1]? with
-  | some b => b.isRet && C.2 == b.ops.length
+  | some b => b.succs.isEmpty && b.isRet && C.2 == b.ops.length
   | none => false
+
+/-- `C` is the end of a block `D.PathIn.ret` ends a path in. -/
+def RetAt (cfg : D.CFG) (C : Nat × Nat) : Prop :=
+  ∃ b, cfg[C.1]? = some b ∧ b.succs = [] ∧ b.isRet = true ∧ C.2 = b.ops.length
+
+theorem retAtB_sound {cfg : D.CFG} {C : Nat × Nat} (h : retAtB cfg C = true) :
+    RetAt cfg C := by
+  unfold retAtB at h
+  split at h
+  · rename_i b hb
+    simp only [Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at h
+    exact ⟨b, hb, h.1.1, h.1.2, h.2⟩
+  · cases h
 
 /-- What a certificate records of one function's embedding. -/
 structure FnEmb where
@@ -110,7 +129,7 @@ def FnEmb.Holds (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.Slot
     embBE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) E.n s E.e (0, 0) ([], E.z0)
       E.C E.KC = true ∧
     EmbE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) [] s (0, 0) ([], E.z0) E.C E.KC ∧
-    retAtB (embCfg cfgs maps ix) E.C = true ∧ endB E.R E.KC = true ∧
+    RetAt (embCfg cfgs maps ix) E.C ∧ endB E.R E.KC = true ∧
     (E.J || noJpushB (embCfg cfgs maps ix)) = true
 
 /-- **The record's check is sound.** -/
@@ -123,7 +142,7 @@ theorem FnEmb.ok_sound {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List
     simp only [Bool.and_eq_true] at h
     obtain ⟨⟨⟨he, hret⟩, hend⟩, hJ⟩ := h
     obtain ⟨hst, hmid⟩ := SK.ofStmt_sound hs
-    exact ⟨s, hs, hst, hmid, he, embBE_sound he, hret, hend, hJ⟩
+    exact ⟨s, hs, hst, hmid, he, embBE_sound he, retAtB_sound hret, hend, hJ⟩
   · cases h
 
 /-! ## Checks -/
@@ -141,6 +160,19 @@ example : FnEmb.ok
       z0 := [], C := (0, 0), KC := ([1], [1]), R := [] }
     [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
     (.block (.letv 1 (.expr (.lit 0)) (.seq (.assign 2 (.var 1)) (.exit 0)))) = true := by
+  decide
+
+/-- The same record on a block that loops back to itself is refused: its
+    `isRet` is set, but a block with a successor ends no returning path
+    (`D.PathIn.ret`). -/
+example : FnEmb.ok
+    { J := false, own := [], rv := [], regs := [], n := 4,
+      e := .block (.bind [] (0, 0) (2, 2)
+        (.scope (0, 0) (2, 2) []
+          (.seq (0, 0) (2, 2) (.assign []) (.exit [])))),
+      z0 := [], C := (0, 0), KC := ([1], [1]), R := [] }
+    [] [⟨0, [⟨[], [0], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
+    (.block (.letv 1 (.expr (.lit 0)) (.seq (.assign 2 (.var 1)) (.exit 0)))) = false := by
   decide
 
 /-- The same record with the end placed past the block's last operation is

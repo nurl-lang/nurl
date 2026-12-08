@@ -284,18 +284,22 @@ public import D.EmbCert
   and the registers), and decides `D.Tie.FnEmb.ok` against the term's body and the graph read
   through its slot map (`D.Tie.embCfg`) with one `decide +kernel` per function;
   `D.Tie.FnEmb.ok_sound` gives the body, its embedding (`EmbE`) to the end of a returning block
-  (`D.Tie.retAtB`) and the booleans `stepsK_lowered` takes. A function whose body `SK.ofStmt`
+  (`D.Tie.RetAt`: a block with no successor that returns, as `D.PathIn.ret` ends a path,
+  decided by `D.Tie.retAtB`) and the booleans `stepsK_lowered` takes. A function whose body `SK.ofStmt`
   does not read, or that nurl-cert finds no positions for, gets no such claim. A record writes
   each position's promise as masks (`D.Tie.SM`) and the entry's and the end's sets as
   `D.Tie.ofMask` of one: one numeral for Lean to read, not a list of slots.
 - **D/EmbDefs.lean (AGORA-1127)**: the definitions `FnEmb.ok` and `FnEmb.Holds` reach, moved
   out of the modules that prove things of them (`D.CallStep`, `D.Embed`, `D.Shadow`,
   `D.ShadowEmb`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag`, `D.TieReg`) with their names and
-  text, each of which imports it. `D.EmbCert` exports it and imports `D.ShadowEmb` privately,
+  text, each of which imports it. `D.EmbCert` imports it publicly and `D.EmbCheck` privately,
   so a certificate's `Drops.lean` loads these definitions and not the theorems.
 - **D/EmbCheck.lean (AGORA-1127)**: the theorems `D.Tie.FnEmb.ok_sound` rests on, moved with
   their names and text out of `D.Shadow` (`D.Tie.Shadow`, `D.Tie.Shadow.run`,
   `D.Tie.shadowB_sound`), `D.Embed` (`D.Tie.wk_sound`, `D.Tie.SK.ofStmt_sound`), `D.ShadowEmb`
   (`D.Tie.ShRun.weaken`, `D.Tie.shadowM_toMask`, `D.Tie.embBE_sound`), `D.HandOver` and
-  `D.TieReg`, each of which imports it. It imports `D.EmbDefs` only; `D.EmbCert` imports it
-  privately, so a certificate's check builds no module about whole runs. -/
+  `D.TieReg`, each of which imports it. It imports `D.EmbDefs` only, and `D.EmbCert` imports it
+  privately and does not import `D.ShadowEmb`. A certificate's check builds `D.EmbDefs`,
+  `D.EmbCheck` and what they import (`A2.Syntax`, `D.Path`, `D.Drops`, `D.Rename`, `C.Dedup`),
+  and none of the modules about A2's steps and their lowering (`D.ShadowEmb`, `D.Shadow`,
+  `D.Embed`, `D.CallStep`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag`, `D.TieReg`). -/

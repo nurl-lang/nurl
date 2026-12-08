@@ -2175,12 +2175,16 @@ open A2 C
             ( nurl_print ` own functions ` )
             ( nurl_print ? != 0 ( nurl_str_eq prof `kernel` ) `proved-path-model` `validated` )
             ( nurl_println `)` )
+            // (per LLVM graph, as Drops.lean's records are: a function and
+            // its `.ctl` body are two graphs, while the line above counts
+            // own functions)
             ? > + . de n_emb . de n_noemb 0 {
                 ( nurl_print `  embedded: ` )
                 ( nurl_print_int . de n_emb )
                 ( nurl_print `/` )
                 ( nurl_print_int + . de n_emb . de n_noemb )
-                ( nurl_println ` validated functions' bodies placed in their graphs (Cert.drops_embedded)` )
+                ( nurl_print ` validated LLVM graphs have their function's body placed in them` )
+                ? > . de n_emb 0 { ( nurl_println ` (Cert.drops_embedded)` ) } { ( nurl_println `` ) }
             } {}
         } {
             ? > ( string_len drops_err ) 0 {

@@ -937,14 +937,13 @@ $ `tv_core.nu`
     ? >= d 0 { ( __te_add_in k d ) } {}
 }
 
-// `shadowB j fuel k z p q'` for `q'` the first `lim` operations of `q`: the
-// slots that may differ and those off at the end (as sets), and the steps it
-// took; not ok where it refuses or the fuel ends.
-@ __te_shadow b j i fuel ( Vec i ) k0 ( Vec i ) z0 ( Vec TvOp ) p0 ( Vec TvOp ) q i lim → TeSh {
+// `shadowB j fuel k z p q`: the slots that may differ and those off at the
+// end (as sets), and the steps it took; not ok where it refuses or the fuel
+// ends.
+@ __te_shadow b j i fuel ( Vec i ) k0 ( Vec i ) z0 ( Vec TvOp ) p0 ( Vec TvOp ) q → TeSh {
     : ( Vec TvOp ) p ( vec_clone [TvOp] p0 )
     : i np ( vec_len [TvOp] p0 )
-    : ~ i nq ( vec_len [TvOp] q )
-    ? < lim nq { = nq lim } {}
+    : i nq ( vec_len [TvOp] q )
     : ~ ( Vec i ) k ( __te_copy k0 )
     : ~ ( Vec i ) z ( __te_copy z0 )
     : ~ i pi 0
@@ -1016,6 +1015,118 @@ $ `tv_core.nu`
         }
     }
     ^ @ TeSh { F steps k z }
+}
+
+// `__te_shadow`'s walk from (pi, k, z), the fuel `n` left and `steps`
+// taken, once `q` has ended: the rest of `p` alone, each operation a drop
+// of a slot that is off or quiet. The sets are copied, not changed.
+@ __te_sh_tail b j i n0 i steps0 ( Vec i ) k0 ( Vec i ) z0 ( Vec TvOp ) p i pi0 → TeSh {
+    : i np ( vec_len [TvOp] p )
+    : ~ ( Vec i ) k ( __te_copy k0 )
+    : ~ ( Vec i ) z ( __te_copy z0 )
+    : ~ i pi pi0
+    : ~ i n n0
+    : ~ i steps steps0
+    ~ T {
+        ? >= pi np { ^ @ TeSh { T steps k z } } {}
+        ? == n 0 { ^ @ TeSh { F steps k z } } {}
+        = n - n 1
+        = steps + steps 1
+        : TvOp o ( vec_at [TvOp] p pi )
+        ? & == . o kind OP_DROP ( __te_has z . o a ) {
+            = pi + pi 1
+        } {
+            ? ! ( __te_quiet j o ) { ^ @ TeSh { F steps k z } } {}
+            ( __te_taint_in o k )
+            ( __te_zs_in o z )
+            = pi + pi 1
+        }
+    }
+    ^ @ TeSh { F steps k z }
+}
+
+// `__te_shadow j fuel k0 z0 p0 q'` for `q'` each prefix of `q`, the first
+// `m` operations for every `m` from 0 to `q`'s length (element m), in one
+// walk over `q`. The walks over `q`'s prefixes are the
+// same walk until the m-th finds its `q` ended, which is the first time
+// the walk is about to read `q`'s operation m; from there the m-th goes on
+// over `p` alone (`__te_sh_tail`), and where the walk stops short of m,
+// the m-th stops there too. So a chunk's search costs one walk and a tail
+// per prefix, not a walk per prefix.
+@ __te_shadow_all b j i fuel ( Vec i ) k0 ( Vec i ) z0 ( Vec TvOp ) p0 ( Vec TvOp ) q → ( Vec TeSh ) {
+    : ( Vec TeSh ) out ( vec_new [TeSh] )
+    : ( Vec TvOp ) p ( vec_clone [TvOp] p0 )
+    : i np ( vec_len [TvOp] p0 )
+    : i nq ( vec_len [TvOp] q )
+    : ~ ( Vec i ) k ( __te_copy k0 )
+    : ~ ( Vec i ) z ( __te_copy z0 )
+    : ~ i pi 0
+    : ~ i qi 0
+    : ~ i n fuel
+    : ~ i steps 0
+    : ~ b failed F
+    ~ ! failed {
+        ? == qi ( vec_len [TeSh] out ) {
+            ( vec_push [TeSh] out ( __te_sh_tail j n steps k z p pi ) )
+            ? == qi nq { ^ out } {}
+        } {}
+        // (here qi < nq: the walk over the whole of q, which has not ended)
+        : b pe >= pi np
+        ? == n 0 { = failed T } {
+            = n - n 1
+            = steps + steps 1
+            ? ! pe {
+                : TvOp o ( vec_at [TvOp] p pi )
+                : TvOp o2 ( vec_at [TvOp] q qi )
+                : i r ( __te_rd o )
+                ? & ( __te_op_eq o o2 ) | < r 0 ! ( __te_has k r ) {
+                    : i d ( __te_made o )
+                    ? >= d 0 { ( __te_del_in k d ) } {}
+                    ( __te_zs_in o z )
+                    = pi + pi 1
+                    = qi + qi 1
+                } {
+                    ? & & & == . o kind OP_DROP == . o2 kind OP_DROPFORCE == . o a . o2 a ! ( __te_has k . o a ) {
+                        = pi + pi 1
+                        = qi + qi 1
+                    } {
+                        ? ( __te_quiet j o2 ) {
+                            ( __te_taint_in o2 k )
+                            = qi + qi 1
+                        } {
+                            ? & == . o kind OP_DROP ( __te_has z . o a ) {
+                                = pi + pi 1
+                            } {
+                                ? ( __te_quiet j o ) {
+                                    ( __te_taint_in o k )
+                                    ( __te_zs_in o z )
+                                    = pi + pi 1
+                                } {
+                                    ? & & < + pi 1 np == . ( vec_at [TvOp] p + pi 1 ) kind OP_JPUSH ( __te_jfree o ) {
+                                        ( vec_put [TvOp] p pi ( vec_at [TvOp] p + pi 1 ) )
+                                        ( vec_put [TvOp] p + pi 1 o )
+                                    } {
+                                        = failed T
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } {
+                : TvOp o2 ( vec_at [TvOp] q qi )
+                ? ! ( __te_quiet j o2 ) { = failed T } {
+                    ( __te_taint_in o2 k )
+                    = qi + qi 1
+                }
+            }
+        }
+    }
+    // (the walk stopped before q's operation m: so does every walk past it)
+    ~ <= ( vec_len [TeSh] out ) nq {
+        ( vec_push [TeSh] out @ TeSh { F steps ( __te_copy k ) ( __te_copy z ) } )
+    }
+    ^ out
 }
 
 // ── The embedding's state ────────────────────────────────────────────
@@ -1234,12 +1345,13 @@ $ `tv_core.nu`
     : TeStream st ( __te_stream c ai ak )
     : i ns ( vec_len [TvOp] . st ops )
     : i big 1000000000
+    // (the shadow over each prefix of the line, from one walk)
+    : ( Vec TeSh ) shs ( __te_shadow_all . c j big k1 k2 p . st ops )
     // the fewest
     : ~ i m0 -1
     : ~ i m 0
     ~ & < m0 0 <= m ns {
-        : TeSh sh ( __te_shadow . c j big k1 k2 p . st ops m )
-        ? . sh ok { = m0 m } { = m + m 1 }
+        ? . ( vec_at [TeSh] shs m ) ok { = m0 m } { = m + m 1 }
     }
     ? < m0 0 {
         ? == 0 ( vec_len [String] . c why ) {
@@ -1254,7 +1366,7 @@ $ `tv_core.nu`
     // try from the longest down (from the fewest up for a given end)
     : ~ i cur ? want m0 m2
     ~ ? want <= cur ns >= cur m0 {
-        : TeSh sh ( __te_shadow . c j big k1 k2 p . st ops cur )
+        : TeSh sh ( vec_at [TeSh] shs cur )
         ? . sh ok {
             : ~ i pi ai
             : ~ i pk ak
@@ -1671,7 +1783,7 @@ $ `tv_core.nu`
 
 @ __te_chunk_ok TeCtx c i n i ai i ak ( Vec i ) k1 ( Vec i ) k2 ( Vec TvOp ) p ( Vec TvOp ) q i bi i bk ( Vec i ) b1 ( Vec i ) b2 → b {
     ? ! ( __te_wk c n ai ak q 0 bi bk ) { ^ F } {}
-    : TeSh sh ( __te_shadow . c j n k1 k2 p q ( vec_len [TvOp] q ) )
+    : TeSh sh ( __te_shadow . c j n k1 k2 p q )
     ( vec_put [i] . c ctr 3 + ( vec_at [i] . c ctr 3 ) . sh steps )
     ? ! . sh ok { ^ F } {}
     ^ & ( __te_sub . sh k b1 ) ( __te_sub b2 . sh z )
@@ -2117,7 +2229,12 @@ $ `tv_core.nu`
     // changes)
     : ( Vec b ) live ( vec_new [b] )
     = t 0
-    ~ < t nb { ( vec_push [b] live . ( vec_at [TvBlock] blocks t ) is_ret ) = t + t 1 }
+    // (returning: no successor and `isRet`, as `D.PathIn.ret` ends a path)
+    ~ < t nb {
+        : TvBlock bt ( vec_at [TvBlock] blocks t )
+        ( vec_push [b] live & . bt is_ret == 0 ( vec_len [i] . bt succs ) )
+        = t + t 1
+    }
     : ~ b moved T
     ~ moved {
         = moved F
@@ -2159,9 +2276,9 @@ $ `tv_core.nu`
         ( string_push_str w ? > ( vec_len [String] . c why ) 0 ( string_data ( vec_at [String] . c why 0 ) ) `` )
         ^ @ TeEmb { F ( string_new ) w }
     } {}
-    // the end: a returning block's end
+    // the end: a returning block's end (`retAtB`: no successor, `isRet`)
     : TvBlock eb ( vec_at [TvBlock] . c cfg . r ci )
-    ? | ! . eb is_ret != . r ck ( vec_len [TvOp] . eb ops ) { ^ ( __te_no `the body does not end where the function returns` ) } {}
+    ? | | ! . eb is_ret > ( vec_len [i] . eb succs ) 0 != . r ck ( vec_len [TvOp] . eb ops ) { ^ ( __te_no `the body does not end where the function returns` ) } {}
     // the registers: the graph's slots that are no variable of the term
     : ( Vec i ) regs ( vec_new [i] )
     = t 0
@@ -2258,8 +2375,9 @@ $ `tv_core.nu`
 // a record and its check (`D.Tie.FnEmb.ok`, one `decide +kernel` each, or
 // `native_decide` in the fast profile), a comment for each function with
 // none and why, and `drops_embedded`, what the checks give
-// (`D.Tie.FnEmb.ok_sound`). Empty when a validated function has no map
-// (Drops.lean then states no `dropMaps`).
+// (`D.Tie.FnEmb.ok_sound`). A validated function with no map gets no record,
+// its reason listed like any other's (Drops.lean then states its graph's map
+// as one with no slot, which no record reads, and no `drops_lowered`).
 @ te_emit_lean ( Vec TvFnRes ) fns TvMaps tm s ptext0 b fast → TeLean {
     : String o ( string_with_cap 4096 )
     : i nf ( vec_len [TvFnRes] fns )
@@ -2284,17 +2402,20 @@ $ `tv_core.nu`
         ? == . r status 0 {
             : ( Vec i ) mp ( vec_at [( Vec i )] . tm maps fi )
             : i p ( vec_at [i] . tm prog fi )
-            ? | == 0 ( vec_len [i] mp ) < p 0 { ^ @ TeLean { ( string_new ) 0 0 } } {}
-            : String pre ( __te_pre ptext offs . tm stub p mp )
             : ~ TeEmb em ( __te_no `` )
-            ? > ( string_len pre ) 0 {
-                = em @ TeEmb { F ( string_new ) pre }
+            ? | == 0 ( vec_len [i] mp ) < p 0 {
+                = em ( __te_no `its graph has no slot map` )
             } {
-                ? ! have_pr {
-                    = pr ( te_prog ptext offs )
-                    = have_pr T
-                } {}
-                = em ( te_embed ptext offs pr p . r cfg mp )
+                : String pre ( __te_pre ptext offs . tm stub p mp )
+                ? > ( string_len pre ) 0 {
+                    = em @ TeEmb { F ( string_new ) pre }
+                } {
+                    ? ! have_pr {
+                        = pr ( te_prog ptext offs )
+                        = have_pr T
+                    } {}
+                    = em ( te_embed ptext offs pr p . r cfg mp )
+                }
             }
             : ~ b ok . em ok
             : ~ String why ( string_clone . em why )

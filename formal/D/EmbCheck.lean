@@ -13,9 +13,11 @@ what this module holds: a shadow decided by evaluation is a shadow
 decided by evaluation is a walk (`wk_sound`), positions `embBE` accepts embed
 the body (`embBE_sound`), and the body read off a term is that term
 (`SK.ofStmt_sound`). They are here, moved with their names and text from the
-modules listed at each part, so that a certificate's check builds and loads
-only what they rest on: `D.EmbCert` imports this module and not the theorems
-about whole runs (`D.ShadowEmb`, `D.Shadow`, `D.CallStep`).
+modules listed at each part, so that a certificate's check builds only what
+they rest on: `D.EmbCert` imports this module privately, and none of the
+modules about A2's steps and their lowering (`D.ShadowEmb`, `D.Shadow`,
+`D.Embed`, `D.CallStep`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag`,
+`D.TieReg`).
 -/
 
 namespace D.Tie

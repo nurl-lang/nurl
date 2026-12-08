@@ -2797,9 +2797,11 @@ $ `llvm_ir.nu`
 
 // `maps`: tv_slot_maps's, parallel to `fns`, or empty for none. With a map
 // for every function emitted, Drops.lean also states each graph in A2's
-// numbering (`drops_lowered`), and then `emb`: the functions' embeddings
-// (tv_embed.nu's `te_emit_lean`; empty: none). With `emb_thm` it states
-// them (`drops_embedded`), which reads Program.lean's term and D.EmbCert.
+// numbering (`drops_lowered`). With `maps` it then states `emb`: the
+// functions' embeddings (tv_embed.nu's `te_emit_lean`; empty: none). With
+// `emb_thm` it states them (`drops_embedded`), which reads Program.lean's
+// term, D.EmbCert and `dropMaps`; there a graph with no map has one with no
+// slot, which no record reads.
 @ tv_emit_drops_lean ( Vec TvFnRes ) fns ( Vec ( Vec i ) ) maps String emb b emb_thm b fast → String {
     : String o ( string_with_cap 4096 )
     : b with_maps == ( vec_len [( Vec i )] maps ) ( vec_len [TvFnRes] fns )
@@ -2810,7 +2812,7 @@ $ `llvm_ir.nu`
         ? & with_maps & == . ( vec_at [TvFnRes] fns f0 ) status 0 == 0 ( vec_len [i] ( vec_at [( Vec i )] maps f0 ) ) { = maps_all F } {}
         = f0 + f0 1
     }
-    : b with_emb & maps_all > ( string_len emb ) 0
+    : b with_emb & with_maps > ( string_len emb ) 0
     ( string_push_str o ? & with_emb emb_thm `import Program\nimport D.EmbCert\n\n` `import D.Rename\n\n` )
     ( string_push_str o `namespace Cert\n\n` )
     : String body ( string_with_cap 4096 )
@@ -2854,7 +2856,10 @@ $ `llvm_ir.nu`
                         = mi + mi 1
                     }
                     ( string_push_str mbody `]⟩` )
-                } {}
+                } {
+                    ? > ( string_len mbody ) 0 { ( string_push_str mbody `,\n` ) } {}
+                    ( string_push_str mbody `  -- (no map: no record reads it)\n  ⟨0, []⟩` )
+                }
             } {}
         } {}
         = fi + fi 1
@@ -2883,8 +2888,9 @@ $ `llvm_ir.nu`
     ( string_push_str o `    (∀ f ∈ dropCFGs, ∀ ops, D.PathPre f.cfg 0 ops → D.runJCPre ops D.JState.init = true) :=\n` )
     ( string_push_str o `  ⟨D.checkCFGs_sound dropCFGs drops_ok, D.checkCFGs_prefix_sound dropCFGs drops_ok⟩\n\n` )
     ( string_push_str o `#print axioms drops_safe\n\n` )
-    // (AGORA-1100) each graph read through its map to A2's variables
-    ? maps_all {
+    // (AGORA-1100) each graph read through its map to A2's variables, for
+    // `drops_lowered` and the embeddings' records
+    ? | maps_all & with_emb emb_thm {
         // (the same bound as dropCFGs', for a long map literal)
         : i mdepth ( _tv_drops_depth mbody )
         ? > mdepth 0 {
@@ -2895,6 +2901,8 @@ $ `llvm_ir.nu`
         ( string_push_str o ? fast `private def dropMaps : List D.SlotMap := [\n` `private noncomputable def dropMaps : List D.SlotMap := [\n` )
         ( string_push_str o ( string_data mbody ) )
         ( string_push_str o `\n]\n\n` )
+    } {}
+    ? maps_all {
         ( string_push_str o ? fast `private theorem maps_ok : dropMaps.all D.Lowers = true := by native_decide\n\n` `private theorem maps_ok : dropMaps.all D.Lowers = true := by decide +kernel\n\n` )
         ( string_push_str o `theorem drops_lowered :\n` )
         ( string_push_str o `    ∀ p ∈ dropCFGs.zip dropMaps,\n` )
@@ -2902,8 +2910,8 @@ $ `llvm_ir.nu`
         ( string_push_str o `      (∀ ops, D.PathPre (p.1.cfg.ren p.2.φ) 0 ops → D.runJCPre ops D.JState.init = true) :=\n` )
         ( string_push_str o `  D.checkCFGs_lowered dropCFGs dropMaps drops_ok maps_ok\n\n` )
         ( string_push_str o `#print axioms drops_lowered\n\n` )
-        ? with_emb { ( string_push_str o ( string_data emb ) ) } {}
     } {}
+    ? with_emb { ( string_push_str o ( string_data emb ) ) } {}
     ( string_push_str o `end Cert\n` )
     ^ o
 }
