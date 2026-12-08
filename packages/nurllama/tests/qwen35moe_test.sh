@@ -327,17 +327,19 @@ else
         # for want of room. A load that fails, or one device's load with a
         # context other than the model's, is a failure, not a skip)
         # (NURLLAMA_GPUS names the device the run takes; else the roomiest)
-        FREE=$(nvidia-smi ${NURLLAMA_GPUS:+-i "${NURLLAMA_GPUS%%,*}"} --query-gpu=memory.free --format=csv,noheader,nounits 2>/dev/null | sort -n | tail -1)
-        if [ "${FREE:-0}" -lt 3400 ]; then
-            echo "  SKIP (no device with 3.4 GB free: the largest has ${FREE:-unknown} MiB)"
+        FREE=$(nvidia-smi ${NURLLAMA_GPUS:+-i "${NURLLAMA_GPUS%%,*}"} --query-gpu=memory.free --format=csv,noheader,nounits 2>/dev/null | grep -E "^ *[0-9]+ *$" | sort -n | tail -1 | tr -d " ")
+        # (an unknown amount — no nvidia-smi — is no evidence of want of
+        # room: the run goes ahead, and nurllama's own placement says)
+        if [ -n "$FREE" ] && [ "$FREE" -lt 3400 ]; then
+            echo "  SKIP (no device with 3.4 GB free: the largest has $FREE MiB)"
         else
             C0=$(ctxrun 0); R0=$(cat "$WORK/cx.rc"); cp "$WORK/cx.out" "$WORK/cx0.out"
             if [ "$R0" != 0 ]; then
                 bad "unconstrained: the big-expert checkpoint did not run (exit $R0)"; tail -3 "$WORK/cx.err"
             elif grep -q "split: layers" "$WORK/cx.err"; then
-                echo "  SKIP (unconstrained, $FREE MiB free: nurllama split the load across devices for want of room on one)"
+                echo "  SKIP (unconstrained, ${FREE:-unknown} MiB free: nurllama split the load across devices for want of room on one)"
             elif [ "${C0:-0}" != 65536 ] || grep -q "routed experts:" "$WORK/cx.err"; then
-                bad "unconstrained, $FREE MiB free, one device: context ${C0:-none}$(grep -q 'routed experts:' "$WORK/cx.err" && echo ', experts streamed') (want 65536, the experts whole)"; tail -2 "$WORK/cx.err"
+                bad "unconstrained, ${FREE:-unknown} MiB free, one device: context ${C0:-none}$(grep -q 'routed experts:' "$WORK/cx.err" && echo ', experts streamed') (want 65536, the experts whole)"; tail -2 "$WORK/cx.err"
             else
                 ok "unconstrained: the experts whole and the model's whole context (65536)"
                 # (2000 MiB: the experts whole leave no context; 32768 positions
