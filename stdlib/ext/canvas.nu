@@ -67,7 +67,9 @@ $ `stdlib/core/vec.nu`
 
 @ canvas_open i w i h → ( Vec i ) {
     ? == 0 ( nurl_canvas_open w h ) {
-        ( nurl_panic `canvas_open: the window could not be opened` )
+        // (opened again at another size: the window keeps its own, and a
+        // framebuffer laid out for this one would be shown at its width)
+        ( nurl_panic `canvas_open: the window could not be opened, or is open at another size` )
     } {}
     ^ ( vec_zeroed [i] * w h )
 }

@@ -41,7 +41,8 @@ extern "C" {
 
 /* Open a window `w` × `h` pixels (1..4096 each). Returns 1 on success,
  * 0 when the window cannot be opened (bad size, no display). Opening an
- * already open canvas returns 1 and changes nothing. */
+ * already open canvas with its own size returns 1 and changes nothing;
+ * with another size it returns 0 (the window is not resized). */
 int64_t nurl_canvas_open(int64_t w, int64_t h);
 
 /* Copy `n` pixels starting at `px` to the visible window/canvas surface

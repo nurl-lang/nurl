@@ -59,6 +59,7 @@ extern int64_t _host_canvas_mouse_btn(void);
 /* ── State ──────────────────────────────────────────────────── */
 
 static int g_open = 0;
+static int64_t g_open_w = 0, g_open_h = 0;
 
 /* Asyncify scratch stack. wasm-opt --asyncify needs a chunk of linear
  * memory to unwind/rewind into; the first 8 bytes are (start, end) i32
@@ -86,9 +87,13 @@ int32_t __nurl_asyncify_stack_size(void) {
 /* ── Public canvas API ──────────────────────────────────────── */
 
 int64_t nurl_canvas_open(int64_t w, int64_t h) {
-    if (g_open) return 1;                      /* idempotent */
+    /* open already: the same size changes nothing, another is refused
+     * (the caller's framebuffer would be laid out for another width) */
+    if (g_open) return (w == g_open_w && h == g_open_h) ? 1 : 0;
     if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return 0;
     g_open = 1;
+    g_open_w = w;
+    g_open_h = h;
     _host_canvas_open(w, h, NULL);
     return 1;
 }

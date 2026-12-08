@@ -42,8 +42,10 @@ static int           g_should_close = 0;
 
 int64_t nurl_canvas_open(int64_t w, int64_t h) {
     if (g_win != NULL) {
-        /* Idempotent: the window is already open. */
-        return 1;
+        /* Open already: the same size changes nothing; another size is
+         * refused, as the caller's framebuffer would be laid out for a
+         * width the window does not have. */
+        return (w == g_w && h == g_h) ? 1 : 0;
     }
     if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
         fprintf(stderr, "canvas_open: invalid dimensions %lldx%lld\n",
