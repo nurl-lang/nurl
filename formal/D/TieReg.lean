@@ -1,6 +1,7 @@
 module
 
 public import D.Tie
+public import D.EmbDefs
 
 @[expose] public section
 
@@ -53,10 +54,6 @@ open A2
 def scrub (R : List D.Slot) (fr : D.Fr) : D.Fr :=
   ⟨fun x => if x ∈ R then none else fr.val x, fr.flg, fr.next⟩
 
-/-- A run of `JOp`s that keeps the state (`none` at the first error). -/
-def runJOps : List D.JOp → D.JState → Option D.JState
-  | [], st => some st
-  | o :: os, st => (D.stepJC st o).bind (runJOps os)
 
 theorem runJOps_append (os1 os2 : List D.JOp) (st : D.JState) :
     runJOps (os1 ++ os2) st = (runJOps os1 st).bind (runJOps os2) := by

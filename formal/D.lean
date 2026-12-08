@@ -25,6 +25,7 @@ public import D.Embed
 public import D.ForceFlag
 public import D.Shadow
 public import D.ShadowEmb
+public import D.EmbDefs
 public import D.EmbCert
 
 @[expose] public section
@@ -281,4 +282,10 @@ public import D.EmbCert
   through its slot map (`D.Tie.embCfg`) with one `decide +kernel` per function;
   `D.Tie.FnEmb.ok_sound` gives the body, its embedding (`EmbE`) to the end of a returning block
   (`D.Tie.retAtB`) and the booleans `stepsK_lowered` takes. A function whose body `SK.ofStmt`
-  does not read, or that nurl-cert finds no positions for, gets no such claim. -/
+  does not read, or that nurl-cert finds no positions for, gets no such claim. A record writes
+  a set of slots as its mask (`D.Tie.ofMask`), one numeral for Lean to read.
+- **D/EmbDefs.lean (AGORA-1127)**: the definitions `FnEmb.ok` and `FnEmb.Holds` reach, moved
+  out of the modules that prove things of them (`D.CallStep`, `D.Embed`, `D.Shadow`,
+  `D.ShadowEmb`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag`, `D.TieReg`) with their names and
+  text, each of which imports it. `D.EmbCert` exports it and imports `D.ShadowEmb` privately,
+  so a certificate's `Drops.lean` loads these definitions and not the theorems. -/

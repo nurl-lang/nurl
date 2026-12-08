@@ -1,6 +1,7 @@
 module
 
 public import D.CallStep
+public import D.EmbDefs
 
 @[expose] public section
 
@@ -54,15 +55,6 @@ namespace D.Tie
 
 open A2 A3
 
-/-- `Walk cfg P os Q`: from `P` the graph runs exactly `os` and stands at `Q`. -/
-inductive Walk (cfg : D.CFG) : Nat × Nat → List D.JOp → Nat × Nat → Prop
-  | refl {p : Nat × Nat} : Walk cfg p [] p
-  | op {i k : Nat} {b : D.Block} {o : D.JOp} {os : List D.JOp} {q : Nat × Nat} :
-      cfg[i]? = some b → b.ops[k]? = some o → Walk cfg (i, k + 1) os q →
-      Walk cfg (i, k) (o :: os) q
-  | edge {i k j : Nat} {b bj : D.Block} {os : List D.JOp} {q : Nat × Nat} :
-      cfg[i]? = some b → k = b.ops.length → j ∈ b.succs → cfg[j]? = some bj →
-      Walk cfg (j, 0) os q → Walk cfg (i, k) os q
 
 theorem Walk.trans {cfg : D.CFG} {p q r : Nat × Nat} {a b : List D.JOp}
     (h1 : Walk cfg p a q) (h2 : Walk cfg q b r) : Walk cfg p (a ++ b) r := by
@@ -211,21 +203,6 @@ theorem LowK.pathPre {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var →
 
 /-! ## The check nurl-cert's positions go through -/
 
-/-- A walk, checked: from `P` the graph runs exactly `os` and can stand at
-    `Q`, within `n` moves. At a block's end it tries each successor. -/
-def wk (cfg : D.CFG) : Nat → Nat × Nat → List D.JOp → Nat × Nat → Bool
-  | 0, p, os, q => os.isEmpty && p == q
-  | n + 1, (i, k), os, q =>
-    (os.isEmpty && (i, k) == q) ||
-    match cfg[i]? with
-    | none => false
-    | some b =>
-      if k < b.ops.length then
-        match os with
-        | [] => false
-        | o :: os' => b.ops[k]? == some o && wk cfg n (i, k + 1) os' q
-      else
-        k == b.ops.length && b.succs.any (fun j => (cfg[j]?).isSome && wk cfg n (j, 0) os q)
 
 theorem wk_sound {cfg : D.CFG} :
     ∀ {n : Nat} {p : Nat × Nat} {os : List D.JOp} {q : Nat × Nat},
@@ -395,30 +372,6 @@ theorem ownBit_iff_mode {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : Ent
 
 /-! ## A body read off A2's term -/
 
-/-- The body shape of a source statement, if it has one; a call's registers
-    are read off `regs` at its result binding (the extractor's loads). -/
-def SK.ofStmt (regs : Var → List Var) : Stmt → Option SK
-  | .skip => some .skip
-  | .seq a b =>
-    match SK.ofStmt regs a, SK.ofStmt regs b with
-    | some a', some b' => some (.seq a' b')
-    | _, _ => none
-  | .letv x (.new t) s => (SK.ofStmt regs s).map (.letNew x t)
-  | .letv x (.expr e) s => (SK.ofStmt regs s).map (.letExpr x e)
-  | .letv x (.view y) s => (SK.ofStmt regs s).map (.letView x y)
-  | .letv x (.var y) s => (SK.ofStmt regs s).map (.letVar x y)
-  | .ite c a b =>
-    match SK.ofStmt regs a, SK.ofStmt regs b with
-    | some a', some b' => some (.ite c a' b')
-    | _, _ => none
-  | .while c s => (SK.ofStmt regs s).map (.while c)
-  | .letcall x f args s => (SK.ofStmt regs s).map (.letcall x f args (regs x))
-  | .block s => (SK.ofStmt regs s).map .block
-  | .exit n => some (.exit n)
-  | .assign x (.expr e) => some (.assignExpr x e)
-  | .assign x (.var y) => some (.assignVar x y)
-  | .loop s => (SK.ofStmt regs s).map .loop
-  | _ => none
 
 /-- **The body read off a statement is that statement**, with nothing in
     flight. -/

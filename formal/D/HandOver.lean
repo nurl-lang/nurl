@@ -1,6 +1,7 @@
 module
 
 public import D.CallWhole
+public import D.EmbDefs
 
 @[expose] public section
 
@@ -32,17 +33,6 @@ namespace D.Tie
 
 open A2 A3
 
-/-- The loads of the `sink` arguments, ahead of the call. -/
-def loadsR : List (PMode × Ty) → List Var → List Var → List D.JOp
-  | (.sink, _) :: ps, a :: as, r :: rs => [.read a, .copy r a, .off a] ++ loadsR ps as rs
-  | _ :: ps, _ :: as, _ :: rs => loadsR ps as rs
-  | _, _, _ => []
-
-/-- The sinks of the `sink` arguments' registers, at the call. -/
-def sinksR : List (PMode × Ty) → List Var → List Var → List D.JOp
-  | (.sink, _) :: ps, _ :: as, r :: rs => [.sink r, .off r] ++ sinksR ps as rs
-  | _ :: ps, _ :: as, _ :: rs => sinksR ps as rs
-  | _, _, _ => []
 
 theorem runJOps_append_some {A B : List D.JOp} {st st' : D.JState} :
     runJOps (A ++ B) st = some st' ↔ ∃ s, runJOps A st = some s ∧ runJOps B s = some st' := by
@@ -225,11 +215,6 @@ theorem sinkOpsR_split :
   | [], _, _, _, _, _, _, h | _ :: _, [], _, _, _, _, _, h | _ :: _, _ :: _, [], _, _, _, _, h => by
     simpa [sinkOpsR, loadsR, sinksR] using h
 
-/-- The extractor's shape for an owned call result put into a binding: a
-    block made on the register `v`, copied into `x`, the register's flag
-    then off. -/
-def resOpsV (resOwn : Bool) (x v : Var) : List D.JOp :=
-  if resOwn then [.new v, .copy x v, .off v] else []
 
 /-- **An owned result through a register** leaves the frame as the result's
     `new` on its binding does, up to the register, which `FrameRelR` wipes. -/
@@ -282,12 +267,6 @@ theorem resOpsV_run {S R : List Var} {m : Mem} {st st1 : D.JState} {ownMap : Nat
         jrNodup := hr1.jrNodup
         rel := by simp only at hr1 ⊢; rw [hsc]; exact hr1.rel }
 
-/-- A call's result operations: on the binding, or through the register
-    `rv x` names. -/
-def resOpsO (rv : Var → Option Var) (resOwn : Bool) (x : Var) : List D.JOp :=
-  match rv x with
-  | none => resOps resOwn x
-  | some v => resOpsV resOwn x v
 
 /-- Either shape of a call's result operations leaves the frame as `resOps`
     does, when the register is one of `R` and not the binding. -/

@@ -1,6 +1,7 @@
 module
 
-public import D.ShadowEmb
+public import D.EmbDefs
+import D.ShadowEmb
 
 @[expose] public section
 
@@ -25,12 +26,23 @@ graph `ix` (`FnEmb.ok`); `FnEmb.ok_sound` gives the body read off the term and
 its embedding.
 
 A certificate decides one `ok` per function with `decide +kernel` and states
-`Holds` through `FnEmb.ok_sound`.
+`Holds` through `FnEmb.ok_sound`. It writes a set of slots in a record as its
+mask (`ofMask`): one numeral for Lean to read, not a list of them.
+
+The definitions `ok` and `Holds` reach are in `D.EmbDefs`, which this module
+exports; the proofs it imports privately, so a certificate loads the
+definitions and not the theorems about them.
 -/
 
 namespace D.Tie
 
 open A2
+
+/-- The slots of mask `m`, ascending: slot `i` where bit `i` of `m` is set. -/
+def ofMask (m : Nat) : List D.Slot := (List.range (m.log2 + 1)).filter m.testBit
+
+example : ofMask 0 = [] := by decide
+example : ofMask 0x16 = [1, 2, 4] := by decide
 
 /-- The variables whose drop flag is set: a variable owns exactly when it is
     listed. -/

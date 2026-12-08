@@ -3,6 +3,7 @@ module
 public import D.CallRes
 public import D.ExitFree
 public import D.HandOver
+public import D.EmbDefs
 
 @[expose] public section
 
@@ -93,47 +94,6 @@ namespace D.Tie
 
 open A2 A3
 
-/-- A body with branches, loops and calls, and a call in flight. -/
-inductive SK where
-  | skip
-  | seq (a b : SK)
-  | letNew (x : Var) (t : Ty) (body : SK)
-  | letExpr (x : Var) (e : Expr) (body : SK)
-  /-- a binding to a view of `y`'s elements (`slice_from_vec`, `string_data`):
-      it owns nothing, like an expression's -/
-  | letView (x y : Var) (body : SK)
-  | letVar (x y : Var) (body : SK)
-  | scope (x : Var) (body : SK)
-  | ite (c : Expr) (a b : SK)
-  | while (c : Expr) (body : SK)
-  | letcall (x : Var) (f : Nat) (args rs : List Var) (k : SK)
-  | mid (x : Var) (fn : Fn) (M : Mem) (c : Stmt) (k : SK)
-  | dtor (M : Mem) (c : Stmt) (k : SK)
-  | block (body : SK)
-  | exit (n : Nat)
-  | assignExpr (x : Var) (e : Expr)
-  | assignVar (x y : Var)
-  /-- `while T`: the body, again and again; only an exit leaves it -/
-  | loop (body : SK)
-
-def SK.stmt : SK → Stmt
-  | .skip => .skip
-  | .seq a b => .seq a.stmt b.stmt
-  | .letNew x t s => .letv x (.new t) s.stmt
-  | .letExpr x e s => .letv x (.expr e) s.stmt
-  | .letView x y s => .letv x (.view y) s.stmt
-  | .letVar x y s => .letv x (.var y) s.stmt
-  | .scope x s => .scope x s.stmt
-  | .ite c a b => .ite c a.stmt b.stmt
-  | .while c s => .while c s.stmt
-  | .letcall x f args _ k => .letcall x f args k.stmt
-  | .mid x _ _ c k => .scope x (.seq c k.stmt)
-  | .dtor _ c k => .seq c k.stmt
-  | .block s => .block s.stmt
-  | .exit n => .exit n
-  | .assignExpr x e => .assign x (.expr e)
-  | .assignVar x y => .assign x (.var y)
-  | .loop s => .loop s.stmt
 
 /-- The caller's slots it names. -/
 def SK.vars : SK → List Var
@@ -155,25 +115,6 @@ def SK.vars : SK → List Var
   | .assignVar x y => [x, y]
   | .loop s => s.vars
 
-/-- Nothing in flight anywhere: no call, no destructor. -/
-def SK.noMid : SK → Prop
-  | .skip => True
-  | .seq a b => a.noMid ∧ b.noMid
-  | .letNew _ _ s => s.noMid
-  | .letExpr _ _ s => s.noMid
-  | .letView _ _ s => s.noMid
-  | .letVar _ _ s => s.noMid
-  | .scope _ s => s.noMid
-  | .ite _ a b => a.noMid ∧ b.noMid
-  | .while _ s => s.noMid
-  | .letcall _ _ _ _ k => k.noMid
-  | .mid _ _ _ _ _ => False
-  | .dtor _ _ _ => False
-  | .block s => s.noMid
-  | .exit _ => True
-  | .assignExpr _ _ => True
-  | .assignVar _ _ => True
-  | .loop s => s.noMid
 
 /-- A call or a destructor is in flight only where execution is, and a
     destructor in flight is not source code. No exit reaches into either
@@ -283,9 +224,6 @@ theorem SK.noMid_of_src : ∀ {s : SK}, s.WF → s.stmt.src = true → s.noMid :
 theorem SK.stmt_skip {s : SK} (h : s.stmt = .skip) : s = .skip := by
   cases s <;> first | rfl | cases h
 
-/-- The journal registration of a call's result, when the callee hands back
-    an owned value. -/
-def resJ (resOwn : Bool) (x : Var) : List D.JOp := if resOwn then [.jpush x x] else []
 
 /-- `p` is the journal operations of one way through `s`, in the ideal
     lowering's order (not yet the emitted graph's, AGORA-1130), with each binding's own bit the one `own` gives it (the

@@ -2,6 +2,7 @@ module
 
 public import D.CallStep
 public import D.ForceFlag
+public import D.EmbDefs
 
 @[expose] public section
 
@@ -67,15 +68,6 @@ open A2 A3
 
 /-! ## Two states that agree but on some slots -/
 
-/-- `a` and `b` agree but on the values and drop flags of the slots of `K`,
-    and on the journal unless `J` is false. -/
-structure Ag (J : Bool) (K : List D.Slot) (a b : D.JState) : Prop where
-  live : a.live = b.live
-  lentB : a.lentB = b.lentB
-  next : a.fr.next = b.fr.next
-  val : ∀ x, x ∉ K → a.fr.val x = b.fr.val x
-  flg : ∀ x, x ∉ K → a.fr.flg x = b.fr.flg x
-  jr : J = true → a.jr = b.jr
 
 theorem Ag.refl (J : Bool) (K : List D.Slot) (a : D.JState) : Ag J K a a :=
   ⟨rfl, rfl, rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
@@ -91,49 +83,6 @@ theorem Ag.mono {J : Bool} {K K' : List D.Slot} {a b : D.JState} (h : Ag J K a b
 
 /-! ## What an operation reads and writes -/
 
-/-- The slots whose value or flag decides what an operation does to the live
-    blocks or the frame. A `read` and a panic point change nothing when they
-    pass, so they read none here. -/
-def _root_.D.JOp.rd : D.JOp → List D.Slot
-  | .clr s | .sink s | .drop s | .dropForce s => [s]
-  | .copy _ s => [s]
-  | _ => []
-
-/-- The slot an operation makes afresh: its value and flag after it do not
-    depend on what they were. -/
-def _root_.D.JOp.made : D.JOp → Option D.Slot
-  | .new s | .put s | .lent s => some s
-  | .copy d _ => some d
-  | _ => none
-
-/-- The slots that may differ after the operation runs on both sides. -/
-def _root_.D.JOp.after (o : D.JOp) (K : List D.Slot) : List D.Slot :=
-  match o.made with
-  | some d => K.filter (· != d)
-  | none => K
-
-/-- An operation that changes no live or lent block, no counter and (when
-    `J`) no journal entry: it may run on one side only. -/
-def _root_.D.JOp.quiet (J : Bool) : D.JOp → Bool
-  | .copy _ _ | .off _ | .put _ | .read _ | .panicPt => true
-  | .jpush _ _ | .jforget _ => !J
-  | _ => false
-
-/-- The slot a quiet operation writes. -/
-def _root_.D.JOp.wr : D.JOp → Option D.Slot
-  | .copy d _ | .off d | .put d => some d
-  | _ => none
-
-/-- The slots that may differ after a quiet operation runs on one side. -/
-def _root_.D.JOp.taint (o : D.JOp) (K : List D.Slot) : List D.Slot :=
-  match o.wr with
-  | some d => d :: K
-  | none => K
-
-/-- An operation that neither reads nor writes the journal. -/
-def _root_.D.JOp.jfree : D.JOp → Bool
-  | .jpush _ _ | .jforget _ | .panicPt => false
-  | _ => true
 
 /-! ## One operation -/
 
@@ -376,18 +325,6 @@ flag off in `a`. `JOp.zs` follows them through an operation on that side, and
 the ideal `drop` of such a slot changes nothing (`drop_off_id`), so the
 emitted run may leave it out (`Shadow.gone`). -/
 
-/-- The slots of `Z` have their drop flag off in `a`. -/
-def Off (Z : List D.Slot) (a : D.JState) : Prop := ∀ x ∈ Z, a.fr.flg x = false
-
-/-- The slots with their flag off after the operation, from those `Z` with
-    their flag off before: `put`, `lent`, `off` and `clr` leave the slot's
-    flag off, `new` sets it, a `copy` takes its source's. -/
-def _root_.D.JOp.zs (o : D.JOp) (Z : List D.Slot) : List D.Slot :=
-  match o with
-  | .new s => Z.filter (· != s)
-  | .put s | .lent s | .off s | .clr s => s :: Z
-  | .copy d s => if Z.contains s then d :: Z else Z.filter (· != d)
-  | _ => Z
 
 /-- **The slots with their flag off**, through one operation. -/
 theorem zs_step {Z : List D.Slot} {a a' : D.JState} {o : D.JOp} (hz : Off Z a)
@@ -532,11 +469,6 @@ theorem Shadow.run {J : Bool} {K Z K' Z' : List D.Slot} {p q : List D.JOp}
 
 /-! ## The check nurl-cert's chunks go through -/
 
-/-- The ideal run's `drop x` against the emitted run's `dropForce x`, on a
-    slot that may not differ. -/
-def forceB (K : List D.Slot) : D.JOp → D.JOp → Bool
-  | .drop x, .dropForce y => x == y && !K.contains x
-  | _, _ => false
 
 theorem forceB_sound {K : List D.Slot} {o o' : D.JOp} (h : forceB K o o' = true) :
     ∃ x, o = .drop x ∧ o' = .dropForce x ∧ x ∉ K := by
@@ -545,42 +477,12 @@ theorem forceB_sound {K : List D.Slot} {o o' : D.JOp} (h : forceB K o o' = true)
   obtain ⟨rfl, h2⟩ := h
   exact ⟨_, rfl, rfl, by simpa using h2⟩
 
-/-- The ideal run's `drop x` of a slot whose flag is off. -/
-def goneB (Z : List D.Slot) : D.JOp → Bool
-  | .drop x => Z.contains x
-  | _ => false
 
 theorem goneB_sound {Z : List D.Slot} {o : D.JOp} (h : goneB Z o = true) :
     ∃ x, o = .drop x ∧ x ∈ Z := by
   cases o <;> simp only [goneB, Bool.false_eq_true] at h
   exact ⟨_, rfl, by simpa using h⟩
 
-/-- A shadow, decided in one pass with at most `n` moves: the same operation
-    on both sides where it may run there, else a scope end (`dropForce` for
-    the ideal `drop`, or nothing for the `drop` of a slot whose flag is off),
-    else the emitted side's quiet operation, else the ideal side's, else a
-    registration moved ahead. The slots that may differ and those whose flag
-    is off at the end, if it finds one. -/
-def shadowB (J : Bool) :
-    Nat → List D.Slot → List D.Slot → List D.JOp → List D.JOp → Option (List D.Slot × List D.Slot)
-  | _, K, Z, [], [] => some (K, Z)
-  | 0, _, _, _, _ => none
-  | n + 1, K, Z, p, q =>
-    match p, q with
-    | o :: p', o' :: q' =>
-      if o = o' ∧ o.rd.all (fun s => !K.contains s) then shadowB J n (o.after K) (o.zs Z) p' q'
-      else if forceB K o o' then shadowB J n K Z p' q'
-      else if o'.quiet J then shadowB J n (o'.taint K) Z p q'
-      else if goneB Z o then shadowB J n K Z p' q
-      else if o.quiet J then shadowB J n (o.taint K) (o.zs Z) p' q
-      else match p' with
-        | .jpush s f :: p'' => if o.jfree then shadowB J n K Z (.jpush s f :: o :: p'') q else none
-        | _ => none
-    | [], o' :: q' => if o'.quiet J then shadowB J n (o'.taint K) Z [] q' else none
-    | o :: p', [] =>
-      if goneB Z o then shadowB J n K Z p' []
-      else if o.quiet J then shadowB J n (o.taint K) (o.zs Z) p' [] else none
-    | [], [] => some (K, Z)
 
 theorem shadowB_sound {J : Bool} :
     ∀ {n : Nat} {K Z K' Z' : List D.Slot} {p q : List D.JOp},

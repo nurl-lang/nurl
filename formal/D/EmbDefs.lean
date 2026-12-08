@@ -1,0 +1,617 @@
+module
+
+public import A2.Syntax
+public import D.Rename
+
+@[expose] public section
+
+/-!
+# The definitions a function's embedding record is checked with (AGORA-1127)
+
+`D.Tie.FnEmb.ok` and `D.Tie.FnEmb.Holds` (`D.EmbCert`) reach these definitions
+and no theorem. They live here, apart from the modules that prove things of
+them, so that a certificate's `Drops.lean`, which imports `D.EmbCert`, loads
+them and not those modules' theorems (`D.EmbCert` imports the proofs
+privately). Each part keeps the namespace and the text it had in the module
+named in its heading; that module imports this one.
+-/
+
+/-! ## From `D.TieReg` -/
+
+namespace D.Tie
+
+open A2
+
+/-- A run of `JOp`s that keeps the state (`none` at the first error). -/
+def runJOps : List D.JOp → D.JState → Option D.JState
+  | [], st => some st
+  | o :: os, st => (D.stepJC st o).bind (runJOps os)
+
+end D.Tie
+
+/-! ## From `D.ForceFlag` -/
+
+namespace D
+
+
+/-- At a `dropForce`, the slot's flag is set; any other operation passes. -/
+def forceOK (st : JState) : JOp → Bool
+  | .dropForce s => st.fr.flg s
+  | _ => true
+
+/-- `runJCPre` that also asks, at every `dropForce`, that the slot's flag is
+    set. -/
+def runJCPreF : List JOp → JState → Bool
+  | [], _ => true
+  | o :: os, st =>
+    forceOK st o &&
+    match stepJC st o with
+    | some st' => runJCPreF os st'
+    | none => false
+
+end D
+
+/-! ## From `D.CallWhole` -/
+
+namespace D.Tie
+
+open A2
+
+/-- The D operations at a call's end: `new x` for an owned result. -/
+def resOps (resOwn : Bool) (x : Var) : List D.JOp := if resOwn then [.new x] else []
+
+end D.Tie
+
+/-! ## From `D.HandOver` -/
+
+namespace D.Tie
+
+open A2
+
+/-- The loads of the `sink` arguments, ahead of the call. -/
+def loadsR : List (PMode × Ty) → List Var → List Var → List D.JOp
+  | (.sink, _) :: ps, a :: as, r :: rs => [.read a, .copy r a, .off a] ++ loadsR ps as rs
+  | _ :: ps, _ :: as, _ :: rs => loadsR ps as rs
+  | _, _, _ => []
+
+/-- The sinks of the `sink` arguments' registers, at the call. -/
+def sinksR : List (PMode × Ty) → List Var → List Var → List D.JOp
+  | (.sink, _) :: ps, _ :: as, r :: rs => [.sink r, .off r] ++ sinksR ps as rs
+  | _ :: ps, _ :: as, _ :: rs => sinksR ps as rs
+  | _, _, _ => []
+
+/-- The extractor's shape for an owned call result put into a binding: a
+    block made on the register `v`, copied into `x`, the register's flag
+    then off. -/
+def resOpsV (resOwn : Bool) (x v : Var) : List D.JOp :=
+  if resOwn then [.new v, .copy x v, .off v] else []
+
+/-- A call's result operations: on the binding, or through the register
+    `rv x` names. -/
+def resOpsO (rv : Var → Option Var) (resOwn : Bool) (x : Var) : List D.JOp :=
+  match rv x with
+  | none => resOps resOwn x
+  | some v => resOpsV resOwn x v
+
+end D.Tie
+
+/-! ## From `D.CallStep` -/
+
+namespace D.Tie
+
+open A2
+
+/-- A body with branches, loops and calls, and a call in flight. -/
+inductive SK where
+  | skip
+  | seq (a b : SK)
+  | letNew (x : Var) (t : Ty) (body : SK)
+  | letExpr (x : Var) (e : Expr) (body : SK)
+  /-- a binding to a view of `y`'s elements (`slice_from_vec`, `string_data`):
+      it owns nothing, like an expression's -/
+  | letView (x y : Var) (body : SK)
+  | letVar (x y : Var) (body : SK)
+  | scope (x : Var) (body : SK)
+  | ite (c : Expr) (a b : SK)
+  | while (c : Expr) (body : SK)
+  | letcall (x : Var) (f : Nat) (args rs : List Var) (k : SK)
+  | mid (x : Var) (fn : Fn) (M : Mem) (c : Stmt) (k : SK)
+  | dtor (M : Mem) (c : Stmt) (k : SK)
+  | block (body : SK)
+  | exit (n : Nat)
+  | assignExpr (x : Var) (e : Expr)
+  | assignVar (x y : Var)
+  /-- `while T`: the body, again and again; only an exit leaves it -/
+  | loop (body : SK)
+
+def SK.stmt : SK → Stmt
+  | .skip => .skip
+  | .seq a b => .seq a.stmt b.stmt
+  | .letNew x t s => .letv x (.new t) s.stmt
+  | .letExpr x e s => .letv x (.expr e) s.stmt
+  | .letView x y s => .letv x (.view y) s.stmt
+  | .letVar x y s => .letv x (.var y) s.stmt
+  | .scope x s => .scope x s.stmt
+  | .ite c a b => .ite c a.stmt b.stmt
+  | .while c s => .while c s.stmt
+  | .letcall x f args _ k => .letcall x f args k.stmt
+  | .mid x _ _ c k => .scope x (.seq c k.stmt)
+  | .dtor _ c k => .seq c k.stmt
+  | .block s => .block s.stmt
+  | .exit n => .exit n
+  | .assignExpr x e => .assign x (.expr e)
+  | .assignVar x y => .assign x (.var y)
+  | .loop s => .loop s.stmt
+
+/-- Nothing in flight anywhere: no call, no destructor. -/
+def SK.noMid : SK → Prop
+  | .skip => True
+  | .seq a b => a.noMid ∧ b.noMid
+  | .letNew _ _ s => s.noMid
+  | .letExpr _ _ s => s.noMid
+  | .letView _ _ s => s.noMid
+  | .letVar _ _ s => s.noMid
+  | .scope _ s => s.noMid
+  | .ite _ a b => a.noMid ∧ b.noMid
+  | .while _ s => s.noMid
+  | .letcall _ _ _ _ k => k.noMid
+  | .mid _ _ _ _ _ => False
+  | .dtor _ _ _ => False
+  | .block s => s.noMid
+  | .exit _ => True
+  | .assignExpr _ _ => True
+  | .assignVar _ _ => True
+  | .loop s => s.noMid
+
+/-- The journal registration of a call's result, when the callee hands back
+    an owned value. -/
+def resJ (resOwn : Bool) (x : Var) : List D.JOp := if resOwn then [.jpush x x] else []
+
+end D.Tie
+
+/-! ## From `D.Embed` -/
+
+namespace D.Tie
+
+open A2
+
+/-- `Walk cfg P os Q`: from `P` the graph runs exactly `os` and stands at `Q`. -/
+inductive Walk (cfg : D.CFG) : Nat × Nat → List D.JOp → Nat × Nat → Prop
+  | refl {p : Nat × Nat} : Walk cfg p [] p
+  | op {i k : Nat} {b : D.Block} {o : D.JOp} {os : List D.JOp} {q : Nat × Nat} :
+      cfg[i]? = some b → b.ops[k]? = some o → Walk cfg (i, k + 1) os q →
+      Walk cfg (i, k) (o :: os) q
+  | edge {i k j : Nat} {b bj : D.Block} {os : List D.JOp} {q : Nat × Nat} :
+      cfg[i]? = some b → k = b.ops.length → j ∈ b.succs → cfg[j]? = some bj →
+      Walk cfg (j, 0) os q → Walk cfg (i, k) os q
+
+/-- A walk, checked: from `P` the graph runs exactly `os` and can stand at
+    `Q`, within `n` moves. At a block's end it tries each successor. -/
+def wk (cfg : D.CFG) : Nat → Nat × Nat → List D.JOp → Nat × Nat → Bool
+  | 0, p, os, q => os.isEmpty && p == q
+  | n + 1, (i, k), os, q =>
+    (os.isEmpty && (i, k) == q) ||
+    match cfg[i]? with
+    | none => false
+    | some b =>
+      if k < b.ops.length then
+        match os with
+        | [] => false
+        | o :: os' => b.ops[k]? == some o && wk cfg n (i, k + 1) os' q
+      else
+        k == b.ops.length && b.succs.any (fun j => (cfg[j]?).isSome && wk cfg n (j, 0) os q)
+
+/-- The body shape of a source statement, if it has one; a call's registers
+    are read off `regs` at its result binding (the extractor's loads). -/
+def SK.ofStmt (regs : Var → List Var) : Stmt → Option SK
+  | .skip => some .skip
+  | .seq a b =>
+    match SK.ofStmt regs a, SK.ofStmt regs b with
+    | some a', some b' => some (.seq a' b')
+    | _, _ => none
+  | .letv x (.new t) s => (SK.ofStmt regs s).map (.letNew x t)
+  | .letv x (.expr e) s => (SK.ofStmt regs s).map (.letExpr x e)
+  | .letv x (.view y) s => (SK.ofStmt regs s).map (.letView x y)
+  | .letv x (.var y) s => (SK.ofStmt regs s).map (.letVar x y)
+  | .ite c a b =>
+    match SK.ofStmt regs a, SK.ofStmt regs b with
+    | some a', some b' => some (.ite c a' b')
+    | _, _ => none
+  | .while c s => (SK.ofStmt regs s).map (.while c)
+  | .letcall x f args s => (SK.ofStmt regs s).map (.letcall x f args (regs x))
+  | .block s => (SK.ofStmt regs s).map .block
+  | .exit n => some (.exit n)
+  | .assign x (.expr e) => some (.assignExpr x e)
+  | .assign x (.var y) => some (.assignVar x y)
+  | .loop s => (SK.ofStmt regs s).map .loop
+  | _ => none
+
+end D.Tie
+
+/-! ## From `D.Shadow` -/
+
+namespace D.Tie
+
+open A2
+
+/-- `a` and `b` agree but on the values and drop flags of the slots of `K`,
+    and on the journal unless `J` is false. -/
+structure Ag (J : Bool) (K : List D.Slot) (a b : D.JState) : Prop where
+  live : a.live = b.live
+  lentB : a.lentB = b.lentB
+  next : a.fr.next = b.fr.next
+  val : ∀ x, x ∉ K → a.fr.val x = b.fr.val x
+  flg : ∀ x, x ∉ K → a.fr.flg x = b.fr.flg x
+  jr : J = true → a.jr = b.jr
+
+/-- The slots whose value or flag decides what an operation does to the live
+    blocks or the frame. A `read` and a panic point change nothing when they
+    pass, so they read none here. -/
+def _root_.D.JOp.rd : D.JOp → List D.Slot
+  | .clr s | .sink s | .drop s | .dropForce s => [s]
+  | .copy _ s => [s]
+  | _ => []
+
+/-- The slot an operation makes afresh: its value and flag after it do not
+    depend on what they were. -/
+def _root_.D.JOp.made : D.JOp → Option D.Slot
+  | .new s | .put s | .lent s => some s
+  | .copy d _ => some d
+  | _ => none
+
+/-- The slots that may differ after the operation runs on both sides. -/
+def _root_.D.JOp.after (o : D.JOp) (K : List D.Slot) : List D.Slot :=
+  match o.made with
+  | some d => K.filter (· != d)
+  | none => K
+
+/-- An operation that changes no live or lent block, no counter and (when
+    `J`) no journal entry: it may run on one side only. -/
+def _root_.D.JOp.quiet (J : Bool) : D.JOp → Bool
+  | .copy _ _ | .off _ | .put _ | .read _ | .panicPt => true
+  | .jpush _ _ | .jforget _ => !J
+  | _ => false
+
+/-- The slot a quiet operation writes. -/
+def _root_.D.JOp.wr : D.JOp → Option D.Slot
+  | .copy d _ | .off d | .put d => some d
+  | _ => none
+
+/-- The slots that may differ after a quiet operation runs on one side. -/
+def _root_.D.JOp.taint (o : D.JOp) (K : List D.Slot) : List D.Slot :=
+  match o.wr with
+  | some d => d :: K
+  | none => K
+
+/-- An operation that neither reads nor writes the journal. -/
+def _root_.D.JOp.jfree : D.JOp → Bool
+  | .jpush _ _ | .jforget _ | .panicPt => false
+  | _ => true
+
+/-- The slots of `Z` have their drop flag off in `a`. -/
+def Off (Z : List D.Slot) (a : D.JState) : Prop := ∀ x ∈ Z, a.fr.flg x = false
+
+/-- The slots with their flag off after the operation, from those `Z` with
+    their flag off before: `put`, `lent`, `off` and `clr` leave the slot's
+    flag off, `new` sets it, a `copy` takes its source's. -/
+def _root_.D.JOp.zs (o : D.JOp) (Z : List D.Slot) : List D.Slot :=
+  match o with
+  | .new s => Z.filter (· != s)
+  | .put s | .lent s | .off s | .clr s => s :: Z
+  | .copy d s => if Z.contains s then d :: Z else Z.filter (· != d)
+  | _ => Z
+
+/-- The ideal run's `drop x` against the emitted run's `dropForce x`, on a
+    slot that may not differ. -/
+def forceB (K : List D.Slot) : D.JOp → D.JOp → Bool
+  | .drop x, .dropForce y => x == y && !K.contains x
+  | _, _ => false
+
+/-- The ideal run's `drop x` of a slot whose flag is off. -/
+def goneB (Z : List D.Slot) : D.JOp → Bool
+  | .drop x => Z.contains x
+  | _ => false
+
+/-- A shadow, decided in one pass with at most `n` moves: the same operation
+    on both sides where it may run there, else a scope end (`dropForce` for
+    the ideal `drop`, or nothing for the `drop` of a slot whose flag is off),
+    else the emitted side's quiet operation, else the ideal side's, else a
+    registration moved ahead. The slots that may differ and those whose flag
+    is off at the end, if it finds one. -/
+def shadowB (J : Bool) :
+    Nat → List D.Slot → List D.Slot → List D.JOp → List D.JOp → Option (List D.Slot × List D.Slot)
+  | _, K, Z, [], [] => some (K, Z)
+  | 0, _, _, _, _ => none
+  | n + 1, K, Z, p, q =>
+    match p, q with
+    | o :: p', o' :: q' =>
+      if o = o' ∧ o.rd.all (fun s => !K.contains s) then shadowB J n (o.after K) (o.zs Z) p' q'
+      else if forceB K o o' then shadowB J n K Z p' q'
+      else if o'.quiet J then shadowB J n (o'.taint K) Z p q'
+      else if goneB Z o then shadowB J n K Z p' q
+      else if o.quiet J then shadowB J n (o.taint K) (o.zs Z) p' q
+      else match p' with
+        | .jpush s f :: p'' => if o.jfree then shadowB J n K Z (.jpush s f :: o :: p'') q else none
+        | _ => none
+    | [], o' :: q' => if o'.quiet J then shadowB J n (o'.taint K) Z [] q' else none
+    | o :: p', [] =>
+      if goneB Z o then shadowB J n K Z p' []
+      else if o.quiet J then shadowB J n (o.taint K) (o.zs Z) p' [] else none
+    | [], [] => some (K, Z)
+
+end D.Tie
+
+/-! ## From `D.ShadowEmb` -/
+
+namespace D.Tie
+
+open A2
+
+/-- What a position promises of the two runs: the slots that may differ
+    (`.1`) and those whose flag is off on the ideal side (`.2`). -/
+abbrev SZ := List D.Slot × List D.Slot
+
+/-- `x` promises at least what `y` does: no more slots may differ, and no
+    fewer have their flag off. -/
+def SZ.le (x y : SZ) : Prop := (∀ s ∈ x.1, s ∈ y.1) ∧ (∀ s ∈ y.2, s ∈ x.2)
+
+/-- `SZ.le`, by evaluation. -/
+def SZ.leB (x y : SZ) : Bool := x.1.all (fun s => y.1.contains s) && y.2.all (fun s => x.2.contains s)
+
+/-- `ShRun J A p q B`: from states agreeing but on `A.1`, with the slots of
+    `A.2` off on the ideal side, the ideal operations `p` and the emitted
+    `q`, when both run and the emitted run's every `dropForce` is on a set
+    flag, end agreeing but on `B.1`, with the slots of `B.2` off. -/
+def ShRun (J : Bool) (A : SZ) (p q : List D.JOp) (B : SZ) : Prop :=
+  ∀ (a b a' b' : D.JState), Ag J A.1 a b → Off A.2 a → runJOps p a = some a' →
+    runJOps q b = some b' → D.runJCPreF q b = true → Ag J B.1 a' b' ∧ Off B.2 a'
+
+/-- The ideal chunk of a scope end, by the slot's own bit. -/
+def endOps (own : Var → Bool) (x : Var) : List D.JOp :=
+  if own x then [.jforget x, .drop x, .off x] else [.drop x, .off x]
+
+/-- The ideal chunk of a `let` from a variable, by the slot's own bit. -/
+def varOps (own : Var → Bool) (x y : Var) : List D.JOp :=
+  if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]
+
+/-- The ideal chunk of a call: the loads, the sinks, the panic point and the
+    result's operations. -/
+def callOps (rv : Var → Option Var) (fn : Fn) (x : Var) (args rs : List Var) : List D.JOp :=
+  loadsR fn.params args rs ++ (sinksR fn.params args rs ++
+    .panicPt :: (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x))
+
+/-- The ideal chunk of an assignment from a variable: into an owning slot,
+    what it held is dropped and the owner moved in; into a borrowing one,
+    no slot's block or flag changes. -/
+def asgOps (own : Var → Bool) (x y : Var) : List D.JOp :=
+  if own x then [.drop x, .off x, .copy x y, .off y] else []
+
+/-- A block around a point: its end, what the end promises, and the scopes
+    opened inside it so far, innermost first. -/
+structure XT where
+  pos : Nat × Nat
+  sz : SZ
+  scopes : List Var
+
+/-- The blocks around a point, innermost first. -/
+abbrev XS := List XT
+
+/-- A scope opened inside the innermost block. -/
+def XS.push (x : Var) : XS → XS
+  | [] => []
+  | t :: ts => { t with scopes := x :: t.scopes } :: ts
+
+/-- Where an exit that leaves `n` blocks besides the innermost lands, and what
+    that position promises. -/
+def tgt (Γ : XS) (n : Nat) : Option ((Nat × Nat) × SZ) := Γ[n]?.map fun t => (t.pos, t.sz)
+
+/-- The ideal ends of the scopes such an exit leaves, innermost first. -/
+def exitOps (own : Var → Bool) : XS → Nat → List D.JOp
+  | [], _ => []
+  | t :: _, 0 => t.scopes.flatMap (endOps own)
+  | t :: ts, n + 1 => t.scopes.flatMap (endOps own) ++ exitOps own ts n
+
+/-- The body cannot end normally: every way through it takes an exit. An
+    exit; a loop with no condition; a sequence whose either part cannot; a
+    branch whose arms both cannot; a binding or a scope whose body cannot. -/
+def SK.noNormal : SK → Bool
+  | .exit _ => true
+  | .loop _ => true
+  | .seq a b => a.noNormal || b.noNormal
+  | .ite _ a b => a.noNormal && b.noNormal
+  | .scope _ s => s.noNormal
+  | .letNew _ _ s => s.noNormal
+  | .letExpr _ _ s => s.noNormal
+  | .letView _ _ s => s.noNormal
+  | .letVar _ _ s => s.noNormal
+  | .letcall _ _ _ _ k => k.noNormal
+  | _ => false
+
+/-- `EmbE J P cfg own rv Γ s A KA C KC`: the body `s`, inside the blocks `Γ`,
+    sits in the graph from `A` to `C`, each chunk's emitted operations along a
+    walk shadowing its ideal chunk, from the slots `KA` that may differ at `A`
+    to `KC` at `C`. A block's end is where an exit of it lands; an exit's
+    emitted operations shadow the ends of the scopes it leaves, along a walk
+    to its target. -/
+inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var) :
+    XS → SK → Nat × Nat → SZ → Nat × Nat → SZ → Prop
+  | skip {Γ : XS} {A : Nat × Nat} {K K' : SZ} : SZ.le K K' → EmbE J P cfg own rv Γ .skip A K A K'
+  | seq {Γ : XS} {a b : SK} {A B C : Nat × Nat} {KA KB KC : SZ} :
+      EmbE J P cfg own rv Γ a A KA B KB → EmbE J P cfg own rv Γ b B KB C KC →
+      EmbE J P cfg own rv Γ (.seq a b) A KA C KC
+  | letNew {Γ : XS} {x : Var} {t : Ty} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
+      {q : List D.JOp} :
+      Walk cfg A q B → ShRun J KA [.new x, .jpush x x] q KB →
+      EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
+      EmbE J P cfg own rv Γ (.letNew x t s) A KA C KC
+  | letExpr {Γ : XS} {x : Var} {e : Expr} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
+      {q : List D.JOp} :
+      Walk cfg A q B → ShRun J KA [.put x] q KB →
+      EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
+      EmbE J P cfg own rv Γ (.letExpr x e s) A KA C KC
+  /-- a view's binding: a borrowing slot's, as an expression's -/
+  | letView {Γ : XS} {x y : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
+      {q : List D.JOp} :
+      Walk cfg A q B → ShRun J KA [.put x] q KB →
+      EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
+      EmbE J P cfg own rv Γ (.letView x y s) A KA C KC
+  | letVar {Γ : XS} {x y : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
+      Walk cfg A q B → ShRun J KA (varOps own x y) q KB →
+      EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
+      EmbE J P cfg own rv Γ (.letVar x y s) A KA C KC
+  | scope {Γ : XS} {x : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
+      EmbE J P cfg own rv (XS.push x Γ) s A KA B KB → Walk cfg B q C →
+      ShRun J KB (endOps own x) q KC → EmbE J P cfg own rv Γ (.scope x s) A KA C KC
+  /-- a scope whose body cannot end normally: its end runs only on the exits
+      that leave it, which shadow it (`exitOps`), so it needs no walk of its
+      own -/
+  | scopeX {Γ : XS} {x : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} :
+      s.noNormal = true → EmbE J P cfg own rv (XS.push x Γ) s A KA B KB →
+      EmbE J P cfg own rv Γ (.scope x s) A KA C KC
+  | ite {Γ : XS} {c : Expr} {a b : SK} {A A1 A2 C : Nat × Nat} {K KC : SZ} :
+      Walk cfg A [] A1 → EmbE J P cfg own rv Γ a A1 K C KC →
+      Walk cfg A [] A2 → EmbE J P cfg own rv Γ b A2 K C KC →
+      EmbE J P cfg own rv Γ (.ite c a b) A K C KC
+  | while {Γ : XS} {c : Expr} {s : SK} {A B C : Nat × Nat} {K H : SZ} :
+      SZ.le K H → Walk cfg A [] B → EmbE J P cfg own rv Γ s B H A H → Walk cfg A [] C →
+      EmbE J P cfg own rv Γ (.while c s) A K C H
+  /-- a loop with no condition: its head as a `while`'s, and no way out but an
+      exit, so it does not end where it starts -/
+  | loop {Γ : XS} {s : SK} {A B C : Nat × Nat} {K H KC : SZ} :
+      SZ.le K H → Walk cfg A [] B → EmbE J P cfg own rv Γ s B H A H →
+      EmbE J P cfg own rv Γ (.loop s) A K C KC
+  | letcall {Γ : XS} {x : Var} {f : Nat} {args rs : List Var} {k : SK} {fn : Fn}
+      {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
+      P[f]? = some fn → Walk cfg A q B → ShRun J KA (callOps rv fn x args rs) q KB →
+      EmbE J P cfg own rv Γ (.scope x (.seq .skip k)) B KB C KC →
+      EmbE J P cfg own rv Γ (.letcall x f args rs k) A KA C KC
+  /-- a block: its end is where an exit of it lands -/
+  | block {Γ : XS} {s : SK} {A C : Nat × Nat} {KA KC : SZ} :
+      EmbE J P cfg own rv (⟨C, KC, []⟩ :: Γ) s A KA C KC →
+      EmbE J P cfg own rv Γ (.block s) A KA C KC
+  /-- an exit: the ends of the scopes it leaves, along a walk to its target;
+      it does not end where it starts -/
+  | exit {Γ : XS} {n : Nat} {A C T : Nat × Nat} {KA KC KT : SZ} {q : List D.JOp} :
+      tgt Γ n = some (T, KT) → Walk cfg A q T → ShRun J KA (exitOps own Γ n) q KT →
+      EmbE J P cfg own rv Γ (.exit n) A KA C KC
+  | assignExpr {Γ : XS} {x : Var} {e : Expr} {A C : Nat × Nat} {KA KC : SZ} {q : List D.JOp} :
+      Walk cfg A q C → ShRun J KA [] q KC → EmbE J P cfg own rv Γ (.assignExpr x e) A KA C KC
+  | assignVar {Γ : XS} {x y : Var} {A C : Nat × Nat} {KA KC : SZ} {q : List D.JOp} :
+      Walk cfg A q C → ShRun J KA (asgOps own x y) q KC →
+      EmbE J P cfg own rv Γ (.assignVar x y) A KA C KC
+
+/-- The positions of an emitted embedding, each with the slots that may differ
+    there, and each chunk's emitted operations. A block's end is the body's;
+    an exit's target is its block's. A loop with no condition has a `while`'s
+    positions, its head and its body's start, and no edge out. -/
+inductive EAE where
+  | skip
+  | seq (B : Nat × Nat) (KB : SZ) (a b : EAE)
+  | bind (q : List D.JOp) (B : Nat × Nat) (KB : SZ) (body : EAE)
+  | scope (B : Nat × Nat) (KB : SZ) (q : List D.JOp) (body : EAE)
+  | ite (A1 A2 : Nat × Nat) (a b : EAE)
+  | while (B : Nat × Nat) (H : SZ) (body : EAE)
+  | block (body : EAE)
+  | exit (q : List D.JOp)
+  | assign (q : List D.JOp)
+deriving Repr
+
+/-- A set of slots as a number: bit `x` set for each `x` of `l`. The kernel
+    tests a bit of a number in one step; it finds a member of a list by
+    walking it. -/
+def toMask (l : List D.Slot) : Nat := l.foldr (fun x m => m ||| 2 ^ x) 0
+
+/-- One chunk, checked: its emitted operations `q` along a walk from `A` to
+    `B`, shadowing the ideal `p` from `KA`, with the slots at its end within
+    `KB` (each list read once, into a mask). -/
+def chunkB (J : Bool) (cfg : D.CFG) (n : Nat) (A : Nat × Nat) (KA : SZ)
+    (p q : List D.JOp) (B : Nat × Nat) (KB : SZ) : Bool :=
+  wk cfg n A q B &&
+    match shadowB J n KA.1 KA.2 p q with
+    | some (K', Z') =>
+      K'.all (fun x => (toMask KB.1).testBit x) && KB.2.all (fun x => (toMask Z').testBit x)
+    | none => false
+
+/-- The emitted embedding inside the blocks `Γ`, checked against the
+    positions, with `n` moves allowed per walk and per shadow. -/
+def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var)
+    (n : Nat) : XS → SK → EAE → Nat × Nat → SZ → Nat × Nat → SZ → Bool
+  | _, s, .skip, A, KA, C, KC =>
+    match s with
+    | .skip => A == C && SZ.leB KA KC
+    | _ => false
+  | Γ, s, .seq B KB ea eb, A, KA, C, KC =>
+    match s with
+    | .seq a b =>
+      embBX J P cfg own rv n Γ a ea A KA B KB && embBX J P cfg own rv n Γ b eb B KB C KC
+    | _ => false
+  | Γ, s, .bind q B KB e, A, KA, C, KC =>
+    match s with
+    | .letNew x _ s =>
+      chunkB J cfg n A KA [.new x, .jpush x x] q B KB &&
+        embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
+    | .letExpr x _ s =>
+      chunkB J cfg n A KA [.put x] q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
+    | .letView x _ s =>
+      chunkB J cfg n A KA [.put x] q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
+    | .letVar x y s =>
+      chunkB J cfg n A KA (varOps own x y) q B KB &&
+        embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
+    | .letcall x f args rs k =>
+      match P[f]? with
+      | some fn =>
+        chunkB J cfg n A KA (callOps rv fn x args rs) q B KB &&
+          embBX J P cfg own rv n Γ (.scope x (.seq .skip k)) e B KB C KC
+      | none => false
+    | _ => false
+  | Γ, s, .scope B KB q e, A, KA, C, KC =>
+    match s with
+    | .scope x s =>
+      if s.noNormal then embBX J P cfg own rv n (XS.push x Γ) s e A KA B KB
+      else embBX J P cfg own rv n (XS.push x Γ) s e A KA B KB &&
+        chunkB J cfg n B KB (endOps own x) q C KC
+    | _ => false
+  | Γ, s, .ite A1 A2 ea eb, A, KA, C, KC =>
+    match s with
+    | .ite _ a b =>
+      wk cfg n A [] A1 && embBX J P cfg own rv n Γ a ea A1 KA C KC && wk cfg n A [] A2 &&
+        embBX J P cfg own rv n Γ b eb A2 KA C KC
+    | _ => false
+  | Γ, s, .while B H e, A, KA, C, KC =>
+    match s with
+    | .while _ s =>
+      SZ.leB KA H && KC == H && wk cfg n A [] B && embBX J P cfg own rv n Γ s e B H A H &&
+        wk cfg n A [] C
+    | .loop s => SZ.leB KA H && wk cfg n A [] B && embBX J P cfg own rv n Γ s e B H A H
+    | _ => false
+  | Γ, s, .block e, A, KA, C, KC =>
+    match s with
+    | .block s => embBX J P cfg own rv n (⟨C, KC, []⟩ :: Γ) s e A KA C KC
+    | _ => false
+  | Γ, s, .exit q, A, KA, _, _ =>
+    match s with
+    | .exit k =>
+      match tgt Γ k with
+      | some (T, KT) => chunkB J cfg n A KA (exitOps own Γ k) q T KT
+      | none => false
+    | _ => false
+  | _, s, .assign q, A, KA, C, KC =>
+    match s with
+    | .assignExpr _ _ => chunkB J cfg n A KA [] q C KC
+    | .assignVar x y => chunkB J cfg n A KA (asgOps own x y) q C KC
+    | _ => false
+
+/-- The emitted embedding of a whole body, checked against the positions,
+    with `n` moves allowed per walk and per shadow: no block around it. -/
+def embBE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var)
+    (n : Nat) (s : SK) (e : EAE) (A : Nat × Nat) (KA : SZ) (C : Nat × Nat) (KC : SZ) : Bool :=
+  embBX J P cfg own rv n [] s e A KA C KC
+
+/-- A slot that may differ at the end is a register or off on the ideal side. -/
+def endB (R : List D.Slot) (KC : SZ) : Bool := KC.1.all fun x => R.contains x || KC.2.contains x
+
+/-- No block of the graph registers a slot in the journal. -/
+def noJpushB (cfg : D.CFG) : Bool :=
+  cfg.all fun b => b.ops.all fun o => match o with | .jpush _ _ => false | _ => true
+
+end D.Tie
