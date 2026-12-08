@@ -1,0 +1,22 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+name_token=T
+name_space=F
+name_colon=F
+name_empty=F
+value_plain=T
+value_crlf=F
+value_esc=F
+blob_two_lines=T
+blob_lf_lines=T
+blob_unended=T
+blob_blank_line=F
+blob_bare_cr=F
+blob_no_colon=F
+blob_no_name=F
+blob_control=F
+send_ok=connect
+send_blank_line=refused
+send_bare_cr=refused

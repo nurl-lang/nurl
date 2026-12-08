@@ -12,8 +12,16 @@
 //       reply read as JSON or as an event stream (text/event-stream: the
 //       first event that is the request's response), MCP_CONN_BODY_MAX
 //       bytes of it buffered at most. A redirect is not followed (the
-//       headers may carry a token), and a plain http:// URL to another
-//       machine is refused when the entry carries a credential.
+//       headers may carry a token). A header's name is a token and its
+//       value holds no line break or control byte (no value can add a
+//       header of its own). A plain http:// URL to a machine other than
+//       this one (localhost, 127.x.x.x, [::1]) is refused when the entry
+//       carries a credential in a form recognised here: an Authorization,
+//       Proxy-Authorization or Cookie header, a header whose name holds
+//       token, secret, password, api-key or apikey, or a user or password
+//       in the URL. A credential in the query string (?token=…) or under
+//       a header name not on that list is NOT recognised, and goes as it
+//       is given.
 //
 // A host that starts the servers its user names (ncode, nurllama) opens
 // each with mcp_conn_open, lists its tools and calls them; the session
@@ -25,7 +33,10 @@
 //   ( mcp_entry_line Json ent )              → String  "command arg …", or the URL (a short form)
 //   ( mcp_entry_text Json ent s indent )     → String  what it runs, exactly: the command, each
 //                                            argument and environment value quoted, or the
-//                                            URL and its headers' names (for an approval)
+//                                            URL and its headers' names (for an approval);
+//                                            a control byte, a C1 control or a bidi override
+//                                            anywhere in it is shown escaped (\u001b), never sent
+//                                            to the terminal as it is
 //   ( mcp_conn_open Json ent s client s ver inout String warn ) → !McpConn String
 //                                            started and initialized, or why not
 //                                            (`warn`: what of the entry was not used)
@@ -33,7 +44,8 @@
 //   ( mcp_conn_call McpConn c s tool Json args ) → !Json McpConnErr  the call's result object
 //   ( mcp_conn_err_expired McpConnErr e )    → b  the session ended: open it again, send again
 //   ( mcp_conn_err_unknown McpConnErr e )    → b  it may have been done: never sent again
-//   ( mcp_conn_alive McpConn c )             → b  (a program that exited is not)
+//   ( mcp_conn_alive McpConn c )             → b  (a program that exited is not: asked of the
+//                                            system, not only what the last read found)
 //   ( mcp_conn_share McpConn c )             → McpConn  the same server
 //   ( mcp_conn_none )                        → McpConn  a client of no server (a placeholder)
 //   ( mcp_result_text Json result )          → McpText  its text, and whether it failed
@@ -200,6 +212,63 @@ $ `stdlib/ext/mcp_stdio.nu`
     ^ ( string_new )
 }
 
+// Why a header of `ent`'s cannot be sent: a name that is not a token, a
+// value with a line break or a control byte ("": none).
+@ __mc_bad_header Json ent → String {
+    ?? ( json_obj_get ent `headers` ) {
+        T hv → {
+            : ( Vec String ) ks ( json_obj_keys hv )
+            : ~ i k 0
+            ~ < k ( vec_len [String] ks ) {
+                : String n ( vec_at [String] ks k )
+                ? ( hp_header_name_ok ( string_data n ) ) {} {
+                    : ~ String m ( string_from `the header name ` )
+                    ( __mc_quoted m ( string_data n ) )
+                    ( string_push_str m ` is not one: letters, digits and ! # $ % & ' * + - . ^ _ | ~ only (no space, colon or line break)` )
+                    ^ m
+                }
+                ?? ( json_obj_get hv ( string_data n ) ) {
+                    T x → {
+                        ? ( hp_header_value_ok ( json_as_str x ) ) {} {
+                            : String m ( string_from `the value of its "` )
+                            ( string_push_str m ( string_data n ) )
+                            ( string_push_str m `" header holds a line break or a control character` )
+                            ^ m
+                        }
+                    }
+                    F → {}
+                }
+                = k + k 1
+            }
+        }
+        F → {}
+    }
+    ^ ( string_new )
+}
+
+// Why an environment name of `ent`'s cannot be one: empty, or holding
+// `=` (env(1) would read the rest as the value) ("": none).
+@ __mc_bad_env Json ent → String {
+    ?? ( json_obj_get ent `env` ) {
+        T ev → {
+            : ( Vec String ) ks ( json_obj_keys ev )
+            : ~ i k 0
+            ~ < k ( vec_len [String] ks ) {
+                : String n ( vec_at [String] ks k )
+                ? | == 0 ( string_len n ) ( string_contains n `=` ) {
+                    : ~ String m ( string_from `the environment name ` )
+                    ( __mc_quoted m ( string_data n ) )
+                    ( string_push_str m ` is not one: it is empty or holds "="` )
+                    ^ m
+                } {}
+                = k + k 1
+            }
+        }
+        F → {}
+    }
+    ^ ( string_new )
+}
+
 @ mcp_entry_check Json ent → String {
     ? ( json_is_obj ent ) {} { ^ ( string_from `a server is a JSON object: {"command", "args"} or {"url"}` ) }
     : s cmd ( __mc_str ent `command` )
@@ -211,6 +280,8 @@ $ `stdlib/ext/mcp_stdio.nu`
         : String lu ( string_to_lower ( string_from url ) )
         ? | ( string_starts_with lu `https://` ) ( string_starts_with lu `http://` ) {} { ^ ( string_from `"url" must be an http:// or https:// address` ) }
         ? ( __mc_all_str ent `headers` T ) {} { ^ ( string_from `"headers" must be an object of strings` ) }
+        : String bh ( __mc_bad_header ent )
+        ? > ( string_len bh ) 0 { ^ bh } {}
         // a credential is not sent in the clear across a network: plain
         // http:// only to this machine (anyone on the way could read it
         // and use it)
@@ -231,13 +302,17 @@ $ `stdlib/ext/mcp_stdio.nu`
     ? == ( nurl_str_len cmd ) 0 { ^ ( string_from `no "command" to start (or "url" to reach)` ) } {}
     ? ( __mc_all_str ent `args` F ) {} { ^ ( string_from `"args" must be an array of strings` ) }
     ? ( __mc_all_str ent `env` T ) {} { ^ ( string_from `"env" must be an object of strings` ) }
-    ^ ( string_new )
+    ^ ( __mc_bad_env ent )
 }
 
 @ mcp_entry_line Json ent → String {
-    : String out ( string_from ( __mc_str ent `url` ) )
-    ? > ( string_len out ) 0 { ^ out } {}
-    ( string_push_str out ( __mc_str ent `command` ) )
+    : ~ String out ( string_new )
+    : s url ( __mc_str ent `url` )
+    ? > ( nurl_str_len url ) 0 {
+        ( __mc_esc out url F )
+        ^ out
+    } {}
+    ( __mc_esc out ( __mc_str ent `command` ) F )
     ?? ( json_obj_get ent `args` ) {
         T av → {
             : ~ i k 0
@@ -245,7 +320,7 @@ $ `stdlib/ext/mcp_stdio.nu`
                 ?? ( json_arr_get av k ) {
                     T a → {
                         ( string_push_str out ` ` )
-                        ( string_push_str out ( json_as_str a ) )
+                        ( __mc_esc out ( json_as_str a ) F )
                     }
                     F → {}
                 }
@@ -257,12 +332,86 @@ $ `stdlib/ext/mcp_stdio.nu`
     ^ out
 }
 
-// `v` as a JSON string: quoted, with nothing in it that could pass for
-// two words or another line.
-@ __mc_quote s v → String { ^ ( json_stringify ( json_str_lit v ) ) }
+// `\uXXXX` for the code point `cp` (below 65536).
+@ __mc_uesc inout String out i cp → v {
+    ( string_push_char out 92 )
+    ( string_push_char out 117 )
+    : ~ i sh 12
+    ~ >= sh 0 {
+        : i d & >> cp sh 15
+        ( string_push_char out ? < d 10 + 48 d + 87 d )
+        = sh - sh 4
+    }
+}
+
+// `v` onto `out`, nothing in it that a terminal would act on: a control
+// byte (C0, DEL), a C1 control (U+0080–U+009F, which some terminals take
+// as ESC [ …) and a bidi embedding, override or isolate (U+202A–U+202E,
+// U+2066–U+2069: text shown in another order than it runs) are written
+// as \uXXXX; with `q`, a quote and a backslash are escaped too (the text
+// goes between quotes).
+@ __mc_esc inout String out s v b q → v {
+    : ( Slice u ) sv ( slice_of_str v )
+    : i n ( slice_len [u] sv )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte sv k )
+        : i c1 ? < + k 1 n ( slice_byte sv + k 1 ) 0
+        : i c2 ? < + k 2 n ( slice_byte sv + k 2 ) 0
+        ? | & < c 32 >= c 0 == c 127 {
+            ( __mc_uesc out c )
+            = k + k 1
+        } {
+            ? & == c 194 & >= c1 128 <= c1 159 {
+                ( __mc_uesc out c1 )
+                = k + k 2
+            } {
+                : b bidi & == c 226 | & == c1 128 & >= c2 170 <= c2 174 & == c1 129 & >= c2 166 <= c2 169
+                ? bidi {
+                    ( __mc_uesc out + * - c1 128 64 + 8192 - c2 128 )
+                    = k + k 3
+                } {
+                    ? & q | == c 34 == c 92 { ( string_push_char out 92 ) } {}
+                    ( string_push_char out c )
+                    = k + k 1
+                }
+            }
+        }
+    }
+}
+
+// `v` between quotes, escaped (__mc_esc), onto `m`.
+@ __mc_quoted inout String m s v → v {
+    ( string_push_char m 34 )
+    ( __mc_esc m v T )
+    ( string_push_char m 34 )
+}
+
+// `v` quoted: nothing in it can pass for two words, another line, or
+// anything a terminal would act on.
+@ __mc_quote s v → String {
+    : ~ String out ( string_new )
+    ( __mc_quoted out v )
+    ^ out
+}
+
+// A name (a header's, an environment variable's) as it is when it is
+// letters, digits, `_`, `-` and `.` only; else quoted.
+@ __mc_name inout String out s n → v {
+    : ( Slice u ) sv ( slice_of_str n )
+    : i len ( slice_len [u] sv )
+    : ~ b plain > len 0
+    : ~ i k 0
+    ~ & plain < k len {
+        : i c ( slice_byte sv k )
+        = plain | | & >= c 48 <= c 57 & >= c 65 <= c 90 | | & >= c 97 <= c 122 == c 95 | == c 45 == c 46
+        = k + k 1
+    }
+    ? plain { ( string_push_str out n ) } { ( __mc_quoted out n ) }
+}
 
 @ mcp_entry_text Json ent s indent → String {
-    : String out ( string_new )
+    : ~ String out ( string_new )
     : s url ( __mc_str ent `url` )
     ? > ( nurl_str_len url ) 0 {
         ( string_push_str out indent )
@@ -278,7 +427,7 @@ $ `stdlib/ext/mcp_stdio.nu`
                     : ~ i k 0
                     ~ < k ( vec_len [String] ks ) {
                         ? > k 0 { ( string_push_str out `, ` ) } {}
-                        ( string_push_str out ( string_data ( vec_at [String] ks k ) ) )
+                        ( __mc_name out ( string_data ( vec_at [String] ks k ) ) )
                         = k + k 1
                     }
                     ( string_push_str out ` (values not shown)` )
@@ -320,7 +469,7 @@ $ `stdlib/ext/mcp_stdio.nu`
                 ( string_push_str out `\n` )
                 ( string_push_str out indent )
                 ( string_push_str out ? == k 0 `env:      ` `          ` )
-                ( string_push_str out ( string_data ( vec_at [String] ks k ) ) )
+                ( __mc_name out ( string_data ( vec_at [String] ks k ) ) )
                 ( string_push_str out `=` )
                 ?? ( json_obj_get ev ( string_data ( vec_at [String] ks k ) ) ) { T x → { ( string_push_str out ( string_data ( __mc_quote ( json_as_str x ) ) ) ) } F → {} }
                 = k + k 1
@@ -665,10 +814,15 @@ $ `stdlib/ext/mcp_stdio.nu`
     ^ @ McpConn { . c web io h }
 }
 
+// A program runs while no read has met its closed output and it has not
+// ended — asked of the system now (proc_try_wait), so one that exited
+// between two calls is seen before the next is sent, not by that call.
 @ mcp_conn_alive McpConn c → b {
     ? . c web { ^ T } {}
     ? == 0 ( vec_len [McpStdioClient] . c io ) { ^ F } {}
-    ^ ! ( proc_eof . ( vec_at [McpStdioClient] . c io 0 ) child )
+    : ProcChild ch ( ProcChild_share . ( vec_at [McpStdioClient] . c io 0 ) child )
+    ? ( proc_eof ch ) { ^ F } {}
+    ^ ?? ( proc_try_wait ch ) { T _ → F F → T }
 }
 
 // What a program's failed request means: one that never started did

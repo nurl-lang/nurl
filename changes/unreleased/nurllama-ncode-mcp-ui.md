@@ -20,11 +20,30 @@
   done (the program exited, the connection broke, a 5xx, an answer over
   16 MiB — read while it streams, never held whole), or one that was
   refused. `tools/list` past 64 pages is an error, not a partial list.
-  `mcp_entry_check` refuses credentials (`Authorization`, `Cookie`, a
-  header named like a token, key or password, a password in the URL) over
-  plain `http://` to another machine; `mcp_entry_text` shows an entry
-  whole for a host to ask about it. `stdlib/ext/http.nu` gains
-  `http_stream_open_opts` (a streamed request with timeouts and limits).
+  `mcp_entry_check` refuses a header name that is not a token, a header
+  value with a line break or control character, and an environment name
+  that is empty or holds `=`; and a credential in one of the forms recognised — an `Authorization`,
+  `Proxy-Authorization` or `Cookie` header, a header whose name holds
+  `token`, `secret`, `password`, `api-key` or `apikey`, or a user or
+  password in the URL — is refused over plain `http://` to a machine
+  other than this one (localhost, 127.x.x.x, `[::1]`). A credential in
+  the query string (`?token=…`) or under another header name is not
+  recognised, and is sent as given.
+  `mcp_entry_text` shows an entry whole for a host to ask about it, a
+  control character, C1 control or bidi override in it escaped
+  (`\u001b`); `mcp_entry_line` escapes them too. `mcp_conn_alive` asks
+  the system whether a program has ended (`proc_try_wait`, new in
+  `stdlib/std/process.nu`: a waitpid that does not wait), so one that
+  exited between two calls is started again before the next is sent.
+  `stdlib/ext/http.nu` gains `http_stream_open_opts` (a streamed request
+  with timeouts and limits). The HTTP client (`stdlib/ext/http_pure.nu`)
+  sends a header blob only when it is header lines — each `Name: value`,
+  the name a token, the value free of control bytes, ended by CRLF or LF
+  — and a User-Agent with no control byte; otherwise the request fails
+  as `HttpInvalidUrl` before anything is sent, so no value can end its
+  line and add a header or end the header block (`hp_headers_ok`,
+  `hp_header_name_ok`, `hp_header_value_ok`;
+  `compiler/tests/http_header_injection.nu`).
 - **nurllama: the web chat's model calls the tools of MCP servers.** The
   page's *MCP servers…* dialog lists, adds and removes them: a command the
   server starts (stdio, with an optional environment) or a URL (Streamable
@@ -38,7 +57,11 @@
   began. A model whose template takes no tools is told so instead. A
   command runs as nurllama's user, for anyone with the server's token,
   and the dialog says so. The config file is written owner-only, under
-  one lock, and one that cannot be read is not written over.
+  one lock, and one that cannot be read is not written over. A request
+  that changes something under `/web/` from another site's page (a
+  foreign `Origin`, `Sec-Fetch-Site: cross-site`) or with a body not sent
+  as `application/json` is refused; a server with no token that the
+  network reaches adds no command server.
 - **ncode: `/mcp`.** `/mcp` lists the MCP servers; `/mcp add NAME COMMAND
   ARGS…` or `/mcp add NAME URL` saves one to the user's config file and
   starts it (its tools are the model's from the next turn); `/mcp remove
@@ -47,4 +70,4 @@
   unasked (`--yes`), showing the server whole (command, arguments,
   environment). ncode now speaks to HTTP MCP servers (`url`, `headers`)
   and passes a server's `env`; it keeps where each server came from, and
-  writes the user's config owner-only.
+  writes the user's config owner-only, each change under its lock.

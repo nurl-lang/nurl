@@ -116,7 +116,7 @@ $ `stdlib/ext/mcp_conn.nu`
                     : String v ?? ( env_get `MCP_CONN_MARK` ) { T x → x F → ( string_from `(none)` ) }
                     = res ( text_result ( string_data v ) F )
                 } {
-                    = res ( text_result `no such tool` T )
+                    = res ( text_result ? != 0 ( nurl_str_eq ( string_data tool ) `bye` ) `bye` `no such tool` == 0 ( nurl_str_eq ( string_data tool ) `bye` ) )
                 }
             }
         }
@@ -125,7 +125,8 @@ $ `stdlib/ext/mcp_conn.nu`
     ( nurl_print ( string_data line ) )
     ( nurl_print `\n` )
     ( flush )
-    ^ T
+    // `bye` is answered, and then the program ends
+    ^ == 0 ( nurl_str_eq ( string_data ( str_at req `params.name` ) ) `bye` )
 }
 
 @ child_serve → i {
@@ -451,6 +452,24 @@ $ `stdlib/ext/mcp_conn.nu`
         }
         F e → { ( label `stdio_open` ( string_data e ) ) }
     }
+    // a program that ends between two calls is seen to have ended before
+    // the next is sent (no read has met its closed output yet)
+    ?? ( mcp_conn_open ent `mcp_conn_test` `1.0.0` warn ) {
+        T c → {
+            : String said ?? ( mcp_conn_call c `bye` ( json_obj_new ) ) {
+                T r → . ( mcp_result_text r ) text
+                F e → . e msg
+            }
+            ( label `stdio_bye` ( string_data said ) )
+            : ~ i k 0
+            ~ & < k 100 ( mcp_conn_alive c ) {
+                ( sleep_ms 20 )
+                = k + k 1
+            }
+            ( label `stdio_ended_between_calls` ( yn ! ( mcp_conn_alive c ) ) )
+        }
+        F e → { ( label `stdio_open2` ( string_data e ) ) }
+    }
 }
 
 @ http_case → v {
@@ -500,6 +519,58 @@ $ `stdlib/ext/mcp_conn.nu`
     }
 }
 
+// {"url": url, "headers": {name: value}}
+@ hdr_entry s url s name s value → Json {
+    : Json e ( json_obj_new )
+    : b _1 ( json_obj_set e `url` ( json_str_lit url ) )
+    : Json h ( json_obj_new )
+    : b _2 ( json_obj_set h name ( json_str_lit value ) )
+    : b _3 ( json_obj_set e `headers` h )
+    ^ e
+}
+
+// `a` with the bytes of `b` (ints) after it.
+@ with_bytes s a ( Vec i ) b → String {
+    : ~ String out ( string_from a )
+    : ~ i k 0
+    ~ < k ( vec_len [i] b ) {
+        ( string_push_char out ( vec_at [i] b k ) )
+        = k + k 1
+    }
+    ^ out
+}
+
+@ bytes3 i a i b i c → ( Vec i ) {
+    : ~ ( Vec i ) v ( vec_new [i] )
+    ( vec_push [i] v a )
+    ? >= b 0 { ( vec_push [i] v b ) } {}
+    ? >= c 0 { ( vec_push [i] v c ) } {}
+    ^ v
+}
+
+// What a terminal would be handed: ESC, a C1 CSI, a bidi override in
+// the command, its arguments and its environment's names and values.
+@ hostile_case → v {
+
+    : String key ( with_bytes `K` ( bytes3 27 91 50 ) )
+    : String csi ( with_bytes `v` ( bytes3 194 155 -1 ) )
+    : String rlo ( with_bytes `run` ( bytes3 226 128 174 ) )
+    : Json e ( json_obj_new )
+    : b _1 ( json_obj_set e `command` ( json_str_lit ( string_data rlo ) ) )
+    : Json a ( json_arr_new )
+    : b _2 ( json_arr_push a ( json_str_lit ( string_data ( with_bytes `x` ( bytes3 27 10 13 ) ) ) ) )
+    : b _3 ( json_obj_set e `args` a )
+    : Json env ( json_obj_new )
+    : b _4 ( json_obj_set env ( string_data key ) ( json_str_lit ( string_data csi ) ) )
+    : b _5 ( json_obj_set e `env` env )
+    ( nurl_print `entry_text_hostile:\n` )
+    ( nurl_print ( string_data ( mcp_entry_text e `  ` ) ) )
+    ( nurl_print `\n` )
+    ( label `entry_line_hostile` ( string_data ( mcp_entry_line e ) ) )
+    : Json u ( hdr_entry `https://mcp.example.com/mcp` ( string_data ( with_bytes `X-` ( bytes3 27 -1 -1 ) ) ) `v` )
+    ( label `hostile_header_name` ( string_data ( mcp_entry_check u ) ) )
+}
+
 @ main → i {
     : String mode ( env_arg 1 )
     ? != 0 ( nurl_str_eq ( string_data mode ) `--mcp-stdio` ) { ^ ( child_serve ) } {}
@@ -516,6 +587,17 @@ $ `stdlib/ext/mcp_conn.nu`
     ( label `plain_local` ( yn == 0 ( string_len ( mcp_entry_check ( entry `{"url":"http://localhost:9/mcp","headers":{"Authorization":"Bearer x"}}` ) ) ) ) )
     ( label `plain_v6_local` ( yn == 0 ( string_len ( mcp_entry_check ( entry `{"url":"http://[::1]:9/mcp","headers":{"Authorization":"Bearer x"}}` ) ) ) ) )
     ( label `https_remote` ( yn == 0 ( string_len ( mcp_entry_check ( entry `{"url":"https://mcp.example.com/mcp","headers":{"Authorization":"Bearer x"}}` ) ) ) ) )
+    // (a credential in the query string is not recognised: it goes as given)
+    ( label `plain_query_token_not_seen` ( yn == 0 ( string_len ( mcp_entry_check ( entry `{"url":"http://mcp.example.com/mcp?token=secret"}` ) ) ) ) )
+    // a header value cannot end its line and start a header of its own
+    : String inj ( with_bytes `ok` ( bytes3 13 10 -1 ) )
+    : String inj2 ( string_clone inj )
+    ( string_push_str inj2 `Authorization: Bearer x` )
+    ( label `header_crlf` ( string_data ( mcp_entry_check ( hdr_entry `https://mcp.example.com/mcp` `X-Test` ( string_data inj2 ) ) ) ) )
+    ( label `header_name_space` ( string_data ( mcp_entry_check ( hdr_entry `https://mcp.example.com/mcp` `X Test` `v` ) ) ) )
+    ( label `header_ok_https` ( yn == 0 ( string_len ( mcp_entry_check ( hdr_entry `https://mcp.example.com/mcp` `Authorization` `Bearer x` ) ) ) ) )
+    ( label `env_name_eq` ( string_data ( mcp_entry_check ( entry `{"command":"x","env":{"A=B":"c"}}` ) ) ) )
+    ( hostile_case )
     ( nurl_print `entry_text:\n` )
     ( nurl_print ( string_data ( mcp_entry_text ( entry `{"command":"nurl-mcp","args":["--root","a b","x\"y"],"env":{"PATH":"./bin","K":"v"}}` ) `  ` ) ) )
     ( nurl_print `\n` )
