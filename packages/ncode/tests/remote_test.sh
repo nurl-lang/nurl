@@ -16,8 +16,11 @@
 #       (allowed, then refused) and at the terminal; the browser sees the
 #       question go
 #    4. the browser sees the turns and the tool calls as events
-#    5. /remote off closes it
-#    6. a saved conversation taken up again (--continue) takes its
+#    5. an image the browser sends reaches the model as an image part
+#       (ncode fetches it from the relay with the session's secret; the
+#       relay gives it to no one else)
+#    6. /remote off closes it
+#    7. a saved conversation taken up again (--continue) takes its
 #       /remote session up with it: after ncode was killed, the same
 #       session, still the browser's; after it ended (the session closed),
 #       the same one reopened where the relay can, else a new one with
@@ -136,6 +139,28 @@ ok(any(c.startswith("write_file(") for c in calls) and any(c.startswith("run_com
 ok(any(e["t"] == "tool" and e.get("call", "").startswith("run_command(") and not e.get("error") and "hello from the shell" in e.get("output", "") for e in ev),
    "the command allowed at the terminal ran", [e for e in ev if e["t"] == "tool"])
 ok(open(W + "/proj/out/a.txt").read() == "one\ntwo\n", "the refused edit did not happen")
+# an image the browser sends: ncode fetches it from the relay (with the
+# session's secret only) and the model gets it as an image part
+import struct, zlib
+def png(w, h, rgb):
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+open(W + "/dot.png", "wb").write(png(8, 8, (255, 0, 0)))
+up = json.loads(curl(A, "-X", "POST", "-H", "Content-Type: image/png", "--data-binary", "@" + W + "/dot.png", R + "/web/uploads?name=dot.png") or "{}")
+fid = up.get("id")
+nreq = len(open(W + "/requests.log").read().splitlines())
+web(f"/web/remote/{sid}/say", {"text": "what color is this?", "attachments": [fid]})
+ok(until(lambda: "what color is this?" in buf and "dot.png" in buf), "a browser's image is the next turn, named", buf[-300:])
+def img_req():
+    ls = open(W + "/requests.log").read().splitlines()[nreq:]
+    return [l for l in ls if "what color is this?" in l]
+got = until(img_req, 20)
+ok(got and '"image_url"' in got[0] and "data:image/png;base64," in got[0] and "[image: dot.png]" in got[0], "the model gets the image as an image part", (got or [""])[0][:400])
+ok(got and "not text, so its contents are not shown" not in got[0], "… and no note that it was not shown", (got or [""])[0][:400])
+p = subprocess.run(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "5", f"{R}/remote/{sid}/files/{fid}"], capture_output=True, text=True)
+ok(p.stdout == "404", "the file is not given out without the session's secret", p.stdout)
+until(lambda: (lambda d: d if d and not d["busy"] else None)(web(f"/web/remote/{sid}")), 20)
 os.write(fd, b"/remote off\r")
 ok(until(lambda: re.search(r"remote: closed\r?\n", buf)), "/remote off (the server told)", buf[-300:])
 ok(until(lambda: (web("/web/remote") or [{}])[0].get("closed")), "the browser sees it closed")

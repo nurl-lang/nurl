@@ -39,7 +39,8 @@
 //    ( rem_pair s code s guid )                    → i       the session adopted (-1: no such code)
 //    ( rem_list_json s guid )                      → String
 //    ( rem_get_json i id s guid i ver )            → String  "" when not this browser's
-//    ( rem_say i id s guid s text Json files s context )  → i  REM_SENT, REM_NONE, REM_FULL
+//    ( rem_say i id s guid s text Json files s context s context_images )  → i  REM_SENT, REM_NONE, REM_FULL
+//    ( rem_file_owner i id s secret i fid )  → String  the owner, when the agent was sent upload fid
 //    ( rem_answer i id s guid i ask b yes )        → i       … or REM_STALE
 //    ( rem_end i id s guid b drop )                → i       REM_SENT, REM_NONE: the browser
 //                                                            disconnects the agent (drop: and
@@ -67,6 +68,7 @@ $ `weblog.nu`
 : i REM_EVENT_MAX 262144  // an event's bytes: a longer one is kept as a note saying so
 : i REM_SEEN_MS 45000  // an agent not heard from for this long is away
 : i REM_INBOX 64  // messages waiting for an agent that stopped polling
+: i REM_FILES 256  // the browser's files an agent may still fetch (the newest)
 : i REM_INBOX_BYTES 8388608  // … and their bytes (files' text included)
 : i REM_POLLERS 8  // polls waiting at once: the rest of the workers serve the browsers
 
@@ -107,6 +109,10 @@ $ `weblog.nu`
     i efirst  // events[0]'s number in the session (the ones before it trimmed)
     b resync  // a write of its events failed: the next one writes them all
     b evicted  // let go by rem_open: never written again (its rows are gone)
+    // the browser's files the agent was sent (their upload ids): the ones
+    // it may fetch (rem_file_ok). Not kept in the history: on a restart
+    // they are the ones its inbox still holds
+    ( Vec i ) sent
 }
 
 : RemList {
@@ -189,7 +195,7 @@ $ `weblog.nu`
     : i id . st next
     : ~ RemSess nx @ RemSess {
         id ( string_clone secret ) ( string_clone code ) ( string_new ) ( string_from client ) ( string_from cwd ) ( string_from model ) ( string_new )
-        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0 0 0 F F
+        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0 0 0 F F ( vec_new [i] )
     }
     ? persist {} { = . nx evicted T }
     // (an evicted session with rows: queued for deletion whether or not
@@ -669,6 +675,9 @@ $ `weblog.nu`
                 ^ REM_FULL
             } {}
             ( vec_push [String] . x inbox txt )
+            ( __rem_add_files . x sent msg T )
+            // (the newest REM_FILES kept: an agent fetches a file soon after)
+            ~ > ( vec_len [i] . x sent ) REM_FILES { ?? ( vec_remove [i] . x sent 0 ) { T _o → {} F → {} } }
             // (answered: the browser shows no question until the agent asks again)
             ? > ask 0 {
                 = . x answered ask
@@ -684,16 +693,107 @@ $ `weblog.nu`
     }
 }
 
+// `id` added to `ids` when it is not there yet.
+@ __rem_add_id inout ( Vec i ) ids i id → v {
+    : ~ i j 0
+    ~ < j ( vec_len [i] ids ) { ? == ( vec_at [i] ids j ) id { ^ } {} = j + j 1 }
+    ( vec_push [i] ids id )
+}
+
+// `id` moved to the end of `ids` (the newest: kept the longest), once.
+@ __rem_touch_id inout ( Vec i ) ids i id → v {
+    : ~ i j 0
+    ~ < j ( vec_len [i] ids ) {
+        ? == ( vec_at [i] ids j ) id { ?? ( vec_remove [i] ids j ) { T _o → {} F → {} } } { = j + j 1 }
+    }
+    ( vec_push [i] ids id )
+}
+
+// The upload ids of a say message's files, added to `ids` (each once; with
+// `fresh`, a message sent now: its ids become the newest).
+@ __rem_add_files inout ( Vec i ) ids Json msg b fresh → v {
+    ?? ( json_obj_get msg `files` ) {
+        T fa → {
+            : ~ i k 0
+            ~ < k ( json_arr_len fa ) {
+                ?? ( json_arr_get fa k ) {
+                    T f → { ?? ( json_obj_get f `id` ) { T v → { ? fresh { ( __rem_touch_id ids ( json_as_int v ) ) } { ( __rem_add_id ids ( json_as_int v ) ) } } F → {} } }
+                    F → {}
+                }
+                = k + k 1
+            }
+        }
+        F → {}
+    }
+}
+
+// The files a restored session's agent may still fetch: those its saved
+// state lists — kept apart from the inbox, since an agent acknowledges a
+// message before it fetches the message's images, and in the order they
+// were sent (the newest last); a state saved before that list was kept:
+// those its inbox's messages name.
+@ __rem_state_files Json o ( Vec String ) inbox → ( Vec i ) {
+    ?? ( json_obj_get o `files` ) {
+        T fa → {
+            : ~ ( Vec i ) ids ( vec_new [i] )
+            : ~ i j 0
+            ~ < j ( json_arr_len fa ) { ?? ( json_arr_get fa j ) { T v → { ( __rem_add_id ids ( json_as_int v ) ) } F → {} } = j + j 1 }
+            ~ > ( vec_len [i] ids ) REM_FILES { ?? ( vec_remove [i] ids 0 ) { T _o → {} F → {} } }
+            ^ ids
+        }
+        F → {}
+    }
+    : ~ ( Vec i ) ids ( __rem_inbox_files inbox )
+    ~ > ( vec_len [i] ids ) REM_FILES { ?? ( vec_remove [i] ids 0 ) { T _o → {} F → {} } }
+    ^ ids
+}
+
+// The files an inbox's messages name.
+@ __rem_inbox_files ( Vec String ) inbox → ( Vec i ) {
+    : ~ ( Vec i ) ids ( vec_new [i] )
+    : ~ i k 0
+    ~ < k ( vec_len [String] inbox ) {
+        ?? ( json_parse ( string_data ( vec_at [String] inbox k ) ) ) { T m → { ( __rem_add_files ids m F ) } F _ → {} }
+        = k + k 1
+    }
+    ^ ids
+}
+
+// The owner of session `id` when `secret` is its agent's and the browser
+// sent that agent upload `fid`; "" when not.
+@ rem_file_owner i id s secret i fid → String {
+    ?? ( __rem_find id ) {
+        T h → {
+            : RemSess x ( locked_take [RemSess] h )
+            : ~ String r ( string_new )
+            ? ( nurl_str_eq ( string_data . x secret ) secret ) {
+                : ~ i k 0
+                ~ < k ( vec_len [i] . x sent ) { ? == ( vec_at [i] . x sent k ) fid { = r ( string_clone . x owner ) } {} = k + k 1 }
+            } {}
+            ( locked_restore [RemSess] h x )
+            ^ r
+        }
+        F → { ^ ( string_new ) }
+    }
+}
+
 // `text` for the agent, with the files sent along: `files` their heads
-// ({id, name, mime, size}) for the transcript, `context` what the model
-// gets of them (as a web chat's turn has them).
-@ rem_say i id s guid s text Json files s context → i {
+// ({id, name, mime, size, and `image` for a PNG or JPEG}) for the
+// transcript, `context` what the model gets of them (as a web chat's turn
+// has them) and `context_images` the same with the images left out — an
+// agent that fetches them (GET /remote/:id/files/:fid) reads that one; it
+// is sent only when it differs from `context`.
+@ rem_say i id s guid s text Json files s context s context_images → i {
     : Json o ( json_obj_new )
     : b _1 ( json_obj_set o `t` ( json_str_lit `say` ) )
     : b _2 ( json_obj_set o `text` ( json_str_lit text ) )
     ? > ( json_arr_len files ) 0 {
         : b _3 ( json_obj_set o `files` ( json_clone files ) )
         : b _4 ( json_obj_set o `context` ( json_str_lit context ) )
+        // (only when the images make it another text: the agent reads
+        // `context` when it is not there, and twice the text could
+        // overflow the inbox)
+        ? ( nurl_str_eq context context_images ) {} { : b _5 ( json_obj_set o `context_images` ( json_str_lit context_images ) ) }
     } {}
     ^ ( __rem_send id guid o 0 )
 }
@@ -785,6 +885,10 @@ $ `weblog.nu`
         = k + k 1
     }
     : b _18 ( json_obj_set o `inbox` ib )
+    : Json fs ( json_arr_new )
+    = k 0
+    ~ < k ( vec_len [i] . x sent ) { : b _f ( json_arr_push fs ( json_int ( vec_at [i] . x sent k ) ) ) = k + k 1 }
+    : b _19 ( json_obj_set o `files` fs )
     ^ ( json_stringify o )
 }
 
@@ -926,6 +1030,7 @@ $ `weblog.nu`
                         . r id ( __rem_str o `secret` ) ( __rem_str o `code` ) ( __rem_str o `owner` ) ( __rem_str o `client` ) ( __rem_str o `cwd` ) ( __rem_str o `model` ) ( __rem_str o `title` )
                         ( __rem_jint o `created` ) ( __rem_jint o `updated` ) now evs ( string_new ) ( string_new ) F ( __rem_jint o `ask_id` ) ( __rem_str o `ask_text` ) inbox
                         ( __rem_jbool o `closed` ) now F now ( __rem_str o `tokens` ) sq ( __rem_jint o `answered` ) eb ef gap F
+                        ( __rem_state_files o inbox )
                     } ) )
                     = loaded + loaded 1
                 }

@@ -3538,7 +3538,7 @@ $ `deps/hub/src/hub.nu`
 // other kind named (this model cannot see an image, a video or a binary).
 @ __web_turn_text Json mo → String {
     : ~ ( Vec ( Vec u ) ) none ( vec_new [( Vec u )] )
-    ^ ( __web_turn_text_img mo F none )
+    ^ ( __web_turn_text_img mo 0 none )
 }
 
 // A PNG or JPEG file's bytes (what the vision tower reads)?
@@ -3557,9 +3557,11 @@ $ `deps/hub/src/hub.nu`
     ^ | | != 0 ( nurl_str_starts mime `image/` ) == 0 ( nurl_str_len mime ) != 0 ( nurl_str_eq mime `application/octet-stream` )
 }
 
-// The same, `vision` on: a PNG or JPEG goes to `imgs`, its placeholder
-// before what was typed (the model sees it).
-@ __web_turn_text_img Json mo b vision inout ( Vec ( Vec u ) ) imgs → String {
+// The same, by `mode`: 0 as above; 1 (a model that sees) a PNG or JPEG
+// goes to `imgs`, its placeholder before what was typed; 2 (a /remote
+// agent, which fetches the images itself) a PNG or JPEG is left out.
+@ __web_turn_text_img Json mo i mode inout ( Vec ( Vec u ) ) imgs → String {
+    : b vision > mode 0
     : ~ String out ( __api_str mo `content` `` )
     : ~ String pre ( string_new )
     ?? ( json_obj_get mo `attachments` ) {
@@ -3578,8 +3580,10 @@ $ `deps/hub/src/hub.nu`
                                     ?? ( read_file_bytes ( string_data fpath ) ) {
                                         T bs → {
                                             ? ( __web_is_image bs ) {
-                                                ( vec_push [( Vec u )] imgs bs )
-                                                ( string_push_str pre API_IMG_MARK )
+                                                ? == mode 1 {
+                                                    ( vec_push [( Vec u )] imgs bs )
+                                                    ( string_push_str pre API_IMG_MARK )
+                                                } {}
                                                 = seen T
                                             } {}
                                         }
@@ -3645,7 +3649,7 @@ $ `deps/hub/src/hub.nu`
         ?? ( json_arr_get history k ) {
             T mo → {
                 : String role ( __api_str mo `role` `user` )
-                : String text ( __web_turn_text_img mo vision imgs )
+                : String text ( __web_turn_text_img mo ? vision 1 0 imgs )
                 ( vec_push [ChatMsg] msgs ( chat_msg ( string_data role ) ( string_data text ) ) )
             }
             F → {}
@@ -4367,6 +4371,7 @@ $ `deps/hub/src/hub.nu`
                                 : b _2 ( json_obj_set f `name` ( json_str_lit ( string_data . ha name ) ) )
                                 : b _3 ( json_obj_set f `mime` ( json_str_lit ( string_data . ha mime ) ) )
                                 : b _4 ( json_obj_set f `size` ( json_int . ha size ) )
+                                ? ( __web_upload_is_image ha ) { : b _im ( json_obj_set f `image` ( json_bool T ) ) } {}
                                 : b _5 ( json_arr_push files f )
                                 : Json r ( json_obj_new )
                                 : b _6 ( json_obj_set r `id` ( json_int aid ) )
@@ -4385,7 +4390,43 @@ $ `deps/hub/src/hub.nu`
     : Json mo ( json_obj_new )
     : b _m ( json_obj_set mo `attachments` refs )
     : String context ( __web_turn_text mo )
-    ^ ( __web_rem_sent resp ( rem_say ( __rem_id ps ) ( string_data guid ) ( string_data text ) files ( string_data context ) ) )
+    : ~ ( Vec ( Vec u ) ) none ( vec_new [( Vec u )] )
+    : String cimg ( __web_turn_text_img mo 2 none )
+    ^ ( __web_rem_sent resp ( rem_say ( __rem_id ps ) ( string_data guid ) ( string_data text ) files ( string_data context ) ( string_data cimg ) ) )
+}
+
+// An upload that is a PNG or JPEG (its type, then its first bytes).
+@ __web_upload_is_image HistAtt ha → b {
+    ? ( __web_may_be_image ( string_data . ha mime ) ) {} { ^ F }
+    : String fpath ( path_join ( string_data ( __web_uploads_dir ) ) ( string_data . ha file ) )
+    ?? ( read_file_bytes ( string_data fpath ) ) { T bs → { ^ ( __web_is_image bs ) } F _ → { ^ F } }
+}
+
+// GET /remote/:id/files/:fid — a file the browser sent the agent, to the
+// agent (its secret): the bytes, as uploaded. 404 for any other.
+@ __remote_file HttpRequest req Params ps → HttpResponse {
+    ? ( __api_authed req ) {} { ^ ( __web_unauth ) }
+    : i fid ?? ( params_get ps `fid` ) { T v → ?? ( string_to_int v ) { T n → n F _ → -1 } F → -1 }
+    : String owner ( rem_file_owner ( __rem_id ps ) ( string_data ( __rem_secret req ) ) fid )
+    ? == 0 ( string_len owner ) { ^ ( response_text 404 `{"error":"not found"}\n` ) } {}
+    ?? ( hist_att_get fid ) {
+        T ha → {
+            ? ( nurl_str_eq ( string_data . ha guid ) ( string_data owner ) ) {} { ^ ( response_text 404 `{"error":"not found"}\n` ) }
+            : String fpath ( path_join ( string_data ( __web_uploads_dir ) ) ( string_data . ha file ) )
+            ?? ( read_file_bytes ( string_data fpath ) ) {
+                T bs → {
+                    : HttpResponse resp ( response_new 200 )
+                    ( response_set_header resp `Content-Type` `application/octet-stream` )
+                    ( response_set_header resp `X-Content-Type-Options` `nosniff` )
+                    ( response_set_body_bytes resp bs )
+                    ^ resp
+                }
+                F _ → { ^ ( response_text 404 `{"error":"the file is gone"}\n` ) }
+            }
+        }
+        F → {}
+    }
+    ^ ( response_text 404 `{"error":"not found"}\n` )
 }
 
 // The answer to a browser's message or answer for the agent (REM_*).
@@ -4643,6 +4684,7 @@ $ `deps/hub/src/hub.nu`
     ( http_app_get a `/remote/:id/poll` \ HttpRequest rq Params ps → HttpResponse { ^ ( __remote_poll rq ps ) } )
     ( http_app_post a `/remote/:id/close` \ HttpRequest rq Params ps → HttpResponse { ^ ( __remote_close rq ps ) } )
     ( http_app_post a `/remote/:id/reopen` \ HttpRequest rq Params ps → HttpResponse { ^ ( __remote_reopen rq ps ) } )
+    ( http_app_get a `/remote/:id/files/:fid` \ HttpRequest rq Params ps → HttpResponse { ^ ( __remote_file rq ps ) } )
     ( http_app_post a `/web/remote/pair` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote_pair rq ps ) } )
     ( http_app_get a `/web/remote` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remotes rq ps ) } )
     ( http_app_get a `/web/remote/:id` \ HttpRequest rq Params ps → HttpResponse { ^ ( __web_remote rq ps ) } )

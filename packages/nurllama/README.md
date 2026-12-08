@@ -643,7 +643,9 @@ and the model learns only its name, type and size. A PNG or JPEG goes to
 a model that has a vision projector as an image it sees (see *Images*);
 any other model learns only its name. Pictures and video are shown in the
 conversation. A remote session's files reach the agent as text the same
-way; a PNG or JPEG among them reaches it only by name, type and size.
+way; a PNG or JPEG among them is marked as an image, and the agent fetches
+it (`GET /remote/:id/files/:fid`, with the session's secret) to send to
+its model as one (ncode 0.4.0 does).
 
 **Light and dark.** The page follows the system's theme; the ◐ button in
 the bar picks light or dark instead (☀ / ☾; a third click goes back to

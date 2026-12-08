@@ -4,7 +4,11 @@
 // a fixed script of tool calls; each request's messages are appended to
 // the --log file, one JSON line per request, for the test to inspect.
 //
-//   mock_server --port N --log FILE [--plain] [--mcp] [--flaky] [--ctx BYTES] [--sumctx BYTES] [--window N]
+//   mock_server --port N --log FILE [--plain] [--mcp] [--image] [--no-images] [--flaky] [--ctx BYTES] [--sumctx BYTES] [--window N]
+//
+// --image: the script is one read_file of pic.png, then the answer.
+// --no-images: a request with an image part in it is refused with 400, as
+// a server whose model does not take images refuses it.
 //
 // GET /v1/models lists two models (for the setup wizard), and with
 // --window a third, `mock`, whose context_length is N.
@@ -68,6 +72,13 @@ $ `stdlib/std/thread.nu`
         ( json_arr_push calls ( call `c5` `search` `{"pattern": "th+ree", "path": "out"}` ) )
         ( json_arr_push calls ( call `c6` `no_such_tool` `{}` ) )
     } {}
+    ^ calls
+}
+
+// --image's script: read the picture, then answer.
+@ image_script i n → Json {
+    : Json calls ( json_arr_new )
+    ? == n 0 { ( json_arr_push calls ( call `i1` `read_file` `{"path": "pic.png"}` ) ) } {}
     ^ calls
 }
 
@@ -193,7 +204,7 @@ $ `stdlib/std/thread.nu`
     ^ ( json_stringify r )
 }
 
-@ h_chat HttpRequest req Params p s log b plain_reply b mcp b flaky i ctx i sumctx → HttpResponse {
+@ h_chat HttpRequest req Params p s log b plain_reply b mcp b flaky i ctx i sumctx b image b no_images → HttpResponse {
     // --flaky: the first request gets a 503 (and the log a line saying so)
     ? & flaky ! ( file_exists log ) {
         ( append_file log `503\n` )
@@ -270,7 +281,17 @@ $ `stdlib/std/thread.nu`
     ? & > ctx 0 > size ctx {
         ^ ( response_text 400 `{"error":{"message":"prompt is longer than the model's context","code":"context_length_exceeded"}}` )
     } {}
-    : Json calls ( script tools mcp )
+    ? no_images {
+        ?? ( json_obj_get body `messages` ) {
+            T ms → {
+                ? >= ( nurl_str_find ( string_data ( json_stringify ms ) ) `"image_url"` ) 0 {
+                    ^ ( response_text 400 `{"error":{"message":"this model cannot see images"}}` )
+                } {}
+            }
+            F → {}
+        }
+    } {}
+    : Json calls ? image ( image_script tools ) ( script tools mcp )
     : HttpResponse r ( response_new 200 )
     ? plain_reply {
         ( response_set_header r `Content-Type` `application/json` )
@@ -289,6 +310,8 @@ $ `stdlib/std/thread.nu`
     ( args_flag ap `plain` 0 `answer whole JSON replies, not event streams` )
     ( args_flag ap `mcp` 0 `call the echo tool of tests/mcp_echo.nu instead` )
     ( args_flag ap `flaky` 0 `answer the first request with 503` )
+    ( args_flag ap `image` 0 `the script reads pic.png, then answers` )
+    ( args_flag ap `no-images` 0 `refuse requests with an image part (400)` )
     ( args_opt ap `ctx` 0 `BYTES` `refuse requests whose messages are longer (the context is full)` )
     ( args_opt ap `sumctx` 0 `BYTES` `refuse summary requests whose messages are longer` )
     ( args_opt ap `window` 0 `N` `list a model "mock" with context_length N` )
@@ -299,6 +322,8 @@ $ `stdlib/std/thread.nu`
     : b plain_reply ( args_present ap `plain` )
     : b mcp ( args_present ap `mcp` )
     : b flaky ( args_present ap `flaky` )
+    : b image ( args_present ap `image` )
+    : b no_images ( args_present ap `no-images` )
     : ~ i ctx 0
     ?? ( args_value ap `ctx` ) { T v → { ?? ( string_to_int v ) { T x → { = ctx x } F _ → {} } } F → {} }
     : ~ i sumctx 0
@@ -321,6 +346,6 @@ $ `stdlib/std/thread.nu`
         ( response_set_body_str r ( string_data models ) )
         ^ r
     } )
-    ( http_app_post a `/v1/chat/completions` \ HttpRequest req Params p → HttpResponse { ^ ( h_chat req p ( string_data log ) plain_reply mcp flaky ctx sumctx ) } )
+    ( http_app_post a `/v1/chat/completions` \ HttpRequest req Params p → HttpResponse { ^ ( h_chat req p ( string_data log ) plain_reply mcp flaky ctx sumctx image no_images ) } )
     ^ ( http_app_listen a `127.0.0.1` port )
 }

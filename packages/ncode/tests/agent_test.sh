@@ -15,7 +15,10 @@
 #  compressed when the server says it overflows, when the model's
 #  context_length is nearly full, and by /compress (with /tokens); a
 #  conversation saved and taken up again (--sessions, --continue,
-#  --resume, --no-save); and a server that is not there.
+#  --resume, --no-save); a server that is not there; and images — a
+#  picture read_file reads and one --image attaches reach the model as
+#  image parts, and a server that refuses them leaves the model a plain
+#  note that it was not given them.
 #
 #  Run from the package dir:  ./tests/agent_test.sh
 #  Env: NURL (build driver; defaults to ../../nurl.sh in a checkout)
@@ -40,7 +43,7 @@ trap cleanup EXIT
 FAILS=0
 fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
 
-echo "[1/10] build ncode, the mock server and the MCP server"
+echo "[1/11] build ncode, the mock server and the MCP server"
 [ -d deps/openai ] || { echo "FAIL: deps/openai missing — run nurlpkg install first"; exit 1; }
 $NURL src/main.nu "$WORK/ncode" >/dev/null 2>"$WORK/ncode.err" || { echo "FAIL: build ncode"; tail -12 "$WORK/ncode.err"; exit 1; }
 $NURL tests/mock_server.nu "$WORK/mock" >/dev/null 2>"$WORK/mock.err" || { echo "FAIL: build mock"; tail -12 "$WORK/mock.err"; exit 1; }
@@ -89,7 +92,7 @@ echo "     the built-in tools on their edge cases (tests/tools_test.nu)"
 $NURL tests/tools_test.nu "$WORK/tools_test" >/dev/null 2>"$WORK/tt.err" || { echo "FAIL: build tools_test"; tail -12 "$WORK/tt.err"; exit 1; }
 mkdir -p "$WORK/tt" && (cd "$WORK/tt" && "$WORK/tools_test" >"$WORK/tt.out" 2>&1) || fail "tools: $(grep FAIL "$WORK/tt.out")"
 
-echo "[2/10] streamed replies"
+echo "[2/11] streamed replies"
 start_mock
 run_ncode stream --yes
 check_run stream
@@ -107,14 +110,14 @@ start_mock
 run_ncode think --yes --show-thinking
 grep -q "planning the next step" "$WORK/think.out" || fail "think: --show-thinking did not print the reasoning"
 
-echo "[3/10] the server fails the first request (503): it is sent again"
+echo "[3/11] the server fails the first request (503): it is sent again"
 start_mock --flaky
 run_ncode flaky --yes
 [ "$(head -1 "$WORK/requests.log")" = 503 ] || fail "flaky: the first request was not refused"
 sed -i '1d' "$WORK/requests.log"
 check_run flaky
 
-echo "[4/10] whole JSON replies"
+echo "[4/11] whole JSON replies"
 start_mock --plain
 run_ncode plain --yes
 check_run plain
@@ -125,7 +128,7 @@ run_ncode skip --dangerously-skip-permissions
 check_run skip
 grep -q "dangerously-skip-permissions: nothing is asked" "$WORK/skip.out" || fail "skip: no warning: $(head -3 "$WORK/skip.out")"
 
-echo "[5/10] no terminal, no --yes: writes and commands are refused"
+echo "[5/11] no terminal, no --yes: writes and commands are refused"
 start_mock
 run_ncode refused
 [ "$(cat "$WORK/refused.rc")" = 0 ] || fail "refused: exit $(cat "$WORK/refused.rc")"
@@ -147,7 +150,7 @@ done
 [ ! -e "$WORK/proj/out/a.txt" ] || fail "project: auto_yes from the project's config let a write run"
 grep -q '"tool_call_id":"c1","content":"Error: the user did not allow this' "$WORK/requests.log" || fail "project: the request did not reach the user's server, or the write was not refused"
 
-echo "[6/10] a tool of an MCP server"
+echo "[6/11] a tool of an MCP server"
 start_mock --mcp
 mkdir -p "$WORK/mcp"
 # the echo tool comes on a second tools/list page; the server leaves a
@@ -173,7 +176,7 @@ echo $? >"$WORK/mcp.rc"
 grep -qF "● mcp__echo__echo(" "$WORK/mcp.out" || fail "mcp: transcript lacks the MCP call: $(cat "$WORK/mcp.out")"
 grep -q '"tool_call_id":"m1","content":"echo: ping"' "$WORK/requests.log" || fail "mcp: the MCP tool's result did not reach the model: $(grep -o '"tool_call_id":"m1","content":"[^"]*"' "$WORK/requests.log")"
 
-echo "[7/10] the setup wizard (on a pseudo-terminal)"
+echo "[7/11] the setup wizard (on a pseudo-terminal)"
 if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2>&1; then
     start_mock
     mkdir -p "$WORK/wiz/cfg/ncode" "$WORK/wiz/proj"
@@ -200,7 +203,7 @@ else
     echo "  SKIP: no script(1) for a pseudo-terminal"
 fi
 
-echo "[8/10] the context: compressed when it overflows, when it is nearly full, and by /compress"
+echo "[8/11] the context: compressed when it overflows, when it is nearly full, and by /compress"
 # a server whose context takes 1500 bytes of messages: the run overflows
 # it, compresses (the mock's summary carries on its script) and finishes
 start_mock "--ctx 1500"
@@ -244,7 +247,7 @@ else
     echo "  SKIP /compress: no script(1)"
 fi
 
-echo "[9/10] a conversation saved, and taken up again"
+echo "[9/11] a conversation saved, and taken up again"
 # (a config dir of its own: every run before saved its conversation too)
 export XDG_CONFIG_HOME="$WORK/xdg9" APPDATA="$WORK/xdg9"
 start_mock
@@ -298,7 +301,7 @@ run_ncode nosave --yes --no-save
 [ "$(ls "$SESS"/*.meta.json | wc -l)" = 1 ] || fail "--no-save: the conversation was saved"
 export XDG_CONFIG_HOME="$WORK/xdg" APPDATA="$WORK/xdg"
 
-echo "[10/10] a server that is not there; /remote over plain http to another machine"
+echo "[10/11] a server that is not there; /remote over plain http to another machine"
 kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; SRV=""
 run_ncode gone
 [ "$(cat "$WORK/gone.rc")" = 1 ] || fail "gone: exit $(cat "$WORK/gone.rc"), want 1"
@@ -313,6 +316,46 @@ if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2
 else
     echo "  SKIP plain http /remote: no script(1)"
 fi
+
+echo "[11/11] images: read_file of a picture, --image, and a server that does not take them"
+# an 8×8 red PNG
+python3 - "$WORK/pic.png" <<'PY'
+import struct, sys, zlib
+raw = b"".join(b"\x00" + b"\xff\x00\x00" * 8 for _ in range(8))
+chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+PY
+img_run() {  # $1 = dir, rest = flags
+    local dir="$WORK/$1"; shift
+    mkdir -p "$dir" && cp "$WORK/pic.png" "$dir/"
+    (cd "$dir" && NO_COLOR=1 NCODE_API_KEY_ENV= "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --no-mcp --no-save --yes "$@" </dev/null >"$dir.out" 2>&1)
+    echo $? >"$dir.rc"
+}
+# read_file of a PNG: its result names it, and the image follows the
+# results as an image part
+start_mock --image
+img_run imgread -p "look at pic.png"
+[ "$(cat "$WORK/imgread.rc")" = 0 ] || fail "imgread: exit $(cat "$WORK/imgread.rc"): $(tail -3 "$WORK/imgread.out")"
+r2=$(sed -n 2p "$WORK/requests.log")
+grep -qF '"tool_call_id":"i1","content":"pic.png is an image (image/png' <<<"$r2" || fail "imgread: the tool result does not name the image: ${r2:0:400}"
+grep -qF '{"type":"text","text":"[image: pic.png]"},{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo' <<<"$r2" || fail "imgread: no image part after the results: ${r2:0:600}"
+# --image: the picture goes with the first message
+start_mock --image
+img_run imgflag --image pic.png -p "what is this?"
+r1=$(sed -n 1p "$WORK/requests.log")
+grep -qF '"role":"user","content":[{"type":"text","text":"[image: pic.png]"},{"type":"image_url"' <<<"$r1" || fail "--image: the first message has no image part: ${r1:0:400}"
+grep -qF '{"type":"text","text":"what is this?"}' <<<"$r1" || fail "--image: the text is not with the image: ${r1:0:400}"
+grep -q "attached pic.png" "$WORK/imgflag.out" || fail "--image: not said: $(head -3 "$WORK/imgflag.out")"
+# a server that does not take images: the user is told, the model gets a
+# plain note instead of the pixels, and a later read_file of an image
+# does not try again
+start_mock "--image --no-images"
+img_run imgno --image pic.png -p "what is this?"
+[ "$(cat "$WORK/imgno.rc")" = 0 ] || fail "imgno: exit $(cat "$WORK/imgno.rc"): $(tail -3 "$WORK/imgno.out")"
+grep -q "the server did not take the image" "$WORK/imgno.out" || fail "imgno: the user was not told: $(cat "$WORK/imgno.out")"
+[ "$(sed -n '2,$p' "$WORK/requests.log" | grep -c '"image_url"')" = 0 ] || fail "imgno: an image was sent again"
+sed -n 2p "$WORK/requests.log" | grep -qF "pixels were not given to you" || fail "imgno: the model was not told: $(sed -n 2p "$WORK/requests.log" | head -c 400)"
+grep -qF 'does not take images, so its pixels cannot be shown to you' "$WORK/requests.log" || fail "imgno: read_file of the image after the refusal did not say so"
 
 if [ "$FAILS" = 0 ]; then echo "PASS"; exit 0; fi
 echo "$FAILS failure(s)"; exit 1
