@@ -388,6 +388,10 @@ i timeout_ms i connect_timeout_ms → !Response HttpErr {
 //                                                  → ! HttpStream HttpErr
 //   ( http_stream_open    s method s url s body s headers_blob )
 //                                                  → ! HttpStream HttpErr
+//   ( http_stream_open_opts s method s url s body s headers_blob HttpOptions opt )
+//                                                  → ! HttpStream HttpErr
+//                       as http_request_with_opts: redirects, TLS
+//                       verification, User-Agent, timeout from `opt`.
 //   ( http_stream_next    HttpStream s )           → ? String
 //                       owned chunk; None = EOF or error (probe via
 //                       http_stream_err / http_stream_status). Each
@@ -446,6 +450,16 @@ i timeout_ms i connect_timeout_ms
 i timeout_ms i connect_timeout_ms
 → !HttpStream HttpErr {
     ^ ( __http_stream_dispatch_open ( hp_stream_open method url ( vec_data [u] body ) ( vec_len [u] body ) headers_blob 1 -1 1 `nurl-http/0.1` timeout_ms ) )
+}
+
+// http_stream_open with every transport knob from `opt` (HttpOptions):
+// redirects, TLS verification, User-Agent and the per-operation timeout,
+// as http_request_with_opts takes them.
+@ http_stream_open_opts s method s url s body s headers_blob HttpOptions opt
+→ !HttpStream HttpErr {
+    : s ua_in . opt user_agent
+    : s ua ? & != # i ua_in 0 != ( nurl_str_len ua_in ) 0 ua_in `nurl-http/0.1`
+    ^ ( __http_stream_dispatch_open ( hp_stream_open method url # *u body ( nurl_str_len body ) headers_blob . opt follow_redirects . opt max_redirects . opt verify_tls ua . opt timeout_ms ) )
 }
 
 @ http_stream_open s method s url s body s headers_blob

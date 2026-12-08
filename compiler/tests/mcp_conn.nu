@@ -13,8 +13,16 @@
 //      are answered as an event stream: a notification event before the
 //      response, and the response's JSON split over two `data:` lines.
 //      tools/list comes in two pages (nextCursor).
+//      A session the server ends (it forgets the id: HTTP 404) is
+//      reported as expired, and a new open gets a new one; an answer over
+//      mcp_conn_body_max (an event that never ends) is cut off; a
+//      tools/list that never ends is an error, not a short list.
 //   3. what a user is told: a wrong token (HTTP 401), a program that is
-//      not there, an entry that is neither.
+//      not there, an entry that is neither, a credential over plain HTTP
+//      to another machine; a program that exits before it answers leaves
+//      the call's outcome unknown (never sent again).
+//   4. mcp_entry_text: the command, its arguments and environment, each
+//      quoted.
 //
 // requires: live
 
@@ -83,9 +91,11 @@ $ `stdlib/ext/mcp_conn.nu`
 
 // ── 1. the stdio server (this binary, --mcp-stdio) ──────────────────
 
-@ child_answer Json req → v {
-    ? ! ( json_obj_has req `id` ) { ^ } {}
+// F: the child is to exit now, with no answer (the `exit` tool).
+@ child_answer Json req → b {
+    ? ! ( json_obj_has req `id` ) { ^ T } {}
     : String m ( str_at req `method` )
+    ? != 0 ( nurl_str_eq ( string_data ( str_at req `params.name` ) ) `exit` ) { ^ F } {}
     : ~ Json res ( json_obj_new )
     ? != 0 ( nurl_str_eq ( string_data m ) `initialize` ) {
         = res ( init_result `child` )
@@ -115,6 +125,7 @@ $ `stdlib/ext/mcp_conn.nu`
     ( nurl_print ( string_data line ) )
     ( nurl_print `\n` )
     ( flush )
+    ^ T
 }
 
 @ child_serve → i {
@@ -125,7 +136,7 @@ $ `stdlib/ext/mcp_conn.nu`
             ? ( stdin_eof ) { = go F } {}
         } {
             ?? ( json_parse ( string_data l ) ) {
-                T req → { ( child_answer req ) }
+                T req → { ? ( child_answer req ) {} { = go F } }
                 F _ → {}
             }
         }
@@ -228,44 +239,82 @@ $ `stdlib/ext/mcp_conn.nu`
     ^ out
 }
 
-@ serve_one TcpConn c → v {
+// The session the server keeps: `s-<n>`; the `end` tool forgets it (as a
+// server that restarted would).
+: ~ i g_sess 42
+
+@ sess_id → String {
+    : String id ( string_from `s-` )
+    ( string_push_int id g_sess )
+    ^ id
+}
+
+// An event stream whose one event never ends: 17 MiB of data and no
+// line end.
+@ huge_body → String {
+    : ~ String x ( string_from `xxxxxxxxxxxxxxxx` )
+    ~ < ( string_len x ) 17825792 { ( string_push_str x ( string_data ( string_clone x ) ) ) }
+    : String out ( string_from `data: ` )
+    ( string_push_str out ( string_data x ) )
+    ^ out
+}
+
+// F: the client said stop.
+@ serve_one TcpConn c → b {
     : HttpIn rq ( read_request c )
+    : b endless ( string_contains . rq head `post /endless ` )
     : String auth ( header_of . rq head `authorization` )
     ? == 0 ( nurl_str_eq ( string_data auth ) `bearer t0k` ) {
         ( reply c `401 Unauthorized` `` `application/json` `{}` )
-        ^
+        ^ T
     } {}
     : Json req ?? ( json_parse ( string_data . rq body ) ) {
         T j → j
         F _ → {
             ( reply c `400 Bad Request` `` `application/json` `{}` )
-            ^
+            ^ T
         }
     }
     : String m ( str_at req `method` )
+    ? != 0 ( nurl_str_eq ( string_data m ) `stop` ) {
+        ( reply c `202 Accepted` `` `application/json` `` )
+        ^ F
+    } {}
     ? != 0 ( nurl_str_eq ( string_data m ) `initialize` ) {
         : String j ( json_stringify ( response req ( init_result `web` ) ) )
-        ( reply c `200 OK` `Mcp-Session-Id: s-42\r\n` `application/json` ( string_data j ) )
-        ^
+        : String hs ( string_from `Mcp-Session-Id: ` )
+        ( string_push_str hs ( string_data ( sess_id ) ) )
+        ( string_push_str hs `\r\n` )
+        ( reply c `200 OK` ( string_data hs ) `application/json` ( string_data j ) )
+        ^ T
     } {}
     // every request after initialize: the session, and the version agreed
-    : b in_session & != 0 ( nurl_str_eq ( string_data ( header_of . rq head `mcp-session-id` ) ) `s-42` ) != 0 ( nurl_str_eq ( string_data ( header_of . rq head `mcp-protocol-version` ) ) `2025-06-18` )
+    : b in_session & != 0 ( nurl_str_eq ( string_data ( header_of . rq head `mcp-session-id` ) ) ( string_data ( sess_id ) ) ) != 0 ( nurl_str_eq ( string_data ( header_of . rq head `mcp-protocol-version` ) ) `2025-06-18` )
     ? ! in_session {
         ( reply c `404 Not Found` `` `application/json` `{}` )
-        ^
+        ^ T
     } {}
     ? ! ( json_obj_has req `id` ) {
         ( reply c `202 Accepted` `` `application/json` `` )
-        ^
+        ^ T
+    } {}
+    ? != 0 ( nurl_str_eq ( string_data ( str_at req `params.name` ) ) `huge` ) {
+        ( reply c `200 OK` `` `text/event-stream` ( string_data ( huge_body ) ) )
+        ^ T
     } {}
     : ~ Json res ( json_obj_new )
     ? != 0 ( nurl_str_eq ( string_data m ) `tools/list` ) {
         : Json ts ( json_arr_new )
-        ? == 0 ( nurl_str_eq ( string_data ( str_at req `params.cursor` ) ) `p2` ) {
-            ( json_arr_push ts ( tool_def `echo` ) )
-            ( json_obj_set res `nextCursor` ( json_str_lit `p2` ) )
+        ? endless {
+            ( json_arr_push ts ( tool_def `again` ) )
+            ( json_obj_set res `nextCursor` ( json_str_lit `more` ) )
         } {
-            ( json_arr_push ts ( tool_def `fail` ) )
+            ? == 0 ( nurl_str_eq ( string_data ( str_at req `params.cursor` ) ) `p2` ) {
+                ( json_arr_push ts ( tool_def `echo` ) )
+                ( json_obj_set res `nextCursor` ( json_str_lit `p2` ) )
+            } {
+                ( json_arr_push ts ( tool_def `fail` ) )
+            }
         }
         ( json_obj_set res `tools` ts )
     } {
@@ -275,26 +324,29 @@ $ `stdlib/ext/mcp_conn.nu`
             ( string_push_str t ( string_data ( str_at req `params.arguments.text` ) ) )
             = res ( text_result ( string_data t ) F )
         } {
-            = res ( text_result `it failed on purpose` T )
+            ? != 0 ( nurl_str_eq ( string_data tool ) `end` ) {
+                = g_sess + g_sess 1
+                = res ( text_result `the session is over` F )
+            } {
+                = res ( text_result `it failed on purpose` T )
+            }
         }
     }
     : String body ( sse ( response req res ) )
     ( reply c `200 OK` `` `text/event-stream` ( string_data body ) )
+    ^ T
 }
 
-// The client's requests, one connection each: the open's two, two pages
-// of tools, three calls, and the open with the wrong token. (A request
-// that does not come ends the thread after 5 s, so a client that gives up
-// early fails the golden rather than hanging the run.)
+// The client's requests, one connection each, until it says stop. (A
+// request that does not come within 5 s ends the thread too, so a client
+// that gives up early fails the golden rather than hanging the run.)
 @ serve TcpListener l → v {
-    : ~ i left 8
     : ~ b go T
-    ~ & go > left 0 {
-        = left - left 1
+    ~ go {
         ? <= ( tcp_listener_pending l 5000 ) 0 { = go F } {
             ?? ( tcp_accept l ) {
                 T c → {
-                    ( serve_one c )
+                    = go ( serve_one c )
                     ( tcp_close_conn c )
                 }
                 F _ → { = go F }
@@ -321,9 +373,28 @@ $ `stdlib/ext/mcp_conn.nu`
                 = k + k 1
             }
         }
-        F e → { ( string_push_str names ( string_data e ) ) }
+        F e → { ( string_push_str names ( string_data . e msg ) ) }
     }
     ( label tag ( string_data names ) )
+}
+
+@ kind_of McpConnErr e → s {
+    ? ( mcp_conn_err_expired e ) { ^ `expired` } {}
+    ? ( mcp_conn_err_unknown e ) { ^ `unknown` } {}
+    ^ `failed`
+}
+
+// A call that fails: how (failed, expired, unknown), and why.
+@ show_fail McpConn c s tag s tool → v {
+    ?? ( mcp_conn_call c tool ( json_obj_new ) ) {
+        T _r → { ( label tag `answered` ) }
+        F e → {
+            : String m ( string_from ( kind_of e ) )
+            ( string_push_str m `: ` )
+            ( string_push_str m ( string_data . e msg ) )
+            ( label tag ( string_data m ) )
+        }
+    }
 }
 
 @ show_call McpConn c s tag s tool s text → v {
@@ -336,7 +407,7 @@ $ `stdlib/ext/mcp_conn.nu`
             ( string_push_str out ( string_data . t text ) )
             ( label tag ( string_data out ) )
         }
-        F e → { ( label tag ( string_data e ) ) }
+        F e → { ( label tag ( string_data . e msg ) ) }
     }
 }
 
@@ -369,10 +440,14 @@ $ `stdlib/ext/mcp_conn.nu`
             // the environment: seen by the server, or (no env(1)) said
             : String seen ?? ( mcp_conn_call c `mark` ( json_obj_new ) ) {
                 T r → . ( mcp_result_text r ) text
-                F e → e
+                F e → . e msg
             }
             : b env_ok | != 0 ( nurl_str_eq ( string_data seen ) `m-7` ) & > ( string_len warn ) 0 != 0 ( nurl_str_eq ( string_data seen ) `(none)` )
             ( label `env` ( yn env_ok ) )
+            // a program that exits before it answers: what it did is not
+            // known, and it no longer runs
+            ( show_fail c `stdio_exit` `exit` )
+            ( label `stdio_alive_after` ( yn ( mcp_conn_alive c ) ) )
         }
         F e → { ( label `stdio_open` ( string_data e ) ) }
     }
@@ -396,10 +471,25 @@ $ `stdlib/ext/mcp_conn.nu`
                             ( show_call c `http_echo` `echo` `hey` )
                             ( show_call ( mcp_conn_share c ) `http_shared` `echo` `twice` )
                             ( show_call c `http_fail` `fail` `x` )
+                            ( show_fail c `http_huge` `huge` )
+                            // the server forgets the session: expired, and a
+                            // new open is a new session
+                            ( show_call c `http_end` `end` `x` )
+                            ( show_fail c `http_after_end` `echo` )
                         }
                         F e → { ( label `http_open` ( string_data e ) ) }
                     }
+                    ?? ( mcp_conn_open ent `mcp_conn_test` `1.0.0` warn ) {
+                        T c2 → { ( show_call c2 `http_new_session` `echo` `back` ) }
+                        F e → { ( label `http_reopen` ( string_data e ) ) }
+                    }
+                    : Json ent2 ( entry `{"url":"http://127.0.0.1:19061/endless","headers":{"Authorization":"Bearer t0k"}}` )
+                    ?? ( mcp_conn_open ent2 `mcp_conn_test` `1.0.0` warn ) {
+                        T c3 → { ( show_tools c3 `http_endless` ) }
+                        F e → { ( label `http_endless_open` ( string_data e ) ) }
+                    }
                     ( show_open_err `http_bad_token` `{"url":"http://127.0.0.1:19061/mcp","headers":{"Authorization":"Bearer nope"}}` )
+                    : !Response HttpErr _s ( http_request `POST` `http://127.0.0.1:19061/mcp` `{"jsonrpc":"2.0","method":"stop"}` `Authorization: Bearer t0k\r\nContent-Type: application/json\r\n` )
                     ( thread_join t )
                 }
                 F _ → { ( label `thread` `FAIL` ) }
@@ -417,5 +507,19 @@ $ `stdlib/ext/mcp_conn.nu`
     ( http_case )
     ( show_open_err `missing_program` `{"command":"/nonexistent/mcp-server-nowhere"}` )
     ( label `neither` ( string_data ( mcp_entry_check ( entry `{"args":["x"]}` ) ) ) )
+    // a credential crosses the network only encrypted
+    ( label `plain_remote_token` ( string_data ( mcp_entry_check ( entry `{"url":"http://mcp.example.com/mcp","headers":{"Authorization":"Bearer x"}}` ) ) ) )
+    ( label `plain_remote_key` ( string_data ( mcp_entry_check ( entry `{"url":"http://10.0.0.2:8080/mcp","headers":{"X-Api-Key":"x"}}` ) ) ) )
+    ( label `plain_lookalike` ( string_data ( mcp_entry_check ( entry `{"url":"http://127.0.0.1.example.com/mcp","headers":{"Cookie":"a=b"}}` ) ) ) )
+    ( label `plain_userinfo` ( string_data ( mcp_entry_check ( entry `{"url":"http://me:pw@mcp.example.com/mcp"}` ) ) ) )
+    ( label `plain_remote_open` ( yn == 0 ( string_len ( mcp_entry_check ( entry `{"url":"http://mcp.example.com/mcp","headers":{"Accept-Language":"fi"}}` ) ) ) ) )
+    ( label `plain_local` ( yn == 0 ( string_len ( mcp_entry_check ( entry `{"url":"http://localhost:9/mcp","headers":{"Authorization":"Bearer x"}}` ) ) ) ) )
+    ( label `plain_v6_local` ( yn == 0 ( string_len ( mcp_entry_check ( entry `{"url":"http://[::1]:9/mcp","headers":{"Authorization":"Bearer x"}}` ) ) ) ) )
+    ( label `https_remote` ( yn == 0 ( string_len ( mcp_entry_check ( entry `{"url":"https://mcp.example.com/mcp","headers":{"Authorization":"Bearer x"}}` ) ) ) ) )
+    ( nurl_print `entry_text:\n` )
+    ( nurl_print ( string_data ( mcp_entry_text ( entry `{"command":"nurl-mcp","args":["--root","a b","x\"y"],"env":{"PATH":"./bin","K":"v"}}` ) `  ` ) ) )
+    ( nurl_print `\n` )
+    ( nurl_print ( string_data ( mcp_entry_text ( entry `{"url":"https://mcp.example.com/mcp","headers":{"Authorization":"Bearer x"}}` ) `  ` ) ) )
+    ( nurl_print `\n` )
     ^ 0
 }
