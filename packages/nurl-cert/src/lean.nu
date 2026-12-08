@@ -292,6 +292,9 @@ $ `stdlib/ext/json.nu`
     }
     : ~ String dbody ( string_new )
     : ~ b has_drops F
+    // (Drops.lean that states its functions' embeddings reads Program.lean's
+    // term, AGORA-1127)
+    : ~ b drops_emb F
     ?? drops {
         T d → {
             ?? ( __lt_unimport d ( __lt_v1 `import D.Rename` ) ) {
@@ -300,8 +303,17 @@ $ `stdlib/ext/json.nu`
                     = has_drops T
                 }
                 F → {
-                    = why ( string_from `Drops.lean's imports are not the template's` )
-                    ^ @ ?String { F }
+                    ?? ( __lt_unimport d ( __lt_v2 `import Program` `import D.EmbCert` ) ) {
+                        T x → {
+                            = dbody x
+                            = has_drops T
+                            = drops_emb T
+                        }
+                        F → {
+                            = why ( string_from `Drops.lean's imports are not the template's` )
+                            ^ @ ?String { F }
+                        }
+                    }
                 }
             }
         }
@@ -319,7 +331,7 @@ $ `stdlib/ext/json.nu`
     ? cond { ( __lt_imp o ? cond3 `C.Complete3` `C.Complete` fast ) } {}
     ? has_elab { ( __lt_imp o `C.Elab` F ) } {}
     ? has_caps { ( __lt_imp o ? caps3 `C.Caps3` `C.Caps` fast ) } {}
-    ? has_drops { ( __lt_imp o `D.Rename` fast ) } {}
+    ? has_drops { ( __lt_imp o ? drops_emb `D.EmbCert` `D.Rename` fast ) } {}
     ( string_push_str o `section\nopen A2 C\n` )
     ( string_push_str o ( string_data pbody ) )
     ( string_push_str o `\nend\n\n` )
@@ -796,8 +808,15 @@ $ `stdlib/ext/json.nu`
 // ran with no error, and `Cert.drops_safe` rests on the profile's axioms.
 @ cert_drops_proved LeanRun lr s prof → b {
     ? | ! . lr drops_ran ( cert_lean_has_error . lr drops_log ) { ^ F } {}
+    : s want ? != 0 ( nurl_str_eq prof `kernel` ) `proved` `validated`
+    // (AGORA-1127) the embeddings, where Drops.lean states them, on the same axioms
+    : b emb_ok ?? ( cert_lean_axioms . lr drops_log `Cert.drops_embedded` ) {
+        T ax → != 0 ( nurl_str_eq ( cert_status_of prof ( cert_axiom_list ax ) ) want )
+        F → T
+    }
+    ? ! emb_ok { ^ F } {}
     ^ ?? ( cert_lean_axioms . lr drops_log `Cert.drops_safe` ) {
-        T ax → != 0 ( nurl_str_eq ( cert_status_of prof ( cert_axiom_list ax ) ) ? != 0 ( nurl_str_eq prof `kernel` ) `proved` `validated` )
+        T ax → != 0 ( nurl_str_eq ( cert_status_of prof ( cert_axiom_list ax ) ) want )
         F → F
     }
 }

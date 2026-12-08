@@ -520,7 +520,10 @@ fresh
 if "$C" verify "$P/w" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" > "$TMP/r.out" 2>&1; then ok "--rebuild: a fresh bundle's term is its source's"
 else bad "--rebuild: a fresh bundle's term is its source's"; cat "$TMP/r.out"; fi
 fresh
-cp tools/ncore/certify/while_loop_summing.nu "$P/other.nu"
+# (another program whose one function Drops.lean cannot tell from this one's
+# but by its variable count: its main, like this one's, is not read by
+# `SK.ofStmt` at a push, so neither embeds and both say so alike, AGORA-1127)
+cp tools/ncore/certify/vec_push_len.nu "$P/other.nu"
 "$C" certify "$P/other.nu" "${CA[@]}" --out "$P/other.cert" > /dev/null 2>&1
 cp "$P/other.cert/Program.lean" "$P/w/Program.lean"
 swap_hash() {
@@ -2243,6 +2246,44 @@ if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (2/3" "$SM/spli
     && ! grep -q "dropMaps\|drops_lowered" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean"; then
     ok "Phase D: a cursor split at its assign: no slot map, drops_safe alone (AGORA-1127)"
 else bad "Phase D: a split cursor's function has no slot map (certify rc $rc, verify rc $vrc)"; fi
+
+# (b3) AGORA-1127: each validated function's body placed in its graph.
+# while_loop_summing's main (a loop, a branch and an exit) embeds: Drops.lean
+# states its record, decides it (`emb0_ok`, one `decide +kernel`) and states
+# what that gives (`drops_embedded`), against the term of Program.lean, which
+# it imports. A record whose end, or whose loop head, is moved is refused by
+# the kernel. vec_push_len's main is not read by `SK.ofStmt` (a push): it gets
+# no claim, and Drops.lean says why.
+EB="$TMP/progs/while_loop_summing/while_loop_summing.cert"; EW="$TMP/embed"; rm -rf "$EW"; mkdir -p "$EW"
+if grep -q "embedded: 1/1 validated functions' bodies placed in their graphs" "$TMP/progs/while_loop_summing/certify.out" \
+    && grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$EB/Drops.lean" \
+    && grep -q "^import Program$" "$EB/Drops.lean" && grep -q "^import D.EmbCert$" "$EB/Drops.lean" \
+    && grep -q "^private theorem emb0_ok : emb0.ok P dropCFGs dropMaps 0 fn0.body = true := by$" "$EB/Drops.lean" \
+    && grep -q "^theorem drops_embedded :$" "$EB/Drops.lean" \
+    && ( cd "$ROOT/formal" && lake env lean --root="$EB" -o "$EW/Program.olean" "$EB/Program.lean" > "$EW/p.log" 2>&1 \
+        && LEAN_PATH="$EW" lake env lean "$EB/Drops.lean" > "$EW/d.log" 2>&1 ) \
+    && grep -q "'Cert.drops_embedded' depends on axioms: \[propext, Quot.sound\]\|'Cert.drops_embedded' depends on axioms: \[propext, Classical.choice, Quot.sound\]" "$EW/d.log"; then
+    ok "Phase D: while_loop_summing's main placed in its graph, Cert.drops_embedded on standard axioms (AGORA-1127)"
+else bad "Phase D: while_loop_summing's embedding"; head -8 "$EW/d.log" 2>/dev/null; fi
+# (a tamper proves it ran: the record says what it was changed from)
+emb_tamper() {  # NAME FROM TO
+    sed "s/$2/$3/" "$EB/Drops.lean" > "$EW/$1.lean"
+    if grep -q "$2" "$EB/Drops.lean" && ! grep -q "$2" "$EW/$1.lean" \
+        && ! ( cd "$ROOT/formal" && LEAN_PATH="$EW" lake env lean "$EW/$1.lean" > "$EW/$1.log" 2>&1 ) \
+        && grep -q "error: Tactic \`decide\` proved that the proposition" "$EW/$1.log" \
+        && grep -q "emb0.ok P dropCFGs dropMaps 0 fn0.body = true" "$EW/$1.log" \
+        && [ "$(grep -c 'error' "$EW/$1.log")" = 1 ]; then
+        ok "Phase D tamper: an embedding's $1 moved is refused by the kernel (AGORA-1127)"
+    else bad "Phase D tamper: an embedding's $1 moved"; head -8 "$EW/$1.log"; fi
+}
+emb_tamper end "C := (3, 0)" "C := (1, 0)"
+emb_tamper loop_head ".while (1, 0)" ".while (3, 0)"
+if grep -q "^-- not embedded: _nurl_main: SK.ofStmt does not read its body: a statement .push$" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
+    && ! grep -q "drops_embedded :" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
+    && grep -q "^import D.Rename$" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
+    && grep -q "embedded: 0/1 validated functions' bodies" "$TMP/progs/vec_push_len/certify.out"; then
+    ok "Phase D: a function SK.ofStmt does not read gets no embedding claim, and Drops.lean says why (AGORA-1127)"
+else bad "Phase D: vec_push_len's main has no embedding claim"; fi
 
 # (c) Phase D tamper cases on vec_push_len.cert
 D_SRC="$TMP/progs/vec_push_len/vec_push_len.cert"
