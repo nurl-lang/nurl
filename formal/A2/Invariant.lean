@@ -2554,6 +2554,27 @@ def PushT (Γ : Ctx) (F : List Var) (x y : Var) (Δ : Ctx) : Prop :=
 def Exits.give (ξ : Exits) (F : List Var) (v x : Var) : Exits := fun n Γ =>
   ∃ Δ0 Δ, PushT Γ F v x Δ0 ∧ (Δ0 = Δ ∨ Weaker Δ0 Δ) ∧ NoIdx Δ v ∧ ξ.up n Δ
 
+/-- AGORA-1174 (item 3): the call of `f` keeps the caller's view `sv` of
+    its `sink` argument at `j`: `f` keeps that parameter (`Fn.keeps`, so
+    `KeepOK`: its body moves the parameter's buffer whole into its owned
+    result), and `sv` is exactly the view the callee's ghost stands for
+    (`ghostE`: a fresh slice of the argument), lent to nothing, not the
+    result's binding nor an argument, and depended on by no binding. The
+    result holds no destructor value and the elements no closure. -/
+def KeptCall (P : Prog) (Γ : Ctx) (F : List Var) (x : Var) (f : Nat) (args : List Var) (j : Nat) (u : Ty)
+    (sv : Var) : Prop :=
+  ∃ fn, P[f]? = some fn ∧ fn.resOwn = true ∧ fn.resTy.holdsDtor = false ∧ u.hasFn = false ∧
+    j ∈ fn.keeps ∧ fn.params[j]? = some (.sink, .vec u) ∧
+    Γ sv = some (ghostE u (args.getD j 0)) ∧ sv ∉ F ∧ sv ≠ x ∧ sv ∉ args ∧
+    ∀ v E, Γ v = some E → sv ∉ roots E.vdeps
+
+theorem KeptCall.get {P : Prog} {Γ : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var} {j : Nat}
+    {u : Ty} {sv : Var} (h : KeptCall P Γ F x f args j u sv) :
+    sv ∉ F ∧ sv ≠ x ∧ sv ∉ args ∧ Γ sv = some (ghostE u (args.getD j 0)) ∧
+      ∀ v E, Γ v = some E → sv ∉ roots E.vdeps := by
+  obtain ⟨_, _, _, _, _, _, _, h1, h2, h3, h4, h5⟩ := h
+  exact ⟨h2, h3, h4, h1, h5⟩
+
 inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Prop
   | skip {Γ : Ctx} {F : List Var} : StmtT P ξ Γ F .skip Γ
   | seq {Γ Γ1 Δ : Ctx} {F : List Var} {a b : Stmt} :
@@ -2594,6 +2615,17 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       (hdk : ∀ fn, P[f]? = some fn → fn.resOwn = true → fn.resTy.holdsDtor = true →
         x ∈ s.movedFirst ∧ x ∉ s.assigns := by dtor_head)
       -- AGORA-1095: no argument holds a name that may replace its binding
+      (hnr : NoRepl Γ args := by no_repl) :
+      StmtT P ξ Γ F (.letcall x f args s) (exitScope x Δ)
+  /-- AGORA-1174 (item 3): a call that keeps a view of a `sink` argument
+      (`KeptCall`): the callee moves the parameter's buffer whole into its
+      result (`KeepOK`), so the caller's view `sv` of the argument at `j`,
+      dead after a plain call, stays live as a view of the result, `x`. -/
+  | letcallk {Γ Γ1 Δ : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var} {s : Stmt}
+      {E : Entry} {j : Nat} {u : Ty} {sv : Var}
+      (h1 : s.src = true) (h2 : Γ x = none) (h3 : x ∉ F) (h4 : CallT P Γ F f args E Γ1)
+      (hkc : KeptCall P Γ F x f args j u sv)
+      (h5 : StmtT P (ξ.under x) (upd (setE Γ1 x E) sv (some (ghostE u x))) F s Δ) (h6 : EndOK Δ x)
       (hnr : NoRepl Γ args := by no_repl) :
       StmtT P ξ Γ F (.letcall x f args s) (exitScope x Δ)
   | scope {Γ Δ : Ctx} {F : List Var} {x : Var} {s : Stmt} :

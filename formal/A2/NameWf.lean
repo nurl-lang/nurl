@@ -885,6 +885,17 @@ theorem takeBV_nameWF {Γ : Ctx} (hn : NameWF Γ) {x y : Var} {i : Expr} {Ex : E
       (fun _ _ => (hn2 x Ex hx2 hl (Or.inl hnint)).mono (fun dd hdd => by
         unfold Entry.vdeps; exact List.mem_append_right _ (compE_vdeps_sub Ex t dd hdd)))
 
+/-- AGORA-1174 (item 3): re-viewing a kept call's ghost at its result
+    holds nothing by name. -/
+theorem NameWF.kept {Γ1 : Ctx} {x sv : Var} {E : Entry} {u : Ty} {l : Bool} {y : Var}
+    (hn : NameWF (A2.setE Γ1 x E)) (hsvx : sv ≠ x) (hG : Γ1 sv = some { ghostE u y with live := l }) :
+    NameWF (upd (A2.setE Γ1 x E) sv (some (ghostE u x))) := by
+  have hG' : A2.setE Γ1 x E sv = some { ghostE u y with live := l } := by
+    simp [A2.setE, upd_ne _ _ hsvx, hG]
+  exact NameWF.setE (x := sv) hn (fun Ex h => by rw [hG'] at h; cases h; simp [ghostE])
+    (fun Ex h hnm => by rw [hG'] at h; cases h; simp [Entry.named, ghostE, Mode.ownSlot] at hnm)
+    (fun _ _ d hd b t hk => by simp [ghostE, Entry.vdeps, Mode.ownSlot] at hd; subst hd; cases hk)
+
 /-- Source code keeps what contexts hold by name valid. -/
 theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     (ht : StmtT P ξ Γ F s Δ) : s.src = true → NameWF Γ → NameWF Δ := by
@@ -948,6 +959,14 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
     have hx1 : Γ1 x = none := by
       have := (hc.domMode).1 x; rw [hx] at this; cases h : Γ1 x <;> simp_all
     exact (ih hks (NameWF.setE hn1 (fun Ex h => by rw [hx1] at h; cases h) (fun Ex h => by rw [hx1] at h; cases h) hE)).exitScope x
+  | @letcallk _ Γ Γ1 Δ F x f args k E j u sv hks hx _ hc hk _ _ _ ih =>
+    intro _ hn
+    obtain ⟨hn1, hE, _⟩ := hc.names hP hn
+    have hx1 : Γ1 x = none := by
+      have := (hc.domMode).1 x; rw [hx] at this; cases h : Γ1 x <;> simp_all
+    obtain ⟨l, hl⟩ := hc.kept_sv hk
+    exact (ih hks ((NameWF.setE hn1 (fun Ex h => by rw [hx1] at h; cases h) (fun Ex h => by rw [hx1] at h; cases h)
+      hE).kept hk.get.2.1 hl)).exitScope x
   | @letrec _ Γ Γ1 Δ F x f k E fn hks hx _ _ _ _ _ hc _ _ ih =>
     intro _ hn
     obtain ⟨hn1, hE, _⟩ := hc.names hP hn

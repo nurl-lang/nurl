@@ -3,6 +3,7 @@ module
 public import A2.Codes
 public import A2.SrcKeep
 public import A2.EnvHand
+public import A2.CallKept
 
 @[expose] public section
 
@@ -28,7 +29,7 @@ theorem preservation {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : S
     ∃ Γ', StmtT P ξ Γ' F s' Δ ∧ Inv m' Γ' F s' ∧ Keep Γ Γ' s s' ∧ HZ m' Γ' s' := by
   obtain ⟨Z, hz⟩ := hz
   obtain ⟨Γ', ht', hi', _, hk, _, Z', hz', _⟩ :=
-    preserve (callCase hP) (recCase hP) (cloCase hP) (handCase hP) (srcCase hP) ht hcd hi hst Z hz
+    preserve (callCase hP) (recCase hP) (cloCase hP) (handCase hP) (srcCase hP) (keptCase hP) ht hcd hi hst Z hz
   exact ⟨Γ', ht', hi', hk, Z', hz'⟩
 
 /-- Progress, with the call cases discharged. -/

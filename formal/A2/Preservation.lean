@@ -871,6 +871,19 @@ def RecCase (P : Prog) : Prop :=
     ∃ Γ', StmtT P ξ Γ' F s' (exitScope x Δ) ∧ Inv m' Γ' F s' ∧ m.nv ≤ m'.nv ∧
       Keep Γ Γ' (.letrec x f k) s' ∧ Frz F m m' ∧ ∃ Z', HeldZ m' Γ' Z' s' ∧ ZKeep Γ Z Z'
 
+/-- AGORA-1174 (item 3): the case of a call that keeps a view of a `sink`
+    argument, proven with the call case (`CallKeep.lean`). -/
+def KeptCase (P : Prog) : Prop :=
+  ∀ {ξ : Exits} {Γ : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var} {k : Stmt} {E : Entry}
+    {Γ1 Δ : Ctx} {m m' : Mem} {s' : Stmt} {j : Nat} {u : Ty} {sv : Var},
+    k.src = true → Γ x = none → x ∉ F → CallT P Γ F f args E Γ1 → KeptCall P Γ F x f args j u sv →
+    StmtT P (ξ.under x) (upd (setE Γ1 x E) sv (some (ghostE u x))) F k Δ →
+    EndOK Δ x → NoRepl Γ args → Inv m Γ F (.letcall x f args k) → Step P m (.letcall x f args k) (.ok m' s') →
+    ¬ IsReap m (.letcall x f args k) m' s' →
+    ∀ (Z : Var → List Var), HeldZ m Γ Z (.letcall x f args k) →
+    ∃ Γ', StmtT P ξ Γ' F s' (exitScope x Δ) ∧ Inv m' Γ' F s' ∧ m.nv ≤ m'.nv ∧
+      Keep Γ Γ' (.letcall x f args k) s' ∧ Frz F m m' ∧ ∃ Z', HeldZ m' Γ' Z' s' ∧ ZKeep Γ Z Z'
+
 /-- The case of a call through a package, proven with the call case
     (`Closure.lean`).  It reads which code the package holds from memory. -/
 def CloCase (P : Prog) : Prop :=
@@ -3531,7 +3544,7 @@ theorem pres_letd_core {Γ Γ1 : Ctx} {F : List Var} {x : Var} {f : Nat} {r : Rh
 /-- Preservation: every step of a well-typed configuration, given the call
     cases and what source typing keeps. -/
 theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloCase P) (hhand : HandCase P)
-    (hsk : SrcCase P)
+    (hsk : SrcCase P) (hkept : KeptCase P)
     {Γ : Ctx} {F : List Var} {s : Stmt}
     {Δ : Ctx} (ht : StmtT P ξ Γ F s Δ) :
     ∀ {m m' : Mem} {s' : Stmt}, MemCodes P m → Inv m Γ F s → Step P m s (.ok m' s') →
@@ -3811,6 +3824,11 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     rcases reap_or hst with ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ | hnr
     · exact pres_reap ht0 hrs hcd hi hrk Z hz
     exact hcall hsrc hx hxF hc hs hpx hnrp hi hst hnr Z hz
+  | letcallk hsrc hx hxF hc hkc hs hpx hnrp _ =>
+    intro m m' s' hcd hi hst Z hz
+    rcases reap_or hst with ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ | hnr
+    · exact pres_reap ht0 hrs hcd hi hrk Z hz
+    exact hkept hsrc hx hxF hc hkc hs hpx hnrp hi hst hnr Z hz
   | assign hx hxF hmodes hr hty hxd _ hpin hds =>
     intro m m' s' hcd hi hst Z hz
     cases hst with

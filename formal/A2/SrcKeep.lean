@@ -415,6 +415,26 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
       obtain ⟨fn, _, hE', _⟩ := hc.toRes; rw [hE']; exact resMode_ne' fn
     exact CtxRel.bindS hanch (by simp [Stmt.killVars]) hx hxF (hc.ctxRelS hn (hanch.anti (fun v hv => by simp [Stmt.killVars, hv]))) hnrb (by
       obtain ⟨fn', _, hE', _⟩ := hc.toRes; rw [hE']; exact resMode_region fn') (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnx) hpin.1
+  | @letcallk _ Γ Γ1 Δ F x f args k E j u sv hks hx hxF hc hkc _ hpin _ ih =>
+    intro _ hanch hn
+    obtain ⟨hn1, hE, _⟩ := hc.names hP hn
+    have hx1 : Γ1 x = none := by
+      have := (hc.domMode).1 x; rw [hx] at this; cases h : Γ1 x <;> simp_all
+    have hnx := NameWF.setE hn1 (fun Ex h => by rw [hx1] at h; cases h)
+      (fun Ex h => by rw [hx1] at h; cases h) hE
+    have hnrb : E.mode ≠ .rootb := by
+      obtain ⟨fn, _, hE', _⟩ := hc.toRes; rw [hE']; exact resMode_ne' fn
+    obtain ⟨l, hl⟩ := hc.kept_sv hkc
+    have hsvx := hkc.get.2.1
+    -- the kept view, re-viewed at the result: a borrow of the same type
+    have hrel : CtxRel (A2.setE Γ1 x E) (upd (A2.setE Γ1 x E) sv (some (ghostE u x))) :=
+      CtxRel.setE_bor (Ex := { ghostE u (args.getD j 0) with live := l })
+        (by simp [A2.setE, upd_ne _ _ hsvx, hl]) (by simp [ghostE]) (by simp [ghostE]) (by simp [ghostE])
+        (by simp [ghostE, Mode.ownSlot])
+    exact CtxRel.bindS hanch (by simp [Stmt.killVars]) hx hxF (hc.ctxRelS hn (hanch.anti (fun v hv => by simp [Stmt.killVars, hv]))) hnrb (by
+      obtain ⟨fn', _, hE', _⟩ := hc.toRes; rw [hE']; exact resMode_region fn')
+      (fun ha => hrel.trans (ih hks ((hrel.anchRS ha).anti (fun v hv => by simp [Stmt.killVars, hv]))
+        (hnx.kept hsvx hl))) hpin.1
   | @letrec _ Γ Γ1 Δ F x f k E fn hks hx hxF _ _ _ _ hc _ hpin ih =>
     intro _ hanch hn
     obtain ⟨hn1, hE, _⟩ := hc.names hP hn

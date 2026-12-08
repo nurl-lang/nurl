@@ -679,6 +679,9 @@ theorem progress {P : Prog} (hsk : SrcCase P)
   | @letcall _ Γ Γ1 Δ F x f args k E _ hx _ hc _ _ _ _ _ =>
     intro m hcd hi
     exact Or.inr <| Or.inr <| Or.inr (hcall (k := k) hx hc hi.toMInv)
+  | @letcallk _ Γ Γ1 Δ F x f args k E _ _ _ _ hx _ hc _ _ _ _ _ =>
+    intro m hcd hi
+    exact Or.inr <| Or.inr <| Or.inr (hcall (k := k) hx hc hi.toMInv)
   | @scope _ Γ Δ1 F x k hxE _ _ _ ih =>
     intro m hcd hi
     obtain ⟨Ex, hx, hnrb⟩ := hxE

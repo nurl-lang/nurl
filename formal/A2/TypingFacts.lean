@@ -36,6 +36,72 @@ theorem PushT.stmt {P : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : List Var} {x y : V
   obtain ⟨Γ1, Ex, Ey, Ex1, t, D, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, rfl⟩ := h
   exact StmtT.push h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15
 
+/-! AGORA-1174 (item 3): a call leaves a binding that is no argument of it
+as it was, ended at most: what a kept call's view is in the call's
+summary. -/
+
+/-- `y`'s entry is `E0`'s, ended or not. -/
+def KillsOnly (y : Var) (E0 : Entry) (Γ : Ctx) : Prop := ∃ E, Γ y = some E ∧ E = { E0 with live := E.live }
+
+theorem KillsOnly.kill {y : Var} {E0 : Entry} {Γ : Ctx} (h : KillsOnly y E0 Γ) (e : Eff) (hv : Bool) (a : Var) :
+    KillsOnly y E0 (A2.kill e hv a Γ) := by
+  obtain ⟨E, hE, he⟩ := h
+  refine ⟨killE e hv a E, by simp [A2.kill, hE], ?_⟩
+  unfold killE; split
+  · rw [he]
+  · exact he
+
+theorem KillsOnly.setE_ne {y : Var} {E0 : Entry} {Γ : Ctx} (h : KillsOnly y E0 Γ) {a : Var} (hya : y ≠ a)
+    (E : Entry) : KillsOnly y E0 (A2.setE Γ a E) := by
+  obtain ⟨E1, hE, he⟩ := h
+  exact ⟨E1, by simp [A2.setE, upd_ne _ _ hya, hE], he⟩
+
+theorem KillsOnly.killNames {y : Var} {E0 : Entry} {Γ : Ctx} (h : KillsOnly y E0 Γ) :
+    ∀ ds, KillsOnly y E0 (A2.killNames ds Γ)
+  | [] => h
+  | d :: ds => (KillsOnly.killNames h ds).kill _ _ _
+
+theorem KillsOnly.callPostAux {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} {E0 : Entry} :
+    ∀ (ps : List (PMode × Ty)) (as : List Var) (i : Nat) (Γ : Ctx), y ∉ as → KillsOnly y E0 Γ →
+      KillsOnly y E0 (A2.callPostAux Γ0 fn args ps as i Γ) := by
+  intro ps
+  induction ps with
+  | nil => intro as i Γ _ h; cases as <;> simpa [A2.callPostAux] using h
+  | cons p ps ih =>
+    intro as i Γ hy h
+    obtain ⟨pm, t⟩ := p
+    cases as with
+    | nil => cases pm <;> simpa [A2.callPostAux] using h
+    | cons a as =>
+      have hya : y ≠ a := fun e => hy (by simp [e])
+      have hy' : y ∉ as := fun hm => hy (List.mem_cons_of_mem _ hm)
+      cases pm with
+      | inp => simpa [A2.callPostAux] using ih as (i + 1) Γ hy' h
+      | sink => exact ih as (i + 1) _ hy' ((h.kill _ _ _).setE_ne hya _)
+      | inout b => exact ih as (i + 1) _ hy' ((h.kill _ _ _).setE_ne hya _)
+
+/-- The view a kept call keeps is, in the call's summary, the caller's,
+    ended or not. -/
+theorem CallT.kept_sv {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var} {E : Entry}
+    {j : Nat} {u : Ty} {sv : Var} (hc : CallT P Γ F f args E Γ1) (hk : KeptCall P Γ F x f args j u sv) :
+    ∃ l, Γ1 sv = some { ghostE u (args.getD j 0) with live := l } := by
+  obtain ⟨fn, hfn, _, _, _, _, _, rfl, _⟩ := hc
+  obtain ⟨fn', hfn', _, _, _, _, _, hsv, _, _, hsva, _⟩ := hk
+  rw [hfn] at hfn'; cases hfn'
+  obtain ⟨E1, h1, he⟩ := ((KillsOnly.callPostAux (Γ0 := Γ) (fn := fn) (args := args)
+    (E0 := ghostE u (args.getD j 0)) fn.params args 0 Γ hsva
+    ⟨_, hsv, by simp [ghostE]⟩).killNames (mutNames Γ args))
+  exact ⟨E1.live, by rw [← he]; exact h1⟩
+
+/-- ... and the result of a kept call is owned. -/
+theorem CallT.kept_res {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var} {E : Entry}
+    {j : Nat} {u : Ty} {sv : Var} (hc : CallT P Γ F f args E Γ1) (hk : KeptCall P Γ F x f args j u sv) :
+    E.mode = .own := by
+  obtain ⟨fn, hfn, _, _, _, _, rfl, _, _⟩ := hc
+  obtain ⟨fn', hfn', hro, _⟩ := hk
+  rw [hfn] at hfn'; cases hfn'
+  simp [callRes, resMode, hro]
+
 /-- Agora #871: a typing holds under any exit targets that allow at least as
     much (`StmtT.mono`): the targets are read only by `exit`. -/
 theorem StmtT.mono {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
@@ -47,6 +113,7 @@ theorem StmtT.mono {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt} 
   | letk a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 ih0 => intro ξ' hξ; exact StmtT.letk a0 a1 a2 a3 a4 a5 a6 a7 a8 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a10
   | letdk a0 a1 a2 a3 a4 a5 a6 a7 a8 b0 b1 b2 a9 a10 a11 ih0 => intro ξ' hξ; exact StmtT.letdk a0 a1 a2 a3 a4 a5 a6 a7 a8 b0 b1 b2 (ih0 (fun _ _ h => ⟨h.1, h.2.1, hξ _ _ h.2.2⟩)) a10 a11
   | letcall a0 a1 a2 a3 a4 a5 a6 a7 ih0 => intro ξ' hξ; exact StmtT.letcall a0 a1 a2 a3 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a5 a6 a7
+  | letcallk a0 a1 a2 a3 a4 a5 a6 a7 ih0 => intro ξ' hξ; exact StmtT.letcallk a0 a1 a2 a3 a4 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a6 a7
   | scope a0 a1 a2 a3 ih0 => intro ξ' hξ; exact StmtT.scope a0 a1 (ih0 (fun _ _ h => ⟨h.1, hξ _ _ h.2⟩)) a3
   | rbind a0 a1 a2 a3 a4 a5 a6 ih0 => intro ξ' hξ; exact StmtT.rbind a0 a1 a2 a3 a4 a5 a6
   | frozen a0 a1 a2 a3 ih0 => intro ξ' hξ; exact StmtT.frozen a0 a1 a2 a3
@@ -1023,6 +1090,9 @@ theorem StmtT.dkeep {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
     intro ho hp
     exact ((ih (DtorOut.inner ho hp.1) hp.2).mono fun v hv h => hv (List.mem_cons_of_mem _ h)).exitScope x
   | letcall hs _ _ hc _ _ _ _ ih => exact fun _ _ => DKeep.bind hc.dkeep (DKeep.of_src hs ih)
+  | letcallk hs _ _ hc _ _ _ _ ih =>
+    exact fun _ _ => DKeep.bind hc.dkeep
+      (((DKeep.refl _ _).setE (fun h => by simp [ghostE] at h)).trans (DKeep.of_src hs ih) (fun _ h => h))
   | @scope _ Γ Δ F x k _ _ _ _ ih =>
     intro ho hp
     exact ((ih (DtorOut.inner ho hp.1) hp.2).mono fun v hv h => hv (List.mem_cons_of_mem _ h)).exitScope x
@@ -1254,6 +1324,11 @@ theorem StmtT.dstay {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
   | withLock hs hx _ _ _ _ _ _ _ _ _ _ ih => exact DStay.bind hx (DStay.refl _ _) (src0 hs ih)
   | scopeL _ _ _ _ _ _ _ _ _ ih => exact ih.exitScope
   | letcall hs hx _ hc _ _ _ _ ih => exact DStay.bind hx hc.dstay (src0 hs ih)
+  | letcallk hs hx _ hc hk _ _ _ ih =>
+    obtain ⟨l, hl⟩ := hc.kept_sv hk
+    obtain ⟨_, hsvx, _⟩ := hk.get
+    refine DStay.bind hx hc.dstay (((DStay.refl _ _).setE fun E0 h0 hd _ _ => ?_).trans (src0 hs ih) fun _ h => h)
+    simp [A2.setE, upd_ne _ _ hsvx, hl] at h0; subst h0; simp [ghostE] at hd
   | scope _ _ _ _ ih => exact ih.exitScope
   | rbind _ _ _ _ _ _ _ ih => exact ih.exitRoot _
   | frozen _ _ _ _ ih => exact ih

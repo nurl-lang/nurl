@@ -20,6 +20,19 @@ theorem DomMode.at {Γ0 Γ : Ctx} (h : DomMode Γ0 Γ) {x : Var} {E0 : Entry} (h
   | none => have := h.1 x; rw [hE, hx] at this; cases this
   | some E => obtain ⟨E1, h1, hme⟩ := h.2 x E hE; rw [hx] at h1; cases h1; exact ⟨E, rfl, hme⟩
 
+/-- AGORA-1174 (item 3): a kept call's view, re-viewed at its owned
+    result, is a fresh borrow of a frame binding. -/
+theorem FreshOK.kept {Γ1 : Ctx} {x sv : Var} {E : Entry} {u : Ty} {G : Entry} (h : FreshOK (A2.setE Γ1 x E))
+    (hsvx : sv ≠ x) (hG : Γ1 sv = some G) (hGm : G.mode = .bor) (hEm : E.mode = .own) :
+    FreshOK (upd (A2.setE Γ1 x E) sv (some (ghostE u x))) :=
+  h.setE (x := sv) (E := ghostE u x)
+    (fun _ _ _ _ => ⟨by simp [ghostE], fun d hd => by
+      simp [ghostE] at hd; subst hd
+      exact ⟨by simp, E, by simp [A2.setE, upd_ne _ _ (Ne.symm hsvx)], Or.inl hEm⟩⟩)
+    (fun Ex h hm => by
+      simp only [A2.setE, upd_ne _ _ hsvx, hG, Option.some.injEq] at h; subst h
+      rw [hGm] at hm; rcases hm with hm | ⟨b, hm⟩ <;> cases hm)
+
 theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     (ht : StmtT P ξ Γ F s Δ) : s.src = true → FreshOK Γ → FreshOK Δ := by
   induction ht with
@@ -86,6 +99,14 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
     have hx1 : Γ1 x = none := by
       have := (hc.domMode).1 x; rw [hx] at this; cases h' : Γ1 x <;> simp_all
     exact FreshOK.exitScope (ih hks (h1.bind hx1 hE)) x
+  | @letcallk _ Γ Γ1 Δ F x f args k E j u sv hks hx _ hc hk _ _ _ ih =>
+    intro _ h
+    obtain ⟨h1, hE, _⟩ := hc.freshOK h
+    have hx1 : Γ1 x = none := by
+      have := (hc.domMode).1 x; rw [hx] at this; cases h' : Γ1 x <;> simp_all
+    obtain ⟨l, hl⟩ := hc.kept_sv hk
+    exact FreshOK.exitScope (ih hks ((h1.bind hx1 hE).kept hk.get.2.1 hl (by simp [ghostE])
+      (hc.kept_res hk))) x
   | @letrec _ Γ Γ1 Δ F x f k E fn hks hx _ _ _ _ _ hc _ _ ih =>
     intro _ h
     obtain ⟨h1, hE, _⟩ := hc.freshOK h

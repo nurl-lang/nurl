@@ -381,6 +381,8 @@ structure RSetup.OK (S : RSetup) : Prop where
   Φarm   : ∀ y E, S.Φ y = some E → E.dtor = true → E.dbind = true
   Φview  : ∀ y E, S.Φ y = some E → E.dbind = true → E.ty.holdsView = true
   Φdead  : ∀ y E, S.Φ y = some E → E.live = false → E.dbind = false → E.vdeps = []
+  -- AGORA-1174: ... and a dead one holds nothing by name (the call cleans it)
+  Φdn    : ∀ y E, S.Φ y = some E → E.live = false → ∀ d ∈ E.vdeps, d.kind.isName = false
   -- AGORA-1173: what the call cleans depends on nothing: a frame binding that
   -- is not fixed, an integer or dead, unless `letd` made it to view in memory
   Φclean : ∀ y E, S.Φ y = some E → ¬ E.fixed → (E.ty = .int ∨ E.live = false) →
@@ -9269,15 +9271,11 @@ theorem keepE_weaker {x y : Var} {Ey : Entry} (hym : Ey.mode = .own) {tz : Ty} {
     fresh := fun _ _ hm => by simp at hm
     heldFresh := fun _ hm => by simp at hm }
 
-/-- AGORA-1174: what a view the literal copies depends on, where the call
-    places it, is rooted at the lifted moved owner only where it was rooted
-    at the owner: a borrowed parameter is lifted to the frame and the
-    regions, which hold no owner of the callee. -/
-theorem canon_noRoot (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {y : Var} {Ey : Entry}
-    (hy : Γa y = some Ey) (hym : Ey.mode = .own) {z : Var} {Ez : Entry} (hz : Γa z = some Ez)
+/-- AGORA-1174: ... of any binding the call lends no bound and that is no
+    region (a kept view, a borrow). -/
+theorem canon_noRoot' (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {y : Var} (hb : S.bnd y = none)
+    (hry : S.isReg y = false) {z : Var} {Ez : Entry} (hz : Γa z = some Ez)
     (hn : ∀ d ∈ Ez.vdeps, d.root ≠ y) : ∀ d ∈ (S.subE (S.liftE z Ez)).vdeps, d.root ≠ S.ρ y := by
-  have hb := hab.bnd_none_own hy hym
-  have hry : S.isReg y = false := hab.notReg hy (by rw [hym]; simp)
   intro d hd hr
   rw [subE_vdeps] at hd
   obtain ⟨d1, hd1, hdd⟩ := List.mem_flatMap.mp hd
@@ -9290,6 +9288,37 @@ theorem canon_noRoot (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {y : Var} {Ey : 
       · exact hn d0 hd0 (h.inj _ _ hr)
       · exact A_out h hA y hr.symm
   · exact hout y hr.symm
+
+/-- AGORA-1174: nothing in a lifted context depends on the image of a
+    binding the call lends no bound and that is no region, where nothing in
+    the callee's context depends on it: the frame holds it neither in memory
+    nor, live or dead (`Φdn`), by name. -/
+theorem canon_noRef (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {y : Var} (hb : S.bnd y = none)
+    (hry : S.isReg y = false) (hno : ∀ v E, Γa v = some E → y ∉ roots E.vdeps) :
+    ∀ w E', S.canon Γa w = some E' → S.ρ y ∉ roots E'.vdeps := by
+  intro w E' hw hm
+  obtain ⟨d, hd, hr⟩ := List.mem_map.mp hm
+  rcases canon_cases_sub h Γa w with ⟨v, rfl, _, hc⟩ | ⟨v, rfl, _, hc⟩ | ⟨_, hc⟩
+  · rw [hc] at hw
+    obtain ⟨E0, hE0, rfl⟩ := Option.map_eq_some_iff.mp hw
+    exact canon_noRoot' h hab hb hry hE0
+      (fun d0 hd0 e => hno v E0 hE0 (by rw [← e]; exact List.mem_map_of_mem hd0)) d hd hr
+  · rw [hc] at hw; cases hw
+  · rw [hc] at hw
+    cases hk : d.kind.isName
+    · exact frame_noRoot h hb hw d hd ⟨hr, hk⟩
+    · cases hl : E'.live
+      · rw [h.Φdn _ _ hw hl d hd] at hk; cases hk
+      · exact frame_noName h hb hw hl d hd hk hr
+
+/-- AGORA-1174: what a view the literal copies depends on, where the call
+    places it, is rooted at the lifted moved owner only where it was rooted
+    at the owner: a borrowed parameter is lifted to the frame and the
+    regions, which hold no owner of the callee. -/
+theorem canon_noRoot (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {y : Var} {Ey : Entry}
+    (hy : Γa y = some Ey) (hym : Ey.mode = .own) {z : Var} {Ez : Entry} (hz : Γa z = some Ez)
+    (hn : ∀ d ∈ Ez.vdeps, d.root ≠ y) : ∀ d ∈ (S.subE (S.liftE z Ez)).vdeps, d.root ≠ S.ρ y :=
+  canon_noRoot' h hab (hab.bnd_none_own hy hym) (hab.notReg hy (by rw [hym]; simp)) hz hn
 
 /-- ... so the second field keeps its form where the call places it, adding
     to the literal no more than it did, renamed, and what the arguments
@@ -9574,6 +9603,23 @@ theorem canon_unref (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {x : Var} {Ex : E
     cases hk : d.kind.isName
     · exact frame_noRoot h hb hw d hd ⟨hr, hk⟩
     · exact frame_noName h hb hw hl d hd hk hr
+
+/-- AGORA-1174 (item 3): a kept call's view lifts to the same view of the
+    argument where the call places it: a fresh slice of elements that hold
+    no closure holds nothing the arguments hold. -/
+theorem liftE_ghost (h : S.OK) {sv a : Var} {u : Ty} (hu : u.hasFn = false) (hnp : S.isPi a = false) :
+    S.subE (S.liftE sv (ghostE u a)) = ghostE u (S.ρ a) := by
+  simp [liftE, subE, subD, ghostE, heldA, ownHeld, rds, Dep.ren, liftMode, inv_ρ h, hnp, Ty.hasFn, hu,
+    Mode.ownSlot]
+
+/-- ... and re-viewing it keeps the callee's contexts abstract. -/
+theorem AbsOK.kept {Γa : Ctx} (hab : S.AbsOK Γa) {sv : Var} {G : Entry} (hG : Γa sv = some G)
+    (hGm : G.mode = .bor) (E : Entry) (hEm : E.mode = .bor) : S.AbsOK (A2.setE Γa sv E) := by
+  have hb : ∀ bh, S.bnd sv = some bh → False := fun bh hb => by
+    obtain ⟨E0, h0, hm0, _⟩ := hab.2.2.1 sv bh hb; rw [hG] at h0; cases h0; rw [hGm] at hm0; cases hm0
+  exact hab.setE (by rw [hEm]; simp) (fun b hb => by rw [hEm] at hb; cases hb)
+    (fun bh h => (hb bh h).elim) (fun bh h => (hb bh h).elim) (fun bh h => (hb bh h).elim)
+    ⟨by rw [hEm, hab.notReg hG (by rw [hGm]; simp)]; simp, fun h => by rw [hEm] at h; cases h⟩
 
 /-- The renaming lemma: a callee's source statement, typed in its own
     contexts, is typed where the call places it, in the caller's view of
@@ -10384,6 +10430,82 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
         have hN := canon_newNoReach_of h habx hsdx (((FrameSup.canon (S := S) Γ).callT hc').setE x E')
         rwa [canon_setEs h _ hnpx] at hN⟩ tk)
       (EndOK.lift h abk hbx hpe) (fun fn hf ho hd => dtorHead_rename h.inj (hdk fn hf ho hd)) hnr'
+  | @letcallk _ Γ Γ1 Δ F x f args k E j u sv hks hx hxF hc hkc hk hpe hnr ih =>
+    intro _ hab hw hn hfo hsd hT hvs
+    have hnr' : NoRepl (S.canon Γ) (args.map S.ρ) := by
+      obtain ⟨fn, _, hlen, hargs, _⟩ := hc
+      refine NoRepl.canon h hab (fun a ha => ?_)
+        (fun v hv => hab.notPi_of_notReg (hvs v (by simp [Stmt.vars, hv]))) hnr
+      obtain ⟨j, hj, rfl⟩ := mem_args ha
+      obtain ⟨Ea, h1, _⟩ := hargs j (hlen ▸ hj); exact ⟨Ea, h1⟩
+    obtain ⟨E', Γ', hc', hpw, hE'⟩ := callT_ren h hab hP hc (fun ht => (hT (thru_call (by simp [Stmt.calls]) ht)).call (by simp [Stmt.calls]) ht)
+      (fun v hv => (hab.notPi_of_notReg (hvs v (by simp [Stmt.vars, hv]))))
+    obtain ⟨hn1, hEn, _⟩ := hc.names hP hn
+    obtain ⟨hab1, hmo, _⟩ := CallT.absOK (S := S) hc hab
+    obtain ⟨hw1, hdm, hE⟩ := hc.wf hP hw
+    have hx1 : Γ1 x = none := by have := hdm.1 x; rw [hx] at this; cases h' : Γ1 x <;> simp_all
+    have hwx := hw1.add hx1 (fun _ _ => hE) (fun hd => absurd hd (by simp [hc.dtor_false.2]))
+      (fun ha => absurd ha (by simp [hc.dtor_false.1])) (fun hd => absurd hd (by simp [hc.dtor_false.2]))
+    have hnx := NameWF.setE hn1 (fun Ex h => by rw [hx1] at h; cases h) (fun Ex h => by rw [hx1] at h; cases h) hEn
+    have habx := hab.add hab1 hx hmo
+    have hsdx := (hc.noSelfDep hP hsd).add hx1 fun _ _ => hE
+    -- the kept view, re-viewed at the result
+    obtain ⟨_, hsvx, hsva, hsv, hno⟩ := hkc.get
+    obtain ⟨l, hl⟩ := hc.kept_sv hkc
+    have hEo := hc.kept_res hkc
+    have hl1 : A2.setE Γ1 x E sv = some { ghostE u (args.getD j 0) with live := l } := by
+      simp [A2.setE, upd_ne _ _ hsvx, hl]
+    have habk : S.AbsOK (A2.setE (A2.setE Γ1 x E) sv (ghostE u x)) :=
+      habx.kept hl1 (by simp [ghostE]) _ (by simp [ghostE])
+    have hsdk := hsdx.kept (u := u) hsvx
+    obtain ⟨tk, abk⟩ := ih hks habk (hwx.kept hsvx hl (by simp [ghostE]) hEo) (hnx.kept hsvx hl)
+      (by obtain ⟨h1, hE, _⟩ := hc.freshOK hfo; exact (h1.bind hx1 hE).kept hsvx hl (by simp [ghostE]) hEo) hsdk
+      (fun ht => (hT ht.letcall).sub (fun g hg => by simp [Stmt.calls, hg]))
+      (fun v hv => hvs v (by simp [Stmt.vars, hv]))
+    have hnpx := hab.notPiFresh hx
+    have hnrx := hab.notRegFresh hx
+    have hnps : S.isPi sv = false := hab.notPi hsv (by simp [ghostE])
+    obtain ⟨fn, hf, hro, hrd, hu, hjk, hpj, _⟩ := hkc
+    have hj : j < args.length := by
+      obtain ⟨fn', hf', hlen, _⟩ := hc
+      rw [hf] at hf'; cases hf'
+      rw [hlen]; exact (List.getElem?_eq_some_iff.mp hpj).1
+    have hnpa : S.isPi (args.getD j 0) = false :=
+      hab.notPi_of_notReg (hvs _ (by simp [Stmt.vars, List.getD, List.getElem?_eq_getElem hj]))
+    -- nothing depends on the kept view where the call places it: the
+    -- callee's bindings as before, the frame in memory nor (live or dead,
+    -- `Φdn`) by name
+    have hbs : S.bnd sv = none := by
+      cases hb : S.bnd sv with
+      | none => rfl
+      | some bh =>
+        obtain ⟨E0, h0, hm0, _⟩ := hab.2.2.1 sv bh hb
+        rw [hsv] at h0; cases h0; simp [ghostE] at hm0
+    have hrs : S.isReg sv = false := hab.notReg hsv (by simp [ghostE])
+    have hno' := canon_noRef h hab hbs hrs hno
+    have hkc' : KeptCall P (S.canon Γ) S.Fc (S.ρ x) f (args.map S.ρ) j u (S.ρ sv) :=
+      ⟨fn, hf, hro, hrd, hu, hjk, hpj, by
+        rw [canon_some h hsv hnps, liftE_ghost h hu hnpa]
+        simp [List.getD, List.getElem?_eq_getElem hj], h.Fcout sv, fun e => hsvx (h.inj _ _ e), fun hm => by
+        obtain ⟨a, ha, he⟩ := List.mem_map.mp hm; rw [h.inj _ _ he] at ha; exact hsva ha, hno'⟩
+    have tk := tk.mono (S.liftX_under h (hab.fresh hx) hnrx)
+    have hbx := hab.fresh hx
+    refine ⟨?_, abk.exitScope hbx hnrx⟩
+    rw [canon_exitScopes h abk (Or.inl hbx) (hab.notRegFresh hx)]
+    have hwc := canon_wf_sub h habk (hwx.kept hsvx hl (by simp [ghostE]) hEo) (hnx.kept hsvx hl)
+    have hnc := canon_names_sub h habk (hnx.kept hsvx hl)
+    have hcan : S.canon (A2.setE (A2.setE Γ1 x E) sv (ghostE u x)) =
+        A2.setE (A2.setE (S.canon Γ1) (S.ρ x) (S.subE (S.liftE x E))) (S.ρ sv) (ghostE u (S.ρ x)) := by
+      rw [canon_setEs h _ hnps, canon_setEs h _ hnpx, liftE_ghost h hu hnpx]
+    rw [hcan] at hwc hnc
+    rw [show upd (A2.setE Γ1 x E) sv (some (ghostE u x)) = A2.setE (A2.setE Γ1 x E) sv (ghostE u x) from rfl,
+      hcan] at tk
+    exact StmtT.letcallk (by rw [src_rename]; exact hks) (by rw [canon_ρs h _ hnpx, hx]; rfl) (h.Fcout x) hc' hkc'
+      (StmtT.weakenIn ⟨PW.setE (PW.setE hpw (hE' x)) (EntryWeaker.refl _), hwc, hnc, by
+        have hN := canon_newNoReach_of h habk hsdk
+          ((((FrameSup.canon (S := S) Γ).callT hc').setE x E').setE sv (ghostE u (S.ρ x)))
+        rwa [hcan] at hN⟩ tk)
+      (EndOK.lift h abk hbx hpe) hnr'
   | scope => intro hs; simp [Stmt.src] at hs
   | give => intro hs; simp [Stmt.src] at hs
   | scopeD => intro hs; simp [Stmt.src] at hs
@@ -10911,6 +11033,7 @@ theorem OK.ghostify {S : RSetup} (h : S.OK) {R' : List Var} (hR : ∀ r ∈ R', 
   Φarm := h.Φarm
   Φview := h.Φview
   Φdead := h.Φdead
+  Φdn := h.Φdn
   Φclean := h.Φclean
   Φdb := h.Φdb
   Φdt := h.Φdt

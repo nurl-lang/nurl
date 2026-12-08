@@ -97,6 +97,12 @@ theorem letcall_hands_over {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {f 
   generalize hst : Stmt.letcall x f args s = st at h
   induction h with
   | letcall _ _ _ _ _ _ hdk => cases hst; exact hdk
+  -- AGORA-1174: a kept call's result holds no destructor value
+  | letcallk _ _ _ _ hkc =>
+    cases hst
+    intro fn hf _ hd
+    obtain ⟨fn', hf', _, hrd, _⟩ := hkc
+    rw [hf] at hf'; cases hf'; rw [hrd] at hd; cases hd
   | sub _ _ _ ih => exact ih hst
   | _ => cases hst
 

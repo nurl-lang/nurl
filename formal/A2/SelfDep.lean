@@ -287,6 +287,13 @@ theorem NoSelfDep.takeBVIn {Γ : Ctx} (h : NoSelfDep Γ) (hw : CtxWF Γ) {x y : 
 
 /-! ### The rules -/
 
+/-- AGORA-1174 (item 3): a kept call's view, re-viewed at the result,
+    depends on no binding of its own. -/
+theorem NoSelfDep.kept {Γ : Ctx} {x sv : Var} {u : Ty} (h : NoSelfDep Γ) (hsvx : sv ≠ x) :
+    NoSelfDep (upd Γ sv (some (ghostE u x))) :=
+  h.setE (x := sv) (fun _ _ d hd _ => by
+    simp [ghostE, Entry.vdeps, Mode.ownSlot] at hd; subst hd; exact Ne.symm hsvx)
+
 /-- **The rules keep `NoSelfDep`**, of a source statement. -/
 theorem StmtT.noSelfDep {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     (ht : StmtT P ξ Γ F s Δ) : s.src = true → CtxWF Γ → NoSelfDep Γ → NoSelfDep Δ := by
@@ -376,6 +383,15 @@ theorem StmtT.noSelfDep {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s 
     have hwx := hw1.add hx1 (fun _ _ => hE) (fun hd => absurd hd (by simp [hc.dtor_false.2]))
       (fun ha => absurd ha (by simp [hc.dtor_false.1])) (fun hd => absurd hd (by simp [hc.dtor_false.2]))
     exact (ih hks hwx ((hc.noSelfDep hP h).add hx1 fun _ _ => hE)).exitScope x
+  | @letcallk _ Γ Γ1 Δ F x f args k E j u sv hks hx _ hc hk _ _ _ ih =>
+    intro _ hw h
+    obtain ⟨hw1, hdm, hE⟩ := hc.wf hP hw
+    have hx1 : Γ1 x = none := by have := hdm.1 x; rw [hx] at this; cases h' : Γ1 x <;> simp_all
+    have hwx := hw1.add hx1 (fun _ _ => hE) (fun hd => absurd hd (by simp [hc.dtor_false.2]))
+      (fun ha => absurd ha (by simp [hc.dtor_false.1])) (fun hd => absurd hd (by simp [hc.dtor_false.2]))
+    obtain ⟨l, hl⟩ := hc.kept_sv hk
+    exact (ih hks (hwx.kept hk.get.2.1 hl (by simp [ghostE]) (hc.kept_res hk))
+      (((hc.noSelfDep hP h).add hx1 fun _ _ => hE).kept hk.get.2.1)).exitScope x
   | @letrec _ Γ Γ1 Δ F x f k E fn hks hx _ _ _ _ _ hc _ _ ih =>
     intro _ hw h
     obtain ⟨hw1, hdm, hE⟩ := hc.wf hP hw

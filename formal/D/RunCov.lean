@@ -190,6 +190,16 @@ theorem letcall_inout_owns {P : Prog} {m : Mem} {x : Var} {f : Nat} {args : List
     obtain ⟨Ea, hEa, hl, hpo, -⟩ := harg i hil
     rw [List.getElem?_eq_some_iff.mp hp |>.2] at hpo
     exact owns_of_entry hi hEa hpo.2.1.ownSlot hl
+  | letcallk _ _ _ h4 =>
+    cases hs
+    obtain ⟨fn', hf', _, harg, -⟩ := h4
+    rw [hf] at hf'; cases hf'
+    intro v hv
+    obtain ⟨i, b, t, hp, rfl⟩ := inoutArgs_mem_iff hv
+    have hil : i < fn.params.length := (List.getElem?_eq_some_iff.mp hp).1
+    obtain ⟨Ea, hEa, hl, hpo, -⟩ := harg i hil
+    rw [List.getElem?_eq_some_iff.mp hp |>.2] at hpo
+    exact owns_of_entry hi hEa hpo.2.1.ownSlot hl
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
 
@@ -384,7 +394,7 @@ theorem preservation_nv {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s 
     (hst : Step P m s (.ok m' s')) (hz : HZ m Γ s) : m.nv ≤ m'.nv := by
   obtain ⟨Z, hz⟩ := hz
   obtain ⟨_, _, _, hnv, _⟩ :=
-    preserve (callCase hP) (recCase hP) (cloCase hP) (handCase hP) (srcCase hP) ht hcd hi hst Z hz
+    preserve (callCase hP) (recCase hP) (cloCase hP) (handCase hP) (srcCase hP) (keptCase hP) ht hcd hi hst Z hz
   exact hnv
 
 /-- Coverage reads the memory only at the slot. -/

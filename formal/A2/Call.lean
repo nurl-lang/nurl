@@ -57,6 +57,11 @@ theorem StmtT.domTy {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
       ((ihs hks).trans (ihp rfl))
   | letd hks hx _ hr _ _ _ _ _ _ _ _ _ ih => exact fun _ => DomTy.exitScope_fresh hx hr.domTy (ih hks)
   | letcall hks hx _ hc _ _ _ _ ih => exact fun _ => DomTy.exitScope_fresh hx hc.domTy (ih hks)
+  | @letcallk _ Γ Γ1 Δ F x f args k E j u sv hks hx _ hc hk _ _ _ ih =>
+    obtain ⟨l, hl⟩ := hc.kept_sv hk
+    exact fun _ => DomTy.exitScope_fresh hx hc.domTy (((DomTy.refl _).setE
+      ⟨{ ghostE u (args.getD j 0) with live := l }, by simp [A2.setE, upd_ne _ _ hk.get.2.1, hl],
+        by simp [ghostE], by simp [ghostE]⟩).trans (ih hks))
   | letrec hks hx _ _ _ _ _ hc _ _ ih => exact fun _ => DomTy.exitScope_fresh hx hc.domTy (ih hks)
   | callc hks hx _ _ _ _ _ _ _ hcT _ _ _ _ _ ih => exact fun _ => DomTy.exitScope_fresh hx hcT.domTy (ih hks)
   | callcE hks hx _ _ _ _ _ _ _ _ _ _ _ _ _ hcT _ _ _ _ _ ih =>
@@ -2252,6 +2257,23 @@ theorem sOK (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv
           exact h.noio y E0 b h0 (hm ▸ hio)
       unfold Entry.clean; rw [ite_eq_left ⟨hnf, Or.inr hl⟩]
       unfold Entry.vdeps; simp [hdb]
+  Φdn y E hy hl d hd := by
+    obtain ⟨_, E1, h1, rfl⟩ := h.frame_some hy
+    rw [clean_live] at hl
+    by_cases hyx : y = x
+    · subst hyx; simp only [setE, upd_same, Option.some.injEq] at h1; subst h1
+      have := Entry.clean_vdeps_sub hd; rw [callX_vdeps] at this; cases this
+    · simp only [setE, upd_ne _ _ hyx] at h1
+      have hnf : ¬ E1.fixed := by
+        rintro (hrb | ⟨b, hio, _⟩)
+        · rw [h.post_live_rootb h1 hrb] at hl; cases hl
+        · obtain ⟨E0, h0, hm, _⟩ := h.postdt.2 y E1 h1
+          exact h.noio y E0 b h0 (hm ▸ hio)
+      unfold Entry.clean at hd; rw [ite_eq_left ⟨hnf, Or.inr hl⟩] at hd
+      unfold Entry.vdeps at hd
+      split at hd
+      all_goals (simp only [List.nil_append] at hd; split at hd)
+      all_goals first | (simp [memDeps] at hd; simp [hd.2]) | cases hd
   Φclean y E hy hnf hc hnd := by
     obtain ⟨_, E1, _, rfl⟩ := h.frame_some hy
     have hnf1 : ¬ E1.fixed := fun hf => hnf (by rw [clean_fixed hf]; exact hf)

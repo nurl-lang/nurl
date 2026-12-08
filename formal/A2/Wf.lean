@@ -1157,6 +1157,28 @@ theorem recvRes_roots {Γ Γ1 : Ctx} (h : CtxWF Γ) (hdm : DomMode Γ Γ1) {c : 
     · exact hE _ (List.mem_map_of_mem (f := Dep.root) (by unfold Entry.vdeps; exact List.mem_append_right _ hd))
     · exact hA d hd
 
+/-- AGORA-1174 (item 3): the context a kept call's continuation starts in
+    binds what the plain call's does, in the same modes: the kept view is
+    a borrow before and after. -/
+theorem keptCtx_mode {Γ1 : Ctx} {x sv : Var} {E : Entry} {u : Ty} {G : Entry} (hsvx : sv ≠ x)
+    (hG : Γ1 sv = some G) (hGm : G.mode = .bor) {r : Var} {E1 : Entry} (h1 : A2.setE Γ1 x E r = some E1) :
+    ∃ E1', upd (A2.setE Γ1 x E) sv (some (ghostE u x)) r = some E1' ∧ E1'.mode = E1.mode := by
+  by_cases hrs : r = sv
+  · subst hrs; simp only [A2.setE, upd_ne _ _ hsvx, hG, Option.some.injEq] at h1; subst h1
+    exact ⟨ghostE u x, by simp, by simp [ghostE, hGm]⟩
+  · exact ⟨E1, by simp only [upd_ne _ _ hrs]; exact h1, rfl⟩
+
+/-- ... and it is well formed where the plain call's is: the view is of
+    the result, an owner. -/
+theorem CtxWF.kept {Γ1 : Ctx} {x sv : Var} {E : Entry} {u : Ty} {G : Entry} (hw : CtxWF (A2.setE Γ1 x E))
+    (hsvx : sv ≠ x) (hG : Γ1 sv = some G) (hGm : G.mode = .bor) (hEm : E.mode = .own) :
+    CtxWF (upd (A2.setE Γ1 x E) sv (some (ghostE u x))) :=
+  hw.setE (x := sv) ⟨G, by simp [A2.setE, upd_ne _ _ hsvx, hG], fun hr => by rw [hGm] at hr; cases hr⟩
+    (fun _ _ r hr => by
+      simp [ghostE, Entry.vdeps, roots, Mode.ownSlot] at hr; subst hr
+      exact Or.inr ⟨Ne.symm hsvx, E, by simp [A2.setE], by simp [hEm, Mode.isRoot]⟩)
+    (fun hd => by simp [ghostE] at hd) (fun hd => by simp [ghostE] at hd) (fun hd => by simp [ghostE] at hd)
+
 /-- A frozen binding stays bound, with its mode, through any derivation. -/
 theorem StmtT.keepF {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     (ht : StmtT P ξ Γ F s Δ) : ∀ r ∈ F, ∀ E, Γ r = some E → ∃ E', Δ r = some E' ∧ E'.mode = E.mode := by
@@ -1200,6 +1222,16 @@ theorem StmtT.keepF {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     obtain ⟨E2, h2, hm2⟩ := ih r hr E1 (by simp [A2.setE, upd_ne _ _ hrx, h1])
     exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
       by rw [killE_mode, hm2, hm1]⟩
+  | @letcallk _ Γ Γ1 Δ F x f args k E0 j u sv _ hx hxF hc hk _ _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hxF (e ▸ hr)
+    obtain ⟨l, hl⟩ := hc.kept_sv hk
+    obtain ⟨E1, h1, hm1⟩ := hc.domMode.get h
+    obtain ⟨E1', h1', hm1'⟩ := keptCtx_mode (u := u) (E := E0) hk.get.2.1 hl (by simp [ghostE])
+      (show A2.setE Γ1 x E0 r = some E1 by simp [A2.setE, upd_ne _ _ hrx, h1])
+    obtain ⟨E2, h2, hm2⟩ := ih r hr E1' h1'
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2, hm1', hm1]⟩
   | @withElem _ Γ Γ1 Δ1 Δ F y x i k Ey E0 _ hx hxF _ _ _ _ _ hrh _ _ _ _ _ _ ihs ihp =>
     intro r hr E h
     have hrx : r ≠ x := fun e => hxF (e ▸ hr)
@@ -1415,6 +1447,16 @@ theorem StmtT.keepKV {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E1 (by simp [A2.setE, upd_ne _ _ hrx, h1])
     exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
       by rw [killE_mode, hm2, hm1]⟩
+  | @letcallk _ Γ Γ1 Δ F x f args k E0 j u sv _ hx hxF hc hk _ _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
+    obtain ⟨l, hl⟩ := hc.kept_sv hk
+    obtain ⟨E1, h1, hm1⟩ := hc.domMode.get h
+    obtain ⟨E1', h1', hm1'⟩ := keptCtx_mode (u := u) (E := E0) hk.get.2.1 hl (by simp [ghostE])
+      (show A2.setE Γ1 x E0 r = some E1 by simp [A2.setE, upd_ne _ _ hrx, h1])
+    obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E1' h1'
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2, hm1', hm1]⟩
   | @withElem _ Γ Γ1 Δ1 Δ F y x i k Ey E0 _ hx hxF _ _ _ _ _ hrh _ _ _ _ _ _ ihs ihp =>
     intro r hr E h
     have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
@@ -1702,6 +1744,14 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
     exact (ih (hw1.add hx1 (fun _ _ => hE) (fun hd => absurd hd (by simp [hc.dtor_false.2]))
       (fun ha => absurd ha (by simp [hc.dtor_false.1])) (fun hd => absurd hd (by simp [hc.dtor_false.2])))).exitScope
       x hpx.2.2
+  | @letcallk _ Γ Γ1 Δ F x f args k E j u sv _ hx _ hc hk _ hpx _ ih =>
+    intro h
+    obtain ⟨hw1, hdm, hE⟩ := hc.wf hP h
+    have hx1 : Γ1 x = none := by have := hdm.1 x; rw [hx] at this; cases h' : Γ1 x <;> simp_all
+    obtain ⟨l, hl⟩ := hc.kept_sv hk
+    exact (ih ((hw1.add hx1 (fun _ _ => hE) (fun hd => absurd hd (by simp [hc.dtor_false.2]))
+      (fun ha => absurd ha (by simp [hc.dtor_false.1])) (fun hd => absurd hd (by simp [hc.dtor_false.2]))).kept
+      hk.get.2.1 hl (by simp [ghostE]) (hc.kept_res hk))).exitScope x hpx.2.2
   | scope _ _ _ hpx ih => exact fun h => (ih h).exitScope _ hpx.2.2
   | scopeL _ _ _ hpx _ _ _ _ _ ih => exact fun h => (ih h).exitScope _ hpx.2.2
   | @withElem _ Γ Γ1 Δ1 Δ F y x i k Ey E _ hx _ _ _ _ _ _ hr _ _ _ hpx _ _ ihs ihp =>

@@ -89,6 +89,27 @@ theorem letcall_inout_not_sink {P : Prog} {m : Mem} {x : Var} {f : Nat} {args : 
     have hgj : args.getD j 0 = p.2 := by
       rw [List.getD_eq_getElem?_getD, haj]; rfl
     exact hd (hgj.trans hpv)
+  | letcallk _ _ _ h4 =>
+    cases hs
+    obtain ⟨fn', hf', hlen, harg, -⟩ := h4
+    rw [hf] at hf'; cases hf'
+    intro v hv p hp hps hpv
+    obtain ⟨i, b, t, hpi, rfl⟩ := inoutArgs_mem_iff hv
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hp
+    rw [List.getElem?_zip_eq_some] at hj
+    obtain ⟨hpj, haj⟩ := hj
+    have hil : i < fn.params.length := (List.getElem?_eq_some_iff.mp hpi).1
+    have hjl : j < fn.params.length := (List.getElem?_eq_some_iff.mp hpj).1
+    have hij : j ≠ i := fun e => by
+      subst e; have h1 := Option.some.inj (hpi.symm.trans hpj); rw [← h1] at hps; cases hps
+    obtain ⟨Ea, -, -, -, hmv, -⟩ := harg i hil
+    have hmi : fn.params[i].1 = .inout b := by
+      rw [List.getElem?_eq_some_iff.mp hpi |>.2]
+    have hm : fn.params[i].1.moves = true := by rw [hmi]; rfl
+    have hd := ((hmv hm).2.2.2.2 j hjl hij).1
+    have hgj : args.getD j 0 = p.2 := by
+      rw [List.getD_eq_getElem?_getD, haj]; rfl
+    exact hd (hgj.trans hpv)
   | sub hw _ _ ih => exact ih hs
   | _ => cases hs
 
@@ -112,6 +133,8 @@ theorem letcall_inout_start {P : Prog} {m m1 : Mem} {x : Var} {f : Nat} {args : 
       generalize hs : Stmt.letcall x f args k = s0 at ht
       induction ht with
       | letcall _ _ _ h4 =>
+        cases hs; obtain ⟨fn', hf', hlen, -⟩ := h4; rw [hf] at hf'; cases hf'; exact hlen
+      | letcallk _ _ _ h4 =>
         cases hs; obtain ⟨fn', hf', hlen, -⟩ := h4; rw [hf] at hf'; cases hf'; exact hlen
       | sub _ _ _ ih => exact ih hs
       | _ => cases hs

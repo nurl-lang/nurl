@@ -41,6 +41,8 @@ theorem SameSig.rholds {f f' : Fn} (h : SameSig f f') : f.rholds = f'.rholds :=
   by have := congrArg Fn.rholds (show f.sig = f'.sig from h); exact this
 theorem SameSig.outHolds {f f' : Fn} (h : SameSig f f') : f.outHolds = f'.outHolds :=
   by have := congrArg Fn.outHolds (show f.sig = f'.sig from h); exact this
+theorem SameSig.keeps {f f' : Fn} (h : SameSig f f') : f.keeps = f'.keeps :=
+  by have := congrArg Fn.keeps (show f.sig = f'.sig from h); exact this
 
 /-- A function of `fn` that reads only its signature takes the same value
     at a function of the same signature. -/
@@ -186,6 +188,15 @@ theorem CallT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ 
   · exact Or.inl hr
   · exact Or.inr (CallThruOK.transfer (fun _ => ThruFn.uncomplete hc) hs (fun g hg => (hsc.1 g).mpr hg) hk)
 
+/-- AGORA-1174: a kept call reads only its callee's signature. -/
+theorem KeptCall.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ : Ctx} {F : List Var}
+    {x : Var} {f : Nat} {args : List Var} {j : Nat} {u : Ty} {sv : Var} :
+    KeptCall P Γ F x f args j u sv → KeptCall P' Γ F x f args j u sv := by
+  rintro ⟨fn, hf, hro, hrd, hu, hjk, hpj, rest⟩
+  obtain ⟨fn', hf', hs, _⟩ := hc.fn_at hf
+  exact ⟨fn', hf', by rw [← hs.resOwn]; exact hro, by rw [← hs.resTy]; exact hrd, hu,
+    by rw [← hs.keeps]; exact hjk, by rw [← hs.params]; exact hpj, rest⟩
+
 /-- A function whose body is no stub's (`.seq _ .panic`) is outside `A`:
     the completion holds the very same function. -/
 theorem Completes.same_of_shape {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f : Nat} {fn : Fn}
@@ -268,6 +279,7 @@ local macro "transfer_premise" : tactic =>
   `(tactic| (try (first
     | assumption
     | (exact CallT.complete hc ‹_›)
+    | (exact KeptCall.complete hc ‹_›)
     | (exact TakeOK.complete hc ‹_›)
     | (exact LetdFn.complete hc ‹_›)
     | (exact DropFnOK.complete hc ‹_›))))
@@ -287,6 +299,7 @@ theorem StmtT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {ξ 
     exact fun fn' hf' hro hd => by
       obtain ⟨fn, hf, hs⟩ := hc.fn_back hf'
       exact hdk fn hf (hs.resOwn.trans hro) (by rw [hs.resTy]; exact hd)
+  case letcallk => apply StmtT.letcallk <;> transfer_premise
   case scope => apply StmtT.scope <;> transfer_premise
   case rbind => apply StmtT.rbind <;> transfer_premise
   case frozen => apply StmtT.frozen <;> transfer_premise

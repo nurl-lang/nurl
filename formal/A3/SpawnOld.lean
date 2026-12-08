@@ -768,6 +768,11 @@ theorem spawn_hole {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hS : Spawn
       StmtT.letv hsrc hGx hxF (RhsT.expr ExprT.lit) (StmtT.weakenIn hW hk) hpin
     exact drops_typed (L := .letv x (.expr (.lit 0)) k) hsrc hxF fn.params args 0 Γ
       (fun q hq => (hall q hq).1) hlen.symm hnd hargs' hdsa hdep hx hi.wf hnx hlast
+  -- AGORA-1174: a kept call's result is owned, a spawned one's is not
+  | letcallk _ _ _ _ hkc =>
+    cases hS'
+    obtain ⟨fn', hf', hro', _⟩ := hkc
+    rw [hf] at hf'; cases hf'; rw [hro] at hro'; cases hro'
   | sub hw _ ho ih0 => exact StmtT.sub hw (ih0 hS' (hi.weaker hw)) ho
   | _ => cases hS'
 
@@ -926,6 +931,7 @@ theorem letcall_call {P : Prog} {m : Mem} {Γ : Ctx} {F : List Var} {x f : Nat} 
   generalize hS : Stmt.letcall x f args k = S at ht hi
   induction ht with
   | letcall _ _ _ hc _ _ _ _ _ => cases hS; exact ⟨_, _, _, hc, hi.toMInv⟩
+  | letcallk _ _ _ hc _ _ _ _ _ => cases hS; exact ⟨_, _, _, hc, hi.toMInv⟩
   | sub hw _ _ ih0 => exact ih0 hS (hi.weaker hw)
   | _ => cases hS
 
@@ -945,6 +951,7 @@ theorem letcall_src {P : Prog} {Γ : Ctx} {F : List Var} {x f : Nat} {args : Lis
   generalize hS : Stmt.letcall x f args k = S at ht
   induction ht with
   | letcall hsrc _ _ _ _ _ => cases hS; exact hsrc
+  | letcallk hsrc _ _ _ _ _ => cases hS; exact hsrc
   | sub _ _ _ ih0 => exact ih0 hS
   | _ => cases hS
 
