@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.2] — unreleased
+
+### Fixed
+
+- **Drops.lean's slot maps name A2's variables as Program.lean numbers them** (AGORA-1127). `tv_slot_maps` took a slot's core-IR variable id for its A2 variable, but the translation numbers a function's variables differently: a parameter keeps its id, the result is variable `np`, any other variable is its id + 1, and a closure's code is numbered afresh (`vmap`). Each map's count was the core IR's, below the term's `nvars`, so a slot tied to no variable could get the number of one of the term's temporaries. The translation now records each function's numbering (`A2Num`, `Translated.nums`), and `tv_slot_maps` maps through it. A map counts the term's `nvars`, and a slot tied to no variable gets a number past it. An assumed function's stub has `nvars := 0`, so each of its slots gets a number of its own. A function with a split cursor (`ren_k`: one core variable, two A2 variables) gets no map, and a bundle with such a function states `drops_safe` without `dropMaps` and `drops_lowered`. `verify` translates `Program.core` again for the maps (`cert_numbering`), only for a bundle with Drops.lean.
+
 ## [0.6.1] — 2026-12-07
 
 ### Fixed

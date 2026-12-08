@@ -441,6 +441,9 @@ $ `coreir.nu`
     ( Vec i ) pads
     // (AGORA-1129) the function's bindings of a lent result (__lent_holds)
     ( Vec i ) lh
+    // (AGORA-1127) a cursor was split (`ren_k`): the function has no one
+    // numbering of its variables (A2Num)
+    b split
 }
 
 // (temporaries bound before a statement: A2 variable, right-hand side)
@@ -4540,6 +4543,7 @@ $ `coreir.nu`
             : i x2 ( __fresh t )
             ( vec_push [i] . t ren_k y )
             ( vec_push [i] . t ren_v x2 )
+            = . t split T
             ( vec_push [String] . r sv rv )
             ( vec_push [i] . r fr x2 ) ( vec_push [i] . r fr 16 )
             ( __rcall r li + a 1 b ti )
@@ -5046,6 +5050,7 @@ $ `coreir.nu`
     // function's)
     = . t ren_k ( vec_new [i] )
     = . t ren_v ( vec_new [i] )
+    = . t split F
     = . t we ( vec_new [i] )
     = . t cpv ( vec_new [i] )
     = . t cpr ( vec_new [String] )
@@ -6304,6 +6309,23 @@ $ `coreir.nu`
     ^ ( __ok ( __f3 `%    outHolds := [%], body := %, nvars := 0 }` ( string_data a ) ( string_data oh ) ( string_data body ) ) )
 }
 
+// The numbering function `p`'s term was made in (A2Num), once it is made:
+// `__var`'s, the splits taken off again.
+@ __num_of TlMod m TlSt t i p → A2Num {
+    : String nm ( string_from ( __name m p ) )
+    : i nvars + . t next 1
+    ? . t split { ^ @ A2Num { nm nvars T ( vec_new [i] ) ( vec_new [i] ) } } {}
+    : ( Vec i ) ids ( __ids_sorted m p )
+    : ( Vec i ) a2 ( vec_new [i] )
+    : i n ( vec_len [i] ids )
+    : ~ i j 0
+    ~ < j n {
+        ( vec_push [i] a2 ( __var t ( vec_at [i] ids j ) ) )
+        = j + j 1
+    }
+    ^ @ A2Num { nm nvars F ids a2 }
+}
+
 // One function's term (`__fn_init`, then `__lean`), or why not.
 @ __fn_lean TlMod m inout TlSt t i p → !String String {
     \ ( __fn_init m t p )
@@ -6332,7 +6354,7 @@ $ `coreir.nu`
 // gets a stub (`__fn_stub`, `stubs`, `def assumed`), so the rest of the
 // program can be certified conditionally (AGORA-1033). `reached` gets an
 // entry once the functions are translated at all.
-@ __emit s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec String ) cur b all ( Vec i ) reached → !String String {
+@ __emit s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec A2Num ) nums ( Vec String ) cur b all ( Vec i ) reached → !String String {
     // Strictly: an `fn` line's flags are relied on (bit 0 marks an `unsafe`
     // function, which is never translated as a proved body), so one that is
     // not an integer refuses the IR rather than reading as 0 (AGORA-1068).
@@ -6433,7 +6455,7 @@ $ `coreir.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     : ~ TlSt t @ TlSt { ( vec_new [String] ) nfn ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) F }
     // (A3: a program that spawns is decided by A3's checker, C.Cert3)
     : ~ String out ( string_from ? threaded `import C.Cert3\nopen A2 C\n\n` `import C.A2Prog\nopen A2 C\n\n` )
     // Every function is translated, also after one that is not (AGORA-1015):
@@ -6459,6 +6481,7 @@ $ `coreir.nu`
                 ( string_push_str out ` : Fn :=\n  ` )
                 ( string_push_str out ( string_data l ) )
                 ( string_push_char out 10 )
+                ( vec_push [A2Num] nums ( __num_of mm t p ) )
             }
             F e → {
                 : b _a ( vec_truncate [String] . t clo_list nclo0 )
@@ -6477,6 +6500,8 @@ $ `coreir.nu`
                             ( string_push_str out ( string_data sl ) )
                             ( string_push_char out 10 )
                             ( vec_push [i] assumed p )
+                            // (a stub has no variables: `nvars := 0`)
+                            ( vec_push [A2Num] nums @ A2Num { ( string_from ( __name mm p ) ) 0 F ( vec_new [i] ) ( vec_new [i] ) } )
                         }
                         F _se → {
                             : b _c ( vec_truncate [String] . t clo_list nclo0 )
@@ -6624,7 +6649,8 @@ $ `coreir.nu`
     = g_tl_vals T
     : ( Vec TlMiss ) miss ( vec_new [TlMiss] )
     : ( Vec TlStub ) stubs ( vec_new [TlStub] )
-    : !String String r ( __translate text miss stubs F )
+    : ( Vec A2Num ) nums ( vec_new [A2Num] )
+    : !String String r ( __translate text miss stubs nums F )
     = g_tl_vals F
     ^ r
 }
@@ -6632,7 +6658,8 @@ $ `coreir.nu`
 @ tolean_translate s text → !String String {
     : ( Vec TlMiss ) miss ( vec_new [TlMiss] )
     : ( Vec TlStub ) stubs ( vec_new [TlStub] )
-    ^ ( __translate text miss stubs F )
+    : ( Vec A2Num ) nums ( vec_new [A2Num] )
+    ^ ( __translate text miss stubs nums F )
 }
 
 // tolean_translate, and each of the program's own functions it does not
@@ -6640,10 +6667,12 @@ $ `coreir.nu`
 // core IR. When single-threaded and every missed function can be stubbed
 // (with at least one own function translated), emits stubs and `def assumed`
 // and records each stub in `stubs` (AGORA-1033). Otherwise refuses with the
-// first reason, as tolean_translate does.
-@ tolean_translate_fns s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs → !String String { ^ ( __translate text miss stubs T ) }
+// first reason, as tolean_translate does. Each function translated (a
+// stub: one with no variables) has its numbering in `nums` (AGORA-1127);
+// none when refused.
+@ tolean_translate_fns s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec A2Num ) nums → !String String { ^ ( __translate text miss stubs nums T ) }
 
-@ __translate s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs b all → !String String {
+@ __translate s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec A2Num ) nums b all → !String String {
     : ~ String res ( string_new )
     : ~ String why ( string_new )
     : ~ b ok F
@@ -6651,7 +6680,7 @@ $ `coreir.nu`
     : ( Vec String ) cur ( vec_new [String] )
     : ( Vec i ) reached ( vec_new [i] )
     : !v PanicInfo r ( recover \ → v {
-        ?? ( __emit ( string_data tx ) miss stubs cur all reached ) {
+        ?? ( __emit ( string_data tx ) miss stubs nums cur all reached ) {
             T o → {
                 = res o
                 = ok T
@@ -6683,6 +6712,7 @@ $ `coreir.nu`
         }
     }
     ? ok { ^ @ !String String { T res } } {}
+    ( vec_clear [A2Num] nums )
     // (refused before any function was translated: an entry with an empty
     // name, and no function named before it, says that none was reached)
     ? == ( vec_len [i] reached ) 0 { ( vec_push [TlMiss] miss @ TlMiss { ( string_new ) ( string_clone why ) } ) } {}

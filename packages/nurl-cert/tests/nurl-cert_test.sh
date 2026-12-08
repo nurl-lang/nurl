@@ -2146,10 +2146,65 @@ if ( cd "$ROOT/formal" && lake env lean "$TMP/progs/joins_each_freeing_a_differe
     && grep -q "'Cert.drops_safe' depends on axioms: \[propext, Classical.choice, Quot.sound\]\|'Cert.drops_safe' depends on axioms: \[propext, Quot.sound\]\|'Cert.drops_safe' does not depend on any axioms" "$TMP/drops_mod.log"; then
     ok "Phase D: standalone Drops.lean for joins_each_freeing_a_different_vec proves Cert.drops_safe on standard axioms"
     if grep -q "'Cert.drops_lowered' depends on axioms: \[propext, Classical.choice, Quot.sound\]" "$TMP/drops_mod.log" \
-        && grep -q "⟨67, \[44, 42, 40," "$TMP/progs/joins_each_freeing_a_different_vec/joins_each_freeing_a_different_vec.cert/Drops.lean"; then
+        && grep -q "⟨91, \[45, 43, 41," "$TMP/progs/joins_each_freeing_a_different_vec/joins_each_freeing_a_different_vec.cert/Drops.lean"; then
         ok "Phase D: its graph in A2's numbering, Cert.drops_lowered, on standard axioms (AGORA-1100)"
     else bad "Phase D: Cert.drops_lowered for joins_each_freeing_a_different_vec"; fi
 else bad "Phase D: standalone Drops.lean check"; cat "$TMP/drops_mod.log" | head -8; fi
+
+# (b2) AGORA-1127: the slot map names A2's variables as Program.lean numbers
+# them. main's map counts main's `nvars`; its numbers below that are exactly
+# the variables main's term binds `w` (the call of mk) and `u` (a new Vec)
+# to, and every other slot's number is past them, so none is a temporary of
+# the term.
+SM="$TMP/slotmap"; mkdir -p "$SM"; cp packages/nurl-cert/tests/slot_map_names_a2_variables.nu "$SM/"
+"$C" certify "$SM/slot_map_names_a2_variables.nu" "${CA[@]}" > "$SM/certify.out" 2>&1; rc=$?
+"$C" verify "$SM/slot_map_names_a2_variables.cert" --formal "$ROOT/formal" > "$SM/verify.out" 2>&1; vrc=$?
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean" "$SM/certify.out" \
+    && python3 - "$SM/slot_map_names_a2_variables.cert" <<'EOF2'
+import os, re, sys
+b = sys.argv[1]
+prog = open(os.path.join(b, "Program.lean"), encoding="utf-8").read()
+drops = open(os.path.join(b, "Drops.lean"), encoding="utf-8").read()
+mi = re.search(r"def entry : Stmt := \.letcall 0 (\d+)", prog).group(1)
+body = re.search(r"def fn" + mi + r" : Fn :=\n(.*?)(?=\ndef |\Z)", prog, re.S).group(1)
+nvars = int(re.search(r"nvars := (\d+) \}", body).group(1))
+w = int(re.search(r"\.letcall (\d+) \d+ \[\] \(\.letv (\d+) \(\.var \1\)", body).group(2))
+u = int(re.search(r"\.letv (\d+) \(\.new \.int\) \(\.letv (\d+) \(\.var \1\)", body).group(2))
+cfgs = drops.split("private def dropCFGs", 1)[1].split("\n]\n", 1)[0]
+names = re.findall(r"^  -- (\S+)$", cfgs, re.M)
+maps = drops.split("private def dropMaps", 1)[1].split("\n]\n", 1)[0]
+sms = re.findall(r"⟨(\d+), \[([0-9, ]*)\]⟩", maps)
+assert len(names) == len(sms), (names, sms)
+nv, m = sms[names.index("_nurl_main")]
+nv, m = int(nv), [int(x) for x in m.split(", ")]
+assert nv == nvars, f"the map counts {nv} variables, main's term {nvars}"
+assert sorted(x for x in m if x < nv) == sorted([w, u]), f"map {m}: w is {w}, u is {u}"
+assert len(set(m)) == len(m), f"map {m} repeats a number"
+EOF2
+then ok "Phase D: the slot map names main's w and u as Program.lean does, the rest past its nvars (AGORA-1127)"
+else bad "Phase D: the slot map in Program.lean's numbering (certify rc $rc, verify rc $vrc)"; fi
+# An assumed function's stub has no variables (`nvars := 0`): each of its
+# slots has a number of its own. A cursor split at its `assign` stands for
+# two of A2's variables: no one map names them, so Drops.lean states no slot
+# maps, only `drops_safe`.
+cp packages/nurl-cert/tests/slot_map_of_an_assumed_function.nu packages/nurl-cert/tests/slot_map_none_for_a_split_cursor.nu "$SM/"
+"$C" certify "$SM/slot_map_of_an_assumed_function.nu" "${CA[@]}" > "$SM/stub.out" 2>&1; rc=$?
+"$C" verify "$SM/slot_map_of_an_assumed_function.cert" --formal "$ROOT/formal" > "$SM/stub_verify.out" 2>&1; vrc=$?
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (2/2" "$SM/stub.out" \
+    && grep -q "fn0 : Fn :=" "$SM/slot_map_of_an_assumed_function.cert/Program.lean" \
+    && grep -q "^def assumed : List Nat := \[0\]" "$SM/slot_map_of_an_assumed_function.cert/Program.lean" \
+    && [ "$(grep -c 'nvars := 0 }' "$SM/slot_map_of_an_assumed_function.cert/Program.lean")" = 1 ] \
+    && grep -q "^  ⟨0, \[0, 1, 2\]⟩,$" "$SM/slot_map_of_an_assumed_function.cert/Drops.lean" \
+    && grep -q "^theorem drops_lowered" "$SM/slot_map_of_an_assumed_function.cert/Drops.lean"; then
+    ok "Phase D: an assumed function's slots name none of its stub's variables (AGORA-1127)"
+else bad "Phase D: an assumed function's slot map (certify rc $rc, verify rc $vrc)"; fi
+"$C" certify "$SM/slot_map_none_for_a_split_cursor.nu" "${CA[@]}" > "$SM/split.out" 2>&1; rc=$?
+"$C" verify "$SM/slot_map_none_for_a_split_cursor.cert" --formal "$ROOT/formal" > "$SM/split_verify.out" 2>&1; vrc=$?
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (2/3" "$SM/split.out" \
+    && grep -q "^theorem drops_safe" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean" \
+    && ! grep -q "dropMaps\|drops_lowered" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean"; then
+    ok "Phase D: a cursor split at its assign: no slot map, drops_safe alone (AGORA-1127)"
+else bad "Phase D: a split cursor's function has no slot map (certify rc $rc, verify rc $vrc)"; fi
 
 # (c) Phase D tamper cases on vec_push_len.cert
 D_SRC="$TMP/progs/vec_push_len/vec_push_len.cert"

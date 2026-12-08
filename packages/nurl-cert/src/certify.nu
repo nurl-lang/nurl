@@ -78,6 +78,9 @@ $ `stdlib/std/pfile.nu`
     ( Vec TlMiss ) miss
     // stubs emitted for assumed functions (AGORA-1033)
     ( Vec TlStub ) stubs
+    // each translated function's numbering of its variables, for
+    // Drops.lean's slot maps (AGORA-1127); empty unless `all` and translated
+    ( Vec A2Num ) nums
 }
 
 @ __ct_reframe s text → String {
@@ -128,15 +131,27 @@ open A2 C
 @ cert_translate s core_path b all → Translated {
     : String text ?? ( nc_read core_path ) {
         T x → x
-        F → { ^ @ Translated { F ( string_new ) ( string_from `cannot read the core IR` ) ( vec_new [TlMiss] ) ( vec_new [TlStub] ) } }
+        F → { ^ @ Translated { F ( string_new ) ( string_from `cannot read the core IR` ) ( vec_new [TlMiss] ) ( vec_new [TlStub] ) ( vec_new [A2Num] ) } }
     }
     : ( Vec TlMiss ) miss ( vec_new [TlMiss] )
     : ( Vec TlStub ) stubs ( vec_new [TlStub] )
-    : !String String r ? all ( tolean_translate_fns ( string_data text ) miss stubs ) ( tolean_translate ( string_data text ) )
+    : ( Vec A2Num ) nums ( vec_new [A2Num] )
+    : !String String r ? all ( tolean_translate_fns ( string_data text ) miss stubs nums ) ( tolean_translate ( string_data text ) )
     ^ ?? r {
-        T lean → @ Translated { T ( __ct_depth ( __ct_reframe ( string_data lean ) ) ) ( string_new ) miss stubs }
-        F why → @ Translated { F ( string_new ) why miss stubs }
+        T lean → @ Translated { T ( __ct_depth ( __ct_reframe ( string_data lean ) ) ) ( string_new ) miss stubs nums }
+        F why → @ Translated { F ( string_new ) why miss stubs ( vec_new [A2Num] ) }
     }
+}
+
+// The numbering of each function the translation of core IR `core_text`
+// makes (`Translated.nums`, as certify's run has it), or none (AGORA-1127):
+// verify's, for Drops.lean's slot maps.
+@ cert_numbering s core_text → ( Vec A2Num ) {
+    : ( Vec A2Num ) nums ( vec_new [A2Num] )
+    : ( Vec TlMiss ) miss ( vec_new [TlMiss] )
+    : ( Vec TlStub ) stubs ( vec_new [TlStub] )
+    : !String String _r ( tolean_translate_fns core_text miss stubs nums )
+    ^ nums
 }
 
 // ── What nurlc says ──────────────────────────────────────────────────
@@ -614,9 +629,11 @@ open A2 C
 }
 
 // Run pure-NURL drop validation and `D.FnCFG` extraction over the program's
-// own functions `fns` from `ll_text` and `core_text` (AGORA-1017).
+// own functions `fns` from `ll_text` and `core_text` (AGORA-1017), each
+// graph's slots named as A2's variables through `nums`, the translation's
+// numbering of them (AGORA-1127; `Translated.nums`).
 // Pure and deterministic: requires no `nurlc` invocation in either certify or verify.
-@ cert_extract_drops s ll_text s core_text ( Vec FnRow ) fns s prof → DropsExtract {
+@ cert_extract_drops s ll_text s core_text ( Vec FnRow ) fns ( Vec A2Num ) nums s prof → DropsExtract {
     : LlMod lm ( ll_parse_module ll_text )
     : ~ TvCtx ctx ( tv_ctx_new )
     ( tv_ctx_load_sums ctx core_text )
@@ -702,7 +719,7 @@ open A2 C
         }
         = k + k 1
     }
-    : String dl ? & ! has_mis > n_ok 0 ( tv_emit_drops_lean res ( tv_slot_maps res lm core_text ) != 0 ( nurl_str_eq prof `fast` ) ) ( string_new )
+    : String dl ? & ! has_mis > n_ok 0 ( tv_emit_drops_lean res ( tv_slot_maps res lm core_text nums ) != 0 ( nurl_str_eq prof `fast` ) ) ( string_new )
     ^ @ DropsExtract { has_mis mis_why n_ok n_un dl fn_st fn_why }
 }
 
@@ -1570,7 +1587,7 @@ open A2 C
     : i nf ( vec_len [FnRow] fns )
 
     // Phase D: pure-NURL drop validation and D.FnCFG extraction (AGORA-1017).
-    : DropsExtract de ? compiled ( cert_extract_drops ( string_data . r2 out ) ( string_data . r1 out ) fns prof )
+    : DropsExtract de ? compiled ( cert_extract_drops ( string_data . r2 out ) ( string_data . r1 out ) fns . tr nums prof )
     @ DropsExtract { F ( string_new ) 0 nf ( string_new ) ( vec_new [i] ) ( vec_new [String] ) }
     ? & compiled . de has_mismatch {
         = verdict ( string_from `error` )

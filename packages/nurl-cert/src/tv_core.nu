@@ -2594,10 +2594,16 @@ $ `llvm_ir.nu`
 // slots to A2's variables (`D.SlotMap`, formal/D/Rename.lean). A slot is
 // tied to its core-IR variable through nurlc's `--slot-names` notes (an
 // alloca: `; nurl.slot %rN name line|param`) or its parameter's name (an
-// owning parameter's slot); A2 numbers a function's variables as the core IR
-// does. A slot tied to none (a register, or a note that names no variable
-// once) is given a number past the variables, one of its own, so the map has
-// no repeats; `D.Lowers` checks that in the kernel.
+// owning parameter's slot), and the core variable to A2's through the
+// numbering the translation made the function's term in (`A2Num`,
+// AGORA-1127: a parameter keeps its id, the result is variable `np`, any
+// other variable is its id + 1, a closure's code is numbered afresh). A slot
+// tied to none (a register, or a note that names no variable once) is given
+// a number of its own past the term's `nvars`, so it names no variable of
+// A2's and the map has no repeats; `D.Lowers` checks the latter in the
+// kernel. An assumed function's stub has no variables (`nvars := 0`): each
+// of its slots gets a number of its own. A function with no one numbering
+// (a cursor split, `A2Num.split`) or none at all has no map.
 
 // Core variable `kind` (0 a parameter, 1 a binding) named `nm`, at line
 // `line` (-1: any), if exactly one: its id; else -1.
@@ -2643,10 +2649,10 @@ $ `llvm_ir.nu`
     ^ -1
 }
 
-// Per function of `res` (parallel to it): the variable count `nv` first,
-// then each slot's number; empty for a function not validated. All empty
-// when the core IR does not read.
-@ tv_slot_maps ( Vec TvFnRes ) res LlMod lm s core_text → ( Vec ( Vec i ) ) {
+// Per function of `res` (parallel to it): the term's variable count `nv`
+// first, then each slot's number; empty for a function not validated or
+// with no numbering in `nums`. All empty when the core IR does not read.
+@ tv_slot_maps ( Vec TvFnRes ) res LlMod lm s core_text ( Vec A2Num ) nums → ( Vec ( Vec i ) ) {
     : ( Vec ( Vec i ) ) out ( vec_new [( Vec i )] )
     : i nr ( vec_len [TvFnRes] res )
     : CoreIR ir ?? ( core_read core_text ) {
@@ -2669,25 +2675,39 @@ $ `llvm_ir.nu`
     : i nl ( vec_len [LlFn] . lm fns )
     = k 0
     ~ < k nl { ( ll_map_set lidx ( string_data . ( vec_at [LlFn] . lm fns k ) name ) k ) = k + k 1 }
+    // (each core function's numbering, by its LLVM name)
+    : ( HashMap String i ) nidx ( map_new [String i] )
+    : i nn ( vec_len [A2Num] nums )
+    = k 0
+    ~ < k nn {
+        : String ln ( tv_ll_name ( string_data . ( vec_at [A2Num] nums k ) name ) )
+        ( ll_map_set nidx ( string_data ln ) k )
+        = k + k 1
+    }
     = k 0
     ~ < k nr {
         : TvFnRes r ( vec_at [TvFnRes] res k )
         : ( Vec i ) mp ( vec_new [i] )
         : i ci ( ll_map_get cidx ( string_data . r name ) )
         : i li ( ll_map_get lidx ( string_data . r name ) )
-        ? & & == . r status 0 >= ci 0 >= li 0 {
+        : i ni ( ll_map_get nidx ( string_data . r name ) )
+        : ~ b numbered F
+        ? >= ni 0 { = numbered ! . ( vec_at [A2Num] nums ni ) split } {}
+        ? & & & == . r status 0 >= ci 0 >= li 0 numbered {
             : CoreFn cf ( vec_at [CoreFn] . ir fns ci )
             : LlFn lf ( vec_at [LlFn] . lm fns li )
-            : ~ i nv 0
-            : i nvi ( vec_len [i] . cf vids )
-            ? > nvi 0 { = nv + ( vec_at [i] . cf vids - nvi 1 ) 1 } {}
+            : A2Num an ( vec_at [A2Num] nums ni )
+            : i nv . an nvars
             ( vec_push [i] mp nv )
             : ~ i fresh nv
             : ( HashMap String i ) used ( map_new [String i] )
             : i nsk ( vec_len [String] . r slot_keys )
             : ~ i si 0
             ~ < si nsk {
-                : ~ i v ( __tv_key_var ( vec_at [String] . r slot_keys si ) lf cf )
+                : i cv ( __tv_key_var ( vec_at [String] . r slot_keys si ) lf cf )
+                : i q ( core_bsearch . an ids cv )
+                : ~ i v -1
+                ? >= q 0 { = v ( vec_at [i] . an a2 q ) } {}
                 : String vk ( string_new )
                 ( string_push_int vk v )
                 ? | < v 0 ( ll_map_has used ( string_data vk ) ) {
