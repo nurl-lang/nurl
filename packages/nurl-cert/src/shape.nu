@@ -447,10 +447,12 @@ $ `stdlib/core/slice.nu`
 // Program.lean `text`'s FnVars: a definition is its `def fn<k> : Fn :=`
 // line and the lines after it, the last of them ending `, nvars := <n> }`
 // (tolean.nu's `__lean`, `__fn_stub` and the interfaces `__emit` adds).
-// The translation numbers its definitions in order, so a k that is not
-// the next one, or an assumed function no definition names, is a file
-// it did not make: none read (no maps; the work is in proportion to the
-// definitions, never to an index).
+// The translation numbers its definitions in order: from a k that is not
+// the next one on, no definition is read (its functions get no maps, and
+// the work is in proportion to the definitions, never to an index; the
+// capabilities refuse such a file, caps.nu's `cert_runs`). An assumed
+// function no definition read names is a file the translation did not
+// make: none read at all.
 @ cert_fn_nvars s text → FnVars {
     : ( Vec i ) nv ( vec_new [i] )
     : ( Vec b ) st ( vec_new [b] )
@@ -458,6 +460,7 @@ $ `stdlib/core/slice.nu`
     : i n ( slice_len [u] t )
     : ~ i a 0
     : ~ i cur -1
+    : ~ b ordered T
     ~ < a n {
         : ~ i z a
         ~ & < z n != ( slice_byte t z ) 10 { = z + z 1 }
@@ -465,10 +468,14 @@ $ `stdlib/core/slice.nu`
             : ~ i q + a 6
             ~ & < q z ( __sh_is_digit ( slice_byte t q ) ) { = q + q 1 }
             = cur -1
-            ? ( __sh_line_is t q z ` : Fn :=` ) { = cur ( __sh_num t + a 6 q ) } {}
-            ? != cur ( vec_len [i] nv ) { ^ @ FnVars { ( vec_new [i] ) ( vec_new [b] ) } } {}
-            ( vec_push [i] nv -1 )
-            ( vec_push [b] st F )
+            ? & ordered ( __sh_line_is t q z ` : Fn :=` ) { = cur ( __sh_num t + a 6 q ) } {}
+            ? & ordered == cur ( vec_len [i] nv ) {
+                ( vec_push [i] nv -1 )
+                ( vec_push [b] st F )
+            } {
+                = ordered F
+                = cur -1
+            }
         } {
             ? ( __sh_starts t a z `def assumed : List Nat := [` ) {
                 : ( Vec i ) ks ( vec_new [i] )

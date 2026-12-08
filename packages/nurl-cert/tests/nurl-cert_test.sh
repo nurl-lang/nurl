@@ -1611,6 +1611,28 @@ if [ "$rc" != 0 ] && [ "$rc" != 124 ] && printf '%s\n' "$out" | grep -q "FAIL  L
     && printf '%s\n' "$out" | grep -q "FAIL  the capabilities can be made again from the bundle: .*\(out of order\|not run: the bundle failed the checks above\)"; then
     ok "a def fn<k> with a huge index: refused at once, the capabilities not made"
 else bad "a def fn<k> with a huge index: refused at once, the capabilities not made (rc $rc)"; printf '%s\n' "$out" | grep -v "^  ok" | head -5; fi
+# (i1) the capabilities' own order check: the closure program's last
+# definition (its closure type's interface, no function of the program's,
+# so no Drops.lean graph) renumbered past the next index, its hash
+# updated. Drops.lean's maps read the definitions before it and agree; the
+# capabilities refuse the order.
+rm -rf "$NC/k"; cp -r "$KB" "$NC/k"
+python3 - "$NC/k/Program.lean" <<'EOF3'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+ks = [int(m) for m in re.findall(r"^def fn(\d+) : Fn :=$", s, re.M)]
+last = max(ks); assert ks == list(range(last + 1)) and last >= 2
+s = s.replace("def fn%d : Fn :=" % last, "def fn%d : Fn :=" % (last + 5), 1)
+open(p, "w").write(s)
+EOF3
+krehash program_lean "$NC/k/Program.lean"
+out="$(timeout 60 "$C" verify "$NC/k" --formal "$ROOT/formal" 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && [ "$rc" != 124 ] \
+    && printf '%s\n' "$out" | grep -q "ok    Drops.lean is what the Phase D extractor makes of Program.ll, byte for byte" \
+    && printf '%s\n' "$out" | grep -q "FAIL  the capabilities can be made again from the bundle: .*out of order" \
+    && printf '%s\n' "$out" | grep -q "FAIL  Lean checks Program.lean and Claims.lean: not run"; then
+    ok "a def fn<k> out of order past every graph: Drops.lean agrees, the capabilities refuse the order"
+else bad "a def fn<k> out of order past every graph: Drops.lean agrees, the capabilities refuse the order (rc $rc)"; printf '%s\n' "$out" | grep -v "^  ok" | head -5; fi
 # (i2) a definition no run reaches that names a function the term does not
 # declare: refused too (every definition's names are checked, not only
 # those the closure walks).
