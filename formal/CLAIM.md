@@ -1492,16 +1492,29 @@ Outside A2:
   destructor runs viewing what `t` views (`KeepUp`). The probe
   `view_of_a_vec_kept_across_its_move_into_a_struct_literal_with_a_destructor_and_a_view_runs_clean`
   is typed, safe and leak-free (`A2.MoveKeepArmedWitness.main_safe`,
-  `A2.MoveKeepArmedWitness.main_no_leak`). Still outside: nurlc keeps
-  the view across a call that takes the owner by `sink` and holds it
-  whole and untouched at one place in its result on every return, a core library constructor
-  (`arc_new`, `rc_new`, `box_new`, …) by its declared summary, or a
-  program's function by its summary's `SM_RMOVES` with no release at its
-  exit (AGORA-869, rules/t869-view-follows-owner.md). Only a view alive at
-  the move follows; one that had ended before (the buffer grown, the
-  owner given a new value) stays ended. The extension that would type
-  the call: a "held whole at p on every return" post-condition checked
-  by `FnOK`, with `callPost` re-rooting there as `letk` does.
+  `A2.MoveKeepArmedWitness.main_no_leak`). The owner may also be handed
+  to a `sink` parameter of a program's function that hands it back whole
+  (AGORA-869's `SM_RMOVES` with no release at the exit), as its owned
+  result or the first field of a literal it returns: the function declares
+  the parameter kept (`Fn.keeps`), and `FnOK` checks the body against
+  that (`KeepOK`: typed beside a ghost view of the parameter, `sigCtxK`,
+  the body ends with the ghost rooted at the result slot, `StmtT.assignk`
+  and `StmtT.assignm`). `StmtT.letcallk` keeps the caller's view of the
+  whole argument across the call, a view of the result's binding
+  (`KeptCall`), and the kept call's step preserves the invariant
+  (`A2.keptCase`). The probe
+  `view_of_a_vec_kept_across_its_move_into_a_sink_call_that_hands_it_back_whole_runs_clean`
+  is typed, safe and leak-free (`A2.SinkKeepWitness.main_safe`,
+  `A2.SinkKeepWitness.main_no_leak`). Still outside (AGORA-1177): the
+  owner moved into a literal, or handed back in one, behind a first
+  field that is not moved (`@ W { 1 v }`, the probe
+  `view_of_a_vec_handed_to_a_sink_that_hands_it_back_whole_runs_clean`),
+  and the core library constructors (`arc_new`, `rc_new`, `box_new`, …)
+  by their declared summaries. Only a view alive at the move follows; one
+  that had ended before (the buffer grown, the owner given a new value)
+  stays ended. A callee that may release the owner on some path keeps
+  nothing (`KeepOK` fails), and the views end at the call as A2's move
+  ends them.
 - The same for a value that views its own storage (`= . o v (
   slice_from_vec . o buf )`, Agora #563), as nurlc accepts it since
   github#2074. Moved into a struct field, a literal or a container, it

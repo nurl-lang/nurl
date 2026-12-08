@@ -16,3 +16,11 @@
   - The moved owner's type may hold destructor values (`MoveOKd`). The literal is then bound under its glue: the probe `view_of_a_vec_of_destructor_values_kept_across_its_move_into_a_literal_runs_clean` is typed, safe and leak-free (`A2/MoveKeepGlueWitness.lean`).
 - **formal A2: a literal assigned to a dead owner keeps the moved owner's views** (AGORA-1174). The new rule `StmtT.assignk` types `= w @ W { a t }` when `w` is a dead owner of the struct's type that no live binding depends on. It keeps the views the way `letk` does, rooted at `w` (`keepCtx`). A callee sets its result slot this way, `^ @ W { v 1 }`, which is the first step towards a `sink` callee that hands the value back whole.
 - **formal A2: an owner moved whole into a dead owner keeps its views** (AGORA-1174). The new rule `StmtT.assignm` types `= w a` when `a` is an owner whose type holds no destructor and `w` is a dead owner of its type that no live binding depends on. The views of `a` are rooted at `w` (`keepCtx`, `MInv.keepStepVar`). A call moves its result slot to the caller's binding this way.
+- **formal A2: a view kept across a `sink` call that hands the owner back whole** (AGORA-1174). A program's function may now declare a `sink` parameter kept (`Fn.keeps`, empty by default): its body hands the parameter back whole, as its owned result or as the first field of a literal it returns.
+  - `FnOK` checks the declaration (`KeepOK`). The body, typed beside a ghost view of the parameter (`sigCtxK`), must end with the ghost rooted at the result slot.
+  - The new rule `StmtT.letcallk` types the call like `letcall`. It also keeps the caller's view of the whole argument as a view of the result (`KeptCall`).
+  - The kept call's step preserves the invariant (`keptCase`). `preserve` takes it beside the plain call's case.
+  - `RSetup.OK` gains `Φdn`: no dead binding of the frame holds anything by name. `RSetup.canon_noRef` uses it.
+  - `A2/SinkKeepWitness.lean`: the new probe `view_of_a_vec_kept_across_its_move_into_a_sink_call_that_hands_it_back_whole_runs_clean` is typed, safe and leak-free by `memory_safe` and `no_leak_end`.
+  - No break: every existing function keeps nothing (`KeepOK.nil`), and no rule of nurlc changes.
+  - Still outside A2 (AGORA-1177): the owner handed back behind a first field that is not moved, and the core library constructors.
