@@ -32,6 +32,7 @@ public import A2.SrcKeep
 public import A2.Bind
 public import A2.CallMem
 public import A2.CallInv
+public import A2.CallKeep
 public import A2.Closure
 public import A2.Codes
 public import A2.EnvHand
