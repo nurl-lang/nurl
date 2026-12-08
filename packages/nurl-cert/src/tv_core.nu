@@ -144,13 +144,18 @@ $ `llvm_ir.nu`
 // bindings, D0b-D0d) is keyed by its own name and holds for each of its
 // definitions: a tier or a `.ctl` body is its body, so every lookup takes
 // this name, and a result still names the definition that was checked.
+// A suffix is one only after a whole function name: a core name has no
+// `.`, so what is left is a name unless it is the namespace alone, and a
+// source function named `ctl` (`__nurl_fn.ctl`) stays its own while its
+// body `__nurl_fn.ctl.ctl` is its.
 @ tv_def_of s name → String {
     : String n ( string_from name )
     : ~ i ti 0
     ~ < ti TV_DEFS {
         : s suf ( tv_tier_suffix ti )
         ? ( string_ends_with n suf ) {
-            ^ ( string_substr n 0 - ( string_len n ) ( nurl_str_len suf ) )
+            : String o ( string_substr n 0 - ( string_len n ) ( nurl_str_len suf ) )
+            ? & > ( string_len o ) 0 == 0 ( nurl_str_eq ( string_data o ) `__nurl_fn` ) { ^ o } {}
         } {}
         = ti + ti 1
     }

@@ -18,7 +18,8 @@
 #    - a function with no loop, one that takes the Vec over (sink), an
 #      `inout` handle, a function kept for C (--keep), a closure's body
 #      (its address taken), a module with no `main` and a program's own
-#      `String` of the library's layout keep the handle;
+#      `String` of the library's layout keep the handle (the inout, --keep
+#      and closure ones each with a loop too: no loop alone keeps it);
 #    - at -O2 an inner loop over three Vecs reads no header in its body.
 #  Then the program runs and prints what it should: an empty handle (a
 #  null block) crosses as the empty handle it was.
@@ -52,8 +53,9 @@ bad() { note "$1" "FAIL — $2"; fails=$((fails + 1)); }
 has() { if grep -qF -- "$2" "$1"; then note "$3" ok; else bad "$3" "no \`$2\`"; fi; }
 hasre() { if grep -qE -- "$2" "$1"; then note "$3" ok; else bad "$3" "no match for \`$2\`"; fi; }
 hasnt() { if grep -qF -- "$2" "$1"; then bad "$3" "found \`$2\`"; else note "$3" ok; fi; }
+hasntre() { if grep -qE -- "$2" "$1"; then bad "$3" "a match for \`$2\`"; else note "$3" ok; fi; }
 
-(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" --keep=kept_len "$SRC") > "$WORK/a.ll" 2> "$WORK/a.err" \
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" --keep=kept_len,kept_sum "$SRC") > "$WORK/a.ll" 2> "$WORK/a.err" \
     || { echo "vec_ctl_param_ir: compiling $SRC failed:"; cat "$WORK/a.err"; exit 1; }
 
 D='i8\* nonnull dereferenceable\(24\) align 8'
@@ -88,7 +90,7 @@ else bad "and states them where the iteration is entered" "${nw:-no function} en
 A="$AB"
 # with debug info (--g, and so --coverage) a branch carries `, !dbg !N`:
 # the loops are entered there just the same
-(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" --g --keep=kept_len "$SRC") > "$WORK/g.ll" 2> "$WORK/g.err" \
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" --g --keep=kept_len,kept_sum "$SRC") > "$WORK/g.ll" 2> "$WORK/g.err" \
     || { echo "vec_ctl_param_ir: compiling $SRC with --g failed:"; cat "$WORK/g.err"; exit 1; }
 hasre "$WORK/g.ll" '^  br label %loop_check_[0-9]+, !dbg ' "(under --g, a branch carries its location)"
 ng=$(entries "$WORK/g.ll"); nga=$(made "$WORK/g.ll")
@@ -101,9 +103,15 @@ hasnt "$WORK/a.ll" '@__nurl_fn.consume.ctl('                                 "(n
 has   "$WORK/a.ll" 'define void @__nurl_fn.fill(%Vec__i64 %v, i64 %n) {'   "and so does one that may grow it"
 hasnt "$WORK/a.ll" '@__nurl_fn.fill.ctl('                                    "(its loop writes the header)"
 has   "$WORK/a.ll" 'define void @__nurl_fn.grow(%Vec__i64* '                 "an inout Vec keeps its pointer"
+has   "$WORK/a.ll" 'define i64 @__nurl_fn.inout_sum(%Vec__i64* '            "and so does one read in a loop"
+hasnt "$WORK/a.ll" '@__nurl_fn.inout_sum.ctl('                               "(no body of it takes a block)"
 has   "$WORK/a.ll" 'define i64 @kept_len(%Vec__i64 '                         "a --keep function keeps the handle"
 hasre "$WORK/a.ll" 'call i64 @kept_len\(%Vec__i64 %r[0-9]+\)'                "and so does its call"
+has   "$WORK/a.ll" 'define i64 @kept_sum(%Vec__i64 %v) {'                    "and a --keep function with a loop"
+hasnt "$WORK/a.ll" '@kept_sum.ctl('                                          "(no body of it takes a block)"
 hasre "$WORK/a.ll" '^define i64 @__closure_[0-9]+\(i8\* %__env, %Vec__i64 %x\)' "a closure body (its address taken) keeps the handle"
+hasre "$WORK/a.ll" '^define i64 @__closure_[0-9]+\(i8\* %__env, %Vec__i64 %q\)' "and so does one with a loop"
+hasntre "$WORK/a.ll" '@__closure_[0-9]+\.ctl\('                            "(no closure body takes a block)"
 hasre "$WORK/a.ll" 'call i64 %r[0-9]+\(i8\* %r[0-9]+, %Vec__i64 %r[0-9]+\)' "and so does the call through the closure"
 
 # a library: the same functions, no main
@@ -219,7 +227,7 @@ elif "$CLANG" -O2 -flto $OPAQUE_FLAGS -Wno-override-module "$WORK/a.ll" "$RUNTIM
     rc=$?
     out="$(tr '\n' ' ' < "$WORK/out.txt")"
     if [ "$rc" -ne 0 ]; then bad "the program exits 0" "exit $rc: $out"
-    elif [ "$out" = "35 0 0 5 12 3 7 6 4 9 41 2 5 3 0 0 35 " ]; then note "the program exits 0 and prints 35 0 0 5 12 3 7 6 4 9 41 2 5 3 0 0 35" ok
+    elif [ "$out" = "35 0 0 5 12 3 7 6 4 9 41 2 5 3 0 0 35 6 6 6 " ]; then note "the program exits 0 and prints 35 0 0 5 12 3 7 6 4 9 41 2 5 3 0 0 35 6 6 6" ok
     else bad "the program's output" "$out"; fi
 else
     bad "the program builds" "$(tail -3 "$WORK/build.log")"

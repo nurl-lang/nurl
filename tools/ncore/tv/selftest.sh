@@ -842,6 +842,26 @@ case "$("$NURL_CERT" tv "$TMP/ttwice.ll" --protect "$TMP/t.protect" --sums "$TMP
   *"mismatch 1") echo "ok: a_temporary_released_twice caught" ;;
   *) echo "FAIL: a_temporary_released_twice not caught"; fail=1 ;;
 esac
+# A source function named `ctl` is its own, not the `.ctl` body of a
+# function named by the namespace alone: its protected temporary is found
+# under its name, and the same hand-on to a sink is caught
+sed -e 's/^@ f i n/@ ctl i n/' -e 's/( f 3 )/( ctl 3 )/' "$D/temporary_read_by_a_borrowing_call.nu" > "$TMP/tctl.nu"
+"$NURLC" "$TMP/tctl.nu" > "$TMP/tc.ll" || exit 1
+"$NURLC" --emit-core "$TMP/tctl.nu" > "$TMP/tc.core" || exit 1
+"$NURLC" --g "$TMP/tctl.nu" > "$TMP/tc.g.ll" || exit 1
+"$NURL_CERT" tvir "$TMP/tc.core" "$TMP/tc.g.ll" > "$TMP/tc.protect"
+grep -q "^__nurl_fn.ctl call:mk:1:" "$TMP/tc.protect" || { echo "FAIL: D0d found no never-moved temporary in ctl"; fail=1; }
+vok __nurl_fn.ctl "$TMP/tc.ll" --protect "$TMP/tc.protect" --sums "$TMP/tc.core" || { echo "FAIL: the program with a function named ctl does not validate"; fail=1; }
+treg=$(awk '/define i64 @__nurl_fn.ctl\(/{m=1} m && /^}/{m=0} m && /call [^@]*@__nurl_fn.look\(/ { sub(/.*@__nurl_fn.look\(/, ""); sub(/\).*/, ""); n = split($0, a, " "); print a[n]; exit }' "$TMP/tc.ll")
+awk -v R="$treg" '/define i64 @__nurl_fn.ctl\(/{m=1} m && /^}/{m=0}
+  { if (m && /@__nurl_fn.look\(/) sub(/@__nurl_fn.look\(/, "@__nurl_fn.eat(")
+    if (m && /call void @__dropifv_/ && index($0, R ")")) next
+    print }' "$TMP/tc.ll" > "$TMP/tchand.ll"
+grep -q "@__nurl_fn.eat(%Vec__i64 $treg)" "$TMP/tchand.ll" || { echo "FAIL: the hand-on edit in ctl did not apply"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/tchand.ll" --protect "$TMP/tc.protect" --sums "$TMP/tc.core" | tail -1)" in
+  *"mismatch 1") echo "ok: a_temporary_handed_to_a_sink_in_a_function_named_ctl caught" ;;
+  *) echo "FAIL: a_temporary_handed_to_a_sink_in_a_function_named_ctl not caught"; fail=1 ;;
+esac
 # D0b/D0d through the split (AGORA-1165): `g` borrows a Vec and loops, so
 # its body is `g.ctl`. The binding `u`, whose debug slot is in `g.ctl`, is
 # protected for `g` (a match by the definition's own name recorded

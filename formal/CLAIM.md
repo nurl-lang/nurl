@@ -1344,8 +1344,9 @@ the LLVM / C11 memory model rather than redefining it.
   definition of `@__nurl_fn.F`, with its summary and every protection
   the core IR records for `@__nurl_fn.F`, as it does a `simd` tier.
   The reading is strict: only the exact crossing lines nurlc writes,
-  each parameter's and each argument's in nurlc's order (each is read on
-  its own: several may interleave), and only for a type whose layout is
+  each parameter's and each argument's in nurlc's order within it (each
+  is read on its own: the order across parameters is not checked, and
+  several may interleave), and only for a type whose layout is
   the one-pointer handle; a function left with a block parameter it never
   rebuilt, a half-written argument, a line that names a block before or
   past its rebuild, a global named as nurlc never writes one (quoted,

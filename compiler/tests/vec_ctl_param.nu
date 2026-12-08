@@ -5,9 +5,11 @@
 // body that takes each as its control block, never null (AGORA-1165);
 // one with no loop, one that takes a Vec over (sink), one that may grow it
 // (a push: its loop writes the header it would read), an `inout` handle,
-// a closure's and a --keep function's keep the handle. Borrowed, taken
-// over, kept and emptied. vec_ctl_param_ir.sh checks how each one crosses.
-// Prints 35, 0, 0, 5, 12, 3, 7, 6, 4, 9, 41, 2, 5, 3, 0, 0 and 35.
+// a closure's and a --keep function's keep the handle, each also with a
+// loop. Borrowed, taken over, kept and emptied. vec_ctl_param_ir.sh checks
+// how each one crosses.
+// Prints 35, 0, 0, 5, 12, 3, 7, 6, 4, 9, 41, 2, 5, 3, 0, 0, 35, 6, 6
+// and 6.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -84,9 +86,26 @@ $ `stdlib/core/vec.nu`
 
 @ grow inout ( Vec i ) v → v { ( vec_push [i] v 9 ) }
 
+// an `inout` Vec read in a loop and never grown: a pointer to the
+// caller's handle, which the body may not take as a block
+@ inout_sum inout ( Vec i ) v → i {
+    : ~ i s 0
+    : ~ i k 0
+    ~ < k ( vec_len [i] v ) { = s + s ( vec_at [i] v k ) = k + k 1 }
+    ^ s
+}
+
 // kept for a caller in another module (--keep=kept_len): the platform's
 // ABI, the handle itself
 @ kept_len ( Vec i ) v → i { ^ ( vec_len [i] v ) }
+
+// kept as well (--keep=kept_sum), and with a loop: still the handle
+@ kept_sum ( Vec i ) v → i {
+    : ~ i s 0
+    : ~ i k 0
+    ~ < k ( vec_len [i] v ) { = s + s ( vec_at [i] v k ) = k + k 1 }
+    ^ s
+}
 
 @ apply ( @ i ( Vec i ) ) f ( Vec i ) v → i { ^ ( f v ) }
 
@@ -146,5 +165,15 @@ $ `stdlib/core/vec.nu`
     ( nurl_println ( nurl_str_int ( dot . z v . z v ) ) )
     ( nurl_println ( nurl_str_int ( vlen . z v ) ) )
     ( nurl_println ( nurl_str_int ( weigh a b ) ) )
+    // the looping controls of the inout, --keep and closure exclusions
+    : ~ ( Vec i ) w ( vec_clone [i] a )
+    ( nurl_println ( nurl_str_int ( inout_sum w ) ) )
+    ( nurl_println ( nurl_str_int ( kept_sum a ) ) )
+    ( nurl_println ( nurl_str_int ( apply \ ( Vec i ) q → i {
+        : ~ i s 0
+        : ~ i k 0
+        ~ < k ( vec_len [i] q ) { = s + s ( vec_at [i] q k ) = k + k 1 }
+        ^ s
+    } a ) ) )
     ^ 0
 }

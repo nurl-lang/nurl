@@ -84,12 +84,14 @@
   - Migrated in the same change:
     - nurl-cert's Phase D reader (`packages/nurl-cert/src/llvm_ir.nu`)
       reads `F.ctl`'s parameters and `F`'s arguments back to the handle.
-      It accepts only the exact crossing lines nurlc writes, each
-      parameter's (and each call argument's) in nurlc's order, and leaves
+      It accepts only the exact crossing lines nurlc writes, and leaves
       any function with another shape `unsupported` (`formal/CLAIM.md`,
-      Phase D). Each parameter's rebuild is read on its own, so rebuilds
-      of several parameters may interleave or come in another order than
-      the parameters' (nurlc writes them one after another, in parameter
+      Phase D). The order it checks is the one within a parameter (its
+      `.vz`, `.vh` and `insertvalue` lines, in that order) and within a
+      call argument; the order across parameters is not checked: each
+      parameter's rebuild is read on its own, so rebuilds of several
+      parameters may interleave or come in another order than the
+      parameters' (nurlc writes them one after another, in parameter
       order). For the loop-entry statement it checks the contents (each
       rebuilt block, 24 bytes, in the order the rebuilds begin, at their
       `.vz` lines), not where or how often it stands, and drops it after the rebuild. What the statement says
@@ -122,8 +124,12 @@
       before its arguments. A release helper called under its quoted
       name or with a blank leaves its function unsupported too.
   - New gate: `compiler/tests/vec_ctl_param_ir.sh`, run by `build.sh`.
+    Each function the split leaves alone for a reason other than having
+    no loop has a looping case: a sink, one that grows its Vec, a
+    read-only `inout` Vec, a `--keep` function and a closure each keep
+    the handle with a loop in their body.
 
 ### Fixed
 
-- **nurl-cert checks each definition of a function against what the core IR records for that function** (AGORA-1165). Phase D looked the function's sinks, lends, forgets, protected temporaries and arm bindings up under the LLVM definition's own name. A `simd` tier (`F.base`, `F.x86v3`, `F.x86v4`) and the new `F.ctl` body found none of them, so a temporary the core IR never moves could be handed on in such a body without a mismatch. Each definition is now looked up under its function (`tv_def_of`). The TV selftest refuses a `.ctl` body that hands a protected temporary to a sink; it validated before.
+- **nurl-cert checks each definition of a function against what the core IR records for that function** (AGORA-1165). Phase D looked the function's sinks, lends, forgets, protected temporaries and arm bindings up under the LLVM definition's own name. A `simd` tier (`F.base`, `F.x86v3`, `F.x86v4`) and the new `F.ctl` body found none of them, so a temporary the core IR never moves could be handed on in such a body without a mismatch. Each definition is now looked up under its function (`tv_def_of`), and only a suffix after a whole function name counts: a source function named `ctl`, `base`, `x86v3` or `x86v4` (`__nurl_fn.ctl`) is its own, while its body `__nurl_fn.ctl.ctl` is its. The TV selftest refuses a `.ctl` body that hands a protected temporary to a sink (it validated before), and the same hand-on in a function named `ctl`.
 - **nurl-cert refuses a global named as nurlc never writes one** (AGORA-1165). LLVM reads `@"F"`, with its `\\` and `\XX` escapes, as the same symbol as `@F`, and `@F (…)` as a call of `F`. Phase D read such a call under another name: one matched no summary, destructor or `.ctl` body and was read as a call of an unsummarized callee, which borrows what it is passed, so a split function that handed a String it takes over to its body twice under `@"F.ctl"` validated. A function whose body names a global quoted, or a callee with a blank before its argument list, and a `define` whose name is quoted or so parted, is now `unsupported` (`__ll_odd_global`): nurlc writes neither (none in its own IR's 4153 functions). A call that names a `.ctl` block and whose callee the reader cannot take is refused as well. The TV selftest refuses each spelling; the quoted ones validated before.
