@@ -1,0 +1,226 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026 The NURL Project Developers
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# ============================================================
+#  tests/qwen35moe_test.sh — proof of the qwen35moe architecture (HF
+#  `qwen3_5_moe_text`: Qwen3.5/3.6-35B-A3B and the larger MoE ones).
+#
+#  qwen35moe is the qwen35 hybrid — Gated DeltaNet layers and every fourth
+#  one gated full attention — with a MoE block in place of the dense FFN on
+#  every layer: a softmax router picking expert_used_count of expert_count
+#  experts, their weights renormalised, beside a shared expert scaled by the
+#  sigmoid of its own gate; the MTP block is a full-attention layer with
+#  that MoE. Any of it can be wrong while the model still produces text, so
+#  the reference is HF transformers' own Qwen3_5MoeForCausalLM in float32,
+#  on a tiny random checkpoint (tests/qwen35moe_ref.py) that llama.cpp's
+#  converter turns into the GGUF nurllama reads:
+#    1. final-position logits — a short prompt, a longer one and one past a
+#       prefill chunk (512 positions) — on the default backend and on the
+#       CPU backend: same argmax, same top-5, delta small against the span
+#    2. greedy continuations, text-identical, on both backends
+#    3. the same checkpoint at q8_0 against transformers running the weights
+#       as q8_0 stores them, on the float path (NURLLAMA_G8=0) and the
+#       default one (CUDA's int8 prefill GEMM rounds x)
+#    4. the routed experts streamed through the expert cache
+#       (NURLLAMA_EXPERT_SLOTS — fewer slots than a token picks, so a
+#       position's experts go through in rounds): the logits and the greedy
+#       text of the all-resident run, byte for byte
+#    5. the MTP block (in the file, as the published GGUFs carry it): it
+#       loads, and drafting 1 and 3 a step the greedy text is the plain
+#       decode's — the tiny block's drafts are random, every one rejected
+#       and its positions rolled back. QWEN35MOE_MODEL=<a real qwen35moe
+#       GGUF> adds the accepting side: the same identity with most drafts
+#       kept.
+#
+#  Needs python3 (PYTHON=…) with torch + transformers >= 5.17
+#  (Qwen3_5Moe), the llama.cpp source tree for its converter
+#  (LLAMA_CPP=/path/to/llama.cpp), and Qwen3.5's tokenizer files
+#  (QWEN35_TOKENIZER_DIR — or QWEN4_TOKENIZER_DIR, the same split — with
+#  tokenizer.json and tokenizer_config.json, or NURL_NET_TESTS=1 to fetch
+#  them). SKIPs without them.
+#
+#  Run from the package dir:  ./tests/qwen35moe_test.sh
+# ============================================================
+set -u
+# (a PYTHON with a slash in it is a path from the caller's directory: made
+# absolute before the cd below and the converter's cd into LLAMA_CPP; a
+# bare name stays a PATH lookup)
+PY="${PYTHON:-python3}"
+case "$PY" in
+    /*) ;;
+    */*) if PYD="$(cd "$(dirname -- "$PY")" 2>/dev/null && pwd)"; then PY="$PYD/$(basename -- "$PY")"; fi ;;
+esac
+cd "$(dirname "$0")/.."
+REPO_ROOT="$(cd ../.. && pwd)"
+
+if [ -n "${NURL:-}" ]; then :;
+elif [ -x "$REPO_ROOT/nurl.sh" ]; then NURL="$REPO_ROOT/nurl.sh"; export NURL_STDLIB="${NURL_STDLIB:-$REPO_ROOT}";
+else NURL="nurl"; fi
+
+WORK="$(mktemp -d -t nurllama-qwen35moe.XXXXXX)"
+trap 'rm -rf "$WORK"' EXIT
+PASS=0; FAIL=0
+ok()  { echo "  PASS $1"; PASS=$((PASS+1)); }
+bad() { echo "  FAIL $1"; FAIL=$((FAIL+1)); }
+
+for d in gguf safetensor tokenizer gpu http grad nn gpukit tensor hub nurldb http-client image; do
+    [ -e "deps/$d" ] || { mkdir -p deps && ln -s "../../$d" "deps/$d"; }
+done
+
+if ! "$PY" -c 'import numpy, torch; from transformers import Qwen3_5MoeForCausalLM' >/dev/null 2>&1; then
+    echo "  SKIP (python3 with numpy, torch and transformers with Qwen3_5Moe required — PYTHON=…)"; exit 0
+fi
+if [ -z "${LLAMA_CPP:-}" ] || [ ! -f "$LLAMA_CPP/convert_hf_to_gguf.py" ]; then
+    echo "  SKIP (set LLAMA_CPP to a llama.cpp source tree, for its converter)"; exit 0
+fi
+TOK="${QWEN35_TOKENIZER_DIR:-${QWEN4_TOKENIZER_DIR:-}}"
+if [ -z "$TOK" ]; then
+    if [ "${NURL_NET_TESTS:-0}" != 1 ] || ! command -v curl >/dev/null 2>&1; then
+        echo "  SKIP (set QWEN35_TOKENIZER_DIR, or NURL_NET_TESTS=1 with curl)"; exit 0
+    fi
+    TOK="$WORK/tok"; mkdir -p "$TOK"
+    for f in tokenizer.json tokenizer_config.json; do
+        curl -sfL --max-time 600 -o "$TOK/$f" "https://huggingface.co/Qwen/Qwen3.6-35B-A3B/resolve/main/$f" \
+            || { echo "  SKIP tokenizer download failed"; exit 0; }
+    done
+fi
+
+echo "[1/6] build nurllama"
+if ! $NURL src/main.nu "$WORK/nurllama" >/dev/null 2>"$WORK/build.err"; then
+    echo "FAIL: could not build nurllama:"; tail -5 "$WORK/build.err"; exit 1
+fi
+NL="$WORK/nurllama"
+
+echo "[2/6] the tiny checkpoint, through llama.cpp's converter"
+HF="$WORK/hf"
+if ! "$PY" tests/qwen35moe_ref.py make "$HF" "$TOK" >"$WORK/make.log" 2>&1 || ! "$PY" tests/qwen35moe_ref.py mtp "$HF" >>"$WORK/make.log" 2>&1; then
+    echo "FAIL: could not make the checkpoint:"; tail -5 "$WORK/make.log"; exit 1
+fi
+for t in f32 q8_0; do
+    if ! (cd "$LLAMA_CPP" && PYTHONPATH=gguf-py "$PY" convert_hf_to_gguf.py "$HF" --outtype "$t" --outfile "$WORK/tiny-$t.gguf") >"$WORK/conv-$t.log" 2>&1; then
+        echo "FAIL: llama.cpp could not convert ($t):"; tail -5 "$WORK/conv-$t.log"; exit 1
+    fi
+done
+M="$WORK/tiny-f32.gguf"
+Q="$WORK/tiny-q8_0.gguf"
+ok "made and converted (f32, q8_0, the MTP block in the file)"
+
+# logits_close <ours> <ref> <tolerance, of the span>
+logits_close() {
+    "$PY" - "$1" "$2" "$3" <<'PYEOF'
+import sys, numpy as np
+# (explicit checks, not assert: python -O would strip those and pass)
+def fail(m):
+    print("    " + m); sys.exit(1)
+a = np.loadtxt(sys.argv[1], ndmin=1); b = np.loadtxt(sys.argv[2], ndmin=1); tol = float(sys.argv[3])
+if a.ndim != 1 or b.ndim != 1 or a.size == 0 or a.shape != b.shape:
+    fail("logits shapes: ours %s, reference %s (want one non-empty vector each, of one length)" % (a.shape, b.shape))
+span = b.max() - b.min()
+d = np.abs(a-b).max()
+print("    max delta %.3g (span %.3g)" % (d, span))
+if a.argmax() != b.argmax(): fail("argmax differs")
+if list(np.argsort(-a)[:5]) != list(np.argsort(-b)[:5]): fail("top-5 differ")
+if not d < span*tol: fail("max delta %g vs span %g" % (d, span))
+PYEOF
+}
+ntok() { "$NL" tokenize "$M" "$1" | wc -w; }
+# (float32 against float32 through 8 layers: 2e-5 of the span — the
+# result is within a few 1e-7)
+parity() {
+    local label="$1" prompt="$2" n="$3" ids ref_ids ref_txt our_txt be
+    ids=$("$NL" tokenize "$M" "$prompt")
+    "$PY" tests/qwen35moe_ref.py logits "$HF" "$ids" > "$WORK/ref.logits" 2>/dev/null
+    "$NL" logits "$M" "$prompt" --ctx 2048 > "$WORK/ours.logits"
+    logits_close "$WORK/ours.logits" "$WORK/ref.logits" 2e-5 && ok "$label: logits match transformers" || bad "$label: logits parity"
+    NURL_GPU=cpu "$NL" logits "$M" "$prompt" --ctx 2048 > "$WORK/cpu.logits"
+    logits_close "$WORK/cpu.logits" "$WORK/ref.logits" 2e-5 && ok "$label: logits match transformers (CPU backend)" || bad "$label: logits parity (CPU backend)"
+    [ "$n" -gt 0 ] || return 0
+    # (each step must succeed and give text: two empty strings, from two
+    # failed runs, would compare equal)
+    if ! ref_ids=$("$PY" tests/qwen35moe_ref.py greedy "$HF" "$ids" "$n" 2>"$WORK/greedy.err") || [ -z "$ref_ids" ]; then
+        bad "$label: transformers' greedy run failed"; tail -3 "$WORK/greedy.err"; return 0
+    fi
+    # (word splitting wanted: the ids are separate arguments)
+    # shellcheck disable=SC2086
+    if ! ref_txt=$("$NL" detok "$M" $ref_ids) || [ -z "$ref_txt" ]; then
+        bad "$label: detok of transformers' ids failed or gave no text"; return 0
+    fi
+    for be in default cpu; do
+        if ! our_txt=$(set -o pipefail; if [ "$be" = cpu ]; then export NURL_GPU=cpu; fi
+                "$NL" run "$M" "$prompt" -n "$n" --temp 0 --ctx 2048 --draft 0 | grep -v '^\[run\]') || [ -z "$our_txt" ]; then
+            bad "$label: our greedy run failed or gave no text ($be backend)"; continue
+        fi
+        if [ "$our_txt" = "$ref_txt" ]; then ok "$label: $n-token greedy text == transformers' ($be backend)"; else
+            bad "$label: greedy parity ($be backend)"; echo "    ours: $our_txt"; echo "    ref : $ref_txt"; fi
+    done
+}
+
+echo "[3/6] a short prompt, a longer one, one past a prefill chunk"
+SHORT="The capital of France is"
+parity "short prompt" "$SHORT" 16
+LONG="In 1905 Albert Einstein published four papers that changed physics: on the photoelectric effect, on Brownian motion, on special relativity, and on the equivalence of mass and energy. Each of them answered a question that had puzzled physicists for years. A century later, the photoelectric effect underlies every digital camera, Brownian motion is the basis of how we model diffusion in cells and markets, and special relativity is corrected for in every GPS receiver. The fourth paper gave us the most famous equation in science, and together they"
+parity "long prompt ($(ntok "$LONG") tokens)" "$LONG" 12
+BIG=""
+for i in 1 2 3 4 5 6 7 8 9; do BIG="$BIG Section $i. $LONG"; done
+N=$(ntok "$BIG"); [ "$N" -gt 512 ] && ok "the big prompt is $N tokens (more than one 512-position chunk)" || bad "big prompt only $N tokens"
+parity "big prompt" "$BIG" 8
+
+echo "[4/6] q8_0"
+for P in "$LONG" "$BIG"; do
+    "$PY" tests/qwen35moe_ref.py logits "$HF" "$("$NL" tokenize "$Q" "$P")" q8_0 > "$WORK/ref.logits" 2>/dev/null
+    NURLLAMA_G8=0 "$NL" logits "$Q" "$P" > "$WORK/q8.logits"
+    logits_close "$WORK/q8.logits" "$WORK/ref.logits" 2e-4 && ok "q8_0 ($(ntok "$P") tokens): logits match transformers on the q8_0 weights" || bad "q8_0 parity ($(ntok "$P") tokens)"
+    # (CUDA's int8 prefill GEMM rounds x to int8 as llama.cpp's MMQ does:
+    # a few thousandths of the span)
+    "$NL" logits "$Q" "$P" > "$WORK/q8g.logits"
+    logits_close "$WORK/q8g.logits" "$WORK/ref.logits" 1e-2 && ok "q8_0 ($(ntok "$P") tokens): the default path's logits too" || bad "q8_0 default path ($(ntok "$P") tokens)"
+done
+
+echo "[5/6] the routed experts streamed through the expert cache"
+for MX in "$M" "$Q"; do
+    TAG=$(basename "$MX" .gguf)
+    "$NL" logits "$MX" "$BIG" > "$WORK/whole.logits"
+    WT=$("$NL" run "$MX" "$LONG" -n 16 --temp 0 --draft 0 2>/dev/null)
+    for S in 3 6; do
+        NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=$S "$NL" logits "$MX" "$BIG" > "$WORK/slots.logits" 2>"$WORK/slots.err"
+        if ! grep -q "routed experts: $S of " "$WORK/slots.err"; then bad "$TAG, $S slots: the expert cache did not run"; continue; fi
+        cmp -s "$WORK/whole.logits" "$WORK/slots.logits" && ok "$TAG, $S slots: the big prompt's logits are the all-resident run's, byte for byte" || bad "$TAG, $S slots: logits differ from the all-resident run"
+        ST=$(NURLLAMA_EXPERT_SLOTS=$S "$NL" run "$MX" "$LONG" -n 16 --temp 0 --draft 0 2>/dev/null)
+        [ -n "$WT" ] && [ "$ST" = "$WT" ] && ok "$TAG, $S slots: the greedy text is the all-resident run's" || { bad "$TAG, $S slots: greedy text differs"; echo "    whole: $WT"; echo "    slots: $ST"; }
+    done
+done
+
+echo "[6/6] the MTP block's drafts"
+# (spec decodes with the MTP block or refuses: it runs, and without the
+# block — NURLLAMA_MTP=0 leaves it on disk — it says there is none)
+if "$NL" spec "$M" "$SHORT" -n 8 --ctx 2048 >/dev/null 2>"$WORK/mtp.err" && grep -q "drafts accepted a step" "$WORK/mtp.err"; then
+    ok "the file's MTP block loads and drafts"; else bad "the MTP block did not draft"; tail -3 "$WORK/mtp.err"; fi
+if NURLLAMA_MTP=0 "$NL" spec "$M" "$SHORT" -n 8 --ctx 2048 >/dev/null 2>"$WORK/mtp-off.err"; then bad "NURLLAMA_MTP=0 still drafts"; else
+    grep -q "no MTP block" "$WORK/mtp-off.err" && ok "NURLLAMA_MTP=0 leaves it off" || bad "NURLLAMA_MTP=0: $(tail -1 "$WORK/mtp-off.err")"
+fi
+# spec_same <label> <model> <prompt> <n>: greedy, drafting 1 and 3 a step
+# == the plain decode (drafting off); prints the last run's acceptance
+spec_same() {
+    local label="$1" model="$2" prompt="$3" n="$4" k plain
+    plain=$("$NL" run "$model" "$prompt" -n "$n" --temp 0 --ctx 4096 --draft 0 2>/dev/null)
+    [ -n "$plain" ] || { bad "$label: the plain decode gave nothing"; return; }
+    for k in 1 3; do
+        if [ "$("$NL" spec "$model" "$prompt" -n "$n" --draft "$k" --ctx 4096 2>"$WORK/spec.err")" = "$plain" ]; then
+            ok "$label: drafting $k a step, the greedy text is the plain decode's ($(grep -o '([0-9.]* drafts accepted a step)' "$WORK/spec.err"))"
+        else bad "$label: drafting $k a step changed the greedy text"; fi
+    done
+}
+spec_same "short prompt" "$M" "$SHORT" 24
+spec_same "long prompt" "$M" "$LONG" 24
+spec_same "big prompt (past a prefill chunk)" "$M" "$BIG" 16
+spec_same "q8_0, long prompt" "$Q" "$LONG" 24
+if [ -n "${QWEN35MOE_MODEL:-}" ]; then
+    spec_same "QWEN35MOE_MODEL" "$QWEN35MOE_MODEL" "Write a Python function that checks whether a number is prime." 128
+    A=$(grep -o '[0-9.]* drafts accepted a step' "$WORK/spec.err" | cut -d' ' -f1)
+    awk -v a="${A:-0}" 'BEGIN { exit !(a > 0.5) }' && ok "QWEN35MOE_MODEL: drafting 3, $A of them kept a step" || bad "QWEN35MOE_MODEL: only ${A:-0} drafts kept a step"
+else
+    echo "  SKIP the accepting side (QWEN35MOE_MODEL=<a qwen35moe GGUF with its MTP block>)"
+fi
+
+echo "== nurllama qwen35moe tests: PASS=$PASS FAIL=$FAIL"
+[ "$FAIL" = 0 ]

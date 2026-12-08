@@ -238,7 +238,7 @@ opens uses these weights — serve one model when using it.
 
 ## What it runs
 
-**Architectures:** `llama`, `qwen2`, `qwen3`, `qwen35`, `qwen4exp`, `gemma3`, `gemma4`, `phi3`, `llada2` and `glm-dsa`. Each model's own
+**Architectures:** `llama`, `qwen2`, `qwen3`, `qwen35`, `qwen35moe`, `qwen4exp`, `gemma3`, `gemma4`, `phi3`, `llada2` and `glm-dsa`. Each model's own
 metadata decides the details that actually change the output — get one
 wrong and the model still runs while quietly producing nonsense, so
 nurllama reads them from the file rather than guessing:
@@ -322,9 +322,23 @@ nurllama reads them from the file rather than guessing:
   file's multi-token-prediction block is not run. The tokenizer is
   qwen2's split with combining marks in the word class (`qwen35`), and a
   chat template that thinks only when asked gets the empty
-  `<think></think>` its own generation prompt adds by default. Dense
-  models only for now (Qwen3.5-0.8B…27B, Qwen3.8-27B); the MoE
-  variants (35B-A3B and up) are not supported yet.
+  `<think></think>` its own generation prompt adds by default. The dense
+  models: Qwen3.5-0.8B…27B, Qwen3.8-27B; the MoE ones are `qwen35moe`.
+
+* **qwen35moe** — Qwen3.5/3.6-35B-A3B and the larger MoE models of the
+  family (`model_type qwen3_5_moe`) and their finetunes: qwen35's hybrid,
+  every layer's FFN a **MoE** — a softmax router picks 8 of 256 experts,
+  their weights renormalised to sum to one, beside a shared expert scaled
+  by `σ` of its own gate (fused `gate_up` expert stacks or separate ones).
+  The file's MTP block is a full-attention layer with that MoE, and
+  drafts one token a step. Tokenizer, chat template and vision projector
+  are qwen35's. Qwen3.6-35B-A3B at Q6_K (28.5 GB) does not fit an RTX
+  4090: its routed experts go through the expert cache (below), 7409 of
+  10240 resident (21.1 GB of device memory in all), and it decodes at ~14
+  tok/s, ~26 with the MTP drafts (0.93 kept a step), and prefills 512
+  tokens at ~830 tok/s. It gives llama.cpp's greedy text and top-5 on the
+  same file; a split over a second card does not help (a split keeps each
+  device's experts whole, and the GTX 970 beside it holds too few).
 
 * **qwen4exp** — Qwen4 (Qwen4-35B-A3B and its finetunes, `model_type
   qwen4_exp`): qwen35's hybrid of Gated DeltaNet and gated full
@@ -523,7 +537,7 @@ stay whole on their layers' devices (the expert cache streams through one).
 
 ### Drafts: the model's own multi-token-prediction block
 
-Qwen3.5/3.8 and Qwen4 carry a multi-token-prediction (MTP) block: one more
+Qwen3.5/3.6/3.8 and Qwen4 carry a multi-token-prediction (MTP) block: one more
 layer that reads the trunk's last hidden state and the next token and
 predicts the token after it. `run`, `chat`, `spec` and the server decode
 speculatively with it: each step the block drafts, the model verifies the
@@ -952,6 +966,17 @@ Not by trusting itself:
   `tests/qwen35_test.sh` checks the CPU backend's decode on every host). The real Qwen4-35B-A3B Q4_K_M gives llama.cpp's
   greedy text, a 2980-token prompt with the indexer selecting blocks
   included.
+- The qwen35moe path is checked against HF transformers' own
+  Qwen3_5MoeForCausalLM the same way (`tests/qwen35moe_ref.py`,
+  `tests/qwen35moe_test.sh`): f32 logits within 1e-5 of the span and
+  text-identical greedy decodes, inside and past a prefill chunk, on the
+  default backend and the CPU backend; q8_0 on the float and int8 paths;
+  the expert cache at 3 and 6 slots byte-identical to the all-resident
+  run; and the in-file MTP block drafting 1 and 3 a step with the plain
+  decode's greedy text. Qwen3.6-35B-A3B i1-Q6_K gives llama.cpp's greedy
+  text (64 tokens; on a short prompt up to a near-tie at token 48, where
+  llama.cpp's two best differ by 0.012 nats) and top-5, on CUDA and the
+  CPU backend.
 - ASan/UBSan/LeakSanitizer-clean.
 
 ```sh
@@ -966,6 +991,7 @@ NURL_STDLIB=../.. ../../nurl.sh tests/history_test.nu /tmp/ht && /tmp/ht   # the
 ./tests/split_test.sh    # one model across devices: bit-identical split on one device, two devices within tolerance (CUDA)
 ./tests/qwen4_test.sh    # qwen4exp: a tiny random checkpoint against HF transformers (PYTHON=… with torch + transformers, LLAMA_CPP=…,
                          # QWEN4_TOKENIZER_DIR=… holding Qwen4's tokenizer.json + tokenizer_config.json, or NURL_NET_TESTS=1 with curl to fetch them)
+./tests/qwen35moe_test.sh # qwen35moe: the same against HF transformers' Qwen3_5Moe (QWEN35_TOKENIZER_DIR=…; QWEN35MOE_MODEL=… adds a real model's MTP drafts)
 ./tests/quant_mv_test.sh # every quant type's device matvec, GEMM (split along K too) and grouped expert GEMM, on every CUDA device
 ./tests/vision_test.sh   # the vision tower against HF transformers: a CUDA device, NURLLAMA_TEST_MMPROJ=…, PYTHON=… with numpy, torch,
                          # Pillow and transformers, and gguf-py (GGUF_PY=<llama.cpp>/gguf-py when it is not installed)

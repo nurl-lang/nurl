@@ -6,6 +6,40 @@ All notable changes to the `nurllama` package.
 
 ### Added
 
+- **The qwen35moe architecture** (AGORA-1186): Qwen3.5/3.6-35B-A3B, the
+  larger MoE models of the family and their finetunes (HF
+  `qwen3_5_moe_text`). It is qwen35's hybrid of Gated DeltaNet and gated
+  full attention with a MoE block for every layer's FFN, run as llama.cpp
+  runs it: the router's softmax over every expert, the top
+  `expert_used_count`, their weights renormalised to sum to one; the
+  routed experts (separate or fused `gate_up` stacks) through the batched
+  expert kernels, or the expert cache when they do not fit; and a shared
+  expert scaled by the sigmoid of its own gate. The file's MTP block is a
+  full-attention layer with that MoE and drafts one token a step (its
+  experts load whole beside the cache). The tokenizer split, chat
+  template and vision projector are qwen35's, and a file's
+  `attention.recurrent_layers` list is checked against the layers run.
+  The qwen35, qwen4exp, gemma4 and glm-dsa paths share the routed-expert
+  code (`__lm_moe_routed`, `__lm_xp_whole`) and are unchanged.
+  Qwen3.6-Fallen-Fabulist-35B-A3B i1-Q6_K (28.5 GB) on an RTX 4090
+  does not fit beside its context: 7409 of its 10240 routed experts stay
+  on the device (21.1 GB in all, 20 GB peak RSS), the rest are read on
+  demand, and it decodes at ~14 tok/s, ~26 with the MTP drafts (0.93
+  kept a step), and prefills 512 tokens at ~830 tok/s. On the same file
+  its greedy text is llama.cpp's (64 tokens on a code prompt, 32 past a
+  684-token prompt; a short prompt up to token 48, a near-tie llama.cpp
+  calls by 0.012 nats), with the same top-1 and the logprobs of
+  llama.cpp's top 1000 correlating at 0.985–0.9995, on CUDA and the CPU
+  backend.
+  `tests/qwen35moe_test.sh` holds a tiny random checkpoint (HF
+  transformers' Qwen3_5MoeForCausalLM, `tests/qwen35moe_ref.py`, through
+  llama.cpp's converter) to transformers: logits within 1e-5 of the span
+  and text-identical greedy decodes on CUDA and the CPU backend, inside
+  and past a prefill chunk; q8_0 on the float and int8 paths; the expert
+  cache at 3 and 6 slots byte-identical to the all-resident run; and the
+  MTP block drafting 1 and 3 a step with the plain decode's greedy text.
+  `QWEN35MOE_MODEL=…` adds a real model's accepting side.
+
 - **The web chat's model calls the tools of MCP servers.** The page's
   *MCP servers…* dialog (beside *System prompt…*) lists the servers with
   their status and tools, adds one — a command started on the server's
