@@ -186,12 +186,14 @@ public import D.ShadowEmb
   (`D.Tie.LowK.pathPre`). The positions are checked by evaluation: `D.Tie.wk` searches a walk
   within a bound (`D.Tie.wk_sound`), and `D.Tie.embB` checks positions for a body
   (`D.Tie.EA`) against the graph (`D.Tie.embB_sound`). A source statement's body
-  shape is read off A2's term (`D.Tie.SK.ofStmt`, `D.Tie.SK.ofStmt_sound`), a body as
-  nurl-cert's `tolean.nu` emits it included: a block left by an exit after the result's
-  assignment (AGORA-1127; `D.Tie.SK.block`, `D.Tie.SK.exit`, `D.Tie.SK.assignExpr`,
-  `D.Tie.SK.assignVar`), and `while T` or a for loop as a loop with no condition in a block,
-  left by an exit (`D.Tie.SK.loop`, `D.Tie.LowK.loopRound`, `D.Tie.LowK.loopX`,
-  `D.Tie.loop_lowK`). `D.Tie.LowK` is indexed by how a way ends, normally or by an exit
+  shape is read off A2's term (`D.Tie.SK.ofStmt`, `D.Tie.SK.ofStmt_sound`), with the
+  statement forms nurl-cert's `tolean.nu` builds a body from (AGORA-1127): a block, left by
+  an exit or at its end, the result's assignment (`D.Tie.SK.block`, `D.Tie.SK.exit`,
+  `D.Tie.SK.assignExpr`, `D.Tie.SK.assignVar`), and a loop with no condition, left by an
+  exit, which is `while T` and the control flow of a for loop (`D.Tie.SK.loop`,
+  `D.Tie.LowK.loopRound`, `D.Tie.LowK.loopX`, `D.Tie.loop_lowK`). These are forms, not every
+  emitted body: a for loop binds its element through a view (`.view`, `.sat`) or `withElem`,
+  which `SK.ofStmt` does not read yet. `D.Tie.LowK` is indexed by how a way ends, normally or by an exit
   that leaves `n` blocks besides the innermost (`D.Tie.LowK.blockX0`, `D.Tie.LowK.blockX`).
   D/ExitFree.lean: `D.Tie.exitFree` holds of a statement with no exit outside a frozen frame,
   and every step keeps it (`D.Tie.Step.exitFree`); `D.Tie.SK.WF` asks it of a call's inside
@@ -246,9 +248,13 @@ public import D.ShadowEmb
   it lands (`D.Tie.EmbE.block`), and an exit's emitted operations shadow the ends of the scopes
   it leaves (`D.Tie.exitOps`) along a walk to its target (`D.Tie.EmbE.exit`,
   `D.Tie.EmbE.sound_out`, `D.Tie.embBX_sound`; AGORA-1127). A loop with no condition has a
-  `while`'s head and no edge out (`D.Tie.EmbE.loop`). `D.Tie.EmbE.sound`: every lowering of the body has a walk
-  from where it starts to where it ends whose operations shadow it (a `ShRun`, not the indexed
-  `Shadow` that `stepsK_emitted`'s `hem` names). `D.Tie.embBE` checks an embedding by evaluation
+  `while`'s head and no edge out (`D.Tie.EmbE.loop`). A scope whose body cannot end
+  normally (`D.Tie.SK.noNormal`, `D.Tie.LowK.ne_none_of_noNormal`) needs no walk for its
+  normal end; its exits carry its end (`D.Tie.EmbE.scopeX`). `D.Tie.EmbE.sound`: every
+  lowering of the body that ends normally (`LowK … none p`) has a walk from where it starts
+  to where it ends whose operations shadow it (a `ShRun`, not the indexed `Shadow` that
+  `stepsK_emitted`'s `hem` names); `D.Tie.EmbE.sound_out` also covers every lowering that
+  takes an exit, with a walk to the exit's recorded target. `D.Tie.embBE` checks an embedding by evaluation
   (`D.Tie.chunkB`: a walk and a shadow per chunk; `D.Tie.embBE_sound`). `D.Tie.stepsK_emb`
   reaches `stepsK_emitted`'s conclusion through `ShRun`: with such an embedding from the graph's
   entry (no slot differing there, any slots promised off, as every flag starts off), the

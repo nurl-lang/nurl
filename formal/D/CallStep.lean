@@ -14,13 +14,17 @@ public import D.HandOver
 over through the registers `rs`; `mid x fn M c k`, that call in flight: its
 inside `c`, started at the store `M`, runs as `scope x (seq c k)`; and
 `dtor M c k`, a destructor frame `c` that a reap at the store `M` put in
-front of the source code `k`, running as `seq c k`. A function body as
-nurl-cert emits it is a `block`, which an `exit n` leaves (an early return,
-a `break`, a `continue`), and returns its result through an assignment:
-`assignExpr x e` into a borrowing slot, `assignVar x y` from a variable
-(AGORA-1127). `while T` and a for loop are a `loop` in a block: a round
-after a round, left only by an exit (`break` leaves the loop's block,
-`continue` the round's).
+front of the source code `k`, running as `seq c k`. AGORA-1127 adds the
+statement forms nurl-cert's `tolean.nu` builds a function body from: a
+`block`, which an `exit n` leaves (an early return, a `break`, a
+`continue`); the result's assignment, `assignExpr x e` into a borrowing
+slot or `assignVar x y` from a variable; and a `loop` with no condition,
+left only by an exit (`break` leaves the loop's block, `continue` the
+round's), which is what `while T` is, and the control flow of a for loop.
+These are forms, not every emitted body: a `void` function may also fall
+off its block's end with its result's assignment as the last statement,
+which a `block` covers, but a for loop binds its element through a view
+(`.view`, `.sat`) or `withElem`, which `SK` does not have yet.
 
 `LowK P own rv s o` is one way through it as journal operations, in an ideal
 lowering's order, with each binding's own bit the compiler's drop flag `own`
@@ -278,8 +282,8 @@ def resJ (resOwn : Bool) (x : Var) : List D.JOp := if resOwn then [.jpush x x] e
 /-- `p` is the journal operations of one way through `s`, in the ideal
     lowering's order (not yet the emitted graph's, AGORA-1130), with each binding's own bit the one `own` gives it (the
     compiler's drop flag). A way ends normally (`o = none`), or by an exit
-    that leaves `n` blocks around `s` (`o = some n`), after the ends of the
-    scopes inside `s` it leaves, innermost first; the rest of each sequence
+    that leaves `n` blocks around `s` besides the innermost (`o = some n`),
+    after the ends of the scopes inside `s` it leaves, innermost first; the rest of each sequence
     it is in does not run. An owning slot is registered in the panic journal
     as it comes into scope (`jpush x x`, its own flag) and forgotten as its
     scope ends (`jforget x`); a borrowing slot is neither. A call loads each
@@ -1357,10 +1361,13 @@ theorem blockExit_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Va
 
 /-- **One step of a body with calls, with registers.** From a frame related
     to the caller (`RelK`), a step of the body either leaves it unable to end
-    normally (`DeadX`: the call in flight unwinds), or runs a prefix `ops` of
-    one way through it, into a frame related to the body it stepped to. A
-    call's panic point is safe by the journal (`JReg`, `tie_panicPt`): every
-    caller slot that owns a value at the call is registered. -/
+    normally (`DeadX`: the call in flight unwinds), or runs operations `ops`,
+    into a frame related to the body `s2` it stepped to, such that `ops`
+    followed by any way through `s2` is a way through the body. That is a
+    prefix of a way only given a way through `s2`: it does not say one
+    exists (`loop skip` steps, and has no way through it). A call's panic
+    point is safe by the journal (`JReg`, `tie_panicPt`): every caller slot
+    that owns a value at the call is registered. -/
 theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bool}
     {rv : Var → Option Var} (hrv : ∀ x v, rv x = some v → v ∈ R) :
     ∀ (s : SK) {m m' : Mem} {s' : Stmt} {st : D.JState} {ownMap : Nat → List Nat},

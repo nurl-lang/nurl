@@ -186,6 +186,44 @@ theorem exitOps_push {own : Var → Bool} {x : Var} {Γ : XS} {n : Nat} {T : (Na
   | nil => simp [tgt] at h
   | cons t ts => cases n <;> simp [XS.push, exitOps, List.append_assoc]
 
+/-- The body cannot end normally: every way through it takes an exit. An
+    exit; a loop with no condition; a sequence whose either part cannot; a
+    branch whose arms both cannot; a binding or a scope whose body cannot. -/
+def SK.noNormal : SK → Bool
+  | .exit _ => true
+  | .loop _ => true
+  | .seq a b => a.noNormal || b.noNormal
+  | .ite _ a b => a.noNormal && b.noNormal
+  | .scope _ s => s.noNormal
+  | .letNew _ _ s => s.noNormal
+  | .letExpr _ _ s => s.noNormal
+  | .letVar _ _ s => s.noNormal
+  | .letcall _ _ _ _ k => k.noNormal
+  | _ => false
+
+/-- **A body that cannot end normally has no way through it that does.** -/
+theorem LowK.ne_none_of_noNormal {P : Prog} {own : Var → Bool} {rv : Var → Option Var}
+    {s : SK} {o : Option Nat} {p : List D.JOp} (hl : LowK P own rv s o p) :
+    s.noNormal = true → o ≠ none := by
+  induction hl with
+  | seq _ _ iha ihb =>
+    intro h
+    rcases Bool.or_eq_true_iff.mp h with h | h
+    · exact absurd rfl (iha h)
+    · exact ihb h
+  | letNew _ ih => exact ih
+  | letExpr _ ih => exact ih
+  | letVar _ _ ih => exact ih
+  | letVarB _ _ ih => exact ih
+  | scope _ _ ih => exact ih
+  | scopeB _ _ ih => exact ih
+  | iteT _ ih => intro h; exact ih (Bool.and_eq_true_iff.mp h).1
+  | iteF _ ih => intro h; exact ih (Bool.and_eq_true_iff.mp h).2
+  | letcall _ _ ih => exact ih
+  | loopRound _ _ _ ih => exact ih
+  | seqX | whileX | blockX | exit | loopX => intro _; exact Option.some_ne_none _
+  | _ => intro h; cases h
+
 /-- `EmbE J P cfg own rv Γ s A KA C KC`: the body `s`, inside the blocks `Γ`,
     sits in the graph from `A` to `C`, each chunk's emitted operations along a
     walk shadowing its ideal chunk, from the slots `KA` that may differ at `A`
@@ -215,6 +253,12 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
   | scope {Γ : XS} {x : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
       EmbE J P cfg own rv (XS.push x Γ) s A KA B KB → Walk cfg B q C →
       ShRun J KB (endOps own x) q KC → EmbE J P cfg own rv Γ (.scope x s) A KA C KC
+  /-- a scope whose body cannot end normally: its end runs only on the exits
+      that leave it, which shadow it (`exitOps`), so it needs no walk of its
+      own -/
+  | scopeX {Γ : XS} {x : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} :
+      s.noNormal = true → EmbE J P cfg own rv (XS.push x Γ) s A KA B KB →
+      EmbE J P cfg own rv Γ (.scope x s) A KA C KC
   | ite {Γ : XS} {c : Expr} {a b : SK} {A A1 A2 C : Nat × Nat} {K KC : SZ} :
       Walk cfg A [] A1 → EmbE J P cfg own rv Γ a A1 K C KC →
       Walk cfg A [] A2 → EmbE J P cfg own rv Γ b A2 K C KC →
@@ -308,34 +352,46 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
     | letVar hw hs h2 =>
       simp only [varOps, ho, Bool.false_eq_true, ite_false] at hs
       simpa using (ih h2).pre hw hs
-  | @scope x _ o p ho _ ih =>
-    intro Γ A C KA KC he; cases he with
-    | scope h1 hw hs =>
-      simp only [endOps, ho, ite_true] at hs
-      cases o with
-      | none =>
+  | @scope x b o p ho hb ih =>
+    intro Γ A C KA KC he
+    cases o with
+    | none =>
+      cases he with
+      | scope h1 hw hs =>
+        simp only [endOps, ho, ite_true] at hs
         obtain ⟨q1, w1, s1⟩ := ih h1
         exact ⟨_, w1.trans hw, s1.append hs⟩
-      | some n =>
-        obtain ⟨T, KT, q1, ht, w1, s1⟩ := ih h1
-        rw [tgt_push] at ht
-        rw [exitOps_push ht] at s1
-        exact ⟨T, KT, q1, ht, w1, by
-          simpa only [endOps, ho, ite_true, List.append_assoc] using s1⟩
-  | @scopeB x _ o p ho _ ih =>
-    intro Γ A C KA KC he; cases he with
-    | scope h1 hw hs =>
-      simp only [endOps, ho, Bool.false_eq_true, ite_false] at hs
-      cases o with
-      | none =>
+      | scopeX hn _ => exact absurd rfl (hb.ne_none_of_noNormal hn)
+    | some n =>
+      obtain ⟨B, KB, h1⟩ : ∃ B KB, EmbE J P cfg own rv (XS.push x Γ) b A KA B KB := by
+        cases he with
+        | scope h1 _ _ => exact ⟨_, _, h1⟩
+        | scopeX _ h1 => exact ⟨_, _, h1⟩
+      obtain ⟨T, KT, q1, ht, w1, s1⟩ := ih h1
+      rw [tgt_push] at ht
+      rw [exitOps_push ht] at s1
+      exact ⟨T, KT, q1, ht, w1, by
+        simpa only [endOps, ho, ite_true, List.append_assoc] using s1⟩
+  | @scopeB x b o p ho hb ih =>
+    intro Γ A C KA KC he
+    cases o with
+    | none =>
+      cases he with
+      | scope h1 hw hs =>
+        simp only [endOps, ho, Bool.false_eq_true, ite_false] at hs
         obtain ⟨q1, w1, s1⟩ := ih h1
         exact ⟨_, w1.trans hw, s1.append hs⟩
-      | some n =>
-        obtain ⟨T, KT, q1, ht, w1, s1⟩ := ih h1
-        rw [tgt_push] at ht
-        rw [exitOps_push ht] at s1
-        exact ⟨T, KT, q1, ht, w1, by
-          simpa only [endOps, ho, Bool.false_eq_true, ite_false, List.append_assoc] using s1⟩
+      | scopeX hn _ => exact absurd rfl (hb.ne_none_of_noNormal hn)
+    | some n =>
+      obtain ⟨B, KB, h1⟩ : ∃ B KB, EmbE J P cfg own rv (XS.push x Γ) b A KA B KB := by
+        cases he with
+        | scope h1 _ _ => exact ⟨_, _, h1⟩
+        | scopeX _ h1 => exact ⟨_, _, h1⟩
+      obtain ⟨T, KT, q1, ht, w1, s1⟩ := ih h1
+      rw [tgt_push] at ht
+      rw [exitOps_push ht] at s1
+      exact ⟨T, KT, q1, ht, w1, by
+        simpa only [endOps, ho, Bool.false_eq_true, ite_false, List.append_assoc] using s1⟩
   | iteT _ ih =>
     intro Γ A C KA KC he; cases he with
     | ite w1 h1 _ _ => simpa using (ih h1).pre w1 (ShRun.nil _ _)
@@ -503,7 +559,8 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
   | Γ, s, .scope B KB q e, A, KA, C, KC =>
     match s with
     | .scope x s =>
-      embBX J P cfg own rv n (XS.push x Γ) s e A KA B KB &&
+      if s.noNormal then embBX J P cfg own rv n (XS.push x Γ) s e A KA B KB
+      else embBX J P cfg own rv n (XS.push x Γ) s e A KA B KB &&
         chunkB J cfg n B KB (endOps own x) q C KC
     | _ => false
   | Γ, s, .ite A1 A2 ea eb, A, KA, C, KC =>
@@ -600,11 +657,15 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
     intro Γ s A C KA KC h
     cases s <;> try exact (Bool.false_ne_true h).elim
     rename_i x b
-    have h : (embBX J P cfg own rv n (XS.push x Γ) b e A KA B KB &&
+    have h : (if b.noNormal then embBX J P cfg own rv n (XS.push x Γ) b e A KA B KB
+      else embBX J P cfg own rv n (XS.push x Γ) b e A KA B KB &&
         chunkB J cfg n B KB (endOps own x) q C KC) = true := h
-    simp only [Bool.and_eq_true] at h
-    obtain ⟨hw, hs⟩ := chunkB_sound h.2
-    exact .scope (ih h.1) hw hs
+    cases hn : b.noNormal
+    · simp only [hn, Bool.false_eq_true, ite_false, Bool.and_eq_true] at h
+      obtain ⟨hw, hs⟩ := chunkB_sound h.2
+      exact .scope (ih h.1) hw hs
+    · simp only [hn, ite_true] at h
+      exact .scopeX hn (ih h)
   | ite A1 A2 ea eb iha ihb =>
     intro Γ s A C KA KC h
     cases s <;> try exact (Bool.false_ne_true h).elim
@@ -1002,7 +1063,8 @@ example : embBE true [] [⟨[], [], true⟩]
 /-- `{ let x = new; r = 0; ^ }`: the exit leaves `x`'s scope, so its emitted
     operations shadow `x`'s end (`jforget x; dropForce x` against the ideal
     `jforget x; drop x; off x`) on the way to the block's end, which promises
-    `x` dead, as the scope's own end does. -/
+    `x` dead. The scope's body cannot end normally (`SK.noNormal`), so its
+    own end is never reached and is not checked. -/
 example : embBE true [] [⟨[.jpush 0 0, .new 0, .jforget 0, .dropForce 0], [], true⟩]
     (fun x => x == 0) (fun _ => none) 8
     (.block (.letNew 0 (.vec .int) (.seq (.assignExpr 2 (.lit 0)) (.exit 0))))
@@ -1011,15 +1073,35 @@ example : embBE true [] [⟨[.jpush 0 0, .new 0, .jforget 0, .dropForce 0], [], 
         (.seq (0, 2) ([], []) (.assign []) (.exit [.jforget 0, .dropForce 0])))))
     (0, 0) ([], []) (0, 4) ([0], [0]) = true := by decide
 
-/-- The same exit with no drop of `x` on its way is refused: it would leave
-    `x`'s block live. -/
-example : embBE true [] [⟨[.jpush 0 0, .new 0, .jforget 0], [], true⟩]
+/-- `{ let x = new; if c { r = 0; ^ } }`: the scope can end normally (the
+    empty arm), so its own end is checked, along block `1`, which drops `x`;
+    the exit, along the same block, drops it too. Accepted. -/
+example : embBE true []
+    [⟨[.jpush 0 0, .new 0], [1, 2], true⟩, ⟨[.jforget 0, .dropForce 0], [3], true⟩,
+      ⟨[.jforget 0], [3], true⟩, ⟨[], [], true⟩]
     (fun x => x == 0) (fun _ => none) 8
-    (.block (.letNew 0 (.vec .int) (.seq (.assignExpr 2 (.lit 0)) (.exit 0))))
+    (.block (.letNew 0 (.vec .int)
+      (.ite (.lit 1) (.seq (.assignExpr 2 (.lit 0)) (.exit 0)) .skip)))
     (.block (.bind [.jpush 0 0, .new 0] (0, 2) ([], [])
-      (.scope (0, 2) ([], []) [.jforget 0]
-        (.seq (0, 2) ([], []) (.assign []) (.exit [.jforget 0])))))
-    (0, 0) ([], []) (0, 3) ([0], [0]) = false := by decide
+      (.scope (0, 2) ([], []) [.jforget 0, .dropForce 0]
+        (.ite (0, 2) (0, 2) (.seq (0, 2) ([], []) (.assign []) (.exit [.jforget 0, .dropForce 0]))
+          .skip))))
+    (0, 0) ([], []) (3, 0) ([0], [0]) = true := by decide
+
+/-- The same scope, its own end still along block `1`, with the exit routed
+    along block `2`, which does not drop `x`: refused, as the exit would leave
+    `x`'s block live. Only the exit's chunk differs from the example above. -/
+example : embBE true []
+    [⟨[.jpush 0 0, .new 0], [1, 2], true⟩, ⟨[.jforget 0, .dropForce 0], [3], true⟩,
+      ⟨[.jforget 0], [3], true⟩, ⟨[], [], true⟩]
+    (fun x => x == 0) (fun _ => none) 8
+    (.block (.letNew 0 (.vec .int)
+      (.ite (.lit 1) (.seq (.assignExpr 2 (.lit 0)) (.exit 0)) .skip)))
+    (.block (.bind [.jpush 0 0, .new 0] (0, 2) ([], [])
+      (.scope (0, 2) ([], []) [.jforget 0, .dropForce 0]
+        (.ite (0, 2) (0, 2) (.seq (0, 2) ([], []) (.assign []) (.exit [.jforget 0]))
+          .skip))))
+    (0, 0) ([], []) (3, 0) ([0], [0]) = false := by decide
 
 /-- An exit with no block around it is refused. -/
 example : embBE true [] [⟨[], [], true⟩]
@@ -1060,6 +1142,30 @@ example : embBE true []
         (.scope (1, 2) ([], []) [.jforget 0, .dropForce 0]
           (.ite (1, 2) (1, 2) (.exit [.jforget 0])
             (.exit [.jforget 0, .dropForce 0])))))))
+    (0, 0) ([], [0]) (2, 0) ([0], [0]) = false := by decide
+
+/-- `loop { let x = new; break }`: the round never ends normally, so no walk
+    leads from it back to the head (the graph has no such edge), and `x`'s
+    scope needs none (`EmbE.scopeX`); the `break` drops `x` on its way past
+    the loop. Accepted. -/
+example : embBE true []
+    [⟨[], [1], true⟩, ⟨[.jpush 0 0, .new 0, .jforget 0, .dropForce 0], [2], true⟩,
+      ⟨[], [], true⟩]
+    (fun _ => true) (fun _ => none) 8
+    (.block (.loop (.block (.letNew 0 (.vec .int) (.exit 1)))))
+    (.block (.while (1, 0) ([0], [0]) (.block
+      (.bind [.jpush 0 0, .new 0] (1, 2) ([], [])
+        (.scope (1, 2) ([], []) [] (.exit [.jforget 0, .dropForce 0]))))))
+    (0, 0) ([], [0]) (2, 0) ([0], [0]) = true := by decide
+
+/-- The same loop whose `break` does not drop `x` is refused. -/
+example : embBE true []
+    [⟨[], [1], true⟩, ⟨[.jpush 0 0, .new 0, .jforget 0], [2], true⟩, ⟨[], [], true⟩]
+    (fun _ => true) (fun _ => none) 8
+    (.block (.loop (.block (.letNew 0 (.vec .int) (.exit 1)))))
+    (.block (.while (1, 0) ([0], [0]) (.block
+      (.bind [.jpush 0 0, .new 0] (1, 2) ([], [])
+        (.scope (1, 2) ([], []) [] (.exit [.jforget 0]))))))
     (0, 0) ([], [0]) (2, 0) ([0], [0]) = false := by decide
 
 end D.Tie
