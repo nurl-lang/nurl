@@ -194,4 +194,24 @@ theorem boxClone_ok {h : Heap (BoxCell V)} {hs : List Nat} {p : Nat} (dup : V �
     by rw [hq]; exact hc, (hrest p hpn).1⟩
   rw [hq]; exact Ne.symm hpn
 
+/-- AGORA-1181: **`box_new` keeps its argument whole** (the declared
+    summary's `* 0 - held`, consuming argument 0, which A2 reads as
+    `A2.HeldKeep.heldFn`). The block is fresh, no handle the program held
+    names it, and it holds exactly `x`: a read through the new handle finds
+    `x`. No other block changes, in its cells or its liveness, so whatever
+    `x` itself owns (a `Vec`'s buffer, another block) is where it was, and a
+    view of it stays valid. `nurl_alloc` aborts on exhaustion rather than
+    answer null (`stdlib/runtime_core.c`), so for a value of any size
+    (a `Vec` is three words) the store always happens. -/
+theorem boxNew_keeps {h : Heap (BoxCell V)} {hs : List Nat} (x : V) (hw : h.WF) (hi : BoxInv h hs) :
+    (boxNew h x).2 ∉ hs ∧ BoxInv (boxNew h x).1 ((boxNew h x).2 :: hs) ∧
+      boxGet (boxNew h x).1 (boxNew h x).2 = some x ∧
+      ∀ b, b ≠ (boxNew h x).2 → (boxNew h x).1.cell b = h.cell b ∧ (boxNew h x).1.live b = h.live b := by
+  obtain ⟨hinv, _, hq, hc, hrest⟩ := boxNew_ok x hw hi
+  refine ⟨fun hm => ?_, hinv, ?_, fun b hb => hrest b (by rw [hq] at hb; exact hb)⟩
+  · rw [hq] at hm
+    have := (hi.2 h.nid hm).1; rw [hw h.nid (Nat.le_refl _)] at this; exact absurd this (by simp)
+  · obtain ⟨v, hg, hv⟩ := boxGet_ok hinv (List.mem_cons_self ..)
+    rw [hq, hc] at hv; cases hv; rw [hg]
+
 end B

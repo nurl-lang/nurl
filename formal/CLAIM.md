@@ -1521,8 +1521,20 @@ Outside A2:
   `Dep.arcTo`), read while that share lives. The probe
   `view_of_a_vec_moved_into_an_arc_payload_read_after_runs_clean` is
   typed, safe and leak-free (`A2.ArcKeepWitness.main_safe`,
-  `A2.ArcKeepWitness.main_no_leak`). Still outside: `rc_new` and
-  `box_new` by their declared summaries (AGORA-1181), a payload that
+  `A2.ArcKeepWitness.main_no_leak`). The owner, a `Vec`, may be moved
+  into `box_new` or `rc_new` (AGORA-1181), raw code that nurlc reads by
+  its declared summary (`* 0 - held`, consuming the argument). B proves
+  the summary of the raw code: the new block holds the value whole, and
+  no other block changes (`B.boxNew_keeps`, `B.srcNew_keeps`). A2 reads
+  the summary as a function of the program that hands its `sink`
+  parameter back whole (`A2.HeldKeep.heldFn`, typed and keeping its
+  parameter: `A2.HeldKeep.held_ok`, `A2.HeldKeep.held_keeps`), so the
+  call is a kept call (`StmtT.letcallk`) with no rule of its own. The
+  probe `view_of_a_vec_moved_into_box_new_read_after_runs_clean` is
+  typed, safe and leak-free (`A2.HeldKeep.main_safe`,
+  `A2.HeldKeep.main_no_leak`). The `Box`'s or `Rc`'s block itself is
+  B's: in A2 the value made is the `Vec` it holds, as it is at the
+  call. Still outside: a payload that
   holds a view of its own buffer (AGORA-1179), and a view copied into a
   literal beside the owner it views, moved deeper into the same literal
   (AGORA-1180). Only a view alive at the move follows; one

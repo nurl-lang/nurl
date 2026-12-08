@@ -92,6 +92,7 @@ public import A2.SinkKeepWitness
 public import A2.SinkKeepSwapWitness
 public import A2.MoveKeepSwapWitness
 public import A2.ArcKeepWitness
+public import A2.HeldKeep
 public import A2.DtorPlaces
 public import A2.ThruLiftKinds
 public import A2.Region
