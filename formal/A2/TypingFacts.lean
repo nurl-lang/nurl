@@ -26,16 +26,17 @@ theorem PushT.mk' {Γ Γ1 : Ctx} {F : List Var} {x y : Var} {Ex Ey Ex1 : Entry} 
     (h1 : Γ x = some Ex) (h2 : Ex.live = true) (h3 : Ex.ty = .vec t) (h4 : canDo Ex.mode .realloc)
     (h5 : x ∉ F) (h6 : Γ y = some Ey) (h7 : Ey.live = true) (h8 : Ey.ty = t) (h9 : y ≠ x)
     (h10 : PushArg Γ F y Ey t D Γ1) (h11 : x ∉ roots D) (h12 : Γ1 x = some Ex1) (h13 : Ex1.live = true)
-    (h14 : DtorSafe Γ1 .realloc t.holdsView x) (h15 : Ex1.dbind = true → ownHeld true t D ⊆ Ex1.held) :
+    (h14 : DtorSafe Γ1 .realloc t.holdsView x) (h15 : Ex1.dbind = true → ownHeld true t D ⊆ Ex1.held)
+    (h16 : OwnFree x Ex) :
     PushT Γ F x y (setE (kill .realloc t.holdsView x Γ1) x
       (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D })) :=
-  ⟨Γ1, Ex, Ey, Ex1, t, D, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, rfl⟩
+  ⟨Γ1, Ex, Ey, Ex1, t, D, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, rfl⟩
 
 /-- ... and it is the push's typing. -/
 theorem PushT.stmt {P : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : List Var} {x y : Var} (h : PushT Γ F x y Δ) :
     StmtT P ξ Γ F (.push x y) Δ := by
-  obtain ⟨Γ1, Ex, Ey, Ex1, t, D, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, rfl⟩ := h
-  exact StmtT.push h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15
+  obtain ⟨Γ1, Ex, Ey, Ex1, t, D, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, rfl⟩ := h
+  exact StmtT.push h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16
 
 /-! AGORA-1174 (item 3): a call leaves a binding that is no argument of it
 as it was, ended at most: what a kept call's view is in the call's
@@ -124,7 +125,7 @@ theorem StmtT.mono {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt} 
   | assignm a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 => intro ξ' hξ; exact StmtT.assignm a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11
   | ite a0 a1 a2 a3 a4 ih0 ih1 => intro ξ' hξ; exact StmtT.ite a0 a1 a2 (ih0 hξ) (ih1 hξ)
   | «while» a0 a1 a2 ih0 => intro ξ' hξ; exact StmtT.«while» a0 a1 (ih0 hξ)
-  | push a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 => intro ξ' hξ; exact StmtT.push a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14
+  | push a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 => intro ξ' hξ; exact StmtT.push a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15
   | free a0 a1 a2 a3 a4 a5 a6 => intro ξ' hξ; exact StmtT.free a0 a1 a2 a3 a4 a5 a6
   | sub a0 a1 a2 ih0 => intro ξ' hξ; exact StmtT.sub a0 (ih0 hξ) a2
   | panic a0 a1 a2 a3 a4 a5 a6 a7 => intro ξ' hξ; exact StmtT.panic a0 a1 a2 a3 a4 a5 a6 a7
@@ -1401,7 +1402,7 @@ theorem HeapOK.set_bor {m : Mem} (hh : HeapOK m) (x : Var) (w : Option Val) :
     · exact h
   exact ⟨fun o U h => hh.nodup o U (hown o U h),
     fun o1 o2 U1 U2 hne h1 h2 => hh.disj o1 o2 U1 U2 hne (hown o1 U1 h1) (hown o2 U2 h2),
-    fun o U h => hh.alloc o U (hown o U h), fun o U h => hh.self o U (hown o U h),
+    fun o U h => hh.alloc o U (hown o U h),
     hh.blk.frame rfl (Nat.le_refl _) (fun _ _ => rfl) (fun o U h i hi => hh.notPay (hown o U h) hi), hh.views⟩
 
 end A2

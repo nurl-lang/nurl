@@ -125,7 +125,7 @@ theorem thru_ok : ThruOK G4 [] (.push 4) vi [⟨0, .inner⟩] := by
     fun p E hp hm d hd hr _ => by
       exfalso
       rcases p with _ | _ | _ | _ | _ | _ | _ | p <;> simp [G4, G3, A2.setE, upd, ctx] at hp <;> subst hp <;>
-        simp_all [Ep, Es, Ee, intE, regionE, R0]⟩
+        simp_all [Ep, Es, Ee, intE, regionE, R0], by own_free⟩
   simp [Edit.stored] at hy; subst hy; decide
 
 theorem edit_typed : StmtT P .none G4 [] (.edit false 3 (.push 4)) Δe := by

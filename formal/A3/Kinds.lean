@@ -796,7 +796,7 @@ theorem mix_globsTyped (P : Prog) : GlobsTyped P mixG where
     slot := fun _ _ h => by cases h
     heap := by
       refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => (by cases h), fun _ _ h => (by cases h),
-        fun _ _ h => (by cases h), fun k bl hk => ?_, fun k bl hk hv => ?_⟩
+        fun k bl hk => ?_, fun k bl hk hv => ?_⟩
       · rcases mixB_some hk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
         · exact ⟨by decide, by simp [Blk.tree], fun i hi => by simp [Blk.tree] at hi⟩
         · exact ⟨by decide, by simp [Blk.tree, Val.ids], fun i hi => by simp [Blk.tree, Val.ids] at hi⟩
@@ -815,6 +815,7 @@ theorem mix_globsTyped (P : Prog) : GlobsTyped P mixG where
     pkgs := fun _ _ _ h => by cases h
     noPkg := fun _ _ _ _ h => by cases h
     pkgFree := fun _ _ _ _ h => by cases h
+    selfOwn := fun _ _ _ h => by cases h
     armed := fun _ _ _ h => by cases h
     shares := fun _ _ _ _ h => by cases h
     blocks := fun k bl hk => by

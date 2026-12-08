@@ -392,7 +392,7 @@ theorem _root_.A2.StmtT.wguardGet {P : Prog} {Γ : Ctx} {F : List Var} {x y : Va
     List.mem_singleton] at hd
   subst hd
   exact ⟨hxF, fun _ h => (by cases h), _, hx, rfl, Or.inl rfl, by simpa [Edit.effAt, Edit.inEff] using hds, by simp,
-    by simpa [Edit.effAt, Edit.inEff] using hho⟩
+    by simpa [Edit.effAt, Edit.inEff] using hho, fun _ hd => by cases hd⟩
 
 /-- ... where a read guard's lend refuses every change through it. -/
 theorem rguard_no_change {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {g : Var} :

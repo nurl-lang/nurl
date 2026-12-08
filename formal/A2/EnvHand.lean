@@ -45,7 +45,7 @@ theorem HeapOK.set_none {m : Mem} (hh : HeapOK m) (x : Var) (o : Bool) :
     · exact h
   exact ⟨fun o' U h => hh.nodup o' U (hown o' U h),
     fun o1 o2 U1 U2 hne h1 h2 => hh.disj o1 o2 U1 U2 hne (hown o1 U1 h1) (hown o2 U2 h2),
-    fun o' U h => hh.alloc o' U (hown o' U h), fun o' U h => hh.self o' U (hown o' U h),
+    fun o' U h => hh.alloc o' U (hown o' U h),
     hh.blk.frame rfl (Nat.le_refl _) (fun _ _ => rfl) (fun o' U h i hi => hh.notPay (hown o' U h) hi),
     hh.views⟩
 
@@ -182,6 +182,12 @@ theorem MInv.addUnset {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x
     obtain ⟨h1, h2, h3, h4⟩ := hi.blocks k bl hk
     exact ⟨h1, h2, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.of_blk rfl⟩, h4⟩
   · exact hi.pkgFree_addNone hx
+  · intro w Ew T hw hT ho
+    by_cases hwx : w = x
+    · subst hwx; simp at hT
+    · simp only [setE, upd_ne _ _ hwx] at hw
+      rw [Mem.set_st, upd_ne _ _ hwx] at hT
+      exact hi.selfOwn w Ew T hw hT ho
 
 /-- A tree of an owning type is owned. -/
 theorem WFv.owns_owning {t : Ty} {v : Val} (hw : WFv t v) (ho : t.owning = true) : v.owns = true :=
@@ -213,7 +219,7 @@ theorem hand_minv {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : 
       (setE (kill .replace false c Γ) c { Ec with live := false, dtor := false }) F := by
   let m' : Mem := { m with nv := m.nv + 2 }
   have hi' : MInv m' Γ :=
-    hi.of_st rfl ⟨hi.heap.nodup, hi.heap.disj, hi.heap.alloc, hi.heap.self, hi.heap.blk, hi.heap.views⟩
+    hi.of_st rfl ⟨hi.heap.nodup, hi.heap.disj, hi.heap.alloc, hi.heap.blk, hi.heap.views⟩
       (by show m.nv ≤ m.nv + 2; omega)
   obtain ⟨post, out⟩ := rhs_move' hi' hanch hc hl hos hcF hny (HeldSpared.of_none hcnh _ _) hslot hdc hof
   have hτ : Ec.ty ≠ .int := fun h => by rw [h] at htc; cases htc

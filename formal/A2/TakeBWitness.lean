@@ -106,7 +106,7 @@ theorem thru_ok {Γ : Ctx} (hn : NoRootb Γ) {i : Expr} (h0 : Γ 0 = some Evv) :
     List.mem_singleton] at hd
   subst hd
   refine ⟨by simp, fun y hy => ?_, _, h0, rfl, Or.inl rfl, nrDtor hn _ _ _, by simp,
-    HeldOK.of_noRootb (fun v E h => (hn v E h).1) _ _⟩
+    HeldOK.of_noRootb (fun v E h => (hn v E h).1) _ _, fun _ hd => by cases hd⟩
   simp [Edit.stored] at hy
 
 /-- `: String y ( vec_remove b i )` through the borrow `b`. -/

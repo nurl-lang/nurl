@@ -68,6 +68,10 @@ theorem MInv.reView {m : Mem} {Γ0 : Ctx} {sv b : Var} {u : Ty} {G0 : Entry} (hi
     · exact hi.slot v E hv0
   heap := hi.heap
   nvSt := hi.nvSt
+  selfOwn v E T hv hT ho := by
+    rcases setE_get hv with ⟨rfl, rfl⟩ | ⟨_, hv0⟩
+    · rw [hsv] at hT; cases hT; cases hsl.1
+    · exact hi.selfOwn v E T hv0 hT ho
   noInout v E b' hv := by
     rcases setE_get hv with ⟨rfl, rfl⟩ | ⟨_, hv0⟩
     · simp [ghostE]

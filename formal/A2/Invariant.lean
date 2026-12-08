@@ -912,7 +912,6 @@ structure HeapOK (m : Mem) : Prop where
   nodup : ∀ x t, OwnedAt m x t → t.ids.Nodup
   disj  : ∀ x y t u, x ≠ y → OwnedAt m x t → OwnedAt m y u → ∀ i ∈ t.ids, i ∉ u.ids
   alloc : ∀ x t, OwnedAt m x t → ∀ i ∈ t.ids, m.alloc i = true ∧ i < m.nid
-  self  : ∀ x t, OwnedAt m x t → SelfFree t
   /-- A3.1: the blocks own their payloads (`BlkOwn`). -/
   blk   : BlkOwn m
   /-- A3.3: every view reads its lock block's payload (`ViewsAt`). -/
@@ -1999,6 +1998,14 @@ structure MInv (m : Mem) (Γ : Ctx) : Prop where
       a package, a call's environment (`envE`), carries a share. -/
   pkgFree   : ∀ x Ex o v, Γ x = some Ex → Alive Ex → m.st x = some ⟨o, some v⟩ →
                 ∀ i, PkgNames m Γ Ex v i → PkgFreeId m i
+  /-- AGORA-1179: a live binding's owned tree views itself (`SelfFree`
+      fails) only where the binding holds a view of its own tree
+      (`Kind.own`; `OwnFree` fails), as a literal of an owner and a view of
+      it does; a destructor binding's never does. An edit of the tree ends
+      such an entry (`Eff.kills_own`), and a move asks `OwnFree`. A dead
+      binding's tree is never read again but by its destructor. -/
+  selfOwn   : ∀ v E T, Γ v = some E → m.st v = some ⟨true, some T⟩ →
+                (E.live = true ∧ OwnFree v E ∨ E.dbind = true) → SelfFree T
 
 /-- The packages in `V` capture `w` only `.inp`. -/
 def ValCapsInp (V : Val) (w : Var) : Prop :=
@@ -2543,7 +2550,7 @@ def PushT (Γ : Ctx) (F : List Var) (x y : Var) (Δ : Ctx) : Prop :=
     Γ y = some Ey ∧ Ey.live = true ∧ Ey.ty = t ∧ y ≠ x ∧
     PushArg Γ F y Ey t D Γ1 ∧ x ∉ roots D ∧
     Γ1 x = some Ex1 ∧ Ex1.live = true ∧ DtorSafe Γ1 .realloc t.holdsView x ∧
-    (Ex1.dbind = true → ownHeld true t D ⊆ Ex1.held) ∧
+    (Ex1.dbind = true → ownHeld true t D ⊆ Ex1.held) ∧ OwnFree x Ex ∧
     Δ = setE (kill .realloc t.holdsView x Γ1) x (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D })
 
 /-- AGORA-1058: the exits of an element frame's body (`give`, `withElem`):
@@ -2720,6 +2727,9 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- value pushed into one holds, it records as viewing already (`letd`
       -- may record views of older bindings up front, `HeldUp`)
       (Ex1.dbind = true → ownHeld true t D ⊆ Ex1.held) →
+      -- AGORA-1179: a reallocation moves the buffer, so the `Vec` holds no
+      -- view of its own tree (`OwnFree`), as a move out of it asks
+      (hof : OwnFree x Ex := by own_free) →
       -- S2b (AGORA-1077): an element moved out of `y` (of a type that owns
       -- memory) leaves the container holding what was rooted at `y` as
       -- rooted at `x` (`pushE`; a container `letd` made, as it was)

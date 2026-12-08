@@ -483,11 +483,11 @@ theorem keepV {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1) (hanch
     (hblk : m'.blk = m1.blk) {dep : Dep} (hr : ∃ Er, Γ1 dep.root = some Er ∧ Er.mode.isRoot = true)
     {s : Ty} {d0 o0 l0 : Nat} (ha : ViewAt m1 dep d0 o0 l0 s)
     (hin : dep.root = o → dep.kind ≠ .share → Sub (.view d0 o0 l0) T)
-    (hsh : dep.root = o → dep.kind ≠ .share) : ViewAt m' dep d0 o0 l0 s := by
+    (hsh : dep.root = o → dep.kind ≠ .share) (hsf : SelfFree T) : ViewAt m' dep d0 o0 l0 s := by
   obtain ⟨r, k⟩ := dep
   by_cases hro : r = o
   · subst hro
-    exact (viewAt_not_self' hT (hi.heap.self _ T hT) (hin rfl (hsh rfl)) (hsh rfl) ha).elim
+    exact (viewAt_not_self' hT hsf (hin rfl (hsh rfl)) (hsh rfl) ha).elim
   · exact (keep_notx hi hanch hoF hst hr hro (BlkLe.of_eq hblk)).1 d0 o0 l0 s ha
 
 /-- What a value is valid through: its memory dependencies alone; what it
@@ -650,8 +650,11 @@ theorem NewSlot.editV {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
   have hlive : (killE .drop true o Eo).live = true → Eo.live = true := fun h => by
     rw [killE_live] at h; simp only [Bool.and_eq_true] at h; exact h.1
   -- the views of the live owner stay valid (`keepV`)
-  have hviews : Eo.live = true → ViewsOK m' Eo.ty T' (Eo.held ++ D) := by
-    intro hl
+  have hviews : (killE .drop true o Eo).live = true → ViewsOK m' Eo.ty T' (Eo.held ++ D) := by
+    intro hl'
+    have hl := hlive hl'
+    -- AGORA-1179: the owner lives on, so its tree views none of itself
+    have hsf : SelfFree T := hi.selfOwn_killE ho hT (by decide) (Or.inl hl')
     obtain ⟨T1, hT1, hv1⟩ := hlv0 hl
     cases hT1
     intro s w hin
@@ -663,10 +666,10 @@ theorem NewSlot.editV {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
       · exact ⟨d0, o0, l0, rfl, .inr (by sview_keep hsv)⟩
       exact ⟨d0, o0, l0, rfl, .inl ⟨dep, List.mem_append_left _ hd,
         keepV hi hanch hoF hT hst hT' hblk (wf_held hi ho hl hnint dep.root (List.mem_map_of_mem hd)) ha
-          (fun _ _ => hin0.sub) (fun h hks => hi.noSelf.noSelfDep o Eo ho hl (Or.inl hnint) dep (List.mem_append_right _ hd) (by obtain ⟨_, _, _, hla, _⟩ := ha; exact hla.notName) (by rw [hks]; decide) h)⟩⟩
+          (fun _ _ => hin0.sub) (fun h hks => hi.noSelf.noSelfDep o Eo ho hl (Or.inl hnint) dep (List.mem_append_right _ hd) (by obtain ⟨_, _, _, hla, _⟩ := ha; exact hla.notName) (by rw [hks]; decide) h) hsf⟩⟩
     · refine ⟨d0, o0, l0, rfl, .inl ⟨dep, List.mem_append_right _ hd,
         keepV hi hanch hoF hT hst hT' hblk (hDr dep.root (List.mem_map_of_mem hd)) ha (fun h => ?_)
-          (fun h _ => absurd (by rw [← h]; exact List.mem_map_of_mem hd) hoD)⟩⟩
+          (fun h _ => absurd (by rw [← h]; exact List.mem_map_of_mem hd) hoD) hsf⟩⟩
       exact absurd (by rw [← h]; exact List.mem_map_of_mem hd) hoD
   have hdb' : ((killE .drop true o Eo).hold D).dbind = false := by rw [Entry.hold_dbind, killE_dbind, hdb]
   have hm' : ((killE .drop true o Eo).hold D).mode = .own := by rw [Entry.hold_mode, killE_mode, hmo]
@@ -683,7 +686,7 @@ theorem NewSlot.editV {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
   · -- the views of the live owner
     rw [Entry.hold_live] at hl'
     rw [ht', Entry.hold_held, killE_held, killE_ty, hoh]
-    exact hviews (hlive hl')
+    exact hviews hl'
   · -- its roots are bound
     simp only [Entry.hold_live] at hl'
     rw [Entry.hold_vdeps, killE_vdeps, killE_ty, hoh] at hr'
@@ -765,7 +768,8 @@ theorem MInv.edit_dropV {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 �
     (hcan : canDo Eo.mode .drop) (hds : DtorSafe Γ1 .drop true o) (hhs : HeldSpared Γ1 .drop true o) (hdb : Eo.dbind = false)
     (hEv : Eo.ty.holdsView = true) {T T' : Val} {t : Ty} {c d d' : Nat} {es es' : List Val}
     (hT : m1.st o = some ⟨true, some T⟩) (hT' : m'.st o = some ⟨true, some T'⟩)
-    (hst : ∀ v, v ≠ o → m'.st v = m1.st v) (hheap : HeapOK m') (hnv : m'.nv = m1.nv)
+    (hst : ∀ v, v ≠ o → m'.st v = m1.st v) (hheap : HeapOK m') (hsfT' : SelfFree T → SelfFree T')
+    (hnv : m'.nv = m1.nv)
     (hnN : ∀ cc ∈ (Val.node t c d' es').names, cc ∈ (Val.node t c d es).names ∨
       (⟨cc.1, .name cc.2.1.bound cc.2.2⟩ : Dep) ∈ Eo.held)
     (hpkN : PkgsOK (.node t c d' es')) {D : List Dep} (hoD : o ∉ roots D)
@@ -812,6 +816,12 @@ theorem MInv.edit_dropV {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 �
         · rcases hvf i o2 l h with h' | h'
           · exact hold (h'.trans hr.sub)
           · exact h' hc.right))
+    (fun T0 hT0 ho' => by
+      rw [hT'] at hT0; cases hT0
+      refine hsfT' (hi.selfOwn_killE (e := .drop) (hv := true) ho hT (by decide) ?_)
+      rcases ho' with ⟨hl', _⟩ | hdb
+      · rw [Entry.hold_live] at hl'; exact Or.inl hl'
+      · rw [Entry.hold_dbind, killE_dbind] at hdb; exact Or.inr hdb)
     hblk
   have heq : upd (A2.kill .drop true o Γ1) o (some ((killE .drop true o Eo).hold D)) =
       A2.holdOn [o] D (A2.kill .drop true o Γ1) := by
@@ -836,7 +846,7 @@ theorem MInv.edit_growV {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
     {v : Val} {D N : List Dep} (hp : PushedN m1 Γ1 t v D N) (hoD : o ∉ roots D) {d' : Nat} {A' : Nat → Bool}
     {N' : Nat} (hre : (d' = d ∧ A' = m1.alloc ∧ N' = m1.nid) ∨
       (d' = m1.nid ∧ A' = upd (upd m1.alloc d false) m1.nid true ∧ N' = m1.nid + 1))
-    (hnin : NamesIn v (Eo.held ++ D)) :
+    (hnin : NamesIn v (Eo.held ++ D)) (hof : OwnFree o Eo) :
     MInv ({ m1 with alloc := A', nid := N' }.set o ⟨true, some (.node t' c d' (es ++ [v]))⟩)
       (A2.holdOn [o] D (A2.kill .realloc true o Γ1)) := by
   have hmo : Eo.mode = .own := by
@@ -844,7 +854,7 @@ theorem MInv.edit_growV {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
     · exact h
     · exact absurd h (hi.noInout o Eo b ho)
   have h := push_growN hi hanch ho hl hcan hoF hty hT hp hoD (fun h => by rw [hhv] at h; cases h) hre
-    (by rw [hhv]; exact hds) (by rw [hhv]; exact hhs) hnin
+    (by rw [hhv]; exact hds) (by rw [hhv]; exact hhs) hnin hof
   rw [hhv] at h
   have hanch2 : RootbAnch (A2.setE (A2.kill .realloc true o Γ1) o { Eo with held := Eo.held ++ D }) F :=
     fun p Ep hp hm => by
@@ -958,6 +968,14 @@ theorem MInv.holdOn {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {rs : List Var} {D : L
           (fun _ h => List.mem_append_left _ (List.mem_filter.mp h).1) hn')
     · rw [ite_eq_right hyr] at hl hn'
       exact hi.pkgFree y E o v hE hl hs i hn'
+  selfOwn v E' T h hT ho := by
+    obtain ⟨E, hE, rfl⟩ := holdOn_get h
+    refine hi.selfOwn v E T hE hT ?_
+    split at ho
+    · rcases ho with ⟨hl, hof⟩ | hdb
+      · exact Or.inl ⟨hl, fun d hd => hof d (List.mem_append_left _ hd)⟩
+      · exact Or.inr hdb
+    · exact ho
 
 /-- The rest of a change through a borrow that may store a view, once its
     owner's tree is changed and the owner holds what was stored (`hown`):
@@ -1181,6 +1199,11 @@ theorem MInv.editBV_fin {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 �
     exact (owned_unique hi.heap hT0 hT0 (hk.sub.trans (rootNode_own hT0 hrn).sub) hsub (i := c)
       (by simp [Val.head]) (by simp [Val.head])).2
   cases hsame
+  -- AGORA-1179: the root holds no view of its own tree (`ThruOK`), so the
+  -- tree views none of itself (`MInv.selfOwn`)
+  have hsf : SelfFree T := by
+    obtain ⟨Eo, hEo, hlo, hof⟩ := hthru.ownFree dep hdep
+    exact hi.selfOwn _ Eo T hEo hT0 (Or.inl ⟨hlo, hof⟩)
   have hV' : ViewsOK m' (.vec t) (.node t c d' es') (Ex.held ++ D) := by
     intro s w hin
     rcases hnew s w hin with hin0 | ⟨d0, o0, l0, rfl, ⟨dp, hdp, ha⟩ | hsv⟩
@@ -1191,10 +1214,10 @@ theorem MInv.editBV_fin {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 �
       · exact ⟨d0, o0, l0, rfl, .inr (by sview_keep hsv)⟩
       exact ⟨d0, o0, l0, rfl, .inl ⟨dp, List.mem_append_left _ hdp,
         keepV hi hanch hoF hT0 hst hT' hblk (wf_held hi hx hl hnint dp.root (List.mem_map_of_mem hdp)) ha
-          (fun _ _ => hin0.sub.trans hsub) (fun h hk => hxh dp hdp h hk)⟩⟩
+          (fun _ _ => hin0.sub.trans hsub) (fun h hk => hxh dp hdp h hk) hsf⟩⟩
     · refine ⟨d0, o0, l0, rfl, .inl ⟨dp, List.mem_append_right _ hdp,
         keepV hi hanch hoF hT0 hst hT' hblk (hDr dp.root (List.mem_map_of_mem hdp)) ha (fun h => ?_)
-          (fun h _ => absurd (by rw [← h]; exact List.mem_map_of_mem hdp) hoD)⟩⟩
+          (fun h _ => absurd (by rw [← h]; exact List.mem_map_of_mem hdp) hoD) hsf⟩⟩
       exact absurd (by rw [← h]; exact List.mem_map_of_mem hdp) hoD
   have hN' : NamesIn (.node t c d' es') (Ex.held ++ D) := fun cc hcc => List.mem_append_left _ (by
     rcases hnx cc hcc with h | h
@@ -1265,7 +1288,7 @@ theorem MInv.editBV_push {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
     hi.thru_owner hx hmx hl hty hro hthru.noShare
   obtain ⟨rfl, rfl, ht', rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ hno
   subst t'
-  obtain ⟨hoF, _, Eo, hEo, hlo, hcan, _, _⟩ := hthru dep hdm
+  obtain ⟨hoF, _, Eo, hEo, hlo, hcan, _, _, _, hofo⟩ := hthru dep hdm
   obtain ⟨hdsV, hdbV, hoD⟩ := hV dep hdm
   have hargE : argE Γ1 dep.root = Eo := by unfold argE; rw [hEo]; rfl
   rw [hargE] at hdsV hdbV
@@ -1351,13 +1374,15 @@ theorem MInv.editBV_push {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
       rw [hre'] at hcan' hdsV ⊢
       exact MInv.edit_growV hi hanch hEo hlo hoF hcan' htyo hhv hdsV (HeldSpared.of_none (hnoV dep hdm (by rw [hargE]; exact hEv)) _ _)
         hdbV hT0 hp hoD hre
-        fun cc hcc => List.mem_append_left _ (hvo cc hcc)
+        (fun cc hcc => List.mem_append_left _ (hvo cc hcc)) hofo
     · obtain ⟨hk', hds'⟩ := effAt_dropV (Γ := Γ1) (x := dep.root) hre'
       have hcan' := hi.canDo_drop hEo hcan
       have hdsV := hds' hdsV
       rw [hk']
       exact MInv.edit_dropV hi hanch hEo hoF hcan' hdsV (HeldSpared.of_none (hnoV dep hdm (by rw [hargE]; exact hEv)) _ _) hdbV hEv hT0 hT' hst
         (HeapOK.editPush hi.heap hT0 hp.nd hp.al hp.dis hp.np (hp.views_out hi hanch hoF hoD hT0) hp.sf
+          (hi.views_owned hEo hlo hcan.ownSlot hT0) hre hr)
+        (SelfFree.editPush hi.heap hT0 hp.nd hp.al hp.dis hp.np (hp.views_out hi hanch hoF hoD hT0) hp.sf
           (hi.views_owned hEo hlo hcan.ownSlot hT0) hre hr)
         (by simp [m']) (fun cc hcc => (hsplit cc hcc).imp id (hvo cc)) hpkN hoD hDn hp.root hr hw' hnew rfl
         hsh' hfree hes' hvf
@@ -1382,6 +1407,8 @@ theorem MInv.editBV_drops {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ
     (hno : NodeOf m1 x o T t' c d es)
     (hheap : ∀ Eo, Γ1 o = some Eo → Eo.live = true → Eo.mode.ownSlot = true → o ∉ F → o ∉ roots D →
       HeapOK ({ m1 with alloc := a' }.set o ⟨true, some T'⟩))
+    (hsfT' : ∀ Eo, Γ1 o = some Eo → Eo.live = true → Eo.mode.ownSlot = true → o ∉ F → o ∉ roots D →
+      SelfFree T → SelfFree T')
     {N : List Dep} (hes : ∀ e ∈ es', e ∈ es ∨ (PushedN m1 Γ1 t' e D N ∧ NamesHeld Γ1 Ex e))
     (hr : Repl (.node t' c d es) (.node t' c d es') T T') :
     MInv ({ m1 with alloc := a' }.set o ⟨true, some T'⟩)
@@ -1460,7 +1487,7 @@ theorem MInv.editBV_drops {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ
     rw [hk']
     exact MInv.edit_dropV hi hanch hEo hoF (hi.canDo_drop hEo hcan) (hds' hdsV) (HeldSpared.of_none (hnoV dep hdm (by rw [hargE]; exact hEv)) _ _)
       hdbV hEv hT0 hT' hst
-      (hheap Eo hEo hlo hos hoF hoD) (by simp [m']) (fun cc hcc => (hsplit cc hcc).imp id And.right) hpkN
+      (hheap Eo hEo hlo hos hoF hoD) (hsfT' Eo hEo hlo hos hoF hoD) (by simp [m']) (fun cc hcc => (hsplit cc hcc).imp id And.right) hpkN
       hoD hDn hDr hr hw' hnew rfl hsh' hfree hes' hvf
   exact MInv.editBV_fin hi hanch hx hmx hl hty hthru hnoV hV hDn hDr hdm hxs hT0 htop hla hhref0
     hno.sub hst hT' rfl hr hw' (fun cc hcc => (hsplit cc hcc).imp id And.left) hsh' hnew hown hes' hvf (fun d hd hr hk => (hVh dep hdm).2.2 (List.mem_map.mpr ⟨d, List.mem_append_right _
@@ -1481,6 +1508,7 @@ theorem MInv.editBV_trunc {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
   MInv.editBV_drops hi hanch hx hmx hl hty hhv (fun _ h => Edit.noConfusion h) hthru hnoV
     (by rwa [List.nil_append]) (fun _ h => by cases h)
     (fun _ h => by cases h) hno (fun _ _ _ _ _ _ => HeapOK.editTrunc hi.heap hno.2.2.1 hf hr)
+    (fun _ _ _ _ _ _ => HT_selfFree (fun e he => List.mem_of_mem_take he) hr)
     (N := []) (fun e he => Or.inl (List.mem_of_mem_take he)) hr
 
 /-- `editSet` through a borrow: the node's `n`-th element is replaced by the
@@ -1510,6 +1538,9 @@ theorem MInv.editBV_set {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
     (fun Eo hEo hlo hos hoF hoD => HeapOK.editSet hi.heap hno.2.2.1 hp.nd hp.al hp.dis hp.np
       (fun a b c h => (hp.views_out hi hanch hoF hoD hno.2.2.1 a b c h).1) hp.sf
       (hi.views_owned hEo hlo hos hno.2.2.1) hn hf hr)
+    (fun Eo hEo hlo hos hoF hoD => SelfFree.editSet hi.heap hno.2.2.1 hp.nd hp.al hp.dis hp.np
+      (fun a b c h => (hp.views_out hi hanch hoF hoD hno.2.2.1 a b c h).1) hp.sf
+      (hi.views_owned hEo hlo hos hno.2.2.1) hn hf hr)
     (fun e he => (List.mem_or_eq_of_mem_set he).elim Or.inl fun h => by subst h; exact Or.inr ⟨hp, hvn⟩) hr
 
 /-- `editSetOOB` through a borrow: out of range nothing is stored, and the
@@ -1531,6 +1562,6 @@ theorem MInv.editBV_setOOB {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 �
     rw [heq]; exact HeapOK.freeV hi.heap hp.dis hp.np hf
   rw [← heq]
   exact MInv.editBV_drops hi hanch hx hmx hl hty hhv (fun _ h => Edit.noConfusion h) hthru hnoV hV hDn hp.root hno
-    (fun _ _ _ _ _ _ => hh) (N := N) (fun e he => Or.inl he) (Repl.self hno.sub)
+    (fun _ _ _ _ _ _ => hh) (fun _ _ _ _ _ _ => id) (N := N) (fun e he => Or.inl he) (Repl.self hno.sub)
 
 end A2

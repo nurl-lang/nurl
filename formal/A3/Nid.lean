@@ -39,7 +39,6 @@ theorem heapOK_grow {m m' : Mem} (hh : HeapOK m) (hst : m'.st = m.st)
     have h' : OwnedAt m x t := by unfold OwnedAt at *; rw [← hst]; exact h
     obtain ⟨h1, h2⟩ := hh.alloc x t h' i hi
     exact ⟨ha i h1, Nat.lt_of_lt_of_le h2 hn⟩
-  self x t h := hh.self x t (by unfold OwnedAt at *; rw [← hst]; exact h)
   blk := BlkOwn.grow hh.blk hst hb ha hn
   views := by rw [hb]; exact hh.views
 
@@ -110,7 +109,6 @@ theorem inv_move {m : Mem} {Γ : Ctx} {F : List Var} {s : Stmt} (hi : Inv m Γ F
     { nodup := hi.heap.nodup
       disj := hi.heap.disj
       alloc := fun x t h i hi' => ⟨hown x t h i hi', Nat.lt_of_lt_of_le (hi.heap.alloc x t h i hi').2 hn⟩
-      self := hi.heap.self
       blk := fun k bl hk => ⟨(hB k bl hk).key, (hB k bl hk).nodup, fun i hi' =>
           ⟨hpA i ⟨k, bl, hk, hi'⟩, (hB k bl hk).lt i hi',
            fun x T hT => hP i ⟨k, bl, hk, hi'⟩ x T hT, (hB k bl hk).apart i hi'⟩⟩

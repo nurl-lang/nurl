@@ -602,7 +602,8 @@ theorem MInv.arcKeep {m m' : Mem} {Γ K : Ctx} {y x : Var} {k : Nat} {V : Val} {
       armed := fun v E sl hv hsl => ?_
       shares := fun v E sl T0 hv hsl hso hT => ?_
       blocks := hk.blocks
-      pkgFree := fun v E o vv hv hl hs i hn => ?_ }
+      pkgFree := fun v E o vv hv hl hs i hn => ?_
+      selfOwn := fun v E T hv hT ho => ?_ }
   · rw [← hk.dom v]
     by_cases hvx : v = x
     · rw [hvx, arcKeepCtx_x, hkx]
@@ -724,6 +725,22 @@ theorem MInv.arcKeep {m m' : Mem} {Γ K : Ctx} {y x : Var} {k : Nat} {V : Val} {
           exact Or.inr (Or.inr (Or.inl ⟨hm, hD _ (fun d h => by simp [Entry.vdeps, h]) hc, c, r', T', t, d,
             es, hb, h1, h2, hvn⟩))
         · exact Or.inr (Or.inr (Or.inr ⟨hm, hD _ (fun d h => by simp [Entry.vdeps, h]) hc, hv⟩))
+  · -- AGORA-1179: `x`'s tree is the context's; `y` holds none; any other
+    -- holds the views of its own tree it held
+    rcases arcKeepCtx_get hv with ⟨rfl, rfl⟩ | ⟨_, hvy, E0, h0, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩
+    · exact hk.selfOwn _ _ T hkx hT ho
+    · rw [hvy, hmv.yempty] at hT; cases hT
+    · rw [hst v hvx hvy] at hT
+      refine hi.selfOwn v E0 T h0 hT ?_
+      have hlv : (E0.arcTo y x).live = E0.live ∧ (E0.arcTo y x).dbind = E0.dbind := by
+        unfold Entry.arcTo; split <;> exact ⟨rfl, rfl⟩
+      rw [hlv.1, hlv.2] at ho
+      rcases ho with ⟨hl, hof⟩ | hdb
+      · refine Or.inl ⟨hl, fun d hd hk' hr => hof d ?_ hk' hr⟩
+        unfold Entry.arcTo; split
+        · exact List.mem_map.mpr ⟨d, hd, by unfold Dep.arcTo; rw [if_neg (fun h => hvy (hr ▸ h.1))]⟩
+        · exact hd
+      · exact Or.inr hdb
 
 /-- AGORA-1177: `letak`'s move and kill is `RhsT.arcNew`'s: `y` an owner
     moved whole into the block, its binding dead. -/

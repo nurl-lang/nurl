@@ -121,7 +121,7 @@ theorem thru_ok {Γ : Ctx} (hn : NoRootb Γ) {i : Expr} (h3 : Γ 3 = some Evv1) 
     List.mem_singleton] at hd
   subst hd
   refine ⟨by simp, fun y hy => ?_, _, h3, rfl, Or.inl rfl, nrDtor hn _ _ _, by simp,
-    HeldOK.of_noRootb (fun v E h => (hn v E h).1) _ _⟩
+    HeldOK.of_noRootb (fun v E h => (hn v E h).1) _ _, by own_free⟩
   simp [Edit.stored] at hy
 
 /-- ... ends no view a destructor reads, `vv` is no `letd`'s, and nothing is
@@ -316,7 +316,7 @@ theorem thru_okF {Γ : Ctx} (hn : NoRootb Γ) {i : Expr} (h4 : Γ 4 = some EvvF1
     List.mem_singleton] at hd
   subst hd
   refine ⟨by simp, fun y hy => ?_, _, h4, rfl, Or.inl rfl, nrDtor hn _ _ _, by simp,
-    HeldOK.of_noRootb (fun v E h => (hn v E h).1) _ _⟩
+    HeldOK.of_noRootb (fun v E h => (hn v E h).1) _ _, by own_free⟩
   simp [Edit.stored] at hy
 
 theorem thru_vF {Γ : Ctx} (hn : NoRootb Γ) {i : Expr} (h4 : Γ 4 = some EvvF1) :

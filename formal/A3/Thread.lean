@@ -23,7 +23,7 @@ theorem inv_emptyGl {s : Stmt} {nv : Nat} (g : Nat → Option Val) (T : Nat → 
   dom _ := rfl
   slot _ _ h := by cases h
   heap := ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => (by cases h), fun _ _ h => (by cases h),
-    fun _ _ h => (by cases h), fun _ _ h => (by cases h), fun _ _ h => (by cases h)⟩
+    fun _ _ h => (by cases h), fun _ _ h => (by cases h)⟩
   nvSt _ h := by cases h
   noInout _ _ _ h := by cases h
   noRegion _ _ h := by cases h
@@ -41,6 +41,7 @@ theorem inv_emptyGl {s : Stmt} {nv : Nat} (g : Nat → Option Val) (T : Nat → 
   shares _ _ _ _ h := by cases h
   blocks _ _ h := by cases h
   pkgFree _ _ _ _ h := by cases h
+  selfOwn _ _ _ h := by cases h
   nvS := hv
   nvF _ h := by cases h
   anch _ _ h := by cases h

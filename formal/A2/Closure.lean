@@ -309,6 +309,12 @@ theorem MInv.addRootb {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x
     exact PkgFreeId.of_fewer hsub (hpf i (PkgNames.of_setE hi.rootb_bound hx
       (fun _ => hdom _ (hvd ▸ List.subset_append_left _ _)) (hdom _ (hvd ▸ List.subset_append_right _ _))
       (PkgNames.of_fewer hsub hn)))
+  · intro w Ew T hw hT ho
+    by_cases hwx : w = x
+    · subst hwx; simp at hT
+    · simp only [setE, upd_ne _ _ hwx] at hw
+      rw [Mem.set_st, upd_ne _ _ hwx] at hT
+      exact hi.selfOwn w Ew T hw hT ho
 
 /-- The receiver of a call through a package is live. -/
 theorem callT_recv_live {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {σ : Nat} {c : Var} {zs : List Var}
@@ -629,6 +635,14 @@ theorem cleanC_fresh {Γ : Ctx} (h : FreshOK Γ) : FreshOK (cleanC Γ) := by
   exact ⟨E0, h0, hl, hn0, hb, hf, List.Subset.refl _, List.Subset.refl _⟩
 
 theorem MInv.clean {m : Mem} {Γ : Ctx} (hi : MInv m Γ) : MInv m (cleanC Γ) where
+  selfOwn v E T hv hT ho := by
+    obtain ⟨E0, h0, rfl⟩ := cleanC_some hv
+    refine hi.selfOwn v E0 T h0 hT ?_
+    rcases ho with ⟨hl, hof⟩ | hdb
+    · rw [clean_live] at hl
+      rw [Entry.clean_eq hl (hi.own_ne_int h0 hT)] at hof
+      exact Or.inl ⟨hl, hof⟩
+    · rw [Entry.clean_dbind] at hdb; exact Or.inr hdb
   names := cleanC_names hi.names
   fresh := cleanC_fresh hi.fresh
   noSelf := hi.noSelf.le
@@ -2414,7 +2428,7 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
     hval00.mono (envE0_path_sub c Ec te cs) (envE0_held_sub c Ec te cs)
   let mn : Mem := { m with nv := m.nv + 1 }
   have hin : MInv mn Γ :=
-    hi.toMInv.of_st rfl ⟨hi.heap.nodup, hi.heap.disj, hi.heap.alloc, hi.heap.self, hi.heap.blk, hi.heap.views⟩ (Nat.le_succ _)
+    hi.toMInv.of_st rfl ⟨hi.heap.nodup, hi.heap.disj, hi.heap.alloc, hi.heap.blk, hi.heap.views⟩ (Nat.le_succ _)
   have hval : ValOK mn te (lendOf env) (envE c Ec te cs).path (envE c Ec te cs).held := by
     have hk : ∀ dep : Dep, VKeep m mn dep ∧ HKeep m mn dep := fun dep => by
       have hr : RootKeep m mn dep.root := RootKeep.of_st rfl

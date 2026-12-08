@@ -1068,7 +1068,8 @@ theorem spawnFail_ok {P : Prog} {m : Mem} {s : Stmt} (hok : ThreadOK P m s) {K :
 
 /-- **What moves to the new thread**: one value per parameter, each of its
     parameter's type, each the tree its argument owned, no two sharing an
-    address. -/
+    address, and (AGORA-1179) none viewing itself: a parameter's type holds
+    no view (`SpawnOK`). -/
 theorem spawn_args {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hS : SpawnOK P spawn)
     {m : Mem} {s : Stmt} (hok : ThreadOK P m s) {K : Stmt → Stmt} {x f : Nat} {args : List Var} {k : Stmt}
     {fn : Fn} {vs : List Val} {st' : Var → Option Slot}
@@ -1082,7 +1083,8 @@ theorem spawn_args {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hS : Spawn
     (∀ (j : Nat) (v : Val), vs[j]? = some v →
       ∃ a, args[j]? = some a ∧ m.st a = some ⟨true, some v⟩) ∧
     (∀ (j k : Nat) (v w : Val), j ≠ k → vs[j]? = some v → vs[k]? = some w →
-      ∀ i ∈ v.ids, i ∉ w.ids) := by
+      ∀ i ∈ v.ids, i ∉ w.ids) ∧
+    (∀ v ∈ vs, SelfFree v) := by
   obtain ⟨Γ, F, Δ, ht, hi, -, -, -⟩ := hok
   obtain ⟨_, Γh, Fh, Δh, hth, hih⟩ := hR.typed _ Γ F Δ ht hi
   obtain ⟨Γ0, E, Γ1, hc, hm0⟩ := letcall_call hth hih
@@ -1104,7 +1106,7 @@ theorem spawn_args {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hS : Spawn
     rw [hEa] at hE'; cases hE'
     rw [← hty]; exact ⟨hw, hsh⟩
   refine ⟨hmv.length.trans hlen, fun j v pt hv hpt => (hval j v pt hv hpt).1,
-    fun j v pt hv hpt => (hval j v pt hv hpt).2, hmv.get, fun j k v w hjk hv hw => ?_⟩
+    fun j v pt hv hpt => (hval j v pt hv hpt).2, hmv.get, fun j k v w hjk hv hw => ?_, fun v hv => ?_⟩
   · obtain ⟨a, ha, hav⟩ := hmv.get j v hv
     obtain ⟨b, hb, hbw⟩ := hmv.get k w hw
     have hab : a ≠ b := by
@@ -1112,20 +1114,26 @@ theorem spawn_args {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hS : Spawn
       have hjl : j < args.length := (List.getElem?_eq_some_iff.mp ha).1
       exact hjk ((List.Nodup.getElem?_inj hjl hmv.nodup).mp (ha.trans hb.symm))
     exact hi.heap.disj a b v w hab hav hbw
+  · -- of a type that holds no view, it has none
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hv
+    have hjl : j < fn.params.length := by
+      rw [← hlen, ← hmv.length]; exact (List.getElem?_eq_some_iff.mp hj).1
+    have hpt : fn.params[j]? = some fn.params[j] := List.getElem?_eq_getElem hjl
+    have hhv := (hall _ (List.mem_of_getElem? hpt)).2.1
+    exact fun d o l hs => absurd hs ((hval j v _ hj hpt).1.noView hhv)
 
 /-- What the new thread's facts need of each moved tree, from the spawner's:
-    its addresses are distinct, live and below `nid`, it views none of its
-    own buffers, its packages' captures are well-formed and its packages
+    its addresses are distinct, live and below `nid`, its packages' captures are well-formed and its packages
     name code of their signature. -/
 theorem moved_trees {P : Prog} {m : Mem} {s : Stmt} (hok : ThreadOK P m s) {args : List Var}
     {vs : List Val} {st' : Var → Option Slot} (hmv : MoveArgs m.st args vs st') :
-    ∀ v ∈ vs, v.ids.Nodup ∧ SelfFree v ∧ (∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid) ∧
+    ∀ v ∈ vs, v.ids.Nodup ∧ (∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid) ∧
       PkgsOK v ∧ PkgOK P v := by
   obtain ⟨Γ, F, Δ, -, hi, hcd, -, -⟩ := hok
   intro v hv
   obtain ⟨j, hj, hjv⟩ := List.getElem_of_mem hv
   obtain ⟨a, -, hav⟩ := hmv.get j v (by rw [List.getElem?_eq_getElem hj, hjv])
-  exact ⟨hi.heap.nodup a v hav, hi.heap.self a v hav, hi.heap.alloc a v hav, hi.pkgs a _ v hav rfl,
+  exact ⟨hi.heap.nodup a v hav, hi.heap.alloc a v hav, hi.pkgs a _ v hav rfl,
     (memCodes_iff.mp hcd).1 a true v hav⟩
 
 /-- A3.5c: **a spawn of a typed thread moves no trait object but one whose box

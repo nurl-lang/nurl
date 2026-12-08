@@ -50,7 +50,7 @@ theorem HeapOK.release_put {m : Mem} (hh : HeapOK m) {k : Nat} {t : Ty} {x : Var
     · exact Or.inr ⟨he, by simpa [upd, he] using h⟩
   refine ⟨fun o U h => hh.nodup o U (hown o U h).2,
     fun o1 o2 U1 U2 hne h1 h2 => hh.disj o1 o2 U1 U2 hne (hown o1 U1 h1).2 (hown o2 U2 h2).2,
-    fun o U h => hh.alloc o U (hown o U h).2, fun o U h => hh.self o U (hown o U h).2, ?_, hh.views.setLock hk (hh.views.noView hk) _⟩
+    fun o U h => hh.alloc o U (hown o U h).2, ?_, hh.views.setLock hk (hh.views.noView hk) _⟩
   intro k' bl hk'
   rcases hcases k' bl hk' with ⟨rfl, rfl⟩ | ⟨hne, h⟩
   · refine ⟨hkey, hnd, fun i hi => ⟨(hal i hi).1, (hal i hi).2,
@@ -87,7 +87,7 @@ theorem HeapOK.remove_keep {m : Mem} (hh : HeapOK m) (x : Var) : HeapOK (m.remov
   have hown : ∀ o U, OwnedAt (m.remove x) o U → o ≠ x ∧ OwnedAt m o U := fun o U h => ownedAt_remove.mp h
   exact ⟨fun o U h => hh.nodup o U (hown o U h).2,
     fun o1 o2 U1 U2 hne h1 h2 => hh.disj o1 o2 U1 U2 hne (hown o1 U1 h1).2 (hown o2 U2 h2).2,
-    fun o U h => hh.alloc o U (hown o U h).2, fun o U h => hh.self o U (hown o U h).2,
+    fun o U h => hh.alloc o U (hown o U h).2,
     hh.blk.frame rfl (Nat.le_refl _) (fun _ _ => rfl) (fun o U h i hi => hh.notPay (hown o U h).2 hi),
     hh.views⟩
 
@@ -105,7 +105,7 @@ theorem step_release {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch
       (hi.heap.remove_keep x) rfl
       (fun k hk => by cases k <;> simp [Eff.kills] at hk) (show _ = none by simp) hpin.2.1 (fun _ => hpin.2.2)
       (fun _ => rfl) (fun _ _ h => by cases h)
-      (PkgKeep.noval hi (fun o ho => by simp [Mem.remove, upd_ne _ _ ho]) (by simp [Mem.remove]))
+      (PkgKeep.noval hi (fun o ho => by simp [Mem.remove, upd_ne _ _ ho]) (by simp [Mem.remove])) trivial
   obtain ⟨sl, hsl', _, hslot⟩ := hi.slot x E hx
   rw [hsl] at hsl'; cases hsl'
   have hwv : WFv t v ∧ SharesOK m t v := by
@@ -240,7 +240,7 @@ theorem HeapOK.unback {m m1 : Mem} (hh : HeapOK m) (hh1 : HeapOK m1) (hb : BlkBa
     rcases hb.2 k bl' hk' with h | ⟨t, v, rfl, h0, _⟩
     · rw [hk] at h; cases h; exact .inl hk'
     · rw [hk] at h0; cases h0; exact .inr (by simp)
-  refine ⟨hh1.nodup, hh1.disj, hh1.alloc, hh1.self, fun k bl hk => ?_, hh.views⟩
+  refine ⟨hh1.nodup, hh1.disj, hh1.alloc, fun k bl hk => ?_, hh.views⟩
   obtain ⟨bl', hk', _⟩ := hb.1 k bl hk
   have hkey : k < m1.nid := (hh1.blk k bl' hk').1
   rcases hsame k bl hk with h1 | h0

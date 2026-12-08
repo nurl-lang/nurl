@@ -279,7 +279,7 @@ theorem MInv.unbind {m : Mem} {Γ : Ctx} (hi : MInv m Γ) (a : Nat → Bool) (ha
   slot _ _ h := by cases h
   heap := by
     refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => (by cases h), fun _ _ h => (by cases h),
-      fun _ _ h => (by cases h), fun k bl hk => ?_, hi.heap.views⟩
+      fun k bl hk => ?_, hi.heap.views⟩
     obtain ⟨hkey, hnd, hall⟩ := hi.heap.blk k bl hk
     refine ⟨hkey, hnd, fun i hi' => ?_⟩
     obtain ⟨hal, hlt, _, hoth⟩ := hall i hi'
@@ -301,6 +301,7 @@ theorem MInv.unbind {m : Mem} {Γ : Ctx} (hi : MInv m Γ) (a : Nat → Bool) (ha
   shares _ _ _ _ h := by cases h
   blocks := hi.blocks
   pkgFree _ _ _ _ h := by cases h
+  selfOwn _ _ _ h := by cases h
 
 /-- **One `make`, handed over**: from a start `GlobsOK` holds of, global `i`'s
     `make` run to the hand-over point leaves, once its result is global `i`,

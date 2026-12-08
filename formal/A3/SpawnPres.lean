@@ -34,7 +34,8 @@ def SpawnArgsLemma (P : Prog) (spawn : Nat → Bool) : Prop :=
     (∀ (j : Nat) (v : Val) (pt : PMode × Ty), vs[j]? = some v → fn.params[j]? = some pt →
       SharesOK m pt.2 v) ∧
     (∀ (j : Nat) (v : Val), vs[j]? = some v → ∃ a, args[j]? = some a ∧ m.st a = some ⟨true, some v⟩) ∧
-    (∀ (j k : Nat) (v w : Val), j ≠ k → vs[j]? = some v → vs[k]? = some w → ∀ i ∈ v.ids, i ∉ w.ids)
+    (∀ (j k : Nat) (v w : Val), j ≠ k → vs[j]? = some v → vs[k]? = some w → ∀ i ∈ v.ids, i ∉ w.ids) ∧
+    (∀ v ∈ vs, SelfFree v)
 
 /-- The new thread's side (proved in `A3.SpawnNew`). -/
 def NewThreadLemma (P : Prog) (spawn : Nat → Bool) : Prop :=
@@ -113,7 +114,7 @@ theorem CInv.spawn_of {P : Prog} {spawn : Nat → Bool} (hSO : SpawnerLemma P sp
   have hilen' : i < ps.length := by rw [hc.len]; exact hilen
   obtain ⟨Γ, F, Δ, _, hinv, hcds, _, _⟩ := id hto
   obtain ⟨a', hfr, hto'⟩ := hSO hto hK hsp hf hx hmv
-  obtain ⟨hvlen, hwf, hsh, hslots, hvdisj⟩ := hSA hto hK hsp hf hmv
+  obtain ⟨hvlen, hwf, hsh, hslots, hvdisj, hvsf⟩ := hSA hto hK hsp hf hmv
   -- the spawner's view: its part and the payloads
   let A := union a (payPart C.blk)
   have hA : ∀ k, A k = true ↔ a k = true ∨ PayIn C.blk k := fun k => ownView_alloc (t := t)
@@ -169,7 +170,7 @@ theorem CInv.spawn_of {P : Prog} {spawn : Nat → Bool} (hSO : SpawnerLemma P sp
     simp [aN, minus, hk.1]
   have htoN := hNT (B := C.blk) (G := C.gl) (T := C.taken) hsp hf hvlen hwf
     (fun v hv => by obtain ⟨a0, h0⟩ := hown v hv; exact hinv.heap.nodup a0 v h0) hvdisj
-    (fun v hv => by obtain ⟨a0, h0⟩ := hown v hv; exact hinv.heap.self a0 v h0)
+    hvsf
     (fun v hv => by obtain ⟨a0, h0⟩ := hown v hv; exact hinv.pkgs a0 _ v h0 rfl)
     (fun v hv => by obtain ⟨a0, h0⟩ := hown v hv; exact (memCodes_iff.mp hcds).1 a0 true v h0)
     hpart (fun v hv k hk => (hids v hv k hk).2) hsh hto.blocksAt hto.blkCodes

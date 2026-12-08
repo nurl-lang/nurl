@@ -291,6 +291,48 @@ theorem killE_live_own_held {e : Eff} {hv : Bool} {x : Var} {E : Entry} (hl : (k
     (he : e ≠ .none) (hn : E.ty ≠ .int ∨ E.mode = .rootb) : ∀ d ∈ E.held, d.kind = .own → d.root ≠ x :=
   fun d hd => killE_live_own hl he hn d (List.mem_append_right _ hd)
 
+/-- AGORA-1179: a kill ends entries and keeps what they hold, so the trees
+    `MInv.selfOwn` asks of are among those it asked of before. -/
+theorem MInv.selfOwn_kill {m : Mem} {Γ : Ctx} (hi : MInv m Γ) (e : Eff) (hv : Bool) (r : Var) :
+    ∀ v E' T, kill e hv r Γ v = some E' → m.st v = some ⟨true, some T⟩ →
+      (E'.live = true ∧ OwnFree v E' ∨ E'.dbind = true) → SelfFree T := by
+  intro v E' T hv' hT ho
+  unfold kill at hv'
+  obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.mp hv'
+  refine hi.selfOwn v E T hE hT ?_
+  rw [killE_live, killE_dbind] at ho
+  rcases ho with ⟨hl, hof⟩ | hdb
+  · simp only [Bool.and_eq_true] at hl
+    exact Or.inl ⟨hl.1, fun d hd => hof d (by rw [killE_held]; exact hd)⟩
+  · exact Or.inr hdb
+
+/-- An owned slot's binding is of a type that owns memory: no `int`. -/
+theorem MInv.own_ne_int {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {o : Var} {Eo : Entry} (ho : Γ o = some Eo)
+    {T : Val} (hT : m.st o = some ⟨true, some T⟩) : Eo.ty ≠ .int := by
+  obtain ⟨sl0, hsl0, _, hs0⟩ := hi.slot o Eo ho
+  rw [hT] at hsl0; cases hsl0
+  obtain ⟨howning, _, _⟩ := hs0.2.1 hs0.1.symm
+  exact fun h => by rw [h] at howning; cases howning
+
+/-- AGORA-1179: an owner whose entry lives on past a change of its own tree
+    (`Eff.kills_own`: it held no view of that tree), or is armed, had a tree
+    that viewed none of itself (`MInv.selfOwn`). -/
+theorem MInv.selfOwn_killE {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {o : Var} {Eo : Entry} (ho : Γ o = some Eo)
+    {T : Val} (hT : m.st o = some ⟨true, some T⟩) {e : Eff} {hv : Bool} (he : e ≠ .none) :
+    (killE e hv o Eo).live = true ∨ Eo.dbind = true → SelfFree T := by
+  intro ho'
+  refine hi.selfOwn o Eo T ho hT ?_
+  rcases ho' with hl' | hdb
+  · obtain ⟨sl0, hsl0, _, hs0⟩ := hi.slot o Eo ho
+    rw [hT] at hsl0; cases hsl0
+    have hos : Eo.mode.ownSlot = true := hs0.1.symm
+    obtain ⟨howning, _, _⟩ := hs0.2.1 hos
+    have hnint : Eo.ty ≠ .int := fun h => by rw [h] at howning; cases howning
+    have hl : Eo.live = true := by
+      rw [killE_live] at hl'; simp only [Bool.and_eq_true] at hl'; exact hl'.1
+    exact Or.inl ⟨hl, killE_live_own_held hl' he (Or.inl hnint)⟩
+  · exact Or.inr hdb
+
 theorem comp_name {a k : Kind} {b : Eff} {t : Ty} (h : comp a k = .name b t) (hk : k.isName = false) :
     a = .name b t := by
   cases a <;> cases k <;> simp_all [comp, Kind.isName]
@@ -409,6 +451,13 @@ def NewSlot (m' : Mem) (Γ0 : Ctx) (x : Var) (Ex : Entry) : Option Entry → Pro
       NoPkgS Ex' sl ∧
       -- AGORA-1077: it depends in memory on no part of itself
       (Ex'.live = true → Ex'.ty ≠ .int → ∀ d ∈ Ex'.vdeps, d.kind.isName = false → (d.kind = .own → d.root ≠ x) → NoReachX Γ0 x d)
+
+/-- AGORA-1179 (`MInv.selfOwn`): the changed binding's new tree views itself
+    only where its new entry holds a view of its own tree, or is dead. -/
+def SelfKeep (m' : Mem) (x : Var) : Option Entry → Prop
+  | none => True
+  | some Ex' => ∀ T, m'.st x = some ⟨true, some T⟩ →
+      (Ex'.live = true ∧ OwnFree x Ex' ∨ Ex'.dbind = true) → SelfFree T
 
 theorem NewSlot.noSelf {m' : Mem} {Γ0 : Ctx} {x : Var} {Ex Ex' : Entry} (h : NewSlot m' Γ0 x Ex (some Ex')) :
     Ex'.live = true → Ex'.ty ≠ .int → ∀ d ∈ Ex'.vdeps, d.kind.isName = false → (d.kind = .own → d.root ≠ x) → NoReachX Γ0 x d := by
@@ -587,7 +636,7 @@ theorem ThruSpared.of_anchF {Γ1 : Ctx} {F : List Var} (h : RootbAnchF Γ1 F) {o
 theorem ThruOK.spared {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List Dep}
     (h : ThruOK Γ1 F op tx P) : ThruSpared Γ1 op tx P := by
   intro d hd p E hp hm d' hd' hr ha
-  obtain ⟨_, _, Er, hEr, _, _, _, _, hho⟩ := h d hd
+  obtain ⟨_, _, Er, hEr, _, _, _, _, hho, _⟩ := h d hd
   have hae : argE Γ1 d.root = Er := by unfold argE; rw [hEr]; rfl
   rw [hae]
   exact hho p E hp hm d' ha.2.1 hr ha.2.2.2
@@ -962,7 +1011,7 @@ theorem MInv.change {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     (hrem : ox = none → e = .replace)
     (hnew : e ≠ .replace → ∀ Ex', ox = some Ex' → Ex.live = true → Ex.held = [] →
       Ex.ty.holdsView = false → Ex'.live = true ∧ Ex'.held = [])
-    (hpk : PkgKeep m m' Γ e hv x ox)
+    (hpk : PkgKeep m m' Γ e hv x ox) (hsk : SelfKeep m' x ox)
     (hblk : m'.blk = m.blk := by rfl) :
     MInv m' (upd (kill e hv x Γ) x ox) := by
   have depKeep : ∀ v E, Γ v = some E → (killE e hv x E).live = true → E.ty ≠ .int →
@@ -1295,6 +1344,20 @@ theorem MInv.change {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     · obtain ⟨Ey, hEy, rfl⟩ := getE y Ey' hy hyx
       rw [hst y hyx] at hs
       exact hpk.1 y Ey o v hyx hEy hl hs i hn0.of_killE
+  · -- AGORA-1179: an entry the change leaves holds what it held
+    intro v E' T hv' hT ho
+    by_cases hvx : v = x
+    · subst hvx
+      have := getX E' hv'; subst this
+      exact hsk T hT ho
+    · obtain ⟨E, hE, rfl⟩ := getE v E' hv' hvx
+      rw [hst v hvx] at hT
+      refine hi.selfOwn v E T hE hT ?_
+      rw [killE_live, killE_dbind] at ho
+      rcases ho with ⟨hl, hof⟩ | hdb
+      · simp only [Bool.and_eq_true] at hl
+        exact Or.inl ⟨hl.1, fun d hd => hof d (by rw [killE_held]; exact hd)⟩
+      · exact Or.inr hdb
 
 /-! ### AGORA-901: a fresh binding -/
 
@@ -1317,7 +1380,7 @@ theorem MInv.change_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     (hrem : ox = none → e = .replace)
     (hnew : e ≠ .replace → ∀ Ex', ox = some Ex' → Ex.live = true → Ex.held = [] →
       Ex.ty.holdsView = false → Ex'.live = true ∧ Ex'.held = [])
-    (hpk : PkgKeep m m' Γ e hv x ox)
+    (hpk : PkgKeep m m' Γ e hv x ox) (hsk : SelfKeep m' x ox)
     (hblk : m'.blk = m.blk := by rfl) :
     MInv m' (upd (kill e hv x Γ) x ox) := by
   have depKeep : ∀ v E, Γ v = some E → (killE e hv x E).live = true → E.ty ≠ .int →
@@ -1652,6 +1715,20 @@ theorem MInv.change_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     · obtain ⟨Ey, hEy, rfl⟩ := getE y Ey' hy hyx
       rw [hst y hyx] at hs
       exact hpk.1 y Ey o v hyx hEy hl hs i hn0.of_killE
+  · -- AGORA-1179: an entry the change leaves holds what it held
+    intro v E' T hv' hT ho
+    by_cases hvx : v = x
+    · subst hvx
+      have := getX E' hv'; subst this
+      exact hsk T hT ho
+    · obtain ⟨E, hE, rfl⟩ := getE v E' hv' hvx
+      rw [hst v hvx] at hT
+      refine hi.selfOwn v E T hE hT ?_
+      rw [killE_live, killE_dbind] at ho
+      rcases ho with ⟨hl, hof⟩ | hdb
+      · simp only [Bool.and_eq_true] at hl
+        exact Or.inl ⟨hl.1, fun d hd => hof d (by rw [killE_held]; exact hd)⟩
+      · exact Or.inr hdb
 
 /-! ### AGORA-901: a fresh binding -/
 

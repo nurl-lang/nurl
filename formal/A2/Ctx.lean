@@ -415,6 +415,13 @@ theorem MInv.weaker {m : Mem} {Γ Γ' : Ctx} (hi : MInv m Γ) (hw : Weaker Γ Γ
     obtain ⟨E, hE, hwe⟩ := hw.get' hv
     rw [hwe.ty]; exact hi.shares v E sl T hE hsl hown hT
   blocks := hi.blocks
+  selfOwn v E' T hv hT ho := by
+    obtain ⟨E, hE, hwe⟩ := hw.get' hv
+    refine hi.selfOwn v E T hE hT ?_
+    rcases ho with ⟨hl, hof⟩ | hdb
+    · obtain ⟨hl0, _, hh⟩ := hwe.live hl
+      exact Or.inl ⟨hl0, fun d hd => hof d (hh hd)⟩
+    · exact Or.inr (by rw [← hwe.dbind]; exact hdb)
   pkgFree x E' o v hx hl hs i hn := by
     obtain ⟨E, hE, hwe⟩ := hw.get' hx
     have hn' := hn.mono (CleanLe.weaker hw)

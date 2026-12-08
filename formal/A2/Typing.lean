@@ -3533,13 +3533,17 @@ theorem HeldOK.of_noRootb {Γ : Ctx} (h : ∀ v E, Γ v = some E → E.mode ≠ 
     stored (`Edit.stored`), is live, allows its effect (`Edit.effAt`; so it
     owns its slot), and that effect ends no view a destructor will read.
     A3.1: no dependency is through a share (`Kind.share`): what such a
-    borrow reaches may lie in a block's payload, which nothing writes. -/
+    borrow reaches may lie in a block's payload, which nothing writes.
+    AGORA-1179: the root holds no view of its own tree (`OwnFree`), so that
+    tree views none of itself (`MInv.selfOwn`) and the change ends no view
+    the borrow holds of it. -/
 def ThruOK (Γ1 : Ctx) (F : List Var) (op : Edit) (tx : Ty) (P : List Dep) : Prop :=
   ∀ d ∈ memDeps P, d.root ∉ F ∧ (∀ y, op.stored = some y → d.root ≠ y) ∧
     ∃ Er, Γ1 d.root = some Er ∧ Er.live = true ∧
       canDo Er.mode (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) ∧
       DtorSafe Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) false d.root ∧
-      d.kind ≠ .share ∧ HeldOK Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root
+      d.kind ≠ .share ∧ HeldOK Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root ∧
+      OwnFree d.root Er
 
 theorem ThruOK.noShare {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List Dep}
     (h : ThruOK Γ1 F op tx P) : ∀ d ∈ memDeps P, d.kind ≠ .share := fun d hd => by
@@ -3556,7 +3560,8 @@ def ThruOKR (Γ1 : Ctx) (F : List Var) (op : Edit) (tx : Ty) (P : List Dep) : Pr
     ∃ Er, Γ1 d.root = some Er ∧ ThruLive Er ∧
       ThruCanDo Er (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) ∧
       DtorSafe Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) false d.root ∧
-      d.kind ≠ .share ∧ HeldOK Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root
+      d.kind ≠ .share ∧ HeldOK Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root ∧
+      OwnFree d.root Er
 
 theorem ThruOK.toR {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List Dep}
     (h : ThruOK Γ1 F op tx P) : ThruOKR Γ1 F op tx P := fun d hd => by
@@ -3574,6 +3579,20 @@ theorem ThruOKR.noShare {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : Li
     (h : ThruOKR Γ1 F op tx P) : ∀ d ∈ memDeps P, d.kind ≠ .share := fun d hd => by
   obtain ⟨_, _, _, _, _, _, _, h⟩ := h d hd
   exact h.1
+
+/-- AGORA-1179: each root a change through a borrow reaches holds no view of
+    its own tree. -/
+theorem ThruOK.ownFree {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List Dep}
+    (h : ThruOK Γ1 F op tx P) : ∀ d ∈ memDeps P, ∃ Er, Γ1 d.root = some Er ∧ Er.live = true ∧
+      OwnFree d.root Er := fun d hd => by
+  obtain ⟨_, _, Er, hEr, hl, _, _, _, _, hof⟩ := h d hd
+  exact ⟨Er, hEr, hl, hof⟩
+
+theorem ThruOKR.ownFree {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List Dep}
+    (h : ThruOKR Γ1 F op tx P) : ∀ d ∈ memDeps P, ∃ Er, Γ1 d.root = some Er ∧ ThruLive Er ∧
+      OwnFree d.root Er := fun d hd => by
+  obtain ⟨_, _, Er, hEr, hl, _, _, _, _, hof⟩ := h d hd
+  exact ⟨Er, hEr, hl, hof⟩
 
 /-! #### A view stored through a borrow (Agora #295, `StmtT.editBV`) -/
 
@@ -3960,7 +3979,10 @@ def CallThruOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) 
       hitsMem .dropIn false w E = false) ∧
     w ∉ F ∧
     (∃ Er t, callPost Γ fn args w = some Er ∧ Er.live = true ∧ Er.mode = .own ∧
-      Er.ty = .vec t ∧ t.holdsView = false)
+      Er.ty = .vec t ∧ t.holdsView = false ∧
+      -- AGORA-1179: the change inside its elements may free what its tree
+      -- views of itself, so it holds no such view (`OwnFree`)
+      OwnFree w Er)
 
 /-- A call, checked against the callee's summary.  Each argument is live
     and of its parameter's type; one that moves or may change is not frozen

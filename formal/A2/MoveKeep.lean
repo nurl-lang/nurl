@@ -729,7 +729,8 @@ theorem MInv.moveKeep {m m' : Mem} {Γ K : Ctx} {ys : List Var} {x : Var} {Ey : 
       armed := fun v E sl hv hsl => ?_
       shares := fun v E sl T0 hv hsl hso hT => ?_
       blocks := hk.blocks
-      pkgFree := fun v E o vv hv hl hs i hn => ?_ }
+      pkgFree := fun v E o vv hv hl hs i hn => ?_
+      selfOwn := fun v E T hv hT ho => ?_ }
   · rw [← hk.dom v]
     by_cases hvx : v = x
     · subst hvx; rw [keepCtx_x, hkx]
@@ -854,6 +855,19 @@ theorem MInv.moveKeep {m m' : Mem} {Γ K : Ctx} {ys : List Var} {x : Var} {Ey : 
           exact Or.inr (Or.inr (Or.inl ⟨hm, hD _ (fun d h => by simp [Entry.vdeps, h]) hc, c, r', T', t, d,
             es, hb, h1, h2, hvn⟩))
         · exact Or.inr (Or.inr (Or.inr ⟨hm, hD _ (fun d h => by simp [Entry.vdeps, h]) hc, hv⟩))
+  · -- AGORA-1179: `x`'s tree is the context's; a moved owner holds none; any
+    -- other holds the views of its own tree it held
+    rcases keepCtx_get hv with ⟨rfl, rfl⟩ | ⟨_, hvy, E0, h0, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩
+    · exact hk.selfOwn _ _ T hkx hT ho
+    · rw [hmv.yempty v hvy] at hT; cases hT
+    · rw [hst v hvx hvy] at hT
+      refine hi.selfOwn v E0 T h0 hT ?_
+      rcases ho with ⟨hl, hof⟩ | hdb
+      · refine Or.inl ⟨hl, fun d hd hk' hr => hof d ?_ hk' hr⟩
+        have he : d.moveToL ys x = d := by
+          unfold Dep.moveToL; rw [if_neg (fun h => hvy (hr ▸ h.1))]
+        exact he ▸ mem_rootToL_of hd
+      · exact Or.inr hdb
 
 /-! ### The second field (AGORA-1174) -/
 

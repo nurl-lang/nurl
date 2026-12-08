@@ -63,7 +63,7 @@ theorem HeapOK.editTake {m : Mem} (hh : HeapOK m) {o : Var} {T T' : Val} {t : Ty
         rcases hown x U hU with ⟨_, rfl⟩ | ⟨_, h⟩
         · exact hh.notPay hT (hsub i hi) hp
         · exact hh.notPay h hi hp)
-  refine ⟨fun x U hU => ?_, fun x y U V hne hx hy => ?_, fun x U hU i hi => ?_, fun x U hU => ?_,
+  refine ⟨fun x U hU => ?_, fun x y U V hne hx hy => ?_, fun x U hU i hi => ?_,
     hblk, hh.views⟩
   · rcases hown x U hU with ⟨_, rfl⟩ | ⟨_, h⟩
     · exact hnT'
@@ -79,9 +79,6 @@ theorem HeapOK.editTake {m : Mem} (hh : HeapOK m) {o : Var} {T T' : Val} {t : Ty
   · rcases hown x U hU with ⟨_, rfl⟩ | ⟨_, h⟩
     · exact hh.alloc o T hT i (hsub i hi)
     · exact hh.alloc x U h i hi
-  · rcases hown x U hU with ⟨_, rfl⟩ | ⟨_, h⟩
-    · exact HT_selfFree (fun e he => List.mem_of_mem_eraseIdx he) hr (hh.self o T hT)
-    · exact hh.self x U h
 
 /-- **The owner's change** (`MInv.editB_trunc`'s, its node's `n`-th
     element taken out instead of a tail freed): every memory root of `x`'s
@@ -130,7 +127,7 @@ theorem MInv.editB_take {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
       dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec) (fun h => by have := hcan.ownSlot; rw [h] at this; cases this) hwT htop hla
     generalize (Edit.trunc i).effAt dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec = e at hcan hds hed hhs0 ⊢
     exact MInv.edit_dropE hi hanch hEo hoF hcan hds hhs0 hT0 hT' hst (HeapOK.editTake hi.heap hT0 hn hr)
-      (by simp) hhv hr hw' rfl hsh' hfree hes hed
+      (HT_selfFree (fun e he => List.mem_of_mem_eraseIdx he) hr) (by simp) hhv hr hw' rfl hsh' hfree hes hed
   exact MInv.editB_rest hi.wf hi.noSelf hi.names hi.fresh hanch hx hmx hl hty hthru hts hdm (by rw [hargE]; exact hown)
     (by rw [hst x hxo]; exact hxs) hhref hpfx
 
@@ -164,6 +161,7 @@ theorem MInv.editBV_take {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     (by rwa [List.nil_append])
     (fun _ h => by cases h) (fun _ h => by cases h) hno
     (fun _ _ _ _ _ _ => HeapOK.editTake hi.heap hno.2.2.1 hn hr)
+    (fun _ _ _ _ _ _ => HT_selfFree (fun e he => List.mem_of_mem_eraseIdx he) hr)
     (N := []) (fun e he => Or.inl (List.mem_of_mem_eraseIdx he)) hr
   rw [holdThru_nil, List.append_nil] at h
   exact h
@@ -282,7 +280,8 @@ theorem takeB_viewsOK {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
     {x : Var} {Ex : Entry} (hx : Γ x = some Ex) (hl : Ex.live = true) (hnint : Ex.ty ≠ .int)
     {o : Var} {T T' : Val} (hT : m.st o = some ⟨true, some T⟩) (hoF : o ∉ F)
     {t : Ty} {c d : Nat} {es : List Val} {e : Val} (he : e ∈ es) (hsub : Sub e T)
-    (hvs : ViewsOK m (.vec t) (.node t c d es) Ex.held) (hoh : o ∉ roots (memDeps Ex.held)) :
+    (hvs : ViewsOK m (.vec t) (.node t c d es) Ex.held) (hoh : o ∉ roots (memDeps Ex.held))
+    (hsfT : SelfFree T) :
     ViewsOK (m.set o ⟨true, some T'⟩) t e Ex.held := by
   intro s v hin
   obtain ⟨d0, o0, l0, rfl, hvo⟩ := hvs s v (ViewIn.child he hin)
@@ -299,7 +298,7 @@ theorem takeB_viewsOK {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
     · exfalso
       obtain ⟨c', es', _, hla, _, _⟩ := ha
       obtain ⟨n0, hr, hk⟩ := hla.root hks
-      exact hi.heap.self r T hT d0 o0 l0 (hin.sub.trans hsub) s c' es'
+      exact hsfT d0 o0 l0 (hin.sub.trans hsub) s c' es'
         (hk.sub.trans (rootNode_own hT hr).sub)
   · obtain ⟨Er, hEr, hroot⟩ := hi.wf x Ex hx hl (Or.inl hnint) r
       (List.mem_map_of_mem (f := Dep.root) (show (⟨r, k⟩ : Dep) ∈ Ex.vdeps by

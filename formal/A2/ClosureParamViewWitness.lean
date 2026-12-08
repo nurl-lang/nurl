@@ -107,7 +107,7 @@ theorem edit_typed {Q : Prog} {Γ : Ctx} (hc : Calm Γ) (h3 : Γ 3 = some Eloc) 
       List.mem_singleton] at hd
     subst hd
     refine ⟨by simp, fun y hy => ?_, _, h3, rfl, Or.inl rfl, hc.dtor _ _ _, by simp,
-      by simp [Edit.effAt, Edit.inEff, Eloc, Entry.rvec, Ty.isVec]; exact HeldOK.of_kills _ rfl rfl⟩
+      by simp [Edit.effAt, Edit.inEff, Eloc, Entry.rvec, Ty.isVec]; exact HeldOK.of_kills _ rfl rfl, by own_free⟩
     simp [Edit.stored] at hy; subst hy; decide
   · -- ... ends no view a destructor reads, `loc` is no `letd`'s, and what is stored depends on `s`
     intro d hd

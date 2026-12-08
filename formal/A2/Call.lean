@@ -4105,7 +4105,7 @@ theorem held_anch (h : CallH P Γ F x fn args base kv) {k : Nat} {t : Ty}
     obtain ⟨v, -, hv⟩ := List.mem_map.mp hkv
     exact hnρc v hv
   · have hxw : d.root ≠ x := fun e => by rw [e, h.fresh] at hEw; cases hEw
-    refine ⟨Er.clean, ?_, by rw [clean_ty, hty]; exact hhv⟩
+    refine ⟨Er.clean, ?_, by rw [clean_ty, hty]; exact hhv.1⟩
     rw [RSetup.canon_frame _ hnρ]
     simp [callS, hnρ, setE, upd_ne _ _ hxw, hEr]
 
@@ -5678,7 +5678,7 @@ theorem thruReady (h : CallH P Γ F x fn args base kv) (ht : fn.body.Thru P) (hc
   · rw [hσu] at he; split at he
     · cases he
     · exact (hreg p hp hph (by assumption) e he).1
-  obtain ⟨hna, hkind, hpath, -, hlive, hdt, hF, ⟨Er, tw, hEr, hl, hmo, hty, -⟩⟩ :=
+  obtain ⟨hna, hkind, hpath, -, hlive, hdt, hF, ⟨Er, tw, hEr, hl, hmo, hty, -, hofE⟩⟩ :=
     hw e.root (hroot _ hu e he)
   have hwΓ : (Γ e.root).isSome := by rw [← h.postdm.1 e.root, hEr]; rfl
   obtain ⟨Ew, hEw⟩ := Option.isSome_iff_exists.mp hwΓ
@@ -5777,7 +5777,12 @@ theorem thruReady (h : CallH P Γ F x fn args base kv) (ht : fn.body.Thru P) (hc
     · simp only [callS]
       rw [if_neg (fun ⟨v, hv⟩ => hnρ v hv)]
       simp [setE, upd_ne _ _ hxw, hEr]
-    · simp [Entry.rvec, clean_ty, hty, Ty.isVec]
+    · refine ⟨by simp [Entry.rvec, clean_ty, hty, Ty.isVec], fun d hd hk => hofE d ?_ hk⟩
+      unfold Entry.clean at hd; split at hd
+      · simp only at hd; split at hd
+        · exact List.mem_filter.mp hd |>.1
+        · cases hd
+      · exact hd
 
 /-- ... so the rename's `ThruOrReady` holds for the body. -/
 theorem thruOrReady (h : CallH P Γ F x fn args base kv) (ht : fn.body.Thru P) :

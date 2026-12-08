@@ -1369,7 +1369,7 @@ def pushBT (T : CtxT Entry) (F : List Var) (x y : Var) : Option (CtxT Entry) :=
   | some Ex, some Ey =>
     match vecElem2 Ex.ty with
     | some t =>
-      if canDoB2 Ex.mode .realloc ∧ x ∉ F ∧ Ey.ty = t ∧ y ≠ x then
+      if canDoB2 Ex.mode .realloc ∧ x ∉ F ∧ Ey.ty = t ∧ y ≠ x ∧ ownFreeB x Ex = true then
         match pushArgT T F y Ey t with
         | some (Ds, T1) =>
           if x ∈ roots Ds then none else
@@ -1402,7 +1402,7 @@ theorem pushBT_soundP {D : List Var} {T : CtxT Entry} {F : List Var} {x y : Var}
     · rename_i t ht
       split at h
       · rename_i hc
-        obtain ⟨hcd, hF, hty, hne⟩ := hc
+        obtain ⟨hcd, hF, hty, hne, hofx⟩ := hc
         split at h
         · rename_i Ds T1 hpa
           obtain ⟨hpa', hs1⟩ := pushArgT_sound hs hpa
@@ -1427,7 +1427,7 @@ theorem pushBT_soundP {D : List Var} {T : CtxT Entry} {F : List Var} {x y : Var}
                   rw [set_get_eq_upd, killT_get]; rfl
                 rw [← hget] at hsΔ
                 refine ⟨_, ⟨T1.get, Ex, Ey, Ex1, t, Ds, hx, hxl, vecElem2_some ht, canDoB2_sound hcd, hF, hy, hyl,
-                  hty, hne, hpa', hroot, hx1, hx1l, dtorSafeT_sound hds, fun hdb' => ?_, rfl⟩,
+                  hty, hne, hpa', hroot, hx1, hx1l, dtorSafeT_sound hds, fun hdb' => ?_, ownFreeB_sound hofx, rfl⟩,
                   hget ▸ settleOutT_out T _ [x], settleOutT_supported hsΔ [x]⟩
                 rcases hdb with h0 | h0
                 · rw [hdb'] at h0; cases h0
@@ -1444,8 +1444,8 @@ theorem pushBT_sound {P : Prog} {D : List Var} {ξ : Exits} {T : CtxT Entry} {F 
     (hs : Supported2 T.get D) (hD : ∀ v ∈ (Stmt.push x y).vars, v ∈ D) (h : pushBT T F x y = some TΔ) :
     StmtT P ξ T.get F (.push x y) TΔ.get ∧ Supported2 TΔ.get D := by
   obtain ⟨Δ0, hp, ho, hsup⟩ := pushBT_soundP hs hD h
-  obtain ⟨Γ1, Ex, Ey, Ex1, t, Ds, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, rfl⟩ := hp
-  have ht := StmtT.push (P := P) (ξ := ξ) h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15
+  obtain ⟨Γ1, Ex, Ey, Ex1, t, Ds, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, rfl⟩ := hp
+  have ht := StmtT.push (P := P) (ξ := ξ) h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16
   rcases ho with e | ⟨wΓ, w⟩
   · rw [← e]; exact ⟨ht, e ▸ hsup⟩
   · exact ⟨.sub wΓ ht (Or.inr w), hsup⟩
@@ -1685,7 +1685,8 @@ def thruOKRB (T1 : CtxT Entry) (F : List Var) (op : Edit) (tx : Ty) (Ps : List D
         (decide (Er.mode = .region) && decide (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec = .dropIn))) &&
       dtorSafeT T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) false d.root &&
       decide (d.kind ≠ .share) &&
-      heldOKB T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root
+      heldOKB T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root &&
+      ownFreeB d.root Er
     | none => false
 
 theorem thruOKRB_sound {T1 : CtxT Entry} {F : List Var} {op : Edit} {tx : Ty} {Ps : List Dep}
@@ -1702,8 +1703,8 @@ theorem thruOKRB_sound {T1 : CtxT Entry} {F : List Var} {op : Edit} {tx : Ty} {P
   | some Er =>
     intro hr
     simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hr
-    obtain ⟨⟨⟨⟨hl, hc⟩, hds⟩, hsh⟩, hho⟩ := hr
-    refine ⟨Er, rfl, hl, ?_, dtorSafeT_sound hds, hsh, heldOKB_sound hho⟩
+    obtain ⟨⟨⟨⟨⟨hl, hc⟩, hds⟩, hsh⟩, hho⟩, hof⟩ := hr
+    refine ⟨Er, rfl, hl, ?_, dtorSafeT_sound hds, hsh, heldOKB_sound hho, ownFreeB_sound hof⟩
     rcases hc with hc | hc
     · exact Or.inl (canDoB2_sound hc)
     · exact Or.inr hc
@@ -1919,7 +1920,8 @@ def thruOKB (T1 : CtxT Entry) (F : List Var) (op : Edit) (tx : Ty) (Ps : List De
       Er.live && canDoB2 Er.mode (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) &&
       dtorSafeT T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) false d.root &&
       decide (d.kind ≠ .share) &&
-      heldOKB T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root
+      heldOKB T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root &&
+      ownFreeB d.root Er
     | none => false
 
 theorem thruOKB_sound {T1 : CtxT Entry} {F : List Var} {op : Edit} {tx : Ty} {Ps : List Dep}
@@ -1936,8 +1938,8 @@ theorem thruOKB_sound {T1 : CtxT Entry} {F : List Var} {op : Edit} {tx : Ty} {Ps
   | some Er =>
     intro hr
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hr
-    obtain ⟨⟨⟨⟨hl, hc⟩, hds⟩, hsh⟩, hho⟩ := hr
-    exact ⟨Er, rfl, hl, canDoB2_sound hc, dtorSafeT_sound hds, hsh, heldOKB_sound hho⟩
+    obtain ⟨⟨⟨⟨⟨hl, hc⟩, hds⟩, hsh⟩, hho⟩, hof⟩ := hr
+    exact ⟨Er, rfl, hl, canDoB2_sound hc, dtorSafeT_sound hds, hsh, heldOKB_sound hho, ownFreeB_sound hof⟩
 
 /-- `ThruV`, decided: each memory root of the path is viewed by no
     destructor its effect ends, is no destructor binding, and is not a root

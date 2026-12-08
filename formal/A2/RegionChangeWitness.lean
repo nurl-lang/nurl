@@ -62,7 +62,7 @@ theorem thru_region : ThruOKR K [] (.push 4) Ee.ty Ee.path := by
     unfold K at hE
     repeat' split at hE
     all_goals (cases hE <;> simp_all [Evv, Ee, intE, regionE])
-  · rw [eff_dropIn]; exact HeldOK.of_kills _ rfl rfl
+  · exact ⟨by rw [eff_dropIn]; exact HeldOK.of_kills _ rfl rfl, by own_free⟩
 
 /-- **`( vec_push e 7 )` is typed**, through the region. -/
 theorem push_typed {P : Prog} {ξ : Exits} :

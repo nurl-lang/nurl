@@ -219,7 +219,6 @@ theorem HeapOK.sweepDR (hh : HeapOK m) : HeapOK ((m.sweepDR R)) where
     refine ⟨sweepAllocD_true.mpr ⟨ha, ?_⟩, hlt⟩
     rintro ⟨k, bl, hk, _, _, hik⟩
     exact hh.notPay h hi ⟨k, bl, hk, hik⟩
-  self x t h := hh.self x t h
   blk k bl hk := by
     -- the block it comes from, which owns the same addresses
     have hsrc : ∃ bl0, m.blk k = some bl0 ∧ bl.tree = bl0.tree ∧

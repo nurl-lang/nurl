@@ -21,7 +21,6 @@ theorem HeapOK.relabel {m m' : Mem} (hh : HeapOK m) (ha : m'.alloc = m.alloc) (h
   alloc o T hT i hi := by
     obtain ⟨p, hp⟩ := hsrc o T hT
     rw [ha, hn]; exact hh.alloc p T hp i hi
-  self o T hT := by obtain ⟨p, hp⟩ := hsrc o T hT; exact hh.self p T hp
   blk := hh.blk.frame hb (by rw [hn]; exact Nat.le_refl _) (fun i _ => by rw [ha])
     (fun o T hT i hi => by obtain ⟨p, hp⟩ := hsrc o T hT; exact hh.notPay hp hi)
   views := by rw [hb]; exact hh.views
@@ -784,6 +783,46 @@ theorem dbind_frame (h : CallH P Γ F x fn args m.nv) {y : Var} {E : Entry}
   · simp at hd
   · obtain ⟨E1, h1, rfl⟩ := Option.map_eq_some_iff.mp hy
     exact ⟨hy', hyx, E1, h1, rfl⟩
+
+/-- AGORA-1179: a caller binding the call leaves untouched owns the tree it
+    owned, and holds what it held: free of views of itself as it was. -/
+theorem selfOwn_frame (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
+    (hb : BindParams m fn.params args m.nv 0 m1) {y : Var} (hy : ∀ v, callRen fn.params args m.nv v ≠ y)
+    (hyx : y ≠ x) {E1 : Entry} (h1 : callPost Γ fn args y = some E1) {T : Val}
+    (hT : (callMem m m1 fn x).st y = some ⟨true, some T⟩)
+    (ho : E1.clean.live = true ∧ OwnFree y E1.clean ∨ E1.clean.dbind = true) : SelfFree T := by
+  by_cases hs : ∃ (k : Nat) (t : Ty), fn.params[k]? = some (PMode.sink, t) ∧ args.getD k 0 = y
+  · obtain ⟨k, t, hk, rfl⟩ := hs
+    rw [h.st_sinkArg hb hk] at hT; cases hT
+  have hu := h.frame_untouched hy hyx (fun k t hk he => hs ⟨k, t, hk, he⟩)
+  rw [h.st_other hb hu] at hT
+  have hmv : ∀ pa ∈ fn.params.zip args, pa.1.1.moves = true → pa.2 ≠ y := by
+    intro pa hpa hm he
+    obtain ⟨k, hk, hka, rfl⟩ := RSetup.mem_zip_getD hpa
+    simp only at hm he
+    have hget : fn.params[k]? = some fn.params[k] := List.getElem?_eq_getElem hk
+    generalize hp : fn.params[k] = p at hm hget
+    obtain ⟨pm, t⟩ := p
+    cases pm with
+    | inp => cases hm
+    | sink => exact hs ⟨k, t, hget, he⟩
+    | inout b => exact hy k (by unfold callRen; rw [hget]; exact he)
+  obtain ⟨E0, h0, _, hdb0⟩ := h.post_frame_flags hmv h1
+  obtain ⟨E2, h2, ht2, _, _, hh2, hl2⟩ := killNames_get _ h1
+  obtain ⟨E0', h0', ht0, _, _, hh0, hl0⟩ := callPostAux_frame fn.params args 0 Γ hmv E2 h2
+  rw [h0] at h0'; cases h0'
+  rcases ho with ⟨hl, hof⟩ | hdb
+  · rw [clean_live] at hl
+    -- an owned slot is of a type that owns memory: no `int`
+    obtain ⟨sl, hsl, _, hs0⟩ := hi.slot y E0 h0
+    rw [hT] at hsl; cases hsl
+    have hnint : E1.ty ≠ .int := by
+      rw [ht2, ht0]; intro he
+      have := (hs0.2.1 hs0.1.symm).1; rw [he] at this; cases this
+    rw [clean_id (Or.inl hnint) hl] at hof
+    exact hi.selfOwn y E0 T h0 hT (Or.inl ⟨((hl0 (hl2 hl).1).1), fun d hd => hof d (by rw [hh2, hh0]; exact hd)⟩)
+  · rw [Entry.clean_dbind, hdb0] at hdb
+    exact hi.selfOwn y E0 T h0 hT (Or.inr hdb)
 
 /-- A2-drop.2: an armed caller binding keeps its value's views: it views no
     moved argument in memory (`CallDtorSafe`), and the call leaves the rest. -/
@@ -1557,6 +1596,43 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
       exact hw.no_pkg (by rw [hty]; exact hfn) hs
     · obtain ⟨E1', h1', rfl⟩ := Option.map_eq_some_iff.mp hy
       exact h.noPkg_frame hi hb hy' hyx h1' hst hT (by rw [clean_ty] at hfn; exact hfn) hs
+  selfOwn y E T hy hT ho := by
+    rcases h.ctx_cases y with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
+        ⟨k, b, t, hk, rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hy <;> (try cases hy)
+    · rw [h.st_x] at hT; simp at hT
+    · rw [st_r] at hT; simp at hT
+    · rw [h.st_inp hb hk] at hT; cases hT
+    · -- a `sink` argument's tree, moved in: its argument views nothing of itself
+      have hkl := lt_of_get hk
+      obtain ⟨Ea, hEa, hl, hok, hmvs, _⟩ := h.arg k hkl
+      rw [get_of hk] at hok
+      obtain ⟨hty, hm, _⟩ := hok
+      obtain ⟨T0, hT0, _, _, _⟩ := h.slot_ownArg hi hb hkl hEa hl hm
+      rw [h.st_sink hb hk] at hT
+      simp only [hT0, Option.bind, Option.some.injEq] at hT; cases hT
+      obtain ⟨_, _, hns, _⟩ := hmvs (by rw [get_of hk]; rfl)
+      refine hi.selfOwn _ Ea T hEa hT0 (Or.inl ⟨hl, fun d hd _ hr => hns (by rw [get_of hk]) ?_⟩)
+      rw [← hr]; exact List.mem_map_of_mem (by rw [Entry.vdeps, hm]; exact List.mem_append_right _ hd)
+    · have hkl := lt_of_get hk
+      obtain ⟨Ea, hEa, hl, hok, hmvs, _⟩ := h.arg k hkl
+      rw [get_of hk] at hok
+      obtain ⟨hty, hcan, _⟩ := hok
+      have hm : Ea.mode = .own := by
+        rcases hcan with hm | ⟨b', hm, _⟩
+        · exact hm
+        · exact absurd hm (h.noInout _ Ea b' hEa)
+      obtain ⟨T0, hT0, _, _, _⟩ := h.slot_ownArg hi hb hkl hEa hl hm
+      have hu := h.untouched_lt (h.argLt hkl) (h.arg_ne hkl).1 (fun k' t' hk' he => by
+        have := h.moving (lt_of_get hk') hkl (by rw [get_of hk']; rfl) he.symm
+        subst this; rw [hk] at hk'; cases hk')
+      rw [h.st_other hb hu, hT0] at hT; cases hT
+      -- an `inout` argument depends on itself only by name, of the parameter's bound
+      obtain ⟨_, _, _, hio, _⟩ := hmvs (by rw [get_of hk]; rfl)
+      refine hi.selfOwn _ Ea T hEa hT0 (Or.inl ⟨hl, fun d hd hk' hr => ?_⟩)
+      have := (hio b (by rw [get_of hk]) d (by rw [Entry.vdeps, hm]; exact List.mem_append_right _ hd) hr).2
+      exact this (by rw [← (hio b (by rw [get_of hk]) d (by rw [Entry.vdeps, hm]; exact List.mem_append_right _ hd) hr).1, hk']; rfl)
+    · obtain ⟨E1', h1', rfl⟩ := Option.map_eq_some_iff.mp hy
+      exact h.selfOwn_frame hi hb hy' hyx h1' hT ho
   armed y E sl hy hsl := by
     -- only a caller binding is one `letd` made
     cases hdb : E.dbind with

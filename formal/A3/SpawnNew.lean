@@ -263,11 +263,11 @@ theorem newThread_inv {P : Prog} {fn : Fn} (hok : FnOK P fn)
       nodup := fun x t h => hnd t (hmem h rfl)
       disj := fun x y t u hne h1 h2 => hdisj x y t u hne (spawnSt_val h1 rfl).1 (spawnSt_val h2 rfl).1
       alloc := fun x t h i hi => ⟨by simp [union, (hpart i).mpr ⟨t, hmem h rfl, hi⟩], hlt t (hmem h rfl) i hi⟩
-      self := fun x t h => hself t (hmem h rfl)
       blk := fun k bl hk => ⟨(hB k bl hk).key, (hB k bl hk).nodup, fun i hi =>
         ⟨by simp [union, payPart_iff.mpr ⟨k, bl, hk, hi⟩], (hB k bl hk).lt i hi,
          fun x T hT hiT => hBv i ⟨k, bl, hk, hi⟩ T (hmem hT rfl) hiT, (hB k bl hk).apart i hi⟩⟩
       views := hB.views }
+    selfOwn := fun _ _ T _ hT _ => hself T (hmem hT rfl)
     nvSt := fun v hv => by
       have h1 : v ≤ fn.params.length := Nat.not_lt.mp fun h => by
         have h2 : (spawnSt fn vs v).isSome = true := hv

@@ -221,7 +221,6 @@ theorem HeapOK.sweepR {R : Val → Prop} {m : Mem} (hh : HeapOK m) : HeapOK (m.s
     refine ⟨Mem.sweepR_alloc.mpr ⟨ha, ?_⟩, hlt⟩
     rintro ⟨k, bl, hk, _, hik⟩
     exact hh.notPay h hi ⟨k, bl, hk, hik⟩
-  self x t h := hh.self x t h
   blk k bl hk := by
     obtain ⟨hk0, hreach⟩ := Mem.sweepR_blk.mp hk
     obtain ⟨hkey, hnd, hall⟩ := hh.blk k bl hk0
@@ -659,6 +658,7 @@ theorem MInv.sweepR {Γ : Ctx} (hi : MInv m Γ) : MInv (m.sweepR R) Γ where
       rwa [Blk.keeps, hp, Option.getD_some] at this
     exact (h3 p hp).2.sweep hkp
   pkgFree x E o v hx hl hs i hn := (hi.pkgFree x E o v hx hl hs i (hn.ofSt rfl)).of_st rfl
+  selfOwn := hi.selfOwn
 
 end
 

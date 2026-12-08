@@ -6556,7 +6556,8 @@ theorem callThruOK_canon (h : S.OK) (hab : S.AbsOK Γa) (hR : S.R = []) {P : Pro
       | some Er' =>
         have hW := hwk Er' _ h1 hc'
         have hrb : Er.mode ≠ .rootb := by rw [hmo]; simp
-        refine ⟨Er', t, rfl, (hW.live (by rw [subE_live, liftE_live]; exact hl)).1, ?_, ?_, hhv⟩
+        obtain ⟨hlEr', _, hhEr'⟩ := hW.live (by rw [subE_live, liftE_live]; exact hl)
+        refine ⟨Er', t, rfl, hlEr', ?_, ?_, hhv.1, fun d hd hk => OwnFree.lift h hrb hhv.2 d (hhEr' hd) hk⟩
         · rw [← hW.mode, subE_mode, liftE_mode _ hrb, hmo]; rfl
         · rw [← hW.ty, subE_ty, liftE_ty _ hrb, hty]
 
@@ -7409,7 +7410,8 @@ def ThruReady (S : RSetup) : Prop :=
       (∀ w, ∀ d ∈ (S.pe w).vdeps, d.root = e.root → d.kind = .view ∨ d.kind = .self ∨ d.kind.isName = true) ∧
       (∀ y E, S.Φ y = some E → E.live = true → hits .dropIn false e.root E = false) ∧
       (∀ y E, S.Φ y = some E → E.dtor = true → E.mode.ownSlot = true → hitsMem .dropIn false e.root E = false) ∧
-      e.root ∉ S.Fc ∧ ∃ Er, S.Φ e.root = some Er ∧ Er.live = true ∧ Er.mode = .own ∧ Er.rvec = true
+      e.root ∉ S.Fc ∧ ∃ Er, S.Φ e.root = some Er ∧ Er.live = true ∧ Er.mode = .own ∧ Er.rvec = true ∧
+        OwnFree e.root Er
 
 /-- With nothing frozen, what the lift adds is names. -/
 theorem ThruReady.A_name (h : S.OK) (ht : S.ThruReady) {d : Dep} (hd : d ∈ S.A) : d.kind.isName = true := by
@@ -7611,7 +7613,7 @@ theorem editB_ren_facts (h : S.OK) (hab : S.AbsOK Γa)
     obtain ⟨d0, hd0', rfl⟩ := mem_rds.mp hd
     obtain ⟨hd0, hnp0⟩ := List.mem_filter.mp hd0'
     have hnp0 : S.isPi d0.root = false := by simpa using hnp0
-    obtain ⟨_, hy0, Er, hEr, _, _, hds, hsh, hho⟩ := hthru d0 hd0
+    obtain ⟨_, hy0, Er, hEr, _, _, hds, hsh, hho, hofr⟩ := hthru d0 hd0
     obtain ⟨Er', hEr', hrbr, hown, hreg⟩ := hroot d0 hd0
     rw [hEr] at hEr'; cases hEr'
     have hae : argE Γa1 d0.root = Er := by unfold argE; rw [hEr]; rfl
@@ -7619,7 +7621,7 @@ theorem editB_ren_facts (h : S.OK) (hab : S.AbsOK Γa)
     rw [hae] at hte hve
     rw [argE_canons h hEr hnp0] at hte hve
     refine ⟨h.Fcout _, fun y hy => ?_, S.subE (S.liftE d0.root Er), canon_some h hEr hnp0, ?_, ?_, ?_,
-      ⟨by simpa [Dep.ren] using hsh, ?_⟩⟩
+      ⟨by simpa [Dep.ren] using hsh, ?_, by simpa [Dep.ren] using OwnFree.lift h hrbr hofr⟩⟩
     · rw [Edit.stored_rename] at hy
       obtain ⟨y0, hy0', rfl⟩ := Option.map_eq_some_iff.mp hy
       exact fun e => hy0 y0 hy0' (h.inj _ _ e)
@@ -7827,22 +7829,23 @@ theorem editB_ren_facts_thru (h : S.OK) (hab : S.AbsOK Γa)
   have himg : ∀ d0 ∈ memDeps Ex1.path, S.isPi d0.root = true → ∀ e ∈ S.σ d0.root,
       comp e.kind d0.kind.coarse = .inner ∧ ∃ Er, S.canon Γa1 e.root = some Er ∧
         argE (S.canon Γa1) e.root = Er ∧ Er.live = true ∧ Er.mode = .own ∧
-        ∀ b : Bool, (op.rename S.ρ).effAt (comp e.kind d0.kind.coarse) b Er.rvec = .dropIn := by
+        (∀ b : Bool, (op.rename S.ρ).effAt (comp e.kind d0.kind.coarse) b Er.rvec = .dropIn) ∧
+        OwnFree e.root Er := by
     intro d0 hd0 hp0 e he
     obtain ⟨hki, _, _, _, _⟩ := hreg_in d0 hd0 hp0
     obtain ⟨hσk, hroots⟩ := ht.2 d0.root hp0
-    obtain ⟨_, _, _, _, _, Er, hEr, hErl, hErm, hErv⟩ := hroots e he
+    obtain ⟨_, _, _, _, _, Er, hEr, hErl, hErm, hErv, hErof⟩ := hroots e he
     have hck : comp e.kind d0.kind.coarse = .inner := by
       rw [hki]; rcases hσk e he with h' | h' <;> rw [h'] <;> rfl
     have hcan : S.canon Γa1 e.root = some Er := by rw [canon_frame _ (S.σ_frame h he).1]; exact hEr
-    refine ⟨hck, Er, hcan, by unfold argE; rw [hcan]; rfl, hErl, hErm, fun b => ?_⟩
+    refine ⟨hck, Er, hcan, by unfold argE; rw [hcan]; rfl, hErl, hErm, fun b => ?_, hErof⟩
     rw [hck, hErv, Edit.effAt_rename]
     cases op <;> simp [Edit.effAt, Edit.inEff]
   have hthru' : ThruOKR (S.canon Γa1) S.Fc (op.rename S.ρ) (S.liftE x Ex1).ty (S.subE (S.liftE x Ex1)).path := by
     intro d hd
     rcases (S.mem_memDeps_subE_liftE_bor h ht hmx).mp hd with ⟨d0, hd0, hnp0, rfl⟩ | ⟨d0, hd0, hp0, e, he, rfl⟩
     · -- a root of the callee's, renamed: as before
-      obtain ⟨_, hy0, Er, hEr, _, _, hds, hsh, hho⟩ := hthru d0 hd0
+      obtain ⟨_, hy0, Er, hEr, _, _, hds, hsh, hho, hofr⟩ := hthru d0 hd0
       obtain ⟨Er', hEr', hrbr, hown, hreg⟩ := hroot d0 hd0
       rw [hEr] at hEr'; cases hEr'
       have hae : argE Γa1 d0.root = Er := by unfold argE; rw [hEr]; rfl
@@ -7850,7 +7853,7 @@ theorem editB_ren_facts_thru (h : S.OK) (hab : S.AbsOK Γa)
       rw [hae] at hte hve
       rw [argE_canons h hEr hnp0] at hte hve
       refine ⟨h.Fcout _, fun y hy => ?_, S.subE (S.liftE d0.root Er), canon_some h hEr hnp0, ?_, ?_, ?_,
-        ⟨by simpa [Dep.ren] using hsh, ?_⟩⟩
+        ⟨by simpa [Dep.ren] using hsh, ?_, by simpa [Dep.ren] using OwnFree.lift h hrbr hofr⟩⟩
       · rw [Edit.stored_rename] at hy
         obtain ⟨y0, hy0', rfl⟩ := Option.map_eq_some_iff.mp hy
         exact fun e => hy0 y0 hy0' (h.inj _ _ e)
@@ -7881,7 +7884,7 @@ theorem editB_ren_facts_thru (h : S.OK) (hab : S.AbsOK Γa)
       obtain ⟨hσk, hroots⟩ := ht.2 d0.root hp0
       obtain ⟨hoth, hpe, _, hΦd, hFc, _⟩ := hroots e he
       have hout := (S.σ_frame h he).1
-      obtain ⟨hck, Er, hcan, hae, hErl, hErm, heffE⟩ := himg d0 hd0 hp0 e he
+      obtain ⟨hck, Er, hcan, hae, hErl, hErm, heffE, hErof⟩ := himg d0 hd0 hp0 e he
       have heff' : (op.rename S.ρ).effAt (comp e.kind d0.kind.coarse)
           (decide ((argE (S.canon Γa1) e.root).ty = (S.liftE x Ex1).ty)) (argE (S.canon Γa1) e.root).rvec = .dropIn := by
         rw [hae]; exact heffE _
@@ -7890,7 +7893,7 @@ theorem editB_ren_facts_thru (h : S.OK) (hab : S.AbsOK Γa)
       have hds' : DtorSafe Γa1 .dropIn false d0.root := by
         have hae0 : argE Γa1 d0.root = Eu := by unfold argE; rw [hEu]; rfl
         have he' := heff; rw [hae0] at he'; rw [he'] at hds; exact hds
-      refine ⟨hFc, fun y hy => ?_, Er, hcan, Or.inl hErl, ?_, ?_, by simp [hck], ?_⟩
+      refine ⟨hFc, fun y hy => ?_, Er, hcan, Or.inl hErl, ?_, ?_, by simp [hck], ?_, hErof⟩
       · rw [Edit.stored_rename] at hy
         obtain ⟨y0, _, rfl⟩ := Option.map_eq_some_iff.mp hy
         exact fun e' => hout y0 e'.symm
@@ -7986,7 +7989,7 @@ theorem editB_ren_facts_thru (h : S.OK) (hab : S.AbsOK Γa)
         refine mem_rds.mpr ⟨f d0, List.mem_map.mpr ⟨d0, List.mem_filter.mpr ⟨hd0, by simp [p, hnp0]⟩, rfl⟩, ?_⟩
         simp only [f, Dep.ren, Edit.effAt_rename, hte, hve, hty1]
       · right
-        obtain ⟨hck, Er, _, hae, _, _, heffE⟩ := himg d0 hd0 hp0 e he
+        obtain ⟨hck, Er, _, hae, _, _, heffE, _⟩ := himg d0 hd0 hp0 e he
         have hσne : (S.σ d0.root).isEmpty = false := by
           cases hσ : S.σ d0.root with
           | nil => rw [hσ] at he; cases he
@@ -8006,7 +8009,7 @@ theorem editB_ren_facts_thru (h : S.OK) (hab : S.AbsOK Γa)
         obtain ⟨hd0, hq⟩ := List.mem_filter.mp hd0'
         have hp0 : S.isPi d0.root = true := by simp only [qn, Bool.and_eq_true] at hq; exact hq.1
         obtain ⟨e, he, rfl⟩ := hd
-        obtain ⟨_, Er, _, hae, _, _, heffE⟩ := himg d0 hd0 hp0 e he
+        obtain ⟨_, Er, _, hae, _, _, heffE, _⟩ := himg d0 hd0 hp0 e he
         refine ⟨⟨e.root, comp e.kind d0.kind.coarse⟩,
           (S.mem_memDeps_subE_liftE_bor h ht hmx).mpr (Or.inr ⟨d0, hd0, hp0, e, he, rfl⟩), ?_⟩
         simp only [regionKill, hae, heffE]
@@ -8354,11 +8357,12 @@ theorem editBV_ren_facts (h : S.OK)
     rw [hmem] at hd
     obtain ⟨d0, hd0, rfl⟩ := mem_rds.mp hd
     have hnp0 := hroot d0 hd0
-    obtain ⟨_, hy0, Er, hEr, hlr, hcan, hds, hsh, hho⟩ := hthru d0 hd0
+    obtain ⟨_, hy0, Er, hEr, hlr, hcan, hds, hsh, hho, hofr⟩ := hthru d0 hd0
     have hrbr : Er.mode ≠ .rootb := by rcases hcan with h' | ⟨b, h', _⟩ <;> rw [h'] <;> simp
     refine ⟨h.Fcout _, fun y hy => ?_, S.subE (S.liftE d0.root Er), by
       show S.canon Γa1 (S.ρ d0.root) = _; exact canon_some h hEr hnp0,
-      by rw [subE_live, liftE_live]; exact hlr, ?_, ?_, ⟨by simpa [Dep.ren] using hsh, ?_⟩⟩
+      by rw [subE_live, liftE_live]; exact hlr, ?_, ?_, ⟨by simpa [Dep.ren] using hsh, ?_,
+        by simpa [Dep.ren] using OwnFree.lift h hrbr hofr⟩⟩
     · rw [Edit.stored_rename] at hy
       obtain ⟨y0, hy0', rfl⟩ := Option.map_eq_some_iff.mp hy
       exact fun e => hy0 y0 hy0' (h.inj _ _ e)
@@ -8975,7 +8979,7 @@ theorem pushT_ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var
     (hp : PushT Γ F x y Δ) (hab : S.AbsOK Γ) (hw : CtxWF Γ) (hn : NameWF Γ) (hsd : NoSelfDep Γ)
     (hnrx : S.isReg x = false) (hnry : S.isReg y = false) :
     ∃ Δc, PushT (S.canon Γ) S.Fc (S.ρ x) (S.ρ y) Δc ∧ Weaker Δc (S.canon Δ) ∧ S.AbsOK Δ := by
-  obtain ⟨Γ1, Ex, Ey, Ex1, t, D, hx, hl, hty, hcan, hxF, hy, hly, htyy, hyx, hpa, hxD, hx1, hl1, hds, hdb, rfl⟩ := hp
+  obtain ⟨Γ1, Ex, Ey, Ex1, t, D, hx, hl, hty, hcan, hxF, hy, hly, htyy, hyx, hpa, hxD, hx1, hl1, hds, hdb, hofx, rfl⟩ := hp
   have hnpx : S.isPi x = false := hab.notPi_of_notReg hnrx
   have hnpy : S.isPi y = false := hab.notPi_of_notReg hnry
   obtain ⟨D', hpa', hD', hD'o⟩ := pushArg_rens h hab hy hnpy hpa
@@ -8984,7 +8988,7 @@ theorem pushT_ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var
   obtain ⟨E0, h0, hm1⟩ := (hpa.domMode hy).2 x Ex1 hx1
   rw [hx] at h0; cases h0
   have hrb1 : Ex1.mode ≠ .rootb := by rw [hm1]; exact hrbx
-  have hT := StmtT.push (P := P) (ξ := .none) hx hl hty hcan hxF hy hly htyy hyx hpa hxD hx1 hl1 hds hdb
+  have hT := StmtT.push (P := P) (ξ := .none) hx hl hty hcan hxF hy hly htyy hyx hpa hxD hx1 hl1 hds hdb hofx
   have hsdo := hT.noSelfDep hP rfl hw hsd
   have hwo := hT.wf hP hw
   have hno := hT.names hP rfl hn
@@ -9052,7 +9056,7 @@ theorem pushT_ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var
     (fun e => hyx (h.inj _ _ e)) hpa' hxD'
     (canon_some h hx1 hnpx) (by rw [subE_live, liftE_live]; exact hl1)
     (DtorSafe.canon h (allowed_canDo hab hx hty hcan) hds)
-    hsubL
+    hsubL (OwnFree.lift h hrbx hofx)
   refine ⟨_, hT', ⟨PW.setE (PW.refl _) ?_, hwc, hnc,
     hN ((((FrameSup.canon (S := S) Γ).pushArg hpa').kill _ _ _).setE _ _)⟩⟩
   -- S2b: a moved element's dependencies on `y` re-rooted at the container
@@ -11084,10 +11088,10 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
     obtain ⟨t, _⟩ := ih hk hab hw hn hfo hsd (fun ht => (hT ht.wh).sub (fun g hg => by simp [Stmt.calls, hg]))
       (fun v hv => hvs v (by simp [Stmt.vars, hv]))
     exact ⟨StmtT.while (by rw [src_rename]; exact hk) (exprT_ren h hab hc (fun v hv => (hab.notPi_of_notReg (hvs v (by simp [Stmt.vars, hv]))))) t, hab⟩
-  | @push _ Γ Γ1 F x y Ex Ey Ex1 t D hx hl hty hcan hxF hy hly htyy hyx hpa hxD hx1 hl1 hds hdb =>
+  | @push _ Γ Γ1 F x y Ex Ey Ex1 t D hx hl hty hcan hxF hy hly htyy hyx hpa hxD hx1 hl1 hds hdb hofx =>
     intro _ hab hw hn hfo hsd hT hvs
     obtain ⟨Δc, hpc, hwc, habo⟩ := pushT_ren h hP
-      (PushT.mk' hx hl hty hcan hxF hy hly htyy hyx hpa hxD hx1 hl1 hds hdb) hab hw hn hsd
+      (PushT.mk' hx hl hty hcan hxF hy hly htyy hyx hpa hxD hx1 hl1 hds hdb hofx) hab hw hn hsd
       (hvs x (by simp [Stmt.vars])) (hvs y (by simp [Stmt.vars]))
     exact ⟨StmtT.weakenOut (canon_wf_sub h hab hw hn) (canon_names_sub h hab hn) hpc.stmt (Or.inr hwc), habo⟩
   | @free _ Γ F x E t hx hl hm hty hxF hpe hdf =>
