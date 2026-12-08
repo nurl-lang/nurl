@@ -71,6 +71,8 @@ _Static_assert(sizeof(NurlHttpHeader)   == 16, "NurlHttpHeader layout");
 #define NURL_HTTP_ERR_DNS        4
 #define NURL_HTTP_ERR_INVALID    5
 #define NURL_HTTP_ERR_OTHER      6
+#define NURL_HTTP_ERR_TOO_LARGE  7
+#define NURL_HTTP_ERR_HEADER     8
 
 /* Inert stub — the live path is hp_perform in stdlib/ext/http_pure.nu. */
 long long nurl_http_perform_full_to(const char *url, const char *method,

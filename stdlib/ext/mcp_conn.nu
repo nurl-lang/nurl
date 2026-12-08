@@ -572,8 +572,9 @@ $ `stdlib/ext/mcp_stdio.nu`
     ^ ( string_new )
 }
 
-// A transport failure: no connection (the request never left), or one
-// that broke on the way (what became of it is not known).
+// A transport failure: no connection or a request that could not be
+// formed (the request never left), or one that broke on the way (what
+// became of it is not known).
 @ __mh_transport ? HttpErr eo → McpConnErr {
     ?? eo {
         T e → {
@@ -581,11 +582,21 @@ $ `stdlib/ext/mcp_stdio.nu`
                 HttpConnect → T
                 HttpDns → T
                 HttpInvalidUrl → T
+                HttpInvalidHeader → T
                 HttpTimeout → F
                 HttpTls → F
                 HttpOther → F
                 HttpTooLarge → F
             }
+            : b bad_header ?? e {
+                HttpInvalidHeader → T
+                _ → F
+            }
+            ? bad_header {
+                : String m ( string_from `a request header cannot be sent: ` )
+                ( string_push_str m ( http_err_name e ) )
+                ^ ( __mc_err # McpConnKind McpConnFailed m )
+            } {}
             ? unsent {
                 : String m ( string_from `cannot reach it: ` )
                 ( string_push_str m ( http_err_name e ) )

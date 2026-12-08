@@ -20,3 +20,5 @@ blob_control=F
 send_ok=connect
 send_blank_line=refused
 send_bare_cr=refused
+stream_ok=connect
+stream_blank_line=refused

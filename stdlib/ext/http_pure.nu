@@ -36,13 +36,14 @@
 //     (std/net_sim.nu's netsim_dialer). TLS is the kernel's only, until a
 //     TLS connection can run over a dialed one (#250).
 //
-// Error codes are the NURL_HTTP_ERR_* integers from stdlib/runtime.c §14
+// Error codes are the NURL_HTTP_ERR_* integers from stdlib/runtime_ffi.c
 // (0 ok, 1 connect, 2 timeout, 3 tls, 4 dns, 5 invalid-url, 6 other,
-// 7 response body over the caller's cap), so http.nu maps them straight
-// onto HttpErr without translation. 5 is also a request that cannot be
-// formed: a header blob that is not header lines, or a User-Agent with a
-// control byte (hp_headers_ok) — refused before anything is sent, so a
-// value cannot end its line and start a header of its own.
+// 7 response body over the caller's cap, 8 invalid header), so http.nu
+// maps them straight onto HttpErr without translation. 8 is a request
+// whose headers cannot be formed: a header blob that is not header lines,
+// or a User-Agent with a control byte (hp_headers_ok) — refused before
+// anything is sent, so a value cannot end its line and start a header of
+// its own.
 //
 //   ( hp_header_name_ok s name )   → b  a header name: 1+ RFC 9110 token bytes
 //   ( hp_header_value_ok s value ) → b  no control byte but tab (no CR, no LF)
@@ -1015,7 +1016,7 @@ raw : HttpConnImpl {
     : *HttpStreamStateImpl st ( __HttpStreamState_ptr h )
     // (a request that cannot be formed is not sent)
     ? & ( hp_headers_ok headers_blob ) ( hp_header_value_ok ua ) {} {
-        = . st err_kind 5
+        = . st err_kind 8
         = . st finished 1
         ^ h
     } {}
@@ -1074,7 +1075,7 @@ i follow i maxredir i verify s ua i timeout_ms → HttpStreamState {
     : ~ HttpStreamState result @ HttpStreamState { ( shared_null [HttpStreamStateImpl] ) }
     : ~ b looping T
     // (a request that cannot be formed is not sent)
-    ? & ( hp_headers_ok headers_blob ) ( hp_header_value_ok ua ) {} { ^ ( __hp_failed_state 5 ) }
+    ? & ( hp_headers_ok headers_blob ) ( hp_header_value_ok ua ) {} { ^ ( __hp_failed_state 8 ) }
 
     ~ looping {
         : ?Url maybe ( url_parse ( string_data cur_url ) )

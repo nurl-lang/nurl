@@ -19,3 +19,5 @@ HttpTls
 HttpDns
 HttpInvalidUrl
 HttpOther
+HttpTooLarge
+HttpInvalidHeader

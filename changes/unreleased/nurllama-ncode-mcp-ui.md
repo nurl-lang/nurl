@@ -40,7 +40,7 @@
   sends a header blob only when it is header lines — each `Name: value`,
   the name a token, the value free of control bytes, ended by CRLF or LF
   — and a User-Agent with no control byte; otherwise the request fails
-  as `HttpInvalidUrl` before anything is sent, so no value can end its
+  as `HttpInvalidHeader` before anything is sent, so no value can end its
   line and add a header or end the header block (`hp_headers_ok`,
   `hp_header_name_ok`, `hp_header_value_ok`;
   `compiler/tests/http_header_injection.nu`).
@@ -71,3 +71,20 @@
   environment). ncode now speaks to HTTP MCP servers (`url`, `headers`)
   and passes a server's `env`; it keeps where each server came from, and
   writes the user's config owner-only, each change under its lock.
+
+### Changed
+
+- **Breaking: `HttpErr` (`stdlib/ext/http.nu`) gains `HttpInvalidHeader`**
+  (error code 8, `NURL_HTTP_ERR_HEADER`): a request whose header blob is
+  not header lines, or whose User-Agent holds a control byte, is refused
+  before anything is sent and fails with it, where it failed as
+  `HttpInvalidUrl` before. `http_stream_err` now also names
+  `HttpTooLarge` and `HttpInvalidHeader` (it said `HttpOther`).
+  `ClaudeErr` (`stdlib/ext/anthropic.nu`) gains `ClaudeHttpInvalidHeader`
+  to match; `cluster.nu` reports it as `ClSerialize` (a request that
+  could not be formed, not worth another try) and `mcp_conn.nu` as a
+  failure in which nothing was sent. Migration: every exhaustive match
+  on `HttpErr` (`?? e { HttpConnect → … }`) adds an `HttpInvalidHeader`
+  arm, and every one on `ClaudeErr` a `ClaudeHttpInvalidHeader` arm; a
+  match with a `_` arm needs no change. In-repo code is migrated
+  (`examples/http_basic.nu`, openai 0.1.1).

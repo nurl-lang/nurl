@@ -88,12 +88,15 @@ $ `stdlib/std/bytes.nu`
 $ `stdlib/ext/http_pure.nu`
 $ `stdlib/core/rcbox.nu`
 
-// HttpErr tags — see stdlib/runtime.c §14 NURL_HTTP_ERR_*.
+// HttpErr tags — see stdlib/runtime_ffi.c NURL_HTTP_ERR_*.
 //
 // Variants are prefixed (`Http*`) because NURL enum variants live in a
 // flat global namespace — `Other` and `NotFound` already belong to
 // IoErr, so reusing them here would collide at link time.
-: | HttpErr { HttpConnect HttpTimeout HttpTls HttpDns HttpInvalidUrl HttpOther HttpTooLarge }
+// HttpInvalidHeader: a header blob or User-Agent that cannot be sent as
+// header lines (a CR or LF in a value, a line with no name) — the
+// request is refused before anything goes out.
+: | HttpErr { HttpConnect HttpTimeout HttpTls HttpDns HttpInvalidUrl HttpOther HttpTooLarge HttpInvalidHeader }
 
 : Header { String name String value }
 
@@ -171,7 +174,7 @@ $ `stdlib/core/rcbox.nu`
 
 // Internal: a finished request as a NURL ! Response HttpErr — the
 // response when the transport succeeded (whatever its status), else the
-// HttpErr its err_kind names (stdlib/runtime.c §14 NURL_HTTP_ERR_*).
+// HttpErr its err_kind names (stdlib/runtime_ffi.c NURL_HTTP_ERR_*).
 @ __http_dispatch sink HpResult res → !Response HttpErr {
     : i ek . res err_kind
     ? != ek 0 {
@@ -181,6 +184,7 @@ $ `stdlib/core/rcbox.nu`
         ? == ek 4 { ^ @ !Response HttpErr { F # HttpErr HttpDns } } {}
         ? == ek 5 { ^ @ !Response HttpErr { F # HttpErr HttpInvalidUrl } } {}
         ? == ek 7 { ^ @ !Response HttpErr { F # HttpErr HttpTooLarge } } {}
+        ? == ek 8 { ^ @ !Response HttpErr { F # HttpErr HttpInvalidHeader } } {}
         ^ @ !Response HttpErr { F # HttpErr HttpOther }
     } {}
     ^ @ !Response HttpErr { T @ Response { ( shared_new [HpResult] res ) } }
@@ -374,6 +378,7 @@ i timeout_ms i connect_timeout_ms → !Response HttpErr {
         HttpInvalidUrl → `HttpInvalidUrl`
         HttpOther → `HttpOther`
         HttpTooLarge → `HttpTooLarge`
+        HttpInvalidHeader → `HttpInvalidHeader`
     }
 }
 
@@ -432,6 +437,7 @@ i timeout_ms i connect_timeout_ms → !Response HttpErr {
         ? == ek 4 { ^ @ !HttpStream HttpErr { F # HttpErr HttpDns } } {}
         ? == ek 5 { ^ @ !HttpStream HttpErr { F # HttpErr HttpInvalidUrl } } {}
         ? == ek 7 { ^ @ !HttpStream HttpErr { F # HttpErr HttpTooLarge } } {}
+        ? == ek 8 { ^ @ !HttpStream HttpErr { F # HttpErr HttpInvalidHeader } } {}
         ^ @ !HttpStream HttpErr { F # HttpErr HttpOther }
     } {}
     ^ @ !HttpStream HttpErr { T @ HttpStream { st } }
@@ -490,6 +496,8 @@ i timeout_ms i connect_timeout_ms
     ? == ek 3 { ^ @ ?HttpErr { T # HttpErr HttpTls } } {}
     ? == ek 4 { ^ @ ?HttpErr { T # HttpErr HttpDns } } {}
     ? == ek 5 { ^ @ ?HttpErr { T # HttpErr HttpInvalidUrl } } {}
+    ? == ek 7 { ^ @ ?HttpErr { T # HttpErr HttpTooLarge } } {}
+    ? == ek 8 { ^ @ ?HttpErr { T # HttpErr HttpInvalidHeader } } {}
     ^ @ ?HttpErr { T # HttpErr HttpOther }
 }
 

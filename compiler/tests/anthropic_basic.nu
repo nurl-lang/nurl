@@ -31,6 +31,7 @@ $ `stdlib/ext/anthropic.nu`
     ( nurl_println ( claude_err_name # ClaudeErr ClaudeHttpDns ) )
     ( nurl_println ( claude_err_name # ClaudeErr ClaudeHttpInvalidUrl ) )
     ( nurl_println ( claude_err_name # ClaudeErr ClaudeHttpOther ) )
+    ( nurl_println ( claude_err_name # ClaudeErr ClaudeHttpInvalidHeader ) )
     ( nurl_println ( claude_err_name # ClaudeErr ClaudeJson ) )
     ( nurl_println ( claude_err_name # ClaudeErr ClaudeApi ) )
     ( nurl_println ( claude_err_name # ClaudeErr ClaudeShape ) )

@@ -4,8 +4,8 @@
 // CRLF or LF. A value that ends its line and starts another header, a
 // bare CR, an empty line (the header block's end: the rest would go as a
 // body) and a name with a space or no colon are refused before anything
-// is sent — HttpInvalidUrl, where a request that was sent to a port with
-// nothing on it fails to connect.
+// is sent — HttpInvalidHeader, where a request that was sent to a port
+// with nothing on it fails to connect.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/ext/http.nu`
@@ -27,22 +27,37 @@ $ `stdlib/ext/http.nu`
     ^ b
 }
 
-// What a request with `blob` comes to: "refused" (not sent), "connect"
-// (sent to a port with nothing on it), or another error.
+// "refused" (not sent), "connect" (sent to a port with nothing on it),
+// or another error.
+@ err_word HttpErr e → s {
+    ^ ?? e {
+        HttpInvalidHeader → `refused`
+        HttpInvalidUrl → `invalid url`
+        HttpConnect → `connect`
+        HttpTimeout → `timeout`
+        HttpTls → `tls`
+        HttpDns → `dns`
+        HttpOther → `other`
+        HttpTooLarge → `too large`
+    }
+}
+
+// What a request with `blob` comes to.
 @ outcome String blob → s {
     ?? ( http_request_to `GET` `http://127.0.0.1:1/` `` ( string_data blob ) 2000 2000 ) {
         T _ → { ^ `answered` }
-        F e → {
-            ^ ?? e {
-                HttpInvalidUrl → `refused`
-                HttpConnect → `connect`
-                HttpTimeout → `timeout`
-                HttpTls → `tls`
-                HttpDns → `dns`
-                HttpOther → `other`
-                HttpTooLarge → `too large`
-            }
+        F e → { ^ ( err_word e ) }
+    }
+}
+
+// What a streamed request with `blob` comes to.
+@ stream_outcome String blob → s {
+    ?? ( http_stream_open_to `GET` `http://127.0.0.1:1/` `` ( string_data blob ) 2000 2000 ) {
+        T st → {
+            ( http_stream_close st )
+            ^ `answered`
         }
+        F e → { ^ ( err_word e ) }
     }
 }
 
@@ -85,5 +100,9 @@ $ `stdlib/ext/http.nu`
     ( nurl_println ( outcome blank ) )
     ( nurl_print `send_bare_cr=` )
     ( nurl_println ( outcome bare ) )
+    ( nurl_print `stream_ok=` )
+    ( nurl_println ( stream_outcome ( line `b` ) ) )
+    ( nurl_print `stream_blank_line=` )
+    ( nurl_println ( stream_outcome blank ) )
     ^ 0
 }
