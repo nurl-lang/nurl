@@ -160,6 +160,18 @@ false`). Its binding is then not armed (`Ty.dtorViews = false`), and
 `keepE`'s `dtor` and `view` flags stay `false` as `letk`'s do
 (`Ty.dtorViews_prod`).
 
+The owners `letdk` moves may hold destructor values (`MoveOKd`, which is
+`MoveOK` without its `holdsDtor` clause). Each owner's binding is
+disarmed by `keepPre`, and its `EndOK` carries the `DtorSafe` that
+`PushArg.move` asks for. The literal is then bound under its glue, and
+the glue's drop runs the values' destructors. The proofs of `letk` and
+`letdk` take `MoveOKd` (`MoveOK.d`). `letk` keeps `MoveOK`, because a
+literal it binds holds no destructor value. `A2/MoveKeepGlueWitness.lean`
+types the probe
+`view_of_a_vec_of_destructor_values_kept_across_its_move_into_a_literal_runs_clean`,
+where a `Vec` of destructor values moves into a struct whose glue is
+`DtorWitness.glueV`.
+
 At run time `Step.letd` sets `w` and pushes the `scopeD` frame, as for a
 plain `letd`. Preservation goes through `pres_letd_core`, which the plain
 `letd` case shares now, and then `MInv.keepStep` re-roots from the kill

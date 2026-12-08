@@ -1482,7 +1482,12 @@ Outside A2:
   `Ty.dtor f`, so its destructor runs where its scope ends. The probe
   `view_of_a_vec_kept_across_its_move_into_a_struct_literal_with_a_destructor_runs_clean`
   is typed, safe and leak-free (`A2.MoveKeepDtorWitness.main_safe`,
-  `A2.MoveKeepDtorWitness.main_no_leak`). A destructor-bound literal
+  `A2.MoveKeepDtorWitness.main_no_leak`). The moved owner's type may
+  hold destructor values (`MoveOKd`): the literal is then bound under its
+  glue, which drops them where its scope ends. The probe
+  `view_of_a_vec_of_destructor_values_kept_across_its_move_into_a_literal_runs_clean`
+  is typed, safe and leak-free (`A2.MoveKeepGlueWitness.main_safe`,
+  `A2.MoveKeepGlueWitness.main_no_leak`). A destructor-bound literal
   whose type holds a view stays outside (`letdk`'s `holdsView` premise):
   its binding would be armed, and there A2's move ends the owner's views
   (`RhsT.moveOwn`, `PushArg.move`). The same across a call

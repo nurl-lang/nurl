@@ -1015,7 +1015,7 @@ theorem StmtT.dkeep {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (
       obtain ⟨_, _, _, _, _, _, _, hend, _⟩ := hys w hw; exact hend.2.2) (DKeep.of_src hs ih)
   | letdk hs _ _ _ hys _ _ _ _ _ _ _ _ _ _ ih =>
     exact fun _ _ => DKeep.bind (DKeep.keepPre fun w hw => by
-      obtain ⟨_, _, _, _, _, _, _, hend, _⟩ := hys w hw; exact hend.2.2) (DKeep.of_src hs ih)
+      obtain ⟨_, _, _, _, _, _, hend, _⟩ := hys w hw; exact hend.2.2) (DKeep.of_src hs ih)
   | withLock hs _ _ _ _ _ _ _ _ _ _ _ ih => exact fun _ _ => DKeep.bind (DKeep.refl _ _) (DKeep.of_src hs ih)
   | @scopeL _ Γ Δ F k t x s0 _ _ _ _ _ _ _ _ _ ih =>
     intro ho hp

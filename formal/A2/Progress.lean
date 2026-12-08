@@ -656,7 +656,7 @@ theorem progress {P : Prog} (hsk : SrcCase P)
     | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letvP hres⟩
   | @letk _ Γ Δ F x y z k Ey Ez H zs _ hx _ hy hys hzz hzl hzk hH _ _ _ =>
     intro m hcd hi
-    obtain ⟨_, hr, _⟩ := RhsT.keepPair (F := F) hy hys hzz hzl hzk hH
+    obtain ⟨_, hr, _⟩ := RhsT.keepPair (F := F) hy hys.d hzz hzl hzk hH
     have hmx : m.st x = none := by
       have h1 := hi.dom x; rw [hx] at h1; exact Option.isSome_eq_false_iff.mp h1.symm |> fun h => by simpa using h
     by_cases hrb : RBlocked m (.pair y z)

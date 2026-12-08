@@ -2773,7 +2773,7 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
   | letdk {Γ Δ : Ctx} {F : List Var} {x y z : Var} {f : Nat} {s : Stmt} {Ey Ez : Entry} {H : List Dep}
       {zs : List Var}
       (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F)
-      (hy : Γ y = some Ey) (hys : MoveOK Γ F (y :: zs))
+      (hy : Γ y = some Ey) (hys : MoveOKd Γ F (y :: zs))
       (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H zs)
       (hH : KeepH Γ (y :: zs) (Ey.held ++ H))
       (hfn : (Ty.prod Ey.ty Ez.ty).hasFn = false)

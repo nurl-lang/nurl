@@ -297,7 +297,7 @@ theorem TypedAt.letv_rhs {P : Prog} {m : Mem} {x : Var} {r : Rhs} {s : Stmt}
   | letv _ _ _ hr _ _ _ => cases hs; exact ⟨_, hi, rhsT_rLive hr⟩
   | @letk _ Γ Δ F x y z k Ey Ez H zs _ _ _ hy hys hz hzl hzk hH _ _ =>
     cases hs
-    obtain ⟨_, hr, _⟩ := RhsT.keepPair (F := F) hy hys hz hzl hzk hH
+    obtain ⟨_, hr, _⟩ := RhsT.keepPair (F := F) hy hys.d hz hzl hzk hH
     exact ⟨_, hi, rhsT_rLive hr⟩
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs

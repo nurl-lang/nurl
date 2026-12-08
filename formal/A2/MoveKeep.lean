@@ -212,14 +212,20 @@ def OwnersLive (Γ : Ctx) (ys : List Var) : Prop :=
 theorem OwnersLive.not_mem {Γ : Ctx} {ys : List Var} (h : OwnersLive Γ ys) {x : Var} (hx : Γ x = none) :
     x ∉ ys := fun hm => by obtain ⟨_, h1, _⟩ := h x hm; rw [hx] at h1; cases h1
 
-theorem MoveOK.owners {Γ : Ctx} {F ys : List Var} (h : MoveOK Γ F ys) : OwnersLive Γ ys := fun w hw => by
+theorem MoveOKd.owners {Γ : Ctx} {F ys : List Var} (h : MoveOKd Γ F ys) : OwnersLive Γ ys := fun w hw => by
   obtain ⟨Ew, h1, h2, h3, h4, _⟩ := h w hw
   exact ⟨Ew, h1, h2, h3, fun e => by rw [e] at h4; cases h4⟩
 
 /-- ... and no live binding names one. -/
+theorem MoveOKd.names {Γ : Ctx} {F ys : List Var} (h : MoveOKd Γ F ys) :
+    ∀ w ∈ ys, ∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ w :=
+  fun w hw => by obtain ⟨_, _, _, _, _, _, _, hn⟩ := h w hw; exact hn
+
+theorem MoveOK.owners {Γ : Ctx} {F ys : List Var} (h : MoveOK Γ F ys) : OwnersLive Γ ys := h.d.owners
+
 theorem MoveOK.names {Γ : Ctx} {F ys : List Var} (h : MoveOK Γ F ys) :
     ∀ w ∈ ys, ∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ w :=
-  fun w hw => by obtain ⟨_, _, _, _, _, _, _, _, hn⟩ := h w hw; exact hn
+  h.d.names
 
 section
 variable {Γ : Ctx} {ys : List Var} {x : Var} {Ey : Entry} {tz : Ty} {H : List Dep}
@@ -996,11 +1002,11 @@ theorem KeepZ.keepH {Γ : Ctx} {y z : Var} {Ez : Entry} {H : List Dep} (h : Keep
     view) or moved too (AGORA-1174, an owner): the context it leaves kills
     what views a moved owner (`KillCtx`). -/
 theorem RhsT.keepPair {Γ : Ctx} {F : List Var} {y z : Var} {Ey Ez : Entry} {H : List Dep} {zs : List Var}
-    (hy : Γ y = some Ey) (hys : MoveOK Γ F (y :: zs))
+    (hy : Γ y = some Ey) (hys : MoveOKd Γ F (y :: zs))
     (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H zs)
     (hH : KeepH Γ (y :: zs) (Ey.held ++ H)) :
     ∃ K, RhsT Γ F (.pair y z) (keepE Ey (.prod Ey.ty Ez.ty) H) K ∧ KillCtx Γ K (y :: zs) := by
-  obtain ⟨Ey', hy', hyl, hym, hyo, _, hyF, hyend, _⟩ := hys y (by simp)
+  obtain ⟨Ey', hy', hyl, hym, hyo, hyF, hyend, _⟩ := hys y (by simp)
   rw [hy] at hy'; cases hy'
   have hzy : z ≠ y := hzk.ne hy hym hz
   have hHy : ∀ d ∈ H, d.root ≠ y := fun d hd => ((hH.2 d (List.mem_append_right _ hd)).1 y (by simp)).1
@@ -1021,7 +1027,7 @@ theorem RhsT.keepPair {Γ : Ctx} {F : List Var} {y z : Var} {Ey Ez : Entry} {H :
       (fun h => by rcases hm with hm | hm <;> rw [hm] at h <;> cases h)
     simpa [keepE] using h
   | own hzm _ =>
-    obtain ⟨Ez', hz', _, _, hzo, _, hzF, hzend, _⟩ := hys z (by simp)
+    obtain ⟨Ez', hz', _, _, hzo, hzF, hzend, _⟩ := hys z (by simp)
     rw [hz] at hz'; cases hz'
     have hend1 := EndOK.moveKill hy hzend
     have hK2 := hK1.snoc hz1 (by simp [hzy])
@@ -1042,7 +1048,7 @@ theorem Sub.of_int {n : Nat} {v : Val} (h : Sub v (.int n)) : v = .int n := by
 theorem MInv.keepStep {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {Ey Ez : Entry} {H : List Dep}
     {zs : List Var} {v : Val} {o : Bool}
     (hi : MInv m Γ) (hanch : RootbAnch Γ F) (hno : ∀ w ∈ (Rhs.pair y z).vars, w ∉ F → NoHeld Γ w)
-    (hy : Γ y = some Ey) (hys : MoveOK Γ F (y :: zs))
+    (hy : Γ y = some Ey) (hys : MoveOKd Γ F (y :: zs))
     (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H zs)
     (hH : KeepH Γ (y :: zs) (Ey.held ++ H))
     (hx : Γ x = none) (hxn : x < m.nv) (he : EvalR m (.pair y z) (.ok v o m1))

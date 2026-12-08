@@ -9651,7 +9651,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
       hyc hysc hzc hzlc hzk' hHc tb (EndOK.lift h abk hbx he)
   | @letdk ξ0 Γ Δ F x y z f k Ey Ez H zs hks hx hxF hy hys hz hzl hzk hH hfn hnv hdf hb he hna ih =>
     intro _ hab hw hn hfo hsd hT hvs
-    obtain ⟨Ey', hy', hyl, hym, hyo, _, _, _, _⟩ := hys y (by simp)
+    obtain ⟨Ey', hy', hyl, hym, hyo, _, _, _⟩ := hys y (by simp)
     rw [hy] at hy'; cases hy'
     have hrby : Ey.mode ≠ .rootb := by rw [hym]; simp
     have hown : ∀ w ∈ y :: zs, ∃ Ew, Γ w = some Ew ∧ Ew.mode = .own := fun w hw => by
@@ -9713,14 +9713,13 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
         · exact hwc0.live _ _ hyc hylc (Or.inl hytc) d.root
             (List.mem_map_of_mem (by rw [own_vdeps hymc]; exact hd))
         · exact hzk'.roots hwc0 hzc hzlc hztc d hd
-    have hysc : MoveOK (S.canon Γ) S.Fc (S.ρ y :: zs.map S.ρ) := by
+    have hysc : MoveOKd (S.canon Γ) S.Fc (S.ρ y :: zs.map S.ρ) := by
       intro w' hw'
       obtain ⟨w, hw, rfl⟩ := List.mem_map.mp (show w' ∈ (y :: zs).map S.ρ from hw')
-      obtain ⟨Ew, h1, h2, h3, h4, h5, _, h7, h8⟩ := hys w hw
+      obtain ⟨Ew, h1, h2, h3, h4, _, h7, h8⟩ := hys w hw
       have hrb : Ew.mode ≠ .rootb := by rw [h3]; simp
       exact ⟨_, canon_some h h1 (hab.notPi h1 (by rw [h3]; simp)), by rw [subE_live, liftE_live]; exact h2,
-        by rw [subE_mode, liftE_mode _ hrb, h3]; rfl, by rw [subE_ty, liftE_ty _ hrb]; exact h4,
-        by rw [subE_ty, liftE_ty _ hrb]; exact h5, h.Fcout w,
+        by rw [subE_mode, liftE_mode _ hrb, h3]; rfl, by rw [subE_ty, liftE_ty _ hrb]; exact h4, h.Fcout w,
         EndOK.lift h hab (hab.bnd_none_own h1 h3) h7, canon_noName h hab h1 h3 h8⟩
     have tb : StmtT P ((S.liftX ξ0).underD (S.ρ x))
         (keepCtx (S.ρ y :: zs.map S.ρ) (S.ρ x) (S.canon Γ) (S.subE (S.liftE y Ey)) (.dtor f (.prod Ey.ty Ez.ty)) H') S.Fc

@@ -302,7 +302,7 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     have hnk := hn.keep (tz := .dtor f (.prod Ey.ty Ez.ty)) hx hys.names hH
     have hys' : ∀ w ∈ y :: zs, ∃ Ew, Γ w = some Ew ∧ Ew.mode = .own ∧ w ∉ F ∧
         w ∈ (Stmt.letd x f (.pair y z) k).killVars ∧ EndOK Γ w := fun w hw => by
-      obtain ⟨Ew, h1, _, h3, _, _, hwF, hend, _⟩ := hys w hw
+      obtain ⟨Ew, h1, _, h3, _, hwF, hend, _⟩ := hys w hw
       refine ⟨Ew, h1, h3, hwF, ?_, hend⟩
       rcases List.mem_cons.mp hw with rfl | hw
       · simp [Stmt.killVars, Rhs.vars]

@@ -3596,13 +3596,13 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     cases hst with
     | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
     | letv hmx he =>
-      obtain ⟨K, hr, hK⟩ := RhsT.keepPair (F := F) hy hys hzz hzl hzk hH
+      obtain ⟨K, hr, hK⟩ := RhsT.keepPair (F := F) hy hys.d hzz hzl hzk hH
       obtain ⟨_, hinv, hnv, hkeep, hfz, hZ⟩ := pres_letv_core hsrc hx hxF hr hi hmx he Z hz
       have hanch := hi.leafAnch rfl
       have hanchS := hi.leafAnchS rfl
       have hno : ∀ w ∈ (Rhs.pair y z).vars, w ∉ F → NoHeld Γ w :=
         fun w hw hwF => NoHeld.of_anchS hanchS (by simp [Stmt.killVars, hw]) hwF
-      have hmk := MInv.keepStep hi.toMInv hanch hno hy hys hzz hzl hzk hH hx
+      have hmk := MInv.keepStep hi.toMInv hanch hno hy hys.d hzz hzl hzk hH hx
         (hi.nvS x (by simp [Stmt.vars])) he (Or.inl rfl) (by simp)
       obtain ⟨post, _⟩ := rhs_pres hi.toMInv hanch hr he hno
       have hsh := SameShape.keep (tz := .prod Ey.ty Ez.ty) (H := H) (Ey := Ey) hK (hys.owners.not_mem hx)
@@ -3760,14 +3760,14 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         (hi.nvS x (by simp [Stmt.vars])) he (Or.inr ⟨f, rfl⟩) hdv
       obtain ⟨post, _⟩ := rhs_pres hi.toMInv hanch hr he hno
       have hsh := SameShape.keep (tz := .dtor f (.prod Ey.ty Ez.ty)) (H := H) (Ey := Ey) hK (hys.owners.not_mem hx)
-        (fun w hw => by obtain ⟨_, _, _, _, _, _, _, hend, _⟩ := hys w hw; exact hend.2.2)
+        (fun w hw => by obtain ⟨_, _, _, _, _, _, hend, _⟩ := hys w hw; exact hend.2.2)
         hi.rootbLive post.rel.rootb
       have hinv' := hinv.reshape hmk hsh
       have hm := hinv'.toMInv
       -- (AGORA-937 B2: the body's killable names are the statement's)
       have hys' : ∀ w ∈ y :: zs, ∃ Ew, Γ w = some Ew ∧ Ew.mode = .own ∧ w ∉ F ∧
           w ∈ (Stmt.letd x f (.pair y z) k).killVars ∧ EndOK Γ w := fun w hw => by
-        obtain ⟨Ew, h1, _, h3, _, _, hwF, hend, _⟩ := hys w hw
+        obtain ⟨Ew, h1, _, h3, _, hwF, hend, _⟩ := hys w hw
         refine ⟨Ew, h1, h3, hwF, ?_, hend⟩
         rcases List.mem_cons.mp hw with rfl | hw
         · simp [Stmt.killVars, Rhs.vars]

@@ -13,3 +13,4 @@
   - The literal must hold no view, so its binding is not armed.
   - `keepE` now takes the literal's full type.
   - `A2/MoveKeepDtorWitness.lean`: the probe `view_of_a_vec_kept_across_its_move_into_a_struct_literal_with_a_destructor_runs_clean` is typed, safe and leak-free.
+  - The moved owner's type may hold destructor values (`MoveOKd`). The literal is then bound under its glue: the probe `view_of_a_vec_of_destructor_values_kept_across_its_move_into_a_literal_runs_clean` is typed, safe and leak-free (`A2/MoveKeepGlueWitness.lean`).

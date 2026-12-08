@@ -2178,6 +2178,20 @@ def MoveOK (Γ : Ctx) (F : List Var) (ys : List Var) : Prop :=
     Ew.ty.holdsDtor = false ∧ w ∉ F ∧ EndOK Γ w ∧
     ∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ w
 
+/-- AGORA-1174: what `letdk` asks of each owner it moves: `MoveOK`'s
+    conditions but the type's. The literal is bound by `letd`, under its
+    own destructor or its glue, so an owner whose type holds destructor
+    values may move in: its binding is disarmed (`keepPre`), and the
+    literal's drop runs their destructors. -/
+def MoveOKd (Γ : Ctx) (F : List Var) (ys : List Var) : Prop :=
+  ∀ w ∈ ys, ∃ Ew, Γ w = some Ew ∧ Ew.live = true ∧ Ew.mode = .own ∧ Ew.ty.owning = true ∧
+    w ∉ F ∧ EndOK Γ w ∧
+    ∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ w
+
+theorem MoveOK.d {Γ : Ctx} {F ys : List Var} (h : MoveOK Γ F ys) : MoveOKd Γ F ys := fun w hw => by
+  obtain ⟨Ew, h1, h2, h3, h4, _, h6, h7, h8⟩ := h w hw
+  exact ⟨Ew, h1, h2, h3, h4, h6, h7, h8⟩
+
 theorem KeepH.nil (Γ : Ctx) (ys : List Var) : KeepH Γ ys [] := ⟨fun _ h => (by cases h), fun _ h => (by cases h)⟩
 
 /-- An owner's dependencies are what it holds. -/
