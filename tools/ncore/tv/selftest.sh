@@ -240,8 +240,8 @@ cmut a_borrowed_parameter_register_handed_to_a_sink "$TMP/lentp.ll" "$TMP/e.core
 # everywhere, which hands it the block (`%vcN.e/.z/.s`). The validator reads that back to the handle form
 # (llvm_ir.nu, __ll_vctl_line): read whole, each function validates, and
 # as its handle form does (hform writes the module that way, by the same
-# rule); each line of it changed, the function holding it is unsupported,
-# never read as the handle. Where its loop is entered, `total.ctl` states
+# rule); with selected corruptions of those lines (below), the function
+# holding them is unsupported, never read as the handle. Where its loop is entered, `total.ctl` states
 # its block dereferenceable (`llvm.assume`, a `dereferenceable` bundle per
 # block): that line, exactly, is dropped as well.
 hform() {
