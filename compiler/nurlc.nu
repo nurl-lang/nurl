@@ -4494,6 +4494,10 @@ unsafe @ note_unsafe_item s pos s what → v {
 // …and one put a value that views its own fields into a container's
 // element (`svr_`, __bck_sv_carry / __bck_sv_inherit; agora #563).
 : ~ i g_bck_svr_any 0
+// …and whether bck_borrow_transfer is re-pointing a dependency this very
+// row made at the value moved in (a value viewing its own storage handed
+// to its holder: no sibling's, bck_dep_add's `sib`; AGORA-1157).
+: ~ i g_bck_nosib 0
 : ~ i g_bck_sva_wid -1
 // …and whether a call's `sK` rows wait, unflushed, on the statement's
 // lists (__vself_place): a `?`'s condition, a loop's, a return's are
@@ -75861,7 +75865,15 @@ unsafe @ bck_sx_is_id s e → b {
     : ~ s rest ( nurl_str_cat srcs `` )
     ~ != 0 ( nurl_str_len rest ) {
         : s c ( str_first_word rest ) = rest ( str_skip_word rest )
-        ? & ! ( seq c ws ) ! ( str_contains_word have c ) {
+        // (…except one reached through the holder's own elements, `^c`: an
+        // element given a view of an element of the same Vec, a sibling's
+        // buffer or Rc payload, which a drop of some elements frees while
+        // the element left still holds it. Held so — `vdi_`, which a moved
+        // buffer leaves alone — a vec_remove / pop / truncate / set of the
+        // holder ends the holder, as the ownership engine's
+        // store_sibling_view does; AGORA-1157.)
+        : b sib && && == 0 g_bck_nosib ( seq c ws ) ( str_contains_word srcs0 ( nurl_str_cat `^` c ) )
+        ? & | sib ! ( seq c ws ) ! ( str_contains_word have c ) {
             // (A view of a value stored into this very holder: agora #294.)
             // (…made on this very row — the literal that takes both: a store
             // on another row or path is not the same value's, agora #294's
@@ -80980,8 +80992,13 @@ unsafe @ __bck_rcp_ret s st s sx s wn → v {
             // agora #799. Was it a view through an element of it, `^`,
             // it stays one.)
             : b dd & & direct ! dn ! ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vdi_` ds ) ) sids )
+            // (Made on this row — the value moved in views its own storage,
+            // and the literal or call that took it took those views: the
+            // ownership engine's g_rr_now, no sibling's; AGORA-1157.)
+            = g_bck_nosib ? && == d oid ( seq ( nurl_sym_get g_bck ( bck_bkey `vdl_` ( nurl_str_cat3 ds `_` sids ) ) ) ( nurl_str_int g_bck_row_ln ) ) 1 0
             ( bck_dep_clear_one d sid )
             ( bck_dep_add d ( nurl_str_cat ? dn `~^` ? dd `` `^` oids ) )
+            = g_bck_nosib 0
         } {}
     }
     ^ st
@@ -81680,7 +81697,10 @@ unsafe @ __bck_rcp_ret s st s sx s wn → v {
         : i d ( nurl_str_to_int ds )
         : i dv ( bck_st_get out d )
         : b dn & != 0 g_bck_hn_any ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vdn_` ds ) ) sids )
-        : b holds & & & ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vds_` ds ) ) sids ) ! & moved ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vdi_` ds ) ) sids ) ! & hnd_lives ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vdh_` ds ) ) sids ) ! & moved dn
+        // (A holder of a view of its own elements, bck_dep_add's `sib`,
+        // ends so only where some elements went, g_bck_end_eonly: ended
+        // whole, it ends as itself; AGORA-1157.)
+        : b holds & & & & ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vds_` ds ) ) sids ) ! & moved ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vdi_` ds ) ) sids ) ! & hnd_lives ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vdh_` ds ) ) sids ) ! & moved dn | != 0 g_bck_end_eonly ! ( seq ds sids )
         // (A holder moved on some paths only is still dropped on the others,
         // its destructor reading the view: the drop check asks it as one
         // that lives — formal's DtorSafe join rule, agora #252.)
@@ -82130,6 +82150,15 @@ unsafe @ __bck_rcp_ret s st s sx s wn → v {
     } {}
     ? ( seq ( str_first_word info ) `!vdep` ) {
         : s vwhy ( str_skip_word info )
+        // (Its own elements: one given a view of another's buffer or
+        // payload, bck_dep_add's `sib`; AGORA-1157.)
+        ? ( seq name sname ) {
+            : s o1 ( nurl_str_cat4 `an element of '` name `' holds a view of another element of '` name )
+            : s o2 ( nurl_str_cat4 `' (its buffer, or its Rc's payload), and line ` ln ` — ` vwhy )
+            : s o3 ( nurl_str_cat4 ` — may have dropped that element. Using '` name `' now would read freed memory. Read the view before that line, or store a copy that owns its data in the element (string_from, slice_to_vec).` `` )
+            ( bck_emit_error ( nurl_sym_get g_bck `file` ) useline ( nurl_str_cat3 o1 o2 o3 ) )
+            ^ v
+        } {}
         : s v1 ( nurl_str_cat4 `'` name `' holds a view of '` sname )
         : s v2 ( nurl_str_cat4 `' (one stored into it, or captured by it), and '` sname `' ended at line ` ( nurl_str_cat3 ln ` — ` vwhy ) )
         : s v3a ( nurl_str_cat4 `. Using '` name `' now would read freed memory. End '` sname )
