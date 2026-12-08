@@ -68,6 +68,7 @@ $ `weblog.nu`
 : i REM_EVENT_MAX 262144  // an event's bytes: a longer one is kept as a note saying so
 : i REM_SEEN_MS 45000  // an agent not heard from for this long is away
 : i REM_INBOX 64  // messages waiting for an agent that stopped polling
+: i REM_FILES 256  // the browser's files an agent may still fetch (the newest)
 : i REM_INBOX_BYTES 8388608  // … and their bytes (files' text included)
 : i REM_POLLERS 8  // polls waiting at once: the rest of the workers serve the browsers
 
@@ -675,6 +676,8 @@ $ `weblog.nu`
             } {}
             ( vec_push [String] . x inbox txt )
             ( __rem_add_files . x sent msg )
+            // (the newest REM_FILES kept: an agent fetches a file soon after)
+            ~ > ( vec_len [i] . x sent ) REM_FILES { ?? ( vec_remove [i] . x sent 0 ) { T _o → {} F → {} } }
             // (answered: the browser shows no question until the agent asks again)
             ? > ask 0 {
                 = . x answered ask
@@ -707,8 +710,26 @@ $ `weblog.nu`
     }
 }
 
-// The files an inbox's messages name (a restored session's: what its
-// agent may still fetch).
+// The files a restored session's agent may still fetch: those its saved
+// state lists — kept apart from the inbox, since an agent acknowledges a
+// message before it fetches the message's images — and those its inbox's
+// messages name.
+@ __rem_state_files Json o ( Vec String ) inbox → ( Vec i ) {
+    : ~ ( Vec i ) ids ( vec_new [i] )
+    ?? ( json_obj_get o `files` ) {
+        T fa → {
+            : ~ i j 0
+            ~ < j ( json_arr_len fa ) { ?? ( json_arr_get fa j ) { T v → { ( vec_push [i] ids ( json_as_int v ) ) } F → {} } = j + j 1 }
+        }
+        F → {}
+    }
+    : ( Vec i ) more ( __rem_inbox_files inbox )
+    : ~ i k 0
+    ~ < k ( vec_len [i] more ) { ( vec_push [i] ids ( vec_at [i] more k ) ) = k + k 1 }
+    ^ ids
+}
+
+// The files an inbox's messages name.
 @ __rem_inbox_files ( Vec String ) inbox → ( Vec i ) {
     : ~ ( Vec i ) ids ( vec_new [i] )
     : ~ i k 0
@@ -741,7 +762,8 @@ $ `weblog.nu`
 // ({id, name, mime, size, and `image` for a PNG or JPEG}) for the
 // transcript, `context` what the model gets of them (as a web chat's turn
 // has them) and `context_images` the same with the images left out — an
-// agent that fetches them (GET /remote/:id/files/:fid) reads that one.
+// agent that fetches them (GET /remote/:id/files/:fid) reads that one; it
+// is sent only when it differs from `context`.
 @ rem_say i id s guid s text Json files s context s context_images → i {
     : Json o ( json_obj_new )
     : b _1 ( json_obj_set o `t` ( json_str_lit `say` ) )
@@ -749,7 +771,10 @@ $ `weblog.nu`
     ? > ( json_arr_len files ) 0 {
         : b _3 ( json_obj_set o `files` ( json_clone files ) )
         : b _4 ( json_obj_set o `context` ( json_str_lit context ) )
-        : b _5 ( json_obj_set o `context_images` ( json_str_lit context_images ) )
+        // (only when the images make it another text: the agent reads
+        // `context` when it is not there, and twice the text could
+        // overflow the inbox)
+        ? ( nurl_str_eq context context_images ) {} { : b _5 ( json_obj_set o `context_images` ( json_str_lit context_images ) ) }
     } {}
     ^ ( __rem_send id guid o 0 )
 }
@@ -841,6 +866,10 @@ $ `weblog.nu`
         = k + k 1
     }
     : b _18 ( json_obj_set o `inbox` ib )
+    : Json fs ( json_arr_new )
+    = k 0
+    ~ < k ( vec_len [i] . x sent ) { : b _f ( json_arr_push fs ( json_int ( vec_at [i] . x sent k ) ) ) = k + k 1 }
+    : b _19 ( json_obj_set o `files` fs )
     ^ ( json_stringify o )
 }
 
@@ -982,7 +1011,7 @@ $ `weblog.nu`
                         . r id ( __rem_str o `secret` ) ( __rem_str o `code` ) ( __rem_str o `owner` ) ( __rem_str o `client` ) ( __rem_str o `cwd` ) ( __rem_str o `model` ) ( __rem_str o `title` )
                         ( __rem_jint o `created` ) ( __rem_jint o `updated` ) now evs ( string_new ) ( string_new ) F ( __rem_jint o `ask_id` ) ( __rem_str o `ask_text` ) inbox
                         ( __rem_jbool o `closed` ) now F now ( __rem_str o `tokens` ) sq ( __rem_jint o `answered` ) eb ef gap F
-                        ( __rem_inbox_files inbox )
+                        ( __rem_state_files o inbox )
                     } ) )
                     = loaded + loaded 1
                 }

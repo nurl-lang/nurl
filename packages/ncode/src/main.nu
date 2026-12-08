@@ -1023,29 +1023,67 @@ $ `stdlib/core/option.nu`
     ^ `Write a summary of this conversation so far, for yourself: the conversation will be replaced by it, and you will carry on from the summary alone. Include the user's requests and goals (their exact words where they matter), what was decided and why, the files read or changed (paths) and what in them matters, the commands run and what they showed, what is done, what remains, and the next step. Keep exact names, paths, numbers and error messages. Call no tools; write only the summary.`
 }
 
+// `c` cut to `max` bytes (its start and its end), F when it fits.
+@ __cut_text s c0 i max → ?String {
+    : String c ( string_from c0 )
+    ? > ( string_len c ) max {} { ^ @ ?String { F } }
+    : String t ( string_substr c 0 / max 2 )
+    ( string_push_str t `\n…(cut)…\n` )
+    ( string_push_str t ( string_data ( string_substr c - ( string_len c ) / max 4 / max 4 ) ) )
+    ^ @ ?String { T t }
+}
+
 // `msgs` with each message's text cut to `max` bytes (its start and its
-// end): long tool results are what fills a context.
+// end): long tool results are what fills a context. A message with images
+// keeps them; its text parts are cut.
 @ __msgs_cut ( Vec Json ) msgs i max → ( Vec Json ) {
     : ~ ( Vec Json ) out ( vec_new [Json] )
     : ~ i k 0
     ~ < k ( vec_len [Json] msgs ) {
         : Json m ( json_clone ( vec_at [Json] msgs k ) )
         : ~ ? String cut @ ?String { F }
+        : ~ ? Json parts @ ?Json { F }
         ?? ( json_obj_get m `content` ) {
             T v → {
-                ? ( json_is_str v ) {
-                    : String c ( string_from ( json_str_data v ) )
-                    ? > ( string_len c ) max {
-                        : String t ( string_substr c 0 / max 2 )
-                        ( string_push_str t `\n…(cut)…\n` )
-                        ( string_push_str t ( string_data ( string_substr c - ( string_len c ) / max 4 / max 4 ) ) )
-                        = cut @ ?String { T t }
-                    } {}
+                ? ( json_is_str v ) { = cut ( __cut_text ( json_str_data v ) max ) } {}
+                ? ( json_is_arr v ) {
+                    : Json arr ( json_arr_new )
+                    : ~ b any F
+                    : ~ i j 0
+                    ~ < j ( json_arr_len v ) {
+                        ?? ( json_arr_get v j ) {
+                            T pt → {
+                                : ~ b done F
+                                ?? ( json_obj_get pt `text` ) {
+                                    T tv → {
+                                        ? ( json_is_str tv ) {
+                                            ?? ( __cut_text ( json_str_data tv ) max ) {
+                                                T t → {
+                                                    : Json np ( json_clone pt )
+                                                    ( json_obj_set np `text` ( json_str_lit ( string_data t ) ) )
+                                                    ( json_arr_push arr np )
+                                                    = any T
+                                                    = done T
+                                                }
+                                                F → {}
+                                            }
+                                        } {}
+                                    }
+                                    F → {}
+                                }
+                                ? done {} { ( json_arr_push arr ( json_clone pt ) ) }
+                            }
+                            F → {}
+                        }
+                        = j + j 1
+                    }
+                    ? any { = parts @ ?Json { T arr } } {}
                 } {}
             }
             F → {}
         }
         ?? cut { T t → { ( json_obj_set m `content` ( json_str_lit ( string_data t ) ) ) } F → {} }
+        ?? parts { T a → { ( json_obj_set m `content` a ) } F → {} }
         ( vec_push [Json] out m )
         = k + k 1
     }
@@ -1147,6 +1185,14 @@ $ `stdlib/core/option.nu`
             T t → { = sum @ ?String { T t } }
             F e → {
                 = err ( openai_err_text e )
+                // (images the server refuses, as in run_turns: out, the
+                // model told, and the summary asked again)
+                : i est0 . e status
+                ? & & & ! ( __is_overflow e ) < tries 6 == . ss vision 0 & | | == est0 400 == est0 415 == est0 422 ( __msgs_have_images . ss msgs ) {
+                    = . ss req_err ( openai_err_text e )
+                    ( __img_refused ss )
+                    = again T
+                } {}
                 ? & ( __is_overflow e ) < tries 6 {
                     = again T
                     ? > max 4000 {
@@ -1707,9 +1753,11 @@ $ `stdlib/core/option.nu`
             ? > ( string_len rest ) 0 {
                 ( remote_model ( string_data rest ) )
                 = . . ss cfg model rest
-                // (another model, another context)
+                // (another model, another context — and whether it takes
+                // images is not known yet: a refusal then takes them out)
                 = . ss n_ctx 0
                 = . ss win_tries 0
+                = . ss vision 0
             } {}
             ( nurl_print `model: ` )
             ( nurl_print ( string_data . . ss cfg model ) )

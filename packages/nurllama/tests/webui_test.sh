@@ -272,6 +272,25 @@ pc=$(curl -s -H "X-Remote-Secret: $s2" "$base/remote/$r2/poll?wait=1&ack=$sqa")
 [ "$(curl -s -b "$WORK/j1" "$base/web/remote" | jget '[x["closed"] for x in d if x["id"] == '"$rid"']')" = "[True]" ] && ok "a closed session stays closed" || bad "closed after restart"
 r3=$(curl -s -X POST -d '{"client":"agent-test"}' "$base/remote/open" | jget 'd["id"]')
 [ "$r3" -gt "$r2" ] && ok "a new session gets an id never given out" || bad "id reused: $r3 <= $r2"
+# a browser's image: marked in its head, its bytes for the agent (with the
+# session's secret) even after the message was acknowledged and the server
+# restarted; a message whose files hold no image carries one context only
+python3 -c 'import struct,zlib,sys; raw=b"".join(b"\x00"+b"\x10\x80\xf0"*4 for _ in range(4)); c=lambda t,d: struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d)&0xffffffff); sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n"+c(b"IHDR",struct.pack(">IIBBBBB",4,4,8,2,0,0,0))+c(b"IDAT",zlib.compress(raw))+c(b"IEND",b""))' > "$WORK/dot.png"
+fimg=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: image/png' --data-binary @"$WORK/dot.png" "$base/web/uploads?name=dot.png" | jget 'd["id"]')
+curl -s -b "$WORK/j1" -X POST -d "{\"text\":\"see\",\"attachments\":[$fimg]}" "$base/web/remote/$r2/say" >/dev/null
+ftxt=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: text/plain' --data-binary 'plain words' "$base/web/uploads?name=words.txt" | jget 'd["id"]')
+curl -s -b "$WORK/j1" -X POST -d "{\"text\":\"read\",\"attachments\":[$ftxt]}" "$base/web/remote/$r2/say" >/dev/null
+pi=$(curl -s -H "X-Remote-Secret: $s2" "$base/remote/$r2/poll?wait=1&ack=0")
+[ "$(echo "$pi" | jget '[(m["files"][0].get("image"), "context_images" in m) for m in d["inbox"] if m["text"] in ("see", "read")]')" = "[(True, True), (None, False)]" ] \
+    && ok "an image's head says so; context_images only when it differs from context" || bad "image heads: $pi"
+sqi=$(echo "$pi" | jget 'max(m["seq"] for m in d["inbox"])')
+curl -s -o /dev/null -H "X-Remote-Secret: $s2" "$base/remote/$r2/poll?wait=0&ack=$sqi"
+kill "$SRVPID"; wait "$SRVPID" 2>/dev/null
+start_srv
+curl -s -H "X-Remote-Secret: $s2" -o "$WORK/dot.back" "$base/remote/$r2/files/$fimg"
+cmp -s "$WORK/dot.png" "$WORK/dot.back" && ok "… its bytes for the agent after it was acknowledged and the server restarted" || bad "image fetch after ack + restart"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$base/remote/$r2/files/$fimg")" = 404 ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Remote-Secret: $s2" "$base/remote/$r2/files/$u2")" = 404 ] \
+    && ok "… not without the secret, nor a file the session was not sent" || bad "file fetch refusals"
 # a crash right after a push: what it answered 200 for is kept
 [ "$(push2 '{"events":[{"t":"user","text":"just before the crash"}]}')" = 200 ] || bad "push before crash"
 kill -9 "$SRVPID"; wait "$SRVPID" 2>/dev/null
