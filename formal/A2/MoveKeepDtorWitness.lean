@@ -144,7 +144,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
     · cases hv
   have hys : MoveOK K5 [] [0] := fun w hw => by
     rw [List.mem_singleton] at hw; subst hw
-    exact ⟨Ea, hy0, rfl, rfl, rfl, rfl, by simp, hK5.endOK 0, hyn⟩
+    exact ⟨Ea, hy0, rfl, rfl, rfl, rfl, by simp, hK5.endOK 0, hyn, by own_free⟩
   have hk := StmtT.letdk (P := P) (ξ := .none) (F := []) (x := 4) (y := 0) (z := 3) (f := 0) (Ey := Ea) (Ez := intE)
     (H := []) (zs := []) (Γ := K5) rfl (by simp [K5, K4, K2, K1, setE, upd]) (by simp) hy0 hys.d
     (by simp [K5, setE, upd]) rfl (KeepZ.int rfl rfl) (KeepH.nil _ _) (SwapOK.false _ _) rfl (KeepUp.refl _)

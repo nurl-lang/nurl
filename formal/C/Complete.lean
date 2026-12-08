@@ -338,12 +338,12 @@ theorem StmtT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {ξ 
   case withElem => apply StmtT.withElem <;> transfer_premise
   case give => apply StmtT.give <;> transfer_premise
   case callcE =>
-    rename_i h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 _ h18 h19 hdk hnr ih
+    rename_i h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 _ h18 h19 hdk hnr hofc ih
     obtain ⟨sig', hσ', hs, -⟩ := hc.fn_at h9
     exact StmtT.callcE h1 h2 h3 h4 h5 h6 h7 h8 hσ' (by rw [← hs.params, ← hs.resOwn]; exact h10)
       (hs.lends ▸ h11) (hs.rholds ▸ h12) (hs.outHolds ▸ h13) h14 h15 (CallT.complete hc h16) ih h18
       (fun h => h19 (ThruFn.uncomplete hc h))
-      (fun hro hd => hdk (hs.resOwn.trans hro) (by rw [hs.resTy]; exact hd)) hnr
+      (fun hro hd => hdk (hs.resOwn.trans hro) (by rw [hs.resTy]; exact hd)) hnr hofc
   case scopeD =>
     apply StmtT.scopeD <;> transfer_premise
     obtain ⟨E, t, h1, h2, h3, h4, h5, h6⟩ := (‹∃ E t, _ ∧ _ ∧ _ ∧ _ ∧ DropFnOK P _ t ∧ _›)

@@ -29,10 +29,10 @@ theorem NoSelf.reView {Γ0 : Ctx} {sv : Var} {E : Entry} (h : NoSelf Γ0)
   have key : ∀ a c, Reaches (A2.setE Γ0 sv E) a c → c ≠ sv ∧ (a ≠ sv → Reaches Γ0 a c) := by
     intro a c hr
     induction hr with
-    | @dir v Ev d hv hd hn =>
+    | @dir v Ev d hv hd hn ho =>
       rcases setE_get hv with ⟨rfl, rfl⟩ | ⟨hvs, hv0⟩
       · exact ⟨fun e => hE (by rw [← e]; exact List.mem_map_of_mem hd), fun h => absurd rfl h⟩
-      · exact ⟨fun e => hno v Ev hv0 hvs (by rw [← e]; exact List.mem_map_of_mem hd), fun _ => .dir hv0 hd hn⟩
+      · exact ⟨fun e => hno v Ev hv0 hvs (by rw [← e]; exact List.mem_map_of_mem hd), fun _ => .dir hv0 hd hn ho⟩
     | @thru v p r Ep _ hp hpm hpl _ ih1 ih2 =>
       have hps : p ≠ sv := fun e => by
         subst e; simp [A2.setE] at hp; subst hp; exact hm hpm

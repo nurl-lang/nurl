@@ -212,7 +212,7 @@ theorem noSelfDepOpt_sound {Γ : Ctx} (h : ∀ v, noSelfDepOpt v (Γ v) = true) 
   · rw [hl] at h0; cases h0
   · exact absurd hk h0
   · have := List.all_eq_true.mp h0 d hd
-    simpa [hnm] using this
+    exact fun _ => by simpa [hnm] using this
 
 theorem noSelfDepTree_sound {T : CtxT Entry} (h : noSelfDepTree T = true) : NoSelfDep T.get :=
   noSelfDepOpt_sound (allKeyGo_sound (fun _ => rfl) h)
@@ -256,7 +256,7 @@ theorem nnrOpt_sound {Γ Γ' : Ctx} {unr : Var → Bool}
     (hunr : ∀ v, unr v = true → ∀ q Eq, Γ' q = some Eq → Eq.mode = .rootb → Eq.live = true →
       ∀ e ∈ Eq.vdeps, e.kind.isName = false → e.root ≠ v)
     (h : ∀ v, nnrOpt Γ' unr v (Γ v) (Γ' v) = true) : NewNoReach Γ Γ' := by
-  intro v E' hv hl hn d hd hnm
+  intro v E' hv hl hn d hd hnm _
   have := h v
   rw [hv] at this
   simp only [nnrOpt, Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not] at this

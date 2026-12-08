@@ -122,8 +122,8 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
   have hys : MoveOK K6 [] [0, 2] := fun w hw => by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
     rcases hw with rfl | rfl
-    · exact ⟨Ea, hy0, rfl, rfl, rfl, rfl, by simp, hK6.endOK _, hyn _⟩
-    · exact ⟨Ea, hy2, rfl, rfl, rfl, rfl, by simp, hK6.endOK _, hyn _⟩
+    · exact ⟨Ea, hy0, rfl, rfl, rfl, rfl, by simp, hK6.endOK _, hyn _, by own_free⟩
+    · exact ⟨Ea, hy2, rfl, rfl, rfl, rfl, by simp, hK6.endOK _, hyn _, by own_free⟩
   have hk := StmtT.letk (P := P) (ξ := .none) (F := []) (x := 6) (y := 0) (z := 2) (Ey := Ea) (Ez := Ea)
     (H := Ea.held) (zs := [2]) (Γ := K6) rfl (by simp [K6, K5, K4, K3, K2, K1, setE, upd]) (by simp) hy0 hys
     hy2 rfl b_keepZ (KeepH.nil _ _) (SwapOK.false _ _) h7.ofNone

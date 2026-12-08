@@ -47,7 +47,7 @@ theorem MInv.add {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x = no
   -- AGORA-1077: a fresh binding is reached from nothing bound
   have hself : NoSelf (setE Γ x E) := by
     have hnr : E.mode ≠ .rootb := by rcases hout.mode with h | h <;> rw [h] <;> simp
-    refine noSelf_upd hi.noSelf (fun h => absurd h hnr) fun hl hn d hdd hnm => ?_
+    refine noSelf_upd hi.noSelf (fun h => absurd h hnr) fun hl hn d hdd hnm _ => ?_
     have hn' : E.ty ≠ .int := by
       rcases hn with h | h
       · exact h
@@ -383,7 +383,7 @@ theorem ViewsOK.rootTo {m : Mem} {τ : Ty} {T : Val} {H : List Dep} {y x : Var} 
 theorem MInv.rootTo {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x y : Var} {E : Entry}
     (hx : Γ x = some E) (hos : E.mode.ownSlot = true) (hy : m.st y = some ⟨true, Option.none⟩)
     (hyo : ∃ Ey, Γ y = some Ey ∧ Ey.mode.ownSlot = true)
-    (hyE : E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ d ∈ E.held, d.kind.isName = false → d.root ≠ y) :
+    (hyE : E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ d ∈ E.held, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
     MInv m (setE Γ x (E.rootTo y x)) := by
   have hrb : E.mode ≠ .rootb := fun h => by rw [h] at hos; cases hos
   obtain ⟨slx, hslx, hokx, hsx⟩ := hi.slot x E hx
@@ -540,7 +540,7 @@ theorem setE_setE_same (Γ : Ctx) (x : Var) (A B : Entry) : setE (setE Γ x A) x
     itself** (`(Rhs.var y).bindE`; anything not an owner as it is). -/
 theorem MInv.bindEvar {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x y : Var} {E : Entry} (hx : Γ x = some E)
     (hy : m.st y = some ⟨true, Option.none⟩) (hyo : ∃ Ey, Γ y = some Ey ∧ Ey.mode.ownSlot = true)
-    (hyE : E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ d ∈ E.held, d.kind.isName = false → d.root ≠ y) :
+    (hyE : E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ d ∈ E.held, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
     MInv m (setE Γ x ((Rhs.var y).bindE x E)) := by
   by_cases hmo : E.mode = .own
   · rw [Rhs.bindE_var_own hmo]; exact hi.rootTo hx (by rw [hmo]; rfl) hy hyo hyE
@@ -558,7 +558,7 @@ theorem MInv.pushE {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x y : Var} {Ey E : Ent
     (hos : E.mode.ownSlot = true)
     (hy : Ey.ty.owning = true → m.st y = some ⟨true, Option.none⟩ ∧ ∃ Ey', Γ y = some Ey' ∧ Ey'.mode.ownSlot = true)
     (hyE : Ey.ty.owning = true → E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ d ∈ E.held,
-      d.kind.isName = false → d.root ≠ y) :
+      d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
     MInv m (setE Γ x (pushE y x Ey E)) := by
   rcases pushE_cases y x Ey E with he | ⟨ho, _, he⟩ <;> rw [he]
   · have hΓ : setE Γ x E = Γ := funext fun v => by
@@ -577,10 +577,10 @@ theorem PushArg.noRootY {Γ Γ1 : Ctx} {F : List Var} {y : Var} {Ey : Entry} {t 
     (hw : NoSelfDep Γ) (hy : Γ y = some Ey) (hl : Ey.live = true) (hty : Ey.ty = t)
     (hpa : PushArg Γ F y Ey t D Γ1) (ho : t.owning = true) {x : Var} {Ex1 : Entry} (hx1 : Γ1 x = some Ex1)
     (hxy : x ≠ y) (hl1 : Ex1.live = true) (hn1 : Ex1.ty ≠ .int ∨ Ex1.mode = .rootb) :
-    ∀ d ∈ Ex1.held ++ D, d.kind.isName = false → d.root ≠ y := by
+    ∀ d ∈ Ex1.held ++ D, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y := by
   cases hpa with
-  | move _ _ _ _ _ =>
-    intro d hd hnm he
+  | move _ _ _ _ _ _ =>
+    intro d hd hnm hko he
     simp only [setE, upd_ne _ _ hxy, A2.kill] at hx1
     obtain ⟨E0, h0, rfl⟩ := Option.map_eq_some_iff.mp hx1
     rcases List.mem_append.mp hd with hd | hd
@@ -589,7 +589,7 @@ theorem PushArg.noRootY {Γ Γ1 : Ctx} {F : List Var} {y : Var} {Ey : Entry} {t 
         (List.mem_append_right _ hd) he
       cases hkd : d.kind <;> simp_all [Eff.kills, Kind.isName]
     · exact hw _ _ hy hl (Or.inl (by rw [hty]; intro h; rw [h] at ho; cases ho)) d
-        (List.mem_append_right _ hd) hnm he
+        (List.mem_append_right _ hd) hnm hko he
   | int => cases ho
   | slice => cases ho
 
@@ -766,10 +766,10 @@ theorem push_take {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} (hi : MInv m Γ)
     (hty : Ey.ty = t) (hno : y ∉ F → NoHeld Γ y) (hpa : PushArg Γ F y Ey t D Γ1) {v : Val} (htk : TakeVal m y v m1) :
     RhsPost m m1 Γ Γ1 F ∧ Pushed m1 Γ1 t v D := by
   cases hpa with
-  | move ho hm hyF hpin hds =>
+  | move ho hm hyF hpin hds hof =>
     cases htk with
     | own hv =>
-      obtain ⟨post, out⟩ := rhs_move hi hanch hy hl hm hyF hpin (HeldSpared.of_none (hno hyF) _ _) hv hds
+      obtain ⟨post, out⟩ := rhs_move hi hanch hy hl hm hyF hpin (HeldSpared.of_none (hno hyF) _ _) hv hds hof
       obtain ⟨_, hwf, hvs, hnd, hal, hdis, hsf, hnp⟩ := out.valOwn rfl
       have hnint : Ey.ty ≠ .int := fun h => by rw [hty] at h; rw [h] at ho; cases ho
       refine ⟨post, PushedN.mk (hty ▸ hwf) (hty ▸ hvs) hnd hal hdis (fun r hr => ?_) hsf out.held out.pkgs
@@ -2193,7 +2193,8 @@ theorem rhs_remove {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     {y : Var} {E : Entry} {t : Ty} (hy : Γ y = some E) (hl : E.live = true) (hty : E.ty = .vec t)
     (hcan : canDo E.mode .drop) (hyF : y ∉ F) (hno : NoHeld Γ y)
     {t' : Ty} {c d n : Nat} {es : List Val} (hn : n < es.length)
-    (hT : m.st y = some ⟨true, some (.node t' c d es)⟩) (hds : DtorSafe Γ .drop t.holdsView y) :
+    (hT : m.st y = some ⟨true, some (.node t' c d es)⟩) (hds : DtorSafe Γ .drop t.holdsView y)
+    (hof : OwnFree y E) :
     RhsPost m (m.set y ⟨true, some (.node t' c d (es.eraseIdx n))⟩) Γ (kill .drop t.holdsView y Γ) F ∧
     RhsOut (m.set y ⟨true, some (.node t' c d (es.eraseIdx n))⟩) (kill .drop t.holdsView y Γ)
       (popE y E t) es[n] es[n].owns := by
@@ -2261,7 +2262,7 @@ theorem rhs_remove {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     have := hpm.rootb p E0 h0 (hmo ▸ hrb); rw [hp'] at this; cases this
     exact hanch p _ h0 hrb
   obtain ⟨post, out⟩ := rhs_pop hpm.inv hanch1 hy1 hl hty hcan hyF
-    (HeldSpared.of_none hno1 .drop) hT1 hds1
+    (HeldSpared.of_none hno1 .drop) hT1 hds1 hof
   have hm2 : m1.set y ⟨true, some (.node t' c d (es.eraseIdx n))⟩ =
       m.set y ⟨true, some (.node t' c d (es.eraseIdx n))⟩ :=
     Mem.set_set _ _ _ _
@@ -2284,7 +2285,7 @@ theorem rhs_remove {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
 theorem RhsPost.rootTo {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} (post : RhsPost m m1 Γ Γ1 F)
     {x y : Var} {E : Entry} (hx : Γ1 x = some E) (hos : E.mode.ownSlot = true) (hdb : E.dbind = false)
     (hy : m1.st y = some ⟨true, Option.none⟩) (hyo : ∃ Ey, Γ1 y = some Ey ∧ Ey.mode.ownSlot = true)
-    (hyE : E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ d ∈ E.held, d.kind.isName = false → d.root ≠ y) :
+    (hyE : E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ d ∈ E.held, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
     RhsPost m m1 Γ (setE Γ1 x (E.rootTo y x)) F := by
   have hrb : E.mode ≠ .rootb := fun h => by rw [h] at hos; cases hos
   refine ⟨post.inv.rootTo hx hos hy hyo hyE, post.nv, post.nid, post.dom, post.frz,
@@ -2405,7 +2406,7 @@ theorem assign_post {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var}
           show Ex.mode.frame; rw [← hm1]; exact hm
         · exact ⟨killE .replace false x Er, by simp [upd_ne _ _ hrx, A2.kill, hr],
             by rw [killE_mode]; exact hm⟩,
-      out.noPkgS rfl, fun _ _ d hdd _ => by
+      out.noPkgS rfl, fun _ _ d hdd _ _ => by
         rw [vdeps_mode hos] at hdd
         refine NoReachX.le (ReachLe.kill _ _ _ _) ⟨fun h => hxd (h ▸ List.mem_map_of_mem (f := Dep.root) hdd), ?_⟩
         exact NoHeld.noReach hanch1 hxF hno d.root⟩
@@ -2479,7 +2480,7 @@ theorem rhs_take {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : R
     {y : Var} {E : Entry} {t : Ty} (hy : Γ y = some E) (hl : E.live = true) (hty : E.ty = .vec t)
     (hhv : t.holdsView = false)
     (hcan : canDo E.mode .replace) (hyF : y ∉ F) (hno : NoHeld Γ y) (hpin : NoPin Γ y) (hds : DtorSafe Γ .replace false y)
-    {u : Ty} {c d : Nat} {es : List Val} (hT : m.st y = some ⟨true, some (.node u c d es)⟩) :
+    (hof : OwnFree y E) {u : Ty} {c d : Nat} {es : List Val} (hT : m.st y = some ⟨true, some (.node u c d es)⟩) :
     RhsPost m (({ m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 } : Mem).set y
         ⟨true, some (.node u m.nid (m.nid + 1) [])⟩) Γ
       (setE (kill .replace false y Γ) y ⟨E.ty, E.mode, true, [], [], false, false, false, false⟩) F ∧
@@ -2499,7 +2500,7 @@ theorem rhs_take {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : R
   subst hu
   have hok : (Ty.vec u).ok = true := by have := hi.tyok hy; rwa [hty] at this
   -- the move
-  obtain ⟨post1, out1⟩ := rhs_move hi hanch hy hl hm hyF hpin (HeldSpared.of_none hno _ _) hT hds
+  obtain ⟨post1, out1⟩ := rhs_move hi hanch hy hl hm hyF hpin (HeldSpared.of_none hno _ _) hT hds hof
   let m1 := m.set y ⟨true, none⟩
   let Γ1 := setE (kill .replace false y Γ) y { E with live := false, dtor := false }
   have hy1 : Γ1 y = some { E with live := false, dtor := false } := by simp [Γ1, setE]
@@ -2561,7 +2562,7 @@ theorem rhs_takeS {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : 
     {y : Var} {E : Entry} {b : Ty} (hy : Γ y = some E) (hl : E.live = true) (hty : E.ty = .sum .int b)
     (hhv : b.holdsView = false)
     (hcan : canDo E.mode .replace) (hyF : y ∉ F) (hno : NoHeld Γ y) (hpin : NoPin Γ y)
-    (hds : DtorSafe Γ .replace false y)
+    (hds : DtorSafe Γ .replace false y) (hof : OwnFree y E)
     {p : Val} (hT : m.st y = some ⟨true, some (.inr p)⟩) :
     RhsPost m (m.set y ⟨true, some (.inl (.int 0))⟩) Γ
       (setE (kill .replace false y Γ) y ⟨E.ty, E.mode, true, [], [], false, false, false, false⟩) F ∧
@@ -2574,7 +2575,7 @@ theorem rhs_takeS {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : 
     · exact absurd h (hi.noInout y E b' hy)
   have hok : (Ty.sum .int b).ok = true := by have := hi.tyok hy; rwa [hty] at this
   -- the move of the whole value
-  obtain ⟨post1, out1⟩ := rhs_move hi hanch hy hl hm hyF hpin (HeldSpared.of_none hno _ _) hT hds
+  obtain ⟨post1, out1⟩ := rhs_move hi hanch hy hl hm hyF hpin (HeldSpared.of_none hno _ _) hT hds hof
   let m1 := m.set y ⟨true, none⟩
   let Γ1 := setE (kill .replace false y Γ) y { E with live := false, dtor := false }
   have hy1 : Γ1 y = some { E with live := false, dtor := false } := by simp [Γ1, setE]
@@ -2771,9 +2772,9 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
   | new ht =>
     cases he with
     | new hes => exact rhs_new hi ht hes
-  | moveOwn hy hl hm hyF hpin hds =>
+  | moveOwn hy hl hm hyF hpin hds hof =>
     cases he with
-    | moveOwn hv => exact rhs_move' hi hanch hy hl hm.ownSlot hyF hpin (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) _ _) hv hds
+    | moveOwn hv => exact rhs_move' hi hanch hy hl hm.ownSlot hyF hpin (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) _ _) hv hds hof
     | copy hv =>
       obtain ⟨T, hT, _⟩ := hi.own_val hy hl hm.ownSlot
       rw [hT] at hv; cases hv
@@ -2791,10 +2792,10 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
       obtain ⟨w, hw, _⟩ := hi.bor_val hy hl (by rw [hm]; rfl)
       rw [hw] at hv; cases hv
     | copy hv => exact ⟨RhsPost.same hi, (out_copyBor hi hy hl hm hv).setDtor false false⟩
-  | moveUp hy hl hm hyF hpin hds hty hle =>
+  | moveUp hy hl hm hyF hpin hds hty hle hof =>
     cases he with
     | moveOwn hv =>
-      obtain ⟨hp, ho⟩ := rhs_move hi hanch hy hl hm hyF hpin (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) _ _) hv hds
+      obtain ⟨hp, ho⟩ := rhs_move hi hanch hy hl hm hyF hpin (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) _ _) hv hds hof
       exact ⟨hp, ho.up hty hle⟩
     | copy hv =>
       obtain ⟨T, hT, _⟩ := hi.own_val hy hl (by rw [hm]; rfl)
@@ -2848,12 +2849,12 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
   | sat hy hl ht hx =>
     cases he with
     | sat hn hv _ _ _ hda => exact ⟨RhsPost.same hi, (out_sat hi hy hl ht hn hv hda).setFresh _⟩
-  | pop hy hl ht hcan hyF hds =>
+  | pop hy hl ht hcan hyF hds hof =>
     cases he with
-    | pop hT _ _ => exact rhs_pop hi hanch hy hl ht hcan hyF (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) .drop) hT hds
-  | remove hy hl ht hcan hyF hds _ =>
+    | pop hT _ _ => exact rhs_pop hi hanch hy hl ht hcan hyF (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) .drop) hT hds hof
+  | remove hy hl ht hcan hyF hds _ hof =>
     cases he with
-    | remove hn hT _ _ _ => exact rhs_remove hi hanch hy hl ht hcan hyF (hno _ (by simp [Rhs.vars]) hyF) hn hT hds
+    | remove hn hT _ _ _ => exact rhs_remove hi hanch hy hl ht hcan hyF (hno _ (by simp [Rhs.vars]) hyF) hn hT hds hof
 
   | @pair y z Ey Ez Γ1 Γ2 Dy Dz hy hly hpa1 hz hlz hpa2 hzd =>
     cases he with
@@ -2929,10 +2930,10 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
   | @getr _ _ _ _ f hy hl hty =>
     cases he with
     | getr hv => exact ⟨RhsPost.same hi, ((out_getr hi hy hl hty hv).setFresh f).setHeldFresh f⟩
-  | takel hy hl hm hty hyF hpin hds =>
+  | takel hy hl hm hty hyF hpin hds hof =>
     cases he with
     | takel hv =>
-      obtain ⟨post, out⟩ := rhs_move hi hanch hy hl hm hyF hpin (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) _ _) hv hds
+      obtain ⟨post, out⟩ := rhs_move hi hanch hy hl hm hyF hpin (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) _ _) hv hds hof
       obtain ⟨hok, hne, hwf, hvi, hai⟩ := take_facts hty (hi.tyok hy)
       obtain ⟨_, hw, _⟩ := out.valOwn rfl
       have hw := hwf _ hw
@@ -2941,10 +2942,10 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
         exact ⟨post, out_part out hne hwa (Sub.inl (Sub.refl _))
           (fun s x h => hvi _ s x (ViewIn.inl h)) (by simp) hok.1
           (fun u k p h => hai _ u k p (ArcIn.inl h))⟩
-  | taker hy hl hm hty hyF hpin hds =>
+  | taker hy hl hm hty hyF hpin hds hof =>
     cases he with
     | taker hv =>
-      obtain ⟨post, out⟩ := rhs_move hi hanch hy hl hm hyF hpin (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) _ _) hv hds
+      obtain ⟨post, out⟩ := rhs_move hi hanch hy hl hm hyF hpin (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) _ _) hv hds hof
       obtain ⟨hok, hne, hwf, hvi, hai⟩ := take_facts hty (hi.tyok hy)
       obtain ⟨_, hw, _⟩ := out.valOwn rfl
       have hw := hwf _ hw
@@ -3070,14 +3071,14 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
       obtain ⟨⟨bl', hbl', hrd⟩, _⟩ := hi.lends_val ha hl hty hv
       rw [hbl'] at hbk; cases hbk; rw [hrd]
       exact ⟨RhsPost.same hi, out_arcGet hi ha hl hty hhv hfn hv⟩
-  | @take y E t hy hl hty hhv hcan _ hyF hpin hds =>
+  | @take y E t hy hl hty hhv hcan _ hyF hpin hds hof =>
     cases he with
-    | take hT => exact rhs_take hi hanch hy hl hty hhv hcan hyF (hno _ (by simp [Rhs.vars]) hyF) hpin hds hT
+    | take hT => exact rhs_take hi hanch hy hl hty hhv hcan hyF (hno _ (by simp [Rhs.vars]) hyF) hpin hds hof hT
     | takeS hT => exact (hi.take_vec_inr hy hl hty hcan hT).elim
-  | @takeS y E b hy hl hty hhv hcan _ hyF hpin hds =>
+  | @takeS y E b hy hl hty hhv hcan _ hyF hpin hds hof =>
     cases he with
     | take hT => exact (hi.takeS_node hy hl hty hcan hT).elim
-    | takeS hT => exact rhs_takeS hi hanch hy hl hty hhv hcan hyF (hno _ (by simp [Rhs.vars]) hyF) hpin hds hT
+    | takeS hT => exact rhs_takeS hi hanch hy hl hty hhv hcan hyF (hno _ (by simp [Rhs.vars]) hyF) hpin hds hof hT
 
 /-- `= x r`: the right-hand side runs, `x`'s old value is dropped, and `x`
     takes the new one. -/
@@ -3450,7 +3451,7 @@ theorem push_growN {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
         · subst hne
           by_cases hks : k = .share
           · -- (AGORA-1159: none of its views is through `x`, `MInv.noSelf`)
-            subst hks; exact absurd rfl (hi.held_ne hx hl hnint _ hd rfl)
+            subst hks; exact absurd rfl (hi.noSelf.noSelfDep _ Ex hx hl (Or.inl hnint) _ (List.mem_append_right _ hd) rfl (fun h => by cases h))
           · exact (viewAt_not_self hT hsfT (ViewIn.child h hin) hks ha).elim
         exact (keep_notx hi hanch hxF hst (hrootH _ hd) hne).1 d0 o0 l0 s ha
       · simp at h; subst h
@@ -3544,11 +3545,11 @@ theorem push_growN {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
           simp only [Option.some.injEq] at hT0; subst hT0; exact hvsN⟩,
         fun _ T hT => by cases hT; rw [hty]; exact hshN, FreshE.of_ownSlot hos,
         NoPkgS.of_wfv fun U hU => by cases hU; rw [hty]; exact hwT',
-        fun _ hn dd hdd' hnm' => by
+        fun _ hn dd hdd' hnm' hko => by
           simp only [Entry.vdeps, hos, ↓reduceIte, List.nil_append, List.mem_append] at hdd'
           refine NoReachX.le (ReachLe.kill _ _ _ _) ?_
           rcases hdd' with h | h
-          · exact noSelf_old hi.noSelf hx hl (Or.inl hn) (by simp [Entry.vdeps, hos, h]) hnm'
+          · exact noSelf_old hi.noSelf hx hl (Or.inl hn) (by simp [Entry.vdeps, hos, h]) hnm' hko
           · refine ⟨fun he => hxD (he ▸ List.mem_map_of_mem (f := Dep.root) h), ?_⟩
             refine NoHeld.noReach hanch hxF (fun p E hp hm d hd hdx hha => ?_) dd.root
             have hv : t'.holdsView = true := by
@@ -3624,7 +3625,7 @@ theorem push_grow {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
     (hds : DtorSafe Γ1 .realloc t.holdsView x) (hhs : HeldSpared Γ1 .realloc t.holdsView x) :
     MInv ({ m1 with alloc := A', nid := N' }.set x ⟨true, some (.node t' c d' (es ++ [v]))⟩)
       (setE (kill .realloc t.holdsView x Γ1) x { Ex with held := Ex.held ++ D }) :=
-  push_growN hi hanch hx hl hcan hxF hty hT hp hxD hD hre hds hhs fun c hc => List.mem_append_right _ (hp.nin c hc)
+  push_growN hi hanch hx hl hcan hxF hty hT hp hxD hD hre hds hhs (fun c hc => List.mem_append_right _ (hp.nin c hc))
 
 /-- Removing a borrowed slot leaves every other root's memory as it was. -/
 theorem rootKeep_rmbor {m : Mem} {p : Var} {w : Option Val} (hp : m.st p = some ⟨false, w⟩)
@@ -4018,20 +4019,25 @@ theorem comp_isName_false {a k : Kind} (h : (comp a k).isName = false) :
     ends it reached before: what depended on the parameter depends on what
     the parameter depended on, which the parameter reached. -/
 theorem Reaches.exitRoot {Γ' : Ctx} {p : Var} {D : List Dep}
-    (hR : ∀ d ∈ D, d.kind.isName = false →
+    (hR : ∀ d ∈ D, d.kind.isName = false → (d.kind = .own → d.root ≠ p) →
       ∃ Ep, Γ' p = some Ep ∧ Ep.mode = .rootb ∧ Ep.live = true ∧ Reaches Γ' p d.root)
     {v r : Var} (h : Reaches (A2.exitRoot p D Γ') v r) : Reaches Γ' v r := by
   induction h with
-  | @dir w E d hw hd hnm =>
+  | @dir w E d hw hd hnm ho =>
     have hwp : w ≠ p := fun h => by subst h; simp [A2.exitRoot] at hw
     simp only [A2.exitRoot, upd_ne _ _ hwp] at hw
     obtain ⟨E0, h0, rfl⟩ := Option.map_eq_some_iff.mp hw
     rw [vdeps_reroot] at hd
     rcases mem_reroot hd with ⟨hd0, _⟩ | ⟨k, d', hpk, hd', rfl⟩
-    · exact .dir h0 hd0 hnm
+    · exact .dir h0 hd0 hnm ho
     · obtain ⟨hk', hk⟩ := comp_isName_false hnm
-      obtain ⟨Ep, hp, hm, hl, hr⟩ := hR d' hd' hk'
-      exact .thru (.dir h0 hpk hk) hp hm hl hr
+      have hpw : (⟨p, k⟩ : Dep).kind = .own → (⟨p, k⟩ : Dep).root ≠ w := fun _ h => hwp h.symm
+      -- (AGORA-1179: what views `p`'s own tree reaches `p` itself)
+      by_cases hsp : d'.kind = .own ∧ d'.root = p
+      · show Reaches Γ' w d'.root
+        rw [hsp.2]; exact .dir h0 hpk hk hpw
+      obtain ⟨Ep, hp, hm, hl, hr⟩ := hR d' hd' hk' fun hko hr => hsp ⟨hko, hr⟩
+      exact .thru (.dir h0 hpk hk hpw) hp hm hl hr
   | @thru w q r' Eq _ hq hm hl _ ih1 ih2 =>
     have hqp : q ≠ p := fun h => by subst h; simp [A2.exitRoot] at hq
     simp only [A2.exitRoot, upd_ne _ _ hqp] at hq
@@ -4048,8 +4054,8 @@ theorem NoSelf.exitRoot {Γ : Ctx} (h : NoSelf Γ) {p : Var} {Ep : Entry} (hp : 
   have hvp : v ≠ p := fun e => by subst e; simp [A2.exitRoot] at hv'
   simp only [A2.exitRoot, upd_ne _ _ hvp] at hv'
   obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.mp hv'
-  refine h v E hE hl' hn (Reaches.exitRoot (fun d hd hnm => ?_) hr)
-  exact ⟨Ep, hp, hm, hl, .dir hp (by simpa [Entry.vdeps, hos] using hd) hnm⟩
+  refine h v E hE hl' hn (Reaches.exitRoot (fun d hd hnm ho => ?_) hr)
+  exact ⟨Ep, hp, hm, hl, .dir hp (by simpa [Entry.vdeps, hos] using hd) hnm ho⟩
 
 /-- The end of a borrowed parameter's scope. -/
 theorem step_rbindExit {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)

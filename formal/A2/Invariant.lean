@@ -2771,7 +2771,10 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- A2-drop.3a: a field of a destructor type goes to its `letd` first
       -- thing, whose scope runs the destructor where the field's binding ends
       (hdx : a.holdsDtor = true → x ∈ s.movedFirst ∧ x ∉ s.assigns := by dtor_head)
-      (hdz : b.holdsDtor = true → z ∈ s.movedFirst ∧ z ∉ s.assigns := by dtor_head) :
+      (hdz : b.holdsDtor = true → z ∈ s.movedFirst ∧ z ∉ s.assigns := by dtor_head)
+      -- AGORA-1179: `y` views no part of its own tree (a field viewing its
+      -- sibling would be taken apart from what it views)
+      (hof : OwnFree y E := by own_free) :
       StmtT P ξ Γ F (.unpair y x z s) (exitScope x (exitScope z Δ))
   | callc {Γ Γ1 Δ : Ctx} {F : List Var} {x c : Var} {j : Nat} {zs : List Var} {k : Stmt}
       {Ec E : Entry} {ms : List Nat} {q : Cross} {σ : Nat} {sig : Fn}
@@ -3008,7 +3011,10 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- AGORA-1095: a closure handed its own environment replaces no binding
       -- by name, nor do the arguments beside it (a cut: `callc`'s proof covers
       -- the receiver's own replaced captures)
-      (hnr : NoRepl (kill .replace false c Γ) (c :: zs) := by no_repl) :
+      (hnr : NoRepl (kill .replace false c Γ) (c :: zs) := by no_repl)
+      -- AGORA-1179: the environment moves out of `c` and back, so `c` holds
+      -- no view of its own tree (`OwnFree`, as every move's)
+      (hofc : OwnFree c Ec := by own_free) :
       StmtT P ξ Γ F (.callcE x c j zs k) (exitScope x Δ)
   | scopeD {Γ Δ : Ctx} {F : List Var} {x : Var} {f : Nat} {s : Stmt} :
       -- (A2-drop.3a: of the destructor type `Ty.dtor f t`, whose destructor `f` is)

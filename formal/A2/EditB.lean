@@ -546,7 +546,7 @@ theorem MInv.reset {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex E0 : Entr
     (hN : Ex.live = true → (Ex.ty ≠ .int ∨ Ex.mode = .rootb) → NameOK Γ Ex)
     (hnm : NamesIn w Ex.held)
     (hpf : ∀ i, PkgNames m Γ Ex w i → PkgFreeId m i)
-    (hS : Ex.live = true → (Ex.ty ≠ .int ∨ Ex.mode = .rootb) → ∀ d ∈ Ex.vdeps, d.kind.isName = false →
+    (hS : Ex.live = true → (Ex.ty ≠ .int ∨ Ex.mode = .rootb) → ∀ d ∈ Ex.vdeps, d.kind.isName = false → (d.kind = .own → d.root ≠ x) →
       NoReachX Γ x d) (hfe : FreshE Γ Ex := by fresh_e) :
     MInv m (A2.setE Γ x Ex) where
   dom v := by
@@ -656,7 +656,7 @@ theorem MInv.editB_rest {m' : Mem} {Γ1 : Ctx} {F : List Var} (hw : CtxWF Γ1) (
     (fun _ hn' => ?_) (fun c' hc' => by simp [Val.names] at hc')
     (fun i hn' => hpf i (hn'.mono (Clean.of_same fun v E' hv => by
       obtain ⟨E, hE, hm, hp, hh⟩ := killNames_back _ hv; exact ⟨E, hE, hm, hp, fun _ => hh⟩)))
-    (fun hl' hn' _ hd hnm => (noSelf_old hns hx hl' hn' hd hnm).le (ReachLe.killNames _ _))
+    (fun hl' hn' _ hd hnm hko => (noSelf_old hns hx hl' hn' hd hnm hko).le (ReachLe.killNames _ _))
     ((hfr x Ex hx).mono ((KeepsFrame.refl Γ1).killNames _))
   · obtain ⟨Er, hEr, hro⟩ := hw x Ex hx hl hn' r hr
     obtain ⟨Er', hEr', hEr'c⟩ := killNames_entry (thruDeps op Γ1 Ex.ty Ex.path) hEr
@@ -1810,7 +1810,7 @@ theorem NewSlot.edit {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi : MI
     (hst : ∀ v, v ≠ o → m'.st v = m1.st v) (hhv : t.holdsView = false)
     (hr : Repl (.node t c d es) (.node t c d' es') T T') (hw' : WFv (.vec t) (.node t c d' es'))
     (hblk : m'.blk = m1.blk) (hsh' : SharesOK m' (.vec t) (.node t c d' es'))
-    (hnsh : Eo.dtor = true → Eo.ty ≠ .int → (⟨o, .share⟩ : Dep) ∉ Eo.vdeps) :
+    (hnsh : Eo.dtor = true → Eo.ty ≠ .int → (⟨o, .share⟩ : Dep) ∉ Eo.vdeps) (hen : e ≠ .none) :
     NewSlot m' (A2.kill e false o Γ1) o Eo (some (killE e false o Eo)) := by
   have hos : Eo.mode.ownSlot = true := by rw [hmo]; rfl
   obtain ⟨sl0, hsl0, hok0, hs0⟩ := hi.slot o Eo ho
@@ -1861,16 +1861,16 @@ theorem NewSlot.edit {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi : MI
     fun h => by rw [killE_dbind] at h; rw [killE_ty]; exact hi.wf.view o Eo ho h, ?_, ?_,
     FreshE.of_ownSlot (by rw [killE_mode]; exact hos),
     NoPkgS.of_wfv fun U hU => by cases hU; rw [killE_ty]; exact hwT',
-    fun hl hn d hd hnm => by
+    fun hl hn d hd hnm hko => by
       rw [killE_vdeps] at hd; rw [killE_ty] at hn
-      exact (noSelf_old hi.noSelf ho (hlive hl) (Or.inl hn) hd hnm).le (ReachLe.kill _ _ _ _)⟩
+      exact (noSelf_old hi.noSelf ho (hlive hl) (Or.inl hn) hd hnm hko).le (ReachLe.kill _ _ _ _)⟩
   · -- the views of the live owner
     have hl := hlive hl'
     obtain ⟨T1, hT1, hv1⟩ := hlv0 hl
     cases hT1
     rw [killE_ty, killE_held]
     -- (AGORA-1159: none of its views is through `o`, `MInv.noSelf`)
-    exact ViewsOK.keep_noSelf hvin (hi.held_ne ho hl hnint)
+    exact ViewsOK.keep_noSelf hvin (hi.held_ne ho hl hnint (killE_live_own_held hl' hen (Or.inl hnint)))
       (hkeep fun dep hd _ => wf_held hi ho hl hnint dep.root (List.mem_map_of_mem hd)) hv1 (BlkLe.of_eq hblk)
   · -- its roots are bound
     rw [killE_vdeps] at hr'
@@ -1956,7 +1956,7 @@ theorem NewSlot.edit_ne {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi :
     (hst : ∀ v, v ≠ o → m'.st v = m1.st v) (hhv : t.holdsView = false)
     (hr : Repl (.node t c d es) (.node t c d' es') T T') (hw' : WFv (.vec t) (.node t c d' es'))
     (hblk : m'.blk = m1.blk) (hsh' : SharesOK m' (.vec t) (.node t c d' es'))
-    (hnsh : Eo.dtor = true → Eo.ty ≠ .int → (⟨o, .share⟩ : Dep) ∉ Eo.vdeps) :
+    (hnsh : Eo.dtor = true → Eo.ty ≠ .int → (⟨o, .share⟩ : Dep) ∉ Eo.vdeps) (hen : e ≠ .none) :
     NewSlot m' (A2.kill e false o Γ1) o Eo (some (killE e false o Eo)) := by
   have hos : Eo.mode.ownSlot = true := by rw [hmo]; rfl
   obtain ⟨sl0, hsl0, hok0, hs0⟩ := hi.slot o Eo ho
@@ -2007,16 +2007,16 @@ theorem NewSlot.edit_ne {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi :
     fun h => by rw [killE_dbind] at h; rw [killE_ty]; exact hi.wf.view o Eo ho h, ?_, ?_,
     FreshE.of_ownSlot (by rw [killE_mode]; exact hos),
     NoPkgS.of_wfv fun U hU => by cases hU; rw [killE_ty]; exact hwT',
-    fun hl hn d hd hnm => by
+    fun hl hn d hd hnm hko => by
       rw [killE_vdeps] at hd; rw [killE_ty] at hn
-      exact (noSelf_old hi.noSelf ho (hlive hl) (Or.inl hn) hd hnm).le (ReachLe.kill _ _ _ _)⟩
+      exact (noSelf_old hi.noSelf ho (hlive hl) (Or.inl hn) hd hnm hko).le (ReachLe.kill _ _ _ _)⟩
   · -- the views of the live owner
     have hl := hlive hl'
     obtain ⟨T1, hT1, hv1⟩ := hlv0 hl
     cases hT1
     rw [killE_ty, killE_held]
     -- (AGORA-1159: none of its views is through `o`, `MInv.noSelf`)
-    exact ViewsOK.keep_noSelf hvin (hi.held_ne ho hl hnint)
+    exact ViewsOK.keep_noSelf hvin (hi.held_ne ho hl hnint (killE_live_own_held hl' hen (Or.inl hnint)))
       (hkeep fun dep hd _ => wf_held hi ho hl hnint dep.root (List.mem_map_of_mem hd)) hv1 (BlkLe.of_eq hblk)
   · -- its roots are bound
     rw [killE_vdeps] at hr'
@@ -2497,7 +2497,7 @@ theorem MInv.edit_dropE {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi :
   have h := hi.change hanch ho hoF (hmn_of_ne_replace false hne o) hhs (by rw [hmo]; simp) hst hheap
     hnv (fun k hk _ => hkeep k hk) (NewSlot.edit hi hanch ho hoF hmo hT hT' hst hhv hr hw' hblk hsh'
       (fun hdt hn => hds.no_share (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> rfl) ho hdt
-        (by rw [hmo]; rfl) (Or.inl hn))) hds (fun h => by cases h)
+        (by rw [hmo]; rfl) (Or.inl hn)) (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> simp)) hds (fun h => by cases h)
     (fun h => by cases h) hnew
     (PkgKeep.of_repl hi hanch ho hoF hT hT' hst hr hfree hes
       (Or.inl fun i o l hv => hw'.noView (by simpa [Ty.holdsView] using hhv) hv)
@@ -2587,7 +2587,7 @@ theorem MInv.edit_dropE_ne {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (h
   have h := hi.change_ne hanch ho hxa hnr (by rw [hmo]; simp) hst hheap
     hnv (fun k hk _ => hkeep k hk) (NewSlot.edit_ne hi hanch ho hxa hmo hT hT' hst hhv hr hw' hblk hsh'
       (fun hdt hn => hds.no_share (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> rfl) ho hdt
-        (by rw [hmo]; rfl) (Or.inl hn))) hds (fun h => by cases h)
+        (by rw [hmo]; rfl) (Or.inl hn)) (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> simp)) hds (fun h => by cases h)
     (fun h => by cases h) hnew
     (PkgKeep.of_repl_ne hi hanch ho hxa hT hT' hst hr hfree hes
       (Or.inl fun i o l hv => hw'.noView (by simpa [Ty.holdsView] using hhv) hv)

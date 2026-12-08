@@ -71,10 +71,10 @@ theorem StmtT.domTy {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
         by simp [ghostE], by simp [ghostE]⟩).trans (ih hks))
   | letrec hks hx _ _ _ _ _ hc _ _ ih => exact fun _ => DomTy.exitScope_fresh hx hc.domTy (ih hks)
   | callc hks hx _ _ _ _ _ _ _ hcT _ _ _ _ _ ih => exact fun _ => DomTy.exitScope_fresh hx hcT.domTy (ih hks)
-  | callcE hks hx _ _ _ _ _ _ _ _ _ _ _ _ _ hcT _ _ _ _ _ ih =>
+  | callcE hks hx _ _ _ _ _ _ _ _ _ _ _ _ _ hcT _ _ _ _ _ _ ih =>
     exact fun _ => DomTy.exitScope_fresh hx (((DomTy.refl _).kill _ _ _).trans hcT.domTy)
       (((DomTy.refl _).kill _ _ _).trans (ih hks))
-  | @unpair _ Γ Δ F y x z k E a b hks hy _ _ _ _ hx hz hxz _ _ _ _ _ _ _ _ _ ih =>
+  | @unpair _ Γ Δ F y x z k E a b hks hy _ _ _ _ hx hz hxz _ _ _ _ _ _ _ _ _ _ ih =>
     intro _
     have hxy : x ≠ y := fun e => by rw [e, hy] at hx; cases hx
     have hzy : z ≠ y := fun e => by rw [e, hy] at hz; cases hz
@@ -497,8 +497,8 @@ theorem CallH.postNoSelfDep {P : Prog} {Γ : Ctx} {F : List Var} {x : Var} {fn :
     obtain ⟨Ea, hEa, _⟩ := h.arg i (h.len ▸ hi)
     exact ⟨Ea, hEa⟩
   · obtain ⟨Ea, hEa, hl, hok, hmv, _⟩ := h.arg k hk
-    obtain ⟨_, _, _, _, hoth⟩ := hmv (by rw [hpk]; rfl)
-    refine ⟨Ea, hEa, hl, ?_, fun j hj hjk => ⟨(hoth j hj hjk).1, (hoth j hj hjk).2.1⟩⟩
+    obtain ⟨_, hself, _, _, hoth⟩ := hmv (by rw [hpk]; rfl)
+    refine ⟨Ea, hEa, hl, ?_, hself, fun j hj hjk => ⟨(hoth j hj hjk).1, (hoth j hj hjk).2.1⟩⟩
     rw [hpk] at hok; obtain ⟨ht, _, ho⟩ := hok
     intro he; rw [he] at ht; rw [← ht] at ho; cases ho
 
@@ -1214,20 +1214,22 @@ theorem callPost_noSelf_of {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List V
       Ep.mode = .rootb → Ep.live = true → Reaches Γ p r := by
     intro p r h
     induction h with
-    | dir hv hd hn =>
+    | dir hv hd hn ho =>
       intro Ep hp hm _
       rw [hv, Option.some.injEq] at hp; subst hp
       obtain ⟨E0, h0, _, _, hvd⟩ := hrb _ _ hv hm
-      exact .dir h0 (hvd ▸ hd) hn
+      exact .dir h0 (hvd ▸ hd) hn ho
     | @thru w p' r' Ep' h1 hp hm hl h2 ih1 ih2 =>
       intro Ew hw' hmw hlw
       obtain ⟨E0, h0, hm0, hl0, _⟩ := hrb _ _ hp hm
       exact .thru (ih1 Ew hw' hmw hlw) h0 hm0 (hl0 hl) (ih2 Ep' hp hm hl)
   intro v Ev hv hl hn hr
-  obtain ⟨E1, d, hv1, hd, hnm, hrd⟩ := hr.first
+  obtain ⟨E1, d, hv1, hd, hnm, hko, hrd⟩ := hr.first
   rw [hv, Option.some.injEq] at hv1; subst hv1
   rcases hrd with hrd | ⟨Ep, hp, hm, hpl, hpr⟩
-  · exact hsd v _ hv hl hn d hd hnm hrd
+  · by_cases hk : d.kind = .own
+    · exact hko hk hrd
+    · exact hsd v _ hv hl hn d hd hnm hk hrd
   have hpr' := hreach _ _ hpr Ep hp hm hpl
   obtain ⟨Ep0, hp0, hmp0, hlp0, _⟩ := hrb _ _ hp hm
   by_cases hmv : ∀ pa ∈ fn.params.zip args, pa.1.1.moves = true → pa.2 ≠ v
@@ -1237,7 +1239,7 @@ theorem callPost_noSelf_of {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List V
     have hd0 : d ∈ E0.vdeps := by
       unfold Entry.vdeps at hd ⊢; rwa [← hm0, ← hp0', ← hh0, ← hm2, ← hp2, ← hh2]
     have hn0 : E0.ty ≠ .int ∨ E0.mode = .rootb := by rw [← ht0, ← hm0, ← ht2, ← hm2]; exact hn
-    exact hns v E0 h0 (hl0 (hl2 hl).1).1 hn0 (.thru (.dir h0 hd0 hnm) hp0 hmp0 (hlp0 hpl) hpr')
+    exact hns v E0 h0 (hl0 (hl2 hl).1).1 hn0 (.thru (.dir h0 hd0 hnm hko) hp0 hmp0 (hlp0 hpl) hpr')
   · obtain ⟨pa, hpa, hmo, hpv⟩ : ∃ pa ∈ fn.params.zip args, pa.1.1.moves = true ∧ pa.2 = v :=
       Classical.byContradiction fun hne => hmv fun pa hpa hmo hpv => hne ⟨pa, hpa, hmo, hpv⟩
     obtain ⟨k, hk, hka, rfl⟩ := RSetup.mem_zip_getD hpa
@@ -3322,7 +3324,7 @@ theorem sigCtx_noSelfDep (fn : Fn) (hn : fn.params.length < fn.nvars) : NoSelfDe
       · obtain ⟨w, b', t'', rfl, _⟩ := mem_symNames' hd
         simp [Kind.isName] at hnm
       · cases hd
-    · intro he
+    · intro _ he
       have he' : fn.nvars + v = 0 + v := by rw [Nat.zero_add]; exact he
       have h0 := Nat.add_right_cancel he'
       have hvl' : v < fn.params.length := hvl
@@ -5558,7 +5560,7 @@ theorem fin_weaker (h : CallH P Γ F x fn args base none) {Δa : Ctx} (hdt : Dom
       cases hE; cases hE'; exact hw
   -- AGORA-1077: what the summary holds beyond the exits: the result's and a
   -- changed argument's, which no borrowed parameter reaches back from
-  intro y Et hy hl hn d hd hnm
+  intro y Et hy hl hn d hd hnm hko
   have hnr : ∀ r, (r = x ∨ ∃ i b t, fn.params[i]? = some (.inout b, t) ∧ args.getD i 0 = r) →
       d.root ≠ r → NoReachX (setE (callPost Γ fn args) x (callRes Γ fn args)) r d := by
     intro r hr hne
@@ -5583,7 +5585,10 @@ theorem fin_weaker (h : CallH P Γ F x fn args base none) {Δa : Ctx} (hdt : Dom
     rw [he, hx1] at hEr; cases hEr
   · simp only [setE, upd_ne _ _ hyx] at hy
     by_cases hio : ∃ i b t, fn.params[i]? = some (.inout b, t) ∧ args.getD i 0 = y
-    · exact Or.inr (hnr y (Or.inr hio) (h.postNoSelfDep y Et hy hl hn d hd hnm))
+    · refine Or.inr (hnr y (Or.inr hio) ?_)
+      by_cases hk : d.kind = .own
+      · exact hko hk
+      · exact h.postNoSelfDep y Et hy hl hn d hd hnm hk
     · -- a frame binding: the exits keep it as it was
       have hfr : ∀ v, callRen fn.params args base v ≠ y := by
         intro v hv

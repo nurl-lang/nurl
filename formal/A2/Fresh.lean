@@ -124,14 +124,14 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
     have hEf : E.fresh = false := by
       obtain ⟨_, _, _, _, _, _, hE, _, _⟩ := hcT; rw [hE]; rfl
     exact FreshOK.exitScope (ih hks (h1.bind hx1 (FreshE.of_fresh (by rw [recvRes_fresh]; exact hEf)))) x
-  | @callcE _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig b hks hx _ _ _ _ _ _ _ _ _ _ _ _ _ hcT _ _ _ _ _ ih =>
+  | @callcE _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig b hks hx _ _ _ _ _ _ _ _ _ _ _ _ _ hcT _ _ _ _ _ _ ih =>
     intro _ h
     obtain ⟨h1, hE, _⟩ := hcT.freshOK (h.kill _ _ _)
     have hx1 : Γ1 x = none := by
       have := (hcT.domMode).1 x; simp only [A2.kill, hx, Option.map_none, Option.isSome_none] at this
       cases h' : Γ1 x <;> simp_all
     exact FreshOK.exitScope (ih hks ((h1.bind hx1 hE).kill _ _ _)) x
-  | @unpair _ Γ Δ F y x z k E a b hks hy hl _ hty _ hx hz hxz _ _ _ _ _ _ _ _ _ ih =>
+  | @unpair _ Γ Δ F y x z k E a b hks hy hl _ hty _ hx hz hxz _ _ _ _ _ _ _ _ _ _ ih =>
     intro _ h
     obtain ⟨h1, _⟩ := h.moved hy
     have hxy : x ≠ y := fun e => by rw [e, hy] at hx; cases hx

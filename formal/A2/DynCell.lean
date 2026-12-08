@@ -126,7 +126,7 @@ theorem ctx_weaker {R R' : Entry} (hR' : RootsOK R') (ht : R'.ty = R.ty) (hm : R
     Weaker (ctx R) (ctx R') := by
   -- (AGORA-1159: the result slot holds the cell or `p`, which hold nothing)
   have hnnr : NewNoReach (ctx R) (ctx R') := by
-    intro v E' hv _ _ d hd _
+    intro v E' hv _ _ d hd _ _
     refine Or.inr ?_
     simp only [ctx] at hv
     split at hv

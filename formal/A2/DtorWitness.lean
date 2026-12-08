@@ -105,7 +105,7 @@ theorem RegDeps.kill_eq {r : Var} {Γ : Ctx} (h : RegDeps r Γ) (e : Eff) (hv : 
     borrowed parameter. -/
 theorem RegDeps.newNoReach {r : Var} {Γ Γ' : Ctx} (h : RegDeps r Γ') (hf : NoRootb Γ')
     (hrl : ∀ E, Γ' r = some E → E.live = false) : NewNoReach Γ Γ' := by
-  intro v E' hv hl _ d hd _
+  intro v E' hv hl _ d hd _ _
   refine Or.inr ⟨fun he => ?_, fun Ep hp hm _ _ => absurd hm (hf _ Ep hp).1⟩
   rw [(h v E' hv d hd).1] at he
   rw [← he] at hv

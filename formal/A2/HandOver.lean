@@ -255,7 +255,7 @@ theorem ctxJ_names {E4 : Entry} (h : ∀ d ∈ E4.vdeps, d.kind.isName = false) 
     and `ob` depends on `1` and `3`. -/
 theorem ctxJ_noSelf {E4 : Entry} (h : E4.mode ≠ .rootb ∧ E4.dtor = false ∧ E4.dbind = false)
     (hr : ∀ r ∈ roots E4.vdeps, r = 1 ∨ r = 3) : NoSelf (ctxJ E4) := by
-  refine NoSelfDep.noSelf_of_noRootb (fun v E hv _ _ d hd _ he => ?_)
+  refine NoSelfDep.noSelf_of_noRootb (fun v E hv _ _ d hd _ _ he => ?_)
     (fun p E hp => (ctxJ_noRootb h p E hp).1)
   by_cases h4 : v = 4
   · subst h4; simp [ctxJ] at hv; subst hv

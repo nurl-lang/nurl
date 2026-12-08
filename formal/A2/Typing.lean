@@ -688,7 +688,7 @@ theorem FreshOK.exitScope {Γ : Ctx} (h : FreshOK Γ) (x : Var) : FreshOK (A2.ex
     scope's end hands them to what depended on it, `exitRoot`). -/
 inductive Reaches (Γ : Ctx) : Var → Var → Prop
   | dir {v : Var} {E : Entry} {d : Dep} : Γ v = some E → d ∈ E.vdeps → d.kind.isName = false →
-      Reaches Γ v d.root
+      (d.kind = .own → d.root ≠ v) → Reaches Γ v d.root
   | thru {v p r : Var} {Ep : Entry} : Reaches Γ v p → Γ p = some Ep → Ep.mode = .rootb → Ep.live = true →
       Reaches Γ p r → Reaches Γ v r
 
@@ -702,9 +702,9 @@ def ReachLe (Γ' Γ : Ctx) : Prop :=
 theorem ReachLe.reaches {Γ' Γ : Ctx} (hle : ReachLe Γ' Γ) {v r : Var} (h : Reaches Γ' v r) :
     Reaches Γ v r := by
   induction h with
-  | dir hv hd hn =>
+  | dir hv hd hn ho =>
     obtain ⟨E, hE, _, _, hsub⟩ := hle _ _ hv
-    exact .dir hE (hsub _ hd hn) hn
+    exact .dir hE (hsub _ hd hn) hn ho
   | thru _ hp hm hl _ ih1 ih2 =>
     obtain ⟨E, hE, hmo, hli, _⟩ := hle _ _ hp
     exact .thru ih1 hE (hmo ▸ hm) (hli hl) ih2
@@ -752,9 +752,9 @@ theorem NoReachX.le {Γ' Γ : Ctx} (hle : ReachLe Γ' Γ) {x : Var} {d : Dep} (h
 theorem Reaches.setE_ne {Γ : Ctx} {x : Var} {E' : Entry} (hx : E'.mode = .rootb → E'.live = false)
     {v r : Var} (h : Reaches (upd Γ x (some E')) v r) (hv : v ≠ x) : Reaches Γ v r := by
   induction h with
-  | dir hw hd hn =>
+  | dir hw hd hn ho =>
     rename_i w Ew d
-    exact .dir (by simpa [upd, hv] using hw) hd hn
+    exact .dir (by simpa [upd, hv] using hw) hd hn ho
   | @thru w p r' Ep h1 hp hm hl h2 ih1 ih2 =>
     have hpx : p ≠ x := fun h => by
       subst h; simp [upd] at hp; subst hp; rw [hx hm] at hl; cases hl
@@ -763,19 +763,19 @@ theorem Reaches.setE_ne {Γ : Ctx} {x : Var} {E' : Entry} (hx : E'.mode = .rootb
 /-- ... and one from `x` takes a first step through its new entry. -/
 theorem Reaches.setE_self {Γ : Ctx} {x : Var} {E' : Entry} (hx : E'.mode = .rootb → E'.live = false)
     {v r : Var} (h : Reaches (upd Γ x (some E')) v r) (hvx : v = x) :
-    ∃ d ∈ E'.vdeps, d.kind.isName = false ∧ (d.root = r ∨
+    ∃ d ∈ E'.vdeps, d.kind.isName = false ∧ (d.kind = .own → d.root ≠ x) ∧ (d.root = r ∨
       ∃ Ep, d.root ≠ x ∧ Γ d.root = some Ep ∧ Ep.mode = .rootb ∧ Ep.live = true ∧ Reaches Γ d.root r) := by
   induction h with
-  | dir hw hd hn =>
+  | dir hw hd hn ho =>
     subst hvx; simp [upd] at hw; subst hw
-    exact ⟨_, hd, hn, Or.inl rfl⟩
+    exact ⟨_, hd, hn, ho, Or.inl rfl⟩
   | @thru w p r' Ep h1 hp hm hl h2 ih1 _ =>
     have hpx : p ≠ x := fun h => by
       subst h; simp [upd] at hp; subst hp; rw [hx hm] at hl; cases hl
     have hp' : Γ p = some Ep := by simpa [upd, hpx] using hp
     have h2' := Reaches.setE_ne hx h2 hpx
-    obtain ⟨d, hd, hn, hr⟩ := ih1 hvx
-    refine ⟨d, hd, hn, Or.inr ?_⟩
+    obtain ⟨d, hd, hn, ho, hr⟩ := ih1 hvx
+    refine ⟨d, hd, hn, ho, Or.inr ?_⟩
     rcases hr with hr | ⟨Eq, hqx, hq, hqm, hql, hqr⟩
     · rw [hr]; exact ⟨Ep, hpx, hp', hm, hl, h2'⟩
     · exact ⟨Eq, hqx, hq, hqm, hql, .thru hqr hp' hm hl h2'⟩
@@ -805,9 +805,9 @@ def NoSelf (Γ : Ctx) : Prop :=
 
 /-- ... so no live binding holds a dependency rooted at itself. -/
 theorem NoSelf.dir {Γ : Ctx} (h : NoSelf Γ) {v : Var} {E : Entry} (hv : Γ v = some E) (hl : E.live = true)
-    (hn : E.ty ≠ .int ∨ E.mode = .rootb) {d : Dep} (hd : d ∈ E.vdeps) (hnm : d.kind.isName = false) :
-    d.root ≠ v := fun he => by
-  have := Reaches.dir hv hd hnm; rw [he] at this; exact h v E hv hl hn this
+    (hn : E.ty ≠ .int ∨ E.mode = .rootb) {d : Dep} (hd : d ∈ E.vdeps) (hnm : d.kind.isName = false)
+    (ho : d.kind ≠ .own) : d.root ≠ v := fun he => by
+  have := Reaches.dir hv hd hnm (fun hk => absurd hk ho); rw [he] at this; exact h v E hv hl hn this
 
 /-- A context whose entries are another's, with no more memory
     dependencies, the same modes and types, and live only where they were. -/
@@ -843,10 +843,10 @@ theorem NoSelf.exitScope {Γ : Ctx} (h : NoSelf Γ) (x : Var) : NoSelf (A2.exitS
     rooted at itself (`A2/Rename.lean`). -/
 def NoSelfDep (Γ : Ctx) : Prop :=
   ∀ v E, Γ v = some E → E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) →
-    ∀ d ∈ E.vdeps, d.kind.isName = false → d.root ≠ v
+    ∀ d ∈ E.vdeps, d.kind.isName = false → d.kind ≠ .own → d.root ≠ v
 
 theorem NoSelf.noSelfDep {Γ : Ctx} (h : NoSelf Γ) : NoSelfDep Γ :=
-  fun _ _ hv hl hn _ hd hnm => h.dir hv hl hn hd hnm
+  fun _ _ hv hl hn _ hd hnm ho => h.dir hv hl hn hd hnm ho
 
 theorem NoSelfDep.le {Γ' Γ : Ctx} (h0 : NoSelfDep Γ) (hle : ReachLe Γ' Γ)
     (hty : ∀ w E', Γ' w = some E' → ∃ E, Γ w = some E ∧ E'.ty = E.ty) : NoSelfDep Γ' := by
@@ -868,14 +868,14 @@ theorem NoSelfDep.exitScope {Γ : Ctx} (h : NoSelfDep Γ) (x : Var) : NoSelfDep 
 /-- Setting `x` to an entry that holds nothing in memory rooted at `x`. -/
 theorem NoSelfDep.updSome {Γ : Ctx} (h : NoSelfDep Γ) {x : Var} {E' : Entry}
     (hE : E'.live = true → (E'.ty ≠ .int ∨ E'.mode = .rootb) → ∀ d ∈ E'.vdeps, d.kind.isName = false →
-      d.root ≠ x) : NoSelfDep (upd Γ x (some E')) := by
-  intro v E hv hl hn d hd hnm
+      d.kind ≠ .own → d.root ≠ x) : NoSelfDep (upd Γ x (some E')) := by
+  intro v E hv hl hn d hd hnm ho
   by_cases hvx : v = x
-  · subst hvx; simp [upd] at hv; subst hv; exact hE hl hn d hd hnm
-  · exact h v E (by simpa [upd, hvx] using hv) hl hn d hd hnm
+  · subst hvx; simp [upd] at hv; subst hv; exact hE hl hn d hd hnm ho
+  · exact h v E (by simpa [upd, hvx] using hv) hl hn d hd hnm ho
 
 theorem NoSelfDep.setE {Γ : Ctx} (h : NoSelfDep Γ) {x : Var} {E' : Entry}
-    (hE : E'.live = true → (E'.ty ≠ .int ∨ E'.mode = .rootb) → ∀ d ∈ E'.vdeps, d.kind.isName = false →
+    (hE : E'.live = true → (E'.ty ≠ .int ∨ E'.mode = .rootb) → ∀ d ∈ E'.vdeps, d.kind.isName = false → d.kind ≠ .own →
       d.root ≠ x) : NoSelfDep (A2.setE Γ x E') :=
   h.updSome hE
 
@@ -884,7 +884,7 @@ theorem NoSelfDep.setE {Γ : Ctx} (h : NoSelfDep Γ) {x : Var} {E' : Entry}
 theorem NoSelfDep.add {Γ : Ctx} (h : NoSelfDep Γ) {x : Var} (hx : Γ x = none) {E : Entry}
     (hE : E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ r ∈ roots E.vdeps,
       ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true) : NoSelfDep (A2.setE Γ x E) :=
-  h.setE fun hl hn d hd _ he => by
+  h.setE fun hl hn d hd _ _ he => by
     obtain ⟨Er, hEr, _⟩ := hE hl hn d.root (List.mem_map_of_mem hd)
     rw [he, hx] at hEr; cases hEr
 
@@ -894,14 +894,14 @@ theorem NoSelfDep.add {Γ : Ctx} (h : NoSelfDep Γ) {x : Var} (hx : Γ x = none)
 theorem noSelf_upd {Γ : Ctx} {x : Var} {E' : Entry}
     (h0 : NoSelf Γ)
     (hx : E'.mode = .rootb → E'.live = false)
-    (hS : E'.live = true → (E'.ty ≠ .int ∨ E'.mode = .rootb) → ∀ d ∈ E'.vdeps, d.kind.isName = false →
+    (hS : E'.live = true → (E'.ty ≠ .int ∨ E'.mode = .rootb) → ∀ d ∈ E'.vdeps, d.kind.isName = false → (d.kind = .own → d.root ≠ x) →
       NoReachX Γ x d) :
     NoSelf (upd Γ x (some E')) := by
   intro v E hv hl hn hr
   by_cases hvx : v = x
   · subst hvx; simp [upd] at hv; subst hv
-    obtain ⟨d, hd, hnm, hdr⟩ := Reaches.setE_self hx hr rfl
-    obtain ⟨hne, hnr⟩ := hS hl hn d hd hnm
+    obtain ⟨d, hd, hnm, ho, hdr⟩ := Reaches.setE_self hx hr rfl
+    obtain ⟨hne, hnr⟩ := hS hl hn d hd hnm ho
     rcases hdr with hdr | ⟨Ep, _, hp, hm, hpl, hpr⟩
     · exact hne hdr
     · exact hnr Ep hp hm hpl hpr
@@ -912,9 +912,9 @@ theorem noSelf_upd {Γ : Ctx} {x : Var} {E' : Entry}
 theorem noSelf_old {Γ : Ctx} {x : Var} {E : Entry}
     (h0 : NoSelf Γ)
     (hx : Γ x = some E) (hl : E.live = true) (hn : E.ty ≠ .int ∨ E.mode = .rootb) {d : Dep} (hd : d ∈ E.vdeps)
-    (hnm : d.kind.isName = false) : NoReachX Γ x d :=
-  ⟨fun he => by have := Reaches.dir hx hd hnm; rw [he] at this; exact h0 x E hx hl hn this,
-   fun _ hp hm hpl hr => h0 x E hx hl hn (.thru (.dir hx hd hnm) hp hm hpl hr)⟩
+    (hnm : d.kind.isName = false) (ho : d.kind = .own → d.root ≠ x) : NoReachX Γ x d :=
+  ⟨fun he => by have := Reaches.dir hx hd hnm ho; rw [he] at this; exact h0 x E hx hl hn this,
+   fun _ hp hm hpl hr => h0 x E hx hl hn (.thru (.dir hx hd hnm ho) hp hm hpl hr)⟩
 
 /-- What a live borrowed parameter reaches is a root (`CtxWF.live`). -/
 theorem CtxWF.reach_root {Γ : Ctx} (h : CtxWF Γ) {p r : Var} (hr : Reaches Γ p r) :
@@ -957,7 +957,7 @@ theorem Reaches.add_back {Γ : Ctx} (h : CtxWF Γ) {x : Var} (hx : Γ x = none) 
     (∀ Ea, upd Γ x (some E) a = some Ea → Ea.live = true ∧ (Ea.ty ≠ .int ∨ Ea.mode = .rootb)) →
     Reaches Γ a b := by
   induction hr with
-  | dir hv hd hnm => intro hvx _; exact .dir (by simpa [upd, hvx] using hv) hd hnm
+  | dir hv hd hnm ho => intro hvx _; exact .dir (by simpa [upd, hvx] using hv) hd hnm ho
   | @thru v p r Ep h1 hp hm hl _ ih1 ih2 =>
     intro hvx hs
     have hpx : p ≠ x := Reaches.add_ne h hx hE h1 hs
@@ -1075,12 +1075,12 @@ theorem NameOK.widen {Γ : Ctx} {E : Entry} {H : List Dep} (h : NameOK Γ E) (hm
     where the stronger reaches none (`NoSelf.of_new`). -/
 def NewNoReach (Γ Γ' : Ctx) : Prop :=
   ∀ v E', Γ' v = some E' → E'.live = true → (E'.ty ≠ .int ∨ E'.mode = .rootb) →
-    ∀ d ∈ E'.vdeps, d.kind.isName = false → (∃ E, Γ v = some E ∧ d ∈ E.vdeps) ∨ NoReachX Γ' v d
+    ∀ d ∈ E'.vdeps, d.kind.isName = false → (d.kind = .own → d.root ≠ v) → (∃ E, Γ v = some E ∧ d ∈ E.vdeps) ∨ NoReachX Γ' v d
 
 /-- A context that holds in memory no more than another holds nothing new. -/
 theorem NewNoReach.of_le {Γ Γ' : Ctx}
     (h : ∀ v E', Γ' v = some E' → ∃ E, Γ v = some E ∧ ∀ d ∈ E'.vdeps, d ∈ E.vdeps) : NewNoReach Γ Γ' :=
-  fun v E' hv _ _ d hd _ => by
+  fun v E' hv _ _ d hd _ _ => by
     obtain ⟨E, hE, hs⟩ := h v E' hv
     exact Or.inl ⟨E, hE, hs d hd⟩
 
@@ -1097,13 +1097,13 @@ def Weaker (Γ Γ' : Ctx) : Prop :=
     memory dependencies: to the reach's end, or to a live borrowed
     parameter that reaches it. -/
 theorem Reaches.first {Γ : Ctx} {v r : Var} (h : Reaches Γ v r) :
-    ∃ E d, Γ v = some E ∧ d ∈ E.vdeps ∧ d.kind.isName = false ∧ (d.root = r ∨
+    ∃ E d, Γ v = some E ∧ d ∈ E.vdeps ∧ d.kind.isName = false ∧ (d.kind = .own → d.root ≠ v) ∧ (d.root = r ∨
       ∃ Ep, Γ d.root = some Ep ∧ Ep.mode = .rootb ∧ Ep.live = true ∧ Reaches Γ d.root r) := by
   induction h with
-  | dir hv hd hn => exact ⟨_, _, hv, hd, hn, Or.inl rfl⟩
+  | dir hv hd hn ho => exact ⟨_, _, hv, hd, hn, ho, Or.inl rfl⟩
   | thru _ hp hm hl h2 ih1 _ =>
-    obtain ⟨E, d, hv, hd, hn, hr⟩ := ih1
-    refine ⟨E, d, hv, hd, hn, Or.inr ?_⟩
+    obtain ⟨E, d, hv, hd, hn, ho, hr⟩ := ih1
+    refine ⟨E, d, hv, hd, hn, ho, Or.inr ?_⟩
     rcases hr with hr | ⟨Eq, hq, hqm, hql, hqr⟩
     · rw [hr]; exact ⟨_, hp, hm, hl, h2⟩
     · exact ⟨Eq, hq, hqm, hql, .thru hqr hp hm hl h2⟩
@@ -1113,10 +1113,10 @@ theorem Reaches.first {Γ : Ctx} {v r : Var} (h : Reaches Γ v r) :
 theorem NoSelfDep.noSelf_of_noRootb {Γ : Ctx} (h : NoSelfDep Γ)
     (hrb : ∀ p E, Γ p = some E → E.mode ≠ .rootb) : NoSelf Γ := by
   intro v Ev hv hl hn hr
-  obtain ⟨E, d, hv', hd, hnm, hr'⟩ := hr.first
+  obtain ⟨E, d, hv', hd, hnm, ho, hr'⟩ := hr.first
   rw [hv] at hv'; cases hv'
   rcases hr' with he | ⟨Ep, hp, hm, -⟩
-  · exact h v Ev hv hl hn d hd hnm he
+  · exact h v Ev hv hl hn d hd hnm (fun hk => ho hk he) he
   · exact hrb _ Ep hp hm
 
 /-- ... and one from a borrowed parameter passes through borrowed
@@ -1125,10 +1125,10 @@ theorem NoSelfDep.noSelf_of_noRootb {Γ : Ctx} (h : NoSelfDep Γ)
 theorem Reaches.of_rootb {Γ Γ' : Ctx} (hfix : ∀ p Ep, Γ' p = some Ep → Ep.mode = .rootb → Γ p = some Ep)
     {q r : Var} (h : Reaches Γ' q r) : ∀ Eq, Γ' q = some Eq → Eq.mode = .rootb → Reaches Γ q r := by
   induction h with
-  | dir hv hd hn =>
+  | dir hv hd hn ho =>
     intro Eq hq hm
     rw [hv] at hq; cases hq
-    exact .dir (hfix _ _ hv hm) hd hn
+    exact .dir (hfix _ _ hv hm) hd hn ho
   | thru _ hp hm hl _ ih1 ih2 =>
     intro Eq hq hqm
     exact .thru (ih1 Eq hq hqm) (hfix _ _ hp hm) hm hl (ih2 _ hp hm)
@@ -1141,8 +1141,11 @@ theorem NoReachX.of_rootb {Γ Γ' : Ctx} (hfix : ∀ p Ep, Γ' p = some Ep → E
 /-- A context that reaches no binding from itself reaches none back from
     what any binding holds. -/
 theorem NoSelf.newNoReach {Γ Γ' : Ctx} (h : NoSelf Γ') : NewNoReach Γ Γ' :=
-  fun v E' hv hl hn d hd hnm => Or.inr ⟨h.dir hv hl hn hd hnm, fun Ep hp hm hpl hr =>
-    h v E' hv hl hn (.thru (.dir hv hd hnm) hp hm hpl hr)⟩
+  fun v E' hv hl hn d hd hnm ho => Or.inr ⟨fun he => by
+      by_cases hk : d.kind = .own
+      · exact ho hk he
+      · exact h.dir hv hl hn hd hnm hk he, fun Ep hp hm hpl hr =>
+    h v E' hv hl hn (.thru (.dir hv hd hnm ho) hp hm hpl hr)⟩
 
 /-- **A weaker context reaches no binding from itself** where the stronger
     reaches none, given the same borrowed parameters and live entries of
@@ -1155,20 +1158,47 @@ theorem NoSelf.of_new {Γ Γ' : Ctx} (h : NoSelf Γ)
       ∃ E, Γ v = some E ∧ E.live = true ∧ E.ty = E'.ty ∧ E.mode = E'.mode)
     (hN : NewNoReach Γ Γ') : NoSelf Γ' := by
   intro v E' hv hl hn hr
-  obtain ⟨E1, d, hv1, hd, hnm, hrd⟩ := hr.first
+  obtain ⟨E1, d, hv1, hd, hnm, ho, hrd⟩ := hr.first
   have he1 : E1 = E' := by rw [hv] at hv1; exact (Option.some.inj hv1).symm
   rw [he1] at hd
-  rcases hN v E' hv hl hn d hd hnm with ⟨E, hE, hdE⟩ | hX
+  rcases hN v E' hv hl hn d hd hnm ho with ⟨E, hE, hdE⟩ | hX
   · obtain ⟨E0, h0, hl0, ht0, hm0⟩ := hent v E' hv hl
     have he0 : E0 = E := by rw [hE] at h0; exact (Option.some.inj h0).symm
     rw [he0] at hl0 ht0 hm0
     have hn0 : E.ty ≠ .int ∨ E.mode = .rootb := by rw [ht0, hm0]; exact hn
     rcases hrd with hrd | ⟨Ep, hp, hm, hpl, hpr⟩
-    · have := Reaches.dir hE hdE hnm; rw [hrd] at this; exact h v E hE hl0 hn0 this
-    · exact h v E hE hl0 hn0 (.thru (.dir hE hdE hnm) (hfix _ _ hp hm) hm hpl (hpr.of_rootb hfix Ep hp hm))
+    · have := Reaches.dir hE hdE hnm ho; rw [hrd] at this; exact h v E hE hl0 hn0 this
+    · exact h v E hE hl0 hn0 (.thru (.dir hE hdE hnm ho) (hfix _ _ hp hm) hm hpl (hpr.of_rootb hfix Ep hp hm))
   · rcases hrd with hrd | ⟨Ep, hp, hm, hpl, hpr⟩
     · exact hX.1 hrd
     · exact hX.2 Ep hp hm hpl hpr
+
+/-- AGORA-1179: `E`, the entry of `y`, holds no view of `y`'s own tree
+    (`Kind.own`). A rule that moves `y` out, or changes it and keeps its
+    entry, asks it: A2 keeps such a view where a literal makes it
+    (`StmtT.letk`) and through reads of the holder, not across a move or a
+    change of the holder. -/
+def OwnFree (y : Var) (E : Entry) : Prop := ∀ d ∈ E.held, d.kind = .own → d.root ≠ y
+
+theorem OwnFree.of_noOwn {y : Var} {E : Entry} (h : ∀ d ∈ E.held, d.kind ≠ .own) : OwnFree y E :=
+  fun d hd hk => absurd hk (h d hd)
+
+/-- `OwnFree`, computed (the checkers' test before a move out of `y`). -/
+def ownFreeB (y : Var) (E : Entry) : Bool := E.held.all fun d => decide (d.kind = .own → d.root ≠ y)
+
+theorem ownFreeB_sound {y : Var} {E : Entry} (h : ownFreeB y E = true) : OwnFree y E :=
+  fun d hd => of_decide_eq_true (List.all_eq_true.mp h d hd)
+
+theorem ownFreeB_complete {y : Var} {E : Entry} (h : OwnFree y E) : ownFreeB y E = true :=
+  List.all_eq_true.mpr fun d hd => decide_eq_true (h d hd)
+
+syntax "own_free" : tactic
+macro_rules
+  | `(tactic| own_free) => `(tactic| first
+      | (intro d hd hk; cases hd; done)
+      | (unfold OwnFree; decide +zetaReduce)
+      | (intro d hd hk; simp_all; done)
+      | (apply OwnFree.of_noOwn; intro d hd; simp_all; done))
 
 /-- `x` is not pinned: no borrowed parameter holds a closure that may
     change `x` by name.  A rule that replaces `x` (moves it, assigns it,
@@ -1384,6 +1414,7 @@ def Ty.elem : Ty → Ty
 inductive PushArg (Γ : Ctx) (F : List Var) (y : Var) (E : Entry) : Ty → List Dep → Ctx → Prop
   | move {t : Ty} :
       t.owning = true → E.mode = .own → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
+      (hof : OwnFree y E := by own_free) →
       PushArg Γ F y E t E.held (setE (kill .replace false y Γ) y { E with live := false, dtor := false })
   | int : PushArg Γ F y E .int [] Γ
   | slice {s : Ty} :
@@ -1435,6 +1466,7 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       again, which `FnOK` asks of every `inout` parameter at the end). -/
   | moveOwn {y : Var} {E : Entry} :
       Γ y = some E → E.live = true → canDo E.mode .replace → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
+      (hof : OwnFree y E := by own_free) →
       RhsT Γ F (.var y) ⟨E.ty, .own, true, [], E.held, false, false, false, false⟩
         (setE (kill .replace false y Γ) y { E with live := false, dtor := false })
   | copyRoot {y : Var} {E : Entry} :
@@ -1449,7 +1481,7 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       closure may cross. -/
   | moveUp {y : Var} {E : Entry} {ms : List Nat} {q q' : Cross} :
       Γ y = some E → E.live = true → E.mode = .own → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
-      E.ty = .fn ms q → q.Le q' →
+      E.ty = .fn ms q → q.Le q' → (hof : OwnFree y E := by own_free) →
       RhsT Γ F (.var y) ⟨.fn ms q', .own, true, [], E.held, false, false, false, false⟩
         (setE (kill .replace false y Γ) y { E with live := false, dtor := false })
   /-- ... and a borrowed closure copied as one of a class above its own (the
@@ -1499,14 +1531,14 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       RhsT Γ F (.sat y i) { elemE y E t with fresh := f } Γ
   | pop {y : Var} {E : Entry} {t : Ty} :
       Γ y = some E → E.live = true → E.ty = .vec t → canDo E.mode .drop → y ∉ F →
-      DtorSafe Γ .drop t.holdsView y →
+      DtorSafe Γ .drop t.holdsView y → (hof : OwnFree y E := by own_free) →
       RhsT Γ F (.pop y) (popE y E t) (kill .drop t.holdsView y Γ)
   /-- `vec_remove y i`, typed as `vec_pop` (the element moves out; which
       one is no part of the typing, `MInv.perm`). A2-drop.3b: the drain's
       `vec_remove y 0`; Agora #607: any index. -/
   | remove {y : Var} {i : Expr} {E : Entry} {t : Ty} :
       Γ y = some E → E.live = true → E.ty = .vec t → canDo E.mode .drop → y ∉ F →
-      DtorSafe Γ .drop t.holdsView y → ExprT Γ i →
+      DtorSafe Γ .drop t.holdsView y → ExprT Γ i → (hof : OwnFree y E := by own_free) →
       RhsT Γ F (.remove y i) (popE y E t) (kill .drop t.holdsView y Γ)
   | pair {y z : Var} {Ey Ez : Entry} {Γ1 Γ2 : Ctx} {Dy Dz : List Dep} :
       Γ y = some Ey → Ey.live = true → PushArg Γ F y Ey Ey.ty Dy Γ1 →
@@ -1561,12 +1593,12 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       -- that holds a destructor value: the statement that binds it, `letd` or
       -- `assign`, asks that the enum's destructor is its glue, `TakeOK`)
       (E.ty = .sum a b ∨ ∃ f, E.ty = .dtor f (.sum a b) ∧ a.holdsDtor = true) → y ∉ F → NoPin Γ y →
-      DtorSafe Γ .replace false y →
+      DtorSafe Γ .replace false y → (hof : OwnFree y E := by own_free) →
       RhsT Γ F (.takel y) (compE E a) (setE (kill .replace false y Γ) y { E with live := false, dtor := false })
   | taker {y : Var} {E : Entry} {a b : Ty} :
       Γ y = some E → E.live = true → E.mode = .own →
       (E.ty = .sum a b ∨ ∃ f, E.ty = .dtor f (.sum a b) ∧ b.holdsDtor = true) → y ∉ F → NoPin Γ y →
-      DtorSafe Γ .replace false y →
+      DtorSafe Γ .replace false y → (hof : OwnFree y E := by own_free) →
       RhsT Γ F (.taker y) (compE E b) (setE (kill .replace false y Γ) y { E with live := false, dtor := false })
   /-- A closure literal.  A3.5b: its type says what its environment may hold
       (`q`), from the environment's type and the captures by name
@@ -1742,7 +1774,7 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
   | take {y : Var} {E : Entry} {t : Ty} :
       Γ y = some E → E.live = true → E.ty = .vec t → t.holdsView = false → canDo E.mode .replace →
       -- (no `letd` binding: one is of a type that holds views, `CtxWF.view`)
-      E.dbind = false → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
+      E.dbind = false → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y → (hof : OwnFree y E := by own_free) →
       RhsT Γ F (.take y) ⟨E.ty, .own, true, [], E.held, false, false, false, false⟩
         (setE (kill .replace false y Γ) y ⟨E.ty, E.mode, true, [], [], false, false, false, false⟩)
   /-- AGORA-1054: a take out of `y`'s place, an option (`.sum .int b`) that
@@ -1754,7 +1786,7 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       what `y` held is empty wherever a call places it. -/
   | takeS {y : Var} {E : Entry} {b : Ty} :
       Γ y = some E → E.live = true → E.ty = .sum .int b → b.holdsView = false → canDo E.mode .replace →
-      E.dbind = false → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
+      E.dbind = false → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y → (hof : OwnFree y E := by own_free) →
       RhsT Γ F (.take y) (compE E b)
         (setE (kill .replace false y Γ) y ⟨E.ty, E.mode, true, [], [], false, false, false, false⟩)
 
@@ -2365,12 +2397,13 @@ def KeepH (Γ : Ctx) (ys : List Var) (D : List Dep) : Prop :=
 /-- AGORA-1174: what `letk` asks of each owner it moves into the literal:
     as `RhsT.pair` asks of a moved owner (`PushArg.move`): a live owner of
     a type that holds memory and no destructor, no borrowed parameter's, no
-    destructor binding's view of it (`EndOK`), and no live binding names
-    it. -/
+    destructor binding's view of it (`EndOK`), no live binding names it,
+    and (AGORA-1179) it holds no view of its own tree (`OwnFree`). -/
 def MoveOK (Γ : Ctx) (F : List Var) (ys : List Var) : Prop :=
   ∀ w ∈ ys, ∃ Ew, Γ w = some Ew ∧ Ew.live = true ∧ Ew.mode = .own ∧ Ew.ty.owning = true ∧
     Ew.ty.holdsDtor = false ∧ w ∉ F ∧ EndOK Γ w ∧
-    ∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ w
+    (∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ w) ∧
+    OwnFree w Ew
 
 /-- AGORA-1174: what `letdk` asks of each owner it moves: `MoveOK`'s
     conditions but the type's. The literal is bound by `letd`, under its
@@ -2380,7 +2413,8 @@ def MoveOK (Γ : Ctx) (F : List Var) (ys : List Var) : Prop :=
 def MoveOKd (Γ : Ctx) (F : List Var) (ys : List Var) : Prop :=
   ∀ w ∈ ys, ∃ Ew, Γ w = some Ew ∧ Ew.live = true ∧ Ew.mode = .own ∧ Ew.ty.owning = true ∧
     w ∉ F ∧ EndOK Γ w ∧
-    ∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ w
+    (∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ w) ∧
+    OwnFree w Ew
 
 theorem MoveOK.d {Γ : Ctx} {F ys : List Var} (h : MoveOK Γ F ys) : MoveOKd Γ F ys := fun w hw => by
   obtain ⟨Ew, h1, h2, h3, h4, _, h6, h7, h8⟩ := h w hw
@@ -2803,7 +2837,7 @@ theorem CtxWF.bindEM {Γ : Ctx} {x : Var} {E : Entry} {M : Mode} (h : CtxWF (A2.
     binding `y` it holds rooted at itself, and it held nothing rooted at
     `y` (`hy`), so it reaches itself through nothing new. -/
 theorem NoSelf.rootTo {Γ : Ctx} {x : Var} {E : Entry} (h : NoSelf (A2.setE Γ x E)) (hos : E.mode.ownSlot = true)
-    (y : Var) (hy : E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ d ∈ E.held, d.kind.isName = false → d.root ≠ y) :
+    (y : Var) (hy : E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ d ∈ E.held, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
     NoSelf (A2.setE Γ x (E.rootTo y x)) := by
   have hE : A2.setE Γ x E x = some E := by simp [A2.setE, upd]
   have hup : A2.setE Γ x (E.rootTo y x) = upd (A2.setE Γ x E) x (some (E.rootTo y x)) := by
@@ -2811,15 +2845,17 @@ theorem NoSelf.rootTo {Γ : Ctx} {x : Var} {E : Entry} (h : NoSelf (A2.setE Γ x
   rw [hup]
   refine noSelf_upd (x := x) (E' := E.rootTo y x) h
     (fun hm => by rw [Entry.rootTo_mode] at hm; rw [hm] at hos; cases hos)
-    fun hl hn d hdd hnm => ?_
+    fun hl hn d hdd hnm ho => ?_
   rw [Entry.rootTo_vdeps hos] at hdd
   rcases rootTo_mem_cases hdd with ⟨hd', _⟩ | ⟨hdx, _, hy'⟩
-  · exact noSelf_old h hE hl hn hd' hnm
-  · exact absurd rfl (hy hl hn ⟨y, d.kind⟩ (by simpa [Entry.vdeps, hos] using hy') hnm)
+  · exact noSelf_old h hE hl hn hd' hnm ho
+  · by_cases hk : d.kind = .own
+    · exact absurd hdx (ho hk)
+    · exact absurd rfl (hy hl hn ⟨y, d.kind⟩ (by simpa [Entry.vdeps, hos] using hy') hnm hk)
 
 theorem NoSelf.bindE {Γ : Ctx} {x : Var} {E : Entry} (h : NoSelf (A2.setE Γ x E)) (r : Rhs)
     (hy : ∀ y, r.movesFrom = some y → E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ d ∈ E.held,
-      d.kind.isName = false → d.root ≠ y) :
+      d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
     NoSelf (A2.setE Γ x (r.bindE x E)) := by
   rcases r.bindE_cases x E with he | ⟨y, hmf, hmo, he⟩ <;> rw [he]
   · exact h
@@ -2828,7 +2864,7 @@ theorem NoSelf.bindE {Γ : Ctx} {x : Var} {E : Entry} (h : NoSelf (A2.setE Γ x 
 theorem NoSelf.bindEM {Γ : Ctx} {x : Var} {E : Entry} {M : Mode} (h : NoSelf (A2.setE Γ x { E with mode := M }))
     (hos : E.mode = .own → M.ownSlot = true) (r : Rhs)
     (hy : ∀ y, r.movesFrom = some y → E.live = true → (E.ty ≠ .int ∨ M = .rootb) →
-      ∀ d ∈ E.held, d.kind.isName = false → d.root ≠ y) :
+      ∀ d ∈ E.held, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
     NoSelf (A2.setE Γ x { r.bindE x E with mode := M }) := by
   rcases r.bindE_casesM x E M with he | ⟨y, hmf, hmo, he⟩ <;> rw [he]
   · exact h
@@ -2836,7 +2872,7 @@ theorem NoSelf.bindEM {Γ : Ctx} {x : Var} {E : Entry} {M : Mode} (h : NoSelf (A
 
 theorem NoSelf.pushE {Γ : Ctx} {x : Var} {E : Entry} (h : NoSelf (A2.setE Γ x E)) (hos : E.mode.ownSlot = true)
     (y : Var) (Ey : Entry) (hy : Ey.ty.owning = true → E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) →
-      ∀ d ∈ E.held, d.kind.isName = false → d.root ≠ y) :
+      ∀ d ∈ E.held, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
     NoSelf (A2.setE Γ x (A2.pushE y x Ey E)) := by
   rcases pushE_cases y x Ey E with he | ⟨ho, _, he⟩ <;> rw [he]
   · exact h
@@ -2845,21 +2881,21 @@ theorem NoSelf.pushE {Γ : Ctx} {x : Var} {E : Entry} (h : NoSelf (A2.setE Γ x 
 /-- AGORA-1159: the moves keep `NoSelfDep`, as `NoSelf` (`NoSelf.rootTo`). -/
 theorem NoSelfDep.rootTo {Γ : Ctx} {x : Var} {E : Entry} (h : NoSelfDep (A2.setE Γ x E))
     (hos : E.mode.ownSlot = true) (y : Var)
-    (hy : E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ d ∈ E.held, d.kind.isName = false → d.root ≠ y) :
+    (hy : E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ d ∈ E.held, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
     NoSelfDep (A2.setE Γ x (E.rootTo y x)) := by
   have hE : A2.setE Γ x E x = some E := by simp [A2.setE, upd]
   have hup : A2.setE Γ x (E.rootTo y x) = A2.setE (A2.setE Γ x E) x (E.rootTo y x) := by
     funext v; by_cases hvx : v = x <;> simp [A2.setE, upd, hvx]
   rw [hup]
-  refine h.setE fun hl hn d hdd hnm => ?_
+  refine h.setE fun hl hn d hdd hnm ho => ?_
   rw [Entry.rootTo_vdeps hos] at hdd
   rcases rootTo_mem_cases hdd with ⟨hd', _⟩ | ⟨_, _, hy'⟩
-  · exact h x E hE hl hn d hd' hnm
-  · exact absurd rfl (hy hl hn ⟨y, d.kind⟩ (by simpa [Entry.vdeps, hos] using hy') hnm)
+  · exact h x E hE hl hn d hd' hnm ho
+  · exact absurd rfl (hy hl hn ⟨y, d.kind⟩ (by simpa [Entry.vdeps, hos] using hy') hnm ho)
 
 theorem NoSelfDep.bindE {Γ : Ctx} {x : Var} {E : Entry} (h : NoSelfDep (A2.setE Γ x E)) (r : Rhs)
     (hy : ∀ y, r.movesFrom = some y → E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ d ∈ E.held,
-      d.kind.isName = false → d.root ≠ y) :
+      d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
     NoSelfDep (A2.setE Γ x (r.bindE x E)) := by
   rcases r.bindE_cases x E with he | ⟨y, hmf, hmo, he⟩ <;> rw [he]
   · exact h
@@ -2869,7 +2905,7 @@ theorem NoSelfDep.bindEM {Γ : Ctx} {x : Var} {E : Entry} {M : Mode}
     (h : NoSelfDep (A2.setE Γ x { E with mode := M }))
     (hos : E.mode = .own → M.ownSlot = true) (r : Rhs)
     (hy : ∀ y, r.movesFrom = some y → E.live = true → (E.ty ≠ .int ∨ M = .rootb) →
-      ∀ d ∈ E.held, d.kind.isName = false → d.root ≠ y) :
+      ∀ d ∈ E.held, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
     NoSelfDep (A2.setE Γ x { r.bindE x E with mode := M }) := by
   rcases r.bindE_casesM x E M with he | ⟨y, hmf, hmo, he⟩ <;> rw [he]
   · exact h
@@ -2878,7 +2914,7 @@ theorem NoSelfDep.bindEM {Γ : Ctx} {x : Var} {E : Entry} {M : Mode}
 theorem NoSelfDep.pushE {Γ : Ctx} {x : Var} {E : Entry} (h : NoSelfDep (A2.setE Γ x E))
     (hos : E.mode.ownSlot = true) (y : Var) (Ey : Entry)
     (hy : Ey.ty.owning = true → E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) →
-      ∀ d ∈ E.held, d.kind.isName = false → d.root ≠ y) :
+      ∀ d ∈ E.held, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
     NoSelfDep (A2.setE Γ x (A2.pushE y x Ey E)) := by
   rcases pushE_cases y x Ey E with he | ⟨ho, _, he⟩ <;> rw [he]
   · exact h
@@ -2888,19 +2924,19 @@ theorem NoSelfDep.pushE {Γ : Ctx} {x : Var} {E : Entry} (h : NoSelfDep (A2.setE
     rooted at `y` in memory (`NoSelf` at `y`). -/
 theorem RhsT.noRootFrom {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hw : NoSelfDep Γ)
     (hr : RhsT Γ F r E Γ1) {y : Var} (hmf : r.movesFrom = some y) (hl : E.live = true)
-    (hn : E.ty ≠ .int ∨ E.mode = .rootb) : ∀ d ∈ E.held, d.kind.isName = false → d.root ≠ y := by
-  intro d hd hnm
+    (hn : E.ty ≠ .int ∨ E.mode = .rootb) : ∀ d ∈ E.held, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y := by
+  intro d hd hnm ho
   have hv : ∀ {Ey : Entry}, Γ y = some Ey → Ey.live = true → (Ey.ty ≠ .int ∨ Ey.mode = .rootb) →
       d ∈ Ey.held → d.root ≠ y := fun {Ey} hy hly hny hdy =>
-    hw y Ey hy hly hny d (List.mem_append_right _ hdy) hnm
+    hw y Ey hy hly hny d (List.mem_append_right _ hdy) hnm ho
   cases hr <;> simp only [Rhs.movesFrom, Option.some.injEq, reduceCtorEq] at hmf <;> subst hmf
-  · rename_i Ey hy hly _ _ _ _; exact hv hy hly (by first | simpa using hn | exact Or.inl (by simpa using hn)) hd
+  · rename_i Ey hy hly _ _ _ _ _; exact hv hy hly (by first | simpa using hn | exact Or.inl (by simpa using hn)) hd
   · rename_i Ey hy hly _; exact hv hy hly (by first | simpa using hn | exact Or.inl (by simpa using hn)) hd
   · rename_i Ey hy hly _; exact hv hy hly (by first | simpa using hn | exact Or.inl (by simpa using hn)) hd
-  · rename_i Ey _ _ _ hy hly _ _ _ _ hty _; exact hv hy hly (Or.inl (by rw [hty]; simp)) hd
+  · rename_i Ey _ _ _ hy hly _ _ _ _ hty _ _; exact hv hy hly (Or.inl (by rw [hty]; simp)) hd
   · rename_i Ey _ _ _ hy hly _ hty _; exact hv hy hly (Or.inl (by rw [hty]; simp)) hd
   all_goals
-    rename_i Ey a b hy hly _ hty _ _ _
+    rename_i Ey a b hy hly _ hty _ _ _ _
     have hne : Ey.ty ≠ .int := by rcases hty with h | ⟨_, h, _⟩ <;> rw [h] <;> simp
     exact hv hy hly (Or.inl hne) (compE_held_sub hd)
 

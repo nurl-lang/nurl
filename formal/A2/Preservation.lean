@@ -911,7 +911,7 @@ def HandCase (P : Prog) : Prop :=
       (sig.params = [(.sink, Ec.ty)] ∧ zs = [] ∧ Ec.vdeps = [] ∧ Ec.mode = .own ∧ Ec.live = true ∧
         q.drops = true ∧ sig.resOwn = false)) →
     sig.lends = [] → sig.rholds = [] → sig.outHolds = [] →
-    NoPin Γ c → DtorSafe Γ .replace false c →
+    NoPin Γ c → DtorSafe Γ .replace false c → OwnFree c Ec →
     CallT P (kill .replace false c Γ) F σ (c :: zs) E Γ1 →
     StmtT P (ξ.under x) (kill .replace false c (setE Γ1 x E)) F k Δ →
     EndOK Δ x → NoRepl (kill .replace false c Γ) (c :: zs) → MemCodes P m → Inv m Γ F (.callcE x c j zs k) →
@@ -1292,7 +1292,7 @@ theorem pres_unpair {P : Prog} {Γ Δ : Ctx} {F : List Var} {y x z : Var} {s : S
     (hxF : x ∉ F) (hzF : z ∉ F)
     (hs : StmtT P ((ξ.under x).under z) (setE (setE (setE (kill .replace false y Γ) y { E with live := false, dtor := false }) x
       ((Rhs.var y).bindE x (compE E a))) z ((Rhs.var y).bindE z (compE E b))) F s Δ) (hny : NoPin Γ y) (hdy : DtorSafe Γ .replace false y) (hpz : EndOK Δ z)
-    (hpx : EndOK (exitScope z Δ) x)
+    (hpx : EndOK (exitScope z Δ) x) (hof : OwnFree y E)
     {m m' : Mem} {s' : Stmt} (hi : Inv m Γ F (.unpair y x z s)) (hst : Step P m (.unpair y x z s) (.ok m' s'))
     (hnr : ¬ IsReap m (.unpair y x z s) m' s') (Z : Var → List Var) (hzz : HeldZ m Γ Z (.unpair y x z s)) :
     ∃ Γ', StmtT P ξ Γ' F s' (exitScope x (exitScope z Δ)) ∧ Inv m' Γ' F s' ∧ m.nv ≤ m'.nv ∧
@@ -1304,7 +1304,7 @@ theorem pres_unpair {P : Prog} {Γ Δ : Ctx} {F : List Var} {y x z : Var} {s : S
     have hanch := hi.leafAnch rfl
     have hanchS := hi.leafAnchS rfl
     have hos : E.mode.ownSlot = true := by rcases hm with h | ⟨b, h, _⟩ <;> rw [h] <;> rfl
-    obtain ⟨post, out⟩ := rhs_move' hi.toMInv hanch hy hl hos hyF hny (HeldSpared.of_none (NoHeld.of_anchS hanchS (by simp [Stmt.killVars]) hyF) _ _) hvy hdy
+    obtain ⟨post, out⟩ := rhs_move' hi.toMInv hanch hy hl hos hyF hny (HeldSpared.of_none (NoHeld.of_anchS hanchS (by simp [Stmt.killVars]) hyF) _ _) hvy hdy hof
     have hxy : x ≠ y := fun h => by rw [h, hy] at hx; cases hx
     have hzy : z ≠ y := fun h => by rw [h, hy] at hz; cases hz
     have hx1 : setE (kill .replace false y Γ) y { E with live := false, dtor := false } x = none := by
@@ -1357,7 +1357,7 @@ theorem pres_unpair {P : Prog} {Γ Δ : Ctx} {F : List Var} {y x z : Var} {s : S
     have hyo : ∀ Ax Bz, ∃ Ey, setE (setE (setE (kill .replace false y Γ) y { E with live := false, dtor := false }) x Ax)
         z Bz y = some Ey ∧ Ey.mode.ownSlot = true := fun _ _ =>
       ⟨{ E with live := false, dtor := false }, by simp [setE, upd_ne _ _ (Ne.symm hxy), upd_ne _ _ (Ne.symm hzy)], hos⟩
-    have hyE : ∀ c, ∀ d ∈ (compE E c).held, d.kind.isName = false → d.root ≠ y := fun _ d hd hnm =>
+    have hyE : ∀ c, ∀ d ∈ (compE E c).held, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y := fun _ d hd hnm =>
       hi.toMInv.noSelf.dir hy hl (Or.inl hτ) (List.mem_append_right _ (compE_held_sub hd)) hnm
     have hi4 := hi3'.bindEvar (x := z) (y := y) (E := compE E b) (by simp [setE]) hy3 (hyo _ _)
       (fun _ _ => hyE b)
@@ -1613,7 +1613,7 @@ theorem revive_views {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : Entry
 theorem MInv.revive {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : Entry} (hx : Γ x = some Ex)
     (hmo : Ex.mode = .own) (hfn : Ex.ty.hasFn = false) (hdbv : Ex.ty.holdsView = true → Ex.dbind = true)
     {v : Val} (hsl : m.st x = some ⟨true, some v⟩)
-    (hS : ∀ d ∈ (Ex.revive x).vdeps, d.kind.isName = false → NoReachX Γ x d) :
+    (hS : ∀ d ∈ (Ex.revive x).vdeps, d.kind.isName = false → (d.kind = .own → d.root ≠ x) → NoReachX Γ x d) :
     MInv m (setE Γ x (Ex.revive x)) := by
   obtain ⟨sl0, hsl0, hok0, hslot0⟩ := hi.slot x Ex hx
   rw [hsl] at hsl0; cases hsl0
@@ -1834,7 +1834,7 @@ theorem MInv.rearm {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : Entry} (
       wf := ⟨fun w Ew hw hlw hni r hr => ?_, fun w Ew hw hd hos' hni dep hdd hnm => ?_, fun w Ew hw ha => ?_,
         fun w Ew hw hd => ?_⟩
       noSelf := noSelf_upd hi.noSelf (fun hm => by simp only at hm; rw [hm] at hos; cases hos)
-        (fun _ _ d hd hnm => noSelf_old hi.noSelf hx hl (Or.inl hnint) hd hnm)
+        (fun _ _ d hd hnm hko => noSelf_old hi.noSelf hx hl (Or.inl hnint) hd hnm hko)
       rootbLive := fun p Ep hp hm => ?_
       rootbLt := fun p Ep hp hm => ?_
       names := fun w Ew hw hlw hnw => ?_
@@ -2347,8 +2347,8 @@ theorem MInv.unwind0 {m m1 : Mem} {Γ : Ctx} {F : List Var} {x : Var} {k : Stmt}
       · rw [upd_ne _ _ hwx, upd_ne _ _ hwx]
     -- the last step of a reach of `x` is out of a borrowed parameter left
     -- by the unwind, outside the spine, whose roots are outside it too
-    have hX : ∀ d ∈ (Ex.revive x).vdeps, d.kind.isName = false →
-        NoReachX (upd (unwindCtx k.spine x Γ) x none) x d := fun d hd _ =>
+    have hX : ∀ d ∈ (Ex.revive x).vdeps, d.kind.isName = false → (d.kind = .own → d.root ≠ x) →
+        NoReachX (upd (unwindCtx k.spine x Γ) x none) x d := fun d hd _ _ =>
       ⟨hS d hd, fun Ep hp hm hl hr => by
         obtain ⟨q, Eq, hq, hqm, _, d', hd', _, hdx⟩ := hr.last Ep hp hm hl
         have hqx : q ≠ x := fun h => by subst h; simp [upd] at hq
@@ -2360,7 +2360,7 @@ theorem MInv.unwind0 {m m1 : Mem} {Γ : Ctx} {F : List Var} {x : Var} {k : Stmt}
         exact hi.pinOut q E0 h0 hqm (by simp [Stmt.spine, hqk, hqx]) d'.root (List.mem_map_of_mem hd')
           (by simp [Stmt.spine, hdx])⟩
     have := noSelf_upd (hi.noSelf.le hle hty) (fun hm => by simp [Entry.revive, hmo] at hm)
-      (fun _ _ d hd hnm => hX d hd hnm)
+      (fun _ _ d hd hnm hko => hX d hd hnm hko)
     rwa [heq] at this
   · refine ⟨fun w E hw hl hn r hr => ?_, fun w E hw hd hos' hn d hdd hnm => ?_, fun w E hw ha => ?_,
       fun w E hw hd => ?_⟩
@@ -5112,8 +5112,8 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         hd1 (by rw [hm1, hmo]; rfl) (Or.inl hnint) hxsp
       rw [hx] at h0; cases h0; exact hd0
     -- AGORA-1077: revived at its end, the binding reaches itself through nothing
-    have hSx : k.spine = [] → ∀ d ∈ (Ex.revive x).vdeps, d.kind.isName = false → NoReachX Γ x d :=
-      fun hk d hd _ => ⟨revive_ne hiS.wf hx hos hself d hd, fun Ep hp hm hl => hiS.scope_noReach hk hx hnrb Ep hp hm hl⟩
+    have hSx : k.spine = [] → ∀ d ∈ (Ex.revive x).vdeps, d.kind.isName = false → (d.kind = .own → d.root ≠ x) → NoReachX Γ x d :=
+      fun hk d hd _ _ => ⟨revive_ne hiS.wf hx hos hself d hd, fun Ep hp hm hl => hiS.scope_noReach hk hx hnrb Ep hp hm hl⟩
     cases hst with
     | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
     | scopeDIn hst' =>
@@ -5486,6 +5486,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         (E := Ex.reviveD x)
         (t := Ty.nest n (.dtor f tx)) (by simp [setE]) rfl hty (Or.inl hmo) hxF
         (fun v E hE hd hos => hitsMem_of_replace (hNoPinΓ'.2.1 v E hE hd hos)) ExprT.lit
+        (fun d hd hk => hEaway d (List.mem_append_right _ hd) (by rw [hk]; rfl))
       rw [popE_nest] at hpop
       generalize hΓ1 : A2.kill .drop (Ty.nest n (.dtor f tx)).holdsView x (setE Γ x (Ex.reviveD x)) = Γ1 at hpop
       have hwf1 : CtxWF Γ1 := by rw [← hΓ1]; exact hm1.wf.kill _ _ _
@@ -5955,11 +5956,11 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     rcases reap_or hst with ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ | hnr
     · exact pres_reap ht0 hrs hcd hi hrk Z hz
     exact hclo hk hx hxF hc htc hj hσ hhd hout hcT hnz hkT hpx hnrz hcd hi hst hnr Z hz
-  | callcE hk hx hxF hc htc hcan _ hj hσ hsp hsl hsr hso hny hdc hcT hkT hpx _ _ hnrE =>
+  | callcE hk hx hxF hc htc hcan _ hj hσ hsp hsl hsr hso hny hdc hcT hkT hpx _ _ hnrE hofc =>
     intro m m' s' hcd hi hst Z hz
     rcases reap_or hst with ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ | hnr
     · exact pres_reap ht0 hrs hcd hi hrk Z hz
-    exact hhand hk hx hxF hc htc hcan hj hσ hsp hsl hsr hso hny hdc hcT hkT hpx hnrE hcd hi hst hnr Z hz
+    exact hhand hk hx hxF hc htc hcan hj hσ hsp hsl hsr hso hny hdc hofc hcT hkT hpx hnrE hcd hi hst hnr Z hz
   | @catchR ξ Γ Δ F x m0 s hxF hs hM hanchΔ hKO hds ih =>
     intro m m' s' hcd hi hst Z hz
     obtain ⟨hfr, hxs, hnv0, hb0, hck⟩ := hi.catchOK
@@ -6170,10 +6171,10 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       have hvs : v ∉ s.spine := fun h => hs.spine_F v h (List.mem_append_left _ hv)
       simp only [Mem.set_st, upd_ne _ _ hvx]; exact hout v hvs
 
-  | unpair hsrc hy hl hm hty hyF hx hz hxz hxF hzF hs hny hdy hpz hpx _ _ _ =>
+  | unpair hsrc hy hl hm hty hyF hx hz hxz hxF hzF hs hny hdy hpz hpx _ _ hof _ =>
     intro m m' s' hcd hi hst Z hzz
     rcases reap_or hst with ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ | hnr
     · exact pres_reap ht0 hrs hcd hi hrk Z hzz
-    exact pres_unpair hsrc hy hl hm (hty.imp id fun ⟨f, h, _⟩ => ⟨f, h⟩) hyF hx hz hxz hxF hzF hs hny hdy hpz hpx hi hst hnr Z hzz
+    exact pres_unpair hsrc hy hl hm (hty.imp id fun ⟨f, h, _⟩ => ⟨f, h⟩) hyF hx hz hxz hxF hzF hs hny hdy hpz hpx hof hi hst hnr Z hzz
 
 end A2

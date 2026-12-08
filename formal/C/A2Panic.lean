@@ -134,7 +134,7 @@ theorem noSelfDepB_sound {D : List Var} {Γ : Ctx} (hs : Supported2 Γ D) (h : n
   · rw [hl] at h0; cases h0
   · exact absurd hk h0
   · have := List.all_eq_true.mp h0 d hd
-    simpa [hnm] using this
+    exact fun _ => by simpa [hnm] using this
 
 /-- A panic, typed with the context unchanged. -/
 theorem panic_self {P : Prog} {ξ : Exits} {D : List Var} {Γ : Ctx} {F : List Var} (hs : Supported2 Γ D)

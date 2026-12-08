@@ -97,7 +97,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
     cases hv
   have hys : MoveOKd K7 [] [0] := fun w hw => by
     rw [List.mem_singleton] at hw; subst hw
-    exact ⟨Ea, hy0, rfl, rfl, rfl, by simp, hK7.endOK 0, hyn⟩
+    exact ⟨Ea, hy0, rfl, rfl, rfl, by simp, hK7.endOK 0, hyn, by own_free⟩
   have hk := StmtT.letdk (P := P) (ξ := .none) (F := []) (x := 6) (y := 0) (z := 5) (f := 7) (Ey := Ea) (Ez := intE)
     (H := []) (zs := []) (Γ := K7) rfl (by simp [K7, K6, K5, K4, K3, K2, K1, setE, upd]) (by simp) hy0 hys
     (by simp [K7, setE, upd]) rfl (KeepZ.int rfl rfl) (KeepH.nil _ _) (SwapOK.false _ _) rfl (KeepUp.refl _)

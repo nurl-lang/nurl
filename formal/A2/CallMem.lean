@@ -1074,10 +1074,10 @@ theorem canon_reach_frame (h : CallH P Γ F x fn args m.nv) {p r : Var}
     ∀ Ep, (callS Γ F fn args m.nv x).canon (sigCtx fn) p = some Ep → ∀ E0, Γ p = some E0 →
       E0.mode = .rootb → E0.live = true → Ep.vdeps = E0.vdeps → Reaches Γ p r := by
   induction hr with
-  | dir hv hd hn =>
+  | dir hv hd hn ho =>
     intro Ep hp E0 h0 _ _ hvd
     rw [hv, Option.some.injEq] at hp; subst hp
-    exact .dir h0 (hvd ▸ hd) hn
+    exact .dir h0 (hvd ▸ hd) hn ho
   | @thru w p' r' Ep' h1 hp hm hl h2 ih1 ih2 =>
     intro Ew hw E0 h0 hm0 hl0 hvd
     have hr1 := ih1 Ew hw E0 h0 hm0 hl0 hvd
@@ -1193,7 +1193,7 @@ theorem canon_noSelf (h : CallH P Γ F x fn args m.nv) :
     | none => rfl
     | some E => exact absurd (vlt (h.domlt _ _ hg)) (by omega)
   intro v E hv hl hn hr
-  obtain ⟨E1, d, hv1, hd, hnm, hrd⟩ := hr.first
+  obtain ⟨E1, d, hv1, hd, hnm, hko, hrd⟩ := hr.first
   rw [hv, Option.some.injEq] at hv1; subst hv1
   rcases h.ctx_cases v with ⟨_, hc⟩ | ⟨_, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
       ⟨k, b, t, hk, rfl, hc⟩ | ⟨hy, hyx, hc⟩ | ⟨hc, w, hw, rfl⟩
@@ -1237,10 +1237,12 @@ theorem canon_noSelf (h : CallH P Γ F x fn args m.nv) :
     have hn0 : E0.ty ≠ .int ∨ E0.mode = .rootb := by rw [← ht0, ← hm0]; exact hn
     have hd0 : d ∈ E0.vdeps := (hvd hn).1 ▸ hd
     rcases hrd with hrd | ⟨Ep, hp, hm, hpl, hpr⟩
-    · exact h.noSelf.dir h0 hl0 hn0 hd0 hnm hrd
+    · by_cases hk : d.kind = .own
+      · exact hko hk hrd
+      · exact h.noSelf.dir h0 hl0 hn0 hd0 hnm hk hrd
     · rcases h.canon_rootb hp hm hpl with ⟨Ep0, hp0, hmp0, hlp0, hvdp⟩ | ⟨k, t, _, hk, _⟩
       · exact h.noSelf v E0 h0 hl0 hn0
-          (.thru (.dir h0 hd0 hnm) hp0 hmp0 hlp0 (h.canon_reach_frame hpr Ep hp Ep0 hp0 hmp0 hlp0 hvdp))
+          (.thru (.dir h0 hd0 hnm hko) hp0 hmp0 hlp0 (h.canon_reach_frame hpr Ep hp Ep0 hp0 hmp0 hlp0 hvdp))
       · obtain ⟨Er, hEr, _⟩ := h.wf.live v E0 h0 hl0 hn0 d.root (List.mem_map_of_mem hd0)
         rw [← hk, hbig _ (by omega)] at hEr; cases hEr
   · rw [hc] at hv; cases hv

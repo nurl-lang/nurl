@@ -77,8 +77,7 @@ theorem held_body (P : Prog) (hu : ElemOK u) {Γ0 : Ctx} (h0 : Γ0 0 = some (Ea 
   have hys : MoveOK Γ0 [] [0] := fun w hw => by
     rw [List.mem_singleton] at hw; subst hw
     refine ⟨Ea u, h0, rfl, rfl, by simp [Ea, Ty.owning], by simp [Ea, Ty.holdsDtor, hu.dtor], by simp,
-      hnr.endOK 0, fun v E hv _ d hd hn => ?_⟩
-    rw [(hdeps v E hv d hd).2] at hn; cases hn
+      hnr.endOK 0, (fun v E hv _ d hd hn => by rw [(hdeps v E hv d hd).2] at hn; cases hn), by own_free⟩
   exact StmtT.assignm (P := P) (ξ := .none) (F := []) (x := 1) (y := 0) (Ex := Er u) (Ey := Ea u)
     h1 rfl rfl (by simp) rfl rfl rfl
     (fun v E hv _ hm => by

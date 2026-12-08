@@ -62,8 +62,8 @@ theorem wrap_body {Γ0 : Ctx} (h0 : Γ0 0 = some Ea) (h1 : Γ0 1 = some Er) (h2 
     · exact hdeps v E hv d hd
   have hys : MoveOK (setE Γ0 2 intE) [] [0] := fun w hw => by
     rw [List.mem_singleton] at hw; subst hw
-    exact ⟨Ea, hy0, rfl, rfl, rfl, rfl, by simp, hK.endOK 0, fun v E hv _ d hd hn => by
-      rw [(hdeps' v E hv d hd).2] at hn; cases hn⟩
+    exact ⟨Ea, hy0, rfl, rfl, rfl, rfl, by simp, hK.endOK 0, (fun v E hv _ d hd hn => by
+      rw [(hdeps' v E hv d hd).2] at hn; cases hn), by own_free⟩
   have ha := StmtT.assignk (P := P) (ξ := (Exits.none).under 2) (F := []) (x := 1) (y := 0) (z := 2)
     (Ex := Er) (Ey := Ea) (Ez := intE) (H := []) (zs := []) (sw := true) hr1 rfl rfl (by simp) rfl rfl rfl
     (fun v E hv _ hm => by

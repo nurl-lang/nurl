@@ -101,22 +101,22 @@ theorem Reaches.ofArcKeep (hwf : CtxWF Γ) (hx : Γ x = none) {a b : Var}
     (ha : ∃ Ea, Γ a = some Ea ∧ Ea.live = true ∧ (Ea.ty ≠ .int ∨ Ea.mode = .rootb))
     (hax : a ≠ x) : ∃ b', Reaches Γ a b' ∧ (if b = x then b' = y else b' = b) := by
   induction h with
-  | @dir a E d hv hd hnm =>
+  | @dir a E d hv hd hnm ho =>
     obtain ⟨Ea, hEa, hal, han⟩ := ha
-    rcases arcKeepCtx_get hv with ⟨h, _⟩ | ⟨_, _, E0, h0, rfl⟩ | ⟨_, _, E0, h0, rfl⟩
+    rcases arcKeepCtx_get hv with ⟨h, _⟩ | ⟨_, _, E0, h0, rfl⟩ | ⟨_, hay, E0, h0, rfl⟩
     · exact absurd h hax
     · rw [h0] at hEa; cases hEa
       have hd' : d ∈ Ea.vdeps := by simpa [Entry.vdeps] using hd
       obtain ⟨Er, hr, _⟩ := hwf.live _ Ea h0 hal han d.root (List.mem_map_of_mem hd')
       have hrx : d.root ≠ x := fun h => by rw [h, hx] at hr; cases hr
-      exact ⟨d.root, .dir h0 hd' hnm, by rw [if_neg hrx]⟩
+      exact ⟨d.root, .dir h0 hd' hnm ho, by rw [if_neg hrx]⟩
     · rw [h0] at hEa; cases hEa
       rw [Entry.arcTo_vdeps] at hd
       rcases arcTo_mem_cases hd with ⟨hd, _⟩ | ⟨rfl, e, he, her, hen⟩
       · obtain ⟨Er, hr, _⟩ := hwf.live _ _ h0 hal han d.root (List.mem_map_of_mem hd)
         have hrx : d.root ≠ x := fun h => by rw [h, hx] at hr; cases hr
-        exact ⟨d.root, .dir h0 hd hnm, by rw [if_neg hrx]⟩
-      · exact ⟨y, her ▸ .dir h0 he hen, by simp⟩
+        exact ⟨d.root, .dir h0 hd hnm ho, by rw [if_neg hrx]⟩
+      · exact ⟨y, her ▸ .dir h0 he hen (fun _ h => hay (h ▸ her)), by simp⟩
   | @thru a p b Ep h1 hp hm hl h2 ih1 ih2 =>
     have hpx : p ≠ x := fun h => by rw [h, arcKeepCtx_x] at hp; cases hp; simp [arcOwnE] at hm
     rcases arcKeepCtx_get hp with ⟨h, _⟩ | ⟨_, _, E0, h0, rfl⟩ | ⟨_, _, E0, h0, rfl⟩
@@ -151,14 +151,14 @@ theorem NoSelf.arcKeep (hns : NoSelf Γ) (hwf : CtxWF Γ) (hx : Γ x = none) (hy
 
 theorem NoSelfDep.arcKeep (hns : NoSelfDep Γ) (hy : ∃ Ey, Γ y = some Ey) :
     NoSelfDep (arcKeepCtx y x Γ t) := by
-  intro v E hv hl hn d hd hnm
+  intro v E hv hl hn d hd hnm hko
   rcases arcKeepCtx_get hv with ⟨rfl, rfl⟩ | ⟨_, _, E0, h0, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩
   · rw [arcOwnE_vdeps] at hd; cases hd
   · simp at hl
   · simp only [Entry.arcTo_live, Entry.arcTo_ty, Entry.arcTo_mode] at hl hn
     rw [Entry.arcTo_vdeps] at hd
     rcases arcTo_mem_cases hd with ⟨hd, _⟩ | ⟨rfl, _⟩
-    · exact hns v E0 h0 hl hn d hd hnm
+    · exact hns v E0 h0 hl hn d hd hnm hko
     · exact Ne.symm hvx
 
 /-- What a live binding names it names after the move, where no live
@@ -731,7 +731,7 @@ theorem RhsT.keepArc {Γ : Ctx} {F : List Var} {y : Var} {Ey : Entry} {t : Ty}
     (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) (hty : Ey.ty = t)
     (hpl : t.holdsView = false ∧ t.hasFn = false) (hnc : t.hasCell = false) (hng : t.hasGuard = false) :
     ∃ K, RhsT Γ F (.arcNew t y) (arcOwnE t) K ∧ KillCtx Γ K [y] := by
-  obtain ⟨Ey', hy', hyl, hym, hyo, hyd, hyF, hyend, _⟩ := hys y (by simp)
+  obtain ⟨Ey', hy', hyl, hym, hyo, hyd, hyF, hyend, _, hyof⟩ := hys y (by simp)
   rw [hy] at hy'; cases hy'
   have hK1 : KillCtx Γ (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) [y] :=
     (KillCtx.nil Γ).snoc hy (by simp)
@@ -739,7 +739,7 @@ theorem RhsT.keepArc {Γ : Ctx} {F : List Var} {y : Var} {Ey : Entry} {t : Ty}
   have hdf : t.dtorFree = true := by
     have := Ty.holdsDtor_eq_not_free t; rw [← hty, hyd] at *; simpa using this.symm
   subst hty
-  exact RhsT.arcNew hy hyl rfl (Or.inl hdf) hpl hnc hng (.move hyo hym hyF hyend.1 hyend.2.1)
+  exact RhsT.arcNew hy hyl rfl (Or.inl hdf) hpl hnc hng (.move hyo hym hyF hyend.1 hyend.2.1 hyof)
 
 /-- **The invariant after `letv x (arcNew t y)`, `y` an owner moved whole
     into a new block, with every view of `y` kept as a share of `x`.** -/

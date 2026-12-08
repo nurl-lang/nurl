@@ -593,7 +593,7 @@ theorem drops_typed {P : Prog} {Γ0 : Ctx} {F : List Var} {fn : Fn} {args : List
       (∀ a ∈ as, Γc a = some (argE Γ0 a) ∧ (argE Γ0 a).live = true ∧ (argE Γ0 a).mode = .own ∧
         a ∉ F ∧ NoPin Γc a ∧ (argE Γ0 a).ty.holdsDtor = false) →
       (∀ a ∈ as, DtorSafe Γc .replace false a) →
-      (∀ a ∈ as, ∀ a' ∈ as, a ≠ a' → ∀ d ∈ (argE Γ0 a').vdeps, d.root ≠ a) →
+      (∀ a ∈ as, ∀ a' ∈ as, ∀ d ∈ (argE Γ0 a').vdeps, d.root ≠ a) →
       Γc x = none → CtxWF Γc → NoPin Γc x →
       StmtT P ξ (callPostAux Γ0 fn args ps as i Γc) F L Δ → StmtT P ξ Γc F (dropSeq x as L) Δ := by
   intro ps
@@ -631,13 +631,14 @@ theorem drops_typed {P : Prog} {Γ0 : Ctx} {F : List Var} {fn : Fn} {args : List
         have ha'a : a' ≠ a := fun e => hnd'.1 (e ▸ ha')
         obtain ⟨hca', hl', hmo', haF', hpa', hnda'⟩ := hargs a' (List.mem_cons_of_mem _ ha')
         refine ⟨?_, hl', hmo', haF', noPin_of_rbFrom hrb hpa', hnda'⟩
-        have hno := hdep a List.mem_cons_self a' (List.mem_cons_of_mem _ ha') (Ne.symm ha'a)
+        have hno := hdep a List.mem_cons_self a' (List.mem_cons_of_mem _ ha')
         simp [A2.setE, upd_ne _ _ ha'a, A2.kill, hca', killE_nohit hno]
       -- `a` moves into `x`, and `x`'s scope ends
       have hlet : StmtT P ξ Γc F (.letv x (.var a) .skip)
           (A2.setE (A2.kill .replace false a Γc) a { argE Γ0 a with live := false, dtor := false }) := by
         have h := StmtT.letv (ξ := ξ) (P := P) (s := .skip) rfl hx hxF
-          (RhsT.moveOwn hca hl (Or.inl hmo) haF hpa (hds0 a List.mem_cons_self))
+          (RhsT.moveOwn hca hl (Or.inl hmo) haF hpa (hds0 a List.mem_cons_self)
+            (fun d hd _ => hdep a List.mem_cons_self a List.mem_cons_self d (List.mem_append_right _ hd)))
           StmtT.skip ⟨noPin_of_rbFrom (hrb.trans (rbFrom_setE _ (by simp))) hnx,
             (DtorSafe.of_fresh hwf1 hx1 _ _).setE_off rfl, (DbindSafe.of_fresh hwf1 hx1).setE_off rfl⟩
           (fun _ => hnda)
@@ -699,8 +700,8 @@ theorem spawn_hole {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hS : Spawn
       intro a ha
       obtain ⟨i, hi', rfl⟩ := mem_args ha
       exact (hds.1 i (hlen ▸ hi')).1 (hsk i (hlen ▸ hi'))
-    have hdep : ∀ a ∈ args, ∀ a' ∈ args, a ≠ a' → ∀ d ∈ (argE Γ a').vdeps, d.root ≠ a := by
-      intro a ha a' ha' _ d hd hda
+    have hdep : ∀ a ∈ args, ∀ a' ∈ args, ∀ d ∈ (argE Γ a').vdeps, d.root ≠ a := by
+      intro a ha a' ha' d hd hda
       obtain ⟨i, hi', rfl⟩ := mem_args ha
       obtain ⟨j, hj', rfl⟩ := mem_args ha'
       have hip : i < fn.params.length := hlen ▸ hi'

@@ -68,11 +68,38 @@ theorem ViewsOK.keep_noSelf {m m' : Mem} {x : Var} {τ τ' : Ty} {T U : Val} {H 
     · exact hk ⟨r, k⟩ hd hrx d o l s ha
   · exact ⟨d, o, l, rfl, .inr (hsv.blkLe hb)⟩
 
+/-- AGORA-1179: ... and a view of the owner's own tree it holds (`.own`)
+    stays valid when the change keeps it (`hko`). -/
+theorem ViewsOK.keep_noSelfO {m m' : Mem} {x : Var} {τ τ' : Ty} {T U : Val} {H : List Dep}
+    (hsub : ∀ s v, ViewIn τ' U s v → ViewIn τ T s v)
+    (hns : ∀ dep ∈ H, dep.kind.isName = false → dep.kind ≠ .own → dep.root ≠ x)
+    (hk : ∀ dep ∈ H, dep.root ≠ x → VKeep m m' dep) (hko : VKeep m m' ⟨x, .own⟩) (hv : ViewsOK m τ T H)
+    (hb : BlkLe m.blk m'.blk := by exact BlkLe.of_le fun _ _ h => h) :
+    ViewsOK m' τ' U H := by
+  intro s v hin
+  obtain ⟨d, o, l, rfl, ⟨dep, hd, ha⟩ | hsv⟩ := hv s v (hsub s v hin)
+  · refine ⟨d, o, l, rfl, .inl ⟨dep, hd, ?_⟩⟩
+    obtain ⟨r, k⟩ := dep
+    by_cases hrx : r = x
+    · subst hrx
+      cases k with
+      | name b t => exact vkeep_name m m' r b t d o l s ha
+      | own => exact hko d o l s ha
+      | _ => exact absurd rfl (hns _ hd rfl (fun h => by cases h))
+    · exact hk ⟨r, k⟩ hd hrx d o l s ha
+  · exact ⟨d, o, l, rfl, .inr (hsv.blkLe hb)⟩
+
 /-- What a live owner that may hold memory holds is rooted elsewhere, but
     by name (`MInv.noSelf`). -/
 theorem MInv.held_ne {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : Entry} (hx : Γ x = some E)
-    (hl : E.live = true) (hn : E.ty ≠ .int) : ∀ dep ∈ E.held, dep.kind.isName = false → dep.root ≠ x :=
-  fun dep hd hnm => hi.noSelf.noSelfDep x E hx hl (Or.inl hn) dep (List.mem_append_right _ hd) hnm
+    (hl : E.live = true) (hn : E.ty ≠ .int)
+    -- AGORA-1179: and it holds no view of its own tree (one it holds dies at
+    -- any change of it, `killE_live_own`)
+    (hown : ∀ dep ∈ E.held, dep.kind = .own → dep.root ≠ x) :
+    ∀ dep ∈ E.held, dep.kind.isName = false → dep.root ≠ x := fun dep hd hnm => by
+  by_cases ho : dep.kind = .own
+  · exact hown dep hd ho
+  · exact hi.noSelf.noSelfDep x E hx hl (Or.inl hn) dep (List.mem_append_right _ hd) hnm ho
 
 /-! ### The general frame lemma -/
 
@@ -248,6 +275,22 @@ theorem killE_live (e : Eff) (hv : Bool) (x : Var) (E : Entry) :
     (killE e hv x E).live = (E.live && !hits e hv x E) := by
   unfold killE; split <;> simp_all
 
+/-- AGORA-1179: an entry that lives on past a change of `x` held no view of
+    `x`'s own tree (`Eff.kills_own`). -/
+theorem killE_live_own {e : Eff} {hv : Bool} {x : Var} {E : Entry} (hl : (killE e hv x E).live = true)
+    (he : e ≠ .none) (hn : E.ty ≠ .int ∨ E.mode = .rootb) : ∀ d ∈ E.vdeps, d.kind = .own → d.root ≠ x := by
+  intro d hd hk hr
+  rw [killE_live] at hl
+  have hh : hits e hv x E = true := by
+    unfold hits
+    simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, List.any_eq_true, beq_iff_eq]
+    exact ⟨by simpa using hn, d, hd, hr, by rw [hk]; exact Eff.kills_own he hv⟩
+  simp [hh] at hl
+
+theorem killE_live_own_held {e : Eff} {hv : Bool} {x : Var} {E : Entry} (hl : (killE e hv x E).live = true)
+    (he : e ≠ .none) (hn : E.ty ≠ .int ∨ E.mode = .rootb) : ∀ d ∈ E.held, d.kind = .own → d.root ≠ x :=
+  fun d hd => killE_live_own hl he hn d (List.mem_append_right _ hd)
+
 theorem comp_name {a k : Kind} {b : Eff} {t : Ty} (h : comp a k = .name b t) (hk : k.isName = false) :
     a = .name b t := by
   cases a <;> cases k <;> simp_all [comp, Kind.isName]
@@ -365,10 +408,10 @@ def NewSlot (m' : Mem) (Γ0 : Ctx) (x : Var) (Ex : Entry) : Option Entry → Pro
       -- AGORA-937 B4: it holds no package capturing by name unless its type says so
       NoPkgS Ex' sl ∧
       -- AGORA-1077: it depends in memory on no part of itself
-      (Ex'.live = true → Ex'.ty ≠ .int → ∀ d ∈ Ex'.vdeps, d.kind.isName = false → NoReachX Γ0 x d)
+      (Ex'.live = true → Ex'.ty ≠ .int → ∀ d ∈ Ex'.vdeps, d.kind.isName = false → (d.kind = .own → d.root ≠ x) → NoReachX Γ0 x d)
 
 theorem NewSlot.noSelf {m' : Mem} {Γ0 : Ctx} {x : Var} {Ex Ex' : Entry} (h : NewSlot m' Γ0 x Ex (some Ex')) :
-    Ex'.live = true → Ex'.ty ≠ .int → ∀ d ∈ Ex'.vdeps, d.kind.isName = false → NoReachX Γ0 x d := by
+    Ex'.live = true → Ex'.ty ≠ .int → ∀ d ∈ Ex'.vdeps, d.kind.isName = false → (d.kind = .own → d.root ≠ x) → NoReachX Γ0 x d := by
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ := h
   exact h
 

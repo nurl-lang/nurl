@@ -56,7 +56,7 @@ theorem NoSelfDep.holdOn {Γ : Ctx} (h : NoSelfDep Γ) {rs : List Var} {D : List
       · exact h v E0 h0 hl hn d (List.mem_append_left _ hd) hnm
       · rcases List.mem_append.mp hd with hd | hd
         · exact h v E0 h0 hl hn d (List.mem_append_right _ hd) hnm
-        · exact hD v hvr d (ownHeld_sub _ _ _ hd) hnm
+        · exact fun _ => hD v hvr d (ownHeld_sub _ _ _ hd) hnm
     · simp only [hvr, ↓reduceIte] at hl hn hd
       exact h v E0 h0 hl hn d hd hnm
 
@@ -144,8 +144,8 @@ theorem callPostAux_noSelfDep {Γ0 : Ctx} {fn : Fn} {args : List Var} (h0 : NoSe
             rcases List.mem_append.mp hd with hd | hd
             · rcases List.mem_append.mp hd with hd | hd
               · exact h0 a E0 h0a hl hn d (List.mem_append_right _ hd) hnm
-              · exact hio 0 b t a (by simp) (by simp) hv d (List.mem_append_left _ (by simpa using hd)) hnm
-            · exact hio 0 b t a (by simp) (by simp) hv d (List.mem_append_right _ hd) hnm
+              · exact fun _ => hio 0 b t a (by simp) (by simp) hv d (List.mem_append_left _ (by simpa using hd)) hnm
+            · exact fun _ => hio 0 b t a (by simp) (by simp) hv d (List.mem_append_right _ hd) hnm
           · exact h0 a E0 h0a hl hn d (List.mem_append_right _ hd) hnm
 
 /-- **A call keeps `NoSelfDep`**: an `inout` argument gains what the
@@ -156,6 +156,8 @@ theorem callPost_noSelfDep {P : Prog} {Γ : Ctx} {fn : Fn} {args : List Var} (hf
     (hlen : args.length = fn.params.length) (hdom : ∀ a ∈ args, ∃ E0, Γ a = some E0)
     (hio : ∀ k (hk : k < fn.params.length) b t, fn.params[k] = (.inout b, t) →
       ∃ Ea, Γ (args.getD k 0) = some Ea ∧ Ea.live = true ∧ Ea.ty ≠ .int ∧
+        -- (AGORA-1179: nor by itself, `.own` included)
+        args.getD k 0 ∉ roots (memDeps Ea.vdeps) ∧
         ∀ j < fn.params.length, j ≠ k → args.getD j 0 ≠ args.getD k 0 ∧
           args.getD k 0 ∉ roots (memDeps (argE Γ (args.getD j 0)).vdeps))
     (h : NoSelfDep Γ) : NoSelfDep (callPost Γ fn args) := by
@@ -167,8 +169,8 @@ theorem callPost_noSelfDep {P : Prog} {Γ : Ctx} {fn : Fn} {args : List Var} (hf
   have hk : k < fn.params.length := (List.getElem?_eq_some_iff.mp hp).1
   have hpk : fn.params[k] = (.inout b, t) := (List.getElem?_eq_some_iff.mp hp).2
   have hak : args.getD k 0 = a := by simp [List.getD, ha]
-  obtain ⟨Ea, hEa, hl, hne, hoth⟩ := hio k hk b t hpk
-  rw [hak] at hEa hoth
+  obtain ⟨Ea, hEa, hl, hne, hself, hoth⟩ := hio k hk b t hpk
+  rw [hak] at hEa hself hoth
   have hae : argE Γ a = Ea := by unfold argE; rw [hEa]; rfl
   -- what another argument holds in memory is not rooted at `a`
   have hother : ∀ j < fn.params.length, j ≠ k → ∀ d' ∈ (argE Γ (args.getD j 0)).vdeps,
@@ -209,7 +211,8 @@ theorem callPost_noSelfDep {P : Prog} {Γ : Ctx} {fn : Fn} {args : List Var} (hf
       rw [← hr3]
       by_cases haa : a'' = a
       · subst haa; rw [hae] at hd3
-        exact h _ Ea hEa hl (Or.inl hne) d3 (List.mem_append_right _ hd3) hnm3
+        intro he
+        exact hself (he ▸ List.mem_map_of_mem (List.mem_filter.mpr ⟨List.mem_append_right _ hd3, by simp [hnm3]⟩))
       · obtain ⟨j, hj, rfl⟩ := mem_args ha''
         have hjk : j ≠ k := fun e => haa (by rw [e]; exact hak)
         exact hother j (hlen ▸ hj) hjk d3 (List.mem_append_right _ hd3) hnm3
@@ -229,8 +232,8 @@ theorem CallT.noSelfDep {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var}
     obtain ⟨Ea, hEa, _⟩ := hargs i (hlen ▸ hi)
     exact ⟨Ea, hEa⟩
   · obtain ⟨Ea, hEa, hl, hok, hmv, _⟩ := hargs k hk
-    obtain ⟨_, _, _, _, hoth⟩ := hmv (by rw [hpk]; rfl)
-    refine ⟨Ea, hEa, hl, ?_, fun j hj hjk => ⟨(hoth j hj hjk).1, (hoth j hj hjk).2.1⟩⟩
+    obtain ⟨_, hself, _, _, hoth⟩ := hmv (by rw [hpk]; rfl)
+    refine ⟨Ea, hEa, hl, ?_, hself, fun j hj hjk => ⟨(hoth j hj hjk).1, (hoth j hj hjk).2.1⟩⟩
     rw [hpk] at hok; obtain ⟨ht, _, ho⟩ := hok
     intro he; rw [he] at ht; rw [← ht] at ho; cases ho
 
@@ -240,26 +243,28 @@ theorem CallT.noSelfDep {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var}
     the struct in memory. -/
 theorem NoSelfDep.unpairIn {Γ : Ctx} (h : NoSelfDep Γ) (hw : CtxWF Γ) {y x z : Var} {E : Entry} {a b : Ty}
     (hy : Γ y = some E) (hl : E.live = true) (hne : E.ty ≠ .int) (hos : E.mode.ownSlot = true)
-    (hx : Γ x = none) (hz : Γ z = none) :
+    (hx : Γ x = none) (hz : Γ z = none) (hof : OwnFree y E) :
     NoSelfDep (A2.setE (A2.setE (A2.setE (A2.kill .replace false y Γ) y { E with live := false, dtor := false }) x
       ((Rhs.var y).bindE x (compE E a))) z ((Rhs.var y).bindE z (compE E b))) := by
   have hbound : ∀ d ∈ E.held, ∃ Er, Γ d.root = some Er := fun d hd => by
     obtain ⟨Er, hEr, _⟩ := hw y E hy hl (Or.inl hne) d.root
       (List.mem_map_of_mem (by simp [Entry.vdeps, hos, hd]))
     exact ⟨Er, hEr⟩
-  have hnoy : ∀ d ∈ E.held, d.kind.isName = false → d.root ≠ y := fun d hd hnm =>
-    h y E hy hl (Or.inl hne) d (by simp [Entry.vdeps, hos, hd]) hnm
+  have hnoy : ∀ d ∈ E.held, d.kind.isName = false → d.root ≠ y := fun d hd hnm => by
+    by_cases hk : d.kind = .own
+    · exact hof d hd hk
+    · exact h y E hy hl (Or.inl hne) d (by simp [Entry.vdeps, hos, hd]) hnm hk
   have hfresh : ∀ (w : Var), Γ w = none → ∀ (t : Ty), ∀ d ∈ (compE E t).vdeps, d.root ≠ w := by
     intro w hw' t d hd he
     obtain ⟨Er, hEr⟩ := hbound d (compE_vdeps_sub E t d hd)
     rw [he, hw'] at hEr; cases hEr
   have h0 := h.moveOut .replace false y E
-  have h1 := (h0.setE (x := x) (E' := compE E a) fun _ _ d hd _ => hfresh x hx a d hd).bindE (.var y)
-    fun _ hmf _ _ d hd hnm => by
+  have h1 := (h0.setE (x := x) (E' := compE E a) fun _ _ d hd _ _ => hfresh x hx a d hd).bindE (.var y)
+    fun _ hmf _ _ d hd hnm _ => by
       simp only [Rhs.movesFrom, Option.some.injEq] at hmf; subst hmf
       exact hnoy d (compE_held_sub hd) hnm
-  exact (h1.setE (x := z) (E' := compE E b) fun _ _ d hd _ => hfresh z hz b d hd).bindE (.var y)
-    fun _ hmf _ _ d hd hnm => by
+  exact (h1.setE (x := z) (E' := compE E b) fun _ _ d hd _ _ => hfresh z hz b d hd).bindE (.var y)
+    fun _ hmf _ _ d hd hnm _ => by
       simp only [Rhs.movesFrom, Option.some.injEq] at hmf; subst hmf
       exact hnoy d (compE_held_sub hd) hnm
 
@@ -270,7 +275,7 @@ theorem NoSelfDep.takeBIn {Γ : Ctx} (h : NoSelfDep Γ) (hw : CtxWF Γ) {x y : V
     NoSelfDep (A2.setE (A2.setE (killThru op Ex.ty Ex.path Γ) x Ex) y (compE Ex t)) := by
   have hS : NoSelfDep (A2.setE (killThru op Ex.ty Ex.path Γ) x Ex) :=
     (h.killNames _).setE fun _ _ d hd hnm => h x Ex hx hl (Or.inl hnint) d hd hnm
-  exact hS.setE (x := y) (E' := compE Ex t) fun _ _ d hd _ he => by
+  exact hS.setE (x := y) (E' := compE Ex t) fun _ _ d hd _ _ he => by
     obtain ⟨Er, hEr, _⟩ := hw x Ex hx hl (Or.inl hnint) d.root
       (List.mem_map_of_mem (by unfold Entry.vdeps; exact List.mem_append_right _ (compE_vdeps_sub Ex t d hd)))
     rw [he, hy] at hEr; cases hEr
@@ -280,7 +285,7 @@ theorem NoSelfDep.takeBVIn {Γ : Ctx} (h : NoSelfDep Γ) (hw : CtxWF Γ) {x y : 
     NoSelfDep (A2.setE (A2.setE (killThruV op Ex.ty Ex.path Γ) x Ex) y (compE Ex t)) := by
   have hS : NoSelfDep (A2.setE (killThruV op Ex.ty Ex.path Γ) x Ex) :=
     (h.killHv _).setE fun _ _ d hd hnm => h x Ex hx hl (Or.inl hnint) d hd hnm
-  exact hS.setE (x := y) (E' := compE Ex t) fun _ _ d hd _ he => by
+  exact hS.setE (x := y) (E' := compE Ex t) fun _ _ d hd _ _ he => by
     obtain ⟨Er, hEr, _⟩ := hw x Ex hx hl (Or.inl hnint) d.root
       (List.mem_map_of_mem (by unfold Entry.vdeps; exact List.mem_append_right _ (compE_vdeps_sub Ex t d hd)))
     rw [he, hy] at hEr; cases hEr
@@ -291,7 +296,7 @@ theorem NoSelfDep.takeBVIn {Γ : Ctx} (h : NoSelfDep Γ) (hw : CtxWF Γ) {x y : 
     depends on no binding of its own. -/
 theorem NoSelfDep.kept {Γ : Ctx} {x sv : Var} {u : Ty} (h : NoSelfDep Γ) (hsvx : sv ≠ x) :
     NoSelfDep (upd Γ sv (some (ghostE u x))) :=
-  h.setE (x := sv) (fun _ _ d hd _ => by
+  h.setE (x := sv) (fun _ _ d hd _ _ => by
     simp [ghostE, Entry.vdeps, Mode.ownSlot] at hd; subst hd; exact Ne.symm hsvx)
 
 /-- **The rules keep `NoSelfDep`**, of a source statement. -/
@@ -415,7 +420,7 @@ theorem StmtT.noSelfDep {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s 
       (fun hd => absurd hd (by simp [hcT.dtor_false.2]))
       (fun ha => absurd ha (by simp [hcT.dtor_false.1])) (fun hd => absurd hd (by simp [hcT.dtor_false.2]))
     exact (ih hks hwx ((hcT.noSelfDep hP h).add hx1 fun _ _ => hR)).exitScope x
-  | @callcE _ Γ Γ1 Δ F x c j zs k Ec E0 ms q σ sig b hks hx _ _ _ _ _ _ _ _ _ _ _ _ _ hcT _ _ _ _ _ ih =>
+  | @callcE _ Γ Γ1 Δ F x c j zs k Ec E0 ms q σ sig b hks hx _ _ _ _ _ _ _ _ _ _ _ _ _ hcT _ _ _ _ _ _ ih =>
     intro _ hw h
     obtain ⟨hw1, hdm, hE⟩ := hcT.wf hP (hw.kill _ _ _)
     have hx1 : Γ1 x = none := by
@@ -426,17 +431,17 @@ theorem StmtT.noSelfDep {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s 
       (fun ha => absurd ha (by simp [hcT.dtor_false.1])) (fun hd => absurd hd (by simp [hcT.dtor_false.2]))).kill
         .replace false c
     exact (ih hks hwx (((hcT.noSelfDep hP (h.kill _ _ _)).add hx1 fun _ _ => hE).kill .replace false c)).exitScope x
-  | @unpair _ Γ Δ F y x z k E a b hks hy hl hm hty _ hx hz hxz _ _ _ _ _ _ _ _ _ ih =>
+  | @unpair _ Γ Δ F y x z k E a b hks hy hl hm hty _ hx hz hxz _ _ _ _ _ _ _ _ _ hof ih =>
     intro _ hw h
     have hwb := (hw.unpair (a := a) (b := b) hy hl hm.ownSlot (unpair_ne_int hty) hx hz hxz).bindE2 hxz y
-    exact ((ih hks hwb (h.unpairIn hw hy hl (unpair_ne_int hty) hm.ownSlot hx hz)).exitScope z).exitScope x
+    exact ((ih hks hwb (h.unpairIn hw hy hl (unpair_ne_int hty) hm.ownSlot hx hz hof)).exitScope z).exitScope x
   | @assign _ Γ Γ1 F x r Ex E hx _ hmodes hr _ hxd _ _ _ =>
     intro _ _ h
     have hos : Ex.mode.ownSlot = E.mode.ownSlot := by
       rcases hmodes with ⟨h1, h2⟩ | ⟨h1, h2⟩ | ⟨h1, h2⟩ <;> rw [h1, h2] <;> rfl
     have hvd : ({ E with mode := Ex.mode } : Entry).vdeps = E.vdeps := by simp [Entry.vdeps, hos]
     have hS : NoSelfDep (A2.setE (A2.kill .replace false x Γ1) x { E with mode := Ex.mode }) :=
-      ((hr.noSelfDep h).kill _ _ _).setE fun _ _ d hd _ he => by
+      ((hr.noSelfDep h).kill _ _ _).setE fun _ _ d hd _ _ he => by
         rw [hvd] at hd; exact hxd (he ▸ List.mem_map_of_mem hd)
     refine hS.bindEM (fun hmo => ?_) r fun y hmf hl hn => hr.noRootFrom h hmf hl ?_
     · rcases hmodes with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨_, h2⟩
@@ -455,10 +460,10 @@ theorem StmtT.noSelfDep {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s 
     have hnint : Ex1.ty ≠ .int := by rw [hty1, hty]; simp
     have hS : NoSelfDep (A2.setE (A2.kill .realloc t.holdsView x Γ1) x
         { Ex1 with held := Ex1.held ++ ownHeld true t D }) :=
-      (h1.kill _ _ _).setE fun _ _ d hd hnm => by
+      (h1.kill _ _ _).setE fun _ _ d hd hnm hko => by
         simp only [Entry.vdeps, hos, ↓reduceIte, List.nil_append] at hd
         rcases List.mem_append.mp hd with hd | hd
-        · exact h1 x Ex1 hx1 hl1 (Or.inl hnint) d (by simp [Entry.vdeps, hos, hd]) hnm
+        · exact h1 x Ex1 hx1 hl1 (Or.inl hnint) d (by simp [Entry.vdeps, hos, hd]) hnm hko
         · exact fun he => hxD (he ▸ List.mem_map_of_mem (ownHeld_sub _ _ _ hd))
     exact hS.pushE hos y Ey fun ho _ _ d hd hnm =>
       PushArg.noRootY h hy hly htyy hpa (htyy ▸ ho) hx1 (fun e => hyx e.symm) hl1 (Or.inl hnint) d
@@ -485,12 +490,12 @@ theorem StmtT.noSelfDep {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s 
       (h1.killHv _).holdOn fun r hr d hd _ he => by
         obtain ⟨dp, hdp, rfl⟩ := List.mem_map.mp hr
         exact (hV dp hdp).2.2 (he ▸ List.mem_map_of_mem (List.mem_append_left _ hd))
-    refine hk.setE fun _ _ d hd hnm => ?_
+    refine hk.setE fun _ _ d hd hnm hko => ?_
     simp only [Entry.vdeps, hos, Bool.false_eq_true, ↓reduceIte] at hd
     rcases List.mem_append.mp hd with hd | hd
-    · exact h1 x Ex1 hx1 hl1 (Or.inl hnint) d (by simp [Entry.vdeps, hos, hd]) hnm
+    · exact h1 x Ex1 hx1 hl1 (Or.inl hnint) d (by simp [Entry.vdeps, hos, hd]) hnm hko
     · rcases List.mem_append.mp hd with hd | hd
-      · exact h1 x Ex1 hx1 hl1 (Or.inl hnint) d (by simp [Entry.vdeps, hos, hd]) hnm
+      · exact h1 x Ex1 hx1 hl1 (Or.inl hnint) d (by simp [Entry.vdeps, hos, hd]) hnm hko
       · intro he
         obtain ⟨Er, hEr, hro⟩ := hD d.root (List.mem_map_of_mem hd)
         rw [he, hx1] at hEr; cases hEr; rw [hm1] at hro; cases hro

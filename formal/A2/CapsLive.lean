@@ -232,7 +232,7 @@ theorem RhsT.liveCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
     | new hes =>
     refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
     cases hc with | elem he => obtain ⟨_, _, rfl⟩ := hes.elem he; exact ValCapsInp.int _ w
-  case moveOwn y E0 hy hl _ _ _ _ => cases he <;> exact h.val hy hl (by assumption)
+  case moveOwn y E0 hy hl _ _ _ _ _ => cases he <;> exact h.val hy hl (by assumption)
   case borrow =>
     cases he
     · exact lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h)
@@ -1521,7 +1521,7 @@ theorem RhsT.readsCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
     | new hes =>
     refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
     cases hc with | elem he => obtain ⟨_, _, rfl⟩ := hes.elem he; exact ValCapsInp.int _ w
-  case moveOwn y E0 hy hl _ _ _ _ => cases he <;> exact (h _ _ _ _ hy hl (by simp [Rhs.vars]) (by assumption)).1
+  case moveOwn y E0 hy hl _ _ _ _ _ => cases he <;> exact (h _ _ _ _ hy hl (by simp [Rhs.vars]) (by assumption)).1
   case borrow =>
     cases he
     · exact lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h)

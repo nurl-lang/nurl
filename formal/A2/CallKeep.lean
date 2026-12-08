@@ -452,7 +452,7 @@ theorem fin_weakerK {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args ba
       (fun Ex hEx => by rw [hsv0] at hEx; cases hEx; exact ⟨by simp [ghostE, hEst], by simp [ghostE, hEsm]⟩)
       (fun Ex hEx hn => by rw [hsv0] at hEx; cases hEx; have := hn.2.2.1; rw [hEsm] at this; cases this)
       (fun _ _ d hd b t hk => by simp [ghostE, Entry.vdeps, Mode.ownSlot] at hd; subst hd; cases hk)
-  · intro y Et hy hl hn d hd hnm
+  · intro y Et hy hl hn d hd hnm hko
     have hnr : ∀ r, (r = x ∨ ∃ i b t, fn.params[i]? = some (.inout b, t) ∧ args.getD i 0 = r) →
         d.root ≠ r → NoReachX (upd (setE (callPost Γ fn args) x (callRes Γ fn args)) sv (some (ghostE u x))) r d := by
       intro r hr hne
@@ -479,7 +479,10 @@ theorem fin_weakerK {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args ba
       rw [he, hx1] at hEr; cases hEr
     rw [hT y hyx hys] at hy
     by_cases hio' : ∃ i b t, fn.params[i]? = some (.inout b, t) ∧ args.getD i 0 = y
-    · exact Or.inr (hnr y (Or.inr hio') (h.postNoSelfDep y Et hy hl hn d hd hnm))
+    · refine Or.inr (hnr y (Or.inr hio') ?_)
+      by_cases hk : d.kind = .own
+      · exact hko hk
+      · exact h.postNoSelfDep y Et hy hl hn d hd hnm hk
     rcases key y hyx hyr hys with ⟨_, h2⟩ | ⟨E, Et', h1, h2, hvd, hin, _⟩
     · rw [h2] at hy; cases hy
     rw [h2] at hy; cases hy
@@ -544,7 +547,8 @@ theorem typedIn_ofK {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args ba
     intro w hw
     simp only [List.mem_singleton] at hw; subst hw
     refine ⟨Er', hr, hrl, hrm, by rw [hrt]; exact how, by rw [hrt]; exact hrd, hrF,
-      ⟨hQb.noPin hge, hDb.dtorSafe hge _ _, hBb.dbindSafe hge⟩, fun v E hv _ d hd hnm => (hdeps v E hv d hd).2 hnm⟩
+      ⟨hQb.noPin hge, hDb.dtorSafe hge _ _, hBb.dbindSafe hge⟩, fun v E hv _ d hd hnm => (hdeps v E hv d hd).2 hnm,
+      fun d hd _ he => Nat.not_lt.mpr (Nat.le_add_right _ _) (he ▸ hrb d hd)⟩
   have hkeep : KeepH Γb [base + fn.params.length] Er'.held := by
     refine ⟨hnamed, fun d hd => ⟨fun w hw => ?_, ?_⟩⟩
     · simp only [List.mem_singleton] at hw; subst hw

@@ -237,16 +237,16 @@ theorem Reaches.holdOn {Γ : Ctx} {rs : List Var} {D : List Dep}
     (hrs : ∀ v ∈ rs, ∀ E, Γ v = some E → E.mode ≠ .rootb) {v r : Var}
     (h : Reaches (A2.holdOn rs D Γ) v r) :
     Reaches Γ v r ∨ (v ∈ rs ∧ ∃ E, Γ v = some E ∧ ∃ d ∈ ownHeld true E.ty D, d.kind.isName = false ∧
-      (d.root = r ∨ ∃ Ep, Γ d.root = some Ep ∧ Ep.mode = .rootb ∧ Ep.live = true ∧ Reaches Γ d.root r)) := by
+      (d.kind = .own → d.root ≠ v) ∧ (d.root = r ∨ ∃ Ep, Γ d.root = some Ep ∧ Ep.mode = .rootb ∧ Ep.live = true ∧ Reaches Γ d.root r)) := by
   induction h with
-  | @dir v E d hv hd hnm =>
+  | @dir v E d hv hd hnm hno =>
     obtain ⟨E0, hE0, rfl⟩ := holdOn_get hv
     by_cases hvr : v ∈ rs
     · rw [ite_eq_left hvr, Entry.hold_vdeps] at hd
       rcases List.mem_append.mp hd with hd | hd
-      · exact Or.inl (.dir hE0 hd hnm)
-      · exact Or.inr ⟨hvr, E0, hE0, d, hd, hnm, Or.inl rfl⟩
-    · rw [ite_eq_right hvr] at hd; exact Or.inl (.dir hE0 hd hnm)
+      · exact Or.inl (.dir hE0 hd hnm hno)
+      · exact Or.inr ⟨hvr, E0, hE0, d, hd, hnm, hno, Or.inl rfl⟩
+    · rw [ite_eq_right hvr] at hd; exact Or.inl (.dir hE0 hd hnm hno)
   | @thru v p r Ep _ hp hm hl _ ih1 ih2 =>
     obtain ⟨Ep0, hEp0, rfl⟩ := holdOn_get hp
     have hpr : p ∉ rs := fun hpr => by
@@ -256,9 +256,9 @@ theorem Reaches.holdOn {Γ : Ctx} {rs : List Var} {D : List Dep}
       rcases ih2 with h | ⟨hpr', _⟩
       · exact h
       · exact absurd hpr' hpr
-    rcases ih1 with h | ⟨hvr, E, hE, d, hd, hnm, hor⟩
+    rcases ih1 with h | ⟨hvr, E, hE, d, hd, hnm, hno, hor⟩
     · exact Or.inl (.thru h hEp0 hm hl h2')
-    · refine Or.inr ⟨hvr, E, hE, d, hd, hnm, Or.inr ?_⟩
+    · refine Or.inr ⟨hvr, E, hE, d, hd, hnm, hno, Or.inr ?_⟩
       rcases hor with he | ⟨Eq, hq, hqm, hql, hqr⟩
       · rw [he]; exact ⟨Ep0, hEp0, hm, hl, h2'⟩
       · exact ⟨Eq, hq, hqm, hql, .thru hqr hEp0 hm hl h2'⟩
@@ -282,16 +282,16 @@ theorem NoReachX.holdOn {Γ : Ctx} {rs : List Var} {D : List Dep}
 theorem NoSelf.holdOn {Γ : Ctx} (h : NoSelf Γ) {rs : List Var} {D : List Dep}
     (hrs : ∀ v ∈ rs, ∀ E, Γ v = some E → E.mode ≠ .rootb)
     (hS : ∀ v ∈ rs, ∀ E, Γ v = some E → E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) →
-      ∀ d ∈ ownHeld true E.ty D, d.kind.isName = false → NoReachX Γ v d) :
+      ∀ d ∈ ownHeld true E.ty D, d.kind.isName = false → (d.kind = .own → d.root ≠ v) → NoReachX Γ v d) :
     NoSelf (A2.holdOn rs D Γ) := by
   intro v E' hv hl hn hr
   obtain ⟨E, hE, rfl⟩ := holdOn_get hv
   have hl0 : E.live = true := by split at hl <;> simpa using hl
   have hn0 : E.ty ≠ .int ∨ E.mode = .rootb := by split at hn <;> simpa using hn
-  rcases Reaches.holdOn hrs hr with hr | ⟨hvr, E1, hE1, d, hd, hnm, hor⟩
+  rcases Reaches.holdOn hrs hr with hr | ⟨hvr, E1, hE1, d, hd, hnm, hno, hor⟩
   · exact h v E hE hl0 hn0 hr
   · rw [hE] at hE1; cases hE1
-    have hX := hS v hvr E hE hl0 hn0 d hd hnm
+    have hX := hS v hvr E hE hl0 hn0 d hd hnm hno
     rcases hor with he | ⟨Ep, hp, hpm, hpl, hpr⟩
     · exact hX.1 he
     · exact hX.2 Ep hp hpm hpl hpr
@@ -663,7 +663,7 @@ theorem NewSlot.editV {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
       · exact ⟨d0, o0, l0, rfl, .inr (by sview_keep hsv)⟩
       exact ⟨d0, o0, l0, rfl, .inl ⟨dep, List.mem_append_left _ hd,
         keepV hi hanch hoF hT hst hT' hblk (wf_held hi ho hl hnint dep.root (List.mem_map_of_mem hd)) ha
-          (fun _ _ => hin0.sub) (fun h _ => hi.held_ne ho hl hnint dep hd (by obtain ⟨_, _, _, hla, _⟩ := ha; exact hla.notName) h)⟩⟩
+          (fun _ _ => hin0.sub) (fun h hks => hi.noSelf.noSelfDep o Eo ho hl (Or.inl hnint) dep (List.mem_append_right _ hd) (by obtain ⟨_, _, _, hla, _⟩ := ha; exact hla.notName) (by rw [hks]; decide) h)⟩⟩
     · refine ⟨d0, o0, l0, rfl, .inl ⟨dep, List.mem_append_right _ hd,
         keepV hi hanch hoF hT hst hT' hblk (hDr dep.root (List.mem_map_of_mem hd)) ha (fun h => ?_)
           (fun h _ => absurd (by rw [← h]; exact List.mem_map_of_mem hd) hoD)⟩⟩
@@ -748,9 +748,10 @@ theorem NewSlot.editV {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
     -- no binding a borrowed parameter reaches `o` from
     rw [Entry.hold_live] at hl'; rw [ht'] at hn'
     rw [Entry.hold_vdeps, killE_vdeps] at hdd
+    intro hko
     refine NoReachX.le (ReachLe.kill _ _ _ _) ?_
     rcases List.mem_append.mp hdd with hdd | hdd
-    · exact noSelf_old hi.noSelf ho (hlive hl') (Or.inl hn') hdd hnm
+    · exact noSelf_old hi.noSelf ho (hlive hl') (Or.inl hn') hdd hnm hko
     · have hdD := ownHeld_sub _ _ _ hdd
       exact ⟨fun he => hoD (he ▸ List.mem_map_of_mem (f := Dep.root) hdD),
         NoHeld.noReach hanch hoF hno dd.root⟩
@@ -877,7 +878,7 @@ theorem MInv.holdOn {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {rs : List Var} {D : L
     (hnm : ∀ d ∈ D, d.kind.isName = false)
     (hroot : ∀ r ∈ roots D, ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true)
     (hS : ∀ v ∈ rs, ∀ E, Γ v = some E → E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) →
-      ∀ d ∈ ownHeld true E.ty D, d.kind.isName = false → NoReachX Γ v d) :
+      ∀ d ∈ ownHeld true E.ty D, d.kind.isName = false → (d.kind = .own → d.root ≠ v) → NoReachX Γ v d) :
     MInv m (A2.holdOn rs D Γ) where
   dom v := by rw [holdOn_isSome]; exact hi.dom v
   slot v E' h := by
@@ -1047,7 +1048,7 @@ theorem MInv.editBV_rest {m' : Mem} {Γ1 : Ctx} {F : List Var} (hw : CtxWF Γ1) 
     rw [hEr] at h0; cases h0; rw [hm0]; intro h; rw [h] at hos; cases hos
   -- AGORA-1077: no borrowed parameter reaches a root not lent out that is
   -- no held anchor (`NoHeldV`), and none is a root of `D` (`ThruV`)
-  have h2 := h1.holdOn hrs hDn (fun r hr => hbH _ _ r (hbK r (hDr r hr))) (fun v hv E hE _ _ d hd hnm => by
+  have h2 := h1.holdOn hrs hDn (fun r hr => hbH _ _ r (hbK r (hDr r hr))) (fun v hv E hE _ _ d hd hnm _ => by
     have hv' := List.mem_filter.mp hv
     have hvo : v ≠ dep.root := by simpa using hv'.2
     obtain ⟨E1, hE1, h1e⟩ := holdOn_get hE
@@ -1100,7 +1101,7 @@ theorem MInv.editBV_rest {m' : Mem} {Γ1 : Ctx} {F : List Var} (hw : CtxWF Γ1) 
         rw [h1]; split
         · exact List.mem_append_left _ hd'
         · exact hd')))
-    (fun _ _ d hd _ => by
+    (fun _ _ d hd _ _ => by
       -- AGORA-1077: `x`, a borrow, is no root, so nothing reaches it
       have hvd : ({ Ex with held := Ex.held ++ D } : Entry).vdeps = Ex.vdeps ++ D := by
         simp [Entry.vdeps, hos]

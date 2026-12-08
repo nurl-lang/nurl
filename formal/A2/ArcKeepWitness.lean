@@ -106,7 +106,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
       · rw [hnm] at hn; cases hn
   have hys : MoveOK K6 [] [4] := fun w hw => by
     rw [List.mem_singleton] at hw; subst hw
-    exact ⟨_, hy4, rfl, rfl, rfl, rfl, by simp, hK6.endOK 4, hyn⟩
+    exact ⟨_, hy4, rfl, rfl, rfl, rfl, by simp, hK6.endOK 4, hyn, by own_free⟩
   have h5 := StmtT.letak (P := P) (ξ := .none) (F := []) (x := 5) (y := 4) (Ey := keepE Ea T []) (t := T)
     (Γ := K6) rfl (by simp [K6, keepCtx, keepPre, moveCtx, setE, upd, K5, K4, K2, K1]) (by simp) hy4 hys rfl
     (by decide) (by decide) (by decide) h6.ofNone ((hK8.exitScope 6).endOK _)
@@ -115,7 +115,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
     fun v E hv _ d hd hn => by rw [K5_noName v E hv d hd] at hn; cases hn
   have hys0 : MoveOK K5 [] [0] := fun w hw => by
     rw [List.mem_singleton] at hw; subst hw
-    exact ⟨Ea, hy0, rfl, rfl, rfl, rfl, by simp, hK5.endOK 0, hyn0⟩
+    exact ⟨Ea, hy0, rfl, rfl, rfl, rfl, by simp, hK5.endOK 0, hyn0, by own_free⟩
   have hk := StmtT.letk (P := P) (ξ := .none) (F := []) (x := 4) (y := 0) (z := 3) (Ey := Ea) (Ez := intE) (H := [])
     (zs := []) (sw := true) (Γ := K5) rfl (by simp [K5, K4, K2, K1, setE, upd]) (by simp) hy0 hys0
     (by simp [K5, setE, upd]) rfl (KeepZ.int rfl rfl) (KeepH.nil _ _) (fun _ => ⟨rfl, rfl, rfl⟩) h5.ofNone

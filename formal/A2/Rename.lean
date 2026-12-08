@@ -830,6 +830,7 @@ theorem liftMode_ownSlot (m : Mode) : (liftMode m).ownSlot = m.ownSlot := by cas
 theorem liftMode_isRoot (m : Mode) : (liftMode m).isRoot = m.isRoot := by cases m <;> rfl
 theorem liftMode_rootb {m : Mode} : liftMode m = .rootb ↔ m = .rootb := by cases m <;> simp [liftMode]
 
+
 /-- What a lift adds to an entry's dependencies that matter: to a borrow's
     path, what the arguments hold (none to a fresh one's), and to `held`,
     `heldA`. -/
@@ -1746,7 +1747,7 @@ theorem reach_lift (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {x y : Var}
       · exact Or.inl (h.pe_out a d hpe hn).1
       · have hos : Ea.mode.ownSlot = false := by rw [hm]; rfl
         have hdv : (⟨u, .self⟩ : Dep) ∈ Ea.vdeps := by simp [Entry.vdeps, hos]; exact Or.inr hu
-        exact Or.inr ⟨u, rfl, (Reaches.dir (d := ⟨u, .self⟩) ha hdv rfl :)⟩
+        exact Or.inr ⟨u, rfl, (Reaches.dir (d := ⟨u, .self⟩) ha hdv rfl (fun h => by cases h) :)⟩
     · exact Or.inl hout
   | @thru w p r Ep h1 hp hpm hpl h2 ih1 _ =>
     intro a Ea hx ha hm
@@ -1851,17 +1852,17 @@ theorem newNoReach_canon_setE (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {C : Ct
     (hC : ReachLe C (S.canon Γa)) {x : Var}
     (hnr : S.isReg x = false) {E E' : Entry} (hE' : E'.mode = .rootb → E'.live = false)
     (hself : E'.live = true → (E'.ty ≠ .int ∨ E'.mode = .rootb) → ∀ d ∈ E'.vdeps,
-      d.kind.isName = false → d ∈ E.vdeps ∨ d.root ≠ S.ρ x) :
+      d.kind.isName = false → (d.kind = .own → d.root ≠ S.ρ x) → d ∈ E.vdeps ∨ d.root ≠ S.ρ x) :
     NewNoReach (A2.setE C (S.ρ x) E) (A2.setE C (S.ρ x) E') :=
-  (NewNoReach.refl _).setE hE' fun hl hn d hd hnm =>
-    (hself hl hn d hd hnm).imp_right (noReachX_canon_setE h hab hC hnr hE')
+  (NewNoReach.refl _).setE hE' fun hl hn d hd hnm hko =>
+    (hself hl hn d hd hnm hko).imp_right (noReachX_canon_setE h hab hC hnr hE')
 
 /-- **A weakening's new dependencies reach nothing back, lifted**: what the
     lift adds is the frame's, and a callee dependency that reached nothing
     back still reaches nothing back (`reach_lift`). -/
 theorem canon_newNoReach (h : S.OK) {Γa Γa' : Ctx} (hab' : S.AbsOK Γa') (hw : Weaker Γa Γa') :
     NewNoReach (S.canon Γa) (S.canon Γa') := by
-  intro y E' hy hl hn d hd hnm
+  intro y E' hy hl hn d hd hnm hko
   rcases canon_cases_sub h Γa' y with ⟨v, rfl, hp, hc⟩ | ⟨v, rfl, hp, hc⟩ | ⟨hyo, hc⟩
   · rw [hc] at hy
     cases hE1' : Γa' v with
@@ -1886,7 +1887,7 @@ theorem canon_newNoReach (h : S.OK) {Γa Γa' : Ctx} (hab' : S.AbsOK Γa') (hw :
           rcases hn with hn | hn
           · exact Or.inl hn
           · exact absurd (by cases hm : E1'.mode <;> simp_all [liftMode]) hrb
-        rcases hw.2.2.2 v E1' hE1' hl1 hn1 d0 hd0 hnm0 with ⟨E0, h0, hd0'⟩ | hX
+        rcases hw.2.2.2 v E1' hE1' hl1 hn1 d0 hd0 hnm0 (fun hk e => hko hk (by simp [Dep.ren, e])) with ⟨E0, h0, hd0'⟩ | hX
         · rw [hE1] at h0; cases h0
           have hrb1 : E1.mode ≠ .rootb := by rw [← hwe.mode]; exact hrb
           refine Or.inl ⟨_, hC, ?_⟩
@@ -2182,6 +2183,28 @@ theorem derive_lift_eq (h : S.OK) (hab : S.AbsOK Γa) {y : Var} {Ey : Entry} (hy
 theorem liftE_held {v : Var} {E : Entry} (hrb : E.mode ≠ .rootb) :
     (S.liftE v E).held = rds S.ρ E.held ++ ownHeld E.mode.ownSlot E.ty (S.heldA E) := by
   simp [liftE, hrb]
+
+/-- AGORA-1179: a binding that holds no view of its own tree holds none
+    lifted: its own dependencies are renamed, injectively, and what the lift
+    adds is rooted in the frame (`A_out`) or kept (`subD_frame`). -/
+theorem OwnFree.liftE (h : S.OK) {y : Var} {Ey : Entry} (hrb : Ey.mode ≠ .rootb) (hof : OwnFree y Ey) :
+    OwnFree (S.ρ y) (S.liftE y Ey) := by
+  intro d h1 hk hdr
+  rw [S.liftE_held hrb] at h1
+  rcases List.mem_append.mp h1 with h1 | h1
+  · obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp h1
+    exact hof d0 hd0 hk (h.inj _ _ hdr)
+  · exact S.A_out h (S.heldA_sub _ (ownHeld_sub _ _ _ h1)) y hdr.symm
+
+theorem OwnFree.lift (h : S.OK) {y : Var} {Ey : Entry} (hrb : Ey.mode ≠ .rootb) (hof : OwnFree y Ey) :
+    OwnFree (S.ρ y) (S.subE (S.liftE y Ey)) := by
+  intro d hd hk hdr
+  have h1 := S.mem_subE_held_ρ h hd hdr
+  rw [S.liftE_held hrb] at h1
+  rcases List.mem_append.mp h1 with h1 | h1
+  · obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp h1
+    exact hof d0 hd0 hk (h.inj _ _ hdr)
+  · exact S.A_out h (S.heldA_sub _ (ownHeld_sub _ _ _ h1)) y hdr.symm
 
 /-- AGORA-1158: what a lifted, substituted entry that is no parameter holds
     in memory comes from what it held in memory, renamed, or what the call's
@@ -3293,14 +3316,14 @@ theorem pushArg_rens (h : S.OK) (hab : S.AbsOK Γa) {Fa : List Var} {y : Var} {E
       D' ⊆ (rds S.ρ D ++ S.A).flatMap S.subD ∧
       (Ey.ty = t → D' ⊆ (rds S.ρ D ++ ownHeld true t S.A).flatMap S.subD) := by
   cases hp with
-  | move ho hm hyF _ hds =>
+  | move ho hm hyF _ hds hof =>
     have hrb : Ey.mode ≠ .rootb := by rw [hm]; simp
     have hctx : S.canon (setE (kill .replace false y Γa) y { Ey with live := false, dtor := false }) =
         setE (kill .replace false (S.ρ y) (S.canon Γa)) (S.ρ y)
           { S.subE (S.liftE y Ey) with live := false, dtor := false } := by
       rw [canon_setEs h _ hnp, canon_kill h hab (allowed_own hab hy hm _ _) hnp (hab.notReg hy (by rw [hm]; simp)), liftE_moved _ hrb]; rfl
     rw [hctx]
-    refine ⟨_, PushArg.move ho (by rw [subE_mode, liftE_mode y hrb, hm]; rfl) (h.Fcout y)
+    refine ⟨_, PushArg.move (hof := OwnFree.lift h hrb hof) ho (by rw [subE_mode, liftE_mode y hrb, hm]; rfl) (h.Fcout y)
       (NoPin.lift h hab (bnd_own hab hy hm)) (DtorSafe.canon h (allowed_own hab hy hm _ _) hds),
       S.flatMap_subD_mono (held_lift h hab hy), fun hty => ?_⟩
     rw [subE_held, liftE_held hrb, S.heldA_own (by rw [hm]; rfl), hm, hty]; exact List.Subset.refl _
@@ -3392,7 +3415,14 @@ theorem pushArg_ren_helds (h : S.OK) (hab : S.AbsOK Γa) {Fa : List Var} {y : Va
   obtain ⟨D0, Γc0, hpa0, hD0⟩ : ∃ D0 Γc0, PushArg (S.canon Γa) S.Fc (S.ρ y) (S.liftE y Ey) t D0 Γc0 ∧
       D' ⊆ D0.flatMap S.subD := by
     cases hpa with
-    | move ho hm hF hpin hds => exact ⟨_, _, PushArg.move ho hm hF hpin hds, List.Subset.refl _⟩
+    | move ho hm hF hpin hds hof =>
+      -- (AGORA-1179: what is held of `y` itself is kept by the substitution)
+      have hofE : OwnFree (S.ρ y) (S.liftE y Ey) := fun d hd hk hdr => hof d (by
+        rw [subE_held]
+        refine List.mem_flatMap.mpr ⟨d, hd, ?_⟩
+        rw [S.subD_of_not (fun v hv => by rw [hdr, S.inv_ρ h] at hv; cases hv; exact hnp)]
+        simp) hk hdr
+      exact ⟨_, _, PushArg.move ho hm hF hpin hds hofE, List.Subset.refl _⟩
     | int => exact ⟨[], _, PushArg.int, List.Subset.refl _⟩
     | slice hm =>
       refine ⟨_, _, PushArg.slice hm, fun d hd => ?_⟩
@@ -3427,7 +3457,7 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
     exact EntryWeaker.mk' rfl rfl (by simp [Entry.fixed]) rfl (fun _ => List.nil_subset _) (List.nil_subset _)
       (fun h => by cases h) rfl (fun h => by cases h) (fun h => by cases h) (fun _ _ _ h => by cases h)
       (fun _ _ h => by cases h)
-  | @moveOwn y Ey hy hl hcan hyF _ hds =>
+  | @moveOwn y Ey hy hl hcan hyF _ hds hof =>
     -- AGORA-1095: an `inout .replace` parameter's move is its caller's owner's
     have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
     have hc : S.canon Γa (S.ρ y) = some (S.subE (S.liftE y Ey)) := canon_some h hy hpy
@@ -3447,7 +3477,7 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
       rw [canon_setEs h _ hpy, canon_kill h hab hal hpy (hab.notReg hy (fun h' => by rw [h'] at hos; cases hos)),
         liftE_moved _ hrb]; rfl
     rw [hctx]
-    refine ⟨_, RhsT.moveOwn hc (by rw [subE_live, liftE_live]; exact hl)
+    refine ⟨_, RhsT.moveOwn (hof := OwnFree.lift h hrb hof) hc (by rw [subE_live, liftE_live]; exact hl)
       (by rw [subE_mode, liftE_mode y hrb]; exact canDo_lift hcan)
       (h.Fcout y) (NoPin.lift h hab (bnd_replace hab hy hm3'))
       (DtorSafe.canon h hal hds), fun x => ?_⟩
@@ -3455,7 +3485,7 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
         ⟨(S.liftE y Ey).ty, .own, true, [], (S.liftE y Ey).held, false, false, false, false⟩ := by
       simp [liftE, hrb, liftMode, rds, hos, S.heldA_own hos, show Mode.ownSlot .own = true from rfl]
     rw [he]; exact EntryWeaker.refl _
-  | @take y Ey t hy hl hty hhv hcan hdb hyF _ hds =>
+  | @take y Ey t hy hl hty hhv hcan hdb hyF _ hds hof =>
     -- Agora #826: an `inout .replace` parameter's take is its caller's owner's
     have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
     have hc : S.canon Γa (S.ρ y) = some (S.subE (S.liftE y Ey)) := canon_some h hy hpy
@@ -3482,14 +3512,14 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
       congr 1
       simp [subE, liftE, hrb, rds, hos, ownHeld, hty, hvt]
     rw [hctx]
-    refine ⟨_, RhsT.take hc (by rw [subE_live, liftE_live]; exact hl) (by rw [subE_ty, liftE_ty y hrb]; exact hty) hhv
+    refine ⟨_, RhsT.take (hof := OwnFree.lift h hrb hof) hc (by rw [subE_live, liftE_live]; exact hl) (by rw [subE_ty, liftE_ty y hrb]; exact hty) hhv
       (by rw [subE_mode, liftE_mode y hrb]; exact canDo_lift hcan) (by simp [liftE, hrb, hdb]) (h.Fcout y)
       (NoPin.lift h hab (bnd_replace hab hy hm3')) (DtorSafe.canon h hal hds), fun x => ?_⟩
     have he : S.liftE x ⟨Ey.ty, .own, true, [], Ey.held, false, false, false, false⟩ =
         ⟨(S.liftE y Ey).ty, .own, true, [], (S.liftE y Ey).held, false, false, false, false⟩ := by
       simp [liftE, hrb, liftMode, rds, hos, S.heldA_own hos, show Mode.ownSlot .own = true from rfl]
     rw [he]; exact EntryWeaker.refl _
-  | @takeS y Ey b hy hl hty hhv hcan hdb hyF _ hds =>
+  | @takeS y Ey b hy hl hty hhv hcan hdb hyF _ hds hof =>
     -- AGORA-1054: as `take`'s, an `inout .replace` parameter's take is its
     -- caller's owner's; the payload is `taker`'s
     have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
@@ -3512,7 +3542,7 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
       congr 1
       simp [subE, liftE, hrb, rds, hos, ownHeld, hty, hvt]
     rw [hctx]
-    exact ⟨_, RhsT.takeS hc (by rw [subE_live, liftE_live]; exact hl) (by rw [subE_ty, liftE_ty y hrb]; exact hty) hhv
+    exact ⟨_, RhsT.takeS (hof := OwnFree.lift h hrb hof) hc (by rw [subE_live, liftE_live]; exact hl) (by rw [subE_ty, liftE_ty y hrb]; exact hty) hhv
       (by rw [subE_mode, liftE_mode y hrb]; exact canDo_lift hcan) (by simp [liftE, hrb, hdb]) (h.Fcout y)
       (NoPin.lift h hab (bnd_replace hab hy hm3')) (DtorSafe.canon h hal hds),
       fun x => by rw [S.compE_subE]; exact S.subE_weaker (compE_lift h hab hy b x)⟩
@@ -3538,7 +3568,7 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
     have he : S.liftE x { Ey with dtor := false, dbind := false } =
         { S.liftE y Ey with dtor := false, dbind := false } := by simp [liftE, hrb, heldA]
     rw [he]; exact EntryWeaker.refl _
-  | @moveUp y Ey ms q q' hy hl hm hyF _ hds hty hle =>
+  | @moveUp y Ey ms q q' hy hl hm hyF _ hds hty hle hof =>
     have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
     have hc : S.canon Γa (S.ρ y) = some (S.subE (S.liftE y Ey)) := canon_some h hy hpy
     have hrb : Ey.mode ≠ .rootb := by rw [hm]; simp
@@ -3547,7 +3577,7 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
           { S.subE (S.liftE y Ey) with live := false, dtor := false } := by
       rw [canon_setEs h _ hpy, canon_kill h hab (allowed_own hab hy hm _ _) hpy (hab.notReg hy (by rw [hm]; simp)), liftE_moved _ hrb]; rfl
     rw [hctx]
-    refine ⟨_, RhsT.moveUp hc (by rw [subE_live, liftE_live]; exact hl) (by rw [subE_mode, liftE_mode y hrb, hm]; rfl)
+    refine ⟨_, RhsT.moveUp (hof := OwnFree.lift h hrb hof) hc (by rw [subE_live, liftE_live]; exact hl) (by rw [subE_mode, liftE_mode y hrb, hm]; rfl)
       (h.Fcout y) (NoPin.lift h hab (bnd_own hab hy hm))
       (DtorSafe.canon h (allowed_own hab hy hm _ _) hds) (by rw [subE_ty, liftE_ty y hrb]; exact hty) hle,
       fun x => S.subE_weaker (E := ⟨.fn ms q', .own, true, [], (S.liftE y Ey).held, false, false, false, false⟩) ?_⟩
@@ -3767,25 +3797,25 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
           · simp only [elemE, ownHeld_false]; exact held_lift h hab hy
           · simp only [elemE]; rw [heq]; simp
     exact (S.elemE_subE h hpy _ t f (fun hft => fresh_keep h hab hfo hy (hf hft).1)).trans (S.subE_weaker old)
-  | @pop y Ey t hy hl ht hcan hyF hds =>
+  | @pop y Ey t hy hl ht hcan hyF hds hof =>
     have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
     have hc : S.canon Γa (S.ρ y) = some (S.subE (S.liftE y Ey)) := canon_some h hy hpy
     have hrb : Ey.mode ≠ .rootb := by
       rcases hcan with hm | ⟨b, hm, _⟩ <;> rw [hm] <;> simp
     have hos : Ey.mode.ownSlot = true := by rcases hcan with hm | ⟨b, hm, _⟩ <;> rw [hm] <;> rfl
     rw [canon_kill h hab (allowed_canDo hab hy ht hcan) hpy (hab.notReg hy (fun h' => by have := hcan.ownSlot; rw [h'] at this; cases this))]
-    exact ⟨_, RhsT.pop hc (by rw [subE_live, liftE_live]; exact hl) (by rw [subE_ty, liftE_ty' h hab hy]; exact ht)
+    exact ⟨_, RhsT.pop (hof := OwnFree.lift h hrb hof) hc (by rw [subE_live, liftE_live]; exact hl) (by rw [subE_ty, liftE_ty' h hab hy]; exact ht)
       (by rw [subE_mode, liftE_mode y hrb]; exact canDo_lift hcan) (h.Fcout y)
       (DtorSafe.canon h (allowed_canDo hab hy ht hcan) hds),
       fun x => (S.popE_subE _ t).trans (S.subE_weaker (popE_lift h hab hy ht hrb hos x))⟩
-  | @remove y ix Ey t hy hl ht hcan hyF hds hix =>
+  | @remove y ix Ey t hy hl ht hcan hyF hds hix hof =>
     have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
     have hc : S.canon Γa (S.ρ y) = some (S.subE (S.liftE y Ey)) := canon_some h hy hpy
     have hrb : Ey.mode ≠ .rootb := by
       rcases hcan with hm | ⟨b, hm, _⟩ <;> rw [hm] <;> simp
     have hos : Ey.mode.ownSlot = true := by rcases hcan with hm | ⟨b, hm, _⟩ <;> rw [hm] <;> rfl
     rw [canon_kill h hab (allowed_canDo hab hy ht hcan) hpy (hab.notReg hy (fun h' => by have := hcan.ownSlot; rw [h'] at this; cases this))]
-    exact ⟨_, RhsT.remove hc (by rw [subE_live, liftE_live]; exact hl) (by rw [subE_ty, liftE_ty' h hab hy]; exact ht)
+    exact ⟨_, RhsT.remove (hof := OwnFree.lift h hrb hof) hc (by rw [subE_live, liftE_live]; exact hl) (by rw [subE_ty, liftE_ty' h hab hy]; exact ht)
       (by rw [subE_mode, liftE_mode y hrb]; exact canDo_lift hcan) (h.Fcout y)
       (DtorSafe.canon h (allowed_canDo hab hy ht hcan) hds)
       (exprT_ren h hab hix (fun v hv => hvs v (by simp [Rhs.vars, hv]))),
@@ -4022,7 +4052,7 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
     exact (S.projE_subE h hpy _ b f (fun hft => by
       obtain ⟨hsrc, hhv, hh, _⟩ := hf hft
       exact S.proj_keep h hab hfo hy hl hsrc hhv hh (Ty.undtor_ne_int_of_sum ht))).trans (S.subE_weaker old)
-  | @takel y Ey a b hy hl hm hty hyF _ hds =>
+  | @takel y Ey a b hy hl hm hty hyF _ hds hof =>
     have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
     have hc : S.canon Γa (S.ρ y) = some (S.subE (S.liftE y Ey)) := canon_some h hy hpy
     have hrb : Ey.mode ≠ .rootb := by rw [hm]; simp
@@ -4031,11 +4061,11 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
           { S.subE (S.liftE y Ey) with live := false, dtor := false } := by
       rw [canon_setEs h _ hpy, canon_kill h hab (allowed_own hab hy hm _ _) hpy (hab.notReg hy (by rw [hm]; simp)), liftE_moved _ hrb]; rfl
     rw [hctx]
-    exact ⟨_, RhsT.takel hc (by rw [subE_live, liftE_live]; exact hl) (by rw [subE_mode, liftE_mode y hrb, hm]; rfl)
+    exact ⟨_, RhsT.takel (hof := OwnFree.lift h hrb hof) hc (by rw [subE_live, liftE_live]; exact hl) (by rw [subE_mode, liftE_mode y hrb, hm]; rfl)
       (by rw [subE_ty, liftE_ty' h hab hy]; exact hty) (h.Fcout y) (NoPin.lift h hab (bnd_own hab hy hm))
       (DtorSafe.canon h (allowed_own hab hy hm _ _) hds),
       fun x => by rw [S.compE_subE]; exact S.subE_weaker (compE_lift h hab hy a x)⟩
-  | @taker y Ey a b hy hl hm hty hyF _ hds =>
+  | @taker y Ey a b hy hl hm hty hyF _ hds hof =>
     have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
     have hc : S.canon Γa (S.ρ y) = some (S.subE (S.liftE y Ey)) := canon_some h hy hpy
     have hrb : Ey.mode ≠ .rootb := by rw [hm]; simp
@@ -4044,7 +4074,7 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
           { S.subE (S.liftE y Ey) with live := false, dtor := false } := by
       rw [canon_setEs h _ hpy, canon_kill h hab (allowed_own hab hy hm _ _) hpy (hab.notReg hy (by rw [hm]; simp)), liftE_moved _ hrb]; rfl
     rw [hctx]
-    exact ⟨_, RhsT.taker hc (by rw [subE_live, liftE_live]; exact hl) (by rw [subE_mode, liftE_mode y hrb, hm]; rfl)
+    exact ⟨_, RhsT.taker (hof := OwnFree.lift h hrb hof) hc (by rw [subE_live, liftE_live]; exact hl) (by rw [subE_mode, liftE_mode y hrb, hm]; rfl)
       (by rw [subE_ty, liftE_ty' h hab hy]; exact hty) (h.Fcout y) (NoPin.lift h hab (bnd_own hab hy hm))
       (DtorSafe.canon h (allowed_own hab hy hm _ _) hds),
       fun x => by rw [S.compE_subE]; exact S.subE_weaker (compE_lift h hab hy b x)⟩
@@ -5715,30 +5745,33 @@ theorem roots_subE_ρ_mem (h : S.OK) {E : Entry} {w : Var} (hr : S.ρ w ∈ root
 
 /-- A lifted entry depends on its own binding only where the callee's did. -/
 theorem subE_liftE_root_ne (h : S.OK) {x : Var} {E : Entry} (hrb : E.mode ≠ .rootb)
-    (hE : ∀ d ∈ E.vdeps, d.kind.isName = false → d.root ≠ x) {d : Dep}
-    (hd : d ∈ (S.subE (S.liftE x E)).vdeps) (hnm : d.kind.isName = false) : d.root ≠ S.ρ x := by
+    (hE : ∀ d ∈ E.vdeps, d.kind.isName = false → d.kind ≠ .own → d.root ≠ x) {d : Dep}
+    (hd : d ∈ (S.subE (S.liftE x E)).vdeps) (hnm : d.kind.isName = false) (hko : d.kind ≠ .own) :
+    d.root ≠ S.ρ x := by
   intro hdr
   have hd1 := S.mem_subE_ρ h hd hdr
   rcases liftE_vdeps_cases hrb hd1 with ⟨d0, hd0, rfl⟩ | ha
   · have hnm0 : d0.kind.isName = false := by simpa [Dep.ren] using hnm
-    exact hE d0 hd0 hnm0 (h.inj _ _ (by simpa [Dep.ren] using hdr))
+    exact hE d0 hd0 hnm0 (by simpa [Dep.ren] using hko) (h.inj _ _ (by simpa [Dep.ren] using hdr))
   · exact A_out h ha x hdr.symm
 
 /-- What the new-dependency condition asks of a lifted entry whose callee
     entry depends on no memory of its own binding. -/
 theorem hself_of (h : S.OK) {x : Var} {E : Entry} (hrb : E.mode ≠ .rootb)
-    (hE : E.live = true → E.ty ≠ .int → ∀ d ∈ E.vdeps, d.kind.isName = false → d.root ≠ x)
+    (hE : E.live = true → E.ty ≠ .int → ∀ d ∈ E.vdeps, d.kind.isName = false → d.kind ≠ .own → d.root ≠ x)
     {X : List Dep} :
     (S.subE (S.liftE x E)).live = true → ((S.subE (S.liftE x E)).ty ≠ .int ∨
       (S.subE (S.liftE x E)).mode = .rootb) → ∀ d ∈ (S.subE (S.liftE x E)).vdeps,
-      d.kind.isName = false → d ∈ X ∨ d.root ≠ S.ρ x := by
-  intro hl hn d hd hnm
+      d.kind.isName = false → (d.kind = .own → d.root ≠ S.ρ x) → d ∈ X ∨ d.root ≠ S.ρ x := by
+  intro hl hn d hd hnm hko
+  by_cases hk : d.kind = .own
+  · exact Or.inr (hko hk)
   have hl0 : E.live = true := by simpa [subE_live, liftE_live] using hl
   have hn0 : E.ty ≠ .int := by
     rcases hn with hn | hn
     · simpa [subE_ty, liftE_ty x hrb] using hn
     · exact absurd ((liftE_rootb h).mp (by simpa [subE_mode] using hn)) hrb
-  exact Or.inr (subE_liftE_root_ne h hrb (hE hl0 hn0) hd hnm)
+  exact Or.inr (subE_liftE_root_ne h hrb (hE hl0 hn0) hd hnm hk)
 
 /-- ... as for a binding new to the context, whose entry depends on bound
     roots only. -/
@@ -5749,8 +5782,8 @@ theorem hself_fresh (h : S.OK) {Γ1 : Ctx} {x : Var} {E : Entry} (hrb : E.mode �
     {X : List Dep} :
     (S.subE (S.liftE x E)).live = true → ((S.subE (S.liftE x E)).ty ≠ .int ∨
       (S.subE (S.liftE x E)).mode = .rootb) → ∀ d ∈ (S.subE (S.liftE x E)).vdeps,
-      d.kind.isName = false → d ∈ X ∨ d.root ≠ S.ρ x :=
-  hself_of h hrb fun hl hn d hd _ he => by
+      d.kind.isName = false → (d.kind = .own → d.root ≠ S.ρ x) → d ∈ X ∨ d.root ≠ S.ρ x :=
+  hself_of h hrb fun hl hn d hd _ _ he => by
     obtain ⟨Er, hEr, _⟩ := hE hl (Or.inl hn) d.root (List.mem_map_of_mem hd)
     rw [he, hx1] at hEr; cases hEr
 
@@ -5759,7 +5792,7 @@ theorem nnr_lift (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {C : Ctx} (hC : Reac
     {x : Var} (hnr : S.isReg x = false) {E0 E : Entry} (hrb : E0.mode ≠ .rootb)
     (hself : (S.subE (S.liftE x E0)).live = true → ((S.subE (S.liftE x E0)).ty ≠ .int ∨
       (S.subE (S.liftE x E0)).mode = .rootb) → ∀ d ∈ (S.subE (S.liftE x E0)).vdeps,
-      d.kind.isName = false → d ∈ E.vdeps ∨ d.root ≠ S.ρ x) :
+      d.kind.isName = false → (d.kind = .own → d.root ≠ S.ρ x) → d ∈ E.vdeps ∨ d.root ≠ S.ρ x) :
     NewNoReach (A2.setE C (S.ρ x) E) (A2.setE C (S.ρ x) (S.subE (S.liftE x E0))) :=
   newNoReach_canon_setE h hab hC hnr
     (fun hm => absurd ((liftE_rootb h).mp (by simpa [subE_mode] using hm)) hrb) hself
@@ -5773,7 +5806,7 @@ theorem canon_self_ne (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) (hsd : NoSelfDe
     {E : Entry} (hE : Γa v = some E) (hl : (S.subE (S.liftE v E)).live = true)
     (hn : (S.subE (S.liftE v E)).ty ≠ .int ∨ (S.subE (S.liftE v E)).mode = .rootb)
     {d : Dep} (hd : d ∈ (S.subE (S.liftE v E)).vdeps) (hnm : d.kind.isName = false) :
-    S.isReg v = false ∧ d.root ≠ S.ρ v := by
+    S.isReg v = false ∧ (d.kind ≠ .own → d.root ≠ S.ρ v) := by
   have hl0 : E.live = true := by simpa [subE_live, liftE_live] using hl
   have hreg := (hab.2.2.2.1 v E hE).1
   by_cases hrb : E.mode = .rootb
@@ -5781,7 +5814,7 @@ theorem canon_self_ne (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) (hsd : NoSelfDe
       cases hr : S.isReg v
       · rfl
       · have := hreg.mpr hr; rw [hrb] at this; cases this
-    refine ⟨hnr, fun hdr => ?_⟩
+    refine ⟨hnr, fun _ hdr => ?_⟩
     have hd1 := S.mem_subE_ρ h hd hdr
     rcases liftE_rootb_dep h hab hE hrb hd1 with hpe | ⟨u, rfl, hu, _⟩
     · obtain ⟨b, t, he, _⟩ := pe_ρ h hpe hdr
@@ -5795,7 +5828,7 @@ theorem canon_self_ne (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) (hsd : NoSelfDe
       cases hr : S.isReg v
       · rfl
       · exact absurd ((hab.2.2.2.1 v E hE).2 (hreg.mpr hr)) hn0
-    exact ⟨hnr, S.subE_liftE_root_ne h hrb (fun d hd hnm => hsd v E hE hl0 (Or.inl hn0) d hd hnm) hd hnm⟩
+    exact ⟨hnr, fun hk => S.subE_liftE_root_ne h hrb (fun d hd hnm => hsd v E hE hl0 (Or.inl hn0) d hd hnm) hd hnm hk⟩
 
 /-- AGORA-1159: **a lifted context depends on no binding of its own**
     where the callee context does not and the frame does not. -/
@@ -5922,7 +5955,7 @@ theorem FrameSup.callT {P : Prog} {Γ Γ' : Ctx} {F : List Var} {f : Nat} {args 
     (`noReachX_canon`). -/
 theorem canon_newNoReach_of (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) (hsd : NoSelfDep Γa) {Γ : Ctx}
     (hfr : S.FrameSup Γ) : NewNoReach Γ (S.canon Γa) := by
-  intro y E' hy hl hn d hd hnm
+  intro y E' hy hl hn d hd hnm hko
   rcases canon_cases_sub h Γa y with ⟨v, rfl, _, hc⟩ | ⟨v, rfl, _, hc⟩ | ⟨hyo, hc⟩
   · rw [hc] at hy
     cases hE : Γa v with
@@ -5930,7 +5963,10 @@ theorem canon_newNoReach_of (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) (hsd : No
     | some E =>
       rw [hE] at hy; simp only [Option.map_some, Option.some.injEq, Function.comp] at hy; subst hy
       obtain ⟨hnr, hne⟩ := canon_self_ne h hab hsd hE hl hn hd hnm
-      exact Or.inr (noReachX_canon h hab hnr hne)
+      exact Or.inr (noReachX_canon h hab hnr (by
+        by_cases hk : d.kind = .own
+        · exact hko hk
+        · exact hne hk))
   · rw [hc] at hy; cases hy
   · rw [hc] at hy
     obtain ⟨E, hE, hs⟩ := hfr y hyo E' hy
@@ -10039,7 +10075,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
       exact ⟨_, canon_some h h1 (hab.notPi h1 (by rw [h3]; simp)), by rw [subE_live, liftE_live]; exact h2,
         by rw [subE_mode, liftE_mode _ hrb, h3]; rfl, by rw [subE_ty, liftE_ty _ hrb]; exact h4,
         by rw [subE_ty, liftE_ty _ hrb]; exact h5, h.Fcout w,
-        EndOK.lift h hab (hab.bnd_none_own h1 h3) h7, canon_noName h hab h1 h3 h8⟩
+        EndOK.lift h hab (hab.bnd_none_own h1 h3) h7, canon_noName h hab h1 h3 h8.1, OwnFree.lift h hrb h8.2⟩
     have tb : StmtT P ((S.liftX ξ0).under (S.ρ x))
         (keepCtx (S.ρ y :: zs.map S.ρ) (S.ρ x) (S.canon Γ) (S.subE (S.liftE y Ey)) (Ty.kprod sw Ey.ty Ez.ty) H') S.Fc
         (k.rename S.ρ) (S.canon Δ) :=
@@ -10066,7 +10102,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
     have hbx := hab.fresh hx
     have habk : S.AbsOK (arcKeepCtx y x Γ t) := hab.arcKeep h hy hym hx
     have hwk := hw.arcKeep (y := y) (t := t) hx
-    have hnk := hn.arcKeep (y := y) (t := t) hx hyn
+    have hnk := hn.arcKeep (y := y) (t := t) hx hyn.1
     have hsdk := hsd.arcKeep (x := x) (t := t) ⟨Ey, hy⟩
     obtain ⟨tk, abk⟩ := ih hks habk hwk hnk (hfo.arcKeep (y := y) (t := t) hx) hsdk
       (fun ht => (hT ht.letv).sub (fun g hg => by simp [Stmt.calls, hg]))
@@ -10085,7 +10121,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
       exact ⟨_, canon_some h h1 (hab.notPi h1 (by rw [h3]; simp)), by rw [subE_live, liftE_live]; exact h2,
         by rw [subE_mode, liftE_mode _ hrb, h3]; rfl, by rw [subE_ty, liftE_ty _ hrb]; exact h4,
         by rw [subE_ty, liftE_ty _ hrb]; exact h5, h.Fcout w,
-        EndOK.lift h hab (hab.bnd_none_own h1 h3) h7, canon_noName h hab h1 h3 h8⟩
+        EndOK.lift h hab (hab.bnd_none_own h1 h3) h7, canon_noName h hab h1 h3 h8.1, OwnFree.lift h hrb h8.2⟩
     have tb : StmtT P ((S.liftX ξ0).under (S.ρ x)) (arcKeepCtx (S.ρ y) (S.ρ x) (S.canon Γ) t) S.Fc
         (k.rename S.ρ) (S.canon Δ) :=
       StmtT.weakenIn ⟨canon_arcKeep_pw h hab hy hym hx hpl.1, hwc, hnc',
@@ -10172,7 +10208,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
       exact ⟨_, canon_some h h1 (hab.notPi h1 (by rw [h3]; simp)), by rw [subE_live, liftE_live]; exact h2,
         by rw [subE_mode, liftE_mode _ hrb, h3]; rfl, by rw [subE_ty, liftE_ty _ hrb]; exact h4,
         by rw [subE_ty, liftE_ty _ hrb]; exact h5, h.Fcout w,
-        EndOK.lift h hab (hab.bnd_none_own h1 h3) h7, canon_noName h hab h1 h3 h8⟩
+        EndOK.lift h hab (hab.bnd_none_own h1 h3) h7, canon_noName h hab h1 h3 h8.1, OwnFree.lift h hrb h8.2⟩
     have hswc : SwapOK sw (zs.map S.ρ) (S.subE (S.liftE y Ey)) := fun hs => by
       obtain ⟨rfl, h1, h2⟩ := hsw hs
       refine ⟨rfl, ?_, by rw [subE_ty, liftE_ty _ hrby]; exact h2⟩
@@ -10258,7 +10294,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
       exact ⟨_, canon_some h h1 (hab.notPi h1 (by rw [h3]; simp)), by rw [subE_live, liftE_live]; exact h2,
         by rw [subE_mode, liftE_mode _ hrb, h3]; rfl, by rw [subE_ty, liftE_ty _ hrb]; exact h4,
         by rw [subE_ty, liftE_ty _ hrb]; exact h5, h.Fcout w,
-        EndOK.lift h hab (hab.bnd_none_own h1 h3) h7, canon_noName h hab h1 h3 h8⟩
+        EndOK.lift h hab (hab.bnd_none_own h1 h3) h7, canon_noName h hab h1 h3 h8.1, OwnFree.lift h hrb h8.2⟩
     have hyt' : (S.subE (S.liftE y Ey)).ty = Ey.ty := by rw [subE_ty, liftE_ty _ hrby]
     have hxc := canon_some h hx hnpx
     have ta := StmtT.assignm (P := P) (ξ := S.liftX ξ0) hxc
@@ -10377,7 +10413,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
       have hrb : Ew.mode ≠ .rootb := by rw [h3]; simp
       exact ⟨_, canon_some h h1 (hab.notPi h1 (by rw [h3]; simp)), by rw [subE_live, liftE_live]; exact h2,
         by rw [subE_mode, liftE_mode _ hrb, h3]; rfl, by rw [subE_ty, liftE_ty _ hrb]; exact h4, h.Fcout w,
-        EndOK.lift h hab (hab.bnd_none_own h1 h3) h7, canon_noName h hab h1 h3 h8⟩
+        EndOK.lift h hab (hab.bnd_none_own h1 h3) h7, canon_noName h hab h1 h3 h8.1, OwnFree.lift h hrb h8.2⟩
     have hsubc : H' ++ X ⊆ (rds S.ρ H ++ ownHeld true (.dtor f (Ty.kprod sw Ey.ty Ez.ty)) S.A).flatMap S.subD :=
       fun d hd => by
         rcases List.mem_append.mp hd with hd | hd
@@ -10699,7 +10735,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
       · exact hnz z0 hz0 d0 hd0 hb (h.inj _ _ hdr)
       · exact A_out h ha z0 hdr.symm
   | @callcE _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig b hks hx hxF hc htc hcan hq hj hσ hsp hsl hsr hso hny hdc hcT hk
-      hpe hnσ hdk hnr ih =>
+      hpe hnσ hdk hnr hofc ih =>
     intro _ hab hw hn hfo hsd hT hvs
     -- the package may be replaced: what depends on it ends where it is placed
     have hal : Allowed S .replace false c := by
@@ -10771,7 +10807,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
         have hN := canon_newNoReach_of h habx hsdx
           (((((FrameSup.canon (S := S) Γ).kill .replace false (S.ρ c)).callT hc').setE x E').kill .replace false (S.ρ c))
         rwa [canon_kill h (habk.add hab1 hxk hmo) hal hnpc hnrc, canon_setEs h _ hnpx] at hN⟩ tk) (EndOK.lift h abk hbx hpe) hnσ
-      (fun ho hd => dtorHead_rename h.inj (hdk ho hd)) (by simpa using hnr')
+      (fun ho hd => dtorHead_rename h.inj (hdk ho hd)) (by simpa using hnr') (OwnFree.lift h hrb hofc)
   | @letcall _ Γ Γ1 Δ F x f args k E hks hx hxF hc hk hpe hdk hnr ih =>
     intro _ hab hw hn hfo hsd hT hvs
     have hnr' : NoRepl (S.canon Γ) (args.map S.ρ) := by
@@ -11070,7 +11106,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
     exact StmtT.free (canon_some h hx hnpx) (by rw [subE_live, liftE_live]; exact hl)
       (by rw [subE_mode, liftE_mode x hrb, hm]; rfl) (by rw [subE_ty, liftE_ty' h hab hx]; exact hty) (h.Fcout x)
       (EndOK.lift h hab hbx hpe) hdf
-  | @unpair ξ Γ Δ F y x z k E a b hks hy hl hm hty hyF hx hz hxz hxF hzF hk _ hdy hpze hpxe hdx hdz ih =>
+  | @unpair ξ Γ Δ F y x z k E a b hks hy hl hm hty hyF hx hz hxz hxF hzF hk _ hdy hpze hpxe hdx hdz hof ih =>
     intro _ hab hw hn hfo hsd hT hvs
     have hrep := canDo_replace_cases hm
     have hrb : E.mode ≠ .rootb := by rcases hrep with h1 | h1 <;> rw [h1] <;> simp
@@ -11085,7 +11121,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
     have habz := AbsOK.add hab habx hz (E := (Rhs.var y).bindE z (compE E b)) (by simpa using hcm b)
     have hw3 := (hw.unpair (a := a) (b := b) hy hl hm.ownSlot (unpair_ne_int hty) hx hz hxz).bindE2 hxz y
     have hn3 := (hn.unpair (a := a) (b := b) hy hl (unpair_ne_int hty) hx hz hxz).bindE2 hxz y
-    have hsdz := hsd.unpairIn (a := a) (b := b) hw hy hl (unpair_ne_int hty) hm.ownSlot hx hz
+    have hsdz := hsd.unpairIn (a := a) (b := b) hw hy hl (unpair_ne_int hty) hm.ownSlot hx hz hof
     obtain ⟨tk, abk⟩ := ih hks habz hw3 hn3 (by
       obtain ⟨h1, _⟩ := hfo.moved hy
       have h2 := h1.bind (setE_none (kill_at_none hx _ _ _) hxy) (FreshE.of_fresh (compE_fresh E a))
@@ -11135,7 +11171,7 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
           rcases hrep with h1 | h1
           · exact Or.inl h1
           · exact Or.inr (Or.inl h1)))) (DtorSafe.canon h hal hdy) hpz hpx
-      (fun ha => dtorHead_rename h.inj (hdx ha)) (fun hb => dtorHead_rename h.inj (hdz hb))
+      (fun ha => dtorHead_rename h.inj (hdx ha)) (fun hb => dtorHead_rename h.inj (hdz hb)) (OwnFree.lift h hrb hof)
   | @editB ξ0 Γ Γ1 F x op Ex Ex1 t D b hx hmx hl hty hhv hxF0 harg hyx hx1 hl1 hthru hdf hbf =>
     intro hsrc0 hab hw hn hfo hsd hT hvs
     have hab1 : S.AbsOK Γ1 := EditArg.absOK harg hab

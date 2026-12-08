@@ -139,7 +139,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
     · cases hv
   have hys : MoveOK K6 [] [0] := fun w hw => by
     rw [List.mem_singleton] at hw; subst hw
-    exact ⟨Ea, hy0, rfl, rfl, rfl, rfl, by simp, hK6.endOK 0, hyn⟩
+    exact ⟨Ea, hy0, rfl, rfl, rfl, rfl, by simp, hK6.endOK 0, hyn, by own_free⟩
   have hk := StmtT.letk (P := P) (ξ := .none) (F := []) (x := 6) (y := 0) (z := 5) (Ey := Ea) (Ez := Et) (H := Ht)
     (zs := []) (Γ := K6) rfl (by simp [K6, K5, K4, K3, K2, K1, setE, upd]) (by simp) hy0 hys
     (by simp [K6, setE, upd]) rfl t_keepZ t_keepH (SwapOK.false _ _) h7.ofNone

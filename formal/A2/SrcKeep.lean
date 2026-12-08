@@ -301,7 +301,7 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     intro _ hanch hn
     obtain ⟨Ey', hy', _, hym, _, _, hyF, hend, hyn⟩ := hys y (by simp)
     rw [hy] at hy'; cases hy'
-    have hnk := hn.arcKeep (y := y) (t := t) hx hyn
+    have hnk := hn.arcKeep (y := y) (t := t) hx hyn.1
     exact CtxRel.bindS (E := arcOwnE t) hanch (by simp [Stmt.killVars]) hx hxF
       (CtxRel.arcPre hanch hy hym hyF (by simp [Stmt.killVars, Rhs.vars]) hend) (by simp [arcOwnE])
       (by simp [arcOwnE]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnk) he.1
@@ -328,7 +328,7 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     have hnrb : (r.bindE x E).mode ≠ .rootb := by rcases (RhsT.out hr).1 with h | h <;> simp [h]
     exact CtxRel.bindS hanch (by simp [Stmt.killVars]) hx hxF (hr.ctxRelS hanch (fun v hv => by simp [Stmt.killVars, hv])) hnrb
       (by rcases (RhsT.out hr).1 with h | h <;> simp [h]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnx) hpin.1
-  | @callcE _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig b hks hx hxF hc4 _ hc6 _ _ hσ hsp _ _ _ hny _ hcT _ hpin _ _ _ ih =>
+  | @callcE _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig b hks hx hxF hc4 _ hc6 _ _ hσ hsp _ _ _ hny _ hcT _ hpin _ _ _ _ ih =>
     intro _ hanch hn
     have hcF : c ∉ F := hsp.elim (fun ⟨_, h, _⟩ => hcT.inout0_notF hσ h) (fun h => hcT.sink0_notF' hσ h.1)
     -- AGORA-937: the receiver may be replaced, so owns its slot: no region
@@ -467,7 +467,7 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     exact CtxRel.bindS hanch (by simp [Stmt.killVars]) hx hxF (hcT.ctxRelS hn (hanch.anti (fun v hv => by rcases List.mem_cons.mp hv with rfl | hv <;> simp [Stmt.killVars, hv]))) hnrb (by
       obtain ⟨fn', _, hE', _⟩ := hcT.toRes; show E.mode ≠ .region; rw [hE']; exact resMode_region fn')
       (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnx) hpin.1
-  | @unpair _ Γ Δ F y x z k E a b hks hy hl hcan hty hyF hx hz hxz hxF hzF _ hpy _ hpz hpx _ _ ih =>
+  | @unpair _ Γ Δ F y x z k E a b hks hy hl hcan hty hyF hx hz hxz hxF hzF _ hpy _ hpz hpx _ _ _ ih =>
     intro _ hanch hn
     have hnrbE : E.mode ≠ .rootb := by rcases hcan with h | ⟨b, h, _⟩ <;> rw [h] <;> simp
     have hyn : E.mode ≠ .region := by rcases hcan with h | ⟨b, h, _⟩ <;> rw [h] <;> simp
