@@ -514,8 +514,8 @@ fi
 fi
 
 # The term swapped for another program's, every hash made to agree: a
-# plain verify cannot see it (the translation is a ledger row), --rebuild
-# must.
+# plain verify sees it only where Drops.lean's maps do (the translation is
+# a ledger row), --rebuild must.
 fresh
 if "$C" verify "$P/w" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" > "$TMP/r.out" 2>&1; then ok "--rebuild: a fresh bundle's term is its source's"
 else bad "--rebuild: a fresh bundle's term is its source's"; cat "$TMP/r.out"; fi
@@ -523,12 +523,24 @@ fresh
 cp tools/ncore/certify/while_loop_summing.nu "$P/other.nu"
 "$C" certify "$P/other.nu" "${CA[@]}" --out "$P/other.cert" > /dev/null 2>&1
 cp "$P/other.cert/Program.lean" "$P/w/Program.lean"
+swap_hash() {
 python3 - "$P/w/manifest.json" "$P/w/Program.lean" <<'EOF2'
 import hashlib, json, sys
 p = sys.argv[1]; m = json.load(open(p))
 m["hashes"]["program_lean"] = hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest()
 open(p, "w").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
 EOF2
+}
+swap_hash
+# (AGORA-1127) Drops.lean's slot maps are Program.lean's numbering of the
+# variables (each term's `nvars`): a term whose counts are not the
+# bundle's fails a plain verify there
+grep -q "nvars := 6 }" "$B/Program.lean" && grep -q "nvars := 7 }" "$P/w/Program.lean" \
+    || bad "the swapped term's variable count is not the bundle's (6 and 7)"
+expect_fail "another program's term with other counts, every hash updated: Drops.lean's maps" "Drops.lean is what the Phase D extractor makes"
+# The same term with the bundle's own count: the maps agree, and only
+# --rebuild sees the term is not the source's
+sed -i 's/nvars := 7 }/nvars := 6 }/' "$P/w/Program.lean"; swap_hash
 if "$C" verify "$P/w" --formal "$ROOT/formal" > /dev/null 2>&1; then
     echo "  note  another program's term with its hash updated passes a plain verify (the translation ledger row)"
 fi
@@ -1589,10 +1601,14 @@ else bad "a list missing a called function: the kernel refuses Cert.runs_closed"
 # (i) a `def fn<k>` with a huge index, its hash updated: the capabilities
 # are not made from it (an index is the next declaration's, so the work grows
 # with the declarations, not with the index: verify ends at once), and Lean
-# is not run.
+# is not run. (AGORA-1127: Drops.lean's maps read the counts off the same
+# definitions, in the same order, and refuse it first: no maps, so the
+# capabilities are not run; a bundle with no Drops.lean is refused by the
+# capabilities' own order check.)
 kfresh; sed -i 's/^def fn0 : Fn :=/def fn1000000000 : Fn :=/' "$NC/k/Program.lean"; krehash program_lean "$NC/k/Program.lean"
 out="$(timeout 60 "$C" verify "$NC/k" --formal "$ROOT/formal" 2>&1)"; rc=$?
-if [ "$rc" != 0 ] && [ "$rc" != 124 ] && printf '%s\n' "$out" | grep -q "FAIL  the capabilities can be made again from the bundle: .*out of order"; then
+if [ "$rc" != 0 ] && [ "$rc" != 124 ] && printf '%s\n' "$out" | grep -q "FAIL  Lean checks Program.lean and Claims.lean: not run" \
+    && printf '%s\n' "$out" | grep -q "FAIL  the capabilities can be made again from the bundle: .*\(out of order\|not run: the bundle failed the checks above\)"; then
     ok "a def fn<k> with a huge index: refused at once, the capabilities not made"
 else bad "a def fn<k> with a huge index: refused at once, the capabilities not made (rc $rc)"; printf '%s\n' "$out" | grep -v "^  ok" | head -5; fi
 # (i2) a definition no run reaches that names a function the term does not

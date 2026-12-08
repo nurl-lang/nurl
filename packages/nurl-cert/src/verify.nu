@@ -439,10 +439,9 @@ $ `summaries.nu`
     ( __vf_check t == 0 ( string_len umiss ) `every unsafe function of Program.core has its unsafe record there` ( string_data umiss ) )
     : ( Vec FnRow ) fns_d ( cert_functions ( string_data core_d ) )
     : i nf_d ( vec_len [FnRow] fns_d )
-    // (AGORA-1127) Drops.lean's slot maps name A2's variables as the
-    // translation numbers them: made again only for a Drops.lean to compare
-    : ( Vec A2Num ) nums_d ? & & drops has_ll ( nc_is verdict `accepted` ) ( cert_numbering ( string_data core_d ) ) ( vec_new [A2Num] )
-    : DropsExtract de_d ? & has_ll > ( string_len ll_text ) 0 ( cert_extract_drops ( string_data ll_text ) ( string_data core_d ) fns_d nums_d ( string_data prof ) )
+    // (AGORA-1127: Drops.lean's slot maps name A2's variables as the term
+    // of the bundle's Program.lean numbers them)
+    : DropsExtract de_d ? & has_ll > ( string_len ll_text ) 0 ( cert_extract_drops ( string_data ll_text ) ( string_data core_d ) fns_d ( string_data ptext0 ) ( string_data prof ) )
     @ DropsExtract { F ( string_new ) 0 nf_d ( string_new ) ( vec_new [i] ) ( vec_new [String] ) }
     ? has_ll {
         ? ! ( nc_is verdict `error` ) {
