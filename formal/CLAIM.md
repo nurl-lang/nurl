@@ -1487,12 +1487,14 @@ Outside A2:
   glue, which drops them where its scope ends. The probe
   `view_of_a_vec_of_destructor_values_kept_across_its_move_into_a_literal_runs_clean`
   is typed, safe and leak-free (`A2.MoveKeepGlueWitness.main_safe`,
-  `A2.MoveKeepGlueWitness.main_no_leak`). A destructor-bound literal
-  whose type holds a view stays outside (`letdk`'s `holdsView` premise):
-  its binding would be armed, and there A2's move ends the owner's views
-  (`RhsT.moveOwn`, `PushArg.move`). The same across a call
-  that takes the owner by `sink` and holds it whole and untouched at one
-  place in its result on every return: a core library constructor
+  `A2.MoveKeepGlueWitness.main_no_leak`). The struct may also hold a
+  view, `:drop W w @ W { a t }`: the binding is then armed, and its
+  destructor runs viewing what `t` views (`KeepUp`). The probe
+  `view_of_a_vec_kept_across_its_move_into_a_struct_literal_with_a_destructor_and_a_view_runs_clean`
+  is typed, safe and leak-free (`A2.MoveKeepArmedWitness.main_safe`,
+  `A2.MoveKeepArmedWitness.main_no_leak`). Still outside: nurlc keeps
+  the view across a call that takes the owner by `sink` and holds it
+  whole and untouched at one place in its result on every return, a core library constructor
   (`arc_new`, `rc_new`, `box_new`, …) by its declared summary, or a
   program's function by its summary's `SM_RMOVES` with no release at its
   exit (AGORA-869, rules/t869-view-follows-owner.md). Only a view alive at

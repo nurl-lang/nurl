@@ -900,7 +900,7 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
   | @letk _ Γ Δ F x y z k Ey Ez H zs hks hx _ hy hys _ _ _ hH _ _ ih =>
     intro _ hn
     exact (ih hks (hn.keep hx hys.names hH)).exitScope x
-  | @letdk _ Γ Δ F x y z f k Ey Ez H zs hks hx _ hy hys _ _ _ hH _ _ _ _ _ _ ih =>
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz hks hx _ hy hys _ _ _ hH _ _ _ _ _ _ ih =>
     intro _ hn
     exact (ih hks (hn.keep hx hys.names hH)).exitScope x
   | @letv _ Γ Γ1 Δ F x r k E hks hx _ hr _ _ _ ih =>

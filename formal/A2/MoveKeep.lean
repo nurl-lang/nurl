@@ -1042,26 +1042,65 @@ theorem RhsT.keepPair {Γ : Ctx} {F : List Var} {y z : Var} {Ey Ez : Entry} {H :
 theorem Sub.of_int {n : Nat} {v : Val} (h : Sub v (.int n)) : v = .int n := by
   cases h; rfl
 
+/-- AGORA-1174: what the literal is recorded as holding, beyond what its
+    fields hold (`KeepUp`), is memory of roots bound in the context the
+    moving `pair` leaves: they are bound before it, and the move keeps
+    their modes (`KillCtx`). -/
+theorem KillCtx.heldUp {Γ K : Ctx} {ys : List Var} (hK : KillCtx Γ K ys) {E : Entry} {Ey : Entry}
+    {Hz H : List Dep} (hE : E.held = Ey.held ++ Hz) (hH : KeepH Γ ys (Ey.held ++ H)) (hup : KeepUp Hz H) :
+    HeldUp K E (Ey.held ++ H) := by
+  refine ⟨fun d hd => ?_, fun d hd => ?_⟩
+  · rw [hE] at hd
+    rcases List.mem_append.mp hd with h | h
+    · exact List.mem_append_left _ h
+    · exact List.mem_append_right _ (hup.1 h)
+  · rcases List.mem_append.mp hd with h | h
+    · exact Or.inl (by rw [hE]; exact List.mem_append_left _ h)
+    rcases hup.2 d h with h' | hnm
+    · exact Or.inl (by rw [hE]; exact List.mem_append_right _ h')
+    refine Or.inr ⟨hnm, ?_⟩
+    obtain ⟨Er, hEr, hro⟩ := (hH.2 d hd).2
+    by_cases hw : d.root ∈ ys
+    · obtain ⟨Ew, h1, h2⟩ := hK.dead _ hw
+      rw [hEr] at h1; cases h1
+      exact ⟨_, h2, hro⟩
+    · rcases hK.rest _ hw with ⟨h1, _⟩ | ⟨E0, E1, h0, h1, hkf⟩
+      · rw [hEr] at h1; cases h1
+      · rw [hEr] at h0; cases h0
+        refine ⟨E1, h1, ?_⟩
+        rcases hkf.1 with rfl | ⟨rfl, _⟩
+        · exact hro
+        · exact hro
+
 /-- AGORA-1173: **the step of `letv x (pair y z)` keeps the invariant with
     every view of `y` kept, rooted at `x`** (`MInv.moveKeep`); AGORA-1174:
-    with `z` an integer, a view, or an owner moved too. -/
+    with `z` an integer, a view, or an owner moved too, and as `letdk`
+    has it: of a destructor type, recorded as holding more (`KeepUp`). -/
 theorem MInv.keepStep {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {Ey Ez : Entry} {H : List Dep}
-    {zs : List Var} {v : Val} {o : Bool}
+    {zs : List Var} {v : Val} {o : Bool} {Hz : List Dep}
     (hi : MInv m Γ) (hanch : RootbAnch Γ F) (hno : ∀ w ∈ (Rhs.pair y z).vars, w ∉ F → NoHeld Γ w)
     (hy : Γ y = some Ey) (hys : MoveOKd Γ F (y :: zs))
-    (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H zs)
-    (hH : KeepH Γ (y :: zs) (Ey.held ++ H))
+    (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez Hz zs)
+    (hH : KeepH Γ (y :: zs) (Ey.held ++ H)) (hup : KeepUp Hz H)
     (hx : Γ x = none) (hxn : x < m.nv) (he : EvalR m (.pair y z) (.ok v o m1))
-    {t : Ty} (ht : t = .prod Ey.ty Ez.ty ∨ ∃ f, t = .dtor f (.prod Ey.ty Ez.ty)) (hdv : t.dtorViews = false) :
+    {t : Ty} (ht : t = .prod Ey.ty Ez.ty ∨ ∃ f, t = .dtor f (.prod Ey.ty Ez.ty)) :
     MInv (m1.set x ⟨o, some v⟩) (keepCtx (y :: zs) x Γ Ey t H) := by
-  obtain ⟨K, hr, hK⟩ := RhsT.keepPair hy hys hz hzl hzk hH
+  have hsub : Ey.held ++ Hz ⊆ Ey.held ++ H := fun d hd => by
+    rcases List.mem_append.mp hd with h | h
+    · exact List.mem_append_left _ h
+    · exact List.mem_append_right _ (hup.1 h)
+  obtain ⟨K, hr, hK⟩ := RhsT.keepPair hy hys hz hzl hzk (hH.mono hsub)
   obtain ⟨post, out0⟩ := rhs_pres hi hanch hr he hno
-  -- AGORA-1174: the literal of a destructor type (`letdk`) is the pair, retyped
+  -- AGORA-1174: recorded as holding `H` (`KeepUp`)
+  have outw := out0.widen rfl (hK.heldUp (E := keepE Ey (.prod Ey.ty Ez.ty) Hz) rfl hH hup)
+  -- AGORA-1174: the literal of a destructor type (`letdk`) is the pair,
+  -- retyped, and armed if it holds views
   have out : RhsOut m1 K (keepE Ey t H) v o := by
     rcases ht with rfl | ⟨f, rfl⟩
-    · exact out0
-    · have := out0.retype (f := f) rfl (Or.inl rfl) rfl
-      simpa [keepE, hdv] using this
+    · exact outw
+    · have := (outw.retype (f := f) rfl (Or.inl rfl) rfl).setDtor
+        (Ty.dtor f (.prod Ey.ty Ez.ty)).dtorViews (Ty.dtor f (.prod Ey.ty Ez.ty)).dtorViews
+      simpa [keepE] using this
   have hown := hys.owners
   have hxy : x ∉ y :: zs := hown.not_mem hx
   have hx1 : K x = none := by
@@ -1069,8 +1108,12 @@ theorem MInv.keepStep {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {Ey E
     · exact h
     · rw [hx] at h0; cases h0
   have hxn1 : x < m1.nv := by rw [post.nv]; exact hxn
-  have hk := post.inv.add hx1 hxn1 out (fun h => by simp [keepE, hdv] at h) (fun h => by simp [keepE, hdv] at h)
-    (fun h => by simp [keepE, hdv] at h) (FreshE.of_ownSlot (by simp [keepE, Mode.ownSlot]))
+  have hk := post.inv.add hx1 hxn1 out (fun h => by simpa [keepE] using h)
+    (fun h => by
+      rcases ht with rfl | ⟨f, rfl⟩
+      · simp [keepE] at h
+      · simp only [keepE, Ty.dtorViews, Bool.and_eq_true] at h; exact h.2)
+    (fun h => by simpa [keepE] using h) (FreshE.of_ownSlot (by simp [keepE, Mode.ownSlot]))
   obtain ⟨Ey', hy', hyl, hym, _⟩ := hys y (by simp)
   rw [hy] at hy'; cases hy'
   have hzy : z ≠ y := hzk.ne hy hym hz

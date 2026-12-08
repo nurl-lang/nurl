@@ -85,6 +85,7 @@ public import A2.MoveKeepViewWitness
 public import A2.MoveKeepTwoWitness
 public import A2.MoveKeepDtorWitness
 public import A2.MoveKeepGlueWitness
+public import A2.MoveKeepArmedWitness
 public import A2.DtorPlaces
 public import A2.ThruLiftKinds
 public import A2.Region

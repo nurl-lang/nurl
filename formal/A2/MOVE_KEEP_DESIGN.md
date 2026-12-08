@@ -155,10 +155,9 @@ runs it safe and leak-free.
 `hasFn = false`, `x ∉ s.assigns`), and types the body under
 `keepCtx ys w Γ Ea (.dtor f (.prod …)) H`: `keepE` now takes the literal's
 full type, so `w` is bound at `Ty.dtor f` and its scope runs the
-destructor (`.scopeD`). The literal must hold no view (`holdsView =
-false`). Its binding is then not armed (`Ty.dtorViews = false`), and
-`keepE`'s `dtor` and `view` flags stay `false` as `letk`'s do
-(`Ty.dtorViews_prod`).
+destructor (`.scopeD`). `keepE`'s `dtor` and `view` flags are the
+type's `Ty.dtorViews`: `false` as `letk`'s are when the struct holds no
+view, `true` when it does.
 
 The owners `letdk` moves may hold destructor values (`MoveOKd`, which is
 `MoveOK` without its `holdsDtor` clause). Each owner's binding is
@@ -182,12 +181,34 @@ types the probe
 `view_of_a_vec_kept_across_its_move_into_a_struct_literal_with_a_destructor_runs_clean`
 and runs it safe and leak-free.
 
+### Armed
+
+`:drop W w @ W { a t }`, with `t` a view of a second `Vec`, binds `w`
+armed: its destructor may read what `t` views, so the binding carries
+`dtor` and `view` flags, and the memory it holds must outlive it. The
+rule's held set is `Ey.held ++ H`, as for the unarmed literal, so the
+destructor's reach is exactly what the literal holds.
+
+Where a call places the body, the renamed literal may hold more than the
+canonical one: lifting a held name through the call can add the memory
+behind it, and an armed binding keeps all of it (`HeldUp`, as `letd` has
+it). So `letdk` takes the second field's held set `Hz` apart from the
+literal's `H`, with `KeepUp Hz H`: `Hz ⊆ H`, and what `H` adds is memory,
+never a name. `KeepZ` speaks of `Hz`, and `KeepH` of
+`Ey.held ++ H`, which covers `Hz` (`KeepH.ofUp`). In the canonical rule
+`Hz = H` (`KeepUp.refl`). In `Rename` the canonical literal is `H' ++ X`,
+where `X` is the lifted memory the renamed one holds.
+
+Preservation runs the same `pres_letd_core` and `MInv.keepStep`, which
+widen the moved owner's held set into the literal's by
+`KillCtx.heldUp`. `A2/MoveKeepArmedWitness.lean` types the probe
+`view_of_a_vec_kept_across_its_move_into_a_struct_literal_with_a_destructor_and_a_view_runs_clean`
+and runs it safe and leak-free. There `w`, armed, views only what is
+rooted at the second `Vec`, so every other end stays `EndOK`
+(`ArmedAt`).
+
 ## Then
 
-- An armed `letdk`: a destructor-bound literal whose type holds a view.
-  Its binding would carry `dtor` and `view` flags, and `Rename`'s
-  `EntryWeaker` needs the literal's held set to grow there (`HeldUp`, as
-  `letd` has it).
 - The `sink` callee that hands the value back whole: a "held whole at
   `p` on every return" post-condition on `FnOK`, and `callPost`
   re-rooting there.

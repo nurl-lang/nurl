@@ -9227,8 +9227,12 @@ theorem subE_liftE_keepE {x : Var} {Ey : Entry} {tz : Ty} {H : List Dep} :
 /-- ... which holds all that the literal of the lifted owner and the lifted
     view holds, where the lifted view adds no more than the view did. -/
 theorem keepE_weaker {x y : Var} {Ey : Entry} (hym : Ey.mode = .own) {tz : Ty} {H H' : List Dep}
-    (hvt : Ey.ty.holdsView = true → tz.holdsView = true) (hdv : tz.dtorViews = false)
-    (hH : H' ⊆ (rds S.ρ H ++ ownHeld true tz S.A).flatMap S.subD) :
+    (hvt : Ey.ty.holdsView = true → tz.holdsView = true)
+    (hH : H' ⊆ (rds S.ρ H ++ ownHeld true tz S.A).flatMap S.subD)
+    -- (AGORA-1174: an armed literal, `letdk`'s, records all the lifted one
+    -- holds of memory, as `letd` records it, `HeldUp`)
+    (hdh : tz.dtorViews = true → ∀ d ∈ (rds S.ρ (Ey.held ++ H) ++ ownHeld true tz S.A).flatMap S.subD,
+      d.kind.isName = false → d ∈ (S.subE (S.liftE y Ey)).held ++ H') :
     EntryWeaker (keepE (S.subE (S.liftE y Ey)) tz H') (S.subE (S.liftE x (keepE Ey tz H))) := by
   have hrb : Ey.mode ≠ .rootb := by rw [hym]; simp
   have hos : Ey.mode.ownSlot = true := by rw [hym]; rfl
@@ -9258,10 +9262,10 @@ theorem keepE_weaker {x y : Var} {Ey : Entry} (hym : Ey.mode = .own) {tz : Ty} {
     mode := rfl
     fixed := fun hf => by simp [keepE] at hf
     live := fun _ => ⟨rfl, fun h => by simp [keepE, Mode.ownSlot] at h, hsub⟩
-    dtor := fun hd => by simp [keepE, hdv] at hd
+    dtor := fun hd => ⟨by simpa [keepE] using hd, hsub⟩
     dbind := by simp [keepE]
-    raise := fun hd => by simp [hdv] at hd
-    dheld := fun hd => by simp [keepE, hdv] at hd
+    raise := fun hd => Or.inl (by simpa [keepE] using hd)
+    dheld := fun hd _ _ d hnm => ⟨fun h => hdh (by simpa [keepE] using hd) d h hnm, fun h => hsub h⟩
     fresh := fun _ _ hm => by simp at hm
     heldFresh := fun _ hm => by simp at hm }
 
@@ -9445,8 +9449,10 @@ theorem AbsOK.keep (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {ys : List Var} {x
 theorem canon_keep_pw (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {ys : List Var} {x y : Var} {Ey : Entry}
     (hown : ∀ w ∈ ys, ∃ Ew, Γa w = some Ew ∧ Ew.mode = .own) (hym : Ey.mode = .own) (hx : Γa x = none)
     {tz : Ty} {H H' : List Dep}
-    (hvt : Ey.ty.holdsView = true → tz.holdsView = true) (hdv : tz.dtorViews = false)
-    (hH : H' ⊆ (rds S.ρ H ++ ownHeld true tz S.A).flatMap S.subD) :
+    (hvt : Ey.ty.holdsView = true → tz.holdsView = true)
+    (hH : H' ⊆ (rds S.ρ H ++ ownHeld true tz S.A).flatMap S.subD)
+    (hdh : tz.dtorViews = true → ∀ d ∈ (rds S.ρ (Ey.held ++ H) ++ ownHeld true tz S.A).flatMap S.subD,
+      d.kind.isName = false → d ∈ (S.subE (S.liftE y Ey)).held ++ H') :
     PW (keepCtx (ys.map S.ρ) (S.ρ x) (S.canon Γa) (S.subE (S.liftE y Ey)) tz H')
       (S.canon (keepCtx ys x Γa Ey tz H)) := by
   have hpx := hab.notPiFresh hx
@@ -9466,7 +9472,7 @@ theorem canon_keep_pw (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {ys : List Var}
     · subst hvx
       rw [hc, keepCtx_x, keepCtx_x]; simp only [Option.map_some, Function.comp]
       exact ⟨by simp, fun E E' h1 h2 => by
-        cases h1; cases h2; exact keepE_weaker hym hvt hdv hH⟩
+        cases h1; cases h2; exact keepE_weaker hym hvt hH hdh⟩
     have hρvx : S.ρ v ≠ S.ρ x := fun e => hvx (h.inj _ _ e)
     apply hsame; rw [hc]
     by_cases hvy : v ∈ ys
@@ -9643,13 +9649,14 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
     have tb : StmtT P ((S.liftX ξ0).under (S.ρ x))
         (keepCtx (S.ρ y :: zs.map S.ρ) (S.ρ x) (S.canon Γ) (S.subE (S.liftE y Ey)) (.prod Ey.ty Ez.ty) H') S.Fc
         (k.rename S.ρ) (S.canon Δ) :=
-      StmtT.weakenIn ⟨canon_keep_pw h hab hown hym hx (fun hv => by simp [Ty.holdsView, hv]) (by simp) (hH' Ey.ty), hwc, hnc,
+      StmtT.weakenIn ⟨canon_keep_pw h hab hown hym hx (fun hv => by simp [Ty.holdsView, hv]) (hH' Ey.ty)
+        (fun h => by simp at h), hwc, hnc,
         canon_newNoReach_of h habk hsdk (keep_frameSup h hab hown _)⟩ tk
     have hyt' : (S.subE (S.liftE y Ey)).ty = Ey.ty := by rw [subE_ty, liftE_ty _ hrby]
     rw [← hzt', ← hyt'] at tb
     exact StmtT.letk (by rw [src_rename]; exact hks) (by rw [canon_ρs h _ hnpx, hx]; rfl) (h.Fcout x)
       hyc hysc hzc hzlc hzk' hHc tb (EndOK.lift h abk hbx he)
-  | @letdk ξ0 Γ Δ F x y z f k Ey Ez H zs hks hx hxF hy hys hz hzl hzk hH hfn hnv hdf hb he hna ih =>
+  | @letdk ξ0 Γ Δ F x y z f k Ey Ez H zs Hz hks hx hxF hy hys hz hzl hzk hH hfn hup hdf hb he hna ih =>
     intro _ hab hw hn hfo hsd hT hvs
     obtain ⟨Ey', hy', hyl, hym, hyo, _, _, _⟩ := hys y (by simp)
     rw [hy] at hy'; cases hy'
@@ -9696,23 +9703,52 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
       rw [subE_held, liftE_held hrby, S.heldA_own hos, hos]
     have hnr : ∀ w ∈ y :: zs, S.isReg w = false := fun w hw => by
       obtain ⟨Ew, h1, h2⟩ := hown w hw; exact hab.notReg h1 (by rw [h2]; simp)
-    have hnoR : ∀ d ∈ (S.subE (S.liftE y Ey)).held ++ H', ∀ w ∈ y :: zs, d.root ≠ S.ρ w := by
+    -- AGORA-1174: what the canonical literal records: what the lifted
+    -- view holds, and all the memory the lifted literal holds (as `letd`
+    -- records it, `HeldUp`; `KeepUp`)
+    let L2 : List Dep := (rds S.ρ H ++ ownHeld true (.dtor f (.prod Ey.ty Ez.ty)) S.A).flatMap S.subD
+    let X : List Dep := L2.filter (fun d => !d.kind.isName)
+    have hXL : X ⊆ L2 := fun d hd => (List.mem_filter.mp hd).1
+    have hXm : ∀ d ∈ X, d.kind.isName = false := fun d hd => by simpa using (List.mem_filter.mp hd).2
+    have hown_eq : ownHeld true (.dtor f (.prod Ey.ty Ez.ty)) S.A = ownHeld true (.prod Ey.ty Ez.ty) S.A := by
+      simp [ownHeld, Ty.holdsView]
+    have hH'L : H' ⊆ L2 := fun d hd =>
+      S.flatMap_subD_mono (append_sub (rds_subset hup.1) (fun e he => by rw [hown_eq]; exact he)) (hH' Ey.ty hd)
+    have hL2 : ∀ w ∈ y :: zs, ∀ d ∈ L2, d.root ≠ S.ρ w := fun w hw d hd =>
+      flatMap_rds_noRoot h (ownHeld_sub _ _ _)
+        (fun d0 hd0 => ((hH.2 d0 (List.mem_append_right _ hd0)).1 w hw).1) d hd
+    have hnoR : ∀ d ∈ (S.subE (S.liftE y Ey)).held ++ (H' ++ X), ∀ w ∈ y :: zs, d.root ≠ S.ρ w := by
       intro d hd w hw
       rcases List.mem_append.mp hd with hd | hd
       · rw [hEy] at hd
         exact flatMap_rds_noRoot h (ownHeld_sub _ _ _)
           (fun d0 hd0 => ((hH.2 d0 (List.mem_append_left _ hd0)).1 w hw).1) d hd
-      · exact flatMap_rds_noRoot h (ownHeld_sub _ _ _)
-          (fun d0 hd0 => ((hH.2 d0 (List.mem_append_right _ hd0)).1 w hw).1) d (hH' Ey.ty hd)
-    have hHc : KeepH (S.canon Γ) (S.ρ y :: zs.map S.ρ) ((S.subE (S.liftE y Ey)).held ++ H') := by
-      refine ⟨(hnc0 _ _ hyc hylc (Or.inl hytc)).held.append (hzk'.named hnc0 hzc hzlc hztc),
+      · rcases List.mem_append.mp hd with hd | hd
+        · exact hL2 w hw d (hH'L hd)
+        · exact hL2 w hw d (hXL hd)
+    have hXn : DepsNamed (S.canon Γ) X := fun d hd b t hk => by
+      have := hXm d hd; rw [hk] at this; simp [Kind.isName] at this
+    have hHc : KeepH (S.canon Γ) (S.ρ y :: zs.map S.ρ) ((S.subE (S.liftE y Ey)).held ++ (H' ++ X)) := by
+      refine ⟨(hnc0 _ _ hyc hylc (Or.inl hytc)).held.append ((hzk'.named hnc0 hzc hzlc hztc).append hXn),
         fun d hd => ⟨fun w' hw' => ?_, ?_⟩⟩
       · obtain ⟨w, hw, rfl⟩ := List.mem_map.mp (show w' ∈ (y :: zs).map S.ρ from hw')
         exact noReachX_canon h hab (hnr w hw) (hnoR d hd w hw)
       · rcases List.mem_append.mp hd with hd | hd
         · exact hwc0.live _ _ hyc hylc (Or.inl hytc) d.root
             (List.mem_map_of_mem (by rw [own_vdeps hymc]; exact hd))
+        rcases List.mem_append.mp hd with hd | hd
         · exact hzk'.roots hwc0 hzc hzlc hztc d hd
+        have hnm' := hXm d hd
+        obtain ⟨d1, hd1, hdd⟩ := List.mem_flatMap.mp (hXL hd)
+        have hnr1 : d1.kind.isName = true → False := fun hk => by
+          have := S.mem_subD_name hk hdd; subst this; rw [hk] at hnm'; cases hnm'
+        refine canon_root_of_subD h hab hdd ?_
+        rcases List.mem_append.mp hd1 with hd1 | hd1
+        · obtain ⟨d0, hd0, rfl⟩ := mem_rds.mp hd1
+          obtain ⟨Er, hEr0, hro⟩ := (hH.2 d0 (List.mem_append_right _ hd0)).2
+          exact Or.inl ⟨d0.root, Er, rfl, hEr0, hro, fun hk => (hnr1 hk).elim⟩
+        · have hA := ownHeld_sub _ _ _ hd1
+          exact Or.inr ⟨A_out h hA, A_root h hA⟩
     have hysc : MoveOKd (S.canon Γ) S.Fc (S.ρ y :: zs.map S.ρ) := by
       intro w' hw'
       obtain ⟨w, hw, rfl⟩ := List.mem_map.mp (show w' ∈ (y :: zs).map S.ρ from hw')
@@ -9721,16 +9757,41 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
       exact ⟨_, canon_some h h1 (hab.notPi h1 (by rw [h3]; simp)), by rw [subE_live, liftE_live]; exact h2,
         by rw [subE_mode, liftE_mode _ hrb, h3]; rfl, by rw [subE_ty, liftE_ty _ hrb]; exact h4, h.Fcout w,
         EndOK.lift h hab (hab.bnd_none_own h1 h3) h7, canon_noName h hab h1 h3 h8⟩
+    have hsubc : H' ++ X ⊆ (rds S.ρ H ++ ownHeld true (.dtor f (.prod Ey.ty Ez.ty)) S.A).flatMap S.subD :=
+      fun d hd => by
+        rcases List.mem_append.mp hd with hd | hd
+        · exact hH'L hd
+        · exact hXL hd
+    have hdh : (Ty.dtor f (.prod Ey.ty Ez.ty)).dtorViews = true →
+        ∀ d ∈ (rds S.ρ (Ey.held ++ H) ++ ownHeld true (.dtor f (.prod Ey.ty Ez.ty)) S.A).flatMap S.subD,
+          d.kind.isName = false → d ∈ (S.subE (S.liftE y Ey)).held ++ (H' ++ X) := by
+      intro _ d hd hnm
+      obtain ⟨d1, hd1, hdd⟩ := List.mem_flatMap.mp hd
+      have hX : ∀ e ∈ rds S.ρ H ++ ownHeld true (.dtor f (.prod Ey.ty Ez.ty)) S.A, d ∈ S.subD e →
+          d ∈ (S.subE (S.liftE y Ey)).held ++ (H' ++ X) := fun e he hde =>
+        List.mem_append_right _ (List.mem_append_right _
+          (List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨e, he, hde⟩, by simp [hnm]⟩))
+      rcases List.mem_append.mp hd1 with hd1 | hd1
+      · simp only [rds, List.map_append, List.mem_append] at hd1
+        rcases hd1 with hd1 | hd1
+        · exact List.mem_append_left _ (by
+            rw [hEy]; exact List.mem_flatMap.mpr ⟨d1, List.mem_append_left _ hd1, hdd⟩)
+        · exact hX d1 (List.mem_append_left _ hd1) hdd
+      · exact hX d1 (List.mem_append_right _ hd1) hdd
     have tb : StmtT P ((S.liftX ξ0).underD (S.ρ x))
-        (keepCtx (S.ρ y :: zs.map S.ρ) (S.ρ x) (S.canon Γ) (S.subE (S.liftE y Ey)) (.dtor f (.prod Ey.ty Ez.ty)) H') S.Fc
+        (keepCtx (S.ρ y :: zs.map S.ρ) (S.ρ x) (S.canon Γ) (S.subE (S.liftE y Ey)) (.dtor f (.prod Ey.ty Ez.ty))
+          (H' ++ X)) S.Fc
         (k.rename S.ρ) (S.canon Δ) :=
-      StmtT.weakenIn ⟨canon_keep_pw h hab hown hym hx (fun hv => by simp [Ty.holdsView, hv]) (by simpa using hnv)
-        (by simpa [ownHeld, Ty.holdsView] using hH' Ey.ty), hwc, hnc,
+      StmtT.weakenIn ⟨canon_keep_pw h hab hown hym hx (fun hv => by simp [Ty.holdsView, hv]) hsubc hdh, hwc, hnc,
         canon_newNoReach_of h habk hsdk (keep_frameSup h hab hown _)⟩ tk
     have hyt' : (S.subE (S.liftE y Ey)).ty = Ey.ty := by rw [subE_ty, liftE_ty _ hrby]
     rw [← hzt', ← hyt'] at tb
     exact StmtT.letdk (by rw [src_rename]; exact hks) (by rw [canon_ρs h _ hnpx, hx]; rfl) (h.Fcout x)
-      hyc hysc hzc hzlc hzk' hHc (by rw [hzt', hyt']; exact hfn) (by rw [hzt', hyt']; exact hnv)
+      hyc hysc hzc hzlc hzk' hHc (by rw [hzt', hyt']; exact hfn)
+      ⟨List.subset_append_left _ _, fun d hd => by
+        rcases List.mem_append.mp hd with hd | hd
+        · exact Or.inl hd
+        · exact Or.inr (hXm d hd)⟩
       ⟨by rw [hzt', hyt']; exact hdf.1, fun g hg _ => by cases hg⟩ tb (EndOK.lift h abk hbx he)
       (not_mem_assigns_rename h.inj hna)
   | @letv _ Γ Γ1 Δ F x r k E hks hx hxF hr hk hpe hnd ih =>

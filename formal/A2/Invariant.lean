@@ -2771,14 +2771,16 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       destructor type over the literal's, and given no other value in its
       scope. -/
   | letdk {Γ Δ : Ctx} {F : List Var} {x y z : Var} {f : Nat} {s : Stmt} {Ey Ez : Entry} {H : List Dep}
-      {zs : List Var}
+      {zs : List Var} {Hz : List Dep}
       (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F)
       (hy : Γ y = some Ey) (hys : MoveOKd Γ F (y :: zs))
-      (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H zs)
+      (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez Hz zs)
       (hH : KeepH Γ (y :: zs) (Ey.held ++ H))
       (hfn : (Ty.prod Ey.ty Ez.ty).hasFn = false)
-      -- (a literal that holds no views: its binding is not armed)
-      (hnv : (Ty.prod Ey.ty Ez.ty).holdsView = false)
+      -- (what the literal is recorded as holding: what its fields hold, and
+      -- perhaps more memory, of roots bound before it; armed if its type
+      -- holds views, `keepE`)
+      (hup : KeepUp Hz H)
       (hdf : LetdFn P f (.prod Ey.ty Ez.ty) (.prod Ey.ty Ez.ty) x s)
       (hb : StmtT P (ξ.underD x) (keepCtx (y :: zs) x Γ Ey (.dtor f (.prod Ey.ty Ez.ty)) H) F s Δ)
       (he : EndOK Δ x) (hna : x ∉ s.assigns := by simp [Stmt.assigns]) :

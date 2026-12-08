@@ -45,7 +45,7 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
   | @letk _ Γ Δ F x y z k Ey Ez H zs hks hx _ _ _ _ _ _ _ _ _ ih =>
     intro _ h
     exact FreshOK.exitScope (ih hks (h.keep hx)) x
-  | @letdk _ Γ Δ F x y z f k Ey Ez H zs hks hx _ _ _ _ _ _ _ _ _ _ _ _ _ ih =>
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz hks hx _ _ _ _ _ _ _ _ _ _ _ _ _ ih =>
     intro _ h
     exact FreshOK.exitScope (ih hks (h.keep hx)) x
   | @letv _ Γ Γ1 Δ F x r k E hks hx _ hr _ _ _ ih =>

@@ -242,9 +242,9 @@ theorem take_is_glue {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {f : Nat}
   generalize hst : Stmt.letd x f r s = st at h
   induction h with
   | letd _ _ _ hr _ _ _ _ hok _ _ _ _ => cases hst; exact ⟨_, _, _, hr, hok.2⟩
-  | @letdk _ Γ Δ F x y z f k Ey Ez H zs _ _ _ hy hys hz hzl hzk hH _ _ _ _ _ _ =>
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz _ _ _ hy hys hz hzl hzk hH _ hup _ _ _ _ =>
     cases hst
-    obtain ⟨_, hr, _⟩ := RhsT.keepPair hy hys hz hzl hzk hH
+    obtain ⟨_, hr, _⟩ := RhsT.keepPair hy hys hz hzl hzk (hH.ofUp hup)
     exact ⟨_, _, _, hr, TakeOK.triv fun _ => ⟨by simp, by simp⟩⟩
   | sub _ _ _ ih => exact ih hst
   | _ => cases hst
@@ -494,9 +494,9 @@ theorem letd_binds {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {f : Nat} {
   generalize hst : Stmt.letd x f r s = st at h
   induction h with
   | letd _ _ _ hr _ hty hst' _ hok _ _ _ _ => cases hst; exact ⟨_, _, _, _, _, hr, hty, hst', hok⟩
-  | @letdk _ Γ Δ F x y z f k Ey Ez H zs _ _ _ hy hys hz hzl hzk hH _ _ hdf _ _ _ =>
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz _ _ _ hy hys hz hzl hzk hH _ hup hdf _ _ _ =>
     cases hst
-    obtain ⟨_, hr, _⟩ := RhsT.keepPair hy hys hz hzl hzk hH
+    obtain ⟨_, hr, _⟩ := RhsT.keepPair hy hys hz hzl hzk (hH.ofUp hup)
     exact ⟨_, _, _, _, _, hr, Or.inl ⟨rfl, Or.inl rfl⟩, rfl, hdf, TakeOK.triv fun _ => ⟨by simp, by simp⟩⟩
   | sub _ _ _ ih => exact ih hst
   | _ => cases hst

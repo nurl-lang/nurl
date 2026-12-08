@@ -2194,6 +2194,27 @@ theorem MoveOK.d {Γ : Ctx} {F ys : List Var} (h : MoveOK Γ F ys) : MoveOKd Γ 
 
 theorem KeepH.nil (Γ : Ctx) (ys : List Var) : KeepH Γ ys [] := ⟨fun _ h => (by cases h), fun _ h => (by cases h)⟩
 
+/-- ... and of any part of it. -/
+theorem KeepH.mono {Γ : Ctx} {ys : List Var} {D D' : List Dep} (h : KeepH Γ ys D) (hs : D' ⊆ D) :
+    KeepH Γ ys D' := ⟨fun d hd => h.1 d (hs hd), fun d hd => h.2 d (hs hd)⟩
+
+/-- AGORA-1174: what `letdk` records its literal as holding, `H`, beside
+    what the copied second field holds, `Hz` (`KeepZ`): that, and perhaps
+    more memory (as `letd` may record, `HeldUp`), whose roots `KeepH` asks
+    to be bound. A call that places the body reads the literal as holding
+    what the arguments held as well, and records it so. -/
+def KeepUp (Hz H : List Dep) : Prop := Hz ⊆ H ∧ ∀ d ∈ H, d ∈ Hz ∨ d.kind.isName = false
+
+theorem KeepUp.refl (H : List Dep) : KeepUp H H := ⟨List.Subset.refl _, fun _ h => Or.inl h⟩
+
+/-- ... so what the fields hold alone is covered as the record is. -/
+theorem KeepH.ofUp {Γ : Ctx} {ys : List Var} {D Hz H : List Dep} (h : KeepH Γ ys (D ++ H)) (hup : KeepUp Hz H) :
+    KeepH Γ ys (D ++ Hz) :=
+  h.mono fun d hd => by
+    rcases List.mem_append.mp hd with h | h
+    · exact List.mem_append_left _ h
+    · exact List.mem_append_right _ (hup.1 h)
+
 /-- An owner's dependencies are what it holds. -/
 theorem Entry.rootTo_vdeps {y x : Var} {E : Entry} (h : E.mode.ownSlot = true) :
     (E.rootTo y x).vdeps = A2.rootTo y x E.vdeps := by

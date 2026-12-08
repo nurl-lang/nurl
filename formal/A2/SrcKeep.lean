@@ -297,7 +297,7 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     exact CtxRel.bindS (E := keepE Ey (.prod Ey.ty Ez.ty) H) hanch (by simp [Stmt.killVars]) hx hxF
       (CtxRel.keepPre hanch hys') (by simp [keepE])
       (by simp [keepE]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnk) he.1
-  | @letdk _ Γ Δ F x y z f k Ey Ez H zs hks hx hxF hy hys _ _ hzk hH _ _ _ _ he _ ih =>
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz hks hx hxF hy hys _ _ hzk hH _ _ _ _ he _ ih =>
     intro _ hanch hn
     have hnk := hn.keep (tz := .dtor f (.prod Ey.ty Ez.ty)) hx hys.names hH
     have hys' : ∀ w ∈ y :: zs, ∃ Ew, Γ w = some Ew ∧ Ew.mode = .own ∧ w ∉ F ∧

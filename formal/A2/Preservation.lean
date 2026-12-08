@@ -3602,8 +3602,8 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       have hanchS := hi.leafAnchS rfl
       have hno : ∀ w ∈ (Rhs.pair y z).vars, w ∉ F → NoHeld Γ w :=
         fun w hw hwF => NoHeld.of_anchS hanchS (by simp [Stmt.killVars, hw]) hwF
-      have hmk := MInv.keepStep hi.toMInv hanch hno hy hys.d hzz hzl hzk hH hx
-        (hi.nvS x (by simp [Stmt.vars])) he (Or.inl rfl) (by simp)
+      have hmk := MInv.keepStep hi.toMInv hanch hno hy hys.d hzz hzl hzk hH (KeepUp.refl _) hx
+        (hi.nvS x (by simp [Stmt.vars])) he (Or.inl rfl)
       obtain ⟨post, _⟩ := rhs_pres hi.toMInv hanch hr he hno
       have hsh := SameShape.keep (tz := .prod Ey.ty Ez.ty) (H := H) (Ey := Ey) hK (hys.owners.not_mem hx)
         (fun w hw => by obtain ⟨_, _, _, _, _, _, _, hend, _⟩ := hys w hw; exact hend.2.2)
@@ -3733,7 +3733,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         rw [hE'] at h2; cases h2; exact hd2
       exact ⟨setE Γ1 x E2.arm, StmtT.scopeD ⟨E2.arm, t, by simp [setE], hmo2, hsd2, hfn2, hdtor.1.1, hstr⟩ hxF hs hpx
         (by rw [hsp]; exact hKOd) hWd hNd hΔd hself hFd hSd, hinv, hnv, hkeep, hfz, Z, hZ, ZKeep.refl _ _⟩
-  | @letdk ξ Γ Δ F x y z f k Ey Ez H zs hsrc hx hxF hy hys hzz hzl hzk hH hfn hnv hdf hs hpx _ =>
+  | @letdk ξ Γ Δ F x y z f k Ey Ez H zs Hz hsrc hx hxF hy hys hzz hzl hzk hH hfn hup hdf hs hpx _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
     | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
@@ -3741,13 +3741,17 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       rename_i m1 v o
       -- AGORA-1174: `letd`'s step in the move-and-kill context, reshaped to
       -- the one that keeps the moved owners' views (as `letk`)
-      obtain ⟨K, hr, hK⟩ := RhsT.keepPair (F := F) hy hys hzz hzl hzk hH
-      have hty : LetdTy f (.prod Ey.ty Ez.ty) (keepE Ey (.prod Ey.ty Ez.ty) H).ty (.dtor f (.prod Ey.ty Ez.ty)) :=
+      have hsub : Ey.held ++ Hz ⊆ Ey.held ++ H := fun d hd => by
+        rcases List.mem_append.mp hd with h | h
+        · exact List.mem_append_left _ h
+        · exact List.mem_append_right _ (hup.1 h)
+      obtain ⟨K, hr, hK⟩ := RhsT.keepPair (F := F) hy hys hzz hzl hzk (hH.mono hsub)
+      have hty : LetdTy f (.prod Ey.ty Ez.ty) (keepE Ey (.prod Ey.ty Ez.ty) Hz).ty (.dtor f (.prod Ey.ty Ez.ty)) :=
         Or.inl ⟨rfl, Or.inl rfl⟩
       obtain ⟨hinv, hnv', hkeep, hfz, hZ, _, _⟩ :=
-        pres_letd_core hsrc hx hxF hr rfl hty rfl (HeldUp.refl _ _) hi hmx he Z hz
-      have harm : ∀ E0 : Entry, E0 = keepE Ey (.prod Ey.ty Ez.ty) H →
-          Entry.arm { E0 with ty := Ty.dtor f (.prod Ey.ty Ez.ty), held := E0.held } =
+        pres_letd_core hsrc hx hxF hr rfl hty rfl (hK.heldUp rfl hH hup) hi hmx he Z hz
+      have harm : ∀ E0 : Entry, E0 = keepE Ey (.prod Ey.ty Ez.ty) Hz →
+          Entry.arm { E0 with ty := Ty.dtor f (.prod Ey.ty Ez.ty), held := Ey.held ++ H } =
             keepE Ey (.dtor f (.prod Ey.ty Ez.ty)) H := by
         rintro _ rfl; simp [Entry.arm, keepE]
       rw [harm _ rfl] at hinv hkeep hZ
@@ -3755,9 +3759,8 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       have hanchS := hi.leafAnchS rfl
       have hno : ∀ w ∈ (Rhs.pair y z).vars, w ∉ F → NoHeld Γ w :=
         fun w hw hwF => NoHeld.of_anchS hanchS (by simp [Stmt.killVars, hw]) hwF
-      have hdv : (Ty.dtor f (.prod Ey.ty Ez.ty)).dtorViews = false := by simpa using hnv
-      have hmk := MInv.keepStep hi.toMInv hanch hno hy hys hzz hzl hzk hH hx
-        (hi.nvS x (by simp [Stmt.vars])) he (Or.inr ⟨f, rfl⟩) hdv
+      have hmk := MInv.keepStep hi.toMInv hanch hno hy hys hzz hzl hzk hH hup hx
+        (hi.nvS x (by simp [Stmt.vars])) he (Or.inr ⟨f, rfl⟩)
       obtain ⟨post, _⟩ := rhs_pres hi.toMInv hanch hr he hno
       have hsh := SameShape.keep (tz := .dtor f (.prod Ey.ty Ez.ty)) (H := H) (Ey := Ey) hK (hys.owners.not_mem hx)
         (fun w hw => by obtain ⟨_, _, _, _, _, _, hend, _⟩ := hys w hw; exact hend.2.2)
@@ -3779,16 +3782,27 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         (hanch1.toRS.setE (by simp [keepE]) hx1).anti fun v hv => by simp [Stmt.killVars, hv]
       obtain ⟨hKOd, hWd, hNd, hFd, hSd⟩ := hsk hs hsrc hanchx hm.wf hm.names hm.fresh hm.noSelf.noSelfDep
       have hsp : k.spine = [] := src_spine hsrc
-      -- the binding holds no views: it is not armed, here or where the body ends
+      have hsd : ScopeDTy f (.prod Ey.ty Ez.ty) (Ty.dtor f (.prod Ey.ty Ez.ty)) := Or.inl rfl
+      -- the binding, armed if it holds views, stays so through the body's
+      -- typing (as `letd`'s)
       have hΔd : ∀ E', Δ x = some E' → E'.ty.holdsView = true → E'.dbind = true := by
         intro E' hE' hv'
-        obtain ⟨Ek, hk, _, hk2, _⟩ := hKOd.1 x _ keepCtx_x (by simp)
-        rw [hE'] at hk; cases hk
-        rw [hk2] at hv'; simp only [Ty.holdsView, Bool.or_eq_false_iff] at hnv
-        simp [keepE, Ty.holdsView, hnv.1, hnv.2] at hv'
-      have hself : DSelf (keepCtx (y :: zs) x Γ Ey (.dtor f (.prod Ey.ty Ez.ty)) H) x :=
-        DSelf.of_dbind fun E h => by rw [keepCtx_x] at h; cases h; exact hdv
-      have hsd : ScopeDTy f (.prod Ey.ty Ez.ty) (Ty.dtor f (.prod Ey.ty Ez.ty)) := Or.inl rfl
+        have hst := StmtT.dstay hs
+        rw [src_spine hsrc] at hst
+        have hhv : (Ty.dtor f (.prod Ey.ty Ez.ty)).holdsView = true := by
+          obtain ⟨Ek, hk, _, hk2, _⟩ := hKOd.1 x _ keepCtx_x (by simp)
+          rw [hE'] at hk; cases hk; rw [hk2] at hv'; simpa [keepE] using hv'
+        obtain ⟨E3, h2, hd2, _⟩ := hst x _ keepCtx_x
+          (by show (Ty.dtor f (.prod Ey.ty Ez.ty)).dtorViews = true; rw [hsd.dtorViews]; exact hhv)
+          (by simp [keepE, Mode.ownSlot]) (by simp)
+        rw [hE'] at h2; cases h2; exact hd2
+      -- what it views is of roots bound before it (`KeepH`)
+      have hself : DSelf (keepCtx (y :: zs) x Γ Ey (.dtor f (.prod Ey.ty Ez.ty)) H) x := by
+        intro E' hE' _ _ _ d hd _ hdx
+        rw [keepCtx_x] at hE'; cases hE'
+        rw [keepE_vdeps] at hd
+        obtain ⟨Er, hEr, _⟩ := (hH.2 d hd).2
+        rw [hdx, hx] at hEr; cases hEr
       exact ⟨_, StmtT.scopeD ⟨keepE Ey (.dtor f (.prod Ey.ty Ez.ty)) H, .prod Ey.ty Ez.ty, keepCtx_x, rfl, hsd,
           hsd.hasFn hfn, hdf.1, rfl⟩ hxF hs hpx (by rw [hsp]; exact hKOd) hWd hNd hΔd hself hFd hSd,
         hinv', hnv', hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _⟩
