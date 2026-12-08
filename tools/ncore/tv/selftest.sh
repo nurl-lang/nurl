@@ -330,13 +330,13 @@ unsup a_block_stated_twice total.ctl 'if (m && /^  call void @llvm.assume\(i1 tr
 # handle: the walk would take it for an untracked pointer
 unsup a_block_handed_to_its_body_untraced total 'if (m) gsub(/%vc0\./, "%raw.")'
 unsup a_block_released_under_a_crossing_nurlc_does_not_name total 'if (m) gsub(/%vc0\./, "%vcx."); if (m && /^  ret /) print "  call void @nurl_free(i8* %vcx.e)"'
-# `@"F.ctl"` is LLVM's quoted spelling of `@F.ctl`: the wrapper's call
-# under it reads as the call does, and an untraced block handed on under it
-# leaves the wrapper unread as well
-awk -v F="@__nurl_fn.total(" 'index($0, "define ") == 1 && index($0, F) {m=1} m && /^}/{m=0} { if (m) sub(/@__nurl_fn\.total\.ctl\(/, "@\"__nurl_fn.total.ctl\"("); print }' "$TMP/vb.ll" > "$TMP/vb.q.ll"
-grep -q '@"__nurl_fn.total.ctl"(' "$TMP/vb.q.ll" || { echo "FAIL: the quoted call was not written"; fail=1; }
-vok __nurl_fn.total "$TMP/vb.q.ll" --sums "$TMP/vb.core" || { echo "FAIL: total does not validate calling its body under the quoted name"; fail=1; }
+# `@"F.ctl"` is LLVM's quoted spelling of `@F.ctl`, and `@F.ctl (` its
+# call with a blank before the arguments: nurlc writes neither, and each
+# check by name (a summary, a helper, the body's call rule) would take it
+# for another callee, so either leaves the function unread
+unsup the_body_called_under_its_quoted_name total 'if (m) sub(/@__nurl_fn\.total\.ctl\(/, "@\"__nurl_fn.total.ctl\"(")'
 unsup a_block_handed_to_its_body_untraced_under_its_quoted_name total 'if (m) { sub(/@__nurl_fn\.total\.ctl\(/, "@\"__nurl_fn.total.ctl\"("); gsub(/%vc0\./, "%raw.") }'
+unsup the_body_called_with_a_blank_before_its_arguments total 'if (m) sub(/@__nurl_fn\.total\.ctl\(/, "@__nurl_fn.total.ctl (")'
 # a struct of 64 leaves beside the Vec: nurlc passes it through memory
 # (`ptr byval(%Big) align 8 %m.bv`), and the wrapper hands its body that
 # parameter as its own header writes it (a check of `ptr %m.bv` alone left
@@ -354,13 +354,24 @@ awk -v F="@__nurl_fn.heavy(" 'index($0, "define ") == 1 && index($0, F) {m=1} m 
 if cmp -s "$TMP/hv.ll" "$TMP/hv.nobv.ll"; then echo "FAIL: a_struct_handed_on_without_its_byval: the edit did not apply"; fail=1
 elif "$NURL_CERT" tv "$TMP/hv.nobv.ll" --sums "$TMP/hv.core" -v | grep -q '^unsupported: __nurl_fn.heavy: '; then echo "ok: a_struct_handed_on_without_its_byval unsupported"
 else echo "FAIL: a_struct_handed_on_without_its_byval not unsupported"; fail=1; fi
+# the struct parameter named `vc0`: its memory is `%vc0.bv`, a parameter,
+# not a crossing's register (`%vcN.e`, `.z`, `.s`), and validates
+sed 's/Big m /Big vc0 /; s/\. m a3/. vc0 a3/' "$H" > "$TMP/hv0.nu"
+"$NURLC" "$TMP/hv0.nu" > "$TMP/hv0.ll" || exit 1
+"$NURLC" --emit-core "$TMP/hv0.nu" > "$TMP/hv0.core" || exit 1
+grep -q '^  %ret\.vc = call i64 @__nurl_fn\.heavy\.ctl(i8\* %vc0\.s, ptr byval(%Big) align 8 %vc0\.bv)$' "$TMP/hv0.ll" \
+  || { echo "FAIL: heavy does not hand its body the struct named vc0 as its header has it"; fail=1; }
+for fnv in heavy heavy.ctl; do
+  vok "__nurl_fn.$fnv" "$TMP/hv0.ll" --sums "$TMP/hv0.core" || { echo "FAIL: $fnv with its struct named vc0 does not validate"; fail=1; }
+done
 # a String the function takes over beside the Vec: the wrapper hands its
 # body both, and the body consumes the String. A second call of the body
-# consumes it twice, under the bare name, under the quoted name and under
-# the quoted name with its `.` escaped (`\2E`): the reader names each call
-# as the symbol it calls, so the second is seen (under a quoted name it was
-# taken for an unsummarized callee, which borrows, and the wrapper
-# validated)
+# consumes it twice: under the bare name a mismatch; under the quoted name,
+# the quoted name with its `.` escaped (`\2E`) or a blank before the
+# arguments the wrapper is unread (under a quoted name it was taken for an
+# unsummarized callee, which borrows, and the wrapper validated). A
+# release helper called under its quoted name or with a blank leaves its
+# function unread too (it was read as no release at all)
 SK="$D/vec_block_beside_a_sink.nu"
 "$NURLC" "$SK" > "$TMP/sk.ll" || exit 1
 "$NURLC" --emit-core "$SK" > "$TMP/sk.core" || exit 1
@@ -369,16 +380,28 @@ grep -q '^  %ret\.vc = call i64 @__nurl_fn\.tally\.ctl(i8\* %vc0\.s, %String %s)
 for fnv in tally tally.ctl keep; do
   vok "__nurl_fn.$fnv" "$TMP/sk.ll" --sums "$TMP/sk.core" || { echo "FAIL: $fnv does not validate as nurlc writes it"; fail=1; }
 done
-for sp in bare quoted escaped; do
+for sp in bare quoted escaped blank; do
   awk -v SP="$sp" 'index($0, "define ") == 1 && index($0, "@__nurl_fn.tally(") {m=1} m && /^}/{m=0}
     { if (m && /%ret\.vc = call i64 @__nurl_fn\.tally\.ctl\(/) {
         if (SP == "quoted") sub(/@__nurl_fn\.tally\.ctl\(/, "@\"__nurl_fn.tally.ctl\"(")
         if (SP == "escaped") sub(/@__nurl_fn\.tally\.ctl\(/, "@\"__nurl_fn.tally\\2Ectl\"(")
+        if (SP == "blank") sub(/@__nurl_fn\.tally\.ctl\(/, "@__nurl_fn.tally.ctl (")
         d = $0; sub(/%ret\.vc =/, "%ret.vd =", d); print d
       } print }' "$TMP/sk.ll" > "$TMP/sk.$sp.ll"
-  if [ "$(grep -c 'ret\.v[cd] = call' "$TMP/sk.$sp.ll")" != 2 ] || { [ "$sp" != bare ] && ! grep -q 'call i64 @"__nurl_fn\.tally' "$TMP/sk.$sp.ll"; }; then echo "FAIL: a_sink_handed_to_its_body_twice_$sp: the edit did not apply"; fail=1
-  elif "$NURL_CERT" tv "$TMP/sk.$sp.ll" --sums "$TMP/sk.core" -v | grep -q '^mismatch: __nurl_fn.tally '; then echo "ok: a_sink_handed_to_its_body_twice_$sp mismatch"
-  else echo "FAIL: a_sink_handed_to_its_body_twice_$sp not a mismatch"; fail=1; fi
+  want='^mismatch: __nurl_fn.tally '; [ "$sp" = bare ] || want='^unsupported: __nurl_fn.tally: '
+  if [ "$(grep -c 'ret\.v[cd] = call' "$TMP/sk.$sp.ll")" != 2 ] || { [ "$sp" != bare ] && ! grep -q 'call i64 @\("__nurl_fn\.tally\|__nurl_fn\.tally\.ctl (\)' "$TMP/sk.$sp.ll"; }; then echo "FAIL: a_sink_handed_to_its_body_twice_$sp: the edit did not apply"; fail=1
+  elif "$NURL_CERT" tv "$TMP/sk.$sp.ll" --sums "$TMP/sk.core" -v | grep -q "$want"; then echo "ok: a_sink_handed_to_its_body_twice_$sp refused"
+  else echo "FAIL: a_sink_handed_to_its_body_twice_$sp not refused"; fail=1; fi
+done
+for sp in quoted blank; do
+  awk -v SP="$sp" 'index($0, "define ") == 1 && index($0, "@__nurl_fn.keep(") {m=1} m && /^}/{m=0}
+    { if (m && /call void @__dropif_String\(i1 true, /) {
+        if (SP == "quoted") sub(/@__dropif_String\(/, "@\"__dropif_String\"(")
+        if (SP == "blank") sub(/@__dropif_String\(/, "@__dropif_String (")
+      } print }' "$TMP/sk.ll" > "$TMP/sk.rel.$sp.ll"
+  if cmp -s "$TMP/sk.ll" "$TMP/sk.rel.$sp.ll"; then echo "FAIL: a_release_helper_called_$sp: the edit did not apply"; fail=1
+  elif "$NURL_CERT" tv "$TMP/sk.rel.$sp.ll" --sums "$TMP/sk.core" -v | grep -q '^unsupported: __nurl_fn.keep: '; then echo "ok: a_release_helper_called_$sp unsupported"
+  else echo "FAIL: a_release_helper_called_$sp not unsupported"; fail=1; fi
 done
 # D1, the panic journal: flat's registrations, edited
 J="$D/bindings_journaled_across_a_call_that_may_panic.nu"

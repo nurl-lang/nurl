@@ -553,12 +553,7 @@ $ `util.nu`
                     }
                     ? & > e + i 1 & < e n == ( slice_byte t e ) 40 {
                         : String callee ( string_new )
-                        ? == ( slice_byte t i ) 64 {
-                            ( string_push_char callee 64 )
-                            ( __ll_push_global_name callee t + i 1 e )
-                        } {
-                            ( string_push_window callee t i - e i )
-                        }
+                        ( string_push_window callee t i - e i )
                         : i close ( ll_balanced t e )
                         ? < close 0 {
                             ^ @ LlCall { T T F res callee ( vec_new [String] ) ( vec_new [String] ) }
@@ -992,10 +987,15 @@ $ `util.nu`
             = par + par 1
         }
     }
+    : i nend par
+    ~ & < par n ( ll_is_ws ( slice_byte t par ) ) { = par + par 1 }
     ? | >= par n != ( slice_byte t par ) 40 { ^ ( string_new ) } {}
-    // (named as ll_parse_call names a callee: `@"F"` is `@F`)
     : String fname ( string_new )
-    ( __ll_push_global_name fname t + at 1 par )
+    ( string_push_window fname t + at 1 - nend + at 1 )
+    // A name nurlc never writes, quoted (`@"F"`, which LLVM reads as `@F`:
+    // each check by name would take it for another symbol) or parted from
+    // its parameters by blanks, leaves the function unread (__ll_odd_global)
+    ? | == ( slice_byte t + at 1 ) 34 > par nend { = unread T } {}
     : i close ( ll_balanced t par )
     ? < close 0 {
         = unread T
@@ -1320,22 +1320,50 @@ $ `util.nu`
     ^ T
 }
 
+// Does `line` name a global as nurlc never writes one: quoted (`@"F"`,
+// with its `\\` and `\XX` escapes, which LLVM reads as `@F`: each check
+// by name, a summary, a destructor, a drop or clone helper, a `.ctl` body,
+// would take it for another symbol) or a callee parted from its argument
+// list by blanks (`@F (`, which the call reader does not take for a call
+// of F)? A function with such a line is unread.
+@ __ll_odd_global s line → b {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( slice_byte t k ) 64 {
+            : ~ i e + k 1
+            ? & < e n == ( slice_byte t e ) 34 { ^ T } {}
+            ~ & < e n ( ll_is_id_ch ( slice_byte t e ) ) { = e + e 1 }
+            : ~ i w e
+            ~ & < w n ( ll_is_ws ( slice_byte t w ) ) { = w + w 1 }
+            ? & & > w e < w n == ( slice_byte t w ) 40 { ^ T } {}
+            = k e
+        } {
+            = k + k 1
+        }
+    }
+    ^ F
+}
+
 // Is `line` a call of a `.ctl` body other than as nurlc writes one? nurlc
-// calls `F.ctl` from `F` alone (its wrapper), under its bare or quoted
-// name, and hands it each of F's parameters exactly as F's header writes
-// it: a handle a crossing was read back to (after __ll_vctl_subst) or a
+// calls `F.ctl` from `F` alone (its wrapper), under its bare name, and
+// hands it each of F's parameters exactly as F's header writes it: a
+// handle a crossing was read back to (after __ll_vctl_subst) or a
 // parameter passed on as is, attributes and all (a large struct's
-// `ptr byval(%T) align A %m.bv`). An argument that is
-// anything else (a block the reader did not trace to a handle, a value
-// made in the wrapper) or a call from another function leaves the caller
-// unread: the walk would take the block for an untracked pointer.
+// `ptr byval(%T) align A %m.bv`). An argument that is anything else (a
+// block the reader did not trace to a handle, a value made in the
+// wrapper) or a call from another function leaves the caller unread: the
+// walk would take the block for an untracked pointer.
 @ __ll_vctl_call_bad LlParse st String line → b {
-    // (a line with neither `.ctl` nor a quoted global names no body: a
-    // quoted name may spell its `.` as `\2E`)
-    ? ! | ( string_contains line `.ctl` ) ( string_contains line `@"` ) { ^ F } {}
+    // (a quoted name, `@"F.ctl"` or `@"F\2Ectl"`, leaves the function
+    // unread already: __ll_odd_global)
+    ? ! ( string_contains line `.ctl` ) { ^ F } {}
     : LlCall c ( ll_parse_call ( string_data line ) )
-    ? ! . c has_callee { ^ F } {}
-    // (ll_parse_call names `@"F.ctl"` as `@F.ctl`)
+    ? ! . c is_call { ^ F } {}
+    // a call naming a block whose callee the reader cannot take is not
+    // checked: it is bad
+    ? ! . c has_callee { ^ T } {}
     ? ! ( string_ends_with . c callee `.ctl` ) { ^ F } {}
     : String own ( string_from `@` )
     ( string_push_str own ( string_data . st cur_name ) )
@@ -1352,46 +1380,6 @@ $ `util.nu`
         = j + j 1
     }
     ^ F
-}
-
-// Push the name a global's spelling `t[b, e)` (the text after its `@`)
-// gives the symbol onto `r`: LLVM reads `"..."`, with its `\\` and `\XX` (hex) escapes, as the
-// same name the bare spelling writes. The reader keeps one spelling, the
-// bare one, so that each check by name (a summary, a destructor, a wrapper's
-// body) sees a quoted call as the call it is.
-@ __ll_push_global_name String r ( Slice u ) t i b i e → v {
-    ? | >= b e != ( slice_byte t b ) 34 {
-        ( string_push_window r t b - e b )
-        ^
-    } {}
-    // (the closing quote is not part of the name)
-    : i last ? & > e + b 1 == ( slice_byte t - e 1 ) 34 - e 1 e
-    : ~ i k + b 1
-    ~ < k last {
-        : i c ( slice_byte t k )
-        : i h1 ? < + k 2 last ( __ll_hex_digit ( slice_byte t + k 1 ) ) -1
-        : i h2 ? < + k 2 last ( __ll_hex_digit ( slice_byte t + k 2 ) ) -1
-        ? & == c 92 & >= h1 0 >= h2 0 {
-            ( string_push_char r + * h1 16 h2 )
-            = k + k 3
-        } {
-            ? & == c 92 & < + k 1 last == ( slice_byte t + k 1 ) 92 {
-                ( string_push_char r 92 )
-                = k + k 2
-            } {
-                ( string_push_char r c )
-                = k + k 1
-            }
-        }
-    }
-}
-
-// An ASCII hex digit's value, or -1.
-@ __ll_hex_digit i c → i {
-    ? ( ll_is_digit c ) { ^ - c 48 } {}
-    ? & >= c 65 <= c 70 { ^ - c 55 } {}
-    ? & >= c 97 <= c 102 { ^ - c 87 } {}
-    ^ -1
 }
 
 // A `define` line's parameters, each trimmed, as written (`...` too); none
@@ -1519,7 +1507,12 @@ $ `util.nu`
         ? & == ( slice_byte v k ) 37 ( ll_at v + k 1 `vc` ) {
             : ~ i d + k 3
             ~ & < d n ( ll_is_digit ( slice_byte v d ) ) { = d + d 1 }
-            ? & & > d + k 3 < d n == ( slice_byte v d ) 46 { ^ T } {}
+            // (a crossing's own registers, `%vcN.e`, `.z` and `.s`: not a
+            // parameter of that name's, such as a large struct's `%vc0.bv`)
+            ? & & > d + k 3 < + d 1 n == ( slice_byte v d ) 46 {
+                : i x ( slice_byte v + d 1 )
+                ? & | | == x 101 == x 122 == x 115 | >= + d 2 n ! ( ll_is_id_ch ( slice_byte v + d 2 ) ) { ^ T } {}
+            } {}
         } {}
         = k + k 1
     }
@@ -1680,6 +1673,7 @@ $ `util.nu`
                             }
                         }
                         F → {
+                            ? ( __ll_odd_global ( string_data line ) ) { = . st cur_unread T } {}
                             ? ( __ll_vctl_line st line ) {
                                 : i bi - ( vec_len [LlBlock] . st cur_blocks ) 1
                                 ? >= bi 0 {

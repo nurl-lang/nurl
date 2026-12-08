@@ -1344,13 +1344,14 @@ the LLVM / C11 memory model rather than redefining it.
   definition of `@__nurl_fn.F`, with its summary and every protection
   the core IR records for `@__nurl_fn.F`, as it does a `simd` tier.
   The reading is strict: only the exact crossing lines nurlc writes,
-  in nurlc's order, and only for a type whose layout is the one-pointer
-  handle; a function left with a block parameter it never rebuilt, a
-  half-written argument, a line that names a block before or past its
-  rebuild, or a call of the body (under any spelling of its name: the
-  reader names a global as LLVM does, a quoted `@"..."` with its `\XX`
-  escapes as the bare name, for every call and definition it reads)
-  that is not its wrapper's, handing on each of the wrapper's
+  each parameter's and each argument's in nurlc's order (each is read on
+  its own: several may interleave), and only for a type whose layout is
+  the one-pointer handle; a function left with a block parameter it never
+  rebuilt, a half-written argument, a line that names a block before or
+  past its rebuild, a global named as nurlc never writes one (quoted,
+  `@"..."`, which LLVM reads as the bare name, or a callee parted from its
+  arguments by blanks: every check by name would read it as another
+  symbol), or a call of the body that is not its wrapper's, handing on each of the wrapper's
   parameters exactly as its header writes it (attributes, such as a
   large struct's `byval`, included), is `unsupported`,
   never read as it stands (`tools/ncore/tv/selftest.sh` part 0b checks

@@ -76,12 +76,15 @@
   - Migrated in the same change:
     - nurl-cert's Phase D reader (`packages/nurl-cert/src/llvm_ir.nu`)
       reads `F.ctl`'s parameters and `F`'s arguments back to the handle.
-      It accepts only the exact crossing lines nurlc writes, in order, and
-      leaves any function with another shape `unsupported` (`formal/CLAIM.md`,
-      Phase D). For the loop-entry statement it checks the contents (each
-      rebuilt block, 24 bytes, in the order of the rebuilds, which nurlc
-      writes in parameter order), not where or how often
-      it stands, and drops it after the rebuild. What the statement says
+      It accepts only the exact crossing lines nurlc writes, each
+      parameter's (and each call argument's) in nurlc's order, and leaves
+      any function with another shape `unsupported` (`formal/CLAIM.md`,
+      Phase D). Each parameter's rebuild is read on its own, so rebuilds
+      of several parameters may interleave or come in another order than
+      the parameters' (nurlc writes them one after another, in parameter
+      order). For the loop-entry statement it checks the contents (each
+      rebuilt block, 24 bytes, in the order the rebuilds begin, at their
+      `.vz` lines), not where or how often it stands, and drops it after the rebuild. What the statement says
       holds at every point of the body, whose blocks are borrowed for the
       whole call.
     - `tv_own_defs` (`tv_core.nu`) takes `F.ctl` as a definition of `F`,
@@ -95,19 +98,24 @@
       loop-entry statement of another size, a block stated twice in one
       bundle (a repeat of the exact statement after the rebuild is read),
       a crossing under a name nurlc does not write, a block handed to its
-      body untraced, under the body's bare or quoted name, and a large
-      struct handed on without the `byval` its wrapper's header gives it).
+      body untraced, the body called under its quoted name or with a blank
+      before its arguments, and a large struct handed on without the
+      `byval` its wrapper's header gives it). The same fixture with the
+      struct parameter named `vc0` validates: its `%vc0.bv` is a
+      parameter, not a crossing's register.
       `tools/ncore/tv/vec_block_beside_a_large_struct.nu` checks that a
       function whose loop runs beside a by-memory struct parameter
       validates split: its wrapper hands the body each parameter exactly
       as its header writes it.
       `tools/ncore/tv/vec_block_beside_a_sink.nu` checks that a body
-      called twice with a String the function takes over is a mismatch
-      under the body's bare name, its quoted name and its quoted name
-      with an escaped `.` (`\2E`).
+      called twice with a String the function takes over is refused: a
+      mismatch under the body's bare name; unsupported under its quoted
+      name, its quoted name with an escaped `.` (`\2E`), or with a blank
+      before its arguments. A release helper called under its quoted
+      name or with a blank leaves its function unsupported too.
   - New gate: `compiler/tests/vec_ctl_param_ir.sh`, run by `build.sh`.
 
 ### Fixed
 
 - **nurl-cert checks each definition of a function against what the core IR records for that function** (AGORA-1165). Phase D looked the function's sinks, lends, forgets, protected temporaries and arm bindings up under the LLVM definition's own name. A `simd` tier (`F.base`, `F.x86v3`, `F.x86v4`) and the new `F.ctl` body found none of them, so a temporary the core IR never moves could be handed on in such a body without a mismatch. Each definition is now looked up under its function (`tv_def_of`). The TV selftest refuses a `.ctl` body that hands a protected temporary to a sink; it validated before.
-- **nurl-cert reads a quoted global name as the symbol it names** (AGORA-1165). LLVM reads `@"F"`, with its `\\` and `\XX` escapes, as the same symbol as `@F`. Phase D kept the quoted spelling as the callee's name, so a call under it matched no summary, no destructor and no `.ctl` body. It was read as a call of an unsummarized callee, which borrows what it is passed, so a value handed on twice under the quoted name validated. `ll_parse_call` and the `define` reader now decode the spelling (`__ll_push_global_name`), so every check by name sees the call or definition as the symbol it is. nurlc writes no quoted names; this closes the gap for IR it does not write. The TV selftest refuses a String handed to a split body twice under the quoted and the escaped name; the quoted case validated before.
+- **nurl-cert refuses a global named as nurlc never writes one** (AGORA-1165). LLVM reads `@"F"`, with its `\\` and `\XX` escapes, as the same symbol as `@F`, and `@F (…)` as a call of `F`. Phase D read such a call under another name: one matched no summary, destructor or `.ctl` body and was read as a call of an unsummarized callee, which borrows what it is passed, so a split function that handed a String it takes over to its body twice under `@"F.ctl"` validated. A function whose body names a global quoted, or a callee with a blank before its argument list, and a `define` whose name is quoted or so parted, is now `unsupported` (`__ll_odd_global`): nurlc writes neither (none in its own IR's 4153 functions). A call that names a `.ctl` block and whose callee the reader cannot take is refused as well. The TV selftest refuses each spelling; the quoted ones validated before.

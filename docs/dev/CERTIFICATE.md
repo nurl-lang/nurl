@@ -379,7 +379,7 @@ prog.cert/
   its three entry lines, and `F`'s `%vcN.e/.z/.s` lines and the argument
   `i8* %vcN.s` as the `%T V` they were made from. Where a loop of `F.ctl` is
   entered, it states its blocks 24 dereferenceable bytes (`llvm.assume`, a
-  `dereferenceable` bundle per block, in the order of the rebuilds), what each parameter's
+  `dereferenceable` bundle per block, in the order the rebuilds begin), what each parameter's
   `dereferenceable(24)` states already. That line is dropped wherever it stands after
   the rebuild, if its contents are exactly those blocks and that size. Its place is
   not checked: it holds at every point of the body, whose blocks are borrowed for the
@@ -387,11 +387,12 @@ prog.cert/
   a definition of `F`, checked and called with `F`'s summary, as a `simd` tier is;
   what the core IR says of `F` (its sinks, lends, forgets, protected temporaries and
   arm bindings) is looked up under `F` for each of its definitions (`tv_def_of`).
-  `F.ctl` is called from `F` alone (under any spelling of its name: the reader
-  takes a quoted `@"..."`, with its `\XX` escapes, as the bare name it is, for
-  every call and definition it reads), handed
+  `F.ctl` is called from `F` alone, under its bare name, handed
   each of `F`'s parameters exactly as `F`'s header writes it, attributes such as
   a large struct's `byval` included.
+  A function whose body names a global as nurlc never writes one (quoted,
+  `@"..."`, or a callee parted from its arguments by blanks) is `unsupported`:
+  each check by name would read it as another symbol.
   The reading is strict: any other shape of those lines leaves the function
   `unsupported`. Each entry in `coverage.functions[]` records `binary`
   (`proved-path-model`, `validated`, or `unsupported`) and `binary_reason`, and each

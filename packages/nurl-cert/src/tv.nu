@@ -2449,8 +2449,11 @@ $ `tv_core.nu`
     : ~ b takes_env F
 
     // Static pre-checks (exact parity with tvdrops.py)
+    // (the reader leaves a function unread for a parameter list whose
+    // types it does not read, a Vec block crossing not as nurlc writes one,
+    // or a global named as nurlc never writes one: llvm_ir.nu)
     ? . f unread {
-        ^ ( __tv_res_unsup fname `a parameter list whose types are not read` )
+        ^ ( __tv_res_unsup fname `a parameter list, block crossing or global name not as nurlc writes it` )
     } {}
     : ~ i bi 0
     ~ < bi nb {
