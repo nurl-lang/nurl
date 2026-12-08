@@ -54,7 +54,7 @@ resident at a time.
 | | |
 |---|---|
 | `start [-y]` | interactive setup wizard → config + a **web chat server** (below). `-y` reuses the saved config. |
-| `pull <src> [--name N]` | `hf.co/ORG/REPO/FILE.gguf` or any URL. Resumes an interrupted download. A Qwen4 model's MTP file comes along (stored as `N.mtp`). |
+| `pull <src> [--name N]` | `hf.co/ORG/REPO/FILE.gguf` (`$HF_ENDPOINT` for a mirror) or any URL. Resumes an interrupted download. A Qwen4 model's MTP file comes along, recorded in N's manifest (not a model of its own; `rm N` removes it with N). |
 | `run <model> "<prompt>"` | `-n` tokens, `--temp` (0 = greedy), `--topk`, `--topp`, `--seed`, `--ctx` |
 | `chat <model>` | interactive; uses the model's own chat template |
 | `serve [model] [--host] [--port] [--weights F]` | ollama- and OpenAI-compatible APIs + web chat UI on 11434; `model` is the default the web UI and the APIs use |
@@ -511,9 +511,10 @@ the model's own distribution — greedy text is the plain decode's byte for
 byte. A Qwen3.5 GGUF holds the block itself. Qwen4's repositories ship it
 as a file of its own, `mtp-<model>-<quant>.gguf`: nurllama loads the one
 named by `--mtp FILE` (or the `mtp` key of `nurllama start`'s config),
-else one beside a local model file, else one hub has cached from the
-model's repository and revision (Q8_0 first, then BF16, F16, F32); one
-pulled with a store name is that name's `.mtp`. Fetching a Qwen4 GGUF by
+else the one pulled with a store name (recorded in its manifest), else
+one beside a local model file, else one hub has cached from the model's
+repository and revision — of the files that fit the model, Q8_0 first,
+then BF16, F16, F32. Fetching a Qwen4 GGUF by
 its hub ref, or `nurllama pull hf.co/…`, fetches its MTP file too. The
 sidecar's own output and token tables equal the model's up to rounding and
 are not loaded; its block takes ~1.2 GB of device memory beside the model
@@ -661,7 +662,11 @@ The page's **System prompt…** button edits that prompt; it is per browser
 
 In the page: replies render as markdown — tables, headings, lists,
 emphasis, links — and every code block has a **Copy** button; a code
-block marked `mermaid` is drawn as a diagram. The bar
+block marked `mermaid` is drawn as a diagram, and one marked `svg` (or an
+`xml`/`html` block that is an `<svg>`) is shown as the image it is —
+through an image's data: URL, never as markup, so a script or a link in it
+neither runs nor loads. Both have *Source* / *SVG* / *Copy* and open
+larger on a click. The bar
 shows how many tokens the conversation takes of the model's context.
 **⎇ Branch** under a reply starts a new conversation from it, keeping the
 turns before and dropping the ones after; branches nest under their

@@ -156,11 +156,22 @@ $ `stdlib/core/slice.nu`
 }
 
 // `nurllama pull` of hf.co/ORG/REPO/FILE.gguf: a qwen4exp model's MTP file
-// stored beside it as `<name>.mtp` (sidecar.nu: nl_mtp_for finds it).
+// fetched too (or found in hub's cache) and recorded in the model's
+// manifest — a blob, no model of its own (sidecar.nu: nl_mtp_for finds it).
 @ __nl_pull_mtp String root s src String name → v {
     ? != 0 ( nurl_str_starts src `hf.co/` ) {} { ^ }
     ?? ( nl_resolve root ( string_data name ) ) {
         T mp → {
+            // (one hub's cache holds already: recorded, not fetched again)
+            : ~ String have ( string_new )
+            ?? ( nl_sidecar src mp `mtp-` have ) {
+                T f → {
+                    : String hx ( nl_sidecar_hex ( string_data f ) )
+                    ? == ( string_len hx ) 64 { ( __nl_record_mtp root name hx ) } {}
+                    ^
+                }
+                F → {}
+            }
             : String mref ( nl_mtp_ref src mp )
             ? == ( string_len mref ) 0 { ^ } {}
             // (org/repo@rev/path → hf.co/org/repo/path: the main file's
@@ -170,13 +181,13 @@ $ `stdlib/core/slice.nu`
             ( string_push_str msrc ( string_data . hr repo ) )
             ( string_push_char msrc 47 )
             ( string_push_str msrc ( string_data . hr subpath ) )
-            : String mn ( string_clone name )
-            ( string_push_str mn `.mtp` )
+            : String stage ( string_clone name )
+            ( string_push_str stage `.mtp` )
             : String msg ( string_from `nurllama: pulling its MTP file too: ` )
             ( string_push_str msg ( string_data msrc ) )
             ( nurl_eprintln ( string_data msg ) )
-            ?? ( nl_pull root ( string_data msrc ) ( string_data mn ) ) {
-                T _ → {}
+            ?? ( nl_pull_blob root ( string_data msrc ) ( string_data stage ) ) {
+                T hx → { ( __nl_record_mtp root name hx ) }
                 F e → {
                     : String em ( string_from `nurllama: the MTP file did not download (the model runs without its drafts): ` )
                     ( string_push_str em ( string_data e ) )
@@ -185,6 +196,21 @@ $ `stdlib/core/slice.nu`
             }
         }
         F → {}
+    }
+}
+
+// Model `name`'s manifest names `hex` its MTP file (a failure said).
+@ __nl_record_mtp String root String name String hex → v {
+    ?? ( nl_store_set_mtp root ( string_data name ) ( string_data hex ) ) {
+        T _ → {
+            : String m ( string_from `the MTP file is recorded with ` )
+            ( string_push_str m ( string_data name ) )
+            ( string_push_str m ` (sha256:` )
+            ( string_push_str m ( string_data ( string_substr hex 0 12 ) ) )
+            ( string_push_str m `…)\n` )
+            ( nurl_print ( string_data m ) )
+        }
+        F e → { ( nurl_eprintln ( string_data e ) ) }
     }
 }
 
@@ -611,6 +637,8 @@ $ `stdlib/core/slice.nu`
             : ~ i seed 42
             ?? ( string_to_int ssd ) { T v2 → { = seed v2 } F _ → {} }
             : Rng rng ( rng_seed seed )
+            : i rdraft ?? ( string_to_int ( args_value_or p `draft` `-1` ) ) { T v2 → v2 F _ → -1 }
+            : i dk ? < rdraft 0 ( dec_k_for m ) rdraft
 
             ? == style CHAT_PLAIN {
                 ( nurl_eprintln `note: this model ships no chat template — completing text, not chatting` )
@@ -637,13 +665,16 @@ $ `stdlib/core/slice.nu`
                                     ( nurl_eprintln `nurllama: conversation is longer than the context — /exit and restart` )
                                     = running F
                                 } {
+                                    // (the MTP block drafts, as run's: the
+                                    // prompt's states filled for it)
+                                    ( llm_mtp_fill m > dk 0 )
                                     ( llm_prefill m ids )
                                     : String reply ( string_new )
-                                    : ~ i posn nprompt
+                                    : ~ Dec dc ( dec_new ( Llm_share m ) nprompt ( Rng_share rng ) temp topk topp dk )
                                     : ~ i produced 0
                                     : ~ b stop F
-                                    ~ & & < produced npredict < posn ( llm_n_ctx m ) ! stop {
-                                        : i nt ( sample_next m rng temp topk topp )
+                                    ~ & & < produced npredict < + nprompt produced ( llm_n_ctx m ) ! stop {
+                                        : i nt ( dec_next dc )
                                         ? ( llm_is_eog m nt ) { = stop T } {
                                             : ( Vec u ) pb ( tok_piece t nt )
                                             : String piece ( bytes_to_str pb )
@@ -651,8 +682,6 @@ $ `stdlib/core/slice.nu`
                                                 ( nurl_print ( string_data piece ) )
                                                 ( flush )
                                                 ( string_push_str reply ( string_data piece ) )
-                                                ( llm_eval m nt posn )
-                                                = posn + posn 1
                                                 = produced + produced 1
                                             }
                                         }
@@ -696,7 +725,7 @@ $ `stdlib/core/slice.nu`
     ( args_opt p `n-predict` 110 `N` `run: max tokens to generate (default 64)` )
     ( args_opt p `temp` 0 `F` `run: temperature; 0 = greedy (default 0.8)` )
     ( args_opt p `topk` 0 `N` `run: top-k filter (default 40; 0 = off)` )
-    ( args_opt p `draft` 0 `K` `run/spec: tokens the MTP block drafts a step (default 3, 1 for a MoE block; NURLLAMA_DRAFT; 0 off)` )
+    ( args_opt p `draft` 0 `K` `run/spec/chat: tokens the MTP block drafts a step (default 3, 1 for a MoE block; NURLLAMA_DRAFT; 0 off)` )
     ( args_opt p `mtp` 0 `FILE` `run/serve/spec/bench/chat: the MTP file a qwen4exp model drafts with (its repository's mtp-*.gguf) — default: the one beside the model or pulled with it; off: none` )
     ( args_opt p `topp` 0 `F` `run: top-p nucleus (default 0.95; 1 = off)` )
     ( args_opt p `seed` 0 `N` `run: RNG seed (default 42)` )
@@ -1121,13 +1150,7 @@ $ `stdlib/core/slice.nu`
             ? ( nurl_str_eq cmd `rm` ) {
                 : !v String r ( nl_store_rm root a1 )
                 ?? r {
-                    T _ → {
-                        // (and the MTP file pulled with it)
-                        : String mn ( string_from a1 )
-                        ( string_push_str mn `.mtp` )
-                        ?? ( nl_resolve root ( string_data mn ) ) { T _m → { ?? ( nl_store_rm root ( string_data mn ) ) { T _ → {} F _ → {} } } F → {} }
-                        ( nurl_print `removed\n` )
-                    }
+                    T _ → { ( nurl_print `removed\n` ) }
                     F e → { = rc ( __nl_err e ) }
                 }
             } {

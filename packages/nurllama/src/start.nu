@@ -112,7 +112,7 @@ $ `convert.nu`
             ~ < k ( vec_len [String] names ) {
                 ?? ( vec_get [String] names k ) {
                     T nm → {
-                        ? != 0 ( nurl_str_ends ( string_data nm ) `.gguf` ) {
+                        ? & != 0 ( nurl_str_ends ( string_data nm ) `.gguf` ) ! ( nl_is_sidecar_file ( string_data nm ) ) {
                             : String full ( path_join models_dir ( string_data nm ) )
                             : String label ( string_from ( string_data nm ) )
                             ( string_push_str label `   (` )

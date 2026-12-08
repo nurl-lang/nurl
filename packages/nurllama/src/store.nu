@@ -7,16 +7,23 @@
 //   <root>/manifests/<name>         one small JSON per model name
 //
 // A manifest records { name, url, digest, size } — the name is the
-// user-facing handle (`nurllama run <name>`), the digest is the proof.
-// Two names may point at the same blob (dedup by content); `rm` only
-// deletes a blob once no manifest references it. `verify` re-hashes
+// user-facing handle (`nurllama run <name>`), the digest is the proof —
+// and, for a model pulled with one, `mtp`: the digest of the MTP file it
+// drafts with, a blob of the store (or of hub's cache) that is no model of
+// its own. Two names may point at the same blob (dedup by content); `rm`
+// only deletes a blob once no manifest references it, as its digest or
+// its `mtp`. `verify` re-hashes
 // the blob through the incremental sha256 and refuses drift.
 //
 //   ( nl_store_root )                 → String   $NURLLAMA_HOME | ~/.nurllama
 //   ( nl_resolve root nameOrPath )    → ?String  path to a model file
 //   ( nl_store_add root name url hex size ) → !v String
 //   ( nl_store_list root )            → v        prints the table
-//   ( nl_store_rm root name )         → !v String
+//   ( nl_store_rm root name )         → !v String  (its MTP file too)
+//   ( nl_store_set_mtp root name hex ) → !v String  record a model's MTP file
+//   ( nl_store_mtp_hex root name )    → String   its digest ("" none)
+//   ( nl_is_sidecar_file path )       → b        an mmproj-/mtp-*.gguf: a
+//                                                 model's companion, no model
 //   ( nl_store_verify root name )     → !v String
 //   ( nl_blob_path root hex ) ( nl_manifest_path root name )
 //   ( nl_hash_file path )             → !String String  streaming sha256 hex
@@ -138,7 +145,10 @@ $ `stdlib/core/slice.nu`
 }
 
 // Manifest digest field → bare hex ("" when missing/malformed).
-@ __nl_manifest_hex s mpath → String {
+@ __nl_manifest_hex s mpath → String { ^ ( __nl_manifest_key_hex mpath `digest` ) }
+
+// A manifest's `sha256:<hex>` field `key` → bare hex ("" none/malformed).
+@ __nl_manifest_key_hex s mpath s key → String {
     : !String IoErr rr ( read_file mpath )
     ?? rr {
         T txt → {
@@ -147,7 +157,7 @@ $ `stdlib/core/slice.nu`
             ?? pj {
                 T j → {
                     // json_obj_get returns a BORROW — never freed here
-                    ?? ( json_obj_get j `digest` ) {
+                    ?? ( json_obj_get j key ) {
                         T dj → {
                             : s d ( json_str_data dj )
                             : ( Slice u ) d_v ( slice_of_str d )
@@ -230,7 +240,8 @@ $ `stdlib/core/slice.nu`
     }
 }
 
-// True when any OTHER manifest still references blob `hex`.
+// True when any OTHER manifest still references blob `hex` (as its model
+// or its MTP file).
 @ __nl_blob_shared String root s hex s except_name → b {
     : String mdir ( path_join ( string_data root ) `manifests` )
     : String keep ( __nl_safe_name except_name )
@@ -246,6 +257,8 @@ $ `stdlib/core/slice.nu`
                             : String mp ( path_join ( string_data mdir ) ( string_data nm ) )
                             : String ohex ( __nl_manifest_hex ( string_data mp ) )
                             ? ( nurl_str_eq ( string_data ohex ) hex ) { = shared T } {}
+                            : String omtp ( __nl_manifest_key_hex ( string_data mp ) `mtp` )
+                            ? ( nurl_str_eq ( string_data omtp ) hex ) { = shared T } {}
                         }
                     }
                     F → {}
@@ -264,6 +277,7 @@ $ `stdlib/core/slice.nu`
         ^ @ !v String { F ( string_from `nurllama: no such model in the store` ) }
     }
     : String hex ( __nl_manifest_hex ( string_data mp ) )
+    : String mhex ( __nl_manifest_key_hex ( string_data mp ) `mtp` )
     : !v IoErr dr ( file_delete ( string_data mp ) )
     ?? dr {
         T _ → {}
@@ -278,7 +292,41 @@ $ `stdlib/core/slice.nu`
             ( file_delete ( string_data bp ) )
         }
     } {}
+    // (its MTP file, when the store holds it: one in hub's cache is hub's)
+    ? & == ( string_len mhex ) 64 ! ( string_eq mhex hex ) {
+        : String mbp ( nl_blob_path root ( string_data mhex ) )
+        ? & ( file_exists ( string_data mbp ) ) ! ( __nl_blob_shared root ( string_data mhex ) name ) { ( file_delete ( string_data mbp ) ) } {}
+    } {}
     ^ @ !v String { T 0 }
+}
+
+// Record `hex` as the MTP file model `name` drafts with.
+@ nl_store_set_mtp String root s name s hex → !v String {
+    : String mp ( nl_manifest_path root name )
+    ?? ( read_file ( string_data mp ) ) {
+        T txt → {
+            ?? ( json_parse ( string_data txt ) ) {
+                T j → {
+                    : String dg ( string_from `sha256:` )
+                    ( string_push_str dg hex )
+                    : b _s ( json_obj_set j `mtp` ( json_str_lit ( string_data dg ) ) )
+                    : String out ( json_stringify j )
+                    ?? ( write_file ( string_data mp ) ( string_data out ) ) {
+                        T _ → { ^ @ !v String { T 0 } }
+                        F _ → { ^ @ !v String { F ( string_from `nurllama: cannot write the manifest` ) } }
+                    }
+                }
+                F _ → { ^ @ !v String { F ( string_from `nurllama: a malformed manifest` ) } }
+            }
+        }
+        F _ → { ^ @ !v String { F ( string_from `nurllama: no such model in the store` ) } }
+    }
+}
+
+// The digest of the MTP file model `name` was pulled with ("" none).
+@ nl_store_mtp_hex String root s name → String {
+    : String mp ( nl_manifest_path root name )
+    ^ ( __nl_manifest_key_hex ( string_data mp ) `mtp` )
 }
 
 // Re-hash the blob and compare with the manifest digest — the store's
@@ -301,4 +349,13 @@ $ `stdlib/core/slice.nu`
             ^ @ !v String { F e }
         }
     }
+}
+
+// A converter's companion file (mmproj-*.gguf, mtp-*.gguf): it goes with a
+// model and loads as none, so no model menu offers it.
+@ nl_is_sidecar_file s path → b {
+    : String b ( path_basename path )
+    : s bn ( string_data b )
+    ? == 0 ( nurl_str_ends bn `.gguf` ) { ^ F } {}
+    ^ | != 0 ( nurl_str_starts bn `mtp-` ) != 0 ( nurl_str_starts bn `mmproj-` )
 }

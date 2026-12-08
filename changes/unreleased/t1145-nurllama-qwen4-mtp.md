@@ -8,9 +8,12 @@
   decodes speculatively with it: the block drafts, the model verifies the
   drafts in one batch, and greedy text is the plain decode's byte for
   byte. The file is the one `--mtp FILE` names (or the `mtp` key of
-  `nurllama start`'s config), else one beside the model, else one hub has
-  cached from the model's repository; fetching a Qwen4 GGUF by its hub
-  ref, or `nurllama pull`, fetches it too. The sidecar's output and token
+  `nurllama start`'s config), else the one pulled with the model, else
+  one beside it, else one hub has cached from the model's repository —
+  the best of the files that fit the model. Fetching a Qwen4 GGUF by its
+  hub ref, or `nurllama pull`, fetches it too; a pull records it in the
+  model's manifest (no model of its own: `rm` removes it with the last
+  model holding it), and `pull hf.co/…` reads `$HF_ENDPOINT`. The sidecar's output and token
   tables are not loaded (the model's are the same up to rounding); the
   block takes ~1.2 GB of device memory, and under `--ctx max` it is left
   off (the context takes that room). `--mtp off` or `NURLLAMA_MTP=0` runs
@@ -24,6 +27,12 @@
   and past the QSA budget and past a prefill chunk (a tiny random block
   from llama.cpp's converter, every draft rolled back);
   `QWEN4_MTP_MODEL=…` adds the real model's accepting side.
+
+- **nurllama: SVG images in the web chat.** A finished ```` ```svg ````
+  block in a reply (or an `xml`/`html` block that is an `<svg>`) shows as
+  the image, like a mermaid diagram (*Source* / *SVG* / *Copy*, larger on
+  a click). It is an `<img>` of a data: URL, never markup in the page: a
+  script or an external reference in the SVG neither runs nor loads.
 
 ### Fixed
 

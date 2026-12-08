@@ -8,10 +8,14 @@ All notable changes to the `nurllama` package.
 
 - Qwen4's multi-token-prediction block, a GGUF of its own
   (`mtp-<model>-<quant>.gguf`), drafts for speculative decoding: found
-  through `--mtp FILE`, the config's `mtp` key, beside the model, pulled
-  with it (`<name>.mtp` in the store) or in hub's cache; `--mtp off` /
-  `NURLLAMA_MTP=0` leave it. Fetching a Qwen4 GGUF by its hub ref, `pull`
-  and the web UI's download fetch it with the model, and `rm` removes it.
+  through `--mtp FILE`, the config's `mtp` key, pulled with the model
+  (recorded in its manifest: a blob, no model of its own), beside the
+  model or in hub's cache — the best of the files that fit the model;
+  `--mtp off` / `NURLLAMA_MTP=0` leave it. Fetching a Qwen4 GGUF by its
+  hub ref, `pull` and the web UI's download fetch it with the model (a
+  `pull` records one hub's cache holds without fetching it again), and
+  `rm` removes it with the last model holding it. Companion files
+  (`mtp-*`, `mmproj-*`) are left out of the model menus.
   The sidecar's output and token tables are not loaded, and the block is
   left off under `--ctx max` (the context takes its room). Greedy text is
   the plain decode's; Qwen4-35B-A3B Q4_K_M on an RTX 4090 decodes at
@@ -21,12 +25,24 @@ All notable changes to the `nurllama` package.
   override).
 - The per-layer-embedding convolution keeps each verified position's
   history (`ple_slots`), and a rollback restores it.
-- `tests/qwen4_test.sh` [6/6]: the MTP block found, named and refused,
-  and greedy text drafting 1 and 3 a step against the plain decode;
-  `QWEN4_MTP_MODEL` adds a real model's acceptance.
+- `tests/qwen4_test.sh` [6/6]: the MTP block found (a fitting file over
+  a better-named misfit), named and refused; pulled from a local stand-in
+  for Hugging Face and recorded, kept by `rm` while another model holds
+  it, recorded from hub's cache without a second download; greedy text
+  drafting 1 and 3 a step against the plain decode; `QWEN4_MTP_MODEL`
+  adds a real model's acceptance.
+- `chat` drafts with the MTP block, as `run` does.
+- **SVG images in the web chat.** A finished ```` ```svg ```` block in a
+  reply (or an `xml`/`html` block that is an `<svg>`) is shown as the
+  image, like a mermaid diagram: *Source* / *SVG* / *Copy* in its header,
+  larger on a click, an SVG that does not draw shown as its source. It is
+  an `<img>` of a data: URL, never markup in the page, so a script or an
+  external reference in it neither runs nor loads; one still streaming in
+  is code. `tests/webui_md_test.sh` checks it.
 
 ### Changed
 
+- `nurllama pull hf.co/…` reads `$HF_ENDPOINT` (a mirror), as hub does.
 - The mmproj and MTP sidecar search is one function (`src/sidecar.nu`).
 
 ### Fixed

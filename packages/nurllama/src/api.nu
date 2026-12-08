@@ -3861,7 +3861,7 @@ $ `deps/hub/src/hub.nu`
                 : ~ i k 0
                 ~ < k ( vec_len [String] names ) {
                     : String nm ( string_clone ( vec_at [String] names k ) )
-                    ? != 0 ( nurl_str_ends ( string_data nm ) `.gguf` ) {
+                    ? & != 0 ( nurl_str_ends ( string_data nm ) `.gguf` ) ! ( nl_is_sidecar_file ( string_data nm ) ) {
                         : String full ( path_join ( string_data . nc models_dir ) ( string_data nm ) )
                         : i sz ?? ( file_size ( string_data full ) ) { T z → z F _ → 0 }
                         : b _p ( json_arr_push arr ( __web_model_obj ( string_data full ) ( string_data nm ) sz `file` ) )
@@ -3885,7 +3885,7 @@ $ `deps/hub/src/hub.nu`
                         : String hn ( __api_str j `name` `` )
                         : String kind ( __api_str j `kind` `` )
                         : i sz ( __api_num_i j `size` 0 )
-                        ? & != 0 ( nurl_str_eq ( string_data kind ) `file` ) != 0 ( nurl_str_ends ( string_data hn ) `.gguf` ) {
+                        ? & & != 0 ( nurl_str_eq ( string_data kind ) `file` ) != 0 ( nurl_str_ends ( string_data hn ) `.gguf` ) ! ( nl_is_sidecar_file ( string_data hn ) ) {
                             ? ( opt_is_some [String] ( __api_hub_cached ( string_data hn ) ) ) {
                                 : b _p ( json_arr_push arr ( __web_model_obj ( string_data hn ) ( string_data hn ) sz `hub` ) )
                             } {}

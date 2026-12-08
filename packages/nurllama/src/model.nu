@@ -1899,10 +1899,10 @@ $ `stdlib/core/slice.nu`
 // block's routed experts go up whole whatever the main ones do. A file
 // that does not match the model, or a block that does not load whole,
 // leaves it off — said on stderr — with nothing of it kept.
-@ __lm_q4_mtp_load inout LlmImpl m s path → v {
+@ __lm_q4_mtp_load inout LlmImpl m Gguf gg s path → v {
     ?? ( gguf_open path ) {
         T g2 → {
-            : String why ( __lm_q4_mtp_misfit m g2 )
+            : String why ( llm_mtp_misfit gg g2 ! ( __lm_has_st m ) )
             ? > ( string_len why ) 0 { ( __lm_mtp_note path ( string_data why ) ) ^ } {}
             = . m mtp_L . m n_layer
             : i ML . m mtp_L
@@ -1947,17 +1947,27 @@ $ `stdlib/core/slice.nu`
     }
 }
 
-// Why the MTP file g2 does not fit this model ("" when it does): another
-// architecture or width, not one block past the main ones, other streams;
-// or main experts stacked [gate | up] (the block's are apart, and a
-// layer's row stride is the model's).
-@ __lm_q4_mtp_misfit inout LlmImpl m Gguf g2 → String {
+// Why the MTP file g2 does not fit the qwen4exp model file gg ("" when it
+// does): another architecture or width, not one block past the main ones,
+// other streams; or, when `stacked` (the experts read from gg itself, not
+// --weights), main experts stored [gate | up] (the block's are apart, and
+// a layer's row stride is the model's). The loader and the sidecar search
+// (sidecar.nu, which picks among several files) ask the same question.
+@ llm_mtp_misfit Gguf gg Gguf g2 b stacked → String {
     ? ( nurl_str_eq ( gguf_kv_str_or g2 `general.architecture` `` ) `qwen4exp` ) {} { ^ ( string_from `not a qwen4exp file` ) }
-    ? == ( __lm_kv_i g2 `qwen4exp` `embedding_length` 0 ) . m n_embd {} { ^ ( string_from `another embedding width than the model's` ) }
-    ? == ( __lm_kv_i g2 `qwen4exp` `block_count` 0 ) + . m n_layer 1 {} { ^ ( string_from `its block is not the one after the model's last` ) }
+    ? ( nurl_str_eq ( gguf_kv_str_or gg `general.architecture` `` ) `qwen4exp` ) {} { ^ ( string_from `the model is not qwen4exp` ) }
+    : i nl ( __lm_kv_i gg `qwen4exp` `block_count` 0 )
+    ? == ( __lm_kv_i g2 `qwen4exp` `embedding_length` 0 ) ( __lm_kv_i gg `qwen4exp` `embedding_length` -1 ) {} { ^ ( string_from `another embedding width than the model's` ) }
+    ? == ( __lm_kv_i g2 `qwen4exp` `block_count` 0 ) + nl 1 {} { ^ ( string_from `its block is not the one after the model's last` ) }
     ? == ( __lm_kv_i g2 `qwen4exp` `nextn_predict_layers` 0 ) 1 {} { ^ ( string_from `not one MTP block` ) }
-    ? == ( __lm_kv_i g2 `qwen4exp` `hyper_connection.count` 0 ) . m hc {} { ^ ( string_from `another number of residual streams than the model's` ) }
-    ?? ( __lm_xc_shape m ) { T x → { ? . x fused { ^ ( string_from `the model's experts are stored [gate | up]` ) } {} } F _ → {} }
+    ? == ( __lm_kv_i g2 `qwen4exp` `hyper_connection.count` 0 ) ( __lm_kv_i gg `qwen4exp` `hyper_connection.count` -1 ) {} { ^ ( string_from `another number of residual streams than the model's` ) }
+    ? stacked {
+        : ~ i L 0
+        ~ < L nl {
+            ? >= ( gguf_find_tensor gg ( string_data ( __lm_tname L `ffn_gate_up_exps.weight` ) ) ) 0 { ^ ( string_from `the model's experts are stored [gate | up]` ) } {}
+            = L + L 1
+        }
+    } {}
     ^ ( string_new )
 }
 
@@ -3047,7 +3057,7 @@ $ `stdlib/core/slice.nu`
             = mwant F
             ? ( __lm_verbose ) { ( __lm_mtp_note ( string_data mtpf ) `left off: --ctx max gives the context its room (an explicit --ctx loads it)` ) } {}
         } {}
-        ? mwant { ( __lm_q4_mtp_load m ( string_data mtpf ) ) } {}
+        ? mwant { ( __lm_q4_mtp_load m gg ( string_data mtpf ) ) } {}
     } {}
     // gemma4 and qwen4exp gate their experts by a softmax over the router's
     // logits (HF Qwen4ExpTextTopKRouter: softmax, top-k, renormalised)
