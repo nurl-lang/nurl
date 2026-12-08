@@ -297,6 +297,14 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     exact CtxRel.bindS (E := keepE Ey (Ty.kprod sw Ey.ty Ez.ty) H) hanch (by simp [Stmt.killVars]) hx hxF
       (CtxRel.keepPre hanch hys') (by simp [keepE])
       (by simp [keepE]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnk) he.1
+  | @letak _ Γ Δ F x y k Ey t hks hx hxF hy hys _ _ _ _ _ he ih =>
+    intro _ hanch hn
+    obtain ⟨Ey', hy', _, hym, _, _, hyF, hend, hyn⟩ := hys y (by simp)
+    rw [hy] at hy'; cases hy'
+    have hnk := hn.arcKeep (y := y) (t := t) hx hyn
+    exact CtxRel.bindS (E := arcOwnE t) hanch (by simp [Stmt.killVars]) hx hxF
+      (CtxRel.arcPre hanch hy hym hyF (by simp [Stmt.killVars, Rhs.vars]) hend) (by simp [arcOwnE])
+      (by simp [arcOwnE]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnk) he.1
   | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz sw hks hx hxF hy hys _ _ hzk hH hsw _ _ _ _ he _ ih =>
     intro _ hanch hn
     have hnk := hn.keep (tz := .dtor f (Ty.kprod sw Ey.ty Ez.ty)) hx hys.names hH

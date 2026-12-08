@@ -85,6 +85,10 @@ theorem letv_owned_no_dtor {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {r 
     obtain ⟨Ey', hy', _, _, _, hyd, _⟩ := hys y (by simp)
     rw [hy] at hy'; cases hy'
     exact ⟨_, _, _, hr, fun _ => by cases sw <;> simp [keepE, Ty.kprod, Ty.holdsDtor, hyd, hzk.noDtor hys hz]⟩
+  | letak _ _ _ hy hys hty hpl hnc hng _ _ =>
+    cases hst
+    obtain ⟨_, hr, _⟩ := RhsT.keepArc hy hys hty hpl hnc hng
+    exact ⟨_, _, _, hr, fun _ => by simp [arcOwnE, Ty.holdsDtor]⟩
   | sub _ _ _ ih => exact ih hst
   | _ => cases hst
 

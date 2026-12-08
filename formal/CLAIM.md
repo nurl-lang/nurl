@@ -1515,8 +1515,17 @@ Outside A2:
   (`^ @ W { 1 v }`) are typed, safe and leak-free
   (`A2.MoveKeepSwapWitness.main_safe`, `A2.MoveKeepSwapWitness.main_no_leak`,
   `A2.SinkKeepSwapWitness.main_safe`, `A2.SinkKeepSwapWitness.main_no_leak`).
-  Still outside (AGORA-1177): the core library constructors (`arc_new`,
-  `rc_new`, `box_new`, …) by their declared summaries. Only a view alive at the move follows; one
+  The owner, whole, may be moved by `arc_new` into the new block
+  (AGORA-1177: `StmtT.letak`), if its type holds no views, closures,
+  cells or guards (as `RhsT.arcNew` asks): its views become shares of the new `Arc` (`arcKeepCtx`,
+  `Dep.arcTo`), read while that share lives. The probe
+  `view_of_a_vec_moved_into_an_arc_payload_read_after_runs_clean` is
+  typed, safe and leak-free (`A2.ArcKeepWitness.main_safe`,
+  `A2.ArcKeepWitness.main_no_leak`). Still outside: `rc_new` and
+  `box_new` by their declared summaries (AGORA-1181), a payload that
+  holds a view of its own buffer (AGORA-1179), and a view copied into a
+  literal beside the owner it views, moved deeper into the same literal
+  (AGORA-1180). Only a view alive at the move follows; one
   that had ended before (the buffer grown, the owner given a new value)
   stays ended. A callee that may release the owner on some path keeps
   nothing (`KeepOK` fails), and the views end at the call as A2's move

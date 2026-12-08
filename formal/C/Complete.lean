@@ -293,6 +293,7 @@ theorem StmtT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {ξ 
   case letv => apply StmtT.letv <;> transfer_premise
   case letk => apply StmtT.letk <;> transfer_premise
   case letdk => apply StmtT.letdk <;> transfer_premise
+  case letak => apply StmtT.letak <;> transfer_premise
   case letcall =>
     rename_i hdk _ _
     apply StmtT.letcall <;> transfer_premise

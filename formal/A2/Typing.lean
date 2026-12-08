@@ -2179,6 +2179,157 @@ def keepPre (ys : List Var) (x : Var) (Γ : Ctx) : Ctx := fun v =>
 def keepCtx (ys : List Var) (x : Var) (Γ : Ctx) (Ey : Entry) (tz : Ty) (H : List Dep) : Ctx :=
   setE (keepPre ys x Γ) x (keepE Ey tz H)
 
+/-! ### AGORA-1177: `arc_new` keeps the moved owner's views
+
+`arc_new y` moves `y`'s tree into a fresh `Arc` block whose share `x` owns.
+What viewed `y` views the tree in the block's payload now, through `x`'s
+share: a dependency `⟨x, .share⟩`, as a view `arc_get` lends of the
+payload has it (`getE`). Nothing writes through it (`ThruOK.noShare`), and
+it ends with `x`. A borrow so re-rooted is fresh no more: it reaches a
+block, not the frame's own trees. -/
+
+/-- A dependency in memory rooted at the moved owner `y`, a share of `x`. -/
+def Dep.arcTo (y x : Var) (d : Dep) : Dep :=
+  if d.root = y ∧ d.kind.isName = false then ⟨x, .share⟩ else d
+
+/-- An entry depends in memory on something rooted at `y`. -/
+def Entry.hitsMem (y : Var) (E : Entry) : Bool :=
+  (E.path ++ E.held).any (fun d => d.root == y && !d.kind.isName)
+
+/-- ... re-rooted, and fresh no more; an entry that depends on nothing
+    rooted at `y` is as it was. -/
+def Entry.arcTo (y x : Var) (E : Entry) : Entry :=
+  if E.hitsMem y then
+    { E with path := E.path.map (Dep.arcTo y x), held := E.held.map (Dep.arcTo y x),
+             fresh := false, heldFresh := false }
+  else E
+
+/-- The owned share `arc_new` makes (`RhsT.arcNew`). -/
+def arcOwnE (t : Ty) : Entry := ⟨.arc t, .own, true, [], [], false, false, false, false⟩
+
+/-- Before `x` is bound: `y` moved (dead, disarmed), every other entry
+    re-rooted. -/
+def arcPre (y x : Var) (Γ : Ctx) : Ctx := fun v =>
+  if v = y then (Γ v).map (fun E => { E with live := false, dtor := false })
+  else (Γ v).map (Entry.arcTo y x)
+
+/-- The context after `arc_new y` bound to `x` keeps `y`'s views. -/
+def arcKeepCtx (y x : Var) (Γ : Ctx) (t : Ty) : Ctx :=
+  setE (arcPre y x Γ) x (arcOwnE t)
+
+@[simp] theorem Dep.arcTo_root_ne {y x : Var} {d : Dep} (h : d.root ≠ y) : d.arcTo y x = d := by
+  unfold Dep.arcTo; exact if_neg (fun h' => h h'.1)
+
+theorem Dep.arcTo_name {y x : Var} {d : Dep} (h : d.kind.isName = true) : d.arcTo y x = d := by
+  unfold Dep.arcTo; exact if_neg (fun h' => by rw [h'.2] at h; cases h)
+
+theorem Dep.arcTo_cases (y x : Var) (d : Dep) :
+    (d.arcTo y x = d ∧ ¬ (d.root = y ∧ d.kind.isName = false)) ∨
+      (d.root = y ∧ d.kind.isName = false ∧ d.arcTo y x = ⟨x, .share⟩) := by
+  unfold Dep.arcTo
+  by_cases h : d.root = y ∧ d.kind.isName = false
+  · exact Or.inr ⟨h.1, h.2, if_pos h⟩
+  · exact Or.inl ⟨if_neg h, h⟩
+
+@[simp] theorem Dep.arcTo_isName (y x : Var) (d : Dep) : (d.arcTo y x).kind.isName = d.kind.isName := by
+  rcases Dep.arcTo_cases y x d with ⟨h, _⟩ | ⟨_, h2, h⟩ <;> rw [h]; rw [h2]; rfl
+
+/-- What a re-rooted list holds: one of the list not rooted at `y` in
+    memory, or `x`'s share for one that is. -/
+theorem arcTo_mem_cases {y x : Var} {L : List Dep} {d : Dep} (h : d ∈ L.map (Dep.arcTo y x)) :
+    (d ∈ L ∧ ¬ (d.root = y ∧ d.kind.isName = false)) ∨
+      (d = ⟨x, .share⟩ ∧ ∃ e ∈ L, e.root = y ∧ e.kind.isName = false) := by
+  obtain ⟨e, he, rfl⟩ := List.mem_map.mp h
+  rcases Dep.arcTo_cases y x e with ⟨h1, h2⟩ | ⟨h1, h2, h3⟩
+  · rw [h1]; exact Or.inl ⟨he, h2⟩
+  · exact Or.inr ⟨h3, e, he, h1, h2⟩
+
+/-- A name stays itself. -/
+theorem arcTo_name_iff {y x : Var} {L : List Dep} {d : Dep} (hd : d.kind.isName = true) :
+    d ∈ L.map (Dep.arcTo y x) ↔ d ∈ L := by
+  constructor
+  · intro h
+    rcases arcTo_mem_cases h with ⟨h, _⟩ | ⟨rfl, _⟩
+    · exact h
+    · cases hd
+  · intro h; exact List.mem_map.mpr ⟨d, h, Dep.arcTo_name hd⟩
+
+theorem mem_arcTo_of {y x : Var} {L : List Dep} {d : Dep} (h : d ∈ L) : d.arcTo y x ∈ L.map (Dep.arcTo y x) :=
+  List.mem_map_of_mem h
+
+theorem Entry.arcTo_of_not {y x : Var} {E : Entry} (h : E.hitsMem y = false) : E.arcTo y x = E := by
+  simp [Entry.arcTo, h]
+
+/-- An entry that depends in memory on nothing rooted at `y` is not hit. -/
+theorem Entry.hitsMem_false {y : Var} {E : Entry}
+    (h : ∀ d ∈ E.path ++ E.held, d.root = y → d.kind.isName = true) : E.hitsMem y = false := by
+  unfold Entry.hitsMem
+  rw [List.any_eq_false]
+  intro d hd
+  by_cases hr : d.root = y
+  · simp [hr, h d hd hr]
+  · simp [hr]
+
+@[simp] theorem Entry.arcTo_ty (y x : Var) (E : Entry) : (E.arcTo y x).ty = E.ty := by
+  unfold Entry.arcTo; split <;> rfl
+@[simp] theorem Entry.arcTo_mode (y x : Var) (E : Entry) : (E.arcTo y x).mode = E.mode := by
+  unfold Entry.arcTo; split <;> rfl
+@[simp] theorem Entry.arcTo_live (y x : Var) (E : Entry) : (E.arcTo y x).live = E.live := by
+  unfold Entry.arcTo; split <;> rfl
+@[simp] theorem Entry.arcTo_dtor (y x : Var) (E : Entry) : (E.arcTo y x).dtor = E.dtor := by
+  unfold Entry.arcTo; split <;> rfl
+@[simp] theorem Entry.arcTo_dbind (y x : Var) (E : Entry) : (E.arcTo y x).dbind = E.dbind := by
+  unfold Entry.arcTo; split <;> rfl
+
+/-- The path and what the entry holds, re-rooted (an entry not hit has
+    nothing to re-root). -/
+theorem Entry.arcTo_path (y x : Var) (E : Entry) : (E.arcTo y x).path = E.path.map (Dep.arcTo y x) := by
+  unfold Entry.arcTo
+  split
+  · rfl
+  · rename_i h
+    have h' : E.hitsMem y = false := by simpa using h
+    unfold Entry.hitsMem at h'
+    rw [List.any_eq_false] at h'
+    conv => lhs; rw [← List.map_id E.path]
+    refine List.map_congr_left fun d hd => ?_
+    have := h' d (List.mem_append_left _ hd)
+    unfold Dep.arcTo
+    rw [if_neg]; · rfl
+    intro ⟨h1, h2⟩; apply this; simp [h1, h2]
+
+theorem Entry.arcTo_held (y x : Var) (E : Entry) : (E.arcTo y x).held = E.held.map (Dep.arcTo y x) := by
+  unfold Entry.arcTo
+  split
+  · rfl
+  · rename_i h
+    have h' : E.hitsMem y = false := by simpa using h
+    unfold Entry.hitsMem at h'
+    rw [List.any_eq_false] at h'
+    conv => lhs; rw [← List.map_id E.held]
+    refine List.map_congr_left fun d hd => ?_
+    have := h' d (List.mem_append_right _ hd)
+    unfold Dep.arcTo
+    rw [if_neg]; · rfl
+    intro ⟨h1, h2⟩; apply this; simp [h1, h2]
+
+theorem Entry.arcTo_vdeps (y x : Var) (E : Entry) : (E.arcTo y x).vdeps = E.vdeps.map (Dep.arcTo y x) := by
+  simp only [Entry.vdeps, Entry.arcTo_mode, Entry.arcTo_path, Entry.arcTo_held, List.map_append]
+  by_cases h : E.mode.ownSlot = true <;> simp [h]
+
+/-- A re-rooted entry is fresh only where it was and nothing was re-rooted. -/
+theorem Entry.arcTo_fresh {y x : Var} {E : Entry} (h : (E.arcTo y x).fresh = true) :
+    E.fresh = true ∧ E.hitsMem y = false := by
+  unfold Entry.arcTo at h; split at h
+  · cases h
+  · rename_i hn; exact ⟨h, by simpa using hn⟩
+
+theorem Entry.arcTo_heldFresh {y x : Var} {E : Entry} (h : (E.arcTo y x).heldFresh = true) :
+    E.heldFresh = true ∧ E.hitsMem y = false := by
+  unfold Entry.arcTo at h; split at h
+  · cases h
+  · rename_i hn; exact ⟨h, by simpa using hn⟩
+
 /-- AGORA-1174: the literal's second field `z`, beside the moved owner `y`:
     an integer, copied, or a view (a slice, borrowed or a borrowed
     parameter) of nothing rooted at `y`, copied as `RhsT.pair` copies one

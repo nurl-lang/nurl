@@ -665,6 +665,17 @@ theorem progress {P : Prog} (hsk : SrcCase P)
     cases res with
     | ok v o m1 => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letv hmx hres⟩
     | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letvP hres⟩
+  | @letak _ Γ Δ F x y k Ey t _ hx _ hy hys hty hpl hnc hng _ _ _ =>
+    intro m hcd hi
+    obtain ⟨_, hr, _⟩ := RhsT.keepArc (F := F) hy hys hty hpl hnc hng
+    have hmx : m.st x = none := by
+      have h1 := hi.dom x; rw [hx] at h1; exact Option.isSome_eq_false_iff.mp h1.symm |> fun h => by simpa using h
+    by_cases hrb : RBlocked m (Rhs.arcNew t y)
+    · exact Or.inr (Or.inl hrb)
+    obtain ⟨res, hres⟩ := evalR_exists hi.toMInv (hi.leafAnchS rfl) (fun y hy => by simp [Stmt.killVars, hy]) hr hrb
+    cases res with
+    | ok v o m1 => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letv hmx hres⟩
+    | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letvP hres⟩
   | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz sw _ hx _ hy hys hzz hzl hzk hH hsw _ hup _ _ _ _ _ =>
     intro m hcd hi
     obtain ⟨_, hr, _⟩ := RhsT.keepPair (F := F) hy hys hzz hzl hzk (hH.ofUp hup) hsw

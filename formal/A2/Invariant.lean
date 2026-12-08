@@ -2605,6 +2605,19 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       (hH : KeepH Γ (y :: zs) (Ey.held ++ H)) (hsw : SwapOK sw zs Ey)
       (hb : StmtT P (ξ.under x) (keepCtx (y :: zs) x Γ Ey (Ty.kprod sw Ey.ty Ez.ty) H) F s Δ) (he : EndOK Δ x) :
       StmtT P ξ Γ F (.letv x (Rhs.kpair sw y z) s) (exitScope x Δ)
+  /-- AGORA-1177: `arc_new` of an owner `y` keeps what viewed `y`: it views
+      the tree in the new block's payload through `x`'s share now
+      (`arcKeepCtx`), as a view `arc_get` lends of the payload does, as
+      nurlc keeps it. The move asks what `RhsT.pair` asks of a moved owner
+      (`MoveOK`), and what `RhsT.arcNew` asks of a payload: a type that
+      holds no view, no closure, no library handle and no read guard. The
+      owner holds nothing, as the share does. -/
+  | letak {Γ Δ : Ctx} {F : List Var} {x y : Var} {s : Stmt} {Ey : Entry} {t : Ty}
+      (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F)
+      (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) (hty : Ey.ty = t)
+      (hpl : t.holdsView = false ∧ t.hasFn = false) (hnc : t.hasCell = false) (hng : t.hasGuard = false)
+      (hb : StmtT P (ξ.under x) (arcKeepCtx y x Γ t) F s Δ) (he : EndOK Δ x) :
+      StmtT P ξ Γ F (.letv x (.arcNew t y) s) (exitScope x Δ)
   | letcall {Γ Γ1 Δ : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var} {s : Stmt}
       {E : Entry}
       (h1 : s.src = true) (h2 : Γ x = none) (h3 : x ∉ F) (h4 : CallT P Γ F f args E Γ1)

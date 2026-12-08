@@ -51,6 +51,13 @@ theorem StmtT.domTy {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
       fun v E hv => by
         rcases keepPre_get hv with ⟨_, E0, h0, rfl⟩ | ⟨_, E0, h0, rfl⟩ <;> exact ⟨E0, h0, rfl, rfl⟩⟩
     exact DomTy.exitScope_fresh hx hm (ih hks)
+  | @letak _ Γ Δ F x y k Ey t hks hx _ _ _ _ _ _ _ _ _ ih =>
+    intro _
+    have hm : DomTy Γ (A2.arcPre y x Γ) := ⟨fun v => by unfold A2.arcPre; split <;> simp,
+      fun v E hv => by
+        unfold A2.arcPre at hv; split at hv <;> obtain ⟨E0, h0, rfl⟩ := Option.map_eq_some_iff.mp hv <;>
+          exact ⟨E0, h0, by simp, by simp⟩⟩
+    exact DomTy.exitScope_fresh hx hm (ih hks)
   | withLock hks hx _ _ _ _ _ _ _ _ _ _ ih => exact fun _ => DomTy.exitScope_fresh hx (DomTy.refl _) (ih hks)
   | withElem hks hx _ _ _ _ _ _ hr _ _ _ _ _ _ ihs ihp =>
     exact fun _ => DomTy.exitScope_fresh hx (((DomTy.refl _).kill _ _ _).trans hr.domTy)

@@ -71,6 +71,9 @@ theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s :
   | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz sw hks hx _ _ _ _ _ _ _ hsw _ _ _ _ _ _ ih =>
     intro _ h
     exact FreshOK.exitScope (ih hks (h.keep hx)) x
+  | @letak _ Γ Δ F x y k Ey t hks hx _ _ _ _ _ _ _ _ _ ih =>
+    intro _ h
+    exact FreshOK.exitScope (ih hks (h.arcKeep hx)) x
   | @letv _ Γ Γ1 Δ F x r k E hks hx _ hr _ _ _ ih =>
     intro _ h
     obtain ⟨h1, hE, _⟩ := hr.freshOK h

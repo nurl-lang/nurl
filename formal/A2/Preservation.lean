@@ -3294,6 +3294,53 @@ theorem SameShape.keep {Γ K : Ctx} {ys : List Var} {x : Var} {Ey : Entry} {tz :
       · rw [h2] at hv; cases hv
       · exact ⟨E0.moveAllL ys x, by rw [keepCtx_ne hvx hvy, h0]; rfl⟩
 
+
+/-- AGORA-1177: `letak`'s context has the shape of the move and kill's:
+    what it re-roots at `x`'s share no `letd` binding depends on. -/
+theorem SameShape.arcKeep {Γ K : Ctx} {y x : Var} {t : Ty}
+    (hK : KillCtx Γ K [y]) (hxy : x ≠ y)
+    (hds : DbindSafe Γ y) (hrl : ∀ p E, Γ p = some E → E.mode = .rootb → E.live = true)
+    (hrb : ∀ p Ep, Γ p = some Ep → Ep.mode = .rootb → K p = some Ep) :
+    SameShape (setE K x (arcOwnE t)) (arcKeepCtx y x Γ t) := by
+  have hkE : ∀ E0 E : Entry, KilledFrom [y] E0 E → E.ty = E0.ty ∧ E.mode = E0.mode ∧
+      E.dbind = E0.dbind ∧ E.vdeps = E0.vdeps := by
+    intro E0 E h; rcases h.1 with rfl | ⟨rfl, _⟩ <;> exact ⟨rfl, rfl, rfl, rfl⟩
+  refine ⟨fun v E' hv => ?_, fun v E hv => ?_⟩
+  · rcases arcKeepCtx_get hv with ⟨rfl, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩
+    · exact ⟨_, by simp [setE], rfl, rfl, rfl, fun _ => rfl, fun _ _ _ d hd _ => hd⟩
+    · obtain ⟨Ew, h1, h2⟩ := hK.dead v (by simp [hvy])
+      rw [h0] at h1; cases h1
+      exact ⟨_, by simp [setE, upd_ne _ _ hvx, h2], rfl, rfl, rfl, fun _ => rfl, fun _ _ _ d hd _ => hd⟩
+    · rcases hK.rest v (by simpa using hvy) with ⟨h1, _⟩ | ⟨E1, E, h1, h2, hkf⟩
+      · rw [h0] at h1; cases h1
+      rw [h0] at h1; cases h1
+      obtain ⟨hty, hmo, hdb, hvd⟩ := hkE _ _ hkf
+      refine ⟨E, by simp [setE, upd_ne _ _ hvx, h2], by simp [hmo], by simp [hty], by simp [hdb],
+        fun hm => ?_, fun hd hos hn d hd' hnm => ?_⟩
+      · rw [hmo] at hm
+        have h3 := hrb v E0 h0 hm
+        rw [h2] at h3; cases h3
+        have hnd := hkf.2 (hrl v _ h0 hm) (Or.inr hm)
+        apply Entry.arcTo_of_not
+        apply Entry.hitsMem_false
+        intro d hd hr
+        exact absurd (by simp [hr]) (hnd d (by simpa [Entry.vdeps, hm, Mode.ownSlot] using hd))
+      · rw [hvd]
+        rw [Entry.arcTo_vdeps] at hd'
+        rcases arcTo_mem_cases hd' with ⟨h, _⟩ | ⟨_, e, he, hey, hen⟩
+        · exact h
+        · rw [hdb] at hd; rw [hmo] at hos; rw [hty, hmo] at hn
+          exact absurd hey (hds v E0 h0 hd hos hn e he hen)
+  · by_cases hvx : v = x
+    · subst hvx; exact ⟨_, arcKeepCtx_x⟩
+    by_cases hvy : v = y
+    · obtain ⟨Ew, h1, _⟩ := hK.dead y (by simp)
+      exact ⟨_, by rw [hvy, arcKeepCtx_y (Ne.symm hxy), h1]; rfl⟩
+    · simp only [setE, upd_ne _ _ hvx] at hv
+      rcases hK.rest v (by simpa using hvy) with ⟨_, h2⟩ | ⟨E0, _, h0, _⟩
+      · rw [h2] at hv; cases hv
+      · exact ⟨_, by rw [arcKeepCtx_ne hvx hvy, h0]; rfl⟩
+
 /-- AGORA-1173: a borrowed parameter depends on no owner the statement moves
     out of a slot outside the frame: what it may change by name is not the
     owner (`NoPin`), and what it views is anchored elsewhere (`RootbAnchRS`). -/
@@ -3331,6 +3378,27 @@ theorem CtxRel.keepPre {Γ : Ctx} {F V : List Var} (hanch : RootbAnchRS Γ F V) 
     rw [rootToL_of_not fun d hd => hno d (by unfold Entry.vdeps; rw [hos]; exact List.mem_append_left _ hd),
       rootToL_of_not fun d hd => hno d (by unfold Entry.vdeps; exact List.mem_append_right _ hd)]
   dkeep := DKeep.keepPre fun w hw => by obtain ⟨_, _, _, _, _, h5⟩ := hys w hw; exact h5.2.2
+
+/-- AGORA-1177: `arcPre` keeps the context's shape: a borrowed parameter
+    holds nothing of the moved owner, so it is not re-rooted. -/
+theorem CtxRel.arcPre {Γ : Ctx} {F V : List Var} (hanch : RootbAnchRS Γ F V) {y x : Var} {Ey : Entry}
+    (hy : Γ y = some Ey) (hym : Ey.mode = .own) (hyF : y ∉ F) (hyV : y ∈ V) (hend : EndOK Γ y) :
+    CtxRel Γ (arcPre y x Γ) where
+  dom v := by unfold A2.arcPre; split <;> simp
+  mode v E1 h := by
+    unfold A2.arcPre at h
+    split at h <;> obtain ⟨E0, h0, rfl⟩ := Option.map_eq_some_iff.mp h <;> exact ⟨E0, h0, by simp, by simp⟩
+  rootb p Ep hp hm := by
+    have hpy : p ≠ y := fun e => by rw [e, hy] at hp; cases hp; rw [hym] at hm; cases hm
+    have hno : ∀ d ∈ Ep.vdeps, d.root ≠ y := fun d hd =>
+      hanch.noRoot hy (by rw [hym]; simp) hyF hyV hend.1 hp hm d hd
+    have hos : Ep.mode.ownSlot = false := by rw [hm]; rfl
+    show (if p = y then _ else _) = _
+    rw [if_neg hpy, hp]
+    simp only [Option.map_some, Option.some.injEq]
+    apply Entry.arcTo_of_not
+    exact Entry.hitsMem_false fun d hd hr => absurd hr (hno d (by unfold Entry.vdeps; rw [hos]; exact hd))
+  dkeep := DKeep.arcPre hend.2.2
 
 /-- The `letv` step's invariant, kept facts and frame clause in the context
     the right-hand side's typing gives, whatever the body is typed in
@@ -3623,6 +3691,28 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         (fun w hw => by obtain ⟨_, _, _, _, _, _, _, hend, _⟩ := hys w hw; exact hend.2.2)
         hi.rootbLive post.rel.rootb
       exact ⟨keepCtx (y :: zs) x Γ Ey (Ty.kprod sw Ey.ty Ez.ty) H, StmtT.scope ⟨keepE Ey (Ty.kprod sw Ey.ty Ez.ty) H, keepCtx_x, by simp [keepE]⟩ hxF hs hpx,
+        hinv.reshape hmk hsh, hnv, hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _⟩
+  | @letak ξ Γ Δ F x y k Ey t hsrc hx hxF hy hys hty hpl hnc hng hs hpx _ =>
+    intro m m' s' hcd hi hst Z hz
+    cases hst with
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | letv hmx he =>
+      obtain ⟨K, hr, hK⟩ := RhsT.keepArc (F := F) hy hys hty hpl hnc hng
+      obtain ⟨_, hinv, hnv, hkeep, hfz, hZ⟩ := pres_letv_core hsrc hx hxF hr hi hmx he Z hz
+      have hbe : (Rhs.arcNew t y).bindE x (arcOwnE t) = arcOwnE t := rfl
+      simp only [hbe] at hinv hkeep hZ
+      have hanch := hi.leafAnch rfl
+      have hanchS := hi.leafAnchS rfl
+      have hno : ∀ w ∈ (Rhs.arcNew t y).vars, w ∉ F → NoHeld Γ w :=
+        fun w hw hwF => NoHeld.of_anchS hanchS (by simp [Stmt.killVars, hw]) hwF
+      have hmk := MInv.arcKeepStep hi.toMInv hanch hno hy hys hty hpl hnc hng hx
+        (hi.nvS x (by simp [Stmt.vars])) he
+      obtain ⟨post, _⟩ := rhs_pres hi.toMInv hanch hr he hno
+      have hxy : x ≠ y := fun h => hys.owners.not_mem hx (by simp [h])
+      have hsh := SameShape.arcKeep (t := t) hK hxy
+        (by obtain ⟨_, _, _, _, _, _, _, hend, _⟩ := hys y (by simp); exact hend.2.2)
+        hi.rootbLive post.rel.rootb
+      exact ⟨arcKeepCtx y x Γ t, StmtT.scope ⟨arcOwnE t, arcKeepCtx_x, by simp [arcOwnE]⟩ hxF hs hpx,
         hinv.reshape hmk hsh, hnv, hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _⟩
   | @withLock ξ Γ Δ F a x k Ea t hsrc hx hxF ha hla hta hs hpx _ _ hlive _ =>
     intro m m' s' hcd hi hst Z hz
