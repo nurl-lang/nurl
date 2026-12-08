@@ -30,8 +30,10 @@
 
   Call sites do not change, and a function with no loop keeps the handle,
   where a pointer would buy nothing. `inout` handles, closures, exports
-  (`&`, `--keep`), `alwaysinline` functions, `simd` tiers and every
-  function of a module without `main` are unchanged. Against main, in
+  (`&`, `--keep`), `alwaysinline` functions, `simd` tiers, every
+  function of a module without `main`, and a program's own `String` or
+  `Vec` of the library's layout (its one pointer may point at anything)
+  are unchanged. Against main, in
   instructions (cachegrind, clang 23.1.5):
   - the plasma kernel (a frame buffer and two tables read in one loop):
     −11.5% with the buffer borrowed, −16.0% with it `inout`;

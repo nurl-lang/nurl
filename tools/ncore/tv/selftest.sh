@@ -319,6 +319,7 @@ unsup the_null_map_left_out total 'if (m && /^  %vc0\.z = icmp eq /) next'
 unsup a_body_that_keeps_the_zero_block total.ctl 'if (m && $0 == "  %v.vh = select i1 %v.vz, i8* null, i8* %v.ctl") $0 = "  %v.vh = select i1 %v.vz, i8* %v.ctl, i8* %v.ctl"'
 unsup the_block_named_past_the_rebuild total.ctl 'if (m && /^  ret /) print "  %kq = getelementptr i8, i8* %v.ctl, i64 8"'
 unsup a_block_parameter_never_rebuilt total.ctl 'if (m && /^  %v = insertvalue /) next'
+unsup the_block_named_before_its_rebuild total.ctl 'if (m && /^  %v\.vz = icmp eq /) print "  %kp = getelementptr i8, i8* %v.ctl, i64 8"'
 unsup a_block_stated_of_another_size total.ctl 'if (m && /^  call void @llvm.assume\(i1 true\) \[ "dereferenceable"/) sub(/i64 24\)/, "i64 32)")'
 unsup a_block_stated_twice total.ctl 'if (m && /^  call void @llvm.assume\(i1 true\) \[ "dereferenceable"/) sub(/ \]$/, ", \"dereferenceable\"(i8* %v.ctl, i64 24) ]")'
 # D1, the panic journal: flat's registrations, edited

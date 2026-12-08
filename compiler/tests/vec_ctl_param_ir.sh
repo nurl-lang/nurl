@@ -17,7 +17,8 @@
 #    - calls are as they were;
 #    - a function with no loop, one that takes the Vec over (sink), an
 #      `inout` handle, a function kept for C (--keep), a closure's body
-#      (its address taken) and a module with no `main` keep the handle;
+#      (its address taken), a module with no `main` and a program's own
+#      `String` of the library's layout keep the handle;
 #    - at -O2 an inner loop over three Vecs reads no header in its body.
 #  Then the program runs and prints what it should: an empty handle (a
 #  null block) crosses as the empty handle it was.
@@ -85,6 +86,30 @@ sed '/^@ main/,$d' "$SRC" > "$WORK/lib.nu"
     || { echo "vec_ctl_param_ir: compiling the library failed:"; cat "$WORK/lib.err"; exit 1; }
 has   "$WORK/lib.ll" '@dot(%Vec__i64 %a, %Vec__i64 %b)'                     "a module with no main keeps the handle"
 hasnt "$WORK/lib.ll" '.ctl('                                                 "and has no body that takes a block"
+
+# a program's own `String` of the same layout, a pointer to anything (here
+# a 3-byte literal), is no handle: only the library's String and Vec have a
+# 24-byte control block to state
+cat > "$WORK/own.nu" <<'NU'
+: String { s ptr }
+@ count String t i n → i {
+    : ~ i k 0
+    : ~ i c 0
+    ~ < k n {
+        ? != ( strlen . t ptr ) 0 { = c + c 1 } {}
+        = k + k 1
+    }
+    ^ c
+}
+@ main → i {
+    : String t @ String { `ab` }
+    ^ ( count t 3 )
+}
+NU
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" "$WORK/own.nu") > "$WORK/own.ll" 2> "$WORK/own.err" \
+    || { echo "vec_ctl_param_ir: compiling own.nu failed:"; cat "$WORK/own.err"; exit 1; }
+has   "$WORK/own.ll" 'define i64 @__nurl_fn.count(%String %t, i64 %n) {'    "a program's own one-pointer String keeps the aggregate"
+hasnt "$WORK/own.ll" '.ctl('                                                 "(no body of it takes a block)"
 
 # the program runs, and every crossing carried the value — built from the
 # very module checked above (the same compiler: nurl.sh picks its own)

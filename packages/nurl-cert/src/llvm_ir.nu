@@ -1352,10 +1352,21 @@ $ `util.nu`
 }
 
 // Does `line`, read as it stands, still name what only the handle form
-// explains: a `%vcN.` register, or a block parameter's `….ctl` / `.vz` /
+// explains: a `%vcN.` register, a parameter still its block (`….ctl`, its
+// entry lines not read yet), or a rebuilt parameter's `….ctl` / `.vz` /
 // `.vh` (a dot is in no NURL name, so nothing else nurlc writes is named
 // so)? Then the function is not read as nurlc wrote it.
 @ __ll_vctl_left LlParse st String line → b {
+    // a block parameter named before its entry lines rebuilt it (they
+    // return before this is asked): read as it stands, it would be kept,
+    // and then renamed the handle by the rebuild
+    : i np ( vec_len [String] . st cur_params )
+    : ~ i p 0
+    ~ < p np {
+        : String pn ( vec_at [String] . st cur_params p )
+        ? & ( string_ends_with pn `.ctl` ) ( string_contains line ( string_data pn ) ) { ^ T } {}
+        = p + p 1
+    }
     ? ( string_contains line `%vc` ) {} { ^ ( __ll_vctl_left_ent st line ) }
     : ( Slice u ) v ( slice_of_str ( string_data line ) )
     : i n ( slice_len [u] v )

@@ -129646,10 +129646,20 @@ unsafe @ __ir_fold_range i st i en i part → v {
 
 // Is `t` (an LLVM type) a Vec or String handle passed by value: the
 // library's `%String` or a `%Vec__…` instance, whose one field is the
-// control block? Read off the struct, not the name: a program may define
-// a `String` of its own (`: String { s ptr i len }`, a fat pointer).
+// control block? The library's own, by the file that declares it (a
+// trusted `core/string.nu`, `core/vec.nu`): a program may declare a
+// `String` (or a generic `Vec`) of its own, and one whose single field is
+// a pointer (`: String { s ptr }`) can point at a 3-byte literal, where
+// `dereferenceable(24)` would be false. Then read off the struct as well.
 @ __vctl_ty s t → b {
     ? | ( seq t `%String` ) & == 1 ( nurl_str_starts t `%Vec__` ) < ( nurl_str_find t `*` ) 0 {} { ^ F }
+    // (a generic instance's template and file as __ty_sealed reads them)
+    : b str ( seq t `%String` )
+    : s gbase ( nurl_sym_get2 g_impl_name_syms `libhs##` t )
+    ? & ! str ! ( seq gbase `Vec` ) { ^ F } {}
+    : s df ? str ( nurl_sym_get2 g_vis_syms `String` `__src_file` ) ( nurl_sym_get2 g_generic_struct_syms gbase `__sfile` )
+    ? ! ( bck_trusted_file df ) { ^ F } {}
+    ? == 0 ( nurl_str_ends df ? str `core/string.nu` `core/vec.nu` ) { ^ F } {}
     : s sn ( nurl_str_slice t 1 - ( nurl_str_len t ) 1 )
     ? ! ( seq ( nurl_sym_get2 g_root_syms sn `__field_count` ) `1` ) { ^ F } {}
     ^ ( seq ( nurl_llty ( nurl_sym_get2 g_root_syms sn `__idx_0__type` ) ) `i8*` )
