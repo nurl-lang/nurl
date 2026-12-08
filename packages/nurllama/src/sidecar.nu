@@ -18,6 +18,7 @@
 //   ( nl_mtp_ref ref path )               → String   the hub ref of the MTP
 //                                                    file to pull with a
 //                                                    qwen4exp main file ("")
+//   ( nl_mtp_ref_sha ref path sha )       → String   and its sha256 (sha)
 //   ( nl_sidecar_hex f )                  → String   a hub-cached sidecar's
 //                                                    digest ("" not one)
 
@@ -193,6 +194,13 @@ $ `model.nu`
 // and revision, as a ref of its own — "" when the model is not qwen4exp
 // (only it reads one), already has one, or its repository holds none.
 @ nl_mtp_ref s ref String path → String {
+    : ~ String sha ( string_new )
+    ^ ( nl_mtp_ref_sha ref path sha )
+}
+
+// nl_mtp_ref, and the file's published sha256 in `sha` ("" unknown): a
+// download of it is checked against it.
+@ nl_mtp_ref_sha s ref String path inout String sha → String {
     : HubRef hr ( hub_ref_parse ref )
     ? | | . hr is_url == 0 ( string_len . hr repo ) == 0 ( string_len . hr subpath ) { ^ ( string_new ) } {}
     : ~ b q4 F
@@ -214,7 +222,7 @@ $ `model.nu`
                 : String fb ( path_basename ( string_data fp ) )
                 ? ( __sc_is `mtp-` ( string_data fb ) ) {
                     : i r + ( __sc_rank `mtp-` ( string_data fb ) ) ? | == 0 ( string_len want ) != 0 ( nurl_str_starts ( string_data fb ) ( string_data want ) ) 0 10
-                    ? < r rank { = rank r = best fp } {}
+                    ? < r rank { = rank r = best fp = sha ( string_clone . ( vec_at [HubFile] files k ) sha ) } {}
                 } {}
                 = k + k 1
             }

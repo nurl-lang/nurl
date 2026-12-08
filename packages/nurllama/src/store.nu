@@ -127,6 +127,10 @@ $ `stdlib/core/slice.nu`
 }
 
 @ nl_store_add String root s name s url s hex i size → !v String {
+    // (the same file pulled again keeps the MTP file recorded with it;
+    // another file under the name does not)
+    : String mp0 ( nl_manifest_path root name )
+    : String mtp0 ? ( nurl_str_eq ( string_data ( __nl_manifest_hex ( string_data mp0 ) ) ) hex ) ( __nl_manifest_key_hex ( string_data mp0 ) `mtp` ) ( string_new )
     : Json j ( json_obj_new )
     : b _s1 ( json_obj_set j `name` ( json_str_lit name ) )
     : b _s2 ( json_obj_set j `url` ( json_str_lit url ) )
@@ -135,6 +139,11 @@ $ `stdlib/core/slice.nu`
     : b _s3 ( json_obj_set j `digest` ( json_str_lit ( string_data dg ) ) )
     : b _s4 ( json_obj_set j `size` ( json_int size ) )
     : b _s5 ( json_obj_set j `format` ( json_str_lit `gguf` ) )
+    ? == ( string_len mtp0 ) 64 {
+        : String md ( string_from `sha256:` )
+        ( string_push_str md ( string_data mtp0 ) )
+        : b _s6 ( json_obj_set j `mtp` ( json_str_lit ( string_data md ) ) )
+    } {}
     : String txt ( json_stringify j )
     : String mp ( nl_manifest_path root name )
     : !v IoErr wr ( write_file ( string_data mp ) ( string_data txt ) )

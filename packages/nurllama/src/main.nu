@@ -162,6 +162,10 @@ $ `stdlib/core/slice.nu`
     ? != 0 ( nurl_str_starts src `hf.co/` ) {} { ^ }
     ?? ( nl_resolve root ( string_data name ) ) {
         T mp → {
+            // (one its manifest holds already — a pull of the same file
+            // again — is kept)
+            : String have0 ( nl_store_mtp_hex root ( string_data name ) )
+            ? & == ( string_len have0 ) 64 ( file_exists ( string_data ( nl_blob_path root ( string_data have0 ) ) ) ) { ^ } {}
             // (one hub's cache holds already: recorded, not fetched again)
             : ~ String have ( string_new )
             ?? ( nl_sidecar src mp `mtp-` have ) {
@@ -172,7 +176,8 @@ $ `stdlib/core/slice.nu`
                 }
                 F → {}
             }
-            : String mref ( nl_mtp_ref src mp )
+            : ~ String msha ( string_new )
+            : String mref ( nl_mtp_ref_sha src mp msha )
             ? == ( string_len mref ) 0 { ^ } {}
             // (org/repo@rev/path → hf.co/org/repo/path: the main file's
             // branch, as nl_resolve_url reads it)
@@ -181,12 +186,15 @@ $ `stdlib/core/slice.nu`
             ( string_push_str msrc ( string_data . hr repo ) )
             ( string_push_char msrc 47 )
             ( string_push_str msrc ( string_data . hr subpath ) )
-            : String stage ( string_clone name )
-            ( string_push_str stage `.mtp` )
+            // (staged under its published digest, not a name: a model a
+            // user names can resume no part of it, and the bytes are
+            // checked against that digest)
+            : ~ String stage ( string_from `mtp-` )
+            ? == ( string_len msha ) 64 { ( string_push_str stage ( string_data msha ) ) } { = stage ( nl_default_name ( string_data msrc ) ) }
             : String msg ( string_from `nurllama: pulling its MTP file too: ` )
             ( string_push_str msg ( string_data msrc ) )
             ( nurl_eprintln ( string_data msg ) )
-            ?? ( nl_pull_blob root ( string_data msrc ) ( string_data stage ) ) {
+            ?? ( nl_pull_blob root ( string_data msrc ) ( string_data stage ) ( string_data msha ) ) {
                 T hx → { ( __nl_record_mtp root name hx ) }
                 F e → {
                     : String em ( string_from `nurllama: the MTP file did not download (the model runs without its drafts): ` )

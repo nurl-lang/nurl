@@ -701,7 +701,7 @@
     if (!mmLib) return;
     mmLib.then(function () {
       mmInit(); mmCache = {};
-      document.querySelectorAll(".mmwrap").forEach(function (w) { if (!w.classList.contains("failed")) w.setAttribute("data-mm", "1"); });
+      document.querySelectorAll(".mmwrap:not(.svgwrap)").forEach(function (w) { if (!w.classList.contains("failed")) w.setAttribute("data-mm", "1"); });
       mmDraw();
     }, function () {});
   }

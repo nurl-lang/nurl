@@ -13,8 +13,11 @@ All notable changes to the `nurllama` package.
   model or in hub's cache — the best of the files that fit the model;
   `--mtp off` / `NURLLAMA_MTP=0` leave it. Fetching a Qwen4 GGUF by its
   hub ref, `pull` and the web UI's download fetch it with the model (a
-  `pull` records one hub's cache holds without fetching it again), and
-  `rm` removes it with the last model holding it. Companion files
+  `pull` records one hub's cache holds without fetching it again, keeps
+  it when the same file is pulled again, and checks a download of it
+  against its published sha256: its staging file is named by that
+  digest, so no model a user names resumes a part of it), and `rm`
+  removes it with the last model holding it. Companion files
   (`mtp-*`, `mmproj-*`) are left out of the model menus.
   The sidecar's output and token tables are not loaded, and the block is
   left off under `--ctx max` (the context takes its room). Greedy text is

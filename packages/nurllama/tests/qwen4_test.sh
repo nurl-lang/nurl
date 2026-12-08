@@ -295,13 +295,13 @@ class S(http.server.ThreadingHTTPServer):
 S(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
 PYEOF2
 HFPORT=$(( (RANDOM % 20000) + 20000 ))
-python3 "$WORK/hfsrv.py" "$HFPORT" "$WORK/hf" "$WORK/hf.log" &
+"$PY" "$WORK/hfsrv.py" "$HFPORT" "$WORK/hf" "$WORK/hf.log" &
 HFPID=$!
 for _ in $(seq 1 50); do curl -s -m 1 -o /dev/null "http://127.0.0.1:$HFPORT/api/models/O/R/tree/main" && break; sleep 0.1; done
 MTPSHA=$(sha256sum "$WORK/hf/O/R/mtp-tiny-Q8_0.gguf" | cut -d' ' -f1)
 hfnl() { HF_ENDPOINT="http://127.0.0.1:$HFPORT" NURLLAMA_HOME="$WORK/store" NURL_MODELS="$WORK/hubc" "$NL" "$@"; }
 hfnl pull hf.co/O/R/tiny-F32.gguf --name q4 >"$WORK/pull.out" 2>&1
-python3 -c "import json,sys; sys.exit(json.load(open(sys.argv[1])).get('mtp') != 'sha256:' + sys.argv[2])" "$WORK/store/manifests/q4" "$MTPSHA" \
+"$PY" -c "import json,sys; sys.exit(json.load(open(sys.argv[1])).get('mtp') != 'sha256:' + sys.argv[2])" "$WORK/store/manifests/q4" "$MTPSHA" \
     && ok "pull fetches the model's own block (not another's) into its manifest" || { bad "pull did not record the block"; tail -3 "$WORK/pull.out"; }
 grep -q "resolve/main/mtp-other" "$WORK/hf.log" && bad "pull fetched another model's block" || true
 hfnl list | grep -q "q4.mtp" && bad "the block is listed as a model" || ok "the block is no model of the store (list)"
@@ -314,13 +314,31 @@ hfnl rm q4 >/dev/null 2>&1
 [ -f "$WORK/store/manifests/q4.mtp" ] && [ -f "$WORK/store/blobs/sha256-$MTPSHA" ] && ok "rm q4 leaves the model q4.mtp and the block it holds too" || bad "rm q4 removed what q4.mtp holds"
 hfnl rm q4.mtp >/dev/null 2>&1
 [ ! -f "$WORK/store/blobs/sha256-$MTPSHA" ] && ok "the block goes with the last model holding it" || bad "the block lingered after its last model"
+# the same file pulled again keeps the block recorded with it
+: > "$WORK/hf.log"
+hfnl pull hf.co/O/R/tiny-F32.gguf --name q4b >/dev/null 2>&1
+hfnl pull hf.co/O/R/tiny-F32.gguf --name q4b >/dev/null 2>&1
+"$PY" -c "import json,sys; sys.exit(json.load(open(sys.argv[1])).get('mtp') != 'sha256:' + sys.argv[2])" "$WORK/store/manifests/q4b" "$MTPSHA" \
+    && ok "a pull of the same file again keeps the block recorded with it" || bad "the re-pull lost the block"
+# a block's download resumes only its own bytes: a staging file of other
+# bytes under its name (a part of something else) is refused by its
+# published digest and dropped, and the next pull fetches it whole
+hfnl rm q4b >/dev/null 2>&1
+SZ=$(stat -c %s "$WORK/hf/O/R/mtp-tiny-Q8_0.gguf")
+head -c $((SZ / 2)) /dev/urandom > "$WORK/store/blobs/mtp-$MTPSHA.part"
+hfnl pull hf.co/O/R/tiny-F32.gguf --name q6 >"$WORK/pull6.out" 2>&1
+grep -q "not the published file" "$WORK/pull6.out" && [ ! -f "$WORK/store/blobs/mtp-$MTPSHA.part" ] && ok "a block resumed from other bytes is refused by its digest and its part dropped" || { bad "a mixed block download was not refused"; tail -2 "$WORK/pull6.out"; }
+hfnl rm q6 >/dev/null 2>&1
+hfnl pull hf.co/O/R/tiny-F32.gguf --name q6 >/dev/null 2>&1
+"$PY" -c "import json,sys; sys.exit(json.load(open(sys.argv[1])).get('mtp') != 'sha256:' + sys.argv[2])" "$WORK/store/manifests/q6" "$MTPSHA" \
+    && ok "the next pull fetches the block whole" || bad "the block was not fetched after the refused part"
 # a block hub's cache holds already (fetched with the model by hub ref):
 # recorded, not fetched again
 hfnl run O/R@main/tiny-F32.gguf "$SHORT" -n 1 --temp 0 >/dev/null 2>"$WORK/hubref.err"
 ls "$WORK/hubc/blobs/sha256-$MTPSHA" >/dev/null 2>&1 && ok "a hub ref fetches the block into hub's cache" || { bad "the hub ref did not fetch the block"; grep -i "mtp\|hub:" "$WORK/hubref.err" | tail -2; }
 : > "$WORK/hf.log"
 hfnl pull hf.co/O/R/tiny-F32.gguf --name q5 >"$WORK/pull5.out" 2>&1
-python3 -c "import json,sys; sys.exit(json.load(open(sys.argv[1])).get('mtp') != 'sha256:' + sys.argv[2])" "$WORK/store/manifests/q5" "$MTPSHA" \
+"$PY" -c "import json,sys; sys.exit(json.load(open(sys.argv[1])).get('mtp') != 'sha256:' + sys.argv[2])" "$WORK/store/manifests/q5" "$MTPSHA" \
     && ! grep -q "resolve/main/mtp-" "$WORK/hf.log" && ok "a block in hub's cache is recorded, not fetched again" || { bad "the cached block: $(tail -2 "$WORK/pull5.out")"; }
 NURLLAMA_VERBOSE=1 hfnl spec q5 "$SHORT" -n 4 --ctx 2048 2>"$WORK/mtp-q5.err" >/dev/null
 grep -q "the MTP block drafts" "$WORK/mtp-q5.err" && ok "the model drafts with the block hub's cache holds" || bad "the cached block is not used"

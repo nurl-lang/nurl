@@ -15,8 +15,10 @@
 //                                             http(s):// passes through
 //   ( nl_default_name src )      → String   basename minus .gguf
 //   ( nl_pull root src name )    → !v String
-//   ( nl_pull_blob root src stage ) → !String String  the download alone:
-//                                             its blob's hex, no manifest
+//   ( nl_pull_blob root src stage want ) → !String String  the download
+//                                             alone: its blob's hex, no
+//                                             manifest; `want` ("" none) the
+//                                             sha256 it must have
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -148,7 +150,7 @@ $ `stdlib/core/slice.nu`
         ^ @ !v String { F ( string_from `nurllama: cannot derive a model name — pass --name` ) }
     }
 
-    ?? ( nl_pull_blob root src ( string_data name ) ) {
+    ?? ( nl_pull_blob root src ( string_data name ) `` ) {
         T hex → {
             : String url ( nl_resolve_url src )
             : ~ i done_bytes 0
@@ -179,7 +181,9 @@ $ `stdlib/core/slice.nu`
 
 // Download `src` into the store's blobs (staged as blobs/<stage>.part,
 // resumed from it) and return its hex — the content address it now has.
-@ nl_pull_blob String root s src s stage → !String String {
+// With `want` (a published sha256) a file of other bytes is refused and its
+// staging file dropped: what was resumed was not this file's start.
+@ nl_pull_blob String root s src s stage s want → !String String {
     : !v String ir ( nl_store_init root )
     ?? ir {
         T _ → {}
@@ -312,6 +316,15 @@ $ `stdlib/core/slice.nu`
             } {}
 
             : String hex ( bytes_to_hex dg )
+            ? & > ( nurl_str_len want ) 0 == 0 ( nurl_str_eq ( string_data hex ) want ) {
+                ( file_delete ( string_data part ) )
+                : String wm ( string_from `nurllama: the download is not the published file (sha256 ` )
+                ( string_push_str wm ( string_data ( string_substr hex 0 12 ) ) )
+                ( string_push_str wm `…, published ` )
+                ( string_push_str wm ( string_data ( string_substr ( string_from want ) 0 12 ) ) )
+                ( string_push_str wm `…) — dropped` )
+                ^ @ !String String { F wm }
+            } {}
             : String bp ( nl_blob_path root ( string_data hex ) )
             : !v IoErr mv ( fs_rename ( string_data part ) ( string_data bp ) )
             ?? mv {
