@@ -209,8 +209,8 @@ the public name as `Host`. An open server the network reaches answers
 any `Host` too, and adds no command MCP server (see below).
 
 Behind a reverse proxy, give the server a token and have the proxy
-forward the public `Host` as it came (nginx: `proxy_set_header Host
-$host;`). The page's own requests then carry an `Origin` that matches
+forward the public `Host` as it came, port included (nginx:
+`proxy_set_header Host $http_host;` — `$host` drops a non-default port). The page's own requests then carry an `Origin` that matches
 that `Host` (`https://` and the public name), as the `/web/` guard
 requires. Do not put an open server behind a proxy that rewrites `Host`
 to `localhost`: the browser's `Origin` would no longer match it, and

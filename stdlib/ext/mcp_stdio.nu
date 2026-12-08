@@ -68,6 +68,7 @@
 
 $ `stdlib/std/process.nu`
 $ `stdlib/std/time.nu`
+$ `stdlib/std/atomic.nu`
 $ `stdlib/ext/json.nu`
 $ `stdlib/ext/mcp.nu`
 $ `stdlib/core/string.nu`
@@ -78,6 +79,7 @@ $ `stdlib/core/vec.nu`
 : McpStdioClient {
     ProcChild child
     i default_timeout_ms
+    Atomic seq  // the next request id: one sequence for every copy of the client
 }
 
 // ── McpStdioErr ─────────────────────────────────────────────────────
@@ -121,7 +123,7 @@ $ `stdlib/core/vec.nu`
     : !ProcChild ProcessErr res ( process_spawn cmd args )
     ?? res {
         T child → {
-            : McpStdioClient cli @ McpStdioClient { child 30000 }
+            : McpStdioClient cli @ McpStdioClient { child 30000 ( atomic_new 1 ) }
             ^ @ !McpStdioClient McpStdioErr { T cli }
         }
         F pe → {
@@ -172,11 +174,10 @@ $ `stdlib/core/vec.nu`
 // ── Single round-trip ───────────────────────────────────────────────
 
 @ mcp_stdio_call McpStdioClient c s method ? Json params i timeout_ms → !Json McpStdioErr {
-    // Millisecond clock as the JSON-RPC id — round-trips for one call,
-    // human-readable in logs. Collisions matter only if a single client
-    // fires more than one call inside the same millisecond AND the server
-    // pipelines responses out of order; not a realistic MCP pattern.
-    : i id ( now_ms )
+    // The JSON-RPC id: the client's own sequence, shared by every copy of
+    // it, so no id repeats within the session (MCP 2025-06-18) however
+    // close together two calls are.
+    : i id ( atomic_add . c seq 1 )
     : i to ? > timeout_ms 0 timeout_ms . c default_timeout_ms
 
     // Build & write the request line.

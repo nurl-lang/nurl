@@ -844,7 +844,7 @@ $ `stdlib/ext/mcp_stdio.nu`
     : ~ ( Vec McpStdioClient ) io ( vec_new [McpStdioClient] )
     ? > ( vec_len [McpStdioClient] . c io ) 0 {
         : McpStdioClient x ( vec_at [McpStdioClient] . c io 0 )
-        ( vec_push [McpStdioClient] io @ McpStdioClient { ( ProcChild_share . x child ) . x default_timeout_ms } )
+        ( vec_push [McpStdioClient] io @ McpStdioClient { ( ProcChild_share . x child ) . x default_timeout_ms ( Atomic_share . x seq ) } )
     } {}
     : McpConnHttp h @ McpConnHttp { ( string_clone . . c http url ) ( string_clone . . c http hdrs ) ( string_clone . . c http sid ) ( string_clone . . c http proto ) ( Atomic_share . . c http seq ) }
     ^ @ McpConn { . c web io h }

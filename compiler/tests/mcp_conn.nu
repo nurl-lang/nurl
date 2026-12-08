@@ -96,8 +96,10 @@ $ `stdlib/ext/mcp_conn.nu`
 // ── 1. the stdio server (this binary, --mcp-stdio) ──────────────────
 
 // F: the child is to exit now, with no answer (the `exit` tool).
-@ child_answer Json req → b {
+@ child_answer Json req inout String ids → b {
     ? ! ( json_obj_has req `id` ) { ^ T } {}
+    ? > ( string_len ids ) 0 { ( string_push_char ids 32 ) } {}
+    ( string_push_str ids ( string_data ( json_stringify ?? ( json_obj_get req `id` ) { T v → ( json_clone v ) F → ( json_null ) } ) ) )
     : String m ( str_at req `method` )
     ? != 0 ( nurl_str_eq ( string_data ( str_at req `params.name` ) ) `exit` ) { ^ F } {}
     : ~ Json res ( json_obj_new )
@@ -120,7 +122,11 @@ $ `stdlib/ext/mcp_conn.nu`
                     : String v ?? ( env_get `MCP_CONN_MARK` ) { T x → x F → ( string_from `(none)` ) }
                     = res ( text_result ( string_data v ) F )
                 } {
-                    = res ( text_result ? != 0 ( nurl_str_eq ( string_data tool ) `bye` ) `bye` `no such tool` == 0 ( nurl_str_eq ( string_data tool ) `bye` ) )
+                    ? != 0 ( nurl_str_eq ( string_data tool ) `ids` ) {
+                        = res ( text_result ( string_data ids ) F )
+                    } {
+                        = res ( text_result ? != 0 ( nurl_str_eq ( string_data tool ) `bye` ) `bye` `no such tool` == 0 ( nurl_str_eq ( string_data tool ) `bye` ) )
+                    }
                 }
             }
         }
@@ -134,6 +140,7 @@ $ `stdlib/ext/mcp_conn.nu`
 }
 
 @ child_serve → i {
+    : ~ String ids ( string_new )
     : ~ b go T
     ~ go {
         : String l ( read_line )
@@ -141,7 +148,7 @@ $ `stdlib/ext/mcp_conn.nu`
             ? ( stdin_eof ) { = go F } {}
         } {
             ?? ( json_parse ( string_data l ) ) {
-                T req → { ? ( child_answer req ) {} { = go F } }
+                T req → { ? ( child_answer req ids ) {} { = go F } }
                 F _ → {}
             }
         }
@@ -488,6 +495,8 @@ $ `stdlib/ext/mcp_conn.nu`
             ( show_call c `stdio_echo` `echo` `hi` )
             ( show_call ( mcp_conn_share c ) `stdio_shared` `echo` `again` )
             ( show_call c `stdio_unknown` `nope` `x` )
+            // request ids: one sequence for the client and its copies
+            ( show_call c `stdio_ids` `ids` `x` )
             // the environment: seen by the server, or (no env(1)) said
             : String seen ?? ( mcp_conn_call c `mark` ( json_obj_new ) ) {
                 T r → . ( mcp_result_text r ) text

@@ -12,8 +12,10 @@
   a reply may be JSON or an event stream (the first event that is the
   response; its lines end in CR, LF or CRLF, a CRLF split between two
   reads being one line end). Request ids are one sequence per
-  connection (1, 2, …), shared by every copy of it (`mcp_conn_share`),
-  so none is sent twice in a session. Its errors are sentences a host can show its user. A program's
+  connection (1, 2, …), stdio and HTTP alike, shared by every copy of it
+  (`mcp_conn_share`), so none is sent twice in a session; `mcp_stdio.nu`'s
+  `McpStdioClient` keeps that sequence (a new `seq` field) instead of
+  taking the millisecond clock as the id. Its errors are sentences a host can show its user. A program's
   `env` goes through `env(1)`; on Windows it is not applied and the open
   says so. ncode and nurllama use it; `compiler/tests/mcp_conn.nu` drives a
   program and an HTTP server with a session and event-stream replies.
