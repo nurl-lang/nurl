@@ -202,11 +202,11 @@
   .toast { background:var(--toastbg); border:1px solid var(--b2); border-radius:8px; padding:8px 12px; font-size:13px; max-width:420px;
            box-shadow:0 6px 20px var(--shadow); opacity:.97; transition:opacity .4s; pointer-events:auto; cursor:pointer; }
   .toast.err { border-color:var(--errline); }
-  #modal, #sysmodal { position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; align-items:center; justify-content:center; z-index:30; }
-  #modal.show, #sysmodal.show { display:flex; }
-  #dlg, #sysdlg { width:min(720px,94vw); max-height:86vh; display:flex; flex-direction:column; background:var(--panel); border:1px solid var(--b2); border-radius:12px; }
-  #dlg h2, #sysdlg h2 { margin:0; padding:14px 16px; font-size:16px; border-bottom:1px solid var(--line); display:flex; }
-  #dlg h2 span, #sysdlg h2 span { flex:1; }
+  #modal, #sysmodal, #mcpmodal { position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; align-items:center; justify-content:center; z-index:30; }
+  #modal.show, #sysmodal.show, #mcpmodal.show { display:flex; }
+  #dlg, #sysdlg, #mcpdlg { width:min(720px,94vw); max-height:86vh; display:flex; flex-direction:column; background:var(--panel); border:1px solid var(--b2); border-radius:12px; }
+  #dlg h2, #sysdlg h2, #mcpdlg h2 { margin:0; padding:14px 16px; font-size:16px; border-bottom:1px solid var(--line); display:flex; }
+  #dlg h2 span, #sysdlg h2 span, #mcpdlg h2 span { flex:1; }
   #dlg .body2 { padding:14px 16px; overflow-y:auto; }
   #dlg input { width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--b2); background:var(--input); color:var(--text); font:inherit; }
   #dlg .hint, #sysdlg .hint { color:var(--muted); font-size:12px; margin:6px 0 12px; }
@@ -219,6 +219,13 @@
   #sysdlg .hint { margin:0; }
   #systxt { width:100%; min-height:min(220px,35vh); resize:vertical; padding:10px 12px; border-radius:8px; border:1px solid var(--b2); background:var(--input); color:var(--text); font:inherit; }
   #sysbtn.on { border-color:var(--accent); }
+  #mcpdlg .body2 { padding:14px 16px; display:flex; flex-direction:column; gap:10px; overflow-y:auto; min-height:0; }
+  #mcpdlg .hint { color:var(--muted); font-size:12px; margin:0; } #mcpdlg .hint.errtxt { color:var(--err); margin:-6px 0 0 18px; }
+  #mcpdlg h3 { margin:6px 0 0; font-size:14px; }
+  #mcpdlg input, #mcpdlg select, #mcpdlg textarea { padding:8px 10px; border-radius:8px; border:1px solid var(--b2); background:var(--input); color:var(--text); font:inherit; }
+  #mcpdlg textarea { min-height:64px; resize:vertical; font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  .mcprow { display:flex; gap:8px; } .mcprow input { flex:1; }
+  .live.ok { background:var(--ok); }
   #lightbox { position:fixed; inset:0; background:rgba(0,0,0,.85); display:none; align-items:center; justify-content:center; z-index:50; cursor:zoom-out; }
   #lightbox.show { display:flex; } #lightbox img { max-width:95vw; max-height:95vh; border-radius:6px; }
 
@@ -270,6 +277,7 @@
       <select id="modelsel" onchange="pickModel(this.value)" title="Model"></select>
       <button class="btn" onclick="openDl()" title="Download a GGUF model from Hugging Face"><span class="lbl">Download…</span><span class="ico">⤓</span></button>
       <button class="btn" id="sysbtn" onclick="openSys()" title="Your own system prompt, for every chat in this browser"><span class="lbl">System prompt…</span><span class="ico">✎</span></button>
+      <button class="btn" id="mcpbtn" onclick="openMcp()" title="The MCP servers whose tools the model may call (in a remote session: ncode's)"><span class="lbl">MCP servers…</span><span class="ico">⚙</span></button>
       <div id="status"><span class="dot"></span><span id="stxt">connecting…</span></div>
       <div id="ctx"><span id="ctxt"></span><div id="ctxbar"><div></div></div></div>
       <button class="btn" id="themebtn" onclick="cycleTheme()">◐</button>
@@ -325,6 +333,22 @@
       </div>
     </div>
   </div>
+  <div id="mcpmodal" onclick="if (event.target === this) closeMcp()">
+    <div id="mcpdlg">
+      <h2><span id="mcptitle">MCP servers</span><button class="btn" onclick="closeMcp()">Close</button></h2>
+      <div class="body2">
+        <div class="hint" id="mcpnote"></div>
+        <div id="mcplist"></div>
+        <h3>Add a server</h3>
+        <div class="mcprow"><input id="mcpname" placeholder="name, e.g. fs"><select id="mcptype" onchange="mcpType()"><option value="command">Command</option><option value="url">URL</option></select></div>
+        <input id="mcpcmd" placeholder="command and arguments, e.g. npx -y @modelcontextprotocol/server-filesystem /tmp" onkeydown="if (event.key === 'Enter') addMcp()">
+        <input id="mcpurl" placeholder="https://example.com/mcp" style="display:none" onkeydown="if (event.key === 'Enter') addMcp()">
+        <textarea id="mcpkv"></textarea>
+        <div class="hint" id="mcpwarn"></div>
+        <div style="display:flex; gap:8px"><button class="btn primary" id="mcpadd" onclick="addMcp()">Add</button></div>
+      </div>
+    </div>
+  </div>
 <script>
   var NL = String.fromCharCode(10), TAB = String.fromCharCode(9), BT = String.fromCharCode(96), BS = String.fromCharCode(92), FENCE = BT + BT + BT;
   var MAXUP = 64 * 1024 * 1024;
@@ -332,6 +356,7 @@
   var cur = null, busy = false, loading = false, ctl = null, models = [], current = "", logSeq = 0, unread = 0, pullTimer = null;
   var convList = [], pending = [], blobs = {}, apiCur = null, apiVer = -1, apiTimer = null, apiList = [], apiHead = null;
   var remList = [], remCur = null, remVer = -1, remSeq = 0, remTimer = null, remHead = null, clientId = "";
+  var remMcp = null, remMcpTxt = "";
 
   function g(id) { return document.getElementById(id); }
   function val(id) { return g(id).value.trim(); }
@@ -901,6 +926,16 @@
     }
     col.appendChild(a);
   }
+  function toolFold(col, name, args) {
+    var a = args || ""; try { a = JSON.stringify(JSON.parse(a)); } catch (ignored) {}
+    var d = el("details", "fold"), sm = el("summary", "", "● " + name + "(" + (a.length > 120 ? a.slice(0, 120) + "…" : a) + ")");
+    sm.title = a; d.appendChild(sm); d.appendChild(el("div", "fbody", "(running…)")); col.appendChild(d); scroll(); return d;
+  }
+  function toolDone(d, text, err) {
+    var sm = d.querySelector("summary"), first = (text.split(NL)[0] || "").trim();
+    sm.textContent = (err ? "✗" : "●") + sm.textContent.slice(1) + "   ⎿ " + (first.length > 100 ? first.slice(0, 100) + "…" : first || "(empty)");
+    d.querySelector(".fbody").textContent = text.length > 60000 ? text.slice(0, 60000) + NL + "… (" + fmt(text.length - 60000) + " more characters)" : text;
+  }
   function aiMsg(text, id) {
     var c = addMsg("assistant"); if (id) c.parentNode.dataset.id = id;
     var b = el("div", "body"); b.innerHTML = md(text); c.appendChild(b);
@@ -938,7 +973,7 @@
   function readOnly(on) { g("composer").classList.toggle("ro", on); }
   function leaveApi() {
     apiCur = null; apiVer = -1; clearTimeout(apiTimer); readOnly(false); drawApis();
-    remCur = null; remVer = -1; clearTimeout(remTimer); g("composer").classList.remove("rem"); g("inp").placeholder = "Message the model…" + enterHint(); drawRems();
+    remCur = null; remVer = -1; remMcp = null; remMcpTxt = ""; closeMcp(); clearTimeout(remTimer); g("composer").classList.remove("rem"); g("inp").placeholder = "Message the model…" + enterHint(); drawRems();
   }
   async function openConv(id) {
     leaveApi();
@@ -954,7 +989,21 @@
       else bn.appendChild(document.createTextNode("a conversation since deleted"));
       g("chat").appendChild(bn);
     }
-    msgs.forEach(function (m) { if (m.role === "user") userMsg(m.content, m.attachments, m.id); else aiMsg(m.content, m.id); });
+    // (a reply that called MCP tools is one column: its text, each call
+    // with its result, and the text after them)
+    var col = null, open = [];
+    msgs.forEach(function (m) {
+      if (m.role === "user") { col = null; open = []; userMsg(m.content, m.attachments, m.id); return; }
+      if (!col) col = addMsg("assistant");
+      if (m.role === "tool") {
+        var bad = m.content.indexOf("Error: ") === 0;
+        toolDone(open.shift() || toolFold(col, "tool", ""), bad ? m.content.slice(7) : m.content, bad); return;
+      }
+      if (m.content) { var b = el("div", "body"); b.innerHTML = md(m.content); col.appendChild(b); }
+      if (m.calls && m.calls.length) { m.calls.forEach(function (c) { open.push(toolFold(col, c.name, c.args)); }); return; }
+      if (m.id) col.parentNode.dataset.id = m.id;
+      addActions(col, m.content, m.id); col = null; open = [];
+    });
     scroll(true); drawConvs(); updateCtx();
   }
   function newChat() { if (busy) return; leaveApi(); cur = null; g("chat").innerHTML = "<div id='empty'>Start a conversation.</div>"; drawConvs(); setCtx(null); g("inp").focus(); }
@@ -971,6 +1020,10 @@
   function grow() { var t = g("inp"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + "px"; }
   function setBusy(b) { busy = b; var s = g("send"); s.textContent = b ? "Stop" : "Send"; s.className = b ? "stop" : ""; g("modelsel").disabled = b; document.querySelectorAll(".usebtn").forEach(function (u) { u.disabled = b; }); }
   function sendOrStop() { if (busy) { if (ctl) ctl.abort(); return; } if (loading) return; send(); }
+  // A stream frame's error that ends the stream ("" none): a frame of no
+  // kind that says why. (A tool_result's error is true when the call
+  // failed: the call's, shown with it, and the reply goes on.)
+  function streamErr(f) { return !f.t && typeof f.error === "string" ? f.error : ""; }
 
   async function send() {
     if (remCur !== null) { remSay(); return; }
@@ -990,7 +1043,14 @@
     // (the reasoning gathers in a fold either way; the Think box decides
     // whether the fold starts open — a click opens or shuts it any time)
     var think = null, tbody = null, thinkEnd = false, body = el("div", "body cursor"); col.appendChild(body);
-    var answer = "", reasoning = "", t0 = performance.now(), firstTok = 0;
+    var answer = "", reasoning = "", t0 = performance.now(), firstTok = 0, call = null, called = 0;
+    // a round of the reply is over (it called a tool): its text stays, the
+    // next round's goes below the call
+    function endRound() {
+      body.classList.remove("cursor"); if (!answer) body.remove();
+      if (think && !thinkEnd) { think.open = false; think.querySelector("summary").textContent = "Thoughts"; }
+      think = null; tbody = null; thinkEnd = false; answer = ""; reasoning = "";
+    }
     setBusy(true); status("busy", "generating…");
     ctl = new AbortController();
     try {
@@ -1004,12 +1064,22 @@
           var line = buf.slice(0, k); buf = buf.slice(k + 1);
           if (!line.trim()) continue;
           var f = JSON.parse(line);
-          if (f.error) throw new Error(f.error);
+          if (streamErr(f)) throw new Error(streamErr(f));
           if (f.t === "start") {
             started = true;
             if (f.user_message_id > 0) ucol.parentNode.dataset.id = f.user_message_id;
             if (f.conversation_id >= 0 && cur !== f.conversation_id) { cur = f.conversation_id; loadConvs(); }
             status("busy", "prompt read (" + f.prompt_tokens + " new tokens), generating…");
+            if (f.note) col.insertBefore(el("div", "stats", f.note), col.firstChild);
+          } else if (f.t === "tool") {
+            endRound(); call = toolFold(col, f.name, f.args); called++;
+            body = el("div", "body cursor"); col.appendChild(body);
+            status("busy", "running the tool " + f.name + "…");
+          } else if (f.t === "tool_result") {
+            if (call) toolDone(call, f.text, f.error); call = null;
+            status("busy", "generating…");
+          } else if (f.t === "note") {
+            col.insertBefore(el("div", "stats", f.text), body);
           } else if (f.t === "think") {
             if (!think) { think = el("details", "think"); think.open = g("think").checked; think.appendChild(el("summary", "", "Thinking…")); tbody = el("div", "tbody"); think.appendChild(tbody); col.insertBefore(think, body); }
             reasoning += f.d; tbody.textContent = reasoning; if (!firstTok) firstTok = performance.now(); scroll();
@@ -1027,7 +1097,7 @@
         addActions(col, answer, done.message_id > 0 ? done.message_id : 0);
         col.appendChild(el("div", "stats", done.tokens + " tokens · " + tps + " tok/s · prompt " + done.prompt_tokens + " new tokens in " + (done.prompt_ms / 1000).toFixed(1) + " s" + (done.finish === "length" ? " · stopped at the token limit" : "")));
       }
-      if (!answer && !reasoning) body.innerHTML = "<span class='errtxt'>(no reply)</span>";
+      if (!answer && !reasoning) { if (called) body.remove(); else body.innerHTML = "<span class='errtxt'>(no reply)</span>"; }
     } catch (err) {
       body.classList.remove("cursor");
       if (!started) {
@@ -1035,7 +1105,7 @@
         g("inp").value = mergeDraft(text, g("inp").value); grow();
         repending(sentFiles);
       }
-      if (err.name === "AbortError") col.appendChild(el("div", "stats", started ? "stopped — a stopped reply is not kept" : "stopped — the message was not sent"));
+      if (err.name === "AbortError") col.appendChild(el("div", "stats", !started ? "stopped — the message was not sent" : called ? "stopped — the rest of the reply is not kept (its tool calls and their results are)" : "stopped — a stopped reply is not kept"));
       else { var e = el("div", "errtxt", "error: " + err.message + (started ? "" : " — the message was not sent; it is back in the box")); col.appendChild(e); toast(err.message, true); }
     }
     ctl = null; setBusy(false); refreshStatus(); loadConvs(); updateCtx(); g("inp").focus();
@@ -1287,6 +1357,10 @@
     }
     if (my !== remCur || seq !== remSeq) return;
     remTokens(d.tokens);
+    if (d.mcp) {
+      var mt = JSON.stringify(d.mcp);
+      if (mt !== remMcpTxt) { remMcp = d.mcp; remMcpTxt = mt; if (g("mcpmodal").classList.contains("show")) drawMcp(remMcp); }
+    }
     var c = g("chat"), stick = remVer < 0 || c.scrollHeight - c.scrollTop - c.clientHeight < 120;
     var old = g("remtail"); if (old) old.remove();
     // (the banner is drawn anew with each poll: a Disconnect that had the
@@ -1543,6 +1617,114 @@
       updateCtx();
     } catch (e) { toast("could not save: " + e.message, true); if (my === sysSeq) sysLock(false); }
   }
+  // The MCP servers: the web chat's (nurllama runs them), or — in a remote
+  // session — ncode's, which it keeps in its own config file. ncode does
+  // what the dialog asks when it is free (asking its user first unless it
+  // runs with --yes) and tells its servers back with its state.
+  var mcpSeq = 0;
+  function mcpRem() { return remCur !== null; }
+  // (the dialog a request was made from: its opening and its session — an
+  // answer that comes after the dialog was closed, or opened for another
+  // session, draws, clears and closes nothing)
+  function mcpAt() { return { seq: mcpSeq, rem: remCur }; }
+  function mcpStill(at) { return at.seq === mcpSeq && at.rem === remCur && g("mcpmodal").classList.contains("show"); }
+  // (a command line's words: white space apart, '…' or "…" one word)
+  function words(line) {
+    var out = [], w = "", inw = false, q = "";
+    for (var i = 0; i < line.length; i++) {
+      var c = line[i];
+      if (q) { if (c === q) q = ""; else w += c; }
+      else if (c === '"' || c === "'") { q = c; inw = true; }
+      else if (c === " " || c === TAB) { if (inw) { out.push(w); w = ""; inw = false; } }
+      else { w += c; inw = true; }
+    }
+    if (inw) out.push(w);
+    return out;
+  }
+  function kvLines(text, sep) {
+    var o = {}, n = 0;
+    text.split(NL).forEach(function (l) { var k = l.indexOf(sep); if (k > 0) { o[l.slice(0, k).trim()] = l.slice(k + 1).trim(); n++; } });
+    return n ? o : null;
+  }
+  function mcpType() {
+    var url = g("mcptype").value === "url";
+    g("mcpcmd").style.display = url ? "none" : ""; g("mcpurl").style.display = url ? "" : "none"; g("mcpwarn").style.display = url ? "none" : "";
+    g("mcpkv").placeholder = url ? "Headers, one a line (optional), e.g.  Authorization: Bearer …" : "Environment, one a line (optional), e.g.  API_KEY=…";
+  }
+  function drawMcp(d) {
+    var box = g("mcplist"), rem = mcpRem(), at = mcpAt(); box.innerHTML = "";
+    g("mcpnote").textContent = rem ? "ncode's servers, saved in " + (d.file || "its config file") + (d.auto_yes ? ". It adds one at once (it runs with --yes)." : ". It asks before it adds one: answer in the session.")
+      : d.model_tools === 0 ? "This model's chat template takes no tools: its chats are not offered these servers' tools."
+      : "Every web chat offers the model these servers' tools" + (d.model_tools < 0 ? " (once a model whose template takes tools is loaded)." : ".");
+    if (!d.servers.length) box.appendChild(el("div", "hint", "No servers yet."));
+    d.servers.forEach(function (s) {
+      var up = s.status === "running", r = el("div", "frow");
+      r.appendChild(el("span", "live" + (up ? " ok" : s.status === "failed" ? " bad" : "")));
+      var t = el("span", "", s.name + "  ·  " + s.line); t.title = s.line + (s.tools.length ? NL + "tools: " + s.tools.join(", ") : ""); r.appendChild(t);
+      r.appendChild(el("small", "", up ? s.tools.length + " tool" + (s.tools.length === 1 ? "" : "s") : s.status));
+      var own = !s.source || s.source === "user", x = el("button", "btn", own ? "Remove" : "Stop");
+      x.title = own ? "Stop it and take it out of the config" : "Stop it for this session: a file of ncode's own names it";
+      x.onclick = function () { delMcp(s.name, at); }; r.appendChild(x);
+      box.appendChild(r);
+      if (s.error) box.appendChild(el("div", "hint errtxt", s.error));
+    });
+  }
+  async function openMcp() {
+    var my = ++mcpSeq, rem = mcpRem();
+    g("mcpmodal").classList.add("show");
+    g("mcptitle").textContent = rem ? "MCP servers · ncode" : "MCP servers";
+    g("mcpwarn").textContent = rem ? "A command runs on ncode's machine, as its user." : "A command runs on this server's machine, as nurllama's user: anyone with this page's token can start one.";
+    mcpType(); g("mcplist").innerHTML = "";
+    if (rem) {
+      if (remMcp) drawMcp(remMcp); else g("mcpnote").textContent = "Asking ncode… (it answers when it is free)";
+      try { await api("POST", "/web/remote/" + remCur + "/mcp", { op: "list" }); pollRem(); }
+      catch (e) { if (my === mcpSeq) g("mcpnote").textContent = "Could not ask ncode: " + e.message; }
+      return;
+    }
+    g("mcpnote").textContent = "loading…";
+    try { var d = await api("GET", "/web/mcp"); if (my === mcpSeq) drawMcp(d); }
+    catch (e) { if (my === mcpSeq) g("mcpnote").textContent = "Could not load the servers: " + e.message; }
+  }
+  function closeMcp() { if (g("mcpmodal").classList.contains("show")) mcpSeq++; g("mcpmodal").classList.remove("show"); }
+  async function addMcp() {
+    var name = val("mcpname"), url = g("mcptype").value === "url", srv = {}, kv, at = mcpAt();
+    if (!name) { toast("Give the server a name.", true); return; }
+    if (url) {
+      srv.url = val("mcpurl"); if (!srv.url) { toast("Give the server's URL.", true); return; }
+      kv = kvLines(g("mcpkv").value, ":"); if (kv) srv.headers = kv;
+    } else {
+      var w = words(val("mcpcmd")); if (!w.length) { toast("Give the command that starts it.", true); return; }
+      srv.command = w[0]; srv.args = w.slice(1);
+      kv = kvLines(g("mcpkv").value, "="); if (kv) srv.env = kv;
+    }
+    g("mcpadd").disabled = true;
+    try {
+      if (at.rem !== null) {
+        var ra = remMcp;
+        await api("POST", "/web/remote/" + at.rem + "/mcp", { op: "add", name: name, server: srv });
+        // (ncode asks first: its question shows in the session)
+        if (ra && ra.auto_yes) toast("Sent to ncode."); else toast("Sent to ncode: it asks you first, here in the session.");
+        if (mcpStill(at)) { if (!(ra && ra.auto_yes)) closeMcp(); pollRem(); }
+      } else {
+        var d = await api("POST", "/web/mcp", { name: name, server: srv }), me = d.servers.filter(function (s) { return s.name === name; })[0];
+        if (me && me.status === "running") toast(name + " added: " + me.tools.length + " tool" + (me.tools.length === 1 ? "" : "s")); else toast(name + " is saved, but it did not start" + (me && me.error ? ": " + me.error : ""), true);
+        if (mcpStill(at)) drawMcp(d);
+      }
+      if (mcpStill(at)) { g("mcpname").value = ""; g("mcpcmd").value = ""; g("mcpurl").value = ""; g("mcpkv").value = ""; }
+    } catch (e) { toast("Could not add it: " + e.message, true); }
+    g("mcpadd").disabled = false;
+  }
+  // (at: the dialog the row was drawn in — a row of another one's list
+  // removes nothing)
+  async function delMcp(name, at) {
+    if (!mcpStill(at)) return;
+    if (!confirm("Remove the MCP server " + name + "?")) return;
+    if (!mcpStill(at)) return;
+    try {
+      if (at.rem !== null) { await api("POST", "/web/remote/" + at.rem + "/mcp", { op: "remove", name: name }); if (mcpStill(at)) pollRem(); }
+      else { var d = await api("DELETE", "/web/mcp/" + encodeURIComponent(name)); toast(name + " removed"); if (mcpStill(at)) drawMcp(d); }
+    } catch (e) { toast("Could not remove it: " + e.message, true); }
+  }
   function saveOpts() {
     localStorage.setItem("nl_think", g("think").checked ? "1" : "0"); localStorage.setItem("nl_maxtok", g("maxtok").value);
     g("effort").disabled = !g("think").checked;
@@ -1551,7 +1733,7 @@
   // another without forgetting it)
   function saveEffort() { if (efforts.length) localStorage.setItem("nl_effort", g("effort").value); }
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") { closeDl(); closeSys(); g("lightbox").classList.remove("show"); sideOpen(false); }
+    if (e.key === "Escape") { closeDl(); closeSys(); closeMcp(); g("lightbox").classList.remove("show"); sideOpen(false); }
     if ((e.key === "l" || e.key === "L") && document.activeElement.tagName !== "TEXTAREA" && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "SELECT" && !e.ctrlKey && !e.metaKey) toggleLog();
   });
 

@@ -811,6 +811,9 @@ raw : __CProcResult { i res }
 //   ( proc_last_io_err  ProcChild p )           → i      raw errno
 //
 //   ( proc_wait         ProcChild p )           → i      blocks
+//   ( proc_try_wait     ProcChild p )           → ? i    its exit code once it has ended
+//                                                 (reaped then), None while it runs;
+//                                                 never blocks. POSIX; elsewhere None
 //   ( proc_kill         ProcChild p i sig )     → i      0 ok / -1 err
 //   ( proc_free         ProcChild p )           → v      early release (optional)
 //
@@ -1391,6 +1394,48 @@ raw : ProcChildImpl {
         ^ ( __proc_wait_posix ( __proc_st p ) )
     } {}
     ^ ( nurl_proc_spawn_wait ( __proc_raw p ) )
+}
+
+// Whether the child has ended, without waiting: its exit code (as
+// proc_wait gives it) once it has — reaped now, or by an earlier wait —
+// and None while it runs. A child that exited is seen here before a read
+// meets its closed pipe (proc_eof is only what the last read found).
+// POSIX asks waitpid (WNOHANG), Win32 the process handle (a wait of 0 ms);
+// on WASI, which starts no program, it is None.
+@ proc_try_wait ProcChild p → ?i {
+    ? != ( posix_const `O_NONBLOCK` ) -1 { ^ ( __proc_try_wait_posix ( __proc_st p ) ) } {}
+    : i ec ( nurl_proc_spawn_try_wait ( __proc_raw p ) )
+    ? < ec 0 { ^ @ ?i { F } } {}
+    ^ @ ?i { T ec }
+}
+
+@ __proc_try_wait_posix * ProcChildImpl c → ?i {
+    ? != . c waited 0 { ^ @ ?i { T . c exit_code } } {}
+    : i pid . c pid
+    ? <= pid 0 { ^ @ ?i { F } } {}
+    : ( Vec i ) status_v ( vec_zeroed [i] 1 )
+    : *u status_p # *u ( vec_data [i] status_v )
+    : ~ i w -1
+    : ~ b again T
+    ~ again {
+        = w ( waitpid pid status_p ( posix_const `WNOHANG` ) )
+        = again F
+        ? < w 0 { ? == ( nurl_errno_get ) ( posix_const `EINTR` ) { = again T } {} } {}
+    }
+    // (0: it still runs; an error: no child to ask of, not an ended one)
+    ? != w pid { ^ @ ?i { F } } {}
+    : i raw_status ( __le32_read status_p 0 )
+    : ~ i ec -1
+    ? == 1 ( nurl_wait_is_exited raw_status ) {
+        = ec ( nurl_wait_exit_status raw_status )
+    } {
+        ? == 1 ( nurl_wait_is_signaled raw_status ) {
+            = ec + 128 ( nurl_wait_term_sig raw_status )
+        } {}
+    }
+    = . c exit_code ec
+    = . c waited 1
+    ^ @ ?i { T ec }
 }
 
 @ proc_kill ProcChild p i sig → i {

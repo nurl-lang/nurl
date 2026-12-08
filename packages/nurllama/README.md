@@ -195,6 +195,21 @@ route — `/api/*`, `/v1/*` and `/web/*` — only with
 `Authorization: Bearer <token>`; an OpenAI client sends its `api_key`
 exactly that way.
 
+**Which names a server answers to.** An open server (no token) that
+listens on this machine only (`127.0.0.1`, `localhost`, `::1`) answers
+only a request made to it by such a name: its `Host` must be
+`localhost`, an address of `127.0.0.0/8` or `[::1]`, with a port or
+none; every other request is refused (403), whatever its route. A page
+whose own name was made to point at `127.0.0.1` (DNS rebinding) is, to
+the browser, its own site, so its `Origin` and `Host` agree; its `Host`
+alone gives it away, and with no token nothing else is asked. A server
+with a token answers any `Host` — the token is what is asked — so a TLS
+reverse proxy in front of it can forward to the loopback listener with
+the public name as `Host`. An open server the network reaches answers
+any `Host` too, and adds no command MCP server (see below). To put an
+open loopback server behind a proxy, have the proxy send
+`Host: localhost`, or give the server a token.
+
 ## Serving a finetuned model
 
 `--weights FILE` runs a model with its tensors taken from a safetensors
@@ -655,6 +670,10 @@ remembers it).
 | `GET /web/remote` | this browser's remote sessions |
 | `GET /web/remote/:id?v=N` | one: its state, the reply streaming, the question waiting, and its events when they changed since `events_version` `N` |
 | `POST /web/remote/:id/say` · `/answer` | `{text}` for the agent · `{id, yes}` to its question |
+| `POST /web/remote/:id/mcp` | `{op: "list" \| "add" \| "remove", name, server}` — the agent's MCP servers (ncode does it, and pushes its list as `mcp`) |
+| `GET /web/mcp` | the web chat's MCP servers: `{servers: [{name, type, line, status, error, tools}], model_tools}` (`model_tools`: 1 the model's template takes tools, 0 it does not, -1 no model loaded) |
+| `POST /web/mcp` | `{name, server}` (`server` as `.mcp.json` writes one) → saved to the config, started; the list |
+| `DELETE /web/mcp/:name` | stopped and taken out of the config; the list |
 | `POST /remote/open` · `/remote/:id/push` · `GET /remote/:id/poll?wait=S&ack=SEQ` · `POST /remote/:id/close` | the agent's side (token as for the API, plus `X-Remote-Secret`); a poll's messages stay until a later poll acknowledges their `seq` |
 
 The page's **System prompt…** button edits that prompt; it is per browser
@@ -738,6 +757,50 @@ exit closed, with `POST /remote/:id/reopen` (its secret). The session's
 secret and the browser it belongs to are stored with
 it in `$NURLLAMA_HOME/history`, beside the token config, and never
 logged.
+
+**MCP servers.** The page's **MCP servers…** button lists the servers
+whose tools the web chat's model may call — each with its status and its
+tools — and adds and removes them. A server is a command the server
+starts (`npx -y @modelcontextprotocol/server-filesystem /tmp`, with an
+optional environment) or a URL (the Streamable HTTP transport, with
+optional headers such as `Authorization: Bearer …`). They are kept in
+`$NURLLAMA_HOME/config.json` under `mcp_servers`, as `.mcp.json` writes
+them:
+
+```json
+{ "mcp_servers": {
+    "fs":   { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"] },
+    "docs": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer …" } } } }
+```
+
+**A command runs on the server's machine, as the user nurllama runs
+as: anyone who may use the web UI — whoever has its token — can start
+one.** Do not offer the page to people you would not give a shell. An
+open server (no token) that the network reaches adds no command server
+at all, and one on this machine answers only requests made to it as
+`localhost`, `127.x.x.x` or `[::1]` (see *Which names a server answers
+to* above); a request under `/web/` that changes something must come
+from the page itself (its `Origin`, `Sec-Fetch-Site`, and a JSON body).
+
+A server starts when it is added (the dialog shows whether it did, and
+why not), or after a restart the first time a chat wants it — before the
+reply takes the model, and only when the model may be offered tools —
+and then keeps running. A server is never started inside a reply: one
+that had exited before a call, or ended its HTTP session, is started
+again on its own, and that call fails at once, not made (the model is
+told it may call again); a call cut off in the middle is reported as of
+unknown outcome and never sent again. Every web chat offers
+the model their tools (a tool another server's tool already names goes
+as `server__tool`) through the model's own chat template; a model whose
+template takes no tools is not offered them, and the reply says so. The
+model's calls run as it makes them: each call and its result stream into
+the conversation, folded, and the reply goes on — 16 rounds of calls at
+most. The conversation keeps them, so a later turn sees them too.
+
+In a remote session the same dialog acts on ncode's servers instead
+(`POST /web/remote/:id/mcp`): ncode saves one to its own config file and
+starts it — asking first, as before a tool runs, unless it runs with
+`--yes`.
 
 **API sessions.** The chats API clients have with the server
 (`/v1/chat/completions`, `/api/chat`) show, read-only, to the browser a

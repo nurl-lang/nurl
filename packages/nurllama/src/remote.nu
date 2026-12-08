@@ -42,6 +42,10 @@
 //    ( rem_say i id s guid s text Json files s context s context_images )  → i  REM_SENT, REM_NONE, REM_FULL
 //    ( rem_file_owner i id s secret i fid )  → String  the owner, when the agent was sent upload fid
 //    ( rem_answer i id s guid i ask b yes )        → i       … or REM_STALE
+//    ( rem_mcp i id s guid s op s name Json server ) → i     REM_SENT, REM_NONE, REM_FULL: the
+//                                                            browser's MCP dialog (op "list",
+//                                                            "add", "remove"); the agent pushes
+//                                                            its servers as `mcp`
 //    ( rem_end i id s guid b drop )                → i       REM_SENT, REM_NONE: the browser
 //                                                            disconnects the agent (drop: and
 //                                                            deletes the session)
@@ -113,6 +117,9 @@ $ `weblog.nu`
     // it may fetch (rem_file_ok). Not kept in the history: on a restart
     // they are the ones its inbox still holds
     ( Vec i ) sent
+    // the agent's MCP servers as its dialog shows them (a JSON object's
+    // text; "": not said). Not kept: the dialog asks for them afresh
+    String mcp
 }
 
 : RemList {
@@ -195,7 +202,7 @@ $ `weblog.nu`
     : i id . st next
     : ~ RemSess nx @ RemSess {
         id ( string_clone secret ) ( string_clone code ) ( string_new ) ( string_from client ) ( string_from cwd ) ( string_from model ) ( string_new )
-        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0 0 0 F F ( vec_new [i] )
+        now now now ( vec_new [String] ) ( string_new ) ( string_new ) F 0 ( string_new ) ( vec_new [String] ) F 1 F 1 ( string_new ) 0 0 0 0 F F ( vec_new [i] ) ( string_new )
     }
     ? persist {} { = . nx evicted T }
     // (an evicted session with rows: queued for deletion whether or not
@@ -340,6 +347,7 @@ $ `weblog.nu`
             }
             ?? ( json_obj_get body `model` ) { T v → { ? ( json_is_str v ) { = . x model ( string_from ( json_str_data v ) ) } {} } F → {} }
             ?? ( json_obj_get body `tokens` ) { T v → { ? ( json_is_obj v ) { = . x tokens ( json_stringify v ) } {} } F → {} }
+            ?? ( json_obj_get body `mcp` ) { T v → { ? ( json_is_obj v ) { = . x mcp ( json_stringify v ) } {} } F → {} }
             = . x ver + . x ver 1
             ? & ( hist_open_p ) ! . x evicted {
                 : b kept | | | | > ( vec_len [String] added ) 0 != o_ask_id . x ask_id ! ( string_eq o_ask . x ask_text ) ! ( string_eq o_title . x title )
@@ -616,6 +624,9 @@ $ `weblog.nu`
     ? > ( string_len . x tokens ) 0 {
         ?? ( json_parse ( string_data . x tokens ) ) { T t → { : b _t ( json_obj_set o `tokens` t ) } F _ → {} }
     } {}
+    ? > ( string_len . x mcp ) 0 {
+        ?? ( json_parse ( string_data . x mcp ) ) { T t → { : b _m ( json_obj_set o `mcp` t ) } F _ → {} }
+    } {}
     ? != ver . x ever {
         : Json arr ( json_arr_new )
         : ~ i k 0
@@ -806,6 +817,18 @@ $ `weblog.nu`
     : b _2 ( json_obj_set o `id` ( json_int ask ) )
     : b _3 ( json_obj_set o `yes` ( json_bool yes ) )
     ^ ( __rem_send id guid o ask )
+}
+
+// The browser's MCP dialog asks the agent: `op` "list" (its servers, which
+// it pushes as `mcp`), "add" (`name`, `server` as .mcp.json writes one) or
+// "remove" (`name`).
+@ rem_mcp i id s guid s op s name Json server → i {
+    : Json o ( json_obj_new )
+    : b _1 ( json_obj_set o `t` ( json_str_lit `mcp` ) )
+    : b _2 ( json_obj_set o `op` ( json_str_lit op ) )
+    : b _3 ( json_obj_set o `name` ( json_str_lit name ) )
+    ? ( json_is_obj server ) { : b _4 ( json_obj_set o `server` ( json_clone server ) ) } {}
+    ^ ( __rem_send id guid o 0 )
 }
 
 // The owner `guid` ends session `id`: it closes as the agent's own close
@@ -1030,7 +1053,7 @@ $ `weblog.nu`
                         . r id ( __rem_str o `secret` ) ( __rem_str o `code` ) ( __rem_str o `owner` ) ( __rem_str o `client` ) ( __rem_str o `cwd` ) ( __rem_str o `model` ) ( __rem_str o `title` )
                         ( __rem_jint o `created` ) ( __rem_jint o `updated` ) now evs ( string_new ) ( string_new ) F ( __rem_jint o `ask_id` ) ( __rem_str o `ask_text` ) inbox
                         ( __rem_jbool o `closed` ) now F now ( __rem_str o `tokens` ) sq ( __rem_jint o `answered` ) eb ef gap F
-                        ( __rem_state_files o inbox )
+                        ( __rem_state_files o inbox ) ( string_new )
                     } ) )
                     = loaded + loaded 1
                 }

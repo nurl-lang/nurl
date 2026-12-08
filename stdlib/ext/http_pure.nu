@@ -36,10 +36,18 @@
 //     (std/net_sim.nu's netsim_dialer). TLS is the kernel's only, until a
 //     TLS connection can run over a dialed one (#250).
 //
-// Error codes are the NURL_HTTP_ERR_* integers from stdlib/runtime.c §14
+// Error codes are the NURL_HTTP_ERR_* integers from stdlib/runtime_ffi.c
 // (0 ok, 1 connect, 2 timeout, 3 tls, 4 dns, 5 invalid-url, 6 other,
-// 7 response body over the caller's cap), so http.nu maps them straight
-// onto HttpErr without translation.
+// 7 response body over the caller's cap, 8 invalid header), so http.nu
+// maps them straight onto HttpErr without translation. 8 is a request
+// whose headers cannot be formed: a header blob that is not header lines,
+// or a User-Agent with a control byte (hp_headers_ok) — refused before
+// anything is sent, so a value cannot end its line and start a header of
+// its own.
+//
+//   ( hp_header_name_ok s name )   → b  a header name: 1+ RFC 9110 token bytes
+//   ( hp_header_value_ok s value ) → b  no control byte but tab (no CR, no LF)
+//   ( hp_headers_ok s blob )       → b  "Name: value" lines, each ended by CRLF or LF
 
 $ `stdlib/core/marker.nu`
 $ `stdlib/core/string.nu`
@@ -444,6 +452,73 @@ raw : HttpConnImpl {
         = k + k 1
     }
     ^ hit
+}
+
+// A header name's byte: RFC 9110's tchar (letters, digits and
+// ! # $ % & ' * + - . ^ _ ` | ~).
+@ __hp_tchar i c → b {
+    ? | | & >= c 48 <= c 57 & >= c 65 <= c 90 & >= c 97 <= c 122 { ^ T } {}
+    ? | | | == c 33 == c 35 | == c 36 == c 37 | | == c 38 == c 39 | == c 42 == c 43 { ^ T } {}
+    ^ | | | == c 45 == c 46 | == c 94 == c 95 | | == c 96 == c 124 == c 126
+}
+
+// A header value's byte: anything but a control byte (tab is one's).
+@ __hp_vchar i c → b { ^ ! | & < c 32 != c 9 == c 127 }
+
+@ hp_header_name_ok s name → b {
+    : ( Slice u ) sv ( slice_of_str name )
+    : i n ( slice_len [u] sv )
+    ? == n 0 { ^ F } {}
+    : ~ i k 0
+    ~ < k n {
+        ? ( __hp_tchar ( slice_byte sv k ) ) {} { ^ F }
+        = k + k 1
+    }
+    ^ T
+}
+
+@ hp_header_value_ok s v → b {
+    ? == # i v 0 { ^ T } {}
+    : ( Slice u ) sv ( slice_of_str v )
+    : i n ( slice_len [u] sv )
+    : ~ i k 0
+    ~ < k n {
+        ? ( __hp_vchar ( slice_byte sv k ) ) {} { ^ F }
+        = k + k 1
+    }
+    ^ T
+}
+
+// Whether `blob` (null: none) is header lines: each a name of token
+// bytes, `:`, a value with no control byte but tab, ended by CRLF or LF
+// (the last line may be unended). A CR that does not end a line, a line
+// with no name or no colon, and an empty line (which would end the header
+// block there, the rest read as a body) are not.
+@ hp_headers_ok s blob → b {
+    ? == # i blob 0 { ^ T } {}
+    : ( Slice u ) sv ( slice_of_str blob )
+    : i n ( slice_len [u] sv )
+    : ~ i k 0
+    ~ < k n {
+        : i from k
+        ~ & < k n ( __hp_tchar ( slice_byte sv k ) ) { = k + k 1 }
+        ? | == k from >= k n { ^ F } {}
+        ? != ( slice_byte sv k ) 58 { ^ F } {}
+        = k + k 1
+        : ~ b eol F
+        ~ & < k n ! eol {
+            : i c ( slice_byte sv k )
+            ? == c 13 {
+                ? & < + k 1 n == ( slice_byte sv + k 1 ) 10 {} { ^ F }
+                = k + k 1
+                = eol T
+            } {
+                ? == c 10 { = eol T } { ? ( __hp_vchar c ) {} { ^ F } }
+            }
+            = k + k 1
+        }
+    }
+    ^ T
 }
 
 // Build the raw request bytes for one request. body_ptr/body_len carry an
@@ -939,6 +1014,12 @@ raw : HttpConnImpl {
 * u body_ptr i body_len s headers_blob s ua → HttpStreamState {
     : HttpStreamState h ( __hp_state_new conn )
     : *HttpStreamStateImpl st ( __HttpStreamState_ptr h )
+    // (a request that cannot be formed is not sent)
+    ? & ( hp_headers_ok headers_blob ) ( hp_header_value_ok ua ) {} {
+        = . st err_kind 8
+        = . st finished 1
+        ^ h
+    } {}
     ? ( nurl_str_eq method `HEAD` ) { = . st no_body 1 } {}
     : ( Vec u ) req ( __hp_build_request method host port is_https target body_ptr body_len headers_blob ua 1 )
     : i werr ( hp_conn_write . st conn req )
@@ -993,6 +1074,8 @@ i follow i maxredir i verify s ua i timeout_ms → HttpStreamState {
     : ~ i redirects 0
     : ~ HttpStreamState result @ HttpStreamState { ( shared_null [HttpStreamStateImpl] ) }
     : ~ b looping T
+    // (a request that cannot be formed is not sent)
+    ? & ( hp_headers_ok headers_blob ) ( hp_header_value_ok ua ) {} { ^ ( __hp_failed_state 8 ) }
 
     ~ looping {
         : ?Url maybe ( url_parse ( string_data cur_url ) )

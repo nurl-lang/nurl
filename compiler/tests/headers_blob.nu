@@ -72,6 +72,8 @@ $ `stdlib/ext/http.nu`
     ( nurl_println ( http_err_name # HttpErr HttpDns ) )
     ( nurl_println ( http_err_name # HttpErr HttpInvalidUrl ) )
     ( nurl_println ( http_err_name # HttpErr HttpOther ) )
+    ( nurl_println ( http_err_name # HttpErr HttpTooLarge ) )
+    ( nurl_println ( http_err_name # HttpErr HttpInvalidHeader ) )
 
     ^ 0
 }

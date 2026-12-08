@@ -17,6 +17,10 @@
 #    lists, task lists, block quotes, rules, links (inline, <auto>, bare)
 #    — and what must NOT render: javascript: links, raw HTML, a quote
 #    breaking out of an attribute.
+#    Beside the markdown: which stream frames end a reply (a failed tool
+#    call's result does not), and which MCP dialog an answer may still
+#    change (the one it was asked from: not after it closed, nor once it
+#    is opened again or for another session).
 #
 #  Run from the package dir:  ./tests/webui_md_test.sh
 # ============================================================
@@ -34,11 +38,22 @@ js = s[a + 8:s.index("</script>", a)]
 head = js[:js.index("function g(id)")]
 esc = js[js.index("function esc(s)"):js.index("function human(n)")]
 md = js[js.index("// ── markdown"):js.index("// ── clipboard")]
-open(sys.argv[2], "w", encoding="utf-8").write(head + esc + md + "\nmodule.exports = { md: md, mergeDraft: mergeDraft };\n")
+a = js.index("function streamErr(f)")
+serr = js[a:js.index("\n", a)]
+# the dialog's state, with a stand-in for the page's one element it reads
+mcp = js[js.index("var mcpSeq = 0;"):js.index("// (a command line's words")]
+mcp += js[js.index("function closeMcp()"):js.index("async function addMcp()")]
+dom = ("var remCur = null, shown = false;\n"
+       "function g(id) { return { classList: { contains: function () { return shown; }, add: function () { shown = true; }, remove: function () { shown = false; } } }; }\n")
+mcpmod = ("var mcpT = (function () {\n" + dom + mcp +
+          "\nreturn { at: mcpAt, still: mcpStill, close: closeMcp,"
+          " open: function (rem) { remCur = rem; ++mcpSeq; shown = true; }, view: function (rem) { remCur = rem; } };\n})();\n")
+open(sys.argv[2], "w", encoding="utf-8").write(head + esc + md + serr + "\n" + mcpmod +
+    "\nmodule.exports = { md: md, mergeDraft: mergeDraft, streamErr: streamErr, mcp: mcpT };\n")
 PY
 
 cat > "$WORK/run.js" <<'JS'
-const { md, mergeDraft } = require(process.argv[2]);
+const { md, mergeDraft, streamErr, mcp } = require(process.argv[2]);
 const BT = String.fromCharCode(96), F = BT + BT + BT;
 let pass = 0, fail = 0;
 function check(name, src, wants, nots) {
@@ -91,6 +106,27 @@ draft('refused draft into an empty composer', 'hello', '', 'hello');
 draft('refused draft kept beside text typed while it was out', 'hello', 'and more', 'hello\n\nand more');
 draft('a composer that already holds the refused draft is left as it is', 'hello', 'hello there', 'hello there');
 draft('an empty refused draft leaves the typed text', '', 'typed', 'typed');
+// what a frame does to the stream, what an answer may do to the dialog
+function is(name, got, want) {
+  if (got === want) { pass++; console.log('  PASS ' + name); } else { fail++; console.log('  FAIL ' + name + '\n    got: ' + JSON.stringify(got)); }
+}
+is('a failed tool call does not end the reply', streamErr({ t: 'tool_result', name: 'echo', text: 'no', error: true }), '');
+is('a call that went well does not either', streamErr({ t: 'tool_result', name: 'echo', text: 'ok', error: false }), '');
+is('the stream\'s own error ends it', streamErr({ error: 'this conversation was deleted' }), 'this conversation was deleted');
+mcp.open(null);
+const a1 = mcp.at();
+is('an answer to the open dialog may change it', mcp.still(a1), true);
+mcp.close();
+is('… not once the dialog is closed', mcp.still(a1), false);
+mcp.open(null);
+is('… nor when it is opened again', mcp.still(a1), false);
+const a2 = mcp.at();
+mcp.open('r-7');
+is('… nor when it is opened for a remote session', mcp.still(a2), false);
+const a3 = mcp.at();
+is('… and that session\'s own answer may', mcp.still(a3), true);
+mcp.view('r-8');
+is('… but not once the page shows another session', mcp.still(a3), false);
 console.log('webui_md_test: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
 JS

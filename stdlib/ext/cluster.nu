@@ -123,6 +123,7 @@ $ `stdlib/core/rcbox.nu`
         HttpInvalidUrl → @ ClusterErr { ClNet }
         HttpOther → @ ClusterErr { ClNet }
         HttpTooLarge → @ ClusterErr { ClNet }
+        HttpInvalidHeader → @ ClusterErr { ClSerialize }
     }
 }
 

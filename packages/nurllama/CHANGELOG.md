@@ -2,6 +2,112 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.37.0]
+
+### Added
+
+- **The web chat's model calls the tools of MCP servers.** The page's
+  *MCP servers…* dialog (beside *System prompt…*) lists the servers with
+  their status and tools, adds one — a command started on the server's
+  machine (stdio, with an optional environment) or a URL (Streamable
+  HTTP: session id, event-stream replies, optional headers) — and
+  removes one. They are kept in `$NURLLAMA_HOME/config.json` under
+  `mcp_servers`, as `.mcp.json` writes them (`cfg_save` keeps them; a
+  file with only them is not a `start` config), start when added or when
+  a chat first wants them, and are started again when they exit.
+  `GET`/`POST /web/mcp`, `DELETE /web/mcp/:name`. The dialog says that a
+  command runs as nurllama's user, for anyone with the token.
+  A server is started (its program or handshake, and `tools/list`) with
+  no lock held: the list, the other servers' calls and the chats go on
+  meanwhile (`starting` in the list), and what came of it is kept only
+  when the server is still the one started — one removed or added again
+  meanwhile is not changed; a chat starts the servers it wants before it
+  takes the generation lock, so a slow start holds up that reply only —
+  and only when its model may be offered tools (a model whose template
+  takes none, or no model, waits for no server).
+  A header's name must be a token and its value hold no line break or
+  control character. A credential in one of the forms recognised — an `Authorization`,
+  `Proxy-Authorization` or `Cookie` header, a header whose name holds
+  `token`, `secret`, `password`, `api-key` or `apikey`, or a user or
+  password in the URL — is refused over plain `http://` to a machine
+  other than this one (localhost, 127.x.x.x, `[::1]`). A credential in
+  the query string (`?token=…`) or under another header name is not
+  recognised, and is sent as given.
+- Every request that changes something under `/web/` (POST, PUT, PATCH,
+  DELETE) is refused (403) when a browser sent it from another site's
+  page: an `Origin` that is not this server's own (`http://` or
+  `https://` and the request's `Host`), or `Sec-Fetch-Site` other than
+  `same-origin` / `none`; and a body (all but an upload's) must be sent
+  as `application/json`, which no page can send to another site without
+  a CORS preflight the server does not grant. A client that is not a
+  browser (curl, ncode) sends no `Origin` and is not refused for it. A
+  server with no token that the network reaches (not bound to
+  localhost) adds no command server through the page — anyone there
+  could run commands as nurllama's user; a URL server is added.
+- An open server (no token) that listens on this machine only answers
+  only a request made to it by such a name — a `Host` of `localhost`,
+  `127.0.0.0/8` written as four numbers or `[::1]`, with a port of digits
+  or none — and refuses every other request (403, whatever its route):
+  a page whose name was made to point at `127.0.0.1` (DNS rebinding)
+  sends its own name as `Host`, and as an `Origin` that then agrees. A
+  server with a token answers any `Host` (the token is what is asked; a
+  TLS proxy in front of the loopback listener forwards the public name),
+  and so does an open one the network reaches. The README says which
+  names a server answers to.
+- A web chat offers the model the servers' tools through its own chat
+  template, runs each call it makes and goes on with the result — 16
+  rounds at most: the last is offered no tools, and a `note` frame says
+  why. The stream carries `tool` and `tool_result` frames, shown folded
+  in the reply (a failed call's result does not end the reply); the
+  conversation keeps each call as it was sent — its name and its JSON
+  arguments, a `tool_call` message — and each result (`tool`), so a
+  later turn, the context count and the page see them as made (`calls`
+  on the stored reply). Each round is kept when it ends: a round after it
+  that fails, or a client that leaves, does not take it away. A model
+  whose template takes no tools is not offered them: the start frame's
+  `note` and the dialog say so.
+- Every tool has a name of its own for the model: its own, else
+  `<server>__<tool>`, numbered when that is taken too — made names
+  counted. A reply's calls go to the server and tool each name meant
+  when the reply began; one removed or replaced since is not called.
+- A call is sent once. A call runs inside a reply, which holds the
+  generation lock, so no server is started inside one: a server that
+  ended its HTTP session (HTTP 404 to its session id — it did not take
+  the call) or a program that had exited before the call is started
+  again on a thread of its own, and the call fails at once, not made,
+  its result telling the model it may call again. A call cut off — the
+  program exited, the connection broke, an answer over 16 MiB — is not
+  sent again: its result says its outcome is not known, and the program
+  is started again the same way for the next call.
+- A remote session's MCP dialog acts on ncode's servers:
+  `POST /web/remote/:id/mcp {op, name, server}` reaches the agent's poll
+  as `{t: "mcp", …}`, and the servers the agent pushes (`mcp`) reach the
+  browser.
+- The servers are spoken to through the standard library's
+  `stdlib/ext/mcp_conn.nu` (stdio or Streamable HTTP), as ncode's are;
+  `tests/mcp_echo.py`, a stdio and HTTP test server; `tests/mcp_test.nu`
+  (src/mcp.nu by itself: names, a reply's servers, cut-off calls, ended
+  sessions, slow starts, a server removed while it starts), run by
+  `tests/webui_test.sh` [5/6] with cross-site requests, an open server on
+  the network, requests under another name (DNS rebinding), a server
+  with a token behind a proxy's name, a slow start beside a generation
+  (with a model: that generation completes) and a chat no model can
+  give; a tool turn with a model, and a client that leaves after a call.
+
+### Changed
+
+- Needs toolchain 0.100.0 (`nurl-version`): the MCP client is the
+  standard library's `stdlib/ext/mcp_conn.nu`, new in it.
+- The config file is written owner-only (it holds the token and the MCP
+  servers' headers and environments), and every change to it is one
+  read-change-write under one lock (`cfg_save`, the MCP servers' saves).
+  A config file that is there but is not a JSON object is an error — the
+  MCP servers are not loaded from it, and no save writes over it —
+  instead of being taken as empty.
+- The MCP dialog's answers change only the dialog they were asked from:
+  one that comes after it was closed, opened again or opened for another
+  session draws, clears and closes nothing.
+
 ## [0.36.0] — 2026-12-08
 
 ### Added

@@ -188,20 +188,25 @@ $ `config.nu`
         ( nurl_eprint `ncode: this system names no config directory: the settings hold for this session only\n` )
         ^
     } {}
-    ?? ( config_user_load file ) {
-        T j → {
-            ( json_obj_set j `base_url` ( json_str_lit ( string_data . c base_url ) ) )
-            ( json_obj_set j `api_key_env` ( json_str_lit ( string_data . c key_env ) ) )
-            ( json_obj_set j `model` ( json_str_lit ( string_data . c model ) ) )
-            ( json_obj_set j `auto_yes` ( json_bool . c auto_yes ) )
-            ( json_obj_set j `show_thinking` ( json_bool . c show_thinking ) )
-            ( json_obj_set j `command_timeout_ms` ( json_int . c cmd_timeout_ms ) )
-            ? ( config_user_store file j ) {
-                ( nurl_print `\nSaved to ` )
-                ( nurl_print file )
-                ( nurl_print `\n\n` )
-            } { ( nurl_eprint `ncode: the settings hold for this session only\n` ) }
-        }
-        F → { ( nurl_eprint `ncode: the settings hold for this session only\n` ) }
+    // (read, changed and stored under the file's lock: config_user_update)
+    : String why ( config_user_update file \ Json j → v { ( __wizard_set j c ) } )
+    ? == 0 ( string_len why ) {
+        ( nurl_print `\nSaved to ` )
+        ( nurl_print file )
+        ( nurl_print `\n\n` )
+    } {
+        ( nurl_eprint `ncode: ` )
+        ( nurl_eprint ( string_data why ) )
+        ( nurl_eprint `: the settings hold for this session only\n` )
     }
+}
+
+// The wizard's settings, into the user's config `j`.
+@ __wizard_set Json j Config c → v {
+    ( json_obj_set j `base_url` ( json_str_lit ( string_data . c base_url ) ) )
+    ( json_obj_set j `api_key_env` ( json_str_lit ( string_data . c key_env ) ) )
+    ( json_obj_set j `model` ( json_str_lit ( string_data . c model ) ) )
+    ( json_obj_set j `auto_yes` ( json_bool . c auto_yes ) )
+    ( json_obj_set j `show_thinking` ( json_bool . c show_thinking ) )
+    ( json_obj_set j `command_timeout_ms` ( json_int . c cmd_timeout_ms ) )
 }
