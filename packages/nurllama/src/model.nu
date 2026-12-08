@@ -2527,6 +2527,11 @@ $ `stdlib/core/slice.nu`
     ? & | | is_llada2 is_glm is_q35m | | < . m n_expert 1 < . m n_expert_used 1 < . m moe_ff 1 {
         ^ ( __lm_err `nurllama: MoE model is missing its expert hyperparameters` )
     } {}
+    // (the router's bounds — any number of experts, kernels.nu's
+    // lk_moe_route: at most 32 a token, 64 groups)
+    ? & > . m n_expert 0 | > . m n_expert_used 32 > . m n_group 64 {
+        ^ ( __lm_err `nurllama: MoE model routes more than 32 experts a token, or has more than 64 expert groups` )
+    } {}
     // qwen35moe's router, as llama.cpp's build_moe_ffn runs it for this
     // architecture whatever the file states: the softmax over every
     // expert's logit, the top n_expert_used, their weights renormalised
@@ -6951,8 +6956,12 @@ $ `stdlib/core/slice.nu`
 // head over the whole vocabulary, for a check against a reference (the
 // `mtplogits` tap, tests/qwen35moe_test.sh).
 @ llm_mtp_logits Llm h → ( Vec f ) {
+    // (a download that failed leaves logits_host as the last main-model
+    // evaluation wrote it: raised, never printed as the block's)
     ( __lm_with h \ inout LlmImpl m → v {
-        : b _d ( gk_dbuf_download_host . m kit ( gk_buf_view . m logitsd 0 . m n_vocab ) . m logits_host )
+        ? ( gk_dbuf_download_host . m kit ( gk_buf_view . m logitsd 0 . m n_vocab ) . m logits_host ) {} {
+            ( __lm_fail `nurllama: the device failed handing back the MTP block's logits` )
+        }
     } )
     ^ ( llm_logits_row h 0 )
 }

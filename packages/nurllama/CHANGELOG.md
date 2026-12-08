@@ -137,6 +137,25 @@ All notable changes to the `nurllama` package.
   (with a model: that generation completes) and a chat no model can
   give; a tool turn with a model, and a client that leaves after a call.
 
+### Fixed
+
+- The on-device MoE router takes any number of experts. Its serial form
+  held 256 scores a position in per-thread arrays and walked all the
+  experts. The checked kernel stores nothing out of range and clamps
+  reads, so the memory stayed safe, but past 256 experts the picks were
+  wrong. On a 300-expert checkpoint the logits were 0.13 of the span off.
+  Its CUDA form ran only up to 256 experts, one a thread. Now:
+  - the serial form writes the scores over the router's logits, row for
+    row;
+  - the CUDA form gives each thread every 256th expert;
+  - up to 256 experts, the CUDA form's choices and weights are bit for
+    bit what they were.
+
+  This affects models with more than 256 experts, such as
+  Qwen3.5-397B-A17B with 512. A model routing more than 32 experts a token
+  or with more than 64 groups is refused at load (the arrays left), where
+  it ran wrong before.
+
 ### Changed
 
 - Needs toolchain 0.100.0 (`nurl-version`): the MCP client is the

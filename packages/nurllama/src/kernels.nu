@@ -4145,20 +4145,18 @@ if (ex >= 0) {
 
 // On-device MoE router: one thread per position. The gating scores —
 // sigmoid (gating 0: llada2, glm-dsa) or a softmax over the experts
-// (gating 1: gemma4) —, the selection-only expert bias (all layers' biases
-// in `bias`, this layer's at `boff`), the group-limited top-k (the best
-// `topk_group` groups by their top-2 biased sums, then the best `n_used`
-// experts inside them), and the assignment table — expid[pos·n_used + j]
-// and its weight (the UNBIASED score, normalised, scaled, and times the
-// expert's own scale: `escale` at `boff`, all ones but gemma4's) —
-// written straight to the device.
-// Per-thread arrays bound n_expert ≤ 256, n_group ≤ 64, n_used ≤ 32 (the
-// LLaDA2 shapes: 256 / 8 / 8).
+// (gating 1: gemma4, qwen4exp, qwen35moe) —, the selection-only expert
+// bias (all layers' biases in `bias`, this layer's at `boff`), the
+// group-limited top-k (the best `topk_group` groups by their top-2 biased
+// sums, then the best `n_used` experts inside them), and the assignment
+// table — expid[pos·n_used + j] and its weight (the UNBIASED score,
+// normalised, scaled, and times the expert's own scale: `escale` at
+// `boff`, all ones but gemma4's) — written straight to the device.
+// The scores take the place of the logits, row for row (the router is
+// their last reader), so any number of experts fits; the per-thread arrays
+// bound n_group ≤ 64 and n_used ≤ 32 (lk_moe_route refuses more).
 @ __lk_moe_route → s {
-    ^ `LOCAL_F(sc, 256);
-LOCAL_F(bs, 256);
-LOCAL_L(allowed, 256);
-LOCAL_F(gsc, 64);
+    ^ `LOCAL_F(gsc, 64);
 LOCAL_L(gkeep, 64);
 LOCAL_L(chosen, 32);
 if (gid < count) {
@@ -4170,9 +4168,9 @@ if (gid < count) {
         for (long long e = 0; e < n_expert; e++) { lsum += expf(LD(logits, lg + e) - lmax); }
     }
     for (long long e = 0; e < n_expert; e++) {
-        float s = (gating == 1) ? expf(LD(logits, lg + e) - lmax) / lsum : 1.0f / (1.0f + expf(-LD(logits, lg + e)));
-        ST(sc, e, s);
-        ST(bs, e, s + LD(bias, boff + e));
+        float l = LD(logits, lg + e);
+        float s = (gating == 1) ? expf(l - lmax) / lsum : 1.0f / (1.0f + expf(-l));
+        ST(logits, lg + e, s);
     }
     long long per = (n_group > 0) ? n_expert / n_group : n_expert;
     if (n_group > 1) {
@@ -4180,7 +4178,7 @@ if (gid < count) {
             float m1 = -1e30f;
             float m2 = -1e30f;
             for (long long k = 0; k < per; k++) {
-                float v = LD(bs, g * per + k);
+                float v = LD(logits, lg + g * per + k) + LD(bias, boff + g * per + k);
                 if (v > m1) { m2 = m1; m1 = v; } else { if (v > m2) { m2 = v; } }
             }
             ST(gsc, g, m1 + m2);
@@ -4194,27 +4192,25 @@ if (gid < count) {
             }
             if (best >= 0) { ST(gkeep, best, 1); }
         }
-        for (long long e = 0; e < n_expert; e++) { ST(allowed, e, LD(gkeep, e / per)); }
-    } else {
-        for (long long e = 0; e < n_expert; e++) { ST(allowed, e, 1); }
     }
     for (long long r = 0; r < n_used; r++) {
         long long best = -1;
         float bv = -1e30f;
         for (long long e = 0; e < n_expert; e++) {
-            if (LD(allowed, e) != 0) {
+            if (n_group <= 1 || LD(gkeep, e / per) != 0) {
                 long long taken = 0;
                 for (long long t = 0; t < r; t++) { if (LD(chosen, t) == e) { taken = 1; } }
-                if (taken == 0 && LD(bs, e) > bv) { bv = LD(bs, e); best = e; }
+                float b = LD(logits, lg + e) + LD(bias, boff + e);
+                if (taken == 0 && b > bv) { bv = b; best = e; }
             }
         }
         ST(chosen, r, best);
     }
     float wsum = 0.0f;
-    for (long long r = 0; r < n_used; r++) { if (LD(chosen, r) >= 0) { wsum += LD(sc, LD(chosen, r)); } }
+    for (long long r = 0; r < n_used; r++) { if (LD(chosen, r) >= 0) { wsum += LD(logits, lg + LD(chosen, r)); } }
     for (long long r = 0; r < n_used; r++) {
         long long e = LD(chosen, r);
-        float w = (e >= 0) ? LD(sc, e) : 0.0f;
+        float w = (e >= 0) ? LD(logits, lg + e) : 0.0f;
         if (norm != 0) { w = w / (wsum + 1e-20f); }
         w *= (float)scale;
         if (e >= 0) { w *= LD(escale, boff + e); }
@@ -4225,72 +4221,85 @@ if (gid < count) {
 }
 
 @ lk_moe_route GpuKit kit GkBuf logits GkBuf bias GkBuf escale i boff GkBuf expid GkBuf wts i gating i n_expert i n_group i topk_group i n_used f scale i norm i count inout ( Vec GkLaunch ) plan → b {
+    // (the routers' per-thread and shared arrays: 64 groups, 32 picks)
+    ? | > n_group 64 > n_used 32 {
+        ( nurl_eprintln `nurllama: the MoE router takes at most 64 expert groups and 32 experts a token` )
+        ^ F
+    } {}
     : ~ GkCall c ( gk_call_new )
-    ( gk_call_dev_in c `logits` logits ) ( gk_call_dev_in c `bias` bias ) ( gk_call_dev_in c `escale` escale ) ( gk_call_dev c `expid` expid ) ( gk_call_dev c `wts` wts )
+    ( gk_call_dev c `logits` logits ) ( gk_call_dev_in c `bias` bias ) ( gk_call_dev_in c `escale` escale ) ( gk_call_dev c `expid` expid ) ( gk_call_dev c `wts` wts )
     ( gk_call_i64 c `gating` gating )
     ( gk_call_i64 c `boff` boff ) ( gk_call_i64 c `n_expert` n_expert ) ( gk_call_i64 c `n_group` n_group ) ( gk_call_i64 c `topk_group` topk_group )
     ( gk_call_i64 c `n_used` n_used ) ( gk_call_f64 c `scale` scale ) ( gk_call_i64 c `norm` norm ) ( gk_call_i64 c `count` count )
-    // CUDA, no expert groups, 256 experts at most: a block a position and a
-    // thread an expert (one thread walking 256 experts n_used times took
-    // 470 µs a layer — most of Qwen4-35B-A3B's decode step). The same
-    // choice as the serial form: the n_used best biased scores, of equal
-    // ones the lowest index; the weights normalised in the order chosen.
-    ? & & & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) <= n_group 1 <= n_expert 256 <= n_used 32 {
-        ^ ( _lk_rec kit c `nl_moe_route_b` `SHARED_F(sc, 256);
-SHARED_F(bs, 256);
-SHARED_F(rv, 256);
+    // CUDA, no expert groups: a block a position, its 256 threads taking
+    // the experts in turn (expert e on thread e mod 256 — one each up to
+    // 256 experts; one thread walking 256 experts n_used times took 470 µs
+    // a layer, most of Qwen4-35B-A3B's decode step). The same choice as
+    // the serial form: the n_used best biased scores, of equal ones the
+    // lowest index; the weights normalised in the order chosen. (It reads
+    // the logits and leaves them.)
+    ? & & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) <= n_group 1 <= n_used 32 {
+        ^ ( _lk_rec kit c `nl_moe_route_b` `SHARED_F(rv, 256);
 SHARED_L(ri, 256);
-SHARED_L(taken, 256);
 SHARED_L(chosen, 32);
 long long p = bid;
-int e = (int)tid;
-bool live = e < n_expert;
+int t = (int)tid;
 long long lg = p * n_expert;
-float v = live ? LD(logits, lg + e) : -1e30f;
 // (the softmax's max and sum: formed whatever the gating, a uniform
 // sequence of barriers; the sigmoid gating ignores them)
-ST(rv, e, v);
+float mxl = -1e30f;
+for (long long e = t; e < n_expert; e += 256) { mxl = fmaxf(mxl, LD(logits, lg + e)); }
+ST(rv, t, mxl);
 SYNC();
-for (int s = 128; s > 0; s >>= 1) { if (e < s) { ST(rv, e, fmaxf(LD(rv, e), LD(rv, e + s))); } SYNC(); }
+for (int s = 128; s > 0; s >>= 1) { if (t < s) { ST(rv, t, fmaxf(LD(rv, t), LD(rv, t + s))); } SYNC(); }
 float mx = LD(rv, 0);
 SYNC();
-ST(rv, e, live ? expf(v - mx) : 0.0f);
+float sml = 0.0f;
+for (long long e = t; e < n_expert; e += 256) { sml += expf(LD(logits, lg + e) - mx); }
+ST(rv, t, sml);
 SYNC();
-for (int s = 128; s > 0; s >>= 1) { if (e < s) { ST(rv, e, LD(rv, e) + LD(rv, e + s)); } SYNC(); }
+for (int s = 128; s > 0; s >>= 1) { if (t < s) { ST(rv, t, LD(rv, t) + LD(rv, t + s)); } SYNC(); }
 float sum = LD(rv, 0);
 SYNC();
-float sco = gating == 1 ? expf(v - mx) / sum : 1.0f / (1.0f + expf(-v));
-ST(sc, e, live ? sco : 0.0f);
-ST(bs, e, live ? sco + LD(bias, boff + e) : -1e30f);
-ST(taken, e, live ? 0 : 1);
-SYNC();
 for (long long r = 0; r < n_used; r++) {
-    ST(rv, e, LD(taken, e) == 0 ? LD(bs, e) : -3e38f);
-    ST(ri, e, e);
+    // this thread's best untaken expert (ascending: of equal ones the
+    // first), then the block's
+    float bv = -3e38f;
+    long long bi = -1;
+    for (long long e = t; e < n_expert; e += 256) {
+        long long tk = 0;
+        for (long long q = 0; q < r; q++) { if (LD(chosen, q) == e) { tk = 1; } }
+        float v = LD(logits, lg + e);
+        float b = (gating == 1 ? expf(v - mx) / sum : 1.0f / (1.0f + expf(-v))) + LD(bias, boff + e);
+        if (tk == 0 && b > bv) { bv = b; bi = e; }
+    }
+    ST(rv, t, bv);
+    ST(ri, t, bi);
     SYNC();
     for (int s = 128; s > 0; s >>= 1) {
-        if (e < s) {
-            float a1 = LD(rv, e);
-            float a2 = LD(rv, e + s);
-            long long i1 = LD(ri, e);
-            long long i2 = LD(ri, e + s);
-            if (a2 > a1 || (a2 == a1 && i2 < i1)) { ST(rv, e, a2); ST(ri, e, i2); }
+        if (t < s) {
+            float a1 = LD(rv, t);
+            float a2 = LD(rv, t + s);
+            long long i1 = LD(ri, t);
+            long long i2 = LD(ri, t + s);
+            if (a2 > a1 || (a2 == a1 && i2 >= 0 && (i1 < 0 || i2 < i1))) { ST(rv, t, a2); ST(ri, t, i2); }
         }
         SYNC();
     }
     long long best = LD(rv, 0) > -2e38f ? LD(ri, 0) : -1;
-    if (e == 0) { ST(chosen, r, best); }
-    if (best >= 0 && e == best) { ST(taken, e, 1); }
+    if (t == 0) { ST(chosen, r, best); }
     SYNC();
 }
-// (q, not r: a name the whole block keeps in step stays one — the barrier
-// checker reads names, not scopes)
-if (e == 0) {
+if (t == 0) {
     float wsum = 0.0f;
-    for (long long q = 0; q < n_used; q++) { if (LD(chosen, q) >= 0) { wsum += LD(sc, LD(chosen, q)); } }
     for (long long q = 0; q < n_used; q++) {
         long long ce = LD(chosen, q);
-        float w = (ce >= 0) ? LD(sc, ce) : 0.0f;
+        if (ce >= 0) { float v = LD(logits, lg + ce); wsum += gating == 1 ? expf(v - mx) / sum : 1.0f / (1.0f + expf(-v)); }
+    }
+    for (long long q = 0; q < n_used; q++) {
+        long long ce = LD(chosen, q);
+        float v = (ce >= 0) ? LD(logits, lg + ce) : 0.0f;
+        float w = (ce >= 0) ? (gating == 1 ? expf(v - mx) / sum : 1.0f / (1.0f + expf(-v))) : 0.0f;
         if (norm != 0) { w = w / (wsum + 1e-20f); }
         w *= (float)scale;
         if (ce >= 0) { w *= LD(escale, boff + ce); }

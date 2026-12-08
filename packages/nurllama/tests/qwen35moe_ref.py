@@ -19,7 +19,9 @@
 # changes the output.
 #
 # usage:
-#   qwen35moe_ref.py make <outdir> <tokenizer-dir>  write the HF checkpoint
+#   qwen35moe_ref.py make <outdir> <tokenizer-dir> [<experts> <top-k>]
+#                                                   write the HF checkpoint
+#                                                   (16 experts, 4 a token)
 #   qwen35moe_ref.py mtp <outdir>                   give it an MTP block
 #   qwen35moe_ref.py logits <hfdir> "<id id …>" [q8_0]
 #                                                   final-position logits
@@ -38,7 +40,7 @@ import sys
 import torch
 
 
-def make(outdir, tokdir):
+def make(outdir, tokdir, n_exp=16, top_k=4):
     from transformers import Qwen3_5MoeTextConfig, Qwen3_5MoeForCausalLM
     torch.manual_seed(3535)
     cfg = Qwen3_5MoeTextConfig(
@@ -55,8 +57,8 @@ def make(outdir, tokdir):
         linear_num_value_heads=4,
         moe_intermediate_size=64,
         shared_expert_intermediate_size=48,
-        num_experts=16,
-        num_experts_per_tok=4,
+        num_experts=n_exp,
+        num_experts_per_tok=top_k,
         eos_token_id=248044,
         bos_token_id=248044,
         rope_parameters={"rope_type": "default", "rope_theta": 10_000_000.0, "partial_rotary_factor": 0.25,
@@ -224,7 +226,7 @@ def mtp_logits(m, hfdir, ids):
 def main():
     cmd = sys.argv[1]
     if cmd == "make":
-        make(sys.argv[2], sys.argv[3])
+        make(sys.argv[2], sys.argv[3], *[int(a) for a in sys.argv[4:6]])
         return
     if cmd == "mtp":
         add_mtp(sys.argv[2])

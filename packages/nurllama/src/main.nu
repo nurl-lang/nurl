@@ -1268,6 +1268,14 @@ $ `stdlib/core/slice.nu`
         ?? ( llm_open mparg ? > nm 2000 + nm 48 2048 ) {
             T mm → {
                 ? ( llm_mtp_on mm ) {} { ^ ( __nl_err ( string_from `nurllama: mtplogits: the model has no MTP block loaded` ) ) }
+                // (positions 0 … nm − 2, the trunk's and the block's: the
+                // context the device gave must hold them — it can be less
+                // than asked)
+                ? > - nm 1 ( llm_n_ctx mm ) {
+                    : String ce ( string_from `nurllama: mtplogits: ` )
+                    ( string_push_int ce - nm 1 ) ( string_push_str ce ` positions, but the context holds ` ) ( string_push_int ce ( llm_n_ctx mm ) )
+                    ^ ( __nl_err ce )
+                } {}
                 : ( Vec i ) pre ( vec_new [i] )
                 : ~ i k 0
                 ~ < k - nm 1 { ( vec_push [i] pre ( vec_at [i] mids k ) ) = k + k 1 }

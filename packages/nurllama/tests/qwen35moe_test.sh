@@ -25,7 +25,9 @@
 #       (NURLLAMA_EXPERT_SLOTS — fewer slots than a token picks, so a
 #       position's experts go through in rounds): the logits and the greedy
 #       text of the all-resident run, byte for byte
-#    5. the MTP block (in the file, as the published GGUFs carry it), on
+#    5. a checkpoint of 300 experts, 8 a token (more than the 256 the
+#       router once held): logits and greedy text as in 1 and 2
+#    6. the MTP block (in the file, as the published GGUFs carry it), on
 #       CUDA: it loads; its logits after a short prompt, a longer one and
 #       one past a prefill chunk match a torch forward of the block
 #       (`nurllama mtplogits`, `qwen35moe_ref.py mtplogits`); and drafting
@@ -89,13 +91,13 @@ if [ -z "$TOK" ]; then
     done
 fi
 
-echo "[1/6] build nurllama"
+echo "[1/7] build nurllama"
 if ! $NURL src/main.nu "$WORK/nurllama" >/dev/null 2>"$WORK/build.err"; then
     echo "FAIL: could not build nurllama:"; tail -5 "$WORK/build.err"; exit 1
 fi
 NL="$WORK/nurllama"
 
-echo "[2/6] the tiny checkpoint, through llama.cpp's converter"
+echo "[2/7] the tiny checkpoint, through llama.cpp's converter"
 HF="$WORK/hf"
 if ! "$PY" tests/qwen35moe_ref.py make "$HF" "$TOK" >"$WORK/make.log" 2>&1 || ! "$PY" tests/qwen35moe_ref.py mtp "$HF" >>"$WORK/make.log" 2>&1; then
     echo "FAIL: could not make the checkpoint:"; tail -5 "$WORK/make.log"; exit 1
@@ -159,7 +161,7 @@ parity() {
     done
 }
 
-echo "[3/6] a short prompt, a longer one, one past a prefill chunk"
+echo "[3/7] a short prompt, a longer one, one past a prefill chunk"
 SHORT="The capital of France is"
 parity "short prompt" "$SHORT" 16
 LONG="In 1905 Albert Einstein published four papers that changed physics: on the photoelectric effect, on Brownian motion, on special relativity, and on the equivalence of mass and energy. Each of them answered a question that had puzzled physicists for years. A century later, the photoelectric effect underlies every digital camera, Brownian motion is the basis of how we model diffusion in cells and markets, and special relativity is corrected for in every GPS receiver. The fourth paper gave us the most famous equation in science, and together they"
@@ -169,7 +171,7 @@ for i in 1 2 3 4 5 6 7 8 9; do BIG="$BIG Section $i. $LONG"; done
 N=$(ntok "$BIG"); [ "$N" -gt 512 ] && ok "the big prompt is $N tokens (more than one 512-position chunk)" || bad "big prompt only $N tokens"
 parity "big prompt" "$BIG" 8
 
-echo "[4/6] q8_0"
+echo "[4/7] q8_0"
 for P in "$LONG" "$BIG"; do
     "$PY" tests/qwen35moe_ref.py logits "$HF" "$("$NL" tokenize "$Q" "$P")" q8_0 > "$WORK/ref.logits" 2>/dev/null
     NURLLAMA_G8=0 "$NL" logits "$Q" "$P" > "$WORK/q8.logits"
@@ -180,7 +182,7 @@ for P in "$LONG" "$BIG"; do
     logits_close "$WORK/q8g.logits" "$WORK/ref.logits" 1e-2 && ok "q8_0 ($(ntok "$P") tokens): the default path's logits too" || bad "q8_0 default path ($(ntok "$P") tokens)"
 done
 
-echo "[5/6] the routed experts streamed through the expert cache"
+echo "[5/7] the routed experts streamed through the expert cache"
 for MX in "$M" "$Q"; do
     TAG=$(basename "$MX" .gguf)
     "$NL" logits "$MX" "$BIG" > "$WORK/whole.logits"
@@ -194,7 +196,23 @@ for MX in "$M" "$Q"; do
     done
 done
 
-echo "[6/6] the MTP block"
+echo "[6/7] more experts than 256 (Qwen3.5-397B-A17B has 512)"
+# (the router once held 256 scores a position: past them its picks were
+# wrong — a checked kernel stores nothing out of range, and reads clamp)
+HF3="$WORK/hf300"
+if ! "$PY" tests/qwen35moe_ref.py make "$HF3" "$TOK" 300 8 >"$WORK/make3.log" 2>&1 || ! "$PY" tests/qwen35moe_ref.py mtp "$HF3" >>"$WORK/make3.log" 2>&1 \
+    || ! (cd "$LLAMA_CPP" && PYTHONPATH=gguf-py "$PY" convert_hf_to_gguf.py "$HF3" --outtype f32 --outfile "$WORK/tiny300-f32.gguf") >"$WORK/conv3.log" 2>&1; then
+    bad "could not make the 300-expert checkpoint"; tail -3 "$WORK/make3.log" "$WORK/conv3.log"
+else
+    M3="$WORK/tiny300-f32.gguf"
+    # (parity reads the checkpoint and its GGUF from M and HF)
+    M0="$M"; HF0="$HF"; M="$M3"; HF="$HF3"
+    parity "300 experts, 8 a token, short prompt" "$SHORT" 12
+    parity "300 experts, 8 a token, big prompt" "$BIG" 8
+    M="$M0"; HF="$HF0"
+fi
+
+echo "[7/7] the MTP block"
 # (the block drafts on CUDA only: on a host backend it is not loaded —
 # README, *Drafts* — so there the test holds that, and the CUDA checks are
 # not run. A host backend is the one that gives NURL_GPU=cpu's device.)
@@ -230,6 +248,24 @@ else
         "$NL" mtplogits "$M" $ids > "$WORK/mtp.logits" 2>"$WORK/mtp.err" || { bad "mtplogits ($n tokens) failed"; tail -2 "$WORK/mtp.err"; continue; }
         logits_close "$WORK/mtp.logits" "$WORK/ref.logits" 2e-5 && ok "MTP block ($n tokens): its logits match the torch reference" || bad "MTP block ($n tokens): logits parity"
     done
+    if [ -n "${M3:-}" ]; then
+        ids=$("$NL" tokenize "$M3" "$LONG")
+        "$PY" tests/qwen35moe_ref.py mtplogits "$HF3" "$ids" > "$WORK/ref.logits" 2>/dev/null
+        # shellcheck disable=SC2086
+        if "$NL" mtplogits "$M3" $ids > "$WORK/mtp.logits" 2>"$WORK/mtp.err"; then
+            logits_close "$WORK/mtp.logits" "$WORK/ref.logits" 2e-5 && ok "MTP block, 300 experts: its logits match the torch reference" || bad "MTP block, 300 experts: logits parity"
+        else bad "mtplogits (300 experts) failed"; tail -2 "$WORK/mtp.err"; fi
+    fi
+    # (the tap's positions are the ids but the last: as many as the context
+    # holds pass, one more is refused — not a panic in the rotary upload)
+    CTXN=4096
+    many=$(yes 1234 | head -n $((CTXN + 1)) | tr '\n' ' ')
+    # shellcheck disable=SC2086
+    "$NL" mtplogits "$M" $many > /dev/null 2>"$WORK/mtp-ctx.err" && ok "mtplogits: $CTXN positions, the whole context, pass" || { bad "mtplogits: $CTXN positions failed"; tail -2 "$WORK/mtp-ctx.err"; }
+    # shellcheck disable=SC2086
+    if "$NL" mtplogits "$M" $many 1234 > /dev/null 2>"$WORK/mtp-ctx.err"; then bad "mtplogits: $((CTXN + 1)) positions passed"; else
+        grep -q "positions, but the context holds $CTXN" "$WORK/mtp-ctx.err" && ok "mtplogits: $((CTXN + 1)) positions are refused with the context's size" || { bad "mtplogits: $((CTXN + 1)) positions: $(tail -1 "$WORK/mtp-ctx.err")"; }
+    fi
     # spec_same <label> <model> <prompt> <n>: greedy, drafting 1 and 3 a step
     # == the plain decode (drafting off); prints the last run's acceptance
     spec_same() {
