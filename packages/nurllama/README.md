@@ -54,7 +54,7 @@ resident at a time.
 | | |
 |---|---|
 | `start [-y]` | interactive setup wizard → config + a **web chat server** (below). `-y` reuses the saved config. |
-| `pull <src> [--name N]` | `hf.co/ORG/REPO/FILE.gguf` or any URL. Resumes an interrupted download. |
+| `pull <src> [--name N]` | `hf.co/ORG/REPO/FILE.gguf` (`$HF_ENDPOINT` for a mirror) or any URL. Resumes an interrupted download. A Qwen4 model's MTP file comes along, recorded in N's manifest (not a model of its own; `rm N` removes it with N). |
 | `run <model> "<prompt>"` | `-n` tokens, `--temp` (0 = greedy), `--topk`, `--topp`, `--seed`, `--ctx` |
 | `chat <model>` | interactive; uses the model's own chat template |
 | `serve [model] [--host] [--port] [--weights F]` | ollama- and OpenAI-compatible APIs + web chat UI on 11434; `model` is the default the web UI and the APIs use |
@@ -195,6 +195,21 @@ route — `/api/*`, `/v1/*` and `/web/*` — only with
 `Authorization: Bearer <token>`; an OpenAI client sends its `api_key`
 exactly that way.
 
+**Which names a server answers to.** An open server (no token) that
+listens on this machine only (`127.0.0.1`, `localhost`, `::1`) answers
+only a request made to it by such a name: its `Host` must be
+`localhost`, an address of `127.0.0.0/8` or `[::1]`, with a port or
+none; every other request is refused (403), whatever its route. A page
+whose own name was made to point at `127.0.0.1` (DNS rebinding) is, to
+the browser, its own site, so its `Origin` and `Host` agree; its `Host`
+alone gives it away, and with no token nothing else is asked. A server
+with a token answers any `Host` — the token is what is asked — so a TLS
+reverse proxy in front of it can forward to the loopback listener with
+the public name as `Host`. An open server the network reaches answers
+any `Host` too, and adds no command MCP server (see below). To put an
+open loopback server behind a proxy, have the proxy send
+`Host: localhost`, or give the server a token.
+
 ## Serving a finetuned model
 
 `--weights FILE` runs a model with its tensors taken from a safetensors
@@ -325,11 +340,11 @@ nurllama reads them from the file rather than guessing:
     rows a chunk needs go up); they gate a value into every stream, and a
     dilated convolution over the recent history adds local context.
   The tokenizer split is Qwen3.5's. On an RTX 4090 with the last layer on
-  a GTX 970 (the Q4_K_M needs both cards' memory) it prefills at ~780
-  tok/s and decodes at ~115 tok/s; llama.cpp on the 4090 alone, four
-  layers' experts on the CPU, measured 47–77 tok/s decode and ~1400
-  prefill. The separate multi-token-prediction file (`mtp-*.gguf`) is not
-  used yet.
+  a GTX 970 (the Q4_K_M needs both cards' memory) it prefills at ~2370
+  tok/s and decodes at ~130 tok/s, ~170 with the drafts of its
+  multi-token-prediction block (`mtp-*.gguf`, a file of its own: see
+  *Drafts* below); llama.cpp on the 4090 alone, four layers' experts on
+  the CPU, measured 47–77 tok/s decode and ~1400 prefill.
 
 * **llada2** — LLaDA2.x, a **diffusion** MoE, and a different *decode*,
   not just a different shape. Attention is bidirectional; generation
@@ -500,6 +515,36 @@ unsplit, boundaries and all, which is how `tests/split_test.sh` holds a
 split to the unsplit model bit for bit. The routed experts of a split MoE
 stay whole on their layers' devices (the expert cache streams through one).
 
+### Drafts: the model's own multi-token-prediction block
+
+Qwen3.5/3.8 and Qwen4 carry a multi-token-prediction (MTP) block: one more
+layer that reads the trunk's last hidden state and the next token and
+predicts the token after it. `run`, `chat`, `spec` and the server decode
+speculatively with it: each step the block drafts, the model verifies the
+drafts in one batch, and the rejection rule of speculative sampling keeps
+the model's own distribution — greedy text is the plain decode's byte for
+byte. A Qwen3.5 GGUF holds the block itself. Qwen4's repositories ship it
+as a file of its own, `mtp-<model>-<quant>.gguf`: nurllama loads the one
+named by `--mtp FILE` (or the `mtp` key of `nurllama start`'s config),
+else the one pulled with a store name (recorded in its manifest), else
+one beside a local model file, else one hub has cached from the model's
+repository and revision — of the files that fit the model, Q8_0 first,
+then BF16, F16, F32. Fetching a Qwen4 GGUF by
+its hub ref, or `nurllama pull hf.co/…`, fetches its MTP file too. The
+sidecar's own output and token tables equal the model's up to rounding and
+are not loaded; its block takes ~1.2 GB of device memory beside the model
+and its context. Under `--ctx max` the context takes that room (the block
+would cost ~80k positions of Qwen4's, or push layers to a slower device of
+a split), so the block is left off: give an explicit `--ctx N` to draft
+with it. `--mtp off` (or `NURLLAMA_MTP=0`) runs without it.
+
+A step drafts `NURLLAMA_DRAFT` tokens (`--draft N` for `run` and `spec`;
+0 is off). The default is 3 for a dense block and 1 for a MoE one: a
+verification batch of Qwen4-35B-A3B reads every position's own experts,
+so 4 positions cost ~2.1 single steps, and on an RTX 4090 one draft a step
+(~0.85 of them kept, greedy) gives ~170 tok/s against ~130 without, where
+three give no gain.
+
 ### Images: a vision projector beside the model
 
 Qwen3.5 and Qwen4 read images through a vision tower that ships as a
@@ -539,6 +584,8 @@ which is what `tests/vision_test.sh` compares with HF transformers.
 | `NURLLAMA_EXPERT_SLOTS=N` | …or of N experts (by default: only when they do not fit) |
 | `NURLLAMA_DEQUANT=host` | force the f32 reference path (debugging) |
 | `NURLLAMA_MMPROJ=FILE` | the vision projector to load with the model (`off`: none; default: found beside the model or in hub's cache) |
+| `--mtp FILE` | a Qwen4 model's MTP file (`off`: none; default: found beside the model, pulled with it or in hub's cache); `NURLLAMA_MTP=0` turns any MTP block off |
+| `NURLLAMA_DRAFT=N` | drafts a step under speculative decoding (default 3, 1 for a MoE MTP block; 0 is off) |
 | `NURLLAMA_IMAGE_TOKENS=N` | the most tokens an image takes (default 1024) |
 | `NURL_GPU_CACHE=off` | disable the compiled-kernel cache |
 
@@ -623,6 +670,10 @@ remembers it).
 | `GET /web/remote` | this browser's remote sessions |
 | `GET /web/remote/:id?v=N` | one: its state, the reply streaming, the question waiting, and its events when they changed since `events_version` `N` |
 | `POST /web/remote/:id/say` · `/answer` | `{text}` for the agent · `{id, yes}` to its question |
+| `POST /web/remote/:id/mcp` | `{op: "list" \| "add" \| "remove", name, server}` — the agent's MCP servers (ncode does it, and pushes its list as `mcp`) |
+| `GET /web/mcp` | the web chat's MCP servers: `{servers: [{name, type, line, status, error, tools}], model_tools}` (`model_tools`: 1 the model's template takes tools, 0 it does not, -1 no model loaded) |
+| `POST /web/mcp` | `{name, server}` (`server` as `.mcp.json` writes one) → saved to the config, started; the list |
+| `DELETE /web/mcp/:name` | stopped and taken out of the config; the list |
 | `POST /remote/open` · `/remote/:id/push` · `GET /remote/:id/poll?wait=S&ack=SEQ` · `POST /remote/:id/close` | the agent's side (token as for the API, plus `X-Remote-Secret`); a poll's messages stay until a later poll acknowledges their `seq` |
 
 The page's **System prompt…** button edits that prompt; it is per browser
@@ -630,7 +681,11 @@ The page's **System prompt…** button edits that prompt; it is per browser
 
 In the page: replies render as markdown — tables, headings, lists,
 emphasis, links — and every code block has a **Copy** button; a code
-block marked `mermaid` is drawn as a diagram. The bar
+block marked `mermaid` is drawn as a diagram, and one marked `svg` (or an
+`xml`/`html` block that is an `<svg>`) is shown as the image it is —
+through an image's data: URL, never as markup, so a script or a link in it
+neither runs nor loads. Both have *Source* / *SVG* / *Copy* and open
+larger on a click. The bar
 shows how many tokens the conversation takes of the model's context.
 **⎇ Branch** under a reply starts a new conversation from it, keeping the
 turns before and dropping the ones after; branches nest under their
@@ -702,6 +757,50 @@ exit closed, with `POST /remote/:id/reopen` (its secret). The session's
 secret and the browser it belongs to are stored with
 it in `$NURLLAMA_HOME/history`, beside the token config, and never
 logged.
+
+**MCP servers.** The page's **MCP servers…** button lists the servers
+whose tools the web chat's model may call — each with its status and its
+tools — and adds and removes them. A server is a command the server
+starts (`npx -y @modelcontextprotocol/server-filesystem /tmp`, with an
+optional environment) or a URL (the Streamable HTTP transport, with
+optional headers such as `Authorization: Bearer …`). They are kept in
+`$NURLLAMA_HOME/config.json` under `mcp_servers`, as `.mcp.json` writes
+them:
+
+```json
+{ "mcp_servers": {
+    "fs":   { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"] },
+    "docs": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer …" } } } }
+```
+
+**A command runs on the server's machine, as the user nurllama runs
+as: anyone who may use the web UI — whoever has its token — can start
+one.** Do not offer the page to people you would not give a shell. An
+open server (no token) that the network reaches adds no command server
+at all, and one on this machine answers only requests made to it as
+`localhost`, `127.x.x.x` or `[::1]` (see *Which names a server answers
+to* above); a request under `/web/` that changes something must come
+from the page itself (its `Origin`, `Sec-Fetch-Site`, and a JSON body).
+
+A server starts when it is added (the dialog shows whether it did, and
+why not), or after a restart the first time a chat wants it — before the
+reply takes the model, and only when the model may be offered tools —
+and then keeps running. A server is never started inside a reply: one
+that had exited before a call, or ended its HTTP session, is started
+again on its own, and that call fails at once, not made (the model is
+told it may call again); a call cut off in the middle is reported as of
+unknown outcome and never sent again. Every web chat offers
+the model their tools (a tool another server's tool already names goes
+as `server__tool`) through the model's own chat template; a model whose
+template takes no tools is not offered them, and the reply says so. The
+model's calls run as it makes them: each call and its result stream into
+the conversation, folded, and the reply goes on — 16 rounds of calls at
+most. The conversation keeps them, so a later turn sees them too.
+
+In a remote session the same dialog acts on ncode's servers instead
+(`POST /web/remote/:id/mcp`): ncode saves one to its own config file and
+starts it — asking first, as before a tool runs, unless it runs with
+`--yes`.
 
 **API sessions.** The chats API clients have with the server
 (`/v1/chat/completions`, `/api/chat`) show, read-only, to the browser a

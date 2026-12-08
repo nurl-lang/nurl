@@ -71,6 +71,7 @@ int main(int argc, char **argv) {
         for (int i = 2; i < argc; ++i) printf("%zu:%s\n", strlen(argv[i]), argv[i]);
         return 0;
     }
+    if (argc == 3 && !strcmp(argv[1], "exit")) return atoi(argv[2]);
     if (!strcmp(argv[1], "copy")) {
         char buffer[4096];
         size_t count;
@@ -193,6 +194,43 @@ int main(int argc, char **argv) {
         int code = (int)nurl_proc_spawn_wait(raw);
         nurl_proc_spawn_free(raw);
         return code;
+    }
+    /* nurl_proc_spawn_try_wait: -1 while the child runs, its exit code once
+     * it has ended, the same code again after, and proc_wait agrees. Run as
+     * `probe trywait <this probe>`: the child is the probe itself, copying
+     * stdin (it runs until stdin closes) and then exiting with a code. */
+    if (argc == 3 && !strcmp(argv[1], "trywait")) {
+        const char *copy[] = {"copy"};
+        long long raw = nurl_proc_spawn(argv[2], (const char *)copy, 1);
+        check(raw && !nurl_proc_spawn_err_kind(raw), "spawn failed");
+        Sleep(200);
+        check(nurl_proc_spawn_try_wait(raw) == -1, "a running child seen as ended");
+        nurl_proc_spawn_close_stdin(raw);
+        long long code = -1;
+        for (int i = 0; i < 1000 && code < 0; ++i) {
+            code = nurl_proc_spawn_try_wait(raw);
+            if (code < 0) Sleep(10);
+        }
+        check(code == 0, "an ended child not seen, or the wrong code");
+        check(nurl_proc_spawn_try_wait(raw) == 0, "a second ask lost the code");
+        check(nurl_proc_spawn_wait(raw) == 0, "proc_wait disagrees");
+        nurl_proc_spawn_free(raw);
+
+        const char *exit7[] = {"exit", "7"};
+        raw = nurl_proc_spawn(argv[2], (const char *)exit7, 2);
+        check(raw && !nurl_proc_spawn_err_kind(raw), "spawn failed");
+        nurl_proc_spawn_close_stdin(raw);
+        code = -1;
+        for (int i = 0; i < 1000 && code < 0; ++i) {
+            code = nurl_proc_spawn_try_wait(raw);
+            if (code < 0) Sleep(10);
+        }
+        check(code == 7, "an exit code of 7 not seen");
+        check(nurl_proc_spawn_wait(raw) == 7, "proc_wait disagrees on 7");
+        nurl_proc_spawn_free(raw);
+        check(nurl_proc_spawn_try_wait(0) == -1, "no child is not an ended one");
+        puts("try_wait: ok");
+        return 0;
     }
 #endif
     fprintf(stderr, "unsupported mode\n");

@@ -1,7 +1,7 @@
 [package]
 name = "openai"
-version = "0.1.0"
-nurl-version = "0.96.0"
+version = "0.1.1"
+nurl-version = "0.100.0"
 description = "Client for OpenAI-compatible chat APIs — OpenAI and the servers that speak its wire format (nurllama, llama.cpp, vLLM, Ollama's /v1, LM Studio, OpenRouter, …). Chat completions with tool calling, streaming over SSE assembled back into the same reply shape, the model list, and errors that carry the server's own message. Base URL, key and model are the caller's."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/nurl-lang/nurl/tree/main/packages/openai"

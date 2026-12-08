@@ -27,6 +27,21 @@
 #       stores them, on the float path (NURLLAMA_G8=0) and the default one
 #       (CUDA's int8 prefill GEMM rounds x)
 #    4. the tokenizer gives HF's ids (Qwen4's split is Qwen3.5's)
+#    5. the MTP block (a sidecar mtp-*.gguf, as the published repositories
+#       carry one): found beside the model (the best file that fits it,
+#       not the best named), named by --mtp, refused by --mtp off; pulled
+#       from a repository (a local stand-in for Hugging Face, $HF_ENDPOINT)
+#       with the model — the model's own block, recorded in its manifest,
+#       no model of its own: `rm` leaves a model named <name>.mtp, the
+#       block going with the last model holding it — and recorded, not
+#       fetched again, when hub's cache holds it; drafting 1 and 3 a step,
+#       past the QSA budget and past a
+#       prefill chunk, the greedy text is the plain decode's. The tiny
+#       block's drafts are random — every one rejected, every drafted
+#       position (the PLE conv's history among them) rolled back.
+#       QWEN4_MTP_MODEL=<a real qwen4exp GGUF, its MTP file beside it or
+#       pulled with it> adds the accepting side: the same identity with
+#       most drafts kept.
 #
 #  The CPU backend runs the logits of 1 here, not a greedy decode: its
 #  decode of the hybrid (DeltaNet) layers — AGORA-1147, fixed — is checked
@@ -57,7 +72,8 @@ elif [ -x "$REPO_ROOT/nurl.sh" ]; then NURL="$REPO_ROOT/nurl.sh"; export NURL_ST
 else NURL="nurl"; fi
 
 WORK="$(mktemp -d -t nurllama-qwen4.XXXXXX)"
-trap 'rm -rf "$WORK"' EXIT
+HFPID=""
+trap '[ -n "$HFPID" ] && kill $HFPID 2>/dev/null; rm -rf "$WORK"' EXIT
 PASS=0; FAIL=0
 ok()  { echo "  PASS $1"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL $1"; FAIL=$((FAIL+1)); }
@@ -84,13 +100,13 @@ if [ -z "$TOK" ]; then
     done
 fi
 
-echo "[1/5] build nurllama"
+echo "[1/6] build nurllama"
 if ! $NURL src/main.nu "$WORK/nurllama" >/dev/null 2>"$WORK/build.err"; then
     echo "FAIL: could not build nurllama:"; tail -5 "$WORK/build.err"; exit 1
 fi
 NL="$WORK/nurllama"
 
-echo "[2/5] the tiny checkpoint, through llama.cpp's converter"
+echo "[2/6] the tiny checkpoint, through llama.cpp's converter"
 HF="$WORK/hf"
 if ! "$PY" tests/qwen4_ref.py make "$HF" "$TOK" >"$WORK/make.log" 2>&1; then
     echo "FAIL: could not make the checkpoint:"; tail -5 "$WORK/make.log"; exit 1
@@ -103,13 +119,23 @@ CONV="$WORK/conv"; mkdir -p "$CONV"
 for f in "$HF"/*; do ln -s "$f" "$CONV/"; done
 rm "$CONV/config.json"
 "$PY" -c 'import json,sys; c=json.load(open(sys.argv[1])); c["model_type"]="qwen4_exp_text_raw"; json.dump(c, open(sys.argv[2], "w"), indent=2)' "$HF/config.json" "$CONV/config.json"
+# (the MTP block, as the published repositories ship it: a file of its own)
+if ! "$PY" tests/qwen4_ref.py mtp "$HF" >"$WORK/mtp.log" 2>&1; then
+    echo "FAIL: could not add the MTP block:"; tail -5 "$WORK/mtp.log"; exit 1
+fi
+ln -s "$HF/model-mtp.safetensors" "$CONV/"
+"$PY" -c 'import json,sys; c=json.load(open(sys.argv[1])); c["model_type"]="qwen4_exp_text_raw"; json.dump(c, open(sys.argv[2], "w"), indent=2)' "$HF/config.json" "$CONV/config.json"
+mkdir -p "$WORK/mtp"
+if ! (cd "$LLAMA_CPP" && PYTHONPATH=gguf-py "$PY" convert_hf_to_gguf.py "$CONV" --mtp --outtype q8_0 --outfile "$WORK/mtp/mtp-tiny-Q8_0.gguf") >"$WORK/conv-mtp.log" 2>&1; then
+    echo "FAIL: llama.cpp could not convert the MTP block:"; tail -5 "$WORK/conv-mtp.log"; exit 1
+fi
 for t in f32 q8_0; do
     if ! (cd "$LLAMA_CPP" && PYTHONPATH=gguf-py "$PY" convert_hf_to_gguf.py "$CONV" --no-mtp --outtype "$t" --outfile "$WORK/tiny-$t.gguf") >"$WORK/conv-$t.log" 2>&1; then
         echo "FAIL: llama.cpp could not convert ($t):"; tail -5 "$WORK/conv-$t.log"; exit 1
     fi
 done
 M="$WORK/tiny-f32.gguf"
-ok "made and converted (f32, q8_0)"
+ok "made and converted (f32, q8_0, the MTP block)"
 
 # logits_close <ours> <ref> <tolerance, of the span>
 logits_close() {
@@ -158,7 +184,7 @@ parity() {
         bad "$label: greedy parity"; echo "    ours: $our_txt"; echo "    ref : $ref_txt"; fi
 }
 
-echo "[3/5] inside the QSA budget, past it, far past it, past a prefill chunk"
+echo "[3/6] inside the QSA budget, past it, far past it, past a prefill chunk"
 SHORT="The capital of France is"
 N=$(ntok "$SHORT"); [ "$N" -lt 16 ] && ok "the short prompt is $N tokens (inside the budget of 16)" || bad "short prompt is $N tokens"
 parity "short prompt" "$SHORT" 12
@@ -172,7 +198,7 @@ for i in 1 2 3 4 5 6 7 8 9; do BIG="$BIG Section $i. $LONG"; done
 N=$(ntok "$BIG"); [ "$N" -gt 512 ] && ok "the big prompt is $N tokens (more than one 512-position chunk)" || bad "big prompt only $N tokens"
 parity "big prompt" "$BIG" 0
 
-echo "[4/5] q8_0"
+echo "[4/6] q8_0"
 Q="$WORK/tiny-q8_0.gguf"
 for P in "$MID" "$LONG"; do
     "$PY" tests/qwen4_ref.py logits "$HF" "$("$NL" tokenize "$Q" "$P")" q8_0 > "$WORK/ref.logits" 2>/dev/null
@@ -184,7 +210,7 @@ for P in "$MID" "$LONG"; do
     logits_close "$WORK/q8g.logits" "$WORK/ref.logits" 1e-3 && ok "q8_0 ($(ntok "$P") tokens): the default path's logits too" || bad "q8_0 default path ($(ntok "$P") tokens)"
 done
 
-echo "[5/5] the tokenizer vs HF"
+echo "[5/6] the tokenizer vs HF"
 if "$PY" -c 'import tokenizers' >/dev/null 2>&1; then
     for S in "The capital of France is" "  two  spaces
 and a newline
@@ -200,6 +226,146 @@ hi<|im_end|>" "naïve café — déjà vu" "$(printf 'cafe\314\201 decomposed')"
     done
 else
     echo "  SKIP (python3 tokenizers)"
+fi
+
+echo "[6/6] the MTP block's drafts"
+# (beside the model: the main file linked into the MTP file's directory)
+ln -s "$M" "$WORK/mtp/tiny.gguf"
+MM="$WORK/mtp/tiny.gguf"
+NURLLAMA_VERBOSE=1 "$NL" spec "$MM" "$SHORT" -n 4 --ctx 2048 2>"$WORK/mtp-found.err" >/dev/null
+grep -q "MTP file mtp-tiny-Q8_0.gguf: the MTP block drafts" "$WORK/mtp-found.err" && ok "the MTP file beside the model is found" || { bad "the MTP file beside the model was not found"; tail -3 "$WORK/mtp-found.err"; }
+NURLLAMA_VERBOSE=1 "$NL" spec "$M" "$SHORT" -n 4 --ctx 2048 --mtp "$WORK/mtp/mtp-tiny-Q8_0.gguf" 2>"$WORK/mtp-named.err" >/dev/null
+grep -q "the MTP block drafts" "$WORK/mtp-named.err" && ok "--mtp FILE loads it" || bad "--mtp FILE did not load it"
+if "$NL" spec "$MM" "$SHORT" -n 4 --ctx 2048 --mtp off >/dev/null 2>"$WORK/mtp-off.err"; then bad "--mtp off still drafts"; else
+    grep -q "no MTP block" "$WORK/mtp-off.err" && ok "--mtp off leaves it" || bad "--mtp off: $(tail -1 "$WORK/mtp-off.err")"
+fi
+# (the search takes the best file that FITS: the main file itself, named
+# Q8_0 so it ranks first, is not the block; the block named F16 is)
+mkdir -p "$WORK/fit"
+ln -s "$M" "$WORK/fit/tiny.gguf"
+ln -s "$M" "$WORK/fit/mtp-aaa-Q8_0.gguf"
+ln -s "$WORK/mtp/mtp-tiny-Q8_0.gguf" "$WORK/fit/mtp-tiny-F16.gguf"
+NURLLAMA_VERBOSE=1 "$NL" spec "$WORK/fit/tiny.gguf" "$SHORT" -n 4 --ctx 2048 2>"$WORK/mtp-fit.err" >/dev/null
+grep -q "MTP file mtp-tiny-F16.gguf: the MTP block drafts" "$WORK/mtp-fit.err" && ok "a better-ranked file that is not the model's block is passed over" || { bad "the search did not take the fitting MTP file"; grep "MTP file" "$WORK/mtp-fit.err" | tail -2; }
+
+# pull from a repository: a local stand-in for Hugging Face ($HF_ENDPOINT)
+# holding the main file, its block and another model's (the main file
+# again: no block of this one)
+mkdir -p "$WORK/hf/O/R"
+cp "$M" "$WORK/hf/O/R/tiny-F32.gguf"
+cp "$WORK/mtp/mtp-tiny-Q8_0.gguf" "$WORK/hf/O/R/mtp-tiny-Q8_0.gguf"
+cp "$M" "$WORK/hf/O/R/mtp-other-Q8_0.gguf"
+cat > "$WORK/hfsrv.py" <<'PYEOF2'
+import http.server, os, sys, json, hashlib
+ROOT, LOG = sys.argv[2], open(sys.argv[3], 'a', buffering=1)
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        LOG.write('GET %s\n' % self.path)
+        p = self.path.split('?')[0].strip('/').split('/')
+        if p[:2] == ['api', 'models'] and len(p) >= 6 and p[4] == 'tree':
+            d = os.path.join(ROOT, p[2], p[3]); out = []
+            for f in sorted(os.listdir(d)):
+                b = open(os.path.join(d, f), 'rb').read()
+                out.append({'type': 'file', 'path': f, 'size': len(b), 'oid': '0' * 40,
+                            'lfs': {'oid': hashlib.sha256(b).hexdigest(), 'size': len(b)}})
+            body = json.dumps(out).encode()
+        elif len(p) >= 5 and p[2] == 'resolve':
+            f = os.path.join(ROOT, p[0], p[1], '/'.join(p[4:]))
+            if not os.path.isfile(f):
+                self.send_response(404); self.end_headers(); return
+            body = open(f, 'rb').read()
+            rng = self.headers.get('Range')
+            if rng:  # hub fetches a large file in ranges: bytes=a-b
+                a, b = rng.split('=')[1].split('-')
+                a, b = int(a), int(b) if b else len(body) - 1
+                total = len(body); body = body[a:b + 1]
+                self.send_response(206)
+                self.send_header('Content-Range', 'bytes %d-%d/%d' % (a, b, total))
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers(); self.wfile.write(body); return
+        else:
+            self.send_response(404); self.end_headers(); return
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+class S(http.server.ThreadingHTTPServer):
+    def handle_error(self, *a): pass  # (a client closing early: no traceback)
+S(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
+PYEOF2
+HFPORT=$(( (RANDOM % 20000) + 20000 ))
+"$PY" "$WORK/hfsrv.py" "$HFPORT" "$WORK/hf" "$WORK/hf.log" &
+HFPID=$!
+for _ in $(seq 1 50); do curl -s -m 1 -o /dev/null "http://127.0.0.1:$HFPORT/api/models/O/R/tree/main" && break; sleep 0.1; done
+MTPSHA=$(sha256sum "$WORK/hf/O/R/mtp-tiny-Q8_0.gguf" | cut -d' ' -f1)
+hfnl() { HF_ENDPOINT="http://127.0.0.1:$HFPORT" NURLLAMA_HOME="$WORK/store" NURL_MODELS="$WORK/hubc" "$NL" "$@"; }
+hfnl pull hf.co/O/R/tiny-F32.gguf --name q4 >"$WORK/pull.out" 2>&1
+"$PY" -c "import json,sys; sys.exit(json.load(open(sys.argv[1])).get('mtp') != 'sha256:' + sys.argv[2])" "$WORK/store/manifests/q4" "$MTPSHA" \
+    && ok "pull fetches the model's own block (not another's) into its manifest" || { bad "pull did not record the block"; tail -3 "$WORK/pull.out"; }
+grep -q "resolve/main/mtp-other" "$WORK/hf.log" && bad "pull fetched another model's block" || true
+hfnl list | grep -q "q4.mtp" && bad "the block is listed as a model" || ok "the block is no model of the store (list)"
+NURLLAMA_VERBOSE=1 hfnl spec q4 "$SHORT" -n 4 --ctx 2048 2>"$WORK/mtp-pulled.err" >/dev/null
+grep -q "the MTP block drafts" "$WORK/mtp-pulled.err" && ok "a pulled model drafts with the block pulled with it" || { bad "the pulled block is not used"; grep "MTP" "$WORK/mtp-pulled.err" | tail -2; }
+# a model named q4.mtp is a model of its own: removing q4 leaves it, and
+# the block both were pulled with stays until neither holds it
+hfnl pull hf.co/O/R/tiny-F32.gguf --name q4.mtp >/dev/null 2>&1
+hfnl rm q4 >/dev/null 2>&1
+[ -f "$WORK/store/manifests/q4.mtp" ] && [ -f "$WORK/store/blobs/sha256-$MTPSHA" ] && ok "rm q4 leaves the model q4.mtp and the block it holds too" || bad "rm q4 removed what q4.mtp holds"
+hfnl rm q4.mtp >/dev/null 2>&1
+[ ! -f "$WORK/store/blobs/sha256-$MTPSHA" ] && ok "the block goes with the last model holding it" || bad "the block lingered after its last model"
+# the same file pulled again keeps the block recorded with it
+: > "$WORK/hf.log"
+hfnl pull hf.co/O/R/tiny-F32.gguf --name q4b >/dev/null 2>&1
+hfnl pull hf.co/O/R/tiny-F32.gguf --name q4b >/dev/null 2>&1
+"$PY" -c "import json,sys; sys.exit(json.load(open(sys.argv[1])).get('mtp') != 'sha256:' + sys.argv[2])" "$WORK/store/manifests/q4b" "$MTPSHA" \
+    && ok "a pull of the same file again keeps the block recorded with it" || bad "the re-pull lost the block"
+# a block's download is checked against its published digest: its
+# staging file (its URL's) holding other bytes is refused and dropped, and
+# the next pull fetches it whole
+hfnl rm q4b >/dev/null 2>&1
+SZ=$(stat -c %s "$WORK/hf/O/R/mtp-tiny-Q8_0.gguf")
+MPART="$WORK/store/blobs/src-$(printf '%s' "http://127.0.0.1:$HFPORT/O/R/resolve/main/mtp-tiny-Q8_0.gguf" | sha256sum | cut -d' ' -f1).part"
+head -c $((SZ / 2)) /dev/urandom > "$MPART"
+hfnl pull hf.co/O/R/tiny-F32.gguf --name q6 >"$WORK/pull6.out" 2>&1
+grep -q "not the published file" "$WORK/pull6.out" && [ ! -f "$MPART" ] && ok "a block resumed from other bytes is refused by its digest and its part dropped" || { bad "a mixed block download was not refused"; tail -2 "$WORK/pull6.out"; }
+hfnl rm q6 >/dev/null 2>&1
+hfnl pull hf.co/O/R/tiny-F32.gguf --name q6 >/dev/null 2>&1
+"$PY" -c "import json,sys; sys.exit(json.load(open(sys.argv[1])).get('mtp') != 'sha256:' + sys.argv[2])" "$WORK/store/manifests/q6" "$MTPSHA" \
+    && ok "the next pull fetches the block whole" || bad "the block was not fetched after the refused part"
+# a block hub's cache holds already (fetched with the model by hub ref):
+# recorded, not fetched again
+hfnl run O/R@main/tiny-F32.gguf "$SHORT" -n 1 --temp 0 >/dev/null 2>"$WORK/hubref.err"
+ls "$WORK/hubc/blobs/sha256-$MTPSHA" >/dev/null 2>&1 && ok "a hub ref fetches the block into hub's cache" || { bad "the hub ref did not fetch the block"; grep -i "mtp\|hub:" "$WORK/hubref.err" | tail -2; }
+: > "$WORK/hf.log"
+hfnl pull hf.co/O/R/tiny-F32.gguf --name q5 >"$WORK/pull5.out" 2>&1
+"$PY" -c "import json,sys; sys.exit(json.load(open(sys.argv[1])).get('mtp') != 'sha256:' + sys.argv[2])" "$WORK/store/manifests/q5" "$MTPSHA" \
+    && ! grep -q "resolve/main/mtp-" "$WORK/hf.log" && ok "a block in hub's cache is recorded, not fetched again" || { bad "the cached block: $(tail -2 "$WORK/pull5.out")"; }
+NURLLAMA_VERBOSE=1 hfnl spec q5 "$SHORT" -n 4 --ctx 2048 2>"$WORK/mtp-q5.err" >/dev/null
+grep -q "the MTP block drafts" "$WORK/mtp-q5.err" && ok "the model drafts with the block hub's cache holds" || bad "the cached block is not used"
+kill $HFPID 2>/dev/null; HFPID=""
+
+# spec_same <label> <model> <prompt> <n>: greedy, drafting 1 and 3 a step
+# == the plain decode (MTP off); prints the last run's acceptance
+spec_same() {
+    local label="$1" model="$2" prompt="$3" n="$4" k plain
+    plain=$("$NL" run "$model" "$prompt" -n "$n" --temp 0 --ctx 4096 --mtp off 2>/dev/null)
+    [ -n "$plain" ] || { bad "$label: the plain decode gave nothing"; return; }
+    for k in 1 3; do
+        if [ "$("$NL" spec "$model" "$prompt" -n "$n" --draft "$k" --ctx 4096 2>"$WORK/spec.err")" = "$plain" ]; then
+            ok "$label: drafting $k a step, the greedy text is the plain decode's ($(grep -o '([0-9.]* drafts accepted a step)' "$WORK/spec.err"))"
+        else bad "$label: drafting $k a step changed the greedy text"; fi
+    done
+}
+spec_same "short prompt" "$MM" "$SHORT" 24
+spec_same "mid prompt (past the QSA budget)" "$MM" "$MID" 24
+spec_same "big prompt (past a prefill chunk)" "$MM" "$BIG" 16
+if [ -n "${QWEN4_MTP_MODEL:-}" ]; then
+    spec_same "QWEN4_MTP_MODEL" "$QWEN4_MTP_MODEL" "Write a Python function that checks whether a number is prime." 128
+    A=$(grep -o '[0-9.]* drafts accepted a step' "$WORK/spec.err" | cut -d' ' -f1)
+    awk -v a="${A:-0}" 'BEGIN { exit !(a > 1.0) }' && ok "QWEN4_MTP_MODEL: drafting 3, $A of them kept a step" || bad "QWEN4_MTP_MODEL: only ${A:-0} drafts kept a step"
+else
+    echo "  SKIP the accepting side (QWEN4_MTP_MODEL=<a qwen4exp GGUF with its MTP file>)"
 fi
 
 echo "== nurllama qwen4 tests: PASS=$PASS FAIL=$FAIL"

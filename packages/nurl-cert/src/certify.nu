@@ -614,9 +614,11 @@ open A2 C
 }
 
 // Run pure-NURL drop validation and `D.FnCFG` extraction over the program's
-// own functions `fns` from `ll_text` and `core_text` (AGORA-1017).
+// own functions `fns` from `ll_text` and `core_text` (AGORA-1017), each
+// graph's slots named as A2's variables as the term of Program.lean
+// `ptext` numbers them (AGORA-1127; empty: no names).
 // Pure and deterministic: requires no `nurlc` invocation in either certify or verify.
-@ cert_extract_drops s ll_text s core_text ( Vec FnRow ) fns s prof → DropsExtract {
+@ cert_extract_drops s ll_text s core_text ( Vec FnRow ) fns s ptext s prof → DropsExtract {
     : LlMod lm ( ll_parse_module ll_text )
     : ~ TvCtx ctx ( tv_ctx_new )
     ( tv_ctx_load_sums ctx core_text )
@@ -702,7 +704,7 @@ open A2 C
         }
         = k + k 1
     }
-    : String dl ? & ! has_mis > n_ok 0 ( tv_emit_drops_lean res ( tv_slot_maps res lm core_text ) != 0 ( nurl_str_eq prof `fast` ) ) ( string_new )
+    : String dl ? & ! has_mis > n_ok 0 ( tv_emit_drops_lean res ( tv_slot_maps res lm core_text ptext ) != 0 ( nurl_str_eq prof `fast` ) ) ( string_new )
     ^ @ DropsExtract { has_mis mis_why n_ok n_un dl fn_st fn_why }
 }
 
@@ -1570,7 +1572,7 @@ open A2 C
     : i nf ( vec_len [FnRow] fns )
 
     // Phase D: pure-NURL drop validation and D.FnCFG extraction (AGORA-1017).
-    : DropsExtract de ? compiled ( cert_extract_drops ( string_data . r2 out ) ( string_data . r1 out ) fns prof )
+    : DropsExtract de ? compiled ( cert_extract_drops ( string_data . r2 out ) ( string_data . r1 out ) fns ( string_data . tr lean ) prof )
     @ DropsExtract { F ( string_new ) 0 nf ( string_new ) ( vec_new [i] ) ( vec_new [String] ) }
     ? & compiled . de has_mismatch {
         = verdict ( string_from `error` )

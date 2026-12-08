@@ -42,6 +42,7 @@ $ `stdlib/ext/http.nu`
                 HttpInvalidUrl → { ( nurl_print `InvalidUrl\n` ) }
                 HttpOther → { ( nurl_print `Other\n` ) }
                 HttpTooLarge → { ( nurl_print `TooLarge\n` ) }
+                HttpInvalidHeader → { ( nurl_print `InvalidHeader\n` ) }
             }
         }
     }
@@ -73,6 +74,7 @@ $ `stdlib/ext/http.nu`
                 HttpInvalidUrl → { ( nurl_print `InvalidUrl\n` ) }
                 HttpOther → { ( nurl_print `Other\n` ) }
                 HttpTooLarge → { ( nurl_print `TooLarge\n` ) }
+                HttpInvalidHeader → { ( nurl_print `InvalidHeader\n` ) }
             }
         }
     }

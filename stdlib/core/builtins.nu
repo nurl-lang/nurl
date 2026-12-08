@@ -407,6 +407,9 @@
 & `c` @ nurl_proc_spawn_wait i handle → i
 
 // (A runtime handle: only an `unsafe` function may call it.)
+& `c` @ nurl_proc_spawn_try_wait i handle → i
+
+// (A runtime handle: only an `unsafe` function may call it.)
 & `c` @ nurl_proc_spawn_kill i handle i sig → i
 
 // (A runtime handle: only an `unsafe` function may call it.)

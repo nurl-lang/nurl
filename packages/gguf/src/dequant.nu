@@ -125,7 +125,7 @@ inline @ __gg_q3k_scale ( Slice u ) P i base i is → i {
     } {}
     : ~ i gt -1
     : ~ i ne 0
-    ?? ( vec_get [GgufTensor] ( gguf_tensors g ) idx ) {
+    ?? ( gguf_tensor_at g idx ) {
         T t → {
             = gt . t gtype
             = ne . t nelems
@@ -153,7 +153,7 @@ inline @ __gg_q3k_scale ( Slice u ) P i base i is → i {
         ^ @ !( Vec u ) String { F ( string_from `gguf: tensor index out of range` ) }
     } {}
     : ~ i ne 0
-    ?? ( vec_get [GgufTensor] ( gguf_tensors g ) idx ) {
+    ?? ( gguf_tensor_at g idx ) {
         T t → { = ne . t nelems }
         F → {}
     }
@@ -169,7 +169,7 @@ inline @ __gg_q3k_scale ( Slice u ) P i base i is → i {
     : ~ i gt -1
     : ~ i nb -1
     : ~ ( Slice u ) T0 ( slice_empty [u] )
-    ?? ( vec_get [GgufTensor] ( gguf_tensors g ) idx ) {
+    ?? ( gguf_tensor_at g idx ) {
         T t → {
             = gt . t gtype
             = nb . t nbytes

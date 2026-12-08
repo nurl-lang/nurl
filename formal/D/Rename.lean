@@ -8,10 +8,15 @@ public import D.Path
 # D6: renaming a graph's slots (AGORA-1100, step 2b)
 
 The extractor numbers a function's slots in the order it meets them in the
-LLVM IR; A2 numbers its variables as the core IR does. The simulation
-relates a slot to the A2 variable of the same number (`D.Tie.FrameRel`), so a
-graph is read through a map `φ` from its slots toward A2's variables (the
-emitter's claim; only `φ`'s injectivity is checked here).
+LLVM IR; A2 numbers its variables as the translation's term in Program.lean
+does, not as the core IR does: a parameter keeps its core-IR id, the result
+is variable `np`, any other variable is its id + 1 (`k < np ? k : k + 1`), a
+closure's code is numbered afresh, and the term has `nvars` variables in all.
+The simulation relates a slot to the A2 variable of the same number
+(`D.Tie.FrameRel`), so a graph is read through a map `φ` from its slots
+toward A2's variables (the emitter's claim, made with that numbering: a slot
+tied to no variable gets a number of its own at or past `nvars`; only `φ`'s
+injectivity is checked here).
 
 An injective `φ` changes nothing a run can tell: every operation of a path
 renamed by `φ` succeeds or fails exactly as the original does, and the run

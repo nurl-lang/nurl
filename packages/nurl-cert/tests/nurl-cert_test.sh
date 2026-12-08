@@ -514,8 +514,8 @@ fi
 fi
 
 # The term swapped for another program's, every hash made to agree: a
-# plain verify cannot see it (the translation is a ledger row), --rebuild
-# must.
+# plain verify sees it only where Drops.lean's maps do (the translation is
+# a ledger row), --rebuild must.
 fresh
 if "$C" verify "$P/w" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" > "$TMP/r.out" 2>&1; then ok "--rebuild: a fresh bundle's term is its source's"
 else bad "--rebuild: a fresh bundle's term is its source's"; cat "$TMP/r.out"; fi
@@ -523,12 +523,24 @@ fresh
 cp tools/ncore/certify/while_loop_summing.nu "$P/other.nu"
 "$C" certify "$P/other.nu" "${CA[@]}" --out "$P/other.cert" > /dev/null 2>&1
 cp "$P/other.cert/Program.lean" "$P/w/Program.lean"
+swap_hash() {
 python3 - "$P/w/manifest.json" "$P/w/Program.lean" <<'EOF2'
 import hashlib, json, sys
 p = sys.argv[1]; m = json.load(open(p))
 m["hashes"]["program_lean"] = hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest()
 open(p, "w").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
 EOF2
+}
+swap_hash
+# (AGORA-1127) Drops.lean's slot maps are Program.lean's numbering of the
+# variables (each term's `nvars`): a term whose counts are not the
+# bundle's fails a plain verify there
+grep -q "nvars := 6 }" "$B/Program.lean" && grep -q "nvars := 7 }" "$P/w/Program.lean" \
+    || bad "the swapped term's variable count is not the bundle's (6 and 7)"
+expect_fail "another program's term with other counts, every hash updated: Drops.lean's maps" "Drops.lean is what the Phase D extractor makes"
+# The same term with the bundle's own count: the maps agree, and only
+# --rebuild sees the term is not the source's
+sed -i 's/nvars := 7 }/nvars := 6 }/' "$P/w/Program.lean"; swap_hash
 if "$C" verify "$P/w" --formal "$ROOT/formal" > /dev/null 2>&1; then
     echo "  note  another program's term with its hash updated passes a plain verify (the translation ledger row)"
 fi
@@ -1589,12 +1601,38 @@ else bad "a list missing a called function: the kernel refuses Cert.runs_closed"
 # (i) a `def fn<k>` with a huge index, its hash updated: the capabilities
 # are not made from it (an index is the next declaration's, so the work grows
 # with the declarations, not with the index: verify ends at once), and Lean
-# is not run.
+# is not run. (AGORA-1127: Drops.lean's maps read the counts off the same
+# definitions, in the same order, and refuse it first: no maps, so the
+# capabilities are not run; a bundle with no Drops.lean is refused by the
+# capabilities' own order check.)
 kfresh; sed -i 's/^def fn0 : Fn :=/def fn1000000000 : Fn :=/' "$NC/k/Program.lean"; krehash program_lean "$NC/k/Program.lean"
 out="$(timeout 60 "$C" verify "$NC/k" --formal "$ROOT/formal" 2>&1)"; rc=$?
-if [ "$rc" != 0 ] && [ "$rc" != 124 ] && printf '%s\n' "$out" | grep -q "FAIL  the capabilities can be made again from the bundle: .*out of order"; then
+if [ "$rc" != 0 ] && [ "$rc" != 124 ] && printf '%s\n' "$out" | grep -q "FAIL  Lean checks Program.lean and Claims.lean: not run" \
+    && printf '%s\n' "$out" | grep -q "FAIL  the capabilities can be made again from the bundle: .*\(out of order\|not run: the bundle failed the checks above\)"; then
     ok "a def fn<k> with a huge index: refused at once, the capabilities not made"
 else bad "a def fn<k> with a huge index: refused at once, the capabilities not made (rc $rc)"; printf '%s\n' "$out" | grep -v "^  ok" | head -5; fi
+# (i1) the capabilities' own order check: the closure program's last
+# definition (its closure type's interface, no function of the program's,
+# so no Drops.lean graph) renumbered past the next index, its hash
+# updated. Drops.lean's maps read the definitions before it and agree; the
+# capabilities refuse the order.
+rm -rf "$NC/k"; cp -r "$KB" "$NC/k"
+python3 - "$NC/k/Program.lean" <<'EOF3'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+ks = [int(m) for m in re.findall(r"^def fn(\d+) : Fn :=$", s, re.M)]
+last = max(ks); assert ks == list(range(last + 1)) and last >= 2
+s = s.replace("def fn%d : Fn :=" % last, "def fn%d : Fn :=" % (last + 5), 1)
+open(p, "w").write(s)
+EOF3
+krehash program_lean "$NC/k/Program.lean"
+out="$(timeout 60 "$C" verify "$NC/k" --formal "$ROOT/formal" 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && [ "$rc" != 124 ] \
+    && printf '%s\n' "$out" | grep -q "ok    Drops.lean is what the Phase D extractor makes of Program.ll, byte for byte" \
+    && printf '%s\n' "$out" | grep -q "FAIL  the capabilities can be made again from the bundle: .*out of order" \
+    && printf '%s\n' "$out" | grep -q "FAIL  Lean checks Program.lean and Claims.lean: not run"; then
+    ok "a def fn<k> out of order past every graph: Drops.lean agrees, the capabilities refuse the order"
+else bad "a def fn<k> out of order past every graph: Drops.lean agrees, the capabilities refuse the order (rc $rc)"; printf '%s\n' "$out" | grep -v "^  ok" | head -5; fi
 # (i2) a definition no run reaches that names a function the term does not
 # declare: refused too (every definition's names are checked, not only
 # those the closure walks).
@@ -2146,10 +2184,65 @@ if ( cd "$ROOT/formal" && lake env lean "$TMP/progs/joins_each_freeing_a_differe
     && grep -q "'Cert.drops_safe' depends on axioms: \[propext, Classical.choice, Quot.sound\]\|'Cert.drops_safe' depends on axioms: \[propext, Quot.sound\]\|'Cert.drops_safe' does not depend on any axioms" "$TMP/drops_mod.log"; then
     ok "Phase D: standalone Drops.lean for joins_each_freeing_a_different_vec proves Cert.drops_safe on standard axioms"
     if grep -q "'Cert.drops_lowered' depends on axioms: \[propext, Classical.choice, Quot.sound\]" "$TMP/drops_mod.log" \
-        && grep -q "⟨67, \[44, 42, 40," "$TMP/progs/joins_each_freeing_a_different_vec/joins_each_freeing_a_different_vec.cert/Drops.lean"; then
+        && grep -q "⟨91, \[45, 43, 41," "$TMP/progs/joins_each_freeing_a_different_vec/joins_each_freeing_a_different_vec.cert/Drops.lean"; then
         ok "Phase D: its graph in A2's numbering, Cert.drops_lowered, on standard axioms (AGORA-1100)"
     else bad "Phase D: Cert.drops_lowered for joins_each_freeing_a_different_vec"; fi
 else bad "Phase D: standalone Drops.lean check"; cat "$TMP/drops_mod.log" | head -8; fi
+
+# (b2) AGORA-1127: the slot map names A2's variables as Program.lean numbers
+# them. main's map counts main's `nvars`; its numbers below that are exactly
+# the variables main's term binds `w` (the call of mk) and `u` (a new Vec)
+# to, and every other slot's number is past them, so none is a temporary of
+# the term.
+SM="$TMP/slotmap"; mkdir -p "$SM"; cp packages/nurl-cert/tests/slot_map_names_a2_variables.nu "$SM/"
+"$C" certify "$SM/slot_map_names_a2_variables.nu" "${CA[@]}" > "$SM/certify.out" 2>&1; rc=$?
+"$C" verify "$SM/slot_map_names_a2_variables.cert" --formal "$ROOT/formal" > "$SM/verify.out" 2>&1; vrc=$?
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean" "$SM/certify.out" \
+    && python3 - "$SM/slot_map_names_a2_variables.cert" <<'EOF2'
+import os, re, sys
+b = sys.argv[1]
+prog = open(os.path.join(b, "Program.lean"), encoding="utf-8").read()
+drops = open(os.path.join(b, "Drops.lean"), encoding="utf-8").read()
+mi = re.search(r"def entry : Stmt := \.letcall 0 (\d+)", prog).group(1)
+body = re.search(r"def fn" + mi + r" : Fn :=\n(.*?)(?=\ndef |\Z)", prog, re.S).group(1)
+nvars = int(re.search(r"nvars := (\d+) \}", body).group(1))
+w = int(re.search(r"\.letcall (\d+) \d+ \[\] \(\.letv (\d+) \(\.var \1\)", body).group(2))
+u = int(re.search(r"\.letv (\d+) \(\.new \.int\) \(\.letv (\d+) \(\.var \1\)", body).group(2))
+cfgs = drops.split("private def dropCFGs", 1)[1].split("\n]\n", 1)[0]
+names = re.findall(r"^  -- (\S+)$", cfgs, re.M)
+maps = drops.split("private def dropMaps", 1)[1].split("\n]\n", 1)[0]
+sms = re.findall(r"⟨(\d+), \[([0-9, ]*)\]⟩", maps)
+assert len(names) == len(sms), (names, sms)
+nv, m = sms[names.index("_nurl_main")]
+nv, m = int(nv), [int(x) for x in m.split(", ")]
+assert nv == nvars, f"the map counts {nv} variables, main's term {nvars}"
+assert sorted(x for x in m if x < nv) == sorted([w, u]), f"map {m}: w is {w}, u is {u}"
+assert len(set(m)) == len(m), f"map {m} repeats a number"
+EOF2
+then ok "Phase D: the slot map names main's w and u as Program.lean does, the rest past its nvars (AGORA-1127)"
+else bad "Phase D: the slot map in Program.lean's numbering (certify rc $rc, verify rc $vrc)"; fi
+# An assumed function's stub has no variables (`nvars := 0`): each of its
+# slots has a number of its own. A cursor split at its `assign` stands for
+# two of A2's variables: no one map names them, so Drops.lean states no slot
+# maps, only `drops_safe`.
+cp packages/nurl-cert/tests/slot_map_of_an_assumed_function.nu packages/nurl-cert/tests/slot_map_none_for_a_split_cursor.nu "$SM/"
+"$C" certify "$SM/slot_map_of_an_assumed_function.nu" "${CA[@]}" > "$SM/stub.out" 2>&1; rc=$?
+"$C" verify "$SM/slot_map_of_an_assumed_function.cert" --formal "$ROOT/formal" > "$SM/stub_verify.out" 2>&1; vrc=$?
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (2/2" "$SM/stub.out" \
+    && grep -q "fn0 : Fn :=" "$SM/slot_map_of_an_assumed_function.cert/Program.lean" \
+    && grep -q "^def assumed : List Nat := \[0\]" "$SM/slot_map_of_an_assumed_function.cert/Program.lean" \
+    && [ "$(grep -c 'nvars := 0 }' "$SM/slot_map_of_an_assumed_function.cert/Program.lean")" = 1 ] \
+    && grep -q "^  ⟨0, \[0, 1, 2\]⟩,$" "$SM/slot_map_of_an_assumed_function.cert/Drops.lean" \
+    && grep -q "^theorem drops_lowered" "$SM/slot_map_of_an_assumed_function.cert/Drops.lean"; then
+    ok "Phase D: an assumed function's slots name none of its stub's variables (AGORA-1127)"
+else bad "Phase D: an assumed function's slot map (certify rc $rc, verify rc $vrc)"; fi
+"$C" certify "$SM/slot_map_none_for_a_split_cursor.nu" "${CA[@]}" > "$SM/split.out" 2>&1; rc=$?
+"$C" verify "$SM/slot_map_none_for_a_split_cursor.cert" --formal "$ROOT/formal" > "$SM/split_verify.out" 2>&1; vrc=$?
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (2/3" "$SM/split.out" \
+    && grep -q "^theorem drops_safe" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean" \
+    && ! grep -q "dropMaps\|drops_lowered" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean"; then
+    ok "Phase D: a cursor split at its assign: no slot map, drops_safe alone (AGORA-1127)"
+else bad "Phase D: a split cursor's function has no slot map (certify rc $rc, verify rc $vrc)"; fi
 
 # (c) Phase D tamper cases on vec_push_len.cert
 D_SRC="$TMP/progs/vec_push_len/vec_push_len.cert"

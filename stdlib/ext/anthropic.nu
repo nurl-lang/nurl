@@ -191,6 +191,7 @@ $ `stdlib/ext/json.nu`
     ClaudeHttpDns
     ClaudeHttpInvalidUrl
     ClaudeHttpOther
+    ClaudeHttpInvalidHeader
     ClaudeJson
     ClaudeApi
     ClaudeShape
@@ -205,6 +206,7 @@ $ `stdlib/ext/json.nu`
         ClaudeHttpDns → `ClaudeHttpDns`
         ClaudeHttpInvalidUrl → `ClaudeHttpInvalidUrl`
         ClaudeHttpOther → `ClaudeHttpOther`
+        ClaudeHttpInvalidHeader → `ClaudeHttpInvalidHeader`
         ClaudeJson → `ClaudeJson`
         ClaudeApi → `ClaudeApi`
         ClaudeShape → `ClaudeShape`
@@ -220,6 +222,7 @@ $ `stdlib/ext/json.nu`
         HttpInvalidUrl → @ ClaudeErr { ClaudeHttpInvalidUrl }
         HttpOther → @ ClaudeErr { ClaudeHttpOther }
         HttpTooLarge → @ ClaudeErr { ClaudeHttpOther }
+        HttpInvalidHeader → @ ClaudeErr { ClaudeHttpInvalidHeader }
     }
 }
 

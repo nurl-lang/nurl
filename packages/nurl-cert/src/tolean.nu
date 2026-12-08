@@ -6323,38 +6323,13 @@ $ `coreir.nu`
     ^ ( __fn_lean m t p )
 }
 
-// The Lean file of the program in core IR `text` (the prototype's `emit`), or
-// why it is not translated; each of its own functions not translated goes
-// into `miss`, and `cur` holds the name of the function being translated.
-// With `all` F it stops at the first one, as the prototype does: the verdict
-// and its reason are the same either way. With `all` T and a single-threaded
-// program, each missed function whose signature and body can be classified
-// gets a stub (`__fn_stub`, `stubs`, `def assumed`), so the rest of the
-// program can be certified conditionally (AGORA-1033). `reached` gets an
-// entry once the functions are translated at all.
-@ __emit s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec String ) cur b all ( Vec i ) reached → !String String {
-    // Strictly: an `fn` line's flags are relied on (bit 0 marks an `unsafe`
-    // function, which is never translated as a proved body), so one that is
-    // not an integer refuses the IR rather than reading as 0 (AGORA-1068).
-    : CoreIR ir \ ( core_read_strict text )
-    // Code the binary runs that no statement of the IR shows (AGORA-1068).
-    // The term's entry is `main` alone, so a program with such code is
-    // refused whole, as C.Elab refuses it (`topLineOk`), until the term's
-    // entry is the binary's:
-    // - a global set at start: the entry point calls its initialiser
-    //   before `main` (an `init` line);
-    ? > ( vec_len [CoreInit] . ir inits ) 0 {
-        : CoreInit gi ( vec_at [CoreInit] . ir inits 0 )
-        ^ @ !String String { F ( __f2 `the global % is set at start by %, which runs before main: not translated yet` ( string_data . gi global ) ( string_data . gi func ) ) }
-    } {}
-    // - a handle type of the program's own with a copy, share, trace or
-    //   crossing hook: the compiler calls it wherever a value of the type
-    //   is copied, traced or sent, and the IR shows no call there. nurlc
-    //   says so on the type's `ty` line (`k`), and a value of the type is
-    //   refused where it is met (`__dtor_of`), as one whose drop runs a
-    //   destructor the translation does not see (`d`).
-    // The standard library's functions are A2's constructs (`intrinsic`),
-    // not bodies to check: their code is phase B's.
+// The module of core IR `ir`: its program functions, their names, the
+// types with a destructor and each variable's flags; the fields made from
+// these are filled in by `__mod_fill`, in place: a module made again from
+// another's fields copies the whole core IR, which took a quarter of a
+// large program's translation and two more copies of the IR in memory
+// (AGORA-1049).
+@ __mod_base CoreIR ir → TlMod {
     : ( Vec i ) prog ( vec_new [i] )
     : ( HashMap String i ) names ( map_new [String i] )
     : ( HashMap String i ) dtor ( map_new [String i] )
@@ -6387,29 +6362,13 @@ $ `coreir.nu`
     }
     : ( Vec ( Vec i ) ) sinkp ( vec_new [( Vec i )] )
     : ( Vec ( Vec i ) ) flg ( __flags ir prog sinkp )
-    : i nfn ( vec_len [i] prog )
-    // A function of the program's own named like a library call (a program
-    // that does not import the library's module may define its own
-    // `string_len` or `nurl_str_eq`): the translation tells a library call,
-    // the view its result is and a spawn by the callee's name, so a call of
-    // that function would be read as the library's. The program is refused
-    // whole, as C.Elab refuses it (`names.any intrinsicName`), before any
-    // function of it is translated (AGORA-1059).
-    : ~ i kn 0
-    ~ < kn nfn {
-        : s pn ( string_data . ( vec_at [CoreFn] . ir fns ( vec_at [i] prog kn ) ) name )
-        ? ( __lib_call_name pn ) {
-            ^ @ !String String { F ( __f1 `a function of the program named like the library call %` pn ) }
-        } {}
-        = kn + kn 1
-    }
-    : i main_ix ( __mget names `main` )
-    ? < main_ix 0 { ^ @ !String String { F ( string_from `no main` ) } } {}
-    // One module, its later fields filled in place once the earlier ones
-    // are known: a module made again from another's fields copies the whole
-    // core IR, which took a quarter of a large program's translation and two
-    // more copies of the IR in memory (AGORA-1049)
-    : ~ TlMod mm @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) }
+    ^ @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) }
+}
+
+// The fields of module `mm` made from its program functions: the captures
+// each closure literal moves, the spawns, the closure codes and values a
+// call takes, the lending captures and the closure types' unions.
+@ __mod_fill inout TlMod mm → v {
     : ( Vec ( Vec i ) ) moved ( __moved_caps mm )
     = . mm moved moved
     : ( Vec ( Vec i ) ) sendv ( vec_new [( Vec i )] )
@@ -6429,13 +6388,145 @@ $ `coreir.nu`
     : ( Vec ( Vec i ) ) lendcap ( __lend_caps mm )
     = . mm lendcap lendcap
     ( __clo_unions mm )
+}
+
+// A translation's state over module `mm`, before its first function.
+@ __st_new TlMod mm → TlSt {
     : ( Vec i ) wsig ( vec_new [i] )
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
-    : ~ TlSt t @ TlSt { ( vec_new [String] ) nfn ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
+    ^ @ TlSt { ( vec_new [String] ) ( vec_len [i] . mm prog ) ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+}
+
+// (AGORA-1127) Program function `p`'s variables as its term in Program.lean
+// numbers them, for Drops.lean's slot maps (tv_core.nu's `tv_slot_maps`):
+// what `__var` makes of each core variable once `__fn_sig_init` has set the
+// function up as its translation does (a parameter keeps its id, the result
+// is variable np, any other variable is its id + 1; a closure's code is
+// numbered afresh, `vmap`). Made from the module alone, without the term,
+// so verify makes it without translating again. `nvars` is the term's own
+// (its `def fn<p>`'s `nvars :=`); a `stub` (an assumed function) has no
+// variables of A2's, `ids` empty. Where a cursor can be split at an `assign`
+// of the body (`__split_ok`, the translation's SPLIT: from there on the
+// cursor is another A2 variable, `ren_k`), one core variable stands for two
+// of A2's and the function has no one numbering: `split`, `ids` empty. That
+// asks every `assign` line the translation's question, so it holds for each
+// one the translation split at. A closure's code needs the whole module
+// (`tolean_fill`: its captures by name and those its literals move); any
+// other function only the module's base (`tolean_mod`).
+@ tolean_num TlMod m inout TlSt t i p i nvars b stub → A2Num {
+    : String nm ( string_from ( __name m p ) )
+    ? stub { ^ @ A2Num { nm nvars F ( vec_new [i] ) ( vec_new [i] ) } } {}
+    ? ( __sw ( __name m p ) `__closure_` ) {
+        : ~ b set F
+        ?? ( __fn_sig_init m t p F ) {
+            T _ → { = set T }
+            F _ → {}
+        }
+        ? ! set { ^ @ A2Num { nm nvars T ( vec_new [i] ) ( vec_new [i] ) } } {}
+    } {
+        // (what `__fn_sig_init` sets of a function that is no closure's
+        // code, as far as `__var` and `__split_ok` read it: the numbering
+        // it gives is the module's alone)
+        = . t p p
+        = . t np ( __np m p )
+        = . t has_vmap F
+        = . t closure F
+        = . t ren_k ( vec_new [i] )
+        = . t ren_v ( vec_new [i] )
+    }
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        ? & > ( __nw m p l ) 0 ( __eq ( __wd m p l 0 ) `assign` ) {
+            ? >= ( __split_ok m t l ) 0 { ^ @ A2Num { nm nvars T ( vec_new [i] ) ( vec_new [i] ) } } {}
+        } {}
+        = l + l 1
+    }
+    : ( Vec i ) ids ( __ids_sorted m p )
+    : ( Vec i ) a2 ( vec_new [i] )
+    : i n ( vec_len [i] ids )
+    : ~ i j 0
+    ~ < j n {
+        ( vec_push [i] a2 ( __var t ( vec_at [i] ids j ) ) )
+        = j + j 1
+    }
+    ^ @ A2Num { nm nvars F ids a2 }
+}
+
+// The module of core IR `ir`, its base alone (`__mod_base`), and a
+// translation's state over a module, for `tolean_num`: no function
+// translated.
+@ tolean_mod CoreIR ir → TlMod { ^ ( __mod_base ir ) }
+
+// The rest of module `m` (`__mod_fill`), once: what a closure's code needs.
+@ tolean_fill inout TlMod m → v { ( __mod_fill m ) }
+
+@ tolean_st TlMod m → TlSt { ^ ( __st_new m ) }
+
+// Is program function `p` a closure's code (`tolean_fill` first)?
+@ tolean_is_closure TlMod m i p → b { ^ ( __sw ( __name m p ) `__closure_` ) }
+
+// A program function's index in `m` (A2's `Prog`: its `def fn<p>`), by its
+// core IR name; -1 for none (a function of the standard library).
+@ tolean_prog_ix TlMod m s name → i { ^ ( __mget . m names name ) }
+
+// The Lean file of the program in core IR `text` (the prototype's `emit`), or
+// why it is not translated; each of its own functions not translated goes
+// into `miss`, and `cur` holds the name of the function being translated.
+// With `all` F it stops at the first one, as the prototype does: the verdict
+// and its reason are the same either way. With `all` T and a single-threaded
+// program, each missed function whose signature and body can be classified
+// gets a stub (`__fn_stub`, `stubs`, `def assumed`), so the rest of the
+// program can be certified conditionally (AGORA-1033). `reached` gets an
+// entry once the functions are translated at all.
+@ __emit s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec String ) cur b all ( Vec i ) reached → !String String {
+    // Strictly: an `fn` line's flags are relied on (bit 0 marks an `unsafe`
+    // function, which is never translated as a proved body), so one that is
+    // not an integer refuses the IR rather than reading as 0 (AGORA-1068).
+    : CoreIR ir \ ( core_read_strict text )
+    // Code the binary runs that no statement of the IR shows (AGORA-1068).
+    // The term's entry is `main` alone, so a program with such code is
+    // refused whole, as C.Elab refuses it (`topLineOk`), until the term's
+    // entry is the binary's:
+    // - a global set at start: the entry point calls its initialiser
+    //   before `main` (an `init` line);
+    ? > ( vec_len [CoreInit] . ir inits ) 0 {
+        : CoreInit gi ( vec_at [CoreInit] . ir inits 0 )
+        ^ @ !String String { F ( __f2 `the global % is set at start by %, which runs before main: not translated yet` ( string_data . gi global ) ( string_data . gi func ) ) }
+    } {}
+    // - a handle type of the program's own with a copy, share, trace or
+    //   crossing hook: the compiler calls it wherever a value of the type
+    //   is copied, traced or sent, and the IR shows no call there. nurlc
+    //   says so on the type's `ty` line (`k`), and a value of the type is
+    //   refused where it is met (`__dtor_of`), as one whose drop runs a
+    //   destructor the translation does not see (`d`).
+    // The standard library's functions are A2's constructs (`intrinsic`),
+    // not bodies to check: their code is phase B's.
+    : ~ TlMod mm ( __mod_base ir )
+    : i nfn ( vec_len [i] . mm prog )
+    // A function of the program's own named like a library call (a program
+    // that does not import the library's module may define its own
+    // `string_len` or `nurl_str_eq`): the translation tells a library call,
+    // the view its result is and a spawn by the callee's name, so a call of
+    // that function would be read as the library's. The program is refused
+    // whole, as C.Elab refuses it (`names.any intrinsicName`), before any
+    // function of it is translated (AGORA-1059).
+    : ~ i kn 0
+    ~ < kn nfn {
+        : s pn ( __name mm kn )
+        ? ( __lib_call_name pn ) {
+            ^ @ !String String { F ( __f1 `a function of the program named like the library call %` pn ) }
+        } {}
+        = kn + kn 1
+    }
+    : i main_ix ( __mget . mm names `main` )
+    ? < main_ix 0 { ^ @ !String String { F ( string_from `no main` ) } } {}
+    ( __mod_fill mm )
+    : ~ TlSt t ( __st_new mm )
     // (A3: a program that spawns is decided by A3's checker, C.Cert3)
-    : ~ String out ( string_from ? threaded `import C.Cert3\nopen A2 C\n\n` `import C.A2Prog\nopen A2 C\n\n` )
+    : ~ String out ( string_from ? . mm threaded `import C.Cert3\nopen A2 C\n\n` `import C.A2Prog\nopen A2 C\n\n` )
     // Every function is translated, also after one that is not (AGORA-1015):
     // each one the translation does not cover goes into `miss` with its
     // reason, and the program is refused with the first of them, as
@@ -6568,7 +6659,7 @@ $ `coreir.nu`
     }
     ( string_push_str out `\ndef P : Prog := [` )
     : i ntot + + nfn nclo nsp
-    = k 0
+    : ~ i k 0
     ~ < k ntot {
         ? > k 0 { ( string_push_str out `, ` ) } {}
         ( string_push_str out `fn` )
@@ -6577,7 +6668,7 @@ $ `coreir.nu`
     }
     ( string_push_str out `]\ndef entry : Stmt := .letcall 0 ` )
     ( string_push_int out main_ix )
-    ? threaded {
+    ? . mm threaded {
         ( string_push_str out ` [] .skip\ndef spawns : List Nat := [` )
         = wj 0
         ~ < wj nsp {

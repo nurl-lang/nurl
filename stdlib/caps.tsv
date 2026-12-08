@@ -285,6 +285,7 @@ nurl_proc_spawn_last_io_err	proc.exec	starts another program, or talks to one it
 nurl_proc_spawn_pid	proc.exec	starts another program, or talks to one it started
 nurl_proc_spawn_read_line	proc.exec	starts another program, or talks to one it started
 nurl_proc_spawn_read_line_len	proc.exec	starts another program, or talks to one it started
+nurl_proc_spawn_try_wait	proc.exec	starts another program, or talks to one it started
 nurl_proc_spawn_wait	proc.exec	starts another program, or talks to one it started
 nurl_proc_spawn_write	proc.exec	starts another program, or talks to one it started
 nurl_proc_stderr	proc.exec	starts another program, or talks to one it started

@@ -129,6 +129,23 @@ $ `stdlib/std/hashmap.nu`
     String ty
 }
 
+// A function's variables as the certificate's term numbers them
+// (AGORA-1127): made by tolean.nu's `tolean_num` from the core IR and the
+// term's own `nvars`, read by Drops.lean's slot maps (tv_core.nu's
+// `tv_slot_maps`). Core variable ids[k] is A2 variable a2[k] all through
+// the body, and the term's `Fn` has `nvars` variables (an assumed
+// function's stub none, and no `ids`). `split`: a cursor split at its
+// `assign` is a fresh A2 variable from there on (tolean.nu's `ren_k`), so
+// one core variable stands for two of A2's and the function has no one
+// numbering (`ids`, `a2` empty).
+: A2Num {
+    String name
+    i nvars
+    b split
+    ( Vec i ) ids
+    ( Vec i ) a2
+}
+
 : CoreIR {
     ( Vec CoreFn ) fns
     ( Vec CoreTy ) tys

@@ -17,37 +17,17 @@ $ `stdlib/core/io.nu`
 $ `stdlib/std/term.nu`
 $ `stdlib/ext/env.nu`
 $ `stdlib/ext/json.nu`
+$ `stdlib/ext/mcp_conn.nu`
 $ `config.nu`
-
-// "command arg arg" of a server's entry, for the question.
-@ __trust_cmdline Json ent → String {
-    : String out ( string_new )
-    ?? ( json_obj_get ent `command` ) { T v → { ( string_push_str out ( json_str_data v ) ) } F → {} }
-    ?? ( json_obj_get ent `args` ) {
-        T av → {
-            : ~ i k 0
-            ~ < k ( json_arr_len av ) {
-                ?? ( json_arr_get av k ) {
-                    T a → {
-                        ( string_push_str out ` ` )
-                        ( string_push_str out ( json_str_data a ) )
-                    }
-                    F → {}
-                }
-                = k + k 1
-            }
-        }
-        F → {}
-    }
-    ^ out
-}
 
 // The answer to "start it?": 0 no, 1 this session, 2 always here.
 @ __trust_ask s name Json ent → i {
     ( nurl_print `\nThis project's config starts an MCP server, '` )
     ( nurl_print name )
-    ( nurl_print `':\n  ` )
-    ( nurl_print ( string_data ( __trust_cmdline ent ) ) )
+    ( nurl_print `':\n` )
+    // the exact command, each argument and environment value quoted (an
+    // environment can change what the command runs: PATH, LD_PRELOAD …)
+    ( nurl_print ( string_data ( mcp_entry_text ent `  ` ) ) )
     ( nurl_print `\n` )
     : ( Vec String ) none ( vec_new [String] )
     ?? ( term_read_line `Start it? [y]es, [a]lways for this project, [N]o: ` none ) {
@@ -87,7 +67,7 @@ $ `config.nu`
         : String nm ( vec_at [String] names k )
         ?? ( json_obj_get . c mcp_servers ( string_data nm ) ) {
             T ent → {
-                : b from_project ?? ( json_obj_get . c mcp_project ( string_data nm ) ) { T v → ( json_bool_val v ) F → F }
+                : b from_project ?? ( json_obj_get . c mcp_source ( string_data nm ) ) { T v → != 0 ( nurl_str_eq ( json_str_data v ) `project` ) F → F }
                 : ~ b ok ! from_project
                 ? ok {} {
                     : String now ( json_stringify ent )
@@ -119,26 +99,32 @@ $ `config.nu`
     // session (a --wizard) may have saved to it meanwhile. Only the
     // approvals change; a file that cannot be read is left alone.
     ? & changed have_user {
-        ?? ( config_user_load ufile ) {
-            T fresh → {
-                : ~ Json all ( json_obj_new )
-                ?? ( json_obj_get fresh `approved_mcp` ) { T a → { ? ( json_is_obj a ) { = all ( json_clone a ) } {} } F → {} }
-                // this directory's approvals as saved now (another session
-                // may have added its own), with this session's merged in
-                : ~ Json dir ( json_obj_new )
-                ?? ( json_obj_get all ( string_data here ) ) { T d → { ? ( json_is_obj d ) { = dir ( json_clone d ) } {} } F → {} }
-                : ( Vec String ) new_names ( json_obj_keys added )
-                : ~ i q 0
-                ~ < q ( vec_len [String] new_names ) {
-                    : String an ( vec_at [String] new_names q )
-                    ?? ( json_obj_get added ( string_data an ) ) { T e → { ( json_obj_set dir ( string_data an ) ( json_clone e ) ) } F → {} }
-                    = q + q 1
-                }
-                ( json_obj_set all ( string_data here ) dir )
-                ( json_obj_set fresh `approved_mcp` all )
-                ? ( config_user_store ufile fresh ) {} {}
-            }
-            F → {}
-        }
+        // (read, changed and stored under the file's lock:
+        // config_user_update)
+        : String why ( config_user_update ufile \ Json fresh → v { ( __trust_merge fresh ( string_data here ) added ) } )
+        ? > ( string_len why ) 0 {
+            ( nurl_eprint `ncode: the approvals are not saved: ` )
+            ( nurl_eprint ( string_data why ) )
+            ( nurl_eprint `\n` )
+        } {}
     } {}
+}
+
+// `added` (this session's approvals in directory `here`) merged into the
+// user's config `fresh`, with the approvals saved there now (another
+// session may have added its own).
+@ __trust_merge Json fresh s here Json added → v {
+    : ~ Json all ( json_obj_new )
+    ?? ( json_obj_get fresh `approved_mcp` ) { T a → { ? ( json_is_obj a ) { = all ( json_clone a ) } {} } F → {} }
+    : ~ Json dir ( json_obj_new )
+    ?? ( json_obj_get all here ) { T d → { ? ( json_is_obj d ) { = dir ( json_clone d ) } {} } F → {} }
+    : ( Vec String ) new_names ( json_obj_keys added )
+    : ~ i q 0
+    ~ < q ( vec_len [String] new_names ) {
+        : String an ( vec_at [String] new_names q )
+        ?? ( json_obj_get added ( string_data an ) ) { T e → { ( json_obj_set dir ( string_data an ) ( json_clone e ) ) } F → {} }
+        = q + q 1
+    }
+    ( json_obj_set all here dir )
+    ( json_obj_set fresh `approved_mcp` all )
 }
