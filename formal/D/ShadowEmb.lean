@@ -222,6 +222,11 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
   | while {Γ : XS} {c : Expr} {s : SK} {A B C : Nat × Nat} {K H : SZ} :
       SZ.le K H → Walk cfg A [] B → EmbE J P cfg own rv Γ s B H A H → Walk cfg A [] C →
       EmbE J P cfg own rv Γ (.while c s) A K C H
+  /-- a loop with no condition: its head as a `while`'s, and no way out but an
+      exit, so it does not end where it starts -/
+  | loop {Γ : XS} {s : SK} {A B C : Nat × Nat} {K H KC : SZ} :
+      SZ.le K H → Walk cfg A [] B → EmbE J P cfg own rv Γ s B H A H →
+      EmbE J P cfg own rv Γ (.loop s) A K C KC
   | letcall {Γ : XS} {x : Var} {f : Nat} {args rs : List Var} {k : SK} {fn : Fn}
       {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
       P[f]? = some fn → Walk cfg A q B → ShRun J KA (callOps rv fn x args rs) q KB →
@@ -357,6 +362,23 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       have := h1.pre w1 ((ShRun.nil _ _).weaken hle (SZ.le_refl _))
       simp only [List.nil_append] at this
       exact this
+  | loopRound _ _ ihs ihl =>
+    intro Γ A C KA KC he
+    cases he with
+    | loop hle w1 hs =>
+      obtain ⟨q1, wq1, s1⟩ := ihs hs
+      have h2 := ihl (.loop (C := C) (KC := KC) (SZ.le_refl _) w1 hs)
+      have := (h2.pre (w1.trans wq1) (s1 : ShRun J _ _ _ _)).pre (Walk.refl)
+        ((ShRun.nil _ _).weaken hle (SZ.le_refl _))
+      simpa using this
+  | loopX _ ihs =>
+    intro Γ A C KA KC he
+    cases he with
+    | loop hle w1 hs =>
+      have h1 := ihs hs
+      have := h1.pre w1 ((ShRun.nil _ _).weaken hle (SZ.le_refl _))
+      simp only [List.nil_append] at this
+      exact this
   | letcall hf _ ih =>
     intro Γ A C KA KC he; cases he with
     | letcall hf' hw hs h2 =>
@@ -411,7 +433,8 @@ theorem EmbE.sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
 
 /-- The positions of an emitted embedding, each with the slots that may differ
     there, and each chunk's emitted operations. A block's end is the body's;
-    an exit's target is its block's. -/
+    an exit's target is its block's. A loop with no condition has a `while`'s
+    positions, its head and its body's start, and no edge out. -/
 inductive EAE where
   | skip
   | seq (B : Nat × Nat) (KB : SZ) (a b : EAE)
@@ -494,6 +517,7 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
     | .while _ s =>
       SZ.leB KA H && KC == H && wk cfg n A [] B && embBX J P cfg own rv n Γ s e B H A H &&
         wk cfg n A [] C
+    | .loop s => SZ.leB KA H && wk cfg n A [] B && embBX J P cfg own rv n Γ s e B H A H
     | _ => false
   | Γ, s, .block e, A, KA, C, KC =>
     match s with
@@ -592,12 +616,16 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   | «while» B H e ih =>
     intro Γ s A C KA KC h
     cases s <;> try exact (Bool.false_ne_true h).elim
-    rename_i c b
-    have h : (SZ.leB KA H && KC == H && wk cfg n A [] B && embBX J P cfg own rv n Γ b e B H A H &&
-        wk cfg n A [] C) = true := h
-    simp only [Bool.and_eq_true, beq_iff_eq] at h
-    obtain ⟨⟨⟨⟨hle, rfl⟩, h1⟩, h2⟩, h3⟩ := h
-    exact .while (SZ.leB_sound hle) (wk_sound h1) (ih h2) (wk_sound h3)
+    case «while» c b =>
+      have h : (SZ.leB KA H && KC == H && wk cfg n A [] B && embBX J P cfg own rv n Γ b e B H A H &&
+          wk cfg n A [] C) = true := h
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨⟨⟨hle, rfl⟩, h1⟩, h2⟩, h3⟩ := h
+      exact .while (SZ.leB_sound hle) (wk_sound h1) (ih h2) (wk_sound h3)
+    case loop b =>
+      have h : (SZ.leB KA H && wk cfg n A [] B && embBX J P cfg own rv n Γ b e B H A H) = true := h
+      simp only [Bool.and_eq_true] at h
+      exact .loop (SZ.leB_sound h.1.1) (wk_sound h.1.2) (ih h.2)
   | block e ih =>
     intro Γ s A C KA KC h
     cases s <;> try exact (Bool.false_ne_true h).elim
@@ -997,5 +1025,41 @@ example : embBE true [] [⟨[.jpush 0 0, .new 0, .jforget 0], [], true⟩]
 example : embBE true [] [⟨[], [], true⟩]
     (fun _ => false) (fun _ => none) 8 (.exit 0) (.exit []) (0, 0) ([], []) (0, 0) ([], []) =
       false := by decide
+
+/-! ## A loop with no condition
+
+`while T` as nurl-cert emits it: a loop in a block, whose round is a block.
+`continue` leaves the round's block, landing on the loop's head (`exit 0`);
+`break` leaves the loop's, landing past the loop (`exit 1`). Both leave the
+round's scopes, so their emitted operations shadow those scopes' ends. -/
+
+/-- `loop { let x = new; if c { break } else { continue } }`: the head
+    (block `0`) promises `([0], [0])` as a `while`'s does; each exit drops `0`
+    on its way, to the head or past the loop (block `2`). -/
+example : embBE true []
+    [⟨[], [1], true⟩, ⟨[.jpush 0 0, .new 0, .jforget 0, .dropForce 0], [0, 2], true⟩,
+      ⟨[], [], true⟩]
+    (fun _ => true) (fun _ => none) 8
+    (.block (.loop (.block (.letNew 0 (.vec .int) (.ite (.lit 1) (.exit 1) (.exit 0))))))
+    (.block (.while (1, 0) ([0], [0]) (.block
+      (.bind [.jpush 0 0, .new 0] (1, 2) ([], [])
+        (.scope (1, 2) ([], []) [.jforget 0, .dropForce 0]
+          (.ite (1, 2) (1, 2) (.exit [.jforget 0, .dropForce 0])
+            (.exit [.jforget 0, .dropForce 0])))))))
+    (0, 0) ([], [0]) (2, 0) ([0], [0]) = true := by decide
+
+/-- A `break` that leaves the loop with `0` still live is refused, though the
+    `continue` drops it (through block `3`). -/
+example : embBE true []
+    [⟨[], [1], true⟩, ⟨[.jpush 0 0, .new 0, .jforget 0], [3, 2], true⟩, ⟨[], [], true⟩,
+      ⟨[.dropForce 0], [0, 2], true⟩]
+    (fun _ => true) (fun _ => none) 8
+    (.block (.loop (.block (.letNew 0 (.vec .int) (.ite (.lit 1) (.exit 1) (.exit 0))))))
+    (.block (.while (1, 0) ([0], [0]) (.block
+      (.bind [.jpush 0 0, .new 0] (1, 2) ([], [])
+        (.scope (1, 2) ([], []) [.jforget 0, .dropForce 0]
+          (.ite (1, 2) (1, 2) (.exit [.jforget 0])
+            (.exit [.jforget 0, .dropForce 0])))))))
+    (0, 0) ([], [0]) (2, 0) ([0], [0]) = false := by decide
 
 end D.Tie

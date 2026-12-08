@@ -189,7 +189,9 @@ public import D.ShadowEmb
   shape is read off A2's term (`D.Tie.SK.ofStmt`, `D.Tie.SK.ofStmt_sound`), a body as
   nurl-cert's `tolean.nu` emits it included: a block left by an exit after the result's
   assignment (AGORA-1127; `D.Tie.SK.block`, `D.Tie.SK.exit`, `D.Tie.SK.assignExpr`,
-  `D.Tie.SK.assignVar`). `D.Tie.LowK` is indexed by how a way ends, normally or by an exit
+  `D.Tie.SK.assignVar`), and `while T` or a for loop as a loop with no condition in a block,
+  left by an exit (`D.Tie.SK.loop`, `D.Tie.LowK.loopRound`, `D.Tie.LowK.loopX`,
+  `D.Tie.loop_lowK`). `D.Tie.LowK` is indexed by how a way ends, normally or by an exit
   that leaves `n` blocks besides the innermost (`D.Tie.LowK.blockX0`, `D.Tie.LowK.blockX`).
   D/ExitFree.lean: `D.Tie.exitFree` holds of a statement with no exit outside a frozen frame,
   and every step keeps it (`D.Tie.Step.exitFree`); `D.Tie.SK.WF` asks it of a call's inside
@@ -243,7 +245,8 @@ public import D.ShadowEmb
   `EmbE` carries the blocks around each point (`D.Tie.XS`): a block's end is where an exit of
   it lands (`D.Tie.EmbE.block`), and an exit's emitted operations shadow the ends of the scopes
   it leaves (`D.Tie.exitOps`) along a walk to its target (`D.Tie.EmbE.exit`,
-  `D.Tie.EmbE.sound_out`, `D.Tie.embBX_sound`; AGORA-1127). `D.Tie.EmbE.sound`: every lowering of the body has a walk
+  `D.Tie.EmbE.sound_out`, `D.Tie.embBX_sound`; AGORA-1127). A loop with no condition has a
+  `while`'s head and no edge out (`D.Tie.EmbE.loop`). `D.Tie.EmbE.sound`: every lowering of the body has a walk
   from where it starts to where it ends whose operations shadow it (a `ShRun`, not the indexed
   `Shadow` that `stepsK_emitted`'s `hem` names). `D.Tie.embBE` checks an embedding by evaluation
   (`D.Tie.chunkB`: a walk and a shadow per chunk; `D.Tie.embBE_sound`). `D.Tie.stepsK_emb`

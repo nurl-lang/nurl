@@ -189,9 +189,9 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Op
       rw [hf] at hf'; cases hf'
       have := hw.trans (ih hn h2)
       simpa [List.append_assoc] using this
-  | seqX _ _ | whileX _ _ | blockX _ _ | exit => cases hn
-  | mid _ _ | dtor _ _ | block _ _ | blockX0 _ _ | assignExpr | assignVar _ | assignVarB _ =>
-    intro A C he; cases he
+  | seqX _ _ | whileX _ _ | blockX _ _ | exit | loopX _ _ => cases hn
+  | mid _ _ | dtor _ _ | block _ _ | blockX0 _ _ | assignExpr | assignVar _ | assignVarB _
+  | loopRound _ _ _ _ => intro A C he; cases he
 
 /-- **A run's lowering is an execution of the graph**: a way through a body
     placed in the graph from a block's start (`stepsK_low` gives the run's) is
@@ -405,6 +405,7 @@ def SK.ofStmt (regs : Var → List Var) : Stmt → Option SK
   | .exit n => some (.exit n)
   | .assign x (.expr e) => some (.assignExpr x e)
   | .assign x (.var y) => some (.assignVar x y)
+  | .loop s => (SK.ofStmt regs s).map .loop
   | _ => none
 
 /-- **The body read off a statement is that statement**, with nothing in
@@ -465,6 +466,12 @@ theorem SK.ofStmt_sound {regs : Var → List Var} :
     intro k h
     cases r <;> simp only [SK.ofStmt, Option.some.injEq, reduceCtorEq] at h
     all_goals first | (subst h; exact ⟨rfl, trivial⟩) | cases h
+  | loop s ih =>
+    intro k h
+    simp only [SK.ofStmt] at h
+    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨h1, h2⟩ := ih hs
+    exact ⟨by simp [SK.stmt, h1], h2⟩
   | _ => intro k h; simp [SK.ofStmt] at h
 
 /-- A `void` function's body as nurl-cert's `tolean.nu` emits it: a block
@@ -477,5 +484,12 @@ example : SK.ofStmt (fun _ => []) (.block (.seq (.assign 2 (.expr (.lit 0))) (.e
 example : (SK.ofStmt (fun _ => [])
     (.block (.seq (.letv 3 (.new .int) (.seq (.assign 2 (.var 3)) (.exit 0))) (.exit 0)))).isSome =
       true := rfl
+
+/-- `while T` as `tolean.nu` emits it, a loop in a block whose round is a
+    block: `continue` leaves the round's block (`exit 0`), `break` the loop's
+    (`exit 1`). -/
+example : SK.ofStmt (fun _ => [])
+    (.block (.loop (.block (.ite (.lit 1) (.exit 1) (.exit 0))))) =
+    some (.block (.loop (.block (.ite (.lit 1) (.exit 1) (.exit 0))))) := rfl
 
 end D.Tie
