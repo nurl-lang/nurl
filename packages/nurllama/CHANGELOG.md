@@ -24,7 +24,10 @@ All notable changes to the `nurllama` package.
   meanwhile is not changed; a chat starts the servers it wants before it
   takes the generation lock, so a slow start holds up that reply only —
   and only when its model may be offered tools (a model whose template
-  takes none, or no model, waits for no server).
+  takes none, or no model, waits for no server). The default model is
+  asked again under the lock and the reply is made with that one; if it
+  was changed meanwhile to one that takes tools, the lock is given back,
+  the servers are started, and the reply takes the lock again.
   A header's name must be a token and its value hold no line break or
   control character. A credential in one of the forms recognised — an `Authorization`,
   `Proxy-Authorization` or `Cookie` header, a header whose name holds

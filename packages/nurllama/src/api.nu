@@ -3605,14 +3605,35 @@ $ `deps/hub/src/hub.nu`
             // lock is taken: a slow one holds up this reply, not every
             // other generation and model load — and only for a model that
             // may be offered their tools (one whose template takes none
-            // waits for no server)
-            ? & ( mcp_any ) ( __api_model_takes_tools ( string_data ( __api_cfg_model ) ) ) { ( mcp_ensure ) } {}
+            // waits for no server). The model is asked again under the
+            // lock, and the reply is made with the one asked of there: a
+            // default changed meanwhile to one that takes tools, when the
+            // servers were not started, gives the lock back, starts them,
+            // and takes it again (once: then they have been started).
+            : ~ b ensured F
+            ? & ( mcp_any ) ( __api_model_takes_tools ( string_data ( __api_cfg_model ) ) ) {
+                ( mcp_ensure )
+                = ensured T
+            } {}
             // (a failed generation as the API routes': __api_stream_hook)
             : ~ b r T
-            : ApiGenEnd ge ( __api_gen_locked \ → v { = r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) atts think ( string_data effort ) ( string_data want ) npredict ) } )
-            ?? . ge why {
-                T why → { ? . ge opened {} { = r ( __api_error_chunked c API_WEB 500 ( string_data why ) `` ) } }
-                F → {}
+            : ~ b again T
+            ~ again {
+                = again F
+                : ApiGenEnd ge ( __api_gen_locked \ → v {
+                    : String now ( __api_cfg_model )
+                    ? & & ! ensured ( mcp_any ) ( __api_model_takes_tools ( string_data now ) ) { = again T } {
+                        = r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) atts think ( string_data effort ) ( string_data want ) npredict ( string_data now ) )
+                    }
+                } )
+                ?? . ge why {
+                    T why → { ? . ge opened {} { = r ( __api_error_chunked c API_WEB 500 ( string_data why ) `` ) } }
+                    F → {}
+                }
+                ? again {
+                    ( mcp_ensure )
+                    = ensured T
+                } {}
             }
             ^ r
         }
@@ -3657,7 +3678,9 @@ $ `deps/hub/src/hub.nu`
 
 // The web stream's generation, under g_api_gen (`atts`: the uploads the
 // message names; `conv0`: the conversation it goes on, -1 a new one).
-@ __web_stream_gen TcpConn c s guid i conv1 s content ( Vec i ) atts0 b think s effort s want i npredict → b {
+// `model0`: the default model as it was when the lock was taken (the
+// MCP servers were started, or not, for it).
+@ __web_stream_gen TcpConn c s guid i conv1 s content ( Vec i ) atts0 b think s effort s want i npredict s model0 → b {
     // (under the lock: two streams cannot both send one upload; only this
     // client's that no message has taken yet)
     : ( Vec i ) atts ( hist_att_unsent atts0 guid )
@@ -3667,7 +3690,7 @@ $ `deps/hub/src/hub.nu`
         : String own ( hist_conversation_owner conv0 )
         ? ( nurl_str_eq ( string_data own ) guid ) {} { = conv0 -1 }
     } {}
-    : String model ( __api_cfg_model )
+    : String model ( string_from model0 )
     ? == 0 ( string_len model ) {
         ^ ( __api_error_chunked c API_WEB 400 `no model is selected — pick one from the model menu` `` )
     } {}

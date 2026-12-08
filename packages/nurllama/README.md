@@ -206,9 +206,15 @@ alone gives it away, and with no token nothing else is asked. A server
 with a token answers any `Host` — the token is what is asked — so a TLS
 reverse proxy in front of it can forward to the loopback listener with
 the public name as `Host`. An open server the network reaches answers
-any `Host` too, and adds no command MCP server (see below). To put an
-open loopback server behind a proxy, have the proxy send
-`Host: localhost`, or give the server a token.
+any `Host` too, and adds no command MCP server (see below).
+
+Behind a reverse proxy, give the server a token and have the proxy
+forward the public `Host` as it came, port included (nginx:
+`proxy_set_header Host $http_host;` — `$host` drops a non-default port). The page's own requests then carry an `Origin` that matches
+that `Host` (`https://` and the public name), as the `/web/` guard
+requires. Do not put an open server behind a proxy that rewrites `Host`
+to `localhost`: the browser's `Origin` would no longer match it, and
+every chat, setting and MCP change from the page would be refused.
 
 ## Serving a finetuned model
 

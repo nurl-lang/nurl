@@ -69,6 +69,7 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/process.nu`
+$ `stdlib/std/atomic.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/ext/json.nu`
@@ -83,6 +84,7 @@ $ `stdlib/ext/mcp_stdio.nu`
     String hdrs  // the entry's headers, as a header blob
     String sid  // the Mcp-Session-Id the server gave ("": none)
     String proto  // the protocol version it agreed to ("": not yet)
+    Atomic seq  // the next request id: one sequence for every copy of the connection
 }
 
 : McpConn {
@@ -565,7 +567,7 @@ $ `stdlib/ext/mcp_stdio.nu`
     }
     : ~ ( Vec McpStdioClient ) io ( vec_new [McpStdioClient] )
     ( vec_push [McpStdioClient] io cli )
-    ^ @ !McpConn String { T @ McpConn { F io @ McpConnHttp { ( string_new ) ( string_new ) ( string_new ) ( string_new ) } } }
+    ^ @ !McpConn String { T @ McpConn { F io @ McpConnHttp { ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( atomic_new 1 ) } } }
 }
 
 // ── Streamable HTTP ─────────────────────────────────────────────────
@@ -687,6 +689,9 @@ $ `stdlib/ext/mcp_stdio.nu`
     : ~ String pend ( string_new )
     : ~ String data ( string_new )
     : ~ i scan 0  // the bytes of `pend` already looked through for a line end
+    // a line ends at CR, LF or CRLF (the event stream's own rule): after a
+    // CR, an LF that comes next — in this chunk or the next — ends nothing
+    : ~ b after_cr F
     : ~ b go T
     ~ go {
         ?? ( http_stream_next st ) {
@@ -697,9 +702,13 @@ $ `stdlib/ext/mcp_stdio.nu`
                     : ~ i from 0
                     : ~ i k scan
                     ~ < k n {
-                        ? == ( string_get pend k ) 10 {
-                            : ~ i e k
-                            ? & > e from == ( string_get pend - e 1 ) 13 { = e - e 1 } {}
+                        : i c ( string_get pend k )
+                        : b lf_of_crlf & after_cr == c 10
+                        = after_cr F
+                        ? lf_of_crlf { = from + k 1 } {}
+                        ? & ! lf_of_crlf | == c 10 == c 13 {
+                            = after_cr == c 13
+                            : i e k
                             ? == e from {
                                 // an empty line ends an event
                                 ? > ( string_len data ) 0 {
@@ -750,10 +759,13 @@ $ `stdlib/ext/mcp_stdio.nu`
     }
 }
 
-@ __mh_request s method Json params → Json {
+// A request on `h`: its id the connection's next (1, 2, …), never used
+// before in the session (MCP 2025-06-18), whichever copy sends it and
+// however close together.
+@ __mh_request McpConnHttp h s method Json params → Json {
     : Json o ( json_obj_new )
     ( json_obj_set o `jsonrpc` ( json_str_lit `2.0` ) )
-    ( json_obj_set o `id` ( json_int ( now_ms ) ) )
+    ( json_obj_set o `id` ( json_int ( atomic_add . h seq 1 ) ) )
     ( json_obj_set o `method` ( json_str_lit method ) )
     ( json_obj_set o `params` params )
     ^ o
@@ -788,7 +800,7 @@ $ `stdlib/ext/mcp_stdio.nu`
         }
         F → {}
     }
-    : McpConnHttp h0 @ McpConnHttp { ( string_from ( __mc_str ent `url` ) ) hb ( string_new ) ( string_new ) }
+    : McpConnHttp h0 @ McpConnHttp { ( string_from ( __mc_str ent `url` ) ) hb ( string_new ) ( string_new ) ( atomic_new 1 ) }
     : Json info ( json_obj_new )
     ( json_obj_set info `name` ( json_str_lit client ) )
     ( json_obj_set info `version` ( json_str_lit ver ) )
@@ -796,11 +808,11 @@ $ `stdlib/ext/mcp_stdio.nu`
     ( json_obj_set p `protocolVersion` ( json_str_lit ( mcp_protocol_version_initialize ) ) )
     ( json_obj_set p `capabilities` ( json_obj_new ) )
     ( json_obj_set p `clientInfo` info )
-    ?? ( __mh_post h0 ( __mh_request `initialize` p ) T ) {
+    ?? ( __mh_post h0 ( __mh_request h0 `initialize` p ) T ) {
         T rep → {
             ? ( json_obj_has . rep msg `error` ) { ^ @ !McpConn String { F ( __mc_rpc_err . rep msg ) } } {}
             : String proto ?? ( json_get . rep msg `result.protocolVersion` ) { T v → ( string_from ( json_as_str v ) ) F → ( string_new ) }
-            : McpConnHttp h @ McpConnHttp { ( string_clone . h0 url ) ( string_clone . h0 hdrs ) ( string_clone . rep sid ) proto }
+            : McpConnHttp h @ McpConnHttp { ( string_clone . h0 url ) ( string_clone . h0 hdrs ) ( string_clone . rep sid ) proto ( Atomic_share . h0 seq ) }
             // the handshake ends with the client's notifications/initialized
             : Json note ( json_obj_new )
             ( json_obj_set note `jsonrpc` ( json_str_lit `2.0` ) )
@@ -818,7 +830,7 @@ $ `stdlib/ext/mcp_stdio.nu`
 // ── Either ──────────────────────────────────────────────────────────
 
 @ mcp_conn_none → McpConn {
-    ^ @ McpConn { F ( vec_new [McpStdioClient] ) @ McpConnHttp { ( string_new ) ( string_new ) ( string_new ) ( string_new ) } }
+    ^ @ McpConn { F ( vec_new [McpStdioClient] ) @ McpConnHttp { ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( atomic_new 1 ) } }
 }
 
 @ mcp_conn_open Json ent s client s ver inout String warn → !McpConn String {
@@ -832,9 +844,9 @@ $ `stdlib/ext/mcp_stdio.nu`
     : ~ ( Vec McpStdioClient ) io ( vec_new [McpStdioClient] )
     ? > ( vec_len [McpStdioClient] . c io ) 0 {
         : McpStdioClient x ( vec_at [McpStdioClient] . c io 0 )
-        ( vec_push [McpStdioClient] io @ McpStdioClient { ( ProcChild_share . x child ) . x default_timeout_ms } )
+        ( vec_push [McpStdioClient] io @ McpStdioClient { ( ProcChild_share . x child ) . x default_timeout_ms ( Atomic_share . x seq ) } )
     } {}
-    : McpConnHttp h @ McpConnHttp { ( string_clone . . c http url ) ( string_clone . . c http hdrs ) ( string_clone . . c http sid ) ( string_clone . . c http proto ) }
+    : McpConnHttp h @ McpConnHttp { ( string_clone . . c http url ) ( string_clone . . c http hdrs ) ( string_clone . . c http sid ) ( string_clone . . c http proto ) ( Atomic_share . . c http seq ) }
     ^ @ McpConn { . c web io h }
 }
 
@@ -867,7 +879,7 @@ $ `stdlib/ext/mcp_stdio.nu`
 // One request to the server: its result, or why not.
 @ __mc_ask McpConn c s method Json params → !Json McpConnErr {
     ? . c web {
-        ?? ( __mh_post . c http ( __mh_request method params ) T ) {
+        ?? ( __mh_post . c http ( __mh_request . c http method params ) T ) {
             T rep → {
                 ? ( json_obj_has . rep msg `error` ) { ^ @ !Json McpConnErr { F ( __mc_err # McpConnKind McpConnFailed ( __mc_rpc_err . rep msg ) ) } } {}
                 ?? ( json_obj_get . rep msg `result` ) {

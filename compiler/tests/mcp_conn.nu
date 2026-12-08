@@ -13,6 +13,10 @@
 //      are answered as an event stream: a notification event before the
 //      response, and the response's JSON split over two `data:` lines.
 //      tools/list comes in two pages (nextCursor).
+//      An event stream's lines may end in CR, LF or CRLF (CR-only, and a
+//      CRLF split between two reads, are read as one line end each).
+//      Request ids are one sequence for every copy of a connection (the
+//      `ids` tool says the ids the server was sent in this session).
 //      A session the server ends (it forgets the id: HTTP 404) is
 //      reported as expired, and a new open gets a new one; an answer over
 //      mcp_conn_body_max (an event that never ends) is cut off; a
@@ -92,8 +96,10 @@ $ `stdlib/ext/mcp_conn.nu`
 // ── 1. the stdio server (this binary, --mcp-stdio) ──────────────────
 
 // F: the child is to exit now, with no answer (the `exit` tool).
-@ child_answer Json req → b {
+@ child_answer Json req inout String ids → b {
     ? ! ( json_obj_has req `id` ) { ^ T } {}
+    ? > ( string_len ids ) 0 { ( string_push_char ids 32 ) } {}
+    ( string_push_str ids ( string_data ( json_stringify ?? ( json_obj_get req `id` ) { T v → ( json_clone v ) F → ( json_null ) } ) ) )
     : String m ( str_at req `method` )
     ? != 0 ( nurl_str_eq ( string_data ( str_at req `params.name` ) ) `exit` ) { ^ F } {}
     : ~ Json res ( json_obj_new )
@@ -116,7 +122,11 @@ $ `stdlib/ext/mcp_conn.nu`
                     : String v ?? ( env_get `MCP_CONN_MARK` ) { T x → x F → ( string_from `(none)` ) }
                     = res ( text_result ( string_data v ) F )
                 } {
-                    = res ( text_result ? != 0 ( nurl_str_eq ( string_data tool ) `bye` ) `bye` `no such tool` == 0 ( nurl_str_eq ( string_data tool ) `bye` ) )
+                    ? != 0 ( nurl_str_eq ( string_data tool ) `ids` ) {
+                        = res ( text_result ( string_data ids ) F )
+                    } {
+                        = res ( text_result ? != 0 ( nurl_str_eq ( string_data tool ) `bye` ) `bye` `no such tool` == 0 ( nurl_str_eq ( string_data tool ) `bye` ) )
+                    }
                 }
             }
         }
@@ -130,6 +140,7 @@ $ `stdlib/ext/mcp_conn.nu`
 }
 
 @ child_serve → i {
+    : ~ String ids ( string_new )
     : ~ b go T
     ~ go {
         : String l ( read_line )
@@ -137,7 +148,7 @@ $ `stdlib/ext/mcp_conn.nu`
             ? ( stdin_eof ) { = go F } {}
         } {
             ?? ( json_parse ( string_data l ) ) {
-                T req → { ? ( child_answer req ) {} { = go F } }
+                T req → { ? ( child_answer req ids ) {} { = go F } }
                 F _ → {}
             }
         }
@@ -240,6 +251,32 @@ $ `stdlib/ext/mcp_conn.nu`
     ^ out
 }
 
+// The response as an event stream whose lines end in CR only.
+@ sse_cr Json resp → String {
+    : String out ( string_from `event: message\rdata: ` )
+    ( string_push_str out ( string_data ( json_stringify resp ) ) )
+    ( string_push_str out `\r\r` )
+    ^ out
+}
+
+// The response as an event stream sent in two writes, the first ending
+// inside a CRLF (its CR) and the second starting with its LF: one line
+// end, not two (an empty line between would end the event at `{`).
+@ reply_split TcpConn c Json resp → v {
+    : String j ( json_stringify resp )
+    : String b1 ( string_from `event: message\r\ndata: {\r` )
+    : String b2 ( string_from `\ndata: ` )
+    ( string_push_str b2 ( string_data ( string_substr j 1 - ( string_len j ) 1 ) ) )
+    ( string_push_str b2 `\r\n\r\n` )
+    : String h ( string_from `HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\nContent-Length: ` )
+    ( string_push_int h + ( string_len b1 ) ( string_len b2 ) )
+    ( string_push_str h `\r\n\r\n` )
+    ( string_push_str h ( string_data b1 ) )
+    ?? ( tcp_write_all c ( bytes_from_str ( string_data h ) ) ) { T _ → {} F _ → {} }
+    ( sleep_ms 150 )
+    ?? ( tcp_write_all c ( bytes_from_str ( string_data b2 ) ) ) { T _ → {} F _ → {} }
+}
+
 // The session the server keeps: `s-<n>`; the `end` tool forgets it (as a
 // server that restarted would).
 : ~ i g_sess 42
@@ -260,8 +297,9 @@ $ `stdlib/ext/mcp_conn.nu`
     ^ out
 }
 
-// F: the client said stop.
-@ serve_one TcpConn c → b {
+// F: the client said stop. `ids`: the request ids of this session, as
+// they came.
+@ serve_one TcpConn c inout String ids → b {
     : HttpIn rq ( read_request c )
     : b endless ( string_contains . rq head `post /endless ` )
     : String auth ( header_of . rq head `authorization` )
@@ -299,6 +337,8 @@ $ `stdlib/ext/mcp_conn.nu`
         ( reply c `202 Accepted` `` `application/json` `` )
         ^ T
     } {}
+    ? > ( string_len ids ) 0 { ( string_push_char ids 32 ) } {}
+    ( string_push_str ids ( string_data ( json_stringify ?? ( json_obj_get req `id` ) { T v → ( json_clone v ) F → ( json_null ) } ) ) )
     ? != 0 ( nurl_str_eq ( string_data ( str_at req `params.name` ) ) `huge` ) {
         ( reply c `200 OK` `` `text/event-stream` ( string_data ( huge_body ) ) )
         ^ T
@@ -327,9 +367,22 @@ $ `stdlib/ext/mcp_conn.nu`
         } {
             ? != 0 ( nurl_str_eq ( string_data tool ) `end` ) {
                 = g_sess + g_sess 1
+                = ids ( string_new )
                 = res ( text_result `the session is over` F )
             } {
-                = res ( text_result `it failed on purpose` T )
+                ? != 0 ( nurl_str_eq ( string_data tool ) `ids` ) {
+                    = res ( text_result ( string_data ids ) F )
+                } {
+                    ? != 0 ( nurl_str_eq ( string_data tool ) `cr` ) {
+                        ( reply c `200 OK` `` `text/event-stream` ( string_data ( sse_cr ( response req ( text_result `cr-only` F ) ) ) ) )
+                        ^ T
+                    } {}
+                    ? != 0 ( nurl_str_eq ( string_data tool ) `split` ) {
+                        ( reply_split c ( response req ( text_result `split crlf` F ) ) )
+                        ^ T
+                    } {}
+                    = res ( text_result `it failed on purpose` T )
+                }
             }
         }
     }
@@ -343,11 +396,12 @@ $ `stdlib/ext/mcp_conn.nu`
 // that gives up early fails the golden rather than hanging the run.)
 @ serve TcpListener l → v {
     : ~ b go T
+    : ~ String ids ( string_new )
     ~ go {
         ? <= ( tcp_listener_pending l 5000 ) 0 { = go F } {
             ?? ( tcp_accept l ) {
                 T c → {
-                    = go ( serve_one c )
+                    = go ( serve_one c ids )
                     ( tcp_close_conn c )
                 }
                 F _ → { = go F }
@@ -441,6 +495,8 @@ $ `stdlib/ext/mcp_conn.nu`
             ( show_call c `stdio_echo` `echo` `hi` )
             ( show_call ( mcp_conn_share c ) `stdio_shared` `echo` `again` )
             ( show_call c `stdio_unknown` `nope` `x` )
+            // request ids: one sequence for the client and its copies
+            ( show_call c `stdio_ids` `ids` `x` )
             // the environment: seen by the server, or (no env(1)) said
             : String seen ?? ( mcp_conn_call c `mark` ( json_obj_new ) ) {
                 T r → . ( mcp_result_text r ) text
@@ -493,6 +549,10 @@ $ `stdlib/ext/mcp_conn.nu`
                             ( show_call c `http_echo` `echo` `hey` )
                             ( show_call ( mcp_conn_share c ) `http_shared` `echo` `twice` )
                             ( show_call c `http_fail` `fail` `x` )
+                            ( show_call c `http_sse_cr` `cr` `x` )
+                            ( show_call c `http_sse_split_crlf` `split` `x` )
+                            // (the copy's request took the next id too)
+                            ( show_call c `http_ids` `ids` `x` )
                             ( show_fail c `http_huge` `huge` )
                             // the server forgets the session: expired, and a
                             // new open is a new session

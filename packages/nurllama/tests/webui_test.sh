@@ -517,7 +517,14 @@ madd "{\"name\":\"slow\",\"server\":{\"url\":\"http://127.0.0.1:$HP4/mcp\"}}" >/
 kill "$SRVPID"; wait "$SRVPID" 2>/dev/null
 start_srv
 slow_st() { curl -s -b "$WORK/j1" "$base/web/mcp" | jget '[s["status"] for s in d["servers"] if s["name"] == "slow"][0]'; }
+# (whether the model takes tools: known once it is loaded — an API
+# generation loads it and starts no MCP server)
+mt=-1
 if [ -n "$MODEL" ]; then
+    curl -s -o /dev/null -X POST -H 'Content-Type: application/json' -d '{"messages":[{"role":"user","content":"x"}],"max_tokens":1}' "$base/v1/chat/completions"
+    mt=$(curl -s -b "$WORK/j1" "$base/web/mcp" | jget 'd["model_tools"]')
+fi
+if [ -n "$MODEL" ] && [ "$mt" = 1 ]; then
     curl -s -N -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d '{"conversation_id":null,"content":"hi","max_tokens":1}' "$base/web/chat/stream" > "$WORK/s7.ndjson" &
     CP7=$!
     st=""; for _ in $(seq 1 40); do st=$(slow_st); [ "$st" = starting ] && break; sleep 0.05; done
@@ -528,6 +535,13 @@ if [ -n "$MODEL" ]; then
     gdone=$(jget 'd["choices"][0]["finish_reason"] in ("stop", "length") and "content" in d["choices"][0]["message"]' < "$WORK/gc.json")
     [ "$st" = starting ] && [ "$gc" = 200 ] && [ "$gdone" = True ] && [ "$st2" = starting ] \
         && ok "a slow MCP start holds up no other generation (it ended, complete, while the server was still starting)" || bad "contention: status $st, generation $gc ($(head -c 300 "$WORK/gc.json")), then $st2"
+elif [ -n "$MODEL" ]; then
+    # (a model whose template takes no tools: its reply is made, and no
+    # server is started for it)
+    c7=$(curl -s -N -o "$WORK/s7.ndjson" -w '%{http_code}' -b "$WORK/j1" -X POST -H 'Content-Type: application/json' -d '{"conversation_id":null,"content":"hi","max_tokens":1}' "$base/web/chat/stream")
+    d7=$(python3 -c 'import json,sys; fr=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]; print(any(f.get("t") == "done" for f in fr))' "$WORK/s7.ndjson")
+    [ "$c7" = 200 ] && [ "$d7" = True ] && [ "$(slow_st)" = "not started" ] \
+        && ok "a model that takes no tools: the reply is made, and no MCP server is started for it" || bad "no-tools model: $c7 done=$d7 slow $(slow_st)"
 else
     # (no model is selected: the reply is refused at once, and no server is
     # started for it)
