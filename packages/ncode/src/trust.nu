@@ -17,37 +17,17 @@ $ `stdlib/core/io.nu`
 $ `stdlib/std/term.nu`
 $ `stdlib/ext/env.nu`
 $ `stdlib/ext/json.nu`
+$ `stdlib/ext/mcp_conn.nu`
 $ `config.nu`
-
-// "command arg arg" of a server's entry, for the question.
-@ __trust_cmdline Json ent → String {
-    : String out ( string_new )
-    ?? ( json_obj_get ent `command` ) { T v → { ( string_push_str out ( json_str_data v ) ) } F → {} }
-    ?? ( json_obj_get ent `args` ) {
-        T av → {
-            : ~ i k 0
-            ~ < k ( json_arr_len av ) {
-                ?? ( json_arr_get av k ) {
-                    T a → {
-                        ( string_push_str out ` ` )
-                        ( string_push_str out ( json_str_data a ) )
-                    }
-                    F → {}
-                }
-                = k + k 1
-            }
-        }
-        F → {}
-    }
-    ^ out
-}
 
 // The answer to "start it?": 0 no, 1 this session, 2 always here.
 @ __trust_ask s name Json ent → i {
     ( nurl_print `\nThis project's config starts an MCP server, '` )
     ( nurl_print name )
-    ( nurl_print `':\n  ` )
-    ( nurl_print ( string_data ( __trust_cmdline ent ) ) )
+    ( nurl_print `':\n` )
+    // the exact command, each argument and environment value quoted (an
+    // environment can change what the command runs: PATH, LD_PRELOAD …)
+    ( nurl_print ( string_data ( mcp_entry_text ent `  ` ) ) )
     ( nurl_print `\n` )
     : ( Vec String ) none ( vec_new [String] )
     ?? ( term_read_line `Start it? [y]es, [a]lways for this project, [N]o: ` none ) {
@@ -87,7 +67,7 @@ $ `config.nu`
         : String nm ( vec_at [String] names k )
         ?? ( json_obj_get . c mcp_servers ( string_data nm ) ) {
             T ent → {
-                : b from_project ?? ( json_obj_get . c mcp_project ( string_data nm ) ) { T v → ( json_bool_val v ) F → F }
+                : b from_project ?? ( json_obj_get . c mcp_source ( string_data nm ) ) { T v → != 0 ( nurl_str_eq ( json_str_data v ) `project` ) F → F }
                 : ~ b ok ! from_project
                 ? ok {} {
                     : String now ( json_stringify ent )

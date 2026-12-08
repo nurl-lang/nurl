@@ -178,6 +178,13 @@ echo $? >"$WORK/mcp.rc"
 [ -e "$WORK/mcp/started" ] || fail "mcp: the server named with --mcp-config did not start"
 grep -qF "● mcp__echo__echo(" "$WORK/mcp.out" || fail "mcp: transcript lacks the MCP call: $(cat "$WORK/mcp.out")"
 grep -q '"tool_call_id":"m1","content":"echo: ping"' "$WORK/requests.log" || fail "mcp: the MCP tool's result did not reach the model: $(grep -o '"tool_call_id":"m1","content":"[^"]*"' "$WORK/requests.log")"
+# a server that exits in the middle of a call: the call is not sent again
+# (it may have been done), and the model is told so
+start_mock --mcp
+printf '{"mcpServers": {"echo": {"command": "%s", "args": ["--die", "--mark", "%s"]}}}' "$WORK/mcp_echo" "$WORK/mcp/died" >"$WORK/mcp/die.json"
+(cd "$WORK/mcp" && NO_COLOR=1 "$WORK/ncode" --base-url "http://127.0.0.1:$PORT/v1" -m mock --mcp-config die.json -p "ping the echo server" </dev/null >"$WORK/mcp_die.out" 2>&1)
+grep -q '"tool_call_id":"m1","content":"Error: MCP call failed: it exited — whether the call was done is not known; it is not sent again"' "$WORK/requests.log" \
+    || fail "mcp: a server that exited mid-call: $(grep -o '"tool_call_id":"m1","content":"[^"]*"' "$WORK/requests.log") $(tail -c 400 "$WORK/mcp_die.out")"
 
 echo "[7/12] the setup wizard (on a pseudo-terminal)"
 if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2>&1; then
@@ -379,6 +386,8 @@ if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2
     grep -qF "mcp: 'bad name' is not a server name" <<<"$O1" && grep -qF "usage: /mcp" <<<"$O1" || fail "/mcp: a bad name, a bad command"
     python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["mcpServers"]; sys.exit(0 if list(s) == ["echo"] and s["echo"]["command"].endswith("mcp_echo") and s["echo"]["args"][0] == "--mark" else 1)' "$F" \
         || fail "/mcp: the config file holds: $(cat "$F")"
+    # (it may hold a token or an environment: its owner's only)
+    [ "$(stat -c %a "$F" 2>/dev/null || stat -f %Lp "$F")" = 600 ] || fail "/mcp: the config file is not owner-only: $(ls -l "$F")"
     # the next session starts the saved one; /mcp remove takes it out
     rm -f "$MC/started"
     (sleep 1; for a in "/mcp remove echo" /exit; do printf '%s\r' "$a"; sleep 1; done) |
@@ -387,6 +396,29 @@ if command -v script >/dev/null 2>&1 && script -q -c true /dev/null >/dev/null 2
     grep -qF "MCP: echo (1 tools)" <<<"$O2" && [ -e "$MC/started" ] || fail "/mcp: the next session did not start the saved server: $(head -c 400 <<<"$O2")"
     grep -qF "mcp: 'echo' stopped and taken out of $F" <<<"$O2" || fail "/mcp remove echo: $(tail -c 400 <<<"$O2")"
     python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["mcpServers"] == {} else 1)' "$F" || fail "/mcp remove: the config file still holds: $(cat "$F")"
+    # where a running server came from decides what /mcp remove does: the
+    # user's file names echo (A), --mcp-config another echo (B) — B runs,
+    # and removing it stops it for the session, the user's A kept
+    printf '{"mcpServers": {"echo": {"command": "%s", "args": ["--mark", "%s"]}}}' "$WORK/mcp_echo" "$MC/A" >"$F"
+    printf '{"mcpServers": {"echo": {"command": "%s", "args": ["--mark", "%s"]}}}' "$WORK/mcp_echo" "$MC/B" >"$MC/flag.json"
+    (sleep 1; for a in "/mcp" "/mcp remove echo" /exit; do printf '%s\r' "$a"; sleep 1; done) |
+        (cd "$MC/proj" && XDG_CONFIG_HOME="$MC/cfg" NO_COLOR=1 NCODE_API_KEY_ENV= timeout 30 script -q -c "'$WORK/ncode' --base-url http://127.0.0.1:$PORT/v1 -m mock --no-save --mcp-config '$MC/flag.json'" /dev/null >"$MC/out3" 2>&1)
+    O3="$(tr -d '\r' <"$MC/out3")"
+    grep -qE "^  echo  running, 1 tool  .*$MC/B  \(flag\)" <<<"$O3" || fail "/mcp: the --mcp-config server is not listed as the flag's: $(tail -c 600 <<<"$O3")"
+    grep -qF "mcp: 'echo' stopped for this session: the file named with --config or --mcp-config names it" <<<"$O3" || fail "/mcp remove of the flag's server: $(tail -c 600 <<<"$O3")"
+    grep -qF "$MC/A" "$F" || fail "/mcp remove of the flag's server took the user's own out: $(cat "$F")"
+    # a project's server is asked about with its exact command and
+    # environment; one /mcp add replaces is the user's from then on
+    printf '{"mcpServers": {}}' >"$F"
+    printf '{"mcpServers": {"echo": {"command": "%s", "args": ["--mark", "%s P"], "env": {"NCODE_T": "v 1"}}}}' "$WORK/mcp_echo" "$MC/P" >"$MC/proj/.mcp.json"
+    (sleep 1; for a in "y" "/mcp add echo '$WORK/mcp_echo' --mark '$MC/C'" "/mcp remove echo" /exit; do printf '%s\r' "$a"; sleep 1; done) |
+        (cd "$MC/proj" && XDG_CONFIG_HOME="$MC/cfg" NO_COLOR=1 NCODE_API_KEY_ENV= timeout 30 script -q -c "'$WORK/ncode' --base-url http://127.0.0.1:$PORT/v1 -m mock --no-save" /dev/null >"$MC/out4" 2>&1)
+    O4="$(tr -d '\r' <"$MC/out4")"
+    grep -qF "  command:  \"$WORK/mcp_echo\"" <<<"$O4" && grep -qF "  args:     \"--mark\" \"$MC/P P\"" <<<"$O4" && grep -qF '  env:      NCODE_T="v 1"' <<<"$O4" \
+        || fail "trust: the question does not show the exact command and environment: $(head -c 800 <<<"$O4")"
+    grep -qF "mcp: 'echo' stopped and taken out of $F" <<<"$O4" || fail "/mcp remove of a server /mcp add replaced: $(tail -c 600 <<<"$O4")"
+    python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["mcpServers"] == {} else 1)' "$F" || fail "/mcp remove: the replaced server is still in the user's file: $(cat "$F")"
+    rm -f "$MC/proj/.mcp.json"
 else
     echo "  SKIP: no script(1) for a pseudo-terminal"
 fi

@@ -21,7 +21,7 @@ $ `stdlib/ext/json.nu`
     b auto_yes  // tools write and run without asking
     i cmd_timeout_ms
     Json mcp_servers  // name → {command, args}
-    Json mcp_project  // name → T: the servers a project's own file defines
+    Json mcp_source  // name → where the server comes from: "user", "project" or "flag"
     String remote_url  // /remote's server ("": the API root without its /v1)
     String remote_key_env  // the variable holding its token ("": the API key)
     i context_window  // the model's context in tokens (0: ask the server)
@@ -47,9 +47,12 @@ $ `stdlib/ext/json.nu`
     ^ F
 }
 
-// The fields a config file (JSON) sets, onto `c`. A `project` file (one
-// the checkout brings) does not set base_url, api_key_env or auto_yes.
-@ config_apply inout Config c Json j b project → v {
+// The fields a config file (JSON) sets, onto `c`. `source` says whose
+// the file is: "user" (the user's own), "project" (one the checkout
+// brings: it does not set base_url, api_key_env or auto_yes) or "flag"
+// (named with --config or --mcp-config).
+@ config_apply inout Config c Json j s source → v {
+    : b project != 0 ( nurl_str_eq source `project` )
     : b own_url | ! project ! ( __project_refuses j `base_url` )
     : b own_key | ! project ! ( __project_refuses j `api_key_env` )
     : b own_yes | ! project ! ( __project_refuses j `auto_yes` )
@@ -91,7 +94,7 @@ $ `stdlib/ext/json.nu`
         F → {}
     }
     ?? ( json_obj_get j `mcpServers` ) {
-        T ms → { ( __merge_servers c ms project ) }
+        T ms → { ( __merge_servers c ms source ) }
         F → {}
     }
 }
@@ -100,7 +103,7 @@ $ `stdlib/ext/json.nu`
 // checkout brings, which ncode reads by itself — are marked: they start
 // only once the user approves them. A server the user's own files or
 // flags define is theirs.
-@ __merge_servers inout Config c Json ms b project → v {
+@ __merge_servers inout Config c Json ms s source → v {
     ? ( json_is_obj ms ) {} { ^ }
     : ( Vec String ) names ( json_obj_keys ms )
     : ~ i k 0
@@ -109,7 +112,7 @@ $ `stdlib/ext/json.nu`
         ?? ( json_obj_get ms ( string_data nm ) ) {
             T e → {
                 ( json_obj_set . c mcp_servers ( string_data nm ) ( json_clone e ) )
-                ( json_obj_set . c mcp_project ( string_data nm ) ( json_bool project ) )
+                ( json_obj_set . c mcp_source ( string_data nm ) ( json_str_lit source ) )
             }
             F → {}
         }
@@ -118,16 +121,17 @@ $ `stdlib/ext/json.nu`
 }
 
 // Read a JSON config file onto `c`; a missing file is no error.
-// `project`: the file is the checkout's own (.ncode.json, .mcp.json).
-@ config_load_file inout Config c s path b servers_only b project → v {
+// `source`: whose it is (config_apply) — "project" for the checkout's own
+// (.ncode.json, .mcp.json).
+@ config_load_file inout Config c s path b servers_only s source → v {
     ? ( file_exists path ) {} { ^ }
     ?? ( read_file path ) {
         T text → {
             ?? ( json_parse ( string_data text ) ) {
                 T j → {
                     ? servers_only {
-                        ?? ( json_obj_get j `mcpServers` ) { T ms → { ( __merge_servers c ms project ) } F → {} }
-                    } { ( config_apply c j project ) }
+                        ?? ( json_obj_get j `mcpServers` ) { T ms → { ( __merge_servers c ms source ) } F → {} }
+                    } { ( config_apply c j source ) }
                 }
                 F e → {
                     ( nurl_eprint `ncode: ` )
@@ -190,12 +194,14 @@ $ `stdlib/ext/json.nu`
     ^ @ ?Json { F }
 }
 
-// Store `j` as the user's config file (its directory made if need be).
+// Store `j` as the user's config file (its directory made if need be):
+// a file only its owner can read (it may hold an MCP server's token or
+// environment), replaced whole — a reader sees the old file or the new.
 @ config_user_store s file Json j → b {
     : !v IoErr _d ( dir_create_all ( string_data ( path_dirname file ) ) )
     : String text ( json_pretty j )
     ( string_push_str text `\n` )
-    ?? ( write_file file ( string_data text ) ) {
+    ?? ( write_file_private file ( string_data text ) ) {
         T _ → { ^ T }
         F _ → {
             ( nurl_eprint `ncode: cannot write ` )

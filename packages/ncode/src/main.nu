@@ -756,7 +756,7 @@ $ `stdlib/core/option.nu`
                     ? ( is_builtin ( string_data name ) ) {
                         ( builtin_run . ss ctx ( string_data name ) a )
                     } {
-                        ?? ( mcp_hub_call . ss hub ( string_data name ) a ) {
+                        ?? ( mcp_hub_call . ss hub ( string_data name ) a ( VERSION ) ) {
                             T o → o
                             F → ( tool_fail2 `no such tool: ` ( string_data name ) )
                         }
@@ -1429,33 +1429,10 @@ $ `stdlib/core/option.nu`
     ^ T
 }
 
-// Where each server of the session comes from: "project" (the checkout's
-// own file), "user" (the user's config file), "flag" (--config,
-// --mcp-config).
-@ __mcp_sources Session ss → Json {
-    : Json src ( json_obj_new )
-    : ~ Json mine ( json_obj_new )
-    : String uf ( config_user_file )
-    ? & > ( string_len uf ) 0 ( file_exists ( string_data uf ) ) {
-        ?? ( config_user_load ( string_data uf ) ) {
-            T j → { ?? ( json_obj_get j `mcpServers` ) { T m → { = mine ( json_clone m ) } F → {} } }
-            F → {}
-        }
-    } {}
-    : ~ i k 0
-    ~ < k ( vec_len [McpServer] . . ss hub servers ) {
-        : s nm ( string_data . ( vec_at [McpServer] . . ss hub servers k ) name )
-        : b proj ?? ( json_obj_get . . ss cfg mcp_project nm ) { T v → ( json_bool_val v ) F → F }
-        ( json_obj_set src nm ( json_str_lit ? proj `project` ? ( json_obj_has mine nm ) `user` `flag` ) )
-        = k + k 1
-    }
-    ^ src
-}
-
 // The servers as a /remote browser's dialog shows them.
 @ __mcp_state Session ss → Json {
     : Json o ( json_obj_new )
-    ( json_obj_set o `servers` ( mcp_hub_json . ss hub ( __mcp_sources ss ) ) )
+    ( json_obj_set o `servers` ( mcp_hub_json . ss hub ) )
     ( json_obj_set o `auto_yes` ( json_bool . . ss ctx auto_yes ) )
     ( json_obj_set o `file` ( json_str_lit ( string_data ( config_user_file ) ) ) )
     ^ o
@@ -1547,8 +1524,8 @@ $ `stdlib/core/option.nu`
         ( string_push_str q name )
         ( string_push_str q `', saved to ` )
         ( string_push_str q ( string_data uf ) )
-        ( string_push_str q ` and started now:\n  ` )
-        ( string_push_str q ( string_data ( mcp_entry_line ent ) ) )
+        ( string_push_str q ` and started now:\n` )
+        ( string_push_str q ( string_data ( mcp_entry_text ent `  ` ) ) )
         ? ( approve . ss ctx ( string_data q ) ) {} {
             : String m ( string_from `mcp: '` )
             ( string_push_str m name )
@@ -1568,7 +1545,7 @@ $ `stdlib/core/option.nu`
         ( __mcp_push ss )
         ^
     } {}
-    : String err ( mcp_hub_add . ss hub name ent ( VERSION ) )
+    : String err ( mcp_hub_add . ss hub name ent `user` ( VERSION ) )
     ( __mcp_retool ss )
     : String m ( string_from `mcp: '` )
     ( string_push_str m name )
@@ -1592,13 +1569,14 @@ $ `stdlib/core/option.nu`
 // Stop server `name` and take it out of the user's config file (a server
 // another file names is stopped for this session only).
 @ __mcp_remove inout Session ss s name → v {
-    : Json src ( __mcp_sources ss )
-    : s from ?? ( json_obj_get src name ) { T v → ( json_str_data v ) F → `` }
+    // (where the running one came from: the file it was read from, or
+    // /mcp add — not what the files say now)
+    : String from ( mcp_hub_source . ss hub name )
     : b running ( mcp_hub_remove . ss hub name )
     ( __mcp_retool ss )
     : String m ( string_from `mcp: '` )
     ( string_push_str m name )
-    ? | ! running != 0 ( nurl_str_eq from `user` ) {
+    ? | ! running != 0 ( nurl_str_eq ( string_data from ) `user` ) {
         : String why ( __mcp_save name @ ?Json { F } )
         ? > ( string_len why ) 0 {
             ( string_push_str m `' stopped, but not taken out of your config: ` )
@@ -1610,14 +1588,14 @@ $ `stdlib/core/option.nu`
             ( __mcp_say ss ( string_data m ) F )
         }
     } {
-        ( string_push_str m ? ( nurl_str_eq from `project` ) `' stopped for this session: this project's own file (.mcp.json, .ncode.json) names it` `' stopped for this session: the file named with --config or --mcp-config names it` )
+        ( string_push_str m ? ( nurl_str_eq ( string_data from ) `project` ) `' stopped for this session: this project's own file (.mcp.json, .ncode.json) names it` `' stopped for this session: the file named with --config or --mcp-config names it` )
         ( __mcp_say ss ( string_data m ) F )
     }
     ( __mcp_push ss )
 }
 
 @ __mcp_list Session ss → v {
-    : Json arr ( mcp_hub_json . ss hub ( __mcp_sources ss ) )
+    : Json arr ( mcp_hub_json . ss hub )
     ? == 0 ( json_arr_len arr ) {
         ( nurl_print `no MCP servers; /mcp add NAME COMMAND ARGS… (or NAME URL) adds one to ` )
         ( nurl_print ( string_data ( config_user_file ) ) )
@@ -2176,12 +2154,12 @@ $ `stdlib/core/option.nu`
     // file and .mcp.json, NCODE_* variables, then the flags
     : ~ Config cfg ( config_default )
     : String ufile ( config_user_file )
-    ? > ( string_len ufile ) 0 { ( config_load_file cfg ( string_data ufile ) F F ) } {}
-    ( config_load_file cfg `.ncode.json` F T )
-    ( config_load_file cfg `.mcp.json` T T )
+    ? > ( string_len ufile ) 0 { ( config_load_file cfg ( string_data ufile ) F `user` ) } {}
+    ( config_load_file cfg `.ncode.json` F `project` )
+    ( config_load_file cfg `.mcp.json` T `project` )
     // the files the user names are theirs
-    ?? ( args_value p `config` ) { T f → { ( config_load_file cfg ( string_data f ) F F ) } F → {} }
-    ?? ( args_value p `mcp-config` ) { T f → { ( config_load_file cfg ( string_data f ) T F ) } F → {} }
+    ?? ( args_value p `config` ) { T f → { ( config_load_file cfg ( string_data f ) F `flag` ) } F → {} }
+    ?? ( args_value p `mcp-config` ) { T f → { ( config_load_file cfg ( string_data f ) T `flag` ) } F → {} }
     ( _env_set_str . cfg base_url `NCODE_BASE_URL` )
     ( _env_set_str . cfg model `NCODE_MODEL` )
     ( _env_set_str . cfg key_env `NCODE_API_KEY_ENV` )
@@ -2303,7 +2281,7 @@ $ `stdlib/core/option.nu`
     ? skip_perms {
         ( nurl_eprint `ncode: --dangerously-skip-permissions: nothing is asked — every write, command and MCP server of this project goes ahead\n` )
     } { ( trust_project_servers cfg ( string_data ufile ) & stdin_tty ( term_is_tty 1 ) ) }
-    : McpHub hub ( mcp_hub_start . cfg mcp_servers ( VERSION ) )
+    : McpHub hub ( mcp_hub_start . cfg mcp_servers . cfg mcp_source ( VERSION ) )
     : ~ ( Vec Json ) tools ( builtin_tool_defs )
     ( mcp_hub_tool_defs hub tools )
     : Ui ui ( ui_new )

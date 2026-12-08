@@ -176,10 +176,13 @@ ok(st and st["servers"] == [] and st["auto_yes"] is False and st["file"] == CF, 
 def saved():
     try: return json.load(open(CF)).get("mcpServers") or {}
     except (OSError, ValueError): return {}
-srv = {"command": W + "/mcp_echo", "args": ["--mark", W + "/mcp_started"]}
+srv = {"command": W + "/mcp_echo", "args": ["--mark", W + "/mcp_started"], "env": {"NCODE_T": "v 1"}}
 web(f"/web/remote/{sid}/mcp", {"op": "add", "name": "echo", "server": srv})
 a4 = until(lambda: (lambda x: x if x and "MCP server 'echo'" in x["text"] else None)(ask()))
-ok(a4 and (W + "/mcp_echo --mark") in a4["text"] and CF in a4["text"], "a server the browser adds is asked about first", a4)
+ok(a4 and CF in a4["text"], "a server the browser adds is asked about first", a4)
+# (the exact command, each argument and the environment, quoted)
+ok(a4 and ('command:  "' + W + '/mcp_echo"') in a4["text"] and ('args:     "--mark" "' + W + '/mcp_started"') in a4["text"] and 'env:      NCODE_T="v 1"' in a4["text"],
+   "… showing its exact command, arguments and environment", a4)
 if a4: web(f"/web/remote/{sid}/answer", {"id": a4["id"], "yes": False})
 ok(until(lambda: "mcp: 'echo' not added (not allowed)" in buf), "refused: it is not added", buf[-300:])
 ok(not os.path.exists(W + "/mcp_started") and "echo" not in saved(), "… neither started nor saved", saved())

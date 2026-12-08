@@ -34,6 +34,7 @@ $ `stdlib/ext/mcp_conn.nu`
     Json ent  // its config entry
     b up  // started, and it listed its tools
     String err  // why it is not ("" when it is)
+    String source  // where it comes from: "user" (the user's file, or /mcp add), "project", "flag"
     McpConn conn
     ( Vec Json ) tools  // the server's tools/list entries
     ( Vec String ) names  // each tool's name for the model, by index
@@ -105,22 +106,22 @@ $ `stdlib/ext/mcp_conn.nu`
 
 // Start one server from its config entry: up with its tools, or kept as
 // failed with why (what of the entry went unused is said here).
-@ __mcp_start s name Json ent s ver → McpServer {
+@ __mcp_start s name Json ent s source s ver → McpServer {
     : ~ String warn ( string_new )
     : !McpConn String got ( mcp_conn_open ent `ncode` ver warn )
     ? > ( string_len warn ) 0 { ( __mcp_warn name ( string_data warn ) ) } {}
     ?? got {
         T c → {
             ?? ( mcp_conn_tools c ) {
-                T tools → { ^ @ McpServer { ( string_from name ) ( json_clone ent ) T ( string_new ) c tools ( vec_new [String] ) } }
+                T tools → { ^ @ McpServer { ( string_from name ) ( json_clone ent ) T ( string_new ) ( string_from source ) c tools ( vec_new [String] ) } }
                 F e → {
                     : String m ( string_from `tools/list: ` )
-                    ( string_push_str m ( string_data e ) )
-                    ^ @ McpServer { ( string_from name ) ( json_clone ent ) F m ( mcp_conn_none ) ( vec_new [Json] ) ( vec_new [String] ) }
+                    ( string_push_str m ( string_data . e msg ) )
+                    ^ @ McpServer { ( string_from name ) ( json_clone ent ) F m ( string_from source ) ( mcp_conn_none ) ( vec_new [Json] ) ( vec_new [String] ) }
                 }
             }
         }
-        F e → { ^ @ McpServer { ( string_from name ) ( json_clone ent ) F e ( mcp_conn_none ) ( vec_new [Json] ) ( vec_new [String] ) } }
+        F e → { ^ @ McpServer { ( string_from name ) ( json_clone ent ) F e ( string_from source ) ( mcp_conn_none ) ( vec_new [Json] ) ( vec_new [String] ) } }
     }
 }
 
@@ -139,8 +140,9 @@ $ `stdlib/ext/mcp_conn.nu`
 }
 
 // Start every server in `servers` (the object under "mcpServers"); one
-// that fails is said here.
-@ mcp_hub_start Json servers s ver → McpHub {
+// that fails is said here. `sources`: where each comes from (a name it
+// lacks is the user's).
+@ mcp_hub_start Json servers Json sources s ver → McpHub {
     : ~ McpHub h ( mcp_hub_empty )
     ? ( json_is_obj servers ) {} { ^ h }
     : ( Vec String ) names ( json_obj_keys servers )
@@ -150,7 +152,8 @@ $ `stdlib/ext/mcp_conn.nu`
         : String nm ( vec_at [String] names k )
         ?? ( json_obj_get servers ( string_data nm ) ) {
             T ent → {
-                : ~ McpServer srv ( __mcp_start ( string_data nm ) ent ver )
+                : s src ?? ( json_obj_get sources ( string_data nm ) ) { T v → ( json_str_data v ) F → `user` }
+                : ~ McpServer srv ( __mcp_start ( string_data nm ) ent src ver )
                 ? . srv up { ( __mcp_name_tools srv taken ) } { ( __mcp_warn ( string_data nm ) ( string_data . srv err ) ) }
                 ( vec_push [McpServer] . h servers srv )
             }
@@ -180,9 +183,18 @@ $ `stdlib/ext/mcp_conn.nu`
     ^ T
 }
 
-// Start `ent` as the server `name` (one of that name before is stopped
-// first): "" when it is up, else why not — it is kept, as failed.
-@ mcp_hub_add inout McpHub h s name Json ent s ver → String {
+// Where the server `name` comes from ("user", "project", "flag"; "" no
+// such server).
+@ mcp_hub_source McpHub h s name → String {
+    : i at ( mcp_hub_find h name )
+    ? < at 0 { ^ ( string_new ) } {}
+    ^ ( string_clone . ( vec_at [McpServer] . h servers at ) source )
+}
+
+// Start `ent` as the server `name`, from `source` (one of that name
+// before is stopped first): "" when it is up, else why not — it is kept,
+// as failed.
+@ mcp_hub_add inout McpHub h s name Json ent s source s ver → String {
     : b _r ( mcp_hub_remove h name )
     : ~ ( Vec String ) taken ( vec_new [String] )
     : ~ i k 0
@@ -195,7 +207,7 @@ $ `stdlib/ext/mcp_conn.nu`
         }
         = k + k 1
     }
-    : ~ McpServer srv ( __mcp_start name ent ver )
+    : ~ McpServer srv ( __mcp_start name ent source ver )
     : String why ( string_clone . srv err )
     ? . srv up { ( __mcp_name_tools srv taken ) } {}
     ( vec_push [McpServer] . h servers srv )
@@ -204,9 +216,8 @@ $ `stdlib/ext/mcp_conn.nu`
 
 // The servers as /mcp and a /remote browser show them: [{name, type
 // ("command" | "url"), line, status ("running" | "failed"), error,
-// tools: [their names], source}] — `sources` names each one's ("user",
-// "project", "flag"; a name it lacks is the user's).
-@ mcp_hub_json McpHub h Json sources → Json {
+// tools: [their names], source ("user", "project", "flag")}].
+@ mcp_hub_json McpHub h → Json {
     : Json arr ( json_arr_new )
     : ~ i k 0
     ~ < k ( vec_len [McpServer] . h servers ) {
@@ -224,8 +235,7 @@ $ `stdlib/ext/mcp_conn.nu`
             = t + t 1
         }
         ( json_obj_set o `tools` ts )
-        : s src ?? ( json_obj_get sources ( string_data . srv name ) ) { T v → ( json_str_data v ) F → `user` }
-        ( json_obj_set o `source` ( json_str_lit src ) )
+        ( json_obj_set o `source` ( json_str_lit ( string_data . srv source ) ) )
         ( json_arr_push arr o )
         = k + k 1
     }
@@ -286,8 +296,27 @@ $ `stdlib/ext/mcp_conn.nu`
     }
 }
 
-// Run the MCP tool the model named `full`; F when no server has it.
-@ mcp_hub_call McpHub h s full Json args → ?ToolOut {
+// `h`'s server at `k` with a new client (a program started again, or a
+// new session): "" when it is open, else why not (it is left as it was).
+@ __mcp_reopen inout McpHub h i k s ver → String {
+    : McpServer srv ( vec_at [McpServer] . h servers k )
+    : ~ String warn ( string_new )
+    ?? ( mcp_conn_open . srv ent `ncode` ver warn ) {
+        T c → {
+            : b _u ( vec_update [McpServer] . h servers k \ inout McpServer x → v { = . x conn c } )
+            ^ ( string_new )
+        }
+        F e → { ^ e }
+    }
+}
+
+// Run the MCP tool the model named `full`; F when no server has it. A
+// program that has exited is started again first (it was sent nothing);
+// a session the server ended is opened again and the call sent again (it
+// was not taken). A call that may have been done (the program exited or
+// did not answer, the connection broke) is not sent again: the model is
+// told its outcome is unknown.
+@ mcp_hub_call inout McpHub h s full Json args s ver → ?ToolOut {
     : ~ i k 0
     ~ < k ( vec_len [McpServer] . h servers ) {
         : McpServer srv ( vec_at [McpServer] . h servers k )
@@ -298,14 +327,32 @@ $ `stdlib/ext/mcp_conn.nu`
                 // the call gets its own
                 : Json tool ( vec_at [Json] . srv tools t )
                 : String tn ( string_from ?? ( json_obj_get tool `name` ) { T v → ( json_str_data v ) F → `` } )
-                : McpConn c ( mcp_conn_share . srv conn )
-                ?? ( mcp_conn_call c ( string_data tn ) ( json_clone args ) ) {
-                    T res → {
-                        : McpText mt ( mcp_result_text res )
-                        ^ @ ?ToolOut { T @ ToolOut { ( clip . mt text ) . mt err } }
-                    }
-                    F e → { ^ @ ?ToolOut { T ( tool_fail2 `MCP call failed: ` ( string_data e ) ) } }
+                ? ( mcp_conn_alive . srv conn ) {} {
+                    : String why ( __mcp_reopen h k ver )
+                    ? > ( string_len why ) 0 { ^ @ ?ToolOut { T ( tool_fail2 `MCP server exited, and does not start again: ` ( string_data why ) ) } } {}
                 }
+                : ~ i tries 0
+                ~ < tries 2 {
+                    : McpConn c ( mcp_conn_share . ( vec_at [McpServer] . h servers k ) conn )
+                    ?? ( mcp_conn_call c ( string_data tn ) ( json_clone args ) ) {
+                        T res → {
+                            : McpText mt ( mcp_result_text res )
+                            ^ @ ?ToolOut { T @ ToolOut { ( clip . mt text ) . mt err } }
+                        }
+                        F e → {
+                            ? & == tries 0 ( mcp_conn_err_expired e ) {
+                                : String why ( __mcp_reopen h k ver )
+                                ? > ( string_len why ) 0 { ^ @ ?ToolOut { T ( tool_fail2 `MCP server ended its session, and a new one cannot be opened: ` ( string_data why ) ) } } {}
+                            } {
+                                : String m ( string_clone . e msg )
+                                ? ( mcp_conn_err_unknown e ) { ( string_push_str m ` — whether the call was done is not known; it is not sent again` ) } {}
+                                ^ @ ?ToolOut { T ( tool_fail2 `MCP call failed: ` ( string_data m ) ) }
+                            }
+                        }
+                    }
+                    = tries + tries 1
+                }
+                ^ @ ?ToolOut { T ( tool_fail `MCP call failed: the server ended its session again` ) }
             } {}
             = t + t 1
         }

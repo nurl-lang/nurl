@@ -13,15 +13,27 @@ All notable changes to this package are documented here.
   model's from the next turn; `/mcp remove NAME` stops one and takes it
   out of that file (one a project's file or `--mcp-config` names is only
   stopped). A server that does not start is listed as failed, with why.
+  Where each server came from (the user's file, the project's, or
+  `--mcp-config`) is kept as it is loaded or replaced, and is what the
+  list shows and what remove goes by. The user's config file is written
+  owner-only (it holds the servers' headers and environments).
 - A `/remote` browser's *MCP servers…* dialog runs the same code: ncode
   pushes its servers with its state, and a server the browser adds is
   asked about first, at the terminal and in the browser, unless tools run
-  unasked (`auto_yes`, `--yes`); a no neither saves nor starts it.
+  unasked (`auto_yes`, `--yes`); a no neither saves nor starts it. That
+  question, like a project file's, shows the server whole: the command,
+  each argument quoted, the environment; a URL and the names of its
+  headers.
 - **HTTP MCP servers** (`"url"`, `"headers"`): the Streamable HTTP
   transport, its session id kept, a reply as JSON or an event stream, no
   redirect followed. A server's `"env"` is added to its environment
   (through `env(1)`; on Windows it is said to be left out). The client is
   the standard library's `stdlib/ext/mcp_conn.nu`, as nurllama's is.
+  Credentials are refused over plain `http://` to another machine. A
+  server that ended its session is opened again and the call sent again;
+  a call cut off (the program exited, the connection broke) is not sent
+  again — its result says its outcome is not known — and the program is
+  started again for the next call.
 - `tests/agent_test.sh` [12/12] and `tests/remote_test.sh`: `/mcp` at the
   prompt and from a browser.
 
