@@ -542,6 +542,81 @@ theorem wk_sound {cfg : D.CFG} :
           obtain ⟨bj, hbj⟩ := Option.isSome_iff_exists.mp hjs
           exact .edge hb hk hj hbj (wk_sound hw)
 
+
+theorem atEqB_sound {cfg : D.CFG} {A B : Nat × Nat} (h : atEqB cfg A B = true) :
+    AtEq cfg A B := by
+  unfold atEqB at h
+  rcases Bool.or_eq_true _ _ ▸ h with h | h
+  · exact .inl (beq_iff_eq.mp h)
+  · right
+    split at h
+    · rename_i a b ha hb
+      simp only [Bool.and_eq_true, List.isEmpty_iff, decide_eq_true_eq, beq_iff_eq] at h
+      obtain ⟨⟨⟨⟨⟨h1, h2⟩, h0⟩, h3⟩, h4⟩, h5⟩ := h
+      exact ⟨a, b, ha, hb, h1, h2, h0, h3, h4, h5⟩
+    · cases h
+
+theorem RetEq.symm {cfg : D.CFG} {A B : Nat × Nat} (h : RetEq cfg A B) : RetEq cfg B A := by
+  obtain ⟨a, b, ha, hb, h1, h2, h0, h3, h4, h5⟩ := h
+  exact ⟨b, a, hb, ha, h2, h1, h0.symm, h4, h3, h5.symm⟩
+
+theorem RetEq.trans {cfg : D.CFG} {A B C : Nat × Nat} (h : RetEq cfg A B) (h' : RetEq cfg B C) :
+    RetEq cfg A C := by
+  obtain ⟨a, b, ha, hb, h1, -, h0, h3, -, h5⟩ := h
+  obtain ⟨b', c, hb', hc, -, h2', h0', -, h4', h5'⟩ := h'
+  rw [hb] at hb'; cases hb'
+  exact ⟨a, c, ha, hc, h1, h2', h0.trans h0', h3, h4', h5.trans h5'⟩
+
+theorem AtEq.refl (cfg : D.CFG) (A : Nat × Nat) : AtEq cfg A A := .inl rfl
+
+theorem AtEq.symm {cfg : D.CFG} {A B : Nat × Nat} (h : AtEq cfg A B) : AtEq cfg B A :=
+  h.elim (fun e => .inl e.symm) (fun r => .inr r.symm)
+
+theorem AtEq.trans {cfg : D.CFG} {A B C : Nat × Nat} (h : AtEq cfg A B) (h' : AtEq cfg B C) :
+    AtEq cfg A C := by
+  rcases h with rfl | r
+  · exact h'
+  · rcases h' with rfl | r'
+    · exact .inr r
+    · exact .inr (r.trans r')
+
+/-- **A walk from a position a body ends at alike** runs the same operations
+    to a position the walk's end is alike to: the operations left are the
+    same, and neither block has an edge out. -/
+theorem Walk.retEq {cfg : D.CFG} {A B : Nat × Nat} {q : List D.JOp} (hw : Walk cfg A q B) :
+    ∀ {A' : Nat × Nat}, RetEq cfg A A' → ∃ B', Walk cfg A' q B' ∧ RetEq cfg B B' := by
+  induction hw with
+  | refl => intro A' h; exact ⟨A', .refl, h⟩
+  | @op i k b o os q hb hk _ ih =>
+    intro A' h
+    obtain ⟨a, b', ha, hb', h1, h2, h0, h3, h4, h5⟩ := h
+    rw [hb] at ha; cases ha
+    obtain ⟨i', k'⟩ := A'
+    have hk' : b'.ops[k']? = some o := by
+      have e1 : (b.ops.drop k)[0]? = some o := by rw [List.getElem?_drop]; simpa using hk
+      rw [h5, List.getElem?_drop] at e1; simpa using e1
+    have hlt : k < b.ops.length := (List.getElem?_eq_some_iff.mp hk).1
+    have hlt' : k' < b'.ops.length := (List.getElem?_eq_some_iff.mp hk').1
+    have hnext : RetEq cfg (i, k + 1) (i', k' + 1) := by
+      refine ⟨b, b', hb, hb', h1, h2, h0, hlt, hlt', ?_⟩
+      have := congrArg List.tail h5
+      simpa [List.tail_drop] using this
+    obtain ⟨B', hw', hr⟩ := ih hnext
+    exact ⟨B', .op hb' hk' hw', hr⟩
+  | @edge i k j b bj os q hb _ hj _ _ _ =>
+    intro A' h
+    obtain ⟨a, b', ha, -, h1, -⟩ := h
+    rw [hb] at ha; cases ha
+    rw [h1] at hj; cases hj
+
+/-- `Walk.retEq` for `AtEq`. -/
+theorem Walk.atEq {cfg : D.CFG} {A A' B : Nat × Nat} {q : List D.JOp} (hw : Walk cfg A q B)
+    (h : AtEq cfg A A') : ∃ B', Walk cfg A' q B' ∧ AtEq cfg B B' := by
+  rcases h with rfl | r
+  · exact ⟨B, hw, .inl rfl⟩
+  · obtain ⟨B', w, r'⟩ := hw.retEq r
+    exact ⟨B', w, .inr r'⟩
+
 /-- **The body read off a statement is that statement**, with nothing in
     flight. -/
 theorem SK.ofStmt_sound {regs : Var → List Var} :
@@ -937,7 +1012,24 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       obtain ⟨T, KT⟩ := T
       rw [ht] at h
       obtain ⟨hw, hs⟩ := chunkB_sound h
-      exact .exit ht hw hs
+      exact .exit ht (.refl _ _) hw hs
+  | exitAt q T' =>
+    intro Γ s A C KA KC h
+    cases s <;> try exact (Bool.false_ne_true h).elim
+    rename_i k
+    have h : (match tgtM (Γ.map XT.toM) k with
+      | some (T, KT) => atEqB cfg T T' && chunkB J cfg n A KA.toM (exitOpsM own (Γ.map XT.toM) k) q T' KT
+      | none => false) = true := h
+    rw [tgtM_toM, exitOpsM_toM] at h
+    cases ht : tgt Γ k with
+    | none => rw [ht] at h; cases h
+    | some T =>
+      obtain ⟨T, KT⟩ := T
+      rw [ht] at h
+      have h' : (atEqB cfg T T' && chunkB J cfg n A KA.toM (exitOps own Γ k) q T' KT.toM) = true := h
+      obtain ⟨h1, h2⟩ := Bool.and_eq_true_iff.mp h'
+      obtain ⟨hw, hs⟩ := chunkB_sound h2
+      exact .exit ht (atEqB_sound h1) hw hs
   | assign q =>
     intro Γ s A C KA KC h
     cases s <;> try exact (Bool.false_ne_true h).elim

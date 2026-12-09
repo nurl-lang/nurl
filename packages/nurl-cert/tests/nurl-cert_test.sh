@@ -2391,6 +2391,16 @@ SA="$TMP/progs/vec_elements_read_between_pushes/vec_elements_read_between_pushes
 if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$SA" && grep -q "drops_embedded :" "$SA"; then
     ok "Phase D: vec_elements_read_between_pushes' main, its element reads lent, is placed in its graph (AGORA-1130)"
 else bad "Phase D: vec_elements_read_between_pushes' main is placed in its graph"; grep "embedded" "$SA" | head -4; fi
+# An early return: the compiler gives each return its own block, and the
+# function's exits land in different ones, each with the same operations
+# left and no successor. The body ends at them alike (`D.Tie.AtEq`), so fib
+# and main are placed, an exit landing at the other block recorded as
+# `.exitAt` (AGORA-1130)
+SE="$TMP/progs/int_recursion_early_return/int_recursion_early_return.cert/Drops.lean"
+if grep -q "^-- embedded: __nurl_fn.fib (fn0, graph 0)$" "$SE" && grep -q "^-- embedded: _nurl_main (fn1, graph 1)$" "$SE" \
+    && grep -q "(.exitAt \[\] (" "$SE" && grep -q "drops_embedded :" "$SE"; then
+    ok "Phase D: int_recursion_early_return's fib and main, their exits landing in different return blocks, are placed (AGORA-1130)"
+else bad "Phase D: int_recursion_early_return's fib and main are placed"; grep "embedded" "$SE" | head -4; fi
 # A binding to a view (`slice_from_vec`) is read like an expression's
 # (`SK.letLend`): vlen's body is read past it, and vlen is placed as a call
 # runs it: its `in` parameter's scope (`SK.rbind`) is entered past the

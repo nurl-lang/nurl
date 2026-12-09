@@ -293,6 +293,12 @@ public import D.EmbCert
   parameters have arrived: the record's `k0` operations open the entry block (an `in`
   parameter's `lent p`, a `sink` one's `new r; copy p r; off r`), and `D.Tie.preB` checks that
   they are a walk from the entry whose run leaves the slots promised off there off.
+  An exit may land at a point alike to its target (`D.Tie.AtEq`, `D.Tie.RetEq`: in blocks
+  with no successor, both returning or both not, with the same operations left; record
+  `EAE.exitAt`, checked by `atEqB`): nurlc gives each early return its own block. A walk from
+  either of two alike points runs the same operations (`D.Tie.Walk.atEq`), so `EmbE.sound`
+  ends at a point alike to the body's end (`EOut.move`), and such a point is a returning end
+  when the end is (`D.Tie.RetAt.atEq`).
   `D.Tie.FnEmb.ok_sound` gives the body, that start, its embedding (`EmbE`) to the end of a
   returning block (`D.Tie.RetAt`: a block with no successor that returns, as `D.PathIn.ret`
   ends a path, decided by `D.Tie.retAtB`) and the booleans `D.Tie.stepsK_lowered_at` takes:

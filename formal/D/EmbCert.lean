@@ -88,6 +88,21 @@ theorem retAtB_sound {cfg : D.CFG} {C : Nat × Nat} (h : retAtB cfg C = true) :
     exact ⟨b, hb, h.1.1, h.1.2, h.2⟩
   · cases h
 
+/-- A point alike to the end of a returning block is the end of a returning
+    block: nothing is left at the one, so nothing at the other, and alike
+    blocks agree on returning. An exit that lands at a copy of the end (an
+    early return, `EmbE.exit`) ends where a path does. -/
+theorem RetAt.atEq {cfg : D.CFG} {C C' : Nat × Nat} (h : RetAt cfg C) (he : AtEq cfg C C') :
+    RetAt cfg C' := by
+  rcases he with rfl | ⟨a, b, ha, hb, -, h2, h0, -, h4, h5⟩
+  · exact h
+  · obtain ⟨c, hc, -, hr, hl⟩ := h
+    rw [hc] at ha; cases ha
+    refine ⟨b, hb, h2, h0 ▸ hr, ?_⟩
+    rw [hl, List.drop_length] at h5
+    have := List.drop_eq_nil_iff.mp h5.symm
+    omega
+
 /-- What a certificate records of one function's embedding. -/
 structure FnEmb where
   /-- the journal compared -/
@@ -315,6 +330,42 @@ example : FnEmb.ok
     { params := [(.sink, (.vec .int))], resTy := .int, resOwn := false, lends := [], rholds := [],
       outHolds := [], nvars := 4,
       body := .block (.seq (.letv 2 (.expr (.len 0)) (.assign 1 (.expr .any))) (.exit 0)) } =
+      false := by
+  decide
+
+
+/-- An early return (`@ f i n → i { ? < n 2 { ^ n } {} ^ 0 }`, AGORA-1130):
+    the compiler gives each return its own block, `1` and `3`, both with no
+    operation and no successor. The function's block ends at the first,
+    where the early exit lands; the last exit lands at the second, a point
+    the body ends at alike (`AtEq`), so its record is `.exitAt [] (3, 0)`. -/
+example : FnEmb.ok
+  { J := false, own := [], rv := [], regs := [], n := 5,
+    e := (.scope (1, 0) (nat_lit 0xc, nat_lit 0xf) [] (.block (.seq (3, 0) (nat_lit 0xc, nat_lit 0xf) (.bind [] (0, 0) (nat_lit 0x8, nat_lit 0xf) (.scope (3, 0) (nat_lit 0xc, nat_lit 0xf) [] (.bind [] (0, 0) (nat_lit 0xc, nat_lit 0xf) (.scope (3, 0) (nat_lit 0xc, nat_lit 0xf) [] (.seq (3, 0) (nat_lit 0xc, nat_lit 0xf) (.ite (1, 0) (3, 0) (.seq (1, 0) (nat_lit 0xc, nat_lit 0xf) (.assign []) (.exit [])) .skip) (.assign [])))))) (.exitAt [] (3, 0))))),
+    z0 := D.Tie.ofMask (nat_lit 0xf), C := (1, 0), KC := (D.Tie.ofMask (nat_lit 0xd), D.Tie.ofMask (nat_lit 0xf)), R := [] }
+    [] [⟨0, [⟨[], [1, 2], false⟩, ⟨[], [], true⟩, ⟨[], [3], false⟩, ⟨[], [], true⟩],
+      [⟨[], [], 0⟩, ⟨[], [], 0⟩, ⟨[], [], 0⟩, ⟨[], [], 0⟩]⟩] [⟨5, []⟩] 0
+    { params := [(.inp, .int)], resTy := .int, resOwn := false, lends := [], rholds := [],
+      outHolds := [], nvars := 5,
+      body := .block (.seq (.letv 3 (.expr (.add .any (.lt (.add (.add (.lit 0) (.var 0)) .any) (.lit 0))))
+        (.letv 2 (.expr .any) (.seq (.ite .any (.seq (.assign 1 (.expr (.var 0))) (.exit 0)) .skip)
+          (.assign 1 (.expr .any))))) (.exit 0)) } =
+      true := by
+  decide
+
+/-- The same record with the last exit landing at block `2`, which goes on
+    to block `3`, is refused: a block with a successor is not an end. -/
+example : FnEmb.ok
+  { J := false, own := [], rv := [], regs := [], n := 5,
+    e := (.scope (1, 0) (nat_lit 0xc, nat_lit 0xf) [] (.block (.seq (3, 0) (nat_lit 0xc, nat_lit 0xf) (.bind [] (0, 0) (nat_lit 0x8, nat_lit 0xf) (.scope (3, 0) (nat_lit 0xc, nat_lit 0xf) [] (.bind [] (0, 0) (nat_lit 0xc, nat_lit 0xf) (.scope (3, 0) (nat_lit 0xc, nat_lit 0xf) [] (.seq (3, 0) (nat_lit 0xc, nat_lit 0xf) (.ite (1, 0) (3, 0) (.seq (1, 0) (nat_lit 0xc, nat_lit 0xf) (.assign []) (.exit [])) .skip) (.assign [])))))) (.exitAt [] (2, 0))))),
+    z0 := D.Tie.ofMask (nat_lit 0xf), C := (1, 0), KC := (D.Tie.ofMask (nat_lit 0xd), D.Tie.ofMask (nat_lit 0xf)), R := [] }
+    [] [⟨0, [⟨[], [1, 2], false⟩, ⟨[], [], true⟩, ⟨[], [3], false⟩, ⟨[], [], true⟩],
+      [⟨[], [], 0⟩, ⟨[], [], 0⟩, ⟨[], [], 0⟩, ⟨[], [], 0⟩]⟩] [⟨5, []⟩] 0
+    { params := [(.inp, .int)], resTy := .int, resOwn := false, lends := [], rholds := [],
+      outHolds := [], nvars := 5,
+      body := .block (.seq (.letv 3 (.expr (.add .any (.lt (.add (.add (.lit 0) (.var 0)) .any) (.lit 0))))
+        (.letv 2 (.expr .any) (.seq (.ite .any (.seq (.assign 1 (.expr (.var 0))) (.exit 0)) .skip)
+          (.assign 1 (.expr .any))))) (.exit 0)) } =
       false := by
   decide
 

@@ -1498,7 +1498,7 @@ $ `tv_core.nu`
     ~ <= t0 ns {
         ? wantk {
             : TePos e0 ( __te_ch_pos c st ai ak t0 )
-            ( vec_push [b] chk & == . e0 bi wi == . e0 bk wk )
+            ( vec_push [b] chk | & == . e0 bi wi == . e0 bk wk & == 1 ( vec_at [i] . c ctr 4 ) ( __te_ret_eq c wi wk . e0 bi . e0 bk ) )
         } { ( vec_push [b] chk F ) }
         = t0 + t0 1
     }
@@ -1527,7 +1527,9 @@ $ `tv_core.nu`
             : ~ i ne 0
             ? > cur 0 { = ne ( vec_at [i] . st ne - cur 1 ) } {}
             : TePos e ( __te_ch_pos c st ai ak cur )
-            : b at | ! want & == . e bi wi == . e bk wk
+            : b at0 & == . e bi wi == . e bk wk
+            : b ateq & == 1 ( vec_at [i] . c ctr 4 ) ( __te_ret_eq c wi wk . e bi . e bk )
+            : b at | ! want | at0 ateq
             : b kept | ! wantk ( vec_at [b] . shs kept cur )
             ? & at kept {
                 : ( Vec TvOp ) qq ( vec_new [TvOp] )
@@ -1873,7 +1875,7 @@ $ `tv_core.nu`
                     : i li ( vec_at [i] . c r_pi t )
                     : i lk ( vec_at [i] . c r_pk t )
                     ? any {
-                        ? | != li ci != lk ck {
+                        ? ! ( __te_at_eq c ci ck li lk ) {
                             ^ ( __te_bad c ? == 0 ( vec_len [TeXt] g ) `an early return: the function's exits end in different blocks` `a block whose exits land at different points` )
                         } {}
                         = c1 ( __te_union c1 ( vec_at [( Vec i )] . c r_k1 t ) )
@@ -1910,9 +1912,13 @@ $ `tv_core.nu`
             : i e ( __te_node c EAN_EXIT 0 0 ( vec_new [i] ) ( vec_new [i] ) . ch q -1 -1 )
             ^ @ TeR { T . ch bi . ch bk . ch k1 . ch k2 e }
         } {}
+        ( vec_put [i] . c ctr 4 1 )
         : TeCh ch ( __te_chunk c ai ak k1 k2 p T . t pi . t pk T . t k1 . t k2 )
+        ( vec_put [i] . c ctr 4 0 )
         ? ! . ch ok { ^ ( __te_bad c `` ) } {}
-        : i e ( __te_node c EAN_EXIT 0 0 ( vec_new [i] ) ( vec_new [i] ) . ch q -1 -1 )
+        // (its landing, when it is not its target but a point alike)
+        : i alike ? & == . ch bi . t pi == . ch bk . t pk -1 1
+        : i e ( __te_node c EAN_EXIT . ch bi . ch bk ( vec_new [i] ) ( vec_new [i] ) . ch q alike -1 )
         ? & want wantk { ^ @ TeR { T wi wk ( __te_copy w1 ) ( __te_copy w2 ) e } } {}
         ^ @ TeR { T . t pi . t pk ( __te_copy . t k1 ) ( __te_copy . t k2 ) e }
     } {}
@@ -1925,6 +1931,34 @@ $ `tv_core.nu`
         ^ @ TeR { T . ch bi . ch bk . ch k1 . ch k2 ( __te_node c EAN_ASSIGN 0 0 ( vec_new [i] ) ( vec_new [i] ) . ch q -1 -1 ) }
     } {}
     ^ ( __te_bad c `a loop with a condition` )
+}
+
+// `D.Tie.RetEq cfg (ai, ak) (bi, bk)`: both in blocks with no successor,
+// both returning or both not, each at a point no further than its block's
+// end, with the same operations
+// left: a run ends at either alike (an early return's copy of the end).
+@ __te_ret_eq TeCtx c i ai i ak i bi i bk → b {
+    : i nb ( vec_len [TvBlock] . c cfg )
+    ? | | < ai 0 >= ai nb | < bi 0 >= bi nb { ^ F } {}
+    : TvBlock a ( vec_at [TvBlock] . c cfg ai )
+    : TvBlock b2 ( vec_at [TvBlock] . c cfg bi )
+    ? | != 0 ( vec_len [i] . a succs ) != 0 ( vec_len [i] . b2 succs ) { ^ F } {}
+    ? != . a is_ret . b2 is_ret { ^ F } {}
+    : i na ( vec_len [TvOp] . a ops )
+    : i nb2 ( vec_len [TvOp] . b2 ops )
+    ? | | | < ak 0 < bk 0 > ak na > bk nb2 { ^ F } {}
+    ? != - na ak - nb2 bk { ^ F } {}
+    : ~ i t 0
+    ~ < t - na ak {
+        ? ! ( __te_op_eq ( vec_at [TvOp] . a ops + ak t ) ( vec_at [TvOp] . b2 ops + bk t ) ) { ^ F } {}
+        = t + t 1
+    }
+    ^ T
+}
+
+@ __te_at_eq TeCtx c i ai i ak i bi i bk → b {
+    ? & == ai bi == ak bk { ^ T } {}
+    ^ ( __te_ret_eq c ai ak bi bk )
 }
 
 // ── `D.Tie.FnEmb.ok`, evaluated as the kernel does ───────────────────
@@ -2032,6 +2066,10 @@ $ `tv_core.nu`
         : i k ( vec_at [i] . sk x n )
         ? >= k ( vec_len [TeXt] g ) { ^ F } {}
         : TeXt t ( vec_at [TeXt] g k )
+        ? == ea 1 {
+            ? ! ( __te_at_eq c . t pi . t pk bi bk ) { ^ F } {}
+            ^ ( __te_chunk_ok c fuel ai ak k1 k2 ( __te_exit_ops . c own g k ) q bi bk . t k1 . t k2 )
+        } {}
         ^ ( __te_chunk_ok c fuel ai ak k1 k2 ( __te_exit_ops . c own g k ) q . t pi . t pk . t k1 . t k2 )
     } {}
     ? == ek EAN_ASSIGN {
@@ -2205,8 +2243,15 @@ $ `tv_core.nu`
         ( __te_eae_text c o ea )
     } {}
     ? == ek EAN_EXIT {
-        ( string_push_str o `.exit ` )
-        ( __te_ops_text o q )
+        ? == ea 1 {
+            ( string_push_str o `.exitAt ` )
+            ( __te_ops_text o q )
+            ( string_push_char o 32 )
+            ( __te_pos o bi bk )
+        } {
+            ( string_push_str o `.exit ` )
+            ( __te_ops_text o q )
+        }
     } {}
     ? == ek EAN_ASSIGN {
         ( string_push_str o `.assign ` )
@@ -2505,6 +2550,9 @@ $ `tv_core.nu`
     ( vec_push [i] ctr 1 )
     ( vec_push [i] ctr 0 )
     ( vec_push [i] ctr fresh )
+    ( vec_push [i] ctr 0 )
+    // (1 while an exit's chunk may land at a point its target's block ends
+    // at alike, `D.Tie.AtEq`)
     ( vec_push [i] ctr 0 )
     // (a block is live when a returning block is reachable from it: the
     // passes run backwards, as blocks mostly come in order, until none

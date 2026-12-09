@@ -246,6 +246,29 @@ def wk (cfg : D.CFG) : Nat → Nat × Nat → List D.JOp → Nat × Nat → Bool
       else
         k == b.ops.length && b.succs.any (fun j => (cfg[j]?).isSome && wk cfg n (j, 0) os q)
 
+/-- Two positions a body ends at alike: each lies in a block with no
+    successor, both returning or both not, no further than its end, with the
+    same operations left. A
+    walk from either runs the same operations (`Walk.retEq`), so the run
+    after it cannot tell them apart: an early return's block and the normal
+    end's, where the compiler copies the function's last operations into
+    each. -/
+def RetEq (cfg : D.CFG) (A B : Nat × Nat) : Prop :=
+  ∃ a b, cfg[A.1]? = some a ∧ cfg[B.1]? = some b ∧ a.succs = [] ∧ b.succs = [] ∧
+    a.isRet = b.isRet ∧ A.2 ≤ a.ops.length ∧ B.2 ≤ b.ops.length ∧ a.ops.drop A.2 = b.ops.drop B.2
+
+/-- The same position, or one a body ends at alike. -/
+def AtEq (cfg : D.CFG) (A B : Nat × Nat) : Prop := A = B ∨ RetEq cfg A B
+
+/-- `AtEq`, by evaluation. -/
+def atEqB (cfg : D.CFG) (A B : Nat × Nat) : Bool :=
+  A == B ||
+    match cfg[A.1]?, cfg[B.1]? with
+    | some a, some b => a.succs.isEmpty && b.succs.isEmpty && a.isRet == b.isRet &&
+        decide (A.2 ≤ a.ops.length) &&
+        decide (B.2 ≤ b.ops.length) && a.ops.drop A.2 == b.ops.drop B.2
+    | _, _ => false
+
 /-- The body shape of a source statement, if it has one; a call's registers
     are read off `regs` at its result binding (the extractor's loads). -/
 def SK.ofStmt (regs : Var → List Var) : Stmt → Option SK
@@ -551,11 +574,12 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
   | block {Γ : XS} {s : SK} {A C : Nat × Nat} {KA KC : SZ} :
       EmbE J P cfg own rv (⟨C, KC, []⟩ :: Γ) s A KA C KC →
       EmbE J P cfg own rv Γ (.block s) A KA C KC
-  /-- an exit: the ends of the scopes it leaves, along a walk to its target;
-      it does not end where it starts -/
-  | exit {Γ : XS} {n : Nat} {A C T : Nat × Nat} {KA KC KT : SZ} {q : List D.JOp} :
-      tgt Γ n = some (T, KT) → Walk cfg A q T → ShRun J KA (exitOps own Γ n) q KT →
-      EmbE J P cfg own rv Γ (.exit n) A KA C KC
+  /-- an exit: the ends of the scopes it leaves, along a walk to its target,
+      or to a point the body ends at alike (`AtEq`: an early return's copy of
+      the end); it does not end where it starts -/
+  | exit {Γ : XS} {n : Nat} {A C T T' : Nat × Nat} {KA KC KT : SZ} {q : List D.JOp} :
+      tgt Γ n = some (T, KT) → AtEq cfg T T' → Walk cfg A q T' →
+      ShRun J KA (exitOps own Γ n) q KT → EmbE J P cfg own rv Γ (.exit n) A KA C KC
   | assignExpr {Γ : XS} {x : Var} {e : Expr} {A C : Nat × Nat} {KA KC : SZ} {q : List D.JOp} :
       Walk cfg A q C → ShRun J KA [] q KC → EmbE J P cfg own rv Γ (.assignExpr x e) A KA C KC
   | assignVar {Γ : XS} {x y : Var} {A C : Nat × Nat} {KA KC : SZ} {q : List D.JOp} :
@@ -665,6 +689,8 @@ inductive EAE where
   | while (B : Nat × Nat) (H : SM) (body : EAE)
   | block (body : EAE)
   | exit (q : List D.JOp)
+  /-- an exit landing at `T`, a point its target's block ends at alike -/
+  | exitAt (q : List D.JOp) (T : Nat × Nat)
   | assign (q : List D.JOp)
 deriving Repr
 
@@ -767,6 +793,13 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
     | .exit k =>
       match tgtM Γ k with
       | some (T, KT) => chunkB J cfg n A KA (exitOpsM own Γ k) q T KT
+      | none => false
+    | _ => false
+  | Γ, s, .exitAt q T', A, KA, _, _ =>
+    match s with
+    | .exit k =>
+      match tgtM Γ k with
+      | some (T, KT) => atEqB cfg T T' && chunkB J cfg n A KA (exitOpsM own Γ k) q T' KT
       | none => false
     | _ => false
   | _, s, .assign q, A, KA, C, KC =>

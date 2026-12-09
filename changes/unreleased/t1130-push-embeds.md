@@ -34,6 +34,14 @@
   - **Pinned examples:** `formal/D/EmbCert.lean` gains `eat` (accepted) and the same record promising the parameter's slot off where the body starts (refused).
   - **Coverage:** corpus functions placed go from 24 to 29 of 66: `eat` (twice), `drop__W` (twice) and `fwd`. `pick` now stops at its early return.
 
+- **Phase D places a function with an early return (AGORA-1130).** nurlc gives each `^` its own return block. When a function's exits landed in different blocks, the embedding stopped with "an early return: the function's exits end in different blocks".
+  - **Ends alike:** `D.Tie.RetEq cfg A B` holds when both positions lie in blocks with no successor, no further than the block's end, and have the same operations left. `AtEq` is that relation or equality. `Walk.retEq` and `Walk.atEq` show that a walk from either position runs the same operations to positions that are again alike. `atEqB` decides the relation.
+  - **Exits:** `EmbE.exit` lets an exit land at any point alike to its target. `EOut` and `EmbE.sound` now end at a point alike to the body's end, and `EOut.move` carries a way across alike points. The theorems on top (`stepsK_emb`, `stepsK_emb_at`, `stepsK_lowered*`) need only some path prefix, so their statements are unchanged. No theorem was weakened, no axiom was added, and FrameRel and LowK are unchanged.
+  - **Certificate format (addition):** `D.Tie.EAE.exitAt q T` is an exit that lands at `T`, a point alike to its target, and `embBX` checks it with `atEqB`. Records that use `.exit` keep their meaning, so there is nothing to migrate.
+  - **tv_embed:** the block-end search accepts landings that are alike (`__te_ret_eq`, `__te_at_eq`). An exit's chunk may land at such a point, and that landing is emitted as `.exitAt`.
+  - **Pinned examples:** `formal/D/EmbCert.lean` gains an early return. It is accepted, and refused when the last exit lands at a block with a successor. A nurl-cert test pins `int_recursion_early_return`'s `fib` and `main`.
+  - **Coverage:** 29 → 33 of 66: `fib`, its `main`, `pick` (lent back by a forwarder), and the loop `f` whose owner is moved only on its early return.
+
 ### Fixed
 
 - **tv_embed: a scope node's slot sets were owned twice.** In `__te_emb`, a scope whose body cannot end normally passed `. rb k1` and `. rb k2` by value into `__te_node`, which stores them, and then returned the same vectors in its `TeR`. The ownership checker on this branch rejects this as a use after a move. It now passes copies (`__te_copy`), as the neighbouring cases already do.
