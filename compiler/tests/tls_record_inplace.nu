@@ -110,7 +110,7 @@ unsafe @ suite i cipher → i {
     ^ bad
 }
 
-unsafe @ main → i {
+@ main → i {
     : i b0 ( suite 0 )
     : i b1 ( suite 1 )
     ( nurl_print `chacha20-poly1305: ` ) ( nurl_print ? == b0 0 `ok` `FAIL` ) ( nurl_print `\n` )

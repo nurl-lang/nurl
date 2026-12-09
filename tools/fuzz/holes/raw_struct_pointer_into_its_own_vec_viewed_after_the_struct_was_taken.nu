@@ -5,12 +5,14 @@ $ `stdlib/core/slice.nu`
 
 raw : R { * u p ( Vec u ) o }
 
+// why raw: takes a raw pointer into the Vec the struct owns beside it, the self-pointer under test
 unsafe @ mk → R {
     : ( Vec u ) v ( vec_zeroed [u] 4 )
     : *u q ( vec_data [u] v )
     ^ @ R { q v }
 }
 
+// why raw: makes a view from that raw pointer; the checker must end it with the struct
 unsafe @ view R r → ( Slice u ) { ^ ( slice_from_raw [u] . r p 4 ) }
 
 @ eat sink R r → v {}

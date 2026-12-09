@@ -86,7 +86,7 @@ $ `stdlib/ext/env.nu`
     ( vec_free [i] ids )
 }
 
-unsafe @ run → v {
+@ run → v {
     // Scratch paths under the platform's temp directory: on Windows /tmp
     // is a directory on the current drive that exists only if something
     // made it first (agora #306).
@@ -150,7 +150,7 @@ unsafe @ run → v {
 }
 
 // verify = 0: the self-signed leaf is accepted; everything else is checked.
-unsafe @ client_round → v {
+@ client_round → v {
     : QuicTp tp ( quic_client_default_tp )
     : QuicClient cl ( quic_client_connect `127.0.0.1` 18962 `localhost` `echo` tp 0 5000 )
     ? == 0 # i . cl ctl { ( label `connect` `NO-SOCKET` ) ( quic_tp_free tp ) ^ } {}
@@ -203,7 +203,7 @@ unsafe @ client_round → v {
 
 // verify = 1: a self-signed certificate is not trusted; the handshake
 // must fail with CRYPTO_ERROR(bad_certificate) and open no stream.
-unsafe @ client_round_verify → v {
+@ client_round_verify → v {
     : QuicTp tp ( quic_client_default_tp )
     : QuicClient cl ( quic_client_connect `127.0.0.1` 18962 `localhost` `echo` tp 1 5000 )
     ? == 0 # i . cl ctl { ( label `verify_selfsigned` `NO-SOCKET` ) ( quic_tp_free tp ) ^ } {}

@@ -5,14 +5,17 @@
 
 : DH { * u buf i id }
 
+// why raw: the drop frees the struct's raw buffer by hand, the release the probe checks happens once
 % Drop ( DH ) { unsafe @ drop DH h → v { = g_drops + g_drops 1 ( nurl_free # s . h buf ) } }
 
+// why raw: a malloc'd block stored in a raw-pointer field, the representation the probe's rule is about
 unsafe @ mk i id → DH {
     : *u m ( malloc 16 )
     ( nurl_poke m 0 42 )
     ^ @ DH { # *u m id }
 }
 
+// why raw: reads the raw field, stores a null into it and frees the pointer after: the hand-over under test
 unsafe @ take b keep → i {
     : ~ * u p # *u 0
     ? keep {

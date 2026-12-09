@@ -17990,7 +17990,7 @@ unsafe @ eng_byte s w i k → i {
 // field: __ty_sealed) - one whose fields safe code can neither write nor
 // move out of, where the engine reads raw bodies? A raw pointer it keeps
 // into one of its own fields is then its own: nothing but its drop, or
-// unsafe code, can change what it points to (AGORA-1151).
+// raw code, can change what it points to (AGORA-1151).
 @ eng_raw_rep i t → b {
     ? | | == 0 g_eng_rawwalk == t ET_NONE != ( et_kind t ) EK_NAMED { ^ F } {}
     ? ! ( et_flag t ETF_STRUCT ) { ^ F } {}

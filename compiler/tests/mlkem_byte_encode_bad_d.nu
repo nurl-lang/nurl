@@ -9,6 +9,8 @@ $ `stdlib/std/panic.nu`
 $ `stdlib/core/string.nu`
 
 // The library's raw entry, as its callers in mlkem.nu use it.
+// why raw: __byte_encode takes a raw pointer to the coefficients, which only vec_data gives;
+// the test drives that entry with a d no public function can pass, to check the panic path.
 unsafe @ enc ( Vec i16 ) a i d ( Vec u ) out → v { ( __byte_encode ( vec_data [i16] a ) 0 d out ) }
 
 @ main → i {
