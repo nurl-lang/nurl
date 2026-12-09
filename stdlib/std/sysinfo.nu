@@ -12,6 +12,8 @@
 //   ( sys_uname_field SYS_SYSNAME )  → ?String   `Linux`
 //   ( sys_hostname )                 → ?String   the node name
 //   ( sys_cpu_count )                → i         online processors, >= 1
+//   ( sys_fd_limit_raise )           → ?i        open descriptors allowed,
+//                                                 raised to the hard limit
 //
 // A `None` means the platform genuinely cannot say (Windows has no
 // utsname; a unikernel has no name to give), never a placeholder.
@@ -100,6 +102,33 @@ $ `stdlib/core/string.nu`
 
 @ sys_mem_total → ?i {
     : i n ( nurl_host_mem 1 )
+    ? < n 0 { ^ @ ?i { F 0 } } {}
+    ^ @ ?i { T n }
+}
+
+// ── Open descriptors ──────────────────────────────────────────────
+//
+// Every socket is a descriptor, so the soft RLIMIT_NOFILE is how many
+// connections a server can hold — and it is commonly 1024 where the hard
+// limit, the one an unprivileged process may raise it to, is a thousand
+// times that. A server that should take as many connections as the
+// machine allows raises it once at its start; children it spawns inherit
+// the raised limit. None where descriptors have no such limit (Windows,
+// wasm, the unikernel).
+
+& `c` @ nurl_host_fd_limit i raise → i
+
+// The soft limit as it stands.
+@ sys_fd_limit → ?i {
+    : i n ( nurl_host_fd_limit 0 )
+    ? < n 0 { ^ @ ?i { F 0 } } {}
+    ^ @ ?i { T n }
+}
+
+// Raise the soft limit to the hard one (on macOS, to at most
+// kern.maxfilesperproc) and give the limit now in force.
+@ sys_fd_limit_raise → ?i {
+    : i n ( nurl_host_fd_limit 1 )
     ? < n 0 { ^ @ ?i { F 0 } } {}
     ^ @ ?i { T n }
 }

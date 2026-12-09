@@ -2,6 +2,8 @@
 // Linux, macOS, Windows or FreeBSD the host's memory is known, with what
 // is available no more than the total. (wasm and the unikernel answer
 // None for memory, which is the truth there, so the lines read the same.)
+// The open-descriptor limit: known on a POSIX host, None on Windows, wasm
+// and the unikernel; a raise never lowers it.
 $ `stdlib/core/io.nu`
 $ `stdlib/std/sysinfo.nu`
 
@@ -21,5 +23,17 @@ $ `stdlib/std/sysinfo.nu`
         F → { = mem_ok ! hosted }
     }
     ( nurl_println ? mem_ok `memory: ok` `memory: WRONG` )
+    : b posix | | == os SYS_OS_LINUX == os SYS_OS_MACOS == os SYS_OS_FREEBSD
+    : ~ b fd_ok F
+    ?? ( sys_fd_limit ) {
+        T before → {
+            ?? ( sys_fd_limit_raise ) {
+                T after → { = fd_ok & > before 0 >= after before }
+                F → {}
+            }
+        }
+        F → { = fd_ok ! posix }
+    }
+    ( nurl_println ? fd_ok `descriptors: ok` `descriptors: WRONG` )
     ^ 0
 }

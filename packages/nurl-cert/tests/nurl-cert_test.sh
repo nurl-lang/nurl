@@ -3322,6 +3322,21 @@ if pp_list "$PP/sh8.nu" && grep -q ':: conv i8$' "$PP/sh8.core" && [ "$(grep -c 
     && grep -q ': a shift by the width or more, in main → g$' "$PP/sh8.pp"; then
     ok "an i8 shift by a constant converted to i8 is not listed; one by a variable is"
 else bad "an i8 shift by a constant converted to i8 is not listed; one by a variable is"; sed 's/^/        /' "$PP/sh8.pp"; fi
+# (a u8 divided by the literal 200: the literal is an `i64` bound through a
+# `conv u8`, and 200 is what a u8 holds of it - no guard, not listed; a
+# zero divisor still is, and so is 256 cast to u8, which a u8 holds as 0
+# (AGORA-1184))
+cat > "$PP/dv8.nu" <<'EOF'
+@ q u8 a → u8 { ^ / a 200 }
+@ z u8 a → u8 { ^ / a 0 }
+@ w u8 a → u8 { ^ / a # u8 256 }
+
+@ main → i { ^ + + # i ( q # u8 250 ) # i ( z # u8 1 ) # i ( w # u8 1 ) }
+EOF
+if pp_list "$PP/dv8.nu" && grep -q ':: conv u8$' "$PP/dv8.core" && [ "$(grep -c '^panic point' "$PP/dv8.pp")" = 2 ] \
+    && grep -q ': a division by zero, in main → z$' "$PP/dv8.pp" && grep -q ': a division by zero, in main → w$' "$PP/dv8.pp"; then
+    ok "a u8 division by a literal 200 converted to u8 is not listed; by 0 and by 256 it is"
+else bad "a u8 division by a literal 200 converted to u8 is not listed; by 0 and by 256 it is"; sed 's/^/        /' "$PP/dv8.pp" "$PP/dv8.core"; fi
 # (the values IR computes as the binary does (AGORA-1152): an operand
 # of another width is converted to the operator's type first, so the
 # interpreter's `i8` shift of the literal 1 stops at a count of 8 as the

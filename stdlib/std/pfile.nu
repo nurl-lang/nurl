@@ -16,6 +16,11 @@
 //        PFILE_RW     read and write; the file must exist
 //        PFILE_CREATE read and write; created (empty) when absent
 //        PFILE_TRUNC  read and write; created, or emptied when present
+//        PFILE_READ_NOWAIT  read only, and the open never waits: a FIFO
+//                     with no writer or a device opens at once
+//                     (O_NONBLOCK), for a caller that then checks what it
+//                     opened (pfile_stat). Reads of a regular file are
+//                     not affected.
 //   ( pfile_read_at f dst off )       → !i IoErr   up to slice_len dst
 //                                      bytes into dst; fewer only at the
 //                                      end of the file (0 there)
@@ -96,6 +101,7 @@ $ `stdlib/std/fs.nu`
 : i PFILE_RW 1
 : i PFILE_CREATE 2
 : i PFILE_TRUNC 3
+: i PFILE_READ_NOWAIT 4
 
 // The descriptor: closed by the last owner. `sole`: opened sharing
 // nothing (pfile_try_hold on Windows), so a child that inherits it holds
@@ -133,7 +139,14 @@ $ `stdlib/std/fs.nu`
     : i rw ( posix_const `O_RDWR` )
     : i cr ( posix_const `O_CREAT` )
     : i tr ( posix_const `O_TRUNC` )
-    : ~ i flags ? == mode PFILE_READ rd rw
+    : b ro | == mode PFILE_READ == mode PFILE_READ_NOWAIT
+    : ~ i flags ? ro rd rw
+    ? == mode PFILE_READ_NOWAIT {
+        // (-1 where there is no such flag: Windows and WASI never wait
+        // on an open of a FIFO)
+        : i nb ( posix_const `O_NONBLOCK` )
+        ? > nb 0 { = flags | flags nb } {}
+    } {}
     ? | == mode PFILE_CREATE == mode PFILE_TRUNC { = flags | flags cr } {}
     ? == mode PFILE_TRUNC { = flags | flags tr } {}
     // (No text mode: a byte read is the byte on the disk, on Windows too.)
@@ -227,6 +240,11 @@ unsafe @ pfile_write_at PFile f ( Slice u ) src i off → !v IoErr {
     : b _l ( vec_set_len [u] out + len got )
     ^ @ !i IoErr { T got }
 }
+
+// The open file's metadata, read from its descriptor: what was opened,
+// even if the path names another file by now (a deploy that renamed a
+// new one over it).
+@ pfile_stat PFile f → !FileStat IoErr { ^ ( fs_fstat # i ( __pfile_fd f ) ) }
 
 @ pfile_size PFile f → !i IoErr {
     : FileStat st \ ( fs_fstat # i ( __pfile_fd f ) )

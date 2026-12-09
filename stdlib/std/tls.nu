@@ -60,12 +60,13 @@ $ `stdlib/core/slice.nu`
 // Park the current fiber until `raw`'s socket is readable (want = 0)
 // or writable (want = 1), honouring the handle's configured timeout
 // (0 = wait for ever, matching the blocking path's SO_RCVTIMEO
-// semantics). Returns T when the socket is ready, F on timeout or a
-// missing fiber context. Shared with ext/http_pure's reader.
+// semantics), or for at most `ms` when that is 0 or more (a read whose
+// record is bounded as a whole, __fill). Returns T when the socket is
+// ready, F on timeout or a missing fiber context.
 // requires: `raw` is a live runtime TCP handle (it is read as one).
-raw @ _tls_io_wait i raw i want → b {
+raw @ _tls_io_wait i raw i want i ms0 → b {
     : i fd ( nurl_tcp_get_fd raw )
-    : i ms ( nurl_tcp_timeout_ms raw )
+    : i ms ? >= ms0 0 ms0 ( nurl_tcp_timeout_ms raw )
     : i deadline ? != want 0 ( nurl_tcp_write_wait_ms raw ) ? > ms 0 ms - 0 1
     ? == deadline 0 { ^ F } {}
     : i rc ? != want 0 ( nurl_reactor_wait_write fd deadline ) ( nurl_reactor_wait_read fd deadline )
@@ -90,7 +91,7 @@ raw @ _tls_sock_write i fd ( Vec u ) data → b {
         ? <= wn 0 {
             : ~ b retry F
             ? & on_fiber == ( nurl_tcp_err_kind fd ) 7 {
-                = retry ( _tls_io_wait fd 1 )
+                = retry ( _tls_io_wait fd 1 -1 )
             } {}
             ? retry {} { ^ F }
         } {
@@ -118,7 +119,7 @@ raw @ _tls_sock_write2 i fd ( Vec u ) head ( Vec u ) body → b {
         : i wn ? < off hn ( nurl_tcp_write2 fd # *u + # i hp off - hn off bp bn ) ( nurl_tcp_write fd # s + # i bp - off hn - n off )
         ? <= wn 0 {
             : ~ b retry F
-            ? & on_fiber == ( nurl_tcp_err_kind fd ) 7 { = retry ( _tls_io_wait fd 1 ) } {}
+            ? & on_fiber == ( nurl_tcp_err_kind fd ) 7 { = retry ( _tls_io_wait fd 1 -1 ) } {}
             ? retry {} { ^ F }
         } { = off + off wn }
     }
@@ -137,14 +138,16 @@ raw @ _tls_sock_write2 i fd ( Vec u ) head ( Vec u ) body → b {
 // handshakes, the ciphers, the session state — is the same code.
 % TlsTransport [T] : Send Sync {
     // Append up to `max` bytes to `buf`: how many (> 0); 0 when the peer
-    // has closed; < 0 for an error, for the timeout, and — with `wait`
-    // F — when nothing is there yet.
+    // has closed; -2 when the read timeout passed; another value < 0 for
+    // an error and — with `wait` F — when nothing is there yet.
     @ tt_read T self ( Vec u ) buf i max b wait → i
     // All of `bytes`, or F.
     @ tt_write T self ( Vec u ) bytes → b
     // The read timeout in ms (0: none) and the write deadline, absolute
     // monotonic ns (0: none) — what the handshake's deadline sets.
     @ tt_set_timeout T self i ms → v
+    // The read timeout as it stands (ms, 0: none).
+    @ tt_timeout_ms T self → i
     @ tt_set_write_deadline T self i ns → v
     @ tt_close T self → v
     // The peer's address, "ip:port" — lent for as long as the transport.
@@ -271,7 +274,14 @@ raw : TlsConnImpl {
     i tk_lifetime  // its ticket_lifetime, seconds
     i tk_received_ms  // wall clock (ms) when it arrived
     i hs_deadline_ns  // absolute monotonic ns bounding the handshake's
-    // reads and writes (tls_attach_full_until); 0 = none
+    // reads and writes (tls_attach_full_until), and after it the record
+    // reads (_tls_set_read_deadline); 0 = none
+    i rd_timeout_ms  // under a read deadline: the socket's own timeout,
+    // which still bounds each wait (0: none)
+    i read_timed_out  // 1: the last read failed on time (a timeout or a
+    // deadline), not on the connection (_tls_read_timed_out)
+    i rec_end_ns  // the bound of the record at rxbuf's front, once part
+    // of it had to be waited for (__tls_rec_wait); 0 = none yet
 }
 
 // The socket is the one raw part: a connection nobody tls_close'd is
@@ -370,12 +380,87 @@ raw @ _tls_conn_new i raw → TlsConn {
 }
 
 // The connection's I/O knobs, through its transport or on its socket.
-@ __tls_io_timeout TlsConnImpl c i ms → v {
+@ _tls_io_timeout TlsConnImpl c i ms → v {
     ? != . c tw 0 { ( tt_set_timeout ( __tt . c tw ) ms ) } { ( nurl_tcp_set_timeout . c fd ms ) }
 }
 
-@ __tls_io_write_deadline TlsConnImpl c i ns → v {
+@ _tls_io_write_deadline TlsConnImpl c i ns → v {
     ? != . c tw 0 { ( tt_set_write_deadline ( __tt . c tw ) ns ) } { ( nurl_tcp_set_write_deadline . c fd ns ) }
+}
+
+// Every record read from here on is bounded by the monotonic time
+// `at_ns` as a whole, however many socket reads its bytes take (0: no
+// longer). Each wait is still bounded by the socket's own timeout
+// `timeout_ms` (0: none), whichever is sooner. For std/net.nu's
+// tcp_set_read_deadline, which gives the timeout back when it clears.
+@ _tls_set_read_deadline TlsConn c__h i at_ns i timeout_ms → v {
+    : ~ * TlsConnImpl c ( __TlsConn_ptr c__h )
+    = . c hs_deadline_ns at_ns
+    = . c rd_timeout_ms ? > at_ns 0 timeout_ms 0
+}
+
+// Bytes that arrived and no read has returned yet: a record partly
+// here, or records not yet read. A read that timed out with some of a
+// record here has begun to receive what comes next, though it could not
+// return any of it.
+@ _tls_rx_pending TlsConn c__h → b {
+    : *TlsConnImpl c ( __TlsConn_ptr c__h )
+    ^ | > ( vec_len [u] . c rxbuf ) 0 > ( vec_len [u] . c appbuf ) 0
+}
+
+// Did the last read fail on time — the socket's timeout, a record's
+// bound or a read deadline — rather than on the connection? For
+// std/net.nu, which reports that as NetTimeout.
+@ _tls_read_timed_out TlsConn c__h → b { ^ != . ( __TlsConn_ptr c__h ) read_timed_out 0 }
+
+// One read waits at most the socket's timeout as a whole, as a plain
+// read waits at most that long for its one receive: counted from the
+// read's first wait, the bound spans every wait after it — for the
+// first byte, for the rest of a record that came in pieces, for the next
+// record after one the read consumed. What is left of it in ms (0:
+// spent), or -1 with no such bound (no timeout, or a deadline, which
+// __tls_arm keeps). A read starts it afresh (_tls_read_into_in,
+// _read_record), so a peer that sends a record a byte at a time, each
+// inside the timeout, no longer holds a read for as long as it keeps
+// them coming; a read that times out leaves the record's bytes in place,
+// and the next read — a retry — has its own timeout to finish it in. The
+// clock is read only before a wait, never while data is there. (A
+// connection over a transport keeps its transport's timeouts:
+// __fill_tt.)
+@ __tls_rec_wait inout TlsConnImpl c i raw → i {
+    ? > . c hs_deadline_ns 0 { ^ -1 } {}
+    : i to ( nurl_tcp_timeout_ms raw )
+    ? <= to 0 { ^ -1 } {}
+    : i now ( nurl_monotonic_ns )
+    ? == . c rec_end_ns 0 { = . c rec_end_ns + now * to 1000000 } {}
+    : i left_ns - . c rec_end_ns now
+    ? <= left_ns 0 { ^ 0 } {}
+    ^ / + left_ns 999999 1000000
+}
+
+// Wait until `raw` is readable: for `wl` ms when 0 or more, else for the
+// socket's timeout (none: for ever). A fiber parks on the reactor; a
+// thread polls. F: the time ran out.
+@ __tls_rx_wait i raw b on_fiber i wl → b {
+    ? on_fiber { ^ ( _tls_io_wait raw 0 wl ) } {}
+    : i to ( nurl_tcp_timeout_ms raw )
+    ^ > ( nurl_tcp_wait_io raw 1 ? >= wl 0 wl ? > to 0 to -1 ) 0
+}
+
+// Under a deadline, the socket's timeout for the next wait: what is left
+// of the deadline, or the socket's own timeout when that is sooner. F:
+// the deadline has passed. (No deadline: T, nothing touched.)
+// Rounded UP, plus the 1 ms the reactor's millisecond clock can fire
+// early by: a read that times out has really reached the deadline,
+// which is how the caller tells a timeout from a failure.
+@ __tls_arm TlsConnImpl c → b {
+    ? <= . c hs_deadline_ns 0 { ^ T } {}
+    : i left_ns - . c hs_deadline_ns ( nurl_monotonic_ns )
+    ? <= left_ns 0 { ^ F } {}
+    : ~ i ms + / + left_ns 999999 1000000 1
+    ? & > . c rd_timeout_ms 0 < . c rd_timeout_ms ms { = ms . c rd_timeout_ms } {}
+    ( _tls_io_timeout c ms )
+    ^ T
 }
 
 // Over a transport rather than a socket (std/net.nu asks, to send a
@@ -386,6 +471,12 @@ raw @ _tls_conn_new i raw → TlsConn {
 @ tls_transport_set_timeout TlsConn c__h i ms → v {
     : *TlsConnImpl c ( __TlsConn_ptr c__h )
     ? != . c tw 0 { ( tt_set_timeout ( __tt . c tw ) ms ) } {}
+}
+
+// The read timeout of a connection over a transport (ms, 0: none).
+@ tls_transport_timeout_ms TlsConn c__h → i {
+    : *TlsConnImpl c ( __TlsConn_ptr c__h )
+    ^ ? != . c tw 0 ( tt_timeout_ms ( __tt . c tw ) ) 0
 }
 
 // The peer of a connection over a transport ("" over a socket).
@@ -544,14 +635,19 @@ raw @ _tls_conn_new i raw → TlsConn {
 // __fill over a transport: the same deadline, the same answers.
 @ __fill_tt inout TlsConnImpl c i n → !i TlsErr {
     : %TlsTransport t ( __tt . c tw )
-    ? > . c hs_deadline_ns 0 {
-        : i left_ns - . c hs_deadline_ns ( nurl_monotonic_ns )
-        ? <= left_ns 0 { ^ @ !i TlsErr { F # TlsErr TlsRead } } {}
-        ( tt_set_timeout t + / + left_ns 999999 1000000 1 )
-    } {}
+    = . c read_timed_out 0
     ~ < ( vec_len [u] . c rxbuf ) n {
+        // (what is left of a deadline, before every read: see __fill)
+        ? ! ( __tls_arm c ) {
+            = . c read_timed_out 1
+            ^ @ !i TlsErr { F # TlsErr TlsRead }
+        } {}
         : i got ( tt_read t . c rxbuf 16384 == . c read_nowait 0 )
-        ? < got 0 { ^ @ !i TlsErr { F # TlsErr TlsRead } } {}
+        ? < got 0 {
+            // (-2: the transport's read timeout)
+            ? == got -2 { = . c read_timed_out 1 } {}
+            ^ @ !i TlsErr { F # TlsErr TlsRead }
+        } {}
         ? == got 0 { ^ @ !i TlsErr { F # TlsErr TlsClosed } } {}
     }
     ^ @ !i TlsErr { T 1 }
@@ -561,20 +657,34 @@ raw @ _tls_conn_new i raw → TlsConn {
     ? != . c tw 0 { ^ ( __fill_tt c n ) } {}
     : i raw . c fd
     : b on_fiber != ( nurl_fiber_current ) 0
-    // A handshake under a deadline: every read gets what is left of it
-    // as its timeout — SO_RCVTIMEO on a thread, the reactor deadline on
-    // a fiber (both read nurl_tcp_set_timeout) — so the handshake as a
-    // whole, not each read, is bounded.
-    // Rounded UP, plus the 1 ms the reactor's millisecond clock can
-    // fire early by: a read that times out has really reached the
-    // deadline, which is how the caller tells a timeout from a failure.
-    ? > . c hs_deadline_ns 0 {
-        : i left_ns - . c hs_deadline_ns ( nurl_monotonic_ns )
-        ? <= left_ns 0 { ^ @ !i TlsErr { F # TlsErr TlsRead } } {}
-        ( nurl_tcp_set_timeout raw + / + left_ns 999999 1000000 1 )
-    } {}
     ? & on_fiber == . c read_nowait 0 { ( nurl_tcp_set_nonblock raw 1 ) } {}
+    = . c read_timed_out 0
     ~ < ( vec_len [u] . c rxbuf ) n {
+        // Under a deadline (a handshake's, or a read deadline) every
+        // socket read and every wait gets what is left of it as its
+        // timeout — SO_RCVTIMEO on a thread, the reactor deadline on a
+        // fiber (both read nurl_tcp_set_timeout) — taken afresh each
+        // time, so the whole, not each read, is bounded: a record whose
+        // bytes trickle in cannot outlast it (__tls_arm). Without one, a
+        // record partly here is bounded by the socket's timeout as a
+        // whole (__tls_rec_wait).
+        ? ! ( __tls_arm c ) {
+            = . c read_timed_out 1
+            ^ @ !i TlsErr { F # TlsErr TlsRead }
+        } {}
+        ? & ! on_fiber == . c read_nowait 0 {
+            // a thread's blocking read: the first one has the socket's
+            // timeout (SO_RCVTIMEO), the bound's whole; a later one
+            // waits first, for at most what is left of it
+            : b first == . c rec_end_ns 0
+            : i wl ( __tls_rec_wait c raw )
+            ? & >= wl 0 ! first {
+                ? | == wl 0 <= ( nurl_tcp_wait_io raw 1 wl ) 0 {
+                    = . c read_timed_out 1
+                    ^ @ !i TlsErr { F # TlsErr TlsRead }
+                } {}
+            } {}
+        } {}
         // Read straight into rxbuf's spare capacity — the previous
         // per-fill 16 KB scratch Vec + copy-append + free was pure
         // overhead on the record hot path (once per record read, i.e.
@@ -588,7 +698,10 @@ raw @ _tls_conn_new i raw → TlsConn {
         : ~ b timed_out F
         : ~ i at len
         ~ & == . c read_nowait 0 & ! timed_out & on_fiber & < got 0 == ( nurl_tcp_err_kind raw ) 7 {
-            ? ( _tls_io_wait raw 0 ) {
+            // (a wake whose bytes another reader took waits again: with
+            // what is left now)
+            : i wl ( __tls_rec_wait c raw )
+            ? & & ( __tls_arm c ) != wl 0 ( _tls_io_wait raw 0 wl ) {
                 // Parked: another fiber holding this connection may have
                 // read into rxbuf meanwhile and moved it, so the place to
                 // read into is taken again, not the one from before.
@@ -597,7 +710,10 @@ raw @ _tls_conn_new i raw → TlsConn {
                 = got ( nurl_tcp_read raw # s + # i ( vec_data [u] . c rxbuf ) at 16384 )
             } { = timed_out T }
         }
-        ? < got 0 { ^ @ !i TlsErr { F # TlsErr TlsRead } } {}
+        ? < got 0 {
+            ? | timed_out == ( nurl_tcp_err_kind raw ) 7 { = . c read_timed_out 1 } {}
+            ^ @ !i TlsErr { F # TlsErr TlsRead }
+        } {}
         ? == got 0 { ^ @ !i TlsErr { F # TlsErr TlsClosed } } {}
         : b _ok ( vec_set_len [u] . c rxbuf + at got )
     }
@@ -623,6 +739,8 @@ raw @ _tls_conn_new i raw → TlsConn {
 : TlsRecord { i rtype ( Vec u ) body }
 
 @ _read_record inout TlsConnImpl c → !TlsRecord TlsErr {
+    // (a read of its own: its own bound, __tls_rec_wait)
+    = . c rec_end_ns 0
     : !i TlsErr h ( __fill c 5 )
     ?? h { T _ → {} F e → { ^ @ !TlsRecord TlsErr { F e } } }
     : i rtype ( _t_bget . c rxbuf 0 )
@@ -728,6 +846,9 @@ raw @ _tls_conn_new i raw → TlsConn {
 // (tickets, key updates) are consumed transparently.
 @ _tls_read_into_in inout TlsConnImpl c i peer ( Vec u ) dst i max → !i TlsErr {
     ? <= max 0 { ^ @ !i TlsErr { T 0 } } {}
+    // a read of its own: its own record bound, and no stale timeout
+    = . c rec_end_ns 0
+    = . c read_timed_out 0
     : i have ( vec_len [u] . c appbuf )
     ? > have 0 {
         : i take ? < have max have max
@@ -975,7 +1096,7 @@ unsafe @ _tls_ktls_send inout TlsConnImpl c i ct * u p i n → b {
         : i wn ( nurl_ktls_send . c fd ct # *u + # i p off - n off )
         ? <= wn 0 {
             : ~ b retry F
-            ? & on_fiber == ( nurl_tcp_err_kind . c fd ) 7 { = retry ( _tls_io_wait . c fd 1 ) } {}
+            ? & on_fiber == ( nurl_tcp_err_kind . c fd ) 7 { = retry ( _tls_io_wait . c fd 1 -1 ) } {}
             ? retry {} { = . c closed 1 ^ F }
         } { = off + off wn }
     }
@@ -1093,9 +1214,20 @@ unsafe @ _tls_ktls_read_into inout TlsConnImpl c i peer ( Vec u ) dst i max → 
             ? != . c read_nowait 0 { ^ @ !i TlsErr { F TlsRead } } {}
             ?? ( _tls_flush_control c - 1 peer ) { T _ → {} F error → { ^ @ !i TlsErr { F error } } }
         } {}
+        // under a read deadline, each receive and wait gets what is left
+        // of it (__tls_arm), as in __fill
+        ? ! ( __tls_arm c ) {
+            = . c read_timed_out 1
+            ^ @ !i TlsErr { F TlsRead }
+        } {}
+        // The receive never waits, on a thread either: the kernel
+        // consumes an empty record inside one blocking receive and waits
+        // again with SO_RCVTIMEO afresh, so a peer sending empty records
+        // held a blocking one past any bound. A receive with nothing to
+        // read waits below, for what is left of the read's bound.
         ( vec_reserve [u] dst max )
         : i len ( vec_len [u] dst )
-        : i got ( nurl_ktls_recv raw # *u + # i ( vec_data [u] dst ) len max . c read_nowait )
+        : i got ( nurl_ktls_recv raw # *u + # i ( vec_data [u] dst ) len max 1 )
         ? > got 0 {
             : i rt ( nurl_ktls_rtype raw )
             ? == rt 23 {
@@ -1114,8 +1246,15 @@ unsafe @ _tls_ktls_read_into inout TlsConnImpl c i peer ( Vec u ) dst i max → 
             }
         } {
             ? == got 0 { = . c closed 1 ^ @ !i TlsErr { T 0 } } {}
-            ? | != . c read_nowait 0 | ! on_fiber != ( nurl_tcp_err_kind raw ) 7 { ^ @ !i TlsErr { F TlsRead } } {}
-            ? ! ( _tls_io_wait raw 0 ) { ^ @ !i TlsErr { F TlsRead } } {}
+            ? | != . c read_nowait 0 != ( nurl_tcp_err_kind raw ) 7 { ^ @ !i TlsErr { F TlsRead } } {}
+            // Nothing to read yet: wait for what is left of the read's
+            // bound (__tls_rec_wait), or of a deadline (__tls_arm set the
+            // socket's timeout to it), then receive again.
+            : i wl ( __tls_rec_wait c raw )
+            ? | == wl 0 ! ( __tls_rx_wait raw on_fiber wl ) {
+                = . c read_timed_out 1
+                ^ @ !i TlsErr { F TlsRead }
+            } {}
         }
     }
     ^ @ !i TlsErr { T 0 }
@@ -2396,9 +2535,9 @@ raw : CliHsImpl {
     : ~ * TlsConnImpl c ( __TlsConn_ptr c__h )
     ? > deadline_ns 0 {
         = . c hs_deadline_ns deadline_ns
-        ( __tls_io_write_deadline . c 0 deadline_ns )
+        ( _tls_io_write_deadline . c 0 deadline_ns )
     } {
-        ( __tls_io_timeout . c 0 20000 )
+        ( _tls_io_timeout . c 0 20000 )
     }
     // The handshake machine goes with this scope, on every path out of it.
     : CliHs hs__h ( _cli_hs_new server_name alpn sess )
@@ -2411,8 +2550,8 @@ raw : CliHsImpl {
             // it then would be a use after free.)
             ? > deadline_ns 0 {
                 = . c hs_deadline_ns 0
-                ( __tls_io_write_deadline . c 0 0 )
-                ( __tls_io_timeout . c 0 20000 )
+                ( _tls_io_write_deadline . c 0 0 )
+                ( _tls_io_timeout . c 0 20000 )
             } {}
             ^ @ !TlsConn TlsErr { T c__h }
         }

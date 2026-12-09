@@ -219,6 +219,7 @@ nurl_fstat_into	fs.meta	reads names and metadata of files and directories, or wa
 nurl_group_name	sys.info	reads facts about the host, the user or other processes
 nurl_hard_link	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)
 nurl_have_posix_dirent	fs.meta	reads names and metadata of files and directories, or watches them
+nurl_host_fd_limit	env	reads or changes the environment or the working directory
 nurl_host_mem	sys.info	reads facts about the host, the user or other processes
 nurl_host_os	sys.info	reads facts about the host, the user or other processes
 nurl_http_perform_full	net.connect	opens a network connection, or sends to an address

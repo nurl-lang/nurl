@@ -188,22 +188,21 @@ $ `coreir.nu`
                 F → {}
             }
         } {
-            // a conversion of one (`# u64 56`): a value from 0 to 2^31 - 1
-            // is the same number in every integer type
+            // a conversion of one (`# u64 56`, or the `conv` temporary a
+            // literal operand of a mixed-width binary operation is bound
+            // to): the constant as the target type holds it - truncated to
+            // its width, read signed or unsigned by the target's kind. The
+            // source's value is exact, so its signedness does not matter.
             ? & & ( __pp_is ( core_word fn k 0 ) `let` ) ( __pp_is ( core_word fn k 2 ) `scalar` ) ( __pp_is ( core_vword fn k 0 ) `conv` ) {
                 : i id ?? ( __pp_num ( core_word fn k 1 ) 0 ) { T x → x F → -1 }
                 ?? ( __pp_constof ids vals ( core_word fn k 4 ) ) {
                     T x → {
-                        // (only a value the target type holds unchanged: one
-                        // below 2^(w-1) for a target of width w, and below 2^31)
-                        : i tw ( __pp_width ( core_vword fn k 1 ) )
                         // (a target that is no integer - an `f64`, width 0 -
-                        // takes none: no shift by a negative amount)
-                        : ~ i lim 0
-                        ? > tw 0 { = lim ? >= tw 32 2147483648 << 1 - tw 1 } {}
-                        ? & & & & >= id 0 > tw 0 >= x 0 < x lim ( __pp_is ( core_word fn k 3 ) `1` ) {
+                        // takes none)
+                        : s tty ( core_vword fn k 1 )
+                        ? & & >= id 0 > ( __pp_width tty ) 0 ( __pp_is ( core_word fn k 3 ) `1` ) {
                             ( vec_push [i] ids id )
-                            ( vec_push [i] vals x )
+                            ( vec_push [i] vals ( __pp_as tty x ) )
                         } {}
                     }
                     F → {}
