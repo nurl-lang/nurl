@@ -31126,7 +31126,9 @@ unsafe @ eng_print_types → v {
 @ core_fn_end → v {
     ? == 0 g_core_live { ^ } {}
     ( core_note_fn )
-    ? == 0 g_eng_decide { ( core_print_fn ) } {}
+    // (not serialized when built only for --slot-names' notes: core_flush
+    // prints none of it - AGORA-1195)
+    ? & == 0 g_eng_decide | == 0 g_core_quiet != 0 g_core_asked { ( core_print_fn ) } {}
     ? != 0 g_eng_on { ( eng_keep_fn ) } {}
     ( wv_trunc g_core_lite_calls g_core_lite_c0 )
     ? == 0 g_core_saved { = g_core_live 0 ^ } {}
