@@ -30,6 +30,7 @@ public import D.EmbCheck
 public import D.EmbCert
 public import D.EmbSim
 public import D.EmbRun
+public import D.EmbAt
 
 @[expose] public section
 
@@ -362,6 +363,19 @@ public import D.EmbRun
   starts from (the hypotheses of `A2.soundness`) and that the call enters with (the moved-in
   values owned, as `ok_tied`) matches a path prefix of the extracted graph. No run invariant
   is assumed.
+- **D/EmbAt.lean (AGORA-1199)**: the record run at a call's frame. A2 runs a call of `fn` as
+  `fnRun fn` renamed by `callRen` (`D.Tie.fnRun_callRen`): an `inout` parameter is the
+  caller's argument, every other variable `v` is `base + v`. A renaming of the body is a
+  renaming of its graph, and every relation the run theorem takes of the record holds renamed
+  by a bijection of the slots (`D.Tie.EmbE.ren`, `D.Tie.ShRun.ren`, `D.Tie.Walk.ren`,
+  `D.Tie.SK.Calls.ren`): a bijection pulls back every journal state (`D.Tie.pullSt`), which
+  `ShRun`, a statement of every state, needs. A renaming injective on the body's variables is
+  a bijection's there, a product of swaps (`D.Tie.swps_ext`). So `D.Tie.FnEmb.Holds.sim_ren`
+  and `D.Tie.FnEmb.ok_run_at` run the record renamed by a bijection, and
+  `D.Tie.FnEmb.ok_call`: where `callRen` tells the body's variables apart, every ending run of
+  what A2 runs of a call, from a store A2's soundness starts from and the call enters with,
+  matches a path prefix of the extracted graph, read through the map and then a bijection that
+  is `callRen` on the body's variables, related on the callee's slots.
 - **D/EmbDefs.lean (AGORA-1127)**: the definitions `FnEmb.ok` and `FnEmb.Holds` reach, moved
   out of the modules that prove things of them (`D.CallStep`, `D.Embed`, `D.Shadow`,
   `D.ShadowEmb`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag`, `D.TieReg`) with their names and
