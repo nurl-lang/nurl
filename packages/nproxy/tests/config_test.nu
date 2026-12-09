@@ -151,6 +151,19 @@ listen = "127.0.0.1:443"
 tls_cert = "b.pem"
 tls_key = "b.key"
 location = [ { path = "/", return = 200 } ]` `TLS servers with different certificates` ) `two identities on one TLS address refused` )
+    ( check ( refused `[[upstream]]
+name = "app group"
+servers = ["h:1"]
+[[server]]
+location = [ { path = "/", proxy_pass = "app group" } ]` `an upstream name is` ) `upstream name with a space refused` )
+    ( check ( refused `[[server]]
+tls_cert = "c.pem"
+location = [ { path = "/", return = 200 } ]` `tls_cert and tls_key go together` ) `certificate without key refused` )
+    ( check ( refused `[[server]]
+tls_cert = "c.pem"
+tls_key = "k.pem"
+tls_pq_cert = "p.pem"
+location = [ { path = "/", return = 200 } ]` `tls_pq_cert and tls_pq_key go together` ) `ML-DSA certificate without key refused` )
     ( check ( refused `[global]
 max_head_bytes = 10
 [[server]]

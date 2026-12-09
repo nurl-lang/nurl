@@ -10,8 +10,8 @@
 //
 // The framing is checked as strictly as the head parser checks heads:
 // hex digits only (at most 15, so a size never overflows), CRLF after the
-// size line and after every chunk's data, a chunk extension that starts
-// with `;` (after optional whitespace) and holds no control bytes, a
+// size line and after every chunk's data, chunk extensions as RFC 9112
+// 7.1.1 writes them (`;` name, maybe `=` and a token or quoted string), a
 // trailer section of `name: value` lines, and both bounded — the trailer
 // section counted whole, line ends included. Anything else makes the
 // scan fail, and the connection carrying it is closed rather than
@@ -42,7 +42,6 @@ $ `stdlib/std/bytes.nu`
 
 // States.
 @ __ck_size → i { ^ 0 }  // reading the size's hex digits
-@ __ck_ext → i { ^ 1 }  // a chunk extension past its `;`, up to CR
 @ __ck_size_lf → i { ^ 2 }  // CR seen after the size line
 @ __ck_data → i { ^ 3 }  // chunk data
 @ __ck_data_cr → i { ^ 4 }  // the CR after data
@@ -53,6 +52,16 @@ $ `stdlib/std/bytes.nu`
 @ __ck_end_lf → i { ^ 9 }  // CR of the final empty line seen
 @ __ck_ext_ws → i { ^ 10 }  // whitespace after the size, before `;`
 @ __ck_tr_value → i { ^ 11 }  // a trailer field's value, up to CR
+// A chunk extension (RFC 9112 7.1.1):
+//   *( BWS ";" BWS name [ BWS "=" BWS ( token / quoted-string ) ] )
+@ __ck_ext_semi → i { ^ 12 }  // after `;`: BWS, then a name
+@ __ck_ext_after → i { ^ 13 }  // an extension done: BWS, `;` or CR
+@ __ck_ext_name → i { ^ 14 }  // in a name
+@ __ck_ext_name_ws → i { ^ 15 }  // BWS after a name: `=`, `;` or CR
+@ __ck_ext_eq → i { ^ 16 }  // after `=`: BWS, then a value
+@ __ck_ext_tok → i { ^ 17 }  // in a token value
+@ __ck_ext_q → i { ^ 18 }  // in a quoted-string value
+@ __ck_ext_qp → i { ^ 19 }  // the byte after a `\` in one
 
 @ ck_max_ext → i { ^ 4096 }
 
@@ -76,6 +85,23 @@ $ `stdlib/std/bytes.nu`
 
 // A control byte no extension or field value may hold (HTAB may).
 @ __ck_ctl i c → b { ^ | & < c 32 != c 9 == c 127 }
+
+// The next extension state after byte `ch` in state `st`; 2 when the
+// size line's CR is reached, -1 when the byte breaks the grammar.
+@ __ck_ext_step i st i ch → i {
+    : b ws | == ch 32 == ch 9
+    : b tc ( __ck_tchar ch )
+    ? == st 10 { ^ ? ws 10 ? == ch 59 12 -1 } {}
+    ? == st 12 { ^ ? ws 12 ? tc 14 -1 } {}
+    ? == st 14 { ^ ? tc 14 ? ws 15 ? == ch 61 16 ? == ch 59 12 ? == ch 13 2 -1 } {}
+    ? == st 15 { ^ ? ws 15 ? == ch 61 16 ? == ch 59 12 ? == ch 13 2 -1 } {}
+    ? == st 16 { ^ ? ws 16 ? == ch 34 18 ? tc 17 -1 } {}
+    ? == st 17 { ^ ? tc 17 ? ws 13 ? == ch 59 12 ? == ch 13 2 -1 } {}
+    ? == st 18 { ^ ? == ch 34 13 ? == ch 92 19 ? ( __ck_ctl ch ) -1 18 } {}
+    ? == st 19 { ^ ? ( __ck_ctl ch ) -1 18 } {}
+    // 13: an extension done
+    ^ ? ws 13 ? == ch 59 12 ? == ch 13 2 -1
+}
 
 @ ck_scan inout ChunkScan c ( Slice u ) b i from → i {
     : ( Vec u ) none ( vec_new [u] )
@@ -118,23 +144,15 @@ $ `stdlib/std/bytes.nu`
                 ? == . c digits 0 { ^ -2 } {}
                 ? == ch 13 { = . c st 2 continue } {}
                 = . c run 0
-                ? == ch 59 { = . c st 1 continue } {}
+                ? == ch 59 { = . c st 12 continue } {}
                 ? | == ch 32 == ch 9 { = . c st 10 continue } {}
                 ^ -2
             } {}
-            ? == st 10 {
-                // BWS, then the `;` an extension starts with
-                ? == ch 59 { = . c st 1 continue } {}
-                ? ! | == ch 32 == ch 9 { ^ -2 } {}
+            ? | == st 10 >= st 12 {
                 = . c run + . c run 1
                 ? > . c run ( ck_max_ext ) { ^ -2 } {}
-                continue
-            } {}
-            ? == st 1 {
-                ? == ch 13 { = . c st 2 continue } {}
-                ? ( __ck_ctl ch ) { ^ -2 } {}
-                = . c run + . c run 1
-                ? > . c run ( ck_max_ext ) { ^ -2 } {}
+                = . c st ( __ck_ext_step st ch )
+                ? < . c st 0 { ^ -2 } {}
                 continue
             } {}
             ? == st 2 {

@@ -52,21 +52,24 @@ $ `ctx.nu`
     ( vec_clear [u] o )
     ( bytes_extend_slice o ( slice_window [u] b . h m_off . h m_len ) )
     ( vec_push [u] o 32 )
-    ( bytes_extend_slice o ( slice_window [u] b . h t_off . h t_len ) )
+    // the target in origin form (an absolute-form one's path and query;
+    // its authority goes as Host below)
+    : i te + . h t_off . h t_len
+    ? & != . h p_off . h t_off | == . h p_off te != ( slice_byte b . h p_off ) 47 { ( vec_push [u] o 47 ) } {}
+    ( bytes_extend_slice o ( slice_window [u] b . h p_off - te . h p_off ) )
     ( bytes_extend_str o ` HTTP/1.1\r\n` )
     : ~ i xff -1
-    : ~ b host F
     : ~ i k 0
     ~ < k n {
         : i kind ( hd_kind hs k )
         : b listed ( hd_conn_listed b hs . cx cn k )
-        ? | | ( hd_is_hop_by_hop kind ) & >= kind 10 <= kind 13 listed {
+        // Host is written once below, from the request's authority
+        ? | | | ( hd_is_hop_by_hop kind ) & >= kind 10 <= kind 13 listed == kind ( hd_kind_host ) {
             // X-Forwarded-For is rebuilt below, with this hop appended
             // (to what the client sent, unless it named the field as its
             // hop's own)
             ? & == kind 11 ! listed { ? < xff 0 { = xff k } {} } {}
         } {
-            ? == kind ( hd_kind_host ) { = host T } {}
             ( bytes_extend_slice o ( slice_window [u] b ( hd_name_off hs k ) ( hd_name_len hs k ) ) )
             ( bytes_extend_str o `: ` )
             ( bytes_extend_slice o ( slice_window [u] b ( hd_value_off hs k ) ( hd_value_len hs k ) ) )
@@ -74,13 +77,15 @@ $ `ctx.nu`
         }
         = k + k 1
     }
-    // an HTTP/1.0 request may come without Host; HTTP/1.1, which it goes
-    // on as, needs one: the upstream's name, as nginx's $proxy_host
-    ? ! host {
-        ( bytes_extend_str o `Host: ` )
-        ( bytes_extend_slice o ( string_bytes . cfg name ) )
-        ( bytes_extend_str o `\r\n` )
-    } {}
+    // the request's authority (an absolute-form target's, else its
+    // Host); an HTTP/1.0 request may have none, and HTTP/1.1, which it
+    // goes on as, needs one: the upstream's name then, as nginx's
+    // $proxy_host (config.nu keeps that a valid host)
+    ( bytes_extend_str o `Host: ` )
+    ? >= . h host_off 0 {
+        ( bytes_extend_slice o ( slice_window [u] b . h host_off . h host_len ) )
+    } { ( bytes_extend_slice o ( string_bytes . cfg name ) ) }
+    ( bytes_extend_str o `\r\n` )
     ( bytes_extend_str o `X-Real-IP: ` )
     ( bytes_extend_bytes o . cx ip )
     ( bytes_extend_str o `\r\nX-Forwarded-For: ` )

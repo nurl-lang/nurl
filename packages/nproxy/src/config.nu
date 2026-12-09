@@ -460,6 +460,18 @@ $ `stdlib/ext/toml.nu`
 
 // ── loading ────────────────────────────────────────────────────────
 
+@ __cf_host_name String n → b {
+    : ( Slice u ) b ( string_bytes n )
+    : i l ( slice_len [u] b )
+    : ~ i k 0
+    ~ < k l {
+        : i c ( slice_byte b k )
+        ? ! | | & >= c 97 <= c 122 & >= c 65 <= c 90 | & >= c 48 <= c 57 | | | == c 45 == c 46 == c 95 == c 126 { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
 @ __cf_upstreams TomlValue root → !( Vec Upstream ) String {
     : ( Vec Upstream ) ups ( vec_new [Upstream] )
     : ( Vec TomlValue ) ts ( __cf_tables root `upstream` )
@@ -470,6 +482,12 @@ $ `stdlib/ext/toml.nu`
         ?? ( __cf_check t ( __cf_spec_upstream ) `upstream` ) { T _ → {} F m → { ^ @ !( Vec Upstream ) String { F m } } }
         : String name ( __cf_str t `name` `` )
         ? == ( string_len name ) 0 { ^ @ !( Vec Upstream ) String { F ( string_from `an upstream needs a name` ) } } {}
+        // the name is the Host a request without one is sent with
+        ? ! ( __cf_host_name name ) {
+            : String msg ( string_from `an upstream name is letters, digits, '-', '.', '_' and '~': ` )
+            ( string_append msg name )
+            ^ @ !( Vec Upstream ) String { F msg }
+        } {}
         : ( Vec String ) addrs ( __cf_strs t `servers` )
         : ( Vec UpServer ) svs ( vec_new [UpServer] )
         : i m ( vec_len [String] addrs )

@@ -131,6 +131,7 @@ expect "If-None-Match: none matching" "$(code -H 'If-None-Match: "zz"' "$H/stati
 expect "redirect keeps the query" "$(curl -s -o /dev/null -w '%{redirect_url}' "$H/static/sub?x=1")" "$H/static/sub/?x=1"
 expect "escaped slash ends a dot-dot" "$(curl -s --path-as-is "$H/static/sub/..%2fa.txt")" "plain file"
 TWO=$(printf 'GET /static/a.txt HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\nGET /health HTTP/1.1\r\nHost: a\r\n\r\n' | curl -s --max-time 3 telnet://127.0.0.1:$P_HTTP || true)
+contains "static: Connection: close answered" "$TWO" "plain file"
 lacks "static: Connection: close closes" "$TWO" "healthy"
 
 # ── proxying ───────────────────────────────────────────────────────
@@ -153,6 +154,10 @@ expect "chunked body over the limit" "$(head -c 1100000 /dev/zero | curl -s -o /
 expect "body over the limit, fixed answer" "$(head -c 1100000 /dev/zero | curl -s -o /dev/null -w '%{http_code}' --data-binary @- "$H/health")" "413"
 NOHOST=$(printf 'GET /headers HTTP/1.0\r\n\r\n' | curl -s --max-time 3 telnet://127.0.0.1:$P_HTTP || true)
 contains "HTTP/1.0 without Host: the upstream's name" "$NOHOST" "Host: app"
+ABS=$(printf 'GET http://Target.example:81/headers HTTP/1.1\r\nHost: other\r\nConnection: close\r\n\r\n' | curl -s --max-time 3 telnet://127.0.0.1:$P_HTTP || true)
+contains "absolute form: origin form upstream" "$ABS" "GET /headers HTTP/1.1"
+contains "absolute form: the target's authority as Host" "$ABS" "Host: Target.example:81"
+lacks "absolute form: the client's Host dropped" "$ABS" "Host: other"
 XFF=$(curl -s -H 'Connection: X-Forwarded-For' -H 'X-Forwarded-For: 6.6.6.6' "$H/headers")
 lacks "a nominated X-Forwarded-For is not kept" "$XFF" "6.6.6.6"
 expect "2 MiB response" "$(curl -s "$H/big" | wc -c | tr -d ' ')" "2097152"

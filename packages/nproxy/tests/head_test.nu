@@ -135,6 +135,26 @@ $ `../src/chunked.nu`
     ?? ( hd_parse_response b ( hd_find_end b 0 ) hs ) { T r → { ^ . r status } F st → { ^ - 0 st } }
 }
 
+@ test_absolute_form → v {
+    : ( Vec u ) buf ( bytes_from_str `GET HTTP://Real.example:8080/p?q=1 HTTP/1.1\r\nHost: other\r\n\r\n` )
+    : ( Slice u ) b ( slice_from_vec [u] buf )
+    : ( Vec i ) hs ( vec_new [i] )
+    ?? ( hd_parse_request b ( hd_find_end b 0 ) hs ) {
+        F _ → { ( check F `absolute form parses` ) }
+        T h → {
+            ( check ( slice_bytes_eq ( slice_window [u] b . h host_off . h host_len ) ( slice_of_str `Real.example:8080` ) ) `the target's authority, not Host` )
+            : i te + . h t_off . h t_len
+            ( check ( slice_bytes_eq ( slice_window [u] b . h p_off - te . h p_off ) ( slice_of_str `/p?q=1` ) ) `its origin form` )
+        }
+    }
+    : ( Vec u ) b2 ( bytes_from_str `GET /p HTTP/1.1\r\nHost: h\r\n\r\n` )
+    : ( Slice u ) s2 ( slice_from_vec [u] b2 )
+    ?? ( hd_parse_request s2 ( hd_find_end s2 0 ) hs ) {
+        F _ → { ( check F `origin form parses` ) }
+        T h → { ( check == . h p_off . h t_off `origin form starts at the target` ) }
+    }
+}
+
 @ test_connection_close → v {
     ( check ( req_close `GET / HTTP/1.0\r\n\r\n` ) `HTTP/1.0 closes by default` )
     ( check ! ( req_close `GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n` ) `HTTP/1.0 keep-alive` )
@@ -171,6 +191,12 @@ $ `../src/chunked.nu`
     ( check == ( req_status `GET / HTTP/1.1\r\nHost: u@a\r\n\r\n` ) 400 `userinfo in Host` )
     ( check == ( req_status `GET / HTTP/1.1\r\nHost: [::1]:8080\r\n\r\n` ) 0 `IP literal and port in Host` )
     ( check == ( req_status `GET / HTTP/1.1\r\nHost:\r\n\r\n` ) 0 `empty Host` )
+    ( check == ( req_status `GET / HTTP/1.1\r\nHost: example.com:abc\r\n\r\n` ) 400 `a port of letters` )
+    ( check == ( req_status `GET / HTTP/1.1\r\nHost: a:1:2\r\n\r\n` ) 400 `two colons outside brackets` )
+    ( check == ( req_status `GET / HTTP/1.1\r\nHost: a%zz\r\n\r\n` ) 400 `a broken escape in Host` )
+    ( check == ( req_status `GET / HTTP/1.1\r\nHost: [::1\r\n\r\n` ) 400 `an unclosed IP literal` )
+    ( check == ( req_status `GET / HTTP/1.1\r\nHost: ex%41mple.com:\r\n\r\n` ) 0 `an escape and an empty port` )
+    ( check == ( req_status `GET http:///x HTTP/1.1\r\nHost: a\r\n\r\n` ) 400 `absolute form without an authority` )
 }
 
 @ test_response → v {
@@ -232,6 +258,10 @@ $ `../src/chunked.nu`
     ( check == ( ck_end_in_steps `5 ;a=b\r\nhello\r\n0\r\n\r\n` 2 ) 20 `whitespace before the extension` )
     ( check == ( ck_end_in_steps_v ( with_ctl `5;a~\r\nhello\r\n0\r\n\r\n` ) 100 ) -2 `control byte in an extension` )
     ( check == ( ck_end_in_steps `0\r\nno colon here\r\n\r\n` 3 ) -2 `trailer without a colon` )
+    ( check == ( ck_end_in_steps `5;\r\nhello\r\n0\r\n\r\n` 100 ) -2 `extension without a name` )
+    ( check == ( ck_end_in_steps `5;a=\r\nhello\r\n0\r\n\r\n` 100 ) -2 `extension with an empty value` )
+    ( check == ( ck_end_in_steps `5 ; a = b ;c;d="x\\"y"\r\nhello\r\n0\r\n\r\n` 1 ) 35 `extensions: BWS, tokens, a quoted string` )
+    ( check == ( ck_end_in_steps `5;a b\r\nhello\r\n0\r\n\r\n` 100 ) -2 `two names without a separator` )
     ( check == ( ck_end_in_steps `0\r\n: v\r\n\r\n` 100 ) -2 `trailer without a name` )
     // the trailer section is bounded whole: short lines add up
     : ( Vec u ) tb ( bytes_from_str `0\r\n` )
@@ -256,6 +286,7 @@ $ `../src/chunked.nu`
     ( test_conn_listed )
     ( test_refusals )
     ( test_connection_close )
+    ( test_absolute_form )
     ( test_status_line )
     ( test_response )
     ( test_chunked )

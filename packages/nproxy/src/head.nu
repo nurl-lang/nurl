@@ -103,8 +103,11 @@ $ `stdlib/core/slice.nu`
     i m_len
     i t_off  // request-target
     i t_len
+    i p_off  // where its origin form (path and query) starts: t_off,
+    //  or past an absolute-form target's scheme and authority
     i minor  // HTTP/1.minor
-    i host_off  // -1: no Host field
+    i host_off  // the authority: an absolute-form target's, else the
+    //  Host field's; -1: neither
     i host_len
     i clen  // -1: no Content-Length
     b chunked
@@ -372,27 +375,71 @@ $ `stdlib/core/slice.nu`
     ^ - d 48
 }
 
-// A byte of a reg-name, an IP literal or a port: unreserved, sub-delims,
-// `%`, `:`, `[`, `]`.
-@ __hd_host_byte i c → b {
+// A byte of a reg-name (RFC 3986 3.2.2): unreserved or sub-delims (`%`
+// starts a pct-encoding, checked by the caller).
+@ __hd_reg_byte i c → b {
     ? | & >= c 97 <= c 122 | & >= c 65 <= c 90 & >= c 48 <= c 57 { ^ T } {}
-    ? | | | | == c 45 == c 46 == c 95 == c 126 == c 37 { ^ T } {}
-    ? | | | | == c 58 == c 91 == c 93 == c 33 == c 36 { ^ T } {}
-    ? | | | | == c 38 == c 39 == c 40 == c 41 == c 42 { ^ T } {}
-    ^ | | | == c 43 == c 44 == c 59 == c 61
+    ? | | | == c 45 == c 46 == c 95 == c 126 { ^ T } {}
+    ? | | | | | == c 33 == c 36 == c 38 == c 39 == c 40 == c 41 { ^ T } {}
+    ^ | | | | == c 42 == c 43 == c 44 == c 59 == c 61
 }
 
-// Is b[off..off+len) a Host value: uri-host [ ":" port ] (RFC 9110 7.2),
-// maybe empty? A name's bytes, an IP literal's brackets, and the port's
-// colon — no space, no `@` (userinfo), no `/`.
+// Is b[off..off+len) an authority as Host carries one: uri-host
+// [ ":" port ] (RFC 9110 7.2), maybe empty? The host is a reg-name (its
+// `%` escapes whole) or an IP literal in brackets, the port digits only:
+// no space, no `@` (userinfo), no `/`, no second colon outside brackets.
 @ __hd_authority ( Slice u ) b i off i len → b {
-    : ~ i k off
     : i e + off len
+    : ~ i k off
+    ? & < k e == ( slice_byte b k ) 91 {
+        // [IPv6 or IPvFuture]: hex digits, `:`, `.`, and IPvFuture's
+        // reg-name bytes
+        = k + k 1
+        ~ & < k e != ( slice_byte b k ) 93 {
+            : i c ( slice_byte b k )
+            ? ! | == c 58 ( __hd_reg_byte c ) { ^ F } {}
+            = k + k 1
+        }
+        ? >= k e { ^ F } {}
+        = k + k 1
+    } {
+        ~ & < k e != ( slice_byte b k ) 58 {
+            : i c ( slice_byte b k )
+            ? == c 37 {
+                ? > + k 3 e { ^ F } {}
+                ? | < ( __hd_hex ( slice_byte b + k 1 ) ) 0 < ( __hd_hex ( slice_byte b + k 2 ) ) 0 { ^ F } {}
+                = k + k 3
+            } {
+                ? ! ( __hd_reg_byte c ) { ^ F } {}
+                = k + k 1
+            }
+        }
+    }
+    ? >= k e { ^ T } {}
+    // the port
+    ? != ( slice_byte b k ) 58 { ^ F } {}
+    = k + k 1
     ~ < k e {
-        ? ! ( __hd_host_byte ( slice_byte b k ) ) { ^ F } {}
+        : i d ( slice_byte b k )
+        ? | < d 48 > d 57 { ^ F } {}
         = k + k 1
     }
     ^ T
+}
+
+@ __hd_hex i c → i {
+    ? & >= c 48 <= c 57 { ^ - c 48 } {}
+    : i l | c 32
+    ? & >= l 97 <= l 102 { ^ - l 87 } {}
+    ^ -1
+}
+
+// An absolute-form target `http://authority/…` or `https://…`: where its
+// authority starts, or -1 for any other form.
+@ __hd_abs_authority ( Slice u ) b i ts i tl → i {
+    ? & >= tl 7 ( hd_ci_eq b ts 7 `http://` ) { ^ + ts 7 } {}
+    ? & >= tl 8 ( hd_ci_eq b ts 8 `https://` ) { ^ + ts 8 } {}
+    ^ -1
 }
 
 // Parse the request head that ends at `end` (from hd_find_end). Leading
@@ -433,11 +480,27 @@ $ `stdlib/core/slice.nu`
             ? & . f chunked == minor 0 { ^ @ !ReqHead i { F 400 } } {}
             ? & >= minor 1 < . f host_off 0 { ^ @ !ReqHead i { F 400 } } {}
             ? & >= . f host_off 0 ! ( __hd_authority b . f host_off . f host_len ) { ^ @ !ReqHead i { F 400 } } {}
+            // An absolute-form target's authority is the request's, the
+            // Host field notwithstanding (RFC 9112 3.2.2); what goes on
+            // is its origin form.
+            : ~ i host_off . f host_off
+            : ~ i host_len . f host_len
+            : ~ i p_off ts
+            : i ab ( __hd_abs_authority b ts tl )
+            ? >= ab 0 {
+                : i te + ts tl
+                : ~ i q ab
+                ~ & < q te & != ( slice_byte b q ) 47 & != ( slice_byte b q ) 63 != ( slice_byte b q ) 35 { = q + q 1 }
+                ? | == q ab ! ( __hd_authority b ab - q ab ) { ^ @ !ReqHead i { F 400 } } {}
+                = host_off ab
+                = host_len - q ab
+                = p_off q
+            } {}
             : b close | . f conn_close & == minor 0 ! . f conn_keep
             : b upgrade & . f conn_upgrade . f has_upgrade
             ^ @ !ReqHead i { T @ ReqHead {
-                    . f end ( __hd_method b ms ml ) ms ml ts tl minor
-                    . f host_off . f host_len . f clen . f chunked close upgrade . f expect100 . f nhdr
+                    . f end ( __hd_method b ms ml ) ms ml ts tl p_off minor
+                    host_off host_len . f clen . f chunked close upgrade . f expect100 . f nhdr
                 } }
         }
     }
