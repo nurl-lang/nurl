@@ -113,6 +113,8 @@ servers = ["nohost"]
 [[server]]
 location = [ { path = "/", return = 200 } ]` ) `upstream server needs host:port` ) `server without port refused` )
     ( check ( refused `[[server]]
+location = [ { path = "/", return = 103 } ]` `return needs a final status code` ) `interim status refused` )
+    ( check ( refused `[[server]]
 lsten = "80"
 location = [ { path = "/", return = 200 } ]` `unknown key in server: lsten` ) `unknown key refused` )
     ( check ( refused `[[server]]

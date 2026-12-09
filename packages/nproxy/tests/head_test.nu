@@ -31,6 +31,14 @@ $ `../src/chunked.nu`
     }
 }
 
+// Does request `text` ask for 100 Continue?
+@ req_expects s text → b {
+    : ( Vec u ) buf ( bytes_from_str text )
+    : ( Slice u ) b ( slice_from_vec [u] buf )
+    : ( Vec i ) hs ( vec_new [i] )
+    ?? ( hd_parse_request b ( hd_find_end b 0 ) hs ) { T h → { ^ . h expect100 } F _ → { ^ F } }
+}
+
 // A field value with a 0x01 byte in it.
 @ req_status_ctl → i {
     : ( Vec u ) buf ( bytes_from_str `GET / HTTP/1.1\r\nHost: a\r\nX: a` )
@@ -185,6 +193,10 @@ $ `../src/chunked.nu`
     ( check == ( req_status `POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\n` ) 0 `CL twice, same` )
     ( check == ( req_status `POST / HTTP/1.1\r\nHost: a\r\nContent-Length: +5\r\n\r\n` ) 400 `CL with a sign` )
     ( check == ( req_status `POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: gzip, chunked\r\n\r\n` ) 501 `TE other than chunked` )
+    ( check ( req_expects `POST / HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\n\r\n` ) `Expect: 100-continue` )
+    ( check ( req_expects `POST / HTTP/1.1\r\nHost: a\r\nExpect: 100-Continue, 100-continue\r\n\r\n` ) `Expect as a list` )
+    ( check ( req_expects `POST / HTTP/1.1\r\nHost: a\r\nExpect: x=1, 100-continue\r\n\r\n` ) `100-continue a later member` )
+    ( check ! ( req_expects `POST / HTTP/1.1\r\nHost: a\r\nExpect: 100-continuex\r\n\r\n` ) `a longer token is not it` )
     ( check == ( req_status `GET / HTTP/1.1\r\nHost : a\r\n\r\n` ) 400 `space before colon` )
     ( check == ( req_status `GET / HTTP/1.1\r\nHost: a\r\n folded\r\n\r\n` ) 400 `obs-fold` )
     ( check == ( req_status `GET / HTTP/1.1\r\nHost: a\nX: b\r\n\r\n` ) 400 `bare LF in a field` )
@@ -252,6 +264,14 @@ $ `../src/chunked.nu`
     ?? ( hd_parse_response s2 ( hd_find_end s2 0 ) hs ) {
         F st → { ( check == st 502 `bad status → 502` ) }
         T _ → { ( check F `bad status refused` ) }
+    }
+    // a coding other than chunked is the proxy's to refuse, where the
+    // response has a body: a 304 may name one
+    : ( Vec u ) b3 ( bytes_from_str `HTTP/1.1 304 Not Modified\r\nTransfer-Encoding: gzip\r\n\r\n` )
+    : ( Slice u ) s3 ( slice_from_vec [u] b3 )
+    ?? ( hd_parse_response s3 ( hd_find_end s3 0 ) hs ) {
+        F _ → { ( check F `304 naming gzip parses` ) }
+        T h → { ( check & == . h status 304 . h te_other `304 naming gzip: te_other` ) }
     }
 }
 

@@ -168,21 +168,26 @@ $ `stdlib/std/atomic.nu`
     ( sv_head_start cx code )
     : ( Vec u ) o . cx out
     : b nobody | | == code 204 == code 304 < code 200
+    // 205 Reset Content has no content, but its length is still told
+    // (Content-Length: 0) so the connection stays usable (RFC 9110
+    // §15.3.6)
+    : b empty | nobody == code 205
     : s text ? > ( nurl_str_len body ) 0 body ( sv_reason code )
-    : i blen ? nobody 0 + ( nurl_str_len text ) ? > ( nurl_str_len body ) 0 0 1
+    : i blen ? empty 0 + ( nurl_str_len text ) ? > ( nurl_str_len body ) 0 0 1
     ? > ( nurl_str_len location ) 0 {
         ( bytes_extend_str o `Location: ` )
         ( bytes_extend_str o location )
         ( bytes_extend_str o `\r\n` )
     } {}
-    ? ! nobody {
+    ? == code 205 { ( bytes_extend_str o `Content-Length: 0\r\n` ) } {}
+    ? ! empty {
         ( bytes_extend_str o `Content-Type: text/plain; charset=utf-8\r\nContent-Length: ` )
         ( bytes_push_int o blen )
         ( bytes_extend_str o `\r\n` )
     } {}
     ? close { ( bytes_extend_str o `Connection: close\r\n` ) } {}
     ( bytes_extend_str o `\r\n` )
-    ? & ! nobody ! head_only {
+    ? & ! empty ! head_only {
         ( bytes_extend_str o text )
         ? == ( nurl_str_len body ) 0 { ( vec_push [u] o 10 ) } {}
     } {}

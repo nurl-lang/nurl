@@ -457,7 +457,7 @@ $ `ctx.nu`
     : ~ i end end0
     : b head_req == . h method ( hd_method_head )
     // interim responses (100, 103) are not forwarded
-    : ~ RespHead r @ RespHead { 0 0 0 -1 F F F 0 }
+    : ~ RespHead r @ RespHead { 0 0 0 -1 F F F 0 F }
     ~ T {
         : ( Slice u ) b ( slice_from_vec [u] . cx ub )
         ?? ( hd_parse_response b end . cx uhs ) {
@@ -483,6 +483,12 @@ $ `ctx.nu`
         ^ 5
     } {}
     : b no_body | | head_req == . r status 204 == . r status 304
+    // a body in a transfer coding nproxy does not decode; one with no
+    // body may name it (a HEAD's, a 304's: RFC 9112 §6.1)
+    ? & . r te_other ! no_body {
+        ( sv_simple cx 502 `` `` T head_req )
+        ^ 5
+    } {}
     : i framing ? no_body 0 ? . r chunked 2 ? >= . r clen 0 1 3
     : b client10 == . h minor 0
     : i recode ? & client10 == framing 2 1 ? & ! client10 == framing 3 2 0

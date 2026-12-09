@@ -197,6 +197,12 @@ $ `static.nu`
     ( vec_shrink_to_fit [u] . cx npath )
     ( vec_clear [i] . cx cn )
     ( vec_shrink_to_fit [i] . cx cn )
+    // (the upstream head's table and the access-log line: the next
+    // response and the next log line fill them again)
+    ( vec_clear [i] . cx uhs )
+    ( vec_shrink_to_fit [i] . cx uhs )
+    ( vec_clear [u] . cx line )
+    ( vec_shrink_to_fit [u] . cx line )
 }
 
 // Wait for the next request's first bytes. A connection that is busy

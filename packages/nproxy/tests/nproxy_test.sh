@@ -57,6 +57,8 @@ mkdir -p "$W/wwwfoo"
 printf 'old file\n' > "$W/www/old.txt"
 touch -d @-14 "$W/www/old.txt"
 printf 'sibling secret\n' > "$W/wwwfoo/secret.txt"
+# a name with a backslash: a separator on Windows, refused everywhere
+printf 'backslash\n' > "$W/www/b\\s.txt"
 (cd "$W/tls" && "$W/nproxy" --gen-cert localhost > /dev/null)
 
 cat > "$W/np.toml" <<EOF
@@ -83,6 +85,7 @@ location = [
   { path = "/static/", alias = "$W/www" },
   { path = "/pub", alias = "$W/www" },
   { exact = "/health", return = 200, body = "healthy\n" },
+  { exact = "/reset", return = 205 },
   { path = "/old/", return = 301, location = "https://example.com/" },
 ]
 
@@ -146,6 +149,11 @@ ETO=$(curl -s -D - -o /dev/null "$H/static/old.txt" | tr -d '\r' | sed -n 's/^ET
 contains "ETag before 1970" "$ETO" '"-e.0-9"'
 expect "If-None-Match before 1970" "$(code -H "If-None-Match: $ETO" "$H/static/old.txt")" "304"
 expect "alias prefix: no sibling" "$(code "$H/pubfoo/secret.txt")" "404"
+expect "a decoded backslash is refused" "$(code "$H/static/b%5cs.txt")" "404"
+# 205: no content, its length told, the connection reused
+contains "205: Content-Length 0" "$(curl -s -D - "$H/reset" | tr -d '\r')" "Content-Length: 0"
+expect "205: no content" "$(curl -s "$H/reset" | wc -c | tr -d ' ')" "0"
+expect "205: the connection carries on" "$(curl -s -o /dev/null -o /dev/null -w '%{http_code}%{num_connects} ' "$H/reset" "$H/health")" "2051 2000 "
 expect "redirect keeps the query" "$(curl -s -o /dev/null -w '%{redirect_url}' "$H/static/sub?x=1")" "$H/static/sub/?x=1"
 expect "escaped slash ends a dot-dot" "$(curl -s --path-as-is "$H/static/sub/..%2fa.txt")" "plain file"
 expect "single-dot segment" "$(curl -s --path-as-is "$H/static/./a.txt")" "plain file"
@@ -225,7 +233,9 @@ printf 'GET / HTTP/1.1\r\nHost: a\r\n' >&3
 timeout 5 cat <&3 > /dev/null || true
 exec 3<&- 3>&-
 T1=$(( ($(date +%s%N) - T0) / 1000000 ))
-[ "$T1" -lt 3500 ] || fail "unfinished head closed at the header timeout: took ${T1} ms"
+# (not before it either: 1000 ms configured, a little early for the
+# millisecond clock)
+[ "$T1" -ge 900 ] && [ "$T1" -lt 3500 ] || fail "unfinished head closed at the header timeout: took ${T1} ms"
 ok "unfinished head closed at the header timeout"
 
 # ── TLS ────────────────────────────────────────────────────────────
@@ -247,7 +257,7 @@ if command -v openssl > /dev/null; then
     (printf 'GET / HTTP/1.1\r\nHost: a\r\n'; sleep 5) \
         | { timeout 6 openssl s_client -quiet -connect 127.0.0.1:$P_TLS > /dev/null 2>&1; date +%s%N > "$W/tls_end"; } || true
     T1=$(( ($(cat "$W/tls_end") - T0) / 1000000 ))
-    [ "$T1" -lt 3500 ] || fail "TLS: unfinished head closed at the header timeout: took ${T1} ms"
+    [ "$T1" -ge 900 ] && [ "$T1" -lt 3500 ] || fail "TLS: unfinished head closed at the header timeout: took ${T1} ms"
     ok "TLS: unfinished head closed at the header timeout (${T1} ms)"
 fi
 

@@ -404,8 +404,10 @@ $ `stdlib/ext/toml.nu`
         ^ @ !Location String { F m }
     } {}
     : i code ( __cf_int t `return` 0 )
-    ? & == action ( act_return ) | < code 100 > code 599 {
-        ^ @ !Location String { F ( string_from `return needs a status code 100-599` ) }
+    // a final response: a 1xx is interim, and a request answered with
+    // one alone would leave its client waiting for the final one
+    ? & == action ( act_return ) | < code 200 > code 599 {
+        ^ @ !Location String { F ( string_from `return needs a final status code 200-599` ) }
     } {}
     : String given_root ? alias ( __cf_str t `alias` `` ) ( __cf_str t `root` `` )
     : i rl ( string_len given_root )
