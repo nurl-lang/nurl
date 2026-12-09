@@ -27,6 +27,7 @@ $ `caps.nu`
 $ `summaries.nu`
 $ `coverage.nu`
 $ `tv.nu`
+$ `tv_embed.nu`
 $ `fmodel.nu`
 $ `stdlib/std/random.nu`
 $ `stdlib/std/thread.nu`
@@ -611,6 +612,10 @@ open A2 C
     // parallel to `fns`: 0 = ok (in Drops.lean), 1 = unsupported, 2 = mismatch
     ( Vec i ) fn_status
     ( Vec String ) fn_reason
+    // the functions whose body Drops.lean places in their graph
+    // (`drops_embedded`, AGORA-1127), and the validated ones with none
+    i n_emb
+    i n_noemb
 }
 
 // Run pure-NURL drop validation and `D.FnCFG` extraction over the program's
@@ -704,8 +709,20 @@ open A2 C
         }
         = k + k 1
     }
-    : String dl ? & ! has_mis > n_ok 0 ( tv_emit_drops_lean res ( tv_slot_maps res lm core_text ptext ) != 0 ( nurl_str_eq prof `fast` ) ) ( string_new )
-    ^ @ DropsExtract { has_mis mis_why n_ok n_un dl fn_st fn_why }
+    : b fast != 0 ( nurl_str_eq prof `fast` )
+    : ~ String dl ( string_new )
+    : ~ i n_emb 0
+    : ~ i n_noemb 0
+    ? & ! has_mis > n_ok 0 {
+        // (AGORA-1127) each graph's slot map, and each function's body
+        // placed in its graph
+        : TvMaps tm ( tv_slot_maps res lm core_text ptext )
+        : TeLean el ( te_emit_lean res tm ptext fast )
+        = n_emb . el n_emb
+        = n_noemb . el n_none
+        = dl ( tv_emit_drops_lean res . tm maps . el text > . el n_emb 0 fast )
+    } {}
+    ^ @ DropsExtract { has_mis mis_why n_ok n_un dl fn_st fn_why n_emb n_noemb }
 }
 
 // Aggregate Phase D binary status across all own functions:
@@ -1573,7 +1590,7 @@ open A2 C
 
     // Phase D: pure-NURL drop validation and D.FnCFG extraction (AGORA-1017).
     : DropsExtract de ? compiled ( cert_extract_drops ( string_data . r2 out ) ( string_data . r1 out ) fns ( string_data . tr lean ) prof )
-    @ DropsExtract { F ( string_new ) 0 nf ( string_new ) ( vec_new [i] ) ( vec_new [String] ) }
+    @ DropsExtract { F ( string_new ) 0 nf ( string_new ) ( vec_new [i] ) ( vec_new [String] ) 0 0 }
     ? & compiled . de has_mismatch {
         = verdict ( string_from `error` )
         = reason ( string_from `LLVM drop validation failed: ` )
@@ -2158,6 +2175,17 @@ open A2 C
             ( nurl_print ` own functions ` )
             ( nurl_print ? != 0 ( nurl_str_eq prof `kernel` ) `proved-path-model` `validated` )
             ( nurl_println `)` )
+            // (per LLVM graph, as Drops.lean's records are: a function and
+            // its `.ctl` body are two graphs, while the line above counts
+            // own functions)
+            ? > + . de n_emb . de n_noemb 0 {
+                ( nurl_print `  embedded: ` )
+                ( nurl_print_int . de n_emb )
+                ( nurl_print `/` )
+                ( nurl_print_int + . de n_emb . de n_noemb )
+                ( nurl_print ` validated LLVM graphs have their function's body placed in them` )
+                ? > . de n_emb 0 { ( nurl_println ` (Cert.drops_embedded)` ) } { ( nurl_println `` ) }
+            } {}
         } {
             ? > ( string_len drops_err ) 0 {
                 ( nurl_print `  Cert.drops_safe not proved: ` )

@@ -232,6 +232,99 @@ int main(int argc, char **argv) {
         puts("try_wait: ok");
         return 0;
     }
+    /* A child tied to its runner (nurl_proc_run_ex's flag 2, a kill-on-
+     * close job) ends when the runner is killed. `tied <probe> <pidfile>
+     * <flags>` runs `<probe> linger <pidfile>` with no timeout and waits;
+     * `linger` writes its process id to <pidfile> and sleeps; `gone <pid>`
+     * exits 0 once that process has ended (within 10 s), 1 if it still
+     * runs (and then ends it). */
+    if (argc == 5 && !strcmp(argv[1], "tied")) {
+        const char *linger[] = {"linger", argv[3]};
+        long long raw = nurl_proc_run_ex(argv[2], (const char *)linger, 2, "", NULL, 0,
+                                         atoll(argv[4]));
+        NurlProcResult *r = (NurlProcResult *)(uintptr_t)raw;
+        check(r != NULL, "process result missing");
+        int code = r->err_kind ? 80 + (int)r->err_kind : (int)r->exit_code;
+        nurl_proc_free(raw);
+        return code;
+    }
+    if (argc == 3 && !strcmp(argv[1], "linger")) {
+        char tmp[MAX_PATH + 8];
+        snprintf(tmp, sizeof tmp, "%s.tmp", argv[2]);
+        FILE *f = fopen(tmp, "wb");
+        check(f != NULL, "cannot write the pid file");
+        fprintf(f, "%lu", (unsigned long)GetCurrentProcessId());
+        check(fclose(f) == 0, "cannot close the pid file");
+        check(MoveFileA(tmp, argv[2]), "cannot publish the pid file");
+        for (;;) Sleep(1000);
+    }
+    /* A build lock held by the build itself (pfile_try_hold and
+     * pfile_keep_in_children, as nurl-cert holds formal/'s around lake).
+     * `hold <lock> <probe> <dir> <tag> <other> <ms> <inherit>` waits for
+     * the hold on <lock> (nurl_fd_open_sole, asked every 10 ms), with
+     * <inherit> 1 makes its handle inherited, and runs `<probe> fakelake
+     * <dir> <tag> <other> <ms>`, tied (a kill-on-close job) when <inherit>
+     * is 1. The moment the hold is had, before the build starts, it writes
+     * <dir>/<tag>.start with whether the build <other> (its <dir>/<other>.pid)
+     * runs at that instant (no wait: an overlap of any length is caught).
+     * `fakelake` stands in for lake: it writes its own pid to <dir>/<tag>.pid
+     * and sleeps <ms>. */
+    if (argc == 9 && !strcmp(argv[1], "hold")) {
+        int fd;
+        while ((fd = nurl_fd_open_sole(argv[2])) == -2) Sleep(10);
+        check(fd >= 0, "the hold could not be had");
+        {
+            char path[MAX_PATH + 64];
+            int running = 0;
+            snprintf(path, sizeof path, "%s\\%s.pid", argv[4], argv[6]);
+            FILE *o = fopen(path, "rb");
+            if (o) {
+                unsigned long pid = 0;
+                if (fscanf(o, "%lu", &pid) == 1) {
+                    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)pid);
+                    if (h) {
+                        running = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+                        CloseHandle(h);
+                    }
+                }
+                fclose(o);
+            }
+            snprintf(path, sizeof path, "%s\\%s.start", argv[4], argv[5]);
+            FILE *st = fopen(path, "wb");
+            check(st != NULL, "cannot write the start file");
+            fprintf(st, "other-running=%d\n", running);
+            check(fclose(st) == 0, "cannot close the start file");
+        }
+        if (atoi(argv[8])) check(nurl_fd_inherit(fd) == 0, "the hold's handle is not inherited");
+        const char *lake[] = {"fakelake", argv[4], argv[5], argv[6], argv[7]};
+        long long raw = nurl_proc_run_ex(argv[3], (const char *)lake, 5, "", NULL, 0,
+                                         atoi(argv[8]) ? 2 : 0);
+        NurlProcResult *r = (NurlProcResult *)(uintptr_t)raw;
+        check(r != NULL, "process result missing");
+        int code = r->err_kind ? 80 + (int)r->err_kind : (int)r->exit_code;
+        nurl_proc_free(raw);
+        return code;
+    }
+    if (argc == 6 && !strcmp(argv[1], "fakelake")) {
+        char path[MAX_PATH + 64], tmp[MAX_PATH + 64];
+        snprintf(tmp, sizeof tmp, "%s\\%s.pid.tmp", argv[2], argv[3]);
+        snprintf(path, sizeof path, "%s\\%s.pid", argv[2], argv[3]);
+        FILE *f = fopen(tmp, "wb");
+        check(f != NULL, "cannot write the pid file");
+        fprintf(f, "%lu", (unsigned long)GetCurrentProcessId());
+        check(fclose(f) == 0, "cannot close the pid file");
+        check(MoveFileA(tmp, path), "cannot publish the pid file");
+        Sleep((DWORD)atoi(argv[5]));
+        return 0;
+    }
+    if (argc == 3 && !strcmp(argv[1], "gone")) {
+        HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, FALSE, (DWORD)strtoul(argv[2], NULL, 10));
+        if (!h) return 0;
+        DWORD w = WaitForSingleObject(h, 10000);
+        if (w != WAIT_OBJECT_0) TerminateProcess(h, 1);
+        CloseHandle(h);
+        return w == WAIT_OBJECT_0 ? 0 : 1;
+    }
 #endif
     fprintf(stderr, "unsupported mode\n");
     return 92;

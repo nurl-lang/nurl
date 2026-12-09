@@ -1,6 +1,8 @@
 module
 
 public import D.CallStep
+public import D.EmbDefs
+public import D.EmbCheck
 
 @[expose] public section
 
@@ -54,15 +56,6 @@ namespace D.Tie
 
 open A2 A3
 
-/-- `Walk cfg P os Q`: from `P` the graph runs exactly `os` and stands at `Q`. -/
-inductive Walk (cfg : D.CFG) : Nat × Nat → List D.JOp → Nat × Nat → Prop
-  | refl {p : Nat × Nat} : Walk cfg p [] p
-  | op {i k : Nat} {b : D.Block} {o : D.JOp} {os : List D.JOp} {q : Nat × Nat} :
-      cfg[i]? = some b → b.ops[k]? = some o → Walk cfg (i, k + 1) os q →
-      Walk cfg (i, k) (o :: os) q
-  | edge {i k j : Nat} {b bj : D.Block} {os : List D.JOp} {q : Nat × Nat} :
-      cfg[i]? = some b → k = b.ops.length → j ∈ b.succs → cfg[j]? = some bj →
-      Walk cfg (j, 0) os q → Walk cfg (i, k) os q
 
 theorem Walk.trans {cfg : D.CFG} {p q r : Nat × Nat} {a b : List D.JOp}
     (h1 : Walk cfg p a q) (h2 : Walk cfg q b r) : Walk cfg p (a ++ b) r := by
@@ -116,6 +109,9 @@ inductive Emb (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option
   | letExpr {x : Var} {e : Expr} {s : SK} {A B C : Nat × Nat} :
       Walk cfg A [.put x] B → Emb P cfg own rv (.scope x s) B C →
       Emb P cfg own rv (.letExpr x e s) A C
+  | letView {x y : Var} {s : SK} {A B C : Nat × Nat} :
+      Walk cfg A [.put x] B → Emb P cfg own rv (.scope x s) B C →
+      Emb P cfg own rv (.letView x y s) A C
   | letVar {x y : Var} {s : SK} {A B C : Nat × Nat} :
       Walk cfg A (if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]) B →
       Emb P cfg own rv (.scope x s) B C → Emb P cfg own rv (.letVar x y s) A C
@@ -156,6 +152,9 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Op
   | letExpr _ ih =>
     intro A C he; cases he with
     | letExpr hw h2 => exact hw.trans (ih hn h2)
+  | letView _ ih =>
+    intro A C he; cases he with
+    | letView hw h2 => exact hw.trans (ih hn h2)
   | letVar ho _ ih =>
     intro A C he; cases he with
     | letVar hw h2 => rw [ho] at hw; exact hw.trans (ih hn h2)
@@ -203,49 +202,9 @@ theorem LowK.pathPre {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var →
     D.PathPre cfg i p :=
   (Emb.sound hl he).toPathPre hb
 
-/-! ## The check nurl-cert's positions go through -/
+/-! ## The check nurl-cert's positions go through
 
-/-- A walk, checked: from `P` the graph runs exactly `os` and can stand at
-    `Q`, within `n` moves. At a block's end it tries each successor. -/
-def wk (cfg : D.CFG) : Nat → Nat × Nat → List D.JOp → Nat × Nat → Bool
-  | 0, p, os, q => os.isEmpty && p == q
-  | n + 1, (i, k), os, q =>
-    (os.isEmpty && (i, k) == q) ||
-    match cfg[i]? with
-    | none => false
-    | some b =>
-      if k < b.ops.length then
-        match os with
-        | [] => false
-        | o :: os' => b.ops[k]? == some o && wk cfg n (i, k + 1) os' q
-      else
-        k == b.ops.length && b.succs.any (fun j => (cfg[j]?).isSome && wk cfg n (j, 0) os q)
-
-theorem wk_sound {cfg : D.CFG} :
-    ∀ {n : Nat} {p : Nat × Nat} {os : List D.JOp} {q : Nat × Nat},
-      wk cfg n p os q = true → Walk cfg p os q
-  | 0, p, os, q, h => by
-    simp only [wk, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at h
-    obtain ⟨rfl, rfl⟩ := h; exact .refl
-  | n + 1, (i, k), os, q, h => by
-    simp only [wk, Bool.or_eq_true, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at h
-    rcases h with ⟨rfl, rfl⟩ | h
-    · exact .refl
-    · cases hb : cfg[i]? with
-      | none => rw [hb] at h; cases h
-      | some b =>
-        rw [hb] at h
-        simp only at h
-        split at h
-        · cases os with
-          | nil => cases h
-          | cons o os' =>
-            simp only [Bool.and_eq_true, beq_iff_eq] at h
-            exact .op hb h.1 (wk_sound h.2)
-        · simp only [Bool.and_eq_true, beq_iff_eq, List.any_eq_true] at h
-          obtain ⟨hk, j, hj, hjs, hw⟩ := h
-          obtain ⟨bj, hbj⟩ := Option.isSome_iff_exists.mp hjs
-          exact .edge hb hk hj hbj (wk_sound hw)
+`wk` decides a walk (`wk_sound`, D/EmbCheck.lean). -/
 
 /-- The positions in the graph for a body: after each binding's
     operations, after each scope's body, each branch's arms, each loop's body. -/
@@ -267,6 +226,7 @@ def embB (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var)
   | .letNew x _ s, .bind B e, A, C =>
     wk cfg n A [.new x, .jpush x x] B && embB P cfg own rv n (.scope x s) e B C
   | .letExpr x _ s, .bind B e, A, C => wk cfg n A [.put x] B && embB P cfg own rv n (.scope x s) e B C
+  | .letView x _ s, .bind B e, A, C => wk cfg n A [.put x] B && embB P cfg own rv n (.scope x s) e B C
   | .letVar x y s, .bind B e, A, C =>
     wk cfg n A (if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]) B &&
       embB P cfg own rv n (.scope x s) e B C
@@ -315,6 +275,10 @@ theorem embB_sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → O
       have h : (wk cfg n A [.put x] B && embB P cfg own rv n (.scope x b) e B C) = true := h
       simp only [Bool.and_eq_true] at h
       exact .letExpr (wk_sound h.1) (ih h.2)
+    case letView x y b =>
+      have h : (wk cfg n A [.put x] B && embB P cfg own rv n (.scope x b) e B C) = true := h
+      simp only [Bool.and_eq_true] at h
+      exact .letView (wk_sound h.1) (ih h.2)
     case letVar x y b =>
       have h : (wk cfg n A (if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]) B &&
           embB P cfg own rv n (.scope x b) e B C) = true := h
@@ -382,97 +346,10 @@ theorem ownBit_iff_mode {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : Ent
   · intro he
     exact ⟨v, by rw [hsl, ho, he]⟩
 
-/-! ## A body read off A2's term -/
+/-! ## A body read off A2's term
 
-/-- The body shape of a source statement, if it has one; a call's registers
-    are read off `regs` at its result binding (the extractor's loads). -/
-def SK.ofStmt (regs : Var → List Var) : Stmt → Option SK
-  | .skip => some .skip
-  | .seq a b =>
-    match SK.ofStmt regs a, SK.ofStmt regs b with
-    | some a', some b' => some (.seq a' b')
-    | _, _ => none
-  | .letv x (.new t) s => (SK.ofStmt regs s).map (.letNew x t)
-  | .letv x (.expr e) s => (SK.ofStmt regs s).map (.letExpr x e)
-  | .letv x (.var y) s => (SK.ofStmt regs s).map (.letVar x y)
-  | .ite c a b =>
-    match SK.ofStmt regs a, SK.ofStmt regs b with
-    | some a', some b' => some (.ite c a' b')
-    | _, _ => none
-  | .while c s => (SK.ofStmt regs s).map (.while c)
-  | .letcall x f args s => (SK.ofStmt regs s).map (.letcall x f args (regs x))
-  | .block s => (SK.ofStmt regs s).map .block
-  | .exit n => some (.exit n)
-  | .assign x (.expr e) => some (.assignExpr x e)
-  | .assign x (.var y) => some (.assignVar x y)
-  | .loop s => (SK.ofStmt regs s).map .loop
-  | _ => none
-
-/-- **The body read off a statement is that statement**, with nothing in
-    flight. -/
-theorem SK.ofStmt_sound {regs : Var → List Var} :
-    ∀ {t : Stmt} {k : SK}, SK.ofStmt regs t = some k → k.stmt = t ∧ k.noMid := by
-  intro t
-  induction t with
-  | skip => intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
-  | seq a b iha ihb =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    split at h
-    · rename_i a' b' ha hb
-      simp only [Option.some.injEq] at h; subst h
-      obtain ⟨h1, h2⟩ := iha ha
-      obtain ⟨h3, h4⟩ := ihb hb
-      exact ⟨by simp [SK.stmt, h1, h3], h2, h4⟩
-    · cases h
-  | letv x r s ih =>
-    intro k h
-    cases r <;> simp only [SK.ofStmt] at h <;> try cases h
-    all_goals
-      obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
-      obtain ⟨h1, h2⟩ := ih hs
-      exact ⟨by simp [SK.stmt, h1], h2⟩
-  | ite c a b iha ihb =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    split at h
-    · rename_i a' b' ha hb
-      simp only [Option.some.injEq] at h; subst h
-      obtain ⟨h1, h2⟩ := iha ha
-      obtain ⟨h3, h4⟩ := ihb hb
-      exact ⟨by simp [SK.stmt, h1, h3], h2, h4⟩
-    · cases h
-  | «while» c s ih =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨h1, h2⟩ := ih hs
-    exact ⟨by simp [SK.stmt, h1], h2⟩
-  | letcall x f args s ih =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨h1, h2⟩ := ih hs
-    exact ⟨by simp [SK.stmt, h1], h2⟩
-  | block s ih =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨h1, h2⟩ := ih hs
-    exact ⟨by simp [SK.stmt, h1], h2⟩
-  | exit n =>
-    intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
-  | assign x r =>
-    intro k h
-    cases r <;> simp only [SK.ofStmt, Option.some.injEq, reduceCtorEq] at h
-    all_goals first | (subst h; exact ⟨rfl, trivial⟩) | cases h
-  | loop s ih =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨h1, h2⟩ := ih hs
-    exact ⟨by simp [SK.stmt, h1], h2⟩
-  | _ => intro k h; simp [SK.ofStmt] at h
+`SK.ofStmt_sound` (D/EmbCheck.lean): the body read off a statement is that
+statement, with nothing in flight. -/
 
 /-- A `void` function's body as nurl-cert's `tolean.nu` emits it: a block
     around the result's assignment and the exit of the block. -/
@@ -484,6 +361,11 @@ example : SK.ofStmt (fun _ => []) (.block (.seq (.assign 2 (.expr (.lit 0))) (.e
 example : (SK.ofStmt (fun _ => [])
     (.block (.seq (.letv 3 (.new .int) (.seq (.assign 2 (.var 3)) (.exit 0))) (.exit 0)))).isSome =
       true := rfl
+
+/-- A view bound for the body after it (a for loop's `slice_from_vec`), and
+    one of a kind the body read does not take (`sat`, an element's view). -/
+example : SK.ofStmt (fun _ => []) (.letv 4 (.view 3) .skip) = some (.letView 4 3 .skip) := rfl
+example : SK.ofStmt (fun _ => []) (.letv 4 (.sat 3 (.lit 0)) .skip) = none := rfl
 
 /-- `while T` as `tolean.nu` emits it, a loop in a block whose round is a
     block: `continue` leaves the round's block (`exit 0`), `break` the loop's

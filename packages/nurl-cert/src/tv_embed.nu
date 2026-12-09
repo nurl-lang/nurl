@@ -1,0 +1,2622 @@
+// Copyright (c) 2026 The NURL Project Developers
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Dual-licensed under MIT (LICENSE-MIT) or Apache-2.0 (LICENSE-APACHE) at your option.
+//
+// tv_embed.nu — each validated function's body placed in its graph
+// (AGORA-1127, formal/D/EmbCert.lean).
+//
+// For a function whose graph Drops.lean states through a slot map, this
+// reads the function's body off Program.lean's term as `D.Tie.SK.ofStmt`
+// does, and looks for the positions `D.Tie.embBX` takes (`D.Tie.EAE`): where
+// each binding's, scope end's, call's, assignment's and exit's emitted
+// operations are in the graph read through the map, and what each position
+// promises (the slots that may differ, and those whose flag is off on the
+// ideal side). It also decides what the term does not say: the drop flag per
+// variable (`own`: a variable an owning slot of the graph stands for), each
+// call's registers (read off the graph's loads), the register an owned call
+// result is made on, and the registers (`R`: the graph's slots that are no
+// variable of the term). The record (`D.Tie.FnEmb`) is checked here first by
+// a mirror of `D.Tie.FnEmb.ok` that evaluates as Lean's kernel does, so a
+// record goes into Drops.lean only when the kernel will accept it, at a cost
+// this file bounds; a function it finds none for gets no claim, and
+// Drops.lean says why.
+//
+// How the positions are found. A position is (block, offset) in the graph
+// read through the map, always normalized (`__te_adv`): past the end of a
+// block with one successor it is the successor's start. A chunk's emitted
+// operations are the straight line from its start (`__te_stream`: on
+// through an edge into a block with no other predecessor), as few as shadow
+// its ideal operations (`D.Tie.shadowB`), then any quiet ones after them. A
+// branch starts at the end of a block with two successors, its arms at
+// theirs, and both end where they join. A loop's head is where it is
+// entered; its promise is found by running the round until the promise
+// stops growing. A block's end is where its body ends and its exits land,
+// which must be one position. The body as a whole must end at the end of a
+// returning block.
+
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/std/hashmap.nu`
+$ `util.nu`
+$ `llvm_ir.nu`
+$ `tv_core.nu`
+
+// A record's text past this many bytes is not stated: Lean's elaborator
+// takes about 60 ms a kilobyte of it.
+: i TE_REC_MAX 4096
+// (bytes a statement's positions take in a record at least, a little under
+// the shortest text `__te_eae_text` writes for them: `__te_prescan`)
+: i TE_LB_SEQ 20
+: i TE_LB_LET 50
+: i TE_LB_CALL 70
+: i TE_LB_ASSIGN 12
+
+// A body nested deeper than this, statement in statement, gets no record:
+// each level is at least one node of the positions (`D.Tie.EAE`), whose
+// text is at least 9 bytes (`(.block …)`), so its record would be longer
+// than `TE_REC_MAX` (4096 bytes) allows anyway. Reading, placing and
+// checking a body recurse as deep as it nests; this bounds that, before any
+// of it runs.
+: i TE_DEPTH_MAX 456
+
+// ── Program.lean's terms ─────────────────────────────────────────────
+
+// A term over its text `src`, read where it is asked: a node is the byte its
+// text starts at, an atom's first byte or a group's opening bracket; a
+// group's parts follow its bracket, separated by blanks and commas. `src`
+// is the text wrapped in one more pair of brackets, so node 0 is a group of
+// the whole text; `cl` has, at each opening bracket's byte, the byte of the
+// bracket that closes it; `deep` is how deep brackets nest in it.
+: TeTerm {
+    String src
+    ( Vec i ) cl
+    i deep
+}
+
+@ __te_punct i c → b {
+    ^ | == c 40 | == c 41 | == c 91 | == c 93 | == c 44 | == c 32 | == c 10 | == c 13 == c 9
+}
+
+@ __te_none → TeTerm { ^ @ TeTerm { ( string_new ) ( vec_new [i] ) 0 } }
+
+// The term in `text`'s bytes [a, z); none when the brackets do not pair.
+@ __te_parse String text i a i z → ?TeTerm {
+    : String body ( string_substr text a - z a )
+    : String src ( string_with_cap + - z a 2 )
+    ( string_push_char src 40 )
+    ( string_push_str src ( string_data body ) )
+    ( string_push_char src 41 )
+    : ( Slice u ) t ( string_bytes src )
+    : i n ( slice_len [u] t )
+    // (zero where no group opens: a closing bracket is never byte 0)
+    : ( Vec i ) cl ( vec_zeroed [i] n )
+    : ( Vec i ) open ( vec_new [i] )
+    : ~ i deep 0
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte t k )
+        ? | == c 40 == c 91 {
+            ( vec_push [i] open k )
+            ? > ( vec_len [i] open ) deep { = deep ( vec_len [i] open ) } {}
+        } {
+            ? | == c 41 == c 93 {
+                ?? ( vec_pop [i] open ) {
+                    T o → { ( vec_put [i] cl o k ) }
+                    F → { ^ @ ?TeTerm { F } }
+                }
+                // (only the wrapping bracket closes the whole text)
+                ? & == 0 ( vec_len [i] open ) < k - n 1 { ^ @ ?TeTerm { F } } {}
+            } {}
+        }
+        = k + k 1
+    }
+    ? != 0 ( vec_len [i] open ) { ^ @ ?TeTerm { F } } {}
+    ^ @ ?TeTerm { T @ TeTerm { src cl deep } }
+}
+
+// Node `n` is a group.
+@ __te_isgrp TeTerm tm i n → b {
+    ? < n 0 { ^ F } {}
+    : i c ( slice_byte ( string_bytes . tm src ) n )
+    ^ | == c 40 == c 91
+}
+
+// The byte after node `n`: past an atom's last byte, or a group's closing
+// bracket.
+@ __te_end TeTerm tm i n → i {
+    : ( Slice u ) t ( string_bytes . tm src )
+    : i len ( slice_len [u] t )
+    : i c0 ( slice_byte t n )
+    ? | == c0 40 == c0 91 { ^ + ( vec_at [i] . tm cl n ) 1 } {}
+    : ~ i e n
+    ~ & < e len ! ( __te_punct ( slice_byte t e ) ) { = e + e 1 }
+    ^ e
+}
+
+// The node at or after byte `k0` in the group it is in; -1: the group ends
+// first.
+@ __te_next TeTerm tm i k0 → i {
+    : ( Slice u ) t ( string_bytes . tm src )
+    : i len ( slice_len [u] t )
+    : ~ i k k0
+    ~ < k len {
+        : i c ( slice_byte t k )
+        ? | == c 41 == c 93 { ^ -1 } {}
+        ? | | == c 40 == c 91 ! ( __te_punct c ) { ^ k } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
+// Atom `h`'s length.
+@ __te_alen TeTerm tm i h → i { ^ - ( __te_end tm h ) h }
+
+// Node `n`'s constructor node: an atom itself, or a group's first part if
+// that is an atom; -1: none.
+@ __te_head TeTerm tm i n → i {
+    ? < n 0 { ^ -1 } {}
+    ? ! ( __te_isgrp tm n ) { ^ n } {}
+    : i h ( __te_next tm + n 1 )
+    ? | < h 0 ( __te_isgrp tm h ) { ^ -1 } {}
+    ^ h
+}
+
+// Atom `h` is the text `w`.
+@ __te_is TeTerm tm i h s w → b {
+    ? < h 0 { ^ F } {}
+    : ( Slice u ) v ( slice_of_str w )
+    : i m ( slice_len [u] v )
+    ? != m ( __te_alen tm h ) { ^ F } {}
+    : ( Slice u ) t ( string_bytes . tm src )
+    : ~ i j 0
+    ~ & < j m == ( slice_byte t + h j ) ( slice_byte v j ) { = j + j 1 }
+    ^ == j m
+}
+
+// The constructors the body is read by.
+: i TC_OTHER 0
+: i TC_SKIP 1
+: i TC_SEQ 2
+: i TC_ITE 3
+: i TC_LETV 4
+: i TC_WHILE 5
+: i TC_BLOCK 6
+: i TC_LOOP 7
+: i TC_LETCALL 8
+: i TC_EXIT 9
+: i TC_ASSIGN 10
+: i TC_NEW 11
+: i TC_EXPR 12
+: i TC_VAR 13
+: i TC_SINK 14
+: i TC_VIEW 15
+
+// Node `n`'s constructor, as one of `TC_*`.
+@ __te_code TeTerm tm i n → i {
+    : i h ( __te_head tm n )
+    ? < h 0 { ^ TC_OTHER } {}
+    : ( Slice u ) t ( string_bytes . tm src )
+    : i a h
+    : i m ( __te_alen tm h )
+    ? | | < m 4 > m 8 != ( slice_byte t a ) 46 { ^ TC_OTHER } {}
+    // (the candidate by length and second byte, then one comparison)
+    : i c1 ( slice_byte t + a 1 )
+    : i c2 ( slice_byte t + a 2 )
+    : ~ i code TC_OTHER
+    : ~ s w ``
+    ? == m 4 {
+        ? == c1 115 { = code TC_SEQ = w `.seq` } {}
+        ? == c1 105 { = code TC_ITE = w `.ite` } {}
+        ? == c1 110 { = code TC_NEW = w `.new` } {}
+        ? == c1 118 { = code TC_VAR = w `.var` } {}
+    } {}
+    ? == m 5 {
+        ? & == c1 115 == c2 107 { = code TC_SKIP = w `.skip` } {}
+        ? & == c1 115 == c2 105 { = code TC_SINK = w `.sink` } {}
+        ? & == c1 108 == c2 101 { = code TC_LETV = w `.letv` } {}
+        ? & == c1 108 == c2 111 { = code TC_LOOP = w `.loop` } {}
+        ? & == c1 118 == c2 105 { = code TC_VIEW = w `.view` } {}
+        ? & == c1 101 == c2 120 {
+            ? == ( slice_byte t + a 3 ) 105 { = code TC_EXIT = w `.exit` } { = code TC_EXPR = w `.expr` }
+        } {}
+    } {}
+    ? == m 6 {
+        ? == c1 119 { = code TC_WHILE = w `.while` } {}
+        ? == c1 98 { = code TC_BLOCK = w `.block` } {}
+    } {}
+    ? == m 7 { ? == c1 97 { = code TC_ASSIGN = w `.assign` } {} } {}
+    ? == m 8 { ? == c1 108 { = code TC_LETCALL = w `.letcall` } {} } {}
+    ? == code TC_OTHER { ^ TC_OTHER } {}
+    ? ( __te_is tm h w ) { ^ code } {}
+    ^ TC_OTHER
+}
+
+// Node `n`'s constructor's text (for a reason given), empty: none.
+@ __te_ctor TeTerm tm i n → String {
+    : i h ( __te_head tm n )
+    ? < h 0 { ^ ( string_new ) } {}
+    ^ ( string_substr . tm src h ( __te_alen tm h ) )
+}
+
+// Part `j` of group `n`; -1 when it has none.
+@ __te_kid TeTerm tm i n i j → i {
+    ? ! ( __te_isgrp tm n ) { ^ -1 } {}
+    : ~ i c ( __te_next tm + n 1 )
+    : ~ i k 0
+    ~ & < k j >= c 0 {
+        = c ( __te_next tm ( __te_end tm c ) )
+        = k + k 1
+    }
+    ^ c
+}
+
+// The parts of group `n`, in order.
+@ __te_kids TeTerm tm i n → ( Vec i ) {
+    : ( Vec i ) o ( vec_new [i] )
+    ? ! ( __te_isgrp tm n ) { ^ o } {}
+    : ~ i c ( __te_next tm + n 1 )
+    ~ >= c 0 {
+        ( vec_push [i] o c )
+        = c ( __te_next tm ( __te_end tm c ) )
+    }
+    ^ o
+}
+
+// Node `n` as a number; -1 when it is no digits.
+@ __te_num TeTerm tm i n → i {
+    ? | < n 0 ( __te_isgrp tm n ) { ^ -1 } {}
+    : i m ( __te_alen tm n )
+    ? | == m 0 > m 18 { ^ -1 } {}
+    : ( Slice u ) t ( string_bytes . tm src )
+    : ~ i v 0
+    : ~ i j 0
+    ~ < j m {
+        : i c ( slice_byte t + n j )
+        ? ! ( ll_is_digit c ) { ^ -1 } {}
+        = v + * v 10 - c 48
+        = j + j 1
+    }
+    ^ v
+}
+
+// ── A function of the term ───────────────────────────────────────────
+
+// What the checks read of `def fn<k>`: its body as a term, from its root
+// (its parameters' modes and its result are `te_prog`'s).
+: TeFn {
+    b ok
+    TeTerm body
+    i root
+    // its body has too many statements for a record to state (not parsed)
+    b big
+}
+
+// The first `pat` in `text` at or after byte `a` and before `z`; -1: none.
+@ __te_find String text i a i z s pat → i {
+    : ( Slice u ) t ( string_bytes text )
+    : ( Slice u ) w ( slice_of_str pat )
+    : i m ( slice_len [u] w )
+    : ~ i k a
+    ~ <= + k m z {
+        : ~ i j 0
+        ~ & < j m == ( slice_byte t + k j ) ( slice_byte w j ) { = j + j 1 }
+        ? == j m { ^ k } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
+// The last `pat` in `text` that starts at or after byte `a` and ends at or
+// before `z`; -1: none.
+@ __te_rfind String text i a i z s pat → i {
+    : ( Slice u ) t ( string_bytes text )
+    : ( Slice u ) w ( slice_of_str pat )
+    : i m ( slice_len [u] w )
+    : ~ i k - z m
+    ~ >= k a {
+        : ~ i j 0
+        ~ & < j m == ( slice_byte t + k j ) ( slice_byte w j ) { = j + j 1 }
+        ? == j m { ^ k } {}
+        = k - k 1
+    }
+    ^ -1
+}
+
+// `t` holds `w` at byte `k` (the slice of `w` made by the caller).
+@ __te_word_at ( Slice u ) t i k ( Slice u ) v → b {
+    : i m ( slice_len [u] v )
+    ? > + k m ( slice_len [u] t ) { ^ F } {}
+    : ~ i j 0
+    ~ & < j m == ( slice_byte t + k j ) ( slice_byte v j ) { = j + j 1 }
+    ^ == j m
+}
+
+// Whether `text`'s bytes [a, z) hold more than `lim` of the statements
+// `.seq`, `.letv`, `.letcall` and `.assign` (it stops counting there).
+@ __te_stmts_over String text i a i z i lim → b {
+    : ( Slice u ) t ( string_bytes text )
+    : ( Slice u ) w1 ( slice_of_str `.seq ` )
+    : ( Slice u ) w2 ( slice_of_str `.letv ` )
+    : ( Slice u ) w3 ( slice_of_str `.letcall ` )
+    : ( Slice u ) w4 ( slice_of_str `.assign ` )
+    : ~ i n 0
+    : ~ i k a
+    ~ < k z {
+        ? == ( slice_byte t k ) 46 {
+            : i c ( slice_byte t + k 1 )
+            ? | | == c 115 == c 108 == c 97 {
+                ? | | | ( __te_word_at t k w1 ) ( __te_word_at t k w2 ) ( __te_word_at t k w3 ) ( __te_word_at t k w4 ) {
+                    = n + n 1
+                    ? > n lim { ^ T } {}
+                } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// Function `k` of Program.lean `text` (offsets `offs`): its body (its
+// parameters and result are `te_prog`'s).
+@ te_fn String text ( Vec i ) offs i k → TeFn {
+    : TeFn bad @ TeFn { F ( __te_none ) -1 F }
+    ? | < k 0 >= + k 1 ( vec_len [i] offs ) { ^ bad } {}
+    : i a ( vec_at [i] offs k )
+    : i z ( vec_at [i] offs + k 1 )
+    : i ba ( __te_find text a z `body := ` )
+    ? < ba 0 { ^ bad } {}
+    : i bz ( __te_rfind text ba z `, nvars := ` )
+    ? < bz ba { ^ bad } {}
+    // (each `.seq`, `.letv`, `.letcall` and `.assign` of the body is a node
+    // of the body read, and each node one of the positions, at least 5 bytes
+    // of text: past `TE_REC_MAX` / 5 of them its record cannot be stated,
+    // and the body is not parsed)
+    ? ( __te_stmts_over text ba bz / TE_REC_MAX 5 ) { ^ @ TeFn { T ( __te_none ) -1 T } } {}
+    ?? ( __te_parse text + ba 8 bz ) {
+        T btm → {
+            : i r ( __te_kid btm 0 0 )
+            ? < r 0 { ^ bad } {}
+            ^ @ TeFn { T btm r F }
+        }
+        F → { ^ bad }
+    }
+}
+
+// ── What rules a function out before its body is read ────────────────
+
+// `t` holds the text `w` at byte `k`.
+@ __te_at ( Slice u ) t i k s w → b {
+    : ( Slice u ) v ( slice_of_str w )
+    : i m ( slice_len [u] v )
+    ? > + k m ( slice_len [u] t ) { ^ F } {}
+    : ~ i j 0
+    ~ & < j m == ( slice_byte t + k j ) ( slice_byte v j ) { = j + j 1 }
+    ^ == j m
+}
+
+// What the tag of `m` bytes at byte `k` of `t` (a `.` and its name) is to
+// the scan: 0 nothing it looks at; 1 a statement `SK.ofStmt` has no form
+// for; 2 `.push`, a statement if two numbers follow (one: an `.edit`'s
+// operation, met after its `.edit`); 3 `.letv`; 4 `.assign`. The names are
+// A2's statements' (A2/Syntax.lean) that no other constructor a body holds
+// shares (an expression's, a type's, an edit's, a mode's): `push` alone
+// does, hence 2.
+@ __te_tag_kind ( Slice u ) t i k i m → i {
+    ? | < m 5 > m 9 { ^ 0 } {}
+    : i c1 ( slice_byte t + k 1 )
+    : i c2 ( slice_byte t + k 2 )
+    ? == m 5 {
+        ? & == c1 102 == c2 114 { ^ ? ( __te_at t k `.free` ) 1 0 } {}
+        ? & == c1 112 == c2 117 { ^ ? ( __te_at t k `.push` ) 2 0 } {}
+        ? & == c1 108 == c2 101 {
+            ? ( __te_at t k `.letv` ) { ^ 3 } {}
+            ^ ? ( __te_at t k `.letd` ) 1 0
+        } {}
+        ? & == c1 101 == c2 100 { ^ ? ( __te_at t k `.edit` ) 1 0 } {}
+        ? & == c1 103 == c2 105 { ^ ? ( __te_at t k `.give` ) 1 0 } {}
+        ^ 0
+    } {}
+    ? == m 6 {
+        ? & == c1 115 == c2 99 { ^ ? ( __te_at t k `.scope` ) 1 0 } {}
+        ? & == c1 114 == c2 98 { ^ ? ( __te_at t k `.rbind` ) 1 0 } {}
+        ? & == c1 112 == c2 97 { ^ ? ( __te_at t k `.panic` ) 1 0 } {}
+        ? & == c1 99 == c2 97 { ^ ? ( __te_at t k `.callc` ) 1 0 } {}
+        ? & == c1 116 == c2 97 { ^ ? ( __te_at t k `.takeB` ) 1 0 } {}
+        ^ 0
+    } {}
+    ? == m 7 {
+        ? & == c1 97 == c2 115 { ^ ? ( __te_at t k `.assign` ) 4 0 } {}
+        ? & == c1 102 == c2 114 { ^ ? ( __te_at t k `.frozen` ) 1 0 } {}
+        ? & == c1 108 == c2 101 { ^ ? ( __te_at t k `.letrec` ) 1 0 } {}
+        ? & == c1 99 == c2 97 { ^ ? | ( __te_at t k `.catchR` ) ( __te_at t k `.callcE` ) 1 0 } {}
+        ? & == c1 117 == c2 110 { ^ ? ( __te_at t k `.unpair` ) 1 0 } {}
+        ? & == c1 115 == c2 99 { ^ ? | ( __te_at t k `.scopeD` ) ( __te_at t k `.scopeL` ) 1 0 } {}
+        ? & == c1 105 == c2 110 { ^ ? ( __te_at t k `.insert` ) 1 0 } {}
+        ^ 0
+    } {}
+    ? & == m 9 & == c1 119 == c2 105 { ^ ? | ( __te_at t k `.withLock` ) ( __te_at t k `.withElem` ) 1 0 } {}
+    ^ 0
+}
+
+// The number after the blanks at byte `k0` of `t`; -1: none there.
+@ __te_num_at ( Slice u ) t i k0 i z → i {
+    : ~ i k k0
+    ~ & < k z == ( slice_byte t k ) 32 { = k + k 1 }
+    : ~ i v 0
+    : i d k
+    ~ & < k z ( ll_is_digit ( slice_byte t k ) ) {
+        = v + * v 10 - ( slice_byte t k ) 48
+        = k + k 1
+    }
+    ? | == k d > - k d 18 { ^ -1 } {}
+    ^ v
+}
+
+// Past the blanks, the number and the blanks after it from byte `k0` of
+// `t`: the byte there; -1 when no number is there.
+@ __te_skip_num ( Slice u ) t i k0 i z → i {
+    : ~ i k k0
+    ~ & < k z == ( slice_byte t k ) 32 { = k + k 1 }
+    : i d k
+    ~ & < k z ( ll_is_digit ( slice_byte t k ) ) { = k + k 1 }
+    ? == k d { ^ -1 } {}
+    ~ & < k z == ( slice_byte t k ) 32 { = k + k 1 }
+    ^ k
+}
+
+// The first thing in the body in `text`'s bytes [a, z) that rules its
+// record out, as its reason reads, found by one pass over the text with
+// nothing built: a statement `SK.ofStmt` has no form for, or a binding's
+// or an assignment's right-hand side it has none for; or a binding to a
+// new value of a variable no slot of the graph is tied to (`vars`: the
+// slot map's variables), whose `new` no emitted operation can shadow (an
+// ideal `new x` is matched only by an emitted `new x`, which the graph
+// read through the map names only for a slot tied to `x`: the map has an
+// entry for each slot of the graph, `tv_slot_maps`); or statements
+// whose positions alone outgrow a record of `TE_REC_MAX` bytes. Each
+// `.seq`, `.letv`, `.letcall` and `.assign` of the body has its own
+// positions in the record (`D.Tie.embBX` matches `SK.seq` with `EAE.seq`,
+// a binding with `.bind` over `.scope`, a call's binding with `.bind` over
+// `.scope` over `.seq .skip`, an assignment with `.assign`), whose text
+// `__te_eae_text` writes in at least 24, 55, 84 and 12 bytes; the pass
+// adds up a little less (`TE_LB_*`). Empty: none found (the body is
+// then read in full, which may still stop). The text
+// is A2's term in prefix order, so the first such tag is the first such
+// construct the read meets, and a tag of a statement name no other
+// constructor shares stands for a statement wherever it is.
+@ __te_prescan String text i a i z ( Vec i ) vars → String {
+    : ( Slice u ) t ( string_bytes text )
+    : ~ i lb 0
+    : ~ i k a
+    ~ < k z {
+        ? == ( slice_byte t k ) 46 {
+            : ~ i e + k 1
+            ~ & < e z ! ( __te_punct ( slice_byte t e ) ) { = e + e 1 }
+            : i kind ( __te_tag_kind t k - e k )
+            : i w ? == kind 3 TE_LB_LET ? == kind 4 TE_LB_ASSIGN ? & == - e k 4 ( __te_at t k `.seq` ) TE_LB_SEQ ? & == - e k 8 ( __te_at t k `.letcall` ) TE_LB_CALL 0
+            ? > w 0 {
+                = lb + lb w
+                ? > lb TE_REC_MAX { ^ ( string_from `its record is too long to state` ) } {}
+            } {}
+            ? == kind 1 {
+                : String w ( string_from `SK.ofStmt does not read its body: a statement ` )
+                ( string_push_str w ( string_data ( string_substr text k - e k ) ) )
+                ^ w
+            } {}
+            ? == kind 2 {
+                : i f ( __te_skip_num t e z )
+                ? & >= f 0 & < f z ( ll_is_digit ( slice_byte t f ) ) { ^ ( string_from `SK.ofStmt does not read its body: a statement .push` ) } {}
+            } {}
+            ? | == kind 3 == kind 4 {
+                // the right-hand side: after the variable, `(.<tag>` or `.<tag>`
+                : ~ i f ( __te_skip_num t e z )
+                ? & >= f 0 & < f z == ( slice_byte t f ) 40 { = f + f 1 } {}
+                ? & >= f 0 & < f z == ( slice_byte t f ) 46 {
+                    : ~ i g + f 1
+                    ~ & < g z ! ( __te_punct ( slice_byte t g ) ) { = g + g 1 }
+                    : b ok ? == kind 3 | | | ( __te_at t f `.new ` ) ( __te_at t f `.expr ` ) ( __te_at t f `.var ` ) ( __te_at t f `.view ` ) | ( __te_at t f `.expr ` ) ( __te_at t f `.var ` )
+                    ? ! ok {
+                        : String w ( string_from ? == kind 3 `SK.ofStmt does not read its body: a binding of ` `SK.ofStmt does not read its body: an assignment of ` )
+                        ( string_push_str w ( string_data ( string_substr text f - g f ) ) )
+                        ^ w
+                    } {}
+                    ? & == kind 3 ( __te_at t f `.new ` ) {
+                        : i x ( __te_num_at t e z )
+                        ? & >= x 0 ! ( __te_has vars x ) {
+                            : String w ( string_from `variable ` )
+                            ( string_push_int w x )
+                            ( string_push_str w ` is bound to a new value no slot of the graph makes` )
+                            ^ w
+                        } {}
+                    } {}
+                } {}
+            } {}
+            = k e
+        } {
+            = k + k 1
+        }
+    }
+    ^ ( string_new )
+}
+
+// Why function `p` of Program.lean `text` (definitions at `offs`, whether
+// each is assumed at `stub`: `TvMaps`) gets no record, found before its
+// body is read; empty: none found. An assumed function's term is a stub,
+// not its body, so no embedding is stated for it.
+@ __te_pre String text ( Vec i ) offs ( Vec b ) stub i p ( Vec i ) mp → String {
+    ? & & >= p 0 < p ( vec_len [b] stub ) ( vec_at [b] stub p ) { ^ ( string_from `its term is a stub (def assumed)` ) } {}
+    ? | < p 0 >= + p 1 ( vec_len [i] offs ) { ^ ( string_new ) } {}
+    : i a ( vec_at [i] offs p )
+    : i z ( vec_at [i] offs + p 1 )
+    : i ba ( __te_find text a z `body := ` )
+    ? < ba 0 { ^ ( string_new ) } {}
+    : i bz ( __te_rfind text ba z `, nvars := ` )
+    ? < bz ba { ^ ( string_new ) } {}
+    // (the map: its count, then each slot's variable)
+    : ( Vec i ) vars ( vec_new [i] )
+    : i nm ( vec_len [i] mp )
+    : ~ i j 1
+    ~ < j nm {
+        ( vec_push [i] vars ( vec_at [i] mp j ) )
+        = j + j 1
+    }
+    ^ ( __te_prescan text + ba 8 bz vars )
+}
+
+// ── The body, as `D.Tie.SK.ofStmt` reads it ──────────────────────────
+
+: i SKN_SKIP 0
+: i SKN_SEQ 1
+: i SKN_LETNEW 2
+: i SKN_LETEXPR 3
+: i SKN_LETVAR 4
+: i SKN_SCOPE 5
+: i SKN_ITE 6
+: i SKN_WHILE 7
+: i SKN_LETCALL 8
+: i SKN_BLOCK 9
+: i SKN_EXIT 10
+: i SKN_ASGE 11
+: i SKN_ASGV 12
+: i SKN_LOOP 13
+
+// The body's nodes. A binding's body is a `scope` node of its variable (a
+// call's, a scope over `seq skip k`), as `D.Tie.embBX` reads it.
+: TeSk {
+    ( Vec i ) kind
+    ( Vec i ) x
+    ( Vec i ) y
+    ( Vec i ) f
+    ( Vec ( Vec i ) ) args
+    ( Vec i ) a
+    ( Vec i ) b
+    ( Vec String ) why
+}
+
+@ __te_sk_node TeSk sk i kind i x i y i f ( Vec i ) args i a i b → i {
+    : i id ( vec_len [i] . sk kind )
+    ( vec_push [i] . sk kind kind )
+    ( vec_push [i] . sk x x )
+    ( vec_push [i] . sk y y )
+    ( vec_push [i] . sk f f )
+    ( vec_push [( Vec i )] . sk args args )
+    ( vec_push [i] . sk a a )
+    ( vec_push [i] . sk b b )
+    ^ id
+}
+
+@ __te_sk_fail TeSk sk String why → i {
+    ? == 0 ( vec_len [String] . sk why ) { ( vec_push [String] . sk why why ) } {}
+    ^ -1
+}
+
+// Statement node `n` of `tm` as a body node; -1 (`why` says what it met)
+// where `SK.ofStmt` is `none`.
+@ __te_sk_of TeTerm tm TeSk sk i n → i {
+    : i c ( __te_code tm n )
+    ? == c TC_SKIP { ^ ( __te_sk_node sk SKN_SKIP 0 0 0 ( vec_new [i] ) -1 -1 ) } {}
+    ? | == c TC_SEQ == c TC_ITE {
+        : i o ? == c TC_SEQ 1 2
+        : i ra ( __te_sk_of tm sk ( __te_kid tm n o ) )
+        ? < ra 0 { ^ -1 } {}
+        : i rb ( __te_sk_of tm sk ( __te_kid tm n + o 1 ) )
+        ? < rb 0 { ^ -1 } {}
+        ^ ( __te_sk_node sk ? == c TC_SEQ SKN_SEQ SKN_ITE 0 0 0 ( vec_new [i] ) ra rb )
+    } {}
+    ? == c TC_LETV {
+        : i x ( __te_num tm ( __te_kid tm n 1 ) )
+        : i r ( __te_kid tm n 2 )
+        : i rc ( __te_code tm r )
+        : ~ i kind -1
+        : ~ i y 0
+        ? == rc TC_NEW { = kind SKN_LETNEW } {}
+        ? == rc TC_EXPR { = kind SKN_LETEXPR } {}
+        // (a view, `SK.letView`, is checked as an expression's binding is:
+        // the same ideal chunk, `put x`, and a slot that owns nothing)
+        ? == rc TC_VIEW { = kind SKN_LETEXPR } {}
+        ? == rc TC_VAR {
+            = kind SKN_LETVAR
+            = y ( __te_num tm ( __te_kid tm r 1 ) )
+        } {}
+        ? | < kind 0 | < x 0 < y 0 {
+            : String w ( string_from `a binding of ` )
+            ( string_push_str w ( string_data ( __te_ctor tm r ) ) )
+            ^ ( __te_sk_fail sk w )
+        } {}
+        : i s ( __te_sk_of tm sk ( __te_kid tm n 3 ) )
+        ? < s 0 { ^ -1 } {}
+        : i sc ( __te_sk_node sk SKN_SCOPE x 0 0 ( vec_new [i] ) s -1 )
+        ^ ( __te_sk_node sk kind x y 0 ( vec_new [i] ) sc -1 )
+    } {}
+    ? | | == c TC_WHILE == c TC_BLOCK == c TC_LOOP {
+        : i s ( __te_sk_of tm sk ( __te_kid tm n ? == c TC_WHILE 2 1 ) )
+        ? < s 0 { ^ -1 } {}
+        : i kind ? == c TC_WHILE SKN_WHILE ? == c TC_BLOCK SKN_BLOCK SKN_LOOP
+        ^ ( __te_sk_node sk kind 0 0 0 ( vec_new [i] ) s -1 )
+    } {}
+    ? == c TC_LETCALL {
+        : i x ( __te_num tm ( __te_kid tm n 1 ) )
+        : i f ( __te_num tm ( __te_kid tm n 2 ) )
+        : i al ( __te_kid tm n 3 )
+        ? | | < x 0 < f 0 < al 0 { ^ ( __te_sk_fail sk ( string_from `a call that does not read` ) ) } {}
+        : ( Vec i ) args ( vec_new [i] )
+        : ( Vec i ) ak ( __te_kids tm al )
+        : i na ( vec_len [i] ak )
+        : ~ i j 0
+        ~ < j na {
+            : i v ( __te_num tm ( vec_at [i] ak j ) )
+            ? < v 0 { ^ ( __te_sk_fail sk ( string_from `a call that does not read` ) ) } {}
+            ( vec_push [i] args v )
+            = j + j 1
+        }
+        : i s ( __te_sk_of tm sk ( __te_kid tm n 4 ) )
+        ? < s 0 { ^ -1 } {}
+        : i sk0 ( __te_sk_node sk SKN_SKIP 0 0 0 ( vec_new [i] ) -1 -1 )
+        : i sq ( __te_sk_node sk SKN_SEQ 0 0 0 ( vec_new [i] ) sk0 s )
+        : i sc ( __te_sk_node sk SKN_SCOPE x 0 0 ( vec_new [i] ) sq -1 )
+        ^ ( __te_sk_node sk SKN_LETCALL x 0 f args sc -1 )
+    } {}
+    ? == c TC_EXIT {
+        : i k ( __te_num tm ( __te_kid tm n 1 ) )
+        ? < k 0 { ^ ( __te_sk_fail sk ( string_from `an exit that does not read` ) ) } {}
+        ^ ( __te_sk_node sk SKN_EXIT k 0 0 ( vec_new [i] ) -1 -1 )
+    } {}
+    ? == c TC_ASSIGN {
+        : i x ( __te_num tm ( __te_kid tm n 1 ) )
+        : i r ( __te_kid tm n 2 )
+        : i rc ( __te_code tm r )
+        ? & >= x 0 == rc TC_EXPR { ^ ( __te_sk_node sk SKN_ASGE x 0 0 ( vec_new [i] ) -1 -1 ) } {}
+        ? & >= x 0 == rc TC_VAR {
+            : i y ( __te_num tm ( __te_kid tm r 1 ) )
+            ? >= y 0 { ^ ( __te_sk_node sk SKN_ASGV x y 0 ( vec_new [i] ) -1 -1 ) } {}
+        } {}
+        : String w ( string_from `an assignment of ` )
+        ( string_push_str w ( string_data ( __te_ctor tm r ) ) )
+        ^ ( __te_sk_fail sk w )
+    } {}
+    : String w ( string_from `a statement ` )
+    ( string_push_str w ( string_data ( __te_ctor tm n ) ) )
+    ^ ( __te_sk_fail sk w )
+}
+
+// `D.Tie.SK.noNormal`.
+@ __te_no_normal TeSk sk i n → b {
+    : i k ( vec_at [i] . sk kind n )
+    ? | == k SKN_EXIT == k SKN_LOOP { ^ T } {}
+    ? == k SKN_SEQ { ^ | ( __te_no_normal sk ( vec_at [i] . sk a n ) ) ( __te_no_normal sk ( vec_at [i] . sk b n ) ) } {}
+    ? == k SKN_ITE { ^ & ( __te_no_normal sk ( vec_at [i] . sk a n ) ) ( __te_no_normal sk ( vec_at [i] . sk b n ) ) } {}
+    ? | | | | == k SKN_SCOPE == k SKN_LETNEW == k SKN_LETEXPR == k SKN_LETVAR == k SKN_LETCALL {
+        ^ ( __te_no_normal sk ( vec_at [i] . sk a n ) )
+    } {}
+    ^ F
+}
+
+// ── Small sets of slots ──────────────────────────────────────────────
+
+@ __te_has ( Vec i ) v i x → b {
+    : i n ( vec_len [i] v )
+    : ~ i k 0
+    ~ < k n { ? == ( vec_at [i] v k ) x { ^ T } {} = k + k 1 }
+    ^ F
+}
+
+@ __te_copy ( Vec i ) v → ( Vec i ) { ^ ( vec_clone [i] v ) }
+
+// `v` with `x`, as a set.
+@ __te_add ( Vec i ) v i x → ( Vec i ) {
+    : ( Vec i ) o ( __te_copy v )
+    ? ! ( __te_has o x ) { ( vec_push [i] o x ) } {}
+    ^ o
+}
+
+// `v` with `x` added (a set: order is not kept), in place.
+@ __te_add_in ( Vec i ) v i x → v {
+    ? ! ( __te_has v x ) { ( vec_push [i] v x ) } {}
+}
+
+// `v` without `x` (a set: order is not kept), in place.
+@ __te_del_in ( Vec i ) v i x → v {
+    : i n ( vec_len [i] v )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( vec_at [i] v k ) x {
+            ( vec_put [i] v k ( vec_at [i] v - n 1 ) )
+            ?? ( vec_pop [i] v ) { T _ → {} F → {} }
+            ^
+        } {}
+        = k + k 1
+    }
+}
+
+// Every element of `a` is one of `b`'s.
+@ __te_sub ( Vec i ) a ( Vec i ) b → b {
+    : i n ( vec_len [i] a )
+    : ~ i k 0
+    ~ < k n { ? ! ( __te_has b ( vec_at [i] a k ) ) { ^ F } {} = k + k 1 }
+    ^ T
+}
+
+// The set `v`, ascending.
+@ __te_sorted ( Vec i ) v → ( Vec i ) {
+    : i n ( vec_len [i] v )
+    : ( Vec i ) o ( vec_with_cap [i] n )
+    : ~ i k 0
+    ~ < k n {
+        : i x ( vec_at [i] v k )
+        ? ! ( __te_has o x ) {
+            ( vec_push [i] o x )
+            : ~ i j - ( vec_len [i] o ) 1
+            ~ & > j 0 > ( vec_at [i] o - j 1 ) x {
+                ( vec_put [i] o j ( vec_at [i] o - j 1 ) )
+                = j - j 1
+            }
+            ( vec_put [i] o j x )
+        } {}
+        = k + k 1
+    }
+    ^ o
+}
+
+@ __te_union ( Vec i ) a ( Vec i ) b → ( Vec i ) {
+    : ( Vec i ) o ( __te_copy a )
+    : i n ( vec_len [i] b )
+    : ~ i k 0
+    ~ < k n { ( vec_push [i] o ( vec_at [i] b k ) ) = k + k 1 }
+    ^ ( __te_sorted o )
+}
+
+@ __te_inter ( Vec i ) a ( Vec i ) b → ( Vec i ) {
+    : ( Vec i ) o ( vec_new [i] )
+    : i n ( vec_len [i] a )
+    : ~ i k 0
+    ~ < k n { ? ( __te_has b ( vec_at [i] a k ) ) { ( vec_push [i] o ( vec_at [i] a k ) ) } {} = k + k 1 }
+    ^ ( __te_sorted o )
+}
+
+@ __te_same ( Vec i ) a ( Vec i ) b → b { ^ & ( __te_sub a b ) ( __te_sub b a ) }
+
+// ── The ideal operations (formal/D/ShadowEmb.lean, HandOver.lean) ─────
+
+@ __te_op i kind i a i b → TvOp { ^ @ TvOp { kind a b } }
+
+// Two operations are the same `D.JOp`: `b` counts for `copy` and `jpush` only.
+@ __te_op_eq TvOp o TvOp p → b {
+    ? != . o kind . p kind { ^ F } {}
+    ? != . o a . p a { ^ & == . o kind OP_PANICPT T } {}
+    ? | == . o kind OP_COPY == . o kind OP_JPUSH { ^ == . o b . p b } {}
+    ^ T
+}
+
+@ __te_end_ops ( Vec i ) own i x → ( Vec TvOp ) {
+    : ( Vec TvOp ) o ( vec_new [TvOp] )
+    ? ( __te_has own x ) { ( vec_push [TvOp] o ( __te_op OP_JFORGET x 0 ) ) } {}
+    ( vec_push [TvOp] o ( __te_op OP_DROP x 0 ) )
+    ( vec_push [TvOp] o ( __te_op OP_OFF x 0 ) )
+    ^ o
+}
+
+@ __te_var_ops ( Vec i ) own i x i y → ( Vec TvOp ) {
+    : ( Vec TvOp ) o ( vec_new [TvOp] )
+    ( vec_push [TvOp] o ( __te_op OP_COPY x y ) )
+    ( vec_push [TvOp] o ( __te_op OP_OFF y 0 ) )
+    ? ( __te_has own x ) { ( vec_push [TvOp] o ( __te_op OP_JPUSH x x ) ) } {}
+    ^ o
+}
+
+@ __te_asg_ops ( Vec i ) own i x i y → ( Vec TvOp ) {
+    : ( Vec TvOp ) o ( vec_new [TvOp] )
+    ? ( __te_has own x ) {
+        ( vec_push [TvOp] o ( __te_op OP_DROP x 0 ) )
+        ( vec_push [TvOp] o ( __te_op OP_OFF x 0 ) )
+        ( vec_push [TvOp] o ( __te_op OP_COPY x y ) )
+        ( vec_push [TvOp] o ( __te_op OP_OFF y 0 ) )
+    } {}
+    ^ o
+}
+
+// `D.Tie.callOps rv fn x args rs`: the loads and sinks of the `sink`
+// arguments through their registers, the panic point, the result's
+// operations (on the binding, or through the register `rv`, -1 for none)
+// and its registration.
+@ __te_call_ops ( Vec b ) sink b res_own i rv i x ( Vec i ) args ( Vec i ) rs → ( Vec TvOp ) {
+    : ( Vec TvOp ) o ( vec_new [TvOp] )
+    : i n ( vec_len [b] sink )
+    : ~ i m n
+    ? < ( vec_len [i] args ) m { = m ( vec_len [i] args ) } {}
+    ? < ( vec_len [i] rs ) m { = m ( vec_len [i] rs ) } {}
+    : ~ i k 0
+    ~ < k m {
+        ? ( vec_at [b] sink k ) {
+            : i a ( vec_at [i] args k )
+            : i r ( vec_at [i] rs k )
+            ( vec_push [TvOp] o ( __te_op OP_READ a 0 ) )
+            ( vec_push [TvOp] o ( __te_op OP_COPY r a ) )
+            ( vec_push [TvOp] o ( __te_op OP_OFF a 0 ) )
+        } {}
+        = k + k 1
+    }
+    = k 0
+    ~ < k m {
+        ? ( vec_at [b] sink k ) {
+            : i r ( vec_at [i] rs k )
+            ( vec_push [TvOp] o ( __te_op OP_SINK r 0 ) )
+            ( vec_push [TvOp] o ( __te_op OP_OFF r 0 ) )
+        } {}
+        = k + k 1
+    }
+    ( vec_push [TvOp] o ( __te_op OP_PANICPT 0 0 ) )
+    ? res_own {
+        ? >= rv 0 {
+            ( vec_push [TvOp] o ( __te_op OP_NEW rv 0 ) )
+            ( vec_push [TvOp] o ( __te_op OP_COPY x rv ) )
+            ( vec_push [TvOp] o ( __te_op OP_OFF rv 0 ) )
+        } {
+            ( vec_push [TvOp] o ( __te_op OP_NEW x 0 ) )
+        }
+        ( vec_push [TvOp] o ( __te_op OP_JPUSH x x ) )
+    } {}
+    ^ o
+}
+
+// ── `D.Tie.shadowB`, evaluated as the kernel does ─────────────────────
+
+: TeSh {
+    b ok
+    i steps
+    ( Vec i ) k
+    ( Vec i ) z
+}
+
+@ __te_quiet b j TvOp o → b {
+    : i k . o kind
+    ? | | | | == k OP_COPY == k OP_OFF == k OP_PUT == k OP_READ == k OP_PANICPT { ^ T } {}
+    ? | == k OP_JPUSH == k OP_JFORGET { ^ ! j } {}
+    ^ F
+}
+
+// The slot an operation reads (`JOp.rd`), -1: none.
+@ __te_rd TvOp o → i {
+    : i k . o kind
+    ? | | | == k OP_CLR == k OP_SINK == k OP_DROP == k OP_DROPFORCE { ^ . o a } {}
+    ? == k OP_COPY { ^ . o b } {}
+    ^ -1
+}
+
+// `JOp.made`, -1: none.
+@ __te_made TvOp o → i {
+    : i k . o kind
+    ? | | | == k OP_NEW == k OP_PUT == k OP_LENT == k OP_COPY { ^ . o a } {}
+    ^ -1
+}
+
+// `JOp.wr`, -1: none.
+@ __te_wr TvOp o → i {
+    : i k . o kind
+    ? | | == k OP_COPY == k OP_OFF == k OP_PUT { ^ . o a } {}
+    ^ -1
+}
+
+@ __te_jfree TvOp o → b {
+    : i k . o kind
+    ^ ! | | == k OP_JPUSH == k OP_JFORGET == k OP_PANICPT
+}
+
+// `JOp.zs` and `JOp.taint` on sets, in place (`__te_shadow`).
+@ __te_zs_in TvOp o ( Vec i ) z → v {
+    : i k . o kind
+    ? == k OP_NEW { ( __te_del_in z . o a ) ^ } {}
+    ? | | | == k OP_PUT == k OP_LENT == k OP_OFF == k OP_CLR { ( __te_add_in z . o a ) ^ } {}
+    ? == k OP_COPY {
+        ? ( __te_has z . o b ) { ( __te_add_in z . o a ) } { ( __te_del_in z . o a ) }
+    } {}
+}
+
+@ __te_taint_in TvOp o ( Vec i ) k → v {
+    : i d ( __te_wr o )
+    ? >= d 0 { ( __te_add_in k d ) } {}
+}
+
+// `shadowB j fuel k z p q`: the slots that may differ and those off at the
+// end (as sets), and the steps it took; not ok where it refuses or the fuel
+// ends.
+@ __te_shadow b j i fuel ( Vec i ) k0 ( Vec i ) z0 ( Vec TvOp ) p0 ( Vec TvOp ) q → TeSh {
+    : ( Vec TvOp ) p ( vec_clone [TvOp] p0 )
+    : i np ( vec_len [TvOp] p0 )
+    : i nq ( vec_len [TvOp] q )
+    : ~ ( Vec i ) k ( __te_copy k0 )
+    : ~ ( Vec i ) z ( __te_copy z0 )
+    : ~ i pi 0
+    : ~ i qi 0
+    : ~ i n fuel
+    : ~ i steps 0
+    ~ T {
+        : b pe >= pi np
+        : b qe >= qi nq
+        ? & pe qe { ^ @ TeSh { T steps k z } } {}
+        ? == n 0 { ^ @ TeSh { F steps k z } } {}
+        = n - n 1
+        = steps + steps 1
+        ? & ! pe ! qe {
+            : TvOp o ( vec_at [TvOp] p pi )
+            : TvOp o2 ( vec_at [TvOp] q qi )
+            : i r ( __te_rd o )
+            ? & ( __te_op_eq o o2 ) | < r 0 ! ( __te_has k r ) {
+                : i d ( __te_made o )
+                ? >= d 0 { ( __te_del_in k d ) } {}
+                ( __te_zs_in o z )
+                = pi + pi 1
+                = qi + qi 1
+            } {
+                ? & & & == . o kind OP_DROP == . o2 kind OP_DROPFORCE == . o a . o2 a ! ( __te_has k . o a ) {
+                    = pi + pi 1
+                    = qi + qi 1
+                } {
+                    ? ( __te_quiet j o2 ) {
+                        ( __te_taint_in o2 k )
+                        = qi + qi 1
+                    } {
+                        ? & == . o kind OP_DROP ( __te_has z . o a ) {
+                            = pi + pi 1
+                        } {
+                            ? ( __te_quiet j o ) {
+                                ( __te_taint_in o k )
+                                ( __te_zs_in o z )
+                                = pi + pi 1
+                            } {
+                                ? & & < + pi 1 np == . ( vec_at [TvOp] p + pi 1 ) kind OP_JPUSH ( __te_jfree o ) {
+                                    ( vec_put [TvOp] p pi ( vec_at [TvOp] p + pi 1 ) )
+                                    ( vec_put [TvOp] p + pi 1 o )
+                                } {
+                                    ^ @ TeSh { F steps k z }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } {
+            ? ! qe {
+                : TvOp o2 ( vec_at [TvOp] q qi )
+                ? ! ( __te_quiet j o2 ) { ^ @ TeSh { F steps k z } } {}
+                ( __te_taint_in o2 k )
+                = qi + qi 1
+            } {
+                : TvOp o ( vec_at [TvOp] p pi )
+                ? & == . o kind OP_DROP ( __te_has z . o a ) {
+                    = pi + pi 1
+                } {
+                    ? ! ( __te_quiet j o ) { ^ @ TeSh { F steps k z } } {}
+                    ( __te_taint_in o k )
+                    ( __te_zs_in o z )
+                    = pi + pi 1
+                }
+            }
+        }
+    }
+    ^ @ TeSh { F steps k z }
+}
+
+// `__te_shadow_all`'s answer, per prefix of the line: whether its shadow
+// is ok, the steps it took, and where asked (`chk`) whether its sets at the
+// end keep the promise (w1, w2). No prefix keeps sets: N prefixes of a line
+// that touches N slots would hold N^2 of them.
+: TeShs {
+    ( Vec b ) ok
+    ( Vec i ) steps
+    ( Vec b ) kept
+}
+
+// `__te_add_in` and `__te_del_in`, where they change the set putting on
+// `jr` the set (0: k, 1: z), the slot and whether it was there.
+@ __te_add_jr ( Vec i ) v i s i x ( Vec i ) jr → v {
+    ? ! ( __te_has v x ) {
+        ( vec_push [i] v x )
+        ( vec_push [i] jr s )
+        ( vec_push [i] jr x )
+        ( vec_push [i] jr 0 )
+    } {}
+}
+
+@ __te_del_jr ( Vec i ) v i s i x ( Vec i ) jr → v {
+    ? ( __te_has v x ) {
+        ( __te_del_in v x )
+        ( vec_push [i] jr s )
+        ( vec_push [i] jr x )
+        ( vec_push [i] jr 1 )
+    } {}
+}
+
+// `__te_zs_in` and `__te_taint_in`, journaled on `jr`.
+@ __te_zs_jr TvOp o ( Vec i ) z ( Vec i ) jr → v {
+    : i k . o kind
+    ? == k OP_NEW { ( __te_del_jr z 1 . o a jr ) ^ } {}
+    ? | | | == k OP_PUT == k OP_LENT == k OP_OFF == k OP_CLR { ( __te_add_jr z 1 . o a jr ) ^ } {}
+    ? == k OP_COPY {
+        ? ( __te_has z . o b ) { ( __te_add_jr z 1 . o a jr ) } { ( __te_del_jr z 1 . o a jr ) }
+    } {}
+}
+
+@ __te_taint_jr TvOp o ( Vec i ) k ( Vec i ) jr → v {
+    : i d ( __te_wr o )
+    ? >= d 0 { ( __te_add_jr k 0 d jr ) } {}
+}
+
+// Puts `k` and `z` back as they were before the changes on `jr`, the last
+// first.
+@ __te_undo ( Vec i ) k ( Vec i ) z ( Vec i ) jr → v {
+    : ~ i t ( vec_len [i] jr )
+    ~ > t 0 {
+        = t - t 3
+        : i x ( vec_at [i] jr + t 1 )
+        : b had == 1 ( vec_at [i] jr + t 2 )
+        ? == 0 ( vec_at [i] jr t ) {
+            ? had { ( __te_add_in k x ) } { ( __te_del_in k x ) }
+        } {
+            ? had { ( __te_add_in z x ) } { ( __te_del_in z x ) }
+        }
+    }
+}
+
+// `__te_shadow`'s walk from (pi, k, z), the fuel `n` left and `steps`
+// taken, once `q` has ended: the rest of `p` alone, each operation a drop
+// of a slot that is off or quiet. Its answer goes on `out`. It changes `k`
+// and `z` in place and puts them back as they were, so it costs its own
+// steps and no copy of the sets.
+@ __te_sh_tail b j i n0 i steps0 ( Vec i ) k ( Vec i ) z ( Vec TvOp ) p i pi0 b ck ( Vec i ) w1 ( Vec i ) w2 TeShs out → v {
+    : i np ( vec_len [TvOp] p )
+    : ( Vec i ) jr ( vec_new [i] )
+    : ~ i pi pi0
+    : ~ i n n0
+    : ~ i steps steps0
+    : ~ b ok F
+    : ~ b go T
+    ~ go {
+        ? >= pi np {
+            = ok T
+            = go F
+        } {
+            ? == n 0 { = go F } {
+                = n - n 1
+                = steps + steps 1
+                : TvOp o ( vec_at [TvOp] p pi )
+                ? & == . o kind OP_DROP ( __te_has z . o a ) { = pi + pi 1 } {
+                    ? ! ( __te_quiet j o ) { = go F } {
+                        ( __te_taint_jr o k jr )
+                        ( __te_zs_jr o z jr )
+                        = pi + pi 1
+                    }
+                }
+            }
+        }
+    }
+    : ~ b kept F
+    ? & ok ck { = kept & ( __te_sub k w1 ) ( __te_sub w2 z ) } {}
+    ( vec_push [b] . out ok ok )
+    ( vec_push [i] . out steps steps )
+    ( vec_push [b] . out kept kept )
+    ( __te_undo k z jr )
+}
+
+// `__te_shadow j fuel k0 z0 p0 q'` for `q'` each prefix of `q`, the first
+// `m` operations for every `m` from 0 to `q`'s length (element m), in one
+// walk over `q`. The walks over `q`'s prefixes are the
+// same walk until the m-th finds its `q` ended, which is the first time
+// the walk is about to read `q`'s operation m; from there the m-th goes on
+// over `p` alone (`__te_sh_tail`), and where the walk stops short of m,
+// the m-th stops there too. So a chunk's search costs one walk and a tail
+// per prefix, not a walk per prefix, and keeps no prefix's sets: where
+// `chk` holds for m (one element per prefix), the m-th tells whether its
+// sets keep (w1, w2), and `__te_shadow` gives the sets of the one prefix
+// the search takes.
+@ __te_shadow_all b j i fuel ( Vec i ) k0 ( Vec i ) z0 ( Vec TvOp ) p0 ( Vec TvOp ) q ( Vec b ) chk ( Vec i ) w1 ( Vec i ) w2 → TeShs {
+    : TeShs out @ TeShs { ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) }
+    : ( Vec TvOp ) p ( vec_clone [TvOp] p0 )
+    : i np ( vec_len [TvOp] p0 )
+    : i nq ( vec_len [TvOp] q )
+    : ~ ( Vec i ) k ( __te_copy k0 )
+    : ~ ( Vec i ) z ( __te_copy z0 )
+    : ~ i pi 0
+    : ~ i qi 0
+    : ~ i n fuel
+    : ~ i steps 0
+    : ~ b failed F
+    ~ ! failed {
+        ? == qi ( vec_len [b] . out ok ) {
+            ( __te_sh_tail j n steps k z p pi ( vec_at [b] chk qi ) w1 w2 out )
+            ? == qi nq { ^ out } {}
+        } {}
+        // (here qi < nq: the walk over the whole of q, which has not ended)
+        : b pe >= pi np
+        ? == n 0 { = failed T } {
+            = n - n 1
+            = steps + steps 1
+            ? ! pe {
+                : TvOp o ( vec_at [TvOp] p pi )
+                : TvOp o2 ( vec_at [TvOp] q qi )
+                : i r ( __te_rd o )
+                ? & ( __te_op_eq o o2 ) | < r 0 ! ( __te_has k r ) {
+                    : i d ( __te_made o )
+                    ? >= d 0 { ( __te_del_in k d ) } {}
+                    ( __te_zs_in o z )
+                    = pi + pi 1
+                    = qi + qi 1
+                } {
+                    ? & & & == . o kind OP_DROP == . o2 kind OP_DROPFORCE == . o a . o2 a ! ( __te_has k . o a ) {
+                        = pi + pi 1
+                        = qi + qi 1
+                    } {
+                        ? ( __te_quiet j o2 ) {
+                            ( __te_taint_in o2 k )
+                            = qi + qi 1
+                        } {
+                            ? & == . o kind OP_DROP ( __te_has z . o a ) {
+                                = pi + pi 1
+                            } {
+                                ? ( __te_quiet j o ) {
+                                    ( __te_taint_in o k )
+                                    ( __te_zs_in o z )
+                                    = pi + pi 1
+                                } {
+                                    ? & & < + pi 1 np == . ( vec_at [TvOp] p + pi 1 ) kind OP_JPUSH ( __te_jfree o ) {
+                                        ( vec_put [TvOp] p pi ( vec_at [TvOp] p + pi 1 ) )
+                                        ( vec_put [TvOp] p + pi 1 o )
+                                    } {
+                                        = failed T
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } {
+                : TvOp o2 ( vec_at [TvOp] q qi )
+                ? ! ( __te_quiet j o2 ) { = failed T } {
+                    ( __te_taint_in o2 k )
+                    = qi + qi 1
+                }
+            }
+        }
+    }
+    // (the walk stopped before q's operation m: so does every walk past it)
+    ~ <= ( vec_len [b] . out ok ) nq {
+        ( vec_push [b] . out ok F )
+        ( vec_push [i] . out steps steps )
+        ( vec_push [b] . out kept F )
+    }
+    ^ out
+}
+
+// ── The embedding's state ────────────────────────────────────────────
+
+: i EAN_SKIP 0
+: i EAN_SEQ 1
+: i EAN_BIND 2
+: i EAN_SCOPE 3
+: i EAN_ITE 4
+: i EAN_WHILE 5
+: i EAN_BLOCK 6
+: i EAN_EXIT 7
+: i EAN_ASSIGN 8
+
+// The graph (in the term's variables), what the checks decide, the
+// positions' nodes (`D.Tie.EAE`), the blocks' landings while their end is
+// sought, and counters: [0] the fuel the checks need, [1] the work done,
+// [2] the next number for an argument with no register.
+: TeCtx {
+    ( Vec TvBlock ) cfg
+    ( Vec i ) preds
+    // whether a returning block is reachable from each block (`__te_succ_on`)
+    ( Vec b ) live
+    b j
+    ( Vec i ) own
+    i nvars
+    // the program's functions: their parameters' `sink` and their results
+    ( Vec ( Vec b ) ) fsink
+    ( Vec b ) fres
+    // per call: its result binding, its registers, its result's register
+    ( Vec i ) call_x
+    ( Vec ( Vec i ) ) call_rs
+    ( Vec i ) call_rv
+    // EAE nodes
+    ( Vec i ) e_kind
+    ( Vec i ) e_bi
+    ( Vec i ) e_bk
+    ( Vec ( Vec i ) ) e_k1
+    ( Vec ( Vec i ) ) e_k2
+    ( Vec ( Vec TvOp ) ) e_q
+    ( Vec i ) e_a
+    ( Vec i ) e_b
+    ( Vec i ) e_a1i
+    ( Vec i ) e_a1k
+    ( Vec i ) e_a2i
+    ( Vec i ) e_a2k
+    // a block's landings: its key, position and promise
+    ( Vec i ) r_key
+    ( Vec i ) r_pi
+    ( Vec i ) r_pk
+    ( Vec ( Vec i ) ) r_k1
+    ( Vec ( Vec i ) ) r_k2
+    ( Vec i ) ctr
+    ( Vec String ) why
+}
+
+// The blocks around a point, innermost first: a block's end and promise
+// (`known` F while it is sought: its exits are recorded under `key`), and
+// the scopes opened inside it, innermost first.
+: TeXt {
+    b known
+    i pi
+    i pk
+    ( Vec i ) k1
+    ( Vec i ) k2
+    ( Vec i ) scopes
+    i key
+}
+
+// What a placed body gives: its end, the end's promise and its EAE node.
+: TeR {
+    b ok
+    i ci
+    i ck
+    ( Vec i ) k1
+    ( Vec i ) k2
+    i e
+}
+
+// The work allowed for one function's positions, in chunks tried.
+: i TE_WORK 20000
+
+@ __te_bad TeCtx c s why → TeR {
+    ? == 0 ( vec_len [String] . c why ) { ( vec_push [String] . c why ( string_from why ) ) } {}
+    ^ @ TeR { F 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 }
+}
+
+@ __te_need TeCtx c i n → v {
+    ? > n ( vec_at [i] . c ctr 0 ) { ( vec_put [i] . c ctr 0 n ) } {}
+}
+
+@ __te_node TeCtx c i kind i bi i bk ( Vec i ) k1 ( Vec i ) k2 ( Vec TvOp ) q i a i b → i {
+    : i id ( vec_len [i] . c e_kind )
+    ( vec_push [i] . c e_kind kind )
+    ( vec_push [i] . c e_bi bi )
+    ( vec_push [i] . c e_bk bk )
+    ( vec_push [( Vec i )] . c e_k1 k1 )
+    ( vec_push [( Vec i )] . c e_k2 k2 )
+    ( vec_push [( Vec TvOp )] . c e_q q )
+    ( vec_push [i] . c e_a a )
+    ( vec_push [i] . c e_b b )
+    ( vec_push [i] . c e_a1i 0 )
+    ( vec_push [i] . c e_a1k 0 )
+    ( vec_push [i] . c e_a2i 0 )
+    ( vec_push [i] . c e_a2k 0 )
+    ^ id
+}
+
+// Position (bi, bk) normalized: past the end of a block with one successor,
+// that successor's start; the edges crossed are counted in `ne`.
+: TePos {
+    i bi
+    i bk
+    i ne
+}
+
+@ __te_adv TeCtx c i bi0 i bk0 → TePos {
+    : ~ i bi bi0
+    : ~ i bk bk0
+    : ~ i ne 0
+    : i nb ( vec_len [TvBlock] . c cfg )
+    ~ < ne nb {
+        : TvBlock blk ( vec_at [TvBlock] . c cfg bi )
+        ? != bk ( vec_len [TvOp] . blk ops ) { ^ @ TePos { bi bk ne } } {}
+        : i j ( __te_succ_on c blk )
+        ? | < j 0 >= j nb { ^ @ TePos { bi bk ne } } {}
+        = bi j
+        = bk 0
+        = ne + ne 1
+    }
+    ^ @ TePos { bi bk ne }
+}
+
+// The block a straight line goes on into from the end of `blk`: its one
+// successor, or of two or more the one alone from which a returning block
+// is reachable (the others end in a panic: a division's or a bound's check,
+// whose ways the body's never takes); -1: none.
+@ __te_succ_on TeCtx c TvBlock blk → i {
+    : i ns ( vec_len [i] . blk succs )
+    : i nb ( vec_len [TvBlock] . c cfg )
+    ? == ns 1 { ^ ( vec_at [i] . blk succs 0 ) } {}
+    : ~ i r -1
+    : ~ i u 0
+    ~ < u ns {
+        : i s ( vec_at [i] . blk succs u )
+        ? | < s 0 >= s nb { ^ -1 } {}
+        ? ( vec_at [b] . c live s ) {
+            ? >= r 0 { ^ -1 } {}
+            = r s
+        } {}
+        = u + u 1
+    }
+    ^ r
+}
+
+// The straight line of operations from (bi, bk): each with the position
+// after it and the edges crossed so far; on through an edge (`__te_succ_on`)
+// only into a block with no other predecessor.
+: TeStream {
+    ( Vec TvOp ) ops
+    ( Vec i ) pi
+    ( Vec i ) pk
+    ( Vec i ) ne
+}
+
+@ __te_stream TeCtx c i bi0 i bk0 → TeStream {
+    : TeStream s @ TeStream { ( vec_new [TvOp] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+    : ~ i bi bi0
+    : ~ i bk bk0
+    : ~ i ne 0
+    : i nb ( vec_len [TvBlock] . c cfg )
+    ~ T {
+        : TvBlock blk ( vec_at [TvBlock] . c cfg bi )
+        : i no ( vec_len [TvOp] . blk ops )
+        ? < bk no {
+            ( vec_push [TvOp] . s ops ( vec_at [TvOp] . blk ops bk ) )
+            = bk + bk 1
+            ( vec_push [i] . s pi bi )
+            ( vec_push [i] . s pk bk )
+            ( vec_push [i] . s ne ne )
+        } {
+            : i nx ( __te_succ_on c blk )
+            ? | | < nx 0 >= ne nb != 1 ( vec_at [i] . c preds nx ) { ^ s } {}
+            = bi nx
+            = bk 0
+            = ne + ne 1
+        }
+    }
+    ^ s
+}
+
+// ── Chunks ───────────────────────────────────────────────────────────
+
+// A chunk placed: its emitted operations and where it ends.
+: TeCh {
+    b ok
+    ( Vec TvOp ) q
+    i bi
+    i bk
+    ( Vec i ) k1
+    ( Vec i ) k2
+}
+
+@ __te_ch_bad → TeCh { ^ @ TeCh { F ( vec_new [TvOp] ) 0 0 ( vec_new [i] ) ( vec_new [i] ) } }
+
+// Where the line's first `cur` operations leave the graph: the position
+// after them, moved on over the blocks' ends (`__te_adv`).
+@ __te_ch_pos TeCtx c TeStream st i ai i ak i cur → TePos {
+    ? == cur 0 { ^ ( __te_adv c ai ak ) } {}
+    ^ ( __te_adv c ( vec_at [i] . st pi - cur 1 ) ( vec_at [i] . st pk - cur 1 ) )
+}
+
+// The ideal operations `p` from (ai, ak) promising (k1, k2): the fewest
+// emitted operations that shadow them and the quiet ones after, ending
+// where the line is normalized. With `want` the end is (wi, wk) and, with
+// `wantk`, the promise there is (w1, w2), which the shadow must keep.
+@ __te_chunk TeCtx c i ai i ak ( Vec i ) k1 ( Vec i ) k2 ( Vec TvOp ) p b want i wi i wk b wantk ( Vec i ) w1 ( Vec i ) w2 → TeCh {
+    ( vec_put [i] . c ctr 1 + ( vec_at [i] . c ctr 1 ) 1 )
+    ? > ( vec_at [i] . c ctr 1 ) TE_WORK {
+        ? == 0 ( vec_len [String] . c why ) { ( vec_push [String] . c why ( string_from `the positions take too long to find` ) ) } {}
+        ^ ( __te_ch_bad )
+    } {}
+    : TeStream st ( __te_stream c ai ak )
+    : i ns ( vec_len [TvOp] . st ops )
+    : i big 1000000000
+    // (with `wantk`, the prefixes that end at (wi, wk), whose sets must
+    // keep the promise)
+    : ( Vec b ) chk ( vec_new [b] )
+    : ~ i t0 0
+    ~ <= t0 ns {
+        ? wantk {
+            : TePos e0 ( __te_ch_pos c st ai ak t0 )
+            ( vec_push [b] chk & == . e0 bi wi == . e0 bk wk )
+        } { ( vec_push [b] chk F ) }
+        = t0 + t0 1
+    }
+    // (the shadow over each prefix of the line, from one walk)
+    : TeShs shs ( __te_shadow_all . c j big k1 k2 p . st ops chk w1 w2 )
+    // the fewest
+    : ~ i m0 -1
+    : ~ i m 0
+    ~ & < m0 0 <= m ns {
+        ? ( vec_at [b] . shs ok m ) { = m0 m } { = m + m 1 }
+    }
+    ? < m0 0 {
+        ? == 0 ( vec_len [String] . c why ) {
+            : String w ( string_from `no emitted operations shadow ` )
+            ( __te_ops_text w p )
+            ( vec_push [String] . c why w )
+        } {}
+        ^ ( __te_ch_bad )
+    } {}
+    : ~ i m2 m0
+    ~ & < m2 ns ( __te_quiet . c j ( vec_at [TvOp] . st ops m2 ) ) { = m2 + m2 1 }
+    // try from the longest down (from the fewest up for a given end)
+    : ~ i cur ? want m0 m2
+    ~ ? want <= cur ns >= cur m0 {
+        ? ( vec_at [b] . shs ok cur ) {
+            : ~ i ne 0
+            ? > cur 0 { = ne ( vec_at [i] . st ne - cur 1 ) } {}
+            : TePos e ( __te_ch_pos c st ai ak cur )
+            : b at | ! want & == . e bi wi == . e bk wk
+            : b kept | ! wantk ( vec_at [b] . shs kept cur )
+            ? & at kept {
+                : ( Vec TvOp ) qq ( vec_new [TvOp] )
+                : ~ i t 0
+                ~ < t cur { ( vec_push [TvOp] qq ( vec_at [TvOp] . st ops t ) ) = t + t 1 }
+                ( __te_need c + ( vec_at [i] . shs steps cur ) 1 )
+                ( __te_need c + + + cur ne . e ne 1 )
+                ? wantk { ^ @ TeCh { T qq . e bi . e bk ( __te_copy w1 ) ( __te_copy w2 ) } } {}
+                // (the sets at its end: the walk over this prefix alone)
+                : TeSh sh ( __te_shadow . c j big k1 k2 p qq )
+                ? ! . sh ok {
+                    ? == 0 ( vec_len [String] . c why ) { ( vec_push [String] . c why ( string_from `a chunk's shadow differs from its prefix's` ) ) } {}
+                    ^ ( __te_ch_bad )
+                } {}
+                ^ @ TeCh { T qq . e bi . e bk ( __te_sorted . sh k ) ( __te_sorted . sh z ) }
+            } {}
+        } {}
+        = cur ? want + cur 1 - cur 1
+    }
+    ? == 0 ( vec_len [String] . c why ) {
+        ( vec_push [String] . c why ( string_from ? want `a chunk's emitted operations do not reach where the body goes on` `a chunk's emitted operations do not shadow it` ) )
+    } {}
+    ^ ( __te_ch_bad )
+}
+
+// ── Placing the body ─────────────────────────────────────────────────
+
+@ __te_push_scope ( Vec TeXt ) g i x → ( Vec TeXt ) {
+    : ( Vec TeXt ) o ( vec_new [TeXt] )
+    : i n ( vec_len [TeXt] g )
+    : ~ i k 0
+    ~ < k n {
+        : TeXt t ( vec_at [TeXt] g k )
+        ? == k 0 {
+            : ( Vec i ) sc ( vec_new [i] )
+            ( vec_push [i] sc x )
+            : i ns ( vec_len [i] . t scopes )
+            : ~ i j 0
+            ~ < j ns { ( vec_push [i] sc ( vec_at [i] . t scopes j ) ) = j + j 1 }
+            ( vec_push [TeXt] o @ TeXt { . t known . t pi . t pk ( __te_copy . t k1 ) ( __te_copy . t k2 ) sc . t key } )
+        } {
+            ( vec_push [TeXt] o t )
+        }
+        = k + k 1
+    }
+    ^ o
+}
+
+@ __te_push_block ( Vec TeXt ) g b known i pi i pk ( Vec i ) k1 ( Vec i ) k2 i key → ( Vec TeXt ) {
+    : ( Vec TeXt ) o ( vec_new [TeXt] )
+    ( vec_push [TeXt] o @ TeXt { known pi pk ( __te_copy k1 ) ( __te_copy k2 ) ( vec_new [i] ) key } )
+    : i n ( vec_len [TeXt] g )
+    : ~ i k 0
+    ~ < k n { ( vec_push [TeXt] o ( vec_at [TeXt] g k ) ) = k + k 1 }
+    ^ o
+}
+
+// `D.Tie.exitOps own g n`.
+@ __te_exit_ops ( Vec i ) own ( Vec TeXt ) g i n → ( Vec TvOp ) {
+    : ( Vec TvOp ) o ( vec_new [TvOp] )
+    : i ng ( vec_len [TeXt] g )
+    : ~ i k 0
+    ~ & < k ng <= k n {
+        : ( Vec i ) sc . ( vec_at [TeXt] g k ) scopes
+        : i ns ( vec_len [i] sc )
+        : ~ i j 0
+        ~ < j ns {
+            : ( Vec TvOp ) e ( __te_end_ops own ( vec_at [i] sc j ) )
+            : i ne ( vec_len [TvOp] e )
+            : ~ i t 0
+            ~ < t ne { ( vec_push [TvOp] o ( vec_at [TvOp] e t ) ) = t + t 1 }
+            = j + j 1
+        }
+        = k + k 1
+    }
+    ^ o
+}
+
+// The call of binding `x`: its index among the calls, -1: none yet.
+@ __te_call_ix TeCtx c i x → i {
+    : i n ( vec_len [i] . c call_x )
+    : ~ i k 0
+    ~ < k n { ? == ( vec_at [i] . c call_x k ) x { ^ k } {} = k + k 1 }
+    ^ -1
+}
+
+// The ideal operations of binding node `n` (a call's: its registers read
+// off the emitted line from (ai, ak), recorded the first time).
+@ __te_bind_ops TeCtx c TeSk sk i n i ai i ak → ( Vec TvOp ) {
+    : i kind ( vec_at [i] . sk kind n )
+    : i x ( vec_at [i] . sk x n )
+    ? == kind SKN_LETNEW {
+        : ( Vec TvOp ) o ( vec_new [TvOp] )
+        ( vec_push [TvOp] o ( __te_op OP_NEW x 0 ) )
+        ( vec_push [TvOp] o ( __te_op OP_JPUSH x x ) )
+        ^ o
+    } {}
+    ? == kind SKN_LETEXPR {
+        : ( Vec TvOp ) o ( vec_new [TvOp] )
+        ( vec_push [TvOp] o ( __te_op OP_PUT x 0 ) )
+        ^ o
+    } {}
+    ? == kind SKN_LETVAR { ^ ( __te_var_ops . c own x ( vec_at [i] . sk y n ) ) } {}
+    // a call
+    : i f ( vec_at [i] . sk f n )
+    : ( Vec b ) sink ( vec_at [( Vec b )] . c fsink f )
+    : b res_own ( vec_at [b] . c fres f )
+    : ( Vec i ) args ( vec_at [( Vec i )] . sk args n )
+    : ~ i ci ( __te_call_ix c x )
+    ? < ci 0 {
+        : TeStream st ( __te_stream c ai ak )
+        : i ns ( vec_len [TvOp] . st ops )
+        : ( Vec i ) rs ( vec_new [i] )
+        : i na ( vec_len [i] args )
+        : ~ i k 0
+        ~ < k na {
+            : i a ( vec_at [i] args k )
+            : ~ i r -1
+            : ~ i t 0
+            ~ & < t ns < r 0 {
+                : TvOp o ( vec_at [TvOp] . st ops t )
+                ? & & & == . o kind OP_COPY == . o b a >= . o a . c nvars ! ( __te_has rs . o a ) { = r . o a } {}
+                = t + t 1
+            }
+            ? < r 0 {
+                = r ( vec_at [i] . c ctr 2 )
+                ( vec_put [i] . c ctr 2 + r 1 )
+            } {}
+            ( vec_push [i] rs r )
+            = k + k 1
+        }
+        : ~ i rv -1
+        ? res_own {
+            : ~ i t 0
+            ~ & < + t 1 ns < rv 0 {
+                : TvOp o ( vec_at [TvOp] . st ops t )
+                : TvOp o2 ( vec_at [TvOp] . st ops + t 1 )
+                ? & & & & == . o kind OP_NEW >= . o a . c nvars == . o2 kind OP_COPY == . o2 a x == . o2 b . o a { = rv . o a } {}
+                = t + t 1
+            }
+        } {}
+        = ci ( vec_len [i] . c call_x )
+        ( vec_push [i] . c call_x x )
+        ( vec_push [( Vec i )] . c call_rs rs )
+        ( vec_push [i] . c call_rv rv )
+    } {}
+    ^ ( __te_call_ops sink res_own ( vec_at [i] . c call_rv ci ) x args ( vec_at [( Vec i )] . c call_rs ci ) )
+}
+
+// Body node `n`, inside the blocks `g`, from (ai, ak) promising (k1, k2).
+// With `want` it ends at (wi, wk), and with `wantk` promising (w1, w2).
+@ __te_emb TeCtx c TeSk sk ( Vec TeXt ) g i n i ai i ak ( Vec i ) k1 ( Vec i ) k2 b want i wi i wk b wantk ( Vec i ) w1 ( Vec i ) w2 → TeR {
+    : i kind ( vec_at [i] . sk kind n )
+    : ( Vec TvOp ) none ( vec_new [TvOp] )
+    ? == kind SKN_SKIP {
+        ? want {
+            ? | != wi ai != wk ak { ^ ( __te_bad c `an empty arm or body that does not reach where the body goes on` ) } {}
+            ? wantk {
+                ? ! & ( __te_sub k1 w1 ) ( __te_sub w2 k2 ) { ^ ( __te_bad c `an empty arm or body that cannot keep the promise where it ends` ) } {}
+                ^ @ TeR { T ai ak ( __te_copy w1 ) ( __te_copy w2 ) ( __te_node c EAN_SKIP 0 0 ( vec_new [i] ) ( vec_new [i] ) none -1 -1 ) }
+            } {}
+        } {}
+        ^ @ TeR { T ai ak ( __te_copy k1 ) ( __te_copy k2 ) ( __te_node c EAN_SKIP 0 0 ( vec_new [i] ) ( vec_new [i] ) none -1 -1 ) }
+    } {}
+    ? == kind SKN_SEQ {
+        : TeR ra ( __te_emb c sk g ( vec_at [i] . sk a n ) ai ak k1 k2 F 0 0 F ( vec_new [i] ) ( vec_new [i] ) )
+        ? ! . ra ok { ^ ra } {}
+        : TeR rb ( __te_emb c sk g ( vec_at [i] . sk b n ) . ra ci . ra ck . ra k1 . ra k2 want wi wk wantk w1 w2 )
+        ? ! . rb ok { ^ rb } {}
+        ^ @ TeR { T . rb ci . rb ck . rb k1 . rb k2 ( __te_node c EAN_SEQ . ra ci . ra ck . ra k1 . ra k2 none . ra e . rb e ) }
+    } {}
+    ? | | | == kind SKN_LETNEW == kind SKN_LETEXPR == kind SKN_LETVAR == kind SKN_LETCALL {
+        : ( Vec TvOp ) p ( __te_bind_ops c sk n ai ak )
+        : TeCh ch ( __te_chunk c ai ak k1 k2 p F 0 0 F ( vec_new [i] ) ( vec_new [i] ) )
+        ? ! . ch ok { ^ ( __te_bad c `` ) } {}
+        : TeR rs ( __te_emb c sk g ( vec_at [i] . sk a n ) . ch bi . ch bk . ch k1 . ch k2 want wi wk wantk w1 w2 )
+        ? ! . rs ok { ^ rs } {}
+        ^ @ TeR { T . rs ci . rs ck . rs k1 . rs k2 ( __te_node c EAN_BIND . ch bi . ch bk . ch k1 . ch k2 . ch q . rs e -1 ) }
+    } {}
+    ? == kind SKN_SCOPE {
+        : i x ( vec_at [i] . sk x n )
+        : i body ( vec_at [i] . sk a n )
+        : TeR rb ( __te_emb c sk ( __te_push_scope g x ) body ai ak k1 k2 F 0 0 F ( vec_new [i] ) ( vec_new [i] ) )
+        ? ! . rb ok { ^ rb } {}
+        ? ( __te_no_normal sk body ) {
+            : i e ( __te_node c EAN_SCOPE . rb ci . rb ck . rb k1 . rb k2 none . rb e -1 )
+            ? & want wantk { ^ @ TeR { T wi wk ( __te_copy w1 ) ( __te_copy w2 ) e } } {}
+            ^ @ TeR { T . rb ci . rb ck . rb k1 . rb k2 e }
+        } {}
+        : TeCh ch ( __te_chunk c . rb ci . rb ck . rb k1 . rb k2 ( __te_end_ops . c own x ) want wi wk wantk w1 w2 )
+        ? ! . ch ok { ^ ( __te_bad c `` ) } {}
+        ^ @ TeR { T . ch bi . ch bk . ch k1 . ch k2 ( __te_node c EAN_SCOPE . rb ci . rb ck . rb k1 . rb k2 . ch q . rb e -1 ) }
+    } {}
+    ? == kind SKN_ITE {
+        : TvBlock blk ( vec_at [TvBlock] . c cfg ai )
+        ? | != ak ( vec_len [TvOp] . blk ops ) != ( vec_len [i] . blk succs ) 2 {
+            ^ ( __te_bad c `a branch that is not at the end of a block with two successors` )
+        } {}
+        : i na ( vec_at [i] . sk a n )
+        : i nb ( vec_at [i] . sk b n )
+        : b n1 ( __te_no_normal sk na )
+        : b n2 ( __te_no_normal sk nb )
+        : ~ i ord 0
+        ~ < ord 2 {
+            : i s1 ( vec_at [i] . blk succs ord )
+            : i s2 ( vec_at [i] . blk succs - 1 ord )
+            : TePos p1 ( __te_adv c s1 0 )
+            : TePos p2 ( __te_adv c s2 0 )
+            ( __te_need c + . p1 ne 2 )
+            ( __te_need c + . p2 ne 2 )
+            : ~ b ok T
+            : ~ i ci wi
+            : ~ i ck wk
+            : ~ ( Vec i ) c1 ( __te_copy w1 )
+            : ~ ( Vec i ) c2 ( __te_copy w2 )
+            ? ! & want wantk {
+                // the arms where they end by themselves: their join
+                : TeR r1 ( __te_emb c sk g na . p1 bi . p1 bk k1 k2 want wi wk F ( vec_new [i] ) ( vec_new [i] ) )
+                : TeR r2 ( __te_emb c sk g nb . p2 bi . p2 bk k1 k2 want wi wk F ( vec_new [i] ) ( vec_new [i] ) )
+                ? | ! . r1 ok ! . r2 ok { = ok F } {
+                    ? & ! n1 ! n2 {
+                        ? | != . r1 ci . r2 ci != . r1 ck . r2 ck {
+                            = ok F
+                            ? == 0 ( vec_len [String] . c why ) { ( vec_push [String] . c why ( string_from `a branch whose arms end at different points` ) ) } {}
+                        } {}
+                        = ci . r1 ci
+                        = ck . r1 ck
+                        = c1 ( __te_union . r1 k1 . r2 k1 )
+                        = c2 ( __te_inter . r1 k2 . r2 k2 )
+                    } {
+                        ? ! n1 {
+                            = ci . r1 ci
+                            = ck . r1 ck
+                            = c1 . r1 k1
+                            = c2 . r1 k2
+                        } {
+                            ? ! n2 {
+                                = ci . r2 ci
+                                = ck . r2 ck
+                                = c1 . r2 k1
+                                = c2 . r2 k2
+                            } {
+                                = ci ai
+                                = ck ak
+                                = c1 k1
+                                = c2 k2
+                            }
+                        }
+                    }
+                }
+            } {}
+            ? ok {
+                : TeR f1 ( __te_emb c sk g na . p1 bi . p1 bk k1 k2 T ci ck T c1 c2 )
+                ? . f1 ok {
+                    : TeR f2 ( __te_emb c sk g nb . p2 bi . p2 bk k1 k2 T ci ck T c1 c2 )
+                    ? . f2 ok {
+                        : i e ( __te_node c EAN_ITE 0 0 ( vec_new [i] ) ( vec_new [i] ) none . f1 e . f2 e )
+                        ( vec_put [i] . c e_a1i e . p1 bi )
+                        ( vec_put [i] . c e_a1k e . p1 bk )
+                        ( vec_put [i] . c e_a2i e . p2 bi )
+                        ( vec_put [i] . c e_a2k e . p2 bk )
+                        ^ @ TeR { T ci ck ( __te_copy c1 ) ( __te_copy c2 ) e }
+                    } {}
+                } {}
+            } {}
+            ? > ( vec_at [i] . c ctr 1 ) TE_WORK { ^ ( __te_bad c `` ) } {}
+            = ord + ord 1
+        }
+        ^ ( __te_bad c `a branch whose arms do not embed` )
+    } {}
+    ? == kind SKN_LOOP {
+        : i body ( vec_at [i] . sk a n )
+        : ~ ( Vec i ) h1 ( __te_copy k1 )
+        : ~ ( Vec i ) h2 ( __te_copy k2 )
+        : ~ i it 0
+        : ~ b fixed F
+        ~ & < it 16 ! fixed {
+            : TeR r ( __te_emb c sk g body ai ak h1 h2 T ai ak F ( vec_new [i] ) ( vec_new [i] ) )
+            ? ! . r ok { ^ r } {}
+            : ( Vec i ) n1 ( __te_union h1 . r k1 )
+            : ( Vec i ) n2 ( __te_inter h2 . r k2 )
+            ? & ( __te_same n1 h1 ) ( __te_same n2 h2 ) { = fixed T } {
+                = h1 n1
+                = h2 n2
+            }
+            = it + it 1
+        }
+        ? ! fixed { ^ ( __te_bad c `a loop whose head promise does not settle` ) } {}
+        : TeR rf ( __te_emb c sk g body ai ak h1 h2 T ai ak T h1 h2 )
+        ? ! . rf ok { ^ rf } {}
+        : i e ( __te_node c EAN_WHILE ai ak ( __te_copy h1 ) ( __te_copy h2 ) none . rf e -1 )
+        ? want {
+            ? wantk { ^ @ TeR { T wi wk ( __te_copy w1 ) ( __te_copy w2 ) e } } {}
+            ^ @ TeR { T wi wk ( __te_copy h1 ) ( __te_copy h2 ) e }
+        } {}
+        ^ @ TeR { T ai ak ( __te_copy h1 ) ( __te_copy h2 ) e }
+    } {}
+    ? == kind SKN_BLOCK {
+        : i body ( vec_at [i] . sk a n )
+        : ~ i ci wi
+        : ~ i ck wk
+        : ~ ( Vec i ) c1 ( __te_copy w1 )
+        : ~ ( Vec i ) c2 ( __te_copy w2 )
+        ? ! & want wantk {
+            // its end sought: where its body ends and its exits land
+            : i key ( vec_len [i] . c r_key )
+            : i r0 ( vec_len [i] . c r_key )
+            ( vec_push [i] . c r_key -2 )
+            ( vec_push [i] . c r_pi 0 )
+            ( vec_push [i] . c r_pk 0 )
+            ( vec_push [( Vec i )] . c r_k1 ( vec_new [i] ) )
+            ( vec_push [( Vec i )] . c r_k2 ( vec_new [i] ) )
+            : TeR rp ( __te_emb c sk ( __te_push_block g F 0 0 ( vec_new [i] ) ( vec_new [i] ) key ) body ai ak k1 k2 want wi wk F ( vec_new [i] ) ( vec_new [i] ) )
+            ? ! . rp ok { ^ rp } {}
+            : ~ b any F
+            ? ! ( __te_no_normal sk body ) {
+                = any T
+                = ci . rp ci
+                = ck . rp ck
+                = c1 . rp k1
+                = c2 . rp k2
+            } {}
+            : i nr ( vec_len [i] . c r_key )
+            : ~ i t r0
+            ~ < t nr {
+                ? == ( vec_at [i] . c r_key t ) key {
+                    : i li ( vec_at [i] . c r_pi t )
+                    : i lk ( vec_at [i] . c r_pk t )
+                    ? any {
+                        ? | != li ci != lk ck {
+                            ^ ( __te_bad c ? == 0 ( vec_len [TeXt] g ) `an early return: the function's exits end in different blocks` `a block whose exits land at different points` )
+                        } {}
+                        = c1 ( __te_union c1 ( vec_at [( Vec i )] . c r_k1 t ) )
+                        = c2 ( __te_inter c2 ( vec_at [( Vec i )] . c r_k2 t ) )
+                    } {
+                        = any T
+                        = ci li
+                        = ck lk
+                        = c1 ( __te_copy ( vec_at [( Vec i )] . c r_k1 t ) )
+                        = c2 ( __te_copy ( vec_at [( Vec i )] . c r_k2 t ) )
+                    }
+                } {}
+                = t + t 1
+            }
+            ? ! any { ^ ( __te_bad c `a block that is never left` ) } {}
+        } {}
+        : TeR rf ( __te_emb c sk ( __te_push_block g T ci ck c1 c2 -1 ) body ai ak k1 k2 T ci ck T c1 c2 )
+        ? ! . rf ok { ^ rf } {}
+        ^ @ TeR { T ci ck ( __te_copy c1 ) ( __te_copy c2 ) ( __te_node c EAN_BLOCK 0 0 ( vec_new [i] ) ( vec_new [i] ) none . rf e -1 ) }
+    } {}
+    ? == kind SKN_EXIT {
+        : i k ( vec_at [i] . sk x n )
+        ? >= k ( vec_len [TeXt] g ) { ^ ( __te_bad c `an exit with no block around it` ) } {}
+        : TeXt t ( vec_at [TeXt] g k )
+        : ( Vec TvOp ) p ( __te_exit_ops . c own g k )
+        ? ! . t known {
+            : TeCh ch ( __te_chunk c ai ak k1 k2 p F 0 0 F ( vec_new [i] ) ( vec_new [i] ) )
+            ? ! . ch ok { ^ ( __te_bad c `` ) } {}
+            ( vec_push [i] . c r_key . t key )
+            ( vec_push [i] . c r_pi . ch bi )
+            ( vec_push [i] . c r_pk . ch bk )
+            ( vec_push [( Vec i )] . c r_k1 . ch k1 )
+            ( vec_push [( Vec i )] . c r_k2 . ch k2 )
+            : i e ( __te_node c EAN_EXIT 0 0 ( vec_new [i] ) ( vec_new [i] ) . ch q -1 -1 )
+            ^ @ TeR { T . ch bi . ch bk . ch k1 . ch k2 e }
+        } {}
+        : TeCh ch ( __te_chunk c ai ak k1 k2 p T . t pi . t pk T . t k1 . t k2 )
+        ? ! . ch ok { ^ ( __te_bad c `` ) } {}
+        : i e ( __te_node c EAN_EXIT 0 0 ( vec_new [i] ) ( vec_new [i] ) . ch q -1 -1 )
+        ? & want wantk { ^ @ TeR { T wi wk ( __te_copy w1 ) ( __te_copy w2 ) e } } {}
+        ^ @ TeR { T . t pi . t pk ( __te_copy . t k1 ) ( __te_copy . t k2 ) e }
+    } {}
+    ? | == kind SKN_ASGE == kind SKN_ASGV {
+        : ( Vec TvOp ) p ? == kind SKN_ASGE ( vec_new [TvOp] ) ( __te_asg_ops . c own ( vec_at [i] . sk x n ) ( vec_at [i] . sk y n ) )
+        : TeCh ch ( __te_chunk c ai ak k1 k2 p want wi wk wantk w1 w2 )
+        ? ! . ch ok { ^ ( __te_bad c `` ) } {}
+        ^ @ TeR { T . ch bi . ch bk . ch k1 . ch k2 ( __te_node c EAN_ASSIGN 0 0 ( vec_new [i] ) ( vec_new [i] ) . ch q -1 -1 ) }
+    } {}
+    ^ ( __te_bad c `a loop with a condition` )
+}
+
+// ── `D.Tie.FnEmb.ok`, evaluated as the kernel does ───────────────────
+
+// `D.Tie.wk cfg n (bi, bk) os[oi..] (ti, tk)`, counting its calls in ctr[3].
+@ __te_wk TeCtx c i n i bi i bk ( Vec TvOp ) os i oi i ti i tk → b {
+    ( vec_put [i] . c ctr 3 + ( vec_at [i] . c ctr 3 ) 1 )
+    : b empty >= oi ( vec_len [TvOp] os )
+    ? == n 0 { ^ & empty & == bi ti == bk tk } {}
+    ? & empty & == bi ti == bk tk { ^ T } {}
+    ? | < bi 0 >= bi ( vec_len [TvBlock] . c cfg ) { ^ F } {}
+    : TvBlock blk ( vec_at [TvBlock] . c cfg bi )
+    : i no ( vec_len [TvOp] . blk ops )
+    ? < bk no {
+        ? empty { ^ F } {}
+        ? ! ( __te_op_eq ( vec_at [TvOp] . blk ops bk ) ( vec_at [TvOp] os oi ) ) { ^ F } {}
+        ^ ( __te_wk c - n 1 bi + bk 1 os + oi 1 ti tk )
+    } {}
+    ? != bk no { ^ F } {}
+    : i ns ( vec_len [i] . blk succs )
+    : ~ i s 0
+    ~ < s ns {
+        : i j ( vec_at [i] . blk succs s )
+        ? & & >= j 0 < j ( vec_len [TvBlock] . c cfg ) ( __te_wk c - n 1 j 0 os oi ti tk ) { ^ T } {}
+        ? > ( vec_at [i] . c ctr 3 ) 2000000 { ^ F } {}
+        = s + s 1
+    }
+    ^ F
+}
+
+@ __te_chunk_ok TeCtx c i n i ai i ak ( Vec i ) k1 ( Vec i ) k2 ( Vec TvOp ) p ( Vec TvOp ) q i bi i bk ( Vec i ) b1 ( Vec i ) b2 → b {
+    ? ! ( __te_wk c n ai ak q 0 bi bk ) { ^ F } {}
+    : TeSh sh ( __te_shadow . c j n k1 k2 p q )
+    ( vec_put [i] . c ctr 3 + ( vec_at [i] . c ctr 3 ) . sh steps )
+    ? ! . sh ok { ^ F } {}
+    ^ & ( __te_sub . sh k b1 ) ( __te_sub b2 . sh z )
+}
+
+@ __te_le ( Vec i ) a1 ( Vec i ) a2 ( Vec i ) b1 ( Vec i ) b2 → b { ^ & ( __te_sub a1 b1 ) ( __te_sub b2 a2 ) }
+
+// `D.Tie.embBX` on body node `n` and EAE node `e`.
+@ __te_check TeCtx c TeSk sk i n ( Vec TeXt ) g i e i ai i ak ( Vec i ) k1 ( Vec i ) k2 i ci i ck ( Vec i ) c1 ( Vec i ) c2 → b {
+    : i fuel ( vec_at [i] . c ctr 0 )
+    : i ek ( vec_at [i] . c e_kind e )
+    : i kind ( vec_at [i] . sk kind n )
+    : i bi ( vec_at [i] . c e_bi e )
+    : i bk ( vec_at [i] . c e_bk e )
+    : ( Vec i ) b1 ( vec_at [( Vec i )] . c e_k1 e )
+    : ( Vec i ) b2 ( vec_at [( Vec i )] . c e_k2 e )
+    : ( Vec TvOp ) q ( vec_at [( Vec TvOp )] . c e_q e )
+    : i ea ( vec_at [i] . c e_a e )
+    : i eb ( vec_at [i] . c e_b e )
+    ? == ek EAN_SKIP { ^ & == kind SKN_SKIP & & == ai ci == ak ck ( __te_le k1 k2 c1 c2 ) } {}
+    ? == ek EAN_SEQ {
+        ? != kind SKN_SEQ { ^ F } {}
+        ^ & ( __te_check c sk ( vec_at [i] . sk a n ) g ea ai ak k1 k2 bi bk b1 b2 ) ( __te_check c sk ( vec_at [i] . sk b n ) g eb bi bk b1 b2 ci ck c1 c2 )
+    } {}
+    ? == ek EAN_BIND {
+        ? ! | | | == kind SKN_LETNEW == kind SKN_LETEXPR == kind SKN_LETVAR == kind SKN_LETCALL { ^ F } {}
+        ? & == kind SKN_LETCALL >= ( vec_at [i] . sk f n ) ( vec_len [b] . c fres ) { ^ F } {}
+        : ( Vec TvOp ) p ( __te_bind_ops c sk n ai ak )
+        ^ & ( __te_chunk_ok c fuel ai ak k1 k2 p q bi bk b1 b2 ) ( __te_check c sk ( vec_at [i] . sk a n ) g ea bi bk b1 b2 ci ck c1 c2 )
+    } {}
+    ? == ek EAN_SCOPE {
+        ? != kind SKN_SCOPE { ^ F } {}
+        : i x ( vec_at [i] . sk x n )
+        : i body ( vec_at [i] . sk a n )
+        : b inner ( __te_check c sk body ( __te_push_scope g x ) ea ai ak k1 k2 bi bk b1 b2 )
+        ? ( __te_no_normal sk body ) { ^ inner } {}
+        ^ & inner ( __te_chunk_ok c fuel bi bk b1 b2 ( __te_end_ops . c own x ) q ci ck c1 c2 )
+    } {}
+    ? == ek EAN_ITE {
+        ? != kind SKN_ITE { ^ F } {}
+        : ( Vec TvOp ) none ( vec_new [TvOp] )
+        : i a1i ( vec_at [i] . c e_a1i e )
+        : i a1k ( vec_at [i] . c e_a1k e )
+        : i a2i ( vec_at [i] . c e_a2i e )
+        : i a2k ( vec_at [i] . c e_a2k e )
+        ? ! ( __te_wk c fuel ai ak none 0 a1i a1k ) { ^ F } {}
+        ? ! ( __te_check c sk ( vec_at [i] . sk a n ) g ea a1i a1k k1 k2 ci ck c1 c2 ) { ^ F } {}
+        ? ! ( __te_wk c fuel ai ak none 0 a2i a2k ) { ^ F } {}
+        ^ ( __te_check c sk ( vec_at [i] . sk b n ) g eb a2i a2k k1 k2 ci ck c1 c2 )
+    } {}
+    ? == ek EAN_WHILE {
+        ? != kind SKN_LOOP { ^ F } {}
+        : ( Vec TvOp ) none ( vec_new [TvOp] )
+        ? ! ( __te_le k1 k2 b1 b2 ) { ^ F } {}
+        ? ! ( __te_wk c fuel ai ak none 0 bi bk ) { ^ F } {}
+        ^ ( __te_check c sk ( vec_at [i] . sk a n ) g ea bi bk b1 b2 ai ak b1 b2 )
+    } {}
+    ? == ek EAN_BLOCK {
+        ? != kind SKN_BLOCK { ^ F } {}
+        ^ ( __te_check c sk ( vec_at [i] . sk a n ) ( __te_push_block g T ci ck c1 c2 -1 ) ea ai ak k1 k2 ci ck c1 c2 )
+    } {}
+    ? == ek EAN_EXIT {
+        ? != kind SKN_EXIT { ^ F } {}
+        : i k ( vec_at [i] . sk x n )
+        ? >= k ( vec_len [TeXt] g ) { ^ F } {}
+        : TeXt t ( vec_at [TeXt] g k )
+        ^ ( __te_chunk_ok c fuel ai ak k1 k2 ( __te_exit_ops . c own g k ) q . t pi . t pk . t k1 . t k2 )
+    } {}
+    ? == ek EAN_ASSIGN {
+        ? == kind SKN_ASGE { ^ ( __te_chunk_ok c fuel ai ak k1 k2 ( vec_new [TvOp] ) q ci ck c1 c2 ) } {}
+        ? == kind SKN_ASGV { ^ ( __te_chunk_ok c fuel ai ak k1 k2 ( __te_asg_ops . c own ( vec_at [i] . sk x n ) ( vec_at [i] . sk y n ) ) q ci ck c1 c2 ) } {}
+        ^ F
+    } {}
+    ^ F
+}
+
+// ── Lean text ────────────────────────────────────────────────────────
+
+@ __te_ints String o ( Vec i ) v → v {
+    ( string_push_char o 91 )
+    : i n ( vec_len [i] v )
+    : ~ i k 0
+    ~ < k n {
+        ? > k 0 { ( string_push_str o `, ` ) } {}
+        ( string_push_int o ( vec_at [i] v k ) )
+        = k + k 1
+    }
+    ( string_push_char o 93 )
+}
+
+@ __te_pos String o i a i b → v {
+    ( string_push_char o 40 )
+    ( string_push_int o a )
+    ( string_push_str o `, ` )
+    ( string_push_int o b )
+    ( string_push_char o 41 )
+}
+
+// A set of slots as its mask, `nat_lit 0x..`: bit `s` for slot `s`, one
+// numeral for Lean to read where a list is one per slot. Slots are not
+// negative (a slot map's); a repeated one sets its bit once.
+@ __te_mask String o ( Vec i ) v → v {
+    : i n ( vec_len [i] v )
+    : ~ i top 0
+    : ~ i k 0
+    ~ < k n { ? > ( vec_at [i] v k ) top { = top ( vec_at [i] v k ) } {} = k + k 1 }
+    // the hex digits, lowest first
+    : i nd + / top 4 1
+    : ( Vec i ) dg ( vec_with_cap [i] nd )
+    = k 0
+    ~ < k nd { ( vec_push [i] dg 0 ) = k + k 1 }
+    = k 0
+    ~ < k n {
+        : i x ( vec_at [i] v k )
+        ? >= x 0 {
+            : i r % x 4
+            : i bv ? == r 0 1 ? == r 1 2 ? == r 2 4 8
+            : i d ( vec_at [i] dg / x 4 )
+            ? == % / d bv 2 0 { ( vec_put [i] dg / x 4 + d bv ) } {}
+        } {}
+        = k + k 1
+    }
+    ( string_push_str o `nat_lit 0x` )
+    : ( Slice u ) hx ( slice_of_str `0123456789abcdef` )
+    = k - nd 1
+    ~ >= k 0 { ( string_push_char o ( slice_byte hx ( vec_at [i] dg k ) ) ) = k - k 1 }
+}
+
+// A set of slots as a list: ascending, `D.Tie.ofMask (nat_lit 0x..)` (bit
+// `s` for slot `s`, `__te_mask`); empty or not ascending, the list.
+@ __te_set String o ( Vec i ) v → v {
+    : i n ( vec_len [i] v )
+    : ~ b asc > n 0
+    : ~ i k 0
+    ~ & asc < k n {
+        ? | < ( vec_at [i] v k ) 0 & > k 0 <= ( vec_at [i] v k ) ( vec_at [i] v - k 1 ) { = asc F } {}
+        = k + k 1
+    }
+    ? ! asc { ( __te_ints o v ) ^ } {}
+    ( string_push_str o `D.Tie.ofMask (` )
+    ( __te_mask o v )
+    ( string_push_char o 41 )
+}
+
+// A position's promise in a record's positions (`D.Tie.SM`): the two sets
+// as masks.
+@ __te_sz String o ( Vec i ) k1 ( Vec i ) k2 → v {
+    ( string_push_char o 40 )
+    ( __te_mask o k1 )
+    ( string_push_str o `, ` )
+    ( __te_mask o k2 )
+    ( string_push_char o 41 )
+}
+
+// The end's promise (`D.Tie.SZ`): the two sets as lists (`__te_set`).
+@ __te_szl String o ( Vec i ) k1 ( Vec i ) k2 → v {
+    ( string_push_char o 40 )
+    ( __te_set o k1 )
+    ( string_push_str o `, ` )
+    ( __te_set o k2 )
+    ( string_push_char o 41 )
+}
+
+@ __te_ops_text String o ( Vec TvOp ) q → v {
+    ( string_push_char o 91 )
+    : i n ( vec_len [TvOp] q )
+    : ~ i k 0
+    ~ < k n {
+        ? > k 0 { ( string_push_str o `, ` ) } {}
+        ( _tv_emit_op o ( vec_at [TvOp] q k ) )
+        = k + k 1
+    }
+    ( string_push_char o 93 )
+}
+
+@ __te_eae_text TeCtx c String o i e → v {
+    : i ek ( vec_at [i] . c e_kind e )
+    ? == ek EAN_SKIP { ( string_push_str o `.skip` ) ^ } {}
+    ( string_push_char o 40 )
+    : i bi ( vec_at [i] . c e_bi e )
+    : i bk ( vec_at [i] . c e_bk e )
+    : ( Vec i ) b1 ( vec_at [( Vec i )] . c e_k1 e )
+    : ( Vec i ) b2 ( vec_at [( Vec i )] . c e_k2 e )
+    : ( Vec TvOp ) q ( vec_at [( Vec TvOp )] . c e_q e )
+    : i ea ( vec_at [i] . c e_a e )
+    : i eb ( vec_at [i] . c e_b e )
+    ? == ek EAN_SEQ {
+        ( string_push_str o `.seq ` )
+        ( __te_pos o bi bk )
+        ( string_push_char o 32 )
+        ( __te_sz o b1 b2 )
+        ( string_push_char o 32 )
+        ( __te_eae_text c o ea )
+        ( string_push_char o 32 )
+        ( __te_eae_text c o eb )
+    } {}
+    ? == ek EAN_BIND {
+        ( string_push_str o `.bind ` )
+        ( __te_ops_text o q )
+        ( string_push_char o 32 )
+        ( __te_pos o bi bk )
+        ( string_push_char o 32 )
+        ( __te_sz o b1 b2 )
+        ( string_push_char o 32 )
+        ( __te_eae_text c o ea )
+    } {}
+    ? == ek EAN_SCOPE {
+        ( string_push_str o `.scope ` )
+        ( __te_pos o bi bk )
+        ( string_push_char o 32 )
+        ( __te_sz o b1 b2 )
+        ( string_push_char o 32 )
+        ( __te_ops_text o q )
+        ( string_push_char o 32 )
+        ( __te_eae_text c o ea )
+    } {}
+    ? == ek EAN_ITE {
+        ( string_push_str o `.ite ` )
+        ( __te_pos o ( vec_at [i] . c e_a1i e ) ( vec_at [i] . c e_a1k e ) )
+        ( string_push_char o 32 )
+        ( __te_pos o ( vec_at [i] . c e_a2i e ) ( vec_at [i] . c e_a2k e ) )
+        ( string_push_char o 32 )
+        ( __te_eae_text c o ea )
+        ( string_push_char o 32 )
+        ( __te_eae_text c o eb )
+    } {}
+    ? == ek EAN_WHILE {
+        ( string_push_str o `.while ` )
+        ( __te_pos o bi bk )
+        ( string_push_char o 32 )
+        ( __te_sz o b1 b2 )
+        ( string_push_char o 32 )
+        ( __te_eae_text c o ea )
+    } {}
+    ? == ek EAN_BLOCK {
+        ( string_push_str o `.block ` )
+        ( __te_eae_text c o ea )
+    } {}
+    ? == ek EAN_EXIT {
+        ( string_push_str o `.exit ` )
+        ( __te_ops_text o q )
+    } {}
+    ? == ek EAN_ASSIGN {
+        ( string_push_str o `.assign ` )
+        ( __te_ops_text o q )
+    } {}
+    ( string_push_char o 41 )
+}
+
+// ── One function ─────────────────────────────────────────────────────
+
+// A function's embedding: `ok` with its record's Lean text (a structure
+// instance of `D.Tie.FnEmb`), else why it has none.
+: TeEmb {
+    b ok
+    String rec
+    String why
+}
+
+// The fuel the kernel's check is allowed to spend on one function, in the
+// mirror's calls and steps: past it, the function gets no claim.
+: i TE_COST 400000
+
+@ __te_no s why → TeEmb { ^ @ TeEmb { F ( string_new ) ( string_from why ) } }
+
+// The program's functions' parameters and results, read once.
+: TeProg {
+    ( Vec ( Vec b ) ) sink
+    ( Vec b ) res
+}
+
+@ te_prog String ptext ( Vec i ) offs → TeProg {
+    : TeProg o @ TeProg { ( vec_new [( Vec b )] ) ( vec_new [b] ) }
+    : i nf - ( vec_len [i] offs ) 1
+    : ~ i k 0
+    ~ < k nf {
+        : i a ( vec_at [i] offs k )
+        : i z ( vec_at [i] offs + k 1 )
+        : i pa ( __te_find ptext a z `params := ` )
+        : i pz ( __te_find ptext a z `, resTy := ` )
+        : i ro ( __te_find ptext a z `resOwn := ` )
+        : ( Vec b ) sink ( vec_new [b] )
+        ? & & >= pa 0 > pz pa >= ro 0 {
+            ?? ( __te_parse ptext + pa 10 pz ) {
+                T ptm → {
+                    : i lst ( __te_kid ptm 0 0 )
+                    ? >= lst 0 {
+                        : ( Vec i ) ps ( __te_kids ptm lst )
+                        : i np ( vec_len [i] ps )
+                        : ~ i j 0
+                        ~ < j np {
+                            : i md ( __te_kid ptm ( vec_at [i] ps j ) 0 )
+                            ( vec_push [b] sink == ( __te_code ptm md ) TC_SINK )
+                            = j + j 1
+                        }
+                    } {}
+                }
+                F → {}
+            }
+        } {}
+        ( vec_push [( Vec b )] . o sink sink )
+        ( vec_push [b] . o res & >= ro 0 == ( __te_find ptext ro z `resOwn := true` ) ro )
+        = k + k 1
+    }
+    ^ o
+}
+
+// How deep statement `n` of `tm` nests statements, as `__te_sk_of` descends
+// (a body it would stop in counts as deep as it goes), walked with a stack
+// of its own.
+@ __te_depth TeTerm tm i n0 → i {
+    : ( Vec i ) st ( vec_new [i] )
+    : ( Vec i ) dp ( vec_new [i] )
+    ( vec_push [i] st n0 )
+    ( vec_push [i] dp 1 )
+    : ~ i best 0
+    ~ > ( vec_len [i] st ) 0 {
+        : i n ( vec_at [i] st - ( vec_len [i] st ) 1 )
+        : i d ( vec_at [i] dp - ( vec_len [i] dp ) 1 )
+        : ?i _a ( vec_pop [i] st )
+        : ?i _b ( vec_pop [i] dp )
+        ? > d best { = best d } {}
+        ? >= n 0 {
+            : i c ( __te_code tm n )
+            : ( Vec i ) ks ( vec_new [i] )
+            ? == c TC_SEQ { ( vec_push [i] ks 1 ) ( vec_push [i] ks 2 ) } {}
+            ? == c TC_ITE { ( vec_push [i] ks 2 ) ( vec_push [i] ks 3 ) } {}
+            ? == c TC_LETV { ( vec_push [i] ks 3 ) } {}
+            ? == c TC_WHILE { ( vec_push [i] ks 2 ) } {}
+            ? | == c TC_BLOCK == c TC_LOOP { ( vec_push [i] ks 1 ) } {}
+            ? == c TC_LETCALL { ( vec_push [i] ks 4 ) } {}
+            : i nk ( vec_len [i] ks )
+            : ~ i k 0
+            ~ < k nk {
+                ( vec_push [i] st ( __te_kid tm n ( vec_at [i] ks k ) ) )
+                ( vec_push [i] dp + d 1 )
+                = k + k 1
+            }
+        } {}
+    }
+    ^ best
+}
+
+// Function `p` of the term (Program.lean `ptext`, its definitions at `offs`,
+// its functions' signatures `pr`), whose graph is `blocks` read through the
+// map `mp` (its count first, then each slot's variable).
+@ te_embed String ptext ( Vec i ) offs TeProg pr i p ( Vec TvBlock ) blocks ( Vec i ) mp → TeEmb {
+    : TeFn fn ( te_fn ptext offs p )
+    ? ! . fn ok { ^ ( __te_no `its term does not read` ) } {}
+    ? . fn big { ^ ( __te_no `its record is too long to state` ) } {}
+    ? & > . . fn body deep TE_DEPTH_MAX > ( __te_depth . fn body . fn root ) TE_DEPTH_MAX { ^ ( __te_no `its body nests too deep for a record to state` ) } {}
+    : TeSk sk @ TeSk { ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) }
+    : i root ( __te_sk_of . fn body sk . fn root )
+    ? < root 0 {
+        : String w ( string_from `SK.ofStmt does not read its body: ` )
+        ( string_push_str w ? > ( vec_len [String] . sk why ) 0 ( string_data ( vec_at [String] . sk why 0 ) ) `` )
+        ^ @ TeEmb { F ( string_new ) w }
+    } {}
+    // (each node of the body read is one node of the positions, whose text is
+    // at least 5 bytes, `.skip`: past `TE_REC_MAX` / 5 nodes the record would
+    // be too long to state, so the search is not run)
+    ? > * 5 ( vec_len [i] . sk kind ) TE_REC_MAX { ^ ( __te_no `its record is too long to state` ) } {}
+    // (the term's variables, `nvars`, which the slot maps count: the body
+    // names none past them, and a record writes a set of numbers below n
+    // as a mask of n / 4 hex digits (`__te_mask`), so past 4 * TE_REC_MAX
+    // a record is too long to state. Checked before any set is made: a
+    // number in Program.lean has no bound of its own.)
+    : i nv ( vec_at [i] mp 0 )
+    ? >= nv * 4 TE_REC_MAX { ^ ( __te_no `its record is too long to state` ) } {}
+    : i nsk0 ( vec_len [i] . sk kind )
+    : ~ i t0 0
+    ~ < t0 nsk0 {
+        : i kd ( vec_at [i] . sk kind t0 )
+        : ~ i bad -1
+        ? ! | | | | | | == kd SKN_SKIP == kd SKN_SEQ == kd SKN_ITE == kd SKN_WHILE == kd SKN_BLOCK == kd SKN_LOOP == kd SKN_EXIT {
+            ? >= ( vec_at [i] . sk x t0 ) nv { = bad ( vec_at [i] . sk x t0 ) } {}
+        } {}
+        ? & | == kd SKN_LETVAR == kd SKN_ASGV >= ( vec_at [i] . sk y t0 ) nv { = bad ( vec_at [i] . sk y t0 ) } {}
+        ? == kd SKN_LETCALL {
+            : ( Vec i ) av ( vec_at [( Vec i )] . sk args t0 )
+            : i na ( vec_len [i] av )
+            : ~ i u 0
+            ~ < u na {
+                ? >= ( vec_at [i] av u ) nv { = bad ( vec_at [i] av u ) } {}
+                = u + u 1
+            }
+        } {}
+        ? >= bad 0 {
+            : String w ( string_from `variable ` )
+            ( string_push_int w bad )
+            ( string_push_str w ` of its body is past the term's nvars` )
+            ^ @ TeEmb { F ( string_new ) w }
+        } {}
+        = t0 + t0 1
+    }
+    // the graph in the term's variables (`D.SlotMap.φ`)
+    : i nm - ( vec_len [i] mp ) 1
+    : ~ i mx 0
+    : ~ i t 1
+    ~ <= t nm { ? > ( vec_at [i] mp t ) mx { = mx ( vec_at [i] mp t ) } {} = t + t 1 }
+    : ( Vec TvBlock ) cfg ( vec_new [TvBlock] )
+    : ( Vec i ) preds ( vec_new [i] )
+    : i nb ( vec_len [TvBlock] blocks )
+    = t 0
+    ~ < t nb { ( vec_push [i] preds 0 ) = t + t 1 }
+    ? > nb 0 { ( vec_put [i] preds 0 1 ) } {}
+    : ~ b j F
+    : ( Vec i ) slots ( vec_new [i] )
+    = t 0
+    ~ < t nb {
+        : TvBlock blk ( vec_at [TvBlock] blocks t )
+        : ( Vec TvOp ) ops ( vec_new [TvOp] )
+        : i no ( vec_len [TvOp] . blk ops )
+        : ~ i u 0
+        ~ < u no {
+            : TvOp o ( vec_at [TvOp] . blk ops u )
+            : i a ? < . o a nm ( vec_at [i] mp + . o a 1 ) + + mx 1 . o a
+            : b two | == . o kind OP_COPY == . o kind OP_JPUSH
+            : i bb ? two ? < . o b nm ( vec_at [i] mp + . o b 1 ) + + mx 1 . o b 0
+            ? == . o kind OP_JPUSH { = j T } {}
+            ? != . o kind OP_PANICPT {
+                ? ! ( __te_has slots a ) { ( vec_push [i] slots a ) } {}
+                ? & two ! ( __te_has slots bb ) { ( vec_push [i] slots bb ) } {}
+            } {}
+            ( vec_push [TvOp] ops @ TvOp { . o kind ? == . o kind OP_PANICPT 0 a bb } )
+            = u + u 1
+        }
+        : i ns ( vec_len [i] . blk succs )
+        = u 0
+        ~ < u ns {
+            : i s ( vec_at [i] . blk succs u )
+            ? & >= s 0 < s nb { ( vec_put [i] preds s + ( vec_at [i] preds s ) 1 ) } {}
+            = u + u 1
+        }
+        ( vec_push [TvBlock] cfg @ TvBlock { ops . blk succs . blk is_ret } )
+        = t + t 1
+    }
+    ? == nb 0 { ^ ( __te_no `its graph has no block` ) } {}
+    // owning slots: the variables the map gives a slot of the graph
+    : ( Vec i ) own ( vec_new [i] )
+    = t 1
+    ~ <= t nm {
+        : i v ( vec_at [i] mp t )
+        ? < v nv { ( vec_push [i] own v ) } {}
+        = t + t 1
+    }
+    : ( Vec i ) own_s ( __te_sorted own )
+    // the slots promised off at the entry: the body's variables and the graph's slots
+    : ~ ( Vec i ) z0 ( __te_copy slots )
+    : i nsk ( vec_len [i] . sk kind )
+    = t 0
+    ~ < t nsk {
+        : i kd ( vec_at [i] . sk kind t )
+        ? | | | | | | == kd SKN_LETNEW == kd SKN_LETEXPR == kd SKN_LETVAR == kd SKN_LETCALL == kd SKN_SCOPE == kd SKN_ASGE == kd SKN_ASGV {
+            = z0 ( __te_add z0 ( vec_at [i] . sk x t ) )
+        } {}
+        ? | == kd SKN_LETVAR == kd SKN_ASGV { = z0 ( __te_add z0 ( vec_at [i] . sk y t ) ) } {}
+        = t + t 1
+    }
+    = z0 ( __te_sorted z0 )
+    : ~ i fresh nv
+    = t 0
+    : i nsl ( vec_len [i] slots )
+    ~ < t nsl { ? >= ( vec_at [i] slots t ) fresh { = fresh + ( vec_at [i] slots t ) 1 } {} = t + t 1 }
+    = t 0
+    : i nz ( vec_len [i] z0 )
+    ~ < t nz { ? >= ( vec_at [i] z0 t ) fresh { = fresh + ( vec_at [i] z0 t ) 1 } {} = t + t 1 }
+    // (the slots' numbers too: a mask of n / 4 hex digits, as above)
+    ? >= fresh * 4 TE_REC_MAX { ^ ( __te_no `its record is too long to state` ) } {}
+    : ( Vec i ) ctr ( vec_new [i] )
+    ( vec_push [i] ctr 1 )
+    ( vec_push [i] ctr 0 )
+    ( vec_push [i] ctr fresh )
+    ( vec_push [i] ctr 0 )
+    // (a block is live when a returning block is reachable from it: the
+    // passes run backwards, as blocks mostly come in order, until none
+    // changes)
+    : ( Vec b ) live ( vec_new [b] )
+    = t 0
+    // (returning: no successor and `isRet`, as `D.PathIn.ret` ends a path)
+    ~ < t nb {
+        : TvBlock bt ( vec_at [TvBlock] blocks t )
+        ( vec_push [b] live & . bt is_ret == 0 ( vec_len [i] . bt succs ) )
+        = t + t 1
+    }
+    : ~ b moved T
+    ~ moved {
+        = moved F
+        = t - nb 1
+        ~ >= t 0 {
+            ? ! ( vec_at [b] live t ) {
+                : TvBlock blk ( vec_at [TvBlock] blocks t )
+                : i ns ( vec_len [i] . blk succs )
+                : ~ i u 0
+                ~ < u ns {
+                    : i s ( vec_at [i] . blk succs u )
+                    ? & & >= s 0 < s nb ( vec_at [b] live s ) {
+                        ( vec_put [b] live t T )
+                        = moved T
+                        = u ns
+                    } {}
+                    = u + u 1
+                }
+            } {}
+            = t - t 1
+        }
+    }
+    : TeCtx c @ TeCtx { cfg preds live j own_s nv . pr sink . pr res ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [i] )
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec TvOp )] )
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ctr ( vec_new [String] ) }
+    // every call's callee is a function of the program
+    = t 0
+    ~ < t nsk {
+        ? & == ( vec_at [i] . sk kind t ) SKN_LETCALL >= ( vec_at [i] . sk f t ) ( vec_len [b] . pr res ) {
+            ^ ( __te_no `a call of a function the program does not define` )
+        } {}
+        = t + t 1
+    }
+    : ( Vec i ) none ( vec_new [i] )
+    : TeR r ( __te_emb c sk ( vec_new [TeXt] ) root 0 0 none z0 F 0 0 F none none )
+    ? ! . r ok {
+        : String w ( string_from `no positions: ` )
+        ( string_push_str w ? > ( vec_len [String] . c why ) 0 ( string_data ( vec_at [String] . c why 0 ) ) `` )
+        ^ @ TeEmb { F ( string_new ) w }
+    } {}
+    // the end: a returning block's end (`retAtB`: no successor, `isRet`)
+    : TvBlock eb ( vec_at [TvBlock] . c cfg . r ci )
+    ? | | ! . eb is_ret > ( vec_len [i] . eb succs ) 0 != . r ck ( vec_len [TvOp] . eb ops ) { ^ ( __te_no `the body does not end where the function returns` ) } {}
+    // the registers: the graph's slots that are no variable of the term
+    : ( Vec i ) regs ( vec_new [i] )
+    = t 0
+    ~ < t nsl { ? >= ( vec_at [i] slots t ) nv { ( vec_push [i] regs ( vec_at [i] slots t ) ) } {} = t + t 1 }
+    : ( Vec i ) rr ( __te_sorted regs )
+    // (`D.Tie.endB`)
+    : i nk ( vec_len [i] . r k1 )
+    = t 0
+    ~ < t nk {
+        : i x ( vec_at [i] . r k1 t )
+        ? ! | ( __te_has rr x ) ( __te_has . r k2 x ) { ^ ( __te_no `a slot that may differ at the end is neither a register nor off` ) } {}
+        = t + t 1
+    }
+    // the kernel's check, mirrored, within its cost
+    ( vec_put [i] . c ctr 3 0 )
+    : b okm ( __te_check c sk root ( vec_new [TeXt] ) . r e 0 0 none z0 . r ci . r ck . r k1 . r k2 )
+    ? > ( vec_at [i] . c ctr 3 ) TE_COST { ^ ( __te_no `the kernel's check would cost too much` ) } {}
+    ? ! okm { ^ ( __te_no `the positions found do not check` ) } {}
+    // the record
+    : String o ( string_with_cap 1024 )
+    ( string_push_str o `  { J := ` )
+    ( string_push_str o ? j `true` `false` )
+    ( string_push_str o `, own := ` )
+    ( __te_ints o . c own )
+    ( string_push_str o `, rv := [` )
+    : i ncall ( vec_len [i] . c call_x )
+    : ~ b first T
+    = t 0
+    ~ < t ncall {
+        ? >= ( vec_at [i] . c call_rv t ) 0 {
+            ? ! first { ( string_push_str o `, ` ) } {}
+            = first F
+            ( __te_pos o ( vec_at [i] . c call_x t ) ( vec_at [i] . c call_rv t ) )
+        } {}
+        = t + t 1
+    }
+    ( string_push_str o `], regs := [` )
+    = t 0
+    ~ < t ncall {
+        ? > t 0 { ( string_push_str o `, ` ) } {}
+        ( string_push_char o 40 )
+        ( string_push_int o ( vec_at [i] . c call_x t ) )
+        ( string_push_str o `, ` )
+        ( __te_ints o ( vec_at [( Vec i )] . c call_rs t ) )
+        ( string_push_char o 41 )
+        = t + t 1
+    }
+    ( string_push_str o `], n := ` )
+    ( string_push_int o ( vec_at [i] . c ctr 0 ) )
+    ( string_push_str o `,\n    e := ` )
+    ( __te_eae_text c o . r e )
+    ( string_push_str o `,\n    z0 := ` )
+    ( __te_set o z0 )
+    ( string_push_str o `, C := ` )
+    ( __te_pos o . r ci . r ck )
+    ( string_push_str o `, KC := ` )
+    ( __te_szl o . r k1 . r k2 )
+    ( string_push_str o `, R := ` )
+    ( __te_set o rr )
+    ( string_push_str o ` }` )
+    ^ @ TeEmb { T o ( string_new ) }
+}
+
+// ── Drops.lean's part ────────────────────────────────────────────────
+
+// `w` on one line: a line break becomes a space.
+@ __te_line String o String w → v {
+    : ( Slice u ) t ( string_bytes w )
+    : i n ( slice_len [u] t )
+    : ~ i k 0
+    ~ & < k n & != ( slice_byte t k ) 10 != ( slice_byte t k ) 13 { = k + k 1 }
+    ? == k n {
+        ( string_push_str o ( string_data w ) )
+        ^
+    } {}
+    = k 0
+    ~ < k n {
+        : i c ( slice_byte t k )
+        ( string_push_char o ? | == c 10 == c 13 32 c )
+        = k + k 1
+    }
+}
+
+// Drops.lean's part on the embeddings: its text, the functions embedded
+// and those given none.
+: TeLean {
+    String text
+    i n_emb
+    i n_none
+}
+
+// The embeddings of `fns`' validated functions (Drops.lean's `dropCFGs`, in
+// order), through `tm`'s maps, against Program.lean `ptext0`: per function
+// a record and its check (`D.Tie.FnEmb.ok`, one `decide +kernel` each, or
+// `native_decide` in the fast profile), a comment for each function with
+// none and why, and `drops_embedded`, what the checks give
+// (`D.Tie.FnEmb.ok_sound`). A validated function with no map gets no record,
+// its reason listed like any other's (Drops.lean then states its graph's map
+// as one with no slot, which no record reads, and no `drops_lowered`).
+@ te_emit_lean ( Vec TvFnRes ) fns TvMaps tm s ptext0 b fast → TeLean {
+    : String o ( string_with_cap 4096 )
+    : i nf ( vec_len [TvFnRes] fns )
+    ? | != ( vec_len [( Vec i )] . tm maps ) nf != ( vec_len [i] . tm prog ) nf { ^ @ TeLean { o 0 0 } } {}
+    : String ptext ( string_from ptext0 )
+    : ( Vec i ) offs . tm offs
+    // (the signatures are read once a function is past the scan)
+    : ~ TeProg pr @ TeProg { ( vec_new [( Vec b )] ) ( vec_new [b] ) }
+    : ~ b have_pr F
+    : String claim ( string_new )
+    : String proof ( string_new )
+    : String defs ( string_new )
+    : ~ i nemb 0
+    : ~ i nno 0
+    : ~ i ix 0
+    ( string_push_str o `-- Each validated function's body placed in its graph (AGORA-1127):\n` )
+    ( string_push_str o `-- D.Tie.FnEmb.ok decided per function; drops_embedded is what it gives.\n` )
+    ( string_push_str o `-- A function with no record gets no claim; the reason is listed.\n` )
+    : ~ i fi 0
+    ~ < fi nf {
+        : TvFnRes r ( vec_at [TvFnRes] fns fi )
+        ? == . r status 0 {
+            : ( Vec i ) mp ( vec_at [( Vec i )] . tm maps fi )
+            : i p ( vec_at [i] . tm prog fi )
+            : ~ TeEmb em ( __te_no `` )
+            ? | == 0 ( vec_len [i] mp ) < p 0 {
+                = em ( __te_no `its graph has no slot map` )
+            } {
+                : String pre ( __te_pre ptext offs . tm stub p mp )
+                ? > ( string_len pre ) 0 {
+                    = em @ TeEmb { F ( string_new ) pre }
+                } {
+                    ? ! have_pr {
+                        = pr ( te_prog ptext offs )
+                        = have_pr T
+                    } {}
+                    = em ( te_embed ptext offs pr p . r cfg mp )
+                }
+            }
+            : ~ b ok . em ok
+            : ~ String why ( string_clone . em why )
+            ? & ok > ( string_len . em rec ) TE_REC_MAX {
+                = ok F
+                = why ( string_from `its record is too long to state` )
+            } {}
+            ? ok {
+                = nemb + nemb 1
+                ( string_push_str o `-- embedded: ` )
+                ( string_push_str o ( string_data . r name ) )
+                ( string_push_str o ` (fn` )
+                ( string_push_int o p )
+                ( string_push_str o `, graph ` )
+                ( string_push_int o ix )
+                ( string_push_str o `)\n` )
+                : i depth ( _tv_drops_depth . em rec )
+                ? > depth 0 {
+                    ( string_push_str defs `set_option maxRecDepth ` )
+                    ( string_push_int defs depth )
+                    ( string_push_str defs ` in\n` )
+                } {}
+                // (the kernel reads a record; only `native_decide` runs code
+                // of it, so elsewhere Lean does not compile it)
+                ( string_push_str defs ? fast `private def emb` `private noncomputable def emb` )
+                ( string_push_int defs ix )
+                ( string_push_str defs ` : D.Tie.FnEmb :=\n` )
+                ( string_push_str defs ( string_data . em rec ) )
+                ( string_push_str defs `\n\nprivate theorem emb` )
+                ( string_push_int defs ix )
+                ( string_push_str defs `_ok : emb` )
+                ( string_push_int defs ix )
+                ( string_push_str defs `.ok P dropCFGs dropMaps ` )
+                ( string_push_int defs ix )
+                ( string_push_str defs ` fn` )
+                ( string_push_int defs p )
+                ( string_push_str defs ? fast `.body = true := by\n  native_decide\n\n` `.body = true := by\n  decide +kernel\n\n` )
+                ? > nemb 1 {
+                    ( string_push_str claim ` ∧\n` )
+                    ( string_push_str proof `, ` )
+                } {}
+                ( string_push_str claim `    emb` )
+                ( string_push_int claim ix )
+                ( string_push_str claim `.Holds P dropCFGs dropMaps ` )
+                ( string_push_int claim ix )
+                ( string_push_str claim ` fn` )
+                ( string_push_int claim p )
+                ( string_push_str claim `.body` )
+                ( string_push_str proof `D.Tie.FnEmb.ok_sound emb` )
+                ( string_push_int proof ix )
+                ( string_push_str proof `_ok` )
+            } {
+                = nno + nno 1
+                ( string_push_str o `-- not embedded: ` )
+                ( string_push_str o ( string_data . r name ) )
+                ( string_push_str o `: ` )
+                ( __te_line o why )
+                ( string_push_char o 10 )
+            }
+            = ix + ix 1
+        } {}
+        = fi + fi 1
+    }
+    ( string_push_char o 10 )
+    ? == nemb 0 { ^ @ TeLean { o 0 nno } } {}
+    ( string_push_str o ( string_data defs ) )
+    ( string_push_str o `theorem drops_embedded :\n` )
+    ( string_push_str o ( string_data claim ) )
+    ( string_push_str o ` :=\n  ` )
+    ? > nemb 1 { ( string_push_str o `⟨` ) } {}
+    ( string_push_str o ( string_data proof ) )
+    ? > nemb 1 { ( string_push_str o `⟩` ) } {}
+    ( string_push_str o `\n\n#print axioms drops_embedded\n\n` )
+    ^ @ TeLean { o nemb nno }
+}
