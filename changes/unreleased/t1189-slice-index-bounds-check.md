@@ -15,3 +15,18 @@
   (`compiler/tests/slice_index_guard_ir.sh`). The code author writes
   nothing new. A program that indexed past a slice's end now stops at the
   access instead of reading or corrupting the memory beyond it.
+- **A check written inline that may panic is an unwind point for `inout`
+  views** (AGORA-1189). The borrow checker refused an `inout` parameter
+  that holds a view of a value of its own frame across a call that may
+  panic: the unwind frees the value, and a `recover`ing caller would read
+  the parameter on. A check the compiler writes inline (a slice index past
+  the slice's length, a division or a remainder by zero, a shift out of
+  range, a float-to-integer conversion out of range, a capture read after
+  it was given away) panics too, but recorded no such point, so the same
+  freed view was accepted across it. Each of these checks now records the
+  point a call that may panic records, and the program is refused with the
+  same message, which now names checks as well as calls. Code that holds no
+  view of a local across such a check is unaffected; a function without an
+  `inout` parameter that can hold a view records nothing (probes
+  `tools/fuzz/holes/inout_holder_viewing_a_callee_local_then_a_slice_index_past_the_end.nu`,
+  `…_slice_store_past_the_end.nu`, `…_division_by_zero.nu`).

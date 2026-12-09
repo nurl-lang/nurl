@@ -28396,11 +28396,19 @@ unsafe @ eng_print_types → v {
 
 // The function being built may start a panic itself, with no call the
 // IR names: a check codegen writes inline (a division, a remainder or a
-// shift checked at run time, a float-to-integer conversion, a closure's
-// capture read after it was given away). `fn` flag bit 3: a call of it may
-// unwind its caller (eng_may_unwind).
+// shift checked at run time, a float-to-integer conversion, a slice index
+// past the slice's length, a closure's capture read after it was given
+// away). `fn` flag bit 3: a call of it may unwind its caller
+// (eng_may_unwind). And the walk records the point where it stands as it
+// records a call that may panic, a `unw` row (bck_note_unwind; its callee
+// `` as a closure value's: it may), so an `inout` parameter may not view a
+// value of this frame across it (__bck_unwind_check): the unwind frees
+// that value, and a `recover`ing caller reads the parameter on. Only in a
+// function with an `inout` parameter that can hold a view (g_fn_unw), as
+// for a call.
 @ core_note_panic_point → v {
     ? != 0 g_core_live { = g_core_fflags | g_core_fflags 8 } {}
+    ? != 0 g_fn_unw { ( bck_note_inline_unwind ) } {}
 }
 
 @ core_fn_ret s ret_ty → v {
@@ -65124,6 +65132,12 @@ unsafe @ bck_stash_rc_value i line s callee i argidx s at → v {
     ? != 0 ( nurl_str_len fns ) { ( __udrop_unw_rows fns ) } {}
 }
 
+// The `unw` row of a check codegen writes inline that may panic
+// (core_note_panic_point), on the line of the statement being compiled.
+@ bck_note_inline_unwind → v {
+    ( bck_note_unwind ? != 0 g_bck_stmt_line g_bck_stmt_line g_stmt_line_done `` )
+}
+
 // The `unw` rows of a release that runs the destructors `fns` (agora #942).
 @ __udrop_unw_rows s fns0 → v {
     : ~ s fns ( nurl_str_cat fns0 `` )
@@ -71733,9 +71747,9 @@ unsafe @ bck_ret_drop_check s st i line → v {
 // The words of __bck_unwind_check's report (kept apart from the walk's
 // own functions, agora #942).
 @ __bck_unwind_msg s pn s sn → s {
-    : s m1 ( nurl_str_cat4 ( nurl_str_cat3 `'` pn `' is an 'inout' parameter, and it holds a view of '` ) sn ? g_bck_unw_dtor `', a value of this function, across the release of a value whose type's 'drop' may panic. ` `', a value of this function, across a call that may panic. ` `` )
+    : s m1 ( nurl_str_cat4 ( nurl_str_cat3 `'` pn `' is an 'inout' parameter, and it holds a view of '` ) sn ? g_bck_unw_dtor `', a value of this function, across the release of a value whose type's 'drop' may panic. ` `', a value of this function, across a call, or a check at run time (an index, a division), that may panic. ` `` )
     : s m2 ( nurl_str_cat4 `The unwind frees '` sn ( nurl_str_cat3 `' and hands '` pn `' back to its caller, which a 'recover' lets go on reading it: freed memory. Point '` ) pn )
-    ^ ( nurl_str_cat3 m1 m2 ? g_bck_unw_dtor `' back at what the caller passed before that value is released, or have it hold a copy that owns its data (string_from, slice_to_vec).` `' back at what the caller passed before the call, or have it hold a copy that owns its data (string_from, slice_to_vec).` )
+    ^ ( nurl_str_cat3 m1 m2 ? g_bck_unw_dtor `' back at what the caller passed before that value is released, or have it hold a copy that owns its data (string_from, slice_to_vec).` `' back at what the caller passed before it, or have it hold a copy that owns its data (string_from, slice_to_vec).` )
 }
 
 @ __bck_unwind_check s st i line → v {
