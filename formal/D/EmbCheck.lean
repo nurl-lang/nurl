@@ -979,6 +979,12 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
         wk cfg n A [] A2 && embBX J P cfg own rv n (Γ.map XT.toM) b eb A2 KA.toM C KC.toM) = true := h
     simp only [Bool.and_eq_true] at h
     exact .ite (wk_sound h.1.1.1) (iha h.1.1.2) (wk_sound h.1.2) (ihb h.2)
+  | iteP e ih =>
+    intro Γ s A C KA KC h
+    cases s <;> try exact (Bool.false_ne_true h).elim
+    rename_i c a b
+    cases b <;> try exact (Bool.false_ne_true h).elim
+    exact .iteP (ih h)
   | «while» B H e ih =>
     intro Γ s A C KA KC h
     cases s <;> try exact (Bool.false_ne_true h).elim

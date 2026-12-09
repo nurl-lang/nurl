@@ -369,4 +369,37 @@ example : FnEmb.ok
       false := by
   decide
 
+/-- A bounds check inside a call (AGORA-1130): nurlc's `vec_put` checks its
+    index and panics past the end, and A2 reads it as a branch whose second
+    arm panics. The graph has no branch for it: no run that ends normally or
+    takes an exit goes through a panic. So its first arm is placed from where
+    the branch starts (`.iteP`), inside the one block. -/
+example : FnEmb.ok
+  { J := false, own := [], rv := [], regs := [], n := 5,
+    e := (.scope (0, 0) (nat_lit 0xc, nat_lit 0xf) [] (.block (.seq (0, 0) (nat_lit 0xc, nat_lit 0xf) (.bind [] (0, 0) (nat_lit 0x8, nat_lit 0xf) (.scope (0, 0) (nat_lit 0xc, nat_lit 0xf) [] (.bind [] (0, 0) (nat_lit 0xc, nat_lit 0xf) (.scope (0, 0) (nat_lit 0xc, nat_lit 0xf) [] (.seq (0, 0) (nat_lit 0xc, nat_lit 0xf) (.iteP (.assign [])) (.assign [])))))) (.exit [])))),
+    z0 := D.Tie.ofMask (nat_lit 0xf), C := (0, 0), KC := (D.Tie.ofMask (nat_lit 0xd), D.Tie.ofMask (nat_lit 0xf)), R := [] }
+    [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨5, []⟩] 0
+    { params := [(.inp, .int)], resTy := .int, resOwn := false, lends := [], rholds := [],
+      outHolds := [], nvars := 5,
+      body := .block (.seq (.letv 3 (.expr (.var 0))
+        (.letv 2 (.expr .any) (.seq (.ite .any (.assign 1 (.expr (.var 0))) .panic)
+          (.assign 1 (.expr .any))))) (.exit 0)) } =
+      true := by
+  decide
+
+/-- The same record for a branch whose second arm goes on (`.skip`) is
+    refused: that arm needs its own way through the graph. -/
+example : FnEmb.ok
+  { J := false, own := [], rv := [], regs := [], n := 5,
+    e := (.scope (0, 0) (nat_lit 0xc, nat_lit 0xf) [] (.block (.seq (0, 0) (nat_lit 0xc, nat_lit 0xf) (.bind [] (0, 0) (nat_lit 0x8, nat_lit 0xf) (.scope (0, 0) (nat_lit 0xc, nat_lit 0xf) [] (.bind [] (0, 0) (nat_lit 0xc, nat_lit 0xf) (.scope (0, 0) (nat_lit 0xc, nat_lit 0xf) [] (.seq (0, 0) (nat_lit 0xc, nat_lit 0xf) (.iteP (.assign [])) (.assign [])))))) (.exit [])))),
+    z0 := D.Tie.ofMask (nat_lit 0xf), C := (0, 0), KC := (D.Tie.ofMask (nat_lit 0xd), D.Tie.ofMask (nat_lit 0xf)), R := [] }
+    [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨5, []⟩] 0
+    { params := [(.inp, .int)], resTy := .int, resOwn := false, lends := [], rholds := [],
+      outHolds := [], nvars := 5,
+      body := .block (.seq (.letv 3 (.expr (.var 0))
+        (.letv 2 (.expr .any) (.seq (.ite .any (.assign 1 (.expr (.var 0))) .skip)
+          (.assign 1 (.expr .any))))) (.exit 0)) } =
+      false := by
+  decide
+
 end D.Tie

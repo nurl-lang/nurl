@@ -557,6 +557,12 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
       Walk cfg A [] A1 → EmbE J P cfg own rv Γ a A1 K C KC →
       Walk cfg A [] A2 → EmbE J P cfg own rv Γ b A2 K C KC →
       EmbE J P cfg own rv Γ (.ite c a b) A K C KC
+  /-- a branch whose other arm panics (a bounds check the graph makes inside
+      a call): no run that ends normally or takes an exit goes through a
+      panic, so the arm that goes on is placed from where the branch starts,
+      and the graph needs no edge for it -/
+  | iteP {Γ : XS} {c : Expr} {a : SK} {A C : Nat × Nat} {K KC : SZ} :
+      EmbE J P cfg own rv Γ a A K C KC → EmbE J P cfg own rv Γ (.ite c a .panic) A K C KC
   | while {Γ : XS} {c : Expr} {s : SK} {A B C : Nat × Nat} {K H : SZ} :
       SZ.le K H → Walk cfg A [] B → EmbE J P cfg own rv Γ s B H A H → Walk cfg A [] C →
       EmbE J P cfg own rv Γ (.while c s) A K C H
@@ -686,6 +692,8 @@ inductive EAE where
   | bind (q : List D.JOp) (B : Nat × Nat) (KB : SM) (body : EAE)
   | scope (B : Nat × Nat) (KB : SM) (q : List D.JOp) (body : EAE)
   | ite (A1 A2 : Nat × Nat) (a b : EAE)
+  /-- a branch whose second arm panics: the first arm's positions -/
+  | iteP (a : EAE)
   | while (B : Nat × Nat) (H : SM) (body : EAE)
   | block (body : EAE)
   | exit (q : List D.JOp)
@@ -776,6 +784,10 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
     | .ite _ a b =>
       wk cfg n A [] A1 && embBX J P cfg own rv n Γ a ea A1 KA C KC && wk cfg n A [] A2 &&
         embBX J P cfg own rv n Γ b eb A2 KA C KC
+    | _ => false
+  | Γ, s, .iteP e, A, KA, C, KC =>
+    match s with
+    | .ite _ a .panic => embBX J P cfg own rv n Γ a e A KA C KC
     | _ => false
   | Γ, s, .while B H e, A, KA, C, KC =>
     match s with

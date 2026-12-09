@@ -299,6 +299,9 @@ public import D.EmbCert
   either of two alike points runs the same operations (`D.Tie.Walk.atEq`), so `EmbE.sound`
   ends at a point alike to the body's end (`EOut.move`), and such a point is a returning end
   when the end is (`D.Tie.RetAt.atEq`).
+  A branch whose second arm panics (a bounds check nurlc makes inside a call, with no branch
+  in the graph) places its first arm from where the branch starts (`EmbE.iteP`, record
+  `EAE.iteP`): no lowering runs through a panic, so the second arm needs no way of its own.
   `D.Tie.FnEmb.ok_sound` gives the body, that start, its embedding (`EmbE`) to the end of a
   returning block (`D.Tie.RetAt`: a block with no successor that returns, as `D.PathIn.ret`
   ends a path, decided by `D.Tie.retAtB`) and the booleans `D.Tie.stepsK_lowered_at` takes:

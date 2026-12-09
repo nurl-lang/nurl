@@ -42,6 +42,12 @@
   - **Pinned examples:** `formal/D/EmbCert.lean` gains an early return. It is accepted, and refused when the last exit lands at a block with a successor. A nurl-cert test pins `int_recursion_early_return`'s `fib` and `main`.
   - **Coverage:** 29 → 33 of 66: `fib`, its `main`, `pick` (lent back by a forwarder), and the loop `f` whose owner is moved only on its early return.
 
+- **Phase D places a bounds check made inside a call (AGORA-1130).** `vec_put` and `vec_reserve` check their index and panic past the end. A2 reads the check as `.ite c a .panic`, but nurlc's graph has no branch for it. The embedding stopped with "a branch that is not at the end of a block with two successors".
+  - **Formal:** the new rule `EmbE.iteP` places the first arm from where the branch starts. It is sound because no `LowK` derivation runs through `.panic`: in `EmbE.sound_out`, the `iteT` case goes through the arm and the `iteF` case is empty. Record `D.Tie.EAE.iteP`, checked by `embBX` on the first arm. This is a format addition, so there is nothing to migrate. No theorem was weakened and no axiom was added.
+  - **tv_embed:** a branch whose second arm panics is tried as `.iteP` first, wherever it stands. At a block's end the graph's branch may belong to the next statement. If that try fails there, the two-way placement is tried as before.
+  - **Pinned examples:** `formal/D/EmbCert.lean` gains a checked index write placed inside one block. The same record is refused when the second arm goes on (`.skip`). A nurl-cert test pins `vec_numbers_stored_by_index`'s `.iteP`.
+  - **Coverage:** 33 → 35 of 66: `vec_numbers_stored_by_index` and `vec_reserved_then_pushed`.
+
 ### Fixed
 
 - **tv_embed: a scope node's slot sets were owned twice.** In `__te_emb`, a scope whose body cannot end normally passed `. rb k1` and `. rb k2` by value into `__te_node`, which stores them, and then returned the same vectors in its `TeR`. The ownership checker on this branch rejects this as a use after a move. It now passes copies (`__te_copy`), as the neighbouring cases already do.

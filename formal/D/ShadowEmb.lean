@@ -242,9 +242,11 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   | iteT _ ih =>
     intro Γ A C KA KC he; cases he with
     | ite w1 h1 _ _ => simpa using (ih h1).pre w1 (ShRun.nil _ _)
-  | iteF _ ih =>
+    | iteP h1 => exact ih h1
+  | iteF hb ih =>
     intro Γ A C KA KC he; cases he with
     | ite _ _ w2 h2 => simpa using (ih h2).pre w2 (ShRun.nil _ _)
+    | iteP _ => cases hb
   | whileExit =>
     intro Γ A C KA KC he; cases he with
     | «while» hle _ _ w2 => exact ⟨C, [], .refl _ _, w2, (ShRun.nil _ _).weaken hle (SZ.le_refl _)⟩

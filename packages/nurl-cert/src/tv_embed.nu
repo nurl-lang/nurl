@@ -1279,6 +1279,7 @@ $ `tv_core.nu`
 : i EAN_BLOCK 6
 : i EAN_EXIT 7
 : i EAN_ASSIGN 8
+: i EAN_ITEP 9
 
 // The graph (in the term's variables), what the checks decide, the
 // positions' nodes (`D.Tie.EAE`), the blocks' landings while their end is
@@ -1741,7 +1742,19 @@ $ `tv_core.nu`
     } {}
     ? == kind SKN_ITE {
         : TvBlock blk ( vec_at [TvBlock] . c cfg ai )
-        ? | != ak ( vec_len [TvOp] . blk ops ) != ( vec_len [i] . blk succs ) 2 {
+        : b atend & == ak ( vec_len [TvOp] . blk ops ) == ( vec_len [i] . blk succs ) 2
+        // (a branch whose second arm panics, a bounds check the graph makes
+        // inside a call: its first arm from here, `EmbE.iteP`; tried first
+        // even at a block's end, where the graph's branch may be the next
+        // statement's, and if it fails there, as a branch of the graph)
+        ? == ( vec_at [i] . sk kind ( vec_at [i] . sk b n ) ) SKN_PANIC {
+            : TeR ra ( __te_emb c sk g ( vec_at [i] . sk a n ) ai ak k1 k2 want wi wk wantk w1 w2 )
+            ? . ra ok {
+                ^ @ TeR { T . ra ci . ra ck . ra k1 . ra k2 ( __te_node c EAN_ITEP 0 0 ( vec_new [i] ) ( vec_new [i] ) none . ra e -1 ) }
+            } {}
+            ? ! atend { ^ ra } {}
+        } {}
+        ? ! atend {
             ^ ( __te_bad c `a branch that is not at the end of a block with two successors` )
         } {}
         : i na ( vec_at [i] . sk a n )
@@ -2038,6 +2051,11 @@ $ `tv_core.nu`
         ? ( __te_no_normal sk body ) { ^ inner } {}
         ^ & inner ( __te_chunk_ok c fuel bi bk b1 b2 ( __te_end_ops . c own x ) q ci ck c1 c2 )
     } {}
+    ? == ek EAN_ITEP {
+        ? != kind SKN_ITE { ^ F } {}
+        ? != ( vec_at [i] . sk kind ( vec_at [i] . sk b n ) ) SKN_PANIC { ^ F } {}
+        ^ ( __te_check c sk ( vec_at [i] . sk a n ) g ea ai ak k1 k2 ci ck c1 c2 )
+    } {}
     ? == ek EAN_ITE {
         ? != kind SKN_ITE { ^ F } {}
         : ( Vec TvOp ) none ( vec_new [TvOp] )
@@ -2218,6 +2236,10 @@ $ `tv_core.nu`
         ( string_push_char o 32 )
         ( __te_ops_text o q )
         ( string_push_char o 32 )
+        ( __te_eae_text c o ea )
+    } {}
+    ? == ek EAN_ITEP {
+        ( string_push_str o `.iteP ` )
         ( __te_eae_text c o ea )
     } {}
     ? == ek EAN_ITE {

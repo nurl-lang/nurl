@@ -2401,6 +2401,13 @@ if grep -q "^-- embedded: __nurl_fn.fib (fn0, graph 0)$" "$SE" && grep -q "^-- e
     && grep -q "(.exitAt \[\] (" "$SE" && grep -q "drops_embedded :" "$SE"; then
     ok "Phase D: int_recursion_early_return's fib and main, their exits landing in different return blocks, are placed (AGORA-1130)"
 else bad "Phase D: int_recursion_early_return's fib and main are placed"; grep "embedded" "$SE" | head -4; fi
+# A bounds check nurlc makes inside a call (`vec_put`'s index, panicking past
+# the end) has no branch in the graph: A2's `.ite c a .panic` places its
+# first arm from where the branch starts (`EmbE.iteP`, AGORA-1130)
+SP="$TMP/progs/vec_numbers_stored_by_index/vec_numbers_stored_by_index.cert/Drops.lean"
+if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$SP" && grep -q "(.iteP (" "$SP" && grep -q "drops_embedded :" "$SP"; then
+    ok "Phase D: vec_numbers_stored_by_index's main, its index write's bounds check a branch the graph does not make, is placed (AGORA-1130)"
+else bad "Phase D: vec_numbers_stored_by_index's main is placed"; grep "embedded" "$SP" | head -4; fi
 # A binding to a view (`slice_from_vec`) is read like an expression's
 # (`SK.letLend`): vlen's body is read past it, and vlen is placed as a call
 # runs it: its `in` parameter's scope (`SK.rbind`) is entered past the
