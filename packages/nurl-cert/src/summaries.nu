@@ -215,7 +215,10 @@ $ `coreir.nu`
                 }
                 ? >= cidx 0 {
                     : String callee ( vec_at [String] . fn words cidx )
-                    ? ! ( __sm_in_list own ( string_data callee ) ) {
+                    // (AGORA-1187: a library function the program takes in
+                    // as an assumed stub is a function of the program's, with
+                    // its own `assumed-fn` row, not a library call)
+                    ? ! | ( __sm_in_list own ( string_data callee ) ) ( __sm_in_list assumed_names ( string_data callee ) ) {
                         : i ri ( __sm_match table ( string_data callee ) )
                         ? >= ri 0 {
                             ( vec_put [i] used ri 1 )

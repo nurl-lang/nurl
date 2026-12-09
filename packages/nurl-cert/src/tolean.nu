@@ -460,6 +460,8 @@ $ `coreir.nu`
 
 @ __name TlMod m i p → s { ^ ( string_data . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) name ) }
 
+@ __file TlMod m i p → s { ^ ( string_data . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) file ) }
+
 @ __ret TlMod m i p → s { ^ ( string_data . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) ret ) }
 
 @ __np TlMod m i p → i { ^ . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) np }
@@ -6349,6 +6351,18 @@ $ `coreir.nu`
         } {}
         = l + l 1
     }
+    // (AGORA-1187) a library function taken in as a stub: its statements
+    // are left out, so what it changes is read off its summary, as a call
+    // of it is classed (`__stub_rv`): through a borrow unless its body was
+    // summarised whole and changes, reallocates, drops and takes `inout`
+    // nothing
+    ? ( __sw ( __file m p ) `stdlib/` ) {
+        : s ln ( __name m p )
+        : i si ( core_sum_index . m ir ln )
+        = has_thru ! & & >= si 0 ( __eq ( __sval m ln `body_done` `` ) `1` )
+        & ! ( __shas m ln `mutates` ) & ! ( __shas m ln `reallocs` )
+        & ! ( __shas m ln `ireallocs` ) & ! ( __shas m ln `drops` ) ! ( __shas m ln `inout` )
+    } {}
     : ~ String s ? has_thru ( string_from `(.edit true 0 (.trunc (.lit 0)))` ) ( string_from `.skip` )
     : ~ i q - ( vec_len [i] callees ) 1
     ~ >= q 0 {
@@ -6391,6 +6405,13 @@ $ `coreir.nu`
     ^ ( __ok ( __f3 `%    outHolds := [%], body := %, nvars := 0 }` ( string_data a ) ( string_data oh ) ( string_data body ) ) )
 }
 
+// __fn_lean_safe, but a library function taken in (AGORA-1187) is never
+// translated: it is assumed, by a stub made from its signature and summary.
+@ __fn_lean_lib TlMod m inout TlSt t i p → !String String {
+    ? ( __sw ( __file m p ) `stdlib/` ) { ^ @ !String String { F ( __f1 `%: a library function, assumed` ( __name m p ) ) } } {}
+    ^ ( __fn_lean_safe m t p )
+}
+
 // One function's term (`__fn_init`, then `__lean`), or why not.
 @ __fn_lean TlMod m inout TlSt t i p → !String String {
     \ ( __fn_init m t p )
@@ -6416,17 +6437,80 @@ $ `coreir.nu`
 // another's fields copies the whole core IR, which took a quarter of a
 // large program's translation and two more copies of the IR in memory
 // (AGORA-1049).
-@ __mod_base CoreIR ir → TlMod {
+@ __mod_base CoreIR ir → TlMod { ^ ( __mod_base_x ir ( map_new [String i] ) F ) }
+
+// Function `fn` with its statements left out: its header and variables.
+@ __fn_header CoreFn fn → CoreFn {
+    ^ @ CoreFn { ( string_clone . fn name ) ( string_clone . fn ret ) . fn np . fn line ( string_clone . fn file ) . fn flags ( string_clone . fn template )
+        ( vec_clone [CoreVar] . fn vars ) ( vec_clone [i] . fn vids ) ( vec_clone [i] . fn vrec ) ( vec_new [String] ) ( __vec1 0 ) ( vec_new [String] ) ( __vec1 0 ) }
+}
+
+@ __vec1 i x → ( Vec i ) {
+    : ( Vec i ) v ( vec_new [i] )
+    ( vec_push [i] v x )
+    ^ v
+}
+
+// (AGORA-1187) The library functions the program's own functions call
+// (`call f`, a word of a statement) that the program takes in as assumed
+// stubs: of the standard library's file, named like no library call the
+// translation lowers (`__lib_call_name`) and no destructor, and not in
+// `excl` (those whose stub cannot be built). One flag a function.
+@ __lib_stubs CoreIR ir ( HashMap String i ) excl → ( Vec b ) {
+    : i nall ( vec_len [CoreFn] . ir fns )
+    : ( Vec b ) take ( vec_new [b] )
+    : ( HashMap String i ) lib ( map_new [String i] )
+    : ~ i k 0
+    ~ < k nall {
+        : CoreFn fn ( vec_at [CoreFn] . ir fns k )
+        ( vec_push [b] take F )
+        : s nm ( string_data . fn name )
+        ? & & & ( __sw ( string_data . fn file ) `stdlib/` ) ! ( __lib_call_name nm ) ! ( __sw nm `drop__` ) < ( __mget excl nm ) 0 {
+            ? < ( __mget lib nm ) 0 { ( __mset lib nm k ) } {}
+        } {}
+        = k + k 1
+    }
+    = k 0
+    ~ < k nall {
+        : CoreFn fn ( vec_at [CoreFn] . ir fns k )
+        ? ! ( __sw ( string_data . fn file ) `stdlib/` ) {
+            : i nl - ( vec_len [i] . fn wstart ) 1
+            : ~ i l 0
+            ~ < l nl {
+                : i nw ( core_nwords fn l )
+                : ~ i j 0
+                ~ < + j 1 nw {
+                    ? ( __eq ( core_word fn l j ) `call` ) {
+                        : i g ( __mget lib ( core_word fn l + j 1 ) )
+                        ? >= g 0 { : b _t ( vec_set [b] take g T ) } {}
+                        = j + j 2
+                    } { = j + j 1 }
+                }
+                = l + l 1
+            }
+        } {}
+        = k + k 1
+    }
+    ^ take
+}
+
+// The module of core IR `ir`, with the library functions `__lib_stubs`
+// takes (`lib`) as functions of the program whose statements are left out:
+// each is assumed, by a stub made from its header, its variables and its
+// summary alone.
+@ __mod_base_x CoreIR ir ( HashMap String i ) excl b lib → TlMod {
     : ( Vec i ) prog ( vec_new [i] )
     : ( HashMap String i ) names ( map_new [String i] )
     : ( HashMap String i ) dtor ( map_new [String i] )
     : i nall ( vec_len [CoreFn] . ir fns )
+    : ( Vec b ) take ? lib ( __lib_stubs ir excl ) ( vec_new [b] )
     : ~ i k 0
     ~ < k nall {
         : CoreFn fn ( vec_at [CoreFn] . ir fns k )
+        : b tk & lib ( vec_at [b] take k )
         // a library function: its file starts with `stdlib/` (caps.nu's
         // `__cp_is_lib` is the same rule: N.cap's indices are these)
-        ? ! ( __sw ( string_data . fn file ) `stdlib/` ) {
+        ? | tk ! ( __sw ( string_data . fn file ) `stdlib/` ) {
             ( __mset names ( string_data . fn name ) ( vec_len [i] prog ) )
             ( vec_push [i] prog k )
             // a `% Drop` of the program's own: it runs at the end of every
@@ -6438,6 +6522,18 @@ $ `coreir.nu`
         } {}
         = k + k 1
     }
+    // (AGORA-1187) a library function taken in: its statements left out,
+    // what C.Elab reads of it
+    ? lib {
+        = k 0
+        ~ < k nall {
+            ? ( vec_at [b] take k ) {
+                : CoreFn sf ( __fn_header ( vec_at [CoreFn] . ir fns k ) )
+                : b _s ( vec_set [CoreFn] . ir fns k sf )
+            } {}
+            = k + k 1
+        }
+    } {}
     : i nty ( vec_len [CoreTy] . ir tys )
     = k 0
     ~ < k nty {
@@ -6591,7 +6687,36 @@ $ `coreir.nu`
     //   destructor the translation does not see (`d`).
     // The standard library's functions are A2's constructs (`intrinsic`),
     // not bodies to check: their code is phase B's.
-    : ~ TlMod mm ( __mod_base ir )
+    // (AGORA-1187) a conditional translation (`all`) takes in the library
+    // functions the program's own call, each assumed by a stub; one whose
+    // stub cannot be built (its signature is outside the translation) is
+    // left out, so a call of it is refused as before, and the module is
+    // made again without it
+    : ( HashMap String i ) excl ( map_new [String i] )
+    : ~ TlMod mm ( __mod_base_x ir excl all )
+    : ~ b filled F
+    ? all {
+        ( __mod_fill mm )
+        = filled T
+        : ~ TlSt ts ( __st_new mm )
+        : ( Vec TlStub ) sstubs ( vec_new [TlStub] )
+        : ~ i ne 0
+        : ~ i q 0
+        ~ < q ( vec_len [i] . mm prog ) {
+            ? ( __sw ( __file mm q ) `stdlib/` ) {
+                ?? ( __fn_stub mm ts q `a library function, assumed` sstubs ) {
+                    T _l → {}
+                    F _e → { ( __mset excl ( __name mm q ) 1 ) = ne + ne 1 }
+                }
+            } {}
+            = q + q 1
+        }
+        ? > ne 0 {
+            : CoreIR ir2 \ ( core_read_strict text )
+            = mm ( __mod_base_x ir2 excl all )
+            = filled F
+        } {}
+    } {}
     : i nfn ( vec_len [i] . mm prog )
     // A function of the program's own named like a library call (a program
     // that does not import the library's module may define its own
@@ -6610,7 +6735,7 @@ $ `coreir.nu`
     }
     : i main_ix ( __mget . mm names `main` )
     ? < main_ix 0 { ^ @ !String String { F ( string_from `no main` ) } } {}
-    ( __mod_fill mm )
+    ? ! filled { ( __mod_fill mm ) } {}
     : ~ TlSt t ( __st_new mm )
     // (A3: a program that spawns is decided by A3's checker, C.Cert3)
     : ~ String out ( string_from ? . mm threaded `import C.Cert3\nopen A2 C\n\n` `import C.A2Prog\nopen A2 C\n\n` )
@@ -6622,6 +6747,7 @@ $ `coreir.nu`
     ( vec_push [i] reached 1 )
     : ~ i p 0
     : ~ String first ( string_new )
+    : ~ String first_own ( string_new )
     : ~ b failed F
     : ~ b stub_ok all
     : ( Vec i ) assumed ( vec_new [i] )
@@ -6630,7 +6756,7 @@ $ `coreir.nu`
         : i nexp0 ( vec_len [String] . t expanding )
         ( vec_clear [String] cur )
         ( vec_push [String] cur ( string_from ( __name mm p ) ) )
-        ?? ( __fn_lean_safe mm t p ) {
+        ?? ( __fn_lean_lib mm t p ) {
             T l → {
                 ( string_push_str out `def fn` )
                 ( string_push_int out p )
@@ -6646,6 +6772,9 @@ $ `coreir.nu`
                     = first ( string_clone e )
                     = failed T
                 } {}
+                // (a library function taken in is assumed by design: the
+                // reason the program is refused for is an own function's)
+                ? & == 0 ( string_len first_own ) ! ( __sw ( __file mm p ) `stdlib/` ) { = first_own ( string_clone e ) } {}
                 ? & stub_ok ! ( string_starts_with e `internal: ` ) {
                     ?? ( __fn_stub mm t p ( string_data e ) stubs ) {
                         T sl → {
@@ -6676,6 +6805,7 @@ $ `coreir.nu`
     : b cond & & & failed stub_ok > na 0 < na nfn
     ? & failed ! cond {
         ( vec_clear [TlStub] stubs )
+        ? > ( string_len first_own ) 0 { ^ @ !String String { F first_own } } {}
         ^ @ !String String { F first }
     } {}
     // one interface per closure type: the receiver (the closure, lent),
