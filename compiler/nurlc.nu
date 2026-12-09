@@ -87531,7 +87531,7 @@ unsafe @ __replaces_note_io i syms s name s field → v {
 // `recover` (AGORA-1189, review of github#2697). Its release after the
 // store, or before the index check panics, frees the buffer, and that
 // ends the registration (nurl_free).
-@ __st_tmp_journal i cg s fl s pt s pv → v {
+@ __st_tmp_journal i syms i cg s fl s pt s pv → v {
     ? == 0 ( nurl_str_len fl ) { ^ v } {}
     : s done ( nurl_cg_lbl cg `st_tmp_jdone` )
     ? ! ( seq fl `true` ) {
@@ -87547,6 +87547,9 @@ unsafe @ __replaces_note_io i syms s name s field → v {
     ( mem_journal_push_slice_buf cg pt pv raw )
     ( nurl_print `  br label %` ) ( nurl_print done ) ( nurl_print `\n` )
     ( emit ( nurl_str_cat done `:` ) )
+    // (the block the index and value go on in: a short-circuit `&` or
+    // `|` there names it as its phi's predecessor)
+    ( nurl_sym_def syms `__cur_lbl__` done )
 }
 
 // The value of a store into a slice a call made, `= . ( mk ) k v`: the
@@ -87657,7 +87660,7 @@ inline @ gen_field_store i lex i syms i cg → s {
     // as a read of it does (__mb_slice_tmp_flag). Left to no one, the
     // slice leaked on every run.)
     : s __st_fl ? & ! nested == __st_tt TT_LPAREN ( __mb_slice_tmp_flag syms cg __st_tt `` T pt ) ``
-    ( __st_tmp_journal cg __st_fl pt pv )
+    ( __st_tmp_journal syms cg __st_fl pt pv )
     ? != 0 g_core_live { ( core_store_elem syms pt lex ) } {}
     // A write through a pointer into a parameter's storage changes that
     // parameter (the mutation summary; raw provenance).
