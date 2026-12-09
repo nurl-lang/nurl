@@ -1,0 +1,20 @@
+COMPILE OK
+LINK OK
+EXIT 51
+OUTPUT
+a
+zero
+some0
+param
+own
+bb
+one
+some
+own
+param
+bb
+many
+some
+own
+own
+param
