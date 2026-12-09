@@ -45,7 +45,7 @@ $ `../src/chunked.nu`
 }
 
 @ test_request → v {
-    : ( Vec u ) buf ( bytes_from_str `\r\nGET /a/b?x=1 HTTP/1.1\r\nHost: example.com \r\nContent-Length: 0\r\nX-Other:\tv1 v2\r\nConnection: keep-alive, Upgrade\r\nUpgrade: websocket\r\n\r\nNEXT` )
+    : ( Vec u ) buf ( bytes_from_str `\r\nGET /A/b?X=1 HTTP/1.1\r\nHost: example.com \r\nContent-Length: 0\r\nX-Other:\tv1 v2\r\nConnection: keep-alive, Upgrade\r\nUpgrade: websocket\r\n\r\nNEXT` )
     : ( Slice u ) b ( slice_from_vec [u] buf )
     : i end ( hd_find_end b 0 )
     ( check == end - ( vec_len [u] buf ) 4 `find_end stops before the pipelined bytes` )
@@ -54,7 +54,7 @@ $ `../src/chunked.nu`
         F st → { ( check F `request parses` ) }
         T h → {
             ( check == . h method ( hd_method_get ) `method GET` )
-            ( check ( slice_bytes_eq ( slice_window [u] b . h t_off . h t_len ) ( slice_of_str `/a/b?x=1` ) ) `target, byte for byte` )
+            ( check ( slice_bytes_eq ( slice_window [u] b . h t_off . h t_len ) ( slice_of_str `/A/b?X=1` ) ) `target, byte for byte (case kept)` )
             ( check == . h minor 1 `HTTP/1.1` )
             ( check ( hd_ci_eq b . h host_off . h host_len `example.com` ) `host trimmed` )
             ( check == . h clen 0 `content-length 0` )

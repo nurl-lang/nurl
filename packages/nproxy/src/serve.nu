@@ -64,10 +64,8 @@ $ `static.nu`
         ? > have 0 {
             : i end ( hd_find_end ( slice_from_vec [u] rb ) scanned )
             ? >= end 0 {
-                ? != deadline 0 {
-                    ( tcp_set_read_deadline . cx c 0 )
-                    ( tcp_set_timeout . cx c . . rt cfg idle_ms )
-                } {}
+                // (clearing gives the socket its idle timeout back)
+                ? != deadline 0 { ( tcp_set_read_deadline . cx c 0 ) } {}
                 ? > end max { ^ -2 } {}
                 ^ end
             } {}
@@ -210,6 +208,10 @@ $ `static.nu`
 // Releasing them on every wait instead measured 8 % more CPU a request.
 // (A socket's timeout is a number the fiber's waits read: setting it
 // costs no system call.) F: the connection is done.
+// Over TLS a record that is partly here is bounded as a whole by the
+// socket's timeout (std/tls.nu __fill), so a peer dripping one record's
+// bytes holds neither stage past its time; no clock is read while
+// records arrive whole.
 @ __sv_await Rt rt inout Cx cx ( Vec u ) rb → b {
     : i idle . . rt cfg idle_ms
     : i hold ? < idle 100 idle 100

@@ -173,8 +173,14 @@ lacks "a nominated X-Forwarded-For is not kept" "$XFF" "6.6.6.6"
 expect "2 MiB response" "$(curl -s "$H/big" | wc -c | tr -d ' ')" "2097152"
 expect "upstream status" "$(code "$H/status/418")" "418"
 expect "body over the limit" "$(head -c 1100000 /dev/zero | curl -s -o /dev/null -w '%{http_code}' --data-binary @- "$H/echo")" "413"
-C1=$(curl -sf "$H/conn" || echo x); C2=$(curl -sf "$H/conn" || echo y); C3=$(curl -sf "$H/conn" || echo z)
-case "$C1$C2$C3" in *[!0-9]*) fail "connection ids: [$C1 $C2 $C3]" ;; esac
+# each answered 200 with a nonempty number, then compared
+conn_id() {
+    local r; r=$(curl -s -w '\n%{http_code}' "$H/conn") || r=""
+    [ "${r##*$'\n'}" = 200 ] || { echo "status:${r##*$'\n'}"; return; }
+    echo "${r%$'\n'*}"
+}
+C1=$(conn_id); C2=$(conn_id); C3=$(conn_id)
+for c in "$C1" "$C2" "$C3"; do case "$c" in ''|*[!0-9]*) fail "connection ids: [$C1 $C2 $C3]" ;; esac; done
 expect "upstream connection reused" "$C1 $C2" "$C3 $C3"
 expect "dead upstream" "$(code "$H/dead/x")" "502"
 PIPE=$(printf 'GET /health HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n' | curl -s --max-time 3 telnet://127.0.0.1:$P_HTTP || true)

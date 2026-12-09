@@ -126,3 +126,23 @@ was measured the same way against the first round's build, alternated:
 proxied 34.43 / 34.90 / 35.20 µs before, 34.97 / 34.43 / 34.23 µs after;
 fixed answer 19.53 / 19.33 µs before, 19.30 / 19.97 µs after. Both are
 unchanged within noise.
+
+The third round (TLS records bounded as a whole by the socket's timeout;
+read deadlines keep the socket's own timeout) was measured against the
+second round's build, alternated, CPU time and instructions per request
+(`perf stat -e instructions:u,instructions:k` on the proxy over a fixed
+number of requests):
+
+| | CPU µs before | CPU µs after | user instr. before → after | kernel instr. before → after |
+|---|---:|---:|---:|---:|
+| HTTPS keep-alive, fixed answer | 23.30–23.45 | 23.55–24.10 | 14 294 → 14 368 | 29 142 → 29 131 |
+| proxied, plain | 34.40–34.63 | 34.67–35.20 | 17 125 → 17 200 | 58 989 → 59 004 |
+| fixed answer, plain | 19.27–19.33 | 19.20 | | |
+
+The work per request is unchanged within 0.5 % of user instructions
+(+75, 0.2 % of the total with the kernel's). The CPU time moved 1–2 %
+on the TLS and proxied paths, which the instruction counts put down to
+code placement rather than work. A first attempt that set absolute
+deadlines around nproxy's idle waits read the clock on every keep-alive
+request and cost 2 % in instructions-backed time; the bound moved into
+the record layer, where no clock is read while records arrive whole.

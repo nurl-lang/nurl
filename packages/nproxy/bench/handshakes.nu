@@ -33,7 +33,11 @@ $ `stdlib/std/time.nu`
     : i g ( tcp_tls_group c )
     // no group: a TLS 1.2 fallback, not the handshake measured here
     ? == g 0 { ^ -1 } {}
-    ?? ( tcp_write_str c req ) { T _ → {} F _ → { ^ -1 } }
+    // the request's write too, by the time left (the socket's timeout)
+    : i wl - until ( monotonic_ms )
+    ? <= wl 0 { ^ -2 } {}
+    ( tcp_set_timeout c wl )
+    ?? ( tcp_write_str c req ) { T _ → {} F e → { ^ ?? e { NetTimeout → -2 _ → -1 } } }
     : ( Vec u ) got ( vec_new [u] )
     ~ T {
         ?? ( tcp_read_into c got 4096 ) {
@@ -75,7 +79,7 @@ $ `stdlib/std/time.nu`
             ~ < ( monotonic_ms ) until {
                 : i g ( __one port ( string_data r ) until )
                 // -2: the run ended first (not a failure, not counted)
-                ? == g -2 { break } {}
+                ? | == g -2 >= ( monotonic_ms ) until { break } {}
                 ? < g 0 { ( atomic_add bad 1 ) } {
                     ( atomic_add ok 1 )
                     ? == g 4588 { ( atomic_add pq 1 ) } {}

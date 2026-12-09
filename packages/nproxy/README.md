@@ -31,7 +31,10 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   them by default: whoever controls the root controls where they lead.
   `If-None-Match` lists are compared weakly, tag by tag. The `ETag` is
   the modification time to the nanosecond and the length, so a file
-  replaced with one of the same length gets a new tag. A FIFO or device
+  replaced with one of the same length gets a new tag when its stored
+  modification time changes. A deploy that keeps timestamps (`cp -p`,
+  `rsync -t`) and a length keeps the old tag too: give such assets
+  versioned names. A FIFO or device
   under the root is refused without the open waiting on it.
 - **Fixed answers.** A location can return a status with a body, or a
   redirect.

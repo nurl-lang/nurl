@@ -28,10 +28,12 @@
   (monotonic ms) for reads on a connection, until it is cleared with 0.
   A read waits at most until then and fails with `NetTimeout` after it,
   however the peer spreads its bytes. Over TLS a record that arrives in
-  pieces is bounded as a whole. `tcp_read_into`, `tcp_read_chunk` and
-  `tcp_read_chunk_async` keep it. A socket timeout bounds each wait
-  alone; a peer that sends a byte just inside it can hold a read open
-  indefinitely, which this deadline prevents.
+  pieces is bounded as a whole, kTLS receive included. `tcp_read_into`,
+  `tcp_read_chunk` and `tcp_read_chunk_async` keep it. A socket timeout
+  bounds each wait alone; a peer that sends a byte just inside it can
+  hold a read open indefinitely, which this deadline prevents. The
+  socket's timeout still bounds each wait when it is sooner, and is the
+  socket's again once the deadline is cleared.
 
 ### Changed
 
@@ -44,6 +46,16 @@
   where it held the reservation (4 KiB for a 4096-byte read) for as long
   as the connection stayed idle. A buffer that already has capacity
   keeps it, as before. The result of the read is unchanged.
+- **A TLS record that is partly here is bounded as a whole by the
+  socket's timeout** (`stdlib/std/tls.nu`). The bound starts at the first
+  wait for the rest of the record and spans its header and body, until
+  the record is consumed. Before, each socket read restarted the
+  timeout, so a peer that sent a record a byte at a time, each inside
+  the timeout, held the read for as long as it kept them coming. No
+  clock is read while records arrive whole. A TLS read that stops on
+  time reports `NetTimeout` on every path (a timeout, this bound, a
+  deadline). Connections over a transport keep their transport's
+  timeouts.
 - **A TLS server handshake (`tcp_conn_complete_tls`, `tls_accept*`) is
   bounded by the socket's timeout as a whole.** With a timeout set on
   the socket before the handshake, the whole exchange has that long. A
@@ -71,7 +83,8 @@
   per record, and every socket read inside that record got all of it
   again. A peer that sent a record's bytes slowly, each within the time
   left, could hold the handshake well past its deadline. The time left
-  is now read before every socket read.
+  is now read before every socket read and every wait, a wait after a
+  wake whose bytes another reader took included.
 - **`tcp_read_chunk` and `tcp_read_chunk_async` with `max` 0 on a TLS
   connection** return an empty buffer, as on a plain one. They returned
   `NetClosed`.

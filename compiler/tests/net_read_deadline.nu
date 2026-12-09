@@ -8,6 +8,10 @@
 //      a 300 ms deadline (the socket's timeout again 5 s) the record
 //      read ends with NetTimeout on time, not NetRead.
 //   3. A cleared deadline (0): reads go on as before.
+//   4. A socket timeout sooner than the deadline still bounds a wait (a
+//      silent peer, a 100 ms timeout, a deadline 5 s away), and is the
+//      socket's again once the deadline is cleared.
+//   5. Nothing asked for, past the deadline: an empty read, no error.
 // requires: live fibers
 
 $ `stdlib/core/string.nu`
@@ -77,6 +81,8 @@ $ `stdlib/ext/env.nu`
     : i pport ( __port plain )
     : TcpListener tls ?? ( tcp_listen_tls `127.0.0.1` 0 cp kp ) { T l → l F _ → { ^ 3 } }
     : i tport ( __port tls )
+    : TcpListener quiet ?? ( tcp_listen `127.0.0.1` 0 ) { T l → l F _ → { ^ 4 } }
+    : i qport ( __port quiet )
 
     // the dripping peer: a byte every 50 ms for 2 s
     ( spawn \ → v {
@@ -95,6 +101,13 @@ $ `stdlib/ext/env.nu`
     // the silent TLS client: connects, then waits 2 s
     ( spawn \ → v {
         ?? ( tcp_connect_tls `127.0.0.1` tport `localhost` 0 ) {
+            T c → { ( sleep_ms 2000 ) }
+            F _ → {}
+        }
+    } )
+    // the silent plain peer
+    ( spawn \ → v {
+        ?? ( tcp_connect `127.0.0.1` qport ) {
             T c → { ( sleep_ms 2000 ) }
             F _ → {}
         }
@@ -125,6 +138,26 @@ $ `stdlib/ext/env.nu`
                 : i t0 ( monotonic_ns )
                 ( tcp_set_read_deadline c + ( monotonic_ms ) 300 )
                 ( __read_until_err c t0 250 1500 )
+            }
+            F _ → {}
+        }
+        // 4. the sooner socket timeout, kept and given back
+        ?? ( tcp_accept quiet ) {
+            T c → {
+                ( tcp_set_timeout c 100 )
+                : i t0 ( monotonic_ns )
+                ( tcp_set_read_deadline c + ( monotonic_ms ) 5000 )
+                ( __read_until_err c t0 80 1000 )
+                ( tcp_set_read_deadline c 0 )
+                : i t1 ( monotonic_ns )
+                ( __read_until_err c t1 80 1000 )
+                // 5. max 0 past a deadline
+                ( tcp_set_read_deadline c + ( monotonic_ms ) 1 )
+                ( sleep_ms 20 )
+                ?? ( tcp_read_chunk c 0 ) {
+                    T v → { ( __say `empty_read=` ? == ( vec_len [u] v ) 0 `yes` `no` ) }
+                    F e → { ( __say `empty_read=` ( net_err_name e ) ) }
+                }
             }
             F _ → {}
         }
