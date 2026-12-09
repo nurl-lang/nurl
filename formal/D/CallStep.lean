@@ -95,6 +95,12 @@ namespace D.Tie
 open A2 A3
 
 
+/-- The element an edit takes in owns nothing. -/
+def _root_.A2.Edit.Lends (own : Var → Bool) : Edit → Prop
+  | .push y => own y = false
+  | .trunc _ => True
+  | .set _ y => own y = false
+
 /-- The caller's slots it names. -/
 def SK.vars : SK → List Var
   | .skip => []
@@ -115,6 +121,7 @@ def SK.vars : SK → List Var
   | .assignVar x y => [x, y]
   | .loop s => s.vars
   | .push x y => [x, y]
+  | .edit _ x e => x :: e.vars
 
 
 /-- A call or a destructor is in flight only where execution is, and a
@@ -139,6 +146,7 @@ def SK.WF : SK → Prop
   | .assignVar _ _ => True
   | .loop s => s.noMid
   | .push _ _ => True
+  | .edit _ _ _ => True
 
 theorem SK.WF.of_noMid {s : SK} (h : s.noMid) : s.WF := by
   induction s with
@@ -175,6 +183,7 @@ def SK.Calls (P : Prog) (R : List Var) (own : Var → Bool) : SK → Prop
   | .loop s => s.Calls P R own
   -- the element owns nothing: it is copied in, no slot is emptied
   | .push _ y => own y = false
+  | .edit _ _ e => e.Lends own
 
 /-- The call in flight: its result binding, callee, start store and inside. -/
 def SK.call? : SK → Option (Var × Fn × Mem × Stmt)
@@ -315,6 +324,7 @@ inductive LowK (P : Prog) (own : Var → Bool) (rv : Var → Option Var) :
   /-- a push of an element that owns nothing: the `Vec`'s block stays its
       owner's, only what it holds grows -/
   | push {x y : Var} : LowK P own rv (.push x y) none []
+  | edit {b : Bool} {x : Var} {e : Edit} : LowK P own rv (.edit b x e) none []
 
 /-- The slot `y` is an owning slot: its own bit is set, whether or not it
     holds a value now (an owner moved out keeps it). -/
@@ -889,6 +899,62 @@ theorem push_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var →
       (fun z hz => by simp [Mem.set, upd_ne _ _ hz]) hh
     exact .inr ⟨.skip, rfl, trivial, trivial, fun _ h => (List.not_mem_nil h).elim, [], st, ow',
       fun _ p2 h2 => by cases h2; exact .push, rfl, hr', hj', ho'⟩
+
+/-- The step of a change of a `Vec`'s elements through a borrow: it runs no
+    operation. The owner's slot keeps its block, which now holds the new
+    elements: one more (perhaps in a new buffer), fewer (those past the new
+    length freed), one replaced (the old one freed), or none, the value
+    taken in freed (`vec_set` out of range). -/
+theorem edit_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var → Option Var}
+    {b : Bool} {x : Var} {e : Edit} {m m' : Mem} {s' : Stmt} {st : D.JState}
+    {ownMap : Nat → List Nat}
+    (h : Step P m (SK.edit b x e).stmt (.ok m' s')) (hwf : (SK.edit b x e).WF)
+    (hcl : (SK.edit b x e).Calls P R own) (hS : ∀ z ∈ (SK.edit b x e).vars, z ∈ S)
+    (hlt : ∀ y ∈ S, y < m.nv) (hh : HeapOK m') (hr : RelK own S R (.edit b x e) m st ownMap) :
+    DeadX s' ∨ ∃ s2 : SK, s2.stmt = s' ∧ s2.WF ∧ s2.Calls P R own ∧ (∀ z ∈ s2.vars, z ∈ S) ∧
+      ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 →
+        LowK P own rv (.edit b x e) o (ops ++ p2)) ∧
+        runJOps ops st = some st' ∧ RelK own S R s2 m' st' ownMap' := by
+  obtain ⟨hr, hj, ho⟩ : FrameRelR S R m st ownMap ∧ JReg S m st ∧ OwnAgree own S m := hr
+  -- (the element taken in owns nothing: taking it changes nothing)
+  have htake : ∀ {y : Var} {w : Val} {m1 : Mem}, y ∈ S → own y = false →
+      TakeVal m y w m1 → m1 = m := by
+    intro y w m1 hy hoy ht
+    cases ht with
+    | own hsl =>
+      have h1 := (ho y hy _ hsl).trans hoy
+      simp at h1
+    | bor _ _ => rfl
+  -- (the owner's slot given its new value; no other slot changes)
+  have fin : ∀ {M : Mem} {o : Var} {T T' : Val}, (∀ z, M.st z = m.st z) →
+      m.st o = some ⟨true, some T⟩ → HeapOK (M.set o ⟨true, some T'⟩) →
+      DeadX .skip ∨ ∃ s2 : SK, s2.stmt = .skip ∧ s2.WF ∧ s2.Calls P R own ∧
+        (∀ z ∈ s2.vars, z ∈ S) ∧ ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 →
+          LowK P own rv (.edit b x e) o (ops ++ p2)) ∧ runJOps ops st = some st' ∧
+          RelK own S R s2 (M.set o ⟨true, some T'⟩) st' ownMap' := by
+    intro M o T T' hM hx hh'
+    obtain ⟨ow', hr', hj', ho'⟩ := relK_reval hr hj ho hx (by simp [Mem.set]; exact rfl)
+      (fun z hz => by simp [Mem.set, upd_ne _ _ hz, hM]) hh'
+    exact .inr ⟨.skip, rfl, trivial, trivial, fun _ h => (List.not_mem_nil h).elim, [], st, ow',
+      fun _ p2 h2 => by cases h2; exact .edit, rfl, hr', hj', ho'⟩
+  cases h with
+  | reap hs _ _ => exact .inr (reap_low hwf hs hcl hS hlt hr hj ho)
+  | editPush ht hn _ =>
+    obtain rfl := htake (hS _ (by simp [SK.vars, Edit.vars])) hcl ht
+    exact fin (fun _ => rfl) hn.2.2.1 hh
+  | editPushRealloc ht hn _ =>
+    obtain rfl := htake (hS _ (by simp [SK.vars, Edit.vars])) hcl ht
+    exact fin (fun _ => rfl) hn.2.2.1 hh
+  | editTrunc _ hn _ _ => exact fin (fun _ => rfl) hn.2.2.1 hh
+  | editSet _ _ ht hn _ _ =>
+    obtain rfl := htake (hS _ (by simp [SK.vars, Edit.vars])) hcl ht
+    exact fin (fun _ => rfl) hn.2.2.1 hh
+  | editSetOOB _ ht hn _ _ =>
+    obtain rfl := htake (hS _ (by simp [SK.vars, Edit.vars])) hcl ht
+    obtain ⟨-, -, hx, -⟩ := hn
+    obtain ⟨ow', hr', hj', ho'⟩ := relK_reval hr hj ho hx (by exact hx) (fun _ _ => by rfl) hh
+    exact .inr ⟨.skip, rfl, trivial, trivial, fun _ h => (List.not_mem_nil h).elim, [], st, ow',
+      fun _ p2 h2 => by cases h2; exact .edit, rfl, hr', hj', ho'⟩
 
 /-- The step of an assignment from a variable: into an owning slot it drops
     what the slot held and moves the owner in (`drop x; off x; copy x y;
@@ -1556,6 +1622,9 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
   | push =>
     intro m m' s' st ownMap h hwf hcl hS hlt hcd ht hck hnv hh hr
     exact push_lowK h hwf hcl hS hlt hh hr
+  | edit =>
+    intro m m' s' st ownMap h hwf hcl hS hlt hcd ht hck hnv hh hr
+    exact edit_lowK h hwf hcl hS hlt hh hr
 
 /-- **A whole run of a body with calls** (`Steps0`), when it ends normally
     (at `skip`; a run that panics is not one), runs one whole way through its

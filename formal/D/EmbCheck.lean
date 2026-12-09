@@ -608,6 +608,8 @@ theorem SK.ofStmt_sound {regs : Var → List Var} :
     exact ⟨by simp [SK.stmt, h1], h2⟩
   | push x y =>
     intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
+  | edit b x e =>
+    intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
   | _ => intro k h; simp [SK.ofStmt] at h
 
 /-! ### From `D.ShadowEmb` -/
@@ -926,6 +928,9 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
     case push =>
       obtain ⟨hw, hs⟩ := chunkB_sound h
       exact .push hw hs
+    case edit =>
+      obtain ⟨hw, hs⟩ := chunkB_sound h
+      exact .edit hw hs
 
 
 /-- **The check is sound**: positions it accepts embed the body. -/

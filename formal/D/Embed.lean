@@ -189,7 +189,7 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Op
       have := hw.trans (ih hn h2)
       simpa [List.append_assoc] using this
   | seqX _ _ | whileX _ _ | blockX _ _ | exit | loopX _ _ => cases hn
-  | mid _ _ | dtor _ _ | block _ _ | blockX0 _ _ | assignExpr | assignVar _ | assignVarB _ | push
+  | mid _ _ | dtor _ _ | block _ _ | blockX0 _ _ | assignExpr | assignVar _ | assignVarB _ | push | edit
   | loopRound _ _ _ _ => intro A C he; cases he
 
 /-- **A run's lowering is an execution of the graph**: a way through a body

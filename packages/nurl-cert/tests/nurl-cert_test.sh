@@ -2377,6 +2377,13 @@ SF="$TMP/progs/struct_fields_read/struct_fields_read.cert/Drops.lean"
 if grep -q "^-- embedded: __nurl_fn.sum (fn0, graph 0)$" "$SF" && grep -q "drops_embedded :" "$SF"; then
     ok "Phase D: struct_fields_read's sum, its field reads lent bindings, is placed in its graph (AGORA-1130)"
 else bad "Phase D: struct_fields_read's sum is placed in its graph"; grep "embedded" "$SF" | head -4; fi
+# (AGORA-1130) A change of a `Vec`'s elements through a borrow (`SK.edit`:
+# a push, a truncation or a set) revalues the owner's slot in place and runs
+# no operation of the ideal lowering: string_grown_by_chars' main is placed
+SG="$TMP/progs/string_grown_by_chars/string_grown_by_chars.cert/Drops.lean"
+if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$SG" && grep -q "drops_embedded :" "$SG"; then
+    ok "Phase D: string_grown_by_chars' main, its edits read as SK.edit, is placed in its graph (AGORA-1130)"
+else bad "Phase D: string_grown_by_chars' main is placed in its graph"; grep "embedded" "$SG" | head -4; fi
 # A binding to a view (`slice_from_vec`) is read like an expression's
 # (`SK.letLend`): vlen's body is read past it, and the search stops later,
 # at its parameter's entry. A function the translation assumed (a call to a

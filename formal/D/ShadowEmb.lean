@@ -296,6 +296,9 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   | push =>
     intro Γ A C KA KC he; cases he with
     | push hw hs => exact ⟨_, hw, hs⟩
+  | edit =>
+    intro Γ A C KA KC he; cases he with
+    | edit hw hs => exact ⟨_, hw, hs⟩
 
 /-- **The emitted embedding is sound**: every lowering of the body that ends
     normally has a walk of the graph, from where the body starts to where it

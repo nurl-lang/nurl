@@ -195,6 +195,7 @@ $ `tv_core.nu`
 : i TC_FST 17
 : i TC_SND 18
 : i TC_BORROW 19
+: i TC_EDIT 20
 
 // Node `n`'s constructor, as one of `TC_*`.
 @ __te_code TeTerm tm i n → i {
@@ -224,6 +225,7 @@ $ `tv_core.nu`
         ? & == c1 108 == c2 111 { = code TC_LOOP = w `.loop` } {}
         ? & == c1 118 == c2 105 { = code TC_VIEW = w `.view` } {}
         ? & == c1 112 == c2 117 { = code TC_PUSH = w `.push` } {}
+        ? & == c1 101 == c2 100 { = code TC_EDIT = w `.edit` } {}
         ? & == c1 101 == c2 120 {
             ? == ( slice_byte t + a 3 ) 105 { = code TC_EXIT = w `.exit` } { = code TC_EXPR = w `.expr` }
         } {}
@@ -408,7 +410,8 @@ $ `tv_core.nu`
 // What the tag of `m` bytes at byte `k` of `t` (a `.` and its name) is to
 // the scan: 0 nothing it looks at; 1 a statement `SK.ofStmt` has no form
 // for; 2 `.push`, a statement if two numbers follow (one: an `.edit`'s
-// operation, met after its `.edit`); 3 `.letv`; 4 `.assign`. The names are
+// operation, met after its `.edit`); 3 `.letv`; 4 `.assign`; 5 `.edit`
+// (`SK.edit`, its record an assignment's). The names are
 // A2's statements' (A2/Syntax.lean) that no other constructor a body holds
 // shares (an expression's, a type's, an edit's, a mode's): `push` alone
 // does, hence 2.
@@ -423,7 +426,7 @@ $ `tv_core.nu`
             ? ( __te_at t k `.letv` ) { ^ 3 } {}
             ^ ? ( __te_at t k `.letd` ) 1 0
         } {}
-        ? & == c1 101 == c2 100 { ^ ? ( __te_at t k `.edit` ) 1 0 } {}
+        ? & == c1 101 == c2 100 { ^ ? ( __te_at t k `.edit` ) 5 0 } {}
         ? & == c1 103 == c2 105 { ^ ? ( __te_at t k `.give` ) 1 0 } {}
         ^ 0
     } {}
@@ -505,7 +508,7 @@ $ `tv_core.nu`
             : ~ i e + k 1
             ~ & < e z ! ( __te_punct ( slice_byte t e ) ) { = e + e 1 }
             : i kind ( __te_tag_kind t k - e k )
-            : i w ? == kind 3 TE_LB_LET ? == kind 4 TE_LB_ASSIGN ? & == - e k 4 ( __te_at t k `.seq` ) TE_LB_SEQ ? & == - e k 8 ( __te_at t k `.letcall` ) TE_LB_CALL 0
+            : i w ? == kind 3 TE_LB_LET ? | == kind 4 == kind 5 TE_LB_ASSIGN ? & == - e k 4 ( __te_at t k `.seq` ) TE_LB_SEQ ? & == - e k 8 ( __te_at t k `.letcall` ) TE_LB_CALL 0
             ? > w 0 {
                 = lb + lb w
                 ? > lb TE_REC_MAX { ^ ( string_from `its record is too long to state` ) } {}
@@ -598,6 +601,10 @@ $ `tv_core.nu`
 : i SKN_LOOP 13
 // `vec_push x y` (`SK.push`): an element that owns nothing appended in place
 : i SKN_PUSH 14
+// a change of a `Vec`'s elements through a borrow (`SK.edit`): `x` the
+// borrow, `y` the element taken in (-1: none, a truncation); the owner's
+// slot keeps its block, as a push's does
+: i SKN_EDIT 15
 
 // The body's nodes. A binding's body is a `scope` node of its variable (a
 // call's, a scope over `seq skip k`), as `D.Tie.embBX` reads it.
@@ -719,6 +726,19 @@ $ `tv_core.nu`
         : i y ( __te_num tm ( __te_kid tm n 2 ) )
         ? | < x 0 < y 0 { ^ ( __te_sk_fail sk ( string_from `a push that does not read` ) ) } {}
         ^ ( __te_sk_node sk SKN_PUSH x y 0 ( vec_new [i] ) -1 -1 )
+    } {}
+    ? == c TC_EDIT {
+        // `.edit b x e`: `e` is `.push y`, `.trunc i` or `.set i y`
+        : i x ( __te_num tm ( __te_kid tm n 2 ) )
+        : i en ( __te_kid tm n 3 )
+        : String ec ( __te_ctor tm en )
+        : ~ i y -1
+        : ~ b ok F
+        ? ( string_eq ec ( string_from `.push` ) ) { = y ( __te_num tm ( __te_kid tm en 1 ) ) = ok >= y 0 } {}
+        ? ( string_eq ec ( string_from `.set` ) ) { = y ( __te_num tm ( __te_kid tm en 2 ) ) = ok >= y 0 } {}
+        ? ( string_eq ec ( string_from `.trunc` ) ) { = ok T } {}
+        ? | < x 0 ! ok { ^ ( __te_sk_fail sk ( string_from `an edit that does not read` ) ) } {}
+        ^ ( __te_sk_node sk SKN_EDIT x y 0 ( vec_new [i] ) -1 -1 )
     } {}
     : String w ( string_from `a statement ` )
     ( string_push_str w ( string_data ( __te_ctor tm n ) ) )
@@ -1865,7 +1885,8 @@ $ `tv_core.nu`
         ^ @ TeR { T . t pi . t pk ( __te_copy . t k1 ) ( __te_copy . t k2 ) e }
     } {}
     ? & == kind SKN_PUSH ( __te_has . c own ( vec_at [i] . sk y n ) ) { ^ ( __te_bad c `a push of an element that owns` ) } {}
-    ? | | == kind SKN_ASGE == kind SKN_ASGV == kind SKN_PUSH {
+    ? & == kind SKN_EDIT ( __te_has . c own ( vec_at [i] . sk y n ) ) { ^ ( __te_bad c `an edit taking in an element that owns` ) } {}
+    ? | | | == kind SKN_ASGE == kind SKN_ASGV == kind SKN_PUSH == kind SKN_EDIT {
         : ( Vec TvOp ) p ? == kind SKN_ASGV ( __te_asg_ops . c own ( vec_at [i] . sk x n ) ( vec_at [i] . sk y n ) ) ( vec_new [TvOp] )
         : TeCh ch ( __te_chunk c ai ak k1 k2 p want wi wk wantk w1 w2 )
         ? ! . ch ok { ^ ( __te_bad c `` ) } {}
@@ -1974,7 +1995,7 @@ $ `tv_core.nu`
         ^ ( __te_chunk_ok c fuel ai ak k1 k2 ( __te_exit_ops . c own g k ) q . t pi . t pk . t k1 . t k2 )
     } {}
     ? == ek EAN_ASSIGN {
-        ? | == kind SKN_ASGE == kind SKN_PUSH { ^ ( __te_chunk_ok c fuel ai ak k1 k2 ( vec_new [TvOp] ) q ci ck c1 c2 ) } {}
+        ? | | == kind SKN_ASGE == kind SKN_PUSH == kind SKN_EDIT { ^ ( __te_chunk_ok c fuel ai ak k1 k2 ( vec_new [TvOp] ) q ci ck c1 c2 ) } {}
         ? == kind SKN_ASGV { ^ ( __te_chunk_ok c fuel ai ak k1 k2 ( __te_asg_ops . c own ( vec_at [i] . sk x n ) ( vec_at [i] . sk y n ) ) q ci ck c1 c2 ) } {}
         ^ F
     } {}
@@ -2282,7 +2303,7 @@ $ `tv_core.nu`
         ? ! | | | | | | == kd SKN_SKIP == kd SKN_SEQ == kd SKN_ITE == kd SKN_WHILE == kd SKN_BLOCK == kd SKN_LOOP == kd SKN_EXIT {
             ? >= ( vec_at [i] . sk x t0 ) nv { = bad ( vec_at [i] . sk x t0 ) } {}
         } {}
-        ? & | | == kd SKN_LETVAR == kd SKN_ASGV == kd SKN_PUSH >= ( vec_at [i] . sk y t0 ) nv { = bad ( vec_at [i] . sk y t0 ) } {}
+        ? & | | | == kd SKN_LETVAR == kd SKN_ASGV == kd SKN_PUSH == kd SKN_EDIT >= ( vec_at [i] . sk y t0 ) nv { = bad ( vec_at [i] . sk y t0 ) } {}
         ? == kd SKN_LETCALL {
             : ( Vec i ) av ( vec_at [( Vec i )] . sk args t0 )
             : i na ( vec_len [i] av )
@@ -2358,10 +2379,11 @@ $ `tv_core.nu`
     = t 0
     ~ < t nsk {
         : i kd ( vec_at [i] . sk kind t )
-        ? | | | | | | | == kd SKN_LETNEW == kd SKN_LETEXPR == kd SKN_LETVAR == kd SKN_LETCALL == kd SKN_SCOPE == kd SKN_ASGE == kd SKN_ASGV == kd SKN_PUSH {
+        ? | | | | | | | == kd SKN_LETNEW == kd SKN_LETEXPR == kd SKN_LETVAR == kd SKN_LETCALL == kd SKN_SCOPE == kd SKN_ASGE == kd SKN_ASGV | == kd SKN_PUSH == kd SKN_EDIT {
             = z0 ( __te_add z0 ( vec_at [i] . sk x t ) )
         } {}
         ? | | == kd SKN_LETVAR == kd SKN_ASGV == kd SKN_PUSH { = z0 ( __te_add z0 ( vec_at [i] . sk y t ) ) } {}
+        ? & == kd SKN_EDIT >= ( vec_at [i] . sk y t ) 0 { = z0 ( __te_add z0 ( vec_at [i] . sk y t ) ) } {}
         = t + t 1
     }
     = z0 ( __te_sorted z0 )

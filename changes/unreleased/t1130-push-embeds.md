@@ -12,6 +12,12 @@
   - **tv_embed:** reads `.fst`, `.snd` and `.borrow` (`TC_FST`, `TC_SND`, `TC_BORROW`) as it reads a view, as an expression's binding.
   - **Coverage:** corpus functions placed go from 17 to 20 of 66: `struct_fields_read`'s `sum`, `struct_raw_text_field_handed_to_a_reader`'s `show`, and `clo_two_captures_passed_to_a_function`'s closure. A test pins `sum`.
 
+- **Phase D reads a change of a `Vec`'s elements through a borrow (AGORA-1130).** These are `vec_push`, `vec_truncate` and `vec_set` reached through a borrow: `.edit b x e`. Before, `SK.ofStmt` stopped at "a statement .edit".
+  - `D.Tie.SK.edit b x e` is that statement. Its ideal lowering runs no operation (`LowK.edit`).
+  - `D.Tie.edit_lowK` proves every rule: `editPush`, `editPushRealloc`, `editTrunc`, `editSet` and `editSetOOB`. The owner's slot gets a new value in place (`relK_reval`), and the element taken in owns nothing (`SK.Calls`: `Edit.Lends`).
+  - tv_embed reads `.edit` (`TC_EDIT`, `SKN_EDIT`) as it reads a push, and refuses an element that owns.
+  - Coverage: 20 → 22 of 66. The mains of `string_grown_by_chars` and `string_grown_by_a_one_field_struct_byte` are now placed; a test pins the first.
+
 ### Fixed
 
 - **tv_embed: a scope node's slot sets were owned twice.** In `__te_emb`, a scope whose body cannot end normally passed `. rb k1` and `. rb k2` by value into `__te_node`, which stores them, and then returned the same vectors in its `TeR`. The ownership checker on this branch rejects this as a use after a move. It now passes copies (`__te_copy`), as the neighbouring cases already do.
