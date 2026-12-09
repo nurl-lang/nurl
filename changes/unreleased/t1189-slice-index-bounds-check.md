@@ -30,3 +30,11 @@
   `inout` parameter that can hold a view records nothing (probes
   `tools/fuzz/holes/inout_holder_viewing_a_callee_local_then_a_slice_index_past_the_end.nu`,
   `…_slice_store_past_the_end.nu`, `…_division_by_zero.nu`).
+- **A slice store past the end makes no value before its check**
+  (AGORA-1189, review of github#2697). `= . s k v` made the stored value
+  first, a fresh `String` or a closure's environment copy, and checked `k`
+  after. When the check panicked and a `recover` caught it, nothing owned
+  the value and it leaked. The index is now checked before the value is
+  made. The slice and its length are read before that, so the value cannot
+  change them (probe
+  `tools/fuzz/holes/slice_store_past_the_end_of_a_fresh_string_or_a_closure_under_recover_runs_clean.nu`).

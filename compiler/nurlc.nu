@@ -87609,6 +87609,12 @@ inline @ gen_field_store i lex i syms i cg → s {
         ? == ( nurl_lex_type lex ) TT_INT
         { : i idx ( nurl_lex_inum lex )
             ( nurl_lex_advance lex )
+            // (AGORA-1189) inside the slice's length, or a panic. Checked
+            // before the value is made: an owned value (a fresh String, a
+            // closure's environment copy) made first would leak if the
+            // check panics and a recover catches it. The slice, and so
+            // its length, is already read, so the value cannot move it.
+            : s idx64 ( emit_slice_index_guard syms cg pt pv ( nurl_str_int idx ) `i64` __si_at )
             : i __es_tt ( nurl_lex_type lex )
             : s __es_v ( nurl_str_cat ( nurl_lex_val lex ) `` )
             : i __es_l ( nurl_lex_line lex )
@@ -87627,8 +87633,6 @@ inline @ gen_field_store i lex i syms i cg → s {
             {}
             : s rhsc0 ( coerce_store_val lex rhs __fs_rt elem_ty syms cg )
             : s rhsc ( mem_slice_store_val lex syms cg elem_ty ( mem_elem_store_val syms cg elem_ty rhsc0 __es_tt ) __es_tt __es_v __es_l __es_c )
-            // (AGORA-1189) inside the slice's length, or a panic
-            : s idx64 ( emit_slice_index_guard syms cg pt pv ( nurl_str_int idx ) `i64` __si_at )
             : s gep ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print gep )
             ( nurl_print ` = getelementptr ` ) ( nurl_print ( nurl_llty elem_ty ) )
@@ -87655,6 +87659,12 @@ inline @ gen_field_store i lex i syms i cg → s {
             // an unsigned index but not write at one.
             : s idx_type ( nurl_get_last_type )
             ( die_if_not_index lex idx_type `element` )
+            // (AGORA-1189) inside the slice's length, or a panic. Checked
+            // before the value is made: an owned value (a fresh String, a
+            // closure's environment copy) made first would leak if the
+            // check panics and a recover catches it. The slice, and so
+            // its length, is already read, so the value cannot move it.
+            : s idx64 ( emit_slice_index_guard syms cg pt pv idx_val idx_type __si_at )
             : i __es_tt ( nurl_lex_type lex )
             : s __es_v ( nurl_str_cat ( nurl_lex_val lex ) `` )
             : i __es_l ( nurl_lex_line lex )
@@ -87673,8 +87683,6 @@ inline @ gen_field_store i lex i syms i cg → s {
             {}
             : s rhsc0 ( coerce_store_val lex rhs __fs_rt elem_ty syms cg )
             : s rhsc ( mem_slice_store_val lex syms cg elem_ty ( mem_elem_store_val syms cg elem_ty rhsc0 __es_tt ) __es_tt __es_v __es_l __es_c )
-            // (AGORA-1189) inside the slice's length, or a panic
-            : s idx64 ( emit_slice_index_guard syms cg pt pv idx_val idx_type __si_at )
             : s gep ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print gep )
             ( nurl_print ` = getelementptr ` ) ( nurl_print ( nurl_llty elem_ty ) )
