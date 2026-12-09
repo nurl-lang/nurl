@@ -5,10 +5,13 @@
 $ `stdlib/std/panic.nu`
 $ `stdlib/core/string.nu`
 
+: ~ i g_drops 0
+
 : Bomb { String tag i boom }
 
 % Drop Bomb {
     @ drop Bomb b → v {
+        = g_drops + g_drops 1
         ( nurl_println ( nurl_str_cat `drop ` ( string_data . b tag ) ) )
         ? == . b boom 1 { ( panic ( nurl_str_cat `panic in drop ` ( string_data . b tag ) ) ) } {}
     }
@@ -44,21 +47,28 @@ $ `stdlib/core/string.nu`
     ( nurl_println `not reached` )
 }
 
-@ report ! v PanicInfo r → v {
+// The panic `recover` caught must be `want`, and the drops so far `drops`:
+// a swallowed panic, another one, or an element dropped twice or not at
+// all fails the probe.
+@ report ! v PanicInfo r s want i drops → v {
     ?? r {
-        T _ → { ( nurl_println `no panic` ) }
-        F e → { ( nurl_println ( nurl_str_cat `recovered: ` ( string_data . e msg ) ) ) }
+        T _ → { ( nurl_eprintln ( nurl_str_cat `probe check failed: no panic, expected ` want ) ) }
+        F e → {
+            ( nurl_println ( nurl_str_cat `recovered: ` ( string_data . e msg ) ) )
+            ? == 0 ( nurl_str_eq ( string_data . e msg ) want ) { ( nurl_eprintln ( nurl_str_cat `probe check failed: another panic than ` want ) ) } {}
+        }
     }
+    ? != g_drops drops { ( nurl_eprintln ( nurl_str_cat `probe check failed: wrong drop count after ` want ) ) } {}
 }
 
 @ main → i {
     : !v PanicInfo a ( recover \ → v { ( held_many ) } )
-    ( report a )
+    ( report a `panic in drop two b` 9 )
     : !v PanicInfo b ( recover \ → v { ( held ) } )
-    ( report b )
+    ( report b `panic in drop held b` 12 )
     : !v PanicInfo c ( recover \ → v { ( store_first ) } )
-    ( report c )
+    ( report c `after the store` 16 )
     : !v PanicInfo d ( recover \ → v { ( store_over ) } )
-    ( report d )
+    ( report d `panic in drop old b` 20 )
     ^ 0
 }
