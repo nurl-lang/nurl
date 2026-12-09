@@ -227,7 +227,10 @@ $ `stdlib/core/slice.nu`
 : ~ i g_core_vals 0  // 1: the IR carries values: constants, operators, scalar results bound (--emit-core=values, AGORA-1021)
 : ~ i g_core_bin_aty -1  // the type the last binary operator computed at, interned; 0 on floats, -1 none (binop codegen; read under g_core_vals)
 : ~ i g_prim_print 0  // 1 while core_print_prims prints the declared summaries (eng_prim)
-: ~ i g_core_live 0  // 1 while a function's IR is being built
+: ~ i g_core_live 0  // 1 while a function's IR is being built; 2 while only its calls are (core_raw_use: a body the engine will not read)
+: ~ i g_core_lite_ok 0  // the function being built is one whose body is not kept once it crosses the raw boundary (core_fn_begin, eng_keep_fn)
+: ~ i g_core_lite_calls -1  // the callees of the calls made while g_core_live is 2, interned, every builder's end to end
+: ~ i g_core_lite_c0 0  // …where the function being built's begin
 // The builder's tables, words each: one `( Vec i )` per CT_* number
 // (__ct_get / __ct_set / __ct_need reach them, AGORA-905).
 : ~ ( Vec i ) g_ct_code 0
@@ -9300,7 +9303,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     { : s __ret_frt ( nurl_sym_get syms `__fn_ret_ty__` )
         ? ( seq __ret_frt `void` )
         { ( bck_record `ret` `` bck_line )
-            ? != 0 g_core_live { ( core_ret F ) } {}
+            ? == 1 g_core_live { ( core_ret F ) } {}
             ( gen_ret_term lex syms cg `void` `` `` `` `` `` `` `` )
             ( nurl_set_last_type `void` )
             = g_did_ret 1
@@ -9451,7 +9454,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     // `nurl_strdup`, the call the copy is — so the engine and tools/ncore
     // read the answer nurlc gives (AGORA-946). Nothing writes IR between
     // here and there.)
-    : ~ b __core_ret_due != 0 g_core_live
+    : ~ b __core_ret_due == 1 g_core_live
     : ~ b __ir_dup F
     // (…and a value the return clones where the call lent it, `^ ( g t )`
     // below: `__nurl_ret_copy`, or `__nurl_ret_copy_v` where the copy
@@ -12063,7 +12066,7 @@ inline @ core_pop → i {
     // own hooks or not at all: one operand left is not their value.)
     : b own_hook | == tt TT_BACKSLASH == tt TT_LBRACK
     // (A cast that makes an address or an aggregate is raw memory.)
-    ? == tt TT_HASH { ? ! ( core_ty_scalar ( nurl_get_last_type ) ) { = g_core_fflags | g_core_fflags 2 } {} } {}
+    ? == tt TT_HASH { ? ! ( core_ty_scalar ( nurl_get_last_type ) ) { ( core_raw_use 2 ) } {} } {}
     // (values: a computation of one number - a cast, `!`, `~` - leaves the
     // one operand it read; it is bound, its operator said)
     ? & & != 0 g_core_vals == n 1 | | == tt TT_HASH == tt TT_BANG == tt TT_TILDE {
@@ -12538,12 +12541,14 @@ inline @ core_pop → i {
 @ core_call i h0 s ret_ty b ind → v {
     : b slot != 0 g_core_slotget
     = g_core_slotget 0
+    // (a body not built: its call is only named, core_raw_use)
+    ? == 2 g_core_live { ? ! ind { ( wv_push g_core_lite_calls g_core_callee ) } {} ^ } {}
     ? & ! ind != 0 g_core_callee {
         ? >= ( nurl_str_find ( __core_str g_core_callee ) `__dyn__` ) 0 { ( core_note_virt g_core_callee ) } {}
         ( core_note_callee g_core_callee )
         // (a foreign function: what it does to the memory it is handed is
         // nothing this IR shows — bit 2 of the function's flags)
-        ? & != 0 g_root_syms != 0 ( nurl_sym_len2 g_root_syms ( __core_str g_core_callee ) `__ffi` ) { = g_core_fflags | g_core_fflags 4 } {}
+        ? & != 0 g_root_syms != 0 ( nurl_sym_len2 g_root_syms ( __core_str g_core_callee ) `__ffi` ) { ( core_raw_use 4 ) } {}
     } {}
     // (…where the engine reads raw bodies, the word `nurl_peek` reads out of
     // raw memory may be an address into what it was read from: a temporary
@@ -12711,6 +12716,13 @@ unsafe @ core_kw_note i h0 s slots → v {
 // A call begins: when its callee names a binding (a closure value), that
 // binding is the call's first operand and the call is indirect.
 @ core_call_begin i syms s callee → b {
+    // (a body not built binds no names, core_raw_use: a closure binding is
+    // what codegen calls through, gen_call_body's `__callee_shadowed`)
+    ? == 2 g_core_live {
+        ? & | != 0 ( nurl_sym_len2 syms callee `__ptr` ) != 0 ( nurl_sym_len2 syms callee `__param` ) ( __ty_is_callable ( nurl_llty ( nurl_sym_get syms callee ) ) ) { ^ T } {}
+        = g_core_callee ( __core_in callee )
+        ^ F
+    } {}
     ? < ( nurl_sym_int2 syms callee `__cv` ) 0 {
         = g_core_callee ( __core_in callee )
         ^ F
@@ -13400,6 +13412,9 @@ unsafe @ eng_keep_fn → v {
         ? < w g_core_code_n { = g_ef_code_n ( pk_push g_ef_code g_ef_code_n . cs w ) } {}
         ( __eng_calls_in base g_core_code_n g_ef_calls )
         ( pk_trunc g_ef_code base ) = g_ef_code_n base
+        // (…and those of the rest of the body, not built: core_raw_use)
+        : ~ i lc g_core_lite_c0
+        ~ < lc ( wv_len g_core_lite_calls ) { ( wv_push g_ef_calls ( wv_at g_core_lite_calls lc ) ) = lc + lc 1 }
         ( wv_push g_ef_cl c0 ) ( wv_push g_ef_cn - ( wv_len g_ef_calls ) c0 )
     }
     ? body {
@@ -31009,6 +31024,7 @@ unsafe @ eng_print_types → v {
         ( __ct_save_w g_core_fname ) ( __ct_save_w g_core_fret ) ( __ct_save_w g_core_fline )
         ( __ct_save_w g_core_serial ) ( __ct_save_w g_core_nparam ) ( __ct_save_w g_core_ffile )
         ( __ct_save_w g_core_fflags ) ( __ct_save_w g_core_ftmpl ) ( __ct_save_w g_core_vb )
+        ( __ct_save_w g_core_live ) ( __ct_save_w g_core_lite_ok ) ( __ct_save_w g_core_lite_c0 )
         = g_core_saved + g_core_saved 1
     } {}
     = g_core_live 1
@@ -31029,6 +31045,23 @@ unsafe @ eng_print_types → v {
     = g_core_fline line
     = g_core_fflags flags
     = g_core_ftmpl ( __core_in tmpl )
+    // (a trusted function - one that may use raw memory - is read by the
+    // engine through its parameters and the walk's answers alone once its
+    // body is seen to cross the raw boundary, eng_keep_fn: from there on
+    // only the functions it calls are wanted, core_raw_use)
+    = g_core_lite_ok & & & != 0 g_eng_on != 0 g_eng_decide == 0 g_eng_rawwalk != 0 & flags 1
+    ? < g_core_lite_calls 0 { = g_core_lite_calls ( wv_new ) } {}
+    = g_core_lite_c0 ( wv_len g_core_lite_calls )
+}
+
+// The function being built crosses the raw boundary (flag `bit`: 2 raw
+// memory, 4 a foreign function). If its body is then not the engine's to
+// read (g_core_lite_ok), the rest of it is not built: the builder records
+// only whom it calls (core_call), what a call of it may unwind through
+// (eng_may_unwind).
+@ core_raw_use i bit → v {
+    = g_core_fflags | g_core_fflags bit
+    ? & == 1 g_core_live != 0 g_core_lite_ok { = g_core_live 2 } {}
 }
 
 // The function being built may start a panic itself, with no call the
@@ -31051,8 +31084,10 @@ unsafe @ eng_print_types → v {
     ( core_note_fn )
     ? == 0 g_eng_decide { ( core_print_fn ) } {}
     ? != 0 g_eng_on { ( eng_keep_fn ) } {}
+    ( wv_trunc g_core_lite_calls g_core_lite_c0 )
     ? == 0 g_core_saved { = g_core_live 0 ^ } {}
     = g_core_saved - g_core_saved 1
+    = g_core_lite_c0 ( __ct_restore_w ) = g_core_lite_ok ( __ct_restore_w ) = g_core_live ( __ct_restore_w )
     = g_core_vb ( __ct_restore_w ) = g_core_ftmpl ( __ct_restore_w ) = g_core_fflags ( __ct_restore_w )
     = g_core_ffile ( __ct_restore_w ) = g_core_nparam ( __ct_restore_w ) = g_core_serial ( __ct_restore_w )
     = g_core_fline ( __ct_restore_w ) = g_core_fret ( __ct_restore_w ) = g_core_fname ( __ct_restore_w )
@@ -31074,7 +31109,7 @@ unsafe @ eng_print_types → v {
     ? == n 0 { ^ ( __core_in `*` ) } {}
     : b ptr == ( nurl_str_get ot - n 1 ) 42
     // (A read or a store through a pointer is raw memory.)
-    ? ptr { = g_core_fflags | g_core_fflags 2 } {}
+    ? ptr { ( core_raw_use 2 ) } {}
     : i c0 ( nurl_str_get ot 0 )
     : i tt ( nurl_lex_type lex )
     ? == tt TT_INT {
@@ -31825,12 +31860,17 @@ unsafe @ eng_print_types → v {
 // function, and its body's IR begins — the captures its first variables.
 @ core_closure_begin i syms s caps s fname s file i line s ret_ty → v {
     : ~ s rest ( nurl_str_cat caps `` )
+    // (an enclosing function only named, core_raw_use: no operands)
+    ? != 1 g_core_live { = rest ( nurl_str_cat `` `` ) } {}
     ~ != 0 ( nurl_str_len rest ) {
         : s nm ( str_first_word rest )
         = rest ( str_skip_word rest )
         ( core_push ( core_name_op syms nm ( nurl_sym_get syms nm ) ) )
     }
     ( core_fn_begin fname file line g_core_fflags `` )
+    // (…built whole: what its body names of the enclosing function's is
+    // its captures, found as the body reads them)
+    = g_core_lite_ok 0
     ( core_fn_ret ret_ty )
     = rest ( nurl_str_cat caps `` )
     ~ != 0 ( nurl_str_len rest ) {
@@ -32270,7 +32310,7 @@ unsafe @ core_flush i syms → v {
     : i __ch0 g_core_os_n
     : i __ca0 g_core_acks
     : s v ( __gen_expr_level lex syms cg )
-    ? != 0 g_core_live {
+    ? == 1 g_core_live {
         ( core_expr_exit __ch0 tt __ca0 v )
         // (an integer literal's value, where it left its operand: an element
         // read at that index argument may say which element - AGORA-1120.
@@ -32800,7 +32840,7 @@ unsafe @ gen_ident i lex i syms i cg → s {
                     ( nurl_str_cat3 __sugg `'? No binding, parameter, constant, enum variant, or ` `function with this name is in scope` ) ) ) }
                 { ( die_pos lex __id_line __id_col ( nurl_str_cat3 `use of undefined identifier '` name `' — no binding, parameter, constant, enum variant, or function with this name is in scope` ) ) } } }
         {}
-        ? != 0 g_core_live { ( core_push_name syms name lt ) } {}
+        ? == 1 g_core_live { ( core_push_name syms name lt ) } {}
         // The object of a field read or write, a struct with storage: its
         // address, every check above made as for a read of the value.
         ? & & != 0 __place != 0 ( nurl_str_len ptr ) ( __place_struct_ty lt ) {
@@ -33412,7 +33452,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
 @ gen_logical_and s lv s left_lbl i lex i syms i cg → s {
     : s lright ( nurl_cg_lbl cg `and_right` )
     : s lend ( nurl_cg_lbl cg `and_end` )
-    : i __sc_t ? != 0 g_core_live ( core_sc_begin F ) 0
+    : i __sc_t ? == 1 g_core_live ( core_sc_begin F ) 0
     // Short-circuit: if left is false, skip right evaluation
     ( nurl_print `  br i1 ` ) ( nurl_print lv )
     ( nurl_print `, label %` ) ( nurl_print lright )
@@ -33425,7 +33465,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     = g_rp_sc + g_rp_sc 1
     : s rv ( gen_expr lex syms cg )
     = g_rp_sc - g_rp_sc 1
-    ? != 0 g_core_live { ( core_sc_end __sc_t F ) } {}
+    ? == 1 g_core_live { ( core_sc_end __sc_t F ) } {}
     : s rt ( nurl_get_last_type )
     // Check type compatibility
     ? ! ( seq rt `i1` )
@@ -33451,7 +33491,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
 @ gen_logical_or s lv s left_lbl i lex i syms i cg → s {
     : s lright ( nurl_cg_lbl cg `or_right` )
     : s lend ( nurl_cg_lbl cg `or_end` )
-    : i __sc_t ? != 0 g_core_live ( core_sc_begin T ) 0
+    : i __sc_t ? == 1 g_core_live ( core_sc_begin T ) 0
     // Short-circuit: if left is true, skip right evaluation
     ( nurl_print `  br i1 ` ) ( nurl_print lv )
     ( nurl_print `, label %` ) ( nurl_print lend )
@@ -33464,7 +33504,7 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     = g_rp_sc + g_rp_sc 1
     : s rv ( gen_expr lex syms cg )
     = g_rp_sc - g_rp_sc 1
-    ? != 0 g_core_live { ( core_sc_end __sc_t T ) } {}
+    ? == 1 g_core_live { ( core_sc_end __sc_t T ) } {}
     : s rt ( nurl_get_last_type )
     // Check type compatibility
     ? ! ( seq rt `i1` )
@@ -37357,7 +37397,7 @@ unsafe @ origin_guard_retained i root → b {
     ( bck_note_read obj )
     : s objptr ( nurl_sym_get2 syms obj `__ptr` )
     : s objty ( nurl_sym_get syms obj )
-    : i __ifa_op ? != 0 g_core_live ( core_name_op syms obj objty ) 0
+    : i __ifa_op ? == 1 g_core_live ( core_name_op syms obj objty ) 0
     // A pointer parameter is its own value (`%p`): no slot to load it from.
     : b pparam & & == 0 ( nurl_str_len objptr ) != 0 ( nurl_sym_len2 syms obj `__param` ) ( is_ptr_ty objty )
     ? & == 0 ( nurl_str_len objptr ) ! pparam
@@ -37416,7 +37456,7 @@ unsafe @ origin_guard_retained i root → b {
         } {}
         : s gep ( nurl_cg_reg cg )
         ? != ( nurl_str_len field_index ) 0 {
-            ? != 0 g_core_live { ( core_push ( core_op_ext ( core_op_ext __ifa_op `*` ) ( nurl_lex_val lex ) ) ) } {}
+            ? == 1 g_core_live { ( core_push ( core_op_ext ( core_op_ext __ifa_op `*` ) ( nurl_lex_val lex ) ) ) } {}
             ( nurl_lex_advance lex )
             ( nurl_print `  ` ) ( nurl_print gep )
             ( nurl_print ` = getelementptr ` ) ( nurl_print ( nurl_llty element ) )
@@ -37426,7 +37466,7 @@ unsafe @ origin_guard_retained i root → b {
         } {
             ( __alias_index_tok lex )
             : s index ( gen_expr lex syms cg )
-            ? != 0 g_core_live { ( core_inout_index __ifa_op ) } {}
+            ? == 1 g_core_live { ( core_inout_index __ifa_op ) } {}
             : s index_type ( nurl_get_last_type )
             ( die_if_not_index lex index_type `inout element` )
             ( nurl_print `  ` ) ( nurl_print gep )
@@ -37447,7 +37487,7 @@ unsafe @ origin_guard_retained i root → b {
     {}
     : s fld ( nurl_lex_val lex )
     ( nurl_lex_advance lex )
-    ? != 0 g_core_live { ( core_push ( core_op_ext __ifa_op fld ) ) } {}
+    ? == 1 g_core_live { ( core_push ( core_op_ext __ifa_op fld ) ) } {}
     : s sname ( nurl_str_slice objty 1 - ( nurl_str_len objty ) 1 )
     : s idx_s ( nurl_sym_get2 syms sname ( nurl_str_cat `__` ( nurl_str_cat fld `__idx` ) ) )
     : s fty ( nurl_sym_get2 syms sname ( nurl_str_cat `__` ( nurl_str_cat fld `__type` ) ) )
@@ -40607,7 +40647,7 @@ unsafe @ nurl_lex_peek4_type i h → i {
     // operands it consumes: `call mem_forget 1 vK`. Without it the IR said
     // the binding lived to its scope end while the code cleared its flag
     // here - AGORA-989.)
-    ? != 0 g_core_live { ( core_push_name syms name ( nurl_sym_get syms name ) ) } {}
+    ? == 1 g_core_live { ( core_push_name syms name ( nurl_sym_get syms name ) ) } {}
     : s up ( mem_udrop_ptr_of syms name )
     ? != 0 ( nurl_str_len up ) { ( mem_udrop_flag_set syms cg up `0` ) } {}
     // A destructor's receiver given up whole: its fields go with it, so no
@@ -40638,7 +40678,7 @@ unsafe @ nurl_lex_peek4_type i h → i {
     ( expect lex TT_RPAREN )
     // (…where the engine reads raw bodies, the IR names the binding: the
     // engine's to see it take its value over - AGORA-877)
-    ? & != 0 g_core_live != 0 g_eng_rawwalk { ( core_push_name syms name ( nurl_sym_get syms name ) ) } {}
+    ? & == 1 g_core_live != 0 g_eng_rawwalk { ( core_push_name syms name ( nurl_sym_get syms name ) ) } {}
     // Taken over: no longer lent by the storage it was read out of — nor,
     // for the borrow checker, a borrow of it (a `take` row).
     ? != 0 ( nurl_sym_len2 syms name `__rlent` ) { ( nurl_sym_set_deep syms ( nurl_str_cat name `__rlent` ) `` ) } {}
@@ -41489,7 +41529,7 @@ unsafe @ __kw_trim s raw → s {
 // (guarded by the caller); generics/FFI/variadic never reach here.
 inline @ gen_call_kwargs i lex i syms i cg s fname → s {
     : s r ( __gen_call_kwargs_body lex syms cg fname )
-    ? != 0 g_core_live { ( core_kwargs_reorder g_core_kw_h g_core_kw_slots ( nurl_str_to_int ( nurl_sym_get2 syms fname `__kw_n` ) ) ) } {}
+    ? == 1 g_core_live { ( core_kwargs_reorder g_core_kw_h g_core_kw_slots ( nurl_str_to_int ( nurl_sym_get2 syms fname `__kw_n` ) ) ) } {}
     ^ r
 }
 
@@ -41543,9 +41583,9 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         : s origin_value ( nurl_lex_val lex )
         : i __core_cp g_core_code_n
         : ~ s av ( gen_operand lex syms cg )
-        ? != 0 g_core_live { = __ck_slots ( nurl_str_cat3 __ck_slots ( nurl_str_int slot ) ` ` ) } {}
+        ? == 1 g_core_live { = __ck_slots ( nurl_str_cat3 __ck_slots ( nurl_str_int slot ) ` ` ) } {}
         : ~ s at ( nurl_get_last_type )
-        ? != 0 g_core_live { ( core_arg_read __core_cp ( core_arg_how syms at ) at ) } {}
+        ? == 1 g_core_live { ( core_arg_read __core_cp ( core_arg_how syms at ) at ) } {}
         // (This path assembles the call in another order than it reads the
         // arguments, and keeps none of the positional path's borrow rows:
         // an owner or a borrow handed here — a binding or a field path of
@@ -41637,7 +41677,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
 
     }
     ( expect lex TT_RPAREN )
-    ? != 0 g_core_live { ( core_kw_note __ck_h __ck_slots ) } {}
+    ? == 1 g_core_live { ( core_kw_note __ck_h __ck_slots ) } {}
     ( mem_emit_string_arg_transfers cg string_transfers )
     : ~ s argstr ``
     : ~ i k 0
@@ -43874,7 +43914,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 // binding holds (a moved value or an ended borrow is no
                 // more usable by address than by value).
                 ( bck_note_read bck_arg_val )
-                ? != 0 g_core_live { ( core_push_name syms bck_arg_val ity ) } {}
+                ? == 1 g_core_live { ( core_push_name syms bck_arg_val ity ) } {}
                 // A closure binding handed over by address is a place that
                 // owns its env (h297): one the binding only borrows is
                 // copied first, so the callee may release it when it
@@ -44137,7 +44177,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             {}
             = g_arg_ident_log ( nurl_str_cat __al_saved `` )
         }
-        ? != 0 g_core_live { ( core_arg_read __core_cp ? is_inout_arg 0 ( core_arg_how syms at ) at ) } {}
+        ? == 1 g_core_live { ( core_arg_read __core_cp ? is_inout_arg 0 ( core_arg_how syms at ) at ) } {}
         // (Any other receiver's type is known now that its value is.)
         ? & == arg_idx 0 == 0 ( nurl_str_len __impl_cn ) {
             = __impl_cn ( __static_impl_name fname at __callee_shadowed )
@@ -48706,7 +48746,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     // (What the arm stashes from here is the arm's: agora #757.)
     // (Only an arm that is a literal or a join stores values of its own.)
     : b __aj_t & != 0 g_borrowck | | == t_tt0 TT_AT == t_tt0 TT_QUEST == t_tt0 TT_QUESTQUEST
-    : i __cj ? != 0 g_core_live ( core_if_begin ) 0
+    : i __cj ? == 1 g_core_live ( core_if_begin ) 0
     : ~ i __cjt g_core_tmp_n
     : s __aj0 ? __aj_t ( nurl_str_cat ( __sym_peek g_bck `ppends` ) `` ) ``
     : s __ajj0 ? __aj_t ( nurl_str_cat ( nurl_sym_get g_bck `pajoins` ) `` ) ``
@@ -48714,7 +48754,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     = g_am_cond + g_am_cond 1
     : ~ s tv ( gen_expr lex syms cg )
     = g_am_cond - g_am_cond 1
-    ? != 0 g_core_live { ( core_arm_end __cj __cjt != 0 ( nurl_sym_len syms `__deferred_temps__` ) ) = __cjt g_core_tmp_n } {}
+    ? == 1 g_core_live { ( core_arm_end __cj __cjt != 0 ( nurl_sym_len syms `__deferred_temps__` ) ) = __cjt g_core_tmp_n } {}
     = g_vb_arm_pub 0
     // (…what a bare `?` / `??` arm published of what its own arms lent:
     // agora #836.)
@@ -49032,14 +49072,14 @@ unsafe @ gen_cond i lex i syms i cg → s {
     ? c_retv { = g_ret_vpos ( nurl_lex_cur_start lex ) } {}
     ? & c_rval == e_tt0 TT_LBRACE { = g_rpg_want 1 } {}
     : b __aj_e & != 0 g_borrowck | | == e_tt0 TT_AT == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST
-    ? != 0 g_core_live { ( core_if_else ) } {}
+    ? == 1 g_core_live { ( core_if_else ) } {}
     : s __aj1 ? __aj_e ( nurl_str_cat ( __sym_peek g_bck `ppends` ) `` ) ``
     : s __ajj1 ? __aj_e ( nurl_str_cat ( nurl_sym_get g_bck `pajoins` ) `` ) ``
     = g_vb_arm_pub ? & != 0 g_vb_on | == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST 1 0
     = g_am_cond + g_am_cond 1
     : ~ s ev ( gen_expr lex syms cg )
     = g_am_cond - g_am_cond 1
-    ? != 0 g_core_live { ( core_arm_end __cj __cjt != 0 ( nurl_sym_len syms `__deferred_temps__` ) ) ( core_join_end __cj ) } {}
+    ? == 1 g_core_live { ( core_arm_end __cj __cjt != 0 ( nurl_sym_len syms `__deferred_temps__` ) ) ( core_join_end __cj ) } {}
     = g_vb_arm_pub 0
     : s e_vbin ? & != 0 g_vb_on | == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST ( nurl_str_cat ( nurl_sym_get syms `__last_join_vbsel__` ) `` ) ``
     ? != 0 ( nurl_str_len e_vbin ) { ( nurl_sym_def syms `__last_join_vbsel__` `` ) } {}
@@ -50056,7 +50096,7 @@ unsafe @ gen_match i lex i syms i cg → s {
     : s match_val ( gen_operand lex syms cg )
     = g_member_path_on __m_mp0
     : s __m_spath ? & & == match_first_tt TT_DOT == 0 g_member_path_raw > ( nurl_str_find g_member_path `.` ) 0 ( nurl_str_cat g_member_path `` ) ``
-    : i __cm_op ? != 0 g_core_live ( core_pop ) 0
+    : i __cm_op ? == 1 g_core_live ( core_pop ) 0
     : s __m_heldtys ( nurl_str_cat g_m_heldtys `` )
     = g_m_heldcol __m_hcol0
     = g_m_heldtys ( nurl_str_cat __m_held0 __m_heldtys )
@@ -50430,7 +50470,7 @@ unsafe @ gen_match i lex i syms i cg → s {
     // out of it may be besides a borrow of the arguments, bck_handle_match.)
     : s __m_mcal ? != 0 ( nurl_str_len __m_lkey ) ( nurl_str_cat `&` ( str_first_word __m_lkey ) ) ( nurl_str_cat `` `` )
     ( bck_record `match` __m_mcal bck_mline )
-    : i __cmj ? != 0 g_core_live ( core_match_begin __cm_op ) 0
+    : i __cmj ? == 1 g_core_live ( core_match_begin __cm_op ) 0
     // …and what the scrutinee's call does to its arguments happens before
     // the arms see its result: its pending rows go here, not into the
     // first arm statement's, where they ended the borrow of the payload
@@ -50628,7 +50668,7 @@ unsafe @ gen_match i lex i syms i cg → s {
             // a reader that follows values to refuse - an `eval` of the
             // guard alone would read as an arm taken on its variant,
             // AGORA-1108)
-            ? != 0 g_core_live { ( core_match_arm ? has_or ( nurl_str_cat3 pattern_name ` ` or_names ) pattern_name | has_lit != 0 has_guard __cm_op ) } {}
+            ? == 1 g_core_live { ( core_match_arm ? has_or ( nurl_str_cat3 pattern_name ` ` or_names ) pattern_name | has_lit != 0 has_guard __cm_op ) } {}
             : i __cmt g_core_tmp_n
             : i body_pos ( nurl_lex_cur_start lex )
 
@@ -51070,7 +51110,7 @@ unsafe @ gen_match i lex i syms i cg → s {
                 // payload's signedness in its type and a later `# i <b>`
                 // widen zero-extends a `u`-family payload.
                 ( nurl_sym_def syms pv0 pt0_eff )
-                ? != 0 g_core_live { ( core_payload syms pv0 pt0_eff 0 ) } {}
+                ? == 1 g_core_live { ( core_payload syms pv0 pt0_eff 0 ) } {}
                 ? != 0 __m_scrut_origin { ( nurl_sym_def syms ( nurl_str_cat pv0 `__origin` ) ( nurl_str_int __m_scrut_origin ) ) } {}
                 ? & != 0 ( nurl_str_len __m_scrut_psrc ) ! ( __ty_holds_no_addr pt0_eff syms ) { ( nurl_sym_def syms ( nurl_str_cat pv0 `__paramsrc` ) __m_scrut_psrc ) } {}
                 ( nurl_sym_def syms ( nurl_str_cat pv0 `__ptr` ) vp0 )
@@ -51385,7 +51425,7 @@ unsafe @ gen_match i lex i syms i cg → s {
                 ( nurl_print `, ` ) ( nurl_print ( nurl_llty pt1 ) )
                 ( nurl_print `* ` ) ( nurl_print vp1 ) ( nurl_print `\n` )
                 ( nurl_sym_def syms pv1 pt1 )
-                ? != 0 g_core_live { ( core_payload syms pv1 pt1 1 ) } {}
+                ? == 1 g_core_live { ( core_payload syms pv1 pt1 1 ) } {}
                 ? != 0 __m_scrut_origin { ( nurl_sym_def syms ( nurl_str_cat pv1 `__origin` ) ( nurl_str_int __m_scrut_origin ) ) } {}
                 ? & != 0 ( nurl_str_len __m_scrut_psrc ) ! ( __ty_holds_no_addr pt1 syms ) { ( nurl_sym_def syms ( nurl_str_cat pv1 `__paramsrc` ) __m_scrut_psrc ) } {}
                 ( nurl_sym_def syms ( nurl_str_cat pv1 `__ptr` ) vp1 )
@@ -51422,7 +51462,7 @@ unsafe @ gen_match i lex i syms i cg → s {
                 ( nurl_print `, ` ) ( nurl_print ( nurl_llty pt2 ) )
                 ( nurl_print `* ` ) ( nurl_print vp2 ) ( nurl_print `\n` )
                 ( nurl_sym_def syms pv2 pt2 )
-                ? != 0 g_core_live { ( core_payload syms pv2 pt2 2 ) } {}
+                ? == 1 g_core_live { ( core_payload syms pv2 pt2 2 ) } {}
                 ? != 0 __m_scrut_origin { ( nurl_sym_def syms ( nurl_str_cat pv2 `__origin` ) ( nurl_str_int __m_scrut_origin ) ) } {}
                 ? & != 0 ( nurl_str_len __m_scrut_psrc ) ! ( __ty_holds_no_addr pt2 syms ) { ( nurl_sym_def syms ( nurl_str_cat pv2 `__paramsrc` ) __m_scrut_psrc ) } {}
                 ( nurl_sym_def syms ( nurl_str_cat pv2 `__ptr` ) vp2 )
@@ -51473,7 +51513,7 @@ unsafe @ gen_match i lex i syms i cg → s {
             ? != 0 has_guard {
                 ( nurl_lex_set_pos lex guard_pos )
                 : s gv ( gen_expr lex syms cg )
-                ? != 0 g_core_live { ( core_guard ) } {}
+                ? == 1 g_core_live { ( core_guard ) } {}
                 : s gvt ( nurl_get_last_type )
                 : ~ s gcond ( nurl_str_cat gv `` )
                 ? ( seq gvt `i1` ) {} {
@@ -51650,7 +51690,7 @@ unsafe @ gen_match i lex i syms i cg → s {
             ? m_rval { = g_rpg_want 1 } {}
             = g_vb_arm_pub ? & != 0 g_vb_on | == arm_tt0 TT_QUEST == arm_tt0 TT_QUESTQUEST 1 0
             : ~ s arm_result ( gen_stmt lex syms cg )
-            ? != 0 g_core_live { ( core_arm_end __cmj __cmt F ) } {}
+            ? == 1 g_core_live { ( core_arm_end __cmj __cmt F ) } {}
             = g_vb_arm_pub 0
             : s arm_vbin ? & != 0 g_vb_on | == arm_tt0 TT_QUEST == arm_tt0 TT_QUESTQUEST ( nurl_str_cat ( nurl_sym_get syms `__last_join_vbsel__` ) `` ) ``
             ? != 0 ( nurl_str_len arm_vbin ) { ( nurl_sym_def syms `__last_join_vbsel__` `` ) } {}
@@ -52037,7 +52077,7 @@ unsafe @ gen_match i lex i syms i cg → s {
     ? == 1 g_rpg_on { = __m_jr ( __join_reads_arm syms __m_jr __m_pb __m_lroots ) } {}
     ? ! match_exhaustive { ( bck_record `match-fallthrough` `` bck_mline ) } {}
     ( bck_record `endmatch` `` bck_mline )
-    ? != 0 g_core_live { ( core_join_end __cmj ) } {}
+    ? == 1 g_core_live { ( core_join_end __cmj ) } {}
     ( nurl_sym_set_deep syms `__last_join_reads__` __m_jr )
     ? == 1 g_rpg_on { ( nurl_sym_set_deep syms `__last_join_vals__` __m_jp ) ( nurl_sym_set_deep syms `__last_join_ovals__` __m_jo ) } {}
 
@@ -52638,7 +52678,7 @@ unsafe @ gen_match i lex i syms i cg → s {
     ( nurl_sym_push syms )
     ( __shadow_reset syms var_name F )
     ( nurl_sym_def syms var_name elem_ty )
-    ? != 0 g_core_live { ( core_foreach syms var_name elem_ty ) } {}
+    ? == 1 g_core_live { ( core_foreach syms var_name elem_ty ) } {}
     ( nurl_sym_def syms ( nurl_str_cat var_name `__ptr` ) elem_ptr )
     // (Its slot is a copy of the element: a field store into it lands
     // nowhere the container sees — __fs_borrowed_copy_kind, agora #488.)
@@ -52786,7 +52826,7 @@ unsafe @ gen_match i lex i syms i cg → s {
     : s fe_iter_saved ( bck_iter_enter fe_cont )
     = g_loop_body_open 1
     ( gen_block_stmts lex syms cg )
-    ? != 0 g_core_live { ( core_foreach_end ) } {}
+    ? == 1 g_core_live { ( core_foreach_end ) } {}
     ( bck_iter_exit fe_iter_saved )
     ( nurl_sym_def syms `__loop_depth__` old_bc_ldepth )
     ( nurl_sym_def syms `__loop_sdepth__` old_bc_sdepth )
@@ -52894,7 +52934,7 @@ unsafe @ gen_match i lex i syms i cg → s {
     // statement after it — the `ret` rule for a loop (bck_loop).
     ( bck_flush_moves )
     ( bck_record ? is_break `brk` `cnt` `` jline )
-    ? != 0 g_core_live { ( core_jump is_break ) } {}
+    ? == 1 g_core_live { ( core_jump is_break ) } {}
     // The drop emitters do not just emit: each rewrites the owned-list
     // it walks, because at a function's single exit that bookkeeping is
     // finished with. A branch is not that. `break` is ONE path out of
@@ -53094,7 +53134,7 @@ unsafe @ gen_match i lex i syms i cg → s {
     : s __lc_cenv ( nurl_sym_get syms `__owned_closure_envs__` )
     : s old_cond_sdepth ( __loop_cond_sdepth_enter syms )
     : i __cl_t g_core_tmp_n
-    : i __cl_at ? != 0 g_core_live ( core_loop_begin ) -1
+    : i __cl_at ? == 1 g_core_live ( core_loop_begin ) -1
     : ~ s cv ( gen_expr lex syms cg )
     ( nurl_sym_def syms `__loop_sdepth__` old_cond_sdepth )
     = g_cond_depth - g_cond_depth 1
@@ -53106,7 +53146,7 @@ unsafe @ gen_match i lex i syms i cg → s {
     ? == ( nurl_lex_type lex ) TT_LBRACE
     {
         // It's a loop.
-        ? != 0 g_core_live { ( core_loop_cond __cl_t __lp_true ) } {}
+        ? == 1 g_core_live { ( core_loop_cond __cl_t __lp_true ) } {}
         // Narrow non-i1 integer loop conditions (see gen_cond).
         = cv ( coerce_to_i1 lex syms cv cvt cg )
         ( __loop_cond_release syms cg __lc_strs __lc_structs __lc_user __lc_slices __lc_cenv )
@@ -53170,7 +53210,7 @@ unsafe @ gen_match i lex i syms i cg → s {
         ( bck_set_block_kind ? __lp_true `loopt` `loop` )
         = g_loop_body_open 1
         ( gen_block_stmts lex syms cg )
-        ? != 0 g_core_live { ( core_loop_end ) } {}
+        ? == 1 g_core_live { ( core_loop_end ) } {}
         ? != 0 ( nurl_str_len __lp_vs ) { ( __vself_record __lp_vs ) } {}
         ( nurl_sym_def syms `__loop_depth__` old_bc_ldepth )
         ( nurl_sym_def syms `__loop_sdepth__` old_bc_sdepth )
@@ -53224,7 +53264,7 @@ unsafe @ gen_match i lex i syms i cg → s {
         // not, and `~ { }` — a `~` whose condition was deleted, so the
         // BODY became the operand — emitted `xor void undef, -1`. Found
         // by deleting the `more` from `~ more {` in fat_fs.nu.
-        ? != 0 g_core_live { ( core_loop_cancel __cl_at ) } {}
+        ? == 1 g_core_live { ( core_loop_cancel __cl_at ) } {}
         ( die_if_void lex cv `'~' complement` )
         ? ( seq cvt `void` )
         { ( die lex `'~' has no value to complement — its operand is 'v'/void. A '~' is either a LOOP ('~ cond { body }') or a bitwise complement of a value ('~ mask'); with the condition missing, the body block becomes the operand and a block yields no value.` ) }
@@ -53451,9 +53491,9 @@ unsafe @ gen_match i lex i syms i cg → s {
     ( nurl_sym_def syms `__loop_check__` `` )
     ( bck_set_block_kind `defer` )
     = g_defer_body_depth + g_defer_body_depth 1
-    ? != 0 g_core_live { ( core_defer_begin ) } {}
+    ? == 1 g_core_live { ( core_defer_begin ) } {}
     ( gen_block_stmts lex syms cg )
-    ? != 0 g_core_live { ( core_defer_end ) } {}
+    ? == 1 g_core_live { ( core_defer_end ) } {}
     = g_defer_body_depth - g_defer_body_depth 1
     // What the body bound of its own is the chain's too: its child defers
     // read it after the body, an older defer may read a holder the body
@@ -53880,9 +53920,9 @@ unsafe @ __blk_leave b val → v {
     // agora #846.)
     ? __vb_mine { ( __bck_vblock_kind ) } {}
     ( bck_block_enter bck_line )
-    ? & != 0 g_core_live __blk_scope { ( core_scope_begin ) } {}
+    ? & == 1 g_core_live __blk_scope { ( core_scope_begin ) } {}
     : i __cvb0 g_core_vb
-    : i __cvb ? & != 0 g_core_live __vb_mine ( core_vblock_begin ) -1
+    : i __cvb ? & == 1 g_core_live __vb_mine ( core_vblock_begin ) -1
     : i __cb_h g_core_os_n
     : i __cb_t g_core_tmp_n
     : ~ s last ( nurl_str_cat `undef` `` )
@@ -53925,7 +53965,7 @@ unsafe @ __blk_leave b val → v {
         = g_member_path_on ? & != 0 __sx_bme == __tail_tt TT_DOT 1 g_member_path_on
         // (A value block reads its tail's at its `}`, __vb_tail_takes.)
         ? __vb_mine { ( nurl_sym_def syms `__last_join_vbsel__` `` ) } {}
-        ? != 0 g_core_live { ( core_discard __cb_h __cb_t ) } {}
+        ? == 1 g_core_live { ( core_discard __cb_h __cb_t ) } {}
         = last ( gen_stmt lex syms cg )
         = g_member_path_on __tail_mp0
         = __tail_froot ? & != 0 __sx_bme == __tail_tt TT_DOT ( __sx_froot syms __tail_tt ( nurl_get_last_type ) ) ``
@@ -53951,12 +53991,12 @@ unsafe @ __blk_leave b val → v {
     // (A closure body that falls off with its last statement's value — a
     // tail `?` / `??` whose arms did not return themselves — returns it,
     // as gen_block_ret has it for a function's body.)
-    ? & & & & != 0 g_core_live __blk_scope __blk_ret_val == 0 g_did_ret > g_core_os_n __cb_h { ( core_ret T ) } {}
+    ? & & & & == 1 g_core_live __blk_scope __blk_ret_val == 0 g_did_ret > g_core_os_n __cb_h { ( core_ret T ) } {}
     // (the scope ends at its closing brace: what it releases there ends on
     // that line, as the walk says it - not on its last statement's)
-    ? & & != 0 g_core_live __blk_scope == ( nurl_lex_type lex ) TT_RBRACE { ( core_line ( nurl_lex_line lex ) ) } {}
-    ? & != 0 g_core_live __blk_scope { ( core_discard __cb_h __cb_t ) ( core_scope_end ) ( core_push 0 ) } {}
-    ? & != 0 g_core_live >= __cvb 0 { ( core_vblock_end __cvb __cvb0 __cb_h ) } {}
+    ? & & == 1 g_core_live __blk_scope == ( nurl_lex_type lex ) TT_RBRACE { ( core_line ( nurl_lex_line lex ) ) } {}
+    ? & == 1 g_core_live __blk_scope { ( core_discard __cb_h __cb_t ) ( core_scope_end ) ( core_push 0 ) } {}
+    ? & == 1 g_core_live >= __cvb 0 { ( core_vblock_end __cvb __cvb0 __cb_h ) } {}
     = g_blk_tail_eff ? == __tail_tt TT_LBRACE g_blk_tail_eff ? & == __tail_tt TT_BACKSLASH == g_blk_tail_eff TT_LPAREN TT_LPAREN __tail_tt
     ? & | blk_val blk_fsx != 0 __sx_bme { ( __sx_publish __sx_bme ( __blk_tail_sx syms any __nstmt __tail_tt __tail_tv __tail_froot __tail_sxn0 ) ) } {}
     ? & & __blk_ret_sx any == 0 g_did_ret { ( __bck_fall_ret_record lex syms __tail_tt __tail_tv __tail_sxn0 __tail_line __tail_col ) } {}
@@ -54138,7 +54178,7 @@ unsafe @ __blk_leave b val → v {
         : i __cb_h g_core_os_n
         : i __cb_t g_core_tmp_n
         : s __gs_val ( gen_stmt lex syms cg )
-        ? != 0 g_core_live { ( core_discard __cb_h __cb_t ) } {}
+        ? == 1 g_core_live { ( core_discard __cb_h __cb_t ) } {}
         ( mem_clo_drop_discarded syms cg __gs_val __bs_tt )
         // A tail `?`/`??` handed its exits up: this block discards every
         // value, so they drop (mem_exits_drain).
@@ -54519,7 +54559,7 @@ unsafe @ __bck_fall_ret_record i lex i syms i first_tt s first_val i sxn0 i line
     // read-accumulator holds, i.e. the controlling `?`/`~`/`??`
     // condition that was evaluated just before this arm.
     ( bck_block_enter bck_line )
-    ? != 0 g_core_live { ( core_scope_begin ) } {}
+    ? == 1 g_core_live { ( core_scope_begin ) } {}
     : i __cb_h g_core_os_n
     : i __cb_t g_core_tmp_n
     : ~ s last ( nurl_str_cat `undef` `` )
@@ -54560,7 +54600,7 @@ unsafe @ __bck_fall_ret_record i lex i syms i first_tt s first_val i sxn0 i line
         // (A `^` or the fall-off value at the body's own level: the body's
         // last statement when its `}` follows, emit_ret_value.)
         = g_ret_top | == __tail_tt TT_CARET g_ret_implicit
-        ? != 0 g_core_live { ( core_discard __cb_h __cb_t ) } {}
+        ? == 1 g_core_live { ( core_discard __cb_h __cb_t ) } {}
         = last ( gen_stmt lex syms cg )
         = g_ret_top F
         = g_rpg_want 0
@@ -54590,7 +54630,7 @@ unsafe @ __bck_fall_ret_record i lex i syms i first_tt s first_val i sxn0 i line
     : i __rb_line ( nurl_lex_line lex )
     ( expect lex TT_RBRACE )
     ? & & __blk_ret_sx __tail_any == 0 g_did_ret { ( __bck_fall_ret_record lex syms __tail_tt __tail_tv __tail_sxn0 __tail_line __tail_col ) } {}
-    ? != 0 g_core_live {
+    ? == 1 g_core_live {
         // (A body that falls off with its last statement's value — a tail
         // `?` / `??`, whose arms did not return themselves — returns it:
         // gen_fn_decl_concrete's `__fall_used`.)
@@ -56415,7 +56455,7 @@ unsafe @ mem_path_to_indices s path → s {
     ( nurl_print `  ` ) ( nurl_print c ) ( nurl_print ` = extractvalue ` ) ( nurl_print vty ) ( nurl_print ` ` ) ( nurl_print vval ) ( nurl_print `, 0\n` )
     ( nurl_sym_def syms `__last_vec_get__` ( nurl_str_cat4 c ` ` idx ( nurl_str_cat ` ` ( nurl_llty ( __vec_elem_llvm vty ) ) ) ) )
     // (…and the IR's temporary of this call says so: CORE_VF_SLOT)
-    ? != 0 g_core_live { = g_core_slotget 1 } {}
+    ? == 1 g_core_live { = g_core_slotget 1 } {}
 }
 
 // A binding of that call's result carries the slot (`: ?T got ( vec_get … )`),
@@ -59298,7 +59338,7 @@ unsafe @ __src_has_raw_ptr s text → b {
                             ( mem_udrop_flag_set syms cg __mw __mrest )
                             // (The core IR's `=` says the target owns what it
                             // was given there, CORE_VF_CPCOPY, as a copy-in.)
-                            ? != 0 g_core_live { ( core_cpcopy_mark ) } {}
+                            ? == 1 g_core_live { ( core_cpcopy_mark ) } {}
                             continue
                         } {}
                     } {}
@@ -60030,7 +60070,7 @@ unsafe @ __jt_reg i cg → s {
         { ? & & src_owned ! ( mem_clo_deferred syms rhs_val ) >= ( nurl_sym_depth_of syms rhs_val ) ( nurl_sym_depth syms )
             { = owner ( mem_clo_owner_of syms cg rhs_val ) = owns T
                 ( mem_clo_release_source syms rhs_val ) }
-            { ? & src_owned != 0 g_core_live { ( core_second_name syms name ) } {} } } }
+            { ? & src_owned == 1 g_core_live { ( core_second_name syms name ) } {} } } }
     ( __clo_tmp_set `` )
     ( mem_clo_slot_new syms cg name owner )
     ? owns { ( mem_own_closure_add syms name ) } {}
@@ -60056,7 +60096,7 @@ unsafe @ __jt_reg i cg → s {
     // (A defer inside the block may call it: its env stays its own, and
     // the block's value is a second name of it.)
     ? ( mem_clo_deferred syms nm ) {
-        ? != 0 g_core_live { ( core_second_top ) } {}
+        ? == 1 g_core_live { ( core_second_top ) } {}
         ^ ( nurl_str_cat `` `` )
     } {}
     ^ ( nurl_str_cat nm `` )
@@ -60911,7 +60951,7 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     ( __sb syms ptr `` )
     // (The core IR's `=` says so: the target owns the value it was given on
     // the runs this copied it in, CORE_VF_CPCOPY.)
-    ? != 0 g_core_live { ( core_cpcopy_mark ) } {}
+    ? == 1 g_core_live { ( core_cpcopy_mark ) } {}
 }
 
 // The arguments of the call just made (a value block's tail call) that
@@ -64342,7 +64382,7 @@ unsafe @ __callee_decl_name s cn → s {
     ? & & != 0 g_core_live == 0 & g_core_fflags 2 | != 0 & g_core_fflags 1 == 0 g_eng_decide {
         = g_raw_probe 1
         ( __bck_raw_call_rules lex syms call_name )
-        ? == g_raw_probe 2 { = g_core_fflags | g_core_fflags 2 } {}
+        ? == g_raw_probe 2 { ( core_raw_use 2 ) } {}
         = g_raw_probe 0
     } {}
     ? | ! ( bck_sound ) ( bck_unsafe_ctx ) { ^ v } {}
@@ -85927,9 +85967,9 @@ unsafe @ borrowck_fn_end i lex i syms s fname → v {
     : i __bsl g_bck_stmt_line
     = g_bck_stmt_line ( nurl_lex_line lex )
     : i __ch0 g_core_os_n
-    ? != 0 g_core_live { ( core_line g_bck_stmt_line ) } {}
+    ? == 1 g_core_live { ( core_line g_bck_stmt_line ) } {}
     : s v ( __gen_stmt_level lex syms cg )
-    ? != 0 g_core_live { ( core_stmt_exit __ch0 ) } {}
+    ? == 1 g_core_live { ( core_stmt_exit __ch0 ) } {}
     = g_stmt_line_done g_bck_stmt_line
     = g_bck_stmt_line __bsl
     = g_nest_depth - g_nest_depth 1
@@ -86861,7 +86901,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
             ( nurl_print `)` ) ( emit_dbg_eol )
             = val __ld
             = lit_track T
-            ? & __blk_slend != 0 g_core_live { = g_core_let_dup 1 } {}
+            ? & __blk_slend == 1 g_core_live { = g_core_let_dup 1 } {}
         } {}
         ( mem_cursor_owner_slot syms cg is_mutable vt lit_track rhs_is_owned_local rhs_is_owned_global bck_rhs_tt )
         ( bck_check_owned_fields_alias lex syms bck_rhs_tt bck_rhs_val name )
@@ -87009,7 +87049,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
         = g_let_self_src ? & ( is_ident_tok bck_rhs_tt ) ( seq bck_rhs_val name ) ( nurl_sym_get2 syms name `__ptr` ) ``
         ( __shadow_reset syms name T )
         ( nurl_sym_def syms name vt )
-        ? != 0 g_core_live { ( core_let syms name vt is_mutable bck_line ) } {}
+        ? == 1 g_core_live { ( core_let syms name vt is_mutable bck_line ) } {}
         ( rec_decl_loc syms name bck_line lex )
         ( nurl_sym_def syms ( nurl_str_cat name `__ptr` ) ptr )
         // …and back, for the borrow checker (bck_note_payload_taken).
@@ -87116,7 +87156,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
                     ( mem_note_bound_lend syms name __own_tt __own_val )
                     ( mem_own_add_user_drop syms cg ptr rvt )
                     ( mem_udrop_bind_flag syms cg ptr rvt ( __blk_bind_tt __own_tt __blk_lend ) __own_val rhs_borrow val )
-                    ? & != 0 g_core_live == bck_rhs_tt TT_LPAREN { ( core_mark_unlinked syms name ptr ) } {}
+                    ? & == 1 g_core_live == bck_rhs_tt TT_LPAREN { ( core_mark_unlinked syms name ptr ) } {}
                     ? __blk_lend { ( mem_blk_tail_call_own syms cg ptr ) ( mem_blk_tail_copy_slot syms cg ptr rvt ptr __rhs_r0 val ) } {}
                     ( __most_init syms name ptr val __blk_lend )
                     ( mem_journal_push_userdrop syms cg ptr rvt )
@@ -87323,7 +87363,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
                 ( nurl_print `)` ) ( emit_dbg_eol )
                 = val __ld
                 = lit_track T
-                ? & __blk_slend != 0 g_core_live { = g_core_let_dup 1 } {}
+                ? & __blk_slend == 1 g_core_live { = g_core_let_dup 1 } {}
             } {}
             ( mem_cursor_owner_slot syms cg is_mutable ptype lit_track rhs_is_owned_local rhs_is_owned_global bck_rhs_tt )
             ( bck_check_owned_fields_alias lex syms bck_rhs_tt bck_rhs_val name )
@@ -87478,7 +87518,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
             = g_let_self_src ? & ( is_ident_tok bck_rhs_tt ) ( seq bck_rhs_val name ) ( nurl_sym_get2 syms name `__ptr` ) ``
             ( __shadow_reset syms name T )
             ( nurl_sym_def syms name ptype )
-            ? != 0 g_core_live { ( core_let syms name ptype is_mutable bck_line ) } {}
+            ? == 1 g_core_live { ( core_let syms name ptype is_mutable bck_line ) } {}
             ( rec_decl_loc syms name bck_line lex )
             ( nurl_sym_def syms ( nurl_str_cat name `__ptr` ) ptr )
             ( nurl_sym_def syms ( nurl_str_cat ptr `__bname` ) name )
@@ -87568,7 +87608,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
                         ( mem_note_bound_lend syms name __own_tt __own_val )
                         ( mem_own_add_user_drop syms cg ptr rpt )
                         ( mem_udrop_bind_flag syms cg ptr rpt ( __blk_bind_tt __own_tt __blk_lend ) __own_val rhs_borrow val )
-                        ? & != 0 g_core_live == bck_rhs_tt TT_LPAREN { ( core_mark_unlinked syms name ptr ) } {}
+                        ? & == 1 g_core_live == bck_rhs_tt TT_LPAREN { ( core_mark_unlinked syms name ptr ) } {}
                         ? __blk_lend { ( mem_blk_tail_call_own syms cg ptr ) ( mem_blk_tail_copy_slot syms cg ptr rpt ptr __rhs_r0 val ) } {}
                         ( __most_init syms name ptr val __blk_lend )
                         ( mem_journal_push_userdrop syms cg ptr rpt )
@@ -87645,7 +87685,7 @@ unsafe @ gen_assign i lex i syms i cg → s {
         // misleading immutability error.
         : s mut_check ( nurl_sym_get2 syms name `__mutable` )
         : s vt ( nurl_sym_get syms name )
-        : i __ca_t ? != 0 g_core_live ( core_name_op syms name vt ) 0
+        : i __ca_t ? == 1 g_core_live ( core_name_op syms name vt ) 0
         : s ptr ( nurl_sym_get2 syms name `__ptr` )
         : s __ud_ptr0 ( mem_udrop_ptr_of syms name )
         // (What the target is — the caller's slot, a capture by reference —
@@ -87754,7 +87794,7 @@ unsafe @ gen_assign i lex i syms i cg → s {
             = bck_rhs_tt TT_IDENT
             = bck_rhs_val __abt
         } {}
-        ? != 0 g_core_live {
+        ? == 1 g_core_live {
             // (`= h g`, g a closure binding that owns its env, moves nothing
             // where h outlives g or a `;` block may still call g - the
             // __asn_move_env test below: h is given a second name of it)
@@ -88889,7 +88929,7 @@ unsafe @ gen_assign i lex i syms i cg → s {
                     = store_val ( mem_emit_cloneif cg vt store_val __cc_c )
                     = __ud_borrow ``
                     = __cp_call T
-                    ? != 0 g_core_live { ( core_cpcopy_mark ) } {}
+                    ? == 1 g_core_live { ( core_cpcopy_mark ) } {}
                 } {
                     // (Refused only where the call is known to lend something
                     // else, as for an `inout` parameter: a callee with no
@@ -88926,7 +88966,7 @@ unsafe @ gen_assign i lex i syms i cg → s {
                 = store_val ( mem_emit_cloneif cg vt store_val __pr_nro )
                 = __ud_borrow ``
                 = __cp_call T
-                ? != 0 g_core_live { ( core_cpcopy_mark ) } {}
+                ? == 1 g_core_live { ( core_cpcopy_mark ) } {}
             } {}
         } {}
         // (…and a binding of the closure given such a lend first, by name -
@@ -88945,7 +88985,7 @@ unsafe @ gen_assign i lex i syms i cg → s {
                     = store_val ( mem_emit_cloneif cg vt store_val __cn_nf )
                     = __ud_borrow ``
                     = __cp_call T
-                    ? != 0 g_core_live { ( core_cpcopy_mark ) } {}
+                    ? == 1 g_core_live { ( core_cpcopy_mark ) } {}
                 } {
                     ( own_die_stmt lex ( nurl_str_cat4 ( nurl_str_cat3 `'` name `' is captured by the closure and given '` ) bck_rhs_val ( nurl_str_cat3 `', which may lend another capture of the closure - the binding outside would then borrow it where nothing follows it - and a '` ( llvm_to_nurl vt ) `' has no copy to give '` ) ( nurl_str_cat name `' instead (agora #904). Give it a value of its own, or keep the value outside the closure.` ) ) )
                 }
@@ -89142,7 +89182,7 @@ unsafe @ gen_assign i lex i syms i cg → s {
                     = store_val ( mem_emit_cloneif cg vt store_val __bj_c )
                     ( mem_udrop_flag_set syms cg __bj_sp `0` )
                     = __cp_bjoin T
-                    ? != 0 g_core_live { ( core_cpcopy_mark ) } {}
+                    ? == 1 g_core_live { ( core_cpcopy_mark ) } {}
                 } {}
             } {} } {}
         : b __ud_same F
@@ -89871,7 +89911,7 @@ unsafe @ gen_assign i lex i syms i cg → s {
     // names (the store drops what it replaces there, gen_field_store).
     : ~ s __nl_idx ``
     : ~ s __nl_names ``
-    : ~ i __nl_op ? != 0 g_core_live ( core_name_op syms base cur_ty ) 0
+    : ~ i __nl_op ? == 1 g_core_live ( core_name_op syms base cur_ty ) 0
     ( nurl_sym_def syms `__last_nested_root__` `` )
     ~ < hop dots {
         ? ! ( is_ident_tok ( nurl_lex_type lex ) )
@@ -89902,7 +89942,7 @@ unsafe @ gen_assign i lex i syms i cg → s {
             = hop + hop 1
             = __nl_idx ? == 0 ( nurl_str_len __nl_idx ) ( nurl_str_cat hidx `` ) ( nurl_str_cat3 __nl_idx `,` hidx )
             = __nl_names ? == 0 ( nurl_str_len __nl_names ) ( nurl_str_cat hname `` ) ( nurl_str_cat3 __nl_names `.` hname )
-            ? != 0 g_core_live { = __nl_op ( core_op_ext __nl_op hname ) } {}
+            ? == 1 g_core_live { = __nl_op ( core_op_ext __nl_op hname ) } {}
         }
         {  // This field is the object itself — load it and hand the value
             // to the ordinary dispatch, positioned on whatever follows.
@@ -89912,7 +89952,7 @@ unsafe @ gen_assign i lex i syms i cg → s {
             ( nurl_print `, ` ) ( nurl_print ( nurl_llty hty ) )
             ( nurl_print `* ` ) ( nurl_print gep ) ( nurl_print `\n` )
             ( nurl_set_last_type hty )
-            ? != 0 g_core_live { ( core_push ( core_op_ext __nl_op hname ) ) } {}
+            ? == 1 g_core_live { ( core_push ( core_op_ext __nl_op hname ) ) } {}
             ^ ld
         }
     }
@@ -89921,7 +89961,7 @@ unsafe @ gen_assign i lex i syms i cg → s {
     ( nurl_sym_def syms `__last_nested_idx__` __nl_idx )
     ( nurl_sym_def syms `__last_nested_names__` __nl_names )
     ( nurl_set_last_type ( nurl_str_cat cur_ty `*` ) )
-    ? != 0 g_core_live { ( core_push __nl_op ) = g_core_nl_addr 1 } {}
+    ? == 1 g_core_live { ( core_push __nl_op ) = g_core_nl_addr 1 } {}
     ^ cur_ptr
 }
 
@@ -90303,7 +90343,7 @@ unsafe @ __replaces_note_io i syms s name s field → v {
 }
 
 inline @ gen_field_store i lex i syms i cg → s {
-    ? == 0 g_core_live { ^ ( __gen_field_store_body lex syms cg ) } {}
+    ? != 1 g_core_live { ^ ( __gen_field_store_body lex syms cg ) } {}
     : i h0 g_core_os_n
     : i e0 g_core_mb_elem
     = g_core_mb_elem 0
@@ -90385,7 +90425,7 @@ inline @ gen_field_store i lex i syms i cg → s {
     = g_place_want 0
     = g_place_got ``
     : s pt ( nurl_get_last_type )  // LLVM type, e.g. "%Node*", "i64*", "{ T*, i64 }", or "%Pair"
-    ? != 0 g_core_live { ( core_store_elem syms pt lex ) } {}
+    ? == 1 g_core_live { ( core_store_elem syms pt lex ) } {}
     // A write through a pointer into a parameter's storage changes that
     // parameter (the mutation summary; raw provenance).
     ? & & != 0 g_rprov_on ( is_ptr_ty pt ) != 0 ( nurl_str_len obj_name ) {
@@ -91414,7 +91454,7 @@ unsafe @ __agg_shape_clash s vty s dty → b {
     ( nurl_print `* ` ) ( nurl_print vpi ) ( nurl_print `\n` )
     ( __shadow_reset syms pvi F )
     ( nurl_sym_def syms pvi pti )
-    ? != 0 g_core_live { ( core_payload syms pvi pti pidx ) } {}
+    ? == 1 g_core_live { ( core_payload syms pvi pti pidx ) } {}
     ( nurl_sym_def syms ( nurl_str_cat pvi `__ptr` ) vpi )
     // (An enum's payload: lent by the enum, h231.)
     ( nurl_sym_def syms ( nurl_str_cat pvi `__enum_pl` ) `1` )
@@ -92205,7 +92245,7 @@ unsafe @ __mb_slice_tmp_drop i cg s fl s ot s ov → v {
 }
 
 inline unsafe @ gen_member i lex i syms i cg → s {
-    ? == 0 g_core_live { ^ ( __gen_member_body lex syms cg ) } {}
+    ? != 1 g_core_live { ^ ( __gen_member_body lex syms cg ) } {}
     : i h0 g_core_os_n
     : i e0 g_core_mb_elem
     = g_core_mb_elem 0
@@ -92235,7 +92275,7 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
     : s __mb_place ( nurl_str_cat g_place_got `` )
     = g_place_got ``
     : s ot ( nurl_get_last_type )
-    ? != 0 g_core_live { = g_core_mb_elem ( core_member_elem syms ot lex ) } {}
+    ? == 1 g_core_live { = g_core_mb_elem ( core_member_elem syms ot lex ) } {}
     // A field read out of a sealed representation, at any depth of the
     // chain (`. . k cn m`), or out of a binding that views one: a callee
     // that may change it in place writes that representation (gen_call,
@@ -92696,7 +92736,7 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                             ( nurl_print `, ` ) ( nurl_print ( nurl_llty ot ) ) ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `)` ) ( emit_dbg_eol )
                             // (…a number: the IR reads it and drops the
                             // temporary here too; a view keeps naming it)
-                            ? & != 0 g_core_live ( core_ty_scalar ( nurl_llty ftype ) ) { = g_core_mb_reltmp 1 } {}
+                            ? & == 1 g_core_live ( core_ty_scalar ( nurl_llty ftype ) ) { = g_core_mb_reltmp 1 } {}
                         } {}
                     } {}
                     // …and a field that owns something (`^ . ( mk ) name`):
@@ -92823,7 +92863,7 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
 // Example:  @ ? i { 1 42 }  creates Some(42) as { i1, i64 }.
 
 inline unsafe @ gen_agg_lit i lex i syms i cg → s {
-    ? == 0 g_core_live { ^ ( __gen_agg_lit_body lex syms cg ) } {}
+    ? != 1 g_core_live { ^ ( __gen_agg_lit_body lex syms cg ) } {}
     : i h0 g_core_os_n
     : i ty0 g_core_agg_ty
     : i var0 g_core_agg_var
@@ -92875,7 +92915,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
     : b agg_moves_fields | agg_returned agg_nested
     ( nurl_sym_set_deep syms `__ret_agg__` `` )
     : s agg_ty ( parse_type lex )  // parse the aggregate type
-    ? != 0 g_core_live { = g_core_agg_ty ( __core_in agg_ty ) } {}
+    ? == 1 g_core_live { = g_core_agg_ty ( __core_in agg_ty ) } {}
     : i agg_ty_n ( nurl_str_len agg_ty )
     : *u agg_ty_p # *u agg_ty
     // A sealed representation is built by its API, not field by field.
@@ -93013,7 +93053,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             : s __ev_pc ( nurl_sym_get2 syms __ev `__paycount` )
             ? != 0 ( nurl_str_len __ev_pc )
             { = enum_vname __ev
-                ? != 0 g_core_live { = g_core_agg_var ( __core_in __ev ) } {}
+                ? == 1 g_core_live { = g_core_agg_var ( __core_in __ev ) } {}
                 = enum_paycount ( nurl_str_to_int __ev_pc ) }
             {}
         }
@@ -93113,7 +93153,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         : s fld_dot_obj ? == fld_first_tt TT_DOT ( nurl_lex_peek_val lex ) ``
         // Result tag (idx 0): `T` ⇒ Ok (payload→field 1), `F` ⇒ Err (→field 2).
         ? & agg_is_res == idx 0 { = res_is_ok ( seq fld_first_val `T` ) } {}
-        ? & & != 0 g_core_live agg_is_wrap == idx 0 { = g_core_agg_var ( __core_in fld_first_val ) } {}
+        ? & & == 1 g_core_live agg_is_wrap == idx 0 { = g_core_agg_var ( __core_in fld_first_val ) } {}
         ? & & agg_is_wrap ! agg_is_res == idx 0 { = opt_is_none ( seq fld_first_val `F` ) } {}
         // A bare identifier as a field value moves the handle INTO the
         // aggregate — `^ @ SseEvent { n_ d_ id_ }` is how a builder
@@ -94120,7 +94160,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             // the literal for a view of what the call may lend, and its
             // function's result for a lend the caller must not release.)
             : b __fcl | == fld_first_tt TT_LPAREN & == fld_first_tt TT_QUEST != 0 ( nurl_str_len g_slice_join_own )
-            ? && && != 0 g_core_live | | __fpc_cp __fpc_cpv __fcl > g_core_os_n 0 {
+            ? && && == 1 g_core_live | | __fpc_cp __fpc_cpv __fcl > g_core_os_n 0 {
                 : b __fcv ? __fcl ( __ty_holds_view_p ( __owned_slice_elem ( nurl_llty fty ) ) ) __fpc_cpv
                 = g_core_callee ( __core_in ? __fcv `__nurl_slice_copy_v` `__nurl_slice_copy` )
                 ( core_call - g_core_os_n 1 fty F )
@@ -95147,7 +95187,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
 // Example:  [ i | 10 20 30 ]  →  { i64* ptr, i64 3 }
 
 inline @ gen_slice_literal i lex i syms i cg → s {
-    ? == 0 g_core_live { ^ ( __gen_slice_literal_body lex syms cg ) } {}
+    ? != 1 g_core_live { ^ ( __gen_slice_literal_body lex syms cg ) } {}
     : i h0 g_core_os_n
     : i ty0 g_core_agg_ty
     : i var0 g_core_agg_var
@@ -95594,7 +95634,7 @@ unsafe @ __l2n_list s lst → s {
     }
     {
         : s value ( gen_try_expr lex syms cg backslash_line backslash_col )
-        ? != 0 g_core_live { ( core_try ) } {}
+        ? == 1 g_core_live { ( core_try ) } {}
         ( nurl_sym_def syms `__last_backslash_try__` `1` )
         ^ value
     }
@@ -98305,7 +98345,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
             // pointer is the binding's storage — no alloca, and reads and
             // `=` writes land on the caller's value.
             ( nurl_sym_def body_syms bpname ( __clo_inout_base bptype ) )
-            ? != 0 g_core_live { ( core_param body_syms bpname ( __clo_inout_base bptype ) 2 0 ) } {}
+            ? == 1 g_core_live { ( core_param body_syms bpname ( __clo_inout_base bptype ) 2 0 ) } {}
             ( nurl_sym_def body_syms ( nurl_str_cat bpname `__ptr` ) ( nurl_str_cat `%` bpname ) )
             ( nurl_sym_def body_syms ( nurl_str_cat bpname `__param` ) `1` )
             ( nurl_sym_def body_syms ( nurl_str_cat bpname `__mutable` ) `1` )
@@ -98330,7 +98370,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
             ( nurl_print `* ` ) ( nurl_print bpptr ) ( nurl_print `\n` )
             ( slot_param_note bpname bpptr )
             ( nurl_sym_def body_syms bpname bptype )
-            ? != 0 g_core_live { ( core_param body_syms bpname bptype 0 0 ) } {}
+            ? == 1 g_core_live { ( core_param body_syms bpname bptype 0 0 ) } {}
             ( nurl_sym_def body_syms ( nurl_str_cat bpname `__ptr` ) bpptr )
             ( nurl_sym_def body_syms ( nurl_str_cat bpname `__param` ) `1` )
             // A closure parameter is BORROWED, always: a call through a closure
@@ -98516,13 +98556,13 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
                 // value's leaves or the drain would free what the caller
                 // now owns (docs/MEMORY.md §7).
                 ( nurl_sym_def body_syms ( nurl_str_cat cap_name `__captured_byref` ) `1` )
-                ? != 0 g_core_live { ( core_capture_byref cap_name ) } {}
+                ? == 1 g_core_live { ( core_capture_byref cap_name ) } {}
                 ( __clo_cap_home body_syms cap_val cap_name )
                 ( __pderiv_alias cap_optr cap_val ) }
             {  // Existing path: alloca + store so the body sees a local.
                 // (A capture under the binding's drop flag, h236: the IR
                 // says so, CORE_VF_FLAGCAP.)
-                ? & != 0 g_core_live ( str_contains_word g_nc_flag_caps cap_name ) { ( core_capture_flag ( __core_in cap_name ) CORE_VF_FLAGCAP F ) } {}
+                ? & == 1 g_core_live ( str_contains_word g_nc_flag_caps cap_name ) { ( core_capture_flag ( __core_in cap_name ) CORE_VF_FLAGCAP F ) } {}
                 // (…and where it is in the env: emptied there when the body
                 // takes it over, __clo_capture_gone.)
                 ( nurl_sym_def body_syms ( nurl_str_cat cap_name `__envslot` ) cap_gep )
@@ -98609,7 +98649,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
             ( core_note_panic_point )
             ( nurl_print oko ) ( nurl_print `:\n` )
             ( nurl_sym_def body_syms `__cur_lbl__` oko )
-            ? != 0 g_core_live { ( core_capture_taken ov ) } {}
+            ? == 1 g_core_live { ( core_capture_taken ov ) } {}
             : s bp ( nurl_sym_get2 body_syms ov `__ptr` )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__live` ) ofg )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__outer_owned` ) `1` )
@@ -109795,7 +109835,7 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
             ( nurl_lex_advance lex ) ( nurl_lex_advance lex ) }
         {}
         ( nurl_sym_def syms pname lt )
-        ? != 0 g_core_live { ( core_param syms pname lt ? == pconv 1 2 ? == pconv 2 4 0 ( nurl_lex_line lex ) ) } {}
+        ? == 1 g_core_live { ( core_param syms pname lt ? == pconv 1 2 ? == pconv 2 4 0 ( nurl_lex_line lex ) ) } {}
         // Mark parameter as immutable by design
         ( nurl_sym_def syms ( nurl_str_cat pname `__param` ) `1` )
         // A parameter SHADOWS a same-named top-level function for the
@@ -119095,7 +119135,7 @@ unsafe @ __clo_payload_taken i syms i cg s name → v {
     ( nurl_print `  ` ) ( nurl_print p ) ( nurl_print ` = getelementptr ` ) ( nurl_print ( nurl_sym_get syms `__env_tk_ty__` ) ) ( nurl_print `, ptr ` ) ( nurl_print ( nurl_sym_get syms `__env_ptr__` ) )
     ( nurl_print `, i32 0, i32 ` ) ( nurl_print ( nurl_sym_get syms `__env_tk_p__` ) ) ( nurl_print `, i32 ` ) ( nurl_print k ) ( nurl_print `\n` )
     ( nurl_print `  store i1 1, ptr ` ) ( nurl_print p ) ( nurl_print `\n` )
-    ? != 0 g_core_live { ( core_capture_taken name ) } {}
+    ? == 1 g_core_live { ( core_capture_taken name ) } {}
 }
 
 // A closure body moves its capture `name` out (into a literal, a container,
