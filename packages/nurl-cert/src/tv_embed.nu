@@ -15,7 +15,7 @@
 // variable (`own`: a variable an owning slot of the graph stands for), each
 // call's registers (read off the graph's loads), the register an owned call
 // result is made on, and the registers (`R`: the graph's slots that are no
-// variable of the term). The record (`D.Tie.FnEmb`) is checked here first by
+// variable of the term, and each call's). The record (`D.Tie.FnEmb`) is checked here first by
 // a mirror of `D.Tie.FnEmb.ok` that evaluates as Lean's kernel does, so a
 // record goes into Drops.lean only when the kernel will accept it, at a cost
 // this file bounds; a function it finds none for gets no claim, and
@@ -1610,6 +1610,51 @@ $ `tv_core.nu`
 }
 
 // The call of binding `x`: its index among the calls, -1: none yet.
+// `D.Tie.SK.callsB`, mirrored over the body's nodes from `root`: each
+// binding's own bit as its kind asks (a new value owns, an expression's or a
+// borrow's does not, a variable's is its source's, a call's result is the
+// callee's), an assignment's and an element's as `SK.Calls` asks, and each
+// call's registers one per argument, distinct and among `rr`.
+@ __te_calls_ok TeCtx c TeSk sk i root ( Vec i ) rr → b {
+    : ( Vec i ) st ( vec_new [i] )
+    ( vec_push [i] st root )
+    : ~ i h 0
+    ~ < h ( vec_len [i] st ) {
+        : i n ( vec_at [i] st h )
+        = h + h 1
+        : i k ( vec_at [i] . sk kind n )
+        : i x ( vec_at [i] . sk x n )
+        : i y ( vec_at [i] . sk y n )
+        ? & == k SKN_LETNEW ! ( __te_has . c own x ) { ^ F } {}
+        ? & | == k SKN_LETEXPR == k SKN_ASGE ( __te_has . c own x ) { ^ F } {}
+        ? & == k SKN_LETVAR != ( __te_has . c own x ) ( __te_has . c own y ) { ^ F } {}
+        ? & == k SKN_ASGV | == x y != ( __te_has . c own x ) ( __te_has . c own y ) { ^ F } {}
+        ? & & | == k SKN_PUSH == k SKN_EDIT >= y 0 ( __te_has . c own y ) { ^ F } {}
+        ? == k SKN_LETCALL {
+            : i f ( vec_at [i] . sk f n )
+            ? | < f 0 >= f ( vec_len [b] . c fres ) { ^ F } {}
+            ? != ( __te_has . c own x ) ( vec_at [b] . c fres f ) { ^ F } {}
+            : i ci ( __te_call_ix c x )
+            : ( Vec i ) rs ? >= ci 0 ( vec_at [( Vec i )] . c call_rs ci ) ( vec_new [i] )
+            : i nr ( vec_len [i] rs )
+            ? != nr ( vec_len [i] ( vec_at [( Vec i )] . sk args n ) ) { ^ F } {}
+            : ~ i u 0
+            ~ < u nr {
+                : i r ( vec_at [i] rs u )
+                ? ! ( __te_has rr r ) { ^ F } {}
+                : ~ i w + u 1
+                ~ < w nr { ? == ( vec_at [i] rs w ) r { ^ F } {} = w + w 1 }
+                = u + u 1
+            }
+        } {}
+        : i a ( vec_at [i] . sk a n )
+        : i bb ( vec_at [i] . sk b n )
+        ? >= bb 0 { ( vec_push [i] st bb ) } {}
+        ? >= a 0 { ( vec_push [i] st a ) } {}
+    }
+    ^ T
+}
+
 @ __te_call_ix TeCtx c i x → i {
     : i n ( vec_len [i] . c call_x )
     : ~ i k 0
@@ -2635,6 +2680,19 @@ $ `tv_core.nu`
     : ( Vec i ) regs ( vec_new [i] )
     = t 0
     ~ < t nsl { ? >= ( vec_at [i] slots t ) nv { ( vec_push [i] regs ( vec_at [i] slots t ) ) } {} = t + t 1 }
+    // and each call's, a fresh one included where an argument is passed
+    // with no copy (`D.Tie.SK.Calls`: a call's registers are registers)
+    = t 0
+    : i ncr ( vec_len [( Vec i )] . c call_rs )
+    ~ < t ncr {
+        : ( Vec i ) crs ( vec_at [( Vec i )] . c call_rs t )
+        : ~ i u 0
+        ~ < u ( vec_len [i] crs ) {
+            ? ! ( __te_has regs ( vec_at [i] crs u ) ) { ( vec_push [i] regs ( vec_at [i] crs u ) ) } {}
+            = u + u 1
+        }
+        = t + t 1
+    }
     : ( Vec i ) rr ( __te_sorted regs )
     // (`D.Tie.endB`)
     : i nk ( vec_len [i] . r k1 )
@@ -2642,6 +2700,15 @@ $ `tv_core.nu`
     ~ < t nk {
         : i x ( vec_at [i] . r k1 t )
         ? ! | ( __te_has rr x ) ( __te_has . r k2 x ) { ^ ( __te_no `a slot that may differ at the end is neither a register nor off` ) } {}
+        = t + t 1
+    }
+    // (`D.Tie.SK.callsB`, and each owned call result made on a register)
+    ? ! ( __te_calls_ok c sk root rr ) { ^ ( __te_no `a call or a binding is not as SK.Calls asks` ) } {}
+    = t 0
+    : i nrv ( vec_len [i] . c call_rv )
+    ~ < t nrv {
+        : i v ( vec_at [i] . c call_rv t )
+        ? & >= v 0 ! ( __te_has rr v ) { ^ ( __te_no `an owned call result is made on no register` ) } {}
         = t + t 1
     }
     // the kernel's check, mirrored, within its cost

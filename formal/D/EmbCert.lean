@@ -147,7 +147,9 @@ def preB (cfg : D.CFG) (n k0 : Nat) (z0 : List D.Slot) : Bool :=
     call runs of it (`fnRun`) is read (`SK.ofStmt`), embedded from where its
     parameters have arrived (`preB`, `embBE`) to a returning block's end
     (`retAtB`), ends with every slot that may differ a register or off
-    (`endB`), and the journal is compared or never registered. -/
+    (`endB`), and the journal is compared or never registered; its calls and
+    bindings are as `SK.Calls` asks (`SK.callsB`), and each owned call result
+    is made on a register. -/
 def FnEmb.ok (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.SlotMap) (ix : Nat)
     (fn : Fn) : Bool :=
   match SK.ofStmt (regsOf E.regs) (fnRun fn) with
@@ -156,7 +158,8 @@ def FnEmb.ok (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.SlotMap
       embBE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) E.n s E.e (0, E.k0) ([], E.z0)
         E.C E.KC &&
       retAtB (embCfg cfgs maps ix) E.C && endB E.R E.KC &&
-        (E.J || noJpushB (embCfg cfgs maps ix))
+        (E.J || noJpushB (embCfg cfgs maps ix)) &&
+      s.callsB P E.R (ownOf E.own) && E.rv.all (fun p => E.R.contains p.2)
   | none => false
 
 theorem preB_sound {cfg : D.CFG} {n k0 : Nat} {z0 : List D.Slot} (h : preB cfg n k0 z0 = true) :
@@ -179,7 +182,8 @@ theorem preB_sound {cfg : D.CFG} {n k0 : Nat} {z0 : List D.Slot} (h : preB cfg n
     graph `ix` from where its parameters have arrived (a walk `pre` from the
     entry, whose run leaves the slots promised off there off) to a returning
     block's end (the boolean `stepsK_lowered_at` takes, and the embedding it
-    gives), its end and the journal as `stepsK_lowered_at` asks. -/
+    gives), its end, the journal, its calls and bindings, and the registers of
+    owned call results as `stepsK_lowered_at` asks. -/
 def FnEmb.Holds (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.SlotMap) (ix : Nat)
     (fn : Fn) : Prop :=
   ∃ s, SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧ s.noMid ∧
@@ -189,7 +193,8 @@ def FnEmb.Holds (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.Slot
       E.C E.KC = true ∧
     EmbE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) [] s (0, E.k0) ([], E.z0) E.C E.KC ∧
     RetAt (embCfg cfgs maps ix) E.C ∧ endB E.R E.KC = true ∧
-    (E.J || noJpushB (embCfg cfgs maps ix)) = true
+    (E.J || noJpushB (embCfg cfgs maps ix)) = true ∧
+    s.callsB P E.R (ownOf E.own) = true ∧ (∀ x v, rvOf E.rv x = some v → v ∈ E.R)
 
 /-- **The record's check is sound.** -/
 theorem FnEmb.ok_sound {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
@@ -199,9 +204,23 @@ theorem FnEmb.ok_sound {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List
   split at h
   · rename_i s hs
     simp only [Bool.and_eq_true] at h
-    obtain ⟨⟨⟨⟨hp, he⟩, hret⟩, hend⟩, hJ⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨hp, he⟩, hret⟩, hend⟩, hJ⟩, hc⟩, hrv⟩ := h
     obtain ⟨hst, hmid⟩ := SK.ofStmt_sound hs
-    exact ⟨s, hs, hst, hmid, preB_sound hp, he, embBE_sound he, retAtB_sound hret, hend, hJ⟩
+    refine ⟨s, hs, hst, hmid, preB_sound hp, he, embBE_sound he, retAtB_sound hret, hend, hJ, hc,
+      fun x v hx => ?_⟩
+    have hm : ∀ l : List (Var × Var), l.lookup x = some v → (x, v) ∈ l := by
+      intro l
+      induction l with
+      | nil => intro h; cases h
+      | cons p l ih =>
+        intro h
+        rcases p with ⟨a, b⟩
+        by_cases hxa : x = a
+        · subst hxa; simp [List.lookup] at h; simp [h]
+        · have : (x == a) = false := by simpa using hxa
+          simp [List.lookup, this] at h
+          exact List.mem_cons_of_mem _ (ih h)
+    simpa using List.all_eq_true.mp hrv _ (hm E.rv hx)
   · cases h
 
 /-! ## Checks -/

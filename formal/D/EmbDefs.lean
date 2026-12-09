@@ -829,6 +829,35 @@ def embBE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
     (n : Nat) (s : SK) (e : EAE) (A : Nat × Nat) (KA : SZ) (C : Nat × Nat) (KC : SZ) : Bool :=
   embBX J P cfg own rv n [] s e A KA.toM C KC.toM
 
+/-- `SK.Calls` as a check: each call names a function of `P` and a register
+    per argument, among `R`, the registers distinct; each binding's own bit
+    is the one `own` gives it (`D.Tie.SK.callsB_sound`). -/
+def SK.callsB (P : Prog) (R : List Var) (own : Var → Bool) : SK → Bool
+  | .skip => true
+  | .seq a b => a.callsB P R own && b.callsB P R own
+  | .letNew x _ s => own x && s.callsB P R own
+  | .letExpr x _ s => !own x && s.callsB P R own
+  | .letLend x _ s => !own x && s.callsB P R own
+  | .letVar x y s => own x == own y && s.callsB P R own
+  | .scope _ s => s.callsB P R own
+  | .rbind _ s => s.callsB P R own
+  | .ite _ a b => a.callsB P R own && b.callsB P R own
+  | .while _ s => s.callsB P R own
+  | .letcall x f args rs k =>
+      (match P[f]? with | some fn => own x == fn.resOwn | none => false) &&
+        rs.length == args.length && decide rs.Nodup && rs.all (fun r => R.contains r) &&
+        k.callsB P R own
+  | .mid x fn _ _ k => own x == fn.resOwn && k.callsB P R own
+  | .dtor _ _ k => k.callsB P R own
+  | .block s => s.callsB P R own
+  | .exit _ => true
+  | .assignExpr x _ => !own x
+  | .assignVar x y => x != y && own x == own y
+  | .loop s => s.callsB P R own
+  | .push _ y => !own y
+  | .edit _ _ e => match e with | .push y => !own y | .trunc _ => true | .set _ y => !own y
+  | .panic => true
+
 /-- A slot that may differ at the end is a register or off on the ideal side. -/
 def endB (R : List D.Slot) (KC : SZ) : Bool := KC.1.all fun x => R.contains x || KC.2.contains x
 

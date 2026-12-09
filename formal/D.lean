@@ -28,6 +28,7 @@ public import D.ShadowEmb
 public import D.EmbDefs
 public import D.EmbCheck
 public import D.EmbCert
+public import D.EmbSim
 
 @[expose] public section
 
@@ -310,6 +311,19 @@ public import D.EmbCert
   does not read, or that nurl-cert finds no positions for, gets no such claim. A record writes
   each position's promise as masks (`D.Tie.SM`) and the entry's and the end's sets as
   `D.Tie.ofMask` of one: one numeral for Lean to read, not a list of slots.
+  The record also checks what the run theorem asks of the body's calls and bindings
+  (`D.Tie.SK.callsB`, sound for `D.Tie.SK.Calls` by `D.Tie.SK.callsB_sound`): each binding's
+  own bit, each call's registers one per argument, distinct, among the registers `R` (a
+  register nurl-cert makes for an argument passed with no copy included), and each owned call
+  result's register among them too.
+- **D/EmbSim.lean (AGORA-1100)**: `D.Tie.FnEmb.Holds.sim` runs a record. With the
+  certificate's graphs' check (`D.checkCFGs`) and maps' (`D.Lowers`) it gives the prefix of
+  the entry block that is the parameters' arrival and the state it runs to; and every run of
+  the function's body that ends, from a store related to that state (`FrameRelR`, `JReg`,
+  `OwnAgree`) under the program's typing and an A2 invariant, matches a path prefix of the
+  extracted graph from the entry whose operations, read through the map, run to a state the
+  end store is related to, the registers off (`D.Tie.stepsK_lowered_at`). It is the library's:
+  a certificate's `drops_embedded` is what it takes, and a certificate loads none of it.
 - **D/EmbDefs.lean (AGORA-1127)**: the definitions `FnEmb.ok` and `FnEmb.Holds` reach, moved
   out of the modules that prove things of them (`D.CallStep`, `D.Embed`, `D.Shadow`,
   `D.ShadowEmb`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag`, `D.TieReg`) with their names and

@@ -192,6 +192,54 @@ def SK.Calls (P : Prog) (R : List Var) (own : Var → Bool) : SK → Prop
   | .edit _ _ e => e.Lends own
   | .panic => True
 
+theorem SK.callsB_sound {P : Prog} {R : List Var} {own : Var → Bool} :
+    ∀ {s : SK}, s.callsB P R own = true → s.Calls P R own := by
+  intro s
+  induction s with
+  | skip => intro _; trivial
+  | seq a b iha ihb =>
+    intro h; simp only [SK.callsB, Bool.and_eq_true] at h; exact ⟨iha h.1, ihb h.2⟩
+  | letNew x _ s ih =>
+    intro h; simp only [SK.callsB, Bool.and_eq_true] at h; exact ⟨h.1, ih h.2⟩
+  | letExpr x _ s ih =>
+    intro h; simp only [SK.callsB, Bool.and_eq_true, Bool.not_eq_true'] at h; exact ⟨h.1, ih h.2⟩
+  | letLend x _ s ih =>
+    intro h; simp only [SK.callsB, Bool.and_eq_true, Bool.not_eq_true'] at h; exact ⟨h.1, ih h.2⟩
+  | letVar x y s ih =>
+    intro h; simp only [SK.callsB, Bool.and_eq_true, beq_iff_eq] at h; exact ⟨h.1, ih h.2⟩
+  | scope _ s ih => exact ih
+  | rbind _ s ih => exact ih
+  | ite _ a b iha ihb =>
+    intro h; simp only [SK.callsB, Bool.and_eq_true] at h; exact ⟨iha h.1, ihb h.2⟩
+  | «while» _ s ih => exact ih
+  | letcall x f args rs k ih =>
+    intro h
+    simp only [SK.callsB, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true,
+      List.contains_iff_mem] at h
+    obtain ⟨⟨⟨⟨hf, hl⟩, hn⟩, hr⟩, hk⟩ := h
+    refine ⟨?_, hl, hn, hr, ih hk⟩
+    cases hP : P[f]? with
+    | none => rw [hP] at hf; cases hf
+    | some fn => rw [hP] at hf; exact ⟨fn, rfl, by simpa using hf⟩
+  | mid x fn _ _ k ih =>
+    intro h; simp only [SK.callsB, Bool.and_eq_true, beq_iff_eq] at h; exact ⟨h.1, ih h.2⟩
+  | dtor _ _ k ih => exact ih
+  | block s ih => exact ih
+  | exit _ => intro _; trivial
+  | assignExpr x _ => intro h; simpa [SK.callsB, SK.Calls] using h
+  | assignVar x y =>
+    intro h; simp only [SK.callsB, Bool.and_eq_true, bne_iff_ne, beq_iff_eq] at h; exact h
+  | loop s ih => exact ih
+  | push _ y => intro h; simpa [SK.callsB, SK.Calls] using h
+  | edit _ _ e => intro h; cases e <;> simp_all [SK.callsB, SK.Calls, _root_.A2.Edit.Lends]
+  | panic => intro _; trivial
+
+/-- A new value owns; a call's registers are among `R`; a call names a
+    function of the program. -/
+example : (SK.letNew 0 (.vec .int) .skip).callsB [] [] (fun _ => true) = true := by decide
+example : (SK.letNew 0 (.vec .int) .skip).callsB [] [] (fun _ => false) = false := by decide
+example : (SK.letcall 0 0 [1] [5] .skip).callsB [] [5] (fun _ => false) = false := by decide
+
 /-- The call in flight: its result binding, callee, start store and inside. -/
 def SK.call? : SK → Option (Var × Fn × Mem × Stmt)
   | .seq a _ => a.call?

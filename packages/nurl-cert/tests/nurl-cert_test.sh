@@ -2408,6 +2408,12 @@ SP="$TMP/progs/vec_numbers_stored_by_index/vec_numbers_stored_by_index.cert/Drop
 if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$SP" && grep -q "(.iteP (" "$SP" && grep -q "drops_embedded :" "$SP"; then
     ok "Phase D: vec_numbers_stored_by_index's main, its index write's bounds check a branch the graph does not make, is placed (AGORA-1130)"
 else bad "Phase D: vec_numbers_stored_by_index's main is placed"; grep "embedded" "$SP" | head -4; fi
+# A call's argument passed with no copy gets a register no slot of the graph
+# is; it is a register all the same (`R`), as `SK.Calls` asks of each call's
+# (`SK.callsB` in `FnEmb.ok`): fib's two calls, registers 14 and 15 (AGORA-1100)
+if grep -q "regs := \[(10, \[14\]), (7, \[15\])\]" "$SE" && grep -q "R := D.Tie.ofMask (nat_lit 0xc000) }" "$SE"; then
+    ok "Phase D: int_recursion_early_return's fib lists its calls' registers among its registers (AGORA-1100)"
+else bad "Phase D: fib's calls' registers are registers"; grep "R := " "$SE" | head -4; fi
 # A binding to a view (`slice_from_vec`) is read like an expression's
 # (`SK.letLend`): vlen's body is read past it, and vlen is placed as a call
 # runs it: its `in` parameter's scope (`SK.rbind`) is entered past the
