@@ -11,7 +11,9 @@
 #  in its body. This covers a ternary, a nested ternary and an exhaustive
 #  `??`. A join of a lending arm and an owning one still answers per call
 #  (`mixed`), and so does one whose lending callee is compiled after it
-#  (`fwd_mixed`), decided at the module's end and reported in `sum` too.
+#  (`fwd_mixed`), decided at the module's end and reported in `sum` too,
+#  as is a function with no join that the module's end makes per call
+#  (`ret_mixed`, AGORA-1205).
 #
 #  join_of_owning_calls_answers_statically.nu checks the values. POSITIVE
 #  markers are counted too: the mixed functions must still say retdyn=1.
@@ -48,7 +50,7 @@ for f in tern nested matched; do
     elif body "$f" | grep -q '__nurl_hown_pub'; then bad "$f: no run-time publish" "$(body "$f" | grep -m1 __nurl_hown_pub)"
     else note "$f: owned statically, no publish" "ok"; fi
 done
-for f in mixed fwd_mixed; do
+for f in mixed fwd_mixed ret_mixed; do
     if sum_has "$f"; then note "$f: still answers per call" "ok"
     else bad "$f: still answers per call" "sum has no retdyn=1"; fi
 done

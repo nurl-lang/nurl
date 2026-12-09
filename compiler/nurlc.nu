@@ -32163,14 +32163,15 @@ unsafe @ __ws_syncd s f i np → s {
 // answers for a function whose body uses raw memory (PROPOSAL_CORE_IR D2)
 // until its summary is declared in source.
 // Does `f` answer per call whether its result is owned, as its callers'
-// `@.__nurl_retdyn` constant says once every summary is final?
+// `@.__nurl_retdyn` constant says once every summary is final? Its body's
+// own mark, or the module's end (__hown_dyn: a lending call's result
+// handed back on one path and a value of its own on another,
+// __hown_mixed), for a function a call asks (`retown##`). Before, only
+// the body's mark was listed, and nurl-cert read the module's per-call
+// answers as static ones (AGORA-1205).
 @ __core_ret_dyn i syms s f → b {
     ? != 0 ( nurl_sym_len2 g_pending_impl `retdyn##` f ) { ^ T } {}
-    // (Only a function whose join was left to the module's end,
-    // mem_ret_join_own: one whose body marked itself before AGORA-1191
-    // still says so. Others the module's end makes per call are not yet
-    // listed: AGORA-1205.)
-    ? == 0 ( nurl_sym_len2 g_pending_impl `retjoin##` f ) { ^ F } {}
+    ? == 0 ( nurl_sym_len2 g_pending_impl `retown##` f ) { ^ F } {}
     ^ ( __hown_dyn syms f )
 }
 
@@ -120303,7 +120304,6 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
                     ? ! ( str_contains_word rvc c ) { ( nurl_sym_def g_pending_impl rvk ( __words_join rvc c ) ) } {}
                 }
             }
-            ( nurl_sym_def g_pending_impl ( nurl_str_cat `retjoin##` self ) `1` )
             ( mem_ret_param_lend_via syms ( nurl_sym_get syms `__last_join_lend_key__` ) ( nurl_sym_get syms `__last_join_lend_roots__` ) )
             ( mem_ret_arm_lends_via syms )
             ^ ( nurl_str_cat3 jo ` ` val )

@@ -34,6 +34,14 @@ $ `stdlib/core/vec.nu`
 
 @ lend_later String s → String { ^ s }
 
+// no join at all: a lending call's result returned on one path and a
+// fresh value on another is per call at the module's end, and the core
+// IR's sum line says so (AGORA-1205)
+@ ret_mixed i id String s → String {
+    ? == id 0 { ^ ( lend_later s ) } {}
+    ^ ( string_from `fresh` )
+}
+
 @ main → i {
     : String p ( string_from `param` )
     : ~ i k 0
@@ -44,6 +52,7 @@ $ `stdlib/core/vec.nu`
         : String c ( matched k )
         : String d ( mixed k p )
         : String e ( fwd_mixed k p )
+        : String r ( ret_mixed k p )
         ( nurl_println ( string_data a ) )
         ( nurl_println ( string_data b ) )
         ( nurl_println ( string_data c ) )
