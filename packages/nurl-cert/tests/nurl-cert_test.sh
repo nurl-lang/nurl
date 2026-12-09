@@ -2300,6 +2300,10 @@ assert len(sms) == 1, sms
 nv, m = int(sms[0][0]), [int(x) for x in sms[0][1].split(", ")]
 assert nv == nvars, (nv, nvars)
 assert len(m) == 2 and len(set(m)) == 2 and all(x < nv for x in m), f"map {m}, nvars {nv}"
+# (in order: the graph's slots follow the registers, %rN of `xy`'s string_from
+# first; its temporary is core v2, A2's 3, and `abc`'s is v3, A2's 4 - a
+# same-line swap would pass the checks above, D.Lowers checks no repeat only)
+assert m == [3, 4], f"map {m}: expected xy's temporary 3, then abc's 4"
 assert "no slot of the graph makes" not in drops
 EOF2
 then ok "Phase D: a call's temporary is tied to its core variable by id, two on one line (AGORA-1195)"

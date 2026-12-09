@@ -220,6 +220,10 @@ $ `stdlib/core/slice.nu`
 // `--engine` (in shadow); with the flag off every hook is one test of
 // g_core_on.
 : ~ i g_core_on 0  // 1: the walk builds the core IR (--emit-core)
+// 1 when --slot-names turned g_core_on on for its notes (AGORA-1195): the IR
+// is built, and printed only where a flag asked for it (g_core_asked).
+: ~ i g_core_quiet 0
+: ~ i g_core_asked 0
 : ~ i g_core_opix 0  // the printer: operands printed of the statement being printed (values)
 : ~ i g_core_pann 0  // the printer: the values of its `c` operands (`@<i>=…`), interned (0: none)
 : ~ i g_core_vstr 0  // the last string literal compiled, interned (gen_str_lit; read under g_core_vals)
@@ -32330,6 +32334,8 @@ unsafe @ __ws_syncd s f i np → s {
 // The module's IR to stdout, and what was not lowered to stderr.
 unsafe @ core_flush i syms → v {
     ? != 0 g_core_flushed { ^ } {}
+    // (built for --slot-names' notes only: nothing asked for the IR itself)
+    ? & != 0 g_core_quiet == 0 g_core_asked { ^ } {}
     = g_core_flushed 1
     ? == 0 g_eng_decide {
         ( core_print_types syms )
@@ -135796,16 +135802,16 @@ unsafe @ main → i {
         } {}
         ? ( seq a `--stdin` ) { = stdin_source T = ai + ai 1 continue } {}
         ? ( seq a `--check` ) { = check_only T = ai + ai 1 continue } {}
-        ? ( seq a `--slot-names` ) { = g_slot_names 1 = g_core_on 1 = ai + ai 1 continue } {}
-        ? ( seq a `--emit-core` ) { = g_mode_set 1 = check_only T = g_core_on 1 = g_walk_owns 0 = ai + ai 1 continue } {}
-        ? ( seq a `--emit-core=values` ) { = g_mode_set 1 = check_only T = g_core_on 1 = g_walk_owns 0 = g_core_vals 1 = ai + ai 1 continue } {}
-        ? ( seq a `--engine` ) { = g_mode_set 1 = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = ai + ai 1 continue } {}
-        ? ( seq a `--engine-trace` ) { = g_mode_set 1 = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = g_eng_dbg 1 = ai + ai 1 continue } {}
+        ? ( seq a `--slot-names` ) { = g_slot_names 1 = g_core_on 1 = g_core_quiet 1 = ai + ai 1 continue } {}
+        ? ( seq a `--emit-core` ) { = g_mode_set 1 = check_only T = g_core_on 1 = g_core_asked 1 = g_walk_owns 0 = ai + ai 1 continue } {}
+        ? ( seq a `--emit-core=values` ) { = g_mode_set 1 = check_only T = g_core_on 1 = g_core_asked 1 = g_walk_owns 0 = g_core_vals 1 = ai + ai 1 continue } {}
+        ? ( seq a `--engine` ) { = g_mode_set 1 = check_only T = g_core_on 1 = g_core_asked 1 = g_walk_owns 0 = g_eng_on 1 = ai + ai 1 continue } {}
+        ? ( seq a `--engine-trace` ) { = g_mode_set 1 = check_only T = g_core_on 1 = g_core_asked 1 = g_walk_owns 0 = g_eng_on 1 = g_eng_dbg 1 = ai + ai 1 continue } {}
         // (the engine decides beside the walk: the walk's own refusals
         // still stop the compile where they are met, and what the engine
         // finds at the end of the module refuses it too)
         ? ( seq a `--engine-rawwalk` ) { = g_eng_rawwalk 1 = ai + ai 1 continue } {}
-        ? ( seq a `--engine-decides` ) { = g_mode_set 1 = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_s3_on ? == 0 # i ( getenv `NURL_S3CMP` ) 0 1 = ai + ai 1 continue } {}
+        ? ( seq a `--engine-decides` ) { = g_mode_set 1 = g_core_on 1 = g_core_asked 1 = g_eng_on 1 = g_eng_decide 1 = g_s3_on ? == 0 # i ( getenv `NURL_S3CMP` ) 0 1 = ai + ai 1 continue } {}
         // (the engine alone decides: the walk's ownership refusals are
         // passed, as under --emit-core, and the program is still compiled -
         // mode B's verdict with today's walk, AGORA-877)
@@ -135815,10 +135821,10 @@ unsafe @ main → i {
         // (the walk decides alone, the engine off: the default before mode B,
         // AGORA-877)
         ? ( seq a `--walk-decides` ) { = g_mode_set 1 = ai + ai 1 continue } {}
-        ? ( seq a `--walk-raw-only` ) { = g_mode_set 1 = g_walk_raw_only 1 = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = ai + ai 1 continue } {}
-        ? ( seq a `--engine-answers` ) { = g_mode_set 1 = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_eng_ans 1 = ai + ai 1 continue } {}
-        ? ( seq a `--engine-only` ) { = g_mode_set 1 = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_walk_owns 0 = ai + ai 1 continue } {}
-        ? ( seq a `--engine-trace2` ) { = g_mode_set 1 = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = g_eng_dbg 2 = ai + ai 1 continue } {}
+        ? ( seq a `--walk-raw-only` ) { = g_mode_set 1 = g_walk_raw_only 1 = g_core_on 1 = g_core_asked 1 = g_eng_on 1 = g_eng_decide 1 = ai + ai 1 continue } {}
+        ? ( seq a `--engine-answers` ) { = g_mode_set 1 = g_core_on 1 = g_core_asked 1 = g_eng_on 1 = g_eng_decide 1 = g_eng_ans 1 = ai + ai 1 continue } {}
+        ? ( seq a `--engine-only` ) { = g_mode_set 1 = g_core_on 1 = g_core_asked 1 = g_eng_on 1 = g_eng_decide 1 = g_walk_owns 0 = ai + ai 1 continue } {}
+        ? ( seq a `--engine-trace2` ) { = g_mode_set 1 = check_only T = g_core_on 1 = g_core_asked 1 = g_walk_owns 0 = g_eng_on 1 = g_eng_dbg 2 = ai + ai 1 continue } {}
         ? != 0 ( nurl_str_starts a `--coverage-link-ir=` ) {
             = g_coverage_link_ir ( nurl_str_slice a 19 - ( nurl_str_len a ) 19 )
             ? == 0 ( nurl_str_len g_coverage_link_ir ) {
@@ -135922,7 +135928,7 @@ unsafe @ main → i {
     // memory, where the engine derives its summaries from them (AGORA-877).
     // A flag that chooses a mode keeps its own: `--walk-decides` is the
     // walk alone, as before.
-    ? == 0 g_mode_set { = g_walk_raw_only 1 = g_core_on 1 = g_eng_on 1 = g_eng_decide 1 = g_eng_ans 1 } {}
+    ? == 0 g_mode_set { = g_walk_raw_only 1 = g_core_on 1 = g_core_asked 1 = g_eng_on 1 = g_eng_decide 1 = g_eng_ans 1 } {}
     ? | != path_count 1 == 0 ( nurl_str_len path )
     { ( nurl_eprintln `usage: nurlc [--version] [--g] [--check] [--stdin] [--sanitize-address] [--lint] [--no-borrowck | --strict-borrowck] [--no-strict-arity] [--ffi-host-imports] [--no-cpu-dispatch | --cpu-dispatch | --target=ARCH] [--no-dce] [--keep=a,b] [--split=N --split-out=PREFIX] [--max-nesting=N | --max-nesting-fixed=N] [--] <file.nu>` ) ^ 1 }
     {}
