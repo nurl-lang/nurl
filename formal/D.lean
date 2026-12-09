@@ -330,7 +330,11 @@ public import D.EmbSim
   anything, needs no hypothesis on the start; the record checks that no register is a variable
   of the body, so the slots related are the body's variables (`SK.vars`, moved to
   `D/EmbDefs.lean` with `A2.Expr.vars` and `A2.Edit.vars` moved to `A2/Syntax.lean`, names
-  unchanged).
+  unchanged). `D.Tie.relStart_lents` / `D.Tie.FnEmb.Holds.sim_lents` do the same for an
+  arrival of borrows only (`lent p` per `in` parameter, `D.Tie.LentInv`): no slot of the body
+  owns at the start, so the journal's empty register agrees with the store. A `sink`
+  parameter's arrival (`new r; copy p r; off r`) registers nothing, while the store's slot
+  owns: `JReg` does not hold there, and such a record has no start lemma yet.
 - **D/EmbDefs.lean (AGORA-1127)**: the definitions `FnEmb.ok` and `FnEmb.Holds` reach, moved
   out of the modules that prove things of them (`D.CallStep`, `D.Embed`, `D.Shadow`,
   `D.ShadowEmb`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag`, `D.TieReg`) with their names and
