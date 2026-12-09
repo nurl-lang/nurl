@@ -2,11 +2,12 @@ module
 
 public import D.EmbAt
 public import A3.SpawnOld
+public import A2.DrainFrame
 
 @[expose] public section
 
 /-!
-# A certificate's record, run while its call is in flight (AGORA-1199, step b)
+# A certificate's record, run while its call is in flight (AGORA-1199, steps b and c)
 
 `FnEmb.ok_call` runs the record of a callee from a store A2's soundness starts
 from, its statement alone. In a program the callee runs inside its caller's
@@ -18,6 +19,12 @@ is A2's of the whole state with `B`'s current statement in the hole
 read off it (`A3.Redex.typed`). `FnEmb.ok_inflight`: every run of the callee
 that ends, from a reachable state of the caller (A2's invariant of the whole
 state), matches a path of the callee's extracted graph.
+
+`FnEmb.ok_at_call` starts that run at the call's own step, with nothing
+about the call's start assumed, and `letcall_settle` shows the step reaps
+nothing. `FnEmb.ok_program` is the whole-program statement: every call
+that a run of the program reaches, of a function the certificate embeds,
+steps into a callee whose every ending run matches its graph.
 -/
 
 namespace D.Tie
@@ -492,6 +499,146 @@ theorem callStmt_redex (fn : Fn) (args : List Var) (base : Nat) (x : Var) (k : S
   · exact ⟨_, .scope (.seq (.scopeD (.seq .here)))⟩
   · exact ⟨_, .scope (.seq (.scope (.seq .here)))⟩
 
+/-! ### The sweep after a call marks nothing (AGORA-1199, step c)
+
+`Steps` ends each step with the marking sweep and then settles: it reaps
+the orphans the sweep marked. A call's step reaps nothing: the store it
+steps from is settled (the sweep left no orphan), so every block of it is
+reached from its slots (`Settled.reached`); binding the parameters moves a
+`sink` argument's value to its parameter's slot and lends the `in` ones,
+and the result slots are set to hold nothing, so every value the slots
+rooted is still rooted (`bindParams_vals`, `callStart_vals`) and the blocks
+are as they were: nothing is a candidate to mark (`Settled.noOrphan_of_roots`). -/
+
+/-- Every block of a settled store is reached from its slots. -/
+theorem settled_reached {m : Mem} (h : Settled m) {k : Nat} {bl : Blk} (hk : m.blk k = some bl) :
+    Reached m.vals m.blk k := by
+  obtain ⟨W, rfl, hn⟩ := h
+  have hn' : ∀ k n f u p, sweepBlkD W.vals W.blk k ≠ some ⟨Ty.nest n (.dtor f u), .dead, some p⟩ :=
+    fun k n f u p e => hn ⟨k, n, f, u, p, e⟩
+  change sweepBlkD W.vals W.blk k = some bl at hk
+  rcases sweepBlkD_some hk with ⟨_, hr⟩ | ⟨bl0, hk0, _, hp, rfl⟩
+  · exact Reached.sweepBlkD (fun v hv => Or.inl (Or.inl hv)) (hr.roots (sweepBlkD_roots hn'))
+  · exfalso
+    rcases hp with ⟨⟨⟨n, f, u, p, kd, -, he⟩, -⟩, -⟩ | ⟨n, f, u, p, he⟩
+    · rw [he] at hk0; cases hk0; exact hn' k n f u p hk
+    · rw [he] at hk0; cases hk0; exact hn' k n f u p hk
+
+/-- **A step that keeps the blocks and every root of a settled store leaves
+    the marking sweep nothing to mark.** -/
+theorem settled_noOrphan_of_roots {m m' : Mem} (h : Settled m) (hb : m'.blk = m.blk)
+    (hv : ∀ v, m.vals v → m'.vals v) : ¬ Orphan m'.sweepD := by
+  rintro ⟨k, n, f, u, p, hk⟩
+  have hn : ¬ Orphan m := by obtain ⟨_, _, hn⟩ := h; exact hn
+  change sweepBlkD m'.vals m'.blk k = _ at hk
+  rcases sweepBlkD_some hk with ⟨hk1, _⟩ | ⟨bl0, hk0, _, hp, hbl⟩
+  · exact hn ⟨k, n, f, u, p, hb ▸ hk1⟩
+  · rcases hp with ⟨⟨⟨n0, f0, u0, p0, kd0, hkd0, he⟩, hnr⟩, -⟩ | ⟨n', f', u', p', he⟩
+    · rw [hb] at he
+      exact hnr ((settled_reached h he).mono (fun v hv' => Or.inl (hv v hv')) (fun k bl e => hb ▸ e))
+    · exact hn ⟨k, n', f', u', p', hb ▸ he⟩
+
+/-- Binding the parameters leaves a slot below the base that held nothing
+    holding nothing. -/
+theorem bindParams_none : ∀ {m m' : Mem} {ps : List (PMode × Ty)} {as : List Var} {base i : Nat},
+    BindParams m ps as base i m' → ∀ {y : Var}, y < base → m.st y = none → m'.st y = none := by
+  intro m m' ps as base i hb
+  induction hb with
+  | nil => exact fun _ h => h
+  | @inp m m' t ps a as base i sl v _ _ _ ih =>
+    intro y hy h
+    exact ih hy (by simp [upd_ne _ _ (Nat.ne_of_lt (Nat.lt_of_lt_of_le hy (Nat.le_add_right _ _))), h])
+  | @sink m m' t ps a as base i v ha _ ih =>
+    intro y hy h
+    have hya : y ≠ a := fun e => by rw [e, ha] at h; cases h
+    exact ih hy (by simp [upd_ne _ _ (Nat.ne_of_lt (Nat.lt_of_lt_of_le hy (Nat.le_add_right _ _))),
+      upd_ne _ _ hya, h])
+  | inout _ ih => exact ih
+
+/-- **Binding the parameters keeps every root**: a `sink` argument's value
+    moves to its parameter's slot, an `in` parameter's slot is a fresh one. -/
+theorem bindParams_vals : ∀ {m m' : Mem} {ps : List (PMode × Ty)} {as : List Var} {base i : Nat},
+    BindParams m ps as base i m' → (∀ a ∈ as, a < base) → (∀ j, m.st (base + i + j) = none) →
+      ∀ v, m.vals v → m'.vals v := by
+  intro m m' ps as base i hb
+  induction hb with
+  | nil => exact fun _ _ _ h => h
+  | @inp m m' t ps a as base i sl v _ _ _ ih =>
+    intro hlt hfr w ⟨y, sl', hy, hr⟩
+    have hyi : y ≠ base + i := fun e => by
+      have := hfr 0; rw [Nat.add_zero, ← e, hy] at this; cases this
+    refine ih (fun a h => hlt a (List.mem_cons_of_mem _ h)) (fun j => ?_) w
+      ⟨y, sl', by simp [upd_ne _ _ hyi, hy], hr⟩
+    have := hfr (j + 1)
+    simp only [Mem.set_st]
+    rw [upd_ne _ _ (show base + (i + 1) + j ≠ base + i by omega),
+      show base + (i + 1) + j = base + i + (j + 1) by omega]
+    exact this
+  | @sink m m' t ps a as base i v ha _ ih =>
+    intro hlt hfr w ⟨y, sl', hy, hr⟩
+    have hab : (a : Nat) < base := hlt a List.mem_cons_self
+    have hyi : y ≠ base + i := fun e => by
+      have := hfr 0; rw [Nat.add_zero, ← e, hy] at this; cases this
+    have hai : a ≠ base + i := Nat.ne_of_lt (Nat.lt_of_lt_of_le hab (Nat.le_add_right _ _))
+    refine ih (fun a h => hlt a (List.mem_cons_of_mem _ h)) (fun j => ?_) w ?_
+    · have := hfr (j + 1)
+      have hj : base + (i + 1) + j ≠ a :=
+        Nat.ne_of_gt (Nat.lt_of_lt_of_le hab (by omega : base ≤ base + (i + 1) + j))
+      simp only [Mem.set_st]
+      rw [upd_ne _ _ (show base + (i + 1) + j ≠ base + i by omega), upd_ne _ _ hj,
+        show base + (i + 1) + j = base + i + (j + 1) by omega]
+      exact this
+    · by_cases hya : y = a
+      · subst hya
+        rw [ha] at hy; cases hy
+        rcases hr with e | ⟨_, _, _, _, e, -⟩
+        · cases e; exact ⟨base + i, _, by simp, Or.inl rfl⟩
+        · cases e
+      · exact ⟨y, sl', by simp [upd_ne _ _ hyi, upd_ne _ _ hya, hy], hr⟩
+  | @inout m m' b t0 ps a as base i _ ih =>
+    intro hlt hfr
+    exact ih (fun a h => hlt a (List.mem_cons_of_mem _ h)) (fun j => by
+      have := hfr (j + 1); rwa [show base + (i + 1) + j = base + i + (j + 1) by omega])
+
+/-- **A call's start keeps every root of the store it steps from.** -/
+theorem callStart_vals {P : Prog} {m m1 : Mem} {x : Var} {f : Nat} {args : List Var}
+    {k : Stmt} {fn : Fn} {Γ : Ctx} (ht : TypedAt P m (.letcall x f args k)) (hn : MInv m Γ)
+    (hx : m.st x = none) (hxl : x < m.nv) (hb : BindParams m fn.params args m.nv 0 m1) :
+    ∀ v, m.vals v → (callStart m m1 fn x).vals v := by
+  have hlt := letcall_args_lt ht
+  have hfr : ∀ j : Nat, m.st (m.nv + j) = none := by
+    intro j
+    cases e : m.st (m.nv + j) with
+    | none => rfl
+    | some _ =>
+      have h1 := hn.nvSt (m.nv + j) (by rw [e]; rfl)
+      exact absurd h1 (Nat.not_lt.mpr (Nat.le_add_right _ _))
+  intro v hv
+  obtain ⟨y, sl, hy, hr⟩ := bindParams_vals hb hlt (fun j => by rw [Nat.add_zero]; exact hfr j) v hv
+  have hyx : y ≠ x := fun e => by
+    rw [e, bindParams_none hb hxl hx] at hy; cases hy
+  have hyn : y ≠ m.nv + fn.params.length := fun e => by
+    have hno : m.nv + fn.params.length ∉ args := fun h => by
+      have h' : m.nv + fn.params.length < m.nv := hlt _ h
+      omega
+    have hk : ∀ j, j < fn.params.length → m.nv + fn.params.length ≠ m.nv + 0 + j := by
+      intro j hj; omega
+    rw [e, bindParams_other hb hno hk, hfr] at hy
+    cases hy
+  exact ⟨y, sl, by simp [callStart, upd_ne _ _ hyn, upd_ne _ _ hyx, hy], hr⟩
+
+/-- **The call's step reaps nothing**: from a settled store, the sweep
+    after `A2.Step.letcall` marks no orphan, so the run goes on from the
+    store that step and its sweep leave (`FnEmb.ok_at_call`'s start). -/
+theorem letcall_settle {P : Prog} {m m1 m2 : Mem} {x : Var} {f : Nat} {args : List Var}
+    {k : Stmt} {fn : Fn} {s2 : Stmt} {Γ : Ctx} (ht : TypedAt P m (.letcall x f args k)) (hn : MInv m Γ)
+    (hS : Settled m) (hx : m.st x = none) (hxl : x < m.nv)
+    (hb : BindParams m fn.params args m.nv 0 m1) {s1 : Stmt}
+    (hset : Settle P (callStart m m1 fn x).sweepD s1 m2 s2) :
+    m2 = (callStart m m1 fn x).sweepD ∧ s2 = s1 :=
+  settle_of_noOrphan hset (settled_noOrphan_of_roots hS (by simp [callStart, BindParams.blk hb])
+    (callStart_vals ht hn hx hxl hb))
+
 /-- **A certificate's record at a call** (AGORA-1199). A caller state that
     A2's invariant holds of (what `A2.reach_ok` gives of every reachable
     state: typed, `Inv`, `Closed`, the code, `HZ`) whose redex is a call of
@@ -563,5 +710,73 @@ theorem FnEmb.ok_at_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Li
         have := ((hfr y hy hys _ (by simpa using hv)).2 rfl).2
         rw [hro] at this; cases this)
   exact ⟨s, fc, sm, as, β, o, b', ow, Dd, hs, hfc, hsm, hb0, hβ, hβv, h1, h2, h3, h4⟩
+
+/-- A typed call's result is a name the context does not bind yet. -/
+theorem letcall_ctx_none {P : Prog} {ξ : Exits} {Γ : Ctx} {F : List Var} {Δ : Ctx} {x : Var}
+    {f : Nat} {args : List Var} {k : Stmt} (ht : StmtT P ξ Γ F (.letcall x f args k) Δ) :
+    Γ x = none := by
+  generalize hs : Stmt.letcall x f args k = s0 at ht
+  induction ht with
+  | letcall _ h2 _ _ => cases hs; exact h2
+  | letcallk _ h2 _ _ => cases hs; exact h2
+  | sub hw _ _ ih => exact ((hw.1 x).1).mpr (ih hs)
+  | _ => cases hs
+
+/-- **Every call a program makes of a function its certificate embeds**
+    (AGORA-1199, step c). `embs` lists the functions a certificate embeds:
+    function `f` with its record `E` and graph `ix`, each checked
+    (`FnEmb.ok`). From a configuration A2's soundness starts from
+    (`A2.soundness`'s hypotheses) at a settled store (the marking sweep left
+    no orphan: the empty store, or any store a run reaches, `Settled`), take
+    any state the program's run reaches whose redex is a call of an
+    embedded function. A2 steps it to the call's inside (`A2.Step.letcall`,
+    for the parameters bound as `A2.BindParams` binds them, which a typed
+    call does, `A2.callProgress`), the settling after that step reaps
+    nothing (`letcall_settle`), and every run of the callee's body from the
+    store that leaves that ends matches a path prefix of the callee's
+    extracted graph, related on its frame (`FnEmb.ok_at_call`). Nothing about
+    the call is assumed but that the program reached it. -/
+theorem FnEmb.ok_program {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
+    (embs : List (Nat × FnEmb × Nat))
+    (hemb : ∀ e ∈ embs, ∃ fn, P[e.1]? = some fn ∧ e.2.1.ok P cfgs maps e.2.2 fn = true)
+    (hchk : D.checkCFGs cfgs = true) (hl : maps.all D.Lowers = true)
+    (hP : ProgOK P) (hPc : ProgCodes P)
+    {ξ : Exits} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} (ht : StmtT P ξ Γ F s Δ) {m : Mem}
+    (hcd : MemCodes P m) (hsc : s.codesOK P) (hi : A2.Inv m Γ F s) (hc : Closed Γ s)
+    (hz : HZ m Γ s) (hS : Settled m)
+    {m1 : Mem} {t : Stmt} (hs : Steps P m s (.ok m1 t))
+    {C : Stmt → Stmt} {x : Var} {f : Nat} {args : List Var} {k : Stmt}
+    (hR : Redex t C (.letcall x f args k)) {E : FnEmb} {ix : Nat} (he : (f, E, ix) ∈ embs) :
+    ∃ fn, P[f]? = some fn ∧ ∀ mb, BindParams m1 fn.params args m1.nv 0 mb →
+      Step P m1 t (.ok (callStart m1 mb fn x) (C (callStmt fn args m1.nv x k))) ∧
+      (∀ m2 s2, Settle P (callStart m1 mb fn x).sweepD (C (callStmt fn args m1.nv x k)) m2 s2 →
+        m2 = (callStart m1 mb fn x).sweepD ∧ s2 = C (callStmt fn args m1.nv x k)) ∧
+      ∀ m', Steps P (callStart m1 mb fn x).sweepD
+          (wrapParams fn.params m1.nv 0 (fn.body.rename (callRen fn.params args m1.nv)))
+          (.ok m' .skip) →
+        ∃ s fc sm, ∃ as : List (Var × Option Var), ∃ β o b' ownMap' Dd,
+          SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧
+          cfgs[ix]? = some fc ∧ maps[ix]? = some sm ∧
+          (∃ b, (fc.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
+          D.SlotInj β ∧ (∀ v ∈ (fnRun fn).vars, β v = callRen fn.params args m1.nv v) ∧
+          D.PathPre fc.cfg 0 o ∧
+          runJOps (o.map (D.JOp.ren (fun x => β (sm.φ x)))) D.JState.init = some b' ∧
+          (∀ d ∈ Dd, d ∉ E.R.map β) ∧
+          FrameRelR ((s.ovars P).map (callRen fn.params args m1.nv)) (E.R.map β) m'
+            (regsOff (E.R.map β) (wipeSt Dd b')) ownMap' := by
+  obtain ⟨fn, hf, hok⟩ := hemb _ he
+  refine ⟨fn, hf, fun mb hb => ?_⟩
+  obtain ⟨Γ1, ht1, hi1, hc1, hcd1, hsc1, hz1⟩ := reach_ok hP hPc ht hcd hsc hi hc hz hs
+  have hS1 : Settled m1 := Steps.settled hs hS
+  obtain ⟨ξ0, Γ0, F0, Δ0, ht0, hi0⟩ := hR.typed ξ Γ1 F Δ ht1 hi1
+  have hT : TypedAt P m1 (.letcall x f args k) := ⟨ξ0, Γ0, F0, Δ0, ht0, hi0.toMInv⟩
+  have hx : m1.st x = none := by
+    have := hi0.toMInv.dom x; rw [letcall_ctx_none ht0] at this
+    cases h : m1.st x <;> simp_all
+  have hxl : x < m1.nv := hi0.nvS x (by simp [Stmt.vars])
+  have hst : Step P m1 t (.ok (callStart m1 mb fn x) (C (callStmt fn args m1.nv x k))) := by
+    rw [hR.eq]; exact hR.step (Step.letcall hf hx hb)
+  exact ⟨hst, fun m2 s2 hset => letcall_settle hT hi0.toMInv hS1 hx hxl hb hset,
+    fun m' hrun => FnEmb.ok_at_call hok hchk hl hP hPc hR ht1 hi1 hc1 hcd1 hsc1 hz1 hf hx hb hrun⟩
 
 end D.Tie

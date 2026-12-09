@@ -385,6 +385,18 @@ public import D.EmbCall
   it (`A3.Redex.typed`). `D.Tie.FnEmb.ok_inflight`: every ending run of the callee, from a
   caller state A2's invariant holds of (what `A2.reach_ok` gives of every reachable state),
   matches a path of the callee's extracted graph, related on the callee's slots.
+  `D.Tie.FnEmb.ok_at_call` starts it at the call's own step: the record's frame is the body's
+  variables less the caller's slots (`SK.ovars`), whose start the record's own-bit checks
+  (`D.Tie.startB`) and A2's `HeapOK` give, so nothing about the start is assumed. The call's
+  step reaps nothing: a store a run reaches is settled (`A2.Settled`), every block of it is
+  reached from its slots (`D.Tie.settled_reached`), binding the parameters moves or lends
+  each root and keeps the blocks (`D.Tie.bindParams_vals`, `D.Tie.callStart_vals`), so the
+  marking sweep after the step marks nothing (`D.Tie.settled_noOrphan_of_roots`,
+  `D.Tie.letcall_settle`). `D.Tie.FnEmb.ok_program` is the whole-program statement: for the
+  functions a certificate embeds, each record checked (`FnEmb.ok`), from a configuration
+  A2's soundness starts from at a settled store, every state the run reaches whose redex is
+  a call of one of them steps to the call's inside with no reap, and every ending run of the
+  callee's body from there matches a path prefix of its extracted graph.
 - **D/EmbDefs.lean (AGORA-1127)**: the definitions `FnEmb.ok` and `FnEmb.Holds` reach, moved
   out of the modules that prove things of them (`D.CallStep`, `D.Embed`, `D.Shadow`,
   `D.ShadowEmb`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag`, `D.TieReg`) with their names and
