@@ -1,6 +1,7 @@
 module
 
 public import D.Path
+public import D.EmbDefs
 
 @[expose] public section
 
@@ -21,20 +22,6 @@ lowering's `drop`.
 
 namespace D
 
-/-- At a `dropForce`, the slot's flag is set; any other operation passes. -/
-def forceOK (st : JState) : JOp → Bool
-  | .dropForce s => st.fr.flg s
-  | _ => true
-
-/-- `runJCPre` that also asks, at every `dropForce`, that the slot's flag is
-    set. -/
-def runJCPreF : List JOp → JState → Bool
-  | [], _ => true
-  | o :: os, st =>
-    forceOK st o &&
-    match stepJC st o with
-    | some st' => runJCPreF os st'
-    | none => false
 
 /-- **The checker's `dropForce` is on a set flag**: where the abstract step
     takes it, the invariant gives the slot's flag. -/

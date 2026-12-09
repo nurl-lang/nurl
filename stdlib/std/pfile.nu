@@ -36,6 +36,15 @@
 //   ( pfile_try_lock f )              → !b IoErr   T: this handle now holds
 //                                      the file's exclusive lock; F:
 //                                      another holder has it (no wait)
+//   ( pfile_try_hold path )           → !?PFile IoErr   the file (made
+//                                      if missing) held: T (T h) this
+//                                      handle holds it, T (F) another
+//                                      holder has it (no wait); a hold a
+//                                      child keeps on every platform
+//   ( pfile_keep_in_children f )      → !b IoErr   T: a child process
+//                                      started from now on holds the file,
+//                                      and a lock or hold on it, too; F:
+//                                      not on this platform
 //
 // A PFile is a shared handle over one open descriptor: every copy is the
 // same file, the last one closes it, and copies may be used from any
@@ -70,6 +79,14 @@ $ `stdlib/std/fs.nu`
 
 & `c` @ nurl_fd_try_lock i32 fd → i
 
+// pfile_try_hold's open on Windows, sharing nothing: the descriptor, -2
+// when another open of the file is there, -1 on an error; -3 elsewhere
+// (stdlib/runtime_core.c).
+& `c` @ nurl_fd_open_sole in s path → i32
+
+// The descriptor's handle inherited by children (Windows); -3 elsewhere.
+& `c` @ nurl_fd_inherit i32 fd → i
+
 // open(2), and on Windows a CreateFileA that shares the file for delete
 // too, so a held file can be renamed or deleted as on POSIX
 // (stdlib/runtime_core.c).
@@ -80,8 +97,10 @@ $ `stdlib/std/fs.nu`
 : i PFILE_CREATE 2
 : i PFILE_TRUNC 3
 
-// The descriptor: closed by the last owner.
-: PFileImpl { i fd }
+// The descriptor: closed by the last owner. `sole`: opened sharing
+// nothing (pfile_try_hold on Windows), so a child that inherits it holds
+// the hold.
+: PFileImpl { i fd b sole }
 
 % Drop PFileImpl {
     @ drop PFileImpl x → v { ? >= . x fd 0 { : i32 _c ( close # i32 . x fd ) } {} }
@@ -124,9 +143,29 @@ $ `stdlib/std/fs.nu`
     // taken on it (pfile_try_lock), past the handle's owner.
     : i cx ( posix_const `O_CLOEXEC` )
     ? > cx 0 { = flags | flags cx } {}
-    : i32 fd ( nurl_fd_open path # i32 flags # i32 420 )
-    ? < # i fd 0 { ^ @ !PFile IoErr { F ( __pfile_err ) } } {}
-    ^ @ !PFile IoErr { T @ PFile { ( shared_new [PFileImpl] @ PFileImpl { # i fd } ) } }
+    : i32 fd0 ( nurl_fd_open path # i32 flags # i32 420 )
+    ? < # i fd0 0 { ^ @ !PFile IoErr { F ( __pfile_err ) } } {}
+    // Never 0, 1 or 2 (POSIX): a process started with a standard stream
+    // closed gets the file there, and a child's standard streams are put
+    // there (std/process dup2s its pipes over 0, 1 and 2), which would
+    // close the file in a child that is to hold it, and a lock taken on
+    // it (pfile_keep_in_children). It moves to the lowest free descriptor
+    // from 3, still closed on exec; the open file, and so a lock, is the
+    // same. (On Windows a child's streams are handles given to it, not
+    // descriptors written over.)
+    : ~ i fd # i fd0
+    : i dupc ( posix_const `F_DUPFD_CLOEXEC` )
+    ? & <= fd 2 != dupc -1 {
+        : i moved ( fcntl fd dupc 3 )
+        ? < moved 0 {
+            : IoErr e ( __pfile_err )
+            : i32 _c ( close # i32 fd )
+            ^ @ !PFile IoErr { F e }
+        } {}
+        : i32 _c2 ( close # i32 fd )
+        = fd moved
+    } {}
+    ^ @ !PFile IoErr { T @ PFile { ( shared_new [PFileImpl] @ PFileImpl { fd F } ) } }
 }
 
 unsafe @ pfile_read_at PFile f ( Slice u ) dst i off → !i IoErr {
@@ -225,4 +264,74 @@ unsafe @ pfile_write_at PFile f ( Slice u ) src i off → !v IoErr {
     ? == r 0 { ^ @ !b IoErr { T T } } {}
     ? == r 1 { ^ @ !b IoErr { T F } } {}
     ^ @ !b IoErr { F ( __pfile_err ) }
+}
+
+// The file at `path` held, without waiting: made if missing (opened to
+// read where this process may not write it), T (T h) when the handle `h`
+// now holds it, T (F) when another holder has it, F e when the file
+// cannot be opened or held. A hold is pfile_try_lock's lock where that is
+// the open file's (POSIX: flock(2) on the descriptor). On Windows, where
+// a LockFileEx lock goes with the process that took it, the file is
+// opened sharing nothing instead: no other open of it succeeds while any
+// handle to this one lives. Either way the hold is the open file's, so
+// pfile_keep_in_children hands it to children on every platform: a hold
+// kept around a child's run lasts until the child (and every child it
+// handed it on to) ends, even when this process is killed first. Where
+// the file cannot be created it is opened to read, and the error given
+// is the create's.
+@ pfile_try_hold s path → !?PFile IoErr {
+    : i32 w ( nurl_fd_open_sole path )
+    ? == # i w -2 { ^ @ !?PFile IoErr { T @ ?PFile { F } } } {}
+    ? >= # i w 0 { ^ @ !?PFile IoErr { T @ ?PFile { T @ PFile { ( shared_new [PFileImpl] @ PFileImpl { # i w T } ) } } } } {}
+    ? != # i w -3 { ^ @ !?PFile IoErr { F ( __pfile_err ) } } {}
+    : !PFile IoErr lo ?? ( pfile_open path PFILE_CREATE ) {
+        T h → @ !PFile IoErr { T h }
+        F e → {
+            ?? ( pfile_open path PFILE_READ ) {
+                T h → @ !PFile IoErr { T h }
+                F _ → @ !PFile IoErr { F e }
+            }
+        }
+    }
+    ?? lo {
+        F e → { ^ @ !?PFile IoErr { F e } }
+        T f → {
+            ?? ( pfile_try_lock f ) {
+                T got → {
+                    ? got { ^ @ !?PFile IoErr { T @ ?PFile { T f } } } {}
+                    ^ @ !?PFile IoErr { T @ ?PFile { F } }
+                }
+                F e → { ^ @ !?PFile IoErr { F e } }
+            }
+        }
+    }
+}
+
+// The file held by every child process started from now on (std/process
+// forks and execs; the child keeps each descriptor exec does not close),
+// and with it the lock this handle took (pfile_try_lock): an flock
+// belongs to the open file, not to a process, and is let go when its last
+// holder closes it or ends. A lock held around a child's run so lasts as
+// long as the child, even when the process that took it is killed first.
+// Every child started while the handle lives holds it, from any thread.
+// T on POSIX (the descriptor is no longer closed on exec), and on Windows
+// for a hold (pfile_try_hold: its handle is inherited, the runtime's
+// CreateProcess passing a child every inheritable handle); F where a child
+// cannot hold it (Windows: a LockFileEx lock, pfile_try_lock's, goes with
+// the process that took it; WASI: no processes), the handle as it was.
+@ pfile_keep_in_children PFile f → !b IoErr {
+    : i getfd ( posix_const `F_GETFD` )
+    ? == getfd -1 {
+        ? ! . ( shared_ptr [PFileImpl] . f ctl ) sole { ^ @ !b IoErr { T F } } {}
+        : i r ( nurl_fd_inherit ( __pfile_fd f ) )
+        ? == r 0 { ^ @ !b IoErr { T T } } {}
+        ? == r -3 { ^ @ !b IoErr { T F } } {}
+        ^ @ !b IoErr { F ( __pfile_err ) }
+    } {}
+    : i fd # i ( __pfile_fd f )
+    : i fl ( fcntl fd getfd 0 )
+    ? == fl -1 { ^ @ !b IoErr { F ( __pfile_err ) } } {}
+    : i cx ( posix_const `FD_CLOEXEC` )
+    ? == -1 ( fcntl fd ( posix_const `F_SETFD` ) - fl & fl cx ) { ^ @ !b IoErr { F ( __pfile_err ) } } {}
+    ^ @ !b IoErr { T T }
 }

@@ -2526,7 +2526,7 @@ $ `llvm_ir.nu`
 
 // ── Lean `Drops.lean` renderer ───────────────────────────────────────
 
-@ __tv_emit_op String o TvOp op → v {
+@ _tv_emit_op String o TvOp op → v {
     : i k . op kind
     ? == k OP_NEW { ( string_push_str o `.new ` ) ( string_push_int o . op a ) ^ } {}
     ? == k OP_PUT { ( string_push_str o `.put ` ) ( string_push_int o . op a ) ^ } {}
@@ -2590,7 +2590,7 @@ $ `llvm_ir.nu`
         : ~ i oi 0
         ~ < oi no {
             ? > oi 0 { ( string_push_str o `, ` ) } {}
-            ( __tv_emit_op o ( vec_at [TvOp] . blk ops oi ) )
+            ( _tv_emit_op o ( vec_at [TvOp] . blk ops oi ) )
             = oi + oi 1
         }
         ( string_push_str o `], [` )
@@ -2618,7 +2618,7 @@ $ `llvm_ir.nu`
 // the bound is 4 × the count + 512, on the definition alone
 // (`set_option … in`). It limits the elaborator's recursion only; a literal
 // of at most 2000 commas keeps the file it had.
-@ __tv_drops_depth String body → i {
+@ _tv_drops_depth String body → i {
     : ( Slice u ) t ( slice_of_str ( string_data body ) )
     : i n ( slice_len [u] t )
     : ~ i c 0
@@ -2691,19 +2691,36 @@ $ `llvm_ir.nu`
     ^ -1
 }
 
-// Per function of `res` (parallel to it): the term's variable count `nv`
-// first, then each slot's number; empty for a function not validated or
-// with no one numbering in the term of Program.lean `ptext`. All empty
-// when the core IR does not read.
-@ tv_slot_maps ( Vec TvFnRes ) res LlMod lm s core_text s ptext → ( Vec ( Vec i ) ) {
+// The slot maps of a module's functions, parallel to its results: `maps`
+// per function the term's variable count `nv` first, then each slot's
+// number (empty: none); `prog` per function its index in A2's `Prog`
+// (-1: none); `offs` and `stub` per function of the term where its
+// definition starts (the text's end last) and whether it is assumed
+// (shape.nu's `FnVars`).
+: TvMaps {
+    ( Vec ( Vec i ) ) maps
+    ( Vec i ) prog
+    ( Vec i ) offs
+    ( Vec b ) stub
+}
+
+// Per function of `res` (parallel to it): its map, empty for a function not
+// validated or with no one numbering in the term of Program.lean `ptext`,
+// and its index in the term. All empty when the core IR does not read.
+@ tv_slot_maps ( Vec TvFnRes ) res LlMod lm s core_text s ptext → TvMaps {
     : ( Vec ( Vec i ) ) out ( vec_new [( Vec i )] )
+    : ( Vec i ) prog ( vec_new [i] )
     : i nr ( vec_len [TvFnRes] res )
     : CoreIR ir0 ?? ( core_read core_text ) {
         T x → x
         F _ → {
             : ~ i e 0
-            ~ < e nr { ( vec_push [( Vec i )] out ( vec_new [i] ) ) = e + e 1 }
-            ^ out
+            ~ < e nr {
+                ( vec_push [( Vec i )] out ( vec_new [i] ) )
+                ( vec_push [i] prog -1 )
+                = e + e 1
+            }
+            ^ @ TvMaps { out prog ( vec_new [i] ) ( vec_new [b] ) }
         }
     }
     // (the module the translation makes of the core IR, and a state over
@@ -2772,24 +2789,36 @@ $ `llvm_ir.nu`
             } {}
         } {}
         ( vec_push [( Vec i )] out mp )
+        ( vec_push [i] prog p )
         = k + k 1
     }
-    ^ out
+    ^ @ TvMaps { out prog ( vec_clone [i] . fv offs ) ( vec_clone [b] . fv stub ) }
 }
 
 // `maps`: tv_slot_maps's, parallel to `fns`, or empty for none. With a map
 // for every function emitted, Drops.lean also states each graph in A2's
-// numbering (`drops_lowered`).
-@ tv_emit_drops_lean ( Vec TvFnRes ) fns ( Vec ( Vec i ) ) maps b fast → String {
+// numbering (`drops_lowered`). With `maps` it then states `emb`: the
+// functions' embeddings (tv_embed.nu's `te_emit_lean`; empty: none). With
+// `emb_thm` it states them (`drops_embedded`), which reads Program.lean's
+// term, D.EmbCert and `dropMaps`; there a graph with no map has one with no
+// slot, which no record reads.
+@ tv_emit_drops_lean ( Vec TvFnRes ) fns ( Vec ( Vec i ) ) maps String emb b emb_thm b fast → String {
     : String o ( string_with_cap 4096 )
     : b with_maps == ( vec_len [( Vec i )] maps ) ( vec_len [TvFnRes] fns )
-    ( string_push_str o `import D.Rename\n\n` )
+    : ~ b maps_all with_maps
+    : i nf0 ( vec_len [TvFnRes] fns )
+    : ~ i f0 0
+    ~ < f0 nf0 {
+        ? & with_maps & == . ( vec_at [TvFnRes] fns f0 ) status 0 == 0 ( vec_len [i] ( vec_at [( Vec i )] maps f0 ) ) { = maps_all F } {}
+        = f0 + f0 1
+    }
+    : b with_emb & with_maps > ( string_len emb ) 0
+    ( string_push_str o ? & with_emb emb_thm `import Program\nimport D.EmbCert\n\n` `import D.Rename\n\n` )
     ( string_push_str o `namespace Cert\n\n` )
     : String body ( string_with_cap 4096 )
     : i nf ( vec_len [TvFnRes] fns )
     : ~ b first_fn T
     : String mbody ( string_with_cap 1024 )
-    : ~ b maps_all with_maps
     : ~ i fi 0
     ~ < fi nf {
         : TvFnRes r ( vec_at [TvFnRes] fns fi )
@@ -2828,19 +2857,22 @@ $ `llvm_ir.nu`
                     }
                     ( string_push_str mbody `]⟩` )
                 } {
-                    = maps_all F
+                    ? > ( string_len mbody ) 0 { ( string_push_str mbody `,\n` ) } {}
+                    ( string_push_str mbody `  -- (no map: no record reads it)\n  ⟨0, []⟩` )
                 }
             } {}
         } {}
         = fi + fi 1
     }
-    : i depth ( __tv_drops_depth body )
+    : i depth ( _tv_drops_depth body )
     ? > depth 0 {
         ( string_push_str o `set_option maxRecDepth ` )
         ( string_push_int o depth )
         ( string_push_str o ` in\n` )
     } {}
-    ( string_push_str o `private def dropCFGs : List D.FnCFG := [\n` )
+    // (the kernel reads the graphs; only `native_decide` runs code of them,
+    // so elsewhere Lean does not compile them)
+    ( string_push_str o ? fast `private def dropCFGs : List D.FnCFG := [\n` `private noncomputable def dropCFGs : List D.FnCFG := [\n` )
     ( string_push_str o ( string_data body ) )
     ( string_push_str o `\n]\n\n` )
     ? fast {
@@ -2856,18 +2888,21 @@ $ `llvm_ir.nu`
     ( string_push_str o `    (∀ f ∈ dropCFGs, ∀ ops, D.PathPre f.cfg 0 ops → D.runJCPre ops D.JState.init = true) :=\n` )
     ( string_push_str o `  ⟨D.checkCFGs_sound dropCFGs drops_ok, D.checkCFGs_prefix_sound dropCFGs drops_ok⟩\n\n` )
     ( string_push_str o `#print axioms drops_safe\n\n` )
-    // (AGORA-1100) each graph read through its map to A2's variables
-    ? maps_all {
+    // (AGORA-1100) each graph read through its map to A2's variables, for
+    // `drops_lowered` and the embeddings' records
+    ? | maps_all & with_emb emb_thm {
         // (the same bound as dropCFGs', for a long map literal)
-        : i mdepth ( __tv_drops_depth mbody )
+        : i mdepth ( _tv_drops_depth mbody )
         ? > mdepth 0 {
             ( string_push_str o `set_option maxRecDepth ` )
             ( string_push_int o mdepth )
             ( string_push_str o ` in\n` )
         } {}
-        ( string_push_str o `private def dropMaps : List D.SlotMap := [\n` )
+        ( string_push_str o ? fast `private def dropMaps : List D.SlotMap := [\n` `private noncomputable def dropMaps : List D.SlotMap := [\n` )
         ( string_push_str o ( string_data mbody ) )
         ( string_push_str o `\n]\n\n` )
+    } {}
+    ? maps_all {
         ( string_push_str o ? fast `private theorem maps_ok : dropMaps.all D.Lowers = true := by native_decide\n\n` `private theorem maps_ok : dropMaps.all D.Lowers = true := by decide +kernel\n\n` )
         ( string_push_str o `theorem drops_lowered :\n` )
         ( string_push_str o `    ∀ p ∈ dropCFGs.zip dropMaps,\n` )
@@ -2876,6 +2911,7 @@ $ `llvm_ir.nu`
         ( string_push_str o `  D.checkCFGs_lowered dropCFGs dropMaps drops_ok maps_ok\n\n` )
         ( string_push_str o `#print axioms drops_lowered\n\n` )
     } {}
+    ? with_emb { ( string_push_str o ( string_data emb ) ) } {}
     ( string_push_str o `end Cert\n` )
     ^ o
 }

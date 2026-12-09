@@ -3,6 +3,7 @@ module
 public import D.CallRes
 public import D.ExitFree
 public import D.HandOver
+public import D.EmbDefs
 
 @[expose] public section
 
@@ -93,43 +94,6 @@ namespace D.Tie
 
 open A2 A3
 
-/-- A body with branches, loops and calls, and a call in flight. -/
-inductive SK where
-  | skip
-  | seq (a b : SK)
-  | letNew (x : Var) (t : Ty) (body : SK)
-  | letExpr (x : Var) (e : Expr) (body : SK)
-  | letVar (x y : Var) (body : SK)
-  | scope (x : Var) (body : SK)
-  | ite (c : Expr) (a b : SK)
-  | while (c : Expr) (body : SK)
-  | letcall (x : Var) (f : Nat) (args rs : List Var) (k : SK)
-  | mid (x : Var) (fn : Fn) (M : Mem) (c : Stmt) (k : SK)
-  | dtor (M : Mem) (c : Stmt) (k : SK)
-  | block (body : SK)
-  | exit (n : Nat)
-  | assignExpr (x : Var) (e : Expr)
-  | assignVar (x y : Var)
-  /-- `while T`: the body, again and again; only an exit leaves it -/
-  | loop (body : SK)
-
-def SK.stmt : SK → Stmt
-  | .skip => .skip
-  | .seq a b => .seq a.stmt b.stmt
-  | .letNew x t s => .letv x (.new t) s.stmt
-  | .letExpr x e s => .letv x (.expr e) s.stmt
-  | .letVar x y s => .letv x (.var y) s.stmt
-  | .scope x s => .scope x s.stmt
-  | .ite c a b => .ite c a.stmt b.stmt
-  | .while c s => .while c s.stmt
-  | .letcall x f args _ k => .letcall x f args k.stmt
-  | .mid x _ _ c k => .scope x (.seq c k.stmt)
-  | .dtor _ c k => .seq c k.stmt
-  | .block s => .block s.stmt
-  | .exit n => .exit n
-  | .assignExpr x e => .assign x (.expr e)
-  | .assignVar x y => .assign x (.var y)
-  | .loop s => .loop s.stmt
 
 /-- The caller's slots it names. -/
 def SK.vars : SK → List Var
@@ -137,6 +101,7 @@ def SK.vars : SK → List Var
   | .seq a b => a.vars ++ b.vars
   | .letNew x _ s => x :: s.vars
   | .letExpr x _ s => x :: s.vars
+  | .letView x _ s => x :: s.vars
   | .letVar x y s => x :: y :: s.vars
   | .scope x s => x :: s.vars
   | .ite _ a b => a.vars ++ b.vars
@@ -150,24 +115,6 @@ def SK.vars : SK → List Var
   | .assignVar x y => [x, y]
   | .loop s => s.vars
 
-/-- Nothing in flight anywhere: no call, no destructor. -/
-def SK.noMid : SK → Prop
-  | .skip => True
-  | .seq a b => a.noMid ∧ b.noMid
-  | .letNew _ _ s => s.noMid
-  | .letExpr _ _ s => s.noMid
-  | .letVar _ _ s => s.noMid
-  | .scope _ s => s.noMid
-  | .ite _ a b => a.noMid ∧ b.noMid
-  | .while _ s => s.noMid
-  | .letcall _ _ _ _ k => k.noMid
-  | .mid _ _ _ _ _ => False
-  | .dtor _ _ _ => False
-  | .block s => s.noMid
-  | .exit _ => True
-  | .assignExpr _ _ => True
-  | .assignVar _ _ => True
-  | .loop s => s.noMid
 
 /-- A call or a destructor is in flight only where execution is, and a
     destructor in flight is not source code. No exit reaches into either
@@ -181,6 +128,7 @@ def SK.WF : SK → Prop
   | .skip => True
   | .letNew _ _ s => s.noMid
   | .letExpr _ _ s => s.noMid
+  | .letView _ _ s => s.noMid
   | .letVar _ _ s => s.noMid
   | .ite _ a b => a.noMid ∧ b.noMid
   | .while _ s => s.noMid
@@ -208,6 +156,7 @@ def SK.Calls (P : Prog) (R : List Var) (own : Var → Bool) : SK → Prop
   | .seq a b => a.Calls P R own ∧ b.Calls P R own
   | .letNew x _ s => own x = true ∧ s.Calls P R own
   | .letExpr x _ s => own x = false ∧ s.Calls P R own
+  | .letView x _ s => own x = false ∧ s.Calls P R own
   | .letVar x y s => own x = own y ∧ s.Calls P R own
   | .scope _ s => s.Calls P R own
   | .ite _ a b => a.Calls P R own ∧ b.Calls P R own
@@ -275,9 +224,6 @@ theorem SK.noMid_of_src : ∀ {s : SK}, s.WF → s.stmt.src = true → s.noMid :
 theorem SK.stmt_skip {s : SK} (h : s.stmt = .skip) : s = .skip := by
   cases s <;> first | rfl | cases h
 
-/-- The journal registration of a call's result, when the callee hands back
-    an owned value. -/
-def resJ (resOwn : Bool) (x : Var) : List D.JOp := if resOwn then [.jpush x x] else []
 
 /-- `p` is the journal operations of one way through `s`, in the ideal
     lowering's order (not yet the emitted graph's, AGORA-1130), with each binding's own bit the one `own` gives it (the
@@ -304,6 +250,9 @@ inductive LowK (P : Prog) (own : Var → Bool) (rv : Var → Option Var) :
       LowK P own rv (.scope x s) o q → LowK P own rv (.letNew x t s) o (.new x :: .jpush x x :: q)
   | letExpr {x : Var} {e : Expr} {s : SK} {o : Option Nat} {q : List D.JOp} :
       LowK P own rv (.scope x s) o q → LowK P own rv (.letExpr x e s) o (.put x :: q)
+  /-- a view: a borrowing slot, as an expression's -/
+  | letView {x y : Var} {s : SK} {o : Option Nat} {q : List D.JOp} :
+      LowK P own rv (.scope x s) o q → LowK P own rv (.letView x y s) o (.put x :: q)
   /-- a `let` that moves an owner in -/
   | letVar {x y : Var} {s : SK} {o : Option Nat} {q : List D.JOp} : own x = true →
       LowK P own rv (.scope x s) o q →
@@ -1005,6 +954,33 @@ theorem letExpr_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var 
          exact ⟨hr2, hj.x.bind (JReg.fresh hr hj hnone) (fun z _ hzx => ownBit_set_ne hzx)
            (.inr ⟨hjr, not_ownBit_set⟩), ho.set hcl.1.symm⟩⟩
 
+/-- The step of a binding to a view: `put x`, as an expression's. -/
+theorem letView_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var → Option Var}
+    {x y : Var} {body : SK}
+    {m m' : Mem} {s' : Stmt} {st : D.JState} {ownMap : Nat → List Nat}
+    (h : Step P m (SK.letView x y body).stmt (.ok m' s')) (hwf : (SK.letView x y body).WF)
+    (hcl : (SK.letView x y body).Calls P R own) (hS : ∀ z ∈ (SK.letView x y body).vars, z ∈ S)
+    (hlt : ∀ y ∈ S, y < m.nv) (hr : RelK own S R (SK.letView x y body) m st ownMap) :
+    DeadX s' ∨ ∃ s2 : SK, s2.stmt = s' ∧ s2.WF ∧ s2.Calls P R own ∧ (∀ z ∈ s2.vars, z ∈ S) ∧
+      ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 →
+        LowK P own rv (SK.letView x y body) o (ops ++ p2)) ∧
+        runJOps ops st = some st' ∧ RelK own S R s2 m' st' ownMap' := by
+  have hx : x ∈ S := hS x List.mem_cons_self
+  obtain ⟨hr, hj, ho⟩ : FrameRelR S R m st ownMap ∧ JReg S m st ∧ OwnAgree own S m := hr
+  cases h with
+  | reap hs _ _ => exact .inr (reap_low hwf hs hcl hS hlt hr hj ho)
+  | letv hnone hev =>
+    cases hev
+    obtain ⟨fr', live', hst, hr'⟩ := tie_letv_unowned hr.rel hx hnone _
+    obtain ⟨st', hrun, hr2⟩ := lift1 hr (o := .put x) (by simp [D.Op.slots, hx]) hst hr'
+    have hjr : st'.jr = st.jr := runJOps_jr (by simp [jfree, D.Op.toJOp]) hrun
+    refine .inr ⟨.scope x body, rfl, SK.WF.of_noMid (s := body) hwf, hcl.2,
+      fun y hy => hS y hy, [.put x], st', _,
+      fun _ p2 h2 => .letView h2, hrun,
+      by rw [RelK.of_noMid (s := .scope x body) hwf]
+         exact ⟨hr2, hj.x.bind (JReg.fresh hr hj hnone) (fun z _ hzx => ownBit_set_ne hzx)
+           (.inr ⟨hjr, not_ownBit_set⟩), ho.set hcl.1.symm⟩⟩
+
 /-- The step of a binding to a variable: an owner moves in and is registered,
     or a borrow is copied. -/
 theorem letVar_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var → Option Var}
@@ -1417,6 +1393,9 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
   | letExpr =>
     intro m m' s' st ownMap h hwf hcl hS hlt hcd ht hck hnv hh hr
     exact letExpr_lowK h hwf hcl hS hlt hr
+  | letView =>
+    intro m m' s' st ownMap h hwf hcl hS hlt hcd ht hck hnv hh hr
+    exact letView_lowK h hwf hcl hS hlt hr
   | letVar =>
     intro m m' s' st ownMap h hwf hcl hS hlt hcd ht hck hnv hh hr
     exact letVar_lowK h hwf hcl hS hlt hr
