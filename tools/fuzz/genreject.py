@@ -215,15 +215,21 @@ def core_lit_nested_moved_twice(n):
 
 
 def core_lit_handoff_kept(n):
-    """One String moved into a literal's field and handed by another to a callee that keeps it (h205)."""
+    """One String moved into a literal's field and handed by another to a callee that keeps it (h205).
+
+    `wrap` says `sink`: an `in` parameter handed back in a literal is LENT
+    (D4c, AGORA-995), so without it the call takes nothing over, the caller
+    copies the result, and the program is sound — not a violation at all.
+    The hole probe tools/fuzz/holes/literal_field_moved_and_kept.nu and
+    compiler/tests/diag_lit_handoff_kept.nu say `sink` for the same reason."""
     _decl([f": Hk{n} {{ String h }}",
            f": Tk{n} {{ String a Hk{n} b }}",
-           f"@ wrap{n} String x → Hk{n} {{ ^ @ Hk{n} {{ x }} }}"])
+           f"@ wrap{n} sink String x → Hk{n} {{ ^ @ Hk{n} {{ x }} }}"])
     return ([
         f": String t{n} ( string_from `kept twice {n}, a heap string` )",
         f": Tk{n} w{n} @ Tk{n} {{ t{n} ( wrap{n} t{n} ) }}",
         f"( nurl_print ( string_data . w{n} a ) )",
-    ], "which takes it over")
+    ], "and handed on by field 2 as well")
 
 
 CORES = [
