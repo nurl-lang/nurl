@@ -324,6 +324,13 @@ public import D.EmbSim
   extracted graph from the entry whose operations, read through the map, run to a state the
   end store is related to, the registers off (`D.Tie.stepsK_lowered_at`). It is the library's:
   a certificate's `drops_embedded` is what it takes, and a certificate loads none of it.
+  `D.Tie.relStart_empty`: a frame none of whose slots holds anything yet relates to the
+  journal's start, with no block live. So `D.Tie.FnEmb.Holds.sim_empty`: a record with no
+  arrival prefix (`k0 = 0`), run from a store in which none of its body's variables holds
+  anything, needs no hypothesis on the start; the record checks that no register is a variable
+  of the body, so the slots related are the body's variables (`SK.vars`, moved to
+  `D/EmbDefs.lean` with `A2.Expr.vars` and `A2.Edit.vars` moved to `A2/Syntax.lean`, names
+  unchanged).
 - **D/EmbDefs.lean (AGORA-1127)**: the definitions `FnEmb.ok` and `FnEmb.Holds` reach, moved
   out of the modules that prove things of them (`D.CallStep`, `D.Embed`, `D.Shadow`,
   `D.ShadowEmb`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag`, `D.TieReg`) with their names and

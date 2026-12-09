@@ -650,6 +650,23 @@ $ `tv_core.nu`
     ^ -1
 }
 
+// The variables expression node `n` reads (`A2.Expr.vars`), pushed onto
+// `o`: a `.var`, `.len`, `.slen` or `.isl` names one, the rest read their
+// parts'.
+@ __te_evars TeTerm tm i n ( Vec i ) o → v {
+    ? ! ( __te_isgrp tm n ) { ^ } {}
+    : String c ( __te_ctor tm n )
+    ? | | | ( string_eq c ( string_from `.var` ) ) ( string_eq c ( string_from `.len` ) )
+    ( string_eq c ( string_from `.slen` ) ) ( string_eq c ( string_from `.isl` ) ) {
+        ( vec_push [i] o ( __te_num tm ( __te_kid tm n 1 ) ) )
+        ^
+    } {}
+    : ( Vec i ) ks ( __te_kids tm n )
+    : i nk ( vec_len [i] ks )
+    : ~ i k 1
+    ~ < k nk { ( __te_evars tm ( vec_at [i] ks k ) o ) = k + k 1 }
+}
+
 // Statement node `n` of `tm` as a body node; -1 (`why` says what it met)
 // where `SK.ofStmt` is `none`.
 @ __te_sk_of TeTerm tm TeSk sk i n → i {
@@ -754,7 +771,10 @@ $ `tv_core.nu`
         ? ( string_eq ec ( string_from `.set` ) ) { = y ( __te_num tm ( __te_kid tm en 2 ) ) = ok >= y 0 } {}
         ? ( string_eq ec ( string_from `.trunc` ) ) { = ok T } {}
         ? | < x 0 ! ok { ^ ( __te_sk_fail sk ( string_from `an edit that does not read` ) ) } {}
-        ^ ( __te_sk_node sk SKN_EDIT x y 0 ( vec_new [i] ) -1 -1 )
+        // (the variables its index reads, `Edit.vars`, kept as its `args`)
+        : ( Vec i ) iv ( vec_new [i] )
+        ? ! ( string_eq ec ( string_from `.push` ) ) { ( __te_evars tm ( __te_kid tm en 1 ) iv ) } {}
+        ^ ( __te_sk_node sk SKN_EDIT x y 0 iv -1 -1 )
     } {}
     : String w ( string_from `a statement ` )
     ( string_push_str w ( string_data ( __te_ctor tm n ) ) )
@@ -2504,12 +2524,12 @@ $ `tv_core.nu`
             ? >= ( vec_at [i] . sk x t0 ) nv { = bad ( vec_at [i] . sk x t0 ) } {}
         } {}
         ? & | | | == kd SKN_LETVAR == kd SKN_ASGV == kd SKN_PUSH == kd SKN_EDIT >= ( vec_at [i] . sk y t0 ) nv { = bad ( vec_at [i] . sk y t0 ) } {}
-        ? == kd SKN_LETCALL {
+        ? | == kd SKN_LETCALL == kd SKN_EDIT {
             : ( Vec i ) av ( vec_at [( Vec i )] . sk args t0 )
             : i na ( vec_len [i] av )
             : ~ i u 0
             ~ < u na {
-                ? >= ( vec_at [i] av u ) nv { = bad ( vec_at [i] av u ) } {}
+                ? | < ( vec_at [i] av u ) 0 >= ( vec_at [i] av u ) nv { = bad ( vec_at [i] av u ) } {}
                 = u + u 1
             }
         } {}
@@ -2700,6 +2720,14 @@ $ `tv_core.nu`
     ~ < t nk {
         : i x ( vec_at [i] . r k1 t )
         ? ! | ( __te_has rr x ) ( __te_has . r k2 x ) { ^ ( __te_no `a slot that may differ at the end is neither a register nor off` ) } {}
+        = t + t 1
+    }
+    // (no register is a variable of the body: each is past `nvars`, which
+    // the body's variables are below, checked above)
+    = t 0
+    : i nrr ( vec_len [i] rr )
+    ~ < t nrr {
+        ? < ( vec_at [i] rr t ) nv { ^ ( __te_no `a register is a variable of the body` ) } {}
         = t + t 1
     }
     // (`D.Tie.SK.callsB`, and each owned call result made on a register)

@@ -4516,16 +4516,6 @@ def kindFits (fn : Fn) (j : Nat) (k : Kind) : Prop :=
   k.isIdx = false
 
 /-- Every variable a statement names (binders included). -/
-def Expr.vars : Expr → List Var
-  | .lit _ => []
-  | .var x => [x]
-  | .add a b => a.vars ++ b.vars
-  | .lt a b => a.vars ++ b.vars
-  | .dec a => a.vars
-  | .len x => [x]
-  | .slen x => [x]
-  | .isl x => [x]
-  | .any => []
 
 def Rhs.vars : Rhs → List Var
   | .expr e => e.vars
@@ -4573,11 +4563,6 @@ def Rhs.vars : Rhs → List Var
 
 theorem Rhs.movesFrom_vars {r : Rhs} {y : Var} (h : r.movesFrom = some y) : y ∈ r.vars := by
   cases r <;> simp [Rhs.movesFrom] at h <;> subst h <;> simp [Rhs.vars]
-
-def Edit.vars : Edit → List Var
-  | .push y => [y]
-  | .trunc i => i.vars
-  | .set i y => i.vars ++ [y]
 
 def Stmt.vars : Stmt → List Var
   | .skip => []

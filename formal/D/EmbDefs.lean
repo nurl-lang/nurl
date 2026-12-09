@@ -829,6 +829,30 @@ def embBE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
     (n : Nat) (s : SK) (e : EAE) (A : Nat × Nat) (KA : SZ) (C : Nat × Nat) (KC : SZ) : Bool :=
   embBX J P cfg own rv n [] s e A KA.toM C KC.toM
 
+/-- The caller's slots it names. -/
+def SK.vars : SK → List Var
+  | .skip => []
+  | .seq a b => a.vars ++ b.vars
+  | .letNew x _ s => x :: s.vars
+  | .letExpr x _ s => x :: s.vars
+  | .letLend x _ s => x :: s.vars
+  | .letVar x y s => x :: y :: s.vars
+  | .scope x s => x :: s.vars
+  | .rbind p s => p :: s.vars
+  | .ite _ a b => a.vars ++ b.vars
+  | .while _ s => s.vars
+  | .letcall x _ args _ k => x :: (args ++ k.vars)
+  | .mid x _ _ _ k => x :: k.vars
+  | .dtor _ _ k => k.vars
+  | .block s => s.vars
+  | .exit _ => []
+  | .assignExpr x _ => [x]
+  | .assignVar x y => [x, y]
+  | .loop s => s.vars
+  | .push x y => [x, y]
+  | .edit _ x e => x :: e.vars
+  | .panic => []
+
 /-- `SK.Calls` as a check: each call names a function of `P` and a register
     per argument, among `R`, the registers distinct; each binding's own bit
     is the one `own` gives it (`D.Tie.SK.callsB_sound`). -/

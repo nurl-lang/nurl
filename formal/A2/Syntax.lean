@@ -1332,6 +1332,24 @@ inductive Edit where
   | trunc (i : Expr)
   | set (i : Expr) (y : Var)
 
+/-- The variables an expression reads. -/
+def Expr.vars : Expr → List Var
+  | .lit _ => []
+  | .var x => [x]
+  | .add a b => a.vars ++ b.vars
+  | .lt a b => a.vars ++ b.vars
+  | .dec a => a.vars
+  | .len x => [x]
+  | .slen x => [x]
+  | .isl x => [x]
+  | .any => []
+
+/-- The variables a change of a `Vec`'s elements names. -/
+def Edit.vars : Edit → List Var
+  | .push y => [y]
+  | .trunc i => i.vars
+  | .set i y => i.vars ++ [y]
+
 /-- Does the change drop elements?  `vec_truncate` drops those past the new
     length, `vec_set` the one it overwrites; `vec_push` drops none. -/
 def Edit.drops : Edit → Bool

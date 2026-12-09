@@ -148,8 +148,8 @@ def preB (cfg : D.CFG) (n k0 : Nat) (z0 : List D.Slot) : Bool :=
     parameters have arrived (`preB`, `embBE`) to a returning block's end
     (`retAtB`), ends with every slot that may differ a register or off
     (`endB`), and the journal is compared or never registered; its calls and
-    bindings are as `SK.Calls` asks (`SK.callsB`), and each owned call result
-    is made on a register. -/
+    bindings are as `SK.Calls` asks (`SK.callsB`), each owned call result is
+    made on a register, and no register is a variable of the body. -/
 def FnEmb.ok (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.SlotMap) (ix : Nat)
     (fn : Fn) : Bool :=
   match SK.ofStmt (regsOf E.regs) (fnRun fn) with
@@ -159,42 +159,48 @@ def FnEmb.ok (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.SlotMap
         E.C E.KC &&
       retAtB (embCfg cfgs maps ix) E.C && endB E.R E.KC &&
         (E.J || noJpushB (embCfg cfgs maps ix)) &&
-      s.callsB P E.R (ownOf E.own) && E.rv.all (fun p => E.R.contains p.2)
+      s.callsB P E.R (ownOf E.own) && E.rv.all (fun p => E.R.contains p.2) &&
+      s.vars.all (fun v => !E.R.contains v)
   | none => false
 
 theorem preB_sound {cfg : D.CFG} {n k0 : Nat} {z0 : List D.Slot} (h : preB cfg n k0 z0 = true) :
-    ∃ pre st0, Walk cfg (0, 0) pre (0, k0) ∧ runJOps pre D.JState.init = some st0 ∧ Off z0 st0 := by
+    ∃ b st0, cfg[0]? = some b ∧ Walk cfg (0, 0) (b.ops.take k0) (0, k0) ∧
+      runJOps (b.ops.take k0) D.JState.init = some st0 ∧ Off z0 st0 := by
   unfold preB at h
   split at h
   · cases h
-  · rename_i b _
+  · rename_i b hb
     simp only [Bool.and_eq_true] at h
     obtain ⟨hw, h⟩ := h
     split at h
     · rename_i st hst
-      refine ⟨_, st, wk_sound hw, hst, fun x hx => ?_⟩
+      refine ⟨b, st, hb, wk_sound hw, hst, fun x hx => ?_⟩
       have := List.all_eq_true.mp h x hx
       simpa using this
     · cases h
 
 /-- What one function's record states: the body read off what a call of its
     term runs (`fnRun`), which is that with nothing in flight, embedded in
-    graph `ix` from where its parameters have arrived (a walk `pre` from the
-    entry, whose run leaves the slots promised off there off) to a returning
+    graph `ix` from where its parameters have arrived (the entry block's first
+    `k0` operations, a walk from the entry whose run leaves the slots
+    promised off there off) to a returning
     block's end (the boolean `stepsK_lowered_at` takes, and the embedding it
     gives), its end, the journal, its calls and bindings, and the registers of
-    owned call results as `stepsK_lowered_at` asks. -/
+    owned call results as `stepsK_lowered_at` asks, apart from the body's
+    variables. -/
 def FnEmb.Holds (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.SlotMap) (ix : Nat)
     (fn : Fn) : Prop :=
   ∃ s, SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧ s.noMid ∧
-    (∃ pre st0, Walk (embCfg cfgs maps ix) (0, 0) pre (0, E.k0) ∧
-      runJOps pre D.JState.init = some st0 ∧ Off E.z0 st0) ∧
+    (∃ b st0, (embCfg cfgs maps ix)[0]? = some b ∧
+      Walk (embCfg cfgs maps ix) (0, 0) (b.ops.take E.k0) (0, E.k0) ∧
+      runJOps (b.ops.take E.k0) D.JState.init = some st0 ∧ Off E.z0 st0) ∧
     embBE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) E.n s E.e (0, E.k0) ([], E.z0)
       E.C E.KC = true ∧
     EmbE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) [] s (0, E.k0) ([], E.z0) E.C E.KC ∧
     RetAt (embCfg cfgs maps ix) E.C ∧ endB E.R E.KC = true ∧
     (E.J || noJpushB (embCfg cfgs maps ix)) = true ∧
-    s.callsB P E.R (ownOf E.own) = true ∧ (∀ x v, rvOf E.rv x = some v → v ∈ E.R)
+    s.callsB P E.R (ownOf E.own) = true ∧ (∀ x v, rvOf E.rv x = some v → v ∈ E.R) ∧
+    (∀ r ∈ E.R, r ∉ s.vars)
 
 /-- **The record's check is sound.** -/
 theorem FnEmb.ok_sound {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
@@ -204,10 +210,13 @@ theorem FnEmb.ok_sound {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List
   split at h
   · rename_i s hs
     simp only [Bool.and_eq_true] at h
-    obtain ⟨⟨⟨⟨⟨⟨hp, he⟩, hret⟩, hend⟩, hJ⟩, hc⟩, hrv⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨⟨hp, he⟩, hret⟩, hend⟩, hJ⟩, hc⟩, hrv⟩, hR⟩ := h
     obtain ⟨hst, hmid⟩ := SK.ofStmt_sound hs
     refine ⟨s, hs, hst, hmid, preB_sound hp, he, embBE_sound he, retAtB_sound hret, hend, hJ, hc,
-      fun x v hx => ?_⟩
+      fun x v hx => ?_, fun r hr hv => ?_⟩
+    rotate_left
+    · have := List.all_eq_true.mp hR r hv
+      simp [hr] at this
     have hm : ∀ l : List (Var × Var), l.lookup x = some v → (x, v) ∈ l := by
       intro l
       induction l with

@@ -43,17 +43,16 @@ theorem embCfg_some {cfgs : List D.FnCFG} {maps : List D.SlotMap} {ix : Nat} {C 
 
 /-- **A record, run.** Given a certificate's record of a function (`Holds`),
     its graphs' and maps' checks: the entry block's first `k0` operations
-    (`pre`, the parameters' arrival) run to `st0`, which leaves the slots
+    (the parameters' arrival) run to `st0`, which leaves the slots
     promised off off; and every run of the function's body that ends, from a
     store related to `st0`, matches a path prefix of the extracted graph from
     the entry. -/
 theorem FnEmb.Holds.sim {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
     {ix : Nat} {fn : Fn} (hH : E.Holds P cfgs maps ix fn) (hchk : D.checkCFGs cfgs = true)
     (hl : maps.all D.Lowers = true) :
-    ∃ s f sm pre st0, SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
-      cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧
-      Walk (f.cfg.ren sm.φ) (0, 0) pre (0, E.k0) ∧ runJOps pre D.JState.init = some st0 ∧
-      Off E.z0 st0 ∧
+    ∃ s f sm b st0, SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
+      cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧ (f.cfg.ren sm.φ)[0]? = some b ∧
+      runJOps (b.ops.take E.k0) D.JState.init = some st0 ∧ Off E.z0 st0 ∧
       ∀ (_hP : ProgOK P) {S : List Var} (I : Mem → SK → Prop)
         (_hI : ∀ m s, I m s → (∀ y ∈ S, y < m.nv) ∧ MemCodes P m ∧ TypedAt P m s.stmt ∧
           CatchOK m s.stmt)
@@ -66,19 +65,76 @@ theorem FnEmb.Holds.sim {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Lis
         ∃ o b' ownMap' Dd, D.PathPre f.cfg 0 o ∧
           runJOps (o.map (D.JOp.ren sm.φ)) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R) ∧ FrameRelR S E.R m' (regsOff E.R (wipeSt Dd b')) ownMap' := by
-  obtain ⟨s, hs, hst, hmid, ⟨pre, st0, hpre, hst0, hoff⟩, -, he, hret, hend, hJ, hc, hrv⟩ := hH
+  obtain ⟨s, hs, hst, hmid, ⟨b, st0, hb, hpre, hst0, hoff⟩, -, he, hret, hend, hJ, hc, hrv, -⟩ :=
+    hH
   obtain ⟨f, sm, hf, hsm, hcfg⟩ := embCfg_some hret
-  rw [hcfg] at hpre he hJ
+  rw [hcfg] at hb hpre he hJ
   have hfc : D.checkCFG f.slots f.cfg f.invs = true := by
     have hm : f ∈ cfgs := List.mem_iff_getElem?.mpr ⟨ix, hf⟩
     have := List.all_eq_true.mp hchk f hm
     rwa [D.checkCFGF_eq] at this
   have hlw : D.Lowers sm = true :=
     List.all_eq_true.mp hl sm (List.mem_iff_getElem?.mpr ⟨ix, hsm⟩)
-  refine ⟨s, f, sm, pre, st0, hs, hst, hf, hsm, hpre, hst0, hoff, ?_⟩
+  refine ⟨s, f, sm, b, st0, hs, hst, hf, hsm, hb, hst0, hoff, ?_⟩
   intro hP S I hI hstep hpres m m' hrun hIs hS ownMap hr
   rw [← hst] at hrun
   exact stepsK_lowered_at hP hrv I hI hstep hpres hfc hlw hpre hst0 hoff he hend hJ hrun hIs
     (SK.WF.of_noMid hmid) (SK.callsB_sound hc) hS ((RelK.of_noMid hmid).mpr hr)
+
+/-- **A frame entered with nothing in it.** No slot of `S` holds anything
+    yet and no register is a slot of `S`: the store relates to the journal's
+    start (`D.JState.init`), with no block live. -/
+theorem relStart_empty {S R : List Var} {m : Mem} {own : Var → Bool} {ownMap : Nat → List Nat}
+    (hm : ∀ y ∈ S, m.st y = none) (hd : ∀ r ∈ R, r ∉ S) :
+    FrameRelR S R m D.JState.init ownMap ∧ JReg S m D.JState.init ∧ OwnAgree own S m := by
+  refine ⟨⟨hd, fun _ _ => rfl, fun _ _ _ h => by simp [D.JState.init, D.Fr.init] at h,
+    fun _ h => by simp [D.JState.init] at h, fun _ h => by simp [D.JState.init] at h,
+    by simp [D.JState.init], ?_⟩, fun y hy => ?_, fun y hy sl hsl => ?_⟩
+  · rw [scrub_of_none (fun _ _ => rfl)]
+    exact
+      { nodup := List.nodup_nil
+        liveMade := fun _ h => by cases h
+        valMade := fun _ _ h => by simp [D.JState.init, D.Fr.init] at h
+        outside := fun _ _ => ⟨rfl, rfl⟩
+        addrLive := fun _ h => by cases h
+        addrDisj := fun _ h => by cases h
+        ownIff := fun x hx => by simp [hm x hx, D.JState.init, D.Fr.init]
+        held := fun _ h => by cases h
+        uniqOwner := fun _ _ _ _ _ h => by cases h }
+  · simp [OwnBit, hm y hy, D.JState.init]
+  · rw [hm y hy] at hsl; cases hsl
+
+/-- **A record, run from an empty frame.** A function whose record has no
+    arrival prefix (`k0 = 0`: no parameter arrives through the graph), run
+    from a store in which none of its body's variables holds anything yet:
+    every run of its body that ends matches a path prefix of the extracted
+    graph from the entry, as `FnEmb.Holds.sim` says, the slots related its
+    body's variables (`s.vars`), with no hypothesis on the start left. -/
+theorem FnEmb.Holds.sim_empty {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
+    {maps : List D.SlotMap} {ix : Nat} {fn : Fn} (hH : E.Holds P cfgs maps ix fn)
+    (hchk : D.checkCFGs cfgs = true) (hl : maps.all D.Lowers = true) (hk0 : E.k0 = 0) :
+    ∃ s f sm, SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
+      cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧
+      ∀ (_hP : ProgOK P) (I : Mem → SK → Prop)
+        (_hI : ∀ m s', I m s' → (∀ y ∈ s.vars, y < m.nv) ∧ MemCodes P m ∧ TypedAt P m s'.stmt ∧
+          CatchOK m s'.stmt)
+        (_hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
+        (_hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) →
+          I m'.sweepD s2)
+        {m m' : Mem} (_hrun : Steps P m (fnRun fn) (.ok m' .skip)) (_hIs : I m s)
+        (_hm : ∀ y ∈ s.vars, m.st y = none),
+        ∃ o b' ownMap' Dd, D.PathPre f.cfg 0 o ∧
+          runJOps (o.map (D.JOp.ren sm.φ)) D.JState.init = some b' ∧
+          (∀ d ∈ Dd, d ∉ E.R) ∧ FrameRelR s.vars E.R m' (regsOff E.R (wipeSt Dd b')) ownMap' := by
+  have hR := hH
+  obtain ⟨s0, hs0, -, -, -, -, -, -, -, -, -, -, hd⟩ := hR
+  obtain ⟨s, f, sm, b, st0, hs, hst, hf, hsm, -, hst0, -, hsim⟩ := hH.sim hchk hl
+  rw [hs0] at hs; cases hs
+  rw [hk0, List.take_zero] at hst0
+  cases hst0
+  refine ⟨s0, f, sm, hs0, hst, hf, hsm, ?_⟩
+  intro hP I hI hstep hpres m m' hrun hIs hm
+  exact hsim hP I hI hstep hpres hrun hIs (fun _ h => h) (ownMap := fun _ => [])
+    (relStart_empty hm hd)
 
 end D.Tie
