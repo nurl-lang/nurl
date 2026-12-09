@@ -121190,7 +121190,11 @@ unsafe @ __jpb_note i cg s up → v {
             // (A call's own answer, as `^ ( g … )` hands it back: a join of
             // such arms answers as those returns would, AGORA-1191. Not a
             // generic's forward, whose lends __retfwd_note follows.)
-            ? & != 0 ( nurl_str_len r ) == 0 ( nurl_sym_len syms `__last_call_forward__` ) { = g_arm_call ( nurl_sym_get syms `__last_call_name__` ) } {}
+            // (…nor one whose every lendable argument was a temporary handed
+            // over, `( lend ( string_from a ) )`: its result is the arm's own
+            // although the callee's summary lends - as gen_ret leaves such a
+            // `^ ( g … )` out of `retvia##`, mem_own_lendback.)
+            ? & & != 0 ( nurl_str_len r ) == 0 ( nurl_sym_len syms `__last_call_forward__` ) ! & != 0 g_coa_set ( seq ( nurl_sym_get syms `__last_call_owns_all__` ) ( nurl_sym_get syms `__last_call_name__` ) ) { = g_arm_call ( nurl_sym_get syms `__last_call_name__` ) } {}
             ? != 0 ( nurl_str_len r ) { ^ r } {}
         } {} } {}
     ^ ( nurl_str_cat `false` `` )

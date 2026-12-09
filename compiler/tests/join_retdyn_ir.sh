@@ -40,11 +40,13 @@ bad() { note "$1" "FAIL — $2"; fails=$((fails + 1)); }
 (cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" "$SRC") > "$WORK/a.ll" 2> "$WORK/a.err" \
     || { echo "join_retdyn_ir: compiling $SRC failed:"; cat "$WORK/a.err"; exit 1; }
 
-sum_has() { grep -P "^sum\t$1\t" "$WORK/a.core" | grep -q 'retdyn=1'; }
+# (awk on tab-separated fields: FreeBSD's grep has no Perl patterns)
+sum_line() { awk -F'\t' -v f="$1" '$1 == "sum" && $2 == f' "$WORK/a.core"; }
+sum_has() { sum_line "$1" | grep -q 'retdyn=1'; }
 body() { awk -v f="define %String @__nurl_fn.$1(" 'index($0, f) == 1 { on = 1 } on { print } on && /^}/ { exit }' "$WORK/a.ll"; }
 
 for f in tern nested matched; do
-    if ! grep -qP "^sum\t$f\t" "$WORK/a.core"; then bad "$f: listed in the core IR" "no sum line"
+    if [ -z "$(sum_line "$f")" ]; then bad "$f: listed in the core IR" "no sum line"
     elif sum_has "$f"; then bad "$f: answers owned statically" "sum says retdyn=1"
     elif [ -z "$(body "$f")" ]; then bad "$f: body in the IR" "not found"
     elif body "$f" | grep -q '__nurl_hown_pub'; then bad "$f: no run-time publish" "$(body "$f" | grep -m1 __nurl_hown_pub)"
