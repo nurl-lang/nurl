@@ -2340,18 +2340,25 @@ $ `stdlib/core/slice.nu`
     ^ ( slice_len [u] s )
 }
 
+unsafe @ ulen ( Vec i ) v → i { ^ ( vec_len [i] v ) }
+
 @ main → i {
     : ( Vec i ) v ( vec_new [i] )
-    ^ + ( vlen v ) ( llen )
+    ^ + + ( vlen v ) ( llen ) ( ulen v )
 }
 EOF
 "$C" certify "$EV/view_len.nu" "${CA[@]}" > "$EV/certify.out" 2>&1; rc=$?
 "$C" verify "$EV/view_len.cert" --formal "$ROOT/formal" > "$EV/verify.out" 2>&1; vrc=$?
 ED="$EV/view_len.cert/Drops.lean"
-if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 0/3 validated LLVM graphs have their function's body placed in them$" "$EV/certify.out" \
+# (slice_of_str is a library function taken in, fn0, ahead of the program's
+# own: each graph is still paired with its own function's term, numbered
+# as Program.lean numbers it)
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 0/4 validated LLVM graphs have their function's body placed in them$" "$EV/certify.out" \
     && grep -q "(.letv 2 (.view 0) " "$EV/view_len.cert/Program.lean" \
+    && grep -q "^def assumed : List Nat := \[0, 3\]$" "$EV/view_len.cert/Program.lean" \
     && grep -q "^-- not embedded: __nurl_fn.vlen: the body does not end where the function returns$" "$ED" \
-    && grep -q "^-- not embedded: __nurl_fn.llen: its term is a stub (def assumed)$" "$ED" \
+    && grep -q "^-- not embedded: __nurl_fn.llen: variable 4 is bound to a new value no slot of the graph makes$" "$ED" \
+    && grep -q "^-- not embedded: __nurl_fn.ulen: its term is a stub (def assumed)$" "$ED" \
     && grep -q "^-- not embedded: _nurl_main: variable 1 is bound to a new value no slot of the graph makes$" "$ED" \
     && ! grep -q "SK.ofStmt does not read" "$ED"; then
     ok "Phase D: a view binding is read, a stub and a new value no slot makes are ruled out before the body is read (AGORA-1127)"

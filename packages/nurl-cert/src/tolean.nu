@@ -1441,6 +1441,32 @@ $ `coreir.nu`
     ^ ( __sin ws ( string_data w ) )
 }
 
+// Is every word of `f`'s summary value `key` a parameter index below `n`
+// (C.Elab's `wordsBelow`)? No value: yes.
+@ __sum_words_below TlMod m s f s key i n → b {
+    : String v ( string_from ( __sval m f key `` ) )
+    : ( Vec String ) ws ( vec_new [String] )
+    : ( Slice u ) t ( slice_of_str ( string_data v ) )
+    ( core_split_words t 0 ( slice_len [u] t ) ws )
+    : i nw ( vec_len [String] ws )
+    : ~ i k 0
+    ~ < k nw {
+        : ( Slice u ) w ( string_bytes ( vec_at [String] ws k ) )
+        : i nb ( slice_len [u] w )
+        : ~ i x 0
+        : ~ i q 0
+        ~ < q nb {
+            : i c ( slice_byte w q )
+            ? | < c 48 > c 57 { ^ F } {}
+            = x + * x 10 - c 48
+            ? >= x n { ^ F } {}
+            = q + q 1
+        }
+        = k + k 1
+    }
+    ^ T
+}
+
 @ __summary_change TlMod m s f i i → String {
     : b d ( __sum_has_word m f `drops` i )
     : b r ( __sum_has_word m f `reallocs` i )
@@ -5737,7 +5763,26 @@ $ `coreir.nu`
         ^ @ !v String { F ( __u m p `a result owned or lent per call` ) }
     } {}
     : b bor ( __borrowed m name )
-    ? & & ( __shas m name `ret_alias` ) ! bor . t res_own {
+    // (AGORA-1193) a slice handed back that nurlc marks lent (`retlend`,
+    // `lkind`: slice_of_str's view of its text) or pointing into
+    // parameters (`retptr`, each a parameter's index: string_bytes's view
+    // of its String's buffer): a borrow of all of them, as a result
+    // aliasing one (`ret_alias`). A `retptr` word that names no parameter
+    // is refused; a slice handed back marked neither way stays owned, which
+    // no checked body has (FnOK: an owned result is a Vec's). C.Elab's
+    // `lentSig` is the same rule.
+    : b sres ( __sw ( string_data . t res_ty ) `(.slice` )
+    : ~ b rp F
+    ? sres {
+        = j 0
+        ~ < j np {
+            ? ( __sum_has_word m name `retptr` j ) { = rp T } {}
+            = j + j 1
+        }
+    } {}
+    : b lslice & sres ( __shas m name `retlend` )
+    : b vialk | ( __shas m name `ret_alias` ) lslice
+    ? & & | vialk rp ! bor . t res_own {
         // (AGORA-1105) a result that hands back a parameter, or a part of
         // one, on every call (`lkind`, a digit per parameter: 0 never, 1
         // the argument itself, 2 possibly a part of it; `retdyn` refused
@@ -5746,16 +5791,25 @@ $ `coreir.nu`
         : s lk ( __sval m name `lkind` `` )
         // (closure code: its interface's result is owned, and `lkind` counts
         // the code's parameters, environment included or not: not translated)
-        ? | | == 0 ( nurl_str_len lk ) ! ( __shas m name `retlend` ) . t closure {
+        ? | . t closure & vialk | == 0 ( nurl_str_len lk ) ! ( __shas m name `retlend` ) {
+            ? | lslice rp { ^ @ !v String { F ( __u m p `a lent slice handed back` ) } } {}
             ^ @ !v String { F ( __u m p ( string_data ( __f1 `a result aliasing parameter %` ( __sval m name `ret_alias` `` ) ) ) ) }
+        } {}
+        ? & rp ! ( __sum_words_below m name `retptr` np ) {
+            ^ @ !v String { F ( __u m p `a slice handed back pointing into no parameter` ) }
         } {}
         = . t res_own F
         : ( Slice u ) lt ( slice_of_str lk )
         : i nlk ( slice_len [u] lt )
         = j 0
-        ~ & < j nlk < j np {
-            : i c ( slice_byte lt j )
-            ? & >= c 49 <= c 57 {
+        ~ < j np {
+            : ~ b lent F
+            ? & vialk < j nlk {
+                : i c ( slice_byte lt j )
+                ? & >= c 49 <= c 57 { = lent T } {}
+            } {}
+            ? & sres ( __sum_has_word m name `retptr` j ) { = lent T } {}
+            ? lent {
                 ( vec_push [String] . t lends ( __f1 `(%, .view)` ( string_data ( __ns j ) ) ) )
                 ( vec_push [String] . t lends ( __f1 `(%, .self)` ( string_data ( __ns j ) ) ) )
             } {}
@@ -6754,10 +6808,12 @@ $ `coreir.nu`
     \ ( __fn_sig_init m t p F )
     // (AGORA-1187) a result that views what the function was handed: a
     // slice handed back as owned no checked body has (a caller would keep a
-    // view with no lender behind it), and a lent one is left to a body the
-    // translation checks; the stub assumes neither (C.Elab's fnStubElab:
-    // `.slice`, `borrowedB`)
-    ? ( __sw ( string_data . t res_ty ) `(.slice` ) {
+    // view with no lender behind it), and raw text lent from a view an
+    // argument holds is left to a body the translation checks; the stub
+    // assumes neither (C.Elab's fnStubElab: `.slice`, `borrowedB`). A slice
+    // nurlc marks lent (AGORA-1193: `retlend`, `lkind`) is a borrow of the
+    // parameters it names (__fn_sig_init), as a result aliasing one is.
+    ? & ( __sw ( string_data . t res_ty ) `(.slice` ) | . t res_own ( __borrowed m snm ) {
         ^ @ !String String { F ( __u m p `stub: a result that views what the function was handed` ) }
     } {}
     : String params \ ( __fn_params m t )
@@ -7126,6 +7182,50 @@ $ `coreir.nu`
 // core IR name; -1 for none (a function of the standard library).
 @ tolean_prog_ix TlMod m s name → i { ^ ( __mget . m names name ) }
 
+// (AGORA-1187) The module a translation of core IR `text` settles on, from
+// `mm`, its base (`__mod_base_x` with no exclusion): a conditional one
+// (`all`) takes in the library functions the program's own call, each
+// assumed by a stub; one whose stub cannot be built (its signature is
+// outside the translation) is left out, so a call of it is refused as
+// before, and the module is made again without it. The numbering is A2's
+// `Prog`: Drops.lean's slot maps read it (`tolean_mod_settled`), so it is
+// made here alone. T when `mm` is left filled (`__mod_fill`).
+@ __mod_settle s text b all inout TlMod mm → !b String {
+    ? ! all { ^ @ !b String { T F } } {}
+    ( __mod_fill mm )
+    : ~ TlSt ts ( __st_new mm )
+    : ( Vec TlStub ) sstubs ( vec_new [TlStub] )
+    : ( HashMap String i ) excl ( map_new [String i] )
+    : ~ i ne 0
+    : ~ i q 0
+    ~ < q ( vec_len [i] . mm prog ) {
+        ? ( __sw ( __file mm q ) `stdlib/` ) {
+            ?? ( __fn_stub mm ts q `a library function, assumed` sstubs ) {
+                T _l → {}
+                F _e → { ( __mset excl ( __name mm q ) 1 ) = ne + ne 1 }
+            }
+        } {}
+        = q + q 1
+    }
+    ? > ne 0 {
+        : CoreIR ir2 \ ( core_read_strict text )
+        = mm ( __mod_base_x ir2 excl all )
+        ^ @ !b String { T F }
+    } {}
+    ^ @ !b String { T T }
+}
+
+// The module of core IR `text` numbered as certify's translation numbers
+// it (`tolean_translate_fns`: the library functions the program's own call
+// taken in), so a function's index is its `def fn<p>` in Program.lean;
+// `filled` says whether it is filled (`tolean_fill`).
+@ tolean_mod_settled s text inout b filled → !TlMod String {
+    : CoreIR ir \ ( core_read_strict text )
+    : ~ TlMod m ( __mod_base_x ir ( map_new [String i] ) T )
+    = filled \ ( __mod_settle text T m )
+    ^ @ !TlMod String { T m }
+}
+
 // The Lean file of the program in core IR `text` (the prototype's `emit`), or
 // why it is not translated; each of its own functions not translated goes
 // into `miss`, and `cur` holds the name of the function being translated.
@@ -7163,31 +7263,8 @@ $ `coreir.nu`
     // stub cannot be built (its signature is outside the translation) is
     // left out, so a call of it is refused as before, and the module is
     // made again without it
-    : ( HashMap String i ) excl ( map_new [String i] )
-    : ~ TlMod mm ( __mod_base_x ir excl all )
-    : ~ b filled F
-    ? all {
-        ( __mod_fill mm )
-        = filled T
-        : ~ TlSt ts ( __st_new mm )
-        : ( Vec TlStub ) sstubs ( vec_new [TlStub] )
-        : ~ i ne 0
-        : ~ i q 0
-        ~ < q ( vec_len [i] . mm prog ) {
-            ? ( __sw ( __file mm q ) `stdlib/` ) {
-                ?? ( __fn_stub mm ts q `a library function, assumed` sstubs ) {
-                    T _l → {}
-                    F _e → { ( __mset excl ( __name mm q ) 1 ) = ne + ne 1 }
-                }
-            } {}
-            = q + q 1
-        }
-        ? > ne 0 {
-            : CoreIR ir2 \ ( core_read_strict text )
-            = mm ( __mod_base_x ir2 excl all )
-            = filled F
-        } {}
-    } {}
+    : ~ TlMod mm ( __mod_base_x ir ( map_new [String i] ) all )
+    : ~ b filled \ ( __mod_settle text all mm )
     : i nfn ( vec_len [i] . mm prog )
     // A function of the program's own named like a library call (a program
     // that does not import the library's module may define its own

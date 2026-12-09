@@ -190,7 +190,8 @@ def kVholds : List Nat := [118, 104, 111, 108, 100, 115]
 def kRetclo : List Nat := [114, 101, 116, 99, 108, 111]
 def kRetlend : List Nat := [114, 101, 116, 108, 101, 110, 100]
 def kLkind : List Nat := [108, 107, 105, 110, 100]
-example : [kRetlend, kLkind] = ["retlend", "lkind"].map bytesOf := by decide +kernel
+def kRetptr : List Nat := [114, 101, 116, 112, 116, 114]
+example : [kRetlend, kLkind, kRetptr] = ["retlend", "lkind", "retptr"].map bytesOf := by decide +kernel
 example : [kI64, kMain, kEmpty, kI8p, kString] = ["i64", "main", "", "i8*", "%String"].map enc ∧ [kSink, kKeeps, kRetOwned, kRetUnowned, kRviews, kDrops,
     kReallocs, kIreallocs, kMutates, kRetdyn, kRetAlias, kVholds, kRetclo] = ["sink", "keeps", "ret_owned", "ret_unowned", "rviews",
     "drops", "reallocs", "ireallocs", "mutates", "retdyn", "ret_alias", "vholds", "retclo"].map bytesOf := by decide +kernel
@@ -4879,22 +4880,45 @@ def cloFnElab (c0 : Ctx) (fn : CoreFn) (items : List Item) (rt : Ty) (own : Bool
   pure ({ params := g.params, resTy := rt, resOwn := own, lends := [], rholds := [],
           outHolds := g.outHolds, body := .block (wrapPre binds inner), nvars := s'.next + 1 }, s'.wsig)
 
+/-- Is every word of `v` a parameter index below `n` (`__sum_words_below`)? -/
+def wordsBelow (v : Option (List Nat)) (n : Nat) : Bool :=
+  match v with
+  | none => true
+  | some cs => (wordsOf cs []).all fun w =>
+      match w with
+      | [] => true
+      | _ => match digitsN w 0 with
+        | some j => j < n
+        | none => false
+
 /-- (AGORA-1116, the translator's AGORA-1105) A function's result and what
     it lends (`__fn_sig_init`): an owned result aliasing a parameter
     (`ret_alias`) on every call - `retlend`, and `lkind` a digit per
     parameter, 1 to 9 where it may hand that one back - is a borrow of the
     parameters it names, of the result's own type: `resOwn` false, and each
     one's handle and buffer lent. Without them, or in closure code (its
-    interface's result is owned), it is not translated. -/
-def lentSig (sm : Summary) (fn : CoreFn) (own : Bool) : Option (Bool × List (Nat × Kind)) := do
-  let lentRes := own && (sm.val kRetAlias).isSome
+    interface's result is owned), it is not translated. (AGORA-1193) So is
+    a slice handed back (`slice`) that nurlc marks lent (`retlend`, the
+    parameters `lkind` names) or pointing into parameters (`retptr`, each
+    a parameter's index): a borrow of all of them; a `retptr` word that
+    names no parameter is not translated, and a slice marked neither way
+    stays owned, which no checked body has. -/
+def lentSig (sm : Summary) (fn : CoreFn) (own : Bool) (slice : Bool := false) :
+    Option (Bool × List (Nat × Kind)) := do
+  let rp := sm.val kRetptr
+  let rpAny := slice && (List.range fn.np).any (numIn rp)
+  let viaLk := (sm.val kRetAlias).isSome || (slice && (sm.val kRetlend).isSome)
+  let lentRes := own && (viaLk || rpAny)
   let lk := (sm.val kLkind).getD []
-  if lentRes && ((sm.val kRetlend).isNone || lk.isEmpty || startsB fn.name closureB) then none
+  if lentRes && startsB fn.name closureB then none
+  if lentRes && viaLk && ((sm.val kRetlend).isNone || lk.isEmpty) then none
+  if lentRes && rpAny && !wordsBelow rp fn.np then none
   let lends : List (Nat × Kind) :=
     if lentRes then
-      ((List.range (min lk.length fn.np)).filter fun j => match lk[j]? with
-        | some ch => 49 ≤ ch && ch ≤ 57
-        | none => false).flatMap fun j => [(j, .view), (j, .self)]
+      ((List.range fn.np).filter fun j =>
+        (viaLk && match lk[j]? with
+          | some ch => 49 ≤ ch && ch ≤ 57
+          | none => false) || (slice && numIn rp j)).flatMap fun j => [(j, .view), (j, .self)]
     else []
   pure (own && !lentRes, lends)
 
@@ -4905,17 +4929,21 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     (tv : List Nat := []) : Option (Fn × List (Nat × Nat)) := do
   if !(fn.vars.all fun v => (tyOf cl v.2.2.2).isSome && v.1 ≤ idMax) then none
   let rt ← tyOf cl fn.ret
-  -- (a slice handed back is not in the subset: it views what it is handed)
+  -- (a slice handed back views what it is handed: in the subset only as
+  -- nurlc marks it lent, `lentSig`, AGORA-1193)
   -- (step 8: nor a destructor value, as the translator refuses it)
   let own ← match rt with
     | .int => some false
-    | .slice _ => none
     | .dtor _ _ => none
     | _ => some true
+  let slice := match rt with
+    | .slice _ => true
+    | _ => false
   let sm := sumOf tops fn.name
   if sm.val kRetdyn == some [49] then none
   if borrowedB sm then none
-  let (own, lends) ← lentSig sm fn own
+  let (own, lends) ← lentSig sm fn own slice
+  if slice && own then none
   if !(fn.body.all opsOk) then none
   if !(fn.body.all (letCallOk tops)) then none
   let views := viewVars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
@@ -5104,13 +5132,18 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   let rt ← tyOf cl fn.ret
   let own ← match rt with
     | .int => some false
-    | .slice _ => none
     | .dtor _ _ => none
     | _ => some true
+  let slice := match rt with
+    | .slice _ => true
+    | _ => false
   let sm := sumOf tops fn.name
   if sm.val kRetdyn == some [49] then none
   if borrowedB sm then none
-  let (own, lends) ← lentSig sm fn own
+  -- (AGORA-1193) a slice handed back is assumed only as nurlc marks it
+  -- lent (`lentSig`): a borrow of the parameters `lkind` names
+  let (own, lends) ← lentSig sm fn own slice
+  if slice && own then none
   let views := viewVars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
   let lh := lentHolds tops fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
