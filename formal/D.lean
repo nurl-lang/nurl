@@ -29,6 +29,7 @@ public import D.EmbDefs
 public import D.EmbCheck
 public import D.EmbCert
 public import D.EmbSim
+public import D.EmbRun
 
 @[expose] public section
 
@@ -351,6 +352,16 @@ public import D.EmbSim
   states `drops_embedded` and not the run: stating the run would load A2's semantics and the
   tie modules into every certificate's check, and the library theorem says the same of every
   certificate that holds.
+- **D/EmbRun.lean (AGORA-1199)**: the invariant of the run `ok_tied` takes is A2's.
+  `D.Tie.RunInv` is what `A2.reach_ok` carries along a run (the statement typed, `A2.Inv`,
+  `A2.Closed`, the store's and the statement's code, `A2.HZ`) with the body's variables
+  below `nv`; `A2.preserve`, `A2.preservation` and `A2.codes_step` keep it over a step and its
+  sweep, and `nv` only grows. A body's variables are its statement's (`D.Tie.SK.vars_sub`), so
+  `A2.Inv.nvS` gives them at the start. So `D.Tie.FnEmb.ok_run`: from the three booleans a
+  certificate decides, every ending run of the function's body from a store A2's soundness
+  starts from (the hypotheses of `A2.soundness`) and that the call enters with (the moved-in
+  values owned, as `ok_tied`) matches a path prefix of the extracted graph. No run invariant
+  is assumed.
 - **D/EmbDefs.lean (AGORA-1127)**: the definitions `FnEmb.ok` and `FnEmb.Holds` reach, moved
   out of the modules that prove things of them (`D.CallStep`, `D.Embed`, `D.Shadow`,
   `D.ShadowEmb`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag`, `D.TieReg`) with their names and
