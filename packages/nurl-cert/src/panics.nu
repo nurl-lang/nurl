@@ -249,6 +249,7 @@ $ `coreir.nu`
 @ __pp_rt_kind s nm → String {
     ? ( __pp_is nm `nurl_panic` ) { ^ ( string_from `an explicit panic (nurl_panic)` ) } {}
     ? ( __pp_is nm `nurl_panic_index` ) { ^ ( string_from `an index past the end (nurl_panic_index)` ) } {}
+    ? ( __pp_is nm `nurl_panic_index_u` ) { ^ ( string_from `an index past the end (nurl_panic_index_u)` ) } {}
     : String w ( string_from `a call to ` )
     ( string_push_str w nm )
     ( string_push_str w `, which can start a panic` )
@@ -291,8 +292,8 @@ $ `coreir.nu`
                             = q + q 1
                         }
                     } {
-                        // (the two that are a panic by their name need no answer)
-                        : i a ? | ( __pp_is callee `nurl_panic` ) ( __pp_is callee `nurl_panic_index` ) 1 ( __pp_get ans callee -1 )
+                        // (the three that are a panic by their name need no answer)
+                        : i a ? | | ( __pp_is callee `nurl_panic` ) ( __pp_is callee `nurl_panic_index` ) ( __pp_is callee `nurl_panic_index_u` ) 1 ( __pp_get ans callee -1 )
                         ? != a 0 {
                             : String kd ( __pp_rt_kind callee )
                             ? < a 0 { ( string_push_str kd ` (nurlc gave no answer for it)` ) } {}

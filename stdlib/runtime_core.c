@@ -1340,7 +1340,11 @@ static void nurl__put_str(char **pp, char *lim, const char *s) {
  * `vec_at` / `slice_at` call compiles to, so the message names the line
  * that asked — on a unikernel console, the only trace there is. Digits by
  * hand: the no-libc runtime has no snprintf. */
-void nurl_panic_index(long long idx, long long len, const char *what, const char *at) {
+/* The message of nurl_panic_index and nurl_panic_index_u: the index as
+ * the caller's type reads it, signed (`neg`: as a negative number when
+ * its sign bit is set) or unsigned. */
+static void nurl__panic_index(unsigned long long idx, int neg, long long len,
+                              const char *what, const char *at) {
     char buf[256];
     char *p = buf, *lim = buf + sizeof buf - 1;
     nurl__put_str(&p, lim, "index out of bounds");
@@ -1349,13 +1353,32 @@ void nurl_panic_index(long long idx, long long len, const char *what, const char
         nurl__put_str(&p, lim, at);
     }
     nurl__put_str(&p, lim, ": the index is ");
-    nurl__put_dec(&p, lim, idx);
+    if (neg && (long long)idx < 0) {
+        nurl__put_str(&p, lim, "-");
+        idx = 0ULL - idx;
+    }
+    {
+        char d[24];
+        char *e = d + sizeof d, *q = e;
+        do { *--q = (char)('0' + (idx % 10ULL)); idx /= 10ULL; } while (idx);
+        while (q < e && p < lim) *p++ = *q++;
+    }
     nurl__put_str(&p, lim, " but the ");
     nurl__put_str(&p, lim, what && *what ? what : "length");
     nurl__put_str(&p, lim, " is ");
     nurl__put_dec(&p, lim, len);
     *p = '\0';
     nurl_panic(buf);
+}
+
+void nurl_panic_index(long long idx, long long len, const char *what, const char *at) {
+    nurl__panic_index((unsigned long long)idx, 1, len, what, at);
+}
+
+/* The same for an index of an unsigned type: a u64 index of 2^64 - 1 is
+ * that number, not -1 (nurlc's slice index check, AGORA-1189). */
+void nurl_panic_index_u(unsigned long long idx, long long len, const char *what, const char *at) {
+    nurl__panic_index(idx, 0, len, what, at);
 }
 
 /* ── §2b  Shortest round-trip decimal for a double ───────────────

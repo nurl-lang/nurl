@@ -38,3 +38,19 @@
   made. The slice and its length are read before that, so the value cannot
   change them (probe
   `tools/fuzz/holes/slice_store_past_the_end_of_a_fresh_string_or_a_closure_under_recover_runs_clean.nu`).
+- **A literal's fields made before a checked slice read are released when
+  it panics** (AGORA-1189, review of github#2697). A struct literal
+  journals the fields it has made before a field whose expression may
+  panic. It counted every field read of a name (`. h f`) as one that
+  cannot panic, so `@ P { ( string_from … ) . xs k }` journaled nothing
+  before `. xs k`. Now that this read is checked, a panic there under
+  `recover` leaked the String. A slice's element at an index binding, and
+  an index written as an expression (`. p ( g )`), now count as reads that
+  may panic. A slice's `ptr` and `length`, a numbered field and a named
+  field are still read without journaling (probe
+  `tools/fuzz/holes/struct_literal_field_after_a_fresh_string_reads_a_slice_past_the_end_under_recover_runs_clean.nu`).
+- **An unsigned index past the end is reported as its type reads it**
+  (AGORA-1189, review of github#2697). The check rejected a `u64` index of
+  2^64 - 1 correctly, but the message said "the index is -1". An index of
+  an unsigned type now panics through `nurl_panic_index_u`, a new runtime
+  entry that prints the number unsigned; a signed index keeps its sign.

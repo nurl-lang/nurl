@@ -30268,7 +30268,9 @@ unsafe @ gen_ident i lex i syms i cg → s {
     ( emit ( nurl_str_cat fail `:` ) )
     : s what ( emit_deferred_cstr cg `slice length` )
     : s where ( emit_deferred_cstr cg at )
-    ( nurl_print `  call void @nurl_panic_index(i64 ` ) ( nurl_print ix ) ( nurl_print `, i64 ` ) ( nurl_print len )
+    // (an unsigned index is reported as its type reads it: a u64 of
+    // 2^64 - 1 is that number, not -1)
+    ( nurl_print ? ( ty_is_unsigned ity ) `  call void @nurl_panic_index_u(i64 ` `  call void @nurl_panic_index(i64 ` ) ( nurl_print ix ) ( nurl_print `, i64 ` ) ( nurl_print len )
     ( nurl_print `, i8* ` ) ( nurl_print what ) ( nurl_print `, i8* ` ) ( nurl_print where ) ( nurl_print `)\n` )
     ( emit `  unreachable` )
     ( emit ( nurl_str_cat ok `:` ) )
@@ -59520,11 +59522,22 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     ^ out
 }
 
-// A field expression that cannot panic, from its first token: a name, a
-// number, a truth value, a field read of a name (`. h f`).
-@ __agg_field_quiet i lex i tt → b {
+// A field expression that cannot panic, from its first tokens: a name, a
+// number, a truth value, a field read of a name (`. h f`, `. h 0`). Not a
+// slice's element at an index binding (`. xs k`): it is checked against
+// the slice's length and panics past it (AGORA-1189); its `ptr` and
+// `length` are reads. Not an index written as an expression (`. p ( g )`).
+@ __agg_field_quiet i lex i syms i tt → b {
     ? | | ( is_ident_tok tt ) == tt TT_INT == tt TT_BOOL { ^ T } {}
-    ^ & == tt TT_DOT ( is_ident_tok ( nurl_lex_peek_type lex ) )
+    ? | != tt TT_DOT ! ( is_ident_tok ( nurl_lex_peek_type lex ) ) { ^ F } {}
+    : i t2 ( nurl_lex_peek2_type lex )
+    ? == t2 TT_INT { ^ T } {}
+    ? ! ( is_ident_tok t2 ) { ^ F } {}
+    ? ( mem_is_slice_ty ( nurl_llty ( nurl_sym_get syms ( nurl_lex_peek_val lex ) ) ) ) {
+        : s f ( nurl_lex_peek2_val lex )
+        ^ | ( seq f `ptr` ) ( seq f `length` )
+    } {}
+    ^ T
 }
 
 // …newest first: the journal pops the registration that ends inline
@@ -90300,7 +90313,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // The fields made so far are journaled before an expression that
         // may panic (Agora #642 item 3).
         ? != 0 ( nurl_str_len __fj_pend ) {
-            ? ! ( __agg_field_quiet lex fld_first_tt ) {
+            ? ! ( __agg_field_quiet lex syms fld_first_tt ) {
                 = __fj_words ( __agg_field_journal_flush cg __fj_pend __fj_words )
                 = __fj_pend ``
             } {}
@@ -122890,6 +122903,7 @@ unsafe @ __ir_calls_level s ir i set → i {
     ( __emit_rt_decl syms `declare void @nurl_panic(i8* nocapture) noreturn` )
     // (AGORA-1189: a slice element's bounds check, emit_slice_index_guard)
     ( __emit_rt_decl syms `declare void @nurl_panic_index(i64, i64, i8* nocapture, i8* nocapture) noreturn` )
+    ( __emit_rt_decl syms `declare void @nurl_panic_index_u(i64, i64, i8* nocapture, i8* nocapture) noreturn` )
     ( __emit_rt_decl syms `declare i64  @nurl_recover(i8*, i8*) "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare i8*  @nurl_panic_last_msg()` )
     ( emit `` )
@@ -128665,7 +128679,7 @@ unsafe @ __fold_byte i p → i {
     // (`nurl_panic_index`: an index past the end; `nurl_sendck_end`: a
     // thread crossing that leaves an owner behind; `nurl_cpu_*_missing`: a
     // tier the CPU lacks.)
-    ? | | ( seq nm `nurl_panic` ) ( seq nm `nurl_panic_index` ) ( seq nm `nurl_sendck_end` ) { ^ T } {}
+    ? | | | ( seq nm `nurl_panic` ) ( seq nm `nurl_panic_index` ) ( seq nm `nurl_panic_index_u` ) ( seq nm `nurl_sendck_end` ) { ^ T } {}
     ? & != 0 ( nurl_str_starts nm `nurl_cpu_` ) != 0 ( nurl_str_ends nm `_missing` ) { ^ T } {}
     // An RwLocked taken by a thread that already holds it for writing.
     ? != 0 ( nurl_str_starts nm `nurl_rwlock_` ) { ^ | ( seq nm `nurl_rwlock_rdlock` ) ( seq nm `nurl_rwlock_wrlock` ) } {}
@@ -133024,6 +133038,7 @@ unsafe @ main → i {
     ( nurl_sym_def g_fn_noreturn `nurl_exit` `1` )
     ( nurl_sym_def g_fn_noreturn `nurl_panic` `1` )
     ( nurl_sym_def g_fn_noreturn `nurl_panic_index` `1` )
+    ( nurl_sym_def g_fn_noreturn `nurl_panic_index_u` `1` )
     = g_loop_break_used ( nurl_sym_new )
     = g_type_count 0
     = g_func_count 0

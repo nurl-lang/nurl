@@ -13,7 +13,7 @@ temporaries live there: a gap in what A2.no_leak_panic promises for
 compiled code. The default is the unsafe direction, so the list is held
 against the runtime here (agora #537): stdlib/runtime.c is compiled to
 LLVM IR, every exported `nurl_*` function whose direct calls reach a panic
-(nurl_panic, nurl_panic_index, a longjmp) is collected, and nurlc is asked
+(nurl_panic, nurl_panic_index[_u], a longjmp) is collected, and nurlc is asked
 (`--may-panic=`) about each. One it answers F for fails the check.
 
 Calls through a pointer (a drop / clone thunk, a closure) are not followed:
@@ -30,7 +30,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ROOTS = {"nurl_panic", "nurl_panic_index", "longjmp", "_longjmp", "siglongjmp", "__longjmp_chk"}
+ROOTS = {"nurl_panic", "nurl_panic_index", "nurl_panic_index_u", "longjmp", "_longjmp", "siglongjmp", "__longjmp_chk"}
 DEFINE = re.compile(r'^define\s+([^@]*)@"?([\w.$]+)"?\(')
 CALL = re.compile(r'\bcall\b[^@]*@"?([\w.$]+)"?\(')
 

@@ -4,8 +4,9 @@ EXIT 0
 OUTPUT
 24
 10
-index out of bounds at compiler/tests/slice_index_out_of_bounds_panics.nu:9:32: the index is 3 but the slice length is 3
-index out of bounds at compiler/tests/slice_index_out_of_bounds_panics.nu:9:32: the index is -1 but the slice length is 3
-index out of bounds at compiler/tests/slice_index_out_of_bounds_panics.nu:10:36: the index is 9 but the slice length is 3
-index out of bounds at compiler/tests/slice_index_out_of_bounds_panics.nu:10:36: the index is -2 but the slice length is 3
+index out of bounds at compiler/tests/slice_index_out_of_bounds_panics.nu:10:32: the index is 3 but the slice length is 3
+index out of bounds at compiler/tests/slice_index_out_of_bounds_panics.nu:10:32: the index is -1 but the slice length is 3
+index out of bounds at compiler/tests/slice_index_out_of_bounds_panics.nu:11:36: the index is 9 but the slice length is 3
+index out of bounds at compiler/tests/slice_index_out_of_bounds_panics.nu:11:36: the index is -2 but the slice length is 3
+index out of bounds at compiler/tests/slice_index_out_of_bounds_panics.nu:12:35: the index is 18446744073709551615 but the slice length is 3
 24
