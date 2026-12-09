@@ -2370,8 +2370,15 @@ if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$VP" && grep -q "drops_em
     && grep -q "embedded: 1/1 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/vec_push_len/certify.out"; then
     ok "Phase D: vec_push_len's main, its pushes read as SK.push, is placed in its graph (AGORA-1130)"
 else bad "Phase D: vec_push_len's main is placed in its graph"; fi
+# (AGORA-1130) A field read lends what the field holds (`SK.letLend`, as a
+# view's binding): struct_fields_read's `sum` reads both fields of `p` and is
+# placed in its graph
+SF="$TMP/progs/struct_fields_read/struct_fields_read.cert/Drops.lean"
+if grep -q "^-- embedded: __nurl_fn.sum (fn0, graph 0)$" "$SF" && grep -q "drops_embedded :" "$SF"; then
+    ok "Phase D: struct_fields_read's sum, its field reads lent bindings, is placed in its graph (AGORA-1130)"
+else bad "Phase D: struct_fields_read's sum is placed in its graph"; grep "embedded" "$SF" | head -4; fi
 # A binding to a view (`slice_from_vec`) is read like an expression's
-# (`SK.letView`): vlen's body is read past it, and the search stops later,
+# (`SK.letLend`): vlen's body is read past it, and the search stops later,
 # at its parameter's entry. A function the translation assumed (a call to a
 # library function it does not translate) is a stub, not its body, and gets
 # no record before its term is read. tlen's raw text (`nurl_str_int`) is

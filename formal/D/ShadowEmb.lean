@@ -93,7 +93,7 @@ theorem LowK.ne_none_of_noNormal {P : Prog} {own : Var → Bool} {rv : Var → O
     · exact ihb h
   | letNew _ ih => exact ih
   | letExpr _ ih => exact ih
-  | letView _ ih => exact ih
+  | letLend _ ih => exact ih
   | letVar _ _ ih => exact ih
   | letVarB _ _ ih => exact ih
   | scope _ _ ih => exact ih
@@ -157,9 +157,9 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   | letExpr _ ih =>
     intro Γ A C KA KC he; cases he with
     | letExpr hw hs h2 => simpa using (ih h2).pre hw hs
-  | letView _ ih =>
+  | letLend _ ih =>
     intro Γ A C KA KC he; cases he with
-    | letView hw hs h2 => simpa using (ih h2).pre hw hs
+    | letLend hw hs h2 => simpa using (ih h2).pre hw hs
   | letVar ho _ ih =>
     intro Γ A C KA KC he; cases he with
     | letVar hw hs h2 =>

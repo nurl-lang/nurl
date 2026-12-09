@@ -192,6 +192,9 @@ $ `tv_core.nu`
 : i TC_SINK 14
 : i TC_VIEW 15
 : i TC_PUSH 16
+: i TC_FST 17
+: i TC_SND 18
+: i TC_BORROW 19
 
 // Node `n`'s constructor, as one of `TC_*`.
 @ __te_code TeTerm tm i n → i {
@@ -207,7 +210,9 @@ $ `tv_core.nu`
     : ~ i code TC_OTHER
     : ~ s w ``
     ? == m 4 {
-        ? == c1 115 { = code TC_SEQ = w `.seq` } {}
+        ? & == c1 115 == c2 101 { = code TC_SEQ = w `.seq` } {}
+        ? & == c1 115 == c2 110 { = code TC_SND = w `.snd` } {}
+        ? == c1 102 { = code TC_FST = w `.fst` } {}
         ? == c1 105 { = code TC_ITE = w `.ite` } {}
         ? == c1 110 { = code TC_NEW = w `.new` } {}
         ? == c1 118 { = code TC_VAR = w `.var` } {}
@@ -227,7 +232,10 @@ $ `tv_core.nu`
         ? == c1 119 { = code TC_WHILE = w `.while` } {}
         ? == c1 98 { = code TC_BLOCK = w `.block` } {}
     } {}
-    ? == m 7 { ? == c1 97 { = code TC_ASSIGN = w `.assign` } {} } {}
+    ? == m 7 {
+        ? == c1 97 { = code TC_ASSIGN = w `.assign` } {}
+        ? == c1 98 { = code TC_BORROW = w `.borrow` } {}
+    } {}
     ? == m 8 { ? == c1 108 { = code TC_LETCALL = w `.letcall` } {} } {}
     ? == code TC_OTHER { ^ TC_OTHER } {}
     ? ( __te_is tm h w ) { ^ code } {}
@@ -523,7 +531,7 @@ $ `tv_core.nu`
                 ? & >= f 0 & < f z == ( slice_byte t f ) 46 {
                     : ~ i g + f 1
                     ~ & < g z ! ( __te_punct ( slice_byte t g ) ) { = g + g 1 }
-                    : b ok ? == kind 3 | | | ( __te_at t f `.new ` ) ( __te_at t f `.expr ` ) ( __te_at t f `.var ` ) ( __te_at t f `.view ` ) | ( __te_at t f `.expr ` ) ( __te_at t f `.var ` )
+                    : b ok ? == kind 3 | | | ( __te_at t f `.new ` ) ( __te_at t f `.expr ` ) ( __te_at t f `.var ` ) | | | ( __te_at t f `.view ` ) ( __te_at t f `.fst ` ) ( __te_at t f `.snd ` ) ( __te_at t f `.borrow ` ) | ( __te_at t f `.expr ` ) ( __te_at t f `.var ` )
                     ? ! ok {
                         : String w ( string_from ? == kind 3 `SK.ofStmt does not read its body: a binding of ` `SK.ofStmt does not read its body: an assignment of ` )
                         ( string_push_str w ( string_data ( string_substr text f - g f ) ) )
@@ -642,9 +650,10 @@ $ `tv_core.nu`
         : ~ i y 0
         ? == rc TC_NEW { = kind SKN_LETNEW } {}
         ? == rc TC_EXPR { = kind SKN_LETEXPR } {}
-        // (a view, `SK.letView`, is checked as an expression's binding is:
-        // the same ideal chunk, `put x`, and a slot that owns nothing)
-        ? == rc TC_VIEW { = kind SKN_LETEXPR } {}
+        // (a lent binding, `SK.letLend`: a view, a field read, a borrow, is
+        // checked as an expression's binding is: the same ideal chunk,
+        // `put x`, and a slot that owns nothing)
+        ? | | | == rc TC_VIEW == rc TC_FST == rc TC_SND == rc TC_BORROW { = kind SKN_LETEXPR } {}
         ? == rc TC_VAR {
             = kind SKN_LETVAR
             = y ( __te_num tm ( __te_kid tm r 1 ) )

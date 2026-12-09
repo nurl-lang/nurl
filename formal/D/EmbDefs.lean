@@ -101,15 +101,33 @@ namespace D.Tie
 
 open A2
 
+/-- What a lent binding reads (AGORA-1130): a view of `y`'s elements
+    (`slice_from_vec`, `string_data`), a field of the struct `y` (`.fst`,
+    `.snd`), or `y` borrowed (a cursor, a borrowed argument). A2 evaluates
+    each without changing the store, to a value that owns nothing
+    (`EvalR.view`, `.fst`, `.snd`, `.borrowOwn`, `.borrowBor`). -/
+inductive Lend where
+  | view (y : Var)
+  | fst (y : Var)
+  | snd (y : Var)
+  | borrow (y : Var)
+  deriving DecidableEq
+
+def Lend.rhs : Lend → Rhs
+  | .view y => .view y
+  | .fst y => .fst y
+  | .snd y => .snd y
+  | .borrow y => .borrow y
+
 /-- A body with branches, loops and calls, and a call in flight. -/
 inductive SK where
   | skip
   | seq (a b : SK)
   | letNew (x : Var) (t : Ty) (body : SK)
   | letExpr (x : Var) (e : Expr) (body : SK)
-  /-- a binding to a view of `y`'s elements (`slice_from_vec`, `string_data`):
-      it owns nothing, like an expression's -/
-  | letView (x y : Var) (body : SK)
+  /-- a lent binding (`Lend`): a view, a field read, a borrow. It owns
+      nothing, like an expression's -/
+  | letLend (x : Var) (l : Lend) (body : SK)
   | letVar (x y : Var) (body : SK)
   | scope (x : Var) (body : SK)
   | ite (c : Expr) (a b : SK)
@@ -132,7 +150,7 @@ def SK.stmt : SK → Stmt
   | .seq a b => .seq a.stmt b.stmt
   | .letNew x t s => .letv x (.new t) s.stmt
   | .letExpr x e s => .letv x (.expr e) s.stmt
-  | .letView x y s => .letv x (.view y) s.stmt
+  | .letLend x l s => .letv x l.rhs s.stmt
   | .letVar x y s => .letv x (.var y) s.stmt
   | .scope x s => .scope x s.stmt
   | .ite c a b => .ite c a.stmt b.stmt
@@ -153,7 +171,7 @@ def SK.noMid : SK → Prop
   | .seq a b => a.noMid ∧ b.noMid
   | .letNew _ _ s => s.noMid
   | .letExpr _ _ s => s.noMid
-  | .letView _ _ s => s.noMid
+  | .letLend _ _ s => s.noMid
   | .letVar _ _ s => s.noMid
   | .scope _ s => s.noMid
   | .ite _ a b => a.noMid ∧ b.noMid
@@ -216,7 +234,10 @@ def SK.ofStmt (regs : Var → List Var) : Stmt → Option SK
     | _, _ => none
   | .letv x (.new t) s => (SK.ofStmt regs s).map (.letNew x t)
   | .letv x (.expr e) s => (SK.ofStmt regs s).map (.letExpr x e)
-  | .letv x (.view y) s => (SK.ofStmt regs s).map (.letView x y)
+  | .letv x (.view y) s => (SK.ofStmt regs s).map (.letLend x (.view y))
+  | .letv x (.fst y) s => (SK.ofStmt regs s).map (.letLend x (.fst y))
+  | .letv x (.snd y) s => (SK.ofStmt regs s).map (.letLend x (.snd y))
+  | .letv x (.borrow y) s => (SK.ofStmt regs s).map (.letLend x (.borrow y))
   | .letv x (.var y) s => (SK.ofStmt regs s).map (.letVar x y)
   | .ite c a b =>
     match SK.ofStmt regs a, SK.ofStmt regs b with
@@ -428,7 +449,7 @@ def SK.noNormal : SK → Bool
   | .scope _ s => s.noNormal
   | .letNew _ _ s => s.noNormal
   | .letExpr _ _ s => s.noNormal
-  | .letView _ _ s => s.noNormal
+  | .letLend _ _ s => s.noNormal
   | .letVar _ _ s => s.noNormal
   | .letcall _ _ _ _ k => k.noNormal
   | _ => false
@@ -455,12 +476,12 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
       Walk cfg A q B → ShRun J KA [.put x] q KB →
       EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
       EmbE J P cfg own rv Γ (.letExpr x e s) A KA C KC
-  /-- a view's binding: a borrowing slot's, as an expression's -/
-  | letView {Γ : XS} {x y : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
+  /-- a lent binding: a borrowing slot's, as an expression's -/
+  | letLend {Γ : XS} {x : Var} {l : Lend} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
       {q : List D.JOp} :
       Walk cfg A q B → ShRun J KA [.put x] q KB →
       EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
-      EmbE J P cfg own rv Γ (.letView x y s) A KA C KC
+      EmbE J P cfg own rv Γ (.letLend x l s) A KA C KC
   | letVar {Γ : XS} {x y : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
       Walk cfg A q B → ShRun J KA (varOps own x y) q KB →
       EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
@@ -662,7 +683,7 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
         embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
     | .letExpr x _ s =>
       chunkB J cfg n A KA [.put x] q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
-    | .letView x _ s =>
+    | .letLend x _ s =>
       chunkB J cfg n A KA [.put x] q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
     | .letVar x y s =>
       chunkB J cfg n A KA (varOps own x y) q B KB &&
