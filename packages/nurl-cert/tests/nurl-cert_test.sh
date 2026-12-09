@@ -1530,6 +1530,16 @@ EOF3
     then ok "$n: a result-returning library call certified conditionally; N.cap names what it reaches, and the bundle verifies"
     else bad "$n: N.cap of a result-returning library call (certify rc $crc, verify rc $vrc)"; tail -3 "$NC/$n.out"; fi
 done
+# The words keep the records of the library functions the term takes in
+# (`write_file`, a stub) and leave out whole one the translation leaves out
+# (`tcp_connect`, whose stub cannot be built): its `fn` line is not in
+# netc's Elab.lean, as of a library function no function calls.
+fnline() { python3 -c 'import sys; print("[nat_lit 0x16e66, nat_lit 0x1" + sys.argv[1].encode()[::-1].hex() + ",")' "$1"; }
+if [ -f "$NC/fwrite.cert/Elab.lean" ] && grep -qF "$(fnline write_file)" "$NC/fwrite.cert/Elab.lean" \
+    && grep -q "^fn	tcp_connect	" "$NC/netc.cert/Program.core" \
+    && [ -f "$NC/netc.cert/Elab.lean" ] && ! grep -qF "$(fnline tcp_connect)" "$NC/netc.cert/Elab.lean"; then
+    ok "the words keep a library function the term takes in and leave out one the translation leaves out"
+else bad "the words keep a library function the term takes in and leave out one the translation leaves out"; fi
 
 # Tampering with N.cap: each is refused by verify.
 K="$NC/prints.cert"

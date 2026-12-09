@@ -646,6 +646,36 @@ A program that calls `thread_spawn_owned` is translated for A3 and gets
   `ty` line; the `sum` lines cost ≈ 0.05 s). `vec_push_len`'s: 157 → 55.
   The combined Lean file of `vec_cleared_then_pushed`: 1.95 → 1.25 s,
   747 → 703 MB.
+- **A called library function the translation leaves out is left out of
+  the words too** (AGORA-1187). A conditional certificate takes in, as an
+  assumed stub, each library function a function of the program's own
+  calls, and leaves out one whose stub cannot be built (`__emit`'s first
+  pass and `C.Elab.elabLTA`'s). Its records used to stay in the words, for
+  `elabLTA`'s first pass to find it again. The words now keep the records
+  of the translation's stubs only (`cert_words`'s `take`, from
+  `cert_lib_names`; `verify` translates Program.core again and passes the
+  same names). A library function left out is outside the program either
+  way. A translated call of it is refused, because `callS` finds no such
+  function. A stub's call of it is read off its summary (`stubRv`), as for
+  any library function outside the program. So whichever library
+  functions the words leave out, the term made from them treats each the
+  way it treats every library function outside the program. A function
+  the translation could have taken in is simply not taken in: a call of
+  it from a translated body is refused, which makes that body assumed or
+  the program unsupported, never a weaker claim. `transport`'s words went from 535 entries to 356, and its
+  Elab.lean part from ≈ 3.6 s and 936 MB to ≈ 2.1 s and 790 MB.
+- **The words leave out a function's `line` statements** (AGORA-1187).
+  A `line` statement inside a function says which source line the next
+  statement came from. Every reading of `elabIR` passes over it as it
+  passes over nothing at all: `go`'s step, `takesNext`, `stubScan`, and
+  the marks `markLine` and the literal's holder read past it. Its word, a
+  number, names no variable for `maskAfter` and `lineIds`. Each index
+  `elabIR` takes into a body is one it found in that same body. So the
+  term is the same with or without them (`elab_parity.sh` compares the
+  pruned words with the whole ones over the corpus). A `line` line
+  outside every function is not touched. The words held one such line for
+  every five to seven others, and the kernel read each one again in every
+  pass over its function.
 - **Certify time** over the 62 certify programs, one at a time, best of
   3, base (main's nurl-cert and formal/, 58545492) and branch run in turn
   on the same x86-64 host: 81.3 s against 80.8 s (+0.6 %; the sums of the

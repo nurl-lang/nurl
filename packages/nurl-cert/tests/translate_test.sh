@@ -589,6 +589,8 @@ for r, l in zip(rows, lines):
         in_fn = True
     elif w0 == b"endfn":
         in_fn = False
+    # a `line` statement inside a function is left out
+    if not top and w0 == b"line": continue
     kept.append((r, top, l))
 if lib is not None: kept += records(lib)
 tsum = lambda r, top: top and r[0] == b"sum"
@@ -616,9 +618,14 @@ def refs(l):
                 if dd == 0: out.add(l[k:q + 1]); break
     return out
 tyc = lambda r, top: top and r[0] == b"ty" and len(r) > 1 and r[1][:1] in (b"%", b"{")
+# a top-level `ty` line of a plain scalar (no `%`, `{` or `*` in its name,
+# `A 0 F 0 V 0`, drops with no `d` or `k`) is never printed
+tsc = lambda r, top: (top and r[0] == b"ty" and len(r) == 11 and r[1][:1] not in (b"%", b"{") and len(r[1]) > 0
+    and b"*" not in r[1] and b"F" not in r[1:5] and b"d" not in r[3] and b"k" not in r[3]
+    and r[5:] == [b"A", b"0", b"F", b"0", b"V", b"0"])
 reach = set()
 for r, top, l in kept:
-    if not tyc(r, top) and not tprim(r, top) and not sumout(r, top): reach |= refs(l)
+    if not tyc(r, top) and not tsc(r, top) and not tprim(r, top) and not sumout(r, top): reach |= refs(l)
 named, grew = set(), True
 while grew:
     grew = False
@@ -627,13 +634,13 @@ while grew:
             named.add(i); new = refs(l) - reach
             if new: reach |= new; grew = True
 kept = [r for i, (r, top, _) in enumerate(kept)
-        if not sumout(r, top) and not tprim(r, top) and not (tyc(r, top) and i not in named)]
+        if not sumout(r, top) and not tprim(r, top) and not tsc(r, top) and not (tyc(r, top) and i not in named)]
 num = lambda w: "nat_lit 0x1" + w[::-1].hex()
 want = "def ir : C.Elab.IR := [" + ",".join("\n  [" + ", ".join(num(w) for w in r) + "]" for r in kept) + "]\n"
 sys.exit(0 if open(sys.argv[2]).read() == want else 1)
 EOF2
     done
-    [ "$wbad" = 0 ] && ok "words of $nw certify programs are their lines' split as numbers, the library's functions, the prim lines and the sum and ty lines nothing printed names left out" || bad "words: $wbad of $nw differ from the split"
+    [ "$wbad" = 0 ] && ok "words of $nw certify programs are their lines' split as numbers, the library's functions, the prim lines, the line statements, the plain scalars' ty lines and the sum and ty lines nothing printed names left out" || bad "words: $wbad of $nw differ from the split"
 else
     echo "  SKIP  words parity: no python3"
 fi

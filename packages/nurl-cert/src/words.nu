@@ -51,7 +51,10 @@
 // is not: the stub reads none of it. Only a conditional certificate's
 // words keep them (`cert_words`'s `stubs`): with nothing assumed,
 // `progOfS` leaves every library function out, and the records would
-// only lengthen the words the kernel reads.
+// only lengthen the words the kernel reads. And only the ones the
+// translation takes in (`cert_words`'s `take`): one whose stub it cannot
+// build is left out of the program as one no function of the program's
+// own calls, and is left out of the words whole, the same way.
 //
 // A `sum` line outside every function (where Lean's reader reads it as a
 // summary; inside one it is a statement of the body, which `elabIR`
@@ -66,6 +69,17 @@
 // over the corpus; translate_test 1c checks the rule against a Python
 // reading of it).
 //
+// A `line` statement inside a function (the source line a statement
+// came from) is left out: every reading of `elabIR` passes it over as it
+// passes over nothing at all (`go`'s step, `takesNext`, `stubScan`, the
+// marks `markLine` and the literal's holder read past; its word, a
+// number, names no variable for `maskAfter` and `lineIds`), and each
+// index `elabIR` takes into a body is one it found in that same body. The
+// words of a program held one such line for every five to seven others,
+// each one more item the kernel read in every pass over its function.
+// `elabIR` answers the same (the parity test below; translate_test 1c's
+// Python reading of the rule).
+
 // A `prim` line outside every function (a runtime call's signature) is
 // left out: `elabIR` reads none (its library calls are its own rules), and
 // `topOk` passes every one. A `ty` line outside every function whose type
@@ -239,6 +253,41 @@ $ `util.nu`
     ( __wd_word t a z header 0 w0 )
     : i s0 ( vec_at [i] w0 0 )
     ^ & >= s0 0 ( __wd_is t s0 ( vec_at [i] w0 1 ) w )
+}
+
+// (AGORA-1187) A top-level `ty` line of a plain scalar (`ty i64 1
+// 0------- <base> A 0 F 0 V 0`): a name of neither `%` nor `{` nor `*`,
+// no fields, no variants, and drops that say neither `d` nor `k`. The
+// translator and `elabIR` never look such a type up by its name (a number
+// is one before any `ty` line is read; a pointer type, whose line has the
+// field `*`, is not one), and the line is one every reader accepts
+// (`tyOk`), so leaving it out changes no answer.
+@ __wd_scalar_ty ( Slice u ) t i a i z → b {
+    : ( Vec i ) w ( vec_new [i] )
+    : ~ i j 0
+    ~ < j 12 { ( __wd_word t a z T j w ) = j + j 1 }
+    // words 0 to 10 there, no word 11
+    ? | < ( vec_at [i] w 20 ) 0 >= ( vec_at [i] w 22 ) 0 { ^ F } {}
+    ? ! ( __wd_is t ( vec_at [i] w 0 ) ( vec_at [i] w 1 ) `ty` ) { ^ F } {}
+    : i n0 ( vec_at [i] w 2 )
+    : i n1 ( vec_at [i] w 3 )
+    ? <= n1 n0 { ^ F } {}
+    : u c0 ( slice_byte t n0 )
+    ? | == c0 37 == c0 123 { ^ F } {}
+    : ~ i k n0
+    ~ < k n1 { ? == ( slice_byte t k ) 42 { ^ F } {} = k + k 1 }
+    // name, class, drops and base: none is `F`
+    = k 1
+    ~ < k 5 { ? ( __wd_is t ( vec_at [i] w * 2 k ) ( vec_at [i] w + * 2 k 1 ) `F` ) { ^ F } {} = k + k 1 }
+    = k ( vec_at [i] w 6 )
+    ~ < k ( vec_at [i] w 7 ) {
+        : u c ( slice_byte t k )
+        ? | == c 100 == c 107 { ^ F } {}
+        = k + k 1
+    }
+    ^ & & & & & ( __wd_is t ( vec_at [i] w 10 ) ( vec_at [i] w 11 ) `A` ) ( __wd_is t ( vec_at [i] w 12 ) ( vec_at [i] w 13 ) `0` )
+    ( __wd_is t ( vec_at [i] w 14 ) ( vec_at [i] w 15 ) `F` ) ( __wd_is t ( vec_at [i] w 16 ) ( vec_at [i] w 17 ) `0` )
+    ( __wd_is t ( vec_at [i] w 18 ) ( vec_at [i] w 19 ) `V` ) ( __wd_is t ( vec_at [i] w 20 ) ( vec_at [i] w 21 ) `0` )
 }
 
 // A line kept for the words: its start and end, and whether it is outside
@@ -452,7 +501,19 @@ $ `util.nu`
 // so their records are printed; otherwise (`elabIR`, whose `progOfS` with
 // nothing assumed leaves every library function out) they are left out
 // with the rest of the library's, which the term never reads.
-@ cert_words s core b stubs → String {
+// `only`: and of those, only the ones named in `take`, the translation's
+// stubs (`cert_lib_names`); a called library function the translation
+// leaves out (its stub cannot be built: `__emit`'s first pass, `elabLTA`'s)
+// is left out whole, as one no function of the program's own calls. The
+// term reads nothing of it but its records either way: `progOfS` leaves it
+// out of the program, so a translated call of it is refused (`callS` finds
+// no such function) and a stub's call of it is read off its summary
+// (`stubRv`), as of any library function outside the program, and
+// `elabLTA`'s first pass, finding every library function it reads
+// stubbable, makes the program once (AGORA-1187: the networked examples'
+// words were mostly such functions' records, and their first pass the
+// half of the kernel's time).
+@ cert_words s core b stubs b only ( Vec String ) take → String {
     : ( Slice u ) t ( slice_of_str core )
     : i n ( slice_len [u] t )
     : ~ String o ( string_with_cap + n / n 2 )
@@ -467,6 +528,12 @@ $ `util.nu`
     // (AGORA-1187) the open library function is one the program's own call
     : ~ b lib_call F
     : ( HashMap String i ) called ? stubs ( __wd_called t n ) ( map_new [String i] )
+    : ( HashMap String i ) taken ( map_new [String i] )
+    : ~ i tk 0
+    ~ < tk ( vec_len [String] take ) {
+        : ?i _o ( map_set [String i] taken ( string_clone ( vec_at [String] take tk ) ) 1 \ String x → i { ^ ( hash_string ( string_data x ) ) } \ String x String y → b { ^ ( eq_string ( string_data x ) ( string_data y ) ) } )
+        = tk + tk 1
+    }
     : ~ i lib_a 0
     // how many functions are open, as Lean's reader counts them: a line
     // read at depth 0 is outside every function
@@ -510,6 +577,7 @@ $ `util.nu`
                         : ( Vec i ) w1 ( vec_new [i] )
                         ( __wd_word t a z header 1 w1 )
                         = lib_call & & stubs >= ( vec_at [i] w1 0 ) 0 ( __wd_seen t ( vec_at [i] w1 0 ) ( vec_at [i] w1 1 ) called )
+                        ? & lib_call only { = lib_call ( __wd_seen t ( vec_at [i] w1 0 ) ( vec_at [i] w1 1 ) taken ) } {}
                         = lib_a a
                         = keep F
                     } {}
@@ -518,6 +586,9 @@ $ `util.nu`
                     ? is_end { = in_fn F } {}
                 }
             }
+            // (a `line` statement inside a function: every reading of
+            // `elabIR` passes it over, see the header)
+            ? & & keep ! top ( __wd_first t a z header `line` ) { = keep F } {}
             ? keep { ( __wd_keep kept a z top ) } {}
         } {}
         = a + z 1
@@ -550,7 +621,8 @@ $ `util.nu`
     // words of a program that calls into the library are mostly the
     // library's types otherwise, each a scan the kernel makes for every
     // type it looks up. (`tym`: 0 for a line printed as before, 1 for such
-    // a `ty` line not yet named, 2 for one named.)
+    // a `ty` line not yet named, 2 for one named, 3 for a plain scalar's,
+    // `__wd_scalar_ty`, never printed.)
     : ( HashMap String i ) tyref ( map_new [String i] )
     : ( Vec i ) tym ( vec_new [i] )
     : i nk0 ( vec_len [i] kept )
@@ -565,6 +637,7 @@ $ `util.nu`
             ( __wd_word t ka kz h 1 w1 )
             : i s1 ( vec_at [i] w1 0 )
             ? & >= s1 0 & > ( vec_at [i] w1 1 ) s1 | == ( slice_byte t s1 ) 37 == ( slice_byte t s1 ) 123 { = mk 1 } {}
+            ? ( __wd_scalar_ty t ka kz ) { = mk 3 } {}
         } {}
         ( vec_push [i] tym mk )
         // (only the lines printed name a type: not a top-level `prim`
@@ -614,7 +687,7 @@ $ `util.nu`
             : i s1 ( vec_at [i] w1 0 )
             ? & >= s1 0 ! ( __wd_seen t s1 ( vec_at [i] w1 1 ) seen ) { = out F } {}
         } {}
-        ? == ( vec_at [i] tym / r 3 ) 1 { = out F } {}
+        ? | == ( vec_at [i] tym / r 3 ) 1 == ( vec_at [i] tym / r 3 ) 3 { = out F } {}
         ? & == ( vec_at [i] kept + r 2 ) 1 ( __wd_first t ka kz h `prim` ) { = out F } {}
         ? out { ( __wd_line t ka kz h o first ) } {}
         = r + r 3
