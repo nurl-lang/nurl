@@ -81,6 +81,20 @@ $ `stdlib/std/pfile.nu`
     ( Vec TlStub ) stubs
 }
 
+// (AGORA-1187) The names of the functions the translation `tr` assumes by
+// a stub: N.cap counts the library functions among them as the program's
+// (`cert_caps_fns`), at the indices the term gives them.
+@ cert_lib_names Translated tr → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : i n ( vec_len [TlStub] . tr stubs )
+    : ~ i k 0
+    ~ < k n {
+        ( vec_push [String] out ( string_clone . ( vec_at [TlStub] . tr stubs k ) name ) )
+        = k + k 1
+    }
+    ^ out
+}
+
 @ __ct_reframe s text → String {
     : ( Vec String ) ls ( nc_lines text )
     : String o ( string_with_cap + ( nurl_str_len text ) 16 )
@@ -367,6 +381,41 @@ open A2 C
                         : String line ?? ( vec_get [String] c 4 ) { T x → ( string_clone x ) F → ( string_new ) }
                         : String file ?? ( vec_get [String] c 5 ) { T x → ( string_clone x ) F → ( string_new ) }
                         ? ! ( __ct_is_lib file ) { ( vec_push [FnRow] out @ FnRow { name file line } ) } {}
+                    } {}
+                } {}
+            }
+            F _ → {}
+        }
+        = k + k 1
+    }
+    ^ out
+}
+
+// (AGORA-1187) The program's functions as the term numbers them: its own
+// and, in the order of the core IR, each library function named in `libs`
+// (the ones the translation takes in, each assumed by a stub:
+// `cert_lib_names`), the first of a name, as the translator takes it.
+@ cert_prog_functions s core ( Vec String ) libs → ( Vec FnRow ) {
+    : ( Vec FnRow ) out ( vec_new [FnRow] )
+    : ( Vec String ) seen ( vec_new [String] )
+    : ( Vec String ) ls ( nc_lines core )
+    : i n ( vec_len [String] ls )
+    : ~ i k 0
+    ~ < k n {
+        ?? ( vec_get [String] ls k ) {
+            T l → {
+                ? ( string_starts_with l `fn	` ) {
+                    : ( Vec String ) c ( string_split l `	` )
+                    ? >= ( vec_len [String] c ) 6 {
+                        : String name ?? ( vec_get [String] c 1 ) { T x → ( string_clone x ) F → ( string_new ) }
+                        : String line ?? ( vec_get [String] c 4 ) { T x → ( string_clone x ) F → ( string_new ) }
+                        : String file ?? ( vec_get [String] c 5 ) { T x → ( string_clone x ) F → ( string_new ) }
+                        ? ! ( __ct_is_lib file ) { ( vec_push [FnRow] out @ FnRow { name file line } ) } {
+                            ? & ( _cp_lib_in libs name ) ! ( _cp_lib_in seen name ) {
+                                ( vec_push [String] seen ( string_clone name ) )
+                                ( vec_push [FnRow] out @ FnRow { name file line } )
+                            } {}
+                        }
                     } {}
                 } {}
             }
@@ -1644,7 +1693,7 @@ open A2 C
         : String ctab_src ( nc_join ( string_data . o stdlib ) `stdlib/caps.tsv` )
         ?? ( nc_read ( string_data ctab_src ) ) {
             T tab → {
-                ?? ( cert_caps_make . tr lean . r1 out tab ) {
+                ?? ( cert_caps_make . tr lean . r1 out tab ( cert_lib_names tr ) ) {
                     T cm → {
                         ? & ( nc_write ( string_data caps_path ) ( string_data ( cert_caps_lean . cm runs prof threads ) ) )
                         ( nc_write ( string_data ctab_path ) ( string_data tab ) ) {
@@ -1865,14 +1914,18 @@ open A2 C
     // Assumed functions' ledger rows and premise ids (AGORA-1033).
     : ( Vec AssumedRow ) assumed_rows ( vec_new [AssumedRow] )
     : ( Vec String ) assumed_ids ( vec_new [String] )
+    // (AGORA-1187: the term's numbering, the library functions it takes in
+    // among the program's)
+    : ( Vec FnRow ) pfns ( cert_prog_functions ( string_data . r1 out ) ( cert_lib_names tr ) )
+    : i npf ( vec_len [FnRow] pfns )
     ? cond {
         : i nst ( vec_len [TlStub] . tr stubs )
         : ~ i si 0
         ~ < si nst {
             : TlStub sb ( vec_at [TlStub] . tr stubs si )
             : String loc ( string_new )
-            ? & >= . sb idx 0 < . sb idx nf {
-                : FnRow fr ( vec_at [FnRow] fns . sb idx )
+            ? & >= . sb idx 0 < . sb idx npf {
+                : FnRow fr ( vec_at [FnRow] pfns . sb idx )
                 ( string_push_str loc ( string_data . fr file ) )
                 ( string_push_str loc `:` )
                 ( string_push_str loc ( string_data . fr line ) )

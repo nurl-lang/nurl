@@ -43,6 +43,13 @@
 // compares the two over the corpus; the selftest over IRs the reader
 // refuses).
 //
+// A library function that a function of the program's own calls (a
+// `call` statement naming it, `__wd_called`) is the exception
+// (AGORA-1187): the term takes it in, assumed by a stub built from its
+// signature and summary (`C.Elab.progOfS`, the translator's
+// `__fn_stub`), so its records are printed (`__wd_records`) and its body
+// is not: the stub reads none of it.
+//
 // A `sum` line outside every function (where Lean's reader reads it as a
 // summary; inside one it is a statement of the body, which `elabIR`
 // refuses, and is kept) is left out when its name (its second word) is
@@ -272,6 +279,63 @@ $ `util.nu`
     }
 }
 
+// (AGORA-1187) The words after each `call` word of the statement t[a, z)
+// (split at spaces and tabs, as `__wd_line` splits it), each put in `m`.
+@ __wd_calls ( Slice u ) t i a i z ( HashMap String i ) m → v {
+    : ~ b after F
+    : ~ i k a
+    ~ <= k z {
+        : ~ i e k
+        ~ & & < e z != ( slice_byte t e ) 32 != ( slice_byte t e ) 9 { = e + e 1 }
+        ? > e k {
+            ? after {
+                : String w ( string_new )
+                ( string_push_window w t k - e k )
+                : ?i _o ( map_set [String i] m w 1 \ String x → i { ^ ( hash_string ( string_data x ) ) } \ String x String y → b { ^ ( eq_string ( string_data x ) ( string_data y ) ) } )
+                = after F
+            } { = after ( __wd_is t k e `call` ) }
+        } {}
+        = k + e 1
+    }
+}
+
+// (AGORA-1187) The names the program's own functions call: the word after
+// each `call` word of a statement of a function whose file is not the
+// standard library's, read where Lean's reader places the lines. A library
+// function of such a name is printed as its records (`fn`, `v`, `endfn`),
+// not its statements: `C.Elab.progOfS` takes the ones a stub stands for, and
+// leaves every library function's statements out.
+@ __wd_called ( Slice u ) t i n → ( HashMap String i ) {
+    : ( HashMap String i ) m ( map_new [String i] )
+    : ~ b own F
+    : ~ i depth 0
+    : ~ i a 0
+    ~ < a n {
+        : i z ( __wd_eol t a n )
+        ? ! ( __wd_blank t a z ) {
+            : b header ( __wd_header t a z )
+            ? ( __wd_first t a z header `fn` ) {
+                ? == depth 0 {
+                    : ( Vec i ) w5 ( vec_new [i] )
+                    ( __wd_word t a z header 5 w5 )
+                    : i s5 ( vec_at [i] w5 0 )
+                    = own ! & >= s5 0 & >= - ( vec_at [i] w5 1 ) s5 7 ( __wd_is t s5 + s5 7 `stdlib/` )
+                } { = own F }
+                = depth + depth 1
+            } {
+                ? ( __wd_first t a z header `endfn` ) {
+                    ? > depth 0 { = depth - depth 1 } {}
+                    = own F
+                } {
+                    ? & own ! header { ( __wd_calls t a z m ) } {}
+                }
+            }
+        } {}
+        = a + z 1
+    }
+    ^ m
+}
+
 // The Lean source of `core` as words.
 @ cert_words s core → String {
     : ( Slice u ) t ( slice_of_str core )
@@ -285,6 +349,9 @@ $ `util.nu`
     : ~ b in_fn F
     : ~ b in_lib F
     : ~ b lib_ok F
+    // (AGORA-1187) the open library function is one the program's own call
+    : ~ b lib_call F
+    : ( HashMap String i ) called ( __wd_called t n )
     : ~ i lib_a 0
     // how many functions are open, as Lean's reader counts them: a line
     // read at depth 0 is outside every function
@@ -308,7 +375,7 @@ $ `util.nu`
             ? in_lib {
                 = keep F
                 ? is_end {
-                    ? ! lib_ok { ( __wd_records t lib_a + z 1 kept ) } {}
+                    ? | ! lib_ok lib_call { ( __wd_records t lib_a + z 1 kept ) } {}
                     = in_fn F
                     = in_lib F
                 } {
@@ -325,6 +392,9 @@ $ `util.nu`
                         ( __wd_word t a z header 3 w3 )
                         = in_lib T
                         = lib_ok ( __wd_nat t ( vec_at [i] w3 0 ) ( vec_at [i] w3 1 ) F )
+                        : ( Vec i ) w1 ( vec_new [i] )
+                        ( __wd_word t a z header 1 w1 )
+                        = lib_call & >= ( vec_at [i] w1 0 ) 0 ( __wd_seen t ( vec_at [i] w1 0 ) ( vec_at [i] w1 1 ) called )
                         = lib_a a
                         = keep F
                     } {}

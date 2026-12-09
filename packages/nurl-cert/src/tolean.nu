@@ -710,6 +710,54 @@ $ `coreir.nu`
     ^ + . t clo_base n
 }
 
+// (AGORA-1187) The closure types a function's translation meets, in its
+// order (C.Elab's cloScanT): its variables' and its result's (as
+// `__fn_sig_init` reads them before the body), then the `send` interface
+// of its spawned closure values and the run-once one of its run-once
+// values (as `__vlean` meets them in the body). A function given a stub
+// meets them too, so the program's interfaces, and the index of each,
+// are the program's, whichever of its functions are translated.
+@ __clo_meet TlMod m inout TlSt t i p → v {
+    : ( Vec i ) order ( __ids_order m p )
+    : ~ i j 0
+    ~ < j ( vec_len [i] order ) {
+        ( __clo_meet_ty m t ( __vty m p ( vec_at [i] order j ) ) 0 )
+        = j + j 1
+    }
+    ( __clo_meet_ty m t ( __ret m p ) 0 )
+    : ( Vec i ) sv ( vec_at [( Vec i )] . m sendv p )
+    ? & . m threaded > ( vec_len [i] sv ) 0 { ( __clo_meet_ty m t ( __vty m p ( vec_at [i] sv 0 ) ) 1 ) } {}
+    : ( Vec i ) tv ( vec_at [( Vec i )] . m takev p )
+    ? > ( vec_len [i] tv ) 0 { ( __clo_meet_ty m t ( __vty m p ( vec_at [i] tv 0 ) ) 2 ) } {}
+}
+
+// One type of `__clo_meet`: a closure type whose arguments and result
+// the translation takes (`__lean_ty`'s closure rule), at class `any` (0),
+// `send` (1) or run-once (2); any other type meets none.
+@ __clo_meet_ty TlMod m inout TlSt t s ty i cls → v {
+    : ( Vec String ) sig ( vec_new [String] )
+    ?? ( __clo_sig ty sig ) {
+        T isclo → {
+            ? isclo {
+                : i nexp ( vec_len [String] . t expanding )
+                : ~ b ok T
+                : ~ i k 0
+                ~ & ok < k ( vec_len [String] sig ) {
+                    ?? ( __lean_ty m t ( string_data ( vec_at [String] sig k ) ) ) { T _x → {} F _e → { = ok F } }
+                    = k + k 1
+                }
+                : b _t ( vec_truncate [String] . t expanding nexp )
+                ? ok {
+                    ? == cls 0 { : i _a ( __clo_index t ty ) } {
+                        ? == cls 1 { : i _b ( __clo_index_send t ty ) } { : i _c ( __clo_index_take t ty ) }
+                    }
+                } {}
+            } {}
+        }
+        F _e → {}
+    }
+}
+
 // The interface index of closure type `ty` taken at class `send` (A3: a
 // spawned closure's): an interface of its own, apart from the type's `any`
 // one (clo_list holds it as `send:` + ty).
@@ -6306,6 +6354,14 @@ $ `coreir.nu`
         = sj + sj 1
     }
     \ ( __fn_sig_init m t p F )
+    // (AGORA-1187) a result that views what the function was handed: a
+    // slice handed back as owned no checked body has (a caller would keep a
+    // view with no lender behind it), and a lent one is left to a body the
+    // translation checks; the stub assumes neither (C.Elab's fnStubElab:
+    // `.slice`, `borrowedB`)
+    ? ( __sw ( string_data . t res_ty ) `(.slice` ) {
+        ^ @ !String String { F ( __u m p `stub: a result that views what the function was handed` ) }
+    } {}
     : String params \ ( __fn_params m t )
     : String lends ( __fn_lends t )
     : s own ? . t res_own `true` `false`
@@ -6793,6 +6849,7 @@ $ `coreir.nu`
                 // reason the program is refused for is an own function's)
                 ? & == 0 ( string_len first_own ) ! ( __sw ( __file mm p ) `stdlib/` ) { = first_own ( string_clone e ) } {}
                 ? & stub_ok ! ( string_starts_with e `internal: ` ) {
+                    ( __clo_meet mm t p )
                     ?? ( __fn_stub mm t p ( string_data e ) stubs ) {
                         T sl → {
                             ( string_push_str out `def fn` )

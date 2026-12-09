@@ -501,6 +501,24 @@ rows = [l.split(b"\t") if l.startswith((b"fn\t", b"v\t", b"ty\t", b"sum\t")) els
 nat = lambda w: w != b"" and all(48 <= c <= 57 for c in w)
 var_ok = lambda r: len(r) > 5 and nat(r[1]) and nat(r[2]) and int(r[2]) <= 3 and nat(r[4])
 records = lambda fn: [(r, False) for r in fn if r and r[0] in (b"fn", b"v", b"endfn")]
+# (AGORA-1187) the names the program's own functions call: the word after
+# each `call` of a statement of a function, opened at the top, whose file
+# is not the standard library's; a library function of such a name keeps
+# its records
+called, own, d = set(), False, 0
+for r in rows:
+    w0 = r[0] if r else None
+    if w0 == b"fn":
+        own = d == 0 and not (len(r) > 5 and r[5].startswith(b"stdlib/"))
+        d += 1
+    elif w0 == b"endfn":
+        if d > 0: d -= 1
+        own = False
+    elif own and w0 not in (b"v", b"ty", b"sum"):
+        after = False
+        for w in r:
+            if after: called.add(w); after = False
+            else: after = w == b"call"
 kept, in_fn, lib, depth = [], False, None, 0
 for r in rows:
     w0 = r[0] if r else None
@@ -514,7 +532,7 @@ for r in rows:
             lib.append(r)
             if w0 == b"endfn":
                 ok = nat(lib[0][3]) and all(var_ok(x) for x in lib if x[0] == b"v")
-                if not ok: kept += records(lib)
+                if not ok or lib[0][1] in called: kept += records(lib)
                 lib, in_fn = None, False
             continue
     if w0 == b"fn":

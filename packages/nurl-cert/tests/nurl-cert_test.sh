@@ -1390,9 +1390,10 @@ ok "the seeded N.cap bundles verify"
 # A program that writes a file and one that opens a network connection
 # (AGORA-1038, AGORA-1044): stdlib's file and network calls return a result
 # (`!v IoErr`, `!TcpConn NetErr`), translated as `sum E T` with the error
-# enum an integer. Each helper calling one is assumed (its library callee is
-# not translated), so the bundles are conditional; N.cap names the classes
-# the calls reach, with the chain from the helper to the runtime.
+# enum an integer. A library callee whose stub can be built is taken in,
+# assumed (AGORA-1187: `write_file`), else the helper calling it is; either
+# way the bundles are conditional, and N.cap names the classes the calls
+# reach, with the chain from the function a run enters to the runtime.
 cat > "$NC/fwrite.nu" <<'EOF3'
 $ `stdlib/std/fs.nu`
 
@@ -1496,13 +1497,14 @@ EOF3
 if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe assumed" "$NC/rmatch.out" \
     && grep -q "params := \[(.inp, (.sum .int .int))\]" "$NC/rmatch.cert/Program.lean" \
     && grep -q "(.getl 0)" "$NC/rmatch.cert/Program.lean" && grep -q "(.getr 0)" "$NC/rmatch.cert/Program.lean" \
+    && grep -q "assumed-fn:write_file" "$NC/rmatch.cert/manifest.json" && grep -q "term: Cert.elab" "$NC/rmatch.out" \
     && python3 - "$NC/rmatch.cert/manifest.json" <<'EOF3'
 import json, sys
 m = json.load(open(sys.argv[1]))
 st = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
-sys.exit(0 if st.get("code") == "conditional" and st.get("main") == "unsupported" else 1)
+sys.exit(0 if st.get("code") == "conditional" and st.get("main") == "conditional" else 1)
 EOF3
-then ok "a function matching a result is translated and checked; only its caller is assumed"
+then ok "a function matching a result is translated and checked; only the library function it calls is assumed"
 else bad "a function matching a result is translated and checked (certify rc $crc, verify rc $vrc)"; tail -3 "$NC/rmatch.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
@@ -1513,9 +1515,11 @@ m = json.load(open(sys.argv[1])); n = sys.argv[2]
 nc = [c for c in m["claims"] if c["id"] == "N.cap"][0]
 ch = {w["class"]: [x.split(" (")[0] for x in w["chain"]] for w in m["capabilities"]["classes"]}
 fns = {f["name"] for f in m["capabilities"]["functions"]}
-ok = m["program"]["verdict"] == "accepted" and nc["status"] == "assumed" and fns == {"main", n == "fwrite" and "save" or "ping"}
+# (AGORA-1187: `write_file` is taken into the term, assumed by a stub, so
+# a run enters it and its chains start there)
+ok = m["program"]["verdict"] == "accepted" and nc["status"] == "assumed" and fns == ({"main", "save", "write_file"} if n == "fwrite" else {"main", "ping"})
 if n == "fwrite":
-    ok = ok and ch.get("fs.write", [])[:2] == ["save", "write_file"] and ch["fs.write"][-1] == "fopen" \
+    ok = ok and ch.get("fs.write", [])[:1] == ["write_file"] and ch["fs.write"][-1] == "fopen" \
         and not any(c.startswith("net.") for c in ch) and "create, write or remove files" in nc["sentence"]["en"].split("It never:")[0]
 else:
     ok = ok and ch.get("net.connect", [])[:2] == ["ping", "tcp_connect"] and ch["net.connect"][-1] == "nurl_tcp_connect_ms" \
