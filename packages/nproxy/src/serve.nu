@@ -46,7 +46,8 @@ $ `static.nu`
 // unanswered). The request counts as busy from its first byte; on an end
 // and on -2 (whose answer is still to be written) it still does, on the
 // others no longer. A head has client_header_timeout_ms to arrive whole,
-// from its first bytes on, however they are spread out.
+// from its first bytes on, however they are spread out (over TLS records
+// too).
 @ __sv_read_head Rt rt inout Cx cx ( Vec u ) rb → i {
     : Drain d . rt drain
     : ~ b counted F
@@ -63,7 +64,10 @@ $ `static.nu`
         ? > have 0 {
             : i end ( hd_find_end ( slice_from_vec [u] rb ) scanned )
             ? >= end 0 {
-                ? != deadline 0 { ( tcp_set_timeout . cx c . . rt cfg idle_ms ) } {}
+                ? != deadline 0 {
+                    ( tcp_set_read_deadline . cx c 0 )
+                    ( tcp_set_timeout . cx c . . rt cfg idle_ms )
+                } {}
                 ? > end max { ^ -2 } {}
                 ^ end
             } {}
@@ -71,13 +75,12 @@ $ `static.nu`
             = scanned ? > have 3 - have 3 0
         } {}
         // (the clock is read only when a head did not come in one piece)
-        ? == deadline 0 { = deadline + ( monotonic_ms ) . . rt cfg header_ms } {}
-        : i left - deadline ( monotonic_ms )
-        ? <= left 0 {
-            ? counted { ( atomic_sub . d busy 1 ) } {}
-            ^ -1
+        // The deadline bounds each read as a whole, a TLS record that
+        // comes in pieces too (std/net.nu tcp_set_read_deadline).
+        ? == deadline 0 {
+            = deadline + ( monotonic_ms ) . . rt cfg header_ms
+            ( tcp_set_read_deadline . cx c deadline )
         } {}
-        ( tcp_set_timeout . cx c left )
         : i room - max have
         : i want ? < room 4096 room 4096
         ?? ( tcp_read_into . cx c rb want ) {
@@ -137,17 +140,18 @@ $ `static.nu`
         }
     }
     ( sv_log_begin rt cx b h )
+    : b head_only == . h method ( hd_method_head )
     // a body over the limit is refused before any location answers
     ? ( px_too_big rt h ) {
-        ( sv_simple cx 413 `` `` T F )
+        ( sv_simple cx 413 `` `` T head_only )
         ( sv_log_end rt cx started )
         ^ T
     } {}
     : b stopping != ( atomic_load . . rt drain phase ) 0
-    : b head_only == . h method ( hd_method_head )
     : VServer vs ( vec_at [VServer] . . rt cfg servers ( sv_pick_server rt . cx li b h ) )
-    ? ! ( sv_normalize cx b . h t_off . h t_len ) {
-        ( sv_simple cx 400 `` `` T F )
+    : i te + . h t_off . h t_len
+    ? ! ( sv_normalize cx b . h p_off - te . h p_off != . h p_off . h t_off ) {
+        ( sv_simple cx 400 `` `` T head_only )
         ( sv_log_end rt cx started )
         ^ T
     } {}

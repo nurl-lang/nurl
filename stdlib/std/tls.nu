@@ -271,7 +271,8 @@ raw : TlsConnImpl {
     i tk_lifetime  // its ticket_lifetime, seconds
     i tk_received_ms  // wall clock (ms) when it arrived
     i hs_deadline_ns  // absolute monotonic ns bounding the handshake's
-    // reads and writes (tls_attach_full_until); 0 = none
+    // reads and writes (tls_attach_full_until), and after it the record
+    // reads (_tls_set_read_deadline); 0 = none
 }
 
 // The socket is the one raw part: a connection nobody tls_close'd is
@@ -376,6 +377,15 @@ raw @ _tls_conn_new i raw → TlsConn {
 
 @ _tls_io_write_deadline TlsConnImpl c i ns → v {
     ? != . c tw 0 { ( tt_set_write_deadline ( __tt . c tw ) ns ) } { ( nurl_tcp_set_write_deadline . c fd ns ) }
+}
+
+// Every record read from here on is bounded by the monotonic time
+// `at_ns` as a whole, however many socket reads its bytes take (0: by
+// the socket's timeout alone, which the bound left at the time left of
+// it). For std/net.nu's tcp_set_read_deadline.
+@ _tls_set_read_deadline TlsConn c__h i at_ns → v {
+    : ~ * TlsConnImpl c ( __TlsConn_ptr c__h )
+    = . c hs_deadline_ns at_ns
 }
 
 // Over a transport rather than a socket (std/net.nu asks, to send a
@@ -544,12 +554,13 @@ raw @ _tls_conn_new i raw → TlsConn {
 // __fill over a transport: the same deadline, the same answers.
 @ __fill_tt inout TlsConnImpl c i n → !i TlsErr {
     : %TlsTransport t ( __tt . c tw )
-    ? > . c hs_deadline_ns 0 {
-        : i left_ns - . c hs_deadline_ns ( nurl_monotonic_ns )
-        ? <= left_ns 0 { ^ @ !i TlsErr { F # TlsErr TlsRead } } {}
-        ( tt_set_timeout t + / + left_ns 999999 1000000 1 )
-    } {}
     ~ < ( vec_len [u] . c rxbuf ) n {
+        // (what is left of a deadline, before every read: see __fill)
+        ? > . c hs_deadline_ns 0 {
+            : i left_ns - . c hs_deadline_ns ( nurl_monotonic_ns )
+            ? <= left_ns 0 { ^ @ !i TlsErr { F # TlsErr TlsRead } } {}
+            ( tt_set_timeout t + / + left_ns 999999 1000000 1 )
+        } {}
         : i got ( tt_read t . c rxbuf 16384 == . c read_nowait 0 )
         ? < got 0 { ^ @ !i TlsErr { F # TlsErr TlsRead } } {}
         ? == got 0 { ^ @ !i TlsErr { F # TlsErr TlsClosed } } {}
@@ -561,20 +572,22 @@ raw @ _tls_conn_new i raw → TlsConn {
     ? != . c tw 0 { ^ ( __fill_tt c n ) } {}
     : i raw . c fd
     : b on_fiber != ( nurl_fiber_current ) 0
-    // A handshake under a deadline: every read gets what is left of it
-    // as its timeout — SO_RCVTIMEO on a thread, the reactor deadline on
-    // a fiber (both read nurl_tcp_set_timeout) — so the handshake as a
-    // whole, not each read, is bounded.
-    // Rounded UP, plus the 1 ms the reactor's millisecond clock can
-    // fire early by: a read that times out has really reached the
-    // deadline, which is how the caller tells a timeout from a failure.
-    ? > . c hs_deadline_ns 0 {
-        : i left_ns - . c hs_deadline_ns ( nurl_monotonic_ns )
-        ? <= left_ns 0 { ^ @ !i TlsErr { F # TlsErr TlsRead } } {}
-        ( nurl_tcp_set_timeout raw + / + left_ns 999999 1000000 1 )
-    } {}
     ? & on_fiber == . c read_nowait 0 { ( nurl_tcp_set_nonblock raw 1 ) } {}
     ~ < ( vec_len [u] . c rxbuf ) n {
+        // Under a deadline (a handshake's, or a read deadline) every
+        // socket read gets what is left of it as its timeout —
+        // SO_RCVTIMEO on a thread, the reactor deadline on a fiber (both
+        // read nurl_tcp_set_timeout) — taken afresh before each read, so
+        // the whole, not each read, is bounded: a record whose bytes
+        // trickle in cannot outlast it.
+        // Rounded UP, plus the 1 ms the reactor's millisecond clock can
+        // fire early by: a read that times out has really reached the
+        // deadline, which is how the caller tells a timeout from a failure.
+        ? > . c hs_deadline_ns 0 {
+            : i left_ns - . c hs_deadline_ns ( nurl_monotonic_ns )
+            ? <= left_ns 0 { ^ @ !i TlsErr { F # TlsErr TlsRead } } {}
+            ( nurl_tcp_set_timeout raw + / + left_ns 999999 1000000 1 )
+        } {}
         // Read straight into rxbuf's spare capacity — the previous
         // per-fill 16 KB scratch Vec + copy-append + free was pure
         // overhead on the record hot path (once per record read, i.e.

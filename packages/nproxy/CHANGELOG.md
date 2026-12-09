@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.0] — unreleased
 
-Requires NURL 0.100.0 (`sys_fd_limit_raise`, `monotonic_ms`, `pfile_stat`, `tcp_read_into` giving back an empty buffer's memory while it waits and telling a TLS read's timeout from a failure, and the TLS server's handshake bounded by the socket's timeout).
+Requires NURL 0.100.0 (`sys_fd_limit_raise`, `monotonic_ms`, `pfile_stat`, `PFILE_READ_NOWAIT`, `tcp_set_read_deadline`, `tcp_read_into` giving back an empty buffer's memory while it waits and telling a TLS read's timeout from a failure, and the TLS server's handshake bounded by the socket's timeout).
 
 ### Added
 
@@ -32,9 +32,11 @@ Requires NURL 0.100.0 (`sys_fd_limit_raise`, `monotonic_ms`, `pfile_stat`, `tcp_
   - An access log (nginx's `combined` without the referer and
     user-agent, plus the time taken), and a graceful stop on SIGTERM or
     SIGINT.
-  - Timeouts: `client_header_timeout_ms` bounds a request head and the TLS
-    handshake as a whole, `client_idle_timeout_ms` the wait between
+  - Timeouts: `client_header_timeout_ms` bounds a request head (over TLS
+    too, however its records are spread) and the TLS handshake as a whole, `client_idle_timeout_ms` the wait between
     requests. Deadlines are kept by the monotonic clock.
   - A configuration checked key by key: unknown keys and values of the
     wrong type are errors.
+    An upstream's name is a host name (letters, digits, `-`, `.`, `_`,
+    `~`), since it is the `Host` sent for a request that has none.
   - `--gen-cert NAME` writes a self-signed ECDSA + ML-DSA pair.

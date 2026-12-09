@@ -119,3 +119,10 @@ keeps a stray or late response from being handed to the next client and
 finds a connection the upstream closed before a request is sent on it.
 Fixed answers and memory are unchanged within noise. Throughput through
 the proxy stays above nginx's on the same cores (≈ 86 k vs 70 k req/s).
+
+The second review round (read deadlines over TLS records, no Vec per
+chunk scan, HEAD-aware errors, failures counted from broken responses)
+was measured the same way against the first round's build, alternated:
+proxied 34.43 / 34.90 / 35.20 µs before, 34.97 / 34.43 / 34.23 µs after;
+fixed answer 19.53 / 19.33 µs before, 19.30 / 19.97 µs after. Both are
+unchanged within noise.

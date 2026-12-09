@@ -534,6 +534,9 @@ $ `stdlib/core/slice.nu`
     ~ T {
         : i c ( slice_byte b p )
         ? | <= c 32 == c 127 { break } {}
+        // a fragment is never part of a request-target (RFC 9112 3.2);
+        // `%23` is a path's byte
+        ? == c 35 { ^ @ !ReqHead i { F 400 } } {}
         = p + p 1
     }
     : i tl - p ts
@@ -568,7 +571,8 @@ $ `stdlib/core/slice.nu`
                 : i te + ts tl
                 : ~ i q ab
                 ~ & < q te & != ( slice_byte b q ) 47 & != ( slice_byte b q ) 63 != ( slice_byte b q ) 35 { = q + q 1 }
-                ? | == q ab ! ( __hd_authority b ab - q ab ) { ^ @ !ReqHead i { F 400 } } {}
+                // an http(s) URI's host is never empty (RFC 9110 4.2.1)
+                ? | | == q ab == ( slice_byte b ab ) 58 ! ( __hd_authority b ab - q ab ) { ^ @ !ReqHead i { F 400 } } {}
                 = host_off ab
                 = host_len - q ab
                 = p_off q

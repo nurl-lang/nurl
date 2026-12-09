@@ -214,27 +214,21 @@ $ `stdlib/std/atomic.nu`
     ^ + * h 16 l
 }
 
-// The request-target's path into `cx.npath`: an absolute-form target's
-// scheme and authority dropped, percent-escapes decoded, `//` merged and
-// `.` / `..` segments resolved — what nginx matches locations against,
-// so `/%61dmin` and `/static/../admin` meet the `/admin` rules. F: the
-// path climbs above the root, decodes to a NUL or does not start with
-// `/` (answered 400).
-@ sv_normalize inout Cx cx ( Slice u ) b i off i len → b {
+// The request's path into `cx.npath`: b[off..off+len) is its origin form
+// (ReqHead.p_off on: an absolute-form target's scheme and authority are
+// already behind, `abs`), percent-escapes decoded, `//` merged and `.` /
+// `..` segments resolved — what nginx matches locations against, so
+// `/%61dmin` and `/static/../admin` meet the `/admin` rules. An
+// absolute-form target with no path (`http://h?q`) is `/`. F: the path
+// climbs above the root, decodes to a NUL or does not start with `/`
+// (answered 400).
+@ sv_normalize inout Cx cx ( Slice u ) b i off i len b abs → b {
     : ( Vec u ) p . cx npath
     ( vec_clear [u] p )
     : i e + off len
     : ~ i k off
-    // absolute-form: http://host/path → /path
-    ? & > len 7 != ( slice_byte b off ) 47 {
-        : ~ i slashes 0
-        ~ & < k e < slashes 3 {
-            ? == ( slice_byte b k ) 47 { = slashes + slashes 1 } {}
-            ? < slashes 3 { = k + k 1 } {}
-        }
-        ? < slashes 3 { ( vec_push [u] p 47 ) ^ T } {}
-    } {}
-    ? != ( slice_byte b k ) 47 {
+    ? & abs | == len 0 != ( slice_byte b off ) 47 { ( vec_push [u] p 47 ) ^ T } {}
+    ? | == len 0 != ( slice_byte b k ) 47 {
         // OPTIONS * and the like: no path
         ^ & == len 1 == ( slice_byte b off ) 42
     } {}
@@ -262,22 +256,27 @@ $ `stdlib/std/atomic.nu`
         : i nr ? < k e ( slice_byte b k ) 47
         : i nx ? == nr 37 ( __sv_pct b k e ) nr
         : b seg_end | == nx 47 & != nr 37 | == nr 63 == nr 35
+        // (one branch or the other: after the first, `p` is shorter)
         ? & seg_end & >= pl 2 & == ( vec_at [u] p - pl 1 ) 46 == ( vec_at [u] p - pl 2 ) 47 {
             ( vec_truncate [u] p - pl 1 )
-        } {}
-        ? & seg_end & >= pl 3 & == ( vec_at [u] p - pl 1 ) 46 & == ( vec_at [u] p - pl 2 ) 46 == ( vec_at [u] p - pl 3 ) 47 {
-            ? == pl 3 { ^ F } {}
-            // drop `/..` and the segment before it, keep its slash
-            : ~ i q - pl 4
-            ~ & > q 0 != ( vec_at [u] p q ) 47 { = q - q 1 }
-            ( vec_truncate [u] p + q 1 )
-        } {}
+        } {
+            ? & seg_end & >= pl 3 & == ( vec_at [u] p - pl 1 ) 46 & == ( vec_at [u] p - pl 2 ) 46 == ( vec_at [u] p - pl 3 ) 47 {
+                ? == pl 3 { ^ F } {}
+                // drop `/..` and the segment before it, keep its slash
+                : ~ i q - pl 4
+                ~ & > q 0 != ( vec_at [u] p q ) 47 { = q - q 1 }
+                ( vec_truncate [u] p + q 1 )
+            } {}
+        }
     }
     ? == ( vec_len [u] p ) 0 { ( vec_push [u] p 47 ) } {}
     ^ T
 }
 
 // ── choosing the server and the location ───────────────────────────
+
+// An ASCII letter in lower case; every other byte as it is.
+@ __sv_lower i c → i { ^ ? & >= c 65 <= c 90 + c 32 c }
 
 // `name` (lower case, maybe "*.suffix") matches host b[off..off+len).
 @ __sv_name_match String name ( Slice u ) b i off i len → b {
@@ -290,7 +289,7 @@ $ `stdlib/std/atomic.nu`
         : i from - + off len sl
         : ~ i k 0
         ~ < k sl {
-            ? != | ( slice_byte b + from k ) 32 ( slice_byte nb + k 1 ) { ^ F } {}
+            ? != ( __sv_lower ( slice_byte b + from k ) ) ( slice_byte nb + k 1 ) { ^ F } {}
             = k + k 1
         }
         ^ T
@@ -298,7 +297,7 @@ $ `stdlib/std/atomic.nu`
     ? != nl len { ^ F } {}
     : ~ i k 0
     ~ < k len {
-        ? != | ( slice_byte b + off k ) 32 ( slice_byte nb k ) { ^ F } {}
+        ? != ( __sv_lower ( slice_byte b + off k ) ) ( slice_byte nb k ) { ^ F } {}
         = k + k 1
     }
     ^ T

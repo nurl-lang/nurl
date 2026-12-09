@@ -55,7 +55,8 @@ $ `stdlib/std/bytes.nu`
 // A chunk extension (RFC 9112 7.1.1):
 //   *( BWS ";" BWS name [ BWS "=" BWS ( token / quoted-string ) ] )
 @ __ck_ext_semi → i { ^ 12 }  // after `;`: BWS, then a name
-@ __ck_ext_after → i { ^ 13 }  // an extension done: BWS, `;` or CR
+@ __ck_ext_after → i { ^ 13 }  // BWS after an extension: `;` next
+@ __ck_ext_closed → i { ^ 20 }  // right after a quoted value: BWS, `;` or CR
 @ __ck_ext_name → i { ^ 14 }  // in a name
 @ __ck_ext_name_ws → i { ^ 15 }  // BWS after a name: `=`, `;` or CR
 @ __ck_ext_eq → i { ^ 16 }  // after `=`: BWS, then a value
@@ -94,13 +95,14 @@ $ `stdlib/std/bytes.nu`
     ? == st 10 { ^ ? ws 10 ? == ch 59 12 -1 } {}
     ? == st 12 { ^ ? ws 12 ? tc 14 -1 } {}
     ? == st 14 { ^ ? tc 14 ? ws 15 ? == ch 61 16 ? == ch 59 12 ? == ch 13 2 -1 } {}
-    ? == st 15 { ^ ? ws 15 ? == ch 61 16 ? == ch 59 12 ? == ch 13 2 -1 } {}
+    ? == st 15 { ^ ? ws 15 ? == ch 61 16 ? == ch 59 12 -1 } {}
     ? == st 16 { ^ ? ws 16 ? == ch 34 18 ? tc 17 -1 } {}
     ? == st 17 { ^ ? tc 17 ? ws 13 ? == ch 59 12 ? == ch 13 2 -1 } {}
-    ? == st 18 { ^ ? == ch 34 13 ? == ch 92 19 ? ( __ck_ctl ch ) -1 18 } {}
+    ? == st 18 { ^ ? == ch 34 20 ? == ch 92 19 ? ( __ck_ctl ch ) -1 18 } {}
     ? == st 19 { ^ ? ( __ck_ctl ch ) -1 18 } {}
-    // 13: an extension done
-    ^ ? ws 13 ? == ch 59 12 ? == ch 13 2 -1
+    ? == st 20 { ^ ? ws 13 ? == ch 59 12 ? == ch 13 2 -1 } {}
+    // 13: whitespace after an extension, which only a `;` may follow
+    ^ ? ws 13 ? == ch 59 12 -1
 }
 
 @ ck_scan inout ChunkScan c ( Slice u ) b i from → i {
@@ -149,6 +151,7 @@ $ `stdlib/std/bytes.nu`
                 ^ -2
             } {}
             ? | == st 10 >= st 12 {
+                // (whitespace only between the parts: never before CR)
                 = . c run + . c run 1
                 ? > . c run ( ck_max_ext ) { ^ -2 } {}
                 = . c st ( __ck_ext_step st ch )

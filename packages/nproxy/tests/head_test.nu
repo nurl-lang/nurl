@@ -123,7 +123,13 @@ $ `../src/chunked.nu`
     : ( Vec u ) buf ( bytes_from_str text )
     : ( Slice u ) b ( slice_from_vec [u] buf )
     : ( Vec i ) hs ( vec_new [i] )
-    ?? ( hd_parse_request b ( hd_find_end b 0 ) hs ) { T h → { ^ . h close } F _ → { ^ F } }
+    ?? ( hd_parse_request b ( hd_find_end b 0 ) hs ) {
+        T h → { ^ . h close }
+        F _ → {
+            ( check F `a persistence fixture parses` )
+            ^ F
+        }
+    }
 }
 
 // The status a response head `text` parses to, or what refuses it.
@@ -219,6 +225,11 @@ $ `../src/chunked.nu`
     ( check == ( req_status `GET / HTTP/1.1\r\nHost: [FE80::1]\r\n\r\n` ) 0 `IP literal [FE80::1] accepted` )
     ( check == ( req_status `GET / HTTP/1.1\r\nHost: ex%41mple.com:\r\n\r\n` ) 0 `an escape and an empty port` )
     ( check == ( req_status `GET http:///x HTTP/1.1\r\nHost: a\r\n\r\n` ) 400 `absolute form without an authority` )
+    ( check == ( req_status `GET http://:80/p HTTP/1.1\r\nHost: a\r\n\r\n` ) 400 `absolute form with an empty host` )
+    ( check == ( req_status `GET http://h:/p HTTP/1.1\r\nHost: a\r\n\r\n` ) 0 `absolute form with an empty port` )
+    ( check == ( req_status `GET http://h/p#s HTTP/1.1\r\nHost: a\r\n\r\n` ) 400 `a fragment in an absolute target` )
+    ( check == ( req_status `GET /p#s HTTP/1.1\r\nHost: a\r\n\r\n` ) 400 `a fragment in an origin target` )
+    ( check == ( req_status `GET /p%23s HTTP/1.1\r\nHost: a\r\n\r\n` ) 0 `an escaped # in the path` )
 }
 
 @ test_response → v {
@@ -284,6 +295,10 @@ $ `../src/chunked.nu`
     ( check == ( ck_end_in_steps `5;a=\r\nhello\r\n0\r\n\r\n` 100 ) -2 `extension with an empty value` )
     ( check == ( ck_end_in_steps `5 ; a = b ;c;d="x\\"y"\r\nhello\r\n0\r\n\r\n` 1 ) 35 `extensions: BWS, tokens, a quoted string` )
     ( check == ( ck_end_in_steps `5;a b\r\nhello\r\n0\r\n\r\n` 100 ) -2 `two names without a separator` )
+    ( check == ( ck_end_in_steps `5;a \r\nhello\r\n0\r\n\r\n` 100 ) -2 `whitespace after a name, before CR` )
+    ( check == ( ck_end_in_steps `5;a=b \r\nhello\r\n0\r\n\r\n` 100 ) -2 `whitespace after a token value, before CR` )
+    ( check == ( ck_end_in_steps `5;a="b" \r\nhello\r\n0\r\n\r\n` 1 ) -2 `whitespace after a quoted value, before CR` )
+    ( check == ( ck_end_in_steps `5;a="b";c\r\nhello\r\n0\r\n\r\n` 1 ) 23 `a quoted value, then another extension` )
     ( check == ( ck_end_in_steps `0\r\n: v\r\n\r\n` 100 ) -2 `trailer without a name` )
     // the trailer section is bounded whole: short lines add up
     : ( Vec u ) tb ( bytes_from_str `0\r\n` )

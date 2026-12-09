@@ -94,33 +94,50 @@ $ `ctx.nu`
     ^ @ ?String { T v }
 }
 
-// Does If-None-Match name `etag`, or `*`? Every field line and every tag
-// of its list is looked at, a tag with or without its `W/` (the weak
-// comparison GET and HEAD use, RFC 9110 13.1.2). A list that does not
-// parse matches nothing.
+// Does If-None-Match name `etag`, or is it `*`? The field is
+// `"*" / #entity-tag` (RFC 9110 13.1.2), every line of it: `*` stands
+// alone in its line, a list is tags (`W/` maybe) between commas and
+// whitespace, empty elements allowed. A tag matches by the weak
+// comparison GET and HEAD use. A field that does not parse, anywhere,
+// matches nothing — the request is answered in full.
 @ __st_inm_match ( Slice u ) b ( Vec i ) hs i n ( Slice u ) etag → b {
+    : ~ b hit F
     : ~ i k 0
     ~ < k n {
         ? == ( hd_kind hs k ) ( hd_kind_if_none_match ) {
-            : i ve + ( hd_value_off hs k ) ( hd_value_len hs k )
+            : ~ i ve + ( hd_value_off hs k ) ( hd_value_len hs k )
             : ~ i p ( hd_value_off hs k )
-            ~ < p ve {
-                : i c ( slice_byte b p )
-                ? | | == c 32 == c 9 == c 44 { = p + p 1 continue } {}
-                ? == c 42 { ^ T } {}
-                ? & == c 87 & < + p 1 ve == ( slice_byte b + p 1 ) 47 { = p + p 2 } {}
-                ? | >= p ve != ( slice_byte b p ) 34 { ^ F } {}
-                : ~ i q + p 1
-                ~ & < q ve != ( slice_byte b q ) 34 { = q + q 1 }
-                ? >= q ve { ^ F } {}
-                // the tag, its quotes included
-                ? ( slice_bytes_eq ( slice_window [u] b p - + q 1 p ) etag ) { ^ T } {}
-                = p + q 1
+            ~ & < p ve | == ( slice_byte b p ) 32 == ( slice_byte b p ) 9 { = p + p 1 }
+            ~ & > ve p | == ( slice_byte b - ve 1 ) 32 == ( slice_byte b - ve 1 ) 9 { = ve - ve 1 }
+            ? & == - ve p 1 == ( slice_byte b p ) 42 { = hit T } {
+                // a tag, then whitespace, then a comma or the end
+                : ~ b need_sep F
+                ~ < p ve {
+                    : i c ( slice_byte b p )
+                    ? | == c 32 == c 9 { = p + p 1 continue } {}
+                    ? == c 44 { = need_sep F = p + p 1 continue } {}
+                    ? need_sep { ^ F } {}
+                    ? & == c 87 & < + p 1 ve == ( slice_byte b + p 1 ) 47 { = p + p 2 } {}
+                    ? | >= p ve != ( slice_byte b p ) 34 { ^ F } {}
+                    : i qs p
+                    : ~ i q + p 1
+                    ~ & < q ve != ( slice_byte b q ) 34 {
+                        // etagc: %x21 / %x23-7E / obs-text
+                        : i ec ( slice_byte b q )
+                        ? | < ec 33 == ec 127 { ^ F } {}
+                        = q + q 1
+                    }
+                    ? >= q ve { ^ F } {}
+                    // the opaque tag, its quotes included
+                    ? ( slice_bytes_eq ( slice_window [u] b qs - + q 1 qs ) etag ) { = hit T } {}
+                    = p + q 1
+                    = need_sep T
+                }
             }
         } {}
         = k + k 1
     }
-    ^ F
+    ^ hit
 }
 
 // May byte `c` of a path go into a Location field as it is? (RFC 3986
@@ -188,7 +205,9 @@ $ `ctx.nu`
     // Opened first, then described by its descriptor: the length and the
     // validators are those of the bytes that will be sent, even when a
     // deploy renames a new file over the path meanwhile.
-    : PFile f ?? ( pfile_open ( string_data fp ) PFILE_READ ) {
+    // (an open that never waits: a FIFO with no writer there would hold
+    // the worker before the check below can refuse it)
+    : PFile f ?? ( pfile_open ( string_data fp ) PFILE_READ_NOWAIT ) {
         T x → x
         F _ → {
             // a directory (where one cannot be opened), or nothing there,
@@ -210,10 +229,15 @@ $ `ctx.nu`
     ? == kind 16384 { ^ ( __st_dir cx b h dir_req head_only ) } {}
     ? != kind 32768 { ^ ! ( sv_simple cx 404 `` `` . h close head_only ) } {}
 
-    // validators
+    // validators: the modification time to the nanosecond the file system
+    // keeps, and the length — a file replaced with bytes of the same
+    // length still gets a new tag unless both happen in one clock tick
+    // (nginx uses whole seconds)
     : ( Vec u ) etag ( vec_with_cap [u] 40 )
     ( vec_push [u] etag 34 )
     ( __st_hex etag . st mtime )
+    ( vec_push [u] etag 46 )
+    ( __st_hex etag . st mtime_ns )
     ( vec_push [u] etag 45 )
     ( __st_hex etag . st size )
     ( vec_push [u] etag 34 )

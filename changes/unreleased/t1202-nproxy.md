@@ -20,6 +20,18 @@
 - **`stdlib/std/pfile.nu`: `pfile_stat`.** An open file's metadata read
   from its descriptor. Use it for what was opened even when the path has
   been renamed over since.
+- **`stdlib/std/pfile.nu`: `PFILE_READ_NOWAIT`.** A read-only open that
+  never waits: a FIFO with no writer, or a device, opens at once
+  (O_NONBLOCK). It is for a caller that then checks what it opened with
+  `pfile_stat`. Reads of a regular file behave as with `PFILE_READ`.
+- **`stdlib/std/net.nu`: `tcp_set_read_deadline`.** An absolute deadline
+  (monotonic ms) for reads on a connection, until it is cleared with 0.
+  A read waits at most until then and fails with `NetTimeout` after it,
+  however the peer spreads its bytes. Over TLS a record that arrives in
+  pieces is bounded as a whole. `tcp_read_into`, `tcp_read_chunk` and
+  `tcp_read_chunk_async` keep it. A socket timeout bounds each wait
+  alone; a peer that sends a byte just inside it can hold a read open
+  indefinitely, which this deadline prevents.
 
 ### Changed
 
@@ -54,6 +66,12 @@
   tell a quiet peer from a broken connection. A server that waits a
   short time and then longer (nproxy's idle wait) closed every idle HTTPS
   connection at the first, short timeout.
+- **A TLS handshake deadline bounded the handshake only between
+  records** (`stdlib/std/tls.nu` `__fill`). The time left was read once
+  per record, and every socket read inside that record got all of it
+  again. A peer that sent a record's bytes slowly, each within the time
+  left, could hold the handshake well past its deadline. The time left
+  is now read before every socket read.
 - **`tcp_read_chunk` and `tcp_read_chunk_async` with `max` 0 on a TLS
   connection** return an empty buffer, as on a plain one. They returned
   `NetClosed`.

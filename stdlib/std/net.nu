@@ -252,8 +252,10 @@ raw : TcpListenerImpl { i raw i is_tls i creds i nt }
 // "The transport seam"), `raw` is 0, and nothing here ever changes — so
 // another thread's tcp_conn_shutdown can read it while its owner closes
 // it; the drop gives the transport back.
+// `dl`: the read deadline (tcp_set_read_deadline), monotonic ms; 0 =
+// none.
 // Sealed (`raw`): `raw` and `tlsh` are runtime handles its drop closes.
-raw : TcpConnImpl { i raw i kind i tlsh b owns }
+raw : TcpConnImpl { i raw i kind i tlsh b owns i dl }
 
 % Drop TcpConnImpl {
     @ drop TcpConnImpl c → v {
@@ -277,7 +279,7 @@ raw : TcpConnImpl { i raw i kind i tlsh b owns }
 @ __tci TcpConn c → *TcpConnImpl { ^ ( shared_ptr [TcpConnImpl] . c ctl ) }
 
 @ __tcp_conn_make i raw i kind i tlsh b owns → TcpConn {
-    ^ @ TcpConn { ( shared_new [TcpConnImpl] @ TcpConnImpl { raw kind tlsh owns } ) }
+    ^ @ TcpConn { ( shared_new [TcpConnImpl] @ TcpConnImpl { raw kind tlsh owns 0 } ) }
 }
 
 // ── The transport seam ─────────────────────────────────────────────
@@ -386,7 +388,7 @@ raw @ __nt_release i w → v { : ( Shared NetTransportBox ) _back ( shared_from_
 // requires: `t` holds nothing that can reach a TcpConn or TcpListener
 // (see "The transport seam").
 raw @ tcp_conn_over sink %NetTransport t sink String peer → TcpConn {
-    ^ @ TcpConn { ( shared_new [TcpConnImpl] @ TcpConnImpl { 0 3 ( __nt_word t peer ) T } ) }
+    ^ @ TcpConn { ( shared_new [TcpConnImpl] @ TcpConnImpl { 0 3 ( __nt_word t peer ) T 0 } ) }
 }
 
 // A listener over `t`, bound to `local` ("ip:port", what tcp_local_addr
@@ -1486,6 +1488,37 @@ unsafe & `c` @ nurl_tcp_listener_pending i handle i timeout_ms → i
     ( nurl_tcp_set_timeout ( __conn_fd c ) ms )
 }
 
+// A deadline for reads, as a whole: until it is cleared (0), a read on
+// `c` ends by the monotonic time `at_ms` (std/time.nu monotonic_ms),
+// with NetTimeout once it has passed. A TLS record that arrives in
+// pieces is bounded as one, however many socket reads its bytes take, so
+// a peer dripping a record's bytes cannot stretch a read past it. The
+// socket's timeout still bounds each wait; clearing the deadline leaves
+// that timeout at what was left of the deadline, so set it again
+// (tcp_set_timeout) when the deadline goes. tcp_read_into, tcp_read_chunk
+// and tcp_read_chunk_async keep it.
+@ tcp_set_read_deadline TcpConn c i at_ms → v {
+    : ~ * TcpConnImpl ci ( __tci c )
+    = . ci dl at_ms
+    ? != ( __conn_tlsptr c ) 0 {
+        ( _tls_set_read_deadline # TlsConn ( __conn_tlsptr c ) ? > at_ms 0 * at_ms 1000000 0 )
+    } {}
+}
+
+// What a read on `c` may still wait under its deadline, in ms: -1 with
+// none, 0 when it has passed. A plain socket's timeout is set to it (a
+// TLS connection's record layer does its own).
+@ __read_left TcpConn c → i {
+    : i dl . ( __tci c ) dl
+    ? <= dl 0 { ^ -1 } {}
+    : i left - dl / ( nurl_monotonic_ns ) 1000000
+    ? <= left 0 { ^ 0 } {}
+    ? == ( __conn_tlsptr c ) 0 {
+        ? ( __tc_is_nt c ) { ( nt_set_timeout ( __tc_nt c ) left ) } { ( nurl_tcp_set_timeout ( __conn_fd c ) left ) }
+    } {}
+    ^ left
+}
+
 unsafe & `c` @ nurl_tcp_set_send_buffer i handle i bytes → i
 
 // Request the native TCP send-buffer size in bytes (1..2147483647).
@@ -1539,7 +1572,12 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
 @ __tls_read_err TcpConn c TlsErr e → NetErr {
     ?? e {
         TlsClosed → { ^ # NetErr NetClosed }
-        TlsRead → { ? == ( nurl_tcp_err_kind ( __conn_fd c ) ) 7 { ^ # NetErr NetTimeout } {} }
+        TlsRead → {
+            ? == ( nurl_tcp_err_kind ( __conn_fd c ) ) 7 { ^ # NetErr NetTimeout } {}
+            // the read deadline passed (the record layer stops there)
+            : i dl . ( __tci c ) dl
+            ? & > dl 0 >= / ( nurl_monotonic_ns ) 1000000 dl { ^ # NetErr NetTimeout } {}
+        }
         _ → {}
     }
     ^ # NetErr NetRead
@@ -1584,6 +1622,7 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
 
 // with a clean peer shutdown. Caller frees the Vec on the Ok path.
 @ tcp_read_chunk TcpConn c i max → !( Vec u ) NetErr {
+    ? == ( __read_left c ) 0 { ^ @ !( Vec u ) NetErr { F # NetErr NetTimeout } } {}
     ? ( __tc_is_nt c ) { ^ ( __nt_read_chunk c max ) } {}
     ? != ( __conn_tlsptr c ) 0 { ^ ( __tls_read_net c max ) } {}
     // Context-aware dispatch — see tcp_accept's note.
@@ -1623,6 +1662,7 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
 // deadline overrun Err(NetTimeout) — identical to tcp_read_chunk.
 @ tcp_read_into TcpConn c ( Vec u ) buf i max → !i NetErr {
     ? <= max 0 { ^ @ !i NetErr { T 0 } } {}
+    ? == ( __read_left c ) 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
     ? ( __tc_is_nt c ) { ^ ( nt_read_into ( __tc_nt c ) buf max T ) } {}
     ? != ( __conn_tlsptr c ) 0 {
         // TLS: records are opened in place in the connection's record
@@ -2116,6 +2156,7 @@ unsafe & `c` @ nurl_tcp_unref i handle → v
 // Non-blocking single recv. Same shape as tcp_read_chunk; loops on
 // EAGAIN via the reactor.
 @ tcp_read_chunk_async TcpConn c i max → !( Vec u ) NetErr {
+    ? == ( __read_left c ) 0 { ^ @ !( Vec u ) NetErr { F # NetErr NetTimeout } } {}
     ? ( __tc_is_nt c ) { ^ ( __nt_read_chunk c max ) } {}
     // (A TLS connection's socket is not `raw`: its bytes are records.)
     ? != ( __conn_tlsptr c ) 0 { ^ ( __tls_read_net c max ) } {}

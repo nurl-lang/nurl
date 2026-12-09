@@ -29,10 +29,14 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   `/.well-known/`), and `..`, escaped or not, cannot climb out of the
   root. Symbolic links inside the root are followed, as nginx follows
   them by default: whoever controls the root controls where they lead.
-  `If-None-Match` lists are compared weakly, tag by tag.
+  `If-None-Match` lists are compared weakly, tag by tag. The `ETag` is
+  the modification time to the nanosecond and the length, so a file
+  replaced with one of the same length gets a new tag. A FIFO or device
+  under the root is refused without the open waiting on it.
 - **Fixed answers.** A location can return a status with a body, or a
   redirect.
-- **Virtual servers** are chosen by `Host` (exact or `*.suffix`).
+- **Virtual servers** are chosen by `Host` (exact or `*.suffix`, letters
+  compared without case), or by an absolute-form target's authority.
   **Locations** are matched as exact paths first, then by the longest
   prefix. One TLS address serves one certificate (and its ML-DSA twin).
   The standard library's TLS server cannot yet choose a certificate by
@@ -41,7 +45,10 @@ A post-quantum web server and reverse proxy, written in pure NURL.
 - **Strict HTTP/1.1.** Request smuggling is refused at the parser:
   `Content-Length` together with `Transfer-Encoding`, differing
   `Content-Length`s, unknown codings, whitespace before a colon, line
-  folding, bare CR and control bytes in a field.
+  folding, bare CR and control bytes in a field. `Host` must be a host
+  (a name, or an IPv6/IPvFuture literal) with a numeric port, a target
+  holds no fragment, and chunk extensions and trailers follow their
+  grammar.
 - **Every core, as many connections as the host allows.** Each connection
   is a fiber on the M:N runtime, with one worker thread per core. At start
   the open-descriptor limit is raised to the hard limit

@@ -140,6 +140,9 @@ $ `ctx.nu`
     : ~ i e 8
     ~ != ( slice_byte b e ) 13 { = e + e 1 }
     ( bytes_extend_slice o ( slice_window [u] b 8 - e 8 ) )
+    // `HTTP/1.1 204` with no reason is read, but the SP after the code
+    // is the grammar's (RFC 9112 4)
+    ? == e 12 { ( vec_push [u] o 32 ) } {}
     ( bytes_extend_str o `\r\n` )
     : ~ i k 0
     ~ < k n {
@@ -207,7 +210,8 @@ $ `ctx.nu`
         ?? ( tcp_read_into . cx c ub ask ) { T _ → {} F _ → { ^ -1 } }
         = ask ( cx_ub_next ask ( vec_len [u] ub ) )
         : ( Slice u ) s ( slice_from_vec [u] ub )
-        : i r ( ck_scan cs s 0 )
+        // (`cx.out` is not written to: only the framing is checked)
+        : i r ( ck_scan_into cs s 0 F . cx out )
         ? == r -2 { ^ -2 } {}
         ? & > max 0 > . cs data max { ^ -4 } {}
         ? >= r 0 {
@@ -287,6 +291,8 @@ $ `ctx.nu`
     : Upstream cfg ( vec_at [Upstream] . . rt cfg upstreams ui )
     : UpRt u ( vec_at [UpRt] . rt ups ui )
     : i mx . . rt cfg max_body
+    // a HEAD request's answers, the generated ones too, have no body
+    : b ho == . h method ( hd_method_head )
 
     // The body bytes that came with the head.
     : ~ ChunkScan cs ( ck_new )
@@ -300,13 +306,13 @@ $ `ctx.nu`
         = body_done == body_left 0
     } {
         ? . h chunked {
-            : i r ( ck_scan cs ( slice_from_vec [u] rb ) hl )
+            : i r ( ck_scan_into cs ( slice_from_vec [u] rb ) hl F . cx out )
             ? == r -2 {
-                ( sv_simple cx 400 `` `` T F )
+                ( sv_simple cx 400 `` `` T ho )
                 ^ T
             } {}
             ? & > mx 0 > . cs data mx {
-                ( sv_simple cx 413 `` `` T F )
+                ( sv_simple cx 413 `` `` T ho )
                 ^ T
             } {}
             ? >= r 0 { = have - r hl } { = body_done F }
@@ -314,7 +320,7 @@ $ `ctx.nu`
     }
     : ( Slice u ) rbs ( slice_from_vec [u] rb )
     ? ! ( __px_request_head cx rbs h cfg ) {
-        ( sv_simple cx 400 `` `` T F )
+        ( sv_simple cx 400 `` `` T ho )
         ^ T
     } {}
     ( bytes_extend_slice . cx out ( slice_window [u] rbs hl have ) )
@@ -338,7 +344,7 @@ $ `ctx.nu`
     ~ T {
         = attempts + attempts 1
         ? > attempts max_attempts {
-            ( sv_simple cx 502 `` `` T F )
+            ( sv_simple cx 502 `` `` T ho )
             ^ T
         } {}
         // the time now, not the request's start: an attempt may follow
@@ -346,7 +352,7 @@ $ `ctx.nu`
         : i now ( monotonic_ms )
         = k ( up_pick u cfg tried now )
         ? < k 0 {
-            ( sv_simple cx 502 `` `` T F )
+            ( sv_simple cx 502 `` `` T ho )
             ^ T
         } {}
         : UpServer srv ( vec_at [UpServer] . cfg servers k )
@@ -376,7 +382,7 @@ $ `ctx.nu`
             // how much of the request got out before the failure is not
             // known: only one that may be repeated goes again
             ? ! idem {
-                ( sv_simple cx 502 `` `` T F )
+                ( sv_simple cx 502 `` `` T ho )
                 ^ T
             } {}
             continue
@@ -389,14 +395,14 @@ $ `ctx.nu`
                     // the upstream connection, with half a body sent on
                     // it, goes with this scope
                     ( up_end u k )
-                    ( sv_simple cx ? == pr -2 400 413 `` `` T F )
+                    ( sv_simple cx ? == pr -2 400 413 `` `` T ho )
                     ^ T
                 } {}
                 == pr 0
             } ( __px_pump_len cx up body_left )
             ? ! ok {
                 ( up_end u k )
-                ( sv_simple cx 502 `` `` T F )
+                ( sv_simple cx 502 `` `` T ho )
                 ^ T
             } {}
             = body_done T
@@ -407,6 +413,9 @@ $ `ctx.nu`
         ? >= got 0 {
             : i r ( __px_response cx up h got )
             ( up_end u k )
+            // a broken response counts against the server, as a failed
+            // connect does (a client that went away does not)
+            ? != & r 4 0 { ( up_failed u cfg k ( monotonic_ms ) ) } {}
             ? != & r 2 0 {
                 ( up_ok u k )
                 ( up_put_idle u k . cfg keepalive up ( monotonic_ms ) )
@@ -422,17 +431,17 @@ $ `ctx.nu`
             } {}
             ( up_failed u cfg k ( monotonic_ms ) )
             ? | == got -3 == got -4 {
-                ( sv_simple cx ? == got -3 504 502 `` `` T F )
+                ( sv_simple cx ? == got -3 504 502 `` `` T ho )
                 ^ T
             } {}
             ? == got -2 {
-                ( sv_simple cx 502 `` `` T F )
+                ( sv_simple cx 502 `` `` T ho )
                 ^ T
             } {}
             // closed before a byte, on a fresh connection: the next
             // server, if this one may be asked again
             ? ! again {
-                ( sv_simple cx 502 `` `` T F )
+                ( sv_simple cx 502 `` `` T ho )
                 ^ T
             } {}
             = tried | tried ( up_bit k )
@@ -446,6 +455,7 @@ $ `ctx.nu`
 // carry another request.
 @ __px_response inout Cx cx TcpConn up ReqHead h i end0 → i {
     : ~ i end end0
+    : b head_req == . h method ( hd_method_head )
     // interim responses (100, 103) are not forwarded
     : ~ RespHead r @ RespHead { 0 0 0 -1 F F F 0 }
     ~ T {
@@ -453,26 +463,25 @@ $ `ctx.nu`
         ?? ( hd_parse_response b end . cx uhs ) {
             T x → { = r x }
             F _ → {
-                ( sv_simple cx 502 `` `` T F )
-                ^ 1
+                ( sv_simple cx 502 `` `` T head_req )
+                ^ 5
             }
         }
         ? | >= . r status 200 == . r status 101 { break } {}
         ( bytes_drop_front . cx ub end )
         : i got ( __px_read_head cx up )
         ? < got 0 {
-            ( sv_simple cx ? == got -3 504 502 `` `` T F )
-            ^ 1
+            ( sv_simple cx ? == got -3 504 502 `` `` T head_req )
+            ^ 5
         } {}
         = end got
     }
     // an upgrade the client did not get to ask for (Upgrade is not
     // forwarded) is a broken upstream
     ? == . r status 101 {
-        ( sv_simple cx 502 `` `` T F )
-        ^ 1
+        ( sv_simple cx 502 `` `` T head_req )
+        ^ 5
     } {}
-    : b head_req == . h method ( hd_method_head )
     : b no_body | | head_req == . r status 204 == . r status 304
     : i framing ? no_body 0 ? . r chunked 2 ? >= . r clen 0 1 3
     : b client10 == . h minor 0
@@ -483,8 +492,8 @@ $ `ctx.nu`
     : ~ b reuse & ! . r close != framing 3
     : ( Slice u ) hb ( slice_from_vec [u] . cx ub )
     ? ! ( hd_conn_tokens hb . cx uhs . r nhdr . cx cn ) {
-        ( sv_simple cx 502 `` `` T F )
-        ^ 1
+        ( sv_simple cx 502 `` `` T head_req )
+        ^ 5
     } {}
     ( __px_response_head cx hb r framing recode close client10 )
     = . cx status . r status
@@ -507,8 +516,8 @@ $ `ctx.nu`
         : i e ( ck_scan_into cs ( slice_from_vec [u] ub ) end == recode 1 o )
         ? == e -2 {
             // nothing has gone to the client yet: it is told
-            ( sv_simple cx 502 `` `` T F )
-            ^ 1
+            ( sv_simple cx 502 `` `` T head_req )
+            ^ 5
         } {}
         : i upto ? >= e 0 e ( vec_len [u] ub )
         ? == recode 0 { ( bytes_extend_slice o ( slice_window [u] ( slice_from_vec [u] ub ) end - upto end ) ) } {}
@@ -542,7 +551,9 @@ $ `ctx.nu`
                 ? & eof == recode 2 {
                     ?? ( tcp_write_str . cx c `0\r\n\r\n` ) { T _ → { ^ ( __px_bits close F ) } F _ → { ^ 1 } }
                 } {}
-                ^ 1
+                // only a close-delimited body ends by a close
+                ? & eof == framing 3 { ^ 1 } {}
+                ^ 5
             }
         }
         : i n ( vec_len [u] ub )
@@ -554,8 +565,8 @@ $ `ctx.nu`
         } {}
         ? == recode 0 {
             ? == framing 2 {
-                : i e ( ck_scan cs ( slice_from_vec [u] ub ) 0 )
-                ? == e -2 { ^ 1 } {}
+                : i e ( ck_scan_into cs ( slice_from_vec [u] ub ) 0 F o )
+                ? == e -2 { ^ 5 } {}
                 ? >= e 0 {
                     ? < e n { = reuse F ( vec_truncate [u] ub e ) } {}
                     = fin T
@@ -567,7 +578,7 @@ $ `ctx.nu`
             ( vec_clear [u] o )
             ? == recode 1 {
                 : i e ( ck_scan_into cs ( slice_from_vec [u] ub ) 0 T o )
-                ? == e -2 { ^ 1 } {}
+                ? == e -2 { ^ 5 } {}
                 ? >= e 0 {
                     ? < e n { = reuse F } {}
                     = fin T

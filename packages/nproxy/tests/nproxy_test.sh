@@ -130,6 +130,13 @@ expect "If-None-Match: a list, weak" "$(code -H "If-None-Match: \"zz\", W/$ET" "
 expect "If-None-Match: none matching" "$(code -H 'If-None-Match: "zz"' "$H/static/a.txt")" "200"
 expect "redirect keeps the query" "$(curl -s -o /dev/null -w '%{redirect_url}' "$H/static/sub?x=1")" "$H/static/sub/?x=1"
 expect "escaped slash ends a dot-dot" "$(curl -s --path-as-is "$H/static/sub/..%2fa.txt")" "plain file"
+expect "single-dot segment" "$(curl -s --path-as-is "$H/static/./a.txt")" "plain file"
+expect "escaped slash ends a single dot" "$(curl -s --path-as-is "$H/static/.%2fa.txt")" "plain file"
+code --path-as-is "$H/static/sub/." > /dev/null
+expect "a path ending in a single dot: still serving" "$(curl -s "$H/health")" "healthy"
+HEAD413=$(printf 'HEAD /health HTTP/1.1\r\nHost: a\r\nContent-Length: 1048577\r\n\r\n' | curl -s --max-time 3 telnet://127.0.0.1:$P_HTTP || true)
+contains "HEAD over the body limit: 413" "$HEAD413" "HTTP/1.1 413"
+expect "HEAD over the body limit: no body" "$(printf '%s' "$HEAD413" | tr -d '\r' | sed '1,/^$/d' | wc -c | tr -d ' ')" "0"
 TWO=$(printf 'GET /static/a.txt HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\nGET /health HTTP/1.1\r\nHost: a\r\n\r\n' | curl -s --max-time 3 telnet://127.0.0.1:$P_HTTP || true)
 contains "static: Connection: close answered" "$TWO" "plain file"
 lacks "static: Connection: close closes" "$TWO" "healthy"
@@ -154,6 +161,9 @@ expect "chunked body over the limit" "$(head -c 1100000 /dev/zero | curl -s -o /
 expect "body over the limit, fixed answer" "$(head -c 1100000 /dev/zero | curl -s -o /dev/null -w '%{http_code}' --data-binary @- "$H/health")" "413"
 NOHOST=$(printf 'GET /headers HTTP/1.0\r\n\r\n' | curl -s --max-time 3 telnet://127.0.0.1:$P_HTTP || true)
 contains "HTTP/1.0 without Host: the upstream's name" "$NOHOST" "Host: app"
+ABSQ=$(printf 'GET http://a?next=/static/a.txt HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n' | curl -s --max-time 3 telnet://127.0.0.1:$P_HTTP || true)
+contains "absolute form without a path: routed as / (proxied)" "$ABSQ" "HTTP/1.1 200 X"
+lacks "absolute form without a path: not the query's path" "$ABSQ" "plain file"
 ABS=$(printf 'GET http://Target.example:81/headers HTTP/1.1\r\nHost: other\r\nConnection: close\r\n\r\n' | curl -s --max-time 3 telnet://127.0.0.1:$P_HTTP || true)
 contains "absolute form: origin form upstream" "$ABS" "GET /headers HTTP/1.1"
 contains "absolute form: the target's authority as Host" "$ABS" "Host: Target.example:81"
@@ -206,6 +216,15 @@ if command -v openssl > /dev/null; then
     IDLE=$( (printf 'GET / HTTP/1.1\r\nHost: a\r\n\r\n'; sleep 0.5; printf 'GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n'; sleep 1) \
         | openssl s_client -quiet -connect 127.0.0.1:$P_TLS 2>/dev/null | grep -c 'HTTP/1.1 200' || true)
     expect "TLS: keep-alive across a quiet spell" "$IDLE" "2"
+    # the header timeout holds over TLS: the record layer's reads keep the
+    # head's deadline
+    # (the time s_client ends, not the pipeline: its feeder sleeps on)
+    T0=$(date +%s%N)
+    (printf 'GET / HTTP/1.1\r\nHost: a\r\n'; sleep 5) \
+        | { timeout 6 openssl s_client -quiet -connect 127.0.0.1:$P_TLS > /dev/null 2>&1; date +%s%N > "$W/tls_end"; } || true
+    T1=$(( ($(cat "$W/tls_end") - T0) / 1000000 ))
+    [ "$T1" -lt 3500 ] || fail "TLS: unfinished head closed at the header timeout: took ${T1} ms"
+    ok "TLS: unfinished head closed at the header timeout (${T1} ms)"
 fi
 
 # ── access log (flushed every second) ──────────────────────────────

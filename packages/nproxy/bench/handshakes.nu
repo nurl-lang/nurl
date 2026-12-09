@@ -18,16 +18,31 @@ $ `stdlib/std/async.nu`
 $ `stdlib/std/atomic.nu`
 $ `stdlib/std/time.nu`
 
-// One connection, one request, the response read to its close.
-@ __one i port s req → i {
-    : TcpConn c ?? ( tcp_connect_tls `127.0.0.1` port `localhost` 0 ) { T x → x F _ → { ^ -1 } }
+// One connection, one request, the response read to its close, all of
+// it by `until` (monotonic ms): a handshake still going at the end of
+// the run is not counted, and does not stretch the run.
+@ __one i port s req i until → i {
+    : i left - until ( monotonic_ms )
+    ? <= left 0 { ^ -2 } {}
+    : ( Vec u ) no_session ( vec_new [u] )
+    : TcpConn c ?? ( tcp_connect_tls_timeout `127.0.0.1` port `localhost` 0 `` no_session left ) {
+        T x → x
+        F e → { ^ ?? e { NetTimeout → -2 _ → -1 } }
+    }
+    ( tcp_set_read_deadline c until )
     : i g ( tcp_tls_group c )
     // no group: a TLS 1.2 fallback, not the handshake measured here
     ? == g 0 { ^ -1 } {}
     ?? ( tcp_write_str c req ) { T _ → {} F _ → { ^ -1 } }
     : ( Vec u ) got ( vec_new [u] )
     ~ T {
-        ?? ( tcp_read_into c got 4096 ) { T _ → {} F _ → { break } }
+        ?? ( tcp_read_into c got 4096 ) {
+            T _ → {}
+            F e → {
+                ? ?? e { NetTimeout → T _ → F } { ^ -2 } {}
+                break
+            }
+        }
     }
     ? < ( vec_len [u] got ) 12 { ^ -1 } {}
     ^ g
@@ -58,7 +73,9 @@ $ `stdlib/std/time.nu`
         : String r ( string_clone req )
         ( spawn_owned \ → v {
             ~ < ( monotonic_ms ) until {
-                : i g ( __one port ( string_data r ) )
+                : i g ( __one port ( string_data r ) until )
+                // -2: the run ended first (not a failure, not counted)
+                ? == g -2 { break } {}
                 ? < g 0 { ( atomic_add bad 1 ) } {
                     ( atomic_add ok 1 )
                     ? == g 4588 { ( atomic_add pq 1 ) } {}
