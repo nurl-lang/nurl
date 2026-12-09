@@ -395,7 +395,11 @@ theorem stepsK_emb {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bo
     arrival: an `in` one's borrow `lent p`, a `sink` one's value made in its
     register and moved in, `new r; copy p r; off r`). Both runs start at the
     state `pre` leaves, `st0`, which the frame is related to, with the slots
-    `Z0` off there; the execution found is `pre` and then the body's. -/
+    `Z0` off there; the execution found is `pre` and then the body's.
+    The frame is related to an ideal start `a0` that agrees with `st0`
+    (`Ag J []`): where the journal is not compared, `a0` may register
+    what the arrival owns (a `sink` parameter) while the emitted run, which
+    registers nothing, does not. -/
 theorem stepsK_emb_at {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bool}
     {rv : Var → Option Var} (hrv : ∀ x v, rv x = some v → v ∈ R) (I : Mem → SK → Prop)
     (hI : ∀ m s, I m s → (∀ y ∈ S, y < m.nv) ∧ MemCodes P m ∧ TypedAt P m s.stmt ∧
@@ -411,7 +415,8 @@ theorem stepsK_emb_at {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var →
     (hJ : J = true ∨ ∀ ops, D.PathPre cfg 0 ops → ∀ o ∈ ops, ∀ s f, o ≠ .jpush s f)
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
     (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.vars, x ∈ S)
-    {ownMap : Nat → List Nat} (hr : RelK own S R s m st0 ownMap) :
+    {a0 : D.JState} (hag : Ag J [] a0 st0)
+    {ownMap : Nat → List Nat} (hr : RelK own S R s m a0 ownMap) :
     ∃ q b' ownMap' Dd, D.PathPre cfg 0 (pre ++ q) ∧ runJOps (pre ++ q) D.JState.init = some b' ∧
       (∀ d ∈ Dd, d ∉ R) ∧ FrameRelR S R m' (regsOff R (wipeSt Dd b')) ownMap' := by
   obtain ⟨p, a', ow', hlow, hpa, hra, -⟩ :=
@@ -428,8 +433,8 @@ theorem stepsK_emb_at {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var →
       fun o ho => h _ hpq o (List.mem_append_right _ ho)⟩)
   exact ⟨q, b', ow', dead R KC.1, hpq, hqb,
     fun d hd => by simpa using (List.mem_filter.mp hd).2,
-    frameRelR_shRun hsh hKC (runJOps_valsMade valsMade_init hst0) (Ag.refl J [] _) hoff
-      hj hpa hq hf hra⟩
+    frameRelR_shRun hsh hKC (runJOps_valsMade valsMade_init hst0) hag
+      (fun x hx => (hag.flg x (List.not_mem_nil)).trans (hoff x hx)) hj hpa hq hf hra⟩
 
 /-! ## One check for a function
 
@@ -611,7 +616,8 @@ theorem stepsK_lowered_at {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var
     (hend : endB R KC = true) (hJ : (J || noJpushB (cfg.ren sm.φ)) = true)
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
     (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.vars, x ∈ S)
-    {ownMap : Nat → List Nat} (hr : RelK own S R s m st0 ownMap) :
+    {a0 : D.JState} (hag : Ag J [] a0 st0)
+    {ownMap : Nat → List Nat} (hr : RelK own S R s m a0 ownMap) :
     ∃ o b' ownMap' Dd, D.PathPre cfg 0 o ∧
       runJOps (o.map (D.JOp.ren sm.φ)) D.JState.init = some b' ∧
       (∀ d ∈ Dd, d ∉ R) ∧ FrameRelR S R m' (regsOff R (wipeSt Dd b')) ownMap' := by
@@ -624,7 +630,7 @@ theorem stepsK_lowered_at {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var
   obtain ⟨q, b', ow', Dd, hq, hqb, hD, hrel⟩ :=
     stepsK_emb_at hP hrv I hI hstep hpres hb0
       (checkCFG_prefix_flags_ren (D.SlotMap.inj hl) hchk) hpre hst0 hoff he
-      (endB_sound hend) hJ' hrun hIs hwf hcl hS hr
+      (endB_sound hend) hJ' hrun hIs hwf hcl hS hag hr
   obtain ⟨o, ho, ho'⟩ := D.PathPre_ren hq
   exact ⟨o, b', ow', Dd, ho, ho' ▸ hqb, hD, hrel⟩
 

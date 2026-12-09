@@ -334,7 +334,13 @@ public import D.EmbSim
   arrival of borrows only (`lent p` per `in` parameter, `D.Tie.LentInv`): no slot of the body
   owns at the start, so the journal's empty register agrees with the store. A `sink`
   parameter's arrival (`new r; copy p r; off r`) registers nothing, while the store's slot
-  owns: `JReg` does not hold there, and such a record has no start lemma yet.
+  owns. So `D.Tie.stepsK_lowered_at` and `Holds.sim` relate the store to an ideal start
+  that agrees with the emitted state (`Ag J []`): where the journal is not compared it may
+  register what the emitted run does not. `D.Tie.relStart_args` (`D.Tie.ArrInv`) relates a
+  store whose moved-in parameters each own a value (ids allocated, no two sharing one) to
+  `D.Tie.arrIdeal`, the arrival's state with each of them registered, each block's ids those
+  of the value made for it (`D.Tie.ownerOf`); `D.Tie.FnEmb.Holds.sim_args` runs a record with
+  any arrival of borrows and moves (`D.Tie.arrOps`) whose journal is not compared.
 - **D/EmbDefs.lean (AGORA-1127)**: the definitions `FnEmb.ok` and `FnEmb.Holds` reach, moved
   out of the modules that prove things of them (`D.CallStep`, `D.Embed`, `D.Shadow`,
   `D.ShadowEmb`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag`, `D.TieReg`) with their names and

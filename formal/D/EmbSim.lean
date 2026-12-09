@@ -45,8 +45,8 @@ theorem embCfg_some {cfgs : List D.FnCFG} {maps : List D.SlotMap} {ix : Nat} {C 
     its graphs' and maps' checks: the entry block's first `k0` operations
     (the parameters' arrival) run to `st0`, which leaves the slots
     promised off off; and every run of the function's body that ends, from a
-    store related to `st0`, matches a path prefix of the extracted graph from
-    the entry. -/
+    store related to an ideal start `a0` agreeing with `st0` (`Ag E.J []`),
+    matches a path prefix of the extracted graph from the entry. -/
 theorem FnEmb.Holds.sim {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
     {ix : Nat} {fn : Fn} (hH : E.Holds P cfgs maps ix fn) (hchk : D.checkCFGs cfgs = true)
     (hl : maps.all D.Lowers = true) :
@@ -60,8 +60,9 @@ theorem FnEmb.Holds.sim {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Lis
         (_hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) →
           I m'.sweepD s2)
         {m m' : Mem} (_hrun : Steps P m (fnRun fn) (.ok m' .skip)) (_hIs : I m s)
-        (_hS : ∀ x ∈ s.vars, x ∈ S) {ownMap : Nat → List Nat}
-        (_hr : FrameRelR S E.R m st0 ownMap ∧ JReg S m st0 ∧ OwnAgree (ownOf E.own) S m),
+        (_hS : ∀ x ∈ s.vars, x ∈ S) {a0 : D.JState} (_hag : Ag E.J [] a0 st0)
+        {ownMap : Nat → List Nat}
+        (_hr : FrameRelR S E.R m a0 ownMap ∧ JReg S m a0 ∧ OwnAgree (ownOf E.own) S m),
         ∃ o b' ownMap' Dd, D.PathPre f.cfg 0 o ∧
           runJOps (o.map (D.JOp.ren sm.φ)) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R) ∧ FrameRelR S E.R m' (regsOff E.R (wipeSt Dd b')) ownMap' := by
@@ -76,10 +77,10 @@ theorem FnEmb.Holds.sim {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Lis
   have hlw : D.Lowers sm = true :=
     List.all_eq_true.mp hl sm (List.mem_iff_getElem?.mpr ⟨ix, hsm⟩)
   refine ⟨s, f, sm, b, st0, hs, hst, hf, hsm, hb, hst0, hoff, ?_⟩
-  intro hP S I hI hstep hpres m m' hrun hIs hS ownMap hr
+  intro hP S I hI hstep hpres m m' hrun hIs hS a0 hag ownMap hr
   rw [← hst] at hrun
   exact stepsK_lowered_at hP hrv I hI hstep hpres hfc hlw hpre hst0 hoff he hend hJ hrun hIs
-    (SK.WF.of_noMid hmid) (SK.callsB_sound hc) hS ((RelK.of_noMid hmid).mpr hr)
+    (SK.WF.of_noMid hmid) (SK.callsB_sound hc) hS hag ((RelK.of_noMid hmid).mpr hr)
 
 /-- **A frame entered with nothing in it.** No slot of `S` holds anything
     yet and no register is a slot of `S`: the store relates to the journal's
@@ -212,7 +213,7 @@ theorem FnEmb.Holds.sim_lents {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
   refine ⟨s0, f, sm, b, hs0, hst, hf, hsm, hb, ?_⟩
   intro ps hpre hps hP I hI hstep hpres m m' hrun hIs hm
   rw [hpre] at hst0
-  exact hsim hP I hI hstep hpres hrun hIs (fun _ h => h) (ownMap := fun _ => [])
+  exact hsim hP I hI hstep hpres hrun hIs (fun _ h => h) (Ag.refl _ _ _) (ownMap := fun _ => [])
     (relStart_lents hps hst0 hm hd)
 
 /-- **A record, run from an empty frame.** A function whose record has no
@@ -245,7 +246,421 @@ theorem FnEmb.Holds.sim_empty {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
   cases hst0
   refine ⟨s0, f, sm, hs0, hst, hf, hsm, ?_⟩
   intro hP I hI hstep hpres m m' hrun hIs hm
-  exact hsim hP I hI hstep hpres hrun hIs (fun _ h => h) (ownMap := fun _ => [])
+  exact hsim hP I hI hstep hpres hrun hIs (fun _ h => h) (Ag.refl _ _ _) (ownMap := fun _ => [])
     (relStart_empty hm hd)
+
+/-! ## Arrivals that move values in
+
+A `sink` parameter `p` arrives as its value made in a register `r` and moved
+in: `new r; copy p r; off r`. The emitted graph registers nothing there (the
+journal is not compared), but the store's `p` owns, which `JReg` wants
+registered: the frame is related to an ideal start, the emitted state with
+each moved-in parameter registered, which agrees with it (`Ag false []`). -/
+
+/-- One parameter's arrival: `lent p` for an `in` one (`none`), its value
+    made in register `r` and moved in for a `sink` one (`some r`). -/
+def arrOps : Var × Option Var → List D.JOp
+  | (p, none) => [.lent p]
+  | (p, some r) => [.new r, .copy p r, .off r]
+
+/-- The parameters an arrival moves a value into. -/
+def sinksOf (as : List (Var × Option Var)) : List Var :=
+  as.filterMap (fun a => a.2.map (fun _ => a.1))
+
+theorem mem_sinksOf {as : List (Var × Option Var)} {p : Var} :
+    p ∈ sinksOf as ↔ ∃ r, (p, some r) ∈ as := by
+  simp only [sinksOf, List.mem_filterMap, Option.map_eq_some_iff]
+  constructor
+  · rintro ⟨⟨q, o⟩, h, r, ho, rfl⟩
+    cases ho; exact ⟨r, h⟩
+  · rintro ⟨r, h⟩
+    exact ⟨(p, some r), h, r, rfl, rfl⟩
+
+/-- The parameter a block was made for, the first pair holding it. -/
+def ownerOf : List (Var × Nat) → Nat → Option Var
+  | [], _ => none
+  | (p, c) :: bs, b => if c = b then some p else ownerOf bs b
+
+theorem ownerOf_of_mem : ∀ {bs : List (Var × Nat)} {p : Var} {b : Nat},
+    (bs.map Prod.snd).Nodup → (p, b) ∈ bs → ownerOf bs b = some p
+  | [], _, _, _, h => by cases h
+  | (q, c) :: bs, p, b, hn, h => by
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hn
+    rcases List.mem_cons.mp h with h | h
+    · cases h; simp [ownerOf]
+    · have hcb : c ≠ b := fun e => hn.1 ⟨(p, b), h, e.symm⟩
+      simp only [ownerOf, hcb, ↓reduceIte]
+      exact ownerOf_of_mem hn.2 h
+
+/-- The heap ids of what slot `p` holds. -/
+def idsAt (m : Mem) (p : Var) : List Nat :=
+  match m.st p with
+  | some ⟨_, some v⟩ => v.ids
+  | _ => []
+
+/-- What an arrival leaves: the moved-in parameters `bs`, each with the block
+    made for it, live and the only live blocks; no other flag on; nothing
+    registered; every number made, the borrowed ones not live; and no slot
+    outside `S` and the registers `R` given one. -/
+structure ArrInv (S R : List Var) (bs : List (Var × Nat)) (st : D.JState) : Prop where
+  flg : ∀ x, st.fr.flg x = true → x ∈ bs.map Prod.fst
+  live : st.live = bs.map Prod.snd
+  jr : st.jr = []
+  val : ∀ x b, st.fr.val x = some b → b < st.fr.next
+  lent : ∀ b ∈ st.lentB, b < st.fr.next ∧ b ∉ st.live
+  out : ∀ x, x ∉ S → x ∉ R → st.fr.val x = none
+  own : ∀ pb ∈ bs, st.fr.val pb.1 = some pb.2 ∧ st.fr.flg pb.1 = true
+  inS : ∀ pb ∈ bs, pb.1 ∈ S
+  nd1 : (bs.map Prod.fst).Nodup
+  nd2 : (bs.map Prod.snd).Nodup
+
+theorem ArrInv.init (S R : List Var) : ArrInv S R [] D.JState.init where
+  flg := fun _ h => by simp [D.JState.init, D.Fr.init] at h
+  live := rfl
+  jr := rfl
+  val := fun _ _ h => by simp [D.JState.init, D.Fr.init] at h
+  lent := fun _ h => by simp [D.JState.init] at h
+  out := fun _ _ _ => rfl
+  own := fun _ h => by cases h
+  inS := fun _ h => by cases h
+  nd1 := List.nodup_nil
+  nd2 := List.nodup_nil
+
+theorem ArrInv.lt {S R : List Var} {bs : List (Var × Nat)} {st : D.JState}
+    (h : ArrInv S R bs st) {pb : Var × Nat} (hp : pb ∈ bs) : pb.2 < st.fr.next :=
+  h.val _ _ (h.own pb hp).1
+
+theorem ArrInv.step {S R : List Var} {bs : List (Var × Nat)} {st st' : D.JState}
+    (hd : ∀ r ∈ R, r ∉ S) (h : ArrInv S R bs st) {a : Var × Option Var} (haS : a.1 ∈ S)
+    (hab : a.1 ∉ bs.map Prod.fst) (haR : ∀ r, a.2 = some r → r ∈ R)
+    (hrun : runJOps (arrOps a) st = some st') :
+    ArrInv S R (match a.2 with | some _ => (a.1, st.fr.next) :: bs | none => bs) st' := by
+  obtain ⟨p, o⟩ := a
+  simp only at haS hab haR ⊢
+  have hpb : ∀ pb ∈ bs, pb.1 ≠ p := fun pb hm e => hab (List.mem_map.mpr ⟨pb, hm, e⟩)
+  cases o with
+  | none =>
+    simp only [arrOps, runJOps, D.stepJC, Option.bind_some] at hrun
+    cases hrun
+    refine
+      { flg := fun x hx => ?_, live := h.live, jr := h.jr, val := fun x b hx => ?_,
+        lent := fun b hb => ?_, out := fun x hx hxr => ?_, own := fun pb hm => ?_,
+        inS := h.inS, nd1 := h.nd1, nd2 := h.nd2 }
+    · simp only [D.upd] at hx
+      split at hx
+      · cases hx
+      · exact h.flg x hx
+    · show b < st.fr.next + 1
+      simp only [D.upd] at hx
+      split at hx
+      · cases hx; omega
+      · have := h.val x b hx; omega
+    · show b < st.fr.next + 1 ∧ b ∉ st.live
+      rcases List.mem_cons.mp hb with rfl | hb
+      · refine ⟨by omega, fun hl => ?_⟩
+        rw [h.live] at hl
+        obtain ⟨pb, hm, e⟩ := List.mem_map.mp hl
+        have := h.lt hm; omega
+      · have := h.lent b hb; exact ⟨by omega, this.2⟩
+    · have hxp : x ≠ p := fun e => hx (e ▸ haS)
+      show D.upd st.fr.val p (some st.fr.next) x = none
+      simp only [D.upd, hxp, ↓reduceIte]
+      exact h.out x hx hxr
+    · have hq := hpb pb hm
+      show D.upd st.fr.val p _ pb.1 = _ ∧ D.upd st.fr.flg p _ pb.1 = _
+      simp only [D.upd, hq, ↓reduceIte]
+      exact h.own pb hm
+  | some r =>
+    have hr : r ∈ R := haR r rfl
+    have hrS : r ∉ S := hd r hr
+    have hrp : r ≠ p := fun e => hrS (e ▸ haS)
+    have hpr : p ≠ r := fun e => hrp e.symm
+    simp only [arrOps, runJOps, D.stepJC, Option.bind_some] at hrun
+    cases hrun
+    have hnb : ∀ pb ∈ bs, pb.2 ≠ st.fr.next := fun pb hm e => by
+      have := h.lt hm; omega
+    refine
+      { flg := fun x hx => ?_, live := ?_, jr := h.jr, val := fun x b hx => ?_,
+        lent := fun b hb => ?_, out := fun x hx hxr => ?_, own := fun pb hm => ?_,
+        inS := fun pb hm => ?_, nd1 := ?_, nd2 := ?_ }
+    · simp only [D.upd] at hx
+      by_cases hxr : x = r
+      · simp [hxr] at hx
+      · simp only [hxr, ↓reduceIte] at hx
+        by_cases hxp : x = p
+        · simp [hxp]
+        · simp only [hxp, ↓reduceIte] at hx
+          exact List.mem_cons_of_mem _ (h.flg x hx)
+    · show st.fr.next :: st.live = _
+      rw [h.live]; rfl
+    · show b < st.fr.next + 1
+      simp only [D.upd] at hx
+      by_cases hxp : x = p
+      · simp only [hxp, ↓reduceIte] at hx; cases hx; omega
+      · simp only [hxp, ↓reduceIte] at hx
+        by_cases hxr : x = r
+        · simp only [hxr, ↓reduceIte] at hx; cases hx; omega
+        · simp only [hxr, ↓reduceIte] at hx
+          have := h.val x b hx; omega
+    · show b < st.fr.next + 1 ∧ b ∉ st.fr.next :: st.live
+      have := h.lent b hb
+      refine ⟨by omega, fun hl => ?_⟩
+      rcases List.mem_cons.mp hl with e | hl
+      · omega
+      · exact this.2 hl
+    · have hxp : x ≠ p := fun e => hx (e ▸ haS)
+      have hxr' : x ≠ r := fun e => hxr (e ▸ hr)
+      show D.upd (D.upd st.fr.val r (some st.fr.next)) p _ x = none
+      simp only [D.upd, hxp, hxr', ↓reduceIte]
+      exact h.out x hx hxr
+    · rcases List.mem_cons.mp hm with rfl | hm
+      · show D.upd (D.upd st.fr.val r (some st.fr.next)) p
+            ((D.upd st.fr.val r (some st.fr.next)) r) p = some st.fr.next ∧
+          D.upd (D.upd (D.upd st.fr.flg r true) p ((D.upd st.fr.flg r true) r)) r false p = true
+        simp [D.upd, hpr]
+      · have hq := hpb pb hm
+        have hqr : pb.1 ≠ r := fun e => hrS (e ▸ h.inS pb hm)
+        show D.upd (D.upd st.fr.val r _) p _ pb.1 = _ ∧
+          D.upd (D.upd (D.upd st.fr.flg r true) p _) r false pb.1 = _
+        simp only [D.upd, hq, hqr, ↓reduceIte]
+        exact h.own pb hm
+    · rcases List.mem_cons.mp hm with rfl | hm
+      · exact haS
+      · exact h.inS pb hm
+    · exact List.nodup_cons.mpr ⟨hab, h.nd1⟩
+    · refine List.nodup_cons.mpr ⟨fun hm => ?_, h.nd2⟩
+      obtain ⟨pb, hm, e⟩ := List.mem_map.mp hm
+      exact hnb pb hm e
+
+theorem ArrInv.run {S R : List Var} (hd : ∀ r ∈ R, r ∉ S) :
+    ∀ {as : List (Var × Option Var)} {bs : List (Var × Nat)} {st st' : D.JState},
+      (∀ a ∈ as, a.1 ∈ S) → (as.map Prod.fst).Nodup → (∀ a ∈ as, a.1 ∉ bs.map Prod.fst) →
+      (∀ a ∈ as, ∀ r, a.2 = some r → r ∈ R) → ArrInv S R bs st →
+      runJOps (as.flatMap arrOps) st = some st' →
+      ∃ bs', ArrInv S R bs' st' ∧ ∀ p, p ∈ bs'.map Prod.fst ↔ p ∈ bs.map Prod.fst ∨ p ∈ sinksOf as
+  | [], bs, st, st', _, _, _, _, h, hrun => by
+    cases hrun; exact ⟨bs, h, fun p => by simp [sinksOf]⟩
+  | a :: as, bs, st, st', hS, hn, hb, hR, h, hrun => by
+    rw [List.flatMap_cons] at hrun
+    obtain ⟨s1, h1, h2⟩ := runJOps_append_some.mp hrun
+    have hn' := List.nodup_cons.mp (List.map_cons ▸ hn)
+    have hI := h.step hd (hS a List.mem_cons_self) (hb a List.mem_cons_self)
+      (hR a List.mem_cons_self) h1
+    obtain ⟨bs', hI', hbs'⟩ := ArrInv.run hd (fun a h => hS a (List.mem_cons_of_mem _ h)) hn'.2
+      (fun c hc hcm => by
+        have hc1 : c.1 ≠ a.1 := fun e => hn'.1 (List.mem_map.mpr ⟨c, hc, e⟩)
+        revert hcm
+        split
+        · simp only [List.map_cons, List.mem_cons]
+          rintro (e | hm)
+          · exact hc1 e
+          · exact hb c (List.mem_cons_of_mem _ hc) hm
+        · exact hb c (List.mem_cons_of_mem _ hc))
+      (fun c hc => hR c (List.mem_cons_of_mem _ hc)) hI h2
+    refine ⟨bs', hI', fun p => ?_⟩
+    rw [hbs' p]
+    obtain ⟨q, o⟩ := a
+    cases o with
+    | none => simp [sinksOf]
+    | some r =>
+      simp only [sinksOf, List.filterMap_cons, Option.map_some, List.map_cons, List.mem_cons]
+      constructor
+      · rintro ((h | h) | h)
+        · exact .inr (.inl h)
+        · exact .inl h
+        · exact .inr (.inr h)
+      · rintro (h | h | h)
+        · exact .inl (.inr h)
+        · exact .inl (.inl h)
+        · exact .inr h
+
+/-- The ideal start of an arrival: its state with each moved-in parameter
+    registered. -/
+def arrIdeal (bs : List (Var × Nat)) (st : D.JState) : D.JState :=
+  ⟨st.fr, st.live, st.lentB, bs.map (fun pb => (pb.1, pb.1))⟩
+
+theorem arrIdeal_ag (bs : List (Var × Nat)) (st : D.JState) : Ag false [] (arrIdeal bs st) st :=
+  ⟨rfl, rfl, rfl, fun _ _ => rfl, fun _ _ => rfl, fun h => by cases h⟩
+
+/-- **A frame entered by borrows and moves.** The arrival is, per parameter
+    of `as` (each a slot of `S`, no two alike), `lent p` for an `in` one and
+    `new r; copy p r; off r` for a `sink` one, `r` a register. Each moved-in
+    parameter owns a value whose ids are allocated, no two of them sharing
+    an id, and `own` gives it a drop; no other slot of `S` owns, nor does
+    `own` say it does, where it holds anything; no register is a slot of
+    `S`. Then the store relates to the ideal start of the state the arrival
+    runs to: its blocks the moved-in values', each parameter registered. -/
+theorem relStart_args {S R : List Var} {m : Mem} {own : Var → Bool}
+    {as : List (Var × Option Var)} {st0 : D.JState} (hd : ∀ r ∈ R, r ∉ S)
+    (has : ∀ a ∈ as, a.1 ∈ S) (hn : (as.map Prod.fst).Nodup)
+    (hR : ∀ a ∈ as, ∀ r, a.2 = some r → r ∈ R)
+    (hst0 : runJOps (as.flatMap arrOps) D.JState.init = some st0)
+    (hsk : ∀ p ∈ sinksOf as, ∃ v, m.st p = some ⟨true, some v⟩ ∧ own p = true ∧
+      ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
+    (hdj : ∀ p ∈ sinksOf as, ∀ q ∈ sinksOf as, p ≠ q → ∀ i ∈ idsAt m p, i ∉ idsAt m q)
+    (hm : ∀ y ∈ S, y ∉ sinksOf as → ∀ sl, m.st y = some sl → sl.own = false ∧ own y = false) :
+    ∃ a0 ownMap, Ag false [] a0 st0 ∧
+      FrameRelR S R m a0 ownMap ∧ JReg S m a0 ∧ OwnAgree own S m := by
+  obtain ⟨bs, h, hbs⟩ := ArrInv.run hd has hn (fun _ _ h => by cases h) hR (ArrInv.init S R) hst0
+  have hbs' : ∀ p, p ∈ bs.map Prod.fst ↔ p ∈ sinksOf as := fun p => by simpa using hbs p
+  have hpS : ∀ p ∈ bs.map Prod.fst, p ∈ S := fun p hp => by
+    obtain ⟨pb, hm, rfl⟩ := List.mem_map.mp hp; exact h.inS pb hm
+  have hpR : ∀ p ∈ bs.map Prod.fst, p ∉ R := fun p hp hr => hd p hr (hpS p hp)
+  let ownMap : Nat → List Nat := fun b =>
+    match ownerOf bs b with
+    | some p => idsAt m p
+    | none => []
+  have hown : ∀ pb ∈ bs, ownMap pb.2 = idsAt m pb.1 := fun pb hm => by
+    simp only [ownMap, ownerOf_of_mem h.nd2 hm]
+  have hsk' : ∀ pb ∈ bs, ∃ v, m.st pb.1 = some ⟨true, some v⟩ ∧ own pb.1 = true ∧
+      (∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid) ∧ idsAt m pb.1 = v.ids := fun pb hm => by
+    obtain ⟨v, hv, ho, hi⟩ := hsk pb.1 ((hbs' _).mp (List.mem_map_of_mem hm))
+    exact ⟨v, hv, ho, hi, by simp [idsAt, hv]⟩
+  have hlive : ∀ b ∈ st0.live, ∃ pb ∈ bs, pb.2 = b := fun b hb => by
+    rw [h.live] at hb; exact List.mem_map.mp hb
+  have hvalb : ∀ pb ∈ bs, ∀ x b, x ∈ S → st0.fr.val x = some b → st0.fr.flg x = true →
+      b = pb.2 → x = pb.1 := fun pb hm x b _ hx hf e => by
+    obtain ⟨qb, hq, rfl⟩ := List.mem_map.mp (h.flg x hf)
+    have h1 := (h.own qb hq).1
+    rw [hx, e] at h1
+    have h2 := ownerOf_of_mem h.nd2 hm
+    have h3 := ownerOf_of_mem h.nd2 hq
+    rw [← Option.some.inj h1] at h3
+    exact Option.some.inj (h3.symm.trans h2)
+  refine ⟨arrIdeal bs st0, ownMap, arrIdeal_ag bs st0, ⟨hd, fun r hr => ?_,
+    fun r _ b hb => h.val r b hb, h.lent, fun q hq => ?_, ?_, ?_⟩, fun y hy => ?_,
+    fun y hy sl hsl => ?_⟩
+  · show st0.fr.flg r = false
+    cases e : st0.fr.flg r
+    · rfl
+    · exact absurd hr (hpR r (h.flg r e))
+  · obtain ⟨pb, hm, rfl⟩ := List.mem_map.mp hq
+    exact ⟨rfl, h.inS pb hm⟩
+  · show (List.map Prod.fst (bs.map (fun pb => (pb.1, pb.1)))).Nodup
+    rw [List.map_map]; exact h.nd1
+  · show FrameRel S m (scrub R st0.fr) st0.live ownMap
+    exact
+      { nodup := h.live ▸ h.nd2
+        liveMade := fun b hb => by
+          obtain ⟨pb, hm, rfl⟩ := hlive b hb; exact h.lt hm
+        valMade := fun x b hx => by
+          simp only [scrub] at hx
+          split at hx
+          · cases hx
+          · exact h.val x b hx
+        outside := fun x hx => by
+          simp only [scrub]
+          refine ⟨?_, ?_⟩
+          · split
+            · rfl
+            · exact h.out x hx ‹_›
+          · cases e : st0.fr.flg x
+            · rfl
+            · exact absurd (hpS x (h.flg x e)) hx
+        addrLive := fun b hb i hi => by
+          obtain ⟨pb, hm, rfl⟩ := hlive b hb
+          obtain ⟨v, -, -, hv, hids⟩ := hsk' pb hm
+          rw [hown pb hm, hids] at hi
+          exact hv i hi
+        addrDisj := fun b1 hb1 b2 hb2 hne i hi1 hi2 => by
+          obtain ⟨p1, hm1, rfl⟩ := hlive b1 hb1
+          obtain ⟨p2, hm2, rfl⟩ := hlive b2 hb2
+          rw [hown p1 hm1] at hi1
+          rw [hown p2 hm2] at hi2
+          have hne' : p1.1 ≠ p2.1 := fun e => by
+            have a1 := (h.own p1 hm1).1
+            have a2 := (h.own p2 hm2).1
+            rw [e, a2] at a1
+            exact hne (Option.some.inj a1).symm
+          exact hdj p1.1 ((hbs' _).mp (List.mem_map_of_mem hm1)) p2.1
+            ((hbs' _).mp (List.mem_map_of_mem hm2)) hne' i hi1 hi2
+        ownIff := fun x hx => by
+          by_cases hxs : x ∈ bs.map Prod.fst
+          · obtain ⟨pb, hm, rfl⟩ := List.mem_map.mp hxs
+            obtain ⟨v, hv, -, -, hids⟩ := hsk' pb hm
+            rw [hv]
+            have hxR : pb.1 ∉ R := hpR _ hxs
+            refine ⟨pb.2, h.live ▸ List.mem_map_of_mem hm, ?_, (h.own pb hm).2, ?_⟩
+            · simp only [scrub, hxR, ↓reduceIte]; exact (h.own pb hm).1
+            · rw [hown pb hm, hids]
+          · have hfx : st0.fr.flg x = false := by
+              cases e : st0.fr.flg x
+              · rfl
+              · exact absurd (h.flg x e) hxs
+            have hno := hm x hx (fun h' => hxs ((hbs' x).mpr h'))
+            split
+            · rename_i v hxv
+              have := (hno _ hxv).1; cases this
+            · exact hfx
+        held := fun b hb => by
+          obtain ⟨pb, hm, rfl⟩ := hlive b hb
+          obtain ⟨v, hv, -, -, hids⟩ := hsk' pb hm
+          have hxR : pb.1 ∉ R := hpR _ (List.mem_map_of_mem hm)
+          refine ⟨pb.1, h.inS pb hm, v, hv, ?_, (h.own pb hm).2, by rw [hown pb hm, hids]⟩
+          simp only [scrub, hxR, ↓reduceIte]; exact (h.own pb hm).1
+        uniqOwner := fun x y b hx hy hb hxv hxf hyv hyf => by
+          obtain ⟨pb, hm, rfl⟩ := hlive b hb
+          have hxR : x ∉ R := fun hr => hd x hr hx
+          have hyR : y ∉ R := fun hr => hd y hr hy
+          simp only [scrub, hxR, hyR, ↓reduceIte] at hxv hyv
+          exact (hvalb pb hm x _ hx hxv hxf rfl).trans (hvalb pb hm y _ hy hyv hyf rfl).symm }
+  · show OwnBit m y ↔ (y, y) ∈ bs.map (fun pb => (pb.1, pb.1))
+    have hj : (y, y) ∈ bs.map (fun pb => (pb.1, pb.1)) ↔ y ∈ bs.map Prod.fst := by
+      simp only [List.mem_map, Prod.mk.injEq, and_self]
+    rw [hj]
+    constructor
+    · rintro ⟨v, hv⟩
+      by_cases hxs : y ∈ sinksOf as
+      · exact (hbs' y).mpr hxs
+      · have := (hm y hy hxs _ hv).1; cases this
+    · intro hxs
+      obtain ⟨pb, hm, rfl⟩ := List.mem_map.mp hxs
+      obtain ⟨v, hv, -⟩ := hsk' pb hm
+      exact ⟨some v, hv⟩
+  · by_cases hxs : y ∈ sinksOf as
+    · obtain ⟨v, hv, ho, -⟩ := hsk y hxs
+      rw [hv] at hsl; cases hsl; exact ho.symm
+    · rw [(hm y hy hxs sl hsl).1, (hm y hy hxs sl hsl).2]
+
+/-- **A record, run from a frame entered by borrows and moves.** A record
+    whose journal is not compared and whose arrival is, per parameter of
+    `as` (the body's variables, no two alike), `lent p` for an `in` one and
+    its value made in a register and moved in for a `sink` one, run from a
+    store in which each moved-in parameter owns a value (ids allocated, no
+    two sharing one) that `own` drops and no other body variable owns: every
+    run of its body that ends matches a path prefix of the extracted graph
+    from the entry. -/
+theorem FnEmb.Holds.sim_args {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
+    {maps : List D.SlotMap} {ix : Nat} {fn : Fn} (hH : E.Holds P cfgs maps ix fn)
+    (hchk : D.checkCFGs cfgs = true) (hl : maps.all D.Lowers = true) (hJ : E.J = false) :
+    ∃ s f sm b, SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
+      cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧ (f.cfg.ren sm.φ)[0]? = some b ∧
+      ∀ (as : List (Var × Option Var)), b.ops.take E.k0 = as.flatMap arrOps →
+      (∀ a ∈ as, a.1 ∈ s.vars) → (as.map Prod.fst).Nodup →
+      (∀ a ∈ as, ∀ r, a.2 = some r → r ∈ E.R) →
+      ∀ (_hP : ProgOK P) (I : Mem → SK → Prop)
+        (_hI : ∀ m s', I m s' → (∀ y ∈ s.vars, y < m.nv) ∧ MemCodes P m ∧ TypedAt P m s'.stmt ∧
+          CatchOK m s'.stmt)
+        (_hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
+        (_hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) →
+          I m'.sweepD s2)
+        {m m' : Mem} (_hrun : Steps P m (fnRun fn) (.ok m' .skip)) (_hIs : I m s)
+        (_hsk : ∀ p ∈ sinksOf as, ∃ v, m.st p = some ⟨true, some v⟩ ∧ ownOf E.own p = true ∧
+          ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
+        (_hdj : ∀ p ∈ sinksOf as, ∀ q ∈ sinksOf as, p ≠ q → ∀ i ∈ idsAt m p, i ∉ idsAt m q)
+        (_hm : ∀ y ∈ s.vars, y ∉ sinksOf as → ∀ sl, m.st y = some sl →
+          sl.own = false ∧ ownOf E.own y = false),
+        ∃ o b' ownMap' Dd, D.PathPre f.cfg 0 o ∧
+          runJOps (o.map (D.JOp.ren sm.φ)) D.JState.init = some b' ∧
+          (∀ d ∈ Dd, d ∉ E.R) ∧ FrameRelR s.vars E.R m' (regsOff E.R (wipeSt Dd b')) ownMap' := by
+  have hR := hH
+  obtain ⟨s0, hs0, -, -, -, -, -, -, -, -, -, -, hd⟩ := hR
+  obtain ⟨s, f, sm, b, st0, hs, hst, hf, hsm, hb, hst0, -, hsim⟩ := hH.sim hchk hl
+  rw [hs0] at hs; cases hs
+  refine ⟨s0, f, sm, b, hs0, hst, hf, hsm, hb, ?_⟩
+  intro as hpre has hn har hP I hI hstep hpres m m' hrun hIs hsk hdj hm
+  rw [hpre] at hst0
+  obtain ⟨a0, ownMap, hag, hr⟩ := relStart_args hd has hn har hst0 hsk hdj hm
+  exact hsim hP I hI hstep hpres hrun hIs (fun _ h => h) (hJ ▸ hag) hr
 
 end D.Tie
