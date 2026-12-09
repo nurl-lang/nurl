@@ -264,14 +264,37 @@ int main(int argc, char **argv) {
      * the hold on <lock> (nurl_fd_open_sole, asked every 10 ms), with
      * <inherit> 1 makes its handle inherited, and runs `<probe> fakelake
      * <dir> <tag> <other> <ms>`, tied (a kill-on-close job) when <inherit>
-     * is 1. `fakelake` stands in for lake: it first writes <dir>/<tag>.start
-     * with whether the build <other> (its <dir>/<other>.pid) still runs
-     * (asked for up to 5 s: a process being ended is not a build), then its
-     * own pid to <dir>/<tag>.pid, and sleeps <ms>. */
+     * is 1. The moment the hold is had, before the build starts, it writes
+     * <dir>/<tag>.start with whether the build <other> (its <dir>/<other>.pid)
+     * runs at that instant (no wait: an overlap of any length is caught).
+     * `fakelake` stands in for lake: it writes its own pid to <dir>/<tag>.pid
+     * and sleeps <ms>. */
     if (argc == 9 && !strcmp(argv[1], "hold")) {
         int fd;
         while ((fd = nurl_fd_open_sole(argv[2])) == -2) Sleep(10);
         check(fd >= 0, "the hold could not be had");
+        {
+            char path[MAX_PATH + 64];
+            int running = 0;
+            snprintf(path, sizeof path, "%s\\%s.pid", argv[4], argv[6]);
+            FILE *o = fopen(path, "rb");
+            if (o) {
+                unsigned long pid = 0;
+                if (fscanf(o, "%lu", &pid) == 1) {
+                    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)pid);
+                    if (h) {
+                        running = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+                        CloseHandle(h);
+                    }
+                }
+                fclose(o);
+            }
+            snprintf(path, sizeof path, "%s\\%s.start", argv[4], argv[5]);
+            FILE *st = fopen(path, "wb");
+            check(st != NULL, "cannot write the start file");
+            fprintf(st, "other-running=%d\n", running);
+            check(fclose(st) == 0, "cannot close the start file");
+        }
         if (atoi(argv[8])) check(nurl_fd_inherit(fd) == 0, "the hold's handle is not inherited");
         const char *lake[] = {"fakelake", argv[4], argv[5], argv[6], argv[7]};
         long long raw = nurl_proc_run_ex(argv[3], (const char *)lake, 5, "", NULL, 0,
@@ -284,25 +307,6 @@ int main(int argc, char **argv) {
     }
     if (argc == 6 && !strcmp(argv[1], "fakelake")) {
         char path[MAX_PATH + 64], tmp[MAX_PATH + 64];
-        int running = 0;
-        snprintf(path, sizeof path, "%s\\%s.pid", argv[2], argv[4]);
-        FILE *o = fopen(path, "rb");
-        if (o) {
-            unsigned long pid = 0;
-            if (fscanf(o, "%lu", &pid) == 1) {
-                HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)pid);
-                if (h) {
-                    running = WaitForSingleObject(h, 5000) == WAIT_TIMEOUT;
-                    CloseHandle(h);
-                }
-            }
-            fclose(o);
-        }
-        snprintf(path, sizeof path, "%s\\%s.start", argv[2], argv[3]);
-        FILE *s = fopen(path, "wb");
-        check(s != NULL, "cannot write the start file");
-        fprintf(s, "other-running=%d\n", running);
-        check(fclose(s) == 0, "cannot close the start file");
         snprintf(tmp, sizeof tmp, "%s\\%s.pid.tmp", argv[2], argv[3]);
         snprintf(path, sizeof path, "%s\\%s.pid", argv[2], argv[3]);
         FILE *f = fopen(tmp, "wb");

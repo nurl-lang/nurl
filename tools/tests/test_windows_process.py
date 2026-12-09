@@ -98,7 +98,8 @@ class WindowsProcess(unittest.TestCase):
     def second_build_after_first_runner_killed(self, inherit):
         """Two `probe hold` runners of one lock, each starting a stand-in
         lake; the first killed while its lake runs. Answer what the second
-        lake found when it started: whether the first still ran."""
+        runner found the instant it had the hold, before its lake started:
+        whether the first lake still ran."""
         d = self.directory / f'hold-{inherit}'
         d.mkdir()
         lock = d / 'build.lock'
