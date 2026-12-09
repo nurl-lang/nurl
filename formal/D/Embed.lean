@@ -362,10 +362,13 @@ example : (SK.ofStmt (fun _ => [])
     (.block (.seq (.letv 3 (.new .int) (.seq (.assign 2 (.var 3)) (.exit 0))) (.exit 0)))).isSome =
       true := rfl
 
-/-- A view bound for the body after it (a for loop's `slice_from_vec`), and
-    one of a kind the body read does not take (`sat`, an element's view). -/
+/-- A view bound for the body after it (a for loop's `slice_from_vec`), an
+    element of a view (`sat`, lent), and a binding of a kind the body read
+    does not take (`pop`, an element moved out). -/
 example : SK.ofStmt (fun _ => []) (.letv 4 (.view 3) .skip) = some (.letLend 4 (.view 3) .skip) := rfl
-example : SK.ofStmt (fun _ => []) (.letv 4 (.sat 3 (.lit 0)) .skip) = none := rfl
+example : SK.ofStmt (fun _ => []) (.letv 4 (.sat 3 (.lit 0)) .skip) =
+    some (.letLend 4 (.sat 3 (.lit 0)) .skip) := rfl
+example : SK.ofStmt (fun _ => []) (.letv 4 (.pop 3) .skip) = none := rfl
 
 /-- `while T` as `tolean.nu` emits it, a loop in a block whose round is a
     block: `continue` leaves the round's block (`exit 0`), `break` the loop's

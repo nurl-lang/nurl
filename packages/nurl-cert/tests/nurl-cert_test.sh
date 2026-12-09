@@ -2384,6 +2384,13 @@ SG="$TMP/progs/string_grown_by_chars/string_grown_by_chars.cert/Drops.lean"
 if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$SG" && grep -q "drops_embedded :" "$SG"; then
     ok "Phase D: string_grown_by_chars' main, its edits read as SK.edit, is placed in its graph (AGORA-1130)"
 else bad "Phase D: string_grown_by_chars' main is placed in its graph"; grep "embedded" "$SG" | head -4; fi
+# (AGORA-1130) An element read (`vec_at`: `SK.letLend` of `.at`, out of
+# range a panic, which no run that ends normally takes) is lent:
+# vec_elements_read_between_pushes' main is placed in its graph
+SA="$TMP/progs/vec_elements_read_between_pushes/vec_elements_read_between_pushes.cert/Drops.lean"
+if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$SA" && grep -q "drops_embedded :" "$SA"; then
+    ok "Phase D: vec_elements_read_between_pushes' main, its element reads lent, is placed in its graph (AGORA-1130)"
+else bad "Phase D: vec_elements_read_between_pushes' main is placed in its graph"; grep "embedded" "$SA" | head -4; fi
 # A binding to a view (`slice_from_vec`) is read like an expression's
 # (`SK.letLend`): vlen's body is read past it, and the search stops later,
 # at its parameter's entry. A function the translation assumed (a call to a

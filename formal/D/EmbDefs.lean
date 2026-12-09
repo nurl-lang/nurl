@@ -103,21 +103,27 @@ open A2
 
 /-- What a lent binding reads (AGORA-1130): a view of `y`'s elements
     (`slice_from_vec`, `string_data`), a field of the struct `y` (`.fst`,
-    `.snd`), or `y` borrowed (a cursor, a borrowed argument). A2 evaluates
-    each without changing the store, to a value that owns nothing
-    (`EvalR.view`, `.fst`, `.snd`, `.borrowOwn`, `.borrowBor`). -/
+    `.snd`), `y` borrowed (a cursor, a borrowed argument), or an element of
+    the `Vec` or slice `y` (`vec_at`, `slice_at`). A2 evaluates each without
+    changing the store, to a value that owns nothing (`EvalR.view`, `.fst`,
+    `.snd`, `.borrowOwn`, `.borrowBor`, `.at`, `.sat`); an element out of
+    range panics (`.atOOB`, `.satOOB`), and no run through a panic ends
+    normally. -/
 inductive Lend where
   | view (y : Var)
   | fst (y : Var)
   | snd (y : Var)
   | borrow (y : Var)
-  deriving DecidableEq
+  | at (y : Var) (i : Expr)
+  | sat (y : Var) (i : Expr)
 
 def Lend.rhs : Lend → Rhs
   | .view y => .view y
   | .fst y => .fst y
   | .snd y => .snd y
   | .borrow y => .borrow y
+  | .at y i => .at y i
+  | .sat y i => .sat y i
 
 /-- A body with branches, loops and calls, and a call in flight. -/
 inductive SK where
@@ -148,6 +154,9 @@ inductive SK where
       `vec_truncate`, `vec_set` through it, AGORA-1130): the owner's slot is
       given a new value in place, an element taken in owns nothing -/
   | edit (b : Bool) (x : Var) (e : Edit)
+  /-- `panic` (AGORA-1130): no run through it ends normally, so it has no
+      lowering and is placed anywhere -/
+  | panic
 
 def SK.stmt : SK → Stmt
   | .skip => .skip
@@ -169,6 +178,7 @@ def SK.stmt : SK → Stmt
   | .loop s => .loop s.stmt
   | .push x y => .push x y
   | .edit b x e => .edit b x e
+  | .panic => .panic
 
 /-- Nothing in flight anywhere: no call, no destructor. -/
 def SK.noMid : SK → Prop
@@ -191,6 +201,7 @@ def SK.noMid : SK → Prop
   | .loop s => s.noMid
   | .push _ _ => True
   | .edit _ _ _ => True
+  | .panic => True
 
 /-- The journal registration of a call's result, when the callee hands back
     an owned value. -/
@@ -244,6 +255,8 @@ def SK.ofStmt (regs : Var → List Var) : Stmt → Option SK
   | .letv x (.fst y) s => (SK.ofStmt regs s).map (.letLend x (.fst y))
   | .letv x (.snd y) s => (SK.ofStmt regs s).map (.letLend x (.snd y))
   | .letv x (.borrow y) s => (SK.ofStmt regs s).map (.letLend x (.borrow y))
+  | .letv x (.at y i) s => (SK.ofStmt regs s).map (.letLend x (.at y i))
+  | .letv x (.sat y i) s => (SK.ofStmt regs s).map (.letLend x (.sat y i))
   | .letv x (.var y) s => (SK.ofStmt regs s).map (.letVar x y)
   | .ite c a b =>
     match SK.ofStmt regs a, SK.ofStmt regs b with
@@ -258,6 +271,7 @@ def SK.ofStmt (regs : Var → List Var) : Stmt → Option SK
   | .loop s => (SK.ofStmt regs s).map .loop
   | .push x y => some (.push x y)
   | .edit b x e => some (.edit b x e)
+  | .panic => some .panic
   | _ => none
 
 end D.Tie
@@ -450,6 +464,7 @@ def exitOps (own : Var → Bool) : XS → Nat → List D.JOp
     branch whose arms both cannot; a binding or a scope whose body cannot. -/
 def SK.noNormal : SK → Bool
   | .exit _ => true
+  | .panic => true
   | .loop _ => true
   | .seq a b => a.noNormal || b.noNormal
   | .ite _ a b => a.noNormal && b.noNormal
@@ -539,6 +554,8 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
   | edit {Γ : XS} {b : Bool} {x : Var} {e : Edit} {A C : Nat × Nat} {KA KC : SZ}
       {q : List D.JOp} :
       Walk cfg A q C → ShRun J KA [] q KC → EmbE J P cfg own rv Γ (.edit b x e) A KA C KC
+  /-- a panic: no lowering of it ends normally, so it ends anywhere -/
+  | panic {Γ : XS} {A C : Nat × Nat} {KA KC : SZ} : EmbE J P cfg own rv Γ .panic A KA C KC
 
 /-- A set of slots as a number: bit `x` set for each `x` of `l`. The kernel
     tests a bit of a number in one step; it finds a member of a list by
@@ -680,6 +697,7 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
   | _, s, .skip, A, KA, C, KC =>
     match s with
     | .skip => A == C && SM.leB KA KC
+    | .panic => true
     | _ => false
   | Γ, s, .seq B KB ea eb, A, KA, C, KC =>
     match s with

@@ -18,6 +18,14 @@
   - tv_embed reads `.edit` (`TC_EDIT`, `SKN_EDIT`) as it reads a push, and refuses an element that owns.
   - Coverage: 20 → 22 of 66. The mains of `string_grown_by_chars` and `string_grown_by_a_one_field_struct_byte` are now placed; a test pins the first.
 
+- **Phase D reads element reads and panics (AGORA-1130).**
+  - **Element reads:** `Lend` gains `.at y i` (`vec_at`) and `.sat y i` (`slice_at`). A2 evaluates both without changing the store, to an element that owns nothing; out of range they panic (`EvalR.atOOB`, `.satOOB`). `Lend.eval` covers them with no change to its proof.
+  - **Panics:** `D.Tie.SK.panic` is the `panic` statement. It has no lowering: no run through it ends normally, and A2 has no normal step for it but a reap (`panic_lowK`). So `EmbE.panic` places it anywhere, and the check accepts it as `EAE.skip`.
+  - **tv_embed:** reads `.at` and `.sat` as lent bindings and `.panic` as `SKN_PANIC`, which ends wherever its block wants it to. The prescan no longer refuses `.panic`.
+  - **Pinned examples:** `formal/D/EmbCert.lean`'s `.sat` example is now accepted, and its refusal example moves to `.pop` (an element moved out). `formal/D/Embed.lean`'s examples follow.
+  - **Coverage:** 22 → 24 of 66: the mains of `vec_elements_read_between_pushes` and `foreach_summing_a_vec`. A test pins the first.
+  - **Not yet placed:** `vec_numbers_stored_by_index` and `vec_reserved_then_pushed` now stop at "a branch that is not at the end of a block with two successors". nurlc's bounds check before a `vec_set` is not where the term's branch is.
+
 ### Fixed
 
 - **tv_embed: a scope node's slot sets were owned twice.** In `__te_emb`, a scope whose body cannot end normally passed `. rb k1` and `. rb k2` by value into `__te_node`, which stores them, and then returned the same vectors in its `TeR`. The ownership checker on this branch rejects this as a use after a move. It now passes copies (`__te_copy`), as the neighbouring cases already do.

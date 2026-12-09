@@ -610,6 +610,8 @@ theorem SK.ofStmt_sound {regs : Var → List Var} :
     intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
   | edit b x e =>
     intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
+  | panic =>
+    intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
   | _ => intro k h; simp [SK.ofStmt] at h
 
 /-! ### From `D.ShadowEmb` -/
@@ -804,6 +806,7 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   | skip =>
     intro Γ s A C KA KC h
     cases s <;> try exact (Bool.false_ne_true h).elim
+    case panic => exact .panic
     have h : (A == C && SM.leB KA.toM KC.toM) = true := h
     simp only [Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨rfl, hle⟩ := h

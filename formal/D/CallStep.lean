@@ -122,6 +122,7 @@ def SK.vars : SK → List Var
   | .loop s => s.vars
   | .push x y => [x, y]
   | .edit _ x e => x :: e.vars
+  | .panic => []
 
 
 /-- A call or a destructor is in flight only where execution is, and a
@@ -147,6 +148,7 @@ def SK.WF : SK → Prop
   | .loop s => s.noMid
   | .push _ _ => True
   | .edit _ _ _ => True
+  | .panic => True
 
 theorem SK.WF.of_noMid {s : SK} (h : s.noMid) : s.WF := by
   induction s with
@@ -184,6 +186,7 @@ def SK.Calls (P : Prog) (R : List Var) (own : Var → Bool) : SK → Prop
   -- the element owns nothing: it is copied in, no slot is emptied
   | .push _ y => own y = false
   | .edit _ _ e => e.Lends own
+  | .panic => True
 
 /-- The call in flight: its result binding, callee, start store and inside. -/
 def SK.call? : SK → Option (Var × Fn × Mem × Stmt)
@@ -956,6 +959,20 @@ theorem edit_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var →
     exact .inr ⟨.skip, rfl, trivial, trivial, fun _ h => (List.not_mem_nil h).elim, [], st, ow',
       fun _ p2 h2 => by cases h2; exact .edit, rfl, hr', hj', ho'⟩
 
+/-- The step of a panic: none ends normally; only a reap goes in front of it. -/
+theorem panic_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var → Option Var}
+    {m m' : Mem} {s' : Stmt} {st : D.JState} {ownMap : Nat → List Nat}
+    (h : Step P m SK.panic.stmt (.ok m' s')) (hwf : SK.panic.WF)
+    (hcl : SK.panic.Calls P R own) (hS : ∀ z ∈ SK.panic.vars, z ∈ S)
+    (hlt : ∀ y ∈ S, y < m.nv) (hr : RelK own S R .panic m st ownMap) :
+    DeadX s' ∨ ∃ s2 : SK, s2.stmt = s' ∧ s2.WF ∧ s2.Calls P R own ∧ (∀ z ∈ s2.vars, z ∈ S) ∧
+      ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 →
+        LowK P own rv .panic o (ops ++ p2)) ∧
+        runJOps ops st = some st' ∧ RelK own S R s2 m' st' ownMap' := by
+  obtain ⟨hr, hj, ho⟩ : FrameRelR S R m st ownMap ∧ JReg S m st ∧ OwnAgree own S m := hr
+  cases h with
+  | reap hs _ _ => exact .inr (reap_low hwf hs hcl hS hlt hr hj ho)
+
 /-- The step of an assignment from a variable: into an owning slot it drops
     what the slot held and moves the owner in (`drop x; off x; copy x y;
     off y`); into a borrowing one it copies the borrow and runs nothing. -/
@@ -1625,6 +1642,9 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
   | edit =>
     intro m m' s' st ownMap h hwf hcl hS hlt hcd ht hck hnv hh hr
     exact edit_lowK h hwf hcl hS hlt hh hr
+  | panic =>
+    intro m m' s' st ownMap h hwf hcl hS hlt hcd ht hck hnv hh hr
+    exact panic_lowK h hwf hcl hS hlt hr
 
 /-- **A whole run of a body with calls** (`Steps0`), when it ends normally
     (at `skip`; a run that panics is not one), runs one whole way through its

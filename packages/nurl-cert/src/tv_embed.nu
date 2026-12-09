@@ -196,6 +196,9 @@ $ `tv_core.nu`
 : i TC_SND 18
 : i TC_BORROW 19
 : i TC_EDIT 20
+: i TC_PANIC 21
+: i TC_AT 22
+: i TC_SAT 23
 
 // Node `n`'s constructor, as one of `TC_*`.
 @ __te_code TeTerm tm i n → i {
@@ -204,14 +207,16 @@ $ `tv_core.nu`
     : ( Slice u ) t ( string_bytes . tm src )
     : i a h
     : i m ( __te_alen tm h )
-    ? | | < m 4 > m 8 != ( slice_byte t a ) 46 { ^ TC_OTHER } {}
+    ? | | < m 3 > m 8 != ( slice_byte t a ) 46 { ^ TC_OTHER } {}
     // (the candidate by length and second byte, then one comparison)
     : i c1 ( slice_byte t + a 1 )
     : i c2 ( slice_byte t + a 2 )
     : ~ i code TC_OTHER
     : ~ s w ``
+    ? & == m 3 == c1 97 { = code TC_AT = w `.at` } {}
     ? == m 4 {
         ? & == c1 115 == c2 101 { = code TC_SEQ = w `.seq` } {}
+        ? & == c1 115 == c2 97 { = code TC_SAT = w `.sat` } {}
         ? & == c1 115 == c2 110 { = code TC_SND = w `.snd` } {}
         ? == c1 102 { = code TC_FST = w `.fst` } {}
         ? == c1 105 { = code TC_ITE = w `.ite` } {}
@@ -233,6 +238,7 @@ $ `tv_core.nu`
     ? == m 6 {
         ? == c1 119 { = code TC_WHILE = w `.while` } {}
         ? == c1 98 { = code TC_BLOCK = w `.block` } {}
+        ? & == c1 112 == c2 97 { = code TC_PANIC = w `.panic` } {}
     } {}
     ? == m 7 {
         ? == c1 97 { = code TC_ASSIGN = w `.assign` } {}
@@ -433,7 +439,6 @@ $ `tv_core.nu`
     ? == m 6 {
         ? & == c1 115 == c2 99 { ^ ? ( __te_at t k `.scope` ) 1 0 } {}
         ? & == c1 114 == c2 98 { ^ ? ( __te_at t k `.rbind` ) 1 0 } {}
-        ? & == c1 112 == c2 97 { ^ ? ( __te_at t k `.panic` ) 1 0 } {}
         ? & == c1 99 == c2 97 { ^ ? ( __te_at t k `.callc` ) 1 0 } {}
         ? & == c1 116 == c2 97 { ^ ? ( __te_at t k `.takeB` ) 1 0 } {}
         ^ 0
@@ -534,7 +539,7 @@ $ `tv_core.nu`
                 ? & >= f 0 & < f z == ( slice_byte t f ) 46 {
                     : ~ i g + f 1
                     ~ & < g z ! ( __te_punct ( slice_byte t g ) ) { = g + g 1 }
-                    : b ok ? == kind 3 | | | ( __te_at t f `.new ` ) ( __te_at t f `.expr ` ) ( __te_at t f `.var ` ) | | | ( __te_at t f `.view ` ) ( __te_at t f `.fst ` ) ( __te_at t f `.snd ` ) ( __te_at t f `.borrow ` ) | ( __te_at t f `.expr ` ) ( __te_at t f `.var ` )
+                    : b ok ? == kind 3 | | | ( __te_at t f `.new ` ) ( __te_at t f `.expr ` ) ( __te_at t f `.var ` ) | | | ( __te_at t f `.view ` ) ( __te_at t f `.fst ` ) ( __te_at t f `.snd ` ) | | ( __te_at t f `.borrow ` ) ( __te_at t f `.at ` ) ( __te_at t f `.sat ` ) | ( __te_at t f `.expr ` ) ( __te_at t f `.var ` )
                     ? ! ok {
                         : String w ( string_from ? == kind 3 `SK.ofStmt does not read its body: a binding of ` `SK.ofStmt does not read its body: an assignment of ` )
                         ( string_push_str w ( string_data ( string_substr text f - g f ) ) )
@@ -605,6 +610,9 @@ $ `tv_core.nu`
 // borrow, `y` the element taken in (-1: none, a truncation); the owner's
 // slot keeps its block, as a push's does
 : i SKN_EDIT 15
+// `panic` (`SK.panic`): no run through it ends normally, so it is placed
+// anywhere, as an empty body is (`EAE.skip`)
+: i SKN_PANIC 16
 
 // The body's nodes. A binding's body is a `scope` node of its variable (a
 // call's, a scope over `seq skip k`), as `D.Tie.embBX` reads it.
@@ -641,6 +649,7 @@ $ `tv_core.nu`
 @ __te_sk_of TeTerm tm TeSk sk i n → i {
     : i c ( __te_code tm n )
     ? == c TC_SKIP { ^ ( __te_sk_node sk SKN_SKIP 0 0 0 ( vec_new [i] ) -1 -1 ) } {}
+    ? == c TC_PANIC { ^ ( __te_sk_node sk SKN_PANIC 0 0 0 ( vec_new [i] ) -1 -1 ) } {}
     ? | == c TC_SEQ == c TC_ITE {
         : i o ? == c TC_SEQ 1 2
         : i ra ( __te_sk_of tm sk ( __te_kid tm n o ) )
@@ -657,10 +666,11 @@ $ `tv_core.nu`
         : ~ i y 0
         ? == rc TC_NEW { = kind SKN_LETNEW } {}
         ? == rc TC_EXPR { = kind SKN_LETEXPR } {}
-        // (a lent binding, `SK.letLend`: a view, a field read, a borrow, is
+        // (a lent binding, `SK.letLend`: a view, a field read, a borrow, an
+        // element (`.at`, `.sat`: out of range, a panic), is
         // checked as an expression's binding is: the same ideal chunk,
         // `put x`, and a slot that owns nothing)
-        ? | | | == rc TC_VIEW == rc TC_FST == rc TC_SND == rc TC_BORROW { = kind SKN_LETEXPR } {}
+        ? | | | | | == rc TC_VIEW == rc TC_FST == rc TC_SND == rc TC_BORROW == rc TC_AT == rc TC_SAT { = kind SKN_LETEXPR } {}
         ? == rc TC_VAR {
             = kind SKN_LETVAR
             = y ( __te_num tm ( __te_kid tm r 1 ) )
@@ -748,7 +758,7 @@ $ `tv_core.nu`
 // `D.Tie.SK.noNormal`.
 @ __te_no_normal TeSk sk i n → b {
     : i k ( vec_at [i] . sk kind n )
-    ? | == k SKN_EXIT == k SKN_LOOP { ^ T } {}
+    ? | | == k SKN_EXIT == k SKN_LOOP == k SKN_PANIC { ^ T } {}
     ? == k SKN_SEQ { ^ | ( __te_no_normal sk ( vec_at [i] . sk a n ) ) ( __te_no_normal sk ( vec_at [i] . sk b n ) ) } {}
     ? == k SKN_ITE { ^ & ( __te_no_normal sk ( vec_at [i] . sk a n ) ) ( __te_no_normal sk ( vec_at [i] . sk b n ) ) } {}
     ? | | | | == k SKN_SCOPE == k SKN_LETNEW == k SKN_LETEXPR == k SKN_LETVAR == k SKN_LETCALL {
@@ -1676,6 +1686,13 @@ $ `tv_core.nu`
         } {}
         ^ @ TeR { T ai ak ( __te_copy k1 ) ( __te_copy k2 ) ( __te_node c EAN_SKIP 0 0 ( vec_new [i] ) ( vec_new [i] ) none -1 -1 ) }
     } {}
+    ? == kind SKN_PANIC {
+        // (no run through it ends normally: it ends where it is wanted to)
+        : i ci ? want wi ai
+        : i ck ? want wk ak
+        ? wantk { ^ @ TeR { T ci ck ( __te_copy w1 ) ( __te_copy w2 ) ( __te_node c EAN_SKIP 0 0 ( vec_new [i] ) ( vec_new [i] ) none -1 -1 ) } } {}
+        ^ @ TeR { T ci ck ( __te_copy k1 ) ( __te_copy k2 ) ( __te_node c EAN_SKIP 0 0 ( vec_new [i] ) ( vec_new [i] ) none -1 -1 ) }
+    } {}
     ? == kind SKN_SEQ {
         : TeR ra ( __te_emb c sk g ( vec_at [i] . sk a n ) ai ak k1 k2 F 0 0 F ( vec_new [i] ) ( vec_new [i] ) )
         ? ! . ra ok { ^ ra } {}
@@ -1945,7 +1962,11 @@ $ `tv_core.nu`
     : ( Vec TvOp ) q ( vec_at [( Vec TvOp )] . c e_q e )
     : i ea ( vec_at [i] . c e_a e )
     : i eb ( vec_at [i] . c e_b e )
-    ? == ek EAN_SKIP { ^ & == kind SKN_SKIP & & == ai ci == ak ck ( __te_le k1 k2 c1 c2 ) } {}
+    ? == ek EAN_SKIP {
+        // (a panic ends nowhere: any end, any promise)
+        ? == kind SKN_PANIC { ^ T } {}
+        ^ & == kind SKN_SKIP & & == ai ci == ak ck ( __te_le k1 k2 c1 c2 )
+    } {}
     ? == ek EAN_SEQ {
         ? != kind SKN_SEQ { ^ F } {}
         ^ & ( __te_check c sk ( vec_at [i] . sk a n ) g ea ai ak k1 k2 bi bk b1 b2 ) ( __te_check c sk ( vec_at [i] . sk b n ) g eb bi bk b1 b2 ci ck c1 c2 )
@@ -2300,7 +2321,7 @@ $ `tv_core.nu`
     ~ < t0 nsk0 {
         : i kd ( vec_at [i] . sk kind t0 )
         : ~ i bad -1
-        ? ! | | | | | | == kd SKN_SKIP == kd SKN_SEQ == kd SKN_ITE == kd SKN_WHILE == kd SKN_BLOCK == kd SKN_LOOP == kd SKN_EXIT {
+        ? ! | | | | | | | == kd SKN_PANIC == kd SKN_SKIP == kd SKN_SEQ == kd SKN_ITE == kd SKN_WHILE == kd SKN_BLOCK == kd SKN_LOOP == kd SKN_EXIT {
             ? >= ( vec_at [i] . sk x t0 ) nv { = bad ( vec_at [i] . sk x t0 ) } {}
         } {}
         ? & | | | == kd SKN_LETVAR == kd SKN_ASGV == kd SKN_PUSH == kd SKN_EDIT >= ( vec_at [i] . sk y t0 ) nv { = bad ( vec_at [i] . sk y t0 ) } {}

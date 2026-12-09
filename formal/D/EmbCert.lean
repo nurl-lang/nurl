@@ -200,8 +200,8 @@ example : FnEmb.ok
     (.block (.letv 1 (.view 0) (.seq (.assign 2 (.expr (.lit 0))) (.exit 0)))) = true := by
   decide
 
-/-- A binding to a part of a view (`.sat`) is a form `SK.ofStmt` does not
-    read: the same record is refused. -/
+/-- A binding to an element of a view (`.sat`) is a lent binding too
+    (AGORA-1130): the same record is accepted. -/
 example : FnEmb.ok
     { J := false, own := [], rv := [], regs := [], n := 4,
       e := .block (.bind [] (0, 0) (2, 2)
@@ -210,6 +210,19 @@ example : FnEmb.ok
       z0 := [], C := (0, 0), KC := ([1], [1]), R := [] }
     [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
     (.block (.letv 1 (.sat 0 (.lit 0)) (.seq (.assign 2 (.expr (.lit 0))) (.exit 0)))) =
+      true := by
+  decide
+
+/-- An element popped (`.pop`) moves out: a form `SK.ofStmt` does not read,
+    so the same record is refused. -/
+example : FnEmb.ok
+    { J := false, own := [], rv := [], regs := [], n := 4,
+      e := .block (.bind [] (0, 0) (2, 2)
+        (.scope (0, 0) (2, 2) []
+          (.seq (0, 0) (2, 2) (.assign []) (.exit [])))),
+      z0 := [], C := (0, 0), KC := ([1], [1]), R := [] }
+    [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
+    (.block (.letv 1 (.pop 0) (.seq (.assign 2 (.expr (.lit 0))) (.exit 0)))) =
       false := by
   decide
 
