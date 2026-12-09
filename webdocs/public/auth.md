@@ -67,8 +67,13 @@ NURL_TOKEN=<token> nurlpkg publish
 ```
 
 or `POST https://reg.nurl-lang.org/api/v1/publish` with the Bearer token,
-`X-Nurl-Package` / `X-Nurl-Version` headers and the `.tar.gz` as the body —
-`nurlpkg publish` packs the tarball and sends that request for you.
+the `X-Nurl-Package` and `X-Nurl-Version` headers, `X-Nurl-Deps` — the
+package's registry dependencies as a JSON array of `{"name", "req"}`, e.g.
+`[{"name":"json","req":"^0.3"}]`, or `[]` for none — and the `.tar.gz` as
+the body. Leaving `X-Nurl-Deps` out records no dependencies, and a
+published version cannot be changed afterwards. `nurlpkg publish` reads the
+dependencies from `nurl.toml`, packs the tarball and sends that request for
+you.
 
 ### 4. When you are done, revoke it
 

@@ -39,8 +39,30 @@ export const webmcpScript = `(() => {
 
   const text = async (path) => {
     const res = await fetch(path, { headers: { Accept: 'text/markdown, text/plain' } });
-    if (!res.ok) throw new Error(path + ': HTTP ' + res.status);
+    if (!res.ok) throw Object.assign(new Error(path + ': HTTP ' + res.status), { status: res.status });
     return res.text();
+  };
+
+  // A query is whitespace-separated tokens. A word (two or more
+  // characters) matches anywhere, case-insensitively, so "match" finds
+  // "matching". A short token — one character, or symbols only — is NURL
+  // syntax: a type keyword (i, s, Z), an operator (^^, ->, ?), so it
+  // matches only standing alone, case-sensitively.
+  const escapeRe = (t) => t.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&');
+  const matcher = (raw) => {
+    const word = raw.replace(/^[^\\p{L}\\p{N}_]+|[^\\p{L}\\p{N}_]+$/gu, '');
+    if (word.length > 1) return new RegExp(escapeRe(word), 'giu');
+    return new RegExp('(?<![\\\\p{L}\\\\p{N}_])' + escapeRe(raw) + '(?![\\\\p{L}\\\\p{N}_])', 'gu');
+  };
+  const count = (re, s, cap) => {
+    re.lastIndex = 0;
+    let n = 0, first = -1, m;
+    while (n < cap && (m = re.exec(s))) {
+      if (first < 0) first = m.index;
+      n++;
+      if (m[0] === '') re.lastIndex++;
+    }
+    return { n, first };
   };
 
   let pages;
@@ -78,23 +100,21 @@ export const webmcpScript = `(() => {
       },
       annotations: { readOnlyHint: true },
       async execute({ query, limit }) {
-        const terms = String(query || '').toLowerCase().split(/\\W+/).filter((t) => t.length > 1);
-        if (!terms.length) return { error: 'query has no searchable words' };
+        const res = String(query || '').trim().split(/\\s+/).filter(Boolean).map(matcher);
+        if (!res.length) return { error: 'empty query' };
         const scored = (await loadPages()).map((page) => {
-          const title = page.title.toLowerCase();
-          const body = page.body.toLowerCase();
-          let score = 0;
-          for (const t of terms) {
-            if (title.includes(t)) score += 10;
-            let at = body.indexOf(t), n = 0;
-            while (at !== -1 && n < 50) { n++; at = body.indexOf(t, at + t.length); }
-            score += n;
+          let score = 0, first = -1;
+          for (const re of res) {
+            score += 10 * Math.min(count(re, page.title, 1).n, 1);
+            const hit = count(re, page.body, 50);
+            score += hit.n;
+            if (first < 0) first = hit.first;
           }
-          return { page, score };
+          return { page, score, first };
         }).filter((r) => r.score > 0).sort((a, b) => b.score - a.score);
         return {
-          results: scored.slice(0, Math.min(Math.max(Number(limit) || 5, 1), 20)).map(({ page, score }) => {
-            const at = Math.max(0, page.body.toLowerCase().indexOf(terms[0]));
+          results: scored.slice(0, Math.min(Math.max(Number(limit) || 5, 1), 20)).map(({ page, score, first }) => {
+            const at = Math.max(0, first);
             return {
               title: page.title,
               url: location.origin + page.path,
@@ -120,7 +140,14 @@ export const webmcpScript = `(() => {
         try {
           return { url: location.origin + path, markdown: await text(path + '.md') };
         } catch (e) {
-          return { error: 'No docs page at ' + path + '; list_nurl_docs lists them all.' };
+          if (e.status === 404) return { error: 'No docs page at ' + path + '; list_nurl_docs lists them all.' };
+          // Anything else (5xx, rate limit, network) is not a missing page:
+          // say what happened and that a retry may succeed.
+          return {
+            error: e.status ? 'HTTP ' + e.status + ' reading ' + path + '.md' : 'Network error reading ' + path + '.md: ' + e.message,
+            status: e.status || null,
+            retryable: !e.status || e.status === 429 || e.status >= 500,
+          };
         }
       },
     },
