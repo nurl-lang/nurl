@@ -4735,6 +4735,13 @@ unsafe @ note_unsafe_item s pos s what → v {
 : ~ i g_ost 0
 // Did the arm mem_arm_hown last answered for take a payload out of an enum?
 : ~ i g_arm_fresh 0
+// The call whose answer mem_arm_hown last handed back as the arm's bit
+// (`callee`, a non-generic call's own `@.__nurl_retown.N`), `!` for a
+// literal the arm owns outright, `` for any other bit (AGORA-1191).
+: ~ s g_arm_call ``
+// …and the calls (or `!`) of the `?` / `??` join last compiled, when each
+// of its live arms answers by one; `` otherwise (mem_ret_join_own).
+: ~ s g_join_calls ``
 // The `: ~` bindings of the function being compiled whose `__most` is kept.
 : ~ i g_most_n 0
 // Did an arm of the join that last published its ownership
@@ -32155,6 +32162,18 @@ unsafe @ __ws_syncd s f i np → s {
 // template's, as the walk keys some answers by either. This is what
 // answers for a function whose body uses raw memory (PROPOSAL_CORE_IR D2)
 // until its summary is declared in source.
+// Does `f` answer per call whether its result is owned, as its callers'
+// `@.__nurl_retdyn` constant says once every summary is final?
+@ __core_ret_dyn i syms s f → b {
+    ? != 0 ( nurl_sym_len2 g_pending_impl `retdyn##` f ) { ^ T } {}
+    // (Only a function whose join was left to the module's end,
+    // mem_ret_join_own: one whose body marked itself before AGORA-1191
+    // still says so. Others the module's end makes per call are not yet
+    // listed: AGORA-1205.)
+    ? == 0 ( nurl_sym_len2 g_pending_impl `retjoin##` f ) { ^ F } {}
+    ^ ( __hown_dyn syms f )
+}
+
 @ core_print_sum i syms s f i np → v {
     ( __core_o `sum\t` ) ( __core_o f ) ( __core_o `\t` ) ( __core_oi np )
     ( __core_sum_kv `sink` ( __core_tab g_fn_sink f ) )
@@ -32186,7 +32205,11 @@ unsafe @ __ws_syncd s f i np → s {
     ( __core_sum_kv `putback` ( __core_tab g_pending_impl ( nurl_str_cat `putback##` f ) ) )
     ( __core_sum_kv `retpass` ( __core_tab g_pending_impl ( nurl_str_cat `retpass##` f ) ) )
     ( __core_sum_kv `retread` ( __core_tab g_pending_impl ( nurl_str_cat `retread##` f ) ) )
-    ( __core_sum_kv `retdyn` ( __core_tab g_pending_impl ( nurl_str_cat `retdyn##` f ) ) )
+    // (Per call where the module's end says so too - a function handing
+    // back a lending call's result on one path and its own value on
+    // another, __hown_mixed - not only where its body marked itself:
+    // what its callers ask at run time, `@.__nurl_retdyn`; AGORA-1191.)
+    ( __core_sum_kv `retdyn` ? ( __core_ret_dyn syms f ) ( nurl_str_cat `1` `` ) ( nurl_str_cat `` `` ) )
     ( __core_sum_kv `retclo` ( __core_tab g_pending_impl ( nurl_str_cat `retclo##` f ) ) )
     ( __core_sum_kv `retcap` ( __core_tab g_pending_impl ( nurl_str_cat `retcap##` f ) ) )
     ( __core_sum_kv `retcloeff` ( __core_tab g_pending_impl ( nurl_str_cat `retcloeff##` f ) ) )
@@ -48925,6 +48948,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     : s t_vbnm ? == 0 g_did_ret ( __arm_vb_owner syms t_tt0 t_v0 t_retid t_hown ) ``
     // (What that answer hands over, for the join's: agora #594.)
     : s t_h0 ( nurl_str_cat t_hown `` )
+    : s t_call ? == 0 g_did_ret ( nurl_str_cat g_arm_call `` ) ( nurl_str_cat `` `` )
     : s t_ost0 ? == 0 g_did_ret ( nurl_str_cat ( nurl_sym_get g_ost `arm` ) `` ) ( nurl_str_cat `` `` )
     // Does this arm lend a value that owns something? (`&` evaluates both
     // sides: the cheap tests first, nested.)
@@ -49207,6 +49231,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     : s e_vbnm ? == 0 g_did_ret ( __arm_vb_owner syms e_tt0 e_v0 e_retid e_hown ) ``
     // (What that answer hands over, for the join's: agora #594.)
     : s e_h0 ( nurl_str_cat e_hown `` )
+    : s e_call ? == 0 g_did_ret ( nurl_str_cat g_arm_call `` ) ( nurl_str_cat `` `` )
     : s e_ost0 ? == 0 g_did_ret ( nurl_str_cat ( nurl_sym_get g_ost `arm` ) `` ) ( nurl_str_cat `` `` )
     : ~ b e_lends F
     ? == 0 g_did_ret { ? ! ( seq e_hown `true` ) { = e_lends ( __ty_owns et2 syms ) } {} } {}
@@ -49471,6 +49496,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
         `'), so the conditional produces NO value — make the branches agree (e.g. '# T' inside a branch)` )
     } {}
     : ~ s result `undef`
+    = g_join_calls ``
     // Cleared against a nested join's leftover; set below when owned.
     ( nurl_sym_def syms `__last_join_own__` `` )
     ( nurl_sym_def syms `__last_join_vbsel__` `` )
@@ -49533,6 +49559,12 @@ unsafe @ gen_cond i lex i syms i cg → s {
                 // both live arms own: a constant (see the `??` join), and no
                 // phi of constants to emit
                 : b __q_allown & | != 0 tdr ( seq t_hown `true` ) | != 0 edr ( seq e_hown `true` )
+                // (Each live arm's bit a call's own answer, or a literal it
+                // owns: the join answers as those arms' returns would, for
+                // mem_ret_join_own - AGORA-1191.)
+                ? & | != 0 tdr & ( seq t_hown t_h0 ) != 0 ( nurl_str_len t_call ) | != 0 edr & ( seq e_hown e_h0 ) != 0 ( nurl_str_len e_call ) {
+                    = g_join_calls ( __words_join ? == 0 tdr t_call `` ? == 0 edr e_call `` )
+                } {}
                 ? __q_allown { ( nurl_sym_def syms `__last_join_own__` `true` ) } {
                     : s jo ( nurl_cg_reg cg )
                     ( nurl_print `  ` ) ( nurl_print jo ) ( nurl_print ` = phi i1 ` )
@@ -50384,6 +50416,9 @@ unsafe @ gen_match i lex i syms i cg → s {
     // out, a fresh call or literal — phi'd into the join's own flag.
     : ~ s hown_entries ``
     : ~ b any_hown F
+    // (The live arms' calls whose answers are their bits, `!` a literal's;
+    // `-` once an arm's bit is anything else: AGORA-1191.)
+    : ~ s m_calls ``
     // (Each live arm's label, and the bindings arms lent with theirs — a
     // tail's for its block: __vb_tail_takes, agora #807.)
     : ~ s m_lbls ``
@@ -51824,6 +51859,7 @@ unsafe @ gen_match i lex i syms i cg → s {
             : s arm_owner ( mem_arm_string_owner syms cg arm_type arm_tt0 arm_result arm_dup )
             : ~ s arm_hown `false`
             = g_arm_valu ? | m_val m_armq 1 0
+            = g_arm_call ``
             ? == 0 g_did_ret { = arm_hown ( mem_arm_hown syms cg arm_type arm_tt0 arm_v0 arm_retid m_jdepth ) } {}
             : s arm_vbnm ? == 0 g_did_ret ( __arm_vb_owner syms arm_tt0 arm_v0 arm_retid arm_hown ) ``
             = g_arm_valu 0
@@ -51972,6 +52008,7 @@ unsafe @ gen_match i lex i syms i cg → s {
                 = hown_entries ? == 0 ( nurl_str_len hown_entries )
                 ( nurl_str_cat hown_entry `` ) ( nurl_str_cat3 hown_entries `, ` hown_entry )
                 ? ! ( seq arm_hown `false` ) { = any_hown T } {}
+                = m_calls ? & & ( seq arm_hown arm_h0 ) != 0 ( nurl_str_len g_arm_call ) ! ( seq m_calls `-` ) ( __words_join m_calls g_arm_call ) ( nurl_str_cat `-` `` )
                 ? ! ( seq arm_hown `false` ) { = m_ost ( __ost_union m_ost ( __arm_ost_final syms arm_ost0 arm_h0 arm_result arm_hown ) ) } {}
                 ? ! ( __ost_none arm_result ) { = m_allnone F } {}
                 ? ! ( seq arm_owner `null` ) { = any_str_owner T } {}
@@ -52174,6 +52211,7 @@ unsafe @ gen_match i lex i syms i cg → s {
 
     ( nurl_sym_def syms `__last_call_guard__` `` )
     ( nurl_sym_def syms `__last_join_own__` `` )
+    = g_join_calls ``
     ( nurl_sym_def syms `__last_join_vbsel__` `` )
     // Emit phi if every live arm produced a value of one consistent
     // non-void type.  Otherwise the match is treated as a statement.
@@ -52219,6 +52257,9 @@ unsafe @ gen_match i lex i syms i cg → s {
             // (no borrow of the scrutinee its arms read to make it), and no
             // phi of constants to emit.
             : b __m_allown & < ( nurl_str_find hfull `[ false` ) 0 < ( nurl_str_find hfull `[ %` ) 0
+            // (An exhaustive match's fallback edge - a tag no arm names -
+            // is never taken: its `false` answers for no run.)
+            ? & & != 0 ( nurl_str_len m_calls ) ! ( seq m_calls `-` ) | match_exhaustive == 0 ( nurl_str_len fallback_pred ) { = g_join_calls m_calls } {}
             ? __m_allown { ( nurl_sym_def syms `__last_join_own__` `true` ) } {
                 : s own_reg ( nurl_cg_reg cg )
                 ( nurl_print `  ` ) ( nurl_print own_reg ) ( nurl_print ` = phi i1 ` ) ( nurl_print hfull ) ( nurl_print `\n` )
@@ -120237,6 +120278,37 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     ? ! | & & some_own ! rcl jmove ( __phi_lends_params_only syms ) {
         ^ ( nurl_str_cat `true ` ( mem_emit_cloneif cg rty val ? some_own rb `1` ) )
     } {}
+    // A join each of whose live arms hands back a call's own answer, or a
+    // literal it owns (`^ ? c ( string_from a ) ( string_from b )`), and
+    // lends nothing of this frame: it answers as those arms' returns would
+    // (`^ ( g … )` - a callee it hands back, `retvia##`; a value of its
+    // own, `retownnv##`), so whether it answers per call is decided at
+    // module end with every callee's answer final (__hown_mixed). Marked
+    // per call here, every such function published its answer at run time
+    // and every caller read it back, although all its arms own (AGORA-1191).
+    : s jcl g_join_calls
+    : ~ b jrl_done F
+    : ~ s jrl0 ``
+    ? & some_own != 0 ( nurl_str_len jcl ) {
+        = jrl0 ? rcl ( mem_join_local_lend syms cg ) ( __nc_join_local_lend syms lex rty )
+        = jrl_done T
+        ? == 0 ( nurl_str_len jrl0 ) {
+            : s self ( nurl_sym_get syms `__fn_self_name__` )
+            : s rvk ( nurl_str_cat `retvia##` self )
+            : ~ s cs ( nurl_str_cat jcl `` )
+            ~ != 0 ( nurl_str_len cs ) {
+                : s c ( str_first_word cs ) = cs ( str_skip_word cs )
+                ? ( seq c `!` ) { ( nurl_sym_def g_pending_impl ( nurl_str_cat `retownnv##` self ) `1` ) } {
+                    : s rvc ( nurl_sym_get g_pending_impl rvk )
+                    ? ! ( str_contains_word rvc c ) { ( nurl_sym_def g_pending_impl rvk ( __words_join rvc c ) ) } {}
+                }
+            }
+            ( nurl_sym_def g_pending_impl ( nurl_str_cat `retjoin##` self ) `1` )
+            ( mem_ret_param_lend_via syms ( nurl_sym_get syms `__last_join_lend_key__` ) ( nurl_sym_get syms `__last_join_lend_roots__` ) )
+            ( mem_ret_arm_lends_via syms )
+            ^ ( nurl_str_cat3 jo ` ` val )
+        } {}
+    } {}
     ( mem_hown_mark_dyn syms )
     : ~ s v ? & some_own rcl ( mem_emit_cloneif cg rty val ( mem_hown_static syms cg rb ) ) ( nurl_str_cat val `` )
     ( mem_ret_param_lend_via syms ( nurl_sym_get syms `__last_join_lend_key__` ) ( nurl_sym_get syms `__last_join_lend_roots__` ) )
@@ -120244,7 +120316,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     // …unless a lending payload came out of a call over a value this frame
     // owns (`^ ?? ( vec_get v 0 ) { T s → s … }`, v local; an arm's call
     // over one): copied on those paths, which then own it.
-    : s jrl ? rcl ( mem_join_local_lend syms cg ) ( __nc_join_local_lend syms lex rty )
+    : s jrl ? jrl_done jrl0 ? rcl ( mem_join_local_lend syms cg ) ( __nc_join_local_lend syms lex rty )
     ? == 0 ( nurl_str_len jrl ) { ^ ( nurl_str_cat3 ? some_own jo `false` ` ` v ) } {}
     ? ! some_own { ^ ( nurl_str_cat3 jrl ` ` ( mem_emit_cloneif cg rty v jrl ) ) } {}
     : s jc ( nurl_cg_reg cg )
@@ -120924,6 +120996,7 @@ unsafe @ __jpb_note i cg s up → v {
 // answer of it hands over left in g_ost `arm` for the join (agora #594).
 @ mem_arm_hown i syms i cg s ty i tt0 s v0 s retid i jdepth → s {
     = g_arm_fresh 0
+    = g_arm_call ``
     : s r ( mem_arm_hown0 syms cg ty tt0 v0 retid jdepth )
     ? != 0 ( nurl_sym_len syms `__ret_hown_slot__` ) { ( nurl_sym_def g_ost `arm` ( __arm_ost syms r tt0 v0 retid ) ) } {}
     ^ r
@@ -121056,7 +121129,7 @@ unsafe @ __jpb_note i cg s up → v {
     } {}
     // A literal — the arm itself, or a block arm's tail (`T x → { … @ S {
     // … } }`: that one was taken for a borrow, and the value leaked).
-    ? | == tt0 TT_AT == ht TT_AT { ^ ( nurl_str_cat `true` `` ) } {}
+    ? | == tt0 TT_AT == ht TT_AT { = g_arm_call `!` ^ ( nurl_str_cat `true` `` ) } {}
     // An arm that is (or ends in) a `?` / `??` hands over what that join
     // does — per path, when its arms differ.
     ? & | == ht TT_QUEST == ht TT_QUESTQUEST != 0 ( nurl_sym_len syms `__last_join_own__` ) {
@@ -121087,6 +121160,8 @@ unsafe @ __jpb_note i cg s up → v {
                 ^ o2
             } {}
         } {}
+        // (…its arms' calls too, when each answers by one: AGORA-1191.)
+        = g_arm_call g_join_calls
         ^ ( nurl_str_cat ijo `` )
     } {}
     // Prefer the value's explicit lattice element after the context-sensitive
@@ -121112,6 +121187,10 @@ unsafe @ __jpb_note i cg s up → v {
     ? | == tt0 TT_LPAREN == ht TT_LPAREN { ? & ( __arm_call_bit_ok syms )
         | == 0 ( nurl_sym_len syms `__last_call_ret_view__` ) ( __call_answers syms TT_LPAREN ) {
             : s r ( mem_call_retown syms cg )
+            // (A call's own answer, as `^ ( g … )` hands it back: a join of
+            // such arms answers as those returns would, AGORA-1191. Not a
+            // generic's forward, whose lends __retfwd_note follows.)
+            ? & != 0 ( nurl_str_len r ) == 0 ( nurl_sym_len syms `__last_call_forward__` ) { = g_arm_call ( nurl_sym_get syms `__last_call_name__` ) } {}
             ? != 0 ( nurl_str_len r ) { ^ r } {}
         } {} } {}
     ^ ( nurl_str_cat `false` `` )
