@@ -59,8 +59,14 @@
   long as it kept them coming. A read that times out keeps the record's
   bytes, and the next read (a retry) has its own timeout to finish it.
   The clock is read only before a wait. This holds for a TLS connection
-  on a socket, in userspace or with kTLS (where a control record is
-  followed by another receive). A connection over a `TlsTransport`
+  on a socket, in userspace or with kTLS. A kTLS receive never blocks
+  now, on a thread either: the kernel takes in an empty record inside
+  one blocking receive and waits again with the whole timeout, and a
+  control record (a KeyUpdate) is followed by another receive, so a
+  peer sending either held a read past its bound. A receive with nothing
+  to read waits for what is left of the bound. Test:
+  `tls_ktls_read_bound` (a KeyUpdate every 100 ms held a 300 ms read for
+  1.5 s, until the peer closed). A connection over a `TlsTransport`
   keeps its transport's timeout for each `tt_read`, which takes no
   timeout to be given what is left. Under an explicit read deadline,
   every path is bounded by the deadline as a whole. A TLS read that stops on
