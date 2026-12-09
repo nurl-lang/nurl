@@ -4815,17 +4815,6 @@ static inline void nurl__jrnl_forget_body(void *p) {
 }
 __attribute__((noinline))
 static void nurl__jrnl_forget_slow(void *p) { if (nurl__jrnl_cap) nurl__jrnl_forget_body(p); }
-/* `p`'s slice registrations (nurl_journal_push_slice) stop naming its
- * elements: the release that has begun dropping them owns them now, and a
- * drain has only the block left to free (nurl_slice_drop_dtor). */
-__attribute__((noinline, unused))   /* (no caller under __wasi__) */
-static void nurl__jrnl_slice_to_raw(void *p) {
-    if (!p || !nurl__jrnl_live || !nurl__jrnl_cap) return;
-    for (size_t at = nurl__jrnl_buckets[nurl__jrnl_bucket(p)]; at; at = nurl__jrnl[at - 1].next) {
-        NurlJournalEntry *entry = &nurl__jrnl[at - 1];
-        if (entry->ptr == p && entry->n >= 0) { entry->n = -1; entry->drop = NULL; }
-    }
-}
 NURL_TLS_WRAP void nurl_journal_forget(void *p) {
     if (!p || __builtin_expect(!NURL_TLS_LD(size_t, nurl__jrnl_live), 1)) return;
     nurl__jrnl_forget_slow(p);
@@ -11955,6 +11944,11 @@ typedef struct {
     void *own;                    /* a heap buffer of the release's own,
                                    * freed at the end (nurl_vec_move_drop_dtor;
                                    * NULL for its stack buffer) */
+    void *blk;                    /* an owned slice's block, freed at the end
+                                   * only where a panic's drain resumed the
+                                   * release: after a normal return the
+                                   * slice's own release frees it
+                                   * (nurl_slice_drop_dtor) */
 } NurlVecDrain;
 
 /* The end of a release. A whole Vec's release raised the collector's
@@ -12004,6 +11998,7 @@ static void nurl__vec_drain_resume(void *rec) {
         d->elem_drop(e);
     }
     nurl__recover_leave(&frame);
+    if (d->blk) nurl_free(d->blk);
     nurl__vec_drain_end(d);
 }
 
@@ -12020,11 +12015,12 @@ static void nurl__vec_drain_resume(void *rec) {
 __attribute__((no_sanitize("address", "undefined")))
 #endif
 NURL_TLS_FN static void nurl__vec_drain_run(void *ctl, char *base, long long from, long long to,
-                                            void (*elem_drop)(void*), long long elem_size, void *own) {
+                                            void (*elem_drop)(void*), long long elem_size, void *own,
+                                            void *blk) {
     /* (The record first: nothing is then held in a register across the
      * calls below — a thread-local access is one, in a position-
      * independent build.) */
-    NurlVecDrain d = { ctl, base, elem_drop, elem_size, from, to, own };
+    NurlVecDrain d = { ctl, base, elem_drop, elem_size, from, to, own, blk };
     if (d.ctl) {
         /* A whole Vec (nurl_vec_drop_dtor): its buffer and length, read
          * here so that the entry itself keeps no frame. A borrowed view
@@ -12050,7 +12046,7 @@ NURL_TLS_FN static void nurl__vec_drain_run(void *ctl, char *base, long long fro
 NURL_TLS_WRAP void nurl_vec_drop_dtor(void *ctl, void (*elem_drop)(void*), long long elem_size) {
     if (!ctl) return;
     if (__builtin_expect(NURL_TLS_LD(long long, nurl__jrnl_active) != 0, 0) && elem_drop) {
-        nurl__vec_drain_run(ctl, NULL, 0, 0, elem_drop, elem_size, NULL);
+        nurl__vec_drain_run(ctl, NULL, 0, 0, elem_drop, elem_size, NULL, NULL);
         return;
     }
     nurl_vec_drop(ctl, elem_drop, elem_size);
@@ -12062,7 +12058,7 @@ NURL_TLS_WRAP void nurl_vec_drop_range_dtor(void *data, long long from, long lon
                                             void (*elem_drop)(void*), long long elem_size) {
     if (!data || !elem_drop || elem_size <= 0 || from >= to) return;
     if (__builtin_expect(NURL_TLS_LD(long long, nurl__jrnl_active) != 0, 0)) {
-        nurl__vec_drain_run(NULL, (char*)data, from, to, elem_drop, elem_size, NULL);
+        nurl__vec_drain_run(NULL, (char*)data, from, to, elem_drop, elem_size, NULL, NULL);
         return;
     }
     nurl_vec_drop_range(data, from, to, elem_drop, elem_size);
@@ -12074,17 +12070,20 @@ NURL_TLS_WRAP void nurl_vec_drop_range_dtor(void *data, long long from, long lon
  * buffer's journal registration (nurl_journal_push_slice) named its
  * elements, and a drain that met it dropped every one: left so, a panic in
  * the second element's destructor dropped the first again (review of
- * github#2697). So it names the block alone from here on (the drain frees
- * the block; the nurl_free the slice's release makes after this returns
- * ends the registration), and the elements go as a Vec range's do: each is
- * passed before its destructor runs, and a panic in one goes on with the
- * rest, once each. */
+ * github#2697). So the release owns the block and its elements from here
+ * on: the registration ends, and the elements go as a Vec range's do — each
+ * is passed before its destructor runs, and a panic in one goes on with the
+ * rest, once each. The block is the release record's (`blk`): where a panic
+ * resumes the release, the record frees it after the last element; on a
+ * normal return the nurl_free the slice's release makes after this frees
+ * it. (A block no registration named — a slice field of a struct held in
+ * another slice — leaked when its element panicked, review of github#2697.) */
 NURL_TLS_WRAP void nurl_slice_drop_dtor(void *data, long long n,
                                         void (*elem_drop)(void*), long long elem_size) {
     if (!data || n <= 0 || !elem_drop || elem_size <= 0) return;
     if (__builtin_expect(NURL_TLS_LD(long long, nurl__jrnl_active) != 0, 0)) {
-        nurl__jrnl_slice_to_raw(data);
-        nurl__vec_drain_run(NULL, (char*)data, 0, n, elem_drop, elem_size, NULL);
+        nurl__jrnl_forget_slow(data);
+        nurl__vec_drain_run(NULL, (char*)data, 0, n, elem_drop, elem_size, NULL, data);
         return;
     }
     nurl_vec_drop_range(data, 0, n, elem_drop, elem_size);
@@ -12129,7 +12128,7 @@ NURL_TLS_WRAP void nurl_vec_move_drop_dtor(const void *a, long long na, const vo
     *w = v;
     void *own = buf == sbuf ? NULL : buf;
     if (__builtin_expect(NURL_TLS_LD(long long, nurl__jrnl_active) != 0, 0)) {
-        nurl__vec_drain_run(NULL, buf, 0, n, elem_drop, elem_size, own);
+        nurl__vec_drain_run(NULL, buf, 0, n, elem_drop, elem_size, own, NULL);
         return;
     }
     nurl_vec_drop_range(buf, 0, n, elem_drop, elem_size);

@@ -95,8 +95,11 @@ version 2
   a remainder or a shift checked at run time, a float-to-integer
   conversion, a closure capture's taken check; `core_note_panic_point`);
   bit 4 it checks a slice index inline, a read or a store past the end
-  (`core_note_slice_check`, which sets bit 3 as well). `template` is the generic an
-  instance was made from.
+  (`core_note_slice_check`, which sets bit 3 as well). Where the engine
+  decides, the check also stands in the body as `eval call
+  nurl_inline_check` with no operand, a point where the frame may unwind
+  (`eng_unwind_point`); an IR that is printed has no such statement.
+  `template` is the generic an instance was made from.
 - `v` kind: 0 parameter, 1 binding, 2 temporary, 3 capture. Flags: 1
   mutable, 2 `inout`, 4 `sink`, 8 a capture taken by pointer (a `: ~`
   binding the closure assigns, MEMORY.md §2.3). `depth` counts the scopes

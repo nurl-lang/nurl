@@ -2641,7 +2641,13 @@ journal** instead:
 - An owned slice whose elements may run a destructor is released as a
   `Vec`'s elements are: each element is passed before its destructor
   runs, and a panic goes on with the elements after it, once each. The
-  buffer's own record then names the block alone, which the drain frees.
+  release owns the block from its start: the buffer's own record ends, and
+  the block is freed after the last element, whether a panic resumed the
+  release or not. This holds for a slice nested in what is released (a
+  struct's slice field, in a slice of such structs) as for a binding's.
+  A store over one element drops the element it replaces once, by
+  value, after the new one is in the slot: a panic in that destructor
+  finds the slice whole, with the new element in its place.
 - A closure's environment being released is recorded the same way: the
   captures after the one being dropped, and the environment's block, are
   still released if a capture's destructor panics; so is the box of a

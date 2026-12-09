@@ -802,6 +802,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_sm_dyn 0  // the name `dyn` (interned): boxing a value as a trait object
 : ~ i g_sm_memtake 0  // the name `mem_take` (interned): a binding takes over what it read (g_eng_rawwalk, AGORA-877)
 : ~ i g_sm_memforget 0  // the name `mem_forget` (interned): the core IR names the binding it gives up (AGORA-989)
+: ~ i g_sm_inlchk 0  // the name `nurl_inline_check` (interned): a check codegen writes inline stands here (core_note_panic_point)
 : i TG_SC 32
 : i TG_RB 33  // a payload taken out of a temporary: what it holds of itself, of its new holder
 : i TG_CV 34  // a view a closure's body hands back: what it lends of an argument, a capture
@@ -21973,7 +21974,11 @@ unsafe @ eng_byte s w i k → i {
 @ unw_mayp i name → b { ? < name 0 { ^ T } {} ^ ( eng_may_unwind name ) }
 
 // The callee as a finding names it (-1: `the closure`).
-@ unw_fname i name → s { ? < name 0 { ^ `the closure` } {} ^ ( eng_fname name ) }
+@ unw_fname i name → s {
+    ? < name 0 { ^ `the closure` } {}
+    ? == name g_sm_inlchk { ^ `a check at run time (an index, a division)` } {}
+    ^ ( eng_fname name )
+}
 
 @ unw_wv_has i w i x → b {
     ? < w 0 { ^ F } {}
@@ -25903,6 +25908,13 @@ unsafe @ eng_byte s w i k → i {
         : i ops ( wv_new )
         : ~ i j 0
         ~ < j n { ( wv_push ops ( eng_op ( ec + + at 3 j ) ) ) = j + j 1 }
+        ? & == n 0 == name g_sm_inlchk {
+            // A check codegen writes inline (core_note_panic_point): the
+            // frame may unwind here, as at a call that may.
+            ( wv_drop ops )
+            ( eng_unwind_point st name -1 -1 line )
+            ^ g_av_none
+        } {}
         ? & == n 1 == name g_sm_memforget {
             // `( mem_forget x )`: the engine's verdicts stay as they were
             // before the IR named x (AGORA-989); it asks nothing of the
@@ -30629,6 +30641,7 @@ unsafe @ eng_print_types → v {
     = g_sm_dyn ( __core_in `dyn` )
     = g_sm_memtake ( __core_in `mem_take` )
     = g_sm_memforget ( __core_in `mem_forget` )
+    = g_sm_inlchk ( __core_in `nurl_inline_check` )
     ( eng_sq_reset )
     ( __ep_init )
     ( __et_names )
@@ -31096,6 +31109,18 @@ unsafe @ eng_print_types → v {
 // for a call.
 @ core_note_panic_point → v {
     ? != 0 g_core_live { = g_core_fflags | g_core_fflags 8 } {}
+    // (…and where the engine decides, the point itself, as a call of
+    // `nurl_inline_check` with no operand: storage the caller holds may not
+    // view this frame's values across it, as across a call that may unwind
+    // (eng_unwind_point). Only the engine reads it: an IR the engine does not
+    // decide on is printed (`--emit-core`), and there the check is the
+    // statement's own operator, which the certificate's translation reads.)
+    ? & == 1 g_core_live != 0 g_eng_decide {
+        // (interned here: the engine's own names are interned when it starts,
+        // after the IR is built)
+        ? == 0 g_sm_inlchk { = g_sm_inlchk ( __core_in `nurl_inline_check` ) } {}
+        ( core_w CO_EVAL ) ( core_w RV_CALL ) ( core_w g_sm_inlchk ) ( core_w 0 )
+    } {}
     ? != 0 g_fn_unw { ( bck_note_inline_unwind ) } {}
 }
 
@@ -55275,12 +55300,30 @@ unsafe @ __slice_len_comma s t → b {
     ^ ( nurl_str_cat val `` )
 }
 
-// Before an element store into a slice that owns its elements: drop the
-// element the store replaces (slot `gep`).
-@ mem_emit_slice_slot_drop i cg s elem s gep → v {
-    ? ! ( __slice_owns_elems ( nurl_llty elem ) ) { ^ v } {}
-    ( nurl_print `  call void @` ) ( nurl_print ( __slice_drop_request ( nurl_llty elem ) ) ) ( nurl_print `(i8* ` ) ( nurl_print gep )
-    ( nurl_print `, i64 1)` ) ( emit_dbg_eol )
+// An element store into a slice that owns its elements replaces the
+// element in slot `gep`: read here, before the store (the register holding
+// it, `` where the slice owns no elements)…
+@ mem_slice_slot_old i cg s elem s gep → s {
+    : s ell ( nurl_llty elem )
+    ? ! ( __slice_owns_elems ell ) { ^ ( nurl_str_cat `` `` ) } {}
+    : s ov ( nurl_cg_reg cg )
+    ( nurl_print ( __wide_load_ir ov ell gep ) )
+    ^ ov
+}
+
+// …and dropped after it, by value. (Dropped in the slot before the store,
+// the element was still named by the slice's journal registration: a panic
+// in its destructor drained the slice and ran that destructor again, and
+// the new element was owned by nothing. Released as a slice of one, slot
+// 0's release ended the whole slice's registration, and a later panic
+// leaked the other elements. Review of github#2697.)
+@ mem_slice_slot_drop_old i cg s elem s ov → v {
+    ? == 0 ( nurl_str_len ov ) { ^ v } {}
+    : s ell ( nurl_llty elem )
+    ( __handle_drop_ensure ell )
+    ( __dropifv_request ell )
+    ( nurl_print `  call void @__dropifv_` ) ( nurl_print ( __drop_mangle ell ) ) ( nurl_print `(i1 true, ` )
+    ( nurl_print ell ) ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `)` ) ( emit_dbg_eol )
 }
 
 // `@__slice_drop__<m>(i8* data, i64 len)`, which drops each element of type
@@ -90711,13 +90754,18 @@ inline @ gen_field_store i lex i syms i cg → s {
             ( nurl_print `, ` ) ( nurl_print ( nurl_llty ptr_ty ) )
             ( nurl_print ` ` ) ( nurl_print data_ptr )
             ( nurl_print `, i64 ` ) ( nurl_print idx64 ) ( nurl_print `\n` )
-            ( mem_emit_slice_slot_drop cg elem_ty gep )
+            : s __st_old ( mem_slice_slot_old cg elem_ty gep )
             ( mem_ff_putback syms cg gep elem_ty )
             ( nurl_print `  store ` ) ( nurl_print ( nurl_llty elem_ty ) )
             ( nurl_print ` ` ) ( nurl_print rhsc )
             ( nurl_print `, ` ) ( nurl_print ( nurl_llty elem_ty ) )
             ( nurl_print `* ` ) ( nurl_print gep ) ( emit_dbg_line_eol bck_line )
             ( mem_ff_putback_done syms cg )
+            ( mem_slice_slot_drop_old cg elem_ty __st_old )
+            // (…a release the borrow walk sees, as a field read's is
+            // (__udrop_release_tmp): the `% Drop` its elements run is a
+            // call of that drop, review of github#2697.)
+            ? != 0 ( nurl_str_len __st_fl ) { ( __udrop_release_tmp syms pt ) } {}
             ( __mb_slice_tmp_drop cg __st_fl pt pv )
             ^ ( __st_tmp_value syms __st_fl elem_ty rhs )
         }
@@ -90762,13 +90810,18 @@ inline @ gen_field_store i lex i syms i cg → s {
             ( nurl_print `, ` ) ( nurl_print ( nurl_llty ptr_ty ) )
             ( nurl_print ` ` ) ( nurl_print data_ptr )
             ( nurl_print `, i64 ` ) ( nurl_print idx64 ) ( nurl_print `\n` )
-            ( mem_emit_slice_slot_drop cg elem_ty gep )
+            : s __st_old ( mem_slice_slot_old cg elem_ty gep )
             ( mem_ff_putback syms cg gep elem_ty )
             ( nurl_print `  store ` ) ( nurl_print ( nurl_llty elem_ty ) )
             ( nurl_print ` ` ) ( nurl_print rhsc )
             ( nurl_print `, ` ) ( nurl_print ( nurl_llty elem_ty ) )
             ( nurl_print `* ` ) ( nurl_print gep ) ( emit_dbg_line_eol bck_line )
             ( mem_ff_putback_done syms cg )
+            ( mem_slice_slot_drop_old cg elem_ty __st_old )
+            // (…a release the borrow walk sees, as a field read's is
+            // (__udrop_release_tmp): the `% Drop` its elements run is a
+            // call of that drop, review of github#2697.)
+            ? != 0 ( nurl_str_len __st_fl ) { ( __udrop_release_tmp syms pt ) } {}
             ( __mb_slice_tmp_drop cg __st_fl pt pv )
             ^ ( __st_tmp_value syms __st_fl elem_ty rhs )
         }
@@ -113062,6 +113115,13 @@ unsafe @ __hmemo_close s key i mark b r → v {
     ? | != 0 ( nurl_str_starts ty `%Vec__` ) != 0 ( nurl_str_starts ty `%Box__` ) {
         ^ ( __drop_runs_code ( __vec_elem_llvm ty ) )
     } {}
+    // An owned slice (a struct's field, an option's payload) runs what its
+    // elements' drops run. (Answered "no", a struct whose only such part was
+    // a `[Bomb` field was released from a slice of it by the plain loop,
+    // with the buffer's registration naming every struct: a panic in the
+    // second one's inner destructor drained it and dropped the first
+    // again, review of github#2697.)
+    ? ( __owned_slice_ty ty ) { ^ ( __drop_runs_code ( __owned_slice_elem ty ) ) } {}
     // An option's payload, a result's error (as __holds_user_drop reads
     // them), and a closure either holds.
     ? != 0 ( nurl_str_starts ty `{ i1, ` ) {
@@ -131801,6 +131861,8 @@ unsafe @ __fold_byte i p → i {
     // thread crossing that leaves an owner behind; `nurl_cpu_*_missing`: a
     // tier the CPU lacks.)
     ? | | | ( seq nm `nurl_panic` ) ( seq nm `nurl_panic_index` ) ( seq nm `nurl_panic_index_u` ) ( seq nm `nurl_sendck_end` ) { ^ T } {}
+    // (a check codegen writes inline, core_note_panic_point)
+    ? ( seq nm `nurl_inline_check` ) { ^ T } {}
     ? & != 0 ( nurl_str_starts nm `nurl_cpu_` ) != 0 ( nurl_str_ends nm `_missing` ) { ^ T } {}
     // An RwLocked taken by a thread that already holds it for writing.
     ? != 0 ( nurl_str_starts nm `nurl_rwlock_` ) { ^ | ( seq nm `nurl_rwlock_rdlock` ) ( seq nm `nurl_rwlock_wrlock` ) } {}
@@ -131812,10 +131874,18 @@ unsafe @ __fold_byte i p → i {
     ^ | != 0 ( nurl_str_starts nm `nurl_call_code` ) != 0 ( nurl_str_starts nm `nurl_cpu_launch` )
 }
 
+// A drop / clone walk of the runtime's that calls the thunk it is handed:
+// a Vec's, and an owned slice's release (nurl_slice_drop_dtor, which runs
+// the element's drop: not followed, a slice of `[Bomb` was taken for one
+// whose release cannot panic, review of github#2697).
+@ __mp_walk_name s nm → b {
+    ^ | | != 0 ( nurl_str_starts nm `nurl_vec_drop` ) != 0 ( nurl_str_starts nm `nurl_vec_clone` ) ( seq nm `nurl_slice_drop_dtor` )
+}
+
 // A runtime / external function that can start a panic on this thread.
 unsafe @ __mp_runtime_panics s nm i p i le → b {
     // Drop / clone walks that call a thunk; with no thunk they cannot.
-    ? | != 0 ( nurl_str_starts nm `nurl_vec_drop` ) != 0 ( nurl_str_starts nm `nurl_vec_clone` ) {
+    ? ( __mp_walk_name nm ) {
         ^ < ( nurl_memmem_range # s + g_dce_mod p - le p `, ptr null,` 11 ) 0
     } {}
     ? ( rt_starts_panic nm ) { ^ T } {}
@@ -131872,7 +131942,7 @@ unsafe @ __mp_fn_clo_kind i fi → i {
         : s nm ? < c 0 ( nurl_str_cat rest `` ) ( nurl_str_slice rest 0 c )
         = rest ? < c 0 `` ( nurl_str_slice rest + c 1 - - ( nurl_str_len rest ) c 1 )
         ? != 0 ( nurl_str_len nm ) {
-            : b thunked | | != 0 ( nurl_str_starts nm `nurl_vec_drop` ) != 0 ( nurl_str_starts nm `nurl_vec_clone` ) != 0 ( __mp_clo_family nm )
+            : b thunked | ( __mp_walk_name nm ) != 0 ( __mp_clo_family nm )
             : s v ? thunked `?` ? ( __mp_runtime_panics nm 0 0 ) `T` `F`
             ( nurl_println ( nurl_str_cat3 nm ` ` v ) )
         } {}
@@ -131900,7 +131970,7 @@ unsafe @ __mp_callee i cp i le → i {
             = . mp p # u 0
             : i ent ( nurl_sym_int g_dce_map # s + g_dce_mod ts )
             ? >= ent 0 { = . mp p sv ^ ent } {}
-            : b vwalk | != 0 ( nurl_str_starts # s + g_dce_mod ts `nurl_vec_drop` ) != 0 ( nurl_str_starts # s + g_dce_mod ts `nurl_vec_clone` )
+            : b vwalk ( __mp_walk_name # s + g_dce_mod ts )
             = . mp p sv
             // A drop / clone walk runs the thunk it is handed: that thunk is
             // the callee (a module function), no thunk none.

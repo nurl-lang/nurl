@@ -24,10 +24,12 @@
   range, a float-to-integer conversion out of range, a capture read after
   it was given away) panics too, but recorded no such point, so the same
   freed view was accepted across it. Each of these checks now records the
-  point a call that may panic records, and the program is refused with the
-  same message, which now names checks as well as calls. Code that holds no
-  view of a local across such a check is unaffected; a function without an
-  `inout` parameter that can hold a view records nothing (probes
+  point a call that may panic records, in the borrow walk and in the
+  ownership engine that decides by default (a call of `nurl_inline_check`
+  in the engine's IR at the check, never printed by `--emit-core`), and
+  the program is refused with the same message as at such a call, which
+  now names checks as well as calls. Code that holds no view of a local
+  across such a check is unaffected (probes
   `tools/fuzz/holes/inout_holder_viewing_a_callee_local_then_a_slice_index_past_the_end.nu`,
   `…_slice_store_past_the_end.nu`, `…_division_by_zero.nu`).
 - **A slice store checks its index before it makes the value** (AGORA-1189,
@@ -144,7 +146,22 @@
   end and to the temporary a store into a call's slice writes into. The
   release now passes each element before its destructor runs, and a panic
   goes on with the elements after it, once each, as a `Vec`'s release
-  does. The buffer's registration then names the block alone, which the
-  drain frees. A slice of elements that run no destructor of the
-  program's own is released by the same loop as before (probe
-  `tools/fuzz/holes/slice_element_destructor_panics_under_recover_runs_clean.nu`).
+  does. The release owns the block from its start: the buffer's
+  registration ends, and the block is freed after the last element even
+  where a panic resumed the release, so a slice field of a struct held in
+  another slice is freed too. A slice of a struct whose only part with a
+  destructor is such a slice field now takes this release as well (it
+  took the plain loop, and dropped the first struct twice). A store over
+  one element drops the element it replaces once, by value, after the new
+  one is in the slot. It used to drop it in the slot first, where the
+  slice's registration still named it: a panic in its destructor ran that
+  destructor again and leaked the new element (already so on main). And
+  it released it as a slice of one, which under `recover` ended the whole
+  slice's registration at slot 0, so a later panic leaked the other
+  elements. A store into a
+  call's slice now shows the destructors its release runs to the borrow
+  check, as a read out of one does. A slice of elements that run no
+  destructor of the program's own is released by the same loop as before
+  (probes
+  `tools/fuzz/holes/slice_element_destructor_panics_under_recover_runs_clean.nu`,
+  `tools/fuzz/holes/nested_slice_element_destructor_panics_under_recover_runs_clean.nu`).
