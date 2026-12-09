@@ -845,7 +845,7 @@ if (( RUN_TESTS == 1 )); then
     # every index is in range; a loop that shrinks its Vec still stops at
     # the first index past the end (AGORA-1182).
     step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + flag folds IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + nesting limit + large structs byval IR + Vec blocks IR + Vec range versioning IR" \
-        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots lib_root lib_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir
+        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots lib_root lib_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir
 fi
 
 # Both tools are required outputs of a complete toolchain build. Their
