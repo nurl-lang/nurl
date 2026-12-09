@@ -340,7 +340,17 @@ public import D.EmbSim
   store whose moved-in parameters each own a value (ids allocated, no two sharing one) to
   `D.Tie.arrIdeal`, the arrival's state with each of them registered, each block's ids those
   of the value made for it (`D.Tie.ownerOf`); `D.Tie.FnEmb.Holds.sim_args` runs a record with
-  any arrival of borrows and moves (`D.Tie.arrOps`) whose journal is not compared.
+  any arrival of borrows and moves (`D.Tie.arrOps`), nothing moved in where the journal is
+  compared. `FnEmb.ok` decides the arrival too (`D.Tie.arrB`, in `D/EmbCert.lean`): the entry
+  block's first `k0` operations read as one (`D.Tie.arrOf`), each parameter once and a variable
+  of the body, each moved-in one's register a register. So `D.Tie.FnEmb.ok_tied` goes from the
+  booleans a certificate decides (`FnEmb.ok`, `D.checkCFGs`, `D.Lowers`) to the run, with
+  nothing about the record left to assume: what is left is the program's typing, an A2
+  invariant of the run, and the store a call enters with (its moved-in values owned, with ids
+  allocated and no two sharing one, and no other variable of the body owning). A certificate
+  states `drops_embedded` and not the run: stating the run would load A2's semantics and the
+  tie modules into every certificate's check, and the library theorem says the same of every
+  certificate that holds.
 - **D/EmbDefs.lean (AGORA-1127)**: the definitions `FnEmb.ok` and `FnEmb.Holds` reach, moved
   out of the modules that prove things of them (`D.CallStep`, `D.Embed`, `D.Shadow`,
   `D.ShadowEmb`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag`, `D.TieReg`) with their names and

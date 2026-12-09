@@ -2730,6 +2730,26 @@ $ `tv_core.nu`
         ? < ( vec_at [i] rr t ) nv { ^ ( __te_no `a register is a variable of the body` ) } {}
         = t + t 1
     }
+    // (`D.Tie.arrB`: the arrival `__te_k0` read, each parameter once, a
+    // moved-in one's register a register, and none moved in where the
+    // journal is compared; each is a parameter, so a variable of the body)
+    : ( Vec i ) aps ( vec_new [i] )
+    : TvBlock eba ( vec_at [TvBlock] . c cfg 0 )
+    = t 0
+    ~ < t k0 {
+        : TvOp ao ( vec_at [TvOp] . eba ops t )
+        : ~ i ap . ao a
+        ? == . ao kind OP_NEW {
+            = ap . ( vec_at [TvOp] . eba ops + t 1 ) a
+            ? ! ( __te_has rr . ao a ) { ^ ( __te_no `a moved-in parameter's register is no register` ) } {}
+            ? j { ^ ( __te_no `a parameter is moved in where the journal is compared` ) } {}
+            = t + t 3
+        } {
+            = t + t 1
+        }
+        ? ( __te_has aps ap ) { ^ ( __te_no `a parameter arrives twice` ) } {}
+        ( vec_push [i] aps ap )
+    }
     // (`D.Tie.SK.callsB`, and each owned call result made on a register)
     ? ! ( __te_calls_ok c sk root rr ) { ^ ( __te_no `a call or a binding is not as SK.Calls asks` ) } {}
     = t 0

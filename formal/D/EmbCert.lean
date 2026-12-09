@@ -143,6 +143,124 @@ def preB (cfg : D.CFG) (n k0 : Nat) (z0 : List D.Slot) : Bool :=
       | some st => z0.all (fun x => !st.fr.flg x)
       | none => false
 
+/-- One parameter's arrival: `lent p` for an `in` one (`none`), its value
+    made in register `r` and moved in for a `sink` one (`some r`). -/
+def arrOps : Var × Option Var → List D.JOp
+  | (p, none) => [.lent p]
+  | (p, some r) => [.new r, .copy p r, .off r]
+
+/-- The parameters an arrival moves a value into. -/
+def sinksOf (as : List (Var × Option Var)) : List Var :=
+  as.filterMap (fun a => a.2.map (fun _ => a.1))
+
+theorem mem_sinksOf {as : List (Var × Option Var)} {p : Var} :
+    p ∈ sinksOf as ↔ ∃ r, (p, some r) ∈ as := by
+  simp only [sinksOf, List.mem_filterMap, Option.map_eq_some_iff]
+  constructor
+  · rintro ⟨⟨q, o⟩, h, r, ho, rfl⟩
+    cases ho; exact ⟨r, h⟩
+  · rintro ⟨r, h⟩
+    exact ⟨(p, some r), h, r, rfl, rfl⟩
+
+/-- The parameters' arrival read off the operations that open the entry
+    block: `lent p` per `in` parameter, `new r; copy p r; off r` per `sink`
+    one; `none` where they are anything else. -/
+def arrOf : List D.JOp → Option (List (Var × Option Var))
+  | [] => some []
+  | .lent p :: os => (arrOf os).map ((p, none) :: ·)
+  | .new r :: .copy p r' :: .off r'' :: os =>
+    if r' = r ∧ r'' = r then (arrOf os).map ((p, some r) :: ·) else none
+  | _ => none
+
+theorem arrOf_sound : ∀ {os : List D.JOp} {as : List (Var × Option Var)},
+    arrOf os = some as → as.flatMap arrOps = os
+  | [], as, h => by simp [arrOf] at h; subst h; rfl
+  | .lent p :: os, as, h => by
+    simp only [arrOf, Option.map_eq_some_iff] at h
+    obtain ⟨as', h', rfl⟩ := h
+    simp [arrOps, arrOf_sound h']
+  | .new r :: .copy p r' :: .off r'' :: os, as, h => by
+    simp only [arrOf] at h
+    split at h
+    · rename_i hr
+      obtain ⟨rfl, rfl⟩ := hr
+      simp only [Option.map_eq_some_iff] at h
+      obtain ⟨as', h', rfl⟩ := h
+      simp [arrOps, arrOf_sound h']
+    · cases h
+  | .new _ :: [], _, h | .new _ :: .new _ :: _, _, h | .new _ :: .put _ :: _, _, h
+  | .new _ :: .lent _ :: _, _, h | .new _ :: .clr _ :: _, _, h | .new _ :: .sink _ :: _, _, h
+  | .new _ :: .off _ :: _, _, h | .new _ :: .drop _ :: _, _, h
+  | .new _ :: .dropForce _ :: _, _, h | .new _ :: .read _ :: _, _, h
+  | .new _ :: .jpush _ _ :: _, _, h | .new _ :: .jforget _ :: _, _, h
+  | .new _ :: .panicPt :: _, _, h | .new _ :: .copy _ _ :: [], _, h
+  | .new _ :: .copy _ _ :: .new _ :: _, _, h | .new _ :: .copy _ _ :: .put _ :: _, _, h
+  | .new _ :: .copy _ _ :: .lent _ :: _, _, h | .new _ :: .copy _ _ :: .clr _ :: _, _, h
+  | .new _ :: .copy _ _ :: .sink _ :: _, _, h | .new _ :: .copy _ _ :: .copy _ _ :: _, _, h
+  | .new _ :: .copy _ _ :: .drop _ :: _, _, h | .new _ :: .copy _ _ :: .dropForce _ :: _, _, h
+  | .new _ :: .copy _ _ :: .read _ :: _, _, h | .new _ :: .copy _ _ :: .jpush _ _ :: _, _, h
+  | .new _ :: .copy _ _ :: .jforget _ :: _, _, h | .new _ :: .copy _ _ :: .panicPt :: _, _, h
+  | .put _ :: _, _, h | .clr _ :: _, _, h | .sink _ :: _, _, h | .copy _ _ :: _, _, h
+  | .off _ :: _, _, h | .drop _ :: _, _, h | .dropForce _ :: _, _, h | .read _ :: _, _, h
+  | .jpush _ _ :: _, _, h | .jforget _ :: _, _, h | .panicPt :: _, _, h => by
+    simp [arrOf] at h
+
+/-- No slot twice. -/
+def nodupB : List Var → Bool
+  | [] => true
+  | x :: xs => !xs.contains x && nodupB xs
+
+theorem nodupB_sound : ∀ {l : List Var}, nodupB l = true → l.Nodup
+  | [], _ => List.nodup_nil
+  | x :: xs, h => by
+    simp only [nodupB, Bool.and_eq_true, Bool.not_eq_true'] at h
+    refine List.nodup_cons.mpr ⟨fun hm => ?_, nodupB_sound h.2⟩
+    have := h.1
+    rw [List.contains_iff_mem.mpr hm] at this
+    cases this
+
+/-- The parameters' arrival, checked: the first `k0` operations of the
+    entry block read as one (`arrOf`), each parameter once and a variable of
+    the body (`vs`), each moved-in one's register a register (`R`), and no
+    parameter moved in where the journal is compared (`J`): the run theorem
+    relates such a store to the arrival's state with the moved-in
+    parameters registered, which only an uncompared journal allows. -/
+def arrB (cfg : D.CFG) (k0 : Nat) (J : Bool) (vs R : List Var) : Bool :=
+  match cfg[0]? with
+  | none => false
+  | some b =>
+    match arrOf (b.ops.take k0) with
+    | none => false
+    | some as =>
+      nodupB (as.map Prod.fst) &&
+        as.all (fun a => vs.contains a.1 &&
+          (match a.2 with
+           | some r => R.contains r
+           | none => true)) &&
+        (!J || (sinksOf as).isEmpty)
+
+theorem arrB_sound {cfg : D.CFG} {k0 : Nat} {J : Bool} {vs R : List Var}
+    (h : arrB cfg k0 J vs R = true) :
+    ∃ b as, cfg[0]? = some b ∧ b.ops.take k0 = as.flatMap arrOps ∧ (as.map Prod.fst).Nodup ∧
+      (∀ a ∈ as, a.1 ∈ vs) ∧ (∀ a ∈ as, ∀ r, a.2 = some r → r ∈ R) ∧
+      (J = false ∨ sinksOf as = []) := by
+  unfold arrB at h
+  split at h
+  · cases h
+  · rename_i b hb
+    split at h
+    · cases h
+    · rename_i as has
+      simp only [Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true',
+        List.isEmpty_iff] at h
+      obtain ⟨⟨hn, ha⟩, hJ⟩ := h
+      refine ⟨b, as, hb, (arrOf_sound has).symm, nodupB_sound hn, fun a hm => ?_,
+        fun a hm r hr => ?_, hJ⟩
+      · simpa using (ha a hm).1
+      · have := (ha a hm).2
+        rw [hr] at this
+        simpa using this
+
 /-- The checks of one function, against its term `fn` and graph `ix`: what a
     call runs of it (`fnRun`) is read (`SK.ofStmt`), embedded from where its
     parameters have arrived (`preB`, `embBE`) to a returning block's end
@@ -160,7 +278,8 @@ def FnEmb.ok (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.SlotMap
       retAtB (embCfg cfgs maps ix) E.C && endB E.R E.KC &&
         (E.J || noJpushB (embCfg cfgs maps ix)) &&
       s.callsB P E.R (ownOf E.own) && E.rv.all (fun p => E.R.contains p.2) &&
-      s.vars.all (fun v => !E.R.contains v)
+      s.vars.all (fun v => !E.R.contains v) &&
+      arrB (embCfg cfgs maps ix) E.k0 E.J s.vars E.R
   | none => false
 
 theorem preB_sound {cfg : D.CFG} {n k0 : Nat} {z0 : List D.Slot} (h : preB cfg n k0 z0 = true) :
@@ -200,7 +319,10 @@ def FnEmb.Holds (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.Slot
     RetAt (embCfg cfgs maps ix) E.C ∧ endB E.R E.KC = true ∧
     (E.J || noJpushB (embCfg cfgs maps ix)) = true ∧
     s.callsB P E.R (ownOf E.own) = true ∧ (∀ x v, rvOf E.rv x = some v → v ∈ E.R) ∧
-    (∀ r ∈ E.R, r ∉ s.vars)
+    (∀ r ∈ E.R, r ∉ s.vars) ∧
+    (∃ b as, (embCfg cfgs maps ix)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps ∧
+      (as.map Prod.fst).Nodup ∧ (∀ a ∈ as, a.1 ∈ s.vars) ∧
+      (∀ a ∈ as, ∀ r, a.2 = some r → r ∈ E.R) ∧ (E.J = false ∨ sinksOf as = []))
 
 /-- **The record's check is sound.** -/
 theorem FnEmb.ok_sound {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
@@ -210,10 +332,10 @@ theorem FnEmb.ok_sound {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List
   split at h
   · rename_i s hs
     simp only [Bool.and_eq_true] at h
-    obtain ⟨⟨⟨⟨⟨⟨⟨hp, he⟩, hret⟩, hend⟩, hJ⟩, hc⟩, hrv⟩, hR⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hp, he⟩, hret⟩, hend⟩, hJ⟩, hc⟩, hrv⟩, hR⟩, ha⟩ := h
     obtain ⟨hst, hmid⟩ := SK.ofStmt_sound hs
     refine ⟨s, hs, hst, hmid, preB_sound hp, he, embBE_sound he, retAtB_sound hret, hend, hJ, hc,
-      fun x v hx => ?_, fun r hr hv => ?_⟩
+      fun x v hx => ?_, fun r hr hv => ?_, arrB_sound ha⟩
     rotate_left
     · have := List.all_eq_true.mp hR r hv
       simp [hr] at this
@@ -233,6 +355,14 @@ theorem FnEmb.ok_sound {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List
   · cases h
 
 /-! ## Checks -/
+
+/-- The arrival check: a `sink` parameter moved in on a register, an `in`
+    one borrowed, accepted; a parameter arriving twice, or moved in where
+    the journal is compared, refused. -/
+example : arrB [⟨[.new 4, .copy 0 4, .off 4, .lent 1, .read 0], [], true⟩] 4 false [0, 1] [4] =
+    true := by decide
+example : arrB [⟨[.lent 0, .lent 0], [], true⟩] 2 false [0] [] = false := by decide
+example : arrB [⟨[.new 4, .copy 0 4, .off 4], [], true⟩] 3 true [0] [4] = false := by decide
 
 /-- A function with no parameters and the body `s`, for the checks below. -/
 private def bodyFn (s : Stmt) : Fn :=
