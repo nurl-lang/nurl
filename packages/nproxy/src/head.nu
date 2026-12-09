@@ -392,15 +392,12 @@ $ `stdlib/core/slice.nu`
     : i e + off len
     : ~ i k off
     ? & < k e == ( slice_byte b k ) 91 {
-        // [IPv6 or IPvFuture]: hex digits, `:`, `.`, and IPvFuture's
-        // reg-name bytes
+        // [ IPv6address / IPvFuture ]
         = k + k 1
-        ~ & < k e != ( slice_byte b k ) 93 {
-            : i c ( slice_byte b k )
-            ? ! | == c 58 ( __hd_reg_byte c ) { ^ F } {}
-            = k + k 1
-        }
+        : i ls k
+        ~ & < k e != ( slice_byte b k ) 93 { = k + k 1 }
         ? >= k e { ^ F } {}
+        ? ! ( __hd_ip_literal b ls k ) { ^ F } {}
         = k + k 1
     } {
         ~ & < k e != ( slice_byte b k ) 58 {
@@ -425,6 +422,86 @@ $ `stdlib/core/slice.nu`
         = k + k 1
     }
     ^ T
+}
+
+// Is b[s..e) the inside of an IP-literal (RFC 3986 3.2.2)?
+//   IPvFuture   = "v" 1*HEXDIG "." 1*( unreserved / sub-delims / ":" )
+//   IPv6address = up to 8 groups of 1-4 hex digits, `::` once for a run
+//                 of zero groups, the last 2 groups maybe an IPv4 address
+@ __hd_ip_literal ( Slice u ) b i s i e → b {
+    ? >= s e { ^ F } {}
+    : i c0 | ( slice_byte b s ) 32
+    ? == c0 118 {
+        : ~ i k + s 1
+        ~ & < k e >= ( __hd_hex ( slice_byte b k ) ) 0 { = k + k 1 }
+        ? | == k + s 1 | >= k e != ( slice_byte b k ) 46 { ^ F } {}
+        = k + k 1
+        ? >= k e { ^ F } {}
+        ~ < k e {
+            : i c ( slice_byte b k )
+            ? ! | == c 58 ( __hd_reg_byte c ) { ^ F } {}
+            = k + k 1
+        }
+        ^ T
+    } {}
+    : ~ i k s
+    : ~ i groups 0
+    : ~ b gap F
+    ? & < + k 1 e & == ( slice_byte b k ) 58 == ( slice_byte b + k 1 ) 58 {
+        = gap T
+        = k + k 2
+    } {
+        ? == ( slice_byte b k ) 58 { ^ F } {}
+    }
+    ~ < k e {
+        : i gs k
+        ~ & < k e & < - k gs 5 >= ( __hd_hex ( slice_byte b k ) ) 0 { = k + k 1 }
+        ? & < k e == ( slice_byte b k ) 46 {
+            // an IPv4 address ends it
+            ? ! ( __hd_ipv4 b gs e ) { ^ F } {}
+            = groups + groups 2
+            = k e
+            break
+        } {}
+        : i gl - k gs
+        ? | == gl 0 > gl 4 { ^ F } {}
+        = groups + groups 1
+        ? >= k e { break } {}
+        ? != ( slice_byte b k ) 58 { ^ F } {}
+        = k + k 1
+        ? & < k e == ( slice_byte b k ) 58 {
+            ? gap { ^ F } {}
+            = gap T
+            = k + k 1
+        } {
+            ? >= k e { ^ F } {}  // a single trailing colon
+        }
+    }
+    ? > groups 8 { ^ F } {}
+    ^ ? gap < groups 8 == groups 8
+}
+
+// Is b[s..e) a dotted-decimal IPv4 address (four 0-255 parts, no
+// leading zeros)?
+@ __hd_ipv4 ( Slice u ) b i s i e → b {
+    : ~ i k s
+    : ~ i parts 0
+    ~ T {
+        : i ds k
+        : ~ i v 0
+        ~ & < k e & >= ( slice_byte b k ) 48 <= ( slice_byte b k ) 57 {
+            = v + * v 10 - ( slice_byte b k ) 48
+            = k + k 1
+        }
+        : i dl - k ds
+        ? | | == dl 0 > dl 3 > v 255 { ^ F } {}
+        ? & > dl 1 == ( slice_byte b ds ) 48 { ^ F } {}
+        = parts + parts 1
+        ? >= k e { break } {}
+        ? | != ( slice_byte b k ) 46 >= parts 4 { ^ F } {}
+        = k + k 1
+    }
+    ^ == parts 4
 }
 
 @ __hd_hex i c → i {
