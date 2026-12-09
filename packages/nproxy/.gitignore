@@ -1,0 +1,14 @@
+# Build products and local test runs (`nurlpkg pack` reads this file).
+/nproxy
+/src/main
+/tests/head_test
+/tests/config_test
+/tests/support/upstream
+/tests/support/tls_probe
+/bench/handshakes
+*.ll
+*.pem
+*.key
+deps/
+src/deps/
+tests/deps/

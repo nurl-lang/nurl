@@ -35,7 +35,7 @@ theorem elem_pres {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : 
     (Covers m → CoversBut (m.set v ⟨true, some (.node t c d (es.take n ++ es.drop (n + 1)))⟩) es[n]
       es[n].owns) := by
   cases hr with
-  | @pop _ E0 t0 hv hl hty hcan hvF hds =>
+  | @pop _ E0 t0 hv hl hty hcan hvF hds hof =>
   have hmn := hpin.kills .replace false
   -- the kill: no memory changes
   have hk : RhsPost m m Γ (kill .replace false v Γ) F :=
@@ -60,7 +60,7 @@ theorem elem_pres {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : 
       fun _ E1 h => ⟨E1, h, rfl, rfl⟩, DKeep.refl _ [], BlkLe.refl _⟩
   -- the pop of it
   obtain ⟨post, out⟩ := rhs_pop hpm.inv hanch1 hv hl hty hcan hvF
-    (HeldSpared.of_none (NoHeld.of_rootb hno hk.cmode hk.rootb) .drop) hT1 hds
+    (HeldSpared.of_none (NoHeld.of_rootb hno hk.cmode hk.rootb) .drop) hT1 hds hof
   have hm2 : m1.set v ⟨true, some (.node t c d (es.take n ++ es.drop (n + 1)))⟩ =
       m.set v ⟨true, some (.node t c d (es.take n ++ es.drop (n + 1)))⟩ := Mem.set_set _ _ _ _
   have he : EvalR m1 (.pop v) (.ok es[n] es[n].owns

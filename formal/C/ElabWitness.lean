@@ -143,8 +143,8 @@ def bodyVec : SIR := [["let", "0", "call", "vec_new__i64", "0"], ["let", "1", "u
     own (bound around it), the length read into a fresh one. -/
 def pPush : Prog := [
   { params := [], resTy := .int, resOwn := false, lends := [], rholds := [], outHolds := [],
-    body := .block (.seq (.letv 1 (.new .int) (.letv 2 (.var 1) (.letv 4 (.expr .any)
-      (.seq (.push 2 4) (.letv 3 (.expr (.len 2)) (.assign 0 (.expr .any))))))) (.exit 0)),
+    body := .block (.seq (.letv 2 (.new .int) (.letv 4 (.expr .any)
+      (.seq (.push 2 4) (.letv 3 (.expr (.len 2)) (.assign 0 (.expr .any)))))) (.exit 0)),
     nvars := 6 }]
 example : elabS (irM vsVec (bodyVec ++ [["eval", "call", "vec_push__i64", "2", "v1", "c"],
     ["eval", "call", "vec_len__i64", "1", "v1"], ["ret", "c"]]) []) = some (pPush, .letcall 0 0 [] .skip) :=
@@ -246,8 +246,8 @@ def bodyStr : SIR := [["let", "0", "call", "string_from", "1", "c"], ["let", "1"
 /-- The translator's term for it (`nurl-cert translate`), written out. -/
 def pView : Prog := [
   { params := [], resTy := .int, resOwn := false, lends := [], rholds := [], outHolds := [],
-    body := .block (.seq (.letv 1 (.new .int) (.letv 2 (.var 1) (.letv 3 (.view 2) (.letv 4 (.var 3)
-      (.letv 5 (.expr (.slen 4)) (.assign 0 (.expr .any))))))) (.exit 0)),
+    body := .block (.seq (.letv 2 (.new .int) (.letv 3 (.view 2) (.letv 4 (.var 3)
+      (.letv 5 (.expr (.slen 4)) (.assign 0 (.expr .any)))))) (.exit 0)),
     nvars := 7 }]
 example : elabS (irM vsStr (bodyStr ++ [["eval", "call", "nurl_str_len", "1", "v3"], ["ret", "c"]]) []) =
     some (pView, .letcall 0 0 [] .skip) := elabLIs_sound _ _ _ (by decide +kernel)
@@ -286,8 +286,8 @@ def bodySl : SIR := bodyVec ++ [["let", "2", "call", "slice_from_vec__i64", "1",
   ["eval", "call", "slice_len__i64", "1", "v2"], ["ret", "c"]]
 def pSlice : Prog := [
   { params := [], resTy := .int, resOwn := false, lends := [], rholds := [], outHolds := [],
-    body := .block (.seq (.letv 1 (.new .int) (.letv 2 (.var 1) (.letv 3 (.view 2)
-      (.letv 4 (.expr (.slen 3)) (.assign 0 (.expr .any)))))) (.exit 0)),
+    body := .block (.seq (.letv 2 (.new .int) (.letv 3 (.view 2)
+      (.letv 4 (.expr (.slen 3)) (.assign 0 (.expr .any))))) (.exit 0)),
     nvars := 6 }]
 example : elabS (irM vsSl bodySl []) = some (pSlice, .letcall 0 0 [] .skip) :=
   elabLIs_sound _ _ _ (by decide +kernel)
@@ -305,8 +305,8 @@ example : (elabS (irM (vsVecS ++ [["v", "2", "2", "1", "0", "1", "-1", "", "%Sli
 def vsNames : SIR := vsVecS ++ [["v", "2", "1", "1", "0", "1", "-1", "a", "i8*"]]
 def pNames : Prog := [
   { params := [], resTy := .int, resOwn := false, lends := [], rholds := [], outHolds := [],
-    body := .block (.seq (.letv 1 (.new (.slice .int)) (.letv 2 (.var 1) (.letv 3 (.new .int)
-      (.letv 4 (.view 3) (.seq (.push 2 4) (.assign 0 (.expr .any))))))) (.exit 0)),
+    body := .block (.seq (.letv 2 (.new (.slice .int)) (.letv 3 (.new .int)
+      (.letv 4 (.view 3) (.seq (.push 2 4) (.assign 0 (.expr .any)))))) (.exit 0)),
     nvars := 6 }]
 example : elabS (irM vsNames (bodyVecS ++ [["let", "2", "use", "c"],
     ["eval", "call", "vec_push__str", "2", "v1", "v2"], ["ret", "c"]]) []) = some (pNames, .letcall 0 0 [] .skip) :=
@@ -329,11 +329,11 @@ def bodyEach (over : String) (inner : SIR) : SIR :=
   bodyVec ++ [["foreach", "2", over], ["scope"]] ++ inner ++ [["end"], ["end"], ["ret", "c"]]
 def pEach : Prog := [
   { params := [], resTy := .int, resOwn := false, lends := [], rholds := [], outHolds := [],
-    body := .block (.seq (.letv 1 (.new .int) (.letv 2 (.var 1) (.seq (.block (.letv 4 (.expr (.lit 0))
+    body := .block (.seq (.letv 2 (.new .int) (.seq (.block (.letv 4 (.expr (.lit 0))
       (.letv 5 (.view 2) (.loop (.ite (.lt (.var 4) (.slen 5)) (.block (.letv 3 (.sat 5 (.var 4))
         (.seq (.assign 4 (.expr (.add (.var 4) (.lit 1)))) (.letv 6 (.expr (.add .any (.lt (.add (.lit 0)
           (.var 3)) (.lit 0)))) .skip)))) (.exit 0))))))
-      (.assign 0 (.expr .any))))) (.exit 0)),
+      (.assign 0 (.expr .any)))) (.exit 0)),
     nvars := 8 }]
 example : elabS (irM vsEach (bodyEach "v1" [["eval", "scalar", "1", "v2"]]) []) =
     some (pEach, .letcall 0 0 [] .skip) := elabLIs_sound _ _ _ (by decide +kernel)
@@ -359,10 +359,10 @@ example : (elabS (irM vsEach (bodyEach "v1" [["eval", "call", "vec_clear__i64", 
     its size checks. -/
 def pReserve : Prog := [
   { params := [], resTy := .int, resOwn := false, lends := [], rholds := [], outHolds := [],
-    body := .block (.seq (.letv 1 (.new .int) (.letv 2 (.var 1) (.letv 4 (.expr .any)
+    body := .block (.seq (.letv 2 (.new .int) (.letv 4 (.expr .any)
       (.seq (.ite .any (.letv 3 (.borrow 2) (.letv 5 (.expr (.len 3))
         (.seq (.edit true 3 (.push 4)) (.edit true 3 (.trunc (.var 5)))))) .panic)
-        (.assign 0 (.expr .any)))))) (.exit 0)),
+        (.assign 0 (.expr .any))))) (.exit 0)),
     nvars := 7 }]
 example : elabS (irM vsVec (bodyVec ++ [["eval", "call", "vec_reserve__i64", "2", "v1", "c"], ["ret", "c"]])
     []) = some (pReserve, .letcall 0 0 [] .skip) := elabLIs_sound _ _ _ (by decide +kernel)
@@ -777,11 +777,11 @@ def pDtor : Prog := [
     rholds := [], outHolds := [], body := .block (.seq (.letv 2 (.fst 0) (.letv 3 (.expr (.slen 2)) .skip))
       (.assign 1 (.expr (.lit 0)))), nvars := 5 },
   { params := [(.inp, .int)], resTy := .int, resOwn := false, lends := [], rholds := [],
-    outHolds := [], body := .block (.seq (.letv 2 (.new .int) (.letv 3 (.var 2) (.letv 4 (.view 3)
+    outHolds := [], body := .block (.seq (.letv 3 (.new .int) (.letv 4 (.view 3)
       (.letv 9 (.expr .any) (.letd 5 0 (.pair 4 9) (.letd 6 0 (.var 5)
         (.letv 8 (.expr (.add .any (.lt (.add (.add (.lit 0) (.var 0)) .any) (.lit 0))))
           (.letv 7 (.expr .any) (.seq (.ite .any (.seq (.assign 1 (.expr .any)) (.exit 0)) .skip)
-            (.assign 1 (.expr .any))))))))))) (.exit 0)), nvars := 11 },
+            (.assign 1 (.expr .any)))))))))) (.exit 0)), nvars := 11 },
   { params := [], resTy := .int, resOwn := false, lends := [], rholds := [],
     outHolds := [], body := .block (.seq (.letv 1 (.expr .any) (.letcall 2 1 [1] (.assign 0 (.expr .any))))
       (.exit 0)), nvars := 4 }]

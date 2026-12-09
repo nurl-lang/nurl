@@ -388,7 +388,7 @@ unsafe @ field s rec i k → s {
     ^ ( nurl_str_slice rec at - e at )
 }
 
-unsafe @ main → i {
+@ main → i {
     : ( Vec s ) cs ( vec_new [s] )
     ( cases0 cs )
     ( cases1 cs )

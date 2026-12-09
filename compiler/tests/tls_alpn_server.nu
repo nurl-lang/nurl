@@ -110,16 +110,19 @@ $ `stdlib/std/time.nu`
 }
 
 // One client round trip over an established conn: write "ping", read the
-// echo; returns T on echo.
+// echo; returns T on echo. Through the `_async` pair, which a TLS
+// connection must route through its record layer too (they once went to
+// the raw socket a TLS connection does not have; the server side keeps
+// the plain pair).
 @ ping TcpConn c → b {
     : ( Vec u ) msg ( bytes_from_str `ping` )
     : ~ b ok F
-    ?? ( tcp_write_all c msg ) {
+    ?? ( tcp_write_all_async c msg ) {
         T _ → {
             : ~ ( Vec u ) acc ( vec_new [u] )
             : ~ i tries 0
             ~ & < ( vec_len [u] acc ) 4 < tries 8 {
-                ?? ( tcp_read_chunk c 64 ) {
+                ?? ( tcp_read_chunk_async c 64 ) {
                     T v → { ( bytes_extend_bytes acc v ) ( vec_free [u] v ) }
                     F _ → { = tries 8 }
                 }

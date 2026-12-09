@@ -926,6 +926,112 @@ theorem rbOK_of {P : Prog} {m : Mem} : ∀ (s : Stmt) {ξ : Exits} {Γ : Ctx} {F
     | _ => cases hs
   | _ => intros; trivial
 
+/-- A borrowed parameter of a context stays one in a context `Weaker`
+    than it. -/
+theorem Weaker.rootb_fwd {Γ Γ' : Ctx} (hw : Weaker Γ Γ') {p : Var} {E : Entry} (hp : Γ p = some E)
+    (hm : E.mode = .rootb) : ∃ E', Γ' p = some E' ∧ E'.mode = .rootb := by
+  cases h : Γ' p with
+  | none => rw [(hw.1 p).1.mpr h] at hp; cases hp
+  | some E' => exact ⟨E', rfl, ((hw.1 p).2 E E' hp h).mode.trans hm⟩
+
+/-- AGORA-1158: **a check-out's lock block is reached through counted
+    shares**: its share is in an owned slot's tree, or in a borrowed
+    parameter's slot (`LkRoots`, `R`), live, whose shares are so reached
+    (`MInv.borrow_sreached`). -/
+theorem lkFrame_sreached {P : Prog} {m : Mem} : ∀ (s : Stmt) {ξ : Exits} {Γ : Ctx} {F : List Var} {Δ : Ctx}
+    (R : List Var), StmtT P ξ Γ F s Δ → MInv m Γ → (∀ p ∈ R, ∃ E, Γ p = some E ∧ E.mode = .rootb) →
+    LkRoots m.st R s → ∀ {k : Nat} {u : Ty}, (k, u) ∈ s.lfr → SReached m k := by
+  have fwd : ∀ {Γ Γ' : Ctx} {R : List Var}, Weaker Γ Γ' → (∀ p ∈ R, ∃ E, Γ p = some E ∧ E.mode = .rootb) →
+      ∀ p ∈ R, ∃ E, Γ' p = some E ∧ E.mode = .rootb := fun hw hR p hp => by
+    obtain ⟨E, hE, hm⟩ := hR p hp; exact Weaker.rootb_fwd hw hE hm
+  intro s
+  induction s with
+  | seq a b iha _ =>
+    intro ξ Γ F Δ R ht hi hR hl k u hm
+    generalize hs : Stmt.seq a b = s0 at ht
+    induction ht with
+    | seq _ ha _ _ _ => cases hs; exact iha R ha hi hR hl hm
+    | sub hw _ _ ih => exact ih (hi.weaker hw) (fwd hw hR) hs
+    | _ => cases hs
+  | scope x b ih =>
+    intro ξ Γ F Δ R ht hi hR hl k u hm
+    generalize hs : Stmt.scope x b = s0 at ht
+    induction ht with
+    | scope _ _ hb _ => cases hs; exact ih R hb hi hR hl hm
+    | sub hw _ _ ih0 => exact ih0 (hi.weaker hw) (fwd hw hR) hs
+    | _ => cases hs
+  | scopeD x f b ih =>
+    intro ξ Γ F Δ R ht hi hR hl k u hm
+    generalize hs : Stmt.scopeD x f b = s0 at ht
+    induction ht with
+    | scopeD _ _ hb _ _ _ _ _ _ => cases hs; exact ih R hb hi hR hl hm
+    | sub hw _ _ ih0 => exact ih0 (hi.weaker hw) (fwd hw hR) hs
+    | _ => cases hs
+  | rbind q b ih =>
+    intro ξ Γ F Δ R ht hi hR hl k u hm
+    generalize hs : Stmt.rbind q b = s0 at ht
+    induction ht with
+    | rbind hq hqm _ _ _ hb _ =>
+      cases hs
+      refine ih (q :: R) hb hi (fun p hp => ?_) hl hm
+      rcases List.mem_cons.mp hp with rfl | hp
+      · exact ⟨_, hq, hqm⟩
+      · exact hR p hp
+    | sub hw _ _ ih0 => exact ih0 (hi.weaker hw) (fwd hw hR) hs
+    | _ => cases hs
+  | frozen z io b ih =>
+    intro ξ Γ F Δ R ht hi hR hl k u hm
+    generalize hs : Stmt.frozen z io b = s0 at ht
+    induction ht with
+    | frozen hb _ _ => cases hs; exact ih R hb hi hR hl hm
+    | sub hw _ _ ih0 => exact ih0 (hi.weaker hw) (fwd hw hR) hs
+    | _ => cases hs
+  | catchR x m0 b ih =>
+    intro ξ Γ F Δ R ht hi hR hl k u hm
+    generalize hs : Stmt.catchR x m0 b = s0 at ht
+    induction ht with
+    | catchR _ hb _ _ _ _ => cases hs; exact ih R hb hi hR hl hm
+    | sub hw _ _ ih0 => exact ih0 (hi.weaker hw) (fwd hw hR) hs
+    | _ => cases hs
+  | scopeL k0 t x b ih =>
+    intro ξ Γ F Δ R ht hi hR hl k u hm
+    generalize hs : Stmt.scopeL k0 t x b = s0 at ht
+    induction ht with
+    | scopeL _ _ hb _ =>
+      cases hs
+      simp only [Stmt.lfr, List.mem_cons] at hm
+      rcases hm with hm | hm
+      · obtain ⟨hk, -⟩ := Prod.mk.inj hm
+        subst hk
+        obtain ⟨⟨y, o, w, hy, hw, _, hyR⟩, _⟩ := hl
+        have hsh : ShareIn k w := by
+          rcases hw with rfl | rfl
+          · exact Or.inl ⟨none, Sub.refl _⟩
+          · exact Or.inr (Sub.refl _)
+        cases o with
+        | true => exact .root hy hsh
+        | false =>
+          obtain ⟨E, hE, hEm⟩ := hR y (hyR rfl)
+          exact hi.borrow_sreached hE (hi.rootbLive y E hE hEm) hy hsh
+      · exact ih R hb hi hR hl.2 hm
+    | sub hw _ _ ih0 => exact ih0 (hi.weaker hw) (fwd hw hR) hs
+    | _ => cases hs
+  | block b ih =>
+    intro ξ Γ F Δ R ht hi hR hl k u hm
+    generalize hs : Stmt.block b = s0 at ht
+    induction ht with
+    | block hb _ => cases hs; exact ih R hb hi hR hl hm
+    | sub hw _ _ ih0 => exact ih0 (hi.weaker hw) (fwd hw hR) hs
+    | _ => cases hs
+  | give w n x b ih =>
+    intro ξ Γ F Δ R ht hi hR hl k u hm
+    generalize hs : Stmt.give w n x b = s0 at ht
+    induction ht with
+    | give _ hb _ _ _ _ => cases hs; exact ih R hb hi hR hl hm
+    | sub hw _ _ ih0 => exact ih0 (hi.weaker hw) (fwd hw hR) hs
+    | _ => cases hs
+  | _ => intro _ _ _ _ _ _ _ _ _ _ _ hm; simp [Stmt.lfr] at hm
+
 /-- **A thread's step keeps each frame's root**: the step of a frame's body
     leaves the root's slot, which the body does not name (`Step.keepSlot`),
     and a check-out's new frame has its own `a`, which `withLock`'s typing
@@ -1193,18 +1299,19 @@ theorem RootInv.put {P : Prog} (hP : ProgOK P) {C : Cfg} {ps : List (Nat → Boo
         · cases hm; rw [h2.1]; exact fun h => nomatch h
     · exact BlkLe.ne_none hg.blk (h.live j tj hj k u hm)
 
-/-- **The marking sweep keeps every frame's block**: the frame's root is a
-    slot's value, a root of the sweep, which refers to the block. -/
-theorem RootInv.sweepD {C : Cfg} (h : RootInv C) : RootInv C.sweepD := by
+/-- **The marking sweep keeps every frame's block**: the frame's share is
+    reached through counted shares (`lkFrame_sreached`), from a root of
+    the sweep. -/
+theorem RootInv.sweepD {P : Prog} {C : Cfg} (hc : ∃ ps, CParts P C ps) (h : RootInv C) : RootInv C.sweepD := by
   refine ⟨h.roots, fun j tj hj k u hm => ?_⟩
-  obtain ⟨y, o, w, hy, hw⟩ := (h.roots j tj hj).root hm
-  have hR : C.roots w := .inl ⟨j, tj, hj, y, o, hy⟩
-  have hrf : Refers C.blk w k := by
-    rcases hw with rfl | rfl
-    · exact .inl (.inl ⟨none, Sub.refl _⟩)
-    · exact .inl (.inr (Sub.refl _))
-  have hreach : Reached (RootsD C.roots C.blk) C.blk k :=
-    Reached.roots (fun v hv => .inl (.inl hv)) (.root hR hrf)
+  obtain ⟨ps, hcp⟩ := hc
+  obtain ⟨a, ha⟩ := part_of hcp.len hj
+  obtain ⟨⟨Γ, F, Δ, ht, hinv, _⟩, _⟩ := hcp.ok j tj a hj ha
+  have hsr : SReached (ownView C tj a) k :=
+    lkFrame_sreached _ [] ht hinv.toMInv (fun _ h => by cases h) (h.roots j tj hj) hm
+  have hreach : Reached C.roots C.blk k :=
+    (hsr.reached (R := C.roots) fun v ⟨x, sl, hx, hro⟩ => .inl ⟨j, tj, hj, x, sl, hx, hro⟩)
+  have hreach : Reached (RootsD C.roots C.blk) C.blk k := hreach.roots fun v hv => .inl (.inl hv)
   show sweepBlkD C.roots C.blk k ≠ none
   unfold sweepBlkD
   rw [ite_eq_left hreach]
@@ -1217,7 +1324,8 @@ theorem RootInv.settle {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {i : Nat} 
   | done _ => exact hl
   | reap hi hs _ _ ih =>
     obtain ⟨ps, hc⟩ := hc
-    exact ih (hc.putD hP hPc (restrictLemma _) hi hs) (hl.put hP hc hi hs).sweepD
+    exact ih (hc.putD hP hPc (restrictLemma _) hi hs)
+      (RootInv.sweepD (hc.thread_of hP hPc (restrictLemma _) hi hs) (hl.put hP hc hi hs))
 
 /-- **A spawn keeps the invariant**: the spawner's call becomes its result's
     scope (its arguments, which the call names, moved out), inside the same
@@ -1293,7 +1401,7 @@ theorem RootInv.tstep {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hPc : P
   obtain ⟨ps, hcp, _⟩ := hc
   cases hs with
   | thread hi _ hst hse =>
-    exact RootInv.settle hP hPc hse (hcp.putD hP hPc (restrictLemma _) hi hst) (h.put hP hcp hi hst).sweepD
+    exact RootInv.settle hP hPc hse (hcp.putD hP hPc (restrictLemma _) hi hst) (RootInv.sweepD (hcp.thread_of hP hPc (restrictLemma _) hi hst) (h.put hP hcp hi hst))
   | spawn hi hK _ hf _ hmv _ => exact h.spawn hP hcp hi hK hf hmv _
   | spawnFail hi hK _ _ _ _ _ => exact h.spawnFail hi hK
 

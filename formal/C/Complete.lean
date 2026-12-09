@@ -41,14 +41,16 @@ theorem SameSig.rholds {f f' : Fn} (h : SameSig f f') : f.rholds = f'.rholds :=
   by have := congrArg Fn.rholds (show f.sig = f'.sig from h); exact this
 theorem SameSig.outHolds {f f' : Fn} (h : SameSig f f') : f.outHolds = f'.outHolds :=
   by have := congrArg Fn.outHolds (show f.sig = f'.sig from h); exact this
+theorem SameSig.keeps {f f' : Fn} (h : SameSig f f') : f.keeps = f'.keeps :=
+  by have := congrArg Fn.keeps (show f.sig = f'.sig from h); exact this
 
 /-- A function of `fn` that reads only its signature takes the same value
     at a function of the same signature. -/
 theorem SameSig.eq_with {f f' : Fn} (h : SameSig f f') : f' = { f with body := f'.body, nvars := f'.nvars } := by
   cases f; cases f'
   simp only [SameSig, Fn.sig, Fn.mk.injEq] at h
-  obtain ⟨h1, h2, h3, h4, h5, h6, -, -⟩ := h
-  subst h1 h2 h3 h4 h5 h6; rfl
+  obtain ⟨h1, h2, h3, h4, h5, h6, -, -, h9⟩ := h
+  subst h1 h2 h3 h4 h5 h6 h9; rfl
 
 theorem callRes_sig {Γ : Ctx} {f f' : Fn} {args : List Var} (h : SameSig f f') :
     callRes Γ f' args = callRes Γ f args := by
@@ -186,6 +188,15 @@ theorem CallT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ 
   · exact Or.inl hr
   · exact Or.inr (CallThruOK.transfer (fun _ => ThruFn.uncomplete hc) hs (fun g hg => (hsc.1 g).mpr hg) hk)
 
+/-- AGORA-1174: a kept call reads only its callee's signature. -/
+theorem KeptCall.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ : Ctx} {F : List Var}
+    {x : Var} {f : Nat} {args : List Var} {j : Nat} {u : Ty} {sv : Var} :
+    KeptCall P Γ F x f args j u sv → KeptCall P' Γ F x f args j u sv := by
+  rintro ⟨fn, hf, hro, hrd, hu, hjk, hpj, rest⟩
+  obtain ⟨fn', hf', hs, _⟩ := hc.fn_at hf
+  exact ⟨fn', hf', by rw [← hs.resOwn]; exact hro, by rw [← hs.resTy]; exact hrd, hu,
+    by rw [← hs.keeps]; exact hjk, by rw [← hs.params]; exact hpj, rest⟩
+
 /-- A function whose body is no stub's (`.seq _ .panic`) is outside `A`:
     the completion holds the very same function. -/
 theorem Completes.same_of_shape {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f : Nat} {fn : Fn}
@@ -268,6 +279,7 @@ local macro "transfer_premise" : tactic =>
   `(tactic| (try (first
     | assumption
     | (exact CallT.complete hc ‹_›)
+    | (exact KeptCall.complete hc ‹_›)
     | (exact TakeOK.complete hc ‹_›)
     | (exact LetdFn.complete hc ‹_›)
     | (exact DropFnOK.complete hc ‹_›))))
@@ -279,16 +291,24 @@ theorem StmtT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {ξ 
   case skip => apply StmtT.skip <;> transfer_premise
   case seq => apply StmtT.seq <;> transfer_premise
   case letv => apply StmtT.letv <;> transfer_premise
+  case letk => apply StmtT.letk <;> transfer_premise
+  case letks => apply StmtT.letks <;> transfer_premise
+  case letki => apply StmtT.letki <;> transfer_premise
+  case letdk => apply StmtT.letdk <;> transfer_premise
+  case letak => apply StmtT.letak <;> transfer_premise
   case letcall =>
     rename_i hdk _ _
     apply StmtT.letcall <;> transfer_premise
     exact fun fn' hf' hro hd => by
       obtain ⟨fn, hf, hs⟩ := hc.fn_back hf'
       exact hdk fn hf (hs.resOwn.trans hro) (by rw [hs.resTy]; exact hd)
+  case letcallk => apply StmtT.letcallk <;> transfer_premise
   case scope => apply StmtT.scope <;> transfer_premise
   case rbind => apply StmtT.rbind <;> transfer_premise
   case frozen => apply StmtT.frozen <;> transfer_premise
   case assign => apply StmtT.assign <;> transfer_premise
+  case assignk => apply StmtT.assignk <;> transfer_premise
+  case assignm => apply StmtT.assignm <;> transfer_premise
   case ite => apply StmtT.ite <;> transfer_premise
   case «while» => apply StmtT.«while» <;> transfer_premise
   case push => apply StmtT.push <;> transfer_premise
@@ -320,12 +340,12 @@ theorem StmtT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {ξ 
   case withElem => apply StmtT.withElem <;> transfer_premise
   case give => apply StmtT.give <;> transfer_premise
   case callcE =>
-    rename_i h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 _ h18 h19 hdk hnr ih
+    rename_i h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 _ h18 h19 hdk hnr hofc ih
     obtain ⟨sig', hσ', hs, -⟩ := hc.fn_at h9
     exact StmtT.callcE h1 h2 h3 h4 h5 h6 h7 h8 hσ' (by rw [← hs.params, ← hs.resOwn]; exact h10)
       (hs.lends ▸ h11) (hs.rholds ▸ h12) (hs.outHolds ▸ h13) h14 h15 (CallT.complete hc h16) ih h18
       (fun h => h19 (ThruFn.uncomplete hc h))
-      (fun hro hd => hdk (hs.resOwn.trans hro) (by rw [hs.resTy]; exact hd)) hnr
+      (fun hro hd => hdk (hs.resOwn.trans hro) (by rw [hs.resTy]; exact hd)) hnr hofc
   case scopeD =>
     apply StmtT.scopeD <;> transfer_premise
     obtain ⟨E, t, h1, h2, h3, h4, h5, h6⟩ := (‹∃ E t, _ ∧ _ ∧ _ ∧ _ ∧ DropFnOK P _ t ∧ _›)
@@ -404,12 +424,18 @@ theorem DtorParamsOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P
   · obtain ⟨hasg, g, t, hr, hv, hfn, hd'⟩ := h3 ho hd
     exact ⟨hasg, g, t, hr, hv, hfn, DropFnOK.complete hc hd'⟩
 
+/-- AGORA-1174: a kept parameter over `P` is kept over a completion. -/
+theorem KeepOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {fn : Fn} {j : Nat} :
+    KeepOK P fn j → KeepOK P' fn j := by
+  intro ⟨hj, u, hp, Δ, hb, rest⟩
+  exact ⟨hj, u, hp, Δ, StmtT.complete hc hb, rest⟩
+
 /-- A function typed over `P` is typed over a completion. -/
 theorem FnOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {fn : Fn} :
     FnOK P fn → FnOK P' fn := by
-  intro ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, Δ, hb, rest⟩
-  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, DtorParamsOK.complete hc h12, Δ,
-    StmtT.complete hc hb, rest⟩
+  intro ⟨h1, h2, h3, h4, hk, h5, h6, h7, h8, h9, h10, h11, h12, Δ, hb, rest⟩
+  exact ⟨h1, h2, h3, h4, fun j hj => KeepOK.complete hc (hk j hj), h5, h6, h7, h8, h9, h10, h11,
+    DtorParamsOK.complete hc h12, Δ, StmtT.complete hc hb, rest⟩
 
 /-- The assumed functions of a completion are well-typed and keep their
     code invariant: the hypothesis a conditional certificate rests on, one

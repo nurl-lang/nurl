@@ -1,0 +1,3 @@
+### Changed
+
+- **A value that views its own heap blocks can be sent whole to another thread** (AGORA-869). A struct whose slice field views its own `Vec` field, moved into a channel by `chan_send` (or pushed into a `Vec` of `Arc` handles), was refused: its views of itself counted as views of the sending side's storage. The value takes them with it, so the default build accepts it now. A view of another binding's storage is still refused, and so is a copy of the view kept on the sending side and read after the send. Probes `self_viewing_struct_sent_whole_on_a_channel_runs_clean`, `struct_viewing_another_local_vec_sent_on_a_channel_is_refused`, `copy_of_a_view_kept_after_its_self_viewing_holder_was_sent_on_a_channel`.

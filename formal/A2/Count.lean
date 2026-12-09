@@ -1,6 +1,8 @@
 module
 
 public import A2.Rhs
+public import A2.ShareKept
+public import A2.SweepD
 
 @[expose] public section
 
@@ -172,5 +174,198 @@ theorem Mem.counted_of_count {m : Mem} {k : Nat} (h : 0 < m.count k) :
 theorem MInv.count_blk {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {k : Nat} (h : 0 < m.count k) :
     ∃ bl, m.blk k = some bl :=
   hi.counted_blk (Mem.counted_of_count h)
+
+/-! ### AGORA-1077: a block reached through counted shares has a count above zero
+
+The other half of the item reduces to one invariant (`formal/A2/COUNT_DESIGN.md`):
+every block the sweep keeps is reached through counted shares from an owned
+slot (`SReached`), or is `dead` awaiting its reap, or is a `static` literal's.
+Given that, `MInv.count_iff` is the item's statement. AGORA-1158 (S3) proves
+it of every swept store with no premise (`MInv.sweep_count_iff`,
+`MInv.sweepD_count_iff`, below). -/
+
+theorem Val.nshare_le_L {k : Nat} : ∀ {es : List Val} {e : Val}, e ∈ es → e.nshare k ≤ Val.nshareL k es
+  | _ :: es, _, .head _ => by simp only [Val.nshareL]; omega
+  | _ :: es, _, .tail _ h => by
+    simp only [Val.nshareL]; have := Val.nshare_le_L (k := k) h; omega
+
+/-- What holds a counted share counts it. -/
+theorem Val.nshare_mono {k : Nat} {w v : Val} (hs : Sub w v) (h : 0 < w.nshare k) : 0 < v.nshare k := by
+  induction hs with
+  | refl => exact h
+  | child he _ ih => simp only [Val.nshare]; exact Nat.lt_of_lt_of_le ih (Val.nshare_le_L he)
+  | fst _ ih => simp only [Val.nshare]; omega
+  | snd _ ih => simp only [Val.nshare]; omega
+  | inl _ ih => simp only [Val.nshare]; exact ih
+  | inr _ ih => simp only [Val.nshare]; exact ih
+  | pkg _ ih => simp only [Val.nshare]; exact ih
+
+/-- A value that holds a share of `k` counts it: the converse of
+    `Val.shareIn_of_nshare`. -/
+theorem Val.nshare_pos {k : Nat} {v : Val} (h : ShareIn k v) : 0 < v.nshare k := by
+  rcases h with ⟨p, hp⟩ | hc
+  · exact Val.nshare_mono hp (by cases p <;> simp [Val.share, Val.nshare])
+  · exact Val.nshare_mono hc (by simp [Val.nshare])
+
+theorem sum_pos_of_mem : ∀ {l : List Nat} {a : Nat}, a ∈ l → 0 < a → 0 < l.sum
+  | _ :: _, _, .head _, h => by simp only [List.sum_cons]; omega
+  | _ :: _, _, .tail _ hm, h => by simp only [List.sum_cons]; have := sum_pos_of_mem hm h; omega
+
+
+/-- What the store counts: a share in an owned slot's tree, or in a block's
+    payload, has the count above zero (`Mem.counted_of_count`'s converse). -/
+theorem MInv.count_pos_of {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {k : Nat}
+    (h : (∃ x T, m.st x = some ⟨true, some T⟩ ∧ ShareIn k T) ∨
+      (∃ k' bl p, m.blk k' = some bl ∧ bl.pay = some p ∧ ShareIn k p)) : 0 < m.count k := by
+  unfold Mem.count
+  rcases h with ⟨x, T, hx, hs⟩ | ⟨k', bl, p, hk, hp, hs⟩
+  · have hlt : x < m.nv := hi.nvSt x (by rw [hx]; rfl)
+    have : 0 < ((List.range m.nv).map fun x => Slot.nshare k (m.st x)).sum :=
+      sum_pos_of_mem (List.mem_map.mpr ⟨x, List.mem_range.mpr hlt, rfl⟩)
+        (by rw [hx]; exact Val.nshare_pos hs)
+    omega
+  · have hlt : k' < m.nid := hi.heap.bkey k' bl hk
+    have : 0 < ((List.range m.nid).map fun j => Blk.nshare k (m.blk j)).sum :=
+      sum_pos_of_mem (List.mem_map.mpr ⟨k', List.mem_range.mpr hlt, rfl⟩)
+        (by rw [hk]; simp only [Blk.nshare, hp, Option.map_some, Option.getD_some]; exact Val.nshare_pos hs)
+    omega
+
+/-- **A block reached through counted shares has a count above zero**: the
+    last share on the way is in an owned slot's tree or in a block's
+    payload, both of which `Mem.count` counts. -/
+theorem MInv.count_pos {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {k : Nat} (h : SReached m k) : 0 < m.count k := by
+  cases h with
+  | @root x T _ hx hs => exact hi.count_pos_of (.inl ⟨x, T, hx, hs⟩)
+  | @pay _ k' bl _ hk hrd =>
+    obtain ⟨p, hp, hs⟩ := ShareIn.rd_pay hrd
+    exact hi.count_pos_of (.inr ⟨k', bl, p, hk, hp, hs⟩)
+
+/-- **AGORA-1077, item 1, given the share-reach invariant**: where every block
+    of the store is reached through counted shares, or is `dead`, or is a
+    `static` literal's, a block is in the store exactly when its count is
+    above zero or it is one of those. -/
+theorem MInv.count_iff {m : Mem} {Γ : Ctx} (hi : MInv m Γ)
+    (hsr : ∀ k bl, m.blk k = some bl → SReached m k ∨ bl.kind = .dead ∨ bl.kind = .static) (k : Nat) :
+    (∃ bl, m.blk k = some bl) ↔
+      0 < m.count k ∨ ∃ bl, m.blk k = some bl ∧ (bl.kind = .dead ∨ bl.kind = .static) := by
+  constructor
+  · rintro ⟨bl, hk⟩
+    rcases hsr k bl hk with h | h
+    · exact .inl (hi.count_pos h)
+    · exact .inr ⟨bl, hk, h⟩
+  · rintro (h | ⟨bl, hk, _⟩)
+    · exact hi.count_blk h
+    · exact ⟨bl, hk⟩
+
+/-! ### AGORA-1158 (S3): the swept store holds what the counts hold
+
+The sweep's edges are shares and (AGORA-980) views of a literal's text
+(`Refers`), and its roots are owned slots' values, the views borrowed slots
+hold, and (`Mem.sweepD`) the payloads of `dead` and orphaned blocks, which
+stay in the store.  So the last edge into a block the sweep keeps is a share
+the store counts, or the block is a `static` literal's: in the swept store a
+block is present exactly when its count is above zero, or it is `dead` or
+`static`.  No premise is left (`MInv.sweep_count_iff`,
+`MInv.sweepD_count_iff`). -/
+
+theorem Sub.view_eq {n : Val} {d o l : Nat} (h : Sub n (.view d o l)) : n = .view d o l := by
+  cases h; rfl
+
+theorem ShareIn.not_view {k d o l : Nat} : ¬ ShareIn k (.view d o l) := fun h => by
+  rcases h with ⟨p, hp⟩ | hp
+  · have := hp.view_eq; cases p <;> cases this
+  · cases hp.view_eq
+
+/-- **What a sweep's chain reaches is held by a share, or is a literal's**:
+    in a root, in a block's payload, or the block is `static`. -/
+theorem Reached.held {R : Val → Prop} {B : Nat → Option Blk} {k : Nat} (h : Reached R B k) :
+    (∃ v, R v ∧ ShareIn k v) ∨ (∃ k' bl p, B k' = some bl ∧ bl.pay = some p ∧ ShareIn k p) ∨
+      ∃ bl, B k = some bl ∧ bl.kind = .static := by
+  cases h with
+  | @root v _ hv hr =>
+    rcases hr with hs | ⟨bl, hk, hst, _⟩
+    · exact .inl ⟨v, hv, hs⟩
+    · exact .inr (.inr ⟨bl, hk, hst⟩)
+  | @pay _ k' bl _ hk hr =>
+    rcases hr with hs | ⟨bl', hk', hst, _⟩
+    · cases hp : bl.pay with
+      | none =>
+        simp only [Blk.keeps, hp, Option.getD_none] at hs
+        exact absurd hs ShareIn.not_int
+      | some p =>
+        exact .inr (.inl ⟨k', bl, p, hk, hp, by simpa only [Blk.keeps, hp, Option.getD_some] using hs⟩)
+    · exact .inr (.inr ⟨bl', hk', hst⟩)
+
+/-- A block reached from roots that are slots' roots or blocks' payloads has
+    its count above zero, or is a literal's. -/
+theorem MInv.reached_count {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {R : Val → Prop}
+    (hR : ∀ v, R v → m.vals v ∨ ∃ k' bl, m.blk k' = some bl ∧ bl.pay = some v) {k : Nat}
+    (h : Reached R m.blk k) : 0 < m.count k ∨ ∃ bl, m.blk k = some bl ∧ bl.kind = .static := by
+  rcases h.held with ⟨v, hv, hs⟩ | h | h
+  · rcases hR v hv with ⟨x, sl, hx, hro⟩ | ⟨k', bl, hk, hp⟩
+    · rcases hro with rfl | ⟨w, d, o, l, rfl, rfl, _⟩
+      · exact .inl (hi.count_pos_of (.inl ⟨x, v, hx, hs⟩))
+      · exact absurd hs ShareIn.not_view
+    · exact .inl (hi.count_pos_of (.inr ⟨k', bl, v, hk, hp, hs⟩))
+  · exact .inl (hi.count_pos_of (.inr h))
+  · exact .inr h
+
+/-- **AGORA-1158 (S3), A2's sweep: a block is in the swept store exactly when
+    its count is above zero, or it is a `static` literal's.** -/
+theorem MInv.sweep_count_iff {m : Mem} {Γ : Ctx} (hi : MInv m Γ) (k : Nat) :
+    (∃ bl, m.sweep.blk k = some bl) ↔
+      0 < m.sweep.count k ∨ ∃ bl, m.sweep.blk k = some bl ∧ bl.kind = .static := by
+  have hs := hi.sweep
+  constructor
+  · rintro ⟨bl, hk⟩
+    have hr : Reached m.vals m.blk k := (sweepBlk_some.mp hk).2
+    exact hs.reached_count (fun v h => .inl h) hr.sweep
+  · rintro (h | ⟨bl, hk, _⟩)
+    · exact hs.count_blk h
+    · exact ⟨bl, hk⟩
+
+/-- A block the marking sweep reaches or pins it keeps, its payload as it was. -/
+theorem sweepBlkD_pay {R : Val → Prop} {B : Nat → Option Blk} {k : Nat} {bl : Blk} (hk : B k = some bl)
+    (h : Reached (RootsD R B) B k ∨ Pinned R B k) : ∃ bl', sweepBlkD R B k = some bl' ∧ bl'.pay = bl.pay := by
+  unfold sweepBlkD
+  split
+  · exact ⟨bl, hk, rfl⟩
+  · next hr =>
+    rw [if_pos (h.resolve_left hr), hk]
+    exact ⟨bl.mark, rfl, rfl⟩
+
+/-- **AGORA-1158 (S3), the marking sweep: a block is in the swept store
+    exactly when its count is above zero, or it is `dead` (an orphan
+    awaiting its destructor, whose payload the count still counts) or a
+    `static` literal's.** -/
+theorem MInv.sweepD_count_iff {m : Mem} {Γ : Ctx} (hi : MInv m Γ) (k : Nat) :
+    (∃ bl, m.sweepD.blk k = some bl) ↔
+      0 < m.sweepD.count k ∨ ∃ bl, m.sweepD.blk k = some bl ∧ (bl.kind = .dead ∨ bl.kind = .static) := by
+  have hs := hi.sweepD
+  constructor
+  · rintro ⟨bl, hk⟩
+    rcases sweepBlkD_some hk with ⟨hk0, hr⟩ | ⟨bl0, _, _, _, rfl⟩
+    · -- every root of the marking sweep is a slot's, or a payload it keeps
+      have hR : ∀ v, RootsD m.vals m.blk v →
+          m.sweepD.vals v ∨ ∃ k' bl, m.sweepD.blk k' = some bl ∧ bl.pay = some v := by
+        rintro v ((hv | ⟨k0, n, f, u, hk0⟩) | ⟨k0, n, f, u, kd, htop, hk0⟩)
+        · exact .inl hv
+        · obtain ⟨bl', hk', hp⟩ := sweepBlkD_pay (R := m.vals) hk0 (by
+            by_cases h : Reached (RootsD m.vals m.blk) m.blk k0
+            · exact .inl h
+            · exact .inr (.inr ⟨n, f, u, v, hk0⟩))
+          exact .inr ⟨k0, bl', hk', hp⟩
+        · obtain ⟨bl', hk', hp⟩ := sweepBlkD_pay (R := m.vals) hk0 (by
+            by_cases h : Reached (RootsD m.vals m.blk) m.blk k0
+            · exact .inl h
+            · exact .inr (.inl htop))
+          exact .inr ⟨k0, bl', hk', hp⟩
+      rcases hs.reached_count hR (Reached.sweepBlkD (fun _ h => h) hr) with h | ⟨bl', hk', hst⟩
+      · exact .inl h
+      · exact .inr ⟨bl', hk', .inr hst⟩
+    · exact .inr ⟨_, hk, .inl rfl⟩
+  · rintro (h | ⟨bl, hk, _⟩)
+    · exact hs.count_blk h
+    · exact ⟨bl, hk⟩
 
 end A2

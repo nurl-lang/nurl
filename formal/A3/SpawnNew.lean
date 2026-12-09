@@ -150,7 +150,7 @@ theorem spawnSt_val {fn : Fn} {vs : List Val} {v : Nat} {sl : Slot} {T : Val}
 theorem newThread_typed {P : Prog} {fn : Fn} (hok : FnOK P fn)
     (hpar : ∀ pt ∈ fn.params, pt.1 = .sink ∧ pt.2.holdsView = false) :
     ∃ Δ, StmtT P .none (sigCtx fn) [] (wrapParams fn.params 0 0 (.scope fn.params.length fn.body)) Δ := by
-  obtain ⟨hsrc, -, -, -, -, -, -, -, -, -, -, -, Δb, hbody, hfl, -⟩ := hok
+  obtain ⟨hsrc, -, -, -, -, -, -, -, -, -, -, -, -, Δb, hbody, hfl, -⟩ := hok
   have hrb : ∀ p E, sigCtx fn p = some E → E.mode ≠ .rootb := fun p E h =>
     (sigCtx_spawn_mode hpar h).1
   -- the body binds nothing new, so its end has no borrowed parameter either
@@ -229,7 +229,7 @@ theorem newThread_inv {P : Prog} {fn : Fn} (hok : FnOK P fn)
     Inv { alloc := union part (payPart B), nid := N, nv := fn.nvars, st := spawnSt fn vs, blk := B,
           gl := G, taken := T } (sigCtx fn) []
       (wrapParams fn.params 0 0 (.scope fn.params.length fn.body)) := by
-  obtain ⟨hsrc, hnv, hvars, hrok, hrown, hps, -⟩ := hok
+  obtain ⟨hsrc, hnv, hvars, hrok, -, hrown, hps, -⟩ := hok
   have hown : fn.resOwn = false := by
     cases h : fn.resOwn
     · rfl
@@ -263,11 +263,11 @@ theorem newThread_inv {P : Prog} {fn : Fn} (hok : FnOK P fn)
       nodup := fun x t h => hnd t (hmem h rfl)
       disj := fun x y t u hne h1 h2 => hdisj x y t u hne (spawnSt_val h1 rfl).1 (spawnSt_val h2 rfl).1
       alloc := fun x t h i hi => ⟨by simp [union, (hpart i).mpr ⟨t, hmem h rfl, hi⟩], hlt t (hmem h rfl) i hi⟩
-      self := fun x t h => hself t (hmem h rfl)
       blk := fun k bl hk => ⟨(hB k bl hk).key, (hB k bl hk).nodup, fun i hi =>
         ⟨by simp [union, payPart_iff.mpr ⟨k, bl, hk, hi⟩], (hB k bl hk).lt i hi,
          fun x T hT hiT => hBv i ⟨k, bl, hk, hi⟩ T (hmem hT rfl) hiT, (hB k bl hk).apart i hi⟩⟩
       views := hB.views }
+    selfOwn := fun _ _ T _ hT _ => hself T (hmem hT rfl)
     nvSt := fun v hv => by
       have h1 : v ≤ fn.params.length := Nat.not_lt.mp fun h => by
         have h2 : (spawnSt fn vs v).isSome = true := hv
@@ -279,6 +279,7 @@ theorem newThread_inv {P : Prog} {fn : Fn} (hok : FnOK P fn)
       · exact fun h => (by cases h)
       · exact resMode_region fn
     wf := sigCtx_wf fn hnv
+    noSelf := (sigCtx_noSelfDep fn hnv).noSelf_of_noRootb hrb
     rootbLive := fun p E hp hm => absurd hm (hrb p E hp)
     rootbLt := fun p E hp hm => absurd hm (hrb p E hp)
     names := sigCtx_names fn

@@ -126,7 +126,7 @@ theorem body_typed : StmtT P ξ (sigCtx g) [] g.body (ctx intE) := by
 /-- `g` meets its summary: it lends nothing and replaces its parameter,
     which ends live and holding nothing. -/
 theorem g_ok : FnOK P g := by
-  refine ⟨rfl, by decide, by decide, rfl, by simp [g], ?_, by simp [g], by simp [g], by simp [g], by simp [g],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [g], ?_, by simp [g], by simp [g], by simp [g], by simp [g],
     by simp [g], dtorParamsOK_of (by simp [g] <;> decide) (by simp [g]), ctx intE, body_typed,
     fun v E hE => ?_, ⟨intE, by simp [ctx, g], rfl, rfl, rfl, by simp [intE], by simp [intE], by simp [g]⟩, ?_⟩
   · intro pt hpt

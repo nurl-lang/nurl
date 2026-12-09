@@ -66,7 +66,7 @@ theorem set_keeps_other {ξ : Exits} :
     (EditArg.set ExprT.lit (show G 3 = some intE from rfl) rfl rfl PushArg.int)
     (fun y hy => by simp [Edit.stored] at hy; subst hy; decide)
     (show G 2 = some Eb0 from rfl) rfl
-    (thru_ok G_noRootb rfl (fun y hy => by simp [Edit.stored] at hy; subst hy; decide) rfl (by simp)).toR
+    (thru_ok G_noRootb rfl (fun y hy => by simp [Edit.stored] at hy; subst hy; decide) rfl (by decide)).toR
     (fun _ => rfl)
   refine ⟨_, h, ?_, ?_⟩ <;>
   simp [A2.setE, upd, A2.killThru, A2.killNames, thruDeps, memDeps, argE, G, E0, Eb0, Eb1, Kind.isName,

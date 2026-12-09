@@ -40,7 +40,7 @@ theorem preservation_frz {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s
     ∃ Γ', StmtT P ξ Γ' F s' Δ ∧ A2.Inv m' Γ' F s' ∧ Keep Γ Γ' s s' ∧ HZ m' Γ' s' ∧ Frz F m m' := by
   obtain ⟨Z, hz⟩ := hz
   obtain ⟨Γ', ht', hi', _, hk, hf, Z', hz', _⟩ :=
-    preserve (callCase hP) (recCase hP) (cloCase hP) (handCase hP) (srcCase hP) ht hcd hi hst Z hz
+    preserve (callCase hP) (recCase hP) (cloCase hP) (handCase hP) (srcCase hP) (keptCase hP) ht hcd hi hst Z hz
   exact ⟨Γ', ht', hi', hk, ⟨Z', hz'⟩, hf⟩
 
 

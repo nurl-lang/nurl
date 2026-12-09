@@ -1,12 +1,15 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_borrow_nested_lend.nu:15:5: error: 'inner' borrows from 'top', which ended at line 14 — it was released or moved away. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'inner' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup inner ).
+compiler/tests/diag_borrow_nested_lend.nu:15:5: error: 'inner' borrows from an element of 'top', which ended at line 14 — 'top' was released or moved away. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'inner' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup inner ).
     ^ ( vec_len [i] inner )
     ^
-compiler/tests/diag_borrow_nested_lend.nu:21:9: error: 'inner' borrows from 'top', which ended at line 21 — it was released or moved away. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'inner' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup inner ).
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_borrow_nested_lend.nu:21:9: error: 'inner' borrows from an element of 'top', which ended at line 21 — 'top' was released or moved away. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'inner' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup inner ).
         T inner → { ( vec_free [( Vec ( Vec i ) )] top ) ^ ( vec_len [i] inner ) }
         ^
-compiler/tests/diag_borrow_nested_lend.nu:31:5: error: 'inner' borrows from 'mid', which ended at line 30 — it was released or moved away. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'inner' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup inner ).
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_borrow_nested_lend.nu:31:5: error: 'inner' borrows from 'mid', which ended at line 30 — it was handed to 'vec_free', which takes it over. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'inner' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup inner ).
     ^ ( vec_len [i] inner )
     ^
-error: compilation aborted — 3 borrow-checker violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+error: compilation aborted — 3 ownership violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

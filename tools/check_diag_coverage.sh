@@ -98,6 +98,12 @@ if [[ -d "$ROOT_DIR/compiler/tests/diagprobes" ]]; then
     # The import-root refusal needs roots to refuse against.
     NURL_IMPORT_ROOTS="$ROOT_DIR/compiler/tests/diagprobes" \
         capture probe_roots_ "$ROOT_DIR/compiler/tests/diagprobes/import_outside_roots.nu"
+    # The walk's own ownership refusals speak where the walk decides:
+    # the engine decides by default and words these cases its own way.
+    for p in "$ROOT_DIR"/compiler/tests/diagprobes/walk_*.nu; do
+        [[ -f "$p" ]] && "$NURLC" --lint --walk-decides "$p" \
+            >/dev/null 2>"$ERRDIR/probe_walk_$(basename "$p" .nu).err"
+    done
     # The fixed nesting limit speaks only when it is fixed.
     "$NURLC" --lint --max-nesting-fixed=4 "$ROOT_DIR/compiler/tests/diagprobes/nesting_fixed.nu" \
         >/dev/null 2>"$ERRDIR/probe_fixed_nesting_fixed.err"

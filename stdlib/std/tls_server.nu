@@ -1160,8 +1160,31 @@ raw : SrvHsImpl {
     : SrvHs hs__h ( _srv_hs_new id alpn_prefs )
     ?? pq { T a → ( _srv_hs_set_pq hs__h a ) F → {} }
     : ~ * SrvHsImpl hs ( __SrvHs_ptr hs__h )
+    // The socket's timeout, if it has one, bounds the handshake as a
+    // whole, not each read of it: a client that never sends its hello,
+    // or sends it a byte at a time, gives up its socket and fiber when
+    // that time is up (the client side's handshake deadline, __fill).
+    : i ms ? == . c tw 0 ( nurl_tcp_timeout_ms . c fd ) 0
+    ? > ms 0 {
+        : i deadline_ns + ( nurl_monotonic_ns ) * ms 1000000
+        = . c hs_deadline_ns deadline_ns
+        ( _tls_io_write_deadline . c 0 deadline_ns )
+    } {}
     : !v TlsErr r ( __srv_accept . c 0 . hs 0 )
-    ^ ?? r { T _ → @ !TlsConn TlsErr { T c__h } F e → @ !TlsConn TlsErr { F e } }
+    ?? r {
+        T _ → {
+            // The established connection keeps its own timeout, not
+            // what was left of the handshake's (a failed handshake has
+            // closed the socket: it is not touched then).
+            ? > ms 0 {
+                = . c hs_deadline_ns 0
+                ( _tls_io_write_deadline . c 0 0 )
+                ( _tls_io_timeout . c 0 ms )
+            } {}
+            ^ @ !TlsConn TlsErr { T c__h }
+        }
+        F e → ^ @ !TlsConn TlsErr { F e }
+    }
 }
 
 // The record layer around the machine: the client's hello in, the first

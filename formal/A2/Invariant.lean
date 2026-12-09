@@ -553,7 +553,7 @@ def RootMem (m : Mem) (r : Var) : Prop :=
     root's node itself, or strictly inside it. -/
 def Lands (k : Kind) (n n0 : Val) : Prop :=
   k = .self ∧ n = n0 ∨ k = .view ∧ n = n0 ∨ k = .inner ∧ Below n n0 ∨
-    (∃ i, k = .innerAt i ∧ BelowAt i n n0)
+    (∃ i, k = .innerAt i ∧ BelowAt i n n0) ∨ k = .own ∧ Below n n0
 
 /-- A3.1: a value inside a live block's payload. -/
 def InPay (m : Mem) (n : Val) : Prop := ∃ k bl, m.blk k = some bl ∧ Sub n bl.rd
@@ -565,6 +565,40 @@ theorem InPay.grow {m m' : Mem} (hb : BlkLe m.blk m'.blk) {n : Val} (h : InPay m
   obtain ⟨bl', hk', hrd⟩ := hb.rd hk
   exact ⟨k, bl', hk', hrd ▸ hs⟩
 
+/-- AGORA-1158 (S2a): the blocks the root `r` reaches through shares: one a
+    node it reaches holds a share of, and one the payload of a block so
+    reached holds a share of, as its holders read it (`Blk.rd`).  Shares
+    only, which the runtime counts: a handle or a view into a payload is no
+    reach of its block. -/
+inductive ShReach (m : Mem) (r : Var) : Nat → Prop
+  | node {n0 : Val} {k : Nat} : RootNode m r n0 → ShareIn k n0 → ShReach m r k
+  | pay {k k' : Nat} {bl : Blk} : ShReach m r k' → m.blk k' = some bl → ShareIn k bl.rd → ShReach m r k
+
+/-- AGORA-1158 (S2a): a value inside the payload of a block `r` reaches
+    through shares. -/
+def InPayOf (m : Mem) (r : Var) (n : Val) : Prop :=
+  ∃ k bl, m.blk k = some bl ∧ Sub n bl.rd ∧ ShReach m r k
+
+theorem InPayOf.inPay {m : Mem} {r : Var} {n : Val} (h : InPayOf m r n) : InPay m n := by
+  obtain ⟨k, bl, hk, hs, _⟩ := h
+  exact ⟨k, bl, hk, hs⟩
+
+theorem ShareIn.sub {k : Nat} {n v : Val} (h : ShareIn k n) (hs : Sub n v) : ShareIn k v := by
+  induction hs with
+  | refl => exact h
+  | child he _ ih => exact ih.elim (fun ⟨p, hp⟩ => Or.inl ⟨p, .child he hp⟩) (fun hc => Or.inr (.child he hc))
+  | fst _ ih => exact ih.elim (fun ⟨p, hp⟩ => Or.inl ⟨p, .fst hp⟩) (fun hc => Or.inr (.fst hc))
+  | snd _ ih => exact ih.elim (fun ⟨p, hp⟩ => Or.inl ⟨p, .snd hp⟩) (fun hc => Or.inr (.snd hc))
+  | inl _ ih => exact ih.elim (fun ⟨p, hp⟩ => Or.inl ⟨p, .inl hp⟩) (fun hc => Or.inr (.inl hc))
+  | inr _ ih => exact ih.elim (fun ⟨p, hp⟩ => Or.inl ⟨p, .inr hp⟩) (fun hc => Or.inr (.inr hc))
+  | pkg _ ih => exact ih.elim (fun ⟨p, hp⟩ => Or.inl ⟨p, .pkg hp⟩) (fun hc => Or.inr (.pkg hc))
+
+/-- A share inside a value in a reached payload is of a reached block. -/
+theorem InPayOf.share {m : Mem} {r : Var} {n : Val} (h : InPayOf m r n) {k : Nat} (hs : ShareIn k n) :
+    ShReach m r k := by
+  obtain ⟨kb, bl, hk, hsub, hr⟩ := h
+  exact .pay hr hk (hs.sub hsub)
+
 /-- Where a value reached through `dep` lies: where the node its root
     reaches puts it (`Lands`), or (A3.1), through a share, anywhere in a
     live block's payload, which nothing writes: valid while the block
@@ -574,7 +608,7 @@ theorem InPay.grow {m m' : Mem} (hb : BlkLe m.blk m'.blk) {n : Val} (h : InPay m
     pass on to when its scope ends. -/
 def Landed (m : Mem) (dep : Dep) (n : Val) : Prop :=
   (∃ n0, RootNode m dep.root n0 ∧ Lands dep.kind n n0) ∨
-    (dep.kind = .share ∧ RootMem m dep.root ∧ InPay m n)
+    (dep.kind.viaPay = true ∧ RootMem m dep.root ∧ InPayOf m dep.root n)
 
 /-- A3.1: where a share reached through `dep` lies: where the node its root
     reaches puts it, or, through a share, anywhere, as long as the root
@@ -583,7 +617,8 @@ def Landed (m : Mem) (dep : Dep) (n : Val) : Prop :=
     lies does not matter: only the dependency does, which a borrowed
     parameter's end passes on (`reroot`). -/
 def ArcLanded (m : Mem) (dep : Dep) (n : Val) : Prop :=
-  (∃ n0, RootNode m dep.root n0 ∧ Lands dep.kind n n0) ∨ (dep.kind = .share ∧ RootMem m dep.root)
+  (∃ n0, RootNode m dep.root n0 ∧ Lands dep.kind n n0) ∨
+    (dep.kind.viaPay = true ∧ RootMem m dep.root ∧ ∀ k, ShareIn k n → ShReach m dep.root k)
 
 /-- A3.5's third cut: where a cell share reached through `dep` lies: where
     the node its root reaches puts it, never in a payload (no payload its
@@ -598,24 +633,24 @@ theorem CellLanded.landed {m : Mem} {dep : Dep} {k : Nat} (h : CellLanded m dep 
 
 theorem CellLanded.bound {m : Mem} {dep : Dep} {k : Nat} (h : CellLanded m dep k) : dep.kind.bound = .none := by
   obtain ⟨_, _, hk⟩ := h
-  rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ <;> rw [hk] <;> rfl
+  rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ <;> rw [hk] <;> rfl
 
 theorem CellLanded.notName {m : Mem} {dep : Dep} {k : Nat} (h : CellLanded m dep k) :
     dep.kind.isName = false := by
   obtain ⟨_, _, hk⟩ := h
-  rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ <;> rw [hk] <;> rfl
+  rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ <;> rw [hk] <;> rfl
 
 /-- A cell share that lands off a payload lands where its root's node puts it. -/
 theorem CellLanded.of_landed {m : Mem} {dep : Dep} {k : Nat} (h : Landed m dep (.cell k))
     (hp : ¬ InPay m (.cell k)) : CellLanded m dep k := by
   rcases h with h | ⟨_, _, hin⟩
   · exact h
-  · exact absurd hin hp
+  · exact absurd hin.inPay hp
 
 theorem Landed.arc {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) : ArcLanded m dep n := by
-  rcases h with h | ⟨hk, hro, _⟩
+  rcases h with h | ⟨hk, hro, hin⟩
   · exact Or.inl h
-  · exact Or.inr ⟨hk, hro⟩
+  · exact Or.inr ⟨hk, hro, fun _ hs => hin.share hs⟩
 
 /-- The view `(d, o, l)` of element type `t` is valid through `dep` (a
     dependency on a whole handle is no view's: a `push` moves the buffer
@@ -707,10 +742,10 @@ inductive ValOK (m : Mem) : Ty → Val → List Dep → List Dep → Prop
       ValOK m te x (P ++ envDeps cs H) (envDeps cs H) → q.Fits te cs →
       ValOK m (.fn ms q) (.pkg fs te ms x cs) P H
   /-- A3.1: a share lent: its block holds the payload it carries, of its
-      type (one that holds no view), and the share lands through a
+      type (one that holds no view, or AGORA-1179 only its own), and the share lands through a
       dependency, as a `Vec` handle does. -/
   | arc {t : Ty} {k : Nat} {p : Val} {P H : List Dep} :
-      ArcBlk (m.blk k) t p → WFv t p → t.holdsView = false →
+      ArcBlk (m.blk k) t p → WFv t p → t.PayViews →
       (∃ dep ∈ P, ArcLanded m dep (.arc k p)) →
       ValOK m (.arc t) (.arc k p) P H
   /-- A3.3, Agora #837: a read guard lent: as an `arc` share, its block (a
@@ -850,6 +885,75 @@ def OwnedAt (m : Mem) (x : Var) (t : Val) : Prop := m.st x = some ⟨true, some 
 def SelfFree (T : Val) : Prop :=
   ∀ d o l, Sub (.view d o l) T → ∀ u c es, ¬ Sub (.node u c d es) T
 
+/-- AGORA-1179: the view `(d, o, l)` of element type `s` a payload `p`
+    stores: of a node of `p` itself, in bounds (a struct moved whole into an
+    `Arc` with a view of its own buffer: the view lives as long as the block,
+    and no step changes an `arc` payload, `BlkKeep`), or (AGORA-980) of a
+    static literal's text among the blocks `B`, as `SViewAt` says of a slot's. -/
+def PayView (B : Nat → Option Blk) (p : Val) (d o l : Nat) (s : Ty) : Prop :=
+  (∃ c es, Sub (.node s c d es) p ∧ o + l ≤ es.length ∧ WFv (.vec s) (.node s c d es)) ∨
+    (s = .int ∧ ∃ k bl c es, B k = some bl ∧ bl.kind = .static ∧ Sub (.node .int c d es) bl.rd ∧
+      o + l ≤ es.length ∧ WFv (.vec .int) (.node .int c d es))
+
+/-- AGORA-1179: every view a payload `p` of type `t` stores is a `PayView`. -/
+def PaySelf (B : Nat → Option Blk) (t : Ty) (p : Val) : Prop :=
+  ∀ s v, ViewIn t p s v → ∃ d o l, v = .view d o l ∧ PayView B p d o l s
+
+/-- AGORA-1179: what a block may hold of views: none, or, an `arc` block of
+    a type that holds no closure and no destructor value, only views of its
+    own payload or of static text (`PaySelf`). -/
+def Blk.ViewsOK (B : Nat → Option Blk) (bl : Blk) : Prop :=
+  bl.ty.holdsView = false ∨
+    bl.kind = .arc ∧ bl.ty.hasFn = false ∧ bl.ty.dtorFree = true ∧ ∀ p, bl.pay = some p → PaySelf B bl.ty p
+
+/-- A payload's view stays one while the blocks are kept. -/
+theorem PayView.blkLe {B B' : Nat → Option Blk} {p : Val} {d o l : Nat} {s : Ty} (h : PayView B p d o l s)
+    (hb : BlkLe B B') : PayView B' p d o l s := by
+  rcases h with h | ⟨ht, k, bl, c, es, hk, hks, hs, hl, hw⟩
+  · exact Or.inl h
+  · obtain ⟨bl', hk', hkp⟩ := hb k _ hk
+    rw [hkp.2.2 (by rw [hks]; exact fun h => by cases h) (by rw [hks]; exact fun h => by cases h)] at hk'
+    exact Or.inr ⟨ht, k, bl, c, es, hk', hks, hs, hl, hw⟩
+
+theorem PaySelf.blkLe {B B' : Nat → Option Blk} {t : Ty} {p : Val} (h : PaySelf B t p) (hb : BlkLe B B') :
+    PaySelf B' t p := fun s v hv => by
+  obtain ⟨d, o, l, he, hp⟩ := h s v hv
+  exact ⟨d, o, l, he, hp.blkLe hb⟩
+
+theorem Blk.ViewsOK.blkLe {B B' : Nat → Option Blk} {bl : Blk} (h : bl.ViewsOK B) (hb : BlkLe B B') :
+    bl.ViewsOK B' := by
+  rcases h with h | ⟨ha, h1, h2, h3⟩
+  · exact Or.inl h
+  · exact Or.inr ⟨ha, h1, h2, fun p hp => (h3 p hp).blkLe hb⟩
+
+theorem Blk.ViewsOK.of_blk {B B' : Nat → Option Blk} {bl : Blk} (h : bl.ViewsOK B) (hb : B' = B) :
+    bl.ViewsOK B' := hb ▸ h
+
+/-- A block that is no `arc` block holds no views. -/
+theorem Blk.ViewsOK.noView {B : Nat → Option Blk} {bl : Blk} (h : bl.ViewsOK B) (hk : bl.kind ≠ .arc) : bl.ty.holdsView = false := by
+  rcases h with h | ⟨h, _⟩
+  · exact h
+  · exact absurd h hk
+
+/-- A block's type holds no closure that holds views. -/
+theorem Blk.ViewsOK.noFnView {B : Nat → Option Blk} {bl : Blk} (h : bl.ViewsOK B) : bl.ty.holdsView = false ∨ bl.ty.hasFn = false := by
+  rcases h with h | ⟨_, h, _⟩
+  · exact Or.inl h
+  · exact Or.inr h
+
+/-- ... so its type is one an `Arc`'s payload may be of (`Ty.PayViews`). -/
+theorem Blk.ViewsOK.payViews {B : Nat → Option Blk} {bl : Blk} (h : bl.ViewsOK B) : bl.ty.PayViews := by
+  rcases h with h | ⟨_, h1, h2, _⟩
+  · exact .of_noView h
+  · exact ⟨h1, Or.inr h2⟩
+
+/-- The facts are of the block's type, kind and payload. -/
+theorem Blk.ViewsOK.of_eq {B : Nat → Option Blk} {bl bl' : Blk} (h : bl.ViewsOK B) (ht : bl'.ty = bl.ty)
+    (hk : bl'.kind = bl.kind) (hp : bl'.kind = .arc → bl'.pay = bl.pay) : bl'.ViewsOK B := by
+  rcases h with h | ⟨ha, h1, h2, h3⟩
+  · exact Or.inl (ht ▸ h)
+  · exact Or.inr ⟨hk.trans ha, ht ▸ h1, ht ▸ h2, fun p hq => ht ▸ h3 p ((hp (hk.trans ha)) ▸ hq)⟩
+
 /-- A3.1: every block owns its payload tree, as a slot owns its tree: the
     tree's addresses appear once in it, in no owned tree and in no other
     block's payload, and are live and below `nid`.  The block's key was taken
@@ -877,7 +981,6 @@ structure HeapOK (m : Mem) : Prop where
   nodup : ∀ x t, OwnedAt m x t → t.ids.Nodup
   disj  : ∀ x y t u, x ≠ y → OwnedAt m x t → OwnedAt m y u → ∀ i ∈ t.ids, i ∉ u.ids
   alloc : ∀ x t, OwnedAt m x t → ∀ i ∈ t.ids, m.alloc i = true ∧ i < m.nid
-  self  : ∀ x t, OwnedAt m x t → SelfFree t
   /-- A3.1: the blocks own their payloads (`BlkOwn`). -/
   blk   : BlkOwn m
   /-- A3.3: every view reads its lock block's payload (`ViewsAt`). -/
@@ -1008,10 +1111,11 @@ def Covered (m : Mem) (i : Nat) : Prop := (∃ x t, OwnedAt m x t ∧ i ∈ t.id
 /-- Nothing leaks: every live address is covered. -/
 def Covers (m : Mem) : Prop := ∀ i, m.alloc i = true → Covered m i
 
-/-- A3.1: the values a `recover` frame's store `m0` holds outside the scopes
-    `sp` the frame has opened, and its result `x`. -/
+/-- A3.1: the roots (`Slot.Root`, AGORA-1158) a `recover` frame's store
+    `m0` holds outside the scopes `sp` the frame has opened, and its result
+    `x`. -/
 def OutVals (m0 : Mem) (x : Var) (sp : List Var) (v : Val) : Prop :=
-  ∃ y o, y ∉ sp ∧ y ≠ x ∧ m0.st y = some ⟨o, some v⟩
+  ∃ y sl, y ∉ sp ∧ y ≠ x ∧ m0.st y = some sl ∧ sl.Root v
 
 /-- A `recover` frame returns to its caller's store: every binding outside
     the frames it has opened (and its result `x`) is as the caller left it,
@@ -1911,6 +2015,8 @@ structure MInv (m : Mem) (Γ : Ctx) : Prop where
   /-- AGORA-937 (stage 1a): no binding is a parameter's region yet. -/
   noRegion  : ∀ v E, Γ v = some E → E.mode ≠ .region
   wf        : CtxWF Γ
+  /-- AGORA-1077: no live binding reaches itself in memory (`NoSelf`). -/
+  noSelf    : NoSelf Γ
   rootbLive : ∀ p E, Γ p = some E → E.mode = .rootb → E.live = true
   rootbLt   : ∀ p E, Γ p = some E → E.mode = .rootb → ∀ r ∈ roots E.vdeps, r < p
   names     : NameWF Γ
@@ -1931,7 +2037,8 @@ structure MInv (m : Mem) (Γ : Ctx) : Prop where
   shares    : ∀ v E sl T, Γ v = some E → m.st v = some sl → sl.own = true → sl.val = some T →
                 SharesOK m E.ty T
   /-- A3.1: a block's payload is a well-formed tree of a type that holds no
-      views, and the shares it holds name blocks too (A3.2: while it is in
+      views (AGORA-1179: or, an `arc` block's, only views of itself,
+      `Blk.ViewsOK`), and the shares it holds name blocks too (A3.2: while it is in
       the block).  A3.2's second cut: a lock block's may hold `arc` and lock
       shares, which keep their blocks alive (`Blk.keeps`); A3.5's second cut:
       and cell shares, whose owners are then the payload (A3's `CellInv`).
@@ -1939,7 +2046,7 @@ structure MInv (m : Mem) (Γ : Ctx) : Prop where
       view) is of a type that holds no cell share (`RhsT.arcNew`'s and
       `RhsT.rwRead`'s premise, the Sync question): what its holders are lent
       (a lent cell share being the share) brings no library handle. -/
-  blocks    : ∀ k bl, m.blk k = some bl → bl.ty.ok = true ∧ bl.ty.holdsView = false ∧
+  blocks    : ∀ k bl, m.blk k = some bl → bl.ty.ok = true ∧ bl.ViewsOK m.blk ∧
                 (∀ p, bl.pay = some p → WFv bl.ty p ∧ SharesOK m bl.ty p) ∧
                 (bl.kind = .lock ∨ bl.ty.hasCell = false) ∧
                 -- A2-drop.3d, Agora #610: a view owns nothing (Agora #804:
@@ -1961,6 +2068,14 @@ structure MInv (m : Mem) (Γ : Ctx) : Prop where
       a package, a call's environment (`envE`), carries a share. -/
   pkgFree   : ∀ x Ex o v, Γ x = some Ex → Alive Ex → m.st x = some ⟨o, some v⟩ →
                 ∀ i, PkgNames m Γ Ex v i → PkgFreeId m i
+  /-- AGORA-1179: a live binding's owned tree views itself (`SelfFree`
+      fails) only where the binding holds a view of its own tree
+      (`Kind.own`; `OwnFree` fails), as a literal of an owner and a view of
+      it does; a destructor binding's never does. An edit of the tree ends
+      such an entry (`Eff.kills_own`), and a move asks `OwnFree`. A dead
+      binding's tree is never read again but by its destructor. -/
+  selfOwn   : ∀ v E T, Γ v = some E → m.st v = some ⟨true, some T⟩ →
+                (E.live = true ∧ OwnFree v E ∨ E.dbind = true) → SelfFree T
 
 /-- The packages in `V` capture `w` only `.inp`. -/
 def ValCapsInp (V : Val) (w : Var) : Prop :=
@@ -2505,8 +2620,8 @@ def PushT (Γ : Ctx) (F : List Var) (x y : Var) (Δ : Ctx) : Prop :=
     Γ y = some Ey ∧ Ey.live = true ∧ Ey.ty = t ∧ y ≠ x ∧
     PushArg Γ F y Ey t D Γ1 ∧ x ∉ roots D ∧
     Γ1 x = some Ex1 ∧ Ex1.live = true ∧ DtorSafe Γ1 .realloc t.holdsView x ∧
-    (Ex1.dbind = true → ownHeld true t D ⊆ Ex1.held) ∧
-    Δ = setE (kill .realloc t.holdsView x Γ1) x (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D })
+    (Ex1.dbind = true → ownHeld true t D ⊆ Ex1.held) ∧ OwnFree x Ex ∧
+    Δ = setE (kill .realloc t.holdsView x Γ1) x (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D, heldFresh := Ex1.heldFresh && !t.holdsView })
 
 /-- AGORA-1058: the exits of an element frame's body (`give`, `withElem`):
     the element `x` goes back into `v` first, typed as the give-back at the
@@ -2515,6 +2630,27 @@ def PushT (Γ : Ctx) (F : List Var) (x y : Var) (Δ : Ctx) : Prop :=
     index, `NoIdx`), and the exit goes on from the context that leaves. -/
 def Exits.give (ξ : Exits) (F : List Var) (v x : Var) : Exits := fun n Γ =>
   ∃ Δ0 Δ, PushT Γ F v x Δ0 ∧ (Δ0 = Δ ∨ Weaker Δ0 Δ) ∧ NoIdx Δ v ∧ ξ.up n Δ
+
+/-- AGORA-1174 (item 3): the call of `f` keeps the caller's view `sv` of
+    its `sink` argument at `j`: `f` keeps that parameter (`Fn.keeps`, so
+    `KeepOK`: its body moves the parameter's buffer whole into its owned
+    result), and `sv` is exactly the view the callee's ghost stands for
+    (`ghostE`: a fresh slice of the argument), lent to nothing, not the
+    result's binding nor an argument, and depended on by no binding. The
+    result holds no destructor value and the elements no closure. -/
+def KeptCall (P : Prog) (Γ : Ctx) (F : List Var) (x : Var) (f : Nat) (args : List Var) (j : Nat) (u : Ty)
+    (sv : Var) : Prop :=
+  ∃ fn, P[f]? = some fn ∧ fn.resOwn = true ∧ fn.resTy.holdsDtor = false ∧ u.hasFn = false ∧
+    j ∈ fn.keeps ∧ fn.params[j]? = some (.sink, .vec u) ∧
+    Γ sv = some (ghostE u (args.getD j 0)) ∧ sv ∉ F ∧ sv ≠ x ∧ sv ∉ args ∧
+    ∀ v E, Γ v = some E → sv ∉ roots E.vdeps
+
+theorem KeptCall.get {P : Prog} {Γ : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var} {j : Nat}
+    {u : Ty} {sv : Var} (h : KeptCall P Γ F x f args j u sv) :
+    sv ∉ F ∧ sv ≠ x ∧ sv ∉ args ∧ Γ sv = some (ghostE u (args.getD j 0)) ∧
+      ∀ v E, Γ v = some E → sv ∉ roots E.vdeps := by
+  obtain ⟨_, _, _, _, _, _, _, h1, h2, h3, h4, h5⟩ := h
+  exact ⟨h2, h3, h4, h1, h5⟩
 
 inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Prop
   | skip {Γ : Ctx} {F : List Var} : StmtT P ξ Γ F .skip Γ
@@ -2530,6 +2666,61 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- destructor, a struct's glue), wherever it came from
       (hnd : E.mode = .own → E.ty.holdsDtor = false := by no_dtor) :
       StmtT P ξ Γ F (.letv x r s) (exitScope x Δ)
+  /-- AGORA-1173 (Agora #799): a literal of an owner `y`, moved into its
+      first field, keeps what viewed `y`: it views it in `x`, which owns
+      `y`'s value now (`keepCtx`), as nurlc keeps it. The second field `z`
+      (AGORA-1174, `KeepZ`) is an integer, a view, or another owner moved
+      in too, whose views are kept the same way: the moved owners are
+      `y :: zs`. Each move asks what `RhsT.pair` asks of a moved owner
+      (`MoveOK`), and the literal holds what the moved owners and the view
+      held, which reaches none of them back (`KeepH`). -/
+  | letk {Γ Δ : Ctx} {F : List Var} {x y z : Var} {s : Stmt} {Ey Ez : Entry} {H : List Dep}
+      {zs : List Var} {sw : Bool}
+      (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F)
+      (hy : Γ y = some Ey) (hys : MoveOK Γ F (y :: zs))
+      (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H zs)
+      (hH : KeepH Γ (y :: zs) (Ey.held ++ H)) (hsw : SwapOK sw zs Ey)
+      (hb : StmtT P (ξ.under x) (keepCtx (y :: zs) x Γ Ey (Ty.kprod sw Ey.ty Ez.ty) H) F s Δ) (he : EndOK Δ x) :
+      StmtT P ξ Γ F (.letv x (Rhs.kpair sw y z) s) (exitScope x Δ)
+  /-- AGORA-1179: a literal of an owner `y` and a view `z` of `y`'s own
+      tree (`SelfView`): `x` owns `y`'s tree and, beside it, a view of it.
+      What viewed `y` views it in `x` (`keepCtx`), `z` too, and `x`'s entry
+      records the view of its own tree (`⟨x, .own⟩`), which ends whatever
+      would edit, move or free the tree (`OwnFree`, `Eff.kills_own`); it is
+      held-fresh when `y`'s type holds no view (`selfCtx`). -/
+  | letks {Γ Δ : Ctx} {F : List Var} {x y z : Var} {s : Stmt} {Ey Ez : Entry} {u : Ty} {sw : Bool}
+      (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F)
+      (hy : Γ y = some Ey) (hys : MoveOK Γ F [y])
+      (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzv : SelfView y Ez u) (hH : KeepH Γ [y] Ey.held)
+      (hb : StmtT P (ξ.under x) (selfCtx y x Γ Ey (Ty.kprod sw Ey.ty (.slice u))) F s Δ)
+      (he : EndOK Δ x) :
+      StmtT P ξ Γ F (.letv x (Rhs.kpair sw y z) s) (exitScope x Δ)
+  /-- AGORA-1180: an enum literal of an owner `y` (`Rhs.kinj`) keeps what
+      viewed `y`, as `letk` keeps it: it views it in `x`, which owns `y`'s
+      value now, under the variant (`keepCtx`), as nurlc keeps it. The move
+      asks what `RhsT.inl` / `RhsT.inr` ask of a moved owner (`MoveOK`), the
+      other variant's type holds no destructor value (`letv`'s `hnd`), and
+      the literal holds what `y` held, which reaches `y` back in nothing
+      (`KeepH`). -/
+  | letki {Γ Δ : Ctx} {F : List Var} {x y : Var} {s : Stmt} {Ey : Entry} {a : Ty} {b : Bool}
+      (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F)
+      (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) (ha : a.ok = true) (had : a.holdsDtor = false)
+      (hH : KeepH Γ [y] Ey.held)
+      (hb : StmtT P (ξ.under x) (keepCtx [y] x Γ Ey (Ty.ksum b Ey.ty a) []) F s Δ) (he : EndOK Δ x) :
+      StmtT P ξ Γ F (.letv x (Rhs.kinj b y a) s) (exitScope x Δ)
+  /-- AGORA-1177: `arc_new` of an owner `y` keeps what viewed `y`: it views
+      the tree in the new block's payload through `x`'s share now
+      (`arcKeepCtx`), as a view `arc_get` lends of the payload does, as
+      nurlc keeps it. The move asks what `RhsT.pair` asks of a moved owner
+      (`MoveOK`), and what `RhsT.arcNew` asks of a payload: a type that
+      holds no view, no closure, no library handle and no read guard. The
+      owner holds nothing, as the share does. -/
+  | letak {Γ Δ : Ctx} {F : List Var} {x y : Var} {s : Stmt} {Ey : Entry} {t : Ty}
+      (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F)
+      (hy : Γ y = some Ey) (hys : MoveOKs Γ F [y]) (hty : Ey.ty = t)
+      (hpl : ArcPay y Ey t) (hnc : t.hasCell = false) (hng : t.hasGuard = false)
+      (hb : StmtT P (ξ.under x) (arcKeepCtx y x Γ t) F s Δ) (he : EndOK Δ x) :
+      StmtT P ξ Γ F (.letv x (.arcNew t y) s) (exitScope x Δ)
   | letcall {Γ Γ1 Δ : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var} {s : Stmt}
       {E : Entry}
       (h1 : s.src = true) (h2 : Γ x = none) (h3 : x ∉ F) (h4 : CallT P Γ F f args E Γ1)
@@ -2540,6 +2731,17 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       (hdk : ∀ fn, P[f]? = some fn → fn.resOwn = true → fn.resTy.holdsDtor = true →
         x ∈ s.movedFirst ∧ x ∉ s.assigns := by dtor_head)
       -- AGORA-1095: no argument holds a name that may replace its binding
+      (hnr : NoRepl Γ args := by no_repl) :
+      StmtT P ξ Γ F (.letcall x f args s) (exitScope x Δ)
+  /-- AGORA-1174 (item 3): a call that keeps a view of a `sink` argument
+      (`KeptCall`): the callee moves the parameter's buffer whole into its
+      result (`KeepOK`), so the caller's view `sv` of the argument at `j`,
+      dead after a plain call, stays live as a view of the result, `x`. -/
+  | letcallk {Γ Γ1 Δ : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var} {s : Stmt}
+      {E : Entry} {j : Nat} {u : Ty} {sv : Var}
+      (h1 : s.src = true) (h2 : Γ x = none) (h3 : x ∉ F) (h4 : CallT P Γ F f args E Γ1)
+      (hkc : KeptCall P Γ F x f args j u sv)
+      (h5 : StmtT P (ξ.under x) (upd (setE Γ1 x E) sv (some (ghostE u x))) F s Δ) (h6 : EndOK Δ x)
       (hnr : NoRepl Γ args := by no_repl) :
       StmtT P ξ Γ F (.letcall x f args s) (exitScope x Δ)
   | scope {Γ Δ : Ctx} {F : List Var} {x : Var} {s : Stmt} :
@@ -2582,6 +2784,31 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- rooted at `y` in memory as rooted at `x` (`Rhs.bindE`, as `letv`'s);
       -- `x ∉ roots E.vdeps` is asked of the value as it was
       StmtT P ξ Γ F (.assign x r) (setE (kill .replace false x Γ1) x { r.bindE x E with mode := Ex.mode })
+  /-- AGORA-1174 (item 3): a literal of moved owners assigned to an owned
+      binding that holds nothing and that nothing depends on (a callee's
+      result slot, `^ @ W { v 1 }`) keeps the owners' views as `letk` does:
+      they are rooted at the binding (`keepCtx`). No live binding depends on
+      it, and ending it is fine (`EndOK`, as `letk`'s end asks). -/
+  | assignk {Γ : Ctx} {F : List Var} {x y z : Var} {Ex Ey Ez : Entry} {H : List Dep} {zs : List Var}
+      {sw : Bool}
+      (hx : Γ x = some Ex) (hxl : Ex.live = false) (hxm : Ex.mode = .own) (hxF : x ∉ F)
+      (hxt : Ex.ty = Ty.kprod sw Ey.ty Ez.ty) (hxd : Ex.dtor = false) (hxb : Ex.dbind = false)
+      (hxn : ∀ v E, Γ v = some E → E.live = true → x ∉ roots E.vdeps) (hxe : EndOK Γ x)
+      (hy : Γ y = some Ey) (hys : MoveOK Γ F (y :: zs))
+      (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez H zs)
+      (hH : KeepH Γ (y :: zs) (Ey.held ++ H)) (hsw : SwapOK sw zs Ey) :
+      StmtT P ξ Γ F (.assign x (Rhs.kpair sw y z)) (keepCtx (y :: zs) x Γ Ey (Ty.kprod sw Ey.ty Ez.ty) H)
+  /-- AGORA-1174 (item 3): an owner moved whole into an owned binding that
+      holds nothing and that nothing depends on keeps the owner's views, as
+      `assignk` keeps a literal's: they are rooted at the binding
+      (`keepCtx`). A call that keeps a view of its `sink` argument moves its
+      result slot so (`callIn`). -/
+  | assignm {Γ : Ctx} {F : List Var} {x y : Var} {Ex Ey : Entry}
+      (hx : Γ x = some Ex) (hxl : Ex.live = false) (hxm : Ex.mode = .own) (hxF : x ∉ F)
+      (hxt : Ex.ty = Ey.ty) (hxd : Ex.dtor = false) (hxb : Ex.dbind = false)
+      (hxn : ∀ v E, Γ v = some E → E.live = true → x ∉ roots E.vdeps) (hxe : EndOK Γ x)
+      (hy : Γ y = some Ey) (hys : MoveOK Γ F [y]) (hH : KeepH Γ [y] Ey.held) :
+      StmtT P ξ Γ F (.assign x (.var y)) (keepCtx [y] x Γ Ey Ey.ty [])
   | ite {Γ Δ : Ctx} {F : List Var} {c : Expr} {a b : Stmt} :
       a.src = true → b.src = true → ExprT Γ c → StmtT P ξ Γ F a Δ → StmtT P ξ Γ F b Δ →
       StmtT P ξ Γ F (.ite c a b) Δ
@@ -2596,11 +2823,14 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- value pushed into one holds, it records as viewing already (`letd`
       -- may record views of older bindings up front, `HeldUp`)
       (Ex1.dbind = true → ownHeld true t D ⊆ Ex1.held) →
+      -- AGORA-1179: a reallocation moves the buffer, so the `Vec` holds no
+      -- view of its own tree (`OwnFree`), as a move out of it asks
+      (hof : OwnFree x Ex := by own_free) →
       -- S2b (AGORA-1077): an element moved out of `y` (of a type that owns
       -- memory) leaves the container holding what was rooted at `y` as
       -- rooted at `x` (`pushE`; a container `letd` made, as it was)
       StmtT P ξ Γ F (.push x y)
-        (setE (kill .realloc t.holdsView x Γ1) x (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D }))
+        (setE (kill .realloc t.holdsView x Γ1) x (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D, heldFresh := Ex1.heldFresh && !t.holdsView }))
   | free {Γ : Ctx} {F : List Var} {x : Var} {E : Entry} {t : Ty} :
       Γ x = some E → E.live = true → E.mode = .own → E.ty = .vec t → x ∉ F → EndOK Γ x →
       -- (A2-drop.3b: the elements it releases own no destructor value: a `Vec`
@@ -2621,6 +2851,9 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- Agora #909: ... and its fresh borrows reach only the frame's own
       -- blocks, if `Γ`'s do (a caller's frame, seen from a call, may not)
       (FreshOK Γ → FreshOK Δ) →
+      -- AGORA-1159: ... and no binding of it depends in memory on itself,
+      -- if none of `Γ`'s does (`NoSelfDep`)
+      (NoSelfDep Γ → NoSelfDep Δ) →
       StmtT P ξ Γ F .panic Δ
   | letrec {Γ Γ1 Δ : Ctx} {F : List Var} {x : Var} {f : Nat} {s : Stmt} {E : Entry} {fn : Fn} :
       s.src = true → Γ x = none → x ∉ F → P[f]? = some fn → fn.params = [] → fn.resTy = .int →
@@ -2644,7 +2877,10 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- A2-drop.3a: a field of a destructor type goes to its `letd` first
       -- thing, whose scope runs the destructor where the field's binding ends
       (hdx : a.holdsDtor = true → x ∈ s.movedFirst ∧ x ∉ s.assigns := by dtor_head)
-      (hdz : b.holdsDtor = true → z ∈ s.movedFirst ∧ z ∉ s.assigns := by dtor_head) :
+      (hdz : b.holdsDtor = true → z ∈ s.movedFirst ∧ z ∉ s.assigns := by dtor_head)
+      -- AGORA-1179: `y` views no part of its own tree (a field viewing its
+      -- sibling would be taken apart from what it views)
+      (hof : OwnFree y E := by own_free) :
       StmtT P ξ Γ F (.unpair y x z s) (exitScope x (exitScope z Δ))
   | callc {Γ Γ1 Δ : Ctx} {F : List Var} {x c : Var} {j : Nat} {zs : List Var} {k : Stmt}
       {Ec E : Entry} {ms : List Nat} {q : Cross} {σ : Nat} {sig : Fn}
@@ -2707,6 +2943,27 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- the old value's drop would run no destructor
       (hna : x ∉ s.assigns := by simp [Stmt.assigns]) →
       StmtT P ξ Γ F (.letd x f r s) (exitScope x Δ)
+  /-- AGORA-1174: `letd x f (pair y z) s`, a struct of a destructor type
+      built of the owners `y :: zs` moved in (and `z` copied, if it is not
+      one of them), keeps their views as `letk` does: they are rooted at
+      `x` (`keepCtx`) instead of ended. The binding is `letd`'s, of the
+      destructor type over the literal's, and given no other value in its
+      scope. -/
+  | letdk {Γ Δ : Ctx} {F : List Var} {x y z : Var} {f : Nat} {s : Stmt} {Ey Ez : Entry} {H : List Dep}
+      {zs : List Var} {Hz : List Dep} {sw : Bool}
+      (hs : s.src = true) (hx : Γ x = none) (hxF : x ∉ F)
+      (hy : Γ y = some Ey) (hys : MoveOKd Γ F (y :: zs))
+      (hz : Γ z = some Ez) (hzl : Ez.live = true) (hzk : KeepZ y z Ez Hz zs)
+      (hH : KeepH Γ (y :: zs) (Ey.held ++ H)) (hsw : SwapOK sw zs Ey)
+      (hfn : (Ty.kprod sw Ey.ty Ez.ty).hasFn = false)
+      -- (what the literal is recorded as holding: what its fields hold, and
+      -- perhaps more memory, of roots bound before it; armed if its type
+      -- holds views, `keepE`)
+      (hup : KeepUp Hz H)
+      (hdf : LetdFn P f (Ty.kprod sw Ey.ty Ez.ty) (Ty.kprod sw Ey.ty Ez.ty) x s)
+      (hb : StmtT P (ξ.underD x) (keepCtx (y :: zs) x Γ Ey (.dtor f (Ty.kprod sw Ey.ty Ez.ty)) H) F s Δ)
+      (he : EndOK Δ x) (hna : x ∉ s.assigns := by simp [Stmt.assigns]) :
+      StmtT P ξ Γ F (.letd x f (Rhs.kpair sw y z) s) (exitScope x Δ)
   /-- A3.2: `locked_update a f`: the lock `a` (a live lock share) shares is
       taken, and its payload, a `t`, is checked out to `x` for the body:
       owned (an integer is a plain integer binding), holding nothing (the
@@ -2751,6 +3008,9 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
         ∃ E', Δ x = some E' ∧ E'.live = true) →
       x ∉ F → StmtT P .none Γ F s Δ → EndOK Δ x →
       KeepOut Γ Δ s.spine → CtxWF Δ → NameWF Δ → FreshOK Δ →
+      -- AGORA-1159: (what its unwind's panic is typed to holds no
+      -- dependency rooted at its own binding, `NoSelfDep`)
+      NoSelfDep Δ →
       StmtT P ξ Γ F (.scopeL k t x s) (exitScope x Δ)
   /-- A2-elem (Agora #391): `y`'s value moves into `x` at index `i`: a push
       whose element then moves to index `i`.  The invariant does not see the
@@ -2857,7 +3117,10 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       -- AGORA-1095: a closure handed its own environment replaces no binding
       -- by name, nor do the arguments beside it (a cut: `callc`'s proof covers
       -- the receiver's own replaced captures)
-      (hnr : NoRepl (kill .replace false c Γ) (c :: zs) := by no_repl) :
+      (hnr : NoRepl (kill .replace false c Γ) (c :: zs) := by no_repl)
+      -- AGORA-1179: the environment moves out of `c` and back, so `c` holds
+      -- no view of its own tree (`OwnFree`, as every move's)
+      (hofc : OwnFree c Ec := by own_free) :
       StmtT P ξ Γ F (.callcE x c j zs k) (exitScope x Δ)
   | scopeD {Γ Δ : Ctx} {F : List Var} {x : Var} {f : Nat} {s : Stmt} :
       -- (A2-drop.3a: of the destructor type `Ty.dtor f t`, whose destructor `f` is)
@@ -2872,7 +3135,7 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       (∀ E, Δ x = some E → E.ty.holdsView = true → E.dbind = true) →
       -- Agora #633: ... and views nothing of its own (a panic's unwind moves
       -- it into its glue, a `sink` argument)
-      DSelf Γ x → FreshOK Δ →
+      DSelf Γ x → FreshOK Δ → NoSelfDep Δ →
       StmtT P ξ Γ F (.scopeD x f s) (exitScope x Δ)
   /-- Agora #295: a change of a `Vec`'s elements through a borrow `x` (a
       push, a truncation or an element set), of an element type that holds
@@ -2912,7 +3175,9 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       borrows of its whole handle, which do not hold what was stored), and
       must allow it as for `editB` (`ThruOK`), end no view a destructor
       will read by it, not be made by `letd` (a destructor binding gains no
-      view), and not be a root of what is stored (`ThruV`). -/
+      view), and not be a root of what is stored, nor (AGORA-1158) of what
+      `x` holds in memory (`ThruV`): a view in the node through a share of
+      the root would no longer land in a block the root reaches. -/
   | editBV {Γ Γ1 : Ctx} {F : List Var} {x : Var} {op : Edit} {Ex Ex1 : Entry} {t : Ty}
       {D : List Dep} {b : Bool} :
       Γ x = some Ex → Ex.mode = .bor → Ex.live = true → Ex.ty = .vec t → t.holdsView = true →
@@ -2923,7 +3188,7 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
           d ∈ (argE Γ1 r).held) →
       x ∉ F → EditArg Γ F op t D Γ1 → (∀ y, op.stored = some y → y ≠ x) →
       Γ1 x = some Ex1 → Ex1.live = true → memDeps Ex1.path ≠ [] →
-      ThruOK Γ1 F op Ex.ty Ex1.path → ThruV Γ1 op Ex.ty Ex1.path (memDeps D) →
+      ThruOK Γ1 F op Ex.ty Ex1.path → ThruV Γ1 op Ex.ty Ex1.path (memDeps D ++ memDeps Ex1.held) →
       (op.drops = true → t.dtorFree = true) →
       -- Agora #916: an `edit false` is one through a fresh borrow, as for
       -- `editB`, of a value the frame's own in path and in what it holds
@@ -2965,21 +3230,25 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
   /-- AGORA-897: the same move-out through a borrow `x`, of an element type
       that holds views (AGORA-898: closures among them too): `: [s y
       ( vec_pop x )` where `x` borrows a `Vec` of slices.  The owner's change is `editBV`'s
-      truncation (`ThruOK`, and `ThruV` with nothing stored): each memory
+      truncation (`ThruOK`, and `ThruV` with nothing stored but what `x`
+      holds in memory, AGORA-1158: the element's views through a share of
+      the owner would no longer land in a block it reaches): each memory
       root `x` reaches ends what a truncation there ends, with the views
       among its elements if its type holds views (`killThruV`), and `x`
       stays live.  The element moves out to `y`, which owns it and holds
       what `x` holds (`compE`: an element's views are valid through what its
       `Vec`'s borrow holds, `HrefAt`), or borrows it through that if it is a
       slice itself, and what it captures by name it holds.  A destructor
-      value that moves out goes to its `letd` first thing, as for `takeB`. -/
+      value that moves out goes to its `letd` first thing, as for `takeB`.
+      AGORA-1179: the roots it goes through hold nothing more, but lose
+      their held-fresh bit as `editBV`'s do (`holdThru []`, `Entry.hold`). -/
   | takeBV {Γ Δ : Ctx} {F : List Var} {x y : Var} {i : Expr} {s : Stmt} {Ex : Entry} {t : Ty} :
       s.src = true → Γ y = none → y ∉ F →
       Γ x = some Ex → Ex.mode = .bor → Ex.live = true → Ex.ty = .vec t → t.holdsView = true →
       x ∉ F → ExprT Γ i → memDeps Ex.path ≠ [] →
-      ThruOK Γ F (.trunc i) Ex.ty Ex.path → ThruV Γ (.trunc i) Ex.ty Ex.path [] →
+      ThruOK Γ F (.trunc i) Ex.ty Ex.path → ThruV Γ (.trunc i) Ex.ty Ex.path (memDeps Ex.held) →
       (t.holdsDtor = true → y ∈ s.movedFirst ∧ y ∉ s.assigns) →
-      StmtT P (ξ.under y) (setE (setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) y (compE Ex t)) F s Δ →
+      StmtT P (ξ.under y) (setE (setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) y (compE Ex t)) F s Δ →
       EndOK Δ y →
       StmtT P ξ Γ F (.takeB x i y s) (exitScope y Δ)
   /-- AGORA-1058: run time: the frame of an element handed over (`withElem`,
@@ -3002,7 +3271,7 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       DKeep Γ Δ [] → DStay Γ Δ [] →
       -- Agora #909: ... and its fresh borrows reach only the frame's own
       -- blocks, if `Γ`'s do (a caller's frame, seen from a call, may not)
-      (FreshOK Γ → FreshOK Δ) →
+      (FreshOK Γ → FreshOK Δ) → (NoSelfDep Γ → NoSelfDep Δ) →
       StmtT P ξ Γ F (.exit n) Δ
   /-- Agora #871: a block ends where its body does, or where an `exit 0` of
       it is taken (`Exits.blk`: from a context weaker than its end's). -/
@@ -3020,7 +3289,7 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       DKeep Γ Δ [] → DStay Γ Δ [] →
       -- Agora #909: ... and its fresh borrows reach only the frame's own
       -- blocks, if `Γ`'s do (a caller's frame, seen from a call, may not)
-      (FreshOK Γ → FreshOK Δ) →
+      (FreshOK Γ → FreshOK Δ) → (NoSelfDep Γ → NoSelfDep Δ) →
       StmtT P ξ Γ F (.loop s) Δ
 
 /-- A2-drop.3a: a function's parameters and result of a type that holds a
@@ -3050,6 +3319,28 @@ def DtorParamsOK (P : Prog) (fn : Fn) : Prop :=
     ∃ g t, ResDTy g t fn.resTy ∧ t.holdsView = false ∧
       t.hasFn = false ∧ DropFnOK P g t)
 
+/-- AGORA-1174: a kept parameter `j` is a `sink` one of a `Vec` type whose
+    buffer the result holds whole, at its top, on every return: the body,
+    typed once more beside a ghost view of `j` (`sigCtxK`), ends as `FnOK`
+    asks and leaves the ghost as it was, but viewing the result slot. -/
+def KeepOK (P : Prog) (fn : Fn) (j : Nat) : Prop :=
+  ∃ (hj : j < fn.params.length) (u : Ty), fn.params[j] = (.sink, .vec u) ∧
+  ∃ Δ, StmtT P .none (sigCtxK fn j u) [] fn.body Δ ∧
+    (∀ v E, Δ v = some E → E.dtor = false ∧ E.dbind = false) ∧
+    (∃ Er, Δ fn.params.length = some Er ∧ Er.live = true ∧ Er.ty = fn.resTy ∧
+      Er.mode = resMode fn ∧
+      (∀ d ∈ Er.path, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
+      (∀ d ∈ Er.held, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
+      (fn.resOwn = true → fn.resTy.holdsView = false → Er.held = [])) ∧
+    (∀ i (h : i < fn.params.length) b, fn.params[i].1 = .inout b →
+      ∃ Ei, Δ i = some Ei ∧ Ei.live = true ∧ (∀ d ∈ Ei.held, isRegionIdx fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
+        (fn.params[i].2.holdsView = false → Ei.held = [])) ∧
+    Δ (keepIdx fn j) = some (ghostE u fn.params.length)
+
+/-- A function that keeps no parameter asks nothing more. -/
+theorem KeepOK.nil {P : Prog} {fn : Fn} (h : fn.keeps = []) : ∀ j ∈ fn.keeps, KeepOK P fn j := by
+  rw [h]; intro j hj; cases hj
+
 /-- A function is well-typed when its body is, from its own view of the
     parameters, and ends as its summary says: the result is set and borrows
     and holds only what `lends` and `rholds` name, every `inout` parameter
@@ -3064,12 +3355,13 @@ def DtorParamsOK (P : Prog) (fn : Fn) : Prop :=
     the caller's result borrows already (`callRes`'s path, `heldOfArgs`). -/
 def FnOK (P : Prog) (fn : Fn) : Prop :=
   fn.body.src = true ∧ fn.params.length < fn.nvars ∧ (∀ v ∈ fn.body.vars, v < fn.nvars) ∧
-  fn.resTy.ok = true ∧ (fn.resOwn = true → fn.resTy.owning = true) ∧
+  fn.resTy.ok = true ∧ (∀ j ∈ fn.keeps, KeepOK P fn j) ∧ (fn.resOwn = true → fn.resTy.owning = true) ∧
   (∀ pt ∈ fn.params, pt.2.ok = true ∧
     (pt.1 = .sink → pt.2.owning = true) ∧ (∀ b, pt.1 = .inout b → pt.2.owning = true)) ∧
   (∀ jk ∈ fn.lends, lendable fn jk.1 ∧ jk.2.isName = false) ∧
   (∀ jk ∈ fn.rholds, lendable fn jk.1 ∧ jk.2.isName = false) ∧
-  (∀ o ∈ fn.outHolds, lendable fn o.2.1 ∧ o.2.2.isName = false) ∧
+  -- AGORA-1159: ... and an `inout` parameter holds no view of itself
+  (∀ o ∈ fn.outHolds, lendable fn o.2.1 ∧ o.2.2.isName = false ∧ o.2.1 ≠ o.1) ∧
   (∀ jk ∈ fn.lends ++ fn.rholds, kindFits fn jk.1 jk.2) ∧ (∀ o ∈ fn.outHolds, kindFits fn o.2.1 o.2.2) ∧
   -- A2-drop.3a: parameters and a result of a type holding a destructor
   DtorParamsOK P fn ∧
@@ -3091,12 +3383,13 @@ def FnOK (P : Prog) (fn : Fn) : Prop :=
     of `FnOK` be given in the old form. -/
 def FnOK0 (P : Prog) (fn : Fn) : Prop :=
   fn.body.src = true ∧ fn.params.length < fn.nvars ∧ (∀ v ∈ fn.body.vars, v < fn.nvars) ∧
-  fn.resTy.ok = true ∧ (fn.resOwn = true → fn.resTy.owning = true) ∧
+  fn.resTy.ok = true ∧ (∀ j ∈ fn.keeps, KeepOK P fn j) ∧ (fn.resOwn = true → fn.resTy.owning = true) ∧
   (∀ pt ∈ fn.params, pt.2.ok = true ∧
     (pt.1 = .sink → pt.2.owning = true) ∧ (∀ b, pt.1 = .inout b → pt.2.owning = true)) ∧
   (∀ jk ∈ fn.lends, lendable fn jk.1 ∧ jk.2.isName = false) ∧
   (∀ jk ∈ fn.rholds, lendable fn jk.1 ∧ jk.2.isName = false) ∧
-  (∀ o ∈ fn.outHolds, lendable fn o.2.1 ∧ o.2.2.isName = false) ∧
+  -- AGORA-1159: ... and an `inout` parameter holds no view of itself
+  (∀ o ∈ fn.outHolds, lendable fn o.2.1 ∧ o.2.2.isName = false ∧ o.2.1 ≠ o.1) ∧
   (∀ jk ∈ fn.lends ++ fn.rholds, kindFits fn jk.1 jk.2) ∧ (∀ o ∈ fn.outHolds, kindFits fn o.2.1 o.2.2) ∧
   -- A2-drop.3a: parameters and a result of a type holding a destructor
   DtorParamsOK P fn ∧
@@ -3117,9 +3410,9 @@ def FnOK0 (P : Prog) (fn : Fn) : Prop :=
 /-- AGORA-937 (turn-on 3): `FnOK`'s end checks only relax: a function that was
     well-typed is. -/
 theorem fnOK_mono {P : Prog} {fn : Fn} (h : FnOK0 P fn) : FnOK P fn := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, Δ, hb, hΔ,
+  obtain ⟨h1, h2, h3, h4, hk, h5, h6, h7, h8, h9, h10, h11, h12, Δ, hb, hΔ,
     ⟨Er, hEr, hl, ht, hm, hp, hh, h0⟩, hio⟩ := h
-  refine ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, Δ, hb, hΔ,
+  refine ⟨h1, h2, h3, h4, hk, h5, h6, h7, h8, h9, h10, h11, h12, Δ, hb, hΔ,
     ⟨Er, hEr, hl, ht, hm, fun d hd => Or.inr (hp d hd), fun d hd => Or.inr (hh d hd), h0⟩,
     fun i hi b hb => ?_⟩
   obtain ⟨Ei, hEi, hEl, hEh, hE0⟩ := hio i hi b hb
@@ -3198,7 +3491,7 @@ theorem CallT.res_rootTo {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {f
     {i : Nat} (hi : i < fn.params.length) (hs : fn.params[i].1 = .sink) (x : Var) :
     E.rootTo (args.getD i 0) x = E := by
   have hok := hP fn (List.mem_of_getElem? hf)
-  have h := hc.res_sink_free hf (fun jk hjk => (hok.2.2.2.2.2.2.2.1 jk hjk).1) hi hs
+  have h := hc.res_sink_free hf (fun jk hjk => (hok.2.2.2.2.2.2.2.2.1 jk hjk).1) hi hs
   show { E with held := A2.rootTo (args.getD i 0) x E.held } = E
   rw [rootTo_of_not h]
 

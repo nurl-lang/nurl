@@ -181,10 +181,28 @@ fi
 (cd "$ROOT" && "$NURLC" --engine compiler/tests/core_ir_shapes.nu) > "$WORK/e.core" 2> "$WORK/e.err"
 if grep -qE '^eng	verdict	runs-clean$' "$WORK/e.core"; then note "the engine: the shapes run clean" "ok"; else bad "the engine: the shapes run clean" "$(grep -E '^eng	' "$WORK/e.core" | head -1)"; fi
 (cd "$ROOT" && "$NURLC" --engine tools/fuzz/holes/slice_read_after_its_buffer_moved_by_assignment.nu) > "$WORK/r.core" 2> "$WORK/r.err"
-if grep -qE "^eng	err	main	10	'a' is used after it was moved\. After that 'a' is dead: " "$WORK/r.core" && grep -qE '^eng	verdict	rejected$' "$WORK/r.core"; then
+if grep -qE "^eng	err	main	10	'a' is used after it was moved: at line 7 it was moved into 't'\. After that 'a' is dead: " "$WORK/r.core" && grep -qE '^eng	verdict	rejected$' "$WORK/r.core"; then
     note "the engine: a use after a move is found" "ok"
 else
     bad "the engine: a use after a move is found" "$(grep -E '^eng	' "$WORK/r.core" | head -1)"
+fi
+# A destructor's read of a view whose source ended is reported where the
+# source ends (line 14, the push), not at the drop (line 15), as the walk
+# reports it (docs/MEMORY.md §2.14).
+(cd "$ROOT" && "$NURLC" --engine tools/fuzz/holes/drop_view_source_reallocated.nu) > "$WORK/d.core" 2> "$WORK/d.err"
+if grep -qE "^eng	err	main	14	's' ends here — it was passed to 'string_push_str'" "$WORK/d.core" && ! grep -qE '^eng	err	main	15	' "$WORK/d.core"; then
+    note "the engine: a drop's read is reported where its source ends" "ok"
+else
+    bad "the engine: a drop's read is reported where its source ends" "$(grep -E '^eng	' "$WORK/d.core" | head -1)"
+fi
+# A literal's slice field given a call that may lend it is copied by
+# codegen on the runs it lent: a copy in the core IR too, so the
+# function's result is its own, no lend of the call's argument (AGORA-877).
+(cd "$ROOT" && "$NURLC" --emit-core tools/fuzz/holes/option_literal_handed_back_with_a_slice_a_call_hands_back_fresh_or_lent_runs_clean.nu) 2> /dev/null | awk '/^fn	mk	/,/^endfn/' > "$WORK/o.core"
+if grep -qE 'call __nurl_slice_copy ' "$WORK/o.core"; then
+    note "a literal's call-lent slice field is a copy in the core IR" "ok"
+else
+    bad "a literal's call-lent slice field is a copy in the core IR" "$(grep -E 'agg|call' "$WORK/o.core" | head -2)"
 fi
 (cd "$ROOT" && "$NURLC" --engine compiler/nurlc.nu) 2> "$WORK/s.err" | grep -E '^eng	' > "$WORK/s.eng"
 if grep -qE '^eng	verdict	runs-clean$' "$WORK/s.eng"; then note "the engine: the compiler's own source runs clean" "ok"; else bad "the engine: the compiler's own source runs clean" "$(head -1 "$WORK/s.eng") $(head -1 "$WORK/s.err")"; fi

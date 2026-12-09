@@ -9,7 +9,7 @@ after each statement of that function.
 
 (NURLC=<binary>, NCORE_CACHE=<dir> as for run.py; NCORE_TRACE=<binding>
 says which effect ends a loan on that binding; NCORE_SHOW_VARS=a,b
-limits a trace to those bindings.)
+limits a trace to those bindings; NCORE_SHOW_DEAD=1 adds the ended loans.)
 """
 
 import os
@@ -44,6 +44,8 @@ def main(argv):
                     if a.own != "N" and (not only or self.vname(v) in only)}
                 print(str(s)[:110])
                 print("      ", str(vals)[:700 if not only else 4000])
+                if os.environ.get("NCORE_SHOW_DEAD") and out is not None:
+                    print("       dead:", sorted(map(str, out.dead))[:8])
             return out
         check.FnCheck.stmt = stmt
     verdict, errors, summ = run.verdict_nurlc(path)

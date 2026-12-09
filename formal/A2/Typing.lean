@@ -107,8 +107,10 @@ theorem Entry.rvec_of_ne {E : Entry} (h : E.mode ≠ .region) : E.rvec = E.ty.is
     destructor of a type that holds no views reads only what its binding
     owns, so such a binding needs no care.)  A2-drop.3a: both flags are read
     off the binding's type, a destructor type (`Ty.dtorViews`): `letd` binds
-    every owned value of one, wherever it came from (`StmtT.letd`). -/
-def Entry.arm (E : Entry) : Entry := { E with dtor := E.ty.dtorViews, dbind := E.ty.dtorViews }
+    every owned value of one, wherever it came from (`StmtT.letd`).  AGORA-1179:
+    it is not held-fresh (it records what `letd` holds, `HeldUp`). -/
+def Entry.arm (E : Entry) : Entry :=
+  { E with dtor := E.ty.dtorViews, dbind := E.ty.dtorViews, heldFresh := false }
 
 def roots (ds : List Dep) : List Var := ds.map (·.root)
 
@@ -143,6 +145,10 @@ def comp : Kind → Kind → Kind
   | _, .name b t => .name b t
   | .share, _ => .share   -- A3.1: what is reached inside a payload stays inside it
   | _, .share => .share
+  -- AGORA-1180: what is reached inside a holder's own tree, or a payload
+  -- that tree reaches through its shares, stays there
+  | .own, _ => .own
+  | _, .own => .own
   -- AGORA-374: what is reached inside element `i` stays inside element `i`;
   -- element `i` lies in the element buffer, as it does through the handle
   | .innerAt i, _ => .innerAt i
@@ -248,6 +254,35 @@ theorem DtorSafe.root_ne {Γ : Ctx} {hv : Bool} {x : Var} (h : DtorSafe Γ .repl
   have := h1 d hdd
   rw [hrx, hnm] at this
   cases hk : d.kind <;> simp_all [Eff.kills]
+
+/-- AGORA-1158: what an effect that may drop a share asks: no owner that
+    may run a destructor views memory through a share of `x`. -/
+theorem DtorSafe.no_share {Γ : Ctx} {e : Eff} {hv : Bool} {x : Var} (h : DtorSafe Γ e hv x)
+    (hk : e.kills hv .share = true) {v : Var} {E : Entry} (hE : Γ v = some E) (hd : E.dtor = true)
+    (hos : E.mode.ownSlot = true) (hn : E.ty ≠ .int ∨ E.mode = .rootb) :
+    (⟨x, .share⟩ : Dep) ∉ E.vdeps := by
+  intro hm
+  have h1 := h v E hE hd hos
+  unfold hitsMem at h1
+  have hg : (E.ty != .int || E.mode == .rootb) = true := by
+    rcases hn with h | h <;> simp [h]
+  rw [hg, Bool.true_and, List.any_eq_false] at h1
+  have := h1 _ hm
+  simp [Kind.isName, hk] at this
+
+/-- AGORA-1180: ... nor one of `x`'s own tree, which every change ends. -/
+theorem DtorSafe.no_own {Γ : Ctx} {e : Eff} {hv : Bool} {x : Var} (h : DtorSafe Γ e hv x)
+    (he : e ≠ .none) {v : Var} {E : Entry} (hE : Γ v = some E) (hd : E.dtor = true)
+    (hos : E.mode.ownSlot = true) (hn : E.ty ≠ .int ∨ E.mode = .rootb) :
+    (⟨x, .own⟩ : Dep) ∉ E.vdeps := by
+  intro hm
+  have h1 := h v E hE hd hos
+  unfold hitsMem at h1
+  have hg : (E.ty != .int || E.mode == .rootb) = true := by
+    rcases hn with h | h <;> simp [h]
+  rw [hg, Bool.true_and, List.any_eq_false] at h1
+  have := h1 _ hm
+  simp [Kind.isName, Eff.kills_own he] at this
 
 /-- A memory view of `r` that `hitsMem` does not hit is one `e` spares. -/
 theorem hitsMem_kills {e : Eff} {hv : Bool} {r : Var} {E : Entry} (h : hitsMem e hv r E = false)
@@ -475,8 +510,12 @@ structure EntryWeaker (E E' : Entry) : Prop where
   /-- Agora #916: no weakening sets the held-freshness bit of a borrow that
       holds memory: a call lifts such a borrow's `held` without what the
       arguments hold in memory (`RSetup.liftE`), so the stronger entry must
-      be lifted so too. (An owner's type says what it may hold.) -/
-  heldFresh : E'.ty ≠ .int → E'.mode = .bor → E'.heldFresh = true → E.heldFresh = true
+      be lifted so too. AGORA-1179: nor the bit of an owner whose type holds
+      views, which says every view its tree holds is one its `held` records
+      (`letks`'s literal); an owner of any other type holds nothing in
+      memory (`ownHeld`), and its bit says nothing. -/
+  heldFresh : E'.ty ≠ .int → (E'.mode = .bor ∨ E'.mode.ownSlot = true ∧ E'.dbind = false ∧ E'.ty.holdsView = true) → E'.heldFresh = true →
+    E.heldFresh = true
 
 /-- Closes `EntryWeaker.heldFresh` where the weaker entry's bit is not set
     (a literal, a lift): the hypothesis `hhf` is false. -/
@@ -510,10 +549,13 @@ def Mode.frame (m : Mode) : Prop := m = .own ∨ ∃ b, m = .inout b
     path is structural (`.self` / `.inner`) and rooted at the frame's own
     bindings (`Mode.frame`), never at a borrowed parameter: a frame cannot
     see what a borrowed parameter views. So nothing the call's arguments
-    hold is reached through it (`RSetup.liftE`). -/
+    hold is reached through it (`RSetup.liftE`). AGORA-1180: or a share of
+    a frame binding (`arc_new`, `Entry.arcTo`): what lands through it is in
+    a block the binding's own tree holds a count of, which no argument's
+    change reaches. -/
 def FreshE (Γ : Ctx) (E : Entry) : Prop :=
   E.live = true → E.ty ≠ .int → E.mode = .bor → E.fresh = true →
-    E.path ≠ [] ∧ ∀ d ∈ E.path, (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view) ∧
+    E.path ≠ [] ∧ ∀ d ∈ E.path, (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view ∨ d.kind = .share) ∧
       ∃ Er, Γ d.root = some Er ∧ Er.mode.frame
 
 def FreshOK (Γ : Ctx) : Prop := ∀ v E, Γ v = some E → FreshE Γ E
@@ -664,6 +706,104 @@ theorem FreshOK.remove {Γ : Ctx} (h : FreshOK Γ) (hv : Bool) (x : Var) :
 theorem FreshOK.exitScope {Γ : Ctx} (h : FreshOK Γ) (x : Var) : FreshOK (A2.exitScope x Γ) :=
   h.remove false x
 
+/-- AGORA-1077: `v` reaches `r` in memory: one of `v`'s memory
+    dependencies is rooted at `r`, or at a live borrowed parameter that
+    reaches `r` (a borrowed parameter's dependencies are its own, and its
+    scope's end hands them to what depended on it, `exitRoot`). -/
+inductive Reaches (Γ : Ctx) : Var → Var → Prop
+  | dir {v : Var} {E : Entry} {d : Dep} : Γ v = some E → d ∈ E.vdeps → d.kind.isName = false →
+      (d.kind = .own → d.root ≠ v) → Reaches Γ v d.root
+  | thru {v p r : Var} {Ep : Entry} : Reaches Γ v p → Γ p = some Ep → Ep.mode = .rootb → Ep.live = true →
+      Reaches Γ p r → Reaches Γ v r
+
+/-- AGORA-1077: what a context relates of reach, a smaller one relates
+    too: each entry depends in memory on no more, is of the same mode, and
+    lives only where it lived. -/
+def ReachLe (Γ' Γ : Ctx) : Prop :=
+  ∀ w E', Γ' w = some E' → ∃ E, Γ w = some E ∧ E'.mode = E.mode ∧ (E'.live = true → E.live = true) ∧
+    ∀ d ∈ E'.vdeps, d.kind.isName = false → d ∈ E.vdeps
+
+theorem ReachLe.reaches {Γ' Γ : Ctx} (hle : ReachLe Γ' Γ) {v r : Var} (h : Reaches Γ' v r) :
+    Reaches Γ v r := by
+  induction h with
+  | dir hv hd hn ho =>
+    obtain ⟨E, hE, _, _, hsub⟩ := hle _ _ hv
+    exact .dir hE (hsub _ hd hn) hn ho
+  | thru _ hp hm hl _ ih1 ih2 =>
+    obtain ⟨E, hE, hmo, hli, _⟩ := hle _ _ hp
+    exact .thru ih1 hE (hmo ▸ hm) (hli hl) ih2
+
+theorem ReachLe.refl (Γ : Ctx) : ReachLe Γ Γ := fun _ E h => ⟨E, h, rfl, id, fun _ hd _ => hd⟩
+
+theorem ReachLe.trans {Γ1 Γ2 Γ3 : Ctx} (h1 : ReachLe Γ1 Γ2) (h2 : ReachLe Γ2 Γ3) : ReachLe Γ1 Γ3 :=
+  fun w E1 hw => by
+    obtain ⟨E2, h2w, hm1, hl1, hs1⟩ := h1 w E1 hw
+    obtain ⟨E3, h3w, hm2, hl2, hs2⟩ := h2 w E2 h2w
+    exact ⟨E3, h3w, hm1.trans hm2, hl2 ∘ hl1, fun d hd hn => hs2 d (hs1 d hd hn) hn⟩
+
+/-- A kill only ends entries. -/
+theorem ReachLe.kill (e : Eff) (hv : Bool) (x : Var) (Γ : Ctx) : ReachLe (A2.kill e hv x Γ) Γ := by
+  intro w E' hw
+  simp only [A2.kill] at hw
+  cases hE : Γ w with
+  | none => rw [hE] at hw; cases hw
+  | some E =>
+    rw [hE] at hw; cases hw
+    unfold A2.killE; split
+    · exact ⟨E, rfl, rfl, fun h => by simp at h, fun d hd _ => by simpa [Entry.vdeps] using hd⟩
+    · exact ⟨E, rfl, rfl, id, fun d hd _ => hd⟩
+
+/-- Removing a binding. -/
+theorem ReachLe.remove (Γ' Γ : Ctx) (h : ReachLe Γ' Γ) (x : Var) : ReachLe (upd Γ' x none) Γ := by
+  intro w E' hw
+  by_cases hwx : w = x
+  · subst hwx; simp [upd] at hw
+  · exact h w E' (by simpa [upd, hwx] using hw)
+
+/-- What a binding `x` may depend on without reaching itself: not `x`, nor
+    a live borrowed parameter that reaches `x`. -/
+def NoReachX (Γ : Ctx) (x : Var) (d : Dep) : Prop :=
+  d.root ≠ x ∧ ∀ Ep, Γ d.root = some Ep → Ep.mode = .rootb → Ep.live = true → ¬ Reaches Γ d.root x
+
+theorem NoReachX.le {Γ' Γ : Ctx} (hle : ReachLe Γ' Γ) {x : Var} {d : Dep} (h : NoReachX Γ x d) :
+    NoReachX Γ' x d := by
+  refine ⟨h.1, fun Ep hp hm hl hr => ?_⟩
+  obtain ⟨E, hE, hmo, hli, _⟩ := hle _ _ hp
+  exact h.2 E hE (hmo ▸ hm) (hli hl) (hle.reaches hr)
+
+/-- Setting `x` to an entry that is no live borrowed parameter: a reach
+    from another binding never passes through `x`. -/
+theorem Reaches.setE_ne {Γ : Ctx} {x : Var} {E' : Entry} (hx : E'.mode = .rootb → E'.live = false)
+    {v r : Var} (h : Reaches (upd Γ x (some E')) v r) (hv : v ≠ x) : Reaches Γ v r := by
+  induction h with
+  | dir hw hd hn ho =>
+    rename_i w Ew d
+    exact .dir (by simpa [upd, hv] using hw) hd hn ho
+  | @thru w p r' Ep h1 hp hm hl h2 ih1 ih2 =>
+    have hpx : p ≠ x := fun h => by
+      subst h; simp [upd] at hp; subst hp; rw [hx hm] at hl; cases hl
+    exact .thru (ih1 hv) (by simpa [upd, hpx] using hp) hm hl (ih2 hpx)
+
+/-- ... and one from `x` takes a first step through its new entry. -/
+theorem Reaches.setE_self {Γ : Ctx} {x : Var} {E' : Entry} (hx : E'.mode = .rootb → E'.live = false)
+    {v r : Var} (h : Reaches (upd Γ x (some E')) v r) (hvx : v = x) :
+    ∃ d ∈ E'.vdeps, d.kind.isName = false ∧ (d.kind = .own → d.root ≠ x) ∧ (d.root = r ∨
+      ∃ Ep, d.root ≠ x ∧ Γ d.root = some Ep ∧ Ep.mode = .rootb ∧ Ep.live = true ∧ Reaches Γ d.root r) := by
+  induction h with
+  | dir hw hd hn ho =>
+    subst hvx; simp [upd] at hw; subst hw
+    exact ⟨_, hd, hn, ho, Or.inl rfl⟩
+  | @thru w p r' Ep h1 hp hm hl h2 ih1 _ =>
+    have hpx : p ≠ x := fun h => by
+      subst h; simp [upd] at hp; subst hp; rw [hx hm] at hl; cases hl
+    have hp' : Γ p = some Ep := by simpa [upd, hpx] using hp
+    have h2' := Reaches.setE_ne hx h2 hpx
+    obtain ⟨d, hd, hn, ho, hr⟩ := ih1 hvx
+    refine ⟨d, hd, hn, ho, Or.inr ?_⟩
+    rcases hr with hr | ⟨Eq, hqx, hq, hqm, hql, hqr⟩
+    · rw [hr]; exact ⟨Ep, hpx, hp', hm, hl, h2'⟩
+    · exact ⟨Eq, hqx, hq, hqm, hql, .thru hqr hp' hm hl h2'⟩
+
 /-- A context's live entries depend only on roots it has.  (An integer's
     dependencies say nothing: it holds no memory.)  A2-drop.2: so does, in
     memory, an owner that may run a destructor, live or not: its views are
@@ -677,6 +817,219 @@ structure CtxWF (Γ : Ctx) : Prop where
   arm  : ∀ v E, Γ v = some E → E.dtor = true → E.dbind = true
   /-- ... of a type that holds views. -/
   view : ∀ v E, Γ v = some E → E.dbind = true → E.ty.holdsView = true
+
+/-- AGORA-1077: no live binding depends in memory on itself, directly or
+    through live borrowed parameters (a tree that held a view through a
+    share of its own owner would keep that view valid only while the share
+    stays, which an edit of the tree may drop).  Meant as a field of the
+    memory invariant, which has the borrowed parameters' anchors that keep
+    it at their scopes' ends (`A2/COUNT_DESIGN.md`). -/
+def NoSelf (Γ : Ctx) : Prop :=
+  ∀ v E, Γ v = some E → E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ¬ Reaches Γ v v
+
+/-- ... so no live binding holds a dependency rooted at itself. -/
+theorem NoSelf.dir {Γ : Ctx} (h : NoSelf Γ) {v : Var} {E : Entry} (hv : Γ v = some E) (hl : E.live = true)
+    (hn : E.ty ≠ .int ∨ E.mode = .rootb) {d : Dep} (hd : d ∈ E.vdeps) (hnm : d.kind.isName = false)
+    (ho : d.kind ≠ .own) : d.root ≠ v := fun he => by
+  have := Reaches.dir hv hd hnm (fun hk => absurd hk ho); rw [he] at this; exact h v E hv hl hn this
+
+/-- A context whose entries are another's, with no more memory
+    dependencies, the same modes and types, and live only where they were. -/
+theorem NoSelf.le {Γ' Γ : Ctx} (h0 : NoSelf Γ) (hle : ReachLe Γ' Γ)
+    (hty : ∀ w E', Γ' w = some E' → ∃ E, Γ w = some E ∧ E'.ty = E.ty) : NoSelf Γ' := by
+  intro v E hv hl hn hr
+  obtain ⟨E0, h0v, hm, hl0, _⟩ := hle v E hv
+  obtain ⟨E1, h1v, ht⟩ := hty v E hv
+  rw [h0v] at h1v; cases h1v
+  exact h0 v E0 h0v (hl0 hl) (by rw [← ht, ← hm]; exact hn) (hle.reaches hr)
+
+theorem kill_ty_eq {Γ : Ctx} {e : Eff} {hv : Bool} {x : Var} :
+    ∀ w E', A2.kill e hv x Γ w = some E' → ∃ E, Γ w = some E ∧ E'.ty = E.ty := by
+  intro w E' hw
+  simp only [A2.kill] at hw
+  cases hE : Γ w with
+  | none => rw [hE] at hw; cases hw
+  | some E => rw [hE] at hw; cases hw; exact ⟨E, rfl, by unfold A2.killE; split <;> rfl⟩
+
+theorem NoSelf.kill {Γ : Ctx} (h : NoSelf Γ) (e : Eff) (hv : Bool) (x : Var) : NoSelf (A2.kill e hv x Γ) :=
+  h.le (ReachLe.kill e hv x Γ) kill_ty_eq
+
+theorem NoSelf.exitScope {Γ : Ctx} (h : NoSelf Γ) (x : Var) : NoSelf (A2.exitScope x Γ) :=
+  h.le (ReachLe.remove _ _ (ReachLe.kill _ _ _ _) x) fun w E' hw' => by
+    have hwx : w ≠ x := fun h => by subst h; simp [A2.exitScope, upd] at hw'
+    exact kill_ty_eq w E' (by simpa [A2.exitScope, upd, hwx] using hw')
+
+/-- AGORA-1159: no live binding holds a memory dependency rooted at itself:
+    `NoSelf`'s first step, a fact of the typing alone (the reach through
+    borrowed parameters needs the memory invariant's anchors, `NoSelf`).
+    The renaming of a callee's body asks it of the callee's contexts: a
+    binding's lift is what its rule binds there but for what it held
+    rooted at itself (`A2/Rename.lean`). -/
+def NoSelfDep (Γ : Ctx) : Prop :=
+  ∀ v E, Γ v = some E → E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) →
+    ∀ d ∈ E.vdeps, d.kind.isName = false → d.kind ≠ .own → d.root ≠ v
+
+theorem NoSelf.noSelfDep {Γ : Ctx} (h : NoSelf Γ) : NoSelfDep Γ :=
+  fun _ _ hv hl hn _ hd hnm ho => h.dir hv hl hn hd hnm ho
+
+theorem NoSelfDep.le {Γ' Γ : Ctx} (h0 : NoSelfDep Γ) (hle : ReachLe Γ' Γ)
+    (hty : ∀ w E', Γ' w = some E' → ∃ E, Γ w = some E ∧ E'.ty = E.ty) : NoSelfDep Γ' := by
+  intro v E hv hl hn d hd hnm
+  obtain ⟨E0, h0v, hm, hl0, hsub⟩ := hle v E hv
+  obtain ⟨E1, h1v, ht⟩ := hty v E hv
+  rw [h0v] at h1v; cases h1v
+  exact h0 v E0 h0v (hl0 hl) (by rw [← ht, ← hm]; exact hn) d (hsub d hd hnm) hnm
+
+theorem NoSelfDep.kill {Γ : Ctx} (h : NoSelfDep Γ) (e : Eff) (hv : Bool) (x : Var) :
+    NoSelfDep (A2.kill e hv x Γ) :=
+  h.le (ReachLe.kill e hv x Γ) kill_ty_eq
+
+theorem NoSelfDep.exitScope {Γ : Ctx} (h : NoSelfDep Γ) (x : Var) : NoSelfDep (A2.exitScope x Γ) :=
+  h.le (ReachLe.remove _ _ (ReachLe.kill _ _ _ _) x) fun w E' hw' => by
+    have hwx : w ≠ x := fun h => by subst h; simp [A2.exitScope, upd] at hw'
+    exact kill_ty_eq w E' (by simpa [A2.exitScope, upd, hwx] using hw')
+
+/-- Setting `x` to an entry that holds nothing in memory rooted at `x`. -/
+theorem NoSelfDep.updSome {Γ : Ctx} (h : NoSelfDep Γ) {x : Var} {E' : Entry}
+    (hE : E'.live = true → (E'.ty ≠ .int ∨ E'.mode = .rootb) → ∀ d ∈ E'.vdeps, d.kind.isName = false →
+      d.kind ≠ .own → d.root ≠ x) : NoSelfDep (upd Γ x (some E')) := by
+  intro v E hv hl hn d hd hnm ho
+  by_cases hvx : v = x
+  · subst hvx; simp [upd] at hv; subst hv; exact hE hl hn d hd hnm ho
+  · exact h v E (by simpa [upd, hvx] using hv) hl hn d hd hnm ho
+
+theorem NoSelfDep.setE {Γ : Ctx} (h : NoSelfDep Γ) {x : Var} {E' : Entry}
+    (hE : E'.live = true → (E'.ty ≠ .int ∨ E'.mode = .rootb) → ∀ d ∈ E'.vdeps, d.kind.isName = false → d.kind ≠ .own →
+      d.root ≠ x) : NoSelfDep (A2.setE Γ x E') :=
+  h.updSome hE
+
+/-- ... so an entry that is bound where nothing was, depending on bound
+    roots only. -/
+theorem NoSelfDep.add {Γ : Ctx} (h : NoSelfDep Γ) {x : Var} (hx : Γ x = none) {E : Entry}
+    (hE : E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ r ∈ roots E.vdeps,
+      ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true) : NoSelfDep (A2.setE Γ x E) :=
+  h.setE fun hl hn d hd _ _ he => by
+    obtain ⟨Er, hEr, _⟩ := hE hl hn d.root (List.mem_map_of_mem hd)
+    rw [he, hx] at hEr; cases hEr
+
+/-- AGORA-1077: setting `x` to an entry that is no live borrowed
+    parameter keeps no binding reaching itself, if what the entry depends
+    on is not `x` and reaches `x` through no borrowed parameter. -/
+theorem noSelf_upd {Γ : Ctx} {x : Var} {E' : Entry}
+    (h0 : NoSelf Γ)
+    (hx : E'.mode = .rootb → E'.live = false)
+    (hS : E'.live = true → (E'.ty ≠ .int ∨ E'.mode = .rootb) → ∀ d ∈ E'.vdeps, d.kind.isName = false → (d.kind = .own → d.root ≠ x) →
+      NoReachX Γ x d) :
+    NoSelf (upd Γ x (some E')) := by
+  intro v E hv hl hn hr
+  by_cases hvx : v = x
+  · subst hvx; simp [upd] at hv; subst hv
+    obtain ⟨d, hd, hnm, ho, hdr⟩ := Reaches.setE_self hx hr rfl
+    obtain ⟨hne, hnr⟩ := hS hl hn d hd hnm ho
+    rcases hdr with hdr | ⟨Ep, _, hp, hm, hpl, hpr⟩
+    · exact hne hdr
+    · exact hnr Ep hp hm hpl hpr
+  · exact h0 v E (by simpa [upd, hvx] using hv) hl hn (Reaches.setE_ne hx hr hvx)
+
+/-- ... and what `x`'s old entry depended on reaches `x` through no
+    borrowed parameter. -/
+theorem noSelf_old {Γ : Ctx} {x : Var} {E : Entry}
+    (h0 : NoSelf Γ)
+    (hx : Γ x = some E) (hl : E.live = true) (hn : E.ty ≠ .int ∨ E.mode = .rootb) {d : Dep} (hd : d ∈ E.vdeps)
+    (hnm : d.kind.isName = false) (ho : d.kind = .own → d.root ≠ x) : NoReachX Γ x d :=
+  ⟨fun he => by have := Reaches.dir hx hd hnm ho; rw [he] at this; exact h0 x E hx hl hn this,
+   fun _ hp hm hpl hr => h0 x E hx hl hn (.thru (.dir hx hd hnm ho) hp hm hpl hr)⟩
+
+/-- What a live borrowed parameter reaches is a root (`CtxWF.live`). -/
+theorem CtxWF.reach_root {Γ : Ctx} (h : CtxWF Γ) {p r : Var} (hr : Reaches Γ p r) :
+    ∀ Ep, Γ p = some Ep → Ep.mode = .rootb → Ep.live = true → ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true := by
+  induction hr with
+  | @dir v E d hv hd _ =>
+    intro Ep hp hm hl
+    rw [hv] at hp; cases hp
+    exact h.live v E hv hl (Or.inr hm) d.root (List.mem_map_of_mem hd)
+  | thru _ hp hm hl _ _ ih2 => intro _ _ _ _; exact ih2 _ hp hm hl
+
+/-- AGORA-1077: binding a fresh `x`, whose live entry depends on bound
+    roots only: a reach from a live binding never lands on `x`... -/
+theorem Reaches.add_ne {Γ : Ctx} (h : CtxWF Γ) {x : Var} (hx : Γ x = none) {E : Entry}
+    (hE : E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ r ∈ roots E.vdeps,
+      ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true)
+    {a b : Var} (hr : Reaches (upd Γ x (some E)) a b) :
+    (∀ Ea, upd Γ x (some E) a = some Ea → Ea.live = true ∧ (Ea.ty ≠ .int ∨ Ea.mode = .rootb)) → b ≠ x := by
+  induction hr with
+  | @dir v Ev d hv hd _ =>
+    intro hs he
+    obtain ⟨hl, hn⟩ := hs Ev hv
+    have hrt : d.root ∈ roots Ev.vdeps := List.mem_map_of_mem hd
+    by_cases hvx : v = x
+    · have hv2 : E = Ev := by simpa [upd, hvx] using hv
+      subst hv2
+      obtain ⟨Er, hEr, _⟩ := hE hl hn _ hrt
+      rw [he, hx] at hEr; cases hEr
+    · have hv2 : Γ v = some Ev := by simpa [upd, hvx] using hv
+      obtain ⟨Er, hEr, _⟩ := h.live v Ev hv2 hl hn _ hrt
+      rw [he, hx] at hEr; cases hEr
+  | thru _ hp hm hl _ _ ih2 =>
+    intro _; exact ih2 (fun Ea h' => by rw [hp] at h'; cases h'; exact ⟨hl, Or.inr hm⟩)
+
+/-- ... so a reach from another live binding is one of before. -/
+theorem Reaches.add_back {Γ : Ctx} (h : CtxWF Γ) {x : Var} (hx : Γ x = none) {E : Entry}
+    (hE : E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ r ∈ roots E.vdeps,
+      ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true)
+    {a b : Var} (hr : Reaches (upd Γ x (some E)) a b) : a ≠ x →
+    (∀ Ea, upd Γ x (some E) a = some Ea → Ea.live = true ∧ (Ea.ty ≠ .int ∨ Ea.mode = .rootb)) →
+    Reaches Γ a b := by
+  induction hr with
+  | dir hv hd hnm ho => intro hvx _; exact .dir (by simpa [upd, hvx] using hv) hd hnm ho
+  | @thru v p r Ep h1 hp hm hl _ ih1 ih2 =>
+    intro hvx hs
+    have hpx : p ≠ x := Reaches.add_ne h hx hE h1 hs
+    have hs2 : ∀ Ea, upd Γ x (some E) p = some Ea → Ea.live = true ∧ (Ea.ty ≠ .int ∨ Ea.mode = .rootb) :=
+      fun Ea h' => by rw [hp] at h'; cases h'; exact ⟨hl, Or.inr hm⟩
+    have hp' : Γ p = some Ep := by simpa [upd, hpx] using hp
+    exact .thru (ih1 hvx hs) hp' hm hl (ih2 hpx hs2)
+
+theorem noSelf_add {Γ : Ctx} (h : CtxWF Γ) (h0 : NoSelf Γ) {x : Var} (hx : Γ x = none) {E : Entry}
+    (hE : E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ r ∈ roots E.vdeps,
+      ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true) :
+    NoSelf (upd Γ x (some E)) := by
+  intro v Ev hv hl hn hr
+  have hs : ∀ Ea, upd Γ x (some E) v = some Ea → Ea.live = true ∧ (Ea.ty ≠ .int ∨ Ea.mode = .rootb) :=
+    fun Ea h' => by rw [hv] at h'; cases h'; exact ⟨hl, hn⟩
+  have hvx : v ≠ x := Reaches.add_ne h hx hE hr hs
+  have hv' : Γ v = some Ev := by simpa [upd, hvx] using hv
+  exact h0 v Ev hv' hl hn (Reaches.add_back h hx hE hr hvx hs)
+
+/-- A reach from a live borrowed parameter ends with a step out of a live
+    borrowed parameter. -/
+theorem Reaches.last {Γ : Ctx} {p r : Var} (hr : Reaches Γ p r) :
+    ∀ Ep, Γ p = some Ep → Ep.mode = .rootb → Ep.live = true → ∃ q Eq, Γ q = some Eq ∧ Eq.mode = .rootb ∧
+      Eq.live = true ∧ ∃ d ∈ Eq.vdeps, d.kind.isName = false ∧ d.root = r := by
+  induction hr with
+  | @dir v E d hv hd hnm =>
+    intro Ep hp hm hl
+    rw [hv] at hp; cases hp
+    exact ⟨v, E, hv, hm, hl, d, hd, hnm, rfl⟩
+  | thru _ hp hm hl _ _ ih2 => intro _ _ _ _; exact ih2 _ hp hm hl
+
+/-- So a borrow (no root) is reached from no live borrowed parameter. -/
+theorem CtxWF.noReachX_nonroot {Γ : Ctx} (h : CtxWF Γ) {x : Var} {E : Entry} (hx : Γ x = some E)
+    (hm : E.mode.isRoot = false) {d : Dep} (hd : d.root ≠ x) : NoReachX Γ x d :=
+  ⟨hd, fun Ep hp hpm hpl hr => by
+    obtain ⟨Er, hEr, hro⟩ := h.reach_root hr Ep hp hpm hpl
+    rw [hx] at hEr; cases hEr; rw [hm] at hro; cases hro⟩
+
+/-- What a live borrowed parameter reaches is bound. -/
+theorem CtxWF.reach_bound {Γ : Ctx} (h : CtxWF Γ) {p r : Var} (hr : Reaches Γ p r) :
+    ∀ Ep, Γ p = some Ep → Ep.mode = .rootb → Ep.live = true → ∃ Er, Γ r = some Er := by
+  induction hr with
+  | @dir v E d hv hd _ =>
+    intro Ep hp hm hl
+    rw [hv] at hp; cases hp
+    obtain ⟨Er, hEr, _⟩ := h.live v E hv hl (Or.inr hm) d.root (List.mem_map_of_mem hd)
+    exact ⟨Er, hEr⟩
+  | thru _ hp hm hl _ _ ih2 => intro _ _ _ _; exact ih2 _ hp hm hl
 
 instance {Γ : Ctx} : CoeFun (CtxWF Γ) (fun _ => ∀ v E, Γ v = some E → E.live = true →
     (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ r ∈ roots E.vdeps, ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true) :=
@@ -736,9 +1089,148 @@ theorem NameOK.widen {Γ : Ctx} {E : Entry} {H : List Dep} (h : NameOK Γ E) (hm
   · exact h d (by simp [Entry.vdeps, hos, hd]) b t hk
   · rw [hk] at hnm; simp [Kind.isName] at hnm
 
+/-- AGORA-1077: what `Γ'` holds in memory beyond what `Γ` holds reaches no
+    binding back: such a dependency of a live binding `v` is rooted neither
+    at `v` nor at a live borrowed parameter that reaches `v` (`NoReachX`).
+    A join holds what either path held; what a path held beyond the other
+    reached nothing back on that path, whose borrowed parameters are the
+    join's.  `Weaker`'s fourth part (AGORA-1159): with the borrowed
+    parameters kept, a weaker context then reaches no binding from itself
+    where the stronger reaches none (`NoSelf.of_new`). -/
+def NewNoReach (Γ Γ' : Ctx) : Prop :=
+  ∀ v E', Γ' v = some E' → E'.live = true → (E'.ty ≠ .int ∨ E'.mode = .rootb) →
+    ∀ d ∈ E'.vdeps, d.kind.isName = false → (d.kind = .own → d.root ≠ v) → (∃ E, Γ v = some E ∧ d ∈ E.vdeps) ∨ NoReachX Γ' v d
+
+/-- A context that holds in memory no more than another holds nothing new. -/
+theorem NewNoReach.of_le {Γ Γ' : Ctx}
+    (h : ∀ v E', Γ' v = some E' → ∃ E, Γ v = some E ∧ ∀ d ∈ E'.vdeps, d ∈ E.vdeps) : NewNoReach Γ Γ' :=
+  fun v E' hv _ _ d hd _ _ => by
+    obtain ⟨E, hE, hs⟩ := h v E' hv
+    exact Or.inl ⟨E, hE, hs d hd⟩
+
+/-- `Γ'` may stand for `Γ`: every binding as weak or weaker, `Γ'`
+    well-formed, and (AGORA-1077) what it holds beyond `Γ` reaching no
+    binding back (`NewNoReach`), so that it reaches no binding from itself
+    where `Γ` reaches none (`Weaker.noSelf`). -/
 def Weaker (Γ Γ' : Ctx) : Prop :=
   (∀ v, (Γ v = none ↔ Γ' v = none) ∧
-    ∀ E E', Γ v = some E → Γ' v = some E' → EntryWeaker E E') ∧ CtxWF Γ' ∧ NameWF Γ'
+    ∀ E E', Γ v = some E → Γ' v = some E' → EntryWeaker E E') ∧ CtxWF Γ' ∧ NameWF Γ' ∧
+    NewNoReach Γ Γ'
+
+/-- AGORA-1077: a reach from `v` takes a first step through one of `v`'s
+    memory dependencies: to the reach's end, or to a live borrowed
+    parameter that reaches it. -/
+theorem Reaches.first {Γ : Ctx} {v r : Var} (h : Reaches Γ v r) :
+    ∃ E d, Γ v = some E ∧ d ∈ E.vdeps ∧ d.kind.isName = false ∧ (d.kind = .own → d.root ≠ v) ∧ (d.root = r ∨
+      ∃ Ep, Γ d.root = some Ep ∧ Ep.mode = .rootb ∧ Ep.live = true ∧ Reaches Γ d.root r) := by
+  induction h with
+  | dir hv hd hn ho => exact ⟨_, _, hv, hd, hn, ho, Or.inl rfl⟩
+  | thru _ hp hm hl h2 ih1 _ =>
+    obtain ⟨E, d, hv, hd, hn, ho, hr⟩ := ih1
+    refine ⟨E, d, hv, hd, hn, ho, Or.inr ?_⟩
+    rcases hr with hr | ⟨Eq, hq, hqm, hql, hqr⟩
+    · rw [hr]; exact ⟨_, hp, hm, hl, h2⟩
+    · exact ⟨Eq, hq, hqm, hql, .thru hqr hp hm hl h2⟩
+
+/-- AGORA-1159: with no borrowed parameter, a reach is one step, so a
+    context that depends on no binding of its own reaches none from itself. -/
+theorem NoSelfDep.noSelf_of_noRootb {Γ : Ctx} (h : NoSelfDep Γ)
+    (hrb : ∀ p E, Γ p = some E → E.mode ≠ .rootb) : NoSelf Γ := by
+  intro v Ev hv hl hn hr
+  obtain ⟨E, d, hv', hd, hnm, ho, hr'⟩ := hr.first
+  rw [hv] at hv'; cases hv'
+  rcases hr' with he | ⟨Ep, hp, hm, -⟩
+  · exact h v Ev hv hl hn d hd hnm (fun hk => ho hk he) he
+  · exact hrb _ Ep hp hm
+
+/-- ... and one from a borrowed parameter passes through borrowed
+    parameters only: it is a reach of any context with the same borrowed
+    parameters. -/
+theorem Reaches.of_rootb {Γ Γ' : Ctx} (hfix : ∀ p Ep, Γ' p = some Ep → Ep.mode = .rootb → Γ p = some Ep)
+    {q r : Var} (h : Reaches Γ' q r) : ∀ Eq, Γ' q = some Eq → Eq.mode = .rootb → Reaches Γ q r := by
+  induction h with
+  | dir hv hd hn ho =>
+    intro Eq hq hm
+    rw [hv] at hq; cases hq
+    exact .dir (hfix _ _ hv hm) hd hn ho
+  | thru _ hp hm hl _ ih1 ih2 =>
+    intro Eq hq hqm
+    exact .thru (ih1 Eq hq hqm) (hfix _ _ hp hm) hm hl (ih2 _ hp hm)
+
+/-- What reaches nothing back, with the same borrowed parameters. -/
+theorem NoReachX.of_rootb {Γ Γ' : Ctx} (hfix : ∀ p Ep, Γ' p = some Ep → Ep.mode = .rootb → Γ p = some Ep)
+    {x : Var} {d : Dep} (h : NoReachX Γ x d) : NoReachX Γ' x d :=
+  ⟨h.1, fun Ep hp hm hl hr => h.2 Ep (hfix _ _ hp hm) hm hl (hr.of_rootb hfix Ep hp hm)⟩
+
+/-- A context that reaches no binding from itself reaches none back from
+    what any binding holds. -/
+theorem NoSelf.newNoReach {Γ Γ' : Ctx} (h : NoSelf Γ') : NewNoReach Γ Γ' :=
+  fun v E' hv hl hn d hd hnm ho => Or.inr ⟨fun he => by
+      by_cases hk : d.kind = .own
+      · exact ho hk he
+      · exact h.dir hv hl hn hd hnm hk he, fun Ep hp hm hpl hr =>
+    h v E' hv hl hn (.thru (.dir hv hd hnm ho) hp hm hpl hr)⟩
+
+/-- **A weaker context reaches no binding from itself** where the stronger
+    reaches none, given the same borrowed parameters and live entries of
+    the same modes and types: a self-reach's first step is through a
+    dependency the stronger held (and so a self-reach of it), or through
+    one that reaches nothing back. -/
+theorem NoSelf.of_new {Γ Γ' : Ctx} (h : NoSelf Γ)
+    (hfix : ∀ p Ep, Γ' p = some Ep → Ep.mode = .rootb → Γ p = some Ep)
+    (hent : ∀ v E', Γ' v = some E' → E'.live = true →
+      ∃ E, Γ v = some E ∧ E.live = true ∧ E.ty = E'.ty ∧ E.mode = E'.mode)
+    (hN : NewNoReach Γ Γ') : NoSelf Γ' := by
+  intro v E' hv hl hn hr
+  obtain ⟨E1, d, hv1, hd, hnm, ho, hrd⟩ := hr.first
+  have he1 : E1 = E' := by rw [hv] at hv1; exact (Option.some.inj hv1).symm
+  rw [he1] at hd
+  rcases hN v E' hv hl hn d hd hnm ho with ⟨E, hE, hdE⟩ | hX
+  · obtain ⟨E0, h0, hl0, ht0, hm0⟩ := hent v E' hv hl
+    have he0 : E0 = E := by rw [hE] at h0; exact (Option.some.inj h0).symm
+    rw [he0] at hl0 ht0 hm0
+    have hn0 : E.ty ≠ .int ∨ E.mode = .rootb := by rw [ht0, hm0]; exact hn
+    rcases hrd with hrd | ⟨Ep, hp, hm, hpl, hpr⟩
+    · have := Reaches.dir hE hdE hnm ho; rw [hrd] at this; exact h v E hE hl0 hn0 this
+    · exact h v E hE hl0 hn0 (.thru (.dir hE hdE hnm ho) (hfix _ _ hp hm) hm hpl (hpr.of_rootb hfix Ep hp hm))
+  · rcases hrd with hrd | ⟨Ep, hp, hm, hpl, hpr⟩
+    · exact hX.1 hrd
+    · exact hX.2 Ep hp hm hpl hpr
+
+/-- AGORA-1179: `E`, the entry of `y`, holds no view of `y`'s own tree
+    (`Kind.own`). A rule that moves `y` out, or changes it and keeps its
+    entry, asks it: A2 keeps such a view where a literal makes it
+    (`StmtT.letk`) and through reads of the holder, not across a move or a
+    change of the holder. -/
+def OwnFree (y : Var) (E : Entry) : Prop := ∀ d ∈ E.held, d.kind = .own → d.root ≠ y
+
+theorem OwnFree.of_noOwn {y : Var} {E : Entry} (h : ∀ d ∈ E.held, d.kind ≠ .own) : OwnFree y E :=
+  fun d hd hk => absurd hk (h d hd)
+
+/-- AGORA-1179: `E`, the entry of `y`, holds in memory only views of `y`'s
+    own tree (`⟨y, .own⟩`), and it is held-fresh and no `letd` binding's, so
+    a call lifts it with no more than names (`RSetup.heldA`): `y`'s tree
+    views only itself, or a static literal's text. `RhsT.arcNewS` moves such
+    a tree into an `Arc`, whose payload then views only itself (`PaySelf`). -/
+def ArcSelf (y : Var) (E : Entry) : Prop :=
+  E.heldFresh = true ∧ E.dbind = false ∧ ∀ d ∈ E.held, d.kind.isName = true ∨ d = ⟨y, .own⟩
+
+/-- `OwnFree`, computed (the checkers' test before a move out of `y`). -/
+def ownFreeB (y : Var) (E : Entry) : Bool := E.held.all fun d => decide (d.kind = .own → d.root ≠ y)
+
+theorem ownFreeB_sound {y : Var} {E : Entry} (h : ownFreeB y E = true) : OwnFree y E :=
+  fun d hd => of_decide_eq_true (List.all_eq_true.mp h d hd)
+
+theorem ownFreeB_complete {y : Var} {E : Entry} (h : OwnFree y E) : ownFreeB y E = true :=
+  List.all_eq_true.mpr fun d hd => decide_eq_true (h d hd)
+
+syntax "own_free" : tactic
+macro_rules
+  | `(tactic| own_free) => `(tactic| first
+      | (intro d hd hk; cases hd; done)
+      | (unfold OwnFree; decide +zetaReduce)
+      | (intro d hd hk; simp_all; done)
+      | (apply OwnFree.of_noOwn; intro d hd; simp_all; done))
 
 /-- `x` is not pinned: no borrowed parameter holds a closure that may
     change `x` by name.  A rule that replaces `x` (moves it, assigns it,
@@ -898,6 +1390,14 @@ def compE (E : Entry) : Ty → Entry
   | .slice s => ⟨.slice s, .bor, true, E.held, E.held, false, false, false, false⟩
   | t => ⟨t, .own, true, [], ownHeld true t E.held, false, false, false, false⟩
 
+theorem compE_held_sub {E : Entry} {t : Ty} {d : Dep} (h : d ∈ (compE E t).held) : d ∈ E.held := by
+  unfold compE at h; split at h
+  · simp [intE] at h
+  · exact h
+  · unfold ownHeld at h; split at h
+    · simp at h
+    · exact h
+
 @[simp] theorem compE_heldFresh (E : Entry) (t : Ty) : (compE E t).heldFresh = false := by
   unfold compE; split <;> rfl
 
@@ -946,11 +1446,19 @@ def Ty.elem : Ty → Ty
 inductive PushArg (Γ : Ctx) (F : List Var) (y : Var) (E : Entry) : Ty → List Dep → Ctx → Prop
   | move {t : Ty} :
       t.owning = true → E.mode = .own → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
+      (hof : OwnFree y E := by own_free) →
       PushArg Γ F y E t E.held (setE (kill .replace false y Γ) y { E with live := false, dtor := false })
   | int : PushArg Γ F y E .int [] Γ
   | slice {s : Ty} :
       (E.mode = .bor ∨ E.mode = .rootb) →
       PushArg Γ F y E (.slice s) (derive y E .self ++ E.held) Γ
+
+/-- What a view pushed as an argument adds: its own dependencies. -/
+theorem PushArg.slice_inv {Γ Γ1 : Ctx} {F : List Var} {y : Var} {E : Entry} {s : Ty} {D : List Dep}
+    (h : PushArg Γ F y E (.slice s) D Γ1) : D = derive y E .self ++ E.held ∧ (E.mode = .bor ∨ E.mode = .rootb) := by
+  cases h with
+  | move ho => cases ho
+  | slice hm => exact ⟨rfl, hm⟩
 
 def argE (Γ : Ctx) (a : Var) : Entry := (Γ a).getD intE
 
@@ -990,6 +1498,7 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       again, which `FnOK` asks of every `inout` parameter at the end). -/
   | moveOwn {y : Var} {E : Entry} :
       Γ y = some E → E.live = true → canDo E.mode .replace → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
+      (hof : OwnFree y E := by own_free) →
       RhsT Γ F (.var y) ⟨E.ty, .own, true, [], E.held, false, false, false, false⟩
         (setE (kill .replace false y Γ) y { E with live := false, dtor := false })
   | copyRoot {y : Var} {E : Entry} :
@@ -1004,7 +1513,7 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       closure may cross. -/
   | moveUp {y : Var} {E : Entry} {ms : List Nat} {q q' : Cross} :
       Γ y = some E → E.live = true → E.mode = .own → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
-      E.ty = .fn ms q → q.Le q' →
+      E.ty = .fn ms q → q.Le q' → (hof : OwnFree y E := by own_free) →
       RhsT Γ F (.var y) ⟨.fn ms q', .own, true, [], E.held, false, false, false, false⟩
         (setE (kill .replace false y Γ) y { E with live := false, dtor := false })
   /-- ... and a borrowed closure copied as one of a class above its own (the
@@ -1054,14 +1563,14 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       RhsT Γ F (.sat y i) { elemE y E t with fresh := f } Γ
   | pop {y : Var} {E : Entry} {t : Ty} :
       Γ y = some E → E.live = true → E.ty = .vec t → canDo E.mode .drop → y ∉ F →
-      DtorSafe Γ .drop t.holdsView y →
+      DtorSafe Γ .drop t.holdsView y → (hof : OwnFree y E := by own_free) →
       RhsT Γ F (.pop y) (popE y E t) (kill .drop t.holdsView y Γ)
   /-- `vec_remove y i`, typed as `vec_pop` (the element moves out; which
       one is no part of the typing, `MInv.perm`). A2-drop.3b: the drain's
       `vec_remove y 0`; Agora #607: any index. -/
   | remove {y : Var} {i : Expr} {E : Entry} {t : Ty} :
       Γ y = some E → E.live = true → E.ty = .vec t → canDo E.mode .drop → y ∉ F →
-      DtorSafe Γ .drop t.holdsView y → ExprT Γ i →
+      DtorSafe Γ .drop t.holdsView y → ExprT Γ i → (hof : OwnFree y E := by own_free) →
       RhsT Γ F (.remove y i) (popE y E t) (kill .drop t.holdsView y Γ)
   | pair {y z : Var} {Ey Ez : Entry} {Γ1 Γ2 : Ctx} {Dy Dz : List Dep} :
       Γ y = some Ey → Ey.live = true → PushArg Γ F y Ey Ey.ty Dy Γ1 →
@@ -1116,12 +1625,12 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       -- that holds a destructor value: the statement that binds it, `letd` or
       -- `assign`, asks that the enum's destructor is its glue, `TakeOK`)
       (E.ty = .sum a b ∨ ∃ f, E.ty = .dtor f (.sum a b) ∧ a.holdsDtor = true) → y ∉ F → NoPin Γ y →
-      DtorSafe Γ .replace false y →
+      DtorSafe Γ .replace false y → (hof : OwnFree y E := by own_free) →
       RhsT Γ F (.takel y) (compE E a) (setE (kill .replace false y Γ) y { E with live := false, dtor := false })
   | taker {y : Var} {E : Entry} {a b : Ty} :
       Γ y = some E → E.live = true → E.mode = .own →
       (E.ty = .sum a b ∨ ∃ f, E.ty = .dtor f (.sum a b) ∧ b.holdsDtor = true) → y ∉ F → NoPin Γ y →
-      DtorSafe Γ .replace false y →
+      DtorSafe Γ .replace false y → (hof : OwnFree y E := by own_free) →
       RhsT Γ F (.taker y) (compE E b) (setE (kill .replace false y Γ) y { E with live := false, dtor := false })
   /-- A closure literal.  A3.5b: its type says what its environment may hold
       (`q`), from the environment's type and the captures by name
@@ -1155,6 +1664,18 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       t.hasGuard = false →
       PushArg Γ F y Ey t D Γ1 →
       RhsT Γ F (.arcNew t y) ⟨.arc t, .own, true, [], [], false, false, false, false⟩ Γ1
+  /-- AGORA-1179: `arc_new` of an owner whose tree views itself (`ArcSelf`):
+      it moves as `PushArg.move` moves it, but for `OwnFree`, into a fresh
+      block of a type that holds no closure and no destructor value, whose
+      payload then views only itself or a static literal's text
+      (`Blk.ViewsOK`, `PaySelf`). -/
+  | arcNewS {t : Ty} {y : Var} {Ey : Entry} :
+      Γ y = some Ey → Ey.live = true → Ey.ty = t → Ey.mode = .own → t.owning = true → y ∉ F →
+      NoPin Γ y → DtorSafe Γ .replace false y →
+      t.dtorFree = true → t.hasFn = false → t.hasCell = false → t.hasGuard = false → t.hasArc = false →
+      ArcSelf y Ey →
+      RhsT Γ F (.arcNew t y) ⟨.arc t, .own, true, [], [], false, false, false, false⟩
+        (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false })
   /-- A3.1: a new share of the block `a` shares: owned, holding nothing. -/
   | arcClone {a : Var} {E : Entry} {t : Ty} :
       Γ a = some E → E.live = true → E.ty = .arc t →
@@ -1297,7 +1818,7 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
   | take {y : Var} {E : Entry} {t : Ty} :
       Γ y = some E → E.live = true → E.ty = .vec t → t.holdsView = false → canDo E.mode .replace →
       -- (no `letd` binding: one is of a type that holds views, `CtxWF.view`)
-      E.dbind = false → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
+      E.dbind = false → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y → (hof : OwnFree y E := by own_free) →
       RhsT Γ F (.take y) ⟨E.ty, .own, true, [], E.held, false, false, false, false⟩
         (setE (kill .replace false y Γ) y ⟨E.ty, E.mode, true, [], [], false, false, false, false⟩)
   /-- AGORA-1054: a take out of `y`'s place, an option (`.sum .int b`) that
@@ -1309,7 +1830,7 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       what `y` held is empty wherever a call places it. -/
   | takeS {y : Var} {E : Entry} {b : Ty} :
       Γ y = some E → E.live = true → E.ty = .sum .int b → b.holdsView = false → canDo E.mode .replace →
-      E.dbind = false → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
+      E.dbind = false → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y → (hof : OwnFree y E := by own_free) →
       RhsT Γ F (.take y) (compE E b)
         (setE (kill .replace false y Γ) y ⟨E.ty, E.mode, true, [], [], false, false, false, false⟩)
 
@@ -1378,6 +1899,7 @@ theorem RhsT.out {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT 
   | @takel _ _ a => cases a <;> first | exact ⟨Or.inl rfl, rfl⟩ | exact ⟨Or.inr rfl, rfl⟩
   | @taker _ _ _ b => cases b <;> first | exact ⟨Or.inl rfl, rfl⟩ | exact ⟨Or.inr rfl, rfl⟩
   | arcNew => exact ⟨Or.inl rfl, rfl⟩
+  | arcNewS => exact ⟨Or.inl rfl, rfl⟩
   | arcClone => exact ⟨Or.inl rfl, rfl⟩
   | @arcGet _ _ t => cases t <;> exact ⟨Or.inr rfl, rfl⟩
   | lockNew => exact ⟨Or.inl rfl, rfl⟩
@@ -1426,6 +1948,35 @@ def Entry.rootTo (y x : Var) (E : Entry) : Entry := { E with held := A2.rootTo y
   | .taker y => some y
   | _ => none
 
+/-- AGORA-1177: the literal `letk`, `letdk` and `assignk` type: the moved
+    owner `y` as its first field, or (`sw`) as its second, behind the field
+    `z` copied in. -/
+def Rhs.kpair (sw : Bool) (y z : Var) : Rhs := .pair (cond sw z y) (cond sw y z)
+
+/-- ... and its type. -/
+def Ty.kprod (sw : Bool) (a b : Ty) : Ty := .prod (cond sw b a) (cond sw a b)
+
+@[simp] theorem Rhs.kpair_false (y z : Var) : Rhs.kpair false y z = .pair y z := rfl
+@[simp] theorem Rhs.kpair_true (y z : Var) : Rhs.kpair true y z = .pair z y := rfl
+@[simp] theorem Ty.kprod_false (a b : Ty) : Ty.kprod false a b = .prod a b := rfl
+@[simp] theorem Ty.kprod_true (a b : Ty) : Ty.kprod true a b = .prod b a := rfl
+
+/-- AGORA-1180: an enum literal of `y` (`letki`): its first variant
+    (`b = false`), beside the type `a` of its second, or its second. -/
+def Rhs.kinj (b : Bool) (y : Var) (a : Ty) : Rhs := cond b (.inr a y) (.inl y a)
+
+/-- ... and its type. -/
+def Ty.ksum (b : Bool) (t a : Ty) : Ty := cond b (.sum a t) (.sum t a)
+
+@[simp] theorem Rhs.kinj_false (y : Var) (a : Ty) : Rhs.kinj false y a = .inl y a := rfl
+@[simp] theorem Rhs.kinj_true (y : Var) (a : Ty) : Rhs.kinj true y a = .inr a y := rfl
+@[simp] theorem Ty.ksum_false (t a : Ty) : Ty.ksum false t a = .sum t a := rfl
+@[simp] theorem Ty.ksum_true (t a : Ty) : Ty.ksum true t a = .sum a t := rfl
+
+theorem ownHeld_kprod (o sw : Bool) (a b : Ty) (H : List Dep) :
+    ownHeld o (Ty.kprod sw a b) H = ownHeld o (.prod a b) H := by
+  cases sw <;> simp [ownHeld, Ty.kprod, Ty.holdsView, Bool.or_comm]
+
 /-- S2a: the entry the binding `x` takes from the right-hand side `r`, typed
     `E`: an owner moved out of `y` (`RhsT.moveOwn`, `RhsT.moveUp`; S2b: or a
     payload taken out of `y`, `RhsT.takel`, `RhsT.taker`) holds what was
@@ -1434,6 +1985,24 @@ def Rhs.bindE (r : Rhs) (x : Var) (E : Entry) : Entry :=
   match r.movesFrom with
   | some y => if E.mode = .own then E.rootTo y x else E
   | none => E
+
+@[simp] theorem Rhs.kinj_rename (b : Bool) (y : Var) (a : Ty) (ρ : Var → Var) :
+    (Rhs.kinj b y a).rename ρ = Rhs.kinj b (ρ y) a := by
+  cases b <;> rfl
+
+@[simp] theorem Rhs.kpair_rename (sw : Bool) (y z : Var) (ρ : Var → Var) :
+    (Rhs.kpair sw y z).rename ρ = Rhs.kpair sw (ρ y) (ρ z) := by
+  cases sw <;> rfl
+
+@[simp] theorem Rhs.kpair_bindE (sw : Bool) (y z x : Var) (E : Entry) : (Rhs.kpair sw y z).bindE x E = E := by
+  cases sw <;> rfl
+
+@[simp] theorem Rhs.kinj_bindE (b : Bool) (y : Var) (a : Ty) (x : Var) (E : Entry) :
+    (Rhs.kinj b y a).bindE x E = E := by
+  cases b <;> rfl
+
+@[simp] theorem Ty.kprod_isStruct (sw : Bool) (a b : Ty) : (Ty.kprod sw a b).isStruct = true := by
+  cases sw <;> rfl
 
 
 theorem Dep.moveTo_kind (y x : Var) (d : Dep) : (d.moveTo y x).kind = d.kind := by
@@ -1517,6 +2086,477 @@ theorem roots_rootTo {y x r : Var} {ds : List Dep} (h : r ∈ roots (rootTo y x 
 @[simp] theorem Entry.rootTo_dbind (y x : Var) (E : Entry) : (E.rootTo y x).dbind = E.dbind := rfl
 @[simp] theorem Entry.rootTo_fresh (y x : Var) (E : Entry) : (E.rootTo y x).fresh = E.fresh := rfl
 @[simp] theorem Entry.rootTo_heldFresh (y x : Var) (E : Entry) : (E.rootTo y x).heldFresh = E.heldFresh := rfl
+
+/-- AGORA-1173: an entry with its memory dependencies rooted at `y` rooted
+    at `x` instead, in its path and in what it holds. -/
+def Entry.moveAll (y x : Var) (E : Entry) : Entry :=
+  { E with path := A2.rootTo y x E.path, held := A2.rootTo y x E.held }
+
+@[simp] theorem Entry.moveAll_ty (y x : Var) (E : Entry) : (E.moveAll y x).ty = E.ty := rfl
+@[simp] theorem Entry.moveAll_mode (y x : Var) (E : Entry) : (E.moveAll y x).mode = E.mode := rfl
+@[simp] theorem Entry.moveAll_live (y x : Var) (E : Entry) : (E.moveAll y x).live = E.live := rfl
+@[simp] theorem Entry.moveAll_path (y x : Var) (E : Entry) : (E.moveAll y x).path = A2.rootTo y x E.path := rfl
+@[simp] theorem Entry.moveAll_held (y x : Var) (E : Entry) : (E.moveAll y x).held = A2.rootTo y x E.held := rfl
+@[simp] theorem Entry.moveAll_dtor (y x : Var) (E : Entry) : (E.moveAll y x).dtor = E.dtor := rfl
+@[simp] theorem Entry.moveAll_dbind (y x : Var) (E : Entry) : (E.moveAll y x).dbind = E.dbind := rfl
+@[simp] theorem Entry.moveAll_fresh (y x : Var) (E : Entry) : (E.moveAll y x).fresh = E.fresh := rfl
+
+theorem Entry.moveAll_vdeps (y x : Var) (E : Entry) : (E.moveAll y x).vdeps = A2.rootTo y x E.vdeps := by
+  unfold Entry.vdeps; simp only [moveAll_mode, moveAll_path, moveAll_held, rootTo_append]
+  by_cases h : E.mode.ownSlot = true <;> simp [h, A2.rootTo]
+
+/-- AGORA-1173: every entry's memory dependencies rooted at `y`, rooted at `x`. -/
+def moveCtx (y x : Var) (Γ : Ctx) : Ctx := fun v => (Γ v).map (Entry.moveAll y x)
+
+
+/-- AGORA-1173: the binding a literal `pair y z` binds to `x`, of the type
+    `t`, the owned `y` moved into its first field and `z` copied into its
+    second: an integer, or (AGORA-1174) a view, whose dependencies `H` the
+    literal holds too, or another moved owner. `t` is the literal's type,
+    `prod Ey.ty Ez.ty` (`letk`), or (AGORA-1174) a destructor type over it
+    (`letdk`): then the binding is armed as `letd` arms it (`Entry.arm`). -/
+def keepE (Ey : Entry) (t : Ty) (H : List Dep) : Entry :=
+  ⟨t, .own, true, [], Ey.held ++ H, t.dtorViews, t.dtorViews, false, false⟩
+
+/-- AGORA-1179: `keepE`, held-fresh as `hf` says (`selfCtx`). -/
+def keepEB (Ey : Entry) (t : Ty) (H : List Dep) (hf : Bool) : Entry :=
+  ⟨t, .own, true, [], Ey.held ++ H, t.dtorViews, t.dtorViews, false, hf⟩
+
+/-- `letk`'s literal is armed by nothing. -/
+@[simp] theorem Ty.dtorViews_prod (a b : Ty) : (Ty.prod a b).dtorViews = false := by
+  simp [Ty.dtorViews, Ty.dnest]
+
+@[simp] theorem Ty.dtorViews_kprod (sw : Bool) (a b : Ty) : (Ty.kprod sw a b).dtorViews = false := by
+  cases sw <;> simp [Ty.kprod]
+
+/-- AGORA-1174: one dependency, moved from any of the owners `ys` to `x`. -/
+def Dep.moveToL (ys : List Var) (x : Var) (d : Dep) : Dep :=
+  if d.root ∈ ys ∧ d.kind.isName = false then ⟨x, d.kind⟩ else d
+
+/-- ... in a list of them. -/
+def rootToL (ys : List Var) (x : Var) (ds : List Dep) : List Dep := ds.map (Dep.moveToL ys x)
+
+/-- ... in an entry's path and in what it holds. -/
+def Entry.moveAllL (ys : List Var) (x : Var) (E : Entry) : Entry :=
+  { E with path := A2.rootToL ys x E.path, held := A2.rootToL ys x E.held }
+
+@[simp] theorem Entry.moveAllL_ty (ys : List Var) (x : Var) (E : Entry) : (E.moveAllL ys x).ty = E.ty := rfl
+@[simp] theorem Entry.moveAllL_mode (ys : List Var) (x : Var) (E : Entry) : (E.moveAllL ys x).mode = E.mode := rfl
+@[simp] theorem Entry.moveAllL_live (ys : List Var) (x : Var) (E : Entry) : (E.moveAllL ys x).live = E.live := rfl
+@[simp] theorem Entry.moveAllL_path (ys : List Var) (x : Var) (E : Entry) :
+    (E.moveAllL ys x).path = A2.rootToL ys x E.path := rfl
+@[simp] theorem Entry.moveAllL_held (ys : List Var) (x : Var) (E : Entry) :
+    (E.moveAllL ys x).held = A2.rootToL ys x E.held := rfl
+@[simp] theorem Entry.moveAllL_dtor (ys : List Var) (x : Var) (E : Entry) : (E.moveAllL ys x).dtor = E.dtor := rfl
+@[simp] theorem Entry.moveAllL_dbind (ys : List Var) (x : Var) (E : Entry) :
+    (E.moveAllL ys x).dbind = E.dbind := rfl
+@[simp] theorem Entry.moveAllL_fresh (ys : List Var) (x : Var) (E : Entry) :
+    (E.moveAllL ys x).fresh = E.fresh := rfl
+@[simp] theorem Entry.moveAllL_heldFresh (ys : List Var) (x : Var) (E : Entry) :
+    (E.moveAllL ys x).heldFresh = E.heldFresh := rfl
+
+theorem Dep.moveToL_kind (ys : List Var) (x : Var) (d : Dep) : (d.moveToL ys x).kind = d.kind := by
+  unfold Dep.moveToL; split <;> rfl
+
+theorem Dep.moveToL_cases (ys : List Var) (x : Var) (d : Dep) :
+    (d.moveToL ys x = d ∧ ¬ (d.root ∈ ys ∧ d.kind.isName = false)) ∨
+      (d.moveToL ys x = ⟨x, d.kind⟩ ∧ d.root ∈ ys ∧ d.kind.isName = false) := by
+  unfold Dep.moveToL; split
+  · rename_i h; exact Or.inr ⟨rfl, h⟩
+  · rename_i h; exact Or.inl ⟨rfl, h⟩
+
+theorem Dep.moveToL_name {ys : List Var} {x : Var} {d : Dep} (h : d.kind.isName = true) : d.moveToL ys x = d := by
+  unfold Dep.moveToL; rw [if_neg (by rw [h]; simp)]
+
+theorem Dep.moveToL_of_notName {ys : List Var} {x : Var} {d : Dep} (h : d.kind.isName = false) :
+    d.moveToL ys x = ⟨if d.root ∈ ys then x else d.root, d.kind⟩ := by
+  unfold Dep.moveToL
+  by_cases hr : d.root ∈ ys <;> simp [hr, h]
+
+/-- One owner moved: the single move. -/
+theorem Dep.moveToL_single (y x : Var) (d : Dep) : d.moveToL [y] x = d.moveTo y x := by
+  unfold Dep.moveToL Dep.moveTo; simp
+
+/-- Moving from `y :: ys` is moving from `y`, then from `ys`. -/
+theorem Dep.moveToL_cons (y : Var) (ys : List Var) (x : Var) (d : Dep) :
+    d.moveToL (y :: ys) x = (d.moveTo y x).moveToL ys x := by
+  rcases Dep.moveTo_cases y x d with ⟨he, hn⟩ | ⟨he, hr, hnm⟩
+  · rw [he]; unfold Dep.moveToL
+    by_cases hry : d.root = y
+    · have : d.kind.isName = true := by cases h : d.kind.isName <;> simp_all
+      simp [this]
+    · simp [hry]
+  · rw [he]; unfold Dep.moveToL; simp [hr, hnm]
+
+theorem mem_rootToL {ys : List Var} {x : Var} {ds : List Dep} {d : Dep} :
+    d ∈ rootToL ys x ds ↔ ∃ d0 ∈ ds, d0.moveToL ys x = d := by
+  simp [rootToL]
+
+theorem mem_rootToL_of {ys : List Var} {x : Var} {ds : List Dep} {d : Dep} (h : d ∈ ds) :
+    d.moveToL ys x ∈ rootToL ys x ds :=
+  mem_rootToL.mpr ⟨d, h, rfl⟩
+
+/-- What a moved entry holds: what it held, or a memory dependency on `x`
+    that it held on one of the moved owners. -/
+theorem rootToL_mem_cases {ys : List Var} {x : Var} {ds : List Dep} {d : Dep} (h : d ∈ rootToL ys x ds) :
+    (d ∈ ds ∧ ¬ (d.root ∈ ys ∧ d.kind.isName = false)) ∨
+      (d.root = x ∧ d.kind.isName = false ∧ ∃ y ∈ ys, (⟨y, d.kind⟩ : Dep) ∈ ds) := by
+  obtain ⟨d0, h0, rfl⟩ := mem_rootToL.mp h
+  rcases Dep.moveToL_cases ys x d0 with ⟨he, hn⟩ | ⟨he, hr, hnm⟩
+  · rw [he]; exact Or.inl ⟨h0, hn⟩
+  · rw [he]; refine Or.inr ⟨rfl, hnm, d0.root, hr, ?_⟩
+    obtain ⟨r, k⟩ := d0; exact h0
+
+theorem rootToL_name_iff {ys : List Var} {x : Var} {ds : List Dep} {d : Dep} (hn : d.kind.isName = true) :
+    d ∈ rootToL ys x ds ↔ d ∈ ds := by
+  constructor
+  · intro h
+    rcases rootToL_mem_cases h with ⟨h, _⟩ | ⟨_, hnm, _⟩
+    · exact h
+    · rw [hn] at hnm; cases hnm
+  · intro h; have := mem_rootToL_of (ys := ys) (x := x) h; rwa [Dep.moveToL_name hn] at this
+
+theorem rootToL_subset {ys : List Var} {x : Var} {a b : List Dep} (h : a ⊆ b) : rootToL ys x a ⊆ rootToL ys x b :=
+  fun d hd => by obtain ⟨d0, h0, rfl⟩ := mem_rootToL.mp hd; exact mem_rootToL_of (h h0)
+
+theorem rootToL_append (ys : List Var) (x : Var) (a b : List Dep) :
+    rootToL ys x (a ++ b) = rootToL ys x a ++ rootToL ys x b := by
+  simp [rootToL]
+
+theorem rootToL_nil (ys : List Var) (x : Var) : rootToL ys x [] = [] := rfl
+
+/-- Where nothing is rooted at a moved owner, nothing moves. -/
+theorem rootToL_of_not {ys : List Var} {x : Var} {ds : List Dep} (h : ∀ d ∈ ds, d.root ∉ ys) :
+    rootToL ys x ds = ds := by
+  unfold rootToL
+  conv => rhs; rw [← List.map_id ds]
+  apply List.map_congr_left
+  intro d hd; unfold Dep.moveToL; rw [if_neg (fun hc => h d hd hc.1)]; rfl
+
+/-- ... and where nothing there is a memory dependency on one. -/
+theorem rootToL_of_not' {ys : List Var} {x : Var} {ds : List Dep}
+    (h : ∀ d ∈ ds, ¬ (d.root ∈ ys ∧ d.kind.isName = false)) : rootToL ys x ds = ds := by
+  unfold rootToL
+  conv => rhs; rw [← List.map_id ds]
+  apply List.map_congr_left
+  intro d hd; unfold Dep.moveToL; rw [if_neg (h d hd)]; rfl
+
+/-- The roots after a move: those before, or `x`. -/
+theorem roots_rootToL {ys : List Var} {x r : Var} {ds : List Dep} (h : r ∈ roots (rootToL ys x ds)) :
+    r ∈ roots ds ∨ r = x := by
+  obtain ⟨d, hd, rfl⟩ := List.mem_map.mp h
+  rcases rootToL_mem_cases hd with ⟨h, _⟩ | ⟨h, _, _⟩
+  · exact Or.inl (List.mem_map_of_mem h)
+  · exact Or.inr h
+
+theorem rootToL_single (y x : Var) (ds : List Dep) : rootToL [y] x ds = rootTo y x ds := by
+  simp [rootToL, rootTo, Dep.moveToL_single]
+
+theorem rootToL_cons (y : Var) (ys : List Var) (x : Var) (ds : List Dep) :
+    rootToL (y :: ys) x ds = rootToL ys x (rootTo y x ds) := by
+  simp [rootToL, rootTo, Dep.moveToL_cons, Function.comp_def]
+
+theorem Entry.moveAllL_vdeps (ys : List Var) (x : Var) (E : Entry) :
+    (E.moveAllL ys x).vdeps = A2.rootToL ys x E.vdeps := by
+  unfold Entry.vdeps; simp only [moveAllL_mode, moveAllL_path, moveAllL_held, rootToL_append]
+  by_cases h : E.mode.ownSlot = true <;> simp [h, A2.rootToL]
+
+theorem Entry.moveAllL_cons (y : Var) (ys : List Var) (x : Var) (E : Entry) :
+    E.moveAllL (y :: ys) x = (E.moveAll y x).moveAllL ys x := by
+  simp [Entry.moveAllL, Entry.moveAll, rootToL_cons]
+
+theorem rootToL_nilL (x : Var) (ds : List Dep) : rootToL [] x ds = ds :=
+  rootToL_of_not (fun _ _ h => by cases h)
+
+theorem Entry.moveAllL_nil (x : Var) (E : Entry) : E.moveAllL [] x = E := by
+  simp only [Entry.moveAllL, rootToL_nilL]
+
+/-- AGORA-1173: the context after `letv x (pair y z)` keeps what viewed the
+    moved owners `ys` (`y`, and, AGORA-1174, `z` where it is one too): each
+    is dead, and every dependency rooted at one is rooted at `x`, which now
+    owns its value as a field. -/
+def keepPre (ys : List Var) (x : Var) (Γ : Ctx) : Ctx := fun v =>
+  if v ∈ ys then (Γ v).map (fun E => { E with live := false, dtor := false })
+  else (Γ v).map (Entry.moveAllL ys x)
+
+/-- ... `x` bound to the literal (`keepPre` is the context before it is). -/
+def keepCtx (ys : List Var) (x : Var) (Γ : Ctx) (Ey : Entry) (tz : Ty) (H : List Dep) : Ctx :=
+  setE (keepPre ys x Γ) x (keepE Ey tz H)
+
+/-- AGORA-1179: `keepCtx`, its literal `keepEB`. -/
+def keepCtxB (ys : List Var) (x : Var) (Γ : Ctx) (Ey : Entry) (tz : Ty) (H : List Dep) (hf : Bool) : Ctx :=
+  setE (keepPre ys x Γ) x (keepEB Ey tz H hf)
+
+theorem keepEB_false (Ey : Entry) (t : Ty) (H : List Dep) : keepEB Ey t H false = keepE Ey t H := rfl
+
+theorem keepCtxB_false (ys : List Var) (x : Var) (Γ : Ctx) (Ey : Entry) (tz : Ty) (H : List Dep) :
+    keepCtxB ys x Γ Ey tz H false = keepCtx ys x Γ Ey tz H := rfl
+
+/-- AGORA-1179: `letks`'s context, `keepCtx`'s with the literal recording
+    the view of its own tree (`⟨x, .own⟩`). The literal is held-fresh when
+    the moved owner's type holds no view: every view its tree holds is then
+    the one of its own tree, which its `held` records, so a call lifts it
+    with no view of what the arguments hold (`RSetup.heldA`). -/
+def selfCtx (y x : Var) (Γ : Ctx) (Ey : Entry) (tz : Ty) : Ctx :=
+  keepCtxB [y] x Γ Ey tz [⟨x, .own⟩] (!Ey.ty.holdsView)
+
+/-! ### AGORA-1177: `arc_new` keeps the moved owner's views
+
+`arc_new y` moves `y`'s tree into a fresh `Arc` block whose share `x` owns.
+What viewed `y` views the tree in the block's payload now, through `x`'s
+share: a dependency `⟨x, .share⟩`, as a view `arc_get` lends of the
+payload has it (`getE`). Nothing writes through it (`ThruOK.noShare`), and
+it ends with `x`. A borrow so re-rooted is fresh no more: it reaches a
+block, not the frame's own trees. -/
+
+/-- A dependency in memory rooted at the moved owner `y`, a share of `x`. -/
+def Dep.arcTo (y x : Var) (d : Dep) : Dep :=
+  if d.root = y ∧ d.kind.isName = false then ⟨x, .share⟩ else d
+
+/-- An entry depends in memory on something rooted at `y`. -/
+def Entry.hitsMem (y : Var) (E : Entry) : Bool :=
+  (E.path ++ E.held).any (fun d => d.root == y && !d.kind.isName)
+
+/-- ... re-rooted, and fresh no more; an entry that depends on nothing
+    rooted at `y` is as it was. (AGORA-1179: an owner keeps its held-fresh
+    bit: what its tree views it still records, re-rooted.) -/
+def Entry.arcTo (y x : Var) (E : Entry) : Entry :=
+  if E.hitsMem y then
+    { E with path := E.path.map (Dep.arcTo y x), held := E.held.map (Dep.arcTo y x) }
+  else E
+
+/-- The owned share `arc_new` makes (`RhsT.arcNew`). -/
+def arcOwnE (t : Ty) : Entry := ⟨.arc t, .own, true, [], [], false, false, false, false⟩
+
+/-- Before `x` is bound: `y` moved (dead, disarmed), every other entry
+    re-rooted. -/
+def arcPre (y x : Var) (Γ : Ctx) : Ctx := fun v =>
+  if v = y then (Γ v).map (fun E => { E with live := false, dtor := false })
+  else (Γ v).map (Entry.arcTo y x)
+
+/-- The context after `arc_new y` bound to `x` keeps `y`'s views. -/
+def arcKeepCtx (y x : Var) (Γ : Ctx) (t : Ty) : Ctx :=
+  setE (arcPre y x Γ) x (arcOwnE t)
+
+@[simp] theorem Dep.arcTo_root_ne {y x : Var} {d : Dep} (h : d.root ≠ y) : d.arcTo y x = d := by
+  unfold Dep.arcTo; exact if_neg (fun h' => h h'.1)
+
+theorem Dep.arcTo_name {y x : Var} {d : Dep} (h : d.kind.isName = true) : d.arcTo y x = d := by
+  unfold Dep.arcTo; exact if_neg (fun h' => by rw [h'.2] at h; cases h)
+
+theorem Dep.arcTo_cases (y x : Var) (d : Dep) :
+    (d.arcTo y x = d ∧ ¬ (d.root = y ∧ d.kind.isName = false)) ∨
+      (d.root = y ∧ d.kind.isName = false ∧ d.arcTo y x = ⟨x, .share⟩) := by
+  unfold Dep.arcTo
+  by_cases h : d.root = y ∧ d.kind.isName = false
+  · exact Or.inr ⟨h.1, h.2, if_pos h⟩
+  · exact Or.inl ⟨if_neg h, h⟩
+
+@[simp] theorem Dep.arcTo_isName (y x : Var) (d : Dep) : (d.arcTo y x).kind.isName = d.kind.isName := by
+  rcases Dep.arcTo_cases y x d with ⟨h, _⟩ | ⟨_, h2, h⟩ <;> rw [h]; rw [h2]; rfl
+
+/-- What a re-rooted list holds: one of the list not rooted at `y` in
+    memory, or `x`'s share for one that is. -/
+theorem arcTo_mem_cases {y x : Var} {L : List Dep} {d : Dep} (h : d ∈ L.map (Dep.arcTo y x)) :
+    (d ∈ L ∧ ¬ (d.root = y ∧ d.kind.isName = false)) ∨
+      (d = ⟨x, .share⟩ ∧ ∃ e ∈ L, e.root = y ∧ e.kind.isName = false) := by
+  obtain ⟨e, he, rfl⟩ := List.mem_map.mp h
+  rcases Dep.arcTo_cases y x e with ⟨h1, h2⟩ | ⟨h1, h2, h3⟩
+  · rw [h1]; exact Or.inl ⟨he, h2⟩
+  · exact Or.inr ⟨h3, e, he, h1, h2⟩
+
+/-- A name stays itself. -/
+theorem arcTo_name_iff {y x : Var} {L : List Dep} {d : Dep} (hd : d.kind.isName = true) :
+    d ∈ L.map (Dep.arcTo y x) ↔ d ∈ L := by
+  constructor
+  · intro h
+    rcases arcTo_mem_cases h with ⟨h, _⟩ | ⟨rfl, _⟩
+    · exact h
+    · cases hd
+  · intro h; exact List.mem_map.mpr ⟨d, h, Dep.arcTo_name hd⟩
+
+theorem mem_arcTo_of {y x : Var} {L : List Dep} {d : Dep} (h : d ∈ L) : d.arcTo y x ∈ L.map (Dep.arcTo y x) :=
+  List.mem_map_of_mem h
+
+theorem Entry.arcTo_of_not {y x : Var} {E : Entry} (h : E.hitsMem y = false) : E.arcTo y x = E := by
+  simp [Entry.arcTo, h]
+
+/-- An entry that depends in memory on nothing rooted at `y` is not hit. -/
+theorem Entry.hitsMem_false {y : Var} {E : Entry}
+    (h : ∀ d ∈ E.path ++ E.held, d.root = y → d.kind.isName = true) : E.hitsMem y = false := by
+  unfold Entry.hitsMem
+  rw [List.any_eq_false]
+  intro d hd
+  by_cases hr : d.root = y
+  · simp [hr, h d hd hr]
+  · simp [hr]
+
+@[simp] theorem Entry.arcTo_ty (y x : Var) (E : Entry) : (E.arcTo y x).ty = E.ty := by
+  unfold Entry.arcTo; split <;> rfl
+@[simp] theorem Entry.arcTo_mode (y x : Var) (E : Entry) : (E.arcTo y x).mode = E.mode := by
+  unfold Entry.arcTo; split <;> rfl
+@[simp] theorem Entry.arcTo_live (y x : Var) (E : Entry) : (E.arcTo y x).live = E.live := by
+  unfold Entry.arcTo; split <;> rfl
+@[simp] theorem Entry.arcTo_dtor (y x : Var) (E : Entry) : (E.arcTo y x).dtor = E.dtor := by
+  unfold Entry.arcTo; split <;> rfl
+@[simp] theorem Entry.arcTo_dbind (y x : Var) (E : Entry) : (E.arcTo y x).dbind = E.dbind := by
+  unfold Entry.arcTo; split <;> rfl
+
+/-- The path and what the entry holds, re-rooted (an entry not hit has
+    nothing to re-root). -/
+theorem Entry.arcTo_path (y x : Var) (E : Entry) : (E.arcTo y x).path = E.path.map (Dep.arcTo y x) := by
+  unfold Entry.arcTo
+  split
+  · rfl
+  · rename_i h
+    have h' : E.hitsMem y = false := by simpa using h
+    unfold Entry.hitsMem at h'
+    rw [List.any_eq_false] at h'
+    conv => lhs; rw [← List.map_id E.path]
+    refine List.map_congr_left fun d hd => ?_
+    have := h' d (List.mem_append_left _ hd)
+    unfold Dep.arcTo
+    rw [if_neg]; · rfl
+    intro ⟨h1, h2⟩; apply this; simp [h1, h2]
+
+theorem Entry.arcTo_held (y x : Var) (E : Entry) : (E.arcTo y x).held = E.held.map (Dep.arcTo y x) := by
+  unfold Entry.arcTo
+  split
+  · rfl
+  · rename_i h
+    have h' : E.hitsMem y = false := by simpa using h
+    unfold Entry.hitsMem at h'
+    rw [List.any_eq_false] at h'
+    conv => lhs; rw [← List.map_id E.held]
+    refine List.map_congr_left fun d hd => ?_
+    have := h' d (List.mem_append_right _ hd)
+    unfold Dep.arcTo
+    rw [if_neg]; · rfl
+    intro ⟨h1, h2⟩; apply this; simp [h1, h2]
+
+theorem Entry.arcTo_vdeps (y x : Var) (E : Entry) : (E.arcTo y x).vdeps = E.vdeps.map (Dep.arcTo y x) := by
+  simp only [Entry.vdeps, Entry.arcTo_mode, Entry.arcTo_path, Entry.arcTo_held, List.map_append]
+  by_cases h : E.mode.ownSlot = true <;> simp [h]
+
+/-- AGORA-1180: a re-rooted entry keeps its freshness bits: what it was
+    re-rooted to is a share of the frame's new binding (`FreshE`). -/
+@[simp] theorem Entry.arcTo_fresh (y x : Var) (E : Entry) : (E.arcTo y x).fresh = E.fresh := by
+  unfold Entry.arcTo; split <;> rfl
+@[simp] theorem Entry.arcTo_heldFresh (y x : Var) (E : Entry) : (E.arcTo y x).heldFresh = E.heldFresh := by
+  unfold Entry.arcTo; split <;> rfl
+
+/-- AGORA-1174: the literal's second field `z`, beside the moved owner `y`:
+    an integer, copied, or a view (a slice, borrowed or a borrowed
+    parameter) of nothing rooted at `y`, copied as `RhsT.pair` copies one
+    (`PushArg.slice`), whose dependencies `H` the literal holds. -/
+inductive KeepZ (y z : Var) (Ez : Entry) : List Dep → List Var → Prop
+  | int : Ez.ty = .int → Ez.mode = .bor → KeepZ y z Ez [] []
+  | slice {s : Ty} : Ez.ty = .slice s → (Ez.mode = .bor ∨ Ez.mode = .rootb) →
+      (∀ d ∈ Ez.vdeps, d.root ≠ y) → KeepZ y z Ez (derive z Ez .self ++ Ez.held) []
+  /-- ... or (AGORA-1174) an owner other than `y`, moved in too, whose views
+      follow it as `y`'s do, and what it holds the literal holds. -/
+  | own : Ez.mode = .own → z ≠ y → KeepZ y z Ez Ez.held [z]
+
+/-- AGORA-1177: the owner is the second field only beside a field copied in
+    (no other owner moved), and only if it holds nothing, of a type that
+    holds no views (so it holds nothing where a call places it either): the
+    literal then holds what the first field does, as `keepE` records it. -/
+def SwapOK (sw : Bool) (zs : List Var) (Ey : Entry) : Prop :=
+  sw = true → zs = [] ∧ Ey.held = [] ∧ Ey.ty.holdsView = false
+
+theorem SwapOK.false (zs : List Var) (Ey : Entry) : SwapOK false zs Ey := fun h => absurd h (by decide)
+
+/-- AGORA-1179: what `letks` asks of its second field `z`: a live view of
+    element type `u` into the tree of the owner `y` the literal moves, and
+    nothing else: each memory dependency of its path is rooted at `y`, and
+    it holds nothing, a fresh view of a frame's own buffer (`RhsT.view`), so
+    it is that wherever a call places it. Moved into the literal beside
+    `y`'s tree, the view is of the literal's own tree (`Kind.own`).
+    AGORA-1180: or, by shares of `y` only, of a payload `y`'s tree reaches
+    through its shares (a view of a buffer moved into an `Arc` the owner
+    holds), which the literal's tree then reaches. -/
+def SelfView (y : Var) (Ez : Entry) (u : Ty) : Prop :=
+  Ez.ty = .slice u ∧ Ez.mode = .bor ∧ Ez.held = [] ∧ Ez.fresh = true ∧ Ez.heldFresh = true ∧
+    u.holdsView = false ∧ (∀ d ∈ Ez.path, d.root = y ∧ d.kind.isName = false) ∧
+    ((∀ d ∈ Ez.path, d.kind ≠ .share) ∨ ∀ d ∈ Ez.path, d.kind = .share)
+
+/-- AGORA-1174: what the literal holds, `D`: dependencies named as a
+    closure's capture may be named (`DepsNamed`), each rooted at a root of
+    `Γ` other than the moved owners `ys`, and not at a live borrowed
+    parameter that reaches one of them (`NoReachX`): their dependents follow
+    them into the literal, which must not then reach itself. -/
+def KeepH (Γ : Ctx) (ys : List Var) (D : List Dep) : Prop :=
+  DepsNamed Γ D ∧ ∀ d ∈ D, (∀ w ∈ ys, NoReachX Γ w d) ∧ ∃ Er, Γ d.root = some Er ∧ Er.mode.isRoot = true
+
+/-- AGORA-1174: what `letk` asks of each owner it moves into the literal:
+    as `RhsT.pair` asks of a moved owner (`PushArg.move`): a live owner of
+    a type that holds memory and no destructor, no borrowed parameter's, no
+    destructor binding's view of it (`EndOK`), no live binding names it,
+    and (AGORA-1179) it holds no view of its own tree (`OwnFree`). -/
+def MoveOK (Γ : Ctx) (F : List Var) (ys : List Var) : Prop :=
+  ∀ w ∈ ys, ∃ Ew, Γ w = some Ew ∧ Ew.live = true ∧ Ew.mode = .own ∧ Ew.ty.owning = true ∧
+    Ew.ty.holdsDtor = false ∧ w ∉ F ∧ EndOK Γ w ∧
+    (∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ w) ∧
+    OwnFree w Ew
+
+/-- AGORA-1174: what `letdk` asks of each owner it moves: `MoveOK`'s
+    conditions but the type's. The literal is bound by `letd`, under its
+    own destructor or its glue, so an owner whose type holds destructor
+    values may move in: its binding is disarmed (`keepPre`), and the
+    literal's drop runs their destructors. -/
+def MoveOKd (Γ : Ctx) (F : List Var) (ys : List Var) : Prop :=
+  ∀ w ∈ ys, ∃ Ew, Γ w = some Ew ∧ Ew.live = true ∧ Ew.mode = .own ∧ Ew.ty.owning = true ∧
+    w ∉ F ∧ EndOK Γ w ∧
+    (∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ w) ∧
+    OwnFree w Ew
+
+theorem MoveOK.d {Γ : Ctx} {F ys : List Var} (h : MoveOK Γ F ys) : MoveOKd Γ F ys := fun w hw => by
+  obtain ⟨Ew, h1, h2, h3, h4, _, h6, h7, h8⟩ := h w hw
+  exact ⟨Ew, h1, h2, h3, h4, h6, h7, h8⟩
+
+/-- AGORA-1179: what `letak` asks of the owner it moves into an `Arc`:
+    `MoveOK`'s conditions but `OwnFree`, which `ArcPay` asks where the
+    payload must view nothing. -/
+def MoveOKs (Γ : Ctx) (F : List Var) (ys : List Var) : Prop :=
+  ∀ w ∈ ys, ∃ Ew, Γ w = some Ew ∧ Ew.live = true ∧ Ew.mode = .own ∧ Ew.ty.owning = true ∧
+    Ew.ty.holdsDtor = false ∧ w ∉ F ∧ EndOK Γ w ∧
+    (∀ v E, Γ v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ w)
+
+theorem MoveOK.s {Γ : Ctx} {F ys : List Var} (h : MoveOK Γ F ys) : MoveOKs Γ F ys := fun w hw => by
+  obtain ⟨Ew, h1, h2, h3, h4, h5, h6, h7, h8, _⟩ := h w hw
+  exact ⟨Ew, h1, h2, h3, h4, h5, h6, h7, h8⟩
+
+/-- AGORA-1179: what `arc_new` asks of the payload's type `t` and the owner
+    `y` it moves: no closure, and either no view, `y` holding none of its own
+    tree (`RhsT.arcNew`), or no destructor value and no share (AGORA-1180:
+    a view of the owner's own tree may then lie in no payload), `y` holding
+    in memory only views of its own tree (`ArcSelf`, `RhsT.arcNewS`): the
+    payload then views only itself. -/
+def ArcPay (y : Var) (Ey : Entry) (t : Ty) : Prop :=
+  t.hasFn = false ∧ (t.holdsView = false ∧ OwnFree y Ey ∨ t.dtorFree = true ∧ t.hasArc = false ∧ ArcSelf y Ey)
+
+theorem KeepH.nil (Γ : Ctx) (ys : List Var) : KeepH Γ ys [] := ⟨fun _ h => (by cases h), fun _ h => (by cases h)⟩
+
+/-- ... and of any part of it. -/
+theorem KeepH.mono {Γ : Ctx} {ys : List Var} {D D' : List Dep} (h : KeepH Γ ys D) (hs : D' ⊆ D) :
+    KeepH Γ ys D' := ⟨fun d hd => h.1 d (hs hd), fun d hd => h.2 d (hs hd)⟩
+
+/-- AGORA-1174: what `letdk` records its literal as holding, `H`, beside
+    what the copied second field holds, `Hz` (`KeepZ`): that, and perhaps
+    more memory (as `letd` may record, `HeldUp`), whose roots `KeepH` asks
+    to be bound. A call that places the body reads the literal as holding
+    what the arguments held as well, and records it so. -/
+def KeepUp (Hz H : List Dep) : Prop := Hz ⊆ H ∧ ∀ d ∈ H, d ∈ Hz ∨ d.kind.isName = false
+
+theorem KeepUp.refl (H : List Dep) : KeepUp H H := ⟨List.Subset.refl _, fun _ h => Or.inl h⟩
+
+/-- ... so what the fields hold alone is covered as the record is. -/
+theorem KeepH.ofUp {Γ : Ctx} {ys : List Var} {D Hz H : List Dep} (h : KeepH Γ ys (D ++ H)) (hup : KeepUp Hz H) :
+    KeepH Γ ys (D ++ Hz) :=
+  h.mono fun d hd => by
+    rcases List.mem_append.mp hd with h | h
+    · exact List.mem_append_left _ h
+    · exact List.mem_append_right _ (hup.1 h)
 
 /-- An owner's dependencies are what it holds. -/
 theorem Entry.rootTo_vdeps {y x : Var} {E : Entry} (h : E.mode.ownSlot = true) :
@@ -1906,6 +2946,115 @@ theorem CtxWF.bindEM {Γ : Ctx} {x : Var} {E : Entry} {M : Mode} (h : CtxWF (A2.
   · exact h
   · exact h.rootTo (hos hmo) y
 
+/-! #### AGORA-1077: the moves keep `NoSelf` -/
+
+/-- A moved owner bound where it was: what it held rooted at its old
+    binding `y` it holds rooted at itself, and it held nothing rooted at
+    `y` (`hy`), so it reaches itself through nothing new. -/
+theorem NoSelf.rootTo {Γ : Ctx} {x : Var} {E : Entry} (h : NoSelf (A2.setE Γ x E)) (hos : E.mode.ownSlot = true)
+    (y : Var) (hy : E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ d ∈ E.held, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
+    NoSelf (A2.setE Γ x (E.rootTo y x)) := by
+  have hE : A2.setE Γ x E x = some E := by simp [A2.setE, upd]
+  have hup : A2.setE Γ x (E.rootTo y x) = upd (A2.setE Γ x E) x (some (E.rootTo y x)) := by
+    funext v; by_cases hvx : v = x <;> simp [A2.setE, upd, hvx]
+  rw [hup]
+  refine noSelf_upd (x := x) (E' := E.rootTo y x) h
+    (fun hm => by rw [Entry.rootTo_mode] at hm; rw [hm] at hos; cases hos)
+    fun hl hn d hdd hnm ho => ?_
+  rw [Entry.rootTo_vdeps hos] at hdd
+  rcases rootTo_mem_cases hdd with ⟨hd', _⟩ | ⟨hdx, _, hy'⟩
+  · exact noSelf_old h hE hl hn hd' hnm ho
+  · by_cases hk : d.kind = .own
+    · exact absurd hdx (ho hk)
+    · exact absurd rfl (hy hl hn ⟨y, d.kind⟩ (by simpa [Entry.vdeps, hos] using hy') hnm hk)
+
+theorem NoSelf.bindE {Γ : Ctx} {x : Var} {E : Entry} (h : NoSelf (A2.setE Γ x E)) (r : Rhs)
+    (hy : ∀ y, r.movesFrom = some y → E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ d ∈ E.held,
+      d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
+    NoSelf (A2.setE Γ x (r.bindE x E)) := by
+  rcases r.bindE_cases x E with he | ⟨y, hmf, hmo, he⟩ <;> rw [he]
+  · exact h
+  · exact h.rootTo (by rw [hmo]; rfl) y (hy y hmf)
+
+theorem NoSelf.bindEM {Γ : Ctx} {x : Var} {E : Entry} {M : Mode} (h : NoSelf (A2.setE Γ x { E with mode := M }))
+    (hos : E.mode = .own → M.ownSlot = true) (r : Rhs)
+    (hy : ∀ y, r.movesFrom = some y → E.live = true → (E.ty ≠ .int ∨ M = .rootb) →
+      ∀ d ∈ E.held, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
+    NoSelf (A2.setE Γ x { r.bindE x E with mode := M }) := by
+  rcases r.bindE_casesM x E M with he | ⟨y, hmf, hmo, he⟩ <;> rw [he]
+  · exact h
+  · exact h.rootTo (hos hmo) y (hy y hmf)
+
+theorem NoSelf.pushE {Γ : Ctx} {x : Var} {E : Entry} (h : NoSelf (A2.setE Γ x E)) (hos : E.mode.ownSlot = true)
+    (y : Var) (Ey : Entry) (hy : Ey.ty.owning = true → E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) →
+      ∀ d ∈ E.held, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
+    NoSelf (A2.setE Γ x (A2.pushE y x Ey E)) := by
+  rcases pushE_cases y x Ey E with he | ⟨ho, _, he⟩ <;> rw [he]
+  · exact h
+  · exact h.rootTo hos y (hy ho)
+
+/-- AGORA-1159: the moves keep `NoSelfDep`, as `NoSelf` (`NoSelf.rootTo`). -/
+theorem NoSelfDep.rootTo {Γ : Ctx} {x : Var} {E : Entry} (h : NoSelfDep (A2.setE Γ x E))
+    (hos : E.mode.ownSlot = true) (y : Var)
+    (hy : E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ d ∈ E.held, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
+    NoSelfDep (A2.setE Γ x (E.rootTo y x)) := by
+  have hE : A2.setE Γ x E x = some E := by simp [A2.setE, upd]
+  have hup : A2.setE Γ x (E.rootTo y x) = A2.setE (A2.setE Γ x E) x (E.rootTo y x) := by
+    funext v; by_cases hvx : v = x <;> simp [A2.setE, upd, hvx]
+  rw [hup]
+  refine h.setE fun hl hn d hdd hnm ho => ?_
+  rw [Entry.rootTo_vdeps hos] at hdd
+  rcases rootTo_mem_cases hdd with ⟨hd', _⟩ | ⟨_, _, hy'⟩
+  · exact h x E hE hl hn d hd' hnm ho
+  · exact absurd rfl (hy hl hn ⟨y, d.kind⟩ (by simpa [Entry.vdeps, hos] using hy') hnm ho)
+
+theorem NoSelfDep.bindE {Γ : Ctx} {x : Var} {E : Entry} (h : NoSelfDep (A2.setE Γ x E)) (r : Rhs)
+    (hy : ∀ y, r.movesFrom = some y → E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) → ∀ d ∈ E.held,
+      d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
+    NoSelfDep (A2.setE Γ x (r.bindE x E)) := by
+  rcases r.bindE_cases x E with he | ⟨y, hmf, hmo, he⟩ <;> rw [he]
+  · exact h
+  · exact h.rootTo (by rw [hmo]; rfl) y (hy y hmf)
+
+theorem NoSelfDep.bindEM {Γ : Ctx} {x : Var} {E : Entry} {M : Mode}
+    (h : NoSelfDep (A2.setE Γ x { E with mode := M }))
+    (hos : E.mode = .own → M.ownSlot = true) (r : Rhs)
+    (hy : ∀ y, r.movesFrom = some y → E.live = true → (E.ty ≠ .int ∨ M = .rootb) →
+      ∀ d ∈ E.held, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
+    NoSelfDep (A2.setE Γ x { r.bindE x E with mode := M }) := by
+  rcases r.bindE_casesM x E M with he | ⟨y, hmf, hmo, he⟩ <;> rw [he]
+  · exact h
+  · exact h.rootTo (hos hmo) y (hy y hmf)
+
+theorem NoSelfDep.pushE {Γ : Ctx} {x : Var} {E : Entry} (h : NoSelfDep (A2.setE Γ x E))
+    (hos : E.mode.ownSlot = true) (y : Var) (Ey : Entry)
+    (hy : Ey.ty.owning = true → E.live = true → (E.ty ≠ .int ∨ E.mode = .rootb) →
+      ∀ d ∈ E.held, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y) :
+    NoSelfDep (A2.setE Γ x (A2.pushE y x Ey E)) := by
+  rcases pushE_cases y x Ey E with he | ⟨ho, _, he⟩ <;> rw [he]
+  · exact h
+  · exact h.rootTo hos y (hy ho)
+
+/-- AGORA-1077: what a right-hand side moves out of `y` holds nothing
+    rooted at `y` in memory (`NoSelf` at `y`). -/
+theorem RhsT.noRootFrom {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hw : NoSelfDep Γ)
+    (hr : RhsT Γ F r E Γ1) {y : Var} (hmf : r.movesFrom = some y) (hl : E.live = true)
+    (hn : E.ty ≠ .int ∨ E.mode = .rootb) : ∀ d ∈ E.held, d.kind.isName = false → d.kind ≠ .own → d.root ≠ y := by
+  intro d hd hnm ho
+  have hv : ∀ {Ey : Entry}, Γ y = some Ey → Ey.live = true → (Ey.ty ≠ .int ∨ Ey.mode = .rootb) →
+      d ∈ Ey.held → d.root ≠ y := fun {Ey} hy hly hny hdy =>
+    hw y Ey hy hly hny d (List.mem_append_right _ hdy) hnm ho
+  cases hr <;> simp only [Rhs.movesFrom, Option.some.injEq, reduceCtorEq] at hmf <;> subst hmf
+  · rename_i Ey hy hly _ _ _ _ _; exact hv hy hly (by first | simpa using hn | exact Or.inl (by simpa using hn)) hd
+  · rename_i Ey hy hly _; exact hv hy hly (by first | simpa using hn | exact Or.inl (by simpa using hn)) hd
+  · rename_i Ey hy hly _; exact hv hy hly (by first | simpa using hn | exact Or.inl (by simpa using hn)) hd
+  · rename_i Ey _ _ _ hy hly _ _ _ _ hty _ _; exact hv hy hly (Or.inl (by rw [hty]; simp)) hd
+  · rename_i Ey _ _ _ hy hly _ hty _; exact hv hy hly (Or.inl (by rw [hty]; simp)) hd
+  all_goals
+    rename_i Ey a b hy hly _ hty _ _ _ _
+    have hne : Ey.ty ≠ .int := by rcases hty with h | ⟨_, h, _⟩ <;> rw [h] <;> simp
+    exact hv hy hly (Or.inl hne) (compE_held_sub hd)
+
 theorem NameWF.bindEM {Γ : Ctx} {x : Var} {E : Entry} {M : Mode} (h : NameWF (A2.setE Γ x { E with mode := M }))
     (r : Rhs) : NameWF (A2.setE Γ x { r.bindE x E with mode := M }) := by
   rcases r.bindE_casesM x E M with he | ⟨y, _, _, he⟩ <;> rw [he]
@@ -1928,7 +3077,7 @@ def argDeps (Γ : Ctx) (args : List Var) (jk : Nat × Kind) : List Dep :=
 
 /-- Every dependency of every kind on the given roots. -/
 def allKinds (rs : List Var) : List Dep :=
-  rs.flatMap (fun r => [⟨r, .self⟩, ⟨r, .inner⟩, ⟨r, .view⟩, ⟨r, .share⟩])
+  rs.flatMap (fun r => [⟨r, .self⟩, ⟨r, .inner⟩, ⟨r, .view⟩, ⟨r, .share⟩, ⟨r, .own⟩])
 
 
 /-- What the arguments hold by name: the bindings the closures among them
@@ -2084,10 +3233,10 @@ theorem NoWriters.names {Γ : Ctx} {args : List Var} (h : NoWriters Γ args) :
 /-- AGORA-937 (3d): each dependency of a list, composed with every way of
     reaching inside it. -/
 def compAll (D : List Dep) : List Dep :=
-  D.flatMap fun d => [Kind.self, .inner, .view, .share].map fun k => ⟨d.root, comp d.kind k⟩
+  D.flatMap fun d => [Kind.self, .inner, .view, .share, .own].map fun k => ⟨d.root, comp d.kind k⟩
 
 theorem mem_compAll {D : List Dep} {d : Dep} :
-    d ∈ compAll D ↔ ∃ d0 ∈ D, ∃ k, (k = .self ∨ k = .inner ∨ k = .view ∨ k = .share) ∧
+    d ∈ compAll D ↔ ∃ d0 ∈ D, ∃ k, (k = .self ∨ k = .inner ∨ k = .view ∨ k = .share ∨ k = .own) ∧
       d = ⟨d0.root, comp d0.kind k⟩ := by
   unfold compAll
   simp only [List.mem_flatMap, List.mem_map, List.mem_cons, List.mem_nil_iff, or_false]
@@ -2129,7 +3278,7 @@ theorem compAll_argMem_notName {Γ : Ctx} {args : List Var} {d : Dep} (hd : d �
   have hn : d0.kind.isName = false := coarseMem_notName hm
   obtain ⟨r, a⟩ := d0
   simp only at hn ⊢
-  rcases hk with rfl | rfl | rfl | rfl <;> cases a <;> simp_all [comp, Kind.isName]
+  rcases hk with rfl | rfl | rfl | rfl | rfl <;> cases a <;> simp_all [comp, Kind.isName]
 
 /-- What the arguments hold: views, each of the arguments' own composed with
     every way a callee may come to depend on it (AGORA-937 3d: precise, as
@@ -2150,7 +3299,7 @@ def recvRoots (c : Var) (Ec : Entry) : List Var :=
     gives it back exactly, `comp_assoc`; it was every kind of each root). -/
 def recvDeps (c : Var) (Ec : Entry) : List Dep :=
   (memDeps (derive c Ec .self) ++ memDeps Ec.held).flatMap fun d =>
-    [Kind.self, .inner, .view, .share].map fun k => ⟨d.root, comp d.kind k⟩
+    [Kind.self, .inner, .view, .share, .own].map fun k => ⟨d.root, comp d.kind k⟩
 
 /-- What a call through a package returns: what its interface says, and, as
     the method may lend part of the receiver, anything the package reaches. -/
@@ -2160,7 +3309,7 @@ def recvRes (c : Var) (Ec : Entry) (E : Entry) : Entry :=
 
 theorem mem_recvDeps {c : Var} {Ec : Entry} {d : Dep} :
     d ∈ recvDeps c Ec ↔ ∃ d0 ∈ memDeps (derive c Ec .self) ++ memDeps Ec.held,
-      ∃ k, (k = .self ∨ k = .inner ∨ k = .view ∨ k = .share) ∧ d = ⟨d0.root, comp d0.kind k⟩ := by
+      ∃ k, (k = .self ∨ k = .inner ∨ k = .view ∨ k = .share ∨ k = .own) ∧ d = ⟨d0.root, comp d0.kind k⟩ := by
   unfold recvDeps
   simp only [List.mem_flatMap, List.mem_map, List.mem_cons, List.mem_nil_iff, or_false]
   constructor
@@ -2180,7 +3329,7 @@ theorem recvDeps_root {c : Var} {Ec : Entry} {d : Dep} (hd : d ∈ recvDeps c Ec
     · exact List.mem_append_right _ (List.mem_map.mpr ⟨d0, h, rfl⟩)
   · obtain ⟨r, a⟩ := d0
     simp only at hn ⊢
-    rcases hk with rfl | rfl | rfl | rfl <;> cases a <;> simp_all [comp, Kind.isName]
+    rcases hk with rfl | rfl | rfl | rfl | rfl <;> cases a <;> simp_all [comp, Kind.isName]
 
 /-- The call's result: it borrows what the summary says it borrows, and
     may hold whatever the arguments held. -/
@@ -2218,6 +3367,11 @@ def callPostAux (Γ0 : Ctx) (fn : Fn) (args : List Var) :
     binding changed by name holds no views). -/
 def killNames (ds : List Dep) (Γ : Ctx) : Ctx :=
   ds.foldr (fun d Γ => kill d.kind.bound false d.root Γ) Γ
+
+theorem ReachLe.killNames (ds : List Dep) (Γ : Ctx) : ReachLe (A2.killNames ds Γ) Γ := by
+  induction ds with
+  | nil => exact ReachLe.refl Γ
+  | cons d ds ih => exact (ReachLe.kill _ _ _ _).trans ih
 
 def callPost (Γ : Ctx) (fn : Fn) (args : List Var) : Ctx :=
   killNames (mutNames Γ args) (callPostAux Γ fn args fn.params args 0 Γ)
@@ -2493,17 +3647,22 @@ theorem HeldOK.of_noRootb {Γ : Ctx} (h : ∀ v E, Γ v = some E → E.mode ≠ 
     argument is handed over: the root is not lent out, is not the value
     stored (`Edit.stored`), is live, allows its effect (`Edit.effAt`; so it
     owns its slot), and that effect ends no view a destructor will read.
-    A3.1: no dependency is through a share (`Kind.share`): what such a
-    borrow reaches may lie in a block's payload, which nothing writes. -/
+    A3.1: no dependency is through a share (`Kind.share`), or (AGORA-1180) a
+    view of an owner's own tree (`Kind.own`): what such a borrow reaches may
+    lie in a block's payload, which nothing writes (`Kind.viaPay`).
+    AGORA-1179: the root holds no view of its own tree (`OwnFree`), so that
+    tree views none of itself (`MInv.selfOwn`) and the change ends no view
+    the borrow holds of it. -/
 def ThruOK (Γ1 : Ctx) (F : List Var) (op : Edit) (tx : Ty) (P : List Dep) : Prop :=
   ∀ d ∈ memDeps P, d.root ∉ F ∧ (∀ y, op.stored = some y → d.root ≠ y) ∧
     ∃ Er, Γ1 d.root = some Er ∧ Er.live = true ∧
       canDo Er.mode (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) ∧
       DtorSafe Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) false d.root ∧
-      d.kind ≠ .share ∧ HeldOK Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root
+      d.kind.viaPay ≠ true ∧ HeldOK Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root ∧
+      OwnFree d.root Er
 
 theorem ThruOK.noShare {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List Dep}
-    (h : ThruOK Γ1 F op tx P) : ∀ d ∈ memDeps P, d.kind ≠ .share := fun d hd => by
+    (h : ThruOK Γ1 F op tx P) : ∀ d ∈ memDeps P, d.kind.viaPay ≠ true := fun d hd => by
   obtain ⟨_, _, _, _, _, _, _, h⟩ := h d hd
   exact h.1
 
@@ -2517,7 +3676,8 @@ def ThruOKR (Γ1 : Ctx) (F : List Var) (op : Edit) (tx : Ty) (P : List Dep) : Pr
     ∃ Er, Γ1 d.root = some Er ∧ ThruLive Er ∧
       ThruCanDo Er (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) ∧
       DtorSafe Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) false d.root ∧
-      d.kind ≠ .share ∧ HeldOK Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root
+      d.kind.viaPay ≠ true ∧ HeldOK Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root ∧
+      OwnFree d.root Er
 
 theorem ThruOK.toR {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List Dep}
     (h : ThruOK Γ1 F op tx P) : ThruOKR Γ1 F op tx P := fun d hd => by
@@ -2532,9 +3692,23 @@ theorem ThruOKR.toOK {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List 
     exact ⟨h1, h2, Er, hEr, hl.live (hnr _ _ hEr), hc.toCanDo (hnr _ _ hEr), hds, hsh⟩
 
 theorem ThruOKR.noShare {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List Dep}
-    (h : ThruOKR Γ1 F op tx P) : ∀ d ∈ memDeps P, d.kind ≠ .share := fun d hd => by
+    (h : ThruOKR Γ1 F op tx P) : ∀ d ∈ memDeps P, d.kind.viaPay ≠ true := fun d hd => by
   obtain ⟨_, _, _, _, _, _, _, h⟩ := h d hd
   exact h.1
+
+/-- AGORA-1179: each root a change through a borrow reaches holds no view of
+    its own tree. -/
+theorem ThruOK.ownFree {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List Dep}
+    (h : ThruOK Γ1 F op tx P) : ∀ d ∈ memDeps P, ∃ Er, Γ1 d.root = some Er ∧ Er.live = true ∧
+      OwnFree d.root Er := fun d hd => by
+  obtain ⟨_, _, Er, hEr, hl, _, _, _, _, hof⟩ := h d hd
+  exact ⟨Er, hEr, hl, hof⟩
+
+theorem ThruOKR.ownFree {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List Dep}
+    (h : ThruOKR Γ1 F op tx P) : ∀ d ∈ memDeps P, ∃ Er, Γ1 d.root = some Er ∧ ThruLive Er ∧
+      OwnFree d.root Er := fun d hd => by
+  obtain ⟨_, _, Er, hEr, hl, _, _, _, _, hof⟩ := h d hd
+  exact ⟨Er, hEr, hl, hof⟩
 
 /-! #### A view stored through a borrow (Agora #295, `StmtT.editBV`) -/
 
@@ -2543,6 +3717,10 @@ theorem ThruOKR.noShare {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : Li
 def killHv : List (Eff × Bool × Var) → Ctx → Ctx
   | [], Γ => Γ
   | (e, hv, r) :: ks, Γ => kill e hv r (killHv ks Γ)
+
+theorem ReachLe.killHv : ∀ (ks : List (Eff × Bool × Var)) (Γ : Ctx), ReachLe (A2.killHv ks Γ) Γ
+  | [], Γ => ReachLe.refl Γ
+  | (_, _, _) :: ks, Γ => (ReachLe.kill _ _ _ _).trans (ReachLe.killHv ks Γ)
 
 /-- The per-root effects of a change through a borrow (those of
     `thruDeps`), each with whether the root's type holds views. -/
@@ -2604,8 +3782,12 @@ theorem killHv_same {Γ : Ctx} {ks : List (Eff × Bool × Var)} {v : Var} {E' : 
     · exact ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => by cases h⟩
 
 /-- An entry that also holds `D`, if its type holds views (`ownHeld`: a
-    value of a type that holds no views holds nothing). -/
-def Entry.hold (D : List Dep) (E : Entry) : Entry := { E with held := E.held ++ ownHeld true E.ty D }
+    value of a type that holds no views holds nothing). AGORA-1179: an
+    owner of a type that holds views loses its held-fresh bit: what it
+    gains may hold views its `held` does not record (a moved value that is
+    not held-fresh holds nothing it records). -/
+def Entry.hold (D : List Dep) (E : Entry) : Entry :=
+  { E with held := E.held ++ ownHeld true E.ty D, heldFresh := E.heldFresh && !E.ty.holdsView }
 
 /-- The bindings of `rs` also hold `D`. -/
 def holdOn (rs : List Var) (D : List Dep) (Γ : Ctx) : Ctx := fun v =>
@@ -2623,6 +3805,8 @@ def holdThru (D P : List Dep) (Γ : Ctx) : Ctx := holdOn (roots (memDeps P)) D �
 @[simp] theorem Entry.hold_path (D : List Dep) (E : Entry) : (E.hold D).path = E.path := rfl
 @[simp] theorem Entry.hold_held (D : List Dep) (E : Entry) :
     (E.hold D).held = E.held ++ ownHeld true E.ty D := rfl
+@[simp] theorem Entry.hold_heldFresh (D : List Dep) (E : Entry) :
+    (E.hold D).heldFresh = (E.heldFresh && !E.ty.holdsView) := rfl
 @[simp] theorem Entry.hold_dtor (D : List Dep) (E : Entry) : (E.hold D).dtor = E.dtor := rfl
 @[simp] theorem Entry.hold_dbind (D : List Dep) (E : Entry) : (E.hold D).dbind = E.dbind := rfl
 
@@ -2662,11 +3846,21 @@ theorem holdOn_isSome (rs : List Var) (D : List Dep) (Γ : Ctx) (v : Var) :
     holding views if its type does, ends no view a destructor will read
     (`killThruV`); it was not made by `letd` (a destructor binding gains no
     view, as `StmtT.push` asks); and what is stored depends on no root of
-    the path (no tree views itself). -/
+    the path (no tree views itself).  AGORA-1158: the rules pass, with what
+    is stored, what the borrow itself holds in memory: no view of its node
+    is through a root the change may drop a share of. -/
 def ThruV (Γ1 : Ctx) (op : Edit) (tx : Ty) (P D : List Dep) : Prop :=
   ∀ d ∈ memDeps P,
     DtorSafe Γ1 (op.effAt d.kind (decide ((argE Γ1 d.root).ty = tx)) (argE Γ1 d.root).rvec) (argE Γ1 d.root).ty.holdsView d.root ∧
     (argE Γ1 d.root).dbind = false ∧ d.root ∉ roots D
+
+/-- ... asked of more, it holds of less. -/
+theorem ThruV.mono {Γ1 : Ctx} {op : Edit} {tx : Ty} {P D D' : List Dep} (h : ThruV Γ1 op tx P D')
+    (hs : D ⊆ D') : ThruV Γ1 op tx P D := fun d hd => by
+  obtain ⟨h1, h2, h3⟩ := h d hd
+  refine ⟨h1, h2, fun hm => h3 ?_⟩
+  obtain ⟨e, he, hr⟩ := List.mem_map.mp hm
+  exact List.mem_map.mpr ⟨e, hs he, hr⟩
 
 /-- A memory root of a change through a borrow owns its slot and is not lent
     out. -/
@@ -2907,7 +4101,10 @@ def CallThruOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) 
       hitsMem .dropIn false w E = false) ∧
     w ∉ F ∧
     (∃ Er t, callPost Γ fn args w = some Er ∧ Er.live = true ∧ Er.mode = .own ∧
-      Er.ty = .vec t ∧ t.holdsView = false)
+      Er.ty = .vec t ∧ t.holdsView = false ∧
+      -- AGORA-1179: the change inside its elements may free what its tree
+      -- views of itself, so it holds no such view (`OwnFree`)
+      OwnFree w Er)
 
 /-- A call, checked against the callee's summary.  Each argument is live
     and of its parameter's type; one that moves or may change is not frozen
@@ -3122,7 +4319,7 @@ theorem hasFn_holdsView {t : Ty} (h : t.hasFn = true) : t.holdsView = true := by
     simp only [Ty.holdsView, Bool.or_eq_true]
     exact h.imp iha ihb
   | fn _ _ => exact h
-  | arc t ih => exact ih h
+  | arc t _ => cases h
   | lk t ih => exact ih h
   | cell t ih => exact ih h
   | dtor _ t ih => exact ih h
@@ -3244,6 +4441,20 @@ def sigCtx (fn : Fn) : Ctx := fun v =>
   else if isRegionIdx fn v then some regionE
   else none
 
+/-- AGORA-1174: the index of the ghost view of a kept parameter `j`: above
+    every body variable (`fn.nvars`) and every parameter's region. -/
+def keepIdx (fn : Fn) (j : Nat) : Var := fn.nvars + fn.params.length + j
+
+/-- ... the ghost: a live view of the parameter's buffer, as a caller's
+    `slice_from_vec` view of the argument is (`RhsT.view`), fresh and
+    held-fresh: it reaches only the buffer the parameter owns, so a call's
+    lift adds nothing the arguments hold (`RSetup.liftE`). -/
+def ghostE (u : Ty) (j : Var) : Entry := ⟨.slice u, .bor, true, [⟨j, .view⟩], [], false, false, true, true⟩
+
+/-- ... and the callee's view of its parameters with the ghost beside them.
+    The body never names it; only the typing's kills and re-roots move it. -/
+def sigCtxK (fn : Fn) (j : Nat) (u : Ty) : Ctx := upd (sigCtx fn) (keepIdx fn j) (some (ghostE u j))
+
 /-- AGORA-937: a signature with no regioned parameter binds what it bound
     before regions: its parameters, plainly, and its result slot. -/
 theorem sigCtx_noRegion {fn : Fn} (hpl : fn.params.all (fun pt => !regioned pt) = true) :
@@ -3305,16 +4516,6 @@ def kindFits (fn : Fn) (j : Nat) (k : Kind) : Prop :=
   k.isIdx = false
 
 /-- Every variable a statement names (binders included). -/
-def Expr.vars : Expr → List Var
-  | .lit _ => []
-  | .var x => [x]
-  | .add a b => a.vars ++ b.vars
-  | .lt a b => a.vars ++ b.vars
-  | .dec a => a.vars
-  | .len x => [x]
-  | .slen x => [x]
-  | .isl x => [x]
-  | .any => []
 
 def Rhs.vars : Rhs → List Var
   | .expr e => e.vars
@@ -3356,13 +4557,12 @@ def Rhs.vars : Rhs → List Var
   | .lockRestore a y => [a, y]
   | .take y => [y]
 
+@[simp] theorem Rhs.mem_kpair_vars {w y z : Var} {sw : Bool} :
+    w ∈ (Rhs.kpair sw y z).vars ↔ w = y ∨ w = z := by
+  cases sw <;> simp [Rhs.kpair, Rhs.vars, or_comm]
+
 theorem Rhs.movesFrom_vars {r : Rhs} {y : Var} (h : r.movesFrom = some y) : y ∈ r.vars := by
   cases r <;> simp [Rhs.movesFrom] at h <;> subst h <;> simp [Rhs.vars]
-
-def Edit.vars : Edit → List Var
-  | .push y => [y]
-  | .trunc i => i.vars
-  | .set i y => i.vars ++ [y]
 
 def Stmt.vars : Stmt → List Var
   | .skip => []

@@ -63,7 +63,7 @@ theorem HeapOK.editTake {m : Mem} (hh : HeapOK m) {o : Var} {T T' : Val} {t : Ty
         rcases hown x U hU with ⟨_, rfl⟩ | ⟨_, h⟩
         · exact hh.notPay hT (hsub i hi) hp
         · exact hh.notPay h hi hp)
-  refine ⟨fun x U hU => ?_, fun x y U V hne hx hy => ?_, fun x U hU i hi => ?_, fun x U hU => ?_,
+  refine ⟨fun x U hU => ?_, fun x y U V hne hx hy => ?_, fun x U hU i hi => ?_,
     hblk, hh.views⟩
   · rcases hown x U hU with ⟨_, rfl⟩ | ⟨_, h⟩
     · exact hnT'
@@ -79,9 +79,6 @@ theorem HeapOK.editTake {m : Mem} (hh : HeapOK m) {o : Var} {T T' : Val} {t : Ty
   · rcases hown x U hU with ⟨_, rfl⟩ | ⟨_, h⟩
     · exact hh.alloc o T hT i (hsub i hi)
     · exact hh.alloc x U h i hi
-  · rcases hown x U hU with ⟨_, rfl⟩ | ⟨_, h⟩
-    · exact HT_selfFree (fun e he => List.mem_of_mem_eraseIdx he) hr (hh.self o T hT)
-    · exact hh.self x U h
 
 /-- **The owner's change** (`MInv.editB_trunc`'s, its node's `n`-th
     element taken out instead of a tail freed): every memory root of `x`'s
@@ -130,21 +127,9 @@ theorem MInv.editB_take {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
       dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec) (fun h => by have := hcan.ownSlot; rw [h] at this; cases this) hwT htop hla
     generalize (Edit.trunc i).effAt dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec = e at hcan hds hed hhs0 ⊢
     exact MInv.edit_dropE hi hanch hEo hoF hcan hds hhs0 hT0 hT' hst (HeapOK.editTake hi.heap hT0 hn hr)
-      (by simp) hhv hr hw' rfl hsh' hfree hes hed
-  exact MInv.editB_rest hi.wf hi.names hi.fresh hanch hx hmx hl hty hthru hts hdm (by rw [hargE]; exact hown)
+      (HT_selfFree (fun e he => List.mem_of_mem_eraseIdx he) hr) (by simp) hhv hr hw' rfl hsh' hfree hes hed
+  exact MInv.editB_rest hi.wf hi.noSelf hi.names hi.fresh hanch hx hmx hl hty hthru hts hdm (by rw [hargE]; exact hown)
     (by rw [hst x hxo]; exact hxs) hhref hpfx
-
-/-- A change that stores nothing leaves its roots holding what they held. -/
-theorem holdThru_nil (P : List Dep) (Γ : Ctx) : holdThru [] P Γ = Γ := by
-  funext v
-  unfold holdThru holdOn
-  cases h : Γ v with
-  | none => rfl
-  | some E =>
-    show some (if v ∈ _ then E.hold [] else E) = some E
-    split
-    · cases E; simp [Entry.hold, ownHeld]
-    · rfl
 
 /-- AGORA-897: **the owner's change, for an element type that holds views**
     (`MInv.editBV_trunc`'s, its node's `n`-th element taken out instead of a
@@ -155,16 +140,18 @@ theorem MInv.editBV_take {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     (hanch : RootbAnch Γ F) {x : Var} {i : Expr} {Ex : Entry} {t : Ty} (hx : Γ x = some Ex)
     (hmx : Ex.mode = .bor) (hl : Ex.live = true) (hty : Ex.ty = .vec t) (hhv : t.holdsView = true)
     (hthru : ThruOK Γ F (.trunc i) Ex.ty Ex.path) (hnoV : NoHeldV Γ Ex.path)
-    (hV : ThruV Γ (.trunc i) Ex.ty Ex.path [])
+    (hV : ThruV Γ (.trunc i) Ex.ty Ex.path (memDeps Ex.held))
     {o : Var} {T T' : Val} {t' : Ty} {c d n : Nat} {es : List Val} (hn : n < es.length)
     (hno : NodeOf m x o T t' c d es)
     (hr : Repl (.node t' c d es) (.node t' c d (es.eraseIdx n)) T T') :
-    MInv (m.set o ⟨true, some T'⟩) (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) := by
-  have h := MInv.editBV_drops (a' := m.alloc) hi hanch hx hmx hl hty hhv (fun _ h => Edit.noConfusion h) hthru hnoV hV
+    MInv (m.set o ⟨true, some T'⟩) (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) := by
+  have h := MInv.editBV_drops (a' := m.alloc) hi hanch hx hmx hl hty hhv (fun _ h => Edit.noConfusion h) hthru hnoV
+    (by rwa [List.nil_append])
     (fun _ h => by cases h) (fun _ h => by cases h) hno
     (fun _ _ _ _ _ _ => HeapOK.editTake hi.heap hno.2.2.1 hn hr)
+    (fun _ _ _ _ _ _ => HT_selfFree (fun e he => List.mem_of_mem_eraseIdx he) hr)
     (N := []) (fun e he => Or.inl (List.mem_of_mem_eraseIdx he)) hr
-  rw [holdThru_nil, List.append_nil] at h
+  rw [List.append_nil] at h
   exact h
 
 /-! ### The element moved out -/
@@ -251,7 +238,7 @@ theorem compE_vdeps_sub (E : Entry) (t : Ty) : ∀ d ∈ (compE E t).vdeps, d �
 theorem MInv.thru_owner_views {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : Entry} {t : Ty}
     (hx : Γ x = some Ex) (hmx : Ex.mode = .bor) (hl : Ex.live = true) (hty : Ex.ty = .vec t)
     (hro : ∀ d ∈ memDeps Ex.path, ∃ Er, Γ d.root = some Er ∧ Er.mode.ownSlot = true)
-    (hnsh : ∀ d ∈ memDeps Ex.path, d.kind ≠ .share)
+    (hnsh : ∀ d ∈ memDeps Ex.path, d.kind.viaPay ≠ true)
     {o : Var} {T : Val} {t' : Ty} {c d : Nat} {es : List Val} (hno : NodeOf m x o T t' c d es) :
     ViewsOK m (.vec t') (.node t' c d es) Ex.held ∧ NamesIn (.node t' c d es) Ex.held := by
   obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, _, _, ⟨d1, es1, hlan, _, hvs, hns, _⟩, _, _, huniq, _⟩ :=
@@ -273,14 +260,16 @@ theorem compE_ownView {E : Entry} {t : Ty} (ho : t.owning = true) (hhv : t.holds
   cases t <;> simp_all [compE, Ty.owning, ownHeld]
 
 /-- **The views of what moves out stay valid** after its owner's tree loses
-    it: each is valid through what the borrow holds; one through the owner
-    itself is through a share of it (no tree views itself), whose block
-    lives on; every other root keeps its slot (`rootKeep_frame`). -/
+    it: each is valid through what the borrow holds; none is through the
+    owner itself (no tree views itself, and the borrow holds no share of it:
+    `hoh`, the typing's `ThruV`); every other root keeps its slot
+    (`rootKeep_frame`). -/
 theorem takeB_viewsOK {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : RootbAnch Γ F)
     {x : Var} {Ex : Entry} (hx : Γ x = some Ex) (hl : Ex.live = true) (hnint : Ex.ty ≠ .int)
     {o : Var} {T T' : Val} (hT : m.st o = some ⟨true, some T⟩) (hoF : o ∉ F)
     {t : Ty} {c d : Nat} {es : List Val} {e : Val} (he : e ∈ es) (hsub : Sub e T)
-    (hvs : ViewsOK m (.vec t) (.node t c d es) Ex.held) :
+    (hvs : ViewsOK m (.vec t) (.node t c d es) Ex.held) (hoh : o ∉ roots (memDeps Ex.held))
+    (hsfT : SelfFree T) :
     ViewsOK (m.set o ⟨true, some T'⟩) t e Ex.held := by
   intro s v hin
   obtain ⟨d0, o0, l0, rfl, hvo⟩ := hvs s v (ViewIn.child he hin)
@@ -290,14 +279,13 @@ theorem takeB_viewsOK {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
   obtain ⟨r, k⟩ := dep
   by_cases hro : r = o
   · subst hro
-    by_cases hks : k = .share
-    · subst hks
-      exact vkeep_share (m := m) (m' := m.set r ⟨true, some T'⟩) (BlkLe.of_le fun _ _ h => h)
-        (RootMem.own (o := some T') (by simp)) d0 o0 l0 s ha
+    by_cases hks : k.viaPay = true
+    · exact absurd (List.mem_map_of_mem (f := Dep.root)
+        (List.mem_filter.mpr ⟨hd, by rcases Kind.viaPay_cases hks with rfl | rfl <;> simp [Kind.isName]⟩)) hoh
     · exfalso
       obtain ⟨c', es', _, hla, _, _⟩ := ha
       obtain ⟨n0, hr, hk⟩ := hla.root hks
-      exact hi.heap.self r T hT d0 o0 l0 (hin.sub.trans hsub) s c' es'
+      exact hsfT d0 o0 l0 (hin.sub.trans hsub) s c' es'
         (hk.sub.trans (rootNode_own hT hr).sub)
   · obtain ⟨Er, hEr, hroot⟩ := hi.wf x Ex hx hl (Or.inl hnint) r
       (List.mem_map_of_mem (f := Dep.root) (show (⟨r, k⟩ : Dep) ∈ Ex.vdeps by

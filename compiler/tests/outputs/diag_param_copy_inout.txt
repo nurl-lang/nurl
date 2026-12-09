@@ -1,6 +1,11 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_param_copy_inout.nu:31:5: error: 'c' does not own its value: it borrows it from the parameter 'b' (a ': ~' binding of another binding, of a field or of what a call lends shares that value), and 'reset' gives what it is handed 'inout' a new value, or one of its fields — releasing what the caller of this function owns. Make 'c' a value of its own where it is bound — ': ~ T c ( mem_dup … )', or, for a match's payload, the value the match hands out: ': ~ T c ?? … { T v → v … }' — or hand 'reset' the parameter itself, declared 'inout'.
+compiler/tests/diag_param_copy_inout.nu:31:5: error: 'c' does not own its value: it borrows it from 'b', and 'reset' gives what it is handed 'inout' a new value. Make 'c' a value of its own where it is bound — ': ~ T c ( mem_dup … )', or, for a match's payload, the value the match hands out: ': ~ T c ?? … { T v → v … }' — or hand 'reset' the owner itself.
     ( reset c )
     ^
-error: compilation aborted — 1 borrow-checker violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
+  note: the callee gives what it is handed 'inout' a new value, releasing the old one; this binding only borrows its value, whose owner would release it again (docs/MEMORY.md §2.4)
+compiler/tests/diag_param_copy_inout.nu:32:5: error: 'c' borrows from 'b', which ended at line 31 — 'c' was passed to 'reset', which may give it a new value (an 'inout' parameter it replaces, or a field of one). A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'c' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup c ).
+    ^ . c n
+    ^
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+error: compilation aborted — 2 ownership violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

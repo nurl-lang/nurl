@@ -34,7 +34,8 @@ def SpawnArgsLemma (P : Prog) (spawn : Nat → Bool) : Prop :=
     (∀ (j : Nat) (v : Val) (pt : PMode × Ty), vs[j]? = some v → fn.params[j]? = some pt →
       SharesOK m pt.2 v) ∧
     (∀ (j : Nat) (v : Val), vs[j]? = some v → ∃ a, args[j]? = some a ∧ m.st a = some ⟨true, some v⟩) ∧
-    (∀ (j k : Nat) (v w : Val), j ≠ k → vs[j]? = some v → vs[k]? = some w → ∀ i ∈ v.ids, i ∉ w.ids)
+    (∀ (j k : Nat) (v w : Val), j ≠ k → vs[j]? = some v → vs[k]? = some w → ∀ i ∈ v.ids, i ∉ w.ids) ∧
+    (∀ v ∈ vs, SelfFree v)
 
 /-- The new thread's side (proved in `A3.SpawnNew`). -/
 def NewThreadLemma (P : Prog) (spawn : Nat → Bool) : Prop :=
@@ -68,17 +69,17 @@ theorem CInv.setStmt {P : Prog} {C : Cfg} (h : CInv P C) {i : Nat} {t : Thread} 
   have hvals : ∀ v, ({ C with ths := C.ths.set i ⟨t.st, t.nv, s'⟩ } : Cfg).vals v ↔ C.vals v := by
     intro v
     constructor
-    · rintro ⟨j, tj, hj, x, o, hx⟩
+    · rintro ⟨j, tj, hj, x, sl, hx, hro⟩
       simp only at hj
       rw [list_set_get hilen] at hj
       by_cases hij : i = j
-      · rw [ite_eq_left hij] at hj; cases hj; exact ⟨i, t, hi, x, o, hx⟩
-      · rw [ite_eq_right hij] at hj; exact ⟨j, tj, hj, x, o, hx⟩
-    · rintro ⟨j, tj, hj, x, o, hx⟩
+      · rw [ite_eq_left hij] at hj; cases hj; exact ⟨i, t, hi, x, sl, hx, hro⟩
+      · rw [ite_eq_right hij] at hj; exact ⟨j, tj, hj, x, sl, hx, hro⟩
+    · rintro ⟨j, tj, hj, x, sl, hx, hro⟩
       by_cases hij : i = j
       · subst hij; rw [hi] at hj; cases hj
-        exact ⟨i, ⟨t.st, t.nv, s'⟩, by simp only; rw [list_set_get hilen]; simp, x, o, hx⟩
-      · exact ⟨j, tj, by simp only; rw [list_set_get hilen, ite_eq_right hij]; exact hj, x, o, hx⟩
+        exact ⟨i, ⟨t.st, t.nv, s'⟩, by simp only; rw [list_set_get hilen]; simp, x, sl, hx, hro⟩
+      · exact ⟨j, tj, by simp only; rw [list_set_get hilen, ite_eq_right hij]; exact hj, x, sl, hx, hro⟩
   refine ⟨ps, ⟨by simp [hc.len], hc.all, hc.disj, hc.pay, hc.uniq, fun j tj b hj hb => ?_⟩, fun k bl hk => ?_⟩
   · simp only at hj
     rw [list_set_get hilen] at hj
@@ -113,7 +114,7 @@ theorem CInv.spawn_of {P : Prog} {spawn : Nat → Bool} (hSO : SpawnerLemma P sp
   have hilen' : i < ps.length := by rw [hc.len]; exact hilen
   obtain ⟨Γ, F, Δ, _, hinv, hcds, _, _⟩ := id hto
   obtain ⟨a', hfr, hto'⟩ := hSO hto hK hsp hf hx hmv
-  obtain ⟨hvlen, hwf, hsh, hslots, hvdisj⟩ := hSA hto hK hsp hf hmv
+  obtain ⟨hvlen, hwf, hsh, hslots, hvdisj, hvsf⟩ := hSA hto hK hsp hf hmv
   -- the spawner's view: its part and the payloads
   let A := union a (payPart C.blk)
   have hA : ∀ k, A k = true ↔ a k = true ∨ PayIn C.blk k := fun k => ownView_alloc (t := t)
@@ -169,7 +170,7 @@ theorem CInv.spawn_of {P : Prog} {spawn : Nat → Bool} (hSO : SpawnerLemma P sp
     simp [aN, minus, hk.1]
   have htoN := hNT (B := C.blk) (G := C.gl) (T := C.taken) hsp hf hvlen hwf
     (fun v hv => by obtain ⟨a0, h0⟩ := hown v hv; exact hinv.heap.nodup a0 v h0) hvdisj
-    (fun v hv => by obtain ⟨a0, h0⟩ := hown v hv; exact hinv.heap.self a0 v h0)
+    hvsf
     (fun v hv => by obtain ⟨a0, h0⟩ := hown v hv; exact hinv.pkgs a0 _ v h0 rfl)
     (fun v hv => by obtain ⟨a0, h0⟩ := hown v hv; exact (memCodes_iff.mp hcds).1 a0 true v h0)
     hpart (fun v hv k hk => (hids v hv k hk).2) hsh hto.blocksAt hto.blkCodes
@@ -177,26 +178,32 @@ theorem CInv.spawn_of {P : Prog} {spawn : Nat → Bool} (hSO : SpawnerLemma P sp
   have hlen' : (C.ths.set i ⟨upd st' x (some ⟨false, some (.int 0)⟩), t.nv, K (.scope x k)⟩).length =
       ps.length := by rw [List.length_set, hc.len]
   -- (A3.1) every value a slot held is still in one, and so every block stays reached
-  have hvals : ∀ v, C.vals v → Cfg.vals { C with ths := C.ths.set i ⟨upd st' x (some ⟨false, some (.int 0)⟩),
+  have hvals : ∀ v, C.vals v → ∃ v', Cfg.vals { C with ths := C.ths.set i ⟨upd st' x (some ⟨false, some (.int 0)⟩),
       t.nv, K (.scope x k)⟩ ++ [⟨spawnSt fn vs, fn.nvars,
-        wrapParams fn.params 0 0 (.scope fn.params.length fn.body)⟩] } v := by
-    rintro v ⟨j, tj, hj, y, o, hy⟩
+        wrapParams fn.params 0 0 (.scope fn.params.length fn.body)⟩] } v' ∧ Sub v v' := by
+    rintro v ⟨j, tj, hj, y, ⟨o, val⟩, hy, hro⟩
+    obtain ⟨v0, hv0, hsv⟩ := hro.sub
+    simp only at hv0; subst hv0
     have hjl : j < C.ths.length := (List.getElem?_eq_some_iff.mp hj).1
     by_cases hji : j = i
     · subst hji; rw [hi] at hj; cases hj
       have hyx : y ≠ x := fun he => by rw [he, hx] at hy; cases hy
-      rcases MoveArgs.keep hmv y o v hy with h' | h'
-      · refine ⟨j, _, by rw [get_set_append hilen, ite_eq_left hjl, ite_eq_left rfl], y, o, ?_⟩
+      rcases MoveArgs.keep hmv y o v0 hy with h' | h'
+      · refine ⟨v, ⟨j, _, by rw [get_set_append hilen, ite_eq_left hjl, ite_eq_left rfl], y, _, ?_, hro⟩,
+          Sub.refl _⟩
         show (if y = x then _ else st' y) = _
         rw [ite_eq_right hyx]; exact h'
-      · obtain ⟨n, hn⟩ := List.mem_iff_getElem?.mp h'
+      · -- moved into the new thread, which owns it
+        obtain ⟨n, hn⟩ := List.mem_iff_getElem?.mp h'
         have hnl : n < fn.params.length := by rw [← hvlen]; exact (List.getElem?_eq_some_iff.mp hn).1
-        refine ⟨C.ths.length, _, by rw [get_set_append hilen]; simp; rfl, n, true, ?_⟩
+        refine ⟨v0, ⟨C.ths.length, _, by rw [get_set_append hilen]; simp; rfl, n, _, ?_, Or.inl rfl⟩, hsv⟩
         show spawnSt fn vs n = _
         simp only [spawnSt, Nat.ne_of_lt hnl, ↓reduceIte, hn, Option.map_some]
-    · exact ⟨j, tj, by rw [get_set_append hilen, ite_eq_left hjl, ite_eq_right (Ne.symm hji)]; exact hj, y, o, hy⟩
+    · exact ⟨v, ⟨j, tj, by rw [get_set_append hilen, ite_eq_left hjl, ite_eq_right (Ne.symm hji)]; exact hj,
+        y, _, hy, hro⟩, Sub.refl _⟩
   refine ⟨ps.set i aS ++ [aN], ⟨by simp [hc.len], fun k => ?_, ?_, ?_, hc.uniq, ?_⟩,
-    fun k' bl hk' => (hreach k' bl hk').of_roots fun v hv _ _ => hv.elim (fun h => .inl (hvals v h)) .inr⟩
+    fun k' bl hk' => (hreach k' bl hk').of_rootsSub fun v hv => hv.elim
+      (fun h => (hvals v h).imp fun _ h => ⟨.inl h.1, h.2⟩) (fun h => ⟨v, .inr h, Sub.refl _⟩)⟩
   · -- every live address is on a part, or a payload's
     constructor
     · intro hk

@@ -1,9 +1,11 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/borrow_assign_alias.nu:36:5: error: use of moved value 't' — a heap handle has exactly one owner, and this one was consumed at line 35, when its handle was handed to 'prev' by an alias assignment. After that the binding is dead: free or read the value through whatever owns it now, or rebind this name to a fresh value.
+compiler/tests/borrow_assign_alias.nu:36:5: error: 't' is used after it was moved: at line 35 it was moved into 'prev'. After that 't' is dead: free or read the value through whatever owns it now, rebind 't' to a fresh value (= t …), or hand on a copy and keep the original: ( mem_dup t ).
     : i seen ( vec_len [i] t )
     ^
-compiler/tests/borrow_assign_alias.nu:47:5: error: use of moved value 'a' — a heap handle has exactly one owner, and this one was consumed at line 45, when its handle was handed to 'z' by an alias assignment. After that the binding is dead: free or read the value through whatever owns it now, or rebind this name to a fresh value.
+  note: a value has exactly one owner: handed on by name (bound, assigned, stored, given to a 'sink' or to a closure) it moves, and the old name holds nothing after that (docs/MEMORY.md §2.1)
+compiler/tests/borrow_assign_alias.nu:47:5: error: 'a' is used after it was moved: at line 45 it was moved into 'z'. After that 'a' is dead: free or read the value through whatever owns it now, rebind 'a' to a fresh value (= a …), or hand on a copy and keep the original: ( mem_dup a ).
     ( vec_free [i] a )
     ^
-error: compilation aborted — 2 borrow-checker violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
+  note: a value has exactly one owner: handed on by name (bound, assigned, stored, given to a 'sink' or to a closure) it moves, and the old name holds nothing after that (docs/MEMORY.md §2.1)
+error: compilation aborted — 2 ownership violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
