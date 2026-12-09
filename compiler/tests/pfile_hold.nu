@@ -11,12 +11,12 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/pfile.nu`
-$ `stdlib/ext/env.nu`
 
 @ main → i {
-    : String tp ( env_temp_dir )
-    ( string_push_str tp `/nurl_pfile_hold.lock` )
-    : s path ( string_data tp )
+    // (in the run's own working directory, which the test runners make
+    // per test: a shared temporary path lets a concurrent run's delete
+    // and re-make give this run a second file to hold)
+    : s path `nurl_pfile_hold.lock`
     ( file_delete path )
     {
         : PFile first ?? ( pfile_try_hold path ) {

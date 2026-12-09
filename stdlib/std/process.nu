@@ -693,9 +693,12 @@ raw : __CProcResult { i res }
 
 // process_run_ex, with the child tied to this process on Windows: there
 // it runs, with everything it starts, in a job object that is killed when
-// its last handle closes, and only this process holds one, so the child
-// ends when this process does, killed or not, as a timed run's does
-// (a run whose job cannot be made does not start: ProcessExecFailed).
+// its last handle closes, and only this process holds one, closed when
+// the call returns: the child and all it started end with the call or
+// with this process, killed or not, as a timed run's do. A descendant
+// the child leaves running when it exits ends with the call too, where an
+// untimed process_run_ex leaves it running (a run whose job cannot be
+// made does not start: ProcessExecFailed).
 // On POSIX it is process_run_ex: there a killed parent's child goes on,
 // reparented, and keeps what it inherited (pfile_keep_in_children).
 @ process_run_tied s cmd ( Vec s ) args s stdin_str s cwd i timeout_ms → !Output ProcessErr {
