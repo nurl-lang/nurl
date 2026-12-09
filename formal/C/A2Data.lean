@@ -130,7 +130,8 @@ def inferRhs2d (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry 
   | .takel y => match liveE2 Γ y with
     | some E => match takeTyL E.ty with
       | some (a, _) =>
-        if decide (E.mode = .own) && decide (y ∉ F) && noPinB D Γ y && dtorSafeB D Γ .replace false y then
+        if decide (E.mode = .own) && decide (y ∉ F) && noPinB D Γ y && dtorSafeB D Γ .replace false y &&
+            ownFreeB y E then
           some (compE E a, setE (kill .replace false y Γ) y { E with live := false, dtor := false })
         else none
       | none => none
@@ -138,7 +139,8 @@ def inferRhs2d (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry 
   | .taker y => match liveE2 Γ y with
     | some E => match takeTyR E.ty with
       | some (_, b) =>
-        if decide (E.mode = .own) && decide (y ∉ F) && noPinB D Γ y && dtorSafeB D Γ .replace false y then
+        if decide (E.mode = .own) && decide (y ∉ F) && noPinB D Γ y && dtorSafeB D Γ .replace false y &&
+            ownFreeB y E then
           some (compE E b, setE (kill .replace false y Γ) y { E with live := false, dtor := false })
         else none
       | none => none
@@ -147,7 +149,7 @@ def inferRhs2d (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry 
     | some E => match takeTyS E.ty with
       | some b =>
         if !b.holdsView && canDoB2 E.mode .replace && !E.dbind && decide (y ∉ F) && noPinB D Γ y &&
-            dtorSafeB D Γ .replace false y then
+            dtorSafeB D Γ .replace false y && ownFreeB y E then
           some (compE E b, setE (kill .replace false y Γ) y ⟨E.ty, E.mode, true, [], [], false, false, false, false⟩)
         else none
       | none => none
@@ -270,10 +272,10 @@ theorem inferRhs2d_ok {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : En
         split at h
         · rename_i hc
           simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-          obtain ⟨⟨⟨hm, hF⟩, hp⟩, hd⟩ := hc
+          obtain ⟨⟨⟨⟨hm, hF⟩, hp⟩, hd⟩, hof⟩ := hc
           simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
           have hty := takeTyL_some ht
-          exact ⟨.takel hy hl hm hty hF (noPinB_sound hs hp) (dtorSafeB_sound hs hd),
+          exact ⟨.takel hy hl hm hty hF (noPinB_sound hs hp) (dtorSafeB_sound hs hd) (ownFreeB_sound hof),
             supported2_setE (supported2_kill hs _ _ _) (hD y (by simp [Rhs.vars])) _⟩
         · cases h
       · cases h
@@ -288,10 +290,10 @@ theorem inferRhs2d_ok {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : En
         split at h
         · rename_i hc
           simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-          obtain ⟨⟨⟨hm, hF⟩, hp⟩, hd⟩ := hc
+          obtain ⟨⟨⟨⟨hm, hF⟩, hp⟩, hd⟩, hof⟩ := hc
           simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
           have hty := takeTyR_some ht
-          exact ⟨.taker hy hl hm hty hF (noPinB_sound hs hp) (dtorSafeB_sound hs hd),
+          exact ⟨.taker hy hl hm hty hF (noPinB_sound hs hp) (dtorSafeB_sound hs hd) (ownFreeB_sound hof),
             supported2_setE (supported2_kill hs _ _ _) (hD y (by simp [Rhs.vars])) _⟩
         · cases h
       · cases h
@@ -306,10 +308,10 @@ theorem inferRhs2d_ok {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : En
         split at h
         · rename_i hc
           simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hc
-          obtain ⟨⟨⟨⟨⟨hv, hcan⟩, hdb⟩, hF⟩, hp⟩, hd⟩ := hc
+          obtain ⟨⟨⟨⟨⟨⟨hv, hcan⟩, hdb⟩, hF⟩, hp⟩, hd⟩, hof⟩ := hc
           simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
           exact ⟨.takeS hy hl (takeTyS_some ht) hv (canDoB2_sound hcan) hdb hF (noPinB_sound hs hp)
-              (dtorSafeB_sound hs hd),
+              (dtorSafeB_sound hs hd) (ownFreeB_sound hof),
             supported2_setE (supported2_kill hs _ _ _) (hD y (by simp [Rhs.vars])) _⟩
         · cases h
       · cases h

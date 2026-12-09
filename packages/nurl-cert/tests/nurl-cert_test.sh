@@ -325,14 +325,43 @@ EOF2
 done
 [ "$nref" = 24 ] && ok "the 24 refused programs in the subset (an Elab.lean part beside the claims' refusal) are refused" \
     || bad "the refused programs in the subset are refused:$badref"
-R="$TMP/rv"; rm -rf "$R"; cp -r "$TMP/progs/vec_push_len/vec_push_len.cert" "$R"
-cp "$TMP/progs/use_after_move_refused/use_after_move_refused.cert/Program.lean" "$R/Program.lean"
-python3 - "$R/manifest.json" "$R/Program.lean" <<'EOF2'
+# swap_term BASE: a copy of BASE's bundle with use_after_move_refused's term
+# as its Program.lean, the manifest's hash updated to match
+swap_term() {
+    R="$TMP/rv"; rm -rf "$R"; cp -r "$1" "$R"
+    cp "$TMP/progs/use_after_move_refused/use_after_move_refused.cert/Program.lean" "$R/Program.lean"
+    python3 - "$R/manifest.json" "$R/Program.lean" <<'EOF2'
 import hashlib, json, sys
 p = sys.argv[1]; m = json.load(open(p))
 m["hashes"]["program_lean"] = hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest()
 open(p, "w").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
 EOF2
+}
+# Drops.lean's slot maps and embedding records are made from the bundle's
+# term (AGORA-1127), so a term swapped under vec_push_len, whose main is
+# placed in its graph, is refused there, before Lean
+swap_term "$TMP/progs/vec_push_len/vec_push_len.cert"
+out=$("$C" verify "$R" --formal "$ROOT/formal" 2>&1); vrc=$?
+if [ "$vrc" != 0 ] && printf '%s\n' "$out" | grep -q "FAIL  Drops.lean is what the Phase D extractor makes of Program.ll, byte for byte" \
+    && printf '%s\n' "$out" | grep -q "FAIL  Lean checks Program.lean and Claims.lean: not run"; then
+    ok "a refused program's term under an embedded main: verify refuses its Drops.lean before Lean"
+else bad "a refused program's term under an embedded main: verify refuses its Drops.lean before Lean (rc $vrc)"; printf '%s\n' "$out" | sed 's/^/        /' | head -12; fi
+# the twin of use_after_move_refused that pushes through the alias: the
+# same Drops.lean for either term (main not placed, for the same reason),
+# so the swapped term reaches Lean
+mkdir -p "$TMP/twin"; cat > "$TMP/twin/alias_push.nu" <<'EOF2'
+$ `stdlib/core/vec.nu`
+
+@ main → i {
+    : ~ ( Vec i ) v ( vec_new [i] )
+    : ( Vec i ) w v
+    ( vec_push [i] w 1 )
+    ^ ( vec_len [i] w )
+}
+EOF2
+"$C" certify "$TMP/twin/alias_push.nu" "${CA[@]}" > "$TMP/twin/certify.out" 2>&1 \
+    || bad "the alias-push twin is certified: $(tail -3 "$TMP/twin/certify.out")"
+swap_term "$TMP/twin/alias_push.cert"
 out=$("$C" verify "$R" --formal "$ROOT/formal" 2>&1); vrc=$?
 # (Lean's own refusal, placed in the claims' part; not a check before Lean)
 if [ "$vrc" != 0 ] && printf '%s\n' "$out" | grep -Eq "FAIL  Lean checks Program.lean and Claims.lean: .*All\.lean:[0-9]+:[0-9]+: error" \
@@ -521,9 +550,20 @@ if "$C" verify "$P/w" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" > "$TMP
 else bad "--rebuild: a fresh bundle's term is its source's"; cat "$TMP/r.out"; fi
 fresh
 # (another program whose one function Drops.lean cannot tell from this one's
-# but by its variable count: its main, like this one's, does not embed, so
-# both say so alike, AGORA-1127)
-cp tools/ncore/certify/vec_push_len.nu "$P/other.nu"
+# but by its variable count: its main, like this one's, does not embed, and
+# for the same reason, its String's temporary handed to the push, so both
+# say so alike, AGORA-1127; one more variable, `n`)
+cat > "$P/other.nu" <<'EOF'
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+@ main → i {
+    : ( Vec String ) t ( vec_new [String] )
+    ( vec_push [String] t ( string_from `another string held in a Vec of Strings` ) )
+    : i n ( vec_len [String] t )
+    ^ n
+}
+EOF
 "$C" certify "$P/other.nu" "${CA[@]}" --out "$P/other.cert" > /dev/null 2>&1
 cp "$P/other.cert/Program.lean" "$P/w/Program.lean"
 swap_hash() {
@@ -2082,20 +2122,37 @@ sys.exit(0 if ok else 1)
 EOF3
 then ok "lib-summary: the proved vec_clear summary in the ledger with its theorem, not in M.safe's premises"
 else bad "lib-summary: the proved vec_clear summary in the ledger with its theorem, not in M.safe's premises"; fi
-# (b) assumed summary (pkg/main.cert calls nurl_str_len): ledger has lib-summary:nurl_str_len
-#     with [assumed], and M.safe premises names lib-summary:nurl_str_len.
+# (b) a runtime text primitive proved over libc's strlen (AGORA-1164; pkg/main.cert calls
+#     nurl_str_len): ledger has lib-summary:nurl_str_len [proved] with its theorem, and it is
+#     no premise of M.safe (an assumed runtime call is one: (a1b)).
 if python3 - "$PK/main.cert/manifest.json" <<'EOF3'
 import json, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))
 lrows = {r["id"]: r for r in m["ledger"] if r["id"].startswith("lib-summary:")}
 msafe = [c for c in m["claims"] if c["id"] == "M.safe"][0]
-ok = ("lib-summary:nurl_str_len" in lrows
-      and "[assumed]" in lrows["lib-summary:nurl_str_len"]["what"]
-      and "lib-summary:nurl_str_len" in msafe["premises"])
+r = lrows.get("lib-summary:nurl_str_len")
+ok = (r is not None and "[proved]" in r["what"] and "B.nurl_str_len_refines" in r["vouches"]
+      and "lib-summary:nurl_str_len" not in msafe["premises"])
 sys.exit(0 if ok else 1)
 EOF3
-then ok "lib-summary: assumed nurl_str_len in ledger and M.safe premises"
-else bad "lib-summary: assumed nurl_str_len in ledger and M.safe premises"; fi
+then ok "lib-summary: the proved nurl_str_len summary in the ledger with its theorem, not in M.safe's premises"
+else bad "lib-summary: the proved nurl_str_len summary in the ledger with its theorem, not in M.safe's premises"; fi
+# (b2) a runtime printer proved (AGORA-1169; clo_returned_with_a_number_capture calls
+#     nurl_println_int and nothing else of the runtime): [proved] with its theorem, and M.safe,
+#     M.leak and M.race have no lib-summary premise left.
+if python3 - "$TMP/progs/clo_returned_with_a_number_capture/clo_returned_with_a_number_capture.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+lrows = {r["id"]: r for r in m["ledger"] if r["id"].startswith("lib-summary:")}
+r = lrows.get("lib-summary:nurl_println_int")
+ok = r is not None and "[proved]" in r["what"] and "B.nurl_println_int_refines" in r["vouches"]
+for c in m["claims"]:
+    if c["id"] in ("M.safe", "M.leak", "M.race"):
+        ok = ok and not any(p.startswith("lib-summary:") for p in c["premises"])
+sys.exit(0 if ok else 1)
+EOF3
+then ok "lib-summary: the proved nurl_println_int summary in the ledger with its theorem, no lib-summary premise left"
+else bad "lib-summary: the proved nurl_println_int summary in the ledger with its theorem, no lib-summary premise left"; fi
 # (c) tampering: dropping a lib-summary:* row from the ledger is refused by verify.
 rm -rf "$TMP/ls_tamper.cert"; cp -r "$PK/main.cert" "$TMP/ls_tamper.cert"
 python3 - "$TMP/ls_tamper.cert/manifest.json" <<'EOF3'
@@ -2196,7 +2253,7 @@ else bad "Phase D: standalone Drops.lean check"; cat "$TMP/drops_mod.log" | head
 # them. main's map counts main's `nvars`; its numbers below that are exactly
 # the variables main's term binds `w` (the call of mk) and `u` (a new Vec)
 # to, and every other slot's number is past them, so none is a temporary of
-# the term.
+# the term. (`u` is bound where its new Vec is made, AGORA-1190.)
 SM="$TMP/slotmap"; mkdir -p "$SM"; cp packages/nurl-cert/tests/slot_map_names_a2_variables.nu "$SM/"
 "$C" certify "$SM/slot_map_names_a2_variables.nu" "${CA[@]}" > "$SM/certify.out" 2>&1; rc=$?
 "$C" verify "$SM/slot_map_names_a2_variables.cert" --formal "$ROOT/formal" > "$SM/verify.out" 2>&1; vrc=$?
@@ -2210,7 +2267,7 @@ mi = re.search(r"def entry : Stmt := \.letcall 0 (\d+)", prog).group(1)
 body = re.search(r"def fn" + mi + r" : Fn :=\n(.*?)(?=\ndef |\Z)", prog, re.S).group(1)
 nvars = int(re.search(r"nvars := (\d+) \}", body).group(1))
 w = int(re.search(r"\.letcall (\d+) \d+ \[\] \(\.letv (\d+) \(\.var \1\)", body).group(2))
-u = int(re.search(r"\.letv (\d+) \(\.new \.int\) \(\.letv (\d+) \(\.var \1\)", body).group(2))
+u = int(re.search(r"\.letv (\d+) \(\.new \.int\)", body).group(1))
 cfgs = drops.split("def dropCFGs", 1)[1].split("\n]\n", 1)[0]
 names = re.findall(r"^  -- (\S+)$", cfgs, re.M)
 maps = drops.split("def dropMaps", 1)[1].split("\n]\n", 1)[0]
@@ -2263,6 +2320,19 @@ if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (3/4" "$SM/rest
     && ! grep -q "drops_lowered" "$RD"; then
     ok "Phase D: a graph with no slot map is listed with its reason, the others still embed (AGORA-1127)"
 else bad "Phase D: a graph with no slot map beside one that embeds (certify rc $rc, verify rc $vrc)"; fi
+# The break AGORA-1199 made: `eat` takes a `sink` raw string whose hand-over
+# and nurl_free Phase D's extractor does not read, so its record would say
+# the parameter owns nothing, which A2's call never makes true (D.Tie.startB).
+# tv writes no record for it and names why; the bundle keeps drops_safe.
+cp tools/ncore/certify/raw_string_given_to_a_sink.nu "$SM/"
+"$C" certify "$SM/raw_string_given_to_a_sink.nu" "${CA[@]}" > "$SM/eat.out" 2>&1; rc=$?
+"$C" verify "$SM/raw_string_given_to_a_sink.cert" --formal "$ROOT/formal" > "$SM/eat_verify.out" 2>&1; vrc=$?
+ED="$SM/raw_string_given_to_a_sink.cert/Drops.lean"
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "^theorem drops_safe :$" "$ED" \
+    && grep -q "^-- not embedded: __nurl_fn.eat: a sink parameter is not moved in owning$" "$ED" \
+    && ! grep -q "^-- embedded: __nurl_fn.eat " "$ED"; then
+    ok "Phase D: a sink parameter whose hand-over the graph does not read gets no record, drops_safe stays (AGORA-1199)"
+else bad "Phase D: raw_string_given_to_a_sink's eat (certify rc $rc, verify rc $vrc)"; fi
 
 # (b3) AGORA-1127: each validated function's body placed in its graph.
 # while_loop_summing's main (a loop, a branch and an exit) embeds: Drops.lean
@@ -2276,7 +2346,7 @@ EB="$TMP/progs/while_loop_summing/while_loop_summing.cert"; EW="$TMP/embed"; rm 
 if grep -q "embedded: 1/1 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/while_loop_summing/certify.out" \
     && grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$EB/Drops.lean" \
     && grep -q "^import Program$" "$EB/Drops.lean" && grep -q "^import D.EmbCert$" "$EB/Drops.lean" \
-    && grep -q "^private theorem emb0_ok : emb0.ok P dropCFGs dropMaps 0 fn0.body = true := by$" "$EB/Drops.lean" \
+    && grep -q "^private theorem emb0_ok : emb0.ok P dropCFGs dropMaps 0 fn0 = true := by$" "$EB/Drops.lean" \
     && grep -q "^theorem drops_embedded :$" "$EB/Drops.lean" \
     && ( cd "$ROOT/formal" && lake env lean --root="$EB" -o "$EW/Program.olean" "$EB/Program.lean" > "$EW/p.log" 2>&1 \
         && LEAN_PATH="$EW" lake env lean "$EB/Drops.lean" > "$EW/d.log" 2>&1 ) \
@@ -2289,30 +2359,87 @@ emb_tamper() {  # NAME FROM TO
     if grep -q "$2" "$EB/Drops.lean" && ! grep -q "$2" "$EW/$1.lean" \
         && ! ( cd "$ROOT/formal" && LEAN_PATH="$EW" lake env lean "$EW/$1.lean" > "$EW/$1.log" 2>&1 ) \
         && grep -q "error: Tactic \`decide\` proved that the proposition" "$EW/$1.log" \
-        && grep -q "emb0.ok P dropCFGs dropMaps 0 fn0.body = true" "$EW/$1.log" \
+        && grep -q "emb0.ok P dropCFGs dropMaps 0 fn0 = true" "$EW/$1.log" \
         && [ "$(grep -c 'error' "$EW/$1.log")" = 1 ]; then
         ok "Phase D tamper: an embedding's $1 moved is refused by the kernel (AGORA-1127)"
     else bad "Phase D tamper: an embedding's $1 moved"; head -8 "$EW/$1.log"; fi
 }
 emb_tamper end "C := (3, 0)" "C := (1, 0)"
 emb_tamper loop_head ".while (1, 0)" ".while (3, 0)"
-if grep -q "^-- not embedded: _nurl_main: variable 1 is bound to a new value no slot of the graph makes$" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
-    && ! grep -q "drops_embedded :" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
-    && grep -q "^import D.Rename$" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
-    && grep -q "embedded: 0/1 validated LLVM graphs have their function's body placed in them$" "$TMP/progs/vec_push_len/certify.out"; then
+# (a raw text a runtime function makes, `nurl_str_cat`'s, is bound to a new
+# value no slot of the graph is tied to: nurlc drops no raw text)
+RF="$TMP/progs/raw_strings_literal_and_fresh/raw_strings_literal_and_fresh.cert/Drops.lean"
+if grep -q "^-- not embedded: _nurl_main: variable 1 is bound to a new value no slot of the graph makes$" "$RF" \
+    && ! grep -q "drops_embedded :" "$RF" \
+    && grep -q "^import D.Rename$" "$RF" \
+    && grep -q "embedded: 0/1 validated LLVM graphs have their function's body placed in them$" "$TMP/progs/raw_strings_literal_and_fresh/certify.out"; then
     ok "Phase D: a function that cannot embed gets no embedding claim, and Drops.lean says why (AGORA-1127)"
-else bad "Phase D: vec_push_len's main has no embedding claim"; fi
+else bad "Phase D: raw_strings_literal_and_fresh's main has no embedding claim"; fi
+# (AGORA-1130) A push of an element that owns nothing (`SK.push`) runs no
+# operation of the ideal lowering: vec_push_len's main, its `vec_new` bound
+# where its value is made (AGORA-1190), is placed in its graph
+VP="$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean"
+if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$VP" && grep -q "drops_embedded :" "$VP" \
+    && grep -q "embedded: 1/1 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/vec_push_len/certify.out"; then
+    ok "Phase D: vec_push_len's main, its pushes read as SK.push, is placed in its graph (AGORA-1130)"
+else bad "Phase D: vec_push_len's main is placed in its graph"; fi
+# (AGORA-1130) A field read lends what the field holds (`SK.letLend`, as a
+# view's binding): struct_fields_read's `sum` reads both fields of `p` and is
+# placed in its graph
+SF="$TMP/progs/struct_fields_read/struct_fields_read.cert/Drops.lean"
+if grep -q "^-- embedded: __nurl_fn.sum (fn0, graph 0)$" "$SF" && grep -q "drops_embedded :" "$SF"; then
+    ok "Phase D: struct_fields_read's sum, its field reads lent bindings, is placed in its graph (AGORA-1130)"
+else bad "Phase D: struct_fields_read's sum is placed in its graph"; grep "embedded" "$SF" | head -4; fi
+# (AGORA-1130) A change of a `Vec`'s elements through a borrow (`SK.edit`:
+# a push, a truncation or a set) revalues the owner's slot in place and runs
+# no operation of the ideal lowering: string_grown_by_chars' main is placed
+SG="$TMP/progs/string_grown_by_chars/string_grown_by_chars.cert/Drops.lean"
+if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$SG" && grep -q "drops_embedded :" "$SG"; then
+    ok "Phase D: string_grown_by_chars' main, its edits read as SK.edit, is placed in its graph (AGORA-1130)"
+else bad "Phase D: string_grown_by_chars' main is placed in its graph"; grep "embedded" "$SG" | head -4; fi
+# (AGORA-1130) An element read (`vec_at`: `SK.letLend` of `.at`, out of
+# range a panic, which no run that ends normally takes) is lent:
+# vec_elements_read_between_pushes' main is placed in its graph
+SA="$TMP/progs/vec_elements_read_between_pushes/vec_elements_read_between_pushes.cert/Drops.lean"
+if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$SA" && grep -q "drops_embedded :" "$SA"; then
+    ok "Phase D: vec_elements_read_between_pushes' main, its element reads lent, is placed in its graph (AGORA-1130)"
+else bad "Phase D: vec_elements_read_between_pushes' main is placed in its graph"; grep "embedded" "$SA" | head -4; fi
+# An early return: the compiler gives each return its own block, and the
+# function's exits land in different ones, each with the same operations
+# left and no successor. The body ends at them alike (`D.Tie.AtEq`), so fib
+# and main are placed, an exit landing at the other block recorded as
+# `.exitAt` (AGORA-1130)
+SE="$TMP/progs/int_recursion_early_return/int_recursion_early_return.cert/Drops.lean"
+if grep -q "^-- embedded: __nurl_fn.fib (fn0, graph 0)$" "$SE" && grep -q "^-- embedded: _nurl_main (fn1, graph 1)$" "$SE" \
+    && grep -q "(.exitAt \[\] (" "$SE" && grep -q "drops_embedded :" "$SE"; then
+    ok "Phase D: int_recursion_early_return's fib and main, their exits landing in different return blocks, are placed (AGORA-1130)"
+else bad "Phase D: int_recursion_early_return's fib and main are placed"; grep "embedded" "$SE" | head -4; fi
+# A bounds check nurlc makes inside a call (`vec_put`'s index, panicking past
+# the end) has no branch in the graph: A2's `.ite c a .panic` places its
+# first arm from where the branch starts (`EmbE.iteP`, AGORA-1130)
+SP="$TMP/progs/vec_numbers_stored_by_index/vec_numbers_stored_by_index.cert/Drops.lean"
+if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$SP" && grep -q "(.iteP (" "$SP" && grep -q "drops_embedded :" "$SP"; then
+    ok "Phase D: vec_numbers_stored_by_index's main, its index write's bounds check a branch the graph does not make, is placed (AGORA-1130)"
+else bad "Phase D: vec_numbers_stored_by_index's main is placed"; grep "embedded" "$SP" | head -4; fi
+# A call's argument passed with no copy gets a register no slot of the graph
+# is; it is a register all the same (`R`), as `SK.Calls` asks of each call's
+# (`SK.callsB` in `FnEmb.ok`): fib's two calls, registers 14 and 15 (AGORA-1100)
+if grep -q "regs := \[(10, \[14\]), (7, \[15\])\]" "$SE" && grep -q "R := D.Tie.ofMask (nat_lit 0xc000) }" "$SE"; then
+    ok "Phase D: int_recursion_early_return's fib lists its calls' registers among its registers (AGORA-1100)"
+else bad "Phase D: fib's calls' registers are registers"; grep "R := " "$SE" | head -4; fi
 # A binding to a view (`slice_from_vec`) is read like an expression's
-# (`SK.letView`): vlen's body is read past it, and the search stops later,
-# at its parameter's entry. A function the translation assumed (a call to a
+# (`SK.letLend`): vlen's body is read past it, and vlen is placed as a call
+# runs it: its `in` parameter's scope (`SK.rbind`) is entered past the
+# graph's arrival prelude (`lent 0`, so `k0 := 1`). A function the translation assumed (a call to a
 # library function it does not translate) is a stub, not its body, and gets
-# no record before its term is read. main's `vec_new` is bound to a
-# temporary no slot of the graph is tied to: no emitted `new` can shadow
-# its ideal one, so the pass before the body is read rules it out. (The
-# view's accepted and refused records are D/EmbCert.lean's examples: no
-# function of the corpora with a view binding embeds yet.)
+# no record before its term is read. tlen's raw text (`nurl_str_int`) is
+# bound to a new value no slot of the graph is tied to: no emitted `new` can
+# shadow its ideal one, so the pass before the body is read rules it out.
+# main's `vec_new` is bound where its value is made (AGORA-1190), and main
+# is placed in its graph.
 EV="$TMP/embview"; rm -rf "$EV"; mkdir -p "$EV"
 cat > "$EV/view_len.nu" <<'EOF'
+$ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 
@@ -2326,21 +2453,28 @@ $ `stdlib/core/slice.nu`
     ^ ( slice_len [u] s )
 }
 
+@ tlen → i {
+    : s d ( nurl_str_int 42 )
+    ^ ( nurl_str_len d )
+}
+
 @ main → i {
     : ( Vec i ) v ( vec_new [i] )
-    ^ + ( vlen v ) ( llen )
+    ^ + + ( vlen v ) ( llen ) ( tlen )
 }
 EOF
 "$C" certify "$EV/view_len.nu" "${CA[@]}" > "$EV/certify.out" 2>&1; rc=$?
 "$C" verify "$EV/view_len.cert" --formal "$ROOT/formal" > "$EV/verify.out" 2>&1; vrc=$?
 ED="$EV/view_len.cert/Drops.lean"
-if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 0/3 validated LLVM graphs have their function's body placed in them$" "$EV/certify.out" \
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 2/4 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$EV/certify.out" \
     && grep -q "(.letv 2 (.view 0) " "$EV/view_len.cert/Program.lean" \
-    && grep -q "^-- not embedded: __nurl_fn.vlen: the body does not end where the function returns$" "$ED" \
+    && grep -q "^-- embedded: __nurl_fn.vlen (fn0, graph 0)$" "$ED" \
+    && grep -q "R := \[\], k0 := 1 }" "$ED" \
     && grep -q "^-- not embedded: __nurl_fn.llen: its term is a stub (def assumed)$" "$ED" \
-    && grep -q "^-- not embedded: _nurl_main: variable 1 is bound to a new value no slot of the graph makes$" "$ED" \
+    && grep -q "^-- not embedded: __nurl_fn.tlen: variable 2 is bound to a new value no slot of the graph makes$" "$ED" \
+    && grep -q "^-- embedded: _nurl_main (fn3, graph 3)$" "$ED" \
     && ! grep -q "SK.ofStmt does not read" "$ED"; then
-    ok "Phase D: a view binding is read, a stub and a new value no slot makes are ruled out before the body is read (AGORA-1127)"
+    ok "Phase D: vlen, its view binding read and its in parameter entered past the prelude, is placed; a stub and a new value no slot makes are ruled out before the body is read; main is placed (AGORA-1127, AGORA-1130)"
 else bad "Phase D: view binding, stub and slotless new (certify rc $rc, verify rc $vrc)"; grep "embedded" "$ED" "$EV/certify.out"; fi
 # A division's graph branches twice into a block that panics (by zero, and
 # the least value by -1), which the body's straight line never takes: the
@@ -2372,7 +2506,7 @@ quot_tamper() {  # NAME FROM TO
     if grep -q "$2" "$EQ/Drops.lean" && ! grep -q "$2" "$EV/$1.lean" \
         && ! ( cd "$ROOT/formal" && LEAN_PATH="$EV" lake env lean "$EV/$1.lean" > "$EV/$1.log" 2>&1 ) \
         && grep -q "error: Tactic \`decide\` proved that the proposition" "$EV/$1.log" \
-        && grep -q "emb0.ok P dropCFGs dropMaps 0 fn0.body = true" "$EV/$1.log" \
+        && grep -q "emb0.ok P dropCFGs dropMaps 0 fn0 = true" "$EV/$1.log" \
         && [ "$(grep -c 'error' "$EV/$1.log")" = 1 ]; then
         ok "Phase D tamper: quot's $1 is refused by the kernel (AGORA-1127)"
     else bad "Phase D tamper: quot's $1"; head -8 "$EV/$1.log"; fi

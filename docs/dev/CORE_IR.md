@@ -1,11 +1,12 @@
 # The core IR
 
 Status: **stage S1 of [PROPOSAL_CORE_IR.md](PROPOSAL_CORE_IR.md)** (AGORA-858),
-and S2 in shadow (AGORA-859, AGORA-863). nurlc builds the core IR as it
-compiles and `--emit-core` prints it. The ownership engine in the compiler
-reads it under `--engine` and says what it finds (§7); in an ordinary
-compile nothing reads it, and the borrow walk and `mem_*` decide exactly
-what they decided before. This note says what the IR is, how the walk
+and S2, which decides by default (AGORA-859, AGORA-863, AGORA-877). nurlc
+builds the core IR as it compiles and `--emit-core` prints it. The
+ownership engine in the compiler reads it, decides what to refuse and
+answers codegen (§7); the borrow walk reads only raw functions, for their
+summaries. `--walk-decides` compiles as before AGORA-877: the walk decides
+and nothing reads the IR. This note says what the IR is, how the walk
 builds it, how to keep it complete, and what the engine is. Read
 [COMPILER_INTERNALS.md](COMPILER_INTERNALS.md) first.
 
@@ -287,7 +288,7 @@ lowered. A refusal that is no ownership rule (typing, the raw boundary,
 walk's. A new ownership refusal in the walk uses the door, or the probes
 written for it never reach the reference checker.
 
-## 7. The ownership engine (in shadow)
+## 7. The ownership engine
 
 `nurlc --engine <file.nu>` is `--emit-core`, and after the IR what the
 engine says of the module:
@@ -300,8 +301,11 @@ eng   verdict runs-clean | rejected | skip <why>                       one line,
 
 It is the rule table of [tools/ncore/RULES.md](../../tools/ncore/RULES.md)
 — the reference checker `tools/ncore/check.py` — written in the compiler,
-over the same IR. It decides nothing yet: a compile is still the walk's.
-What it has to show first is that it gives the reference's answers.
+over the same IR. In an ordinary compile it decides
+(`--engine-answers --walk-raw-only`, the default since AGORA-877): its
+findings are the compile's errors, and its answers (what a call takes
+over, what is written back, what a literal copies) are codegen's. It is
+held to the reference's answers on every probe (`tools/ncore/engcmp.py`).
 
 **Where it is.** One section of `compiler/nurlc.nu`, "Ownership engine",
 before `core_fn_begin`:
@@ -312,7 +316,7 @@ before `core_fn_begin`:
 | maps, the functions kept | `im_*`; `eng_keep_fn` keeps a function's IR until the module is done; `eng_link` links its blocks |
 | types | `et_of` reads a type once from the walk's own tables; the questions the rules ask of it (`et_scalar`, `et_copyable`, `et_owning`, …) |
 | paths, places, loans, values, states | a place is a variable and an interned path; a value (AV) is four words — ownership, the loans it is, the places it names, what it holds — and a state is a vector of them |
-| summaries | `tp2`…`tp5` (tuples kept for the module), `sm_*`; `eng_prims` (the declared summaries of raw library functions: the one table, which `--emit-core` prints as `prim` lines for tools/ncore, AGORA-1046), `eng_derive` (the walk's own tables for the rest, until summaries are declared in source: decision D2) |
+| summaries | `tp2`…`tp5` (tuples kept for the module), `sm_*`; `eng_prims` (the declared summaries of raw library functions: the one table, which `--emit-core` prints as `prim` lines for tools/ncore, AGORA-1046, one for each function the IR calls or defines, by name or template), `eng_derive` (the walk's own tables for the rest, until summaries are declared in source: decision D2) |
 | the rules | `eng_read`, `eng_effect`, `eng_transfer`, `eng_apply_call`, `call_closure`, `eng_rvalue`, `eng_stmt` …: each the function of `check.py` it is named after |
 | the driver | `eng_select` (which functions are walked: a function of the program is walked and reported on, a library function it reaches is trusted), `eng_check_module`, `eng_main` |
 

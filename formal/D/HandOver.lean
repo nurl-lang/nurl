@@ -131,7 +131,7 @@ theorem swap_many :
     exact swap_one hx hL (runJOps_cons_some.mpr ⟨s1, hs, h''⟩)
 
 theorem loadsR_slots : ∀ {ps : List (PMode × Ty)} {as rs : List Var} {l : D.JOp},
-    l ∈ loadsR ps as rs → ∃ a r, a ∈ as ∧ r ∈ rs ∧ (l = .read a ∨ l = .copy r a ∨ l = .off a)
+    l ∈ loadsR ps as rs → ∃ a r, a ∈ sinkArgs ps as ∧ r ∈ rs ∧ (l = .read a ∨ l = .copy r a ∨ l = .off a)
   | (.sink, _) :: ps, a :: as, r :: rs, l, h => by
     simp only [loadsR, List.cons_append, List.mem_cons, List.nil_append] at h
     rcases h with rfl | rfl | rfl | h
@@ -144,7 +144,7 @@ theorem loadsR_slots : ∀ {ps : List (PMode × Ty)} {as rs : List Var} {l : D.J
   | (.inout _, _) :: ps, _ :: as, _ :: rs, l, h => by
     simp only [loadsR] at h
     obtain ⟨a', r', ha, hr, ho⟩ := loadsR_slots h
-    exact ⟨a', r', List.mem_cons_of_mem _ ha, List.mem_cons_of_mem _ hr, ho⟩
+    exact ⟨a', r', ha, List.mem_cons_of_mem _ hr, ho⟩
   | [], _, _, _, h | _ :: _, [], _, _, h | _ :: _, _ :: _, [], _, h => by simp [loadsR] at h
 
 theorem sinksR_slots : ∀ {ps : List (PMode × Ty)} {as rs : List Var} {x : D.JOp},
@@ -165,14 +165,14 @@ theorem sinksR_slots : ∀ {ps : List (PMode × Ty)} {as rs : List Var} {x : D.J
 
 /-- **The loads ahead of the sinks**: a run of `sinkOpsR` that
     succeeds is a run of the loads then the sinks, with the same result,
-    when the registers are distinct and none of them is an argument. -/
+    when the registers are distinct and none of them is a `sink` argument. -/
 theorem sinkOpsR_split :
-    ∀ {ps : List (PMode × Ty)} {as rs : List Var}, rs.Nodup → (∀ r ∈ rs, r ∉ as) →
+    ∀ {ps : List (PMode × Ty)} {as rs : List Var}, rs.Nodup → (∀ r ∈ rs, r ∉ sinkArgs ps as) →
       ∀ {st st' : D.JState}, runJOps (sinkOpsR ps as rs) st = some st' →
         runJOps (loadsR ps as rs ++ sinksR ps as rs) st = some st'
   | (.sink, _) :: ps, a :: as, r :: rs, hnd, hdis, st, st', h => by
     have hnd' := (List.nodup_cons.mp hnd)
-    have hdis' : ∀ r' ∈ rs, r' ∉ as := fun r' hr' ha =>
+    have hdis' : ∀ r' ∈ rs, r' ∉ sinkArgs ps as := fun r' hr' ha =>
       hdis r' (List.mem_cons_of_mem _ hr') (List.mem_cons_of_mem _ ha)
     have h' : runJOps ([.read a, .copy r a, .off a] ++ ([.sink r, .off r] ++ sinkOpsR ps as rs)) st
         = some st' := by simpa [sinkOpsR] using h
@@ -203,8 +203,8 @@ theorem sinkOpsR_split :
   | (.inp, _) :: ps, _ :: as, r :: rs, hnd, hdis, st, st', h
   | (.inout _, _) :: ps, _ :: as, r :: rs, hnd, hdis, st, st', h => by
     simp only [sinkOpsR, loadsR, sinksR] at h ⊢
-    exact sinkOpsR_split (List.nodup_cons.mp hnd).2
-      (fun r' hr' ha => hdis r' (List.mem_cons_of_mem _ hr') (List.mem_cons_of_mem _ ha)) h
+    exact sinkOpsR_split (ps := ps) (as := as) (List.nodup_cons.mp hnd).2
+      (fun r' hr' ha => hdis r' (List.mem_cons_of_mem _ hr') ha) h
   | [], _, _, _, _, _, _, h | _ :: _, [], _, _, _, _, _, h | _ :: _, _ :: _, [], _, _, _, _, h => by
     simpa [sinkOpsR, loadsR, sinksR] using h
 

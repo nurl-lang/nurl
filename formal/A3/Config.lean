@@ -101,7 +101,7 @@ theorem CInv.start {P : Prog} {s : Stmt} {Δ : Ctx} {nv : Nat} {G : Globs}
 /-- When every thread has finished, no slot holds a value. -/
 theorem CParts.vals_end {P : Prog} {C : Cfg} {ps : List (Nat → Bool)} (hc : CParts P C ps)
     (hend : ∀ t ∈ C.ths, t.s = .skip) (v : Val) : ¬ C.vals v := by
-  rintro ⟨j, t, ht, x, o, hx⟩
+  rintro ⟨j, t, ht, x, sl, hx, _⟩
   obtain ⟨a, ha⟩ := part_of hc.len ht
   obtain ⟨hto, _⟩ := hc.ok j t a ht ha
   rw [hend t (List.mem_of_getElem? ht)] at hto

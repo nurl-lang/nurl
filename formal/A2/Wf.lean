@@ -641,6 +641,16 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
   | @arcNew t y Ey Γ1 D hy hly hty _ _ _ _ hpa =>
     obtain ⟨hw1, hd1, hm1, _⟩ := hpa.wf h hy hly hty
     exact ⟨hw1, hd1, hm1, fun _ _ r hr => by simp [roots, Entry.vdeps, Mode.ownSlot] at hr⟩
+  | @arcNewS t y Ey hy =>
+    refine ⟨h.moveOut hy .replace false, fun x => ?_, fun x E1 h1 => ?_,
+      fun _ _ r hr => by simp [roots, Entry.vdeps, Mode.ownSlot] at hr⟩
+    · by_cases hxy : x = y
+      · subst hxy; simp [A2.setE, hy]
+      · simp only [A2.setE, upd_ne _ _ hxy]; exact kill_dom ..
+    · by_cases hxy : x = y
+      · subst hxy; simp only [A2.setE, upd_same, Option.some.injEq] at h1; subst h1; exact ⟨Ey, hy, rfl⟩
+      · simp only [A2.setE, upd_ne _ _ hxy] at h1
+        obtain ⟨E0, h0, hm0, _⟩ := kill_cmode h1; exact ⟨E0, h0, hm0⟩
   | @lockNew t y Ey Γ1 D hy hly hty _ _ _ hpa =>
     obtain ⟨hw1, hd1, hm1, _⟩ := hpa.wf h hy hly hty
     exact ⟨hw1, hd1, hm1, fun _ _ r hr => by simp [roots, Entry.vdeps, Mode.ownSlot] at hr⟩
@@ -848,7 +858,7 @@ theorem roots_allKinds {rs : List Var} {r : Var} (h : r ∈ roots (allKinds rs))
   simp only [roots, allKinds, List.mem_map, List.mem_flatMap, List.mem_cons,
     List.not_mem_nil, or_false] at h
   obtain ⟨d, ⟨r', hr', hd⟩, rfl⟩ := h
-  rcases hd with rfl | rfl | rfl | rfl <;> exact hr'
+  rcases hd with rfl | rfl | rfl | rfl | rfl <;> exact hr'
 
 theorem mem_args {args : List Var} {a : Var} (h : a ∈ args) : ∃ i < args.length, args.getD i 0 = a := by
   obtain ⟨i, hi, he⟩ := List.getElem_of_mem h
@@ -864,7 +874,7 @@ theorem CallT.wf {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {f : N
     CtxWF Γ1 ∧ DomMode Γ Γ1 ∧ (∀ r ∈ roots E.vdeps, ∃ Er, Γ1 r = some Er ∧ Er.mode.isRoot = true) := by
   obtain ⟨fn, hf, hlen, hargs, _, _, rfl, rfl, _⟩ := hc
   have hfn : FnOK P fn := hP fn (List.mem_of_getElem? hf)
-  obtain ⟨_, _, _, _, _, _, hlends, hrholds, houts, _⟩ := hfn
+  obtain ⟨_, _, _, _, _, _, _, hlends, hrholds, houts, _⟩ := hfn
   have hent : ∀ j < fn.params.length, ∃ Ea, Γ (args.getD j 0) = some Ea ∧ Ea.live = true := by
     intro j hj; obtain ⟨Ea, h1, h2, _⟩ := hargs j hj; exact ⟨Ea, h1, h2⟩
   have hargDeps : ∀ jk : Nat × Kind, jk.1 < fn.params.length →
@@ -1026,6 +1036,7 @@ theorem RhsT.domMode {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : R
   | inr hy _ hpa _ => exact PushArg.domMode hy hpa
   | pack hy _ _ hpa => exact PushArg.domMode hy hpa
   | arcNew hy _ _ _ _ _ _ hpa => exact PushArg.domMode hy hpa
+  | @arcNewS _ y Ey hy => exact (DomMode.refl Γ |>.kill .replace false y).setE ⟨Ey, hy, rfl⟩
   | lockNew hy _ _ _ _ _ hpa => exact PushArg.domMode hy hpa
   | cellNew hy _ _ _ _ _ hpa => exact PushArg.domMode hy hpa
   | chanSend _ _ _ hy _ _ hpa => exact PushArg.domMode hy hpa
@@ -1124,7 +1135,7 @@ theorem held_vdeps' {E : Entry} {r : Var} (h : r ∈ roots E.held) : r ∈ roots
 theorem allKinds_root {rs : List Var} {d : Dep} (h : d ∈ allKinds rs) : d.root ∈ rs := by
   simp only [allKinds, List.mem_flatMap, List.mem_cons, List.not_mem_nil, or_false] at h
   obtain ⟨r, hr, hd⟩ := h
-  rcases hd with rfl | rfl | rfl | rfl <;> exact hr
+  rcases hd with rfl | rfl | rfl | rfl | rfl <;> exact hr
 
 /-- What a call through a package returns depends only on roots the
     context after it has. -/
@@ -1157,6 +1168,28 @@ theorem recvRes_roots {Γ Γ1 : Ctx} (h : CtxWF Γ) (hdm : DomMode Γ Γ1) {c : 
     · exact hE _ (List.mem_map_of_mem (f := Dep.root) (by unfold Entry.vdeps; exact List.mem_append_right _ hd))
     · exact hA d hd
 
+/-- AGORA-1174 (item 3): the context a kept call's continuation starts in
+    binds what the plain call's does, in the same modes: the kept view is
+    a borrow before and after. -/
+theorem keptCtx_mode {Γ1 : Ctx} {x sv : Var} {E : Entry} {u : Ty} {G : Entry} (hsvx : sv ≠ x)
+    (hG : Γ1 sv = some G) (hGm : G.mode = .bor) {r : Var} {E1 : Entry} (h1 : A2.setE Γ1 x E r = some E1) :
+    ∃ E1', upd (A2.setE Γ1 x E) sv (some (ghostE u x)) r = some E1' ∧ E1'.mode = E1.mode := by
+  by_cases hrs : r = sv
+  · subst hrs; simp only [A2.setE, upd_ne _ _ hsvx, hG, Option.some.injEq] at h1; subst h1
+    exact ⟨ghostE u x, by simp, by simp [ghostE, hGm]⟩
+  · exact ⟨E1, by simp only [upd_ne _ _ hrs]; exact h1, rfl⟩
+
+/-- ... and it is well formed where the plain call's is: the view is of
+    the result, an owner. -/
+theorem CtxWF.kept {Γ1 : Ctx} {x sv : Var} {E : Entry} {u : Ty} {G : Entry} (hw : CtxWF (A2.setE Γ1 x E))
+    (hsvx : sv ≠ x) (hG : Γ1 sv = some G) (hGm : G.mode = .bor) (hEm : E.mode = .own) :
+    CtxWF (upd (A2.setE Γ1 x E) sv (some (ghostE u x))) :=
+  hw.setE (x := sv) ⟨G, by simp [A2.setE, upd_ne _ _ hsvx, hG], fun hr => by rw [hGm] at hr; cases hr⟩
+    (fun _ _ r hr => by
+      simp [ghostE, Entry.vdeps, roots, Mode.ownSlot] at hr; subst hr
+      exact Or.inr ⟨Ne.symm hsvx, E, by simp [A2.setE], by simp [hEm, Mode.isRoot]⟩)
+    (fun hd => by simp [ghostE] at hd) (fun hd => by simp [ghostE] at hd) (fun hd => by simp [ghostE] at hd)
+
 /-- A frozen binding stays bound, with its mode, through any derivation. -/
 theorem StmtT.keepF {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     (ht : StmtT P ξ Γ F s Δ) : ∀ r ∈ F, ∀ E, Γ r = some E → ∃ E', Δ r = some E' ∧ E'.mode = E.mode := by
@@ -1179,6 +1212,41 @@ theorem StmtT.keepF {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     obtain ⟨E2, h2, hm2⟩ := ih r hr E1 (by simp [A2.setE, upd_ne _ _ hrx, h1])
     exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
       by rw [killE_mode, hm2, hm1]⟩
+  | @letk _ Γ Δ F x y z k Ey Ez H zs sw _ hx hxF hy _ _ _ _ _ hsw _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hxF (e ▸ hr)
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (ys := y :: zs) (Ey := Ey) (tz := Ty.kprod sw Ey.ty Ez.ty) (H := H) hx h
+    obtain ⟨E2, h2, hm2⟩ := ih r hr E1 h1
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2, hm1]⟩
+  | @letki _ Γ Δ F x y k Ey a b _ hx hxF hy _ _ _ _ _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hxF (e ▸ hr)
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (ys := [y]) (Ey := Ey) (tz := Ty.ksum b Ey.ty a) (H := []) hx h
+    obtain ⟨E2, h2, hm2⟩ := ih r hr E1 h1
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2, hm1]⟩
+  | @letks _ Γ Δ F x y z k Ey Ez u sw _ hx hxF hy _ _ _ _ _ _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hxF (e ▸ hr)
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_rootB (ys := [y]) (Ey := Ey) (tz := Ty.kprod sw Ey.ty (.slice u)) (H := [⟨x, .own⟩]) (hf := !Ey.ty.holdsView) hx h
+    obtain ⟨E2, h2, hm2⟩ := ih r hr E1 h1
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2, hm1]⟩
+  | @letak _ Γ Δ F x y k Ey t _ hx hxF _ _ _ _ _ _ _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hxF (e ▸ hr)
+    obtain ⟨E1, h1, hm1⟩ := arcKeepCtx_root (y := y) (t := t) hx h
+    obtain ⟨E2, h2, hm2⟩ := ih r hr E1 h1
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2, hm1]⟩
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz sw _ hx hxF hy _ _ _ _ _ hsw _ _ _ _ _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hxF (e ▸ hr)
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (ys := y :: zs) (Ey := Ey) (tz := .dtor f (Ty.kprod sw Ey.ty Ez.ty)) (H := H) hx h
+    obtain ⟨E2, h2, hm2⟩ := ih r hr E1 h1
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2, hm1]⟩
   | @letcall _ Γ Γ1 Δ F x f args k E0 _ hx hxF hc _ _ _ _ ih =>
     intro r hr E h
     have hrx : r ≠ x := fun e => hxF (e ▸ hr)
@@ -1186,6 +1254,16 @@ theorem StmtT.keepF {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     obtain ⟨E2, h2, hm2⟩ := ih r hr E1 (by simp [A2.setE, upd_ne _ _ hrx, h1])
     exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
       by rw [killE_mode, hm2, hm1]⟩
+  | @letcallk _ Γ Γ1 Δ F x f args k E0 j u sv _ hx hxF hc hk _ _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hxF (e ▸ hr)
+    obtain ⟨l, hl⟩ := hc.kept_sv hk
+    obtain ⟨E1, h1, hm1⟩ := hc.domMode.get h
+    obtain ⟨E1', h1', hm1'⟩ := keptCtx_mode (u := u) (E := E0) hk.get.2.1 hl (by simp [ghostE])
+      (show A2.setE Γ1 x E0 r = some E1 by simp [A2.setE, upd_ne _ _ hrx, h1])
+    obtain ⟨E2, h2, hm2⟩ := ih r hr E1' h1'
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2, hm1', hm1]⟩
   | @withElem _ Γ Γ1 Δ1 Δ F y x i k Ey E0 _ hx hxF _ _ _ _ _ hrh _ _ _ _ _ _ ihs ihp =>
     intro r hr E h
     have hrx : r ≠ x := fun e => hxF (e ▸ hr)
@@ -1201,8 +1279,8 @@ theorem StmtT.keepF {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     obtain ⟨E2, h2, hm2⟩ := ih r hr E (by simp [A2.setE, upd_ne _ _ hrx, h])
     exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
       by rw [killE_mode, hm2]⟩
-  | @scope _ Γ Δ F x k _ hxF _ _ ih | @scopeD _ Γ Δ F x _ k _ hxF _ _ _ _ _ _ _ _ ih
-    | @scopeL _ Γ Δ F _ _ x k _ hxF _ _ _ _ _ _ ih =>
+  | @scope _ Γ Δ F x k _ hxF _ _ ih | @scopeD _ Γ Δ F x _ k _ hxF _ _ _ _ _ _ _ _ _ ih
+    | @scopeL _ Γ Δ F _ _ x k _ hxF _ _ _ _ _ _ _ ih =>
     intro r hr E h
     have hrx : r ≠ x := fun e => hxF (e ▸ hr)
     obtain ⟨E2, h2, hm2⟩ := ih r hr E h
@@ -1222,7 +1300,7 @@ theorem StmtT.keepF {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     obtain ⟨E2, h2, hm2⟩ := ih r hr E1 (by simp [A2.setE, upd_ne _ _ hrx, h1])
     exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
       by rw [killE_mode, hm2, hm1]⟩
-  | @callcE _ Γ Γ1 Δ F x c j zs k Ec E0 ms q σ sig b _ hx hxF _ _ _ _ _ _ _ _ _ _ _ _ hcT _ _ _ _ _ ih =>
+  | @callcE _ Γ Γ1 Δ F x c j zs k Ec E0 ms q σ sig b _ hx hxF _ _ _ _ _ _ _ _ _ _ _ _ hcT _ _ _ _ _ _ ih =>
     intro r hr E h
     have hrx : r ≠ x := fun e => hxF (e ▸ hr)
     have hk : (A2.kill .replace false c Γ) r = some (killE .replace false c E) := by simp [A2.kill, h]
@@ -1243,6 +1321,20 @@ theorem StmtT.keepF {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     obtain ⟨E1, h1, hm1⟩ := hrh.domMode.get h
     exact ⟨killE .replace false x E1, by simp [A2.setE, upd_ne _ _ hrx, A2.kill, h1],
       by rw [killE_mode, hm1]⟩
+  | @assignk _ Γ F x y z Ex Ey Ez H zs sw hx _ _ hxF =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hxF (e ▸ hr)
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (Γ := upd Γ x none) (ys := y :: zs) (Ey := Ey)
+      (tz := Ty.kprod sw Ey.ty Ez.ty) (H := H) (upd_same _ _ _) (by rw [upd_ne _ _ hrx]; exact h)
+    rw [keepCtx_unbind] at h1
+    exact ⟨E1, h1, hm1⟩
+  | @assignm _ Γ F x y Ex Ey hx _ _ hxF =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hxF (e ▸ hr)
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (Γ := upd Γ x none) (ys := [y]) (Ey := Ey)
+      (tz := Ey.ty) (H := []) (upd_same _ _ _) (by rw [upd_ne _ _ hrx]; exact h)
+    rw [keepCtx_unbind] at h1
+    exact ⟨E1, h1, hm1⟩
   | ite _ _ _ _ _ iha _ => exact iha
   | «while» _ _ _ _ => exact fun r _ E h => ⟨E, h, rfl⟩
   | @push _ Γ Γ1 F x y Ex Ey Ex1 t D _ _ _ _ hxF hy _ _ _ hpa _ _ _ =>
@@ -1274,7 +1366,7 @@ theorem StmtT.keepF {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     intro r hr E h
     obtain ⟨E', h', hm', _⟩ := hKO.1 r E h (fun hsp => hs.spine_F r hsp (List.mem_append_left _ hr))
     exact ⟨E', h', hm'⟩
-  | @unpair _ Γ Δ F y x z k E0 a b _ hy _ _ _ hyF _ _ _ hxF hzF _ _ _ _ _ _ _ ih =>
+  | @unpair _ Γ Δ F y x z k E0 a b _ hy _ _ _ hyF _ _ _ hxF hzF _ _ _ _ _ _ _ _ ih =>
     intro r hr E h
     have hry : r ≠ y := fun e => hyF (e ▸ hr)
     have hrx : r ≠ x := fun e => hxF (e ▸ hr)
@@ -1320,10 +1412,10 @@ theorem StmtT.keepF {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     have hrx : r ≠ x := fun e => hxF (e ▸ hr)
     have hry : r ≠ y := fun e => hyF (e ▸ hr)
     obtain ⟨E2, h2, hE2⟩ := killHv_entry (thruKills (.trunc i) Γ Ex.ty Ex.path) h
-    obtain ⟨E3, h3, hm3⟩ := ih r hr E2 (by
-      simp only [A2.setE, upd_ne _ _ hry, upd_ne _ _ hrx, killThruV]; exact h2)
+    obtain ⟨E3, h3, hm3⟩ := ih r hr _ (by
+      simp only [A2.setE, upd_ne _ _ hry, upd_ne _ _ hrx, killThruV]; exact holdOn_some h2)
     exact ⟨killE .replace false y E3, by simp [A2.exitScope, upd_ne _ _ hry, A2.kill, h3],
-      by rw [killE_mode, hm3]; rcases hE2 with rfl | rfl <;> rfl⟩
+      by rw [killE_mode, hm3]; split <;> (rcases hE2 with rfl | rfl <;> rfl)⟩
 
   | @exit _ Γ Δ F _ _ _ _ hdom hmode =>
     intro r _ E h
@@ -1366,6 +1458,41 @@ theorem StmtT.keepKV {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E1 (by simp [A2.setE, upd_ne _ _ hrx, h1])
     exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
       by rw [killE_mode, hm2, hm1]⟩
+  | @letk _ Γ Δ F x y z k Ey Ez H zs sw _ hx hxF hy _ _ _ _ _ hsw _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (ys := y :: zs) (Ey := Ey) (tz := Ty.kprod sw Ey.ty Ez.ty) (H := H) hx h
+    obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E1 h1
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2, hm1]⟩
+  | @letki _ Γ Δ F x y k Ey a b _ hx hxF hy _ _ _ _ _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (ys := [y]) (Ey := Ey) (tz := Ty.ksum b Ey.ty a) (H := []) hx h
+    obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E1 h1
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2, hm1]⟩
+  | @letks _ Γ Δ F x y z k Ey Ez u sw _ hx hxF hy _ _ _ _ _ _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_rootB (ys := [y]) (Ey := Ey) (tz := Ty.kprod sw Ey.ty (.slice u)) (H := [⟨x, .own⟩]) (hf := !Ey.ty.holdsView) hx h
+    obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E1 h1
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2, hm1]⟩
+  | @letak _ Γ Δ F x y k Ey t _ hx hxF _ _ _ _ _ _ _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
+    obtain ⟨E1, h1, hm1⟩ := arcKeepCtx_root (y := y) (t := t) hx h
+    obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E1 h1
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2, hm1]⟩
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz sw _ hx hxF hy _ _ _ _ _ hsw _ _ _ _ _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (ys := y :: zs) (Ey := Ey) (tz := .dtor f (Ty.kprod sw Ey.ty Ez.ty)) (H := H) hx h
+    obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E1 h1
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2, hm1]⟩
   | @letcall _ Γ Γ1 Δ F x f args k E0 _ hx hxF hc _ _ _ _ ih =>
     intro r hr E h
     have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
@@ -1373,6 +1500,16 @@ theorem StmtT.keepKV {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E1 (by simp [A2.setE, upd_ne _ _ hrx, h1])
     exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
       by rw [killE_mode, hm2, hm1]⟩
+  | @letcallk _ Γ Γ1 Δ F x f args k E0 j u sv _ hx hxF hc hk _ _ _ ih =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
+    obtain ⟨l, hl⟩ := hc.kept_sv hk
+    obtain ⟨E1, h1, hm1⟩ := hc.domMode.get h
+    obtain ⟨E1', h1', hm1'⟩ := keptCtx_mode (u := u) (E := E0) hk.get.2.1 hl (by simp [ghostE])
+      (show A2.setE Γ1 x E0 r = some E1 by simp [A2.setE, upd_ne _ _ hrx, h1])
+    obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E1' h1'
+    exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
+      by rw [killE_mode, hm2, hm1', hm1]⟩
   | @withElem _ Γ Γ1 Δ1 Δ F y x i k Ey E0 _ hx hxF _ _ _ _ _ hrh _ _ _ _ _ _ ihs ihp =>
     intro r hr E h
     have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
@@ -1390,8 +1527,8 @@ theorem StmtT.keepKV {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E (by simp [A2.setE, upd_ne _ _ hrx, h])
     exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
       by rw [killE_mode, hm2]⟩
-  | @scope _ Γ Δ F x k _ hxF _ _ ih | @scopeD _ Γ Δ F x _ k _ hxF _ _ _ _ _ _ _ _ ih
-    | @scopeL _ Γ Δ F _ _ x k _ hxF _ _ _ _ _ _ ih =>
+  | @scope _ Γ Δ F x k _ hxF _ _ ih | @scopeD _ Γ Δ F x _ k _ hxF _ _ _ _ _ _ _ _ _ ih
+    | @scopeL _ Γ Δ F _ _ x k _ hxF _ _ _ _ _ _ _ ih =>
     intro r hr E h
     have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
     obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E h
@@ -1411,7 +1548,7 @@ theorem StmtT.keepKV {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     obtain ⟨E2, h2, hm2⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E1 (by simp [A2.setE, upd_ne _ _ hrx, h1])
     exact ⟨killE .replace false x E2, by simp [A2.exitScope, upd_ne _ _ hrx, A2.kill, h2],
       by rw [killE_mode, hm2, hm1]⟩
-  | @callcE _ Γ Γ1 Δ F x c j zs k Ec E0 ms q σ sig b _ hx hxF _ _ _ _ _ _ _ _ _ _ _ _ hcT _ _ _ _ _ ih =>
+  | @callcE _ Γ Γ1 Δ F x c j zs k Ec E0 ms q σ sig b _ hx hxF _ _ _ _ _ _ _ _ _ _ _ _ hcT _ _ _ _ _ _ ih =>
     intro r hr E h
     have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
     have hk : (A2.kill .replace false c Γ) r = some (killE .replace false c E) := by simp [A2.kill, h]
@@ -1432,6 +1569,20 @@ theorem StmtT.keepKV {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     obtain ⟨E1, h1, hm1⟩ := hrh.domMode.get h
     exact ⟨killE .replace false x E1, by simp [A2.setE, upd_ne _ _ hrx, A2.kill, h1],
       by rw [killE_mode, hm1]⟩
+  | @assignk _ Γ F x y z Ex Ey Ez H zs sw hx _ _ hxF =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (Γ := upd Γ x none) (ys := y :: zs) (Ey := Ey)
+      (tz := Ty.kprod sw Ey.ty Ez.ty) (H := H) (upd_same _ _ _) (by rw [upd_ne _ _ hrx]; exact h)
+    rw [keepCtx_unbind] at h1
+    exact ⟨E1, h1, hm1⟩
+  | @assignm _ Γ F x y Ex Ey hx _ _ hxF =>
+    intro r hr E h
+    have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
+    obtain ⟨E1, h1, hm1⟩ := keepCtx_root (Γ := upd Γ x none) (ys := [y]) (Ey := Ey)
+      (tz := Ey.ty) (H := []) (upd_same _ _ _) (by rw [upd_ne _ _ hrx]; exact h)
+    rw [keepCtx_unbind] at h1
+    exact ⟨E1, h1, hm1⟩
   | ite _ _ _ _ _ iha _ => exact fun r hr => iha r (fun h' => hr (by simp [Stmt.killVars, h']))
   | «while» _ _ _ _ => exact fun r _ E h => ⟨E, h, rfl⟩
   | @push _ Γ Γ1 F x y Ex Ey Ex1 t D _ _ _ _ hxF hy _ _ _ hpa _ _ _ =>
@@ -1466,7 +1617,7 @@ theorem StmtT.keepKV {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     obtain ⟨E', h', hm', _⟩ := hKO.1 r E h (fun hsp => hr (by
       simp only [Stmt.killVars, List.mem_cons]; exact Or.inr (Stmt.spine_sub_killVars _ _ hsp)))
     exact ⟨E', h', hm'⟩
-  | @unpair _ Γ Δ F y x z k E0 a b _ hy _ _ _ hyF _ _ _ hxF hzF _ _ _ _ _ _ _ ih =>
+  | @unpair _ Γ Δ F y x z k E0 a b _ hy _ _ _ hyF _ _ _ hxF hzF _ _ _ _ _ _ _ _ ih =>
     intro r hr E h
     have hry : r ≠ y := fun e => hr (by simp [Stmt.killVars, e])
     have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
@@ -1512,10 +1663,10 @@ theorem StmtT.keepKV {P : Prog} {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     have hrx : r ≠ x := fun e => hr (by simp [Stmt.killVars, e])
     have hry : r ≠ y := fun e => hr (by simp [Stmt.killVars, e])
     obtain ⟨E2, h2, hE2⟩ := killHv_entry (thruKills (.trunc i) Γ Ex.ty Ex.path) h
-    obtain ⟨E3, h3, hm3⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) E2 (by
-      simp only [A2.setE, upd_ne _ _ hry, upd_ne _ _ hrx, killThruV]; exact h2)
+    obtain ⟨E3, h3, hm3⟩ := ih r (fun h' => hr (by simp [Stmt.killVars, h'])) _ (by
+      simp only [A2.setE, upd_ne _ _ hry, upd_ne _ _ hrx, killThruV]; exact holdOn_some h2)
     exact ⟨killE .replace false y E3, by simp [A2.exitScope, upd_ne _ _ hry, A2.kill, h3],
-      by rw [killE_mode, hm3]; rcases hE2 with rfl | rfl <;> rfl⟩
+      by rw [killE_mode, hm3]; split <;> (rcases hE2 with rfl | rfl <;> rfl)⟩
 
   | @exit _ Γ Δ F _ _ _ _ hdom hmode =>
     intro r _ E h
@@ -1589,34 +1740,37 @@ theorem takeB_ctxWF {Γ : Ctx} (h : CtxWF Γ) {x y : Var} {i : Expr} {Ex : Entry
 theorem takeBV_ctxWF {Γ : Ctx} (h : CtxWF Γ) {x y : Var} {i : Expr} {Ex : Entry} {t : Ty}
     (hy : Γ y = none) (hx : Γ x = some Ex) (hmx : Ex.mode = .bor) (hl : Ex.live = true)
     (hty : Ex.ty = .vec t) :
-    CtxWF (A2.setE (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) y (compE Ex t)) := by
-    have hk := h.killHv (thruKills (.trunc i) Γ Ex.ty Ex.path)
+    CtxWF (A2.setE (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) y (compE Ex t)) := by
+    have hk : CtxWF (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) :=
+      (h.killHv (thruKills (.trunc i) Γ Ex.ty Ex.path)).holdOn fun r hr => by simp [roots] at hr
     obtain ⟨E', hE', hE'c⟩ := killHv_entry (thruKills (.trunc i) Γ Ex.ty Ex.path) hx
     have hroot : ∀ r, (∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true) →
-        r ≠ x ∧ ∃ E2, killHv (thruKills (.trunc i) Γ Ex.ty Ex.path) Γ r = some E2 ∧ E2.mode.isRoot = true := by
+        r ≠ x ∧ ∃ E2, holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ) r = some E2 ∧
+          E2.mode.isRoot = true := by
       rintro r ⟨Er, hEr, hro⟩
       have hrx : r ≠ x := fun e => by subst e; rw [hx] at hEr; cases hEr; rw [hmx] at hro; cases hro
       obtain ⟨E2, h2, hE2⟩ := killHv_entry (thruKills (.trunc i) Γ Ex.ty Ex.path) hEr
-      exact ⟨hrx, E2, h2, by rcases hE2 with rfl | rfl <;> exact hro⟩
-    have h1 : CtxWF (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) :=
-      hk.setE ⟨E', hE', fun hro => by rcases hE'c with rfl | rfl <;> exact hro⟩
+      exact ⟨hrx, _, holdOn_some h2, by split <;> (rcases hE2 with rfl | rfl <;> exact hro)⟩
+    have h1 : CtxWF (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) :=
+      hk.setE ⟨_, holdOn_some hE', fun hro => by
+          revert hro; split <;> (rcases hE'c with rfl | rfl <;> exact id)⟩
         (fun _ hn r hr => Or.inr (hroot r (h x Ex hx hl hn r hr)))
         (fun _ hos => by rw [hmx] at hos; cases hos)
         (fun ha => h.arm x Ex hx ha) (fun hd => h.view x Ex hx hd)
-    have hy1 : (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) y = none := by
+    have hy1 : (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) y = none := by
       have hyx : y ≠ x := fun e => by rw [e, hx] at hy; cases hy
-      simp only [A2.setE, upd_ne _ _ hyx, killThruV]
-      exact killHv_none hy _
+      simp only [A2.setE, upd_ne _ _ hyx]
+      exact holdOn_none (killHv_none hy _)
     have hnint : Ex.ty ≠ .int := by rw [hty]; simp
     have hE : (compE Ex t).live = true → ((compE Ex t).ty ≠ .int ∨ (compE Ex t).mode = .rootb) →
-        ∀ r ∈ roots (compE Ex t).vdeps, ∃ Er, (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) r = some Er ∧
+        ∀ r ∈ roots (compE Ex t).vdeps, ∃ Er, (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) r = some Er ∧
           Er.mode.isRoot = true := by
       intro _ _ r hr
       obtain ⟨dd, hdd, rfl⟩ := List.mem_map.mp hr
       have hd' := compE_vdeps_sub Ex t dd hdd
       obtain ⟨hrx, E2, h2, hro⟩ := hroot dd.root (h x Ex hx hl (Or.inl hnint) dd.root
         (List.mem_map_of_mem (by unfold Entry.vdeps; exact List.mem_append_right _ hd')))
-      exact ⟨E2, by simp only [A2.setE, upd_ne _ _ hrx, killThruV]; exact h2, hro⟩
+      exact ⟨E2, by simp only [A2.setE, upd_ne _ _ hrx]; exact h2, hro⟩
     exact h1.add hy1 hE
 
 /-- Every rule keeps a well-formed context well-formed. -/
@@ -1633,6 +1787,21 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
     exact (ih ((hw1.add hx1 hE (fun hd => absurd hd (by simp [hr.dtor_false.2]))
       (fun ha => absurd ha (by simp [hr.dtor_false.1])) (fun hd => absurd hd (by simp [hr.dtor_false.2]))).bindE r)).exitScope
       x hpx.2.2
+  | @letk _ Γ Δ F x y z k Ey Ez H zs sw _ hx _ _ _ _ _ _ hH hsw _ hpx ih =>
+    intro h
+    exact (ih (h.keep hx hH)).exitScope x hpx.2.2
+  | @letki _ Γ Δ F x y k Ey a b _ hx _ _ _ _ _ hH _ hpx ih =>
+    intro h
+    exact (ih (h.keep hx (by simpa using hH))).exitScope x hpx.2.2
+  | @letks _ Γ Δ F x y z k Ey Ez u sw _ hx _ _ _ _ _ _ hH _ hpx ih =>
+    intro h
+    exact (ih (h.keepSelf hx hH)).exitScope x hpx.2.2
+  | @letak _ Γ Δ F x y k Ey t _ hx _ _ _ _ _ _ _ _ hpx ih =>
+    intro h
+    exact (ih (h.arcKeep hx)).exitScope x hpx.2.2
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz sw _ hx _ _ _ _ _ _ hH hsw _ _ _ _ hpx _ ih =>
+    intro h
+    exact (ih (h.keep hx hH)).exitScope x hpx.2.2
   | @letcall _ Γ Γ1 Δ F x f args k E _ hx _ hc _ hpx _ _ ih =>
     intro h
     obtain ⟨hw1, hdm, hE⟩ := hc.wf hP h
@@ -1640,8 +1809,16 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
     exact (ih (hw1.add hx1 (fun _ _ => hE) (fun hd => absurd hd (by simp [hc.dtor_false.2]))
       (fun ha => absurd ha (by simp [hc.dtor_false.1])) (fun hd => absurd hd (by simp [hc.dtor_false.2])))).exitScope
       x hpx.2.2
+  | @letcallk _ Γ Γ1 Δ F x f args k E j u sv _ hx _ hc hk _ hpx _ ih =>
+    intro h
+    obtain ⟨hw1, hdm, hE⟩ := hc.wf hP h
+    have hx1 : Γ1 x = none := by have := hdm.1 x; rw [hx] at this; cases h' : Γ1 x <;> simp_all
+    obtain ⟨l, hl⟩ := hc.kept_sv hk
+    exact (ih ((hw1.add hx1 (fun _ _ => hE) (fun hd => absurd hd (by simp [hc.dtor_false.2]))
+      (fun ha => absurd ha (by simp [hc.dtor_false.1])) (fun hd => absurd hd (by simp [hc.dtor_false.2]))).kept
+      hk.get.2.1 hl (by simp [ghostE]) (hc.kept_res hk))).exitScope x hpx.2.2
   | scope _ _ _ hpx ih => exact fun h => (ih h).exitScope _ hpx.2.2
-  | scopeL _ _ _ hpx _ _ _ _ ih => exact fun h => (ih h).exitScope _ hpx.2.2
+  | scopeL _ _ _ hpx _ _ _ _ _ ih => exact fun h => (ih h).exitScope _ hpx.2.2
   | @withElem _ Γ Γ1 Δ1 Δ F y x i k Ey E _ hx _ _ _ _ _ _ hr _ _ _ hpx _ _ ihs ihp =>
     intro h
     obtain ⟨hw1, hdom, _, hE⟩ := hr.wf (h.kill .replace false y)
@@ -1654,7 +1831,7 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
     intro h
     exact (ih (h.add hx (fun _ _ r hr => by simp [roots] at hr) (fun hd => absurd hd (by simp))
       (fun ha => absurd ha (by simp)) (fun hd => absurd hd (by simp)))).exitScope x hpx.2.2
-  | scopeD _ _ _ hpx _ _ _ _ _ _ ih => exact fun h => (ih h).exitScope _ hpx.2.2
+  | scopeD _ _ _ hpx _ _ _ _ _ _ _ ih => exact fun h => (ih h).exitScope _ hpx.2.2
   | @letd _ Γ Γ1 Δ F x f r k E t H τ _ hx _ hr hmo hty hstr _ _ hH _ hpx _ ih =>
     intro h
     obtain ⟨hw1, hdom, _, hE⟩ := hr.wf h
@@ -1684,7 +1861,7 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
       (fun hd => absurd hd (by simp [hcT.dtor_false.2]))
       (fun ha => absurd ha (by simp [hcT.dtor_false.1])) (fun hd => absurd hd (by simp [hcT.dtor_false.2])))).exitScope
       x hpx.2.2
-  | @callcE _ Γ Γ1 Δ F x c j zs k Ec E0 ms q σ sig b _ hx _ _ _ _ _ _ _ _ _ _ _ _ _ hcT _ hpx _ _ _ ih =>
+  | @callcE _ Γ Γ1 Δ F x c j zs k Ec E0 ms q σ sig b _ hx _ _ _ _ _ _ _ _ _ _ _ _ _ hcT _ hpx _ _ _ _ ih =>
     intro h
     obtain ⟨hw1, hdm, hE⟩ := hcT.wf hP (h.kill _ _ _)
     have hx1 : Γ1 x = none := by
@@ -1747,6 +1924,18 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
         · simp at h'; rcases hmodes with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨h1, _⟩ <;> rw [h1] at h' <;> cases h'
       obtain ⟨Er, hEr, hro⟩ := hE hl hn' r hr'
       exact ⟨fun h => hxd (h ▸ hr'), kill_root hEr hro⟩
+  | @assignk _ Γ F x y z Ex Ey Ez H zs sw hx hxl _ _ _ _ _ hxn hxe hy hys hz hzl hzk hH =>
+    intro h
+    obtain ⟨_, _, _, hxH⟩ := assignk_ne hx hxl hxn hy hys hz hzl hzk
+    have h0 : CtxWF (upd Γ x none) := unbind_of_exit hxn (h.exitScope x hxe.2.2)
+    have := h0.keep (ys := y :: zs) (tz := Ty.kprod sw Ey.ty Ez.ty) (upd_same _ _ _) (hH.unbind hxH)
+    rwa [keepCtx_unbind] at this
+  | @assignm _ Γ F x y Ex Ey hx hxl _ _ _ _ _ hxn hxe hy hys hH =>
+    intro h
+    obtain ⟨_, _, hxH⟩ := assignm_ne hx hxl hxn hy hys
+    have h0 : CtxWF (upd Γ x none) := unbind_of_exit hxn (h.exitScope x hxe.2.2)
+    have := h0.keep (ys := [y]) (tz := Ey.ty) (upd_same _ _ _) (((show KeepH Γ [y] (Ey.held ++ []) by rw [List.append_nil]; exact hH).unbind hxH))
+    rwa [keepCtx_unbind] at this
   | ite _ _ _ _ _ iha _ => exact iha
   | «while» _ _ _ _ => exact id
   | @push _ Γ Γ1 F x y Ex Ey Ex1 t D hx hl hty hcan hxF hy hly htyy hyx hpa hxD hx1 hl1 _ hdb =>
@@ -1786,7 +1975,7 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
       rw [hm0]; rcases hcan with h' | ⟨b, h', _⟩ <;> rw [h'] <;> rfl
     have hnint : Ex1.ty ≠ .int := by rw [hty1, hty]; simp
     -- S2b: a moved element's dependencies on `y` re-rooted at the container
-    refine CtxWF.pushE (E := { Ex1 with held := Ex1.held ++ ownHeld true t D }) ?_ hos y Ey
+    refine CtxWF.pushE (E := { Ex1 with held := Ex1.held ++ ownHeld true t D, heldFresh := Ex1.heldFresh && !t.holdsView }) ?_ hos y Ey
     refine (hw1.kill .realloc t.holdsView x).setE ⟨killE .realloc t.holdsView x Ex1,
       by simp [A2.kill, hx1], fun _ => hroot⟩ (fun hl' hn r hr => ?_) (fun hd _ _ d hdd hnm => ?_)
       (fun ha => hw1.arm x Ex1 hx1 ha) (fun hd => hw1.view x Ex1 hx1 hd)
@@ -1828,7 +2017,7 @@ theorem StmtT.wf {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt}
       (fun ha => absurd ha (by simp [hc.dtor_false.1])) (fun hd => absurd hd (by simp [hc.dtor_false.2])))).exitScope
       x hpx.2.2
   | catchR _ _ hM _ _ _ => exact fun _ => hM.wf
-  | @unpair _ Γ Δ F y x z k E a b _ hy hl hm hty _ hx hz hxz _ _ _ _ _ hpz hpx _ _ ih =>
+  | @unpair _ Γ Δ F y x z k E a b _ hy hl hm hty _ hx hz hxz _ _ _ _ _ hpz hpx _ _ _ ih =>
     exact fun h => ((ih ((h.unpair hy hl hm.ownSlot (unpair_ne_int hty) hx hz hxz).bindE2 hxz y)).exitScope z hpz.2.2).exitScope x hpx.2.2
   | sub hw _ ho _ =>
     intro _

@@ -90,6 +90,38 @@ theorem sstore {h : Heap (SCell V)} {p i : Nat} {c : SCell V} (hl : h.live p = t
   have hin : h.live p = true ∧ i < h.size p := ⟨hl, by omega⟩
   simp only [Heap.store, hin, and_self, ↓reduceIte]
 
+/-- `rc_new x`: `nurl_alloc` of the block, then `count` 1, `weak` 1 (the
+    strong handles' share), `cc` 0 and the value `x` (AGORA-1181). -/
+def srcNew (h : Heap (SCell V)) (x : V) : Heap (SCell V) × Nat :=
+  ({ live := upd h.live h.nid true, size := upd h.size h.nid 4,
+     cell := upd h.cell h.nid (fun i => if i = 0 then some (.n 1) else if i = 1 then some (.n 1)
+       else if i = 2 then some (.n 0) else if i = 3 then some (.val x) else none),
+     nid := h.nid + 1 }, h.nid)
+
+theorem srcNew_ok {h : Heap (SCell V)} {hs ws : List Nat} (x : V) (hw : h.WF) (hi : SRcInv h hs ws) :
+    SRcInv (srcNew h x).1 ((srcNew h x).2 :: hs) ws ∧ (srcNew h x).1.WF ∧ (srcNew h x).2 = h.nid ∧
+      (srcNew h x).2 ∉ hs ∧ (srcNew h x).1.cell h.nid 3 = some (.val x) ∧
+      (srcNew h x).1.cell h.nid 2 = some (.n 0) ∧
+      ∀ b, b ≠ h.nid → (srcNew h x).1.cell b = h.cell b ∧ (srcNew h x).1.live b = h.live b := by
+  have hdead : ∀ b, (b ∈ hs ∨ b ∈ ws) → b ≠ h.nid := fun b hb e => by
+    have := (hi b hb).1; rw [e, hw h.nid (Nat.le_refl _)] at this; exact absurd this (by simp)
+  have hnh : h.nid ∉ hs := fun hm => hdead _ (Or.inl hm) rfl
+  have hnw : h.nid ∉ ws := fun hm => hdead _ (Or.inr hm) rfl
+  refine ⟨fun b hb => ?_, fun b hb => ?_, rfl, hnh, by simp [srcNew, upd], by simp [srcNew, upd],
+    fun b hb => ⟨by simp only [srcNew, upd, ite_eq_right hb], by simp only [srcNew, upd, ite_eq_right hb]⟩⟩
+  · simp only [srcNew] at hb ⊢
+    by_cases hbn : b = h.nid
+    · subst hbn
+      simp [upd, List.count_eq_zero_of_not_mem hnh, List.count_eq_zero_of_not_mem hnw]
+    · have hb' : b ∈ hs ∨ b ∈ ws := by simpa [hbn] using hb
+      obtain ⟨h1, h2, h3, h4, h5⟩ := hi b hb'
+      simp only [upd, ite_eq_right hbn]
+      refine ⟨h1, h2, ?_, ?_, fun hm => h5 (by simpa [hbn] using hm)⟩
+      · rw [h3, List.count_cons]; simp [Ne.symm hbn]
+      · rw [h4]; simp [hbn]
+  · simp only [srcNew, upd] at hb ⊢
+    rw [ite_eq_right (by omega)]; exact hw b (by omega)
+
 /-- `rc_get`: the value, or the panic while it is taken. -/
 def rcGet (h : Heap (SCell V)) (p : Nat) : Option (Res V) :=
   match h.load p 2 with
@@ -477,5 +509,22 @@ theorem rcWeakDrop_ok {h : Heap (SCell V)} {hs ws : List Nat} {p : Nat} (hw : h.
       have h0 : (ws.erase p).count p = 0 := (hmem _).mp hpe
       have : w = ws.count p := by rw [hwd]; simp [hph]
       exact hf (by rw [hce] at h0; omega)
+
+/-- AGORA-1181: **`rc_new` keeps its argument whole** (the declared
+    summary's `* 0 - held`, consuming argument 0, which A2 reads as
+    `A2.HeldKeep.heldFn`). The block is fresh, its one strong handle the
+    new one, and a read through it finds exactly `x`, not checked out. No
+    other block changes, so whatever `x` owns is where it was. -/
+theorem srcNew_keeps {h : Heap (SCell V)} {hs ws : List Nat} (x : V) (hw : h.WF) (hi : SRcInv h hs ws) :
+    (srcNew h x).2 ∉ hs ∧ SRcInv (srcNew h x).1 ((srcNew h x).2 :: hs) ws ∧
+      rcGet (srcNew h x).1 (srcNew h x).2 = some (.ok x) ∧
+      ∀ b, b ≠ (srcNew h x).2 → (srcNew h x).1.cell b = h.cell b ∧ (srcNew h x).1.live b = h.live b := by
+  obtain ⟨hinv, _, hq, hn, h3, h2, hrest⟩ := srcNew_ok x hw hi
+  refine ⟨hn, hinv, ?_, fun b hb => hrest b (by rw [hq] at hb; exact hb)⟩
+  have hl : (srcNew h x).1.live h.nid = true := by simp [srcNew, upd]
+  have hs : (srcNew h x).1.size h.nid = 4 := by simp [srcNew, upd]
+  rw [hq]
+  simp only [rcGet, sload hl hs (by decide) h2, sload hl hs (by decide) h3]
+  simp
 
 end B

@@ -279,7 +279,7 @@ theorem MInv.unbind {m : Mem} {Γ : Ctx} (hi : MInv m Γ) (a : Nat → Bool) (ha
   slot _ _ h := by cases h
   heap := by
     refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => (by cases h), fun _ _ h => (by cases h),
-      fun _ _ h => (by cases h), fun k bl hk => ?_, hi.heap.views⟩
+      fun k bl hk => ?_, hi.heap.views⟩
     obtain ⟨hkey, hnd, hall⟩ := hi.heap.blk k bl hk
     refine ⟨hkey, hnd, fun i hi' => ?_⟩
     obtain ⟨hal, hlt, _, hoth⟩ := hall i hi'
@@ -289,6 +289,7 @@ theorem MInv.unbind {m : Mem} {Γ : Ctx} (hi : MInv m Γ) (a : Nat → Bool) (ha
   noRegion _ _ h := by cases h
   wf := ⟨fun _ _ h => (by cases h), fun _ _ h => (by cases h), fun _ _ h => (by cases h),
     fun _ _ h => (by cases h)⟩
+  noSelf _ _ h := by cases h
   rootbLive _ _ h := by cases h
   rootbLt _ _ h := by cases h
   names _ _ h := by cases h
@@ -300,6 +301,7 @@ theorem MInv.unbind {m : Mem} {Γ : Ctx} (hi : MInv m Γ) (a : Nat → Bool) (ha
   shares _ _ _ _ h := by cases h
   blocks := hi.blocks
   pkgFree _ _ _ _ h := by cases h
+  selfOwn _ _ _ h := by cases h
 
 /-- **One `make`, handed over**: from a start `GlobsOK` holds of, global `i`'s
     `make` run to the hand-over point leaves, once its result is global `i`,
@@ -406,15 +408,19 @@ theorem make_ok {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hPc : ProgCod
     · exact .inr hp
   · -- every block is reached from a global: the result's, or an earlier one
     refine (hreach k bl hk).roots fun w hw => ?_
-    rcases hw with ⟨j, t, hj, x, o', hx⟩ | ⟨g, hg⟩
+    rcases hw with ⟨j, t, hj, x, sl, hx, hro⟩ | ⟨g, hg⟩
     · rw [hths] at hj
       cases j with
       | succ j => simp at hj
       | zero =>
         simp at hj; subst hj
-        change st x = some ⟨o', some w⟩ at hx
+        change st x = some sl at hx
         by_cases hx0 : x = 0
-        · subst hx0; rw [hst] at hx; cases hx; exact ⟨i, by simp [upd]⟩
+        · -- the result slot owns its value
+          subst hx0; rw [hst] at hx; cases hx
+          rcases hro with h | ⟨_, _, _, _, h, _, _⟩
+          · cases h; exact ⟨i, by simp [upd]⟩
+          · cases h
         · rw [honly x hx0] at hx; cases hx
     · have hgi : g ≠ i := fun e => by subst e; rw [hgl, hGi] at hg; cases hg
       exact ⟨g, by simp [upd, hgi, hg]⟩

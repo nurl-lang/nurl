@@ -2,9 +2,12 @@
 // option parameter's payload. As the value of a `??`, or in a generic, it
 // lends the caller's option, per call, as `^ x` inside the arm does (D4c,
 // AGORA-995): the result borrows the option, so reading it after the
-// option is given a new value, or releasing it, is refused. Through a
-// local over the parameter (`: ?String p o`) the parameter is still taken
-// (agora #146), so reading the option afterwards is a use after move.
+// option is given a new value is refused. Releasing it (`string_free s`
+// in read_after_generic) is not: on the runs it lent, the `sink` is
+// handed a copy, and the option keeps its own (formal/rules/t457.md,
+// AGORA-869). Through a local over the parameter (`: ?String p o`) the
+// parameter is still taken (agora #146), so reading the option
+// afterwards is a use after move.
 
 $ `stdlib/core/string.nu`
 

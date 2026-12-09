@@ -796,7 +796,7 @@ theorem mix_globsTyped (P : Prog) : GlobsTyped P mixG where
     slot := fun _ _ h => by cases h
     heap := by
       refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => (by cases h), fun _ _ h => (by cases h),
-        fun _ _ h => (by cases h), fun k bl hk => ?_, fun k bl hk hv => ?_⟩
+        fun k bl hk => ?_, fun k bl hk hv => ?_⟩
       · rcases mixB_some hk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
         · exact ⟨by decide, by simp [Blk.tree], fun i hi => by simp [Blk.tree] at hi⟩
         · exact ⟨by decide, by simp [Blk.tree, Val.ids], fun i hi => by simp [Blk.tree, Val.ids] at hi⟩
@@ -806,6 +806,7 @@ theorem mix_globsTyped (P : Prog) : GlobsTyped P mixG where
     noRegion := fun _ _ h => by cases h
     wf := ⟨fun _ _ h => (by cases h), fun _ _ h => (by cases h), fun _ _ h => (by cases h),
       fun _ _ h => (by cases h)⟩
+    noSelf := fun _ _ h => by cases h
     rootbLive := fun _ _ h => by cases h
     rootbLt := fun _ _ h => by cases h
     names := fun _ _ h => by cases h
@@ -814,14 +815,15 @@ theorem mix_globsTyped (P : Prog) : GlobsTyped P mixG where
     pkgs := fun _ _ _ h => by cases h
     noPkg := fun _ _ _ _ h => by cases h
     pkgFree := fun _ _ _ _ h => by cases h
+    selfOwn := fun _ _ _ h => by cases h
     armed := fun _ _ _ h => by cases h
     shares := fun _ _ _ _ h => by cases h
     blocks := fun k bl hk => by
       rcases mixB_some hk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-      · refine ⟨rfl, rfl, fun p hp => ?_, .inl rfl, ?_, rfl⟩
+      · refine ⟨rfl, .inl rfl, fun p hp => ?_, .inl rfl, ?_, rfl⟩
         · cases hp; exact ⟨.int, fun u k' q ha => by cases ha⟩
         · exact ⟨fun _ _ => .inl rfl, fun h => (by cases h), fun h => (by cases h)⟩
-      · refine ⟨rfl, rfl, fun p hp => ?_, .inl rfl, ?_, rfl⟩
+      · refine ⟨rfl, .inl rfl, fun p hp => ?_, .inl rfl, ?_, rfl⟩
         · cases hp
           refine ⟨.cell, fun u k' q ha => ?_⟩
           cases ha

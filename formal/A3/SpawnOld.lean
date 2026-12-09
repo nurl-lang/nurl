@@ -510,25 +510,25 @@ theorem Redex.plug {s r : Stmt} {K : Stmt → Stmt} (hR : Redex s K r) {P : Prog
     intro ξ Γ F Δ ht hi
     generalize hS : Stmt.scopeD x f s = S at ht hi
     induction ht with
-    | scopeD hxE hxF hs hpx hKO hWd hNd hΔd hself hfd _ =>
+    | scopeD hxE hxF hs hpx hKO hWd hNd hΔd hself hfd hsd _ =>
       cases hS
       have hsp' : (K r').spine = s.spine := by rw [Redex.spine_eq h hsp, ← Redex.eq h]
       obtain ⟨Ex, tx, hx, hmo, hrest⟩ := hxE
       exact StmtT.scopeD ⟨Ex, tx, hx, hmo, hrest⟩ hxF
         (ih hsp hkv hhole _ _ _ _ hs ((Inv.scopeD_iff.mp hi).scopeIn hx (by rw [hmo]; simp))) hpx
-        (by rw [hsp']; exact hKO) hWd hNd hΔd hself hfd
+        (by rw [hsp']; exact hKO) hWd hNd hΔd hself hfd hsd
     | sub hw _ ho ih0 => exact StmtT.sub hw (ih0 hS (hi.weaker hw)) ho
     | _ => cases hS
   | @scopeL k t x s r K h ih =>
     intro ξ Γ F Δ ht hi
     generalize hS : Stmt.scopeL k t x s = S at ht hi
     induction ht with
-    | scopeL hxE hxF hs hpx hKO hWd hNd hfd _ =>
+    | scopeL hxE hxF hs hpx hKO hWd hNd hfd hsd _ =>
       cases hS
       have hsp' : (K r').spine = s.spine := by rw [Redex.spine_eq h hsp, ← Redex.eq h]
       obtain ⟨Ex, hx, hnrb, hty, hdl⟩ := hxE
       exact StmtT.scopeL ⟨Ex, hx, hnrb, hty, hdl⟩ hxF (ih hsp hkv hhole _ _ _ _ hs (hi.scopeLIn hx hnrb)) hpx
-        (by rw [hsp']; exact hKO) hWd hNd hfd
+        (by rw [hsp']; exact hKO) hWd hNd hfd hsd
     | sub hw _ ho ih0 => exact StmtT.sub hw (ih0 hS (hi.weaker hw)) ho
     | _ => cases hS
   | @block s r K _ ih =>
@@ -593,7 +593,7 @@ theorem drops_typed {P : Prog} {Γ0 : Ctx} {F : List Var} {fn : Fn} {args : List
       (∀ a ∈ as, Γc a = some (argE Γ0 a) ∧ (argE Γ0 a).live = true ∧ (argE Γ0 a).mode = .own ∧
         a ∉ F ∧ NoPin Γc a ∧ (argE Γ0 a).ty.holdsDtor = false) →
       (∀ a ∈ as, DtorSafe Γc .replace false a) →
-      (∀ a ∈ as, ∀ a' ∈ as, a ≠ a' → ∀ d ∈ (argE Γ0 a').vdeps, d.root ≠ a) →
+      (∀ a ∈ as, ∀ a' ∈ as, ∀ d ∈ (argE Γ0 a').vdeps, d.root ≠ a) →
       Γc x = none → CtxWF Γc → NoPin Γc x →
       StmtT P ξ (callPostAux Γ0 fn args ps as i Γc) F L Δ → StmtT P ξ Γc F (dropSeq x as L) Δ := by
   intro ps
@@ -631,13 +631,14 @@ theorem drops_typed {P : Prog} {Γ0 : Ctx} {F : List Var} {fn : Fn} {args : List
         have ha'a : a' ≠ a := fun e => hnd'.1 (e ▸ ha')
         obtain ⟨hca', hl', hmo', haF', hpa', hnda'⟩ := hargs a' (List.mem_cons_of_mem _ ha')
         refine ⟨?_, hl', hmo', haF', noPin_of_rbFrom hrb hpa', hnda'⟩
-        have hno := hdep a List.mem_cons_self a' (List.mem_cons_of_mem _ ha') (Ne.symm ha'a)
+        have hno := hdep a List.mem_cons_self a' (List.mem_cons_of_mem _ ha')
         simp [A2.setE, upd_ne _ _ ha'a, A2.kill, hca', killE_nohit hno]
       -- `a` moves into `x`, and `x`'s scope ends
       have hlet : StmtT P ξ Γc F (.letv x (.var a) .skip)
           (A2.setE (A2.kill .replace false a Γc) a { argE Γ0 a with live := false, dtor := false }) := by
         have h := StmtT.letv (ξ := ξ) (P := P) (s := .skip) rfl hx hxF
-          (RhsT.moveOwn hca hl (Or.inl hmo) haF hpa (hds0 a List.mem_cons_self))
+          (RhsT.moveOwn hca hl (Or.inl hmo) haF hpa (hds0 a List.mem_cons_self)
+            (fun d hd _ => hdep a List.mem_cons_self a List.mem_cons_self d (List.mem_append_right _ hd)))
           StmtT.skip ⟨noPin_of_rbFrom (hrb.trans (rbFrom_setE _ (by simp))) hnx,
             (DtorSafe.of_fresh hwf1 hx1 _ _).setE_off rfl, (DbindSafe.of_fresh hwf1 hx1).setE_off rfl⟩
           (fun _ => hnda)
@@ -653,7 +654,7 @@ theorem spawn_fn {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hS : SpawnOK
   obtain ⟨fn', hf', hres, hall⟩ := hS f hsp
   rw [hf] at hf'; cases hf'
   refine ⟨hres, ?_, hall⟩
-  obtain ⟨_, _, _, _, hro, _⟩ := hP fn (List.mem_of_getElem? hf)
+  obtain ⟨_, _, _, _, _, hro, _⟩ := hP fn (List.mem_of_getElem? hf)
   cases h : fn.resOwn with
   | false => rfl
   | true => have := hro h; rw [hres] at this; cases this
@@ -699,8 +700,8 @@ theorem spawn_hole {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hS : Spawn
       intro a ha
       obtain ⟨i, hi', rfl⟩ := mem_args ha
       exact (hds.1 i (hlen ▸ hi')).1 (hsk i (hlen ▸ hi'))
-    have hdep : ∀ a ∈ args, ∀ a' ∈ args, a ≠ a' → ∀ d ∈ (argE Γ a').vdeps, d.root ≠ a := by
-      intro a ha a' ha' _ d hd hda
+    have hdep : ∀ a ∈ args, ∀ a' ∈ args, ∀ d ∈ (argE Γ a').vdeps, d.root ≠ a := by
+      intro a ha a' ha' d hd hda
       obtain ⟨i, hi', rfl⟩ := mem_args ha
       obtain ⟨j, hj', rfl⟩ := mem_args ha'
       have hip : i < fn.params.length := hlen ▸ hi'
@@ -755,11 +756,24 @@ theorem spawn_hole {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hS : Spawn
         (A2.setE (callPost Γ fn args) x (callRes Γ fn args)) :=
       RSetup.PW.weaker (hPW.setE hEW) (CtxWF.add h.postwf hx1 (fun _ _ r hr => h.reswf r hr))
         h.resnames
+        -- (AGORA-1159: a spawn's call changes no argument, so it keeps no
+        -- binding reaching itself)
+        (noSelf_add h.postwf (callPost_noSelf_of hP hc' hi.wf hi.noSelf
+          fun fn' hf' _ _ _ _ _ _ _ i b t hp => by
+            rw [hf] at hf'; cases hf'
+            have hsi := hsk i (List.getElem?_eq_some_iff.mp hp).1
+            rw [(List.getElem?_eq_some_iff.mp hp).2] at hsi; cases hsi)
+          hx1 (fun _ _ r hr => h.reswf r hr)).newNoReach
     have hlast : StmtT P ξ (callPostAux Γ fn args fn.params args 0 Γ) F (.letv x (.expr (.lit 0)) k)
         (exitScope x Δ) :=
       StmtT.letv hsrc hGx hxF (RhsT.expr ExprT.lit) (StmtT.weakenIn hW hk) hpin
     exact drops_typed (L := .letv x (.expr (.lit 0)) k) hsrc hxF fn.params args 0 Γ
       (fun q hq => (hall q hq).1) hlen.symm hnd hargs' hdsa hdep hx hi.wf hnx hlast
+  -- AGORA-1174: a kept call's result is owned, a spawned one's is not
+  | letcallk _ _ _ _ hkc =>
+    cases hS'
+    obtain ⟨fn', hf', hro', _⟩ := hkc
+    rw [hf] at hf'; cases hf'; rw [hro] at hro'; cases hro'
   | sub hw _ ho ih0 => exact StmtT.sub hw (ih0 hS' (hi.weaker hw)) ho
   | _ => cases hS'
 
@@ -918,6 +932,7 @@ theorem letcall_call {P : Prog} {m : Mem} {Γ : Ctx} {F : List Var} {x f : Nat} 
   generalize hS : Stmt.letcall x f args k = S at ht hi
   induction ht with
   | letcall _ _ _ hc _ _ _ _ _ => cases hS; exact ⟨_, _, _, hc, hi.toMInv⟩
+  | letcallk _ _ _ hc _ _ _ _ _ => cases hS; exact ⟨_, _, _, hc, hi.toMInv⟩
   | sub hw _ _ ih0 => exact ih0 hS (hi.weaker hw)
   | _ => cases hS
 
@@ -937,6 +952,7 @@ theorem letcall_src {P : Prog} {Γ : Ctx} {F : List Var} {x f : Nat} {args : Lis
   generalize hS : Stmt.letcall x f args k = S at ht
   induction ht with
   | letcall hsrc _ _ _ _ _ => cases hS; exact hsrc
+  | letcallk hsrc _ _ _ _ _ => cases hS; exact hsrc
   | sub _ _ _ ih0 => exact ih0 hS
   | _ => cases hS
 
@@ -1040,7 +1056,7 @@ theorem spawnFail_ok {P : Prog} {m : Mem} {s : Stmt} (hok : ThreadOK P m s) {K :
   have ht' := hR.plug hsp (fun v h => by simpa [Stmt.killVars] using h) (fun _ Γ0 F0 Δ0 h0 hi0 =>
     StmtT.seq (letcall_src h0)
       (StmtT.panic hi0.wf hi0.names (fun _ => rfl) (fun _ E h => ⟨E, h, rfl, rfl, fun _ => rfl⟩)
-        (DKeep.refl _ _) (DStay.refl _ _) id) h0) _ Γ F Δ ht hi
+        (DKeep.refl _ _) (DStay.refl _ _) id id) h0) _ Γ F Δ ht hi
   have hi' : Inv m Γ F (K (.seq .panic (.letcall x f args k))) :=
     hi.respine hsp' (hR.vars_sub fun v hv => by simpa [Stmt.vars] using hv)
       (hR.catchOK hsp trivial hi.catchOK) (hR.pinOK hsp trivial hi.pinIn) (hR.dtorPinOK hsp trivial hi.dtorIn)
@@ -1052,7 +1068,8 @@ theorem spawnFail_ok {P : Prog} {m : Mem} {s : Stmt} (hok : ThreadOK P m s) {K :
 
 /-- **What moves to the new thread**: one value per parameter, each of its
     parameter's type, each the tree its argument owned, no two sharing an
-    address. -/
+    address, and (AGORA-1179) none viewing itself: a parameter's type holds
+    no view (`SpawnOK`). -/
 theorem spawn_args {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hS : SpawnOK P spawn)
     {m : Mem} {s : Stmt} (hok : ThreadOK P m s) {K : Stmt → Stmt} {x f : Nat} {args : List Var} {k : Stmt}
     {fn : Fn} {vs : List Val} {st' : Var → Option Slot}
@@ -1066,7 +1083,8 @@ theorem spawn_args {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hS : Spawn
     (∀ (j : Nat) (v : Val), vs[j]? = some v →
       ∃ a, args[j]? = some a ∧ m.st a = some ⟨true, some v⟩) ∧
     (∀ (j k : Nat) (v w : Val), j ≠ k → vs[j]? = some v → vs[k]? = some w →
-      ∀ i ∈ v.ids, i ∉ w.ids) := by
+      ∀ i ∈ v.ids, i ∉ w.ids) ∧
+    (∀ v ∈ vs, SelfFree v) := by
   obtain ⟨Γ, F, Δ, ht, hi, -, -, -⟩ := hok
   obtain ⟨_, Γh, Fh, Δh, hth, hih⟩ := hR.typed _ Γ F Δ ht hi
   obtain ⟨Γ0, E, Γ1, hc, hm0⟩ := letcall_call hth hih
@@ -1088,7 +1106,7 @@ theorem spawn_args {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hS : Spawn
     rw [hEa] at hE'; cases hE'
     rw [← hty]; exact ⟨hw, hsh⟩
   refine ⟨hmv.length.trans hlen, fun j v pt hv hpt => (hval j v pt hv hpt).1,
-    fun j v pt hv hpt => (hval j v pt hv hpt).2, hmv.get, fun j k v w hjk hv hw => ?_⟩
+    fun j v pt hv hpt => (hval j v pt hv hpt).2, hmv.get, fun j k v w hjk hv hw => ?_, fun v hv => ?_⟩
   · obtain ⟨a, ha, hav⟩ := hmv.get j v hv
     obtain ⟨b, hb, hbw⟩ := hmv.get k w hw
     have hab : a ≠ b := by
@@ -1096,20 +1114,26 @@ theorem spawn_args {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hS : Spawn
       have hjl : j < args.length := (List.getElem?_eq_some_iff.mp ha).1
       exact hjk ((List.Nodup.getElem?_inj hjl hmv.nodup).mp (ha.trans hb.symm))
     exact hi.heap.disj a b v w hab hav hbw
+  · -- of a type that holds no view, it has none
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hv
+    have hjl : j < fn.params.length := by
+      rw [← hlen, ← hmv.length]; exact (List.getElem?_eq_some_iff.mp hj).1
+    have hpt : fn.params[j]? = some fn.params[j] := List.getElem?_eq_getElem hjl
+    have hhv := (hall _ (List.mem_of_getElem? hpt)).2.1
+    exact fun d o l hs => absurd hs ((hval j v _ hj hpt).1.noView hhv)
 
 /-- What the new thread's facts need of each moved tree, from the spawner's:
-    its addresses are distinct, live and below `nid`, it views none of its
-    own buffers, its packages' captures are well-formed and its packages
+    its addresses are distinct, live and below `nid`, its packages' captures are well-formed and its packages
     name code of their signature. -/
 theorem moved_trees {P : Prog} {m : Mem} {s : Stmt} (hok : ThreadOK P m s) {args : List Var}
     {vs : List Val} {st' : Var → Option Slot} (hmv : MoveArgs m.st args vs st') :
-    ∀ v ∈ vs, v.ids.Nodup ∧ SelfFree v ∧ (∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid) ∧
+    ∀ v ∈ vs, v.ids.Nodup ∧ (∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid) ∧
       PkgsOK v ∧ PkgOK P v := by
   obtain ⟨Γ, F, Δ, -, hi, hcd, -, -⟩ := hok
   intro v hv
   obtain ⟨j, hj, hjv⟩ := List.getElem_of_mem hv
   obtain ⟨a, -, hav⟩ := hmv.get j v (by rw [List.getElem?_eq_getElem hj, hjv])
-  exact ⟨hi.heap.nodup a v hav, hi.heap.self a v hav, hi.heap.alloc a v hav, hi.pkgs a _ v hav rfl,
+  exact ⟨hi.heap.nodup a v hav, hi.heap.alloc a v hav, hi.pkgs a _ v hav rfl,
     (memCodes_iff.mp hcd).1 a true v hav⟩
 
 /-- A3.5c: **a spawn of a typed thread moves no trait object but one whose box

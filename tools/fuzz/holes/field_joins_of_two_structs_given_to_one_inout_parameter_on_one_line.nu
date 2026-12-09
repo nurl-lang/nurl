@@ -1,4 +1,4 @@
-// map: §7.6 | A2 | rejected | - | AGORA-959 guard: two field joins handed to one `inout` parameter on one line stay refused
+// map: §7.6 | A2 | runs-clean | - | AGORA-959 guard: two field joins handed to one `inout` parameter on one line stay refused — the ownership engine, the default since AGORA-877, accepts it (safe: path-precise, the two joins reach distinct fields); `--walk-decides` refuses it
 // AGORA-959: refused as on main c4c0f350 (the move check reads each branch store as a borrow handed over); ncore's rules accept it, a precision gap listed in disagree.tsv
 $ `stdlib/core/string.nu`
 

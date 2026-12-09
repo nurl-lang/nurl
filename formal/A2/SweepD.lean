@@ -204,6 +204,14 @@ theorem TopOrphan.ty {R : Val → Prop} {B : Nat → Option Blk} {k : Nat} (h : 
   obtain ⟨n, f, u, p, kd, hkd, hp⟩ := h.1.1
   rw [hk] at hp; cases hp; exact ⟨hkd, by simp⟩
 
+/-- AGORA-1179: a marked block holds no views: a self-viewing payload owns
+    no destructor value, so its block is never pinned. -/
+theorem Blk.ViewsOK.mark {B B' : Nat → Option Blk} {bl : Blk} (h : bl.ViewsOK B)
+    (hfree : bl.kind ≠ .dead → bl.ty.dtorFree = false) : bl.mark.ViewsOK B' := by
+  rcases h with h | ⟨ha, _, hd, _⟩
+  · exact Or.inl h
+  · rw [hfree (by rw [ha]; simp)] at hd; cases hd
+
 /-- A pinned block is of a destructor type. -/
 theorem Pinned.arc_ty {R : Val → Prop} {B : Nat → Option Blk} {k : Nat} (h : Pinned R B k) {bl : Blk}
     (hk : B k = some bl) (_ : bl.kind ≠ .dead) : bl.ty.dtorFree = false := by
@@ -219,7 +227,6 @@ theorem HeapOK.sweepDR (hh : HeapOK m) : HeapOK ((m.sweepDR R)) where
     refine ⟨sweepAllocD_true.mpr ⟨ha, ?_⟩, hlt⟩
     rintro ⟨k, bl, hk, _, _, hik⟩
     exact hh.notPay h hi ⟨k, bl, hk, hik⟩
-  self x t h := hh.self x t h
   blk k bl hk := by
     -- the block it comes from, which owns the same addresses
     have hsrc : ∃ bl0, m.blk k = some bl0 ∧ bl.tree = bl0.tree ∧
@@ -257,10 +264,10 @@ theorem MInv.sweepDR (hR : ∀ v, m.vals v → R v) {Γ : Ctx} (hi : MInv m Γ) 
   refine hi1.grow rfl hi.heap.sweepDR (Nat.le_refl _) hle fun k bl hk => ?_
   rcases sweepBlkD_some hk with ⟨hk0, hr⟩ | ⟨bl0, hk0, _, hp, rfl⟩
   · obtain ⟨h1, h2, h3, h4⟩ := hi1.blocks k bl (Mem.sweepR_blk.mpr ⟨hk0, hr⟩)
-    exact ⟨h1, h2, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.grow hle⟩, h4⟩
+    exact ⟨h1, h2.blkLe hle, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.grow hle⟩, h4⟩
   · obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hi.blocks k bl0 hk0
     have hkd := hp.kind hk0
-    refine ⟨h1, h2, fun p hpay => ⟨(h3 p hpay).1, ?_⟩, ?_, h5.mark hkd (hp.arc_ty hk0), h6⟩
+    refine ⟨h1, h2.mark (hp.arc_ty hk0), fun p hpay => ⟨(h3 p hpay).1, ?_⟩, ?_, h5.mark hkd (hp.arc_ty hk0), h6⟩
     · exact (((h3 p hpay).2.sweep (hp.kept hk0 hpay))).grow hle
     · rcases h4 with h | h
       · -- Agora #755: a lock block marked holds a destructor value that
@@ -343,8 +350,8 @@ theorem Mem.sweepD_empty (h : ∀ x o v, m.st x ≠ some ⟨o, some v⟩) (hn : 
     m.sweepD.blk k = none := by
   -- a root of the marking sweep is a pinned block's payload, and that block is left an orphan
   have hroot : ∀ v, RootsD m.vals m.blk v → False := by
-    rintro v ((⟨x, o, hx⟩ | ⟨k0, n, f, u, hk0⟩) | ⟨k0, n, f, u, kd, htop, hk0⟩)
-    · exact h x o v hx
+    rintro v ((⟨x, sl, hx, hro⟩ | ⟨k0, n, f, u, hk0⟩) | ⟨k0, n, f, u, kd, htop, hk0⟩)
+    · rcases hro with rfl | ⟨w, _, _, _, rfl, _, _⟩ <;> exact h x _ _ hx
     · have hp : Pinned m.vals m.blk k0 := Or.inr ⟨n, f, u, v, hk0⟩
       by_cases hr : Reached (RootsD m.vals m.blk) m.blk k0
       · exact hn ⟨k0, n, f, u, v, sweepBlkD_reached hk0 hr⟩
@@ -379,9 +386,9 @@ theorem Reached.none_refers {R : Val → Prop} {B : Nat → Option Blk} {k : Nat
 
 /-- **A share a slot holds keeps its block as it was** (the witness's first
     drop: the clone's scope ends, the other share is still in a slot). -/
-theorem Mem.sweepD_keeps {k : Nat} {bl : Blk} (hk : m.blk k = some bl) {x : Var} {o : Bool} {v : Val}
-    (hx : m.st x = some ⟨o, some v⟩) (hr : Refers m.blk v k) : m.sweepD.blk k = some bl :=
-  sweepBlkD_reached hk (.root (Or.inl (Or.inl ⟨x, o, hx⟩)) hr)
+theorem Mem.sweepD_keeps {k : Nat} {bl : Blk} (hk : m.blk k = some bl) {x : Var} {v : Val}
+    (hx : m.st x = some ⟨true, some v⟩) (hr : Refers m.blk v k) : m.sweepD.blk k = some bl :=
+  sweepBlkD_reached hk (.root (Or.inl (Or.inl ⟨x, _, hx, Or.inl rfl⟩)) hr)
 
 /-- Agora #831: a block whose payload the marking sweep reads as a root of
     its top-orphan test when no root reaches it: an `arc` or a lock block of
@@ -462,7 +469,10 @@ theorem Mem.sweepD_marks {k n f : Nat} {u : Ty} {p : Val} {kd : BKind} (hkd : kd
     (hv : ∀ x o v, m.st x = some ⟨o, some v⟩ → ¬ Refers m.blk v k)
     (hb : ∀ k' bl', m.blk k' = some bl' → ¬ Refers m.blk bl'.keeps k) :
     m.sweepD.blk k = some ⟨Ty.nest n (.dtor f u), .dead, some p⟩ :=
-  sweepBlkD_marks (CutOff.one (fun _ ⟨x, o, hx⟩ => hv x o _ hx) hb) hkd hk rfl
+  sweepBlkD_marks (CutOff.one (fun _ ⟨x, sl, hx, hro⟩ hr => by
+    obtain ⟨w, hw, hrw⟩ := hro.refers hr
+    obtain ⟨o, val⟩ := sl; simp only at hw; subst hw
+    exact hv x o w hx hrw) hb) hkd hk rfl
 
 /-- **Agora #831: ... and so is one cut off from the slots together with
     blocks that still refer to it** (`CutOff`): a lock block whose last
@@ -475,5 +485,45 @@ theorem Mem.sweepD_marks_cut {U : Nat → Prop} (hc : CutOff m.vals m.blk U) {k 
   sweepBlkD_marks hc hkd hk hU
 
 end
+
+/-! ### Chains through the marked blocks -/
+
+/-- What a value refers to among the marking sweep's blocks, it referred to
+    before: a kept block is as it was, and a marked one is read by no one. -/
+theorem Refers.of_sweepBlkD {R : Val → Prop} {B : Nat → Option Blk} {v : Val} {k : Nat}
+    (h : Refers (sweepBlkD R B) v k) : Refers B v k := by
+  rcases h with h | ⟨bl, hk, h⟩
+  · exact .inl h
+  · rcases sweepBlkD_some hk with ⟨hk0, _⟩ | ⟨bl0, _, _, _, rfl⟩
+    · exact .inr ⟨bl, hk0, h⟩
+    · exact absurd h.1 (by simp)
+
+/-- ... so what a set of roots reaches among them, it reached before. -/
+theorem Reached.of_sweepBlkD {R' R : Val → Prop} {B : Nat → Option Blk} {k : Nat}
+    (h : Reached R' (sweepBlkD R B) k) : Reached R' B k := by
+  induction h with
+  | root hv hr => exact .root hv (Refers.of_sweepBlkD hr)
+  | pay _ hk hr ih =>
+    rcases sweepBlkD_some hk with ⟨hk0, _⟩ | ⟨bl0, hk0, _, _, rfl⟩
+    · exact .pay ih hk0 (Refers.of_sweepBlkD hr)
+    · exact .pay ih hk0 (by simpa [Blk.keeps] using Refers.of_sweepBlkD hr)
+
+/-- What roots among the marking sweep's reach, they reach among its blocks:
+    the chains run through blocks it keeps as they were. -/
+theorem Reached.sweepBlkD {R' R : Val → Prop} {B : Nat → Option Blk} (hR : ∀ v, R' v → RootsD R B v)
+    {k : Nat} (h : Reached R' B k) : Reached R' (sweepBlkD R B) k := by
+  induction h with
+  | root hv hr =>
+    rename_i v k
+    refine .root hv ?_
+    rcases hr with h | ⟨bl, hk, h⟩
+    · exact Or.inl h
+    · exact Or.inr ⟨bl, sweepBlkD_reached hk (.root (hR _ hv) (Or.inr ⟨bl, hk, h⟩)), h⟩
+  | pay hr' hk hr ih =>
+    rename_i k k' bl
+    refine .pay ih (sweepBlkD_reached hk (hr'.roots hR)) ?_
+    rcases hr with h | ⟨bl', hk', h⟩
+    · exact Or.inl h
+    · exact Or.inr ⟨bl', sweepBlkD_reached hk' (.pay (hr'.roots hR) hk (Or.inr ⟨bl', hk', h⟩)), h⟩
 
 end A2

@@ -133,3 +133,18 @@
   buffers, beside its other fields, and forgets them once it is complete
   (probe
   `tools/fuzz/holes/struct_literal_slice_literal_field_before_a_checked_read_under_recover_runs_clean.nu`).
+- **A slice element's destructor that panics no longer drops the elements
+  before it twice** (AGORA-1189, review of github#2697). An owned slice of
+  a type whose drop runs code of the program's own (a `% Drop` inside it, a
+  library handle, a closure) was released by a plain loop over its
+  elements, while the buffer's journal registration still named every
+  element. Under `recover`, a panic in the second element's destructor
+  drained that registration and dropped the slice again from its first
+  element: a double free. This applied to a slice binding at its scope's
+  end and to the temporary a store into a call's slice writes into. The
+  release now passes each element before its destructor runs, and a panic
+  goes on with the elements after it, once each, as a `Vec`'s release
+  does. The buffer's registration then names the block alone, which the
+  drain frees. A slice of elements that run no destructor of the
+  program's own is released by the same loop as before (probe
+  `tools/fuzz/holes/slice_element_destructor_panics_under_recover_runs_clean.nu`).

@@ -23,12 +23,13 @@ theorem inv_emptyGl {s : Stmt} {nv : Nat} (g : Nat → Option Val) (T : Nat → 
   dom _ := rfl
   slot _ _ h := by cases h
   heap := ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => (by cases h), fun _ _ h => (by cases h),
-    fun _ _ h => (by cases h), fun _ _ h => (by cases h), fun _ _ h => (by cases h)⟩
+    fun _ _ h => (by cases h), fun _ _ h => (by cases h)⟩
   nvSt _ h := by cases h
   noInout _ _ _ h := by cases h
   noRegion _ _ h := by cases h
   wf := ⟨fun _ _ h => (by cases h), fun _ _ h => (by cases h), fun _ _ h => (by cases h),
     fun _ _ h => (by cases h)⟩
+  noSelf _ _ h := by cases h
   rootbLive _ _ h := by cases h
   rootbLt _ _ h := by cases h
   names _ _ h := by cases h
@@ -40,6 +41,7 @@ theorem inv_emptyGl {s : Stmt} {nv : Nat} (g : Nat → Option Val) (T : Nat → 
   shares _ _ _ _ h := by cases h
   blocks _ _ h := by cases h
   pkgFree _ _ _ _ h := by cases h
+  selfOwn _ _ _ h := by cases h
   nvS := hv
   nvF _ h := by cases h
   anch _ _ h := by cases h
@@ -88,9 +90,9 @@ theorem GlobsOK.noDead {P : Prog} {G : Globs} (hG : GlobsOK P G) {k : Nat} {bl :
   · refine ⟨.lk u, WFv.lk, fun u' k'' p' ha => ?_⟩
     cases ha
     exact ⟨o, hk'⟩
-  · have hwp : WFv u p ∧ u.holdsView = false := by
+  · have hwp : WFv u p ∧ u.PayViews := by
       have h := hk'.arc (Ty.isGuard_of_hasGuard (Ty.ok_arc_guard htok))
-      exact ⟨((hB k' _ p h rfl).1), (hG.inv.blocks k' _ h).2.1⟩
+      exact ⟨((hB k' _ p h rfl).1), (hG.inv.blocks k' _ h).2.1.payViews⟩
     refine ⟨.arc u, WFv.arc hwp.1 hwp.2, fun u' k'' p' ha => ?_⟩
     cases ha
     exact hk'

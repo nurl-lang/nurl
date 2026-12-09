@@ -15,7 +15,7 @@
 // variable (`own`: a variable an owning slot of the graph stands for), each
 // call's registers (read off the graph's loads), the register an owned call
 // result is made on, and the registers (`R`: the graph's slots that are no
-// variable of the term). The record (`D.Tie.FnEmb`) is checked here first by
+// variable of the term, and each call's). The record (`D.Tie.FnEmb`) is checked here first by
 // a mirror of `D.Tie.FnEmb.ok` that evaluates as Lean's kernel does, so a
 // record goes into Drops.lean only when the kernel will accept it, at a cost
 // this file bounds; a function it finds none for gets no claim, and
@@ -191,6 +191,15 @@ $ `tv_core.nu`
 : i TC_VAR 13
 : i TC_SINK 14
 : i TC_VIEW 15
+: i TC_PUSH 16
+: i TC_FST 17
+: i TC_SND 18
+: i TC_BORROW 19
+: i TC_EDIT 20
+: i TC_PANIC 21
+: i TC_AT 22
+: i TC_SAT 23
+: i TC_INP 24
 
 // Node `n`'s constructor, as one of `TC_*`.
 @ __te_code TeTerm tm i n → i {
@@ -199,15 +208,20 @@ $ `tv_core.nu`
     : ( Slice u ) t ( string_bytes . tm src )
     : i a h
     : i m ( __te_alen tm h )
-    ? | | < m 4 > m 8 != ( slice_byte t a ) 46 { ^ TC_OTHER } {}
+    ? | | < m 3 > m 8 != ( slice_byte t a ) 46 { ^ TC_OTHER } {}
     // (the candidate by length and second byte, then one comparison)
     : i c1 ( slice_byte t + a 1 )
     : i c2 ( slice_byte t + a 2 )
     : ~ i code TC_OTHER
     : ~ s w ``
+    ? & == m 3 == c1 97 { = code TC_AT = w `.at` } {}
     ? == m 4 {
-        ? == c1 115 { = code TC_SEQ = w `.seq` } {}
-        ? == c1 105 { = code TC_ITE = w `.ite` } {}
+        ? & == c1 115 == c2 101 { = code TC_SEQ = w `.seq` } {}
+        ? & == c1 115 == c2 97 { = code TC_SAT = w `.sat` } {}
+        ? & == c1 115 == c2 110 { = code TC_SND = w `.snd` } {}
+        ? == c1 102 { = code TC_FST = w `.fst` } {}
+        ? & == c1 105 == c2 116 { = code TC_ITE = w `.ite` } {}
+        ? & == c1 105 == c2 110 { = code TC_INP = w `.inp` } {}
         ? == c1 110 { = code TC_NEW = w `.new` } {}
         ? == c1 118 { = code TC_VAR = w `.var` } {}
     } {}
@@ -217,6 +231,8 @@ $ `tv_core.nu`
         ? & == c1 108 == c2 101 { = code TC_LETV = w `.letv` } {}
         ? & == c1 108 == c2 111 { = code TC_LOOP = w `.loop` } {}
         ? & == c1 118 == c2 105 { = code TC_VIEW = w `.view` } {}
+        ? & == c1 112 == c2 117 { = code TC_PUSH = w `.push` } {}
+        ? & == c1 101 == c2 100 { = code TC_EDIT = w `.edit` } {}
         ? & == c1 101 == c2 120 {
             ? == ( slice_byte t + a 3 ) 105 { = code TC_EXIT = w `.exit` } { = code TC_EXPR = w `.expr` }
         } {}
@@ -224,8 +240,12 @@ $ `tv_core.nu`
     ? == m 6 {
         ? == c1 119 { = code TC_WHILE = w `.while` } {}
         ? == c1 98 { = code TC_BLOCK = w `.block` } {}
+        ? & == c1 112 == c2 97 { = code TC_PANIC = w `.panic` } {}
     } {}
-    ? == m 7 { ? == c1 97 { = code TC_ASSIGN = w `.assign` } {} } {}
+    ? == m 7 {
+        ? == c1 97 { = code TC_ASSIGN = w `.assign` } {}
+        ? == c1 98 { = code TC_BORROW = w `.borrow` } {}
+    } {}
     ? == m 8 { ? == c1 108 { = code TC_LETCALL = w `.letcall` } {} } {}
     ? == code TC_OTHER { ^ TC_OTHER } {}
     ? ( __te_is tm h w ) { ^ code } {}
@@ -398,7 +418,8 @@ $ `tv_core.nu`
 // What the tag of `m` bytes at byte `k` of `t` (a `.` and its name) is to
 // the scan: 0 nothing it looks at; 1 a statement `SK.ofStmt` has no form
 // for; 2 `.push`, a statement if two numbers follow (one: an `.edit`'s
-// operation, met after its `.edit`); 3 `.letv`; 4 `.assign`. The names are
+// operation, met after its `.edit`); 3 `.letv`; 4 `.assign`; 5 `.edit`
+// (`SK.edit`, its record an assignment's). The names are
 // A2's statements' (A2/Syntax.lean) that no other constructor a body holds
 // shares (an expression's, a type's, an edit's, a mode's): `push` alone
 // does, hence 2.
@@ -413,14 +434,13 @@ $ `tv_core.nu`
             ? ( __te_at t k `.letv` ) { ^ 3 } {}
             ^ ? ( __te_at t k `.letd` ) 1 0
         } {}
-        ? & == c1 101 == c2 100 { ^ ? ( __te_at t k `.edit` ) 1 0 } {}
+        ? & == c1 101 == c2 100 { ^ ? ( __te_at t k `.edit` ) 5 0 } {}
         ? & == c1 103 == c2 105 { ^ ? ( __te_at t k `.give` ) 1 0 } {}
         ^ 0
     } {}
     ? == m 6 {
         ? & == c1 115 == c2 99 { ^ ? ( __te_at t k `.scope` ) 1 0 } {}
         ? & == c1 114 == c2 98 { ^ ? ( __te_at t k `.rbind` ) 1 0 } {}
-        ? & == c1 112 == c2 97 { ^ ? ( __te_at t k `.panic` ) 1 0 } {}
         ? & == c1 99 == c2 97 { ^ ? ( __te_at t k `.callc` ) 1 0 } {}
         ? & == c1 116 == c2 97 { ^ ? ( __te_at t k `.takeB` ) 1 0 } {}
         ^ 0
@@ -475,10 +495,11 @@ $ `tv_core.nu`
 // read through the map names only for a slot tied to `x`: the map has an
 // entry for each slot of the graph, `tv_slot_maps`); or statements
 // whose positions alone outgrow a record of `TE_REC_MAX` bytes. Each
-// `.seq`, `.letv`, `.letcall` and `.assign` of the body has its own
-// positions in the record (`D.Tie.embBX` matches `SK.seq` with `EAE.seq`,
-// a binding with `.bind` over `.scope`, a call's binding with `.bind` over
-// `.scope` over `.seq .skip`, an assignment with `.assign`), whose text
+// `.seq`, `.letv`, `.letcall`, `.assign` and statement `.push` of the body
+// has its own positions in the record (`D.Tie.embBX` matches `SK.seq` with
+// `EAE.seq`, a binding with `.bind` over `.scope`, a call's binding with
+// `.bind` over `.scope` over `.seq .skip`, an assignment or a push with
+// `.assign`), whose text
 // `__te_eae_text` writes in at least 24, 55, 84 and 12 bytes; the pass
 // adds up a little less (`TE_LB_*`). Empty: none found (the body is
 // then read in full, which may still stop). The text
@@ -494,7 +515,7 @@ $ `tv_core.nu`
             : ~ i e + k 1
             ~ & < e z ! ( __te_punct ( slice_byte t e ) ) { = e + e 1 }
             : i kind ( __te_tag_kind t k - e k )
-            : i w ? == kind 3 TE_LB_LET ? == kind 4 TE_LB_ASSIGN ? & == - e k 4 ( __te_at t k `.seq` ) TE_LB_SEQ ? & == - e k 8 ( __te_at t k `.letcall` ) TE_LB_CALL 0
+            : i w ? == kind 3 TE_LB_LET ? | == kind 4 == kind 5 TE_LB_ASSIGN ? & == - e k 4 ( __te_at t k `.seq` ) TE_LB_SEQ ? & == - e k 8 ( __te_at t k `.letcall` ) TE_LB_CALL 0
             ? > w 0 {
                 = lb + lb w
                 ? > lb TE_REC_MAX { ^ ( string_from `its record is too long to state` ) } {}
@@ -505,8 +526,13 @@ $ `tv_core.nu`
                 ^ w
             } {}
             ? == kind 2 {
+                // (a statement `.push x y`, `SK.push`: its record is an
+                // assignment's)
                 : i f ( __te_skip_num t e z )
-                ? & >= f 0 & < f z ( ll_is_digit ( slice_byte t f ) ) { ^ ( string_from `SK.ofStmt does not read its body: a statement .push` ) } {}
+                ? & >= f 0 & < f z ( ll_is_digit ( slice_byte t f ) ) {
+                    = lb + lb TE_LB_ASSIGN
+                    ? > lb TE_REC_MAX { ^ ( string_from `its record is too long to state` ) } {}
+                } {}
             } {}
             ? | == kind 3 == kind 4 {
                 // the right-hand side: after the variable, `(.<tag>` or `.<tag>`
@@ -515,7 +541,7 @@ $ `tv_core.nu`
                 ? & >= f 0 & < f z == ( slice_byte t f ) 46 {
                     : ~ i g + f 1
                     ~ & < g z ! ( __te_punct ( slice_byte t g ) ) { = g + g 1 }
-                    : b ok ? == kind 3 | | | ( __te_at t f `.new ` ) ( __te_at t f `.expr ` ) ( __te_at t f `.var ` ) ( __te_at t f `.view ` ) | ( __te_at t f `.expr ` ) ( __te_at t f `.var ` )
+                    : b ok ? == kind 3 | | | ( __te_at t f `.new ` ) ( __te_at t f `.expr ` ) ( __te_at t f `.var ` ) | | | ( __te_at t f `.view ` ) ( __te_at t f `.fst ` ) ( __te_at t f `.snd ` ) | | ( __te_at t f `.borrow ` ) ( __te_at t f `.at ` ) ( __te_at t f `.sat ` ) | ( __te_at t f `.expr ` ) ( __te_at t f `.var ` )
                     ? ! ok {
                         : String w ( string_from ? == kind 3 `SK.ofStmt does not read its body: a binding of ` `SK.ofStmt does not read its body: an assignment of ` )
                         ( string_push_str w ( string_data ( string_substr text f - g f ) ) )
@@ -580,6 +606,19 @@ $ `tv_core.nu`
 : i SKN_ASGE 11
 : i SKN_ASGV 12
 : i SKN_LOOP 13
+// `vec_push x y` (`SK.push`): an element that owns nothing appended in place
+: i SKN_PUSH 14
+// a change of a `Vec`'s elements through a borrow (`SK.edit`): `x` the
+// borrow, `y` the element taken in (-1: none, a truncation); the owner's
+// slot keeps its block, as a push's does
+: i SKN_EDIT 15
+// `panic` (`SK.panic`): no run through it ends normally, so it is placed
+// anywhere, as an empty body is (`EAE.skip`)
+: i SKN_PANIC 16
+// an `in` parameter's scope (`SK.rbind`): a borrow bound for the call; no
+// exit leaves it, so its body is in the same blocks, and its end is a
+// borrowing slot's
+: i SKN_RBIND 17
 
 // The body's nodes. A binding's body is a `scope` node of its variable (a
 // call's, a scope over `seq skip k`), as `D.Tie.embBX` reads it.
@@ -611,11 +650,29 @@ $ `tv_core.nu`
     ^ -1
 }
 
+// The variables expression node `n` reads (`A2.Expr.vars`), pushed onto
+// `o`: a `.var`, `.len`, `.slen` or `.isl` names one, the rest read their
+// parts'.
+@ __te_evars TeTerm tm i n ( Vec i ) o → v {
+    ? ! ( __te_isgrp tm n ) { ^ } {}
+    : String c ( __te_ctor tm n )
+    ? | | | ( string_eq c ( string_from `.var` ) ) ( string_eq c ( string_from `.len` ) )
+    ( string_eq c ( string_from `.slen` ) ) ( string_eq c ( string_from `.isl` ) ) {
+        ( vec_push [i] o ( __te_num tm ( __te_kid tm n 1 ) ) )
+        ^
+    } {}
+    : ( Vec i ) ks ( __te_kids tm n )
+    : i nk ( vec_len [i] ks )
+    : ~ i k 1
+    ~ < k nk { ( __te_evars tm ( vec_at [i] ks k ) o ) = k + k 1 }
+}
+
 // Statement node `n` of `tm` as a body node; -1 (`why` says what it met)
 // where `SK.ofStmt` is `none`.
 @ __te_sk_of TeTerm tm TeSk sk i n → i {
     : i c ( __te_code tm n )
     ? == c TC_SKIP { ^ ( __te_sk_node sk SKN_SKIP 0 0 0 ( vec_new [i] ) -1 -1 ) } {}
+    ? == c TC_PANIC { ^ ( __te_sk_node sk SKN_PANIC 0 0 0 ( vec_new [i] ) -1 -1 ) } {}
     ? | == c TC_SEQ == c TC_ITE {
         : i o ? == c TC_SEQ 1 2
         : i ra ( __te_sk_of tm sk ( __te_kid tm n o ) )
@@ -632,9 +689,11 @@ $ `tv_core.nu`
         : ~ i y 0
         ? == rc TC_NEW { = kind SKN_LETNEW } {}
         ? == rc TC_EXPR { = kind SKN_LETEXPR } {}
-        // (a view, `SK.letView`, is checked as an expression's binding is:
-        // the same ideal chunk, `put x`, and a slot that owns nothing)
-        ? == rc TC_VIEW { = kind SKN_LETEXPR } {}
+        // (a lent binding, `SK.letLend`: a view, a field read, a borrow, an
+        // element (`.at`, `.sat`: out of range, a panic), is
+        // checked as an expression's binding is: the same ideal chunk,
+        // `put x`, and a slot that owns nothing)
+        ? | | | | | == rc TC_VIEW == rc TC_FST == rc TC_SND == rc TC_BORROW == rc TC_AT == rc TC_SAT { = kind SKN_LETEXPR } {}
         ? == rc TC_VAR {
             = kind SKN_LETVAR
             = y ( __te_num tm ( __te_kid tm r 1 ) )
@@ -695,6 +754,28 @@ $ `tv_core.nu`
         ( string_push_str w ( string_data ( __te_ctor tm r ) ) )
         ^ ( __te_sk_fail sk w )
     } {}
+    ? == c TC_PUSH {
+        : i x ( __te_num tm ( __te_kid tm n 1 ) )
+        : i y ( __te_num tm ( __te_kid tm n 2 ) )
+        ? | < x 0 < y 0 { ^ ( __te_sk_fail sk ( string_from `a push that does not read` ) ) } {}
+        ^ ( __te_sk_node sk SKN_PUSH x y 0 ( vec_new [i] ) -1 -1 )
+    } {}
+    ? == c TC_EDIT {
+        // `.edit b x e`: `e` is `.push y`, `.trunc i` or `.set i y`
+        : i x ( __te_num tm ( __te_kid tm n 2 ) )
+        : i en ( __te_kid tm n 3 )
+        : String ec ( __te_ctor tm en )
+        : ~ i y -1
+        : ~ b ok F
+        ? ( string_eq ec ( string_from `.push` ) ) { = y ( __te_num tm ( __te_kid tm en 1 ) ) = ok >= y 0 } {}
+        ? ( string_eq ec ( string_from `.set` ) ) { = y ( __te_num tm ( __te_kid tm en 2 ) ) = ok >= y 0 } {}
+        ? ( string_eq ec ( string_from `.trunc` ) ) { = ok T } {}
+        ? | < x 0 ! ok { ^ ( __te_sk_fail sk ( string_from `an edit that does not read` ) ) } {}
+        // (the variables its index reads, `Edit.vars`, kept as its `args`)
+        : ( Vec i ) iv ( vec_new [i] )
+        ? ! ( string_eq ec ( string_from `.push` ) ) { ( __te_evars tm ( __te_kid tm en 1 ) iv ) } {}
+        ^ ( __te_sk_node sk SKN_EDIT x y 0 iv -1 -1 )
+    } {}
     : String w ( string_from `a statement ` )
     ( string_push_str w ( string_data ( __te_ctor tm n ) ) )
     ^ ( __te_sk_fail sk w )
@@ -703,7 +784,7 @@ $ `tv_core.nu`
 // `D.Tie.SK.noNormal`.
 @ __te_no_normal TeSk sk i n → b {
     : i k ( vec_at [i] . sk kind n )
-    ? | == k SKN_EXIT == k SKN_LOOP { ^ T } {}
+    ? | | == k SKN_EXIT == k SKN_LOOP == k SKN_PANIC { ^ T } {}
     ? == k SKN_SEQ { ^ | ( __te_no_normal sk ( vec_at [i] . sk a n ) ) ( __te_no_normal sk ( vec_at [i] . sk b n ) ) } {}
     ? == k SKN_ITE { ^ & ( __te_no_normal sk ( vec_at [i] . sk a n ) ) ( __te_no_normal sk ( vec_at [i] . sk b n ) ) } {}
     ? | | | | == k SKN_SCOPE == k SKN_LETNEW == k SKN_LETEXPR == k SKN_LETVAR == k SKN_LETCALL {
@@ -1218,6 +1299,7 @@ $ `tv_core.nu`
 : i EAN_BLOCK 6
 : i EAN_EXIT 7
 : i EAN_ASSIGN 8
+: i EAN_ITEP 9
 
 // The graph (in the term's variables), what the checks decide, the
 // positions' nodes (`D.Tie.EAE`), the blocks' landings while their end is
@@ -1437,7 +1519,7 @@ $ `tv_core.nu`
     ~ <= t0 ns {
         ? wantk {
             : TePos e0 ( __te_ch_pos c st ai ak t0 )
-            ( vec_push [b] chk & == . e0 bi wi == . e0 bk wk )
+            ( vec_push [b] chk | & == . e0 bi wi == . e0 bk wk & == 1 ( vec_at [i] . c ctr 4 ) ( __te_ret_eq c wi wk . e0 bi . e0 bk ) )
         } { ( vec_push [b] chk F ) }
         = t0 + t0 1
     }
@@ -1466,7 +1548,9 @@ $ `tv_core.nu`
             : ~ i ne 0
             ? > cur 0 { = ne ( vec_at [i] . st ne - cur 1 ) } {}
             : TePos e ( __te_ch_pos c st ai ak cur )
-            : b at | ! want & == . e bi wi == . e bk wk
+            : b at0 & == . e bi wi == . e bk wk
+            : b ateq & == 1 ( vec_at [i] . c ctr 4 ) ( __te_ret_eq c wi wk . e bi . e bk )
+            : b at | ! want | at0 ateq
             : b kept | ! wantk ( vec_at [b] . shs kept cur )
             ? & at kept {
                 : ( Vec TvOp ) qq ( vec_new [TvOp] )
@@ -1546,6 +1630,51 @@ $ `tv_core.nu`
 }
 
 // The call of binding `x`: its index among the calls, -1: none yet.
+// `D.Tie.SK.callsB`, mirrored over the body's nodes from `root`: each
+// binding's own bit as its kind asks (a new value owns, an expression's or a
+// borrow's does not, a variable's is its source's, a call's result is the
+// callee's), an assignment's and an element's as `SK.Calls` asks, and each
+// call's registers one per argument, distinct and among `rr`.
+@ __te_calls_ok TeCtx c TeSk sk i root ( Vec i ) rr → b {
+    : ( Vec i ) st ( vec_new [i] )
+    ( vec_push [i] st root )
+    : ~ i h 0
+    ~ < h ( vec_len [i] st ) {
+        : i n ( vec_at [i] st h )
+        = h + h 1
+        : i k ( vec_at [i] . sk kind n )
+        : i x ( vec_at [i] . sk x n )
+        : i y ( vec_at [i] . sk y n )
+        ? & == k SKN_LETNEW ! ( __te_has . c own x ) { ^ F } {}
+        ? & | == k SKN_LETEXPR == k SKN_ASGE ( __te_has . c own x ) { ^ F } {}
+        ? & == k SKN_LETVAR != ( __te_has . c own x ) ( __te_has . c own y ) { ^ F } {}
+        ? & == k SKN_ASGV | == x y != ( __te_has . c own x ) ( __te_has . c own y ) { ^ F } {}
+        ? & & | == k SKN_PUSH == k SKN_EDIT >= y 0 ( __te_has . c own y ) { ^ F } {}
+        ? == k SKN_LETCALL {
+            : i f ( vec_at [i] . sk f n )
+            ? | < f 0 >= f ( vec_len [b] . c fres ) { ^ F } {}
+            ? != ( __te_has . c own x ) ( vec_at [b] . c fres f ) { ^ F } {}
+            : i ci ( __te_call_ix c x )
+            : ( Vec i ) rs ? >= ci 0 ( vec_at [( Vec i )] . c call_rs ci ) ( vec_new [i] )
+            : i nr ( vec_len [i] rs )
+            ? != nr ( vec_len [i] ( vec_at [( Vec i )] . sk args n ) ) { ^ F } {}
+            : ~ i u 0
+            ~ < u nr {
+                : i r ( vec_at [i] rs u )
+                ? ! ( __te_has rr r ) { ^ F } {}
+                : ~ i w + u 1
+                ~ < w nr { ? == ( vec_at [i] rs w ) r { ^ F } {} = w + w 1 }
+                = u + u 1
+            }
+        } {}
+        : i a ( vec_at [i] . sk a n )
+        : i bb ( vec_at [i] . sk b n )
+        ? >= bb 0 { ( vec_push [i] st bb ) } {}
+        ? >= a 0 { ( vec_push [i] st a ) } {}
+    }
+    ^ T
+}
+
 @ __te_call_ix TeCtx c i x → i {
     : i n ( vec_len [i] . c call_x )
     : ~ i k 0
@@ -1631,6 +1760,13 @@ $ `tv_core.nu`
         } {}
         ^ @ TeR { T ai ak ( __te_copy k1 ) ( __te_copy k2 ) ( __te_node c EAN_SKIP 0 0 ( vec_new [i] ) ( vec_new [i] ) none -1 -1 ) }
     } {}
+    ? == kind SKN_PANIC {
+        // (no run through it ends normally: it ends where it is wanted to)
+        : i ci ? want wi ai
+        : i ck ? want wk ak
+        ? wantk { ^ @ TeR { T ci ck ( __te_copy w1 ) ( __te_copy w2 ) ( __te_node c EAN_SKIP 0 0 ( vec_new [i] ) ( vec_new [i] ) none -1 -1 ) } } {}
+        ^ @ TeR { T ci ck ( __te_copy k1 ) ( __te_copy k2 ) ( __te_node c EAN_SKIP 0 0 ( vec_new [i] ) ( vec_new [i] ) none -1 -1 ) }
+    } {}
     ? == kind SKN_SEQ {
         : TeR ra ( __te_emb c sk g ( vec_at [i] . sk a n ) ai ak k1 k2 F 0 0 F ( vec_new [i] ) ( vec_new [i] ) )
         ? ! . ra ok { ^ ra } {}
@@ -1652,7 +1788,7 @@ $ `tv_core.nu`
         : TeR rb ( __te_emb c sk ( __te_push_scope g x ) body ai ak k1 k2 F 0 0 F ( vec_new [i] ) ( vec_new [i] ) )
         ? ! . rb ok { ^ rb } {}
         ? ( __te_no_normal sk body ) {
-            : i e ( __te_node c EAN_SCOPE . rb ci . rb ck . rb k1 . rb k2 none . rb e -1 )
+            : i e ( __te_node c EAN_SCOPE . rb ci . rb ck ( __te_copy . rb k1 ) ( __te_copy . rb k2 ) none . rb e -1 )
             ? & want wantk { ^ @ TeR { T wi wk ( __te_copy w1 ) ( __te_copy w2 ) e } } {}
             ^ @ TeR { T . rb ci . rb ck . rb k1 . rb k2 e }
         } {}
@@ -1660,9 +1796,30 @@ $ `tv_core.nu`
         ? ! . ch ok { ^ ( __te_bad c `` ) } {}
         ^ @ TeR { T . ch bi . ch bk . ch k1 . ch k2 ( __te_node c EAN_SCOPE . rb ci . rb ck . rb k1 . rb k2 . ch q . rb e -1 ) }
     } {}
+    ? == kind SKN_RBIND {
+        // (in the same blocks: no exit leaves it; its end always has a chunk)
+        : i x ( vec_at [i] . sk x n )
+        : TeR rb ( __te_emb c sk g ( vec_at [i] . sk a n ) ai ak k1 k2 F 0 0 F ( vec_new [i] ) ( vec_new [i] ) )
+        ? ! . rb ok { ^ rb } {}
+        : TeCh ch ( __te_chunk c . rb ci . rb ck . rb k1 . rb k2 ( __te_end_ops . c own x ) want wi wk wantk w1 w2 )
+        ? ! . ch ok { ^ ( __te_bad c `` ) } {}
+        ^ @ TeR { T . ch bi . ch bk . ch k1 . ch k2 ( __te_node c EAN_SCOPE . rb ci . rb ck . rb k1 . rb k2 . ch q . rb e -1 ) }
+    } {}
     ? == kind SKN_ITE {
         : TvBlock blk ( vec_at [TvBlock] . c cfg ai )
-        ? | != ak ( vec_len [TvOp] . blk ops ) != ( vec_len [i] . blk succs ) 2 {
+        : b atend & == ak ( vec_len [TvOp] . blk ops ) == ( vec_len [i] . blk succs ) 2
+        // (a branch whose second arm panics, a bounds check the graph makes
+        // inside a call: its first arm from here, `EmbE.iteP`; tried first
+        // even at a block's end, where the graph's branch may be the next
+        // statement's, and if it fails there, as a branch of the graph)
+        ? == ( vec_at [i] . sk kind ( vec_at [i] . sk b n ) ) SKN_PANIC {
+            : TeR ra ( __te_emb c sk g ( vec_at [i] . sk a n ) ai ak k1 k2 want wi wk wantk w1 w2 )
+            ? . ra ok {
+                ^ @ TeR { T . ra ci . ra ck . ra k1 . ra k2 ( __te_node c EAN_ITEP 0 0 ( vec_new [i] ) ( vec_new [i] ) none . ra e -1 ) }
+            } {}
+            ? ! atend { ^ ra } {}
+        } {}
+        ? ! atend {
             ^ ( __te_bad c `a branch that is not at the end of a block with two successors` )
         } {}
         : i na ( vec_at [i] . sk a n )
@@ -1796,7 +1953,7 @@ $ `tv_core.nu`
                     : i li ( vec_at [i] . c r_pi t )
                     : i lk ( vec_at [i] . c r_pk t )
                     ? any {
-                        ? | != li ci != lk ck {
+                        ? ! ( __te_at_eq c ci ck li lk ) {
                             ^ ( __te_bad c ? == 0 ( vec_len [TeXt] g ) `an early return: the function's exits end in different blocks` `a block whose exits land at different points` )
                         } {}
                         = c1 ( __te_union c1 ( vec_at [( Vec i )] . c r_k1 t ) )
@@ -1833,19 +1990,53 @@ $ `tv_core.nu`
             : i e ( __te_node c EAN_EXIT 0 0 ( vec_new [i] ) ( vec_new [i] ) . ch q -1 -1 )
             ^ @ TeR { T . ch bi . ch bk . ch k1 . ch k2 e }
         } {}
+        ( vec_put [i] . c ctr 4 1 )
         : TeCh ch ( __te_chunk c ai ak k1 k2 p T . t pi . t pk T . t k1 . t k2 )
+        ( vec_put [i] . c ctr 4 0 )
         ? ! . ch ok { ^ ( __te_bad c `` ) } {}
-        : i e ( __te_node c EAN_EXIT 0 0 ( vec_new [i] ) ( vec_new [i] ) . ch q -1 -1 )
+        // (its landing, when it is not its target but a point alike)
+        : i alike ? & == . ch bi . t pi == . ch bk . t pk -1 1
+        : i e ( __te_node c EAN_EXIT . ch bi . ch bk ( vec_new [i] ) ( vec_new [i] ) . ch q alike -1 )
         ? & want wantk { ^ @ TeR { T wi wk ( __te_copy w1 ) ( __te_copy w2 ) e } } {}
         ^ @ TeR { T . t pi . t pk ( __te_copy . t k1 ) ( __te_copy . t k2 ) e }
     } {}
-    ? | == kind SKN_ASGE == kind SKN_ASGV {
-        : ( Vec TvOp ) p ? == kind SKN_ASGE ( vec_new [TvOp] ) ( __te_asg_ops . c own ( vec_at [i] . sk x n ) ( vec_at [i] . sk y n ) )
+    ? & == kind SKN_PUSH ( __te_has . c own ( vec_at [i] . sk y n ) ) { ^ ( __te_bad c `a push of an element that owns` ) } {}
+    ? & == kind SKN_EDIT ( __te_has . c own ( vec_at [i] . sk y n ) ) { ^ ( __te_bad c `an edit taking in an element that owns` ) } {}
+    ? | | | == kind SKN_ASGE == kind SKN_ASGV == kind SKN_PUSH == kind SKN_EDIT {
+        : ( Vec TvOp ) p ? == kind SKN_ASGV ( __te_asg_ops . c own ( vec_at [i] . sk x n ) ( vec_at [i] . sk y n ) ) ( vec_new [TvOp] )
         : TeCh ch ( __te_chunk c ai ak k1 k2 p want wi wk wantk w1 w2 )
         ? ! . ch ok { ^ ( __te_bad c `` ) } {}
         ^ @ TeR { T . ch bi . ch bk . ch k1 . ch k2 ( __te_node c EAN_ASSIGN 0 0 ( vec_new [i] ) ( vec_new [i] ) . ch q -1 -1 ) }
     } {}
     ^ ( __te_bad c `a loop with a condition` )
+}
+
+// `D.Tie.RetEq cfg (ai, ak) (bi, bk)`: both in blocks with no successor,
+// both returning or both not, each at a point no further than its block's
+// end, with the same operations
+// left: a run ends at either alike (an early return's copy of the end).
+@ __te_ret_eq TeCtx c i ai i ak i bi i bk → b {
+    : i nb ( vec_len [TvBlock] . c cfg )
+    ? | | < ai 0 >= ai nb | < bi 0 >= bi nb { ^ F } {}
+    : TvBlock a ( vec_at [TvBlock] . c cfg ai )
+    : TvBlock b2 ( vec_at [TvBlock] . c cfg bi )
+    ? | != 0 ( vec_len [i] . a succs ) != 0 ( vec_len [i] . b2 succs ) { ^ F } {}
+    ? != . a is_ret . b2 is_ret { ^ F } {}
+    : i na ( vec_len [TvOp] . a ops )
+    : i nb2 ( vec_len [TvOp] . b2 ops )
+    ? | | | < ak 0 < bk 0 > ak na > bk nb2 { ^ F } {}
+    ? != - na ak - nb2 bk { ^ F } {}
+    : ~ i t 0
+    ~ < t - na ak {
+        ? ! ( __te_op_eq ( vec_at [TvOp] . a ops + ak t ) ( vec_at [TvOp] . b2 ops + bk t ) ) { ^ F } {}
+        = t + t 1
+    }
+    ^ T
+}
+
+@ __te_at_eq TeCtx c i ai i ak i bi i bk → b {
+    ? & == ai bi == ak bk { ^ T } {}
+    ^ ( __te_ret_eq c ai ak bi bk )
 }
 
 // ── `D.Tie.FnEmb.ok`, evaluated as the kernel does ───────────────────
@@ -1898,7 +2089,11 @@ $ `tv_core.nu`
     : ( Vec TvOp ) q ( vec_at [( Vec TvOp )] . c e_q e )
     : i ea ( vec_at [i] . c e_a e )
     : i eb ( vec_at [i] . c e_b e )
-    ? == ek EAN_SKIP { ^ & == kind SKN_SKIP & & == ai ci == ak ck ( __te_le k1 k2 c1 c2 ) } {}
+    ? == ek EAN_SKIP {
+        // (a panic ends nowhere: any end, any promise)
+        ? == kind SKN_PANIC { ^ T } {}
+        ^ & == kind SKN_SKIP & & == ai ci == ak ck ( __te_le k1 k2 c1 c2 )
+    } {}
     ? == ek EAN_SEQ {
         ? != kind SKN_SEQ { ^ F } {}
         ^ & ( __te_check c sk ( vec_at [i] . sk a n ) g ea ai ak k1 k2 bi bk b1 b2 ) ( __te_check c sk ( vec_at [i] . sk b n ) g eb bi bk b1 b2 ci ck c1 c2 )
@@ -1910,12 +2105,21 @@ $ `tv_core.nu`
         ^ & ( __te_chunk_ok c fuel ai ak k1 k2 p q bi bk b1 b2 ) ( __te_check c sk ( vec_at [i] . sk a n ) g ea bi bk b1 b2 ci ck c1 c2 )
     } {}
     ? == ek EAN_SCOPE {
+        ? == kind SKN_RBIND {
+            : b inr ( __te_check c sk ( vec_at [i] . sk a n ) g ea ai ak k1 k2 bi bk b1 b2 )
+            ^ & inr ( __te_chunk_ok c fuel bi bk b1 b2 ( __te_end_ops . c own ( vec_at [i] . sk x n ) ) q ci ck c1 c2 )
+        } {}
         ? != kind SKN_SCOPE { ^ F } {}
         : i x ( vec_at [i] . sk x n )
         : i body ( vec_at [i] . sk a n )
         : b inner ( __te_check c sk body ( __te_push_scope g x ) ea ai ak k1 k2 bi bk b1 b2 )
         ? ( __te_no_normal sk body ) { ^ inner } {}
         ^ & inner ( __te_chunk_ok c fuel bi bk b1 b2 ( __te_end_ops . c own x ) q ci ck c1 c2 )
+    } {}
+    ? == ek EAN_ITEP {
+        ? != kind SKN_ITE { ^ F } {}
+        ? != ( vec_at [i] . sk kind ( vec_at [i] . sk b n ) ) SKN_PANIC { ^ F } {}
+        ^ ( __te_check c sk ( vec_at [i] . sk a n ) g ea ai ak k1 k2 ci ck c1 c2 )
     } {}
     ? == ek EAN_ITE {
         ? != kind SKN_ITE { ^ F } {}
@@ -1945,10 +2149,14 @@ $ `tv_core.nu`
         : i k ( vec_at [i] . sk x n )
         ? >= k ( vec_len [TeXt] g ) { ^ F } {}
         : TeXt t ( vec_at [TeXt] g k )
+        ? == ea 1 {
+            ? ! ( __te_at_eq c . t pi . t pk bi bk ) { ^ F } {}
+            ^ ( __te_chunk_ok c fuel ai ak k1 k2 ( __te_exit_ops . c own g k ) q bi bk . t k1 . t k2 )
+        } {}
         ^ ( __te_chunk_ok c fuel ai ak k1 k2 ( __te_exit_ops . c own g k ) q . t pi . t pk . t k1 . t k2 )
     } {}
     ? == ek EAN_ASSIGN {
-        ? == kind SKN_ASGE { ^ ( __te_chunk_ok c fuel ai ak k1 k2 ( vec_new [TvOp] ) q ci ck c1 c2 ) } {}
+        ? | | == kind SKN_ASGE == kind SKN_PUSH == kind SKN_EDIT { ^ ( __te_chunk_ok c fuel ai ak k1 k2 ( vec_new [TvOp] ) q ci ck c1 c2 ) } {}
         ? == kind SKN_ASGV { ^ ( __te_chunk_ok c fuel ai ak k1 k2 ( __te_asg_ops . c own ( vec_at [i] . sk x n ) ( vec_at [i] . sk y n ) ) q ci ck c1 c2 ) } {}
         ^ F
     } {}
@@ -2095,6 +2303,10 @@ $ `tv_core.nu`
         ( string_push_char o 32 )
         ( __te_eae_text c o ea )
     } {}
+    ? == ek EAN_ITEP {
+        ( string_push_str o `.iteP ` )
+        ( __te_eae_text c o ea )
+    } {}
     ? == ek EAN_ITE {
         ( string_push_str o `.ite ` )
         ( __te_pos o ( vec_at [i] . c e_a1i e ) ( vec_at [i] . c e_a1k e ) )
@@ -2118,8 +2330,15 @@ $ `tv_core.nu`
         ( __te_eae_text c o ea )
     } {}
     ? == ek EAN_EXIT {
-        ( string_push_str o `.exit ` )
-        ( __te_ops_text o q )
+        ? == ea 1 {
+            ( string_push_str o `.exitAt ` )
+            ( __te_ops_text o q )
+            ( string_push_char o 32 )
+            ( __te_pos o bi bk )
+        } {
+            ( string_push_str o `.exit ` )
+            ( __te_ops_text o q )
+        }
     } {}
     ? == ek EAN_ASSIGN {
         ( string_push_str o `.assign ` )
@@ -2148,10 +2367,12 @@ $ `tv_core.nu`
 : TeProg {
     ( Vec ( Vec b ) ) sink
     ( Vec b ) res
+    // per parameter, whether it is an `in` one (the others are `sink` or `inout`)
+    ( Vec ( Vec b ) ) inp
 }
 
 @ te_prog String ptext ( Vec i ) offs → TeProg {
-    : TeProg o @ TeProg { ( vec_new [( Vec b )] ) ( vec_new [b] ) }
+    : TeProg o @ TeProg { ( vec_new [( Vec b )] ) ( vec_new [b] ) ( vec_new [( Vec b )] ) }
     : i nf - ( vec_len [i] offs ) 1
     : ~ i k 0
     ~ < k nf {
@@ -2161,6 +2382,7 @@ $ `tv_core.nu`
         : i pz ( __te_find ptext a z `, resTy := ` )
         : i ro ( __te_find ptext a z `resOwn := ` )
         : ( Vec b ) sink ( vec_new [b] )
+        : ( Vec b ) inp ( vec_new [b] )
         ? & & >= pa 0 > pz pa >= ro 0 {
             ?? ( __te_parse ptext + pa 10 pz ) {
                 T ptm → {
@@ -2171,7 +2393,9 @@ $ `tv_core.nu`
                         : ~ i j 0
                         ~ < j np {
                             : i md ( __te_kid ptm ( vec_at [i] ps j ) 0 )
-                            ( vec_push [b] sink == ( __te_code ptm md ) TC_SINK )
+                            : i mc ( __te_code ptm md )
+                            ( vec_push [b] sink == mc TC_SINK )
+                            ( vec_push [b] inp == mc TC_INP )
                             = j + j 1
                         }
                     } {}
@@ -2180,6 +2404,7 @@ $ `tv_core.nu`
             }
         } {}
         ( vec_push [( Vec b )] . o sink sink )
+        ( vec_push [( Vec b )] . o inp inp )
         ( vec_push [b] . o res & >= ro 0 == ( __te_find ptext ro z `resOwn := true` ) ro )
         = k + k 1
     }
@@ -2225,18 +2450,85 @@ $ `tv_core.nu`
 // Function `p` of the term (Program.lean `ptext`, its definitions at `offs`,
 // its functions' signatures `pr`), whose graph is `blocks` read through the
 // map `mp` (its count first, then each slot's variable).
+// Variable `v` is a parameter whose flag in `ps` is set (an `in` one, or a
+// `sink` one, by which list is given).
+@ __te_par ( Vec b ) ps i v → b {
+    ? | < v 0 >= v ( vec_len [b] ps ) { ^ F } {}
+    ^ ( vec_at [b] ps v )
+}
+
+// How many operations open the entry block `b0` as the parameters' arrival
+// (`D.Tie.FnEmb.k0`): an `in` parameter's borrow, `lent p`; a `sink` one's
+// value made in a register (a slot past the term's `nv` variables) and
+// moved in, `new r; copy p r; off r`.
+@ __te_k0 TvBlock b0 ( Vec b ) pinp ( Vec b ) psink i nv → i {
+    : i nb ( vec_len [TvOp] . b0 ops )
+    : ~ i k 0
+    ~ < k nb {
+        : TvOp o0 ( vec_at [TvOp] . b0 ops k )
+        ? & == . o0 kind OP_LENT ( __te_par pinp . o0 a ) {
+            = k + k 1
+        } {
+            ? | | != . o0 kind OP_NEW < . o0 a nv >= + k 2 nb { ^ k } {}
+            : TvOp o1 ( vec_at [TvOp] . b0 ops + k 1 )
+            : TvOp o2 ( vec_at [TvOp] . b0 ops + k 2 )
+            ? ! & & & & == . o1 kind OP_COPY == . o1 b . o0 a == . o2 kind OP_OFF == . o2 a . o0 a ( __te_par psink . o1 a ) { ^ k } {}
+            = k + k 3
+        }
+    }
+    ^ k
+}
+
+// Whether `v` is one of the slots the body's frame holds (`D.Tie.SK.ovars`):
+// a variable of the body but a call's argument other than a `sink` one and
+// a push's target, which the steps that name them leave as they are.
+@ __te_ovar TeSk sk ( Vec ( Vec b ) ) psink i v → b {
+    : i n ( vec_len [i] . sk kind )
+    : ~ i t 0
+    ~ < t n {
+        : i kd ( vec_at [i] . sk kind t )
+        ? & | | | | | | | | == kd SKN_LETNEW == kd SKN_LETEXPR == kd SKN_LETVAR == kd SKN_LETCALL == kd SKN_SCOPE == kd SKN_ASGE == kd SKN_ASGV == kd SKN_EDIT == kd SKN_RBIND == ( vec_at [i] . sk x t ) v { ^ T } {}
+        ? & | | | == kd SKN_LETVAR == kd SKN_ASGV == kd SKN_PUSH == kd SKN_EDIT == ( vec_at [i] . sk y t ) v { ^ T } {}
+        ? == kd SKN_LETCALL {
+            : ( Vec i ) av ( vec_at [( Vec i )] . sk args t )
+            : ( Vec b ) ps ( vec_at [( Vec b )] psink ( vec_at [i] . sk f t ) )
+            : i na ( vec_len [i] av )
+            : ~ i u 0
+            ~ & < u na < u ( vec_len [b] ps ) {
+                ? & ( vec_at [b] ps u ) == ( vec_at [i] av u ) v { ^ T } {}
+                = u + u 1
+            }
+        } {}
+        = t + t 1
+    }
+    ^ F
+}
+
 @ te_embed String ptext ( Vec i ) offs TeProg pr i p ( Vec TvBlock ) blocks ( Vec i ) mp → TeEmb {
     : TeFn fn ( te_fn ptext offs p )
     ? ! . fn ok { ^ ( __te_no `its term does not read` ) } {}
     ? . fn big { ^ ( __te_no `its record is too long to state` ) } {}
     ? & > . . fn body deep TE_DEPTH_MAX > ( __te_depth . fn body . fn root ) TE_DEPTH_MAX { ^ ( __te_no `its body nests too deep for a record to state` ) } {}
     : TeSk sk @ TeSk { ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) }
-    : i root ( __te_sk_of . fn body sk . fn root )
-    ? < root 0 {
+    : i root0 ( __te_sk_of . fn body sk . fn root )
+    ? < root0 0 {
         : String w ( string_from `SK.ofStmt does not read its body: ` )
         ( string_push_str w ? > ( vec_len [String] . sk why ) 0 ( string_data ( vec_at [String] . sk why 0 ) ) `` )
         ^ @ TeEmb { F ( string_new ) w }
     } {}
+    // what a call runs of it (`D.Tie.fnRun`): the body inside its
+    // parameters' scopes, the first outermost; a `sink` parameter's is a
+    // scope, an `in` one's an `rbind`, an `inout` one has none
+    ? | >= p ( vec_len [( Vec b )] . pr sink ) >= p ( vec_len [( Vec b )] . pr inp ) { ^ ( __te_no `its parameters do not read` ) } {}
+    : ( Vec b ) psink ( vec_at [( Vec b )] . pr sink p )
+    : ( Vec b ) pinp ( vec_at [( Vec b )] . pr inp p )
+    : ~ i root root0
+    : ~ i pj - ( vec_len [b] psink ) 1
+    ~ >= pj 0 {
+        ? ( vec_at [b] psink pj ) { = root ( __te_sk_node sk SKN_SCOPE pj 0 0 ( vec_new [i] ) root -1 ) } {}
+        ? ( vec_at [b] pinp pj ) { = root ( __te_sk_node sk SKN_RBIND pj 0 0 ( vec_new [i] ) root -1 ) } {}
+        = pj - pj 1
+    }
     // (each node of the body read is one node of the positions, whose text is
     // at least 5 bytes, `.skip`: past `TE_REC_MAX` / 5 nodes the record would
     // be too long to state, so the search is not run)
@@ -2253,16 +2545,16 @@ $ `tv_core.nu`
     ~ < t0 nsk0 {
         : i kd ( vec_at [i] . sk kind t0 )
         : ~ i bad -1
-        ? ! | | | | | | == kd SKN_SKIP == kd SKN_SEQ == kd SKN_ITE == kd SKN_WHILE == kd SKN_BLOCK == kd SKN_LOOP == kd SKN_EXIT {
+        ? ! | | | | | | | == kd SKN_PANIC == kd SKN_SKIP == kd SKN_SEQ == kd SKN_ITE == kd SKN_WHILE == kd SKN_BLOCK == kd SKN_LOOP == kd SKN_EXIT {
             ? >= ( vec_at [i] . sk x t0 ) nv { = bad ( vec_at [i] . sk x t0 ) } {}
         } {}
-        ? & | == kd SKN_LETVAR == kd SKN_ASGV >= ( vec_at [i] . sk y t0 ) nv { = bad ( vec_at [i] . sk y t0 ) } {}
-        ? == kd SKN_LETCALL {
+        ? & | | | == kd SKN_LETVAR == kd SKN_ASGV == kd SKN_PUSH == kd SKN_EDIT >= ( vec_at [i] . sk y t0 ) nv { = bad ( vec_at [i] . sk y t0 ) } {}
+        ? | == kd SKN_LETCALL == kd SKN_EDIT {
             : ( Vec i ) av ( vec_at [( Vec i )] . sk args t0 )
             : i na ( vec_len [i] av )
             : ~ i u 0
             ~ < u na {
-                ? >= ( vec_at [i] av u ) nv { = bad ( vec_at [i] av u ) } {}
+                ? | < ( vec_at [i] av u ) 0 >= ( vec_at [i] av u ) nv { = bad ( vec_at [i] av u ) } {}
                 = u + u 1
             }
         } {}
@@ -2317,12 +2609,13 @@ $ `tv_core.nu`
         = t + t 1
     }
     ? == nb 0 { ^ ( __te_no `its graph has no block` ) } {}
-    // owning slots: the variables the map gives a slot of the graph
+    // owning slots: the variables the map gives a slot of the graph, but an
+    // `in` parameter's, a borrow (`SK.rbind`'s end is a borrowing slot's)
     : ( Vec i ) own ( vec_new [i] )
     = t 1
     ~ <= t nm {
         : i v ( vec_at [i] mp t )
-        ? < v nv { ( vec_push [i] own v ) } {}
+        ? & < v nv ! ( __te_par pinp v ) { ( vec_push [i] own v ) } {}
         = t + t 1
     }
     : ( Vec i ) own_s ( __te_sorted own )
@@ -2332,12 +2625,29 @@ $ `tv_core.nu`
     = t 0
     ~ < t nsk {
         : i kd ( vec_at [i] . sk kind t )
-        ? | | | | | | == kd SKN_LETNEW == kd SKN_LETEXPR == kd SKN_LETVAR == kd SKN_LETCALL == kd SKN_SCOPE == kd SKN_ASGE == kd SKN_ASGV {
+        ? | | | | | | | == kd SKN_LETNEW == kd SKN_LETEXPR == kd SKN_LETVAR == kd SKN_LETCALL == kd SKN_SCOPE == kd SKN_ASGE == kd SKN_ASGV | | == kd SKN_PUSH == kd SKN_EDIT == kd SKN_RBIND {
             = z0 ( __te_add z0 ( vec_at [i] . sk x t ) )
         } {}
-        ? | == kd SKN_LETVAR == kd SKN_ASGV { = z0 ( __te_add z0 ( vec_at [i] . sk y t ) ) } {}
+        ? | | == kd SKN_LETVAR == kd SKN_ASGV == kd SKN_PUSH { = z0 ( __te_add z0 ( vec_at [i] . sk y t ) ) } {}
+        ? & == kd SKN_EDIT >= ( vec_at [i] . sk y t ) 0 { = z0 ( __te_add z0 ( vec_at [i] . sk y t ) ) } {}
         = t + t 1
     }
+    // where the body starts: past the parameters' arrival, whose slots left
+    // with their flag set are not promised off there (`D.Tie.preB`)
+    : TvBlock eb0 ( vec_at [TvBlock] cfg 0 )
+    : i k0 ( __te_k0 eb0 pinp psink nv )
+    : ( Vec i ) on ( vec_new [i] )
+    = t 0
+    ~ < t k0 {
+        : TvOp o ( vec_at [TvOp] . eb0 ops t )
+        ? == . o kind OP_NEW { ( __te_add_in on . o a ) } {}
+        ? | == . o kind OP_LENT == . o kind OP_OFF { ( __te_del_in on . o a ) } {}
+        ? == . o kind OP_COPY { ? ( __te_has on . o b ) { ( __te_add_in on . o a ) } { ( __te_del_in on . o a ) } } {}
+        = t + t 1
+    }
+    = t 0
+    : i non ( vec_len [i] on )
+    ~ < t non { ( __te_del_in z0 ( vec_at [i] on t ) ) = t + t 1 }
     = z0 ( __te_sorted z0 )
     : ~ i fresh nv
     = t 0
@@ -2352,6 +2662,9 @@ $ `tv_core.nu`
     ( vec_push [i] ctr 1 )
     ( vec_push [i] ctr 0 )
     ( vec_push [i] ctr fresh )
+    ( vec_push [i] ctr 0 )
+    // (1 while an exit's chunk may land at a point its target's block ends
+    // at alike, `D.Tie.AtEq`)
     ( vec_push [i] ctr 0 )
     // (a block is live when a returning block is reachable from it: the
     // passes run backwards, as blocks mostly come in order, until none
@@ -2399,7 +2712,7 @@ $ `tv_core.nu`
         = t + t 1
     }
     : ( Vec i ) none ( vec_new [i] )
-    : TeR r ( __te_emb c sk ( vec_new [TeXt] ) root 0 0 none z0 F 0 0 F none none )
+    : TeR r ( __te_emb c sk ( vec_new [TeXt] ) root 0 k0 none z0 F 0 0 F none none )
     ? ! . r ok {
         : String w ( string_from `no positions: ` )
         ( string_push_str w ? > ( vec_len [String] . c why ) 0 ( string_data ( vec_at [String] . c why 0 ) ) `` )
@@ -2412,6 +2725,19 @@ $ `tv_core.nu`
     : ( Vec i ) regs ( vec_new [i] )
     = t 0
     ~ < t nsl { ? >= ( vec_at [i] slots t ) nv { ( vec_push [i] regs ( vec_at [i] slots t ) ) } {} = t + t 1 }
+    // and each call's, a fresh one included where an argument is passed
+    // with no copy (`D.Tie.SK.Calls`: a call's registers are registers)
+    = t 0
+    : i ncr ( vec_len [( Vec i )] . c call_rs )
+    ~ < t ncr {
+        : ( Vec i ) crs ( vec_at [( Vec i )] . c call_rs t )
+        : ~ i u 0
+        ~ < u ( vec_len [i] crs ) {
+            ? ! ( __te_has regs ( vec_at [i] crs u ) ) { ( vec_push [i] regs ( vec_at [i] crs u ) ) } {}
+            = u + u 1
+        }
+        = t + t 1
+    }
     : ( Vec i ) rr ( __te_sorted regs )
     // (`D.Tie.endB`)
     : i nk ( vec_len [i] . r k1 )
@@ -2421,9 +2747,71 @@ $ `tv_core.nu`
         ? ! | ( __te_has rr x ) ( __te_has . r k2 x ) { ^ ( __te_no `a slot that may differ at the end is neither a register nor off` ) } {}
         = t + t 1
     }
+    // (no register is a variable of the body: each is past `nvars`, which
+    // the body's variables are below, checked above)
+    = t 0
+    : i nrr ( vec_len [i] rr )
+    ~ < t nrr {
+        ? < ( vec_at [i] rr t ) nv { ^ ( __te_no `a register is a variable of the body` ) } {}
+        = t + t 1
+    }
+    // (`D.Tie.arrB`: the arrival `__te_k0` read, each parameter once, a
+    // moved-in one's register a register, and none moved in where the
+    // journal is compared; each is a parameter, so a variable of the body)
+    : ( Vec i ) aps ( vec_new [i] )
+    : ( Vec i ) amv ( vec_new [i] )
+    : TvBlock eba ( vec_at [TvBlock] . c cfg 0 )
+    = t 0
+    ~ < t k0 {
+        : TvOp ao ( vec_at [TvOp] . eba ops t )
+        : ~ i ap . ao a
+        ? == . ao kind OP_NEW {
+            = ap . ( vec_at [TvOp] . eba ops + t 1 ) a
+            ? ! ( __te_has rr . ao a ) { ^ ( __te_no `a moved-in parameter's register is no register` ) } {}
+            ? j { ^ ( __te_no `a parameter is moved in where the journal is compared` ) } {}
+            ( vec_push [i] amv ap )
+            = t + t 3
+        } {
+            = t + t 1
+        }
+        ? ( __te_has aps ap ) { ^ ( __te_no `a parameter arrives twice` ) } {}
+        ( vec_push [i] aps ap )
+    }
+    // (`D.Tie.startB`: the parameters moved in are the `sink` ones, which
+    // own; an `in` one owns nothing, an `inout` one, the caller's slot, is
+    // none of the body's frame; the result slot, where the frame holds it,
+    // owns as the function's result does, which the compared journal does
+    // not)
+    : i npar ( vec_len [b] psink )
+    = t 0
+    ~ < t npar {
+        ? ( vec_at [b] psink t ) {
+            ? ! & ( __te_has amv t ) ( __te_has . c own t ) { ^ ( __te_no `a sink parameter is not moved in owning` ) } {}
+        } {
+            ? ( __te_has amv t ) { ^ ( __te_no `a parameter that is no sink one is moved in` ) } {}
+            ? ( vec_at [b] pinp t ) {
+                ? ( __te_has . c own t ) { ^ ( __te_no `an in parameter owns` ) } {}
+            } {
+                ? ( __te_ovar sk . pr sink t ) { ^ ( __te_no `an inout parameter is a slot of the body's frame` ) } {}
+            }
+        }
+        = t + t 1
+    }
+    : b resown ( vec_at [b] . pr res p )
+    ? & ( __te_ovar sk . pr sink npar ) != ( __te_has . c own npar ) resown { ^ ( __te_no `the result slot does not own as the result does` ) } {}
+    ? & j resown { ^ ( __te_no `an owned result where the journal is compared` ) } {}
+    // (`D.Tie.SK.callsB`, and each owned call result made on a register)
+    ? ! ( __te_calls_ok c sk root rr ) { ^ ( __te_no `a call or a binding is not as SK.Calls asks` ) } {}
+    = t 0
+    : i nrv ( vec_len [i] . c call_rv )
+    ~ < t nrv {
+        : i v ( vec_at [i] . c call_rv t )
+        ? & >= v 0 ! ( __te_has rr v ) { ^ ( __te_no `an owned call result is made on no register` ) } {}
+        = t + t 1
+    }
     // the kernel's check, mirrored, within its cost
     ( vec_put [i] . c ctr 3 0 )
-    : b okm ( __te_check c sk root ( vec_new [TeXt] ) . r e 0 0 none z0 . r ci . r ck . r k1 . r k2 )
+    : b okm ( __te_check c sk root ( vec_new [TeXt] ) . r e 0 k0 none z0 . r ci . r ck . r k1 . r k2 )
     ? > ( vec_at [i] . c ctr 3 ) TE_COST { ^ ( __te_no `the kernel's check would cost too much` ) } {}
     ? ! okm { ^ ( __te_no `the positions found do not check` ) } {}
     // the record
@@ -2467,6 +2855,10 @@ $ `tv_core.nu`
     ( __te_szl o . r k1 . r k2 )
     ( string_push_str o `, R := ` )
     ( __te_set o rr )
+    ? > k0 0 {
+        ( string_push_str o `, k0 := ` )
+        ( string_push_int o k0 )
+    } {}
     ( string_push_str o ` }` )
     ^ @ TeEmb { T o ( string_new ) }
 }
@@ -2514,7 +2906,7 @@ $ `tv_core.nu`
     : String ptext ( string_from ptext0 )
     : ( Vec i ) offs . tm offs
     // (the signatures are read once a function is past the scan)
-    : ~ TeProg pr @ TeProg { ( vec_new [( Vec b )] ) ( vec_new [b] ) }
+    : ~ TeProg pr @ TeProg { ( vec_new [( Vec b )] ) ( vec_new [b] ) ( vec_new [( Vec b )] ) }
     : ~ b have_pr F
     : String claim ( string_new )
     : String proof ( string_new )
@@ -2581,7 +2973,7 @@ $ `tv_core.nu`
                 ( string_push_int defs ix )
                 ( string_push_str defs ` fn` )
                 ( string_push_int defs p )
-                ( string_push_str defs ? fast `.body = true := by\n  native_decide\n\n` `.body = true := by\n  decide +kernel\n\n` )
+                ( string_push_str defs ? fast ` = true := by\n  native_decide\n\n` ` = true := by\n  decide +kernel\n\n` )
                 ? > nemb 1 {
                     ( string_push_str claim ` ∧\n` )
                     ( string_push_str proof `, ` )
@@ -2592,7 +2984,6 @@ $ `tv_core.nu`
                 ( string_push_int claim ix )
                 ( string_push_str claim ` fn` )
                 ( string_push_int claim p )
-                ( string_push_str claim `.body` )
                 ( string_push_str proof `D.Tie.FnEmb.ok_sound emb` )
                 ( string_push_int proof ix )
                 ( string_push_str proof `_ok` )

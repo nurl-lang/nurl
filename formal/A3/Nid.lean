@@ -39,7 +39,6 @@ theorem heapOK_grow {m m' : Mem} (hh : HeapOK m) (hst : m'.st = m.st)
     have h' : OwnedAt m x t := by unfold OwnedAt at *; rw [← hst]; exact h
     obtain ⟨h1, h2⟩ := hh.alloc x t h' i hi
     exact ⟨ha i h1, Nat.lt_of_lt_of_le h2 hn⟩
-  self x t h := hh.self x t (by unfold OwnedAt at *; rw [← hst]; exact h)
   blk := BlkOwn.grow hh.blk hst hb ha hn
   views := by rw [hb]; exact hh.views
 
@@ -69,7 +68,7 @@ theorem payPart_false {B : Nat → Option Blk} {i : Nat} : payPart B i = false �
     a well-formed payload at a key below `n`, owning its addresses once,
     below `n` and apart from every other payload's. -/
 structure BlockOK (B : Nat → Option Blk) (n k : Nat) (bl : Blk) : Prop where
-  ok    : bl.ty.ok = true ∧ bl.ty.holdsView = false ∧
+  ok    : bl.ty.ok = true ∧ bl.ViewsOK B ∧
     (∀ p, bl.pay = some p → WFv bl.ty p ∧ SharesIn B bl.ty p) ∧ (bl.kind = .lock ∨ bl.ty.hasCell = false) ∧
     -- A2-drop.3d, Agora #610: a view owns nothing (Agora #804: its payload,
     -- its lock block's, of a read guard's view type or owning none), a
@@ -110,7 +109,6 @@ theorem inv_move {m : Mem} {Γ : Ctx} {F : List Var} {s : Stmt} (hi : Inv m Γ F
     { nodup := hi.heap.nodup
       disj := hi.heap.disj
       alloc := fun x t h i hi' => ⟨hown x t h i hi', Nat.lt_of_lt_of_le (hi.heap.alloc x t h i hi').2 hn⟩
-      self := hi.heap.self
       blk := fun k bl hk => ⟨(hB k bl hk).key, (hB k bl hk).nodup, fun i hi' =>
           ⟨hpA i ⟨k, bl, hk, hi'⟩, (hB k bl hk).lt i hi',
            fun x T hT => hP i ⟨k, bl, hk, hi'⟩ x T hT, (hB k bl hk).apart i hi'⟩⟩

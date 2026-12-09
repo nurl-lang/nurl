@@ -119,7 +119,7 @@ theorem thru_ok : ThruOK G5 [] (.push 5) vi [⟨0, .inner⟩] := by
     List.mem_singleton] at hd
   subst hd
   refine ⟨by simp, fun y hy => ?_, _, G5_0, rfl, Or.inr ⟨.replace, rfl, by decide⟩, calm_G5.dtor _ _ _, by simp,
-    by simp [Edit.effAt, Edit.inEff, Ep, Entry.rvec, Ty.isVec]; exact HeldOK.of_kills _ rfl rfl⟩
+    by simp [Edit.effAt, Edit.inEff, Ep, Entry.rvec, Ty.isVec]; exact HeldOK.of_kills _ rfl rfl, by own_free⟩
   simp [Edit.stored] at hy; subst hy; decide
 
 theorem edit_typed : StmtT P .none G5 [] (.edit false 4 (.push 5)) Δe := by
@@ -181,7 +181,7 @@ theorem g_not_thru : ¬ ThruFn P 0 := by
 theorem g_ok : FnOK P g := by
   have hΔ0 : Δf 0 = some Ep :=
     keep_setE (by decide) (keep_kill (Δ3_keep (by simp [ctx]) Ep_nodeps (by decide) (by decide) (by decide)) Ep_nodeps _ _ _)
-  refine ⟨rfl, by decide, by decide, rfl, by simp [g], ?_, by simp [g], by simp [g], by simp [g], by simp [g],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [g], ?_, by simp [g], by simp [g], by simp [g], by simp [g],
     by simp [g], dtorParamsOK_of (by simp [g] <;> decide) (by simp [g]), Δf, body_typed,
     fun v E hE => ⟨(calm_Δf v E hE).2.1, (calm_Δf v E hE).2.2⟩,
     ⟨{ intE with mode := R0.mode }, by simp [Δf, A2.setE, g], rfl, rfl, by simp [R0, resMode, g],
@@ -304,7 +304,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
     rfl (by simp [K2a, K2, K1c, K1, A2.setE, upd]) (by simp) hview hc.ofNone
     (((hL4.exitScope 4).exitScope 3).endOK _)
   -- `( vec_push src k )`: a number, so nothing moves and nothing ends
-  have hpk : A2.setE (A2.kill .realloc Ty.int.holdsView 1 K2a) 1 { Esrc with held := Esrc.held ++ ownHeld true .int [] }
+  have hpk : A2.setE (A2.kill .realloc Ty.int.holdsView 1 K2a) 1 { Esrc with held := Esrc.held ++ ownHeld true .int [], heldFresh := Esrc.heldFresh && !Ty.int.holdsView }
       = K2a := by
     funext v
     rcases v with _ | _ | _ | _ | _ | _ | _ | v <;>
@@ -328,7 +328,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
   have hK1a : NoRootb K1a := (noRootb_empty.setE (by simp [Evv])).setE (by simp [Esrc])
   have hK1b : NoRootb K1b := NoRootb.setE (fun v E h => A2.DynCell.NoRootb.kill (fun v E h => hK1a v E h)
     .replace false 5 v E h) (by simp [Ew0, Esrc])
-  have hpv : A2.setE (A2.kill .realloc vi.holdsView 0 K1b) 0 { Evv with held := Evv.held ++ ownHeld true vi Esrc.held }
+  have hpv : A2.setE (A2.kill .realloc vi.holdsView 0 K1b) 0 { Evv with held := Evv.held ++ ownHeld true vi Esrc.held, heldFresh := Evv.heldFresh && !vi.holdsView }
       = K1c := by
     funext v
     rcases v with _ | _ | _ | _ | _ | _ | v <;>

@@ -2378,7 +2378,7 @@ subsequent read is a use-after-move error. Explicit signatures seed a fixed poin
 across ordinary bodies and generic instances, including forward calls and
 all argument positions. Names and return types never imply consumption.
 
-```nurl expect-error="use of moved value 's'"
+```nurl expect-error="'s' is used after it was moved"
 $ `stdlib/core/string.nu`
 
 @ take String s → v { ( string_free s ) }   // s auto-inferred sink
@@ -2386,7 +2386,7 @@ $ `stdlib/core/string.nu`
 @ main → i {
     : String s ( string_from `hi` )
     ( take s )                              // s is consumed
-    ( nurl_print ( string_data s ) )         // error: use of moved value
+    ( nurl_print ( string_data s ) )         // error: 's' is used after it was moved
     ^ 0
 }
 ```
@@ -2883,8 +2883,9 @@ and each diagnostic names a fix (docs/MEMORY.md §6.3).
 (see [`docs/MEMORY.md` §2.9](MEMORY.md)). Diagnostics are **hard
 errors**; the compiler exits non-zero
 with a count of violations after walking the whole program. The checker
-is **diagnostic-only** — emitted IR is byte-identical whether it runs or
-not.
+is the ownership engine, which reads the program's core IR and also
+answers codegen where a value is moved, lent or copied; `--walk-decides`
+runs the older borrow walk alone (see [`docs/MEMORY.md` §2](MEMORY.md)).
 
 Fourteen rules are enforced. The semantic level is summarised here; for
 exact phrasing and the soundness contract see

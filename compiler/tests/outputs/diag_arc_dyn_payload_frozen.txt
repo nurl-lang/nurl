@@ -1,15 +1,19 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_arc_dyn_payload_frozen.nu:25:5: error: this call hands 'bump' the contents of Arc 'a' to change, but an Arc's payload is frozen once made: every thread holding a clone reads it without a lock, so changing it races them, whatever lock this code holds. Build the value before arc_new and arc_new it whole; keep state one thread changes in an Rc; put state threads share and change in a Locked (stdlib/std/thread.nu) and change it with locked_with / locked_set, which hold its lock.
+compiler/tests/diag_arc_dyn_payload_frozen.nu:25:5: error: 'j' does not own its value: it borrows it from an element of 'a', and 'bump' gives what it is handed 'inout' a new value. Make 'j' a value of its own where it is bound — ': ~ T j ( mem_dup … )', or, for a match's payload, the value the match hands out: ': ~ T j ?? … { T v → v … }' — or hand 'bump' the owner itself.
     ( bump j )
     ^
-compiler/tests/diag_arc_dyn_payload_frozen.nu:26:5: error: this call hands 'poke' the contents of Arc 'a' to change, but an Arc's payload is frozen once made: every thread holding a clone reads it without a lock, so changing it races them, whatever lock this code holds. Build the value before arc_new and arc_new it whole; keep state one thread changes in an Rc; put state threads share and change in a Locked (stdlib/std/thread.nu) and change it with locked_with / locked_set, which hold its lock.
+  note: the callee gives what it is handed 'inout' a new value, releasing the old one; this binding only borrows its value, whose owner would release it again (docs/MEMORY.md §2.4)
+compiler/tests/diag_arc_dyn_payload_frozen.nu:26:5: error: 'j' borrows from an element of 'a', which ended at line 25 — 'j' was passed to 'bump', which may give it a new value (an 'inout' parameter it replaces, or a field of one). A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'j' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup j ).
     ( poke j )
     ^
-compiler/tests/diag_arc_dyn_payload_frozen.nu:29:5: error: this call hands 'bump' the contents of Arc 'h' to change, but an Arc's payload is frozen once made: every thread holding a clone reads it without a lock, so changing it races them, whatever lock this code holds. Build the value before arc_new and arc_new it whole; keep state one thread changes in an Rc; put state threads share and change in a Locked (stdlib/std/thread.nu) and change it with locked_with / locked_set, which hold its lock.
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_arc_dyn_payload_frozen.nu:29:5: error: 'hv' does not own its value: it borrows it from an element of 'h', and 'bump' gives what it is handed 'inout' a new value. Make 'hv' a value of its own where it is bound — ': ~ T hv ( mem_dup … )', or, for a match's payload, the value the match hands out: ': ~ T hv ?? … { T v → v … }' — or hand 'bump' the owner itself.
     ( bump . hv j )
     ^
-compiler/tests/diag_arc_dyn_payload_frozen.nu:33:5: error: this call hands 'bump' what 'g' lends to change, but it is frozen: its type is marked '% Frozen' (a read guard is), so other threads may be reading the same value at the same time without a lock, and changing it races them. Change it through a handle that holds the value exclusively — take a write guard (rw_write in stdlib/std/rwlock.nu) or use locked_update on a Locked — or copy what you need with mem_dup and change the copy.
+  note: the callee gives what it is handed 'inout' a new value, releasing the old one; this binding only borrows its value, whose owner would release it again (docs/MEMORY.md §2.4)
+compiler/tests/diag_arc_dyn_payload_frozen.nu:33:5: error: 'k' does not own its value: it borrows it from an element of 'g', and 'bump' gives what it is handed 'inout' a new value. Make 'k' a value of its own where it is bound — ': ~ T k ( mem_dup … )', or, for a match's payload, the value the match hands out: ': ~ T k ?? … { T v → v … }' — or hand 'bump' the owner itself.
     ( bump k )
     ^
-error: compilation aborted — 4 borrow-checker violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
+  note: the callee gives what it is handed 'inout' a new value, releasing the old one; this binding only borrows its value, whose owner would release it again (docs/MEMORY.md §2.4)
+error: compilation aborted — 4 ownership violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

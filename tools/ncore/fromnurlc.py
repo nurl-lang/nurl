@@ -99,6 +99,10 @@ def parse_prim(f):
     `--emit-core`), in the form check.py reads: modes, res, and each field a
     list of entries, a one-word shape's entries bare."""
     sm = {"modes": f[2].split(), "res": f[3]}
+    if f[3] == "mixed":
+        # a lend, and the caller's own on some calls (`__nurl_ret_copyif`)
+        sm["res"] = "lent"
+        sm["mixed"] = True
     for (key, shape), text in zip(PRIM_FIELDS, f[4:]):
         ws = text.split()
         k = len(shape)

@@ -182,7 +182,7 @@ theorem thru_ok : CallThruOK P K2 [] f1 [1] := by
     · intro y E hy hd _
       unfold K2 at hy; repeat' split at hy
       all_goals first | (cases hy; simp [Ew, Evv, Es2d, Es2] at hd) | cases hy
-    · exact ⟨Ew, vvi, by rw [post_K2]; rfl, rfl, rfl, rfl, rfl⟩
+    · exact ⟨Ew, vvi, by rw [post_K2]; rfl, rfl, rfl, rfl, rfl, by own_free⟩
 
 
 theorem mutNames_K2 : mutNames K2 [1] = [] := by

@@ -129,7 +129,7 @@ unsafe @ split_strings → v {
     ( nurl_print `\n` )
 }
 
-unsafe @ ints_into ( Vec u ) out → v {
+@ ints_into ( Vec u ) out → v {
     ( bytes_push_int out 0 ) ( vec_push [u] out # u 32 )
     ( bytes_push_int out 9 ) ( vec_push [u] out # u 32 )
     ( bytes_push_int out 10 ) ( vec_push [u] out # u 32 )
@@ -155,7 +155,7 @@ unsafe @ push_ints → v {
     ( nurl_print ( string_data vs ) ) ( nurl_print ` ` ) ( nurl_print src ) ( nurl_print `\n` )
 }
 
-unsafe @ main → i {
+@ main → i {
     ( count_parse `["tag3", "tag5"]` )
     ( count_parse `{"id":17,"tags":["a","b"],"r":{}}` )
     ( count_parse `[]` )

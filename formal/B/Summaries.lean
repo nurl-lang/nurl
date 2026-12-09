@@ -8,6 +8,10 @@ public import B.String
 public import B.Rc
 public import B.Channel
 public import B.Size
+public import B.StrRt
+public import B.StrCmp
+public import B.RtOut
+public import B.StrToInt
 
 @[expose] public section
 
@@ -2525,6 +2529,456 @@ theorem chan_close_refines : Refines chanCloseForm chanClosePre chanCloseOp chan
   exact ⟨_, _, hop, .one (.letv hx (.chanClose hc hb hnv)), rfl, rfl,
     s.put_rel m { s.cs with closed := true } 1 (by simp)⟩
 
+/-! ### The runtime's text primitives (AGORA-1164)
+
+`nurl_str_len`, `nurl_str_cat`, `nurl_str_cat3`, `nurl_str_cat4` and
+`nurl_strdup`, against A2's steps. The model is `B/StrRt.lean`'s: libc's
+`strlen` by its specification (`strlenM`), the copies `memcpy`'s
+(`copyAt`), and an empty result the runtime's shared empty string, a static
+block (`catM`). The A2 forms are the translation's (`C.Elab.intrNurlP`): the
+reads of the arguments come first, as statements of their own, and the call
+is a number read (`nurl_str_len`) or a fresh node (the others). -/
+
+/-- A text primitive's state: the address map, the heap, its static
+    blocks, the runtime's shared empty string (`nurl__empty_str`), and the
+    texts the call reads. -/
+structure TextSt where
+  ψ : Nat → Option Nat
+  h : Heap Nat
+  st : Nat → Bool
+  e : Nat
+  qs : List Src
+
+/-- The fresh text of `n` sources (`nurl_str_cat`: two, `nurl_str_cat3`:
+    three, `nurl_str_cat4`: four, `nurl_strdup`: one): each a text in a
+    live block, and the shared empty string a static block that holds the
+    NUL. -/
+def textNewPre (n : Nat) (a : Operands) (m : A2.Mem) (s : TextSt) : Prop :=
+  m.st a.x = none ∧ SimS s.ψ m.alloc m.nid s.h s.st ∧ s.qs.length = n ∧
+  (∀ q ∈ s.qs, TextAt s.h q.1.1 q.1.2 q.2) ∧ s.st s.e = true ∧ TextAt s.h s.e 0 []
+
+/-- A2 binds an empty node with two fresh addresses (as `string_from`'s
+    form). The model's result is a text of the sources' bytes one after the
+    other: a fresh block that the node's buffer address stands for, or, when
+    the result is empty, the shared empty string with nothing allocated, the
+    address map as it was. The sources and the empty string are as they
+    were, so each can be read again. -/
+def textNewPost (a : Operands) (m : A2.Mem) (s : TextSt) (r : Heap Nat × Nat) (res : A2.Res) :
+    Prop :=
+  res = .ok (({ m with alloc := A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true,
+                       nid := m.nid + 2 } : A2.Mem).set a.x
+              ⟨true, some (.node .int m.nid (m.nid + 1) [])⟩) (.scope a.x a.rest) ∧
+  ∃ ψ', SimS ψ' (A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true) (m.nid + 2) r.1 s.st ∧
+    (ψ' = upd s.ψ (m.nid + 1) (some r.2) ∨ (ψ' = s.ψ ∧ r = (s.h, s.e))) ∧
+    TextAt r.1 r.2 0 (srcBytes s.qs) ∧ (∀ q ∈ s.qs, TextAt r.1 q.1.1 q.1.2 q.2) ∧
+    TextAt r.1 s.e 0 []
+
+/-- `nurl_str_cat`: `strlen` of both, then the copies (`stdlib/core/string.nu`). -/
+def nurlStrCatOp (_ : Operands) (s : TextSt) : Option (Heap Nat × Nat) := catM s.h s.e (s.qs.map (·.1))
+/-- `nurl_str_cat3`: the same over three. -/
+def nurlStrCat3Op (_ : Operands) (s : TextSt) : Option (Heap Nat × Nat) := catM s.h s.e (s.qs.map (·.1))
+/-- `nurl_str_cat4`: the same over four. -/
+def nurlStrCat4Op (_ : Operands) (s : TextSt) : Option (Heap Nat × Nat) := catM s.h s.e (s.qs.map (·.1))
+/-- `nurl_strdup` (`runtime_core.c` §9a): `""` is the shared empty string;
+    otherwise `strlen + 1` cells allocated and copied, the NUL with them. -/
+def nurlStrdupOp (_ : Operands) (s : TextSt) : Option (Heap Nat × Nat) := catM s.h s.e (s.qs.map (·.1))
+
+/-- The fresh text, for `n ≥ 1` sources: the model does not go wrong, A2's
+    step runs, and the results are related (`textNewPost`). -/
+theorem textNew_run {n : Nat} (hn : 0 < n) (P : A2.Prog) (a : Operands) (m : A2.Mem) (s : TextSt)
+    (hp : textNewPre n a m s) :
+    ∃ r res, catM s.h s.e (s.qs.map (·.1)) = some r ∧ Run P m (.letv a.x (.new .int) a.rest) res ∧
+      textNewPost a m s r res := by
+  obtain ⟨hx, hs, hlen, hon, hste, hte⟩ := hp
+  have hq0 : s.qs ≠ [] := fun e => by rw [e] at hlen; simp at hlen; omega
+  have hw := simS_wf hs
+  obtain ⟨r, hr, hcase⟩ := catM_ok (e := s.e) hw hq0 hon
+  have hfresh := st_fresh hs.2
+  -- A2's two addresses, with no block yet
+  have h1 : Sim s.ψ (A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true) (m.nid + 2)
+      (s.h.mask s.st) := by
+    refine hs.1.allocA (by omega) (fun i hi => ?_) (fun i hi => ?_)
+    · simp only [A2.upd]
+      rw [ite_eq_right (show ¬ i = m.nid + 1 by omega), ite_eq_right (show ¬ i = m.nid by omega)]
+    · simp only [A2.upd] at hi
+      by_cases e1 : i = m.nid + 1
+      · omega
+      · rw [ite_eq_right e1] at hi
+        by_cases e0 : i = m.nid
+        · omega
+        · rw [ite_eq_right e0] at hi
+          have := hs.1.below i hi; omega
+  refine ⟨r, _, hr, .one (.letv hx (.new (Or.inl rfl))), rfl, ?_⟩
+  rcases hcase with ⟨hnil, rfl⟩ | ⟨_, hr2, hl, hn, _, hoth, hres⟩
+  · -- empty: the shared empty string, nothing allocated
+    refine ⟨s.ψ, ⟨h1, hs.2⟩, Or.inr ⟨rfl, rfl⟩, by rw [hnil]; exact hte, hon, hte⟩
+  · -- a fresh block, the node's buffer address's
+    have hne : ∀ b, s.h.live b = true → b ≠ s.h.nid := fun b hb e => by
+      rw [e, hw s.h.nid (Nat.le_refl _)] at hb; cases hb
+    have hkeep : ∀ b o src, TextAt s.h b o src → TextAt r.1 b o src := fun b o src ht => by
+      have hb := hne b ht.1
+      exact ht.at_ (by rw [hl]; simp [upd, hb]) (hoth b hb).2 (hoth b hb).1
+    have h2 := h1.allocB (d := m.nid + 1) (h' := r.1.mask s.st) (by simp [A2.upd])
+      (hs.1.fresh (by omega)) (mask_alloc hfresh hl) hn
+    refine ⟨upd s.ψ (m.nid + 1) (some r.2), ⟨by rw [hr2]; exact h2, fun b hb => ?_⟩, Or.inl rfl,
+      by rw [hr2]; exact hres, fun q hq => hkeep _ _ _ (hon q hq), hkeep _ _ _ hte⟩
+    show b < r.1.nid
+    have := hs.2 b hb; omega
+
+theorem nurl_str_cat_refines : Refines (fun a => .letv a.x (.new .int) a.rest) (textNewPre 2)
+    nurlStrCatOp textNewPost :=
+  ⟨fun P a m s hp => textNew_run (by omega) P a m s hp⟩
+
+theorem nurl_str_cat3_refines : Refines (fun a => .letv a.x (.new .int) a.rest) (textNewPre 3)
+    nurlStrCat3Op textNewPost :=
+  ⟨fun P a m s hp => textNew_run (by omega) P a m s hp⟩
+
+theorem nurl_str_cat4_refines : Refines (fun a => .letv a.x (.new .int) a.rest) (textNewPre 4)
+    nurlStrCat4Op textNewPost :=
+  ⟨fun P a m s hp => textNew_run (by omega) P a m s hp⟩
+
+theorem nurl_strdup_refines : Refines (fun a => .letv a.x (.new .int) a.rest) (textNewPre 1)
+    nurlStrdupOp textNewPost :=
+  ⟨fun P a m s hp => textNew_run (by omega) P a m s hp⟩
+
+/-- `nurl_str_len`'s state: the heap, the text it reads, and the number
+    A2's read of the argument answers. -/
+structure StrLenSt where
+  h : Heap Nat
+  q : Src
+  l : Nat
+
+/-- The argument is a text in a live block, and A2's read of it (a view's
+    length or an owner's, `C.Elab.readP`) answers `l`. -/
+def nurlStrLenPre (a : Operands) (m : A2.Mem) (s : StrLenSt) : Prop :=
+  m.st a.x = none ∧ A2.Eval m a.i s.l ∧ TextAt s.h s.q.1.1 s.q.1.2 s.q.2
+
+/-- `nurl_str_len`: libc's `strlen` (`stdlib/core/string.nu`). -/
+def nurlStrLenOp (_ : Operands) (s : StrLenSt) : Option Nat := strlenM s.h s.q.1.1 s.q.1.2
+
+def nurlStrLenPost (a : Operands) (m : A2.Mem) (s : StrLenSt) (n : Nat) (res : A2.Res) : Prop :=
+  n = s.q.2.length ∧ res = .ok (m.set a.x ⟨false, some (.int s.l)⟩) (.scope a.x a.rest)
+
+/-- `nurl_str_len`, against A2's step (AGORA-1164). The model counts the
+    text's bytes, every read inside its block, and answers its length; the
+    A2 form binds the number its read answers. Neither side changes memory.
+    (The number A2 binds is its own, as for `string_len`: A2 does not hold
+    a text's bytes.) -/
+theorem nurl_str_len_refines : Refines (fun a => .letv a.x (.expr a.i) a.rest) nurlStrLenPre
+    nurlStrLenOp nurlStrLenPost :=
+  ⟨fun _ _ _ _ ⟨hx, he, ht⟩ => ⟨_, _, strlenM_ok ht, .one (.letv hx (.expr he)), rfl, rfl⟩⟩
+
+/-! ### The runtime's text comparisons (AGORA-1164)
+
+`nurl_str_eq`, `nurl_str_cmp`, `nurl_str_starts`, `nurl_str_ends` and
+`nurl_str_find` (`stdlib/core/string.nu`) against A2's step. The model is
+`B/StrCmp.lean`'s: libc's `strcmp`, `strncmp`, `memcmp` and `strstr` by
+their specifications, each read inside its block. The A2 form is the
+translation's (`C.Elab.intrNurlP`): the texts' reads come first, as
+statements of their own, and the call binds a number A2 does not track
+(`.any`). -/
+
+/-- A comparison's state: the heap and the two texts it reads. -/
+structure CmpSt where
+  h : Heap Nat
+  q1 : Src
+  q2 : Src
+
+/-- Both arguments are texts in live blocks. -/
+def textCmpPre (a : Operands) (m : A2.Mem) (s : CmpSt) : Prop :=
+  m.st a.x = none ∧ TextAt s.h s.q1.1.1 s.q1.1.2 s.q1.2 ∧ TextAt s.h s.q2.1.1 s.q2.1.2 s.q2.2
+
+/-- A2 binds the number (it does not track it), and memory is unchanged. -/
+def anyBound (a : Operands) (m : A2.Mem) (res : A2.Res) : Prop :=
+  ∃ k, res = .ok (m.set a.x ⟨false, some (.int k)⟩) (.scope a.x a.rest)
+
+theorem anyBound_run (P : A2.Prog) (a : Operands) (m : A2.Mem) (hx : m.st a.x = none) (k : Nat) :
+    Run P m (.letv a.x (.expr .any) a.rest) (.ok (m.set a.x ⟨false, some (.int k)⟩) (.scope a.x a.rest)) :=
+  .one (.letv hx (.expr .any))
+
+/-- `nurl_str_eq`: `strcmp`, then 1 for 0. -/
+def nurlStrEqOp (_ : Operands) (s : CmpSt) : Option Nat :=
+  (strcmpM s.h s.q1.1.1 s.q1.1.2 s.q2.1.1 s.q2.1.2).map fun c => if c = 0 then 1 else 0
+
+def nurlStrEqPost (a : Operands) (m : A2.Mem) (s : CmpSt) (n : Nat) (res : A2.Res) : Prop :=
+  (n = 1 ↔ s.q1.2 = s.q2.2) ∧ (n = 0 ∨ n = 1) ∧ anyBound a m res
+
+/-- `nurl_str_eq`, against A2's step (AGORA-1164): 1 exactly when the texts
+    are equal, every read inside their blocks; memory unchanged. -/
+theorem nurl_str_eq_refines : Refines (fun a => .letv a.x (.expr .any) a.rest) textCmpPre
+    nurlStrEqOp nurlStrEqPost := by
+  refine ⟨fun P a m s ⟨hx, t1, t2⟩ => ⟨_, _, by simp [nurlStrEqOp, strcmpM_ok t1 t2]; rfl,
+    anyBound_run P a m hx 0, ?_, ?_, 0, rfl⟩⟩
+  · rw [← lexCmp_eq_zero]; by_cases h : lexCmp s.q1.2 s.q2.2 = 0 <;> simp [h]
+  · by_cases h : lexCmp s.q1.2 s.q2.2 = 0 <;> simp [h]
+
+/-- `nurl_str_cmp`: `strcmp`'s sign, -1, 0 or 1. -/
+def nurlStrCmpOp (_ : Operands) (s : CmpSt) : Option Int :=
+  (strcmpM s.h s.q1.1.1 s.q1.1.2 s.q2.1.1 s.q2.1.2).map fun c =>
+    if c < 0 then -1 else if 0 < c then 1 else 0
+
+def nurlStrCmpPost (a : Operands) (m : A2.Mem) (s : CmpSt) (n : Int) (res : A2.Res) : Prop :=
+  n = lexCmp s.q1.2 s.q2.2 ∧ anyBound a m res
+
+theorem lexCmp_sign : ∀ (s1 s2 : List Nat), lexCmp s1 s2 = -1 ∨ lexCmp s1 s2 = 0 ∨ lexCmp s1 s2 = 1
+  | [], [] => by simp [lexCmp]
+  | [], _ :: _ => by simp [lexCmp]
+  | _ :: _, [] => by simp [lexCmp]
+  | x :: xs, y :: ys => by
+    simp only [lexCmp]
+    by_cases h1 : x < y
+    · simp [h1]
+    by_cases h2 : y < x
+    · simp [h1, h2]
+    · simp only [h1, h2, ↓reduceIte]; exact lexCmp_sign xs ys
+
+/-- `nurl_str_cmp`, against A2's step (AGORA-1164): the texts' order, every
+    read inside their blocks; memory unchanged. -/
+theorem nurl_str_cmp_refines : Refines (fun a => .letv a.x (.expr .any) a.rest) textCmpPre
+    nurlStrCmpOp nurlStrCmpPost := by
+  refine ⟨fun P a m s ⟨hx, t1, t2⟩ => ⟨lexCmp s.q1.2 s.q2.2, _, ?_, anyBound_run P a m hx 0, rfl, 0, rfl⟩⟩
+  simp only [nurlStrCmpOp, strcmpM_ok t1 t2, Option.map_some]
+  rcases lexCmp_sign s.q1.2 s.q2.2 with h | h | h <;> rw [h] <;> rfl
+
+/-- `nurl_str_starts`: `strlen` of the prefix, `strncmp` over it, 1 for 0. -/
+def nurlStrStartsOp (_ : Operands) (s : CmpSt) : Option Nat :=
+  (strlenM s.h s.q2.1.1 s.q2.1.2).bind fun n =>
+    (strncmpM s.h s.q1.1.1 s.q2.1.1 s.q1.1.2 s.q2.1.2 n).map fun c => if c = 0 then 1 else 0
+
+def nurlStrStartsPost (a : Operands) (m : A2.Mem) (s : CmpSt) (n : Nat) (res : A2.Res) : Prop :=
+  (n = 1 ↔ s.q2.2 <+: s.q1.2) ∧ (n = 0 ∨ n = 1) ∧ anyBound a m res
+
+/-- `nurl_str_starts`, against A2's step (AGORA-1164): 1 exactly when the
+    second text starts the first, every read inside their blocks. -/
+theorem nurl_str_starts_refines : Refines (fun a => .letv a.x (.expr .any) a.rest) textCmpPre
+    nurlStrStartsOp nurlStrStartsPost := by
+  refine ⟨fun P a m s ⟨hx, t1, t2⟩ => ?_⟩
+  obtain ⟨c, hc, hiff⟩ := strncmpM_prefix s.q2.2 s.q1.2 s.q1.1.2 s.q2.1.2 t1.reads t2.reads
+  refine ⟨if c = 0 then 1 else 0, _, by simp [nurlStrStartsOp, strlenM_ok t2, hc],
+    anyBound_run P a m hx 0, ?_, by by_cases h : c = 0 <;> simp [h], 0, rfl⟩
+  rw [← hiff]; by_cases h : c = 0 <;> simp [h]
+
+/-- `nurl_str_ends` (`strEndsM`). -/
+def nurlStrEndsOp (_ : Operands) (s : CmpSt) : Option Nat :=
+  strEndsM s.h s.q1.1.1 s.q1.1.2 s.q2.1.1 s.q2.1.2
+
+def nurlStrEndsPost (a : Operands) (m : A2.Mem) (s : CmpSt) (n : Nat) (res : A2.Res) : Prop :=
+  (n = 1 ↔ s.q2.2 <:+ s.q1.2) ∧ anyBound a m res
+
+/-- `nurl_str_ends`, against A2's step (AGORA-1164): 1 exactly when the
+    second text ends the first, every read inside their blocks. -/
+theorem nurl_str_ends_refines : Refines (fun a => .letv a.x (.expr .any) a.rest) textCmpPre
+    nurlStrEndsOp nurlStrEndsPost := by
+  refine ⟨fun P a m s ⟨hx, t1, t2⟩ => ?_⟩
+  obtain ⟨r, hr, hiff⟩ := strEndsM_ok t1 t2
+  exact ⟨r, _, hr, anyBound_run P a m hx 0, hiff, 0, rfl⟩
+
+/-- `nurl_str_find`: `strstr`, then the offset, or -1 for the null pointer. -/
+def nurlStrFindOp (_ : Operands) (s : CmpSt) : Option Int :=
+  (strstrM s.h s.q1.1.1 s.q1.1.2 s.q2.1.1 s.q2.1.2).map fun o =>
+    match o with
+    | none => -1
+    | some i => (i : Int)
+
+def nurlStrFindPost (a : Operands) (m : A2.Mem) (s : CmpSt) (n : Int) (res : A2.Res) : Prop :=
+  n = (match firstAt s.q2.2 s.q1.2 0 with
+       | none => -1
+       | some i => (i : Int)) ∧ anyBound a m res
+
+/-- `nurl_str_find`, against A2's step (AGORA-1164): the first offset at
+    which the needle starts the haystack (`firstAt`, `firstAt_spec`), or -1,
+    every read inside their blocks. -/
+theorem nurl_str_find_refines : Refines (fun a => .letv a.x (.expr .any) a.rest) textCmpPre
+    nurlStrFindOp nurlStrFindPost := by
+  refine ⟨fun P a m s ⟨hx, t1, t2⟩ => ⟨_, _, ?_, anyBound_run P a m hx 0, rfl, 0, rfl⟩⟩
+  simp only [nurlStrFindOp, strstrM_ok t1 t2, Option.map_some]
+
+/-! ### The runtime's printers and number texts (AGORA-1169)
+
+`nurl_print`, `nurl_println`, `nurl_eprint`, `nurl_eprintln`, the four
+`_int` printers and `nurl_str_int` (`stdlib/runtime_core.c`) against A2's
+step. The model is `B/RtOut.lean`'s. The A2 forms are the translation's
+(`C.Elab.textOutP`, `C.Elab.numOutP`, `C.Elab.intrNurlP`): a printer binds
+its read of the argument to a fresh name (`i`: a view's length, an owner's,
+a number), and a literal argument is no statement at all (the literal is a
+static text of the module); `nurl_str_int` reads its number in a statement
+of its own, then binds a fresh node. A printer writes into the output
+capture buffer or a stream, neither a block of the program's heap. -/
+
+/-- A text printer writes the text's bytes, then the newline for the `ln`
+    ones; A2 binds its read of the argument, and memory is unchanged. -/
+def textOutPost (nl : Bool) (a : Operands) (m : A2.Mem) (s : StrLenSt) (w : List Nat)
+    (res : A2.Res) : Prop :=
+  w = s.q.2 ++ (if nl then [10] else []) ∧
+  res = .ok (m.set a.x ⟨false, some (.int s.l)⟩) (.scope a.x a.rest)
+
+/-- `nurl_print`: `strlen`, then the bytes written. -/
+def nurlPrintOp (_ : Operands) (s : StrLenSt) : Option (List Nat) := textOutM s.h s.q.1.1 s.q.1.2
+/-- `nurl_println`: the same, then a newline. -/
+def nurlPrintlnOp (_ : Operands) (s : StrLenSt) : Option (List Nat) :=
+  (textOutM s.h s.q.1.1 s.q.1.2).map (· ++ [10])
+/-- `nurl_eprint`: `nurl_print`'s write, on stderr. -/
+def nurlEprintOp (_ : Operands) (s : StrLenSt) : Option (List Nat) := textOutM s.h s.q.1.1 s.q.1.2
+/-- `nurl_eprintln`: `nurl_println`'s write, on stderr. -/
+def nurlEprintlnOp (_ : Operands) (s : StrLenSt) : Option (List Nat) :=
+  (textOutM s.h s.q.1.1 s.q.1.2).map (· ++ [10])
+
+/-- `nurl_print`, against A2's step (AGORA-1169): exactly the text's bytes,
+    every read inside its block; memory unchanged. -/
+theorem nurl_print_refines : Refines (fun a => .letv a.x (.expr a.i) a.rest) nurlStrLenPre
+    nurlPrintOp (textOutPost false) :=
+  ⟨fun _ _ _ s ⟨hx, he, ht⟩ => ⟨s.q.2, _, textOutM_ok ht, .one (.letv hx (.expr he)), by simp, rfl⟩⟩
+
+theorem nurl_println_refines : Refines (fun a => .letv a.x (.expr a.i) a.rest) nurlStrLenPre
+    nurlPrintlnOp (textOutPost true) :=
+  ⟨fun _ _ _ s ⟨hx, he, ht⟩ => ⟨s.q.2 ++ [10], _, by simp [nurlPrintlnOp, textOutM_ok ht],
+    .one (.letv hx (.expr he)), by simp, rfl⟩⟩
+
+theorem nurl_eprint_refines : Refines (fun a => .letv a.x (.expr a.i) a.rest) nurlStrLenPre
+    nurlEprintOp (textOutPost false) :=
+  ⟨fun _ _ _ s ⟨hx, he, ht⟩ => ⟨s.q.2, _, textOutM_ok ht, .one (.letv hx (.expr he)), by simp, rfl⟩⟩
+
+theorem nurl_eprintln_refines : Refines (fun a => .letv a.x (.expr a.i) a.rest) nurlStrLenPre
+    nurlEprintlnOp (textOutPost true) :=
+  ⟨fun _ _ _ s ⟨hx, he, ht⟩ => ⟨s.q.2 ++ [10], _, by simp [nurlEprintlnOp, textOutM_ok ht],
+    .one (.letv hx (.expr he)), by simp, rfl⟩⟩
+
+/-- A number printer's state: the number it prints and the one A2's read of
+    the argument answers. -/
+structure NumSt where
+  z : Int
+  l : Nat
+
+def numOutPre (a : Operands) (m : A2.Mem) (s : NumSt) : Prop :=
+  m.st a.x = none ∧ A2.Eval m a.i s.l
+
+/-- A number printer writes the number's decimal text, then the newline for
+    the `ln` ones (from a buffer on the C stack); A2 binds its read of the
+    argument, and memory is unchanged. -/
+def numOutPost (nl : Bool) (a : Operands) (m : A2.Mem) (s : NumSt) (w : List Nat)
+    (res : A2.Res) : Prop :=
+  w = decText s.z ++ (if nl then [10] else []) ∧
+  res = .ok (m.set a.x ⟨false, some (.int s.l)⟩) (.scope a.x a.rest)
+
+/-- `nurl_print_int`: `nurl__int_digits`, then `nurl_print`. -/
+def nurlPrintIntOp (_ : Operands) (s : NumSt) : Option (List Nat) := some (decText s.z)
+/-- `nurl_println_int`: the digits and the newline, in one write. -/
+def nurlPrintlnIntOp (_ : Operands) (s : NumSt) : Option (List Nat) := some (decText s.z ++ [10])
+/-- `nurl_eprint_int`: `nurl_print_int`'s write, on stderr. -/
+def nurlEprintIntOp (_ : Operands) (s : NumSt) : Option (List Nat) := some (decText s.z)
+/-- `nurl_eprintln_int`: `nurl_println_int`'s write, on stderr. -/
+def nurlEprintlnIntOp (_ : Operands) (s : NumSt) : Option (List Nat) := some (decText s.z ++ [10])
+
+theorem nurl_print_int_refines : Refines (fun a => .letv a.x (.expr a.i) a.rest) numOutPre
+    nurlPrintIntOp (numOutPost false) :=
+  ⟨fun _ _ _ _ ⟨hx, he⟩ => ⟨_, _, rfl, .one (.letv hx (.expr he)), by simp, rfl⟩⟩
+
+theorem nurl_println_int_refines : Refines (fun a => .letv a.x (.expr a.i) a.rest) numOutPre
+    nurlPrintlnIntOp (numOutPost true) :=
+  ⟨fun _ _ _ _ ⟨hx, he⟩ => ⟨_, _, rfl, .one (.letv hx (.expr he)), by simp, rfl⟩⟩
+
+theorem nurl_eprint_int_refines : Refines (fun a => .letv a.x (.expr a.i) a.rest) numOutPre
+    nurlEprintIntOp (numOutPost false) :=
+  ⟨fun _ _ _ _ ⟨hx, he⟩ => ⟨_, _, rfl, .one (.letv hx (.expr he)), by simp, rfl⟩⟩
+
+theorem nurl_eprintln_int_refines : Refines (fun a => .letv a.x (.expr a.i) a.rest) numOutPre
+    nurlEprintlnIntOp (numOutPost true) :=
+  ⟨fun _ _ _ _ ⟨hx, he⟩ => ⟨_, _, rfl, .one (.letv hx (.expr he)), by simp, rfl⟩⟩
+
+/-- `nurl_str_int`'s state: the address map, the heap, its static blocks,
+    and the number. -/
+structure IntSt where
+  ψ : Nat → Option Nat
+  h : Heap Nat
+  st : Nat → Bool
+  z : Int
+
+def intNewPre (a : Operands) (m : A2.Mem) (s : IntSt) : Prop :=
+  m.st a.x = none ∧ SimS s.ψ m.alloc m.nid s.h s.st
+
+/-- A2 binds an empty node with two fresh addresses (as `string_from`'s
+    form); the model's result is a fresh block, the node's buffer address
+    stands for it, and it holds the number's decimal text. Every text in
+    the heap is as it was. -/
+def intNewPost (a : Operands) (m : A2.Mem) (s : IntSt) (r : Heap Nat × Nat) (res : A2.Res) :
+    Prop :=
+  res = .ok (({ m with alloc := A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true,
+                       nid := m.nid + 2 } : A2.Mem).set a.x
+              ⟨true, some (.node .int m.nid (m.nid + 1) [])⟩) (.scope a.x a.rest) ∧
+  ∃ ψ', SimS ψ' (A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true) (m.nid + 2) r.1 s.st ∧
+    ψ' = upd s.ψ (m.nid + 1) (some r.2) ∧ TextAt r.1 r.2 0 (decText s.z) ∧
+    ∀ b o src, TextAt s.h b o src → TextAt r.1 b o src
+
+/-- `nurl_str_int` (`runtime_core.c` §2): `nurl_alloc` of the text's length
+    plus one, the digits and the NUL stored. -/
+def nurlStrIntOp (_ : Operands) (s : IntSt) : Option (Heap Nat × Nat) := intStrM s.h s.z
+
+/-- `nurl_str_int`, against A2's step (AGORA-1169): one fresh block holding
+    the number's decimal text and its NUL, which the node's buffer address
+    stands for; every other block as it was. -/
+theorem nurl_str_int_refines : Refines (fun a => .letv a.x (.new .int) a.rest) intNewPre
+    nurlStrIntOp intNewPost := by
+  refine ⟨fun P a m s ⟨hx, hs⟩ => ?_⟩
+  have hw := simS_wf hs
+  obtain ⟨r, hr, hr2, hl, hn, _, hoth, hres⟩ := intStrM_ok s.h s.z
+  have hfresh := st_fresh hs.2
+  have h1 : Sim s.ψ (A2.upd (A2.upd m.alloc m.nid true) (m.nid + 1) true) (m.nid + 2)
+      (s.h.mask s.st) := by
+    refine hs.1.allocA (by omega) (fun i hi => ?_) (fun i hi => ?_)
+    · simp only [A2.upd]
+      rw [ite_eq_right (show ¬ i = m.nid + 1 by omega), ite_eq_right (show ¬ i = m.nid by omega)]
+    · simp only [A2.upd] at hi
+      by_cases e1 : i = m.nid + 1
+      · omega
+      · rw [ite_eq_right e1] at hi
+        by_cases e0 : i = m.nid
+        · omega
+        · rw [ite_eq_right e0] at hi
+          have := hs.1.below i hi; omega
+  refine ⟨r, _, hr, .one (.letv hx (.new (Or.inl rfl))), rfl, ?_⟩
+  have hne : ∀ b, s.h.live b = true → b ≠ s.h.nid := fun b hb e => by
+    rw [e, hw s.h.nid (Nat.le_refl _)] at hb; cases hb
+  have hkeep : ∀ b o src, TextAt s.h b o src → TextAt r.1 b o src := fun b o src ht => by
+    have hb := hne b ht.1
+    exact ht.at_ (by rw [hl]; simp [upd, hb]) (hoth b hb).2 (hoth b hb).1
+  have h2 := h1.allocB (d := m.nid + 1) (h' := r.1.mask s.st) (by simp [A2.upd])
+    (hs.1.fresh (by omega)) (mask_alloc hfresh hl) hn
+  refine ⟨upd s.ψ (m.nid + 1) (some r.2), ⟨by rw [hr2]; exact h2, fun b hb => ?_⟩, rfl,
+    by rw [hr2]; exact hres, hkeep⟩
+  show b < r.1.nid
+  have := hs.2 b hb; omega
+
+/-! ### `nurl_str_to_int` (AGORA-1170)
+
+`stdlib/core/string.nu`'s `nurl_str_to_int`, NURL code since AGORA-1170 (it
+was libc's `atoll`), against A2's step. The model is `B/StrToInt.lean`'s, its
+code read for read. The A2 form is the translation's: the text's read comes
+first, as a statement of its own, and the call binds a number A2 does not
+track (`.any`). -/
+
+/-- `nurl_str_to_int`'s state: the heap and the text it reads. -/
+structure ToIntSt where
+  h : Heap Nat
+  q : Src
+
+def toIntPre (a : Operands) (m : A2.Mem) (s : ToIntSt) : Prop :=
+  m.st a.x = none ∧ TextAt s.h s.q.1.1 s.q.1.2 s.q.2
+
+/-- `nurl_str_to_int`: white space, a sign, the digits, saturated. -/
+def nurlStrToIntOp (_ : Operands) (s : ToIntSt) : Option Int := strToIntM s.h s.q.1.1 s.q.1.2
+
+def toIntPost (a : Operands) (m : A2.Mem) (_ : ToIntSt) (_ : Int) (res : A2.Res) : Prop :=
+  anyBound a m res
+
+/-- `nurl_str_to_int`, against A2's step (AGORA-1170): it does not go wrong,
+    every read inside the text's block, at or before its NUL; memory
+    unchanged. -/
+theorem nurl_str_to_int_refines : Refines (fun a => .letv a.x (.expr .any) a.rest) toIntPre
+    nurlStrToIntOp toIntPost := by
+  refine ⟨fun P a m s ⟨hx, ht⟩ => ?_⟩
+  obtain ⟨r, hr⟩ := strToIntM_ok ht
+  exact ⟨r, _, hr, anyBound_run P a m hx 0, 0, rfl⟩
+
 /-! ### Machine-readable library summary table (AGORA-1014) -/
 
 inductive SummaryStatus where
@@ -2638,55 +3092,55 @@ def summaryTable : List SummaryRow := [
     "stdlib/std/channel.nu: non-blocking receive, pops front or .nothing", .proved (.of chan_try_recv_refines)⟩,
   ⟨"chan_close__", true, "(.letv x (.chanClose c) rest)", "B.chan_close_refines", .proved,
     "stdlib/std/channel.nu: marks channel closed, preserves queued values", .proved (.of chan_close_refines)⟩,
-  -- Runtime & OS primitives (24 assumed)
+  -- Runtime & OS primitives (4 assumed; the text primitives nurl_str_len, _cat, _cat3, _cat4, nurl_strdup, nurl_str_eq, _cmp, _starts, _ends, _find proved, AGORA-1164; the printers nurl_print, _println, _eprint, _eprintln, their _int forms and nurl_str_int proved, AGORA-1169; nurl_str_to_int proved, AGORA-1170)
   ⟨"thread_spawn_owned", false, "(.letcall _ @W@ [c] rest)", "—", .assumed,
     "C runtime / OS thread spawn (stdlib/runtime.c)", .assumed⟩,
   ⟨"thread_join", false, "(.letv _ (.expr (.var h)) (.letv x (.expr .any) rest))", "—", .assumed,
     "C runtime / OS thread join (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_println", false, "(.letv _ (.expr (.var/.len/.slen a)) rest)", "—", .assumed,
-    "C runtime read-only stdout write (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_println_int", false, "(.letv _ (.expr a) rest)", "—", .assumed,
-    "C runtime scalar stdout write (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_str_cat", false, "(.letv x (.new .int) rest) [reads both args]", "—", .assumed,
-    "C runtime fresh string concatenation (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_str_len", false, "(.letv x (.expr (.slen/.len a)) rest)", "—", .assumed,
-    "C runtime read-only strlen (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_print", false, "(.letv _ (.expr (.var/.len/.slen a)) rest)", "—", .assumed,
-    "C runtime read-only stdout write (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_print_int", false, "(.letv _ (.expr a) rest)", "—", .assumed,
-    "C runtime scalar stdout write (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_eprint", false, "(.letv _ (.expr (.var/.len/.slen a)) rest)", "—", .assumed,
-    "C runtime read-only stderr write (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_eprintln", false, "(.letv _ (.expr (.var/.len/.slen a)) rest)", "—", .assumed,
-    "C runtime read-only stderr write (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_eprint_int", false, "(.letv _ (.expr a) rest)", "—", .assumed,
-    "C runtime scalar stderr write (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_eprintln_int", false, "(.letv _ (.expr a) rest)", "—", .assumed,
-    "C runtime scalar stderr write (stdlib/runtime.c)", .assumed⟩,
+  ⟨"nurl_println", false, "(.letv x (.expr i) rest)", "B.nurl_println_refines", .proved,
+    "C runtime stdout write (stdlib/runtime_core.c): exactly the text's bytes and a newline, every read inside its block, heap unchanged (i: the argument's read; a literal argument is no statement)", .proved (.of nurl_println_refines)⟩,
+  ⟨"nurl_println_int", false, "(.letv x (.expr i) rest)", "B.nurl_println_int_refines", .proved,
+    "C runtime stdout write (stdlib/runtime_core.c): the number's decimal text and a newline from a buffer on the C stack, heap unchanged (i: the argument's read)", .proved (.of nurl_println_int_refines)⟩,
+  ⟨"nurl_str_cat", false, "(.letv x (.new .int) rest)", "B.nurl_str_cat_refines", .proved,
+    "stdlib/core/string.nu over libc strlen/memcpy: both texts read in bounds; a fresh NUL-terminated block of both, or the shared empty string; sources intact (each argument is read by a statement before this one)", .proved (.of nurl_str_cat_refines)⟩,
+  ⟨"nurl_str_len", false, "(.letv x (.expr i) rest)", "B.nurl_str_len_refines", .proved,
+    "stdlib/core/string.nu over libc strlen: counts the text's bytes, every read inside its block, heap unchanged (i: the argument's read, a view's or an owner's length; the number A2 binds is its own)", .proved (.of nurl_str_len_refines)⟩,
+  ⟨"nurl_print", false, "(.letv x (.expr i) rest)", "B.nurl_print_refines", .proved,
+    "C runtime stdout write (stdlib/runtime_core.c): exactly the text's bytes, every read inside its block, heap unchanged (i: the argument's read; a literal argument is no statement)", .proved (.of nurl_print_refines)⟩,
+  ⟨"nurl_print_int", false, "(.letv x (.expr i) rest)", "B.nurl_print_int_refines", .proved,
+    "C runtime stdout write (stdlib/runtime_core.c): the number's decimal text from a buffer on the C stack, heap unchanged (i: the argument's read)", .proved (.of nurl_print_int_refines)⟩,
+  ⟨"nurl_eprint", false, "(.letv x (.expr i) rest)", "B.nurl_eprint_refines", .proved,
+    "C runtime stderr write (stdlib/runtime_core.c): exactly the text's bytes, every read inside its block, heap unchanged (i: the argument's read; a literal argument is no statement)", .proved (.of nurl_eprint_refines)⟩,
+  ⟨"nurl_eprintln", false, "(.letv x (.expr i) rest)", "B.nurl_eprintln_refines", .proved,
+    "C runtime stderr write (stdlib/runtime_core.c): exactly the text's bytes and a newline, every read inside its block, heap unchanged (i: the argument's read; a literal argument is no statement)", .proved (.of nurl_eprintln_refines)⟩,
+  ⟨"nurl_eprint_int", false, "(.letv x (.expr i) rest)", "B.nurl_eprint_int_refines", .proved,
+    "C runtime stderr write (stdlib/runtime_core.c): the number's decimal text from a buffer on the C stack, heap unchanged (i: the argument's read)", .proved (.of nurl_eprint_int_refines)⟩,
+  ⟨"nurl_eprintln_int", false, "(.letv x (.expr i) rest)", "B.nurl_eprintln_int_refines", .proved,
+    "C runtime stderr write (stdlib/runtime_core.c): the number's decimal text and a newline from a buffer on the C stack, heap unchanged (i: the argument's read)", .proved (.of nurl_eprintln_int_refines)⟩,
   ⟨"nurl_free_count", false, "(.letv x (.expr .any) rest)", "—", .assumed,
     "C runtime counter read (stdlib/runtime.c)", .assumed⟩,
   ⟨"nurl_alloc_count", false, "(.letv x (.expr .any) rest)", "—", .assumed,
     "C runtime counter read (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_str_eq", false, "(.letv x (.expr .any) rest) [reads both args]", "—", .assumed,
-    "stdlib/core/string.nu over libc strcmp: read-only string compare", .assumed⟩,
-  ⟨"nurl_str_cmp", false, "(.letv x (.expr .any) rest) [reads both args]", "—", .assumed,
-    "stdlib/core/string.nu over libc strcmp: read-only string compare", .assumed⟩,
-  ⟨"nurl_str_starts", false, "(.letv x (.expr .any) rest) [reads both args]", "—", .assumed,
-    "stdlib/core/string.nu over libc strncmp: read-only prefix check", .assumed⟩,
-  ⟨"nurl_str_ends", false, "(.letv x (.expr .any) rest) [reads both args]", "—", .assumed,
-    "stdlib/core/string.nu over libc strlen/strcmp: read-only suffix check", .assumed⟩,
-  ⟨"nurl_str_find", false, "(.letv x (.expr .any) rest) [reads both args]", "—", .assumed,
-    "stdlib/core/string.nu over libc strstr: read-only substring search", .assumed⟩,
-  ⟨"nurl_str_to_int", false, "(.letv x (.expr .any) rest) [reads its arg]", "—", .assumed,
-    "stdlib/core/string.nu over libc atoll: read-only integer parse; premise: the target's atoll returns for every NUL-terminated text (ISO C leaves a value out of range undefined; glibc, musl and the Windows CRT saturate, the unikernel's nolibc wraps)", .assumed⟩,
-  ⟨"nurl_str_int", false, "(.letv x (.new .int) rest) [reads its number]", "—", .assumed,
-    "C runtime fresh decimal text of a number (stdlib/runtime.c)", .assumed⟩,
-  ⟨"nurl_str_cat3", false, "(.letv x (.new .int) rest) [reads its three args]", "—", .assumed,
-    "stdlib/core/string.nu over the C runtime: fresh string concatenation", .assumed⟩,
-  ⟨"nurl_str_cat4", false, "(.letv x (.new .int) rest) [reads its four args]", "—", .assumed,
-    "stdlib/core/string.nu over the C runtime: fresh string concatenation", .assumed⟩,
-  ⟨"nurl_strdup", false, "(.letv x (.new .int) rest) [reads its arg]", "—", .assumed,
-    "C runtime fresh copy of a NUL-terminated text (stdlib/runtime.c)", .assumed⟩
+  ⟨"nurl_str_eq", false, "(.letv x (.expr .any) rest)", "B.nurl_str_eq_refines", .proved,
+    "stdlib/core/string.nu over libc strcmp: 1 exactly when the texts are equal, every read inside their blocks, heap unchanged (each argument is read by a statement before this one)", .proved (.of nurl_str_eq_refines)⟩,
+  ⟨"nurl_str_cmp", false, "(.letv x (.expr .any) rest)", "B.nurl_str_cmp_refines", .proved,
+    "stdlib/core/string.nu over libc strcmp: the texts' order (-1, 0, 1), every read inside their blocks, heap unchanged (each argument is read by a statement before this one)", .proved (.of nurl_str_cmp_refines)⟩,
+  ⟨"nurl_str_starts", false, "(.letv x (.expr .any) rest)", "B.nurl_str_starts_refines", .proved,
+    "stdlib/core/string.nu over libc strlen/strncmp: 1 exactly when the second text starts the first, every read inside their blocks, heap unchanged (each argument is read by a statement before this one)", .proved (.of nurl_str_starts_refines)⟩,
+  ⟨"nurl_str_ends", false, "(.letv x (.expr .any) rest)", "B.nurl_str_ends_refines", .proved,
+    "stdlib/core/string.nu over libc strlen/memcmp: 1 exactly when the second text ends the first, every read inside their blocks, heap unchanged (each argument is read by a statement before this one)", .proved (.of nurl_str_ends_refines)⟩,
+  ⟨"nurl_str_find", false, "(.letv x (.expr .any) rest)", "B.nurl_str_find_refines", .proved,
+    "stdlib/core/string.nu over libc strstr: the first offset at which the needle starts the haystack, or -1, every read inside their blocks, heap unchanged (each argument is read by a statement before this one)", .proved (.of nurl_str_find_refines)⟩,
+  ⟨"nurl_str_to_int", false, "(.letv x (.expr .any) rest)", "B.nurl_str_to_int_refines", .proved,
+    "stdlib/core/string.nu (NURL since AGORA-1170, was libc atoll): white space, a sign, the digits, saturated to i64; every read inside the text's block, at or before its NUL, heap unchanged (its argument is read by a statement before this one)", .proved (.of nurl_str_to_int_refines)⟩,
+  ⟨"nurl_str_int", false, "(.letv x (.new .int) rest)", "B.nurl_str_int_refines", .proved,
+    "C runtime (stdlib/runtime_core.c): one fresh block of the number's decimal text and its NUL, every other block as it was (its number is read by a statement before this one)", .proved (.of nurl_str_int_refines)⟩,
+  ⟨"nurl_str_cat3", false, "(.letv x (.new .int) rest)", "B.nurl_str_cat3_refines", .proved,
+    "stdlib/core/string.nu over libc strlen/memcpy: three texts read in bounds; a fresh NUL-terminated block of all three, or the shared empty string; sources intact (each argument is read by a statement before this one)", .proved (.of nurl_str_cat3_refines)⟩,
+  ⟨"nurl_str_cat4", false, "(.letv x (.new .int) rest)", "B.nurl_str_cat4_refines", .proved,
+    "stdlib/core/string.nu over libc strlen/memcpy: four texts read in bounds; a fresh NUL-terminated block of all four, or the shared empty string; sources intact (each argument is read by a statement before this one)", .proved (.of nurl_str_cat4_refines)⟩,
+  ⟨"nurl_strdup", false, "(.letv x (.new .int) rest)", "B.nurl_strdup_refines", .proved,
+    "stdlib/runtime_core.c (9a) over libc strlen/memcpy: the text read in bounds; a fresh NUL-terminated copy, or the shared empty string for the empty text; source intact (the argument is read by a statement before this one)", .proved (.of nurl_strdup_refines)⟩
 ]
 
 end B

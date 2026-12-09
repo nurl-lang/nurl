@@ -33,7 +33,9 @@ witness program, AGORA-1013):
   destructor value pushed into it, bound by `letd` (`main5`: that the
   binder's premises are satisfiable; the drain's steps are theorems about
   any frame, `A2.Dtor.scopeD_frame_value`, `scopeD_end_drains`,
-  `scopeD_drain_binds`, `scopeD_end_empty`, `scopeD_panic_drains`).
+  `scopeD_drain_binds`, `scopeD_end_empty`, `scopeD_panic_drains`; the
+  run they add up to, each element's destructor once in index order, is
+  `A2.Dtor.drain_runs`, in `A2/DtorDrain.lean`).
   A call's owned destructor result has a destructor frame from the start
   (`result_frame_is_scopeD`, Agora #611).
   Agora #616: a struct holding a destructor value has glue for its
@@ -70,13 +72,38 @@ theorem skip_no_step {P : Prog} {m : Mem} {r : Res} (hno : ¬ Orphan m) (h : Ste
 
 /-- A typed `letv` binds no owned value of a destructor type (nor of a struct
     or an enum holding one). (In the context its rule was applied in, under
-    any `sub`sumptions.) -/
+    any `sub`sumptions.) AGORA-1179: or it is `letks`'s literal, which no
+    `RhsT` types, of the moved owner's type, which holds no destructor value
+    (`MoveOK`), and a view. -/
 theorem letv_owned_no_dtor {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {r : Rhs} {s : Stmt}
     (h : StmtT P ξ Γ F (.letv x r s) Δ) :
-    ∃ Γ0 E Γ1, RhsT Γ0 F r E Γ1 ∧ (E.mode = .own → E.ty.holdsDtor = false) := by
+    (∃ Γ0 E Γ1, RhsT Γ0 F r E Γ1 ∧ (E.mode = .own → E.ty.holdsDtor = false)) ∨
+      ∃ (sw : Bool) (y z : Var) (Γ0 : Ctx) (Ey : Entry) (u : Ty), r = Rhs.kpair sw y z ∧ Γ0 y = some Ey ∧
+        (Ty.kprod sw Ey.ty (.slice u)).holdsDtor = false := by
   generalize hst : Stmt.letv x r s = st at h
   induction h with
-  | letv _ _ _ hr _ _ hnd => cases hst; exact ⟨_, _, _, hr, hnd⟩
+  | letv _ _ _ hr _ _ hnd => cases hst; exact .inl ⟨_, _, _, hr, hnd⟩
+  | @letk _ Γ Δ F x y z k Ey Ez H zs sw _ _ _ hy hys hz hzl hzk hH hsw _ _ =>
+    cases hst
+    obtain ⟨_, hr, _⟩ := RhsT.keepPair hy hys.d hz hzl hzk hH hsw
+    obtain ⟨Ey', hy', _, _, _, hyd, _⟩ := hys y (by simp)
+    rw [hy] at hy'; cases hy'
+    exact .inl ⟨_, _, _, hr, fun _ => by cases sw <;> simp [keepE, Ty.kprod, Ty.holdsDtor, hyd, hzk.noDtor hys hz]⟩
+  | @letki _ Γ Δ F x y k Ey a b _ _ _ hy hys ha had _ _ _ =>
+    cases hst
+    obtain ⟨_, hr, _⟩ := RhsT.keepInj (F := F) (b := b) hy hys ha had
+    obtain ⟨Ey', hy', _, _, _, hyd, _⟩ := hys y (by simp)
+    rw [hy] at hy'; cases hy'
+    exact .inl ⟨_, _, _, hr, fun _ => by cases b <;> simp [keepE, Ty.ksum, Ty.holdsDtor, hyd, had]⟩
+  | @letks _ Γ Δ F x y z k Ey Ez u sw _ _ _ hy hys _ _ _ _ _ _ =>
+    cases hst
+    obtain ⟨Ey', hy', _, _, _, hyd, _⟩ := hys y (by simp)
+    rw [hy] at hy'; cases hy'
+    exact .inr ⟨sw, y, z, Γ, Ey, u, rfl, hy, by cases sw <;> simp [Ty.kprod, Ty.holdsDtor, hyd]⟩
+  | letak _ _ _ hy hys hty hpl hnc hng _ _ =>
+    cases hst
+    obtain ⟨_, hr, _⟩ := RhsT.keepArc hy hys hty hpl hnc hng
+    exact .inl ⟨_, _, _, hr, fun _ => by simp [arcOwnE, Ty.holdsDtor]⟩
   | sub _ _ _ ih => exact ih hst
   | _ => cases hst
 
@@ -89,6 +116,12 @@ theorem letcall_hands_over {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {f 
   generalize hst : Stmt.letcall x f args s = st at h
   induction h with
   | letcall _ _ _ _ _ _ hdk => cases hst; exact hdk
+  -- AGORA-1174: a kept call's result holds no destructor value
+  | letcallk _ _ _ _ hkc =>
+    cases hst
+    intro fn hf _ hd
+    obtain ⟨fn', hf', _, hrd, _⟩ := hkc
+    rw [hf] at hf'; cases hf'; rw [hrd] at hd; cases hd
   | sub _ _ _ ih => exact ih hst
   | _ => cases hst
 
@@ -234,6 +267,10 @@ theorem take_is_glue {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {f : Nat}
   generalize hst : Stmt.letd x f r s = st at h
   induction h with
   | letd _ _ _ hr _ _ _ _ hok _ _ _ _ => cases hst; exact ⟨_, _, _, hr, hok.2⟩
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz sw _ _ _ hy hys hz hzl hzk hH hsw _ hup _ _ _ _ =>
+    cases hst
+    obtain ⟨_, hr, _⟩ := RhsT.keepPair hy hys hz hzl hzk (hH.ofUp hup) hsw
+    exact ⟨_, _, _, hr, TakeOK.triv fun _ => ⟨by simp [Rhs.kpair], by simp [Rhs.kpair]⟩⟩
   | sub _ _ _ ih => exact ih hst
   | _ => cases hst
 
@@ -243,6 +280,14 @@ theorem assign_take_is_glue {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {r
   generalize hst : Stmt.assign x r = st at h
   induction h with
   | assign _ _ _ hr _ _ _ _ _ _ htk => cases hst; exact ⟨_, _, _, hr, htk⟩
+  | assignk _ _ _ _ _ _ _ _ _ hy hys hz hzl hzk hH hsw =>
+    cases hst
+    obtain ⟨_, hr, _⟩ := RhsT.keepPair hy hys.d hz hzl hzk hH hsw
+    exact ⟨_, _, _, hr, TakeOK.triv fun _ => ⟨by simp [Rhs.kpair], by simp [Rhs.kpair]⟩⟩
+  | assignm _ _ _ _ _ _ _ _ _ hy hys _ =>
+    cases hst
+    obtain ⟨_, hr, _⟩ := RhsT.keepVar hy hys
+    exact ⟨_, _, _, hr, TakeOK.triv fun _ => ⟨by simp [Rhs.kpair], by simp [Rhs.kpair]⟩⟩
   | sub _ _ _ ih => exact ih hst
   | _ => cases hst
 
@@ -265,7 +310,7 @@ theorem glue_takes_apart {P : Prog} (hP : ProgOK P) {f : Nat} {a b : Ty} (h : Gl
       (b.holdsDtor = true → z ∈ s.movedFirst ∧ z ∉ s.assigns) := by
   obtain ⟨fn, a', b', hfn, hab, hps, _, _, _, _, _, _, x, z, s, hbody, hpure⟩ := h
   cases hab
-  obtain ⟨Δ, hb, _⟩ := (hP fn (List.mem_of_getElem? hfn)).2.2.2.2.2.2.2.2.2.2.2.2
+  obtain ⟨Δ, hb, _⟩ := (hP fn (List.mem_of_getElem? hfn)).2.2.2.2.2.2.2.2.2.2.2.2.2
   rw [hbody] at hb
   obtain ⟨E, a1, b1, hy, hty, hdx, hdz⟩ := unpair_typed hb
   have hE : E.ty = .dtor f (.prod a b) := by
@@ -285,6 +330,7 @@ theorem letd_dtor {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {f : Nat} {r
   generalize hst : Stmt.letd x f r s = st at h
   induction h with
   | letd _ _ _ _ _ _ hst' _ hok _ _ _ hna => cases hst; exact ⟨_, hst', hok.1.1, hna⟩
+  | letdk _ _ _ _ _ _ _ _ _ hsw _ _ hdf _ _ hna => cases hst; exact ⟨_, rfl, hdf.1, hna⟩
   | sub _ _ _ ih => exact ih hst
   | _ => cases hst
 
@@ -303,7 +349,7 @@ theorem fnOK_dtor_params {P : Prog} {fn : Fn} (h : FnOK P fn) :
     (fn.resOwn = true → fn.resTy.holdsDtor = true → fn.body.asgMax fn.params.length ≤ 1 ∧
       ∃ g t, ResDTy g t fn.resTy ∧ t.holdsView = false ∧
         t.hasFn = false ∧ DropFnOK P g t) :=
-  h.2.2.2.2.2.2.2.2.2.2.2.1
+  h.2.2.2.2.2.2.2.2.2.2.2.2.1
 
 /-- A call's owned result of a destructor type, or that is a `Vec` of
     destructor values, has a destructor frame from the start: the call's
@@ -481,6 +527,10 @@ theorem letd_binds {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {f : Nat} {
   generalize hst : Stmt.letd x f r s = st at h
   induction h with
   | letd _ _ _ hr _ hty hst' _ hok _ _ _ _ => cases hst; exact ⟨_, _, _, _, _, hr, hty, hst', hok⟩
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz sw _ _ _ hy hys hz hzl hzk hH hsw _ hup hdf _ _ _ =>
+    cases hst
+    obtain ⟨_, hr, _⟩ := RhsT.keepPair hy hys hz hzl hzk (hH.ofUp hup) hsw
+    exact ⟨_, _, _, _, _, hr, Or.inl ⟨rfl, Or.inl rfl⟩, rfl, hdf, TakeOK.triv fun _ => ⟨by simp [Rhs.kpair], by simp [Rhs.kpair]⟩⟩
   | sub _ _ _ ih => exact ih hst
   | _ => cases hst
 
@@ -938,7 +988,9 @@ theorem share_new_dtor_free {Γ Γ1 : Ctx} {F : List Var} {t : Ty} {y : Var} {E 
     (RhsT Γ F (.lockNew t y) E Γ1 → t.lkPay = true) ∧
     (RhsT Γ F (.cellNew t y) E Γ1 → t.lkPay = true) := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
-  · cases h with | arcNew _ _ _ hdf _ _ _ _ => exact hdf
+  · cases h with
+    | arcNew _ _ _ hdf _ _ _ _ => exact hdf
+    | arcNewS _ _ _ _ _ _ _ _ hdf => exact Or.inl hdf
   · cases h with | lockNew _ _ _ hdf _ _ _ => exact hdf
   · cases h with | cellNew _ _ _ hdf _ _ _ => exact hdf
 
@@ -984,8 +1036,7 @@ theorem ok_vecElems {t : Ty} (h : t.ok = true) :
     · exact ih (Ty.ok_vec_elem h) u hu
   | slice t ih =>
     simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h; simpa only [vecElems] using ih h.1
-  | arc t ih =>
-    simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h; simpa only [vecElems] using ih h.1.1.1
+  | arc t ih => simpa only [vecElems] using ih (Ty.ok_arc h).1
   | rguard t ih =>
     simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h; simpa only [vecElems] using ih h.1.1.1.1
   | lk t ih =>
@@ -1043,11 +1094,16 @@ theorem holdsDtor_deep {a b : Ty} (h : a.holdsDtor = true) :
     as what holds it is (`A2.DtorWitness.main4_safe`). -/
 theorem letv_owned_dtor_free {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {r : Rhs} {s : Stmt}
     (h : StmtT P ξ Γ F (.letv x r s) Δ) :
-    ∃ Γ0 E Γ1, RhsT Γ0 F r E Γ1 ∧ (E.mode = .own → E.ty.dtorFree = true) := by
-  obtain ⟨Γ0, E, Γ1, hr, hnd⟩ := letv_owned_no_dtor h
-  refine ⟨Γ0, E, Γ1, hr, fun hm => ?_⟩
-  have h1 := hnd hm
-  rw [Ty.holdsDtor_eq_not_free] at h1
-  simpa using h1
+    (∃ Γ0 E Γ1, RhsT Γ0 F r E Γ1 ∧ (E.mode = .own → E.ty.dtorFree = true)) ∨
+      ∃ (sw : Bool) (y z : Var) (Γ0 : Ctx) (Ey : Entry) (u : Ty), r = Rhs.kpair sw y z ∧ Γ0 y = some Ey ∧
+        (Ty.kprod sw Ey.ty (.slice u)).dtorFree = true := by
+  rcases letv_owned_no_dtor h with ⟨Γ0, E, Γ1, hr, hnd⟩ | ⟨sw, y, z, Γ0, Ey, u, hr, hy, hnd⟩
+  · refine .inl ⟨Γ0, E, Γ1, hr, fun hm => ?_⟩
+    have h1 := hnd hm
+    rw [Ty.holdsDtor_eq_not_free] at h1
+    simpa using h1
+  · refine .inr ⟨sw, y, z, Γ0, Ey, u, hr, hy, ?_⟩
+    rw [Ty.holdsDtor_eq_not_free] at hnd
+    simpa using hnd
 
 end A2.Dtor

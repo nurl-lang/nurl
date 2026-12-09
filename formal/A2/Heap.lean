@@ -132,7 +132,6 @@ theorem HeapOK.without {m : Mem} (hh : HeapOK m) {x : Var} {T : Val} (hx : Owned
     have hni : i ∉ T.ids := fun h => hh.disj o x U T hox hU' hx i hi h
     obtain ⟨ha, hlt⟩ := hh.alloc o U hU' i hi
     exact ⟨by rw [halloc i hni]; exact ha, Nat.lt_of_lt_of_le hlt hnid⟩
-  self o U hU := hh.self o U (hown o U hU).2
   blk := hh.blk.frame hb hnid (fun i hi => by
       obtain ⟨k, bl, hk, hik⟩ := hi
       exact halloc i fun hiT => ((hh.blk k bl hk).2.2 i hik).2.2.1 x T hx hiT)
@@ -151,7 +150,6 @@ theorem HeapOK.mono {m m' : Mem} (hh : HeapOK m) (hst : m'.st = m.st)
     have h' : OwnedAt m x t := by unfold OwnedAt at *; rw [← hst]; exact h
     obtain ⟨h1, h2⟩ := hh.alloc x t h' i hi
     exact ⟨ha i h1, Nat.lt_of_lt_of_le h2 hn⟩
-  self x t h := hh.self x t (by unfold OwnedAt at *; rw [← hst]; exact h)
   blk := hbo
   views := hv
 
@@ -159,7 +157,7 @@ theorem HeapOK.mono {m m' : Mem} (hh : HeapOK m) (hst : m'.st = m.st)
 theorem HeapOK.put {m : Mem} (hh : HeapOK m) {x : Var} {T : Val} (m' : Mem)
     (hown : ∀ o U, OwnedAt m' o U → (o = x ∧ U = T) ∨ (o ≠ x ∧ OwnedAt m o U))
     (hnx : ∀ U, ¬ OwnedAt m x U)
-    (hT : T.ids.Nodup) (hTs : SelfFree T) (hTa : ∀ i ∈ T.ids, m'.alloc i = true ∧ i < m'.nid)
+    (hT : T.ids.Nodup) (hTa : ∀ i ∈ T.ids, m'.alloc i = true ∧ i < m'.nid)
     (hTd : ∀ o U, OwnedAt m o U → ∀ i ∈ T.ids, i ∉ U.ids)
     (halloc : ∀ o U, OwnedAt m o U → ∀ i ∈ U.ids, m'.alloc i = m.alloc i) (hnid : m.nid ≤ m'.nid)
     (hTp : ∀ i ∈ T.ids, ¬ PayAddr m i) (hpa : ∀ i, PayAddr m i → m'.alloc i = m.alloc i)
@@ -180,10 +178,6 @@ theorem HeapOK.put {m : Mem} (hh : HeapOK m) {x : Var} {T : Val} (m' : Mem)
     · exact hTa i hi
     · obtain ⟨ha, hlt⟩ := hh.alloc o U h i hi
       exact ⟨by rw [halloc o U h i hi]; exact ha, Nat.lt_of_lt_of_le hlt hnid⟩
-  self o U hU := by
-    rcases hown o U hU with ⟨_, rfl⟩ | ⟨_, h⟩
-    · exact hTs
-    · exact hh.self o U h
   blk := hh.blk.frame hb hnid hpa (fun o U hU i hi => by
     rcases hown o U hU with ⟨_, rfl⟩ | ⟨_, h⟩
     · exact hTp i hi

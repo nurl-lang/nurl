@@ -133,7 +133,7 @@ unsafe @ one_modulus s label BigInt m i nrand → i {
     ^ bad
 }
 
-unsafe @ main → i {
+@ main → i {
     : BigInt big_r ( pow2 1024 )
     : ~ i bad 0
     = bad + bad ( one_modulus `2^1024 - 1` ( bigint_sub big_r ( bi 1 ) ) 40 )

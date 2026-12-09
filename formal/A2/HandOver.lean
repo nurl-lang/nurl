@@ -251,6 +251,18 @@ theorem ctxJ_names {E4 : Entry} (h : ∀ d ∈ E4.vdeps, d.kind.isName = false) 
   · rcases v with _ | _ | _ | _ | _ | _ | _ | _ | _ | v <;> simp [ctxJ] at hv <;> try subst hv
     all_goals first | exact absurd rfl h4 | simp [intE, Enew, EnewD, Ecl, Entry.vdeps, Mode.ownSlot] at hd
 
+/-- AGORA-1159: no binding reaches itself: there is no borrowed parameter,
+    and `ob` depends on `1` and `3`. -/
+theorem ctxJ_noSelf {E4 : Entry} (h : E4.mode ≠ .rootb ∧ E4.dtor = false ∧ E4.dbind = false)
+    (hr : ∀ r ∈ roots E4.vdeps, r = 1 ∨ r = 3) : NoSelf (ctxJ E4) := by
+  refine NoSelfDep.noSelf_of_noRootb (fun v E hv _ _ d hd _ _ he => ?_)
+    (fun p E hp => (ctxJ_noRootb h p E hp).1)
+  by_cases h4 : v = 4
+  · subst h4; simp [ctxJ] at hv; subst hv
+    rcases hr d.root (List.mem_map_of_mem hd) with h1 | h1 <;> rw [h1] at he <;> exact absurd he (by decide)
+  · rcases v with _ | _ | _ | _ | _ | _ | _ | _ | _ | v <;> simp [ctxJ] at hv <;> try subst hv
+    all_goals first | exact absurd rfl h4 | simp [intE, Enew, EnewD, Ecl, Entry.vdeps, Mode.ownSlot] at hd
+
 theorem flags_Eob : Eob.mode ≠ .rootb ∧ Eob.dtor = false ∧ Eob.dbind = false := by simp [Eob]
 theorem flags_EobJ : EobJ.mode ≠ .rootb ∧ EobJ.dtor = false ∧ EobJ.dbind = false := by simp [EobJ]
 
@@ -262,6 +274,11 @@ theorem names_Eob : NameWF (ctxJ Eob) := ctxJ_names (by simp [Eob, Entry.vdeps, 
 theorem names_EobJ : NameWF (ctxJ EobJ) :=
   ctxJ_names (by simp [EobJ, Entry.vdeps, Mode.ownSlot, Kind.isName])
 
+theorem noSelf_Eob : NoSelf (ctxJ Eob) :=
+  ctxJ_noSelf flags_Eob (by intro r hr; simp [Eob, roots, Entry.vdeps, Mode.ownSlot] at hr; simp [hr])
+theorem noSelf_EobJ : NoSelf (ctxJ EobJ) :=
+  ctxJ_noSelf flags_EobJ (by intro r hr; simp [EobJ, roots, Entry.vdeps, Mode.ownSlot] at hr; omega)
+
 /-- `ob` reading `other`, or the cell, is weaker than reading either. -/
 theorem ew_J {E : Entry} (hE : E = Eoth ∨ E = Eob) : EntryWeaker E EobJ := by
   rcases hE with rfl | rfl <;>
@@ -272,8 +289,9 @@ theorem ew_J {E : Entry} (hE : E = Eoth ∨ E = Eob) : EntryWeaker E EobJ := by
 
 /-- A context that agrees with `ctxJ E4` but at `ob`, whose entry is weaker. -/
 theorem weakerJ {Γ : Ctx} {E4 E4' : Entry} (h : ∀ v, v ≠ 4 → Γ v = ctxJ E4 v) (h4 : Γ 4 = some E4')
-    (hw : EntryWeaker E4' E4) (hwf : CtxWF (ctxJ E4)) (hn : NameWF (ctxJ E4)) : Weaker Γ (ctxJ E4) := by
-  refine ⟨fun v => ?_, hwf, hn⟩
+    (hw : EntryWeaker E4' E4) (hwf : CtxWF (ctxJ E4)) (hn : NameWF (ctxJ E4)) (hns : NoSelf (ctxJ E4)) :
+    Weaker Γ (ctxJ E4) := by
+  refine ⟨fun v => ?_, hwf, hn, hns.newNoReach⟩
   by_cases hv : v = 4
   · subst hv; rw [h4]
     refine ⟨by simp [ctxJ], fun E E' h1 h2 => ?_⟩
@@ -350,8 +368,8 @@ theorem decide1_typed : StmtT P ξ (ctxJ Eob) [] decide1 (ctxJ EobJ) := by
   obtain ⟨Δ, hb, h4, hv⟩ := byName_typed (ξ := ξ)
   obtain ⟨Δ', hk, h4', hv'⟩ := keep_typed (ξ := ξ)
   exact StmtT.ite rfl rfl (ExprT.var (E := intE) (by lookJ) rfl rfl)
-    (StmtT.sub (Weaker.refl wf_Eob names_Eob) hb (Or.inr (weakerJ hv h4 (ew_J (Or.inl rfl)) wf_EobJ names_EobJ)))
-    (StmtT.sub (Weaker.refl wf_Eob names_Eob) hk (Or.inr (weakerJ hv' h4' (ew_J (Or.inr rfl)) wf_EobJ names_EobJ)))
+    (StmtT.sub (Weaker.refl wf_Eob names_Eob) hb (Or.inr (weakerJ hv h4 (ew_J (Or.inl rfl)) wf_EobJ names_EobJ noSelf_EobJ)))
+    (StmtT.sub (Weaker.refl wf_Eob names_Eob) hk (Or.inr (weakerJ hv' h4' (ew_J (Or.inr rfl)) wf_EobJ names_EobJ noSelf_EobJ)))
 
 /-- The hand-over, on the runs `a` is set. -/
 theorem handOver_typed : ∃ Δ, StmtT P ξ (ctxJ EobJ) [] handOver Δ ∧ Δ 4 = some Eob ∧
@@ -399,9 +417,9 @@ theorem decide2_typed : StmtT P ξ (ctxJ EobJ) [] decide2 (ctxJ Eob) := by
   obtain ⟨Δ', hk, h4', hv'⟩ := repoint_typed (ξ := ξ)
   exact StmtT.ite rfl rfl (ExprT.var (E := intE) (by lookJ) rfl rfl)
     (StmtT.sub (Weaker.refl wf_EobJ names_EobJ) hb
-      (Or.inr (weakerJ hv h4 (EntryWeaker.refl _) wf_Eob names_Eob)))
+      (Or.inr (weakerJ hv h4 (EntryWeaker.refl _) wf_Eob names_Eob noSelf_Eob)))
     (StmtT.sub (Weaker.refl wf_EobJ names_EobJ) hk
-      (Or.inr (weakerJ hv' h4' (EntryWeaker.refl _) wf_Eob names_Eob)))
+      (Or.inr (weakerJ hv' h4' (EntryWeaker.refl _) wf_Eob names_Eob noSelf_Eob)))
 
 theorem mainJ_typed (c : Nat) : ∃ Δ, StmtT P .none (fun _ => none) [] (mainJ c) Δ := by
   apply Exists.intro
@@ -424,7 +442,7 @@ theorem mainJ_typed (c : Nat) : ∃ Δ, StmtT P .none (fun _ => none) [] (mainJ 
             · refine' StmtT.letv (x := 8) rfl (by look) (by simp) (RhsT.expr ExprT.lit) ?_ ?_
               rotate_left
               · -- the context is `ctxJ Eob`, as the decisions are typed
-                refine' StmtT.sub (weakerJ (E4 := Eob) (E4' := Eob) ?hv ?h4 (EntryWeaker.refl _) wf_Eob names_Eob)
+                refine' StmtT.sub (weakerJ (E4 := Eob) (E4' := Eob) ?hv ?h4 (EntryWeaker.refl _) wf_Eob names_Eob noSelf_Eob)
                   (StmtT.seq rfl decide1_typed (StmtT.seq rfl decide2_typed (StmtT.seq rfl ?r1 ?r2))) (Or.inl rfl)
                 case hv =>
                   intro v hv
