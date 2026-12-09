@@ -33,23 +33,26 @@ $ `stdlib/std/net.nu`
     ( string_append req ( vec_at [String] av 1 ) )
     ( string_push_str req ` HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n` )
     ?? ( tcp_write_str c ( string_data req ) ) { T _ → {} F _ → { ( nurl_eprintln `tls_probe: write failed` ) ^ 1 } }
+    // read until the status line has come whole (CR LF), no further
     : ( Vec u ) got ( vec_new [u] )
-    ~ T {
+    : ~ i k 0
+    : ~ b whole F
+    ~ ! whole {
         ?? ( tcp_read_chunk_async c 16384 ) {
             T ch → { ( bytes_extend_bytes got ch ) }
             F _ → { break }
         }
+        : i n ( vec_len [u] got )
+        ~ & < k n != ( vec_at [u] got k ) 13 { = k + k 1 }
+        ? & < + k 1 n == ( vec_at [u] got + k 1 ) 10 { = whole T } {}
+        ? & < + k 1 n ! whole { break } {}
     }
-    // the status line, which has to have come whole
-    : ~ i k 0
-    : i n ( vec_len [u] got )
-    ~ & < k n != ( vec_at [u] got k ) 13 { = k + k 1 }
-    : String line ( string_new )
-    ( string_push_window line ( slice_from_vec [u] got ) 0 k )
-    ( nurl_println ( string_data line ) )
-    ? | >= + k 1 n < k 12 {
+    ? | ! whole < k 12 {
         ( nurl_eprintln `tls_probe: no complete status line` )
         ^ 1
     } {}
+    : String line ( string_new )
+    ( string_push_window line ( slice_from_vec [u] got ) 0 k )
+    ( nurl_println ( string_data line ) )
     ^ 0
 }

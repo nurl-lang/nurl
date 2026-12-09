@@ -33,10 +33,8 @@ $ `stdlib/std/time.nu`
     : i g ( tcp_tls_group c )
     // no group: a TLS 1.2 fallback, not the handshake measured here
     ? == g 0 { ^ -1 } {}
-    // the request's write too, by the time left (the socket's timeout)
-    : i wl - until ( monotonic_ms )
-    ? <= wl 0 { ^ -2 } {}
-    ( tcp_set_timeout c wl )
+    // the request's write too, as a whole (partial writes do not restart it)
+    ( tcp_set_write_deadline c * until 1000000 )
     ?? ( tcp_write_str c req ) { T _ → {} F e → { ^ ?? e { NetTimeout → -2 _ → -1 } } }
     : ( Vec u ) got ( vec_new [u] )
     ~ T {

@@ -146,3 +146,8 @@ code placement rather than work. A first attempt that set absolute
 deadlines around nproxy's idle waits read the clock on every keep-alive
 request and cost 2 % in instructions-backed time; the bound moved into
 the record layer, where no clock is read while records arrive whole.
+
+The fourth round (the record bound per read call; transport timeouts)
+against the third, instructions per request: HTTPS keep-alive user
+14 348 → 14 298, kernel 29 151 → 29 135; proxied plain user 17 198 →
+17 108. Neutral, within noise.

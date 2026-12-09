@@ -46,16 +46,23 @@
   where it held the reservation (4 KiB for a 4096-byte read) for as long
   as the connection stayed idle. A buffer that already has capacity
   keeps it, as before. The result of the read is unchanged.
-- **A TLS record that is partly here is bounded as a whole by the
-  socket's timeout** (`stdlib/std/tls.nu`). The bound starts at the first
-  wait for the rest of the record and spans its header and body, until
-  the record is consumed. Before, each socket read restarted the
-  timeout, so a peer that sent a record a byte at a time, each inside
-  the timeout, held the read for as long as it kept them coming. No
-  clock is read while records arrive whole. A TLS read that stops on
-  time reports `NetTimeout` on every path (a timeout, this bound, a
-  deadline). Connections over a transport keep their transport's
-  timeouts.
+- **One TLS read waits at most the socket's timeout for a record it has
+  started** (`stdlib/std/tls.nu`). The bound starts at the read's first
+  wait for the rest of a record and spans that record's header and body.
+  Before, each socket read restarted the timeout, so a peer that sent a
+  record a byte at a time, each inside the timeout, held the read for as
+  long as it kept them coming. A read that times out keeps the record's
+  bytes, and the next read (a retry) has its own timeout to finish it.
+  No clock is read while records arrive whole. A TLS read that stops on
+  time reports `NetTimeout` on every path: a timeout, this bound, a
+  deadline, kTLS, and a connection over a transport.
+- **Breaking: `TlsTransport` has a `tt_timeout_ms` method, and `tt_read`
+  returns -2 when its read timeout passed** (`stdlib/std/tls.nu`). The
+  first lets a read deadline give a transport its real timeout back
+  when cleared, as it does for a socket; the second tells a timeout from
+  a broken connection. Migration: an implementation adds
+  `@ tt_timeout_ms T self → i` and returns -2 for a timeout
+  (`NtTlsStream` in `stdlib/std/net.nu` does both).
 - **A TLS server handshake (`tcp_conn_complete_tls`, `tls_accept*`) is
   bounded by the socket's timeout as a whole.** With a timeout set on
   the socket before the handshake, the whole exchange has that long. A

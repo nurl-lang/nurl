@@ -253,9 +253,8 @@ raw : TcpListenerImpl { i raw i is_tls i creds i nt }
 // another thread's tcp_conn_shutdown can read it while its owner closes
 // it; the drop gives the transport back.
 // `dl`: the read deadline (tcp_set_read_deadline), monotonic ms; 0 =
-// none. `dto`: the timeout tcp_set_timeout last gave (ms, 0 none); under
-// a deadline, the socket's own timeout, which still bounds each wait and
-// comes back when the deadline is cleared.
+// none. `dto`: under one, the socket's own timeout (ms, 0 none), which
+// still bounds each wait and comes back when the deadline is cleared.
 // Sealed (`raw`): `raw` and `tlsh` are runtime handles its drop closes.
 raw : TcpConnImpl { i raw i kind i tlsh b owns i dl i dto }
 
@@ -444,11 +443,12 @@ raw @ tcp_listener_over_tls sink %NetTransport t sink String local ( Arc TlsIden
         ^ ?? ( nt_read_into ( __nt . self w ) buf max wait ) {
             // (Nothing there yet, when not waiting: not the end of stream.)
             T n → ? & ! wait == n 0 -1 n
-            F e → ?? e { NetClosed → 0 _ → -1 }
+            F e → ?? e { NetClosed → 0 NetTimeout → -2 _ → -1 }
         }
     }
     @ tt_write NtTlsStream self ( Vec u ) bytes → b { ^ ?? ( nt_write ( __nt . self w ) bytes ) { T _ → T F _ → F } }
     @ tt_set_timeout NtTlsStream self i ms → v { ( nt_set_timeout ( __nt . self w ) ms ) }
+    @ tt_timeout_ms NtTlsStream self → i { ^ ( nt_timeout_ms ( __nt . self w ) ) }
     @ tt_set_write_deadline NtTlsStream self i ns → v { ( nt_set_write_deadline ( __nt . self w ) ns ) }
     @ tt_close NtTlsStream self → v { ( nt_close ( __nt . self w ) ) }
     @ tt_peer NtTlsStream self → s { ^ ( __nt_addr . self w ) }
@@ -1485,10 +1485,10 @@ unsafe & `c` @ nurl_tcp_listener_pending i handle i timeout_ms → i
 }
 
 @ tcp_set_timeout TcpConn c i ms → v {
-    // (kept: a read deadline bounds each wait by it, and gives it back)
+    // (under a read deadline: kept, to bound each wait and come back)
     : ~ * TcpConnImpl ci ( __tci c )
-    = . ci dto ms
     ? > . ci dl 0 {
+        = . ci dto ms
         : i tp ( __conn_tlsptr c )
         ? != tp 0 { ( _tls_set_read_deadline # TlsConn tp * . ci dl 1000000 ms ) } {}
     } {}
@@ -1525,8 +1525,7 @@ unsafe & `c` @ nurl_tcp_listener_pending i handle i timeout_ms → i
 // The socket's timeout as it stands (ms, 0 none).
 @ __conn_timeout TcpConn c → i {
     ? ( __tc_is_nt c ) { ^ ( nt_timeout_ms ( __tc_nt c ) ) } {}
-    // (a TLS connection over a transport: as tcp_set_timeout last set it)
-    ? ( __tc_tls_tt c ) { ^ . ( __tci c ) dto } {}
+    ? ( __tc_tls_tt c ) { ^ ( tls_transport_timeout_ms # TlsConn ( __conn_tlsptr c ) ) } {}
     ^ ( nurl_tcp_timeout_ms ( __conn_fd c ) )
 }
 

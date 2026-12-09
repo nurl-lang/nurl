@@ -138,14 +138,16 @@ raw @ _tls_sock_write2 i fd ( Vec u ) head ( Vec u ) body → b {
 // handshakes, the ciphers, the session state — is the same code.
 % TlsTransport [T] : Send Sync {
     // Append up to `max` bytes to `buf`: how many (> 0); 0 when the peer
-    // has closed; < 0 for an error, for the timeout, and — with `wait`
-    // F — when nothing is there yet.
+    // has closed; -2 when the read timeout passed; another value < 0 for
+    // an error and — with `wait` F — when nothing is there yet.
     @ tt_read T self ( Vec u ) buf i max b wait → i
     // All of `bytes`, or F.
     @ tt_write T self ( Vec u ) bytes → b
     // The read timeout in ms (0: none) and the write deadline, absolute
     // monotonic ns (0: none) — what the handshake's deadline sets.
     @ tt_set_timeout T self i ms → v
+    // The read timeout as it stands (ms, 0: none).
+    @ tt_timeout_ms T self → i
     @ tt_set_write_deadline T self i ns → v
     @ tt_close T self → v
     // The peer's address, "ip:port" — lent for as long as the transport.
@@ -406,13 +408,17 @@ raw @ _tls_conn_new i raw → TlsConn {
 // the socket's timeout as a whole, counted from that first wait: what
 // is left of it in ms (0: spent), or -1 with no such bound (no partial
 // record, no timeout, or a deadline, which __tls_arm keeps). The bound
-// is the connection's, set on the first such wait and spanning every
-// read of the record (its header's and its body's) until __consume takes
-// it. No clock is read while a record arrives whole, so the bound costs
-// nothing on the common path; a peer that sends a record a byte at a
-// time, each inside the timeout, no longer holds the read for as long as
-// it keeps them coming. (A connection over a transport keeps its
-// transport's timeouts: __fill_tt.)
+// belongs to one read call (_tls_read_into_in starts it afresh): set on
+// its first such wait, it spans every socket read of the record there —
+// its header's and its body's — until __consume takes it. So one read
+// waits at most the socket's timeout for a record it has started, as a
+// plain read waits at most that long for its one receive; a peer that
+// sends a record a byte at a time, each inside the timeout, no longer
+// holds a read for as long as it keeps them coming. A read that times
+// out leaves the record's bytes in place: the next read, a retry, has
+// its own timeout to finish it in. No clock is read while records arrive
+// whole. (A connection over a transport keeps its transport's timeouts:
+// __fill_tt.)
 @ __tls_rec_wait inout TlsConnImpl c i raw → i {
     ? | > . c hs_deadline_ns 0 == ( vec_len [u] . c rxbuf ) 0 { ^ -1 } {}
     : i to ( nurl_tcp_timeout_ms raw )
@@ -448,6 +454,12 @@ raw @ _tls_conn_new i raw → TlsConn {
 @ tls_transport_set_timeout TlsConn c__h i ms → v {
     : *TlsConnImpl c ( __TlsConn_ptr c__h )
     ? != . c tw 0 { ( tt_set_timeout ( __tt . c tw ) ms ) } {}
+}
+
+// The read timeout of a connection over a transport (ms, 0: none).
+@ tls_transport_timeout_ms TlsConn c__h → i {
+    : *TlsConnImpl c ( __TlsConn_ptr c__h )
+    ^ ? != . c tw 0 ( tt_timeout_ms ( __tt . c tw ) ) 0
 }
 
 // The peer of a connection over a transport ("" over a socket).
@@ -606,6 +618,7 @@ raw @ _tls_conn_new i raw → TlsConn {
 // __fill over a transport: the same deadline, the same answers.
 @ __fill_tt inout TlsConnImpl c i n → !i TlsErr {
     : %TlsTransport t ( __tt . c tw )
+    = . c read_timed_out 0
     ~ < ( vec_len [u] . c rxbuf ) n {
         // (what is left of a deadline, before every read: see __fill)
         ? ! ( __tls_arm c ) {
@@ -613,7 +626,11 @@ raw @ _tls_conn_new i raw → TlsConn {
             ^ @ !i TlsErr { F # TlsErr TlsRead }
         } {}
         : i got ( tt_read t . c rxbuf 16384 == . c read_nowait 0 )
-        ? < got 0 { ^ @ !i TlsErr { F # TlsErr TlsRead } } {}
+        ? < got 0 {
+            // (-2: the transport's read timeout)
+            ? == got -2 { = . c read_timed_out 1 } {}
+            ^ @ !i TlsErr { F # TlsErr TlsRead }
+        } {}
         ? == got 0 { ^ @ !i TlsErr { F # TlsErr TlsClosed } } {}
     }
     ^ @ !i TlsErr { T 1 }
@@ -810,6 +827,9 @@ raw @ _tls_conn_new i raw → TlsConn {
 // (tickets, key updates) are consumed transparently.
 @ _tls_read_into_in inout TlsConnImpl c i peer ( Vec u ) dst i max → !i TlsErr {
     ? <= max 0 { ^ @ !i TlsErr { T 0 } } {}
+    // a read of its own: its own record bound, and no stale timeout
+    = . c rec_end_ns 0
+    = . c read_timed_out 0
     : i have ( vec_len [u] . c appbuf )
     ? > have 0 {
         : i take ? < have max have max

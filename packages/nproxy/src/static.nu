@@ -231,8 +231,9 @@ $ `ctx.nu`
 
     // validators: the modification time to the nanosecond the file system
     // keeps, and the length — a file replaced with bytes of the same
-    // length still gets a new tag unless both happen in one clock tick
-    // (nginx uses whole seconds)
+    // length still gets a new tag unless both happen in one clock tick,
+    // or the copy keeps the old timestamp (`cp -p`, `rsync -t`: see the
+    // README; nginx uses whole seconds)
     : ( Vec u ) etag ( vec_with_cap [u] 40 )
     ( vec_push [u] etag 34 )
     ( __st_hex etag . st mtime )
