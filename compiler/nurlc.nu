@@ -32124,14 +32124,24 @@ unsafe @ __core_o s x → v {
 // synchronises itself (a Locked, a store behind its own mutex) read out of
 // them: no change to the value itself, which an Arc may freeze. The thread
 // rules' own answer (__thr_unsync_change), as words.
+// (A parameter changed only through a handle read out of it - the store
+// in a server's `( Vec McpTaskStore )`, handed on to the call that locks
+// it, `ireallocs` - or one whose parts a callee releases there, `drops`,
+// is asked the same: the thread rules close over those edges too, and a
+// release asks their drop answer as well, __thr_unsync_drop. Left out,
+// such a parameter kept its `*` change and an Arc holding the server
+// refused a change its own lock orders.)
 unsafe @ __ws_syncd s f i np → s {
     : ~ s sy ( nurl_str_cat `` `` )
     : s fb ( bck_generic_base f )
+    : s irs ( __core_tab g_fn_ireallocs f )
+    : s drs ( __core_tab g_fn_drops f )
     : ~ i k 0
     ~ < k np {
         : s ks ( nurl_str_int k )
-        : b chg | | ( str_contains_word ( nurl_sym_get g_fn_mutates f ) ks ) ( str_contains_word ( nurl_sym_get g_fn_mutates fb ) ks ) ( nurl_sym_has_word g_fn_reallocs f ks )
-        ? & chg ! ( __thr_unsync_change f fb ks ) { = sy ( nurl_str_cat3 sy ? == 0 ( nurl_str_len sy ) `` ` ` ks ) } {}
+        : b dr ( __drops_has drs ks )
+        : b chg | | | | ( str_contains_word ( nurl_sym_get g_fn_mutates f ) ks ) ( str_contains_word ( nurl_sym_get g_fn_mutates fb ) ks ) ( nurl_sym_has_word g_fn_reallocs f ks ) ( str_contains_word irs ks ) dr
+        ? & chg ! | ( __thr_unsync_change f fb ks ) & dr ( __thr_unsync_drop f ks ) { = sy ( nurl_str_cat3 sy ? == 0 ( nurl_str_len sy ) `` ` ` ks ) } {}
         = k + k 1
     }
     ^ sy
