@@ -95,6 +95,42 @@ class WindowsProcess(unittest.TestCase):
         # the control: an untied, untimed child outlives a killed runner
         self.assertFalse(self.tied_child_after_runner_killed(0))
 
+    def second_build_after_first_runner_killed(self, inherit):
+        """Two `probe hold` runners of one lock, each starting a stand-in
+        lake; the first killed while its lake runs. Answer what the second
+        lake found when it started: whether the first still ran."""
+        d = self.directory / f'hold-{inherit}'
+        d.mkdir()
+        lock = d / 'build.lock'
+        first = subprocess.Popen([str(self.probe), 'hold', str(lock), str(self.probe), str(d),
+                                  'a', 'none', '60000', str(inherit)], env=self.env)
+        try:
+            for _ in range(1000):
+                if (d / 'a.pid').exists():
+                    break
+                time.sleep(0.01)
+            self.assertTrue((d / 'a.pid').exists(), 'the first build never started')
+            second = subprocess.Popen([str(self.probe), 'hold', str(lock), str(self.probe), str(d),
+                                       'b', 'a', '0', str(inherit)], env=self.env)
+            time.sleep(1)
+            self.assertFalse((d / 'b.start').exists(), 'the second build started beside the first')
+        finally:
+            first.kill()
+            first.wait(timeout=60)
+        second.wait(timeout=120)
+        found = (d / 'b.start').read_text().strip()
+        subprocess.run([str(self.probe), 'gone', (d / 'a.pid').read_text()], env=self.env,
+                       timeout=60)
+        return found
+
+    def test_a_held_build_lock_outlives_a_killed_runner(self):
+        # pfile_try_hold + pfile_keep_in_children + a tied run, as nurl-cert
+        # builds formal/: the second build starts only once the first is gone
+        self.assertEqual(self.second_build_after_first_runner_killed(1), 'other-running=0')
+        # the control: a hold lake does not inherit, and an untied lake: the
+        # second build starts while the first still runs
+        self.assertEqual(self.second_build_after_first_runner_killed(0), 'other-running=1')
+
     def test_try_wait_sees_a_child_end_without_waiting(self):
         result = subprocess.run([str(self.probe), 'trywait', str(self.probe)], env=self.env,
                                 capture_output=True, timeout=180)

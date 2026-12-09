@@ -190,6 +190,8 @@ nurl_fd_datasync	fd	reads, writes, waits on or closes a descriptor or stream the
 nurl_fd_open	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)
 nurl_fd_sync	fd	reads, writes, waits on or closes a descriptor or stream the program already holds (what it may reach is the class of the call that opened it)
 nurl_fd_truncate	fd.std	reads, writes, waits on or redirects a descriptor given by its number, or makes a stream of one: a descriptor the program opened, or one the process was started with (0, 1 and 2: standard input, output and error)
+nurl_fd_open_sole	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)
+nurl_fd_inherit	fd	reads, writes, waits on or closes a descriptor or stream the program already holds (what it may reach is the class of the call that opened it)
 nurl_fd_try_lock	fd	reads, writes, waits on or closes a descriptor or stream the program already holds (what it may reach is the class of the call that opened it)
 nurl_fiber_current	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_fiber_detach	thread	starts, joins, schedules or synchronises threads and fibers

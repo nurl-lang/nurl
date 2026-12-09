@@ -514,63 +514,56 @@ $ `stdlib/std/time.nu`
 // found the same module stale (one no earlier build had made, as a CI cache
 // that predates the module) both made it, and one's build failed on the
 // other's files half-written, so that run checked its Drops.lean's imports
-// as not its sources' and dropped Drops.lean. A run now waits for an
-// exclusive lock on `formal/.lake/nurl-cert-build.lock` (pfile_try_lock,
-// asked every 20 ms) and holds it through its `lake build`, so the later
-// one finds the module made and its build does nothing. A lock file this
-// run may only read is locked as it is.
+// as not its sources' and dropped Drops.lean. A run now waits for the hold
+// on `formal/.lake/nurl-cert-build.lock` (pfile_try_hold, asked every
+// 20 ms) and keeps it through its `lake build`, so the later one finds the
+// module made and its build does nothing. A lock file this run may only
+// read is held as it is.
 //
-// The lock lasts as long as lake, not as this run: a run killed while lake
-// builds leaves no lake building unlocked. On POSIX lake holds the lock too
-// (pfile_keep_in_children), so it is free once lake ends; the kernel lets
-// go of it when the last holder ends, killed or not, and the file stays.
-// On Windows a lock goes with the process that took it, so lake runs tied
-// to this run (nc_run_tied: a job object killed when this run ends).
+// The hold lasts as long as lake, not as this run: lake holds it too
+// (pfile_keep_in_children), so a run killed while lake builds leaves it
+// with lake, and the next run starts no lake while that one lives. The
+// hold is the open file's (POSIX: flock(2); Windows: an open sharing
+// nothing, whose handle lake inherits), let go when its last holder ends,
+// killed or not; the file stays. On Windows lake also runs tied to this
+// run (nc_run_tied: a job object killed when this run ends), so a killed
+// run's build stops rather than goes on alone.
 //
-// A run that cannot have the lock (the lock file cannot be made or opened,
-// or it cannot be locked) builds nothing: lake runs with `--no-build`,
-// which makes no module and fails where one is stale. A build that is the
-// tree's is checked as before; one that is not fails closed, saying why
-// the lock could not be had. Lake's own access to `.lake/build/` is not
-// asked: a workspace whose `.lake/` takes no new file may still let lake
-// write its build, and two runs there would build it at once.
+// A run that cannot have the hold (the lock file cannot be made or
+// opened, it cannot be held, or a child could not keep it) builds
+// nothing: lake runs with `--no-build`, which makes no module and fails
+// where one is stale. A build that is the tree's is checked as before;
+// one that is not fails closed, saying why the lock could not be had.
+// Lake's own access to `.lake/build/` is not asked: a workspace whose
+// `.lake/` takes no new file may still let lake write its build, and two
+// runs there would build it at once.
 @ __lt_lake_locked s lake ( Vec String ) a s formal → Run {
     : String dir ( nc_join formal `.lake` )
     : b _made ( nc_mkdirs ( string_data dir ) )
     : String lp ( nc_join ( string_data dir ) `nurl-cert-build.lock` )
-    // (why the lock file could not be made: what a run that cannot open it
-    // either reports)
-    : String why ( string_new )
-    : !PFile IoErr lo ?? ( pfile_open ( string_data lp ) PFILE_CREATE ) {
-        T h → @ !PFile IoErr { T h }
-        F e → {
-            ( string_push_str why ( io_err_msg e ) )
-            ( pfile_open ( string_data lp ) PFILE_READ )
-        }
-    }
-    ?? lo {
-        F _ → { ^ ( __lt_lake_unlocked lake a ( string_data why ) ) }
-        T lk → {
-            : ~ b held F
-            ~ ! held {
-                ?? ( pfile_try_lock lk ) {
-                    T h → {
-                        = held h
-                        ? ! h { ( sleep_ms 20 ) } {}
+    : ~ b asked T
+    ~ asked {
+        ?? ( pfile_try_hold ( string_data lp ) ) {
+            F e → { ^ ( __lt_lake_unlocked lake a ( io_err_msg e ) ) }
+            T o → {
+                ?? o {
+                    F → { ( sleep_ms 20 ) }
+                    T lk → {
+                        ?? ( pfile_keep_in_children lk ) {
+                            T kept → {
+                                ? ! kept { ^ ( __lt_lake_unlocked lake a `a child process cannot hold it here` ) } {}
+                            }
+                            F e → { ^ ( __lt_lake_unlocked lake a ( io_err_msg e ) ) }
+                        }
+                        // (lk, and with it the hold, lives to the end of this arm)
+                        = asked F
+                        ^ ( nc_run_tied lake a )
                     }
-                    F e → { ^ ( __lt_lake_unlocked lake a ( io_err_msg e ) ) }
                 }
             }
-            // (T F on Windows, which has no such flag: there nc_run_tied
-            // ends lake with this run)
-            ?? ( pfile_keep_in_children lk ) {
-                T _ → {}
-                F e → { ^ ( __lt_lake_unlocked lake a ( io_err_msg e ) ) }
-            }
-            // (lk, and with it the lock, lives to the end of this arm)
-            ^ ( nc_run_tied lake a )
         }
     }
+    ^ ( __lt_lake_unlocked lake a `` )
 }
 
 // Lake with `a` and `--no-build`, for a run that could not have the lock
