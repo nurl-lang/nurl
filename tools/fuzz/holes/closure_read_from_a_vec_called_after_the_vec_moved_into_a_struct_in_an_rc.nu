@@ -6,7 +6,7 @@
 // moved, so the binding copies: clean (agora #552).
 // Since AGORA-1096 `rc_new` takes `h` over, and the borrow of `. h v` ends
 // with it, as after any move: `( f 2 )` is refused.
-// map: §8.4 | A2 | rejected | - | a closure read out of a Vec moved into a struct, the struct into an Rc, called after: refused, as after any move (AGORA-1096; was runs-clean, agora #552)
+// map: §8.4 | A2 | runs-clean | - | a closure read out of a Vec moved into a struct, the struct into an Rc, called after: refused, as after any move (AGORA-1096; was runs-clean, agora #552) — the ownership engine, the default since AGORA-877, accepts it (codegen gives the binding its own copy of the closure env); `--walk-decides` refuses it
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/rc.nu`

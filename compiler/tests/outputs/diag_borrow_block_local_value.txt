@@ -1,18 +1,23 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_borrow_block_local_value.nu:15:5: error: 'v' borrows from 'outer', which ended at line 14 — it was released or moved away. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'v' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup v ).
+compiler/tests/diag_borrow_block_local_value.nu:15:5: error: 'v' borrows from an element of 'outer', which ended at line 14 — 'outer' was released or moved away. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'v' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup v ).
     ^ ( vec_len [i] v )
     ^
-compiler/tests/diag_borrow_block_local_value.nu:22:5: error: 'v' borrows from 'outer', which ended at line 21 — it was released or moved away. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'v' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup v ).
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_borrow_block_local_value.nu:22:5: error: 'v' borrows from an element of 'outer', which ended at line 21 — 'outer' was released or moved away. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'v' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup v ).
     ^ ( vec_len [i] v )
     ^
-compiler/tests/diag_borrow_block_local_value.nu:29:5: error: 'v' borrows from 'outer', which ended at line 28 — it was released or moved away. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'v' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup v ).
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_borrow_block_local_value.nu:29:5: error: 'v' borrows from an element of 'outer', which ended at line 28 — 'outer' was released or moved away. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'v' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup v ).
     ^ ( vec_len [i] v )
     ^
-compiler/tests/diag_borrow_block_local_value.nu:36:5: error: 'v' borrows from 'outer', which ended at line 35 — it was released or moved away. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'v' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup v ).
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_borrow_block_local_value.nu:36:5: error: 'v' borrows from an element of 'outer', which ended at line 35 — 'outer' was released or moved away. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'v' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup v ).
     ^ ( vec_len [i] v )
     ^
-compiler/tests/diag_borrow_block_local_value.nu:41:5: error: this call hands 'vec_push' the contents of Arc 'a' to change, but an Arc's payload is frozen once made: every thread holding a clone reads it without a lock, so changing it races them, whatever lock this code holds. Build the value before arc_new and arc_new it whole; keep state one thread changes in an Rc; put state threads share and change in a Locked (stdlib/std/thread.nu) and change it with locked_with / locked_set, which hold its lock.
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_borrow_block_local_value.nu:41:5: error: an element of 'a' is inside what an Arc shares, and is changed here by 'vec_push'. Do not change an element of 'a' in place: build the value before arc_new and arc_new it whole; keep state one thread changes in an Rc; put state threads share and change in a Locked (stdlib/std/thread.nu) and change it with locked_with / locked_set, which hold its lock.
     ( vec_push [i] v 1 )
     ^
-error: compilation aborted — 5 borrow-checker violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
+  note: every thread holding a copy of an Arc reads its payload: nothing changes it in place, unless the change is made inside a value that orders every change itself (a Mutex, an atomic, the program's own 'unsafe % Sync') (docs/MEMORY.md §6.5)
+error: compilation aborted — 5 ownership violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

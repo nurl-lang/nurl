@@ -137,7 +137,7 @@ theorem thru_ok {Γ : Ctx} (hn : NoRootb Γ) (h5 : Γ 5 = some Evv0) :
     List.mem_singleton] at hd
   subst hd
   refine ⟨by simp, fun y hy => ?_, _, h5, rfl, Or.inl rfl, nrDtor hn _ _ _, by simp,
-    HeldOK.of_noRootb (fun v E h => (hn v E h).1) _ _⟩
+    HeldOK.of_noRootb (fun v E h => (hn v E h).1) _ _, by own_free⟩
   simp [Edit.stored] at hy
   subst hy
   decide

@@ -97,8 +97,9 @@ $ `stdlib/core/box.nu`
         - a e
     }
 
-    // Fold over the slice with the closure
-    = k + k ( alg::r s cl q )
+    // Fold over the slice with the closure (read through 'p': the literal
+    // above took 's' over, MEMORY.md §2.2)
+    = k + k ( alg::r . p ____ cl q )
     = k + k tx
 
     ( nurl_print `ENIGMA RESULT: ` )

@@ -1,6 +1,7 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_view_of_may_owned_result_matched.nu:22:9: error: this returns a view of 'e' (an address into its storage), and 'e' is released when the function returns, so the caller would read freed memory. Return a value that owns its data (a copy — slice_to_vec, string_from — or the owner itself), or take what the view points into as a parameter.
+compiler/tests/diag_view_of_may_owned_result_matched.nu:22:9: error: the returned value views a value that is released before it leaves. Hand back or store a value that owns its data (a copy — slice_to_vec, string_from — or the owner itself) in place of the returned value, or take 'e.name' as a parameter so the caller owns what is viewed.
         T e → { ^ ( string_data . e name ) }
         ^
-error: compilation aborted — 1 borrow-checker violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
+  note: what leaves here (handed back, or stored into what outlives this frame) still views a value of this frame, which is released on the way out (docs/MEMORY.md §2.8)
+error: compilation aborted — 1 ownership violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

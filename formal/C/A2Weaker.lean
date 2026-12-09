@@ -42,7 +42,8 @@ def entryWeaker2B (E E' : Entry) : Bool :=
      E.held.all (fun d => d.kind.isName || decide (d ∈ E'.held)))) &&
   (!(E'.live && decide (E'.ty ≠ .int) && decide (E'.mode = .bor) && E'.fresh) ||
     (E.fresh && subW E'.path E.path)) &&
-  (!(decide (E'.ty ≠ .int) && decide (E'.mode = .bor) && E'.heldFresh) || E.heldFresh)
+  (!(decide (E'.ty ≠ .int) && (decide (E'.mode = .bor) || E'.mode.ownSlot && !E'.dbind && E'.ty.holdsView) && E'.heldFresh)
+    || E.heldFresh)
 
 theorem entryWeaker2B_sound {E E' : Entry} (h : entryWeaker2B E E' = true) : EntryWeaker E E' := by
   simp only [entryWeaker2B, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
@@ -90,7 +91,9 @@ theorem entryWeaker2B_sound {E E' : Entry} (h : entryWeaker2B E E' = true) : Ent
     · exact ⟨h1, subW_sound h2⟩
   · intro hi hb hf
     rcases hhf with h0 | h0
-    · simp [hi, hb, hf] at h0
+    · rcases hb with hb | ⟨hb1, hb2⟩
+      · simp [hi, hb, hf] at h0
+      · simp [hi, hb1, hb2.1, hb2.2, hf] at h0
     · exact h0
 
 /-- Entrywise `Weaker` over the domain, decided (without `CtxWF`/`NameWF`). -/
@@ -171,21 +174,152 @@ theorem nameWFBTree_sound {T : CtxT Entry} (h : nameWFBTree T = true) : NameWF T
   · exact absurd hk h0
   · exact depsNamedB_sound h0
 
+/-- AGORA-1077: a predicate of every slot of a tree, at its index (`f`
+    maps a subtree's index to the whole tree's). -/
+def allKeyGo (p : Nat → Option Entry → Bool) (f : Nat → Nat) : CtxT Entry → Bool
+  | .empty => true
+  | .node val l r => p (f 0) val && allKeyGo p (fun n => f (2 * n + 1)) l &&
+      allKeyGo p (fun n => f (2 * n + 2)) r
+
+theorem allKeyGo_sound {p : Nat → Option Entry → Bool} (hn : ∀ k, p k none = true) :
+    ∀ {T : CtxT Entry} {f : Nat → Nat}, allKeyGo p f T = true → ∀ n, p (f n) (T.get n) = true
+  | .empty, _, _, _ => by simp [CtxT.get, hn]
+  | .node val l r, f, h, n => by
+    simp only [allKeyGo, Bool.and_eq_true] at h
+    obtain ⟨⟨h0, hl⟩, hr⟩ := h
+    unfold CtxT.get
+    by_cases hn0 : n = 0
+    · subst hn0; simpa using h0
+    · simp only [beq_iff_eq, hn0, ↓reduceIte]
+      split
+      · have := allKeyGo_sound hn hl ((n - 1) / 2)
+        rwa [show 2 * ((n - 1) / 2) + 1 = n by omega] at this
+      · have := allKeyGo_sound hn hr ((n - 1) / 2)
+        rwa [show 2 * ((n - 1) / 2) + 2 = n by omega] at this
+
+/-- AGORA-1077: `NoSelfDep` of one slot, at its index. -/
+def noSelfDepOpt (v : Var) (o : Option Entry) : Bool :=
+  match o with
+  | some E => !E.live || !(decide (E.ty ≠ .int ∨ E.mode = .rootb)) ||
+      E.vdeps.all fun d => d.kind.isName || decide (d.root ≠ v)
+  | none => true
+
+def noSelfDepTree (T : CtxT Entry) : Bool := allKeyGo noSelfDepOpt id T
+
+theorem noSelfDepOpt_sound {Γ : Ctx} (h : ∀ v, noSelfDepOpt v (Γ v) = true) : NoSelfDep Γ := by
+  intro v E hE hl hk d hd hnm
+  have := h v
+  rw [hE] at this
+  simp only [noSelfDepOpt, Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not] at this
+  rcases this with (h0 | h0) | h0
+  · rw [hl] at h0; cases h0
+  · exact absurd hk h0
+  · have := List.all_eq_true.mp h0 d hd
+    exact fun _ => by simpa [hnm] using this
+
+theorem noSelfDepTree_sound {T : CtxT Entry} (h : noSelfDepTree T = true) : NoSelfDep T.get :=
+  noSelfDepOpt_sound (allKeyGo_sound (fun _ => rfl) h)
+
+/-! ### AGORA-1077: what a weaker context holds beyond the other, decided
+
+A dependency the weaker context holds where the stronger did not must reach
+nothing back (`NewNoReach`): it is rooted elsewhere than its binding, and at
+no live borrowed parameter, or the binding is held in memory by no live
+borrowed parameter at all (so no reach through one ends at it). -/
+
+/-- No live borrowed parameter of the slot holds anything rooted at `v`. -/
+def unreachedOpt (v : Var) (o : Option Entry) : Bool :=
+  match o with
+  | some Eq => !(decide (Eq.mode = .rootb) && Eq.live) || Eq.vdeps.all fun e => e.kind.isName || decide (e.root ≠ v)
+  | none => true
+
+theorem unreachedOpt_sound {v : Var} {Eq : Entry} (h : unreachedOpt v (some Eq) = true)
+    (hm : Eq.mode = .rootb) (hl : Eq.live = true) : ∀ e ∈ Eq.vdeps, e.kind.isName = false → e.root ≠ v := by
+  intro e he hn
+  simp only [unreachedOpt, hm, hl, decide_true, Bool.and_self, Bool.not_true, Bool.false_or] at h
+  have := List.all_eq_true.mp h e he
+  simpa [hn] using this
+
+def rootbLiveB (Γ : Ctx) (r : Var) : Bool :=
+  match Γ r with
+  | some Ep => decide (Ep.mode = .rootb) && Ep.live
+  | none => false
+
+/-- One slot of `NewNoReach Γ Γ'`, at its index, `unr` saying which bindings
+    no live borrowed parameter of `Γ'` holds. -/
+def nnrOpt (Γ' : Ctx) (unr : Var → Bool) (v : Var) (o o' : Option Entry) : Bool :=
+  match o' with
+  | some E' => !E'.live || !(decide (E'.ty ≠ .int ∨ E'.mode = .rootb)) ||
+      E'.vdeps.all fun d => d.kind.isName ||
+        (match o with | some E => decide (d ∈ E.vdeps) | none => false) ||
+        (decide (d.root ≠ v) && (!rootbLiveB Γ' d.root || unr v))
+  | none => true
+
+theorem nnrOpt_sound {Γ Γ' : Ctx} {unr : Var → Bool}
+    (hunr : ∀ v, unr v = true → ∀ q Eq, Γ' q = some Eq → Eq.mode = .rootb → Eq.live = true →
+      ∀ e ∈ Eq.vdeps, e.kind.isName = false → e.root ≠ v)
+    (h : ∀ v, nnrOpt Γ' unr v (Γ v) (Γ' v) = true) : NewNoReach Γ Γ' := by
+  intro v E' hv hl hn d hd hnm _
+  have := h v
+  rw [hv] at this
+  simp only [nnrOpt, Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not] at this
+  rcases this with (h0 | h0) | h0
+  · rw [hl] at h0; cases h0
+  · exact absurd hn h0
+  · have h1 := List.all_eq_true.mp h0 d hd
+    simp only [hnm, Bool.false_or, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq,
+      Bool.not_eq_true'] at h1
+    rcases h1 with h1 | ⟨hne, h1⟩
+    · cases hE : Γ v with
+      | none => rw [hE] at h1; cases h1
+      | some E => rw [hE] at h1; exact Or.inl ⟨E, rfl, by simpa using h1⟩
+    · refine Or.inr ⟨hne, fun Ep hp hm hpl hr => ?_⟩
+      rcases h1 with h1 | h1
+      · simp [rootbLiveB, hp, hm, hpl] at h1
+      · obtain ⟨q, Eq, hq, hqm, hql, e, he, hen, her⟩ := hr.last Ep hp hm hpl
+        exact hunr v h1 q Eq hq hqm hql e he hen her
+
+/-- `NewNoReach Γ Γ'` over a domain. -/
+def newNoReach2B (D : List Var) (Γ Γ' : Ctx) : Bool :=
+  D.all fun v => nnrOpt Γ' (fun w => D.all fun q => unreachedOpt w (Γ' q)) v (Γ v) (Γ' v)
+
+theorem newNoReach2B_sound {D : List Var} {Γ Γ' : Ctx} (hs' : Supported2 Γ' D)
+    (h : newNoReach2B D Γ Γ' = true) : NewNoReach Γ Γ' := by
+  refine nnrOpt_sound (unr := fun w => D.all fun q => unreachedOpt w (Γ' q))
+    (fun v hu q Eq hq hqm hql => ?_) (fun v => ?_)
+  · have := List.all_eq_true.mp hu q (mem_of_some2 hs' hq)
+    rw [hq] at this
+    exact unreachedOpt_sound this hqm hql
+  · by_cases hv : v ∈ D
+    · exact List.all_eq_true.mp h v hv
+    · simp [hs' v hv, nnrOpt]
+
+/-- ... over a tree. -/
+def newNoReachTree (Γ : Ctx) (T : CtxT Entry) : Bool :=
+  allKeyGo (fun v o => nnrOpt T.get (fun w => T.all fun Eq => unreachedOpt w (some Eq)) v (Γ v) o) id T
+
+theorem newNoReachTree_sound {Γ : Ctx} {T : CtxT Entry} (h : newNoReachTree Γ T = true) :
+    NewNoReach Γ T.get := by
+  refine nnrOpt_sound (unr := fun w => T.all fun Eq => unreachedOpt w (some Eq))
+    (fun v hu q Eq hq hqm hql => unreachedOpt_sound (CtxT.all_sound hu q Eq hq) hqm hql)
+    (fun v => allKeyGo_sound (p := fun v o => nnrOpt T.get _ v (Γ v) o) (fun _ => rfl) h v)
+
 /-- `Weaker Γ Γ'` over the domain, decided. -/
 def weaker2B (D : List Var) (Γ Γ' : Ctx) : Bool :=
-  weakerEntries2B D Γ Γ' && ctxWF2B D Γ' && nameWFB D Γ'
+  weakerEntries2B D Γ Γ' && ctxWF2B D Γ' && nameWFB D Γ' && newNoReach2B D Γ Γ'
 
 theorem weaker2B_sound {D : List Var} {Γ Γ' : Ctx} (hs : Supported2 Γ D) (hs' : Supported2 Γ' D)
     (h : weaker2B D Γ Γ' = true) : Weaker Γ Γ' := by
   simp only [weaker2B, Bool.and_eq_true] at h
-  obtain ⟨⟨h1, h2⟩, h3⟩ := h
-  exact ⟨weakerEntries2B_sound hs hs' h1, ctxWF2B_sound hs' h2, nameWFB_sound hs' h3⟩
+  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+  exact ⟨weakerEntries2B_sound hs hs' h1, ctxWF2B_sound hs' h2, nameWFB_sound hs' h3,
+    newNoReach2B_sound hs' h4⟩
 
 /-- `Weaker Γ Γ`, where `Γ` is well formed. -/
 theorem weaker_self2 {D : List Var} {Γ : Ctx} (hs : Supported2 Γ D)
     (h1 : ctxWF2B D Γ = true) (h2 : nameWFB D Γ = true) : Weaker Γ Γ :=
   ⟨fun v => ⟨Iff.rfl, fun E E' e1 e2 => by rw [e1] at e2; cases e2; exact EntryWeaker.refl _⟩,
-    ctxWF2B_sound hs h1, nameWFB_sound hs h2⟩
+    ctxWF2B_sound hs h1, nameWFB_sound hs h2, NewNoReach.of_le fun _ E h => ⟨E, h, fun _ hd => hd⟩⟩
 
 /-- `a`, then what of `b` it lacks. -/
 def depUnion (a b : List Dep) : List Dep := a ++ b.filter (fun d => !decide (d ∈ a))
@@ -228,7 +362,8 @@ theorem joinTbl_supported (D : List Var) (Δa Δb : Ctx) : Supported2 (ctxOfList
     tree build, single `ctxWF2BTree` and `nameWFBTree` pass). -/
 def joinCheckAux (D : List Var) (Δa Δb : Ctx) (T : CtxT Entry) : Option Ctx :=
   if ctxWF2BTree T && nameWFBTree T &&
-      weakerEntries2B D Δa T.get && weakerEntries2B D Δb T.get then
+      weakerEntries2B D Δa T.get && weakerEntries2B D Δb T.get &&
+      newNoReachTree Δa T && newNoReachTree Δb T then
     some T.get
   else none
 
@@ -252,13 +387,13 @@ theorem joinIte2_sound {D : List Var} {Γ Δa Δb J : Ctx}
       simp only [Option.some.injEq] at h
       subst h
       simp only [Bool.and_eq_true] at hJ
-      obtain ⟨⟨⟨hwf, hnw⟩, hwa⟩, hwb⟩ := hJ
+      obtain ⟨⟨⟨⟨⟨hwf, hnw⟩, hwa⟩, hwb⟩, hna⟩, hnb⟩ := hJ
       have hsJ : Supported2 (joinTbl D Δa Δb).get D := joinTbl_supported D Δa Δb
       have wfJ : CtxWF (joinTbl D Δa Δb).get := ctxWF2BTree_sound hwf
       have nwJ : NameWF (joinTbl D Δa Δb).get := nameWFBTree_sound hnw
       exact ⟨hsJ, weaker_self2 hs hΓ.1 hΓ.2,
-        ⟨weakerEntries2B_sound hsa hsJ hwa, wfJ, nwJ⟩,
-        ⟨weakerEntries2B_sound hsb hsJ hwb, wfJ, nwJ⟩⟩
+        ⟨weakerEntries2B_sound hsa hsJ hwa, wfJ, nwJ, newNoReachTree_sound hna⟩,
+        ⟨weakerEntries2B_sound hsb hsJ hwb, wfJ, nwJ, newNoReachTree_sound hnb⟩⟩
     · cases h
   · cases h
 
@@ -407,6 +542,7 @@ def freshOKTree (T : CtxT Entry) : Bool := freshOKTreeGo T.get T
 theorem freshOKTree_sound {T : CtxT Entry} (h : freshOKTree T = true) : FreshOK T.get :=
   fun v E hE => freshEB_sound (freshOKTreeGo_sound h v E hE)
 
+
 /-- Entrywise weakening check on two `Option Entry` slots. -/
 def weakerOpt (o1 o2 : Option Entry) : Bool :=
   match o1, o2 with
@@ -471,13 +607,13 @@ theorem weakerEntriesTree_sound : ∀ {T1 T2 : CtxT Entry}, weakerEntriesTree T1
       · exact weakerEntriesTree_sound hr _
 
 def weaker2Tree (T1 T2 : CtxT Entry) : Bool :=
-  wfTree T2 && weakerEntriesTree T1 T2
+  wfTree T2 && weakerEntriesTree T1 T2 && newNoReachTree T1.get T2
 
 theorem weaker2Tree_sound {T1 T2 : CtxT Entry} (h : weaker2Tree T1 T2 = true) :
     Weaker T1.get T2.get := by
   simp only [weaker2Tree, Bool.and_eq_true] at h
-  obtain ⟨hwf, hnw⟩ := wfTree_sound h.1
-  exact ⟨weakerEntriesTree_sound h.2, hwf, hnw⟩
+  obtain ⟨hwf, hnw⟩ := wfTree_sound h.1.1
+  exact ⟨weakerEntriesTree_sound h.1.2, hwf, hnw, newNoReachTree_sound h.2⟩
 
 /-- Simultaneous candidate join of two `CtxT` trees (`joinCand` on trees). -/
 def joinCandTree : CtxT Entry → CtxT Entry → CtxT Entry
@@ -617,7 +753,7 @@ theorem joinAndCheckTree_sound : ∀ {Ta Tb TJ : CtxT Entry},
 def joinIte2Tree (T Ta Tb : CtxT Entry) : Option (CtxT Entry) :=
   if wfTree T then
     match joinAndCheckTree Ta Tb with
-    | some TJ => if wfTree TJ then some TJ else none
+    | some TJ => if wfTree TJ && newNoReachTree Ta.get TJ && newNoReachTree Tb.get TJ then some TJ else none
     | none => none
   else none
 
@@ -633,10 +769,13 @@ theorem joinIte2Tree_sound {D : List Var} {T Ta Tb TJ : CtxT Entry}
       · rename_i hwfJ
         simp only [Option.some.injEq] at h; subst h
         obtain ⟨wfT, nwT⟩ := wfTree_sound hT
+        simp only [Bool.and_eq_true] at hwfJ
+        obtain ⟨⟨hwfJ, hna⟩, hnb⟩ := hwfJ
         obtain ⟨wfJ, nwJ⟩ := wfTree_sound hwfJ
         obtain ⟨wa, wb⟩ := joinAndCheckTree_sound hJ
         have hsJ : Supported2 TJ'.get D := fun v hv => (wa v).1.mp (hsa v hv)
-        exact ⟨hsJ, Weaker.refl wfT nwT, ⟨wa, wfJ, nwJ⟩, ⟨wb, wfJ, nwJ⟩⟩
+        exact ⟨hsJ, Weaker.refl wfT nwT, ⟨wa, wfJ, nwJ, newNoReachTree_sound hna⟩,
+          ⟨wb, wfJ, nwJ, newNoReachTree_sound hnb⟩⟩
       · cases h
     · cases h
   · cases h

@@ -1,6 +1,7 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_closure_moves_capture_twice.nu:18:5: error: use of possibly-moved value 'r' — the closure 'f' frees it when it runs, and it was used at line 17; on that path this reads a freed buffer. Consume it on every path, or rebind it (= r …) on the path that consumed it
+compiler/tests/diag_closure_moves_capture_twice.nu:18:5: error: 'f' holds a view of 'r' (one stored into it, or captured by it), and 'r' ended at line 17 — a closure that runs here may release it, or give it a new value. Using 'f' now would read freed memory. Keep 'r' unchanged until 'f' is done, or have 'f' hold a copy that owns its data (string_from, slice_to_vec).
     : Hold b ( f )
     ^
-error: compilation aborted — 1 borrow-checker violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+error: compilation aborted — 1 ownership violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

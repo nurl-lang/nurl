@@ -49,9 +49,9 @@ $ `stdlib/core/slice.nu`
     ( both )
     // rejected: the Vec beside a closure that grows it
     ( with_vec v grow_v )
-    // rejected: a closure that captured it beside one that grows it
+    // accepted (mode B): run_v holds no view of v when grow_v grows it; --walk-decides refuses it
     ( apply_to run_v grow_v )
-    // rejected: the closure called captured what its argument grows
+    // accepted (mode B): the same, called directly; --walk-decides refuses it
     ( run_v grow_v )
     ^ 0
 }

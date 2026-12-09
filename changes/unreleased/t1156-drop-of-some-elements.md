@@ -1,0 +1,9 @@
+### Fixed
+
+- **Taking one element out of a Vec no longer forgets what the others view** (AGORA-1156). `vec_remove`, `vec_pop`, `vec_truncate` and `vec_set` change some elements of a Vec, and leave the others. The ownership engine took away everything held under the Vec's elements, so an element left was no longer known to view anything. Three use-after-frees were accepted by default:
+  - An element that viewed another Vec, read after that Vec was freed. `--walk-decides` refused this one.
+  - An element that viewed a sibling element's buffer, read after that sibling was removed.
+  - An element that viewed the payload of a sibling's `Rc`, read after the sibling's removal dropped the last share.
+
+  The elements left now keep what they hold. A view of a sibling's parts is marked when it is stored, and ends with the sibling. An element's view of its own parts goes with it, as before. A Vec whose elements view a sibling is accepted while no element is taken out. Probes: `vec_element_viewing_a_sibling_rc_payload_after_the_sibling_is_removed_is_refused`, `vec_element_viewing_a_sibling_buffer_after_the_sibling_is_removed_is_refused`, `vec_{remove,pop,truncate,set}_keeps_what_the_elements_left_view_is_refused`, and the guards `vec_element_viewing_its_own_buffer_survives_a_sibling_removal_runs_clean` and `vec_elements_viewing_a_sibling_rc_payload_never_removed_runs_clean`. tools/ncore's reference checker has the same rule. `--walk-decides` still accepts the two sibling forms (AGORA-1157).
+  - *What changes for a program:* a Vec emptied with `vec_clear` and then refilled is still taken to hold what its old elements viewed, as `--walk-decides` takes it. A program that frees what the old elements viewed, then reads the refilled Vec, is refused. Bind a new Vec instead (`= es ( vec_new )`).

@@ -26,7 +26,7 @@ $ `stdlib/std/atomic.nu`
     }
 }
 
-unsafe @ main → i {
+@ main → i {
     ( runtime_init 4 )
     : Atomic done ( atomic_new 0 )
     : ~ i k 1

@@ -15,48 +15,48 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 12; with none: 19.
-- **Functions in those files**: 1364; named in `formal/B/`: 115.
+- **Files listed**: 31, of which 26 hold raw code; with at least one named function: 29; with none: 2.
+- **Functions in those files**: 1364; named in `formal/B/`: 272.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
-| `stdlib/core/box.nu` | yes | 17 | 0 | 17 |
+| `stdlib/core/box.nu` | yes | 17 | 12 | 5 |
 | `stdlib/core/builtins.nu` | yes | 0 | 0 | 0 |
-| `stdlib/core/cell.nu` | yes | 15 | 0 | 15 |
-| `stdlib/core/mem.nu` | yes | 7 | 3 | 4 |
-| `stdlib/core/rcbox.nu` | yes | 16 | 4 | 12 |
-| `stdlib/core/slice.nu` | no | 32 | 3 | 29 |
+| `stdlib/core/cell.nu` | yes | 15 | 15 | 0 |
+| `stdlib/core/mem.nu` | yes | 7 | 4 | 3 |
+| `stdlib/core/rcbox.nu` | yes | 16 | 7 | 9 |
+| `stdlib/core/slice.nu` | no | 32 | 4 | 28 |
 | `stdlib/core/string.nu` | yes | 76 | 19 | 57 |
-| `stdlib/core/symtab.nu` | yes | 11 | 0 | 11 |
-| `stdlib/core/vec.nu` | yes | 81 | 35 | 46 |
-| `stdlib/std/aes_gcm.nu` | yes | 96 | 0 | 96 |
+| `stdlib/core/symtab.nu` | yes | 11 | 10 | 1 |
+| `stdlib/core/vec.nu` | yes | 81 | 38 | 43 |
+| `stdlib/std/aes_gcm.nu` | yes | 96 | 8 | 88 |
 | `stdlib/std/arc.nu` | yes | 19 | 10 | 9 |
 | `stdlib/std/async_ffi.nu` | yes | 0 | 0 | 0 |
 | `stdlib/std/btree.nu` | no | 47 | 8 | 39 |
-| `stdlib/std/chacha20poly1305.nu` | yes | 67 | 0 | 67 |
+| `stdlib/std/chacha20poly1305.nu` | yes | 67 | 11 | 56 |
 | `stdlib/std/channel.nu` | no | 22 | 6 | 16 |
-| `stdlib/std/deque.nu` | yes | 23 | 0 | 23 |
-| `stdlib/std/fs.nu` | yes | 93 | 0 | 93 |
-| `stdlib/std/hash_sha256.nu` | yes | 40 | 0 | 40 |
+| `stdlib/std/deque.nu` | yes | 23 | 18 | 5 |
+| `stdlib/std/fs.nu` | yes | 93 | 3 | 90 |
+| `stdlib/std/hash_sha256.nu` | yes | 40 | 9 | 31 |
 | `stdlib/std/hashmap.nu` | no | 35 | 8 | 27 |
-| `stdlib/std/mlkem.nu` | yes | 61 | 0 | 61 |
-| `stdlib/std/mmap.nu` | yes | 10 | 0 | 10 |
-| `stdlib/std/net.nu` | yes | 136 | 0 | 136 |
-| `stdlib/std/pfile.nu` | yes | 18 | 0 | 18 |
+| `stdlib/std/mlkem.nu` | yes | 61 | 6 | 55 |
+| `stdlib/std/mmap.nu` | yes | 10 | 10 | 0 |
+| `stdlib/std/net.nu` | yes | 136 | 8 | 128 |
+| `stdlib/std/pfile.nu` | yes | 18 | 4 | 14 |
 | `stdlib/std/rc.nu` | yes | 25 | 13 | 12 |
-| `stdlib/std/rsa_mont.nu` | yes | 56 | 0 | 56 |
-| `stdlib/std/rwlock.nu` | yes | 18 | 0 | 18 |
+| `stdlib/std/rsa_mont.nu` | yes | 56 | 6 | 50 |
+| `stdlib/std/rwlock.nu` | yes | 18 | 17 | 1 |
 | `stdlib/std/sort.nu` | no | 15 | 4 | 11 |
-| `stdlib/std/term.nu` | yes | 42 | 0 | 42 |
+| `stdlib/std/term.nu` | yes | 42 | 5 | 37 |
 | `stdlib/std/thread.nu` | yes | 55 | 2 | 53 |
-| `stdlib/std/tls.nu` | yes | 189 | 0 | 189 |
-| `stdlib/std/udp.nu` | yes | 42 | 0 | 42 |
+| `stdlib/std/tls.nu` | yes | 189 | 4 | 185 |
+| `stdlib/std/udp.nu` | yes | 42 | 3 | 39 |
 
 ## `stdlib/core/box.nu`
 
-Named: none.
+Named: `box_new`, `box_zero`, `box_null`, `box_get`, `box_set`, `box_replace`, `box_into`, `box_clone`, `Box_drop`, `Box_clone`, `box_free`, `box_free_with`.
 
-Not named: `box_new`, `box_zero`, `box_null`, `box_is_null`, `box_get`, `box_set`, `box_replace`, `box_ptr`, `box_into`, `box_clone`, `Box_drop`, `Box_trace`, `Box_sendck`, `Box_clone`, `box_clone_with`, `box_free`, `box_free_with`.
+Not named: `box_is_null`, `box_ptr`, `Box_trace`, `Box_sendck`, `box_clone_with`.
 
 ## `stdlib/core/builtins.nu`
 
@@ -66,27 +66,27 @@ Not named: none.
 
 ## `stdlib/core/cell.nu`
 
-Named: none.
+Named: `__cell_make`, `cell_new`, `cell_zero`, `cell_for_native`, `Cell_share`, `Cell_drop`, `cell_size`, `cell_ptr`, `cell_ptr_as`, `cell_is_null`, `cell_read_u8`, `cell_write_u8`, `cell_zero_fill`, `cell_clone`, `cell_free`.
 
-Not named: `__cell_make`, `cell_new`, `cell_zero`, `cell_for_native`, `Cell_share`, `Cell_drop`, `cell_size`, `cell_ptr`, `cell_ptr_as`, `cell_is_null`, `cell_read_u8`, `cell_write_u8`, `cell_zero_fill`, `cell_clone`, `cell_free`.
+Not named: none.
 
 ## `stdlib/core/mem.nu`
 
-Named: `alloc`, `mem_replace`, `raw_block_zero`.
+Named: `alloc`, `mem_replace`, `raw_block`, `raw_block_zero`.
 
-Not named: `zalloc`, `raw_block`, `raw_block_ptr`, `mem_release_rest`.
+Not named: `zalloc`, `raw_block_ptr`, `mem_release_rest`.
 
 ## `stdlib/core/rcbox.nu`
 
-Named: `rcbox_new`, `rcbox_ptr`, `rcbox_share`, `rcbox_release`.
+Named: `rcbox_new`, `rcbox_ptr`, `rcbox_share`, `rcbox_release`, `shared_new`, `shared_clone`, `Shared_drop`.
 
-Not named: `rcbox_zero`, `shared_new`, `shared_zero`, `shared_null`, `shared_ptr`, `shared_addr`, `shared_clone`, `Shared_share`, `Shared_drop`, `shared_into_word`, `shared_from_word`, `shared_publish_once`.
+Not named: `rcbox_zero`, `shared_zero`, `shared_null`, `shared_ptr`, `shared_addr`, `Shared_share`, `shared_into_word`, `shared_from_word`, `shared_publish_once`.
 
 ## `stdlib/core/slice.nu`
 
-Named: `slice_from_vec`, `slice_len`, `slice_byte`.
+Named: `slice_from_vec`, `slice_len`, `slice_at`, `slice_byte`.
 
-Not named: `slice_of_str`, `slice_empty`, `slice_sub`, `slice_from_raw`, `slice_is_empty`, `slice_data`, `slice_get`, `__slice_index_panic`, `__slice_index_panic_at`, `slice_at`, `slice_at_loc`, `slice_put`, `slice_put_loc`, `slice_prefix`, `slice_window`, `slice_bytes_eq`, `slice_bytes_cmp`, `slice_to_vec`, `slice_copy`, `slice_move`, `__slice_word_panic`, `slice_u16_le`, `slice_u32_le`, `slice_u64_le`, `slice_put_u16_le`, `slice_put_u32_le`, `slice_put_u64_le`, `slice_first`, `slice_last`.
+Not named: `slice_of_str`, `slice_empty`, `slice_sub`, `slice_from_raw`, `slice_is_empty`, `slice_data`, `slice_get`, `__slice_index_panic`, `__slice_index_panic_at`, `slice_at_loc`, `slice_put`, `slice_put_loc`, `slice_prefix`, `slice_window`, `slice_bytes_eq`, `slice_bytes_cmp`, `slice_to_vec`, `slice_copy`, `slice_move`, `__slice_word_panic`, `slice_u16_le`, `slice_u32_le`, `slice_u64_le`, `slice_put_u16_le`, `slice_put_u32_le`, `slice_put_u64_le`, `slice_first`, `slice_last`.
 
 ## `stdlib/core/string.nu`
 
@@ -96,21 +96,21 @@ Not named: `nurl_memcmp_lex`, `nurl_str_to_float`, `nurl_str_find_from`, `nurl_m
 
 ## `stdlib/core/symtab.nu`
 
-Named: none.
+Named: `nurl_sym_new`, `nurl_sym_free`, `__sym_grow`, `__sym_rehash`, `__sym_find`, `nurl_sym_def`, `nurl_sym_get`, `symtab_new`, `symtab_def`, `symtab_get`.
 
-Not named: `__sym_hash_n`, `nurl_sym_new`, `nurl_sym_free`, `__sym_grow`, `__sym_rehash`, `__sym_find`, `nurl_sym_def`, `nurl_sym_get`, `symtab_new`, `symtab_def`, `symtab_get`.
+Not named: `__sym_hash_n`.
 
 ## `stdlib/core/vec.nu`
 
-Named: `alloc_size`, `alloc_count_add`, `alloc_grow_cap`, `alloc_grow_pow2`, `__vec_grow_cap`, `__vec_place`, `__vec_grow`, `__vec_grow_to`, `vec_new`, `vec_with_cap`, `_vec_with_room`, `vec_borrow_raw`, `vec_len`, `vec_get`, `vec_at`, `vec_put`, `vec_set`, `vec_push`, `vec_insert`, `vec_remove`, `vec_pop`, `vec_clear`, `__vec_release_from`, `vec_truncate`, `vec_set_len`, `vec_swap`, `vec_reserve`, `_vec_reserve_more`, `vec_shrink_to_fit`, `__vec_extend_move`, `vec_append`, `vec_split_off_packed`, `vec_with_cap_packed`, `__vec_pack_new`, `vec_free`.
+Named: `alloc_size`, `alloc_count_add`, `alloc_grow_cap`, `alloc_grow_pow2`, `__vec_grow_cap`, `__vec_place`, `__vec_grow`, `__vec_grow_to`, `vec_new`, `vec_with_cap`, `_vec_with_room`, `vec_borrow_raw`, `vec_zeroed`, `vec_len`, `vec_data`, `vec_get`, `vec_at`, `vec_put`, `vec_set`, `vec_push`, `vec_insert`, `vec_remove`, `vec_pop`, `vec_clear`, `__vec_release_from`, `vec_truncate`, `vec_set_len`, `vec_swap`, `vec_reserve`, `_vec_reserve_more`, `vec_shrink_to_fit`, `__vec_extend_move`, `vec_append`, `vec_split_off_packed`, `vec_with_cap_packed`, `__vec_pack_new`, `vec_free`, `vec_clone`.
 
-Not named: `__vec_data_raw`, `__vec_len_raw`, `__vec_cap_raw`, `__vec_is_borrowed`, `__alloc_size_panic`, `__alloc_count_panic`, `vec_borrow_into`, `__vec_point_at`, `_vec_ctl_reserve`, `_vec_ctl_reserve_to`, `vec_unstash`, `vec_stash`, `vec_zeroed`, `vec_cap`, `vec_is_empty`, `vec_data`, `__vec_index_panic`, `__vec_index_panic_at`, `vec_at_loc`, `vec_put_loc`, `vec_update`, `vec_apply`, `vec_replace`, `vec_push_word_u8`, `vec_iota`, `vec_reverse`, `vec_resize_zeroed`, `vec_extend_range`, `vec_extend`, `vec_free_with`, `vec_clone`, `vec_clone_with`, `vec_each`, `vec_fold`, `vec_map`, `vec_filter`, `vec_filter_with`, `vec_find`, `vec_any`, `vec_contains`, `vec_index_of`, `vec_eq`, `vec_all`, `vec_retain`, `vec_put_back`, `vec_publish_once`.
+Not named: `__vec_data_raw`, `__vec_len_raw`, `__vec_cap_raw`, `__vec_is_borrowed`, `__alloc_size_panic`, `__alloc_count_panic`, `vec_borrow_into`, `__vec_point_at`, `_vec_ctl_reserve`, `_vec_ctl_reserve_to`, `vec_unstash`, `vec_stash`, `vec_cap`, `vec_is_empty`, `__vec_index_panic`, `__vec_index_panic_at`, `vec_at_loc`, `vec_put_loc`, `vec_update`, `vec_apply`, `vec_replace`, `vec_push_word_u8`, `vec_iota`, `vec_reverse`, `vec_resize_zeroed`, `vec_extend_range`, `vec_extend`, `vec_free_with`, `vec_clone_with`, `vec_each`, `vec_fold`, `vec_map`, `vec_filter`, `vec_filter_with`, `vec_find`, `vec_any`, `vec_contains`, `vec_index_of`, `vec_eq`, `vec_all`, `vec_retain`, `vec_put_back`, `vec_publish_once`.
 
 ## `stdlib/std/aes_gcm.nu`
 
-Named: none.
+Named: `__ctr_fill`, `__gcm_scratch`, `__gcm_scr_at`, `__gcm_core`, `aes_gcm_seal`, `aes_gcm_open`, `aes_gcm_seal_in`, `aes_gcm_open_in`.
 
-Not named: `__aes_bget`, `__gf_mul`, `__gf_inv`, `__rotl8`, `__aes_sbox_ct`, `__aes128_expand`, `__aes256_expand`, `__aes_expand`, `__aes_nr`, `__ld32le`, `__st32le`, `__swapn`, `__ortho8`, `__ilv_in`, `__ilv_out`, `__hsub_at`, `__skey_bitslice`, `__aes_ct64_enc4`, `__rev64`, `__bmul64`, `__be64_pad`, `__ghash_blocks`, `__st64be`, `__ctr_fill`, `__gcm_tag_raw`, `__ks_chain`, `__ks_subword`, `__ks_next_rcon`, `__aes_hw_expand128`, `__aes_hw_expand256`, `__aes_hw_enc1`, `__ghw_finish`, `__ghw_mul`, `__ghw_twist`, `__gcm_hw_init`, `__lowmask`, `__ghw_fold8`, `__ctr_blk`, `__ctr_add`, `__ghw_acc1`, `__ghw_take`, `__aes_round8`, `__aes_hw_enc2`, `__aes_hw_enc4`, `__aes_hw_enc8`, `__gcm_hw_stitch8`, `__gcm_hw_run`, `__aes_hw_block`, `__gcm_vaes_at`, `__gcm_vaes_len`, `__gcm_vaes_init`, `__aes_round16`, `__ghw2_acc`, `__ghw2_finish`, `__ctr2_add`, `__ctr2_blk`, `__ghw_fold16`, `__gcm_vaes_stitch16`, `__gcm_vaes_tail`, `__ghw_aad`, `__gcm_vaes_run`, `__ghw4_finish`, `__aes_round16x4`, `__ghw4_acc`, `__ghw4_fold`, `__ctr4_add`, `__ctr4_blk`, `__gcm_vaes512_stitch16`, `__gcm_vaes512_run`, `AesGcmKey_share`, `AesGcmKey_drop`, `__AesGcmKey_ptr`, `aes_gcm_key_ok`, `aes_gcm_key_new`, `__aes_cpu_tier`, `aes_gcm_cpu_tier`, `_aes_gcm_key_tier`, `_aes_gcm_key_sw`, `aes_gcm_key_free`, `aes_block_encrypt`, `__gcm_scratch`, `__gcm_scr_at`, `__gcm_core`, `__gcm_run`, `aes_gcm_seal`, `__tag16_eq`, `aes_gcm_open`, `__seq_nonce`, `aes_gcm_seal_in`, `aes_gcm_open_in`, `__gcm_seal`, `__gcm_open`, `aes128_gcm_encrypt`, `aes128_gcm_decrypt`, `aes256_gcm_encrypt`, `aes256_gcm_decrypt`.
+Not named: `__aes_bget`, `__gf_mul`, `__gf_inv`, `__rotl8`, `__aes_sbox_ct`, `__aes128_expand`, `__aes256_expand`, `__aes_expand`, `__aes_nr`, `__ld32le`, `__st32le`, `__swapn`, `__ortho8`, `__ilv_in`, `__ilv_out`, `__hsub_at`, `__skey_bitslice`, `__aes_ct64_enc4`, `__rev64`, `__bmul64`, `__be64_pad`, `__ghash_blocks`, `__st64be`, `__gcm_tag_raw`, `__ks_chain`, `__ks_subword`, `__ks_next_rcon`, `__aes_hw_expand128`, `__aes_hw_expand256`, `__aes_hw_enc1`, `__ghw_finish`, `__ghw_mul`, `__ghw_twist`, `__gcm_hw_init`, `__lowmask`, `__ghw_fold8`, `__ctr_blk`, `__ctr_add`, `__ghw_acc1`, `__ghw_take`, `__aes_round8`, `__aes_hw_enc2`, `__aes_hw_enc4`, `__aes_hw_enc8`, `__gcm_hw_stitch8`, `__gcm_hw_run`, `__aes_hw_block`, `__gcm_vaes_at`, `__gcm_vaes_len`, `__gcm_vaes_init`, `__aes_round16`, `__ghw2_acc`, `__ghw2_finish`, `__ctr2_add`, `__ctr2_blk`, `__ghw_fold16`, `__gcm_vaes_stitch16`, `__gcm_vaes_tail`, `__ghw_aad`, `__gcm_vaes_run`, `__ghw4_finish`, `__aes_round16x4`, `__ghw4_acc`, `__ghw4_fold`, `__ctr4_add`, `__ctr4_blk`, `__gcm_vaes512_stitch16`, `__gcm_vaes512_run`, `AesGcmKey_share`, `AesGcmKey_drop`, `__AesGcmKey_ptr`, `aes_gcm_key_ok`, `aes_gcm_key_new`, `__aes_cpu_tier`, `aes_gcm_cpu_tier`, `_aes_gcm_key_tier`, `_aes_gcm_key_sw`, `aes_gcm_key_free`, `aes_block_encrypt`, `__gcm_run`, `__tag16_eq`, `__seq_nonce`, `__gcm_seal`, `__gcm_open`, `aes128_gcm_encrypt`, `aes128_gcm_decrypt`, `aes256_gcm_encrypt`, `aes256_gcm_decrypt`.
 
 ## `stdlib/std/arc.nu`
 
@@ -132,9 +132,9 @@ Not named: `__bt_node_new`, `__bt_nkeys`, `__bt_leaf`, `__bt_size`, `__bt_kid`, 
 
 ## `stdlib/std/chacha20poly1305.nu`
 
-Named: none.
+Named: `__xor_out`, `__xor_scratch_at`, `chacha20_xor_range`, `__chacha20_xor_ptr`, `__poly_wide_key`, `__pv_put_set`, `__pv_mulset`, `__ccp_scratch`, `chacha20poly1305_seal_in`, `chacha20poly1305_open_in`, `bytes_extend_raw_cc`.
 
-Not named: `__cc_bget`, `__push_le32`, `__ld32`, `__le_words`, `__xor_out`, `__xor_scratch_at`, `__zeros`, `chacha20_block`, `chacha20_xor`, `__chacha20_block_v128`, `__chacha20_block2_v128`, `__cc_half4`, `__cc_xor4`, `__chacha20_xor4_v128`, `__cc_half8`, `__cc_tr8`, `__cc_x32`, `__chacha20_xor8_v256`, `__cc_half16`, `__cc_tr16`, `__cc_x64`, `__cc_out4`, `__chacha20_xor16_v512`, `chacha20poly1305_cpu_tier`, `chacha20_xor_range`, `__chacha20_xor_ptr`, `_chacha20_xor_range_scalar`, `__ld64`, `__poly_block`, `__poly_feed16`, `__poly_finish`, `__pv_limbs`, `__pv_msg`, `__pv_carry`, `__pv_prod`, `__pv_norm`, `__poly_wide_key`, `__pv_put_set`, `__pv_mulset`, `__pv_step`, `__pv_out`, `__pz_carry`, `__pz_norm`, `__pz_prod`, `__pz_step`, `__pz_set`, `__pz_lda`, `__pz_ldb`, `__poly_wide8`, `__poly_wide_ok`, `poly1305_mac`, `__poly_key`, `__pad16`, `__push_le64`, `__mac_data`, `aead_encrypt`, `__tag_ok`, `aead_decrypt`, `__ccp_scratch`, `__ccp_mac`, `__ccp_setup`, `__ccp_nonce_vec`, `chacha20poly1305_seal_in`, `chacha20poly1305_open_in`, `__ld32le_p`, `bytes_extend_raw_cc`, `bytes_range_cc`.
+Not named: `__cc_bget`, `__push_le32`, `__ld32`, `__le_words`, `__zeros`, `chacha20_block`, `chacha20_xor`, `__chacha20_block_v128`, `__chacha20_block2_v128`, `__cc_half4`, `__cc_xor4`, `__chacha20_xor4_v128`, `__cc_half8`, `__cc_tr8`, `__cc_x32`, `__chacha20_xor8_v256`, `__cc_half16`, `__cc_tr16`, `__cc_x64`, `__cc_out4`, `__chacha20_xor16_v512`, `chacha20poly1305_cpu_tier`, `_chacha20_xor_range_scalar`, `__ld64`, `__poly_block`, `__poly_feed16`, `__poly_finish`, `__pv_limbs`, `__pv_msg`, `__pv_carry`, `__pv_prod`, `__pv_norm`, `__pv_step`, `__pv_out`, `__pz_carry`, `__pz_norm`, `__pz_prod`, `__pz_step`, `__pz_set`, `__pz_lda`, `__pz_ldb`, `__poly_wide8`, `__poly_wide_ok`, `poly1305_mac`, `__poly_key`, `__pad16`, `__push_le64`, `__mac_data`, `aead_encrypt`, `__tag_ok`, `aead_decrypt`, `__ccp_mac`, `__ccp_setup`, `__ccp_nonce_vec`, `__ld32le_p`, `bytes_range_cc`.
 
 ## `stdlib/std/channel.nu`
 
@@ -144,21 +144,21 @@ Not named: `chan_len`, `chan_is_closed`, `Channel_drop`, `chan_free`, `select_wa
 
 ## `stdlib/std/deque.nu`
 
-Named: none.
+Named: `__dq_ensure`, `deque_new`, `deque_push_back`, `deque_push_front`, `deque_pop_front`, `deque_pop_back`, `deque_get`, `deque_front`, `deque_back`, `__dq_release`, `deque_clear`, `__dq_release_moved`, `Deque_drop`, `Deque_trace`, `Deque_sendck`, `Deque_clone`, `deque_free`, `deque_free_with`.
 
-Not named: `__dq_ensure`, `deque_new`, `deque_len`, `deque_is_empty`, `deque_push_back`, `deque_push_front`, `deque_pop_front`, `deque_pop_back`, `deque_get`, `deque_front`, `deque_back`, `__dq_release`, `DqRelease_drop`, `__dq_drop_elems`, `deque_clear`, `__dq_release_moved`, `__dq_len_at`, `Deque_drop`, `Deque_trace`, `Deque_sendck`, `Deque_clone`, `deque_free`, `deque_free_with`.
+Not named: `deque_len`, `deque_is_empty`, `DqRelease_drop`, `__dq_drop_elems`, `__dq_len_at`.
 
 ## `stdlib/std/fs.nu`
 
-Named: none.
+Named: `fd_write_all`, `__fd_write_all`, `file_read_chunk`.
 
-Not named: `_io_err_of_kind`, `read_file`, `__fs_fopen`, `__write_file_pure`, `write_file`, `append_file`, `file_exists`, `__file_size_pure`, `file_size`, `file_delete`, `dir_create`, `set_permissions`, `__fs_stat_zero`, `__fs_stat_at`, `fs_stat`, `fs_lstat`, `fs_fstat`, `fs_statfs`, `stat_kind`, `stat_is_file`, `stat_is_dir`, `stat_is_symlink`, `stat_mode_bits`, `__fs_rwx`, `stat_mode_string`, `fs_set_times`, `fs_user_name`, `fs_group_name`, `fs_link`, `fs_symlink`, `fs_readlink`, `dir_remove`, `__dir_list_pure_posix`, `dir_list`, `read_file_bytes`, `fd_write_all`, `__fd_write_all`, `write_file_bytes`, `append_file_bytes`, `__write_bytes`, `nurl_file_open`, `nurl_file_close`, `nurl_file_write`, `nurl_file_write_range`, `nurl_file_write_byte`, `nurl_file_eof`, `nurl_file_exists`, `nurl_file_del`, `nurl_file_del_rc`, `nurl_dir_create`, `nurl_dir_remove`, `__dir_create_step`, `dir_create_all`, `__unlink_entry`, `dir_remove_all`, `File_share`, `File_drop`, `file_raw`, `file_is_open`, `file_none`, `file_from_raw`, `file_open`, `file_read_chunk`, `file_eof`, `file_close`, `__file_open_mode`, `file_create`, `file_append`, `file_write_chunk`, `file_flush`, `file_sync`, `file_truncate`, `dir_sync`, `file_seek`, `file_tell`, `file_read_at`, `fs_rename`, `fs_copy_file`, `__fs_temp_parent`, `fs_tempfile`, `write_file_private`, `fs_tempdir`, `__fnmatch_seg`, `fs_match`, `fs_match_glob`, `__fnmatch_at`, `__fnmatch_class`, `__glob_has_meta`, `_glob_join`, `__glob_expand_seg`, `__glob_walk_dirs`, `__glob_split`, `fs_glob`.
+Not named: `_io_err_of_kind`, `read_file`, `__fs_fopen`, `__write_file_pure`, `write_file`, `append_file`, `file_exists`, `__file_size_pure`, `file_size`, `file_delete`, `dir_create`, `set_permissions`, `__fs_stat_zero`, `__fs_stat_at`, `fs_stat`, `fs_lstat`, `fs_fstat`, `fs_statfs`, `stat_kind`, `stat_is_file`, `stat_is_dir`, `stat_is_symlink`, `stat_mode_bits`, `__fs_rwx`, `stat_mode_string`, `fs_set_times`, `fs_user_name`, `fs_group_name`, `fs_link`, `fs_symlink`, `fs_readlink`, `dir_remove`, `__dir_list_pure_posix`, `dir_list`, `read_file_bytes`, `write_file_bytes`, `append_file_bytes`, `__write_bytes`, `nurl_file_open`, `nurl_file_close`, `nurl_file_write`, `nurl_file_write_range`, `nurl_file_write_byte`, `nurl_file_eof`, `nurl_file_exists`, `nurl_file_del`, `nurl_file_del_rc`, `nurl_dir_create`, `nurl_dir_remove`, `__dir_create_step`, `dir_create_all`, `__unlink_entry`, `dir_remove_all`, `File_share`, `File_drop`, `file_raw`, `file_is_open`, `file_none`, `file_from_raw`, `file_open`, `file_eof`, `file_close`, `__file_open_mode`, `file_create`, `file_append`, `file_write_chunk`, `file_flush`, `file_sync`, `file_truncate`, `dir_sync`, `file_seek`, `file_tell`, `file_read_at`, `fs_rename`, `fs_copy_file`, `__fs_temp_parent`, `fs_tempfile`, `write_file_private`, `fs_tempdir`, `__fnmatch_seg`, `fs_match`, `fs_match_glob`, `__fnmatch_at`, `__fnmatch_class`, `__glob_has_meta`, `_glob_join`, `__glob_expand_seg`, `__glob_walk_dirs`, `__glob_split`, `fs_glob`.
 
 ## `stdlib/std/hash_sha256.nu`
 
-Named: none.
+Named: `__sha256_transform`, `__sha256_absorb`, `__sha256_absorb_byte`, `__sha256_finish_to`, `sha256_snapshot`, `hmac_sha256_key`, `_hmac_end_to`, `hmac_sha256_mac_in`, `hmac_sha256_pure`.
 
-Not named: `__sha256_rotr`, `__sha256_k_shared`, `__sha256_K`, `__sha256_rnd`, `__sha256_s0x4`, `__sha256_s1x4`, `__sha256_step4`, `__sha256_transform_sw`, `__sha256_blocks_ni`, `__sha256_blocks_ce`, `__sha256_blocks`, `sha256_cpu_tier`, `__sha256_transform`, `Sha256_share`, `Sha256_drop`, `__Sha256_ptr`, `__sha256_iv`, `__sha256_new`, `sha256_init`, `sha256_free`, `sha256_update`, `__sha256_absorb`, `__sha256_absorb_byte`, `__sha256_finish_to`, `__sha256_finish`, `__sha256_digest_to`, `sha256_final`, `sha256_snapshot`, `sha256_pure`, `hmac_sha256_key`, `_hmac_resume`, `_hmac_begin`, `_hmac_absorb`, `_hmac_absorb_byte`, `_hmac_end_to`, `_hmac_words`, `hmac_sha256_mac_in`, `hmac_sha256_mac`, `hmac_sha256_pure`, `sha224_pure`.
+Not named: `__sha256_rotr`, `__sha256_k_shared`, `__sha256_K`, `__sha256_rnd`, `__sha256_s0x4`, `__sha256_s1x4`, `__sha256_step4`, `__sha256_transform_sw`, `__sha256_blocks_ni`, `__sha256_blocks_ce`, `__sha256_blocks`, `sha256_cpu_tier`, `Sha256_share`, `Sha256_drop`, `__Sha256_ptr`, `__sha256_iv`, `__sha256_new`, `sha256_init`, `sha256_free`, `sha256_update`, `__sha256_finish`, `__sha256_digest_to`, `sha256_final`, `sha256_pure`, `_hmac_resume`, `_hmac_begin`, `_hmac_absorb`, `_hmac_absorb_byte`, `_hmac_words`, `hmac_sha256_mac`, `sha224_pure`.
 
 ## `stdlib/std/hashmap.nu`
 
@@ -168,27 +168,27 @@ Not named: `hash_string`, `eq_string`, `hash_int`, `eq_int`, `__map_frag`, `__ma
 
 ## `stdlib/std/mlkem.nu`
 
-Named: none.
+Named: `__mlkem_ztab`, `__rej_uniform`, `__cbd`, `__enc_poly`, `__dec_poly`, `__byte_encode`.
 
-Not named: `__mlkem_params`, `mlkem_ek_len`, `mlkem_dk_len`, `mlkem_ct_len`, `__mont`, `__barrett`, `__csubq_add`, `__mlkem_zetas`, `__mlkem_ztab`, `__fqmul_v`, `__barrett_v`, `__nl_gather`, `__nl_scatter`, `mlkem_cpu_tier`, `__ntt`, `__invntt`, `__poly_basemul`, `__poly_zero`, `__poly_add`, `__poly_sub`, `__poly_reduce`, `__poly_tomont`, `__polyvec_basemul_acc`, `__rej_uniform`, `__sample_ntt`, `__mat_idx`, `__sample_ntt_x4`, `__mlkem_prf_x4`, `__cbd_batch`, `__cbd_prf_block`, `__cbd`, `__enc8`, `__dec8`, `__enc_poly`, `__dec_poly`, `__byte_encode`, `__byte_decode`, `__poly_canon`, `__poly_compress`, `__poly_decompress`, `__gen_matrix`, `__kpke_keygen`, `__kpke_encrypt`, `__kpke_decrypt`, `MlkemKeys_share`, `MlkemKeys_drop`, `__MlkemKeys_ptr`, `MlkemEncap_share`, `MlkemEncap_drop`, `__MlkemEncap_ptr`, `mlkem_ek`, `mlkem_dk`, `mlkem_ct`, `mlkem_ss`, `mlkem_keys_free`, `mlkem_encap_free`, `mlkem_keygen_derand`, `mlkem_keygen`, `mlkem_encaps_derand`, `mlkem_encaps`, `mlkem_decaps`.
+Not named: `__mlkem_params`, `mlkem_ek_len`, `mlkem_dk_len`, `mlkem_ct_len`, `__mont`, `__barrett`, `__csubq_add`, `__mlkem_zetas`, `__fqmul_v`, `__barrett_v`, `__nl_gather`, `__nl_scatter`, `mlkem_cpu_tier`, `__ntt`, `__invntt`, `__poly_basemul`, `__poly_zero`, `__poly_add`, `__poly_sub`, `__poly_reduce`, `__poly_tomont`, `__polyvec_basemul_acc`, `__sample_ntt`, `__mat_idx`, `__sample_ntt_x4`, `__mlkem_prf_x4`, `__cbd_batch`, `__cbd_prf_block`, `__enc8`, `__dec8`, `__byte_decode`, `__poly_canon`, `__poly_compress`, `__poly_decompress`, `__gen_matrix`, `__kpke_keygen`, `__kpke_encrypt`, `__kpke_decrypt`, `MlkemKeys_share`, `MlkemKeys_drop`, `__MlkemKeys_ptr`, `MlkemEncap_share`, `MlkemEncap_drop`, `__MlkemEncap_ptr`, `mlkem_ek`, `mlkem_dk`, `mlkem_ct`, `mlkem_ss`, `mlkem_keys_free`, `mlkem_encap_free`, `mlkem_keygen_derand`, `mlkem_keygen`, `mlkem_encaps_derand`, `mlkem_encaps`, `mlkem_decaps`.
 
 ## `stdlib/std/mmap.nu`
 
-Named: none.
+Named: `MappedFile_share`, `MappedFile_drop`, `__mf_of_vec`, `file_map`, `file_map_stream`, `__file_map`, `mapped_of_bytes`, `mapped_len`, `mapped_bytes`, `mapped_ptr`.
 
-Not named: `MappedFile_share`, `MappedFile_drop`, `__mf_of_vec`, `file_map`, `file_map_stream`, `__file_map`, `mapped_of_bytes`, `mapped_len`, `mapped_bytes`, `mapped_ptr`.
+Not named: none.
 
 ## `stdlib/std/net.nu`
 
-Named: none.
+Named: `tcp_read_chunk`, `tcp_read_into`, `__tcp_write_pair_sync`, `tcp_write_all`, `tcp_write_all2`, `tcp_write_str`, `tcp_write_all_async`, `__tcp_write_pair_async`.
 
-Not named: `TcpListener_share`, `TcpListener_drop`, `__tli`, `__tcp_listener_make`, `tcp_listener_raw`, `__tls_lcreds_add`, `__tls_lcreds_get`, `__tls_lcreds_close`, `TcpConn_share`, `TcpConn_drop`, `__tci`, `__tcp_conn_make`, `__nt_word`, `__nt_release`, `__nt`, `__nt_addr`, `tcp_conn_over`, `tcp_listener_over`, `tcp_listener_over_tls`, `__nt_close_word`, `__tc_is_nt`, `__tc_nt`, `__tc_tls_tt`, `__tc_take_nt`, `tcp_conn_adopt`, `tcp_conn_view`, `tcp_conn_raw`, `__tcp_conn_release`, `tls_accept_conn`, `tls_accept_conn_ident`, `net_err_name`, `net_is_timeout`, `_net_err_of`, `tcp_listen_with_backlog`, `tcp_listen_default_backlog`, `tcp_listen_opts_default`, `tcp_listen_with`, `tcp_listen`, `__net_cert_chain`, `_load_tls_ident`, `tls_ident_pem`, `tcp_listen_tls_with_backlog`, `__tcp_listen_tls_impl`, `tcp_listen_tls`, `tcp_listen_tls_with_alpn`, `tcp_listen_tls_dual`, `tcp_alpn_protocol`, `tcp_alpn_is`, `tcp_tls_group`, `tcp_tls_ktls`, `tcp_tls_resumed`, `tcp_is_post_quantum`, `tcp_tls_sig_scheme`, `__tcp_connect_raw`, `tcp_connect`, `tcp_connect_timeout`, `tcp_connect_tls`, `tcp_connect_tls_alpn`, `tcp_connect_tls_full`, `tcp_connect_tls_timeout`, `tcp_conn_from_tls`, `tcp_tls_session_export`, `__nd_word`, `__nd_release`, `__nd`, `NetDialer_share`, `NetDialer_drop`, `net_dialer_kernel`, `net_dialer_is_kernel`, `net_dialer_over`, `net_dial`, `tcp_tls_add_sni`, `tcp_tls_reload`, `tcp_tls_require_client_cert`, `tcp_peer_cert_subject`, `tcp_close_listener`, `tcp_shutdown_listener`, `__starttls_register`, `__starttls_lookup`, `__starttls_unregister`, `__conn_tlsptr`, `__conn_fd`, `tcp_conn_fd`, `__tls_accept_handshake`, `__tls_accept_with`, `tcp_accept_transport`, `tcp_conn_complete_tls`, `__tls_accept_handshake_nt`, `tcp_accept`, `__tcp_conn_close_parts`, `tcp_close_conn`, `tcp_starttls`, `tcp_starttls_until`, `tls_attach_conn`, `tcp_starttls_server`, `__starttls_fd_until`, `__starttls_err`, `__starttls_over`, `tcp_peer_addr`, `tcp_local_addr`, `tcp_listener_pending`, `tcp_set_timeout`, `tcp_set_send_buffer`, `tcp_conn_shutdown`, `tcp_set_write_deadline`, `tcp_write_deadline`, `__tls_read_net`, `__tls_write_net`, `__tls_write_net2`, `tcp_read_chunk`, `tcp_read_into`, `__nt_read_chunk`, `tcp_prepare_write`, `tcp_prepare_write2_to`, `tcp_prepare_control_to`, `tcp_prepare_control`, `__tcp_write_failed`, `tcp_try_write_wire`, `tcp_try_read_into`, `__tcp_buffered_read`, `tcp_wait_io`, `tcp_read_ready`, `__tcp_write_pair_sync`, `tcp_write_all`, `tcp_sendfile`, `tcp_write_all2`, `tcp_write_str`, `tcp_listener_retain`, `tcp_listener_release`, `tcp_set_nonblock_listener`, `tcp_set_nonblock_conn`, `__wait_ms`, `tcp_accept_async`, `tcp_read_chunk_async`, `tcp_write_all_async`, `__tcp_write_pair_async`.
+Not named: `TcpListener_share`, `TcpListener_drop`, `__tli`, `__tcp_listener_make`, `tcp_listener_raw`, `__tls_lcreds_add`, `__tls_lcreds_get`, `__tls_lcreds_close`, `TcpConn_share`, `TcpConn_drop`, `__tci`, `__tcp_conn_make`, `__nt_word`, `__nt_release`, `__nt`, `__nt_addr`, `tcp_conn_over`, `tcp_listener_over`, `tcp_listener_over_tls`, `__nt_close_word`, `__tc_is_nt`, `__tc_nt`, `__tc_tls_tt`, `__tc_take_nt`, `tcp_conn_adopt`, `tcp_conn_view`, `tcp_conn_raw`, `__tcp_conn_release`, `tls_accept_conn`, `tls_accept_conn_ident`, `net_err_name`, `net_is_timeout`, `_net_err_of`, `tcp_listen_with_backlog`, `tcp_listen_default_backlog`, `tcp_listen_opts_default`, `tcp_listen_with`, `tcp_listen`, `__net_cert_chain`, `_load_tls_ident`, `tls_ident_pem`, `tcp_listen_tls_with_backlog`, `__tcp_listen_tls_impl`, `tcp_listen_tls`, `tcp_listen_tls_with_alpn`, `tcp_listen_tls_dual`, `tcp_alpn_protocol`, `tcp_alpn_is`, `tcp_tls_group`, `tcp_tls_ktls`, `tcp_tls_resumed`, `tcp_is_post_quantum`, `tcp_tls_sig_scheme`, `__tcp_connect_raw`, `tcp_connect`, `tcp_connect_timeout`, `tcp_connect_tls`, `tcp_connect_tls_alpn`, `tcp_connect_tls_full`, `tcp_connect_tls_timeout`, `tcp_conn_from_tls`, `tcp_tls_session_export`, `__nd_word`, `__nd_release`, `__nd`, `NetDialer_share`, `NetDialer_drop`, `net_dialer_kernel`, `net_dialer_is_kernel`, `net_dialer_over`, `net_dial`, `tcp_tls_add_sni`, `tcp_tls_reload`, `tcp_tls_require_client_cert`, `tcp_peer_cert_subject`, `tcp_close_listener`, `tcp_shutdown_listener`, `__starttls_register`, `__starttls_lookup`, `__starttls_unregister`, `__conn_tlsptr`, `__conn_fd`, `tcp_conn_fd`, `__tls_accept_handshake`, `__tls_accept_with`, `tcp_accept_transport`, `tcp_conn_complete_tls`, `__tls_accept_handshake_nt`, `tcp_accept`, `__tcp_conn_close_parts`, `tcp_close_conn`, `tcp_starttls`, `tcp_starttls_until`, `tls_attach_conn`, `tcp_starttls_server`, `__starttls_fd_until`, `__starttls_err`, `__starttls_over`, `tcp_peer_addr`, `tcp_local_addr`, `tcp_listener_pending`, `tcp_set_timeout`, `tcp_set_send_buffer`, `tcp_conn_shutdown`, `tcp_set_write_deadline`, `tcp_write_deadline`, `__tls_read_net`, `__tls_write_net`, `__tls_write_net2`, `__nt_read_chunk`, `tcp_prepare_write`, `tcp_prepare_write2_to`, `tcp_prepare_control_to`, `tcp_prepare_control`, `__tcp_write_failed`, `tcp_try_write_wire`, `tcp_try_read_into`, `__tcp_buffered_read`, `tcp_wait_io`, `tcp_read_ready`, `tcp_sendfile`, `tcp_listener_retain`, `tcp_listener_release`, `tcp_set_nonblock_listener`, `tcp_set_nonblock_conn`, `__wait_ms`, `tcp_accept_async`, `tcp_read_chunk_async`.
 
 ## `stdlib/std/pfile.nu`
 
-Named: none.
+Named: `pfile_read_at`, `pfile_write_at`, `pfile_read_vec_at`, `pfile_read_vec_into`.
 
-Not named: `PFile_share`, `PFile_drop`, `__pfile_fd`, `_pfile_fd`, `__pfile_err`, `pfile_open`, `pfile_read_at`, `pfile_read_exact_at`, `pfile_write_at`, `pfile_read_vec_at`, `pfile_read_vec_into`, `pfile_size`, `pfile_set_len`, `pfile_sync`, `pfile_datasync`, `pfile_try_lock`, `pfile_try_hold`, `pfile_keep_in_children`.
+Not named: `PFile_share`, `PFile_drop`, `__pfile_fd`, `_pfile_fd`, `__pfile_err`, `pfile_open`, `pfile_read_exact_at`, `pfile_size`, `pfile_set_len`, `pfile_sync`, `pfile_datasync`, `pfile_try_lock`, `pfile_try_hold`, `pfile_keep_in_children`.
 
 ## `stdlib/std/rc.nu`
 
@@ -198,15 +198,15 @@ Not named: `__rc_collected_panic`, `__rc_taken_panic`, `__rc_not_taken_panic`, `
 
 ## `stdlib/std/rsa_mont.nu`
 
-Named: none.
+Named: `_rm_mul_d`, `__rm_mul_rows`, `__rm_sqr_rows`, `__rm_redc`, `__rm_mul_gen`, `_rm_sqr_d`.
 
-Not named: `_rm_tmp`, `__rm_get`, `__rm_zeros`, `__rm_copy_d`, `__rm_from_be`, `__rm_to_be`, `__rm_sig_bytes`, `__rm_limbs_for`, `__rm_acc`, `__rm_add3`, `__rm_acc2`, `__rm_qdigit`, `__rm_final`, `_rm_mul_d`, `__rm_mul_rows`, `__rm_sqr_rows`, `__rm_redc`, `__rm_mul_gen`, `_rm_sqr_d`, `__rm_sqr_gen`, `__rm_mul16`, `__rm_sqr16`, `__rm_add_d`, `__rm_sub_d`, `__rm_dbl_d`, `_rm_ctx`, `_rm_enter`, `_rm_leave`, `__rm_sel32`, `__rm_bits5`, `__rm_limb`, `_rm_pow_ct`, `_rm_pow_pub`, `__rm_eq`, `rsa_cpu_tier`, `__rm_to52`, `__rm_from52`, `__rm_a52lo`, `__rm_a52hi`, `__rm_a52_out`, `__rm_amm52x2`, `__rm_sel52`, `__rm_pow2_52`, `_rm_pow2_ct`, `__rm_reduce_once`, `__rm_ctx_none`, `__rm_ctx_ok`, `__rm_key_ok`, `__rm_copy_bytes`, `_rsa_key_plain`, `__rm_odd_modulus`, `_rsa_key_crt`, `__rm_blind_exp`, `__rsa_crt`, `_rsa_sign_raw`, `_rsa_public`.
+Not named: `_rm_tmp`, `__rm_get`, `__rm_zeros`, `__rm_copy_d`, `__rm_from_be`, `__rm_to_be`, `__rm_sig_bytes`, `__rm_limbs_for`, `__rm_acc`, `__rm_add3`, `__rm_acc2`, `__rm_qdigit`, `__rm_final`, `__rm_sqr_gen`, `__rm_mul16`, `__rm_sqr16`, `__rm_add_d`, `__rm_sub_d`, `__rm_dbl_d`, `_rm_ctx`, `_rm_enter`, `_rm_leave`, `__rm_sel32`, `__rm_bits5`, `__rm_limb`, `_rm_pow_ct`, `_rm_pow_pub`, `__rm_eq`, `rsa_cpu_tier`, `__rm_to52`, `__rm_from52`, `__rm_a52lo`, `__rm_a52hi`, `__rm_a52_out`, `__rm_amm52x2`, `__rm_sel52`, `__rm_pow2_52`, `_rm_pow2_ct`, `__rm_reduce_once`, `__rm_ctx_none`, `__rm_ctx_ok`, `__rm_key_ok`, `__rm_copy_bytes`, `_rsa_key_plain`, `__rm_odd_modulus`, `_rsa_key_crt`, `__rm_blind_exp`, `__rsa_crt`, `_rsa_sign_raw`, `_rsa_public`.
 
 ## `stdlib/std/rwlock.nu`
 
-Named: none.
+Named: `RwLocked_share`, `RwLocked_drop`, `RGuard_drop`, `WGuard_drop`, `rw_new`, `rw_read`, `rw_write`, `rw_try_read`, `rw_try_write`, `rguard_get`, `wguard_get`, `wguard_update`, `wguard_apply`, `rw_update`, `rw_apply`, `rw_get`, `rw_set`.
 
-Not named: `RwLocked_share`, `RwLocked_drop`, `__rw_lock`, `RGuard_drop`, `WGuard_drop`, `rw_new`, `rw_read`, `rw_write`, `rw_try_read`, `rw_try_write`, `rguard_get`, `wguard_get`, `wguard_update`, `wguard_apply`, `rw_update`, `rw_apply`, `rw_get`, `rw_set`.
+Not named: `__rw_lock`.
 
 ## `stdlib/std/sort.nu`
 
@@ -216,9 +216,9 @@ Not named: `__sort_swap`, `__sort_median3`, `__sort_partition`, `__sort_hoare`, 
 
 ## `stdlib/std/term.nu`
 
-Named: none.
+Named: `term_raw_enable`, `term_raw_disable`, `__term_getb`, `__term_read_byte`, `__term_winsz`.
 
-Not named: `term_read_password`, `term_is_tty`, `term_enable_vt`, `term_raw_enable`, `term_raw_disable`, `__ansi_csi`, `ansi_reset`, `ansi_sgr`, `ansi_fg`, `ansi_bg`, `ansi_clear`, `ansi_clear_line`, `ansi_cursor_to`, `__ansi_move`, `ansi_cursor_up`, `ansi_cursor_down`, `ansi_cursor_right`, `ansi_cursor_left`, `__term_getb`, `__term_read_byte`, `__term_cp_width`, `_term_cols_from`, `__term_is_cont`, `__term_prev_scalar`, `_term_prev_pos`, `_term_next_pos`, `_term_repaint_str`, `__term_repaint`, `__term_setbuf`, `__term_delete_range`, `__term_insert_at`, `__term_insert_str`, `__term_truncate`, `_term_ed_new`, `_term_feed`, `term_read_line`, `__term_edit`, `__term_ioctl_word`, `__term_winsz`, `__term_env_dim`, `term_width`, `term_height`.
+Not named: `term_read_password`, `term_is_tty`, `term_enable_vt`, `__ansi_csi`, `ansi_reset`, `ansi_sgr`, `ansi_fg`, `ansi_bg`, `ansi_clear`, `ansi_clear_line`, `ansi_cursor_to`, `__ansi_move`, `ansi_cursor_up`, `ansi_cursor_down`, `ansi_cursor_right`, `ansi_cursor_left`, `__term_cp_width`, `_term_cols_from`, `__term_is_cont`, `__term_prev_scalar`, `_term_prev_pos`, `_term_next_pos`, `_term_repaint_str`, `__term_repaint`, `__term_setbuf`, `__term_delete_range`, `__term_insert_at`, `__term_insert_str`, `__term_truncate`, `_term_ed_new`, `_term_feed`, `term_read_line`, `__term_edit`, `__term_ioctl_word`, `__term_env_dim`, `term_width`, `term_height`.
 
 ## `stdlib/std/thread.nu`
 
@@ -228,12 +228,12 @@ Not named: `thread_err_name`, `__thread_start`, `__thi`, `__thread_tid`, `thread
 
 ## `stdlib/std/tls.nu`
 
-Named: none.
+Named: `_tls_sock_write`, `_tls_sock_write2`, `_tls_ktls_send`, `_tls_ktls_read_into`.
 
-Not named: `_tls_io_wait`, `_tls_sock_write`, `_tls_sock_write2`, `__tt_word`, `__tt_release`, `__tt`, `tls_err_name`, `TlsConn_share`, `TlsConn_drop`, `__TlsConn_ptr`, `_tls_ptr`, `_tls_word`, `_tls_word_release`, `_tls_conn_new`, `_tls_conn_over`, `__tls_io_timeout`, `__tls_io_write_deadline`, `tls_over_transport`, `tls_transport_set_timeout`, `tls_transport_peer`, `_tls_send`, `_tls_send2`, `_t_bget`, `_tls_u16`, `_tls_u32`, `_tls_u64`, `_u24`, `_tls_cat`, `_blk16`, `_rdint`, `_rand_bytes`, `_all_zero`, `__hybrid_shared`, `__downgrade_sentinel`, `__fill_tt`, `__fill`, `__consume`, `_read_record`, `_nonce`, `_tls_open_body`, `__decrypt_record`, `__rec_front`, `__open_front`, `__deliver`, `_tls_read_into_in`, `tls_read_into`, `_inner_type`, `__send_encrypted`, `_tls_seal_direction_to`, `_tls_rec_slack`, `_tls_rec_open`, `_tls_rec_close`, `_tls_pair_into`, `_tls_rec_range_to`, `_tls_rec_pair_to`, `_tls_ktls_of`, `_tls_ktls_send`, `tls_ktls_default`, `__tls_ktls_wanted`, `_tls_ktls_in`, `tls_key_update`, `_tls_key_update_in`, `tls_ktls_tx_ready`, `_tls_ktls_tx_ready_in`, `tls_ktls`, `_tls_ktls_auto`, `_tls_ktls_read_into`, `_tls_tx_take`, `_tls_tx_put`, `_tls_tx_flush`, `_send_plain`, `__next_hs`, `__build_client_hello`, `__parse_server_hello`, `__sh_alpn`, `__sh_suite`, `__suite_version`, `__suite_cipher`, `__is_hrr`, `_set_keys`, `__tls_gk`, `_psk_early`, `_psk_binder_over`, `_ct_eq32`, `__ch_patch_binder`, `tls_session_export`, `tls_socket`, `tls_is_resumed`, `_tls_rotate_keys`, `_tls_control_to`, `_tls_flush_control`, `_tls_post_fail`, `_tls_post_hs`, `__client_take_ticket`, `__sh_has_psk`, `_finished_mac`, `tls_connect_insecure`, `tls_alpn_pack`, `_alpn_offered`, `_alpn_offered_packed`, `__send_alert`, `__ee_alpn`, `CliHs_share`, `CliHs_drop`, `__CliHs_ptr`, `_cli_hs_new`, `_cli_hs_set_ext`, `_cli_hs_set_compat`, `_cli_hs_state`, `_cli_hs_version`, `_cli_hs_cipher`, `_cli_hs_kx_group`, `_cli_hs_resumed`, `_cli_hs_cv_scheme`, `_cli_hs_out_ch`, `_cli_hs_out_fin`, `_cli_hs_ext_in`, `_cli_hs_alpn_sel`, `_cli_hs_cert_msg`, `_cli_hs_cv_sig`, `_cli_hs_th_cert`, `_cli_hs_c_hs`, `_cli_hs_s_hs`, `_cli_hs_c_ap`, `_cli_hs_s_ap`, `__cli_hs_fail`, `_cli_hs_err`, `__cli_hs_errk`, `__cli_sess_load`, `_cli_hs_start`, `_cli_hs_start_in`, `_cli_hs_server_hello`, `_cli_hs_server_hello_in`, `__cli_find_ext`, `_cli_hs_message`, `_cli_hs_message_in`, `__cli_say_alert`, `__cli_abort`, `__tls_handshake`, `__tls_handshake_until`, `__tls_handshake_on`, `tls_attach_over`, `__cli_connect`, `tls_attach`, `tls_attach_alpn`, `tls_attach_resume`, `tls_connect_insecure_resume`, `tls_connect_resume`, `tls_group`, `tls_cv_scheme`, `tls_cert_msg`, `tls_cv_sig`, `tls_th_cert`, `tls_is_post_quantum`, `tls_alpn_is`, `tls_alpn_selected`, `__verify12`, `tls_connect`, `tls_attach_verify`, `tls_attach_alpn_verify`, `tls_attach_full`, `tls_attach_full_until`, `tls_connect_full`, `__verify_conn`, `_cmp_finished`, `__fail`, `tls_write`, `_tls_write_in`, `_tls_write_records`, `_tls_pair_slice`, `tls_prepare_write`, `_tls_prepare_write_in`, `tls_prepare_write2_to`, `_tls_prepare_write2_to_in`, `tls_write2`, `_tls_write2_in`, `tls_read`, `_tls_read_in`, `tls_close`, `_tls_close_in`, `__prf12`, `__aad12`, `__nonce12_aes`, `__nonce12_chacha`, `_tls_record12_to`, `__send_record_12`, `__decrypt_record_12`, `__tls12_setkeys`, `__tls12_handshake`.
+Not named: `_tls_io_wait`, `__tt_word`, `__tt_release`, `__tt`, `tls_err_name`, `TlsConn_share`, `TlsConn_drop`, `__TlsConn_ptr`, `_tls_ptr`, `_tls_word`, `_tls_word_release`, `_tls_conn_new`, `_tls_conn_over`, `__tls_io_timeout`, `__tls_io_write_deadline`, `tls_over_transport`, `tls_transport_set_timeout`, `tls_transport_peer`, `_tls_send`, `_tls_send2`, `_t_bget`, `_tls_u16`, `_tls_u32`, `_tls_u64`, `_u24`, `_tls_cat`, `_blk16`, `_rdint`, `_rand_bytes`, `_all_zero`, `__hybrid_shared`, `__downgrade_sentinel`, `__fill_tt`, `__fill`, `__consume`, `_read_record`, `_nonce`, `_tls_open_body`, `__decrypt_record`, `__rec_front`, `__open_front`, `__deliver`, `_tls_read_into_in`, `tls_read_into`, `_inner_type`, `__send_encrypted`, `_tls_seal_direction_to`, `_tls_rec_slack`, `_tls_rec_open`, `_tls_rec_close`, `_tls_pair_into`, `_tls_rec_range_to`, `_tls_rec_pair_to`, `_tls_ktls_of`, `tls_ktls_default`, `__tls_ktls_wanted`, `_tls_ktls_in`, `tls_key_update`, `_tls_key_update_in`, `tls_ktls_tx_ready`, `_tls_ktls_tx_ready_in`, `tls_ktls`, `_tls_ktls_auto`, `_tls_tx_take`, `_tls_tx_put`, `_tls_tx_flush`, `_send_plain`, `__next_hs`, `__build_client_hello`, `__parse_server_hello`, `__sh_alpn`, `__sh_suite`, `__suite_version`, `__suite_cipher`, `__is_hrr`, `_set_keys`, `__tls_gk`, `_psk_early`, `_psk_binder_over`, `_ct_eq32`, `__ch_patch_binder`, `tls_session_export`, `tls_socket`, `tls_is_resumed`, `_tls_rotate_keys`, `_tls_control_to`, `_tls_flush_control`, `_tls_post_fail`, `_tls_post_hs`, `__client_take_ticket`, `__sh_has_psk`, `_finished_mac`, `tls_connect_insecure`, `tls_alpn_pack`, `_alpn_offered`, `_alpn_offered_packed`, `__send_alert`, `__ee_alpn`, `CliHs_share`, `CliHs_drop`, `__CliHs_ptr`, `_cli_hs_new`, `_cli_hs_set_ext`, `_cli_hs_set_compat`, `_cli_hs_state`, `_cli_hs_version`, `_cli_hs_cipher`, `_cli_hs_kx_group`, `_cli_hs_resumed`, `_cli_hs_cv_scheme`, `_cli_hs_out_ch`, `_cli_hs_out_fin`, `_cli_hs_ext_in`, `_cli_hs_alpn_sel`, `_cli_hs_cert_msg`, `_cli_hs_cv_sig`, `_cli_hs_th_cert`, `_cli_hs_c_hs`, `_cli_hs_s_hs`, `_cli_hs_c_ap`, `_cli_hs_s_ap`, `__cli_hs_fail`, `_cli_hs_err`, `__cli_hs_errk`, `__cli_sess_load`, `_cli_hs_start`, `_cli_hs_start_in`, `_cli_hs_server_hello`, `_cli_hs_server_hello_in`, `__cli_find_ext`, `_cli_hs_message`, `_cli_hs_message_in`, `__cli_say_alert`, `__cli_abort`, `__tls_handshake`, `__tls_handshake_until`, `__tls_handshake_on`, `tls_attach_over`, `__cli_connect`, `tls_attach`, `tls_attach_alpn`, `tls_attach_resume`, `tls_connect_insecure_resume`, `tls_connect_resume`, `tls_group`, `tls_cv_scheme`, `tls_cert_msg`, `tls_cv_sig`, `tls_th_cert`, `tls_is_post_quantum`, `tls_alpn_is`, `tls_alpn_selected`, `__verify12`, `tls_connect`, `tls_attach_verify`, `tls_attach_alpn_verify`, `tls_attach_full`, `tls_attach_full_until`, `tls_connect_full`, `__verify_conn`, `_cmp_finished`, `__fail`, `tls_write`, `_tls_write_in`, `_tls_write_records`, `_tls_pair_slice`, `tls_prepare_write`, `_tls_prepare_write_in`, `tls_prepare_write2_to`, `_tls_prepare_write2_to_in`, `tls_write2`, `_tls_write2_in`, `tls_read`, `_tls_read_in`, `tls_close`, `_tls_close_in`, `__prf12`, `__aad12`, `__nonce12_aes`, `__nonce12_chacha`, `_tls_record12_to`, `__send_record_12`, `__decrypt_record_12`, `__tls12_setkeys`, `__tls12_handshake`.
 
 ## `stdlib/std/udp.nu`
 
-Named: none.
+Named: `udp_recv_from`, `udp_recv`, `__udp_recv_into_raw`.
 
-Not named: `UdpSocket_share`, `UdpSocket_drop`, `__udp_raw`, `__udp_make`, `udp_socket_none`, `udp_bind`, `udp_bind_any`, `udp_connect`, `udp_close`, `udp_peer_addr`, `udp_local_addr`, `udp_family`, `udp_get_fd`, `udp_set_timeout`, `udp_set_nonblock`, `udp_set_broadcast`, `udp_join_group`, `udp_leave_group`, `udp_set_multicast_ttl`, `udp_set_multicast_loop`, `udp_packet_free`, `udp_send_to`, `udp_send_str_to`, `udp_recv_from`, `udp_send`, `udp_recv`, `udp_recv_from_async`, `udp_recv_async`, `udp_send_to_async`, `udp_send_async`, `udp_addr_new`, `__udp_addr_ptr`, `udp_addr_resolve`, `udp_addr_format`, `udp_addr_family`, `udp_addr_port`, `udp_addr_eq`, `__udp_recv_into_raw`, `udp_recv_into_deadline`, `udp_recv_into`, `udp_send_addr`, `udp_setsockopt_int`.
+Not named: `UdpSocket_share`, `UdpSocket_drop`, `__udp_raw`, `__udp_make`, `udp_socket_none`, `udp_bind`, `udp_bind_any`, `udp_connect`, `udp_close`, `udp_peer_addr`, `udp_local_addr`, `udp_family`, `udp_get_fd`, `udp_set_timeout`, `udp_set_nonblock`, `udp_set_broadcast`, `udp_join_group`, `udp_leave_group`, `udp_set_multicast_ttl`, `udp_set_multicast_loop`, `udp_packet_free`, `udp_send_to`, `udp_send_str_to`, `udp_send`, `udp_recv_from_async`, `udp_recv_async`, `udp_send_to_async`, `udp_send_async`, `udp_addr_new`, `__udp_addr_ptr`, `udp_addr_resolve`, `udp_addr_format`, `udp_addr_family`, `udp_addr_port`, `udp_addr_eq`, `udp_recv_into_deadline`, `udp_recv_into`, `udp_send_addr`, `udp_setsockopt_int`.

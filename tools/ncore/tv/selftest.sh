@@ -1341,8 +1341,26 @@ esac
 # (`@.__nurl_sink.<n> = private constant i1 false`) stores a slot's own
 # value back, its result the operand the key chooses. The key made true
 # (the select stores zero over the box), or a mutable global (the choice
-# not known): caught
-"$NURLC" "$ROOT/compiler/tests/forward_enum_payload.nu" > "$TMP/fe.ll" || exit 1
+# not known): caught. (nurlc's module writer folds every key it can read,
+# so the module as written stores the slot's own value back with no select
+# left; the select is put back where the generator wrote it, between that
+# load and store, as LLVM is handed it when the fold does not apply.)
+"$NURLC" "$ROOT/compiler/tests/forward_enum_payload.nu" > "$TMP/fe_w.ll" || exit 1
+grep -q '^@\.__nurl_sink\.0 = private constant i1 false$' "$TMP/fe_w.ll" || { echo "FAIL: fe has no sink key"; fail=1; }
+awk '/^define void @_nurl_main\(/ { m = 1 }
+  { if (m && h != "") {
+      split(h, a, " "); r = a[1]; sl = a[6]
+      if ($0 == "  store %Shape " r ", ptr " sl) {
+        n++; print "  %fek" n " = load i1, ptr @.__nurl_sink.0"; print h
+        print "  %fes" n " = select i1 %fek" n ", %Shape zeroinitializer, %Shape " r
+        print "  store %Shape %fes" n ", ptr " sl; h = ""; next
+      }
+      print h; h = ""
+    }
+    if (m && $0 ~ /^  %r[0-9]+ = load %Shape, ptr %r[0-9]+$/) { h = $0; next }
+    print }
+  m && /^}/ { m = 0 }' "$TMP/fe_w.ll" > "$TMP/fe.ll"
+grep -q "select i1 %fek1, %Shape zeroinitializer" "$TMP/fe.ll" || { echo "FAIL: fe's selects were not put back"; fail=1; }
 "$NURLC" --emit-core "$ROOT/compiler/tests/forward_enum_payload.nu" > "$TMP/fe.core" || exit 1
 vok _nurl_main "$TMP/fe.ll" --sums "$TMP/fe.core" --fn _nurl_main || { echo "FAIL: a select on a constant sink key does not validate"; fail=1; }
 febad() {  # febad <name> <replacement of the key's definition>

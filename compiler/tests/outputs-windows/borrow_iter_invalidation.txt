@@ -6,4 +6,8 @@ compiler/tests/borrow_iter_invalidation.nu:27:9: error: cannot mutate 'xs' while
 compiler/tests/borrow_iter_invalidation.nu:32:9: error: cannot mutate 'xs' while iterating over it — the '~' loop holds a borrow of the container; move the mutation out of the loop body
         : b _ok ( vec_set [i] xs 0 x2 )
         ^
+compiler/tests/borrow_iter_invalidation.nu:26:5: error: the loop's container was changed while the loop walks it. Move the change out of the loop body over 'xs' (collect the changes and make them after the loop), or walk 'xs' by index, so the loop reads it afresh each round.
+    ~ x xs {
+    ^
+  note: a loop over a container reads it in place: a change that may move or free its buffer (a push, a removal, a new value) leaves the loop reading what is gone (docs/MEMORY.md §2.5)
 error: compilation aborted — 2 borrow-checker violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

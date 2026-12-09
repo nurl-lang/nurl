@@ -97,14 +97,18 @@ unsafe @ cond b flag → String {
     ^ out
 }
 
-// 4. The value IS consumed (`:` binding of the match) — the arm-local
-//    handle must survive the arm: the pointer it hands out is read by
-//    the consumer. Freed by hand afterwards so the pinned run stays
-//    leak-clean (the compiler leaves it, by the leak-not-UAF rule).
+// 4. The value IS consumed (`:` binding of the match) — the join takes
+//    the bare branch, and the payload's drop does not run here (the
+//    value may alias it: leak, never a use-after-free). The arm hands
+//    its pointer over first, a null stored into the field it came from,
+//    so the program is right whether or not the drop runs; the consumer
+//    frees it by hand so the pinned run stays leak-clean. (The arm used
+//    to leave the pointer in the field, right only because the drop is
+//    left out; `--engine-rawwalk` refuses that form - AGORA-1153.)
 unsafe @ consumed → i {
     : i before g_drops
     : *u p ?? ( open 4 ) {
-        T db → { : *u q . db buf = . db buf q q }
+        T db → { : *u q . db buf = . db buf # *u 0 q }
         F _ → # *u ( malloc 16 ) }
     : i after g_drops
     ( nurl_free # s p )

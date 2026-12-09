@@ -279,6 +279,15 @@ theorem evalR_exists {m : Mem} {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : En
       | none => rfl
       | some bl => exact absurd (hi.heap.bkey _ bl h) (Nat.lt_irrefl _)
     exact ⟨_, EvalR.arcNew htk hfr⟩
+  | @arcNewS _ y _ hy hly _ hym =>
+    obtain ⟨v, hv, _⟩ := hi.own_val hy hly (by rw [hym]; rfl)
+    have htk := TakeVal.own hv
+    have hfr : (m.set y ⟨true, none⟩).blk (m.set y ⟨true, none⟩).nid = none := by
+      show m.blk m.nid = none
+      cases h : m.blk m.nid with
+      | none => rfl
+      | some bl => exact absurd (hi.heap.bkey _ bl h) (Nat.lt_irrefl _)
+    exact ⟨_, EvalR.arcNew htk hfr⟩
   | lockNew hy hly hty _ _ _ hpa =>
     obtain ⟨v, m1, htk⟩ := takeVal_exists hi hy hly hpa hty
     -- the key `nid` is fresh: every block's key is below it
@@ -558,7 +567,7 @@ theorem progress_editB {P : Prog} {m : Mem} {Γ Γ1 : Ctx} {F : List Var} (hi : 
 /-- Agora #871: no exit is about to leave a statement typed under no exit. -/
 theorem exitAt_none {P : Prog} (hsk : SrcCase P) {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx} {m : Mem}
     (ht : StmtT P .none Γ F s Δ) {n : Nat} {e : Stmt} (he : ExitAt s n e) (hi : Inv m Γ F s) : False := by
-  obtain ⟨_, _, h2, -⟩ := ExitAt.typed hsk ht he hi.wf hi.names hi.toMInv.fresh hi.anch
+  obtain ⟨_, _, h2, -⟩ := ExitAt.typed hsk ht he hi.wf hi.names hi.toMInv.fresh hi.noSelf.noSelfDep hi.anch
     (fun _ E h => ⟨E, h, rfl⟩) (fun v hv => hv) .none
   exact Exits.none_up h2
 
@@ -654,7 +663,60 @@ theorem progress {P : Prog} (hsk : SrcCase P)
     cases res with
     | ok v o m1 => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letv hmx hres⟩
     | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letvP hres⟩
+  | @letk _ Γ Δ F x y z k Ey Ez H zs sw _ hx _ hy hys hzz hzl hzk hH hsw _ _ _ =>
+    intro m hcd hi
+    obtain ⟨_, hr, _⟩ := RhsT.keepPair (F := F) hy hys.d hzz hzl hzk hH hsw
+    have hmx : m.st x = none := by
+      have h1 := hi.dom x; rw [hx] at h1; exact Option.isSome_eq_false_iff.mp h1.symm |> fun h => by simpa using h
+    by_cases hrb : RBlocked m (Rhs.kpair sw y z)
+    · exact Or.inr (Or.inl hrb)
+    obtain ⟨res, hres⟩ := evalR_exists hi.toMInv (hi.leafAnchS rfl) (fun y hy => by simp [Stmt.killVars, hy]) hr hrb
+    cases res with
+    | ok v o m1 => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letv hmx hres⟩
+    | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letvP hres⟩
+  | @letki _ Γ Δ F x y k Ey a b _ hx _ hy hys ha had _ _ _ _ =>
+    intro m hcd hi
+    obtain ⟨_, hr, _⟩ := RhsT.keepInj (F := F) (b := b) hy hys ha had
+    have hmx : m.st x = none := by
+      have h1 := hi.dom x; rw [hx] at h1; exact Option.isSome_eq_false_iff.mp h1.symm |> fun h => by simpa using h
+    by_cases hrb : RBlocked m (Rhs.kinj b y a)
+    · exact Or.inr (Or.inl hrb)
+    obtain ⟨res, hres⟩ := evalR_exists hi.toMInv (hi.leafAnchS rfl) (fun y hy => by simp [Stmt.killVars, hy]) hr hrb
+    cases res with
+    | ok v o m1 => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letv hmx hres⟩
+    | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letvP hres⟩
+  | @letks _ Γ Δ F x y z k Ey Ez u sw _ hx _ hy hys hzz hzl hzv _ _ _ =>
+    intro m hcd hi
+    have hmx : m.st x = none := by
+      have h1 := hi.dom x; rw [hx] at h1; exact Option.isSome_eq_false_iff.mp h1.symm |> fun h => by simpa using h
+    obtain ⟨v, m1, hres⟩ := MInv.kpairSelf_eval sw hi.toMInv hy hys hzz hzl hzv
+    exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letv hmx hres⟩
+  | @letak _ Γ Δ F x y k Ey t _ hx _ hy hys hty hpl hnc hng _ _ _ =>
+    intro m hcd hi
+    obtain ⟨_, hr, _⟩ := RhsT.keepArc (F := F) hy hys hty hpl hnc hng
+    have hmx : m.st x = none := by
+      have h1 := hi.dom x; rw [hx] at h1; exact Option.isSome_eq_false_iff.mp h1.symm |> fun h => by simpa using h
+    by_cases hrb : RBlocked m (Rhs.arcNew t y)
+    · exact Or.inr (Or.inl hrb)
+    obtain ⟨res, hres⟩ := evalR_exists hi.toMInv (hi.leafAnchS rfl) (fun y hy => by simp [Stmt.killVars, hy]) hr hrb
+    cases res with
+    | ok v o m1 => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letv hmx hres⟩
+    | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letvP hres⟩
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz sw _ hx _ hy hys hzz hzl hzk hH hsw _ hup _ _ _ _ _ =>
+    intro m hcd hi
+    obtain ⟨_, hr, _⟩ := RhsT.keepPair (F := F) hy hys hzz hzl hzk (hH.ofUp hup) hsw
+    have hmx : m.st x = none := by
+      have h1 := hi.dom x; rw [hx] at h1; exact Option.isSome_eq_false_iff.mp h1.symm |> fun h => by simpa using h
+    by_cases hrb : RBlocked m (Rhs.kpair sw y z)
+    · exact Or.inr (Or.inl hrb)
+    obtain ⟨res, hres⟩ := evalR_exists hi.toMInv (hi.leafAnchS rfl) (fun y hy => by simp [Stmt.killVars, hy]) hr hrb
+    cases res with
+    | ok v o m1 => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letd hmx hres⟩
+    | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letdP hres⟩
   | @letcall _ Γ Γ1 Δ F x f args k E _ hx _ hc _ _ _ _ _ =>
+    intro m hcd hi
+    exact Or.inr <| Or.inr <| Or.inr (hcall (k := k) hx hc hi.toMInv)
+  | @letcallk _ Γ Γ1 Δ F x f args k E _ _ _ _ hx _ hc _ _ _ _ _ =>
     intro m hcd hi
     exact Or.inr <| Or.inr <| Or.inr (hcall (k := k) hx hc hi.toMInv)
   | @scope _ Γ Δ1 F x k hxE _ _ _ ih =>
@@ -698,7 +760,7 @@ theorem progress {P : Prog} (hsk : SrcCase P)
     cases ob with
     | none => exact Or.inr (Or.inl ⟨kk, t, hv, Or.inl hk⟩)
     | some w => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.withLock hv hk hmx hnv⟩
-  | @scopeL _ Γ Δ1 F kk t x k hxE _ hsB _ _ _ _ _ ih =>
+  | @scopeL _ Γ Δ1 F kk t x k hxE _ hsB _ _ _ _ _ _ ih =>
     intro m hcd hi
     obtain ⟨Ex, hx, hnrb, _⟩ := hxE
     have hi0 : Inv m Γ F k := hi.scopeLIn hx hnrb
@@ -750,7 +812,7 @@ theorem progress {P : Prog} (hsk : SrcCase P)
     cases res with
     | ok v o m1 => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letd hmx hres⟩
     | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.letdP hres⟩
-  | @scopeD _ Γ Δ1 F x f k hxE _ _ _ _ _ _ _ _ _ ih =>
+  | @scopeD _ Γ Δ1 F x f k hxE _ _ _ _ _ _ _ _ _ _ ih =>
     intro m hcd hi
     obtain ⟨Ex, _, hx, hmo, _, _, _⟩ := hxE
     have hnrb : Ex.mode ≠ .rootb := by rw [hmo]; simp
@@ -824,6 +886,34 @@ theorem progress {P : Prog} (hsk : SrcCase P)
     | ok v o m1 =>
       obtain ⟨post, _⟩ := rhs_pres hi.toMInv (hi.leafAnch rfl) hr hres (fun _ hy hyF => NoHeld.of_anchS (hi.leafAnchS rfl) (by simp [Stmt.killVars, hy]) hyF)
       have hx1 : (Γ1 x).isSome := by rw [post.cdom, hx]; rfl
+      obtain ⟨Ex1, hEx1⟩ := Option.isSome_iff_exists.mp hx1
+      obtain ⟨sl, a', hsl, hd⟩ := dropSlot_exists post.inv hEx1
+      exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.assign (by rw [← hi.dom x, hx]; rfl) hres hsl hd⟩
+  | @assignk _ Γ F x y z Ex Ey Ez H zs sw hx _ _ _ _ _ _ _ _ hy hys hzz hzl hzk hH hsw =>
+    intro m hcd hi
+    obtain ⟨K, hr, _⟩ := RhsT.keepPair (F := F) hy hys.d hzz hzl hzk hH hsw
+    by_cases hrb : RBlocked m (Rhs.kpair sw y z)
+    · exact Or.inr (Or.inl hrb)
+    obtain ⟨res, hres⟩ := evalR_exists hi.toMInv (hi.leafAnchS rfl) (fun y hy => by simp [Stmt.killVars, hy]) hr hrb
+    cases res with
+    | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.assignP hres⟩
+    | ok v o m1 =>
+      obtain ⟨post, _⟩ := rhs_pres hi.toMInv (hi.leafAnch rfl) hr hres (fun _ hy hyF => NoHeld.of_anchS (hi.leafAnchS rfl) (by simp [Stmt.killVars, hy]) hyF)
+      have hx1 : (K x).isSome := by rw [post.cdom, hx]; rfl
+      obtain ⟨Ex1, hEx1⟩ := Option.isSome_iff_exists.mp hx1
+      obtain ⟨sl, a', hsl, hd⟩ := dropSlot_exists post.inv hEx1
+      exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.assign (by rw [← hi.dom x, hx]; rfl) hres hsl hd⟩
+  | @assignm _ Γ F x y Ex Ey hx _ _ _ _ _ _ _ _ hy hys hH =>
+    intro m hcd hi
+    obtain ⟨K, hr, _⟩ := RhsT.keepVar (F := F) hy hys
+    by_cases hrb : RBlocked m (.var y)
+    · exact Or.inr (Or.inl hrb)
+    obtain ⟨res, hres⟩ := evalR_exists hi.toMInv (hi.leafAnchS rfl) (fun y hy => by simp [Stmt.killVars, hy]) hr hrb
+    cases res with
+    | panic => exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.assignP hres⟩
+    | ok v o m1 =>
+      obtain ⟨post, _⟩ := rhs_pres hi.toMInv (hi.leafAnch rfl) hr hres (fun _ hy hyF => NoHeld.of_anchS (hi.leafAnchS rfl) (by simp [Stmt.killVars, hy]) hyF)
+      have hx1 : (K x).isSome := by rw [post.cdom, hx]; rfl
       obtain ⟨Ex1, hEx1⟩ := Option.isSome_iff_exists.mp hx1
       obtain ⟨sl, a', hsl, hd⟩ := dropSlot_exists post.inv hEx1
       exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.assign (by rw [← hi.dom x, hx]; rfl) hres hsl hd⟩
