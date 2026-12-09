@@ -54,6 +54,8 @@
   2^64 - 1 correctly, but the message said "the index is -1". An index of
   an unsigned type now panics through `nurl_panic_index_u`, a new runtime
   entry that prints the number unsigned; a signed index keeps its sign.
+  The capability table (`stdlib/caps.tsv`) classes it `panic`, as it does
+  the signed entry.
 - **A slice a call made is released when reading it past the end
   panics** (AGORA-1189, review of github#2697). `. ( mk ) k` releases the
   slice `mk` made once the element is read. When `k` was past the end,
