@@ -80,6 +80,32 @@ def sinksR : List (PMode × Ty) → List Var → List Var → List D.JOp
   | _ :: ps, _ :: as, _ :: rs => sinksR ps as rs
   | _, _, _ => []
 
+/-- The arguments a call moves into `sink` parameters: the only ones the
+    caller's graph hands over (`loadsR`), so the only ones its frame must
+    hold. An `in` or `inout` argument is lent for the call. -/
+def sinkArgs : List (PMode × Ty) → List Var → List Var
+  | (.sink, _) :: ps, a :: as => a :: sinkArgs ps as
+  | _ :: ps, _ :: as => sinkArgs ps as
+  | _, _ => []
+
+theorem sinkArgs_sub : ∀ {ps : List (PMode × Ty)} {as : List Var} {a : Var},
+    a ∈ sinkArgs ps as → a ∈ as
+  | (.sink, _) :: ps, b :: as, a, h => by
+    simp only [sinkArgs, List.mem_cons] at h
+    rcases h with rfl | h
+    · exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (sinkArgs_sub h)
+  | (.inp, _) :: ps, _ :: as, a, h | (.inout _, _) :: ps, _ :: as, a, h =>
+    List.mem_cons_of_mem _ (sinkArgs_sub (by simpa [sinkArgs] using h))
+  | [], _, a, h | _ :: _, [], a, h => by simp [sinkArgs] at h
+
+theorem sinkArgs_map (β : Var → Var) : ∀ (ps : List (PMode × Ty)) (as : List Var),
+    sinkArgs ps (as.map β) = (sinkArgs ps as).map β
+  | (.sink, _) :: ps, a :: as => by simp [sinkArgs, sinkArgs_map β ps as]
+  | (.inp, _) :: ps, _ :: as | (.inout _, _) :: ps, _ :: as => by
+    simp [sinkArgs, sinkArgs_map β ps as]
+  | [], _ | _ :: _, [] => by simp [sinkArgs]
+
 /-- The extractor's shape for an owned call result put into a binding: a
     block made on the register `v`, copied into `x`, the register's flag
     then off. -/
@@ -852,6 +878,68 @@ def SK.vars : SK → List Var
   | .push x y => [x, y]
   | .edit _ x e => x :: e.vars
   | .panic => []
+
+/-- The caller's slots whose ownership the body's steps read or change, which
+    the frame relation must hold: `SK.vars` but a call's arguments other than
+    its `sink` ones (lent for the call: only a `sink` argument is handed
+    over, `loadsR`) and the `Vec` a `push` changes in place (its own bit
+    and block stay, `relK_reval`). A callee's `inout` parameter, the
+    caller's own slot, may stand only there: the caller's frame holds it
+    (AGORA-1199). -/
+def SK.ovars (P : Prog) : SK → List Var
+  | .skip => []
+  | .seq a b => a.ovars P ++ b.ovars P
+  | .letNew x _ s => x :: s.ovars P
+  | .letExpr x _ s => x :: s.ovars P
+  | .letLend x _ s => x :: s.ovars P
+  | .letVar x y s => x :: y :: s.ovars P
+  | .scope x s => x :: s.ovars P
+  | .rbind p s => p :: s.ovars P
+  | .ite _ a b => a.ovars P ++ b.ovars P
+  | .while _ s => s.ovars P
+  | .letcall x f args _ k =>
+      x :: ((match P[f]? with
+        | some fn => sinkArgs fn.params args
+        | none => args) ++ k.ovars P)
+  | .mid x _ _ _ k => x :: k.ovars P
+  | .dtor _ _ k => k.ovars P
+  | .block s => s.ovars P
+  | .exit _ => []
+  | .assignExpr x _ => [x]
+  | .assignVar x y => [x, y]
+  | .loop s => s.ovars P
+  | .push _ y => [y]
+  | .edit _ x e => x :: e.vars
+  | .panic => []
+
+theorem SK.ovars_sub (P : Prog) : ∀ (s : SK), ∀ v ∈ s.ovars P, v ∈ s.vars
+  | .skip, v, h => h
+  | .seq a b, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_append] at h ⊢
+    exact h.imp (SK.ovars_sub P a v) (SK.ovars_sub P b v)
+  | .letNew x _ s, v, h | .letExpr x _ s, v, h | .letLend x _ s, v, h | .scope x s, v, h
+  | .rbind x s, v, h | .mid x _ _ _ s, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_cons] at h ⊢
+    exact h.imp id (SK.ovars_sub P s v)
+  | .letVar x y s, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_cons] at h ⊢
+    exact h.imp id (Or.imp id (SK.ovars_sub P s v))
+  | .ite _ a b, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_append] at h ⊢
+    exact h.imp (SK.ovars_sub P a v) (SK.ovars_sub P b v)
+  | .while _ s, v, h | .dtor _ _ s, v, h | .block s, v, h | .loop s, v, h =>
+    SK.ovars_sub P s v h
+  | .letcall x f args _ k, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_cons, List.mem_append] at h ⊢
+    refine h.imp id (Or.imp ?_ (SK.ovars_sub P k v))
+    split
+    · exact sinkArgs_sub
+    · exact id
+  | .exit _, v, h | .assignExpr _ _, v, h | .assignVar _ _, v, h | .edit _ _ _, v, h
+  | .panic, v, h => h
+  | .push x y, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_cons, List.not_mem_nil, or_false] at h ⊢
+    exact .inr h
 
 /-- `SK.Calls` as a check: each call names a function of `P` and a register
     per argument, among `R`, the registers distinct; each binding's own bit

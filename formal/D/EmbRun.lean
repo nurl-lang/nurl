@@ -120,15 +120,17 @@ theorem RunInv.pres {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {S : List Var
 
 /-- **A certificate's record, run on a typed store.** What a certificate
     decides of one function (`FnEmb.ok`, its graphs' and maps' checks) gives
-    the body read off its term, its graph and map, and its parameters'
-    arrival (`as`): every run of the body that ends, from a store A2's
-    soundness starts from (the body typed, `Inv`, `Closed`, the store's and
-    the body's code, `HZ`) in which each moved-in parameter owns a value (ids
-    allocated, no two sharing one) that `own` drops and no other variable of
-    the body owns, has a path prefix of the extracted graph from the entry
-    whose operations, read through the map, run to a state the end store is
-    related to, the registers off and the dead slots wiped. The run's
-    invariant is A2's (`RunInv`), not a hypothesis. -/
+    the body read off its term, its graph and map, and its parameters' arrival
+    (`as`): every run of the body that ends, from a store A2's soundness
+    starts from (the body typed, `Inv`, `Closed`, the store's and the body's
+    code, `HZ`) in which each moved-in parameter owns a value (ids allocated,
+    no two sharing one) that `own` drops, and in which each other variable of
+    its frame (`ovars`: the body's variables but the call's non-sink
+    arguments, which stay the caller's) owns as `own` says, holding no value
+    where it does (nothing under `J`), has a path prefix of the extracted
+    graph from the entry whose operations, read through the map, run to a
+    state the end store is related to, the registers off and the dead slots
+    wiped. The run's invariant is A2's (`RunInv`), not a hypothesis. -/
 theorem FnEmb.ok_run {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
     {ix : Nat} {fn : Fn} (hok : E.ok P cfgs maps ix fn = true) (hchk : D.checkCFGs cfgs = true)
     (hl : maps.all D.Lowers = true) :
@@ -142,18 +144,21 @@ theorem FnEmb.ok_run {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D
         (_hsk : ∀ p ∈ sinksOf as, ∃ v, m.st p = some ⟨true, some v⟩ ∧ ownOf E.own p = true ∧
           ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
         (_hdj : ∀ p ∈ sinksOf as, ∀ q ∈ sinksOf as, p ≠ q → ∀ i ∈ idsAt m p, i ∉ idsAt m q)
-        (_hm : ∀ y ∈ s.vars, y ∉ sinksOf as → ∀ sl, m.st y = some sl →
-          sl.own = false ∧ ownOf E.own y = false),
+        (_hm : ∀ y ∈ s.ovars P, y ∉ sinksOf as → ∀ sl, m.st y = some sl →
+          sl.own = ownOf E.own y ∧ (sl.own = true → sl.val = none))
+        (_hJ : E.J = false ∨ ∀ y ∈ s.ovars P, y ∉ sinksOf as → ¬ OwnBit m y),
         ∃ o b' ownMap' Dd, D.PathPre f.cfg 0 o ∧
           runJOps (o.map (D.JOp.ren sm.φ)) D.JState.init = some b' ∧
-          (∀ d ∈ Dd, d ∉ E.R) ∧ FrameRelR s.vars E.R m' (regsOff E.R (wipeSt Dd b')) ownMap' := by
+          (∀ d ∈ Dd, d ∉ E.R) ∧
+          FrameRelR (s.ovars P) E.R m' (regsOff E.R (wipeSt Dd b')) ownMap' := by
   obtain ⟨s, f, sm, as, hs, hst, hf, hsm, hb, hrun⟩ := FnEmb.ok_tied hok hchk hl
   refine ⟨s, f, sm, as, hs, hst, hf, hsm, hb, ?_⟩
-  intro hP hPc ξ Γ F Δ m m' ht hi hc hcd hsc hz hr hsk hdj hm
-  refine hrun hP (RunInv P s.vars) (fun _ _ h => h.facts) (fun _ _ _ _ h hst => h.step hP hst)
-    (fun _ _ _ _ h hst => h.pres hP hPc hst) hr ?_ hsk hdj hm
+  intro hP hPc ξ Γ F Δ m m' ht hi hc hcd hsc hz hr hsk hdj hm hJ
+  refine hrun hP (RunInv P (s.ovars P)) (fun _ _ h => h.facts)
+    (fun _ _ _ _ h hst => h.step hP hst) (fun _ _ _ _ h hst => h.pres hP hPc hst) hr ?_ hsk hdj
+    hm hJ
   rw [← hst] at ht hi hc hsc hz
   exact ⟨ξ, Γ, F, Δ, ht, hi, hc, hcd, hsc, hz,
-    fun y hy => hi.nvS y (SK.vars_sub s y hy)⟩
+    fun y hy => hi.nvS y (SK.vars_sub s y (SK.ovars_sub P s y hy))⟩
 
 end D.Tie

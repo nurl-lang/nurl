@@ -2479,6 +2479,31 @@ $ `tv_core.nu`
     ^ k
 }
 
+// Whether `v` is one of the slots the body's frame holds (`D.Tie.SK.ovars`):
+// a variable of the body but a call's argument other than a `sink` one and
+// a push's target, which the steps that name them leave as they are.
+@ __te_ovar TeSk sk ( Vec ( Vec b ) ) psink i v → b {
+    : i n ( vec_len [i] . sk kind )
+    : ~ i t 0
+    ~ < t n {
+        : i kd ( vec_at [i] . sk kind t )
+        ? & | | | | | | | | == kd SKN_LETNEW == kd SKN_LETEXPR == kd SKN_LETVAR == kd SKN_LETCALL == kd SKN_SCOPE == kd SKN_ASGE == kd SKN_ASGV == kd SKN_EDIT == kd SKN_RBIND == ( vec_at [i] . sk x t ) v { ^ T } {}
+        ? & | | | == kd SKN_LETVAR == kd SKN_ASGV == kd SKN_PUSH == kd SKN_EDIT == ( vec_at [i] . sk y t ) v { ^ T } {}
+        ? == kd SKN_LETCALL {
+            : ( Vec i ) av ( vec_at [( Vec i )] . sk args t )
+            : ( Vec b ) ps ( vec_at [( Vec b )] psink ( vec_at [i] . sk f t ) )
+            : i na ( vec_len [i] av )
+            : ~ i u 0
+            ~ & < u na < u ( vec_len [b] ps ) {
+                ? & ( vec_at [b] ps u ) == ( vec_at [i] av u ) v { ^ T } {}
+                = u + u 1
+            }
+        } {}
+        = t + t 1
+    }
+    ^ F
+}
+
 @ te_embed String ptext ( Vec i ) offs TeProg pr i p ( Vec TvBlock ) blocks ( Vec i ) mp → TeEmb {
     : TeFn fn ( te_fn ptext offs p )
     ? ! . fn ok { ^ ( __te_no `its term does not read` ) } {}
@@ -2734,6 +2759,7 @@ $ `tv_core.nu`
     // moved-in one's register a register, and none moved in where the
     // journal is compared; each is a parameter, so a variable of the body)
     : ( Vec i ) aps ( vec_new [i] )
+    : ( Vec i ) amv ( vec_new [i] )
     : TvBlock eba ( vec_at [TvBlock] . c cfg 0 )
     = t 0
     ~ < t k0 {
@@ -2743,6 +2769,7 @@ $ `tv_core.nu`
             = ap . ( vec_at [TvOp] . eba ops + t 1 ) a
             ? ! ( __te_has rr . ao a ) { ^ ( __te_no `a moved-in parameter's register is no register` ) } {}
             ? j { ^ ( __te_no `a parameter is moved in where the journal is compared` ) } {}
+            ( vec_push [i] amv ap )
             = t + t 3
         } {
             = t + t 1
@@ -2750,6 +2777,29 @@ $ `tv_core.nu`
         ? ( __te_has aps ap ) { ^ ( __te_no `a parameter arrives twice` ) } {}
         ( vec_push [i] aps ap )
     }
+    // (`D.Tie.startB`: the parameters moved in are the `sink` ones, which
+    // own; an `in` one owns nothing, an `inout` one, the caller's slot, is
+    // none of the body's frame; the result slot, where the frame holds it,
+    // owns as the function's result does, which the compared journal does
+    // not)
+    : i npar ( vec_len [b] psink )
+    = t 0
+    ~ < t npar {
+        ? ( vec_at [b] psink t ) {
+            ? ! & ( __te_has amv t ) ( __te_has . c own t ) { ^ ( __te_no `a sink parameter is not moved in owning` ) } {}
+        } {
+            ? ( __te_has amv t ) { ^ ( __te_no `a parameter that is no sink one is moved in` ) } {}
+            ? ( vec_at [b] pinp t ) {
+                ? ( __te_has . c own t ) { ^ ( __te_no `an in parameter owns` ) } {}
+            } {
+                ? ( __te_ovar sk . pr sink t ) { ^ ( __te_no `an inout parameter is a slot of the body's frame` ) } {}
+            }
+        }
+        = t + t 1
+    }
+    : b resown ( vec_at [b] . pr res p )
+    ? & ( __te_ovar sk . pr sink npar ) != ( __te_has . c own npar ) resown { ^ ( __te_no `the result slot does not own as the result does` ) } {}
+    ? & j resown { ^ ( __te_no `an owned result where the journal is compared` ) } {}
     // (`D.Tie.SK.callsB`, and each owned call result made on a register)
     ? ! ( __te_calls_ok c sk root rr ) { ^ ( __te_no `a call or a binding is not as SK.Calls asks` ) } {}
     = t 0

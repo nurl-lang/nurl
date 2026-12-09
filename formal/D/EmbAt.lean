@@ -288,6 +288,16 @@ theorem SK.vars_ren (β : Var → Var) : ∀ s : SK, (s.ren β).vars = s.vars.ma
   induction s <;>
     simp_all [SK.ren, SK.vars, Edit.vars_rename, List.map_append]
 
+theorem SK.ovars_ren (P : Prog) (β : Var → Var) :
+    ∀ s : SK, (s.ren β).ovars P = (s.ovars P).map β := by
+  intro s
+  induction s with
+  | letcall x f args rs k ih =>
+    simp only [SK.ren, SK.ovars, ih, List.map_cons, List.map_append]
+    congr 2
+    split <;> simp [sinkArgs_map]
+  | _ => simp_all [SK.ren, SK.ovars, Edit.vars_rename, List.map_append]
+
 theorem SK.noMid_ren (β : Var → Var) : ∀ s : SK, (s.ren β).noMid ↔ s.noMid := by
   intro s
   induction s <;> simp_all [SK.ren, SK.noMid]
@@ -481,9 +491,9 @@ theorem FnEmb.Holds.sim_ren {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
     ∃ s f sm as, SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
       cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧
       (∃ b, (f.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
-      s.noMid ∧ (∀ a ∈ as, a.1 ∈ s.vars) ∧
+      s.noMid ∧ (∀ a ∈ as, a.1 ∈ s.ovars P) ∧ startB fn (ownOf E.own) E.J (s.ovars P) as = true ∧
       ∀ (_hP : ProgOK P) (I : Mem → SK → Prop)
-        (_hI : ∀ m s', I m s' → (∀ y ∈ s.vars.map β, y < m.nv) ∧ MemCodes P m ∧
+        (_hI : ∀ m s', I m s' → (∀ y ∈ (s.ovars P).map β, y < m.nv) ∧ MemCodes P m ∧
           TypedAt P m s'.stmt ∧ CatchOK m s'.stmt)
         (_hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
         (_hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) →
@@ -493,14 +503,16 @@ theorem FnEmb.Holds.sim_ren {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
           ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
         (_hdj : ∀ p ∈ sinksOf as, ∀ q ∈ sinksOf as, p ≠ q →
           ∀ i ∈ idsAt m (β p), i ∉ idsAt m (β q))
-        (_hm : ∀ y ∈ s.vars, y ∉ sinksOf as → ∀ sl, m.st (β y) = some sl →
-          sl.own = false ∧ ownOf E.own y = false),
+        (_hm : ∀ y ∈ s.ovars P, y ∉ sinksOf as → ∀ sl, m.st (β y) = some sl →
+          sl.own = ownOf E.own y ∧ (sl.own = true → sl.val = none))
+        (_hJ : E.J = false ∨ ∀ y ∈ s.ovars P, y ∉ sinksOf as → ¬ OwnBit m (β y)),
         ∃ o b' ownMap' Dd, D.PathPre f.cfg 0 o ∧
           runJOps (o.map (D.JOp.ren (fun x => β (sm.φ x)))) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R.map β) ∧
-          FrameRelR (s.vars.map β) (E.R.map β) m' (regsOff (E.R.map β) (wipeSt Dd b')) ownMap' := by
+          FrameRelR ((s.ovars P).map β) (E.R.map β) m' (regsOff (E.R.map β) (wipeSt Dd b'))
+            ownMap' := by
   obtain ⟨s, hs, hst, hmid, ⟨b, st0, hb, hpre, hst0, hoff⟩, -, he, hret, hend, hJ, hc, hrv, hd,
-    ⟨b1, as, hb1, hpre1, hn, has, har, hJa⟩⟩ := hH
+    ⟨b1, as, hb1, hpre1, hn, has, har, hJa, hstB⟩⟩ := hH
   obtain ⟨f, sm, hf, hsm, hcfg⟩ := embCfg_some hret
   rw [hcfg] at hb hpre he hJ hb1
   rw [hb] at hb1
@@ -512,8 +524,8 @@ theorem FnEmb.Holds.sim_ren {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
     rwa [D.checkCFGF_eq] at this
   have hlw : D.Lowers sm = true :=
     List.all_eq_true.mp hl sm (List.mem_iff_getElem?.mpr ⟨ix, hsm⟩)
-  refine ⟨s, f, sm, as, hs, hst, hf, hsm, ⟨b1, hb, hpre1⟩, hmid, has, ?_⟩
-  intro hP I hI hstep hpres m m' hrun hIs hsk hdj hm
+  refine ⟨s, f, sm, as, hs, hst, hf, hsm, ⟨b1, hb, hpre1⟩, hmid, has, hstB, ?_⟩
+  intro hP I hI hstep hpres m m' hrun hIs hsk hdj hm hJm
   -- the renamed world
   have hinj : D.SlotInj (fun x => β (sm.φ x)) := fun a c e =>
     D.SlotMap.inj hlw _ _ (hβ.inj _ _ e)
@@ -551,11 +563,11 @@ theorem FnEmb.Holds.sim_ren {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
     obtain ⟨v0, h0, rfl⟩ := Option.map_eq_some_iff.mp h
     exact List.mem_map_of_mem (hrv _ _ h0)
   -- the start, in the renamed world
-  have hS' : (s.ren β).vars = s.vars.map β := SK.vars_ren β s
-  have hd' : ∀ r ∈ E.R.map β, r ∉ s.vars.map β := fun r hr hs' => by
+  have hS' : (s.ren β).ovars P = (s.ovars P).map β := SK.ovars_ren P β s
+  have hd' : ∀ r ∈ E.R.map β, r ∉ (s.ovars P).map β := fun r hr hs' => by
     obtain ⟨r0, h0, rfl⟩ := List.mem_map.mp hr
-    exact hd r0 h0 ((mem_map_bij hβ).mp hs')
-  have has' : ∀ a ∈ arrRen β as, a.1 ∈ s.vars.map β := fun a ha => by
+    exact hd r0 h0 (SK.ovars_sub P s _ ((mem_map_bij hβ).mp hs'))
+  have has' : ∀ a ∈ arrRen β as, a.1 ∈ (s.ovars P).map β := fun a ha => by
     obtain ⟨a0, h0, rfl⟩ := List.mem_map.mp ha
     exact List.mem_map_of_mem (has a0 h0)
   have hn' : ((arrRen β as).map Prod.fst).Nodup := by
@@ -580,18 +592,24 @@ theorem FnEmb.Holds.sim_ren {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
     obtain ⟨p0, h0, rfl⟩ := List.mem_map.mp hp
     obtain ⟨q0, h1, rfl⟩ := List.mem_map.mp hq
     exact hdj p0 h0 q0 h1 (fun e => hpq (by rw [e]))
-  have hm' : ∀ y ∈ s.vars.map β, y ∉ sinksOf (arrRen β as) → ∀ sl, m.st y = some sl →
-      sl.own = false ∧ own' y = false := by
+  have hm' : ∀ y ∈ (s.ovars P).map β, y ∉ sinksOf (arrRen β as) → ∀ sl, m.st y = some sl →
+      sl.own = own' y ∧ (sl.own = true → sl.val = none) := by
     intro y hy hny sl hsl
     obtain ⟨y0, h0, rfl⟩ := List.mem_map.mp hy
     rw [hown]
     exact hm y0 h0 (fun e => hny (by rw [sinksOf_ren]; exact List.mem_map_of_mem e)) sl hsl
+  have hJm' : E.J = false ∨ ∀ y ∈ (s.ovars P).map β, y ∉ sinksOf (arrRen β as) →
+      ¬ OwnBit m y := by
+    refine hJm.imp id fun h y hy hny => ?_
+    obtain ⟨y0, h0, rfl⟩ := List.mem_map.mp hy
+    exact h y0 h0 (fun e => hny (by rw [sinksOf_ren]; exact List.mem_map_of_mem e))
   have hJa' : E.J = false ∨ sinksOf (arrRen β as) = [] := by
     rcases hJa with h | h
     · exact .inl h
     · exact .inr (by rw [sinksOf_ren, h]; rfl)
-  obtain ⟨a0, ownMap, hag, hr⟩ := relStart_args hd' has' hn' har' hst0'' hsk' hdj' hm' hJa'
-  have hr' : RelK own' (s.vars.map β) (E.R.map β) (s.ren β) m a0 ownMap :=
+  obtain ⟨a0, ownMap, hag, hr⟩ :=
+    relStart_argsJ hd' has' hn' har' hst0'' hsk' hdj' hm' hJa' hJm'
+  have hr' : RelK own' ((s.ovars P).map β) (E.R.map β) (s.ren β) m a0 ownMap :=
     (RelK.of_noMid ((SK.noMid_ren β s).mpr hmid)).mpr hr
   obtain ⟨q, b', ow', Dd, hq, hqb, hD, hrel⟩ :=
     stepsK_emb_at hP hrvR I hI hstep hpres hb0' hflags hpre.ren hst0' hoff' he' hKC hJ' hrun'
@@ -608,7 +626,7 @@ theorem FnEmb.ok_run_at {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Lis
     ∃ s f sm as, SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
       cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧
       (∃ b, (f.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
-      s.noMid ∧ (∀ a ∈ as, a.1 ∈ s.vars) ∧
+      s.noMid ∧ (∀ a ∈ as, a.1 ∈ s.ovars P) ∧ startB fn (ownOf E.own) E.J (s.ovars P) as = true ∧
       ∀ (_hP : ProgOK P) (_hPc : ProgCodes P) {ξ Γ F Δ} {m m' : Mem}
         (_ht : StmtT P ξ Γ F ((fnRun fn).rename β) Δ) (_hi : A2.Inv m Γ F ((fnRun fn).rename β))
         (_hc : Closed Γ ((fnRun fn).rename β)) (_hcd : MemCodes P m)
@@ -618,24 +636,27 @@ theorem FnEmb.ok_run_at {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Lis
           ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
         (_hdj : ∀ p ∈ sinksOf as, ∀ q ∈ sinksOf as, p ≠ q →
           ∀ i ∈ idsAt m (β p), i ∉ idsAt m (β q))
-        (_hm : ∀ y ∈ s.vars, y ∉ sinksOf as → ∀ sl, m.st (β y) = some sl →
-          sl.own = false ∧ ownOf E.own y = false),
+        (_hm : ∀ y ∈ s.ovars P, y ∉ sinksOf as → ∀ sl, m.st (β y) = some sl →
+          sl.own = ownOf E.own y ∧ (sl.own = true → sl.val = none))
+        (_hJ : E.J = false ∨ ∀ y ∈ s.ovars P, y ∉ sinksOf as → ¬ OwnBit m (β y)),
         ∃ o b' ownMap' Dd, D.PathPre f.cfg 0 o ∧
           runJOps (o.map (D.JOp.ren (fun x => β (sm.φ x)))) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R.map β) ∧
-          FrameRelR (s.vars.map β) (E.R.map β) m' (regsOff (E.R.map β) (wipeSt Dd b')) ownMap' := by
-  obtain ⟨s, f, sm, as, hs, hst, hf, hsm, hb, hmid, has, hrun⟩ :=
+          FrameRelR ((s.ovars P).map β) (E.R.map β) m' (regsOff (E.R.map β) (wipeSt Dd b'))
+            ownMap' := by
+  obtain ⟨s, f, sm, as, hs, hst, hf, hsm, hb, hmid, has, hstB, hrun⟩ :=
     (FnEmb.ok_sound hok).sim_ren hchk hl hβ
-  refine ⟨s, f, sm, as, hs, hst, hf, hsm, hb, hmid, has, ?_⟩
-  intro hP hPc ξ Γ F Δ m m' ht hi hc hcd hsc hz hr hsk hdj hm
-  refine hrun hP (RunInv P (s.vars.map β)) (fun _ _ h => h.facts)
-    (fun _ _ _ _ h hst => h.step hP hst) (fun _ _ _ _ h hst => h.pres hP hPc hst) hr ?_ hsk hdj hm
+  refine ⟨s, f, sm, as, hs, hst, hf, hsm, hb, hmid, has, hstB, ?_⟩
+  intro hP hPc ξ Γ F Δ m m' ht hi hc hcd hsc hz hr hsk hdj hm hJ
+  refine hrun hP (RunInv P ((s.ovars P).map β)) (fun _ _ h => h.facts)
+    (fun _ _ _ _ h hst => h.step hP hst) (fun _ _ _ _ h hst => h.pres hP hPc hst) hr ?_ hsk hdj
+    hm hJ
   unfold RunInv
   rw [SK.stmt_ren, hst]
   refine ⟨ξ, Γ, F, Δ, ht, hi, hc, hcd, hsc, hz, fun y hy => hi.nvS y ?_⟩
   obtain ⟨y0, h0, rfl⟩ := List.mem_map.mp hy
   rw [Stmt.vars_rename, ← hst]
-  exact List.mem_map_of_mem (SK.vars_sub s y0 h0)
+  exact List.mem_map_of_mem (SK.vars_sub s y0 (SK.ovars_sub P s y0 h0))
 
 /-! ## At a call -/
 
@@ -729,11 +750,13 @@ theorem fnRun_callRen (fn : Fn) (args : List Var) (base : Nat) :
     by `callRen`. Where that renaming tells the body's variables apart, every
     run of it that ends, from a store A2's soundness starts from, in which
     each moved-in parameter owns a value (ids allocated, no two sharing one)
-    that `own` drops and no other variable of the body owns, has a path
-    prefix of the extracted graph from the entry whose operations, read
-    through the map and then a bijection of the slots that is `callRen` on
-    the body's variables, run to a state the end store is related to, on the
-    callee's slots. -/
+    that `own` drops, and in which each other variable of its frame (`ovars`:
+    the body's variables but the call's non-sink arguments, which stay the
+    caller's) owns as `own` says, holding no value where it does (nothing
+    under `J`), has a path prefix of the extracted graph from the entry whose
+    operations, read through the map and then a bijection of the slots that is
+    `callRen` on the body's variables, run to a state the end store is related
+    to, on the callee's slots. -/
 theorem FnEmb.ok_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
     {ix : Nat} {fn : Fn} (hok : E.ok P cfgs maps ix fn = true) (hchk : D.checkCFGs cfgs = true)
     (hl : maps.all D.Lowers = true) (args : List Var) (base : Nat)
@@ -751,19 +774,23 @@ theorem FnEmb.ok_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List 
           ownOf E.own p = true ∧ ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
         (_hdj : ∀ p ∈ sinksOf as, ∀ q ∈ sinksOf as, p ≠ q →
           ∀ i ∈ idsAt m (callRen fn.params args base p), i ∉ idsAt m (callRen fn.params args base q))
-        (_hm : ∀ y ∈ s.vars, y ∉ sinksOf as → ∀ sl, m.st (callRen fn.params args base y) = some sl →
-          sl.own = false ∧ ownOf E.own y = false),
+        (_hm : ∀ y ∈ s.ovars P, y ∉ sinksOf as → ∀ sl,
+          m.st (callRen fn.params args base y) = some sl →
+          sl.own = ownOf E.own y ∧ (sl.own = true → sl.val = none))
+        (_hJ : E.J = false ∨ ∀ y ∈ s.ovars P, y ∉ sinksOf as →
+          ¬ OwnBit m (callRen fn.params args base y)),
         ∃ o b' ownMap' Dd, D.PathPre f.cfg 0 o ∧
           runJOps (o.map (D.JOp.ren (fun x => β (sm.φ x)))) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R.map β) ∧
-          FrameRelR (s.vars.map (callRen fn.params args base)) (E.R.map β) m'
+          FrameRelR ((s.ovars P).map (callRen fn.params args base)) (E.R.map β) m'
             (regsOff (E.R.map β) (wipeSt Dd b')) ownMap' := by
   let σ := callRen fn.params args base
   obtain ⟨L, hL⟩ := swps_ext σ (fnRun fn).vars hσ
   have hβ := swps_bij L
-  obtain ⟨s, f, sm, as, hs, hst, hf, hsm, hb, hmid, has, hrun⟩ := FnEmb.ok_run_at hok hchk hl hβ
-  have hsv : ∀ v ∈ s.vars, swps L v = σ v := fun v hv =>
-    hL v (hst ▸ SK.vars_sub s v hv)
+  obtain ⟨s, f, sm, as, hs, hst, hf, hsm, hb, hmid, has, -, hrun⟩ :=
+    FnEmb.ok_run_at hok hchk hl hβ
+  have hsv : ∀ v ∈ s.ovars P, swps L v = σ v := fun v hv =>
+    hL v (hst ▸ SK.vars_sub s v (SK.ovars_sub P s v hv))
   have hbody : (fnRun fn).rename (swps L) = wrapParams fn.params base 0 (fn.body.rename σ) := by
     rw [← fnRun_callRen, ← hst]
     exact SK.stmt_ren_congr s hmid (fun v hv => hL v (hst ▸ hv))
@@ -771,12 +798,13 @@ theorem FnEmb.ok_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List 
     obtain ⟨r, hr⟩ := mem_sinksOf.mp hp
     exact hsv p (has _ hr)
   refine ⟨s, f, sm, as, swps L, hs, hst, hf, hsm, hb, hβ.inj, hL, ?_⟩
-  intro hP hPc ξ Γ F Δ m m' ht hi hc hcd hsc hz hr hsk hdj hm
+  intro hP hPc ξ Γ F Δ m m' ht hi hc hcd hsc hz hr hsk hdj hm hJ
   rw [← hbody] at ht hi hc hsc hz hr
   obtain ⟨o, b', ow, Dd, h1, h2, h3, h4⟩ := hrun hP hPc ht hi hc hcd hsc hz hr
     (fun p hp => by rw [hsink p hp]; exact hsk p hp)
     (fun p hp q hq hpq => by rw [hsink p hp, hsink q hq]; exact hdj p hp q hq hpq)
     (fun y hy hny sl hsl => hm y hy hny sl (by have e := hsv y hy; simp only [σ] at e; rw [← e]; exact hsl))
+    (hJ.imp id fun h y hy hny => by have e := hsv y hy; simp only [σ] at e; rw [e]; exact h y hy hny)
   refine ⟨o, b', ow, Dd, h1, h2, h3, ?_⟩
   rwa [List.map_congr_left hsv] at h4
 

@@ -114,6 +114,35 @@ theorem letcall_inout_not_sink {P : Prog} {m : Mem} {x : Var} {f : Nat} {args : 
   | sub hw _ _ ih => exact ih hs
   | _ => cases hs
 
+/-- A typed call's arguments are slots of the store: each is a binding of
+    the context the call is typed in (`CallT`), whose slot the invariant
+    holds (`MInv.slot`, `MInv.nvSt`). -/
+theorem letcall_args_lt {P : Prog} {m : Mem} {x : Var} {f : Nat} {args : List Var} {k : Stmt}
+    (ht : TypedAt P m (.letcall x f args k)) : ∀ a ∈ args, a < m.nv := by
+  obtain ⟨_, Γ, F, Δ, ht, hi⟩ := ht
+  have key : ∀ {Γ : Ctx}, MInv m Γ → (∃ fn : Fn, args.length = fn.params.length ∧
+      ∀ i (h : i < fn.params.length), ∃ Ea, Γ (args.getD i 0) = some Ea) →
+      ∀ a ∈ args, a < m.nv := by
+    intro Γ hi ⟨fn, hlen, harg⟩ a ha
+    obtain ⟨i, hi', rfl⟩ := List.mem_iff_getElem.mp ha
+    obtain ⟨Ea, hEa⟩ := harg i (hlen ▸ hi')
+    have hg : args.getD i 0 = args[i] := by simp [List.getD_eq_getElem?_getD, hi']
+    rw [hg] at hEa
+    obtain ⟨sl, hsl, -⟩ := hi.slot _ Ea hEa
+    exact hi.nvSt _ (by rw [hsl]; rfl)
+  generalize hs : Stmt.letcall x f args k = s0 at ht
+  induction ht with
+  | letcall _ _ _ h4 =>
+    cases hs
+    obtain ⟨fn', -, hlen, harg, -⟩ := h4
+    exact key hi ⟨fn', hlen, fun i h => (harg i h).imp fun _ h => h.1⟩
+  | letcallk _ _ _ h4 =>
+    cases hs
+    obtain ⟨fn', -, hlen, harg, -⟩ := h4
+    exact key hi ⟨fn', hlen, fun i h => (harg i h).imp fun _ h => h.1⟩
+  | sub hw _ _ ih => exact ih (hi.weaker hw) hs
+  | _ => cases hs
+
 /-- **The call's `inout` arguments own a value when its inside starts**: the
     caller's typing gives it before the call (`letcall_inout_owns`), and
     binding the parameters keeps it (`bindParams_keep`,
@@ -378,10 +407,10 @@ def MidCall (S : List Var) (x : Var) (M m : Mem) (c : Stmt) : Prop :=
 theorem midCall_start {P : Prog} {m m1 : Mem} {x : Var} {f : Nat} {args : List Var}
     {k : Stmt} {fn : Fn} (hP : ProgOK P) (htl : TypedAt P m (.letcall x f args k))
     (hf : P[f]? = some fn) (hx : m.st x = none) (hb : BindParams m fn.params args m.nv 0 m1)
-    {S : List Var} (hargs : ∀ a ∈ args, a ∈ S) (hlt : ∀ y ∈ S, y < m.nv) :
+    {S : List Var} (hlt : ∀ y ∈ S, y < m.nv) :
     MidCall S x (callStart m m1 fn x) (callStart m m1 fn x) (callIn fn args m.nv x) := by
   intro y hy hyx
-  obtain ⟨hc, hn⟩ := callStart_cov hP htl hf hx hb (fun a ha => hlt a (hargs a ha)) (hlt y hy) hyx
+  obtain ⟨hc, hn⟩ := callStart_cov hP htl hf hx hb (letcall_args_lt htl) (hlt y hy) hyx
   exact ⟨hc, hn, Nat.lt_of_lt_of_le (hlt y hy) (Nat.le_add_right _ _)⟩
 
 /-- **Over a typed step of the caller**, while the inside is a frame. -/
@@ -454,7 +483,7 @@ def sinkOpsR : List (PMode × Ty) → List Var → List Var → List D.JOp
 theorem bindParams_frameR {S R : List Var} :
     ∀ {m m' : Mem} {ps : List (PMode × Ty)} {as : List Var} {base i : Nat},
       BindParams m ps as base i m' → ∀ {rs : List Var}, rs.length = as.length →
-      (∀ r ∈ rs, r ∈ R) → (∀ a ∈ as, a ∈ S) → (∀ y ∈ S, y < base) →
+      (∀ r ∈ rs, r ∈ R) → (∀ a ∈ sinkArgs ps as, a ∈ S) → (∀ y ∈ S, y < base) →
       ∀ {st : D.JState} {ownMap : Nat → List Nat}, FrameRelR S R m st ownMap →
         ∃ st', runJOps (sinkOpsR ps as rs) st = some st' ∧ FrameRelR S R m' st' ownMap := by
   intro m m' ps as base i hb
@@ -467,18 +496,18 @@ theorem bindParams_frameR {S R : List Var} :
     have hout : base + i ∉ S := fun h =>
       Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right base i) (hlt _ h))
     exact ih (Nat.succ.inj hlen) (fun r' h => hrR r' (List.mem_cons_of_mem _ h))
-      (fun a' h => has a' (List.mem_cons_of_mem _ h)) hlt (frameRelR_set hr (Or.inl hout))
+      (fun a' h => has a' (by simpa [sinkArgs] using h)) hlt (frameRelR_set hr (Or.inl hout))
   | @sink m m' t ps a as base i v hav _ ih =>
     intro rs hlen hrR has hlt st ownMap hr
     obtain _ | ⟨r, rs⟩ := rs
     · cases hlen
-    have haS : a ∈ S := has a List.mem_cons_self
+    have haS : a ∈ S := has a (by simp [sinkArgs])
     obtain ⟨st1, -, -, -, -, hrun1, -, hr1⟩ :=
       tie_reg_sink hr haS (hrR r List.mem_cons_self) hav
     have hout : base + i ∉ S := fun h =>
       Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right base i) (hlt _ h))
     obtain ⟨st', hrun, hr'⟩ := ih (Nat.succ.inj hlen) (fun r' h => hrR r' (List.mem_cons_of_mem _ h))
-      (fun a' h => has a' (List.mem_cons_of_mem _ h)) hlt (frameRelR_set hr1 (Or.inl hout))
+      (fun a' h => has a' (by simp [sinkArgs, h])) hlt (frameRelR_set hr1 (Or.inl hout))
     refine ⟨st', ?_, hr'⟩
     simp only [sinkOpsR]
     rw [runJOps_append, hrun1]
@@ -488,7 +517,7 @@ theorem bindParams_frameR {S R : List Var} :
     obtain _ | ⟨r, rs⟩ := rs
     · cases hlen
     exact ih (Nat.succ.inj hlen) (fun r' h => hrR r' (List.mem_cons_of_mem _ h))
-      (fun a' h => has a' (List.mem_cons_of_mem _ h)) hlt hr
+      (fun a' h => has a' (by simpa [sinkArgs] using h)) hlt hr
 
 /-- **A call's first step, with registers** (`letcall_frame` on
     `FrameRelR`): the caller's frame after the register hand-overs is related
@@ -496,7 +525,7 @@ theorem bindParams_frameR {S R : List Var} :
 theorem letcall_frameR {S R : List Var} {m m1 : Mem} {fn : Fn} {args : List Var} {x : Var}
     (hx : m.st x = none) (hb : BindParams m fn.params args m.nv 0 m1)
     {rs : List Var} (hlen : rs.length = args.length) (hrR : ∀ r ∈ rs, r ∈ R)
-    (hargs : ∀ a ∈ args, a ∈ S) (hlt : ∀ y ∈ S, y < m.nv)
+    (hargs : ∀ a ∈ sinkArgs fn.params args, a ∈ S) (hlt : ∀ y ∈ S, y < m.nv)
     {st : D.JState} {ownMap : Nat → List Nat} (hr : FrameRelR S R m st ownMap) :
     ∃ st', runJOps (sinkOpsR fn.params args rs) st = some st' ∧
       FrameRelR S R (callStart m m1 fn x) st' ownMap := by

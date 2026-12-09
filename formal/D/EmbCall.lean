@@ -90,12 +90,14 @@ theorem Redex.inFrozen {s : Stmt} {K : Stmt → Stmt} {z io : List Var} {B : Stm
     caller A2's invariant holds of (the whole state typed, `Inv`, `Closed`,
     the code, `HZ`: what `A2.reach_ok` gives of every reachable state), in
     which each moved-in parameter owns a value (ids allocated, no two sharing
-    one) that `own` drops and no other variable of the body owns, has a path
-    prefix of the extracted graph from the entry whose operations, read
-    through the map and then a bijection that is `callRen` on the body's
-    variables, run to a state the end store is related to, on the callee's
-    slots. The run's invariant is A2's of the caller's state, its hole the
-    callee's current statement. -/
+    one) that `own` drops, and in which each other variable of its frame
+    (`ovars`: the body's variables but the call's non-sink arguments, which
+    stay the caller's) owns as `own` says, holding no value where it does
+    (nothing under `J`), has a path prefix of the extracted graph from the
+    entry whose operations, read through the map and then a bijection that is
+    `callRen` on the body's variables, run to a state the end store is related
+    to, on the callee's slots. The run's invariant is A2's of the caller's
+    state, its hole the callee's current statement. -/
 theorem FnEmb.ok_inflight {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
     {ix : Nat} {fn : Fn} (hok : E.ok P cfgs maps ix fn = true) (hchk : D.checkCFGs cfgs = true)
     (hl : maps.all D.Lowers = true) (args : List Var) (base : Nat)
@@ -115,20 +117,23 @@ theorem FnEmb.ok_inflight {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : L
           ownOf E.own p = true ∧ ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
         (_hdj : ∀ p ∈ sinksOf as, ∀ q ∈ sinksOf as, p ≠ q →
           ∀ i ∈ idsAt m (callRen fn.params args base p), i ∉ idsAt m (callRen fn.params args base q))
-        (_hm : ∀ y ∈ s.vars, y ∉ sinksOf as → ∀ sl, m.st (callRen fn.params args base y) = some sl →
-          sl.own = false ∧ ownOf E.own y = false),
+        (_hm : ∀ y ∈ s.ovars P, y ∉ sinksOf as → ∀ sl,
+          m.st (callRen fn.params args base y) = some sl →
+          sl.own = ownOf E.own y ∧ (sl.own = true → sl.val = none))
+        (_hJ : E.J = false ∨ ∀ y ∈ s.ovars P, y ∉ sinksOf as →
+          ¬ OwnBit m (callRen fn.params args base y)),
         ∃ o b' ownMap' Dd, D.PathPre f.cfg 0 o ∧
           runJOps (o.map (D.JOp.ren (fun x => β (sm.φ x)))) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R.map β) ∧
-          FrameRelR (s.vars.map (callRen fn.params args base)) (E.R.map β) m'
+          FrameRelR ((s.ovars P).map (callRen fn.params args base)) (E.R.map β) m'
             (regsOff (E.R.map β) (wipeSt Dd b')) ownMap' := by
   let σ := callRen fn.params args base
   obtain ⟨L, hL⟩ := swps_ext σ (fnRun fn).vars hσ
   have hβ := swps_bij L
-  obtain ⟨s, f, sm, as, hs, hst, hf, hsm, hb, hmid, has, hsim⟩ :=
+  obtain ⟨s, f, sm, as, hs, hst, hf, hsm, hb, hmid, has, -, hsim⟩ :=
     (FnEmb.ok_sound hok).sim_ren hchk hl hβ
-  have hsv : ∀ v ∈ s.vars, swps L v = σ v := fun v hv =>
-    hL v (hst ▸ SK.vars_sub s v hv)
+  have hsv : ∀ v ∈ s.ovars P, swps L v = σ v := fun v hv =>
+    hL v (hst ▸ SK.vars_sub s v (SK.ovars_sub P s v hv))
   have hbody : (fnRun fn).rename (swps L) = wrapParams fn.params base 0 (fn.body.rename σ) := by
     rw [← fnRun_callRen, ← hst]
     exact SK.stmt_ren_congr s hmid (fun v hv => hL v (hst ▸ hv))
@@ -136,10 +141,10 @@ theorem FnEmb.ok_inflight {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : L
     obtain ⟨r, hr⟩ := mem_sinksOf.mp hp
     exact hsv p (has _ hr)
   refine ⟨s, f, sm, as, swps L, hs, hst, hf, hsm, hb, hβ.inj, hL, ?_⟩
-  intro hP hPc t K z io hR ξ Γ F Δ m m' ht hi hc hcd hsc hz hrun hsk hdj hm
+  intro hP hPc t K z io hR ξ Γ F Δ m m' ht hi hc hcd hsc hz hrun hsk hdj hm hJ
   have hRc := Redex.inFrozen hR
   have hK : K (.frozen z io (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base)))) = t := hR.eq.symm
-  let S := s.vars.map (swps L)
+  let S := (s.ovars P).map (swps L)
   have hS : ∀ y ∈ S, y < m.nv := by
     intro y hy
     obtain ⟨ξ', Γ', F', Δ', -, hiB⟩ := (hRc (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base)))).typed ξ Γ F Δ (hK ▸ ht) (hK ▸ hi)
@@ -147,7 +152,7 @@ theorem FnEmb.ok_inflight {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : L
     obtain ⟨y0, h0, rfl⟩ := List.mem_map.mp hy
     have : swps L y0 ∈ ((fnRun fn).rename (swps L)).vars := by
       rw [Stmt.vars_rename, ← hst]
-      exact List.mem_map_of_mem (SK.vars_sub s y0 h0)
+      exact List.mem_map_of_mem (SK.vars_sub s y0 (SK.ovars_sub P s y0 h0))
     rwa [hbody] at this
   have hIs : RunInvS P S m (K (.frozen z io (s.ren (swps L)).stmt)) := by
     rw [SK.stmt_ren, hst, hbody, hK]
@@ -165,6 +170,7 @@ theorem FnEmb.ok_inflight {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : L
     (fun p hp q hq hpq => by rw [hsink p hp, hsink q hq]; exact hdj p hp q hq hpq)
     (fun y hy hny sl hsl => hm y hy hny sl (by
       have e := hsv y hy; simp only [σ] at e; rw [← e]; exact hsl))
+    (hJ.imp id fun h y hy hny => by have e := hsv y hy; simp only [σ] at e; rw [e]; exact h y hy hny)
   refine ⟨o, b', ow, Dd, h1, h2, h3, ?_⟩
   rwa [List.map_congr_left hsv] at h4
 

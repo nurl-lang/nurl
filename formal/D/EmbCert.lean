@@ -219,13 +219,35 @@ theorem nodupB_sound : ∀ {l : List Var}, nodupB l = true → l.Nodup
     rw [List.contains_iff_mem.mpr hm] at this
     cases this
 
+/-- AGORA-1199: what a call's start needs of a record, against the function's
+    parameters: the parameters moved in (`sinksOf as`) are exactly its `sink`
+    ones, which `own` drops; an `in` parameter is not owned; an `inout` one,
+    the caller's own slot, which the caller's frame holds over the call, is
+    none of the slots the body's frame must hold (`ov`, `SK.ovars`); the
+    result slot, owning and empty when the callee starts, has the own bit
+    `own` gives it, and is not owned where the journal is compared (that
+    start registers nothing). -/
+def startB (fn : Fn) (own : Var → Bool) (J : Bool) (ov : List Var)
+    (as : List (Var × Option Var)) : Bool :=
+  (sinksOf as).all (fun p => decide (p < fn.params.length)) &&
+    (List.range fn.params.length).all (fun i =>
+      match fn.params[i]? with
+      | some (.sink, _) => (sinksOf as).contains i && own i
+      | some (.inp, _) => !(sinksOf as).contains i && !own i
+      | some (.inout _, _) => !(sinksOf as).contains i && !ov.contains i
+      | none => true) &&
+    (!ov.contains fn.params.length || own fn.params.length == fn.resOwn) &&
+    (!J || !fn.resOwn)
+
 /-- The parameters' arrival, checked: the first `k0` operations of the
-    entry block read as one (`arrOf`), each parameter once and a variable of
-    the body (`vs`), each moved-in one's register a register (`R`), and no
-    parameter moved in where the journal is compared (`J`): the run theorem
-    relates such a store to the arrival's state with the moved-in
-    parameters registered, which only an uncompared journal allows. -/
-def arrB (cfg : D.CFG) (k0 : Nat) (J : Bool) (vs R : List Var) : Bool :=
+    entry block read as one (`arrOf`), each parameter once and a slot the
+    body's frame holds (`vs`), each moved-in one's register a register (`R`),
+    no parameter moved in where the journal is compared (`J`): the run
+    theorem relates such a store to the arrival's state with the moved-in
+    parameters registered, which only an uncompared journal allows; and the
+    arrival agrees with the function's parameters (`startB`). -/
+def arrB (cfg : D.CFG) (k0 : Nat) (J : Bool) (vs R : List Var) (fn : Fn) (own : Var → Bool) :
+    Bool :=
   match cfg[0]? with
   | none => false
   | some b =>
@@ -237,13 +259,13 @@ def arrB (cfg : D.CFG) (k0 : Nat) (J : Bool) (vs R : List Var) : Bool :=
           (match a.2 with
            | some r => R.contains r
            | none => true)) &&
-        (!J || (sinksOf as).isEmpty)
+        (!J || (sinksOf as).isEmpty) && startB fn own J vs as
 
-theorem arrB_sound {cfg : D.CFG} {k0 : Nat} {J : Bool} {vs R : List Var}
-    (h : arrB cfg k0 J vs R = true) :
+theorem arrB_sound {cfg : D.CFG} {k0 : Nat} {J : Bool} {vs R : List Var} {fn : Fn}
+    {own : Var → Bool} (h : arrB cfg k0 J vs R fn own = true) :
     ∃ b as, cfg[0]? = some b ∧ b.ops.take k0 = as.flatMap arrOps ∧ (as.map Prod.fst).Nodup ∧
       (∀ a ∈ as, a.1 ∈ vs) ∧ (∀ a ∈ as, ∀ r, a.2 = some r → r ∈ R) ∧
-      (J = false ∨ sinksOf as = []) := by
+      (J = false ∨ sinksOf as = []) ∧ startB fn own J vs as = true := by
   unfold arrB at h
   split at h
   · cases h
@@ -253,9 +275,9 @@ theorem arrB_sound {cfg : D.CFG} {k0 : Nat} {J : Bool} {vs R : List Var}
     · rename_i as has
       simp only [Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true',
         List.isEmpty_iff] at h
-      obtain ⟨⟨hn, ha⟩, hJ⟩ := h
+      obtain ⟨⟨⟨hn, ha⟩, hJ⟩, hst⟩ := h
       refine ⟨b, as, hb, (arrOf_sound has).symm, nodupB_sound hn, fun a hm => ?_,
-        fun a hm r hr => ?_, hJ⟩
+        fun a hm r hr => ?_, hJ, hst⟩
       · simpa using (ha a hm).1
       · have := (ha a hm).2
         rw [hr] at this
@@ -279,7 +301,7 @@ def FnEmb.ok (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.SlotMap
         (E.J || noJpushB (embCfg cfgs maps ix)) &&
       s.callsB P E.R (ownOf E.own) && E.rv.all (fun p => E.R.contains p.2) &&
       s.vars.all (fun v => !E.R.contains v) &&
-      arrB (embCfg cfgs maps ix) E.k0 E.J s.vars E.R
+      arrB (embCfg cfgs maps ix) E.k0 E.J (s.ovars P) E.R fn (ownOf E.own)
   | none => false
 
 theorem preB_sound {cfg : D.CFG} {n k0 : Nat} {z0 : List D.Slot} (h : preB cfg n k0 z0 = true) :
@@ -321,8 +343,9 @@ def FnEmb.Holds (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.Slot
     s.callsB P E.R (ownOf E.own) = true ∧ (∀ x v, rvOf E.rv x = some v → v ∈ E.R) ∧
     (∀ r ∈ E.R, r ∉ s.vars) ∧
     (∃ b as, (embCfg cfgs maps ix)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps ∧
-      (as.map Prod.fst).Nodup ∧ (∀ a ∈ as, a.1 ∈ s.vars) ∧
-      (∀ a ∈ as, ∀ r, a.2 = some r → r ∈ E.R) ∧ (E.J = false ∨ sinksOf as = []))
+      (as.map Prod.fst).Nodup ∧ (∀ a ∈ as, a.1 ∈ s.ovars P) ∧
+      (∀ a ∈ as, ∀ r, a.2 = some r → r ∈ E.R) ∧ (E.J = false ∨ sinksOf as = []) ∧
+      startB fn (ownOf E.own) E.J (s.ovars P) as = true)
 
 /-- **The record's check is sound.** -/
 theorem FnEmb.ok_sound {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
@@ -356,13 +379,36 @@ theorem FnEmb.ok_sound {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List
 
 /-! ## Checks -/
 
+/-- A function of a `sink` parameter (0) and an `in` one (1), for the checks below. -/
+private def sinkInFn : Fn :=
+  { params := [(.sink, .vec .int), (.inp, .int)], resTy := .int, resOwn := false, lends := [],
+    rholds := [], outHolds := [], body := .skip, nvars := 3 }
+
+/-- A function of one `inout` parameter, for the checks below. -/
+private def inoutFn : Fn :=
+  { params := [(.inout .replace, .vec .int)], resTy := .int, resOwn := false, lends := [],
+    rholds := [], outHolds := [], body := .skip, nvars := 2 }
+
 /-- The arrival check: a `sink` parameter moved in on a register, an `in`
     one borrowed, accepted; a parameter arriving twice, or moved in where
     the journal is compared, refused. -/
-example : arrB [⟨[.new 4, .copy 0 4, .off 4, .lent 1, .read 0], [], true⟩] 4 false [0, 1] [4] =
-    true := by decide
-example : arrB [⟨[.lent 0, .lent 0], [], true⟩] 2 false [0] [] = false := by decide
-example : arrB [⟨[.new 4, .copy 0 4, .off 4], [], true⟩] 3 true [0] [4] = false := by decide
+example : arrB [⟨[.new 4, .copy 0 4, .off 4, .lent 1, .read 0], [], true⟩] 4 false [0, 1] [4]
+    (sinkInFn) (ownOf [0]) = true := by decide
+example : arrB [⟨[.lent 0, .lent 0], [], true⟩] 2 false [0] [] (sinkInFn) (ownOf []) = false := by
+  decide
+example : arrB [⟨[.new 4, .copy 0 4, .off 4], [], true⟩] 3 true [0] [4] (sinkInFn) (ownOf [0]) =
+    false := by decide
+/-- AGORA-1199: an arrival that moves the `in` parameter in, or leaves the
+    `sink` one out, or a `sink` one not dropped, refused. -/
+example : arrB [⟨[.new 4, .copy 1 4, .off 4, .lent 0], [], true⟩] 4 false [0, 1] [4]
+    (sinkInFn) (ownOf [1]) = false := by decide
+example : arrB [⟨[.lent 1], [], true⟩] 1 false [0, 1] [4] (sinkInFn) (ownOf [0]) = false := by
+  decide
+example : arrB [⟨[.new 4, .copy 0 4, .off 4, .lent 1], [], true⟩] 4 false [0, 1] [4]
+    (sinkInFn) (ownOf []) = false := by decide
+/-- ... and an `inout` parameter among the slots the frame holds. -/
+example : arrB [⟨[], [], true⟩] 0 false [0] [] (inoutFn) (ownOf []) = false := by decide
+example : arrB [⟨[], [], true⟩] 0 false [1] [] (inoutFn) (ownOf []) = true := by decide
 
 /-- A function with no parameters and the body `s`, for the checks below. -/
 private def bodyFn (s : Stmt) : Fn :=
