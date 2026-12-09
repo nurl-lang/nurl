@@ -183,6 +183,7 @@ theorem EvalR.capsInp {m m1 : Mem} {Γ : Ctx} {r : Rhs} {v : Val} {o : Bool} {w 
     refine ⟨ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_), h.of_st rfl⟩
     cases hc with | elem he => obtain ⟨_, _, rfl⟩ := hes.elem he; exact ValCapsInp.int _ w
   | moveOwn hv => exact ⟨h.slot hv, h.set (fun _ e => by cases e)⟩
+  | fold hv => exact ⟨h.slot hv, h.set (fun _ e => by cases e)⟩
   | take hv =>
     refine ⟨h.slot hv, (h.of_st rfl).set (fun V e => ?_)⟩
     cases e

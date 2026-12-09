@@ -476,6 +476,10 @@ def Ty.isMu : Ty → Bool
   | .mup _ _ => true
   | _ => false
 
+/-- A recursive type unfolds to a struct or an enum, never an integer. -/
+theorem Ty.undtor_ne_int_of_isMu {σ : Ty} (h : σ.isMu = true) : σ.undtor ≠ .int := by
+  cases σ <;> simp_all [Ty.isMu, Ty.undtor]
+
 /-- Under its wrappers a type is no recursive type (one unfolds). -/
 theorem Ty.undtor_isMu (τ : Ty) : τ.undtor.isMu = false := by
   induction τ with
@@ -776,6 +780,9 @@ inductive EvalR (m : Mem) : Rhs → RRes → Prop
       m.st y = some ⟨true, some v⟩ → EvalR m (.var y) (.ok v true (m.set y ⟨true, none⟩))
   | copy {y : Var} {v : Val} :
       m.st y = some ⟨false, some v⟩ → EvalR m (.var y) (.ok v false m)
+  /-- AGORA-1187: folding is a move: the value is the same tree. -/
+  | fold {y : Var} {σ : Ty} {v : Val} :
+      m.st y = some ⟨true, some v⟩ → EvalR m (.fold y σ) (.ok v true (m.set y ⟨true, none⟩))
   | borrowOwn {y : Var} {t : Ty} {c d : Nat} {es : List Val} :
       m.st y = some ⟨true, some (.node t c d es)⟩ → EvalR m (.borrow y) (.ok (.href c) false m)
   | borrowBor {y : Var} {v : Val} :
@@ -1133,6 +1140,7 @@ def Rhs.rename (ρ : Var → Var) : Rhs → Rhs
   | .getr y => .getr (ρ y)
   | .takel y => .takel (ρ y)
   | .taker y => .taker (ρ y)
+  | .fold y σ => .fold (ρ y) σ
   | .pack fs te ms y cs => .pack fs te ms (ρ y) (cs.map (fun c => (ρ c.1, c.2)))
   | .arcNew t y => .arcNew t (ρ y)
   | .arcClone a => .arcClone (ρ a)

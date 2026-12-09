@@ -1306,6 +1306,7 @@ inductive Rhs where
   | getr (y : Var)
   | takel (y : Var)            -- a match by value: the payload moves out, the enum is consumed
   | taker (y : Var)
+  | fold (y : Var) (σ : Ty)   -- AGORA-1187: an owner moves into a binding of recursive type `σ`, which unfolds to its type
   | pack (fs : List Nat) (te : Ty) (ms : List Nat) (y : Var) (cs : List (Var × PMode × Ty))
                                             -- a closure literal or `dyn`: the methods' code `fs`,
                                             -- the environment `y` (of type `te`) moved in, the

@@ -261,6 +261,9 @@ theorem RhsT.names {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : Rhs
   | moveOwn hy hl _ _ _ =>
     refine ⟨hn.moved hy, fun _ h => own_named (moved_named hn hy hl (h.resolve_right (by intro e; cases e))),
       ⟨_, Keeps.moved Γ hy⟩⟩
+  | fold hy hl _ _ _ _ hmu _ hu =>
+    refine ⟨hn.moved hy, fun _ _ => own_named (moved_named hn hy hl (hu ▸ Ty.undtor_ne_int_of_isMu hmu)),
+      ⟨_, Keeps.moved Γ hy⟩⟩
   | @take y Ey t hy hl hty hhv hcan _ _ _ _ =>
     -- Agora #826: `y` replaced by a fresh empty `Vec`: it holds nothing, so it
     -- may be held by name as before

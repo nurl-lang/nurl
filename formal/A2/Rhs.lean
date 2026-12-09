@@ -2764,6 +2764,28 @@ theorem move_pkgFree {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch
   have h0 := hi.pkgFree y E true v hy (Or.inl hl) hT i (Or.inr (Or.inr (Or.inr ⟨hos, hc0, o, l, hs⟩)))
   exact h0.frame (x := y) (fun o ho => by simp [upd_ne _ _ ho]) (fun T' hT' => by simp at hT')
 
+/-- AGORA-1187: what an owner's move gives, typed at the recursive type `σ`
+    its type folds into: the same tree (`WFv.mus`), viewing and sharing
+    what it did (`ViewsOK.undtor_iff`, `SharesOK.undtor_iff`). -/
+theorem RhsOut.fold {m1 : Mem} {Γ1 : Ctx} {τ σ : Ty} {H : List Dep} {v : Val}
+    (h : RhsOut m1 Γ1 ⟨τ, .own, true, [], H, false, false, false, false⟩ v true)
+    (hmu : σ.isMu = true) (hok : σ.ok = true) (hu : σ.undtor = τ) :
+    RhsOut m1 Γ1 ⟨σ, .own, true, [], H, false, false, false, false⟩ v true := by
+  have hτ : τ ≠ .int := by
+    cases σ <;> simp [Ty.isMu] at hmu <;> subst hu <;> simp [Ty.undtor]
+  have hσ : σ ≠ .int := by cases σ <;> simp [Ty.isMu] at hmu ⊢
+  have hw : ∀ {v : Val}, WFv τ v → WFv σ v := fun hw => by
+    cases σ <;> simp [Ty.isMu] at hmu
+    · exact .mus (hu ▸ hw)
+    · exact .mup (hu ▸ hw)
+  obtain ⟨hown, hmode, hlive, _, hwf, hval, _, hnames, hheld, hpkgs, hsh, hpf⟩ := h
+  refine ⟨hown, hmode, hlive, hok, fun _ => hwf hτ, fun hm => ?_, fun hm => (by cases hm),
+    fun _ => hnames (Or.inl hτ), hheld, hpkgs, fun ho => ?_, hpf⟩
+  · obtain ⟨_, hwv, hvs, rest⟩ := hval hm
+    refine ⟨by cases σ <;> simp_all [Ty.isMu, Ty.owning], hw hwv, ?_, rest⟩
+    rw [← ViewsOK.undtor_iff, hu]; exact hvs
+  · rw [← SharesOK.undtor_iff, hu]; exact hsh ho
+
 theorem rhs_move' {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     (hanch : RootbAnch Γ F)
     {y : Var} {E : Entry} {v : Val} (hy : Γ y = some E) (hl : E.live = true) (hos : E.mode.ownSlot = true)

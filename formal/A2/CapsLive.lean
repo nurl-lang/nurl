@@ -80,6 +80,7 @@ theorem RhsT.liveBack {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : 
   | @take y Ey hl hy => exact (LiveBack.kill Γ .replace false _).setLive hy (by assumption) _
   | @takeS y Ey hb hy => exact (LiveBack.kill Γ .replace false _).setLive hy (by assumption) _
   | @taker y Ey _ _ hy _ _ _ _ _ => exact (LiveBack.kill Γ .replace false _).setDead _ _ rfl
+  | @fold y Ey _ hy _ _ _ _ _ _ _ => exact (LiveBack.kill Γ .replace false _).setDead _ _ rfl
   | _ => exact LiveBack.refl Γ
 
 theorem TakeVal.slot {m m1 : Mem} {y : Var} {v : Val} (ht : TakeVal m y v m1) :

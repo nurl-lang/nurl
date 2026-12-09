@@ -160,6 +160,7 @@ theorem EvalR.restrict {m : Mem} {r : Rhs} {res : RRes} (h : EvalR m r res) {a2 
       at h1
     exact ⟨_, h1, rfl, rfl, rfl⟩
   | moveOwn hy => exact ⟨_, .moveOwn hy, rfl, rfl, rfl⟩
+  | fold hy => exact ⟨_, .fold hy, rfl, rfl, rfl⟩
   | @take y t c d es hy =>
     -- Agora #826: the fresh empty `Vec` is past the part, as `new`'s
     have h1 : EvalR { m with alloc := minus m.alloc a2 } (.take y)

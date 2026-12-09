@@ -138,6 +138,7 @@ theorem EvalR.lift {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (.
     rw [union_alloc2]
     exact EvalR.slit hfr
   | moveOwn hy => exact EvalR.moveOwn hy
+  | fold hy => exact EvalR.fold hy
   | take hy =>
     show EvalR _ _ (.ok _ _ (Mem.set
       ⟨union (upd (upd m.alloc m.nid true) (m.nid + 1) true) a2, m.nid + 2, m.nv, m.st, m.blk, m.gl,

@@ -329,6 +329,7 @@ theorem EvalR.cells {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (
     exact ⟨fun _ => ValGood.node (.inr (.inl (Nat.le_refl _)))
       (fun e he => by obtain ⟨_, _, rfl⟩ := hes.elem he; exact .int), StoreGood.self.congr rfl rfl⟩
   | moveOwn hy => exact ⟨fun _ => ValGood.of_slot hy, StoreGood.self.set_none⟩
+  | fold hy => exact ⟨fun _ => ValGood.of_slot hy, StoreGood.self.set_none⟩
   | take hy =>
     exact ⟨fun _ => ValGood.of_slot hy, (StoreGood.self.congr rfl rfl).set_some
       (ValGood.node (.inr (.inl (Nat.le_refl _))) (by simp))⟩

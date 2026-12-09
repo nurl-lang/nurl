@@ -255,6 +255,7 @@ theorem RhsT.freshOK {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : R
     have hE := h _ _ hy
     exact ⟨h, fun hl _ hb hf => hE hl (by rw [hty]; simp) hb hf, KeepsFrame.refl _⟩
   | moveOwn hy => obtain ⟨h1, h2⟩ := h.moved hy; exact ⟨h1, FreshE.of_fresh rfl, h2⟩
+  | fold hy => obtain ⟨h1, h2⟩ := h.moved hy; exact ⟨h1, FreshE.of_fresh rfl, h2⟩
   | moveUp hy => obtain ⟨h1, h2⟩ := h.moved hy; exact ⟨h1, FreshE.of_fresh rfl, h2⟩
   | takel hy => obtain ⟨h1, h2⟩ := h.moved hy; exact ⟨h1, FreshE.of_fresh (compE_fresh _ _), h2⟩
   | taker hy => obtain ⟨h1, h2⟩ := h.moved hy; exact ⟨h1, FreshE.of_fresh (compE_fresh _ _), h2⟩

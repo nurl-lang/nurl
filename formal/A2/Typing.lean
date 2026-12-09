@@ -1001,6 +1001,14 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       Γ y = some E → E.live = true → canDo E.mode .replace → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
       RhsT Γ F (.var y) ⟨E.ty, .own, true, [], E.held, false, false, false, false⟩
         (setE (kill .replace false y Γ) y { E with live := false, dtor := false })
+  /-- AGORA-1187: an owner moves into a binding of a recursive type that
+      unfolds to its own (the fold; what unfolds needs no rule: every
+      elimination reads a type under its wrappers, `Ty.undtor`). -/
+  | fold {y : Var} {E : Entry} {σ : Ty} :
+      Γ y = some E → E.live = true → canDo E.mode .replace → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
+      σ.isMu = true → σ.ok = true → σ.undtor = E.ty →
+      RhsT Γ F (.fold y σ) ⟨σ, .own, true, [], E.held, false, false, false, false⟩
+        (setE (kill .replace false y Γ) y { E with live := false, dtor := false })
   | copyRoot {y : Var} {E : Entry} :
       Γ y = some E → E.live = true → E.mode = .rootb →
       RhsT Γ F (.var y) ⟨E.ty, .bor, true, derive y E .self, E.held, false, false, false, false⟩ Γ
@@ -1364,6 +1372,7 @@ theorem RhsT.out {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT 
   | expr => exact ⟨Or.inr rfl, rfl⟩
   | new => exact ⟨Or.inl rfl, rfl⟩
   | moveOwn => exact ⟨Or.inl rfl, rfl⟩
+  | fold => exact ⟨Or.inl rfl, rfl⟩
   | copyRoot => exact ⟨Or.inr rfl, rfl⟩
   | copyBor _ hl hm => exact ⟨Or.inr hm, hl⟩
   | moveUp => exact ⟨Or.inl rfl, rfl⟩
@@ -1433,6 +1442,7 @@ def Entry.rootTo (y x : Var) (E : Entry) : Entry := { E with held := A2.rootTo y
   | .var y => some y
   | .takel y => some y
   | .taker y => some y
+  | .fold y _ => some y
   | _ => none
 
 /-- S2a: the entry the binding `x` takes from the right-hand side `r`, typed
@@ -1537,7 +1547,7 @@ theorem Entry.rootTo_vdeps {y x : Var} {E : Entry} (h : E.mode.ownSlot = true) :
   unfold Rhs.bindE; rw [h]
 
 /-- ... as `simp` finds it, from the right-hand side's form. -/
-@[simp] theorem Rhs.bindE_of_noMove {r : Rhs} (h : ∀ y, r ≠ .var y ∧ r ≠ .takel y ∧ r ≠ .taker y) (x : Var)
+@[simp] theorem Rhs.bindE_of_noMove {r : Rhs} (h : ∀ y, r ≠ .var y ∧ r ≠ .takel y ∧ r ≠ .taker y ∧ ∀ σ, r ≠ .fold y σ) (x : Var)
     (E : Entry) : r.bindE x E = E :=
   Rhs.bindE_of_ne (by cases r <;> simp_all) x E
 
@@ -3354,6 +3364,7 @@ def Rhs.vars : Rhs → List Var
   | .getr y => [y]
   | .takel y => [y]
   | .taker y => [y]
+  | .fold y _ => [y]
   | .pack _ _ _ y cs => y :: cs.map (·.1)
   | .arcNew _ y => [y]
   | .arcClone a => [a]

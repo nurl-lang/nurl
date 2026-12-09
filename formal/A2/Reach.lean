@@ -317,6 +317,7 @@ theorem EvalR.fns {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (he : EvalR m r (.
   | expr _ => exact ⟨pkgFns_int A _, h⟩
   | new hes => exact ⟨pkgFns_node (fun e he => by obtain ⟨_, _, rfl⟩ := hes.elem he; exact pkgFns_int A _), h.of_st rfl⟩
   | moveOwn hv => exact ⟨h.slot hv, h.set (fun _ e => by cases e)⟩
+  | fold hv => exact ⟨h.slot hv, h.set (fun _ e => by cases e)⟩
   | take hv =>
     refine ⟨h.slot hv, (h.of_st rfl).set (fun V e => ?_)⟩
     cases e; exact pkgFns_node (fun e he => by simp at he)

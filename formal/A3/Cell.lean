@@ -148,6 +148,7 @@ theorem _root_.A2.EvalR.cellSt {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : 
     (hc : CellAt m1 k) : CellAt m k := by
   cases h with
   | moveOwn _ => exact CellAt.set_none hc
+  | fold _ => exact CellAt.set_none hc
   | take _ =>
     rcases CellAt.set hc with ⟨w, hw, hs⟩ | hc
     · cases hw; obtain ⟨e, he, _⟩ := sub_cell_node hs; cases he
@@ -402,6 +403,7 @@ theorem _root_.A2.EvalR.cellKeep {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h 
     obtain ⟨_, _, rfl⟩ := hes.elem he
     cases hs'
   | moveOwn hy => exact CellKeep.setVal x _ hn hst (fun _ _ hs => .of_slot hy hs) (fun _ _ h => h)
+  | fold hy => exact CellKeep.setVal x _ hn hst (fun _ _ hs => .of_slot hy hs) (fun _ _ h => h)
   | take hy => exact CellKeep.setVal x _ hn hst (fun _ _ hs => .of_slot hy hs) (fun _ _ h => h)
   | copy _ => exact CellKeep.setVal x _ hn hst (fun h => nomatch h) (fun _ _ h => h)
   | borrowOwn _ => exact CellKeep.setVal x _ hn hst (fun _ _ hs => by cases hs) (fun _ _ h => h)

@@ -494,6 +494,11 @@ theorem RhsT.moveSlot {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {y : 
       cases he with
       | taker _ => exact ⟨by simp, { Ey with live := false, dtor := false }, by simp [setE],
           show Ey.mode.ownSlot = true by rw [hmo']; rfl⟩
+  · subst hry
+    cases hr with
+    | @fold _ Ey _ hy hl hcan _ _ _ _ _ _ =>
+      cases he with
+      | fold _ => exact ⟨by simp, { Ey with live := false, dtor := false }, by simp [setE], hcan.ownSlot⟩
   subst hry
   cases hr with
   | @moveOwn _ Ey hy hl hcan _ _ _ =>
@@ -2755,6 +2760,11 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
     | copy hv =>
       obtain ⟨T, hT, _⟩ := hi.own_val hy hl hm.ownSlot
       rw [hT] at hv; cases hv
+  | fold hy hl hm hyF hpin hds hmu hok hu =>
+    cases he with
+    | fold hv =>
+      have h := rhs_move' hi hanch hy hl hm.ownSlot hyF hpin (HeldSpared.of_none (hno _ (by simp [Rhs.vars]) hyF) _ _) hv hds
+      exact ⟨h.1, h.2.fold hmu hok hu⟩
   | copyRoot hy hl hm =>
     cases he with
     | moveOwn hv =>

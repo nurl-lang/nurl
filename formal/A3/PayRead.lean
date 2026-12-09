@@ -880,6 +880,7 @@ theorem EvalR.rep_ok {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r 
     rw [rep_node, hm es (fun e he => (hes.elem he).2)]
     exact .new hes
   | moveOwn hy => rw [mrep_set]; exact .moveOwn (mrep_st hy)
+  | fold hy => rw [mrep_set]; exact .fold (mrep_st hy)
   | copy hy => exact .copy (mrep_st hy)
   | borrowOwn hy =>
     have := mrep_st (k := k) (q := q) hy
