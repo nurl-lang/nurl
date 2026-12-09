@@ -1,0 +1,23 @@
+### Changed
+
+- **A wrapped call result answers by that call** (AGORA-1197). A function
+  that returns an option or a result whose payload is a call's result,
+  or a binding of one, answered "owned or lent, decided per call" for
+  every call: `^ @ ?String { T ( string_from p ) }` beside a `None` made
+  `env_get`, `bytes_from_hex` and `json_clone` publish a run-time answer
+  that their callers read and branched on, although the payload is
+  always fresh. The wrap is now settled at module end, as `^ ( g x )`
+  already is: it answers per call only where the wrapped call can lend.
+  A function whose every payload is owned answers statically, its
+  callers release the value without a run-time flag, and the
+  certificate sees one ownership answer for it. A wrap of a call that
+  can lend on some paths still answers per call (test
+  `compiler/tests/wrap_of_a_call_answers_by_that_call.nu`, run leak-free
+  under the sanitizer). The code author writes nothing new.
+- **The core summary's `retdyn` is the answer callers read** (AGORA-1197).
+  `nurlc --emit-core` marked a function `retdyn` only from its own
+  marker. A function that answers per call only through a call it hands
+  back as is was left unmarked, and nurl-cert took it for one with a
+  static answer. The row now carries the module-end answer that the
+  callers' code reads (`@.__nurl_retdyn.N`), so the certificate refuses
+  to model such a function as owned.
