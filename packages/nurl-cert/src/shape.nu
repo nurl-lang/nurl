@@ -422,11 +422,14 @@ $ `stdlib/core/slice.nu`
 }
 
 // (AGORA-1127) What Drops.lean's slot maps read off Program.lean: each
-// `def fn<k>`'s `nvars`, at k (-1 where its count does not read), and
-// whether function k is assumed (`def assumed`: its term a stub).
+// `def fn<k>`'s `nvars`, at k (-1 where its count does not read), whether
+// function k is assumed (`def assumed`: its term a stub), and where its
+// `def fn<k>` line starts, at k, and last where the last of them ends: the
+// text's end, or the first definition out of order.
 : FnVars {
     ( Vec i ) nvars
     ( Vec b ) stub
+    ( Vec i ) offs
 }
 
 // The digits [a, z) of `t` as a number; -1 where they are none, not all
@@ -456,6 +459,7 @@ $ `stdlib/core/slice.nu`
 @ cert_fn_nvars s text → FnVars {
     : ( Vec i ) nv ( vec_new [i] )
     : ( Vec b ) st ( vec_new [b] )
+    : ( Vec i ) of ( vec_new [i] )
     : ( Slice u ) t ( slice_of_str text )
     : i n ( slice_len [u] t )
     : ~ i a 0
@@ -472,7 +476,10 @@ $ `stdlib/core/slice.nu`
             ? & ordered == cur ( vec_len [i] nv ) {
                 ( vec_push [i] nv -1 )
                 ( vec_push [b] st F )
+                ( vec_push [i] of a )
             } {
+                // (the first definition out of order ends the last in order)
+                ? ordered { ( vec_push [i] of a ) } {}
                 = ordered F
                 = cur -1
             }
@@ -484,7 +491,7 @@ $ `stdlib/core/slice.nu`
                     : ~ i j 0
                     ~ < j nk {
                         : i k ( vec_at [i] ks j )
-                        ? >= k ( vec_len [b] st ) { ^ @ FnVars { ( vec_new [i] ) ( vec_new [b] ) } } {}
+                        ? >= k ( vec_len [b] st ) { ^ @ FnVars { ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) } } {}
                         ( vec_put [b] st k T )
                         = j + j 1
                     }
@@ -501,5 +508,6 @@ $ `stdlib/core/slice.nu`
         }
         = a + z 1
     }
-    ^ @ FnVars { nv st }
+    ? ordered { ( vec_push [i] of n ) } {}
+    ^ @ FnVars { nv st of }
 }

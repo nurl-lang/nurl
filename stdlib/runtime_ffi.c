@@ -565,14 +565,17 @@ static int nurl__proc_prepare_shell(const char *command, NurlProcLaunch *out,
 }
 
 /* Run `cmd` (through cmd.exe when `shell`) in `cwd` (NULL/"" = ours).
- * With `timeout_ms` > 0 the child runs in a job object — every process
- * it starts is in it too — and once the run outlives the timeout (the
- * child still running, or gone while something it started still holds
- * the output open) the job is terminated and the result is timed_out. */
+ * With `timeout_ms` > 0 or `tied` the child runs in a job object — every
+ * process it starts is in it too — that is killed when its last handle
+ * closes; this process holds the only one, so the job ends with the run
+ * or with this process, killed or not. Once the run outlives the timeout
+ * (the child still running, or gone while something it started still
+ * holds the output open) the job is terminated and the result is
+ * timed_out. */
 static long long nurl__proc_run_mode(const char *cmd, const char *argv_buf,
                                     long long argc, const char *stdin_blob,
                                     int shell, const char *cwd,
-                                    long long timeout_ms) {
+                                    long long timeout_ms, int tied) {
     NurlProcResult *r = (NurlProcResult*)calloc(1, sizeof(NurlProcResult));
     if (!r) return 0;
     if (!cmd || (!*cmd && !shell)) {
@@ -633,14 +636,16 @@ static long long nurl__proc_run_mode(const char *cmd, const char *argv_buf,
     si.hStdOutput = out_w;
     si.hStdError  = err_w;
     PROCESS_INFORMATION pi = {0};
-    /* Under a timeout the child runs in a job, made before it starts (it
-     * starts suspended until it is in the job), so nothing it starts can
-     * escape the kill. */
-    /* A timed run that cannot have its job does not run: without it the
-     * timeout could kill the child alone and leave what it started. */
+    /* Under a timeout (or tied) the child runs in a job, made before it
+     * starts (it starts suspended until it is in the job), so nothing it
+     * starts can escape the kill. The job's handle is not inherited: the
+     * child holding one would keep the job alive past this process. */
+    /* A run that cannot have its job does not run: without it the timeout
+     * could kill the child alone and leave what it started, and a tied
+     * child would outlive this process. */
     HANDLE job = NULL;
     int contain_failed = 0;
-    if (timeout_ms > 0) {
+    if (timeout_ms > 0 || tied) {
         job = CreateJobObjectA(NULL, NULL);
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
         memset(&li, 0, sizeof(li));
@@ -755,19 +760,22 @@ static long long nurl__proc_run_mode(const char *cmd, const char *argv_buf,
 
 long long nurl_proc_run(const char *cmd, const char *argv_buf,
                         long long argc, const char *stdin_blob) {
-    return nurl__proc_run_mode(cmd, argv_buf, argc, stdin_blob, 0, NULL, 0);
+    return nurl__proc_run_mode(cmd, argv_buf, argc, stdin_blob, 0, NULL, 0, 0);
 }
 
 long long nurl_proc_run_shell(const char *command) {
-    return nurl__proc_run_mode(command, NULL, 0, "", 1, NULL, 0);
+    return nurl__proc_run_mode(command, NULL, 0, "", 1, NULL, 0, 0);
 }
 
+/* `flags`: 1 runs `cmd` through cmd.exe; 2 ties the child to this
+ * process (a kill-on-close job, with no timeout as well). */
 long long nurl_proc_run_ex(const char *cmd, const char *argv_buf,
                            long long argc, const char *stdin_blob,
                            const char *cwd, long long timeout_ms,
-                           long long shell) {
+                           long long flags) {
     return nurl__proc_run_mode(cmd, argv_buf, argc, stdin_blob,
-                               shell ? 1 : 0, cwd, timeout_ms);
+                               (flags & 1) ? 1 : 0, cwd, timeout_ms,
+                               (flags & 2) ? 1 : 0);
 }
 
 #else  /* WASI — stub */

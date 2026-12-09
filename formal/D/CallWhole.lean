@@ -1,6 +1,7 @@
 module
 
 public import D.RunCov
+public import D.EmbDefs
 
 @[expose] public section
 
@@ -600,8 +601,6 @@ theorem midCall_stepC {P : Prog} (hP : ProgOK P) {x : Var} {c k : Stmt} (C : ECt
   obtain ⟨hc', hy'⟩ := Step.cov hP hstc hcd hta hckc hyn hlt hco
   exact ⟨hc', hy', Nat.lt_of_lt_of_le hlt hnv⟩
 
-/-- The D operations at a call's end: `new x` for an owned result. -/
-def resOps (resOwn : Bool) (x : Var) : List D.JOp := if resOwn then [.new x] else []
 
 /-- **The call's end, with a static result op**: when `x` owns a value after
     the call exactly when the callee hands an owned result back

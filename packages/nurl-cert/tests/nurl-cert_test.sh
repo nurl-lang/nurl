@@ -520,7 +520,10 @@ fresh
 if "$C" verify "$P/w" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" > "$TMP/r.out" 2>&1; then ok "--rebuild: a fresh bundle's term is its source's"
 else bad "--rebuild: a fresh bundle's term is its source's"; cat "$TMP/r.out"; fi
 fresh
-cp tools/ncore/certify/while_loop_summing.nu "$P/other.nu"
+# (another program whose one function Drops.lean cannot tell from this one's
+# but by its variable count: its main, like this one's, does not embed, so
+# both say so alike, AGORA-1127)
+cp tools/ncore/certify/vec_push_len.nu "$P/other.nu"
 "$C" certify "$P/other.nu" "${CA[@]}" --out "$P/other.cert" > /dev/null 2>&1
 cp "$P/other.cert/Program.lean" "$P/w/Program.lean"
 swap_hash() {
@@ -2169,7 +2172,7 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
         # (AGORA-1100) every graph has its slot map, and the bundle states
         # them in A2's numbering
         dl = open(os.path.join(bdir, "Drops.lean"), encoding="utf-8").read()
-        assert "private def dropMaps : List D.SlotMap" in dl and "theorem drops_lowered" in dl, f"no slot map in {bdir}"
+        assert "def dropMaps : List D.SlotMap" in dl and "theorem drops_lowered" in dl, f"no slot map in {bdir}"
         assert "drops_lean" in m["hashes"], f"missing hashes.drops_lean in {bdir}"
         assert "llvm-path-extractor" in lids, f"missing llvm-path-extractor ledger row in {bdir}"
     else:
@@ -2225,9 +2228,9 @@ body = re.search(r"def fn" + mi + r" : Fn :=\n(.*?)(?=\ndef |\Z)", prog, re.S).g
 nvars = int(re.search(r"nvars := (\d+) \}", body).group(1))
 w = int(re.search(r"\.letcall (\d+) \d+ \[\] \(\.letv (\d+) \(\.var \1\)", body).group(2))
 u = int(re.search(r"\.letv (\d+) \(\.new \.int\)", body).group(1))
-cfgs = drops.split("private def dropCFGs", 1)[1].split("\n]\n", 1)[0]
+cfgs = drops.split("def dropCFGs", 1)[1].split("\n]\n", 1)[0]
 names = re.findall(r"^  -- (\S+)$", cfgs, re.M)
-maps = drops.split("private def dropMaps", 1)[1].split("\n]\n", 1)[0]
+maps = drops.split("def dropMaps", 1)[1].split("\n]\n", 1)[0]
 sms = re.findall(r"⟨(\d+), \[([0-9, ]*)\]⟩", maps)
 assert len(names) == len(sms), (names, sms)
 nv, m = sms[names.index("_nurl_main")]
@@ -2257,9 +2260,142 @@ else bad "Phase D: an assumed function's slot map (certify rc $rc, verify rc $vr
 "$C" verify "$SM/slot_map_none_for_a_split_cursor.cert" --formal "$ROOT/formal" > "$SM/split_verify.out" 2>&1; vrc=$?
 if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (2/3" "$SM/split.out" \
     && grep -q "^theorem drops_safe" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean" \
+    && grep -q "^-- not embedded: __nurl_fn.f: its graph has no slot map$" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean" \
     && ! grep -q "dropMaps\|drops_lowered" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean"; then
     ok "Phase D: a cursor split at its assign: no slot map, drops_safe alone (AGORA-1127)"
 else bad "Phase D: a split cursor's function has no slot map (certify rc $rc, verify rc $vrc)"; fi
+# A graph with no map does not keep the others from embedding: `sum` beside
+# the split cursor's `f` gets its record, `f`'s graph a map with no slot that
+# no record reads, and still no `drops_lowered`.
+cp packages/nurl-cert/tests/slot_map_none_the_rest_embedded.nu "$SM/"
+"$C" certify "$SM/slot_map_none_the_rest_embedded.nu" "${CA[@]}" > "$SM/rest.out" 2>&1; rc=$?
+"$C" verify "$SM/slot_map_none_the_rest_embedded.cert" --formal "$ROOT/formal" > "$SM/rest_verify.out" 2>&1; vrc=$?
+RD="$SM/slot_map_none_the_rest_embedded.cert/Drops.lean"
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (3/4" "$SM/rest.out" \
+    && grep -q "embedded: 1/3 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$SM/rest.out" \
+    && grep -q "^-- not embedded: __nurl_fn.f: its graph has no slot map$" "$RD" \
+    && grep -q "^-- embedded: __nurl_fn.sum (fn2, graph 1)$" "$RD" \
+    && grep -q "^  ⟨0, \[\]⟩,$" "$RD" \
+    && grep -q "^theorem drops_embedded :$" "$RD" \
+    && ! grep -q "drops_lowered" "$RD"; then
+    ok "Phase D: a graph with no slot map is listed with its reason, the others still embed (AGORA-1127)"
+else bad "Phase D: a graph with no slot map beside one that embeds (certify rc $rc, verify rc $vrc)"; fi
+
+# (b3) AGORA-1127: each validated function's body placed in its graph.
+# while_loop_summing's main (a loop, a branch and an exit) embeds: Drops.lean
+# states its record, decides it (`emb0_ok`, one `decide +kernel`) and states
+# what that gives (`drops_embedded`), against the term of Program.lean, which
+# it imports. A record whose end, or whose loop head, is moved is refused by
+# the kernel. vec_push_len's main binds its `vec_new` to a temporary no slot
+# of the graph is tied to, so no emitted `new` can shadow it: it gets no
+# claim, and Drops.lean says why.
+EB="$TMP/progs/while_loop_summing/while_loop_summing.cert"; EW="$TMP/embed"; rm -rf "$EW"; mkdir -p "$EW"
+if grep -q "embedded: 1/1 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/while_loop_summing/certify.out" \
+    && grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$EB/Drops.lean" \
+    && grep -q "^import Program$" "$EB/Drops.lean" && grep -q "^import D.EmbCert$" "$EB/Drops.lean" \
+    && grep -q "^private theorem emb0_ok : emb0.ok P dropCFGs dropMaps 0 fn0.body = true := by$" "$EB/Drops.lean" \
+    && grep -q "^theorem drops_embedded :$" "$EB/Drops.lean" \
+    && ( cd "$ROOT/formal" && lake env lean --root="$EB" -o "$EW/Program.olean" "$EB/Program.lean" > "$EW/p.log" 2>&1 \
+        && LEAN_PATH="$EW" lake env lean "$EB/Drops.lean" > "$EW/d.log" 2>&1 ) \
+    && grep -q "'Cert.drops_embedded' depends on axioms: \[propext, Quot.sound\]\|'Cert.drops_embedded' depends on axioms: \[propext, Classical.choice, Quot.sound\]" "$EW/d.log"; then
+    ok "Phase D: while_loop_summing's main placed in its graph, Cert.drops_embedded on standard axioms (AGORA-1127)"
+else bad "Phase D: while_loop_summing's embedding"; head -8 "$EW/d.log" 2>/dev/null; fi
+# (a tamper proves it ran: the record says what it was changed from)
+emb_tamper() {  # NAME FROM TO
+    sed "s/$2/$3/" "$EB/Drops.lean" > "$EW/$1.lean"
+    if grep -q "$2" "$EB/Drops.lean" && ! grep -q "$2" "$EW/$1.lean" \
+        && ! ( cd "$ROOT/formal" && LEAN_PATH="$EW" lake env lean "$EW/$1.lean" > "$EW/$1.log" 2>&1 ) \
+        && grep -q "error: Tactic \`decide\` proved that the proposition" "$EW/$1.log" \
+        && grep -q "emb0.ok P dropCFGs dropMaps 0 fn0.body = true" "$EW/$1.log" \
+        && [ "$(grep -c 'error' "$EW/$1.log")" = 1 ]; then
+        ok "Phase D tamper: an embedding's $1 moved is refused by the kernel (AGORA-1127)"
+    else bad "Phase D tamper: an embedding's $1 moved"; head -8 "$EW/$1.log"; fi
+}
+emb_tamper end "C := (3, 0)" "C := (1, 0)"
+emb_tamper loop_head ".while (1, 0)" ".while (3, 0)"
+if grep -q "^-- not embedded: _nurl_main: variable 1 is bound to a new value no slot of the graph makes$" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
+    && ! grep -q "drops_embedded :" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
+    && grep -q "^import D.Rename$" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
+    && grep -q "embedded: 0/1 validated LLVM graphs have their function's body placed in them$" "$TMP/progs/vec_push_len/certify.out"; then
+    ok "Phase D: a function that cannot embed gets no embedding claim, and Drops.lean says why (AGORA-1127)"
+else bad "Phase D: vec_push_len's main has no embedding claim"; fi
+# A binding to a view (`slice_from_vec`) is read like an expression's
+# (`SK.letView`): vlen's body is read past it, and the search stops later,
+# at its parameter's entry. A function the translation assumed (a call to a
+# library function it does not translate) is a stub, not its body, and gets
+# no record before its term is read. main's `vec_new` is bound to a
+# temporary no slot of the graph is tied to: no emitted `new` can shadow
+# its ideal one, so the pass before the body is read rules it out. (The
+# view's accepted and refused records are D/EmbCert.lean's examples: no
+# function of the corpora with a view binding embeds yet.)
+EV="$TMP/embview"; rm -rf "$EV"; mkdir -p "$EV"
+cat > "$EV/view_len.nu" <<'EOF'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+
+@ vlen ( Vec i ) v → i {
+    : ( Slice i ) s ( slice_from_vec [i] v )
+    ^ ( slice_len [i] s )
+}
+
+@ llen → i {
+    : ( Slice u ) s ( slice_of_str `abc` )
+    ^ ( slice_len [u] s )
+}
+
+@ main → i {
+    : ( Vec i ) v ( vec_new [i] )
+    ^ + ( vlen v ) ( llen )
+}
+EOF
+"$C" certify "$EV/view_len.nu" "${CA[@]}" > "$EV/certify.out" 2>&1; rc=$?
+"$C" verify "$EV/view_len.cert" --formal "$ROOT/formal" > "$EV/verify.out" 2>&1; vrc=$?
+ED="$EV/view_len.cert/Drops.lean"
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 0/3 validated LLVM graphs have their function's body placed in them$" "$EV/certify.out" \
+    && grep -q "(.letv 2 (.view 0) " "$EV/view_len.cert/Program.lean" \
+    && grep -q "^-- not embedded: __nurl_fn.vlen: the body does not end where the function returns$" "$ED" \
+    && grep -q "^-- not embedded: __nurl_fn.llen: its term is a stub (def assumed)$" "$ED" \
+    && grep -q "^-- not embedded: _nurl_main: variable 1 is bound to a new value no slot of the graph makes$" "$ED" \
+    && ! grep -q "SK.ofStmt does not read" "$ED"; then
+    ok "Phase D: a view binding is read, a stub and a new value no slot makes are ruled out before the body is read (AGORA-1127)"
+else bad "Phase D: view binding, stub and slotless new (certify rc $rc, verify rc $vrc)"; grep "embedded" "$ED" "$EV/certify.out"; fi
+# A division's graph branches twice into a block that panics (by zero, and
+# the least value by -1), which the body's straight line never takes: the
+# search goes on into the one successor a returning block is reachable
+# from, so quot embeds. Its end moved into the division-by-zero block, or
+# its binding into the overflow block, is refused by the kernel.
+cat > "$EV/quot.nu" <<'EOF'
+@ quot i a i b → i {
+    ^ / a b
+}
+
+@ main → i {
+    ^ ( quot 7 2 )
+}
+EOF
+"$C" certify "$EV/quot.nu" "${CA[@]}" > "$EV/q_certify.out" 2>&1; rc=$?
+EQ="$EV/quot.cert"
+if [ "$rc" = 0 ] && grep -q "embedded: 2/2 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$EV/q_certify.out" \
+    && grep -q "^  ⟨0, \[⟨\[\], \[1, 2\], false⟩, ⟨\[\], \[\], false⟩, ⟨\[\], \[3, 4\], false⟩, ⟨\[\], \[\], false⟩, ⟨\[\], \[\], true⟩\]" "$EQ/Drops.lean" \
+    && grep -q "^-- embedded: __nurl_fn.quot (fn0, graph 0)$" "$EQ/Drops.lean" \
+    && grep -q "C := (4, 0)" "$EQ/Drops.lean" \
+    && ( cd "$ROOT/formal" && lake env lean --root="$EQ" -o "$EV/Program.olean" "$EQ/Program.lean" > "$EV/qp.log" 2>&1 ) \
+    && ( cd "$ROOT/formal" && LEAN_PATH="$EV" lake env lean "$EQ/Drops.lean" > "$EV/qd.log" 2>&1 ) \
+    && grep -q "'Cert.drops_embedded' depends on axioms: \[propext, Quot.sound\]\|'Cert.drops_embedded' depends on axioms: \[propext, Classical.choice, Quot.sound\]" "$EV/qd.log"; then
+    ok "Phase D: a body's straight line goes on past a division's panic branches (AGORA-1127)"
+else bad "Phase D: quot's embedding past its panic branches (certify rc $rc)"; grep "embedded" "$EQ/Drops.lean" "$EV/q_certify.out"; head -5 "$EV/qd.log" 2>/dev/null; fi
+quot_tamper() {  # NAME FROM TO
+    sed "s/$2/$3/" "$EQ/Drops.lean" > "$EV/$1.lean"
+    if grep -q "$2" "$EQ/Drops.lean" && ! grep -q "$2" "$EV/$1.lean" \
+        && ! ( cd "$ROOT/formal" && LEAN_PATH="$EV" lake env lean "$EV/$1.lean" > "$EV/$1.log" 2>&1 ) \
+        && grep -q "error: Tactic \`decide\` proved that the proposition" "$EV/$1.log" \
+        && grep -q "emb0.ok P dropCFGs dropMaps 0 fn0.body = true" "$EV/$1.log" \
+        && [ "$(grep -c 'error' "$EV/$1.log")" = 1 ]; then
+        ok "Phase D tamper: quot's $1 is refused by the kernel (AGORA-1127)"
+    else bad "Phase D tamper: quot's $1"; head -8 "$EV/$1.log"; fi
+}
+quot_tamper end_in_the_panic_block "C := (4, 0)" "C := (1, 0)"
+quot_tamper binding_in_the_overflow_block ".bind \[\] (4, 0)" ".bind [] (3, 0)"
 
 # (c) Phase D tamper cases on vec_push_len.cert
 D_SRC="$TMP/progs/vec_push_len/vec_push_len.cert"
@@ -2279,6 +2415,22 @@ dfresh; edit_manifest 'm["coverage"]["functions"][0]["binary"] = "validated"'
 expect_fail "Phase D tamper: coverage.functions[0].binary edited" "coverage.functions binary statuses match Phase D extraction"
 dfresh; edit_manifest 'm["claims"][0]["binary_status"] = "unsupported"'
 expect_fail "Phase D tamper: claims[0].binary_status edited" "M claims binary_status and effective_status match Phase D"
+# (AGORA-1127) A binder past the term's variables in an embedded function's
+# body, Program.lean's hash updated: a record would write its sets as masks
+# of a hex digit per 4 numbers, 2.5e11 of them for 10^12. The extractor
+# refuses the body before any set is made (`variable … is past the term's
+# nvars`), so Drops.lean is not the bundle's: verify fails there, quickly
+# and within 4 GB of address space (it aborted on the allocation before).
+rm -rf "$P/w"; cp -r "$TMP/progs/while_loop_summing/while_loop_summing.cert" "$P/w"
+sed -i '0,/\.letv 1 (\.expr \.any)/s//.letv 1000000000000 (.expr .any)/' "$P/w/Program.lean"; rehash program_lean "$P/w/Program.lean"
+grep -q "letv 1000000000000 " "$P/w/Program.lean" || bad "the huge binder is in while_loop_summing's Program.lean"
+hb_s=$(date +%s)
+hb_out="$( ulimit -v 4000000; timeout 120 "$C" verify "$P/w" --formal "$ROOT/formal" 2>&1 )"; hb_rc=$?
+hb_t=$(( $(date +%s) - hb_s ))
+if [ "$hb_rc" = 1 ] && [ "$hb_t" -le 30 ] \
+    && printf '%s\n' "$hb_out" | grep -q "FAIL  Drops.lean is what the Phase D extractor makes of Program.ll"; then
+    ok "Phase D tamper: a binder of 10^12 in an embedded body is refused before a set is made (${hb_t} s)"
+else bad "Phase D tamper: a binder of 10^12 in an embedded body (verify rc $hb_rc, ${hb_t} s)"; printf '%s\n' "$hb_out" | grep -v "^  ok" | head -5 | sed 's/^/        /'; fi
 # (c2) AGORA-1082: a long `dropCFGs` literal carries the bound Lean's
 # elaborator needs for it, on the definition alone (`set_option … in`:
 # 4 × the literal's commas + 512, past 2000 commas); a short one carries
@@ -2287,7 +2439,7 @@ expect_fail "Phase D tamper: claims[0].binary_status edited" "M claims binary_st
 # before Lean runs.
 J_SRC="$TMP/progs/joins_each_freeing_a_different_vec/joins_each_freeing_a_different_vec.cert"
 jline="$(sed -n 5p "$J_SRC/Drops.lean")"
-jcommas="$(sed -n '/^private def dropCFGs/,/^]$/p' "$J_SRC/Drops.lean" | sed '1d;$d' | tr -cd ',' | wc -c)"
+jcommas="$(sed -n '/^private \(noncomputable \)\?def dropCFGs/,/^]$/p' "$J_SRC/Drops.lean" | sed '1d;$d' | tr -cd ',' | wc -c)"
 if [ "$jcommas" -gt 2000 ] && [ "$jline" = "set_option maxRecDepth $((4 * jcommas + 512)) in" ] \
     && ! grep -q 'maxRecDepth' "$D_SRC/Drops.lean"; then
     ok "Phase D: a long dropCFGs literal has its bound on the definition, a short one none"
@@ -2871,6 +3023,35 @@ else bad "that bundle's reasons name no machine's path (verify rc $svrc)"; grep 
 if "$C" verify "$TMP/progs/vec_push_len/vec_push_len.cert" --formal "$ROOT/formal" > "$ST/v2" 2>&1; then
     ok "C/Cert.lean put back: the build is the tree's again, and a fresh bundle verifies"
 else bad "C/Cert.lean put back: a fresh bundle verifies"; grep FAIL "$ST/v2" | head -3; fi
+# A run that cannot have formal/'s build lock builds nothing (AGORA-1127):
+# a formal/ (links to the real tree's files) whose .lake/ takes no new file
+# while .lake/build/'s directories stay writable, with no lock file and
+# D.EmbCert's build gone. Lake could write the build there, and two runs
+# would build it at once: the run does not build it, says why, and checks
+# the rest without Drops.lean. With the build there, nothing is stale and
+# the run without the lock embeds as before.
+LB="$TMP/lockless"; mkdir -p "$LB"; F3="$LB/formal"; cp -rs "$ROOT/formal" "$F3"
+rm -f "$F3/.lake/nurl-cert-build.lock"
+cp tools/ncore/certify/while_loop_summing.nu "$LB/p.nu"
+chmod 555 "$F3/.lake"
+if ( : > "$F3/.lake/probe" ) 2> /dev/null; then
+    rm -f "$F3/.lake/probe"; chmod 755 "$F3/.lake"
+    ok "(skipped: a .lake/ of mode 555 takes new files here, as root's does)"
+else
+    "$C" certify "$LB/p.nu" --nurlc "$NURLC" --formal "$F3" --out "$LB/fresh.cert" > "$LB/fresh.out" 2>&1; frc=$?
+    find "$F3/.lake/build" -path "*/D/EmbCert.*" -exec rm -f {} +
+    "$C" certify "$LB/p.nu" --nurlc "$NURLC" --formal "$F3" --out "$LB/stale.cert" > "$LB/stale.out" 2>&1; lrc=$?
+    chmod 755 "$F3/.lake"
+    if [ "$frc" = 0 ] && grep -q "embedded: 1/1 validated" "$LB/fresh.out"; then
+        ok "no build lock, the build the tree's: nothing is built and the function embeds"
+    else bad "no build lock, the build the tree's: the function embeds (rc $frc)"; grep -i "cannot lock\|embedded" "$LB/fresh.out" | head -3; fi
+    if [ "$lrc" = 0 ] && [ -z "$(find "$F3/.lake/build" -path "*/D/EmbCert.olean")" ] \
+        && grep -q "cannot lock formal/.lake/nurl-cert-build.lock, which keeps two builds of formal/ apart (.*), and without it nothing is built: lake build --no-build exited 3" "$LB/stale.out" \
+        && grep -q "Cert.drops_safe not proved" "$LB/stale.out" && grep -q "M.safe proved" "$LB/stale.out"; then
+        ok "no build lock, a module stale: it is not built unlocked, the run says why and checks the rest"
+    else bad "no build lock, a module stale: it is not built unlocked (rc $lrc)"; grep -i "cannot lock\|embedded\|proved" "$LB/stale.out" | head -4; fi
+fi
+rm -rf "$LB"
 
 echo "== 3f. F.model: the functional model in the bundle (AGORA-1022)"
 FM="$TMP/fmodel"; mkdir -p "$FM"

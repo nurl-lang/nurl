@@ -6,6 +6,46 @@ All notable changes to the `nurllama` package.
 
 ### Added
 
+- **The qwen35moe architecture** (AGORA-1186): Qwen3.5/3.6-35B-A3B, the
+  larger MoE models of the family and their finetunes (HF
+  `qwen3_5_moe_text`). It is qwen35's hybrid of Gated DeltaNet and gated
+  full attention with a MoE block for every layer's FFN, run as llama.cpp
+  runs it: the router's softmax over every expert, the top
+  `expert_used_count`, their weights renormalised to sum to one; the
+  routed experts (separate or fused `gate_up` stacks) through the batched
+  expert kernels, or the expert cache when they do not fit; and a shared
+  expert scaled by the sigmoid of its own gate. The file's MTP block is a
+  full-attention layer with that MoE and drafts one token a step (its
+  experts load whole beside the cache), on CUDA only, as every MTP block:
+  the CPU backend does not load it and decodes without drafts (the README
+  says so now). The tokenizer split, chat
+  template and vision projector are qwen35's, and a file's
+  `attention.recurrent_layers` list is checked against the layers run.
+  The qwen35, qwen4exp, gemma4 and glm-dsa paths share the routed-expert
+  code (`__lm_moe_routed`, `__lm_xp_whole`) and are unchanged.
+  Qwen3.6-Fallen-Fabulist-35B-A3B i1-Q6_K (28.5 GB) on an RTX 4090
+  does not fit beside its context: 7409 of its 10240 routed experts stay
+  on the device (21.1 GB in all, 20 GB peak RSS), the rest are read on
+  demand, and it decodes at ~14 tok/s, ~26 with the MTP drafts (0.93
+  kept a step), and prefills 512 tokens at ~830 tok/s. On the same file
+  its greedy text is llama.cpp's (64 tokens on a code prompt, 32 past a
+  684-token prompt; a short prompt up to token 48, a near-tie llama.cpp
+  calls by 0.012 nats), with the same top-1 and the logprobs of
+  llama.cpp's top 1000 correlating at 0.985–0.9995, on CUDA and the CPU
+  backend.
+  `tests/qwen35moe_test.sh` holds a tiny random checkpoint (HF
+  transformers' Qwen3_5MoeForCausalLM, `tests/qwen35moe_ref.py`, through
+  llama.cpp's converter) to transformers: logits within 1e-5 of the span
+  and text-identical greedy decodes on CUDA and the CPU backend, inside
+  and past a prefill chunk; q8_0 on the float and int8 paths; the expert
+  cache at 3 and 6 slots byte-identical to the all-resident run; and, on
+  CUDA, the MTP block's logits against a torch forward of the block
+  (within 1e-5 of the span, past a prefill chunk too; the hidden tap
+  `nurllama mtplogits MODEL IDS…` prints them) and drafting 1 and 3 a
+  step with the plain decode's greedy text. On a host backend it checks
+  that the block is left off. `QWEN35MOE_MODEL=…` adds a real model's
+  accepting side.
+
 - **The web chat's model calls the tools of MCP servers.** The page's
   *MCP servers…* dialog (beside *System prompt…*) lists the servers with
   their status and tools, adds one — a command started on the server's
@@ -96,6 +136,42 @@ All notable changes to the `nurllama` package.
   with a token behind a proxy's name, a slow start beside a generation
   (with a model: that generation completes) and a chat no model can
   give; a tool turn with a model, and a client that leaves after a call.
+
+### Fixed
+
+- The on-device MoE router takes any number of experts. Its serial form
+  held 256 scores a position in per-thread arrays and walked all the
+  experts. The checked kernel stores nothing out of range and clamps
+  reads, so the memory stayed safe, but past 256 experts the picks were
+  wrong. On a 300-expert checkpoint the logits were 0.13 of the span off.
+  Its CUDA form ran only up to 256 experts, one a thread. Now, past 256
+  experts only:
+  - a second serial form writes the scores over the router's logits, row
+    for row;
+  - a second CUDA form gives each thread every 256th expert.
+
+  Up to 256 experts the router runs the same kernels as before. (The
+  CUDA form past 256 costs ~20 % more a launch than the one below.)
+
+  This affects models with more than 256 experts, such as
+  Qwen3.5-397B-A17B with 512. A model routing more than 32 experts a token
+  or with more than 64 groups is refused at load (the arrays left), where
+  it ran wrong before.
+- `--ctx max` (`"ctx": -1` in `nurllama start`'s config) no longer gives
+  a MoE whose routed experts do not fit the device a 256-position context.
+  The context was sized with every expert counted on the device, so the
+  expert cache took the memory and the context its floor: a web chat's
+  system prompt alone did not fit (Qwen3.6-35B-A3B Q6_K on a 24 GB card).
+  Now, on one device with no cache size set by `NURLLAMA_EXPERT_CACHE`
+  or `NURLLAMA_EXPERT_SLOTS`, such a model's context is reserved first,
+  32768 positions or the model's own, and the expert cache takes the
+  rest; a cache size set by hand keeps it, and the context is what is
+  left beside it. If that leaves fewer
+  slots than a token's experts in every MoE layer, the context gives, down
+  to 4096 positions; below that the load is refused with the sizes it
+  needs. `nurllama serve` logs the split (`context 32768, experts
+  7375/10240 on the device` for that Q6_K on a 24 GB card); `NURLLAMA_DEVICE_MIB` sizes them for a
+  smaller device than the real one (tests).
 
 ### Changed
 

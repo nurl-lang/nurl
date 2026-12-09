@@ -3453,6 +3453,62 @@ long long nurl_fd_try_lock(int fd) {
 #endif
 }
 
+/* pfile_try_hold's open on Windows (std/pfile.nu): the file at `path`,
+ * made if missing, opened sharing nothing, so no other open of it
+ * succeeds while any handle to this open lives: in this process, or in a
+ * child that inherited it (nurl_fd_inherit). A LockFileEx lock
+ * (nurl_fd_try_lock) goes with the process that took it, so a child
+ * cannot keep one; this hold is the open file itself, and lasts as long as
+ * its last handle, as flock(2)'s lock does on POSIX. A file this process
+ * may not write is opened to read. Returns the descriptor (its handle not
+ * inherited), -2 when another open of the file is there (a sharing
+ * violation), or -1 with errno set. Elsewhere -3: the hold there is
+ * flock(2) on an open (nurl_fd_try_lock), which a child already keeps. */
+int nurl_fd_open_sole(const char *path) {
+#ifdef _WIN32
+    if (!path || !*path) { errno = EINVAL; return -1; }
+    SECURITY_ATTRIBUTES sa;
+    memset(&sa, 0, sizeof sa);
+    sa.nLength = sizeof sa;
+    sa.bInheritHandle = FALSE;
+    int crt = 0;
+    HANDLE h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, &sa, OPEN_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED) {
+        h = CreateFileA(path, GENERIC_READ, 0, &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        crt = _O_RDONLY;
+    }
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        if (e == ERROR_SHARING_VIOLATION) return -2;
+        return nurl__fs_windows_error(e);
+    }
+    int fd = _open_osfhandle((intptr_t)h, crt | _O_NOINHERIT);
+    if (fd < 0) { CloseHandle(h); errno = EMFILE; return -1; }
+    return fd;
+#else
+    (void)path;
+    errno = ENOSYS;
+    return -3;
+#endif
+}
+
+/* pfile_keep_in_children on Windows: the descriptor's handle inherited
+ * by every child started from now on (the runtime's CreateProcess passes
+ * a child every inheritable handle). 0, or -1 with errno set; elsewhere
+ * -3 (there it is FD_CLOEXEC, cleared through fcntl). */
+long long nurl_fd_inherit(int fd) {
+#ifdef _WIN32
+    HANDLE h = (HANDLE)_get_osfhandle(fd);
+    if (h == INVALID_HANDLE_VALUE) { errno = EBADF; return -1; }
+    if (!SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) { errno = EIO; return -1; }
+    return 0;
+#else
+    (void)fd;
+    return -3;
+#endif
+}
+
 /* Cut a file down to `len` bytes (or extend it with zeros). Returns 0 on
  * success, -1 on failure.
  *
@@ -10571,6 +10627,7 @@ long long nurl_native_constant(const char *name) {
     if (strcmp(name, "F_GETFD")     == 0) return F_GETFD;
     if (strcmp(name, "F_SETFD")     == 0) return F_SETFD;
     if (strcmp(name, "FD_CLOEXEC")  == 0) return FD_CLOEXEC;
+    if (strcmp(name, "F_DUPFD_CLOEXEC") == 0) return F_DUPFD_CLOEXEC;
     if (strcmp(name, "O_NONBLOCK")  == 0) return O_NONBLOCK;
     /* The open(2) mode and creation flags. They are NOT the same numbers
      * on every platform this compiles for — O_CREAT is 0100 on Linux and

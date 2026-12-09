@@ -25,6 +25,9 @@ public import D.Embed
 public import D.ForceFlag
 public import D.Shadow
 public import D.ShadowEmb
+public import D.EmbDefs
+public import D.EmbCheck
+public import D.EmbCert
 
 @[expose] public section
 
@@ -255,7 +258,9 @@ public import D.ShadowEmb
   to where it ends whose operations shadow it (a `ShRun`, not the indexed `Shadow` that
   `stepsK_emitted`'s `hem` names); `D.Tie.EmbE.sound_out` also covers every lowering that
   takes an exit, with a walk to the exit's recorded target. `D.Tie.embBE` checks an embedding by evaluation
-  (`D.Tie.chunkB`: a walk and a shadow per chunk; `D.Tie.embBE_sound`). `D.Tie.stepsK_emb`
+  (`D.Tie.chunkB`: a walk and a shadow per chunk; `D.Tie.embBE_sound`), each promise
+  carried as masks (`D.Tie.SM`, the bits of a number per set of slots): the shadow
+  is `D.Tie.shadowM`, `D.Tie.shadowB` on masks (`D.Tie.shadowM_toMask`). `D.Tie.stepsK_emb`
   reaches `stepsK_emitted`'s conclusion through `ShRun`: with such an embedding from the graph's
   entry (no slot differing there, any slots promised off, as every flag starts off), the
   checker's verdict on every path from the entry (`hchk`), every slot that may differ at the end
@@ -271,5 +276,30 @@ public import D.ShadowEmb
   already emits (`D.SlotMap`, `D.Lowers`): the checker's verdict on the extracted graph carries
   to the graph renamed into the body's variables (`D.Tie.runJCPreF_ren`,
   `D.Tie.checkCFG_prefix_flags_ren`), the booleans are decided on that renamed graph, and the run
-  found is an execution of the extracted graph, renamed. Still to come: nurl-cert emitting the
-  positions (`D.Tie.EAE`) and deciding those booleans in the bundle check. -/
+  found is an execution of the extracted graph, renamed.
+- **D/EmbCert.lean (AGORA-1127)**: those booleans as a certificate decides them. nurl-cert's
+  `Drops.lean` records, per validated function whose body `D.Tie.SK.ofStmt` reads, what the
+  extractor decides and the term does not say (`D.Tie.FnEmb`: the drop flag per variable, the
+  register of an owned call result, each call's registers, the positions `D.Tie.EAE`, the end
+  and the registers), and decides `D.Tie.FnEmb.ok` against the term's body and the graph read
+  through its slot map (`D.Tie.embCfg`) with one `decide +kernel` per function;
+  `D.Tie.FnEmb.ok_sound` gives the body, its embedding (`EmbE`) to the end of a returning block
+  (`D.Tie.RetAt`: a block with no successor that returns, as `D.PathIn.ret` ends a path,
+  decided by `D.Tie.retAtB`) and the booleans `stepsK_lowered` takes. A function whose body `SK.ofStmt`
+  does not read, or that nurl-cert finds no positions for, gets no such claim. A record writes
+  each position's promise as masks (`D.Tie.SM`) and the entry's and the end's sets as
+  `D.Tie.ofMask` of one: one numeral for Lean to read, not a list of slots.
+- **D/EmbDefs.lean (AGORA-1127)**: the definitions `FnEmb.ok` and `FnEmb.Holds` reach, moved
+  out of the modules that prove things of them (`D.CallStep`, `D.Embed`, `D.Shadow`,
+  `D.ShadowEmb`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag`, `D.TieReg`) with their names and
+  text, each of which imports it. `D.EmbCert` imports it publicly and `D.EmbCheck` privately,
+  so a certificate's `Drops.lean` loads these definitions and not the theorems.
+- **D/EmbCheck.lean (AGORA-1127)**: the theorems `D.Tie.FnEmb.ok_sound` rests on, moved with
+  their names and text out of `D.Shadow` (`D.Tie.Shadow`, `D.Tie.Shadow.run`,
+  `D.Tie.shadowB_sound`), `D.Embed` (`D.Tie.wk_sound`, `D.Tie.SK.ofStmt_sound`), `D.ShadowEmb`
+  (`D.Tie.ShRun.weaken`, `D.Tie.shadowM_toMask`, `D.Tie.embBE_sound`), `D.HandOver` and
+  `D.TieReg`, each of which imports it. It imports `D.EmbDefs` only, and `D.EmbCert` imports it
+  privately and does not import `D.ShadowEmb`. A certificate's check builds `D.EmbDefs`,
+  `D.EmbCheck` and what they import (`A2.Syntax`, `D.Path`, `D.Drops`, `D.Rename`, `C.Dedup`),
+  and none of the modules about A2's steps and their lowering (`D.ShadowEmb`, `D.Shadow`,
+  `D.Embed`, `D.CallStep`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag`, `D.TieReg`). -/

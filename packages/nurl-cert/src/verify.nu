@@ -96,7 +96,16 @@ $ `summaries.nu`
     : String schema ( mj_get_str m `schema` )
     ( __vf_check t ( nc_is schema CERT_SCHEMA ) `the manifest's schema is nurl-cert/3` ( string_data schema ) )
     : String prof ( mj_get_str m `profile` )
-    ( __vf_check t ( cert_profile_ok ( string_data prof ) ) `the profile is kernel or fast` ( string_data prof ) )
+    // (which one, and what it trusts: the verdict's and Drops.lean's
+    // records' decides are the kernel's, or under fast compiled code's)
+    ? ( cert_profile_ok ( string_data prof ) ) {
+        : String pw ( string_from `the profile is kernel or fast: ` )
+        ( string_push_str pw ( string_data prof ) )
+        ? != 0 ( nurl_str_eq ( string_data prof ) `fast` ) {
+            ( string_push_str pw ` (native_decide: compiled code decides the verdict and the embedding records, Lean.ofReduceBool)` )
+        } { ( string_push_str pw ` (the kernel decides the verdict and the embedding records)` ) }
+        ( __vf_ok ( string_data pw ) )
+    } { ( __vf_bad t `the profile is kernel or fast` ( string_data prof ) ) }
     ( __vf_portable t m )
     // A threaded program's claims are A3's (one more, M.race): it is
     // threaded when its Program.lean, held to the grammar, names spawns.
@@ -442,7 +451,7 @@ $ `summaries.nu`
     // (AGORA-1127: Drops.lean's slot maps name A2's variables as the term
     // of the bundle's Program.lean numbers them)
     : DropsExtract de_d ? & has_ll > ( string_len ll_text ) 0 ( cert_extract_drops ( string_data ll_text ) ( string_data core_d ) fns_d ( string_data ptext0 ) ( string_data prof ) )
-    @ DropsExtract { F ( string_new ) 0 nf_d ( string_new ) ( vec_new [i] ) ( vec_new [String] ) }
+    @ DropsExtract { F ( string_new ) 0 nf_d ( string_new ) ( vec_new [i] ) ( vec_new [String] ) 0 0 }
     ? has_ll {
         ? ! ( nc_is verdict `error` ) {
             ( __vf_check t ! . de_d has_mismatch `Program.ll has no drop mismatches (Phase D)` ( string_data . de_d mismatch_reason ) )

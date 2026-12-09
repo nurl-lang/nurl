@@ -5,6 +5,8 @@
 $ `util.nu`
 $ `claims.nu`
 $ `stdlib/ext/json.nu`
+$ `stdlib/std/pfile.nu`
+$ `stdlib/std/time.nu`
 
 // ── formal/'s tree ───────────────────────────────────────────────────
 //
@@ -292,6 +294,9 @@ $ `stdlib/ext/json.nu`
     }
     : ~ String dbody ( string_new )
     : ~ b has_drops F
+    // (Drops.lean that states its functions' embeddings reads Program.lean's
+    // term, AGORA-1127)
+    : ~ b drops_emb F
     ?? drops {
         T d → {
             ?? ( __lt_unimport d ( __lt_v1 `import D.Rename` ) ) {
@@ -300,8 +305,17 @@ $ `stdlib/ext/json.nu`
                     = has_drops T
                 }
                 F → {
-                    = why ( string_from `Drops.lean's imports are not the template's` )
-                    ^ @ ?String { F }
+                    ?? ( __lt_unimport d ( __lt_v2 `import Program` `import D.EmbCert` ) ) {
+                        T x → {
+                            = dbody x
+                            = has_drops T
+                            = drops_emb T
+                        }
+                        F → {
+                            = why ( string_from `Drops.lean's imports are not the template's` )
+                            ^ @ ?String { F }
+                        }
+                    }
                 }
             }
         }
@@ -319,7 +333,7 @@ $ `stdlib/ext/json.nu`
     ? cond { ( __lt_imp o ? cond3 `C.Complete3` `C.Complete` fast ) } {}
     ? has_elab { ( __lt_imp o `C.Elab` F ) } {}
     ? has_caps { ( __lt_imp o ? caps3 `C.Caps3` `C.Caps` fast ) } {}
-    ? has_drops { ( __lt_imp o `D.Rename` fast ) } {}
+    ? has_drops { ( __lt_imp o ? drops_emb `D.EmbCert` `D.Rename` fast ) } {}
     ( string_push_str o `section\nopen A2 C\n` )
     ( string_push_str o ( string_data pbody ) )
     ( string_push_str o `\nend\n\n` )
@@ -495,6 +509,85 @@ $ `stdlib/ext/json.nu`
     ^ out
 }
 
+// `lake` with `a`, one build of formal/ at a time (AGORA-1127). Lake does
+// not build one workspace from two processes at once: two certify runs that
+// found the same module stale (one no earlier build had made, as a CI cache
+// that predates the module) both made it, and one's build failed on the
+// other's files half-written, so that run checked its Drops.lean's imports
+// as not its sources' and dropped Drops.lean. A run now waits for the hold
+// on `formal/.lake/nurl-cert-build.lock` (pfile_try_hold, asked every
+// 20 ms) and keeps it through its `lake build`, so the later one finds the
+// module made and its build does nothing. A lock file this run may only
+// read is held as it is.
+//
+// The hold lasts as long as lake, not as this run: lake holds it too
+// (pfile_keep_in_children), so a run killed while lake builds leaves it
+// with lake, and the next run starts no lake while that one lives. The
+// hold is the open file's (POSIX: flock(2); Windows: an open sharing
+// nothing, whose handle lake inherits), let go when its last holder ends,
+// killed or not; the file stays. On Windows lake also runs tied to this
+// run (nc_run_tied: a job object killed when this run ends), so a killed
+// run's build stops rather than goes on alone.
+//
+// A run that cannot have the hold (the lock file cannot be made or
+// opened, it cannot be held, or a child could not keep it) builds
+// nothing: lake runs with `--no-build`, which makes no module and fails
+// where one is stale. A build that is the tree's is checked as before;
+// one that is not fails closed, saying why the lock could not be had.
+// Lake's own access to `.lake/build/` is not asked: a workspace whose
+// `.lake/` takes no new file may still let lake write its build, and two
+// runs there would build it at once.
+@ __lt_lake_locked s lake ( Vec String ) a s formal → Run {
+    : String dir ( nc_join formal `.lake` )
+    : b _made ( nc_mkdirs ( string_data dir ) )
+    : String lp ( nc_join ( string_data dir ) `nurl-cert-build.lock` )
+    : ~ b asked T
+    ~ asked {
+        ?? ( pfile_try_hold ( string_data lp ) ) {
+            F e → { ^ ( __lt_lake_unlocked lake a ( io_err_msg e ) ) }
+            T o → {
+                ?? o {
+                    F → { ( sleep_ms 20 ) }
+                    T lk → {
+                        ?? ( pfile_keep_in_children lk ) {
+                            T kept → {
+                                ? ! kept { ^ ( __lt_lake_unlocked lake a `a child process cannot hold it here` ) } {}
+                            }
+                            F e → { ^ ( __lt_lake_unlocked lake a ( io_err_msg e ) ) }
+                        }
+                        // (lk, and with it the hold, lives to the end of this arm)
+                        = asked F
+                        ^ ( nc_run_tied lake a )
+                    }
+                }
+            }
+        }
+    }
+    ^ ( __lt_lake_unlocked lake a `` )
+}
+
+// Lake with `a` and `--no-build`, for a run that could not have the lock
+// (`why`): it builds nothing, and where a module is stale the run did not
+// start, for want of the lock.
+@ __lt_lake_unlocked s lake ( Vec String ) a s why → Run {
+    : ( Vec String ) b ( vec_new [String] )
+    : i n ( vec_len [String] a )
+    : ~ i k 0
+    ~ < k n { ( vec_push [String] b ( string_clone ( vec_at [String] a k ) ) ) = k + k 1 }
+    ( vec_push [String] b ( string_from `--no-build` ) )
+    : Run r ( nc_run_tied lake b )
+    ? & . r started == . r code 0 { ^ r } {}
+    : String m ( string_from `cannot lock formal/.lake/nurl-cert-build.lock, which keeps two builds of formal/ apart (` )
+    ( string_push_str m why )
+    ( string_push_str m `), and without it nothing is built: ` )
+    ? . r started {
+        ( string_push_str m `lake build --no-build exited ` )
+        ( string_push_int m . r code )
+        ( string_push_str m ` (a module is stale)` )
+    } { ( string_push_str m ( string_data ( string_trim . r err ) ) ) }
+    ^ @ Run { F -1 ( string_new ) m }
+}
+
 // formal/'s build of the modules `text` imports, made from the tree that
 // was hashed, before Lean reads them from `LEAN_PATH` (AGORA-1069): `lake
 // build` of exactly those modules in formal/ (`-d`, no change of working
@@ -517,7 +610,7 @@ $ `stdlib/ext/json.nu`
     : i n ( vec_len [String] mods )
     : ~ i k 0
     ~ < k n { ( vec_push [String] a ( string_clone ( vec_at [String] mods k ) ) ) = k + k 1 }
-    : Run r ( nc_run ( string_data lake ) a )
+    : Run r ( __lt_lake_locked ( string_data lake ) a formal )
     ? & . r started == . r code 0 { ^ @ ?String { F } } {}
     : String why ( string_from `formal/'s build of ` )
     = k 0
@@ -796,8 +889,15 @@ $ `stdlib/ext/json.nu`
 // ran with no error, and `Cert.drops_safe` rests on the profile's axioms.
 @ cert_drops_proved LeanRun lr s prof → b {
     ? | ! . lr drops_ran ( cert_lean_has_error . lr drops_log ) { ^ F } {}
+    : s want ? != 0 ( nurl_str_eq prof `kernel` ) `proved` `validated`
+    // (AGORA-1127) the embeddings, where Drops.lean states them, on the same axioms
+    : b emb_ok ?? ( cert_lean_axioms . lr drops_log `Cert.drops_embedded` ) {
+        T ax → != 0 ( nurl_str_eq ( cert_status_of prof ( cert_axiom_list ax ) ) want )
+        F → T
+    }
+    ? ! emb_ok { ^ F } {}
     ^ ?? ( cert_lean_axioms . lr drops_log `Cert.drops_safe` ) {
-        T ax → != 0 ( nurl_str_eq ( cert_status_of prof ( cert_axiom_list ax ) ) ? != 0 ( nurl_str_eq prof `kernel` ) `proved` `validated` )
+        T ax → != 0 ( nurl_str_eq ( cert_status_of prof ( cert_axiom_list ax ) ) want )
         F → F
     }
 }

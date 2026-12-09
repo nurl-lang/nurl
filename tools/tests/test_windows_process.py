@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -66,6 +67,70 @@ class WindowsProcess(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         expected = ''.join(f'{len(arg.encode())}:{arg}\n' for arg in args).encode()
         self.assertEqual(result.stdout.replace(b'\r\n', b'\n'), expected)
+
+    def tied_child_after_runner_killed(self, flags):
+        """Kill a runner of `probe linger` (nurl_proc_run_ex with `flags`)
+        and answer whether its child ended with it."""
+        pidfile = self.directory / f'linger-{flags}.pid'
+        runner = subprocess.Popen([str(self.probe), 'tied', str(self.probe), str(pidfile),
+                                   str(flags)], env=self.env)
+        try:
+            for _ in range(1000):
+                if pidfile.exists():
+                    break
+                self.assertIsNone(runner.poll(), 'the runner ended before its child started')
+                time.sleep(0.01)
+            self.assertTrue(pidfile.exists(), 'the child never started')
+        finally:
+            runner.kill()
+            runner.wait(timeout=60)
+        gone = subprocess.run([str(self.probe), 'gone', pidfile.read_text()], env=self.env,
+                              timeout=60)
+        return gone.returncode == 0
+
+    def test_tied_child_ends_when_its_runner_is_killed(self):
+        # process_run_tied (flag 2): the job dies with the runner, so does
+        # the child (nurl-cert's lake build of formal/ under its lock)
+        self.assertTrue(self.tied_child_after_runner_killed(2))
+        # the control: an untied, untimed child outlives a killed runner
+        self.assertFalse(self.tied_child_after_runner_killed(0))
+
+    def second_build_after_first_runner_killed(self, inherit):
+        """Two `probe hold` runners of one lock, each starting a stand-in
+        lake; the first killed while its lake runs. Answer what the second
+        runner found the instant it had the hold, before its lake started:
+        whether the first lake still ran."""
+        d = self.directory / f'hold-{inherit}'
+        d.mkdir()
+        lock = d / 'build.lock'
+        first = subprocess.Popen([str(self.probe), 'hold', str(lock), str(self.probe), str(d),
+                                  'a', 'none', '60000', str(inherit)], env=self.env)
+        try:
+            for _ in range(1000):
+                if (d / 'a.pid').exists():
+                    break
+                time.sleep(0.01)
+            self.assertTrue((d / 'a.pid').exists(), 'the first build never started')
+            second = subprocess.Popen([str(self.probe), 'hold', str(lock), str(self.probe), str(d),
+                                       'b', 'a', '0', str(inherit)], env=self.env)
+            time.sleep(1)
+            self.assertFalse((d / 'b.start').exists(), 'the second build started beside the first')
+        finally:
+            first.kill()
+            first.wait(timeout=60)
+        second.wait(timeout=120)
+        found = (d / 'b.start').read_text().strip()
+        subprocess.run([str(self.probe), 'gone', (d / 'a.pid').read_text()], env=self.env,
+                       timeout=60)
+        return found
+
+    def test_a_held_build_lock_outlives_a_killed_runner(self):
+        # pfile_try_hold + pfile_keep_in_children + a tied run, as nurl-cert
+        # builds formal/: the second build starts only once the first is gone
+        self.assertEqual(self.second_build_after_first_runner_killed(1), 'other-running=0')
+        # the control: a hold lake does not inherit, and an untied lake: the
+        # second build starts while the first still runs
+        self.assertEqual(self.second_build_after_first_runner_killed(0), 'other-running=1')
 
     def test_try_wait_sees_a_child_end_without_waiting(self):
         result = subprocess.run([str(self.probe), 'trywait', str(self.probe)], env=self.env,

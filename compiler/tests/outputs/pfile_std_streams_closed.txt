@@ -1,0 +1,8 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+stdin closed: the file is past the standard streams
+closed on exec
+locked through it
+another open: held by another

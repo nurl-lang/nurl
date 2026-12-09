@@ -1,0 +1,9 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+first: held
+the file was made
+second: another holder has it
+a child keeps it
+after the first: held
