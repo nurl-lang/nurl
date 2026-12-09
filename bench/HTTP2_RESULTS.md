@@ -1,6 +1,6 @@
 # NURL HTTP/2-server peer-comparison
 
-Generated `2026-11-07T06:17:39Z` by `bench/run_http2.sh`. **Do not edit by hand** — the next run overwrites it.
+Generated `2026-12-09T03:36:29Z` by `bench/run_http2.sh`. **Do not edit by hand** — the next run overwrites it.
 
 The HTTP/2 companion of [`HTTP_RESULTS.md`](HTTP_RESULTS.md) (which stays HTTP/1.1-only). Each implementation accepts a connection, speaks HTTP/2 (RFC 9113 + HPACK, RFC 7541) and answers every request on every stream with the same 14-byte `Hello, World!\n` body (`text/plain`). Section 1 is cleartext HTTP/2 with prior knowledge (§3.4 — the `PRI * HTTP/2.0` preface, what `curl --http2-prior-knowledge`, `h2load` and `oha --http2` send); section 2 negotiates `h2` over ALPN (§3.3) on a self-signed EC (P-256) certificate, which `oha` accepts with `--insecure`.
 
@@ -15,14 +15,14 @@ The NURL server is `bench/http_server.nu` **unchanged from the HTTP/1.1 benchmar
 | Item | Value |
 |---|---|
 | Host | `GitHub Actions ubuntu-latest runner` |
-| Kernel | `Linux 7.0.0-1019-azure x86_64` |
-| CPU | AMD EPYC 7763 64-Core Processor (4 logical cores) |
-| Memory | 16366640 KiB |
-| Commit | `5ab35366b67fb4619867e1a648b2b02711a093b3` |
-| CI run | https://github.com/nurl-lang/nurl/actions/runs/42345973795 |
-| NURL | `v0.90.0` |
-| Rust | rustc 1.99.1 (58cf8f9c3 2026-10-13) |
-| Node | v24.22.2 |
+| Kernel | `Linux 7.0.0-1018-aws x86_64` |
+| CPU | Intel(R) Xeon(R) 6975P-C (4 logical cores) |
+| Memory | 16077520 KiB |
+| Commit | `a098bece1dcf9a36ad8d9801f4dc80cf2523a2a8` |
+| CI run | https://github.com/nurl-lang/nurl/actions/runs/48221435053 |
+| NURL | `v0.99.0-32-ga098bece1` |
+| Rust | rustc 1.100.1 (20ddd0171 2026-11-25) |
+| Node | v24.22.3 |
 | Load generator | oha 1.8.0 |
 
 | Setting | Value |
@@ -35,15 +35,15 @@ The NURL server is `bench/http_server.nu` **unchanged from the HTTP/1.1 benchmar
 
 |              | Server  | 1 x 1 | 1 x 10 | 1 x 100 | 10 x 1 | 10 x 10 | 50 x 1 | 50 x 10 |
 |--------------|---------|--------:|--------:|--------:|--------:|--------:|--------:|--------:|
-| **req/s**    | NURL    | **13 401** | **67 427** | **166 880** | **60 141** | **189 032** | **82 904** | **205 315** |
-|              | Rust    | 13 051 | 59 772 | 109 826 | 56 181 | 137 587 | 79 666 | 146 446 |
-|              | Node    | 8 898 | 39 696 | 73 058 | 18 693 | 56 093 | 19 468 | 53 865 |
-| **p50 (ms)** | NURL    | **0.07** | **0.14** | **0.55** | **0.15** | **0.48** | **0.52** | **2.18** |
-|              | Rust    | **0.07** | 0.16 | 0.77 | 0.16 | 0.65 | 0.61 | 3.34 |
-|              | Node    | 0.10 | 0.23 | 1.25 | 0.54 | 1.40 | 2.19 | 7.79 |
-| **p99 (ms)** | NURL    | **0.11** | **0.19** | **0.90** | 0.41 | **1.32** | 3.50 | **5.68** |
-|              | Rust    | **0.11** | 0.25 | 1.17 | **0.39** | 1.42 | **1.21** | 6.13 |
-|              | Node    | 0.16 | 0.32 | 6.03 | 1.20 | 5.70 | 3.61 | 19.55 |
+| **req/s**    | NURL    | 33 069 | **112 315** | **245 495** | 144 717 | **338 628** | 166 228 | **361 976** |
+|              | Rust    | **36 398** | 9 069 | 26 445 | **147 315** | 102 105 | **171 251** | 278 558 |
+|              | Node    | 28 367 | 75 889 | 115 473 | 68 875 | 103 759 | 66 305 | 98 401 |
+| **p50 (ms)** | NURL    | 0.04 | **0.09** | **0.39** | **0.06** | 0.26 | **0.27** | **1.20** |
+|              | Rust    | **0.02** | **0.09** | 0.58 | 0.07 | **0.17** | 0.29 | 1.72 |
+|              | Node    | 0.03 | 0.12 | 0.74 | 0.13 | 0.84 | 0.71 | 4.79 |
+| **p99 (ms)** | NURL    | **0.06** | **0.12** | **0.68** | 0.19 | **0.77** | 0.75 | 4.22 |
+|              | Rust    | **0.06** | 40.92 | 41.79 | **0.14** | 40.81 | **0.54** | **3.46** |
+|              | Node    | **0.06** | 0.17 | 5.19 | 0.30 | 5.05 | 1.25 | 14.97 |
 
 ### NURL, same server and listener: HTTP/2 (P = 1) vs HTTP/1.1
 
@@ -51,23 +51,23 @@ The same binary, the same port, `oha` with and without `--http2`. The gap is the
 
 | C | HTTP/2 req/s | HTTP/1.1 req/s | HTTP/2 / HTTP/1.1 | HTTP/2 p50 (ms) | HTTP/1.1 p50 (ms) |
 |--:|------------:|--------------:|------------------:|----------------:|-----------------:|
-| 1 | 13 401 | 17 368 | 0.77x | 0.07 | 0.05 |
-| 10 | 60 141 | 88 688 | 0.68x | 0.15 | 0.10 |
-| 50 | 82 904 | 108 435 | 0.76x | 0.52 | 0.44 |
+| 1 | 33 069 | 43 208 | 0.77x | 0.04 | 0.01 |
+| 10 | 144 717 | 211 883 | 0.68x | 0.06 | 0.04 |
+| 50 | 166 228 | 246 428 | 0.67x | 0.27 | 0.19 |
 
 ## 2. HTTP/2 over TLS (ALPN h2)
 
 |              | Server  | 1 x 1 | 1 x 10 | 1 x 100 | 10 x 1 | 10 x 10 | 50 x 1 | 50 x 10 |
 |--------------|---------|--------:|--------:|--------:|--------:|--------:|--------:|--------:|
-| **req/s**    | NURL    | **12 305** | **56 807** | **142 019** | **51 961** | **159 647** | 68 111 | **171 279** |
-|              | Rust    | 11 337 | 53 833 | 113 633 | 45 575 | 120 852 | **68 207** | 132 349 |
-|              | Node    | 7 869 | 36 458 | 68 413 | 15 884 | 49 450 | 15 758 | 47 325 |
-| **p50 (ms)** | NURL    | **0.07** | **0.17** | **0.67** | **0.18** | **0.57** | **0.70** | **2.62** |
-|              | Rust    | 0.08 | 0.18 | 0.82 | 0.20 | 0.74 | 0.71 | 3.74 |
-|              | Node    | 0.11 | 0.25 | 1.32 | 0.53 | 1.72 | 2.70 | 9.16 |
-| **p99 (ms)** | NURL    | **0.12** | **0.22** | **1.05** | **0.41** | **1.52** | 1.96 | **6.63** |
-|              | Rust    | 0.13 | 0.24 | 1.12 | 0.46 | 1.63 | **1.43** | 6.66 |
-|              | Node    | 0.18 | 0.35 | 5.96 | 1.42 | 7.11 | 4.28 | 22.80 |
+| **req/s**    | NURL    | **32 375** | **100 229** | **211 545** | 129 812 | **286 146** | 140 109 | **306 600** |
+|              | Rust    | 31 842 | 9 556 | 33 253 | **133 103** | 123 807 | **153 038** | 244 536 |
+|              | Node    | 24 745 | 71 469 | 112 224 | 55 717 | 92 407 | 49 042 | 81 354 |
+| **p50 (ms)** | NURL    | **0.02** | 0.10 | **0.45** | **0.06** | 0.30 | **0.32** | **1.46** |
+|              | Rust    | 0.04 | **0.09** | 0.58 | 0.07 | **0.25** | **0.32** | 1.97 |
+|              | Node    | 0.05 | 0.13 | 0.76 | 0.17 | 1.01 | 0.92 | 5.77 |
+| **p99 (ms)** | NURL    | **0.06** | **0.13** | **0.67** | 0.21 | **0.88** | 0.84 | 4.53 |
+|              | Rust    | **0.06** | 40.86 | 41.73 | **0.15** | 40.56 | **0.61** | **3.85** |
+|              | Node    | 0.07 | 0.28 | 5.02 | 0.37 | 5.50 | 1.45 | 17.77 |
 
 ### NURL, same server and listener: HTTP/2 (P = 1) vs HTTP/1.1
 
@@ -75,9 +75,9 @@ The same binary, the same port, `oha` with and without `--http2`. The gap is the
 
 | C | HTTP/2 req/s | HTTP/1.1 req/s | HTTP/2 / HTTP/1.1 | HTTP/2 p50 (ms) | HTTP/1.1 p50 (ms) |
 |--:|------------:|--------------:|------------------:|----------------:|-----------------:|
-| 1 | 12 305 | 15 422 | 0.80x | 0.07 | 0.06 |
-| 10 | 51 961 | 71 048 | 0.73x | 0.18 | 0.13 |
-| 50 | 68 111 | 86 771 | 0.78x | 0.70 | 0.57 |
+| 1 | 32 375 | 44 685 | 0.72x | 0.02 | 0.01 |
+| 10 | 129 812 | 187 805 | 0.69x | 0.06 | 0.05 |
+| 50 | 140 109 | 192 465 | 0.73x | 0.32 | 0.25 |
 
 (Best per column in **bold**; latency winners are chosen only among non-starved cells. ‡ = closed-loop starved. `n/a` = tool absent; `FAIL` = the server did not complete that cell.)
 
