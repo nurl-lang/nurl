@@ -2333,7 +2333,7 @@ EB="$TMP/progs/while_loop_summing/while_loop_summing.cert"; EW="$TMP/embed"; rm 
 if grep -q "embedded: 1/1 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/while_loop_summing/certify.out" \
     && grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$EB/Drops.lean" \
     && grep -q "^import Program$" "$EB/Drops.lean" && grep -q "^import D.EmbCert$" "$EB/Drops.lean" \
-    && grep -q "^private theorem emb0_ok : emb0.ok P dropCFGs dropMaps 0 fn0.body = true := by$" "$EB/Drops.lean" \
+    && grep -q "^private theorem emb0_ok : emb0.ok P dropCFGs dropMaps 0 fn0 = true := by$" "$EB/Drops.lean" \
     && grep -q "^theorem drops_embedded :$" "$EB/Drops.lean" \
     && ( cd "$ROOT/formal" && lake env lean --root="$EB" -o "$EW/Program.olean" "$EB/Program.lean" > "$EW/p.log" 2>&1 \
         && LEAN_PATH="$EW" lake env lean "$EB/Drops.lean" > "$EW/d.log" 2>&1 ) \
@@ -2346,7 +2346,7 @@ emb_tamper() {  # NAME FROM TO
     if grep -q "$2" "$EB/Drops.lean" && ! grep -q "$2" "$EW/$1.lean" \
         && ! ( cd "$ROOT/formal" && LEAN_PATH="$EW" lake env lean "$EW/$1.lean" > "$EW/$1.log" 2>&1 ) \
         && grep -q "error: Tactic \`decide\` proved that the proposition" "$EW/$1.log" \
-        && grep -q "emb0.ok P dropCFGs dropMaps 0 fn0.body = true" "$EW/$1.log" \
+        && grep -q "emb0.ok P dropCFGs dropMaps 0 fn0 = true" "$EW/$1.log" \
         && [ "$(grep -c 'error' "$EW/$1.log")" = 1 ]; then
         ok "Phase D tamper: an embedding's $1 moved is refused by the kernel (AGORA-1127)"
     else bad "Phase D tamper: an embedding's $1 moved"; head -8 "$EW/$1.log"; fi
@@ -2392,16 +2392,15 @@ if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$SA" && grep -q "drops_em
     ok "Phase D: vec_elements_read_between_pushes' main, its element reads lent, is placed in its graph (AGORA-1130)"
 else bad "Phase D: vec_elements_read_between_pushes' main is placed in its graph"; grep "embedded" "$SA" | head -4; fi
 # A binding to a view (`slice_from_vec`) is read like an expression's
-# (`SK.letLend`): vlen's body is read past it, and the search stops later,
-# at its parameter's entry. A function the translation assumed (a call to a
+# (`SK.letLend`): vlen's body is read past it, and vlen is placed as a call
+# runs it: its `in` parameter's scope (`SK.rbind`) is entered past the
+# graph's arrival prelude (`lent 0`, so `k0 := 1`). A function the translation assumed (a call to a
 # library function it does not translate) is a stub, not its body, and gets
 # no record before its term is read. tlen's raw text (`nurl_str_int`) is
 # bound to a new value no slot of the graph is tied to: no emitted `new` can
 # shadow its ideal one, so the pass before the body is read rules it out.
 # main's `vec_new` is bound where its value is made (AGORA-1190), and main
-# is placed in its graph. (The view's accepted and refused records are
-# D/EmbCert.lean's examples: no function of the corpora with a view binding
-# embeds yet.)
+# is placed in its graph.
 EV="$TMP/embview"; rm -rf "$EV"; mkdir -p "$EV"
 cat > "$EV/view_len.nu" <<'EOF'
 $ `stdlib/core/string.nu`
@@ -2431,14 +2430,15 @@ EOF
 "$C" certify "$EV/view_len.nu" "${CA[@]}" > "$EV/certify.out" 2>&1; rc=$?
 "$C" verify "$EV/view_len.cert" --formal "$ROOT/formal" > "$EV/verify.out" 2>&1; vrc=$?
 ED="$EV/view_len.cert/Drops.lean"
-if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 1/4 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$EV/certify.out" \
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 2/4 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$EV/certify.out" \
     && grep -q "(.letv 2 (.view 0) " "$EV/view_len.cert/Program.lean" \
-    && grep -q "^-- not embedded: __nurl_fn.vlen: the body does not end where the function returns$" "$ED" \
+    && grep -q "^-- embedded: __nurl_fn.vlen (fn0, graph 0)$" "$ED" \
+    && grep -q "R := \[\], k0 := 1 }" "$ED" \
     && grep -q "^-- not embedded: __nurl_fn.llen: its term is a stub (def assumed)$" "$ED" \
     && grep -q "^-- not embedded: __nurl_fn.tlen: variable 2 is bound to a new value no slot of the graph makes$" "$ED" \
     && grep -q "^-- embedded: _nurl_main (fn3, graph 3)$" "$ED" \
     && ! grep -q "SK.ofStmt does not read" "$ED"; then
-    ok "Phase D: a view binding is read, a stub and a new value no slot makes are ruled out before the body is read, main is placed (AGORA-1127)"
+    ok "Phase D: vlen, its view binding read and its in parameter entered past the prelude, is placed; a stub and a new value no slot makes are ruled out before the body is read; main is placed (AGORA-1127, AGORA-1130)"
 else bad "Phase D: view binding, stub and slotless new (certify rc $rc, verify rc $vrc)"; grep "embedded" "$ED" "$EV/certify.out"; fi
 # A division's graph branches twice into a block that panics (by zero, and
 # the least value by -1), which the body's straight line never takes: the
@@ -2470,7 +2470,7 @@ quot_tamper() {  # NAME FROM TO
     if grep -q "$2" "$EQ/Drops.lean" && ! grep -q "$2" "$EV/$1.lean" \
         && ! ( cd "$ROOT/formal" && LEAN_PATH="$EV" lake env lean "$EV/$1.lean" > "$EV/$1.log" 2>&1 ) \
         && grep -q "error: Tactic \`decide\` proved that the proposition" "$EV/$1.log" \
-        && grep -q "emb0.ok P dropCFGs dropMaps 0 fn0.body = true" "$EV/$1.log" \
+        && grep -q "emb0.ok P dropCFGs dropMaps 0 fn0 = true" "$EV/$1.log" \
         && [ "$(grep -c 'error' "$EV/$1.log")" = 1 ]; then
         ok "Phase D tamper: quot's $1 is refused by the kernel (AGORA-1127)"
     else bad "Phase D tamper: quot's $1"; head -8 "$EV/$1.log"; fi

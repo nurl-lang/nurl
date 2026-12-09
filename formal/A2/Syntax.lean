@@ -1583,4 +1583,14 @@ structure Fn where
 
 abbrev Prog := List Fn
 
+/-- The callee's body inside its parameters' scopes: an `in` parameter is a
+    borrow bound for the call, a `sink` parameter an owner it drops. (Stated
+    with the syntax, not the steps, so that a Phase D certificate's check
+    reads it without them.) -/
+def wrapParams : List (PMode × Ty) → Nat → Nat → Stmt → Stmt
+  | [], _, _, s => s
+  | (.inp, _) :: ps, base, i, s => .rbind (base + i) (wrapParams ps base (i + 1) s)
+  | (.sink, _) :: ps, base, i, s => .scope (base + i) (wrapParams ps base (i + 1) s)
+  | (.inout _, _) :: ps, base, i, s => wrapParams ps base (i + 1) s
+
 end A2

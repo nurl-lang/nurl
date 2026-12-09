@@ -1185,14 +1185,6 @@ inductive BindParams : Mem → List (PMode × Ty) → List Var → Nat → Nat �
       BindParams m ps as base (i + 1) m' →
       BindParams m ((.inout b, t) :: ps) (a :: as) base i m'
 
-/-- The callee's body inside its parameters' scopes: an `in` parameter is a
-    borrow bound for the call, a `sink` parameter an owner it drops. -/
-def wrapParams : List (PMode × Ty) → Nat → Nat → Stmt → Stmt
-  | [], _, _, s => s
-  | (.inp, _) :: ps, base, i, s => .rbind (base + i) (wrapParams ps base (i + 1) s)
-  | (.sink, _) :: ps, base, i, s => .scope (base + i) (wrapParams ps base (i + 1) s)
-  | (.inout _, _) :: ps, base, i, s => wrapParams ps base (i + 1) s
-
 /-- The frame of a call's result slot `r` around the call's inside.  An
     owned result of a destructor type is a destructor frame's from the start
     (`scopeD`): once the callee has set it, a panic in the callee (a later

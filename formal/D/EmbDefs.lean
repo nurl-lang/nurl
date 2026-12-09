@@ -136,6 +136,9 @@ inductive SK where
   | letLend (x : Var) (l : Lend) (body : SK)
   | letVar (x y : Var) (body : SK)
   | scope (x : Var) (body : SK)
+  /-- an `in` parameter's scope (A2's `rbind`, AGORA-1130): a borrow bound
+      for the call, which owns nothing and leaves no exit through it -/
+  | rbind (p : Var) (body : SK)
   | ite (c : Expr) (a b : SK)
   | while (c : Expr) (body : SK)
   | letcall (x : Var) (f : Nat) (args rs : List Var) (k : SK)
@@ -166,6 +169,7 @@ def SK.stmt : SK → Stmt
   | .letLend x l s => .letv x l.rhs s.stmt
   | .letVar x y s => .letv x (.var y) s.stmt
   | .scope x s => .scope x s.stmt
+  | .rbind p s => .rbind p s.stmt
   | .ite c a b => .ite c a.stmt b.stmt
   | .while c s => .while c s.stmt
   | .letcall x f args _ k => .letcall x f args k.stmt
@@ -189,6 +193,7 @@ def SK.noMid : SK → Prop
   | .letLend _ _ s => s.noMid
   | .letVar _ _ s => s.noMid
   | .scope _ s => s.noMid
+  | .rbind _ s => s.noMid
   | .ite _ a b => a.noMid ∧ b.noMid
   | .while _ s => s.noMid
   | .letcall _ _ _ _ k => k.noMid
@@ -263,6 +268,8 @@ def SK.ofStmt (regs : Var → List Var) : Stmt → Option SK
     | some a', some b' => some (.ite c a' b')
     | _, _ => none
   | .while c s => (SK.ofStmt regs s).map (.while c)
+  | .scope x s => (SK.ofStmt regs s).map (.scope x)
+  | .rbind p s => (SK.ofStmt regs s).map (.rbind p)
   | .letcall x f args s => (SK.ofStmt regs s).map (.letcall x f args (regs x))
   | .block s => (SK.ofStmt regs s).map .block
   | .exit n => some (.exit n)
@@ -517,6 +524,12 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
   | scopeX {Γ : XS} {x : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} :
       s.noNormal = true → EmbE J P cfg own rv (XS.push x Γ) s A KA B KB →
       EmbE J P cfg own rv Γ (.scope x s) A KA C KC
+  /-- an `in` parameter's scope: no exit leaves it (A2 has none through it),
+      so its body sits inside the same blocks, and its end is a borrowing
+      slot's -/
+  | rbind {Γ : XS} {p : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
+      EmbE J P cfg own rv Γ s A KA B KB → Walk cfg B q C →
+      ShRun J KB (endOps own p) q KC → EmbE J P cfg own rv Γ (.rbind p s) A KA C KC
   | ite {Γ : XS} {c : Expr} {a b : SK} {A A1 A2 C : Nat × Nat} {K KC : SZ} :
       Walk cfg A [] A1 → EmbE J P cfg own rv Γ a A1 K C KC →
       Walk cfg A [] A2 → EmbE J P cfg own rv Γ b A2 K C KC →
@@ -729,6 +742,8 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
       if s.noNormal then embBX J P cfg own rv n (XTM.push x Γ) s e A KA B KB
       else embBX J P cfg own rv n (XTM.push x Γ) s e A KA B KB &&
         chunkB J cfg n B KB (endOps own x) q C KC
+    | .rbind p s =>
+      embBX J P cfg own rv n Γ s e A KA B KB && chunkB J cfg n B KB (endOps own p) q C KC
     | _ => false
   | Γ, s, .ite A1 A2 ea eb, A, KA, C, KC =>
     match s with

@@ -284,11 +284,20 @@ public import D.EmbCert
   `Drops.lean` records, per validated function whose body `D.Tie.SK.ofStmt` reads, what the
   extractor decides and the term does not say (`D.Tie.FnEmb`: the drop flag per variable, the
   register of an owned call result, each call's registers, the positions `D.Tie.EAE`, the end
-  and the registers), and decides `D.Tie.FnEmb.ok` against the term's body and the graph read
-  through its slot map (`D.Tie.embCfg`) with one `decide +kernel` per function;
-  `D.Tie.FnEmb.ok_sound` gives the body, its embedding (`EmbE`) to the end of a returning block
-  (`D.Tie.RetAt`: a block with no successor that returns, as `D.PathIn.ret` ends a path,
-  decided by `D.Tie.retAtB`) and the booleans `stepsK_lowered` takes. A function whose body `SK.ofStmt`
+  and the registers), and decides `D.Tie.FnEmb.ok` against what a call of the term runs and
+  the graph read through its slot map (`D.Tie.embCfg`) with one `decide +kernel` per function.
+  What a call runs is the body inside its parameters' scopes (`D.Tie.fnRun`, A2's `wrapParams`):
+  a `sink` parameter's drop at the return is that scope's end (`SK.scope`), an `in` parameter's
+  the end of a borrow (`D.Tie.SK.rbind`, lowered as a borrowing slot's end, `LowK.rbind`;
+  `D.Tie.rbindEnd_lowK` proves A2's `rbindSkip` against it). The body starts where the
+  parameters have arrived: the record's `k0` operations open the entry block (an `in`
+  parameter's `lent p`, a `sink` one's `new r; copy p r; off r`), and `D.Tie.preB` checks that
+  they are a walk from the entry whose run leaves the slots promised off there off.
+  `D.Tie.FnEmb.ok_sound` gives the body, that start, its embedding (`EmbE`) to the end of a
+  returning block (`D.Tie.RetAt`: a block with no successor that returns, as `D.PathIn.ret`
+  ends a path, decided by `D.Tie.retAtB`) and the booleans `D.Tie.stepsK_lowered_at` takes:
+  `stepsK_lowered` from that start, the frame related to the state the arrival leaves, the
+  execution found the arrival and then the body's (`D.Tie.stepsK_emb_at`). A function whose body `SK.ofStmt`
   does not read, or that nurl-cert finds no positions for, gets no such claim. A record writes
   each position's promise as masks (`D.Tie.SM`) and the entry's and the end's sets as
   `D.Tie.ofMask` of one: one numeral for Lean to read, not a list of slots.

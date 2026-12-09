@@ -612,6 +612,18 @@ theorem SK.ofStmt_sound {regs : Var → List Var} :
     intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
   | panic =>
     intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
+  | scope x s ih =>
+    intro k h
+    simp only [SK.ofStmt] at h
+    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨h1, h2⟩ := ih hs
+    exact ⟨by simp [SK.stmt, h1], h2⟩
+  | rbind p s ih =>
+    intro k h
+    simp only [SK.ofStmt] at h
+    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨h1, h2⟩ := ih hs
+    exact ⟨by simp [SK.stmt, h1], h2⟩
   | _ => intro k h; simp [SK.ofStmt] at h
 
 /-! ### From `D.ShadowEmb` -/
@@ -866,6 +878,13 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   | scope B KB q e ih =>
     intro Γ s A C KA KC h
     cases s <;> try exact (Bool.false_ne_true h).elim
+    case rbind p b =>
+      have h : (embBX J P cfg own rv n (Γ.map XT.toM) b e A KA.toM B KB &&
+          chunkB J cfg n B KB (endOps own p) q C KC.toM) = true := h
+      rw [← SM.sz_toM KB] at h
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨hw, hs⟩ := chunkB_sound h.2
+      exact .rbind (ih h.1) hw hs
     rename_i x b
     have h : (if b.noNormal then embBX J P cfg own rv n (XTM.push x (Γ.map XT.toM)) b e A KA.toM B KB
       else embBX J P cfg own rv n (XTM.push x (Γ.map XT.toM)) b e A KA.toM B KB &&
