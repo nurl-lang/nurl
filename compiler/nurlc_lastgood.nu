@@ -127953,18 +127953,24 @@ unsafe @ __dce_print_range i from i to → v {
 
 // The access on line ln, `@__nurl_fn.vec_at_loc__T(%Vec__T %v, i64 %x, …)`
 // or vec_put_loc's: part k of it (0 the Vec's type, 1 the Vec, 2 the
-// index); `` when ln is no such call.
+// index); `` when ln is no such call. The callee's `T` and the first
+// argument's must be one: a function of the program's own may be named
+// `vec_at_loc__w` and take a struct, and the guard must never read that
+// as a Vec's control block. (A type named `Vec__T` is always the Vec's
+// instance: a struct's own name may not hold `__`.)
 @ __rv_acc s ln i k → s {
     : ~ i at ( nurl_str_find ln `@__nurl_fn.vec_at_loc__` )
-    ? < at 0 { = at ( nurl_str_find ln `@__nurl_fn.vec_put_loc__` ) } {}
+    : ~ i nl 23
+    ? < at 0 { = at ( nurl_str_find ln `@__nurl_fn.vec_put_loc__` ) = nl 24 } {}
     ? < at 0 { ^ `` } {}
     : ( Slice u ) lv ( slice_of_str ln )
     : i n ( strlen ln )
     : i op ( nurl_str_find ln `(` )
-    ? < op at { ^ `` } {}
+    ? < op + at nl { ^ `` } {}
     : i p0 + op 1
     : i q0 ( __rv_name_end lv n + p0 1 )
     ? | != ( slice_byte lv p0 ) 37 != ( slice_byte lv q0 ) 32 { ^ `` } {}
+    ? ! ( seq ( nurl_str_slice ln p0 - q0 p0 ) ( nurl_str_cat `%Vec__` ( nurl_str_slice ln + at nl - - op at nl ) ) ) { ^ `` } {}
     ? == k 0 { ^ ( nurl_str_slice ln p0 - q0 p0 ) } {}
     : i p1 + q0 1
     : i q1 ( __rv_name_end lv n + p1 1 )
@@ -128273,13 +128279,15 @@ unsafe @ __dce_print_range i from i to → v {
 // Write fd, the text __ir_write_function wrote for one function (a
 // `.ctl` split writes two, AGORA-1165), to the module or split part
 // `part`: each function in it with the loops the section covers versioned
-// (__rv_fn), anything else as it is.
-@ __rv_print s fd i part → v {
+// (__rv_fn), anything else as it is. `rep`: fd starts inside its first
+// function's header, past the `define ` a split part's replica has
+// written as `define linkonce_odr ` already, so that function starts at 0.
+@ __rv_print s fd i part b rep → v {
     : i fl ( strlen fd )
     : ( Slice u ) fv ( slice_of_str fd )
     : ~ i pos 0
     : ~ i p 0
-    : ~ i st -1
+    : ~ i st ? rep 0 -1
     ~ < p fl {
         : i q ( __ha_line_end fd p fl )
         ? & & > - q p 6 < st 0 == ( slice_byte fv p ) 100 {
@@ -131010,11 +131018,14 @@ unsafe @ __ir_write_function i st i en i part → v {
     // a buffer, as it would be written to the module, and from there with
     // its loops versioned (__rv_print, AGORA-1182).
     ? & ! g_rv_cap ( __rv_wanted st en ) {
+        // (A split part's replica is written from past its `define `:
+        // __rv_print takes its first line for the header all the same.)
+        : b rep != 0 ( nurl_memmem_range ms ? < - en st 7 - en st 7 `define ` 7 )
         ( nurl_print_buf_start )
         = g_rv_cap T
         ( __ir_write_function st en part )
         = g_rv_cap F
-        ( __rv_print ( nurl_print_buf_stop ) part )
+        ( __rv_print ( nurl_print_buf_stop ) part rep )
         ^ v
     } {}
     // A program function that may borrow a Vec or String in a loop

@@ -20,7 +20,9 @@
 #  Then the program runs at -O2 and prints what it should — the guard of
 #  first_at_least fails (its bound is past the end) and the loop as it was
 #  returns in range — and a loop that shrinks its Vec as it goes is copied
-#  and still stops at the first index past the new end.
+#  and still stops at the first index past the new end. A function of the
+#  program's own named `vec_at_loc__w` is no Vec access: its loop is not
+#  copied.
 #
 #  Exit 0 iff every assertion holds.
 # ============================================================
@@ -167,6 +169,33 @@ elif build "$WORK/s.ll" "$WORK/shrink"; then
     else bad "and stops at the first index past the new end" "exit $rc: $(head -2 "$WORK/s.out" | tr '\n' ' ')"; fi
 else
     bad "the shrinking loop builds" "$(tail -3 "$WORK/build.log")"
+fi
+
+# A function of the program's own named like the Vec's access,
+# `vec_at_loc__w`, taking a struct: its calls are no Vec access, and the
+# loop over them is not copied (the guard would read the struct as a Vec's
+# control block; the IR did not verify).
+cat > "$WORK/own.nu" <<'NU'
+: W { i a i b }
+@ vec_at_loc__w W w i k s at i l i c → i { ^ + . w a k }
+
+@ main → i {
+    : W w @ W { 1 2 }
+    : ~ i k 0
+    : ~ i s 0
+    ~ < k 10 { = s + s ( vec_at_loc__w w k `x` 1 2 )  = k + k 1 }
+    ( nurl_println ( nurl_str_int s ) )
+    ^ 0
+}
+NU
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" "$WORK/own.nu") > "$WORK/o.ll" 2> "$WORK/o.err" \
+    || bad "a function named vec_at_loc__w compiles" "$(head -3 "$WORK/o.err")"
+eq "its loop is not copied" "$(cnt "$WORK/o.ll" '^loop_check_[0-9]+\.rvg:$')" 0
+if [ -z "$RUNTIME_O" ]; then :
+elif build "$WORK/o.ll" "$WORK/own"; then
+    eq "and the program prints what it should" "$("$WORK/own" 2>&1)" 55
+else
+    bad "the program with vec_at_loc__w builds" "$(tail -3 "$WORK/build.log")"
 fi
 
 [ "$fails" -eq 0 ] && { echo "vec_range_version_ir: all checks hold"; exit 0; }
