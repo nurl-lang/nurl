@@ -32990,9 +32990,12 @@ unsafe @ gen_ident i lex i syms i cg → s {
 // past every length. Answers the index as an i64. The continuation becomes
 // the current block for surrounding phi nodes. `tmpfl`: where the slice is
 // a temporary a call made (`. ( mk ) k`), its ownership bit
-// (__mb_slice_tmp_flag), else ``: the failing branch releases it before the
-// panic, as the read would have after it, so an index past the end under
-// `recover` leaks no buffer.
+// (__mb_slice_tmp_flag), else ``: the failing branch journals its buffer
+// and the panic's unwind releases it, so an index past the end under
+// `recover` leaks no buffer, and the index panic is the first one (released
+// inline, an element's destructor that panicked was, and `recover`
+// reported it — review of github#2697). A store into such a slice journals
+// it before its index (__st_tmp_journal), and passes ``.
 @ emit_slice_index_guard i syms i cg s sty s sv s idx s ity s at s tmpfl → s {
     : ~ s ix idx
     : s ill ( nurl_llty ity )
@@ -33015,7 +33018,10 @@ unsafe @ gen_ident i lex i syms i cg → s {
     ( nurl_print `, label %` ) ( nurl_print fail )
     ( nurl_print `, label %` ) ( nurl_print ok ) ( nurl_print `\n` )
     ( emit ( nurl_str_cat fail `:` ) )
-    ( __mb_slice_tmp_drop syms cg tmpfl sty sv )
+    ? != 0 ( nurl_str_len tmpfl ) {
+        ( __udrop_release_tmp syms sty )
+        ( __slice_buf_journal_if cg tmpfl sty sv )
+    } {}
     : s what ( emit_deferred_cstr cg `slice length` )
     : s where ( emit_deferred_cstr cg at )
     // (an unsigned index is reported as its type reads it: a u64 of
@@ -62490,7 +62496,9 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     ? | == tt TT_INT == tt TT_BOOL { ^ T } {}
     ? | != tt TT_DOT ! ( is_ident_tok ( nurl_lex_peek_type lex ) ) { ^ F } {}
     : i t2 ( nurl_lex_peek2_type lex )
-    : s bty ( nurl_llty ( nurl_sym_get syms ( nurl_lex_peek_val lex ) ) )
+    : s bty0 ( nurl_llty ( nurl_sym_get syms ( nurl_lex_peek_val lex ) ) )
+    // (A pointer to a slice is read through as the slice is.)
+    : s bty ? != 0 ( nurl_str_ends bty0 `*` ) ( nurl_str_slice bty0 0 - ( nurl_str_len bty0 ) 1 ) bty0
     ? ( mem_is_slice_ty bty ) {
         ? == t2 TT_INT { ^ T } {}
         ? ! ( is_ident_tok t2 ) { ^ F } {}
@@ -62501,7 +62509,7 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     // code as a name's may: quiet only where its type's drop runs none —
     // the field's own type where its name says which, the whole value's
     // otherwise. Through a pointer too.)
-    : s sty ? != 0 ( nurl_str_ends bty `*` ) ( nurl_str_slice bty 0 - ( nurl_str_len bty ) 1 ) bty
+    : s sty bty
     ? == t2 TT_INT { ^ ! ( __drop_runs_code sty ) } {}
     ? ! ( is_ident_tok t2 ) { ^ F } {}
     : s ft ( __ty_field_lty sty ( nurl_lex_peek2_val lex ) )
@@ -90586,10 +90594,19 @@ unsafe @ __replaces_note_io i syms s name s field → v {
 // its index and its value are evaluated: journaled by its buffer, on the
 // runs it is the caller's (`fl`), so a panic in either releases it under a
 // `recover` (AGORA-1189, review of github#2697). Its release after the
-// store, or before the index check panics, frees the buffer, and that
-// ends the registration (nurl_free).
+// store frees the buffer, and that ends the registration (nurl_free); a
+// failed index check leaves it to the panic's unwind.
 @ __st_tmp_journal i syms i cg s fl s pt s pv → v {
     ? == 0 ( nurl_str_len fl ) { ^ v } {}
+    : s done ( __slice_buf_journal_if cg fl pt pv )
+    // (the block the index and value go on in: a short-circuit `&` or
+    // `|` there names it as its phi's predecessor)
+    ( nurl_sym_def syms `__cur_lbl__` done )
+}
+
+// Slice value `pv` (type `pt`)'s buffer journaled where `fl` holds (an
+// i1, or `true`): the label the code goes on at.
+@ __slice_buf_journal_if i cg s fl s pt s pv → s {
     : s done ( nurl_cg_lbl cg `st_tmp_jdone` )
     ? ! ( seq fl `true` ) {
         : s push ( nurl_cg_lbl cg `st_tmp_jpush` )
@@ -90604,9 +90621,7 @@ unsafe @ __replaces_note_io i syms s name s field → v {
     ( mem_journal_push_slice_buf cg pt pv raw )
     ( nurl_print `  br label %` ) ( nurl_print done ) ( nurl_print `\n` )
     ( emit ( nurl_str_cat done `:` ) )
-    // (the block the index and value go on in: a short-circuit `&` or
-    // `|` there names it as its phi's predecessor)
-    ( nurl_sym_def syms `__cur_lbl__` done )
+    ^ done
 }
 
 // The value of a store into a slice a call made, `= . ( mk ) k v`: the
@@ -90770,7 +90785,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             // closure's environment copy) made first would leak if the
             // check panics and a recover catches it. The slice, and so
             // its length, is already read, so the value cannot move it.
-            : s idx64 ( emit_slice_index_guard syms cg pt pv ( nurl_str_int idx ) `i64` __si_at __st_fl )
+            : s idx64 ( emit_slice_index_guard syms cg pt pv ( nurl_str_int idx ) `i64` __si_at `` )
             : i __es_tt ( nurl_lex_type lex )
             : s __es_v ( nurl_str_cat ( nurl_lex_val lex ) `` )
             : i __es_l ( nurl_lex_line lex )
@@ -90822,7 +90837,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             // closure's environment copy) made first would leak if the
             // check panics and a recover catches it. The slice, and so
             // its length, is already read, so the value cannot move it.
-            : s idx64 ( emit_slice_index_guard syms cg pt pv idx_val idx_type __si_at __st_fl )
+            : s idx64 ( emit_slice_index_guard syms cg pt pv idx_val idx_type __si_at `` )
             : i __es_tt ( nurl_lex_type lex )
             : s __es_v ( nurl_str_cat ( nurl_lex_val lex ) `` )
             : i __es_l ( nurl_lex_line lex )
@@ -121573,8 +121588,13 @@ unsafe @ __jpb_note i cg s up → v {
     // field named by a binding is the literal's own where it was copied,
     // and journaled on those runs — __fj_pend, review of github#2697.)
     ( nurl_sym_def g_impl_name_syms `fldcopy##` cond )
-    // An option / result: copy the side its tag says is there.
-    ? != 0 ( nurl_str_starts ty `{ i1, ` ) { ^ ( mem_emit_cloneif_wrap cg ty val cond ) } {}
+    // An option / result: copy the side its tag says is there. (Its sides'
+    // copies record their own conditions: the wrap's is the one made.)
+    ? != 0 ( nurl_str_starts ty `{ i1, ` ) {
+        : s wr ( mem_emit_cloneif_wrap cg ty val cond )
+        ( nurl_sym_def g_impl_name_syms `fldcopy##` cond )
+        ^ wr
+    } {}
     : s m ( __drop_mangle ty )
     ( __clone_request ty )
     : s ll ( nurl_llty ty )

@@ -97,7 +97,10 @@
   This holds for a struct literal's fields too. A struct literal's field
   named by a binding is journaled too on the runs the literal copied the
   binding's value (`@ P { s . xs k }`, `s` a borrowed String, leaked the
-  copy); a value moved in stays its binding's until the `}` (probes
+  copy, and so did a borrowed result's copy, whose sides' copies hid the
+  condition it was made on); a value moved in stays its binding's until
+  the `}` (probes
+  `tools/fuzz/holes/struct_literal_field_copied_from_a_borrowed_result_before_a_checked_read_under_recover_runs_clean.nu`,
   `tools/fuzz/holes/struct_literal_field_copied_from_a_borrowed_name_before_a_checked_read_under_recover_runs_clean.nu`,
   `tools/fuzz/holes/literal_element_copied_through_a_handle_clone_that_panics_under_recover_runs_clean.nu`,
   `tools/fuzz/holes/slice_literal_element_made_before_a_checked_read_under_recover_runs_clean.nu`).
@@ -175,7 +178,13 @@
   elements. A store into a slice of closures now releases the
   environment of the closure it replaces; it was overwritten and leaked
   (already so on main). A slice of a zero-size type with a `% Drop`
-  runs that drop once per element, as the plain loop did. A read out of a
+  runs that drop once per element, as the plain loop did. An index past
+  the end of a call's slice is the first panic: the failing check leaves
+  the slice to the panic's unwind instead of releasing it first, where an
+  element's destructor that panicked was the panic `recover` reported
+  (probe
+  `tools/fuzz/holes/index_panic_past_a_call_s_slice_whose_element_destructor_panics_is_the_first_panic_runs_clean.nu`).
+  A read out of a
   call's slice, a store into one, and a failed index check on one now
   show the destructors the slice's release runs to the borrow check, as
   a struct temporary's release does. A slice of elements that run no
