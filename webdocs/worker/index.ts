@@ -22,6 +22,8 @@ const HOME_LINKS = [
   '</.well-known/mcp/server-card.json>; rel="describedby"; type="application/json"',
   '</.well-known/agent-skills/index.json>; rel="describedby"; type="application/json"',
   '</llms.txt>; rel="describedby"; type="text/plain"',
+  '</.well-known/ard.json>; rel="ard"; type="application/ai-catalog+json"',
+  '</auth.md>; rel="describedby"; type="text/markdown"',
   '</docs>; rel="service-doc"; type="text/html"',
   '</index.md>; rel="alternate"; type="text/markdown"',
 ].join(', ');
@@ -77,7 +79,9 @@ function withHeaders(response: Response, headers: Record<string, string>, append
 async function serveMarkdown(request: Request, env: Env, asset: string, canonical: string): Promise<Response | null> {
   const url = new URL(request.url);
   const res = await env.ASSETS.fetch(new Request(new URL(asset, url), { method: request.method, headers: request.headers }));
-  if (!res.ok) return null;
+  // 304 (the client's cached copy is current) is a success too; only a
+  // missing twin falls back to the HTML path.
+  if (!res.ok && res.status !== 304) return null;
   return withHeaders(res, {
     'Content-Type': 'text/markdown; charset=utf-8',
     Vary: 'Accept',

@@ -3,7 +3,8 @@
 # Every crawler, search engine and AI agent alike, may read every page.
 # Agents: /llms.txt is the index, /llms-full.txt every doc page in one
 # file, and any page answers `Accept: text/markdown` with its Markdown.
-# The NURL MCP server is described at /.well-known/mcp/server-card.json.
+# The NURL MCP server is described at /.well-known/mcp/server-card.json;
+# all agent resources at /.well-known/ard.json; credentials at /auth.md.
 #
 # Content signals (https://contentsignals.org/): search, AI answers
 # (ai-input) and model training (ai-train) are all allowed. NURL is
@@ -36,3 +37,6 @@ Content-Signal: search=yes, ai-input=yes, ai-train=yes
 Allow: /
 
 Sitemap: https://nurl-lang.org/sitemap.xml
+
+# Agentic Resource Discovery: the project's agent-usable resources.
+Agentmap: https://nurl-lang.org/.well-known/ard.json

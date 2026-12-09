@@ -43,6 +43,9 @@ Agent Readiness checks, https://isitagentready.com):
 | `/.well-known/api-catalog` | `app/.well-known/api-catalog` | RFC 9727 catalog of the playground API, the MCP server and the registry API |
 | `/.well-known/mcp/server-card.json` | `app/.well-known/mcp/…` | MCP Server Card for `https://play.nurl-lang.org/mcp` |
 | `/.well-known/agent-skills/index.json` | `app/.well-known/agent-skills/…` | Agent Skills index; the skill itself is `public/.well-known/agent-skills/nurl/SKILL.md` (digest computed at build) |
+| `/.well-known/ard.json`, `/.well-known/ai-catalog.json` | `app/.well-known/ard.json`, `lib/ard.ts` | Agentic Resource Discovery / AI Catalog entries: MCP server, skill, OpenAPI, docs, registry |
+| `/auth.md` | `public/auth.md` | What needs no credentials, and how an agent gets a registry publish token |
+| WebMCP tools | `lib/webmcp.ts` (inlined by `app/layout.tsx`) | `search_nurl_docs`, `read_nurl_doc`, `list_nurl_docs`, `get_nurl_toolchain_setup` for in-browser agents |
 
 The Worker (`worker/index.ts`) runs only for the paths in `wrangler.jsonc`'s
 `assets.run_worker_first`; everything else is served straight from the
