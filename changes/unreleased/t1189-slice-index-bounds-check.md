@@ -8,7 +8,8 @@
   with the slice's length first, and an index past it, or below 0, panics
   with the same message as `slice_at`: `index out of bounds at
   file:line:col: the index is 9 but the slice length is 3`. The panic is
-  recoverable. A narrower index type is widened to i64 by its own
+  recoverable where `recover` is: on WASI, which has no `recover`, it
+  ends the program, as every panic there does. A narrower index type is widened to i64 by its own
   signedness before the comparison. A loop bounded by the slice's own
   length (`~ < k . s length { … . s k … }`) keeps no check at -O2: LLVM
   proves the index in range and the loop vectorises as before
@@ -87,7 +88,10 @@
   literal now journals its elements made so far before an element that
   may panic, as a struct literal journals its fields, and ends those
   registrations once the buffer holds them. A literal whose later
-  elements are names and constants journals nothing (probe
+  elements are names and constants journals nothing, unless dropping a
+  name's value may run code of the program's own: a borrowed one is
+  copied in, and copying a library handle runs the library's `clone`,
+  which may panic. This holds for a struct literal's fields too (probe
   `tools/fuzz/holes/slice_literal_element_made_before_a_checked_read_under_recover_runs_clean.nu`).
 - **A slice literal's element read out of a call's slice is copied
   once** (AGORA-1189). `[String | . ( mks ) z ]` copied the String out of

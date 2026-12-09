@@ -62455,8 +62455,14 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 // slice's element at an index binding (`. xs k`): it is checked against
 // the slice's length and panics past it (AGORA-1189); its `ptr` and
 // `length` are reads. Not an index written as an expression (`. p ( g )`).
+// Not a name whose value's drop may run code of the program's own
+// (__drop_runs_code): a borrowed one is copied in, and the copy of a
+// library handle runs the library's own `clone`, code that may panic (the
+// clone graph runs no other code, and running out of memory aborts) —
+// review of github#2697.
 @ __agg_field_quiet i lex i syms i tt → b {
-    ? | | ( is_ident_tok tt ) == tt TT_INT == tt TT_BOOL { ^ T } {}
+    ? ( is_ident_tok tt ) { ^ ! ( __drop_runs_code ( nurl_llty ( nurl_sym_get syms ( nurl_lex_val lex ) ) ) ) } {}
+    ? | == tt TT_INT == tt TT_BOOL { ^ T } {}
     ? | != tt TT_DOT ! ( is_ident_tok ( nurl_lex_peek_type lex ) ) { ^ F } {}
     : i t2 ( nurl_lex_peek2_type lex )
     ? == t2 TT_INT { ^ T } {}
