@@ -30,14 +30,20 @@
   `inout` parameter that can hold a view records nothing (probes
   `tools/fuzz/holes/inout_holder_viewing_a_callee_local_then_a_slice_index_past_the_end.nu`,
   `…_slice_store_past_the_end.nu`, `…_division_by_zero.nu`).
-- **A slice store past the end makes no value before its check**
-  (AGORA-1189, review of github#2697). `= . s k v` made the stored value
-  first, a fresh `String` or a closure's environment copy, and checked `k`
-  after. When the check panicked and a `recover` caught it, nothing owned
-  the value and it leaked. The index is now checked before the value is
-  made. The slice and its length are read before that, so the value cannot
-  change them (probe
+- **A slice store checks its index before it makes the value** (AGORA-1189,
+  review of github#2697). `= . s k v` used to make the value, a fresh
+  `String` or a closure's environment copy, and write it with no index
+  check at all, past the end of the slice. The new check comes first: the
+  slice and its length are read, then `k` is checked, and only then is the
+  value made. So a panic there under `recover` owns no value yet (probe
   `tools/fuzz/holes/slice_store_past_the_end_of_a_fresh_string_or_a_closure_under_recover_runs_clean.nu`).
+- **A slice a call made is released after a store into it** (AGORA-1189,
+  review of github#2697). `= . ( mk ) k v` left the slice `mk` made to no
+  one, so it leaked on every run, with an index in range too. The store
+  now reads whether the slice is the caller's before the index, as a read
+  of one does, releases it after writing, and releases it before the panic
+  when the index check fails (probe
+  `tools/fuzz/holes/slice_made_by_a_call_stored_into_in_range_and_past_the_end_under_recover_runs_clean.nu`).
 - **A literal's fields made before a checked slice read are released when
   it panics** (AGORA-1189, review of github#2697). A struct literal
   journals the fields it has made before a field whose expression may
@@ -49,6 +55,11 @@
   may panic. A slice's `ptr` and `length`, a numbered field and a named
   field are still read without journaling (probe
   `tools/fuzz/holes/struct_literal_field_after_a_fresh_string_reads_a_slice_past_the_end_under_recover_runs_clean.nu`).
+  A field read the literal holds a copy of, or took over, is the
+  literal's own too: `@ P { . ( mks ) 0 . xs k }` copies a String out of
+  the slice `mks` made, and that String now waits in the literal's journal
+  as a call's value does, so the panic of `. xs k` releases it (probe
+  `tools/fuzz/holes/struct_literal_field_read_out_of_a_call_s_slice_before_a_checked_read_under_recover_runs_clean.nu`).
 - **An unsigned index past the end is reported as its type reads it**
   (AGORA-1189, review of github#2697). The check rejected a `u64` index of
   2^64 - 1 correctly, but the message said "the index is -1". An index of

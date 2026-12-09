@@ -87575,11 +87575,19 @@ inline @ gen_field_store i lex i syms i cg → s {
     // g_place_want. The store below GEPs from the binding's `__ptr`.)
     = g_place_got ``
     ? & ! nested != 0 ( nurl_str_len obj_name ) { = g_place_want ( __place_field_ok syms obj_name ( nurl_lex_peek_val lex ) ) } {}
+    : i __st_tt ( nurl_lex_type lex )
     : s pv ? nested ( gen_nested_lvalue_addr lex syms cg )
     ( gen_expr lex syms cg )  // pointer/aggregate value
     = g_place_want 0
     = g_place_got ``
     : s pt ( nurl_get_last_type )  // LLVM type, e.g. "%Node*", "i64*", "{ T*, i64 }", or "%Pair"
+    // (AGORA-1189: a slice a call made, `= . ( mk ) k v`, is a temporary
+    // of this statement's: whether it is the caller's, read now, before
+    // the index — a call there would answer instead — so the store
+    // releases it after writing, and the index check before panicking,
+    // as a read of it does (__mb_slice_tmp_flag). Left to no one, the
+    // slice leaked on every run.)
+    : s __st_fl ? & ! nested == __st_tt TT_LPAREN ( __mb_slice_tmp_flag syms cg __st_tt `` T pt ) ``
     ? != 0 g_core_live { ( core_store_elem syms pt lex ) } {}
     // A write through a pointer into a parameter's storage changes that
     // parameter (the mutation summary; raw provenance).
@@ -87632,7 +87640,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             // closure's environment copy) made first would leak if the
             // check panics and a recover catches it. The slice, and so
             // its length, is already read, so the value cannot move it.
-            : s idx64 ( emit_slice_index_guard syms cg pt pv ( nurl_str_int idx ) `i64` __si_at `` )
+            : s idx64 ( emit_slice_index_guard syms cg pt pv ( nurl_str_int idx ) `i64` __si_at __st_fl )
             : i __es_tt ( nurl_lex_type lex )
             : s __es_v ( nurl_str_cat ( nurl_lex_val lex ) `` )
             : i __es_l ( nurl_lex_line lex )
@@ -87664,6 +87672,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             ( nurl_print `, ` ) ( nurl_print ( nurl_llty elem_ty ) )
             ( nurl_print `* ` ) ( nurl_print gep ) ( emit_dbg_line_eol bck_line )
             ( mem_ff_putback_done syms cg )
+            ( __mb_slice_tmp_drop cg __st_fl pt pv )
             ^ rhs
         }
         { : s idx_val ( gen_expr lex syms cg )
@@ -87682,7 +87691,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             // closure's environment copy) made first would leak if the
             // check panics and a recover catches it. The slice, and so
             // its length, is already read, so the value cannot move it.
-            : s idx64 ( emit_slice_index_guard syms cg pt pv idx_val idx_type __si_at `` )
+            : s idx64 ( emit_slice_index_guard syms cg pt pv idx_val idx_type __si_at __st_fl )
             : i __es_tt ( nurl_lex_type lex )
             : s __es_v ( nurl_str_cat ( nurl_lex_val lex ) `` )
             : i __es_l ( nurl_lex_line lex )
@@ -87714,6 +87723,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             ( nurl_print `, ` ) ( nurl_print ( nurl_llty elem_ty ) )
             ( nurl_print `* ` ) ( nurl_print gep ) ( emit_dbg_line_eol bck_line )
             ( mem_ff_putback_done syms cg )
+            ( __mb_slice_tmp_drop cg __st_fl pt pv )
             ^ rhs
         }
     }
@@ -92155,7 +92165,12 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // it to nobody (Agora #642 item 3). Where a field follows, it waits
         // in __fj_pend for a field that may panic, and is journaled from
         // there until the `}`.
-        ? & & & != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RBRACE ! ( seq actual_fval `zeroinitializer` ) | | == fld_first_tt TT_LPAREN == fld_first_tt TT_AT == fld_first_tt TT_BACKSLASH {
+        // (…and a field read, `. ( mks ) 0` or `. h s`, which the literal
+        // holds a copy of, or took over, by now: its own, unless it is
+        // kept lent as it is (`__lm_l`). Left out, a String cloned out of a
+        // call's slice leaked when a later field's index check panicked —
+        // AGORA-1189, review of github#2697.)
+        ? & & & != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RBRACE ! ( seq actual_fval `zeroinitializer` ) | | | == fld_first_tt TT_LPAREN == fld_first_tt TT_AT == fld_first_tt TT_BACKSLASH == fld_first_tt TT_DOT {
             ? ! ( seq __lm_l `1` ) {
                 = __fj_pend ( nurl_str_cat4 __fj_pend actual_fty `\t` ( nurl_str_cat actual_fval `\n` ) )
             } {}
