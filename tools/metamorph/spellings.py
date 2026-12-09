@@ -122,9 +122,13 @@ CLASSES = [
         # moved value … may share its buffer with …", reported by default.)
         # (Under the ownership rules a callee's result that may be its
         # argument is a borrow of it: releasing it is "… is a borrow".)
+        # (The ownership engine decides by default and words a use after
+        # a move, on every path or on some, "… is used after it was
+        # moved"; --walk-decides gives the walk's wording above.)
         "expect_msg": ["use of moved value", "may already be freed",
                        "its value was stored into an owner",
-                       "use of possibly-moved value", "is a borrow"],
+                       "use of possibly-moved value", "is a borrow",
+                       "is used after it was moved"],
         "spellings": {
             # Covered as of #899.
             "let-alias": prog(
@@ -157,13 +161,10 @@ CLASSES = [
                 "    : ( Vec i ) b ?? c { 1 → a _ → ( vec_new [i] ) }\n"
                 "    ( vec_free [i] b )\n"
                 "    ( vec_free [i] a )"),
-            "callee-returns-arg": prog(
-                "    : ( Vec i ) a ( vec_new [i] )\n"
-                "    : ( Vec i ) b ( pick a 1 )\n"
-                "    ( vec_free [i] b )\n"
-                "    ( vec_free [i] a )",
-                extra="@ pick ( Vec i ) a i f → ( Vec i ) "
-                      "{ ^ ? > f 0 a ( vec_new [i] ) }\n"),
+            # (A callee that may hand back its argument, `pick`, is no
+            # second name: its result keeps the call's own answer of
+            # whether it lent, and releasing it releases a copy when it
+            # did. The runtime class lent-result-released checks that.)
             "wrapper-plain": prog(
                 "    : ( Vec i ) a ( vec_new [i] )\n"
                 "    ( dispose a )\n"
@@ -264,7 +265,8 @@ CLASSES = [
                "h212/h213). The view is followed on the borrow walk, so "
                "each spelling hands it to the mutator a different way.",
         "expect": REJECT_DEFAULT,
-        "expect_msg": ["an Arc's payload is frozen once made"],
+        "expect_msg": ["an Arc's payload is frozen once made",
+                       "is inside what an Arc shares"],
         "spellings": {
             "inline-push": prog(
                 "    : ( Vec i ) d ( vec_new [i] )\n"
@@ -391,7 +393,8 @@ CLASSES = [
                "the double-free class: nothing frees twice here, the "
                "buffer is simply gone by the time it is used.",
         "expect": REJECT_DEFAULT,
-        "expect_msg": ["use of moved value", "may already be freed"],
+        "expect_msg": ["use of moved value", "may already be freed",
+                       "is used after it was moved"],
         "spellings": {
             "read-len": prog(
                 "    : ( Vec i ) a ( vec_new [i] )\n"
@@ -446,7 +449,8 @@ CLASSES = [
                "which is what definition order used to decide.",
         "expect": REJECT_STRICT,
         "expect_msg": ["use of moved value", "may already be freed",
-                       "use of possibly-moved value", "is a borrow"],
+                       "use of possibly-moved value", "is a borrow",
+                       "is used after it was moved"],
         "spellings": {
             "sink-above": prog(
                 "    : ( Vec i ) v ( vec_new [i] )\n"
@@ -479,7 +483,8 @@ CLASSES = [
                "iteration the buffer is already gone (docs/MEMORY.md "
                "§2.6). The documented exemptions live in `controls`.",
         "expect": REJECT_DEFAULT,
-        "expect_msg": ["use of moved value", "may already be freed"],
+        "expect_msg": ["use of moved value", "may already be freed",
+                       "is used after it was moved"],
         "spellings": {
             "while-loop": prog(
                 "    : ( Vec i ) a ( vec_new [i] )\n"
@@ -1468,7 +1473,9 @@ CLASSES = [
         "expect": REJECT_DEFAULT,
         "expect_msg": ["frees it when it runs",
                        "this returns a view of",
-                       "by a closure that may outlive this frame"],
+                       "by a closure that may outlive this frame",
+                       "is used after it was moved", "holds a view of",
+                       "hands back a view into a 'sink' parameter"],
         "spellings": {
             # A closure that may leave its frame takes the capture over
             # when it is made: the frame cannot use it after (h241–h243).
@@ -2097,6 +2104,34 @@ GUARD = ("@ guard ( @ v ) cl → v {\n"
          "    ?? r { T _ → {}  F p → ( panic_info_free p ) }\n}\n")
 
 RUNTIME_CLASSES = [
+    {
+        "name": "lent-result-released",
+        "severity": "memory-unsafety",
+        "doc": "A callee that may hand back its argument (`pick a 1`): the "
+               "binding of its result keeps the call's answer of whether "
+               "it lent, and releasing it releases a copy when it did. The "
+               "argument is released once, by its owner, and still holds "
+               "what it held in between.",
+        "spellings": {
+            "callee-returns-arg": prog(
+                "    : ( Vec i ) a ( vec_new [i] )\n"
+                "    ( vec_push [i] a 7 )\n"
+                "    : ( Vec i ) b ( pick a 1 )\n"
+                "    ( vec_free [i] b )\n"
+                "    ( nurl_println_int ( vec_len [i] a ) )\n"
+                "    ( vec_free [i] a )",
+                extra="@ pick ( Vec i ) a i f → ( Vec i ) "
+                      "{ ^ ? > f 0 a ( vec_new [i] ) }\n"),
+            "callee-returns-fresh": prog(
+                "    : ( Vec i ) a ( vec_new [i] )\n"
+                "    ( vec_push [i] a 7 )\n"
+                "    : ( Vec i ) b ( pick a 0 )\n"
+                "    ( vec_free [i] b )\n"
+                "    ( vec_free [i] a )",
+                extra="@ pick ( Vec i ) a i f → ( Vec i ) "
+                      "{ ^ ? > f 0 a ( vec_new [i] ) }\n"),
+        },
+    },
     {
         "name": "panic-reclaim",
         "severity": "leak",

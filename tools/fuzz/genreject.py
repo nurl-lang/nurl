@@ -36,7 +36,9 @@ import random
 # ── violation cores ───────────────────────────────────────────────────
 #
 # Each core is a body that is a definite ownership violation wherever it is
-# placed, and the marker its diagnostic must contain. `n` makes every binding
+# placed, and the marker its diagnostic must contain. The marker is the
+# default checker's wording: the ownership engine's, which decides unless
+# --walk-decides is given. `n` makes every binding
 # unique so nesting two cores, or a core beside a context's own bindings,
 # cannot collide.
 
@@ -49,7 +51,7 @@ def core_alias_double_free(n):
         f": ( Vec i ) b{n} a{n}",
         f"( vec_free [i] a{n} )",
         f"( vec_free [i] b{n} )",
-    ], "use of moved value")
+    ], "is used after it was moved")
 
 
 def core_same_binding_double_free(n):
@@ -58,7 +60,7 @@ def core_same_binding_double_free(n):
         f": ( Vec i ) a{n} ( vec_new [i] )",
         f"( vec_free [i] a{n} )",
         f"( vec_free [i] a{n} )",
-    ], "use of moved value")
+    ], "is used after it was moved")
 
 
 def core_use_after_move(n):
@@ -69,7 +71,7 @@ def core_use_after_move(n):
         f": i n{n} ( vec_len [i] a{n} )",
         f"( vec_free [i] b{n} )",
         f"( nurl_print ( nurl_str_int n{n} ) )",
-    ], "use of moved value")
+    ], "is used after it was moved")
 
 
 def core_string_double_free(n):
@@ -80,7 +82,7 @@ def core_string_double_free(n):
         f": String t{n} s{n}",
         f"( string_free s{n} )",
         f"( string_free t{n} )",
-    ], "use of moved value")
+    ], "is used after it was moved")
 
 
 def core_loop_carried_free(n):
@@ -92,7 +94,7 @@ def core_loop_carried_free(n):
         f"    ( vec_free [i] a{n} )",
         f"    = k{n} + k{n} 1",
         "}",
-    ], "use of moved value")
+    ], "is used after it was moved")
 
 
 def core_iter_invalidation(n):
@@ -131,7 +133,7 @@ def core_read_after_store(n):
         f": Hold{n} h{n} @ Hold{n} {{ a{n} }}",
         f"( vec_free [i] . h{n} items )",
         f"( nurl_print ( nurl_str_int ( vec_len [i] a{n} ) ) )",
-    ], "its value was moved into")
+    ], "is used after it was moved")
 
 
 def core_elem_borrow_after_free(n):
@@ -186,7 +188,7 @@ def core_payload_of_lent_option(n):
         f": String s{n} ( string_from `owned by the caller {n}, on the heap` )",
         f"( eat{n} @ ?String {{ T s{n} }} )",
         f"( nurl_print ( string_data s{n} ) )",
-    ], "is a borrow")
+    ], "is used after it was moved")
 
 
 def core_kept_closure_capture(n):
@@ -200,7 +202,7 @@ def core_kept_closure_capture(n):
         f"( keep{n} kp{n} \\ → v {{ ( nurl_print ( string_data t{n} ) ) }} )",
         f"( string_free t{n} )",
         f"?? ( vec_get [Job{n}] . kp{n} jobs 0 ) {{ T j{n} → {{ : ( @ v ) g{n} . j{n} f ( g{n} ) }} F → {{}} }}",
-    ], "may hold a closure")
+    ], "holds a view of")
 
 
 def core_lit_nested_moved_twice(n):
@@ -229,7 +231,7 @@ def core_lit_handoff_kept(n):
         f": String t{n} ( string_from `kept twice {n}, a heap string` )",
         f": Tk{n} w{n} @ Tk{n} {{ t{n} ( wrap{n} t{n} ) }}",
         f"( nurl_print ( string_data . w{n} a ) )",
-    ], "and handed on by field 2 as well")
+    ], "is used after it was moved")
 
 
 CORES = [
