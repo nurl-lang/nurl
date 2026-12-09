@@ -61,6 +61,8 @@ theorem _root_.A2.WFv.leaf_noArc {τ : Ty} {v : Val} (hw : WFv τ v) (h : τ.has
   | lk => simp [Ty.hasArc] at h
   | cell => simp [Ty.hasArc] at h
   | dtor _ _ ih => exact ih h hs
+  | mus _ ih => mu_ih; exact ih h hs
+  | mup _ ih => mu_ih; exact ih h hs
 
 /-- **A tree of a type that holds no share and no view refers to no block**:
     no share, no handle into a payload, no view (`Refers`). -/
@@ -134,6 +136,8 @@ theorem _root_.A2.ArcIn.guard_hasGuard {σ : Ty} {T : Val} {u : Ty} {k : Nat} {p
     cases hw with
     | pkg hwe hq => exact hq.fn_hasGuard (ih hwe hu) _
   | dtor _ ih => cases hw with | dtor _ hw' => exact ih hw' hu
+  | mus _ ih => mu_ih; cases hw with | mus hw' => exact ih hw' hu
+  | mup _ ih => mu_ih; cases hw with | mup hw' => exact ih hw' hu
 
 /-- A well-formed tree holds no handle into a payload (`Val.href` is no
     tree of any type). -/
@@ -149,6 +153,8 @@ theorem _root_.A2.WFv.not_href {τ : Ty} {v : Val} (hw : WFv τ v) {c : Nat} : �
   | inr _ ih => intro h; cases h with | inr h => exact ih h
   | pkg _ _ ih => intro h; cases h with | pkg h => exact ih h
   | dtor _ _ ih => exact ih
+  | mus _ ih => mu_ih; exact ih
+  | mup _ ih => mu_ih; exact ih
   | _ => intro h; cases h
 
 /-- **Agora #837: a tree of a type that holds no read guard and no view

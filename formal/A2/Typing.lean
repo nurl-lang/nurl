@@ -163,6 +163,9 @@ def rootKind (t : Ty) (k : Kind) : Kind :=
   | .sum _ _, .self => .view
   | .fn _ _, .self => .view
   | .dtor _ _, .self => .view   -- A2-drop.3: a destructor value is lent as a struct is
+  | .mus _ _, .self => .view   -- AGORA-1187: so is a recursive enum's or struct's
+  | .mup _ _, .self => .view
+  | .rv, .self => .view
   | _, k => k
 
 /-- A root lends in the way asked, or (a whole struct, view or closure) as a view. -/
@@ -785,6 +788,9 @@ def elemE (y : Var) (E : Entry) : Ty → Entry
   | .cell t => ⟨.cell t, .bor, true, derive y E .inner, E.held, false, false, false, false⟩
   | .dtor f t => ⟨.dtor f t, .bor, true, derive y E .inner, E.held, false, false, false, false⟩
   | .rguard t => ⟨.rguard t, .bor, true, derive y E .inner, E.held, false, false, false, false⟩
+  | .mus a b => ⟨.mus a b, .bor, true, derive y E .inner, E.held, false, false, false, false⟩
+  | .mup a b => ⟨.mup a b, .bor, true, derive y E .inner, E.held, false, false, false, false⟩
+  | .rv => ⟨.rv, .bor, true, derive y E .inner, E.held, false, false, false, false⟩
 
 /-- An element moved out of `y` by `vec_pop`: an element `Vec` or struct is
     owned. -/
@@ -798,6 +804,9 @@ def popE (y : Var) (E : Entry) : Ty → Entry
   | .cell t => ⟨.cell t, .own, true, [], E.held, false, false, false, false⟩
   | .dtor f t => ⟨.dtor f t, .own, true, [], E.held, false, false, false, false⟩
   | .rguard t => ⟨.rguard t, .own, true, [], E.held, false, false, false, false⟩
+  | .mus a b => ⟨.mus a b, .own, true, [], E.held, false, false, false, false⟩
+  | .mup a b => ⟨.mup a b, .own, true, [], E.held, false, false, false, false⟩
+  | .rv => ⟨.rv, .own, true, [], E.held, false, false, false, false⟩
   | t => elemE y E t
 
 /-- Agora #607: what moves out of a drained `Vec` is owned, at its own type. -/
@@ -3127,6 +3136,15 @@ theorem hasFn_holdsView {t : Ty} (h : t.hasFn = true) : t.holdsView = true := by
   | cell t ih => exact ih h
   | dtor _ t ih => exact ih h
   | rguard t ih => exact ih h
+  | mus a b iha ihb =>
+    simp only [Ty.hasFn, Bool.or_eq_true] at h
+    simp only [Ty.holdsView, Bool.or_eq_true]
+    exact h.imp iha ihb
+  | mup a b iha ihb =>
+    simp only [Ty.hasFn, Bool.or_eq_true] at h
+    simp only [Ty.holdsView, Bool.or_eq_true]
+    exact h.imp iha ihb
+  | rv => cases h
 
 /-- A3.5b: the environment of a Send closure (its type's `q` is not `any`)
     holds no view, so no closure that holds bindings by name, and the closure

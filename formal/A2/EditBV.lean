@@ -335,6 +335,8 @@ theorem WFv.node_holdsView {τ : Ty} {T : Val} (hw : WFv τ T) {u : Ty} {c d : N
         | any => rfl
         | _ => have := ih hsx; rw [(hq.send rfl).1] at this; cases this
   | dtor _ _ ih => exact ih hs
+  | mus _ ih => mu_ih; exact ih hs
+  | mup _ ih => mu_ih; exact ih hs
 
 /-- A view the rewritten tree stores is one the old tree stored, or one that
     the replacement stores and the hole did not (`Q`). -/
@@ -359,6 +361,8 @@ theorem NSE_viewIn' {n n' T T' : Val} (hr : Repl n n' T T') {Q : Ty → Val → 
             · exact Or.inr h1
           · exact Or.inl (ViewIn.child (List.mem_append_right _ (List.mem_cons_of_mem _ hx)) hin')
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | fst _ ih =>
     intro τ s v hw h hin
     peel_dtor τ τ' hnd hw
@@ -368,6 +372,8 @@ theorem NSE_viewIn' {n n' T T' : Val} (hr : Repl n n' T T') {Q : Ty → Val → 
       | fst hin' => exact (ih ha h hin').imp ViewIn.fst id
       | snd hin' => exact Or.inl (ViewIn.snd hin')
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | snd _ ih =>
     intro τ s v hw h hin
     peel_dtor τ τ' hnd hw
@@ -377,24 +383,32 @@ theorem NSE_viewIn' {n n' T T' : Val} (hr : Repl n n' T T') {Q : Ty → Val → 
       | fst hin' => exact Or.inl (ViewIn.fst hin')
       | snd hin' => exact (ih hb h hin').imp ViewIn.snd id
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | inl _ ih =>
     intro τ s v hw h hin
     peel_dtor τ τ' hnd hw
     cases hw with
     | inl ha => cases hin with | inl hin' => exact (ih ha h hin').imp ViewIn.inl id
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | inr _ ih =>
     intro τ s v hw h hin
     peel_dtor τ τ' hnd hw
     cases hw with
     | inr ha => cases hin with | inr hin' => exact (ih ha h hin').imp ViewIn.inr id
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | pkg _ ih =>
     intro τ s v hw h hin
     peel_dtor τ τ' hnd hw
     cases hw with
     | pkg ha => cases hin with | pkg hin' => exact (ih ha h hin').imp ViewIn.pkg id
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
 
 /-- A view lying in an owned tree is not valid through that tree's owner
     but through a share of it (`viewAt_not_self`, of a part). -/

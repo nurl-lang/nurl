@@ -1278,6 +1278,8 @@ theorem ArcIn.ghost {τ : Ty} {T : Val} {u : Ty} {j : Nat} {p : Option Val} (h :
   | inr _ ih => exact ih fun h => hg (.inr h)
   | pkg _ _ ih => exact ih fun h => hg (.pkg h)
   | dtor _ ih => exact ih hg
+  | mus _ ih => mu_ih; exact ih hg
+  | mup _ ih => mu_ih; exact ih hg
   | rguard =>
     intro p0 he; cases he
     exact ⟨by rintro rfl; exact hg .here, fun h => hg (.inArc h)⟩

@@ -113,6 +113,8 @@ theorem ValOK.href_sub {m : Mem} {τ : Ty} {V : Val} {P H : List Dep} (h : ValOK
       obtain ⟨dep, t, H', hh, hsub⟩ := ih hs
       exact ⟨dep, t, H', hh, fun d hd => (mem_envDeps.mp (hsub d hd)).1⟩
   | dtor _ ih => exact ih hs
+  | mus _ ih => exact ih hs
+  | mup _ ih => exact ih hs
   | _ => cases hs
 
 theorem WFv.href_sub_false {τ : Ty} {V : Val} (h : WFv τ V) {c : Nat} (hs : Sub (.href c) V) : False := by
@@ -125,6 +127,8 @@ theorem WFv.href_sub_false {τ : Ty} {V : Val} (h : WFv τ V) {c : Nat} (hs : Su
   | inl _ ih => cases hs with | inl hs => exact ih hs
   | inr _ ih => cases hs with | inr hs => exact ih hs
   | dtor _ _ ih => exact ih hs
+  | mus _ ih => exact ih hs
+  | mup _ ih => exact ih hs
   | _ => cases hs <;> simp_all
 
 theorem ValOK.href_inv {m : Mem} {τ : Ty} {c : Nat} {P H : List Dep} (h : ValOK m τ (.href c) P H) :
@@ -133,6 +137,8 @@ theorem ValOK.href_inv {m : Mem} {τ : Ty} {c : Nat} {P H : List Dep} (h : ValOK
   induction h with
   | href hex => cases hv; obtain ⟨dep, hd, hh⟩ := hex; exact ⟨dep, hd, _, hh⟩
   | dtor _ ih => exact ih hv
+  | mus _ ih => exact ih hv
+  | mup _ ih => exact ih hv
   | _ => cases hv
 
 /-- A view a value is valid as: through a dependency, or (AGORA-980) a static
@@ -148,6 +154,8 @@ theorem ValOK.view_inv {m : Mem} {τ : Ty} {d o l : Nat} {P H : List Dep} (h : V
     rcases ih hv with ⟨dep, hd, s, hh, hu⟩ | ⟨s, hs, hu⟩
     · exact .inl ⟨dep, hd, s, hh, by simpa [Ty.undtor] using hu⟩
     · exact .inr ⟨s, hs, by simpa [Ty.undtor] using hu⟩
+  | mus _ ih => rcases ih hv with ⟨_, _, _, _, hu⟩ | ⟨_, _, hu⟩ <;> simp [Ty.undtor] at hu
+  | mup _ ih => rcases ih hv with ⟨_, _, _, _, hu⟩ | ⟨_, _, hu⟩ <;> simp [Ty.undtor] at hu
   | _ => cases hv
 
 theorem WFv.view_slice {τ : Ty} {d o l : Nat} (h : WFv τ (.view d o l)) : ∃ s, τ = .slice s := by
@@ -157,6 +165,8 @@ theorem WFv.view_slice {τ : Ty} {d o l : Nat} (h : WFv τ (.view d o l)) : ∃ 
   | dtor hs _ ih =>
     obtain ⟨s, rfl⟩ := ih hv
     simp [Ty.isStruct] at hs
+  | mus _ ih => obtain ⟨_, h⟩ := ih hv; simp [Ty.undtor] at h
+  | mup _ ih => obtain ⟨_, h⟩ := ih hv; simp [Ty.undtor] at h
   | _ => cases hv
 
 /-- A well-formed type whose undecorated form is a slice: its elements hold
@@ -635,6 +645,8 @@ theorem ValOK.no_node {m : Mem} {τ : Ty} {V : Val} {P H : List Dep} (h : ValOK 
   | inr _ ih => cases hs with | inr hs => exact ih hs
   | pkg _ _ ih => cases hs with | pkg hs => exact ih hs
   | dtor _ ih => exact ih hs
+  | mus _ ih => exact ih hs
+  | mup _ ih => exact ih hs
   | _ => cases hs
 
 /-- ... and what a block owns holds no handle either. -/

@@ -1085,6 +1085,8 @@ theorem WFv.sub_view {τ : Ty} {T : Val} (hw : WFv τ T) {d o l : Nat} (hs : Sub
         | any => exact ⟨s, ViewIn.pkg h⟩
         | _ => have := h.holdsView; rw [(hq.send rfl).1] at this; cases this
   | dtor _ _ ih => obtain ⟨s, h⟩ := ih hs; exact ⟨s, ViewIn.dtor h⟩
+  | mus _ ih => mu_ih; obtain ⟨s, h⟩ := ih hs; exact ⟨s, ViewIn.mus h⟩
+  | mup _ ih => mu_ih; obtain ⟨s, h⟩ := ih hs; exact ⟨s, ViewIn.mup h⟩
 
 /-- A share a well-formed tree holds is an `ArcIn` of it (a closure's
     environment holds one only when its class may, `Cross.Fits`). -/
@@ -1160,6 +1162,8 @@ theorem WFv.sub_share {τ : Ty} {T : Val} (hw : WFv τ T) {k : Nat} {s : Val}
         | true => exact ⟨u, p, ArcIn.pkg h hqs⟩
         | false => have := h.hasArc; rw [hq.2.2.1 hqs] at this; cases this
   | dtor _ _ ih => obtain ⟨u, p, h⟩ := ih hs; exact ⟨u, p, ArcIn.dtor h⟩
+  | mus _ ih => mu_ih; obtain ⟨u, p, h⟩ := ih hs; exact ⟨u, p, ArcIn.mus h⟩
+  | mup _ ih => mu_ih; obtain ⟨u, p, h⟩ := ih hs; exact ⟨u, p, ArcIn.mup h⟩
 
 /-- Agora #610: **nothing refers to a `dead` block**: a share a well-formed
     tree holds names an `arc` block, a view or a lock block (`SharesIn`), and
@@ -1466,6 +1470,18 @@ theorem out_part {m : Mem} {Γ : Ctx} {E : Entry} {τ t : Ty} {T x : Val}
       hnd.sublist hids, fun i hi => hal i (hids.subset hi), fun o U hU i hi => hdis o U hU i (hids.subset hi),
       hsf.sub hsub, fun i hi => hnp i (hids.subset hi)⟩, (fun h => by cases h), fun _ => own_named hH', hnx',
       hpx, (fun _ => hshx), hpf _ (Or.inl rfl) (Or.inr rfl)⟩
+  | @mus a b v hwa =>
+    refine ⟨by rw [hwa.owns rfl]; rfl, Or.inl rfl, rfl, htok, fun _ r hr => hwfH' r (by simpa [Entry.vdeps, Mode.ownSlot,
+      compE] using hr), fun _ => ⟨rfl, WFv.mus hwa, ViewsOK.ownHeld true (fun s v h => hvsT s v (hvin s v h)),
+      hnd.sublist hids, fun i hi => hal i (hids.subset hi), fun o U hU i hi => hdis o U hU i (hids.subset hi),
+      hsf.sub hsub, fun i hi => hnp i (hids.subset hi)⟩, (fun h => by cases h), fun _ => own_named hH', hnx',
+      hpx, (fun _ => hshx), hpf _ (Or.inl rfl) (Or.inr rfl)⟩
+  | @mup a b v hwa =>
+    refine ⟨by rw [hwa.owns rfl]; rfl, Or.inl rfl, rfl, htok, fun _ r hr => hwfH' r (by simpa [Entry.vdeps, Mode.ownSlot,
+      compE] using hr), fun _ => ⟨rfl, WFv.mup hwa, ViewsOK.ownHeld true (fun s v h => hvsT s v (hvin s v h)),
+      hnd.sublist hids, fun i hi => hal i (hids.subset hi), fun o U hU i hi => hdis o U hU i (hids.subset hi),
+      hsf.sub hsub, fun i hi => hnp i (hids.subset hi)⟩, (fun h => by cases h), fun _ => own_named hH', hnx',
+      hpx, (fun _ => hshx), hpf _ (Or.inl rfl) (Or.inr rfl)⟩
 
 /-- An enum value: its payload, taken from its binding, owned by the enum. -/
 theorem ViewIn.inl_inv {a b s : Ty} {v x : Val} (h : ViewIn (.sum a b) (.inl v) s x) : ViewIn a v s x := by
@@ -1676,6 +1692,12 @@ theorem chan_elem_blk {t s : Ty} {o o' : Option Val} (ht : t.undtor = .prod (.ve
     | dtor => rfl
     | prod a b =>
       simp [Ty.undtor] at ht; obtain ⟨rfl, rfl⟩ := ht; simpa using hsf
+    | mus => simp [Ty.undtor] at ht
+    | mup a b =>
+      simp only [Ty.undtor, Ty.prod.injEq] at ht
+      have ha := Ty.dtorFree_inst_le a (.mup a b) (by rw [ht.1]; simpa using hsf)
+      simp only [Ty.dtorFree, Bool.and_eq_false_iff] at ha ⊢
+      rcases ha with ha | ha <;> simp_all
     | _ => simp [Ty.undtor] at ht
   obtain ⟨n, f, u, he, hfn⟩ := hd.2.2 htf (by simp)
   have hlk : t.lkPay = true := by
@@ -1933,11 +1955,13 @@ theorem chanClose_pres {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {k :
   obtain ⟨_, hnd, _⟩ := hi.heap.blk k _ hk
   have hw : WFv t (.pair q (.int 1)) := by
     refine hwp.rewrap ?_
-    have hwu := hwp.undtor; have hnd := Ty.undtor_ne t
-    generalize t.undtor = t' at hwu hnd ⊢
+    have hwu := hwp.undtor; have hnd := Ty.undtor_ne t; have hnd_mu := Ty.undtor_notMu t
+    generalize t.undtor = t' at hwu hnd hnd_mu ⊢
     cases hwu with
     | pair hq hfl => cases hfl.int_inv; exact .pair hq .int
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   have hnd' : (Val.pair q (.int 1)).ids.Nodup := by
     have : (Val.pair q (.int f)).ids.Nodup := hnd
     simpa using this
@@ -1945,12 +1969,14 @@ theorem chanClose_pres {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) {k :
   have hsh : SharesOK m t (.pair q (.int 1)) := fun u k' p ha => by
     rw [← ArcIn.undtor_iff] at ha
     have hshp' : SharesOK m t.undtor (.pair q (.int f)) := SharesOK.undtor_iff.mpr hshp
-    have hnd := Ty.undtor_ne t
-    generalize t.undtor = t' at ha hshp' hnd
+    have hnd := Ty.undtor_ne t; have hnd_mu := Ty.undtor_notMu t
+    generalize t.undtor = t' at ha hshp' hnd hnd_mu
     cases ha with
     | fst ha => exact hshp' u k' p (.fst ha)
     | snd ha => exact ha.not_int.elim
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   exact ⟨setPay_pres hi hk hnv hw hnd' (fun i hi' => Or.inl (by simpa using hi')) hsh, intE_out _⟩
 
 /-- A3.2's second cut, **`locked_restore`**: the tree taken from `y`, of the
@@ -3827,6 +3853,8 @@ theorem reroot_valOK_gen (hh : HeapOK m) (hp : m.st p = some ⟨false, some w⟩
     · exact .href ⟨dep, mem_reroot_of_ne hd hrp, d, es, hla.keep (rootKeep_rmbor hp hrp) (BlkLe.refl _),
         hw, hvs', hns', hsh.of_blk rfl⟩
   | dtor _ ih => intro D hDs hDm hlt hH; exact .dtor (ih hDs hDm hlt hH)
+  | mus _ ih => mu_ih; intro D hDs hDm hlt hH; exact .mus (ih hDs hDm hlt hH)
+  | mup _ ih => mu_ih; intro D hDs hDm hlt hH; exact .mup (ih hDs hDm hlt hH)
 
 theorem reroot_valOK (hh : HeapOK m) (hp : m.st p = some ⟨false, some w⟩)
     (hok : ValOK m Ep.ty w Ep.path Ep.held) (hpc : ∀ c, ¬ InPay m (.cell c))

@@ -331,6 +331,9 @@ inductive WFv : Ty → Val → Prop
       (`ArcBlk`), one that holds no view. -/
   | rguard {u : Ty} {k : Nat} {p : Val} :
       WFv (.prod (.lk u) u) p → (Ty.prod (.lk u) u).holdsView = false → WFv (.rguard u) (.arc k p)
+  /-- AGORA-1187: a recursive type's values are its unfolding's. -/
+  | mus {a b : Ty} {v : Val} : WFv (Ty.mus a b).undtor v → WFv (.mus a b) v
+  | mup {a b : Ty} {v : Val} : WFv (Ty.mup a b).undtor v → WFv (.mup a b) v
 
 /-- A3.1: tree `T` of type `τ` holds a share of block `k`, whose payload is
     a `u`: the one it carries, `some p`, or (A3.2) none, for a lock share.
@@ -362,6 +365,11 @@ inductive ArcIn : Ty → Val → Ty → Nat → Option Val → Prop
       share's type `rguard u` names it (`ArcBlk`: a view of type
       `prod (lk u) u`). -/
   | rguard {u : Ty} {k : Nat} {p : Val} : ArcIn (.rguard u) (.arc k p) (.rguard u) k (some p)
+  /-- AGORA-1187: a recursive type's values are its unfolding's. -/
+  | mus {a b : Ty} {x : Val} {u : Ty} {k : Nat} {p : Option Val} :
+      ArcIn (Ty.mus a b).undtor x u k p → ArcIn (.mus a b) x u k p
+  | mup {a b : Ty} {x : Val} {u : Ty} {k : Nat} {p : Option Val} :
+      ArcIn (Ty.mup a b).undtor x u k p → ArcIn (.mup a b) x u k p
 
 /-- A3.3: a block an `arc` share names: an `arc` block of the share's
     payload type `u` holding `p`, or, for a read guard (Agora #837: `u` is
@@ -394,6 +402,8 @@ theorem WFv.dtor_iff {f : Nat} {t : Ty} {v : Val} : WFv (.dtor f t) v ↔ t.isSt
 theorem WFv.undtor {τ : Ty} {v : Val} (h : WFv τ v) : WFv τ.undtor v := by
   induction τ with
   | dtor _ _ ih => exact ih (WFv.dtor_iff.mp h).2
+  | mus => cases h; assumption
+  | mup => cases h; assumption
   | _ => exact h
 /-- A tree of `τ` and one of the type under its wrappers: the second is a
     tree of `τ` too (what a wrapper asks is of the type, not the value). -/
@@ -402,6 +412,8 @@ theorem WFv.rewrap {τ : Ty} {v v' : Val} (h : WFv τ v) (h' : WFv τ.undtor v')
   | dtor _ _ ih =>
     obtain ⟨ho, hi⟩ := WFv.dtor_iff.mp h
     exact .dtor ho (ih hi h')
+  | mus => exact .mus h'
+  | mup => exact .mup h'
   | _ => exact h'
 /-- An integer is a tree of the integer type only. -/
 theorem WFv.int_inv {t : Ty} {n : Nat} (h : WFv t (.int n)) : t = .int := by
@@ -409,6 +421,8 @@ theorem WFv.int_inv {t : Ty} {n : Nat} (h : WFv t (.int n)) : t = .int := by
   induction h with
   | int => rfl
   | dtor ho _ ih => cases ih hv; cases ho
+  | mus _ ih => mu_ih; exact absurd (ih hv) (by simp [Ty.undtor])
+  | mup _ ih => mu_ih; exact absurd (ih hv) (by simp [Ty.undtor])
   | _ => cases hv
 
 /-- An integer holds no share. -/
@@ -417,16 +431,21 @@ theorem ArcIn.not_int {t : Ty} {n : Nat} {u : Ty} {k : Nat} {p : Option Val} (h 
   generalize hv : Val.int n = v at h
   induction h with
   | dtor _ ih => exact ih hv
+  | mus _ ih => mu_ih; exact ih hv
+  | mup _ ih => mu_ih; exact ih hv
   | _ => cases hv
 
 /-- A node is a tree of a `Vec` of its own element type, under wrappers. -/
 theorem WFv.node_ty {σ t : Ty} {c d : Nat} {es : List Val} (h : WFv σ (.node t c d es)) :
     σ.undtor = .vec t := by
   have hu := h.undtor; have hnd := Ty.undtor_ne σ
-  generalize σ.undtor = σ' at hu hnd ⊢
+  have hms := Ty.undtor_ne_mus σ; have hmp := Ty.undtor_ne_mup σ
+  generalize σ.undtor = σ' at hu hnd hms hmp ⊢
   cases hu with
   | node => rfl
   | dtor => exact absurd rfl (hnd _ _)
+  | mus => exact absurd rfl (hms _ _)
+  | mup => exact absurd rfl (hmp _ _)
 
 /-- A node in the place of one of the same element type, at the type the
     first is a tree of. -/
@@ -441,6 +460,8 @@ theorem ArcIn.undtor_iff {τ : Ty} {x : Val} {u : Ty} {k : Nat} {p : Option Val}
     ArcIn τ.undtor x u k p ↔ ArcIn τ x u k p := by
   induction τ with
   | dtor _ _ ih => rw [Ty.undtor_dtor, ih, ArcIn.dtor_iff]
+  | mus a b => exact ⟨.mus, fun h => by cases h; assumption⟩
+  | mup a b => exact ⟨.mup, fun h => by cases h; assumption⟩
   | _ => exact Iff.rfl
 theorem SharesIn.dtor_iff {B : Nat → Option Blk} {f : Nat} {t : Ty} {T : Val} :
     SharesIn B (.dtor f t) T ↔ SharesIn B t T := by
@@ -449,6 +470,33 @@ theorem SharesIn.undtor_iff {B : Nat → Option Blk} {τ : Ty} {T : Val} :
     SharesIn B τ.undtor T ↔ SharesIn B τ T := by
   simp only [SharesIn, ArcIn.undtor_iff]
 
+/-- AGORA-1187: a recursive type (`mus`, `mup`), which unfolds. -/
+def Ty.isMu : Ty → Bool
+  | .mus _ _ => true
+  | .mup _ _ => true
+  | _ => false
+
+/-- Under its wrappers a type is no recursive type (one unfolds). -/
+theorem Ty.undtor_isMu (τ : Ty) : τ.undtor.isMu = false := by
+  induction τ with
+  | dtor _ _ ih => exact ih
+  | _ => rfl
+
+/-- AGORA-1187: no recursive type (a quantified fact, which a case split
+    keeps as it is). -/
+def Ty.NotMu (σ : Ty) : Prop := ∀ a b, σ ≠ .mus a b ∧ σ ≠ .mup a b
+
+theorem Ty.undtor_notMu (τ : Ty) : Ty.NotMu τ.undtor :=
+  fun a b => ⟨Ty.undtor_ne_mus τ a b, Ty.undtor_ne_mup τ a b⟩
+
+/-- AGORA-1187: the case of a recursive type in a split after `peel_dtor`,
+    which knows its type is none (`Ty.undtor_notMu`). -/
+syntax "peel_mu" : tactic
+macro_rules
+  | `(tactic| peel_mu) => `(tactic| first
+      | exact absurd rfl ((‹Ty.NotMu _›) _ _).1
+      | exact absurd rfl ((‹Ty.NotMu _›) _ _).2)
+
 /-- A2-drop.3: `peel_dtor τ σ hnd hw` peels the destructor wrappers off `τ`:
     the tree's `hw : WFv τ v`, and every `ArcIn` and `SharesIn` at `τ` (and,
     from `Invariant.lean` on, every `SharesOK`, `ViewIn`, `ViewsOK` and `ValOK`),
@@ -456,8 +504,11 @@ theorem SharesIn.undtor_iff {B : Nat → Option Blk} {τ : Ty} {T : Val} :
     f t`.  A case split on `hw` then meets no `dtor` case but the absurd one. -/
 syntax "peel_dtor " ident ident ident ident : tactic
 macro_rules
-  | `(tactic| peel_dtor $τ $σ $hnd $hw) => `(tactic| (
+  | `(tactic| peel_dtor $τ $σ $hnd $hw) => do
+    let hm := Lean.mkIdentFrom hnd (hnd.getId.appendAfter "_mu")
+    `(tactic| (
       have $hnd := Ty.undtor_ne $τ
+      have $hm := Ty.undtor_notMu $τ
       replace $hw := WFv.undtor $hw
       try simp only [← ArcIn.undtor_iff (τ := $τ)] at *
       try simp only [← SharesIn.undtor_iff (τ := $τ)] at *
@@ -643,6 +694,8 @@ theorem WFv.owns {t : Ty} {v : Val} (h : WFv t v) (ho : t.owning = true) : v.own
   | int => cases ho
   | view => cases ho
   | dtor h1 _ ih => exact ih (Ty.owning_of_isStruct h1)
+  | mus _ ih => mu_ih; exact ih rfl
+  | mup _ ih => mu_ih; exact ih rfl
   | _ => rfl
 
 /-- Handing a value on: an owner gives up its value, anything else is

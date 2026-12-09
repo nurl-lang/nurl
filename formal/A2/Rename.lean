@@ -2156,6 +2156,24 @@ theorem elemE_lift (h : S.OK) (hab : S.AbsOK Γa) {y : Var} {Ey : Entry} (hy : �
     · simp only [elemE, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
       exact derive_lift h hab hy .inner rfl
     · simp only [elemE, ownHeld_false]; exact hl
+  | mus _ _ =>
+    rw [S.liftE_of_bor x (elemE_mode y Ey _)]
+    refine EntryWeaker.mk' (by simp [elemE]) (by simp [elemE]) (by simp [elemE]) (by simp [elemE]) (fun _ => ?_) ?_
+    · simp only [elemE, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+      exact derive_lift h hab hy .inner rfl
+    · simp only [elemE, ownHeld_false]; exact hl
+  | mup _ _ =>
+    rw [S.liftE_of_bor x (elemE_mode y Ey _)]
+    refine EntryWeaker.mk' (by simp [elemE]) (by simp [elemE]) (by simp [elemE]) (by simp [elemE]) (fun _ => ?_) ?_
+    · simp only [elemE, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+      exact derive_lift h hab hy .inner rfl
+    · simp only [elemE, ownHeld_false]; exact hl
+  | rv =>
+    rw [S.liftE_of_bor x (elemE_mode y Ey _)]
+    refine EntryWeaker.mk' (by simp [elemE]) (by simp [elemE]) (by simp [elemE]) (by simp [elemE]) (fun _ => ?_) ?_
+    · simp only [elemE, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+      exact derive_lift h hab hy .inner rfl
+    · simp only [elemE, ownHeld_false]; exact hl
 
 theorem popE_lift (h : S.OK) (hab : S.AbsOK Γa) {y : Var} {Ey : Entry} (hy : Γa y = some Ey)
     {t : Ty} (ht : Ey.ty = .vec t) (hrb : Ey.mode ≠ .rootb) (hos : Ey.mode.ownSlot = true) (x : Var) :
@@ -2207,6 +2225,21 @@ theorem popE_lift (h : S.OK) (hab : S.AbsOK Γa) {y : Var} {Ey : Entry} (hy : Γ
   | int => exact elemE_lift h hab hy .int x
   | slice s => exact elemE_lift h hab hy (.slice s) x
   | dtor f a =>
+    refine EntryWeaker.mk' (by simp [popE, liftE]) (by simp [popE, liftE, liftMode])
+      (by simp [popE]) (by simp [popE, liftE]) (fun h' => by simp [popE, Mode.ownSlot] at h') ?_
+    show (S.liftE y Ey).held ⊆ _
+    rw [hl, liftE_held (by simp [popE])]; simp [popE, Mode.ownSlot]
+  | mus _ _ =>
+    refine EntryWeaker.mk' (by simp [popE, liftE]) (by simp [popE, liftE, liftMode])
+      (by simp [popE]) (by simp [popE, liftE]) (fun h' => by simp [popE, Mode.ownSlot] at h') ?_
+    show (S.liftE y Ey).held ⊆ _
+    rw [hl, liftE_held (by simp [popE])]; simp [popE, Mode.ownSlot]
+  | mup _ _ =>
+    refine EntryWeaker.mk' (by simp [popE, liftE]) (by simp [popE, liftE, liftMode])
+      (by simp [popE]) (by simp [popE, liftE]) (fun h' => by simp [popE, Mode.ownSlot] at h') ?_
+    show (S.liftE y Ey).held ⊆ _
+    rw [hl, liftE_held (by simp [popE])]; simp [popE, Mode.ownSlot]
+  | rv =>
     refine EntryWeaker.mk' (by simp [popE, liftE]) (by simp [popE, liftE, liftMode])
       (by simp [popE]) (by simp [popE, liftE]) (fun h' => by simp [popE, Mode.ownSlot] at h') ?_
     show (S.liftE y Ey).held ⊆ _
@@ -2406,6 +2439,21 @@ theorem compE_lift (h : S.OK) (hab : S.AbsOK Γa) {y : Var} {Ey : Entry} (hy : �
       (by simp [compE]) (by simp [compE]) (fun h' => by simp [compE, Mode.ownSlot] at h') ?_
     simp only [compE, Mode.ownSlot]; exact ownHeld_lift hl
   | dtor f a =>
+    rw [S.liftE_of_ne x (by simp [compE])]
+    refine EntryWeaker.mk' (by simp [compE]) (by simp [compE, liftMode])
+      (by simp [compE]) (by simp [compE]) (fun h' => by simp [compE, Mode.ownSlot] at h') ?_
+    simp only [compE, Mode.ownSlot]; exact ownHeld_lift hl
+  | mus _ _ =>
+    rw [S.liftE_of_ne x (by simp [compE])]
+    refine EntryWeaker.mk' (by simp [compE]) (by simp [compE, liftMode])
+      (by simp [compE]) (by simp [compE]) (fun h' => by simp [compE, Mode.ownSlot] at h') ?_
+    simp only [compE, Mode.ownSlot]; exact ownHeld_lift hl
+  | mup _ _ =>
+    rw [S.liftE_of_ne x (by simp [compE])]
+    refine EntryWeaker.mk' (by simp [compE]) (by simp [compE, liftMode])
+      (by simp [compE]) (by simp [compE]) (fun h' => by simp [compE, Mode.ownSlot] at h') ?_
+    simp only [compE, Mode.ownSlot]; exact ownHeld_lift hl
+  | rv =>
     rw [S.liftE_of_ne x (by simp [compE])]
     refine EntryWeaker.mk' (by simp [compE]) (by simp [compE, liftMode])
       (by simp [compE]) (by simp [compE]) (fun h' => by simp [compE, Mode.ownSlot] at h') ?_

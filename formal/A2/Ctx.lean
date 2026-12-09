@@ -160,6 +160,8 @@ theorem ValOK.mono' {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m 
   | lk h hl => intro P' H' hp _; obtain ⟨dep, hd, hla⟩ := hl; exact .lk h ⟨dep, hp hd, hla⟩
   | cell h hl => intro P' H' hp _; obtain ⟨dep, hd, hla⟩ := hl; exact .cell h ⟨dep, hp hd, hla⟩
   | dtor _ ih => intro P' H' hp hs; exact .dtor (ih hp hs)
+  | mus _ ih => mu_ih; intro P' H' hp hs; exact .mus (ih hp hs)
+  | mup _ ih => mu_ih; intro P' H' hp hs; exact .mup (ih hp hs)
 
 theorem ValOK.mono {m : Mem} {τ : Ty} {v : Val} {P P' H H' : List Dep} (hp : P ⊆ P')
     (hs : H ⊆ H') (h : ValOK m τ v P H) : ValOK m τ v P' H' := h.mono' hp hs
@@ -244,6 +246,8 @@ theorem ValOK.coarse {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m
   | lk h hl => obtain ⟨dep, hd, hla⟩ := hl; exact .lk h ⟨dep.coarse, List.mem_map_of_mem hd, hla.coarse⟩
   | cell h hl => obtain ⟨dep, hd, hla⟩ := hl; exact .cell h ⟨dep.coarse, List.mem_map_of_mem hd, hla.coarse⟩
   | dtor _ ih => exact .dtor ih
+  | mus _ ih => mu_ih; exact .mus ih
+  | mup _ ih => mu_ih; exact .mup ih
 
 /-- What a value's handles need of what it depends on is views, never names:
     keeping only what changes nothing by name keeps it valid. -/
@@ -277,6 +281,8 @@ theorem ValOK.onlyReaders {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : Va
   | lk h hl => intro P' hp; obtain ⟨dep, hd, hla⟩ := hl; exact .lk h ⟨dep, hp dep hd hla.bound, hla⟩
   | cell h hl => intro P' hp; obtain ⟨dep, hd, hla⟩ := hl; exact .cell h ⟨dep, hp dep hd hla.bound, hla⟩
   | dtor _ ih => intro P' hp; exact .dtor (ih hp)
+  | mus _ ih => mu_ih; intro P' hp; exact .mus (ih hp)
+  | mup _ ih => mu_ih; intro P' hp; exact .mup (ih hp)
 
 theorem SlotOK.weaker' {m : Mem} {E E' : Entry} {sl : Slot} (ht : E'.ty = E.ty) (hm : E'.mode = E.mode)
     (hl : E'.live = true → E.live = true ∧ (E.mode.ownSlot = false → E.path ⊆ E'.path) ∧ E.held ⊆ E'.held)

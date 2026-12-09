@@ -56,16 +56,28 @@ def tyDtors : Ty → List Nat
   | .cell t => tyDtors t
   | .dtor f t => f :: tyDtors t
   | .rguard u => tyDtors u
-  | .int | .fn _ _ => []
+  | .mus a b => tyDtors a ++ tyDtors b
+  | .mup a b => tyDtors a ++ tyDtors b
+  | .int | .fn _ _ | .rv => []
 
 theorem tyDtors_nest (n f : Nat) (u : Ty) : f ∈ tyDtors (Ty.nest n (.dtor f u)) := by
   induction n with
   | zero => simp [tyDtors]
   | succ n ih => simpa [tyDtors] using ih
 
+/-- AGORA-1187: unfolding names no destructor the parts do not. -/
+theorem tyDtors_inst {t s : Ty} {f : Nat} (h : f ∈ tyDtors (t.inst s)) : f ∈ tyDtors t ∨ f ∈ tyDtors s := by
+  induction t <;> simp_all [Ty.inst, tyDtors] <;> grind
+
 theorem tyDtors_undtor {t : Ty} {f : Nat} (h : f ∈ tyDtors t.undtor) : f ∈ tyDtors t := by
   induction t with
   | dtor g t ih => exact List.mem_cons_of_mem _ (ih h)
+  | mus a b =>
+    simp only [Ty.undtor, tyDtors, List.mem_append] at h ⊢
+    rcases h with h | h <;> rcases tyDtors_inst h with h | h <;> simp_all [tyDtors]
+  | mup a b =>
+    simp only [Ty.undtor, tyDtors, List.mem_append] at h ⊢
+    rcases h with h | h <;> rcases tyDtors_inst h with h | h <;> simp_all [tyDtors]
   | _ => exact h
 
 /-- What a reap of a block of type `t` hands to a frame is in `tyDtors t`. -/

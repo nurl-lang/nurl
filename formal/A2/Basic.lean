@@ -165,6 +165,8 @@ theorem WFv.no_pkg {τ : Ty} {v : Val} (hw : WFv τ v) (hf : τ.hasFn = false) {
     · cases hc with
       | pkg => exact ih hf' hsx
   | dtor _ _ ih => exact ih hf hs
+  | mus _ ih => mu_ih; exact ih hf hs
+  | mup _ ih => mu_ih; exact ih hf hs
 
 /-- A3.5b: a lent value of a type that holds no closure holding bindings by
     name holds only Send packages, each capturing nothing by name. -/
@@ -205,6 +207,8 @@ theorem ValOK.no_pkg {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (hv : ValOK 
     · cases hc with
       | pkg => exact ih hf' hsx
   | dtor _ ih => exact ih hf hs
+  | mus _ ih => mu_ih; exact ih hf hs
+  | mup _ ih => mu_ih; exact ih hf hs
 
 theorem Sub.ids {a b : Val} (h : Sub a b) : ∀ i ∈ a.ids, i ∈ b.ids := by
   induction h with
