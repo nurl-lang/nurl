@@ -94,8 +94,42 @@ $ `stdlib/core/char.nu`
     ^ 0
 }
 
+// The integer at the start of `str`: white space (space, \t \n \v \f \r)
+// skipped, an optional sign, then the decimal digits up to the first byte
+// that is not one; 0 when there are none. A value outside i64's range
+// saturates to the nearer end — what glibc's, musl's and the Windows CRT's
+// `atoll` answer. It was `atoll`, which ISO C leaves undefined there and
+// the unikernel's nolibc wrapped, on text read off the network (a
+// Content-Length, a cookie's Max-Age, a JSON number): one meaning on every
+// target now (AGORA-1170). Every read is at or before the text's NUL — the
+// NUL is no white space, sign or digit, so each scan stops on it — and the
+// digits stop being read once the value has saturated.
 @ nurl_str_to_int s str → i {
-    ^ ( atoll str )
+    : *u p # *u str
+    : ~ i k 0
+    : ~ i c & # i . p k 255
+    ~ | == c 32 & >= c 9 <= c 13 { = k + k 1 = c & # i . p k 255 }
+    : b neg == c 45
+    ? | neg == c 43 { = k + k 1 = c & # i . p k 255 } {}
+    // The value accumulates negated: i64's least value has no positive
+    // counterpart. `lim` is that value divided by ten.
+    : i lim - 0 922337203685477580
+    : ~ i acc 0
+    : ~ b sat F
+    ~ & ! sat & >= c 48 <= c 57 {
+        : i d - c 48
+        ? | < acc lim & == acc lim > d 8 { = sat T } {
+            = acc - * acc 10 d
+            = k + k 1
+            = c & # i . p k 255
+        }
+    }
+    : i imax 9223372036854775807
+    ? sat { ^ ? neg - - 0 imax 1 imax } {}
+    ? neg { ^ acc } {}
+    // (2^63 itself, accumulated as i64's least value, is past the top)
+    ? < acc - 0 imax { ^ imax } {}
+    ^ - 0 acc
 }
 
 // String → f64, the lenient form: leading whitespace is skipped and

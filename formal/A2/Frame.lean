@@ -13,7 +13,7 @@ namespace A2
     (but through a share of it, A3.1): no tree views itself. -/
 theorem viewAt_not_self {m : Mem} {x : Var} {T : Val} (hT : m.st x = some ⟨true, some T⟩)
     (hsf : SelfFree T) {τ s : Ty} {d o l : Nat} (hin : ViewIn τ T s (.view d o l)) {k : Kind}
-    (hks : k ≠ .share) (ha : ViewAt m ⟨x, k⟩ d o l s) : False := by
+    (hks : k.viaPay ≠ true) (ha : ViewAt m ⟨x, k⟩ d o l s) : False := by
   obtain ⟨c, es, _, hla, _, _⟩ := ha
   obtain ⟨n0, hr, hk⟩ := hla.root hks
   have ht := rootNode_own hT hr
@@ -22,12 +22,70 @@ theorem viewAt_not_self {m : Mem} {x : Var} {T : Val} (hT : m.st x = some ⟨tru
 /-- The views stored in an owned tree stay valid when only that tree's owner
     changes, staying an owner, if the others they depend on keep their
     memory. (One valid through a share of the owner stays valid: the block
-    lives, and the owner's slot is there, `RootMem`.) -/
+    lives, the owner's slot is there, `RootMem`, and, AGORA-1158, the
+    change keeps what the owner reaches through shares, or no view is
+    through a share of it.) -/
 theorem ViewsOK.keep_except {m m' : Mem} {x : Var} {τ : Ty} {T U : Val}
     (hT : m.st x = some ⟨true, some T⟩) (hsf : SelfFree T) {τ' : Ty} {H : List Dep}
     (hsub : ∀ s v, ViewIn τ' U s v → ViewIn τ T s v)
     (hk : ∀ dep ∈ H, dep.root ≠ x → VKeep m m' dep) (hv : ViewsOK m τ T H)
     (hx' : ∃ o, m'.st x = some ⟨true, o⟩)
+    (hsr : (⟨x, .share⟩ : Dep) ∈ H → ∀ k, ShReach m x k → ShReach m' x k)
+    (hb : BlkLe m.blk m'.blk := by exact BlkLe.of_le fun _ _ h => h)
+    -- AGORA-1180: a view of the owner's own tree it holds lies, by
+    -- `SelfFree`, in a payload the tree reaches through its shares, which
+    -- the change must keep reached as a share's dependency does
+    (hso : (⟨x, .own⟩ : Dep) ∈ H → ∀ k, ShReach m x k → ShReach m' x k) :
+    ViewsOK m' τ' U H := by
+  intro s v hin
+  obtain ⟨d, o, l, rfl, ⟨dep, hd, ha⟩ | hsv⟩ := hv s v (hsub s v hin)
+  · refine ⟨d, o, l, rfl, .inl ⟨dep, hd, ?_⟩⟩
+    obtain ⟨r, k⟩ := dep
+    by_cases hrx : r = x
+    · subst hrx
+      obtain ⟨o', ho'⟩ := hx'
+      by_cases hks : k = .share
+      · subst hks
+        exact vkeep_share hb (RootMem.own ho') (hsr hd) d o l s ha
+      · by_cases hko : k = .own
+        · subst hko
+          obtain ⟨c, es, hks', hla, hl, hw⟩ := ha
+          rcases hla with ⟨n0, hr, hlk⟩ | ⟨hk', _, hin'⟩
+          · have ht := rootNode_own hT hr
+            exact (hsf d o l (hsub s _ hin).sub s c es (hlk.sub.trans ht.sub)).elim
+          · exact ⟨c, es, hks', .inr ⟨hk', RootMem.own ho', hin'.mono (hso hd) hb⟩, hl, hw⟩
+        · exact (viewAt_not_self hT hsf (hsub s _ hin)
+            (fun h => (Kind.viaPay_cases h).elim hks hko) ha).elim
+    · exact hk ⟨r, k⟩ hd hrx d o l s ha
+  · exact ⟨d, o, l, rfl, .inr (hsv.blkLe hb)⟩
+
+/-- AGORA-1159: ... and with no binding reaching itself (`MInv.noSelf`), no
+    view of the owner's tree is valid through the owner at all: every one
+    is through another root, or by name. So no view stays valid through a
+    share of the owner after its tree changed, which `keep_except` allows. -/
+theorem ViewsOK.keep_noSelf {m m' : Mem} {x : Var} {τ τ' : Ty} {T U : Val} {H : List Dep}
+    (hsub : ∀ s v, ViewIn τ' U s v → ViewIn τ T s v)
+    (hns : ∀ dep ∈ H, dep.kind.isName = false → dep.root ≠ x)
+    (hk : ∀ dep ∈ H, dep.root ≠ x → VKeep m m' dep) (hv : ViewsOK m τ T H)
+    (hb : BlkLe m.blk m'.blk := by exact BlkLe.of_le fun _ _ h => h) :
+    ViewsOK m' τ' U H := by
+  intro s v hin
+  obtain ⟨d, o, l, rfl, ⟨dep, hd, ha⟩ | hsv⟩ := hv s v (hsub s v hin)
+  · refine ⟨d, o, l, rfl, .inl ⟨dep, hd, ?_⟩⟩
+    obtain ⟨r, k⟩ := dep
+    by_cases hrx : r = x
+    · cases k with
+      | name b t => exact vkeep_name m m' r b t d o l s ha
+      | _ => exact absurd hrx (hns _ hd rfl)
+    · exact hk ⟨r, k⟩ hd hrx d o l s ha
+  · exact ⟨d, o, l, rfl, .inr (hsv.blkLe hb)⟩
+
+/-- AGORA-1179: ... and a view of the owner's own tree it holds (`.own`)
+    stays valid when the change keeps it (`hko`). -/
+theorem ViewsOK.keep_noSelfO {m m' : Mem} {x : Var} {τ τ' : Ty} {T U : Val} {H : List Dep}
+    (hsub : ∀ s v, ViewIn τ' U s v → ViewIn τ T s v)
+    (hns : ∀ dep ∈ H, dep.kind.isName = false → dep.kind ≠ .own → dep.root ≠ x)
+    (hk : ∀ dep ∈ H, dep.root ≠ x → VKeep m m' dep) (hko : VKeep m m' ⟨x, .own⟩) (hv : ViewsOK m τ T H)
     (hb : BlkLe m.blk m'.blk := by exact BlkLe.of_le fun _ _ h => h) :
     ViewsOK m' τ' U H := by
   intro s v hin
@@ -36,13 +94,24 @@ theorem ViewsOK.keep_except {m m' : Mem} {x : Var} {τ : Ty} {T U : Val}
     obtain ⟨r, k⟩ := dep
     by_cases hrx : r = x
     · subst hrx
-      by_cases hks : k = .share
-      · subst hks
-        obtain ⟨o', ho'⟩ := hx'
-        exact vkeep_share hb (RootMem.own ho') d o l s ha
-      · exact (viewAt_not_self hT hsf (hsub s _ hin) hks ha).elim
+      cases k with
+      | name b t => exact vkeep_name m m' r b t d o l s ha
+      | own => exact hko d o l s ha
+      | _ => exact absurd rfl (hns _ hd rfl (fun h => by cases h))
     · exact hk ⟨r, k⟩ hd hrx d o l s ha
   · exact ⟨d, o, l, rfl, .inr (hsv.blkLe hb)⟩
+
+/-- What a live owner that may hold memory holds is rooted elsewhere, but
+    by name (`MInv.noSelf`). -/
+theorem MInv.held_ne {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : Entry} (hx : Γ x = some E)
+    (hl : E.live = true) (hn : E.ty ≠ .int)
+    -- AGORA-1179: and it holds no view of its own tree (one it holds dies at
+    -- any change of it, `killE_live_own`)
+    (hown : ∀ dep ∈ E.held, dep.kind = .own → dep.root ≠ x) :
+    ∀ dep ∈ E.held, dep.kind.isName = false → dep.root ≠ x := fun dep hd hnm => by
+  by_cases ho : dep.kind = .own
+  · exact hown dep hd ho
+  · exact hi.noSelf.noSelfDep x E hx hl (Or.inl hn) dep (List.mem_append_right _ hd) hnm ho
 
 /-! ### The general frame lemma -/
 
@@ -218,6 +287,64 @@ theorem killE_live (e : Eff) (hv : Bool) (x : Var) (E : Entry) :
     (killE e hv x E).live = (E.live && !hits e hv x E) := by
   unfold killE; split <;> simp_all
 
+/-- AGORA-1179: an entry that lives on past a change of `x` held no view of
+    `x`'s own tree (`Eff.kills_own`). -/
+theorem killE_live_own {e : Eff} {hv : Bool} {x : Var} {E : Entry} (hl : (killE e hv x E).live = true)
+    (he : e ≠ .none) (hn : E.ty ≠ .int ∨ E.mode = .rootb) : ∀ d ∈ E.vdeps, d.kind = .own → d.root ≠ x := by
+  intro d hd hk hr
+  rw [killE_live] at hl
+  have hh : hits e hv x E = true := by
+    unfold hits
+    simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, List.any_eq_true, beq_iff_eq]
+    exact ⟨by simpa using hn, d, hd, hr, by rw [hk]; exact Eff.kills_own he hv⟩
+  simp [hh] at hl
+
+theorem killE_live_own_held {e : Eff} {hv : Bool} {x : Var} {E : Entry} (hl : (killE e hv x E).live = true)
+    (he : e ≠ .none) (hn : E.ty ≠ .int ∨ E.mode = .rootb) : ∀ d ∈ E.held, d.kind = .own → d.root ≠ x :=
+  fun d hd => killE_live_own hl he hn d (List.mem_append_right _ hd)
+
+/-- AGORA-1179: a kill ends entries and keeps what they hold, so the trees
+    `MInv.selfOwn` asks of are among those it asked of before. -/
+theorem MInv.selfOwn_kill {m : Mem} {Γ : Ctx} (hi : MInv m Γ) (e : Eff) (hv : Bool) (r : Var) :
+    ∀ v E' T, kill e hv r Γ v = some E' → m.st v = some ⟨true, some T⟩ →
+      (E'.live = true ∧ OwnFree v E' ∨ E'.dbind = true) → SelfFree T := by
+  intro v E' T hv' hT ho
+  unfold kill at hv'
+  obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.mp hv'
+  refine hi.selfOwn v E T hE hT ?_
+  rw [killE_live, killE_dbind] at ho
+  rcases ho with ⟨hl, hof⟩ | hdb
+  · simp only [Bool.and_eq_true] at hl
+    exact Or.inl ⟨hl.1, fun d hd => hof d (by rw [killE_held]; exact hd)⟩
+  · exact Or.inr hdb
+
+/-- An owned slot's binding is of a type that owns memory: no `int`. -/
+theorem MInv.own_ne_int {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {o : Var} {Eo : Entry} (ho : Γ o = some Eo)
+    {T : Val} (hT : m.st o = some ⟨true, some T⟩) : Eo.ty ≠ .int := by
+  obtain ⟨sl0, hsl0, _, hs0⟩ := hi.slot o Eo ho
+  rw [hT] at hsl0; cases hsl0
+  obtain ⟨howning, _, _⟩ := hs0.2.1 hs0.1.symm
+  exact fun h => by rw [h] at howning; cases howning
+
+/-- AGORA-1179: an owner whose entry lives on past a change of its own tree
+    (`Eff.kills_own`: it held no view of that tree), or is armed, had a tree
+    that viewed none of itself (`MInv.selfOwn`). -/
+theorem MInv.selfOwn_killE {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {o : Var} {Eo : Entry} (ho : Γ o = some Eo)
+    {T : Val} (hT : m.st o = some ⟨true, some T⟩) {e : Eff} {hv : Bool} (he : e ≠ .none) :
+    (killE e hv o Eo).live = true ∨ Eo.dbind = true → SelfFree T := by
+  intro ho'
+  refine hi.selfOwn o Eo T ho hT ?_
+  rcases ho' with hl' | hdb
+  · obtain ⟨sl0, hsl0, _, hs0⟩ := hi.slot o Eo ho
+    rw [hT] at hsl0; cases hsl0
+    have hos : Eo.mode.ownSlot = true := hs0.1.symm
+    obtain ⟨howning, _, _⟩ := hs0.2.1 hos
+    have hnint : Eo.ty ≠ .int := fun h => by rw [h] at howning; cases howning
+    have hl : Eo.live = true := by
+      rw [killE_live] at hl'; simp only [Bool.and_eq_true] at hl'; exact hl'.1
+    exact Or.inl ⟨hl, killE_live_own_held hl' he (Or.inl hnint)⟩
+  · exact Or.inr hdb
+
 theorem comp_name {a k : Kind} {b : Eff} {t : Ty} (h : comp a k = .name b t) (hk : k.isName = false) :
     a = .name b t := by
   cases a <;> cases k <;> simp_all [comp, Kind.isName]
@@ -333,7 +460,21 @@ def NewSlot (m' : Mem) (Γ0 : Ctx) (x : Var) (Ex : Entry) : Option Entry → Pro
       -- Agora #909: a fresh borrow reaches only the frame's own blocks
       FreshE (upd Γ0 x (some Ex')) Ex' ∧
       -- AGORA-937 B4: it holds no package capturing by name unless its type says so
-      NoPkgS Ex' sl
+      NoPkgS Ex' sl ∧
+      -- AGORA-1077: it depends in memory on no part of itself
+      (Ex'.live = true → Ex'.ty ≠ .int → ∀ d ∈ Ex'.vdeps, d.kind.isName = false → (d.kind = .own → d.root ≠ x) → NoReachX Γ0 x d)
+
+/-- AGORA-1179 (`MInv.selfOwn`): the changed binding's new tree views itself
+    only where its new entry holds a view of its own tree, or is dead. -/
+def SelfKeep (m' : Mem) (x : Var) : Option Entry → Prop
+  | none => True
+  | some Ex' => ∀ T, m'.st x = some ⟨true, some T⟩ →
+      (Ex'.live = true ∧ OwnFree x Ex' ∨ Ex'.dbind = true) → SelfFree T
+
+theorem NewSlot.noSelf {m' : Mem} {Γ0 : Ctx} {x : Var} {Ex Ex' : Entry} (h : NewSlot m' Γ0 x Ex (some Ex')) :
+    Ex'.live = true → Ex'.ty ≠ .int → ∀ d ∈ Ex'.vdeps, d.kind.isName = false → (d.kind = .own → d.root ≠ x) → NoReachX Γ0 x d := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ := h
+  exact h
 
 /-- An integer holds no closure, so captures nothing by name. -/
 theorem names_nil_of_int {m : Mem} {E : Entry} {sl : Slot} {T : Val} (h : SlotOK m E sl)
@@ -396,6 +537,33 @@ def ThruSpared (Γ1 : Ctx) (op : Edit) (tx : Ty) (P : List Dep) : Prop :=
     (what the invariant says of every binding the statement names). -/
 def NoHeld (Γ : Ctx) (x : Var) : Prop :=
   ∀ p E, Γ p = some E → E.mode = .rootb → ∀ d ∈ E.vdeps, d.root = x → ¬ HeldAnch E d
+
+/-- AGORA-1077: where the borrowed parameters are anchored in `F`, a
+    binding not lent out (`x ∉ F`) that is no held anchor is reached from
+    no borrowed parameter. -/
+theorem NoHeld.noReach {Γ : Ctx} {F : List Var} (hanch : RootbAnch Γ F) {x : Var} (hxF : x ∉ F)
+    (hno : NoHeld Γ x) : ∀ p Ep, Γ p = some Ep → Ep.mode = .rootb → Ep.live = true → ¬ Reaches Γ p x := by
+  have key : ∀ p r, Reaches Γ p r → ∀ Ep, Γ p = some Ep → Ep.mode = .rootb → r ≠ x := by
+    intro p r h
+    induction h with
+    | @dir v E d hv hd hnm =>
+      intro Ep hp hm he
+      rw [hv] at hp; cases hp
+      have hb : d.kind.bound = .none := by
+        cases hk : d.kind <;> simp_all [Kind.bound, Kind.isName]
+      rcases hanch v E hv hm d hd hb with h | h
+      · exact hxF (he ▸ h)
+      · exact hno v E hv hm d hd he h
+    | thru _ hp hm _ _ _ ih2 => intro _ _ _; exact ih2 _ hp hm
+  intro p Ep hp hm _ hr
+  exact key p x hr Ep hp hm rfl
+
+/-- A change that ends every view and handle at `x` is spared by a held
+    anchor only if there is none. -/
+theorem HeldSpared.noHeld {Γ : Ctx} {x : Var} (h : HeldSpared Γ .drop true x) : NoHeld Γ x := by
+  intro p E hp hm d hd hdx ha
+  have hk := h p E hp hm d hd hdx ha
+  rcases ha.2.2.2 with hk' | hk' <;> rw [hk'] at hk <;> simp [Eff.kills] at hk
 
 /-- ... kept where the borrowed parameters keep their entries and every
     binding its mode. -/
@@ -480,7 +648,7 @@ theorem ThruSpared.of_anchF {Γ1 : Ctx} {F : List Var} (h : RootbAnchF Γ1 F) {o
 theorem ThruOK.spared {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List Dep}
     (h : ThruOK Γ1 F op tx P) : ThruSpared Γ1 op tx P := by
   intro d hd p E hp hm d' hd' hr ha
-  obtain ⟨_, _, Er, hEr, _, _, _, _, hho⟩ := h d hd
+  obtain ⟨_, _, Er, hEr, _, _, _, _, hho, _⟩ := h d hd
   have hae : argE Γ1 d.root = Er := by unfold argE; rw [hEr]; rfl
   rw [hae]
   exact hho p E hp hm d' ha.2.1 hr ha.2.2.2
@@ -855,7 +1023,7 @@ theorem MInv.change {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     (hrem : ox = none → e = .replace)
     (hnew : e ≠ .replace → ∀ Ex', ox = some Ex' → Ex.live = true → Ex.held = [] →
       Ex.ty.holdsView = false → Ex'.live = true ∧ Ex'.held = [])
-    (hpk : PkgKeep m m' Γ e hv x ox)
+    (hpk : PkgKeep m m' Γ e hv x ox) (hsk : SelfKeep m' x ox)
     (hblk : m'.blk = m.blk := by rfl) :
     MInv m' (upd (kill e hv x Γ) x ox) := by
   have depKeep : ∀ v E, Γ v = some E → (killE e hv x E).live = true → E.ty ≠ .int →
@@ -880,7 +1048,26 @@ theorem MInv.change {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     | some E => rw [hE] at h; cases h; exact ⟨E, rfl, rfl⟩
   have getX : ∀ E', upd (kill e hv x Γ) x ox x = some E' → ox = some E' := by
     intro E' h; simpa using h
+  -- AGORA-1077: no binding reaches itself, the changed one through what its
+  -- new slot holds (`NewSlot`'s last clause)
+  have hself : NoSelf (upd (kill e hv x Γ) x ox) := by
+    have h0 := hi.noSelf.kill e hv x
+    cases ox with
+    | none =>
+      exact h0.le (ReachLe.remove _ _ (ReachLe.refl _) x) fun w E' hw' => by
+        have hwx : w ≠ x := fun h => by subst h; simp [upd] at hw'
+        exact ⟨E', by simpa [upd, hwx] using hw', rfl⟩
+    | some Ex' =>
+      have hns := NewSlot.noSelf hox
+      obtain ⟨_, _, _, _, hm', _⟩ := hox
+      refine noSelf_upd h0 (fun hm => absurd (hm' ▸ hm) hxr) fun hl hn d hd hnm => ?_
+      have hnint' : Ex'.ty ≠ .int := by
+        rcases hn with h | h
+        · exact h
+        · exact absurd (hm' ▸ h) hxr
+      exact hns hl hnint' d hd hnm
   constructor
+  case noSelf => exact hself
   · intro v
     by_cases hvx : v = x
     · subst hvx
@@ -1111,7 +1298,7 @@ theorem MInv.change {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     · subst hvx
       have := getX E' hv'; subst this
       obtain ⟨sl', hsl', _, _, _, _, _, _, _, _, _, _, _, _, _, _, hnp⟩ := hox
-      rw [hsl'] at hsl; cases hsl; exact hnp hfn T hT
+      rw [hsl'] at hsl; cases hsl; exact hnp.1 hfn T hT
     · obtain ⟨E, hE, rfl⟩ := getE v E' hv' hvx
       rw [hst v hvx] at hsl
       exact hi.noPkg v E sl T hE hsl hT (by rw [killE_ty] at hfn; exact hfn)
@@ -1151,7 +1338,7 @@ theorem MInv.change {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
   · intro k bl hk
     rw [hblk] at hk
     obtain ⟨h1, h2, h3, h4⟩ := hi.blocks k bl hk
-    exact ⟨h1, h2, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.of_blk hblk⟩, h4⟩
+    exact ⟨h1, h2.of_blk hblk, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.of_blk hblk⟩, h4⟩
   · -- AGORA-901: the borrows the change leaves name nodes no package holds
     have hcl : CleanLe (upd (kill e hv x Γ) x ox) Γ := CleanLe.of_entries fun v E' hv' => by
       by_cases hvx : v = x
@@ -1169,6 +1356,20 @@ theorem MInv.change {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     · obtain ⟨Ey, hEy, rfl⟩ := getE y Ey' hy hyx
       rw [hst y hyx] at hs
       exact hpk.1 y Ey o v hyx hEy hl hs i hn0.of_killE
+  · -- AGORA-1179: an entry the change leaves holds what it held
+    intro v E' T hv' hT ho
+    by_cases hvx : v = x
+    · subst hvx
+      have := getX E' hv'; subst this
+      exact hsk T hT ho
+    · obtain ⟨E, hE, rfl⟩ := getE v E' hv' hvx
+      rw [hst v hvx] at hT
+      refine hi.selfOwn v E T hE hT ?_
+      rw [killE_live, killE_dbind] at ho
+      rcases ho with ⟨hl, hof⟩ | hdb
+      · simp only [Bool.and_eq_true] at hl
+        exact Or.inl ⟨hl.1, fun d hd => hof d (by rw [killE_held]; exact hd)⟩
+      · exact Or.inr hdb
 
 /-! ### AGORA-901: a fresh binding -/
 
@@ -1191,7 +1392,7 @@ theorem MInv.change_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     (hrem : ox = none → e = .replace)
     (hnew : e ≠ .replace → ∀ Ex', ox = some Ex' → Ex.live = true → Ex.held = [] →
       Ex.ty.holdsView = false → Ex'.live = true ∧ Ex'.held = [])
-    (hpk : PkgKeep m m' Γ e hv x ox)
+    (hpk : PkgKeep m m' Γ e hv x ox) (hsk : SelfKeep m' x ox)
     (hblk : m'.blk = m.blk := by rfl) :
     MInv m' (upd (kill e hv x Γ) x ox) := by
   have depKeep : ∀ v E, Γ v = some E → (killE e hv x E).live = true → E.ty ≠ .int →
@@ -1216,7 +1417,26 @@ theorem MInv.change_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     | some E => rw [hE] at h; cases h; exact ⟨E, rfl, rfl⟩
   have getX : ∀ E', upd (kill e hv x Γ) x ox x = some E' → ox = some E' := by
     intro E' h; simpa using h
+  -- AGORA-1077: no binding reaches itself, the changed one through what its
+  -- new slot holds (`NewSlot`'s last clause)
+  have hself : NoSelf (upd (kill e hv x Γ) x ox) := by
+    have h0 := hi.noSelf.kill e hv x
+    cases ox with
+    | none =>
+      exact h0.le (ReachLe.remove _ _ (ReachLe.refl _) x) fun w E' hw' => by
+        have hwx : w ≠ x := fun h => by subst h; simp [upd] at hw'
+        exact ⟨E', by simpa [upd, hwx] using hw', rfl⟩
+    | some Ex' =>
+      have hns := NewSlot.noSelf hox
+      obtain ⟨_, _, _, _, hm', _⟩ := hox
+      refine noSelf_upd h0 (fun hm => absurd (hm' ▸ hm) hxr) fun hl hn d hd hnm => ?_
+      have hnint' : Ex'.ty ≠ .int := by
+        rcases hn with h | h
+        · exact h
+        · exact absurd (hm' ▸ h) hxr
+      exact hns hl hnint' d hd hnm
   constructor
+  case noSelf => exact hself
   · intro v
     by_cases hvx : v = x
     · subst hvx
@@ -1449,7 +1669,7 @@ theorem MInv.change_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     · subst hvx
       have := getX E' hv'; subst this
       obtain ⟨sl', hsl', _, _, _, _, _, _, _, _, _, _, _, _, _, _, hnp⟩ := hox
-      rw [hsl'] at hsl; cases hsl; exact hnp hfn T hT
+      rw [hsl'] at hsl; cases hsl; exact hnp.1 hfn T hT
     · obtain ⟨E, hE, rfl⟩ := getE v E' hv' hvx
       rw [hst v hvx] at hsl
       exact hi.noPkg v E sl T hE hsl hT (by rw [killE_ty] at hfn; exact hfn)
@@ -1489,7 +1709,7 @@ theorem MInv.change_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
   · intro k bl hk
     rw [hblk] at hk
     obtain ⟨h1, h2, h3, h4⟩ := hi.blocks k bl hk
-    exact ⟨h1, h2, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.of_blk hblk⟩, h4⟩
+    exact ⟨h1, h2.of_blk hblk, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.of_blk hblk⟩, h4⟩
   · -- AGORA-901: the borrows the change leaves name nodes no package holds
     have hcl : CleanLe (upd (kill e hv x Γ) x ox) Γ := CleanLe.of_entries fun v E' hv' => by
       by_cases hvx : v = x
@@ -1507,6 +1727,20 @@ theorem MInv.change_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     · obtain ⟨Ey, hEy, rfl⟩ := getE y Ey' hy hyx
       rw [hst y hyx] at hs
       exact hpk.1 y Ey o v hyx hEy hl hs i hn0.of_killE
+  · -- AGORA-1179: an entry the change leaves holds what it held
+    intro v E' T hv' hT ho
+    by_cases hvx : v = x
+    · subst hvx
+      have := getX E' hv'; subst this
+      exact hsk T hT ho
+    · obtain ⟨E, hE, rfl⟩ := getE v E' hv' hvx
+      rw [hst v hvx] at hT
+      refine hi.selfOwn v E T hE hT ?_
+      rw [killE_live, killE_dbind] at ho
+      rcases ho with ⟨hl, hof⟩ | hdb
+      · simp only [Bool.and_eq_true] at hl
+        exact Or.inl ⟨hl.1, fun d hd => hof d (by rw [killE_held]; exact hd)⟩
+      · exact Or.inr hdb
 
 /-! ### AGORA-901: a fresh binding -/
 
@@ -1773,7 +2007,7 @@ theorem PkgKeep.of_edit {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
                   rw [hty] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
                 · simp [hty]
               rw [hnt, Bool.true_and, List.any_eq_true]
-              exact ⟨dep, hdv, by rcases hdk with h | h | h | ⟨j, h⟩ <;> simp [hdr, h, hks, hkv, hki, hkj]⟩
+              exact ⟨dep, hdv, by rcases hdk with h | h | h | ⟨j, h⟩ | h <;> simp [hdr, h, hks, hkv, hki, hkj, Eff.kills_own_of_inner hki]⟩
             exact hl.killed hhit hos
         · rw [hst r hrx] at hT1
           exact Or.inr (Or.inr (Or.inl ⟨hm, hc, c, r, T1, t, d, es, hb, hT1, hs1, o', l, hvn⟩))
@@ -1874,7 +2108,7 @@ theorem PkgKeep.of_edit_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
                   rw [hty] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
                 · simp [hty]
               rw [hnt, Bool.true_and, List.any_eq_true]
-              exact ⟨dep, hdv, by rcases hdk with h | h | h | ⟨j, h⟩ <;> simp [hdr, h, hks, hkv, hki, hkj]⟩
+              exact ⟨dep, hdv, by rcases hdk with h | h | h | ⟨j, h⟩ | h <;> simp [hdr, h, hks, hkv, hki, hkj, Eff.kills_own_of_inner hki]⟩
             exact hl.killed hhit hos
         · rw [hst r hrx] at hT1
           exact Or.inr (Or.inr (Or.inl ⟨hm, hc, c, r, T1, t, d, es, hb, hT1, hs1, o', l, hvn⟩))

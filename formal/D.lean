@@ -29,6 +29,10 @@ public import D.RangeVersion
 public import D.EmbDefs
 public import D.EmbCheck
 public import D.EmbCert
+public import D.EmbSim
+public import D.EmbRun
+public import D.EmbAt
+public import D.EmbCall
 
 @[expose] public section
 
@@ -195,7 +199,10 @@ public import D.EmbCert
   an exit or at its end, the result's assignment (`D.Tie.SK.block`, `D.Tie.SK.exit`,
   `D.Tie.SK.assignExpr`, `D.Tie.SK.assignVar`), and a loop with no condition, left by an
   exit, which is `while T` and the control flow of a for loop (`D.Tie.SK.loop`,
-  `D.Tie.LowK.loopRound`, `D.Tie.LowK.loopX`, `D.Tie.loop_lowK`). These are forms, not every
+  `D.Tie.LowK.loopRound`, `D.Tie.LowK.loopX`, `D.Tie.loop_lowK`), and a push of an element
+  that owns nothing into a `Vec` an owning slot holds, which runs no operation: the slot keeps
+  its block, now holding one more element, maybe in a new buffer (AGORA-1130: `D.Tie.SK.push`,
+  `D.Tie.LowK.push`, `D.Tie.push_lowK` over `D.Tie.relK_reval`). These are forms, not every
   emitted body: a for loop binds its element through a view (`.view`, `.sat`) or `withElem`,
   which `SK.ofStmt` does not read yet. `D.Tie.LowK` is indexed by how a way ends, normally or by an exit
   that leaves `n` blocks besides the innermost (`D.Tie.LowK.blockX0`, `D.Tie.LowK.blockX`).
@@ -282,14 +289,115 @@ public import D.EmbCert
   `Drops.lean` records, per validated function whose body `D.Tie.SK.ofStmt` reads, what the
   extractor decides and the term does not say (`D.Tie.FnEmb`: the drop flag per variable, the
   register of an owned call result, each call's registers, the positions `D.Tie.EAE`, the end
-  and the registers), and decides `D.Tie.FnEmb.ok` against the term's body and the graph read
-  through its slot map (`D.Tie.embCfg`) with one `decide +kernel` per function;
-  `D.Tie.FnEmb.ok_sound` gives the body, its embedding (`EmbE`) to the end of a returning block
-  (`D.Tie.RetAt`: a block with no successor that returns, as `D.PathIn.ret` ends a path,
-  decided by `D.Tie.retAtB`) and the booleans `stepsK_lowered` takes. A function whose body `SK.ofStmt`
+  and the registers), and decides `D.Tie.FnEmb.ok` against what a call of the term runs and
+  the graph read through its slot map (`D.Tie.embCfg`) with one `decide +kernel` per function.
+  What a call runs is the body inside its parameters' scopes (`D.Tie.fnRun`, A2's `wrapParams`):
+  a `sink` parameter's drop at the return is that scope's end (`SK.scope`), an `in` parameter's
+  the end of a borrow (`D.Tie.SK.rbind`, lowered as a borrowing slot's end, `LowK.rbind`;
+  `D.Tie.rbindEnd_lowK` proves A2's `rbindSkip` against it). The body starts where the
+  parameters have arrived: the record's `k0` operations open the entry block (an `in`
+  parameter's `lent p`, a `sink` one's `new r; copy p r; off r`), and `D.Tie.preB` checks that
+  they are a walk from the entry whose run leaves the slots promised off there off.
+  An exit may land at a point alike to its target (`D.Tie.AtEq`, `D.Tie.RetEq`: in blocks
+  with no successor, both returning or both not, with the same operations left; record
+  `EAE.exitAt`, checked by `atEqB`): nurlc gives each early return its own block. A walk from
+  either of two alike points runs the same operations (`D.Tie.Walk.atEq`), so `EmbE.sound`
+  ends at a point alike to the body's end (`EOut.move`), and such a point is a returning end
+  when the end is (`D.Tie.RetAt.atEq`).
+  A branch whose second arm panics (a bounds check nurlc makes inside a call, with no branch
+  in the graph) places its first arm from where the branch starts (`EmbE.iteP`, record
+  `EAE.iteP`): no lowering runs through a panic, so the second arm needs no way of its own.
+  `D.Tie.FnEmb.ok_sound` gives the body, that start, its embedding (`EmbE`) to the end of a
+  returning block (`D.Tie.RetAt`: a block with no successor that returns, as `D.PathIn.ret`
+  ends a path, decided by `D.Tie.retAtB`) and the booleans `D.Tie.stepsK_lowered_at` takes:
+  `stepsK_lowered` from that start, the frame related to the state the arrival leaves, the
+  execution found the arrival and then the body's (`D.Tie.stepsK_emb_at`). A function whose body `SK.ofStmt`
   does not read, or that nurl-cert finds no positions for, gets no such claim. A record writes
   each position's promise as masks (`D.Tie.SM`) and the entry's and the end's sets as
   `D.Tie.ofMask` of one: one numeral for Lean to read, not a list of slots.
+  The record also checks what the run theorem asks of the body's calls and bindings
+  (`D.Tie.SK.callsB`, sound for `D.Tie.SK.Calls` by `D.Tie.SK.callsB_sound`): each binding's
+  own bit, each call's registers one per argument, distinct, among the registers `R` (a
+  register nurl-cert makes for an argument passed with no copy included), and each owned call
+  result's register among them too.
+- **D/EmbSim.lean (AGORA-1100)**: `D.Tie.FnEmb.Holds.sim` runs a record. With the
+  certificate's graphs' check (`D.checkCFGs`) and maps' (`D.Lowers`) it gives the prefix of
+  the entry block that is the parameters' arrival and the state it runs to; and every run of
+  the function's body that ends, from a store related to that state (`FrameRelR`, `JReg`,
+  `OwnAgree`) under the program's typing and an A2 invariant, matches a path prefix of the
+  extracted graph from the entry whose operations, read through the map, run to a state the
+  end store is related to, the registers off (`D.Tie.stepsK_lowered_at`). It is the library's:
+  a certificate's `drops_embedded` is what it takes, and a certificate loads none of it.
+  `D.Tie.relStart_empty`: a frame none of whose slots holds anything yet relates to the
+  journal's start, with no block live. So `D.Tie.FnEmb.Holds.sim_empty`: a record with no
+  arrival prefix (`k0 = 0`), run from a store in which none of its body's variables holds
+  anything, needs no hypothesis on the start; the record checks that no register is a variable
+  of the body, so the slots related are the body's variables (`SK.vars`, moved to
+  `D/EmbDefs.lean` with `A2.Expr.vars` and `A2.Edit.vars` moved to `A2/Syntax.lean`, names
+  unchanged). `D.Tie.relStart_lents` / `D.Tie.FnEmb.Holds.sim_lents` do the same for an
+  arrival of borrows only (`lent p` per `in` parameter, `D.Tie.LentInv`): no slot of the body
+  owns at the start, so the journal's empty register agrees with the store. A `sink`
+  parameter's arrival (`new r; copy p r; off r`) registers nothing, while the store's slot
+  owns. So `D.Tie.stepsK_lowered_at` and `Holds.sim` relate the store to an ideal start
+  that agrees with the emitted state (`Ag J []`): where the journal is not compared it may
+  register what the emitted run does not. `D.Tie.relStart_args` (`D.Tie.ArrInv`) relates a
+  store whose moved-in parameters each own a value (ids allocated, no two sharing one) to
+  `D.Tie.arrIdeal`, the arrival's state with each of them registered, each block's ids those
+  of the value made for it (`D.Tie.ownerOf`); `D.Tie.FnEmb.Holds.sim_args` runs a record with
+  any arrival of borrows and moves (`D.Tie.arrOps`), nothing moved in where the journal is
+  compared. `FnEmb.ok` decides the arrival too (`D.Tie.arrB`, in `D/EmbCert.lean`): the entry
+  block's first `k0` operations read as one (`D.Tie.arrOf`), each parameter once and a variable
+  of the body, each moved-in one's register a register. So `D.Tie.FnEmb.ok_tied` goes from the
+  booleans a certificate decides (`FnEmb.ok`, `D.checkCFGs`, `D.Lowers`) to the run, with
+  nothing about the record left to assume: what is left is the program's typing, an A2
+  invariant of the run, and the store a call enters with (its moved-in values owned, with ids
+  allocated and no two sharing one, and no other variable of the body owning). A certificate
+  states `drops_embedded` and not the run: stating the run would load A2's semantics and the
+  tie modules into every certificate's check, and the library theorem says the same of every
+  certificate that holds.
+- **D/EmbRun.lean (AGORA-1199)**: the invariant of the run `ok_tied` takes is A2's.
+  `D.Tie.RunInv` is what `A2.reach_ok` carries along a run (the statement typed, `A2.Inv`,
+  `A2.Closed`, the store's and the statement's code, `A2.HZ`) with the body's variables
+  below `nv`; `A2.preserve`, `A2.preservation` and `A2.codes_step` keep it over a step and its
+  sweep, and `nv` only grows. A body's variables are its statement's (`D.Tie.SK.vars_sub`), so
+  `A2.Inv.nvS` gives them at the start. So `D.Tie.FnEmb.ok_run`: from the three booleans a
+  certificate decides, every ending run of the function's body from a store A2's soundness
+  starts from (the hypotheses of `A2.soundness`) and that the call enters with (the moved-in
+  values owned, as `ok_tied`) matches a path prefix of the extracted graph. No run invariant
+  is assumed.
+- **D/EmbAt.lean (AGORA-1199)**: the record run at a call's frame. A2 runs a call of `fn` as
+  `fnRun fn` renamed by `callRen` (`D.Tie.fnRun_callRen`): an `inout` parameter is the
+  caller's argument, every other variable `v` is `base + v`. A renaming of the body is a
+  renaming of its graph, and every relation the run theorem takes of the record holds renamed
+  by a bijection of the slots (`D.Tie.EmbE.ren`, `D.Tie.ShRun.ren`, `D.Tie.Walk.ren`,
+  `D.Tie.SK.Calls.ren`): a bijection pulls back every journal state (`D.Tie.pullSt`), which
+  `ShRun`, a statement of every state, needs. A renaming injective on the body's variables is
+  a bijection's there, a product of swaps (`D.Tie.swps_ext`). So `D.Tie.FnEmb.Holds.sim_ren`
+  and `D.Tie.FnEmb.ok_run_at` run the record renamed by a bijection, and
+  `D.Tie.FnEmb.ok_call`: where `callRen` tells the body's variables apart, every ending run of
+  what A2 runs of a call, from a store A2's soundness starts from and the call enters with,
+  matches a path prefix of the extracted graph, read through the map and then a bijection that
+  is `callRen` on the body's variables, related on the callee's slots.
+- **D/EmbCall.lean (AGORA-1199)**: the record run while its call is in flight. In a
+  program the callee runs inside its caller's state, `K (frozen z io B)` (`A3.Redex`); each of
+  its steps is a step of the whole state in place (`A3.Redex.step`). So the invariant of the
+  callee's run is A2's of the whole state with the callee's current statement in the hole
+  (`D.Tie.RunInvS`), which A2's preservation keeps; the hole's typing and `Inv` are read off
+  it (`A3.Redex.typed`). `D.Tie.FnEmb.ok_inflight`: every ending run of the callee, from a
+  caller state A2's invariant holds of (what `A2.reach_ok` gives of every reachable state),
+  matches a path of the callee's extracted graph, related on the callee's slots.
+  `D.Tie.FnEmb.ok_at_call` starts it at the call's own step: the record's frame is the body's
+  variables less the caller's slots (`SK.ovars`), whose start the record's own-bit checks
+  (`D.Tie.startB`) and A2's `HeapOK` give, so nothing about the start is assumed. The call's
+  step reaps nothing: a store a run reaches is settled (`A2.Settled`), every block of it is
+  reached from its slots (`D.Tie.settled_reached`), binding the parameters moves or lends
+  each root and keeps the blocks (`D.Tie.bindParams_vals`, `D.Tie.callStart_vals`), so the
+  marking sweep after the step marks nothing (`D.Tie.settled_noOrphan_of_roots`,
+  `D.Tie.letcall_settle`). `D.Tie.FnEmb.ok_program` is the whole-program statement: for the
+  functions a certificate embeds, each record checked (`FnEmb.ok`), from a configuration
+  A2's soundness starts from at a settled store, every state the run reaches whose redex is
+  a call of one of them steps to the call's inside with no reap, and every ending run of the
+  callee's body from there matches a path prefix of its extracted graph.
 - **D/EmbDefs.lean (AGORA-1127)**: the definitions `FnEmb.ok` and `FnEmb.Holds` reach, moved
   out of the modules that prove things of them (`D.CallStep`, `D.Embed`, `D.Shadow`,
   `D.ShadowEmb`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag`, `D.TieReg`) with their names and

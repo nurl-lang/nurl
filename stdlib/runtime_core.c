@@ -296,6 +296,10 @@ static void *nurl__xcalloc(size_t a, size_t b) {
     if (!p && a && b) nurl__oom((unsigned long long)a * b);
     return p;
 }
+/* Out of memory for NURL code that calls libc's allocator itself
+ * (`RawBlock`, stdlib/core/mem.nu, keeps malloc's own result for the
+ * optimiser's sake): the same report and abort as nurl_alloc's. */
+void nurl_oom(long long bytes) { nurl__oom((unsigned long long)bytes); }
 /* The owned empty string (§9a): nurl_strdup and nurl_strdup_n give every
  * empty copy this one immortal block instead of a fresh allocation, and
  * releasing it does nothing. Declared ahead of the libc wrappers so they
@@ -1297,19 +1301,48 @@ void nurl_eprintln_int(long long n) {
  * produce at most twenty digits. glibc's printf machinery measured 3 %
  * of a self-compile on its own. The magnitude is built in an unsigned
  * long long so LLONG_MIN, whose absolute value has no signed
- * representation, formats like any other value. */
+ * representation, formats like any other value.
+ *
+ * Measured first (a powers-of-ten table: a compare per digit, no
+ * division), then written straight into the result two digits at a
+ * time from a pair table: half the divisions of a digit-at-a-time loop,
+ * and no stack buffer to copy out. nurlc calls it some four million
+ * times a self-compile. */
+static const char nurl__dig2[201] =
+    "00010203040506070809" "10111213141516171819" "20212223242526272829"
+    "30313233343536373839" "40414243444546474849" "50515253545556575859"
+    "60616263646566676869" "70717273747576777879" "80818283848586878889"
+    "90919293949596979899";
+static const unsigned long long nurl__pow10[19] = {
+    10ULL, 100ULL, 1000ULL, 10000ULL, 100000ULL, 1000000ULL, 10000000ULL,
+    100000000ULL, 1000000000ULL, 10000000000ULL, 100000000000ULL,
+    1000000000000ULL, 10000000000000ULL, 100000000000000ULL,
+    1000000000000000ULL, 10000000000000000ULL, 100000000000000000ULL,
+    1000000000000000000ULL, 10000000000000000000ULL };
 const char* nurl_str_int(long long n) {
-    char buf[24];
-    char *end = buf + sizeof buf;
-    char *p = end;
     unsigned long long u = n < 0 ? 0ULL - (unsigned long long)n
                                  : (unsigned long long)n;
-    do { *--p = (char)('0' + (u % 10ULL)); u /= 10ULL; } while (u);
-    if (n < 0) *--p = '-';
-    size_t len = (size_t)(end - p);
-    char *r = (char *)nurl_alloc((long long)len + 1);
-    memcpy(r, p, len);
-    r[len] = '\0';
+    size_t digits = 1;
+    while (digits < 20 && u >= nurl__pow10[digits - 1]) digits++;
+    size_t neg = n < 0 ? 1 : 0;
+    char *r = (char *)nurl_alloc((long long)(neg + digits + 1));
+    char *p = r + neg + digits;
+    *p = '\0';
+    while (u >= 100ULL) {
+        unsigned q = (unsigned)(u % 100ULL);
+        u /= 100ULL;
+        p -= 2;
+        p[0] = nurl__dig2[2 * q];
+        p[1] = nurl__dig2[2 * q + 1];
+    }
+    if (u >= 10ULL) {
+        p -= 2;
+        p[0] = nurl__dig2[2 * u];
+        p[1] = nurl__dig2[2 * u + 1];
+    } else {
+        *--p = (char)('0' + u);
+    }
+    if (neg) r[0] = '-';
     return r;
 }
 
@@ -3102,6 +3135,44 @@ long long nurl_host_mem(long long which) {
     return -1;
 #else
     return -1;
+#endif
+}
+
+/* How many descriptors this process may hold open: the soft
+ * RLIMIT_NOFILE, after raising it to the hard limit when `raise` is set —
+ * the ceiling a server reaches for when every connection is a descriptor
+ * (the soft limit is commonly 1024 where the hard one is a thousand times
+ * that). macOS refuses a soft limit above kern.maxfilesperproc, so that
+ * caps the raise there. A failed raise leaves the old limit and reports
+ * it. -1 where there is no such limit to tell (Windows, wasm, a
+ * freestanding guest). */
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(__wasi__) && !(defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0)
+#  include <sys/resource.h>
+#endif
+long long nurl_host_fd_limit(long long raise) {
+#if defined(_WIN32) || defined(__wasm__) || defined(__wasi__) || (defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0)
+    (void)raise;
+    return -1;
+#else
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_NOFILE, &rl) != 0) return -1;
+    if (raise && rl.rlim_cur < rl.rlim_max) {
+        struct rlimit want = rl;
+        want.rlim_cur = rl.rlim_max;
+#  if defined(__APPLE__)
+        int maxf = 0;
+        size_t len = sizeof maxf;
+        if (sysctlbyname("kern.maxfilesperproc", &maxf, &len, NULL, 0) == 0 && maxf > 0 &&
+            (want.rlim_cur == RLIM_INFINITY || want.rlim_cur > (rlim_t)maxf))
+            want.rlim_cur = (rlim_t)maxf;
+#  endif
+        /* A raise never lowers: the cap above can sit below a soft
+         * limit set earlier (kern.maxfilesperproc lowered since). */
+        if (want.rlim_cur > rl.rlim_cur && setrlimit(RLIMIT_NOFILE, &want) == 0) rl = want;
+    }
+    if (rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur > (rlim_t)0x7fffffffffffffffLL)
+        return 0x7fffffffffffffffLL;
+    return (long long)rl.rlim_cur;
 #endif
 }
 

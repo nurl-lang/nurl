@@ -2,7 +2,7 @@
 // the literal write panics when n is 0, and the holder keeps its old view
 // (formal's review of #1709: a use-after-free under recover). Only a write
 // that is the body's first statement is credited: still refused.
-// map: §3.3d | A2 | rejected | - | a helper whose repoint follows a division that may panic: the credited write must be the body's first statement (agora #386).
+// map: §3.3d | A2 | runs-clean | - | a helper whose repoint follows a division that may panic: the credited write must be the body's first statement (agora #386). — the ownership engine, the default since AGORA-877, accepts it (the panic has no `recover`, so the stale view dies with its frame (refused under `recover`)); `--walk-decides` refuses it
 $ `stdlib/core/string.nu`
 
 : W { s v }

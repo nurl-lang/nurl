@@ -179,7 +179,9 @@ def Ty.holdsView : Ty → Bool
   | .sum a b => a.holdsView || b.holdsView
   | .fn _ q => q.views  -- what the environment holds is not part of the type; A3.5b: what
                          -- it may hold is
-  | .arc t => t.holdsView
+  -- AGORA-1179: a share views nothing outside its block: its payload holds
+  -- no view, or only views of itself (`Ty.ok`, `MInv.blocks`)
+  | .arc _ => false
   | .lk t => t.holdsView
   | .cell t => t.holdsView
   | .dtor _ t => t.holdsView
@@ -198,7 +200,7 @@ def Ty.hasFn : Ty → Bool
   | .prod a b => a.hasFn || b.hasFn
   | .sum a b => a.hasFn || b.hasFn
   | .fn _ q => q.views
-  | .arc t => t.hasFn
+  | .arc _ => false  -- AGORA-1179: an `Arc`'s payload holds no such closure (`Ty.ok`)
   | .lk t => t.hasFn
   | .cell t => t.hasFn
   | .dtor _ t => t.hasFn
@@ -345,12 +347,28 @@ def Ty.hasRv : Ty → Bool
   | .rguard t => t.hasRv
   | _ => false
 
+/-- AGORA-1187: `rv` where it counts for what a type views or holds of
+    closures: not inside a share, whose payload views nothing outside its
+    block (AGORA-1179: `Ty.holdsView` and `Ty.hasFn` of `.arc _`). -/
+def Ty.hasRvV : Ty → Bool
+  | .rv => true
+  | .vec t => t.hasRvV
+  | .slice t => t.hasRvV
+  | .prod a b => a.hasRvV || b.hasRvV
+  | .sum a b => a.hasRvV || b.hasRvV
+  | .arc _ => false
+  | .lk t => t.hasRvV
+  | .cell t => t.hasRvV
+  | .dtor _ t => t.hasRvV
+  | .rguard t => t.hasRvV
+  | _ => false
+
 /-! AGORA-1187: what a type may hold, through `rv` replaced by `s`: what it
     holds of its own, and what `s` holds where `rv` was. -/
-theorem Ty.holdsView_inst (t s : Ty) : (t.inst s).holdsView = (t.holdsView || (t.hasRv && s.holdsView)) := by
-  induction t <;> simp_all [Ty.inst, Ty.holdsView, Ty.hasRv] <;> grind
-theorem Ty.hasFn_inst (t s : Ty) : (t.inst s).hasFn = (t.hasFn || (t.hasRv && s.hasFn)) := by
-  induction t <;> simp_all [Ty.inst, Ty.hasFn, Ty.hasRv] <;> grind
+theorem Ty.holdsView_inst (t s : Ty) : (t.inst s).holdsView = (t.holdsView || (t.hasRvV && s.holdsView)) := by
+  induction t <;> simp_all [Ty.inst, Ty.holdsView, Ty.hasRvV] <;> grind
+theorem Ty.hasFn_inst (t s : Ty) : (t.inst s).hasFn = (t.hasFn || (t.hasRvV && s.hasFn)) := by
+  induction t <;> simp_all [Ty.inst, Ty.hasFn, Ty.hasRvV] <;> grind
 theorem Ty.hasArc_inst (t s : Ty) : (t.inst s).hasArc = (t.hasArc || (t.hasRv && s.hasArc)) := by
   induction t <;> simp_all [Ty.inst, Ty.hasArc, Ty.hasRv] <;> grind
 -- (a cell share's: a lock's payload is not asked, so only one way round)
@@ -577,6 +595,12 @@ def Ty.nest : Nat → Ty → Ty
     whose elements' destructors read them where its frame drains it. -/
 def Ty.dtorViews (t : Ty) : Bool := t.dnest && t.holdsView
 
+/-- A type that holds no destructor value is armed by nothing. -/
+theorem Ty.dtorViews_of_holdsDtor {t : Ty} (h : t.holdsDtor = false) : t.dtorViews = false := by
+  have hn : ∀ t : Ty, t.holdsDtor = false → t.dnest = false := by
+    intro t; induction t <;> simp_all [Ty.holdsDtor, Ty.dnest]
+  simp [Ty.dtorViews, hn t h]
+
 @[simp] theorem Ty.dtorViews_dtor (f : Nat) (t : Ty) : (Ty.dtor f t).dtorViews = t.holdsView := by
   simp [Ty.dtorViews, Ty.holdsView]
 
@@ -680,7 +704,11 @@ def Ty.ok : Ty → Bool
   -- that drains it; a payload holding one in a field is still refused)
   -- (Agora #837: no payload of a share holds a read guard, `Ty.hasGuard`:
   -- a guard is `% NotSend`, nurlc's `RGuard`)
-  | .arc t => t.ok && !t.holdsView && !t.hasGuard && (t.dtorFree || t.dnest)   -- A3.1: a payload holds no views
+  -- A3.1: a payload holds no views and no closure that may; AGORA-1179: or,
+  -- of a type that holds no destructor value, only views of itself
+  -- (`MInv.blocks` carries which: `arc_new` of an owner whose views are its
+  -- own)
+  | .arc t => t.ok && !t.hasFn && (!t.holdsView || t.dtorFree) && !t.hasGuard && (t.dtorFree || t.dnest)
   | .lk t => t.ok && !t.holdsView && !t.hasGuard && t.lkPay  -- A3.2: nor does a lock's (it is Send); A3.2's
                                    -- second cut: it may hold `arc` and lock shares; A3.5's second cut:
                                    -- and cell shares, each value going in past the crossing check
@@ -769,8 +797,40 @@ theorem Ty.ok_sum {a b : Ty} (h : (Ty.sum a b).ok = true) : a.ok = true ∧ b.ok
   simp only [Ty.ok, Bool.and_eq_true] at h; exact h
 theorem Ty.ok_slice {t : Ty} (h : (Ty.slice t).ok = true) : t.ok = true ∧ t.holdsView = false := by
   simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h; exact h
-theorem Ty.ok_arc {t : Ty} (h : (Ty.arc t).ok = true) : t.ok = true ∧ t.holdsView = false := by
-  simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h; exact h.1.1
+/-- AGORA-1179: the views an `Arc` payload of type `t` may hold: none, or,
+    of a type that holds no closure and no destructor value, its own. -/
+def Ty.PayViews (t : Ty) : Prop := t.hasFn = false ∧ (t.holdsView = false ∨ t.dtorFree = true)
+
+/-- A type that holds no view holds no closure that may. -/
+theorem Ty.noFn_of_noView {t : Ty} (h : t.holdsView = false) : t.hasFn = false := by
+  induction t with
+  | prod a b iha ihb =>
+    simp only [Ty.holdsView, Bool.or_eq_false_iff] at h
+    simp only [Ty.hasFn, iha h.1, ihb h.2, Bool.or_self]
+  | sum a b iha ihb =>
+    simp only [Ty.holdsView, Bool.or_eq_false_iff] at h
+    simp only [Ty.hasFn, iha h.1, ihb h.2, Bool.or_self]
+  | vec t ih => exact ih h
+  | slice _ => cases h
+  | fn _ q => exact h
+  | lk t ih => exact ih h
+  | cell t ih => exact ih h
+  | dtor _ t ih => exact ih h
+  | rguard t ih => exact ih h
+  | mus a b iha ihb =>
+    simp only [Ty.holdsView, Bool.or_eq_false_iff] at h
+    simp only [Ty.hasFn, iha h.1, ihb h.2, Bool.or_self]
+  | mup a b iha ihb =>
+    simp only [Ty.holdsView, Bool.or_eq_false_iff] at h
+    simp only [Ty.hasFn, iha h.1, ihb h.2, Bool.or_self]
+  | _ => rfl
+
+theorem Ty.PayViews.of_noView {t : Ty} (h : t.holdsView = false) : t.PayViews :=
+  ⟨Ty.noFn_of_noView h, Or.inl h⟩
+
+theorem Ty.ok_arc {t : Ty} (h : (Ty.arc t).ok = true) : t.ok = true ∧ t.PayViews := by
+  simp only [Ty.ok, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2⟩
 /-- A2-drop.3d, Agora #610: an `Arc`'s payload owns no destructor value, or
     is one at its top, or (Agora #755) a drained `Vec` of them at any depth
     (`Ty.dnest`).  (Agora #804 added a third case, a read guard's view
@@ -1086,11 +1146,27 @@ inductive Kind where
   | view
   | name (b : Eff) (t : Ty)
   | share
+  | own
 deriving DecidableEq, Repr
 
 def Kind.isName : Kind → Bool
   | .name _ _ => true
   | _ => false
+
+/-- AGORA-1180: a dependency whose value may lie in a payload its root
+    reaches through shares (`Landed`): one through a share (`share`), or a
+    view an owner's tree holds of itself (`own`), which a share inside the
+    tree may carry into a payload (a literal whose own field is the `Arc`
+    the view's buffer went into). -/
+@[simp] def Kind.viaPay : Kind → Bool
+  | .share => true
+  | .own => true
+  | _ => false
+
+theorem Kind.viaPay_cases {k : Kind} (h : k.viaPay = true) : k = .share ∨ k = .own := by
+  cases k <;> simp_all [Kind.viaPay]
+
+theorem Kind.ne_share_of_viaPay {k : Kind} (h : k.viaPay ≠ true) : k ≠ .share := fun e => h (by rw [e]; rfl)
 
 /-- AGORA-374: a dependency inside one element by its index. -/
 def Kind.isIdx : Kind → Bool
@@ -1132,6 +1208,7 @@ def Eff.kills (e : Eff) (hv : Bool) (k : Kind) : Bool :=
   | .realloc, .inner => false
   | .realloc, .innerAt _ => true   -- AGORA-374: a push may be an insert's first step (`StmtT.insert`), which moves elements up one index; so may a callee's push through an `inout` bound
   | .realloc, .share => false
+  | .realloc, .own => true
   | .realloc, .self => hv
   | .dropIn, .self => hv
   | .dropIn, .view => hv
@@ -1144,6 +1221,16 @@ def Eff.kills (e : Eff) (hv : Bool) (k : Kind) : Bool :=
   | .dropIn, _ => true
   | .dropInAt _, _ => true
   | .drop, _ => true
+
+/-- AGORA-1179: a view of the holder's own tree (`.own`) ends at every
+    change of the holder. -/
+theorem Eff.kills_own {e : Eff} (h : e ≠ .none) (hv : Bool) : e.kills hv .own = true := by
+  cases e <;> simp_all [Eff.kills]
+
+/-- ... so whatever ends what lies inside it ends it too. -/
+theorem Eff.kills_own_of_inner {e : Eff} {hv : Bool} (h : e.kills hv .inner = true) :
+    e.kills hv .own = true :=
+  Eff.kills_own (by rintro rfl; simp [Eff.kills] at h) hv
 
 /-- Integer expressions.  They read but never move. -/
 inductive Expr where
@@ -1503,6 +1590,24 @@ inductive Edit where
   | trunc (i : Expr)
   | set (i : Expr) (y : Var)
 
+/-- The variables an expression reads. -/
+def Expr.vars : Expr → List Var
+  | .lit _ => []
+  | .var x => [x]
+  | .add a b => a.vars ++ b.vars
+  | .lt a b => a.vars ++ b.vars
+  | .dec a => a.vars
+  | .len x => [x]
+  | .slen x => [x]
+  | .isl x => [x]
+  | .any => []
+
+/-- The variables a change of a `Vec`'s elements names. -/
+def Edit.vars : Edit → List Var
+  | .push y => [y]
+  | .trunc i => i.vars
+  | .set i y => i.vars ++ [y]
+
 /-- Does the change drop elements?  `vec_truncate` drops those past the new
     length, `vec_set` the one it overwrites; `vec_push` drops none. -/
 def Edit.drops : Edit → Bool
@@ -1737,7 +1842,10 @@ def Stmt.storeGlobal (h x : Var) (g : Nat) (e : Expr) (s : Stmt) : Stmt :=
     The summary says what a caller may rely on: which parameters the
     result borrows from (`lends`) and holds views of (`rholds`), and what
     each `inout` parameter holds views of afterwards (`outHolds`), as pairs
-    (parameter index, kind). -/
+    (parameter index, kind).  AGORA-1174: `keeps` names the `sink`
+    parameters whose value the result holds whole, at its top, on every
+    return: a caller's view of such an argument is kept, rooted at the
+    result (`KeepOK`). -/
 structure Fn where
   params   : List (PMode × Ty)
   resTy    : Ty
@@ -1747,7 +1855,18 @@ structure Fn where
   outHolds : List (Nat × Nat × Kind)
   body     : Stmt
   nvars    : Nat
+  keeps    : List Nat := []
 
 abbrev Prog := List Fn
+
+/-- The callee's body inside its parameters' scopes: an `in` parameter is a
+    borrow bound for the call, a `sink` parameter an owner it drops. (Stated
+    with the syntax, not the steps, so that a Phase D certificate's check
+    reads it without them.) -/
+def wrapParams : List (PMode × Ty) → Nat → Nat → Stmt → Stmt
+  | [], _, _, s => s
+  | (.inp, _) :: ps, base, i, s => .rbind (base + i) (wrapParams ps base (i + 1) s)
+  | (.sink, _) :: ps, base, i, s => .scope (base + i) (wrapParams ps base (i + 1) s)
+  | (.inout _, _) :: ps, base, i, s => wrapParams ps base (i + 1) s
 
 end A2

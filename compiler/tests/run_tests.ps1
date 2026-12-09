@@ -693,7 +693,12 @@ $results = $names | ForEach-Object -ThrottleLimit $Jobs -Parallel {
             # Strip the repo root from output too: the full-path launch
             # means argv[0] (and any path a program echoes) is absolute;
             # rewriting to repo-relative keeps goldens checkout-portable.
-            $act += "LINK OK`nEXIT $($r.Code)`nOUTPUT`n" + (Cap-Lines (Strip-Root (Normalize $r.Out)))
+            # abort() ends a Windows process with STATUS_STACK_BUFFER_OVERRUN
+            # (0xC0000409, UCRT's __fastfail); a POSIX host reports the same
+            # end as 128 + SIGABRT. One record for both: EXIT 134 (oom_*).
+            $code = $r.Code
+            if ($code -eq -1073740791 -or $code -eq 3221226505) { $code = 134 }
+            $act += "LINK OK`nEXIT $code`nOUTPUT`n" + (Cap-Lines (Strip-Root (Normalize $r.Out)))
         }
     }
 

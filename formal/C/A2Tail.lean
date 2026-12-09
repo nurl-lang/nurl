@@ -89,7 +89,7 @@ theorem tail_under {Te Δ' : Ctx} {x : Var} (hwf : CtxWF Te) (hend : EndOK Te x)
     (hfix : ∀ v E, Te v = some E → E.fixed → E.live = true → hits .replace false x E = false)
     (hp : PanicPrem (exitScope x Te) Δ') :
     PanicPrem Te (tailCtx Te Δ' x) ∧ EndOK (tailCtx Te Δ' x) x ∧ exitScope x (tailCtx Te Δ' x) = Δ' := by
-  obtain ⟨hcw, hnw, hdom, hmt, hdk, hds, hfr⟩ := hp
+  obtain ⟨hcw, hnw, hdom, hmt, hdk, hds, hfr, hsd⟩ := hp
   have hΔx : Δ' x = none := by
     have h1 := hdom x
     rw [exitScope_none] at h1
@@ -150,7 +150,14 @@ theorem tail_under {Te Δ' : Ctx} {x : Var} (hwf : CtxWF Te) (hend : EndOK Te x)
     cases h0 : Te x with
     | none => rw [h0] at h; cases h
     | some E0 => rw [h0] at h; simp only [Option.map_some, Option.some.injEq] at h; exact ⟨E0, rfl, h.symm⟩
-  refine ⟨⟨?wf, ?nw, ?dom, ?mt, ?dk, ?ds, ?fr⟩, ⟨?np, ?dsafe, ?dbs⟩, hexit⟩
+  refine ⟨⟨?wf, ?nw, ?dom, ?mt, ?dk, ?ds, ?fr, ?sd⟩, ⟨?np, ?dsafe, ?dbs⟩, hexit⟩
+  case sd =>
+    intro hs v E hv hl
+    by_cases hvx : v = x
+    · subst hvx; obtain ⟨E0, _, rfl⟩ := hx_cases E hv
+      simp [tailE] at hl
+    · rw [hup v hvx] at hv
+      exact hsd (hs.exitScope x) v E hv hl
   case wf =>
     refine ⟨fun v E hv hl hn r hr => ?_, fun v E hv hd hos hn d hdd hnm => ?_, fun v E hv ha => ?_,
       fun v E hv hd => ?_⟩

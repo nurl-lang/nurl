@@ -155,14 +155,15 @@ def inferRhs2 (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry �
   | .new t => if (Ty.vec t).ok then some (⟨.vec t, .own, true, [], [], false, false, false, false⟩, Γ) else none
   | .var y => match liveE2 Γ y with
     | some E => match E.mode with
-      | .own => if decide (y ∉ F) && noPinB D Γ y && dtorSafeB D Γ .replace false y then
+      | .own => if decide (y ∉ F) && noPinB D Γ y && dtorSafeB D Γ .replace false y && ownFreeB y E then
           some (⟨E.ty, .own, true, [], E.held, false, false, false, false⟩,
             setE (kill .replace false y Γ) y { E with live := false, dtor := false })
         else none
       | .rootb => some (⟨E.ty, .bor, true, derive y E .self, E.held, false, false, false, false⟩, Γ)
       | .bor => some ({ E with dtor := false, dbind := false }, Γ)
       -- AGORA-1095: a move out of an `inout .replace` parameter, the caller's own binding
-      | .inout b => if decide (b = .replace) && decide (y ∉ F) && noPinB D Γ y && dtorSafeB D Γ .replace false y then
+      | .inout b => if decide (b = .replace) && decide (y ∉ F) && noPinB D Γ y && dtorSafeB D Γ .replace false y &&
+          ownFreeB y E then
           some (⟨E.ty, .own, true, [], E.held, false, false, false, false⟩,
             setE (kill .replace false y Γ) y { E with live := false, dtor := false })
         else none
@@ -193,20 +194,21 @@ def inferRhs2 (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry �
   | .slit _ => some (⟨.slice .int, .bor, true, [], [], false, false, false, false⟩, Γ)
   | .pop y => match liveE2 Γ y with
     | some E => match vecElem2 E.ty with
-      | some t => if canDoB2 E.mode .drop && decide (y ∉ F) && dtorSafeB D Γ .drop t.holdsView y then
+      | some t => if canDoB2 E.mode .drop && decide (y ∉ F) && dtorSafeB D Γ .drop t.holdsView y && ownFreeB y E then
           some (popE y E t, kill .drop t.holdsView y Γ) else none
       | none => none
     | none => none
   | .remove y i => match liveE2 Γ y with
     | some E => match vecElem2 E.ty with
-      | some t => if canDoB2 E.mode .drop && decide (y ∉ F) && dtorSafeB D Γ .drop t.holdsView y && checkExpr2 Γ i then
+      | some t => if canDoB2 E.mode .drop && decide (y ∉ F) && dtorSafeB D Γ .drop t.holdsView y && checkExpr2 Γ i &&
+          ownFreeB y E then
           some (popE y E t, kill .drop t.holdsView y Γ) else none
       | none => none
     | none => none
   -- AGORA-1187: a recursive enum's value rolled into its `mus` type, an own-move of the unrolled value
   | .fold y σ => match liveE2 Γ y with
     | some E => if canDoB2 E.mode .replace && decide (y ∉ F) && noPinB D Γ y && dtorSafeB D Γ .replace false y &&
-        σ.isMu && σ.ok && decide (σ.undtor = E.ty) then
+        σ.isMu && σ.ok && decide (σ.undtor = E.ty) && ownFreeB y E then
           some (⟨σ, .own, true, [], E.held, false, false, false, false⟩,
             setE (kill .replace false y Γ) y { E with live := false, dtor := false })
         else none
@@ -236,8 +238,8 @@ theorem inferRhs2_sound {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
         split at h
         · rename_i hc
           simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-          obtain ⟨⟨hF, hp⟩, hd⟩ := hc
-          cases h; exact .moveOwn hy hl (Or.inl hm) hF (noPinB_sound hs hp) (dtorSafeB_sound hs hd)
+          obtain ⟨⟨⟨hF, hp⟩, hd⟩, ho⟩ := hc
+          cases h; exact .moveOwn hy hl (Or.inl hm) hF (noPinB_sound hs hp) (dtorSafeB_sound hs hd) (ownFreeB_sound ho)
         · cases h
       · rename_i hm; cases h; exact .copyRoot hy hl hm
       · rename_i hm; cases h; exact .copyBor hy hl hm
@@ -245,9 +247,10 @@ theorem inferRhs2_sound {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
         split at h
         · rename_i hc
           simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-          obtain ⟨⟨⟨hb, hF⟩, hp⟩, hd⟩ := hc
+          obtain ⟨⟨⟨⟨hb, hF⟩, hp⟩, hd⟩, ho⟩ := hc
           subst hb
           cases h; exact .moveOwn hy hl (Or.inr ⟨_, hm, Eff.le_refl _⟩) hF (noPinB_sound hs hp) (dtorSafeB_sound hs hd)
+            (ownFreeB_sound ho)
         · cases h
       · cases h
     · cases h
@@ -311,8 +314,8 @@ theorem inferRhs2_sound {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
         split at h
         · rename_i hc
           simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-          obtain ⟨⟨hcd, hF⟩, hd⟩ := hc
-          cases h; exact .pop hy hl (vecElem2_some ht) (canDoB2_sound hcd) hF (dtorSafeB_sound hs hd)
+          obtain ⟨⟨⟨hcd, hF⟩, hd⟩, ho⟩ := hc
+          cases h; exact .pop hy hl (vecElem2_some ht) (canDoB2_sound hcd) hF (dtorSafeB_sound hs hd) (ownFreeB_sound ho)
         · cases h
       · cases h
     · cases h
@@ -326,9 +329,10 @@ theorem inferRhs2_sound {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
         split at h
         · rename_i hc
           simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-          obtain ⟨⟨⟨hcd, hF⟩, hd⟩, hi⟩ := hc
+          obtain ⟨⟨⟨⟨hcd, hF⟩, hd⟩, hi⟩, ho⟩ := hc
           cases h
           exact .remove hy hl (vecElem2_some ht) (canDoB2_sound hcd) hF (dtorSafeB_sound hs hd) (checkExpr2_sound hi)
+            (ownFreeB_sound ho)
         · cases h
       · cases h
     · cases h
@@ -340,9 +344,10 @@ theorem inferRhs2_sound {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
       split at h
       · rename_i hc
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-        obtain ⟨⟨⟨⟨⟨⟨hcd, hF⟩, hp⟩, hd⟩, hmu⟩, hok⟩, heq⟩ := hc
+        obtain ⟨⟨⟨⟨⟨⟨⟨hcd, hF⟩, hp⟩, hd⟩, hmu⟩, hok⟩, heq⟩, ho⟩ := hc
         cases h
         exact .fold hy hl (canDoB2_sound hcd) hF (noPinB_sound hs hp) (dtorSafeB_sound hs hd) hmu hok heq
+          (ownFreeB_sound ho)
       · cases h
     · cases h
   | _ => simp [inferRhs2] at h

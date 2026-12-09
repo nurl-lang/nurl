@@ -122,7 +122,7 @@ theorem step_typed {ξ : Exits} {Γ : Ctx} (hc : LoopCtx Γ) (h5 : Γ 5 = none) 
     (EditArg.set (Ey := intE) (ExprT.var c5.h4 rfl rfl) (by simp [A2.setE, upd]) rfl rfl PushArg.int)
     (fun y hy => by simp [Edit.stored] at hy; subst hy; decide)
     c5.h3 rfl
-    (thru_ok nr5 c5.h0 (fun y hy => by simp [Edit.stored] at hy; subst hy; decide) rfl (by simp)).toR
+    (thru_ok nr5 c5.h0 (fun y hy => by simp [Edit.stored] at hy; subst hy; decide) rfl (by decide)).toR
     (fun _ => rfl)
   have k5 : A2.setE (A2.killThru (.set (.var 4) 5) Eb.ty Eb.path (A2.setE Γ 5 intE)) 3 Eb
       = A2.setE Γ 5 intE := thru_keeps c5 _
@@ -166,7 +166,7 @@ theorem removeAt_typed {ξ : Exits} {Γ : Ctx} (hc : LoopCtx Γ) (h5 : Γ 5 = no
   have hw : StmtT P ξ Γ [] (.while (.lt (.add (.var 4) (.lit 1)) (.len 3)) step) Γ :=
     StmtT.while rfl (ExprT.lt (ExprT.add (ExprT.var hc.h4 rfl rfl) ExprT.lit) (ExprT.len hc.h3 rfl rfl))
       (step_typed hc h5)
-  have hp := pop_typed (ξ := ξ) (u := .int) (k := .inner) hc.nr hc.h3 rfl hc.h0 rfl rfl rfl (by simp)
+  have hp := pop_typed (ξ := ξ) (u := .int) (k := .inner) hc.nr hc.h3 rfl hc.h0 rfl rfl rfl (by decide)
   have hp' : StmtT P ξ Γ [] (popB 3) Γ := by
     have k : A2.setE (A2.killThru (.trunc (.dec (.len 3))) (.vec .int) [⟨0, .inner⟩] Γ) 3 Eb = Γ :=
       thru_keeps hc _

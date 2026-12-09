@@ -615,6 +615,33 @@ theorem pay_unique {m : Mem} (hh : HeapOK m) {k1 k2 : Nat} {b1 b2 : Blk} (hk1 : 
   subst hk; rw [hj1] at hj2; cases hj2
   exact sub_unique (hh.blk j1 _ hj1).2.1 hs1 hs2 hi1 hi2
 
+/-- AGORA-1158: a part with a head address of a literal's text is read
+    through that literal's block only (the block owns it, `BlkOwn`, and a
+    view reads a lock block's payload, not a literal's). -/
+theorem static_rd_unique {m : Mem} (hh : HeapOK m) {k k0 : Nat} {bl bl0 : Blk} (hk : m.blk k = some bl)
+    (hst : bl.kind = .static) (hk0 : m.blk k0 = some bl0) {n : Val} (hs : Sub n bl.rd)
+    (hs0 : Sub n bl0.rd) {i : Nat} (hi : i ∈ n.head) : k0 = k := by
+  obtain ⟨t, kd, p⟩ := bl
+  simp only at hst; subst hst
+  have hown : ∀ j c, m.blk j = some c → i ∈ c.tree.ids → j = k := fun j c hj hij =>
+    Classical.byContradiction fun hne =>
+      ((hh.blk k _ hk).2.2 i (hs.ids i (Val.head_ids _ i hi))).2.2.2 j c hne hj hij
+  obtain ⟨t0, kd0, p0⟩ := bl0
+  cases kd0 with
+  | arc => exact hown k0 _ hk0 (hs0.ids i (Val.head_ids _ i hi))
+  | static => exact hown k0 _ hk0 (hs0.ids i (Val.head_ids _ i hi))
+  | lock => rw [Blk.rd_lock] at hs0; rw [hs0.int_eq] at hi; simp [Val.head] at hi
+  | dead => rw [Blk.rd_dead] at hs0; rw [hs0.int_eq] at hi; simp [Val.head] at hi
+  | view =>
+    obtain ⟨k1, t1, q, rfl, rfl, hk1⟩ := hh.view hk0
+    simp only [Blk.rd_view, Option.getD_some] at hs0
+    cases hs0 with
+    | refl => simp [Val.head] at hi
+    | fst h1 => rw [h1.lk_eq] at hi; simp [Val.head] at hi
+    | snd h1 =>
+      have := hown k1 _ hk1 (by simpa using h1.ids i (Val.head_ids _ i hi))
+      subst this; rw [hk] at hk1; cases hk1
+
 /-- A3.1: no owned tree and no payload share a head address. -/
 theorem owned_pay_head {m : Mem} (hh : HeapOK m) {x : Var} {t : Val} (hx : OwnedAt m x t) {k : Nat}
     {bl : Blk} (hk : m.blk k = some bl) {n1 n2 : Val} (h1 : Sub n1 t) (h2 : Sub n2 bl.rd) {i : Nat}

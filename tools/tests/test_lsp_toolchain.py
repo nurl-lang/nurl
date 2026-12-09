@@ -246,7 +246,7 @@ class ToolchainTest(unittest.TestCase):
         run = self.compiler(text, '--stdin', '--check')
         self.assertIn(b': i n ( vec_len [i] v )', run.stderr)
         diags, _ = self.session(text)
-        moved = next(d for d in diags[0] if "use of moved value 'v'" in d['message'])
+        moved = next(d for d in diags[0] if "'v' is used after it was moved" in d['message'])
         self.assertEqual(moved['range']['start']['line'], 10)
         # The statement's first character (borrowck errors carry a column).
         self.assertEqual(moved['range']['start']['character'], 4)

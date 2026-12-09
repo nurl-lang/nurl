@@ -594,7 +594,8 @@ theorem EvalR.payAt0 {m m' : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r 
     literal's new block, of fresh addresses) a block the value handed back
     refers to. -/
 theorem EvalR.payAt {m m' : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (.ok v o m'))
-    (hb : BorFree m) : ∀ k i, PayAt m'.blk k i → PayAt m.blk k i ∨ OwnedId m i ∨ Refers m'.blk v k := by
+    (hb : BorFree m) : ∀ k i, PayAt m'.blk k i → PayAt m.blk k i ∨ OwnedId m i ∨
+      ∃ d a l, v = .view d a l ∧ Refers m'.blk v k := by
   intro k i hp
   by_cases hs : ∃ bs, r = .slit bs
   · obtain ⟨bs, rfl⟩ := hs
@@ -603,9 +604,10 @@ theorem EvalR.payAt {m m' : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (
     | slit hfr =>
       by_cases he : k = m.nid + 2
       · subst he
-        refine .inr (.inr (.inr ⟨bl, hk, .inr ⟨m.nid + 1, 0, bs.length, Sub.refl _, ?_⟩⟩))
         have hk' : upd m.blk (m.nid + 2) _ (m.nid + 2) = some bl := hk
-        simp [upd] at hk'; subst hk'; simp [Blk.rd, Blk.tree, ids_node]
+        simp [upd] at hk'; subst hk'
+        refine .inr (.inr ⟨_, _, _, rfl, .inr ⟨_, hk, rfl, m.nid + 1, 0, bs.length, Sub.refl _, ?_⟩⟩)
+        simp [Blk.rd, Blk.tree, ids_node]
       · have hk' : upd m.blk (m.nid + 2) _ k = some bl := hk
         rw [upd_ne _ _ he] at hk'
         exact .inl ⟨bl, hk', hi⟩
@@ -647,8 +649,9 @@ theorem Step.payAt {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) 
     | scopeDPMoved _ _ ih => exact fun k i hp => (ih k i hp).imp_right (Or.imp_right fun h => h.1.elim)
   | letv _ he | letd _ he | assign _ he _ _ =>
     -- AGORA-980: a static literal's new block is the bound slot's
-    exact fun k i hp => (EvalR.payAt he hb k i hp).imp_right (Or.imp_right fun h =>
-      ⟨trivial, .root ⟨_, _, upd_same _ _ _⟩ (by simpa [Res.mem] using h)⟩)
+    exact fun k i hp => (EvalR.payAt he hb k i hp).imp_right (Or.imp_right fun ⟨d, a, l, hv, h⟩ => by
+      subst hv
+      exact ⟨trivial, .root ⟨_, _, upd_same _ _ _, Slot.Root.view _ d a l⟩ (by simpa [Res.mem] using h)⟩)
   | letcall _ _ hbp =>
     intro k i ⟨bl, hk, hi⟩
     have hk' : _ = some bl := hk

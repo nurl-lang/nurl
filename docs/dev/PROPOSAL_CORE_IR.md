@@ -1,8 +1,8 @@
 # Proposal: one ownership engine over a core IR
 
 Status: **under way** (Agora AGORA-441, proposed 2026-11-13): S1 is in the
-compiler (AGORA-858), S2's engine runs in shadow beside the walk
-(AGORA-859, AGORA-863). The document came with a working prototype of the
+compiler (AGORA-858), S2's engine decides by default (AGORA-859,
+AGORA-863, AGORA-877; `nurlc --walk-decides` leaves it to the walk). The document came with a working prototype of the
 checker it proposes (`tools/ncore/`) and the measurements below.
 
 **Where it stands.** S1 is in the compiler (AGORA-858): the walk builds
@@ -10,7 +10,7 @@ the core IR and `nurlc --emit-core` prints it. [CORE_IR.md](CORE_IR.md)
 describes it, and `tools/ncore` runs the reference checker on what
 nurlc lowers instead of on its own parser's lowering.
 
-S2 is in shadow (AGORA-859, AGORA-863). A program the walk refuses on an
+S2 began in shadow (AGORA-859, AGORA-863) and decides by default since AGORA-877. A program the walk refuses on an
 ownership rule reaches the IR whole (one door, CORE_IR.md §6), the IR
 carries the walk's own summaries of the functions whose bodies cross the
 raw boundary (`sum` lines), and the reference checker's rules are a table,
@@ -21,9 +21,9 @@ nurlc transcribes. The measure of the table is two-sided: the hole probes'
 nurlc accepts (`run.py --clean` over examples/ and compiler/tests: does it
 refuse nothing nurlc accepts). The numbers are in the AGORA-859 thread.
 
-**The engine is in the compiler, in shadow** (AGORA-863): the table
+**The engine is in the compiler** (AGORA-863; in shadow until AGORA-877 made it decide): the table
 transcribed into `compiler/nurlc.nu`, run by `nurlc --engine` on the IR of
-the module being compiled; a compile is still the walk's. Measured against
+the module being compiled. Measured against
 the reference checker (`tools/ncore/engcmp.py`):
 
 | | the engine gives the reference's verdict on |

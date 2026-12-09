@@ -65,6 +65,18 @@ theorem assign_var_flag {P : Prog} {m m1 : Mem} {x r : Var} {v : Val} {o fx : Bo
     | copyBor hEr _ hm => exact hown _ hEr (by rw [hm])
     | moveUp hEr _ hm => exact hown _ hEr (by rw [hm])
     | copyUp hEr _ hm => exact hown _ hEr (by rw [hm])
+  | @assignm _ Γ F x' y Ex Ey hEx _ hxm _ _ _ _ _ _ hy hys =>
+    cases hs
+    obtain ⟨sl, hsl, -, hok⟩ := hi.slot x Ex hEx
+    rw [hx] at hsl; cases hsl
+    obtain ⟨Ey', hy', _, hym, _⟩ := hys r (by simp)
+    rw [hy] at hy'; cases hy'
+    obtain ⟨sly, hsly, -, hoky⟩ := hi.slot r Ey hy
+    have h1 : fx = true := by have := hok.1; rw [hxm] at this; exact this
+    have h2 : sly.own = true := by rw [hoky.1, hym]; rfl
+    cases hev with
+    | moveOwn h => exact h1.symm
+    | copy h => rw [hsly] at h; cases h; simp at h2
   | _ => cases hs
 
 /-! ## The result binding across the call

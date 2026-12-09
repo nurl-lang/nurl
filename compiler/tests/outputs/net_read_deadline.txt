@@ -1,0 +1,14 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+err=NetTimeout
+on_time=yes
+cleared_reads=yes
+err=NetTimeout
+on_time=yes
+err=NetTimeout
+on_time=yes
+err=NetTimeout
+on_time=yes
+empty_read=yes

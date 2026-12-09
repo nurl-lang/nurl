@@ -791,7 +791,11 @@ inline @ __dec_poly * u src i srcoff i d * i16 r i off → v {
     ? == d 4 { ( __enc_poly a off 4 dst base ) ^ v } {}
     ? == d 5 { ( __enc_poly a off 5 dst base ) ^ v } {}
     ? == d 1 { ( __enc_poly a off 1 dst base ) ^ v } {}
-    // FIPS 203 has no other d; a new parameter set would land here.
+    // FIPS 203 has no other d; a new parameter set would land here. The
+    // length gives the 32·d bytes back first: none was written, and a
+    // caller that recovers from the panic must not find them as
+    // elements (formal B24, B.MLK.encPoly_cover).
+    : b _r ( vec_set_len [u] out base )
     ( nurl_panic `__byte_encode: d must be 1, 4, 5, 10, 11 or 12` )
 }
 

@@ -120,7 +120,7 @@ theorem main12_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main12 Δ := by
     subst hd
     refine ⟨by simp, fun y hy => ?_, _, hK104, by rw [hE4e], Or.inl (by rw [hE4e]),
       DtorSafe.of_none (fun v E h => (hK10 v E h).2.1) _ _ _, by simp,
-      HeldOK.of_noRootb (fun v E h => (hK10 v E h).1) _ _⟩
+      HeldOK.of_noRootb (fun v E h => (hK10 v E h).1) _ _, by rw [hE4e]; own_free⟩
     simp [Edit.stored] at hy
   -- the body: `y` handed to its `letd` first thing
   let Kt : Ctx := A2.setE (A2.setE (A2.killThru (.trunc (.dec (.len 5))) Eb.ty Eb.path K10) 5 Eb) 6

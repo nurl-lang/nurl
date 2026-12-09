@@ -55,9 +55,10 @@ def Cfg.put (C : Cfg) (i : Nat) (m : Mem) (s : Stmt) : Cfg :=
   { alloc := m.alloc, nid := m.nid, blk := m.blk, gl := m.gl, ths := C.ths.set i ⟨m.st, m.nv, s⟩,
     taken := m.taken }
 
-/-- A3.1: the values the threads' slots hold. -/
+/-- A3.1: the roots the threads' slots hold (`Slot.Root`, AGORA-1158: an
+    owned slot's value, and every view a borrowed one holds). -/
 def Cfg.vals (C : Cfg) (v : Val) : Prop :=
-  ∃ (j : Nat) (t : Thread), C.ths[j]? = some t ∧ ∃ x o, t.st x = some ⟨o, some v⟩
+  ∃ (j : Nat) (t : Thread), C.ths[j]? = some t ∧ ∃ x sl, t.st x = some sl ∧ sl.Root v
 
 /-- A3.6: the values the module globals hold. -/
 def Cfg.globVals (C : Cfg) (v : Val) : Prop := ∃ g, C.gl g = some v
@@ -171,12 +172,12 @@ def SpawnOK (P : Prog) (spawn : Nat → Bool) : Prop :=
     type `arc t` meets it (`Ty.ok` asks it of the payload) ... (A3.3: a read
     guard, a share of a view, is of such a type too, and is `% NotSend`: the
     crossing check refuses it at run time, `NoGuard`, `spawn_guard`.) -/
-theorem arc_spawnOK {t : Ty} (h : (Ty.arc t).ok = true) : (Ty.arc t).holdsView = false :=
-  (Ty.ok_arc h).2
+theorem arc_spawnOK {t : Ty} (_h : (Ty.arc t).ok = true) : (Ty.arc t).holdsView = false :=
+  rfl
 
 /-- ... and so does every share `arc_new` makes: its payload's type holds no
     views (`RhsT.arcNew`), whatever trees it owns. -/
-theorem arc_spawnOK_viewFree {t : Ty} (h : t.holdsView = false) : (Ty.arc t).holdsView = false := h
+theorem arc_spawnOK_viewFree {t : Ty} (_h : t.holdsView = false) : (Ty.arc t).holdsView = false := rfl
 
 /-- A3.2, Send: a lock share crosses to a new thread when its payload holds
     no views, `SpawnOK`'s question again; every A2 type `lk t` meets it
@@ -391,7 +392,7 @@ theorem _root_.A2.StmtT.wguardGet {P : Prog} {Γ : Ctx} {F : List Var} {x y : Va
     List.mem_singleton] at hd
   subst hd
   exact ⟨hxF, fun _ h => (by cases h), _, hx, rfl, Or.inl rfl, by simpa [Edit.effAt, Edit.inEff] using hds, by simp,
-    by simpa [Edit.effAt, Edit.inEff] using hho⟩
+    by simpa [Edit.effAt, Edit.inEff] using hho, fun _ hd => by cases hd⟩
 
 /-- ... where a read guard's lend refuses every change through it. -/
 theorem rguard_no_change {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {g : Var} :
@@ -1112,6 +1113,7 @@ theorem _root_.A2.StmtT.withLockElem {P : Prog} {Γ Δs Δ : Ctx} {F : List Var}
     StmtT P ξ Γ F (Stmt.withLockElem v i e x s) (exitScope e Δ) := by
   have hkv : A2.kill .replace false v Γ v = some Ev := by simp [A2.kill, hv, killE_nohit hvv]
   have hpop := RhsT.pop (F := F) (t := .lk t) hkv hlv htv (Or.inl hmv) hvF hdd
+    (fun d hd _ => hvv d (List.mem_append_right _ hd))
   have hpe : popE v Ev (.lk t) = elemLockE t Ev := rfl
   rw [hpe] at hpop
   have hex : A2.setE (A2.kill .drop t.holdsView v (A2.kill .replace false v Γ)) e (elemLockE t Ev) x = none := by
@@ -1141,12 +1143,13 @@ theorem _root_.A2.StmtT.withLockField {P : Prog} {Γ Δs Δ : Ctx} {F : List Var
     -- (A2-drop.3a: the struct's other field holds no destructor value: it is
     -- put back only after the body, so a panic there would drop it)
     (hbd : b.holdsDtor = false)
-    (hna : t.holdsDtor = true → x ∉ s.assigns := by lock_na) :
+    (hna : t.holdsDtor = true → x ∉ s.assigns := by lock_na)
+    (hof : OwnFree y Ey := by own_free) :
     StmtT P ξ Γ F (Stmt.withLockField y l w x s) (exitScope l (exitScope w Δ)) := by
   have hcl : compE Ey (.lk t) = outE (.lk t) .own := by
     simp [compE, ownHeld, Ty.holdsView, htv, outE]
   refine StmtT.unpair (a := .lk t) (b := b) (by simp [Stmt.src, hs]) hy hly hcy (Or.inl hty) hyF hl hw hlw hlF hwF ?_
-    hpin hds hendw hendl (fun h => by simp [Ty.holdsDtor] at h) (fun h => by rw [hbd] at h; cases h)
+    hpin hds hendw hendl (fun h => by simp [Ty.holdsDtor] at h) (fun h => by rw [hbd] at h; cases h) hof
   -- (S2b: the lock field holds nothing, so nothing is re-rooted at it)
   rw [hcl, show (Rhs.var y).bindE l (outE (.lk t) .own) = outE (.lk t) .own from
     Rhs.bindE_of_not (by simp [outE])]
@@ -1440,7 +1443,9 @@ theorem pack_names_any {Γ Γ1 : Ctx} {F : List Var} {fs : List Nat} {te : Ty} {
     thread that reaches it) ... -/
 theorem arcNew_not_any {Γ Γ1 : Ctx} {F : List Var} {ms : List Nat} {y : Var} {E : Entry} :
     ¬ RhsT Γ F (.arcNew (.fn ms .any) y) E Γ1 := fun h => by
-  cases h with | arcNew _ _ _ _ hp _ _ _ => exact absurd hp.1 (by simp [Ty.holdsView])
+  cases h with
+  | arcNew _ _ _ _ hp _ _ _ => exact absurd hp.1 (by simp [Ty.holdsView])
+  | arcNewS _ _ _ _ _ _ _ _ _ hfn => simp [Ty.hasFn] at hfn
 
 /-- ... and no spawn takes: a thread's body may run it only on the thread
     that captured the binding.  (A closure's own code is handed its
@@ -1492,6 +1497,7 @@ theorem arcNew_fn {Γ Γ1 : Ctx} {F : List Var} {ms : List Nat} {q : Cross} {y :
     (h : RhsT Γ F (.arcNew (.fn ms q) y) E Γ1) : q = .sync ∨ q = .bare := by
   cases h with
   | arcNew _ _ _ _ hc _ => cases q <;> simp_all [Ty.hasCell, Ty.dtorFree, Ty.dnest, Cross.drops]
+  | arcNewS _ _ _ _ _ _ _ _ hdf _ hc => cases q <;> simp_all [Ty.hasCell, Ty.dtorFree, Ty.dnest, Cross.drops]
 
 /-- h340 (`closure_sent_on_a_channel_captures_a_kept_handle`): a channel's
     element may hold a library handle (A3.5's second cut), so a closure sent on
@@ -1683,21 +1689,23 @@ theorem _root_.A2.RhsT.var_any {Γ Γ1 : Ctx} {F : List Var} {y : Var} {E Ey : E
     `send`, it is a spawn's argument (`SpawnOK`: its type holds no view) ... -/
 theorem moveUp_send {Γ : Ctx} {F : List Var} {y : Var} {Ey : Entry} {ms : List Nat} {q : Cross}
     (hy : Γ y = some Ey) (hl : Ey.live = true) (hm : Ey.mode = .own) (hyF : y ∉ F) (hp : NoPin Γ y)
-    (hds : DtorSafe Γ .replace false y) (hty : Ey.ty = .fn ms q) (hq : q = .sync ∨ q = .bare) :
+    (hds : DtorSafe Γ .replace false y) (hty : Ey.ty = .fn ms q) (hq : q = .sync ∨ q = .bare)
+    (hof : OwnFree y Ey := by own_free) :
     RhsT Γ F (.var y) ⟨.fn ms .send, .own, true, [], Ey.held, false, false, false, false⟩
       (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) ∧
     (Ty.fn ms .send).holdsView = false :=
-  ⟨RhsT.moveUp hy hl hm hyF hp hds hty (by rcases hq with rfl | rfl <;> decide), rfl⟩
+  ⟨RhsT.moveUp hy hl hm hyF hp hds hty (by rcases hq with rfl | rfl <;> decide) hof, rfl⟩
 
 /-- ... and any closure may be moved as `any`, where it crosses nothing: the
     class a negative marker (`% NotSend`) gives a value is one subsumption
     reaches, so the marker only removes typings. -/
 theorem moveUp_any {Γ : Ctx} {F : List Var} {y : Var} {Ey : Entry} {ms : List Nat} {q : Cross}
     (hy : Γ y = some Ey) (hl : Ey.live = true) (hm : Ey.mode = .own) (hyF : y ∉ F) (hp : NoPin Γ y)
-    (hds : DtorSafe Γ .replace false y) (hty : Ey.ty = .fn ms q) (hqd : q.drops = false) :
+    (hds : DtorSafe Γ .replace false y) (hty : Ey.ty = .fn ms q) (hqd : q.drops = false)
+    (hof : OwnFree y Ey := by own_free) :
     RhsT Γ F (.var y) ⟨.fn ms .any, .own, true, [], Ey.held, false, false, false, false⟩
       (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) :=
-  RhsT.moveUp hy hl hm hyF hp hds hty (Cross.le_any q hqd)
+  RhsT.moveUp hy hl hm hyF hp hds hty (Cross.le_any q hqd) hof
 
 /-- **A call through the weaker type**: a borrowed closure of class `q`, copied
     as one of class `q'` above it, is called through an interface declared at
@@ -2135,10 +2143,11 @@ theorem glob_not_dyn {Γ Γ1 : Ctx} {F : List Var} {g : Nat} {ms : List Nat} {q 
     by a move (A3.5b's subsumption), where its trait's methods take it. -/
 theorem dyn_up_bound {Γ : Ctx} {F : List Var} {y : Var} {Ey : Entry} {ms : List Nat} {q : Cross}
     {b : TraitBound} (hy : Γ y = some Ey) (hl : Ey.live = true) (hm : Ey.mode = .own) (hyF : y ∉ F)
-    (hp : NoPin Γ y) (hds : DtorSafe Γ .replace false y) (hty : Ey.ty = .fn ms q) (hq : q.Le b.cross) :
+    (hp : NoPin Γ y) (hds : DtorSafe Γ .replace false y) (hty : Ey.ty = .fn ms q) (hq : q.Le b.cross)
+    (hof : OwnFree y Ey := by own_free) :
     RhsT Γ F (.var y) ⟨.fn ms b.cross, .own, true, [], Ey.held, false, false, false, false⟩
       (setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) :=
-  RhsT.moveUp hy hl hm hyF hp hds hty hq
+  RhsT.moveUp hy hl hm hyF hp hds hty hq hof
 
 /-- ... and the pack at the class below kept the bound's promise: the impl is
     held to the bound. -/
@@ -2442,6 +2451,7 @@ theorem _root_.A2.StmtT.callcE_recv {P : Prog} {Γ Δ : Ctx} {F : List Var} {x c
       simp only [List.mem_singleton] at ha; subst ha
       simp only [argE, A2.kill, hc, Option.map_some, Option.getD_some, killE_vdeps] at hd'
       exact hn d hd')
+    (fun d hd _ => hself d (List.mem_append_right _ hd))
 
 /-! A3.5b: the accumulator `\ → i { = n + n 1 ^ n }`, with `n` moved in, as a
 `send` closure whose one method changes its environment. -/
@@ -2657,7 +2667,7 @@ theorem accCode_ok : FnOK accP accCode := by
       upd (upd (upd accCtx4 4 none) 3 none) 2 none := by
     rw [hp4.exitScope, hp5.exitScope, hp6.exitScope]
   have hp7 := hp6.upd_none 2
-  refine ⟨rfl, by decide, by decide, rfl, by simp [accCode], ?_, by simp [accCode], by simp [accCode],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [accCode], ?_, by simp [accCode], by simp [accCode],
     by simp [accCode], by simp [accCode], by simp [accCode],
     dtorParamsOK_of (by simp [accCode] <;> decide) (by simp [accCode] <;> decide), _, h2, ?_, ?_, ?_⟩
   · intro pt hpt
@@ -2691,7 +2701,7 @@ theorem accSig_ok : FnOK accP accSig := by
       (h0.endOK 1).1 (h0.endOK 1).2.1 rfl
     rw [h0.kill] at h; exact h
   have hp := h0.setE (x := 1) intE_plain
-  refine ⟨rfl, by decide, by decide, rfl, by simp [accSig], ?_, by simp [accSig], by simp [accSig],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [accSig], ?_, by simp [accSig], by simp [accSig],
     by simp [accSig], by simp [accSig], by simp [accSig],
     dtorParamsOK_of (by simp [accSig] <;> decide) (by simp [accSig] <;> decide), _, hA, ?_, ?_, ?_⟩
   · intro pt hpt

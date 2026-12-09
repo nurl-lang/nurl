@@ -176,7 +176,7 @@ theorem PushArg.freshOK {Γ Γ1 : Ctx} {F : List Var} {y : Var} {E : Entry} {t :
 /-- AGORA-909: `derive_freshE` of a source of any type. -/
 theorem derive_freshE_any {Γ : Ctx} (h : FreshOK Γ) {y : Var} {E : Entry} {k : Kind}
     (hy : Γ y = some E) (hk : k = .self ∨ k = .inner ∨ k = .view) (hs : FreshSrc Γ y) :
-    derive y E k ≠ [] ∧ ∀ d ∈ derive y E k, (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view) ∧
+    derive y E k ≠ [] ∧ ∀ d ∈ derive y E k, (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view ∨ d.kind = .share) ∧
       ∃ Er, Γ d.root = some Er ∧ Er.mode.frame := by
   obtain ⟨E', hE', hc⟩ := hs
   rw [hy] at hE'; cases hE'
@@ -187,7 +187,7 @@ theorem derive_freshE_any {Γ : Ctx} (h : FreshOK Γ) {y : Var} {E : Entry} {k :
     refine ⟨by simp, fun d hd' => ?_⟩
     simp only [List.mem_singleton] at hd'; subst hd'
     refine ⟨?_, E, hy, hfr⟩
-    rcases rootKind_cases E.ty k with h1 | ⟨_, h1⟩ <;> rw [h1] <;> first | exact hk | simp
+    rcases rootKind_cases E.ty k with h1 | ⟨_, h1⟩ <;> rw [h1] <;> first | (rcases hk with h | h | h <;> simp [h]) | simp
   · have hroot : E.mode.isRoot = false := by rw [hb]; rfl
     have hd : derive y E k = E.path.map (fun d => ⟨d.root, comp d.kind k⟩) := by
       unfold derive; rw [ite_eq_right (by rw [hroot]; simp)]
@@ -197,13 +197,13 @@ theorem derive_freshE_any {Γ : Ctx} (h : FreshOK Γ) {y : Var} {E : Entry} {k :
     obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd'
     obtain ⟨hk0, Er, hEr, hm⟩ := hpd d0 hd0
     refine ⟨?_, Er, hEr, hm⟩
-    rcases hk0 with h0 | h0 | h0 <;> rcases hk with rfl | rfl | rfl <;> simp [h0, comp]
+    rcases hk0 with h0 | h0 | h0 | h0 <;> rcases hk with rfl | rfl | rfl <;> simp [h0, comp]
 
 /-- Agora #909: a structural borrow of a `Vec` taken from a fresh source
     reaches only the frame's own blocks. -/
 theorem derive_freshE {Γ : Ctx} (h : FreshOK Γ) {y : Var} {E : Entry} {t : Ty} {k : Kind}
     (hy : Γ y = some E) (ht : E.ty = .vec t) (hk : k = .self ∨ k = .inner ∨ k = .view) (hs : FreshSrc Γ y) :
-    derive y E k ≠ [] ∧ ∀ d ∈ derive y E k, (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view) ∧
+    derive y E k ≠ [] ∧ ∀ d ∈ derive y E k, (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view ∨ d.kind = .share) ∧
       ∃ Er, Γ d.root = some Er ∧ Er.mode.frame := by
   obtain ⟨E', hE', hc⟩ := hs
   rw [hy] at hE'; cases hE'
@@ -214,7 +214,7 @@ theorem derive_freshE {Γ : Ctx} (h : FreshOK Γ) {y : Var} {E : Entry} {t : Ty}
     rw [hd]
     refine ⟨by simp, fun d hd' => ?_⟩
     simp only [List.mem_singleton] at hd'; subst hd'
-    exact ⟨hk, E, hy, hfr⟩
+    exact ⟨by rcases hk with h | h | h <;> simp [h], E, hy, hfr⟩
   · have hroot : E.mode.isRoot = false := by rw [hb]; rfl
     have hd : derive y E k = E.path.map (fun d => ⟨d.root, comp d.kind k⟩) := by
       unfold derive; rw [ite_eq_right (by rw [hroot]; simp)]
@@ -224,13 +224,13 @@ theorem derive_freshE {Γ : Ctx} (h : FreshOK Γ) {y : Var} {E : Entry} {t : Ty}
     obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd'
     obtain ⟨hk0, Er, hEr, hm⟩ := hpd d0 hd0
     refine ⟨?_, Er, hEr, hm⟩
-    rcases hk0 with h0 | h0 | h0 <;> rcases hk with rfl | rfl | rfl <;> simp [h0, comp]
+    rcases hk0 with h0 | h0 | h0 | h0 <;> rcases hk with rfl | rfl | rfl <;> simp [h0, comp]
 
 /-- AGORA-909: a field read's path, `projDeps`, of a fresh source: the
     source's own slot, if it is the frame's, or a fresh borrow's path. -/
 theorem projDeps_freshE {Γ : Ctx} (h : FreshOK Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
     (hs : FreshSrc Γ y) :
-    projDeps y E ≠ [] ∧ ∀ d ∈ projDeps y E, (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view) ∧
+    projDeps y E ≠ [] ∧ ∀ d ∈ projDeps y E, (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view ∨ d.kind = .share) ∧
       ∃ Er, Γ d.root = some Er ∧ Er.mode.frame := by
   obtain ⟨E', hE', hc⟩ := hs
   rw [hy] at hE'; cases hE'
@@ -269,6 +269,7 @@ theorem RhsT.freshOK {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : R
   | inr hy _ hp _ => obtain ⟨h1, k1⟩ := hp.freshOK hy h; exact ⟨h1, FreshE.of_fresh rfl, k1⟩
   | pack hy _ _ hp _ _ => obtain ⟨h1, k1⟩ := hp.freshOK hy h; exact ⟨h1, FreshE.of_fresh rfl, k1⟩
   | arcNew hy _ _ _ _ _ _ hp => obtain ⟨h1, k1⟩ := hp.freshOK hy h; exact ⟨h1, FreshE.of_fresh rfl, k1⟩
+  | arcNewS hy => obtain ⟨h1, k1⟩ := h.moved hy; exact ⟨h1, FreshE.of_fresh rfl, k1⟩
   | lockNew hy _ _ _ _ _ hp => obtain ⟨h1, k1⟩ := hp.freshOK hy h; exact ⟨h1, FreshE.of_fresh rfl, k1⟩
   | chanSend _ _ _ hy _ _ hp => obtain ⟨h1, k1⟩ := hp.freshOK hy h; exact ⟨h1, FreshE.of_fresh rfl, k1⟩
   | cellNew hy _ _ _ _ _ hp => obtain ⟨h1, k1⟩ := hp.freshOK hy h; exact ⟨h1, FreshE.of_fresh rfl, k1⟩

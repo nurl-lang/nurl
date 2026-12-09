@@ -22,11 +22,13 @@ theorem valCapsInp_of_names {V : Val} (h : V.names = []) (w : Var) : ValCapsInp 
     rw [h] at this; cases this
 
 /-- ... so every block's payload is clean: it is of a type holding no views
-    (`MInv.blocks`), so holds no names. -/
+    or (AGORA-1179) no closure that may (`MInv.blocks`), so holds no names. -/
 theorem MInv.blkCapsInp {m : Mem} {Γ : Ctx} (hi : MInv m Γ) (w : Var) :
     ∀ k bl V, m.blk k = some bl → bl.pay = some V → ValCapsInp V w := fun k bl V hk hp => by
   obtain ⟨_, hhv, hpay, _⟩ := hi.blocks k bl hk
-  exact valCapsInp_of_names ((hpay V hp).1.names_nil hhv) w
+  rcases hhv.noFnView with hhv | hhf
+  · exact valCapsInp_of_names ((hpay V hp).1.names_nil hhv) w
+  · exact valCapsInp_of_names ((hpay V hp).1.names_nil_fn hhf) w
 
 theorem CapsInpAt.of_slots {m : Mem} {Γ : Ctx} {w : Var} (h : SlotsCaps m w) (hM : MInv m Γ) : CapsInpAt m w :=
   ⟨h, hM.blkCapsInp w⟩

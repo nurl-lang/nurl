@@ -201,13 +201,14 @@ theorem r0_exit {Γ : Ctx} {x : Var} (hx : x ≠ 1) (h : Γ 1 = some R0) :
 /-- The push through `( vec_at loc 0 )`, whose path is `loc`'s elements,
     may drop them: `loc` is a live owner, not what is pushed. -/
 theorem thru_ok {Γ : Ctx} (hc : Calm Γ) {n : Var} {E : Entry} (h2 : Γ 2 = some E) (hl : E.live = true)
-    (hm : E.mode = .own) (hn : n ≠ 2) (hv : E.rvec = true) : ThruOK Γ [] (.push n) vi [⟨2, .inner⟩] := by
+    (hm : E.mode = .own) (hn : n ≠ 2) (hv : E.rvec = true) (hof : OwnFree 2 E) :
+    ThruOK Γ [] (.push n) vi [⟨2, .inner⟩] := by
   intro d hd
   simp only [memDeps, Kind.isName, Bool.not_false, List.filter_cons_of_pos, List.filter_nil,
     List.mem_singleton] at hd
   subst hd
-  refine ⟨by simp, fun y hy => ?_, _, h2, hl, Or.inl hm, hc.dtor _ _ _, by simp,
-    by simp only [Edit.effAt, Edit.inEff, hv]; exact HeldOK.of_kills _ rfl rfl⟩
+  refine ⟨by simp, fun y hy => ?_, _, h2, hl, Or.inl hm, hc.dtor _ _ _, by decide,
+    by simp only [Edit.effAt, Edit.inEff, hv]; exact HeldOK.of_kills _ rfl rfl, hof⟩
   simp [Edit.stored] at hy
   subst hy
   exact fun h => hn h.symm
@@ -231,13 +232,13 @@ theorem thru_typed {Q : Prog} {Γ : Ctx} (hc : Calm Γ) {n : Var} {En : Entry} (
   let G3' := A2.setE (A2.kill .replace false 3 G3) 3 { Ein with live := false, dtor := false }
   have hG3' : Calm G3' := (hG3.kill _ _ _).setE (by simp [Ein])
   have hpush : StmtT Q .none G3 [] (.push 2 3)
-      (A2.setE (A2.kill .realloc vi.holdsView 2 G3') 2 { Eloc with held := Eloc.held ++ ownHeld true vi Ein.held }) :=
+      (A2.setE (A2.kill .realloc vi.holdsView 2 G3') 2 { Eloc with held := Eloc.held ++ ownHeld true vi Ein.held, heldFresh := Eloc.heldFresh && !vi.holdsView }) :=
     StmtT.push (Ex := Eloc) (Ey := Ein) (Ex1 := Eloc) (t := vi) (by simp [G3, G2, A2.setE, upd]) rfl rfl
       (Or.inl rfl) (by simp) (by simp [G3, A2.setE]) rfl rfl (by decide)
       (PushArg.move (by simp [vi, Ty.owning]) rfl (by simp) (hG3.noPin _) (hG3.dtor _ _ _))
       (by simp [Ein, roots]) (by simp [G3', G3, G2, A2.setE, upd, A2.kill, killE, hits, Eloc, Entry.vdeps,
         Mode.ownSlot]) rfl (hG3'.dtor _ _ _) (fun h => by simp [Eloc] at h)
-  let G4 := A2.setE (A2.kill .realloc vi.holdsView 2 G3') 2 { Eloc with held := Eloc.held ++ ownHeld true vi Ein.held }
+  let G4 := A2.setE (A2.kill .realloc vi.holdsView 2 G3') 2 { Eloc with held := Eloc.held ++ ownHeld true vi Ein.held, heldFresh := Eloc.heldFresh && !vi.holdsView }
   have hG4 : Calm G4 := (hG3'.kill _ _ _).setE (by simp [Eloc])
   have hG42 : G4 2 = some Eloc := by simp [G4, A2.setE, Eloc, ownHeld, vi, Ty.holdsView]
   have hke := killE_int hnt hnv
@@ -255,7 +256,7 @@ theorem thru_typed {Q : Prog} {Γ : Ctx} (hc : Calm Γ) {n : Var} {En : Entry} (
     (EditArg.push (Ey := En) (by simp [G5, A2.setE, hn4, hG4n]) hnl hnt PushArg.int)
     (fun y hy => by simp [Edit.stored] at hy; subst hy; exact hn4)
     (by simp [G5, A2.setE]) rfl
-    (thru_ok hG5 (E := Eloc) (by simp [G5, A2.setE, hG42]) rfl rfl hn2 rfl).toR
+    (thru_ok hG5 (E := Eloc) (by simp [G5, A2.setE, hG42]) rfl rfl hn2 rfl (by own_free)).toR
     (fun h => by simp [Edit.drops] at h)
   have hD5 : Calm (A2.setE (A2.killThru (.push n) (Ty.vec .int) [⟨2, .inner⟩] G5) 4 Eb) :=
     (hG5.killThru _ _ _).setE (by simp [Eb])
@@ -320,7 +321,7 @@ theorem sig_body : ∃ Δ, StmtT P .none (sigCtx sig) [] sig.body Δ ∧
 
 theorem code_ok : FnOK P code := by
   obtain ⟨Δ, hb, hfl, hr⟩ := code_body
-  refine ⟨rfl, by decide, by decide, rfl, by simp [code], ?_, by simp [code], by simp [code], by simp [code],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [code], ?_, by simp [code], by simp [code], by simp [code],
     by simp [code], by simp [code], ?_, Δ, hb, hfl, ?_, ?_⟩
   · intro pt hpt; simp [code] at hpt; subst hpt; simp [Ty.ok]
   · exact dtorParamsOK_of (by simp [code, Ty.holdsDtor]) (by simp [code])
@@ -330,7 +331,7 @@ theorem code_ok : FnOK P code := by
 
 theorem sig_ok : FnOK P sig := by
   obtain ⟨Δ, hb, hfl, hr⟩ := sig_body
-  refine ⟨rfl, by decide, by decide, rfl, by simp [sig], ?_, by simp [sig], by simp [sig], by simp [sig],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [sig], ?_, by simp [sig], by simp [sig], by simp [sig],
     by simp [sig], by simp [sig], ?_, Δ, hb, hfl, ?_, ?_⟩
   · intro pt hpt; simp [sig] at hpt; subst hpt; simp [CT, Ty.ok]
   · exact dtorParamsOK_of (by simp [sig, CT, Ty.holdsDtor]) (by simp [sig])

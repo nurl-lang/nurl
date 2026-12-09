@@ -169,9 +169,89 @@ theorem InPay.sub {m : Mem} {n n' : Val} (h : InPay m n) (hs : Sub n' n) : InPay
   obtain ⟨k, bl, hk, h⟩ := h
   exact ⟨k, bl, hk, hs.trans h⟩
 
+theorem InPayOf.sub {m : Mem} {r : Var} {n n' : Val} (h : InPayOf m r n) (hs : Sub n' n) : InPayOf m r n' := by
+  obtain ⟨k, bl, hk, h, hr⟩ := h
+  exact ⟨k, bl, hk, hs.trans h, hr⟩
+
+/-- A part of a tree of a type that holds no share is no share and no
+    handle. -/
+theorem WFv.leaf_noArc {τ : Ty} {v : Val} (hw : WFv τ v) (h : τ.hasArc = false) {w : Val}
+    (hs : Sub w v) :
+    (∀ k p, w ≠ .arc k p) ∧ (∀ k, w ≠ .lk k) ∧ (∀ k, w ≠ .cell k) ∧ (∀ c, w ≠ .href c) := by
+  induction hw generalizing w with
+  | int => cases hs; exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
+      fun _ e => (nomatch e)⟩
+  | view => cases hs; exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
+      fun _ e => (nomatch e)⟩
+  | node _ ih =>
+    cases hs with
+    | refl => exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
+        fun _ e => (nomatch e)⟩
+    | child he hs' => exact ih _ he (by simpa [Ty.hasArc] using h) hs'
+  | pair _ _ iha ihb =>
+    simp only [Ty.hasArc, Bool.or_eq_false_iff] at h
+    cases hs with
+    | refl => exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
+        fun _ e => (nomatch e)⟩
+    | fst hs' => exact iha h.1 hs'
+    | snd hs' => exact ihb h.2 hs'
+  | inl _ ih =>
+    simp only [Ty.hasArc, Bool.or_eq_false_iff] at h
+    cases hs with
+    | refl => exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
+        fun _ e => (nomatch e)⟩
+    | inl hs' => exact ih h.1 hs'
+  | inr _ ih =>
+    simp only [Ty.hasArc, Bool.or_eq_false_iff] at h
+    cases hs with
+    | refl => exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
+        fun _ e => (nomatch e)⟩
+    | inr hs' => exact ih h.2 hs'
+  | pkg _ hq ih =>
+    cases hs with
+    | refl => exact ⟨fun _ _ e => (nomatch e), fun _ e => (nomatch e), fun _ e => (nomatch e),
+        fun _ e => (nomatch e)⟩
+    | pkg hs' => exact ih (hq.2.2.1 (by simpa [Ty.hasArc] using h)) hs'
+  | arc => simp [Ty.hasArc] at h
+  | rguard => simp [Ty.hasArc] at h
+  | lk => simp [Ty.hasArc] at h
+  | cell => simp [Ty.hasArc] at h
+  | dtor _ _ ih => exact ih h hs
+  | mus _ ih => mu_ih; exact ih h hs
+  | mup _ ih => mu_ih; exact ih h hs
+
+/-- AGORA-1180: what a root reaches through shares starts at a share in
+    its own node. -/
+theorem ShReach.base {m : Mem} {r : Var} {k : Nat} (h : ShReach m r k) :
+    ∃ n0 k0, RootNode m r n0 ∧ ShareIn k0 n0 := by
+  induction h with
+  | node hr hs => exact ⟨_, _, hr, hs⟩
+  | pay _ _ _ ih => exact ih
+
+/-- AGORA-1180: an owner whose tree is of a type that holds no share
+    reaches no payload. -/
+theorem InPayOf.noArc {m : Mem} {x : Var} {T n : Val} {τ : Ty} (hT : m.st x = some ⟨true, some T⟩)
+    (hw : WFv τ T) (ha : τ.hasArc = false) (h : InPayOf m x n) : False := by
+  obtain ⟨_, _, _, _, hr⟩ := h
+  obtain ⟨n0, k0, hrn, hs⟩ := hr.base
+  have htop := rootNode_own hT hrn
+  rcases hs with ⟨p, hp⟩ | hc
+  · have h1 := hw.leaf_noArc ha (hp.trans htop.sub)
+    cases p with
+    | some q => exact h1.1 _ _ rfl
+    | none => exact h1.2.1 _ rfl
+  · exact (hw.leaf_noArc ha (hc.trans htop.sub)).2.2.1 _ rfl
+
 /-- What is reached inside a payload stays inside it. -/
 theorem comp_share_lands {k : Kind} {N n0 : Val} (hk : Lands k N n0) : comp .share k = .share := by
-  rcases hk with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> rfl
+  rcases hk with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩ <;> rfl
+
+/-- AGORA-1180: ... and so is what is reached inside a holder's own tree, or
+    a payload it reaches. -/
+theorem comp_viaPay_lands {k k0 : Kind} {N n0 : Val} (hk : Lands k N n0) (h : k0.viaPay = true) :
+    (comp k0 k).viaPay = true := by
+  rcases Kind.viaPay_cases h with rfl | rfl <;>
+    rcases hk with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩ <;> rfl
 
 /-- What lands in what a dependency lands, in way `k`, lands through it with
     the composed kind. -/
@@ -180,16 +260,14 @@ theorem Landed.comp {m : Mem} {dep : Dep} {N N' : Val} {k : Kind} (h : Landed m 
   rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro, hp⟩
   · exact Or.inl ⟨n0, hr, lands_comp' hl hk⟩
   · refine Or.inr ⟨?_, hro, hp.sub hk.sub⟩
-    show A2.comp dep.kind k = .share
-    rw [hs]; exact comp_share_lands hk
+    exact comp_viaPay_lands hk hs
 
 theorem ArcLanded.comp {m : Mem} {dep : Dep} {N N' : Val} {k : Kind} (h : ArcLanded m dep N)
     (hk : Lands k N' N) : ArcLanded m ⟨dep.root, comp dep.kind k⟩ N' := by
-  rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro⟩
+  rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro, hsr⟩
   · exact Or.inl ⟨n0, hr, lands_comp' hl hk⟩
-  · refine Or.inr ⟨?_, hro⟩
-    show A2.comp dep.kind k = .share
-    rw [hs]; exact comp_share_lands hk
+  · refine Or.inr ⟨?_, hro, fun k' h' => hsr k' (h'.sub hk.sub)⟩
+    exact comp_viaPay_lands hk hs
 
 /-- A borrow taken from `y` in way `k` reaches memory through `derive y E k`. -/
 theorem derive_lands {m : Mem} {y : Var} {E : Entry} {N N' : Val} {k : Kind}
@@ -217,7 +295,7 @@ theorem derive_lands {m : Mem} {y : Var} {E : Entry} {N N' : Val} {k : Kind}
 theorem MInv.thru_owner {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : Entry} {t : Ty}
     (hx : Γ x = some Ex) (hmx : Ex.mode = .bor) (hl : Ex.live = true) (hty : Ex.ty = .vec t)
     (hro : ∀ d ∈ memDeps Ex.path, ∃ Er, Γ d.root = some Er ∧ Er.mode.ownSlot = true)
-    (hnsh : ∀ d ∈ memDeps Ex.path, d.kind ≠ .share) :
+    (hnsh : ∀ d ∈ memDeps Ex.path, d.kind.viaPay ≠ true) :
     ∃ dep ∈ memDeps Ex.path, ∃ T n0 c d es,
       m.st x = some ⟨false, some (.href c)⟩ ∧ m.st dep.root = some ⟨true, some T⟩ ∧
       Top n0 T ∧ Lands dep.kind (.node t c d es) n0 ∧ HrefAt m dep c t Ex.held ∧
@@ -307,7 +385,7 @@ theorem Landed.home {m : Mem} {dep : Dep} {t : Ty} {c d : Nat} {es : List Val}
     · rcases hs.cases' with h | ⟨e, hc, _⟩
       · cases h
       · cases hc
-  · exact Or.inr hp
+  · exact Or.inr hp.inPay
 
 /-- A handle a borrowed value is lands through one of its dependencies. -/
 theorem ValOK.href_at {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m τ v P H) :
@@ -385,6 +463,18 @@ theorem PkgFreeAt.toId {m : Mem} (hh : HeapOK m) {n : Val}
       exact h r T hT fs te ms ev cs hP hN
     · exact hh.notPay hT (hsT.ids i (Val.head_ids _ i hi')) (hp.payAddr hh i (Val.head_ids _ i hi))
   exact ⟨fun h1 => key (by simp [Val.head, h1]), fun h2 => key (by simp [Val.head, h2])⟩
+
+/-- AGORA-1180: a node in a block's payload, as its holders read it, has an
+    address no package of an owned tree holds: no owned tree holds a
+    payload's address (`HeapOK.notPay`). -/
+theorem PkgFreeId.of_pay {m : Mem} (hh : HeapOK m) {k : Nat} {bl : Blk} (hk : m.blk k = some bl)
+    {t : Ty} {c d : Nat} {es : List Val} (hs : Sub (.node t c d es) bl.rd) : PkgFreeId m d := by
+  have hpay : PayAddr m d := hh.rd_ids hk (hs.ids d (by simp [Val.ids]))
+  intro r T hT fs te ms ev cs hP t' c' d' es' hN
+  have hsT : Sub (.node t' c' d' es') T := hN.trans ((Sub.pkg (Sub.refl _)).trans hP)
+  constructor
+  · rintro rfl; exact hh.notPay hT (hsT.ids _ (by simp [Val.ids])) hpay
+  · rintro rfl; exact hh.notPay hT (hsT.ids _ (by simp [Val.ids])) hpay
 
 /-- A node of an address no package holds no package holds. -/
 theorem PkgFreeId.at {m : Mem} {i : Nat} (h : PkgFreeId m i) {n : Val} (hn : i ∈ n.head) :
@@ -498,7 +588,7 @@ theorem heldOfArgs_notIdx {Γ : Ctx} {args : List Var} {d : Dep} (h : d ∈ held
   rcases List.mem_append.mp h with h | h
   · obtain ⟨d0, hd0, k, hk, rfl⟩ := mem_compAll.mp h
     obtain ⟨_, _, _, hm⟩ := mem_argMem.mp hd0
-    exact comp_notIdx (coarseMem_notIdx hm) (by rcases hk with rfl | rfl | rfl | rfl <;> rfl)
+    exact comp_notIdx (coarseMem_notIdx hm) (by rcases hk with rfl | rfl | rfl | rfl | rfl <;> rfl)
   · simp only [argNames, List.mem_flatMap] at h
     obtain ⟨a, _, ha⟩ := h
     split at ha
@@ -795,42 +885,6 @@ theorem WFv.noHref {τ : Ty} {v : Val} (hw : WFv τ v) {c : Nat} : ¬ Sub (.href
   | mus _ ih => mu_ih; exact ih
   | mup _ ih => mu_ih; exact ih
 
-/-- No payload holders read holds a view (`MInv.blocks`: no block's type
-    holds one). -/
-theorem MInv.noViewPay {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {d o l : Nat} : ¬ InPay m (.view d o l) := by
-  rintro ⟨k', bl, hk, hs⟩
-  obtain ⟨_, hhv, hpay, _⟩ := hi.blocks k' bl hk
-  have hrd : bl.rd = .int 0 ∨ ∃ p, bl.pay = some p ∧ bl.rd = p := by
-    obtain ⟨ty, kd, pay⟩ := bl
-    cases kd <;> cases pay <;> simp [Blk.rd, Blk.tree]
-  rcases hrd with h | ⟨p, hp, h⟩
-  · rw [h] at hs; cases hs
-  · rw [h] at hs
-    exact (hpay p hp).1.noView hhv hs
-
-/-- **The views of the node a live binding names** have addresses no
-    package holds, when what it holds reaches memory through clean roots only
-    and no share: an owner's tree's views, or a borrow's pointee's (in an
-    owned tree: no payload holds a view). -/
-theorem MInv.vecOf_views {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
-    (hl : E.live = true) {t : Ty} {c d : Nat} {es : List Val} (hvec : VecOf m y t c d es)
-    (hc : CleanDeps Γ E.held) : ∀ i o l, Sub (.view i o l) (.node t c d es) → PkgFreeId m i := by
-  intro i o l hv
-  obtain ⟨sl, hsl, _, hso, _⟩ := hi.slot y E hy
-  obtain ⟨_, _, hvv⟩ := hvec
-  rcases hvv with hst | ⟨hst, hna⟩
-  · rw [hst] at hsl; cases hsl
-    exact hi.pkgFree y E true _ hy (Or.inl hl) hst i (Or.inr (Or.inr (Or.inr ⟨hso.symm, hc, o, l, hv⟩)))
-  · rw [hst] at hsl; cases hsl
-    have hm : E.mode = .bor ∨ E.mode = .rootb := by
-      have h := hso.symm
-      have hnr := hi.noRegion y E hy
-      cases hm : E.mode <;> simp_all [Mode.ownSlot]
-    rcases hna with ⟨r, T, hT, hs, _⟩ | ⟨k, bl, hk, hs, _⟩
-    · exact hi.pkgFree y E false _ hy (Or.inl hl) hst i
-        (Or.inr (Or.inr (Or.inl ⟨hm, hc, c, r, T, t, d, es, .refl _, hT, hs, o, l, hv⟩)))
-    · exact (hi.noViewPay ⟨k, bl, hk, hv.trans hs⟩).elim
-
 theorem VecOf.home {m : Mem} {y : Var} {t : Ty} {c d : Nat} {es : List Val} (h : VecOf m y t c d es) :
     Home m (.node t c d es) := by
   obtain ⟨_, _, hv⟩ := h
@@ -921,6 +975,61 @@ theorem HeapOK.pkgFree_of_pay {m : Mem} (hh : HeapOK m) {i : Nat} (hp : PayAddr 
   have hsT : Sub (.node t c d es) T := hN.trans ((Sub.pkg (Sub.refl _)).trans hP)
   exact ⟨fun e => hh.notPay hT (by rw [e]; exact hsT.ids c (by simp [Val.ids])) hp,
     fun e => hh.notPay hT (by rw [e]; exact hsT.ids d (by simp [Val.ids])) hp⟩
+
+/-- AGORA-1179: a view a payload holders read holds names an address of
+    a payload (`MInv.blocks`: a block's type holds no view, or the block is
+    an `arc` block whose views read its own payload or static text,
+    `PaySelf`), so no package of an owned tree holds it (`BlkOwn`). -/
+theorem MInv.viewPay_free {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {d o l : Nat} (hp : InPay m (.view d o l)) :
+    PkgFreeId m d := by
+  obtain ⟨k', bl, hk, hs⟩ := hp
+  obtain ⟨_, hvk, hpay, _⟩ := hi.blocks k' bl hk
+  have hrd : bl.rd = .int 0 ∨ ∃ p, bl.pay = some p ∧ bl.rd = p := by
+    obtain ⟨ty, kd, pay⟩ := bl
+    cases kd <;> cases pay <;> simp [Blk.rd, Blk.tree]
+  rcases hrd with h | ⟨p, hp, h⟩
+  · rw [h] at hs; cases hs
+  · rw [h] at hs
+    rcases hvk with hhv | ⟨ha, _, _, hself⟩
+    · exact ((hpay p hp).1.noView hhv hs).elim
+    obtain ⟨s, hvi⟩ := (hpay p hp).1.viewIn hs
+    obtain ⟨d', o', l', he, hpv⟩ := hself p hp s _ hvi
+    cases he
+    rcases hpv with ⟨c, es, hn, _⟩ | ⟨_, k2, bl2, c, es, hk2, hks, hs2, _, _⟩
+    · have htree : bl.tree = p := by
+        obtain ⟨ty, kd, pay⟩ := bl
+        cases ha; simp only at hp; subst hp; rfl
+      have hdi : d ∈ bl.tree.ids := by
+        rw [htree]; exact hn.ids d (by simp [Val.ids])
+      exact hi.heap.pkgFree_of_pay ⟨k', bl, hk, hdi⟩
+    · -- AGORA-980: a static literal's text, which its block owns
+      have hdr : d ∈ bl2.rd.ids := hs2.ids d (by simp [Val.ids])
+      refine hi.heap.pkgFree_of_pay ⟨k2, bl2, hk2, ?_⟩
+      obtain ⟨t2, kd2, p2⟩ := bl2
+      cases hks; exact hdr
+
+/-- **The views of the node a live binding names** have addresses no
+    package holds, when what it holds reaches memory through clean roots only
+    and no share: an owner's tree's views, or a borrow's pointee's (in an
+    owned tree: no payload holds a view). -/
+theorem MInv.vecOf_views {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
+    (hl : E.live = true) {t : Ty} {c d : Nat} {es : List Val} (hvec : VecOf m y t c d es)
+    (hc : CleanDeps Γ E.held) : ∀ i o l, Sub (.view i o l) (.node t c d es) → PkgFreeId m i := by
+  intro i o l hv
+  obtain ⟨sl, hsl, _, hso, _⟩ := hi.slot y E hy
+  obtain ⟨_, _, hvv⟩ := hvec
+  rcases hvv with hst | ⟨hst, hna⟩
+  · rw [hst] at hsl; cases hsl
+    exact hi.pkgFree y E true _ hy (Or.inl hl) hst i (Or.inr (Or.inr (Or.inr ⟨hso.symm, hc, o, l, hv⟩)))
+  · rw [hst] at hsl; cases hsl
+    have hm : E.mode = .bor ∨ E.mode = .rootb := by
+      have h := hso.symm
+      have hnr := hi.noRegion y E hy
+      cases hm : E.mode <;> simp_all [Mode.ownSlot]
+    rcases hna with ⟨r, T, hT, hs, _⟩ | ⟨k, bl, hk, hs, _⟩
+    · exact hi.pkgFree y E false _ hy (Or.inl hl) hst i
+        (Or.inr (Or.inr (Or.inl ⟨hm, hc, c, r, T, t, d, es, .refl _, hT, hs, o, l, hv⟩)))
+    · exact hi.viewPay_free ⟨k, bl, hk, hv.trans hs⟩
 
 /-- AGORA-980: ... and so does a view of a static literal's text, in its
     block's payload. -/
@@ -1234,11 +1343,12 @@ theorem MInv.root_namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (ha
       have hn0 : n0 = .node t c0 d0 es0 := by
         rw [heq] at hsn
         exact (sub_antisymm hsn htop.sub).symm
-      rcases hla with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hbl⟩ | ⟨_, _, hbl⟩
+      rcases hla with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hbl⟩ | ⟨_, _, hbl⟩ | ⟨_, hbl⟩
       · exact Or.inl hk
       · exact Or.inr hk
       · rw [hn0, heq] at hbl; exact (Below.irrefl hbl).elim
       · have hbl := hbl.below; rw [hn0, heq] at hbl; exact (Below.irrefl hbl).elim
+      · rw [hn0, heq] at hbl; exact (Below.irrefl hbl).elim
     · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
       exact (hfz n0 hsn (rootb_anchor hi hanch dep.root Er n0 hEr hrbm
         (Or.inr (Or.inl ⟨w', c', hc', ht', hna⟩)) (by
@@ -1253,7 +1363,7 @@ theorem MInv.root_namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (ha
     · rcases hsn.cases' with h | ⟨e, hc, _⟩
       · cases h
       · cases hc
-  · exact (hi.heap.notPay hT hc0T (hp.payAddr hi.heap c0 (by simp [Val.ids]))).elim
+  · exact (hi.heap.notPay hT hc0T (hp.inPay.payAddr hi.heap c0 (by simp [Val.ids]))).elim
 
 
 /-- AGORA-937 (3d, route F): `MInv.root_namer` where `x` may be frozen, no borrowed
@@ -1314,11 +1424,12 @@ theorem MInv.root_namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
       have hn0 : n0 = .node t c0 d0 es0 := by
         rw [heq] at hsn
         exact (sub_antisymm hsn htop.sub).symm
-      rcases hla with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hbl⟩ | ⟨_, _, hbl⟩
+      rcases hla with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hbl⟩ | ⟨_, _, hbl⟩ | ⟨_, hbl⟩
       · exact Or.inl hk
       · exact Or.inr hk
       · rw [hn0, heq] at hbl; exact (Below.irrefl hbl).elim
       · have hbl := hbl.below; rw [hn0, heq] at hbl; exact (Below.irrefl hbl).elim
+      · rw [hn0, heq] at hbl; exact (Below.irrefl hbl).elim
     · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
       exact (hfz n0 hsn (rootb_anchor_ne hi hanch hxa dep.root Er n0 hEr hrbm
         (Or.inr (Or.inl ⟨w', c', hc', ht', hna⟩)) (by
@@ -1333,7 +1444,7 @@ theorem MInv.root_namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
     · rcases hsn.cases' with h | ⟨e, hc, _⟩
       · cases h
       · cases hc
-  · exact (hi.heap.notPay hT hc0T (hp.payAddr hi.heap c0 (by simp [Val.ids]))).elim
+  · exact (hi.heap.notPay hT hc0T (hp.inPay.payAddr hi.heap c0 (by simp [Val.ids]))).elim
 
 /-- **Who names a node of an owner's tree**: a live borrow whose handle names
     a node of an owner's tree, not frozen, depends on that owner in memory, as
@@ -1344,7 +1455,7 @@ theorem MInv.namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch :
     {y : Var} {Ey : Entry} (hy : Γ y = some Ey) (hl : Ey.live = true) {v : Val}
     (hs : m.st y = some ⟨false, some v⟩) (hb : Bare (.href c) v) :
     ∃ dep ∈ Ey.vdeps, dep.root = x ∧ (dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨
-      ∃ i, dep.kind = .innerAt i) := by
+      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own) := by
   have hm := hi.bor_mode hy hs
   have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
   obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos
@@ -1375,12 +1486,14 @@ theorem MInv.namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch :
       | region => exact absurd hme (hi.noRegion _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
-    have hk : dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ ∃ i, dep.kind = .innerAt i := by
-      rcases hla with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨i, h, _⟩
+    have hk : dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨
+        dep.kind = .own := by
+      rcases hla with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨i, h, _⟩ | ⟨h, _⟩
       · exact Or.inl h
       · exact Or.inr (Or.inl h)
       · exact Or.inr (Or.inr (Or.inl h))
-      · exact Or.inr (Or.inr (Or.inr ⟨i, h⟩))
+      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨i, h⟩)))
+      · exact Or.inr (Or.inr (Or.inr (Or.inr h)))
     rcases hr with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
       ⟨w', k, q, _, _, rfl⟩ | ⟨w', k, _, _, rfl⟩
     · have hs1 : Sub (.node t1 c d1 es1) T1 := hsn.trans htop.sub
@@ -1401,7 +1514,7 @@ theorem MInv.namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch :
     · rcases hsn.cases' with h | ⟨e, hc, _⟩
       · cases h
       · cases hc
-  · exact (hi.heap.notPay hT hcT (hp.payAddr hi.heap c (by simp [Val.ids]))).elim
+  · exact (hi.heap.notPay hT hcT (hp.inPay.payAddr hi.heap c (by simp [Val.ids]))).elim
 
 
 /-- AGORA-937 (3d, route F): `MInv.namer` where `x` may be frozen, no borrowed
@@ -1414,7 +1527,7 @@ theorem MInv.namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
     {y : Var} {Ey : Entry} (hy : Γ y = some Ey) (hl : Ey.live = true) {v : Val}
     (hs : m.st y = some ⟨false, some v⟩) (hb : Bare (.href c) v) :
     ∃ dep ∈ Ey.vdeps, dep.root = x ∧ (dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨
-      ∃ i, dep.kind = .innerAt i) := by
+      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own) := by
   have hm := hi.bor_mode hy hs
   have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
   obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos
@@ -1445,12 +1558,14 @@ theorem MInv.namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
       | region => exact absurd hme (hi.noRegion _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
-    have hk : dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ ∃ i, dep.kind = .innerAt i := by
-      rcases hla with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨i, h, _⟩
+    have hk : dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨
+        dep.kind = .own := by
+      rcases hla with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨i, h, _⟩ | ⟨h, _⟩
       · exact Or.inl h
       · exact Or.inr (Or.inl h)
       · exact Or.inr (Or.inr (Or.inl h))
-      · exact Or.inr (Or.inr (Or.inr ⟨i, h⟩))
+      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨i, h⟩)))
+      · exact Or.inr (Or.inr (Or.inr (Or.inr h)))
     rcases hr with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
       ⟨w', k, q, _, _, rfl⟩ | ⟨w', k, _, _, rfl⟩
     · have hs1 : Sub (.node t1 c d1 es1) T1 := hsn.trans htop.sub
@@ -1471,6 +1586,6 @@ theorem MInv.namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
     · rcases hsn.cases' with h | ⟨e, hc, _⟩
       · cases h
       · cases hc
-  · exact (hi.heap.notPay hT hcT (hp.payAddr hi.heap c (by simp [Val.ids]))).elim
+  · exact (hi.heap.notPay hT hcT (hp.inPay.payAddr hi.heap c (by simp [Val.ids]))).elim
 
 end A2

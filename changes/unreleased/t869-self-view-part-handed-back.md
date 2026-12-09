@@ -1,0 +1,3 @@
+### Changed
+
+- **A field that views its own heap blocks can be handed back out of its local** (AGORA-869). A struct whose slice field views its own `Vec` field, held in a field of a local or of a match payload and handed back (`^ . o meta`, or `^ @ !Pair String { T . o meta }`), was refused as a view of a value released on the way out. The return moves the field out whole, and its views of its own heap blocks go with it, so the default build accepts it now. A view of a sibling field, and one that had ended before the hand-over (the field's `Vec` grown), are still refused. Probes `self_viewing_field_of_a_local_handed_back_runs_clean` and five kin.

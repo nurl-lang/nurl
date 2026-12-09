@@ -93,7 +93,7 @@ theorem LowK.ne_none_of_noNormal {P : Prog} {own : Var → Bool} {rv : Var → O
     · exact ihb h
   | letNew _ ih => exact ih
   | letExpr _ ih => exact ih
-  | letView _ ih => exact ih
+  | letLend _ ih => exact ih
   | letVar _ _ ih => exact ih
   | letVarB _ _ ih => exact ih
   | scope _ _ ih => exact ih
@@ -113,8 +113,8 @@ theorem LowK.ne_none_of_noNormal {P : Prog} {own : Var → Bool} {rv : Var → O
     body. -/
 def EOut (J : Bool) (cfg : D.CFG) (own : Var → Bool) (Γ : XS) (A : Nat × Nat) (KA : SZ)
     (C : Nat × Nat) (KC : SZ) : Option Nat → List D.JOp → Prop
-  | none, p => ∃ q, Walk cfg A q C ∧ ShRun J KA p q KC
-  | some n, p => ∃ T KT q, tgt Γ n = some (T, KT) ∧ Walk cfg A q T ∧
+  | none, p => ∃ C' q, AtEq cfg C C' ∧ Walk cfg A q C' ∧ ShRun J KA p q KC
+  | some n, p => ∃ T T' KT q, tgt Γ n = some (T, KT) ∧ AtEq cfg T T' ∧ Walk cfg A q T' ∧
       ShRun J KA (p ++ exitOps own Γ n) q KT
 
 /-- A chunk in front of a way. -/
@@ -124,11 +124,31 @@ theorem EOut.pre {J : Bool} {cfg : D.CFG} {own : Var → Bool} {Γ : XS} {A B C 
     EOut J cfg own Γ A KA C KC o (p1 ++ p2) := by
   cases o with
   | none =>
-    obtain ⟨q2, w2, s2⟩ := h
-    exact ⟨q1 ++ q2, hw.trans w2, hs.append s2⟩
+    obtain ⟨C', q2, hc, w2, s2⟩ := h
+    exact ⟨C', q1 ++ q2, hc, hw.trans w2, hs.append s2⟩
   | some n =>
-    obtain ⟨T, KT, q2, ht, w2, s2⟩ := h
-    exact ⟨T, KT, q1 ++ q2, ht, hw.trans w2, by simpa [List.append_assoc] using hs.append s2⟩
+    obtain ⟨T, T', KT, q2, ht, hT, w2, s2⟩ := h
+    exact ⟨T, T', KT, q1 ++ q2, ht, hT, hw.trans w2,
+      by simpa [List.append_assoc] using hs.append s2⟩
+
+/-- A way from a point the body ends at alike: the same operations run on
+    from there (`Walk.atEq`) to points its ends are alike to. -/
+theorem EOut.move {J : Bool} {cfg : D.CFG} {own : Var → Bool} {Γ : XS} {B B' C : Nat × Nat}
+    {KB KC : SZ} {o : Option Nat} {p : List D.JOp}
+    (h : EOut J cfg own Γ B KB C KC o p) (hB : AtEq cfg B B') : EOut J cfg own Γ B' KB C KC o p := by
+  cases o with
+  | none =>
+    obtain ⟨C', q, hc, w, sh⟩ := h
+    obtain ⟨C'', w', hc'⟩ := w.atEq hB
+    exact ⟨C'', q, hc.trans hc', w', sh⟩
+  | some n =>
+    obtain ⟨T, T', KT, q, ht, hT, w, sh⟩ := h
+    obtain ⟨T'', w', hT'⟩ := w.atEq hB
+    exact ⟨T, T'', KT, q, ht, hT.trans hT', w', sh⟩
+
+/-- A walk on from a point the body ends at alike. -/
+theorem Walk.atEq_of {cfg : D.CFG} {B B' C : Nat × Nat} {q : List D.JOp} (hw : Walk cfg B q C)
+    (hB : AtEq cfg B B') : ∃ C', Walk cfg B' q C' ∧ AtEq cfg C C' := hw.atEq hB
 
 /-- **The emitted embedding is sound**, for every way: one that ends normally
     has a walk of the graph from where the body starts to where it ends whose
@@ -142,12 +162,12 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   | skip =>
     intro Γ A C KA KC he
     cases he with
-    | skip hle => exact ⟨[], .refl, (ShRun.nil _ _).weaken (SZ.le_refl _) hle⟩
+    | skip hle => exact ⟨_, [], .refl _ _, .refl, (ShRun.nil _ _).weaken (SZ.le_refl _) hle⟩
   | seq _ _ iha ihb =>
     intro Γ A C KA KC he; cases he with
     | seq h1 h2 =>
-      obtain ⟨q1, w1, s1⟩ := iha h1
-      exact (ihb h2).pre w1 s1
+      obtain ⟨B', q1, hb, w1, s1⟩ := iha h1
+      exact ((ihb h2).move hb).pre w1 s1
   | seqX _ iha =>
     intro Γ A C KA KC he; cases he with
     | seq h1 _ => have h := iha h1; exact h
@@ -157,9 +177,9 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   | letExpr _ ih =>
     intro Γ A C KA KC he; cases he with
     | letExpr hw hs h2 => simpa using (ih h2).pre hw hs
-  | letView _ ih =>
+  | letLend _ ih =>
     intro Γ A C KA KC he; cases he with
-    | letView hw hs h2 => simpa using (ih h2).pre hw hs
+    | letLend hw hs h2 => simpa using (ih h2).pre hw hs
   | letVar ho _ ih =>
     intro Γ A C KA KC he; cases he with
     | letVar hw hs h2 =>
@@ -177,18 +197,19 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       cases he with
       | scope h1 hw hs =>
         simp only [endOps, ho, ite_true] at hs
-        obtain ⟨q1, w1, s1⟩ := ih h1
-        exact ⟨_, w1.trans hw, s1.append hs⟩
+        obtain ⟨B', q1, hB, w1, s1⟩ := ih h1
+        obtain ⟨C', w2, hC⟩ := hw.atEq hB
+        exact ⟨C', _, hC, w1.trans w2, s1.append hs⟩
       | scopeX hn _ => exact absurd rfl (hb.ne_none_of_noNormal hn)
     | some n =>
       obtain ⟨B, KB, h1⟩ : ∃ B KB, EmbE J P cfg own rv (XS.push x Γ) b A KA B KB := by
         cases he with
         | scope h1 _ _ => exact ⟨_, _, h1⟩
         | scopeX _ h1 => exact ⟨_, _, h1⟩
-      obtain ⟨T, KT, q1, ht, w1, s1⟩ := ih h1
+      obtain ⟨T, T', KT, q1, ht, hT, w1, s1⟩ := ih h1
       rw [tgt_push] at ht
       rw [exitOps_push ht] at s1
-      exact ⟨T, KT, q1, ht, w1, by
+      exact ⟨T, T', KT, q1, ht, hT, w1, by
         simpa only [endOps, ho, ite_true, List.append_assoc] using s1⟩
   | @scopeB x b o p ho hb ih =>
     intro Γ A C KA KC he
@@ -197,34 +218,44 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       cases he with
       | scope h1 hw hs =>
         simp only [endOps, ho, Bool.false_eq_true, ite_false] at hs
-        obtain ⟨q1, w1, s1⟩ := ih h1
-        exact ⟨_, w1.trans hw, s1.append hs⟩
+        obtain ⟨B', q1, hB, w1, s1⟩ := ih h1
+        obtain ⟨C', w2, hC⟩ := hw.atEq hB
+        exact ⟨C', _, hC, w1.trans w2, s1.append hs⟩
       | scopeX hn _ => exact absurd rfl (hb.ne_none_of_noNormal hn)
     | some n =>
       obtain ⟨B, KB, h1⟩ : ∃ B KB, EmbE J P cfg own rv (XS.push x Γ) b A KA B KB := by
         cases he with
         | scope h1 _ _ => exact ⟨_, _, h1⟩
         | scopeX _ h1 => exact ⟨_, _, h1⟩
-      obtain ⟨T, KT, q1, ht, w1, s1⟩ := ih h1
+      obtain ⟨T, T', KT, q1, ht, hT, w1, s1⟩ := ih h1
       rw [tgt_push] at ht
       rw [exitOps_push ht] at s1
-      exact ⟨T, KT, q1, ht, w1, by
+      exact ⟨T, T', KT, q1, ht, hT, w1, by
         simpa only [endOps, ho, Bool.false_eq_true, ite_false, List.append_assoc] using s1⟩
+  | rbind ho _ ih =>
+    intro Γ A C KA KC he; cases he with
+    | rbind h1 hw hs =>
+      simp only [endOps, ho, Bool.false_eq_true, ite_false] at hs
+      obtain ⟨B', q1, hB, w1, s1⟩ := ih h1
+      obtain ⟨C', w2, hC⟩ := hw.atEq hB
+      exact ⟨C', _, hC, w1.trans w2, s1.append hs⟩
   | iteT _ ih =>
     intro Γ A C KA KC he; cases he with
     | ite w1 h1 _ _ => simpa using (ih h1).pre w1 (ShRun.nil _ _)
-  | iteF _ ih =>
+    | iteP h1 => exact ih h1
+  | iteF hb ih =>
     intro Γ A C KA KC he; cases he with
     | ite _ _ w2 h2 => simpa using (ih h2).pre w2 (ShRun.nil _ _)
+    | iteP _ => cases hb
   | whileExit =>
     intro Γ A C KA KC he; cases he with
-    | «while» hle _ _ w2 => exact ⟨[], w2, (ShRun.nil _ _).weaken hle (SZ.le_refl _)⟩
+    | «while» hle _ _ w2 => exact ⟨C, [], .refl _ _, w2, (ShRun.nil _ _).weaken hle (SZ.le_refl _)⟩
   | whileRound _ _ ihs ihw =>
     intro Γ A C KA KC he
     cases he with
     | «while» hle w1 hs w2 =>
-      obtain ⟨q1, wq1, s1⟩ := ihs hs
-      have h2 := ihw (.while (SZ.le_refl _) w1 hs w2)
+      obtain ⟨A', q1, hA, wq1, s1⟩ := ihs hs
+      have h2 := (ihw (.while (SZ.le_refl _) w1 hs w2)).move hA
       have := (h2.pre (w1.trans wq1) (s1 : ShRun J _ _ _ _)).pre (Walk.refl)
         ((ShRun.nil _ _).weaken hle (SZ.le_refl _))
       simpa using this
@@ -240,8 +271,8 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
     intro Γ A C KA KC he
     cases he with
     | loop hle w1 hs =>
-      obtain ⟨q1, wq1, s1⟩ := ihs hs
-      have h2 := ihl (.loop (C := C) (KC := KC) (SZ.le_refl _) w1 hs)
+      obtain ⟨A', q1, hA, wq1, s1⟩ := ihs hs
+      have h2 := (ihl (.loop (C := C) (KC := KC) (SZ.le_refl _) w1 hs)).move hA
       have := (h2.pre (w1.trans wq1) (s1 : ShRun J _ _ _ _)).pre (Walk.refl)
         ((ShRun.nil _ _).weaken hle (SZ.le_refl _))
       simpa using this
@@ -267,40 +298,46 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   | blockX0 _ ih =>
     intro Γ A C KA KC he; cases he with
     | block h1 =>
-      obtain ⟨T, KT, q, ht, w, s⟩ := ih h1
+      obtain ⟨T, T', KT, q, ht, hT, w, s⟩ := ih h1
       simp only [tgt, List.getElem?_cons_zero, Option.map_some, Option.some.injEq,
         Prod.mk.injEq] at ht
       obtain ⟨rfl, rfl⟩ := ht
-      exact ⟨q, w, by simpa [exitOps] using s⟩
+      exact ⟨T', q, hT, w, by simpa [exitOps] using s⟩
   | blockX _ ih =>
     intro Γ A C KA KC he; cases he with
     | block h1 =>
-      obtain ⟨T, KT, q, ht, w, s⟩ := ih h1
-      exact ⟨T, KT, q, by simpa [tgt] using ht, w, by simpa [exitOps] using s⟩
+      obtain ⟨T, T', KT, q, ht, hT, w, s⟩ := ih h1
+      exact ⟨T, T', KT, q, by simpa [tgt] using ht, hT, w, by simpa [exitOps] using s⟩
   | exit =>
     intro Γ A C KA KC he; cases he with
-    | exit ht hw hs => exact ⟨_, _, _, ht, hw, by simpa using hs⟩
+    | exit ht hT hw hs => exact ⟨_, _, _, _, ht, hT, hw, by simpa using hs⟩
   | assignExpr =>
     intro Γ A C KA KC he; cases he with
-    | assignExpr hw hs => exact ⟨_, hw, hs⟩
+    | assignExpr hw hs => exact ⟨C, _, .refl _ _, hw, hs⟩
   | assignVar ho =>
     intro Γ A C KA KC he; cases he with
     | assignVar hw hs =>
       simp only [asgOps, ho, ite_true] at hs
-      exact ⟨_, hw, hs⟩
+      exact ⟨C, _, .refl _ _, hw, hs⟩
   | assignVarB ho =>
     intro Γ A C KA KC he; cases he with
     | assignVar hw hs =>
       simp only [asgOps, ho, Bool.false_eq_true, ite_false] at hs
-      exact ⟨_, hw, hs⟩
+      exact ⟨C, _, .refl _ _, hw, hs⟩
+  | push =>
+    intro Γ A C KA KC he; cases he with
+    | push hw hs => exact ⟨C, _, .refl _ _, hw, hs⟩
+  | edit =>
+    intro Γ A C KA KC he; cases he with
+    | edit hw hs => exact ⟨C, _, .refl _ _, hw, hs⟩
 
 /-- **The emitted embedding is sound**: every lowering of the body that ends
-    normally has a walk of the graph, from where the body starts to where it
-    ends, whose operations shadow it. -/
+    normally has a walk of the graph, from where the body starts to a point
+    it ends at alike to where it ends, whose operations shadow it. -/
 theorem EmbE.sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
     {rv : Var → Option Var} {s : SK} {p : List D.JOp} (hl : LowK P own rv s none p) :
     ∀ {Γ : XS} {A C : Nat × Nat} {KA KC : SZ}, EmbE J P cfg own rv Γ s A KA C KC →
-      ∃ q, Walk cfg A q C ∧ ShRun J KA p q KC :=
+      ∃ C' q, AtEq cfg C C' ∧ Walk cfg A q C' ∧ ShRun J KA p q KC :=
   fun he => EmbE.sound_out hl he
 
 /-! ## The whole run, from the embedding -/
@@ -338,19 +375,66 @@ theorem stepsK_emb {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bo
     (he : EmbE J P cfg own rv [] s (0, 0) ([], Z0) C KC) (hKC : ∀ x ∈ KC.1, x ∈ R ∨ x ∈ KC.2)
     (hJ : J = true ∨ ∀ ops, D.PathPre cfg 0 ops → ∀ o ∈ ops, ∀ s f, o ≠ .jpush s f)
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
-    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.vars, x ∈ S)
+    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
     {ownMap : Nat → List Nat} (hr : RelK own S R s m D.JState.init ownMap) :
     ∃ q b' ownMap' Dd, D.PathPre cfg 0 q ∧ runJOps q D.JState.init = some b' ∧
       (∀ d ∈ Dd, d ∉ R) ∧ FrameRelR S R m' (regsOff R (wipeSt Dd b')) ownMap' := by
   obtain ⟨p, a', ow', hlow, hpa, hra, -⟩ :=
     stepsK_low hP hrv I hI hstep hpres hrun s rfl hIs hwf hcl hS hr
-  obtain ⟨q, hw, hsh⟩ := EmbE.sound hlow he
+  obtain ⟨_, q, _, hw, hsh⟩ := EmbE.sound hlow he
   have hpq : D.PathPre cfg 0 q := hw.toPathPre hb0
   obtain ⟨b', hqb⟩ := runJOps_of_runJCPreF (hchk q hpq)
   exact ⟨q, b', ow', dead R KC.1, hpq, hqb,
     fun d hd => by simpa using (List.mem_filter.mp hd).2,
     frameRelR_shRun hsh hKC valsMade_init (Ag.refl J [] _) (fun _ _ => rfl)
       (hJ.imp id (fun h => ⟨rfl, h q hpq⟩)) hpa hqb (hchk q hpq) hra⟩
+
+/-- **A whole run of the body, from where its parameters have arrived.**
+    `stepsK_emb` for a body embedded from `A`, which a walk from the entry
+    reaches running `pre` (a function's graph opens with its parameters'
+    arrival: an `in` one's borrow `lent p`, a `sink` one's value made in its
+    register and moved in, `new r; copy p r; off r`). Both runs start at the
+    state `pre` leaves, `st0`, which the frame is related to, with the slots
+    `Z0` off there; the execution found is `pre` and then the body's.
+    The frame is related to an ideal start `a0` that agrees with `st0`
+    (`Ag J []`): where the journal is not compared, `a0` may register
+    what the arrival owns (a `sink` parameter) while the emitted run, which
+    registers nothing, does not. -/
+theorem stepsK_emb_at {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bool}
+    {rv : Var → Option Var} (hrv : ∀ x v, rv x = some v → v ∈ R) (I : Mem → SK → Prop)
+    (hI : ∀ m s, I m s → (∀ y ∈ S, y < m.nv) ∧ MemCodes P m ∧ TypedAt P m s.stmt ∧
+      CatchOK m s.stmt)
+    (hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
+    (hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) → I m'.sweepD s2)
+    {cfg : D.CFG} {b0 : D.Block} (hb0 : cfg[0]? = some b0)
+    (hchk : ∀ ops, D.PathPre cfg 0 ops → D.runJCPreF ops D.JState.init = true)
+    {pre : List D.JOp} {A : Nat × Nat} {st0 : D.JState} (hpre : Walk cfg (0, 0) pre A)
+    (hst0 : runJOps pre D.JState.init = some st0)
+    {J : Bool} {s : SK} {C : Nat × Nat} {Z0 : List D.Slot} {KC : SZ} (hoff : Off Z0 st0)
+    (he : EmbE J P cfg own rv [] s A ([], Z0) C KC) (hKC : ∀ x ∈ KC.1, x ∈ R ∨ x ∈ KC.2)
+    (hJ : J = true ∨ ∀ ops, D.PathPre cfg 0 ops → ∀ o ∈ ops, ∀ s f, o ≠ .jpush s f)
+    {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
+    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
+    {a0 : D.JState} (hag : Ag J [] a0 st0)
+    {ownMap : Nat → List Nat} (hr : RelK own S R s m a0 ownMap) :
+    ∃ q b' ownMap' Dd, D.PathPre cfg 0 (pre ++ q) ∧ runJOps (pre ++ q) D.JState.init = some b' ∧
+      (∀ d ∈ Dd, d ∉ R) ∧ FrameRelR S R m' (regsOff R (wipeSt Dd b')) ownMap' := by
+  obtain ⟨p, a', ow', hlow, hpa, hra, -⟩ :=
+    stepsK_low hP hrv I hI hstep hpres hrun s rfl hIs hwf hcl hS hr
+  obtain ⟨_, q, _, hw, hsh⟩ := EmbE.sound hlow he
+  have hpq : D.PathPre cfg 0 (pre ++ q) := (hpre.trans hw).toPathPre hb0
+  obtain ⟨b', hqb⟩ := runJOps_of_runJCPreF (hchk _ hpq)
+  obtain ⟨s1, h1, hq⟩ := runJOps_append_some.mp hqb
+  have h1' : s1 = st0 := by rw [hst0] at h1; exact (Option.some.inj h1).symm
+  rw [h1'] at hq
+  have hf := (runJCPreF_append (hchk _ hpq) hst0).2
+  have hj : J = true ∨ (st0.jr = [] ∧ ∀ o ∈ q, ∀ s f, o ≠ .jpush s f) :=
+    hJ.imp id (fun h => ⟨runJOps_jr_nil (fun o ho => h _ hpq o (List.mem_append_left _ ho)) rfl hst0,
+      fun o ho => h _ hpq o (List.mem_append_right _ ho)⟩)
+  exact ⟨q, b', ow', dead R KC.1, hpq, hqb,
+    fun d hd => by simpa using (List.mem_filter.mp hd).2,
+    frameRelR_shRun hsh hKC (runJOps_valsMade valsMade_init hst0) hag
+      (fun x hx => (hag.flg x (List.not_mem_nil)).trans (hoff x hx)) hj hpa hq hf hra⟩
 
 /-! ## One check for a function
 
@@ -409,7 +493,7 @@ theorem stepsK_cert {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → B
     (he : embBE J P cfg own rv k s e (0, 0) ([], Z0) C KC = true) (hend : endB R KC = true)
     (hJ : (J || noJpushB cfg) = true)
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
-    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.vars, x ∈ S)
+    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
     {ownMap : Nat → List Nat} (hr : RelK own S R s m D.JState.init ownMap) :
     ∃ q b' ownMap' Dd, D.PathPre cfg 0 q ∧ runJOps q D.JState.init = some b' ∧
       (∀ d ∈ Dd, d ∉ R) ∧ FrameRelR S R m' (regsOff R (wipeSt Dd b')) ownMap' := by
@@ -492,7 +576,7 @@ theorem stepsK_lowered {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var �
     (he : embBE J P (cfg.ren sm.φ) own rv k s e (0, 0) ([], Z0) C KC = true)
     (hend : endB R KC = true) (hJ : (J || noJpushB (cfg.ren sm.φ)) = true)
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
-    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.vars, x ∈ S)
+    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
     {ownMap : Nat → List Nat} (hr : RelK own S R s m D.JState.init ownMap) :
     ∃ o b' ownMap' Dd, D.PathPre cfg 0 o ∧
       runJOps (o.map (D.JOp.ren sm.φ)) D.JState.init = some b' ∧
@@ -509,6 +593,46 @@ theorem stepsK_lowered {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var �
       (embBE_sound he) (endB_sound hend) hJ' hrun hIs hwf hcl hS hr
   obtain ⟨o, ho, rfl⟩ := D.PathPre_ren hq
   exact ⟨o, b', ow', Dd, ho, hqb, hD, hrel⟩
+
+/-- **A whole run of the body, from where its parameters have arrived, on
+    the graph nurl-cert extracts, through its slot map.** `stepsK_lowered`
+    for a body embedded from `A`, reached from the entry of the renamed graph
+    by the walk `pre` (the parameters' arrival), with the frame related to the
+    state `st0` it leaves and the slots `Z0` off there: a run of the body to
+    `skip` ends related to an execution of the graph, renamed, that runs `pre`
+    and then the body's. -/
+theorem stepsK_lowered_at {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bool}
+    {rv : Var → Option Var} (hrv : ∀ x v, rv x = some v → v ∈ R) (I : Mem → SK → Prop)
+    (hI : ∀ m s, I m s → (∀ y ∈ S, y < m.nv) ∧ MemCodes P m ∧ TypedAt P m s.stmt ∧
+      CatchOK m s.stmt)
+    (hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
+    (hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) → I m'.sweepD s2)
+    {n : Nat} {cfg : D.CFG} {invs : List D.Abs} (hchk : D.checkCFG n cfg invs = true)
+    {sm : D.SlotMap} (hl : D.Lowers sm = true)
+    {pre : List D.JOp} {A : Nat × Nat} {st0 : D.JState} (hpre : Walk (cfg.ren sm.φ) (0, 0) pre A)
+    (hst0 : runJOps pre D.JState.init = some st0)
+    {J : Bool} {s : SK} {C : Nat × Nat} {Z0 : List D.Slot} {KC : SZ} (hoff : Off Z0 st0)
+    (he : EmbE J P (cfg.ren sm.φ) own rv [] s A ([], Z0) C KC)
+    (hend : endB R KC = true) (hJ : (J || noJpushB (cfg.ren sm.φ)) = true)
+    {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
+    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
+    {a0 : D.JState} (hag : Ag J [] a0 st0)
+    {ownMap : Nat → List Nat} (hr : RelK own S R s m a0 ownMap) :
+    ∃ o b' ownMap' Dd, D.PathPre cfg 0 o ∧
+      runJOps (o.map (D.JOp.ren sm.φ)) D.JState.init = some b' ∧
+      (∀ d ∈ Dd, d ∉ R) ∧ FrameRelR S R m' (regsOff R (wipeSt Dd b')) ownMap' := by
+  obtain ⟨b0, hb0⟩ := checkCFG_entry_ren sm.φ hchk
+  have hJ' : J = true ∨
+      ∀ ops, D.PathPre (cfg.ren sm.φ) 0 ops → ∀ o ∈ ops, ∀ s f, o ≠ .jpush s f := by
+    rcases Bool.or_eq_true _ _ ▸ hJ with h | h
+    · exact .inl h
+    · exact .inr (noJpushB_sound h 0)
+  obtain ⟨q, b', ow', Dd, hq, hqb, hD, hrel⟩ :=
+    stepsK_emb_at hP hrv I hI hstep hpres hb0
+      (checkCFG_prefix_flags_ren (D.SlotMap.inj hl) hchk) hpre hst0 hoff he
+      (endB_sound hend) hJ' hrun hIs hwf hcl hS hag hr
+  obtain ⟨o, ho, ho'⟩ := D.PathPre_ren hq
+  exact ⟨o, b', ow', Dd, ho, ho' ▸ hqb, hD, hrel⟩
 
 /-- The owning scope end below, on a graph whose extractor numbered the
     variable's slot `1` (slot `0` is another): through the map, the same

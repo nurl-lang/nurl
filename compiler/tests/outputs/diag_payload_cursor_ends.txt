@@ -1,21 +1,27 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_payload_cursor_ends.nu:81:13: error: use of moved value 'o' — a heap handle has exactly one owner, and this one was consumed at line 80, when its payload 'x' was handed on, and a '??' arm's payload carries its option's value. After that the binding is dead: free or read the value through whatever owns it now, or rebind this name to a fresh value.
-            ( take_opt o )
-            ^
-compiler/tests/diag_payload_cursor_ends.nu:24:13: error: 'x' is the payload of 'o' this '??' arm matched, and 'o' ended at line 23 — it was released or moved away. The payload is still 'o''s, so using 'x' now would read freed memory. Use it before that line, give 'o' its new value with '=' (the old value then goes to 'x'), or take a copy that owns its data first (string_from, mem_dup).
+compiler/tests/diag_payload_cursor_ends.nu:24:13: error: 'x' borrows from the payload of 'o' (its 'T' arm), which ended at line 23 — 'o' was released or moved away. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'x' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup x ).
             ( nurl_println ( string_data x ) )
             ^
-compiler/tests/diag_payload_cursor_ends.nu:37:13: error: 'x' is the payload of 'o' this '??' arm matched, and 'o' ended at line 35 — it was stored into another owner. The payload is still 'o''s, so using 'x' now would read freed memory. Use it before that line, give 'o' its new value with '=' (the old value then goes to 'x'), or take a copy that owns its data first (string_from, mem_dup).
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_payload_cursor_ends.nu:37:13: error: 'x' borrows from the payload of 'o' (its 'T' arm), which ended at line 35 — 'o' was released or moved away. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'x' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup x ).
             ( nurl_println ( string_data x ) )
             ^
-compiler/tests/diag_payload_cursor_ends.nu:48:13: error: 'x' is the payload of 'o' this '??' arm matched, and 'o' ended at line 47 — it was passed to 'opt_clear', which may give it a new value or drop what it holds. The payload is still 'o''s, so using 'x' now would read freed memory. Use it before that line, give 'o' its new value with '=' (the old value then goes to 'x'), or take a copy that owns its data first (string_from, mem_dup).
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_payload_cursor_ends.nu:48:13: error: 'x' borrows from the payload of 'o' (its 'T' arm), which ended at line 47 — 'o' was passed to 'opt_clear', which may give it a new value (an 'inout' parameter it replaces, or a field of one). A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'x' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup x ).
             ( nurl_println ( string_data x ) )
             ^
-compiler/tests/diag_payload_cursor_ends.nu:59:13: error: 'x' is the payload of 'o' this '??' arm matched, and 'o' ended at line 58 — a closure that runs here passes it to 'opt_clear', which may give it a new value or drop what it holds. The payload is still 'o''s, so using 'x' now would read freed memory. Use it before that line, give 'o' its new value with '=' (the old value then goes to 'x'), or take a copy that owns its data first (string_from, mem_dup).
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_payload_cursor_ends.nu:59:13: error: 'x' borrows from the payload of 'o' (its 'T' arm), which ended at line 58 — a closure that runs here may give 'o' a new value, or release it. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'x' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup x ).
             ( nurl_println ( string_data x ) )
             ^
-compiler/tests/diag_payload_cursor_ends.nu:71:13: error: 'e' is the payload of 'r' this '??' arm matched, and 'r' ended at line 70 — it was released or moved away. The payload is still 'r''s, so using 'e' now would read freed memory. Use it before that line, give 'r' its new value with '=' (the old value then goes to 'e'), or take a copy that owns its data first (string_from, mem_dup).
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_payload_cursor_ends.nu:71:13: error: 'e' borrows from the payload of 'r' (its 'F' arm), which ended at line 70 — 'r' was released or moved away. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'e' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup e ).
             ( nurl_println ( string_data e ) )
             ^
-error: compilation aborted — 6 borrow-checker violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_payload_cursor_ends.nu:81:13: error: the payload of 'o' (its 'T' arm) is used after it was taken out of 'o'. Give the part a new value before 'o' is read again, or hand on a copy that owns its data (string_from, vec_clone, mem_dup) and keep the part.
+            ( take_opt o )
+            ^
+  note: a part moved out of its owner (handed on by name, or taken through a '??' binding) leaves the owner without it until the part is given a value again; reading the part, or the owner whole, would read what is gone (docs/MEMORY.md §2.1)
+error: compilation aborted — 6 ownership violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

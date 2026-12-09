@@ -1,6 +1,7 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_inout_view_of_a_temporary.nu:15:5: error: argument 2 to 'repoint' is a temporary this statement made, and 'repoint' may leave 'w' viewing its storage (a String's buffer, a Vec's elements). The temporary is released when the statement ends, so 'w' would point into freed memory. Bind the argument to a name that outlives 'w' first (': String x ( … )'), or have the callee keep a copy that owns its data (string_from, slice_to_vec).
-    ( repoint w ( string_from `a temporary, released after the call` ) )
+compiler/tests/diag_inout_view_of_a_temporary.nu:16:5: error: 'w.v' holds a view of the value of the call to 'string_from' (one stored into it, or captured by it), and the value of the call to 'string_from' ended at line 15 — it was released. Using 'w.v' now would read freed memory. End the value of the call to 'string_from' only after 'w.v' is done, or have 'w.v' hold a copy that owns its data (string_from, slice_to_vec).
+    ( nurl_println . w v )
     ^
-error: compilation aborted — 1 borrow-checker violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+error: compilation aborted — 1 ownership violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

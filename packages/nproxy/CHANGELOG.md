@@ -1,0 +1,52 @@
+# Changelog
+
+All notable changes to `nproxy` are documented here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] — unreleased
+
+Requires NURL 0.100.0 (`sys_fd_limit_raise`, `monotonic_ms`, `pfile_stat`, `PFILE_READ_NOWAIT`, `tcp_set_read_deadline`, `tcp_read_into` giving back an empty buffer's memory while it waits and telling a TLS read's timeout from a failure, and the TLS server's handshake bounded by the socket's timeout).
+
+### Added
+
+- The first release: a post-quantum web server and reverse proxy.
+  - TLS 1.3 with the X25519MLKEM768 hybrid key exchange, and an ML-DSA
+    certificate beside a classical one, each client shown the one it
+    verifies. One certificate per TLS address: choosing one by SNI is not
+    in std/tls yet, and the configuration check refuses what would need it.
+  - Reverse proxying to upstream groups: round robin or least
+    connections, keep-alive pools checked before each use, passive health
+    checks. A request is retried only if its method is idempotent and none
+    of its body was streamed yet. Bodies stream in every framing, chunked
+    ones decoded for HTTP/1.0 clients, read-to-close ones chunked for
+    HTTP/1.1 clients. Hop-by-hop fields, including those named in
+    `Connection:`, are dropped. `X-Forwarded-*` and `X-Real-IP` are added.
+  - Static files by sendfile, with `ETag`, `Last-Modified`, `304`s and
+    `412`s (`If-Match`, `If-Unmodified-Since`), index files, directory
+    redirects and hidden dotfiles. Locations use `root` or `alias`; an
+    alias serves only below a segment boundary of its path. A path with a
+    backslash (`%5c`) is refused on every platform: Windows' file API
+    takes it for a separator and resolves `..` across it.
+  - Fixed answers and redirects, with a final status (200-599; a 1xx is
+    refused by the configuration check). A 205 has no content and says
+    `Content-Length: 0`.
+  - `Expect: 100-continue` is recognised as a member of a list. A
+    response in a transfer coding other than chunked is refused (502) only
+    when it has a body: a HEAD's or a 304's may name one.
+  - A connection idle for 100 ms gives back every request-sized buffer,
+    the upstream head's field table and the access-log line included.
+  - Strict HTTP/1.1 parsing that refuses the request-smuggling shapes.
+    Pipelining is supported.
+  - An access log (nginx's `combined` without the referer and
+    user-agent, plus the time taken), and a graceful stop on SIGTERM or
+    SIGINT.
+  - Timeouts: `client_header_timeout_ms` bounds a request head (over TLS
+    too, however its records are spread) and the TLS handshake as a whole, `client_idle_timeout_ms` the wait between
+    requests. Deadlines are kept by the monotonic clock.
+  - A configuration checked key by key: unknown keys and values of the
+    wrong type are errors.
+    An upstream's name is a host name (letters, digits, `-`, `.`, `_`,
+    `~`), since it is the `Host` sent for a request that has none.
+  - `--gen-cert NAME` writes a self-signed ECDSA + ML-DSA pair.

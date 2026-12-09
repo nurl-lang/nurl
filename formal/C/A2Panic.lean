@@ -116,11 +116,31 @@ theorem nameWFB_sound {D : List Var} {Γ : Ctx} (hs : Supported2 Γ D) (h : name
   · exact absurd hk h0
   · exact depsNamedB_sound h0
 
+/-- AGORA-1077: `NoSelfDep`, decided: no live binding holds in memory a
+    dependency rooted at itself. -/
+def noSelfDepB (D : List Var) (Γ : Ctx) : Bool :=
+  D.all fun v => match Γ v with
+    | some E => !E.live || !(decide (E.ty ≠ .int ∨ E.mode = .rootb)) ||
+        E.vdeps.all fun d => d.kind.isName || decide (d.root ≠ v)
+    | none => true
+
+theorem noSelfDepB_sound {D : List Var} {Γ : Ctx} (hs : Supported2 Γ D) (h : noSelfDepB D Γ = true) :
+    NoSelfDep Γ := by
+  intro v E hE hl hk d hd hnm
+  have := List.all_eq_true.mp h v (mem_of_some2 hs hE)
+  rw [hE] at this
+  simp only [Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not] at this
+  rcases this with (h0 | h0) | h0
+  · rw [hl] at h0; cases h0
+  · exact absurd hk h0
+  · have := List.all_eq_true.mp h0 d hd
+    exact fun _ => by simpa [hnm] using this
+
 /-- A panic, typed with the context unchanged. -/
 theorem panic_self {P : Prog} {ξ : Exits} {D : List Var} {Γ : Ctx} {F : List Var} (hs : Supported2 Γ D)
     (h1 : ctxWF2B D Γ = true) (h2 : nameWFB D Γ = true) : StmtT P ξ Γ F .panic Γ :=
   .panic (ctxWF2B_sound hs h1) (nameWFB_sound hs h2) (fun _ => rfl)
-    (fun _ E hE => ⟨E, hE, rfl, rfl, fun _ => rfl⟩) (DKeep.refl Γ []) (DStay.refl Γ []) id
+    (fun _ E hE => ⟨E, hE, rfl, rfl, fun _ => rfl⟩) (DKeep.refl Γ []) (DStay.refl Γ []) id id
 
 /-! ### A panic into a given context -/
 
@@ -140,7 +160,7 @@ theorem fixedB_sound {E : Entry} (h : fixedB E = false) : ¬ E.fixed := by
 def freshEB (Γ : Ctx) (E : Entry) : Bool :=
   !E.live || !(decide (E.ty ≠ .int)) || !(decide (E.mode = .bor)) || !E.fresh ||
     (!E.path.isEmpty && E.path.all fun d =>
-      decide (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view) &&
+      decide (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view ∨ d.kind = .share) &&
         (match Γ d.root with | some Er => isFrame Er.mode | none => false))
 
 theorem freshEB_sound {Γ : Ctx} {E : Entry} (h : freshEB Γ E = true) : FreshE Γ E := by
@@ -172,7 +192,7 @@ theorem freshOKB_sound {D : List Var} {Γ : Ctx} (hs : Supported2 Γ D) (h : fre
 
 /-- The premises of `panic` (and of `loop`'s end) into `Δ`, decided. -/
 def panicToB (D : List Var) (Γ Δ : Ctx) : Bool :=
-  ctxWF2B D Δ && nameWFB D Δ && freshOKB D Δ &&
+  ctxWF2B D Δ && nameWFB D Δ && freshOKB D Δ && noSelfDepB D Δ &&
   D.all fun v =>
     (Γ v).isSome == (Δ v).isSome &&
     (match Δ v, Γ v with
@@ -191,15 +211,16 @@ def panicToB (D : List Var) (Γ Δ : Ctx) : Bool :=
 def PanicPrem (Γ Δ : Ctx) : Prop :=
   CtxWF Δ ∧ NameWF Δ ∧ (∀ v, (Γ v).isSome = (Δ v).isSome) ∧
   (∀ v E, Δ v = some E → ∃ E0, Γ v = some E0 ∧ E.mode = E0.mode ∧ E.ty = E0.ty ∧ (E0.fixed → E = E0)) ∧
-  DKeep Γ Δ [] ∧ DStay Γ Δ [] ∧ (FreshOK Γ → FreshOK Δ)
+  DKeep Γ Δ [] ∧ DStay Γ Δ [] ∧ (FreshOK Γ → FreshOK Δ) ∧ (NoSelfDep Γ → NoSelfDep Δ)
 
 theorem panicToB_prem {D : List Var} {Γ Δ : Ctx}
     (hs : Supported2 Γ D) (hsΔ : Supported2 Δ D) (h : panicToB D Γ Δ = true) : PanicPrem Γ Δ := by
   simp only [panicToB, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨hwf, hnw⟩, hfr⟩, hall⟩ := h
+  obtain ⟨⟨⟨⟨hwf, hnw⟩, hfr⟩, hsd⟩, hall⟩ := h
   have get : ∀ v, v ∈ D → _ := fun v hv => List.all_eq_true.mp hall v hv
   refine ⟨ctxWF2B_sound hsΔ hwf, nameWFB_sound hsΔ hnw, fun v => ?_, fun v E hE => ?_,
-    fun v E' hE' hd ho hk _ => ?_, fun v E hE hd ho _ => ?_, fun _ => freshOKB_sound hsΔ hfr⟩
+    fun v E' hE' hd ho hk _ => ?_, fun v E hE hd ho _ => ?_, fun _ => freshOKB_sound hsΔ hfr,
+    fun _ => noSelfDepB_sound hsΔ hsd⟩
   · by_cases hv : v ∈ D
     · have := get v hv
       simp only [Bool.and_eq_true, beq_iff_eq] at this
@@ -258,7 +279,7 @@ theorem panicToB_prem {D : List Var} {Γ Δ : Ctx}
 
 theorem panicToB_sound {P : Prog} {ξ : Exits} {D : List Var} {Γ Δ : Ctx} {F : List Var}
     (hs : Supported2 Γ D) (hsΔ : Supported2 Δ D) (h : panicToB D Γ Δ = true) : StmtT P ξ Γ F .panic Δ := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := panicToB_prem hs hsΔ h
-  exact .panic h1 h2 h3 h4 h5 h6 h7
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := panicToB_prem hs hsΔ h
+  exact .panic h1 h2 h3 h4 h5 h6 h7 h8
 
 end C

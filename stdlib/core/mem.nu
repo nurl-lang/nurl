@@ -56,15 +56,26 @@ unsafe @ mem_replace [T] inout T place sink T x → T {
 
 % Drop RawBlock { unsafe @ drop RawBlock b → v { ( free . b ptr ) } }
 
+// A block of n > 0 bytes is a block, never a null pointer with a size,
+// which every user that checks an offset against the size would
+// dereference (`cell_read_u8`, Set's slots): out of memory aborts, as for
+// every other allocation (nurl_oom). The check comes after malloc's own
+// call, which keeps what the optimiser knows of its result.
+& `c` @ nurl_oom i bytes → v
+
 unsafe inline @ raw_block i n → RawBlock {
-    ^ @ RawBlock { ( malloc ? > n 0 n 1 ) n }
+    : s p ( malloc ? > n 0 n 1 )
+    ? == 0 # i p { ( nurl_oom n ) } {}
+    ^ @ RawBlock { p n }
 }
 
 & `c` @ calloc i count i size → s
 
 // …zeroed, as calloc gives them.
 unsafe inline @ raw_block_zero i n → RawBlock {
-    ^ @ RawBlock { ( calloc 1 ? > n 0 n 1 ) n }
+    : s p ( calloc 1 ? > n 0 n 1 )
+    ? == 0 # i p { ( nurl_oom n ) } {}
+    ^ @ RawBlock { p n }
 }
 
 unsafe inline @ raw_block_ptr RawBlock b → *u { ^ # *u . b ptr }

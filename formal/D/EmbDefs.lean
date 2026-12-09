@@ -80,6 +80,32 @@ def sinksR : List (PMode × Ty) → List Var → List Var → List D.JOp
   | _ :: ps, _ :: as, _ :: rs => sinksR ps as rs
   | _, _, _ => []
 
+/-- The arguments a call moves into `sink` parameters: the only ones the
+    caller's graph hands over (`loadsR`), so the only ones its frame must
+    hold. An `in` or `inout` argument is lent for the call. -/
+def sinkArgs : List (PMode × Ty) → List Var → List Var
+  | (.sink, _) :: ps, a :: as => a :: sinkArgs ps as
+  | _ :: ps, _ :: as => sinkArgs ps as
+  | _, _ => []
+
+theorem sinkArgs_sub : ∀ {ps : List (PMode × Ty)} {as : List Var} {a : Var},
+    a ∈ sinkArgs ps as → a ∈ as
+  | (.sink, _) :: ps, b :: as, a, h => by
+    simp only [sinkArgs, List.mem_cons] at h
+    rcases h with rfl | h
+    · exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (sinkArgs_sub h)
+  | (.inp, _) :: ps, _ :: as, a, h | (.inout _, _) :: ps, _ :: as, a, h =>
+    List.mem_cons_of_mem _ (sinkArgs_sub (by simpa [sinkArgs] using h))
+  | [], _, a, h | _ :: _, [], a, h => by simp [sinkArgs] at h
+
+theorem sinkArgs_map (β : Var → Var) : ∀ (ps : List (PMode × Ty)) (as : List Var),
+    sinkArgs ps (as.map β) = (sinkArgs ps as).map β
+  | (.sink, _) :: ps, a :: as => by simp [sinkArgs, sinkArgs_map β ps as]
+  | (.inp, _) :: ps, _ :: as | (.inout _, _) :: ps, _ :: as => by
+    simp [sinkArgs, sinkArgs_map β ps as]
+  | [], _ | _ :: _, [] => by simp [sinkArgs]
+
 /-- The extractor's shape for an owned call result put into a binding: a
     block made on the register `v`, copied into `x`, the register's flag
     then off. -/
@@ -101,17 +127,44 @@ namespace D.Tie
 
 open A2
 
+/-- What a lent binding reads (AGORA-1130): a view of `y`'s elements
+    (`slice_from_vec`, `string_data`), a field of the struct `y` (`.fst`,
+    `.snd`), `y` borrowed (a cursor, a borrowed argument), or an element of
+    the `Vec` or slice `y` (`vec_at`, `slice_at`). A2 evaluates each without
+    changing the store, to a value that owns nothing (`EvalR.view`, `.fst`,
+    `.snd`, `.borrowOwn`, `.borrowBor`, `.at`, `.sat`); an element out of
+    range panics (`.atOOB`, `.satOOB`), and no run through a panic ends
+    normally. -/
+inductive Lend where
+  | view (y : Var)
+  | fst (y : Var)
+  | snd (y : Var)
+  | borrow (y : Var)
+  | at (y : Var) (i : Expr)
+  | sat (y : Var) (i : Expr)
+
+def Lend.rhs : Lend → Rhs
+  | .view y => .view y
+  | .fst y => .fst y
+  | .snd y => .snd y
+  | .borrow y => .borrow y
+  | .at y i => .at y i
+  | .sat y i => .sat y i
+
 /-- A body with branches, loops and calls, and a call in flight. -/
 inductive SK where
   | skip
   | seq (a b : SK)
   | letNew (x : Var) (t : Ty) (body : SK)
   | letExpr (x : Var) (e : Expr) (body : SK)
-  /-- a binding to a view of `y`'s elements (`slice_from_vec`, `string_data`):
-      it owns nothing, like an expression's -/
-  | letView (x y : Var) (body : SK)
+  /-- a lent binding (`Lend`): a view, a field read, a borrow. It owns
+      nothing, like an expression's -/
+  | letLend (x : Var) (l : Lend) (body : SK)
   | letVar (x y : Var) (body : SK)
   | scope (x : Var) (body : SK)
+  /-- an `in` parameter's scope (A2's `rbind`, AGORA-1130): a borrow bound
+      for the call, which owns nothing and leaves no exit through it -/
+  | rbind (p : Var) (body : SK)
   | ite (c : Expr) (a b : SK)
   | while (c : Expr) (body : SK)
   | letcall (x : Var) (f : Nat) (args rs : List Var) (k : SK)
@@ -123,15 +176,26 @@ inductive SK where
   | assignVar (x y : Var)
   /-- `while T`: the body, again and again; only an exit leaves it -/
   | loop (body : SK)
+  /-- `vec_push x y` (AGORA-1130): an element that owns nothing appended to
+      the `Vec` `x` owns, in place: no slot comes or goes -/
+  | push (x y : Var)
+  /-- a change of the elements of the `Vec` a borrow `x` reaches (`vec_push`,
+      `vec_truncate`, `vec_set` through it, AGORA-1130): the owner's slot is
+      given a new value in place, an element taken in owns nothing -/
+  | edit (b : Bool) (x : Var) (e : Edit)
+  /-- `panic` (AGORA-1130): no run through it ends normally, so it has no
+      lowering and is placed anywhere -/
+  | panic
 
 def SK.stmt : SK → Stmt
   | .skip => .skip
   | .seq a b => .seq a.stmt b.stmt
   | .letNew x t s => .letv x (.new t) s.stmt
   | .letExpr x e s => .letv x (.expr e) s.stmt
-  | .letView x y s => .letv x (.view y) s.stmt
+  | .letLend x l s => .letv x l.rhs s.stmt
   | .letVar x y s => .letv x (.var y) s.stmt
   | .scope x s => .scope x s.stmt
+  | .rbind p s => .rbind p s.stmt
   | .ite c a b => .ite c a.stmt b.stmt
   | .while c s => .while c s.stmt
   | .letcall x f args _ k => .letcall x f args k.stmt
@@ -142,6 +206,9 @@ def SK.stmt : SK → Stmt
   | .assignExpr x e => .assign x (.expr e)
   | .assignVar x y => .assign x (.var y)
   | .loop s => .loop s.stmt
+  | .push x y => .push x y
+  | .edit b x e => .edit b x e
+  | .panic => .panic
 
 /-- Nothing in flight anywhere: no call, no destructor. -/
 def SK.noMid : SK → Prop
@@ -149,9 +216,10 @@ def SK.noMid : SK → Prop
   | .seq a b => a.noMid ∧ b.noMid
   | .letNew _ _ s => s.noMid
   | .letExpr _ _ s => s.noMid
-  | .letView _ _ s => s.noMid
+  | .letLend _ _ s => s.noMid
   | .letVar _ _ s => s.noMid
   | .scope _ s => s.noMid
+  | .rbind _ s => s.noMid
   | .ite _ a b => a.noMid ∧ b.noMid
   | .while _ s => s.noMid
   | .letcall _ _ _ _ k => k.noMid
@@ -162,6 +230,9 @@ def SK.noMid : SK → Prop
   | .assignExpr _ _ => True
   | .assignVar _ _ => True
   | .loop s => s.noMid
+  | .push _ _ => True
+  | .edit _ _ _ => True
+  | .panic => True
 
 /-- The journal registration of a call's result, when the callee hands back
     an owned value. -/
@@ -201,6 +272,29 @@ def wk (cfg : D.CFG) : Nat → Nat × Nat → List D.JOp → Nat × Nat → Bool
       else
         k == b.ops.length && b.succs.any (fun j => (cfg[j]?).isSome && wk cfg n (j, 0) os q)
 
+/-- Two positions a body ends at alike: each lies in a block with no
+    successor, both returning or both not, no further than its end, with the
+    same operations left. A
+    walk from either runs the same operations (`Walk.retEq`), so the run
+    after it cannot tell them apart: an early return's block and the normal
+    end's, where the compiler copies the function's last operations into
+    each. -/
+def RetEq (cfg : D.CFG) (A B : Nat × Nat) : Prop :=
+  ∃ a b, cfg[A.1]? = some a ∧ cfg[B.1]? = some b ∧ a.succs = [] ∧ b.succs = [] ∧
+    a.isRet = b.isRet ∧ A.2 ≤ a.ops.length ∧ B.2 ≤ b.ops.length ∧ a.ops.drop A.2 = b.ops.drop B.2
+
+/-- The same position, or one a body ends at alike. -/
+def AtEq (cfg : D.CFG) (A B : Nat × Nat) : Prop := A = B ∨ RetEq cfg A B
+
+/-- `AtEq`, by evaluation. -/
+def atEqB (cfg : D.CFG) (A B : Nat × Nat) : Bool :=
+  A == B ||
+    match cfg[A.1]?, cfg[B.1]? with
+    | some a, some b => a.succs.isEmpty && b.succs.isEmpty && a.isRet == b.isRet &&
+        decide (A.2 ≤ a.ops.length) &&
+        decide (B.2 ≤ b.ops.length) && a.ops.drop A.2 == b.ops.drop B.2
+    | _, _ => false
+
 /-- The body shape of a source statement, if it has one; a call's registers
     are read off `regs` at its result binding (the extractor's loads). -/
 def SK.ofStmt (regs : Var → List Var) : Stmt → Option SK
@@ -211,19 +305,29 @@ def SK.ofStmt (regs : Var → List Var) : Stmt → Option SK
     | _, _ => none
   | .letv x (.new t) s => (SK.ofStmt regs s).map (.letNew x t)
   | .letv x (.expr e) s => (SK.ofStmt regs s).map (.letExpr x e)
-  | .letv x (.view y) s => (SK.ofStmt regs s).map (.letView x y)
+  | .letv x (.view y) s => (SK.ofStmt regs s).map (.letLend x (.view y))
+  | .letv x (.fst y) s => (SK.ofStmt regs s).map (.letLend x (.fst y))
+  | .letv x (.snd y) s => (SK.ofStmt regs s).map (.letLend x (.snd y))
+  | .letv x (.borrow y) s => (SK.ofStmt regs s).map (.letLend x (.borrow y))
+  | .letv x (.at y i) s => (SK.ofStmt regs s).map (.letLend x (.at y i))
+  | .letv x (.sat y i) s => (SK.ofStmt regs s).map (.letLend x (.sat y i))
   | .letv x (.var y) s => (SK.ofStmt regs s).map (.letVar x y)
   | .ite c a b =>
     match SK.ofStmt regs a, SK.ofStmt regs b with
     | some a', some b' => some (.ite c a' b')
     | _, _ => none
   | .while c s => (SK.ofStmt regs s).map (.while c)
+  | .scope x s => (SK.ofStmt regs s).map (.scope x)
+  | .rbind p s => (SK.ofStmt regs s).map (.rbind p)
   | .letcall x f args s => (SK.ofStmt regs s).map (.letcall x f args (regs x))
   | .block s => (SK.ofStmt regs s).map .block
   | .exit n => some (.exit n)
   | .assign x (.expr e) => some (.assignExpr x e)
   | .assign x (.var y) => some (.assignVar x y)
   | .loop s => (SK.ofStmt regs s).map .loop
+  | .push x y => some (.push x y)
+  | .edit b x e => some (.edit b x e)
+  | .panic => some .panic
   | _ => none
 
 end D.Tie
@@ -416,13 +520,14 @@ def exitOps (own : Var → Bool) : XS → Nat → List D.JOp
     branch whose arms both cannot; a binding or a scope whose body cannot. -/
 def SK.noNormal : SK → Bool
   | .exit _ => true
+  | .panic => true
   | .loop _ => true
   | .seq a b => a.noNormal || b.noNormal
   | .ite _ a b => a.noNormal && b.noNormal
   | .scope _ s => s.noNormal
   | .letNew _ _ s => s.noNormal
   | .letExpr _ _ s => s.noNormal
-  | .letView _ _ s => s.noNormal
+  | .letLend _ _ s => s.noNormal
   | .letVar _ _ s => s.noNormal
   | .letcall _ _ _ _ k => k.noNormal
   | _ => false
@@ -449,12 +554,12 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
       Walk cfg A q B → ShRun J KA [.put x] q KB →
       EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
       EmbE J P cfg own rv Γ (.letExpr x e s) A KA C KC
-  /-- a view's binding: a borrowing slot's, as an expression's -/
-  | letView {Γ : XS} {x y : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
+  /-- a lent binding: a borrowing slot's, as an expression's -/
+  | letLend {Γ : XS} {x : Var} {l : Lend} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
       {q : List D.JOp} :
       Walk cfg A q B → ShRun J KA [.put x] q KB →
       EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
-      EmbE J P cfg own rv Γ (.letView x y s) A KA C KC
+      EmbE J P cfg own rv Γ (.letLend x l s) A KA C KC
   | letVar {Γ : XS} {x y : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
       Walk cfg A q B → ShRun J KA (varOps own x y) q KB →
       EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
@@ -468,10 +573,22 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
   | scopeX {Γ : XS} {x : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} :
       s.noNormal = true → EmbE J P cfg own rv (XS.push x Γ) s A KA B KB →
       EmbE J P cfg own rv Γ (.scope x s) A KA C KC
+  /-- an `in` parameter's scope: no exit leaves it (A2 has none through it),
+      so its body sits inside the same blocks, and its end is a borrowing
+      slot's -/
+  | rbind {Γ : XS} {p : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
+      EmbE J P cfg own rv Γ s A KA B KB → Walk cfg B q C →
+      ShRun J KB (endOps own p) q KC → EmbE J P cfg own rv Γ (.rbind p s) A KA C KC
   | ite {Γ : XS} {c : Expr} {a b : SK} {A A1 A2 C : Nat × Nat} {K KC : SZ} :
       Walk cfg A [] A1 → EmbE J P cfg own rv Γ a A1 K C KC →
       Walk cfg A [] A2 → EmbE J P cfg own rv Γ b A2 K C KC →
       EmbE J P cfg own rv Γ (.ite c a b) A K C KC
+  /-- a branch whose other arm panics (a bounds check the graph makes inside
+      a call): no run that ends normally or takes an exit goes through a
+      panic, so the arm that goes on is placed from where the branch starts,
+      and the graph needs no edge for it -/
+  | iteP {Γ : XS} {c : Expr} {a : SK} {A C : Nat × Nat} {K KC : SZ} :
+      EmbE J P cfg own rv Γ a A K C KC → EmbE J P cfg own rv Γ (.ite c a .panic) A K C KC
   | while {Γ : XS} {c : Expr} {s : SK} {A B C : Nat × Nat} {K H : SZ} :
       SZ.le K H → Walk cfg A [] B → EmbE J P cfg own rv Γ s B H A H → Walk cfg A [] C →
       EmbE J P cfg own rv Γ (.while c s) A K C H
@@ -489,16 +606,25 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
   | block {Γ : XS} {s : SK} {A C : Nat × Nat} {KA KC : SZ} :
       EmbE J P cfg own rv (⟨C, KC, []⟩ :: Γ) s A KA C KC →
       EmbE J P cfg own rv Γ (.block s) A KA C KC
-  /-- an exit: the ends of the scopes it leaves, along a walk to its target;
-      it does not end where it starts -/
-  | exit {Γ : XS} {n : Nat} {A C T : Nat × Nat} {KA KC KT : SZ} {q : List D.JOp} :
-      tgt Γ n = some (T, KT) → Walk cfg A q T → ShRun J KA (exitOps own Γ n) q KT →
-      EmbE J P cfg own rv Γ (.exit n) A KA C KC
+  /-- an exit: the ends of the scopes it leaves, along a walk to its target,
+      or to a point the body ends at alike (`AtEq`: an early return's copy of
+      the end); it does not end where it starts -/
+  | exit {Γ : XS} {n : Nat} {A C T T' : Nat × Nat} {KA KC KT : SZ} {q : List D.JOp} :
+      tgt Γ n = some (T, KT) → AtEq cfg T T' → Walk cfg A q T' →
+      ShRun J KA (exitOps own Γ n) q KT → EmbE J P cfg own rv Γ (.exit n) A KA C KC
   | assignExpr {Γ : XS} {x : Var} {e : Expr} {A C : Nat × Nat} {KA KC : SZ} {q : List D.JOp} :
       Walk cfg A q C → ShRun J KA [] q KC → EmbE J P cfg own rv Γ (.assignExpr x e) A KA C KC
   | assignVar {Γ : XS} {x y : Var} {A C : Nat × Nat} {KA KC : SZ} {q : List D.JOp} :
       Walk cfg A q C → ShRun J KA (asgOps own x y) q KC →
       EmbE J P cfg own rv Γ (.assignVar x y) A KA C KC
+  /-- a push: no slot comes or goes, the emitted operations shadow none -/
+  | push {Γ : XS} {x y : Var} {A C : Nat × Nat} {KA KC : SZ} {q : List D.JOp} :
+      Walk cfg A q C → ShRun J KA [] q KC → EmbE J P cfg own rv Γ (.push x y) A KA C KC
+  | edit {Γ : XS} {b : Bool} {x : Var} {e : Edit} {A C : Nat × Nat} {KA KC : SZ}
+      {q : List D.JOp} :
+      Walk cfg A q C → ShRun J KA [] q KC → EmbE J P cfg own rv Γ (.edit b x e) A KA C KC
+  /-- a panic: no lowering of it ends normally, so it ends anywhere -/
+  | panic {Γ : XS} {A C : Nat × Nat} {KA KC : SZ} : EmbE J P cfg own rv Γ .panic A KA C KC
 
 /-- A set of slots as a number: bit `x` set for each `x` of `l`. The kernel
     tests a bit of a number in one step; it finds a member of a list by
@@ -592,9 +718,13 @@ inductive EAE where
   | bind (q : List D.JOp) (B : Nat × Nat) (KB : SM) (body : EAE)
   | scope (B : Nat × Nat) (KB : SM) (q : List D.JOp) (body : EAE)
   | ite (A1 A2 : Nat × Nat) (a b : EAE)
+  /-- a branch whose second arm panics: the first arm's positions -/
+  | iteP (a : EAE)
   | while (B : Nat × Nat) (H : SM) (body : EAE)
   | block (body : EAE)
   | exit (q : List D.JOp)
+  /-- an exit landing at `T`, a point its target's block ends at alike -/
+  | exitAt (q : List D.JOp) (T : Nat × Nat)
   | assign (q : List D.JOp)
 deriving Repr
 
@@ -640,6 +770,7 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
   | _, s, .skip, A, KA, C, KC =>
     match s with
     | .skip => A == C && SM.leB KA KC
+    | .panic => true
     | _ => false
   | Γ, s, .seq B KB ea eb, A, KA, C, KC =>
     match s with
@@ -653,7 +784,7 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
         embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
     | .letExpr x _ s =>
       chunkB J cfg n A KA [.put x] q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
-    | .letView x _ s =>
+    | .letLend x _ s =>
       chunkB J cfg n A KA [.put x] q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
     | .letVar x y s =>
       chunkB J cfg n A KA (varOps own x y) q B KB &&
@@ -671,12 +802,18 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
       if s.noNormal then embBX J P cfg own rv n (XTM.push x Γ) s e A KA B KB
       else embBX J P cfg own rv n (XTM.push x Γ) s e A KA B KB &&
         chunkB J cfg n B KB (endOps own x) q C KC
+    | .rbind p s =>
+      embBX J P cfg own rv n Γ s e A KA B KB && chunkB J cfg n B KB (endOps own p) q C KC
     | _ => false
   | Γ, s, .ite A1 A2 ea eb, A, KA, C, KC =>
     match s with
     | .ite _ a b =>
       wk cfg n A [] A1 && embBX J P cfg own rv n Γ a ea A1 KA C KC && wk cfg n A [] A2 &&
         embBX J P cfg own rv n Γ b eb A2 KA C KC
+    | _ => false
+  | Γ, s, .iteP e, A, KA, C, KC =>
+    match s with
+    | .ite _ a .panic => embBX J P cfg own rv n Γ a e A KA C KC
     | _ => false
   | Γ, s, .while B H e, A, KA, C, KC =>
     match s with
@@ -696,10 +833,19 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
       | some (T, KT) => chunkB J cfg n A KA (exitOpsM own Γ k) q T KT
       | none => false
     | _ => false
+  | Γ, s, .exitAt q T', A, KA, _, _ =>
+    match s with
+    | .exit k =>
+      match tgtM Γ k with
+      | some (T, KT) => atEqB cfg T T' && chunkB J cfg n A KA (exitOpsM own Γ k) q T' KT
+      | none => false
+    | _ => false
   | _, s, .assign q, A, KA, C, KC =>
     match s with
     | .assignExpr _ _ => chunkB J cfg n A KA [] q C KC
     | .assignVar x y => chunkB J cfg n A KA (asgOps own x y) q C KC
+    | .push _ _ => chunkB J cfg n A KA [] q C KC
+    | .edit _ _ _ => chunkB J cfg n A KA [] q C KC
     | _ => false
 
 /-- The emitted embedding of a whole body, checked against the positions,
@@ -708,6 +854,121 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
 def embBE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var)
     (n : Nat) (s : SK) (e : EAE) (A : Nat × Nat) (KA : SZ) (C : Nat × Nat) (KC : SZ) : Bool :=
   embBX J P cfg own rv n [] s e A KA.toM C KC.toM
+
+/-- The caller's slots it names. -/
+def SK.vars : SK → List Var
+  | .skip => []
+  | .seq a b => a.vars ++ b.vars
+  | .letNew x _ s => x :: s.vars
+  | .letExpr x _ s => x :: s.vars
+  | .letLend x _ s => x :: s.vars
+  | .letVar x y s => x :: y :: s.vars
+  | .scope x s => x :: s.vars
+  | .rbind p s => p :: s.vars
+  | .ite _ a b => a.vars ++ b.vars
+  | .while _ s => s.vars
+  | .letcall x _ args _ k => x :: (args ++ k.vars)
+  | .mid x _ _ _ k => x :: k.vars
+  | .dtor _ _ k => k.vars
+  | .block s => s.vars
+  | .exit _ => []
+  | .assignExpr x _ => [x]
+  | .assignVar x y => [x, y]
+  | .loop s => s.vars
+  | .push x y => [x, y]
+  | .edit _ x e => x :: e.vars
+  | .panic => []
+
+/-- The caller's slots whose ownership the body's steps read or change, which
+    the frame relation must hold: `SK.vars` but a call's arguments other than
+    its `sink` ones (lent for the call: only a `sink` argument is handed
+    over, `loadsR`) and the `Vec` a `push` changes in place (its own bit
+    and block stay, `relK_reval`). A callee's `inout` parameter, the
+    caller's own slot, may stand only there: the caller's frame holds it
+    (AGORA-1199). -/
+def SK.ovars (P : Prog) : SK → List Var
+  | .skip => []
+  | .seq a b => a.ovars P ++ b.ovars P
+  | .letNew x _ s => x :: s.ovars P
+  | .letExpr x _ s => x :: s.ovars P
+  | .letLend x _ s => x :: s.ovars P
+  | .letVar x y s => x :: y :: s.ovars P
+  | .scope x s => x :: s.ovars P
+  | .rbind p s => p :: s.ovars P
+  | .ite _ a b => a.ovars P ++ b.ovars P
+  | .while _ s => s.ovars P
+  | .letcall x f args _ k =>
+      x :: ((match P[f]? with
+        | some fn => sinkArgs fn.params args
+        | none => args) ++ k.ovars P)
+  | .mid x _ _ _ k => x :: k.ovars P
+  | .dtor _ _ k => k.ovars P
+  | .block s => s.ovars P
+  | .exit _ => []
+  | .assignExpr x _ => [x]
+  | .assignVar x y => [x, y]
+  | .loop s => s.ovars P
+  | .push _ y => [y]
+  | .edit _ x e => x :: e.vars
+  | .panic => []
+
+theorem SK.ovars_sub (P : Prog) : ∀ (s : SK), ∀ v ∈ s.ovars P, v ∈ s.vars
+  | .skip, v, h => h
+  | .seq a b, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_append] at h ⊢
+    exact h.imp (SK.ovars_sub P a v) (SK.ovars_sub P b v)
+  | .letNew x _ s, v, h | .letExpr x _ s, v, h | .letLend x _ s, v, h | .scope x s, v, h
+  | .rbind x s, v, h | .mid x _ _ _ s, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_cons] at h ⊢
+    exact h.imp id (SK.ovars_sub P s v)
+  | .letVar x y s, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_cons] at h ⊢
+    exact h.imp id (Or.imp id (SK.ovars_sub P s v))
+  | .ite _ a b, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_append] at h ⊢
+    exact h.imp (SK.ovars_sub P a v) (SK.ovars_sub P b v)
+  | .while _ s, v, h | .dtor _ _ s, v, h | .block s, v, h | .loop s, v, h =>
+    SK.ovars_sub P s v h
+  | .letcall x f args _ k, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_cons, List.mem_append] at h ⊢
+    refine h.imp id (Or.imp ?_ (SK.ovars_sub P k v))
+    split
+    · exact sinkArgs_sub
+    · exact id
+  | .exit _, v, h | .assignExpr _ _, v, h | .assignVar _ _, v, h | .edit _ _ _, v, h
+  | .panic, v, h => h
+  | .push x y, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_cons, List.not_mem_nil, or_false] at h ⊢
+    exact .inr h
+
+/-- `SK.Calls` as a check: each call names a function of `P` and a register
+    per argument, among `R`, the registers distinct; each binding's own bit
+    is the one `own` gives it (`D.Tie.SK.callsB_sound`). -/
+def SK.callsB (P : Prog) (R : List Var) (own : Var → Bool) : SK → Bool
+  | .skip => true
+  | .seq a b => a.callsB P R own && b.callsB P R own
+  | .letNew x _ s => own x && s.callsB P R own
+  | .letExpr x _ s => !own x && s.callsB P R own
+  | .letLend x _ s => !own x && s.callsB P R own
+  | .letVar x y s => own x == own y && s.callsB P R own
+  | .scope _ s => s.callsB P R own
+  | .rbind _ s => s.callsB P R own
+  | .ite _ a b => a.callsB P R own && b.callsB P R own
+  | .while _ s => s.callsB P R own
+  | .letcall x f args rs k =>
+      (match P[f]? with | some fn => own x == fn.resOwn | none => false) &&
+        rs.length == args.length && decide rs.Nodup && rs.all (fun r => R.contains r) &&
+        k.callsB P R own
+  | .mid x fn _ _ k => own x == fn.resOwn && k.callsB P R own
+  | .dtor _ _ k => k.callsB P R own
+  | .block s => s.callsB P R own
+  | .exit _ => true
+  | .assignExpr x _ => !own x
+  | .assignVar x y => x != y && own x == own y
+  | .loop s => s.callsB P R own
+  | .push _ y => !own y
+  | .edit _ _ e => match e with | .push y => !own y | .trunc _ => true | .set _ y => !own y
+  | .panic => true
 
 /-- A slot that may differ at the end is a register or off on the ideal side. -/
 def endB (R : List D.Slot) (KC : SZ) : Bool := KC.1.all fun x => R.contains x || KC.2.contains x

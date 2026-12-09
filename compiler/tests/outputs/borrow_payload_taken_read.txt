@@ -1,6 +1,7 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/borrow_payload_taken_read.nu:14:5: error: use of possibly-moved value 'o' — it was consumed on only some paths, at line 13; on that path this reads a freed buffer. Consume it on every path, or rebind it (= o …) on the path that consumed it
+compiler/tests/borrow_payload_taken_read.nu:14:5: error: field 'name' of the payload of 'o' (its 'T' arm) is used after it was taken out of 'o'. Give the part a new value before 'o' is read again, or hand on a copy that owns its data (string_from, vec_clone, mem_dup) and keep the part.
     ?? o { T t → ( nurl_print ( string_data . t name ) ) F → {} }
     ^
-error: compilation aborted — 1 borrow-checker violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
+  note: a part moved out of its owner (handed on by name, or taken through a '??' binding) leaves the owner without it until the part is given a value again; reading the part, or the owner whole, would read what is gone (docs/MEMORY.md §2.1)
+error: compilation aborted — 1 ownership violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

@@ -1,0 +1,8 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+server_reads_in_kernel=ok
+key_updates_during_the_read=ok
+read_timed_out=ok
+within_the_bound=ok

@@ -122,6 +122,7 @@ inductive DeadX : Stmt → Prop
   | seqL {a : Stmt} (b : Stmt) : DeadX a → DeadX (.seq a b)
   | seqR {a b : Stmt} : exitFree a = true → DeadX b → DeadX (.seq a b)
   | scope (x : Var) {a : Stmt} : DeadX a → DeadX (.scope x a)
+  | rbind (p : Var) {a : Stmt} : DeadX a → DeadX (.rbind p a)
   | scopeD (x : Var) (f : Nat) {a : Stmt} : DeadX a → DeadX (.scopeD x f a)
   | block {a : Stmt} : DeadX a → DeadX (.block a)
 
@@ -138,6 +139,7 @@ theorem DeadX.not_exitAt {c : Stmt} (h : DeadX c) : ∀ {n : Nat} {e : Stmt}, ¬
     cases he with
     | seq he => rw [exitFree_not_exitAt he] at ha; cases ha
   | scope _ _ ih => intro _ _ he; cases he with | scope he => exact ih he
+  | rbind _ _ _ => intro _ _ he; cases he
   | scopeD _ _ _ ih => intro _ _ he; cases he with | scopeD he => exact ih he
   | block _ ih => intro _ _ he; cases he with | block he => exact ih he
 
@@ -166,6 +168,12 @@ theorem DeadX.step {P : Prog} {c : Stmt} (hc : DeadX c) :
     cases h with
     | scopeIn h1 => exact .scope _ (ih h1)
     | scopeSkip _ _ => exact absurd rfl ha.ne_skip
+    | reap hs _ _ => simp [Stmt.src] at hs
+  | rbind p ha ih =>
+    intro m m' c' h
+    cases h with
+    | rbindIn h1 => exact .rbind _ (ih h1)
+    | rbindSkip _ => exact absurd rfl ha.ne_skip
     | reap hs _ _ => simp [Stmt.src] at hs
   | scopeD x f ha ih =>
     intro m m' c' h

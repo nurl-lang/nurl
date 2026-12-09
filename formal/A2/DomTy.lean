@@ -113,6 +113,7 @@ theorem RhsT.domTy {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : Rhs
   | inr hy _ hpa _ => exact PushArg.domTy hy hpa
   | pack hy _ _ hpa => exact PushArg.domTy hy hpa
   | arcNew hy _ _ _ _ _ _ hpa => exact PushArg.domTy hy hpa
+  | @arcNewS _ y Ey hy => exact ((DomTy.refl Γ).kill .replace false y).setE ⟨Ey, hy, rfl, rfl⟩
   | lockNew hy _ _ _ _ _ hpa => exact PushArg.domTy hy hpa
   | cellNew hy _ _ _ _ _ hpa => exact PushArg.domTy hy hpa
   | chanSend _ _ _ hy _ _ hpa => exact PushArg.domTy hy hpa

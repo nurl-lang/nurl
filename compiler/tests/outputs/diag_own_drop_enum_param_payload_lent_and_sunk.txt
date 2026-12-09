@@ -3,4 +3,8 @@ ERRORS
 compiler/tests/diag_own_drop_enum_param_payload_lent_and_sunk.nu:29:5: error: 'lent_and_sunk' hands back a payload of its parameter 'd', matched here, and takes 'd' over on another path (it hands it to a 'sink', or keeps it): the parameter is then this function's, dropped on every way out, and the caller would hold a payload already released. An enum with a '% Drop' of its own is dropped whole, so nothing is taken out of it. Declare the parameter 'sink' (a payload handed back is then copied where it can be), or do not hand 'd' on in this function.
     ?? d {
     ^
+compiler/tests/diag_own_drop_enum_param_payload_lent_and_sunk.nu:32:9: error: 'lent_and_sunk' hands back what it may lend out of a parameter it takes over on another path. Hand back a copy that owns its data (string_from, vec_clone, slice_to_vec) in place of a lend of the parameter, or take the parameter over on every path.
+        Done s → { ^ s }
+        ^
+  note: on another path the function takes the parameter over and releases it, so a lend of it handed back would view what is gone (docs/MEMORY.md §7.6)
 error: compilation aborted — 1 borrow-checker violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

@@ -128,7 +128,7 @@ unsafe @ client_round → v {
     ( h3_client_free cl )
 }
 
-unsafe @ run → v {
+@ run → v {
     // Scratch paths under the platform's temp directory: on Windows /tmp
     // is a directory on the current drive that exists only if something
     // made it first (agora #306).

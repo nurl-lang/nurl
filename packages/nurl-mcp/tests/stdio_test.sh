@@ -71,7 +71,9 @@ def check(name, cond, got=""):
     if not cond:
         fails.append(name + ": " + got[:300])
 e, t = res.get(1, (None, ""))
-check("check: borrowck error named by filename, with a column", e is True and "\nuam.nu:6:5: error: use of moved value 'v'" in "\n" + t.split("\n", 1)[1], t)
+# (the ownership engine decides by default: its wording of a read of 'v'
+# through a view after 'v' was handed over)
+check("check: borrowck error named by filename, with a column", e is True and "\nuam.nu:6:5: error: 'f' holds a view of 'v'" in "\n" + t.split("\n", 1)[1], t)
 check("check: no temp path in diagnostics", "nurl-mcp-" not in t and "/tmp" not in t, t)
 e, t = res.get(2, (None, ""))
 check("build: front-end error named by filename", e is True and "short.nu:1:" in t, t)

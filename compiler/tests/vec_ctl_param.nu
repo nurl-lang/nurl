@@ -111,10 +111,12 @@ $ `stdlib/core/vec.nu`
 
 : Holder { ( Vec i ) v }
 
-// moves the holder's Vec out: the caller gets the holder back with the
-// field emptied, a null handle
+// moves the holder's Vec out and gives the field a new, empty one: an
+// `inout` parameter goes back whole (docs/MEMORY.md §2.12) - a field left
+// emptied, a null handle, would be pushed through by its caller
 @ take inout Holder h → i {
     : ( Vec i ) t . h v
+    = . h v ( vec_new [i] )
     ^ ( consume t )
 }
 
@@ -157,8 +159,8 @@ $ `stdlib/core/vec.nu`
     ( vec_push [i] f 0 )
     ( fill f 4 )
     ( nurl_println ( nurl_str_int ( vec_len [i] f ) ) )
-    // a genuine null handle (a field moved out through `inout`): `dot`'s
-    // body is handed the zero block for it and reads the empty Vec that
+    // a field moved out through `inout` and given an empty Vec again:
+    // `dot`'s body is handed its block and reads the empty Vec that
     // `vlen`, which keeps the handle, reads
     : ~ Holder z @ Holder { ( vec_clone [i] b ) }
     ( nurl_println ( nurl_str_int ( take z ) ) )

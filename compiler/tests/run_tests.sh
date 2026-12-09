@@ -57,7 +57,7 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # directory, not only when invoked from root (as build.sh does).
 cd "$ROOT_DIR" || { echo "ERROR: cannot cd to $ROOT_DIR" >&2; exit 2; }
 
-NURLC="$ROOT_DIR/build/nurlc"
+NURLC="${NURLC_OVERRIDE:-$ROOT_DIR/build/nurlc}"
 RUNTIME="$ROOT_DIR/stdlib/runtime.o"
 OUTDIR="$SCRIPT_DIR/outputs"
 # Shared helper is loaded before allocating the compiler probe path.
@@ -243,7 +243,14 @@ run_one() {
             # a tight loop can ignore indefinitely — such leftovers have been
             # found burning a core each 12 hours after their run. Declaring a
             # hang is not the same as ending it.
-            ( cd "$rundir" && $TIMEOUT_CMD ${TIMEOUT_CMD:+-k 5s "${TIMEOUT}s"} "./$name" > "$out" 2>&1 ) 2>/dev/null
+            # The program's stderr joins its stdout in `$out`; `timeout`'s
+            # own does not: on a host that dumps core (a container's piped
+            # core_pattern ignores `ulimit -c`) it adds "the monitored
+            # command dumped core" after a test that aborts (oom_*: the
+            # runtime's out-of-memory report), whose record is EXIT 134 and
+            # the program's output on every host. (`exec` keeps argv[0]
+            # `./$name` and the process timeout signals the test's own.)
+            ( cd "$rundir" && $TIMEOUT_CMD ${TIMEOUT_CMD:+-k 5s "${TIMEOUT}s"} /bin/sh -c 'exec "$0" 2>&1' "./$name" > "$out" ) 2>/dev/null
             code=$?
             rm -rf "$rundir"
             if [[ "$code" == 124 || "$code" == 137 ]]; then

@@ -150,17 +150,17 @@ theorem envE0_held_sub (c : Var) (Ec : Entry) (te : Ty) (cs : List (Var × PMode
     root it holds is a share however it is reached. -/
 theorem envE_heldComp {c : Var} {Ec : Entry} {te : Ty} {cs : List (Var × PMode × Ty)} {d : Dep}
     (hd : d ∈ memDeps (envE c Ec te cs).held) {k : Kind}
-    (hk : k = .self ∨ k = .inner ∨ k = .view ∨ k = .share) :
+    (hk : k = .self ∨ k = .inner ∨ k = .view ∨ k = .share ∨ k = .own) :
     (⟨d.root, comp d.kind k⟩ : Dep) ∈ compAll (memDeps Ec.held) := by
   obtain ⟨hd, hn⟩ := List.mem_filter.mp hd
   rcases List.mem_append.mp (envDeps_sub _ _ hd) with hd | hd
   · exact mem_compAll.mpr ⟨d, List.mem_filter.mpr ⟨hd, hn⟩, k, hk, rfl⟩
   · obtain ⟨hks, d0, hd0, hr0⟩ := mem_shareOf.mp hd
     have hn0 : d0.kind.isName = false := by simpa using (List.mem_filter.mp hd0).2
-    refine mem_compAll.mpr ⟨d0, hd0, .share, Or.inr (Or.inr (Or.inr rfl)), ?_⟩
+    refine mem_compAll.mpr ⟨d0, hd0, .share, Or.inr (Or.inr (Or.inr (Or.inl rfl))), ?_⟩
     obtain ⟨r, a⟩ := d; obtain ⟨r0, a0⟩ := d0
     simp only at hks hr0 hn0 ⊢; subst hks; subst hr0
-    cases a0 <;> rcases hk with rfl | rfl | rfl | rfl <;> simp_all [comp, Kind.isName]
+    cases a0 <;> rcases hk with rfl | rfl | rfl | rfl | rfl <;> simp_all [comp, Kind.isName]
 
 /-- The roots the environment holds in memory, the package holds. -/
 theorem envE_heldRoots {c : Var} {Ec : Entry} {te : Ty} {cs : List (Var × PMode × Ty)} {r : Var}
@@ -232,6 +232,7 @@ theorem MInv.addRootb {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x
     · simp only [setE, upd_ne _ _ hwx] at hw; exact hi.noRegion w Ew hw
   · exact hi.wf.add hx (fun _ _ r hr => hwf r hr) (fun _ hos => by rw [hm] at hos; cases hos)
       (fun h => by rw [hdt] at h; cases h) (fun h => by rw [hdb] at h; cases h)
+  · exact noSelf_add hi.wf hi.noSelf hx (fun _ _ r hr => hwf r hr)
   · intro p Ep hp hm'
     by_cases hpx : p = x
     · subst hpx
@@ -308,6 +309,12 @@ theorem MInv.addRootb {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x
     exact PkgFreeId.of_fewer hsub (hpf i (PkgNames.of_setE hi.rootb_bound hx
       (fun _ => hdom _ (hvd ▸ List.subset_append_left _ _)) (hdom _ (hvd ▸ List.subset_append_right _ _))
       (PkgNames.of_fewer hsub hn)))
+  · intro w Ew T hw hT ho
+    by_cases hwx : w = x
+    · subst hwx; simp at hT
+    · simp only [setE, upd_ne _ _ hwx] at hw
+      rw [Mem.set_st, upd_ne _ _ hwx] at hT
+      exact hi.selfOwn w Ew T hw hT ho
 
 /-- The receiver of a call through a package is live. -/
 theorem callT_recv_live {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {σ : Nat} {c : Var} {zs : List Var}
@@ -628,8 +635,21 @@ theorem cleanC_fresh {Γ : Ctx} (h : FreshOK Γ) : FreshOK (cleanC Γ) := by
   exact ⟨E0, h0, hl, hn0, hb, hf, List.Subset.refl _, List.Subset.refl _⟩
 
 theorem MInv.clean {m : Mem} {Γ : Ctx} (hi : MInv m Γ) : MInv m (cleanC Γ) where
+  selfOwn v E T hv hT ho := by
+    obtain ⟨E0, h0, rfl⟩ := cleanC_some hv
+    refine hi.selfOwn v E0 T h0 hT ?_
+    rcases ho with ⟨hl, hof⟩ | hdb
+    · rw [clean_live] at hl
+      rw [Entry.clean_eq hl (hi.own_ne_int h0 hT)] at hof
+      exact Or.inl ⟨hl, hof⟩
+    · rw [Entry.clean_dbind] at hdb; exact Or.inr hdb
   names := cleanC_names hi.names
   fresh := cleanC_fresh hi.fresh
+  noSelf := hi.noSelf.le
+    (fun w E' hw => by
+      obtain ⟨E0, h0, rfl⟩ := cleanC_some hw
+      exact ⟨E0, h0, clean_mode _, fun h => by rwa [clean_live] at h, fun d hd _ => Entry.clean_vdeps_sub hd⟩)
+    (fun w E' hw => by obtain ⟨E0, h0, rfl⟩ := cleanC_some hw; exact ⟨E0, h0, clean_ty _⟩)
   shares v E sl T hv hsl hown hT := by
     obtain ⟨E0, h0, rfl⟩ := cleanC_some hv
     rw [clean_ty]; exact hi.shares v E0 sl T h0 hsl hown hT
@@ -1186,8 +1206,8 @@ theorem heldOfArgs_open (hw : CtxWF Γ) (hrl : ∀ p E, Γ p = some E → E.mode
       -- (AGORA-374: in the four memory ways, the environment's coarse image)
       obtain ⟨d2, hm2, rfl⟩ := mem_coarseMem.mp hm
       obtain ⟨d1, hd1, k1, hk1, he1⟩ := mem_compAll.mp (envE_heldComp hm2 hk)
-      have hki : k.isIdx = false := by rcases hk with rfl | rfl | rfl | rfl <;> rfl
-      have hk1i : k1.isIdx = false := by rcases hk1 with rfl | rfl | rfl | rfl <;> rfl
+      have hki : k.isIdx = false := by rcases hk with rfl | rfl | rfl | rfl | rfl <;> rfl
+      have hk1i : k1.isIdx = false := by rcases hk1 with rfl | rfl | rfl | rfl | rfl <;> rfl
       refine mem_compAll.mpr ⟨d1.coarse, mem_argMem.mpr ⟨c, List.mem_cons_self .., by rw [hEc]; exact htc,
         by rw [hEc]; exact mem_coarseMem.mpr ⟨d1, hd1, rfl⟩⟩, k1, hk1, ?_⟩
       have := congrArg Dep.coarse he1
@@ -1271,7 +1291,7 @@ theorem deps_open (hw : CtxWF Γ) (hrl : ∀ p E, Γ p = some E → E.mode = .ro
         · obtain ⟨jk, _, hkj⟩ := List.mem_flatMap.mp hke
           exact argDeps_notIdx hkj
         · exact heldOfArgs_notIdx hke
-      have hk4 : k = .self ∨ k = .inner ∨ k = .view ∨ k = .share := by
+      have hk4 : k = .self ∨ k = .inner ∨ k = .view ∨ k = .share ∨ k = .own := by
         cases k <;> simp_all [Kind.isName, Kind.isIdx]
       have hmem : ∀ d0 ∈ memDeps (derive c Ec .self ++ Ec.held),
           d0 ∈ memDeps (derive c Ec .self) ++ memDeps Ec.held := fun d0 h => by
@@ -1284,7 +1304,7 @@ theorem deps_open (hw : CtxWF Γ) (hrl : ∀ p E, Γ p = some E → E.mode = .ro
       · exact ⟨d', hmem d' (List.mem_filter.mpr ⟨List.mem_append_right _ hd', by simp [hd'n]⟩), k, hk4, rfl⟩
       · -- a share of a root it reaches: a share, however it is reached inside
         have hd0n : d0.kind.isName = false := by simpa using (List.mem_filter.mp hd0).2
-        refine ⟨d0, hmem d0 hd0, .share, Or.inr (Or.inr (Or.inr rfl)), ?_⟩
+        refine ⟨d0, hmem d0 hd0, .share, Or.inr (Or.inr (Or.inr (Or.inl rfl))), ?_⟩
         obtain ⟨r, a⟩ := d'; obtain ⟨r0, a0⟩ := d0
         simp only at hks hr0 hd0n ⊢; subst hks; subst hr0
         cases a0 <;> cases k <;> simp_all [comp, Kind.isName]
@@ -1586,7 +1606,7 @@ theorem weaker_killAll_more {Mc M : List Dep} {Ed Es : Entry} (hw : EntryWeaker 
       fun hn hb hhf => by
         have hkh : ∀ (ds : List Dep) (E0 : Entry), (RSetup.killAll ds E0).heldFresh = E0.heldFresh := by
           intro ds E0; unfold RSetup.killAll; split <;> rfl
-        rw [hkh] at hhf ⊢; rw [(hkt _ _).1] at hn; rw [(hkt _ _).2] at hb
+        rw [hkh] at hhf ⊢; rw [(hkt _ _).1] at hn; rw [(hkt _ _).2, (hkd _ _).2.2, (hkt _ _).1] at hb
         exact hw.heldFresh hn hb hhf⟩
   · have hf' := killAll_fixed.mp hf
     have hM := hfix hf'
@@ -1756,7 +1776,8 @@ theorem weaker_open {Γ : Ctx} {e c x : Var} {Ec : Entry} {te t0 : Ty} {zs : Lis
       d ∈ mutNames Γ (c :: zs))
     (hse : callPost Γ sig (c :: zs) e = none)
     (hwf : CtxWF (setE (callPost Γ sig (c :: zs)) x (recvRes c Ec (callRes Γ sig (c :: zs)))))
-    (hnf : NameWF (setE (callPost Γ sig (c :: zs)) x (recvRes c Ec (callRes Γ sig (c :: zs))))) :
+    (hnf : NameWF (setE (callPost Γ sig (c :: zs)) x (recvRes c Ec (callRes Γ sig (c :: zs)))))
+    (hNS : NoSelf (setE (callPost Γ sig (c :: zs)) x (recvRes c Ec (callRes Γ sig (c :: zs))))) :
     Weaker (exitRoot e ((envE c Ec te cs).path ++ (envE c Ec te cs).held)
         (setE (callPost (setE (cleanC Γ) e (envE c Ec te cs)) fn (e :: zs ++ cs.map (·.1))) x
           (callRes (setE (cleanC Γ) e (envE c Ec te cs)) fn (e :: zs ++ cs.map (·.1)))))
@@ -1867,7 +1888,7 @@ theorem weaker_open {Γ : Ctx} {e c x : Var} {Ec : Entry} {te t0 : Ty} {zs : Lis
       rw [← hits_congr ht0 hm0 hv0]
       exact hMr v E0 h0 (hm0.trans hrbE) d hd)
   rw [← hd, ← hs] at hR
-  refine ⟨fun v => ?_, hwf, hnf⟩
+  refine ⟨fun v => ?_, hwf, hnf, hNS.newNoReach⟩
   by_cases hve : v = e
   · subst hve
     have h1 : exitRoot v ((envE c Ec te cs).path ++ (envE c Ec te cs).held)
@@ -2343,7 +2364,7 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
   -- the environment, valid through what the package depends on and holds
   -- but its own captures
   have hteok : te.ok = true := by
-    obtain ⟨_, _, _, _, _, hpar, _⟩ := hfn
+    obtain ⟨_, _, _, _, _, _, hpar, _⟩ := hfn
     exact (hpar (.inp, te) (by rw [hps]; simp)).1
   have hEw : ∀ r ∈ roots (envE c Ec te cs).vdeps, ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true := by
     intro r hr
@@ -2407,7 +2428,7 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
     hval00.mono (envE0_path_sub c Ec te cs) (envE0_held_sub c Ec te cs)
   let mn : Mem := { m with nv := m.nv + 1 }
   have hin : MInv mn Γ :=
-    hi.toMInv.of_st rfl ⟨hi.heap.nodup, hi.heap.disj, hi.heap.alloc, hi.heap.self, hi.heap.blk, hi.heap.views⟩ (Nat.le_succ _)
+    hi.toMInv.of_st rfl ⟨hi.heap.nodup, hi.heap.disj, hi.heap.alloc, hi.heap.blk, hi.heap.views⟩ (Nat.le_succ _)
   have hval : ValOK mn te (lendOf env) (envE c Ec te cs).path (envE c Ec te cs).held := by
     have hk : ∀ dep : Dep, VKeep m mn dep ∧ HKeep m mn dep := fun dep => by
       have hr : RootKeep m mn dep.root := RootKeep.of_st rfl
@@ -2857,7 +2878,7 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
       rcases hmd with h | ⟨b, hb, _, hcan⟩
       · rw [h]; exact htv
       · rw [hb]
-        obtain ⟨_, _, _, _, _, hpar, _⟩ := hfn
+        obtain ⟨_, _, _, _, _, _, hpar, _⟩ := hfn
         obtain ⟨_, _, hvec⟩ := hpar ((cs[k]'hk).2) (List.mem_of_getElem? hpk)
         exact ⟨htv, hcan, hvec b hb⟩
     · rcases hmd with h | ⟨b, hb, hbn, _⟩
@@ -2986,8 +3007,8 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
     have hlc := callT_recv_live hcT hc
     have hcR : Γ c = some Ec := hc
     have hnint : Ec.ty ≠ .int := fun h => by rw [h] at htc; cases htc
-    obtain ⟨_, _, _, _, _, _, hlends, hrholds, _, _⟩ := hP fn (List.mem_of_getElem? hf)
-    obtain ⟨_, _, _, _, _, _, hslends, hsrholds, hsouts, _⟩ := hP sig (List.mem_of_getElem? hσ)
+    obtain ⟨_, _, _, _, _, _, _, hlends, hrholds, _, _⟩ := hP fn (List.mem_of_getElem? hf)
+    obtain ⟨_, _, _, _, _, _, _, hslends, hsrholds, hsouts, _⟩ := hP sig (List.mem_of_getElem? hσ)
     -- where things are
     have hlt : ∀ v E, Γ v = some E → v < m.nv := fun v E h => hi.nvSt v (by rw [← hi.dom, h]; rfl)
     have hΓe0 : Γ m.nv = none := by
@@ -3257,6 +3278,10 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
     have hW := weaker_open (x := x) (te := te) (cs := cs) hi.wf hi.rootbLive hi.noInout hΓe0 hzs hc hlc
       hnint hxe hps hsp hzr hty hown hl hr ho (fun jk h' => (hlends jk h').2) (fun jk h' => (hrholds jk h').2)
       hnz hbl hbr hbo hrb hio hcapW hMr hMc hse hwf hnf'
+      (noSelf_add hw1 (callPost_noSelf hP hcT0 hi.wf hi.noSelf (RootbAnchS.toRS fun p E hp hm =>
+          (hi.anch p E hp hm (by simp [Stmt.spine])).anti fun v hv => by
+            simp only [List.mem_cons] at hv; simp only [Stmt.killVars]; grind))
+        hx1 (fun _ _ => recvRes_roots hi.wf hdm hc hlc hnint hE))
     -- the residual, typed
     have hIn := h.typedIn (ξ := .none) (StmtT.ctxRel hP)
     have hrbT := StmtT.rbind (P := P) (ξ := .none) hΓ'e rfl rfl
