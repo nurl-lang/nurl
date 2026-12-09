@@ -29,7 +29,11 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   `/.well-known/`), and `..`, escaped or not, cannot climb out of the
   root. Symbolic links inside the root are followed, as nginx follows
   them by default: whoever controls the root controls where they lead.
-  `If-None-Match` lists are compared weakly, tag by tag. The `ETag` is
+  `If-None-Match` lists are compared weakly, tag by tag, and `If-Match`
+  and `If-Unmodified-Since` answer `412` when they fail, in RFC 9110's
+  order. An `alias` location whose path has no trailing slash serves only
+  below a segment boundary: `/pub` reaches `/pub/a`, never `/pubfoo`, a
+  sibling of the directory. The `ETag` is
   the modification time to the nanosecond and the length, so a file
   replaced with one of the same length gets a new tag when its stored
   modification time changes. A deploy that keeps timestamps (`cp -p`,

@@ -76,8 +76,9 @@ $ `stdlib/std/time.nu`
         ( spawn_owned \ → v {
             ~ < ( monotonic_ms ) until {
                 : i g ( __one port ( string_data r ) until )
-                // -2: the run ended first (not a failure, not counted)
-                ? | == g -2 >= ( monotonic_ms ) until { break } {}
+                // the run ended first: not a failure, not counted (a
+                // timeout before the end is a failure)
+                ? >= ( monotonic_ms ) until { break } {}
                 ? < g 0 { ( atomic_add bad 1 ) } {
                     ( atomic_add ok 1 )
                     ? == g 4588 { ( atomic_add pq 1 ) } {}

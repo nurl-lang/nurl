@@ -132,6 +132,7 @@ $ `stdlib/std/atomic.nu`
     ? == code 405 { ^ `Method Not Allowed` } {}
     ? == code 408 { ^ `Request Timeout` } {}
     ? == code 411 { ^ `Length Required` } {}
+    ? == code 412 { ^ `Precondition Failed` } {}
     ? == code 413 { ^ `Content Too Large` } {}
     ? == code 414 { ^ `URI Too Long` } {}
     ? == code 416 { ^ `Range Not Satisfiable` } {}

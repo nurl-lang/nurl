@@ -79,9 +79,24 @@ $ `ctx.nu`
     ^ - k from
 }
 
-@ __st_hex ( Vec u ) o i v → v {
-    ? >= v 16 { ( __st_hex o / v 16 ) } {}
-    : i d % v 16
+@ __st_hex ( Vec u ) o i x → v {
+    // (before 1970: a sign, then the magnitude — etagc, and no
+    // separator's byte)
+    ? < x 0 {
+        ( vec_push [u] o 45 )
+        ( __st_hex_neg o x )
+        ^ v
+    } {}
+    ? >= x 16 { ( __st_hex o / x 16 ) } {}
+    : i d % x 16
+    ( vec_push [u] o # u ? < d 10 + 48 d + 87 d )
+}
+
+// The digits of -x, x ≤ 0, taken as negatives so the least i64 has its
+// own too.
+@ __st_hex_neg ( Vec u ) o i x → v {
+    ? <= x - 0 16 { ( __st_hex_neg o / x 16 ) } {}
+    : i d - 0 % x 16
     ( vec_push [u] o # u ? < d 10 + 48 d + 87 d )
 }
 
@@ -94,17 +109,18 @@ $ `ctx.nu`
     ^ @ ?String { T v }
 }
 
-// Does If-None-Match name `etag`, or is it `*`? The field is
-// `"*" / #entity-tag` (RFC 9110 13.1.2), every line of it: `*` stands
-// alone in its line, a list is tags (`W/` maybe) between commas and
-// whitespace, empty elements allowed. A tag matches by the weak
-// comparison GET and HEAD use. A field that does not parse, anywhere,
-// matches nothing — the request is answered in full.
-@ __st_inm_match ( Slice u ) b ( Vec i ) hs i n ( Slice u ) etag → b {
+// Does If-None-Match (or If-Match: `kind`) name `etag`, or is it `*`?
+// The field is `"*" / #entity-tag` (RFC 9110 13.1.1, 13.1.2), every line
+// of it: `*` stands alone in its line, a list is tags (`W/` maybe)
+// between commas and whitespace, empty elements allowed. If-None-Match
+// compares weakly (GET and HEAD), If-Match strongly (`strong`: a `W/`
+// tag matches nothing). A field that does not parse, anywhere, matches
+// nothing — the request is answered in full, or, for If-Match, refused.
+@ __st_tag_match ( Slice u ) b ( Vec i ) hs i n ( Slice u ) etag i kind b strong → b {
     : ~ b hit F
     : ~ i k 0
     ~ < k n {
-        ? == ( hd_kind hs k ) ( hd_kind_if_none_match ) {
+        ? == ( hd_kind hs k ) kind {
             : ~ i ve + ( hd_value_off hs k ) ( hd_value_len hs k )
             : ~ i p ( hd_value_off hs k )
             ~ & < p ve | == ( slice_byte b p ) 32 == ( slice_byte b p ) 9 { = p + p 1 }
@@ -117,7 +133,11 @@ $ `ctx.nu`
                     ? | == c 32 == c 9 { = p + p 1 continue } {}
                     ? == c 44 { = need_sep F = p + p 1 continue } {}
                     ? need_sep { ^ F } {}
-                    ? & == c 87 & < + p 1 ve == ( slice_byte b + p 1 ) 47 { = p + p 2 } {}
+                    : ~ b weak F
+                    ? & == c 87 & < + p 1 ve == ( slice_byte b + p 1 ) 47 {
+                        = p + p 2
+                        = weak T
+                    } {}
                     ? | >= p ve != ( slice_byte b p ) 34 { ^ F } {}
                     : i qs p
                     : ~ i q + p 1
@@ -129,7 +149,7 @@ $ `ctx.nu`
                     }
                     ? >= q ve { ^ F } {}
                     // the opaque tag, its quotes included
-                    ? ( slice_bytes_eq ( slice_window [u] b qs - + q 1 qs ) etag ) { = hit T } {}
+                    ? & ! & strong weak ( slice_bytes_eq ( slice_window [u] b qs - + q 1 qs ) etag ) { = hit T } {}
                     = p + q 1
                     = need_sep T
                 }
@@ -196,8 +216,13 @@ $ `ctx.nu`
     : String fp ( string_clone . loc root )
     : i pl ( vec_len [u] . cx npath )
     // root: the whole path below the directory; alias: what follows the
-    // location's prefix
+    // location's prefix — from a segment's start: a prefix without its
+    // slash (`/static`) does not reach `/staticfoo` (a sibling of the
+    // alias directory)
     : i from ? . loc alias ( string_len . loc path ) 0
+    ? & & . loc alias < from pl & != ( vec_at [u] . cx npath - from 1 ) 47 != ( vec_at [u] . cx npath from ) 47 {
+        ^ ! ( sv_simple cx 404 `` `` . h close head_only )
+    } {}
     ? & . loc alias == ( vec_at [u] . cx npath - from 1 ) 47 { ( string_push_char fp 47 ) } {}
     ( string_push_window fp ( slice_from_vec [u] . cx npath ) from - pl from )
     : b dir_req == ( vec_at [u] . cx npath - pl 1 ) 47
@@ -242,9 +267,27 @@ $ `ctx.nu`
     ( vec_push [u] etag 45 )
     ( __st_hex etag . st size )
     ( vec_push [u] etag 34 )
+    // the preconditions in RFC 9110 13.2.2's order: If-Match, else
+    // If-Unmodified-Since (false: 412); then If-None-Match, else
+    // If-Modified-Since (false: 304)
+    : ~ b failed F
+    ? >= ( hd_find . cx hs ( hd_kind_if_match ) ) 0 {
+        = failed ! ( __st_tag_match b . cx hs . h nhdr ( slice_from_vec [u] etag ) ( hd_kind_if_match ) T )
+    } {
+        ?? ( __st_field . cx hs b ( hd_kind_if_unmodified_since ) ) {
+            T ius → {
+                ?? ( http_date_parse ( string_data ius ) ) {
+                    T t → { = failed < t . st mtime }
+                    F _ → {}
+                }
+            }
+            F → {}
+        }
+    }
+    ? failed { ^ ! ( sv_simple cx 412 `` `` . h close head_only ) } {}
     : ~ b not_modified F
     ? >= ( hd_find . cx hs ( hd_kind_if_none_match ) ) 0 {
-        = not_modified ( __st_inm_match b . cx hs . h nhdr ( slice_from_vec [u] etag ) )
+        = not_modified ( __st_tag_match b . cx hs . h nhdr ( slice_from_vec [u] etag ) ( hd_kind_if_none_match ) F )
     } {
         ?? ( __st_field . cx hs b ( hd_kind_if_modified_since ) ) {
             T ims → {

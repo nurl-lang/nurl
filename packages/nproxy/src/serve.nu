@@ -208,10 +208,11 @@ $ `static.nu`
 // Releasing them on every wait instead measured 8 % more CPU a request.
 // (A socket's timeout is a number the fiber's waits read: setting it
 // costs no system call.) F: the connection is done.
-// Over TLS a record that is partly here is bounded as a whole by the
-// socket's timeout (std/tls.nu __fill), so a peer dripping one record's
-// bytes holds neither stage past its time; no clock is read while
-// records arrive whole.
+// Over TLS one read waits at most its timeout as a whole (std/tls.nu
+// __fill), so a peer dripping a record's bytes holds neither stage past
+// its time. A request whose first record came only partly by the end
+// has begun all the same (tcp_read_pending): it gets the header timeout
+// to finish in, as a plain request whose first byte came does.
 @ __sv_await Rt rt inout Cx cx ( Vec u ) rb → b {
     : i idle . . rt cfg idle_ms
     : i hold ? < idle 100 idle 100
@@ -222,10 +223,13 @@ $ `static.nu`
         T _ → { ^ T }
         F e → { ? ! ( net_is_timeout e ) { ^ F } {} }
     }
-    ? <= idle hold { ^ F } {}
+    ? <= idle hold { ^ ( tcp_read_pending . cx c ) } {}
     ( __sv_idle cx rb )
     ( tcp_set_timeout . cx c - idle hold )
-    : b ok ?? ( tcp_read_into . cx c rb 4096 ) { T _ → T F _ → F }
+    : b ok ?? ( tcp_read_into . cx c rb 4096 ) {
+        T _ → T
+        F e → & ( net_is_timeout e ) ( tcp_read_pending . cx c )
+    }
     ( tcp_set_timeout . cx c idle )
     ^ ok
 }

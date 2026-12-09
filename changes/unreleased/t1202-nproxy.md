@@ -7,6 +7,10 @@
   files by sendfile, and chooses virtual servers by Host. Its
   HTTP/1.1 parser runs in place and refuses request smuggling. Every core
   runs its connections as fibers.
+- **`stdlib/std/net.nu`: `tcp_read_pending`.** T when bytes have arrived
+  that no read has returned yet: over TLS, a record that came only partly
+  before a read timed out. A server that waits for the next request with
+  a short timeout can tell from it that the request has begun to arrive.
 - **`stdlib/std/sysinfo.nu`: `sys_fd_limit` and `sys_fd_limit_raise`.**
   The soft open-descriptor limit (RLIMIT_NOFILE), and a call that raises
   it to the hard limit (on macOS, to at most `kern.maxfilesperproc`). A
@@ -46,14 +50,15 @@
   where it held the reservation (4 KiB for a 4096-byte read) for as long
   as the connection stayed idle. A buffer that already has capacity
   keeps it, as before. The result of the read is unchanged.
-- **One TLS read waits at most the socket's timeout for a record it has
-  started** (`stdlib/std/tls.nu`). The bound starts at the read's first
-  wait for the rest of a record and spans that record's header and body.
+- **One TLS read waits at most the socket's timeout as a whole**
+  (`stdlib/std/tls.nu`), as a plain read does. The bound starts at the
+  read's first wait and spans every wait after it: for the first byte,
+  for the rest of a record that came in pieces, for the next record.
   Before, each socket read restarted the timeout, so a peer that sent a
   record a byte at a time, each inside the timeout, held the read for as
   long as it kept them coming. A read that times out keeps the record's
   bytes, and the next read (a retry) has its own timeout to finish it.
-  No clock is read while records arrive whole. A TLS read that stops on
+  The clock is read only before a wait. A TLS read that stops on
   time reports `NetTimeout` on every path: a timeout, this bound, a
   deadline, kTLS, and a connection over a transport.
 - **Breaking: `TlsTransport` has a `tt_timeout_ms` method, and `tt_read`

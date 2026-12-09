@@ -399,28 +399,36 @@ raw @ _tls_conn_new i raw → TlsConn {
     = . c rd_timeout_ms ? > at_ns 0 timeout_ms 0
 }
 
+// Bytes that arrived and no read has returned yet: a record partly
+// here, or records not yet read. A read that timed out with some of a
+// record here has begun to receive what comes next, though it could not
+// return any of it.
+@ _tls_rx_pending TlsConn c__h → b {
+    : *TlsConnImpl c ( __TlsConn_ptr c__h )
+    ^ | > ( vec_len [u] . c rxbuf ) 0 > ( vec_len [u] . c appbuf ) 0
+}
+
 // Did the last read fail on time — the socket's timeout, a record's
 // bound or a read deadline — rather than on the connection? For
 // std/net.nu, which reports that as NetTimeout.
 @ _tls_read_timed_out TlsConn c__h → b { ^ != . ( __TlsConn_ptr c__h ) read_timed_out 0 }
 
-// A record that is partly here, and whose rest must be waited for, has
-// the socket's timeout as a whole, counted from that first wait: what
-// is left of it in ms (0: spent), or -1 with no such bound (no partial
-// record, no timeout, or a deadline, which __tls_arm keeps). The bound
-// belongs to one read call (_tls_read_into_in starts it afresh): set on
-// its first such wait, it spans every socket read of the record there —
-// its header's and its body's — until __consume takes it. So one read
-// waits at most the socket's timeout for a record it has started, as a
-// plain read waits at most that long for its one receive; a peer that
-// sends a record a byte at a time, each inside the timeout, no longer
-// holds a read for as long as it keeps them coming. A read that times
-// out leaves the record's bytes in place: the next read, a retry, has
-// its own timeout to finish it in. No clock is read while records arrive
-// whole. (A connection over a transport keeps its transport's timeouts:
+// One read waits at most the socket's timeout as a whole, as a plain
+// read waits at most that long for its one receive: counted from the
+// read's first wait, the bound spans every wait after it — for the
+// first byte, for the rest of a record that came in pieces, for the next
+// record after one the read consumed. What is left of it in ms (0:
+// spent), or -1 with no such bound (no timeout, or a deadline, which
+// __tls_arm keeps). A read starts it afresh (_tls_read_into_in,
+// _read_record), so a peer that sends a record a byte at a time, each
+// inside the timeout, no longer holds a read for as long as it keeps
+// them coming; a read that times out leaves the record's bytes in place,
+// and the next read — a retry — has its own timeout to finish it in. The
+// clock is read only before a wait, never while data is there. (A
+// connection over a transport keeps its transport's timeouts:
 // __fill_tt.)
 @ __tls_rec_wait inout TlsConnImpl c i raw → i {
-    ? | > . c hs_deadline_ns 0 == ( vec_len [u] . c rxbuf ) 0 { ^ -1 } {}
+    ? > . c hs_deadline_ns 0 { ^ -1 } {}
     : i to ( nurl_tcp_timeout_ms raw )
     ? <= to 0 { ^ -1 } {}
     : i now ( nurl_monotonic_ns )
@@ -656,10 +664,12 @@ raw @ _tls_conn_new i raw → TlsConn {
             ^ @ !i TlsErr { F # TlsErr TlsRead }
         } {}
         ? & ! on_fiber == . c read_nowait 0 {
-            // a thread's blocking read: wait for the rest first, for at
-            // most what is left of the record's bound
+            // a thread's blocking read: the first one has the socket's
+            // timeout (SO_RCVTIMEO), the bound's whole; a later one
+            // waits first, for at most what is left of it
+            : b first == . c rec_end_ns 0
             : i wl ( __tls_rec_wait c raw )
-            ? >= wl 0 {
+            ? & >= wl 0 ! first {
                 ? | == wl 0 <= ( nurl_tcp_wait_io raw 1 wl ) 0 {
                     = . c read_timed_out 1
                     ^ @ !i TlsErr { F # TlsErr TlsRead }
@@ -706,8 +716,6 @@ raw @ _tls_conn_new i raw → TlsConn {
 // fresh Vec per consumed record. The tail is empty in the common case
 // (one record per read), so the memmove is usually zero bytes.
 @ __consume inout TlsConnImpl c i n → v {
-    // (the next record's bound starts at its own first wait)
-    = . c rec_end_ns 0
     : ( Vec u ) buf . c rxbuf
     : i total ( vec_len [u] buf )
     ? >= n total { ( vec_clear [u] buf ) ^ v } {}
@@ -722,6 +730,8 @@ raw @ _tls_conn_new i raw → TlsConn {
 : TlsRecord { i rtype ( Vec u ) body }
 
 @ _read_record inout TlsConnImpl c → !TlsRecord TlsErr {
+    // (a read of its own: its own bound, __tls_rec_wait)
+    = . c rec_end_ns 0
     : !i TlsErr h ( __fill c 5 )
     ?? h { T _ → {} F e → { ^ @ !TlsRecord TlsErr { F e } } }
     : i rtype ( _t_bget . c rxbuf 0 )

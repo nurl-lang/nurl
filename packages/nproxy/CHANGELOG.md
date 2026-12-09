@@ -23,9 +23,10 @@ Requires NURL 0.100.0 (`sys_fd_limit_raise`, `monotonic_ms`, `pfile_stat`, `PFIL
     ones decoded for HTTP/1.0 clients, read-to-close ones chunked for
     HTTP/1.1 clients. Hop-by-hop fields, including those named in
     `Connection:`, are dropped. `X-Forwarded-*` and `X-Real-IP` are added.
-  - Static files by sendfile, with `ETag`, `Last-Modified` and `304`s,
-    index files, directory redirects and hidden dotfiles. Locations use
-    `root` or `alias`.
+  - Static files by sendfile, with `ETag`, `Last-Modified`, `304`s and
+    `412`s (`If-Match`, `If-Unmodified-Since`), index files, directory
+    redirects and hidden dotfiles. Locations use `root` or `alias`; an
+    alias serves only below a segment boundary of its path.
   - Fixed answers and redirects.
   - Strict HTTP/1.1 parsing that refuses the request-smuggling shapes.
     Pipelining is supported.

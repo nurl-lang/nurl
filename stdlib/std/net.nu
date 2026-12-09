@@ -833,6 +833,17 @@ unsafe & `c` @ nurl_tcp_listen_opts s host i port i backlog i flags → i
 // (RFC 8446 §4.6.1) rather than a full handshake — on the server, one
 // of its own tickets; on a client, the exported session it offered.
 // F for plaintext connections.
+// T when bytes have arrived that no read has returned yet: over TLS, a
+// record that came only partly before a read timed out. A server that
+// waited for the next request with a short timeout can tell from it
+// that the request has begun to arrive, and give it the request's own
+// time. A plain connection has none: every byte that arrives is a read's.
+@ tcp_read_pending TcpConn c → b {
+    : i tp ( __conn_tlsptr c )
+    ? == tp 0 { ^ F } {}
+    ^ ( _tls_rx_pending # TlsConn tp )
+}
+
 @ tcp_tls_resumed TcpConn c → b {
     : i tp ( __conn_tlsptr c )
     ? == tp 0 { ^ F } {}

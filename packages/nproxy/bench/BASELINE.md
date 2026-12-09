@@ -151,3 +151,13 @@ The fourth round (the record bound per read call; transport timeouts)
 against the third, instructions per request: HTTPS keep-alive user
 14 348 → 14 298, kernel 29 151 → 29 135; proxied plain user 17 198 →
 17 108. Neutral, within noise.
+
+The fifth round (one TLS read bounded as a whole from its first wait;
+a partly arrived request gets the header timeout) against the fourth:
+HTTPS keep-alive CPU 23.45–24.20 → 23.50–23.65 µs per request; user
+instructions 14 331 → 14 449 (+0.8 %, one clock read before each park
+on a TLS read; the kernel's 29 159 → 29 165, so +0.3 % of the total);
+proxied plain user 17 185 → 17 115. The fourth round read no clock
+until a record came in pieces, but then a byte arriving late in a wait
+restarted a full timeout (up to twice the timeout); the reactor reads
+no clock on its fast path, so the bound's start costs this one read.

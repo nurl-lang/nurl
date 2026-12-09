@@ -51,6 +51,12 @@ printf '<h1>index</h1>\n' > "$W/www/index.html"
 printf 'plain file\n' > "$W/www/a.txt"
 printf 'sub index\n' > "$W/www/sub/index.html"
 printf 'secret\n' > "$W/www/.git/config"
+# a sibling of the alias directory, which /pubfoo/ must not reach
+mkdir -p "$W/wwwfoo"
+# dated before 1970: its tag carries a negative time
+printf 'old file\n' > "$W/www/old.txt"
+touch -d @-14 "$W/www/old.txt"
+printf 'sibling secret\n' > "$W/wwwfoo/secret.txt"
 (cd "$W/tls" && "$W/nproxy" --gen-cert localhost > /dev/null)
 
 cat > "$W/np.toml" <<EOF
@@ -75,6 +81,7 @@ location = [
   { path = "/", proxy_pass = "app" },
   { path = "/dead/", proxy_pass = "dead" },
   { path = "/static/", alias = "$W/www" },
+  { path = "/pub", alias = "$W/www" },
   { exact = "/health", return = 200, body = "healthy\n" },
   { path = "/old/", return = 301, location = "https://example.com/" },
 ]
@@ -128,6 +135,17 @@ expect "HEAD: nothing after the head" "$(printf '%s' "$HEADW" | tr -d '\r' | sed
 ET=$(curl -s -D - -o /dev/null "$H/static/a.txt" | tr -d '\r' | sed -n 's/^ETag: //p')
 expect "If-None-Match: a list, weak" "$(code -H "If-None-Match: \"zz\", W/$ET" "$H/static/a.txt")" "304"
 expect "If-None-Match: none matching" "$(code -H 'If-None-Match: "zz"' "$H/static/a.txt")" "200"
+expect "If-Match" "$(code -H "If-Match: $ET" "$H/static/a.txt")" "200"
+expect "If-Match: none matching" "$(code -H 'If-Match: "zz"' "$H/static/a.txt")" "412"
+expect "If-Match: weak never matches" "$(code -H "If-Match: W/$ET" "$H/static/a.txt")" "412"
+expect "If-Unmodified-Since: older" "$(code -H 'If-Unmodified-Since: Thu, 01 Jan 1970 00:00:00 GMT' "$H/static/a.txt")" "412"
+expect "If-Unmodified-Since: not older" "$(code -H "If-Unmodified-Since: $LM" "$H/static/a.txt")" "200"
+expect "If-Match over If-Unmodified-Since" "$(code -H "If-Match: $ET" -H 'If-Unmodified-Since: Thu, 01 Jan 1970 00:00:00 GMT' "$H/static/a.txt")" "200"
+expect "alias prefix without slash" "$(curl -s "$H/pub/a.txt")" "plain file"
+ETO=$(curl -s -D - -o /dev/null "$H/static/old.txt" | tr -d '\r' | sed -n 's/^ETag: //p')
+contains "ETag before 1970" "$ETO" '"-e.0-9"'
+expect "If-None-Match before 1970" "$(code -H "If-None-Match: $ETO" "$H/static/old.txt")" "304"
+expect "alias prefix: no sibling" "$(code "$H/pubfoo/secret.txt")" "404"
 expect "redirect keeps the query" "$(curl -s -o /dev/null -w '%{redirect_url}' "$H/static/sub?x=1")" "$H/static/sub/?x=1"
 expect "escaped slash ends a dot-dot" "$(curl -s --path-as-is "$H/static/sub/..%2fa.txt")" "plain file"
 expect "single-dot segment" "$(curl -s --path-as-is "$H/static/./a.txt")" "plain file"
