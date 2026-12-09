@@ -4007,6 +4007,22 @@ unsafe @ dbg_escape_string s text → s {
     ( nurl_print ` ` ) ( nurl_print ( nurl_str_int line ) ) ( nurl_print `\n` )
 }
 
+// (AGORA-1195) Under --slot-names: the call whose result is register `r`
+// bound it to a core temporary (the core IR's last, past the `n0` there
+// were before the call): `; nurl.slot %rN #<id> <line>`. A temporary has no
+// name, and one line may hold several, so nurl-cert ties the register's
+// slot to the temporary by its id (__tv_key_var). --slot-names builds the
+// core IR beside the code for this; the code is the same.
+@ slot_tmp_note s r i n0 → v {
+    ? | == g_slot_names 0 <= g_core_tmp_n n0 { ^ } {}
+    ? | < ( nurl_str_len r ) 2 != ( nurl_str_get r 0 ) 37 { ^ } {}
+    : i vid ( __ct_get CT_TMPS - g_core_tmp_n 1 )
+    : i fb * vid CORE_VW
+    ? ( core_ty_scalar ( __core_str ( __ct_get CT_VARS + fb 1 ) ) ) { ^ } {}
+    ( nurl_print `  ; nurl.slot ` ) ( nurl_print r ) ( nurl_print ` #` ) ( nurl_print ( nurl_str_int vid ) )
+    ( nurl_print ` ` ) ( nurl_print ( nurl_str_int ( __ct_get CT_VARS + fb 5 ) ) ) ( nurl_print `\n` )
+}
+
 // Allocate + buffer a !DILocation referencing the given subprogram.
 // `line` is the 1-based source line; `col` is the 1-based column
 // (0 = unknown). Returns the metadata id; caller assigns it to
@@ -32399,14 +32415,18 @@ unsafe @ core_flush i syms → v {
     = g_core_pend_base g_core_pend_n
     ? == g_borrowck 0 {
         : s r0 ( gen_call lex syms cg )
+        : i __ctn1 g_core_tmp_n
         ? != 0 g_core_live { ( core_call __ch0 ( nurl_get_last_type ) __cind ) = g_core_callee __cc0 } {}
+        ( slot_tmp_note r0 __ctn1 )
         = g_core_pend_n g_core_pend_base = g_core_pend_base __cpb0
         = g_call_nest - g_call_nest 1
         ^ r0
     } {}
     : s open ( nurl_str_cat ( nurl_sym_get g_bck `copen` ) `` )
     : s r ( gen_call lex syms cg )
+    : i __ctn0 g_core_tmp_n
     ? != 0 g_core_live { ( core_call __ch0 ( nurl_get_last_type ) __cind ) = g_core_callee __cc0 } {}
+    ( slot_tmp_note r __ctn0 )
     = g_core_pend_n g_core_pend_base = g_core_pend_base __cpb0
     ? ! ( seq open ( nurl_sym_get g_bck `copen` ) ) { ( bck_put `copen` open ) } {}
     = g_call_nest - g_call_nest 1
@@ -135776,7 +135796,7 @@ unsafe @ main → i {
         } {}
         ? ( seq a `--stdin` ) { = stdin_source T = ai + ai 1 continue } {}
         ? ( seq a `--check` ) { = check_only T = ai + ai 1 continue } {}
-        ? ( seq a `--slot-names` ) { = g_slot_names 1 = ai + ai 1 continue } {}
+        ? ( seq a `--slot-names` ) { = g_slot_names 1 = g_core_on 1 = ai + ai 1 continue } {}
         ? ( seq a `--emit-core` ) { = g_mode_set 1 = check_only T = g_core_on 1 = g_walk_owns 0 = ai + ai 1 continue } {}
         ? ( seq a `--emit-core=values` ) { = g_mode_set 1 = check_only T = g_core_on 1 = g_walk_owns 0 = g_core_vals 1 = ai + ai 1 continue } {}
         ? ( seq a `--engine` ) { = g_mode_set 1 = check_only T = g_core_on 1 = g_walk_owns 0 = g_eng_on 1 = ai + ai 1 continue } {}

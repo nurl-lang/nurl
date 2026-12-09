@@ -2281,6 +2281,29 @@ assert len(set(m)) == len(m), f"map {m} repeats a number"
 EOF2
 then ok "Phase D: the slot map names main's w and u as Program.lean does, the rest past its nvars (AGORA-1127)"
 else bad "Phase D: the slot map in Program.lean's numbering (certify rc $rc, verify rc $vrc)"; fi
+# (AGORA-1195) Two String temporaries on one line, dropped in an `if` arm:
+# nurlc's --slot-names ties each call's register to its core temporary by
+# id, so main's map names both (A2's 3 and 4) below its nvars, none twice;
+# tied to nothing, they were numbered past it.
+cp packages/nurl-cert/tests/slot_map_ties_a_temporary.nu "$SM/"
+"$C" certify "$SM/slot_map_ties_a_temporary.nu" "${CA[@]}" > "$SM/tmp.out" 2>&1; rc=$?
+"$C" verify "$SM/slot_map_ties_a_temporary.cert" --formal "$ROOT/formal" > "$SM/tmp_verify.out" 2>&1; vrc=$?
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && python3 - "$SM/slot_map_ties_a_temporary.cert" <<'EOF2'
+import os, re, sys
+b = sys.argv[1]
+prog = open(os.path.join(b, "Program.lean"), encoding="utf-8").read()
+drops = open(os.path.join(b, "Drops.lean"), encoding="utf-8").read()
+nvars = int(re.findall(r"nvars := (\d+) \}", prog)[-1])
+maps = drops.split("def dropMaps", 1)[1].split("\n]\n", 1)[0]
+sms = re.findall(r"⟨(\d+), \[([0-9, ]*)\]⟩", maps)
+assert len(sms) == 1, sms
+nv, m = int(sms[0][0]), [int(x) for x in sms[0][1].split(", ")]
+assert nv == nvars, (nv, nvars)
+assert len(m) == 2 and len(set(m)) == 2 and all(x < nv for x in m), f"map {m}, nvars {nv}"
+assert "no slot of the graph makes" not in drops
+EOF2
+then ok "Phase D: a call's temporary is tied to its core variable by id, two on one line (AGORA-1195)"
+else bad "Phase D: temporaries tied by id (certify rc $rc, verify rc $vrc)"; sed 's/^/        /' "$SM/tmp.out" | tail -5; fi
 # An assumed function's stub has no variables (`nvars := 0`): each of its
 # slots has a number of its own. A cursor split at its `assign` stands for
 # two of A2's variables: no one map names them, so Drops.lean states no slot
