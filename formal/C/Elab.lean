@@ -1941,6 +1941,10 @@ structure Ctx where
       and the lines making one (`lentEdges`). -/
   lh : List Nat := []
   ledges : List (Nat × List Nat × Bool) := []
+  /-- (AGORA-1190) The temporaries a call's fresh value only passes
+      through (`mvOf`), as A2 numbers: nurlc's codegen makes the value in
+      its binding's slot, so the term binds it there too (`newS`). -/
+  mv : List Nat := []
 
 /-- Variable `k`'s type, or `d` where it has no `v` line (`__vtyd`). -/
 def tyD (vs : List (Nat × Nat × Nat × W)) (k : Nat) (d : W) : W :=
@@ -1968,6 +1972,31 @@ def bitB (n k : Nat) : Bool := n / 2 ^ k % 2 == 1
 
 /-- Variable `k`'s kind (`__vkind`; none without a `v` line). -/
 def Ctx.kind (c : Ctx) (k : Nat) : Option Nat := (lastVar c.rvars k).map (·.2.1)
+
+/-- (AGORA-1190) The temporaries a call's fresh value only passes through,
+    as A2 numbers: `let t call …`, then `let x use vt`, then `drop t`, with
+    `t` a temporary (kind 2). nurlc's codegen makes such a call's value in
+    `x`'s slot and never gives `t` one; the term binds the value at `x`
+    (`newS`), so its variables are the program's. -/
+def mvOf (c : Ctx) : List (List W) → List Nat
+  | [] => []
+  | l1 :: tl =>
+    let r := mvOf c tl
+    match l1, tl with
+    | kLet :: t :: kCall :: _, [kLet, _, kUse, w] :: [kDrop, h] :: _ =>
+      match idOf t, vref w, idOf h with
+      | some a, some b, some d =>
+        if a == b && a == d && c.kind a == some 2 then c.var a :: r else r
+      | _, _, _ => r
+    | _, _ => r
+
+/-- A fresh value bound at `x` around `rest` (`.letv x (.new el) rest`), or,
+    `x` a temporary the value only passes through (`mvOf`) and `rest` its
+    move into a binding `y`, bound at `y` (`.letv y (.new el) s`). -/
+def newS (c : Ctx) (x : Nat) (el : Ty) (rest : Stmt) : Stmt :=
+  match rest with
+  | .letv y (.var z) s => if z == x && c.mv.contains x then .letv y (.new el) s else .letv x (.new el) rest
+  | _ => .letv x (.new el) rest
 
 /-- Variable `k`'s flags (`__vflags`): its `v` line's, with `sink` (4) for
     a parameter the walk inferred taken over and not `inout` (2). -/
@@ -3154,7 +3183,7 @@ def freshCopyP (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
   match ops with
   | [o0] => do
     let x ← xfS x0
-    readWrap c o0 (.letv x (.new .int) rest)
+    readWrap c o0 (newS c x .int rest)
   | _ => M.fail
 
 /-- A call's answer that is a number the model does not track (`.any`),
@@ -3210,7 +3239,7 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
     match ops, elemTy (fb.drop 9) with
     | [], some el => do
         let x ← xfS x0
-        pure ([], .letv x (.new el) rest)
+        pure ([], newS c x el rest)
     | _, _ => M.fail
   else if prefixN vecPushB fb then
     match ops, x0 with
@@ -3317,7 +3346,7 @@ def intrNurlP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
     match ops with
     | [o0, o1] => do
       let x ← xfS x0
-      let (p0, st) ← readWrap c o0 (.letv x (.new .int) rest)
+      let (p0, st) ← readWrap c o0 (newS c x .int rest)
       let (p1, st') ← readWrap c o1 st
       pure (p0 ++ p1, st')
     | _ => M.fail
@@ -3341,10 +3370,10 @@ def intrNurlP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
     match ops with
     | [o0] => do
       let x ← xfS x0
-      if o0 == kC then pure ([], .letv x (.new .int) rest) else do
+      if o0 == kC then pure ([], newS c x .int rest) else do
         let y ← M.fresh
         let e ← M.lift (operandE c o0)
-        pure ([], .letv y (.expr e) (.letv x (.new .int) rest))
+        pure ([], .letv y (.expr e) (newS c x .int rest))
     | _ => M.fail
   else if fb == printIntB || fb == eprintIntB || fb == eprintlnIntB then numOutP c ops x0 rest
   else if fb == strCat3B || fb == strCat4B then
@@ -3352,7 +3381,7 @@ def intrNurlP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
     if ops.length != (if fb == strCat3B then 3 else 4) then M.fail
     else do
       let x ← xfS x0
-      readsWrap c ops (.letv x (.new .int) rest)
+      readsWrap c ops (newS c x .int rest)
   else if fb == strdupB then freshCopyP c ops x0 rest
   else if fb == freeCountB || fb == allocCountB then
     -- the runtime's counters: a number the model does not track
@@ -4393,6 +4422,7 @@ def cloFnElab (c0 : Ctx) (fn : CoreFn) (items : List Item) (rt : Ty) (own : Bool
     (idxFrom (fn.np + 1) named).map (fun e => (e.2, e.1)) ++
     (idxFrom (rslot + 1) others).map (fun e => (e.2, e.1))
   let c : Ctx := { c0 with rslot := rslot, vmap := some vm, lv := lendCapsOf c0.cl.lc fn.name }
+  let c := { c with mv := mvOf c fn.body }
   -- (step 10) a spawned closure code holds nothing by name
   if c.cl.sp fn && !named.isEmpty then none
   let envT := envTy (← caps2.mapM fun k =>
@@ -4464,7 +4494,8 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | _ => none
   let lh := lentHolds tops fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
-    fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops lh fn.body⟩
+    fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops lh fn.body, []⟩
+  let c := { c with mv := mvOf c fn.body }
   -- (step 8) a closure's code with a variable of a destructor type is
   -- refused (stricter: the translator checks its parameters' modes only)
   if startsB fn.name closureB then
@@ -4614,7 +4645,8 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   let views := viewVars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
   let lh := lentHolds tops fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
-    fn.np, none, tops, [], [], [], !own, lh, lentEdges tops lh fn.body⟩
+    fn.np, none, tops, [], [], [], !own, lh, lentEdges tops lh fn.body, []⟩
+  let c := { c with mv := mvOf c fn.body }
   if (List.range fn.np).any (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
       (bitB (c.flags j) 1 || bitB (c.flags j) 2)) then none
   let params ← (List.range fn.np).mapM fun j =>

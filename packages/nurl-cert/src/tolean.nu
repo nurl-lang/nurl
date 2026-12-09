@@ -427,6 +427,10 @@ $ `coreir.nu`
     // `foreach`, no `assign` into it)
     ( Vec i ) ft_lline
     ( Vec b ) ft_once
+    // (AGORA-1190) the temporaries a call's fresh value only passes
+    // through, by id: `let T call …`, `let X use vT`, `drop T` (C.Elab's
+    // mvOf); the term binds the value at X (__new_s)
+    ( Vec i ) ft_mv
     // (AGORA-1009) cursors split at their `assign` (__split_ok): from the
     // `assign` on, variable ren_k[j] is A2 variable ren_v[j] (a stack, the
     // newest last; a SPLIT frame takes its entry off when its rest is made)
@@ -2112,6 +2116,7 @@ $ `coreir.nu`
     : ( Vec b ) tseen ( vec_new [b] )
     : ( Vec i ) lline ( vec_new [i] )
     : ( Vec b ) once ( vec_new [b] )
+    : ( Vec i ) mv ( vec_new [i] )
     : ~ i k 0
     ~ < k nv { ( vec_push [i] lets 0 ) ( vec_push [i] src -1 ) ( vec_push [b] bad F ) ( vec_push [b] ret F ) ( vec_push [b] taken F ) ( vec_push [b] tseen F ) ( vec_push [i] lline -1 ) ( vec_push [b] once F ) = k + k 1 }
     : ( Vec i ) aggs ( vec_new [i] )
@@ -2125,6 +2130,11 @@ $ `coreir.nu`
             ? & ( __eq w0 `let` ) ( __isdig w1 ) {
                 : i y ( __pint w1 )
                 : i q ( core_var_pos fn y )
+                ? & & & & & & > nw 2 < + l 2 nl ( __eq ( __wd m p l 2 ) `call` ) ( __is_id w1 y ) == ( __nw m p + l 1 ) 4 == ( __nw m p + l 2 ) 2 == ( __vkind m p y ) 2 {
+                    // (AGORA-1190, C.Elab's mvOf: its value moved into a
+                    // binding by the next statement, then dropped)
+                    ? & & & & ( __eq ( __wd m p + l 1 0 ) `let` ) ( __eq ( __wd m p + l 1 2 ) `use` ) == ( __var_id ( __wd m p + l 1 3 ) ) y ( __eq ( __wd m p + l 2 0 ) `drop` ) ( __is_id ( __wd m p + l 2 1 ) y ) { ( vec_push [i] mv y ) } {}
+                } {}
                 ? & >= q 0 ( __is_id w1 y ) {
                     ( vec_put [i] lets q + ( vec_at [i] lets q ) 1 )
                     ? == ( vec_at [i] lets q ) 1 { ( vec_put [i] lline q l ) } {}
@@ -2191,6 +2201,46 @@ $ `coreir.nu`
     = . t ft_taken taken
     = . t ft_lline lline
     = . t ft_once once
+    = . t ft_mv mv
+}
+
+// (AGORA-1190, C.Elab's newS) A fresh value bound at A2 variable `x`
+// around `rest` - or, `x` a temporary the value only passes through
+// (ft_mv) and `rest` its move into a binding Y, `(.letv Y (.var x) S)`,
+// bound at Y: `(.letv Y (.new el) S)`. nurlc's codegen makes such a value in
+// the binding's slot, and the temporary has none.
+@ __new_s TlMod m inout TlSt t i x s el s rest → String {
+    ( __ft_build m t )
+    : String xs ( __ns x )
+    : ~ b hit F
+    : ~ i j 0
+    ~ & ! hit < j ( vec_len [i] . t ft_mv ) { ? == ( __var t ( vec_at [i] . t ft_mv j ) ) x { = hit T } {} = j + j 1 }
+    ? & hit ( __sw rest `(.letv ` ) {
+        // (read in place: `rest` is the whole term after this binding)
+        : ( Slice u ) r ( slice_of_str rest )
+        : i n ( slice_len [u] r )
+        : ~ i k 7
+        : ~ b go T
+        ~ go { ? < k n { : i c ( slice_byte r k ) ? & >= c 48 <= c 57 { = k + k 1 } { = go F } } { = go F } }
+        : String mid ( __f1 ` (.var %) ` ( string_data xs ) )
+        : ( Slice u ) ms ( slice_of_str ( string_data mid ) )
+        : i mn ( slice_len [u] ms )
+        ? & > k 7 <= + k mn n {
+            : ~ b same T
+            : ~ i q 0
+            ~ & same < q mn { ? != ( slice_byte r + k q ) ( slice_byte ms q ) { = same F } {} = q + q 1 }
+            ? same {
+                : String o ( string_with_cap + + n ( nurl_str_len el ) 8 )
+                ( string_push_window o r 0 k )
+                ( string_push_str o ` (.new ` )
+                ( string_push_str o el )
+                ( string_push_str o `) ` )
+                ( string_push_window o r + k mn - - n k mn )
+                ^ o
+            } {}
+        } {}
+    } {}
+    ^ ( __f3 `(.letv % (.new %) %)` ( string_data xs ) el rest )
 }
 
 // A `: ~` cursor given a value of its own (AGORA-1009): `assign vY use vT`
@@ -3218,7 +3268,7 @@ $ `coreir.nu`
     ? | | & ( __eq f `nurl_str_cat` ) == n 2 & ( __eq f `nurl_str_cat3` ) == n 3 & ( __eq f `nurl_str_cat4` ) == n 4 {
         // a fresh string from the ones it reads: each read checked live
         = x ( __xf t x )
-        : ~ String st ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns x ) ) rest )
+        : ~ String st ? g_tl_vals ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns x ) ) rest ) ( __new_s m t x `.int` rest )
         ? g_tl_vals {
             // (values, AGORA-1117: the text of its pieces, in order)
             : String parts \ ( __vtext_parts m t r off n )
@@ -3277,9 +3327,9 @@ $ `coreir.nu`
         // a number's digits: a fresh string, the number read first
         = x ( __xf t x )
         ? & g_tl_vals ( __isc ( __opw m t r off 3 n 0 ) ) { ^ @ !String String { F ( __u m p `the digits of a constant (values)` ) } } {}
-        ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ ( __ok ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns x ) ) rest ) ) } {}
+        ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ ( __ok ( __new_s m t x `.int` rest ) ) } {}
         : i y ( __fresh t )
-        : String st ( __f3 `(.letv % % %)` ( string_data ( __ns x ) ) ? g_tl_vals ( string_data ( __f1 `(.text [.num %])` ( string_data ( __ns y ) ) ) ) `(.new .int)` rest )
+        : String st ? g_tl_vals ( __f3 `(.letv % % %)` ( string_data ( __ns x ) ) ( string_data ( __f1 `(.text [.num %])` ( string_data ( __ns y ) ) ) ) rest ) ( __new_s m t x `.int` rest )
         : String o \ ( __operand0 m t ( __opw m t r off 3 n 0 ) )
         ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns y ) ) ( string_data o ) ( string_data st ) ) )
     } {}
@@ -3291,7 +3341,7 @@ $ `coreir.nu`
     ? & | ( __eq f `string_from` ) ( __eq f `nurl_strdup` ) == n 1 {
         // a fresh owned String (or raw text) copied from the text it reads
         = x ( __xf t x )
-        : ~ String st ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns x ) ) rest )
+        : ~ String st ? g_tl_vals ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns x ) ) rest ) ( __new_s m t x `.int` rest )
         ? g_tl_vals {
             : String parts \ ( __vtext_parts m t r off n )
             = st ( __f3 `(.letv % (.text [%]) %)` ( string_data ( __ns x ) ) ( string_data parts ) rest )
@@ -3319,7 +3369,8 @@ $ `coreir.nu`
     ? & ( __sw f `vec_new__` ) == n 0 {
         = x ( __xf t x )
         : String el \ ( __vec_elem m t f `vec_new__` )
-        ^ ( __ok ( __f3 `(.letv % (.new %) %)` ( string_data ( __ns x ) ) ( string_data el ) rest ) )
+        ? g_tl_vals { ^ ( __ok ( __f3 `(.letv % (.new %) %)` ( string_data ( __ns x ) ) ( string_data el ) rest ) ) } {}
+        ^ ( __ok ( __new_s m t x ( string_data el ) rest ) )
     } {}
     ? & & ( __sw f `vec_push__` ) == n 2 == x ( __nil ) {
         : i v \ ( __argvar m t ( __opw m t r off 3 n 0 ) )
@@ -6426,7 +6477,7 @@ $ `coreir.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     ^ @ TlSt { ( vec_new [String] ) ( vec_len [i] . mm prog ) ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
 }
 
 // (AGORA-1127) Program function `p`'s variables as its term in Program.lean

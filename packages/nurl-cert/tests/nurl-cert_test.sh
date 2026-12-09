@@ -2210,7 +2210,7 @@ else bad "Phase D: standalone Drops.lean check"; cat "$TMP/drops_mod.log" | head
 # them. main's map counts main's `nvars`; its numbers below that are exactly
 # the variables main's term binds `w` (the call of mk) and `u` (a new Vec)
 # to, and every other slot's number is past them, so none is a temporary of
-# the term.
+# the term. (`u` is bound where its new Vec is made, AGORA-1190.)
 SM="$TMP/slotmap"; mkdir -p "$SM"; cp packages/nurl-cert/tests/slot_map_names_a2_variables.nu "$SM/"
 "$C" certify "$SM/slot_map_names_a2_variables.nu" "${CA[@]}" > "$SM/certify.out" 2>&1; rc=$?
 "$C" verify "$SM/slot_map_names_a2_variables.cert" --formal "$ROOT/formal" > "$SM/verify.out" 2>&1; vrc=$?
@@ -2224,7 +2224,7 @@ mi = re.search(r"def entry : Stmt := \.letcall 0 (\d+)", prog).group(1)
 body = re.search(r"def fn" + mi + r" : Fn :=\n(.*?)(?=\ndef |\Z)", prog, re.S).group(1)
 nvars = int(re.search(r"nvars := (\d+) \}", body).group(1))
 w = int(re.search(r"\.letcall (\d+) \d+ \[\] \(\.letv (\d+) \(\.var \1\)", body).group(2))
-u = int(re.search(r"\.letv (\d+) \(\.new \.int\) \(\.letv (\d+) \(\.var \1\)", body).group(2))
+u = int(re.search(r"\.letv (\d+) \(\.new \.int\)", body).group(1))
 cfgs = drops.split("private def dropCFGs", 1)[1].split("\n]\n", 1)[0]
 names = re.findall(r"^  -- (\S+)$", cfgs, re.M)
 maps = drops.split("private def dropMaps", 1)[1].split("\n]\n", 1)[0]
