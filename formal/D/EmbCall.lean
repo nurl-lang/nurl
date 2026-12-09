@@ -431,7 +431,7 @@ theorem letcall_callRen_inj {P : Prog} {m : Mem} {x : Var} {f : Nat} {args : Lis
     the frame owns as `own` says, and owns only where it is the result slot,
     empty, of a function whose result is owned. -/
 theorem callStart_frame {P : Prog} {m m1 : Mem} {x : Var} {f : Nat} {args : List Var}
-    {k : Stmt} {fn : Fn} (ht : TypedAt P m (.letcall x f args k)) (hf : P[f]? = some fn)
+    {k : Stmt} {fn : Fn} (ht : TypedAt P m (.letcall x f args k))
     (hb : BindParams m fn.params args m.nv 0 m1) (hx : x < m.nv)
     {own : Var → Bool} {J : Bool} {ov : List Var} {as : List (Var × Option Var)}
     (hsb : startB fn own J ov as = true) :
@@ -685,7 +685,7 @@ theorem FnEmb.ok_at_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Li
   obtain ⟨s, fc, sm, as, β, hs, -, hfc, hsm, hb0, hstB, hβ, hβv, hgo⟩ :=
     FnEmb.ok_inflight hok hchk hl args m.nv
       (fun v _ w _ h => letcall_callRen_inj hT hf v w h)
-  obtain ⟨hsk, hfr⟩ := callStart_frame hT hf hb hxl hstB
+  obtain ⟨hsk, hfr⟩ := callStart_frame hT hb hxl hstB
   have hheap : HeapOK (callStart m m1 fn x).sweepD := hi'.heap
   obtain ⟨o, b', ow, Dd, h1, h2, h3, h4⟩ := hgo hP hPc hR' ht' hi' hc' hcd' hsc' hz' hrun
     (fun p hp => by
