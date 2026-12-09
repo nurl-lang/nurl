@@ -206,7 +206,7 @@ $ `panics.nu`
         ( nc_eprint2 `nurl-cert: the core IR holds a NUL byte: ` ( string_data target ) )
         ^ 1
     } {}
-    : String w ( cert_words ( string_data text ) )
+    : String w ( cert_words ( string_data text ) T )
     ( nurl_print ( string_data w ) )
     ^ 0
 }

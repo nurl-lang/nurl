@@ -48,7 +48,10 @@
 // (AGORA-1187): the term takes it in, assumed by a stub built from its
 // signature and summary (`C.Elab.progOfS`, the translator's
 // `__fn_stub`), so its records are printed (`__wd_records`) and its body
-// is not: the stub reads none of it.
+// is not: the stub reads none of it. Only a conditional certificate's
+// words keep them (`cert_words`'s `stubs`): with nothing assumed,
+// `progOfS` leaves every library function out, and the records would
+// only lengthen the words the kernel reads.
 //
 // A `sum` line outside every function (where Lean's reader reads it as a
 // summary; inside one it is a statement of the body, which `elabIR`
@@ -62,6 +65,21 @@
 // does). So `elabIR` answers the same (tools/ncore/elab_parity.sh checks it
 // over the corpus; translate_test 1c checks the rule against a Python
 // reading of it).
+//
+// A `prim` line outside every function (a runtime call's signature) is
+// left out: `elabIR` reads none (its library calls are its own rules), and
+// `topOk` passes every one. A `ty` line outside every function whose type
+// is named `%…` or `{ … }` is left out when no printed line could name it
+// (`__wd_tyrefs`): `elabIR` and the translator look a type's line up only
+// by a name read from such a line (a variable's, a field's or a payload's
+// type, a callee's instance name, a member of a result's or an option's
+// type), and the closure of those names over the printed `ty` lines is a
+// superset of what they read. The words of a program that calls into the
+// library are otherwise mostly the library's types and signatures, each
+// a line the kernel scans for every name it looks up (AGORA-1187: a
+// conditional certificate of a networked example went from 4 s to 15 s
+// and to 1.3 GB on them). `elabIR` answers the same (the parity test
+// above; translate_test 1c's Python reading of the rule).
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -279,6 +297,99 @@ $ `util.nu`
     }
 }
 
+// A byte of a name: a letter, a digit, `_` or `.`.
+@ __wd_idch i c → b {
+    ^ | | | | & >= c 48 <= c 57 & >= c 65 <= c 90 & >= c 97 <= c 122 == c 95 == c 46
+}
+
+// Every name the line t[a, z) could name a type by, put in `m` with a `%`
+// before it: each maximal run of name bytes, and each part of the run
+// between separators (`__`, `.`, read from the left), joined as the run
+// spells them: `vec_push__Foo` gives `%vec_push`, `%Foo` and the whole;
+// `%Vec__Bar` gives `%Vec`, `%Bar` and the whole. A superset of the names
+// the translator and `elabIR` look a type's line up by, which they read
+// from the line (a variable's type, a field's, a callee's instance name).
+// Also each text from a `{` to the `}` that closes it, as is: a result's,
+// an option's or a closure's type, which they look up by its text, the
+// types inside it included. Whether any name was new.
+@ __wd_tyrefs ( Slice u ) t i a i z ( HashMap String i ) m → b {
+    : ~ b added F
+    : ~ i k a
+    ~ < k z {
+        ? == ( slice_byte t k ) 123 {
+            : ~ i d 0
+            : ~ i q k
+            : ~ i close -1
+            ~ & < q z < close 0 {
+                : i c ( slice_byte t q )
+                ? == c 123 { = d + d 1 } {}
+                ? == c 125 {
+                    = d - d 1
+                    ? == d 0 { = close q } {}
+                } {}
+                = q + q 1
+            }
+            ? >= close 0 {
+                : String w ( string_new )
+                ( string_push_window w t k + - close k 1 )
+                : b was ?? ( map_set [String i] m w 1 \ String a → i { ^ ( hash_string ( string_data a ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } ) {
+                    T _ → T
+                    F → F
+                }
+                ? ! was { = added T } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+    = k a
+    ~ < k z {
+        ? ( __wd_idch ( slice_byte t k ) ) {
+            : ~ i e k
+            ~ & < e z ( __wd_idch ( slice_byte t e ) ) { = e + e 1 }
+            // the parts: [starts[i], ends[i])
+            : ( Vec i ) starts ( vec_new [i] )
+            : ( Vec i ) ends ( vec_new [i] )
+            ( vec_push [i] starts k )
+            : ~ i q k
+            ~ < q e {
+                : i c ( slice_byte t q )
+                ? == c 46 {
+                    ( vec_push [i] ends q )
+                    ( vec_push [i] starts + q 1 )
+                    = q + q 1
+                } {
+                    ? & & == c 95 < + q 1 e == ( slice_byte t + q 1 ) 95 {
+                        ( vec_push [i] ends q )
+                        ( vec_push [i] starts + q 2 )
+                        = q + q 2
+                    } { = q + q 1 }
+                }
+            }
+            ( vec_push [i] ends e )
+            : i np ( vec_len [i] starts )
+            : ~ i x 0
+            ~ < x np {
+                : ~ i y x
+                ~ < y np {
+                    : i ps ( vec_at [i] starts x )
+                    : i pe ( vec_at [i] ends y )
+                    : String w ( string_from `%` )
+                    ? > pe ps { ( string_push_window w t ps - pe ps ) } {}
+                    : b was ?? ( map_set [String i] m w 1 \ String a → i { ^ ( hash_string ( string_data a ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } ) {
+                        T _ → T
+                        F → F
+                    }
+                    ? ! was { = added T } {}
+                    = y + y 1
+                }
+                = x + x 1
+            }
+            = k e
+        } { = k + k 1 }
+    }
+    ^ added
+}
+
 // (AGORA-1187) The words after each `call` word of the statement t[a, z)
 // (split at spaces and tabs, as `__wd_line` splits it), each put in `m`.
 @ __wd_calls ( Slice u ) t i a i z ( HashMap String i ) m → v {
@@ -336,8 +447,12 @@ $ `util.nu`
     ^ m
 }
 
-// The Lean source of `core` as words.
-@ cert_words s core → String {
+// The Lean source of `core` as words. `stubs`: the term takes the called
+// library functions in as stubs (a conditional certificate, `elabIRCond`),
+// so their records are printed; otherwise (`elabIR`, whose `progOfS` with
+// nothing assumed leaves every library function out) they are left out
+// with the rest of the library's, which the term never reads.
+@ cert_words s core b stubs → String {
     : ( Slice u ) t ( slice_of_str core )
     : i n ( slice_len [u] t )
     : ~ String o ( string_with_cap + n / n 2 )
@@ -351,7 +466,7 @@ $ `util.nu`
     : ~ b lib_ok F
     // (AGORA-1187) the open library function is one the program's own call
     : ~ b lib_call F
-    : ( HashMap String i ) called ( __wd_called t n )
+    : ( HashMap String i ) called ? stubs ( __wd_called t n ) ( map_new [String i] )
     : ~ i lib_a 0
     // how many functions are open, as Lean's reader counts them: a line
     // read at depth 0 is outside every function
@@ -394,7 +509,7 @@ $ `util.nu`
                         = lib_ok ( __wd_nat t ( vec_at [i] w3 0 ) ( vec_at [i] w3 1 ) F )
                         : ( Vec i ) w1 ( vec_new [i] )
                         ( __wd_word t a z header 1 w1 )
-                        = lib_call & >= ( vec_at [i] w1 0 ) 0 ( __wd_seen t ( vec_at [i] w1 0 ) ( vec_at [i] w1 1 ) called )
+                        = lib_call & & stubs >= ( vec_at [i] w1 0 ) 0 ( __wd_seen t ( vec_at [i] w1 0 ) ( vec_at [i] w1 1 ) called )
                         = lib_a a
                         = keep F
                     } {}
@@ -422,8 +537,70 @@ $ `util.nu`
         : i ka ( vec_at [i] kept r )
         : i kz ( vec_at [i] kept + r 1 )
         : b h ( __wd_header t ka kz )
-        ? ! & == ( vec_at [i] kept + r 2 ) 1 ( __wd_first t ka kz h `sum` ) { ( __wd_see t ka kz h seen ) } {}
+        // (nor a top-level `prim` line, which is not printed)
+        ? ! & == ( vec_at [i] kept + r 2 ) 1 | ( __wd_first t ka kz h `sum` ) ( __wd_first t ka kz h `prim` ) { ( __wd_see t ka kz h seen ) } {}
         = r + r 3
+    }
+    // A top-level `ty` line of a type named `%…` or `{ … }` is printed
+    // only when a printed line could name it (`__wd_tyrefs`): one of the
+    // other printed lines, or the line of a type printed so far, until
+    // none is added.
+    // The translator and `elabIR` read a type's line only by a name they
+    // read on such a line, so a line none names is one neither reads: the
+    // words of a program that calls into the library are mostly the
+    // library's types otherwise, each a scan the kernel makes for every
+    // type it looks up. (`tym`: 0 for a line printed as before, 1 for such
+    // a `ty` line not yet named, 2 for one named.)
+    : ( HashMap String i ) tyref ( map_new [String i] )
+    : ( Vec i ) tym ( vec_new [i] )
+    : i nk0 ( vec_len [i] kept )
+    : ~ i r0 0
+    ~ < r0 nk0 {
+        : i ka ( vec_at [i] kept r0 )
+        : i kz ( vec_at [i] kept + r0 1 )
+        : b h ( __wd_header t ka kz )
+        : ~ i mk 0
+        ? & == ( vec_at [i] kept + r0 2 ) 1 ( __wd_first t ka kz h `ty` ) {
+            : ( Vec i ) w1 ( vec_new [i] )
+            ( __wd_word t ka kz h 1 w1 )
+            : i s1 ( vec_at [i] w1 0 )
+            ? & >= s1 0 & > ( vec_at [i] w1 1 ) s1 | == ( slice_byte t s1 ) 37 == ( slice_byte t s1 ) 123 { = mk 1 } {}
+        } {}
+        ( vec_push [i] tym mk )
+        // (only the lines printed name a type: not a top-level `prim`
+        // line, nor a top-level `sum` line left out, below)
+        : ~ b seed == mk 0
+        ? == ( vec_at [i] kept + r0 2 ) 1 {
+            ? ( __wd_first t ka kz h `prim` ) { = seed F } {}
+            ? ( __wd_first t ka kz h `sum` ) {
+                : ( Vec i ) ws1 ( vec_new [i] )
+                ( __wd_word t ka kz h 1 ws1 )
+                : i ss1 ( vec_at [i] ws1 0 )
+                ? & >= ss1 0 ! ( __wd_seen t ss1 ( vec_at [i] ws1 1 ) seen ) { = seed F } {}
+            } {}
+        } {}
+        ? seed { : b _a ( __wd_tyrefs t ka kz tyref ) } {}
+        = r0 + r0 3
+    }
+    : ~ b grew T
+    ~ grew {
+        = grew F
+        : ~ i q 0
+        = r0 0
+        ~ < r0 nk0 {
+            ? == ( vec_at [i] tym q ) 1 {
+                : i ka ( vec_at [i] kept r0 )
+                : i kz ( vec_at [i] kept + r0 1 )
+                : ( Vec i ) w1 ( vec_new [i] )
+                ( __wd_word t ka kz ( __wd_header t ka kz ) 1 w1 )
+                ? ( __wd_seen t ( vec_at [i] w1 0 ) ( vec_at [i] w1 1 ) tyref ) {
+                    ( vec_put [i] tym q 2 )
+                    ? ( __wd_tyrefs t ka kz tyref ) { = grew T } {}
+                } {}
+            } {}
+            = q + q 1
+            = r0 + r0 3
+        }
     }
     = r 0
     ~ < r nk {
@@ -437,6 +614,8 @@ $ `util.nu`
             : i s1 ( vec_at [i] w1 0 )
             ? & >= s1 0 ! ( __wd_seen t s1 ( vec_at [i] w1 1 ) seen ) { = out F } {}
         } {}
+        ? == ( vec_at [i] tym / r 3 ) 1 { = out F } {}
+        ? & == ( vec_at [i] kept + r 2 ) 1 ( __wd_first t ka kz h `prim` ) { = out F } {}
         ? out { ( __wd_line t ka kz h o first ) } {}
         = r + r 3
     }

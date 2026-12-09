@@ -490,17 +490,21 @@ if command -v python3 > /dev/null; then
         # outside every function (more `endfn` than `fn` lines above it, an
         # `endfn` with none open not counted) left out when its name (its
         # second word) is none of the words of the kept lines but those
-        # `sum` lines (one with no name is kept). Each
+        # `sum` lines and the `prim` lines (one with no name is kept); a
+        # `prim` line outside every function left out; a `ty` line outside
+        # every function of a type named `%…` or `{ … }` left out unless a
+        # printed line names it (below, `refs`). Each
         # word printed as its number: `nat_lit 0x1`, then its bytes, last to
         # first
         python3 - "$TMP/$k.wcore" "$TMP/$k.words" <<'EOF2' || wbad=$((wbad + 1))
 import re, sys
 t = open(sys.argv[1], "rb").read()
+lines = [l for l in t.split(b"\n") if l.strip()]
 rows = [l.split(b"\t") if l.startswith((b"fn\t", b"v\t", b"ty\t", b"sum\t")) else l.split()
-        for l in t.split(b"\n") if l.strip()]
+        for l in lines]
 nat = lambda w: w != b"" and all(48 <= c <= 57 for c in w)
 var_ok = lambda r: len(r) > 5 and nat(r[1]) and nat(r[2]) and int(r[2]) <= 3 and nat(r[4])
-records = lambda fn: [(r, False) for r in fn if r and r[0] in (b"fn", b"v", b"endfn")]
+records = lambda fn: [(r, False, l) for r, l in fn if r and r[0] in (b"fn", b"v", b"endfn")]
 # (AGORA-1187) the names the program's own functions call: the word after
 # each `call` of a statement of a function, opened at the top, whose file
 # is not the standard library's; a library function of such a name keeps
@@ -520,7 +524,7 @@ for r in rows:
             if after: called.add(w); after = False
             else: after = w == b"call"
 kept, in_fn, lib, depth = [], False, None, 0
-for r in rows:
+for r, l in zip(rows, lines):
     w0 = r[0] if r else None
     top = depth == 0
     if w0 == b"fn": depth += 1
@@ -529,30 +533,64 @@ for r in rows:
         if w0 == b"fn":
             kept += records(lib); lib = None
         else:
-            lib.append(r)
+            lib.append((r, l))
             if w0 == b"endfn":
-                ok = nat(lib[0][3]) and all(var_ok(x) for x in lib if x[0] == b"v")
-                if not ok or lib[0][1] in called: kept += records(lib)
+                ok = nat(lib[0][0][3]) and all(var_ok(x) for x, _ in lib if x[0] == b"v")
+                if not ok or lib[0][0][1] in called: kept += records(lib)
                 lib, in_fn = None, False
             continue
     if w0 == b"fn":
         if not in_fn and len(r) > 5 and r[5].startswith(b"stdlib/"):
-            lib, in_fn = [r], True
+            lib, in_fn = [(r, l)], True
             continue
         in_fn = True
     elif w0 == b"endfn":
         in_fn = False
-    kept.append((r, top))
+    kept.append((r, top, l))
 if lib is not None: kept += records(lib)
 tsum = lambda r, top: top and r[0] == b"sum"
-seen = {w for r, top in kept if not tsum(r, top) for w in r}
-kept = [r for r, top in kept if not tsum(r, top) or len(r) < 2 or r[1] in seen]
+tprim = lambda r, top: top and r[0] == b"prim"
+seen = {w for r, top, _ in kept if not tsum(r, top) and not tprim(r, top) for w in r}
+sumout = lambda r, top: tsum(r, top) and len(r) >= 2 and r[1] not in seen
+# a top-level `ty` line of a type named `%…` or `{ … }` is printed when a
+# printed line names it: each run of name bytes ([A-Za-z0-9_.]) of the
+# line, and each part of it between `__` or `.` (from the left), joined as
+# spelled, with `%` before it; and each text from a `{` to the `}` that
+# closes it; closed over the `ty` lines printed
+def refs(l):
+    out = set()
+    for run in re.findall(rb"[A-Za-z0-9_.]+", l):
+        ps = re.split(rb"(__|\.)", run); parts, seps = ps[0::2], ps[1::2]
+        for i in range(len(parts)):
+            acc = parts[i]; out.add(b"%" + acc)
+            for j in range(i + 1, len(parts)):
+                acc += seps[j - 1] + parts[j]; out.add(b"%" + acc)
+    for k in range(len(l)):
+        if l[k] == 123:
+            dd = 0
+            for q in range(k, len(l)):
+                dd += (l[q] == 123) - (l[q] == 125)
+                if dd == 0: out.add(l[k:q + 1]); break
+    return out
+tyc = lambda r, top: top and r[0] == b"ty" and len(r) > 1 and r[1][:1] in (b"%", b"{")
+reach = set()
+for r, top, l in kept:
+    if not tyc(r, top) and not tprim(r, top) and not sumout(r, top): reach |= refs(l)
+named, grew = set(), True
+while grew:
+    grew = False
+    for i, (r, top, l) in enumerate(kept):
+        if tyc(r, top) and i not in named and r[1] in reach:
+            named.add(i); new = refs(l) - reach
+            if new: reach |= new; grew = True
+kept = [r for i, (r, top, _) in enumerate(kept)
+        if not sumout(r, top) and not tprim(r, top) and not (tyc(r, top) and i not in named)]
 num = lambda w: "nat_lit 0x1" + w[::-1].hex()
 want = "def ir : C.Elab.IR := [" + ",".join("\n  [" + ", ".join(num(w) for w in r) + "]" for r in kept) + "]\n"
 sys.exit(0 if open(sys.argv[2]).read() == want else 1)
 EOF2
     done
-    [ "$wbad" = 0 ] && ok "words of $nw certify programs are their lines' split as numbers, the library's functions and the sum lines no other word names left out" || bad "words: $wbad of $nw differ from the split"
+    [ "$wbad" = 0 ] && ok "words of $nw certify programs are their lines' split as numbers, the library's functions, the prim lines and the sum and ty lines nothing printed names left out" || bad "words: $wbad of $nw differ from the split"
 else
     echo "  SKIP  words parity: no python3"
 fi
