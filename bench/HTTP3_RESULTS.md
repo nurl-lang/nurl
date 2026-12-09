@@ -1,6 +1,6 @@
 # NURL HTTP/3-server peer-comparison
 
-Generated `2026-11-07T06:20:43Z` by `bench/run_http3.sh`. **Do not edit by hand** — the next run overwrites it.
+Generated `2026-12-09T03:39:49Z` by `bench/run_http3.sh`. **Do not edit by hand** — the next run overwrites it.
 
 The HTTP/3 companion of [`HTTP_RESULTS.md`](HTTP_RESULTS.md) (HTTP/1.1) and [`HTTP2_RESULTS.md`](HTTP2_RESULTS.md) (HTTP/2), which stay as they are. Each implementation terminates QUIC (RFC 9000/9001/9002) on a UDP socket, speaks HTTP/3 (RFC 9114 + QPACK, RFC 9204) and answers every request on every stream with the same 14-byte `Hello, World!\n` body (`text/plain`), over a self-signed EC (P-256) certificate the generator accepts without verification.
 
@@ -13,13 +13,13 @@ The NURL server is `bench/http_server.nu` **unchanged from the HTTP/1.1 and HTTP
 | Item | Value |
 |---|---|
 | Host | `GitHub Actions ubuntu-latest runner` |
-| Kernel | `Linux 7.0.0-1019-azure x86_64` |
+| Kernel | `Linux 7.0.0-1020-azure x86_64` |
 | CPU | AMD EPYC 9V74 80-Core Processor (4 logical cores) |
-| Memory | 16366640 KiB |
-| Commit | `5ab35366b67fb4619867e1a648b2b02711a093b3` |
-| CI run | https://github.com/nurl-lang/nurl/actions/runs/42345995298 |
-| NURL | `v0.90.0` |
-| Rust | rustc 1.99.1 (58cf8f9c3 2026-10-13) |
+| Memory | 16366632 KiB |
+| Commit | `a098bece1dcf9a36ad8d9801f4dc80cf2523a2a8` |
+| CI run | https://github.com/nurl-lang/nurl/actions/runs/48221469568 |
+| NURL | `v0.99.0-32-ga098bece1` |
+| Rust | rustc 1.100.1 (20ddd0171 2026-11-25) |
 | Load generator | h2load nghttp2/1.70.0 (docker nghttp2-h3) |
 
 | Setting | Value |
@@ -33,14 +33,14 @@ The NURL server is `bench/http_server.nu` **unchanged from the HTTP/1.1 and HTTP
 
 |              | Server  | 1 x 1 | 1 x 10 | 1 x 100 | 10 x 1 | 10 x 10 | 50 x 1 | 50 x 10 |
 |--------------|---------|--------:|--------:|--------:|--------:|--------:|--------:|--------:|
-| **req/s**    | NURL    | **22 194** | **113 664** | **235 862** | **60 200** | **196 601** | **58 264** | **193 952** |
-|              | Rust    | 51 | 35 230 | 84 137 | 405 | 52 799 | 1 920 | 24 130 |
-| **p50 (ms)** | NURL    | **0.04** | **0.08** | 0.31‡ | **0.15** | 0.50 | **0.84** | **2.56** |
-|              | Rust    | 26.32 | 0.26 | 0.84‡ | 26.19 | **0.28** | 26.26 | 26.13 |
-| **p99 (ms)** | NURL    | **0.07** | **0.12** | 0.49‡ | **0.25** | **0.82** | **1.29** | **3.54** |
-|              | Rust    | 26.57 | 0.68 | 1.75‡ | 27.46 | 26.06 | 27.24 | 27.46 |
+| **req/s**    | NURL    | **21 680** | **116 753** | **241 723** | **58 758** | **195 833** | **59 993** | **191 972** |
+|              | Rust    | 50 | 35 082 | 83 954 | 402 | 49 657 | 1 920 | 22 871 |
+| **p50 (ms)** | NURL    | **0.04** | **0.08** | 0.31‡ | **0.16** | 0.50 | **0.80** | **2.54** |
+|              | Rust    | 26.32 | 0.26 | 0.84‡ | 26.08 | **0.29** | 26.29 | 26.24 |
+| **p99 (ms)** | NURL    | **0.07** | **0.12** | 0.49‡ | **0.29** | **0.82** | **1.18** | **4.16** |
+|              | Rust    | 26.57 | 0.67 | 1.74‡ | 27.47 | 26.09 | 27.24 | 27.62 |
 
-‡ closed-loop starved (NURL 1x100: ~77.8 in flight; Rust 1x100: ~73.2 in flight).
+‡ closed-loop starved (NURL 1x100: ~77.4 in flight; Rust 1x100: ~73.9 in flight).
 
 ## 2. NURL, same server and listener: HTTP/3 vs HTTP/2 (M = 1)
 
@@ -48,9 +48,9 @@ The same binary and the same host:port — QUIC over UDP for HTTP/3, TLS over TC
 
 | C | HTTP/3 req/s | HTTP/2 req/s | HTTP/3 / HTTP/2 | HTTP/3 p50 (ms) | HTTP/2 p50 (ms) |
 |--:|-----------:|-----------:|---------------:|----------------:|----------------:|
-| 1 | 22 194 | 1 000 | 22.19x | 0.04 | 0.05 |
-| 10 | 60 200 | 10 000 | 6.02x | 0.15 | 0.15 |
-| 50 | 58 264 | 35 152 | 1.66x | 0.84 | 0.72 |
+| 1 | 21 680 | 1 000 | 21.68x | 0.04 | 0.04 |
+| 10 | 58 758 | 10 000 | 5.88x | 0.16 | 0.15 |
+| 50 | 59 993 | 34 628 | 1.73x | 0.80 | 0.73 |
 
 ## 3. Connection setup rate
 
@@ -58,9 +58,9 @@ The same binary and the same host:port — QUIC over UDP for HTTP/3, TLS over TC
 
 | Server | Protocol | conn/s |
 |---|---|------:|
-| NURL | HTTP/3 (QUIC) | 1 355 |
-| NURL | HTTP/2 (TLS+TCP) | 1 206 |
-| Rust | HTTP/3 (QUIC) | 1 170 |
+| NURL | HTTP/3 (QUIC) | 1 336 |
+| NURL | HTTP/2 (TLS+TCP) | 1 201 |
+| Rust | HTTP/3 (QUIC) | 1 156 |
 
 (Best per column in **bold**; latency winners are chosen only among non-starved cells. ‡ = closed-loop starved. `n/a` = tool absent; `FAIL` = the server did not complete that cell.)
 
