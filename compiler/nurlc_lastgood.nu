@@ -107693,6 +107693,23 @@ unsafe @ __note_ioh_params i syms s fname → v {
         } {}
         ^
     } {}
+    // `r` and digits is how the compiler spells its own values in the
+    // code it writes (`%r24`), and a type is spelled with the same `%`:
+    // the passes that rewrite that code by spelling (the late flag fold,
+    // a versioned loop's copy) took the type for the value, and LLVM
+    // rejected the module.
+    : i nl ( nurl_str_len name )
+    : ( Slice u ) name_v ( slice_of_str name )
+    ? & > nl 1 == ( slice_byte name_v 0 ) 114 {
+        : ~ i j 1
+        ~ & < j nl & >= ( slice_byte name_v j ) 48 <= ( slice_byte name_v j ) 57 { = j + j 1 }
+        ? == j nl {
+            ( err_pos lex line col ( nurl_str_cat
+            ( nurl_str_cat3 what ` name '` name )
+            ( nurl_str_cat4 `' is 'r' and digits, which is how the compiler names its own values in the code it writes ('%` name `'), and a type there is written with the same '%': the two would be read as one. Rename it: 'R` ( nurl_str_cat4 ( nurl_str_slice name 1 - nl 1 ) `' or '` name `_t' is a name of your own.` ) ) ) )
+            ^
+        } {}
+    } {}
     : ~ s lead ``
     : ~ s rest ( nurl_str_cat name `` )
     ~ != 0 ( nurl_str_starts rest `_` ) {
@@ -127302,6 +127319,7 @@ unsafe @ __dce_print_range i from i to → v {
 : ~ i g_rv_ic 0  // symtab: an invariant → its value ahead of the loop
 : ~ i g_rv_lc 0  // symtab: a Vec → its length ahead of the loop
 : ~ i g_rv_rn 0  // symtab: a loop register or label → its copy's name
+: ~ i g_rv_tyn 0  // symtab: the module's named types (`%T = type`), by name without `%` (__types_first)
 : ~ i g_rv_blk 0  // symtab: a body block's label → its index
 : ~ i g_rv_ax 0  // symtab: an access's line → its index register
 : ~ i g_rv_al 0  // symtab: an access's line → its Vec's length ahead of the loop
@@ -128067,6 +128085,7 @@ unsafe @ __dce_print_range i from i to → v {
             : s lab ( nurl_str_slice ln 0 - ( strlen ln ) 1 )
             : s pl ( nurl_str_cat `%` lab )
             ? ! ( __rv_nx_within fv nx pl - k 1 g_rv_be ) { ^ F } {}
+            ? ( __rv_is_type lab ) { ^ F } {}
             ( nurl_sym_def g_rv_rn pl ( nurl_str_cat3 `%` lab `.rv` ) )
             ? >= j g_rv_bs {
                 ( nurl_sym_def g_rv_blk lab ( nurl_str_int ( vec_len [i] bst ) ) )
@@ -128076,6 +128095,7 @@ unsafe @ __dce_print_range i from i to → v {
             : s dv ( __rv_def ln )
             ? > ( strlen dv ) 0 {
                 ? ! ( __rv_nx_within fv nx dv - k 1 g_rv_be ) { ^ F } {}
+                ? ( __rv_is_type ( nurl_str_slice dv 1 - ( strlen dv ) 1 ) ) { ^ F } {}
                 ( nurl_sym_def g_rv_rn dv ( __rv_fresh ) )
             } {
                 : s sp ( __rv_store_ptr ln )
@@ -128161,6 +128181,16 @@ unsafe @ __dce_print_range i from i to → v {
         = j + j 1
     }
     ^ > nacc 0
+}
+
+// Is `%nm` also a named type of the module? The copy renames each name
+// its loop defines wherever the name is spelled, and a type is spelled
+// the same way: a struct of the program's own named `r24`, read in a loop
+// that defines the register `%r24`, had its type renamed in the copy,
+// which LLVM rejected. Such a loop is not copied.
+@ __rv_is_type s nm → b {
+    ? == 0 g_rv_tyn { ^ F } {}
+    ^ >= ( nurl_sym_int g_rv_tyn nm ) 0
 }
 
 // The tables a loop's analysis fills, fresh.
@@ -131211,7 +131241,11 @@ unsafe @ __types_first s mod i mlen → v {
         }
     }
     = n + n nl
-    ? == n 0 { ( nurl_free # s lst ) ^ } {}
+    ? == n 0 {
+        ( nurl_free # s lst )
+        ? != 0 g_rv_tyn { ( nurl_sym_free g_rv_tyn ) = g_rv_tyn 0 } {}
+        ^
+    } {}
     = g_tf_st # i # s ( nurl_zalloc * n 8 )
     = g_tf_en # i # s ( nurl_zalloc * n 8 )
     = g_tf_body # i # s ( nurl_zalloc * n 8 )
@@ -131268,7 +131302,9 @@ unsafe @ __types_first s mod i mlen → v {
     ( nurl_free # s g_tf_en )
     ( nurl_free # s g_tf_body )
     ( nurl_free # s g_tf_state )
-    ( nurl_sym_free g_tf_map )
+    // (The names stay for the loops the writer copies: __rv_is_type.)
+    ? != 0 g_rv_tyn { ( nurl_sym_free g_rv_tyn ) } {}
+    = g_rv_tyn g_tf_map
     = g_tf_st 0 = g_tf_en 0 = g_tf_body 0 = g_tf_state 0 = g_tf_map 0 = g_tf_out 0
 }
 

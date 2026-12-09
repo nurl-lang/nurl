@@ -22,7 +22,8 @@
 #  returns in range — and a loop that shrinks its Vec as it goes is copied
 #  and still stops at the first index past the new end. A function of the
 #  program's own named `vec_at_loc__w` is no Vec access: its loop is not
-#  copied.
+#  copied; nor is a loop with a label that a struct of the program's own
+#  is named like (`loop_body_2`).
 #
 #  Exit 0 iff every assertion holds.
 # ============================================================
@@ -197,6 +198,45 @@ elif build "$WORK/o.ll" "$WORK/own"; then
 else
     bad "the program with vec_at_loc__w builds" "$(tail -3 "$WORK/build.log")"
 fi
+
+# A struct of the program's own named like one of the loop's labels,
+# `loop_body_N`, read in that loop: the copy renames the loop's labels
+# and registers wherever they are spelled, and the type `%loop_body_N` is
+# spelled the same way, so such a loop is not copied. N runs over a
+# range, and at least one N must be a label of the loop, or the check
+# proves nothing. (A type named like a register, `r24`, is refused:
+# diag_type_named_like_a_register.nu.)
+hit=0; badn=""
+for N in $(seq 1 12); do
+    cat > "$WORK/ln.nu" <<NU
+\$ \`stdlib/core/vec.nu\`
+: loop_body_$N { i a i b }
+
+@ f ( Vec i ) v i n → i {
+    : ~ i k 0
+    : ~ i s 0
+    ~ < k n { : loop_body_$N w @ loop_body_$N { ( vec_at [i] v k ) 2 } = s + s . w a = k + k 1 }
+    ^ s
+}
+
+@ main → i {
+    : ( Vec i ) v ( vec_new [i] )
+    ( vec_push [i] v 1 )
+    ( nurl_println ( nurl_str_int ( f v 1 ) ) )
+    ^ 0
+}
+NU
+    (cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" "$WORK/ln.nu") > "$WORK/ln.ll" 2> /dev/null || { badn="$badn $N(nurlc)"; continue; }
+    fn "$WORK/ln.ll" f > "$WORK/ln_f.ll"
+    if grep -qE "^loop_body_$N:$" "$WORK/ln_f.ll"; then
+        hit=$((hit + 1))
+        [ "$(cnt "$WORK/ln_f.ll" '\.rvg:$')" = 0 ] || badn="$badn $N(copied)"
+    fi
+    # shellcheck disable=SC2086  # (a flag list)
+    "$CLANG" -c $OPAQUE_FLAGS -Wno-override-module "$WORK/ln.ll" -o "$WORK/ln.o" > /dev/null 2>&1 || badn="$badn $N(clang)"
+done
+if [ "$hit" -eq 0 ]; then bad "a struct named like a label of the loop" "no N in 1..12 is such a label"
+else eq "a struct named like a label of the loop: no copy, the IR verifies" "${badn:-none}" none; fi
 
 [ "$fails" -eq 0 ] && { echo "vec_range_version_ir: all checks hold"; exit 0; }
 echo "vec_range_version_ir: $fails check(s) failed"
