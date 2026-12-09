@@ -12080,10 +12080,18 @@ NURL_TLS_WRAP void nurl_vec_drop_range_dtor(void *data, long long from, long lon
  * another slice — leaked when its element panicked, review of github#2697.) */
 NURL_TLS_WRAP void nurl_slice_drop_dtor(void *data, long long n,
                                         void (*elem_drop)(void*), long long elem_size) {
-    if (!data || n <= 0 || !elem_drop || elem_size <= 0) return;
+    /* (A zero-size element's drop runs too, once per element, at the one
+     * address they share — as the loop this replaced ran it; returning on
+     * size 0 skipped a fieldless type's `% Drop`, review of github#2697.
+     * Its buffer may be NULL: nothing is read through it.) */
+    if (n <= 0 || !elem_drop || elem_size < 0 || (!data && elem_size > 0)) return;
     if (__builtin_expect(NURL_TLS_LD(long long, nurl__jrnl_active) != 0, 0)) {
         nurl__jrnl_forget_slow(data);
         nurl__vec_drain_run(NULL, (char*)data, 0, n, elem_drop, elem_size, NULL, data);
+        return;
+    }
+    if (elem_size == 0) {
+        for (long long i = 0; i < n; i++) elem_drop(data);
         return;
     }
     nurl_vec_drop_range(data, 0, n, elem_drop, elem_size);
@@ -12144,7 +12152,11 @@ void nurl_vec_drop_range_dtor(void *data, long long from, long long to,
 }
 void nurl_slice_drop_dtor(void *data, long long n,
                           void (*elem_drop)(void*), long long elem_size) {
-    if (!data || n <= 0 || !elem_drop || elem_size <= 0) return;
+    if (n <= 0 || !elem_drop || elem_size < 0 || (!data && elem_size > 0)) return;
+    if (elem_size == 0) {
+        for (long long i = 0; i < n; i++) elem_drop(data);
+        return;
+    }
     nurl_vec_drop_range(data, 0, n, elem_drop, elem_size);
 }
 void nurl_vec_move_drop_dtor(const void *a, long long na, const void *b, long long nb,

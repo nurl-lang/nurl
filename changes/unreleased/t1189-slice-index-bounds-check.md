@@ -94,7 +94,11 @@
   the value a name (or a field read of a name) gives may run code of the
   program's own: a borrowed one is copied in, and copying a handle runs
   its own `_clone`, the program's or a package's code, which may panic.
-  This holds for a struct literal's fields too (probes
+  This holds for a struct literal's fields too. A struct literal's field
+  named by a binding is journaled too on the runs the literal copied the
+  binding's value (`@ P { s . xs k }`, `s` a borrowed String, leaked the
+  copy); a value moved in stays its binding's until the `}` (probes
+  `tools/fuzz/holes/struct_literal_field_copied_from_a_borrowed_name_before_a_checked_read_under_recover_runs_clean.nu`,
   `tools/fuzz/holes/literal_element_copied_through_a_handle_clone_that_panics_under_recover_runs_clean.nu`,
   `tools/fuzz/holes/slice_literal_element_made_before_a_checked_read_under_recover_runs_clean.nu`).
 - **A slice literal's element read out of a call's slice is copied
@@ -168,11 +172,16 @@
   destructor again and leaked the new element (already so on main). And
   it released it as a slice of one, which under `recover` ended the whole
   slice's registration at slot 0, so a later panic leaked the other
-  elements. A read out of a
+  elements. A store into a slice of closures now releases the
+  environment of the closure it replaces; it was overwritten and leaked
+  (already so on main). A slice of a zero-size type with a `% Drop`
+  runs that drop once per element, as the plain loop did. A read out of a
   call's slice, a store into one, and a failed index check on one now
   show the destructors the slice's release runs to the borrow check, as
   a struct temporary's release does. A slice of elements that run no
   destructor of the program's own is released by the same loop as before
   (probes
   `tools/fuzz/holes/slice_element_destructor_panics_under_recover_runs_clean.nu`,
-  `tools/fuzz/holes/nested_slice_element_destructor_panics_under_recover_runs_clean.nu`).
+  `tools/fuzz/holes/nested_slice_element_destructor_panics_under_recover_runs_clean.nu`,
+  `tools/fuzz/holes/slice_of_closures_element_store_releases_the_replaced_env_runs_clean.nu`,
+  `tools/fuzz/holes/slice_of_zero_size_elements_with_a_drop_drops_each_runs_clean.nu`).

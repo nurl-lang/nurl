@@ -35646,6 +35646,7 @@ unsafe @ __clo_copied_set s v → v { = g_clo_copied_val ( nurl_str_cat v `` ) }
     ( nurl_print ` ` ) ( nurl_print val ) ( nurl_print `, 1\n` )
     ( nurl_print `  ` ) ( nurl_print cl ) ( nurl_print ` = call i8* @nurl_closure_own_copy(i8* ` )
     ( nurl_print env ) ( nurl_print `)\n` )
+    ( nurl_sym_def g_impl_name_syms `fldcopy##` `true` )
     ( nurl_print `  ` ) ( nurl_print out ) ( nurl_print ` = insertvalue ` ) ( nurl_print ll )
     ( nurl_print ` ` ) ( nurl_print val ) ( nurl_print `, i8* ` ) ( nurl_print cl ) ( nurl_print `, 1\n` )
     ^ out
@@ -55305,7 +55306,10 @@ unsafe @ __slice_len_comma s t → b {
 // it, `` where the slice owns no elements)…
 @ mem_slice_slot_old i cg s elem s gep → s {
     : s ell ( nurl_llty elem )
-    ? ! ( __slice_owns_elems ell ) { ^ ( nurl_str_cat `` `` ) } {}
+    // (A slice of closures owns their envs, nurl_closure_slice_drop: the
+    // one a store replaces is released too. Overwritten, it was nobody's —
+    // a leak older than the release below, review of github#2697.)
+    ? ! | ( __is_closure_ty elem ) ( __slice_owns_elems ell ) { ^ ( nurl_str_cat `` `` ) } {}
     : s ov ( nurl_cg_reg cg )
     ( nurl_print ( __wide_load_ir ov ell gep ) )
     ^ ov
@@ -55320,6 +55324,12 @@ unsafe @ __slice_len_comma s t → b {
 @ mem_slice_slot_drop_old i cg s elem s ov → v {
     ? == 0 ( nurl_str_len ov ) { ^ v } {}
     : s ell ( nurl_llty elem )
+    ? ( __is_closure_ty elem ) {
+        : s env ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print env ) ( nurl_print ` = extractvalue ` ) ( nurl_print ell ) ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `, 1\n` )
+        ( nurl_print `  call void @nurl_closure_drop(i8* ` ) ( nurl_print env ) ( nurl_print `)` ) ( emit_dbg_eol )
+        ^ v
+    } {}
     ( __handle_drop_ensure ell )
     ( __dropifv_request ell )
     ( nurl_print `  call void @__dropifv_` ) ( nurl_print ( __drop_mangle ell ) ) ( nurl_print `(i1 true, ` )
@@ -62408,11 +62418,11 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 // while the literal's later fields are evaluated: its slot, with its type's
 // thunk, or a closure's env (`j|slot`, ended by mem_drop_arg_temps); "" for
 // a value that owns nothing the journal can release.
-@ __agg_field_journal i cg s fty s fval → s {
+@ __agg_field_journal i cg s fty s fval s cond → s {
     ? ( __is_closure_llty fty ) {
-        : s env ( nurl_cg_reg cg )
-        ( nurl_print `  ` ) ( nurl_print env ) ( nurl_print ` = extractvalue ` ) ( nurl_print fty ) ( nurl_print ` ` ) ( nurl_print fval ) ( nurl_print `, 1\n` )
-        ^ ( mem_journal_push_cloenv cg env )
+        : s env0 ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print env0 ) ( nurl_print ` = extractvalue ` ) ( nurl_print fty ) ( nurl_print ` ` ) ( nurl_print fval ) ( nurl_print `, 1\n` )
+        ^ ( mem_journal_push_cloenv cg ( __jcond_ptr cg cond env0 ) )
     } {}
     // (A slice the literal made, `[i | 9]`, by its buffer, as a slice
     // binding is (mem_journal_push_slice_buf): `p|buffer`, ended by
@@ -62423,13 +62433,23 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         ( nurl_print `  ` ) ( nurl_print dp ) ( nurl_print ` = extractvalue ` ) ( nurl_print fty ) ( nurl_print ` ` ) ( nurl_print fval ) ( nurl_print `, 0\n` )
         : s raw ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print raw ) ( nurl_print ` = bitcast ` ) ( nurl_print ( nurl_str_slice fty 2 - tylen 9 ) ) ( nurl_print ` ` ) ( nurl_print dp ) ( nurl_print ` to i8*\n` )
-        ( mem_journal_push_slice_buf cg fty fval raw )
-        ^ ( nurl_str_cat `p|` raw )
+        : s rawc ( __jcond_ptr cg cond raw )
+        ( mem_journal_push_slice_buf cg fty fval rawc )
+        ^ ( nurl_str_cat `p|` rawc )
     } {}
     ? ! | ( __is_handle_ty fty ) ( __type_needs_drop fty g_root_syms ) { ^ ( nurl_str_cat `` `` ) } {}
     : s fnv ( __jthunk_of fty )
     ? == 0 ( nurl_str_len fnv ) { ^ ( nurl_str_cat `` `` ) } {}
-    ^ ( mem_journal_push_temp_fn cg fty fval `true` fnv )
+    ^ ( mem_journal_push_temp_fn cg fty fval cond fnv )
+}
+
+// `p` where `cond` holds, null where it does not: a pointer journaled on
+// the runs a value is the journal's to release (`true`: always).
+@ __jcond_ptr i cg s cond s p → s {
+    ? ( seq cond `true` ) { ^ ( nurl_str_cat p `` ) } {}
+    : s r ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print r ) ( nurl_print ` = select i1 ` ) ( nurl_print cond ) ( nurl_print `, i8* ` ) ( nurl_print p ) ( nurl_print `, i8* null\n` )
+    ^ r
 }
 
 // The fields a literal made and has not journaled yet (`fty\tfval\n`
@@ -62444,7 +62464,12 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         : s e ( nurl_str_slice rest 0 nl )
         = rest ( nurl_str_slice rest + nl 1 - - ( nurl_str_len rest ) nl 1 )
         : i t ( nurl_str_find e `\t` )
-        : s w ( __agg_field_journal cg ( nurl_str_slice e 0 t ) ( nurl_str_slice e + t 1 - - ( nurl_str_len e ) t 1 ) )
+        : s fv0 ( nurl_str_slice e + t 1 - - ( nurl_str_len e ) t 1 )
+        // (`fval\tcond` where the field is the literal's on some runs only.)
+        : i t2 ( nurl_str_find fv0 `\t` )
+        : s fv ? < t2 0 ( nurl_str_cat fv0 `` ) ( nurl_str_slice fv0 0 t2 )
+        : s fc ? < t2 0 ( nurl_str_cat `true` `` ) ( nurl_str_slice fv0 + t2 1 - - ( nurl_str_len fv0 ) t2 1 )
+        : s w ( __agg_field_journal cg ( nurl_str_slice e 0 t ) fv fc )
         ? != 0 ( nurl_str_len w ) { = out ? == 0 ( nurl_str_len out ) w ( nurl_str_cat3 out ` ` w ) } {}
     }
     ^ out
@@ -93710,6 +93735,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             } {}
         } {}
         : ~ s fval ( gen_expr lex syms cg )
+        ( nurl_sym_def g_impl_name_syms `fldcopy##` `` )
         // (An owned slice binding moved into a literal that leaves — returned,
         // or nested in one — hands its buffer to the field: its slot is left
         // empty once the field has read it, so the scope's release frees
@@ -95289,9 +95315,15 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // kept lent as it is (`__lm_l`). Left out, a String cloned out of a
         // call's slice leaked when a later field's index check panicked —
         // AGORA-1189, review of github#2697.)
-        ? & & & != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RBRACE ! ( seq actual_fval `zeroinitializer` ) | | | | == fld_first_tt TT_LPAREN == fld_first_tt TT_AT == fld_first_tt TT_BACKSLASH == fld_first_tt TT_DOT == fld_first_tt TT_LBRACK {
+        // (…and a binding's value the literal copied, on the runs it copied
+        // it (`fldcopy##`, mem_emit_clone_on): left out, `@ P { s . xs k }` with `s` a
+        // borrowed String leaked the copy when the index check panicked. One
+        // moved in stays its binding's until the `}`, and is not journaled
+        // twice. Review of github#2697.)
+        : s __fj_c ? ( is_ident_tok fld_first_tt ) ( nurl_sym_get g_impl_name_syms `fldcopy##` ) ( nurl_str_cat `true` `` )
+        ? & & & != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RBRACE ! ( seq actual_fval `zeroinitializer` ) | | | | | == fld_first_tt TT_LPAREN == fld_first_tt TT_AT == fld_first_tt TT_BACKSLASH == fld_first_tt TT_DOT == fld_first_tt TT_LBRACK & ( is_ident_tok fld_first_tt ) != 0 ( nurl_str_len __fj_c ) {
             ? ! ( seq __lm_l `1` ) {
-                = __fj_pend ( nurl_str_cat4 __fj_pend actual_fty `\t` ( nurl_str_cat actual_fval `\n` ) )
+                = __fj_pend ( nurl_str_cat4 __fj_pend actual_fty `\t` ( nurl_str_cat4 actual_fval `\t` __fj_c `\n` ) )
             } {}
         } {}
         = idx + idx 1
@@ -121537,6 +121569,10 @@ unsafe @ __jpb_note i cg s up → v {
                 ( __nc_copy_die ( nurl_sym_get g_root_syms `__fn_self_name__` ) ty )
             } {} } {} }
     : s cond ( mem_lent_reg cg cond0 )
+    // (The condition the copy was made on, `fldcopy##`: a struct literal's
+    // field named by a binding is the literal's own where it was copied,
+    // and journaled on those runs — __fj_pend, review of github#2697.)
+    ( nurl_sym_def g_impl_name_syms `fldcopy##` cond )
     // An option / result: copy the side its tag says is there.
     ? != 0 ( nurl_str_starts ty `{ i1, ` ) { ^ ( mem_emit_cloneif_wrap cg ty val cond ) } {}
     : s m ( __drop_mangle ty )
