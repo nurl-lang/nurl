@@ -293,6 +293,9 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
     | assignVar hw hs =>
       simp only [asgOps, ho, Bool.false_eq_true, ite_false] at hs
       exact ⟨_, hw, hs⟩
+  | push =>
+    intro Γ A C KA KC he; cases he with
+    | push hw hs => exact ⟨_, hw, hs⟩
 
 /-- **The emitted embedding is sound**: every lowering of the body that ends
     normally has a walk of the graph, from where the body starts to where it

@@ -606,6 +606,8 @@ theorem SK.ofStmt_sound {regs : Var → List Var} :
     obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
     obtain ⟨h1, h2⟩ := ih hs
     exact ⟨by simp [SK.stmt, h1], h2⟩
+  | push x y =>
+    intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
   | _ => intro k h; simp [SK.ofStmt] at h
 
 /-! ### From `D.ShadowEmb` -/
@@ -921,6 +923,9 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
     case assignVar =>
       obtain ⟨hw, hs⟩ := chunkB_sound h
       exact .assignVar hw hs
+    case push =>
+      obtain ⟨hw, hs⟩ := chunkB_sound h
+      exact .push hw hs
 
 
 /-- **The check is sound**: positions it accepts embed the body. -/

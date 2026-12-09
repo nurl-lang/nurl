@@ -114,6 +114,7 @@ def SK.vars : SK → List Var
   | .assignExpr x _ => [x]
   | .assignVar x y => [x, y]
   | .loop s => s.vars
+  | .push x y => [x, y]
 
 
 /-- A call or a destructor is in flight only where execution is, and a
@@ -137,6 +138,7 @@ def SK.WF : SK → Prop
   | .assignExpr _ _ => True
   | .assignVar _ _ => True
   | .loop s => s.noMid
+  | .push _ _ => True
 
 theorem SK.WF.of_noMid {s : SK} (h : s.noMid) : s.WF := by
   induction s with
@@ -171,6 +173,8 @@ def SK.Calls (P : Prog) (R : List Var) (own : Var → Bool) : SK → Prop
   | .assignExpr x _ => own x = false
   | .assignVar x y => x ≠ y ∧ own x = own y
   | .loop s => s.Calls P R own
+  -- the element owns nothing: it is copied in, no slot is emptied
+  | .push _ y => own y = false
 
 /-- The call in flight: its result binding, callee, start store and inside. -/
 def SK.call? : SK → Option (Var × Fn × Mem × Stmt)
@@ -308,6 +312,9 @@ inductive LowK (P : Prog) (own : Var → Bool) (rv : Var → Option Var) :
       LowK P own rv (.assignVar x y) none [.drop x, .off x, .copy x y, .off y]
   /-- a borrow copied into a borrowing slot -/
   | assignVarB {x y : Var} : own x = false → LowK P own rv (.assignVar x y) none []
+  /-- a push of an element that owns nothing: the `Vec`'s block stays its
+      owner's, only what it holds grows -/
+  | push {x y : Var} : LowK P own rv (.push x y) none []
 
 /-- The slot `y` is an owning slot: its own bit is set, whether or not it
     holds a value now (an owner moved out keeps it). -/
@@ -821,6 +828,67 @@ theorem assignExpr_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : V
       obtain ⟨hr', hj', ho'⟩ := relK_set_unowned hr hj ho hx hsl hox _
       exact .inr ⟨.skip, rfl, trivial, trivial, fun _ h => (List.not_mem_nil h).elim, [], st, ownMap,
         fun _ p2 h2 => by cases h2; exact .assignExpr, rfl, hr', hj', ho'⟩
+
+/-- **An owning slot given a new value in place** (a push into its `Vec`):
+    every slot owns exactly when it did and keeps its own bit, so the frame
+    relates to the same D state, the slot's block now standing for its new
+    value (`frameRelR_reown`); the journal and the own bits stay. -/
+theorem relK_reval {own : Var → Bool} {S R : List Var} {m m' : Mem} {st : D.JState}
+    {ownMap : Nat → List Nat} (hr : FrameRelR S R m st ownMap) (hj : JReg S m st)
+    (ho : OwnAgree own S m) {x : Var} {v v' : Val}
+    (hx : m.st x = some ⟨true, some v⟩) (hx' : m'.st x = some ⟨true, some v'⟩)
+    (hz : ∀ z, z ≠ x → m'.st z = m.st z) (hh : HeapOK m') :
+    ∃ ownMap', FrameRelR S R m' st ownMap' ∧ JReg S m' st ∧ OwnAgree own S m' := by
+  have hown : ∀ z ∈ S, Owns m z ↔ Owns m' z := by
+    intro z _
+    by_cases hzx : z = x
+    · subst hzx; exact ⟨fun _ => ⟨v', hx'⟩, fun _ => ⟨v, hx⟩⟩
+    · simp only [Owns, hz z hzx]
+  obtain ⟨ow', hr'⟩ := frameRelR_reown hr hown hh
+  refine ⟨ow', hr', hj.of_ownBit (fun z _ => ?_) rfl, fun z hz' sl h => ?_⟩
+  · by_cases hzx : z = x
+    · subst hzx; exact ⟨fun _ => ⟨some v, hx⟩, fun _ => ⟨some v', hx'⟩⟩
+    · simp only [OwnBit, hz z hzx]
+  · by_cases hzx : z = x
+    · subst hzx; rw [hx'] at h; cases h; simpa using ho z hz' _ hx
+    · rw [hz z hzx] at h; exact ho z hz' sl h
+
+/-- The step of a push of an element that owns nothing: it runs no
+    operation; the `Vec`'s slot keeps its block, which now holds one more
+    element, perhaps in a new buffer (`pushRealloc`). -/
+theorem push_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var → Option Var}
+    {x y : Var} {m m' : Mem} {s' : Stmt} {st : D.JState} {ownMap : Nat → List Nat}
+    (h : Step P m (SK.push x y).stmt (.ok m' s')) (hwf : (SK.push x y).WF)
+    (hcl : (SK.push x y).Calls P R own) (hS : ∀ z ∈ (SK.push x y).vars, z ∈ S)
+    (hlt : ∀ y ∈ S, y < m.nv) (hh : HeapOK m') (hr : RelK own S R (.push x y) m st ownMap) :
+    DeadX s' ∨ ∃ s2 : SK, s2.stmt = s' ∧ s2.WF ∧ s2.Calls P R own ∧ (∀ z ∈ s2.vars, z ∈ S) ∧
+      ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 →
+        LowK P own rv (.push x y) o (ops ++ p2)) ∧
+        runJOps ops st = some st' ∧ RelK own S R s2 m' st' ownMap' := by
+  have hy : y ∈ S := hS y (by simp [SK.vars])
+  obtain ⟨hr, hj, ho⟩ : FrameRelR S R m st ownMap ∧ JReg S m st ∧ OwnAgree own S m := hr
+  have hoy : own y = false := hcl
+  have htake : ∀ {w : Val} {m1 : Mem}, TakeVal m y w m1 → m1 = m := by
+    intro w m1 ht
+    cases ht with
+    | own hsl =>
+      have h1 := (ho y hy _ hsl).trans hoy
+      simp at h1
+    | bor _ _ => rfl
+  cases h with
+  | reap hs _ _ => exact .inr (reap_low hwf hs hcl hS hlt hr hj ho)
+  | push ht hx _ _ =>
+    obtain rfl := htake ht
+    obtain ⟨ow', hr', hj', ho'⟩ := relK_reval hr hj ho hx (by simp [Mem.set]; exact rfl)
+      (fun z hz => by simp [Mem.set, upd_ne _ _ hz]) hh
+    exact .inr ⟨.skip, rfl, trivial, trivial, fun _ h => (List.not_mem_nil h).elim, [], st, ow',
+      fun _ p2 h2 => by cases h2; exact .push, rfl, hr', hj', ho'⟩
+  | pushRealloc ht hx _ _ =>
+    obtain rfl := htake ht
+    obtain ⟨ow', hr', hj', ho'⟩ := relK_reval hr hj ho hx (by simp [Mem.set]; exact rfl)
+      (fun z hz => by simp [Mem.set, upd_ne _ _ hz]) hh
+    exact .inr ⟨.skip, rfl, trivial, trivial, fun _ h => (List.not_mem_nil h).elim, [], st, ow',
+      fun _ p2 h2 => by cases h2; exact .push, rfl, hr', hj', ho'⟩
 
 /-- The step of an assignment from a variable: into an owning slot it drops
     what the slot held and moves the owner in (`drop x; off x; copy x y;
@@ -1477,6 +1545,9 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
   | loop =>
     intro m m' s' st ownMap h hwf hcl hS hlt hcd ht hck hnv hh hr
     exact loop_lowK h hwf hcl hS hlt hr
+  | push =>
+    intro m m' s' st ownMap h hwf hcl hS hlt hcd ht hck hnv hh hr
+    exact push_lowK h hwf hcl hS hlt hh hr
 
 /-- **A whole run of a body with calls** (`Steps0`), when it ends normally
     (at `skip`; a run that panics is not one), runs one whole way through its

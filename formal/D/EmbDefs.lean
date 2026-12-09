@@ -123,6 +123,9 @@ inductive SK where
   | assignVar (x y : Var)
   /-- `while T`: the body, again and again; only an exit leaves it -/
   | loop (body : SK)
+  /-- `vec_push x y` (AGORA-1130): an element that owns nothing appended to
+      the `Vec` `x` owns, in place: no slot comes or goes -/
+  | push (x y : Var)
 
 def SK.stmt : SK → Stmt
   | .skip => .skip
@@ -142,6 +145,7 @@ def SK.stmt : SK → Stmt
   | .assignExpr x e => .assign x (.expr e)
   | .assignVar x y => .assign x (.var y)
   | .loop s => .loop s.stmt
+  | .push x y => .push x y
 
 /-- Nothing in flight anywhere: no call, no destructor. -/
 def SK.noMid : SK → Prop
@@ -162,6 +166,7 @@ def SK.noMid : SK → Prop
   | .assignExpr _ _ => True
   | .assignVar _ _ => True
   | .loop s => s.noMid
+  | .push _ _ => True
 
 /-- The journal registration of a call's result, when the callee hands back
     an owned value. -/
@@ -224,6 +229,7 @@ def SK.ofStmt (regs : Var → List Var) : Stmt → Option SK
   | .assign x (.expr e) => some (.assignExpr x e)
   | .assign x (.var y) => some (.assignVar x y)
   | .loop s => (SK.ofStmt regs s).map .loop
+  | .push x y => some (.push x y)
   | _ => none
 
 end D.Tie
@@ -499,6 +505,9 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
   | assignVar {Γ : XS} {x y : Var} {A C : Nat × Nat} {KA KC : SZ} {q : List D.JOp} :
       Walk cfg A q C → ShRun J KA (asgOps own x y) q KC →
       EmbE J P cfg own rv Γ (.assignVar x y) A KA C KC
+  /-- a push: no slot comes or goes, the emitted operations shadow none -/
+  | push {Γ : XS} {x y : Var} {A C : Nat × Nat} {KA KC : SZ} {q : List D.JOp} :
+      Walk cfg A q C → ShRun J KA [] q KC → EmbE J P cfg own rv Γ (.push x y) A KA C KC
 
 /-- A set of slots as a number: bit `x` set for each `x` of `l`. The kernel
     tests a bit of a number in one step; it finds a member of a list by
@@ -700,6 +709,7 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
     match s with
     | .assignExpr _ _ => chunkB J cfg n A KA [] q C KC
     | .assignVar x y => chunkB J cfg n A KA (asgOps own x y) q C KC
+    | .push _ _ => chunkB J cfg n A KA [] q C KC
     | _ => false
 
 /-- The emitted embedding of a whole body, checked against the positions,

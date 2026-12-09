@@ -194,7 +194,10 @@ public import D.EmbCert
   an exit or at its end, the result's assignment (`D.Tie.SK.block`, `D.Tie.SK.exit`,
   `D.Tie.SK.assignExpr`, `D.Tie.SK.assignVar`), and a loop with no condition, left by an
   exit, which is `while T` and the control flow of a for loop (`D.Tie.SK.loop`,
-  `D.Tie.LowK.loopRound`, `D.Tie.LowK.loopX`, `D.Tie.loop_lowK`). These are forms, not every
+  `D.Tie.LowK.loopRound`, `D.Tie.LowK.loopX`, `D.Tie.loop_lowK`), and a push of an element
+  that owns nothing into a `Vec` an owning slot holds, which runs no operation: the slot keeps
+  its block, now holding one more element, maybe in a new buffer (AGORA-1130: `D.Tie.SK.push`,
+  `D.Tie.LowK.push`, `D.Tie.push_lowK` over `D.Tie.relK_reval`). These are forms, not every
   emitted body: a for loop binds its element through a view (`.view`, `.sat`) or `withElem`,
   which `SK.ofStmt` does not read yet. `D.Tie.LowK` is indexed by how a way ends, normally or by an exit
   that leaves `n` blocks besides the innermost (`D.Tie.LowK.blockX0`, `D.Tie.LowK.blockX`).

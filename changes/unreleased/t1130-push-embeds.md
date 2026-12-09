@@ -1,0 +1,11 @@
+### Changed
+
+- **Phase D places a body that pushes into a `Vec` in its graph (AGORA-1130).** A push of an element that owns nothing (`vec_push v 7`) used to stop the embedding with "SK.ofStmt does not read its body: a statement .push". D now reads it as `SK.push x y`. Its ideal lowering runs no operation: the `Vec`'s slot keeps its block, which now holds one more element, possibly in a new buffer (`pushRealloc`). nurlc's register copy of the `inout` argument is quiet in the shadow.
+  - The proof: `D.Tie.push_lowK` proves the step against A2's `push` and `pushRealloc` rules. It uses `D.Tie.relK_reval` (an owning slot given a new value in place keeps the frame, the journal and the own bits, via `frameRelR_reown` and `HeapOK` after the step), and is added to `stepK_low`, `EmbE`, `embBX` and their soundness proofs. No theorem statement was weakened and no axiom was added.
+  - `SK.Calls` requires the element to own nothing (`own y = false`). tv_embed refuses a push of an owning element ("a push of an element that owns"), since that push moves the element out of its slot.
+  - Coverage: on the certify corpus, functions placed in their graphs go from 14 to 17 of 66. `vec_push_len`'s and `view_len`'s mains now embed.
+  - The nurl-cert tests follow: the no-claim example is now `raw_strings_literal_and_fresh` (a raw text no slot holds), `vec_push_len` is a placed example, `view_len` gains a raw-text function, and the `--rebuild` swap uses a program whose main still does not embed. Drops.lean is made from the bundle's term, so a refused term swapped in under `vec_push_len` (whose main is now placed) is refused by the Drops check before Lean runs. The test asserts that now, and its Lean-refusal case uses a twin of `use_after_move_refused` that pushes through the alias, for which both terms give the same Drops.lean.
+
+### Fixed
+
+- **tv_embed: a scope node's slot sets were owned twice.** In `__te_emb`, a scope whose body cannot end normally passed `. rb k1` and `. rb k2` by value into `__te_node`, which stores them, and then returned the same vectors in its `TeR`. The ownership checker on this branch rejects this as a use after a move. It now passes copies (`__te_copy`), as the neighbouring cases already do.

@@ -325,14 +325,43 @@ EOF2
 done
 [ "$nref" = 24 ] && ok "the 24 refused programs in the subset (an Elab.lean part beside the claims' refusal) are refused" \
     || bad "the refused programs in the subset are refused:$badref"
-R="$TMP/rv"; rm -rf "$R"; cp -r "$TMP/progs/vec_push_len/vec_push_len.cert" "$R"
-cp "$TMP/progs/use_after_move_refused/use_after_move_refused.cert/Program.lean" "$R/Program.lean"
-python3 - "$R/manifest.json" "$R/Program.lean" <<'EOF2'
+# swap_term BASE: a copy of BASE's bundle with use_after_move_refused's term
+# as its Program.lean, the manifest's hash updated to match
+swap_term() {
+    R="$TMP/rv"; rm -rf "$R"; cp -r "$1" "$R"
+    cp "$TMP/progs/use_after_move_refused/use_after_move_refused.cert/Program.lean" "$R/Program.lean"
+    python3 - "$R/manifest.json" "$R/Program.lean" <<'EOF2'
 import hashlib, json, sys
 p = sys.argv[1]; m = json.load(open(p))
 m["hashes"]["program_lean"] = hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest()
 open(p, "w").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
 EOF2
+}
+# Drops.lean's slot maps and embedding records are made from the bundle's
+# term (AGORA-1127), so a term swapped under vec_push_len, whose main is
+# placed in its graph, is refused there, before Lean
+swap_term "$TMP/progs/vec_push_len/vec_push_len.cert"
+out=$("$C" verify "$R" --formal "$ROOT/formal" 2>&1); vrc=$?
+if [ "$vrc" != 0 ] && printf '%s\n' "$out" | grep -q "FAIL  Drops.lean is what the Phase D extractor makes of Program.ll, byte for byte" \
+    && printf '%s\n' "$out" | grep -q "FAIL  Lean checks Program.lean and Claims.lean: not run"; then
+    ok "a refused program's term under an embedded main: verify refuses its Drops.lean before Lean"
+else bad "a refused program's term under an embedded main: verify refuses its Drops.lean before Lean (rc $vrc)"; printf '%s\n' "$out" | sed 's/^/        /' | head -12; fi
+# the twin of use_after_move_refused that pushes through the alias: the
+# same Drops.lean for either term (main not placed, for the same reason),
+# so the swapped term reaches Lean
+mkdir -p "$TMP/twin"; cat > "$TMP/twin/alias_push.nu" <<'EOF2'
+$ `stdlib/core/vec.nu`
+
+@ main → i {
+    : ~ ( Vec i ) v ( vec_new [i] )
+    : ( Vec i ) w v
+    ( vec_push [i] w 1 )
+    ^ ( vec_len [i] w )
+}
+EOF2
+"$C" certify "$TMP/twin/alias_push.nu" "${CA[@]}" > "$TMP/twin/certify.out" 2>&1 \
+    || bad "the alias-push twin is certified: $(tail -3 "$TMP/twin/certify.out")"
+swap_term "$TMP/twin/alias_push.cert"
 out=$("$C" verify "$R" --formal "$ROOT/formal" 2>&1); vrc=$?
 # (Lean's own refusal, placed in the claims' part; not a check before Lean)
 if [ "$vrc" != 0 ] && printf '%s\n' "$out" | grep -Eq "FAIL  Lean checks Program.lean and Claims.lean: .*All\.lean:[0-9]+:[0-9]+: error" \
@@ -521,9 +550,20 @@ if "$C" verify "$P/w" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" > "$TMP
 else bad "--rebuild: a fresh bundle's term is its source's"; cat "$TMP/r.out"; fi
 fresh
 # (another program whose one function Drops.lean cannot tell from this one's
-# but by its variable count: its main, like this one's, does not embed, so
-# both say so alike, AGORA-1127)
-cp tools/ncore/certify/vec_push_len.nu "$P/other.nu"
+# but by its variable count: its main, like this one's, does not embed, and
+# for the same reason, its String's temporary handed to the push, so both
+# say so alike, AGORA-1127; one more variable, `n`)
+cat > "$P/other.nu" <<'EOF'
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+@ main → i {
+    : ( Vec String ) t ( vec_new [String] )
+    ( vec_push [String] t ( string_from `another string held in a Vec of Strings` ) )
+    : i n ( vec_len [String] t )
+    ^ n
+}
+EOF
 "$C" certify "$P/other.nu" "${CA[@]}" --out "$P/other.cert" > /dev/null 2>&1
 cp "$P/other.cert/Program.lean" "$P/w/Program.lean"
 swap_hash() {
@@ -2313,23 +2353,37 @@ emb_tamper() {  # NAME FROM TO
 }
 emb_tamper end "C := (3, 0)" "C := (1, 0)"
 emb_tamper loop_head ".while (1, 0)" ".while (3, 0)"
-if grep -q "^-- not embedded: _nurl_main: variable 1 is bound to a new value no slot of the graph makes$" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
-    && ! grep -q "drops_embedded :" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
-    && grep -q "^import D.Rename$" "$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean" \
-    && grep -q "embedded: 0/1 validated LLVM graphs have their function's body placed in them$" "$TMP/progs/vec_push_len/certify.out"; then
+# (a raw text a runtime function makes, `nurl_str_cat`'s, is bound to a new
+# value no slot of the graph is tied to: nurlc drops no raw text)
+RF="$TMP/progs/raw_strings_literal_and_fresh/raw_strings_literal_and_fresh.cert/Drops.lean"
+if grep -q "^-- not embedded: _nurl_main: variable 1 is bound to a new value no slot of the graph makes$" "$RF" \
+    && ! grep -q "drops_embedded :" "$RF" \
+    && grep -q "^import D.Rename$" "$RF" \
+    && grep -q "embedded: 0/1 validated LLVM graphs have their function's body placed in them$" "$TMP/progs/raw_strings_literal_and_fresh/certify.out"; then
     ok "Phase D: a function that cannot embed gets no embedding claim, and Drops.lean says why (AGORA-1127)"
-else bad "Phase D: vec_push_len's main has no embedding claim"; fi
+else bad "Phase D: raw_strings_literal_and_fresh's main has no embedding claim"; fi
+# (AGORA-1130) A push of an element that owns nothing (`SK.push`) runs no
+# operation of the ideal lowering: vec_push_len's main, its `vec_new` bound
+# where its value is made (AGORA-1190), is placed in its graph
+VP="$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean"
+if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$VP" && grep -q "drops_embedded :" "$VP" \
+    && grep -q "embedded: 1/1 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/vec_push_len/certify.out"; then
+    ok "Phase D: vec_push_len's main, its pushes read as SK.push, is placed in its graph (AGORA-1130)"
+else bad "Phase D: vec_push_len's main is placed in its graph"; fi
 # A binding to a view (`slice_from_vec`) is read like an expression's
 # (`SK.letView`): vlen's body is read past it, and the search stops later,
 # at its parameter's entry. A function the translation assumed (a call to a
 # library function it does not translate) is a stub, not its body, and gets
-# no record before its term is read. main's `vec_new` is bound to a
-# temporary no slot of the graph is tied to: no emitted `new` can shadow
-# its ideal one, so the pass before the body is read rules it out. (The
-# view's accepted and refused records are D/EmbCert.lean's examples: no
-# function of the corpora with a view binding embeds yet.)
+# no record before its term is read. tlen's raw text (`nurl_str_int`) is
+# bound to a new value no slot of the graph is tied to: no emitted `new` can
+# shadow its ideal one, so the pass before the body is read rules it out.
+# main's `vec_new` is bound where its value is made (AGORA-1190), and main
+# is placed in its graph. (The view's accepted and refused records are
+# D/EmbCert.lean's examples: no function of the corpora with a view binding
+# embeds yet.)
 EV="$TMP/embview"; rm -rf "$EV"; mkdir -p "$EV"
 cat > "$EV/view_len.nu" <<'EOF'
+$ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 
@@ -2343,21 +2397,27 @@ $ `stdlib/core/slice.nu`
     ^ ( slice_len [u] s )
 }
 
+@ tlen → i {
+    : s d ( nurl_str_int 42 )
+    ^ ( nurl_str_len d )
+}
+
 @ main → i {
     : ( Vec i ) v ( vec_new [i] )
-    ^ + ( vlen v ) ( llen )
+    ^ + + ( vlen v ) ( llen ) ( tlen )
 }
 EOF
 "$C" certify "$EV/view_len.nu" "${CA[@]}" > "$EV/certify.out" 2>&1; rc=$?
 "$C" verify "$EV/view_len.cert" --formal "$ROOT/formal" > "$EV/verify.out" 2>&1; vrc=$?
 ED="$EV/view_len.cert/Drops.lean"
-if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 0/3 validated LLVM graphs have their function's body placed in them$" "$EV/certify.out" \
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 1/4 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$EV/certify.out" \
     && grep -q "(.letv 2 (.view 0) " "$EV/view_len.cert/Program.lean" \
     && grep -q "^-- not embedded: __nurl_fn.vlen: the body does not end where the function returns$" "$ED" \
     && grep -q "^-- not embedded: __nurl_fn.llen: its term is a stub (def assumed)$" "$ED" \
-    && grep -q "^-- not embedded: _nurl_main: variable 1 is bound to a new value no slot of the graph makes$" "$ED" \
+    && grep -q "^-- not embedded: __nurl_fn.tlen: variable 2 is bound to a new value no slot of the graph makes$" "$ED" \
+    && grep -q "^-- embedded: _nurl_main (fn3, graph 3)$" "$ED" \
     && ! grep -q "SK.ofStmt does not read" "$ED"; then
-    ok "Phase D: a view binding is read, a stub and a new value no slot makes are ruled out before the body is read (AGORA-1127)"
+    ok "Phase D: a view binding is read, a stub and a new value no slot makes are ruled out before the body is read, main is placed (AGORA-1127)"
 else bad "Phase D: view binding, stub and slotless new (certify rc $rc, verify rc $vrc)"; grep "embedded" "$ED" "$EV/certify.out"; fi
 # A division's graph branches twice into a block that panics (by zero, and
 # the least value by -1), which the body's straight line never takes: the
