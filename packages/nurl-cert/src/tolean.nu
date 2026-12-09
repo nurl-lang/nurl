@@ -2204,12 +2204,14 @@ $ `coreir.nu`
     = . t ft_mv mv
 }
 
-// (AGORA-1190, C.Elab's newS) A fresh value bound at A2 variable `x`
-// around `rest` - or, `x` a temporary the value only passes through
-// (ft_mv) and `rest` its move into a binding Y, `(.letv Y (.var x) S)`,
-// bound at Y: `(.letv Y (.new el) S)`. nurlc's codegen makes such a value in
-// the binding's slot, and the temporary has none.
-@ __new_s TlMod m inout TlSt t i x s el s rest → String {
+// (AGORA-1190, C.Elab's newS) A fresh value, right-hand side `rhs`
+// (`.new el`; in the values mode its value, `.text [...]`), bound at A2
+// variable `x` around `rest` - or, `x` a temporary the value only passes
+// through (ft_mv) and `rest` its move into a binding Y, `(.letv Y (.var x)
+// S)`, bound at Y: `(.letv Y (rhs) S)`. nurlc's codegen makes such a value
+// in the binding's slot, and the temporary has none. Both modes bind it at
+// Y: the values term erases to the certificate's (vp_erase).
+@ __new_s TlMod m inout TlSt t i x s rhs s rest → String {
     ( __ft_build m t )
     : String xs ( __ns x )
     : ~ b hit F
@@ -2230,17 +2232,17 @@ $ `coreir.nu`
             : ~ i q 0
             ~ & same < q mn { ? != ( slice_byte r + k q ) ( slice_byte ms q ) { = same F } {} = q + q 1 }
             ? same {
-                : String o ( string_with_cap + + n ( nurl_str_len el ) 8 )
+                : String o ( string_with_cap + + n ( nurl_str_len rhs ) 4 )
                 ( string_push_window o r 0 k )
-                ( string_push_str o ` (.new ` )
-                ( string_push_str o el )
+                ( string_push_str o ` (` )
+                ( string_push_str o rhs )
                 ( string_push_str o `) ` )
                 ( string_push_window o r + k mn - - n k mn )
                 ^ o
             } {}
         } {}
     } {}
-    ^ ( __f3 `(.letv % (.new %) %)` ( string_data xs ) el rest )
+    ^ ( __f3 `(.letv % (%) %)` ( string_data xs ) rhs rest )
 }
 
 // A `: ~` cursor given a value of its own (AGORA-1009): `assign vY use vT`
@@ -3268,11 +3270,11 @@ $ `coreir.nu`
     ? | | & ( __eq f `nurl_str_cat` ) == n 2 & ( __eq f `nurl_str_cat3` ) == n 3 & ( __eq f `nurl_str_cat4` ) == n 4 {
         // a fresh string from the ones it reads: each read checked live
         = x ( __xf t x )
-        : ~ String st ? g_tl_vals ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns x ) ) rest ) ( __new_s m t x `.int` rest )
+        : ~ String st ( __new_s m t x `.new .int` rest )
         ? g_tl_vals {
             // (values, AGORA-1117: the text of its pieces, in order)
             : String parts \ ( __vtext_parts m t r off n )
-            = st ( __f3 `(.letv % (.text [%]) %)` ( string_data ( __ns x ) ) ( string_data parts ) rest )
+            = st ( __new_s m t x ( string_data ( __f1 `.text [%]` ( string_data parts ) ) ) rest )
         } {}
         : ~ i j 0
         ~ < j n {
@@ -3327,9 +3329,9 @@ $ `coreir.nu`
         // a number's digits: a fresh string, the number read first
         = x ( __xf t x )
         ? & g_tl_vals ( __isc ( __opw m t r off 3 n 0 ) ) { ^ @ !String String { F ( __u m p `the digits of a constant (values)` ) } } {}
-        ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ ( __ok ( __new_s m t x `.int` rest ) ) } {}
+        ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ ( __ok ( __new_s m t x `.new .int` rest ) ) } {}
         : i y ( __fresh t )
-        : String st ? g_tl_vals ( __f3 `(.letv % % %)` ( string_data ( __ns x ) ) ( string_data ( __f1 `(.text [.num %])` ( string_data ( __ns y ) ) ) ) rest ) ( __new_s m t x `.int` rest )
+        : String st ( __new_s m t x ? g_tl_vals ( string_data ( __f1 `.text [.num %]` ( string_data ( __ns y ) ) ) ) `.new .int` rest )
         : String o \ ( __operand0 m t ( __opw m t r off 3 n 0 ) )
         ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns y ) ) ( string_data o ) ( string_data st ) ) )
     } {}
@@ -3341,10 +3343,10 @@ $ `coreir.nu`
     ? & | ( __eq f `string_from` ) ( __eq f `nurl_strdup` ) == n 1 {
         // a fresh owned String (or raw text) copied from the text it reads
         = x ( __xf t x )
-        : ~ String st ? g_tl_vals ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns x ) ) rest ) ( __new_s m t x `.int` rest )
+        : ~ String st ( __new_s m t x `.new .int` rest )
         ? g_tl_vals {
             : String parts \ ( __vtext_parts m t r off n )
-            = st ( __f3 `(.letv % (.text [%]) %)` ( string_data ( __ns x ) ) ( string_data parts ) rest )
+            = st ( __new_s m t x ( string_data ( __f1 `.text [%]` ( string_data parts ) ) ) rest )
         } {}
         ? ! ( __isc ( __opw m t r off 3 n 0 ) ) {
             : i tt ( __fresh t )
@@ -3369,8 +3371,7 @@ $ `coreir.nu`
     ? & ( __sw f `vec_new__` ) == n 0 {
         = x ( __xf t x )
         : String el \ ( __vec_elem m t f `vec_new__` )
-        ? g_tl_vals { ^ ( __ok ( __f3 `(.letv % (.new %) %)` ( string_data ( __ns x ) ) ( string_data el ) rest ) ) } {}
-        ^ ( __ok ( __new_s m t x ( string_data el ) rest ) )
+        ^ ( __ok ( __new_s m t x ( string_data ( __f1 `.new %` ( string_data el ) ) ) rest ) )
     } {}
     ? & & ( __sw f `vec_push__` ) == n 2 == x ( __nil ) {
         : i v \ ( __argvar m t ( __opw m t r off 3 n 0 ) )

@@ -63952,7 +63952,11 @@ unsafe @ bck_trusted_file s path → b {
 unsafe @ bck_core_file_name s path → s {
     ? == g_core_fname_memo 0 { = g_core_fname_memo ( nurl_sym_new ) } {}
     ? != 0 ( nurl_sym_len g_core_fname_memo path ) { ^ ( nurl_sym_get g_core_fname_memo path ) } {}
-    : ~ s name ( __lex_normalize path )
+    // (__text_norm: an owned string, freed like any other when `name` is
+    // given the library's name below; __lex_normalize's raw buffer was
+    // lost there, once per library file, now that every compile builds
+    // the core IR.)
+    : ~ s name ( __text_norm path )
     ? ( bck_trusted_file path ) {
         : s key ( __trust_key path )
         : ~ s rest ( nurl_str_cat g_trust_roots `` )
