@@ -79,6 +79,19 @@
 
 ### Fixed
 
+- **A closure's capture handed to a function that takes it over without
+  keeping it is handed a copy** (`compiler/nurlc.nu`). The env still owns
+  the capture and drops it. Since the ownership engine answers codegen
+  (AGORA-877), a function can be found to take a parameter over where the
+  walk found it borrowed: `serve` below hands what `tcp_conn_complete_tls`
+  gives back (on a plain listener, the connection itself) to a function
+  that keeps it. A spawned body that captured the accepted connection and
+  called `( serve l id c )` handed the capture over as it was, so `serve`
+  released the connection and the env released it again (a use after
+  free). The copy is made on the runs the module-end answer says the
+  callee takes the argument over, as for a binding lent by a bit. Test:
+  `closure_capture_taken_over_copied`.
+
 - **`tcp_read_chunk_async` and `tcp_write_all_async` (`stdlib/std/net.nu`)
   on a TLS connection.** They used the connection's raw socket handle,
   which a TLS connection does not have, so a read failed at once and a

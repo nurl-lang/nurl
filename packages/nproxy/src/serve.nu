@@ -277,7 +277,8 @@ $ `static.nu`
     : ~ Cx cx ( cx_new c . ( vec_at [Listen] . . rt cfg listens li ) tls li )
     : ( Vec u ) rb ( vec_new [u] )
     ( __sv_requests rt cx rb )
-    ( tcp_close_conn c )
+    // (the connection is the context's now)
+    ( tcp_close_conn . cx c )
 }
 
 @ __sv_accept_loop ( Arc Rt ) a i li → v {
@@ -402,12 +403,13 @@ $ `static.nu`
         ( vec_push [UpRt] ups ( up_rt_new ( vec_at [Upstream] . cfg upstreams k ) ) )
         = k + k 1
     }
+    // (counted before the runtime takes the listeners)
+    : i nl ( vec_len [TcpListener] ls )
     : ( Arc Rt ) a ( arc_new [Rt] @ Rt { cfg ups ls log ( drain_new ) } )
     : i sigterm ( signal_constant `SIGTERM` )
     : i sigint ( signal_constant `SIGINT` )
     ( signal_install sigterm \ i sg → v {} )
     ( signal_install sigint \ i sg → v {} )
-    : i nl ( vec_len [TcpListener] ls )
     = k 0
     ~ < k nl {
         : i li k
