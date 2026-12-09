@@ -31,6 +31,7 @@ public import D.EmbCert
 public import D.EmbSim
 public import D.EmbRun
 public import D.EmbAt
+public import D.EmbCall
 
 @[expose] public section
 
@@ -376,6 +377,14 @@ public import D.EmbAt
   what A2 runs of a call, from a store A2's soundness starts from and the call enters with,
   matches a path prefix of the extracted graph, read through the map and then a bijection that
   is `callRen` on the body's variables, related on the callee's slots.
+- **D/EmbCall.lean (AGORA-1199)**: the record run while its call is in flight. In a
+  program the callee runs inside its caller's state, `K (frozen z io B)` (`A3.Redex`); each of
+  its steps is a step of the whole state in place (`A3.Redex.step`). So the invariant of the
+  callee's run is A2's of the whole state with the callee's current statement in the hole
+  (`D.Tie.RunInvS`), which A2's preservation keeps; the hole's typing and `Inv` are read off
+  it (`A3.Redex.typed`). `D.Tie.FnEmb.ok_inflight`: every ending run of the callee, from a
+  caller state A2's invariant holds of (what `A2.reach_ok` gives of every reachable state),
+  matches a path of the callee's extracted graph, related on the callee's slots.
 - **D/EmbDefs.lean (AGORA-1127)**: the definitions `FnEmb.ok` and `FnEmb.Holds` reach, moved
   out of the modules that prove things of them (`D.CallStep`, `D.Embed`, `D.Shadow`,
   `D.ShadowEmb`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag`, `D.TieReg`) with their names and
