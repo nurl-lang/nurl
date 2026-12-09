@@ -1401,7 +1401,7 @@ A panic is not outside the model: what a panic abandons is reclaimed
 | Non-shareable value crossing a thread boundary | §6.5 |
 | Changing an `Arc`'s payload, which clones read without a lock | §6.5 |
 | Cycle of thread-shared handles | §7.7 |
-| Out-of-bounds element access | bounds-checked (`vec_at` panics, `vec_get` returns None) |
+| Out-of-bounds element access | bounds-checked (`vec_at`, `slice_at` and a slice's `. s k` / `= . s k v` panic, `vec_get` returns None) |
 | Raw pointers, casts, raw memory, foreign calls | only inside `unsafe` (spec §3.3d) |
 | A raw pointer handed out by a call, a caller-given length, a C `FILE*` | only inside `unsafe` (§6.2) |
 | A null string read as text | reads as the empty string |

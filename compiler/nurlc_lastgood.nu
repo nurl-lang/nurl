@@ -30229,6 +30229,45 @@ unsafe @ gen_ident i lex i syms i cg → s {
     ( nurl_sym_def syms `__cur_lbl__` ok )
 }
 
+// AGORA-1189: an element of a slice `{ T*, i64 }` read or written at a
+// runtime index (`. s k`, `= . s k x`) is inside its length, or the
+// program panics as `slice_at` does ("the index is 5 but the slice length
+// is 3", naming `at`), before the address is formed. `idx` is a value of
+// type `ity`, widened to i64 by its signedness, so a negative index is
+// past every length. Answers the index as an i64. The continuation becomes
+// the current block for surrounding phi nodes.
+@ emit_slice_index_guard i syms i cg s sty s sv s idx s ity s at → s {
+    : ~ s ix idx
+    : s ill ( nurl_llty ity )
+    ? ! ( seq ill `i64` ) {
+        = ix ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print ix )
+        ( nurl_print ? ( ty_is_unsigned ity ) ` = zext ` ` = sext ` ) ( nurl_print ill )
+        ( nurl_print ` ` ) ( nurl_print idx ) ( nurl_print ` to i64\n` )
+    } {}
+    : s len ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print len ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty sty ) )
+    ( nurl_print ` ` ) ( nurl_print sv ) ( nurl_print `, 1\n` )
+    : s bad ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print bad ) ( nurl_print ` = icmp uge i64 ` ) ( nurl_print ix )
+    ( nurl_print `, ` ) ( nurl_print len ) ( nurl_print `\n` )
+    : s fail ( nurl_cg_lbl cg `slice_index_fail` )
+    : s ok ( nurl_cg_lbl cg `slice_index_ok` )
+    ( core_note_panic_point )
+    ( nurl_print `  br i1 ` ) ( nurl_print bad )
+    ( nurl_print `, label %` ) ( nurl_print fail )
+    ( nurl_print `, label %` ) ( nurl_print ok ) ( nurl_print `\n` )
+    ( emit ( nurl_str_cat fail `:` ) )
+    : s what ( emit_deferred_cstr cg `slice length` )
+    : s where ( emit_deferred_cstr cg at )
+    ( nurl_print `  call void @nurl_panic_index(i64 ` ) ( nurl_print ix ) ( nurl_print `, i64 ` ) ( nurl_print len )
+    ( nurl_print `, i8* ` ) ( nurl_print what ) ( nurl_print `, i8* ` ) ( nurl_print where ) ( nurl_print `)\n` )
+    ( emit `  unreachable` )
+    ( emit ( nurl_str_cat ok `:` ) )
+    ( nurl_sym_def syms `__cur_lbl__` ok )
+    ^ ix
+}
+
 // Scalar and aggregate-field casts share signedness, bool rejection and range
 // checks. Check the rounded value: -128.9 fits i8 and -0.9 fits u8 because the
 // conversion truncates toward zero. Ordered comparisons also reject NaN/Inf.
@@ -87547,6 +87586,8 @@ inline @ gen_field_store i lex i syms i cg → s {
     { : i ptlen ( nurl_str_len pt )
         : s ptr_ty ( nurl_str_slice pt 2 - - ptlen 7 2 )
         : s elem_ty ( nurl_str_slice ptr_ty 0 - ( nurl_str_len ptr_ty ) 1 )
+        // (AGORA-1189: where the index is written, for its bounds check)
+        : s __si_at ( nurl_str_cat4 ( nurl_lex_filename lex ) `:` ( nurl_str_int ( nurl_lex_line lex ) ) ( nurl_str_cat `:` ( nurl_str_int ( nurl_lex_col lex ) ) ) )
         : s data_ptr ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print data_ptr )
         ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty pt ) )
@@ -87572,12 +87613,14 @@ inline @ gen_field_store i lex i syms i cg → s {
             {}
             : s rhsc0 ( coerce_store_val lex rhs __fs_rt elem_ty syms cg )
             : s rhsc ( mem_slice_store_val lex syms cg elem_ty ( mem_elem_store_val syms cg elem_ty rhsc0 __es_tt ) __es_tt __es_v __es_l __es_c )
+            // (AGORA-1189) inside the slice's length, or a panic
+            : s idx64 ( emit_slice_index_guard syms cg pt pv ( nurl_str_int idx ) `i64` __si_at )
             : s gep ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print gep )
             ( nurl_print ` = getelementptr ` ) ( nurl_print ( nurl_llty elem_ty ) )
             ( nurl_print `, ` ) ( nurl_print ( nurl_llty ptr_ty ) )
             ( nurl_print ` ` ) ( nurl_print data_ptr )
-            ( nurl_print `, i32 ` ) ( nurl_print ( nurl_str_int idx ) ) ( nurl_print `\n` )
+            ( nurl_print `, i64 ` ) ( nurl_print idx64 ) ( nurl_print `\n` )
             ( mem_emit_slice_slot_drop cg elem_ty gep )
             ( mem_ff_putback syms cg gep elem_ty )
             ( nurl_print `  store ` ) ( nurl_print ( nurl_llty elem_ty ) )
@@ -87616,12 +87659,14 @@ inline @ gen_field_store i lex i syms i cg → s {
             {}
             : s rhsc0 ( coerce_store_val lex rhs __fs_rt elem_ty syms cg )
             : s rhsc ( mem_slice_store_val lex syms cg elem_ty ( mem_elem_store_val syms cg elem_ty rhsc0 __es_tt ) __es_tt __es_v __es_l __es_c )
+            // (AGORA-1189) inside the slice's length, or a panic
+            : s idx64 ( emit_slice_index_guard syms cg pt pv idx_val idx_type __si_at )
             : s gep ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print gep )
             ( nurl_print ` = getelementptr ` ) ( nurl_print ( nurl_llty elem_ty ) )
             ( nurl_print `, ` ) ( nurl_print ( nurl_llty ptr_ty ) )
             ( nurl_print ` ` ) ( nurl_print data_ptr )
-            ( nurl_print `, ` ) ( nurl_print ( nurl_llty idx_type ) ) ( nurl_print ` ` ) ( nurl_print idx_val ) ( nurl_print `\n` )
+            ( nurl_print `, i64 ` ) ( nurl_print idx64 ) ( nurl_print `\n` )
             ( mem_emit_slice_slot_drop cg elem_ty gep )
             ( mem_ff_putback syms cg gep elem_ty )
             ( nurl_print `  store ` ) ( nurl_print ( nurl_llty elem_ty ) )
@@ -89655,6 +89700,10 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
             }
             ? ( is_ident_tok ( nurl_lex_type lex ) )
             { : s fname ( nurl_lex_val lex )
+                // (AGORA-1189: where a slice's index is written, for its
+                // bounds check; the text is built only for a slice)
+                : i __si_l ( nurl_lex_line lex )
+                : i __si_c ( nurl_lex_col lex )
                 ( nurl_lex_advance lex )
                 // Lint: a slice variable-index access `. slice i` loads the
                 // index binding directly below (not via gen_ident), so mark
@@ -89708,6 +89757,9 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                             ? != 0 ( nurl_str_len idx_glb )
                             ( load_global syms cg idx_lt fname idx_glb )
                             ( nurl_str_cat `%` fname )
+                            // (AGORA-1189) inside the slice's length, or a panic
+                            : s __si_at ( nurl_str_cat4 ( nurl_lex_filename lex ) `:` ( nurl_str_int __si_l ) ( nurl_str_cat `:` ( nurl_str_int __si_c ) ) )
+                            : s idx64 ( emit_slice_index_guard syms cg ot ov idx_val idx_lt __si_at )
                             // Extract data pointer from slice aggregate
                             : s data_ptr ( nurl_cg_reg cg )
                             ( nurl_print `  ` ) ( nurl_print data_ptr )
@@ -89720,7 +89772,7 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                             ( nurl_print ` = getelementptr ` ) ( nurl_print ( nurl_llty elem_ty ) )
                             ( nurl_print `, ` ) ( nurl_print ( nurl_llty ptr_ty ) )
                             ( nurl_print ` ` ) ( nurl_print data_ptr )
-                            ( nurl_print `, ` ) ( nurl_print ( nurl_llty idx_lt ) ) ( nurl_print ` ` ) ( nurl_print idx_val ) ( nurl_print `\n` )
+                            ( nurl_print `, i64 ` ) ( nurl_print idx64 ) ( nurl_print `\n` )
                             ( nurl_print `  ` ) ( nurl_print res )
                             ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty elem_ty ) )
                             ( nurl_print `, ` ) ( nurl_print ( nurl_llty elem_ty ) )
@@ -122814,6 +122866,8 @@ unsafe @ __ir_calls_level s ir i set → i {
     ( __emit_rt_decl syms `declare void @nurl_signal_install_shutdown(i64) "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare void @nurl_signal_trigger_shutdown()` )
     ( __emit_rt_decl syms `declare void @nurl_panic(i8* nocapture) noreturn` )
+    // (AGORA-1189: a slice element's bounds check, emit_slice_index_guard)
+    ( __emit_rt_decl syms `declare void @nurl_panic_index(i64, i64, i8* nocapture, i8* nocapture) noreturn` )
     ( __emit_rt_decl syms `declare i64  @nurl_recover(i8*, i8*) "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare i8*  @nurl_panic_last_msg()` )
     ( emit `` )
