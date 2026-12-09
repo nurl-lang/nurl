@@ -25,6 +25,7 @@ public import D.Embed
 public import D.ForceFlag
 public import D.Shadow
 public import D.ShadowEmb
+public import D.RangeVersion
 public import D.EmbDefs
 public import D.EmbCheck
 public import D.EmbCert

@@ -1359,6 +1359,13 @@ A panic is not outside the model: what a panic abandons is reclaimed
   pointer and length in registers, so the bounds checks leave the loop
   and it vectorises exactly as raw pointer code does, where `vec_at` /
   `vec_put` re-read both from each Vec's control block past every store.
+  A `~ <` loop whose indices are its counter plus an offset fixed for the
+  loop (`( vec_put px + row x c )`) needs neither: nurlc runs it as a copy
+  without the checks when, at its entry, every index it can form is
+  inside its Vec, and as written otherwise (AGORA-1182). The copy rests
+  on the lengths the guard read at entry: in a loop that also shrinks one
+  of its Vecs (`vec_truncate`, `vec_pop`) the access keeps its check
+  against the current length, so an index past the new end still panics.
   A matrix row, or any run a loop walks to its length, is a
   `slice_window` (`slice_prefix` from 0): it is checked once, and the
   loop over it needs no check per element. Several windows of one `Vec`

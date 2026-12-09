@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_type_named_like_a_register.nu:6:3: error: a struct's name 'r24' is 'r' and digits, which is how the compiler names its own values in the code it writes, and a type of that name is written there spelled the same way: the two would be read as one. Rename it: 'R24' or 'r24_t' is a name of your own.
+: r24 { i a i b }
+  ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

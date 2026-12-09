@@ -1471,6 +1471,16 @@ and `__internal` are names of a program's own — the leading underscores
 are part of the name — and a module's declarations imported under an
 alias (`geo__Point`, §3.2) are judged by the part after the alias.
 
+**A declared type's name is not `r` followed by digits only.** `r24` is how
+the compiler names its own values in the code it writes (`%r24`), and a
+type there is written with the same `%`, so a struct, enum or trait named
+`r24` would be read as one of those values by the passes that rewrite
+that code. It is refused where it stands, with the rename (`R24`,
+`r24_t`); `r`, `rx` and `r2d2` are names of a program's own. A module's
+type imported under an alias is judged by the part after the alias, as
+above: its `r24` is refused however the module is imported, though behind
+the alias it is spelled `geo__r24`.
+
 **Do not name a type parameter `T` or `F` if its body uses that boolean
 literal.** Monomorphisation substitutes the parameter through the body by
 whole word, before the body is parsed, and the lexer is context-free: a bare

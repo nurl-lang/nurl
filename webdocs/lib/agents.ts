@@ -62,6 +62,8 @@ const agentLinks = `- [MCP server](${mcpUrl}): build, cross-compile and read the
 - [Compiler HTTP API (OpenAPI 3.1)](${playgroundUrl}/openapi.json): the same build endpoints over plain HTTP; Swagger UI at ${playgroundUrl}/docs
 - [Agent skill: writing NURL](${siteUrl}/.well-known/agent-skills/nurl/SKILL.md): how an agent should write, check and build NURL code
 - [API catalog](${siteUrl}/.well-known/api-catalog): RFC 9727 linkset of the APIs above
+- [ARD catalog](${siteUrl}/.well-known/ard.json): every agent resource above as Agentic Resource Discovery entries
+- [auth.md](${siteUrl}/auth.md): what needs no credentials (almost everything) and how an agent gets a registry publish token
 - [Package registry](${registryUrl}): packages with generated API docs; JSON at ${registryUrl}/api/v1/catalog and ${registryUrl}/api/v1/search?q=…`;
 
 /** /llms.txt — https://llmstxt.org/ */

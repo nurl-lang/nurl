@@ -71,8 +71,10 @@ has   "$WORK/a.ll" '%a.vh = select i1 %a.vz, i8* null, i8* %a.ctl'          "to 
 has   "$WORK/a.ll" '%a = insertvalue %Vec__i64 undef, i8* %a.vh, 0'          "and rebuilds the handle"
 A="call void @llvm.assume(i1 true) [ \"dereferenceable\"(i8* %x.ctl, i64 24), \"dereferenceable\"(i8* %y.ctl, i64 24), \"dereferenceable\"(i8* %out.ctl, i64 24) ]"
 # (how many of blend.ctl's loop entries the statement precedes, and how
-# many times it is made; under --g a line carries `, !dbg !N`, read without)
-entries() { awk -v a="  $A" -v f="${2:-blend}" 'index($0, "define ") == 1 && index($0, "@__nurl_fn." f ".ctl(") { on = 1 } { l = $0; sub(/, !dbg ![0-9]+$/, "", l) } on && prev == a && l ~ /^  br label %(loop|foreach)_check_[0-9]+$/ { lab = l; sub(/^  br label %/, "", lab); want = lab ":" } on && want != "" && l == want { n++; want = "" } on { prev = l } on && /^}/ { print n + 0; exit }' "$1"; }
+# many times it is made; under --g a line carries `, !dbg !N`, read without;
+# a loop versioned by its range checks is entered at its guard,
+# `loop_check_N.rvg`, AGORA-1182)
+entries() { awk -v a="  $A" -v f="${2:-blend}" 'index($0, "define ") == 1 && index($0, "@__nurl_fn." f ".ctl(") { on = 1 } { l = $0; sub(/, !dbg ![0-9]+$/, "", l) } on && prev == a && l ~ /^  br label %(loop|foreach)_check_[0-9]+(\.rvg)?$/ { lab = l; sub(/^  br label %/, "", lab); want = lab ":" } on && want != "" && l == want { n++; want = "" } on { prev = l } on && /^}/ { print n + 0; exit }' "$1"; }
 made() { awk -v a="  $A" -v f="${2:-blend}" 'index($0, "define ") == 1 && index($0, "@__nurl_fn." f ".ctl(") { on = 1 } { l = $0; sub(/, !dbg ![0-9]+$/, "", l) } on && l == a { n++ } on && /^}/ { print n + 0; exit }' "$1"; }
 nas=$(entries "$WORK/a.ll")
 if [ "$nas" = 2 ]; then note "states its blocks where each of its two loops is entered" ok
