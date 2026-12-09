@@ -3133,7 +3133,9 @@ long long nurl_host_fd_limit(long long raise) {
             (want.rlim_cur == RLIM_INFINITY || want.rlim_cur > (rlim_t)maxf))
             want.rlim_cur = (rlim_t)maxf;
 #  endif
-        if (setrlimit(RLIMIT_NOFILE, &want) == 0) rl = want;
+        /* A raise never lowers: the cap above can sit below a soft
+         * limit set earlier (kern.maxfilesperproc lowered since). */
+        if (want.rlim_cur > rl.rlim_cur && setrlimit(RLIMIT_NOFILE, &want) == 0) rl = want;
     }
     if (rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur > (rlim_t)0x7fffffffffffffffLL)
         return 0x7fffffffffffffffLL;

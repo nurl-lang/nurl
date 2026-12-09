@@ -126,6 +126,8 @@ void nl_exit_group(int code) {
 #define SYS_ftruncate_ 77
 #define SYS_pread64_   17
 #define SYS_pwrite64_  18
+#define SYS_getrlimit_ 97
+#define SYS_setrlimit_ 160
 
 /* Positional read/write. `stdlib/runtime_core.c` calls these through its
  * `nurl_pread`/`nurl_pwrite` shims, so nolibc has to have them — that is
@@ -165,6 +167,10 @@ int   rename(const char *a, const char *b)          { return (int)nl_ret(nl_sysc
 int   chdir(const char *p)                          { return (int)nl_ret(nl_syscall6(SYS_chdir_, (long)p, 0, 0, 0, 0, 0)); }
 int   chmod(const char *p, int mode)                { return (int)nl_ret(nl_syscall6(SYS_chmod_, (long)p, mode, 0, 0, 0, 0)); }
 int   madvise(void *p, unsigned long len, int adv)  { return (int)nl_ret(nl_syscall6(SYS_madvise_, (long)p, (long)len, adv, 0, 0, 0)); }
+/* The descriptor limit (`nurl_host_fd_limit`): the kernel's struct
+ * rlimit is two unsigned longs, the layout glibc's has on x86_64. */
+int   getrlimit(int res, void *rl)                  { return (int)nl_ret(nl_syscall6(SYS_getrlimit_, res, (long)rl, 0, 0, 0, 0)); }
+int   setrlimit(int res, const void *rl)            { return (int)nl_ret(nl_syscall6(SYS_setrlimit_, res, (long)rl, 0, 0, 0, 0)); }
 
 /* ── the calls a userland needs, at x86_64's numbers ─────────────
  * The guest answers these differently (boot/nosys.c): it has one

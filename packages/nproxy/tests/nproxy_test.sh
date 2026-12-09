@@ -15,10 +15,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 PKG="$ROOT/packages/nproxy"
 W="$(mktemp -d)"
-P_HTTP=${NPROXY_TEST_PORT:-18190}
-P_TLS=$((P_HTTP + 1))
-P_UP=$((P_HTTP + 2))
-P_DEAD=$((P_HTTP + 3))
 PIDS=()
 cleanup() {
     for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
@@ -26,6 +22,11 @@ cleanup() {
     rm -rf "$W"
 }
 trap cleanup EXIT
+P_HTTP=${NPROXY_TEST_PORT:-18190}
+case "$P_HTTP" in ''|*[!0-9]*) echo "NPROXY_TEST_PORT is a port number"; exit 1 ;; esac
+P_TLS=$((P_HTTP + 1))
+P_UP=$((P_HTTP + 2))
+P_DEAD=$((P_HTTP + 3))
 
 fail() { echo "FAIL $*"; [ -f "$W/np.log" ] && tail -20 "$W/np.log"; exit 1; }
 ok() { echo "ok $*"; }
@@ -56,6 +57,7 @@ cat > "$W/np.toml" <<EOF
 [global]
 access_log = "$W/access.log"
 max_body_bytes = 1048576
+client_header_timeout_ms = 1000
 
 [[upstream]]
 name = "app"
@@ -120,7 +122,16 @@ ET=$(curl -s -D - -o /dev/null "$H/static/a.txt" | tr -d '\r' | sed -n 's/^ETag:
 expect "If-None-Match" "$(code -H "If-None-Match: $ET" "$H/static/a.txt")" "304"
 LM=$(curl -s -D - -o /dev/null "$H/static/a.txt" | tr -d '\r' | sed -n 's/^Last-Modified: //p')
 expect "If-Modified-Since" "$(code -H "If-Modified-Since: $LM" "$H/static/a.txt")" "304"
-expect "HEAD has no body" "$(curl -s -I "$H/static/a.txt" | tr -d '\r' | grep -c '^plain' || true)" "0"
+HEADW=$(printf 'HEAD /static/a.txt HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n' | curl -s --max-time 3 telnet://127.0.0.1:$P_HTTP || true)
+contains "HEAD answered" "$HEADW" "HTTP/1.1 200 OK"
+expect "HEAD: nothing after the head" "$(printf '%s' "$HEADW" | tr -d '\r' | sed '1,/^$/d' | wc -c | tr -d ' ')" "0"
+ET=$(curl -s -D - -o /dev/null "$H/static/a.txt" | tr -d '\r' | sed -n 's/^ETag: //p')
+expect "If-None-Match: a list, weak" "$(code -H "If-None-Match: \"zz\", W/$ET" "$H/static/a.txt")" "304"
+expect "If-None-Match: none matching" "$(code -H 'If-None-Match: "zz"' "$H/static/a.txt")" "200"
+expect "redirect keeps the query" "$(curl -s -o /dev/null -w '%{redirect_url}' "$H/static/sub?x=1")" "$H/static/sub/?x=1"
+expect "escaped slash ends a dot-dot" "$(curl -s --path-as-is "$H/static/sub/..%2fa.txt")" "plain file"
+TWO=$(printf 'GET /static/a.txt HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\nGET /health HTTP/1.1\r\nHost: a\r\n\r\n' | curl -s --max-time 3 telnet://127.0.0.1:$P_HTTP || true)
+lacks "static: Connection: close closes" "$TWO" "healthy"
 
 # ── proxying ───────────────────────────────────────────────────────
 expect "proxied" "$(curl -s "$H/")" "upstream ok"
@@ -135,11 +146,20 @@ expect "POST body" "$(curl -s --data-binary 'hello body' "$H/echo")" "hello body
 CH=$(curl -s -H 'Transfer-Encoding: chunked' --data-binary 'chunk payload' "$H/echo")
 contains "chunked request body" "$CH" "chunk payload"
 expect "chunked response" "$(curl -s "$H/chunked")" "hello chunked world"
+expect "chunked, decoded for HTTP/1.0" "$(curl -s --http1.0 "$H/chunked")" "hello chunked world"
 expect "response to the close" "$(curl -s "$H/close")" "until close"
+contains "to the close: chunked for HTTP/1.1" "$(curl -s -D - -o /dev/null "$H/close")" "Transfer-Encoding: chunked"
+expect "chunked body over the limit" "$(head -c 1100000 /dev/zero | curl -s -o /dev/null -w '%{http_code}' -H 'Transfer-Encoding: chunked' --data-binary @- "$H/echo")" "413"
+expect "body over the limit, fixed answer" "$(head -c 1100000 /dev/zero | curl -s -o /dev/null -w '%{http_code}' --data-binary @- "$H/health")" "413"
+NOHOST=$(printf 'GET /headers HTTP/1.0\r\n\r\n' | curl -s --max-time 3 telnet://127.0.0.1:$P_HTTP || true)
+contains "HTTP/1.0 without Host: the upstream's name" "$NOHOST" "Host: app"
+XFF=$(curl -s -H 'Connection: X-Forwarded-For' -H 'X-Forwarded-For: 6.6.6.6' "$H/headers")
+lacks "a nominated X-Forwarded-For is not kept" "$XFF" "6.6.6.6"
 expect "2 MiB response" "$(curl -s "$H/big" | wc -c | tr -d ' ')" "2097152"
 expect "upstream status" "$(code "$H/status/418")" "418"
 expect "body over the limit" "$(head -c 1100000 /dev/zero | curl -s -o /dev/null -w '%{http_code}' --data-binary @- "$H/echo")" "413"
-C1=$(curl -s "$H/conn"); C2=$(curl -s "$H/conn"); C3=$(curl -s "$H/conn")
+C1=$(curl -sf "$H/conn" || echo x); C2=$(curl -sf "$H/conn" || echo y); C3=$(curl -sf "$H/conn" || echo z)
+case "$C1$C2$C3" in *[!0-9]*) fail "connection ids: [$C1 $C2 $C3]" ;; esac
 expect "upstream connection reused" "$C1 $C2" "$C3 $C3"
 expect "dead upstream" "$(code "$H/dead/x")" "502"
 PIPE=$(printf 'GET /health HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n' | curl -s --max-time 3 telnet://127.0.0.1:$P_HTTP || true)
@@ -156,6 +176,18 @@ expect "obs-fold refused" "$(raw 'GET / HTTP/1.1\r\nHost: a\r\nX: 1\r\n  2\r\n\r
 expect "HTTP/1.1 without Host" "$(raw 'GET / HTTP/1.1\r\n\r\n')" "HTTP/1.1 400 Bad Request"
 expect "bad version" "$(raw 'GET / HTTP/2.0\r\nHost: a\r\n\r\n')" "HTTP/1.1 505 HTTP Version Not Supported"
 expect "head too large" "$(code -H "X-Big: $(head -c 20000 /dev/zero | tr '\0' a)" "$H/")" "431"
+expect "space inside Host refused" "$(raw 'GET / HTTP/1.1\r\nHost: a b\r\n\r\n')" "HTTP/1.1 400 Bad Request"
+# a head that never ends is given client_header_timeout_ms, not the idle time
+# (bash's /dev/tcp: the read ends when the server closes, not when the
+# sender stops)
+T0=$(date +%s%N)
+exec 3<>"/dev/tcp/127.0.0.1/$P_HTTP"
+printf 'GET / HTTP/1.1\r\nHost: a\r\n' >&3
+timeout 5 cat <&3 > /dev/null || true
+exec 3<&- 3>&-
+T1=$(( ($(date +%s%N) - T0) / 1000000 ))
+[ "$T1" -lt 3500 ] || fail "unfinished head closed at the header timeout: took ${T1} ms"
+ok "unfinished head closed at the header timeout"
 
 # ── TLS ────────────────────────────────────────────────────────────
 TP=$("$W/tls_probe" "$P_TLS" /)
@@ -164,6 +196,12 @@ contains "TLS: ML-DSA-65 certificate shown" "$TP" "sig=2309"
 contains "TLS: proxied" "$TP" "HTTP/1.1 200"
 expect "TLS: a classical client still served" "$(curl -sk --curves X25519 "https://127.0.0.1:$P_TLS/")" "upstream ok"
 contains "TLS: X-Forwarded-Proto https" "$(curl -sk "https://127.0.0.1:$P_TLS/headers")" "X-Forwarded-Proto: https"
+if command -v openssl > /dev/null; then
+    # a connection quiet for longer than the 100 ms buffer hold keeps going
+    IDLE=$( (printf 'GET / HTTP/1.1\r\nHost: a\r\n\r\n'; sleep 0.5; printf 'GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n'; sleep 1) \
+        | openssl s_client -quiet -connect 127.0.0.1:$P_TLS 2>/dev/null | grep -c 'HTTP/1.1 200' || true)
+    expect "TLS: keep-alive across a quiet spell" "$IDLE" "2"
+fi
 
 # ── access log (flushed every second) ──────────────────────────────
 sleep 1.3

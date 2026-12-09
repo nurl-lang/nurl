@@ -100,3 +100,22 @@ against this one, run alternately (CPU µs per request, read from
 |---|---:|---:|
 | C = 1 (3 runs) | 53.67 / 53.33 / 59.83 | 49.50 / 47.50 / 51.83 |
 | C = 50 (2 runs) | 23.80 / 22.77 | 23.77 / 22.75 |
+
+## Review round (same machine, 2026-12-09)
+
+The fixes from the first review were measured A/B against the build before
+them, alternated, on the same pinned cores (3 workers on cores 3–5, oha on
+6–11, CPU µs per request read from `/proc/<pid>/stat`):
+
+| | before | after |
+|---|---:|---:|
+| proxied, C = 256 (3 runs) | 34.15 / 33.60 / 33.90 µs | 34.60 / 34.75 / 34.60 µs |
+| fixed answer, C = 256 (2 runs) | 18.97 / 19.03 µs | 18.97 / 19.20 µs |
+| RSS at start / 10 000 idle connections | 2.67 MB / 59.5–59.7 MB | 2.64 MB / 59.1–59.7 MB |
+
+Proxied requests cost about 2 % more CPU: that is the one non-blocking
+read a pooled upstream connection now gets before it is reused, which
+keeps a stray or late response from being handed to the next client and
+finds a connection the upstream closed before a request is sent on it.
+Fixed answers and memory are unchanged within noise. Throughput through
+the proxy stays above nginx's on the same cores (≈ 86 k vs 70 k req/s).

@@ -94,6 +94,75 @@ $ `ctx.nu`
     ^ @ ?String { T v }
 }
 
+// Does If-None-Match name `etag`, or `*`? Every field line and every tag
+// of its list is looked at, a tag with or without its `W/` (the weak
+// comparison GET and HEAD use, RFC 9110 13.1.2). A list that does not
+// parse matches nothing.
+@ __st_inm_match ( Slice u ) b ( Vec i ) hs i n ( Slice u ) etag → b {
+    : ~ i k 0
+    ~ < k n {
+        ? == ( hd_kind hs k ) ( hd_kind_if_none_match ) {
+            : i ve + ( hd_value_off hs k ) ( hd_value_len hs k )
+            : ~ i p ( hd_value_off hs k )
+            ~ < p ve {
+                : i c ( slice_byte b p )
+                ? | | == c 32 == c 9 == c 44 { = p + p 1 continue } {}
+                ? == c 42 { ^ T } {}
+                ? & == c 87 & < + p 1 ve == ( slice_byte b + p 1 ) 47 { = p + p 2 } {}
+                ? | >= p ve != ( slice_byte b p ) 34 { ^ F } {}
+                : ~ i q + p 1
+                ~ & < q ve != ( slice_byte b q ) 34 { = q + q 1 }
+                ? >= q ve { ^ F } {}
+                // the tag, its quotes included
+                ? ( slice_bytes_eq ( slice_window [u] b p - + q 1 p ) etag ) { ^ T } {}
+                = p + q 1
+            }
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// May byte `c` of a path go into a Location field as it is? (RFC 3986
+// pchar and `/`, `%` excepted: the path is a decoded one.)
+@ __st_path_safe i c → b {
+    ? | & >= c 97 <= c 122 | & >= c 65 <= c 90 & >= c 48 <= c 57 { ^ T } {}
+    // unreserved, then sub-delims, ':', '@' and '/'
+    ? | | | == c 45 == c 46 == c 95 == c 126 { ^ T } {}
+    ? | | | | | == c 33 == c 36 == c 38 == c 39 == c 40 == c 41 { ^ T } {}
+    ? | | | | | == c 42 == c 43 == c 44 == c 59 == c 61 == c 58 { ^ T } {}
+    ^ | == c 64 == c 47
+}
+
+// A directory: asked for without its slash, a redirect to its slash-
+// terminated self, the query kept and the path escaped again; asked for
+// with it, its index was a directory too (403: no listing is made).
+@ __st_dir inout Cx cx ( Slice u ) b ReqHead h b dir_req b head_only → b {
+    ? dir_req { ^ ! ( sv_simple cx 403 `` `` . h close head_only ) } {}
+    : String lv ( string_new )
+    : ( Vec u ) np . cx npath
+    : i n ( vec_len [u] np )
+    : ~ i k 0
+    ~ < k n {
+        : i c # i ( vec_at [u] np k )
+        ? ( __st_path_safe c ) { ( string_push_char lv c ) } {
+            ( string_push_char lv 37 )
+            : i hi / c 16
+            : i lo % c 16
+            ( string_push_char lv ? < hi 10 + 48 hi + 55 hi )
+            ( string_push_char lv ? < lo 10 + 48 lo + 55 lo )
+        }
+        = k + k 1
+    }
+    ( string_push_char lv 47 )
+    // the query as it came (a target's bytes are visible ASCII)
+    : i te + . h t_off . h t_len
+    : ~ i q . h t_off
+    ~ & < q te != ( slice_byte b q ) 63 { = q + q 1 }
+    ? < q te { ( string_push_window lv b q - te q ) } {}
+    ^ ! ( sv_simple cx 301 `` ( string_data lv ) . h close head_only )
+}
+
 // Serve the request from `loc.root`. Returns T when the connection must
 // close (a write failed).
 @ st_serve inout Cx cx ( Slice u ) b ReqHead h Location loc → b {
@@ -116,18 +185,29 @@ $ `ctx.nu`
     ( string_push_window fp ( slice_from_vec [u] . cx npath ) from - pl from )
     : b dir_req == ( vec_at [u] . cx npath - pl 1 ) 47
     ? dir_req { ( string_append fp . loc index ) } {}
-    : FileStat st ?? ( fs_stat ( string_data fp ) ) {
+    // Opened first, then described by its descriptor: the length and the
+    // validators are those of the bytes that will be sent, even when a
+    // deploy renames a new file over the path meanwhile.
+    : PFile f ?? ( pfile_open ( string_data fp ) PFILE_READ ) {
         T x → x
-        F _ → { ^ ! ( sv_simple cx 404 `` `` . h close head_only ) }
+        F _ → {
+            // a directory (where one cannot be opened), or nothing there,
+            // or nothing this process may read
+            ?? ( fs_stat ( string_data fp ) ) {
+                T st → {
+                    ? == & . st mode 61440 16384 { ^ ( __st_dir cx b h dir_req head_only ) } {}
+                    ^ ! ( sv_simple cx 403 `` `` . h close head_only )
+                }
+                F _ → { ^ ! ( sv_simple cx 404 `` `` . h close head_only ) }
+            }
+        }
+    }
+    : FileStat st ?? ( pfile_stat f ) {
+        T x → x
+        F _ → { ^ ! ( sv_simple cx 403 `` `` . h close head_only ) }
     }
     : i kind & . st mode 61440
-    ? == kind 16384 {
-        // a directory asked for without its slash
-        : String loc_v ( string_new )
-        ( string_push_window loc_v ( slice_from_vec [u] . cx npath ) 0 pl )
-        ( string_push_char loc_v 47 )
-        ^ ! ( sv_simple cx 301 `` ( string_data loc_v ) . h close head_only )
-    } {}
+    ? == kind 16384 { ^ ( __st_dir cx b h dir_req head_only ) } {}
     ? != kind 32768 { ^ ! ( sv_simple cx 404 `` `` . h close head_only ) } {}
 
     // validators
@@ -138,10 +218,8 @@ $ `ctx.nu`
     ( __st_hex etag . st size )
     ( vec_push [u] etag 34 )
     : ~ b not_modified F
-    : i inm ( hd_find . cx hs ( hd_kind_if_none_match ) )
-    ? >= inm 0 {
-        : ( Slice u ) v ( slice_window [u] b ( hd_value_off . cx hs inm ) ( hd_value_len . cx hs inm ) )
-        = not_modified | ( slice_bytes_eq v ( slice_from_vec [u] etag ) ) & == ( slice_len [u] v ) 1 == ( slice_byte v 0 ) 42
+    ? >= ( hd_find . cx hs ( hd_kind_if_none_match ) ) 0 {
+        = not_modified ( __st_inm_match b . cx hs . h nhdr ( slice_from_vec [u] etag ) )
     } {
         ?? ( __st_field . cx hs b ( hd_kind_if_modified_since ) ) {
             T ims → {
@@ -166,10 +244,6 @@ $ `ctx.nu`
         = . cx sent 0
         ?? ( tcp_write_all . cx c o ) { T _ → { ^ . h close } F _ → { ^ T } }
     } {}
-    : PFile f ?? ( pfile_open ( string_data fp ) PFILE_READ ) {
-        T x → x
-        F _ → { ^ ! ( sv_simple cx 403 `` `` . h close head_only ) }
-    }
     ( sv_head_start cx 200 )
     : ( Vec u ) o . cx out
     ( bytes_extend_str o `Content-Type: ` )

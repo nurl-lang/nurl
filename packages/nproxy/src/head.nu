@@ -372,6 +372,29 @@ $ `stdlib/core/slice.nu`
     ^ - d 48
 }
 
+// A byte of a reg-name, an IP literal or a port: unreserved, sub-delims,
+// `%`, `:`, `[`, `]`.
+@ __hd_host_byte i c → b {
+    ? | & >= c 97 <= c 122 | & >= c 65 <= c 90 & >= c 48 <= c 57 { ^ T } {}
+    ? | | | | == c 45 == c 46 == c 95 == c 126 == c 37 { ^ T } {}
+    ? | | | | == c 58 == c 91 == c 93 == c 33 == c 36 { ^ T } {}
+    ? | | | | == c 38 == c 39 == c 40 == c 41 == c 42 { ^ T } {}
+    ^ | | | == c 43 == c 44 == c 59 == c 61
+}
+
+// Is b[off..off+len) a Host value: uri-host [ ":" port ] (RFC 9110 7.2),
+// maybe empty? A name's bytes, an IP literal's brackets, and the port's
+// colon — no space, no `@` (userinfo), no `/`.
+@ __hd_authority ( Slice u ) b i off i len → b {
+    : ~ i k off
+    : i e + off len
+    ~ < k e {
+        ? ! ( __hd_host_byte ( slice_byte b k ) ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
 // Parse the request head that ends at `end` (from hd_find_end). Leading
 // empty lines before the request line are skipped (RFC 9112 §2.2).
 @ hd_parse_request ( Slice u ) b i end ( Vec i ) hs → !ReqHead i {
@@ -409,7 +432,8 @@ $ `stdlib/core/slice.nu`
             ? & . f chunked >= . f clen 0 { ^ @ !ReqHead i { F 400 } } {}
             ? & . f chunked == minor 0 { ^ @ !ReqHead i { F 400 } } {}
             ? & >= minor 1 < . f host_off 0 { ^ @ !ReqHead i { F 400 } } {}
-            : b close ? == minor 0 ! . f conn_keep . f conn_close
+            ? & >= . f host_off 0 ! ( __hd_authority b . f host_off . f host_len ) { ^ @ !ReqHead i { F 400 } } {}
+            : b close | . f conn_close & == minor 0 ! . f conn_keep
             : b upgrade & . f conn_upgrade . f has_upgrade
             ^ @ !ReqHead i { T @ ReqHead {
                     . f end ( __hd_method b ms ml ) ms ml ts tl minor
@@ -429,9 +453,17 @@ $ `stdlib/core/slice.nu`
     : i d2 - ( slice_byte b 11 ) 48
     ? | | | < d0 1 > d0 5 | < d1 0 > d1 9 | < d2 0 > d2 9 { ^ @ !RespHead i { F 502 } } {}
     : i status + + * d0 100 * d1 10 d2
-    // reason-phrase: anything up to CRLF
+    // SP and a reason-phrase (HTAB, SP, visible bytes; maybe empty), or
+    // straight CRLF as some servers send it
     : ~ i p 12
-    ~ & < p end != ( slice_byte b p ) 13 { = p + p 1 }
+    : i sp ( slice_byte b p )
+    ? & != sp 32 != sp 13 { ^ @ !RespHead i { F 502 } } {}
+    ~ & < p end != ( slice_byte b p ) 13 {
+        : i c ( slice_byte b p )
+        ? & < c 32 != c 9 { ^ @ !RespHead i { F 502 } } {}
+        ? == c 127 { ^ @ !RespHead i { F 502 } } {}
+        = p + p 1
+    }
     ? | >= + p 1 end != ( slice_byte b + p 1 ) 10 { ^ @ !RespHead i { F 502 } } {}
     = p + p 2
     ?? ( __hd_fields b p end hs F ) {
@@ -441,7 +473,7 @@ $ `stdlib/core/slice.nu`
             // chunked wins over a Content-Length the upstream also sent
             // (§6.3 ¶3); the length is dropped, never forwarded
             : i clen ? . f chunked -1 . f clen
-            : b close ? == minor 0 ! . f conn_keep . f conn_close
+            : b close | . f conn_close & == minor 0 ! . f conn_keep
             ^ @ !RespHead i { T @ RespHead {
                     . f end status minor clen . f chunked close & == status 101 . f has_upgrade . f nhdr
                 } }
@@ -485,27 +517,50 @@ $ `stdlib/core/slice.nu`
     ^ T
 }
 
-// Is field `k` named in a Connection field's list? Such a field belongs
-// to this hop alone and is not forwarded (RFC 9110 7.6.1). `conn` is the
-// first Connection field (hd_find), -1 when there is none.
-@ hd_conn_listed ( Slice u ) b ( Vec i ) hs i n i conn i k → b {
-    ? < conn 0 { ^ F } {}
-    : i no ( hd_name_off hs k )
-    : i nl ( hd_name_len hs k )
-    : ~ i j conn
+// The field names Connection lists — every Connection field's tokens,
+// as (offset, length) pairs into `toks`, found once per head so that
+// checking a field against them costs a comparison per name, not a scan
+// of the list. F: more than hd_max_conn_tokens (no client names that
+// many; a head that does is refused rather than costing a scan apiece).
+@ hd_max_conn_tokens → i { ^ 32 }
+
+@ hd_conn_tokens ( Slice u ) b ( Vec i ) hs i n ( Vec i ) toks → b {
+    ( vec_clear [i] toks )
+    : ~ i j 0
     ~ < j n {
-        ? == ( hd_kind hs j ) 4 {
+        ? == ( hd_kind hs j ) ( hd_kind_connection ) {
             : i ve + ( hd_value_off hs j ) ( hd_value_len hs j )
             : ~ i p ( hd_value_off hs j )
             ~ < p ve {
                 : ~ i q p
                 ~ & < q ve ( hd_tchar ( slice_byte b q ) ) { = q + q 1 }
-                ? & == - q p nl ( __hd_same_ci b p no nl ) { ^ T } {}
-                // past the token, or past one separator (`,`, OWS)
-                = p ? == q p + p 1 q
+                ? > q p {
+                    ? >= ( vec_len [i] toks ) * 2 ( hd_max_conn_tokens ) { ^ F } {}
+                    ( vec_push [i] toks p )
+                    ( vec_push [i] toks - q p )
+                    = p q
+                } {
+                    // one separator (`,`, OWS)
+                    = p + p 1
+                }
             }
         } {}
         = j + j 1
+    }
+    ^ T
+}
+
+// Is field `k` named in Connection (`toks`, from hd_conn_tokens)? Such a
+// field belongs to this hop alone and is not forwarded (RFC 9110 7.6.1).
+@ hd_conn_listed ( Slice u ) b ( Vec i ) hs ( Vec i ) toks i k → b {
+    : i nt ( vec_len [i] toks )
+    ? == nt 0 { ^ F } {}
+    : i no ( hd_name_off hs k )
+    : i nl ( hd_name_len hs k )
+    : ~ i t 0
+    ~ < t nt {
+        ? & == ( vec_at [i] toks + t 1 ) nl ( __hd_same_ci b ( vec_at [i] toks t ) no nl ) { ^ T } {}
+        = t + t 2
     }
     ^ F
 }

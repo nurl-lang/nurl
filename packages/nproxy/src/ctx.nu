@@ -56,6 +56,7 @@ $ `stdlib/std/atomic.nu`
     TcpConn c
     ( Vec i ) hs  // the request's field table (head.nu)
     ( Vec i ) uhs  // the upstream response's field table
+    ( Vec i ) cn  // the names Connection lists, in the head at hand
     ( Vec u ) out  // the head being written
     ( Vec u ) ub  // upstream bytes; the body pump
     ( Vec u ) npath  // the request's path, decoded and normalised
@@ -98,7 +99,7 @@ $ `stdlib/std/atomic.nu`
     ? & > e 1 & == ( slice_byte a 0 ) 91 == ( slice_byte a - e 1 ) 93 { = s 1 = e - e 1 } {}
     ? > e s { ( bytes_extend_slice ip ( slice_window [u] a s - e s ) ) } {}
     ^ @ Cx {
-        c ( vec_new [i] ) ( vec_new [i] )
+        c ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [u] ) ( vec_new [u] ) ( vec_new [u] ) ip
         ( vec_with_cap [u] 32 ) ( vec_new [u] ) 0 tls li 0 0
     }
@@ -185,8 +186,14 @@ $ `stdlib/std/atomic.nu`
         ? == ( nurl_str_len body ) 0 { ( vec_push [u] o 10 ) } {}
     } {}
     = . cx status code
-    = . cx sent ? head_only 0 blen
-    ?? ( tcp_write_all . cx c o ) { T _ → { ^ T } F _ → { ^ F } }
+    = . cx sent 0
+    ?? ( tcp_write_all . cx c o ) {
+        T _ → {
+            = . cx sent ? head_only 0 blen
+            ^ T
+        }
+        F _ → { ^ F }
+    }
 }
 
 // ── the path a location is chosen by ───────────────────────────────
@@ -196,6 +203,15 @@ $ `stdlib/std/atomic.nu`
     : i l | c 32
     ? & >= l 97 <= l 102 { ^ - l 87 } {}
     ^ -1
+}
+
+// The byte the escape at `k` stands for, or -1 when it is not one.
+@ __sv_pct ( Slice u ) b i k i e → i {
+    ? > + k 2 e { ^ -1 } {}
+    : i h ( __sv_hexval ( slice_byte b + k 1 ) )
+    : i l ( __sv_hexval ( slice_byte b + k 2 ) )
+    ? | < h 0 < l 0 { ^ -1 } {}
+    ^ + * h 16 l
 }
 
 // The request-target's path into `cx.npath`: an absolute-form target's
@@ -239,10 +255,13 @@ $ `stdlib/std/atomic.nu`
             ? & > pl 0 == ( vec_at [u] p - pl 1 ) 47 { continue } {}
         } {}
         ( vec_push [u] p # u c )
-        // a finished `/.` or `/..` segment: look at the next byte
+        // a finished `/.` or `/..` segment: look at the next byte, as it
+        // decodes (`/..%2f` ends one too); an escaped `?` or `#` is a
+        // segment's byte, not the query's start
         : i pl ( vec_len [u] p )
-        : i nx ? < k e ( slice_byte b k ) 47
-        : b seg_end | | == nx 47 == nx 63 == nx 35
+        : i nr ? < k e ( slice_byte b k ) 47
+        : i nx ? == nr 37 ( __sv_pct b k e ) nr
+        : b seg_end | == nx 47 & != nr 37 | == nr 63 == nr 35
         ? & seg_end & >= pl 2 & == ( vec_at [u] p - pl 1 ) 46 == ( vec_at [u] p - pl 2 ) 47 {
             ( vec_truncate [u] p - pl 1 )
         } {}
@@ -373,8 +392,26 @@ $ `stdlib/std/atomic.nu`
     ( bytes_extend_str o ` +0000] "` )
     ( bytes_extend_slice o ( slice_window [u] b . h m_off . h m_len ) )
     ( vec_push [u] o 32 )
-    ( bytes_extend_slice o ( slice_window [u] b . h t_off . h t_len ) )
+    ( __sv_log_esc o b . h t_off . h t_len )
     ( bytes_extend_str o ? == . h minor 0 ` HTTP/1.0" ` ` HTTP/1.1" ` )
+}
+
+// The target into the quoted field as nginx escapes it: `"`, `\` and any
+// byte outside visible ASCII as \xHH, so a line always parses.
+@ __sv_log_esc ( Vec u ) o ( Slice u ) b i off i len → v {
+    : ~ i k off
+    : i e + off len
+    ~ < k e {
+        : i c ( slice_byte b k )
+        ? | | | == c 34 == c 92 < c 33 > c 126 {
+            ( bytes_extend_str o `\\x` )
+            : i hi / c 16
+            : i lo % c 16
+            ( vec_push [u] o # u ? < hi 10 + 48 hi + 55 hi )
+            ( vec_push [u] o # u ? < lo 10 + 48 lo + 55 lo )
+        } { ( vec_push [u] o # u c ) }
+        = k + k 1
+    }
 }
 
 @ sv_log_end Rt rt inout Cx cx i started_ms → v {
@@ -384,7 +421,7 @@ $ `stdlib/std/atomic.nu`
     ( vec_push [u] o 32 )
     ( bytes_push_int o . cx sent )
     ( vec_push [u] o 32 )
-    : i ms - ( now_ms ) started_ms
+    : i ms - ( monotonic_ms ) started_ms
     ( bytes_push_int o / ms 1000 )
     ( vec_push [u] o 46 )
     : i frac % ms 1000

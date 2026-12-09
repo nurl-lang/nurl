@@ -51,6 +51,16 @@ location = [ { path = "/", return = 404 } ]
     }
 }
 
+// Server 0 or 1 (not none: -1).
+@ one_of_first_two i k → b { ^ & >= k 0 < k 2 }
+
+// `text`'s error starts with `want`.
+@ refused s text s want → b {
+    : String m ( err_of text )
+    ? ! ( string_starts_with m want ) { ( nurl_eprint `  got: ` ) ( nurl_eprintln ( string_data m ) ) } {}
+    ^ ( string_starts_with m want )
+}
+
 @ main → i {
     ?? ( config_parse ( cfg_text ) ) {
         F m → { ( nurl_println ( string_data m ) ) ( check F `config parses` ) }
@@ -86,9 +96,9 @@ location = [ { path = "/", return = 404 } ]
             ( up_begin rt 0 )
             ( up_begin rt 1 )
             ( check == ( up_pick rt up 0 1000 ) 2 `least_conn picks the idle one` )
-            ( check < ( up_pick rt up 4 1000 ) 2 `tried server skipped` )
+            ( check ( one_of_first_two ( up_pick rt up 4 1000 ) ) `tried server skipped` )
             ( up_failed rt up 2 1000 )
-            ( check < ( up_pick rt up 0 1000 ) 2 `failed server rests` )
+            ( check ( one_of_first_two ( up_pick rt up 0 1000 ) ) `failed server rests` )
             ( check == ( up_pick rt up 3 1000 ) 2 `all others tried: the resting one` )
             ( check == ( up_pick rt up 0 20000 ) 2 `rest ends` )
         }
@@ -102,6 +112,49 @@ name = "a"
 servers = ["nohost"]
 [[server]]
 location = [ { path = "/", return = 200 } ]` ) `upstream server needs host:port` ) `server without port refused` )
+    ( check ( refused `[[server]]
+lsten = "80"
+location = [ { path = "/", return = 200 } ]` `unknown key in server: lsten` ) `unknown key refused` )
+    ( check ( refused `[[server]]
+listen = 8080
+location = [ { path = "/", return = 200 } ]` `server.listen must be a string or a list of strings` ) `listen as a number refused` )
+    ( check ( refused `[[server]]
+listen = []
+location = [ { path = "/", return = 200 } ]` `listen names no address` ) `empty listen refused` )
+    ( check ( refused `[[server]]
+listen = "99999999999999999999999"
+location = [ { path = "/", return = 200 } ]` `listen needs a port` ) `bare port past 65535 refused` )
+    ( check ( refused `[[server]]
+tls_key = "k.pem"
+location = [ { path = "/", return = 200 } ]` `tls_cert and tls_key go together` ) `key without certificate refused` )
+    ( check ( refused `[[server]]
+tls_pq_cert = "c.pem"
+tls_pq_key = "k.pem"
+location = [ { path = "/", return = 200 } ]` `tls_pq_cert needs a classical` ) `ML-DSA alone refused` )
+    ( check ( refused `[[server]]
+location = [ { path = "/", root = "" } ]` `root and alias name a directory` ) `empty root refused` )
+    ( check ( refused `[[server]]
+location = [ { path = "/", root = "/srv", return = 200 } ]` `a location has one of` ) `two actions refused` )
+    ( check ( refused `[[upstream]]
+name = "a"
+servers = ["h:1"]
+keepalive = -2
+[[server]]
+location = [ { path = "/", proxy_pass = "a" } ]` `upstream.keepalive must be a whole number (0 or more)` ) `negative keepalive refused` )
+    ( check ( refused `[[server]]
+listen = "127.0.0.1:443"
+tls_cert = "a.pem"
+tls_key = "a.key"
+location = [ { path = "/", return = 200 } ]
+[[server]]
+listen = "127.0.0.1:443"
+tls_cert = "b.pem"
+tls_key = "b.key"
+location = [ { path = "/", return = 200 } ]` `TLS servers with different certificates` ) `two identities on one TLS address refused` )
+    ( check ( refused `[global]
+max_head_bytes = 10
+[[server]]
+location = [ { path = "/", return = 200 } ]` `max_head_bytes is 256 or more` ) `tiny head limit refused` )
     ( nurl_print `all ` )
     ( nurl_print ( nurl_str_int g_n ) )
     ( nurl_println ` checks passed` )

@@ -43,8 +43,10 @@ $ `static.nu`
 
 // Read until `rb` holds a whole head: its end, or -1 (closed / failed /
 // timed out: no answer), -2 (too large: 431), -3 (stopping: closed
-// unanswered). The request counts as busy from its first byte; on any
-// return but an end it no longer does.
+// unanswered). The request counts as busy from its first byte; on an end
+// and on -2 (whose answer is still to be written) it still does, on the
+// others no longer. A head has client_header_timeout_ms to arrive whole,
+// from its first bytes on, however they are spread out.
 @ __sv_read_head Rt rt inout Cx cx ( Vec u ) rb → i {
     : Drain d . rt drain
     : ~ b counted F
@@ -55,14 +57,27 @@ $ `static.nu`
     } {}
     : i max . . rt cfg max_head
     : ~ i scanned 0
+    : ~ i deadline 0
     ~ T {
         : i have ( vec_len [u] rb )
         ? > have 0 {
             : i end ( hd_find_end ( slice_from_vec [u] rb ) scanned )
-            ? >= end 0 { ^ end } {}
-            ? >= have max { ( atomic_sub . d busy 1 ) ^ -2 } {}
+            ? >= end 0 {
+                ? != deadline 0 { ( tcp_set_timeout . cx c . . rt cfg idle_ms ) } {}
+                ? > end max { ^ -2 } {}
+                ^ end
+            } {}
+            ? >= have max { ^ -2 } {}
             = scanned ? > have 3 - have 3 0
         } {}
+        // (the clock is read only when a head did not come in one piece)
+        ? == deadline 0 { = deadline + ( monotonic_ms ) . . rt cfg header_ms } {}
+        : i left - deadline ( monotonic_ms )
+        ? <= left 0 {
+            ? counted { ( atomic_sub . d busy 1 ) } {}
+            ^ -1
+        } {}
+        ( tcp_set_timeout . cx c left )
         : i room - max have
         : i want ? < room 4096 room 4096
         ?? ( tcp_read_into . cx c rb want ) {
@@ -112,7 +127,7 @@ $ `static.nu`
 // One request whose head ends at `end` in `rb`, answered. T: the
 // connection closes after it.
 @ __sv_one Rt rt inout Cx cx ( Vec u ) rb i end → b {
-    : i started ( now_ms )
+    : i started ( monotonic_ms )
     : ( Slice u ) b ( slice_from_vec [u] rb )
     : ReqHead h ?? ( hd_parse_request b end . cx hs ) {
         T x → x
@@ -122,6 +137,12 @@ $ `static.nu`
         }
     }
     ( sv_log_begin rt cx b h )
+    // a body over the limit is refused before any location answers
+    ? ( px_too_big rt h ) {
+        ( sv_simple cx 413 `` `` T F )
+        ( sv_log_end rt cx started )
+        ^ T
+    } {}
     : b stopping != ( atomic_load . . rt drain phase ) 0
     : b head_only == . h method ( hd_method_head )
     : VServer vs ( vec_at [VServer] . . rt cfg servers ( sv_pick_server rt . cx li b h ) )
@@ -149,7 +170,9 @@ $ `static.nu`
     // static and return locations: the head (and any body) is spent here
     : ~ b close . hh close
     ? == . loc action ( act_static ) {
-        = close ( st_serve cx b hh loc )
+        // (the call first: `|` would not make it when close is set)
+        : b sc ( st_serve cx b hh loc )
+        = close | close sc
     } {
         : b ok ( sv_simple cx . loc code ( string_data . loc body ) ( string_data . loc redirect ) close head_only )
         = close | close ! ok
@@ -170,6 +193,8 @@ $ `static.nu`
     ( vec_shrink_to_fit [u] . cx out )
     ( vec_clear [u] . cx npath )
     ( vec_shrink_to_fit [u] . cx npath )
+    ( vec_clear [i] . cx cn )
+    ( vec_shrink_to_fit [i] . cx cn )
 }
 
 // Wait for the next request's first bytes. A connection that is busy
@@ -215,7 +240,12 @@ $ `static.nu`
             ? ! ( __sv_await rt cx rb ) { ^ v } {}
         } {}
         : i end ( __sv_read_head rt cx rb )
-        ? == end -2 { ( sv_simple cx 431 `` `` T F ) ^ v } {}
+        ? == end -2 {
+            // still busy while the answer goes out: a stop waits for it
+            ( sv_simple cx 431 `` `` T F )
+            ( atomic_sub . d busy 1 )
+            ^ v
+        } {}
         ? < end 0 { ^ v } {}
         ( __sv_busy cx )
         : b close ( __sv_one rt cx rb end )
@@ -228,6 +258,10 @@ $ `static.nu`
 @ sv_conn ( Arc Rt ) a i li TcpConn c0 → v {
     : Rt rt ( arc_get [Rt] a )
     : TcpListener l ( vec_at [TcpListener] . rt listeners li )
+    // the handshake as a whole has the head's time (std/tls bounds it by
+    // the socket's timeout): a client that never says hello lets go of
+    // its socket and fiber then
+    ( tcp_set_timeout c0 . . rt cfg header_ms )
     : TcpConn c ?? ( tcp_conn_complete_tls l c0 ) { T x → x F _ → { ^ v } }
     ( tcp_set_timeout c . . rt cfg idle_ms )
     : ~ Cx cx ( cx_new c . ( vec_at [Listen] . . rt cfg listens li ) tls li )
@@ -285,13 +319,13 @@ $ `static.nu`
                     ( tcp_shutdown_listener ( vec_at [TcpListener] . rt listeners k ) )
                     = k + k 1
                 }
-                = stop_at + ( now_ms ) drain_ms
+                = stop_at + ( monotonic_ms ) drain_ms
             } {}
         } {
             // the last request under way has been answered, or the
             // drain's time is up: the process ends, and the kernel
             // closes every connection still open
-            ? | == ( atomic_load . d busy ) 0 >= ( now_ms ) stop_at {
+            ? | == ( atomic_load . d busy ) 0 >= ( monotonic_ms ) stop_at {
                 ( log_tick . rt log )
                 ( nurl_exit 0 )
             } {}
@@ -323,28 +357,8 @@ $ `static.nu`
         : !TcpListener NetErr r ( __sv_listen cfg l )
         ?? r {
             T lst → {
-                // the other servers' certificates, chosen by SNI
-                ? . l tls {
-                    : i ns ( vec_len [i] . l servers )
-                    : ~ i j 1
-                    ~ < j ns {
-                        : VServer v ( vec_at [VServer] . cfg servers ( vec_at [i] . l servers j ) )
-                        : i nn ( vec_len [String] . v names )
-                        : ~ i q 0
-                        ~ & < q nn > ( string_len . v tls_cert ) 0 {
-                            ?? ( tcp_tls_add_sni lst ( string_data ( vec_at [String] . v names q ) ) ( string_data . v tls_cert ) ( string_data . v tls_key ) ) {
-                                T _ → {}
-                                F _ → {
-                                    : String m ( string_from `cannot load the certificate for ` )
-                                    ( string_append m ( vec_at [String] . v names q ) )
-                                    ^ @ !( Vec TcpListener ) String { F m }
-                                }
-                            }
-                            = q + q 1
-                        }
-                        = j + j 1
-                    }
-                } {}
+                // (one certificate per address: config.nu refuses
+                // servers that would need SNI to choose between theirs)
                 ( vec_push [TcpListener] out lst )
             }
             F e → {

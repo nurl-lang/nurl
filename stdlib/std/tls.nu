@@ -370,11 +370,11 @@ raw @ _tls_conn_new i raw → TlsConn {
 }
 
 // The connection's I/O knobs, through its transport or on its socket.
-@ __tls_io_timeout TlsConnImpl c i ms → v {
+@ _tls_io_timeout TlsConnImpl c i ms → v {
     ? != . c tw 0 { ( tt_set_timeout ( __tt . c tw ) ms ) } { ( nurl_tcp_set_timeout . c fd ms ) }
 }
 
-@ __tls_io_write_deadline TlsConnImpl c i ns → v {
+@ _tls_io_write_deadline TlsConnImpl c i ns → v {
     ? != . c tw 0 { ( tt_set_write_deadline ( __tt . c tw ) ns ) } { ( nurl_tcp_set_write_deadline . c fd ns ) }
 }
 
@@ -2396,9 +2396,9 @@ raw : CliHsImpl {
     : ~ * TlsConnImpl c ( __TlsConn_ptr c__h )
     ? > deadline_ns 0 {
         = . c hs_deadline_ns deadline_ns
-        ( __tls_io_write_deadline . c 0 deadline_ns )
+        ( _tls_io_write_deadline . c 0 deadline_ns )
     } {
-        ( __tls_io_timeout . c 0 20000 )
+        ( _tls_io_timeout . c 0 20000 )
     }
     // The handshake machine goes with this scope, on every path out of it.
     : CliHs hs__h ( _cli_hs_new server_name alpn sess )
@@ -2411,8 +2411,8 @@ raw : CliHsImpl {
             // it then would be a use after free.)
             ? > deadline_ns 0 {
                 = . c hs_deadline_ns 0
-                ( __tls_io_write_deadline . c 0 0 )
-                ( __tls_io_timeout . c 0 20000 )
+                ( _tls_io_write_deadline . c 0 0 )
+                ( _tls_io_timeout . c 0 20000 )
             } {}
             ^ @ !TlsConn TlsErr { T c__h }
         }

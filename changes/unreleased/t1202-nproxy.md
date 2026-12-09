@@ -4,7 +4,7 @@
   NURL** (`packages/nproxy`). It serves TLS 1.3 with X25519MLKEM768 and an
   ML-DSA certificate beside a classical one. It does reverse proxying with
   keep-alive pools, passive health checks and safe retries, serves static
-  files by sendfile, and chooses virtual servers by Host and SNI. Its
+  files by sendfile, and chooses virtual servers by Host. Its
   HTTP/1.1 parser runs in place and refuses request smuggling. Every core
   runs its connections as fibers.
 - **`stdlib/std/sysinfo.nu`: `sys_fd_limit` and `sys_fd_limit_raise`.**
@@ -13,7 +13,13 @@
   server calls it to hold as many connections as the host allows, where
   the soft limit is commonly 1024. It is `None` on Windows, wasm and the
   unikernel, which have no such limit. New runtime function:
-  `nurl_host_fd_limit`.
+  `nurl_host_fd_limit`; nolibc gains `getrlimit` and `setrlimit` for it.
+- **`stdlib/std/time.nu`: `monotonic_ms`.** CLOCK_MONOTONIC in
+  milliseconds, for deadlines and durations. `now_ms` is the wall clock,
+  which a clock adjustment can step forwards or back.
+- **`stdlib/std/pfile.nu`: `pfile_stat`.** An open file's metadata read
+  from its descriptor. Use it for what was opened even when the path has
+  been renamed over since.
 
 ### Changed
 
@@ -26,6 +32,14 @@
   where it held the reservation (4 KiB for a 4096-byte read) for as long
   as the connection stayed idle. A buffer that already has capacity
   keeps it, as before. The result of the read is unchanged.
+- **A TLS server handshake (`tcp_conn_complete_tls`, `tls_accept*`) is
+  bounded by the socket's timeout as a whole.** With a timeout set on
+  the socket before the handshake, the whole exchange has that long. A
+  client that never sends its hello, or sends it a byte at a time, then
+  gives up its socket. Before, the handshake had no deadline: with no
+  timeout each read waited indefinitely, and with one each read started
+  the time again. Without a timeout it is unbounded, as before.
+  Afterwards the connection has the socket's timeout again.
 
 ### Fixed
 
@@ -34,3 +48,12 @@
   which a TLS connection does not have, so a read failed at once and a
   write skipped the record layer. They now go through the record layer,
   as `tcp_read_chunk` and `tcp_write_all` do.
+- **A TLS read that timed out is `NetTimeout`, not `NetRead`
+  (`tcp_read_into`, `tcp_read_chunk`, `tcp_read_chunk_async`).** The TLS
+  path reported every failed read as `NetRead`, so a caller could not
+  tell a quiet peer from a broken connection. A server that waits a
+  short time and then longer (nproxy's idle wait) closed every idle HTTPS
+  connection at the first, short timeout.
+- **`tcp_read_chunk` and `tcp_read_chunk_async` with `max` 0 on a TLS
+  connection** return an empty buffer, as on a plain one. They returned
+  `NetClosed`.

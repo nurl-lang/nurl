@@ -54,7 +54,7 @@ $ `../src/chunked.nu`
         F st → { ( check F `request parses` ) }
         T h → {
             ( check == . h method ( hd_method_get ) `method GET` )
-            ( check ( hd_ci_eq b . h t_off . h t_len `/a/b?x=1` ) `target` )
+            ( check ( slice_bytes_eq ( slice_window [u] b . h t_off . h t_len ) ( slice_of_str `/a/b?x=1` ) ) `target, byte for byte` )
             ( check == . h minor 1 `HTTP/1.1` )
             ( check ( hd_ci_eq b . h host_off . h host_len `example.com` ) `host trimmed` )
             ( check == . h clen 0 `content-length 0` )
@@ -67,10 +67,13 @@ $ `../src/chunked.nu`
             : i x 2
             ( check == ( hd_kind hs x ) 0 `X-Other is kind 0` )
             ( check == ( hd_value_len hs x ) 5 `X-Other value keeps inner OWS` )
-            : i conn ( hd_find hs ( hd_kind_connection ) )
-            ( check ( hd_conn_listed b hs . h nhdr conn k ) `Upgrade named in Connection` )
-            ( check ! ( hd_conn_listed b hs . h nhdr conn x ) `X-Other not named in Connection` )
-            ( check ! ( hd_conn_listed b hs . h nhdr -1 k ) `no Connection field, nothing listed` )
+            : ( Vec i ) toks ( vec_new [i] )
+            ( check ( hd_conn_tokens b hs . h nhdr toks ) `Connection names collected` )
+            ( check == ( vec_len [i] toks ) 4 `two names in Connection` )
+            ( check ( hd_conn_listed b hs toks k ) `Upgrade named in Connection` )
+            ( check ! ( hd_conn_listed b hs toks x ) `X-Other not named in Connection` )
+            : ( Vec i ) none ( vec_new [i] )
+            ( check ! ( hd_conn_listed b hs none k ) `no Connection field, nothing listed` )
         }
     }
 }
@@ -82,14 +85,69 @@ $ `../src/chunked.nu`
     ?? ( hd_parse_request b ( hd_find_end b 0 ) hs ) {
         F _ → { ( check F `listed: parses` ) }
         T h → {
-            : i n . h nhdr
-            : i conn ( hd_find hs ( hd_kind_connection ) )
-            ( check ! ( hd_conn_listed b hs n conn 2 ) `X-A is not x-ab` )
-            ( check ( hd_conn_listed b hs n conn 3 ) `X-Ab listed in the second Connection, any case` )
-            ( check ( hd_conn_listed b hs n conn 5 ) `foo listed after OWS` )
-            ( check ! ( hd_conn_listed b hs n conn 0 ) `Host not listed` )
+            : ( Vec i ) toks ( vec_new [i] )
+            ( check ( hd_conn_tokens b hs . h nhdr toks ) `listed: names collected` )
+            ( check ! ( hd_conn_listed b hs toks 2 ) `X-A is not x-ab` )
+            ( check ( hd_conn_listed b hs toks 3 ) `X-Ab listed in the second Connection, any case` )
+            ( check ( hd_conn_listed b hs toks 5 ) `foo listed after OWS` )
+            ( check ! ( hd_conn_listed b hs toks 0 ) `Host not listed` )
         }
     }
+    // more names than any client sends: refused, not scanned per field
+    : ( Vec u ) many ( bytes_from_str `GET / HTTP/1.1\r\nHost: a\r\nConnection: ` )
+    : ~ i j 0
+    ~ < j 33 { ( bytes_extend_str many `x-n, ` ) = j + j 1 }
+    ( bytes_extend_str many `close\r\n\r\n` )
+    : ( Slice u ) mb ( slice_from_vec [u] many )
+    : ( Vec i ) mhs ( vec_new [i] )
+    ?? ( hd_parse_request mb ( hd_find_end mb 0 ) mhs ) {
+        F _ → { ( check F `many names: parses` ) }
+        T h → {
+            : ( Vec i ) toks ( vec_new [i] )
+            ( check ! ( hd_conn_tokens mb mhs . h nhdr toks ) `34 Connection names refused` )
+        }
+    }
+}
+
+// `text` with its `~` made a 0x01 byte (a string has no escape for one).
+@ with_ctl s text → ( Vec u ) {
+    : ( Vec u ) b ( bytes_from_str text )
+    : i n ( vec_len [u] b )
+    : ~ i k 0
+    ~ < k n { ? == ( vec_at [u] b k ) 126 { ( vec_put [u] b k # u 1 ) } {} = k + k 1 }
+    ^ b
+}
+
+// `close` of a request parsed from `text`.
+@ req_close s text → b {
+    : ( Vec u ) buf ( bytes_from_str text )
+    : ( Slice u ) b ( slice_from_vec [u] buf )
+    : ( Vec i ) hs ( vec_new [i] )
+    ?? ( hd_parse_request b ( hd_find_end b 0 ) hs ) { T h → { ^ . h close } F _ → { ^ F } }
+}
+
+// The status a response head `text` parses to, or what refuses it.
+@ resp_status s text → i { ^ ( resp_status_v ( bytes_from_str text ) ) }
+
+@ resp_status_v ( Vec u ) buf → i {
+    : ( Slice u ) b ( slice_from_vec [u] buf )
+    : ( Vec i ) hs ( vec_new [i] )
+    ?? ( hd_parse_response b ( hd_find_end b 0 ) hs ) { T r → { ^ . r status } F st → { ^ - 0 st } }
+}
+
+@ test_connection_close → v {
+    ( check ( req_close `GET / HTTP/1.0\r\n\r\n` ) `HTTP/1.0 closes by default` )
+    ( check ! ( req_close `GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n` ) `HTTP/1.0 keep-alive` )
+    ( check ( req_close `GET / HTTP/1.0\r\nConnection: keep-alive, close\r\n\r\n` ) `HTTP/1.0 close wins over keep-alive` )
+    ( check ( req_close `GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n` ) `HTTP/1.1 close` )
+    ( check ! ( req_close `GET / HTTP/1.1\r\nHost: a\r\n\r\n` ) `HTTP/1.1 persists by default` )
+}
+
+@ test_status_line → v {
+    ( check == ( resp_status `HTTP/1.1 204 \r\n\r\n` ) 204 `empty reason phrase` )
+    ( check == ( resp_status `HTTP/1.1 204\r\n\r\n` ) 204 `no reason phrase at all` )
+    ( check == ( resp_status `HTTP/1.1 200OK\r\n\r\n` ) -502 `reason without its space` )
+    ( check == ( resp_status_v ( with_ctl `HTTP/1.1 200 O~K\r\n\r\n` ) ) -502 `control byte in the reason` )
 }
 
 @ test_refusals → v {
@@ -109,6 +167,10 @@ $ `../src/chunked.nu`
     ( check == ( req_status `G(T / HTTP/1.1\r\nHost: a\r\n\r\n` ) 400 `method not a token` )
     ( check == ( req_status_ctl ) 400 `control byte in a value` )
     ( check == ( req_status `GET / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n` ) 400 `chunked twice` )
+    ( check == ( req_status `GET / HTTP/1.1\r\nHost: a b\r\n\r\n` ) 400 `space inside Host` )
+    ( check == ( req_status `GET / HTTP/1.1\r\nHost: u@a\r\n\r\n` ) 400 `userinfo in Host` )
+    ( check == ( req_status `GET / HTTP/1.1\r\nHost: [::1]:8080\r\n\r\n` ) 0 `IP literal and port in Host` )
+    ( check == ( req_status `GET / HTTP/1.1\r\nHost:\r\n\r\n` ) 0 `empty Host` )
 }
 
 @ test_response → v {
@@ -136,8 +198,9 @@ $ `../src/chunked.nu`
 
 // Feed `text` to the scanner in pieces of `step` bytes: the end offset in
 // the whole text, -1 if it never ended, -2 on a framing error.
-@ ck_end_in_steps s text i step → i {
-    : ( Vec u ) buf ( bytes_from_str text )
+@ ck_end_in_steps s text i step → i { ^ ( ck_end_in_steps_v ( bytes_from_str text ) step ) }
+
+@ ck_end_in_steps_v ( Vec u ) buf i step → i {
     : i n ( vec_len [u] buf )
     : ~ ChunkScan c ( ck_new )
     : ~ i base 0
@@ -165,12 +228,35 @@ $ `../src/chunked.nu`
     ( check == ( ck_end_in_steps `g\r\n` 100 ) -2 `size not hex` )
     ( check == ( ck_end_in_steps `1234567890abcdef0\r\n` 100 ) -2 `size too long` )
     ( check == ( ck_end_in_steps `5\nhello\r\n` 100 ) -2 `bare LF after size` )
+    ( check == ( ck_end_in_steps `5 \r\nhello\r\n0\r\n\r\n` 100 ) -2 `whitespace and no extension` )
+    ( check == ( ck_end_in_steps `5 ;a=b\r\nhello\r\n0\r\n\r\n` 2 ) 20 `whitespace before the extension` )
+    ( check == ( ck_end_in_steps_v ( with_ctl `5;a~\r\nhello\r\n0\r\n\r\n` ) 100 ) -2 `control byte in an extension` )
+    ( check == ( ck_end_in_steps `0\r\nno colon here\r\n\r\n` 3 ) -2 `trailer without a colon` )
+    ( check == ( ck_end_in_steps `0\r\n: v\r\n\r\n` 100 ) -2 `trailer without a name` )
+    // the trailer section is bounded whole: short lines add up
+    : ( Vec u ) tb ( bytes_from_str `0\r\n` )
+    : ~ i j 0
+    ~ < j 1700 { ( bytes_extend_str tb `a:1\r\n` ) = j + j 1 }
+    ( bytes_extend_str tb `\r\n` )
+    : ( Slice u ) ts ( slice_from_vec [u] tb )
+    : ~ ChunkScan tc ( ck_new )
+    ( check == ( ck_scan tc ts 0 ) -2 `8 KiB of short trailer lines refused` )
+    // the data, decoded, and its announced total
+    : ( Vec u ) db ( bytes_from_str `5\r\nhello\r\n1;x=y\r\n!\r\n0\r\nT: 1\r\n\r\n` )
+    : ( Slice u ) ds ( slice_from_vec [u] db )
+    : ~ ChunkScan dc ( ck_new )
+    : ( Vec u ) out ( vec_new [u] )
+    ( check == ( ck_scan_into dc ds 0 T out ) ( vec_len [u] db ) `decoded to the end` )
+    ( check ( slice_bytes_eq ( slice_from_vec [u] out ) ( slice_of_str `hello!` ) ) `decoded data` )
+    ( check == . dc data 6 `six data bytes announced` )
 }
 
 @ main → i {
     ( test_request )
     ( test_conn_listed )
     ( test_refusals )
+    ( test_connection_close )
+    ( test_status_line )
     ( test_response )
     ( test_chunked )
     ( nurl_print `all ` )

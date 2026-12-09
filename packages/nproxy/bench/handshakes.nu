@@ -22,6 +22,8 @@ $ `stdlib/std/time.nu`
 @ __one i port s req → i {
     : TcpConn c ?? ( tcp_connect_tls `127.0.0.1` port `localhost` 0 ) { T x → x F _ → { ^ -1 } }
     : i g ( tcp_tls_group c )
+    // no group: a TLS 1.2 fallback, not the handshake measured here
+    ? == g 0 { ^ -1 } {}
     ?? ( tcp_write_str c req ) { T _ → {} F _ → { ^ -1 } }
     : ( Vec u ) got ( vec_new [u] )
     ~ T {
@@ -36,9 +38,13 @@ $ `stdlib/std/time.nu`
     ? ! ( args_parse_argv p ) { ^ 2 } {}
     : ( Vec String ) av ( args_positionals p )
     ? < ( vec_len [String] av ) 3 { ( nurl_eprintln `usage: handshakes PORT CONCURRENCY SECONDS [PATH]` ) ^ 2 } {}
-    : i port ( nurl_str_to_int ( string_data ( vec_at [String] av 0 ) ) )
-    : i conc ( nurl_str_to_int ( string_data ( vec_at [String] av 1 ) ) )
-    : i secs ( nurl_str_to_int ( string_data ( vec_at [String] av 2 ) ) )
+    : i port ?? ( string_to_int ( vec_at [String] av 0 ) ) { T x → x F _ → 0 }
+    : i conc ?? ( string_to_int ( vec_at [String] av 1 ) ) { T x → x F _ → 0 }
+    : i secs ?? ( string_to_int ( vec_at [String] av 2 ) ) { T x → x F _ → 0 }
+    ? | | | < port 1 > port 65535 < conc 1 < secs 1 {
+        ( nurl_eprintln `handshakes: PORT 1-65535, CONCURRENCY and SECONDS 1 or more` )
+        ^ 2
+    } {}
     : String req ( string_from `GET ` )
     ? > ( vec_len [String] av ) 3 { ( string_append req ( vec_at [String] av 3 ) ) } { ( string_push_str req `/` ) }
     ( string_push_str req ` HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n` )
@@ -46,12 +52,12 @@ $ `stdlib/std/time.nu`
     : Atomic ok ( atomic_new 0 )
     : Atomic pq ( atomic_new 0 )
     : Atomic bad ( atomic_new 0 )
-    : i until + ( now_ms ) * secs 1000
+    : i until + ( monotonic_ms ) * secs 1000
     : ~ i k 0
     ~ < k conc {
         : String r ( string_clone req )
         ( spawn_owned \ → v {
-            ~ < ( now_ms ) until {
+            ~ < ( monotonic_ms ) until {
                 : i g ( __one port ( string_data r ) )
                 ? < g 0 { ( atomic_add bad 1 ) } {
                     ( atomic_add ok 1 )

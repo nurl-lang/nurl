@@ -225,12 +225,124 @@ $ `stdlib/ext/toml.nu`
             : i d ( slice_byte b j )
             ? | < d 48 > d 57 { = p -1 break } {}
             = p + * p 10 - d 48
+            ? > p 65535 { = p -1 break } {}
             = j + j 1
         }
-        ? & > n 0 & >= p 0 <= p 65535 { = port p ( string_clear host ) } {}
+        ? & > n 0 >= p 0 { = port p ( string_clear host ) } {}
     }
     ^ @ HostPort { host port }
 }
+
+// ── what a table may hold ──────────────────────────────────────────
+//
+// Every table is checked against the keys it may have before anything is
+// read from it: a key nobody reads (a typo) or a value of the wrong type
+// (`listen = 8080` for `listen = "8080"`) is an error the configuration
+// check reports, never a default quietly put in its place. A spec is
+// `key:t` words, `t` one of: s a string, i a whole number >= 0, p one
+// >= 1, S a string or a list of strings, A a list of tables, T a table.
+
+// The type letter `key` has in `spec`, or -1 when it has none.
+@ __cf_spec_type s spec String key → i {
+    : ( Slice u ) b ( slice_of_str spec )
+    : ( Slice u ) kb ( slice_of_str ( string_data key ) )
+    : i n ( slice_len [u] b )
+    : i kl ( slice_len [u] kb )
+    : ~ i p 0
+    ~ < p n {
+        : ~ i q p
+        ~ & < q n != ( slice_byte b q ) 58 { = q + q 1 }
+        ? >= + q 1 n { ^ -1 } {}
+        ? == - q p kl {
+            : ~ i j 0
+            ~ & < j kl == ( slice_byte b + p j ) ( slice_byte kb j ) { = j + j 1 }
+            ? == j kl { ^ ( slice_byte b + q 1 ) } {}
+        } {}
+        = p + q 3
+    }
+    ^ -1
+}
+
+@ __cf_is_table TomlValue v → b { ^ ?? v { TTable _ → T _ → F } }
+
+@ __cf_type_ok TomlValue v i ty → b {
+    ? == ty 115 { ^ ?? v { TStr _ → T _ → F } } {}
+    ? == ty 105 { ^ ?? v { TInt x → >= x 0 _ → F } } {}
+    ? == ty 112 { ^ ?? v { TInt x → >= x 1 _ → F } } {}
+    ? == ty 84 { ^ ( __cf_is_table v ) } {}
+    : b strs == ty 83
+    ?? v {
+        TStr _ → { ^ strs }
+        TTable _ → { ^ ! strs }
+        TArr items → {
+            : i n ( vec_len [TomlValue] items )
+            : ~ i k 0
+            ~ < k n {
+                : TomlValue e ( vec_at [TomlValue] items k )
+                ? strs { ?? e { TStr _ → {} _ → { ^ F } } } { ? ! ( __cf_is_table e ) { ^ F } {} }
+                = k + k 1
+            }
+            ^ T
+        }
+        _ → { ^ F }
+    }
+}
+
+@ __cf_type_name i ty → s {
+    ? == ty 115 { ^ `a string` } {}
+    ? == ty 105 { ^ `a whole number (0 or more)` } {}
+    ? == ty 112 { ^ `a whole number (1 or more)` } {}
+    ? == ty 83 { ^ `a string or a list of strings` } {}
+    ? == ty 65 { ^ `a list of tables` } {}
+    ^ `a table`
+}
+
+@ __cf_check TomlValue t s spec s what → !v String {
+    ?? t {
+        TTable es → {
+            : i n ( vec_len [TomlEntry] es )
+            : ~ i k 0
+            ~ < k n {
+                : TomlEntry e ( vec_at [TomlEntry] es k )
+                : i ty ( __cf_spec_type spec . e key )
+                ? < ty 0 {
+                    : String m ( string_from `unknown key in ` )
+                    ( string_push_str m what )
+                    ( string_push_str m `: ` )
+                    ( string_append m . e key )
+                    ^ @ !v String { F m }
+                } {}
+                ? ! ( __cf_type_ok . e value ty ) {
+                    : String m ( string_from what )
+                    ( string_push_char m 46 )
+                    ( string_append m . e key )
+                    ( string_push_str m ` must be ` )
+                    ( string_push_str m ( __cf_type_name ty ) )
+                    ^ @ !v String { F m }
+                } {}
+                = k + k 1
+            }
+            ^ @ !v String { T 0 }
+        }
+        _ → {
+            : String m ( string_from what )
+            ( string_push_str m ` must be a table` )
+            ^ @ !v String { F m }
+        }
+    }
+}
+
+@ __cf_spec_root → s { ^ `global:T upstream:A server:A ` }
+
+@ __cf_spec_global → s { ^ `access_log:s client_idle_timeout_ms:p client_header_timeout_ms:p max_head_bytes:p max_body_bytes:i ` }
+
+@ __cf_spec_upstream → s {
+    ^ `name:s servers:S balance:s keepalive:i keepalive_timeout_ms:p connect_timeout_ms:p read_timeout_ms:p max_fails:i fail_timeout_ms:p `
+}
+
+@ __cf_spec_server → s { ^ `listen:S server_name:S tls_cert:s tls_key:s tls_pq_cert:s tls_pq_key:s location:A ` }
+
+@ __cf_spec_location → s { ^ `path:s exact:s proxy_pass:s root:s alias:s index:s return:i body:s location:s ` }
 
 // ── errors ─────────────────────────────────────────────────────────
 
@@ -253,7 +365,9 @@ $ `stdlib/ext/toml.nu`
 }
 
 @ __cf_location TomlValue t ( Vec Upstream ) ups → !Location String {
+    ?? ( __cf_check t ( __cf_spec_location ) `location` ) { T _ → {} F m → { ^ @ !Location String { F m } } }
     : b exact ( __cf_has t `exact` )
+    ? & exact ( __cf_has t `path` ) { ^ @ !Location String { F ( string_from `a location has path or exact, not both` ) } } {}
     : String path ? exact ( __cf_str t `exact` `` ) ( __cf_str t `path` `/` )
     ? | == ( string_len path ) 0 != ( string_get path 0 ) 47 {
         : String m ( string_from `a location path must start with '/': ` )
@@ -273,8 +387,17 @@ $ `stdlib/ext/toml.nu`
         = action ( act_proxy )
     } {}
     : b alias ( __cf_has t `alias` )
-    ? | alias ( __cf_has t `root` ) { = action ( act_static ) } {}
-    ? ( __cf_has t `return` ) { = action ( act_return ) } {}
+    : b has_root ( __cf_has t `root` )
+    : b has_ret ( __cf_has t `return` )
+    // one thing to do with a request: proxy it, serve a file, or answer
+    : i acts + + ? >= action 0 1 0 ? | alias has_root 1 0 ? has_ret 1 0
+    ? | > acts 1 & alias has_root {
+        : String m ( string_from `a location has one of proxy_pass, root, alias or return: ` )
+        ( string_append m path )
+        ^ @ !Location String { F m }
+    } {}
+    ? | alias has_root { = action ( act_static ) } {}
+    ? has_ret { = action ( act_return ) } {}
     ? < action 0 {
         : String m ( string_from `a location needs proxy_pass, root, alias or return: ` )
         ( string_append m path )
@@ -286,6 +409,12 @@ $ `stdlib/ext/toml.nu`
     } {}
     : String given_root ? alias ( __cf_str t `alias` `` ) ( __cf_str t `root` `` )
     : i rl ( string_len given_root )
+    // an empty directory would make the request's own path the file's
+    ? & == action ( act_static ) == rl 0 {
+        : String m ( string_from `root and alias name a directory: ` )
+        ( string_append m path )
+        ^ @ !Location String { F m }
+    } {}
     // a root without its trailing slash, so root + path never doubles it
     : String root ? & > rl 1 == ( string_get given_root - rl 1 ) 47 ( string_substr given_root 0 - rl 1 ) ( string_clone given_root )
     ^ @ !Location String { T @ Location {
@@ -338,6 +467,7 @@ $ `stdlib/ext/toml.nu`
     : ~ i k 0
     ~ < k n {
         : TomlValue t ( vec_at [TomlValue] ts k )
+        ?? ( __cf_check t ( __cf_spec_upstream ) `upstream` ) { T _ → {} F m → { ^ @ !( Vec Upstream ) String { F m } } }
         : String name ( __cf_str t `name` `` )
         ? == ( string_len name ) 0 { ^ @ !( Vec Upstream ) String { F ( string_from `an upstream needs a name` ) } } {}
         : ( Vec String ) addrs ( __cf_strs t `servers` )
@@ -392,7 +522,10 @@ $ `stdlib/ext/toml.nu`
         T v → v
         F e → { ^ ( __cf_err `configuration is not valid TOML: ` ( toml_err_name e ) ) }
     }
+    ?? ( __cf_check root ( __cf_spec_root ) `the configuration` ) { T _ → {} F m → { ^ @ !Config String { F m } } }
     : TomlValue g ?? ( toml_get root `global` ) { T v → v F _ → @ TomlValue { TTable ( vec_new [TomlEntry] ) } }
+    ?? ( __cf_check g ( __cf_spec_global ) `global` ) { T _ → {} F m → { ^ @ !Config String { F m } } }
+    ? < ( __cf_int g `max_head_bytes` 16384 ) 256 { ^ ( __cf_err `max_head_bytes is 256 or more` `` ) } {}
     : ( Vec Upstream ) ups ?? ( __cf_upstreams root ) { T u → u F m → { ^ @ !Config String { F m } } }
     : ( Vec VServer ) servers ( vec_new [VServer] )
     : ( Vec Listen ) listens ( vec_new [Listen] )
@@ -402,6 +535,7 @@ $ `stdlib/ext/toml.nu`
     : ~ i k 0
     ~ < k n {
         : TomlValue t ( vec_at [TomlValue] ts k )
+        ?? ( __cf_check t ( __cf_spec_server ) `server` ) { T _ → {} F m → { ^ @ !Config String { F m } } }
         : ( Vec Location ) locs ( vec_new [Location] )
         ?? ( toml_get t `location` ) {
             T lv → {
@@ -431,13 +565,23 @@ $ `stdlib/ext/toml.nu`
         : String cert ( __cf_str t `tls_cert` `` )
         : String key ( __cf_str t `tls_key` `` )
         : b tls > ( string_len cert ) 0
-        ? & tls == ( string_len key ) 0 { ^ ( __cf_err `tls_cert without tls_key` `` ) } {}
+        // a certificate and its key, both or neither: half of one would
+        // otherwise make an HTTPS address a plain one
+        ? != tls > ( string_len key ) 0 { ^ ( __cf_err `tls_cert and tls_key go together` `` ) } {}
+        : String pq_cert ( __cf_str t `tls_pq_cert` `` )
+        : String pq_key ( __cf_str t `tls_pq_key` `` )
+        : b pq > ( string_len pq_cert ) 0
+        ? != pq > ( string_len pq_key ) 0 { ^ ( __cf_err `tls_pq_cert and tls_pq_key go together` `` ) } {}
+        ? & pq ! tls { ^ ( __cf_err `tls_pq_cert needs a classical tls_cert beside it` `` ) } {}
         : i sidx ( vec_len [VServer] servers )
         ( vec_push [VServer] servers @ VServer {
-            names ( __cf_order_locs locs ) cert key ( __cf_str t `tls_pq_cert` `` ) ( __cf_str t `tls_pq_key` `` )
+            names ( __cf_order_locs locs ) cert key pq_cert pq_key
         } )
         : ( Vec String ) addrs ( __cf_strs t `listen` )
-        ? == ( vec_len [String] addrs ) 0 { ( vec_push [String] addrs ( string_from ? tls `0.0.0.0:443` `0.0.0.0:80` ) ) } {}
+        ? == ( vec_len [String] addrs ) 0 {
+            ? ( __cf_has t `listen` ) { ^ ( __cf_err `listen names no address` `` ) } {}
+            ( vec_push [String] addrs ( string_from ? tls `0.0.0.0:443` `0.0.0.0:80` ) )
+        } {}
         : i an ( vec_len [String] addrs )
         = j 0
         ~ < j an {
@@ -459,6 +603,20 @@ $ `stdlib/ext/toml.nu`
                     : String m ( string_from `one address is both TLS and plain: ` )
                     ( string_append m ( vec_at [String] addrs j ) )
                     ^ @ !Config String { F m }
+                } {}
+                // One certificate per TLS address: choosing one by the
+                // name a client asks for (SNI) is not in std/tls yet, and
+                // serving the first server's to a name it does not cover
+                // would be wrong. Servers that share an identity may
+                // share the address.
+                ? tls {
+                    : VServer v0 ( vec_at [VServer] servers ( vec_at [i] . l servers 0 ) )
+                    : VServer me ( vec_at [VServer] servers sidx )
+                    ? | ! ( string_eq . v0 tls_cert . me tls_cert ) ! ( string_eq . v0 tls_pq_cert . me tls_pq_cert ) {
+                        : String m ( string_from `TLS servers with different certificates need addresses of their own: ` )
+                        ( string_append m ( vec_at [String] addrs j ) )
+                        ^ @ !Config String { F m }
+                    } {}
                 } {}
                 ( vec_push [i] . l servers sidx )
             }

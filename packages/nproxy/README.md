@@ -9,22 +9,35 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   standard library's.
 - **Reverse proxy.** Upstream groups balance by round robin or least
   connections. Each server keeps a keep-alive pool. A failing server is
-  rested for a while (passive health checks). A request that fails on a
-  reused connection before any reply is retried on a fresh one. Bodies
-  stream both ways, in length-delimited, chunked or read-to-close framing,
-  and are never gathered in memory. Hop-by-hop fields are dropped,
-  including those a `Connection:` field names, and `X-Forwarded-For`,
-  `X-Real-IP` and `X-Forwarded-Proto` are added.
+  rested for a while (passive health checks). A pooled connection is
+  checked before use, and one the upstream closed, or one with bytes
+  nobody asked for waiting on it, is not used. A request is sent again
+  (on a fresh connection, or to the next server) only when it may be
+  repeated: its method is idempotent (not POST, PATCH, CONNECT or an
+  unknown one) and none of its body was streamed yet. Any other request
+  that fails gets a `502`. Bodies stream both ways, in length-delimited,
+  chunked or read-to-close framing, and are never gathered in memory. An
+  HTTP/1.0 client gets a chunked body decoded, and an HTTP/1.1 client
+  gets a read-to-close body in chunks, so a truncated one is never
+  passed off as whole. Hop-by-hop fields are dropped, including those a
+  `Connection:` field names, and `X-Forwarded-For`, `X-Real-IP` and
+  `X-Forwarded-Proto` are added.
 - **Static files.** Files go out by `sendfile` with `ETag`,
   `Last-Modified` and `304`s. A directory serves its index file, and a
-  directory asked for without a trailing slash redirects to one. Dotfiles
-  stay hidden (except under `/.well-known/`), and `..` cannot climb out of
-  the root.
+  directory asked for without a trailing slash redirects to one. The
+  redirect keeps the query. Dotfiles stay hidden (except under
+  `/.well-known/`), and `..`, escaped or not, cannot climb out of the
+  root. Symbolic links inside the root are followed, as nginx follows
+  them by default: whoever controls the root controls where they lead.
+  `If-None-Match` lists are compared weakly, tag by tag.
 - **Fixed answers.** A location can return a status with a body, or a
   redirect.
-- **Virtual servers** are chosen by `Host` (exact or `*.suffix`) and, over
-  TLS, by SNI, each with its own certificate. **Locations** are matched
-  as exact paths first, then by the longest prefix.
+- **Virtual servers** are chosen by `Host` (exact or `*.suffix`).
+  **Locations** are matched as exact paths first, then by the longest
+  prefix. One TLS address serves one certificate (and its ML-DSA twin).
+  The standard library's TLS server cannot yet choose a certificate by
+  SNI, so the configuration check refuses TLS servers with different
+  certificates on one address.
 - **Strict HTTP/1.1.** Request smuggling is refused at the parser:
   `Content-Length` together with `Transfer-Encoding`, differing
   `Content-Length`s, unknown codings, whitespace before a colon, line
@@ -36,8 +49,17 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   buffer, and a connection's buffers are reused from one request to the next.
 - **Graceful stop.** On SIGTERM or SIGINT the listeners close. Requests
   under way finish, answered with `Connection: close`, within `--drain-ms`.
-- **An access log** in the combined format, buffered per worker and
-  flushed every second.
+- **An access log**, buffered per worker and flushed every second. A line
+  is nginx's `combined` format without the referer and user-agent
+  fields, followed by the time taken in seconds. The target is escaped
+  as nginx escapes it:
+
+  ```
+  203.0.113.7 - - [09/Dec/2026:14:03:12 +0000] "GET /a HTTP/1.1" 200 512 0.004
+  ```
+- **A strict configuration.** An unknown key, or a value of the wrong
+  type, is an error that `nproxy -t` reports. A default is never quietly
+  put in its place.
 
 HTTP/1.0 and HTTP/1.1 only, offered over ALPN as `http/1.1`. Not yet
 supported: HTTP/2, WebSocket tunnelling (a `101` from an upstream becomes

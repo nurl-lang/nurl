@@ -13,6 +13,8 @@
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/io.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/core/errors.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/atomic.nu`
@@ -23,12 +25,13 @@ $ `stdlib/std/pfile.nu`
     ( Vec ( Locked ( Vec u ) ) ) bufs  // one per worker
     ( Vec PFile ) file  // the file (mode 2), else empty
     Atomic off  // the next write's offset
+    Atomic failing  // 1 while writes fail (said once, not per buffer)
 }
 
 @ log_flush_at → i { ^ 32768 }
 
 @ log_off → AccessLog {
-    ^ @ AccessLog { 0 ( vec_new [( Locked ( Vec u ) )] ) ( vec_new [PFile] ) ( atomic_new 0 ) }
+    ^ @ AccessLog { 0 ( vec_new [( Locked ( Vec u ) )] ) ( vec_new [PFile] ) ( atomic_new 0 ) ( atomic_new 0 ) }
 }
 
 // `path`: "off", "-" (stdout) or a file appended to. Err: why the file
@@ -43,14 +46,25 @@ $ `stdlib/std/pfile.nu`
         = k + k 1
     }
     ? != 0 ( nurl_str_eq path `-` ) {
-        ^ @ !AccessLog String { T @ AccessLog { 1 bufs ( vec_new [PFile] ) ( atomic_new 0 ) } }
+        ^ @ !AccessLog String { T @ AccessLog { 1 bufs ( vec_new [PFile] ) ( atomic_new 0 ) ( atomic_new 0 ) } }
     } {}
     ?? ( pfile_open path PFILE_CREATE ) {
         T f → {
-            : i size ?? ( pfile_size f ) { T z → z F _ → 0 }
+            // lines go after what is there: a size not known would have
+            // them written over it
+            : i size ?? ( pfile_size f ) {
+                T z → z
+                F e → {
+                    : String m ( string_from `cannot read the size of the access log: ` )
+                    ( string_push_str m path )
+                    ( string_push_str m `: ` )
+                    ( string_push_str m ( io_err_msg e ) )
+                    ^ @ !AccessLog String { F m }
+                }
+            }
             : ( Vec PFile ) fv ( vec_new [PFile] )
             ( vec_push [PFile] fv f )
-            ^ @ !AccessLog String { T @ AccessLog { 2 bufs fv ( atomic_new size ) } }
+            ^ @ !AccessLog String { T @ AccessLog { 2 bufs fv ( atomic_new size ) ( atomic_new 0 ) } }
         }
         F _ → {
             : String m ( string_from `cannot open the access log: ` )
@@ -72,7 +86,20 @@ $ `stdlib/std/pfile.nu`
     } {
         : i at ( atomic_add . l off n )
         : ( Slice u ) s ( slice_from_vec [u] buf )
-        ?? ( pfile_write_at ( vec_at [PFile] . l file 0 ) s at ) { T _ → {} F _ → {} }
+        ?? ( pfile_write_at ( vec_at [PFile] . l file 0 ) s at ) {
+            T _ → { ( atomic_store . l failing 0 ) }
+            F e → {
+                // The lines are dropped (a log never holds back requests
+                // or grows without bound); the space they reserved is
+                // given back when no other write came after it. Said
+                // once until a write works again.
+                : b _back ( atomic_cas . l off + at n at )
+                ? == ( atomic_swap . l failing 1 ) 0 {
+                    ( nurl_eprint `nproxy: cannot write the access log, lines are dropped until it can: ` )
+                    ( nurl_eprintln ( io_err_msg e ) )
+                } {}
+            }
+        }
     }
     ( vec_clear [u] buf )
 }

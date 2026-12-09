@@ -228,6 +228,11 @@ unsafe @ pfile_write_at PFile f ( Slice u ) src i off → !v IoErr {
     ^ @ !i IoErr { T got }
 }
 
+// The open file's metadata, read from its descriptor: what was opened,
+// even if the path names another file by now (a deploy that renamed a
+// new one over it).
+@ pfile_stat PFile f → !FileStat IoErr { ^ ( fs_fstat # i ( __pfile_fd f ) ) }
+
 @ pfile_size PFile f → !i IoErr {
     : FileStat st \ ( fs_fstat # i ( __pfile_fd f ) )
     ^ @ !i IoErr { T . st size }

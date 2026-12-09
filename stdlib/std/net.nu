@@ -1530,13 +1530,33 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
 // surfaced as `Err(NetClosed)` so empty Ok-vectors are never confused
 // Pure-TLS read dispatch (kind 1 = client, kind 2 = server). Clean EOF
 // (tls_read returns []) is surfaced as NetClosed to match the plain path.
+// What a failed TLS read was, as a NetErr. A read that waited out the
+// socket's timeout fails as TlsRead with the socket's error kind left at
+// 7 (would block: the wait gave up, the read never ran again), which is
+// a timeout, not a broken connection: a caller that waits for a client's
+// next request with a short timeout and then a longer one has to see the
+// difference (tcp_try_read_into reads the same kind the same way).
+@ __tls_read_err TcpConn c TlsErr e → NetErr {
+    ?? e {
+        TlsClosed → { ^ # NetErr NetClosed }
+        TlsRead → { ? == ( nurl_tcp_err_kind ( __conn_fd c ) ) 7 { ^ # NetErr NetTimeout } {} }
+        _ → {}
+    }
+    ^ # NetErr NetRead
+}
+
 @ __tls_read_net TcpConn c i max → !( Vec u ) NetErr {
+    // Nothing asked for is nothing read, not the end of the stream (an
+    // empty record read is how EOF shows below).
+    ? <= max 0 {
+        : ( Vec u ) v0 ( vec_new [u] )
+        ^ @ !( Vec u ) NetErr { T v0 }
+    } {}
     : TlsConn tc # TlsConn ( __conn_tlsptr c )
     : !( Vec u ) TlsErr r ? == . ( __tci c ) kind 2 ( tls_server_read tc max ) ( tls_read tc max )
     ?? r {
         F e → {
-            : NetErr ne ?? e { TlsClosed → # NetErr NetClosed _ → # NetErr NetRead }
-            ^ @ !( Vec u ) NetErr { F ne }
+            ^ @ !( Vec u ) NetErr { F ( __tls_read_err c e ) }
         }
         T v → {
             ? == ( vec_len [u] v ) 0 {
@@ -1615,8 +1635,7 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
                 ^ @ !i NetErr { T n }
             }
             F e → {
-                : NetErr ne ?? e { TlsClosed → # NetErr NetClosed _ → # NetErr NetRead }
-                ^ @ !i NetErr { F ne }
+                ^ @ !i NetErr { F ( __tls_read_err c e ) }
             }
         }
     } {}

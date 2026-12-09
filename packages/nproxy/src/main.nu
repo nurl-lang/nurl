@@ -44,6 +44,25 @@ $ `serve.nu`
     ^ 0
 }
 
+// A whole-number option between `lo` and `hi`, or -1 after saying why.
+@ __num_arg ArgParser p s name s dflt i lo i hi → i {
+    : String text ( args_value_or p name dflt )
+    : i v ?? ( string_to_int text ) { T x → x F _ → -1 }
+    ? | < v lo > v hi {
+        : String m ( string_from `nproxy: --` )
+        ( string_push_str m name )
+        ( string_push_str m ` takes a whole number from ` )
+        ( string_push_int m lo )
+        ( string_push_str m ` to ` )
+        ( string_push_int m hi )
+        ( string_push_str m `, not ` )
+        ( string_append m text )
+        ( nurl_eprintln ( string_data m ) )
+        ^ -1
+    } {}
+    ^ v
+}
+
 @ main → i {
     : ArgParser p ( args_new `nproxy` `a post-quantum web server and reverse proxy` )
     ( args_opt p `config` 99 `FILE` `the configuration file (default nproxy.toml)` )
@@ -78,8 +97,10 @@ $ `serve.nu`
         ( nurl_println `: configuration is valid` )
         ^ 0
     } {}
-    : i workers ( nurl_str_to_int ( string_data ( args_value_or p `workers` `0` ) ) )
-    : i drain ( nurl_str_to_int ( string_data ( args_value_or p `drain-ms` `10000` ) ) )
+    : i workers ( __num_arg p `workers` `0` 0 4096 )
+    ? < workers 0 { ^ 2 } {}
+    : i drain ( __num_arg p `drain-ms` `10000` 0 86400000 )
+    ? < drain 0 { ^ 2 } {}
     ?? ( sv_run cfg workers drain ) {
         T _ → { ^ 0 }
         F m → {

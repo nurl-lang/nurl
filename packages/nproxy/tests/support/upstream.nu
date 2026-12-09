@@ -79,10 +79,14 @@ $ `../../src/chunked.nu`
         ? . h chunked {
             : ~ ChunkScan cs ( ck_new )
             : ~ i e -1
+            // the scanner resumes where it stopped: each read's new bytes
+            // are scanned once
+            : ~ i from end
             ~ < e 0 {
-                = e ( ck_scan cs ( slice_from_vec [u] rb ) end )
+                = e ( ck_scan cs ( slice_from_vec [u] rb ) from )
                 ? == e -2 { ^ v } {}
                 ? < e 0 {
+                    = from ( vec_len [u] rb )
                     ?? ( tcp_read_into c rb 65536 ) { T _ → {} F _ → { ^ v } }
                 } {}
             }

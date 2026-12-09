@@ -40,12 +40,16 @@ $ `stdlib/std/net.nu`
             F _ → { break }
         }
     }
-    // the status line
+    // the status line, which has to have come whole
     : ~ i k 0
     : i n ( vec_len [u] got )
     ~ & < k n != ( vec_at [u] got k ) 13 { = k + k 1 }
     : String line ( string_new )
     ( string_push_window line ( slice_from_vec [u] got ) 0 k )
     ( nurl_println ( string_data line ) )
+    ? | >= + k 1 n < k 12 {
+        ( nurl_eprintln `tls_probe: no complete status line` )
+        ^ 1
+    } {}
     ^ 0
 }
