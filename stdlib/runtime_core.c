@@ -3105,6 +3105,42 @@ long long nurl_host_mem(long long which) {
 #endif
 }
 
+/* How many descriptors this process may hold open: the soft
+ * RLIMIT_NOFILE, after raising it to the hard limit when `raise` is set —
+ * the ceiling a server reaches for when every connection is a descriptor
+ * (the soft limit is commonly 1024 where the hard one is a thousand times
+ * that). macOS refuses a soft limit above kern.maxfilesperproc, so that
+ * caps the raise there. A failed raise leaves the old limit and reports
+ * it. -1 where there is no such limit to tell (Windows, wasm, a
+ * freestanding guest). */
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(__wasi__) && !(defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0)
+#  include <sys/resource.h>
+#endif
+long long nurl_host_fd_limit(long long raise) {
+#if defined(_WIN32) || defined(__wasm__) || defined(__wasi__) || (defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0)
+    (void)raise;
+    return -1;
+#else
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_NOFILE, &rl) != 0) return -1;
+    if (raise && rl.rlim_cur < rl.rlim_max) {
+        struct rlimit want = rl;
+        want.rlim_cur = rl.rlim_max;
+#  if defined(__APPLE__)
+        int maxf = 0;
+        size_t len = sizeof maxf;
+        if (sysctlbyname("kern.maxfilesperproc", &maxf, &len, NULL, 0) == 0 && maxf > 0 &&
+            (want.rlim_cur == RLIM_INFINITY || want.rlim_cur > (rlim_t)maxf))
+            want.rlim_cur = (rlim_t)maxf;
+#  endif
+        if (setrlimit(RLIMIT_NOFILE, &want) == 0) rl = want;
+    }
+    if (rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur > (rlim_t)0x7fffffffffffffffLL)
+        return 0x7fffffffffffffffLL;
+    return (long long)rl.rlim_cur;
+#endif
+}
+
 #ifdef _WIN32
 #  include <bcrypt.h>
 #  ifndef __MINGW32__

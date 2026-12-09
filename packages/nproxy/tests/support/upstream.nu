@@ -1,0 +1,165 @@
+// tests/support/upstream.nu — the backend tests/nproxy_test.sh proxies to.
+//
+//   upstream PORT
+//
+// Each path answers in a way one proxy behaviour can be read off:
+//   /          `upstream ok`
+//   /headers   the request head exactly as it arrived (what the proxy
+//              forwarded, dropped and added)
+//   /echo      the request body as it arrived — framed bytes and all for
+//              a chunked one, with `X-Framing: chunked`
+//   /chunked   a chunked response, three chunks
+//   /close     no length: the body runs to the close
+//   /big       2 MiB of `a`
+//   /conn      which accepted connection served this (keep-alive reuse)
+//   /status/N  an empty response with status N
+
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/std/bytes.nu`
+$ `stdlib/std/args.nu`
+$ `stdlib/std/net.nu`
+$ `stdlib/std/async.nu`
+$ `stdlib/std/atomic.nu`
+$ `stdlib/std/arc.nu`
+$ `../../src/head.nu`
+$ `../../src/chunked.nu`
+
+// Is the target `t` (offset, length into `b`) the path `p`?
+@ __is ( Slice u ) b i off i len s p → b {
+    : ( Slice u ) l ( slice_of_str p )
+    : i n ( slice_len [u] l )
+    ? != len n { ^ F } {}
+    : ~ i k 0
+    ~ < k n {
+        ? != ( slice_byte b + off k ) ( slice_byte l k ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+@ __starts ( Slice u ) b i off i len s p → b {
+    : i n ( nurl_str_len p )
+    ? < len n { ^ F } {}
+    ^ ( __is b off n p )
+}
+
+@ __send TcpConn c i status ( Vec u ) extra ( Vec u ) body b length → b {
+    : ( Vec u ) out ( vec_with_cap [u] + 128 ( vec_len [u] body ) )
+    ( bytes_extend_str out `HTTP/1.1 ` )
+    ( bytes_push_int out status )
+    ( bytes_extend_str out ` X\r\n` )
+    ( bytes_extend_bytes out extra )
+    ? length {
+        ( bytes_extend_str out `Content-Length: ` )
+        ( bytes_push_int out ( vec_len [u] body ) )
+        ( bytes_extend_str out `\r\n` )
+    } {}
+    ( bytes_extend_str out `\r\n` )
+    ( bytes_extend_bytes out body )
+    ?? ( tcp_write_all c out ) { T _ → { ^ T } F _ → { ^ F } }
+}
+
+@ __conn TcpConn c i id → v {
+    : ( Vec u ) rb ( vec_with_cap [u] 4096 )
+    : ( Vec i ) hs ( vec_new [i] )
+    ~ T {
+        : ~ i end -1
+        ~ < end 0 {
+            = end ( hd_find_end ( slice_from_vec [u] rb ) 0 )
+            ? < end 0 {
+                ?? ( tcp_read_into c rb 65536 ) { T _ → {} F _ → { ^ v } }
+            } {}
+        }
+        : ( Slice u ) b0 ( slice_from_vec [u] rb )
+        : ReqHead h ?? ( hd_parse_request b0 end hs ) { T x → x F _ → { ^ v } }
+        // the body, whole
+        : ~ i bend end
+        ? . h chunked {
+            : ~ ChunkScan cs ( ck_new )
+            : ~ i e -1
+            ~ < e 0 {
+                = e ( ck_scan cs ( slice_from_vec [u] rb ) end )
+                ? == e -2 { ^ v } {}
+                ? < e 0 {
+                    ?? ( tcp_read_into c rb 65536 ) { T _ → {} F _ → { ^ v } }
+                } {}
+            }
+            = bend e
+        } {
+            = bend + end ? > . h clen 0 . h clen 0
+            ~ < ( vec_len [u] rb ) bend {
+                ?? ( tcp_read_into c rb 65536 ) { T _ → {} F _ → { ^ v } }
+            }
+        }
+        : ( Slice u ) b ( slice_from_vec [u] rb )
+        : i to . h t_off
+        : i tl . h t_len
+        : ( Vec u ) extra ( vec_new [u] )
+        : ( Vec u ) body ( vec_new [u] )
+        : ~ i status 200
+        : ~ b length T
+        : ~ b close F
+        ? ( __is b to tl `/` ) { ( bytes_extend_str body `upstream ok\n` ) } {}
+        ? ( __is b to tl `/headers` ) { ( bytes_extend_bytes body ( slice_to_vec [u] ( slice_window [u] b 0 end ) ) ) } {}
+        ? ( __is b to tl `/echo` ) {
+            ? . h chunked { ( bytes_extend_str extra `X-Framing: chunked\r\n` ) } {}
+            ( bytes_extend_bytes body ( slice_to_vec [u] ( slice_window [u] b end - bend end ) ) )
+        } {}
+        ? ( __is b to tl `/chunked` ) {
+            ( bytes_extend_str extra `Transfer-Encoding: chunked\r\n` )
+            ( bytes_extend_str body `6\r\nhello \r\n8\r\nchunked \r\n6\r\nworld\n\r\n0\r\n\r\n` )
+            = length F
+        } {}
+        ? ( __is b to tl `/close` ) {
+            ( bytes_extend_str extra `Connection: close\r\n` )
+            ( bytes_extend_str body `until close\n` )
+            = length F
+            = close T
+        } {}
+        ? ( __is b to tl `/big` ) {
+            : ~ i k 0
+            ~ < k 2097152 { ( vec_push [u] body 97 ) = k + k 1 }
+        } {}
+        ? ( __is b to tl `/conn` ) { ( bytes_push_int body id ) ( vec_push [u] body 10 ) } {}
+        ? ( __starts b to tl `/status/` ) {
+            = status 0
+            : ~ i k + to 8
+            ~ < k + to tl {
+                = status + * status 10 - ( slice_byte b k ) 48
+                = k + k 1
+            }
+        } {}
+        ? ! ( __send c status extra body length ) { ^ v } {}
+        ? | close . h close { ( tcp_close_conn c ) ^ v } {}
+        ( bytes_drop_front rb bend )
+    }
+}
+
+@ main → i {
+    : ArgParser p ( args_new `upstream` `the backend of nproxy's end-to-end test` )
+    ? ! ( args_parse_argv p ) { ^ 2 } {}
+    : ( Vec String ) av ( args_positionals p )
+    ? < ( vec_len [String] av ) 1 { ( nurl_eprintln `usage: upstream PORT` ) ^ 2 } {}
+    : i port ( nurl_str_to_int ( string_data ( vec_at [String] av 0 ) ) )
+    ( runtime_init 2 )
+    : TcpListener l ?? ( tcp_listen_with `127.0.0.1` port ( tcp_listen_opts_default ) ) {
+        T x → x
+        F e → { ( nurl_eprint `upstream: listen: ` ) ( nurl_eprintln ( net_err_name e ) ) ^ 1 }
+    }
+    : Atomic ids ( atomic_new 0 )
+    ( spawn_owned \ → v {
+        ~ T {
+            ?? ( tcp_accept_transport l ) {
+                T c → {
+                    : i id ( atomic_add ids 1 )
+                    ( spawn_owned \ → v { ( __conn c id ) } )
+                }
+                F _ → { ^ v }
+            }
+        }
+    } )
+    ( runtime_run )
+    ^ 0
+}

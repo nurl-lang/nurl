@@ -1,0 +1,192 @@
+# nproxy
+
+A post-quantum web server and reverse proxy, written in pure NURL.
+
+- **TLS 1.3 with post-quantum security on both halves.** The key exchange
+  is the X25519MLKEM768 hybrid. The server can hold an ML-DSA certificate
+  beside a classical one and shows each client the one it can verify. No
+  OpenSSL: the handshake, ML-KEM, ML-DSA and the record layer are the
+  standard library's.
+- **Reverse proxy.** Upstream groups balance by round robin or least
+  connections. Each server keeps a keep-alive pool. A failing server is
+  rested for a while (passive health checks). A request that fails on a
+  reused connection before any reply is retried on a fresh one. Bodies
+  stream both ways, in length-delimited, chunked or read-to-close framing,
+  and are never gathered in memory. Hop-by-hop fields are dropped,
+  including those a `Connection:` field names, and `X-Forwarded-For`,
+  `X-Real-IP` and `X-Forwarded-Proto` are added.
+- **Static files.** Files go out by `sendfile` with `ETag`,
+  `Last-Modified` and `304`s. A directory serves its index file, and a
+  directory asked for without a trailing slash redirects to one. Dotfiles
+  stay hidden (except under `/.well-known/`), and `..` cannot climb out of
+  the root.
+- **Fixed answers.** A location can return a status with a body, or a
+  redirect.
+- **Virtual servers** are chosen by `Host` (exact or `*.suffix`) and, over
+  TLS, by SNI, each with its own certificate. **Locations** are matched
+  as exact paths first, then by the longest prefix.
+- **Strict HTTP/1.1.** Request smuggling is refused at the parser:
+  `Content-Length` together with `Transfer-Encoding`, differing
+  `Content-Length`s, unknown codings, whitespace before a colon, line
+  folding, bare CR and control bytes in a field.
+- **Every core, as many connections as the host allows.** Each connection
+  is a fiber on the M:N runtime, with one worker thread per core. At start
+  the open-descriptor limit is raised to the hard limit
+  (`sys_fd_limit_raise`). Heads are parsed in place in the connection's
+  buffer, and a connection's buffers are reused from one request to the next.
+- **Graceful stop.** On SIGTERM or SIGINT the listeners close. Requests
+  under way finish, answered with `Connection: close`, within `--drain-ms`.
+- **An access log** in the combined format, buffered per worker and
+  flushed every second.
+
+HTTP/1.0 and HTTP/1.1 only, offered over ALPN as `http/1.1`. Not yet
+supported: HTTP/2, WebSocket tunnelling (a `101` from an upstream becomes
+a `502`), range requests and response caching.
+
+## Use
+
+```sh
+nproxy --gen-cert example.com      # a self-signed ECDSA + ML-DSA pair, for trying it out
+nproxy -t -c nproxy.toml           # check a configuration
+nproxy -c nproxy.toml              # serve (-w N worker threads; default one per core)
+```
+
+```toml
+[global]
+access_log = "/var/log/nproxy/access.log"   # or "-" (stdout), "off"
+client_idle_timeout_ms = 60000
+client_header_timeout_ms = 30000
+max_head_bytes = 16384
+max_body_bytes = 0                           # 0 = no limit
+
+[[upstream]]
+name = "app"
+servers = ["127.0.0.1:8081", "127.0.0.1:8082"]
+balance = "least_conn"                       # or "round_robin" (default)
+keepalive = 64
+connect_timeout_ms = 3000
+read_timeout_ms = 60000
+max_fails = 1
+fail_timeout_ms = 10000
+
+[[server]]
+listen = ["0.0.0.0:443"]
+server_name = ["example.com", "*.example.com"]
+tls_cert = "example.com.pem"                 # classical (ECDSA P-256 or RSA)
+tls_key = "example.com.key"
+tls_pq_cert = "example.com-mldsa.pem"        # optional ML-DSA certificate
+tls_pq_key = "example.com-mldsa.key"
+location = [
+  { path = "/", proxy_pass = "app" },
+  { path = "/static/", alias = "/srv/www" },  # /static/a → /srv/www/a
+  { path = "/img/", root = "/srv" },          # /img/a → /srv/img/a
+  { exact = "/health", return = 200, body = "ok\n" },
+  { path = "/old/", return = 301, location = "https://example.com/" },
+]
+
+[[server]]
+listen = ["0.0.0.0:80"]
+location = [ { path = "/", return = 308, location = "https://example.com/" } ]
+```
+
+`src/config.nu` documents every key.
+
+## Performance
+
+Measured against nginx 1.29 on one machine (Intel i7-5930K, 6 cores /
+12 threads, Linux 7.0), over loopback with a 14-byte body. Each server
+gets 3 worker threads pinned to the same 3 cores. The upstream (NURL's
+own benchmark server) runs on 3 other cores and the load generator on
+the remaining 6. nginx is the official Debian image (glibc, OpenSSL
+3.5.5) in Docker with host networking, configured as below. The load
+generator is `oha` for requests and `bench/handshakes.nu` for
+post-quantum handshakes, since oha's TLS stack only negotiates X25519.
+
+| requests / second (p99) | nproxy | nginx |
+|---|---:|---:|
+| HTTP, proxied, 50 connections | **87 600** (0.9 ms) | 66 600 (2.0 ms) |
+| HTTP, proxied, 256 connections | **88 100** (3.6 ms) | 70 000 (7.2 ms) |
+| HTTP, fixed answer, 256 connections | **155 100** (2.1 ms) | 130 600 (3.8 ms) |
+| HTTPS, fixed answer, 256 connections | **131 400** (2.6 ms) | 75 000 (6.5 ms) |
+| HTTPS, proxied, 256 connections | **77 100** (4.2 ms) | 47 300 (9.9 ms) |
+| TLS handshakes, X25519 + ECDSA (oha) | **9 580** | 4 510 |
+| TLS handshakes, X25519MLKEM768 + ECDSA | **7 290** | 4 110 |
+| TLS handshakes, X25519MLKEM768 + ML-DSA-65 | 4 310 | — |
+
+Both servers ran at about 300 % CPU in the handshake rows. For
+reference, the upstream alone serves about 146 000 requests a second
+here.
+
+| memory (RSS) | nproxy | nginx |
+|---|---:|---:|
+| at start | **2.4 MB** | 105 MB |
+| 10 000 idle keep-alive connections | **58 MB** | 111 MB |
+| 50 000 idle keep-alive connections | 265 MB | **132 MB** |
+
+nginx's start-up figure is what `worker_connections 65536` allocates in
+advance. Past that, nginx adds about 0.5 KB per idle connection and
+nproxy about 5.3 KB: 4 KB is the connection fiber's stack, and the rest
+is its state. So nproxy uses less memory up to about 19 000 connections
+and nginx uses less beyond that. A connection quiet for 100 ms gives its
+buffers back to the allocator, and its next request takes them again.
+
+<details><summary>the nginx configuration</summary>
+
+```nginx
+worker_processes 3;
+worker_cpu_affinity 001000 010000 100000;
+events { worker_connections 65536; use epoll; }
+http {
+  access_log off;
+  upstream app { server 127.0.0.1:18080; keepalive 512; }
+  server {
+    listen 127.0.0.1:18095 reuseport;
+    location / { proxy_pass http://app; proxy_http_version 1.1; proxy_set_header Connection ""; }
+    location = /health { return 200 "Hello, World!\n"; }
+  }
+  server {
+    listen 127.0.0.1:18496 ssl reuseport;
+    ssl_certificate localhost.pem;
+    ssl_certificate_key localhost.key;
+    ssl_protocols TLSv1.3;
+    ssl_ecdh_curve X25519MLKEM768:X25519;
+    ssl_session_tickets off;
+    ssl_session_cache off;
+    location / { proxy_pass http://app; proxy_http_version 1.1; proxy_set_header Connection ""; }
+    location = /health { return 200 "Hello, World!\n"; }
+  }
+}
+```
+
+nproxy used the equivalent `nproxy.toml` (`access_log = "off"`,
+`keepalive = 512`).
+</details>
+
+## Tests
+
+```sh
+./nurl.sh packages/nproxy/tests/head_test.nu /tmp/t && /tmp/t     # parser, chunked scanner
+./nurl.sh packages/nproxy/tests/config_test.nu /tmp/t && /tmp/t   # configuration
+packages/nproxy/tests/nproxy_test.sh                              # end to end (needs curl)
+```
+
+The end-to-end test starts nproxy in front of `tests/support/upstream.nu` and
+checks the routing, static files, proxying (headers, bodies, framings,
+connection reuse, a dead upstream), the smuggling refusals, pipelining,
+TLS (the hybrid group and the ML-DSA certificate, through
+`tests/support/tls_probe.nu`), the access log and the graceful stop.
+
+## Layout
+
+| file | what |
+|---|---|
+| `src/head.nu` | the in-place HTTP/1.x head parser: the field table, the framing rules |
+| `src/chunked.nu` | a resumable chunked-body scanner (finds where a body ends) |
+| `src/config.nu` | the TOML configuration, resolved once into plain data |
+| `src/upstream.nu` | upstream state shared by every worker: picks, pools, health |
+| `src/ctx.nu` | the connection context, path normalisation, server and location choice |
+| `src/proxy.nu` | proxying one request: the forwarded head, bodies, retries |
+| `src/static.nu` | static files |
+| `src/log.nu` | the access log |
+| `src/serve.nu` | listeners, the request loop, the stop |
+| `src/main.nu` | the command |

@@ -4,3 +4,4 @@ EXIT 0
 OUTPUT
 os: known
 memory: ok
+descriptors: ok

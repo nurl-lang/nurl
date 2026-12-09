@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# packages/nproxy/tests/nproxy_test.sh — nproxy end to end.
+#
+# Builds nproxy, the test upstream and the TLS probe, starts them on
+# loopback ports, and checks what a client sees through the proxy:
+# routing, static files, proxying (headers, bodies, framings, keep-alive
+# reuse, a dead upstream), request smuggling refused, TLS with the
+# post-quantum group and the ML-DSA certificate, and the graceful stop.
+#
+#   packages/nproxy/tests/nproxy_test.sh        from the repository root
+#
+# Needs curl. Prints `ok <what>` per check; exits 1 on the first failure.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+PKG="$ROOT/packages/nproxy"
+W="$(mktemp -d)"
+P_HTTP=${NPROXY_TEST_PORT:-18190}
+P_TLS=$((P_HTTP + 1))
+P_UP=$((P_HTTP + 2))
+P_DEAD=$((P_HTTP + 3))
+PIDS=()
+cleanup() {
+    for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
+    wait 2>/dev/null || true
+    rm -rf "$W"
+}
+trap cleanup EXIT
+
+fail() { echo "FAIL $*"; [ -f "$W/np.log" ] && tail -20 "$W/np.log"; exit 1; }
+ok() { echo "ok $*"; }
+expect() { # what got want
+    [ "$2" = "$3" ] || fail "$1: got [$2] want [$3]"
+    ok "$1"
+}
+contains() { # what haystack needle
+    case "$2" in *"$3"*) ok "$1" ;; *) fail "$1: [$3] not in [$2]" ;; esac
+}
+lacks() {
+    case "$2" in *"$3"*) fail "$1: [$3] in [$2]" ;; *) ok "$1" ;; esac
+}
+
+for t in nproxy:src/main.nu upstream:tests/support/upstream.nu tls_probe:tests/support/tls_probe.nu; do
+    "$ROOT/nurl.sh" "$PKG/${t#*:}" "$W/${t%%:*}" > "$W/build.log" 2>&1 || { cat "$W/build.log"; fail "build ${t%%:*}"; }
+done
+ok "built"
+
+mkdir -p "$W/www/sub" "$W/www/.git" "$W/tls"
+printf '<h1>index</h1>\n' > "$W/www/index.html"
+printf 'plain file\n' > "$W/www/a.txt"
+printf 'sub index\n' > "$W/www/sub/index.html"
+printf 'secret\n' > "$W/www/.git/config"
+(cd "$W/tls" && "$W/nproxy" --gen-cert localhost > /dev/null)
+
+cat > "$W/np.toml" <<EOF
+[global]
+access_log = "$W/access.log"
+max_body_bytes = 1048576
+
+[[upstream]]
+name = "app"
+servers = ["127.0.0.1:$P_UP"]
+keepalive = 8
+
+[[upstream]]
+name = "dead"
+servers = ["127.0.0.1:$P_DEAD"]
+connect_timeout_ms = 500
+
+[[server]]
+listen = ["127.0.0.1:$P_HTTP"]
+location = [
+  { path = "/", proxy_pass = "app" },
+  { path = "/dead/", proxy_pass = "dead" },
+  { path = "/static/", alias = "$W/www" },
+  { exact = "/health", return = 200, body = "healthy\n" },
+  { path = "/old/", return = 301, location = "https://example.com/" },
+]
+
+[[server]]
+listen = ["127.0.0.1:$P_TLS"]
+tls_cert = "$W/tls/localhost.pem"
+tls_key = "$W/tls/localhost.key"
+tls_pq_cert = "$W/tls/localhost-mldsa.pem"
+tls_pq_key = "$W/tls/localhost-mldsa.key"
+location = [ { path = "/", proxy_pass = "app" } ]
+EOF
+
+"$W/nproxy" -t -c "$W/np.toml" > /dev/null || fail "config check"
+ok "config check"
+printf '[[server]]\nlisten = ["127.0.0.1:1"]\nlocation = [ { path = "/", proxy_pass = "nowhere" } ]\n' > "$W/bad.toml"
+if "$W/nproxy" -t -c "$W/bad.toml" > /dev/null 2>&1; then fail "a bad config is refused"; fi
+ok "a bad config is refused"
+
+"$W/upstream" "$P_UP" > "$W/up.log" 2>&1 & PIDS+=($!)
+NURL_WORKERS=2 "$W/nproxy" -c "$W/np.toml" > "$W/np.log" 2>&1 & NP=$!; PIDS+=($NP)
+for _ in $(seq 1 100); do
+    curl -s -o /dev/null "http://127.0.0.1:$P_HTTP/health" && curl -s -o /dev/null "http://127.0.0.1:$P_UP/" && break
+    sleep 0.05
+done
+
+H="http://127.0.0.1:$P_HTTP"
+code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+
+# ── fixed answers ──────────────────────────────────────────────────
+expect "return body" "$(curl -s "$H/health")" "healthy"
+expect "return redirect" "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$H/old/x")" "301 https://example.com/"
+contains "Server and Date" "$(curl -s -D - -o /dev/null "$H/health")" "Server: nproxy"
+
+# ── static files ───────────────────────────────────────────────────
+expect "static file" "$(curl -s "$H/static/a.txt")" "plain file"
+expect "static index" "$(curl -s "$H/static/")" "<h1>index</h1>"
+expect "dir without slash redirects" "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$H/static/sub")" "301 $H/static/sub/"
+expect "hidden files hidden" "$(code "$H/static/.git/config")" "404"
+expect "missing file" "$(code "$H/static/nope")" "404"
+expect "dot-dot cannot climb out" "$(code --path-as-is "$H/static/../../../etc/passwd")" "400"
+expect "percent-encoded dot-dot" "$(code --path-as-is "$H/static/%2e%2e/%2e%2e/etc/passwd")" "400"
+expect "static POST" "$(code -X POST "$H/static/a.txt")" "405"
+ET=$(curl -s -D - -o /dev/null "$H/static/a.txt" | tr -d '\r' | sed -n 's/^ETag: //p')
+expect "If-None-Match" "$(code -H "If-None-Match: $ET" "$H/static/a.txt")" "304"
+LM=$(curl -s -D - -o /dev/null "$H/static/a.txt" | tr -d '\r' | sed -n 's/^Last-Modified: //p')
+expect "If-Modified-Since" "$(code -H "If-Modified-Since: $LM" "$H/static/a.txt")" "304"
+expect "HEAD has no body" "$(curl -s -I "$H/static/a.txt" | tr -d '\r' | grep -c '^plain' || true)" "0"
+
+# ── proxying ───────────────────────────────────────────────────────
+expect "proxied" "$(curl -s "$H/")" "upstream ok"
+HD=$(curl -s -H 'Connection: keep-alive, X-Drop-Me' -H 'X-Drop-Me: 1' -H 'Keep-Alive: 5' -H 'X-Keep: yes' "$H/headers")
+contains "X-Forwarded-For added" "$HD" "X-Forwarded-For: 127.0.0.1"
+contains "X-Forwarded-Proto added" "$HD" "X-Forwarded-Proto: http"
+contains "Host kept" "$HD" "Host: 127.0.0.1:$P_HTTP"
+contains "end-to-end header kept" "$HD" "X-Keep: yes"
+lacks "Keep-Alive dropped" "$HD" "Keep-Alive: 5"
+lacks "Connection-listed header dropped" "$HD" "X-Drop-Me"
+expect "POST body" "$(curl -s --data-binary 'hello body' "$H/echo")" "hello body"
+CH=$(curl -s -H 'Transfer-Encoding: chunked' --data-binary 'chunk payload' "$H/echo")
+contains "chunked request body" "$CH" "chunk payload"
+expect "chunked response" "$(curl -s "$H/chunked")" "hello chunked world"
+expect "response to the close" "$(curl -s "$H/close")" "until close"
+expect "2 MiB response" "$(curl -s "$H/big" | wc -c | tr -d ' ')" "2097152"
+expect "upstream status" "$(code "$H/status/418")" "418"
+expect "body over the limit" "$(head -c 1100000 /dev/zero | curl -s -o /dev/null -w '%{http_code}' --data-binary @- "$H/echo")" "413"
+C1=$(curl -s "$H/conn"); C2=$(curl -s "$H/conn"); C3=$(curl -s "$H/conn")
+expect "upstream connection reused" "$C1 $C2" "$C3 $C3"
+expect "dead upstream" "$(code "$H/dead/x")" "502"
+PIPE=$(printf 'GET /health HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n' | curl -s --max-time 3 telnet://127.0.0.1:$P_HTTP || true)
+contains "pipelined: first" "$PIPE" "healthy"
+contains "pipelined: second" "$PIPE" "upstream ok"
+
+# ── malformed and smuggling attempts ───────────────────────────────
+raw() { printf "$1" | curl -s --max-time 3 telnet://127.0.0.1:$P_HTTP | head -1 | tr -d '\r' || true; }
+expect "CL + TE refused" "$(raw 'POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n')" "HTTP/1.1 400 Bad Request"
+expect "two Content-Lengths refused" "$(raw 'POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 4\r\nContent-Length: 5\r\n\r\nabcd')" "HTTP/1.1 400 Bad Request"
+expect "unknown coding refused" "$(raw 'POST /echo HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: gzip\r\n\r\n')" "HTTP/1.1 501 Not Implemented"
+expect "space before colon refused" "$(raw 'GET / HTTP/1.1\r\nHost : a\r\n\r\n')" "HTTP/1.1 400 Bad Request"
+expect "obs-fold refused" "$(raw 'GET / HTTP/1.1\r\nHost: a\r\nX: 1\r\n  2\r\n\r\n')" "HTTP/1.1 400 Bad Request"
+expect "HTTP/1.1 without Host" "$(raw 'GET / HTTP/1.1\r\n\r\n')" "HTTP/1.1 400 Bad Request"
+expect "bad version" "$(raw 'GET / HTTP/2.0\r\nHost: a\r\n\r\n')" "HTTP/1.1 505 HTTP Version Not Supported"
+expect "head too large" "$(code -H "X-Big: $(head -c 20000 /dev/zero | tr '\0' a)" "$H/")" "431"
+
+# ── TLS ────────────────────────────────────────────────────────────
+TP=$("$W/tls_probe" "$P_TLS" /)
+contains "TLS: X25519MLKEM768 chosen" "$TP" "group=4588"
+contains "TLS: ML-DSA-65 certificate shown" "$TP" "sig=2309"
+contains "TLS: proxied" "$TP" "HTTP/1.1 200"
+expect "TLS: a classical client still served" "$(curl -sk --curves X25519 "https://127.0.0.1:$P_TLS/")" "upstream ok"
+contains "TLS: X-Forwarded-Proto https" "$(curl -sk "https://127.0.0.1:$P_TLS/headers")" "X-Forwarded-Proto: https"
+
+# ── access log (flushed every second) ──────────────────────────────
+sleep 1.3
+contains "access log" "$(cat "$W/access.log")" "\"GET /health HTTP/1.1\" 200 8"
+
+# ── graceful stop ──────────────────────────────────────────────────
+kill -TERM "$NP"
+for _ in $(seq 1 60); do kill -0 "$NP" 2>/dev/null || break; sleep 0.05; done
+if kill -0 "$NP" 2>/dev/null; then fail "SIGTERM stops"; fi
+ok "SIGTERM stops"
+lacks "no panic" "$(cat "$W/np.log")" "panic"
+
+echo "nproxy: all checks passed"

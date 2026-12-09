@@ -1,0 +1,402 @@
+// packages/nproxy/src/serve.nu — listeners, connections, the request loop.
+//
+// Concurrency is the fiber runtime's (std/async.nu): every runtime worker
+// thread — one per core unless NURL_WORKERS says otherwise — runs accept
+// fibers on every listener and the connections' own fibers, and a fiber
+// waiting on a socket costs its stack's touched pages and the
+// connection's buffers, nothing more. How many connections are served at
+// once is bounded by the platform (descriptors, memory), not by threads:
+// `sv_raise_nofile` lifts the descriptor limit to its hard ceiling at
+// start, as nginx's worker_rlimit_nofile does.
+//
+// A connection: the TLS handshake runs on its own fiber (so handshakes
+// overlap), then requests are read, routed and answered one after another
+// on the buffers made when it opened, pipelined requests included.
+//
+// Stopping (SIGTERM, SIGINT): the listeners close, a request under way
+// finishes (answered with Connection: close), and once none is left —
+// or `drain_ms` has passed — the process ends; the kernel then closes
+// the connections that were waiting for their next request (ctx.nu).
+
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/std/bytes.nu`
+$ `stdlib/std/net.nu`
+$ `stdlib/std/async.nu`
+$ `stdlib/std/arc.nu`
+$ `stdlib/std/atomic.nu`
+$ `stdlib/std/thread.nu`
+$ `stdlib/std/time.nu`
+$ `stdlib/std/signal.nu`
+$ `stdlib/std/sysinfo.nu`
+$ `head.nu`
+$ `chunked.nu`
+$ `config.nu`
+$ `upstream.nu`
+$ `log.nu`
+$ `ctx.nu`
+$ `proxy.nu`
+$ `static.nu`
+
+// ── reading a request head ─────────────────────────────────────────
+
+// Read until `rb` holds a whole head: its end, or -1 (closed / failed /
+// timed out: no answer), -2 (too large: 431), -3 (stopping: closed
+// unanswered). The request counts as busy from its first byte; on any
+// return but an end it no longer does.
+@ __sv_read_head Rt rt inout Cx cx ( Vec u ) rb → i {
+    : Drain d . rt drain
+    : ~ b counted F
+    ? > ( vec_len [u] rb ) 0 {
+        ( atomic_add . d busy 1 )
+        = counted T
+        ? != ( atomic_load . d phase ) 0 { ( atomic_sub . d busy 1 ) ^ -3 } {}
+    } {}
+    : i max . . rt cfg max_head
+    : ~ i scanned 0
+    ~ T {
+        : i have ( vec_len [u] rb )
+        ? > have 0 {
+            : i end ( hd_find_end ( slice_from_vec [u] rb ) scanned )
+            ? >= end 0 { ^ end } {}
+            ? >= have max { ( atomic_sub . d busy 1 ) ^ -2 } {}
+            = scanned ? > have 3 - have 3 0
+        } {}
+        : i room - max have
+        : i want ? < room 4096 room 4096
+        ?? ( tcp_read_into . cx c rb want ) {
+            T _ → {}
+            F _ → {
+                ? counted { ( atomic_sub . d busy 1 ) } {}
+                ^ -1
+            }
+        }
+        // the first byte of a request: busy now, unless stopping
+        ? ! counted {
+            ( atomic_add . d busy 1 )
+            = counted T
+            ? != ( atomic_load . d phase ) 0 { ( atomic_sub . d busy 1 ) ^ -3 } {}
+        } {}
+    }
+    ^ -1
+}
+
+// Consume a request body nobody will read (a static or return location
+// that was sent one), so the next request on the connection is found. F:
+// it cannot be (chunked, or too long to wait for) — the connection closes.
+@ __sv_skip_body inout Cx cx ( Vec u ) rb ReqHead h → b {
+    ? . h chunked { ^ F } {}
+    ? <= . h clen 0 { ^ T } {}
+    : ~ i left . h clen
+    : i have ( vec_len [u] rb )
+    ? >= have left {
+        ( bytes_drop_front rb left )
+        ^ T
+    } {}
+    ( vec_clear [u] rb )
+    = left - left have
+    ? > left 1048576 { ^ F } {}
+    ~ > left 0 {
+        ( vec_clear [u] rb )
+        : i want ? < left 16384 left 16384
+        ?? ( tcp_read_into . cx c rb want ) { T _ → {} F _ → { ^ F } }
+        = left - left ( vec_len [u] rb )
+    }
+    ( vec_clear [u] rb )
+    ^ T
+}
+
+// ── the request loop ───────────────────────────────────────────────
+
+// One request whose head ends at `end` in `rb`, answered. T: the
+// connection closes after it.
+@ __sv_one Rt rt inout Cx cx ( Vec u ) rb i end → b {
+    : i started ( now_ms )
+    : ( Slice u ) b ( slice_from_vec [u] rb )
+    : ReqHead h ?? ( hd_parse_request b end . cx hs ) {
+        T x → x
+        F code → {
+            ( sv_simple cx code `` `` T F )
+            ^ T
+        }
+    }
+    ( sv_log_begin rt cx b h )
+    : b stopping != ( atomic_load . . rt drain phase ) 0
+    : b head_only == . h method ( hd_method_head )
+    : VServer vs ( vec_at [VServer] . . rt cfg servers ( sv_pick_server rt . cx li b h ) )
+    ? ! ( sv_normalize cx b . h t_off . h t_len ) {
+        ( sv_simple cx 400 `` `` T F )
+        ( sv_log_end rt cx started )
+        ^ T
+    } {}
+    : i lk ( sv_pick_location vs . cx npath )
+    : ~ ReqHead hh h
+    = . hh close | . h close stopping
+    ? < lk 0 {
+        : b ok ( sv_simple cx 404 `` `` . hh close head_only )
+        ( sv_log_end rt cx started )
+        ? | ! ok . hh close { ^ T } {}
+        ( bytes_drop_front rb . h len )
+        ^ ! ( __sv_skip_body cx rb h )
+    } {}
+    : Location loc ( vec_at [Location] . vs locs lk )
+    ? == . loc action ( act_proxy ) {
+        : b close ( px_handle rt cx rb hh . loc upstream )
+        ( sv_log_end rt cx started )
+        ^ close
+    } {}
+    // static and return locations: the head (and any body) is spent here
+    : ~ b close . hh close
+    ? == . loc action ( act_static ) {
+        = close ( st_serve cx b hh loc )
+    } {
+        : b ok ( sv_simple cx . loc code ( string_data . loc body ) ( string_data . loc redirect ) close head_only )
+        = close | close ! ok
+    }
+    ( sv_log_end rt cx started )
+    ? close { ^ T } {}
+    ( bytes_drop_front rb . h len )
+    ^ ! ( __sv_skip_body cx rb h )
+}
+
+@ __sv_idle inout Cx cx ( Vec u ) rb → v {
+    ( vec_shrink_to_fit [u] rb )
+    ( vec_clear [u] . cx ub )
+    ( vec_shrink_to_fit [u] . cx ub )
+    ( vec_clear [i] . cx hs )
+    ( vec_shrink_to_fit [i] . cx hs )
+    ( vec_clear [u] . cx out )
+    ( vec_shrink_to_fit [u] . cx out )
+    ( vec_clear [u] . cx npath )
+    ( vec_shrink_to_fit [u] . cx npath )
+}
+
+// Wait for the next request's first bytes. A connection that is busy
+// keeps its buffers from one request to the next; one that stays quiet
+// for 100 ms gives them back to the allocator and waits out the rest of
+// its idle time holding nothing but its fiber's stack pages and a few
+// hundred bytes of state — the read buffer's own reservation included
+// (tcp_read_into keeps none for a buffer with no memory while it waits).
+// Releasing them on every wait instead measured 8 % more CPU a request.
+// (A socket's timeout is a number the fiber's waits read: setting it
+// costs no system call.) F: the connection is done.
+@ __sv_await Rt rt inout Cx cx ( Vec u ) rb → b {
+    : i idle . . rt cfg idle_ms
+    : i hold ? < idle 100 idle 100
+    ( tcp_set_timeout . cx c hold )
+    : !i NetErr r ( tcp_read_into . cx c rb 4096 )
+    ( tcp_set_timeout . cx c idle )
+    ?? r {
+        T _ → { ^ T }
+        F e → { ? ! ( net_is_timeout e ) { ^ F } {} }
+    }
+    ? <= idle hold { ^ F } {}
+    ( __sv_idle cx rb )
+    ( tcp_set_timeout . cx c - idle hold )
+    : b ok ?? ( tcp_read_into . cx c rb 4096 ) { T _ → T F _ → F }
+    ( tcp_set_timeout . cx c idle )
+    ^ ok
+}
+
+// What every request needs, taken once (a no-op while it is held).
+@ __sv_busy inout Cx cx → v {
+    ( vec_reserve [i] . cx hs 160 )
+    ( vec_reserve [u] . cx out 1024 )
+    ( vec_reserve [u] . cx npath 256 )
+}
+
+@ __sv_requests Rt rt inout Cx cx ( Vec u ) rb → v {
+    : Drain d . rt drain
+    ~ T {
+        // a stop that began while the last request was under way
+        ? != ( atomic_load . d phase ) 0 { ^ v } {}
+        ? == ( vec_len [u] rb ) 0 {
+            ? ! ( __sv_await rt cx rb ) { ^ v } {}
+        } {}
+        : i end ( __sv_read_head rt cx rb )
+        ? == end -2 { ( sv_simple cx 431 `` `` T F ) ^ v } {}
+        ? < end 0 { ^ v } {}
+        ( __sv_busy cx )
+        : b close ( __sv_one rt cx rb end )
+        ( atomic_sub . d busy 1 )
+        ? close { ^ v } {}
+    }
+}
+
+// One accepted connection, on its own fiber.
+@ sv_conn ( Arc Rt ) a i li TcpConn c0 → v {
+    : Rt rt ( arc_get [Rt] a )
+    : TcpListener l ( vec_at [TcpListener] . rt listeners li )
+    : TcpConn c ?? ( tcp_conn_complete_tls l c0 ) { T x → x F _ → { ^ v } }
+    ( tcp_set_timeout c . . rt cfg idle_ms )
+    : ~ Cx cx ( cx_new c . ( vec_at [Listen] . . rt cfg listens li ) tls li )
+    : ( Vec u ) rb ( vec_new [u] )
+    ( __sv_requests rt cx rb )
+    ( tcp_close_conn c )
+}
+
+@ __sv_accept_loop ( Arc Rt ) a i li → v {
+    : Rt rt ( arc_get [Rt] a )
+    : Drain d . rt drain
+    : TcpListener l ( vec_at [TcpListener] . rt listeners li )
+    ~ T {
+        ?? ( tcp_accept_transport l ) {
+            T c → {
+                : ( Arc Rt ) a2 ( arc_clone [Rt] a )
+                ( spawn_owned \ → v { ( sv_conn a2 li c ) } )
+            }
+            F e → {
+                // a stopped listener ends the loop; anything else (a
+                // descriptor shortage, a reset before accept) is one
+                // connection's trouble
+                ? != ( atomic_load . d phase ) 0 { ^ v } {}
+                ?? e { NetClosed → { ^ v } _ → { ( sleep_ms 1 ) } }
+            }
+        }
+    }
+}
+
+// ── housekeeping: signals, the log, the stop ───────────────────────
+
+@ __sv_house ( Arc Rt ) a i drain_ms → v {
+    : Rt rt ( arc_get [Rt] a )
+    : Drain d . rt drain
+    : i sigterm ( signal_constant `SIGTERM` )
+    : i sigint ( signal_constant `SIGINT` )
+    : ~ i ticks 0
+    : ~ i stop_at 0
+    ~ T {
+        ( sleep_ms 100 )
+        = ticks + ticks 1
+        ? == % ticks 10 0 { ( log_tick . rt log ) } {}
+        ? == stop_at 0 {
+            : ~ b stop F
+            : ~ i sg ( signal_poll )
+            ~ >= sg 0 {
+                ? | == sg sigterm == sg sigint { = stop T } {}
+                = sg ( signal_poll )
+            }
+            ? stop {
+                ( atomic_store . d phase 1 )
+                : i nl ( vec_len [TcpListener] . rt listeners )
+                : ~ i k 0
+                ~ < k nl {
+                    ( tcp_shutdown_listener ( vec_at [TcpListener] . rt listeners k ) )
+                    = k + k 1
+                }
+                = stop_at + ( now_ms ) drain_ms
+            } {}
+        } {
+            // the last request under way has been answered, or the
+            // drain's time is up: the process ends, and the kernel
+            // closes every connection still open
+            ? | == ( atomic_load . d busy ) 0 >= ( now_ms ) stop_at {
+                ( log_tick . rt log )
+                ( nurl_exit 0 )
+            } {}
+        }
+    }
+}
+
+// ── start ──────────────────────────────────────────────────────────
+
+@ __sv_listen Config cfg Listen l → !TcpListener NetErr {
+    : s host ( string_data . l host )
+    ? ! . l tls { ^ ( tcp_listen_with host . l port ( tcp_listen_opts_default ) ) } {}
+    : VServer v ( vec_at [VServer] . cfg servers ( vec_at [i] . l servers 0 ) )
+    ? > ( string_len . v tls_pq_cert ) 0 {
+        ^ ( tcp_listen_tls_dual host . l port ( tcp_listen_default_backlog ) ( string_data . v tls_cert ) ( string_data . v tls_key )
+        ( string_data . v tls_pq_cert ) ( string_data . v tls_pq_key ) `http/1.1` )
+    } {}
+    ^ ( tcp_listen_tls_with_alpn host . l port ( tcp_listen_default_backlog ) ( string_data . v tls_cert ) ( string_data . v tls_key ) `http/1.1` )
+}
+
+// Bind every listening address of `cfg`. Err: which one failed and why.
+@ sv_bind Config cfg → !( Vec TcpListener ) String {
+    : ( Vec TcpListener ) out ( vec_new [TcpListener] )
+    : i n ( vec_len [Listen] . cfg listens )
+    : ~ i k 0
+    ~ < k n {
+        : Listen l ( vec_at [Listen] . cfg listens k )
+        : s host ( string_data . l host )
+        : !TcpListener NetErr r ( __sv_listen cfg l )
+        ?? r {
+            T lst → {
+                // the other servers' certificates, chosen by SNI
+                ? . l tls {
+                    : i ns ( vec_len [i] . l servers )
+                    : ~ i j 1
+                    ~ < j ns {
+                        : VServer v ( vec_at [VServer] . cfg servers ( vec_at [i] . l servers j ) )
+                        : i nn ( vec_len [String] . v names )
+                        : ~ i q 0
+                        ~ & < q nn > ( string_len . v tls_cert ) 0 {
+                            ?? ( tcp_tls_add_sni lst ( string_data ( vec_at [String] . v names q ) ) ( string_data . v tls_cert ) ( string_data . v tls_key ) ) {
+                                T _ → {}
+                                F _ → {
+                                    : String m ( string_from `cannot load the certificate for ` )
+                                    ( string_append m ( vec_at [String] . v names q ) )
+                                    ^ @ !( Vec TcpListener ) String { F m }
+                                }
+                            }
+                            = q + q 1
+                        }
+                        = j + j 1
+                    }
+                } {}
+                ( vec_push [TcpListener] out lst )
+            }
+            F e → {
+                : String m ( string_from `cannot listen on ` )
+                ( string_append m . l host )
+                ( string_push_char m 58 )
+                ( string_push_int m . l port )
+                ( string_push_str m `: ` )
+                ( string_push_str m ( net_err_name e ) )
+                ^ @ !( Vec TcpListener ) String { F m }
+            }
+        }
+        = k + k 1
+    }
+    ^ @ !( Vec TcpListener ) String { T out }
+}
+
+// Serve `cfg` until stopped. `workers` 0 = one per core.
+@ sv_run Config cfg i workers i drain_ms → !v String {
+    // every connection is a descriptor (two when proxied): as many as the
+    // host lets this process hold
+    : ?i _fds ( sys_fd_limit_raise )
+    ( runtime_init workers )
+    : i nw ( runtime_worker_count )
+    : ( Vec TcpListener ) ls ?? ( sv_bind cfg ) { T x → x F m → { ^ @ !v String { F m } } }
+    : AccessLog log ?? ( log_open ( string_data . cfg access_log ) nw ) { T x → x F m → { ^ @ !v String { F m } } }
+    : ( Vec UpRt ) ups ( vec_new [UpRt] )
+    : i nu ( vec_len [Upstream] . cfg upstreams )
+    : ~ i k 0
+    ~ < k nu {
+        ( vec_push [UpRt] ups ( up_rt_new ( vec_at [Upstream] . cfg upstreams k ) ) )
+        = k + k 1
+    }
+    : ( Arc Rt ) a ( arc_new [Rt] @ Rt { cfg ups ls log ( drain_new ) } )
+    : i sigterm ( signal_constant `SIGTERM` )
+    : i sigint ( signal_constant `SIGINT` )
+    ( signal_install sigterm \ i sg → v {} )
+    ( signal_install sigint \ i sg → v {} )
+    : i nl ( vec_len [TcpListener] ls )
+    = k 0
+    ~ < k nl {
+        : i li k
+        : ~ i j 0
+        ~ < j nw {
+            : ( Arc Rt ) a2 ( arc_clone [Rt] a )
+            ( spawn_owned \ → v { ( __sv_accept_loop a2 li ) } )
+            = j + j 1
+        }
+        = k + k 1
+    }
+    : ( Arc Rt ) a3 ( arc_clone [Rt] a )
+    ( spawn_owned \ → v { ( __sv_house a3 drain_ms ) } )
+    ( runtime_run )
+    ^ @ !v String { T 0 }
+}

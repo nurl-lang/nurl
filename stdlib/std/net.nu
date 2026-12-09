@@ -1622,10 +1622,12 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
     } {}
     : s rp # s . ( __tci c ) raw
     : i raw # i rp
+    // A buffer with no memory yet keeps none while the read waits (below).
+    : b bare == ( vec_cap [u] buf ) 0
     ( vec_reserve [u] buf max )
     : i len ( vec_len [u] buf )
     : *u p ( vec_data [u] buf )
-    : s pbuf # s + # i p len
+    : ~ s pbuf # s + # i p len
     : i fcur ( nurl_fiber_current )
     ? == fcur 0 {
         : i n ( nurl_tcp_read raw pbuf max )
@@ -1649,8 +1651,18 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
         ? == n 0 { ^ @ !i NetErr { F # NetErr NetClosed } } {}
         : i ek ( nurl_tcp_err_kind raw )
         ? == ek 7 {
+            // Nothing to read yet. A buffer that came with no memory
+            // gives back what was reserved for it while it waits, which
+            // may be long: a server that lets an idle connection's buffer
+            // go then holds nothing for it but the wait. (One that keeps
+            // its buffer keeps it.)
+            ? bare { ( vec_shrink_to_fit [u] buf ) } {}
             : i rc ( nurl_reactor_wait_read fd ( __wait_ms raw ) )
             ? <= rc 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
+            ? bare {
+                ( vec_reserve [u] buf max )
+                = pbuf # s + # i ( vec_data [u] buf ) len
+            } {}
         } {
             ^ @ !i NetErr { F ( _net_err_of ek ) }
         }
@@ -2086,6 +2098,8 @@ unsafe & `c` @ nurl_tcp_unref i handle → v
 // EAGAIN via the reactor.
 @ tcp_read_chunk_async TcpConn c i max → !( Vec u ) NetErr {
     ? ( __tc_is_nt c ) { ^ ( __nt_read_chunk c max ) } {}
+    // (A TLS connection's socket is not `raw`: its bytes are records.)
+    ? != ( __conn_tlsptr c ) 0 { ^ ( __tls_read_net c max ) } {}
     : s rp # s . ( __tci c ) raw
     : i raw # i rp
     ( nurl_tcp_set_nonblock raw 1 )
@@ -2135,6 +2149,7 @@ unsafe & `c` @ nurl_tcp_unref i handle → v
 // EAGAIN.
 @ tcp_write_all_async TcpConn c ( Vec u ) bytes → !v NetErr {
     ? ( __tc_is_nt c ) { ^ ( nt_write ( __tc_nt c ) bytes ) } {}
+    ? != ( __conn_tlsptr c ) 0 { ^ ( __tls_write_net c bytes ) } {}
     : s rp # s . ( __tci c ) raw
     : i raw # i rp
     : *u p ( vec_data [u] bytes )
