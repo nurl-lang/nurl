@@ -347,6 +347,49 @@ awk '/^fn\tmain\t/{m=1} m && /^let [0-9]* call canvas_open 2 / && !d {$5 = "1"; 
     "$TMP/host.core" > "$TMP/host3.core"
 expect_unsupported "canvas_open of one operand" "$TMP/host3.core" "call of canvas_open, not in the program"
 
+echo "== 1a3. data enums (AGORA-1187)"
+# A data enum is its variants' payloads in sums nested to the right: a
+# literal `inl`/`inr`, a match `isl` down the chain, a payload lent
+# (`getl`/`getr`). One holding itself under a Vec is `mus`, its literal
+# rolled in by `fold`.
+"$NURLC" --emit-core tools/ncore/elab/enum_variants_matched_with_a_default.nu > "$TMP/en.core" || { echo "FAIL: nurlc"; exit 1; }
+rc=$(tl "$TMP/en.core")
+if [ "$rc" = 0 ] && grep -q '(.isl ' "$TMP/out" && grep -q '\.getl ' "$TMP/out" && grep -q '\.inr ' "$TMP/out"; then
+    ok "a data enum's literals, match and payloads translate"
+else bad "a data enum's literals, match and payloads translate (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3; fi
+awk '/^fn\tweight\t/{m=1} m && /^arm Text$/ && !d {print "arm Nope"; d=1; next} {print}' "$TMP/en.core" > "$TMP/en2.core"
+grep -qx 'arm Nope' "$TMP/en2.core" || bad "the arm edit applied"
+expect_unsupported "a match arm of no variant" "$TMP/en2.core" "a match arm Nope of no variant"
+cat > "$TMP/tree.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+
+: | Tree {
+    Leaf i
+    Node ( Vec Tree )
+    Nil
+}
+
+@ width Tree t → i {
+    ^ ?? t {
+        Leaf x → 1
+        Node ks → ( vec_len [Tree] ks )
+        Nil → 0
+    }
+}
+
+@ main → i {
+    : ( Vec Tree ) ks ( vec_new [Tree] )
+    ( vec_push [Tree] ks @ Tree { Leaf 3 } )
+    : Tree t @ Tree { Node ks }
+    ^ - ( width t ) 1
+}
+NU
+"$NURLC" --emit-core "$TMP/tree.nu" > "$TMP/tree.core" 2> /dev/null || bad "tree: nurlc --emit-core"
+rc=$(tl "$TMP/tree.core")
+if [ "$rc" = 0 ] && grep -q '(.mus ' "$TMP/out" && grep -q '\.fold ' "$TMP/out"; then
+    ok "a recursive enum is mus, its literal folded"
+else bad "a recursive enum is mus, its literal folded (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3; fi
+
 echo "== 1b. threads (A3)"
 # A program that spawns (`thread_spawn_owned`) is translated for A3: the
 # closure of class `send`, a spawn wrapper, `def spawns`, the claim

@@ -152,6 +152,8 @@ example : wordOf 0x16e66 = bytesOf "fn" ∧ wordOf 0x1 = [] ∧ encB (bytesOf "f
 @[match_pattern] def kDash : W := 0x12d
 @[match_pattern] def kPayload : W := 0x164616f6c796170
 @[match_pattern] def kZero : W := 0x130
+/-- `_`, a match's default arm (AGORA-1187). -/
+def kUnder : W := 0x15f
 @[match_pattern] def kInit : W := 0x174696e69
 example : kInit = enc "init" := by decide +kernel
 example : [kFn, kEndfn, kV, kSum, kTy, kScope, kIf, kElse, kEnd, kLoop, kLoopcond, kForeach, kMatch, kDefer,
@@ -761,6 +763,54 @@ def scalarEnumB (tyls : List (List W)) (t : W) : Bool :=
     | _ => false
   | _ => false
 
+/-- `n` variants, each its name and its payload types (AGORA-1187). -/
+def enumVarsGo : Nat → List W → Option (List (W × List W))
+  | 0, _ => some []
+  | n + 1, nm :: kc :: rest => do
+    let k ← natOf kc
+    if rest.length < k then none
+    let more ← enumVarsGo n (rest.drop k)
+    pure ((nm, rest.take k) :: more)
+  | _ + 1, _ => none
+
+/-- (AGORA-1187) A data enum (`__denum`): a type of no fields and two
+    variants or more, not `scalarEnumB`'s; its variants, each its name and
+    its payload types. -/
+def enumVars (tyls : List (List W)) (t : W) : Option (List (W × List W)) :=
+  if scalarEnumB tyls t then none
+  else match lastTyLine tyls t with
+  | some (kTy :: _ :: _ :: _ :: _ :: rest) =>
+    let fs := match rest with
+      | kA :: na :: more => more.drop ((natOf na).getD 0)
+      | _ => rest
+    match fs with
+    | _ :: nf :: _ :: nv :: vs =>
+      if natOf nf != some 0 then none
+      else match natOf nv with
+        | some (k + 2) => enumVarsGo (k + 2) vs
+        | _ => none
+    | _ => none
+  | _ => none
+
+/-- Types nested in sums to the right (`__enum_ty`): the one, or
+    `sum t (sumR ts)`. -/
+def sumR : List Ty → Ty
+  | [] => .int
+  | [t] => t
+  | t :: ts => .sum t (sumR ts)
+
+/-- The members of `n + 1` sums nested to the right (the inverse of
+    `sumR` on `n + 1` members). -/
+def sumParts : Nat → Ty → Option (List Ty)
+  | 0, t => some [t]
+  | n + 1, .sum a b => (sumParts n b).map (a :: ·)
+  | _ + 1, _ => none
+
+/-- The place of word `x` in `xs`, its first. -/
+def indexOfW : List W → W → Option Nat
+  | [], _ => none
+  | y :: ys, x => if y == x then some 0 else (indexOfW ys x).map (· + 1)
+
 /-- How deep `tyR` follows types inside types (an option's payload, a
     struct's field): deeper is refused (stricter than the translator, which
     follows any depth; fail closed). Every type `tyR` reads counts, the
@@ -821,7 +871,17 @@ def tyR (tyls : List (List W)) (dts : List (W × Option Nat)) : Nat → List W �
           -- (AGORA-1187) an enum whose variants carry only numbers, with no
           -- destructor: a number, its tag (`__scalar_enum`)
           else if scalarEnumB tyls t then some .int
-          else match fieldsOf tyls t with
+          -- (AGORA-1187) a data enum: its variants' payloads nested in sums
+          -- to the right, a payload of no value a number, of more their
+          -- pairs (`__enum_ty`); raw text in a payload is refused, as the
+          -- translator refuses it. Stricter: a recursive one (`mus`; the
+          -- enum met again inside itself is `exp`'s, refused above)
+          else match enumVars tyls t with
+          | some vs =>
+            (vs.mapM fun (v : W × List W) => if v.2.any (fun ft => (findB i8pB (wordOf ft) 0).isSome) then none
+              else (v.2.mapM (tyR tyls dts f (t :: exp))).map envTy).map sumR
+          | none =>
+          match fieldsOf tyls t with
             -- (AGORA-1101: a raw text field is a view of the text it was made
             -- from in a struct of the program's own, `.slice .int`; in one the
             -- standard library defines, a pointer it manages, refused)
@@ -1613,7 +1673,7 @@ inductive Item where
   | ite (c : W) (a b : List Item)
   | loop (cond : List Item) (c : W) (body : List Item)
   | each (x xs : W) (body : List Item)
-  | mat (c a1 : W) (b1 : List Item) (a2 : W) (b2 : List Item)
+  | mat (c : W) (arms : List (W × List Item))
 
 /-- How a list of statements ended. -/
 inductive Close where
@@ -1623,13 +1683,15 @@ inductive Close where
   | lc (c : W)
   | arm (a : W)
 
+mutual
 /-- The statements up to the closer of their block, read into a tree, and
     the lines after it. A closer out of place, a block not closed, or an
     opener outside the subset (`defer`) is `none`. A `foreach x v` (step 5)
     is a block up to its `end`. A `match v` (step 7) is its arms, each `arm
     a` and the statements up to the next `arm` or the match's `end`: two of
-    them (stricter: the translator takes more arms where their names repeat,
-    the last block of a name; it refuses any other count of names). -/
+    them, or (AGORA-1187) a data enum's, any number (stricter: the
+    translator takes arms whose names repeat, the last block of a name;
+    `go` refuses a repeated name). -/
 def parseB : Nat → List (List W) → List Item → Option (List Item × Close × List (List W))
   | 0, _, _ => none
   | _ + 1, [], acc => some (acc.reverse, .eof, [])
@@ -1666,18 +1728,26 @@ def parseB : Nat → List (List W) → List Item → Option (List Item × Close 
     | kMatch :: c :: _ =>
       match ls with
       | (kArm :: a1 :: _) :: ls1 =>
-        match parseB f ls1 [] with
-        | some (b1, .arm a2, ls2) =>
-          match parseB f ls2 [] with
-          | some (b2, .fin, ls3) => parseB f ls3 (.mat c a1 b1 a2 b2 :: acc)
-          | _ => none
-        | _ => none
+        match parseArms f a1 ls1 [] with
+        | some (arms, ls3) => parseB f ls3 (.mat c arms :: acc)
+        | none => none
       | _ => none
     | w :: _ =>
       if w == kMatch || w == kForeach || w == kDefer || w == kArm ||
          w == kLoopcond || w == kIf then none
       else parseB f ls (.st l :: acc)
     | [] => none
+
+/-- (AGORA-1187) A match's arms from the one named `a`: each its name and
+    its statements, up to the match's `end`. -/
+def parseArms : Nat → W → List (List W) → List (W × List Item) → Option (List (W × List Item) × List (List W))
+  | 0, _, _, _ => none
+  | f + 1, a, ls, acc =>
+    match parseB f ls [] with
+    | some (b, .arm a2, ls2) => parseArms f a2 ls2 ((a, b) :: acc)
+    | some (b, .fin, ls2) => some (((a, b) :: acc).reverse, ls2)
+    | _ => none
+end
 
 /-- A `line` or a `drop`. -/
 def isLD : Item → Bool
@@ -2005,6 +2075,10 @@ structure Ctx where
       and the lines making one (`lentEdges`). -/
   lh : List Nat := []
   ledges : List (Nat × List Nat × Bool) := []
+  /-- (AGORA-1187) The data enum matches open around the statement, the
+      innermost first: each the matched variable's id and its chain, `v0`
+      (the variable's own) then `v1 … v(n-2)` (`TlSt.mch`). -/
+  mch : List (Nat × List Nat) := []
 
 /-- Variable `k`'s type, or `d` where it has no `v` line (`__vtyd`). -/
 def tyD (vs : List (Nat × Nat × Nat × W)) (k : Nat) (d : W) : W :=
@@ -2804,6 +2878,31 @@ def rhsS (c : Ctx) (ws : List W) (dest : Option Nat) (asg : Bool) :
       | some y => if isResultB (wordOf (tyD c.rvars y kEmpty)) then pure ([], .getl (c.var y)) else M.fail
       | none => M.fail
     else M.fail
+  | kPayload :: w :: vn :: z :: _ =>
+    -- (AGORA-1187) a data enum's payload, in the arm of its variant: lent
+    -- from the tag chain of the innermost match of the variable (`getl` of
+    -- v_k, the last variant `getr` of v(n-2)), a value of several through
+    -- the pairs (`fst`, `snd`)
+    match vref w with
+    | none => M.fail
+    | some y =>
+      match enumVars c.cl.tyls (tyD c.rvars y kEmpty), natOf z, (c.mch.find? (·.1 == y)).map (·.2) with
+      | some vs, some fj, some ch =>
+        match indexOfW (vs.map (·.1)) vn with
+        | none => M.fail
+        | some v =>
+          let nv := vs.length
+          let nf := ((vs.getD v (0, [])).2).length
+          if fj ≥ nf then M.fail else
+          let kk := if v < nv - 1 then v else nv - 2
+          let vk := ch.getD kk 0
+          let base : Rhs := if v < nv - 1 then .getl vk else .getr vk
+          if nf == 1 then pure ([], base) else do
+            let x ← M.fresh
+            let last := fj == nf - 1
+            let (pre, x') ← sndChain (if last then fj - 1 else fj) x
+            pure ((x, base) :: pre, if last then .snd x' else .fst x')
+      | _, _, _ => M.fail
   | _ => M.fail
 
 
@@ -2916,7 +3015,39 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
           | _, _ => M.fail
         | none => M.fail
       | [] => M.fail
-    else M.fail
+    else
+      -- (AGORA-1187) a data enum's variant: its payload (a number for none,
+      -- its value, or its values nested in pairs to the right), then `inl`
+      -- into the variants after it, then an `inr` past each variant before
+      -- it (`__rhs`'s); a recursive enum's (`fold`) is refused, stricter
+      match enumVars c.cl.tyls (tyD c.rvars d kEmpty), c.ty d with
+      | some vs, some whole =>
+        match indexOfW (vs.map (·.1)) w1, sumParts (vs.length - 1) whole, rest with
+        | some v, some ps, n :: ops =>
+          let nv := vs.length
+          let nf := ((vs.getD v (0, [])).2).length
+          if natOf n != some nf || ops.length < nf then M.fail else do
+          let vcs ← (ops.take nf).mapM (fun op => if op == kC then do
+              let lt ← M.litTemp
+              pure (lt, [])
+            else fieldVarS c d op)
+          let vals := vcs.map (·.1)
+          let (pre0, pv) ← (match vals.reverse with
+            | [] => do
+              let lt ← M.litTemp
+              pure ([], lt)
+            | last :: initRev => initRev.foldlM (fun (acc : List (Nat × Rhs) × Nat) x => do
+                let y ← M.fresh
+                pure (acc.1 ++ [(y, Rhs.pair x acc.2)], y)) ([], last))
+          let sAt : Nat → Ty := fun q => sumR (ps.drop q)
+          let rhs0 : Rhs := if v < nv - 1 then .inl pv (sAt (v + 1)) else .inr (ps.getD (v - 1) .int) pv
+          let lo := if v < nv - 1 then v else v - 1
+          let (pre1, rhs) ← (List.range lo).reverse.foldlM (fun (acc : List (Nat × Rhs) × Rhs) q => do
+              let y ← M.fresh
+              pure (acc.1 ++ [(y, acc.2)], Rhs.inr (ps.getD q .int) y)) ([], rhs0)
+          pure (pre0 ++ pre1, rhs, (vcs.map (·.2)).flatten)
+        | _, _, _ => M.fail
+      | _, _ => M.fail
 
 /-- `rhsS`, a literal by `aggS`: the bindings first (`pre`), the right-hand
     side, and the copies bound around the statement (`wrapCopies`). -/
@@ -4273,12 +4404,53 @@ def go (c : Ctx) : Nat → Bool → List Item → Stmt → M Stmt
             M.subDepth 1
             let r ← go c f false rest tail
             pure (seqS (.block (.loop lb)) r)
-          | .mat cw a1 b1 a2 b2 => do
+          | .mat cw arms => do
+            match (vref cw).bind (fun y => (enumVars c.cl.tyls (tyD c.rvars y kEmpty)).map (y, ·)) with
+            | some (y, vs) => do
+              -- (AGORA-1187) a data enum's match (`__dmatch`, frame 18): the
+              -- tag tested down the chain of its sums, variant q's arm where
+              -- `isl` of v_q says it, v(q+1) = `getr v_q` lent past it, the
+              -- last variant the chain's end; a variant with no arm sets the
+              -- flag, and the default runs after the chain where it is set.
+              -- Stricter: an arm's name repeated
+              let nv := vs.length
+              let names := vs.map (·.1)
+              if !nodupB (arms.map (·.1)) ||
+                arms.any (fun a => a.1 != kUnder && !names.contains a.1) then M.fail
+              let va := names.map fun nm => (arms.find? (·.1 == nm)).map (·.2)
+              let dflt := (arms.find? (·.1 == kUnder)).map (·.2)
+              let missing := va.any (·.isNone)
+              if missing && dflt.isNone then M.fail
+              -- (the variable is the place a variable is needed: its type a sum)
+              let mv := c.var y
+              let chain ← (List.range (nv - 2)).mapM fun _ => M.fresh
+              let fl ← (if missing then M.fresh else pure 0)
+              let vq : List Nat := mv :: chain
+              let c' := { c with mch := (y, vq) :: c.mch }
+              let got ← va.mapM fun ob => match ob with
+                | some b => do
+                  let t ← go c' f true b .skip
+                  pure (some t)
+                | none => pure none
+              let lv : List Stmt := got.map fun o => o.getD (.assign fl (.expr (.lit 1)))
+              let leaf : Nat → Stmt := fun q => lv.getD q .skip
+              let vat : Nat → Nat := fun q => vq.getD q 0
+              let tm0 : Stmt := .ite (.isl (vat (nv - 2))) (leaf (nv - 2)) (leaf (nv - 1))
+              let tm := (List.range (nv - 2)).foldr (fun q acc =>
+                .ite (.isl (vat q)) (leaf q) (.letv (vat (q + 1)) (.getr (vat q)) acc)) tm0
+              let dt ← (if missing then go c' f true (dflt.getD []) .skip else pure .skip)
+              let tm : Stmt := if missing then .letv fl (.expr (.lit 0)) (.seq tm (.ite (.var fl) dt .skip)) else tm
+              let r ← go c f false rest tail
+              pure (seqS tm r)
+            | none => do
             -- (step 7) an option's match: `isl` is 1 for its first variant,
             -- `None` (`F`), whose arm is translated first; the arms are `T`
             -- and `F`, in either order
-            let (bt, bf) ← M.lift (if a1 == kT && a2 == kF then some (b1, b2)
-              else if a1 == kF && a2 == kT then some (b2, b1) else none)
+            let (bt, bf) ← M.lift (match arms with
+              | [(a1, b1), (a2, b2)] =>
+                if a1 == kT && a2 == kF then some (b1, b2)
+                else if a1 == kF && a2 == kT then some (b2, b1) else none
+              | _ => none)
             let mv ← M.lift ((vref cw).map c.var)
             let sf ← go c f true bf .skip
             let st ← go c f true bt .skip
@@ -4578,7 +4750,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | _ => none
   let lh := lentHolds tops fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
-    fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops lh fn.body⟩
+    fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops lh fn.body, []⟩
   -- (step 8) a closure's code with a variable of a destructor type is
   -- refused (stricter: the translator checks its parameters' modes only)
   if startsB fn.name closureB then
@@ -4729,7 +4901,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   let views := viewVars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
   let lh := lentHolds tops fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
-    fn.np, none, tops, [], [], [], !own, lh, lentEdges tops lh fn.body⟩
+    fn.np, none, tops, [], [], [], !own, lh, lentEdges tops lh fn.body, []⟩
   if (List.range fn.np).any (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
       (bitB (c.flags j) 1 || bitB (c.flags j) 2)) then none
   -- (AGORA-1187) a closure's code: the signature its body would have

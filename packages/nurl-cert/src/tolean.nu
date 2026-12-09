@@ -441,6 +441,13 @@ $ `coreir.nu`
     ( Vec i ) pads
     // (AGORA-1129) the function's bindings of a lent result (__lent_holds)
     ( Vec i ) lh
+    // (AGORA-1187) per data enum being expanded (`__lean_ty`), whether its
+    // own type was met inside it, under a Vec (`rv`): it is then `mus`
+    ( Vec b ) rvhit
+    // (AGORA-1187) the data enum matches open: each its matched core
+    // variable, then the variables v1 … v(n-2) of the tag chain
+    // (`__dmatch`), innermost last
+    ( Vec ( Vec i ) ) mch
 }
 
 // (temporaries bound before a statement: A2 variable, right-hand side)
@@ -960,6 +967,136 @@ $ `coreir.nu`
     ^ T
 }
 
+// (AGORA-1187) A data enum: the index of its type in the IR, -1 for any
+// other type. An enum (no fields) of two variants or more whose payloads
+// are not all numbers (`__scalar_enum`'s, an integer).
+@ __denum TlMod m s ty → i {
+    : i k ( core_ty_index . m ir ty )
+    ? < k 0 { ^ -1 } {}
+    : CoreTy ct ( vec_at [CoreTy] . . m ir tys k )
+    ? > ( vec_len [String] . ct ftys ) 0 { ^ -1 } {}
+    ? < ( vec_len [String] . ct vnames ) 2 { ^ -1 } {}
+    ? ( __scalar_enum m ty ) { ^ -1 } {}
+    ^ k
+}
+
+// (AGORA-1187) Variant `v`'s payload types of data enum `k`: [a, b) of vtys.
+@ __dv_a TlMod m i k i v → i { ^ ( vec_at [i] . ( vec_at [CoreTy] . . m ir tys k ) vstart v ) }
+
+@ __dv_b TlMod m i k i v → i { ^ ( vec_at [i] . ( vec_at [CoreTy] . . m ir tys k ) vstart + v 1 ) }
+
+@ __dv_ty TlMod m i k i j → s { ^ ( string_data ( vec_at [String] . ( vec_at [CoreTy] . . m ir tys k ) vtys j ) ) }
+
+@ __dv_n TlMod m i k → i { ^ ( vec_len [String] . ( vec_at [CoreTy] . . m ir tys k ) vnames ) }
+
+// (AGORA-1187) The variant of data enum `k` named `name`, -1 for none.
+@ __dv_ix TlMod m i k s name → i {
+    : CoreTy ct ( vec_at [CoreTy] . . m ir tys k )
+    : i n ( vec_len [String] . ct vnames )
+    : ~ i v 0
+    ~ < v n {
+        ? ( __eq ( string_data ( vec_at [String] . ct vnames v ) ) name ) { ^ v } {}
+        = v + v 1
+    }
+    ^ -1
+}
+
+// (AGORA-1187) A data enum met again inside its own expansion: the
+// recursive type's own `rv` (A2's `Ty.inst`), when a `Vec` lies between
+// (`[vec`, A2's `Ty.guardR`: each unfolding one heap node deeper) and no
+// other data enum does (whose `rv` it would be).
+@ __enum_rv TlMod m inout TlSt t s t2 → !String String {
+    : i ne ( vec_len [String] . t expanding )
+    : ~ b vec F
+    : ~ i k - ne 1
+    ~ >= k 0 {
+        : s e ( string_data ( vec_at [String] . t expanding k ) )
+        ? ( __eq e `[vec` ) { = vec T } {
+            ? ( __eq e t2 ) {
+                ? ! vec { ^ @ !String String { F ( __f1 `type %, recursive outside a Vec` t2 ) } } {}
+                : i nh ( vec_len [b] . t rvhit )
+                ( vec_put [b] . t rvhit - nh 1 T )
+                ^ @ !String String { T ( string_from `.rv` ) }
+            } {}
+            ? >= ( __denum m e ) 0 { ^ @ !String String { F ( __f1 `type %, recursive through another enum` t2 ) } } {}
+        }
+        = k - k 1
+    }
+    ^ @ !String String { F ( __f1 `type %, recursive` t2 ) }
+}
+
+// (AGORA-1187) Plain data of a recursive type's body (A2's `Ty.plainR`):
+// numbers, `Vec`s, pairs, sums and `rv`, read off its text.
+@ __plain_r s x → b {
+    : i n ( nurl_str_len x )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( nurl_str_get x k ) 46 {
+            : ~ i e + k 1
+            ~ & < e n | & >= ( nurl_str_get x e ) 97 <= ( nurl_str_get x e ) 122 & >= ( nurl_str_get x e ) 65 <= ( nurl_str_get x e ) 90 { = e + e 1 }
+            : String w ( __sl x + k 1 e )
+            : s ws ( string_data w )
+            ? ! | | | | | ( __eq ws `int` ) ( __eq ws `vec` ) ( __eq ws `prod` ) ( __eq ws `sum` ) ( __eq ws `rv` ) ( __eq ws `mus` ) { ^ F } {}
+            = k e
+        } { = k + k 1 }
+    }
+    ^ T
+}
+
+// (AGORA-1187) Data enum `k` (named t2) as A2's type: its variants'
+// payloads, in order, nested in sums to the right (`sum P0 (sum P1 …)`);
+// a payload of no value a number, of one its type, of more their pairs
+// nested to the right, as a struct's fields. One whose own type is met
+// inside it, under a `Vec`, is `mus` of that sum, its `rv` the type
+// itself (A2's `Ty.ok`: plain data, `rv` under a `Vec`).
+@ __enum_ty TlMod m inout TlSt t s t2 i k → !String String {
+    : i nv ( __dv_n m k )
+    ( vec_push [String] . t expanding ( string_from t2 ) )
+    ( vec_push [b] . t rvhit F )
+    : ( Vec String ) ps ( vec_new [String] )
+    : ~ i v 0
+    ~ < v nv {
+        : i a ( __dv_a m k v )
+        : i b ( __dv_b m k v )
+        : ( Vec String ) fs ( vec_new [String] )
+        : ~ i j a
+        ~ < j b {
+            : s ft ( __dv_ty m k j )
+            \ ( __no_clo ft )
+            // (a raw string held in a value is a view, as an option's)
+            ? ( __has ft `i8*` ) { ^ @ !String String { F ( __f1 `type %: a raw string held in a variant` t2 ) } } {}
+            : String x \ ( __lean_ty m t ft )
+            ( vec_push [String] fs x )
+            = j + j 1
+        }
+        : i nf ( vec_len [String] fs )
+        ? == nf 0 { ( vec_push [String] ps ( string_from `.int` ) ) } {
+            : ~ String acc ( string_clone ( vec_at [String] fs - nf 1 ) )
+            : ~ i q - nf 2
+            ~ >= q 0 {
+                = acc ( __f2 `(.prod % %)` ( string_data ( vec_at [String] fs q ) ) ( string_data acc ) )
+                = q - q 1
+            }
+            ( vec_push [String] ps acc )
+        }
+        = v + v 1
+    }
+    : ~ String acc ( string_clone ( vec_at [String] ps - nv 1 ) )
+    : ~ i q - nv 2
+    ~ >= q 0 {
+        = acc ( __f2 `(.sum % %)` ( string_data ( vec_at [String] ps q ) ) ( string_data acc ) )
+        = q - q 1
+    }
+    : ?b hit ( vec_pop [b] . t rvhit )
+    ( __exp_pop t )
+    : b rec ?? hit { T h → h F → F }
+    ? rec {
+        ? ! ( __plain_r ( string_data acc ) ) { ^ @ !String String { F ( __f1 `type %: a recursive enum holding more than numbers, Vecs, structs and enums` t2 ) } } {}
+        ^ @ !String String { T ( __f1 `(.mus %` ( string_data ( __from ( string_data acc ) 5 ) ) ) }
+    } {}
+    ^ @ !String String { T acc }
+}
+
 // lean_ty: an IR type as an A2 type.
 @ __lean_ty TlMod m inout TlSt t s ty → !String String {
     : String ls ( __lstrip_pct ty )
@@ -1037,7 +1174,11 @@ $ `coreir.nu`
     ? ( __sw t2 `%Vec__` ) {
         : String inner ( __from t2 6 )
         \ ( __no_clo ( string_data inner ) )
+        // (AGORA-1187: a data enum met again below holds its own type
+        // under a Vec, `__enum_rv`)
+        ( vec_push [String] . t expanding ( string_from `[vec` ) )
         : String x \ ( __lean_ty m t ( string_data inner ) )
+        ( __exp_pop t )
         ^ @ !String String { T ( __f1 `(.vec %)` ( string_data x ) ) }
     } {}
     ? ( __sw t2 `%Channel__` ) {
@@ -1054,6 +1195,12 @@ $ `coreir.nu`
     ? ( __sw t2 `%Slice__` ) {
         : String x \ ( __lean_ty m t ( string_data ( __from t2 8 ) ) )
         ^ @ !String String { T ( __f1 `(.slice %)` ( string_data x ) ) }
+    } {}
+    : i dk ( __denum m t2 )
+    ? & >= dk 0 ! ( __dtor_has m t2 ) {
+        // (AGORA-1187) a data enum
+        ? ( __expanding t t2 ) { ^ ( __enum_rv m t t2 ) } {}
+        ^ ( __enum_ty m t t2 dk )
     } {}
     ? ( __dtor_has m t2 ) {
         // A2's destructor type (`Ty.dtor f u`): its values are bound by
@@ -1841,6 +1988,136 @@ $ `coreir.nu`
         } {}
         : i x \ ( __field_var m t op dest )
         ^ @ !String String { T ( __f1 `.inr .int %` ( string_data ( __ns x ) ) ) }
+    } {}
+    ? & & & ( __eq k `agg` ) ! | | ( __eq w1 `T` ) ( __eq w1 `F` ) ( __eq w1 `-` ) != dest ( __nil ) >= ( __denum m ( __vty m p dest ) ) 0 {
+        // (AGORA-1187) a data enum's variant: its payload (a number for
+        // none, its value, or its values nested in pairs to the right),
+        // then `inl` into the variants after it, then an `inr` past each
+        // variant before it; `fold` into a recursive enum
+        ? ! has_pre { ^ @ !String String { F ( __u m p `a variant literal where no binding may come before it` ) } } {}
+        : s ety ( __vty m p dest )
+        : i dk ( __denum m ety )
+        : i v ( __dv_ix m dk w1 )
+        ? < v 0 { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a variant % of no variant of its type` w1 ) ) ) } } {}
+        : String whole \ ( __lean_ty m t ety )
+        : i nv ( __dv_n m dk )
+        // each variant's payload type, as the enum's own (instantiated:
+        // read at the top, a recursive enum's `rv` is the enum)
+        : ( Vec String ) ps ( vec_new [String] )
+        : ~ i q 0
+        ~ < q nv {
+            : i a ( __dv_a m dk q )
+            : i b ( __dv_b m dk q )
+            : ( Vec String ) fs ( vec_new [String] )
+            : ~ i j a
+            ~ < j b {
+                : String x \ ( __lean_ty m t ( __dv_ty m dk j ) )
+                ( vec_push [String] fs x )
+                = j + j 1
+            }
+            : i nf ( vec_len [String] fs )
+            ? == nf 0 { ( vec_push [String] ps ( string_from `.int` ) ) } {
+                : ~ String acc ( string_clone ( vec_at [String] fs - nf 1 ) )
+                : ~ i z - nf 2
+                ~ >= z 0 { = acc ( __f2 `(.prod % %)` ( string_data ( vec_at [String] fs z ) ) ( string_data acc ) ) = z - z 1 }
+                ( vec_push [String] ps acc )
+            }
+            = q + q 1
+        }
+        // the payload's value
+        : i n ( __pcount ( __rw m t r off 2 ) )
+        : i nw ( __lnw m p r )
+        : ( Vec i ) vs ( vec_new [i] )
+        : ~ i j 0
+        ~ & < j n < + + off 3 j nw {
+            : s o ( __rw m t r off + 3 j )
+            ? ( __eq o `c` ) { ( vec_push [i] vs ( __lit_temp t ) ) } {
+                : i x \ ( __field_var m t o dest )
+                ( vec_push [i] vs x )
+            }
+            = j + j 1
+        }
+        ? != ( vec_len [i] vs ) - ( __dv_b m dk v ) ( __dv_a m dk v ) { ^ @ !String String { F ( __u m p `a variant literal of other than its payload's count` ) } } {}
+        : ~ i pv 0
+        : i nvs ( vec_len [i] vs )
+        ? == nvs 0 { = pv ( __lit_temp t ) } {
+            = pv ( vec_at [i] vs - nvs 1 )
+            : ~ i z - nvs 2
+            ~ >= z 0 {
+                : i y ( __fresh t )
+                ( __pre_add pre y ( string_data ( __f2 `.pair % %` ( string_data ( __ns ( vec_at [i] vs z ) ) ) ( string_data ( __ns pv ) ) ) ) )
+                = pv y
+                = z - z 1
+            }
+        }
+        // the sums from variant v outwards: S(q) = sum P(q) S(q+1), S(n-1) = P(n-1)
+        : ( Vec String ) ss ( vec_new [String] )
+        = q 0
+        ~ < q nv { ( vec_push [String] ss ( string_new ) ) = q + q 1 }
+        ( vec_put [String] ss - nv 1 ( string_clone ( vec_at [String] ps - nv 1 ) ) )
+        = q - nv 2
+        ~ >= q 0 {
+            ( vec_put [String] ss q ( __f2 `(.sum % %)` ( string_data ( vec_at [String] ps q ) ) ( string_data ( vec_at [String] ss + q 1 ) ) ) )
+            = q - q 1
+        }
+        : ~ String rhs ( string_new )
+        : ~ i cur pv
+        : ~ i lo v
+        ? < v - nv 1 {
+            = rhs ( __f2 `.inl % %` ( string_data ( __ns cur ) ) ( string_data ( vec_at [String] ss + v 1 ) ) )
+        } {
+            = rhs ( __f2 `.inr % %` ( string_data ( vec_at [String] ps - v 1 ) ) ( string_data ( __ns cur ) ) )
+            = lo - v 1
+        }
+        = q - lo 1
+        ~ >= q 0 {
+            : i y ( __fresh t )
+            ( __pre_add pre y ( string_data rhs ) )
+            = rhs ( __f2 `.inr % %` ( string_data ( vec_at [String] ps q ) ) ( string_data ( __ns y ) ) )
+            = q - q 1
+        }
+        ? ( __sw ( string_data whole ) `(.mus ` ) {
+            : i y ( __fresh t )
+            ( __pre_add pre y ( string_data rhs ) )
+            = rhs ( __f2 `.fold % %` ( string_data ( __ns y ) ) ( string_data whole ) )
+        } {}
+        ^ @ !String String { T rhs }
+    } {}
+    ? & ( __eq k `payload` ) & ! | ( __eq ( __rw m t r off 2 ) `T` ) ( __eq ( __rw m t r off 2 ) `F` ) & ( __vref w1 ) >= ( __denum m ( __vtyd m p ( __pint_from w1 1 ) `` ) ) 0 {
+        // (AGORA-1187) a data enum's payload, in the arm of its variant:
+        // lent from the tag chain (`getl` of v_k, the last variant `getr` of
+        // v(n-2)), a value of several through the pairs (`fst`, `snd`)
+        : i cv ( __pint_from w1 1 )
+        : i dk ( __denum m ( __vtyd m p cv `` ) )
+        : i v ( __dv_ix m dk ( __rw m t r off 2 ) )
+        : i fj ( __pint_from ( __rw m t r off 3 ) 0 )
+        : i nv ( __dv_n m dk )
+        : i nf - ( __dv_b m dk v ) ( __dv_a m dk v )
+        ? | | < v 0 < fj 0 >= fj nf { ^ @ !String String { F ( __u m p `a payload of no variant's value` ) } } {}
+        // the innermost open match of that variable
+        : i nm ( vec_len [( Vec i )] . t mch )
+        : ~ i e - nm 1
+        ~ & >= e 0 != ( vec_at [i] ( vec_at [( Vec i )] . t mch e ) 0 ) cv { = e - e 1 }
+        ? < e 0 { ^ @ !String String { F ( __u m p `a payload outside a match of its enum` ) } } {}
+        : ( Vec i ) ch ( vec_at [( Vec i )] . t mch e )
+        : i v0 \ ( __pvar m t w1 )
+        // v_k: v0, then the chain's
+        : i kk ? < v - nv 1 v - nv 2
+        : i vk ? == kk 0 v0 ( vec_at [i] ch kk )
+        : String base ( __f1 ? < v - nv 1 `.getl %` `.getr %` ( string_data ( __ns vk ) ) )
+        ? == nf 1 { ^ @ !String String { T base } } {}
+        ? ! has_pre { ^ @ !String String { F ( __u m p `a payload of several values where no binding may come before it` ) } } {}
+        : ~ i x ( __fresh t )
+        ( __pre_add pre x ( string_data base ) )
+        : i nsnd ? == fj - nf 1 - fj 1 fj
+        : ~ i z 0
+        ~ < z nsnd {
+            : i y ( __fresh t )
+            ( __pre_add pre y ( string_data ( __f1 `.snd %` ( string_data ( __ns x ) ) ) ) )
+            = x y
+            = z + z 1
+        }
+        ^ @ !String String { T ( __f1 ? == fj - nf 1 `.snd %` `.fst %` ( string_data ( __ns x ) ) ) }
     } {}
     ? & ( __eq k `payload` ) & ( __eq ( __rw m t r off 2 ) `T` ) ( __eq ( __rw m t r off 3 ) `0` ) {
         : i x \ ( __pvar m t w1 )
@@ -4272,6 +4549,8 @@ $ `coreir.nu`
 //                        1 a call through a closure, 2 another value)
 //  16 SPLIT x2           the rest made: a cursor's own value bound over it
 //                        (__split_ok; t.ren_* maps the cursor to x2 there)
+//  18 MN li j b ti ei k nv mv  (AGORA-1187) arm k of a data enum's match
+//                        made (t.mch[ei] holds its walk order)
 @ __fr_n i k → i {
     ? | == k 2 == k 3 { ^ 0 } {}
     ? == k 16 { ^ 1 } {}
@@ -4281,6 +4560,7 @@ $ `coreir.nu`
     ? == k 11 { ^ 5 } {}
     ? | == k 5 == k 8 { ^ 6 } {}
     ? == k 10 { ^ 7 } {}
+    ? == k 18 { ^ 8 } {}
     ^ 8
 }
 
@@ -4506,6 +4786,65 @@ $ `coreir.nu`
             = j k
         }
         : i na ( vec_len [String] arms )
+        // (AGORA-1187) a data enum's match: a test of the tag down the chain
+        // of its sums (`__dmatch`, frame 18)
+        : i mcv ? ( __vref h1 ) ( __pint_from h1 1 ) -1
+        : i mdk ? >= mcv 0 ( __denum m ( __vtyd m p mcv `` ) ) -1
+        ? >= mdk 0 {
+            : i nv ( __dv_n m mdk )
+            // each variant's arm (its index in `arms`, -1 for none); the default
+            : ( Vec i ) va ( vec_new [i] )
+            : ~ i q 0
+            ~ < q nv { ( vec_push [i] va -1 ) = q + q 1 }
+            : ~ i da -1
+            = q 0
+            ~ < q na {
+                : s an ( string_data ( vec_at [String] arms q ) )
+                ? ( __eq an `_` ) { = da q } {
+                    : i vx ( __dv_ix m mdk an )
+                    ? < vx 0 { ^ @ !b String { F ( __u m p ( string_data ( __f1 `a match arm % of no variant` an ) ) ) } } {}
+                    ( vec_put [i] va vx q )
+                }
+                = q + q 1
+            }
+            : ~ b missing F
+            = q 0
+            ~ < q nv { ? < ( vec_at [i] va q ) 0 { = missing T } {} = q + q 1 }
+            ? & missing < da 0 { ^ @ !b String { F ( __u m p `a match with no arm for a variant` ) } } {}
+            ( __need m p r0 2 )
+            : i mv \ ( __pvar m t h1 )
+            // the chain's variables v1 … v(n-2), the flag of the default, the
+            // count of arms walked, then each (variant, its arm's lines)
+            : ( Vec i ) ent ( vec_new [i] )
+            ( vec_push [i] ent mcv )
+            = q 1
+            ~ < q - nv 1 { ( vec_push [i] ent ( __fresh t ) ) = q + q 1 }
+            ( vec_push [i] ent ? missing ( __fresh t ) -1 )
+            ( vec_push [i] ent 0 )
+            : ~ i no 0
+            = q 0
+            ~ < q nv {
+                : i ai ( vec_at [i] va q )
+                ? >= ai 0 {
+                    ( vec_push [i] ent q ) ( vec_push [i] ent ( vec_at [i] arm_a ai ) ) ( vec_push [i] ent ( vec_at [i] arm_b ai ) )
+                    = no + no 1
+                } {}
+                = q + q 1
+            }
+            ? missing {
+                ( vec_push [i] ent -1 ) ( vec_push [i] ent ( vec_at [i] arm_a da ) ) ( vec_push [i] ent ( vec_at [i] arm_b da ) )
+                = no + no 1
+            } {}
+            ( vec_put [i] ent nv no )
+            : i ea ( vec_at [i] ent + nv 2 )
+            : i eb ( vec_at [i] ent + nv 3 )
+            ( vec_push [( Vec i )] . t mch ent )
+            : i ei - ( vec_len [( Vec i )] . t mch ) 1
+            ( vec_push [i] . r fr li ) ( vec_push [i] . r fr j ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti )
+            ( vec_push [i] . r fr ei ) ( vec_push [i] . r fr 0 ) ( vec_push [i] . r fr nv ) ( vec_push [i] . r fr mv ) ( vec_push [i] . r fr 18 )
+            ( __rcall r li ea eb 1 )
+            ^ @ !b String { T T }
+        } {}
         ? | != na 2 | ! ( __sin arms `T` ) ! ( __sin arms `F` ) {
             // `sorted(arms)`, as Python prints a list of strings
             : ( Vec String ) srt ( vec_new [String] )
@@ -4936,6 +5275,65 @@ $ `coreir.nu`
         : b _t ( vec_truncate [i] . r fr base )
         ( vec_push [i] . r fr f0 ) ( vec_push [i] . r fr f1 ) ( vec_push [i] . r fr f2 ) ( vec_push [i] . r fr f3 ) ( vec_push [i] . r fr f4 ) ( vec_push [i] . r fr 11 )
         ( __rcall r f0 f5 f6 1 )
+        ^ @ !b String { T T }
+    } {}
+    ? == kind 18 {
+        // (AGORA-1187) MN li j b ti ei k nv mv: arm k of a data enum's
+        // match walked (its arms in variant order, then the default). The
+        // last made, the arms nest in the chain of its sums: variant q's
+        // arm where the tag of v_q says it (`isl`), v(q+1) = getr v_q
+        // lent past it; v0 = mv, the last variant the chain's end. A
+        // variant with no arm of its own sets the flag, and the default
+        // runs after the chain where it is set.
+        : i f2 ( __frf r base 2 )
+        : i f3 ( __frf r base 3 )
+        : i ei ( __frf r base 4 )
+        : i k ( __frf r base 5 )
+        : i nv ( __frf r base 6 )
+        : i mv ( __frf r base 7 )
+        : b _t ( vec_truncate [i] . r fr base )
+        : ( Vec i ) ent ( vec_at [( Vec i )] . t mch ei )
+        : i no ( vec_at [i] ent nv )
+        ? < + k 1 no {
+            : i o + + nv 1 * 3 + k 1
+            ( vec_push [i] . r fr f0 ) ( vec_push [i] . r fr f1 ) ( vec_push [i] . r fr f2 ) ( vec_push [i] . r fr f3 )
+            ( vec_push [i] . r fr ei ) ( vec_push [i] . r fr + k 1 ) ( vec_push [i] . r fr nv ) ( vec_push [i] . r fr mv ) ( vec_push [i] . r fr 18 )
+            ( __rcall r f0 ( vec_at [i] ent + o 1 ) ( vec_at [i] ent + o 2 ) 1 )
+            ^ @ !b String { T T }
+        } {}
+        : ( Vec String ) got ( vec_new [String] )
+        : ~ i q 0
+        ~ < q no { ( vec_push [String] got ( string_new ) ) = q + q 1 }
+        = q - no 1
+        ~ >= q 0 { ( vec_put [String] got q ( __rpop r ) ) = q - q 1 }
+        : i fl ( vec_at [i] ent - nv 1 )
+        : ( Vec String ) lv ( vec_new [String] )
+        = q 0
+        ~ < q nv {
+            ( vec_push [String] lv ( __f1 `(.assign % (.expr (.lit 1)))` ( string_data ( __ns fl ) ) ) )
+            = q + q 1
+        }
+        = q 0
+        ~ < q no {
+            : i vq ( vec_at [i] ent + + nv 1 * 3 q )
+            ? >= vq 0 { ( vec_put [String] lv vq ( string_clone ( vec_at [String] got q ) ) ) } {}
+            = q + q 1
+        }
+        : ~ String tm ( __f3 `(.ite (.isl %) % %)` ( string_data ( __ns ? == nv 2 mv ( vec_at [i] ent - nv 2 ) ) ) ( string_data ( vec_at [String] lv - nv 2 ) ) ( string_data ( vec_at [String] lv - nv 1 ) ) )
+        = q - nv 3
+        ~ >= q 0 {
+            : i vq ? == q 0 mv ( vec_at [i] ent q )
+            : String inner ( __f3 `(.letv % (.getr %) %)` ( string_data ( __ns ( vec_at [i] ent + q 1 ) ) ) ( string_data ( __ns vq ) ) ( string_data tm ) )
+            = tm ( __f3 `(.ite (.isl %) % %)` ( string_data ( __ns vq ) ) ( string_data ( vec_at [String] lv q ) ) ( string_data inner ) )
+            = q - q 1
+        }
+        ? >= fl 0 {
+            = tm ( __f4 `(.letv % (.expr (.lit 0)) (.seq % (.ite (.var %) % .skip)))` ( string_data ( __ns fl ) ) ( string_data tm ) ( string_data ( __ns fl ) ) ( string_data ( vec_at [String] got - no 1 ) ) )
+        } {}
+        : ?( Vec i ) _pm ( vec_pop [( Vec i )] . t mch )
+        ( vec_push [String] . r sv tm )
+        ( vec_push [i] . r fr 2 )
+        ( __rcall r f0 + f1 1 f2 f3 )
         ^ @ !b String { T T }
     } {}
     ? == kind 11 {
@@ -6652,7 +7050,7 @@ $ `coreir.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     ^ @ TlSt { ( vec_new [String] ) ( vec_len [i] . mm prog ) ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) }
 }
 
 // (AGORA-1127) Program function `p`'s variables as its term in Program.lean
