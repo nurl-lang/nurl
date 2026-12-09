@@ -2,24 +2,24 @@
   "schema": 1,
   "kind": "wasm",
   "workload_scale": 300,
-  "generated_utc": "2026-11-27T00:08:15Z",
-  "commit": "986339c9f1d1a3b3cd6d7ed4a5b4d1191a490e30",
-  "run_url": "https://github.com/nurl-lang/nurl/actions/runs/45901351080",
+  "generated_utc": "2026-12-09T06:08:57Z",
+  "commit": "a098bece1dcf9a36ad8d9801f4dc80cf2523a2a8",
+  "run_url": "https://github.com/nurl-lang/nurl/actions/runs/48221244025",
   "host": {
     "label": "GitHub Actions ubuntu-latest runner",
     "kernel": "Linux 7.0.0-1020-azure x86_64",
-    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "cpu": "AMD EPYC 7763 64-Core Processor",
     "cores": 4,
     "mem_kb": 16366632
   },
   "toolchains": {
-    "nurl": "v0.95.0-8-g986339c9f",
+    "nurl": "v0.99.0-32-ga098bece1",
     "clang": "clang version 23.1.5 (https://github.com/llvm/llvm-project 392dfff97d29b59d77e5cac6d4b6ef2585fe7117)",
-    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
     "zig": "zig 0.17.1",
     "wasmbuilder": "wasmbuilder 0.3.9",
     "wasm_runtime_ref": "wasmtime 48.0.2 (e9f1ea232 2026-09-10)",
-    "wasm_runtime_nurl": "nwasm 3.1.6 (pure NURL)"
+    "wasm_runtime_nurl": "nwasm 3.1.7 (pure NURL)"
   },
   "settings": {
     "opt": "-O2",
@@ -32,11 +32,11 @@
     "interpreter_all_languages": true
   },
   "floor_ms": {
-    "native": { "nurl": 2.941, "c": 2.986, "rust": 3.101 },
-    "wasm_ref": { "nurl": 10.280, "c": 8.193, "rust": 29.907, "nurl_no_gc_sections": 127.989 },
-    "wasm_nwasm": { "nurl": 4.593, "c": 4.220, "rust": 5.621 }
+    "native": { "nurl": 3.320, "c": 3.355, "rust": 3.509 },
+    "wasm_ref": { "nurl": 12.616, "c": 9.240, "rust": 35.178, "nurl_no_gc_sections": 169.954 },
+    "wasm_nwasm": { "nurl": 6.371, "c": 5.833, "rust": 7.398 }
   },
-  "floor_compile_ms": { "nurl_frontend": 5.643, "nurl_native": 67.275, "nurl_wasm": 61.243, "nurl_wasm_no_gc_sections": 60.138, "c_native": 28.771, "c_wasm": 38.071, "rust_native": 62.525, "rust_wasm": 78.186 },
+  "floor_compile_ms": { "nurl_frontend": 6.080, "nurl_native": 74.514, "nurl_wasm": 70.033, "nurl_wasm_no_gc_sections": 70.391, "c_native": 31.049, "c_wasm": 41.695, "rust_native": 63.205, "rust_wasm": 75.996 },
   "benchmarks": [
     {
       "name": "lcg",
@@ -45,17 +45,17 @@
       "checksum": "-1226497962176115656",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 9820.836, "c": 9819.103, "rust": 9830.834 },
-        "wasm_ref": { "nurl": 9853.893, "c": 9847.669, "rust": 9857.999, "nurl_no_gc_sections": 9946.584 },
-        "wasm_nwasm":  { "nurl": 9828.839, "c": 9835.185, "rust": 9830.784 }
+        "native":   { "nurl": 11195.663, "c": 11194.134, "rust": 11196.768 },
+        "wasm_ref": { "nurl": 11232.413, "c": 11218.476, "rust": 11225.178, "nurl_no_gc_sections": 11354.801 },
+        "wasm_nwasm":  { "nurl": 11197.718, "c": 11202.958, "rust": 11201.130 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 5.952, "nurl_native": 102.166, "nurl_wasm": 62.660, "nurl_wasm_no_gc_sections": 62.805, "c_native": 38.147, "c_wasm": 37.843, "rust_native": 65.489, "rust_wasm": 75.289 },
-      "bytes": { "nurl_native": 11160, "nurl_wasm": 25476, "nurl_wasm_no_gc_sections": 374903, "c_native": 6176, "c_wasm": 951923, "rust_native": 4493048, "rust_wasm": 2188556 }
+      "compile_ms": { "nurl_frontend": 6.435, "nurl_native": 83.796, "nurl_wasm": 74.172, "nurl_wasm_no_gc_sections": 75.038, "c_native": 36.533, "c_wasm": 41.575, "rust_native": 70.972, "rust_wasm": 83.043 },
+      "bytes": { "nurl_native": 11176, "nurl_wasm": 25476, "nurl_wasm_no_gc_sections": 389300, "c_native": 6176, "c_wasm": 951923, "rust_native": 4493016, "rust_wasm": 2188612 }
     },
     {
       "name": "packet_classifier",
@@ -64,17 +64,17 @@
       "checksum": "2462986371",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 14322.048, "c": 14319.250, "rust": 14335.938 },
-        "wasm_ref": { "nurl": 13329.903, "c": 13322.340, "rust": 13323.961, "nurl_no_gc_sections": 13450.837 },
-        "wasm_nwasm":  { "nurl": 12288.803, "c": 12285.532, "rust": 12282.902 }
+        "native":   { "nurl": 16325.873, "c": 16327.161, "rust": 16325.792 },
+        "wasm_ref": { "nurl": 15182.506, "c": 15184.763, "rust": 15197.505, "nurl_no_gc_sections": 15320.460 },
+        "wasm_nwasm":  { "nurl": 13994.774, "c": 14012.465, "rust": 14002.289 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 6.008, "nurl_native": 78.062, "nurl_wasm": 64.466, "nurl_wasm_no_gc_sections": 65.712, "c_native": 34.949, "c_wasm": 38.975, "rust_native": 69.862, "rust_wasm": 82.963 },
-      "bytes": { "nurl_native": 11160, "nurl_wasm": 25433, "nurl_wasm_no_gc_sections": 374816, "c_native": 6176, "c_wasm": 951994, "rust_native": 4493440, "rust_wasm": 2188499 }
+      "compile_ms": { "nurl_frontend": 6.428, "nurl_native": 85.257, "nurl_wasm": 75.054, "nurl_wasm_no_gc_sections": 75.522, "c_native": 37.592, "c_wasm": 41.982, "rust_native": 71.608, "rust_wasm": 83.022 },
+      "bytes": { "nurl_native": 11176, "nurl_wasm": 25433, "nurl_wasm_no_gc_sections": 389213, "c_native": 6176, "c_wasm": 951994, "rust_native": 4493416, "rust_wasm": 2188555 }
     },
     {
       "name": "ring_write",
@@ -83,17 +83,17 @@
       "checksum": "5626421774843711691",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 10635.321, "c": 10676.699, "rust": 10650.185 },
-        "wasm_ref": { "nurl": 13125.223, "c": 13113.582, "rust": 13117.064, "nurl_no_gc_sections": 13223.162 },
-        "wasm_nwasm":  { "nurl": 11465.891, "c": 11479.523, "rust": 11465.748 }
+        "native":   { "nurl": 12126.865, "c": 12138.142, "rust": 12125.840 },
+        "wasm_ref": { "nurl": 14950.289, "c": 14951.700, "rust": 14979.776, "nurl_no_gc_sections": 15131.412 },
+        "wasm_nwasm":  { "nurl": 13065.527, "c": 13074.433, "rust": 13070.013 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 11.357, "nurl_native": 82.953, "nurl_wasm": 76.292, "nurl_wasm_no_gc_sections": 76.790, "c_native": 35.139, "c_wasm": 38.684, "rust_native": 67.502, "rust_wasm": 78.498 },
-      "bytes": { "nurl_native": 11416, "nurl_wasm": 25509, "nurl_wasm_no_gc_sections": 375071, "c_native": 6368, "c_wasm": 952268, "rust_native": 4493464, "rust_wasm": 2188540 }
+      "compile_ms": { "nurl_frontend": 13.269, "nurl_native": 93.739, "nurl_wasm": 89.858, "nurl_wasm_no_gc_sections": 90.728, "c_native": 37.935, "c_wasm": 41.433, "rust_native": 72.899, "rust_wasm": 85.134 },
+      "bytes": { "nurl_native": 11432, "nurl_wasm": 25509, "nurl_wasm_no_gc_sections": 389468, "c_native": 6368, "c_wasm": 952268, "rust_native": 4493432, "rust_wasm": 2188596 }
     },
     {
       "name": "histogram_bins",
@@ -102,17 +102,17 @@
       "checksum": "7370756466",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 9940.908, "c": 9933.812, "rust": 9940.638 },
-        "wasm_ref": { "nurl": 12743.023, "c": 11878.410, "rust": 12544.155, "nurl_no_gc_sections": 12822.686 },
-        "wasm_nwasm":  { "nurl": 10221.535, "c": 10450.226, "rust": 10222.004 }
+        "native":   { "nurl": 11197.899, "c": 11199.129, "rust": 11820.992 },
+        "wasm_ref": { "nurl": 15799.527, "c": 13548.184, "rust": 14332.717, "nurl_no_gc_sections": 14645.118 },
+        "wasm_nwasm":  { "nurl": 11646.318, "c": 12149.943, "rust": 11210.455 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 11.429, "nurl_native": 85.088, "nurl_wasm": 78.090, "nurl_wasm_no_gc_sections": 79.074, "c_native": 37.312, "c_wasm": 38.446, "rust_native": 69.323, "rust_wasm": 88.331 },
-      "bytes": { "nurl_native": 11672, "nurl_wasm": 25583, "nurl_wasm_no_gc_sections": 375215, "c_native": 6608, "c_wasm": 952469, "rust_native": 4493712, "rust_wasm": 2188644 }
+      "compile_ms": { "nurl_frontend": 13.283, "nurl_native": 96.074, "nurl_wasm": 93.445, "nurl_wasm_no_gc_sections": 94.118, "c_native": 39.963, "c_wasm": 41.938, "rust_native": 74.678, "rust_wasm": 86.439 },
+      "bytes": { "nurl_native": 11688, "nurl_wasm": 25583, "nurl_wasm_no_gc_sections": 389612, "c_native": 6608, "c_wasm": 952469, "rust_native": 4493680, "rust_wasm": 2188700 }
     },
     {
       "name": "prefix_scan",
@@ -121,17 +121,17 @@
       "checksum": "3281681685",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 5295.519, "c": 5297.059, "rust": 5289.048 },
-        "wasm_ref": { "nurl": 2236.785, "c": 2185.799, "rust": 2245.957, "nurl_no_gc_sections": 2363.299 },
-        "wasm_nwasm":  { "nurl": 1648.481, "c": 2174.436, "rust": 1653.033 }
+        "native":   { "nurl": 6036.857, "c": 5977.152, "rust": 5979.941 },
+        "wasm_ref": { "nurl": 2551.013, "c": 2600.688, "rust": 2558.985, "nurl_no_gc_sections": 2696.127 },
+        "wasm_nwasm":  { "nurl": 1877.039, "c": 2440.721, "rust": 1880.829 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
-        "wasm_ref": { "nurl": 3, "c": 3, "rust": 3, "nurl_no_gc_sections": 3 },
+        "wasm_ref": { "nurl": 3, "c": 3, "rust": 3, "nurl_no_gc_sections": 2 },
         "wasm_nwasm":  { "nurl": 4, "c": 3, "rust": 4 }
       },
-      "compile_ms": { "nurl_frontend": 11.606, "nurl_native": 86.580, "nurl_wasm": 78.652, "nurl_wasm_no_gc_sections": 79.824, "c_native": 37.510, "c_wasm": 38.428, "rust_native": 69.901, "rust_wasm": 81.602 },
-      "bytes": { "nurl_native": 11400, "nurl_wasm": 25885, "nurl_wasm_no_gc_sections": 375232, "c_native": 6424, "c_wasm": 953245, "rust_native": 4493680, "rust_wasm": 2188900 }
+      "compile_ms": { "nurl_frontend": 13.418, "nurl_native": 98.015, "nurl_wasm": 91.660, "nurl_wasm_no_gc_sections": 92.562, "c_native": 40.217, "c_wasm": 41.574, "rust_native": 75.266, "rust_wasm": 87.854 },
+      "bytes": { "nurl_native": 11416, "nurl_wasm": 25885, "nurl_wasm_no_gc_sections": 389629, "c_native": 6424, "c_wasm": 953245, "rust_native": 4493648, "rust_wasm": 2188956 }
     },
     {
       "name": "binary_search",
@@ -140,17 +140,17 @@
       "checksum": "2207568789",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 7380.936, "c": 7408.094, "rust": 10701.681 },
-        "wasm_ref": { "nurl": 14233.628, "c": 15046.139, "rust": 14797.883, "nurl_no_gc_sections": 14342.143 },
-        "wasm_nwasm":  { "nurl": 11902.384, "c": 11983.724, "rust": 13099.350 }
+        "native":   { "nurl": 10185.852, "c": 10309.816, "rust": 12649.543 },
+        "wasm_ref": { "nurl": 16941.974, "c": 17962.350, "rust": 18184.483, "nurl_no_gc_sections": 17257.322 },
+        "wasm_nwasm":  { "nurl": 14216.198, "c": 14384.154, "rust": 15529.045 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 11.475, "nurl_native": 85.574, "nurl_wasm": 77.584, "nurl_wasm_no_gc_sections": 77.990, "c_native": 35.167, "c_wasm": 38.883, "rust_native": 71.473, "rust_wasm": 231.985 },
-      "bytes": { "nurl_native": 12256, "nurl_wasm": 25612, "nurl_wasm_no_gc_sections": 374959, "c_native": 6744, "c_wasm": 953000, "rust_native": 4494352, "rust_wasm": 2189404 }
+      "compile_ms": { "nurl_frontend": 13.499, "nurl_native": 96.523, "nurl_wasm": 90.561, "nurl_wasm_no_gc_sections": 91.415, "c_native": 37.994, "c_wasm": 42.205, "rust_native": 77.515, "rust_wasm": 89.152 },
+      "bytes": { "nurl_native": 12272, "nurl_wasm": 25612, "nurl_wasm_no_gc_sections": 389356, "c_native": 6744, "c_wasm": 953000, "rust_native": 4494328, "rust_wasm": 2189460 }
     },
     {
       "name": "sort_window",
@@ -159,17 +159,17 @@
       "checksum": "5465279453",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 6716.237, "c": 15483.693, "rust": 6549.550 },
-        "wasm_ref": { "nurl": 9482.975, "c": 7940.340, "rust": 7776.254, "nurl_no_gc_sections": 10639.919 },
-        "wasm_nwasm":  { "nurl": 10353.337, "c": 9253.825, "rust": 8893.169 }
+        "native":   { "nurl": 7662.792, "c": 18713.691, "rust": 7478.467 },
+        "wasm_ref": { "nurl": 11562.960, "c": 8872.506, "rust": 8620.337, "nurl_no_gc_sections": 12580.002 },
+        "wasm_nwasm":  { "nurl": 13284.657, "c": 12793.441, "rust": 12110.483 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 11.645, "nurl_native": 89.769, "nurl_wasm": 83.480, "nurl_wasm_no_gc_sections": 83.971, "c_native": 39.329, "c_wasm": 38.764, "rust_native": 76.082, "rust_wasm": 85.542 },
-      "bytes": { "nurl_native": 11528, "nurl_wasm": 25885, "nurl_wasm_no_gc_sections": 375615, "c_native": 6408, "c_wasm": 953541, "rust_native": 4493776, "rust_wasm": 2188996 }
+      "compile_ms": { "nurl_frontend": 13.636, "nurl_native": 101.535, "nurl_wasm": 98.580, "nurl_wasm_no_gc_sections": 99.759, "c_native": 42.100, "c_wasm": 41.442, "rust_native": 82.333, "rust_wasm": 93.778 },
+      "bytes": { "nurl_native": 11544, "nurl_wasm": 25885, "nurl_wasm_no_gc_sections": 390012, "c_native": 6408, "c_wasm": 953541, "rust_native": 4493744, "rust_wasm": 2189052 }
     },
     {
       "name": "bloom_filter",
@@ -178,17 +178,17 @@
       "checksum": "705779661",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 3622.534, "c": 4338.296, "rust": 4336.421 },
-        "wasm_ref": { "nurl": 3958.552, "c": 4113.975, "rust": 3870.727, "nurl_no_gc_sections": 4075.791 },
-        "wasm_nwasm":  { "nurl": 3272.078, "c": 3239.892, "rust": 3247.936 }
+        "native":   { "nurl": 4114.293, "c": 4947.202, "rust": 4947.106 },
+        "wasm_ref": { "nurl": 4519.927, "c": 4718.743, "rust": 4288.621, "nurl_no_gc_sections": 4683.920 },
+        "wasm_nwasm":  { "nurl": 3485.113, "c": 3683.249, "rust": 3711.271 }
       },
       "reps": {
-        "native":   { "nurl": 2, "c": 1, "rust": 1 },
-        "wasm_ref": { "nurl": 2, "c": 1, "rust": 2, "nurl_no_gc_sections": 1 },
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 2, "c": 2, "rust": 2 }
       },
-      "compile_ms": { "nurl_frontend": 12.139, "nurl_native": 88.822, "nurl_wasm": 83.526, "nurl_wasm_no_gc_sections": 84.547, "c_native": 38.756, "c_wasm": 38.793, "rust_native": 72.257, "rust_wasm": 81.252 },
-      "bytes": { "nurl_native": 11576, "nurl_wasm": 25749, "nurl_wasm_no_gc_sections": 375369, "c_native": 6512, "c_wasm": 953532, "rust_native": 4493640, "rust_wasm": 2188758 }
+      "compile_ms": { "nurl_frontend": 14.216, "nurl_native": 100.632, "nurl_wasm": 99.601, "nurl_wasm_no_gc_sections": 99.573, "c_native": 42.613, "c_wasm": 42.434, "rust_native": 78.103, "rust_wasm": 90.139 },
+      "bytes": { "nurl_native": 11592, "nurl_wasm": 25749, "nurl_wasm_no_gc_sections": 389766, "c_native": 6512, "c_wasm": 953532, "rust_native": 4493608, "rust_wasm": 2188814 }
     },
     {
       "name": "hash_join",
@@ -197,17 +197,17 @@
       "checksum": "0",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 5754.748, "c": 6673.564, "rust": 6723.837 },
-        "wasm_ref": { "nurl": 9462.775, "c": 8901.034, "rust": 9454.444, "nurl_no_gc_sections": 9906.712 },
-        "wasm_nwasm":  { "nurl": 8778.292, "c": 8902.634, "rust": 8873.653 }
+        "native":   { "nurl": 7507.685, "c": 8344.557, "rust": 8326.317 },
+        "wasm_ref": { "nurl": 11911.769, "c": 10926.271, "rust": 12283.929, "nurl_no_gc_sections": 12772.449 },
+        "wasm_nwasm":  { "nurl": 11043.757, "c": 11219.807, "rust": 11070.464 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 14.893, "nurl_native": 140.071, "nurl_wasm": 125.410, "nurl_wasm_no_gc_sections": 126.054, "c_native": 57.601, "c_wasm": 38.821, "rust_native": 100.335, "rust_wasm": 113.432 },
-      "bytes": { "nurl_native": 18344, "nurl_wasm": 27662, "nurl_wasm_no_gc_sections": 377951, "c_native": 8480, "c_wasm": 960599, "rust_native": 4495840, "rust_wasm": 2191059 }
+      "compile_ms": { "nurl_frontend": 17.860, "nurl_native": 167.898, "nurl_wasm": 155.820, "nurl_wasm_no_gc_sections": 156.713, "c_native": 66.833, "c_wasm": 42.190, "rust_native": 112.702, "rust_wasm": 125.665 },
+      "bytes": { "nurl_native": 18360, "nurl_wasm": 27662, "nurl_wasm_no_gc_sections": 392350, "c_native": 8480, "c_wasm": 960599, "rust_native": 4495808, "rust_wasm": 2191115 }
     },
     {
       "name": "sieve",
@@ -216,17 +216,17 @@
       "checksum": "199373700",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 4088.558, "c": 4084.523, "rust": 4101.770 },
-        "wasm_ref": { "nurl": 4862.144, "c": 6081.963, "rust": 6032.745, "nurl_no_gc_sections": 4963.873 },
-        "wasm_nwasm":  { "nurl": 5864.376, "c": 5978.207, "rust": 4660.105 }
+        "native":   { "nurl": 5247.890, "c": 5246.366, "rust": 5241.631 },
+        "wasm_ref": { "nurl": 6138.900, "c": 7484.989, "rust": 7401.515, "nurl_no_gc_sections": 6282.468 },
+        "wasm_nwasm":  { "nurl": 7211.789, "c": 7404.753, "rust": 5908.674 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 11.851, "nurl_native": 88.182, "nurl_wasm": 81.552, "nurl_wasm_no_gc_sections": 83.115, "c_native": 41.323, "c_wasm": 38.387, "rust_native": 80.012, "rust_wasm": 86.801 },
-      "bytes": { "nurl_native": 11704, "nurl_wasm": 25566, "nurl_wasm_no_gc_sections": 375206, "c_native": 7016, "c_wasm": 953170, "rust_native": 4493024, "rust_wasm": 2188528 }
+      "compile_ms": { "nurl_frontend": 13.560, "nurl_native": 98.464, "nurl_wasm": 97.064, "nurl_wasm_no_gc_sections": 98.027, "c_native": 45.121, "c_wasm": 42.700, "rust_native": 86.113, "rust_wasm": 95.278 },
+      "bytes": { "nurl_native": 11720, "nurl_wasm": 25566, "nurl_wasm_no_gc_sections": 389603, "c_native": 7016, "c_wasm": 953170, "rust_native": 4492992, "rust_wasm": 2188584 }
     },
     {
       "name": "fib",
@@ -235,17 +235,17 @@
       "checksum": "2768239500",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 6069.094, "c": 6368.199, "rust": 7299.896 },
-        "wasm_ref": { "nurl": 10066.205, "c": 9584.529, "rust": 9324.591, "nurl_no_gc_sections": 10174.183 },
-        "wasm_nwasm":  { "nurl": 7066.033, "c": 7064.424, "rust": 6873.315 }
+        "native":   { "nurl": 7039.660, "c": 7892.124, "rust": 8455.667 },
+        "wasm_ref": { "nurl": 11606.015, "c": 12233.136, "rust": 11392.132, "nurl_no_gc_sections": 11705.959 },
+        "wasm_nwasm":  { "nurl": 9212.949, "c": 9212.206, "rust": 8479.036 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 6.139, "nurl_native": 76.803, "nurl_wasm": 64.662, "nurl_wasm_no_gc_sections": 64.957, "c_native": 34.816, "c_wasm": 38.376, "rust_native": 67.864, "rust_wasm": 78.723 },
-      "bytes": { "nurl_native": 11184, "nurl_wasm": 25432, "nurl_wasm_no_gc_sections": 374741, "c_native": 6272, "c_wasm": 951959, "rust_native": 4492592, "rust_wasm": 2188134 }
+      "compile_ms": { "nurl_frontend": 6.770, "nurl_native": 85.725, "nurl_wasm": 75.154, "nurl_wasm_no_gc_sections": 75.690, "c_native": 37.145, "c_wasm": 42.211, "rust_native": 73.067, "rust_wasm": 83.684 },
+      "bytes": { "nurl_native": 11200, "nurl_wasm": 25432, "nurl_wasm_no_gc_sections": 389138, "c_native": 6272, "c_wasm": 951959, "rust_native": 4492560, "rust_wasm": 2188190 }
     },
     {
       "name": "collatz",
@@ -254,17 +254,17 @@
       "checksum": "704",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 4203.456, "c": 4204.768, "rust": 4211.297 },
-        "wasm_ref": { "nurl": 6877.283, "c": 6900.997, "rust": 6897.835, "nurl_no_gc_sections": 6986.182 },
-        "wasm_nwasm":  { "nurl": 6851.269, "c": 6851.566, "rust": 6848.166 }
+        "native":   { "nurl": 4853.679, "c": 4862.407, "rust": 4846.044 },
+        "wasm_ref": { "nurl": 7956.659, "c": 7968.743, "rust": 7970.116, "nurl_no_gc_sections": 8103.814 },
+        "wasm_nwasm":  { "nurl": 7935.135, "c": 7940.117, "rust": 7937.067 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 6.053, "nurl_native": 77.003, "nurl_wasm": 67.135, "nurl_wasm_no_gc_sections": 68.107, "c_native": 34.950, "c_wasm": 38.135, "rust_native": 72.312, "rust_wasm": 79.250 },
-      "bytes": { "nurl_native": 11096, "nurl_wasm": 25417, "nurl_wasm_no_gc_sections": 374848, "c_native": 6136, "c_wasm": 952011, "rust_native": 4492480, "rust_wasm": 2188112 }
+      "compile_ms": { "nurl_frontend": 6.777, "nurl_native": 86.130, "nurl_wasm": 78.294, "nurl_wasm_no_gc_sections": 79.711, "c_native": 37.324, "c_wasm": 43.443, "rust_native": 73.439, "rust_wasm": 84.338 },
+      "bytes": { "nurl_native": 11112, "nurl_wasm": 25417, "nurl_wasm_no_gc_sections": 389245, "c_native": 6136, "c_wasm": 952011, "rust_native": 4492448, "rust_wasm": 2188168 }
     },
     {
       "name": "matmul",
@@ -273,17 +273,17 @@
       "checksum": "117964714",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 10192.270, "c": 9927.053, "rust": 10084.965 },
-        "wasm_ref": { "nurl": 8774.254, "c": 7205.854, "rust": 7142.736, "nurl_no_gc_sections": 8907.414 },
-        "wasm_nwasm":  { "nurl": 7791.883, "c": 5913.603, "rust": 5772.753 }
+        "native":   { "nurl": 9293.510, "c": 9277.466, "rust": 9261.487 },
+        "wasm_ref": { "nurl": 8678.718, "c": 7845.249, "rust": 7282.318, "nurl_no_gc_sections": 8862.564 },
+        "wasm_nwasm":  { "nurl": 7846.478, "c": 6523.811, "rust": 6726.238 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 12.115, "nurl_native": 92.055, "nurl_wasm": 81.732, "nurl_wasm_no_gc_sections": 86.389, "c_native": 42.301, "c_wasm": 39.202, "rust_native": 86.234, "rust_wasm": 92.768 },
-      "bytes": { "nurl_native": 11992, "nurl_wasm": 25821, "nurl_wasm_no_gc_sections": 375168, "c_native": 7112, "c_wasm": 953803, "rust_native": 4493872, "rust_wasm": 2189254 }
+      "compile_ms": { "nurl_frontend": 13.923, "nurl_native": 102.726, "nurl_wasm": 96.835, "nurl_wasm_no_gc_sections": 97.023, "c_native": 46.540, "c_wasm": 41.839, "rust_native": 93.695, "rust_wasm": 103.053 },
+      "bytes": { "nurl_native": 12008, "nurl_wasm": 25821, "nurl_wasm_no_gc_sections": 389565, "c_native": 7112, "c_wasm": 953803, "rust_native": 4493840, "rust_wasm": 2189310 }
     },
     {
       "name": "json_parse",
@@ -292,17 +292,17 @@
       "checksum": "6000",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 858.265, "c": 2298.911, "rust": 3525.554 },
-        "wasm_ref": { "nurl": 2504.524, "c": 1367.119, "rust": 2610.951, "nurl_no_gc_sections": 2617.900 },
-        "wasm_nwasm":  { "nurl": 2647.728, "c": 1218.902, "rust": 2594.020 }
+        "native":   { "nurl": 1268.990, "c": 2850.863, "rust": 4229.396 },
+        "wasm_ref": { "nurl": 3246.999, "c": 1827.432, "rust": 3227.749, "nurl_no_gc_sections": 3409.427 },
+        "wasm_nwasm":  { "nurl": 3616.591, "c": 1804.784, "rust": 4032.189 }
       },
       "reps": {
-        "native":   { "nurl": 5, "c": 3, "rust": 2 },
-        "wasm_ref": { "nurl": 3, "c": 5, "rust": 3, "nurl_no_gc_sections": 3 },
-        "wasm_nwasm":  { "nurl": 3, "c": 5, "rust": 3 }
+        "native":   { "nurl": 5, "c": 2, "rust": 1 },
+        "wasm_ref": { "nurl": 2, "c": 4, "rust": 2, "nurl_no_gc_sections": 2 },
+        "wasm_nwasm":  { "nurl": 2, "c": 4, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 38.146, "nurl_native": 285.644, "nurl_wasm": 267.645, "nurl_wasm_no_gc_sections": 268.564, "c_native": 60.472, "c_wasm": 38.954, "rust_native": 149.797, "rust_wasm": 143.533 },
-      "bytes": { "nurl_native": 36384, "nurl_wasm": 45323, "nurl_wasm_no_gc_sections": 388971, "c_native": 10040, "c_wasm": 1045238, "rust_native": 4507160, "rust_wasm": 2219650 }
+      "compile_ms": { "nurl_frontend": 46.478, "nurl_native": 369.794, "nurl_wasm": 340.433, "nurl_wasm_no_gc_sections": 340.584, "c_native": 69.249, "c_wasm": 42.085, "rust_native": 173.423, "rust_wasm": 155.794 },
+      "bytes": { "nurl_native": 40720, "nurl_wasm": 47391, "nurl_wasm_no_gc_sections": 403392, "c_native": 10040, "c_wasm": 1045238, "rust_native": 4507112, "rust_wasm": 2219694 }
     },
     {
       "name": "nbody",
@@ -311,17 +311,17 @@
       "checksum": "4595259552488757381",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 10313.231, "c": 11175.350, "rust": 9764.374 },
-        "wasm_ref": { "nurl": 10164.206, "c": 10007.222, "rust": 9923.227, "nurl_no_gc_sections": 10255.679 },
-        "wasm_nwasm":  { "nurl": 11746.080, "c": 10019.174, "rust": 10756.769 }
+        "native":   { "nurl": 11691.974, "c": 13240.467, "rust": 11107.592 },
+        "wasm_ref": { "nurl": 13021.176, "c": 11453.292, "rust": 11489.903, "nurl_no_gc_sections": 13218.751 },
+        "wasm_nwasm":  { "nurl": 12608.859, "c": 11563.949, "rust": 13176.908 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 12.858, "nurl_native": 92.976, "nurl_wasm": 94.947, "nurl_wasm_no_gc_sections": 94.229, "c_native": 49.583, "c_wasm": 38.603, "rust_native": 86.181, "rust_wasm": 95.214 },
-      "bytes": { "nurl_native": 12832, "nurl_wasm": 27380, "nurl_wasm_no_gc_sections": 376727, "c_native": 8112, "c_wasm": 956112, "rust_native": 4494344, "rust_wasm": 2189805 }
+      "compile_ms": { "nurl_frontend": 15.418, "nurl_native": 107.861, "nurl_wasm": 113.737, "nurl_wasm_no_gc_sections": 114.708, "c_native": 56.148, "c_wasm": 41.849, "rust_native": 95.189, "rust_wasm": 106.695 },
+      "bytes": { "nurl_native": 12848, "nurl_wasm": 27380, "nurl_wasm_no_gc_sections": 391124, "c_native": 8112, "c_wasm": 956112, "rust_native": 4494312, "rust_wasm": 2189861 }
     },
     {
       "name": "safe_record_array",
@@ -330,17 +330,17 @@
       "checksum": "5653786785231687554",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 14292.834, "c": 13627.288, "rust": 16416.490 },
-        "wasm_ref": { "nurl": 18823.467, "c": 17337.703, "rust": 16908.980, "nurl_no_gc_sections": 18712.659 },
-        "wasm_nwasm":  { "nurl": 19156.514, "c": 18028.452, "rust": 18243.041 }
+        "native":   { "nurl": 16386.405, "c": 15781.321, "rust": 19198.437 },
+        "wasm_ref": { "nurl": 21170.371, "c": 20065.312, "rust": 19556.173, "nurl_no_gc_sections": 21735.930 },
+        "wasm_nwasm":  { "nurl": 21937.892, "c": 20935.306, "rust": 20642.376 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 14.761, "nurl_native": 179.270, "nurl_wasm": 111.339, "nurl_wasm_no_gc_sections": 111.156, "c_native": 45.790, "c_wasm": 41.050, "rust_native": 90.441, "rust_wasm": 104.208 },
-      "bytes": { "nurl_native": 27856, "nurl_wasm": 34370, "nurl_wasm_no_gc_sections": 377675, "c_native": 6872, "c_wasm": 955718, "rust_native": 4494600, "rust_wasm": 2189952 }
+      "compile_ms": { "nurl_frontend": 17.502, "nurl_native": 238.320, "nurl_wasm": 134.112, "nurl_wasm_no_gc_sections": 134.596, "c_native": 46.308, "c_wasm": 42.383, "rust_native": 97.207, "rust_wasm": 107.033 },
+      "bytes": { "nurl_native": 32288, "nurl_wasm": 36434, "nurl_wasm_no_gc_sections": 392099, "c_native": 6872, "c_wasm": 955718, "rust_native": 4494568, "rust_wasm": 2190008 }
     },
     {
       "name": "payload_state_machine",
@@ -349,17 +349,17 @@
       "checksum": "2032895883230250981",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 19061.827, "c": 18324.605, "rust": 18654.179 },
-        "wasm_ref": { "nurl": 44230.732, "c": 26631.537, "rust": 26325.242, "nurl_no_gc_sections": 45086.822 },
-        "wasm_nwasm":  { "nurl": 45645.692, "c": 26022.840, "rust": 26464.993 }
+        "native":   { "nurl": 21886.376, "c": 21039.939, "rust": 21528.419 },
+        "wasm_ref": { "nurl": 53564.768, "c": 31302.184, "rust": 30599.137, "nurl_no_gc_sections": 53576.361 },
+        "wasm_nwasm":  { "nurl": 57687.442, "c": 29813.096, "rust": 30601.537 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 21.808, "nurl_native": 181.112, "nurl_wasm": 130.373, "nurl_wasm_no_gc_sections": 131.927, "c_native": 47.210, "c_wasm": 38.129, "rust_native": 90.416, "rust_wasm": 96.008 },
-      "bytes": { "nurl_native": 21808, "nurl_wasm": 31871, "nurl_wasm_no_gc_sections": 378131, "c_native": 7048, "c_wasm": 957976, "rust_native": 4495216, "rust_wasm": 2190169 }
+      "compile_ms": { "nurl_frontend": 26.533, "nurl_native": 217.257, "nurl_wasm": 163.057, "nurl_wasm_no_gc_sections": 161.886, "c_native": 49.196, "c_wasm": 41.917, "rust_native": 101.451, "rust_wasm": 108.239 },
+      "bytes": { "nurl_native": 26688, "nurl_wasm": 33567, "nurl_wasm_no_gc_sections": 392556, "c_native": 7048, "c_wasm": 957976, "rust_native": 4495184, "rust_wasm": 2190225 }
     },
     {
       "name": "captured_closure_queue",
@@ -368,17 +368,17 @@
       "checksum": "5692881218510219471",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 26686.486, "c": 21156.686, "rust": 25207.685 },
-        "wasm_ref": { "nurl": 40320.564, "c": 36349.847, "rust": 38627.940, "nurl_no_gc_sections": 41884.358 },
-        "wasm_nwasm":  { "nurl": 47891.798, "c": 37094.506, "rust": 43349.256 }
+        "native":   { "nurl": 30556.009, "c": 25211.142, "rust": 29514.718 },
+        "wasm_ref": { "nurl": 47370.669, "c": 42380.839, "rust": 44729.044, "nurl_no_gc_sections": 48091.601 },
+        "wasm_nwasm":  { "nurl": 55380.344, "c": 45869.858, "rust": 51324.001 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 17.511, "nurl_native": 212.735, "nurl_wasm": 141.837, "nurl_wasm_no_gc_sections": 141.099, "c_native": 47.510, "c_wasm": 38.804, "rust_native": 111.027, "rust_wasm": 111.464 },
-      "bytes": { "nurl_native": 34856, "nurl_wasm": 37099, "nurl_wasm_no_gc_sections": 379894, "c_native": 9120, "c_wasm": 961941, "rust_native": 4500320, "rust_wasm": 2193304 }
+      "compile_ms": { "nurl_frontend": 21.781, "nurl_native": 274.482, "nurl_wasm": 168.658, "nurl_wasm_no_gc_sections": 169.918, "c_native": 54.047, "c_wasm": 42.733, "rust_native": 128.847, "rust_wasm": 126.880 },
+      "bytes": { "nurl_native": 37376, "nurl_wasm": 39159, "nurl_wasm_no_gc_sections": 394313, "c_native": 9120, "c_wasm": 961941, "rust_native": 4500288, "rust_wasm": 2193360 }
     },
     {
       "name": "dynamic_method_mix",
@@ -387,17 +387,17 @@
       "checksum": "8717292098921376902",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 37527.378, "c": 31776.241, "rust": 29545.273 },
-        "wasm_ref": { "nurl": 51946.476, "c": 47363.626, "rust": 49327.947, "nurl_no_gc_sections": 52665.545 },
-        "wasm_nwasm":  { "nurl": 59557.633, "c": 58993.383, "rust": 61644.675 }
+        "native":   { "nurl": 35373.916, "c": 37296.776, "rust": 34268.286 },
+        "wasm_ref": { "nurl": 61886.242, "c": 58176.706, "rust": 58246.560, "nurl_no_gc_sections": 63754.985 },
+        "wasm_nwasm":  { "nurl": 76836.406, "c": 70011.248, "rust": 73319.234 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 17.288, "nurl_native": 209.034, "nurl_wasm": 136.137, "nurl_wasm_no_gc_sections": 136.959, "c_native": 45.834, "c_wasm": 37.557, "rust_native": 104.489, "rust_wasm": 106.591 },
-      "bytes": { "nurl_native": 33896, "nurl_wasm": 36001, "nurl_wasm_no_gc_sections": 379650, "c_native": 8872, "c_wasm": 959301, "rust_native": 4498344, "rust_wasm": 2191994 }
+      "compile_ms": { "nurl_frontend": 20.214, "nurl_native": 268.432, "nurl_wasm": 168.686, "nurl_wasm_no_gc_sections": 170.324, "c_native": 52.496, "c_wasm": 41.893, "rust_native": 119.773, "rust_wasm": 121.374 },
+      "bytes": { "nurl_native": 36464, "nurl_wasm": 38061, "nurl_wasm_no_gc_sections": 394068, "c_native": 8872, "c_wasm": 959301, "rust_native": 4498320, "rust_wasm": 2192050 }
     },
     {
       "name": "csv_table_pipeline",
@@ -406,17 +406,17 @@
       "checksum": "358538211080478995",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 15363.545, "c": 23231.250, "rust": 14428.878 },
-        "wasm_ref": { "nurl": 31712.126, "c": 28289.995, "rust": 23529.794, "nurl_no_gc_sections": 31717.713 },
-        "wasm_nwasm":  { "nurl": 30386.887, "c": 27551.608, "rust": 23104.259 }
+        "native":   { "nurl": 18484.868, "c": 26754.690, "rust": 17282.302 },
+        "wasm_ref": { "nurl": 36921.815, "c": 35982.205, "rust": 31151.453, "nurl_no_gc_sections": 37176.028 },
+        "wasm_nwasm":  { "nurl": 37694.905, "c": 35688.925, "rust": 30552.459 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 67.247, "nurl_native": 484.328, "nurl_wasm": 442.813, "nurl_wasm_no_gc_sections": 454.344, "c_native": 119.870, "c_wasm": 38.631, "rust_native": 209.418, "rust_wasm": 212.285 },
-      "bytes": { "nurl_native": 64936, "nurl_wasm": 67982, "nurl_wasm_no_gc_sections": 398602, "c_native": 17232, "c_wasm": 988521, "rust_native": 4505104, "rust_wasm": 2199680 }
+      "compile_ms": { "nurl_frontend": 83.920, "nurl_native": 614.634, "nurl_wasm": 566.933, "nurl_wasm_no_gc_sections": 566.850, "c_native": 143.881, "c_wasm": 42.296, "rust_native": 250.074, "rust_wasm": 252.939 },
+      "bytes": { "nurl_native": 69296, "nurl_wasm": 70012, "nurl_wasm_no_gc_sections": 412877, "c_native": 17232, "c_wasm": 988521, "rust_native": 4505088, "rust_wasm": 2199746 }
     },
     {
       "name": "chacha20",
@@ -425,17 +425,17 @@
       "checksum": "6829235544412143774",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 965.380, "c": 9311.470, "rust": 10125.870 },
-        "wasm_ref": { "nurl": 9254.142, "c": 10783.135, "rust": 10698.226, "nurl_no_gc_sections": 9379.862 },
-        "wasm_nwasm":  { "nurl": 9297.088, "c": 11439.878, "rust": 11682.112 }
+        "native":   { "nurl": 1803.953, "c": 10784.767, "rust": 11154.112 },
+        "wasm_ref": { "nurl": 11308.663, "c": 12816.729, "rust": 12546.585, "nurl_no_gc_sections": 11360.309 },
+        "wasm_nwasm":  { "nurl": 11160.755, "c": 14810.164, "rust": 15250.236 }
       },
       "reps": {
-        "native":   { "nurl": 5, "c": 1, "rust": 1 },
+        "native":   { "nurl": 4, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 52.692, "nurl_native": 441.572, "nurl_wasm": 638.236, "nurl_wasm_no_gc_sections": 638.199, "c_native": 55.433, "c_wasm": 38.136, "rust_native": 100.381, "rust_wasm": 109.375 },
-      "bytes": { "nurl_native": 40800, "nurl_wasm": 37816, "nurl_wasm_no_gc_sections": 452374, "c_native": 7648, "c_wasm": 959598, "rust_native": 4494048, "rust_wasm": 2189728 }
+      "compile_ms": { "nurl_frontend": 68.305, "nurl_native": 569.913, "nurl_wasm": 833.252, "nurl_wasm_no_gc_sections": 835.773, "c_native": 63.676, "c_wasm": 42.077, "rust_native": 114.300, "rust_wasm": 124.117 },
+      "bytes": { "nurl_native": 45688, "nurl_wasm": 39503, "nurl_wasm_no_gc_sections": 466812, "c_native": 7648, "c_wasm": 959598, "rust_native": 4494016, "rust_wasm": 2189784 }
     },
     {
       "name": "poly1305",
@@ -444,17 +444,17 @@
       "checksum": "3185392352052989010",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 2792.461, "c": 5088.567, "rust": 5101.919 },
-        "wasm_ref": { "nurl": 26123.686, "c": 25656.822, "rust": 31382.699, "nurl_no_gc_sections": 26213.227 },
-        "wasm_nwasm":  { "nurl": 16931.152, "c": 13520.407, "rust": 13990.471 }
+        "native":   { "nurl": 3113.377, "c": 5811.327, "rust": 5817.932 },
+        "wasm_ref": { "nurl": 36464.791, "c": 33373.207, "rust": 39397.930, "nurl_no_gc_sections": 36792.374 },
+        "wasm_nwasm":  { "nurl": 21413.713, "c": 16467.120, "rust": 16240.126 }
       },
       "reps": {
         "native":   { "nurl": 2, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 43.015, "nurl_native": 302.572, "nurl_wasm": 320.704, "nurl_wasm_no_gc_sections": 321.766, "c_native": 60.121, "c_wasm": 37.966, "rust_native": 122.869, "rust_wasm": 119.887 },
-      "bytes": { "nurl_native": 34200, "nurl_wasm": 33359, "nurl_wasm_no_gc_sections": 416689, "c_native": 7520, "c_wasm": 957646, "rust_native": 4493856, "rust_wasm": 2189421 }
+      "compile_ms": { "nurl_frontend": 56.294, "nurl_native": 401.721, "nurl_wasm": 418.536, "nurl_wasm_no_gc_sections": 425.240, "c_native": 69.685, "c_wasm": 42.282, "rust_native": 123.288, "rust_wasm": 132.590 },
+      "bytes": { "nurl_native": 38544, "nurl_wasm": 35027, "nurl_wasm_no_gc_sections": 431189, "c_native": 7520, "c_wasm": 957646, "rust_native": 4493824, "rust_wasm": 2189477 }
     },
     {
       "name": "blake2b",
@@ -463,17 +463,17 @@
       "checksum": "2447936398681434931",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 10575.138, "c": 16635.821, "rust": 17643.231 },
-        "wasm_ref": { "nurl": 11775.939, "c": 18706.132, "rust": 22707.777, "nurl_no_gc_sections": 11952.485 },
-        "wasm_nwasm":  { "nurl": 12993.774, "c": 20313.237, "rust": 24569.392 }
+        "native":   { "nurl": 12130.486, "c": 19276.365, "rust": 20084.046 },
+        "wasm_ref": { "nurl": 13548.694, "c": 21297.406, "rust": 26607.642, "nurl_no_gc_sections": 13688.434 },
+        "wasm_nwasm":  { "nurl": 16605.497, "c": 24081.534, "rust": 30268.800 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 28.473, "nurl_native": 275.970, "nurl_wasm": 215.227, "nurl_wasm_no_gc_sections": 215.794, "c_native": 55.322, "c_wasm": 38.366, "rust_native": 112.361, "rust_wasm": 118.025 },
-      "bytes": { "nurl_native": 34360, "nurl_wasm": 41362, "nurl_wasm_no_gc_sections": 387164, "c_native": 9072, "c_wasm": 962124, "rust_native": 4496416, "rust_wasm": 2191796 }
+      "compile_ms": { "nurl_frontend": 35.884, "nurl_native": 362.079, "nurl_wasm": 271.697, "nurl_wasm_no_gc_sections": 277.419, "c_native": 63.165, "c_wasm": 41.923, "rust_native": 129.199, "rust_wasm": 135.303 },
+      "bytes": { "nurl_native": 38720, "nurl_wasm": 43069, "nurl_wasm_no_gc_sections": 401605, "c_native": 9072, "c_wasm": 962124, "rust_native": 4496384, "rust_wasm": 2191852 }
     },
     {
       "name": "sha512",
@@ -482,17 +482,17 @@
       "checksum": "5721417887030972397",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 11144.469, "c": 11938.514, "rust": 12127.103 },
-        "wasm_ref": { "nurl": 13561.461, "c": 14040.221, "rust": 14273.880, "nurl_no_gc_sections": 13775.272 },
-        "wasm_nwasm":  { "nurl": 13207.251, "c": 14708.310, "rust": 15288.211 }
+        "native":   { "nurl": 13602.133, "c": 14359.881, "rust": 15120.797 },
+        "wasm_ref": { "nurl": 15832.013, "c": 16372.801, "rust": 17222.810, "nurl_no_gc_sections": 15954.616 },
+        "wasm_nwasm":  { "nurl": 18576.393, "c": 17634.114, "rust": 17901.903 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 27.715, "nurl_native": 294.847, "nurl_wasm": 205.889, "nurl_wasm_no_gc_sections": 206.734, "c_native": 49.624, "c_wasm": 38.017, "rust_native": 100.981, "rust_wasm": 106.767 },
-      "bytes": { "nurl_native": 32448, "nurl_wasm": 39496, "nurl_wasm_no_gc_sections": 385162, "c_native": 8368, "c_wasm": 958640, "rust_native": 4495072, "rust_wasm": 2190737 }
+      "compile_ms": { "nurl_frontend": 33.737, "nurl_native": 385.249, "nurl_wasm": 263.368, "nurl_wasm_no_gc_sections": 262.788, "c_native": 56.599, "c_wasm": 41.864, "rust_native": 115.431, "rust_wasm": 122.479 },
+      "bytes": { "nurl_native": 36864, "nurl_wasm": 41571, "nurl_wasm_no_gc_sections": 399595, "c_native": 8368, "c_wasm": 958640, "rust_native": 4495040, "rust_wasm": 2190793 }
     },
     {
       "name": "x25519",
@@ -501,17 +501,17 @@
       "checksum": "6447182163740088706",
       "verified": true,
       "run_ms": {
-        "native":   { "nurl": 7989.322, "c": 13954.416, "rust": 13228.859 },
-        "wasm_ref": { "nurl": 65158.426, "c": 80341.758, "rust": 104035.571, "nurl_no_gc_sections": 63071.052 },
-        "wasm_nwasm":  { "nurl": 36113.482, "c": 35961.883, "rust": 35971.267 }
+        "native":   { "nurl": 9057.147, "c": 15956.343, "rust": 15274.929 },
+        "wasm_ref": { "nurl": 84873.116, "c": 112104.828, "rust": 127501.993, "nurl_no_gc_sections": 86871.273 },
+        "wasm_nwasm":  { "nurl": 42642.017, "c": 44864.149, "rust": 45502.591 }
       },
       "reps": {
         "native":   { "nurl": 1, "c": 1, "rust": 1 },
         "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
         "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
       },
-      "compile_ms": { "nurl_frontend": 39.561, "nurl_native": 1018.866, "nurl_wasm": 673.279, "nurl_wasm_no_gc_sections": 677.781, "c_native": 447.727, "c_wasm": 38.686, "rust_native": 519.903, "rust_wasm": 531.991 },
-      "bytes": { "nurl_native": 42112, "nurl_wasm": 47045, "nurl_wasm_no_gc_sections": 407131, "c_native": 40312, "c_wasm": 1203753, "rust_native": 4527056, "rust_wasm": 2244406 }
+      "compile_ms": { "nurl_frontend": 50.906, "nurl_native": 1331.806, "nurl_wasm": 872.237, "nurl_wasm_no_gc_sections": 873.751, "c_native": 566.547, "c_wasm": 42.446, "rust_native": 646.094, "rust_wasm": 665.320 },
+      "bytes": { "nurl_native": 46952, "nurl_wasm": 48755, "nurl_wasm_no_gc_sections": 421592, "c_native": 40312, "c_wasm": 1203753, "rust_native": 4527024, "rust_wasm": 2244457 }
     }
   ]
 }
