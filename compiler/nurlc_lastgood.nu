@@ -30243,8 +30243,12 @@ unsafe @ gen_ident i lex i syms i cg → s {
 // is 3", naming `at`), before the address is formed. `idx` is a value of
 // type `ity`, widened to i64 by its signedness, so a negative index is
 // past every length. Answers the index as an i64. The continuation becomes
-// the current block for surrounding phi nodes.
-@ emit_slice_index_guard i syms i cg s sty s sv s idx s ity s at → s {
+// the current block for surrounding phi nodes. `tmpfl`: where the slice is
+// a temporary a call made (`. ( mk ) k`), its ownership bit
+// (__mb_slice_tmp_flag), else ``: the failing branch releases it before the
+// panic, as the read would have after it, so an index past the end under
+// `recover` leaks no buffer.
+@ emit_slice_index_guard i syms i cg s sty s sv s idx s ity s at s tmpfl → s {
     : ~ s ix idx
     : s ill ( nurl_llty ity )
     ? ! ( seq ill `i64` ) {
@@ -30266,6 +30270,7 @@ unsafe @ gen_ident i lex i syms i cg → s {
     ( nurl_print `, label %` ) ( nurl_print fail )
     ( nurl_print `, label %` ) ( nurl_print ok ) ( nurl_print `\n` )
     ( emit ( nurl_str_cat fail `:` ) )
+    ( __mb_slice_tmp_drop cg tmpfl sty sv )
     : s what ( emit_deferred_cstr cg `slice length` )
     : s where ( emit_deferred_cstr cg at )
     // (an unsigned index is reported as its type reads it: a u64 of
@@ -87627,7 +87632,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             // closure's environment copy) made first would leak if the
             // check panics and a recover catches it. The slice, and so
             // its length, is already read, so the value cannot move it.
-            : s idx64 ( emit_slice_index_guard syms cg pt pv ( nurl_str_int idx ) `i64` __si_at )
+            : s idx64 ( emit_slice_index_guard syms cg pt pv ( nurl_str_int idx ) `i64` __si_at `` )
             : i __es_tt ( nurl_lex_type lex )
             : s __es_v ( nurl_str_cat ( nurl_lex_val lex ) `` )
             : i __es_l ( nurl_lex_line lex )
@@ -87677,7 +87682,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             // closure's environment copy) made first would leak if the
             // check panics and a recover catches it. The slice, and so
             // its length, is already read, so the value cannot move it.
-            : s idx64 ( emit_slice_index_guard syms cg pt pv idx_val idx_type __si_at )
+            : s idx64 ( emit_slice_index_guard syms cg pt pv idx_val idx_type __si_at `` )
             : i __es_tt ( nurl_lex_type lex )
             : s __es_v ( nurl_str_cat ( nurl_lex_val lex ) `` )
             : i __es_l ( nurl_lex_line lex )
@@ -89794,7 +89799,11 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                             ( nurl_str_cat `%` fname )
                             // (AGORA-1189) inside the slice's length, or a panic
                             : s __si_at ( nurl_str_cat4 ( nurl_lex_filename lex ) `:` ( nurl_str_int __si_l ) ( nurl_str_cat `:` ( nurl_str_int __si_c ) ) )
-                            : s idx64 ( emit_slice_index_guard syms cg ot ov idx_val idx_lt __si_at )
+                            // (a slice temporary's ownership bit, read once: the
+                            // guard's failing branch and the read below release
+                            // it by the same answer)
+                            : s __msf ? __mb_tobj ( __mb_slice_tmp_flag syms cg __mb_tt __mb_inner_tfo __mb_tobj ot ) ``
+                            : s idx64 ( emit_slice_index_guard syms cg ot ov idx_val idx_lt __si_at __msf )
                             // Extract data pointer from slice aggregate
                             : s data_ptr ( nurl_cg_reg cg )
                             ( nurl_print `  ` ) ( nurl_print data_ptr )
@@ -89820,7 +89829,6 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                             // Anything else stays a view of a slice nothing
                             // releases, as before. Agora #925.)
                             ? __mb_tobj {
-                                : s __msf ( __mb_slice_tmp_flag syms cg __mb_tt __mb_inner_tfo __mb_tobj ot )
                                 ? & != 0 ( nurl_str_len __msf ) ! | | ( is_ptr_ty elem_ty ) ( __type_needs_drop elem_ty syms ) ( __is_closure_ty elem_ty ) { ( __mb_slice_tmp_drop cg __msf ot ov ) } {
                                     ? & & != 0 ( nurl_str_len __msf ) ( __is_handle_ty elem_ty ) ( __clone_supported elem_ty syms ) {
                                         : s __mse ( mem_emit_cloneif cg elem_ty res __msf )

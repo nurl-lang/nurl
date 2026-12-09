@@ -54,3 +54,10 @@
   2^64 - 1 correctly, but the message said "the index is -1". An index of
   an unsigned type now panics through `nurl_panic_index_u`, a new runtime
   entry that prints the number unsigned; a signed index keeps its sign.
+- **A slice a call made is released when reading it past the end
+  panics** (AGORA-1189, review of github#2697). `. ( mk ) k` releases the
+  slice `mk` made once the element is read. When `k` was past the end,
+  the check panicked before that, and under `recover` the buffer leaked.
+  The check's failing branch now releases the temporary before it
+  panics, under the same ownership bit the read uses (probe
+  `tools/fuzz/holes/slice_made_by_a_call_read_past_the_end_under_recover_runs_clean.nu`).

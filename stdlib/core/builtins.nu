@@ -491,8 +491,9 @@
 
 // Stop with an index-out-of-range error: `what` names the bound
 // (`slice length`), `at` the source place (or ``). The compiler emits a
-// call to it for every slice index and store it cannot prove in range;
-// the library's checked accessors call it too.
+// call to it for every slice index and store of a signed index it cannot
+// prove in range (an unsigned index goes to nurl_panic_index_u, which
+// prints it unsigned); the library's checked accessors call it too.
 & `c` @ nurl_panic_index i idx i len in s what in s at → v
 
 // ── CPU features ───────────────────────────────────────────────────
