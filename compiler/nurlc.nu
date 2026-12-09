@@ -59513,6 +59513,18 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         ( nurl_print `  ` ) ( nurl_print env ) ( nurl_print ` = extractvalue ` ) ( nurl_print fty ) ( nurl_print ` ` ) ( nurl_print fval ) ( nurl_print `, 1\n` )
         ^ ( mem_journal_push_cloenv cg env )
     } {}
+    // (A slice the literal made, `[i | 9]`, by its buffer, as a slice
+    // binding is (mem_journal_push_slice_buf): `p|buffer`, ended by
+    // forgetting it - AGORA-1189, review of github#2697.)
+    ? ( __owned_slice_ty fty ) {
+        : i tylen ( nurl_str_len fty )
+        : s dp ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print dp ) ( nurl_print ` = extractvalue ` ) ( nurl_print fty ) ( nurl_print ` ` ) ( nurl_print fval ) ( nurl_print `, 0\n` )
+        : s raw ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print raw ) ( nurl_print ` = bitcast ` ) ( nurl_print ( nurl_str_slice fty 2 - tylen 9 ) ) ( nurl_print ` ` ) ( nurl_print dp ) ( nurl_print ` to i8*\n` )
+        ( mem_journal_push_slice_buf cg fty fval raw )
+        ^ ( nurl_str_cat `p|` raw )
+    } {}
     ? ! | ( __is_handle_ty fty ) ( __type_needs_drop fty g_root_syms ) { ^ ( nurl_str_cat `` `` ) } {}
     : s fnv ( __jthunk_of fty )
     ? == 0 ( nurl_str_len fnv ) { ^ ( nurl_str_cat `` `` ) } {}
@@ -59567,7 +59579,9 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     }
     ~ != 0 ( nurl_str_len rev ) {
         : s w ( str_first_word rev ) = rev ( str_skip_word rev )
-        ( nurl_print `  call void @nurl_journal_forget_slot(ptr ` ) ( nurl_print ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 ) ) ( nurl_print `)\n` )
+        ? != 0 ( nurl_str_starts w `p|` ) {
+            ( nurl_print `  call void @nurl_journal_forget(i8* ` ) ( nurl_print ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 ) ) ( nurl_print `)\n` )
+        } { ( nurl_print `  call void @nurl_journal_forget_slot(ptr ` ) ( nurl_print ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 ) ) ( nurl_print `)\n` ) }
     }
 }
 
@@ -83154,6 +83168,10 @@ unsafe @ borrowck_fn_end i lex i syms s fname → v {
 // Counted with gen_expr's levels (see the nesting limit above it).
 @ gen_stmt i lex i syms i cg → s {
     ? == g_cg_blk_depth g_rp_d0 { = g_rp_nstmt + g_rp_nstmt 1 = g_rp_rd 0 } {}
+    // (Why an earlier expression had no value is that expression's: a
+    // statement starts with none, so a later valueless one is not
+    // explained by it.)
+    ? != 0 ( nurl_str_len g_void_reason ) { ( __void_reason_clear ) } {}
     ( __nest_enter lex )
     : i __bsl g_bck_stmt_line
     = g_bck_stmt_line ( nurl_lex_line lex )
@@ -87507,6 +87525,47 @@ unsafe @ __replaces_note_io i syms s name s field → v {
     ^ F
 }
 
+// A slice a call made that a store writes into, `= . ( mk ) k v`, while
+// its index and its value are evaluated: journaled by its buffer, on the
+// runs it is the caller's (`fl`), so a panic in either releases it under a
+// `recover` (AGORA-1189, review of github#2697). Its release after the
+// store, or before the index check panics, frees the buffer, and that
+// ends the registration (nurl_free).
+@ __st_tmp_journal i cg s fl s pt s pv → v {
+    ? == 0 ( nurl_str_len fl ) { ^ v } {}
+    : s done ( nurl_cg_lbl cg `st_tmp_jdone` )
+    ? ! ( seq fl `true` ) {
+        : s push ( nurl_cg_lbl cg `st_tmp_jpush` )
+        ( nurl_print `  br i1 ` ) ( nurl_print fl ) ( nurl_print `, label %` ) ( nurl_print push ) ( nurl_print `, label %` ) ( nurl_print done ) ( nurl_print `\n` )
+        ( emit ( nurl_str_cat push `:` ) )
+    } {}
+    : i tylen ( nurl_str_len pt )
+    : s dp ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print dp ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty pt ) ) ( nurl_print ` ` ) ( nurl_print pv ) ( nurl_print `, 0\n` )
+    : s raw ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print raw ) ( nurl_print ` = bitcast ` ) ( nurl_print ( nurl_llty ( nurl_str_slice pt 2 - tylen 9 ) ) ) ( nurl_print ` ` ) ( nurl_print dp ) ( nurl_print ` to i8*\n` )
+    ( mem_journal_push_slice_buf cg pt pv raw )
+    ( nurl_print `  br label %` ) ( nurl_print done ) ( nurl_print `\n` )
+    ( emit ( nurl_str_cat done `:` ) )
+}
+
+// The value of a store into a slice a call made, `= . ( mk ) k v`: the
+// value the element now holds, lent (__assign_result_lent), while the
+// slice lives. Where the slice is the caller's (`fl`), it is released
+// right after the store, and an element that owns memory goes with it: a
+// block ending in the store, `{ = . ( mk ) k ( string_from … ) }`, handed
+// back the String it had just freed (AGORA-1189, review of github#2697).
+// Such a store has no value: a reader of one is refused by its type. A
+// number, or a view of memory the slice does not own, is a copy, and
+// stays the store's value.
+@ __st_tmp_value i syms s fl s elem_ty s rhs → s {
+    ? == 0 ( nurl_str_len fl ) { ^ ( nurl_str_cat rhs `` ) } {}
+    ? ! | | ( __is_handle_ty elem_ty ) ( __is_closure_ty elem_ty ) ( __type_needs_drop elem_ty syms ) { ^ ( nurl_str_cat rhs `` ) } {}
+    ( nurl_set_last_type `void` )
+    = g_void_reason `this store writes into a slice a call made, which is released as the store ends, and the element it wrote goes with it: keep the slice in a binding first (': [T s ( mk )', then '= . s k v'), and read the element from there`
+    ^ ( nurl_str_cat `` `` )
+}
+
 inline @ gen_field_store i lex i syms i cg → s {
     ? == 0 g_core_live { ^ ( __gen_field_store_body lex syms cg ) } {}
     : i h0 g_core_os_n
@@ -87598,6 +87657,7 @@ inline @ gen_field_store i lex i syms i cg → s {
     // as a read of it does (__mb_slice_tmp_flag). Left to no one, the
     // slice leaked on every run.)
     : s __st_fl ? & ! nested == __st_tt TT_LPAREN ( __mb_slice_tmp_flag syms cg __st_tt `` T pt ) ``
+    ( __st_tmp_journal cg __st_fl pt pv )
     ? != 0 g_core_live { ( core_store_elem syms pt lex ) } {}
     // A write through a pointer into a parameter's storage changes that
     // parameter (the mutation summary; raw provenance).
@@ -87683,7 +87743,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             ( nurl_print `* ` ) ( nurl_print gep ) ( emit_dbg_line_eol bck_line )
             ( mem_ff_putback_done syms cg )
             ( __mb_slice_tmp_drop cg __st_fl pt pv )
-            ^ rhs
+            ^ ( __st_tmp_value syms __st_fl elem_ty rhs )
         }
         { : s idx_val ( gen_expr lex syms cg )
             // `nurl_get_last_type` yields a NURL type name, so the GEP's
@@ -87734,7 +87794,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             ( nurl_print `* ` ) ( nurl_print gep ) ( emit_dbg_line_eol bck_line )
             ( mem_ff_putback_done syms cg )
             ( __mb_slice_tmp_drop cg __st_fl pt pv )
-            ^ rhs
+            ^ ( __st_tmp_value syms __st_fl elem_ty rhs )
         }
     }
     // Not a slice: check if this is numeric indexing or field name
@@ -92180,7 +92240,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // kept lent as it is (`__lm_l`). Left out, a String cloned out of a
         // call's slice leaked when a later field's index check panicked —
         // AGORA-1189, review of github#2697.)
-        ? & & & != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RBRACE ! ( seq actual_fval `zeroinitializer` ) | | | == fld_first_tt TT_LPAREN == fld_first_tt TT_AT == fld_first_tt TT_BACKSLASH == fld_first_tt TT_DOT {
+        ? & & & != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RBRACE ! ( seq actual_fval `zeroinitializer` ) | | | | == fld_first_tt TT_LPAREN == fld_first_tt TT_AT == fld_first_tt TT_BACKSLASH == fld_first_tt TT_DOT == fld_first_tt TT_LBRACK {
             ? ! ( seq __lm_l `1` ) {
                 = __fj_pend ( nurl_str_cat4 __fj_pend actual_fty `\t` ( nurl_str_cat actual_fval `\n` ) )
             } {}

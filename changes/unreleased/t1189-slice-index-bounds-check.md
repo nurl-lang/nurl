@@ -56,8 +56,10 @@
   field are still read without journaling (probe
   `tools/fuzz/holes/struct_literal_field_after_a_fresh_string_reads_a_slice_past_the_end_under_recover_runs_clean.nu`).
   A field read the literal holds a copy of, or took over, is the
-  literal's own too: `@ P { . ( mks ) 0 . xs k }` copies a String out of
-  the slice `mks` made, and that String now waits in the literal's journal
+  literal's own too: `@ P { . ( mks ) good . xs k }`, with `good` bound
+  to 0, copies a String out of the slice `mks` made (`. ( mks ) 0` would
+  read the slice's data pointer, its field 0), and that String now waits
+  in the literal's journal
   as a call's value does, so the panic of `. xs k` releases it (probe
   `tools/fuzz/holes/struct_literal_field_read_out_of_a_call_s_slice_before_a_checked_read_under_recover_runs_clean.nu`).
 - **An unsigned index past the end is reported as its type reads it**
@@ -100,3 +102,34 @@
   the division alone. A checked slice index now sets its own core IR
   function flag (bit 4, `docs/dev/CORE_IR.md`), and the list always
   names it at its function.
+- **A store into a slice a call made has no value when its element owns
+  memory** (AGORA-1189, review of github#2697). `= . ( mk ) k v` releases
+  the slice `mk` made once it has written into it, and an element that
+  owns memory goes with it. A block ending in such a store, `: String r
+  { = . ( mks ) z ( string_from … ) }`, handed back the String the
+  release had just freed, so reading `r` was a use after free in safe
+  code. The store now has no value there. A reader of one is refused,
+  and the message says why and to keep the slice in a binding first.
+  A number, or a view of memory the slice does not own, is still the
+  store's value. A store as a statement is unchanged, and so is a store
+  through a slice the call lends (probe
+  `tools/fuzz/holes/store_into_a_call_s_slice_read_as_a_block_s_value.nu`).
+  **Break:** a block whose value is such a store no longer compiles. No
+  code in the repository wrote one. To migrate, bind the slice first
+  (`: [String s ( mks )`, then `= . s z v`) and read the element from
+  the binding.
+- **A slice a call made is journaled while a store into it evaluates**
+  (AGORA-1189, review of github#2697). `= . ( mk9 ) 0 . xs k` passes its
+  own index check, and then its value's checked read panics. Under
+  `recover` the slice `mk9` made leaked: it is released only after the
+  store. It is now journaled by its buffer while the store's index and
+  value are evaluated, on the runs it is the caller's, and its release
+  ends that registration (probe
+  `tools/fuzz/holes/slice_made_by_a_call_stored_into_with_a_value_that_panics_under_recover_runs_clean.nu`).
+- **A struct literal's slice-literal field is released when a later field
+  panics** (AGORA-1189, review of github#2697). `@ P { [i | 9] . xs k }`
+  left the buffer of `[i | 9]` to no one when `. xs k` panicked under
+  `recover`. A literal now journals the slices it has made, by their
+  buffers, beside its other fields, and forgets them once it is complete
+  (probe
+  `tools/fuzz/holes/struct_literal_slice_literal_field_before_a_checked_read_under_recover_runs_clean.nu`).
