@@ -2320,6 +2320,19 @@ if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (3/4" "$SM/rest
     && ! grep -q "drops_lowered" "$RD"; then
     ok "Phase D: a graph with no slot map is listed with its reason, the others still embed (AGORA-1127)"
 else bad "Phase D: a graph with no slot map beside one that embeds (certify rc $rc, verify rc $vrc)"; fi
+# The break AGORA-1199 made: `eat` takes a `sink` raw string whose hand-over
+# and nurl_free Phase D's extractor does not read, so its record would say
+# the parameter owns nothing, which A2's call never makes true (D.Tie.startB).
+# tv writes no record for it and names why; the bundle keeps drops_safe.
+cp tools/ncore/certify/raw_string_given_to_a_sink.nu "$SM/"
+"$C" certify "$SM/raw_string_given_to_a_sink.nu" "${CA[@]}" > "$SM/eat.out" 2>&1; rc=$?
+"$C" verify "$SM/raw_string_given_to_a_sink.cert" --formal "$ROOT/formal" > "$SM/eat_verify.out" 2>&1; vrc=$?
+ED="$SM/raw_string_given_to_a_sink.cert/Drops.lean"
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "^theorem drops_safe :$" "$ED" \
+    && grep -q "^-- not embedded: __nurl_fn.eat: a sink parameter is not moved in owning$" "$ED" \
+    && ! grep -q "^-- embedded: __nurl_fn.eat " "$ED"; then
+    ok "Phase D: a sink parameter whose hand-over the graph does not read gets no record, drops_safe stays (AGORA-1199)"
+else bad "Phase D: raw_string_given_to_a_sink's eat (certify rc $rc, verify rc $vrc)"; fi
 
 # (b3) AGORA-1127: each validated function's body placed in its graph.
 # while_loop_summing's main (a loop, a branch and an exit) embeds: Drops.lean
