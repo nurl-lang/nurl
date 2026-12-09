@@ -1,6 +1,6 @@
 # NURL post-quantum crypto peer-comparison
 
-Generated `2026-11-13T20:32:14Z` by `bench/run_pq.sh`. **Do not edit by hand** — the next run overwrites it.
+Generated `2026-12-09T03:34:10Z` by `bench/run_pq.sh`. **Do not edit by hand** — the next run overwrites it.
 
 Single-core µs/op for the three NIST post-quantum standards — ML-KEM (FIPS 203, the KEM in the X25519MLKEM768 hybrid TLS group), ML-DSA (FIPS 204, certificate signatures) and SLH-DSA (FIPS 205, the hash-based fallback) — plus the SHAKE128 bulk throughput they are all built from. NURL is the pure-NURL stdlib (`std/mlkem`, `std/mldsa`, `std/slhdsa`); Rust is the pure-Rust RustCrypto crates. Both sides are portable safe-language implementations with no hand-written assembly, measured by the same harness discipline (iteration-calibrated timed loops, per-op OS randomness, hedged signing, medians of 3 runs). The ratios compare those two implementations, not the two languages — "Where the ratios come from" below says what they do and do not show.
 
@@ -9,13 +9,13 @@ Single-core µs/op for the three NIST post-quantum standards — ML-KEM (FIPS 20
 | Item | Value |
 |---|---|
 | Host | `GitHub Actions ubuntu-latest runner` |
-| Kernel | `Linux 7.0.0-1019-azure x86_64` |
-| CPU | AMD EPYC 7763 64-Core Processor (4 logical cores) |
-| Memory | 16366640 KiB |
-| Commit | `ab45d9db114a58fdab60f618c679e8af95643b5d` |
-| CI run | https://github.com/nurl-lang/nurl/actions/runs/43502000834 |
-| NURL | `v0.91.1-112-gab45d9db` |
-| Rust | rustc 1.100.0 (0ef1bc386 2026-11-09) |
+| Kernel | `Linux 7.0.0-1020-azure x86_64` |
+| CPU | AMD EPYC 9V74 80-Core Processor (4 logical cores) |
+| Memory | 16366632 KiB |
+| Commit | `a098bece1dcf9a36ad8d9801f4dc80cf2523a2a8` |
+| CI run | https://github.com/nurl-lang/nurl/actions/runs/48221503311 |
+| NURL | `v0.99.0-32-ga098bece1` |
+| Rust | rustc 1.100.1 (20ddd0171 2026-11-25) |
 
 | Implementation | Source |
 |---|---|
@@ -28,52 +28,52 @@ Every scheme below spends most of its cycles in Keccak; this is the one-shot abs
 
 | | NURL | Rust |
 |---|---:|---:|
-| SHAKE128 absorb 8 MB | 375 MB/s | **405 MB/s** |
+| SHAKE128 absorb 8 MB | 428 MB/s | **474 MB/s** |
 
 ## ML-KEM (FIPS 203)
 
 | Operation | NURL µs/op | Rust µs/op | Rust / NURL |
 |---|---:|---:|---:|
-| ML-KEM-512 keygen | **12.0** | 25.7 | 2.14× |
-| ML-KEM-512 encaps | **11.3** | 23.5 | 2.07× |
-| ML-KEM-512 decaps | **13.2** | 30.5 | 2.31× |
-| ML-KEM-768 keygen | **21.1** | 44.9 | 2.13× |
-| ML-KEM-768 encaps | **17.7** | 40.1 | 2.26× |
-| ML-KEM-768 decaps | **20.3** | 49.7 | 2.45× |
-| ML-KEM-1024 keygen | **30.8** | 71.5 | 2.32× |
-| ML-KEM-1024 encaps | **25.2** | 62.6 | 2.49× |
-| ML-KEM-1024 decaps | **28.4** | 74.3 | 2.62× |
+| ML-KEM-512 keygen | **9.7** | 22.0 | 2.28× |
+| ML-KEM-512 encaps | **8.9** | 19.9 | 2.24× |
+| ML-KEM-512 decaps | **10.2** | 25.4 | 2.48× |
+| ML-KEM-768 keygen | **17.2** | 38.4 | 2.24× |
+| ML-KEM-768 encaps | **13.8** | 33.9 | 2.45× |
+| ML-KEM-768 decaps | **15.9** | 41.2 | 2.58× |
+| ML-KEM-1024 keygen | **24.8** | 61.0 | 2.46× |
+| ML-KEM-1024 encaps | **19.3** | 52.4 | 2.72× |
+| ML-KEM-1024 decaps | **21.8** | 62.4 | 2.86× |
 
 ## ML-DSA (FIPS 204)
 
 | Operation | NURL µs/op | Rust µs/op | Rust / NURL |
 |---|---:|---:|---:|
-| ML-DSA-44 keygen | **40.9** | 164 | 4.01× |
-| ML-DSA-44 sign | **156** | 403 | 2.58× |
-| ML-DSA-44 verify | **45.3** | 51.2 | 1.13× |
-| ML-DSA-65 keygen | **95.4** | 262 | 2.74× |
-| ML-DSA-65 sign | **242** | 592 | 2.44× |
-| ML-DSA-65 verify | 70.9 | **68.0** | 0.96× |
-| ML-DSA-87 keygen | **105** | 407 | 3.86× |
-| ML-DSA-87 sign | **280** | 789 | 2.82× |
-| ML-DSA-87 verify | 104 | **96.3** | 0.92× |
+| ML-DSA-44 keygen | **31.6** | 143 | 4.53× |
+| ML-DSA-44 sign | **116** | 322 | 2.79× |
+| ML-DSA-44 verify | **34.4** | 43.6 | 1.27× |
+| ML-DSA-65 keygen | **75.5** | 227 | 3.01× |
+| ML-DSA-65 sign | **180** | 564 | 3.13× |
+| ML-DSA-65 verify | **54.6** | 59.2 | 1.09× |
+| ML-DSA-87 keygen | **78.7** | 351 | 4.46× |
+| ML-DSA-87 sign | **210** | 582 | 2.77× |
+| ML-DSA-87 verify | **78.5** | 84.2 | 1.07× |
 
 ## SLH-DSA (FIPS 205)
 
 | Operation | NURL µs/op | Rust µs/op | Rust / NURL |
 |---|---:|---:|---:|
-| SLH-DSA-SHAKE-128s keygen | **42 486** | 245 531 | 5.78× |
-| SLH-DSA-SHAKE-128s sign | **316 034** | 1 859 611 | 5.88× |
-| SLH-DSA-SHAKE-128s verify | **567** | 1 857 | 3.27× |
-| SLH-DSA-SHAKE-128f keygen | **699** | 3 842 | 5.49× |
-| SLH-DSA-SHAKE-128f sign | **18 836** | 90 884 | 4.82× |
-| SLH-DSA-SHAKE-128f verify | **1 611** | 5 356 | 3.32× |
-| SLH-DSA-SHAKE-192f keygen | **981** | 5 689 | 5.80× |
-| SLH-DSA-SHAKE-192f sign | **29 486** | 145 641 | 4.94× |
-| SLH-DSA-SHAKE-192f verify | **2 268** | 7 782 | 3.43× |
-| SLH-DSA-SHAKE-256f keygen | **2 596** | 14 888 | 5.74× |
-| SLH-DSA-SHAKE-256f sign | **56 048** | 299 157 | 5.34× |
-| SLH-DSA-SHAKE-256f verify | **2 323** | 7 955 | 3.42× |
+| SLH-DSA-SHAKE-128s keygen | **28 083** | 212 106 | 7.55× |
+| SLH-DSA-SHAKE-128s sign | **213 320** | 1 616 099 | 7.58× |
+| SLH-DSA-SHAKE-128s verify | **377** | 1 535 | 4.07× |
+| SLH-DSA-SHAKE-128f keygen | **439** | 3 319 | 7.56× |
+| SLH-DSA-SHAKE-128f sign | **12 982** | 77 617 | 5.98× |
+| SLH-DSA-SHAKE-128f verify | **1 067** | 4 713 | 4.42× |
+| SLH-DSA-SHAKE-192f keygen | **645** | 4 871 | 7.55× |
+| SLH-DSA-SHAKE-192f sign | **20 420** | 124 588 | 6.10× |
+| SLH-DSA-SHAKE-192f verify | **1 508** | 6 687 | 4.43× |
+| SLH-DSA-SHAKE-256f keygen | **1 718** | 12 813 | 7.46× |
+| SLH-DSA-SHAKE-256f sign | **38 302** | 256 378 | 6.69× |
+| SLH-DSA-SHAKE-256f verify | **1 582** | 6 768 | 4.28× |
 
 (Best per row in **bold**. `Rust / NURL` > 1 means NURL is faster. `n/a` = toolchain absent or the harness failed.)
 
@@ -81,9 +81,9 @@ Every scheme below spends most of its cycles in Keccak; this is the one-shot abs
 
 This table compares two implementations, not two languages. Before quoting a ratio, know what it is made of:
 
-- **Start from the control row.** Single-lane SHAKE128 is the closest thing here to a pure language-and-compiler comparison: the same scalar Keccak permutation, the same workload, no API or vectorisation asymmetry on either side. In this run the two columns are within 7% of each other. Ratios far above that elsewhere are implementation differences, not language ones — compare the ML-DSA verify rows (0.92–1.13× in this run), the least asymmetric scheme-level operations.
-- **SLH-DSA (3.3–5.9×): batched Keccak vs scalar Keccak.** SLH-DSA's cost is thousands of short, independent hash chains. NURL batches them four Keccak lanes at a time (`std/hash_sha3x4`: `simd`-prefixed NURL source the compiler vectorises to AVX2 behind a runtime CPU check); RustCrypto `slh-dsa` hashes one lane at a time. No assembly on either side, but these rows compare a batched implementation against a scalar one. A Rust port of the same four-lane strategy (e.g. via `std::simd`) should close most of this gap; no such crate path existed at measurement time.
-- **ML-KEM and ML-DSA (0.9–4.0×): a tuned implementation against young crates.** Both columns spend most of these cycles in the same scalar Keccak the control row measures directly, so the gaps live in what surrounds it — sampling, NTT, serialisation, memory traffic. The RustCrypto lattice crates are pre-1.0 and have not had a dedicated performance pass; the NURL stdlib has been profiled and tuned across several releases. These rows have not been root-caused one by one: read them as optimised-vs-not-yet-optimised implementations, with the language contribution bounded by the control row above.
+- **Start from the control row.** Single-lane SHAKE128 is the closest thing here to a pure language-and-compiler comparison: the same scalar Keccak permutation, the same workload, no API or vectorisation asymmetry on either side. In this run the two columns are within 10% of each other. Ratios far above that elsewhere are implementation differences, not language ones — compare the ML-DSA verify rows (1.07–1.27× in this run), the least asymmetric scheme-level operations.
+- **SLH-DSA (4.1–7.6×): batched Keccak vs scalar Keccak.** SLH-DSA's cost is thousands of short, independent hash chains. NURL batches them four Keccak lanes at a time (`std/hash_sha3x4`: `simd`-prefixed NURL source the compiler vectorises to AVX2 behind a runtime CPU check); RustCrypto `slh-dsa` hashes one lane at a time. No assembly on either side, but these rows compare a batched implementation against a scalar one. A Rust port of the same four-lane strategy (e.g. via `std::simd`) should close most of this gap; no such crate path existed at measurement time.
+- **ML-KEM and ML-DSA (1.1–4.5×): a tuned implementation against young crates.** Both columns spend most of these cycles in the same scalar Keccak the control row measures directly, so the gaps live in what surrounds it — sampling, NTT, serialisation, memory traffic. The RustCrypto lattice crates are pre-1.0 and have not had a dedicated performance pass; the NURL stdlib has been profiled and tuned across several releases. These rows have not been root-caused one by one: read them as optimised-vs-not-yet-optimised implementations, with the language contribution bounded by the control row above.
 - **Neither column is the fastest known.** The scheme authors' AVX2 assembly implementations beat both columns on the lattice schemes; see the header of `bench/pq.nu` for that comparison.
 
 ## Notes
