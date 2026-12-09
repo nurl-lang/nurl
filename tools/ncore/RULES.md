@@ -366,5 +366,5 @@ checker give it. Each rule names the probes that hold all three to it.
 
 A library function whose body uses raw memory has no body the checker can
 read: nurlc declares its summary (proposal D2; `eng_prims`, printed by
-`--emit-core` as a `prim` line each, which fromnurlc.py reads). A probe that calls one
+`--emit-core` as a `prim` line for each function the IR calls or defines (by name or template), which fromnurlc.py reads). A probe that calls one
 with none is skipped and named (`no summary for …`), never guessed.

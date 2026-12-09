@@ -227,6 +227,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_core_vals 0  // 1: the IR carries values: constants, operators, scalar results bound (--emit-core=values, AGORA-1021)
 : ~ i g_core_bin_aty -1  // the type the last binary operator computed at, interned; 0 on floats, -1 none (binop codegen; read under g_core_vals)
 : ~ i g_prim_print 0  // 1 while core_print_prims prints the declared summaries (eng_prim)
+: ~ i g_prim_used 0  // the functions the IR names, by name and template (core_print_fn, core_print_prims): whose summaries it prints
 : ~ i g_core_live 0  // 1 while a function's IR is being built; 2 while only its calls are (core_raw_use: a body the engine will not read)
 : ~ i g_core_lite_ok 0  // the function being built is one whose body is not kept once it crosses the raw boundary (core_fn_begin, eng_keep_fn)
 : ~ i g_core_lite_calls -1  // the callees of the calls made while g_core_live is 2, interned, every builder's end to end
@@ -28370,14 +28371,16 @@ unsafe @ eng_byte s w i k → i {
 // A declared summary (eng_prims).
 @ eng_prim s name s modes s res s lends s rholds s effects s stores s consumes s elems s detaches s invokes s cloargs s shares s catches → v {
     // (`--emit-core` prints the table as it is read here, a `prim` line
-    // each, core_print_prims: tools/ncore's checker reads these, not a copy
-    // of its own — AGORA-1046.)
+    // for each function the IR calls, core_print_prims: tools/ncore's
+    // checker reads these, not a copy of its own — AGORA-1046.)
     ? != 0 g_prim_print {
-        ( nurl_print `prim\t` ) ( nurl_print name ) ( nurl_print `\t` ) ( nurl_print modes ) ( nurl_print `\t` ) ( nurl_print res )
-        ( nurl_print `\t` ) ( nurl_print lends ) ( nurl_print `\t` ) ( nurl_print rholds ) ( nurl_print `\t` ) ( nurl_print effects )
-        ( nurl_print `\t` ) ( nurl_print stores ) ( nurl_print `\t` ) ( nurl_print consumes ) ( nurl_print `\t` ) ( nurl_print elems )
-        ( nurl_print `\t` ) ( nurl_print detaches ) ( nurl_print `\t` ) ( nurl_print invokes ) ( nurl_print `\t` ) ( nurl_print cloargs )
-        ( nurl_print `\t` ) ( nurl_print shares ) ( nurl_print `\t` ) ( nurl_print catches ) ( nurl_print `\n` )
+        ? != 0 ( nurl_sym_len g_prim_used name ) {
+            ( nurl_print `prim\t` ) ( nurl_print name ) ( nurl_print `\t` ) ( nurl_print modes ) ( nurl_print `\t` ) ( nurl_print res )
+            ( nurl_print `\t` ) ( nurl_print lends ) ( nurl_print `\t` ) ( nurl_print rholds ) ( nurl_print `\t` ) ( nurl_print effects )
+            ( nurl_print `\t` ) ( nurl_print stores ) ( nurl_print `\t` ) ( nurl_print consumes ) ( nurl_print `\t` ) ( nurl_print elems )
+            ( nurl_print `\t` ) ( nurl_print detaches ) ( nurl_print `\t` ) ( nurl_print invokes ) ( nurl_print `\t` ) ( nurl_print cloargs )
+            ( nurl_print `\t` ) ( nurl_print shares ) ( nurl_print `\t` ) ( nurl_print catches ) ( nurl_print `\n` )
+        } {}
         ^ v
     } {}
     // (A summary is read when the engine first asks for it, not before:
@@ -30584,11 +30587,25 @@ unsafe @ eng_print_types → v {
 
 // The declared summaries, printed for `--emit-core` (eng_prim's `prim`
 // lines): the table eng_prims is, read through without registering it —
-// the engine registers it itself, once (eng_prims_once).
+// the engine registers it itself, once (eng_prims_once). Only those of the
+// functions the IR names: the ones it calls (core_note_callee's list) and
+// the ones it defines, by name and by template (core_print_fn) — a reader
+// looks a summary up by a callee, or by the template of a library
+// function's instance, and no reader of the IR needs the rest.
+// The whole table was every IR's first 124 lines, which the certificate's
+// kernel check of the IR (formal C.Elab, which passes `prim` lines over)
+// and every reader read through for nothing.
 @ core_print_prims → v {
+    ? == 0 g_prim_used { = g_prim_used ( nurl_sym_new ) } {}
+    : ~ i k 0
+    ~ < k g_core_callee_n {
+        ( nurl_sym_def g_prim_used ( __core_str ( __ct_get CT_CALLEES k ) ) `1` )
+        = k + k 1
+    }
     = g_prim_print 1
     ( eng_prims )
     = g_prim_print 0
+    ( nurl_sym_free g_prim_used ) = g_prim_used 0
 }
 
 @ eng_prims_once → v {
@@ -32040,6 +32057,11 @@ unsafe @ __core_o s x → v {
 // The function just built, as text: `fn`, its variables, its statements
 // one a line, `endfn`.
 @ core_print_fn → v {
+    // (its name and its template: core_print_prims prints the declared
+    // summaries a reader may look up by either)
+    ? == 0 g_prim_used { = g_prim_used ( nurl_sym_new ) } {}
+    ( nurl_sym_def g_prim_used ( __core_str g_core_fname ) `1` )
+    ( nurl_sym_def g_prim_used ( __core_str g_core_ftmpl ) `1` )
     ( __core_o `fn\t` ) ( __core_o ( __core_str g_core_fname ) ) ( __core_o `\t` )
     ? != 0 g_core_fret { ( __core_o ( __core_str g_core_fret ) ) } {}
     ( __core_o `\t` ) ( __core_oi g_core_nparam )
