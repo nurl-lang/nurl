@@ -113,14 +113,14 @@ theorem edit_typed {Q : Prog} {Γ : Ctx} (hc : Calm Γ) (h3 : Γ 3 = some Eloc) 
       List.mem_singleton] at hd
     subst hd
     refine ⟨by simp, fun y hy => ?_, _, h3, rfl, Or.inl rfl, hc.dtor _ _ _, by simp,
-      by simp [Edit.effAt, Edit.inEff, Eloc, Entry.rvec, Ty.isVec]; exact HeldOK.of_kills _ rfl rfl⟩
+      by simp [Edit.effAt, Edit.inEff, Eloc, Entry.rvec, Ty.isVec]; exact HeldOK.of_kills _ rfl rfl, by own_free⟩
     simp [Edit.stored] at hy; subst hy; decide
   · -- ... ends no view a destructor reads, `loc` is no `letd`'s, and what is stored depends on `w`
     intro d hd
     simp only [Ee, memDeps, Kind.isName, Bool.not_false, List.filter_cons_of_pos, List.filter_nil,
       List.mem_singleton] at hd
     subst hd
-    exact ⟨hc.dtor _ _ _, by simp [argE, h3, Eloc], by simp [roots, memDeps, derive, Ev, Mode.isRoot, comp,
+    exact ⟨hc.dtor _ _ _, by simp [argE, h3, Eloc], by simp [roots, memDeps, derive, Ev, Ee, Mode.isRoot, comp,
       Kind.isName]⟩
   · -- Agora #916: the stored view is the frame's own, in path and in what it holds
     -- (its right disjunct; the left one holds too, `e` is not held-fresh)
@@ -155,13 +155,13 @@ theorem storeV_typed {Q : Prog} {Γ : Ctx} (hc : Calm Γ)
   let G4' := A2.setE (A2.kill .replace false 4 G4) 4 { Ein with live := false, dtor := false }
   have hG4' : Calm G4' := (hG4.kill _ _ _).setE (by simp [Ein])
   have hpush : StmtT Q .none G4 [] (.push 3 4)
-      (A2.setE (A2.kill .realloc vsl.holdsView 3 G4') 3 { Eloc with held := Eloc.held ++ ownHeld true vsl Ein.held }) :=
+      (A2.setE (A2.kill .realloc vsl.holdsView 3 G4') 3 { Eloc with held := Eloc.held ++ ownHeld true vsl Ein.held, heldFresh := Eloc.heldFresh && !vsl.holdsView }) :=
     StmtT.push (Ex := Eloc) (Ey := Ein) (Ex1 := Eloc) (t := vsl) (by simp [G4, G3, A2.setE, upd]) rfl rfl
       (Or.inl rfl) (by simp) (by simp [G4, A2.setE]) rfl rfl (by decide)
       (PushArg.move (by simp [vsl, Ty.owning]) rfl (by simp) (hG4.noPin _) (hG4.dtor _ _ _))
       (by simp [Ein, roots]) (by simp [G4', G4, G3, G2, A2.setE, upd, A2.kill, killE, hits, Eloc, Entry.vdeps,
         Mode.ownSlot]) rfl (hG4'.dtor _ _ _) (fun h => by simp [Eloc] at h)
-  let G5 := A2.setE (A2.kill .realloc vsl.holdsView 3 G4') 3 { Eloc with held := Eloc.held ++ ownHeld true vsl Ein.held }
+  let G5 := A2.setE (A2.kill .realloc vsl.holdsView 3 G4') 3 { Eloc with held := Eloc.held ++ ownHeld true vsl Ein.held, heldFresh := Eloc.heldFresh && !vsl.holdsView }
   have hG5 : Calm G5 := (hG4'.kill _ _ _).setE (by simp [Eloc])
   have hG53 : G5 3 = some Eloc := by simp [G5, A2.setE, Eloc, Ein, ownHeld]
   have hG52 : G5 2 = some Ew := by
@@ -269,7 +269,7 @@ theorem dtor_body : ∃ Δ, StmtT P .none (sigCtx dtor) [] dtor.body Δ ∧
 
 theorem dtor_fnok : FnOK P dtor := by
   obtain ⟨Δ, hb, hfl, hr⟩ := dtor_body
-  refine ⟨rfl, by decide, by decide, rfl, by simp [dtor], ?_, by simp [dtor], by simp [dtor], by simp [dtor],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [dtor], ?_, by simp [dtor], by simp [dtor], by simp [dtor],
     by simp [dtor], by simp [dtor], ?_, Δ, hb, hfl, ?_, ?_⟩
   · intro pt hpt; simp [dtor] at hpt; subst hpt; simp [DTV, TV, Ty.ok, Ty.isStruct, Ty.holdsView]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [dtor] at h⟩

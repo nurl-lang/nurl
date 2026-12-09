@@ -1,0 +1,7 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+ok   d = 3 panics: __byte_encode: d must be 1, 4, 5, 10, 11 or 12
+ok   out keeps its 1 byte
+ok   d = 12 appends 384 bytes

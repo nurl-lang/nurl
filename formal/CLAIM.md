@@ -5,7 +5,7 @@
 > [`README.md`](README.md)). Each phase's section below names what its
 > calculus leaves out. Phases B–D are the statement the proof is working
 > towards, not one it has reached for every program nurlc accepts. B's
-> models of the library pieces it names are proven (B1–B9, B11, B12), C's verified
+> models of the library pieces it names are proven (B1–B9, B11–B27), C's verified
 > checker decides A1–A3 and certifies one program at a time (C13, C14, and C15 conditionally, for a
 > program with assumed functions: `nurl --certify`, `docs/dev/CERTIFICATE.md`, with nurlc's core IR and
 > how it is read as the calculus a trusted step: the kernel builds the
@@ -699,11 +699,24 @@ the LLVM / C11 memory model rather than redefining it.
     - **Slices of shares.** A slice's elements may hold shares (`Ty.ok (slice t)` asks no view): a slice holds a view, so it never crosses a thread (`slice_not_send`).
     - **In Lean.** `A2.memory_safe`, `A2.no_leak_end`, `A2.no_leak_panic`
       and `A3.claim` hold with all of this, on the standard axioms only.
-    - **Not proven here (phase D):** the runtime frees an `Arc` at
-      refcount 0, which may be earlier than the sweep. Phase D must show
-      that refcount 0 means no live binding reaches the block. That
-      follows from typing, since every borrow of a payload depends on a
-      share. An `Arc` of a value that holds views is not typed. An `Arc`
+    - **The count** (AGORA-1077, AGORA-1158). The sweep roots at owned
+      slots, the views borrowed slots hold and the module globals, and it
+      follows shares only. So a block is in the swept store exactly when
+      the store's count of its shares is above zero, or it is `dead` or a
+      literal's `static` text (`A2.MInv.sweep_count_iff`,
+      `A2.MInv.sweepD_count_iff`). In every configuration a run reaches,
+      a block is in the store exactly when a share in a thread's owned
+      slot, a global or a payload holds it, or it is `static`
+      (`A3.reach_count_iff`). The sweep still keeps every block
+      a live binding names (`A2.MInv.sweep`): a live borrow of a payload
+      lands in a block its owner's shares reach (`A2.MInv.rootSK`).
+    - **Not proven here (phase D):** that the runtime's reference count
+      is the model's count of shares. B's `Arc` and `rcbox` counters are
+      that count wherever their handles are the store's counted shares
+      (`B.arcInv_count`, `B.rcInv_count`, `B.last_release_iff`,
+      `B.sweepD_arc_counter`). What stays is that the runtime's handles
+      are those shares. An `Arc` of a value that holds views is not
+      typed. An `Arc`
       of a closure is A3.5b's (a `sync` one, below), and the typing refuses
       an `Arc` of a library handle (`RhsT.arcNew` asks `t.hasCell = false`:
       a cell share is not Sync, A3.5).
@@ -771,7 +784,9 @@ the LLVM / C11 memory model rather than redefining it.
       a lock that captures a share of it): types are finite otherwise.
       nurlc refuses such stores (docs/MEMORY.md §7.7) and the model does
       not, so `no_leak` agrees with the runtime for the programs nurlc
-      accepts: a phase C obligation, stated.
+      accepts: a phase C obligation, stated. Outside cycles the sweep and
+      the counts agree exactly: a block stays exactly while a counted
+      share holds it (`A2.MInv.sweepD_count_iff`, `A3.reach_count_iff`).
     - **The rest of the operations, as derived forms.** Each is a
       statement of A2's rules, typed whole by a lemma of its own, so the
       theorems cover it with no new case:
@@ -999,10 +1014,14 @@ the LLVM / C11 memory model rather than redefining it.
       `main_safe`, `main_no_leak`, `main_no_leak_panic`;
       `A3.rwDtor_claim`: `A3.claim` over it; `guard_drop_reaps`: the
       guard's drop reaps the `Vec` on the dropping thread).
-    - **Not proven here (phase D):** a view lives until no slot reaches
-      it, which may be after the guard's drop, where the runtime unlocks.
-      As for `Arc`'s refcount, phase D must show that no live binding
-      reaches the payload through the guard once it is dropped.
+    - **The guard's end** (AGORA-1158). A view of the guard's block
+      keeps nothing; only a counted share does. So the guard's block
+      leaves the store exactly when the guard, its counted share, is
+      dropped (`A3.reach_count_iff`). A writer waits only while that
+      block lives, as the runtime unlocks at the guard's drop. A live
+      view of the payload still lands in a block that counted shares
+      reach (`A2.MInv.rootSK`). What stays for phase D is that the
+      runtime's unlock is that drop.
   - **A3.5** *(proven)* — a library handle whose copies are
     one state (`PNCounter`, a `TcpConn`, a `Cell`): Send, not Sync.
     - **The calculus.** A handle is a cell share (`Val.cell k`, type
@@ -1416,9 +1435,13 @@ one of two kinds:
   refuses it).
 
 Classified by claude-formal after v0.85.0 and github#1549 (2026-11-03).
-The A2 rule that refuses each shape is named. The holes opened since
-then (#464 and later, listed in `docs/LIMITATIONS.md`) are not classified
-here yet.
+The A2 rule that refuses each shape is named. The lists below are that
+classification as of that date. Every hole opened since then (#464 and
+later) has been closed, and none is open now (`tools/fuzz/holes/open/`
+holds no `t<N>.md`; `docs/LIMITATIONS.md`: "No soundness hole is known
+open"). The default build is the ownership engine (AGORA-877). The old
+borrow walk, still selectable with `--walk-decides`, accepts the two
+sibling-view probes of AGORA-1156, a use after free (AGORA-1157).
 
 Inside A2 (nurlc bugs):
 - A change in place that ends a borrow, missed: #349, #350, #360,
@@ -1484,12 +1507,139 @@ Outside A2:
   reaches is frozen, so A2 has no change rooted at one, and
   `Stmt.withElem` takes an owner's element only.
 - A view of an owner kept across the owner's move into a struct field or
-  literal, where nurlc hands the view to the field path (Agora #799); A2's
-  move ends the owner's views (`RhsT.moveOwn`).
+  literal, where nurlc hands the view to the field path (Agora #799).
+  Since AGORA-1173 A2 types the literal of an owner whose type holds no
+  destructor and an integer, `@ W { a 1 }`: `StmtT.letk` roots the
+  owner's views at the literal's binding instead of ending them
+  (`keepCtx`), and the probe
+  `view_of_a_vec_kept_across_its_move_into_a_literal_runs_clean` is typed,
+  safe and leak-free (`A2.MoveKeepWitness.main_safe`,
+  `A2.MoveKeepWitness.main_no_leak`). Since AGORA-1174 the second field
+  may also be a view of something other than the owner, `@ W { a t }`
+  (`KeepZ`, `KeepH`). The probe
+  `view_kept_in_a_literal_beside_its_moved_owner_and_a_second_view_runs_clean`
+  is typed, safe and leak-free (`A2.MoveKeepViewWitness.main_safe`,
+  `A2.MoveKeepViewWitness.main_no_leak`). The second field may also be
+  another moved owner, `@ W { a b }`: `letk` moves the list of owners
+  `a :: zs` (`MoveOK`) and roots the views of each at the literal. The
+  probe `two_views_kept_in_a_literal_of_both_their_moved_owners_runs_clean`
+  is typed, safe and leak-free (`A2.MoveKeepTwoWitness.main_safe`,
+  `A2.MoveKeepTwoWitness.main_no_leak`). The literal may also be bound
+  with its struct's destructor, `:drop W w @ W { a 1 }` (`letd`):
+  `StmtT.letdk` keeps the views as `letk` does and binds the literal at
+  `Ty.dtor f`, so its destructor runs where its scope ends. The probe
+  `view_of_a_vec_kept_across_its_move_into_a_struct_literal_with_a_destructor_runs_clean`
+  is typed, safe and leak-free (`A2.MoveKeepDtorWitness.main_safe`,
+  `A2.MoveKeepDtorWitness.main_no_leak`). The moved owner's type may
+  hold destructor values (`MoveOKd`): the literal is then bound under its
+  glue, which drops them where its scope ends. The probe
+  `view_of_a_vec_of_destructor_values_kept_across_its_move_into_a_literal_runs_clean`
+  is typed, safe and leak-free (`A2.MoveKeepGlueWitness.main_safe`,
+  `A2.MoveKeepGlueWitness.main_no_leak`). The struct may also hold a
+  view, `:drop W w @ W { a t }`: the binding is then armed, and its
+  destructor runs viewing what `t` views (`KeepUp`). The probe
+  `view_of_a_vec_kept_across_its_move_into_a_struct_literal_with_a_destructor_and_a_view_runs_clean`
+  is typed, safe and leak-free (`A2.MoveKeepArmedWitness.main_safe`,
+  `A2.MoveKeepArmedWitness.main_no_leak`). The owner may also be handed
+  to a `sink` parameter of a program's function that hands it back whole
+  (AGORA-869's `SM_RMOVES` with no release at the exit), as its owned
+  result or the first field of a literal it returns: the function declares
+  the parameter kept (`Fn.keeps`), and `FnOK` checks the body against
+  that (`KeepOK`: typed beside a ghost view of the parameter, `sigCtxK`,
+  the body ends with the ghost rooted at the result slot, `StmtT.assignk`
+  and `StmtT.assignm`). `StmtT.letcallk` keeps the caller's view of the
+  whole argument across the call, a view of the result's binding
+  (`KeptCall`), and the kept call's step preserves the invariant
+  (`A2.keptCase`). The probe
+  `view_of_a_vec_kept_across_its_move_into_a_sink_call_that_hands_it_back_whole_runs_clean`
+  is typed, safe and leak-free (`A2.SinkKeepWitness.main_safe`,
+  `A2.SinkKeepWitness.main_no_leak`). The owner may be the literal's
+  second field, behind a copied number or view (AGORA-1177: `letk`,
+  `letdk` and `assignk` take a swap flag, `Rhs.kpair`, `Ty.kprod`), if it
+  holds nothing and its type holds no views (`SwapOK`): the probes
+  `view_of_a_vec_kept_across_its_move_into_a_literal_as_its_second_field_runs_clean`
+  (`: W w @ W { 1 a }`) and
+  `view_of_a_vec_handed_to_a_sink_that_hands_it_back_whole_runs_clean`
+  (`^ @ W { 1 v }`) are typed, safe and leak-free
+  (`A2.MoveKeepSwapWitness.main_safe`, `A2.MoveKeepSwapWitness.main_no_leak`,
+  `A2.SinkKeepSwapWitness.main_safe`, `A2.SinkKeepSwapWitness.main_no_leak`).
+  The owner, whole, may be moved by `arc_new` into the new block
+  (AGORA-1177: `StmtT.letak`), if its type holds no views, closures,
+  cells or guards (as `RhsT.arcNew` asks): its views become shares of the new `Arc` (`arcKeepCtx`,
+  `Dep.arcTo`), read while that share lives. The probe
+  `view_of_a_vec_moved_into_an_arc_payload_read_after_runs_clean` is
+  typed, safe and leak-free (`A2.ArcKeepWitness.main_safe`,
+  `A2.ArcKeepWitness.main_no_leak`). The owner, a `Vec`, may be moved
+  into `box_new` or `rc_new` (AGORA-1181), raw code that nurlc reads by
+  its declared summary (`* 0 - held`, consuming the argument). B proves
+  the summary of the raw code: the new block holds the value whole, and
+  no other block changes (`B.boxNew_keeps`, `B.srcNew_keeps`). A2 reads
+  the summary as a function of the program that hands its `sink`
+  parameter back whole (`A2.HeldKeep.heldFn`, typed and keeping its
+  parameter: `A2.HeldKeep.held_ok`, `A2.HeldKeep.held_keeps`), so the
+  call is a kept call (`StmtT.letcallk`) with no rule of its own. The
+  probe `view_of_a_vec_moved_into_box_new_read_after_runs_clean` is
+  typed, safe and leak-free (`A2.HeldKeep.main_safe`,
+  `A2.HeldKeep.main_no_leak`). The `Box`'s or `Rc`'s block itself is
+  B's: in A2 the value made is the `Vec` it holds, as it is at the
+  call. Only a view alive at the move follows; one
+  that had ended before (the buffer grown, the owner given a new value)
+  stays ended. A callee that may release the owner on some path keeps
+  nothing (`KeepOK` fails), and the views end at the call as A2's move
+  ends them.
+- A literal of an owner and a fresh view of the owner's own buffer
+  (`: t @ Two { a s }`, `s` a `slice_from_vec` of `a`), inside A2 since
+  AGORA-1179 (`A2.StmtT.letks`, rules/t1179-self-view.md). The literal
+  owns the buffer and a view of it, and its entry records that view as
+  one of its own tree (`Kind.own`, `A2.SelfView`). Every rule that could
+  free, move or edit the tree asks that its root hold no such view
+  (`OwnFree`), so the view never outlives what it views. A field read of
+  it (`. t s`) is a view of the literal: the program is typed, safe and
+  leak-free (`A2.SelfKeepWitness.main_safe`,
+  `A2.SelfKeepWitness.main_no_leak`). Such a literal may be moved whole
+  by `arc_new` into a new block (`A2.StmtT.letak` through
+  `A2.RhsT.arcNewS`, rules/t1179-arc-self.md), if what it holds in memory
+  is only its own tree (`A2.ArcSelf`: the literal is held-fresh, made by
+  `letks` from an owner whose type holds no view, `A2.selfCtx`) and its
+  type holds no closure, destructor value, cell or guard (`A2.ArcPay`).
+  The block's payload then views only itself or a static literal's text
+  (`A2.PaySelf`, `A2.rhs_arcNewS`), and the view kept beside the literal
+  is read as a share of the new `Arc`: the probe
+  `view_kept_beside_its_vec_in_a_literal_moved_into_an_arc_runs_clean`
+  is typed, safe and leak-free (`A2.ArcSelfWitness.main_safe`,
+  `A2.ArcSelfWitness.main_no_leak`). A view of a `Vec` that follows it
+  through nested literals into an `Arc` (`StmtT.letk`, `StmtT.letak`, and
+  `StmtT.letki` for an enum literal such as `T x`) is fresh still, a share
+  of the frame's own binding (`A2.FreshE`), and may be copied into the
+  outer literal beside the tree that reaches the payload (`A2.SelfView`,
+  by shares of the moved owner only), since AGORA-1180
+  (rules/t1180-nested-arc.md). The literal's view of its own tree then
+  lands in that payload (`A2.Landed`, `Kind.viaPay`), and an edit through
+  a borrowed path refuses it as it refuses a share (`ThruOK`). The probe
+  `view_of_a_vec_moved_through_nested_literals_into_an_arc_runs_clean`
+  is typed, safe and leak-free (`A2.NestedArcWitness.main_safe`,
+  `A2.NestedArcWitness.main_no_leak`). Still outside: such a literal
+  moved further, into a field or a container.
 - The same for a value that views its own storage (`= . o v (
   slice_from_vec . o buf )`, Agora #563), as nurlc accepts it since
   github#2074. Moved into a struct field, a literal or a container, it
-  takes its views with it and they are read at the new place. Taken back
+  takes its views with it and they are read at the new place. A view
+  copied out of it before the move (`: s . h s`, a getter's result) is
+  not taken along: the move ends it, as A2's move ends every view of the
+  moved owner (the ownership engine, since AGORA-869:
+  rules/t869-move-own-loans.md). Held in a field of a local (or of a
+  match payload) and handed back out of it, by `^ . o f` or named in a
+  literal handed back, it takes its live views of its own heap blocks
+  with it, and the caller's result holds them (the ownership engine and
+  tools/ncore since AGORA-869, rules/t869-self-view-part-handed-back.md).
+  Moved out of such a field whole into a binding the local is released
+  before (`= gg . o meta`), it takes them with it the same way; read into
+  a literal instead, it is a copy, and its views end with the local
+  (rules/t869-self-view-part-moved-to-a-binding.md), except for views
+  into the payload of a shared handle (an Arc's, an Rc's) the copy
+  shares: those are the copy's, and a change through any handle of the
+  payload's type still ends them (rules/t869-copy-keeps-shared-payload-views.md).
+  Taken back
   out of a container (popped, removed, matched), it views its own fields
   again (`__bck_sv_carry`, `svr_`, `__bck_sv_inherit`). A2's move ends
   the views, and A2's element dependencies are paths (`vs.*.buf`). Such a
@@ -1501,6 +1651,62 @@ Outside A2:
   self bit on a `Vec` entry, so a pop re-roots the element's own
   dependencies at the taken value. What nurlc refuses of #563, a call
   that changes what such a value views, is inside A2 (rules/t563.md).
+- Such a value moved whole into a store another thread may receive (a
+  channel by `chan_send`, a `Vec` of `Arc` handles by `vec_push`): its
+  views into its own heap blocks go with it (the ownership engine and
+  tools/ncore since AGORA-869, rules/t869-self-view-sent.md). A view of
+  another binding's storage, or of the value's own inline storage, is
+  still refused (§6.5), and a view copied out before the move ends at
+  it. A3.0's `SpawnOK` takes only types that hold no views, so A3 does
+  not type it, and `nurl --certify` answers `unsupported` for it. The
+  extension: the per-value self bit above, and `SpawnOK` admitting a
+  value whose every dependency is rooted at its own heap blocks.
+- A view into the heap block an element of a container owns (a slice of
+  an inner `Vec`, `( slice_from_vec ( vec_at vv i ) )`), kept across the
+  element's take by `vec_pop` or `vec_remove` and read while the taken
+  value lives (the ownership engine and tools/ncore since AGORA-869,
+  rules/t869-view-across-take.md). The take moves the element's handle
+  into the result, not its block. `RhsT.pop` kills what depends on the
+  container's elements (`kill .drop t.holdsView`). So A2 ends the view,
+  and refuses the read. nurlc keeps it as two dependencies, one on the
+  container's elements and one on the result's payload, each ending it.
+  Only where releasing the element runs no destructor of the program's
+  own. The extension: a dependency set where a view may hang on several
+  paths, ended by a kill of any of them, and a pop that, instead of
+  killing a dependency on the taken element's heap block, adds one at
+  the result's payload path.
+- The same across a call: such a value handed to a `sink` parameter of a
+  callee that hands it back whole and untouched, its views of its own
+  parts read at the place in the result where the callee put it (the
+  ownership engine and tools/ncore since AGORA-869,
+  rules/t869-sink-self-view.md). The callee may be a core library
+  function whose declared summary keeps the argument whole
+  (`arc_new`, `rc_new`), or a function of the program whose summary's
+  `SM_RMOVES` says so. On the returns that hand the value back it is
+  whole at one place in the result; on the others it is still untouched
+  in its parameter until the exit and nothing of it is in the result.
+  `CallT.not_self_dep_sink` refuses the argument, and A2's move ends its
+  views. The extension: a per-parameter "handed back whole at path p"
+  post-condition, checked by `FnOK` against the body (no change rooted at
+  the parameter, the parameter moved only into the result at `p` or
+  released at the exit), and `callPost` re-rooting the argument's own
+  dependencies at `p` of the result. Every view of the value that another
+  binding holds still ends at the call, as A2's move ends it.
+- A part of an `inout` argument read for the same call
+  (`( mv m . m xd )`, docs/MEMORY.md §2.4), where the callee's summary
+  gives that part, and every value it is a part of, no new value and moves
+  or releases nothing there. The walk has accepted it all along. The
+  ownership engine accepts it too since AGORA-877
+  (rules/t877-tree-parity.md), from the callee's effects by path. In A2 the read is
+  a binding whose dependencies are rooted at `m`, and `CallT` asks that an
+  argument the callee may change be the root of no other argument's
+  memory dependencies, whatever path the change is at: an `inout` bound
+  (`PMode.inout b`) says what kind of change the callee may make, not
+  where. The extension: an `inout` bound scoped to the paths the callee's
+  body changes (checked by `FnOK`), and `CallT`'s premise asked only of
+  the dependencies whose paths meet them, with `callPostAux`'s kill
+  already by path. A callee that may change the part, or `m` whole, is
+  refused, as A2 refuses it.
 
 ## Destructors, and a panic while a panic unwinds
 
@@ -1582,7 +1788,52 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
     frame's only step frees the empty `Vec` (`A2.Dtor.scopeD_end_empty`). A
     panic out of the frame's body with `x` owning a `Vec` stops at the
     frame and leaves it at its end again, followed by the panic
-    (`A2.Dtor.scopeD_panic_drains`);
+    (`A2.Dtor.scopeD_panic_drains`). Over a whole run (`A2/DtorDrain.lean`):
+    while the frame's body is not done, every step of the frame is one of
+    its body or the frame catching a panic out of it
+    (`A2.Dtor.scopeD_waits`). The step after a drain step binds the
+    `Vec`'s first element and nothing else (`A2.Dtor.drain_binds_next`).
+    The frame's run is its elements' runs in index order, each element's
+    once; a panic out of one is caught by the frame, the drain goes on
+    with the elements after it, and the panic is raised again after the
+    frame (`A2.Dtor.drain_runs`, over `A2.Dtor.DrainRun`: the real runs,
+    with the marking sweep and the reaps between steps). What it takes as
+    given is each element's own run: that the destructor's code ends is
+    that code's, not the drain's. Where the run leaves the `Vec`'s slot is
+    a theorem (AGORA-1175; `A2/SlotFrame.lean`, `A2/RunFrame.lean`,
+    `A2/DrainFrame.lean`) for a `Vec` whose element type holds no view: in
+    a typed configuration with no reap pending, the elements' runs as the
+    semantics takes them (`A2.DrainRun'`, no slot premise) are
+    `DrainRun`'s, every slot premise it takes holding
+    (`A2.DrainRun'.drainRun`, `A2.drain_runs_typed`), and so for
+    `vec_truncate`'s loop (`A2.TruncRun'.truncRun`,
+    `A2.trunc_runs_typed`). A step writes a slot only if its statement may
+    kill it, it is fresh, or a handle or a package a killable slot holds
+    reaches it (`A2.Step.st_frame`); an element's run, whose own names are
+    the slot its element is moved to and the fresh ones, starts with
+    nothing of another slot's tree, no handle, view or capturing package
+    in its slots, and keeps that through every step and reap
+    (`A2.Step.runFrame`, `A2.Steps.runFrame`), so no slot but its own
+    changes; the drain step reaps nothing before the element's `letd`
+    (`A2.Mem.sweepD_twice`). For an armed drain (Agora #782: elements
+    that view other bindings) it is a theorem too (AGORA-1188), from the
+    typing rather than the store: once the drain step has moved the
+    element out, the destructor frame left in the `Vec`'s body names
+    nothing of the `Vec`, so it types with the `Vec`'s name added to its
+    frozen list (`A2.CfgF.addSkipD`), and preservation keeps every
+    frozen slot through the element's whole run, its destructor's call
+    and the reaps after each step (`A2.Steps.frz`, `A2.Settle.frz`, from
+    `preserve`'s `Frz`); a panic out of the run drops only the scopes it
+    leaves (`A2.Step.panic_spine`), none of them a frozen name
+    (`A2.StmtT.spine_F`). So the elements' runs are `DrainRun`'s for
+    every element type (`A2.DrainRun'.drainRunT`,
+    `A2.drain_runs_typedT`), and `vec_truncate`'s rounds `TruncRun`'s
+    (`A2.TruncRun'.truncRunT`, `A2.trunc_runs_typedT`), in a context that
+    types its hole where it is (`hKin`: no context, and the frames a run
+    sits in, `A2.CfgOK.seqIn`, `scopeIn`, `scopeDIn`, `frozenIn`,
+    `catchIn`, `wrapPIn`). The typed configuration these take
+    (`A2.CfgOK`) is preservation's invariant without `Closed`, which no
+    step needs;
   - what drops a `Vec`'s elements with no code takes no `Vec` of
     destructor values: in the context it is typed in, the `Vec` of a typed
     `vec_free` (`A2.Dtor.free_dtor_free`), of a typed change that drops
@@ -1610,8 +1861,23 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
 
   What follows from **reading the rules**, not from a theorem: that these
   binders are all the places an owned destructor value comes to rest in a
-  binding, so its destructor runs where the binding ends, as nurlc runs it
-  (a check-out binding holds none, A2-drop.3d below). And what a call's
+  binding (a check-out binding holds none, A2-drop.3d below). That its
+  destructor then runs where the binding ends, as nurlc runs it, and
+  nowhere else, is a theorem (AGORA-1176, `A2.dtor_places`,
+  `A2/DtorPlaces.lean`). At every configuration a run of a `ProgOK`
+  program from source code reaches:
+  - a step makes a destructor frame `scopeD x f` only from a `letd x f`,
+    a call's owned result of a type whose destructor is `f`, a reaped
+    orphan of such a type, or a lock check-out of such a payload
+    (`A2.Step.frame_starts`);
+  - it leaves one only by calling `f` on `x` in its place where `x` owns
+    a value, or where `x` owns an empty `Vec` or nothing
+    (`A2.Step.frame_ends`);
+  - a panic leaves only frames whose binding owns nothing
+    (`A2.Step.panic_frames_moved`).
+  The step lemmas need only that run-time forms are where execution is
+  (`A2.Stmt.spined`), which every run keeps (`A2.Steps.spined`), the
+  orphans' reaps included (`A2.Settle.spined`). And what a call's
   result frame does: a panic in the callee after it has set its result
   (in nurlc, where `^ v` returns at once, the destructor of one of the
   callee's own bindings) stops at the frame with the slot owning, and the
@@ -1621,16 +1887,18 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   `scopeD_panic_drains`); on the normal path the result has moved to the
   caller's binding by the frame's end, which runs nothing
   (`Step.scopeDMoved`). The runtime does this since Agora #612 (below,
-  with the one difference, the order). And, for the drain, the run
-  the steps above compose to: each element's frame runs its destructor at
-  its end (`scopeD_end_runs_dtor`, of a value that is no node) before the
+  with the one difference, the order). The drain is no longer among
+  them (AGORA-1171): the run the steps above compose to is a theorem.
+  Each element's frame runs its destructor at its end (`scopeD_end_runs_dtor`, of a value that is no node) before the
   `Vec`'s frame is at its end again, so the elements go in index order,
   each destructor once; a panic in an element's destructor frees that
   element (its frame is a plain `scope` by then) and comes back to the
   `Vec`'s frame through `scopeD_panic_drains`, so the elements after it
   still run theirs, and then the panic goes on. `memory_safe` and the
-  leak theorems cover every such run; that it is this run is read off the
-  steps, not a theorem of its own.
+  leak theorems cover every such run; that it is this run is
+  `A2.Dtor.drain_runs` (the frame's run is its elements' runs in index
+  order, each once, a panic in one pending after the frame), with
+  `scopeD_waits` and `drain_binds_next` (above).
 - A struct holding a destructor value is itself of a destructor type, and
   its destructor is its drop glue (Agora #616): a function of the program
   that takes the struct OWNED (`sink`) and takes it apart first thing, so
@@ -1639,7 +1907,11 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   it could only free the fields with no code. In a typed program the
   glue's body is an `unpair` of its parameter whose every field of a type
   that holds a destructor value is handed to a `letd` first thing and
-  assigned nothing (`A2.Dtor.glue_takes_apart`, from `unpair_typed`); the
+  assigned nothing (`A2.Dtor.glue_takes_apart`, from `unpair_typed`); its
+  first step, from a store with no orphan, is that `unpair` and nothing
+  else (`A2.Dtor.struct_glue_unpairs`, `unpair_forced`), and the run
+  from the struct's frame's end through the glue's call to its fields
+  bound is one theorem (`A2.Dtor.struct_end_unpairs`); the
   hand-overs come before anything that can panic, so each such field is
   in a destructor frame of its own, whose end runs its destructor and
   whose unwind runs it too (`scopeD_end_runs_dtor`,
@@ -1649,12 +1921,20 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   lent destructor: the callee's parameter mode decides);
   `A2.DtorWitness.main7_safe` is a typed program with such a struct, its
   glue a function of the program checked by `FnOK`. That the fields'
-  destructors run, each once, is read off these steps and theorems; it is
-  no single theorem about a run. Taking such a struct apart anywhere else
+  destructors run, each once, follows from these steps and the
+  run theorems over nested frames (AGORA-1171): with the glue's body
+  done, the fields' frames end innermost first, each running its
+  destructor (`A2.Dtor.ends_run`). On a panic out of the body, each frame
+  that still owns its field catches it in turn, innermost first, runs
+  its end once, and raises it again (`A2.Dtor.unwinds_run`, over
+  `A2.Dtor.nestD` and `A2.Dtor.scopeD_catches`). Each frame's own end, and the glue's
+  code between the frames, are the program's. Taking such a struct apart anywhere else
   (`unpair`) is typed too, and is what its drop does: the fields go to
   their `letd`s. Such a struct may hold views (Agora #633): its `letd`
   arms it with what it views, of older bindings. At its frame's end it
-  moves into the glue as any `sink` argument does, holding them; the
+  moves into the glue as any `sink` argument does, holding them (the two
+  steps from the frame's end into the glue's body:
+  `A2.Dtor.glue_kinds_end_calls`); the
   call's rule asks that it reach nothing of itself, which holds because
   a `letd` binding views nothing of its own (`DSelf`: its scope's end asks
   it, its frame keeps it, `StmtT.scopeD`; `A2.glueCall_typed`). The glue
@@ -1698,10 +1978,14 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   nothing and the enum is freed where the glue's parameter ends. The
   witnesses' options (`main3_safe`, `main4_safe`) are dropped by such
   glue, functions of the program checked by `FnOK`. As for a struct, that
-  the payload's destructor runs is read off these steps and theorems.
+  the payload's destructor runs once, at its frame's end or when a panic
+  out of the arm stops there, is the run over that one frame
+  (`A2.Dtor.ends_run`, `A2.Dtor.unwinds_run`).
   Which arm runs is the tag's test at run time: the typing does not tie
-  the arm to the variant (an `ite` on `isl`), so "the arm that takes is
-  the arm of the variant that is there" is the step's, not a theorem.
+  the arm to the variant (an `ite` on `isl`), and the step does: under
+  any renaming a call applies, the glue body's first step is to the arm of
+  the variant the parameter holds, and nothing else
+  (`A2.Dtor.enum_glue_arm`, over `A2.Dtor.isl_arm` / `isr_arm`; AGORA-1172).
   An enum with a `% Drop` of its own beside such a payload has the
   struct's two functions (`ImplGlueOK` is over a struct or an enum): its
   glue rebinds it under the payload's glue and runs the impl on it lent;
@@ -1812,12 +2096,15 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   environment holds a destructor value it hands it on first thing (to a
   `letd`, or taken apart) or is itself the glue of the environment's
   type (`A2.Dtor.drop_method_code`, from `FnOK`'s `DtorParamsOK`). As
-  for a struct's and an enum's glue this is a shape the typing forces
-  plus the frames' steps, not a theorem about a run. (Between the
-  hand-over's step and the code's first statement the environment sits
-  in a plain binding and then in the code's parameter; no step there
-  can panic: a call's entry has no panic rule and the code moves it
-  first.) A whole program with such a closure, made and bound, is typed
+  for a struct's and an enum's glue this is a shape the typing forces;
+  the frames it hands the values to end, or unwind, each once
+  (`A2.Dtor.ends_run`, `A2.Dtor.unwinds_run`). The hand-over is
+  the call's only step (`A2.Dtor.hand_drop_forced`: the plain call's
+  rule is refuted by its own head premise, a reap by the frame having
+  no orphan), and the run from it goes on into the code's body with
+  the environment bound as the code's `sink` parameter
+  (`A2.Dtor.hand_drop_calls`, through `sink_call_binds`). No step
+  there can panic: a call's entry has no panic rule. A whole program with such a closure, made and bound, is typed
   and safe (`A2.ClosureDropWitness.main_safe`; there the drop method's
   interface is the glue's own signature); `letv` of the literal is
   refused (`main_letv_refused`). The rule's second case is not the
@@ -2151,10 +2438,14 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   (`s = Ty.nest n (.dtor f u)`; `dfn` at the witness), whose frame's end,
   under any renaming the call applies and the queue non-empty, is one drain
   step and nothing else, element 0 to a frame of `f` of its own. Index
-  order is that step taken again on the shorter queue; no theorem iterates
-  it. Read off the steps, not proved:
-  the run from the reap's call of the glue into its body (the parameter's
-  binding, `BindParams`); no theorem traces the run. Agora #805: a receive
+  order is that step taken again on the shorter queue, which
+  `A2.Dtor.drain_runs` iterates for any such frame. The run from the reap's
+  frame's end into the glue's body is a theorem too (AGORA-1172,
+  `A2.Dtor.glue_kinds_end_calls`, any glue: `A2.Dtor.glue_end_calls` and
+  `A2.Dtor.sink_call_binds`, the call's step forced): the frame's end calls
+  the glue, and the call binds the payload to its one `sink` parameter
+  (`BindParams`), the frame's binding left moved, where no orphan waits at
+  either step. Agora #805: a receive
   of a destructor value has a witness, `A3.ChanDtorWitness.mainR` (sent,
   then received and bound by `letd` under the option's glue `ofnR`, an
   `EnumGlueOK` glue of `sum int DT`: `mainR_typed`, `mainR_safe`,
@@ -2213,9 +2504,10 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   the slot still holds a non-empty `Vec` and no orphan awaits, is the
   drain step and nothing else; `A3.arcVecDtor_claim`: `A3.claim` over it).
   As for `main`, no theorem traces this program's run: that the drain
-  runs `dfn` once per element is read off the steps
-  (`A2.Dtor.scopeD_end_drains`, `scopeD_end_runs_dtor`), as for a
-  binding's drained `Vec`. Left, each
+  runs `dfn` once per element, in index order, is `A2.Dtor.drain_runs`
+  of any such frame (with `scopeD_waits`, `drain_binds_next`,
+  `scopeD_end_drains`, `scopeD_end_runs_dtor`), as for a binding's
+  drained `Vec`. Left, each
   named in the stricter-than-nurlc list below or here: a panic no frame
   catches ends with the sweep that frees an orphaned payload with no code
   (`Steps.panic`: no frame is left to run it); orphans that reach each
@@ -2226,12 +2518,9 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   docs/MEMORY.md §7.7, so no program it accepts forms one), and the blocks reached only
   from their payloads, are freed with no code, where the runtime leaks
   them, running no destructor either; several orphans one step leaves
-  are reaped in the order `Step.reap` picks, not nurlc's drop order; a
-  slot that still holds a handle into the payload after its borrow is
-  dead in the context keeps the block reached, so the destructor runs
-  later than the runtime's count would (A3's *Phase D obligation* on
-  handles that outlive their share, `A3/DESIGN.md`; on A3's threads such
-  a slot may be another thread's, which then runs the destructor, below).
+  are reaped in the order `Step.reap` picks, not nurlc's drop order. (A
+  handle a dead borrow's slot still holds keeps nothing since AGORA-1158,
+  so the destructor runs when the runtime's count drops to zero.)
 - Agora #755 item 1: **on A3's threads too, the thread that drops the last
   share runs the destructor.** A thread's step (`A3.TStep.thread`) ends
   with the configuration's marking sweep (`A3.Cfg.sweepD`: A2's
@@ -2261,7 +2550,10 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   taken and end (`A3.CSettle.total`, `A3.reach_thread_total`: every A2
   step of a thread a typed start reaches to an `.ok` result, at no spawn
   redex, starts one of the configuration's; a top-level step to `.panic`
-  is none, as before, and no lemma shows a spawn redex always steps),
+  is none, as before; a spawn redex always steps too, `TStep.spawn` or
+  `spawnFail` as the crossing check decides, `A3.CInv.spawn_progress`,
+  `A3.ThreadSteps.tstep`, and no thread of a reached configuration is
+  stuck, `A3.reach_progress`),
   and no configuration a run reaches has an orphan (`A3.Reach.noOrphan`).
   `A3.claim` and `A3.claim_made` are unchanged in statement, over the new
   step. As on A2, the theorems are of configurations and steps; none
@@ -2312,11 +2604,24 @@ docs/MEMORY.md §7.6) is inside the calculus for every type, views included
   uncaught panic, not nurlc's: with no `recover` frame nurlc aborts before
   any drain (below), where the model runs the unwinding's frames (an
   over-approximation older than #790). The runs are not traced. That these are all
-  the places is read off the rules, not a single theorem (above). The
+  the places is a theorem (AGORA-1176, `A2.dtor_places`, above): every
+  destructor frame comes from one of them, and leaves only by running its
+  destructor, unless its binding owns nothing or an empty `Vec`. The
   destructors INSIDE a value are shown for a struct's fields (Agora #616),
   an enum's payload (Agora #632) and a closure's environment (Agora
   #609), above, as shapes of the glue the typing forces plus the frames'
-  steps; not as one theorem about a run.
+  steps. The runs into them are theorems (`A2.Dtor.struct_end_unpairs`
+  from a struct's frame's end to its fields bound, `enum_glue_arm`,
+  `hand_drop_calls`), and the fields' frames' runs are `ends_run` /
+  `unwinds_run`; each hand-over in a glue's tail is a forced step
+  (`A2.Dtor.letd_var_forced`, `letd_takel_forced`, `letd_taker_forced`,
+  `unpair_forced`), and a glue's tail is one run: its hand-overs, its
+  last statement, then its frames' ends innermost first, each once
+  (`A2.Dtor.glue_tail_runs`); for a struct the whole destructor is one
+  run from its frame's end to its glue's body done
+  (`A2.Dtor.struct_dtor_runs`). The run of each inner frame's end is a
+  premise there (a value's own destructor, `glue_end_calls`, or a
+  drain, `drain_runs`), not one induction over the depth of the value.
   See Agora #542–#544, #609, #611, #616, #632.
 
 The rules are stricter than nurlc's in these places:
@@ -2370,8 +2675,8 @@ The rules are stricter than nurlc's in these places:
   or an enum's payload, drained by the `letd` the glue hands it to (above),
   or (Agora #607) as another such `Vec`'s element, at any depth (`Vec (Vec
   D)`, `Ty.nest`): the drain moves each inner `Vec` out to a `letd` of the
-  same destructor, whose frame drains it in turn (read off the steps; the
-  witness `A2.DtorWitness.main11_safe` / `main11_no_leak` types such a
+  same destructor, whose frame drains it in turn (`A2.Dtor.drain_runs`,
+  of each frame; the witness `A2.DtorWitness.main11_safe` / `main11_no_leak` types such a
   program and applies `memory_safe` and `no_leak_end`, it does not trace
   the run). nurlc types the
   rest too, and drops a `Vec`'s elements wherever the `Vec` is dropped, in
@@ -2382,14 +2687,19 @@ The rules are stricter than nurlc's in these places:
     glue over the channel's state. (`Locked (Vec D)`, a cell of a `Vec D`
     and a channel of `D` under its glue are typed since Agora #755, above;
     `Arc (Vec D)` too: its orphaned payload is reaped and drained.)
-  Not refused: the in-place drops (the lemmas below are stated for
-    elements that hold no views; a `Vec` of view-holding destructor
-    values, Agora #782, is typed by the same rules, with no lemma stated).
+  Not refused: the in-place drops (the first lemmas below are stated for
+    elements that hold no views; for a `Vec` of view-holding destructor
+    values, Agora #782, the `…DN_typed` lemmas hold too (AGORA-1172): each
+    element moved out is bound armed with what the `Vec` views, of older
+    bindings, `A2.Dtor.endOK_bind_views`).
     (`vec_free`, `vec_clear`,
     `vec_truncate` and `vec_set` of such a `Vec` — the lemmas below are
-    stated for a `Vec` of destructor values, `.vec (.dtor f t)`; for a
-    `Vec (Vec D)` the same code is typed by the same rules, `letd` binding
-    each moved-out inner `Vec` at its own type, with no lemma stated —
+    stated for a `Vec` of destructor values, `.vec (.dtor f t)`, and (AGORA-1172)
+    for a `Vec` of such `Vec`s at any depth, `.vec (Ty.nest n (.dtor f t))`,
+    `letd` binding each moved-out inner `Vec` at its own type
+    (`A2.Dtor.vecFreeDN_typed`, `removeDN_typed`, `vecTruncDN_typed`,
+    `vecClearDN_typed`, `vecSetDN_typed`, which ask no element type free of
+    views; the first lemmas are their `n = 0`) —
     and handing an element to
     a callee that changes it (`withElem`), are code the calculus types,
     each element's destructor running:
@@ -2416,8 +2726,18 @@ The rules are stricter than nurlc's in these places:
     it; each destructor runs once in both. The body names neither the
     `Vec` nor what the index reads, as `StmtT.withElem` asks, so the
     element goes back where nurlc's never left. That each element's destructor
-    runs is read off the steps of `letd`'s frame, as for the drain; it is
-    no theorem about these forms. Two differences from nurlc's run: nurlc
+    runs is a theorem about these forms, as the drain's is
+    (`A2.Dtor.drain_runs`; AGORA-1172, `A2/DropCodeRun.lean`):
+    `A2.Dtor.trunc_runs` (`vec_clear` is the truncation to 0,
+    `vecClearD_eq`) is the loop's run as its elements' frames' runs,
+    element `k` of the `Vec` as it is each time, each frame run to its
+    end or to a panic that ends the loop with the elements not reached
+    still in the `Vec`; `A2.Dtor.remove_binds_next`, the binding step
+    moves that element and nothing else where the index has one value;
+    `A2.Dtor.set_runs`, `vec_set`'s old element's frame runs to its end
+    before the insert. They are stated where no orphan waits at the
+    loop's own steps, which change no slot; reaps inside an element's
+    frame are part of its run. Two differences from nurlc's run: nurlc
     cuts the length before it drops, so a destructor that reached the
     `Vec` would see it short (none does here: the `Vec` is not lent while
     it drops); and a panic in an element's destructor leaves the loop with
@@ -2869,8 +3189,27 @@ Even when every phase is done, these remain trusted rather than proven
   for a `String`, anything of its bytes (A2's node for a string is a list of numbers that stands
   for no content, so the number `string_len` binds in A2 and the length of `string_data`'s view
   there are A2's own, not the model's: `enc-numbers`).
-  24 C-runtime, libc and OS primitives (the library's thin wrappers over them included:
-  `nurl_str_eq` over `strcmp`) are `assumed`. A `model` or `assumed` row appears in the ledger and
+  The runtime's text primitives over libc's `strlen` and `memcpy` are `proved` (AGORA-1164,
+  `B/StrRt.lean`): `nurl_str_len` counts a text's bytes, every read inside its block
+  (`B.nurl_str_len_refines`); `nurl_str_cat`, `nurl_str_cat3`, `nurl_str_cat4` and `nurl_strdup`
+  copy their texts into one fresh block, NUL-terminated, or answer the runtime's shared empty
+  string (a static block) for an empty result, the sources as they were (`B.catM_ok`,
+  `B.nurl_str_cat_refines`, …). Its comparisons over libc's `strcmp`, `strncmp`, `memcmp` and
+  `strstr` are `proved` too (`B/StrCmp.lean`): `nurl_str_eq` answers 1 exactly for equal texts,
+  `nurl_str_cmp` their lexicographic order, `nurl_str_starts` / `nurl_str_ends` 1 exactly for a
+  prefix / suffix, `nurl_str_find` the first offset of the needle or -1, every read inside the
+  texts' blocks and memory unchanged (`B.strcmpM_ok`, `B.strncmpM_prefix`, `B.strEndsM_ok`,
+  `B.strstrM_ok`, `B.nurl_str_eq_refines`, …). The printers are `proved` (AGORA-1169,
+  `B/RtOut.lean`): `nurl_print`, `nurl_println`, `nurl_eprint` and `nurl_eprintln` write exactly
+  the text's bytes (and the newline), every read inside its block (`B.textOutM_ok`,
+  `B.nurl_print_refines`, …); the four `_int` printers write the number's decimal text from a
+  buffer on the C stack and read nothing of the heap; `nurl_str_int` answers one fresh block of
+  the number's decimal text and its NUL, every other block as it was (`B.intStrM_ok`,
+  `B.nurl_str_int_refines`). `nurl_str_to_int` is `proved` (AGORA-1170, `B/StrToInt.lean`): it
+  is NURL code now, not libc's `atoll` (whose answer ISO C leaves undefined out of range), and
+  every read of its scans is inside the text's block, at or before its NUL (`B.strToIntM_ok`,
+  `B.nurl_str_to_int_refines`). 4 runtime primitives are `assumed`: `thread_spawn_owned`,
+  `thread_join` and the allocation counters. A `model` or `assumed` row appears in the ledger and
   the premises of `M.safe`, `M.leak` and (for a threaded program) `M.race` in every certificate that
   uses it.
   `formal/Check.lean` proves in the Lean kernel (`decide +kernel`) that every intrinsic of

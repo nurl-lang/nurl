@@ -384,6 +384,8 @@ theorem RhsT.names {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : Rhs
   | arcNew hy hly hty _ _ _ _ hpa =>
     obtain ⟨hn1, _, hk⟩ := hpa.names hy hly hty hn
     exact ⟨hn1, fun _ _ => DepsNamed.nil _, ⟨_, hk⟩⟩
+  | arcNewS hy =>
+    exact ⟨hn.moved hy, fun _ _ => DepsNamed.nil _, ⟨_, Keeps.moved Γ hy⟩⟩
   | lockNew hy hly hty _ _ _ hpa =>
     obtain ⟨hn1, _, hk⟩ := hpa.names hy hly hty hn
     exact ⟨hn1, fun _ _ => DepsNamed.nil _, ⟨_, hk⟩⟩
@@ -416,7 +418,7 @@ theorem allKinds_named (Γ : Ctx) (rs : List Var) : DepsNamed Γ (allKinds rs) :
   intro d hd b t hk
   simp only [allKinds, List.mem_flatMap, List.mem_cons, List.not_mem_nil, or_false] at hd
   obtain ⟨r, _, hd⟩ := hd
-  rcases hd with rfl | rfl | rfl | rfl <;> cases hk
+  rcases hd with rfl | rfl | rfl | rfl | rfl <;> cases hk
 
 /-- AGORA-937 (3d): what a package's environment reaches is in memory: no names. -/
 theorem recvDeps_named (Γ : Ctx) (c : Var) (Ec : Entry) : DepsNamed Γ (recvDeps c Ec) := by
@@ -641,7 +643,7 @@ theorem CallT.names {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {f 
       ∃ X, Keeps Γ Γ1 X := by
   obtain ⟨fn, hf, hlen, hargs, _, _, rfl, rfl, _⟩ := hc
   have hfn : FnOK P fn := hP fn (List.mem_of_getElem? hf)
-  obtain ⟨_, _, _, _, _, _, hlends, hrholds, houts, _⟩ := hfn
+  obtain ⟨_, _, _, _, _, _, _, hlends, hrholds, houts, _⟩ := hfn
   have hargN : ∀ j < fn.params.length, (argE Γ (args.getD j 0)).ty ≠ .int →
       NameOK Γ (argE Γ (args.getD j 0)) := by
     intro j hj hni
@@ -668,7 +670,7 @@ theorem CallT.names {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {f 
   have hout : ∀ i, DepsNamed Γ (outHeld Γ fn args i) := by
     intro i
     refine DepsNamed.flatMap fun o ho => ?_
-    obtain ⟨⟨hj, _⟩, hk⟩ := houts o (List.mem_filter.mp ho).1
+    obtain ⟨⟨hj, _⟩, hk, _⟩ := houts o (List.mem_filter.mp ho).1
     exact hdeps _ hj hk
   -- what the call ends, no argument depends on
   let S := sunkArgs fn.params args
@@ -698,7 +700,7 @@ theorem CallT.names {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {f 
   have hDS : ∀ i, ∀ d ∈ outHeld Γ fn args i, d.kind.isName = true → d.root ∉ S := by
     intro i d hd hn
     obtain ⟨o, ho, hdo⟩ := List.mem_flatMap.mp hd
-    obtain ⟨⟨hj, _⟩, hk⟩ := houts o (List.mem_filter.mp ho).1
+    obtain ⟨⟨hj, _⟩, hk, _⟩ := houts o (List.mem_filter.mp ho).1
     exact hdS _ hj hk d hdo hn
   obtain ⟨Y, hYS, hkY, hIY⟩ := callPostAux_names (fn := fn) (args := args) S hout hheld hDS hHS
     fn.params args 0 Γ []
@@ -864,26 +866,43 @@ theorem takeB_nameWF {Γ : Ctx} (hn : NameWF Γ) {x y : Var} {i : Expr} {Ex : En
 theorem takeBV_nameWF {Γ : Ctx} (hn : NameWF Γ) {x y : Var} {i : Expr} {Ex : Entry} {t : Ty}
     (hy : Γ y = none) (hx : Γ x = some Ex) (hmx : Ex.mode = .bor) (hl : Ex.live = true)
     (hty : Ex.ty = .vec t) :
-    NameWF (A2.setE (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) y (compE Ex t)) := by
+    NameWF (A2.setE (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) y (compE Ex t)) := by
     obtain ⟨E', hE', hE'c⟩ := killHv_entry (thruKills (.trunc i) Γ Ex.ty Ex.path) hx
-    have hn2 : NameWF (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) := by
-      refine NameWF.setE (hn.killHv _) (fun Ex' h => ?_) (fun Ex' h hnm => ?_) (fun hl' hni => ?_)
-      · obtain rfl : E' = Ex' := Option.some.inj (hE'.symm.trans h)
-        rcases hE'c with rfl | rfl <;> exact ⟨rfl, rfl⟩
-      · obtain rfl : E' = Ex' := Option.some.inj (hE'.symm.trans h)
+    have hn2 : NameWF (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) := by
+      refine NameWF.setE ((hn.killHv _).holdOn (fun d hd => by cases hd)) (fun Ex' h => ?_)
+        (fun Ex' h hnm => ?_) (fun hl' hni => ?_)
+      · obtain ⟨E2, h2, rfl⟩ := holdOn_get h
+        have h2' : killHv (thruKills (.trunc i) Γ Ex.ty Ex.path) Γ x = some E2 := h2
+        rw [hE'] at h2'; cases h2'
+        split <;> (rcases hE'c with rfl | rfl <;> exact ⟨rfl, rfl⟩)
+      · obtain ⟨E2, h2, rfl⟩ := holdOn_get h
+        have h2' : killHv (thruKills (.trunc i) Γ Ex.ty Ex.path) Γ x = some E2 := h2
+        rw [hE'] at h2'; cases h2'
         have hos := hnm.2.2.1
-        rcases hE'c with rfl | rfl <;> (rw [hmx] at hos; cases hos)
-      · exact (hn x Ex hx hl hni).keeps ((Keeps.refl Γ []).killHv (thruKills (.trunc i) Γ Ex.ty Ex.path))
+        revert hos; split <;> (rcases hE'c with rfl | rfl <;> (intro hos; simp [hmx, Mode.ownSlot] at hos))
+      · exact (hn x Ex hx hl hni).keeps
+          (((Keeps.refl Γ []).killHv (thruKills (.trunc i) Γ Ex.ty Ex.path)).holdOn _ _)
           (fun _ _ _ h => by cases h)
     have hyx : y ≠ x := fun e => by rw [e, hx] at hy; cases hy
-    have hy2 : (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) y = none := by
-      simp only [A2.setE, upd_ne _ _ hyx, killThruV]; exact killHv_none hy _
-    have hx2 : (A2.setE (killThruV (.trunc i) Ex.ty Ex.path Γ) x Ex) x = some Ex := by simp [A2.setE]
+    have hy2 : (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) y = none := by
+      simp only [A2.setE, upd_ne _ _ hyx]; exact holdOn_none (killHv_none hy _)
+    have hx2 : (A2.setE (holdThru [] Ex.path (killThruV (.trunc i) Ex.ty Ex.path Γ)) x Ex) x = some Ex := by simp [A2.setE]
     have hnint : Ex.ty ≠ .int := by rw [hty]; simp
     exact NameWF.setE hn2 (fun Ex' h => by rw [hy2] at h; cases h)
       (fun Ex' h => by rw [hy2] at h; cases h)
       (fun _ _ => (hn2 x Ex hx2 hl (Or.inl hnint)).mono (fun dd hdd => by
         unfold Entry.vdeps; exact List.mem_append_right _ (compE_vdeps_sub Ex t dd hdd)))
+
+/-- AGORA-1174 (item 3): re-viewing a kept call's ghost at its result
+    holds nothing by name. -/
+theorem NameWF.kept {Γ1 : Ctx} {x sv : Var} {E : Entry} {u : Ty} {l : Bool} {y : Var}
+    (hn : NameWF (A2.setE Γ1 x E)) (hsvx : sv ≠ x) (hG : Γ1 sv = some { ghostE u y with live := l }) :
+    NameWF (upd (A2.setE Γ1 x E) sv (some (ghostE u x))) := by
+  have hG' : A2.setE Γ1 x E sv = some { ghostE u y with live := l } := by
+    simp [A2.setE, upd_ne _ _ hsvx, hG]
+  exact NameWF.setE (x := sv) hn (fun Ex h => by rw [hG'] at h; cases h; simp [ghostE])
+    (fun Ex h hnm => by rw [hG'] at h; cases h; simp [Entry.named, ghostE, Mode.ownSlot] at hnm)
+    (fun _ _ d hd b t hk => by simp [ghostE, Entry.vdeps, Mode.ownSlot] at hd; subst hd; cases hk)
 
 /-- Source code keeps what contexts hold by name valid. -/
 theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
@@ -897,6 +916,33 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
     rcases ho with rfl | ho
     · exact ih hs hw.names
     · exact ho.names
+  | @letk _ Γ Δ F x y z k Ey Ez H zs sw hks hx _ hy hys _ _ _ hH hsw _ _ ih =>
+    intro _ hn
+    exact (ih hks (hn.keep hx hys.names hH)).exitScope x
+  | @letki _ Γ Δ F x y k Ey a b hks hx _ hy hys _ _ hH _ _ ih =>
+    intro _ hn
+    exact (ih hks (hn.keep hx hys.names (by simpa using hH))).exitScope x
+  | @letks _ Γ Δ F x y z k Ey Ez u sw hks hx _ hy hys _ _ _ hH _ _ ih =>
+    intro _ hn
+    exact (ih hks (hn.keepSelf hx hy hys hH)).exitScope x
+  | @assignk _ Γ F x y z Ex Ey Ez H zs sw hx hxl _ _ _ _ _ hxn _ hy hys hz hzl hzk hH =>
+    intro _ hn
+    obtain ⟨_, _, hxys, hxH⟩ := assignk_ne hx hxl hxn hy hys hz hzl hzk
+    have := (unbind_of_exit hxn (hn.exitScope x)).keep (tz := Ty.kprod sw Ey.ty Ez.ty) (upd_same _ _ _)
+      (hys.unbind hxys).names (hH.unbind hxH)
+    rwa [keepCtx_unbind] at this
+  | @assignm _ Γ F x y Ex Ey hx hxl _ _ _ _ _ hxn _ hy hys hH =>
+    intro _ hn
+    obtain ⟨_, hxys, hxH⟩ := assignm_ne hx hxl hxn hy hys
+    have := (unbind_of_exit hxn (hn.exitScope x)).keep (tz := Ey.ty) (upd_same _ _ _)
+      (hys.unbind hxys).names (((show KeepH Γ [y] (Ey.held ++ []) by rw [List.append_nil]; exact hH).unbind hxH))
+    rwa [keepCtx_unbind] at this
+  | @letdk _ Γ Δ F x y z f k Ey Ez H zs Hz sw hks hx _ hy hys _ _ _ hH hsw _ _ _ _ _ _ ih =>
+    intro _ hn
+    exact (ih hks (hn.keep hx hys.names hH)).exitScope x
+  | @letak _ Γ Δ F x y k Ey t hks hx _ _ hys _ _ _ _ _ _ ih =>
+    intro _ hn
+    exact (ih hks (hn.arcKeep hx (hys.names y (by simp)))).exitScope x
   | @letv _ Γ Γ1 Δ F x r k E hks hx _ hr _ _ _ ih =>
     intro _ hn
     obtain ⟨hn1, hE, _⟩ := hr.names hn
@@ -930,6 +976,14 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
     have hx1 : Γ1 x = none := by
       have := (hc.domMode).1 x; rw [hx] at this; cases h : Γ1 x <;> simp_all
     exact (ih hks (NameWF.setE hn1 (fun Ex h => by rw [hx1] at h; cases h) (fun Ex h => by rw [hx1] at h; cases h) hE)).exitScope x
+  | @letcallk _ Γ Γ1 Δ F x f args k E j u sv hks hx _ hc hk _ _ _ ih =>
+    intro _ hn
+    obtain ⟨hn1, hE, _⟩ := hc.names hP hn
+    have hx1 : Γ1 x = none := by
+      have := (hc.domMode).1 x; rw [hx] at this; cases h : Γ1 x <;> simp_all
+    obtain ⟨l, hl⟩ := hc.kept_sv hk
+    exact (ih hks ((NameWF.setE hn1 (fun Ex h => by rw [hx1] at h; cases h) (fun Ex h => by rw [hx1] at h; cases h)
+      hE).kept hk.get.2.1 hl)).exitScope x
   | @letrec _ Γ Γ1 Δ F x f k E fn hks hx _ _ _ _ _ hc _ _ ih =>
     intro _ hn
     obtain ⟨hn1, hE, _⟩ := hc.names hP hn
@@ -943,7 +997,7 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
       have := (hcT.domMode).1 x; rw [hx] at this; cases h : Γ1 x <;> simp_all
     exact (ih hks (NameWF.setE hn1 (fun Ex h => by rw [hx1] at h; cases h) (fun Ex h => by rw [hx1] at h; cases h)
       (recvRes_named hE))).exitScope x
-  | @callcE _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig b hks hx _ _ _ _ _ _ _ _ _ _ _ _ _ hcT _ _ _ _ _ ih =>
+  | @callcE _ Γ Γ1 Δ F x c j zs k Ec E ms q σ sig b hks hx _ _ _ _ _ _ _ _ _ _ _ _ _ hcT _ _ _ _ _ _ ih =>
     intro _ hn
     obtain ⟨hn1, hE, _⟩ := hcT.names hP (hn.kill _ _ _)
     have hx1 : Γ1 x = none := by
@@ -951,7 +1005,7 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
       cases h : Γ1 x <;> simp_all
     exact (ih hks ((NameWF.setE hn1 (fun Ex h => by rw [hx1] at h; cases h)
       (fun Ex h => by rw [hx1] at h; cases h) hE).kill _ _ _)).exitScope x
-  | @unpair _ Γ Δ F y x z k E a b hks hy hl _ hty _ hx hz hxz _ _ _ _ _ _ _ _ _ ih =>
+  | @unpair _ Γ Δ F y x z k E a b hks hy hl _ hty _ hx hz hxz _ _ _ _ _ _ _ _ _ _ ih =>
     intro _ hn
     exact ((ih hks ((hn.unpair hy hl (unpair_ne_int hty) hx hz hxz).bindE2 hxz y)).exitScope z).exitScope x
   | @assign _ Γ Γ1 F x r Ex E hx _ hmodes hr hty hxd _ _ =>

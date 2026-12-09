@@ -3,9 +3,10 @@
 """The engine's diagnostics against the walk's goldens: the same place?
 
 Every compiler test whose golden (compiler/tests/outputs/<name>.txt) is a
-refusal (`COMPILE FAIL`) names where the walk refuses: its first
-`file:line:col: error:` line (a `should_fail_*` golden records none, so
-the line comes from running the compiler as the test runner does). The
+refusal (`COMPILE FAIL`) is compiled with the walk deciding
+(`nurlc --check --walk-decides`), whose first `file:line:col: error:`
+line names where the walk refuses (the goldens themselves record the
+default compile, where the engine decides, AGORA-877). The
 same file is compiled with the walk's ownership refusals left to the
 engine, which then reports what it finds:
 
@@ -200,10 +201,10 @@ def classify(name):
     if kind is None:
         return None
     src = "golden"
-    if kind == "reject" and not gfound:
-        rc, _, err = nurlc(["--check"], name)
+    if kind == "reject":
+        rc, _, err = nurlc(["--check", "--walk-decides"], name)
         gfound = diags(err)
-        src = "run"
+        src = "walk"
     gold = gfound[0][:3] if gfound else None
     rc, _, err = nurlc(["--emit-core", "--engine-decides"], name)
     found = diags(err)

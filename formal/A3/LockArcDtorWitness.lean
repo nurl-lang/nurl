@@ -258,11 +258,11 @@ theorem sig_dfnA_flags : ∀ v E, sigCtx dfnA v = some E → E.dtor = false ∧ 
   rcases v with _ | _ | v <;> simp [↓sigCtx_noRegion (fn := dfnA) (by decide), dfnA, paramE, resMode] at h <;> subst h <;> exact ⟨rfl, rfl⟩
 
 theorem dfnA_ok : FnOK P dfnA := by
-  refine ⟨rfl, by decide, by decide, rfl, by simp [dfnA], ?_, by simp [dfnA], by simp [dfnA], by simp [dfnA],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [dfnA], ?_, by simp [dfnA], by simp [dfnA], by simp [dfnA],
     by simp [dfnA], by simp [dfnA], ?_, _,
     assign_res (by simp [↓sigCtx_noRegion (fn := dfnA) (by decide), dfnA, R0, resMode]) ?_ sig_dfnA_flags, ?_, ?_, ?_⟩
   · intro pt hpt; simp [dfnA] at hpt; subst hpt
-    simp [DA, TA, Ty.ok, Ty.isStruct, Ty.holdsView, Ty.dtorFree, Ty.hasGuard]
+    simp [DA, TA, Ty.ok, Ty.isStruct, Ty.holdsView, Ty.dtorFree, Ty.hasGuard, Ty.hasFn]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [dfnA] at h⟩
     · simp [dfnA] at hi; subst hi; simp [dfnA] at hs
     · simp [dfnA] at hi; subst hi; simp [dfnA] at hb
@@ -281,11 +281,11 @@ theorem sig_ufnA_flags : ∀ v E, sigCtx ufnA v = some E → E.dtor = false ∧ 
   rcases v with _ | _ | v <;> simp [↓sigCtx_noRegion (fn := ufnA) (by decide), ufnA, paramE, resMode] at h <;> subst h <;> exact ⟨rfl, rfl⟩
 
 theorem ufnA_ok : FnOK P ufnA := by
-  refine ⟨rfl, by decide, by decide, rfl, by simp [ufnA], ?_, by simp [ufnA], by simp [ufnA], by simp [ufnA],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [ufnA], ?_, by simp [ufnA], by simp [ufnA], by simp [ufnA],
     by simp [ufnA], by simp [ufnA], ?_, _,
     assign_res (by simp [↓sigCtx_noRegion (fn := ufnA) (by decide), ufnA, R0, resMode]) ?_ sig_ufnA_flags, ?_, ?_, ?_⟩
   · intro pt hpt; simp [ufnA] at hpt; subst hpt
-    simp [DA, TA, Ty.ok, Ty.isStruct, Ty.owning, Ty.holdsView, Ty.dtorFree, Ty.hasGuard]
+    simp [DA, TA, Ty.ok, Ty.isStruct, Ty.owning, Ty.holdsView, Ty.dtorFree, Ty.hasGuard, Ty.hasFn]
   · refine ⟨fun i hi hs _ => ?_, fun i hi b hb _ => ?_, fun h => by simp [ufnA] at h⟩
     · simp [ufnA] at hi; subst hi; simp [ufnA] at hs
     · simp [ufnA] at hi; subst hi; simp [ufnA, Stmt.assigns]

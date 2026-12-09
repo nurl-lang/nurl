@@ -257,6 +257,7 @@ nurl_mutex_unlock	thread	starts, joins, schedules or synchronises threads and fi
 nurl_native_constant	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_native_sizeof	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_once_slot	mem	allocates, shares or releases memory of the process
+nurl_oom	panic	stops with an error: writes a message to standard error, then ends the process (out of memory)
 nurl_panic	panic	stops with an error: writes a message to standard error, then unwinds to a recover or ends the process
 nurl_panic_index	panic	stops with an error: writes a message to standard error, then unwinds to a recover or ends the process
 nurl_panic_last_msg	compute	computes on its arguments and memory the program owns; no effect outside the process

@@ -119,7 +119,7 @@ theorem assign_res {fn : Fn} {r : Var} (hc : sigCtx fn r = some R0)
     (DtorSafe.of_none (fun v E h => (hflags v E h).1) _ _ _) rfl
 
 theorem dfn_ok : FnOK P dfn := by
-  refine ⟨rfl, by decide, by decide, rfl, by simp [dfn], ?_, by simp [dfn], by simp [dfn], by simp [dfn],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [dfn], ?_, by simp [dfn], by simp [dfn], by simp [dfn],
     by simp [dfn], by simp [dfn], ?_, _,
     assign_res (by simp [↓sigCtx_noRegion (fn := dfn) (by decide), dfn, R0, resMode]) ?_ A2.ArcPanicWitness.sig_dfn_flags, ?_, ?_, ?_⟩
   · intro pt hpt; simp [dfn] at hpt; subst hpt; simp [DT, T, Ty.ok, Ty.isStruct]
@@ -143,7 +143,7 @@ theorem sig_ufn_flags : ∀ v E, sigCtx ufn v = some E → E.dtor = false ∧ E.
 /-- The closure's `FnOK`: its `inout` parameter, of a destructor type, is
     given no other value (`DtorParamsOK`) and is live at its end. -/
 theorem ufn_ok : FnOK P ufn := by
-  refine ⟨rfl, by decide, by decide, rfl, by simp [ufn], ?_, by simp [ufn], by simp [ufn], by simp [ufn],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [ufn], ?_, by simp [ufn], by simp [ufn], by simp [ufn],
     by simp [ufn], by simp [ufn], ?_, _,
     assign_res (by simp [↓sigCtx_noRegion (fn := ufn) (by decide), ufn, R0, resMode]) ?_ sig_ufn_flags, ?_, ?_, ?_⟩
   · intro pt hpt; simp [ufn] at hpt; subst hpt

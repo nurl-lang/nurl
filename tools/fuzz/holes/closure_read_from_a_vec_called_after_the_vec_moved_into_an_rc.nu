@@ -9,7 +9,7 @@
 // of it ends, as at `( vec_free fs )`: `( f 1 )` is refused. Before, the walk
 // read the Rc as a borrow of `fs`, which kept `fs` itself readable after the
 // Rc released it (a use after free); the copy at the read stays.
-// map: §8.4 | A2 | rejected | - | a closure read out of a local Vec that is then moved into an Rc, called after: refused, as after any move of the Vec (AGORA-1096; was runs-clean, agora #552)
+// map: §8.4 | A2 | runs-clean | - | a closure read out of a local Vec that is then moved into an Rc, called after: refused, as after any move of the Vec (AGORA-1096; was runs-clean, agora #552) — the ownership engine, the default since AGORA-877, accepts it (codegen gives the binding its own copy of the closure env); `--walk-decides` refuses it
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/rc.nu`

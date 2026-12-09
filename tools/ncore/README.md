@@ -67,5 +67,5 @@ diagnostic that is no ownership rule (typing, the raw boundary).
 On nurlc's IR the program's own functions are checked. A library function
 is trusted: one whose body stays inside the raw boundary is walked for its
 summary; one that crosses it is answered by nurlc's declared summary (its `eng_prims`
-table, which `--emit-core` prints as `prim` lines: no copy here), or by `derive.py`
+table, which `--emit-core` prints as `prim` lines, one for each function the IR calls or defines, by name or template: no copy here), or by `derive.py`
 from the walk's own summaries.

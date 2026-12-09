@@ -45,7 +45,7 @@ theorem HeapOK.set_none {m : Mem} (hh : HeapOK m) (x : Var) (o : Bool) :
     · exact h
   exact ⟨fun o' U h => hh.nodup o' U (hown o' U h),
     fun o1 o2 U1 U2 hne h1 h2 => hh.disj o1 o2 U1 U2 hne (hown o1 U1 h1) (hown o2 U2 h2),
-    fun o' U h => hh.alloc o' U (hown o' U h), fun o' U h => hh.self o' U (hown o' U h),
+    fun o' U h => hh.alloc o' U (hown o' U h),
     hh.blk.frame rfl (Nat.le_refl _) (fun _ _ => rfl) (fun o' U h i hi => hh.notPay (hown o' U h) hi),
     hh.views⟩
 
@@ -128,6 +128,7 @@ theorem MInv.addUnset {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x
     · simp only [setE, upd_ne _ _ hwx] at hw
       obtain ⟨Er, hEr, hro⟩ := hi.wf w Ew hw hlw hn r hr
       exact ⟨Er, by simp [setE, upd_ne _ _ (hroot r Er hEr), hEr], hro⟩
+  · exact noSelf_add hi.wf hi.noSelf hx (fun hl' => by rw [hl] at hl'; cases hl')
   · intro p Ep hp hmp
     by_cases hpx : p = x
     · subst hpx; simp only [setE, upd_same, Option.some.injEq] at hp; subst hp; exact absurd hmp hrb
@@ -179,8 +180,14 @@ theorem MInv.addUnset {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x
       exact (hi.shares w Ew sl T hw hsl0 hown' hT).of_blk rfl
   · intro k bl hk
     obtain ⟨h1, h2, h3, h4⟩ := hi.blocks k bl hk
-    exact ⟨h1, h2, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.of_blk rfl⟩, h4⟩
+    exact ⟨h1, h2.of_blk rfl, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.of_blk rfl⟩, h4⟩
   · exact hi.pkgFree_addNone hx
+  · intro w Ew T hw hT ho
+    by_cases hwx : w = x
+    · subst hwx; simp at hT
+    · simp only [setE, upd_ne _ _ hwx] at hw
+      rw [Mem.set_st, upd_ne _ _ hwx] at hT
+      exact hi.selfOwn w Ew T hw hT ho
 
 /-- A tree of an owning type is owned. -/
 theorem WFv.owns_owning {t : Ty} {v : Val} (hw : WFv t v) (ho : t.owning = true) : v.owns = true :=
@@ -201,6 +208,7 @@ def handCtx (Γ : Ctx) (c x : Var) (Ec : Entry) (te : Ty) (y : Var) (E0 : Entry)
 theorem hand_minv {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : RootbAnch Γ F)
     {c x : Var} {Ec : Entry} (hc : Γ c = some Ec) (hl : Ec.live = true) (hos : Ec.mode.ownSlot = true)
     (hcF : c ∉ F) (hcnh : NoHeld Γ c) (hny : NoPin Γ c) (hdc : DtorSafe Γ .replace false c)
+    (hof : OwnFree c Ec)
     {fs : List Nat} {te : Ty} {ms : List Nat} {q : Cross} {env : Val} (htc : Ec.ty.undtor = .fn ms q)
     (hslot : m.st c = some ⟨true, some (.pkg fs te ms env [])⟩) (hown : te.owning = true)
     (htok : te.ok = true) (hx : Γ x = none) (hxn : x < m.nv) {E0 : Entry} (hl0 : E0.live = false)
@@ -211,9 +219,9 @@ theorem hand_minv {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch : 
       (setE (kill .replace false c Γ) c { Ec with live := false, dtor := false }) F := by
   let m' : Mem := { m with nv := m.nv + 2 }
   have hi' : MInv m' Γ :=
-    hi.of_st rfl ⟨hi.heap.nodup, hi.heap.disj, hi.heap.alloc, hi.heap.self, hi.heap.blk, hi.heap.views⟩
+    hi.of_st rfl ⟨hi.heap.nodup, hi.heap.disj, hi.heap.alloc, hi.heap.blk, hi.heap.views⟩
       (by show m.nv ≤ m.nv + 2; omega)
-  obtain ⟨post, out⟩ := rhs_move' hi' hanch hc hl hos hcF hny (HeldSpared.of_none hcnh _ _) hslot hdc
+  obtain ⟨post, out⟩ := rhs_move' hi' hanch hc hl hos hcF hny (HeldSpared.of_none hcnh _ _) hslot hdc hof
   have hτ : Ec.ty ≠ .int := fun h => by rw [h] at htc; cases htc
   have hwP : WFv Ec.ty.undtor (.pkg fs te ms env []) := ((out.valOwn rfl).2.1).undtor
   rw [htc] at hwP
@@ -369,7 +377,7 @@ theorem EntryWeaker.killR {E E' : Entry} (hw : EntryWeaker E E') {e : Eff} {hb :
       rw [killE_live] at hl; simp only [Bool.and_eq_true] at hl
       exact hf hl.1 hn hb h,
     fun hn hb hhf => by
-      rw [killE_heldFresh] at hhf; rw [killE_ty] at hn; rw [killE_mode] at hb
+      rw [killE_heldFresh] at hhf; rw [killE_ty] at hn; rw [killE_mode, killE_dbind, killE_ty] at hb
       exact hg hn hb hhf⟩
   rw [killE_live] at h
   simp only [Bool.and_eq_true] at h
@@ -695,12 +703,13 @@ theorem outHeld_nil {Γ : Ctx} {fn : Fn} (h : fn.outHolds = []) (args : List Var
 /-- What `x := r` takes from the inner call's result: a move of an owned
     result, a copy of a lent one. -/
 theorem hand_res {Γr : Ctx} {F : List Var} {r : Var} {E' : Entry} (hr : Γr r = some E') (hl : E'.live = true)
-    (hrF : r ∉ F) (hpin : NoPin Γr r) (hds : DtorSafe Γr .replace false r) (hm : E'.mode = .own ∨ E'.mode = .bor) :
+    (hrF : r ∉ F) (hpin : NoPin Γr r) (hds : DtorSafe Γr .replace false r) (hm : E'.mode = .own ∨ E'.mode = .bor)
+    (hof : OwnFree r E') :
     ∃ Er Γ2, RhsT Γr F (.var r) Er Γ2 ∧ Er.mode = E'.mode ∧ Er.ty = E'.ty ∧ Er.live = true ∧
       Er.path ⊆ E'.path ∧ Er.held ⊆ E'.held ∧ Er.dtor = false ∧ Er.dbind = false ∧
       (Γ2 = setE (kill .replace false r Γr) r { E' with live := false, dtor := false } ∨ Γ2 = Γr) := by
   rcases hm with hm | hm
-  · exact ⟨_, _, RhsT.moveOwn hr hl (Or.inl hm) hrF hpin hds, hm.symm, rfl, rfl, List.nil_subset _,
+  · exact ⟨_, _, RhsT.moveOwn hr hl (Or.inl hm) hrF hpin hds hof, hm.symm, rfl, rfl, List.nil_subset _,
       List.Subset.refl _, rfl, rfl, Or.inl rfl⟩
   · refine ⟨_, _, RhsT.copyBor hr hl hm, rfl, rfl, hl, List.Subset.refl _, List.Subset.refl _, rfl, rfl, Or.inr rfl⟩
 
@@ -1263,6 +1272,35 @@ theorem callT_hand {P : Prog} {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
         simp only [List.getD_cons_succ] at hEa ⊢
         rw [hother _ h2 h3 h1] at hEa
         exact hds.2.2 (i + 1) hj1 b' (by rw [← hpar]; exact hb') Ea (by simpa using hEa)
+
+/-- AGORA-1159: a hand-over's call changes no argument a borrowed parameter
+    holds: an argument it changes is not lent out, and no borrowed
+    parameter holds it as a `Vec`'s anchor (`NoHeld`). -/
+theorem hand_anc {P : Prog} {Γ : Ctx} {F : List Var} {c : Var} {zs : List Var} {σ : Nat} {E : Entry}
+    {Γ1 : Ctx} (hanch : RootbAnch Γ F) (hcnh : NoHeld Γ c) (hzn : ∀ z ∈ zs, z ∉ F → NoHeld Γ z)
+    (hcT : CallT P (kill .replace false c Γ) F σ (c :: zs) E Γ1) :
+    ∀ fn, P[σ]? = some fn → ∀ q E0, kill .replace false c Γ q = some E0 → E0.mode = .rootb →
+      ∀ d ∈ E0.vdeps, d.kind.isName = false → ∀ i b t, fn.params[i]? = some (.inout b, t) →
+      (c :: zs).getD i 0 ≠ d.root := by
+  intro fn hf q E0 h0 hm0 d hd0 hnm i b t hp hv
+  obtain ⟨fn', hf', hlen, hargs, -⟩ := hcT
+  rw [hf] at hf'; cases hf'
+  have hb : d.kind.bound = .none := by
+    cases hk : d.kind <;> simp_all [Kind.bound, Kind.isName]
+  have hvl : i < fn.params.length := (List.getElem?_eq_some_iff.mp hp).1
+  have hpv : fn.params[i] = (.inout b, t) := (List.getElem?_eq_some_iff.mp hp).2
+  obtain ⟨Ea, hEa, _, hok, hmvs, _⟩ := hargs i hvl
+  have hnF := (hmvs (by rw [hpv]; rfl)).1
+  simp only [kill] at h0
+  obtain ⟨E1, h1, rfl⟩ := Option.map_eq_some_iff.mp h0
+  rw [killE_mode] at hm0
+  rw [killE_vdeps] at hd0
+  have hmem : (c :: zs).getD i 0 ∈ c :: zs := RSetup.getD_mem' (hlen ▸ hvl)
+  rcases hanch q E1 h1 hm0 d hd0 hb with hF | hH
+  · exact hnF (hv ▸ hF)
+  · rcases List.mem_cons.mp hmem with he | hz
+    · exact hcnh q E1 h1 hm0 d hd0 (hv.symm.trans he) hH
+    · exact hzn _ hz hnF q E1 h1 hm0 d hd0 hv.symm hH
 
 /-- **The hand-over's run-time form is typed** (A2-envhand): in the context
     the hand-over leaves, the environment's scope — the code's call on `y`
@@ -1850,6 +1888,7 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
   obtain ⟨Er, Γ2, hRhs, hErm, hErt, hErl, hErp, hErh, hErd, hErdb, hΓ2⟩ :=
     hand_res (Γr := Γr) (F := F) (by simp [Γr, setE]) rfl hrF (hfrr.noPin_fresh hi hΓr)
       (hfrr.dtorSafe (DtorSafe.of_fresh hi.wf hΓr _ _)) hE'm
+      (fun d hd _ he => by have := hE'r d (List.mem_append_right _ hd); rw [he, hΓr] at this; cases this)
   obtain ⟨Er2, hΓ2eq, hEr2m, hEr2d, hEr2db, hEr2R⟩ : ∃ Er2, Γ2 = setE (callPost Γh fn (m.nv :: zs)) (m.nv + 1) Er2 ∧
       Er2.mode = (callRes Γh fn (m.nv :: zs)).mode ∧ Er2.dtor = false ∧ Er2.dbind = false ∧ Rooted Γ Er2 := by
     rcases hΓ2 with h | h
@@ -1925,6 +1964,7 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
   have hpush : PushArg Γ3 F m.nv Ey1 te Ey1.held
       (setE (kill .replace false m.nv Γ3) m.nv { Ey1 with live := false, dtor := false }) :=
     PushArg.move hto hEy1o hyF (hfr3.noPin_fresh hi hΓy) (hfr3.dtorSafe (DtorSafe.of_fresh hi.wf hΓy _ _))
+      (fun d hd _ he => by have := (hHyR d hd).1; rw [he, hΓy] at this; cases this)
   have hpk : RhsT Γ3 F (.pack fs te ms m.nv [])
       ⟨.fn ms q, .own, true, [], Ey1.held ++ capDeps [], false, false, false, false⟩
       (setE (kill .replace false m.nv Γ3) m.nv { Ey1 with live := false, dtor := false }) :=
@@ -2009,7 +2049,11 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
       (fun d hd => by simpa [Ec1, Epk, capDeps] using hHyS (by simpa [Epk, capDeps, Ey1] using hd))
       (fun h => by simp [Epk] at h) (by simp [Ec1, Epk, hck, hdbc]) (fun h => by simp [Ec1, hck, hdtc] at h)
       (fun h => by simp [Epk] at h) (fun _ _ hb _ => by simp [Ec1, hck, hmo] at hb)
-      (fun _ hb _ => by simp [Ec1, hck, hmo] at hb)
+      (fun _ hb hhf => by
+        -- AGORA-1179: a receiver whose type holds views is not held-fresh after the call
+        rcases hb with hb | ⟨_, _, hv⟩
+        · simp [Ec1, hck, hmo] at hb
+        · simp only [Ec1, hck, htc] at hv hhf; simp [hv] at hhf)
   -- (AGORA-927: the parameters beside the receiver only end the source's package)
   obtain ⟨Esc, hEsc, hwEsc⟩ := callPostAux_weakR (Γ0 := kill .replace false c Γ) (fn := sig) (args := c :: zs)
     hEpkF ps zs 1 (setE (kill b (Ty.fn ms q).elem.holdsView c (kill .replace false c Γ)) c Ec1)
@@ -2047,7 +2091,10 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
   have hnsrc := (NameWF.setE hn1 (fun Ex h => by rw [hnone1 x hx] at h; cases h)
     (fun Ex h => by rw [hnone1 x hx] at h; cases h) hEn).kill .replace false c
   rw [hend]
-  refine ⟨fun v => ?_, hwsrc, hnsrc⟩
+  -- (AGORA-1159: the call keeps no binding reaching itself)
+  have hnsS := (noSelf_add hw1 (callPost_noSelf_of hP hcT0 hwk (hi.noSelf.kill _ _ _)
+    (hand_anc hanch hcnh hzn hcT0)) (hnone1 x hx) (fun _ _ => hEroots)).kill .replace false c
+  refine ⟨fun v => ?_, hwsrc, hnsrc, hnsS.newNoReach⟩
   by_cases hvX : v ∈ [x, m.nv, m.nv + 1, c]
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at hvX
     rcases hvX with hv | hv | hv | hv <;> rw [hv]
@@ -2226,6 +2273,7 @@ theorem handD_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Va
   obtain ⟨Er, Γ2, hRhs, hErm, hErt, hErl, hErp, hErh, hErd, hErdb, hΓ2⟩ :=
     hand_res (Γr := Γr) (F := F) (by simp [Γr, setE]) rfl hrF (hfrr.noPin_fresh hi hΓr)
       (hfrr.dtorSafe (DtorSafe.of_fresh hi.wf hΓr _ _)) hE'm
+      (fun d hd => by rw [hres] at hd; simp at hd)
   obtain ⟨Er2, hΓ2eq, hEr2m, hEr2d, hEr2db, hEr2R⟩ : ∃ Er2, Γ2 = setE (callPost Γh fn [m.nv]) (m.nv + 1) Er2 ∧
       Er2.mode = (callRes Γh fn [m.nv]).mode ∧ Er2.dtor = false ∧ Er2.dbind = false ∧ Rooted Γ Er2 := by
     rcases hΓ2 with h | h
@@ -2354,7 +2402,11 @@ theorem handD_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Va
   have hnsrc := (NameWF.setE hn1 (fun Ex h => by rw [hnone1 x hx] at h; cases h)
     (fun Ex h => by rw [hnone1 x hx] at h; cases h) hEn).kill .replace false c
   rw [hend]
-  refine ⟨fun v => ?_, hwsrc, hnsrc⟩
+  -- (AGORA-1159: the call keeps no binding reaching itself)
+  have hnsS := (noSelf_add hw1 (callPost_noSelf_of hP hcT0 hwk (hi.noSelf.kill _ _ _)
+    (hand_anc (zs := []) hanch hcnh (fun _ hz => by cases hz) hcT0)) (hnone1 x hx)
+    (fun _ _ => hEroots)).kill .replace false c
+  refine ⟨fun v => ?_, hwsrc, hnsrc, hnsS.newNoReach⟩
   by_cases hvX : v ∈ [x, m.nv, m.nv + 1, c]
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at hvX
     rcases hvX with hv | hv | hv | hv <;> rw [hv]
@@ -2563,11 +2615,11 @@ theorem handCaseD {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c 
     | some E0 => exact absurd (hi.nvSt m.nv (by rw [← hi.dom, h]; rfl)) (Nat.lt_irrefl _)
   -- the code
   have hfn : FnOK P fn0 := hP fn0 (List.mem_of_getElem? hf0)
-  obtain ⟨_, _, _, hrok, hrown, hpar, _⟩ := hfn
+  obtain ⟨_, _, _, hrok, _, hrown, hpar, _⟩ := hfn
   have hte := hpar (.sink, te0) (by rw [hps]; simp)
   have hto : te0.owning = true := hte.2.1 rfl
   -- the store
-  obtain ⟨hm1, _⟩ := hand_minv hi.toMInv (hi.leafAnch rfl) hc hlc hos hcF hcnh hny hdc htu hslot0 hto hte.1 hx hxn
+  obtain ⟨hm1, _⟩ := hand_minv hi.toMInv (hi.leafAnch rfl) hc hlc hos hcF hcnh hny hdc (fun d hd _ => absurd (show d ∈ Ec.vdeps by simp [Entry.vdeps, hos, hd]) (by rw [hvd]; simp)) htu hslot0 hto hte.1 hx hxn
     (E0 := callX fn0) rfl rfl rfl hrok (by simp only [callX, resMode]; split <;> simp)
     (fun h => hrown (by simpa [callX, resMode] using h)) rfl rfl
   have hmo' : (callX fn0).mode.ownSlot = fn0.resOwn := resMode_ownSlot fn0
@@ -2768,7 +2820,7 @@ theorem handProgress {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {x c : Var} {j : N
     (`hand_minv`), the run-time form typed (`hand_typed`), and every binding
     outside its new scopes kept. -/
 theorem handCase {P : Prog} (hP : ProgOK P) : HandCase P := by
-  intro ξ Γ Γ1 F x c j zs k Ec E ms q σ sig b Δ m m' s' hk hx hxF hc htu hcan hj hσ hsp0 hsl hsr hso hny hdc hcT
+  intro ξ Γ Γ1 F x c j zs k Ec E ms q σ sig b Δ m m' s' hk hx hxF hc htu hcan hj hσ hsp0 hsl hsr hso hny hdc hofc hcT
     hkT hpx hnrE hcd hi hst hnr Z hzz
   rcases hsp0 with ⟨ps, hsp, htc, _, hzb⟩ | ⟨hD1, hz, hD⟩
   rotate_left
@@ -2817,12 +2869,12 @@ theorem handCase {P : Prog} (hP : ProgOK P) : HandCase P := by
       | some E0 => exact absurd (hi.nvSt m.nv (by rw [← hi.dom, h]; rfl)) (Nat.lt_irrefl _)
     -- the code
     have hfn : FnOK P fn0 := hP fn0 (List.mem_of_getElem? hf0)
-    obtain ⟨_, _, _, hrok, hrown, hpar, _⟩ := hfn
+    obtain ⟨_, _, _, hrok, _, hrown, hpar, _⟩ := hfn
     have hte := hpar (.inout b, te0) (by rw [hps]; simp)
     have hto : te0.owning = true := hte.2.2 b rfl
     have hq : q.Fits te0 [] := pkg_fits hi.toMInv hc hlc (by rw [htc]; rfl) hslot0
     -- the store
-    obtain ⟨hm1, _⟩ := hand_minv hi.toMInv (hi.leafAnch rfl) hc hlc hos hcF hcnh hny hdc (by rw [htc]; rfl) hslot0 hto hte.1 hx hxn
+    obtain ⟨hm1, _⟩ := hand_minv hi.toMInv (hi.leafAnch rfl) hc hlc hos hcF hcnh hny hdc hofc (by rw [htc]; rfl) hslot0 hto hte.1 hx hxn
       (E0 := callX fn0) rfl rfl rfl hrok (by simp only [callX, resMode]; split <;> simp)
       (fun h => hrown (by simpa [callX, resMode] using h)) rfl rfl
     have hmo' : (callX fn0).mode.ownSlot = fn0.resOwn := resMode_ownSlot fn0

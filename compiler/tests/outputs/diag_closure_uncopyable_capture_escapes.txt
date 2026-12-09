@@ -1,9 +1,11 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_closure_uncopyable_capture_escapes.nu:23:5: error: this returns a closure — or a value holding one — that holds a copy of the handle of 'v', and 'v' is released when the function returns. 'v' has no Clone (a Vec of values with a Drop of their own, an option of one, a trait object, a closure), so nothing can give the closure a copy of its own: running it would read freed memory (agora #161). Share the value instead — bind it as an ( Rc T ) (rc_new) and capture that — or keep 'v' alive in a caller that outlives the closure.
+compiler/tests/diag_closure_uncopyable_capture_escapes.nu:23:5: error: the returned value holds a view of a value released before it. Hand back or store a value that owns its data (a copy — slice_to_vec, string_from — or the owner itself) in place of the returned value, or take 'v' as a parameter so the caller owns what is viewed.
     ^ @ H { f 0 }
     ^
-compiler/tests/diag_closure_uncopyable_capture_escapes.nu:30:5: error: 'out' is storage the caller holds (a parameter, or what one points into), and this stores into it a closure — or a value holding one — that holds a copy of the handle of 'w', which is released when this function returns. 'w' has no Clone (a Vec of values with a Drop of their own, an option of one, a trait object, a closure), so storing the closure cannot give it a copy of its own: the caller would run it on freed memory (agora #161). Share the value instead — bind it as an ( Rc T ) (rc_new) and capture that — or take 'w' as a parameter so the caller owns it.
+  note: what leaves here (handed back, or stored into what outlives this frame) still views a value of this frame, which is released on the way out (docs/MEMORY.md §2.8)
+compiler/tests/diag_closure_uncopyable_capture_escapes.nu:30:5: error: 'out' is the caller's, and goes back holding a view of 'w'. Store a value that owns its data into 'out' — a String (string_from) in a ( Vec String ) or a String field — or take 'w' as a parameter so the caller owns what is viewed.
     ( vec_push [( @ i )] out g )
     ^
-error: compilation aborted — 2 borrow-checker violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
+  note: storage the caller or the module holds outlives this call: a view stored there of a value this function releases dangles once it returns (docs/MEMORY.md §2.7)
+error: compilation aborted — 2 ownership violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

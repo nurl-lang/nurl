@@ -1,6 +1,7 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_mut_self_shadow_sunk.nu:19:5: error: 's' is a borrow (a vec_get result, a field read, a view of something another binding owns) and is released or handed over here as if it owned the value. The owner still holds and releases it. Take a copy that is yours where it is bound: ( mem_dup s ), or release the value through its owner — when that owner is a parameter of this function, declare the parameter 'sink' so the function owns it.
+compiler/tests/diag_mut_self_shadow_sunk.nu:19:5: error: 'eat' takes 's', which is a borrow of another binding's value. Hand 'eat' a copy that is yours, taken where 's' is bound: ( mem_dup s ), or hand over the owner itself — when that owner is a parameter of this function, declare the parameter 'sink' so the function owns it.
     { : ~ String s s ( eat s ) }
     ^
-error: compilation aborted — 1 borrow-checker violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
+  note: the callee takes over what it is handed (a 'sink', or a value it keeps), but this value is a borrow: its owner still holds it, and would release it a second time (docs/MEMORY.md §7.6)
+error: compilation aborted — 1 ownership violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

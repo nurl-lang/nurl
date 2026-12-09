@@ -130,7 +130,7 @@ theorem thru_ok : ThruOK G5 [] (.push 5) vi [⟨0, .inner⟩] := by
     fun p E hp hm d hd hr _ => by
       exfalso
       rcases p with _ | _ | _ | _ | _ | _ | _ | _ | p <;> simp [G5, G4, G3, A2.setE, upd, ctx] at hp <;> subst hp <;>
-        simp_all [Ep, Es, Ee, Et, intE, regionE, R0]⟩
+        simp_all [Ep, Es, Ee, Et, intE, regionE, R0], by own_free⟩
   simp [Edit.stored] at hy; subst hy; decide
 
 theorem edit_typed : StmtT P .none G5 [] (.edit false 4 (.push 5)) Δe := by
@@ -193,7 +193,7 @@ theorem g_ok : FnOK P g := by
   have hΔ0 : Δf 0 = some Ep :=
     keep_setE (by decide)
       (keep_kill (Δ3_keep (by simp [ctx]) Ep_nodeps (by decide) (by decide) (by decide)) Ep_nodeps _ _ _)
-  refine ⟨rfl, by decide, by decide, rfl, by simp [g], ?_, by simp [g], by simp [g], by simp [g], by simp [g],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [g], ?_, by simp [g], by simp [g], by simp [g], by simp [g],
     by simp [g], dtorParamsOK_of (by simp [g] <;> decide) (by simp [g]), Δf, body_typed,
     fun v E hE => ⟨(calm_Δf v E hE).2.1, (calm_Δf v E hE).2.2⟩,
     ⟨{ intE with mode := R0.mode }, by simp [Δf, A2.setE, g], rfl, rfl, by simp [R0, resMode, g],
@@ -330,7 +330,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
     (Γ1 := K6p) rfl (by simp [K6p, K6, K5, K4', K4, K3, K2', K2, K1, A2.setE, upd, A2.kill]) (by simp) hview
     hc.ofNone (((hL8.exitScope 8).exitScope 7).endOK _)
   -- `( vec_push src k )`: a number, so nothing moves and nothing ends
-  have hpk : A2.setE (A2.kill .realloc Ty.int.holdsView 5 K6p) 5 { Ev with held := Ev.held ++ ownHeld true .int [] }
+  have hpk : A2.setE (A2.kill .realloc Ty.int.holdsView 5 K6p) 5 { Ev with held := Ev.held ++ ownHeld true .int [], heldFresh := Ev.heldFresh && !Ty.int.holdsView }
       = K6p := by
     funext v
     rcases v with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | v <;>

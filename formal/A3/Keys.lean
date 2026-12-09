@@ -592,8 +592,10 @@ theorem view {C : Cfg} (h : CKeys C) {i : Nat} {t : Thread} (hi : C.ths[i]? = so
 
 /-- A root of the configuration names keys below `nid` only. -/
 theorem root {C : Cfg} (h : CKeys C) {v : Val} (hv : C.roots v) : KB C.nid v := by
-  rcases hv with ⟨j, t, hj, x, o, hx⟩ | ⟨g, hg⟩
-  · exact h.ths j t hj x o v hx
+  rcases hv with ⟨j, t, hj, x, sl, hx, hro⟩ | ⟨g, hg⟩
+  · rcases hro with rfl | ⟨w, d, o, l, rfl, rfl, _⟩
+    · exact h.ths j t hj x _ v hx
+    · exact .view
   · exact h.gl g v hg
 
 /-- A thread's step written back. -/

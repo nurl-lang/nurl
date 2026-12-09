@@ -22,9 +22,11 @@ A function's record (`FnEmb`) carries what the extractor decides and the term
 does not say: the drop flag per variable (`own`), the register an owned call
 result is made on (`rv`), each call's registers (`regs`, read off the graph's
 loads), the positions (`EAE`), the slots promised off at the entry (`z0`), the
-end and the registers (`R`). One boolean checks it against the term's body and
-graph `ix` (`FnEmb.ok`); `FnEmb.ok_sound` gives the body read off the term and
-its embedding.
+end and the registers (`R`). One boolean checks it against what a call of the
+term runs, its body inside its parameters' scopes (`fnRun`: a `sink`
+parameter's drop at the return is that scope's end), and graph `ix`
+(`FnEmb.ok`); `FnEmb.ok_sound` gives the body read off the term and its
+embedding.
 
 A certificate decides one `ok` per function with `decide +kernel` and states
 `Holds` through `FnEmb.ok_sound`. A record's positions carry each promise as
@@ -86,6 +88,21 @@ theorem retAtB_sound {cfg : D.CFG} {C : Nat × Nat} (h : retAtB cfg C = true) :
     exact ⟨b, hb, h.1.1, h.1.2, h.2⟩
   · cases h
 
+/-- A point alike to the end of a returning block is the end of a returning
+    block: nothing is left at the one, so nothing at the other, and alike
+    blocks agree on returning. An exit that lands at a copy of the end (an
+    early return, `EmbE.exit`) ends where a path does. -/
+theorem RetAt.atEq {cfg : D.CFG} {C C' : Nat × Nat} (h : RetAt cfg C) (he : AtEq cfg C C') :
+    RetAt cfg C' := by
+  rcases he with rfl | ⟨a, b, ha, hb, -, h2, h0, -, h4, h5⟩
+  · exact h
+  · obtain ⟨c, hc, -, hr, hl⟩ := h
+    rw [hc] at ha; cases ha
+    refine ⟨b, hb, h2, h0 ▸ hr, ?_⟩
+    rw [hl, List.drop_length] at h5
+    have := List.drop_eq_nil_iff.mp h5.symm
+    omega
+
 /-- What a certificate records of one function's embedding. -/
 structure FnEmb where
   /-- the journal compared -/
@@ -96,56 +113,307 @@ structure FnEmb where
   /-- the moves allowed per walk and per shadow -/
   n : Nat
   e : EAE
-  /-- the slots promised off at the entry -/
+  /-- the slots promised off where the body starts -/
   z0 : List D.Slot
   C : Nat × Nat
   KC : SZ
   /-- the registers -/
   R : List D.Slot
+  /-- the operations of the entry block ahead of the body: its parameters'
+      arrival (an `in` one's `lent p`, a `sink` one's `new r; copy p r;
+      off r`), none by default -/
+  k0 : Nat := 0
 deriving Repr
 
-/-- The checks of one function, against the body `body` of its term and graph
-    `ix`: the body is read (`SK.ofStmt`), embedded from the entry (`embBE`) to
-    a returning block's end (`retAtB`), ends with every slot that may differ a
-    register or off (`endB`), and the journal is compared or never
-    registered. -/
+/-- What a call of `fn` runs of it, in its own variables: its body inside its
+    parameters' scopes (`wrapParams`), so that a `sink` parameter's drop at
+    the return is the end of a scope the body is in, and an `in`
+    parameter's a borrow's. -/
+def fnRun (fn : Fn) : Stmt := wrapParams fn.params 0 0 fn.body
+
+/-- The first `k0` operations of the entry block, its parameters' arrival:
+    a walk of the graph from the entry, with `n` moves, whose run from the
+    entry state leaves each slot of `z0` off. -/
+def preB (cfg : D.CFG) (n k0 : Nat) (z0 : List D.Slot) : Bool :=
+  match cfg[0]? with
+  | none => false
+  | some b =>
+    wk cfg n (0, 0) (b.ops.take k0) (0, k0) &&
+      match runJOps (b.ops.take k0) D.JState.init with
+      | some st => z0.all (fun x => !st.fr.flg x)
+      | none => false
+
+/-- One parameter's arrival: `lent p` for an `in` one (`none`), its value
+    made in register `r` and moved in for a `sink` one (`some r`). -/
+def arrOps : Var × Option Var → List D.JOp
+  | (p, none) => [.lent p]
+  | (p, some r) => [.new r, .copy p r, .off r]
+
+/-- The parameters an arrival moves a value into. -/
+def sinksOf (as : List (Var × Option Var)) : List Var :=
+  as.filterMap (fun a => a.2.map (fun _ => a.1))
+
+theorem mem_sinksOf {as : List (Var × Option Var)} {p : Var} :
+    p ∈ sinksOf as ↔ ∃ r, (p, some r) ∈ as := by
+  simp only [sinksOf, List.mem_filterMap, Option.map_eq_some_iff]
+  constructor
+  · rintro ⟨⟨q, o⟩, h, r, ho, rfl⟩
+    cases ho; exact ⟨r, h⟩
+  · rintro ⟨r, h⟩
+    exact ⟨(p, some r), h, r, rfl, rfl⟩
+
+/-- The parameters' arrival read off the operations that open the entry
+    block: `lent p` per `in` parameter, `new r; copy p r; off r` per `sink`
+    one; `none` where they are anything else. -/
+def arrOf : List D.JOp → Option (List (Var × Option Var))
+  | [] => some []
+  | .lent p :: os => (arrOf os).map ((p, none) :: ·)
+  | .new r :: .copy p r' :: .off r'' :: os =>
+    if r' = r ∧ r'' = r then (arrOf os).map ((p, some r) :: ·) else none
+  | _ => none
+
+theorem arrOf_sound : ∀ {os : List D.JOp} {as : List (Var × Option Var)},
+    arrOf os = some as → as.flatMap arrOps = os
+  | [], as, h => by simp [arrOf] at h; subst h; rfl
+  | .lent p :: os, as, h => by
+    simp only [arrOf, Option.map_eq_some_iff] at h
+    obtain ⟨as', h', rfl⟩ := h
+    simp [arrOps, arrOf_sound h']
+  | .new r :: .copy p r' :: .off r'' :: os, as, h => by
+    simp only [arrOf] at h
+    split at h
+    · rename_i hr
+      obtain ⟨rfl, rfl⟩ := hr
+      simp only [Option.map_eq_some_iff] at h
+      obtain ⟨as', h', rfl⟩ := h
+      simp [arrOps, arrOf_sound h']
+    · cases h
+  | .new _ :: [], _, h | .new _ :: .new _ :: _, _, h | .new _ :: .put _ :: _, _, h
+  | .new _ :: .lent _ :: _, _, h | .new _ :: .clr _ :: _, _, h | .new _ :: .sink _ :: _, _, h
+  | .new _ :: .off _ :: _, _, h | .new _ :: .drop _ :: _, _, h
+  | .new _ :: .dropForce _ :: _, _, h | .new _ :: .read _ :: _, _, h
+  | .new _ :: .jpush _ _ :: _, _, h | .new _ :: .jforget _ :: _, _, h
+  | .new _ :: .panicPt :: _, _, h | .new _ :: .copy _ _ :: [], _, h
+  | .new _ :: .copy _ _ :: .new _ :: _, _, h | .new _ :: .copy _ _ :: .put _ :: _, _, h
+  | .new _ :: .copy _ _ :: .lent _ :: _, _, h | .new _ :: .copy _ _ :: .clr _ :: _, _, h
+  | .new _ :: .copy _ _ :: .sink _ :: _, _, h | .new _ :: .copy _ _ :: .copy _ _ :: _, _, h
+  | .new _ :: .copy _ _ :: .drop _ :: _, _, h | .new _ :: .copy _ _ :: .dropForce _ :: _, _, h
+  | .new _ :: .copy _ _ :: .read _ :: _, _, h | .new _ :: .copy _ _ :: .jpush _ _ :: _, _, h
+  | .new _ :: .copy _ _ :: .jforget _ :: _, _, h | .new _ :: .copy _ _ :: .panicPt :: _, _, h
+  | .put _ :: _, _, h | .clr _ :: _, _, h | .sink _ :: _, _, h | .copy _ _ :: _, _, h
+  | .off _ :: _, _, h | .drop _ :: _, _, h | .dropForce _ :: _, _, h | .read _ :: _, _, h
+  | .jpush _ _ :: _, _, h | .jforget _ :: _, _, h | .panicPt :: _, _, h => by
+    simp [arrOf] at h
+
+/-- No slot twice. -/
+def nodupB : List Var → Bool
+  | [] => true
+  | x :: xs => !xs.contains x && nodupB xs
+
+theorem nodupB_sound : ∀ {l : List Var}, nodupB l = true → l.Nodup
+  | [], _ => List.nodup_nil
+  | x :: xs, h => by
+    simp only [nodupB, Bool.and_eq_true, Bool.not_eq_true'] at h
+    refine List.nodup_cons.mpr ⟨fun hm => ?_, nodupB_sound h.2⟩
+    have := h.1
+    rw [List.contains_iff_mem.mpr hm] at this
+    cases this
+
+/-- AGORA-1199: what a call's start needs of a record, against the function's
+    parameters: the parameters moved in (`sinksOf as`) are exactly its `sink`
+    ones, which `own` drops; an `in` parameter is not owned; an `inout` one,
+    the caller's own slot, which the caller's frame holds over the call, is
+    none of the slots the body's frame must hold (`ov`, `SK.ovars`); the
+    result slot, owning and empty when the callee starts, has the own bit
+    `own` gives it, and is not owned where the journal is compared (that
+    start registers nothing). -/
+def startB (fn : Fn) (own : Var → Bool) (J : Bool) (ov : List Var)
+    (as : List (Var × Option Var)) : Bool :=
+  (sinksOf as).all (fun p => decide (p < fn.params.length)) &&
+    (List.range fn.params.length).all (fun i =>
+      match fn.params[i]? with
+      | some (.sink, _) => (sinksOf as).contains i && own i
+      | some (.inp, _) => !(sinksOf as).contains i && !own i
+      | some (.inout _, _) => !(sinksOf as).contains i && !ov.contains i
+      | none => true) &&
+    (!ov.contains fn.params.length || own fn.params.length == fn.resOwn) &&
+    (!J || !fn.resOwn)
+
+/-- The parameters' arrival, checked: the first `k0` operations of the
+    entry block read as one (`arrOf`), each parameter once and a slot the
+    body's frame holds (`vs`), each moved-in one's register a register (`R`),
+    no parameter moved in where the journal is compared (`J`): the run
+    theorem relates such a store to the arrival's state with the moved-in
+    parameters registered, which only an uncompared journal allows; and the
+    arrival agrees with the function's parameters (`startB`). -/
+def arrB (cfg : D.CFG) (k0 : Nat) (J : Bool) (vs R : List Var) (fn : Fn) (own : Var → Bool) :
+    Bool :=
+  match cfg[0]? with
+  | none => false
+  | some b =>
+    match arrOf (b.ops.take k0) with
+    | none => false
+    | some as =>
+      nodupB (as.map Prod.fst) &&
+        as.all (fun a => vs.contains a.1 &&
+          (match a.2 with
+           | some r => R.contains r
+           | none => true)) &&
+        (!J || (sinksOf as).isEmpty) && startB fn own J vs as
+
+theorem arrB_sound {cfg : D.CFG} {k0 : Nat} {J : Bool} {vs R : List Var} {fn : Fn}
+    {own : Var → Bool} (h : arrB cfg k0 J vs R fn own = true) :
+    ∃ b as, cfg[0]? = some b ∧ b.ops.take k0 = as.flatMap arrOps ∧ (as.map Prod.fst).Nodup ∧
+      (∀ a ∈ as, a.1 ∈ vs) ∧ (∀ a ∈ as, ∀ r, a.2 = some r → r ∈ R) ∧
+      (J = false ∨ sinksOf as = []) ∧ startB fn own J vs as = true := by
+  unfold arrB at h
+  split at h
+  · cases h
+  · rename_i b hb
+    split at h
+    · cases h
+    · rename_i as has
+      simp only [Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true',
+        List.isEmpty_iff] at h
+      obtain ⟨⟨⟨hn, ha⟩, hJ⟩, hst⟩ := h
+      refine ⟨b, as, hb, (arrOf_sound has).symm, nodupB_sound hn, fun a hm => ?_,
+        fun a hm r hr => ?_, hJ, hst⟩
+      · simpa using (ha a hm).1
+      · have := (ha a hm).2
+        rw [hr] at this
+        simpa using this
+
+/-- The checks of one function, against its term `fn` and graph `ix`: what a
+    call runs of it (`fnRun`) is read (`SK.ofStmt`), embedded from where its
+    parameters have arrived (`preB`, `embBE`) to a returning block's end
+    (`retAtB`), ends with every slot that may differ a register or off
+    (`endB`), and the journal is compared or never registered; its calls and
+    bindings are as `SK.Calls` asks (`SK.callsB`), each owned call result is
+    made on a register, and no register is a variable of the body. -/
 def FnEmb.ok (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.SlotMap) (ix : Nat)
-    (body : Stmt) : Bool :=
-  match SK.ofStmt (regsOf E.regs) body with
+    (fn : Fn) : Bool :=
+  match SK.ofStmt (regsOf E.regs) (fnRun fn) with
   | some s =>
-    embBE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) E.n s E.e (0, 0) ([], E.z0)
+    preB (embCfg cfgs maps ix) E.n E.k0 E.z0 &&
+      embBE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) E.n s E.e (0, E.k0) ([], E.z0)
         E.C E.KC &&
       retAtB (embCfg cfgs maps ix) E.C && endB E.R E.KC &&
-        (E.J || noJpushB (embCfg cfgs maps ix))
+        (E.J || noJpushB (embCfg cfgs maps ix)) &&
+      s.callsB P E.R (ownOf E.own) && E.rv.all (fun p => E.R.contains p.2) &&
+      s.vars.all (fun v => !E.R.contains v) &&
+      arrB (embCfg cfgs maps ix) E.k0 E.J (s.ovars P) E.R fn (ownOf E.own)
   | none => false
 
-/-- What one function's record states: the body read off its term, which is
-    that term with nothing in flight, embedded in graph `ix` from its entry to
-    a returning block's end (the boolean `stepsK_lowered` takes, and the
-    embedding it gives), its end and the journal as `stepsK_lowered` asks. -/
+theorem preB_sound {cfg : D.CFG} {n k0 : Nat} {z0 : List D.Slot} (h : preB cfg n k0 z0 = true) :
+    ∃ b st0, cfg[0]? = some b ∧ Walk cfg (0, 0) (b.ops.take k0) (0, k0) ∧
+      runJOps (b.ops.take k0) D.JState.init = some st0 ∧ Off z0 st0 := by
+  unfold preB at h
+  split at h
+  · cases h
+  · rename_i b hb
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨hw, h⟩ := h
+    split at h
+    · rename_i st hst
+      refine ⟨b, st, hb, wk_sound hw, hst, fun x hx => ?_⟩
+      have := List.all_eq_true.mp h x hx
+      simpa using this
+    · cases h
+
+/-- What one function's record states: the body read off what a call of its
+    term runs (`fnRun`), which is that with nothing in flight, embedded in
+    graph `ix` from where its parameters have arrived (the entry block's first
+    `k0` operations, a walk from the entry whose run leaves the slots
+    promised off there off) to a returning
+    block's end (the boolean `stepsK_lowered_at` takes, and the embedding it
+    gives), its end, the journal, its calls and bindings, and the registers of
+    owned call results as `stepsK_lowered_at` asks, apart from the body's
+    variables. -/
 def FnEmb.Holds (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.SlotMap) (ix : Nat)
-    (body : Stmt) : Prop :=
-  ∃ s, SK.ofStmt (regsOf E.regs) body = some s ∧ s.stmt = body ∧ s.noMid ∧
-    embBE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) E.n s E.e (0, 0) ([], E.z0)
+    (fn : Fn) : Prop :=
+  ∃ s, SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧ s.noMid ∧
+    (∃ b st0, (embCfg cfgs maps ix)[0]? = some b ∧
+      Walk (embCfg cfgs maps ix) (0, 0) (b.ops.take E.k0) (0, E.k0) ∧
+      runJOps (b.ops.take E.k0) D.JState.init = some st0 ∧ Off E.z0 st0) ∧
+    embBE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) E.n s E.e (0, E.k0) ([], E.z0)
       E.C E.KC = true ∧
-    EmbE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) [] s (0, 0) ([], E.z0) E.C E.KC ∧
+    EmbE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) [] s (0, E.k0) ([], E.z0) E.C E.KC ∧
     RetAt (embCfg cfgs maps ix) E.C ∧ endB E.R E.KC = true ∧
-    (E.J || noJpushB (embCfg cfgs maps ix)) = true
+    (E.J || noJpushB (embCfg cfgs maps ix)) = true ∧
+    s.callsB P E.R (ownOf E.own) = true ∧ (∀ x v, rvOf E.rv x = some v → v ∈ E.R) ∧
+    (∀ r ∈ E.R, r ∉ s.vars) ∧
+    (∃ b as, (embCfg cfgs maps ix)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps ∧
+      (as.map Prod.fst).Nodup ∧ (∀ a ∈ as, a.1 ∈ s.ovars P) ∧
+      (∀ a ∈ as, ∀ r, a.2 = some r → r ∈ E.R) ∧ (E.J = false ∨ sinksOf as = []) ∧
+      startB fn (ownOf E.own) E.J (s.ovars P) as = true)
 
 /-- **The record's check is sound.** -/
 theorem FnEmb.ok_sound {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
-    {ix : Nat} {body : Stmt} (h : E.ok P cfgs maps ix body = true) :
-    E.Holds P cfgs maps ix body := by
+    {ix : Nat} {fn : Fn} (h : E.ok P cfgs maps ix fn = true) :
+    E.Holds P cfgs maps ix fn := by
   unfold FnEmb.ok at h
   split at h
   · rename_i s hs
     simp only [Bool.and_eq_true] at h
-    obtain ⟨⟨⟨he, hret⟩, hend⟩, hJ⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hp, he⟩, hret⟩, hend⟩, hJ⟩, hc⟩, hrv⟩, hR⟩, ha⟩ := h
     obtain ⟨hst, hmid⟩ := SK.ofStmt_sound hs
-    exact ⟨s, hs, hst, hmid, he, embBE_sound he, retAtB_sound hret, hend, hJ⟩
+    refine ⟨s, hs, hst, hmid, preB_sound hp, he, embBE_sound he, retAtB_sound hret, hend, hJ, hc,
+      fun x v hx => ?_, fun r hr hv => ?_, arrB_sound ha⟩
+    rotate_left
+    · have := List.all_eq_true.mp hR r hv
+      simp [hr] at this
+    have hm : ∀ l : List (Var × Var), l.lookup x = some v → (x, v) ∈ l := by
+      intro l
+      induction l with
+      | nil => intro h; cases h
+      | cons p l ih =>
+        intro h
+        rcases p with ⟨a, b⟩
+        by_cases hxa : x = a
+        · subst hxa; simp [List.lookup] at h; simp [h]
+        · have : (x == a) = false := by simpa using hxa
+          simp [List.lookup, this] at h
+          exact List.mem_cons_of_mem _ (ih h)
+    simpa using List.all_eq_true.mp hrv _ (hm E.rv hx)
   · cases h
 
 /-! ## Checks -/
+
+/-- A function of a `sink` parameter (0) and an `in` one (1), for the checks below. -/
+private def sinkInFn : Fn :=
+  { params := [(.sink, .vec .int), (.inp, .int)], resTy := .int, resOwn := false, lends := [],
+    rholds := [], outHolds := [], body := .skip, nvars := 3 }
+
+/-- A function of one `inout` parameter, for the checks below. -/
+private def inoutFn : Fn :=
+  { params := [(.inout .replace, .vec .int)], resTy := .int, resOwn := false, lends := [],
+    rholds := [], outHolds := [], body := .skip, nvars := 2 }
+
+/-- The arrival check: a `sink` parameter moved in on a register, an `in`
+    one borrowed, accepted; a parameter arriving twice, or moved in where
+    the journal is compared, refused. -/
+example : arrB [⟨[.new 4, .copy 0 4, .off 4, .lent 1, .read 0], [], true⟩] 4 false [0, 1] [4]
+    (sinkInFn) (ownOf [0]) = true := by decide
+example : arrB [⟨[.lent 0, .lent 0], [], true⟩] 2 false [0] [] (sinkInFn) (ownOf []) = false := by
+  decide
+example : arrB [⟨[.new 4, .copy 0 4, .off 4], [], true⟩] 3 true [0] [4] (sinkInFn) (ownOf [0]) =
+    false := by decide
+/-- AGORA-1199: an arrival that moves the `in` parameter in, or leaves the
+    `sink` one out, or a `sink` one not dropped, refused. -/
+example : arrB [⟨[.new 4, .copy 1 4, .off 4, .lent 0], [], true⟩] 4 false [0, 1] [4]
+    (sinkInFn) (ownOf [1]) = false := by decide
+example : arrB [⟨[.lent 1], [], true⟩] 1 false [0, 1] [4] (sinkInFn) (ownOf [0]) = false := by
+  decide
+example : arrB [⟨[.new 4, .copy 0 4, .off 4, .lent 1], [], true⟩] 4 false [0, 1] [4]
+    (sinkInFn) (ownOf []) = false := by decide
+/-- ... and an `inout` parameter among the slots the frame holds. -/
+example : arrB [⟨[], [], true⟩] 0 false [0] [] (inoutFn) (ownOf []) = false := by decide
+example : arrB [⟨[], [], true⟩] 0 false [1] [] (inoutFn) (ownOf []) = true := by decide
+
+/-- A function with no parameters and the body `s`, for the checks below. -/
+private def bodyFn (s : Stmt) : Fn :=
+  { params := [], resTy := .int, resOwn := false, lends := [], rholds := [], outHolds := [],
+    body := s, nvars := 3 }
 
 /-- A whole function as nurl-cert emits it: `{ let x = 0; r = x; ^ }` on a
     graph of one block with no operation, through a map with no slot. The
@@ -159,7 +427,7 @@ example : FnEmb.ok
           (.seq (0, 0) (2, 2) (.assign []) (.exit [])))),
       z0 := [], C := (0, 0), KC := ([1], [1]), R := [] }
     [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
-    (.block (.letv 1 (.expr (.lit 0)) (.seq (.assign 2 (.var 1)) (.exit 0)))) = true := by
+    (bodyFn <| .block (.letv 1 (.expr (.lit 0)) (.seq (.assign 2 (.var 1)) (.exit 0)))) = true := by
   decide
 
 /-- The same record on a block that loops back to itself is refused: its
@@ -172,7 +440,7 @@ example : FnEmb.ok
           (.seq (0, 0) (2, 2) (.assign []) (.exit [])))),
       z0 := [], C := (0, 0), KC := ([1], [1]), R := [] }
     [] [⟨0, [⟨[], [0], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
-    (.block (.letv 1 (.expr (.lit 0)) (.seq (.assign 2 (.var 1)) (.exit 0)))) = false := by
+    (bodyFn <| .block (.letv 1 (.expr (.lit 0)) (.seq (.assign 2 (.var 1)) (.exit 0)))) = false := by
   decide
 
 /-- The same record with the end placed past the block's last operation is
@@ -184,7 +452,7 @@ example : FnEmb.ok
           (.seq (0, 0) (2, 2) (.assign []) (.exit [])))),
       z0 := [], C := (0, 1), KC := ([1], [1]), R := [] }
     [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
-    (.block (.letv 1 (.expr (.lit 0)) (.seq (.assign 2 (.var 1)) (.exit 0)))) = false := by
+    (bodyFn <| .block (.letv 1 (.expr (.lit 0)) (.seq (.assign 2 (.var 1)) (.exit 0)))) = false := by
   decide
 
 /-- A binding to a view of a vector's elements (`slice_from_vec`): `{ v = s[..];
@@ -197,11 +465,11 @@ example : FnEmb.ok
           (.seq (0, 0) (2, 2) (.assign []) (.exit [])))),
       z0 := [], C := (0, 0), KC := ([1], [1]), R := [] }
     [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
-    (.block (.letv 1 (.view 0) (.seq (.assign 2 (.expr (.lit 0))) (.exit 0)))) = true := by
+    (bodyFn <| .block (.letv 1 (.view 0) (.seq (.assign 2 (.expr (.lit 0))) (.exit 0)))) = true := by
   decide
 
-/-- A binding to a part of a view (`.sat`) is a form `SK.ofStmt` does not
-    read: the same record is refused. -/
+/-- A binding to an element of a view (`.sat`) is a lent binding too
+    (AGORA-1130): the same record is accepted. -/
 example : FnEmb.ok
     { J := false, own := [], rv := [], regs := [], n := 4,
       e := .block (.bind [] (0, 0) (2, 2)
@@ -209,7 +477,20 @@ example : FnEmb.ok
           (.seq (0, 0) (2, 2) (.assign []) (.exit [])))),
       z0 := [], C := (0, 0), KC := ([1], [1]), R := [] }
     [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
-    (.block (.letv 1 (.sat 0 (.lit 0)) (.seq (.assign 2 (.expr (.lit 0))) (.exit 0)))) =
+    (bodyFn <| .block (.letv 1 (.sat 0 (.lit 0)) (.seq (.assign 2 (.expr (.lit 0))) (.exit 0)))) =
+      true := by
+  decide
+
+/-- An element popped (`.pop`) moves out: a form `SK.ofStmt` does not read,
+    so the same record is refused. -/
+example : FnEmb.ok
+    { J := false, own := [], rv := [], regs := [], n := 4,
+      e := .block (.bind [] (0, 0) (2, 2)
+        (.scope (0, 0) (2, 2) []
+          (.seq (0, 0) (2, 2) (.assign []) (.exit [])))),
+      z0 := [], C := (0, 0), KC := ([1], [1]), R := [] }
+    [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
+    (bodyFn <| .block (.letv 1 (.pop 0) (.seq (.assign 2 (.expr (.lit 0))) (.exit 0)))) =
       false := by
   decide
 
@@ -222,7 +503,107 @@ example : FnEmb.ok
           (.seq (0, 1) (2, 2) (.assign []) (.exit [])))),
       z0 := [], C := (0, 0), KC := ([1], [1]), R := [] }
     [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
-    (.block (.letv 1 (.view 0) (.seq (.assign 2 (.expr (.lit 0))) (.exit 0)))) = false := by
+    (bodyFn <| .block (.letv 1 (.view 0) (.seq (.assign 2 (.expr (.lit 0))) (.exit 0)))) = false := by
+  decide
+
+/-- A `sink` parameter (`eat`, from the certify corpus: `@ eat sink (Vec i) v
+    → i { ^ (vec_len v) }`): the graph opens with its arrival, the value made
+    in register `4` and moved in (`new 4; copy 0 4; off 4`, `k0 := 3`), and
+    ends with its drop, the end of the parameter's scope (`dropForce 0`). The
+    body is embedded between the two. -/
+example : FnEmb.ok
+  { J := false, own := [0], rv := [], regs := [], n := 5,
+    e := (.scope (0, 6) (nat_lit 0x24, nat_lit 0x36) [.dropForce 0, .off 5] (.block (.seq (0, 6) (nat_lit 0x24, nat_lit 0x36) (.bind [.read 0, .copy 5 0, .read 5] (0, 6) (nat_lit 0x24, nat_lit 0x36) (.scope (0, 6) (nat_lit 0x24, nat_lit 0x36) [] (.assign []))) (.exit [])))),
+    z0 := D.Tie.ofMask (nat_lit 0x36), C := (0, 8), KC := (D.Tie.ofMask (nat_lit 0x25), D.Tie.ofMask (nat_lit 0x37)), R := D.Tie.ofMask (nat_lit 0x30), k0 := 3 }
+    [] [⟨3, [⟨[.new 1, .copy 0 1, .off 1, .read 0, .copy 2 0, .read 2, .dropForce 0, .off 2], [],
+      true⟩], [⟨[.empty, .empty, .empty], [], 0⟩]⟩] [⟨4, [0, 4, 5]⟩] 0
+    { params := [(.sink, (.vec .int))], resTy := .int, resOwn := false, lends := [], rholds := [],
+      outHolds := [], nvars := 4,
+      body := .block (.seq (.letv 2 (.expr (.len 0)) (.assign 1 (.expr .any))) (.exit 0)) } =
+      true := by
+  decide
+
+/-- The same record promising the parameter's slot off where the body starts
+    is refused: its arrival leaves the flag set (`preB`). -/
+example : FnEmb.ok
+  { J := false, own := [0], rv := [], regs := [], n := 5,
+    e := (.scope (0, 6) (nat_lit 0x24, nat_lit 0x36) [.dropForce 0, .off 5] (.block (.seq (0, 6) (nat_lit 0x24, nat_lit 0x36) (.bind [.read 0, .copy 5 0, .read 5] (0, 6) (nat_lit 0x24, nat_lit 0x36) (.scope (0, 6) (nat_lit 0x24, nat_lit 0x36) [] (.assign []))) (.exit [])))),
+    z0 := D.Tie.ofMask (nat_lit 0x37), C := (0, 8), KC := (D.Tie.ofMask (nat_lit 0x25), D.Tie.ofMask (nat_lit 0x37)), R := D.Tie.ofMask (nat_lit 0x30), k0 := 3 }
+    [] [⟨3, [⟨[.new 1, .copy 0 1, .off 1, .read 0, .copy 2 0, .read 2, .dropForce 0, .off 2], [],
+      true⟩], [⟨[.empty, .empty, .empty], [], 0⟩]⟩] [⟨4, [0, 4, 5]⟩] 0
+    { params := [(.sink, (.vec .int))], resTy := .int, resOwn := false, lends := [], rholds := [],
+      outHolds := [], nvars := 4,
+      body := .block (.seq (.letv 2 (.expr (.len 0)) (.assign 1 (.expr .any))) (.exit 0)) } =
+      false := by
+  decide
+
+
+/-- An early return (`@ f i n → i { ? < n 2 { ^ n } {} ^ 0 }`, AGORA-1130):
+    the compiler gives each return its own block, `1` and `3`, both with no
+    operation and no successor. The function's block ends at the first,
+    where the early exit lands; the last exit lands at the second, a point
+    the body ends at alike (`AtEq`), so its record is `.exitAt [] (3, 0)`. -/
+example : FnEmb.ok
+  { J := false, own := [], rv := [], regs := [], n := 5,
+    e := (.scope (1, 0) (nat_lit 0xc, nat_lit 0xf) [] (.block (.seq (3, 0) (nat_lit 0xc, nat_lit 0xf) (.bind [] (0, 0) (nat_lit 0x8, nat_lit 0xf) (.scope (3, 0) (nat_lit 0xc, nat_lit 0xf) [] (.bind [] (0, 0) (nat_lit 0xc, nat_lit 0xf) (.scope (3, 0) (nat_lit 0xc, nat_lit 0xf) [] (.seq (3, 0) (nat_lit 0xc, nat_lit 0xf) (.ite (1, 0) (3, 0) (.seq (1, 0) (nat_lit 0xc, nat_lit 0xf) (.assign []) (.exit [])) .skip) (.assign [])))))) (.exitAt [] (3, 0))))),
+    z0 := D.Tie.ofMask (nat_lit 0xf), C := (1, 0), KC := (D.Tie.ofMask (nat_lit 0xd), D.Tie.ofMask (nat_lit 0xf)), R := [] }
+    [] [⟨0, [⟨[], [1, 2], false⟩, ⟨[], [], true⟩, ⟨[], [3], false⟩, ⟨[], [], true⟩],
+      [⟨[], [], 0⟩, ⟨[], [], 0⟩, ⟨[], [], 0⟩, ⟨[], [], 0⟩]⟩] [⟨5, []⟩] 0
+    { params := [(.inp, .int)], resTy := .int, resOwn := false, lends := [], rholds := [],
+      outHolds := [], nvars := 5,
+      body := .block (.seq (.letv 3 (.expr (.add .any (.lt (.add (.add (.lit 0) (.var 0)) .any) (.lit 0))))
+        (.letv 2 (.expr .any) (.seq (.ite .any (.seq (.assign 1 (.expr (.var 0))) (.exit 0)) .skip)
+          (.assign 1 (.expr .any))))) (.exit 0)) } =
+      true := by
+  decide
+
+/-- The same record with the last exit landing at block `2`, which goes on
+    to block `3`, is refused: a block with a successor is not an end. -/
+example : FnEmb.ok
+  { J := false, own := [], rv := [], regs := [], n := 5,
+    e := (.scope (1, 0) (nat_lit 0xc, nat_lit 0xf) [] (.block (.seq (3, 0) (nat_lit 0xc, nat_lit 0xf) (.bind [] (0, 0) (nat_lit 0x8, nat_lit 0xf) (.scope (3, 0) (nat_lit 0xc, nat_lit 0xf) [] (.bind [] (0, 0) (nat_lit 0xc, nat_lit 0xf) (.scope (3, 0) (nat_lit 0xc, nat_lit 0xf) [] (.seq (3, 0) (nat_lit 0xc, nat_lit 0xf) (.ite (1, 0) (3, 0) (.seq (1, 0) (nat_lit 0xc, nat_lit 0xf) (.assign []) (.exit [])) .skip) (.assign [])))))) (.exitAt [] (2, 0))))),
+    z0 := D.Tie.ofMask (nat_lit 0xf), C := (1, 0), KC := (D.Tie.ofMask (nat_lit 0xd), D.Tie.ofMask (nat_lit 0xf)), R := [] }
+    [] [⟨0, [⟨[], [1, 2], false⟩, ⟨[], [], true⟩, ⟨[], [3], false⟩, ⟨[], [], true⟩],
+      [⟨[], [], 0⟩, ⟨[], [], 0⟩, ⟨[], [], 0⟩, ⟨[], [], 0⟩]⟩] [⟨5, []⟩] 0
+    { params := [(.inp, .int)], resTy := .int, resOwn := false, lends := [], rholds := [],
+      outHolds := [], nvars := 5,
+      body := .block (.seq (.letv 3 (.expr (.add .any (.lt (.add (.add (.lit 0) (.var 0)) .any) (.lit 0))))
+        (.letv 2 (.expr .any) (.seq (.ite .any (.seq (.assign 1 (.expr (.var 0))) (.exit 0)) .skip)
+          (.assign 1 (.expr .any))))) (.exit 0)) } =
+      false := by
+  decide
+
+/-- A bounds check inside a call (AGORA-1130): nurlc's `vec_put` checks its
+    index and panics past the end, and A2 reads it as a branch whose second
+    arm panics. The graph has no branch for it: no run that ends normally or
+    takes an exit goes through a panic. So its first arm is placed from where
+    the branch starts (`.iteP`), inside the one block. -/
+example : FnEmb.ok
+  { J := false, own := [], rv := [], regs := [], n := 5,
+    e := (.scope (0, 0) (nat_lit 0xc, nat_lit 0xf) [] (.block (.seq (0, 0) (nat_lit 0xc, nat_lit 0xf) (.bind [] (0, 0) (nat_lit 0x8, nat_lit 0xf) (.scope (0, 0) (nat_lit 0xc, nat_lit 0xf) [] (.bind [] (0, 0) (nat_lit 0xc, nat_lit 0xf) (.scope (0, 0) (nat_lit 0xc, nat_lit 0xf) [] (.seq (0, 0) (nat_lit 0xc, nat_lit 0xf) (.iteP (.assign [])) (.assign [])))))) (.exit [])))),
+    z0 := D.Tie.ofMask (nat_lit 0xf), C := (0, 0), KC := (D.Tie.ofMask (nat_lit 0xd), D.Tie.ofMask (nat_lit 0xf)), R := [] }
+    [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨5, []⟩] 0
+    { params := [(.inp, .int)], resTy := .int, resOwn := false, lends := [], rholds := [],
+      outHolds := [], nvars := 5,
+      body := .block (.seq (.letv 3 (.expr (.var 0))
+        (.letv 2 (.expr .any) (.seq (.ite .any (.assign 1 (.expr (.var 0))) .panic)
+          (.assign 1 (.expr .any))))) (.exit 0)) } =
+      true := by
+  decide
+
+/-- The same record for a branch whose second arm goes on (`.skip`) is
+    refused: that arm needs its own way through the graph. -/
+example : FnEmb.ok
+  { J := false, own := [], rv := [], regs := [], n := 5,
+    e := (.scope (0, 0) (nat_lit 0xc, nat_lit 0xf) [] (.block (.seq (0, 0) (nat_lit 0xc, nat_lit 0xf) (.bind [] (0, 0) (nat_lit 0x8, nat_lit 0xf) (.scope (0, 0) (nat_lit 0xc, nat_lit 0xf) [] (.bind [] (0, 0) (nat_lit 0xc, nat_lit 0xf) (.scope (0, 0) (nat_lit 0xc, nat_lit 0xf) [] (.seq (0, 0) (nat_lit 0xc, nat_lit 0xf) (.iteP (.assign [])) (.assign [])))))) (.exit [])))),
+    z0 := D.Tie.ofMask (nat_lit 0xf), C := (0, 0), KC := (D.Tie.ofMask (nat_lit 0xd), D.Tie.ofMask (nat_lit 0xf)), R := [] }
+    [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨5, []⟩] 0
+    { params := [(.inp, .int)], resTy := .int, resOwn := false, lends := [], rholds := [],
+      outHolds := [], nvars := 5,
+      body := .block (.seq (.letv 3 (.expr (.var 0))
+        (.letv 2 (.expr .any) (.seq (.ite .any (.assign 1 (.expr (.var 0))) .skip)
+          (.assign 1 (.expr .any))))) (.exit 0)) } =
+      false := by
   decide
 
 end D.Tie

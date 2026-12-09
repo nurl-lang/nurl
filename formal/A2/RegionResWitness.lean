@@ -88,7 +88,7 @@ theorem noPin_sig (y : Var) : NoPin (sigCtx idv) y := fun p E hp hm =>
 
 theorem body_typed : StmtT P .none (sigCtx idv) [] idv.body D1 :=
   StmtT.assign (Ex := R1) (E := Er) (by rw [sig_eq]; rfl) (by simp) (Or.inl ⟨rfl, rfl⟩)
-    (RhsT.moveOwn (by rw [sig_eq]; rfl) rfl (Or.inl rfl) List.not_mem_nil (noPin_sig 0)
+    (RhsT.moveOwn (hof := fun d hd hk => by simp [E0] at hd; subst hd; cases hk) (by rw [sig_eq]; rfl) rfl (Or.inl rfl) List.not_mem_nil (noPin_sig 0)
       (DtorSafe.of_none (fun v E h => (sig_flags v E h).1) _ _ _))
     rfl (by simp [Er, E0, roots, Entry.vdeps, Mode.ownSlot]) rfl
     (noPin_sig 1) (DtorSafe.of_none G1_dtor _ _ _) rfl
@@ -102,7 +102,7 @@ theorem res_region : ∀ d ∈ Er.held, isRegionIdx idv d.root = true := by
 /-- **`idv` is well-typed**: its result holds views of its `sink`
     parameter's region. -/
 theorem idv_ok : FnOK P idv := by
-  refine ⟨rfl, by decide, by decide, rfl, fun _ => rfl, ?_, by simp [idv],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, fun _ => rfl, ?_, by simp [idv],
     by simp [idv], by simp [idv], by simp [idv], by simp [idv],
     dtorParamsOK_of (by simp [idv, vsi, Ty.holdsDtor]) (by simp [idv, vsi, Ty.holdsDtor]), _,
     body_typed, ?_, ⟨{ Er with mode := R1.mode }, rfl, rfl, rfl, rfl, by simp [Er],
@@ -183,6 +183,14 @@ theorem move_res {Q : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : List Var} {d : Dep}
     | copyBor hy hl => have := h0 _ hy hl; exact this
     | moveUp hy hl => have := h0 _ hy hl; exact this
     | copyUp hy hl => have := h0 _ hy hl; exact this
+  | assignm _ _ _ _ _ _ _ _ _ hy hys _ =>
+    cases hst
+    intro h0 E hE _
+    obtain ⟨Ey', hy', hyl, _⟩ := hys _ (List.mem_singleton_self _)
+    rw [hy] at hy'; cases hy'
+    simp only [keepCtx, setE, upd, ↓reduceIte, Option.some.injEq] at hE
+    subst hE
+    simpa [keepE] using h0 _ hy hyl
   | sub hw _ hΔ ih =>
     intro h0
     rcases hΔ with rfl | hΔ
@@ -223,7 +231,7 @@ theorem view_res {Q : Prog} {ξ : Exits} {Γ Δ : Ctx} {F : List Var}
     `FnOK0`, its result's view of the region being of no lendable
     parameter. -/
 theorem idv_not_ok0 (rs : List (Nat × Kind)) : ¬ FnOK0 P { idv with rholds := rs } := by
-  rintro ⟨_, _, _, _, _, _, _, hrs, _, _, _, _, Δ, hb, _, ⟨E, hE, hl, _, _, _, hh, _⟩, _⟩
+  rintro ⟨_, _, _, _, _, _, _, _, hrs, _, _, _, _, Δ, hb, _, ⟨E, hE, hl, _, _, _, hh, _⟩, _⟩
   have hsig : sigCtx { idv with rholds := rs } = sigCtx idv := rfl
   rw [hsig] at hb
   have hd := move_res hb (d := ⟨2, .self⟩) (by decide) (fun E' hE' _ => by
@@ -278,7 +286,7 @@ theorem vat_body_typed : StmtT P .none (sigCtx vat) [] vat.body D2 := by
     lendable parameter (`lends`), and the view is of none. -/
 theorem vat_ok : FnOK P vat := by
   have hro : vat.resOwn = false := rfl
-  refine ⟨rfl, by decide, by decide, rfl, fun h => absurd h (by rw [hro]; simp), ?_, by simp [vat],
+  refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, fun h => absurd h (by rw [hro]; simp), ?_, by simp [vat],
     by simp [vat], by simp [vat], by simp [vat], by simp [vat],
     dtorParamsOK_of (by simp [vat, vsi, Ty.holdsDtor]) (fun h => absurd h (by rw [hro]; simp)), _,
     vat_body_typed, ?_, ⟨Ea, rfl, rfl, rfl, rfl, ?_, ?_, fun h => absurd h (by rw [hro]; simp)⟩,
@@ -355,7 +363,7 @@ def vw (ls rs : List (Nat × Kind)) : Fn where
     not well-typed under any summary**: the view is of no lendable
     parameter, and the region is not what it views. -/
 theorem vw_not_ok (ls rs : List (Nat × Kind)) : ¬ FnOK P (vw ls rs) := by
-  rintro ⟨_, _, _, _, _, _, hls, _, _, _, _, _, Δ, hb, _, ⟨E, hE, hl, _, _, hp, _, _⟩, _⟩
+  rintro ⟨_, _, _, _, _, _, _, hls, _, _, _, _, _, Δ, hb, _, ⟨E, hE, hl, _, _, hp, _, _⟩, _⟩
   obtain ⟨_, k, hk⟩ := view_res hb (fun E' hE' _ => by
     simp [sigCtx, regionP, regioned, paramE, vw, Ty.holdsView] at hE'; subst hE'; rfl) E hE hl
   rcases hp _ hk with hr | hr
@@ -416,7 +424,8 @@ theorem fst_trunc_ok : ThruOK (sigCtx ftr) [] (.trunc (.lit 0)) (.vec .int) (pro
     List.mem_singleton] at hd
   subst hd
   refine ⟨List.not_mem_nil, fun y hy => (by simp [Edit.stored] at hy), Ep, ftr_sig0, rfl, Or.inl rfl,
-    DtorSafe.of_none (fun v E h => ?_) _ _ _, (by decide), HeldOK.of_noRootb (fun v E h hm => ?_) _ _⟩
+    DtorSafe.of_none (fun v E h => ?_) _ _ _, (by decide), HeldOK.of_noRootb (fun v E h hm => ?_) _ _,
+    by own_free⟩
   · rcases v with _ | _ | _ | v <;>
       simp [sigCtx, isRegionIdx, regionP, regioned, paramE, ftr, pvt, vsi, Ty.holdsView, Ty.hasFn, resMode] at h <;>
       subst h <;> rfl

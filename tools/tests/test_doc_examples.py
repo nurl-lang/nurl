@@ -139,7 +139,8 @@ class EndToEndTest(unittest.TestCase):
         self.assertRegex(r.stdout, r'\.md:4:\d+: error: unknown generic type')
 
     def test_expected_error_matches(self):
-        r = self.run_on('```nurl expect-error="use of moved value \'v\'"\n' + self.MOVED + '```\n')
+        # (the ownership engine's wording: it decides by default)
+        r = self.run_on('```nurl expect-error="\'v\' is used after it was moved"\n' + self.MOVED + '```\n')
         self.assertEqual(r.returncode, 0, r.stdout)
 
     def test_expected_error_with_the_wrong_class_fails(self):
@@ -148,7 +149,7 @@ class EndToEndTest(unittest.TestCase):
         self.assertIn('an error the annotation does not expect', r.stdout)
 
     def test_expected_error_that_compiles_fails(self):
-        r = self.run_on('```nurl expect-error="use of moved value"\n: i n 1\n```\n')
+        r = self.run_on('```nurl expect-error="is used after it was moved"\n: i n 1\n```\n')
         self.assertEqual(r.returncode, 1)
         self.assertIn('expected a compile error, but the block compiled', r.stdout)
 

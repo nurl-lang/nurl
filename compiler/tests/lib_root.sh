@@ -99,14 +99,24 @@ else
 fi
 
 # 5. The package's stdlib/ is not trusted: with core/vec.nu there, its
-#    raw memory used to compile as the library's.
+#    raw memory used to compile as the library's. The default compile
+#    builds the core IR, which stops first at the file's name (as in 6:
+#    it would read as library code there); the walk alone
+#    (`--walk-decides`) reaches the raw read and refuses it.
 printf '$ `../stdlib/raw.nu`\n@ main → i { ^ ( peek ) }\n' > "$P/src/raw.nu"
 if nc raw src/raw.nu; then
     bad "the package's stdlib/ is not trusted: raw memory refused" "compiled"
-elif grep -qi 'unsafe' "$WORK/raw.err"; then
+elif grep -qi 'unsafe' "$WORK/raw.err" || grep -q 'is not a file of the selected library' "$WORK/raw.err"; then
     ok "the package's stdlib/ is not trusted: raw memory refused"
 else
     bad "the package's stdlib/ is not trusted: raw memory refused" "$(head -1 "$WORK/raw.err")"
+fi
+if nc raww --walk-decides src/raw.nu; then
+    bad "--walk-decides: the package's stdlib/ is not trusted: raw memory refused" "compiled"
+elif grep -qi 'unsafe' "$WORK/raww.err"; then
+    ok "--walk-decides: the package's stdlib/ is not trusted: raw memory refused"
+else
+    bad "--walk-decides: the package's stdlib/ is not trusted: raw memory refused" "$(head -1 "$WORK/raww.err")"
 fi
 
 # 6. Nor named as the library where a compile names its files: such a
@@ -192,6 +202,20 @@ if [ "$WIN" = 1 ]; then
     nc bs src/bs.nu && ! poisoned bs && ok "stdlib\\core\\string.nu (Windows): the library's" \
         || bad "stdlib\\core\\string.nu (Windows): the library's" "$(head -2 "$WORK/bs.err")"
 fi
+
+# 12. The ownership engine knows the library's functions by the name the
+#     core IR gives their file (`stdlib/…`), not by opening it: from a
+#     package's root that name is no path to the library, and the engine
+#     reading raw bodies (--engine-rawwalk) took the library's own for the
+#     program's - a write guard's handle read as ended at the first push
+#     through it (AGORA-869).
+Q="$WORK/plain"
+mkdir -p "$Q/src"
+cp "$ROOT/tools/fuzz/holes/write_guard_payload_field_grown_twice_through_a_handle_runs_clean.nu" "$Q/src/wal.nu"
+(cd "$Q" && NURL_STDLIB="$LIB" "$NURLC" --engine-rawwalk src/wal.nu) > /dev/null 2> "$WORK/rw.err"
+[ $? -eq 0 ] && ! grep -q 'error' "$WORK/rw.err" \
+    && ok "--engine-rawwalk from a package's root: the library's functions are its" \
+    || bad "--engine-rawwalk from a package's root: the library's functions are its" "$(grep -m1 error "$WORK/rw.err")"
 
 if [ "$fails" -eq 0 ]; then echo "lib_root: all assertions hold"; exit 0; fi
 echo "lib_root: $fails assertion(s) FAILED"; exit 1

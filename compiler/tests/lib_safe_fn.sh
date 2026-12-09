@@ -139,7 +139,7 @@ T="a safe library function returning a view of a released value"
 rc=$?
 if [ $rc -eq 0 ]; then
     bad "$T" "accepted"
-elif grep -q "zz_lib_safe_fn.nu:17:.*this returns a view of 'v'" "$WORK/bad.err"; then
+elif grep -q "zz_lib_safe_fn.nu:17:.*the returned value views a value that is released before it leaves" "$WORK/bad.err"; then
     ok "$T"
 else
     bad "$T" "refused, but not by the return-view rule at line 17: $(head -c 400 "$WORK/bad.err")"
