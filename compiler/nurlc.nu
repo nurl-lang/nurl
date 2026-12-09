@@ -127692,8 +127692,8 @@ unsafe @ __dce_print_range i from i to → v {
 
 // Is sl an alloca of the function, defined ahead of the loop, that is
 // only ever loaded from and stored to (never handed on, its address
-// never stored)? (A drop, `__dropif_T(i1 c, ptr %S)`, reads and clears the
-// slot and keeps no pointer to it.)
+// never stored)? (A drop, `__dropif_T(i1 c, ptr %S)`, loads the slot and
+// drops the value; it stores nothing to the slot and keeps no pointer to it.)
 @ __rv_slot_ok s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv s sl → b {
     : i e ( __rv_nx_find fv nx sl )
     ? < e 0 { ^ F } {}

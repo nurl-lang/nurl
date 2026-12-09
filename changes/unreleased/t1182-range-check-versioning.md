@@ -5,8 +5,9 @@
   steps its counter by one and reads or writes `( vec_at v + i c )` or
   `( vec_put_loc v + i c … )` gets a second copy. One guard block before
   the loop compares the counter's start and the bound with the Vec's
-  length once. If they fit, the copy runs, and each access in it carries
-  the fact `index < length` for LLVM in place of its check. If they do
+  length once. If they fit, the copy runs, and ahead of each access's own
+  check it states `index < length` for LLVM, which then removes that check
+  as redundant wherever it can prove the length unchanged. If they do
   not fit (a Vec too short for the loop's range at entry, a bound past
   the end, values near the edge of i64), the original loop runs with
   every check intact, so an out-of-range index still panics with the
