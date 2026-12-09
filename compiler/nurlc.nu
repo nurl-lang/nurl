@@ -33015,7 +33015,7 @@ unsafe @ gen_ident i lex i syms i cg → s {
     ( nurl_print `, label %` ) ( nurl_print fail )
     ( nurl_print `, label %` ) ( nurl_print ok ) ( nurl_print `\n` )
     ( emit ( nurl_str_cat fail `:` ) )
-    ( __mb_slice_tmp_drop cg tmpfl sty sv )
+    ( __mb_slice_tmp_drop syms cg tmpfl sty sv )
     : s what ( emit_deferred_cstr cg `slice length` )
     : s where ( emit_deferred_cstr cg at )
     // (an unsigned index is reported as its type reads it: a u64 of
@@ -62455,23 +62455,33 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 // slice's element at an index binding (`. xs k`): it is checked against
 // the slice's length and panics past it (AGORA-1189); its `ptr` and
 // `length` are reads. Not an index written as an expression (`. p ( g )`).
-// Not a name whose value's drop may run code of the program's own
-// (__drop_runs_code): a borrowed one is copied in, and the copy of a
-// library handle runs the library's own `clone`, code that may panic (the
-// clone graph runs no other code, and running out of memory aborts) —
-// review of github#2697.
+// Not a name, nor a field read, whose value's drop may run code of the
+// program's own (__drop_runs_code): a borrowed one is copied in, and the
+// copy of a handle runs the handle's own `_clone`, code of the program or
+// a package that may panic (the clone graph runs no other code, and
+// running out of memory aborts) — review of github#2697.
 @ __agg_field_quiet i lex i syms i tt → b {
     ? ( is_ident_tok tt ) { ^ ! ( __drop_runs_code ( nurl_llty ( nurl_sym_get syms ( nurl_lex_val lex ) ) ) ) } {}
     ? | == tt TT_INT == tt TT_BOOL { ^ T } {}
     ? | != tt TT_DOT ! ( is_ident_tok ( nurl_lex_peek_type lex ) ) { ^ F } {}
     : i t2 ( nurl_lex_peek2_type lex )
-    ? == t2 TT_INT { ^ T } {}
-    ? ! ( is_ident_tok t2 ) { ^ F } {}
-    ? ( mem_is_slice_ty ( nurl_llty ( nurl_sym_get syms ( nurl_lex_peek_val lex ) ) ) ) {
+    : s bty ( nurl_llty ( nurl_sym_get syms ( nurl_lex_peek_val lex ) ) )
+    ? ( mem_is_slice_ty bty ) {
+        ? == t2 TT_INT { ^ T } {}
+        ? ! ( is_ident_tok t2 ) { ^ F } {}
         : s f ( nurl_lex_peek2_val lex )
         ^ | ( seq f `ptr` ) ( seq f `length` )
     } {}
-    ^ T
+    // (A field is copied in where it owns something, and its copy may run
+    // code as a name's may: quiet only where its type's drop runs none —
+    // the field's own type where its name says which, the whole value's
+    // otherwise. Through a pointer too.)
+    : s sty ? != 0 ( nurl_str_ends bty `*` ) ( nurl_str_slice bty 0 - ( nurl_str_len bty ) 1 ) bty
+    ? == t2 TT_INT { ^ ! ( __drop_runs_code sty ) } {}
+    ? ! ( is_ident_tok t2 ) { ^ F } {}
+    : s ft ( __ty_field_lty sty ( nurl_lex_peek2_val lex ) )
+    ? == 0 ( nurl_str_len ft ) { ^ ! ( __drop_runs_code sty ) } {}
+    ^ ! ( __drop_runs_code ft )
 }
 
 // …newest first: the journal pops the registration that ends inline
@@ -90768,11 +90778,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             ( nurl_print `* ` ) ( nurl_print gep ) ( emit_dbg_line_eol bck_line )
             ( mem_ff_putback_done syms cg )
             ( mem_slice_slot_drop_old cg elem_ty __st_old )
-            // (…a release the borrow walk sees, as a field read's is
-            // (__udrop_release_tmp): the `% Drop` its elements run is a
-            // call of that drop, review of github#2697.)
-            ? != 0 ( nurl_str_len __st_fl ) { ( __udrop_release_tmp syms pt ) } {}
-            ( __mb_slice_tmp_drop cg __st_fl pt pv )
+            ( __mb_slice_tmp_drop syms cg __st_fl pt pv )
             ^ ( __st_tmp_value syms __st_fl elem_ty rhs )
         }
         { : s idx_val ( gen_expr lex syms cg )
@@ -90824,11 +90830,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             ( nurl_print `* ` ) ( nurl_print gep ) ( emit_dbg_line_eol bck_line )
             ( mem_ff_putback_done syms cg )
             ( mem_slice_slot_drop_old cg elem_ty __st_old )
-            // (…a release the borrow walk sees, as a field read's is
-            // (__udrop_release_tmp): the `% Drop` its elements run is a
-            // call of that drop, review of github#2697.)
-            ? != 0 ( nurl_str_len __st_fl ) { ( __udrop_release_tmp syms pt ) } {}
-            ( __mb_slice_tmp_drop cg __st_fl pt pv )
+            ( __mb_slice_tmp_drop syms cg __st_fl pt pv )
             ^ ( __st_tmp_value syms __st_fl elem_ty rhs )
         }
     }
@@ -92519,9 +92521,14 @@ unsafe @ gen_cast i lex i syms i cg → s {
 
 // The slice temporary `ov` (type `ot`) a read took what it needs from goes
 // now, where `fl` says it is the caller's. A read of a number out of it left
-// it to no one: `( n . ( mk ) 1 )` leaked the slice (agora #925).
-unsafe @ __mb_slice_tmp_drop i cg s fl s ot s ov → v {
+// it to no one: `( n . ( mk ) 1 )` leaked the slice (agora #925). The
+// release is one the borrow walk sees: the `% Drop` its elements run is a
+// call of that drop (__udrop_release_tmp), as a struct temporary's is — an
+// element read, a store, and a failed index check alike (review of
+// github#2697).
+unsafe @ __mb_slice_tmp_drop i syms i cg s fl s ot s ov → v {
     ? == 0 ( nurl_str_len fl ) { ^ v } {}
+    ( __udrop_release_tmp syms ot )
     ( __handle_drop_ensure ot )
     ( __dropifv_request ot )
     ( nurl_print `  call void @__dropifv_` ) ( nurl_print ( __drop_mangle ot ) ) ( nurl_print `(i1 ` ) ( nurl_print fl )
@@ -92842,7 +92849,7 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                 ( nurl_print ` ` ) ( nurl_print ov )
                 ( nurl_print `, ` ) ( nurl_print ( nurl_str_int idx ) ) ( nurl_print `\n` )
                 // (A slice temporary's length read: the slice goes now.)
-                ? & __mb_tobj ! ( is_ptr_ty ft ) { ( __mb_slice_tmp_drop cg ( __mb_slice_tmp_flag syms cg __mb_tt __mb_inner_tfo __mb_tobj ot ) ot ov ) } {}
+                ? & __mb_tobj ! ( is_ptr_ty ft ) { ( __mb_slice_tmp_drop syms cg ( __mb_slice_tmp_flag syms cg __mb_tt __mb_inner_tfo __mb_tobj ot ) ot ov ) } {}
                 ( nurl_set_last_type ft )
                 ^ res
             }
@@ -92885,7 +92892,7 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                             ( nurl_print `  ` ) ( nurl_print res )
                             ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty ot ) )
                             ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `, 1\n` )
-                            ? __mb_tobj { ( __mb_slice_tmp_drop cg ( __mb_slice_tmp_flag syms cg __mb_tt __mb_inner_tfo __mb_tobj ot ) ot ov ) } {}
+                            ? __mb_tobj { ( __mb_slice_tmp_drop syms cg ( __mb_slice_tmp_flag syms cg __mb_tt __mb_inner_tfo __mb_tobj ot ) ot ov ) } {}
                             ( nurl_set_last_type `i64` )
                             ^ res
                         }
@@ -92944,10 +92951,10 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                             // Anything else stays a view of a slice nothing
                             // releases, as before. Agora #925.)
                             ? __mb_tobj {
-                                ? & != 0 ( nurl_str_len __msf ) ! | | ( is_ptr_ty elem_ty ) ( __type_needs_drop elem_ty syms ) ( __is_closure_ty elem_ty ) { ( __mb_slice_tmp_drop cg __msf ot ov ) } {
+                                ? & != 0 ( nurl_str_len __msf ) ! | | ( is_ptr_ty elem_ty ) ( __type_needs_drop elem_ty syms ) ( __is_closure_ty elem_ty ) { ( __mb_slice_tmp_drop syms cg __msf ot ov ) } {
                                     ? & & != 0 ( nurl_str_len __msf ) ( __is_handle_ty elem_ty ) ( __clone_supported elem_ty syms ) {
                                         : s __mse ( mem_emit_cloneif cg elem_ty res __msf )
-                                        ( __mb_slice_tmp_drop cg __msf ot ov )
+                                        ( __mb_slice_tmp_drop syms cg __msf ot ov )
                                         ( nurl_sym_def syms `__last_tmp_field_own__` __msf )
                                         ( nurl_sym_def syms `__last_tmp_field_rk__` ? == __mb_tt TT_LPAREN ( mem_call_retown_const syms ) __mb_inner_rk )
                                         ( nurl_set_last_type elem_ty )

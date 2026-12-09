@@ -9,11 +9,13 @@
   with the same message as `slice_at`: `index out of bounds at
   file:line:col: the index is 9 but the slice length is 3`. The panic is
   recoverable where `recover` is: on WASI, which has no `recover`, it
-  ends the program, as every panic there does. A narrower index type is widened to i64 by its own
-  signedness before the comparison. A loop bounded by the slice's own
-  length (`~ < k . s length { … . s k … }`) keeps no check at -O2: LLVM
-  proves the index in range and the loop vectorises as before
-  (`compiler/tests/slice_index_guard_ir.sh`). The code author writes
+  ends the program, as every panic there does. A narrower index type is
+  widened to i64 by its own signedness before the comparison. A loop
+  from 0 up to the slice's own length (`: ~ i k 0`, then `~ < k . s
+  length { … . s k … = k + k 1 }`) keeps no check at -O2: LLVM proves
+  the index in range and the loop vectorises as before
+  (`compiler/tests/slice_index_guard_ir.sh`). A loop whose index may
+  start below 0 keeps its check. The code author writes
   nothing new. A program that indexed past a slice's end now stops at the
   access instead of reading or corrupting the memory beyond it.
 - **A check written inline that may panic is an unwind point for `inout`
@@ -88,10 +90,12 @@
   literal now journals its elements made so far before an element that
   may panic, as a struct literal journals its fields, and ends those
   registrations once the buffer holds them. A literal whose later
-  elements are names and constants journals nothing, unless dropping a
-  name's value may run code of the program's own: a borrowed one is
-  copied in, and copying a library handle runs the library's `clone`,
-  which may panic. This holds for a struct literal's fields too (probe
+  elements are names and constants journals nothing, unless dropping
+  the value a name (or a field read of a name) gives may run code of the
+  program's own: a borrowed one is copied in, and copying a handle runs
+  its own `_clone`, the program's or a package's code, which may panic.
+  This holds for a struct literal's fields too (probes
+  `tools/fuzz/holes/literal_element_copied_through_a_handle_clone_that_panics_under_recover_runs_clean.nu`,
   `tools/fuzz/holes/slice_literal_element_made_before_a_checked_read_under_recover_runs_clean.nu`).
 - **A slice literal's element read out of a call's slice is copied
   once** (AGORA-1189). `[String | . ( mks ) z ]` copied the String out of
@@ -118,10 +122,12 @@
   and the message says why and to keep the slice in a binding first.
   A number, or a view of memory the slice does not own, is still the
   store's value. A store as a statement is unchanged, and so is a store
-  through a slice the call lends (probe
+  through a slice the call always lends (probe
   `tools/fuzz/holes/store_into_a_call_s_slice_read_as_a_block_s_value.nu`).
-  **Break:** a block whose value is such a store no longer compiles. No
-  code in the repository wrote one. To migrate, bind the slice first
+  **Break:** a block whose value is such a store no longer compiles,
+  also where the call lends its slice on some runs and makes it on
+  others, since the store's value is then no one's on the runs it made
+  it. No code in the repository wrote one. To migrate, bind the slice first
   (`: [String s ( mks )`, then `= . s z v`) and read the element from
   the binding.
 - **A slice a call made is journaled while a store into it evaluates**
@@ -162,9 +168,10 @@
   destructor again and leaked the new element (already so on main). And
   it released it as a slice of one, which under `recover` ended the whole
   slice's registration at slot 0, so a later panic leaked the other
-  elements. A store into a
-  call's slice now shows the destructors its release runs to the borrow
-  check, as a read out of one does. A slice of elements that run no
+  elements. A read out of a
+  call's slice, a store into one, and a failed index check on one now
+  show the destructors the slice's release runs to the borrow check, as
+  a struct temporary's release does. A slice of elements that run no
   destructor of the program's own is released by the same loop as before
   (probes
   `tools/fuzz/holes/slice_element_destructor_panics_under_recover_runs_clean.nu`,
