@@ -4994,6 +4994,23 @@ $ `coreir.nu`
     : ( Vec i ) caps ( vec_clone [i] . t caps )
     : i n ( vec_len [i] caps )
     ? == n 0 { ^ @ !String String { T ( string_from inner ) } } {}
+    // (the environment is lent, `Implements`'s `inp`: a code that changes a
+    // capture it holds in place, or gives it a new value, changes what it
+    // takes lent, which the checker refuses, so it is not translated. A
+    // run-once closure's capture is taken out of an environment handed
+    // over, and is its own.)
+    ? ! ( vec_at [b] . m takec . t p ) {
+        : ~ i j 0
+        ~ < j n {
+            : i k ( vec_at [i] caps j )
+            ? | ( __changes m . t p k ) ( __replaces m . t p k ) {
+                : i k0 ( __vix m . t p k )
+                : s cn ( string_data . ( vec_at [CoreVar] . ( vec_at [CoreFn] . . m ir fns ( __cf m . t p ) ) vars k0 ) name )
+                ^ @ !String String { F ( __u m . t p ( string_data ( __f1 `a closure that changes % (a capture its environment holds)` cn ) ) ) }
+            } {}
+            = j + j 1
+        }
+    } {}
     // AGORA-1054: a run-once closure's capture is taken out of its
     // environment (`take`, which panics where it was taken already)
     ? & == n 1 ( vec_at [b] . m takec . t p ) {
