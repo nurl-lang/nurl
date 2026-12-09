@@ -45958,8 +45958,14 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // where it lent, as every move of it is, so what it lends stays its
         // source's. `( rc_new [String] x )` kept the lend uncopied, agora
         // #457.)
+        // (…and a closure's capture that can be copied, which the env still
+        // owns and drops: copied where the callee takes it over at all, not
+        // only where it keeps it. A spawned body handing its captured
+        // connection to a function that releases it released what the env
+        // then released again. One that cannot be copied is the env's to
+        // hand over, and is handed over as before.)
         ? & ! __apc ? ! summary_callee F ? == 0 ( nurl_str_len arg_lent ) F & ! ( str_has_index callee_sink arg_idx ) != ( nurl_str_get at - ( nurl_str_len at ) 1 ) 42 {
-            : b __kbit & ( is_ident_tok bck_arg_tt ) ( __lent_by_bit syms ( mem_udrop_ptr_of syms bck_arg_val ) )
+            : b __kbit & ( is_ident_tok bck_arg_tt ) | ( __lent_by_bit syms ( mem_udrop_ptr_of syms bck_arg_val ) ) & ( __is_clo_capture syms bck_arg_val ) ( __clone_supported at syms )
             : s __kfl ? __kbit ( nurl_str_cat `@.__nurl_sink.` ( nurl_str_int ( sink_flag call_name fname arg_idx ) ) ) ( nurl_str_cat `@.__nurl_store.` ( nurl_str_int ( store_flag call_name fname arg_idx ) ) )
             = av ( mem_emit_cloneif_k cg at av __kfl arg_lent )
         } {}

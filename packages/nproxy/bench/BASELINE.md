@@ -1,0 +1,163 @@
+# Baseline before nproxy's first change (main c48b376f8, 2026-12-09)
+
+Compile (setarch -R, build/nurlc, IR only):
+
+| Source | instructions:u | wall | peak RSS |
+|---|---:|---:|---:|
+| compiler/nurlc.nu | 25 875 067 271 | 7.48–7.63 s | 190 332 KB |
+| bench/http_server.nu | 10 837 062 252 | 2.89–2.93 s | 101 120 KB |
+
+Run time: bench/run_http.sh (DURATION=8 ITERS=1 CONCURRENCIES="1 50 256")
+
+## 1. Plaintext HTTP
+
+|              | Server  | C = 1 | C = 50 | C = 256 |
+|--------------|---------|--------:|--------:|--------:|
+| **req/s**    | NURL    | **12 006** | **212 503** | **245 099** |
+|              | Rust    | 9 061 | 198 396 | 232 305 |
+|              | Node    | 8 357 | 20 694 | 21 008 |
+| **p50 (ms)** | NURL    | **0.07** | **0.22** | **0.95** |
+|              | Rust    | 0.11 | 0.23 | 1.03 |
+|              | Node    | 0.11 | 2.32 | 11.84 |
+| **p99 (ms)** | NURL    | **0.18** | **0.55** | **2.09** |
+|              | Rust    | 0.20 | 0.76 | 2.81 |
+|              | Node    | 0.23 | 4.86 | 15.20 |
+| **CPU us/req** | NURL    | **42.89** | **23.68** | 21.98 |
+|              | Rust    | 52.68 | 24.93 | **21.90** |
+|              | Node    | 87.30 | 49.11 | 48.12 |
+
+## 2. TLS (HTTPS)
+
+|              | Server  | C = 1 | C = 50 | C = 256 |
+|--------------|---------|--------:|--------:|--------:|
+| **req/s**    | NURL    | **10 105** | **176 130** | **184 699** |
+|              | Rust    | 8 184 | 153 485 | 180 598 |
+|              | Node    | 6 338 | 16 518 | 15 592 |
+| **p50 (ms)** | NURL    | **0.09** | **0.28** | **1.25** |
+|              | Rust    | 0.12 | 0.30 | 1.27 |
+|              | Node    | 0.15 | 2.92 | 15.71 |
+| **p99 (ms)** | NURL    | **0.19** | **0.65** | 4.21 |
+|              | Rust    | 0.23 | 0.89 | **3.27** |
+|              | Node    | 0.27 | 4.49 | 20.25 |
+| **CPU us/req** | NURL    | **47.24** | **26.08** | **25.06** |
+|              | Rust    | 56.04 | 30.54 | 28.25 |
+|              | Node    | 119.09 | 61.31 | 67.12 |
+
+(Best per row in **bold**; latency winners are chosen only among non-starved cells. ‡ = closed-loop starved. `n/a` = tool absent; `FAIL` = the server did not complete that cell.)
+
+## 3. Connection-setup rate (new connection per request)
+
+`--disable-keepalive`, so each request pays a fresh connection. For `http` that is the accept/teardown rate; for `https` it is **TLS handshakes per second** — the pure-NURL P-256 ECDHE + ECDSA-verify path (no OpenSSL, no AES-NI-tier handshake assembly) against rustls and Node. This is the cost a short-lived-connection edge deployment actually pays, and the one the keep-alive tables above amortise to nothing.
+
+| Server | http conn/s | https handshakes/s |
+|--------|------------:|-------------------:|
+| NURL   | 21 914 | **12 082** |
+| Rust   | **37 708** | 11 438 |
+| Node   | 7 401 | 1 341 |
+
+## Notes
+
+- **What the TLS tables measure.** With keep-alive, a connection handshakes once and then serves many requests, so the section-2 gap to plaintext is the per-record AEAD, *not* the handshake. The handshake cost lives in section 3, where every request is a new connection.
+- Rust serves TLS through `tokio-rustls`; Node through its built-in `https` module. Each uses its conventional stack, so the columns compare deployments, not just ciphers.
+- Loopback only, HTTP/1.1 only, 14-byte body. No HTTP/2. Absolute numbers depend heavily on the host; compare columns within one run, not across machines.
+
+### Planned rigor
+
+Known limits of this harness, in priority order — each is a measurement this run does **not** yet make, called out so a reader does not have to guess:
+1. **Open-loop latency.** Replace the closed-loop latency columns with a fixed-rate generator (`oha -q`, or `wrk2`/`vegeta`) at 50/80/95 % of each server's measured throughput, reporting p50/p99/p99.9/max. Closed loop cannot measure latency above capacity (coordinated omission), which is why saturated cells are marked ‡ rather than trusted.
+2. ~~**Core isolation.**~~ **Done** — the server and the generator run on disjoint core sets via `taskset` and every runtime that sizes a pool from `nproc` is given the same worker count. See the Environment block; a run on fewer than 4 cores, or without `taskset`, says so there instead.
+3. ~~**CPU-time per request.**~~ **Done**, and without the `getrusage` call the original plan wanted in each server: `utime+stime` read externally from `/proc/<pid>/stat` is the same figure and needs no code change in any peer, so NURL, Rust and Node are all measured the same way. Divided by the exact response count from oha's status-code histogram, never by `rps x duration`.
+4. **Record-layer throughput.** Re-run TLS with 16 KB and 1 MB bodies; a 14-byte body exercises the handshake and framing, not the AEAD stream.
+
+# After (this change, same machine, 2026-12-09)
+
+The change touches the compiler not at all and the standard library in
+three places: `std/net.nu` (the `_async` pair on TLS, `tcp_read_into`
+keeping no memory for an empty buffer while it waits), `std/sysinfo.nu`
+(`sys_fd_limit`, `sys_fd_limit_raise`) and one runtime function.
+
+Compile (setarch -R, build/nurlc, IR only):
+
+| Source | instructions:u | Δ vs main | peak RSS |
+|---|---:|---:|---:|
+| compiler/nurlc.nu | 25 875 069 997 | +0.00 % | 189 928 KB (−0.2 %) |
+| bench/http_server.nu | 10 846 796 653 | +0.09 % | 100 772 KB (−0.3 %) |
+
+The +9.7 M instructions on a program that imports `std/net.nu` are the
+new `net.nu` lines, measured A/B with only that file swapped: the TLS
+checks are +4.5 M and the empty-buffer path +5.3 M. Nothing in `net.nu`
+is unused, so there is nothing to trade them against there.
+
+Run time: `bench/run_http.sh` with the same settings gave the same
+figures within noise at C = 50 and 256, plain and TLS. Plaintext at
+C = 1 read 9–13 % lower, but TLS at C = 1, which never reaches the
+changed code, moved as much that afternoon, so the CPU's clock had
+drifted. A/B with the same server built against main's `net.nu` and
+against this one, run alternately (CPU µs per request, read from
+`/proc/<pid>/stat`):
+
+| | main `net.nu` | this `net.nu` |
+|---|---:|---:|
+| C = 1 (3 runs) | 53.67 / 53.33 / 59.83 | 49.50 / 47.50 / 51.83 |
+| C = 50 (2 runs) | 23.80 / 22.77 | 23.77 / 22.75 |
+
+## Review round (same machine, 2026-12-09)
+
+The fixes from the first review were measured A/B against the build before
+them, alternated, on the same pinned cores (3 workers on cores 3–5, oha on
+6–11, CPU µs per request read from `/proc/<pid>/stat`):
+
+| | before | after |
+|---|---:|---:|
+| proxied, C = 256 (3 runs) | 34.15 / 33.60 / 33.90 µs | 34.60 / 34.75 / 34.60 µs |
+| fixed answer, C = 256 (2 runs) | 18.97 / 19.03 µs | 18.97 / 19.20 µs |
+| RSS at start / 10 000 idle connections | 2.67 MB / 59.5–59.7 MB | 2.64 MB / 59.1–59.7 MB |
+
+Proxied requests cost about 2 % more CPU: that is the one non-blocking
+read a pooled upstream connection now gets before it is reused, which
+keeps a stray or late response from being handed to the next client and
+finds a connection the upstream closed before a request is sent on it.
+Fixed answers and memory are unchanged within noise. Throughput through
+the proxy stays above nginx's on the same cores (≈ 86 k vs 70 k req/s).
+
+The second review round (read deadlines over TLS records, no Vec per
+chunk scan, HEAD-aware errors, failures counted from broken responses)
+was measured the same way against the first round's build, alternated:
+proxied 34.43 / 34.90 / 35.20 µs before, 34.97 / 34.43 / 34.23 µs after;
+fixed answer 19.53 / 19.33 µs before, 19.30 / 19.97 µs after. Both are
+unchanged within noise.
+
+The third round (TLS records bounded as a whole by the socket's timeout;
+read deadlines keep the socket's own timeout) was measured against the
+second round's build, alternated, CPU time and instructions per request
+(`perf stat -e instructions:u,instructions:k` on the proxy over a fixed
+number of requests):
+
+| | CPU µs before | CPU µs after | user instr. before → after | kernel instr. before → after |
+|---|---:|---:|---:|---:|
+| HTTPS keep-alive, fixed answer | 23.30–23.45 | 23.55–24.10 | 14 294 → 14 368 | 29 142 → 29 131 |
+| proxied, plain | 34.40–34.63 | 34.67–35.20 | 17 125 → 17 200 | 58 989 → 59 004 |
+| fixed answer, plain | 19.27–19.33 | 19.20 | | |
+
+The work per request is unchanged within 0.5 % of user instructions
+(+75, 0.2 % of the total with the kernel's). The CPU time moved 1–2 %
+on the TLS and proxied paths, which the instruction counts put down to
+code placement rather than work. A first attempt that set absolute
+deadlines around nproxy's idle waits read the clock on every keep-alive
+request and cost 2 % in instructions-backed time; the bound moved into
+the record layer, where no clock is read while records arrive whole.
+
+The fourth round (the record bound per read call; transport timeouts)
+against the third, instructions per request: HTTPS keep-alive user
+14 348 → 14 298, kernel 29 151 → 29 135; proxied plain user 17 198 →
+17 108. Neutral, within noise.
+
+The fifth round (one TLS read bounded as a whole from its first wait;
+a partly arrived request gets the header timeout) against the fourth:
+HTTPS keep-alive CPU 23.45–24.20 → 23.50–23.65 µs per request; user
+instructions 14 331 → 14 449 (+0.8 %, one clock read before each park
+on a TLS read; the kernel's 29 159 → 29 165, so +0.3 % of the total);
+proxied plain user 17 185 → 17 115. The fourth round read no clock
+until a record came in pieces, but then a byte arriving late in a wait
+restarted a full timeout (up to twice the timeout); the reactor reads
+no clock on its fast path, so the bound's start costs this one read.

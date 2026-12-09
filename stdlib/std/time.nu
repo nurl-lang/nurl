@@ -103,6 +103,13 @@ $ `stdlib/std/async_ffi.nu`
     ^ ( nurl_monotonic_ns )
 }
 
+// CLOCK_MONOTONIC in milliseconds: what a deadline or a duration is
+// measured by. now_ms is the wall clock, which an adjustment steps
+// forwards or back.
+@ monotonic_ms → i {
+    ^ / ( nurl_monotonic_ns ) 1000000
+}
+
 // Blocking `nanosleep` loop — retries on EINTR with the remaining
 // time the kernel wrote into the second timespec. Negative / zero ms is
 // a no-op. The remainder becomes the next request, so EINTR retries
