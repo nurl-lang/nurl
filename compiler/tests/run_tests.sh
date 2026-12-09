@@ -243,7 +243,11 @@ run_one() {
             # a tight loop can ignore indefinitely — such leftovers have been
             # found burning a core each 12 hours after their run. Declaring a
             # hang is not the same as ending it.
-            ( cd "$rundir" && $TIMEOUT_CMD ${TIMEOUT_CMD:+-k 5s "${TIMEOUT}s"} "./$name" > "$out" 2>&1 ) 2>/dev/null
+            # ulimit -c 0: a test that aborts (oom_*: the runtime's out-of-
+            # memory report) leaves no core file, and `timeout` adds no
+            # "dumped core" line where the host's limit would let it write
+            # one: its record is EXIT 134 on every host.
+            ( ulimit -c 0; cd "$rundir" && $TIMEOUT_CMD ${TIMEOUT_CMD:+-k 5s "${TIMEOUT}s"} "./$name" > "$out" 2>&1 ) 2>/dev/null
             code=$?
             rm -rf "$rundir"
             if [[ "$code" == 124 || "$code" == 137 ]]; then

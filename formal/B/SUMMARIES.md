@@ -33,6 +33,7 @@ that every row names one.
 | `nurl_str_eq` | `(.letv x (.expr .any) rest)` | `B.nurl_str_eq_refines` | `proved` | 2 | 14 |
 | `vec_reserve__*` | `(seqS (.ite .any (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) .panic) rest)` | `B.vec_reserve_refines` | `proved` | 2 | 11 |
 | `nurl_print_int` | `(.letv x (.expr i) rest)` | `B.nurl_print_int_refines` | `proved` | 1 | 10 |
+| `nurl_strdup` | `(.letv x (.new .int) rest)` | `B.nurl_strdup_refines` | `proved` | 1 | 10 |
 | `slice_from_vec__*` | `(.letv x (.view v) rest)` | `B.slice_from_vec_refines` | `proved` | 8 | 1 |
 | `nurl_str_cat` | `(.letv x (.new .int) rest)` | `B.nurl_str_cat_refines` | `proved` | 7 | 2 |
 | `slice_byte` | `(.letv k (.expr (.slen w)) (.letv x (.expr .any) rest))` | `B.slice_byte_refines` | `proved` | 2 | 7 |
@@ -58,7 +59,6 @@ that every row names one.
 | `nurl_str_cmp` | `(.letv x (.expr .any) rest)` | `B.nurl_str_cmp_refines` | `proved` | 1 | 0 |
 | `nurl_str_ends` | `(.letv x (.expr .any) rest)` | `B.nurl_str_ends_refines` | `proved` | 1 | 0 |
 | `nurl_str_starts` | `(.letv x (.expr .any) rest)` | `B.nurl_str_starts_refines` | `proved` | 1 | 0 |
-| `nurl_strdup` | `(.letv x (.new .int) rest)` | `B.nurl_strdup_refines` | `proved` | 1 | 0 |
 | `vec_shrink_to_fit__*` | `(seqS (.letv b (.borrow v) (.letv k (.expr (.len b)) (.seq (.edit true b (.push c)) (.edit true b (.trunc (.var k)))))) rest)` | `B.vec_shrink_to_fit_refines` | `proved` | 1 | 0 |
 | `chan_try_recv__*` | `(.letv x (.chanRecv false c) rest)` | `B.chan_try_recv_refines` | `proved` | 0 | 0 |
 | `nurl_alloc_count` | `(.letv x (.expr .any) rest)` | — | `assumed` | 0 | 0 |
