@@ -107706,7 +107706,7 @@ unsafe @ __note_ioh_params i syms s fname → v {
         ? == j nl {
             ( err_pos lex line col ( nurl_str_cat
             ( nurl_str_cat3 what ` name '` name )
-            ( nurl_str_cat4 `' is 'r' and digits, which is how the compiler names its own values in the code it writes ('%` name `'), and a type there is written with the same '%': the two would be read as one. Rename it: 'R` ( nurl_str_cat4 ( nurl_str_slice name 1 - nl 1 ) `' or '` name `_t' is a name of your own.` ) ) ) )
+            ( nurl_str_cat4 `' is 'r' and digits, which is how the compiler names its own values in the code it writes, and a type of that name is written there spelled the same way: the two would be read as one. Rename it: 'R` ( nurl_str_slice name 1 - nl 1 ) `' or '` ( nurl_str_cat name `_t' is a name of your own.` ) ) ) )
             ^
         } {}
     } {}
