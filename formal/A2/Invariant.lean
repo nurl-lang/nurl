@@ -1910,6 +1910,8 @@ structure MInv (m : Mem) (Γ : Ctx) : Prop where
   noInout   : ∀ v E b, Γ v = some E → E.mode ≠ .inout b
   /-- AGORA-937 (stage 1a): no binding is a parameter's region yet. -/
   noRegion  : ∀ v E, Γ v = some E → E.mode ≠ .region
+  /-- AGORA-1197 (stage 1a): no binding is a per-call result yet. -/
+  noDyn     : ∀ v E, Γ v = some E → E.mode ≠ .dyn
   wf        : CtxWF Γ
   rootbLive : ∀ p E, Γ p = some E → E.mode = .rootb → E.live = true
   rootbLt   : ∀ p E, Γ p = some E → E.mode = .rootb → ∀ r ∈ roots E.vdeps, r < p
@@ -3167,13 +3169,9 @@ theorem CallT.res_sink_free {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args
     · cases hd
     obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd
     rw [Dep.coarse_root]
-    unfold derive at hd0; split at hd0
-    · simp only [List.mem_singleton] at hd0; subst hd0; exact (hj jk.1 hlt hne).1
-    · rename_i hnr
-      obtain ⟨e, he, rfl⟩ := List.mem_map.mp hd0
-      intro hc; apply hno jk.1 hlt
-      have hos : (argE Γ (args.getD jk.1 0)).mode.ownSlot = false := by
-        revert hnr; cases (argE Γ (args.getD jk.1 0)).mode <;> simp [Mode.isRoot, Mode.ownSlot]
+    rcases mem_derive hd0 with ⟨_, rfl⟩ | ⟨hos, e, he, rfl⟩
+    · exact (hj jk.1 hlt hne).1
+    · intro hc; apply hno jk.1 hlt
       exact List.mem_map.mpr ⟨e, by
         simp only [Entry.vdeps, hos, Bool.false_eq_true, ↓reduceIte]; exact List.mem_append_left _ he, hc⟩
   · rcases List.mem_append.mp hd with hd | hd

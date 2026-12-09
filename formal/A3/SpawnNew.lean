@@ -278,6 +278,10 @@ theorem newThread_inv {P : Prog} {fn : Fn} (hok : FnOK P fn)
       rcases sigCtx_spawn hpar hv with ⟨t, _, _, rfl⟩ | ⟨_, rfl⟩
       · exact fun h => (by cases h)
       · exact resMode_region fn
+    noDyn := fun v E hv => by
+      rcases sigCtx_spawn hpar hv with ⟨t, _, _, rfl⟩ | ⟨_, rfl⟩
+      · exact fun h => (by cases h)
+      · exact resMode_dyn fn
     wf := sigCtx_wf fn hnv
     rootbLive := fun p E hp hm => absurd hm (hrb p E hp)
     rootbLt := fun p E hp hm => absurd hm (hrb p E hp)

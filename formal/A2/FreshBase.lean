@@ -182,7 +182,8 @@ theorem derive_freshE_any {Γ : Ctx} (h : FreshOK Γ) {y : Var} {E : Entry} {k :
   rw [hy] at hE'; cases hE'
   rcases hc with hfr | ⟨hb, hf, hl, hn⟩
   · have hroot : E.mode.isRoot = true := by rcases hfr with h' | ⟨b, h'⟩ <;> rw [h'] <;> rfl
-    have hd : derive y E k = [⟨y, rootKind E.ty k⟩] := by unfold derive; rw [ite_eq_left hroot]
+    have hd : derive y E k = [⟨y, rootKind E.ty k⟩] :=
+      derive_root hroot (by rcases hfr with h' | ⟨b, h'⟩ <;> rw [h'] <;> simp)
     rw [hd]
     refine ⟨by simp, fun d hd' => ?_⟩
     simp only [List.mem_singleton] at hd'; subst hd'
@@ -210,7 +211,8 @@ theorem derive_freshE {Γ : Ctx} (h : FreshOK Γ) {y : Var} {E : Entry} {t : Ty}
   rcases hc with hfr | ⟨hb, hf, hl, hn⟩
   · have hroot : E.mode.isRoot = true := by rcases hfr with h' | ⟨b, h'⟩ <;> rw [h'] <;> rfl
     have hd : derive y E k = [⟨y, k⟩] := by
-      unfold derive; rw [ite_eq_left hroot, ht]; rcases hk with rfl | rfl | rfl <;> rfl
+      rw [derive_root hroot (by rcases hfr with h' | ⟨b, h'⟩ <;> rw [h'] <;> simp), ht]
+      rcases hk with rfl | rfl | rfl <;> rfl
     rw [hd]
     refine ⟨by simp, fun d hd' => ?_⟩
     simp only [List.mem_singleton] at hd'; subst hd'

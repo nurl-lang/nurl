@@ -1172,6 +1172,17 @@ theorem minv (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
     · obtain ⟨E1', h1', rfl⟩ := Option.map_eq_some_iff.mp hy
       obtain ⟨E0, h0, hm⟩ := h.postdm.2 y E1' h1'
       rw [clean_mode, hm]; exact hi.noRegion y E0 h0
+  noDyn y E hy := by
+    rcases h.ctx_cases y with ⟨rfl, hc⟩ | ⟨rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ | ⟨k, t, hk, rfl, hc⟩ |
+        ⟨k, b', t, hk, rfl, hc⟩ | ⟨hy', hyx, hc⟩ | ⟨hc, v, hv, rfl⟩ <;> rw [hc] at hy <;> (try cases hy)
+    · exact resMode_dyn fn
+    · exact resMode_dyn fn
+    · have := (h.sOK.pe_rb k); simp only [callS] at this; rw [this]; simp
+    · simp
+    · simp
+    · obtain ⟨E1', h1', rfl⟩ := Option.map_eq_some_iff.mp hy
+      obtain ⟨E0, h0, hm⟩ := h.postdm.2 y E1' h1'
+      rw [clean_mode, hm]; exact hi.noDyn y E0 h0
   wf := RSetup.canon_wf_sub h.sOK h.sig_abs (sigCtx_wf fn h.fnok.2.1) (sigCtx_names fn)
   names := RSetup.canon_names_sub h.sOK h.sig_abs (sigCtx_names fn)
   fresh := h.fresh_canon

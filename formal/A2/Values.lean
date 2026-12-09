@@ -85,6 +85,7 @@ theorem MInv.mode_cases {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
   | own => exact Or.inl rfl
   | inout b => exact absurd h (hi.noInout y E b hy)
   | region => exact absurd h (hi.noRegion y E hy)
+  | dyn => exact absurd h (hi.noDyn y E hy)
   | rootb => exact Or.inr (Or.inl rfl)
   | bor => exact Or.inr (Or.inr rfl)
 
@@ -200,8 +201,8 @@ theorem derive_lands {m : Mem} {y : Var} {E : Entry} {N N' : Val} {k : Kind}
   unfold derive
   cases h : E.mode.isRoot with
   | true =>
-    simp only [↓reduceIte, List.mem_singleton]
-    exact ⟨_, rfl, Or.inl ⟨N, hroot h, by rw [hrk]; exact hk⟩⟩
+    simp only [↓reduceIte]
+    exact ⟨_, List.mem_cons_self, Or.inl ⟨N, hroot h, by rw [hrk]; exact hk⟩⟩
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte, List.mem_map]
     obtain ⟨dep, hd, hla⟩ := hbor h
@@ -514,7 +515,7 @@ theorem derive_clean {Γ : Ctx} {y : Var} {E : Entry} {k : Kind} (hkn : k.isName
   · have hmem : (⟨y, rootKind E.ty k⟩ : Dep) ∈ memDeps (derive y E k) := by
       unfold derive memDeps; rw [ite_eq_left hr]
       rcases rootKind_cases E.ty k with h | ⟨_, h⟩ <;> rw [h]
-      · simp only [List.filter_cons, List.filter_nil, hkn, Bool.not_false, ite_true, List.mem_singleton]
+      · simp [List.filter_cons, hkn]
       · simp [Kind.isName]
     exact (h _ hmem).2
   · obtain ⟨hd, hdn⟩ := List.mem_filter.mp hd
@@ -548,6 +549,7 @@ theorem MInv.vecOf_free {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
         exact hi.pkgFree y E _ _ hy (Or.inl hl) hv c
           (PkgNames.href (Or.inr hm) ((hroot (by rw [hm]; rfl)).rootb_inv hy hm) c)
       | region => exact absurd hm (hi.noRegion y E hy)
+      | dyn => exact absurd hm (hi.noDyn y E hy)
       | _ => rw [hm] at hos; cases hos
     refine ⟨hfree.at (by simp [Val.head]), ?_⟩
     rcases hna with ⟨x, T, hT, hs, _⟩ | ⟨k', bl, hk, hs, _⟩
@@ -817,6 +819,7 @@ theorem MInv.vecOf_views {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : En
     have hm : E.mode = .bor ∨ E.mode = .rootb := by
       have h := hso.symm
       have hnr := hi.noRegion y E hy
+      have hnr_d := hi.noDyn y E hy
       cases hm : E.mode <;> simp_all [Mode.ownSlot]
     rcases hna with ⟨r, T, hT, hs, _⟩ | ⟨k, bl, hk, hs, _⟩
     · exact hi.pkgFree y E false _ hy (Or.inl hl) hst i
@@ -849,6 +852,7 @@ theorem MInv.bor_mode {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry
   rw [hv] at hsl; cases hsl
   have h := hso.symm
   have hnr := hi.noRegion y E hy
+  have hnr_d := hi.noDyn y E hy
   cases hm : E.mode <;> simp_all [Mode.ownSlot]
 
 /-- An owned value is no view: only a slice's is, and a slice owns nothing. -/
@@ -1195,6 +1199,7 @@ theorem MInv.root_namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (ha
       | own => rw [hme] at hso; simp [Mode.ownSlot] at hso
       | inout b => exact absurd hme (hi.noInout _ Er b hEr)
       | region => exact absurd hme (hi.noRegion _ Er hEr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
     rcases hr with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
@@ -1275,6 +1280,7 @@ theorem MInv.root_namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
       | own => rw [hme] at hso; simp [Mode.ownSlot] at hso
       | inout b => exact absurd hme (hi.noInout _ Er b hEr)
       | region => exact absurd hme (hi.noRegion _ Er hEr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
     rcases hr with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
@@ -1349,6 +1355,7 @@ theorem MInv.namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch :
       | own => rw [hme] at hso; simp [Mode.ownSlot] at hso
       | inout b => exact absurd hme (hi.noInout _ Er b hEr)
       | region => exact absurd hme (hi.noRegion _ Er hEr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
     have hk : dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ ∃ i, dep.kind = .innerAt i := by
@@ -1419,6 +1426,7 @@ theorem MInv.namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
       | own => rw [hme] at hso; simp [Mode.ownSlot] at hso
       | inout b => exact absurd hme (hi.noInout _ Er b hEr)
       | region => exact absurd hme (hi.noRegion _ Er hEr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
     have hk : dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ ∃ i, dep.kind = .innerAt i := by

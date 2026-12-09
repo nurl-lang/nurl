@@ -823,6 +823,9 @@ theorem MInv.holdOn {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {rs : List Var} {D : L
   noRegion v E' h := by
     obtain ⟨E, hE, rfl⟩ := holdOn_get h
     split <;> exact hi.noRegion v E hE
+  noDyn v E' h := by
+    obtain ⟨E, hE, rfl⟩ := holdOn_get h
+    split <;> exact hi.noDyn v E hE
   wf := hi.wf.holdOn hroot
   rootbLive p E' h hm := by
     obtain ⟨E, hE, rfl⟩ := holdOn_get h

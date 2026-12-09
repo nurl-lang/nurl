@@ -417,6 +417,7 @@ theorem frame_slot {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {t : Ty} (hi : MIn
       | own => exact absurd hE hm
       | inout b => exact absurd hE (hi.noInout x E b hx)
       | region => exact absurd hE (hi.noRegion x E hx)
+      | dyn => exact absurd hE (hi.noDyn x E hx)
       | rootb => exact absurd hE hrb
       | bor => rfl
     rw [hb] at hown hbor

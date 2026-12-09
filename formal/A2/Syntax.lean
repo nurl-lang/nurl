@@ -1501,7 +1501,13 @@ def Stmt.storeGlobal (h x : Var) (g : Nat) (e : Expr) (s : Stmt) : Stmt :=
     The summary says what a caller may rely on: which parameters the
     result borrows from (`lends`) and holds views of (`rholds`), and what
     each `inout` parameter holds views of afterwards (`outHolds`), as pairs
-    (parameter index, kind). -/
+    (parameter index, kind).
+
+    AGORA-1197: `resDyn` says the result is owned or lent PER CALL (nurlc's
+    `retdyn`): a fresh value on some paths, a lend of what `lends` names on
+    others.  The caller's binding is then a `.dyn` one (`resMode`): it
+    borrows the arguments, and its slot's own flag, which the callee's last
+    assignment to its result set, says whether it owns its value too. -/
 structure Fn where
   params   : List (PMode × Ty)
   resTy    : Ty
@@ -1511,6 +1517,7 @@ structure Fn where
   outHolds : List (Nat × Nat × Kind)
   body     : Stmt
   nvars    : Nat
+  resDyn   : Bool := false
 
 abbrev Prog := List Fn
 

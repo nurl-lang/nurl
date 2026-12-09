@@ -39,8 +39,8 @@ theorem derive_hrefAt {m : Mem} {y : Var} {E : Entry} {N : Val}
   unfold derive
   cases h : E.mode.isRoot with
   | true =>
-    simp only [↓reduceIte, List.mem_singleton, exists_eq_left]
-    exact ⟨d, es, Or.inl ⟨N, hroot h, by rw [hrk]; exact hl⟩, hw, hv, hn, hsh⟩
+    simp only [↓reduceIte]
+    exact ⟨_, List.mem_cons_self, d, es, Or.inl ⟨N, hroot h, by rw [hrk]; exact hl⟩, hw, hv, hn, hsh⟩
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte, List.mem_map]
     have hb : E.mode = .bor := by cases hm : E.mode <;> simp_all [Mode.isRoot]
@@ -58,8 +58,8 @@ theorem derive_viewAt {m : Mem} {y : Var} {E : Entry} {N : Val}
   unfold derive
   cases h : E.mode.isRoot with
   | true =>
-    simp only [↓reduceIte, List.mem_singleton, exists_eq_left]
-    exact ⟨c, es, by rw [hrk]; exact hk, Or.inl ⟨N, hroot h, by rw [hrk]; exact hl⟩, hlen, hw⟩
+    simp only [↓reduceIte]
+    exact ⟨_, List.mem_cons_self, c, es, by rw [hrk]; exact hk, Or.inl ⟨N, hroot h, by rw [hrk]; exact hl⟩, hlen, hw⟩
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte, List.mem_map]
     have hb : E.mode = .bor := by cases hm : E.mode <;> simp_all [Mode.isRoot]
@@ -136,6 +136,7 @@ theorem MInv.of_st {m m' : Mem} {Γ : Ctx} (hi : MInv m Γ) (h : m'.st = m.st) (
   nvSt v hv := by rw [h] at hv; exact Nat.lt_of_lt_of_le (hi.nvSt v hv) hnv
   noInout := hi.noInout
   noRegion := hi.noRegion
+  noDyn := hi.noDyn
   wf := hi.wf
   rootbLive := hi.rootbLive
   rootbLt := hi.rootbLt
@@ -271,6 +272,7 @@ theorem MInv.grow {m m' : Mem} {Γ : Ctx} (hi : MInv m Γ) (h : m'.st = m.st) (h
   nvSt v hv := by rw [h] at hv; exact Nat.lt_of_lt_of_le (hi.nvSt v hv) hnv
   noInout := hi.noInout
   noRegion := hi.noRegion
+  noDyn := hi.noDyn
   wf := hi.wf
   rootbLive := hi.rootbLive
   rootbLt := hi.rootbLt
@@ -329,6 +331,7 @@ theorem MInv.regrow {m m' : Mem} {Γ : Ctx} (hi : MInv m Γ) (h : m'.st = m.st) 
     nvSt := fun v hv => by rw [h] at hv; exact Nat.lt_of_lt_of_le (hi.nvSt v hv) hnv
     noInout := hi.noInout
     noRegion := hi.noRegion
+    noDyn := hi.noDyn
     wf := hi.wf
     rootbLive := hi.rootbLive
     rootbLt := hi.rootbLt
@@ -797,17 +800,12 @@ theorem NameOK.path {Γ : Ctx} {E : Entry} (h : NameOK Γ E) (ho : E.mode.ownSlo
     path does. -/
 theorem derive_named {Γ : Ctx} {y : Var} {E : Entry} (h : NameOK Γ E) {k : Kind}
     (hk : k.isName = false) : DepsNamed Γ (derive y E k) := by
-  unfold derive
-  split
-  · intro d hd b t hkd
-    simp only [List.mem_singleton] at hd; subst hd
-    exfalso
+  intro d hd b t hkd
+  rcases mem_derive hd with ⟨_, rfl⟩ | ⟨ho, d0, hd0, rfl⟩
+  · exfalso
     rcases rootKind_cases E.ty k with h' | ⟨rfl, h'⟩ <;> simp_all [Kind.isName]
-  · rename_i hr
-    have ho : E.mode.ownSlot = false := by cases hm : E.mode <;> simp_all [Mode.isRoot, Mode.ownSlot]
-    intro d hd b t hkd
-    obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd
-    exact h.path ho d0 hd0 b t (comp_name hkd hk)
+  · exact h.path ho d0 hd0 b t (comp_name hkd hk)
+
 
 theorem elemE_named {Γ : Ctx} {y : Var} {E : Entry} (h : NameOK Γ E) (t : Ty) :
     NameOK Γ (elemE y E t) := by
@@ -1069,6 +1067,7 @@ theorem MInv.cell_step {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {v : Var} {E : Entr
       | own => rw [hme] at hsor; simp [Mode.ownSlot] at hsor
       | inout b => exact absurd hme (hi.noInout _ Er b hEr)
       | region => exact absurd hme (hi.noRegion _ Er hEr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hroot; simp [Mode.isRoot] at hroot
     exact .inr ⟨dep.root, Er, u, hdv, hEr, hrb, hu, ht.sub⟩
@@ -1173,17 +1172,9 @@ theorem wf_derive {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (h
     (hl : E.live = true) (hnint : E.ty ≠ .int) (k : Kind) : ∀ r ∈ roots (derive y E k),
     ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true := by
   intro r hr
-  unfold derive at hr
-  cases h : E.mode.isRoot with
-  | true =>
-    simp only [h, ↓reduceIte, roots, List.map_cons, List.map_nil, List.mem_singleton] at hr
-    subst hr; exact ⟨E, hy, h⟩
-  | false =>
-    simp only [h, Bool.false_eq_true, ↓reduceIte, roots, List.map_map, List.mem_map,
-      Function.comp] at hr
-    obtain ⟨dep, hd, rfl⟩ := hr
-    have hm : E.mode.ownSlot = false := by cases hm : E.mode <;> simp_all [Mode.isRoot, Mode.ownSlot]
-    exact wf_path hi hy hl hnint hm dep.root (List.mem_map_of_mem hd)
+  rcases roots_derive hr with ⟨h, rfl⟩ | ⟨hm, hrp⟩
+  · exact ⟨E, hy, h⟩
+  · exact wf_path hi hy hl hnint hm r hrp
 
 theorem wf_append {Γ : Ctx} {a b : List Dep}
     (ha : ∀ r ∈ roots a, ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true)
@@ -1240,6 +1231,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
   valBor _ := by
     have hisroot : E.mode.isRoot = true := by
       rcases hroot with h | ⟨h, _⟩ <;> rw [h] <;> rfl
+    have hnd : E.mode ≠ .dyn := by rcases hroot with h | ⟨h, _⟩ <;> rw [h] <;> simp
     show ValOK m E.ty v (derive y E .self) E.held
     cases hty : E.ty with
     | int =>
@@ -1268,7 +1260,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
       · exact .inr hsv
       refine .inl ?_
       have hder : derive y E .self = derive y E .view := by
-        unfold derive; rw [hisroot, hty]; rfl
+        rw [derive_root hisroot hnd, derive_root hisroot hnd, hty]; rfl
       rw [hder]
       exact derive_viewAt (hroot' ·) (fun h => by rw [h] at hisroot; cases hisroot)
         (by decide) (by rw [hty]; rfl) (Or.inr (Or.inl ⟨rfl, rfl⟩)) hlen hw
@@ -1277,7 +1269,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
       · obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl (by rw [h]; rfl)
         rcases hv with hv | ⟨_, _, _, _, hv, _⟩
         · rw [slot_val_eq hv hw]
-          have hd : derive y E .self = [⟨y, .view⟩] := by simp [derive, hisroot, hty, rootKind]
+          have hd : derive y E .self = [⟨y, .view⟩] := by simp [derive, hisroot, hnd, hty, rootKind]
           rw [hd, ← hty]; exact valOK_via hw hok (Top.refl _) (by simp)
         · rw [hv] at hw; cases hw
       · rw [ht] at hty; cases hty
@@ -1286,7 +1278,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
       · obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl (by rw [h]; rfl)
         rcases hv with hv | ⟨_, _, _, _, hv, _⟩
         · rw [slot_val_eq hv hw]
-          have hd : derive y E .self = [⟨y, .view⟩] := by simp [derive, hisroot, hty, rootKind]
+          have hd : derive y E .self = [⟨y, .view⟩] := by simp [derive, hisroot, hnd, hty, rootKind]
           rw [hd, ← hty]; exact valOK_via hw hok (Top.refl _) (by simp)
         · rw [hv] at hw; cases hw
       · rw [ht] at hty; cases hty
@@ -1295,7 +1287,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
       · obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl (by rw [h]; rfl)
         rcases hv with hv | ⟨_, _, _, _, hv, _⟩
         · rw [slot_val_eq hv hw]
-          have hd : derive y E .self = [⟨y, .view⟩] := by simp [derive, hisroot, hty, rootKind]
+          have hd : derive y E .self = [⟨y, .view⟩] := by simp [derive, hisroot, hnd, hty, rootKind]
           rw [hd, ← hty]; exact valOK_via hw hok (Top.refl _) (by simp)
         · rw [hv] at hw; cases hw
       · rw [ht] at hty; cases hty
@@ -1307,7 +1299,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
           rw [hty] at hok
           cases hok with
           | arc h1 h2 h3 _ =>
-            have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hty, rootKind]
+            have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hnd, hty, rootKind]
             rw [hd]
             exact .arc h1 h2 h3 ⟨_, List.mem_singleton_self _,
               Or.inl ⟨_, Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, some _, hw, Top.refl _, rfl⟩))), Or.inl ⟨rfl, rfl⟩⟩⟩
@@ -1321,7 +1313,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
           rw [hty] at hok
           cases hok with
           | rguard h1 h2 h3 _ =>
-            have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hty, rootKind]
+            have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hnd, hty, rootKind]
             rw [hd]
             exact .rguard h1 h2 h3 ⟨_, List.mem_singleton_self _,
               Or.inl ⟨_, Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, some _, hw, Top.refl _, rfl⟩))), Or.inl ⟨rfl, rfl⟩⟩⟩
@@ -1334,7 +1326,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
         · rw [slot_val_eq hv hw]; rw [hty] at hok
           cases hok with
           | lk h1 _ =>
-            have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hty, rootKind]
+            have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hnd, hty, rootKind]
             rw [hd]
             exact .lk h1 ⟨_, List.mem_singleton_self _,
               Or.inl ⟨_, Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, none, hw, Top.refl _, rfl⟩))), Or.inl ⟨rfl, rfl⟩⟩⟩
@@ -1347,7 +1339,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
         · rw [slot_val_eq hv hw]; rw [hty] at hok
           cases hok with
           | cell h1 _ =>
-            have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hty, rootKind]
+            have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hnd, hty, rootKind]
             rw [hd]
             exact .cell h1 ⟨_, List.mem_singleton_self _, _,
               Or.inr (Or.inr (Or.inr (Or.inr ⟨_, _, hw, Top.refl _, rfl⟩))), Or.inl ⟨rfl, rfl⟩⟩
@@ -1358,7 +1350,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
       · obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl (by rw [h]; rfl)
         rcases hv with hv | ⟨_, _, _, _, hv, _⟩
         · rw [slot_val_eq hv hw]
-          have hd : derive y E .self = [⟨y, .view⟩] := by simp [derive, hisroot, hty, rootKind]
+          have hd : derive y E .self = [⟨y, .view⟩] := by simp [derive, hisroot, hnd, hty, rootKind]
           rw [hd, ← hty]; exact valOK_via hw hok (Top.refl _) (by simp)
         · rw [hv] at hw; cases hw
       · rw [ht] at hty; cases hty
@@ -2271,7 +2263,8 @@ theorem MInv.share_lands {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {a : Var} {E : En
   unfold derive
   cases hr : E.mode.isRoot with
   | true =>
-    simp only [↓reduceIte, List.mem_singleton, exists_eq_left]
+    simp only [↓reduceIte]
+    refine ⟨_, List.mem_cons_self, ?_⟩
     refine Or.inr ⟨by rcases hty with hty | ⟨_, hty, _⟩ <;> rw [hty] <;> rfl, ?_, hin⟩
     cases o with
     | true => exact RootMem.own hv

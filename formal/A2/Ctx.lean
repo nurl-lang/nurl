@@ -342,6 +342,9 @@ theorem MInv.weaker {m : Mem} {Γ Γ' : Ctx} (hi : MInv m Γ) (hw : Weaker Γ Γ
   noRegion v E' hv := by
     obtain ⟨E, hE, hwe⟩ := hw.get' hv
     rw [hwe.mode]; exact hi.noRegion v E hE
+  noDyn v E' hv := by
+    obtain ⟨E, hE, hwe⟩ := hw.get' hv
+    rw [hwe.mode]; exact hi.noDyn v E hE
   wf := hw.wf
   fresh := hi.fresh.weaker hw
   rootbLive p E' hp hm := by

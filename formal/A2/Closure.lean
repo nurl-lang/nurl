@@ -671,6 +671,9 @@ theorem MInv.clean {m : Mem} {Γ : Ctx} (hi : MInv m Γ) : MInv m (cleanC Γ) wh
   noRegion v E hv := by
     obtain ⟨E0, h0, rfl⟩ := cleanC_some hv
     rw [clean_mode]; exact hi.noRegion v E0 h0
+  noDyn v E hv := by
+    obtain ⟨E0, h0, rfl⟩ := cleanC_some hv
+    rw [clean_mode]; exact hi.noDyn v E0 h0
   wf := hi.wf.clean
   rootbLive p E hp hm := by
     obtain ⟨E0, h0, rfl⟩ := cleanC_some hp

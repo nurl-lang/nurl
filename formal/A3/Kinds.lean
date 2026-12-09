@@ -804,6 +804,7 @@ theorem mix_globsTyped (P : Prog) : GlobsTyped P mixG where
     nvSt := fun _ h => by cases h
     noInout := fun _ _ _ h => by cases h
     noRegion := fun _ _ h => by cases h
+    noDyn := fun _ _ h => by cases h
     wf := ⟨fun _ _ h => (by cases h), fun _ _ h => (by cases h), fun _ _ h => (by cases h),
       fun _ _ h => (by cases h)⟩
     rootbLive := fun _ _ h => by cases h

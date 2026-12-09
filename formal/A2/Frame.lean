@@ -942,6 +942,14 @@ theorem MInv.change {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
       rw [hm]; exact hi.noRegion v Ex hx
     · obtain ⟨E, hE, rfl⟩ := getE v E' hv' hvx
       rw [killE_mode]; exact hi.noRegion v E hE
+  · intro v E' hv'
+    by_cases hvx : v = x
+    · subst hvx
+      have := getX E' hv'; subst this
+      obtain ⟨_, _, _, _, hm, _⟩ := hox
+      rw [hm]; exact hi.noDyn v Ex hx
+    · obtain ⟨E, hE, rfl⟩ := getE v E' hv' hvx
+      rw [killE_mode]; exact hi.noDyn v E hE
   · refine ⟨?live, ?dtorc, ?armc, ?viewc⟩
     case armc =>
       intro v E' hv' hd
@@ -1278,6 +1286,14 @@ theorem MInv.change_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
       rw [hm]; exact hi.noRegion v Ex hx
     · obtain ⟨E, hE, rfl⟩ := getE v E' hv' hvx
       rw [killE_mode]; exact hi.noRegion v E hE
+  · intro v E' hv'
+    by_cases hvx : v = x
+    · subst hvx
+      have := getX E' hv'; subst this
+      obtain ⟨_, _, _, _, hm, _⟩ := hox
+      rw [hm]; exact hi.noDyn v Ex hx
+    · obtain ⟨E, hE, rfl⟩ := getE v E' hv' hvx
+      rw [killE_mode]; exact hi.noDyn v E hE
   · refine ⟨?live, ?dtorc, ?armc, ?viewc⟩
     case armc =>
       intro v E' hv' hd
@@ -1645,6 +1661,7 @@ theorem MInv.pkgFree_add {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : En
         cases hos : Ey.mode.ownSlot
         · have hm : Ey.mode = .bor ∨ Ey.mode = .rootb := by
             have := hi.noRegion y Ey hy
+            have := hi.noDyn y Ey hy
             cases hme : Ey.mode <;> simp_all [Mode.ownSlot]
           obtain ⟨w, hw, hok⟩ := hbor hos (hl.live_of_bor hm)
           cases hw
@@ -1959,6 +1976,7 @@ theorem MInv.pkgFree_addNone {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E 
         cases hos : Ey.mode.ownSlot
         · have hm : Ey.mode = .bor ∨ Ey.mode = .rootb := by
             have := hi.noRegion y Ey hy
+            have := hi.noDyn y Ey hy
             cases hme : Ey.mode <;> simp_all [Mode.ownSlot]
           obtain ⟨w, hw, hok⟩ := hbor hos (hl.live_of_bor hm)
           cases hw

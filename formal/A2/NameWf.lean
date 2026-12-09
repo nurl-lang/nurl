@@ -504,15 +504,9 @@ theorem argDeps_name {Γ : Ctx} {args : List Var} {jk : Nat × Kind} (hk : jk.2.
   obtain ⟨d1, hd1, rfl⟩ := List.mem_map.mp hd
   have hn1 : d1.kind.isName = true := by simpa using hn
   show d1.root ∈ _
-  unfold derive at hd1
-  split at hd1
-  · simp only [List.mem_singleton] at hd1; subst hd1
-    simp only [rootKind_isName] at hn1; rw [hk] at hn1; cases hn1
-  · rename_i hr
-    obtain ⟨d', hd', rfl⟩ := List.mem_map.mp hd1
-    have ho : (argE Γ (args.getD jk.1 0)).mode.ownSlot = false := by
-      cases h : (argE Γ (args.getD jk.1 0)).mode <;> simp_all [Mode.isRoot, Mode.ownSlot]
-    exact List.mem_map_of_mem (f := Dep.root) (a := d')
+  rcases mem_derive hd1 with ⟨_, rfl⟩ | ⟨ho, d', hd', rfl⟩
+  · simp only [rootKind_isName] at hn1; rw [hk] at hn1; cases hn1
+  · exact List.mem_map_of_mem (f := Dep.root) (a := d')
       (by unfold Entry.vdeps; rw [ho]; exact List.mem_append_left _ hd')
 
 /-- What the arguments hold by name, an argument depends on. -/

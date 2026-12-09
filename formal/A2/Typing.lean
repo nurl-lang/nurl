@@ -38,6 +38,12 @@ inductive Mode where
       parameter holds point into: the caller's memory. A root, which the
       frame does not own; no rule makes one yet. -/
   | region
+  /-- AGORA-1197: a call's result owned or lent per call (`Fn.resDyn`): a
+      borrow of what the callee lends whose slot may own its value besides,
+      as the callee's return chose.  A root (what is borrowed from it
+      depends on it, which may own it) that is not an owner (it is never
+      moved as one, and depends on its lenders as a borrow does). -/
+  | dyn
 deriving DecidableEq, Repr
 
 /-- Owners, `inout` parameters and borrowed parameters are roots: what is
@@ -173,6 +179,39 @@ theorem rootKind_cases (t : Ty) (k : Kind) : rootKind t k = k ∨ (k = .self ∧
     on: a root lends directly, a borrow passes on what it borrows from. -/
 def derive (y : Var) (E : Entry) (k : Kind) : List Dep :=
   if E.mode.isRoot then [⟨y, rootKind E.ty k⟩] else E.path.map (fun d => ⟨d.root, comp d.kind k⟩)
+
+/-- AGORA-1197: what a borrow from `y` depends on is `y` itself (a root),
+    or something `y` borrows, composed (a borrow). -/
+theorem mem_derive {y : Var} {E : Entry} {k : Kind} {d : Dep} (h : d ∈ derive y E k) :
+    (E.mode.isRoot = true ∧ d = ⟨y, rootKind E.ty k⟩) ∨
+      (E.mode.ownSlot = false ∧ ∃ e ∈ E.path, d = ⟨e.root, comp e.kind k⟩) := by
+  unfold derive at h; split at h
+  · rename_i hr
+    exact Or.inl ⟨hr, List.mem_singleton.mp h⟩
+  · rename_i hnr; obtain ⟨e, he, rfl⟩ := List.mem_map.mp h
+    refine Or.inr ⟨?_, e, he, rfl⟩
+    revert hnr; cases E.mode <;> simp [Mode.isRoot, Mode.ownSlot]
+
+/-- AGORA-1197: the roots of what a borrow from `y` depends on: `y` (a
+    root), or a root of `y`'s path (a borrow). -/
+theorem roots_derive {y : Var} {E : Entry} {k : Kind} {r : Var} (h : r ∈ roots (derive y E k)) :
+    (E.mode.isRoot = true ∧ r = y) ∨ (E.mode.ownSlot = false ∧ r ∈ roots E.path) := by
+  obtain ⟨d, hd, rfl⟩ := List.mem_map.mp h
+  rcases mem_derive hd with ⟨hr, rfl⟩ | ⟨ho, e, he, rfl⟩
+  · exact Or.inl ⟨hr, rfl⟩
+  · exact Or.inr ⟨ho, List.mem_map.mpr ⟨e, he, rfl⟩⟩
+
+/-- AGORA-1197: a root that is not `.dyn` lends directly, and only. -/
+theorem derive_root {y : Var} {E : Entry} {k : Kind} (hr : E.mode.isRoot = true) (_hd : E.mode ≠ .dyn) :
+    derive y E k = [⟨y, rootKind E.ty k⟩] := by
+  simp [derive, hr]
+
+/-- ... and so does every owner (or `inout` parameter). -/
+theorem derive_ownSlot {y : Var} {E : Entry} {k : Kind} (h : E.mode.ownSlot = true) :
+    derive y E k = [⟨y, rootKind E.ty k⟩] := by
+  apply derive_root
+  · revert h; cases E.mode <;> simp [Mode.ownSlot, Mode.isRoot]
+  · intro hd; rw [hd] at h; cases h
 
 /-- AGORA-1037: what is borrowed from an owned `Vec` depends on it alone,
     at the way it is borrowed. -/

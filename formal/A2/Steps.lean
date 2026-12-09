@@ -130,6 +130,13 @@ theorem MInv.add {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x = no
       subst hw
       rcases hout.mode with h | h <;> rw [h] <;> simp
     · simp only [setE, upd_ne _ _ hwx] at hw; exact hi.noRegion w Ew hw
+  · intro w Ew hw
+    by_cases hwx : w = x
+    · subst hwx
+      simp only [setE, upd_same, Option.some.injEq] at hw
+      subst hw
+      rcases hout.mode with h | h <;> rw [h] <;> simp
+    · simp only [setE, upd_ne _ _ hwx] at hw; exact hi.noDyn w Ew hw
   · refine ⟨?live, ?dtorc, ?armc, ?viewc⟩
     case armc =>
       intro w Ew hw hd
@@ -416,6 +423,7 @@ theorem MInv.rootTo {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x y : Var} {E : Entry
       nvSt := hi.nvSt
       noInout := fun v Ev b hv => ?_
       noRegion := fun v Ev hv => ?_
+      noDyn := fun v Ev hv => ?_
       wf := (show CtxWF (setE Γ x E) by rw [hΓ]; exact hi.wf).rootTo hos y
       rootbLive := fun p Ep hp hm => ?_
       rootbLt := fun p Ep hp hm => ?_
@@ -442,6 +450,9 @@ theorem MInv.rootTo {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x y : Var} {E : Entry
   · rcases hget v Ev hv with ⟨rfl, rfl⟩ | ⟨_, hv⟩
     · exact hi.noRegion v E hx
     · exact hi.noRegion v Ev hv
+  · rcases hget v Ev hv with ⟨rfl, rfl⟩ | ⟨_, hv⟩
+    · exact hi.noDyn v E hx
+    · exact hi.noDyn v Ev hv
   · rcases hget p Ep hp with ⟨rfl, rfl⟩ | ⟨_, hp⟩
     · exact hi.rootbLive p E hx hm
     · exact hi.rootbLive p Ep hp hm
@@ -3267,6 +3278,7 @@ theorem viewAt_not_in {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
       | own => rw [hme] at hso; simp [Mode.ownSlot] at hso
       | inout b => exact absurd hme (hi.noInout _ Er b hEr)
       | region => exact absurd hme (hi.noRegion _ Er hEr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hroot; simp [Mode.isRoot] at hroot
   · rcases rootb_anchor hi hanch dep.root Er n0 hEr hrb
@@ -4012,6 +4024,10 @@ theorem step_rbindExit {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     have hvp : v ≠ p := fun h => by subst h; simp [exitRoot] at hv'
     obtain ⟨E, hE, rfl⟩ := getE v E' hv' hvp
     exact hi.noRegion v E hE
+  · intro v E' hv'
+    have hvp : v ≠ p := fun h => by subst h; simp [exitRoot] at hv'
+    obtain ⟨E, hE, rfl⟩ := getE v E' hv' hvp
+    exact hi.noDyn v E hE
   · have hroot' : ∀ r, (∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true) → r ≠ p →
         ∃ Er, exitRoot p (Ep.path ++ Ep.held) Γ r = some Er ∧ Er.mode.isRoot = true := by
       intro r ⟨Er, hEr, hro⟩ hrp
