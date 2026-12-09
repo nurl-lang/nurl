@@ -284,7 +284,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_core_match_var 0
 : ~ i g_core_ty_n 0
 : ~ i g_core_ty_seen 0  // …and the table that says which are listed already
-: ~ i g_core_fflags 0  // the function being built: bit 0 its body may use raw memory (bck_unsafe_ctx); bit 3 it may start a panic itself (core_note_panic_point)
+: ~ i g_core_fflags 0  // the function being built: bit 0 its body may use raw memory (bck_unsafe_ctx); bit 3 it may start a panic itself (core_note_panic_point); bit 4 it checks a slice index inline (core_note_slice_check)
 : ~ i g_core_ftmpl 0  // …and the generic it is an instance of, interned (`` none)
 : ~ i g_core_acks 0  // bumped by the hooks of the constructs only a hook can lower (core_expr_exit)
 : ~ i g_core_lit_slot -1  // the operand-stack slot an integer literal was last left at, -1 none: an expression ending at that slot or below forgets it (gen_expr, AGORA-1120)
@@ -28411,6 +28411,16 @@ unsafe @ eng_print_types → v {
     ? != 0 g_fn_unw { ( bck_note_inline_unwind ) } {}
 }
 
+// A slice index codegen checks inline (emit_slice_index_guard): a panic
+// point as core_note_panic_point's, and `fn` flag bit 4 besides, so the
+// certificate's list of panic points names it at the function whatever
+// statement it stands in (a statement may also show a division, whose
+// listing would otherwise cover it, AGORA-1189).
+@ core_note_slice_check → v {
+    ( core_note_panic_point )
+    ? != 0 g_core_live { = g_core_fflags | g_core_fflags 16 } {}
+}
+
 @ core_fn_ret s ret_ty → v {
     = g_core_fret ( __core_in ret_ty )
 }
@@ -30265,7 +30275,7 @@ unsafe @ gen_ident i lex i syms i cg → s {
     ( nurl_print `, ` ) ( nurl_print len ) ( nurl_print `\n` )
     : s fail ( nurl_cg_lbl cg `slice_index_fail` )
     : s ok ( nurl_cg_lbl cg `slice_index_ok` )
-    ( core_note_panic_point )
+    ( core_note_slice_check )
     ( nurl_print `  br i1 ` ) ( nurl_print bad )
     ( nurl_print `, label %` ) ( nurl_print fail )
     ( nurl_print `, label %` ) ( nurl_print ok ) ( nurl_print `\n` )
@@ -92401,7 +92411,21 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // Collect value registers (space-separated) and count
     : ~ s vals ``
     : ~ i count 0
+    // The elements made so far, as a struct literal's fields are
+    // (__agg_field_journal_flush): the literal is in no journal entry until
+    // its buffer holds them, so an element that panics after them left them
+    // to nobody under a `recover` (AGORA-1189, review of github#2697). They
+    // wait in `__se_pend` for an element that may panic, are journaled from
+    // there, and their registrations end once the buffer takes them.
+    : ~ s __se_pend ``
+    : ~ s __se_words ``
     ~ != ( nurl_lex_type lex ) TT_RBRACK {
+        ? != 0 ( nurl_str_len __se_pend ) {
+            ? ! ( __agg_field_quiet lex syms ( nurl_lex_type lex ) ) {
+                = __se_words ( __agg_field_journal_flush cg __se_pend __se_words )
+                = __se_pend ``
+            } {}
+        } {}
         // First token of the element — the enum branch below may only
         // trust a bare VARIANT spelling (`Red`), never ident residue.
         : i __setok ( nurl_lex_type lex )
@@ -92471,7 +92495,18 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         // that no rule saw (the binding handed on or freed, the slice read
         // on); a fresh one was owned by nothing and leaked.
         ? & & ! __se_bare ! ( __is_closure_ty vt ) ( __slice_owns_elems ( nurl_llty elem_ty ) ) {
-            : s __sll ? ( is_ident_tok __setok ) ( nurl_str_cat `1` `` ) ( mem_lent_cond syms cg vt ( __val_eff_tt __setok ) __sev0 )
+            : ~ s __sll ? ( is_ident_tok __setok ) ( nurl_str_cat `1` `` ) ( mem_lent_cond syms cg vt ( __val_eff_tt __setok ) __sev0 )
+            // (…but an element taken out of a call's result is a value of
+            // its own by the read's bit, h266, as a struct literal's field
+            // is: copied again, the read's copy leaked, `[String | . ( mk )
+            // k ]`.)
+            ? & == __setok TT_DOT != 0 ( nurl_sym_len syms `__last_tmp_field_own__` ) {
+                : s __tfo ( nurl_sym_get syms `__last_tmp_field_own__` )
+                ? ( seq __tfo `true` ) { = __sll `` } {
+                    = __sll ( nurl_cg_reg cg )
+                    ( nurl_print `  ` ) ( nurl_print __sll ) ( nurl_print ` = xor i1 ` ) ( nurl_print __tfo ) ( nurl_print `, 1\n` )
+                }
+            } {}
             ? != 0 ( nurl_str_len __sll ) {
                 ? ! ( __clone_supported vt syms ) {
                     ( die_pos lex __sel __sec ( nurl_str_cat3
@@ -92532,6 +92567,13 @@ inline @ gen_slice_literal i lex i syms i cg → s {
             { = v ( __emit_iwiden cg v vt __sew ) }
             {}
         } {}
+        // (Every element of a slice that owns its elements is the
+        // literal's by now: made here, moved in or copied in above.)
+        ? & & != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RBRACK | ( __is_closure_ty vt ) ( __slice_owns_elems ( nurl_llty elem_ty ) ) {
+            ? ! | __se_bare ( seq v `zeroinitializer` ) {
+                = __se_pend ( nurl_str_cat4 __se_pend ( nurl_llty elem_ty ) `\t` ( nurl_str_cat v `\n` ) )
+            } {}
+        } {}
         = vals ? == 0 count v ( nurl_str_cat vals ( nurl_str_cat ` ` v ) )
         = count + count 1
     }
@@ -92574,6 +92616,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         ( nurl_print ( nurl_llty elem_ty ) ) ( nurl_print `* ` ) ( nurl_print gep ) ( nurl_print `\n` )
         = idx + idx 1
     }
+    // (The buffer holds the elements: their registrations end.)
+    ( __agg_field_journal_end __se_words )
     // Build { elem_ty*, i64 } slice struct
     : s slice_ty ( nurl_str_cat `{ ` ( nurl_str_cat elem_ty `*, i64 }` ) )
     : s r0 ( nurl_cg_reg cg )

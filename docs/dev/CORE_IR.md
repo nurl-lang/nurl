@@ -92,7 +92,9 @@ version 2
   call); bit 2 it calls a foreign function; bit 3 it may start a panic
   with no call the IR names - a check codegen writes inline (a division,
   a remainder or a shift checked at run time, a float-to-integer
-  conversion, a closure capture's taken check; `core_note_panic_point`). `template` is the generic an
+  conversion, a closure capture's taken check; `core_note_panic_point`);
+  bit 4 it checks a slice index inline, a read or a store past the end
+  (`core_note_slice_check`, which sets bit 3 as well). `template` is the generic an
   instance was made from.
 - `v` kind: 0 parameter, 1 binding, 2 temporary, 3 capture. Flags: 1
   mutable, 2 `inout`, 4 `sink`, 8 a capture taken by pointer (a `: ~`

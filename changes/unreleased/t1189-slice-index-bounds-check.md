@@ -74,3 +74,29 @@
   The check's failing branch now releases the temporary before it
   panics, under the same ownership bit the read uses (probe
   `tools/fuzz/holes/slice_made_by_a_call_read_past_the_end_under_recover_runs_clean.nu`).
+- **A slice literal's elements made before an element that panics are
+  released** (AGORA-1189, review of github#2697). A slice literal makes
+  all its elements first and only then moves them into its new buffer.
+  An element whose expression panicked under `recover`, a checked read
+  `. ss k` past the end for one, left the elements made before it to no
+  one: `[String | ( string_from … ) . ss k ]` leaked the String. The
+  literal now journals its elements made so far before an element that
+  may panic, as a struct literal journals its fields, and ends those
+  registrations once the buffer holds them. A literal whose later
+  elements are names and constants journals nothing (probe
+  `tools/fuzz/holes/slice_literal_element_made_before_a_checked_read_under_recover_runs_clean.nu`).
+- **A slice literal's element read out of a call's slice is copied
+  once** (AGORA-1189). `[String | . ( mks ) z ]` copied the String out of
+  the slice `mks` made, then took that copy for a borrowed value and
+  copied it again into the buffer, so the first copy leaked on every
+  run. The literal now reads the read's ownership bit, as a struct
+  literal does for a field, and takes the copy over (probe
+  `tools/fuzz/holes/slice_literal_element_read_out_of_a_call_s_slice_runs_clean.nu`).
+- **The certificate lists a checked slice access as a panic point**
+  (AGORA-1189, review of github#2697). nurl-cert lists the places a
+  program can stop with an error. A check the compiler writes inline was
+  listed at its function only when no statement there showed another
+  check, so a function with a division and a checked slice store listed
+  the division alone. A checked slice index now sets its own core IR
+  function flag (bit 4, `docs/dev/CORE_IR.md`), and the list always
+  names it at its function.

@@ -384,6 +384,12 @@ $ `coreir.nu`
             ? | == inl 0 unk { ( __pp_point pts f fn . fn line `a check codegen writes inline that no statement shows` ) } {}
         }
     } {}
+    // flag bit 4: a slice index checked inline, a read or a store past the
+    // end. No statement row shows it, so it is listed at the function
+    // whenever the function has one, beside whatever else is listed.
+    ? != 0 & . fn flags 16 {
+        ( __pp_point pts f fn . fn line `an index past the end of a slice (a checked read or store)` )
+    } {}
 }
 
 @ __pp_is_hook CoreFn fn → b {
