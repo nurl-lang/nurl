@@ -51,10 +51,12 @@ $ `stdlib/std/net.nu`
             ?? ( tcp_connect `127.0.0.1` port ) {
                 T c → {
                     : ( Vec u ) b ( vec_new [u] )
-                    ?? ( tcp_read_into c b 64 ) {
-                        T n → { ( nurl_println ? == n 7 `served` `short answer` ) }
-                        F _ → { ( nurl_println `no answer` ) }
+                    // (the answer, to the server's close: one read may
+                    // bring only part of it)
+                    ~ < ( vec_len [u] b ) 64 {
+                        ?? ( tcp_read_into c b 64 ) { T _ → {} F _ → { break } }
                     }
+                    ( nurl_println ? == ( vec_len [u] b ) 7 `served` `no answer` )
                     ( tcp_close_conn c )
                 }
                 F _ → { ( nurl_println `no connection` ) }

@@ -131,6 +131,9 @@ $ `stdlib/core/slice.nu`
     b close
     b upgrade
     i nhdr
+    // a transfer coding other than chunked: refused by whoever knows the
+    // response has a body (a HEAD's, a 304's may name one, RFC 9112 §6.1)
+    b te_other
 }
 
 // What the field section said, for either kind of message.
@@ -270,6 +273,23 @@ $ `stdlib/core/slice.nu`
     ^ r
 }
 
+// Does the comma-separated list (Expect) name `tok`? A member's
+// parameters (`;…`) are not part of its name.
+@ __hd_has_token ( Slice u ) b i off i len s tok → b {
+    : i e + off len
+    : ~ i k off
+    ~ < k e {
+        ~ & < k e | == ( slice_byte b k ) 44 | == ( slice_byte b k ) 32 == ( slice_byte b k ) 9 { = k + k 1 }
+        : i s k
+        ~ & < k e & != ( slice_byte b k ) 44 & != ( slice_byte b k ) 59 & != ( slice_byte b k ) 32 != ( slice_byte b k ) 9 { = k + k 1 }
+        : i tl - k s
+        ? & > tl 0 ( hd_ci_eq b s tl tok ) { ^ T } {}
+        // the rest of this member, to its comma
+        ~ & < k e != ( slice_byte b k ) 44 { = k + k 1 }
+    }
+    ^ F
+}
+
 // The field section from `p` to the empty line, one row per field into
 // `hs`. Err: the status to answer.
 @ __hd_fields ( Slice u ) b i p0 i end ( Vec i ) hs b is_request → !__HdFields i {
@@ -325,7 +345,8 @@ $ `stdlib/core/slice.nu`
         } {}
         ? == kind 4 { = f ( __hd_conn_tokens b vs vl f ) } {}
         ? == kind 9 { = . f has_upgrade T } {}
-        ? & is_request == kind 10 { ? ( hd_ci_eq b vs vl `100-continue` ) { = . f expect100 T } {} } {}
+        // (a list: `Expect: 100-continue, 100-continue` asks it too)
+        ? & is_request == kind 10 { ? ( __hd_has_token b vs vl `100-continue` ) { = . f expect100 T } {} } {}
         ( vec_push [i] hs kind )
         ( vec_push [i] hs ns )
         ( vec_push [i] hs nl )
@@ -619,13 +640,12 @@ $ `stdlib/core/slice.nu`
     ?? ( __hd_fields b p end hs F ) {
         F _ → { ^ @ !RespHead i { F 502 } }
         T f → {
-            ? . f te_other { ^ @ !RespHead i { F 502 } } {}
             // chunked wins over a Content-Length the upstream also sent
             // (§6.3 ¶3); the length is dropped, never forwarded
             : i clen ? . f chunked -1 . f clen
             : b close | . f conn_close & == minor 0 ! . f conn_keep
             ^ @ !RespHead i { T @ RespHead {
-                    . f end status minor clen . f chunked close & == status 101 . f has_upgrade . f nhdr
+                    . f end status minor clen . f chunked close & == status 101 . f has_upgrade . f nhdr . f te_other
                 } }
         }
     }

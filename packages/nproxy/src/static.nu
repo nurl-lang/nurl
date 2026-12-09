@@ -58,12 +58,19 @@ $ `ctx.nu`
     ^ `application/octet-stream`
 }
 
-// A segment of `p` that starts with `.` (other than .well-known).
+// A path the static handler does not serve: a segment of `p` that
+// starts with `.` (other than .well-known), or a backslash anywhere. A
+// decoded `%5c` is a separator to Windows' file API, which resolves `..`
+// across it: `/assets\..\..\secret.txt` passes the segment check and
+// reaches outside the root. Refused on every platform, so a tree serves
+// the same files wherever it runs.
 @ st_hidden ( Vec u ) p → b {
     : ( Slice u ) b ( slice_from_vec [u] p )
     : i n ( slice_len [u] b )
+    ? & > n 0 == ( slice_byte b - n 1 ) 92 { ^ T } {}
     : ~ i k 0
     ~ < + k 1 n {
+        ? == ( slice_byte b k ) 92 { ^ T } {}
         ? & == ( slice_byte b k ) 47 == ( slice_byte b + k 1 ) 46 {
             ? ! ( hd_ci_eq b + k 2 ( __st_seg_len b + k 2 ) `well-known` ) { ^ T } {}
         } {}

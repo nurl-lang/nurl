@@ -41,7 +41,10 @@ $ `stdlib/std/time.nu`
         ?? ( tcp_read_into c got 4096 ) {
             T _ → {}
             F e → {
+                // the response ends at the server's close; any other
+                // failure (a record that does not authenticate) fails it
                 ? ?? e { NetTimeout → T _ → F } { ^ -2 } {}
+                ? ?? e { NetClosed → F _ → T } { ^ -1 } {}
                 break
             }
         }

@@ -1211,6 +1211,20 @@ unsafe @ _tls_ktls_read_into inout TlsConnImpl c i peer ( Vec u ) dst i max → 
             = . c read_timed_out 1
             ^ @ !i TlsErr { F TlsRead }
         } {}
+        // Without one, the read as a whole is bounded by the socket's
+        // timeout (__tls_rec_wait), as in __fill: a thread's first
+        // receive has SO_RCVTIMEO, the bound's whole; one after a control
+        // record waits first, for at most what is left of it.
+        ? & ! on_fiber == . c read_nowait 0 {
+            : b first == . c rec_end_ns 0
+            : i wl ( __tls_rec_wait c raw )
+            ? & >= wl 0 ! first {
+                ? | == wl 0 <= ( nurl_tcp_wait_io raw 1 wl ) 0 {
+                    = . c read_timed_out 1
+                    ^ @ !i TlsErr { F TlsRead }
+                } {}
+            } {}
+        } {}
         ( vec_reserve [u] dst max )
         : i len ( vec_len [u] dst )
         : i got ( nurl_ktls_recv raw # *u + # i ( vec_data [u] dst ) len max . c read_nowait )
@@ -1233,7 +1247,9 @@ unsafe @ _tls_ktls_read_into inout TlsConnImpl c i peer ( Vec u ) dst i max → 
         } {
             ? == got 0 { = . c closed 1 ^ @ !i TlsErr { T 0 } } {}
             ? | != . c read_nowait 0 | ! on_fiber != ( nurl_tcp_err_kind raw ) 7 { ^ @ !i TlsErr { F TlsRead } } {}
-            ? ! ( _tls_io_wait raw 0 -1 ) {
+            // (a fiber parks for what is left of the read's bound)
+            : i wl ( __tls_rec_wait c raw )
+            ? | == wl 0 ! ( _tls_io_wait raw 0 wl ) {
                 = . c read_timed_out 1
                 ^ @ !i TlsErr { F TlsRead }
             } {}

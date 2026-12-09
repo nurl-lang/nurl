@@ -26,8 +26,17 @@ Requires NURL 0.100.0 (`sys_fd_limit_raise`, `monotonic_ms`, `pfile_stat`, `PFIL
   - Static files by sendfile, with `ETag`, `Last-Modified`, `304`s and
     `412`s (`If-Match`, `If-Unmodified-Since`), index files, directory
     redirects and hidden dotfiles. Locations use `root` or `alias`; an
-    alias serves only below a segment boundary of its path.
-  - Fixed answers and redirects.
+    alias serves only below a segment boundary of its path. A path with a
+    backslash (`%5c`) is refused on every platform: Windows' file API
+    takes it for a separator and resolves `..` across it.
+  - Fixed answers and redirects, with a final status (200-599; a 1xx is
+    refused by the configuration check). A 205 has no content and says
+    `Content-Length: 0`.
+  - `Expect: 100-continue` is recognised as a member of a list. A
+    response in a transfer coding other than chunked is refused (502) only
+    when it has a body: a HEAD's or a 304's may name one.
+  - A connection idle for 100 ms gives back every request-sized buffer,
+    the upstream head's field table and the access-log line included.
   - Strict HTTP/1.1 parsing that refuses the request-smuggling shapes.
     Pipelining is supported.
   - An access log (nginx's `combined` without the referer and
