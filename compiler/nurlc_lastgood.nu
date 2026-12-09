@@ -107693,23 +107693,6 @@ unsafe @ __note_ioh_params i syms s fname → v {
         } {}
         ^
     } {}
-    // `r` and digits is how the compiler spells its own values in the
-    // code it writes (`%r24`), and a type is spelled with the same `%`:
-    // the passes that rewrite that code by spelling (the late flag fold,
-    // a versioned loop's copy) took the type for the value, and LLVM
-    // rejected the module.
-    : i nl ( nurl_str_len name )
-    : ( Slice u ) name_v ( slice_of_str name )
-    ? & > nl 1 == ( slice_byte name_v 0 ) 114 {
-        : ~ i j 1
-        ~ & < j nl & >= ( slice_byte name_v j ) 48 <= ( slice_byte name_v j ) 57 { = j + j 1 }
-        ? == j nl {
-            ( err_pos lex line col ( nurl_str_cat
-            ( nurl_str_cat3 what ` name '` name )
-            ( nurl_str_cat4 `' is 'r' and digits, which is how the compiler names its own values in the code it writes, and a type of that name is written there spelled the same way: the two would be read as one. Rename it: 'R` ( nurl_str_slice name 1 - nl 1 ) `' or '` ( nurl_str_cat name `_t' is a name of your own.` ) ) ) )
-            ^
-        } {}
-    } {}
     : ~ s lead ``
     : ~ s rest ( nurl_str_cat name `` )
     ~ != 0 ( nurl_str_starts rest `_` ) {
@@ -107726,6 +107709,25 @@ unsafe @ __note_ioh_params i syms s fname → v {
             : ~ s tail ( nurl_str_cat own `` )
             ~ != 0 ( nurl_str_starts tail `_` ) { = tail ( nurl_str_slice tail 1 - ( nurl_str_len tail ) 1 ) }
             = dbl >= ( nurl_str_find tail `__` ) 0
+        } {}
+    } {}
+    // `r` and digits is how the compiler spells its own values in the
+    // code it writes (`%r24`), and a type is spelled with the same `%`:
+    // the passes that rewrite that code by spelling (the late flag fold,
+    // a versioned loop's copy) took the type for the value, and LLVM
+    // rejected the module.
+    // (Judged by the module's own name where an alias stands before it:
+    // a module's `r24` is refused however it is imported.)
+    : i nl ( nurl_str_len own )
+    : ( Slice u ) name_v ( slice_of_str own )
+    ? & > nl 1 == ( slice_byte name_v 0 ) 114 {
+        : ~ i j 1
+        ~ & < j nl & >= ( slice_byte name_v j ) 48 <= ( slice_byte name_v j ) 57 { = j + j 1 }
+        ? == j nl {
+            ( err_pos lex line col ( nurl_str_cat
+            ( nurl_str_cat3 what ` name '` own )
+            ( nurl_str_cat4 `' is 'r' and digits, which is how the compiler names its own values in the code it writes, and a type of that name is written there spelled the same way: the two would be read as one. Rename it: 'R` ( nurl_str_slice own 1 - nl 1 ) `' or '` ( nurl_str_cat own `_t' is a name of your own.` ) ) ) )
+            ^
         } {}
     } {}
     ? ! dbl {
@@ -127974,8 +127976,9 @@ unsafe @ __dce_print_range i from i to → v {
 // index); `` when ln is no such call. The callee's `T` and the first
 // argument's must be one: a function of the program's own may be named
 // `vec_at_loc__w` and take a struct, and the guard must never read that
-// as a Vec's control block. (A type named `Vec__T` is always the Vec's
-// instance: a struct's own name may not hold `__`.)
+// as a Vec's control block. (Nor is every type named `Vec__T` the
+// library's Vec: a generic `Vec` of the program's own, or a module's struct
+// under the alias `Vec`, is spelled so too; __vctl_ty tells them apart.)
 @ __rv_acc s ln i k → s {
     : ~ i at ( nurl_str_find ln `@__nurl_fn.vec_at_loc__` )
     : ~ i nl 23
@@ -127989,6 +127992,11 @@ unsafe @ __dce_print_range i from i to → v {
     : i q0 ( __rv_name_end lv n + p0 1 )
     ? | != ( slice_byte lv p0 ) 37 != ( slice_byte lv q0 ) 32 { ^ `` } {}
     ? ! ( seq ( nurl_str_slice ln p0 - q0 p0 ) ( nurl_str_cat `%Vec__` ( nurl_str_slice ln + at nl - - op at nl ) ) ) { ^ `` } {}
+    // (the library's Vec only: a program may declare a generic `Vec` of its
+    // own, or import a module under the alias `Vec`, and spell a struct of
+    // its own `Vec__T`; __vctl_ty asks the template's trusted file and the
+    // one `i8*` field)
+    ? ! ( __vctl_ty ( nurl_str_slice ln p0 - q0 p0 ) ) { ^ `` } {}
     ? == k 0 { ^ ( nurl_str_slice ln p0 - q0 p0 ) } {}
     : i p1 + q0 1
     : i q1 ( __rv_name_end lv n + p1 1 )

@@ -22,8 +22,9 @@
 #  returns in range — and a loop that shrinks its Vec as it goes is copied
 #  and still stops at the first index past the new end. A function of the
 #  program's own named `vec_at_loc__w` is no Vec access: its loop is not
-#  copied; nor is a loop with a label that a struct of the program's own
-#  is named like (`loop_body_2`).
+#  copied; nor is a loop over a generic `Vec` of the program's own (its
+#  instance spelled `%Vec__i64` like the library's); nor is a loop with a
+#  label that a struct of the program's own is named like (`loop_body_2`).
 #
 #  Exit 0 iff every assertion holds.
 # ============================================================
@@ -198,6 +199,34 @@ elif build "$WORK/o.ll" "$WORK/own"; then
 else
     bad "the program with vec_at_loc__w builds" "$(tail -3 "$WORK/build.log")"
 fi
+
+# A generic `Vec` of the program's own, with a `vec_at_loc__i64` of its
+# own: its instance is spelled `%Vec__i64` too, but it is no library Vec
+# (__vctl_ty: the template is not core/vec.nu's), so the loop over its
+# calls is not copied (the guard read field 0, an `i64`, as the control
+# block; the IR did not verify). Compiled only: its drop is another matter.
+cat > "$WORK/uvec.nu" <<'NU'
+: Vec [T] { T a T b }
+@ vec_at_loc__i64 ( Vec i ) w i k s at → i { ^ + . w a k }
+
+@ walk ( Vec i ) w i n → i {
+    : ~ i s 0
+    : ~ i x 0
+    ~ < x n {
+        = s + s ( vec_at_loc__i64 w x `x` )
+        = x + x 1
+    }
+    ^ s
+}
+
+@ main → i {
+    : ( Vec i ) w @ ( Vec i ) { 1 2 }
+    ^ ( walk w 2 )
+}
+NU
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" "$WORK/uvec.nu") > "$WORK/u.ll" 2> "$WORK/u.err" \
+    || bad "a program's own generic Vec compiles" "$(head -3 "$WORK/u.err")"
+eq "a program's own Vec__i64: its loop is not copied" "$(cnt "$WORK/u.ll" '^loop_check_[0-9]+\.rvg:$')" 0
 
 # A struct of the program's own named like one of the loop's labels,
 # `loop_body_N`, read in that loop: the copy renames the loop's labels

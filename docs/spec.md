@@ -1476,7 +1476,10 @@ the compiler names its own values in the code it writes (`%r24`), and a
 type there is written with the same `%`, so a struct, enum or trait named
 `r24` would be read as one of those values by the passes that rewrite
 that code. It is refused where it stands, with the rename (`R24`,
-`r24_t`); `r`, `rx` and `r2d2` are names of a program's own.
+`r24_t`); `r`, `rx` and `r2d2` are names of a program's own. A module's
+type imported under an alias is judged by the part after the alias, as
+above: its `r24` is refused however the module is imported, though behind
+the alias it is spelled `geo__r24`.
 
 **Do not name a type parameter `T` or `F` if its body uses that boolean
 literal.** Monomorphisation substitutes the parameter through the body by
