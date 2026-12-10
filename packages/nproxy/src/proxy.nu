@@ -155,6 +155,7 @@ $ `ctx.nu`
         } {}
         = k + k 1
     }
+    ( bytes_extend_bytes o . cx altsvc )
     ? == framing 1 {
         ( bytes_extend_str o `Content-Length: ` )
         ( bytes_push_int o . r clen )

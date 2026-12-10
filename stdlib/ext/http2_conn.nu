@@ -1426,7 +1426,9 @@ $ `stdlib/core/mem.nu`
                     = . s recv_window - . s recv_window plen
                     = . c conn_recv_window - . c conn_recv_window plen
                     // (padding is window the application never sees:
-                    // it is due back at once)
+                    // it is due back at once — sent from here when enough
+                    // is due, so a peer that pads its frames is not
+                    // starved waiting on a read that has nothing to take)
                     ? . c app_credit { = . s credit_due + . s credit_due - plen n } {}
                     : b end != 0 & . frame flags ( h2_flag_end_stream )
                     ? end {
@@ -1435,7 +1437,25 @@ $ `stdlib/core/mem.nu`
                         } {}
                         : H2Stream ended ( __h2_remote_end s )
                         ( __h2_set_stream c idx ended )
-                    } { ( __h2_set_stream c idx s ) }
+                    } {
+                        ( __h2_set_stream c idx s )
+                        // padding owed back past the threshold goes now: a
+                        // peer that pads its frames is not left waiting on a
+                        // read that has nothing to take
+                        ? & . c app_credit > - plen n 0 {
+                            : H2Stream cur ( __h2_get_stream . c streams idx )
+                            : i due . cur credit_due
+                            ? >= due / . c our_initial_window_size 4 {
+                                : !v H2FrameErr wu ( __h2_send_window_update c sid due )
+                                ?? wu { T _ → {} F e → { ^ @ !H2Event H2ConnErr { F ( __h2_frame_err_to_conn e ) } } }
+                                // Queuing the frame wrote the connection: the slot as it is now.
+                                : H2Stream upd ( __h2_get_stream . c streams idx )
+                                = . upd recv_window + . upd recv_window due
+                                = . upd credit_due 0
+                                ( __h2_set_stream c idx upd )
+                            } {}
+                        } {}
+                    }
                     ^ @ !H2Event H2ConnErr { T @ H2Event {
                             ( h2_event_data ) sid ( vec_new [Header] ) data end 0 } }
                 }
@@ -1765,6 +1785,36 @@ $ `stdlib/core/mem.nu`
         ( __h2_set_stream c idx ended )
     } { ( __h2_set_stream c idx sent ) }
     ^ @ !v H2ConnErr { T 0 }
+}
+
+// An informational head (RFC 9113 §8.1: 1xx, not 101) before the final
+// one: no END_STREAM, and the final head may still follow.
+@ h2_stream_informational inout H2Connection c i sid ( Vec Header ) headers → !v H2ConnErr {
+    : i idx ( __h2_find_stream_index c sid )
+    ? < idx 0 { ^ @ !v H2ConnErr { F H2ConnProtocol } } {}
+    : H2Stream s ( __h2_get_stream . c streams idx )
+    ? | . s response_headers_sent | == . s state ( h2_state_closed ) == . s state ( h2_state_half_closed_local ) {
+        ^ @ !v H2ConnErr { F H2ConnProtocol }
+    } {}
+    ? == ( vec_len [Header] headers ) 0 { ^ @ !v H2ConnErr { F H2ConnProtocol } } {}
+    : Header h0 ( vec_at [Header] headers 0 )
+    ? == 0 ( nurl_str_eq ( string_data . h0 name ) `:status` ) { ^ @ !v H2ConnErr { F H2ConnProtocol } } {}
+    : i status ( __h2_parse_dec ( string_data . h0 value ) )
+    ? | | < status 100 > status 199 == status 101 { ^ @ !v H2ConnErr { F H2ConnProtocol } } {}
+    ^ ( __h2_write_header_block c sid headers F )
+}
+
+// END_STREAM with no data, when the connection's writer has room for it:
+// T queued, F not now (the writer is full: call again once a control
+// event says it drained). An empty h2_stream_data cannot tell those apart.
+@ h2_stream_end inout H2Connection c i sid → !b H2ConnErr {
+    ? ! ( h2_frame_writer_room . c writer 9 ) {
+        ( h2_frame_writer_starve . c writer )
+        ^ @ !b H2ConnErr { T F }
+    } {}
+    : ( Vec u ) none ( vec_new [u] )
+    : !i H2ConnErr r ( h2_stream_data c sid none T )
+    ?? r { T _ → { ^ @ !b H2ConnErr { T T } } F e → { ^ @ !b H2ConnErr { F e } } }
 }
 
 @ h2_stream_trailers inout H2Connection c i sid ( Vec Header ) headers → !v H2ConnErr {

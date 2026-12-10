@@ -19,7 +19,7 @@ $ `stdlib/std/waker.nu`
     ( nurl_println ? ok `: ok` `: FAIL` )
 }
 
-@ server TcpListener l ( Channel i ) go ( Channel i ) done → v {
+@ server TcpListener l ( Channel i ) go ( Channel i ) done ( Channel i ) fin → v {
     : TcpConn c ?? ( tcp_accept_async l ) { T x → x F _ → { ( chan_send [i] done 0 ) ^ v } }
     : Waker w ( waker_new )
     : ~ i bad 0
@@ -64,6 +64,9 @@ $ `stdlib/std/waker.nu`
     ( say `2000 racing wakes, each seen once` & == lost 0 < - ( monotonic_ms ) t1 20000 )
     ? != lost 0 { = bad + bad 1 } {}
     ( tcp_close_conn c )
+    // the peer may close now: its EOF would have made the socket ready
+    // inside the rounds, and a wait that saw it is no lost wake
+    : b _f ( chan_send [i] fin 1 )
     ( chan_send [i] done ? == bad 0 1 0 )
 }
 
@@ -80,7 +83,9 @@ $ `stdlib/std/waker.nu`
     : ( Channel i ) go ( chan_new [i] )
     : ( Channel i ) done ( chan_new [i] )
     : ( Channel i ) go2 ( Channel_share [i] go )
-    ( spawn \ → v { ( server l go done ) } )
+    : ( Channel i ) fin ( chan_new [i] )
+    : ( Channel i ) fin2 ( Channel_share [i] fin )
+    ( spawn \ → v { ( server l go done fin ) } )
     : !Thread ThreadErr ct ( thread_spawn \ → v {
         ?? ( tcp_connect `127.0.0.1` 18977 ) {
             F _ → {}
@@ -88,7 +93,7 @@ $ `stdlib/std/waker.nu`
                 : ?i _g ( chan_recv [i] go2 )
                 : ( Vec u ) msg ( bytes_from_str `x` )
                 : !v NetErr _w ( tcp_write_all c msg )
-                ( sleep_ms 200 )
+                : ?i _d ( chan_recv [i] fin2 )
                 ( tcp_close_conn c )
             }
         }

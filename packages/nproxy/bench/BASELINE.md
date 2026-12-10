@@ -235,3 +235,50 @@ header lists are owned Strings, and each stream's context is fresh. The
 proxied p99 is lower than HTTP/1.1's. Static files cost less, because a
 stream's DATA leaves in fewer system calls than a response per
 connection.
+
+# HTTP/3, and the review round of HTTP/2 (AGORA-1216, AGORA-1217, 2026-12-10)
+
+Against the same baseline (main a86b1d0c3). Compile (setarch -R, IR only):
+
+| Source | before | after | Δ |
+|---|---:|---:|---:|
+| compiler/nurlc.nu | 25 372 651 445 | 25 372 652 579 | 0.00 % |
+| bench/http_server.nu | 10 346 313 570 / 95 960 KB | 10 655 642 504 / 99 580 KB | +3.0 % |
+| packages/nproxy/src/main.nu | 5 176 610 464 / 52 320 KB | 9 274 248 541 / 91 560 KB | +79 % |
+
+The compiler itself is no slower: the growth is the code these programs now
+contain. nproxy holds a whole HTTP/2 server and a whole QUIC + HTTP/3 stack
+it did not before. bench/http_server.nu goes through packages/http, which
+imports the HTTP/3 server, so the streaming mode added there is compiled for
+it too.
+
+Run time, HTTP/1.1 (instructions per request, user / kernel, 200 000
+requests):
+
+| | before | after |
+|---|---:|---:|
+| fixed answer | 11 297 / 28 489 | 11 302 / 28 422 |
+| static, 14 B file | 20 304 / 66 683 | 17 836 / 66 585 (−12.2 % user) |
+| proxied | 18 179 / 61 062 | 18 183 / 60 679 (−0.6 % kernel) |
+
+HTTP/2 (oha --http2 -c 8 -p 8, 3 workers): fixed answer 103 583 req/s at
+28.3 µs CPU, proxied 59 345 req/s at 49.3 µs, static 69 177 req/s at 42.4 µs.
+A stream is counted under way until its connection's loop has sent it
+(sstream_count_until_done), not by its handler waiting for that: the wait
+cost 9 %.
+
+HTTP/3 (bench/h3load.nu, 64 connections, one request after another on each,
+the client also NURL on cores 6–11):
+
+| nproxy workers | req/s | p50 | p99 | CPU µs / request | peak RSS |
+|---|---:|---:|---:|---:|---:|
+| 1 | 18 051 | 3.15 ms | 5.34 ms | 48.4 | 8.9 MB |
+| 3 | 13 719 | 4.53 ms | 8.10 ms | 105.6 | 15.3 MB |
+
+One QUIC loop serves an address, so more workers only move the stream
+fibers away from it (AGORA-1222: a loop per worker, SO_REUSEPORT). The
+client's QUIC stack waits in 2 ms steps, so one connection alone sees 2 ms
+per request whatever the server does. The standard library's own buffered
+HTTP/3 server, on the same client, does 25 700 req/s at 28 µs: nproxy's
+stream path adds a fiber per request and the HTTP/1.1-form head it serves
+from.

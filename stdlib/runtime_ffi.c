@@ -10181,6 +10181,7 @@ void nurl__reactor_activate(NurlReactorWait *w) {
         woken_io = w->fd >= 0;
         woken = w->fiber;
         w->fiber = NULL;
+        w->pidx = 0;
         w->next = nurl__reactor.freelist;
         nurl__reactor.freelist = w;
     } else {
@@ -10233,6 +10234,7 @@ static int nurl__reactor_wait_k(long long fd, short events, long long timeout_ms
     wt->mutex_park = 0;
     wt->park_state = 0;
     wt->admit = admit;
+    wt->pidx = 0;   /* a recycled entry's old poll index means nothing now */
     wt->next = nurl__reactor.waits;
     nurl__reactor.waits = wt;
     pthread_mutex_unlock(&nurl__reactor.lock);
@@ -10344,6 +10346,7 @@ NURL_TLS_FN long long nurl_fiber_park_io_with_mutex_ms(long long mutex_h, long l
     wt->mutex_park = 1;
     wt->park_state = 0;
     wt->admit = 0;
+    wt->pidx = 0;   /* a recycled entry's old poll index means nothing now */
     wt->next = nurl__reactor.waits;
     nurl__reactor.waits = wt;
     cur->timed_park = wt;
@@ -10375,6 +10378,7 @@ long long nurl_fiber_wake(long long fiber_h) {
     if (*pp) *pp = wt->next;
     int io = wt->fd >= 0;
     wt->fiber = NULL;
+    wt->pidx = 0;   /* a poll round may still hold it at its old index */
     wt->next = nurl__reactor.freelist;
     nurl__reactor.freelist = wt;
     pthread_mutex_unlock(&nurl__reactor.lock);

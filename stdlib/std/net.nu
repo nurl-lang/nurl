@@ -484,8 +484,8 @@ raw @ tcp_listener_over_tls sink %NetTransport t sink String local ( Arc TlsIden
 @ tcp_conn_view i raw → TcpConn { ^ ( __tcp_conn_make raw 0 0 F ) }
 
 // A connection with no socket, closed from the start: every read and
-// write fails as on a closed one (NetClosed), and its drop closes
-// nothing. What a context that must hold a TcpConn but has its transport
+// write fails (NetOther: there is no socket to say more), and its drop
+// closes nothing. What a context that must hold a TcpConn but has its transport
 // elsewhere holds (an HTTP/2 stream's, packages/nproxy): nothing done
 // through it can reach another connection.
 @ tcp_conn_none → TcpConn { ^ ( __tcp_conn_make 0 0 0 F ) }
@@ -1969,7 +1969,24 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
 // once. Off a fiber, or on another transport (std/net_sim.nu), it is
 // tcp_wait_io, and a wake is seen by the next call.
 @ tcp_wait_io_wake TcpConn c b readable b writable Waker w i timeout_ms → i {
-    ? ( __tc_is_nt c ) { ^ ( nt_wait_io ( __tc_nt c ) readable writable timeout_ms ) } {}
+    ? ( __tc_is_nt c ) {
+        // Another transport (std/net_sim.nu) has no descriptor to park on
+        // beside the wake: its wait goes in short slices, the wake looked
+        // at between them.
+        : i t0 ( monotonic_ms )
+        ~ T {
+            ? ( waker_take w ) { ^ 2 } {}
+            : ~ i slice 10
+            ? >= timeout_ms 0 {
+                : i left - timeout_ms - ( monotonic_ms ) t0
+                ? <= left 0 { ^ 0 } {}
+                ? < left slice { = slice left } {}
+            } {}
+            : i r ( nt_wait_io ( __tc_nt c ) readable writable slice )
+            ? != r 0 { ^ r } {}
+        }
+        ^ 0
+    } {}
     ? & readable ( __tcp_buffered_read c ) { ^ 1 } {}
     : i events + ? readable 1 0 ? writable 2 0
     : i raw ( __conn_fd c )
@@ -1980,8 +1997,15 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
         ? & >= remaining 0 | < wait 0 < remaining wait { = wait remaining } {}
     } {}
     ? != ( nurl_fiber_current ) 0 {
-        // (no direction: the wake or the deadline alone)
-        ^ ( waker_wait_fd w ? == events 0 -1 ( nurl_tcp_get_fd raw ) events wait )
+        ? == events 0 {
+            // (no direction: the wake or the deadline alone)
+            ^ ( waker_wait_fd w -1 0 wait )
+        } {}
+        // no descriptor (a connection with no socket): nothing can become
+        // ready, which is a failure, not a wait for a wake alone
+        : i fd ( nurl_tcp_get_fd raw )
+        ? < fd 0 { ^ -1 } {}
+        ^ ( waker_wait_fd w fd events wait )
     } {}
     ? == events 0 { ^ -1 } {}
     ^ ( nurl_tcp_wait_io raw events wait )

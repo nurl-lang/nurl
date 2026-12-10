@@ -130,6 +130,8 @@ $ `../../src/chunked.nu`
             ~ < k 2097152 { ( vec_push [u] body 97 ) = k + k 1 }
         } {}
         ? ( __is b to tl `/slow` ) {
+            // (said on stdout: a test waits for it before it stops nproxy)
+            ( nurl_println `slow: started` )
             ( sleep_ms 800 )
             ( bytes_extend_str body `slow\n` )
         } {}

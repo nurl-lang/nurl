@@ -102,8 +102,18 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   which a port that also speaks HTTP/1.1 answers as an HTTP/1.1
   request (`400`).
 
-Not yet supported: HTTP/3 (under way: AGORA-1217), WebSocket tunnelling
-(a `101` from an upstream becomes a `502`) and response caching.
+- **HTTP/3** (RFC 9114) over QUIC on every TLS address, on the same port
+  over UDP (`[global] http3 = false` turns it off). The answers on the TCP
+  side carry `Alt-Svc: h3=":port"`. The handshake is the standard
+  library's QUIC TLS 1.3, with X25519MLKEM768 first. Request streams run as
+  HTTP/2's do: a fiber each, through the same handlers, and bodies stream
+  both ways under QUIC's flow control. A stop says GOAWAY on every
+  connection and lets the streams under way finish. One QUIC loop serves
+  each address for now; a loop per worker (SO_REUSEPORT) is the next step
+  (AGORA-1222).
+
+Not yet supported: WebSocket tunnelling (a `101` from an upstream becomes
+a `502`) and response caching.
 
 ## Use
 
@@ -122,6 +132,7 @@ max_head_bytes = 16384
 max_body_bytes = 0                           # 0 = no limit
 max_ranges = 64                              # 0 turns range requests off
 http2 = true                                 # h2 by ALPN on TLS, h2c on plain addresses
+http3 = true                                 # HTTP/3 (UDP, same port) beside TLS addresses
 
 [[upstream]]
 name = "app"

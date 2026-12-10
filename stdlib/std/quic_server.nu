@@ -15,8 +15,9 @@
 // (BORROWED: an application that keeps it keeps a `QuicConn_share`) and:
 // 1 = new connection (handshake confirmed, ALPN known) · 2 = streams
 // readable (`quic_conn_take_readable`) · 3 = connection gone (the
-// listener lets go of it right after the callback returns) · 4 = work
-// another fiber posted for it (`quic_server_post`). What the callback
+// listener lets go of it right after the callback returns) · 4 = a turn
+// for the application's own work: after every datagram or timer of the
+// connection, and when another fiber posted for it (`quic_server_post`). What the callback
 // writes to the connection's streams is sent when it returns.
 //
 //   ( quic_server_post s key )            → v   from any fiber or thread: wake the
@@ -318,6 +319,9 @@ $ `stdlib/std/waker.nu`
             ( _qc_requeue_readable c r )
             ( ev c 2 )
         } {}
+        // and a turn for the application's own work: what the peer's
+        // ACKs and credit just let through (event 4, as a post would)
+        ( ev c 4 )
     } {}
     ( __qs_pump s c now )
 }

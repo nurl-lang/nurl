@@ -16,6 +16,8 @@
 //       on a fiber or the wait failed (a plain thread waits its own way;
 //       a wake is kept for the next wait). A wake that comes while nobody waits is kept:
 //       the next wait answers 2 at once.
+//   ( waker_take w )                           → b    woken since the last look (no wait)
+//   ( waker_same a b )                         → b    copies of one Waker
 //   ( Waker_share w )                          → Waker   another owner
 //
 // stdlib/std/net.nu builds tcp_wait_io_wake on this (TLS bytes already
@@ -54,6 +56,9 @@ $ `stdlib/std/async_ffi.nu`
 
 @ __wk_ptr Waker w → *WakerImpl { ^ ( shared_ptr [WakerImpl] . w ctl ) }
 
+// Are `a` and `b` copies of one Waker?
+@ waker_same Waker a Waker b → b { ^ == # i ( __wk_ptr a ) # i ( __wk_ptr b ) }
+
 @ waker_new → Waker {
     ^ @ Waker { ( shared_new [WakerImpl] @ WakerImpl { ( mutex_new ) 0 0 } ) }
 }
@@ -64,6 +69,17 @@ $ `stdlib/std/async_ffi.nu`
     = . k pending 1
     ? != . k fiber 0 { : i _w ( nurl_fiber_wake . k fiber ) } {}
     ( mutex_unlock . k m )
+}
+
+// Was it woken since the last wait? T once per wake (a wait-less look,
+// for a loop that waits on something the Waker cannot park beside).
+@ waker_take Waker w → b {
+    : *WakerImpl k ( __wk_ptr w )
+    ( mutex_lock . k m )
+    : b was != . k pending 0
+    = . k pending 0
+    ( mutex_unlock . k m )
+    ^ was
 }
 
 @ waker_wait_fd Waker w i fd i events i timeout_ms → i {

@@ -27,6 +27,7 @@ $ `config.nu`
 $ `upstream.nu`
 $ `log.nu`
 $ `stdlib/std/thread.nu`
+$ `stdlib/std/waker.nu`
 $ `stdlib/std/atomic.nu`
 
 // ── stopping ───────────────────────────────────────────────────────
@@ -56,6 +57,10 @@ $ `stdlib/std/atomic.nu`
     ( Vec TcpListener ) listeners
     AccessLog log
     Drain drain
+    ( Vec String ) altsvc  // per listener: its Alt-Svc field line, "" when it offers no HTTP/3
+    // the loops of the HTTP/2 connections open now: a stop wakes them, so
+    // an idle one says GOAWAY at once
+    ( Locked ( Vec Waker ) ) h2loops
 }
 
 : Cx {
@@ -89,6 +94,7 @@ $ `stdlib/std/atomic.nu`
     ( Vec u ) h2b  // decoded body bytes; a request body's chunk framing
     b h2rq_chunked  // the request body reaches the handlers chunked (no length)
     b h2rq_done  // …and its last chunk was handed out
+    ( Vec u ) altsvc  // an Alt-Svc field line every answer carries (HTTP/3 offered), or empty
 }
 
 @ cx_ub_cap → i { ^ 65536 }
@@ -106,7 +112,17 @@ $ `stdlib/std/atomic.nu`
 
 @ cx_new TcpConn c b tls i li → Cx {
     : ( Vec u ) ip ( vec_with_cap [u] 48 )
-    : ( Slice u ) a ( slice_of_str ( tcp_peer_addr c ) )
+    ( cx_host_of ( slice_of_str ( tcp_peer_addr c ) ) ip )
+    ^ @ Cx {
+        c ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
+        ( vec_new [u] ) ( vec_new [u] ) ( vec_new [u] ) ip
+        ( vec_with_cap [u] 32 ) ( vec_new [u] ) ( vec_new [ByteRange] ) 0 tls li 0 0
+        1 @ ?ServerStream { F } F 0 0 0 ( ck_new ) ( vec_new [i] ) ( vec_new [u] ) F F ( vec_new [u] )
+    }
+}
+
+// The address alone of "ip:port" / "[v6]:port", into `ip`.
+@ cx_host_of ( Slice u ) a ( Vec u ) ip → v {
     : i n ( slice_len [u] a )
     // "ip:port" / "[v6]:port" → the address alone
     : ~ i e n
@@ -119,25 +135,19 @@ $ `stdlib/std/atomic.nu`
     : ~ i s 0
     ? & > e 1 & == ( slice_byte a 0 ) 91 == ( slice_byte a - e 1 ) 93 { = s 1 = e - e 1 } {}
     ? > e s { ( bytes_extend_slice ip ( slice_window [u] a s - e s ) ) } {}
-    ^ @ Cx {
-        c ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
-        ( vec_new [u] ) ( vec_new [u] ) ( vec_new [u] ) ip
-        ( vec_with_cap [u] 32 ) ( vec_new [u] ) ( vec_new [ByteRange] ) 0 tls li 0 0
-        1 @ ?ServerStream { F } F 0 0 0 ( ck_new ) ( vec_new [i] ) ( vec_new [u] ) F F
-    }
 }
 
-// The context of one HTTP/2 stream: the connection's client address,
+// The context of one HTTP/2 or HTTP/3 stream (`proto` 2 or 3): the client address,
 // listener and TLS, and buffers of its own. It has no socket: every read
 // and write goes through the stream (cx_write, cx_read_into), and `c` is
 // tcp_conn_none, closed from the start, so nothing written past those
 // could reach another connection's.
-@ cx_new_h2 ( Vec u ) ip b tls i li sink ServerStream st b head_req b body_chunked i wait → Cx {
+@ cx_new_mux ( Vec u ) ip b tls i li sink ServerStream st i proto b head_req b body_chunked i wait ( Vec u ) altsvc → Cx {
     ^ @ Cx {
         ( tcp_conn_none ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [u] ) ( vec_new [u] ) ( vec_new [u] ) ( vec_clone [u] ip )
         ( vec_with_cap [u] 32 ) ( vec_new [u] ) ( vec_new [ByteRange] ) 0 tls li 0 0
-        2 @ ?ServerStream { T st } head_req wait 0 0 ( ck_new ) ( vec_new [i] ) ( vec_new [u] ) body_chunked F
+        proto @ ?ServerStream { T st } head_req wait 0 0 ( ck_new ) ( vec_new [i] ) ( vec_new [u] ) body_chunked F ( vec_clone [u] altsvc )
     }
 }
 
@@ -259,8 +269,18 @@ $ `stdlib/std/atomic.nu`
             ? < end 0 { ^ F } {}
             : RespHead r ?? ( hd_parse_response w end . cx h2hs ) { T x → x F _ → { ^ F } }
             = k + k end
-            // an interim answer (100 Continue) has no place here
-            ? < . r status 200 { continue } {}
+            // an interim answer (100 Continue, 103) goes as an
+            // informational head; 101 has no meaning on a stream
+            ? < . r status 200 {
+                ? != . r status 101 {
+                    : ( Vec Header ) ih ( vec_with_cap [Header] 1 )
+                    : String isv ( string_new )
+                    ( string_push_int isv . r status )
+                    ( vec_push [Header] ih @ Header { ( string_from `:status` ) isv } )
+                    : b _i ( sstream_interim st ih )
+                } {}
+                continue
+            } {}
             : ( Vec Header ) hd ( vec_with_cap [Header] + . r nhdr 1 )
             : String sv ( string_new )
             ( string_push_int sv . r status )
@@ -379,6 +399,7 @@ $ `stdlib/std/atomic.nu`
     ( bytes_extend_str o `\r\nServer: nproxy\r\nDate: ` )
     ( bytes_extend_bytes o . cx date )
     ( bytes_extend_str o `\r\n` )
+    ( bytes_extend_bytes o . cx altsvc )
 }
 
 // A complete small response: `body` as text/plain (or the reason phrase
@@ -615,7 +636,7 @@ $ `stdlib/std/atomic.nu`
     ( bytes_extend_slice o ( slice_window [u] b . h m_off . h m_len ) )
     ( vec_push [u] o 32 )
     ( __sv_log_esc o b . h t_off . h t_len )
-    ( bytes_extend_str o ? == . cx proto 2 ` HTTP/2.0" ` ? == . h minor 0 ` HTTP/1.0" ` ` HTTP/1.1" ` )
+    ( bytes_extend_str o ? == . cx proto 2 ` HTTP/2.0" ` ? == . cx proto 3 ` HTTP/3.0" ` ? == . h minor 0 ` HTTP/1.0" ` ` HTTP/1.1" ` )
 }
 
 // The target into the quoted field as nginx escapes it: `"`, `\` and any

@@ -14,6 +14,9 @@
 //   max_body_bytes = 0              # 0 = no limit
 //   http2 = true                    # HTTP/2: by ALPN over TLS, by prior
 //                                   # knowledge (h2c) on plain addresses
+//   http3 = true                    # HTTP/3 over QUIC beside every TLS
+//                                   # address (the same port, UDP), told to
+//                                   # clients by Alt-Svc
 //   max_ranges = 64                 # byte ranges taken from one Range
 //                                   # field (more: the whole file); 0
 //                                   # turns range requests off
@@ -112,6 +115,7 @@ $ `stdlib/ext/toml.nu`
     i max_body
     i max_ranges
     b http2  // HTTP/2: offered by ALPN on TLS addresses, by prior knowledge (h2c) on plain ones
+    b http3  // HTTP/3: a UDP listener beside every TLS address, offered by Alt-Svc
     ( Vec Upstream ) upstreams
     ( Vec VServer ) servers
     ( Vec Listen ) listens
@@ -351,7 +355,7 @@ $ `stdlib/ext/toml.nu`
 
 @ __cf_spec_root → s { ^ `global:T upstream:A server:A ` }
 
-@ __cf_spec_global → s { ^ `access_log:s client_idle_timeout_ms:p client_header_timeout_ms:p max_head_bytes:p max_body_bytes:i max_ranges:i http2:b ` }
+@ __cf_spec_global → s { ^ `access_log:s client_idle_timeout_ms:p client_header_timeout_ms:p max_head_bytes:p max_body_bytes:i max_ranges:i http2:b http3:b ` }
 
 @ __cf_spec_upstream → s {
     ^ `name:s servers:S balance:s keepalive:i keepalive_timeout_ms:p connect_timeout_ms:p read_timeout_ms:p max_fails:i fail_timeout_ms:p `
@@ -669,6 +673,7 @@ $ `stdlib/ext/toml.nu`
             ( __cf_int g `max_body_bytes` 0 )
             ( __cf_int g `max_ranges` 64 )
             ( __cf_bool g `http2` T )
+            ( __cf_bool g `http3` T )
             ups servers listens
         } }
 }

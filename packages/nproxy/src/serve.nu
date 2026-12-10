@@ -40,6 +40,9 @@ $ `proxy.nu`
 $ `static.nu`
 $ `h2.nu`
 $ `stdlib/ext/http2_mux.nu`
+$ `stdlib/ext/server_stream.nu`
+$ `stdlib/ext/http3_server.nu`
+$ `stdlib/std/udp.nu`
 
 // ── reading a request head ─────────────────────────────────────────
 
@@ -285,10 +288,11 @@ $ `stdlib/ext/http2_mux.nu`
     ^ F
 }
 
-// ── HTTP/2 (h2.nu) ─────────────────────────────────────────────────
+// ── HTTP/2 and HTTP/3 (h2.nu) ──────────────────────────────────────
 
-// One request stream, on its own fiber.
-@ __sv_h2_stream ( Arc Rt ) a ( Vec u ) ip b tls i li ServerStream st → v {
+// One request stream (`proto` 2: HTTP/2, 3: HTTP/3), on its own fiber.
+// `ip`: the client's address (empty: the stream's transport says).
+@ __sv_mux_stream ( Arc Rt ) a ( Vec u ) ip b tls i li i proto ServerStream st → v {
     : Rt rt ( arc_get [Rt] a )
     : Drain d . rt drain
     // a request counts as under way from here, as a first byte does on
@@ -296,19 +300,25 @@ $ `stdlib/ext/http2_mux.nu`
     // which tells the client it may retry it elsewhere (§8.7)
     ( atomic_add . d busy 1 )
     ? != ( atomic_load . d phase ) 0 {
-        ( sstream_reset st ( h2_err_refused_stream ) )
+        ( sstream_reset st ? == proto 3 ( h3_err_request_rejected ) ( h2_err_refused_stream ) )
         ( atomic_sub . d busy 1 )
         ^ v
     } {}
+    // …and stays under way until the stream is over — its answer sent,
+    // not just queued — which the connection's loop says (a stop waits
+    // for it as for an HTTP/1.1 answer being written)
+    ( sstream_count_until_done st . d busy )
     : ( Vec Header ) req ( sstream_take_request st )
     : ( Vec u ) rb ( vec_with_cap [u] 512 )
     : i fl ( h2_head req ( sstream_has_body st ) rb )
     ? < fl 0 {
-        ( sstream_reset st ( h2_err_protocol_error ) )
-        ( atomic_sub . d busy 1 )
+        ( sstream_reset st ? == proto 3 ( h3_err_message_error ) ( h2_err_protocol_error ) )
         ^ v
     } {}
-    : ~ Cx cx ( cx_new_h2 ip tls li ( ServerStream_share st ) != & fl 1 0 != & fl 2 0 . . rt cfg idle_ms )
+    : ( Vec u ) peer ( vec_new [u] )
+    ? == ( vec_len [u] ip ) 0 { ( cx_host_of ( string_bytes ( sstream_peer st ) ) peer ) } { ( bytes_extend_bytes peer ip ) }
+    : ( Vec u ) alt ( bytes_from_str ( string_data ( vec_at [String] . rt altsvc li ) ) )
+    : ~ Cx cx ( cx_new_mux peer tls li ( ServerStream_share st ) proto != & fl 1 0 != & fl 2 0 . . rt cfg idle_ms alt )
     : i end ( vec_len [u] rb )
     ? > end . . rt cfg max_head {
         : b _s ( sv_simple cx 431 `` `` F . cx h2head )
@@ -318,14 +328,13 @@ $ `stdlib/ext/http2_mux.nu`
         : b _c ( __sv_one rt cx rb end )
     }
     ( cx_h2_finish cx )
-    ( atomic_sub . d busy 1 )
 }
 
 // Serve connection `cx` as HTTP/2 until it ends. `carry`: what was read
 // of it already (the preface on), empty after an ALPN choice.
 @ sv_h2 ( Arc Rt ) a inout Cx cx sink ( Vec u ) carry → v {
     : Rt rt ( arc_get [Rt] a )
-    : H2MuxOpts o @ H2MuxOpts { . . rt cfg max_body . . rt cfg idle_ms 65536 }
+    : H2MuxOpts o @ H2MuxOpts { . . rt cfg max_body . . rt cfg idle_ms 65536 . . rt cfg header_ms }
     : ( Arc Rt ) a2 ( arc_clone [Rt] a )
     : ( Arc Rt ) a3 ( arc_clone [Rt] a )
     : ( Vec u ) ip ( vec_clone [u] . cx ip )
@@ -335,8 +344,58 @@ $ `stdlib/ext/http2_mux.nu`
         T x → x
         F _ → { ^ v }
     }
-    : !v H2ConnErr _r ( h2mux_run hc o \ ServerStream st → v { ( __sv_h2_stream a2 ip tls li st ) }
-    \ → b { ^ != ( atomic_load . . ( arc_get [Rt] a3 ) drain phase ) 0 } )
+    : H2Mux mux ( h2mux_new \ ServerStream st → v { ( __sv_mux_stream a2 ip tls li 2 st ) } )
+    // the loop's Waker, where a stop can reach it (__sv_house)
+    : Waker lw2 ( h2mux_waker mux )
+    ( locked_with [( Vec Waker )] . rt h2loops \ ( Vec Waker ) ws → v { ( vec_push [Waker] ws ( Waker_share lw2 ) ) } )
+    : !v H2ConnErr _r ( h2mux_run mux hc o \ → b { ^ != ( atomic_load . . ( arc_get [Rt] a3 ) drain phase ) 0 } )
+    ( locked_with [( Vec Waker )] . rt h2loops \ ( Vec Waker ) ws → v {
+        : i n ( vec_len [Waker] ws )
+        : ~ i k 0
+        ~ < k n {
+            ? ( waker_same ( vec_at [Waker] ws k ) lw2 ) {
+                : ?Waker _gone ( vec_remove [Waker] ws k )
+                break
+            } {}
+            = k + k 1
+        }
+    } )
+}
+
+// HTTP/3 on TLS listener `li`'s address, over UDP: a QUIC listener
+// whose request streams run as HTTP/2's do (__sv_mux_stream). Its loop
+// is a fiber of its own; the handshake is the QUIC stack's TLS 1.3 with
+// the same certificate and the X25519MLKEM768 group first.
+@ __sv_h3 ( Arc Rt ) a i li → !H3Server String {
+    : Rt rt ( arc_get [Rt] a )
+    : Listen l ( vec_at [Listen] . . rt cfg listens li )
+    : VServer v ( vec_at [VServer] . . rt cfg servers ( vec_at [i] . l servers 0 ) )
+    : QuicCreds creds ( http3_creds_load ( string_data . v tls_cert ) ( string_data . v tls_key ) )
+    ? == 0 # i . creds ctl { ^ @ !H3Server String { F ( string_from `cannot load the certificate for HTTP/3` ) } } {}
+    : UdpSocket sock ?? ( udp_bind ( string_data . l host ) . l port ) {
+        T x → x
+        F e → {
+            : String m ( string_from `cannot bind UDP for HTTP/3 on ` )
+            ( string_append m . l host )
+            ( string_push_char m 58 )
+            ( string_push_int m . l port )
+            ( string_push_str m `: ` )
+            ( string_push_str m ( net_err_name e ) )
+            ^ @ !H3Server String { F m }
+        }
+    }
+    : ( Arc Rt ) a2 ( arc_clone [Rt] a )
+    : SsHandler hd ( ssh_new \ ServerStream st → v { ( __sv_mux_stream a2 ( vec_new [u] ) T li 3 st ) } )
+    : H3Server srv ( http3_server_new_streams sock creds ( tls_alpn_pack `h3` ) ( http3_default_tp ) hd ? > . . rt cfg max_body 0 . . rt cfg max_body 0 65536 )
+    ^ @ !H3Server String { T srv }
+}
+
+// On a stop, an HTTP/3 listener says GOAWAY on every connection: the
+// streams under way finish, new ones go elsewhere (RFC 9114 §5.2).
+@ __sv_h3_watch ( Arc Rt ) a H3Server srv → v {
+    : Rt rt ( arc_get [Rt] a )
+    ~ == ( atomic_load . . rt drain phase ) 0 { ( sleep_ms 100 ) }
+    ( http3_server_drain srv )
 }
 
 // One accepted connection, on its own fiber.
@@ -350,6 +409,7 @@ $ `stdlib/ext/http2_mux.nu`
     : TcpConn c ?? ( tcp_conn_complete_tls l c0 ) { T x → x F _ → { ^ v } }
     ( tcp_set_timeout c . . rt cfg idle_ms )
     : ~ Cx cx ( cx_new c . ( vec_at [Listen] . . rt cfg listens li ) tls li )
+    ( bytes_extend_slice . cx altsvc ( string_bytes ( vec_at [String] . rt altsvc li ) ) )
     // HTTP/2 by ALPN (the listener offers it when the configuration says)
     ? & . cx tls ( tcp_alpn_is . cx c `h2` ) {
         ( sv_h2 a cx ( vec_new [u] ) )
@@ -411,6 +471,15 @@ $ `stdlib/ext/http2_mux.nu`
                     ( tcp_shutdown_listener ( vec_at [TcpListener] . rt listeners k ) )
                     = k + k 1
                 }
+                // every HTTP/2 connection's loop looks at the stop now
+                ( locked_with [( Vec Waker )] . rt h2loops \ ( Vec Waker ) ws → v {
+                    : i n ( vec_len [Waker] ws )
+                    : ~ i k 0
+                    ~ < k n {
+                        ( waker_wake ( vec_at [Waker] ws k ) )
+                        = k + k 1
+                    }
+                } )
                 = stop_at + ( monotonic_ms ) drain_ms
             } {}
         } {
@@ -486,7 +555,35 @@ $ `stdlib/ext/http2_mux.nu`
     }
     // (counted before the runtime takes the listeners)
     : i nl ( vec_len [TcpListener] ls )
-    : ( Arc Rt ) a ( arc_new [Rt] @ Rt { cfg ups ls log ( drain_new ) } )
+    // what each TLS listener tells its clients of HTTP/3 on its port
+    : ( Vec String ) alts ( vec_new [String] )
+    : ~ i q 0
+    ~ < q nl {
+        : Listen lq ( vec_at [Listen] . cfg listens q )
+        : String alt ( string_new )
+        ? & . cfg http3 . lq tls {
+            ( string_push_str alt `Alt-Svc: h3=":` )
+            ( string_push_int alt . lq port )
+            ( string_push_str alt `"; ma=86400\r\n` )
+        } {}
+        ( vec_push [String] alts alt )
+        = q + q 1
+    }
+    : ( Arc Rt ) a ( arc_new [Rt] @ Rt { cfg ups ls log ( drain_new ) alts ( locked_new [( Vec Waker )] ( vec_new [Waker] ) ) } )
+    // HTTP/3 listeners, each loop a fiber of its own
+    : Rt rt0 ( arc_get [Rt] a )
+    = q 0
+    ~ < q nl {
+        ? & . . rt0 cfg http3 . ( vec_at [Listen] . . rt0 cfg listens q ) tls {
+            : H3Server srv ?? ( __sv_h3 a q ) { T x → x F m → { ^ @ !v String { F m } } }
+            : H3Server srv2 ( H3Server_share srv )
+            ( spawn_owned \ → v { ( http3_server_run srv2 ) } )
+            : H3Server srv3 ( H3Server_share srv )
+            : ( Arc Rt ) a4 ( arc_clone [Rt] a )
+            ( spawn_owned \ → v { ( __sv_h3_watch a4 srv3 ) } )
+        } {}
+        = q + q 1
+    }
     : i sigterm ( signal_constant `SIGTERM` )
     : i sigint ( signal_constant `SIGINT` )
     ( signal_install sigterm \ i sg → v {} )

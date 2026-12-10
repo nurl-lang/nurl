@@ -69,6 +69,7 @@ location = [ { path = "/", return = 404 } ]
             ( check == . c max_head 8192 `max_head_bytes` )
             ( check == . c max_ranges 64 `max_ranges by default` )
             ( check . c http2 `http2 by default` )
+            ( check . c http3 `http3 by default` )
             ( check == ( vec_len [Upstream] . c upstreams ) 1 `one upstream` )
             : Upstream up ( vec_at [Upstream] . c upstreams 0 )
             ( check . up least_conn `least_conn` )

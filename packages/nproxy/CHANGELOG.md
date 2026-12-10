@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **HTTP/3 to clients**, over QUIC on every TLS address (the same port,
+  UDP; `[global] http3`, default true), with `Alt-Svc: h3=":port"` on the
+  TCP side. Streams run on fibers of their own through the same handlers
+  (stdlib/ext/http3_server.nu streaming mode), the PQ hybrid group is
+  first in the handshake, and a stop sends GOAWAY and drains. The access
+  log says `HTTP/3.0`. `bench/h3load.nu` is a small HTTP/3 load
+  generator, since oha does not speak HTTP/3 yet.
+
 - **HTTP/2 to clients**: ALPN `h2` on TLS addresses and prior-knowledge
   h2c on plain ones, beside HTTP/1.1 (`[global] http2`, default true).
   Every stream runs on its own fiber (stdlib/ext/http2_mux.nu) through

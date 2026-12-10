@@ -18,11 +18,14 @@
 //                                            `end`: no body follows
 //   ( sstream_write st bytes timeout_ms )  → b   body bytes, queued; waits while the
 //                                            stream's queue is full. F: reset, gone, timed out
+//   ( sstream_interim st headers )         → b   an informational head (1xx) first
 //   ( sstream_end st )                     → b   the body is complete
 //   ( sstream_trailers st headers )        → b   trailers, then the end
 //   ( sstream_reset st code )              → v   reset, with the protocol's error code
 //   ( sstream_gone st )                    → b   the peer reset it or the connection is gone
+//   ( sstream_peer st )                    → String   the client's address, if the loop knows it
 //   ( sstream_flush st timeout_ms )        → b   everything queued has left
+//   ( sstream_count_until_done st counter ) → v   counter - 1 once the stream is over
 //
 // The loop's side: an SsQueue (`ssq_new`) is the connection's (or the
 // listener's) list of streams with work and the Waker its loop waits on.
@@ -41,6 +44,7 @@ $ `stdlib/std/bytes.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/std/waker.nu`
+$ `stdlib/std/atomic.nu`
 $ `stdlib/ext/http.nu`
 
 // One stream, as its handler and the loop hold it (SsImpl below).
@@ -72,6 +76,11 @@ $ `stdlib/ext/http.nu`
 
 @ ssq_new → SsQueue {
     ^ @ SsQueue { ( shared_new [SsQueueImpl] @ SsQueueImpl { ( mutex_new ) ( vec_new [ServerStream] ) ( waker_new ) @ ?( @ v ) { F } } ) }
+}
+
+// A list whose loop waits on `w` (a Waker its owner keeps too).
+@ ssq_new_waker sink Waker w → SsQueue {
+    ^ @ SsQueue { ( shared_new [SsQueueImpl] @ SsQueueImpl { ( mutex_new ) ( vec_new [ServerStream] ) w @ ?( @ v ) { F } } ) }
 }
 
 // A list whose streams tell their loop by calling `poke` (from their own
@@ -132,6 +141,12 @@ $ `stdlib/ext/http.nu`
     // the loop's own
     b head_sent
     b ended  // END_STREAM (or a reset) went out
+    String peer  // the client's address as the transport knows it ("ip:port"), maybe empty
+    ( Vec Header ) interim  // an informational head (100 Continue) to send before the answer
+    b interim_set
+    b waiting  // the loop's: listed among the streams waiting for send credit
+    i rx_total  // the loop's: request body bytes delivered so far
+    ? Atomic doneq  // lowered by one when the stream is over (sstream_count_until_done)
 }
 
 // As H2Mux: one stream's state, reached only under its mutex.
@@ -143,25 +158,28 @@ $ `stdlib/ext/http.nu`
 
 @ _ss_ptr ServerStream x → *SsImpl { ^ ( shared_ptr [SsImpl] . x ctl ) }
 
-@ _ss_new SsQueue q i sid sink ( Vec Header ) req b rx_end i cap → ServerStream {
+@ _ss_new SsQueue q i sid sink ( Vec Header ) req b rx_end i cap sink String peer → ServerStream {
     ^ @ ServerStream { ( shared_new [SsImpl] @ SsImpl {
             ( mutex_new ) ( waker_new ) q sid req ( vec_new [u] ) rx_end 0
             ( vec_new [Header] ) F ( vec_new [u] ) 0 F ( vec_new [Header] ) F
-            -1 0 F cap F F
+            -1 0 F cap F F peer ( vec_new [Header] ) F F 0 @ ?Atomic { F }
         } ) }
 }
 
-// Lock held: put the stream on the connection's list (once) and wake
-// the loop.
+// Lock held: put the stream on the connection's list and wake the loop
+// — once until the loop takes it: a stream already listed will be looked
+// at (the loop clears `queued` under this lock before it pumps), so a
+// head, its body and its end written in a row cost one wake, not three.
 @ _ss_kick ServerStream st * SsImpl k → v {
-    ? ! . k queued {
-        = . k queued T
-        : *SsQueueImpl x ( _ssq_ptr . k q )
-        ( mutex_lock . x m )
-        ( vec_push [ServerStream] . x dirty ( ServerStream_share st ) )
-        ( mutex_unlock . x m )
-    } {}
-    ( __ssq_poke ( _ssq_ptr . k q ) )
+    // (a stream that is over is no work for the loop, which may be gone:
+    // listing it would leave it owned by a list nobody clears)
+    ? | . k queued != . k gone 0 { ^ v } {}
+    = . k queued T
+    : *SsQueueImpl x ( _ssq_ptr . k q )
+    ( mutex_lock . x m )
+    ( vec_push [ServerStream] . x dirty ( ServerStream_share st ) )
+    ( mutex_unlock . x m )
+    ( __ssq_poke x )
 }
 
 // Lock held on entry and on return: wait for the loop until `deadline`
@@ -181,6 +199,11 @@ $ `stdlib/ext/http.nu`
 @ _ss_deadline i timeout_ms → i { ^ ? < timeout_ms 0 -1 + ( monotonic_ms ) timeout_ms }
 
 @ sstream_id ServerStream st → i { ^ . ( _ss_ptr st ) sid }
+
+// The client's address as the connection's transport gives it ("ip:port"
+// or "[v6]:port"); empty when the loop did not say (an HTTP/2 connection's
+// owner knows its own socket).
+@ sstream_peer ServerStream st → String { ^ ( string_clone . ( _ss_ptr st ) peer ) }
 
 @ sstream_take_request ServerStream st → ( Vec Header ) {
     : *SsImpl k ( _ss_ptr st )
@@ -239,6 +262,19 @@ $ `stdlib/ext/http.nu`
     : ( Vec Header ) _old ( mem_replace [( Vec Header )] . k head headers )
     = . k head_set T
     ? end { = . k tx_end T } {}
+    ( _ss_kick st k )
+    ( mutex_unlock . k m )
+    ^ T
+}
+
+// An informational answer (1xx, `:status` first: 100 Continue) before
+// the final one. F: the answer has begun, or the stream is over.
+@ sstream_interim ServerStream st sink ( Vec Header ) headers → b {
+    : *SsImpl k ( _ss_ptr st )
+    ( mutex_lock . k m )
+    ? | | . k head_set != . k gone 0 >= . k reset_out 0 { ( mutex_unlock . k m ) ^ F } {}
+    : ( Vec Header ) _old ( mem_replace [( Vec Header )] . k interim headers )
+    = . k interim_set T
     ( _ss_kick st k )
     ( mutex_unlock . k m )
     ^ T
@@ -307,8 +343,9 @@ $ `stdlib/ext/http.nu`
     : i dl ( _ss_deadline timeout_ms )
     ( mutex_lock . k m )
     ~ T {
-        ? . k ended { ( mutex_unlock . k m ) ^ T } {}
+        // (a reset by the peer ends the stream too: that is no success)
         ? != . k gone 0 { ( mutex_unlock . k m ) ^ == . k gone 3 } {}
+        ? . k ended { ( mutex_unlock . k m ) ^ T } {}
         ? ! ( _ss_wait k dl ) { ( mutex_unlock . k m ) ^ F } {}
     }
     ( mutex_unlock . k m )
@@ -330,8 +367,26 @@ $ `stdlib/ext/http.nu`
 // Lock held (the loop): the stream is over for its handler — `why`: 1
 // the peer reset it, 2 the connection is gone, 3 finished.
 @ _ss_set_gone * SsImpl k i why → v {
-    ? == . k gone 0 { = . k gone why } {}
+    ? == . k gone 0 {
+        = . k gone why
+        ?? . k doneq { T a → { : i _o ( atomic_sub a 1 ) } F → {} }
+    } {}
     ( waker_wake . k w )
+}
+
+// `counter` goes down by one once the stream is over — its answer sent,
+// it reset, or its connection gone — however long after its handler
+// returned that is. A server that counts requests under way keeps one
+// counted until what it queued has left (nproxy's graceful stop), with
+// no wait on the handler's fiber. A stream that is over already lowers
+// it at once.
+@ sstream_count_until_done ServerStream st Atomic counter → v {
+    : *SsImpl k ( _ss_ptr st )
+    ( mutex_lock . k m )
+    ? != . k gone 0 {
+        : i _o ( atomic_sub counter 1 )
+    } { = . k doneq @ ?Atomic { T ( Atomic_share counter ) } }
+    ( mutex_unlock . k m )
 }
 
 // ── a handler many connections share ───────────────────────────────

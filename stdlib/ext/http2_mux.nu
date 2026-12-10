@@ -11,6 +11,9 @@
 // through an ServerStream:
 //
 //   ( h2mux_serve tcp carry o on_stream draining ) → !v H2ConnErr
+//   ( h2mux_new on_stream ) → H2Mux · ( h2mux_waker mux ) → Waker
+//   ( h2mux_run mux conn o draining ) → !v H2ConnErr
+//       the same in steps: the loop's Waker is known before it runs
 //       Serve the connection on the calling fiber until the peer goes
 //       away, a connection error, `o.idle_ms` with no stream open, or a
 //       drain (draining → T: GOAWAY, the streams under way finish).
@@ -54,9 +57,10 @@ $ `stdlib/ext/http2_conn.nu`
     i body_max  // cap on one request's body (0: none)
     i idle_ms  // a connection with no stream open closes after this
     i stream_buffer  // response bytes a stream queues before its writer waits
+    i header_ms  // a header block (HEADERS and its CONTINUATIONs) must be whole within this (0: no bound)
 }
 
-@ h2mux_opts_default → H2MuxOpts { ^ @ H2MuxOpts { 0 60000 65536 } }
+@ h2mux_opts_default → H2MuxOpts { ^ @ H2MuxOpts { 0 60000 65536 30000 } }
 
 // ── the connection's shared state ──────────────────────────────────
 
@@ -104,6 +108,13 @@ $ `stdlib/ext/http2_conn.nu`
         : !v H2ConnErr rr ( h2_stream_release c sid . k rx_taken )
         = . k rx_taken 0
         ?? rr { T _ → {} F _ → { ^ F } }
+    } {}
+    // an informational head (100 Continue) goes before the answer
+    ? & . k interim_set ! . k head_sent {
+        : ( Vec Header ) ih ( mem_replace [( Vec Header )] . k interim ( vec_new [Header] ) )
+        = . k interim_set F
+        : !v H2ConnErr ir ( h2_stream_informational c sid ih )
+        ?? ir { T _ → {} F e → { ?? e { H2ConnProtocol → {} _ → { ^ F } } } }
     } {}
     ? ! . k head_set { ^ T } {}
     : ~ b woke F
@@ -154,12 +165,12 @@ $ `stdlib/ext/http2_conn.nu`
                     : ( Vec Header ) tl ( mem_replace [( Vec Header )] . k trl ( vec_new [Header] ) )
                     : !v H2ConnErr tr ( h2_stream_trailers c sid tl )
                     ?? tr { T _ → {} F _ → { ^ F } }
+                    = . k ended T
                 } {
-                    : ( Vec u ) none ( vec_new [u] )
-                    : !i H2ConnErr er ( h2_stream_data c sid none T )
-                    ?? er { T _ → {} F _ → { ^ F } }
+                    // (a writer with no room takes nothing: the stream
+                    // waits, and goes once a flush made room)
+                    ?? ( h2_stream_end c sid ) { T q → { ? q { = . k ended T } {} } F _ → { ^ F } }
                 }
-                = . k ended T
             } {}
         } {
             // half or more sent: the writer gets its room back
@@ -207,7 +218,9 @@ $ `stdlib/ext/http2_conn.nu`
         ( mutex_lock . k m )
         = . k queued F
         : b ok ( __h2mx_pump c k )
-        ? & & ok ! . k ended & . k head_sent < . k tx_off ( vec_len [u] . k tx ) {
+        // (listed once: a stream that waits already is looked at below)
+        ? & & & ok ! . k ended & . k head_sent | < . k tx_off ( vec_len [u] . k tx ) . k tx_end ! . k waiting {
+            = . k waiting T
             ( vec_push [i] waiting . k sid )
         } {}
         ( mutex_unlock . k m )
@@ -226,7 +239,8 @@ $ `stdlib/ext/http2_conn.nu`
             : *SsImpl k ( _ss_ptr ( vec_at [ServerStream] active at ) )
             ( mutex_lock . k m )
             : b ok ( __h2mx_pump c k )
-            : b still & & ok ! . k ended < . k tx_off ( vec_len [u] . k tx )
+            : b still & & ok ! . k ended | < . k tx_off ( vec_len [u] . k tx ) . k tx_end
+            = . k waiting still
             ( mutex_unlock . k m )
             ? ! ok { ^ F } {}
             ? still {
@@ -267,16 +281,31 @@ $ `stdlib/ext/http2_conn.nu`
 @ h2mux_serve TcpConn tcp sink ( Vec u ) carry H2MuxOpts o sink ( @ v ServerStream ) on_stream ( @ b ) draining → !v H2ConnErr {
     // (the connection keeps a share of the socket: the caller's stays its own)
     ?? ( h2_conn_new_buffered ( TcpConn_share tcp ) carry ? > . o body_max 0 . o body_max ( h2_default_max_body_bytes ) ) {
-        T c → { ^ ( h2mux_run c o on_stream draining ) }
+        T c → { ^ ( h2mux_run ( h2mux_new on_stream ) c o draining ) }
         F e → { ^ @ !v H2ConnErr { F e } }
     }
 }
 
 // h2mux_serve over a connection already set up (h2_conn_new_buffered).
-@ h2mux_run sink H2Connection conn H2MuxOpts o sink ( @ v ServerStream ) on_stream ( @ b ) draining → !v H2ConnErr {
+// A connection's shared state with its handler, before its loop runs.
+@ h2mux_new sink ( @ v ServerStream ) on_stream → H2Mux {
+    ^ @ H2Mux { ( shared_new [H2MuxImpl] @ H2MuxImpl { ( ssq_new ) on_stream } ) }
+}
+
+// The loop's Waker. Its streams wake it, and so may its owner, to have
+// `draining` asked again at once (a server that stops wakes every idle
+// connection, which then says GOAWAY).
+@ h2mux_waker H2Mux mux → Waker { ^ ( ssq_waker . ( __h2mx_ptr mux ) q ) }
+
+// h2mux_serve over a connection already set up (h2_conn_new_buffered),
+// with the state h2mux_new made.
+@ h2mux_run H2Mux mux sink H2Connection conn H2MuxOpts o ( @ b ) draining → !v H2ConnErr {
     : ~ H2Connection c conn
-    : H2Mux mux @ H2Mux { ( shared_new [H2MuxImpl] @ H2MuxImpl { ( ssq_new ) on_stream } ) }
     : Waker lw ( ssq_waker . ( __h2mx_ptr mux ) q )
+    // the last stream a GOAWAY of ours accepted (-1: none sent yet)
+    : ~ i gcut -1
+    // when the header block under way began (0: none is)
+    : ~ i hstart 0
     ( h2_conn_set_app_credit c T )
     : ( Vec ServerStream ) active ( vec_new [ServerStream] )
     : ( Vec i ) waiting ( vec_new [i] )
@@ -292,17 +321,30 @@ $ `stdlib/ext/http2_conn.nu`
         : i na ( vec_len [ServerStream] active )
         ? > na 0 { = idle_since ( monotonic_ms ) } {}
         ? & ( draining ) ( h2_conn_goaway c ) {} {}
+        ? & . c goaway_sent < gcut 0 { = gcut . c last_peer_stream_id } {}
         // Going away with nothing open: what the peer still sent (a PING,
         // its own GOAWAY) is read and answered for a moment first, so the
         // close is a FIN, not a reset over unread bytes.
         ? & & == na 0 | peer_gone . c goaway_sent == linger 0 { = linger + ( monotonic_ms ) 200 } {}
         // with nothing open, the idle time (or the linger) bounds the wait
         : i until ? > linger 0 linger + idle_since . o idle_ms
-        : i dl ? == na 0 + ( monotonic_ns ) * - until ( monotonic_ms ) 1000000 0
+        : ~ i dl ? == na 0 + ( monotonic_ns ) * - until ( monotonic_ms ) 1000000 0
+        // a header block split over CONTINUATIONs is whole within header_ms
+        // of its HEADERS, as an HTTP/1.1 head is
+        ? != . c partial_headers_stream 0 {
+            ? == hstart 0 { = hstart ( monotonic_ms ) } {}
+            : i hdl + ( monotonic_ns ) * - + hstart . o header_ms ( monotonic_ms ) 1000000
+            ? & > . o header_ms 0 | == dl 0 < hdl dl { = dl hdl } {}
+        } { = hstart 0 }
         ?? ( h2_conn_next_wake c dl lw ) {
             F e → {
                 ?? e {
                     H2ConnReadTimeout → {
+                        // a header block that did not finish in time
+                        ? & != . c partial_headers_stream 0 & > . o header_ms 0 >= - ( monotonic_ms ) hstart . o header_ms {
+                            : b _g ( h2_conn_goaway c )
+                            break
+                        } {}
                         ? == ( vec_len [ServerStream] active ) 0 {
                             : b _g ( h2_conn_goaway c )
                             break
@@ -320,8 +362,15 @@ $ `stdlib/ext/http2_conn.nu`
                 ? == kind ( h2_event_closed ) { break } {}
                 ? == kind ( h2_event_goaway ) { = peer_gone T } {}
                 ? == kind ( h2_event_headers ) {
+                    // past our GOAWAY's last stream: refused, never run
+                    // (its header block was decoded all the same, so the
+                    // HPACK table stays in step)
+                    ? & >= gcut 0 > sid gcut {
+                        : !v H2ConnErr _rf ( h2_stream_reset c sid ( h2_err_refused_stream ) )
+                        continue
+                    } {}
                     ? < ( __h2mx_find active sid ) 0 {
-                        : ServerStream st ( _ss_new ( SsQueue_share . ( __h2mx_ptr mux ) q ) sid . ev headers . ev end_stream . o stream_buffer )
+                        : ServerStream st ( _ss_new ( SsQueue_share . ( __h2mx_ptr mux ) q ) sid . ev headers . ev end_stream . o stream_buffer ( string_new ) )
                         ( vec_push [ServerStream] active ( ServerStream_share st ) )
                         : H2Mux mx ( H2Mux_share mux )
                         ( spawn_owned \ → v { ( __h2ms_run mx st ) } )
@@ -332,6 +381,16 @@ $ `stdlib/ext/http2_conn.nu`
                     ? >= at 0 {
                         : *SsImpl k ( _ss_ptr ( vec_at [ServerStream] active at ) )
                         ( mutex_lock . k m )
+                        = . k rx_total + . k rx_total ( vec_len [u] . ev data )
+                        ? & > . o body_max 0 > . k rx_total . o body_max {
+                            // a body over the limit: this stream is reset,
+                            // the connection carries on
+                            = . k ended T
+                            ( _ss_set_gone k 1 )
+                            ( mutex_unlock . k m )
+                            : !v H2ConnErr _rb ( h2_stream_reset c sid ( h2_err_cancel ) )
+                            continue
+                        } {}
                         ? == kind ( h2_event_data ) { ( bytes_extend_bytes . k rx . ev data ) } {}
                         ? . ev end_stream { = . k rx_end T } {}
                         ( waker_wake . k w )

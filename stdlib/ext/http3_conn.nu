@@ -22,6 +22,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/quic_varint.nu`
 $ `stdlib/std/quic_conn.nu`
+$ `stdlib/std/udp.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/ext/http_request.nu`
 $ `stdlib/ext/http_response.nu`
@@ -714,7 +715,7 @@ $ `stdlib/ext/server_stream.nu`
                             ^
                         } {}
                         = . s state 1
-                        : ServerStream st ( _ss_new ( SsQueue_share . h q ) . s id hs F . h cap )
+                        : ServerStream st ( _ss_new ( SsQueue_share . h q ) . s id hs F . h cap ( udp_addr_format ( quic_conn_peer . h qc ) ) )
                         ( vec_push [ServerStream] . h active ( ServerStream_share st ) )
                         = at - ( vec_len [ServerStream] . h active ) 1
                         // (the fiber takes the handler, not the connection:
@@ -768,6 +769,13 @@ $ `stdlib/ext/server_stream.nu`
         ^
     } {}
     ? >= ( quic_conn_stream_stop_err qc id ) 0 { = . k ended T ( _ss_set_gone k 1 ) ^ } {}
+    // an informational head (100 Continue) goes before the answer
+    ? & . k interim_set ! . k head_sent {
+        : ( Vec Header ) ih ( mem_replace [( Vec Header )] . k interim ( vec_new [Header] ) )
+        = . k interim_set F
+        : ( Vec u ) iblock ( qpack_encode_section ih )
+        ( __h3s_send h id ( h3_ft_headers ) ( slice_from_vec [u] iblock ) F )
+    } {}
     ? ! . k head_set { ^ } {}
     ? ! . k head_sent {
         : b end_now & & . k tx_end == ( vec_len [u] . k tx ) . k tx_off ! . k trl_set
