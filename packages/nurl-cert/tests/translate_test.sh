@@ -589,8 +589,10 @@ for r, l in zip(rows, lines):
         in_fn = True
     elif w0 == b"endfn":
         in_fn = False
-    # a `line` statement inside a function is left out
-    if not top and w0 == b"line": continue
+    # a `line` statement inside a function whose operand is a line number
+    # alone is left out (one naming anything else is kept: C.Elab's
+    # `lineIds` reads it)
+    if not top and w0 == b"line" and (len(r) == 1 or (len(r) == 2 and r[1].isdigit())): continue
     kept.append((r, top, l))
 if lib is not None: kept += records(lib)
 tsum = lambda r, top: top and r[0] == b"sum"
@@ -617,7 +619,33 @@ def refs(l):
                 dd += (l[q] == 123) - (l[q] == 125)
                 if dd == 0: out.add(l[k:q + 1]); break
     return out
-tyc = lambda r, top: top and r[0] == b"ty" and len(r) > 1 and r[1][:1] in (b"%", b"{")
+tyc0 = lambda r, top: top and r[0] == b"ty" and len(r) > 1 and r[1][:1] in (b"%", b"{")
+# …and only one the kernel reads as it is: C.Elab's `tyOk`, drops of no `d`
+# (`dOnlyOf`) and no `k` (a hooked handle); any other is printed as before
+def natv(w): return int(w) if w.isdigit() else None
+def fields_ok(rest):
+    if len(rest) < 2 or rest[0] != b"F" or natv(rest[1]) is None: return False
+    rest = rest[2 + 2 * natv(rest[1]):] if len(rest) >= 2 + 2 * natv(rest[1]) else None
+    if rest is None: return False
+    if rest == []: return True
+    if len(rest) < 2 or rest[0] != b"V" or natv(rest[1]) is None: return False
+    n, rest = natv(rest[1]), rest[2:]
+    for _ in range(n):
+        if len(rest) < 2 or natv(rest[1]) is None: return False
+        k = natv(rest[1])
+        if len(rest) < 2 + k: return False
+        rest = rest[2 + k:]
+    return rest == []
+def quiet(r):
+    if len(r) < 5 or r[0] != b"ty" or b"F" in r[1:5]: return False
+    if b"d" in r[3] or b"k" in r[3]: return False
+    rest = r[5:]
+    if len(rest) >= 2 and rest[0] == b"A":
+        k = natv(rest[1])
+        if k is None or len(rest) < 2 + k or b"F" in rest[2:2 + k]: return False
+        rest = rest[2 + k:]
+    return fields_ok(rest)
+tyc = lambda r, top: tyc0(r, top) and quiet(r)
 # a top-level `ty` line of a plain scalar (no `%`, `{` or `*` in its name,
 # `A 0 F 0 V 0`, drops with no `d` or `k`) is never printed
 tsc = lambda r, top: (top and r[0] == b"ty" and len(r) == 11 and r[1][:1] not in (b"%", b"{") and len(r[1]) > 0

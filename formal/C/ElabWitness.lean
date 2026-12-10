@@ -1064,6 +1064,12 @@ example : (elabL (strs (irM [["v", "0", "1", "1", "0", "1", "-1", "r", "{ i1, i6
   decide +kernel
 example : (elabL (strs (irM [["v", "0", "1", "1", "0", "1", "-1", "r", "{ i1, i8*, i64 }"]] [["ret", "c"]] []))).isNone := by
   decide +kernel
+/-- …as `.sum E T`, the error first: with payloads of two types, a `Vec`
+    error and a number result, the order is the type's, not either way. -/
+example : tyR [] [] tyFuel [] (enc "{ i1, i64, %Vec__i64 }") = some (.sum (.vec .int) .int) := by
+  decide +kernel
+example : tyR [] [] tyFuel [] (enc "{ i1, i64, %Vec__i64 }") ≠ some (.sum .int (.vec .int)) := by
+  decide +kernel
 
 /-! ### Conditional stub elaboration witness (AGORA-1036) -/
 

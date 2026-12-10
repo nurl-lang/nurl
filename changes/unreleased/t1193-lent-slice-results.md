@@ -12,7 +12,7 @@
   `string_bytes`'s): `resOwn` false, and each named parameter's handle and
   buffer lent. A caller holds the result as a view of the argument, and
   the checker tracks it. C.Elab's `lentSig` is the same rule
-  (`elab_parity`). A `retptr` word that names no parameter is refused, and
+  (`elab_parity`). A `retptr` word that names no parameter is refused, whatever the other words name, and
   a slice marked neither way is refused as before. Callers change nothing.
 
 ### Fixed

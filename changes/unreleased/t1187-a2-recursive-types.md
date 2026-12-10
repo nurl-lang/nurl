@@ -7,4 +7,4 @@
 - Every theorem of A1, A2, A3, B, C, D and F holds over the extended types, with no statement weakened and no new axiom (`formal/check.sh`: the three standard axioms only).
   - The proofs gained the new cases: drops (`noDropd`, payloads and elements under `mus`, `mup` and `rv`), views (`ViewsOK.undtor_iff`, `SharesOK.undtor_iff`), progress, names, renaming, reachability and leaks, A3's lock rules, and C's destructor reading (`tyDtors`).
   - `RhsT.wf_move` is shared by a move and a fold.
-- The translator emits neither form yet. Translating data enums into them is the next step of AGORA-1187.
+- The translator emits both: a recursive data enum becomes `mus`, and its variant literal is folded in (`fold`), as `t1187-data-enums.md` describes.

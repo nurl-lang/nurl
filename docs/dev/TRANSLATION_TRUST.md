@@ -1590,7 +1590,9 @@ A program that calls `thread_spawn_owned` is translated for A3 and gets
     `Vec` lent for the call (its length). The host reads the buffer during
     the call and keeps nothing (`stdlib/ext/canvas.nu`, `audio_out.nu`).
 - **The library boundary.** Each has a row in `B.summaryTable`,
-  `assumed` (the C runtime's window and audio device), with its A2 form;
+  `assumed` (the hosts: the canvas's is SDL2 natively and the playground's
+  `<canvas>` in wasm; the audio calls' is the playground's Web Audio, wasm
+  only), with its A2 form;
   `formal/Check.lean` keeps the table and the names one list.
 - **Fail closed.** A call of one with another operand count is no
   construct (`unsupported`; `elabIR`: `none`).

@@ -1203,8 +1203,9 @@ def textCmpB : List (List Nat) := [strEqB, strCmpB, strStartsB, strEndsB, strFin
 
 /-! #### The host's canvas and audio calls (AGORA-1187)
 
-`stdlib/ext/canvas.nu`, `audio.nu` and `audio_out.nu` over the C runtime's
-window and audio device (`__host_num`, `__host_vec_read` in the
+`stdlib/ext/canvas.nu`, `audio.nu` and `audio_out.nu` over their hosts (the
+canvas: SDL2 natively, the playground's `<canvas>` in wasm; the audio calls:
+the playground's Web Audio, wasm only) (`__host_num`, `__host_vec_read` in the
 translator). Numbers in, a number or nothing out: the reads of its numbers,
 then a number the model does not track (`hostNumB`). `canvas_open`: a fresh
 `Vec` of numbers, after a panic it may make before anything changes.
@@ -2971,18 +2972,11 @@ def rhsScalar (c : Ctx) (n : W) (ops : List W) : M (List (Nat × Rhs) × Rhs) :=
     matched (`vn` is `T`), a result's error (`F`), or a data enum's
     payload in the arm of its variant `vn`. -/
 def rhsPayload (c : Ctx) (w vn z : W) : M (List (Nat × Rhs) × Rhs) :=
-  if vn == kT then
-    -- (step 7) an option's payload where its `T` arm matched, lent
-    if z == kZero then M.lift ((vref w).map fun y => ([], .getr (c.var y))) else M.fail
-  else if vn == kF then
-    -- (step 10) a result's error, its first variant's payload, lent (in
-    -- any program since AGORA-1187, as the translator reads it)
-    if z == kZero then
-      match vref w with
-      | some y => if isResultB (wordOf (tyD c.rvars y kEmpty)) then pure ([], .getl (c.var y)) else M.fail
-      | none => M.fail
-    else M.fail
-  else
+  -- (AGORA-1187) by the variable's type first, as the translator
+  -- dispatches: a data enum's variant named `T` or `F` is its own
+  if (match vref w with
+      | some y => (enumVars c.cl.tyls (tyD c.rvars y kEmpty)).isSome
+      | none => false) then
     -- (AGORA-1187) a data enum's payload, in the arm of its variant: lent
     -- from the tag chain of the innermost match of the variable (`getl` of
     -- v_k, the last variant `getr` of v(n-2)), a value of several through
@@ -3007,6 +3001,18 @@ def rhsPayload (c : Ctx) (w vn z : W) : M (List (Nat × Rhs) × Rhs) :=
             let (pre, x') ← sndChain (if last then fj - 1 else fj) x
             pure ((x, base) :: pre, if last then .snd x' else .fst x')
       | _, _, _ => M.fail
+  else if vn == kT then
+    -- (step 7) an option's payload where its `T` arm matched, lent
+    if z == kZero then M.lift ((vref w).map fun y => ([], .getr (c.var y))) else M.fail
+  else if vn == kF then
+    -- (step 10) a result's error, its first variant's payload, lent (in
+    -- any program since AGORA-1187, as the translator reads it)
+    if z == kZero then
+      match vref w with
+      | some y => if isResultB (wordOf (tyD c.rvars y kEmpty)) then pure ([], .getl (c.var y)) else M.fail
+      | none => M.fail
+    else M.fail
+  else M.fail
 
 /-- An rvalue of the subset as A2's right-hand side (`__rhs`), bound to
     `dest` (`none`: no variable), with the bindings it needs made first
@@ -3076,91 +3082,10 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
   match dest with
   | none => M.fail
   | some d =>
-    -- (step 10) a result's literal is refused, in any program (as the
-    -- translator refuses it: `a result literal`)
-    if (w1 == kT || w1 == kF) && isResultB (wordOf (tyD c.rvars d kEmpty)) then M.fail
-    else if w1 == kT || w1 == kF then
-      match c.ty d with
-      | some (.sum .int pay) =>
-        if w1 == kF then do
-          let lt ← M.litTemp
-          pure ([], .inl lt pay, [])
-        else match rest with
-          | _ :: op :: _ =>
-            if op == kC then do
-              let lt ← M.litTemp
-              pure ([], .inr .int lt, [])
-            else do
-              let (x, cp) ← fieldVarS c d op
-              pure ([], .inr .int x, cp)
-          | _ => M.fail
-      | _ => M.fail
-    else if w1 == kDash then
-      match rest with
-      | n :: ops =>
-        match natOf n with
-        | some 1 =>
-          -- a struct of one field is its field's value (the translator
-          -- reads the variable's type first, `__vty`: it has a `v` line)
-          match ops with
-          | op :: _ => if (lastVar c.rvars d).isNone then M.fail else
-            -- (step 8) a destructor struct of one field: its field's
-            -- value and the padding, a temporary of its own
-            if (c.cl.dtorF (tyD c.rvars d kEmpty)).isSome then do
-              -- (a borrowed parameter copied in as in any literal: `fieldVarS`)
-              let (v, cp) ← (if op == kC then do
-                  let lt ← M.litTemp
-                  pure (lt, [])
-                else fieldVarS c d op)
-              let lt ← M.litTemp
-              pure ([], .pair v lt, cp)
-            -- (AGORA-1101: a raw text field holds a view: of the text a view
-            -- operand is, or of owned text through `.view`; a string literal
-            -- is refused)
-            else if rawFieldAt c d 0 then
-              if op == kC then M.fail else do
-                let (x, cp) ← fieldVarS c d op
-                match rdTy c op with
-                -- (owned text only where it is a literal's: a fresh string
-                -- stored there is handed to nothing, nurlc's EG_FRESHSTR)
-                | some (.vec _) => if litTextB c op then pure ([], .view x, cp) else M.fail
-                | some _ => pure ([], .var x, cp)
-                | none => M.fail
-            else if op == kC then pure ([], .expr .any, [])
-            else match vref op with
-              | some y => if c.int y then pure ([], .expr (.var (c.var y)), []) else do
-                  let (x, cp) ← fieldVarS c d op
-                  pure ([], .var x, cp)
-              | none => M.fail
-          | [] => M.fail
-        | some k => if k < 2 then M.fail else do
-          -- its fields nested in pairs to the right (`opsOk`: at least
-          -- `k` operand words; the type's words follow them)
-          -- (AGORA-1101: a raw text field takes a view of owned text,
-          -- bound first; a string literal there is refused)
-          let vcs ← ((ops.take k).zipIdx).mapM (fun (op, j) => if op == kC then
-              (if rawFieldAt c d j then M.fail else do
-                let lt ← M.litTemp
-                pure (lt, [], []))
-            else do
-              let (x, cp) ← fieldVarS c d op
-              if rawFieldAt c d j then
-                match rdTy c op with
-                | some (.vec _) => if !litTextB c op then M.fail else do
-                  let y ← M.fresh
-                  pure (y, cp, [(y, Rhs.view x)])
-                | some _ => pure (x, cp, [])
-                | none => M.fail
-              else pure (x, cp, []))
-          let vs := vcs.map (·.1)
-          match vs, vs.reverse with
-          | v0 :: _, last :: init => do
-            let (pre, acc) ← pairUp init.dropLast last
-            pure ((vcs.map (·.2.2)).flatten ++ pre, .pair v0 acc, (vcs.map (·.2.1)).flatten)
-          | _, _ => M.fail
-        | none => M.fail
-      | [] => M.fail
-    else
+    -- (AGORA-1187) by the variable's type first, as the translator
+    -- dispatches: a data enum's variant named `T` or `F` is its own,
+    -- not an option's
+    if w1 != kDash && (enumVars c.cl.tyls (tyD c.rvars d kEmpty)).isSome then
       -- (AGORA-1187) a data enum's variant: its payload (a number for none,
       -- its value, or its values nested in pairs to the right), then `inl`
       -- into the variants after it, then an `inr` past each variant before
@@ -3193,6 +3118,92 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
           pure (pre0 ++ pre1, rhs, (vcs.map (·.2)).flatten)
         | _, _, _ => M.fail
       | _, _ => M.fail
+    else
+      -- (step 10) a result's literal is refused, in any program (as the
+      -- translator refuses it: `a result literal`)
+      if (w1 == kT || w1 == kF) && isResultB (wordOf (tyD c.rvars d kEmpty)) then M.fail
+      else if w1 == kT || w1 == kF then
+        match c.ty d with
+        | some (.sum .int pay) =>
+          if w1 == kF then do
+            let lt ← M.litTemp
+            pure ([], .inl lt pay, [])
+          else match rest with
+            | _ :: op :: _ =>
+              if op == kC then do
+                let lt ← M.litTemp
+                pure ([], .inr .int lt, [])
+              else do
+                let (x, cp) ← fieldVarS c d op
+                pure ([], .inr .int x, cp)
+            | _ => M.fail
+        | _ => M.fail
+      else if w1 == kDash then
+        match rest with
+        | n :: ops =>
+          match natOf n with
+          | some 1 =>
+            -- a struct of one field is its field's value (the translator
+            -- reads the variable's type first, `__vty`: it has a `v` line)
+            match ops with
+            | op :: _ => if (lastVar c.rvars d).isNone then M.fail else
+              -- (step 8) a destructor struct of one field: its field's
+              -- value and the padding, a temporary of its own
+              if (c.cl.dtorF (tyD c.rvars d kEmpty)).isSome then do
+                -- (a borrowed parameter copied in as in any literal: `fieldVarS`)
+                let (v, cp) ← (if op == kC then do
+                    let lt ← M.litTemp
+                    pure (lt, [])
+                  else fieldVarS c d op)
+                let lt ← M.litTemp
+                pure ([], .pair v lt, cp)
+              -- (AGORA-1101: a raw text field holds a view: of the text a view
+              -- operand is, or of owned text through `.view`; a string literal
+              -- is refused)
+              else if rawFieldAt c d 0 then
+                if op == kC then M.fail else do
+                  let (x, cp) ← fieldVarS c d op
+                  match rdTy c op with
+                  -- (owned text only where it is a literal's: a fresh string
+                  -- stored there is handed to nothing, nurlc's EG_FRESHSTR)
+                  | some (.vec _) => if litTextB c op then pure ([], .view x, cp) else M.fail
+                  | some _ => pure ([], .var x, cp)
+                  | none => M.fail
+              else if op == kC then pure ([], .expr .any, [])
+              else match vref op with
+                | some y => if c.int y then pure ([], .expr (.var (c.var y)), []) else do
+                    let (x, cp) ← fieldVarS c d op
+                    pure ([], .var x, cp)
+                | none => M.fail
+            | [] => M.fail
+          | some k => if k < 2 then M.fail else do
+            -- its fields nested in pairs to the right (`opsOk`: at least
+            -- `k` operand words; the type's words follow them)
+            -- (AGORA-1101: a raw text field takes a view of owned text,
+            -- bound first; a string literal there is refused)
+            let vcs ← ((ops.take k).zipIdx).mapM (fun (op, j) => if op == kC then
+                (if rawFieldAt c d j then M.fail else do
+                  let lt ← M.litTemp
+                  pure (lt, [], []))
+              else do
+                let (x, cp) ← fieldVarS c d op
+                if rawFieldAt c d j then
+                  match rdTy c op with
+                  | some (.vec _) => if !litTextB c op then M.fail else do
+                    let y ← M.fresh
+                    pure (y, cp, [(y, Rhs.view x)])
+                  | some _ => pure (x, cp, [])
+                  | none => M.fail
+                else pure (x, cp, []))
+            let vs := vcs.map (·.1)
+            match vs, vs.reverse with
+            | v0 :: _, last :: init => do
+              let (pre, acc) ← pairUp init.dropLast last
+              pure ((vcs.map (·.2.2)).flatten ++ pre, .pair v0 acc, (vcs.map (·.2.1)).flatten)
+            | _, _ => M.fail
+          | none => M.fail
+        | [] => M.fail
+      else M.fail
 
 /-- `rhsS`, a literal by `aggS`: the bindings first (`pre`), the right-hand
     side, and the copies bound around the statement (`wrapCopies`). -/
@@ -4936,13 +4947,16 @@ def wordsBelow (v : Option (List Nat)) (n : Nat) : Bool :=
 def lentSig (sm : Summary) (fn : CoreFn) (own : Bool) (slice : Bool := false) :
     Option (Bool × List (Nat × Kind)) := do
   let rp := sm.val kRetptr
+  -- (every `retptr` word of a slice handed back names a parameter: one
+  -- past them is refused, whatever the other words name, as the translator
+  -- refuses it)
+  if slice && rp.isSome && !wordsBelow rp fn.np then none
   let rpAny := slice && (List.range fn.np).any (numIn rp)
   let viaLk := (sm.val kRetAlias).isSome || (slice && (sm.val kRetlend).isSome)
   let lentRes := own && (viaLk || rpAny)
   let lk := (sm.val kLkind).getD []
   if lentRes && startsB fn.name closureB then none
   if lentRes && viaLk && ((sm.val kRetlend).isNone || lk.isEmpty) then none
-  if lentRes && rpAny && !wordsBelow rp fn.np then none
   let lends : List (Nat × Kind) :=
     if lentRes then
       ((List.range fn.np).filter fun j =>
@@ -5149,6 +5163,25 @@ def stubScan (tops : List (List W)) (names : List W) (cl : CloTab) (fn : CoreFn)
     | some (c2, t2) => stubScan tops names cl fn views tv ls c2 t2
     | none => none
 
+/-- (AGORA-1187) Does a value of this type hold a closure anywhere: a
+    closure, or one inside a `Vec`, a slice, a struct, an enum, a share, a
+    lock, a cell, a destructor type or a recursive type. -/
+def tyHoldsClo : Ty → Bool
+  | .fn _ _ => true
+  | .vec t => tyHoldsClo t
+  | .slice t => tyHoldsClo t
+  | .prod a b => tyHoldsClo a || tyHoldsClo b
+  | .sum a b => tyHoldsClo a || tyHoldsClo b
+  | .arc t => tyHoldsClo t
+  | .lk t => tyHoldsClo t
+  | .cell t => tyHoldsClo t
+  | .dtor _ t => tyHoldsClo t
+  | .rguard t => tyHoldsClo t
+  | .mus a b => tyHoldsClo a || tyHoldsClo b
+  | .mup a b => tyHoldsClo a || tyHoldsClo b
+  | .int => false
+  | .rv => false
+
 /-- Build a stub `Fn` for an assumed function (AGORA-1036): its signature
     from `fn`/`v`/`sum` (without requiring local variable types to be in the
     subset), and a body `.seq s .panic` whose `Stmt.calls` and `Stmt.hasThru`
@@ -5192,6 +5225,11 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
       let params ← (List.range fn.np).mapM fun j =>
         (vlOf cl fn.rvars views [] j).map (modeOf cl sm fn views j, ·)
       pure (params, outHoldsOf sm params 0)
+  -- (AGORA-1187) a library function that can be handed a closure: its body
+  -- calls it, which a stub, its statements left out, does not name, so no
+  -- real body would complete it (`Completes`: the same calls). Left out,
+  -- as the translator's `__fn_stub` leaves it.
+  if startsB fn.file stdlibB && params.any (fun p => tyHoldsClo p.2) then none
   let names := prog.map (·.name)
   let (callees, thru0) ← stubScan tops names cl fn views tv fn.body [] false
   -- (AGORA-1187) a library function taken in as a stub (`progOfS`): its
@@ -5680,6 +5718,17 @@ def callNames : List W → List W
   | [_] => []
   | a :: f :: t => if a == kCall then f :: callNames t else callNames (f :: t)
 
+/-- (AGORA-1187) A library function the first record of its name, as the
+    translator takes it (`__lib_take`) and `cert_prog_functions` numbers it:
+    a second record of the name is not in the term, and taking it would
+    shift every index after it. The program's own functions all stay. -/
+def firstLibs (own : CoreFn → Bool) : List CoreFn → List W → List CoreFn
+  | [], _ => []
+  | f :: fs, seen =>
+    if own f then f :: firstLibs own fs seen
+    else if seen.contains f.name then firstLibs own fs seen
+    else f :: firstLibs own fs (f.name :: seen)
+
 /-- (AGORA-1187) The program's functions, in order (`__mod_base_x`): its
     own, whose file is not the standard library's, and each `libStubCand`
     library function an own function calls, not in `excl`, with its
@@ -5692,7 +5741,7 @@ def progOfS (fns : List CoreFn) (excl : List W) : List CoreFn :=
   if fns.all own then fns
   else
     let called := (fns.filter own).foldr (fun f a => f.body.foldr (fun l b => callNames l ++ b) a) []
-    (fns.filter fun f => own f || (libStubCand f && !excl.contains f.name && called.contains f.name)).map
+    (firstLibs own (fns.filter fun f => own f || (libStubCand f && !excl.contains f.name && called.contains f.name)) []).map
       fun f => if own f then f else { f with body := [] }
 
 /-- What the program's functions `prog` make of the closures and threads

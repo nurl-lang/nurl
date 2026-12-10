@@ -1572,6 +1572,10 @@ open A2 C
     : PreBuild pb ( __ct_prebuild ( string_clone . o lean ) ( string_clone . o formal ) )
     : ~ b pb_waited F
     : ~ b prebuilt F
+    // (formal/'s lake-manifest.json, part of the tree's hash: where it is
+    // missing, the prebuild's Lake may write it while the thread hashes, so
+    // the hash is taken again once the prebuild is done, below)
+    : b manifest0 ( file_exists ( string_data ( nc_join ( string_data . o formal ) `lake-manifest.json` ) ) )
     : Compile2 c2 ( __ct_compile2 ( string_clone . o nurlc ) a2 ( string_clone . o formal ) )
 
     // 3. The translation, held to the program grammar.
@@ -1934,7 +1938,7 @@ open A2 C
     : Run r3 ( __ct_compile2_next c2 )
     : Run r4 ( __ct_compile2_next c2 )
     ( thread_join . c2 th )
-    : String formal_tree ? . r4 started ( string_clone . r4 out ) ( cert_formal_hash ( string_data formal ) )
+    : String formal_tree ? & . r4 started manifest0 ( string_clone . r4 out ) ( cert_formal_hash ( string_data formal ) )
     ?? ( env_chdir ( string_data back ) ) { T _ → {} F _ → {} }
     : String nurlc_ver ( __ct_first_line . r3 out )
 

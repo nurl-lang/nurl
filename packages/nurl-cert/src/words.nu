@@ -247,12 +247,110 @@ $ `util.nu`
     ^ T
 }
 
+// A `line` statement whose operand is a line number alone (`line 42`, as
+// nurlc prints it): it names no variable (`v<k>`, C.Elab's `lineIds`).
+@ __wd_line_num ( Slice u ) t i a i z b header → b {
+    ? ! ( __wd_first t a z header `line` ) { ^ F } {}
+    : ( Vec i ) w1 ( vec_new [i] )
+    ( __wd_word t a z header 1 w1 )
+    ? < ( vec_at [i] w1 0 ) 0 { ^ T } {}
+    ? ! ( __wd_nat t ( vec_at [i] w1 0 ) ( vec_at [i] w1 1 ) F ) { ^ F } {}
+    : ( Vec i ) w2 ( vec_new [i] )
+    ( __wd_word t a z header 2 w2 )
+    ^ < ( vec_at [i] w2 0 ) 0
+}
+
 // The first word of the line t[a, z) as printed: is it `w`?
 @ __wd_first ( Slice u ) t i a i z b header s w → b {
     : ( Vec i ) w0 ( vec_new [i] )
     ( __wd_word t a z header 0 w0 )
     : i s0 ( vec_at [i] w0 0 )
     ^ & >= s0 0 ( __wd_is t s0 ( vec_at [i] w0 1 ) w )
+}
+
+// The value of the number t[a, e) (`__wd_nat`'s), -1 for none.
+@ __wd_natv ( Slice u ) t i a i e → i {
+    ? ! ( __wd_nat t a e F ) { ^ -1 } {}
+    : ~ i x 0
+    : ~ i k a
+    ~ < k e {
+        ? > x 100000000 { ^ -1 } {}
+        = x + * x 10 - ( slice_byte t k ) 48
+        = k + k 1
+    }
+    ^ x
+}
+
+// (AGORA-1187) A top-level `ty` line the kernel reads as it is and asks
+// nothing more of: C.Elab's `tyOk` (`ty`, name, class, drops and base, none
+// of them `F`; then `A n` and `n` type arguments, none `F`, or nothing; then
+// `F n` and `n` name–type pairs; then nothing, or `V n` and `n` variants,
+// each a name, a count `k` and `k` types; nothing after), with drops that
+// say neither `d` (`dOnlyOf`) nor `k` (a hooked handle, `setupOf`). Only
+// such a line may be left out when nothing names its type.
+@ __wd_ty_quiet ( Slice u ) t i a i z → b {
+    // the line's words, tab separated, each [start, end)
+    : ( Vec i ) ws ( vec_new [i] )
+    : ~ i j 0
+    : ~ b more T
+    ~ more {
+        : ( Vec i ) w ( vec_new [i] )
+        ( __wd_word t a z T j w )
+        ? < ( vec_at [i] w 0 ) 0 { = more F } {
+            ( vec_push [i] ws ( vec_at [i] w 0 ) ) ( vec_push [i] ws ( vec_at [i] w 1 ) )
+            = j + j 1
+        }
+    }
+    : i n / ( vec_len [i] ws ) 2
+    ? < n 5 { ^ F } {}
+    ? ! ( __wd_is t ( vec_at [i] ws 0 ) ( vec_at [i] ws 1 ) `ty` ) { ^ F } {}
+    : ~ i q 1
+    ~ < q 5 {
+        ? ( __wd_is t ( vec_at [i] ws * q 2 ) ( vec_at [i] ws + * q 2 1 ) `F` ) { ^ F } {}
+        = q + q 1
+    }
+    // drops: neither `d` nor `k`
+    : ~ i c ( vec_at [i] ws 6 )
+    ~ < c ( vec_at [i] ws 7 ) {
+        ? | == ( slice_byte t c ) 100 == ( slice_byte t c ) 107 { ^ F } {}
+        = c + c 1
+    }
+    : ~ i p 5
+    ? & < p n ( __wd_is t ( vec_at [i] ws * p 2 ) ( vec_at [i] ws + * p 2 1 ) `A` ) {
+        ? >= + p 1 n { ^ F } {}
+        : i na ( __wd_natv t ( vec_at [i] ws * + p 1 2 ) ( vec_at [i] ws + * + p 1 2 1 ) )
+        ? | < na 0 > + + p 2 na n { ^ F } {}
+        = q + p 2
+        ~ < q + + p 2 na {
+            ? ( __wd_is t ( vec_at [i] ws * q 2 ) ( vec_at [i] ws + * q 2 1 ) `F` ) { ^ F } {}
+            = q + q 1
+        }
+        = p + + p 2 na
+    } {}
+    // the fields
+    ? >= + p 1 n { ^ F } {}
+    ? ! ( __wd_is t ( vec_at [i] ws * p 2 ) ( vec_at [i] ws + * p 2 1 ) `F` ) { ^ F } {}
+    : i nf ( __wd_natv t ( vec_at [i] ws * + p 1 2 ) ( vec_at [i] ws + * + p 1 2 1 ) )
+    ? < nf 0 { ^ F } {}
+    = p + + p 2 * 2 nf
+    ? > p n { ^ F } {}
+    ? == p n { ^ T } {}
+    // the variants
+    ? >= + p 1 n { ^ F } {}
+    ? ! ( __wd_is t ( vec_at [i] ws * p 2 ) ( vec_at [i] ws + * p 2 1 ) `V` ) { ^ F } {}
+    : i nv ( __wd_natv t ( vec_at [i] ws * + p 1 2 ) ( vec_at [i] ws + * + p 1 2 1 ) )
+    ? < nv 0 { ^ F } {}
+    = p + p 2
+    : ~ i v 0
+    ~ < v nv {
+        ? >= + p 1 n { ^ F } {}
+        : i k ( __wd_natv t ( vec_at [i] ws * + p 1 2 ) ( vec_at [i] ws + * + p 1 2 1 ) )
+        ? < k 0 { ^ F } {}
+        = p + + p 2 k
+        ? > p n { ^ F } {}
+        = v + v 1
+    }
+    ^ == p n
 }
 
 // (AGORA-1187) A top-level `ty` line of a plain scalar (`ty i64 1
@@ -586,9 +684,12 @@ $ `util.nu`
                     ? is_end { = in_fn F } {}
                 }
             }
-            // (a `line` statement inside a function: every reading of
-            // `elabIR` passes it over, see the header)
-            ? & & keep ! top ( __wd_first t a z header `line` ) { = keep F } {}
+            // (a `line` statement inside a function whose operand is a line
+            // number, as nurlc prints it: every reading of `elabIR` passes
+            // it over, see the header. One whose operand is anything else
+            // is kept: the check after a drop reads every word of the lines
+            // after it for a variable, `lineIds`, and refuses on one)
+            ? & & keep ! top ( __wd_line_num t a z header ) { = keep F } {}
             ? keep { ( __wd_keep kept a z top ) } {}
         } {}
         = a + z 1
@@ -636,7 +737,11 @@ $ `util.nu`
             : ( Vec i ) w1 ( vec_new [i] )
             ( __wd_word t ka kz h 1 w1 )
             : i s1 ( vec_at [i] w1 0 )
-            ? & >= s1 0 & > ( vec_at [i] w1 1 ) s1 | == ( slice_byte t s1 ) 37 == ( slice_byte t s1 ) 123 { = mk 1 } {}
+            // (only a line the kernel reads as it is: `tyOk`'s shape, and
+            // drops that say neither `d` nor `k`, which `dOnlyOf` and the
+            // hooked handles' check read on every line, named or not. A line
+            // the kernel refuses stays, so its refusal does)
+            ? & & >= s1 0 & > ( vec_at [i] w1 1 ) s1 | == ( slice_byte t s1 ) 37 == ( slice_byte t s1 ) 123 ( __wd_ty_quiet t ka kz ) { = mk 1 } {}
             ? ( __wd_scalar_ty t ka kz ) { = mk 3 } {}
         } {}
         ( vec_push [i] tym mk )

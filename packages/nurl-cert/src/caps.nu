@@ -890,13 +890,20 @@ $ `coreir.nu`
             = k + k 1
         }
     }
-    // the program's functions, in order: the term's indices 0 …
+    // the program's functions, in order: the term's indices 0 … (a
+    // library function the first of its name, as the translator takes it
+    // and `cert_prog_functions` numbers it: a second record of the name is
+    // not in the term, and counting it would shift every index after it)
     : ( Vec i ) prog ( vec_new [i] )
     : ( Vec String ) names ( vec_new [String] )
     : ( Vec ( Vec String ) ) pcls ( vec_new [( Vec String )] )
+    : ( Vec String ) libseen ( vec_new [String] )
     = k 0
     ~ < k nf {
-        ? | ! ( __cp_is_lib ( vec_at [String] . ir files k ) ) ( _cp_lib_in libs ( vec_at [String] . ir names k ) ) {
+        : b islib ( __cp_is_lib ( vec_at [String] . ir files k ) )
+        : b takelib & & islib ( _cp_lib_in libs ( vec_at [String] . ir names k ) ) ! ( _cp_lib_in libseen ( vec_at [String] . ir names k ) )
+        ? takelib { ( vec_push [String] libseen ( string_clone ( vec_at [String] . ir names k ) ) ) } {}
+        ? | ! islib takelib {
             ( vec_push [i] prog k )
             ( vec_push [String] names ( string_clone ( vec_at [String] . ir names k ) ) )
             ( vec_push [( Vec String )] pcls ( __cp_sort_doors ( vec_at [( Vec String )] all k ) ) )

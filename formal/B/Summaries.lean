@@ -92,7 +92,7 @@ This file:
      `chan_recv__`, `chan_try_recv__`, `chan_close__`.
 2. Publishes the machine-readable `B.summaryTable` covering every library
    call of `C.Elab`'s subset, the runtime's read-only calls among them
-   (26 `proved`, 43 `assumed`).
+   (46 `proved`, 23 `assumed`).
    `formal/Check.lean` proves by kernel reduction that every entry in
    `C.Elab.intrinsicExact` and `C.Elab.intrinsicPrefix` has a row in
    `B.summaryTable` and every row is one of them, so adding a new trusted

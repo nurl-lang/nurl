@@ -1997,7 +1997,9 @@ $ `coreir.nu`
     : i p . t p
     : s k ( __rw m t r off 0 )
     : s w1 ? | | | ( __eq k `agg` ) ( __eq k `use` ) ( __eq k `payload` ) ( __eq k `scalar` ) ( __rw m t r off 1 ) ``
-    ? & & ( __eq k `agg` ) | ( __eq w1 `T` ) ( __eq w1 `F` ) != dest ( __nil ) {
+    // (AGORA-1187: by the destination's type first: a data enum's variant
+    // named `T` or `F` is its own, not an option's)
+    ? & & & ( __eq k `agg` ) | ( __eq w1 `T` ) ( __eq w1 `F` ) != dest ( __nil ) < ( __denum m ( __vty m p dest ) ) 0 {
         // (a result's literal: not translated; its type `sum E T` with an
         // integer E reads like an option's, whose None has no payload)
         ? ( __is_result ( __vty m p dest ) ) { ^ @ !String String { F ( __u m p `a result literal` ) } } {}
@@ -2019,7 +2021,7 @@ $ `coreir.nu`
         : i x \ ( __field_var m t op dest )
         ^ @ !String String { T ( __f1 `.inr .int %` ( string_data ( __ns x ) ) ) }
     } {}
-    ? & & & ( __eq k `agg` ) ! | | ( __eq w1 `T` ) ( __eq w1 `F` ) ( __eq w1 `-` ) != dest ( __nil ) >= ( __denum m ( __vty m p dest ) ) 0 {
+    ? & & & ( __eq k `agg` ) ! ( __eq w1 `-` ) != dest ( __nil ) >= ( __denum m ( __vty m p dest ) ) 0 {
         // (AGORA-1187) a data enum's variant: its payload (a number for
         // none, its value, or its values nested in pairs to the right),
         // then `inl` into the variants after it, then an `inr` past each
@@ -2113,17 +2115,20 @@ $ `coreir.nu`
         } {}
         ^ @ !String String { T rhs }
     } {}
-    ? & ( __eq k `payload` ) & ! | ( __eq ( __rw m t r off 2 ) `T` ) ( __eq ( __rw m t r off 2 ) `F` ) & ( __vref w1 ) >= ( __denum m ( __vtyd m p ( __pint_from w1 1 ) `` ) ) 0 {
+    ? & & ( __eq k `payload` ) ( __vref w1 ) >= ( __denum m ( __vtyd m p ( __pint_from w1 1 ) `` ) ) 0 {
         // (AGORA-1187) a data enum's payload, in the arm of its variant:
         // lent from the tag chain (`getl` of v_k, the last variant `getr` of
         // v(n-2)), a value of several through the pairs (`fst`, `snd`)
         : i cv ( __pint_from w1 1 )
         : i dk ( __denum m ( __vtyd m p cv `` ) )
         : i v ( __dv_ix m dk ( __rw m t r off 2 ) )
+        // (a variant of no name of the enum: refused before its fields are
+        // read)
+        ? < v 0 { ^ @ !String String { F ( __u m p `a payload of no variant's value` ) } } {}
         : i fj ( __pint_from ( __rw m t r off 3 ) 0 )
         : i nv ( __dv_n m dk )
         : i nf - ( __dv_b m dk v ) ( __dv_a m dk v )
-        ? | | < v 0 < fj 0 >= fj nf { ^ @ !String String { F ( __u m p `a payload of no variant's value` ) } } {}
+        ? | < fj 0 >= fj nf { ^ @ !String String { F ( __u m p `a payload of no variant's value` ) } } {}
         // the innermost open match of that variable
         : i nm ( vec_len [( Vec i )] . t mch )
         : ~ i e - nm 1
@@ -5832,6 +5837,11 @@ $ `coreir.nu`
             = j + j 1
         }
     } {}
+    // (every `retptr` word of a slice handed back names a parameter: one
+    // past them is refused, whatever the other words name)
+    ? & & sres ( __shas m name `retptr` ) ! ( __sum_words_below m name `retptr` np ) {
+        ^ @ !v String { F ( __u m p `a slice handed back pointing into no parameter` ) }
+    } {}
     : b lslice & sres ( __shas m name `retlend` )
     : b vialk | ( __shas m name `ret_alias` ) lslice
     ? & & | vialk rp ! bor . t res_own {
@@ -5846,9 +5856,6 @@ $ `coreir.nu`
         ? | . t closure & vialk | == 0 ( nurl_str_len lk ) ! ( __shas m name `retlend` ) {
             ? | lslice rp { ^ @ !v String { F ( __u m p `a lent slice handed back` ) } } {}
             ^ @ !v String { F ( __u m p ( string_data ( __f1 `a result aliasing parameter %` ( __sval m name `ret_alias` `` ) ) ) ) }
-        } {}
-        ? & rp ! ( __sum_words_below m name `retptr` np ) {
-            ^ @ !v String { F ( __u m p `a slice handed back pointing into no parameter` ) }
         } {}
         = . t res_own F
         : ( Slice u ) lt ( slice_of_str lk )
@@ -6869,6 +6876,15 @@ $ `coreir.nu`
         ^ @ !String String { F ( __u m p `stub: a result that views what the function was handed` ) }
     } {}
     : String params \ ( __fn_params m t )
+    // (AGORA-1187) a library function that can be handed a closure: its body
+    // calls it, the closure's interface, which a stub, its statements left
+    // out, does not name. No real body would then complete the stub
+    // (`C.Completes` asks the same calls), and the conditional certificate
+    // would say nothing of the callback. Left out, as C.Elab's `fnStubElab`
+    // leaves it (`tyHoldsClo`).
+    ? & ( __sw ( __file m p ) `stdlib/` ) ( __has ( string_data params ) `(.fn ` ) {
+        ^ @ !String String { F ( __u m p `stub: a library function handed a closure` ) }
+    } {}
     : String lends ( __fn_lends t )
     : s own ? . t res_own `true` `false`
     : ( Vec i ) callees ( vec_new [i] )
@@ -7252,9 +7268,20 @@ $ `coreir.nu`
     : ~ i q 0
     ~ < q ( vec_len [i] . mm prog ) {
         ? ( __sw ( __file mm q ) `stdlib/` ) {
+            // (a probe that fails leaves no type expansion behind for the
+            // next: its stacks back where they were, as the translation's
+            // own loop restores them)
+            : i nclo0 ( vec_len [String] . ts clo_list )
+            : i nexp0 ( vec_len [String] . ts expanding )
+            : i nrv0 ( vec_len [b] . ts rvhit )
             ?? ( __fn_stub mm ts q `a library function, assumed` sstubs ) {
                 T _l → {}
-                F _e → { ( __mset excl ( __name mm q ) 1 ) = ne + ne 1 }
+                F _e → {
+                    : b _a ( vec_truncate [String] . ts clo_list nclo0 )
+                    : b _b ( vec_truncate [String] . ts expanding nexp0 )
+                    : b _c ( vec_truncate [b] . ts rvhit nrv0 )
+                    ( __mset excl ( __name mm q ) 1 ) = ne + ne 1
+                }
             }
         } {}
         = q + q 1
@@ -7354,6 +7381,7 @@ $ `coreir.nu`
     ~ & < p nfn | all ! failed {
         : i nclo0 ( vec_len [String] . t clo_list )
         : i nexp0 ( vec_len [String] . t expanding )
+        : i nrv0 ( vec_len [b] . t rvhit )
         ( vec_clear [String] cur )
         ( vec_push [String] cur ( string_from ( __name mm p ) ) )
         ?? ( __fn_lean_lib mm t p ) {
@@ -7367,6 +7395,7 @@ $ `coreir.nu`
             F e → {
                 : b _a ( vec_truncate [String] . t clo_list nclo0 )
                 : b _b ( vec_truncate [String] . t expanding nexp0 )
+                : b _r ( vec_truncate [b] . t rvhit nrv0 )
                 ( vec_push [TlMiss] miss @ TlMiss { ( string_from ( __name mm p ) ) ( string_clone e ) } )
                 ? ! failed {
                     = first ( string_clone e )
@@ -7389,6 +7418,7 @@ $ `coreir.nu`
                         F _se → {
                             : b _c ( vec_truncate [String] . t clo_list nclo0 )
                             : b _d ( vec_truncate [String] . t expanding nexp0 )
+                            : b _s ( vec_truncate [b] . t rvhit nrv0 )
                             = stub_ok F
                         }
                     }

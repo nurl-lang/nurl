@@ -5,5 +5,5 @@
   - `canvas_open` may panic before anything changes, then makes a fresh `Vec` of numbers;
   - `canvas_present` and `audio_out_push` read the `Vec` they are lent for the call.
 
-  Each call has an `assumed` row in `B.summaryTable` (now 26 proved rows and 43 assumed). Before, these programs' `main` was an assumed function and every other function of theirs only `conditional`.
+  Each call has an `assumed` row in `B.summaryTable` (now 46 proved rows and 23 assumed, 69 in all). Before, these programs' `main` was an assumed function and every other function of theirs only `conditional`.
 - Over `examples/`, the own functions proved went from 40 (8.3 %) to 89 (18.4 %), and by lines from 7.2 % to 19.2 %. Seven programs now have every function proved, with no assumed function: audio_sparkles, audio_sparcles2, doomfire, pixels_demo, primordial_canvas, sand and starfield. No function's status got worse. The compiler, the runtime and the programs' binaries are unchanged.

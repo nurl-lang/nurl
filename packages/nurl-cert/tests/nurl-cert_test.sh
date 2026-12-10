@@ -144,6 +144,18 @@ while read -r line; do
 done < <(sort "$TMP/progs.txt")
 nprog=$(ls tools/ncore/certify/*.nu | wc -l)
 [ "$(wc -l < "$TMP/progs.txt")" = "$nprog" ] || bad "every certify program reported ($(wc -l < "$TMP/progs.txt") of $nprog)"
+# (AGORA-1187) A program the translator declines on purpose
+# (tools/ncore/elab_parity.sh's EXPECT_EXCEPT): a closure that changes a
+# capture its environment holds is stubbed, so the conditional term decides
+# it. It stays refused, by the verified checker (C.certOK2BA false), and its
+# refusal bundle verifies.
+n=clo_pushes_under_a_view_of_its_capture_refused
+line=$(one "tools/ncore/elab/$n.nu")
+case "$line" in
+    ok*) if grep -q 'C.certOK2BA is false' "$TMP/progs/$n/certify.out"; then ok "$n refused by the conditional term"
+         else bad "$n: refused, but not by C.certOK2BA"; fi ;;
+    *) bad "${line#FAIL }" ;;
+esac
 # Exactly the certify programs in C.Elab's subset (tools/ncore/elab_parity.sh's
 # EXPECT_CERTIFY) get the kernel's term. A program in it that loses its
 # Elab.lean fails here: so does a stale constructor list in claims.nu
