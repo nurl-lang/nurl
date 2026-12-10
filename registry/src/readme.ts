@@ -115,8 +115,43 @@ export interface TarFileEntry { path: string; size: number; }
 // members, where the 100-byte name field always suffices), a full listing
 // must reconstruct long paths: honour the USTAR `prefix` field and the
 // GNU longname ('L') extension, and skip PAX/GNU metadata pseudo-entries.
+//
+// Paths are canonical (normalizeRelPath: no `./`, `.` or empty segments),
+// the same form findTarMember looks up and the file viewer requests, so
+// every listed file opens. A path the client would refuse to unpack
+// (absolute, or with `..`) is left out. Two members with one canonical path
+// are one file, listed where it first appears with the LAST one's size:
+// the client unpacks in archive order, so the last copy is what lands.
 export function listTarFiles(buf: Uint8Array): TarFileEntry[] {
-  const out: TarFileEntry[] = [];
+  const byPath = new Map<string, TarFileEntry>();
+  walkTar(buf, (path, size) => {
+    const e = byPath.get(path);
+    if (e) e.size = size; else byPath.set(path, { path, size });
+  });
+  return [...byPath.values()];
+}
+
+// The bytes of the regular file at `rel` (canonicalised as listTarFiles
+// lists paths; long paths included), as a view into `buf`; null if absent.
+// Of duplicates, the last member — the one the client's unpack leaves.
+export function findTarMember(buf: Uint8Array, rel: string): Uint8Array | null {
+  const want = normalizeRelPath(rel);
+  if (!want) return null;
+  let hit: Uint8Array | null = null;
+  walkTar(buf, (path, size, dataStart) => {
+    if (path === want) hit = buf.subarray(dataStart, dataStart + size);
+  });
+  return hit;
+}
+
+// Visit every regular file of an uncompressed tar image with its full,
+// canonical path (USTAR prefix + GNU longname honoured, then
+// normalizeRelPath; unsafe paths skipped), size and data offset. The
+// visitor returns true to stop the walk.
+function walkTar(
+  buf: Uint8Array,
+  visit: (path: string, size: number, dataStart: number) => boolean | void,
+): void {
   let pos = 0;
   let gnuLongName: string | null = null;
   while (pos + BLOCK <= buf.length) {
@@ -138,24 +173,38 @@ export function listTarFiles(buf: Uint8Array): TarFileEntry[] {
         const prefix = readCStr(buf, pos + 345, 155);
         if (prefix) path = `${prefix}/${path}`;
       }
-      path = path.replace(/^\.\//, "");
-      if (path) out.push({ path, size });
+      const canon = normalizeRelPath(path);
+      if (canon && visit(canon, size, dataStart)) return;
     } else {
       // 'x'/'g' (PAX), 'K' (GNU longlink), directories, links: not files.
       gnuLongName = null;
     }
     pos = dataStart + Math.ceil(size / BLOCK) * BLOCK;
   }
-  return out;
 }
 
-// Normalise a README-relative path to a tar member path: drop a leading
-// `./`, collapse repeated slashes, and reject traversal / absolute paths.
-// Returns null if the path is unsafe.
+// Normalise a relative path to the canonical tar member path: drop `.` and
+// empty segments (a leading `./`, repeated or trailing slashes), and reject
+// traversal / absolute paths. Returns null if the path is unsafe or empty.
+// Archive listings and lookups both go through this, so they agree.
 export function normalizeRelPath(rel: string): string | null {
-  const p = rel.replace(/^\.\//, "").replace(/\/{2,}/g, "/");
-  if (p === "" || p.startsWith("/") || p.split("/").some((seg) => seg === "..")) return null;
-  return p;
+  if (rel.startsWith("/")) return null;
+  const segs = rel.split("/").filter((seg) => seg !== "" && seg !== ".");
+  if (segs.length === 0 || segs.includes("..")) return null;
+  return segs.join("/");
+}
+
+// Resolve `rel` against the directory `dir` of a tar member path ("" for
+// the root): `.` and `..` segments are applied, and a path that climbs out
+// of the archive is null.
+export function joinRelPath(dir: string, rel: string): string | null {
+  const out: string[] = [];
+  for (const seg of [...(dir ? dir.split("/") : []), ...rel.split("/")]) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") { if (!out.length) return null; out.pop(); continue; }
+    out.push(seg);
+  }
+  return out.length ? out.join("/") : null;
 }
 
 // Fetch + gunzip + extract the README for one published version. Returns
@@ -267,9 +316,7 @@ export async function extractFile(
 ): Promise<Uint8Array | null> {
   const obj = await bucket.get(`pkgs/${name}/${name}-${version}.tar.gz`);
   if (!obj || !obj.body) return null;
-  const ab = await gunzipBounded(obj.body);
-  const hit = findInTar(ab, (p) => p.replace(/^\.\//, "") === rel);
-  return hit ? hit.data : null;
+  return findTarMember(await gunzipBounded(obj.body), rel);
 }
 
 // Every `src/*.nu` module in an uncompressed tar image (path + decoded
