@@ -10,6 +10,430 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/) until a release folds them in here (`tools/changelog.py`).
 
+## [0.101.0] — 2026-12-11
+
+### Added
+
+- **The registry shows a package's files, its changelog, diagrams and
+  highlighted code.** Every file of a release opens in a viewer at
+  `/packages/<name>/<version>/files/<path>` (the files list links to it):
+  markdown rendered (with a source view), images shown, code highlighted
+  with line numbers and `#L<n>` anchors, `?raw=1` for the bytes. A
+  Readme · Changelog · Files · API tab bar heads every package page; the
+  Changelog tab (and an About link) appears when the release carries a
+  `CHANGELOG.md`. Code is highlighted on the server with the playground's
+  own NURL Monarch grammar and colours (plus toml, json, sh, yaml, nginx,
+  C, Rust, Go, Python, JS/TS and others). ```` ```mermaid ```` blocks and
+  `.mmd` files are drawn with mermaid.js and ```` ```svg ```` blocks shown
+  as images, as nurllama does (Source toggle, SVG download, copy, zoom).
+
+- **A2 has recursive enums and structs** (AGORA-1187). `formal/A2`'s types gain `mus a b` and `mup a b`: `sum a b` or `prod a b` in which `rv` stands for the type itself. This is the type a recursive `%Json` becomes, where a `Vec` of the enum is one of its variants' payloads.
+  - A value of such a type is a value of its unfolding (`Ty.undtor`, each `rv` replaced by the type). So the enum and struct rules (`isl`, `getl`, `getr`, `takel`, `taker`, `fst`, `snd`) read it unchanged, as they read a destructor type.
+  - `Ty.ok` admits one only of plain data (numbers, `Vec`s, structs and enums of them) whose `rv` lies under a `Vec` (`plainR`, `guardR`). Every unfolding is then one heap node deeper, and a value of the type is a finite tree.
+  - A new right-hand side, `fold y σ`, moves an owner of the unfolding into a binding of the recursive type `σ` (`EvalR.fold`, `RhsT.fold`). It is the one step that changes a value's type to a recursive one, and it changes nothing at run time.
+- Every theorem of A1, A2, A3, B, C, D and F holds over the extended types, with no statement weakened and no new axiom (`formal/check.sh`: the three standard axioms only).
+  - The proofs gained the new cases: drops (`noDropd`, payloads and elements under `mus`, `mup` and `rv`), views (`ViewsOK.undtor_iff`, `SharesOK.undtor_iff`), progress, names, renaming, reachability and leaks, A3's lock rules, and C's destructor reading (`tyDtors`).
+  - `RhsT.wf_move` is shared by a move and a fold.
+- The translator emits both: a recursive data enum becomes `mus`, and its variant literal is folded in (`fold`), as `t1187-data-enums.md` describes.
+
+- **The certificate translates data enums** (AGORA-1187). An enum whose variants carry values, such as `Text String`, `Pair String i` or `Node ( Vec Tree )`, becomes A2's sums: its variants' payloads nested to the right, `sum P0 (sum P1 …)`. A payload of no value is a number, a payload of one value is its type, and a payload of several values is their pairs, as a struct's fields are.
+  - A literal is its payload, then `inl` into the variants after it, then an `inr` past each variant before it.
+  - A match tests the tag down the chain of sums (`isl`, then `getr` lent past it). A variant with no arm of its own runs the `_` arm, through a flag set at the chain's end.
+  - A payload is lent from the chain where its arm matched (`getl`, or `getr` for the last variant). A payload of several values is read through the pairs (`fst`, `snd`).
+- **A recursive enum, one holding itself under a `Vec`, is A2's `mus`** (`__enum_rv`), and its literal is rolled into it by `fold`. One that holds itself outside a `Vec`, or through another enum, is refused.
+- C's checker now decides `fold` (`inferRhs2`), proved sound in `inferRhs2_sound` and `inferRhs2_supported`. No theorem statement changed and no axiom was added.
+- C.Elab builds the same terms for data enums that are not recursive (`enumVars`, `tyR`, `parseArms`, the match in `go`, `aggS`, `rhsS`). The two new parity programs, `enum_variants_matched_with_a_default` and `enum_vec_payload_lent_in_each_arm`, match the translator by `decide +kernel`.
+- A variant literal is read by its destination's type first, and a payload by the type of the enum variable it is read from, in the translator and C.Elab alike: a data enum's variant named `T` or `F` is its own, not an option's. A struct literal (`-`) of a data enum is refused. A payload is read only in the arm of its own variant, and one of no variant of the enum is refused before its fields are read. A payload that is not a number is a view of the enum it is read from, so a drop of the enum before the payload's last read is refused, for an option's payload too.
+- C.Elab is stricter than the translator in two places:
+  - It refuses a recursive enum, because its `Vec` holds numbers only.
+  - It refuses a match that repeats an arm's name.
+
+- **The canvas and audio examples are certified whole** (AGORA-1187). The host's calls `canvas_open`, `canvas_present`, `canvas_sleep`, `canvas_should_close`, `canvas_close`, `canvas_mouse_x`, `canvas_mouse_y` and `canvas_mouse_btn`, and the audio calls `audio_level`, `audio_bin`, `audio_bin_count`, `audio_peak_bin`, `audio_centroid`, `audio_freq_of`, `audio_sample_rate`, `audio_is_silent`, `audio_ready`, `audio_out_open` and `audio_out_push`, are now A2 constructs. The translator (`__intrinsic_`) and `C.Elab.intrP` (`intrHostP`) handle them rule for rule:
+  - a numeric call reads its numbers and answers a number the model does not track, or nothing (`canvas_sleep`, `canvas_close`, `audio_out_open`);
+  - `canvas_open` may panic before anything changes, then makes a fresh `Vec` of numbers;
+  - `canvas_present` and `audio_out_push` read the `Vec` they are lent for the call.
+
+  Each call has an `assumed` row in `B.summaryTable` (now 46 proved rows and 23 assumed, 69 in all). Before, these programs' `main` was an assumed function and every other function of theirs only `conditional`.
+- Over `examples/`, the own functions proved went from 40 (8.3 %) to 89 (18.4 %), and by lines from 7.2 % to 19.2 %. Seven programs now have every function proved, with no assumed function: audio_sparkles, audio_sparcles2, doomfire, pixels_demo, primordial_canvas, sand and starfield. No function's status got worse by this change. Six closures of `async_http_server`, `h2c_server` and `static_server` that hand back an `HttpResponse` went from open to unsupported by main's own change: nurlc's core IR now copies that result with `nurl_strdup`, which the translator reads only for text, and the LLVM IR makes no such call. On main since AGORA-1206, `find_clone`'s certificate is an error ("LLVM drop validation failed: … `scan_lines` unconditional drop of released, sunk, or borrowed slot"), with or without this change. Its manifest gives the four functions that were open (`__closure_3`, `split_csv`, `usage`, `exit_for_hits`) the status `error`, and `nurl-cert coverage` counts them so. The compiler, the runtime and the programs' binaries are unchanged.
+
+- **A conditional certificate takes in the library functions the program calls, each assumed by a stub** (AGORA-1187). A library function that an own function of the program calls joins the translated program with its body left out. It is assumed by a stub built from its signature and its call summary (`__fn_stub`; C.Elab's `progOfS` and `fnStubElab`).
+  - Its ledger row reads "a library function, assumed". `verify` rebuilds the set from the bundle's `Program.core`, and the capabilities (`N.cap`) carry each stub's classes.
+  - `verify` now matches an assumed function to its coverage row by name. `Program.lean`'s indices count the library functions taken in, and coverage lists only the program's own.
+  - A stub that cannot be built over the program is left out, and a call of that function is refused as before. That covers a function whose signature is outside the translation, or one whose result views what it was handed and is not a slice nurlc marks lent (AGORA-1193, below). It covers a function that can be handed a closure too: its body calls the closure, which a stub does not name, so no real body would complete the stub (`Completes` asks the same calls) and the certificate would say nothing of the callback (`tyHoldsClo`). So does a library function whose own body calls a function of the program, one of its own or another library function the program's own functions call, itself included: the stub names no callee, so its real body would not complete it either (`progOfS`, `__lib_stubs`). The callees are checked against the library functions first selected, before any is left out, so a function that calls one left out for this rule is left out too. When a stub cannot be built and its function is left out, the program is made again and its library functions probed again, until none more is left out (`__mod_settle`, `settleExcl`): one that a rebuild takes in is probed over the program it joins. Over `examples/`, 24 own functions that call such a function are therefore unsupported, where they would be open (23) or conditional (1), and one program is unsupported, not accepted. No function proved changed, and every program main accepts is still accepted.
+  - `ws_client`, `supervisor`, `supervisor_strategy`, `math_basic` and `transport` now have the kernel-built term (`Cert.elab`). Earlier, C.Elab refused them, or built a program other than the translator's.
+- C.Elab reads more of what the translator takes, with no checker rule changed:
+  - a closure code's stub, from the signature its body would have (`cloSigElab`, shared with `cloFnElab`);
+  - a result `{ i1, T, E }` and an enum whose variants carry only numbers, in any program, not only one that spawns (`tyR`). A result's error payload is read and a result literal refused in any program too, as the translator does;
+  - a dotted destructor-only type name such as `%dyn.NetTransport` (`dNameOk`).
+- C.Elab refuses what the translator refuses, so `tools/ncore/elab_parity.sh` finds no term C.Elab builds alone. Two rules:
+  - a library function enters the program only in a conditional translation, and only assumed;
+  - a closure code that changes a capture its environment holds is not translated.
+
+- **A slice handed back that views a parameter is certified as a lent
+  result** (AGORA-1193). `slice_of_str` and `string_bytes` hand back a
+  `Slice` that views their argument. The translation used to refuse such a
+  result: it could only read it as owned, which no checked body has. A
+  function that called either one went unsupported (find's `print_match`,
+  jira_manager's `__jira_ieq__fp45`, transport's `frame`, wordcount's
+  `count_stats`, distributed_map's `str_bytes`). Such a result is now a
+  borrow when nurlc's summary marks it lent (`retlend` and `lkind`, as
+  `slice_of_str`'s) or pointing into parameters (`retptr`, as
+  `string_bytes`'s): `resOwn` false, and each named parameter's handle and
+  buffer lent. A caller holds the result as a view of the argument, and
+  the checker tracks it. C.Elab's `lentSig` is the same rule
+  (`elab_parity`). A `retptr` word that names no parameter is refused, whatever the other words name, and
+  a slice marked neither way is refused as before. Callers change nothing.
+  The drop checks read the same lend, every lender at once (those `lkind`
+  names and those `retptr` names): a drop of an argument the `Slice`
+  borrows ends the `Slice` too (`sliceLent` in `lentEdges` and
+  `lentHolds`; the translator's `__slice_lent_hit` in `__views_of` and
+  `__lent_holds`).
+
+- **`stdlib/ext/http_range.nu`: byte-range requests** (RFC 9110 §14, AGORA-1215). `range_eval` reads a `Range` value against a representation's length and answers whole (200), partial (206, the ranges to send) or unsatisfiable (416). It ignores another unit, a malformed set and a list longer than `max_ranges`. Overlapping and nearby ranges are sorted and merged, so `bytes=0-,0-,0-` cannot multiply the bytes sent; other lists keep the order asked (§14.6). `range_if_range_ok` checks `If-Range` (§13.1.5): an entity-tag compared strongly, or a date that must equal a strong Last-Modified. The framing helpers write `Content-Range` and multipart/byteranges parts, and compute the exact multipart length for `Content-Length`. The module is pure and does not allocate: the caller keeps the range list and reuses it.
+- **`serve_static` answers byte ranges** (`stdlib/ext/http_static.nu`, used by `packages/http`): one range gets a 206, several a multipart/byteranges body, a set outside the file a 416, and every 200 says `Accept-Ranges: bytes`. `serve_static` sends no validators, so a request with `If-Range` gets the whole file. Range is honoured on GET only.
+
+- **`stdlib/std/waker.nu`: Waker, for a loop that waits on its socket and on other fibers' work in one wait** (AGORA-1216). `waker_wait_fd w fd events timeout` answers 1 when the fd is ready, 2 when woken by `waker_wake` from any fiber or thread, and 0 at the deadline. A wake that comes while nobody waits is kept. `std/net.nu` builds `tcp_wait_io_wake` on it, which counts TLS bytes already buffered as ready. Underneath is a new runtime park, `nurl_fiber_park_io_with_mutex_ms`: readiness, a wake and the deadline race for one netpoller entry, so the fiber runs exactly once. It is in every backend: epoll / kqueue / Windows, the portable poll(2) reactor, and the unikernel's cooperative runtime.
+- **`stdlib/ext/server_stream.nu`: ServerStream, one request stream of a multiplexed connection as its handler's fiber and the connection's loop share it** (`sstream_take_request`, `sstream_read`, `sstream_respond`, `sstream_interim`, `sstream_write`, `sstream_end`, `sstream_trailers`, `sstream_reset`, `sstream_flush`). HTTP/2 and HTTP/3 streams are the same type, so a handler does not know which version it answers. `SsHandler` is a handler that many connections share.
+- **`stdlib/ext/http2_mux.nu`: an HTTP/2 server connection whose streams run on fibers of their own** (`h2mux_serve`, or `h2mux_new` / `h2mux_waker` / `h2mux_run` in steps). The connection's loop does the protocol, and each request stream gets a fiber that reads its body (`h2ms_read`) and writes its answer as it goes (`h2ms_respond`, `h2ms_write`, `h2ms_end`, `h2ms_trailers`, `h2ms_reset`). A slow handler holds no other stream back. Flow control reaches both ways: a stream's receive window comes back as its handler reads, and a writer waits once its queue is full.
+- `ext/http2_conn.nu`: `h2_conn_next_wake` (h2_conn_next_until that a Waker ends, as a control event), `h2_conn_set_app_credit` and `h2_stream_release` (stream windows given back as the application consumes them, padding at once), and `h2_conn_goaway`.
+- **`stdlib/ext/http3_server.nu` streaming mode** (`http3_server_new_streams`): every request on a fiber of its own through a ServerStream. The QUIC listener's loop is never held by a handler, and bodies stream both ways under QUIC flow control. Underneath, `std/quic_server.nu` gains a Waker and `quic_server_post` (other fibers hand the loop work for a connection, event 4), and `std/udp.nu` gains `udp_recv_into_wake`.
+- `ext/http2_conn.nu`: `h2_stream_informational` (1xx heads) and `h2_stream_end` (END_STREAM only when the writer has room).
+- `std/net.nu`: `tcp_conn_none`, a connection with no socket, closed from the start. `std/waker.nu`: `waker_take`, `waker_same`. `std/quic_conn.nu`: `quic_conn_stream_unsent`.
+- `ext/http3_server.nu`: `http3_server_set_header_ms` (a request head is whole within a deadline, or the stream is refused) and `http3_server_drain_sent`; `http3_server_drain` now sends every connection its GOAWAY at once, an idle one too. `std/quic_server.nu`: `quic_server_post_all`, `quic_server_post_all_done`; a stopped loop gives each open connection event 3. `std/quic_conn.nu`: `quic_conn_set_app_deadline`, `quic_conn_stream_room`, `quic_conn_stream_sent_all`. `ext/http2_frame.nu`: `h2_frame_writer_mark`, `h2_frame_writer_written`, `h2_frame_writer_fits`.
+
+### Changed
+
+- **The checker decides a borrow of a frame's own binding fresh** (AGORA-1187, AGORA-909). `C.inferRhs2` now marks `.borrow y` fresh when `y` is an owner or an `inout` parameter of the frame (`isFrame`, moved to `C/A2Rhs.lean`). A2's `RhsT.borrow` already allowed this. So `edit false` can change elements through such a borrow, as the translation of a mutating closure's call will need.
+  - `inferRhs2_sound` proves it from `isFrame_sound`, with no theorem statement changed and no axiom added.
+
+- **A closure that changes a capture its environment holds is assumed by a stub, not translated** (AGORA-1187). Its environment is taken lent (`Implements`: `.inp`), so a body changing it through the environment cannot be checked yet. The program is decided by the conditional term instead. `clo_pushes_under_a_view_of_its_capture_refused` stays refused (`C.certOK2BA`), and `tools/ncore/elab_parity.sh` lists it as declined on purpose until mutating closures are translated.
+
+- **A raw runtime text's binding is released through `__nurl_rawstr_release`, last bound first** (AGORA-1206). A raw text bound to a variable (`: s d ( nurl_str_int 42 )`) used to be released by an inline `load` and `nurl_free` of its slot: on reassignment, at the scope's end, and at a loop's back-edge. The scope's texts were released in the order they were bound. nurl-cert's drop check reads releases only through `__dropif_T(flag, %slot)`, so it never saw these slots, and Phase D placed no such body in its graph ("variable N is bound to a new value no slot of the graph makes").
+  - Codegen now releases each through `@__nurl_rawstr_release(i1 true, ptr %slot)`, an inlined load, `store null`, then the free of the loaded value. A scope's raw texts are released last first within their own list, as A2's scope end orders them; their order relative to owners of other kinds is unchanged.
+  - The order of the frees changes nothing a program computes, except a result that depends on allocation addresses (a text's address kept as an integer and compared with a later one's).
+  - tv treats a raw text's slot as an owner only where `__nurl_rawstr_release` releases it, not every `i8*` alloca: a view is one too. A `null` stored into it leaves it empty; one stored over a value it owns is refused. A release whose flag is `true` is no operation only where that very slot is known to hold null (a `false` flag makes it one whatever the slot holds): given `null` in the entry block and not set since, `null` stored, released by its own `__nurl_rawstr_release`, or emptied by a `sink` hand-over (`__nurl_argxfen` with its flag constant true, on the value loaded from the slot).
+  - The slot owns only a value the caller owns: a call whose summary says `ret_owned=str`, a fresh temporary, or a `sink` `i8*` parameter. Each is taken once: storing it into a second raw slot copies the owner, and releasing both is refused; a register defined again (a loop's next round) is a new value. A borrowed parameter, a global's address, or any other untracked value stored there is refused. Any store into the slot of a value not known to be null (the value it held included) ends its known nullness; a store of `null`, or of a copy of a value known null, keeps it.
+  - A raw text handed to a callee that `keeps=` it, with the hand-over flag constant false, stays its slot's: the callee keeps a view, and the slot still releases it.
+  - tools/ncore/certify/runtime_fresh_text_from_a_number's main is now placed in its graph (`Cert.drops_embedded`). Over the certify corpus, embedded functions go from 35 to 36. Three functions change verdict: raw_string_given_to_a_sink's `eat` and main now validate (refused before), and raw_strings_held_in_a_vec's main is now unsupported (validated before; see below); no other verdict or claim changes.
+  - The bootstrap snapshot is refreshed: nurlc's own raw texts are released the new way.
+  - Cost against main, in cachegrind instructions:
+
+    | Measure | Change |
+    |---|---|
+    | nurlc compiling itself | −0.32 % (27.03 G to 26.94 G), max RSS 182.4 to 181.5 MB |
+    | http_basic | −0.05 % |
+    | csv_demo | −0.01 % |
+    | json_basic | +0.06 % |
+    | the program above, at run time | 308,820 to 308,804 |
+
+  - 447 compiler tests that use raw texts run clean under ASan, UBSan and LSan with outputs unchanged.
+  - raw_strings_held_in_a_vec's main is now listed as unsupported (`a raw text slot given a value not known to be fresh`): it was validated only because tv did not see raw-text releases. Its text comes from `vec_at_loc`'s run-time hand-over (`select` on `nurl_ret_owned_get`), which tv does not model yet.
+  - Still open: a literal raw text, a raw text in a struct field or a Vec, and a sink's body end (the other raw-text certify programs).
+
+- `ext/http2_conn.nu`: **`H2ConnErr` gains `H2ConnWouldBlock`**. A HEADERS block, informational head or trailers that a bounded writer has no room for is refused before HPACK encodes it (the encoder's table moves with every block), so the caller tries again after a flush. Before, it failed the connection with `H2ConnEnhanceCalm`. A `??` over H2ConnErr without a `_` arm needs the new variant. Control frames (RST_STREAM, WINDOW_UPDATE, GOAWAY, PING and SETTINGS answers) get 64 KiB beyond the writer's bound, so a queue full of DATA no longer holds them back. `h2_conn_goaway` counts as sent only once its frame is queued.
+- `ext/server_stream.nu`: `sstream_flush` succeeds only once the answer has left the transport (the socket took its last byte; QUIC sent its last byte and FIN), not once it was queued. A stream this side reset is a failure too.
+- `ext/http3_conn.nu` streaming mode: a request whose body differs from its content-length is refused (H3_MESSAGE_ERROR, RFC 9114 §4.1.2), and streams past our GOAWAY are refused (H3_REQUEST_REJECTED).
+
+- **Breaking (stdlib-internal FFI): `nurl_fiber_park_with_mutex_ms` is now declared as `nurl_fiber_park_io_with_mutex_ms mutex fd events timeout_ms`** (`stdlib/std/async_ffi.nu`). `fd -1` is the old park. Migration: `( nurl_fiber_park_with_mutex_ms m ms )` becomes `( nurl_fiber_park_io_with_mutex_ms m -1 0 ms )`. The two stdlib callers (std/pool.nu, std/net_sim.nu) are migrated. The C function keeps its old name for the runtime's own use.
+
+### Performance
+
+- **`Elab.lean`'s words leave out what the kernel never reads** (AGORA-1187). The words of `Program.core` (`cert_words`, `words.nu`) are what the kernel elaborates `Cert.elab` from. Every type the kernel looks up scans all of their top-level lines. They now leave out three kinds of line:
+  - `prim` lines: no rule of `C.Elab` reads them.
+  - A `ty` line of a type named `%…` or `{ … }` that no printed line could name (`__wd_tyrefs`). It is kept when one could, closed over the `ty` lines printed. A line the kernel checks on every line, named or not, is always kept: one of a shape `tyOk` refuses, or whose drops say `d` (`dOnlyOf`) or `k` (a hooked handle). So a refusal the kernel would make is still made (`__wd_ty_quiet`).
+  - In an unconditional certificate, the records of the library functions the program calls. `progOfS` leaves them out when nothing is assumed, so only a conditional certificate's stubs read them.
+  - In a conditional certificate, a called library function the translation leaves out because its stub cannot be built (`cert_words`'s `take`, the translation's stubs). It is left out whole, like a library function nothing calls. `C.Elab` leaves it out of the program either way: a translated call of it is refused and a stub's call of it is read off its summary. A networked example's words were mostly such functions' records.
+  - A top-level `ty` line of a plain scalar (`__wd_scalar_ty`): no name of `%`, `{` or `*`, no fields, no variants, drops of neither `d` nor `k`. Neither the translator nor `C.Elab` looks a number's type up by name.
+- **`C.Elab.elabLTA` makes the program's setup and its library stubs once** (AGORA-1187). Its first pass sets up `prog0` and builds each library function's stub to find the ones to leave out. When none is left out, as in every certificate's words now, that setup and those stubs are the program's, and they are taken as they are instead of being made a second time. The result is the same function of the same words. No statement changed.
+- **certify hashes formal/'s tree beside Lean** (AGORA-1187). The `formal_tree` hash in the manifest is taken on the thread of the second nurlc run, while the translation and Lean run, instead of after Lean. It reads only formal/'s sources, which no step writes, so the hash is the same.
+- **The words leave out a function's `line` statements** (AGORA-1187). A `line` statement inside a function only names the source line the next statement came from. Every reading of `elabIR` passes over it, and no index `elabIR` takes into a body points at one. The words held one for every five to seven other lines, and the kernel read each one in every pass over its function. Only a statement whose operand is a line number alone, as nurlc prints it, is left out. One with any other operand is kept: the check after a drop reads every word of the lines after it for a variable (`lineIds`) and refuses on one, so that refusal is still made (`__wd_line_num`).
+- **`C.Elab` steps through a statement by its kind** (AGORA-1187). The kernel instantiates a definition's whole body each time it unfolds it. `go`, `rhsS`, the body parser, `readFns`, the stub scan (`stubScan`, `stubRv`) and a few one-line checks were each one large definition with a case for every kind of line. They are now a small dispatch on the line's first word, and one definition for each kind. The kernel instantiates only the case it takes. A `v` line's type is read by `lastOf`, which carries no proof of non-emptiness the way `List.getLast?` does.
+- **A summary is looked up by number** (AGORA-1187). `Summary.val` decoded every `key=value` word of a function's summary into bytes, split it at `=`, and compared keys byte by byte. It now keeps the words as numbers. A word starts with `key=` exactly when its low `key.length + 1` bytes are those of `key=` and it holds more bytes than those. That is one GMP remainder and one quotient, and only the value's bytes are read. The answer is the same on every word (`Summary.val`'s examples include a word without `=`, a longer key and an empty value).
+- **certify builds formal/ while nurlc runs** (AGORA-1187). Lake's build of every module a check may import is started on its own thread at the start of certify. The checks then find formal/'s build made from the tree in this run and do not ask lake again.
+
+  `elabIR` answers the same on every certify program and hole probe (`tools/ncore/elab_parity.sh`, which also runs it on every line). translate_test 1c checks the rule against a Python reading of it. `nurl-cert verify` writes the words again with the same rule.
+  - Measured with `nurl-cert certify` against the base recorded before the first change, interleaved runs (median of 3; peak memory, the largest of 3):
+
+    | program | base | now |
+    |---|---|---|
+    | `gameoflife` | 4.03 s, 526 MB | 3.93 s, 504 MB |
+    | `sand` | 5.16 s, 613 MB | 3.99 s, 540 MB |
+    | `doomfire` | 4.82 s, 617 MB | 3.69 s, 543 MB |
+    | `pixels_demo` | 5.01 s, 609 MB | 4.19 s, 546 MB |
+    | `math_basic` | 1.78 s, 429 MB | 3.05 s, 518 MB |
+    | `transport` | 4.59 s, 444 MB | 4.15 s, 467 MB |
+    | `replicated_counter` | 4.60 s, 452 MB | 4.53 s, 497 MB |
+    | `audio_tone` | 2.48 s, 484 MB | 3.18 s, 510 MB |
+    | sum | 32.47 s (33.31 s CPU), 4174 MB | 30.71 s (32.42 s CPU), 4125 MB |
+
+    On `math_basic`, `transport`, `replicated_counter` and `audio_tone` the base's kernel gave up on `Cert.elab` early and the bundle carried none. The certificate now carries it, with `main` proved instead of assumed. On `math_basic` that is the kernel building 22 functions (21 library stubs), 1.06 s and 130 MB of the run. Programs the base left unsupported now certify: `ws_client` and `supervisor`.
+  - **Migration:** a bundle's `Elab.lean` changes, so `verify` refuses one made by an earlier `nurl-cert`. Run `nurl-cert certify` on the program again. No bundle is committed in the repository.
+
+- **QUIC no longer copies a stream's unsent bytes for every packet**: a send offset moves on, and the buffer is compacted once the sent part is the larger half. A 2 MiB HTTP/3 response used to copy the rest of its queue for each of its ~1 500 packets.
+
+- **`nurl_native_constant` (`posix_const`) keeps each name's answer** after its first scan, in a lock-free table: one hash and one compare instead of a chain of up to a hundred `strcmp`s. Every `pfile_open` asks seven of them, so a static file served by nproxy costs 13 % fewer user-space instructions.
+
+### Fixed
+
+- **`tools/cuda_stubs_check.sh` runs where only LLVM's tools are installed.** build.sh's `cuda-stubs-check` step called binutils' `nm`. The playground API image (`nurlapi/Dockerfile`) installs the pinned LLVM toolchain and no binutils, so its `build.sh --no-tests` stopped at that step and the v0.100.0 api-deploy failed. The check now uses `nm` where it is available, otherwise `llvm-nm`, which lists symbols in the same format; `$NM` overrides both.
+
+- **Registry READMEs render `<details>`/`<summary>` sections** instead of
+  printing the tags as text, and `~~~` fences, longer fences and indented
+  fences render as code. README links to non-image files open the file
+  viewer instead of failing, and files with paths past 100 characters are
+  found.
+
+- **A stubbed function's closure types keep the program's interface numbering** (AGORA-1187). A function given a stub now meets the closure types its translation would meet (`__clo_meet`, C.Elab's `cloScanT`). So the program's closure interfaces and their indices no longer depend on which functions were translated.
+- **A stub assumes a result that views its arguments only as nurlc marks it lent** (AGORA-1187, AGORA-1193). A library function returning a slice, such as `slice_of_str`, got a stub whose result was owned. No checked body has that signature, and a caller could keep the view with no lender behind it. A slice result is now assumed only as nurlc's summary marks it lent, a borrow of the parameters it names (`lentSig`, AGORA-1193). An owned slice result is refused, and any other borrowed result is still left to a body the translation checks, as C.Elab already did (`borrowedB`).
+- **A library function's second record of a name is not counted** (AGORA-1187). The translator takes the first record of a library function's name. `cert_prog_functions` numbers it the same way. The capability table (`caps.nu`) and C.Elab's `progOfS` (`firstLibs`) kept every record, so a repeated name shifted every index after it. They now keep the first record too.
+- **A failed stub probe leaves no type expansion behind** (AGORA-1187). `__mod_settle` restores the expansion stacks (`expanding`, `rvhit`, `clo_list`) after a stub that cannot be built. The translation's own loop restores `rvhit` too now, beside the two it restored.
+
+- **Drops.lean pairs each graph with its own function** (AGORA-1193).
+  The slot maps numbered the program without the library functions the
+  translation takes in (AGORA-1187), so a library stub ahead of the
+  program's own functions shifted every index after it. Each graph was
+  then checked against the next function's term, and the result was
+  reported under the wrong name. The numbering is now the translation's
+  own (`tolean_mod_settled`, one code path with `__emit`). The `embview`
+  test now has a library stub ahead of its functions.
+
+- `std/quic_conn.nu`: bytes that will never be read — a reset stream's up to its final size, and those of a stream its application let go of — now count as consumed for the connection's flow control (RFC 9000 §4.5). Before, they held the connection window shut, so a connection whose uploads were answered early or reset could stall once about 1 MiB had come that way.
+- `ext/http3_client.nu`: a STOP_SENDING with H3_NO_ERROR on a request (a server that answers without the rest of the upload) no longer discards the response: it is read as ever (RFC 9114 §4.1). Another code still refuses the request.
+- `std/quic_conn.nu`: a stream its application let go of before its sending side finished (an HTTP/3 request whose body ended before its answer) is now released once that side finishes. Before, it kept its stream credit, so a connection could run out of request streams.
+- `std/quic_server.nu`: `quic_server_post` lists a connection once per turn through a set. Before, each turn compared every posted key with every earlier one.
+
+### Security
+
+- **A slice element read or written at a runtime index is bounds-checked**
+  (AGORA-1189). `. s k` and `= . s k v` on a slice `[T` compiled to an
+  unchecked `getelementptr` off the slice's data pointer, so safe code
+  could read and write past the end of the slice's buffer, or before its
+  start with a negative index. Each such access now compares the index
+  with the slice's length first, and an index past it, or below 0, panics
+  with the same message as `slice_at`: `index out of bounds at
+  file:line:col: the index is 9 but the slice length is 3`. The panic is
+  recoverable where `recover` is: on WASI, which has no `recover`, it
+  ends the program, as every panic there does. A narrower index type is
+  widened to i64 by its own signedness before the comparison. A loop
+  from 0 up to the slice's own length (`: ~ i k 0`, then `~ < k . s
+  length { … . s k … = k + k 1 }`) keeps no check at -O2: LLVM proves
+  the index in range and the loop vectorises as before
+  (`compiler/tests/slice_index_guard_ir.sh`). A loop whose index may
+  start below 0 keeps its check. The code author writes
+  nothing new. A program that indexed past a slice's end now stops at the
+  access instead of reading or corrupting the memory beyond it.
+- **A check written inline that may panic is an unwind point for `inout`
+  views** (AGORA-1189). The borrow checker refused an `inout` parameter
+  that holds a view of a value of its own frame across a call that may
+  panic: the unwind frees the value, and a `recover`ing caller would read
+  the parameter on. A check the compiler writes inline (a slice index past
+  the slice's length, a division or a remainder by zero, a shift out of
+  range, a float-to-integer conversion out of range, a capture read after
+  it was given away) panics too, but recorded no such point, so the same
+  freed view was accepted across it. Each of these checks now records the
+  point a call that may panic records, in the borrow walk and in the
+  ownership engine that decides by default (a call of `nurl_inline_check`
+  in the engine's IR at the check, never printed by `--emit-core`), and
+  the program is refused with the same message as at such a call, which
+  now names checks as well as calls. Code that holds no view of a local
+  across such a check is unaffected (probes
+  `tools/fuzz/holes/inout_holder_viewing_a_callee_local_then_a_slice_index_past_the_end.nu`,
+  `…_slice_store_past_the_end.nu`, `…_division_by_zero.nu`).
+- **A slice store checks its index before it makes the value** (AGORA-1189,
+  review of github#2697). `= . s k v` used to make the value, a fresh
+  `String` or a closure's environment copy, and write it with no index
+  check at all, past the end of the slice. The new check comes first: the
+  slice and its length are read, then `k` is checked, and only then is the
+  value made. So a panic there under `recover` owns no value yet (probe
+  `tools/fuzz/holes/slice_store_past_the_end_of_a_fresh_string_or_a_closure_under_recover_runs_clean.nu`).
+- **A slice a call made is released after a store into it** (AGORA-1189,
+  review of github#2697). `= . ( mk ) k v` left the slice `mk` made to no
+  one, so it leaked on every run, with an index in range too. The store
+  now reads whether the slice is the caller's before the index, as a read
+  of one does, journals the slice it owns before the index is checked,
+  and releases it after writing. When the check fails, the panic's unwind
+  releases it from that journal entry; the failing branch journals
+  nothing more (probe
+  `tools/fuzz/holes/slice_made_by_a_call_stored_into_in_range_and_past_the_end_under_recover_runs_clean.nu`).
+- **A literal's fields made before a checked slice read are released when
+  it panics** (AGORA-1189, review of github#2697). A struct literal
+  journals the fields it has made before a field whose expression may
+  panic. It counted every field read of a name (`. h f`) as one that
+  cannot panic, so `@ P { ( string_from … ) . xs k }` journaled nothing
+  before `. xs k`. Now that this read is checked, a panic there under
+  `recover` leaked the String. A slice's element at an index binding, and
+  an index written as an expression (`. p ( g )`), now count as reads that
+  may panic. A slice's `ptr` and `length`, a numbered field and a named
+  field are still read without journaling (probe
+  `tools/fuzz/holes/struct_literal_field_after_a_fresh_string_reads_a_slice_past_the_end_under_recover_runs_clean.nu`).
+  A field read the literal holds a copy of, or took over, is the
+  literal's own too: `@ P { . ( mks ) good . xs k }`, with `good` bound
+  to 0, copies a String out of the slice `mks` made (`. ( mks ) 0` would
+  read the slice's data pointer, its field 0), and that String now waits
+  in the literal's journal
+  as a call's value does, so the panic of `. xs k` releases it (probe
+  `tools/fuzz/holes/struct_literal_field_read_out_of_a_call_s_slice_before_a_checked_read_under_recover_runs_clean.nu`).
+- **An unsigned index past the end is reported as its type reads it**
+  (AGORA-1189, review of github#2697). The check rejected a `u64` index of
+  2^64 - 1 correctly, but the message said "the index is -1". An index of
+  an unsigned type now panics through `nurl_panic_index_u`, a new runtime
+  entry that prints the number unsigned; a signed index keeps its sign.
+  The capability table (`stdlib/caps.tsv`) classes it `panic`, as it does
+  the signed entry.
+- **A slice a call made is released when reading it past the end
+  panics** (AGORA-1189, review of github#2697). `. ( mk ) k` releases the
+  slice `mk` made once the element is read. When `k` was past the end,
+  the check panicked before that, and under `recover` the buffer leaked.
+  The check's failing branch now journals the temporary, under the same
+  ownership bit the read uses, and the panic's unwind releases it (probe
+  `tools/fuzz/holes/slice_made_by_a_call_read_past_the_end_under_recover_runs_clean.nu`).
+- **A slice literal's elements made before an element that panics are
+  released** (AGORA-1189, review of github#2697). A slice literal makes
+  all its elements first and only then moves them into its new buffer.
+  An element whose expression panicked under `recover`, a checked read
+  `. ss k` past the end for one, left the elements made before it to no
+  one: `[String | ( string_from … ) . ss k ]` leaked the String. The
+  literal now journals its elements made so far before an element that
+  may panic, as a struct literal journals its fields, and ends those
+  registrations once the buffer holds them. A literal whose later
+  elements are names and constants journals nothing, unless dropping
+  the value a name (or a field read of a name) gives may run code of the
+  program's own: a borrowed one is copied in, and copying a handle runs
+  its own `_clone`, the program's or a package's code, which may panic.
+  This holds for a struct literal's fields too. A struct literal's field
+  named by a binding is journaled too on the runs the literal copied the
+  binding's value (`@ P { s . xs k }`, `s` a borrowed String, leaked the
+  copy, and so did a borrowed result's copy, whose sides' copies hid the
+  condition it was made on); a value moved in stays its binding's until
+  the `}` (probes
+  `tools/fuzz/holes/struct_literal_field_copied_from_a_borrowed_result_before_a_checked_read_under_recover_runs_clean.nu`,
+  `tools/fuzz/holes/struct_literal_field_copied_from_a_borrowed_name_before_a_checked_read_under_recover_runs_clean.nu`,
+  `tools/fuzz/holes/literal_element_copied_through_a_handle_clone_that_panics_under_recover_runs_clean.nu`,
+  `tools/fuzz/holes/slice_literal_element_made_before_a_checked_read_under_recover_runs_clean.nu`).
+- **A slice literal's element read out of a call's slice is copied
+  once** (AGORA-1189). `[String | . ( mks ) z ]` copied the String out of
+  the slice `mks` made, then took that copy for a borrowed value and
+  copied it again into the buffer, so the first copy leaked on every
+  run. The literal now reads the read's ownership bit, as a struct
+  literal does for a field, and takes the copy over (probe
+  `tools/fuzz/holes/slice_literal_element_read_out_of_a_call_s_slice_runs_clean.nu`).
+- **The certificate lists a checked slice access as a panic point**
+  (AGORA-1189, review of github#2697). nurl-cert lists the places a
+  program can stop with an error. A check the compiler writes inline was
+  listed at its function only when no statement there showed another
+  check, so a function with a division and a checked slice store listed
+  the division alone. A checked slice index now sets its own core IR
+  function flag (bit 4, `docs/dev/CORE_IR.md`), and the list always
+  names it at its function.
+- **A store into a slice a call made has no value when its element owns
+  memory** (AGORA-1189, review of github#2697). `= . ( mk ) k v` releases
+  the slice `mk` made once it has written into it, and an element that
+  owns memory goes with it. A block ending in such a store, `: String r
+  { = . ( mks ) z ( string_from … ) }`, handed back the String the
+  release had just freed, so reading `r` was a use after free in safe
+  code. The store now has no value there. A reader of one is refused,
+  and the message says why and to keep the slice in a binding first.
+  A number, or a view of memory the slice does not own, is still the
+  store's value. A store as a statement is unchanged, and so is a store
+  through a slice the call always lends (probe
+  `tools/fuzz/holes/store_into_a_call_s_slice_read_as_a_block_s_value.nu`).
+  **Break:** a block whose value is such a store no longer compiles,
+  also where the call lends its slice on some runs and makes it on
+  others, since the store's value is then no one's on the runs it made
+  it. No code in the repository wrote one. To migrate, bind the slice first
+  (`: [String s ( mks )`, then `= . s z v`) and read the element from
+  the binding.
+- **A slice a call made is journaled while a store into it evaluates**
+  (AGORA-1189, review of github#2697). `= . ( mk9 ) 0 . xs k` passes its
+  own index check, and then its value's checked read panics. Under
+  `recover` the slice `mk9` made leaked: it is released only after the
+  store. It is now journaled by its buffer while the store's index and
+  value are evaluated, on the runs it is the caller's, and its release
+  ends that registration (probe
+  `tools/fuzz/holes/slice_made_by_a_call_stored_into_with_a_value_that_panics_under_recover_runs_clean.nu`).
+- **A struct literal's slice-literal field is released when a later field
+  panics** (AGORA-1189, review of github#2697). `@ P { [i | 9] . xs k }`
+  left the buffer of `[i | 9]` to no one when `. xs k` panicked under
+  `recover`. A literal now journals the slices it has made, by their
+  buffers, beside its other fields, and forgets them once it is complete
+  (probe
+  `tools/fuzz/holes/struct_literal_slice_literal_field_before_a_checked_read_under_recover_runs_clean.nu`).
+- **A slice element's destructor that panics no longer drops the elements
+  before it twice** (AGORA-1189, review of github#2697). An owned slice of
+  a type whose drop runs code of the program's own (a `% Drop` inside it, a
+  library handle, a closure) was released by a plain loop over its
+  elements, while the buffer's journal registration still named every
+  element. Under `recover`, a panic in the second element's destructor
+  drained that registration and dropped the slice again from its first
+  element: a double free. This applied to a slice binding at its scope's
+  end and to the temporary a store into a call's slice writes into. The
+  release now passes each element before its destructor runs, and a panic
+  goes on with the elements after it, once each, as a `Vec`'s release
+  does. The release owns the block from its start: the buffer's
+  registration ends, and the block is freed after the last element even
+  where a panic resumed the release, so a slice field of a struct held in
+  another slice is freed too. A slice of a struct whose only part with a
+  destructor is such a slice field now takes this release as well (it
+  took the plain loop, and dropped the first struct twice). A store over
+  one element drops the element it replaces once, by value, after the new
+  one is in the slot. It used to drop it in the slot first, where the
+  slice's registration still named it: a panic in its destructor ran that
+  destructor again and leaked the new element (already so on main). And
+  it released it as a slice of one, which under `recover` ended the whole
+  slice's registration at slot 0, so a later panic leaked the other
+  elements. A store into a slice of closures now releases the
+  environment of the closure it replaces; it was overwritten and leaked
+  (already so on main). A store whose value is read out of an element of
+  a slice (`= . s 0 . s k`) copies it, for a String, a `Vec` or a
+  closure alike. It was taken for a move within the buffer, as a raw
+  buffer shifting its own elements is, so the value went in uncopied:
+  the release of the element the store replaces freed what it had just
+  stored (k = 0), and two slots owned one value, freed twice at the
+  slice's end (k = 1; probe
+  `tools/fuzz/holes/slice_element_stored_from_an_element_of_the_same_slice_runs_clean.nu`).
+  A move within a buffer stays a move only through a raw pointer. A slice of a zero-size type with a `% Drop`
+  runs that drop once per element, as the plain loop did. An index past
+  the end of a call's slice is the first panic: the failing check leaves
+  the slice to the panic's unwind instead of releasing it first, where an
+  element's destructor that panicked was the panic `recover` reported
+  (probe
+  `tools/fuzz/holes/index_panic_past_a_call_s_slice_whose_element_destructor_panics_is_the_first_panic_runs_clean.nu`).
+  A read out of a
+  call's slice, a store into one, and a failed index check on one now
+  show the destructors the slice's release runs to the borrow check, as
+  a struct temporary's release does. A slice of elements that run no
+  destructor of the program's own is released by the same loop as before
+  (probes
+  `tools/fuzz/holes/slice_element_destructor_panics_under_recover_runs_clean.nu`,
+  `tools/fuzz/holes/nested_slice_element_destructor_panics_under_recover_runs_clean.nu`,
+  `tools/fuzz/holes/slice_of_closures_element_store_releases_the_replaced_env_runs_clean.nu`,
+  `tools/fuzz/holes/slice_of_zero_size_elements_with_a_drop_drops_each_runs_clean.nu`).
+
+- **A number is no longer converted into a C pointer parameter in safe
+  code** (AGORA-1201). An integer literal other than `0` handed to an FFI
+  parameter of pointer type was already refused, but a number held in a
+  binding was converted (`inttoptr`). So `: i n 5 ( nurl_println n )`
+  compiled and the callee read memory at address 5. The same happened to
+  a slice's length read as `. s 1` and handed to `nurl_println`. Outside
+  an `unsafe` function (and the trusted standard library) such an argument
+  is now refused: a number is not an address. `0` stays accepted as the
+  null pointer. No in-repo code relied on the conversion
+  (`tools/tree_sweep.sh`: every tracked source compiles as before). Probes
+  `tools/fuzz/holes/number_held_in_a_binding_handed_to_a_c_pointer_parameter.nu`
+  and `…/slice_length_read_by_number_handed_to_a_c_pointer_parameter.nu`.
+
+### Known issues
+
+- **One soundness hole is open, with a fix in progress**: agora
+  #1220 (a borrowed closure parameter, copied into a binding and
+  captured by `spawn_owned`, outlives its environment).
+  `docs/LIMITATIONS.md` gives its shape and how to stay clear of it.
+- A match arm with a guard or a literal pattern (nurlc writes `arm X ?`), or with more than one pattern (`arm A B`), is refused, in the translator and C.Elab alike: the core IR does not show what else decides the arm, so the arm cannot be read as a plain test of the tag.
+- A match whose `_` arm is not its last arm is refused: nurlc's `_` is "everything not matched above", and an arm after it has no meaning the lowerers could give it.
+- A payload read that its arm reaches after a statement other than a payload read names the matched value, or that a loop of the arm holds, is refused (`payloadFresh`, `__payload_fresh`): a write in between could leave the matched value another variant. nurlc binds an arm's payloads first, so no program of its is refused for it.
+- A match whose `_` arm frees what a named arm also frees is refused. The tag paths are joined before the `_` arm runs, at the flag that marks a missing variant, so the checker sees the value both freed and live there. Each concrete path frees it once, as the same match with an arm per variant does, which is checked.
+- An enum whose payloads are all numbers is still a number, its tag (`__scalar_enum`). A match on one is translated only when its arms are `T` and `F`, a bool's; one with other arms, such as `Red` and `Blue`, is not translated yet.
+
 ## [0.100.0] — 2026-12-10
 
 ### Added
