@@ -3658,7 +3658,15 @@ $ `tv_core.nu`
                             ( vec_set [String] raw_ld si ( string_from r ) )
                             : b ld_init & < si ( vec_len [b] raw_init ) ( vec_at [b] raw_init si )
                             : b ld_nul & < si ( vec_len [b] raw_null ) ( vec_at [b] raw_null si )
-                            ? & == ( vec_at [i] . abs sk si ) SS_EMPTY | ld_init ld_nul { ( ll_map_set raw_ld_null r 1 ) } { ( ll_map_del raw_ld_null r ) }
+                            ? & == ( vec_at [i] . abs sk si ) SS_EMPTY | ld_init ld_nul {
+                                ( ll_map_set raw_ld_null r 1 )
+                                // (a null fact read off the entry block's null is relied
+                                // on from here: withdrawn later, the function is refused)
+                                ? & ld_init ! ld_nul {
+                                    ~ <= ( vec_len [b] raw_init_used ) si { ( vec_push [b] raw_init_used F ) }
+                                    ( vec_set [b] raw_init_used si T )
+                                } {}
+                            } { ( ll_map_del raw_ld_null r ) }
                         } {}
                         // Allocate virtual slot for `r` and copy `si` into `vr`
                         : i vr ( __tv_get_vslot vslot_map total_slots r abs )
