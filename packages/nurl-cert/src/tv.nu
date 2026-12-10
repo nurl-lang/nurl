@@ -3375,6 +3375,30 @@ $ `tv_core.nu`
             // callee journals what it took, and its own check says so), so
             // the caller's journal is checked after those hand-ons (AGORA-1057)
             : ~ b defer_pp F
+            // (AGORA-1206) a frame-table entry, `store ptr %slot, ptr %__jfK`:
+            // the frame's journal (`nurl_jframe_drop`, registered once for
+            // `%__jf`) releases what %slot holds on a panic, so this is the
+            // slot's registration, as `nurl_journal_push_drop2(ptr %slot…)`
+            // is one. A raw text's slot is unconditional: no flag. The entry
+            // is read through the slot at the panic, so the slot's own
+            // self-nulling release (`__dropif_rawstr`) forgets it.
+            ? & & journal ! handled >= ( nurl_str_find ls `, ptr %__jf` ) 0 {
+                : LlStore jst ( ll_parse_store ls )
+                ? == . jst status 1 {
+                    : s jsv ( string_data . jst val )
+                    : i jsi ( ll_map_get slot_idx jsv )
+                    ? & >= jsi 0 ( vec_at [b] slot_uncond jsi ) {
+                        ? ( tv_vec_has_i . abs jr jsi ) {} {
+                            : TvOp jfp @ TvOp { OP_JPUSH jsi jsi }
+                            ( vec_push [TvOp] ops jfp )
+                            ? ! ( tv_step_abs abs jfp ) {
+                                ( __tv_soft_last abs ops lax_mis `frame-table entry of a slot journaled twice` )
+                            } {}
+                        }
+                        = handled T
+                    } {}
+                } {}
+            } {}
             ? & journal == lk 3 {
                 : LlPair jp ( ll_jpush2 ls )
                 // A registration of a slot the model does not track: on a panic
@@ -4677,6 +4701,11 @@ $ `tv_core.nu`
                             // it then frees nothing, and is nothing in the model.
                             // AGORA-1206.)
                             : b raw_noop & & >= si 0 >= ( nurl_str_find ls `@__dropif_rawstr(` ) 0 | | == ( vec_at [i] . abs sk si ) SS_EMPTY == ( vec_at [i] . abs sk si ) SS_CLEARED == ( vec_at [i] . abs sk si ) SS_REL
+                            ? & & & >= si 0 ! raw_noop >= ( nurl_str_find ls `@__dropif_rawstr(` ) 0 ( tv_vec_has_i . abs jr si ) {
+                                : TvOp rjf @ TvOp { OP_JFORGET si 0 }
+                                ( vec_push [TvOp] ops rjf )
+                                : b _rj ( tv_step_abs abs rjf )
+                            } {}
                             ? & >= si 0 ! raw_noop {
                                 : TvOp dop @ TvOp { OP_DROPFORCE si 0 }
                                 ( vec_push [TvOp] ops dop )
