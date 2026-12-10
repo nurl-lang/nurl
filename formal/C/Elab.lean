@@ -5844,6 +5844,24 @@ def setupOf (tops : List (List W)) (prog : List CoreFn) :
   if cl.tys.isEmpty && names.any (startsB · closureB) then none
   pure (thr, svs, tvs, cl)
 
+/-- (AGORA-1187, the translator's `__mod_settle` loop) The library functions
+    left out of the program made over `fns` (`progOfS`): starting from `ex`,
+    each one whose stub cannot be built over the program made without them
+    is left out too, and the program made again, until none more is. A
+    library function a rebuild takes in (one that called a function left
+    out before) is so probed over the program it joins. Each step leaves
+    out a function `ex` does not name, so `fns.length + 1` steps suffice;
+    none when they run out. -/
+def settleExcl (tops : List (List W)) (fns : List CoreFn) : Nat → List W → Option (List W)
+  | 0, _ => none
+  | n + 1, ex => do
+    let prog := progOfS fns ex
+    let s ← setupOf tops prog
+    let st := (prog.zip s.2.2.1).map fun e =>
+      if startsB e.1.file stdlibB then fnStubElab tops prog s.2.2.2 e.1 e.2 else none
+    let new := ((prog.zip st).filter fun e => startsB e.1.file stdlibB && e.2.isNone).map (·.1.name)
+    if new.isEmpty then pure ex else settleExcl tops fns n (ex ++ new)
+
 /-- The program and its entry statement (`__emit`): the program's
     functions (`progOfS`: its own, and the library functions they call,
     each assumed by a stub), in order, and a call of `main`.
@@ -5874,7 +5892,10 @@ def elabLTA (ls : Lines) (A : List Nat) : Option (Bool × Prog × List Nat × St
   -- (each library function's stub over `prog0`, none for the rest)
   let st0 := (prog0.zip s0.2.2.1).map fun e =>
     if startsB e.1.file stdlibB then fnStubElab tops prog0 s0.2.2.2 e.1 e.2 else none
-  let excl := ((prog0.zip st0).filter fun e => startsB e.1.file stdlibB && e.2.isNone).map (·.1.name)
+  let excl0 := ((prog0.zip st0).filter fun e => startsB e.1.file stdlibB && e.2.isNone).map (·.1.name)
+  -- (the program made again without them is probed in turn, until none
+  -- more is left out: `settleExcl`)
+  let excl ← if excl0.isEmpty then pure [] else settleExcl tops fns (fns.length + 1) excl0
   -- Where none is left out (nurl-cert's words hold no library function
   -- the translation leaves out: every certificate's), the program is
   -- `prog0`, and its setup and its library functions' stubs are the ones

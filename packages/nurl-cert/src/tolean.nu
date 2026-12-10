@@ -7380,43 +7380,50 @@ $ `coreir.nu`
 // (`all`) takes in the library functions the program's own call, each
 // assumed by a stub; one whose stub cannot be built (its signature is
 // outside the translation) is left out, so a call of it is refused as
-// before, and the module is made again without it. The numbering is A2's
+// before, and the module is made again without it, and probed again, until
+// none more is left out. The numbering is A2's
 // `Prog`: Drops.lean's slot maps read it (`tolean_mod_settled`), so it is
 // made here alone. T when `mm` is left filled (`__mod_fill`).
 @ __mod_settle s text b all inout TlMod mm → !b String {
     ? ! all { ^ @ !b String { T F } } {}
-    ( __mod_fill mm )
-    : ~ TlSt ts ( __st_new mm )
-    : ( Vec TlStub ) sstubs ( vec_new [TlStub] )
     : ( HashMap String i ) excl ( map_new [String i] )
-    : ~ i ne 0
-    : ~ i q 0
-    ~ < q ( vec_len [i] . mm prog ) {
-        ? ( __sw ( __file mm q ) `stdlib/` ) {
-            // (a probe that fails leaves no type expansion behind for the
-            // next: its stacks back where they were, as the translation's
-            // own loop restores them)
-            : i nclo0 ( vec_len [String] . ts clo_list )
-            : i nexp0 ( vec_len [String] . ts expanding )
-            : i nrv0 ( vec_len [b] . ts rvhit )
-            ?? ( __fn_stub mm ts q `a library function, assumed` sstubs ) {
-                T _l → {}
-                F _e → {
-                    : b _a ( vec_truncate [String] . ts clo_list nclo0 )
-                    : b _b ( vec_truncate [String] . ts expanding nexp0 )
-                    : b _c ( vec_truncate [b] . ts rvhit nrv0 )
-                    = . ts mch ( vec_new [( Vec i )] )
-                    ( __mset excl ( __name mm q ) 1 ) = ne + ne 1
+    // (each module made again is probed in turn: a library function it
+    // takes in that the one before left out, as calling one this leaves
+    // out, is probed over the program it joins, until none more is left
+    // out; C.Elab's `settleExcl`)
+    : ~ b go T
+    ~ go {
+        ( __mod_fill mm )
+        : ~ TlSt ts ( __st_new mm )
+        : ( Vec TlStub ) sstubs ( vec_new [TlStub] )
+        : ~ i ne 0
+        : ~ i q 0
+        ~ < q ( vec_len [i] . mm prog ) {
+            ? ( __sw ( __file mm q ) `stdlib/` ) {
+                // (a probe that fails leaves no type expansion behind for the
+                // next: its stacks back where they were, as the translation's
+                // own loop restores them)
+                : i nclo0 ( vec_len [String] . ts clo_list )
+                : i nexp0 ( vec_len [String] . ts expanding )
+                : i nrv0 ( vec_len [b] . ts rvhit )
+                ?? ( __fn_stub mm ts q `a library function, assumed` sstubs ) {
+                    T _l → {}
+                    F _e → {
+                        : b _a ( vec_truncate [String] . ts clo_list nclo0 )
+                        : b _b ( vec_truncate [String] . ts expanding nexp0 )
+                        : b _c ( vec_truncate [b] . ts rvhit nrv0 )
+                        = . ts mch ( vec_new [( Vec i )] )
+                        ( __mset excl ( __name mm q ) 1 ) = ne + ne 1
+                    }
                 }
-            }
-        } {}
-        = q + q 1
+            } {}
+            = q + q 1
+        }
+        ? > ne 0 {
+            : CoreIR ir2 \ ( core_read_strict text )
+            = mm ( __mod_base_x ir2 excl all )
+        } { = go F }
     }
-    ? > ne 0 {
-        : CoreIR ir2 \ ( core_read_strict text )
-        = mm ( __mod_base_x ir2 excl all )
-        ^ @ !b String { T F }
-    } {}
     ^ @ !b String { T T }
 }
 
