@@ -2739,9 +2739,6 @@ $ `tv_core.nu`
     // of: a register the walk meets defined again (a loop's next round) is a
     // new value, and loses the binding
     : ( HashMap String i ) raw_bound ( map_new [String i] )
-    // (AGORA-1206) untracked registers a summarized call took over (`sink=`
-    // or `keeps=`): owned by the callee now, so no raw slot may own them
-    : ( HashMap String i ) raw_gone ( map_new [String i] )
     : ( HashMap String i ) slot_idx ( map_new [String i] )
     : ( HashMap String i ) flag_idx ( map_new [String i] )
 
@@ -3498,23 +3495,17 @@ $ `tv_core.nu`
             ? & == lk 2 > ( map_len [String i] raw_alias ) 0 {
                 : LlStore ast ( ll_parse_store ls )
                 ? & == . ast status 1 ( ll_map_has raw_alias ( string_data . ast ptr ) ) {
-                    : i asi ( ll_map_get raw_alias ( string_data . ast ptr ) )
-                    ? & >= asi 0 < asi ( vec_len [b] raw_null ) { ( vec_set [b] raw_null asi F ) } {}
-                    ? & >= asi 0 < asi ( vec_len [String] raw_ld ) { ( vec_set [String] raw_ld asi ( string_new ) ) } {}
-                    ? & & >= asi 0 < asi ( vec_len [b] raw_init_used ) ( vec_at [b] raw_init_used asi ) {
-                        ^ ( __tv_res_unsup fname `a raw text slot's null fact withdrawn after a release relied on it` )
-                    } {}
-                    ? & >= asi 0 < asi ( vec_len [b] raw_init ) { ( vec_set [b] raw_init asi F ) } {}
+                    // (the ownership model does not see the write: refused)
+                    ^ ( __tv_res_unsup fname `a store through a pointer into a raw text slot` )
                 } {}
             } {}
             // 0b. a register bound to a raw slot defined again: a new value
-            ? & > + ( map_len [String i] raw_bound ) ( map_len [String i] raw_gone ) 0 == 37 ( nurl_str_get ls 2 ) {
+            ? & > ( map_len [String i] raw_bound ) 0 == 37 ( nurl_str_get ls 2 ) {
                 : String dr ( ll_first_word ls )
                 ? ( ll_map_has raw_bound ( string_data dr ) ) {
                     ( ll_map_del raw_bound ( string_data dr ) )
                     ( ll_map_del . meta reg_slot ( string_data dr ) )
                 } {}
-                ( ll_map_del raw_gone ( string_data dr ) )
             } {}
             // 1. Journal push / forget / panic check (D1)
             : ~ b handled F
@@ -4576,7 +4567,7 @@ $ `tv_core.nu`
                                     // is nothing in either model. Stored over a value
                                     // the slot owns, it would lose that value: refused.
                                     // AGORA-1206.)
-                                    : b st_null & ! sv_reg != 0 ( nurl_str_eq sv `null` )
+                                    : b st_null & & ! sv_reg != 0 ( nurl_str_eq sv `null` ) ( ll_map_has raw_slots ( string_data ( vec_at [String] slot_names si ) ) )
                                     // (…refused only over a value it owns: released,
                                     // handed on or never set, it holds nothing to lose)
                                     : i st_sk ( vec_at [i] . abs sk si )
@@ -4590,13 +4581,7 @@ $ `tv_core.nu`
                                     // released as the slot's own - refused. A tracked
                                     // slot's value goes the copy path below. AGORA-1206.)
                                     ? & & ! st_null ( ll_map_has raw_slots ( string_data ( vec_at [String] slot_names si ) ) ) | ! sv_reg < ( ll_map_get . meta reg_slot sv ) 0 {
-                                        ? ( ll_map_has raw_gone sv ) {
-                                            : String rgw ( string_from `a raw text slot given a value a call took over: ` )
-                                            ( string_push_str rgw sv ) ( string_push_str rgw ` into ` ) ( string_push_str rgw ( string_data ( vec_at [String] slot_names si ) ) )
-                                            ^ ( __tv_res_unsup fname ( string_data rgw ) )
-                                        } {}
                                         : b fx_own ( ll_map_has raw_sink_p sv )
-                                        ( ll_map_del raw_sink_p sv )
                                         ? ! | | ( __tv_is_fresh ctx pinfo tmp_alias tmp_src sv ) ( __tv_is_raw_fresh ctx pinfo sv ) fx_own {
                                             : String rfw ( string_from `a raw text slot given a value not known to be fresh: ` )
                                             ( string_push_str rfw sv ) ( string_push_str rfw ` into ` ) ( string_push_str rfw ( string_data ( vec_at [String] slot_names si ) ) )
@@ -5062,17 +5047,18 @@ $ `tv_core.nu`
                                         // sink parameter; a view handed on twice is no matter)
                                         // (an ordinary fresh temporary is no matter here:
                                         // `__tv_tmp_slot` tracks it per path)
-                                        : b ar_owned | ( __tv_is_raw_fresh ctx pinfo ( string_data ar_s ) ) | ( ll_map_has raw_sink_p ( string_data ar_s ) ) ( ll_map_has raw_gone ( string_data ar_s ) )
+                                        : b ar_owned | ( __tv_is_raw_fresh ctx pinfo ( string_data ar_s ) ) ( ll_map_has raw_sink_p ( string_data ar_s ) )
+                                        // (owned raw text not yet tracked gets its identity at
+                                        // its first hand-over: a value of its own, on this path's
+                                        // metadata, which the hand-over then sinks - a second
+                                        // hand-over or a later store on the path meets it sunk)
                                         ? & ar_owned < ( ll_map_get . meta reg_slot ( string_data ar_s ) ) 0 {
-                                            // (an untracked value handed over a second time:
-                                            // the first callee owns it already)
-                                            ? ( ll_map_has raw_gone ( string_data ar_s ) ) {
-                                                : String rg2 ( string_from `a value a call took over handed over again: ` )
-                                                ( string_push_str rg2 ( string_data ar_s ) )
-                                                ^ ( __tv_res_unsup fname ( string_data rg2 ) )
-                                            } {}
-                                            ( ll_map_set raw_gone ( string_data ar_s ) 1 )
-                                            ( ll_map_del raw_sink_p ( string_data ar_s ) )
+                                            : i gv ( __tv_get_vslot vslot_map total_slots ( string_data ar_s ) abs )
+                                            : TvOp gnop @ TvOp { OP_NEW gv 0 }
+                                            ( vec_push [TvOp] ops gnop )
+                                            ? ! ( tv_step_abs abs gnop ) { ^ ( __tv_res_unsup fname `owned raw text given an identity it already has` ) } {}
+                                            ( ll_map_set . meta reg_slot ( string_data ar_s ) gv )
+                                            ( ll_map_set raw_bound ( string_data ar_s ) 1 )
                                         } {}
                                         ( vec_push [String] sink_regs ar_s )
                                     } {}
