@@ -1,7 +1,7 @@
 ### Added
 
 - **The canvas and audio examples are certified whole** (AGORA-1187). The host's calls `canvas_open`, `canvas_present`, `canvas_sleep`, `canvas_should_close`, `canvas_close`, `canvas_mouse_x`, `canvas_mouse_y` and `canvas_mouse_btn`, and the audio calls `audio_level`, `audio_bin`, `audio_bin_count`, `audio_peak_bin`, `audio_centroid`, `audio_freq_of`, `audio_sample_rate`, `audio_is_silent`, `audio_ready`, `audio_out_open` and `audio_out_push`, are now A2 constructs. The translator (`__intrinsic_`) and `C.Elab.intrP` (`intrHostP`) handle them rule for rule:
-  - a numeric call reads its numbers and answers a number the model does not track;
+  - a numeric call reads its numbers and answers a number the model does not track, or nothing (`canvas_sleep`, `canvas_close`, `audio_out_open`);
   - `canvas_open` may panic before anything changes, then makes a fresh `Vec` of numbers;
   - `canvas_present` and `audio_out_push` read the `Vec` they are lent for the call.
 

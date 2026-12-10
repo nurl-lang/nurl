@@ -15,5 +15,7 @@
 ### Known issues
 
 - A match arm with a guard or a literal pattern (nurlc writes `arm X ?`), or with more than one pattern (`arm A B`), is refused, in the translator and C.Elab alike: the core IR does not show what else decides the arm, so the arm cannot be read as a plain test of the tag.
+- A match whose `_` arm is not its last arm is refused: nurlc's `_` is "everything not matched above", and an arm after it has no meaning the lowerers could give it.
+- A payload read that its arm reaches after a statement other than a payload read names the matched value, or that a loop of the arm holds, is refused (`payloadFresh`, `__payload_fresh`): a write in between could leave the matched value another variant. nurlc binds an arm's payloads first, so no program of its is refused for it.
 - A match whose `_` arm frees what a named arm also frees is refused. The tag paths are joined before the `_` arm runs, at the flag that marks a missing variant, so the checker sees the value both freed and live there. Each concrete path frees it once, as the same match with an arm per variant does, which is checked.
 - An enum whose payloads are all numbers is still a number, its tag (`__scalar_enum`). A match on one is translated only when its arms are `T` and `F`, a bool's; one with other arms, such as `Red` and `Blue`, is not translated yet.

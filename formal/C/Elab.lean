@@ -4609,12 +4609,15 @@ def goLoop (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (cnd : List Item
     tested down the chain of its sums, variant q's arm where `isl` of v_q
     says it, v(q+1) = `getr v_q` lent past it, the last variant the
     chain's end; a variant with no arm sets the flag, and the default runs
-    after the chain where it is set. Stricter: an arm's name repeated. -/
+    after the chain where it is set; `_` is the last arm. Stricter: an
+    arm's name repeated. -/
 def goDmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (W × List Item))
     (y : Nat) (vs : List (W × List W)) : M Stmt := do
   let nv := vs.length
   let names := vs.map (·.1)
-  if !nodupB (arms.map (·.1)) ||
+  -- (`_` is nurlc's "everything not matched above": an arm after it is
+  -- one nurlc gives no meaning, so `_` comes last, as the translator asks)
+  if !nodupB (arms.map (·.1)) || arms.dropLast.any (·.1 == kUnder) ||
     arms.any (fun a => a.1 != kUnder && !names.contains a.1) then M.fail
   let va := names.map fun nm => (arms.find? (·.1 == nm)).map (·.2)
   let dflt := (arms.find? (·.1 == kUnder)).map (·.2)
@@ -5008,6 +5011,56 @@ def lentSig (sm : Summary) (fn : CoreFn) (own : Bool) (slice : Bool := false) :
     else []
   pure (own && !lentRes, lends)
 
+/-- (AGORA-1187, the translator's `__payload_fresh`) One line of the walk:
+    the blocks open, innermost first, each its kind (a `match` of `vY`:
+    `y + 2`; a loop: 1; another block: 0) and whether the arm walked so far
+    named its variable; none once a payload read is refused. -/
+def pfStep (acc : Option (List (Nat × Bool))) (l : List W) : Option (List (Nat × Bool)) :=
+  match acc with
+  | none => none
+  | some st =>
+    match l with
+    | [] => some st
+    | w :: ws =>
+      if w == kScope || w == kIf || w == kLoop || w == kMatch || w == kForeach || w == kDefer then
+        let k := if w == kLoop || w == kForeach then 1
+          else if w == kMatch then
+            (match ws with
+              | c :: _ => (match vref c with | some y => y + 2 | none => 0)
+              | [] => 0)
+          else 0
+        some ((k, false) :: st)
+      else if w == kEnd then some st.tail
+      else if w == kArm then
+        (match st with
+          | (k, _) :: r => some ((k, false) :: r)
+          | [] => some [])
+      else if w == kLet || w == kAssign || w == kEval || w == kDrop || w == kRet then
+        let pay : Option Nat := match l with
+          | _ :: _ :: h :: c :: _ => if w == kLet && h == kPayload then vref c else none
+          | _ => none
+        match pay with
+        | some y =>
+          -- (the innermost match of `vY`: a read there after its arm named
+          -- it, or under a loop of the arm, is refused)
+          if (st.find? (·.1 == y + 2)).isSome &&
+              ((st.takeWhile (·.1 != y + 2)).any (·.1 == 1) ||
+               ((st.find? (·.1 == y + 2)).map (·.2)).getD false) then none
+          else some st
+        | none =>
+          let named := ws.filterMap fun x => rootId (wordOf x)
+          some (st.map fun e => if e.1 ≥ 2 && named.contains (e.1 - 2) then (e.1, true) else e)
+      else some st
+
+/-- (AGORA-1187) Is every payload read (`let k payload vY …`) one its arm
+    has named `vY` nowhere before, in a statement other than a payload
+    read, and no loop of the arm holds? nurlc binds an arm's payloads first;
+    a write to the matched value between the tag test and the read would
+    leave the projection reading another variant (`getl` of an `inr`, a
+    panic in A2). Such a read is refused, as the translator refuses it. -/
+def payloadFresh (body : List (List W)) : Bool :=
+  (body.foldl pfStep (some [])).isSome
+
 /-- A function of the subset as A2's `Fn` (`__fn_init`, `__lean`): its
     variables, parameters and result numbers, buffers, views or closures
     (`tyOf`); a closure's code by `cloFnElab`. -/
@@ -5032,6 +5085,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   if slice && own then none
   if !(fn.body.all opsOk) then none
   if !(fn.body.all (letCallOk tops)) then none
+  if !payloadFresh fn.body then none
   let views := viewVars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
   let items ← match parseB (fn.body.length + 1) fn.body [] with
     | some (its, .eof, _) => some its

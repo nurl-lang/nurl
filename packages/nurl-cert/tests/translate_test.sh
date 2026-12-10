@@ -375,6 +375,50 @@ else bad "a data enum's literals, match and payloads translate (exit $rc)"; sed 
 awk '/^fn\tweight\t/{m=1} m && /^arm Text$/ && !d {print "arm Nope"; d=1; next} {print}' "$TMP/en.core" > "$TMP/en2.core"
 grep -qx 'arm Nope' "$TMP/en2.core" || bad "the arm edit applied"
 expect_unsupported "a match arm of no variant" "$TMP/en2.core" "a match arm Nope of no variant"
+# (AGORA-1187) A payload of two values of one type: field 0 is the `fst`
+# of the variant's projection under its tag test, field 1 the `snd`, and
+# the body reads each where nurlc reads it (`a` first): a lowerer that
+# swapped them would still type-check, so the projections are asserted.
+cat > "$TMP/two.nu" <<'NU'
+$ `stdlib/core/string.nu`
+
+: | P {
+    Two String String
+    Zero
+}
+
+@ f P p → i {
+    ^ ?? p {
+        Two a b → - ( string_len a ) ( string_len b )
+        Zero → 0
+    }
+}
+
+@ main → i {
+    : P x @ P { Two ( string_from `seven` ) ( string_from `two` ) }
+    ^ ( f x )
+}
+NU
+"$NURLC" --emit-core "$TMP/two.nu" > "$TMP/two.core" 2> /dev/null || bad "two: nurlc --emit-core"
+rc=$(tl "$TMP/two.core")
+if [ "$rc" = 0 ] && python3 - "$TMP/out" <<'EOF2'
+import re, sys
+t = open(sys.argv[1]).read()
+f = t[t.index("def fn0 "):t.index("def fn1 ")]
+a = re.search(r"\(\.ite \(\.isl 0\) \(\.letv (\d+) \(\.getl 0\) \(\.letv (\d+) \(\.fst \1\)", f)
+b = re.search(r"\(\.letv (\d+) \(\.getl 0\) \(\.letv (\d+) \(\.snd \1\)", f)
+ok = a and b and a.group(2) != b.group(2) and f.index("(.len %s)" % a.group(2)) < f.index("(.len %s)" % b.group(2))
+sys.exit(0 if ok else 1)
+EOF2
+then ok "a payload of two Strings: field 0 is the fst and field 1 the snd of its variant's projection, read in order"
+else bad "a payload of two Strings: field 0 is the fst and field 1 the snd (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3; fi
+# ...and a statement that names the matched value between two payload
+# reads of its arm (raw IR: nurlc binds an arm's payloads first) refuses
+# the second, which a write there could leave reading another variant
+# (C.Elab's payloadFresh refuses it alike).
+awk '/^fn\tf\t/{m=1} m && /^let 2 payload v0 Two 0$/ && !x {print; print "eval call string_len 1 v0"; x=1; next} {print}' "$TMP/two.core" > "$TMP/two2.core"
+grep -qx 'eval call string_len 1 v0' "$TMP/two2.core" || bad "the payload-freshness edit applied"
+expect_unsupported "a payload read after its arm named the matched value" "$TMP/two2.core" "a payload read after its arm named the matched value"
 cat > "$TMP/tree.nu" <<'NU'
 $ `stdlib/core/vec.nu`
 
@@ -636,6 +680,12 @@ def refs(l):
             acc = parts[i]; out.add(b"%" + acc)
             for j in range(i + 1, len(parts)):
                 acc += seps[j - 1] + parts[j]; out.add(b"%" + acc)
+    # (braces nested more than 32 deep name `%*`: every type is kept)
+    d = m = 0
+    for c in l:
+        if c == 123: d += 1; m = max(m, d)
+        elif c == 125: d -= 1
+    if m > 32: out.add(b"%*"); return out
     for k in range(len(l)):
         if l[k] == 123:
             dd = 0

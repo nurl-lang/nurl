@@ -4967,6 +4967,9 @@ $ `coreir.nu`
                 }
                 = q + q 1
             }
+            // (`_` is nurlc's "everything not matched above": an arm after
+            // it is one nurlc gives no meaning; C.Elab's goDmatch)
+            ? & >= da 0 != da - na 1 { ^ @ !b String { F ( __u m p `a match arm after its _ arm` ) } } {}
             : ~ b missing F
             = q 0
             ~ < q nv { ? < ( vec_at [i] va q ) 0 { = missing T } {} = q + q 1 }
@@ -6007,10 +6010,80 @@ $ `coreir.nu`
     ^ @ !v String { T }
 }
 
+// (AGORA-1187) Is every payload read (`let k payload vY …`) one its arm
+// has named `vY` nowhere before, in a statement other than a payload read,
+// and no loop of the arm holds? nurlc binds an arm's payloads first, then
+// runs its body; a statement between the tag test and the read that writes
+// the matched value (an `assign`, an `inout` argument, a `drop`) would leave
+// the projection reading another variant, as one a loop runs again after a
+// write. A read so placed is refused (C.Elab's `payloadFresh`). The blocks
+// open, innermost last: the matched variable of a `match`, -2 for a loop, -1
+// for another block; and whether the arm walked so far named it.
+@ __payload_fresh TlMod m i p → !v String {
+    : i nl ( __nl m p )
+    : ( Vec i ) kind ( vec_new [i] )
+    : ( Vec b ) touched ( vec_new [b] )
+    : ~ i l 0
+    ~ < l nl {
+        : s w ( __wd m p l 0 )
+        : i nw ( __nw m p l )
+        ? ( __opener w ) {
+            : ~ i y -1
+            ? | ( __eq w `loop` ) ( __eq w `foreach` ) { = y -2 } {}
+            ? & & ( __eq w `match` ) > nw 1 ( __vref ( __wd m p l 1 ) ) { = y ( __pint_from ( __wd m p l 1 ) 1 ) } {}
+            ( vec_push [i] kind y )
+            ( vec_push [b] touched F )
+        } {
+            ? ( __eq w `end` ) {
+                : ?i _a ( vec_pop [i] kind )
+                : ?b _b ( vec_pop [b] touched )
+            } {
+                ? ( __eq w `arm` ) {
+                    : i d ( vec_len [i] kind )
+                    ? > d 0 { : b _s ( vec_set [b] touched - d 1 F ) } {}
+                } {
+                    ? | | | | ( __eq w `let` ) ( __eq w `assign` ) ( __eq w `eval` ) ( __eq w `drop` ) ( __eq w `ret` ) {
+                        : b pay & & ( __eq w `let` ) > nw 3 & ( __eq ( __wd m p l 2 ) `payload` ) ( __vref ( __wd m p l 3 ) )
+                        ? pay {
+                            : i y ( __pint_from ( __wd m p l 3 ) 1 )
+                            : ~ i q - ( vec_len [i] kind ) 1
+                            : ~ b loop F
+                            ~ & >= q 0 != ( vec_at [i] kind q ) y {
+                                ? == ( vec_at [i] kind q ) -2 { = loop T } {}
+                                = q - q 1
+                            }
+                            ? & >= q 0 | loop ( vec_at [b] touched q ) {
+                                ^ @ !v String { F ( __u m p `a payload read after its arm named the matched value, or in a loop of the arm` ) }
+                            } {}
+                        } {
+                            : ~ i j 1
+                            ~ < j nw {
+                                : s a ( __wd m p l j )
+                                : i sl ( nurl_str_find a `/` )
+                                : String base ? < sl 0 ( string_from a ) ( __sl a 0 sl )
+                                : ~ i q 0
+                                ~ < q ( vec_len [i] kind ) {
+                                    : i y ( vec_at [i] kind q )
+                                    ? & >= y 0 ( __is_v ( string_data base ) y ) { : b _t ( vec_set [b] touched q T ) } {}
+                                    = q + q 1
+                                }
+                                = j + j 1
+                            }
+                        }
+                    } {}
+                }
+            }
+        }
+        = l + l 1
+    }
+    ^ @ !v String { T }
+}
+
 // Fn.__init__: the function's variables, A2's numbering of them, its
 // result and what it lends.
 @ __fn_init TlMod m inout TlSt t i p → !v String {
-    ^ ( __fn_sig_init m t p T )
+    \ ( __fn_sig_init m t p T )
+    ^ ( __payload_fresh m p )
 }
 
 // mode: parameter `i`'s A2 mode: `sink`, `inout`, a handle the function

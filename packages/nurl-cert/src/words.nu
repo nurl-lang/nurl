@@ -289,17 +289,16 @@ $ `util.nu`
 // say neither `d` (`dOnlyOf`) nor `k` (a hooked handle, `setupOf`). Only
 // such a line may be left out when nothing names its type.
 @ __wd_ty_quiet ( Slice u ) t i a i z → b {
-    // the line's words, tab separated, each [start, end)
+    // the line's words, tab separated, each [start, end), read in one
+    // pass (as `__wd_word` splits a header line: every tab ends a word, an
+    // empty one too)
     : ( Vec i ) ws ( vec_new [i] )
-    : ~ i j 0
-    : ~ b more T
-    ~ more {
-        : ( Vec i ) w ( vec_new [i] )
-        ( __wd_word t a z T j w )
-        ? < ( vec_at [i] w 0 ) 0 { = more F } {
-            ( vec_push [i] ws ( vec_at [i] w 0 ) ) ( vec_push [i] ws ( vec_at [i] w 1 ) )
-            = j + j 1
-        }
+    : ~ i k a
+    ~ <= k z {
+        : ~ i e k
+        ~ & < e z != ( slice_byte t e ) 9 { = e + e 1 }
+        ( vec_push [i] ws k ) ( vec_push [i] ws e )
+        = k + e 1
     }
     : i n / ( vec_len [i] ws ) 2
     ? < n 5 { ^ F } {}
@@ -490,7 +489,27 @@ $ `util.nu`
 // types inside it included. Whether any name was new.
 @ __wd_tyrefs ( Slice u ) t i a i z ( HashMap String i ) m → b {
     : ~ b added F
+    // (braces nested more than 32 deep, which no core IR nurlc writes
+    // has, would make each nested text a name, scanned from its `{`: a
+    // cost the square of the depth. The line names `%*` instead, which
+    // keeps every `ty` line printed)
+    : ~ i bd 0
+    : ~ i bm 0
     : ~ i k a
+    ~ < k z {
+        : i c0 ( slice_byte t k )
+        ? == c0 123 { = bd + bd 1 ? > bd bm { = bm bd } {} } {}
+        ? == c0 125 { = bd - bd 1 } {}
+        = k + k 1
+    }
+    ? > bm 32 {
+        : b was0 ?? ( map_set [String i] m ( string_from `%*` ) 1 \ String a → i { ^ ( hash_string ( string_data a ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } ) {
+            T _ → T
+            F → F
+        }
+        ? ! was0 { = added T } {}
+    } {}
+    = k ? > bm 32 z a
     ~ < k z {
         ? == ( slice_byte t k ) 123 {
             : ~ i d 0
