@@ -529,7 +529,9 @@ if command -v python3 > /dev/null; then
         # whose sixth starts with `stdlib/`, closed by `endfn`) when Lean's
         # reader reads its records (the `fn` line's fourth word a number,
         # each `v` line's id, kind (at most 3) and flags numbers and a sixth
-        # word); else its `fn`, `v` and `endfn` lines kept; and a `sum` line
+        # word); else its `fn`, `v` and `endfn` lines kept, and, where the
+        # program's own functions call it, its statements with a `call`
+        # word; and a `sum` line
         # outside every function (more `endfn` than `fn` lines above it, an
         # `endfn` with none open not counted) left out when its name (its
         # second word) is none of the words of the kept lines but those
@@ -579,7 +581,12 @@ for r, l in zip(rows, lines):
             lib.append((r, l))
             if w0 == b"endfn":
                 ok = nat(lib[0][0][3]) and all(var_ok(x) for x, _ in lib if x[0] == b"v")
-                if not ok or lib[0][0][1] in called: kept += records(lib)
+                if not ok: kept += records(lib)
+                elif lib[0][0][1] in called:
+                    # (a function a stub may stand for keeps its statements
+                    # with a `call` word too: C.Elab's progOfS reads them)
+                    kept += [(r, False, l) for r, l in lib
+                             if r and (r[0] in (b"fn", b"v", b"endfn") or b"call" in r)]
                 lib, in_fn = None, False
             continue
     if w0 == b"fn":

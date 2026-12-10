@@ -443,18 +443,33 @@ $ `util.nu`
 // A library function that Lean's reader would refuse, from its `fn` line
 // at `a` to `b`: printed as step 4 printed it, its `fn`, `v` and `endfn`
 // lines (the ones the reader reads as records), so that `elabIR` refuses
-// it as it would on every line.
-@ __wd_records ( Slice u ) t i a i b ( Vec i ) kept → v {
+// it as it would on every line. With `calls`, a function a stub may stand
+// for, each statement with a `call` word too: `C.Elab.progOfS` reads its
+// callees, and leaves out one that calls a function of the program, as it
+// does on every line (AGORA-1187).
+@ __wd_records ( Slice u ) t i a i b b calls ( Vec i ) kept → v {
     : i n ( slice_len [u] t )
     : ~ i p a
     ~ < p b {
         : i q ( __wd_eol t p n )
         ? ! ( __wd_blank t p q ) {
             : b h ( __wd_header t p q )
-            ? | | ( __wd_first t p q h `fn` ) ( __wd_first t p q h `v` ) ( __wd_first t p q h `endfn` ) { ( __wd_keep kept p q F ) } {}
+            ? | | | ( __wd_first t p q h `fn` ) ( __wd_first t p q h `v` ) ( __wd_first t p q h `endfn` ) & & calls ! h ( __wd_has_call t p q ) { ( __wd_keep kept p q F ) } {}
         } {}
         = p + q 1
     }
+}
+
+// Is a word of the statement t[a, z) (split at spaces and tabs) `call`?
+@ __wd_has_call ( Slice u ) t i a i z → b {
+    : ~ i k a
+    ~ < k z {
+        : ~ i e k
+        ~ & & < e z != ( slice_byte t e ) 32 != ( slice_byte t e ) 9 { = e + e 1 }
+        ? & > e k ( __wd_is t k e `call` ) { ^ T } {}
+        = k + e 1
+    }
+    ^ F
 }
 
 // A byte of a name: a letter, a digit, `_` or `.`.
@@ -662,13 +677,13 @@ $ `util.nu`
             : ~ b keep T
             ? & in_lib is_fn {
                 // a function opened inside the library's: the reader refuses
-                ( __wd_records t lib_a a kept )
+                ( __wd_records t lib_a a F kept )
                 = in_lib F
             } {}
             ? in_lib {
                 = keep F
                 ? is_end {
-                    ? | ! lib_ok lib_call { ( __wd_records t lib_a + z 1 kept ) } {}
+                    ? | ! lib_ok lib_call { ( __wd_records t lib_a + z 1 & lib_ok lib_call kept ) } {}
                     = in_fn F
                     = in_lib F
                 } {
@@ -708,7 +723,7 @@ $ `util.nu`
         = a + z 1
     }
     // a library function left open: the reader refuses
-    ? in_lib { ( __wd_records t lib_a n kept ) } {}
+    ? in_lib { ( __wd_records t lib_a n F kept ) } {}
     // The words of every kept line but the top-level `sum` lines: the only
     // names `elabIR` looks a summary up by (a function's own, its callees',
     // a `let`'s called one). A top-level `sum` line whose name is none of

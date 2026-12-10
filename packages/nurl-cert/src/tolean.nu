@@ -5719,6 +5719,9 @@ $ `coreir.nu`
     = . t views ( vec_new [i] )
     = . t lh ( __lent_holds m p )
     = . t lends ( vec_new [String] )
+    // (no match entry of an earlier function's, one a failed translation
+    // left open, is read as this one's)
+    = . t mch ( vec_new [( Vec i )] )
     = . t depth 0
     : ( Vec i ) ids ( __ids_sorted m p )
     : i nids ( vec_len [i] ids )
@@ -7347,6 +7350,7 @@ $ `coreir.nu`
                     : b _a ( vec_truncate [String] . ts clo_list nclo0 )
                     : b _b ( vec_truncate [String] . ts expanding nexp0 )
                     : b _c ( vec_truncate [b] . ts rvhit nrv0 )
+                    = . ts mch ( vec_new [( Vec i )] )
                     ( __mset excl ( __name mm q ) 1 ) = ne + ne 1
                 }
             }
@@ -7463,6 +7467,7 @@ $ `coreir.nu`
                 : b _a ( vec_truncate [String] . t clo_list nclo0 )
                 : b _b ( vec_truncate [String] . t expanding nexp0 )
                 : b _r ( vec_truncate [b] . t rvhit nrv0 )
+                = . t mch ( vec_new [( Vec i )] )
                 ( vec_push [TlMiss] miss @ TlMiss { ( string_from ( __name mm p ) ) ( string_clone e ) } )
                 ? ! failed {
                     = first ( string_clone e )
@@ -7486,6 +7491,7 @@ $ `coreir.nu`
                             : b _c ( vec_truncate [String] . t clo_list nclo0 )
                             : b _d ( vec_truncate [String] . t expanding nexp0 )
                             : b _s ( vec_truncate [b] . t rvhit nrv0 )
+                            = . t mch ( vec_new [( Vec i )] )
                             = stub_ok F
                         }
                     }
