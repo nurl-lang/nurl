@@ -19,4 +19,5 @@
     | the program above, at run time | 308,820 to 308,804 |
 
   - 447 compiler tests that use raw texts run clean under ASan, UBSan and LSan with outputs unchanged.
+  - raw_strings_held_in_a_vec's main is now listed as unsupported (`a raw text slot given a value not known to be fresh`): it was validated only because tv did not see raw-text releases. Its text comes from `vec_at_loc`'s run-time hand-over (`select` on `nurl_ret_owned_get`), which tv does not model yet.
   - Still open: a literal raw text, a raw text in a struct field or a Vec, and a sink's body end (the other raw-text certify programs).
