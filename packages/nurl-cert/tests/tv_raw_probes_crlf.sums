@@ -1,0 +1,7 @@
+sum	nurl_str_int	1	ret_owned=str
+sum	snk	1	sink=0
+sum	kp	1	keeps=0
+sum	rd	1
+sum	kp2	2	keeps=0 1
+sum	two	1	sink=0
+sum	brw	1

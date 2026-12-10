@@ -46,6 +46,9 @@ $ `tv_core.nu`
     ? ! & . pc is_call . pc has_callee { ^ T } {}
     : i n ( string_len . pc callee )
     ? | < n 2 ! ( string_starts_with . pc callee `@` ) { ^ T } {}
+    // (AGORA-1206) nurlc's raw text release is a load, a null store and
+    // `nurl_free`: it starts no panic, summary or not
+    ? ( nc_is . pc callee `@__nurl_rawstr_release` ) { ^ F } {}
     : String nm ( string_substr . pc callee 1 - n 1 )
     : s ns ( string_data nm )
     ? ! . ctx has_may_panic { ^ T } {}
@@ -2876,6 +2879,7 @@ $ `tv_core.nu`
     // while they still owe the hand-over itself: resolved by the sink call
     // in the same block; a branch with one pending is refused
     : ~ ( HashMap String i ) raw_pend ( map_new [String i] )
+    : ~ ( Vec String ) raw_pend_v ( vec_new [String] )
     // (the calls of the walk, numbered: a lent mark holds the number of the
     // call it lends to - the next one - and holds for that call only)
     : ~ i raw_call_no 0
@@ -3695,6 +3699,7 @@ $ `tv_core.nu`
         ~ < rlz ( vec_len [String] raw_ld ) { ( vec_set [String] raw_ld rlz ( string_new ) ) = rlz + rlz 1 }
         = raw_lent ( map_new [String i] )
         = raw_pend ( map_new [String i] )
+        = raw_pend_v ( vec_new [String] )
         : TvMeta meta ( __tv_meta_clone ( vec_at [TvMeta] metas cur ) )
         // (AGORA-1126) a register that may be a view of several blocks
         // (mv_n, for the function) is read through every one: a direct
@@ -3789,7 +3794,11 @@ $ `tv_core.nu`
                             : ~ i rnk3 ( vec_len [b] raw_null )
                             ~ <= rnk3 axi { ( vec_push [b] raw_null F ) = rnk3 + rnk3 1 }
                             ( vec_set [b] raw_null axi T )
-                            ( ll_map_set raw_pend ( string_data axv ) 1 )
+                            // (a value known null hands nothing on: nothing pending)
+                            ? ! ( ll_map_has raw_ld_null ( string_data axv ) ) {
+                                ( ll_map_set raw_pend ( string_data axv ) 1 )
+                                ( vec_push [String] raw_pend_v ( string_clone axv ) )
+                            } {}
                         } {}
                     } {}
                 } {}
@@ -5571,7 +5580,16 @@ $ `tv_core.nu`
                         : ~ i sri 0
                         ~ < sri nsr {
                             : s sr ( string_data ( vec_at [String] sink_regs sri ) )
+                            // (the pending hand-over is met by its value or by a
+                            // register naming the same tracked value)
                             ( ll_map_del raw_pend sr )
+                            : i srvs ( ll_map_get . meta reg_slot sr )
+                            : ~ i rpi 0
+                            ~ & >= srvs 0 < rpi ( vec_len [String] raw_pend_v ) {
+                                : s rpv ( string_data ( vec_at [String] raw_pend_v rpi ) )
+                                ? == ( ll_map_get . meta reg_slot rpv ) srvs { ( ll_map_del raw_pend rpv ) } {}
+                                = rpi + rpi 1
+                            }
                             ? ( ll_map_has . meta reg_maybe sr ) {
                                 ^ ( __tv_res_unsup fname `a cleared value handed on as a possible clone` )
                             } {}

@@ -342,7 +342,8 @@ $ `llvm_ir.nu`
         // `fn`, `ty` or `sum` line is copied and split into columns; a
         // statement is only searched for `call mem_forget`, in place
         : i la ca
-        : i lz cz
+        // (a CRLF line ends at its CR: the last column reads the same)
+        : i lz ? & > cz ca == ( slice_byte ct - cz 1 ) 13 - cz 1 cz
         = ca + cz 1
         : b k_fn ( ll_at ct la `fn\t` )
         : b k_ty ( ll_at ct la `ty\t` )
