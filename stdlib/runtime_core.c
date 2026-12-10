@@ -12031,7 +12031,10 @@ static void nurl__vec_drain_resume(void *rec) {
     nurl__recover_enter(&frame);
     while (setjmp(frame.jb) != 0) nurl__vec_drain_caught(&frame);
     while (d->next < d->end) {
-        char *e = d->base + d->next * d->elem_size;
+        /* (Zero-size elements share one address, and their buffer may be
+         * NULL: no offset is applied to it — NULL + 0 is undefined in C,
+         * review of github#2697.) */
+        char *e = d->elem_size ? d->base + d->next * d->elem_size : d->base;
         d->next++;
         d->elem_drop(e);
     }
@@ -12071,7 +12074,7 @@ NURL_TLS_FN static void nurl__vec_drain_run(void *ctl, char *base, long long fro
     }
     nurl__jslot_push_slow(&d, nurl__vec_drain_resume, NULL);
     while (d.next < d.end) {
-        char *e = d.base + d.next * d.elem_size;
+        char *e = d.elem_size ? d.base + d.next * d.elem_size : d.base;
         d.next++;
         d.elem_drop(e);
     }
