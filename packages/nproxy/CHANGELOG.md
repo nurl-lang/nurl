@@ -5,7 +5,7 @@ All notable changes to `nproxy` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.0] — unreleased
+## [0.1.0] — 2026-12-10
 
 Requires NURL 0.100.0 (`sys_fd_limit_raise`, `monotonic_ms`, `pfile_stat`, `PFILE_READ_NOWAIT`, `tcp_set_read_deadline`, `tcp_read_into` giving back an empty buffer's memory while it waits and telling a TLS read's timeout from a failure, and the TLS server's handshake bounded by the socket's timeout).
 
