@@ -3511,7 +3511,13 @@ $ `tv_core.nu`
                 : ~ String esv ( string_new )
                 ? == lk 2 {
                     : LlStore est ( ll_parse_store ls )
-                    ? == . est status 1 { = estore T = esv ( ll_last_word ( string_data . est val ) ) } {}
+                    // (nurlc's panic frame, `%__jf`, holds the addresses of
+                    // the slots to release on unwinding; the function itself
+                    // never reads it back - checked below)
+                    ? & == . est status 1 ! ( string_starts_with . est ptr `%__jf` ) { = estore T = esv ( ll_last_word ( string_data . est val ) ) } {}
+                } {}
+                ? & >= ( nurl_str_find ls `%__jf` ) 0 | ecall >= ( nurl_str_find ls ` = load ` ) 0 {
+                    ^ ( __tv_res_unsup fname `a read of the panic frame that holds raw text slots' addresses` )
                 } {}
                 ? | estore ecall {
                     : ( Vec String ) ew ( string_split ( string_from ls ) ` ` )

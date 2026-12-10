@@ -2362,6 +2362,7 @@ if "$C" tv "$TP/tv_raw_alias_released_twice.llir" --sums "$TS" --verbose 2>&1 | 
     && "$C" tv "$TP/tv_raw_slot_written_through_an_indented_select.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
     && "$C" tv "$TP/tv_raw_fresh_copied_before_its_store.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a copy of owned raw text taken before the text is tracked" \
     && "$C" tv "$TP/tv_raw_slot_address_spilled.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a raw text slot's address stored or handed to a call" \
+    && "$C" tv "$TP/tv_raw_slot_address_read_back_from_the_panic_frame.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a read of the panic frame that holds raw text slots' addresses" \
     && "$C" tv "$TP/tv_raw_borrowed_released_by_a_wrapper.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: __nurl_fn.brw unconditional drop of released, sunk, or borrowed slot" \
     && "$C" tv "$TP/tv_raw_null_fact_withdrawn_after_its_copy.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
     && "$C" tv "$TP/tv_raw_null_fact_withdrawn_before_its_copy.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
