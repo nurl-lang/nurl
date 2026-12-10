@@ -1,0 +1,45 @@
+declare i8* @nurl_str_int(i64)
+declare void @nurl_free(i8*)
+define linkonce_odr void @__nurl_rawstr_release(i1 %c, ptr %p) alwaysinline {
+entry:
+  br i1 %c, label %t, label %x
+t:
+  %v = load i8*, ptr %p
+  store i8* null, ptr %p
+  call void @nurl_free(i8* %v)
+  br label %x
+x:
+  ret void
+}
+declare void @__nurl_fn.snk(i8*)
+declare void @__nurl_fn.kp(i8*)
+declare void @__nurl_fn.rd(i8*)
+@.f = private constant i1 false
+@.t = private constant i1 true
+define linkonce_odr void @__nurl_argxfen(ptr %f, ptr %s, i8* %v) alwaysinline {
+entry:
+  %c = load i1, ptr %f
+  br i1 %c, label %t, label %x
+t:
+  %p = load i8*, ptr %s
+  %e = icmp eq i8* %p, %v
+  br i1 %e, label %z, label %x
+z:
+  store i8* null, ptr %s
+  br label %x
+x:
+  ret void
+}
+define i64 @_nurl_main() {
+entry:
+  %a = alloca i8*
+  store i8* null, i8** %a
+  %r = call i8* @nurl_str_int(i64 1)
+  store i8* %r, i8** %a
+  %v = load i8*, i8** %a
+  call void @__nurl_argxfen(ptr @.t, ptr %a, i8* %v)
+  %w = load i8*, i8** %a
+  call void @__nurl_fn.snk(i8* %w)
+  call void @__nurl_rawstr_release(i1 true, ptr %a)
+  ret i64 0
+}
