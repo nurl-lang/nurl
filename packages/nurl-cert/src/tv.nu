@@ -1640,7 +1640,9 @@ $ `tv_core.nu`
 @ __tv_is_icmp s ls → b {
     : ( Slice u ) t ( slice_of_str ls )
     : i rp ( ll_rhs_pos t )
-    ^ & >= rp 0 ( ll_at t rp `icmp ` )
+    ? | < rp 0 ! ( ll_at t rp `icmp` ) { ^ F } {}
+    : i n ( slice_len [u] t )
+    ^ > ( ll_skip_ws t + rp 4 n ) + rp 4
 }
 
 // (AGORA-1206) a load by its parsed form, whatever the spacing around `=`
@@ -2870,6 +2872,10 @@ $ `tv_core.nu`
     // it is), so a callee that `keeps=` it keeps a view, and the slot still
     // releases it
     : ~ ( HashMap String i ) raw_lent ( map_new [String i] )
+    // (AGORA-1206) registers whose slot a constant-true hand-over emptied
+    // while they still owe the hand-over itself: resolved by the sink call
+    // in the same block; a branch with one pending is refused
+    : ~ ( HashMap String i ) raw_pend ( map_new [String i] )
     // (the calls of the walk, numbered: a lent mark holds the number of the
     // call it lends to - the next one - and holds for that call only)
     : ~ i raw_call_no 0
@@ -3688,6 +3694,7 @@ $ `tv_core.nu`
         : ~ i rlz 0
         ~ < rlz ( vec_len [String] raw_ld ) { ( vec_set [String] raw_ld rlz ( string_new ) ) = rlz + rlz 1 }
         = raw_lent ( map_new [String i] )
+        = raw_pend ( map_new [String i] )
         : TvMeta meta ( __tv_meta_clone ( vec_at [TvMeta] metas cur ) )
         // (AGORA-1126) a register that may be a view of several blocks
         // (mv_n, for the function) is read through every one: a direct
@@ -3767,6 +3774,11 @@ $ `tv_core.nu`
                     // register ends it, whatever slot it names, and only a
                     // recognised false one sets it anew)
                     ( ll_map_del raw_lent ( string_data axv ) )
+                    // (a hand-over of a raw text slot's value decides by its flag:
+                    // one not a constant empties the slot, or not, unseen)
+                    ? & ( ll_map_has raw_slots ( string_data axs ) ) ! ( ll_map_has . m consts ( string_data axf ) ) {
+                        ^ ( __tv_res_unsup fname `a raw text hand-over whose flag is not a constant` )
+                    } {}
                     ? & & >= axi 0 < axi ( vec_len [String] raw_ld ) ( ll_map_has . m consts ( string_data axf ) ) {
                         : String axl ( vec_at [String] raw_ld axi )
                         : i axk ( ll_map_get . m consts ( string_data axf ) )
@@ -3777,6 +3789,7 @@ $ `tv_core.nu`
                             : ~ i rnk3 ( vec_len [b] raw_null )
                             ~ <= rnk3 axi { ( vec_push [b] raw_null F ) = rnk3 + rnk3 1 }
                             ( vec_set [b] raw_null axi T )
+                            ( ll_map_set raw_pend ( string_data axv ) 1 )
                         } {}
                     } {}
                 } {}
@@ -5558,6 +5571,7 @@ $ `tv_core.nu`
                         : ~ i sri 0
                         ~ < sri nsr {
                             : s sr ( string_data ( vec_at [String] sink_regs sri ) )
+                            ( ll_map_del raw_pend sr )
                             ? ( ll_map_has . meta reg_maybe sr ) {
                                 ^ ( __tv_res_unsup fname `a cleared value handed on as a possible clone` )
                             } {}
@@ -5991,6 +6005,11 @@ $ `tv_core.nu`
                     = term_hit T
                     = handled T
                 } {}
+            } {}
+            // (a slot emptied by a hand-over not yet made: the edge would carry
+            // the owner without the null fact - refused, AGORA-1206)
+            ? & & ! handled == lk 6 > ( map_len [String i] raw_pend ) 0 {
+                ^ ( __tv_res_unsup fname `a branch between a raw text hand-over and its call` )
             } {}
             ? & ! handled == lk 6 {
                 : LlBrCond bc ( ll_br_cond ls )
