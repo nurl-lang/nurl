@@ -10676,8 +10676,7 @@ long long nurl_native_sizeof(const char *name) {
  * (O_NONBLOCK is 2048 on glibc, 4 on macOS; signal numbers differ
  * between Linux and macOS; etc.). Win32/WASI return -1 for POSIX-only
  * names — NURL callers gate the whole code path on a target check. */
-long long nurl_native_constant(const char *name) {
-    if (!name) return -1;
+static long long nurl__native_constant_scan(const char *name) {
     if (strcmp(name, "PATH_LIST_SEPARATOR") == 0) {
 #ifdef _WIN32
         return ';';
@@ -10903,6 +10902,58 @@ long long nurl_native_constant(const char *name) {
 #endif
     (void)name;
     return -1;
+}
+
+/* nurl_native_constant is asked on hot paths — every pfile_open asks for
+ * O_RDONLY, O_RDWR, O_CREAT, O_TRUNC, O_NONBLOCK, O_BINARY and O_CLOEXEC,
+ * so a static file server asked seven times per request — and the scan
+ * above compares the name with up to a hundred others each time. Each
+ * name's answer is kept here after its first scan: an open-addressed
+ * table, a slot claimed by one CAS and published by a release store, so
+ * a lookup is a hash and one compare. A slot being written by another
+ * thread, or a full table, just means the scan answers this time. The
+ * answers never change while the process runs. */
+#define NURL__NC_SLOTS 256
+typedef struct {
+    int          state;   /* 0 free, 1 being written, 2 ready */
+    unsigned int hash;
+    long long    value;
+    char         name[40];
+} NurlNcSlot;
+static NurlNcSlot nurl__nc_cache[NURL__NC_SLOTS];
+
+long long nurl_native_constant(const char *name) {
+    if (!name) return -1;
+    unsigned int h = 2166136261u;
+    size_t n = 0;
+    for (const unsigned char *p = (const unsigned char *)name; *p; p++, n++) {
+        h ^= *p;
+        h *= 16777619u;
+    }
+    /* a name too long to keep is only ever scanned */
+    if (n >= sizeof nurl__nc_cache[0].name) return nurl__native_constant_scan(name);
+    for (unsigned int k = 0; k < NURL__NC_SLOTS; k++) {
+        NurlNcSlot *s = &nurl__nc_cache[(h + k) & (NURL__NC_SLOTS - 1)];
+        int st = __atomic_load_n(&s->state, __ATOMIC_ACQUIRE);
+        if (st == 2) {
+            if (s->hash == h && strcmp(s->name, name) == 0) return s->value;
+            continue;
+        }
+        if (st == 1) return nurl__native_constant_scan(name);
+        int want = 0;
+        if (!__atomic_compare_exchange_n(&s->state, &want, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            /* claimed meanwhile: look at it again */
+            k--;
+            continue;
+        }
+        long long v = nurl__native_constant_scan(name);
+        memcpy(s->name, name, n + 1);
+        s->hash = h;
+        s->value = v;
+        __atomic_store_n(&s->state, 2, __ATOMIC_RELEASE);
+        return v;
+    }
+    return nurl__native_constant_scan(name);
 }
 
 /* errno bridge — the per-platform __errno_location / __error / _errno

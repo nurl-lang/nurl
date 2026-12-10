@@ -5,9 +5,31 @@ All notable changes to `nproxy` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] — unreleased
+
+Requires NURL 0.101.0 (`stdlib/ext/server_stream.nu`, `stdlib/ext/http2_mux.nu`, `http3_server_new_streams`, `stdlib/ext/http_range.nu`, `std/waker.nu` and the runtime's wakeable I/O park).
 
 ### Added
+
+- **HTTP/3 to clients**, over QUIC on every TLS address (the same port,
+  UDP; `[global] http3`, default true), with `Alt-Svc: h3=":port"` on the
+  TCP side. Streams run on fibers of their own through the same handlers
+  (stdlib/ext/http3_server.nu streaming mode), the PQ hybrid group is
+  first in the handshake, and a stop sends GOAWAY and drains. The access
+  log says `HTTP/3.0`. `bench/h3load.nu` is a small HTTP/3 load
+  generator, since oha does not speak HTTP/3 yet.
+
+- **HTTP/2 to clients**: ALPN `h2` on TLS addresses and prior-knowledge
+  h2c on plain ones, beside HTTP/1.1 (`[global] http2`, default true).
+  Every stream runs on its own fiber (stdlib/ext/http2_mux.nu) through
+  the same handlers as HTTP/1.1. Response heads become HEADERS without
+  their connection-specific fields, and chunked upstream bodies are
+  decoded into DATA. A body cut short is a RST_STREAM. Request bodies
+  are flow controlled up to the upstream, and one without a
+  content-length goes upstream chunked. `:authority` is the Host, and
+  cookie fields are joined. The access log says `HTTP/2.0`. On a stop,
+  GOAWAY goes out and the streams under way finish. h2spec: 145/146 on
+  h2c (the invalid-preface test meets the HTTP/1.1 side of the port).
 
 - **Byte ranges** (RFC 9110 §14) for static files: `206` by `sendfile`
   of the range, `multipart/byteranges` for several (each part by
@@ -17,6 +39,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   merged. The new `[global] max_ranges` (default 64; 0 turns ranges
   off) caps how many one `Range` field may ask for. The parsing and
   framing are the standard library's (`stdlib/ext/http_range.nu`).
+
+### Performance
+
+- Request heads are checked by bit-map character classes (tchar,
+  reg-name bytes): a shift and a mask per byte instead of a chain of
+  compares, about 2 % fewer user-space instructions per request. With
+  the standard library's cached `posix_const`, a static file costs 13 %
+  fewer.
 
 ## [0.1.0] — 2026-12-10
 

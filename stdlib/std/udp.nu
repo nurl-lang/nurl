@@ -84,6 +84,7 @@
 // here means the FD has been freed (use-after-close), NOT a TCP-style
 // peer EOF — UDP has no connection.
 
+$ `stdlib/std/waker.nu`
 $ `stdlib/core/marker.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -656,6 +657,37 @@ raw : UdpSocketImpl { i raw }
             ? <= wait 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
         } {}
         : i rc ( nurl_reactor_wait_read fd wait )
+        ? == rc 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
+        ? < rc 0 { ^ @ !i NetErr { F # NetErr NetOther } } {}
+    }
+    ^ @ !i NetErr { F # NetErr NetOther }
+}
+
+// udp_recv_into_deadline that a waker_wake of `w` (stdlib/std/waker.nu)
+// ends too: T n a datagram of n bytes, T -1 woken (no datagram), F
+// NetTimeout at the deadline. The loop that owns a socket waits here for
+// datagrams and for work other fibers hand it at once. Off a fiber it is
+// udp_recv_into_deadline, and a wake is seen by the next call.
+@ udp_recv_into_wake UdpSocket sk ( Vec u ) buf ( Vec u ) from i deadline_ms Waker w → !i NetErr {
+    ? == ( nurl_fiber_current ) 0 { ^ ( udp_recv_into_deadline sk buf from deadline_ms ) } {}
+    : i raw ( __udp_raw sk )
+    ? <= ( vec_cap [u] buf ) 0 { ^ @ !i NetErr { F # NetErr NetRead } } {}
+    ( nurl_udp_set_nonblock raw 1 )
+    : i fd ( nurl_udp_get_fd raw )
+    : i t0 ( nurl_monotonic_ns )
+    ~ T {
+        : i n ( __udp_recv_into_raw raw buf from )
+        ? >= n 0 { ^ @ !i NetErr { T n } } {}
+        : i ek ( nurl_udp_err_kind raw )
+        ? != ek 7 { ^ @ !i NetErr { F ( _net_err_of ek ) } } {}
+        : ~ i wait deadline_ms
+        ? >= deadline_ms 0 {
+            : i spent / - ( nurl_monotonic_ns ) t0 1000000
+            = wait - deadline_ms spent
+            ? <= wait 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
+        } {}
+        : i rc ( waker_wait_fd w fd 1 wait )
+        ? == rc 2 { ^ @ !i NetErr { T -1 } } {}
         ? == rc 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
         ? < rc 0 { ^ @ !i NetErr { F # NetErr NetOther } } {}
     }

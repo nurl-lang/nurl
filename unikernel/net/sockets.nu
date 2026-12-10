@@ -91,6 +91,10 @@ $ `stdlib/core/slice.nu`
 // on a coroutine. This is what a socket wait uses INSTEAD of polling.
 & `c` @ nurl_bare_park_ms i ms → i
 
+// A nurl_fiber_wake for this coroutine while its socket wait is a
+// wakeable one (runtime_bare.c nurl_fiber_park_io_with_mutex_ms): 1 yes.
+& `c` @ nurl_bare_io_woken → i
+
 & `c` @ nurl_fiber_unpark i handle → v
 
 // …and to the head of the run queue, for a waiter in an accept
@@ -617,6 +621,8 @@ unsafe @ __wait_k i fd i for_write i timeout_ms i admit → i {
     : ~ i rc -1
     : ~ b again T
     ~ again {
+        // a wakeable wait woken (runtime_bare.c): it ends, ready or not
+        ? != 0 ( nurl_bare_io_woken ) { = rc 2 = again F continue } {}
         ? ( __ready fd for_write ) { = rc 1 = again F } {
             : i now ( __ms )
             : i moved ( __drive now )

@@ -534,7 +534,12 @@ $ `stdlib/core/mem.nu`
         ( __h3c_stream_drop h id )
         ^
     } {}
-    ? & == . s kind 0 >= ( quic_conn_stream_stop_err c id ) 0 { = . h last_refusal ( quic_conn_stream_stop_err c id ) = . s err 5 = . s done 1 ^ } {}
+    // A STOP_SENDING with H3_NO_ERROR is a server that has answered (or
+    // will) without the rest of the body: the response is read as ever
+    // (RFC 9114 §4.1 — a client must not discard it). Another code
+    // refuses the request.
+    : i stop ( quic_conn_stream_stop_err c id )
+    ? & & == . s kind 0 >= stop 0 != stop ( h3_err_no_error ) { = . h last_refusal stop = . s err 5 = . s done 1 ^ } {}
     : ~ b more T
     ~ more {
         : ( Vec u ) d ( quic_conn_stream_recv c id 65536 )
