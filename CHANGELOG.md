@@ -101,6 +101,8 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
 - `std/net.nu`: `tcp_conn_none`, a connection with no socket, closed from the start. `std/waker.nu`: `waker_take`, `waker_same`. `std/quic_conn.nu`: `quic_conn_stream_unsent`.
 - `ext/http3_server.nu`: `http3_server_set_header_ms` (a request head is whole within a deadline, or the stream is refused) and `http3_server_drain_sent`; `http3_server_drain` now sends every connection its GOAWAY at once, an idle one too. `std/quic_server.nu`: `quic_server_post_all`, `quic_server_post_all_done`; a stopped loop gives each open connection event 3. `std/quic_conn.nu`: `quic_conn_set_app_deadline`, `quic_conn_stream_room`, `quic_conn_stream_sent_all`. `ext/http2_frame.nu`: `h2_frame_writer_mark`, `h2_frame_writer_written`, `h2_frame_writer_fits`.
 
+- **`stdlib/ext/toml_env.nu`: `${NAME}` in a TOML document, filled from the environment (or any lookup) before it is parsed** (`toml_expand_env`). The forms are `${NAME}`, `${NAME:-default}` and `$${` for a literal. An unset variable with no default is an error that names its line. A value inside a basic string is escaped, so it cannot end the string or add a key; one that cannot stand in a literal string is refused; comments are left alone. nproxy reads its configuration through it.
+
 ### Changed
 
 - **The checker decides a borrow of a frame's own binding fresh** (AGORA-1187, AGORA-909). `C.inferRhs2` now marks `.borrow y` fresh when `y` is an owner or an `inout` parameter of the frame (`isFrame`, moved to `C/A2Rhs.lean`). A2's `RhsT.borrow` already allowed this. So `edit false` can change elements through such a borrow, as the translation of a mutating closure's call will need.
@@ -201,6 +203,9 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
 - `ext/http3_client.nu`: a STOP_SENDING with H3_NO_ERROR on a request (a server that answers without the rest of the upload) no longer discards the response: it is read as ever (RFC 9114 §4.1). Another code still refuses the request.
 - `std/quic_conn.nu`: a stream its application let go of before its sending side finished (an HTTP/3 request whose body ended before its answer) is now released once that side finishes. Before, it kept its stream credit, so a connection could run out of request streams.
 - `std/quic_server.nu`: `quic_server_post` lists a connection once per turn through a set. Before, each turn compared every posted key with every earlier one.
+
+- `stdlib/ext/toml.nu` reads every escape TOML 1.0 defines in a basic string: `\b`, `\f`, and `\uXXXX` / `\UXXXXXXXX` written as UTF-8. A surrogate, or a code point past U+10FFFF, is `TomlBadEscape`. Before, only `\n \t \r \\ \"` were read, and a valid document with any other escape was refused.
+- `unikernel/runtime_bare.c`: std/signal.nu's handler API links in a guest and a nolibc build. A handler cannot be armed (`signal_install` answers -1, as on WASI), and no signal is ever pending. A program that installs handlers — nproxy's graceful stop — builds as a unikernel image.
 
 ### Security
 
