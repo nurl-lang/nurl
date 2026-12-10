@@ -46550,7 +46550,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                             { ( die lex ( nurl_str_cat3
                                 ( nurl_str_cat4 `argument ` ( nurl_str_int + arg_idx 1 ) ` to '` fname )
                                 ( nurl_str_cat4 `' is the integer literal ` av ` where the parameter is a pointer ('` ( llvm_to_nurl ( nurl_llty __want ) ) )
-                                `') — a literal is not an address, and the callee would dereference it. Pass a string or buffer of that type; '0' is accepted as the null pointer, and a handle held in a binding is converted as before.` ) ) }
+                                `') — a literal is not an address, and the callee would dereference it. Pass a string or buffer of that type; '0' is accepted as the null pointer. Only an 'unsafe' function, which vouches for what it points at, may turn a number held in a binding into a pointer; a literal never is.` ) ) }
                             {}
                             // …nor is a number held in a register, in safe
                             // code: `: i n 5 ( nurl_println n )` handed the
