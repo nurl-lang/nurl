@@ -598,6 +598,14 @@ $ `stdlib/ext/server_stream.nu`
     : b uni != & id 2 0
     ? == # i s 0 {
         ? & ( _qc_stream_is_server id ) T { ^ } {}
+        // A request stream taken in before whose parser is done with (its
+        // answer went before its upload ended, and asked the peer to stop
+        // it): what still comes is read and dropped until QUIC lets the
+        // stream go, never parsed as a new request.
+        ? & ! uni < id . h req_hi {
+            ~ > ( vec_len [u] ( quic_conn_stream_recv qc id 65536 ) ) 0 {}
+            ^
+        } {}
         ? ! uni {
             // a request past our GOAWAY is refused, never run (§5.2)
             ? & != . h goaway_sent 0 >= id . h goaway_id {
@@ -627,9 +635,10 @@ $ `stdlib/ext/server_stream.nu`
     // then holds the peer back (h3_conn_pump reads on)
     : b bounded & != . h smode 0 == . s kind ( h3_kind_request )
     : ~ b more T
-    // (a head may be larger than the body's room: up to its limit)
+    // (between frames, a head or trailers may be larger than the body's
+    // room: up to their limit; inside a DATA payload, the box's room)
     : ~ i budget + . h cap 16384
-    ? & == . s state 0 < budget + . h max_field_section 16 { = budget + . h max_field_section 16 } {}
+    ? & == . s drem 0 < budget + . h max_field_section 16 { = budget + . h max_field_section 16 } {}
     ~ more {
         ? & bounded >= ( vec_len [u] . s buf ) budget {
             ( __h3s_pend h id )

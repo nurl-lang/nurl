@@ -76,6 +76,23 @@ $ `stdlib/ext/env.nu`
     ^ g
 }
 
+// An upload answered before it is all read (the server asks the peer to
+// stop it with H3_NO_ERROR, and the client still takes the answer: RFC
+// 9114 §4.1), then another request on the same connection, which the
+// upload's late bytes must not have closed. 200 when both were answered.
+@ ask_after_early_answer → i {
+    : H3Client cl ( h3_client_connect `127.0.0.1` 18964 `localhost` 0 5000 )
+    ? | == 0 # i . cl ctl ! ( h3_client_connected cl ) { ^ -1 } {}
+    : ( Vec u ) big ( vec_new [u] )
+    : ~ i k 0
+    ~ < k 300000 { ( vec_push [u] big 120 ) = k + k 1 }
+    : i first ?? ( h3_client_request cl `POST` `https` `localhost` `/early` ( vec_new [Header] ) big 10000 ) { T r → . r status F e → - 0 e }
+    : i second ?? ( h3_client_request cl `GET` `https` `localhost` `/fast` ( vec_new [Header] ) ( vec_new [u] ) 10000 ) { T r → . r status F e → - -100 e }
+    ( h3_client_close cl )
+    ? != first 200 { ( nurl_print `early answer: ` ) ( nurl_print_int first ) ( nurl_println `` ) ^ first } {}
+    ^ second
+}
+
 @ main → i {
     ( runtime_init 2 )
     // the certificate and key in a directory of this run's own
@@ -119,7 +136,6 @@ $ `stdlib/ext/env.nu`
     ( thread_join ta )
     ( thread_join tb )
     ( thread_join tc )
-    ( http3_server_stop srv )
     : ~ i bad 0
     ( nurl_print `slow answered: ` ) ( nurl_println ? == . gs status 200 `ok` `FAIL` )
     ? != . gs status 200 { = bad + bad 1 } {}
@@ -132,6 +148,10 @@ $ `stdlib/ext/env.nu`
     ( nurl_print `300 KB echoed through flow control: ` ) ( nurl_println ? eok `ok` `FAIL` )
     ? ! eok { ( nurl_print_int . ge status ) ( nurl_print ` ` ) ( nurl_print_int . ge len ) ( nurl_println `` ) } {}
     ? ! eok { = bad + bad 1 } {}
+    : i after ( ask_after_early_answer )
+    ( nurl_print `an upload answered early, and its connection after: ` ) ( nurl_println ? == after 200 `ok` `FAIL` )
+    ? != after 200 { ( nurl_print_int after ) ( nurl_println `` ) = bad + bad 1 } {}
+    ( http3_server_stop srv )
     ( runtime_run )
     ( runtime_shutdown )
     ? == bad 0 { ( nurl_println `http3_streams: all checks passed` ) } { ( nurl_println `http3_streams: FAILURES` ) }
