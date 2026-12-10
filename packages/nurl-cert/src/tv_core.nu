@@ -9,6 +9,8 @@ $ `stdlib/std/hashmap.nu`
 $ `util.nu`
 $ `coreir.nu`
 $ `llvm_ir.nu`
+$ `tolean.nu`
+$ `shape.nu`
 
 // ── Core IR context (D0b/D0c/D0d/D1) ─────────────────────────────────
 
