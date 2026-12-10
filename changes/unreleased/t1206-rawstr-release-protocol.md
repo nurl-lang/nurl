@@ -1,0 +1,20 @@
+### Changed
+
+- **A raw runtime text's binding is released through `__dropif_rawstr`, last bound first** (AGORA-1206). A raw text bound to a variable (`: s d ( nurl_str_int 42 )`) used to be released by an inline `load` and `nurl_free` of its slot: on reassignment, at the scope's end, and at a loop's back-edge. The scope's texts were released in the order they were bound. nurl-cert's drop check reads releases only through `__dropif_T(flag, %slot)`, so it never saw these slots, and Phase D placed no such body in its graph ("variable N is bound to a new value no slot of the graph makes").
+  - Codegen now releases each through `@__dropif_rawstr(i1 true, ptr %slot)`, an inlined load, free and `store null`. A scope's raw texts are released last first, as its other owners' drops are and as A2's scope end releases them.
+  - The order of the frees changes nothing a program computes.
+  - tv treats a raw text's slot as an owner only where `__dropif_rawstr` releases it, not every `i8*` alloca: a view is one too. A `null` stored into it leaves it empty; one stored over a value it owns is refused. A release of a slot that holds null (never set, handed on, or released) is no operation.
+  - tools/ncore/certify/runtime_fresh_text_from_a_number's main is now placed in its graph (`Cert.drops_embedded`). Over the certify corpus, embedded functions go from 35 to 36, with no verdict or claim changed.
+  - The bootstrap snapshot is refreshed: nurlc's own raw texts are released the new way.
+  - Cost against main, in cachegrind instructions:
+
+    | Measure | Change |
+    |---|---|
+    | nurlc compiling itself | −0.32 % (27.03 G to 26.94 G), max RSS 182.4 to 181.5 MB |
+    | http_basic | −0.05 % |
+    | csv_demo | −0.01 % |
+    | json_basic | +0.06 % |
+    | the program above, at run time | 308,820 to 308,804 |
+
+  - 447 compiler tests that use raw texts run clean under ASan, UBSan and LSan with outputs unchanged.
+  - Still open: a literal raw text, a raw text in a struct field or a Vec, and a sink's body end (the other raw-text certify programs).

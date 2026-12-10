@@ -2308,6 +2308,18 @@ assert "no slot of the graph makes" not in drops
 EOF2
 then ok "Phase D: a call's temporary is tied to its core variable by id, two on one line (AGORA-1195)"
 else bad "Phase D: temporaries tied by id (certify rc $rc, verify rc $vrc)"; sed 's/^/        /' "$SM/tmp.out" | tail -5; fi
+# (AGORA-1206) A raw runtime text's binding is released through
+# `__dropif_rawstr`, last bound first, as A2's scope end releases it: main's
+# body (fresh texts from nurl_str_int, nurl_strdup, nurl_str_cat3/4, one
+# reassigned) is placed in its graph, and the bundle verifies. Released in
+# the order they were bound, or by a bare `nurl_free`, it was not.
+cp tools/ncore/certify/runtime_fresh_text_from_a_number.nu "$SM/"
+"$C" certify "$SM/runtime_fresh_text_from_a_number.nu" "${CA[@]}" > "$SM/raw.out" 2>&1; rc=$?
+"$C" verify "$SM/runtime_fresh_text_from_a_number.cert" --formal "$ROOT/formal" > "$SM/raw_verify.out" 2>&1; vrc=$?
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 1/1 .*Cert.drops_embedded" "$SM/raw.out" \
+    && ! grep -q "not embedded" "$SM/runtime_fresh_text_from_a_number.cert/Drops.lean"; then
+    ok "Phase D: raw runtime texts released last first through __dropif_rawstr; main embeds (AGORA-1206)"
+else bad "Phase D: raw runtime texts embed (certify rc $rc, verify rc $vrc)"; grep -h "embedded\|not embedded" "$SM/raw.out" "$SM/runtime_fresh_text_from_a_number.cert/Drops.lean" 2>/dev/null | sed 's/^/        /'; fi
 # An assumed function's stub has no variables (`nvars := 0`): each of its
 # slots has a number of its own. A cursor split at its `assign` stands for
 # two of A2's variables: no one map names them, so Drops.lean states no slot
