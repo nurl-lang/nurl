@@ -389,7 +389,10 @@ $ `util.nu`
 // translator and `elabIR` never look such a type up by its name (a number
 // is one before any `ty` line is read; a pointer type, whose line has the
 // field `*`, is not one), and the line is one every reader accepts
-// (`tyOk`), so leaving it out changes no answer.
+// (`tyOk`), so leaving it out changes no answer. (Only the one line of
+// its name: the kernel reads a type off the last line of its name,
+// `C.Elab.lastTyLine`, so leaving out a later one would answer from an
+// earlier one; `__wd_ty_count`.)
 @ __wd_scalar_ty ( Slice u ) t i a i z → b {
     : ( Vec i ) w ( vec_new [i] )
     : ~ i j 0
@@ -425,6 +428,21 @@ $ `util.nu`
     ( vec_push [i] kept a )
     ( vec_push [i] kept z )
     ( vec_push [i] kept ? top 1 0 )
+}
+
+// (AGORA-1187) How many top-level `ty` lines `tyn` counts of the name of
+// the `ty` line t[a, z) (its second word as printed, `__wd_word`).
+@ __wd_ty_count ( Slice u ) t i a i z b header ( HashMap String i ) tyn → i {
+    : ( Vec i ) wn ( vec_new [i] )
+    ( __wd_word t a z header 1 wn )
+    : i n0 ( vec_at [i] wn 0 )
+    ? < n0 0 { ^ 0 } {}
+    : String nm ( string_new )
+    ( string_push_window nm t n0 - ( vec_at [i] wn 1 ) n0 )
+    ^ ?? ( map_get_with [String i s] tyn ( string_data nm ) \ s x → i { ^ ( hash_string x ) } \ String a s b → b { ^ ( eq_string ( string_data a ) b ) } ) {
+        T c → c
+        F → 0
+    }
 }
 
 // The words of the line t[a, z) as printed (split as in `__wd_line`, in
@@ -852,6 +870,27 @@ $ `util.nu`
     : ( HashMap String i ) byname ( map_new [String i] )
     : ( Vec i ) tnext ( vec_new [i] )
     : i nk0 ( vec_len [i] kept )
+    // (the top-level `ty` lines of each name, counted: a plain scalar's line
+    // is left out only where it is the one line of its name)
+    : ( HashMap String i ) tyn ( map_new [String i] )
+    : ~ i rc 0
+    ~ < rc nk0 {
+        : i ca ( vec_at [i] kept rc )
+        : i cz ( vec_at [i] kept + rc 1 )
+        : b ch ( __wd_header t ca cz )
+        ? & == ( vec_at [i] kept + rc 2 ) 1 ( __wd_first t ca cz ch `ty` ) {
+            : ( Vec i ) wc ( vec_new [i] )
+            ( __wd_word t ca cz ch 1 wc )
+            : i sc ( vec_at [i] wc 0 )
+            ? >= sc 0 {
+                : i c0 ( __wd_ty_count t ca cz ch tyn )
+                : String cn ( string_new )
+                ( string_push_window cn t sc - ( vec_at [i] wc 1 ) sc )
+                : ?i _oc ( map_set [String i] tyn cn + c0 1 \ String a → i { ^ ( hash_string ( string_data a ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } )
+            } {}
+        } {}
+        = rc + rc 3
+    }
     : ~ i r0 0
     ~ < r0 nk0 {
         : i ka ( vec_at [i] kept r0 )
@@ -867,7 +906,7 @@ $ `util.nu`
             // hooked handles' check read on every line, named or not. A line
             // the kernel refuses stays, so its refusal does)
             ? & & >= s1 0 & > ( vec_at [i] w1 1 ) s1 | == ( slice_byte t s1 ) 37 == ( slice_byte t s1 ) 123 ( __wd_ty_quiet t ka kz ) { = mk 1 } {}
-            ? ( __wd_scalar_ty t ka kz ) { = mk 3 } {}
+            ? & ( __wd_scalar_ty t ka kz ) == ( __wd_ty_count t ka kz h tyn ) 1 { = mk 3 } {}
         } {}
         ( vec_push [i] tym mk )
         ( vec_push [i] tnext -1 )

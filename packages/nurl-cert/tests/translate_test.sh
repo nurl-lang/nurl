@@ -740,8 +740,13 @@ def quiet(r):
     return fields_ok(rest)
 tyc = lambda r, top: tyc0(r, top) and quiet(r)
 # a top-level `ty` line of a plain scalar (no `%`, `{` or `*` in its name,
-# `A 0 F 0 V 0`, drops with no `d` or `k`) is never printed
+# `A 0 F 0 V 0`, drops with no `d` or `k`) is never printed, where it is
+# the one top-level `ty` line of its name (the kernel reads a type off the
+# last line of its name)
+from collections import Counter
+tyn = Counter(r[1] for r, top, _ in kept if top and r and r[0] == b"ty" and len(r) > 1)
 tsc = lambda r, top: (top and r[0] == b"ty" and len(r) == 11 and r[1][:1] not in (b"%", b"{") and len(r[1]) > 0
+    and tyn[r[1]] == 1
     and b"*" not in r[1] and b"F" not in r[1:5] and b"d" not in r[3] and b"k" not in r[3]
     and r[5:] == [b"A", b"0", b"F", b"0", b"V", b"0"])
 reach = set()
@@ -789,6 +794,16 @@ printf 'ty\t%%%%X{\t1\t0-----\t\tF\t1\tx\ti64\nty\t{ i1, %%%%X{ }\t1\t0-----\t\t
 nr=$(grep -c '^  \[' "$TMP/bn.words")
 if [ "$rc" = 0 ] && [ "$nr" = 8 ]; then ok "words: a ty line of a brace name the scan cannot read back is kept"
 else bad "words: a ty line of a brace name the scan cannot read back is kept (exit $rc, $nr rows; want 0, 8)"; head -2 "$TMP/bn.err"; fi
+
+# ...and a plain scalar's `ty` line is kept where an earlier `ty` line has
+# its name: the kernel reads a type off the last line of its name, so
+# leaving it out would read the earlier one's variants (CodeRabbit on
+# github#2741).
+printf 'ty\ti64\t1\t0-----\t\tF\t0\tV\t2\tT\t1\t%%%%Vec__i64\tF\t0\nty\ti64\t1\t0-----\t\tA\t0\tF\t0\tV\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\ti64\nlet 0 agg - 1 c\nret v0\nendfn\nversion\t3\n' > "$TMP/sd.core"
+"$CERT" words "$TMP/sd.core" > "$TMP/sd.words" 2> "$TMP/sd.err"; rc=$?
+nr=$(grep -c '^  \[' "$TMP/sd.words")
+if [ "$rc" = 0 ] && [ "$nr" = 8 ]; then ok "words: a plain scalar's ty line after another ty line of its name is kept"
+else bad "words: a plain scalar's ty line after another ty line of its name is kept (exit $rc, $nr rows; want 0, 8)"; head -2 "$TMP/sd.err"; fi
 
 # (AGORA-1187) A line the reader splits at tabs is a statement inside a
 # function too, and `C.Elab.callNames` reads its `call` words: a library
