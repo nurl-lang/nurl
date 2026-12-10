@@ -1,3 +1,0 @@
-### Fixed
-
-- **A view a value holds of itself is ended when the field it was stored into changes** (AGORA-869). A struct whose slice field views its own `Vec` field, stored into another struct's field by `=` (`= . w p q`), kept its view rooted at `q`. Growing `. . w p v` or giving `. w p` a new value then ended nothing, and reading the view (or a copy of it) afterwards was accepted by the default build: a use after free. The view now lives at the field, so those reads are refused, and a store of such a value into an `inout` parameter's field is accepted, its views going with it. Probes `self_viewing_struct_moved_into_a_field_read_after_the_fields_vec_grew` and three kin.

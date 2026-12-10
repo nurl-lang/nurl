@@ -1,5 +1,7 @@
 # The ownership engine as the authority: why it is blocked, and the options
 
+> **Resolved.** Mode B is the default since AGORA-877 (0.100.0): the engine decides what a compile accepts, and AGORA-1118 made its diagnostics the compiler's. What follows is the historical record of why it was blocked.
+
 Status of AGORA-869 (the core-IR plan's stage S2, [PROPOSAL_CORE_IR.md](PROPOSAL_CORE_IR.md) §9), measured on 2026-11-16 against main 3358873a.
 
 ## What is closed, and what one change would close

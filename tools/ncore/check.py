@@ -30,7 +30,7 @@ PRIMS = {}
 
 # The runtime entries that may start a panic on this thread, as nurlc's
 # rt_starts_panic table and __call_may_unwind have them (agora #382).
-RT_PANICS = {"nurl_panic", "nurl_panic_index", "nurl_sendck_end", "nurl_mutex_lock",
+RT_PANICS = {"nurl_panic", "nurl_panic_index", "nurl_panic_index_u", "nurl_sendck_end", "nurl_mutex_lock",
              "nurl_mutex_unlock", "nurl_rwlock_rdlock", "nurl_rwlock_wrlock",
              "nurl_lk_enter", "nurl_lk_take", "nurl_lk_await"}
 

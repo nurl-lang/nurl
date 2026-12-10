@@ -260,6 +260,7 @@ nurl_once_slot	mem	allocates, shares or releases memory of the process
 nurl_oom	panic	stops with an error: writes a message to standard error, then ends the process (out of memory)
 nurl_panic	panic	stops with an error: writes a message to standard error, then unwinds to a recover or ends the process
 nurl_panic_index	panic	stops with an error: writes a message to standard error, then unwinds to a recover or ends the process
+nurl_panic_index_u	panic	stops with an error: writes a message to standard error, then unwinds to a recover or ends the process
 nurl_panic_last_msg	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_path_type	fs.meta	reads names and metadata of files and directories, or watches them
 nurl_path_type_follow	fs.meta	reads names and metadata of files and directories, or watches them

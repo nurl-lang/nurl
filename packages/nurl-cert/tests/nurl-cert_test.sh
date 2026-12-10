@@ -2281,6 +2281,33 @@ assert len(set(m)) == len(m), f"map {m} repeats a number"
 EOF2
 then ok "Phase D: the slot map names main's w and u as Program.lean does, the rest past its nvars (AGORA-1127)"
 else bad "Phase D: the slot map in Program.lean's numbering (certify rc $rc, verify rc $vrc)"; fi
+# (AGORA-1195) Two String temporaries on one line, dropped in an `if` arm:
+# nurlc's --slot-names ties each call's register to its core temporary by
+# id, so main's map names both (A2's 3 and 4) below its nvars, none twice;
+# tied to nothing, they were numbered past it.
+cp packages/nurl-cert/tests/slot_map_ties_a_temporary.nu "$SM/"
+"$C" certify "$SM/slot_map_ties_a_temporary.nu" "${CA[@]}" > "$SM/tmp.out" 2>&1; rc=$?
+"$C" verify "$SM/slot_map_ties_a_temporary.cert" --formal "$ROOT/formal" > "$SM/tmp_verify.out" 2>&1; vrc=$?
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && python3 - "$SM/slot_map_ties_a_temporary.cert" <<'EOF2'
+import os, re, sys
+b = sys.argv[1]
+prog = open(os.path.join(b, "Program.lean"), encoding="utf-8").read()
+drops = open(os.path.join(b, "Drops.lean"), encoding="utf-8").read()
+nvars = int(re.findall(r"nvars := (\d+) \}", prog)[-1])
+maps = drops.split("def dropMaps", 1)[1].split("\n]\n", 1)[0]
+sms = re.findall(r"⟨(\d+), \[([0-9, ]*)\]⟩", maps)
+assert len(sms) == 1, sms
+nv, m = int(sms[0][0]), [int(x) for x in sms[0][1].split(", ")]
+assert nv == nvars, (nv, nvars)
+assert len(m) == 2 and len(set(m)) == 2 and all(x < nv for x in m), f"map {m}, nvars {nv}"
+# (in order: the graph's slots follow the registers, %rN of `xy`'s string_from
+# first; its temporary is core v2, A2's 3, and `abc`'s is v3, A2's 4 - a
+# same-line swap would pass the checks above, D.Lowers checks no repeat only)
+assert m == [3, 4], f"map {m}: expected xy's temporary 3, then abc's 4"
+assert "no slot of the graph makes" not in drops
+EOF2
+then ok "Phase D: a call's temporary is tied to its core variable by id, two on one line (AGORA-1195)"
+else bad "Phase D: temporaries tied by id (certify rc $rc, verify rc $vrc)"; sed 's/^/        /' "$SM/tmp.out" | tail -5; fi
 # An assumed function's stub has no variables (`nvars := 0`): each of its
 # slots has a number of its own. A cursor split at its `assign` stands for
 # two of A2's variables: no one map names them, so Drops.lean states no slot
@@ -3295,6 +3322,22 @@ else bad "a vec_at: its index check is listed"; sed 's/^/        /' "$PP/at.pp";
 if pp_list "$PP/sh.nu" && [ "$(grep -c '^panic point' "$PP/sh.pp")" = 1 ] && grep -q ': a shift by the width or more, in main → f$' "$PP/sh.pp"; then
     ok "a shift by a constant below the width is not listed; one by a variable is"
 else bad "a shift by a constant below the width is not listed; one by a variable is"; sed 's/^/        /' "$PP/sh.pp"; fi
+# (a slice store checked inline beside a division in the same function: the
+# division is listed by its statement, and the index check, which no
+# statement row shows, is listed at the function all the same - AGORA-1189)
+cat > "$PP/sx.nu" <<'EOF'
+@ f [i xs i k i d → i {
+    : i q / 10 d
+    = . xs k q
+    ^ q
+}
+
+@ main → i { : [i xs [i | 1] ^ ( f xs 1 1 ) }
+EOF
+if pp_list "$PP/sx.nu" && grep -q ': a division by zero, or of the least value by -1, in main → f$' "$PP/sx.pp" \
+    && grep -q ': an index past the end of a slice (a checked read or store), in main → f$' "$PP/sx.pp"; then
+    ok "a checked slice store beside a division: both are listed"
+else bad "a checked slice store beside a division: both are listed"; sed 's/^/        /' "$PP/sx.pp"; fi
 # (an `i8` shift: its constant count is an `i64` literal bound through a
 # `conv i8`, as codegen narrows it (AGORA-1152), and is still seen as one)
 cat > "$PP/sh8.nu" <<'EOF'

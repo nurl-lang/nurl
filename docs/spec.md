@@ -2427,9 +2427,14 @@ The compilation rule is chosen by the LLVM type of `obj`:
 | raw pointer `T*` | expr | array slot, computed index (inside `unsafe` only) |
 | `{ i1, T }` (opt `?T`) | 0 / 1 | tag / payload |
 | `{ i1, T, E }` (res `!T E`) | 0 / 1 / 2 | tag / Ok payload / Err payload |
-| slice `{ T*, i64 }` | 0 / 1 | data ptr / length |
+| slice `{ T*, i64 }` | 0 / 1, `ptr` / `length` | data ptr / length |
+| slice `{ T*, i64 }` | IDENT (an index binding) | the element at that index, checked against the length: an index past it, or below 0, panics as `slice_at` does |
 | named struct `%T` | IDENT | extractvalue by registered field idx |
 | enum value `%T` | 0 | whole value (for `??` match input) |
+
+An element store into a slice, `= . s k v`, takes an integer literal or
+an expression for `k` and checks it the same way before it writes
+(AGORA-1189).
 
 ### 6.7 Cast `#`
 
@@ -2870,7 +2875,7 @@ borrow.
 
 ## 9. Borrow checker
 
-The borrow checker is a static analysis pass over the parsed program.
+The borrow checker is a static analysis of the program, lowered to its core IR.
 It is **always on** (`--no-borrowck` is deprecated and warns: without the
 checker nothing guarantees memory safety). The rules are conservative,
 and each diagnostic names a fix (docs/MEMORY.md §6.3).

@@ -29,7 +29,10 @@ and serves a public **MCP endpoint** at `/mcp`.
   URLs for the `.ll` and the binary.
 - `POST /build_windows` — cross-compile to a Windows **x86_64 `.exe`** via
   mingw-w64. Runtime is pre-built with static libcurl (Schannel TLS) so HTTP
-  works end-to-end; canvas/audio FFIs are rejected up front.
+  works end-to-end. A program importing `stdlib/ext/postgres.nu` (libpq) is
+  refused up front with a clear message; one using the canvas
+  (`stdlib/ext/canvas.nu`, SDL2) or the microphone (`stdlib/ext/audio.nu`,
+  wasm only) fails at link time.
 - `POST /build_macos` — cross-compile to a macOS **x86_64 Mach-O** via `zig
   cc`. Links only libSystem; unsigned (clear the quarantine attribute before
   running). Thin wrapper over `/build_target`.
