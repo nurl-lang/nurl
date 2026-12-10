@@ -3433,6 +3433,9 @@ $ `tv_core.nu`
                     ? & & >= axi 0 < axi ( vec_len [String] raw_ld ) ( ll_map_has . m consts ( string_data axf ) ) {
                         : String axl ( vec_at [String] raw_ld axi )
                         : i axk ( ll_map_get . m consts ( string_data axf ) )
+                        // (a lent mark is the next call's only: any hand-over of the
+                        // register ends it, and the false one sets it anew)
+                        ( ll_map_del raw_lent ( string_data axv ) )
                         ? & & == 0 axk > ( string_len axl ) 0 != 0 ( nurl_str_eq ( string_data axl ) ( string_data axv ) ) {
                             ( ll_map_set raw_lent ( string_data axv ) 1 )
                         } {}
@@ -4951,6 +4954,7 @@ $ `tv_core.nu`
                                     // (a raw text its slot keeps, given to a callee that
                                     // keeps it: a view kept, nothing handed on)
                                     : b ar_lent & ( tv_vec_has_i kidxs ai ) ( ll_map_has raw_lent ( string_data ar_s ) )
+                                    ( ll_map_del raw_lent ( string_data ar_s ) )
                                     ? & > ( string_len ar_s ) 0 ! ar_lent {
                                         ? ( tv_vec_has_i kidxs ai ) { ( vec_push [String] kept_regs ( string_clone ar_s ) ) } {}
                                         ( vec_push [String] sink_regs ar_s )
