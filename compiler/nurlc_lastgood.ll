@@ -296760,7 +296760,7 @@ then_3420:
   call void @nurl_free(i8* null)
   call void @nurl_free(i8* %r17367)
 ;                                          
-  %r17419 = getelementptr [284 x i8], [284 x i8]* @.str.10423, i64 0, i64 0
+  %r17419 = getelementptr [296 x i8], [296 x i8]* @.str.10423, i64 0, i64 0
   %r17420 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r17332, i8* %r17391, i8* %r17419)
   store i8* null, i8** %r17421
   %r17428 = load i8*, i8** %r17421
@@ -310478,7 +310478,7 @@ end_4190:
 @.str.10420 = private unnamed_addr constant [6 x i8] c" to '\00"
 @.str.10421 = private unnamed_addr constant [26 x i8] c"' is the integer literal \00"
 @.str.10422 = private unnamed_addr constant [37 x i8] c" where the parameter is a pointer ('\00"
-@.str.10423 = private unnamed_addr constant [284 x i8] c"') \E2\80\94 a literal is not an address, and the callee would dereference it. Pass a string or buffer of that type; '0' is accepted as the null pointer. Only an 'unsafe' function, which vouches for what it points at, may turn a number held in a binding into a pointer; a literal never is.\00"
+@.str.10423 = private unnamed_addr constant [296 x i8] c"') \E2\80\94 a literal is not an address, and the callee would dereference it. Pass a string or buffer of that type; '0' is accepted as the null pointer; no other literal is passed as a pointer directly. Only an 'unsafe' function, which vouches for what it points at, may turn a number into a pointer.\00"
 @.str.10424 = private unnamed_addr constant [2 x i8] c"0\00"
 @.str.10425 = private unnamed_addr constant [10 x i8] c"argument \00"
 @.str.10426 = private unnamed_addr constant [6 x i8] c" to '\00"
