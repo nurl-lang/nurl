@@ -308,7 +308,7 @@ $ `stdlib/ext/http2_mux.nu`
         ( atomic_sub . d busy 1 )
         ^ v
     } {}
-    : ~ Cx cx ( cx_new_h2 ip tls li st != & fl 1 0 != & fl 2 0 . . rt cfg idle_ms )
+    : ~ Cx cx ( cx_new_h2 ip tls li ( H2MuxStream_share st ) != & fl 1 0 != & fl 2 0 . . rt cfg idle_ms )
     : i end ( vec_len [u] rb )
     ? > end . . rt cfg max_head {
         : b _s ( sv_simple cx 431 `` `` F . cx h2head )

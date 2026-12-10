@@ -132,7 +132,7 @@ $ `stdlib/std/atomic.nu`
 // and write goes through the stream (cx_write, cx_read_into), and `c` is
 // tcp_conn_none, closed from the start, so nothing written past those
 // could reach another connection's.
-@ cx_new_h2 ( Vec u ) ip b tls i li H2MuxStream st b head_req b body_chunked i wait → Cx {
+@ cx_new_h2 ( Vec u ) ip b tls i li sink H2MuxStream st b head_req b body_chunked i wait → Cx {
     ^ @ Cx {
         ( tcp_conn_none ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [u] ) ( vec_new [u] ) ( vec_new [u] ) ( vec_clone [u] ip )

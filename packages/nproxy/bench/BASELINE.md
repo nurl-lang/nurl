@@ -194,3 +194,44 @@ per request from /proc/<pid>/stat, A/B alternated twice, two runs each):
 
 A whole-file answer now also says `Accept-Ranges: bytes` and looks for
 one Range field. That is within noise in every row.
+
+# HTTP/2 (AGORA-1216, same machine, 2026-12-10)
+
+Against the same baseline (main a86b1d0c3). Compile (setarch -R, IR only):
+
+| Source | before | after | Δ |
+|---|---:|---:|---:|
+| compiler/nurlc.nu | 25 372 651 445 | 25 372 653 245 | 0.00 % |
+| bench/http_server.nu | 10 346 313 570 / 95 960 KB | 10 453 117 396 / 98 128 KB | +1.03 % (Range +0.78, this +0.25) |
+| packages/nproxy/src/main.nu | 5 176 610 464 / 52 320 KB | 6 220 811 827 / 60 332 KB | +20.2 % (the HTTP/2 server it now holds) |
+
+Run time, HTTP/1.1 paths, instructions per request (perf stat on the
+proxy, 200 000 requests, oha -c 64; user / kernel):
+
+| | before | after |
+|---|---:|---:|
+| fixed answer | 11 296 / 28 387 | 11 061 / 28 418 (−2.1 % user) |
+| static, 14 B file | 20 282 / 66 589 | 17 570 / 66 562 (−13.4 % user) |
+| proxied | 18 152 / 60 915 | 17 762 / 60 297 (−2.1 % user, −1.0 % kernel) |
+
+The new client I/O layer (ctx.nu cx_write) cost about 170 user instructions
+per request. Two changes more than pay for it: request heads are checked by
+bit-map character classes, and the standard library's `posix_const`
+(nurl_native_constant) now keeps each answer instead of scanning a hundred
+names with strcmp. pfile_open asked seven of those per static file.
+
+HTTP/2, same cores (3 workers), oha `--http2 -c 8 -p 8` (64 streams at
+once) against HTTP/1.1 `-c 64`:
+
+| | HTTP/1.1 req/s · p50 · p99 · CPU µs | HTTP/2 req/s · p50 · p99 · CPU µs |
+|---|---|---|
+| fixed answer | 146 933 · 0.43 · 0.60 ms · 20.3 | 101 413 · 0.62 · 1.15 ms · 28.7 |
+| proxied | 73 233 · 0.69 · 3.71 ms · 37.9 | 59 574 · 1.06 · 1.61 ms · 49.1 |
+| static, 14 B | 67 353 · 0.93 · 1.24 ms · 44.4 | 69 120 · 0.91 · 1.68 ms · 42.4 |
+
+Peak RSS over all six runs: 15.9 MB. An HTTP/2 request costs more CPU than
+an HTTP/1.1 one for now, mostly in allocation: the standard library's
+header lists are owned Strings, and each stream's context is fresh. The
+proxied p99 is lower than HTTP/1.1's. Static files cost less, because a
+stream's DATA leaves in fewer system calls than a response per
+connection.

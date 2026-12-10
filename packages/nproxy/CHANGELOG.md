@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **HTTP/2 to clients**: ALPN `h2` on TLS addresses and prior-knowledge
+  h2c on plain ones, beside HTTP/1.1 (`[global] http2`, default true).
+  Every stream runs on its own fiber (stdlib/ext/http2_mux.nu) through
+  the same handlers as HTTP/1.1. Response heads become HEADERS without
+  their connection-specific fields, and chunked upstream bodies are
+  decoded into DATA. A body cut short is a RST_STREAM. Request bodies
+  are flow controlled up to the upstream, and one without a
+  content-length goes upstream chunked. `:authority` is the Host, and
+  cookie fields are joined. The access log says `HTTP/2.0`. On a stop,
+  GOAWAY goes out and the streams under way finish. h2spec: 145/146 on
+  h2c (the invalid-preface test meets the HTTP/1.1 side of the port).
+
 - **Byte ranges** (RFC 9110 §14) for static files: `206` by `sendfile`
   of the range, `multipart/byteranges` for several (each part by
   `sendfile`), `416` with `Content-Range: bytes */length`, `If-Range`
@@ -17,6 +29,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   merged. The new `[global] max_ranges` (default 64; 0 turns ranges
   off) caps how many one `Range` field may ask for. The parsing and
   framing are the standard library's (`stdlib/ext/http_range.nu`).
+
+### Performance
+
+- Request heads are checked by bit-map character classes (tchar,
+  reg-name bytes): a shift and a mask per byte instead of a chain of
+  compares, about 2 % fewer user-space instructions per request. With
+  the standard library's cached `posix_const`, a static file costs 13 %
+  fewer.
 
 ## [0.1.0] — 2026-12-10
 

@@ -86,10 +86,24 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   type, is an error that `nproxy -t` reports. A default is never quietly
   put in its place.
 
-HTTP/1.0 and HTTP/1.1 only, offered over ALPN as `http/1.1`. Not yet
-supported: HTTP/2 and HTTP/3 (under way: AGORA-1216, AGORA-1217),
-WebSocket tunnelling (a `101` from an upstream becomes a `502`) and
-response caching.
+- **HTTP/2** (RFC 9113) to clients: by ALPN (`h2`) on TLS addresses
+  and by prior knowledge (h2c) on plain ones, beside HTTP/1.1 on the
+  same address (`[global] http2 = false` turns it off). The standard
+  library's HTTP/2 layer does the protocol: framing, HPACK, flow
+  control both ways and the flood limits. Every stream runs on a fiber
+  of its own, so a stream waiting on a slow upstream holds no other
+  stream back. A stream is served by the same routing, static, return
+  and proxy code as an HTTP/1.1 request. A chunked upstream body is
+  decoded into DATA, and a body cut short is a `RST_STREAM`, never an
+  answer passed off as whole. Request bodies are flow controlled: the
+  window goes back to the client only as the upstream takes the bytes.
+  Upstreams stay HTTP/1.1 with their keep-alive pools. h2spec passes
+  145 of its 146 tests. The one it fails sends an invalid preface,
+  which a port that also speaks HTTP/1.1 answers as an HTTP/1.1
+  request (`400`).
+
+Not yet supported: HTTP/3 (under way: AGORA-1217), WebSocket tunnelling
+(a `101` from an upstream becomes a `502`) and response caching.
 
 ## Use
 
@@ -107,6 +121,7 @@ client_header_timeout_ms = 30000
 max_head_bytes = 16384
 max_body_bytes = 0                           # 0 = no limit
 max_ranges = 64                              # 0 turns range requests off
+http2 = true                                 # h2 by ALPN on TLS, h2c on plain addresses
 
 [[upstream]]
 name = "app"

@@ -277,6 +277,53 @@ T1=$(( ($(date +%s%N) - T0) / 1000000 ))
 [ "$T1" -ge 900 ] && [ "$T1" -lt 3500 ] || fail "unfinished head closed at the header timeout: took ${T1} ms"
 ok "unfinished head closed at the header timeout"
 
+# ── HTTP/2 ─────────────────────────────────────────────────────────
+if curl --version | grep -q HTTP2; then
+    H2() { curl -s --http2-prior-knowledge "$@"; }
+    expect "h2c: spoken" "$(H2 -o /dev/null -w '%{http_version} %{http_code}' "$H/health")" "2 200"
+    expect "h2c: fixed answer" "$(H2 "$H/health")" "healthy"
+    expect "h2c: proxied" "$(H2 "$H/")" "upstream ok"
+    HD2=$(H2 -H 'Cookie: a=1' -H 'Cookie: b=2' "$H/headers")
+    contains "h2c: :authority is the Host" "$HD2" "Host: 127.0.0.1:$P_HTTP"
+    contains "h2c: X-Forwarded-Proto" "$HD2" "X-Forwarded-Proto: http"
+    contains "h2c: cookies joined" "$HD2" "cookie: a=1; b=2"
+    contains "h2c: upstream asked by HTTP/1.1" "$HD2" "GET /headers HTTP/1.1"
+    expect "h2c: POST body" "$(H2 --data-binary 'hello body' "$H/echo")" "hello body"
+    CH2=$(printf 'stream body' | H2 -T - -X POST -D - "$H/echo" | tr -d '\r')
+    contains "h2c: a body with no length goes up chunked" "$CH2" "x-framing: chunked"
+    contains "h2c: …whole" "$CH2" "stream body"
+    expect "h2c: chunked response" "$(H2 "$H/chunked")" "hello chunked world"
+    expect "h2c: response to the close" "$(H2 "$H/close")" "until close"
+    expect "h2c: 2 MiB response" "$(H2 "$H/big" | wc -c | tr -d ' ')" "2097152"
+    expect "h2c: upstream status" "$(H2 -o /dev/null -w '%{http_code}' "$H/status/418")" "418"
+    expect "h2c: dead upstream" "$(H2 -o /dev/null -w '%{http_code}' "$H/dead/x")" "502"
+    expect "h2c: static file" "$(H2 "$H/static/a.txt")" "plain file"
+    expect "h2c: missing file" "$(H2 -o /dev/null -w '%{http_code}' "$H/static/nope")" "404"
+    expect "h2c: HEAD" "$(H2 -I -o /dev/null -w '%{http_code} %{size_download}' "$H/static/a.txt")" "200 0"
+    expect "h2c: range" "$(H2 -w ' %{http_code}' -r 2-5 "$D")" "2345 206"
+    M2LEN=$(H2 -D - -o /dev/null -r 0-0,900-909 "$K" | tr -d '\r' | sed -n 's/^content-length: //p')
+    expect "h2c: multipart range, length and body agree" "$(H2 -r 0-0,900-909 "$K" | wc -c | tr -d ' ')" "$M2LEN"
+    expect "h2c: a passed-back 206" "$(H2 -w ' %{http_code}' -r 0-3 "$H/range")" "0123 206"
+    expect "h2c: 301 with Location" "$(H2 -o /dev/null -w '%{http_code} %{redirect_url}' "$H/old/x")" "301 https://example.com/"
+    lacks "h2c: no connection-specific fields" "$(H2 -D - -o /dev/null "$H/close" | tr -d '\r' | tr 'A-Z' 'a-z')" "connection:"
+    # one connection, two streams: the fast one does not wait for the slow
+    MUX=$(H2 -Z -w '%{url_effective} %{time_total} %{num_connects}\n' -o /dev/null -o /dev/null "$H/slow" "$H/health" | sort)
+    FAST=$(printf '%s\n' "$MUX" | awk '/health/ {print $2}')
+    SLOW=$(printf '%s\n' "$MUX" | awk '/slow/ {print $2}')
+    awk -v f="$FAST" -v s="$SLOW" 'BEGIN { exit !(f < 0.4 && s >= 0.7) }' || fail "h2c: streams multiplexed: [$MUX]"
+    ok "h2c: a slow stream holds no other back"
+    expect "h2c: one connection for both" "$(printf '%s\n' "$MUX" | awk '{n+=$3} END {print n}')" "1"
+    expect "h2 over TLS, by ALPN" "$(curl -sk --http2 -o /dev/null -w '%{http_version}' "https://127.0.0.1:$P_TLS/")" "2"
+    contains "h2 over TLS: X-Forwarded-Proto https" "$(curl -sk --http2 "https://127.0.0.1:$P_TLS/headers")" "X-Forwarded-Proto: https"
+    expect "HTTP/1.1 still served beside it" "$(curl -sk --http1.1 -o /dev/null -w '%{http_version}' "https://127.0.0.1:$P_TLS/")" "1.1"
+    if command -v h2spec > /dev/null; then
+        expect "h2spec (h2c)" "$(h2spec -h 127.0.0.1 -p "$P_HTTP" -P /health 2>&1 | tail -1)" "146 tests, 145 passed, 0 skipped, 1 failed"
+        # the one: an invalid preface on a port that also speaks HTTP/1.1 is
+        # taken for an HTTP/1.1 request (answered 400), not a GOAWAY
+        contains "h2spec: the one failure is the invalid preface" "$(h2spec -h 127.0.0.1 -p "$P_HTTP" -P /health 2>&1 | grep -A1 '×' | head -2)" "invalid connection preface"
+    fi
+fi
+
 # ── TLS ────────────────────────────────────────────────────────────
 TP=$("$W/tls_probe" "$P_TLS" /)
 contains "TLS: X25519MLKEM768 chosen" "$TP" "group=4588"
@@ -303,13 +350,24 @@ fi
 # ── access log (flushed every second) ──────────────────────────────
 sleep 1.3
 contains "access log" "$(cat "$W/access.log")" "\"GET /health HTTP/1.1\" 200 8"
+if curl --version | grep -q HTTP2; then contains "access log: HTTP/2" "$(cat "$W/access.log")" "\"GET /health HTTP/2.0\" 200 8"; fi
 contains "access log: a multipart answer counts its framing" "$(cat "$W/access.log")" "\"GET /static/k.txt HTTP/1.1\" 206 $MRLEN "
 
 # ── graceful stop ──────────────────────────────────────────────────
+# (an HTTP/2 stream under way when the stop comes is answered first)
+if curl --version | grep -q HTTP2; then
+    curl -s --http2-prior-knowledge -w ' %{http_code}' "$H/slow" > "$W/h2drain" &
+    DR=$!
+    sleep 0.3
+fi
 kill -TERM "$NP"
 for _ in $(seq 1 60); do kill -0 "$NP" 2>/dev/null || break; sleep 0.05; done
 if kill -0 "$NP" 2>/dev/null; then fail "SIGTERM stops"; fi
 ok "SIGTERM stops"
+if curl --version | grep -q HTTP2; then
+    wait "$DR" || true
+    expect "h2: the stream under way finished" "$(tr -d '\n' < "$W/h2drain")" "slow 200"
+fi
 lacks "no panic" "$(cat "$W/np.log")" "panic"
 
 echo "nproxy: all checks passed"
