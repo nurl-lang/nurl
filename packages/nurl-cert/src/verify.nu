@@ -129,9 +129,13 @@ $ `summaries.nu`
     : ( Vec AssumedRow ) assumed_rows ( vec_new [AssumedRow] )
     : ( Vec String ) assumed_ids ( vec_new [String] )
     : ~ b assumed_ok T
+    // (AGORA-1187) the library functions the term takes in, each assumed by
+    // a stub: their names, from the translation of the bundle's own
+    // Program.core (only a conditional term has any)
+    : ( Vec String ) libs ? cond ( cert_lib_names ( cert_translate ( string_data ( nc_join bundle `Program.core` ) ) T ) ) ( vec_new [String] )
     ? cond {
         : String core0 ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
-        : ( Vec FnRow ) fns0 ( cert_functions ( string_data core0 ) )
+        : ( Vec FnRow ) fns0 ( cert_prog_functions ( string_data core0 ) libs )
         : i nf0 ( vec_len [FnRow] fns0 )
         : i na0 ( vec_len [i] . sh0 assumed )
         : ~ i ai 0
@@ -166,7 +170,15 @@ $ `summaries.nu`
                     : ~ String why ( string_new )
                     : ~ b found_cov F
                     : ~ i fi 0
-                    ~ ( __vf_has m ( string_data ( __vf_path `coverage.functions.` fi `` ) ) ) {
+                    // (AGORA-1187: a library function taken in is assumed by
+                    // design, and has no row of the program's own coverage)
+                    : b lib_fn ( string_starts_with . fr file `stdlib/` )
+                    ? lib_fn {
+                        = why ( string_clone . fr name )
+                        ( string_push_str why `: a library function, assumed` )
+                        = found_cov T
+                    } {}
+                    ~ & ! lib_fn ( __vf_has m ( string_data ( __vf_path `coverage.functions.` fi `` ) ) ) {
                         : String cn ( mj_get_str m ( string_data ( __vf_path `coverage.functions.` fi `.name` ) ) )
                         ? ( string_eq cn . fr name ) {
                             : String cst ( mj_get_str m ( string_data ( __vf_path `coverage.functions.` fi `.status` ) ) )
@@ -473,7 +485,7 @@ $ `summaries.nu`
             ( __vf_hash t m bundle `Elab.lean` `elab_lean` )
             : String core_text ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
             : String ehave ?? ( nc_read ( string_data elab_path ) ) { T x → x F → ( string_new ) }
-            : b esame ?? ( cert_elab_lean core_text threads cond ( cert_rec_depth ptext ) ) { T w → ( string_eq w ehave ) F → F }
+            : b esame ?? ( cert_elab_lean core_text threads cond ( cert_rec_depth ptext ) libs ) { T w → ( string_eq w ehave ) F → F }
             ( __vf_check t esame `Elab.lean is Program.core's words and the template, byte for byte`
             `its words, statement or proof are not what nurl-cert makes of Program.core` )
         } {}
@@ -497,7 +509,9 @@ $ `summaries.nu`
             } {
                 : String core_text2 ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
                 : String tab_text ?? ( nc_read ( string_data ( nc_join bundle `caps.tsv` ) ) ) { T x → x F → ( string_new ) }
-                ?? ( cert_caps_make ptext core_text2 tab_text ) {
+                // (with the library functions the term takes in, `libs`
+                // above, whose capabilities the term's stubs carry, AGORA-1187)
+                ?? ( cert_caps_make ptext core_text2 tab_text libs ) {
                     T cm → {
                         : String khave ?? ( nc_read ( string_data ( nc_join bundle `Caps.lean` ) ) ) { T x → x F → ( string_new ) }
                         ( __vf_check t ( string_eq ( cert_caps_lean . cm runs ( string_data prof ) threads ) khave )
@@ -733,7 +747,10 @@ $ `summaries.nu`
     : ( Vec i ) ccounts ( vec_new [i] )
     : ~ b cst_ok T
     : ~ String cst_err ( string_new )
-    : i na_c ( vec_len [i] . sh0 assumed )
+    // (an assumed function's index is Program.lean's, which counts the
+    // library functions taken in, AGORA-1187: an own row is found by its
+    // name, among the assumed rows of the program's own files)
+    : i na_c ( vec_len [AssumedRow] assumed_rows )
     : ~ i fk 0
     ~ < fk nf_d {
         : String hst ( mj_get_str m ( string_data ( __vf_path `coverage.functions.` fk `.status` ) ) )
@@ -742,7 +759,11 @@ $ `summaries.nu`
         : ~ b assumed_f F
         ? cond {
             : ~ i ak 0
-            ~ < ak na_c { ? == ( vec_at [i] . sh0 assumed ak ) fk { = assumed_f T } {} = ak + ak 1 }
+            ~ < ak na_c {
+                : AssumedRow ar ( vec_at [AssumedRow] assumed_rows ak )
+                ? & ! ( string_starts_with . ar loc `stdlib/` ) ( string_eq . ar name . ( vec_at [FnRow] fns_d fk ) name ) { = assumed_f T } {}
+                = ak + ak 1
+            }
         } {}
         : ~ b good T
         ? acc_d {

@@ -97,6 +97,21 @@ rc=$(tl "$TMP/cf.core"); [ "$rc" = 0 ] && ok "a result lent from a cursor transl
 awk '/^fn\tmain\t/{m=1} m && /^eval call string_len 1 v/ && !x {print "drop 1"; x=1} {print}' "$TMP/cf.core" > "$TMP/cf1.core"
 grep -qx 'drop 1' "$TMP/cf1.core" || bad "the cursor-lend edit applied"
 expect_unsupported "a result lent from a cursor read after the owner's drop" "$TMP/cf1.core" "read after its drop"
+# (AGORA-1193) A `Slice` handed back borrows every argument its summary
+# names, both ways at once: `lkind` with `ret_alias` / `retlend` (argument
+# 0 here) and `retptr` (argument 1). A raw summary naming both, edited in:
+# a read of the Slice after a drop of either argument is of released
+# memory (CodeRabbit on github#2741). Unedited, it translates.
+printf '$ `stdlib/core/vec.nu`\n$ `stdlib/core/slice.nu`\n\n@ second ( Vec u ) a ( Vec u ) b → ( Slice u ) { ^ ( slice_from_vec [u] b ) }\n\n@ main → i {\n    : ( Vec u ) s ( vec_new [u] )\n    : ( Vec u ) t ( vec_new [u] )\n    : ( Slice u ) v ( second s t )\n    ^ ( slice_len [u] v )\n}\n' > "$TMP/sl.nu"
+"$NURLC" --emit-core "$TMP/sl.nu" > "$TMP/sl0.core" 2> /dev/null || bad "sl: nurlc --emit-core"
+sed 's/^sum\tsecond\t2\t.*/sum\tsecond\t2\tsafe=1\tvkeeps=:\tvholds=:\tinvoke_only=0\tret_alias=0\tretlend=1\tlkind=10\tretptr=1\tbody_done=1/' "$TMP/sl0.core" > "$TMP/sl.core"
+grep -q 'lkind=10.retptr=1' "$TMP/sl.core" || bad "the mixed-summary edit applied"
+rc=$(tl "$TMP/sl.core"); [ "$rc" = 0 ] && ok "a Slice lent by two summaries translates" || bad "a Slice lent by two summaries translates (exit $rc)"
+for k in 1 3; do
+    awk -v d="drop $k" '/^fn\tmain\t/{m=1} m && /^eval call slice_len__u8 1 v5$/ && !x {print d; x=1} {print}' "$TMP/sl.core" > "$TMP/sl$k.core"
+    grep -qx "drop $k" "$TMP/sl$k.core" || bad "the slice edit drop $k applied"
+    expect_unsupported "a Slice read after a drop of the argument its $([ $k = 1 ] && echo lkind || echo retptr) names" "$TMP/sl$k.core" "read after its drop"
+done
 
 # A statement the translation has no rule for.
 awk '/^fn\tmain\t/{m=1} m && /^scope$/ && !d {print; print "defer"; print "end"; d=1; next} {print}' \
@@ -316,6 +331,133 @@ printf '@ vec_push__mine i q → i { ^ + q 1 }\n\n@ main → i {\n    ^ 0\n}\n' 
 "$NURLC" --emit-core "$TMP/own3.nu" > "$TMP/own3.core" 2> /dev/null || bad "own3: nurlc --emit-core"
 expect_unsupported "a program's own vec_push__mine, never called" "$TMP/own3.core" "a function of the program named like the library call vec_push__mine"
 
+echo "== 1a2. the host's canvas and audio calls (AGORA-1187)"
+# The host's calls are the reads they make: a number read, an untracked
+# number answered; canvas_open a panic or nothing, then a fresh Vec;
+# canvas_present the read of the Vec it is lent.
+cat > "$TMP/host.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/ext/canvas.nu`
+$ `stdlib/ext/audio.nu`
+@ main → i {
+    : ( Vec i ) fb ( canvas_open 4 3 )
+    : i mx ( canvas_mouse_x )
+    ( canvas_sleep mx )
+    ? ( audio_is_silent 5 ) { ( canvas_close ) } {}
+    ( canvas_present fb )
+    ^ 0
+}
+NU
+"$NURLC" --emit-core "$TMP/host.nu" > "$TMP/host.core" 2> /dev/null || bad "host: nurlc --emit-core"
+rc=$(tl "$TMP/host.core")
+if [ "$rc" = 0 ] && grep -q '(\.seq (\.ite \.any \.skip \.panic) (\.letv [0-9]* (\.new \.int)' "$TMP/out" \
+    && grep -q '(\.expr \.any)' "$TMP/out" && grep -q '(\.expr (\.len ' "$TMP/out"; then
+    ok "a program that opens a window, sleeps and presents translates, main whole"
+else bad "a program that opens a window, sleeps and presents translates (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3; fi
+# Another operand count: no construct, refused.
+awk '/^fn\tmain\t/{m=1} m && /^eval call canvas_sleep 1 / && !d {print "eval call canvas_sleep 2 " $5 " " $5; d=1; next} {print}' \
+    "$TMP/host.core" > "$TMP/host2.core"
+expect_unsupported "canvas_sleep of two operands" "$TMP/host2.core" "call of canvas_sleep, not in the program"
+awk '/^fn\tmain\t/{m=1} m && /^let [0-9]* call canvas_open 2 / && !d {$5 = "1"; NF = 6; print; d=1; next} {print}' \
+    "$TMP/host.core" > "$TMP/host3.core"
+expect_unsupported "canvas_open of one operand" "$TMP/host3.core" "call of canvas_open, not in the program"
+
+echo "== 1a3. data enums (AGORA-1187)"
+# A data enum is its variants' payloads in sums nested to the right: a
+# literal `inl`/`inr`, a match `isl` down the chain, a payload lent
+# (`getl`/`getr`). One holding itself under a Vec is `mus`, its literal
+# rolled in by `fold`.
+"$NURLC" --emit-core tools/ncore/elab/enum_variants_matched_with_a_default.nu > "$TMP/en.core" || { echo "FAIL: nurlc"; exit 1; }
+rc=$(tl "$TMP/en.core")
+if [ "$rc" = 0 ] && grep -q '(.isl ' "$TMP/out" && grep -q '\.getl ' "$TMP/out" && grep -q '\.inr ' "$TMP/out"; then
+    ok "a data enum's literals, match and payloads translate"
+else bad "a data enum's literals, match and payloads translate (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3; fi
+awk '/^fn\tweight\t/{m=1} m && /^arm Text$/ && !d {print "arm Nope"; d=1; next} {print}' "$TMP/en.core" > "$TMP/en2.core"
+grep -qx 'arm Nope' "$TMP/en2.core" || bad "the arm edit applied"
+expect_unsupported "a match arm of no variant" "$TMP/en2.core" "a match arm Nope of no variant"
+# (AGORA-1187) A payload of two values of one type: field 0 is the `fst`
+# of the variant's projection under its tag test, field 1 the `snd`, and
+# the body reads each where nurlc reads it (`a` first): a lowerer that
+# swapped them would still type-check, so the projections are asserted.
+cat > "$TMP/two.nu" <<'NU'
+$ `stdlib/core/string.nu`
+
+: | P {
+    Two String String
+    Zero
+}
+
+@ f P p → i {
+    ^ ?? p {
+        Two a b → - ( string_len a ) ( string_len b )
+        Zero → 0
+    }
+}
+
+@ main → i {
+    : P x @ P { Two ( string_from `seven` ) ( string_from `two` ) }
+    ^ ( f x )
+}
+NU
+"$NURLC" --emit-core "$TMP/two.nu" > "$TMP/two.core" 2> /dev/null || bad "two: nurlc --emit-core"
+rc=$(tl "$TMP/two.core")
+if [ "$rc" != 0 ]; then
+    bad "a payload of two Strings translates (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3
+elif ! command -v python3 > /dev/null; then
+    echo "  SKIP  a payload of two Strings: the projections' order (no python3)"
+elif python3 - "$TMP/out" <<'EOF2'
+import re, sys
+t = open(sys.argv[1]).read()
+f = t[t.index("def fn0 "):t.index("def fn1 ")]
+a = re.search(r"\(\.ite \(\.isl 0\) \(\.letv (\d+) \(\.getl 0\) \(\.letv (\d+) \(\.fst \1\)", f)
+b = re.search(r"\(\.letv (\d+) \(\.getl 0\) \(\.letv (\d+) \(\.snd \1\)", f)
+ok = a and b and a.group(2) != b.group(2) and f.index("(.len %s)" % a.group(2)) < f.index("(.len %s)" % b.group(2))
+sys.exit(0 if ok else 1)
+EOF2
+then ok "a payload of two Strings: field 0 is the fst and field 1 the snd of its variant's projection, read in order"
+else bad "a payload of two Strings: field 0 is the fst and field 1 the snd"; fi
+# ...and a statement that names the matched value between two payload
+# reads of its arm (raw IR: nurlc binds an arm's payloads first) refuses
+# the second, which a write there could leave reading another variant
+# (C.Elab's payloadFresh refuses it alike).
+awk '/^fn\tf\t/{m=1} m && /^let 2 payload v0 Two 0$/ && !x {print; print "eval call string_len 1 v0"; x=1; next} {print}' "$TMP/two.core" > "$TMP/two2.core"
+grep -qx 'eval call string_len 1 v0' "$TMP/two2.core" || bad "the payload-freshness edit applied"
+expect_unsupported "a payload read after its arm named the matched value" "$TMP/two2.core" "a payload read after its arm named the matched value"
+# ...named as `v00` too, which reads as variable 0 (CodeRabbit on
+# github#2741)
+sed 's/^eval call string_len 1 v0$/eval call string_len 1 v00/' "$TMP/two2.core" > "$TMP/two3.core"
+grep -qx 'eval call string_len 1 v00' "$TMP/two3.core" || bad "the v00 edit applied"
+expect_unsupported "a payload read after its arm named the matched value as v00" "$TMP/two3.core" "a payload read after its arm named the matched value"
+cat > "$TMP/tree.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+
+: | Tree {
+    Leaf i
+    Node ( Vec Tree )
+    Nil
+}
+
+@ width Tree t → i {
+    ^ ?? t {
+        Leaf x → 1
+        Node ks → ( vec_len [Tree] ks )
+        Nil → 0
+    }
+}
+
+@ main → i {
+    : ( Vec Tree ) ks ( vec_new [Tree] )
+    ( vec_push [Tree] ks @ Tree { Leaf 3 } )
+    : Tree t @ Tree { Node ks }
+    ^ - ( width t ) 1
+}
+NU
+"$NURLC" --emit-core "$TMP/tree.nu" > "$TMP/tree.core" 2> /dev/null || bad "tree: nurlc --emit-core"
+rc=$(tl "$TMP/tree.core")
+if [ "$rc" = 0 ] && grep -q '(.mus ' "$TMP/out" && grep -q '\.fold ' "$TMP/out"; then
+    ok "a recursive enum is mus, its literal folded"
+else bad "a recursive enum is mus, its literal folded (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3; fi
+
 echo "== 1b. threads (A3)"
 # A program that spawns (`thread_spawn_owned`) is translated for A3: the
 # closure of class `send`, a spawn wrapper, `def spawns`, the claim
@@ -455,23 +597,48 @@ if command -v python3 > /dev/null; then
         # whose sixth starts with `stdlib/`, closed by `endfn`) when Lean's
         # reader reads its records (the `fn` line's fourth word a number,
         # each `v` line's id, kind (at most 3) and flags numbers and a sixth
-        # word); else its `fn`, `v` and `endfn` lines kept; and a `sum` line
+        # word); else its `fn`, `v` and `endfn` lines kept, and, where the
+        # program's own functions call it, its statements with a `call`
+        # word; and a `sum` line
         # outside every function (more `endfn` than `fn` lines above it, an
         # `endfn` with none open not counted) left out when its name (its
         # second word) is none of the words of the kept lines but those
-        # `sum` lines (one with no name is kept). Each
+        # `sum` lines and the `prim` lines (one with no name is kept); a
+        # `prim` line outside every function left out; a `ty` line outside
+        # every function of a type named `%…` or `{ … }` left out unless a
+        # printed line names it (below, `refs`). Each
         # word printed as its number: `nat_lit 0x1`, then its bytes, last to
         # first
         python3 - "$TMP/$k.wcore" "$TMP/$k.words" <<'EOF2' || wbad=$((wbad + 1))
 import re, sys
 t = open(sys.argv[1], "rb").read()
+lines = [l for l in t.split(b"\n") if l.strip()]
 rows = [l.split(b"\t") if l.startswith((b"fn\t", b"v\t", b"ty\t", b"sum\t")) else l.split()
-        for l in t.split(b"\n") if l.strip()]
+        for l in lines]
 nat = lambda w: w != b"" and all(48 <= c <= 57 for c in w)
 var_ok = lambda r: len(r) > 5 and nat(r[1]) and nat(r[2]) and int(r[2]) <= 3 and nat(r[4])
-records = lambda fn: [(r, False) for r in fn if r and r[0] in (b"fn", b"v", b"endfn")]
-kept, in_fn, lib, depth = [], False, None, 0
+records = lambda fn: [(r, False, l) for r, l in fn if r and r[0] in (b"fn", b"v", b"endfn")]
+# (AGORA-1187) the names the program's own functions call: the word after
+# each `call` of a statement of a function, opened at the top, whose file
+# is not the standard library's (every line of it but its `v` lines, a
+# header-shaped `sum` or `ty` line too, split as the row is); a library
+# function of such a name keeps its records
+called, own, d = set(), False, 0
 for r in rows:
+    w0 = r[0] if r else None
+    if w0 == b"fn":
+        own = d == 0 and not (len(r) > 5 and r[5].startswith(b"stdlib/"))
+        d += 1
+    elif w0 == b"endfn":
+        if d > 0: d -= 1
+        own = False
+    elif own and w0 != b"v":
+        after = False
+        for w in r:
+            if after: called.add(w); after = False
+            else: after = w == b"call"
+kept, in_fn, lib, depth = [], False, None, 0
+for r, l in zip(rows, lines):
     w0 = r[0] if r else None
     top = depth == 0
     if w0 == b"fn": depth += 1
@@ -480,33 +647,178 @@ for r in rows:
         if w0 == b"fn":
             kept += records(lib); lib = None
         else:
-            lib.append(r)
+            lib.append((r, l))
             if w0 == b"endfn":
-                ok = nat(lib[0][3]) and all(var_ok(x) for x in lib if x[0] == b"v")
+                ok = nat(lib[0][0][3]) and all(var_ok(x) for x, _ in lib if x[0] == b"v")
                 if not ok: kept += records(lib)
+                elif lib[0][0][1] in called:
+                    # (a function a stub may stand for keeps its statements
+                    # with a `call` word too: C.Elab's progOfS reads them)
+                    kept += [(r, False, l) for r, l in lib
+                             if r and (r[0] in (b"fn", b"v", b"endfn") or b"call" in r)]
                 lib, in_fn = None, False
             continue
     if w0 == b"fn":
         if not in_fn and len(r) > 5 and r[5].startswith(b"stdlib/"):
-            lib, in_fn = [r], True
+            lib, in_fn = [(r, l)], True
             continue
         in_fn = True
     elif w0 == b"endfn":
         in_fn = False
-    kept.append((r, top))
+    # a `line` statement inside a function whose operand is a line number
+    # alone is left out (one naming anything else is kept: C.Elab's
+    # `lineIds` reads it)
+    if not top and w0 == b"line" and (len(r) == 1 or (len(r) == 2 and r[1].isdigit())): continue
+    kept.append((r, top, l))
 if lib is not None: kept += records(lib)
 tsum = lambda r, top: top and r[0] == b"sum"
-seen = {w for r, top in kept if not tsum(r, top) for w in r}
-kept = [r for r, top in kept if not tsum(r, top) or len(r) < 2 or r[1] in seen]
+tprim = lambda r, top: top and r[0] == b"prim"
+seen = {w for r, top, _ in kept if not tsum(r, top) and not tprim(r, top) for w in r}
+sumout = lambda r, top: tsum(r, top) and len(r) >= 2 and r[1] not in seen
+# a top-level `ty` line of a type named `%…` or `{ … }` is printed when a
+# printed line names it: each run of name bytes ([A-Za-z0-9_.]) of the
+# line, and each part of it between `__` or `.` (from the left), joined as
+# spelled, with `%` before it; and each text from a `{` to the `}` that
+# closes it; closed over the `ty` lines printed
+def refs(l):
+    out = set()
+    for run in re.findall(rb"[A-Za-z0-9_.]+", l):
+        ps = re.split(rb"(__|\.)", run); parts, seps = ps[0::2], ps[1::2]
+        # (a run of more than 32 parts names `%*`: every type is kept)
+        if len(parts) > 32: out.add(b"%*"); continue
+        for i in range(len(parts)):
+            acc = parts[i]; out.add(b"%" + acc)
+            for j in range(i + 1, len(parts)):
+                acc += seps[j - 1] + parts[j]; out.add(b"%" + acc)
+    # (braces nested more than 32 deep name `%*`: every type is kept)
+    d = m = 0
+    for c in l:
+        if c == 123: d += 1; m = max(m, d)
+        elif c == 125: d = max(0, d - 1)
+    if m > 32: out.add(b"%*"); return out
+    for k in range(len(l)):
+        if l[k] == 123:
+            dd = 0
+            for q in range(k, len(l)):
+                dd += (l[q] == 123) - (l[q] == 125)
+                if dd == 0: out.add(l[k:q + 1]); break
+    return out
+tyc0 = lambda r, top: top and r[0] == b"ty" and len(r) > 1 and r[1][:1] in (b"%", b"{")
+# …and only one the kernel reads as it is: C.Elab's `tyOk`, drops of no `d`
+# (`dOnlyOf`) and no `k` (a hooked handle); any other is printed as before
+def natv(w): return int(w) if w.isdigit() else None
+def fields_ok(rest):
+    if len(rest) < 2 or rest[0] != b"F" or natv(rest[1]) is None: return False
+    rest = rest[2 + 2 * natv(rest[1]):] if len(rest) >= 2 + 2 * natv(rest[1]) else None
+    if rest is None: return False
+    if rest == []: return True
+    if len(rest) < 2 or rest[0] != b"V" or natv(rest[1]) is None: return False
+    n, rest = natv(rest[1]), rest[2:]
+    for _ in range(n):
+        if len(rest) < 2 or natv(rest[1]) is None: return False
+        k = natv(rest[1])
+        if len(rest) < 2 + k: return False
+        rest = rest[2 + k:]
+    return rest == []
+def quiet(r):
+    if len(r) < 5 or r[0] != b"ty" or b"F" in r[1:5]: return False
+    # a `%` name the reference scan reads whole only
+    if r[1][:1] == b"%" and not re.fullmatch(rb"[A-Za-z0-9_.]+", r[1][1:]): return False
+    # a `{ … }` name the scan reads whole: its first `{` closed by its last byte
+    if r[1][:1] == b"{":
+        d = 0
+        for k, c in enumerate(r[1]):
+            d += (c == 123) - (c == 125)
+            if d < 0 or (d == 0 and k + 1 < len(r[1])): return False
+        if d != 0: return False
+    if b"d" in r[3] or b"k" in r[3]: return False
+    rest = r[5:]
+    if len(rest) >= 2 and rest[0] == b"A":
+        k = natv(rest[1])
+        if k is None or len(rest) < 2 + k or b"F" in rest[2:2 + k]: return False
+        rest = rest[2 + k:]
+    return fields_ok(rest)
+tyc = lambda r, top: tyc0(r, top) and quiet(r)
+# a top-level `ty` line of a plain scalar (no `%`, `{` or `*` in its name,
+# `A 0 F 0 V 0`, drops with no `d` or `k`) is never printed, where it is
+# the one top-level `ty` line of its name (the kernel reads a type off the
+# last line of its name)
+from collections import Counter
+tyn = Counter(r[1] for r, top, _ in kept if top and r and r[0] == b"ty" and len(r) > 1)
+tsc = lambda r, top: (top and r[0] == b"ty" and len(r) == 11 and r[1][:1] not in (b"%", b"{") and len(r[1]) > 0
+    and tyn[r[1]] == 1
+    and b"*" not in r[1] and b"F" not in r[1:5] and b"d" not in r[3] and b"k" not in r[3]
+    and r[5:] == [b"A", b"0", b"F", b"0", b"V", b"0"])
+reach = set()
+for r, top, l in kept:
+    if not tyc(r, top) and not tsc(r, top) and not tprim(r, top) and not sumout(r, top): reach |= refs(l)
+named, grew = set(), True
+while grew:
+    grew = False
+    for i, (r, top, l) in enumerate(kept):
+        if tyc(r, top) and i not in named and r[1] in reach:
+            named.add(i); new = refs(l) - reach
+            if new: reach |= new; grew = True
+if b"%*" in reach: named = set(range(len(kept)))
+kept = [r for i, (r, top, _) in enumerate(kept)
+        if not sumout(r, top) and not tprim(r, top) and not tsc(r, top) and not (tyc(r, top) and i not in named)]
 num = lambda w: "nat_lit 0x1" + w[::-1].hex()
 want = "def ir : C.Elab.IR := [" + ",".join("\n  [" + ", ".join(num(w) for w in r) + "]" for r in kept) + "]\n"
 sys.exit(0 if open(sys.argv[2]).read() == want else 1)
 EOF2
     done
-    [ "$wbad" = 0 ] && ok "words of $nw certify programs are their lines' split as numbers, the library's functions and the sum lines no other word names left out" || bad "words: $wbad of $nw differ from the split"
+    [ "$wbad" = 0 ] && ok "words of $nw certify programs are their lines' split as numbers, the library's functions, the prim lines, the line statements, the plain scalars' ty lines and the sum and ty lines nothing printed names left out" || bad "words: $wbad of $nw differ from the split"
 else
     echo "  SKIP  words parity: no python3"
 fi
+
+# (AGORA-1187) words' reference scan stays linear on a kept `ty` line of
+# 2000 unmatched closing braces, then 2000 nested pairs: the unmatched ones
+# hide no nesting after them, the depth past 32 names `%*`, and every `ty`
+# line is printed, the one no line names too (CodeRabbit on github#2741).
+python3 -c "print('ty\\t%\\t1\\t0-----\\t' + '}' * 2000 + '{' * 2000 + 'i64' + '}' * 2000 + '\\tF\\t1\\tx\\ti64\\nty\\t%Unused\\t1\\t0-----\\t\\tF\\t1\\tx\\ti64\\nfn\\tmain\\ti64\\t0\\t1\\tp.nu\\t0\\t\\nv\\t0\\t1\\t1\\t0\\t1\\t-1\\tx\\t%\\nret c\\nendfn\\nversion\\t3', end='')" > "$TMP/br.core" 2> /dev/null
+if [ -s "$TMP/br.core" ]; then
+    timeout 30 "$CERT" words "$TMP/br.core" > "$TMP/br.words" 2> "$TMP/br.err"; rc=$?
+    nr=$(grep -c '^  \[' "$TMP/br.words")
+    if [ "$rc" = 0 ] && [ "$nr" = 7 ]; then ok "words: unmatched closing braces before deep nesting keep the scan bounded and every ty line printed"
+    else bad "words: unmatched closing braces before deep nesting (exit $rc, $nr rows; want 0, 7)"; head -2 "$TMP/br.err"; fi
+else echo "  SKIP  words: deep braces (no python3 to write the line)"; fi
+
+# ...and a `ty` line of a `{ … }` name whose first `{` does not close at
+# its end, `{ i1, %X{ }`, is kept: the scan takes a text from a `{` to the
+# `}` closing it, so it could not recover that name from the line naming
+# it, and leaving the line out would change what the kernel reads of the
+# variable's type (CodeRabbit on github#2741).
+printf 'ty\t%%%%X{\t1\t0-----\t\tF\t1\tx\ti64\nty\t{ i1, %%%%X{ }\t1\t0-----\t\tF\t0\tV\t2\tA\t1\t%%%%Vec__i64\tB\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\t{ i1, %%%%X{ }\nlet 0 agg T 1 c\nret c\nendfn\nversion\t3\n' > "$TMP/bn.core"
+"$CERT" words "$TMP/bn.core" > "$TMP/bn.words" 2> "$TMP/bn.err"; rc=$?
+nr=$(grep -c '^  \[' "$TMP/bn.words")
+if [ "$rc" = 0 ] && [ "$nr" = 8 ]; then ok "words: a ty line of a brace name the scan cannot read back is kept"
+else bad "words: a ty line of a brace name the scan cannot read back is kept (exit $rc, $nr rows; want 0, 8)"; head -2 "$TMP/bn.err"; fi
+
+# ...and a plain scalar's `ty` line is kept where an earlier `ty` line has
+# its name: the kernel reads a type off the last line of its name, so
+# leaving it out would read the earlier one's variants (CodeRabbit on
+# github#2741).
+printf 'ty\ti64\t1\t0-----\t\tF\t0\tV\t2\tT\t1\t%%%%Vec__i64\tF\t0\nty\ti64\t1\t0-----\t\tA\t0\tF\t0\tV\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\ti64\nlet 0 agg - 1 c\nret v0\nendfn\nversion\t3\n' > "$TMP/sd.core"
+"$CERT" words "$TMP/sd.core" > "$TMP/sd.words" 2> "$TMP/sd.err"; rc=$?
+nr=$(grep -c '^  \[' "$TMP/sd.words")
+if [ "$rc" = 0 ] && [ "$nr" = 8 ]; then ok "words: a plain scalar's ty line after another ty line of its name is kept"
+else bad "words: a plain scalar's ty line after another ty line of its name is kept (exit $rc, $nr rows; want 0, 8)"; head -2 "$TMP/sd.err"; fi
+
+# (AGORA-1187) A line the reader splits at tabs is a statement inside a
+# function too, and `C.Elab.callNames` reads its `call` words: a library
+# function a stub may stand for keeps its `sum\tcall\tmain` (`progOfS`
+# leaves out a library function that calls the program), and a
+# `sum\tcall\tL` of the program's own function makes `L` called, so its
+# records and `call` statements are printed (CodeRabbit on github#2741).
+printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\neval call L 0\nret c\nendfn\nfn\tL\ti64\t0\t1\tstdlib/x.nu\t0\t\nsum\tcall\tmain\nret c\nendfn\nversion\t3\n' > "$TMP/hc1.core"
+printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nsum\tcall\tL\nret c\nendfn\nfn\tL\ti64\t0\t1\tstdlib/x.nu\t0\t\neval call foo 0\nret c\nendfn\nversion\t3\n' > "$TMP/hc2.core"
+for k in hc1 hc2; do
+    "$CERT" words "$TMP/$k.core" > "$TMP/$k.words" 2> "$TMP/$k.err"; rc=$?
+    nr=$(grep -c '^  \[' "$TMP/$k.words")
+    if [ "$rc" = 0 ] && [ "$nr" = 8 ]; then ok "words: $k: a header-shaped call statement is read as Lean's reader reads it"
+    else bad "words: $k: a header-shaped call statement is read as Lean's reader reads it (exit $rc, $nr rows; want 0, 8)"; head -2 "$TMP/$k.err"; fi
+done
 
 echo "== 1d. a long body and deep blocks: the walk keeps its own stack (AGORA-1049)"
 # One function of 3000 statements, then an `if … else` chain 330 deep (its

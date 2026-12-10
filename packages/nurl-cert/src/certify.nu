@@ -81,6 +81,20 @@ $ `stdlib/std/pfile.nu`
     ( Vec TlStub ) stubs
 }
 
+// (AGORA-1187) The names of the functions the translation `tr` assumes by
+// a stub: N.cap counts the library functions among them as the program's
+// (`cert_caps_fns`), at the indices the term gives them.
+@ cert_lib_names Translated tr → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : i n ( vec_len [TlStub] . tr stubs )
+    : ~ i k 0
+    ~ < k n {
+        ( vec_push [String] out ( string_clone . ( vec_at [TlStub] . tr stubs k ) name ) )
+        = k + k 1
+    }
+    ^ out
+}
+
 @ __ct_reframe s text → String {
     : ( Vec String ) ls ( nc_lines text )
     : String o ( string_with_cap + ( nurl_str_len text ) 16 )
@@ -367,6 +381,41 @@ open A2 C
                         : String line ?? ( vec_get [String] c 4 ) { T x → ( string_clone x ) F → ( string_new ) }
                         : String file ?? ( vec_get [String] c 5 ) { T x → ( string_clone x ) F → ( string_new ) }
                         ? ! ( __ct_is_lib file ) { ( vec_push [FnRow] out @ FnRow { name file line } ) } {}
+                    } {}
+                } {}
+            }
+            F _ → {}
+        }
+        = k + k 1
+    }
+    ^ out
+}
+
+// (AGORA-1187) The program's functions as the term numbers them: its own
+// and, in the order of the core IR, each library function named in `libs`
+// (the ones the translation takes in, each assumed by a stub:
+// `cert_lib_names`), the first of a name, as the translator takes it.
+@ cert_prog_functions s core ( Vec String ) libs → ( Vec FnRow ) {
+    : ( Vec FnRow ) out ( vec_new [FnRow] )
+    : ( Vec String ) seen ( vec_new [String] )
+    : ( Vec String ) ls ( nc_lines core )
+    : i n ( vec_len [String] ls )
+    : ~ i k 0
+    ~ < k n {
+        ?? ( vec_get [String] ls k ) {
+            T l → {
+                ? ( string_starts_with l `fn	` ) {
+                    : ( Vec String ) c ( string_split l `	` )
+                    ? >= ( vec_len [String] c ) 6 {
+                        : String name ?? ( vec_get [String] c 1 ) { T x → ( string_clone x ) F → ( string_new ) }
+                        : String line ?? ( vec_get [String] c 4 ) { T x → ( string_clone x ) F → ( string_new ) }
+                        : String file ?? ( vec_get [String] c 5 ) { T x → ( string_clone x ) F → ( string_new ) }
+                        ? ! ( __ct_is_lib file ) { ( vec_push [FnRow] out @ FnRow { name file line } ) } {
+                            ? & ( _cp_lib_in libs name ) ! ( _cp_lib_in seen name ) {
+                                ( vec_push [String] seen ( string_clone name ) )
+                                ( vec_push [FnRow] out @ FnRow { name file line } )
+                            } {}
+                        }
                     } {}
                 } {}
             }
@@ -1117,37 +1166,82 @@ open A2 C
     ^ c
 }
 
-// The second compile (the LLVM IR and the unsafe report) and nurlc's
-// version, on a thread: a channel the two runs come back on, in that
-// order. Where no thread starts, both run here first.
+// The second compile (the LLVM IR and the unsafe report), nurlc's version
+// and the hash of formal/'s tree (`cert_formal_hash`, as its `out`), on a
+// thread: a channel the three come back on, in that order. Where no thread
+// starts, all three run here first. The hash reads formal/'s sources only,
+// which no step of certify writes, so it is the same taken beside the
+// translation and Lean as after them, where it was taken before: a run of
+// certify waited ≈ 0.2 s on it after Lean (AGORA-1187).
 : Compile2 {
     ( Channel Run ) ch
     Thread th
 }
 
-@ __ct_compile2_run String nurlc ( Vec String ) a2 ( Channel Run ) tx → v {
+@ __ct_compile2_run String nurlc ( Vec String ) a2 String formal ( Channel Run ) tx → v {
     ( chan_send [Run] tx ( nc_run ( string_data nurlc ) a2 ) )
     : ( Vec String ) a3 ( vec_new [String] )
     ( vec_push [String] a3 ( string_from `--version` ) )
     ( chan_send [Run] tx ( nc_run ( string_data nurlc ) a3 ) )
+    ( chan_send [Run] tx @ Run { T 0 ( cert_formal_hash ( string_data formal ) ) ( string_new ) } )
 }
 
-@ __ct_compile2 String nurlc ( Vec String ) a2 → Compile2 {
+@ __ct_compile2 String nurlc ( Vec String ) a2 String formal → Compile2 {
     : ( Channel Run ) ch ( chan_new [Run] )
     : ( Channel Run ) tx ( Channel_share [Run] ch )
     : String n2 ( string_clone nurlc )
     : ( Vec String ) b2 ( vec_clone [String] a2 )
-    : ( @ v ) job \ → v { ( __ct_compile2_run nurlc a2 tx ) }
+    : String f2 ( string_clone formal )
+    : ( @ v ) job \ → v { ( __ct_compile2_run nurlc a2 formal tx ) }
     ^ ?? ( thread_spawn_owned job ) {
         T t → @ Compile2 { ch t }
         F _ → {
-            ( __ct_compile2_run n2 b2 ch )
+            ( __ct_compile2_run n2 b2 f2 ch )
             @ Compile2 { ch ( thread_null ) }
         }
     }
 }
 
 // The next run back from the thread (none started: not started).
+// formal/'s build of every module the check may import (lean.nu's
+// `cert_formal_build_all`), on a thread started once nurlc has made the
+// core IR: lake's look at the tree (≈ 0.2–0.4 s) runs beside the
+// translation, the second compile and Phase D, not before Lean. Its answer
+// is read before Lean runs, or at the end where Lean does not; the check
+// asks lake again for any module it imports outside that set, or when
+// this build did not succeed (AGORA-1187).
+: PreBuild {
+    ( Channel Run ) ch
+    Thread th
+}
+
+@ __ct_prebuild_run String lean String formal ( Channel Run ) tx → v {
+    : b ok ( cert_formal_build_all ( string_data lean ) ( string_data formal ) )
+    ( chan_send [Run] tx @ Run { T ? ok 0 1 ( string_new ) ( string_new ) } )
+}
+
+@ __ct_prebuild String lean String formal → PreBuild {
+    : ( Channel Run ) ch ( chan_new [Run] )
+    : ( Channel Run ) tx ( Channel_share [Run] ch )
+    : String l2 ( string_clone lean )
+    : String f2 ( string_clone formal )
+    : ( @ v ) job \ → v { ( __ct_prebuild_run lean formal tx ) }
+    ^ ?? ( thread_spawn_owned job ) {
+        T t → @ PreBuild { ch t }
+        F _ → {
+            ( __ct_prebuild_run l2 f2 ch )
+            @ PreBuild { ch ( thread_null ) }
+        }
+    }
+}
+
+// The build's answer, its thread joined: did it make every module?
+@ __ct_prebuild_wait PreBuild p → b {
+    : b ok ?? ( chan_recv [Run] . p ch ) { T r → & . r started == . r code 0 F → F }
+    ( thread_join . p th )
+    ^ ok
+}
+
 @ __ct_compile2_next Compile2 c → Run {
     ^ ?? ( chan_recv [Run] . c ch ) { T r → r F → @ Run { F -1 ( string_new ) ( string_new ) } }
 }
@@ -1475,7 +1569,16 @@ open A2 C
     ( vec_push [String] a2 ( string_from src ) )
     // (Lean's environment is set before the thread starts: `cert_lean_env`)
     ? ! ( cert_lean_env ( string_data . o formal ) ) { ^ ( __ct_fail `cannot set LEAN_PATH for Lean` ) } {}
-    : Compile2 c2 ( __ct_compile2 ( string_clone . o nurlc ) a2 )
+    // (formal/'s lake-manifest.json, part of the tree's hash: where it is
+    // missing, the prebuild's Lake may write it while the thread hashes, so
+    // the hash is taken again once the prebuild is done, below. It is looked
+    // for before the prebuild starts: a manifest Lake is still writing is
+    // not taken for one that was there)
+    : b manifest0 ( file_exists ( string_data ( nc_join ( string_data . o formal ) `lake-manifest.json` ) ) )
+    : PreBuild pb ( __ct_prebuild ( string_clone . o lean ) ( string_clone . o formal ) )
+    : ~ b pb_waited F
+    : ~ b prebuilt F
+    : Compile2 c2 ( __ct_compile2 ( string_clone . o nurlc ) a2 ( string_clone . o formal ) )
 
     // 3. The translation, held to the program grammar.
     : ~ String verdict ( string_from `accepted` )
@@ -1633,7 +1736,7 @@ open A2 C
         // stubs) get no Elab.lean in this step (AGORA-1033).
         : ~ b try_elab F
         ? ( cert_elab_candidate ( string_data . tr lean ) ) {
-            ?? ( cert_elab_lean . r1 out threads cond ( cert_rec_depth . tr lean ) ) {
+            ?? ( cert_elab_lean . r1 out threads cond ( cert_rec_depth . tr lean ) ( cert_lib_names tr ) ) {
                 T el → { = try_elab ( nc_write ( string_data elab_path ) ( string_data el ) ) }
                 F → {}
             }
@@ -1644,7 +1747,7 @@ open A2 C
         : String ctab_src ( nc_join ( string_data . o stdlib ) `stdlib/caps.tsv` )
         ?? ( nc_read ( string_data ctab_src ) ) {
             T tab → {
-                ?? ( cert_caps_make . tr lean . r1 out tab ) {
+                ?? ( cert_caps_make . tr lean . r1 out tab ( cert_lib_names tr ) ) {
                     T cm → {
                         ? & ( nc_write ( string_data caps_path ) ( string_data ( cert_caps_lean . cm runs prof threads ) ) )
                         ( nc_write ( string_data ctab_path ) ( string_data tab ) ) {
@@ -1667,7 +1770,9 @@ open A2 C
         // (`cert_lean_check3`: the bundle's modules, combined).
         ?? ( dir_remove_all ( string_data work ) ) { T _ → {} F _ → {} }
         ( nc_mkdirs ( string_data work ) )
-        : LeanRun lr ( cert_lean_check3 ( string_data . o lean ) ( string_data formal ) out ( string_data work ) try_elab try_caps try_drops )
+        = prebuilt ( __ct_prebuild_wait pb )
+        = pb_waited T
+        : LeanRun lr ( cert_lean_check4 ( string_data . o lean ) ( string_data formal ) out ( string_data work ) try_elab try_caps try_drops prebuilt )
         ? ( cert_lean_refused . lr log ) {
             = verdict ( string_from `refused` )
             = reason ( string_from ? & threads cond `the verified checker refuses the program (C.certOK3BA is false)`
@@ -1829,9 +1934,13 @@ open A2 C
         ?? ( file_delete ( string_data mcore_path ) ) { T _ → {} F _ → {} }
     } {}
 
-    // Receive nurlc's version from the thread and restore working directory.
+    // Receive nurlc's version and formal/'s hash from the thread and restore
+    // working directory.
+    ? ! pb_waited { : b _pb ( __ct_prebuild_wait pb ) } {}
     : Run r3 ( __ct_compile2_next c2 )
+    : Run r4 ( __ct_compile2_next c2 )
     ( thread_join . c2 th )
+    : String formal_tree ? & . r4 started manifest0 ( string_clone . r4 out ) ( cert_formal_hash ( string_data formal ) )
     ?? ( env_chdir ( string_data back ) ) { T _ → {} F _ → {} }
     : String nurlc_ver ( __ct_first_line . r3 out )
 
@@ -1865,14 +1974,18 @@ open A2 C
     // Assumed functions' ledger rows and premise ids (AGORA-1033).
     : ( Vec AssumedRow ) assumed_rows ( vec_new [AssumedRow] )
     : ( Vec String ) assumed_ids ( vec_new [String] )
+    // (AGORA-1187: the term's numbering, the library functions it takes in
+    // among the program's)
+    : ( Vec FnRow ) pfns ( cert_prog_functions ( string_data . r1 out ) ( cert_lib_names tr ) )
+    : i npf ( vec_len [FnRow] pfns )
     ? cond {
         : i nst ( vec_len [TlStub] . tr stubs )
         : ~ i si 0
         ~ < si nst {
             : TlStub sb ( vec_at [TlStub] . tr stubs si )
             : String loc ( string_new )
-            ? & >= . sb idx 0 < . sb idx nf {
-                : FnRow fr ( vec_at [FnRow] fns . sb idx )
+            ? & >= . sb idx 0 < . sb idx npf {
+                : FnRow fr ( vec_at [FnRow] pfns . sb idx )
                 ( string_push_str loc ( string_data . fr file ) )
                 ( string_push_str loc `:` )
                 ( string_push_str loc ( string_data . fr line ) )
@@ -2106,7 +2219,7 @@ open A2 C
     // Versions.
     : Json vs ( json_obj_new )
     ( mj_str vs `nurlc` ( string_data nurlc_ver ) )
-    ( mj_str vs `formal_tree` ( string_data ( cert_formal_hash ( string_data formal ) ) ) )
+    ( mj_str vs `formal_tree` ( string_data formal_tree ) )
     ( mj_str vs `formal_commit` ( string_data ( __ct_formal_commit ( string_data formal ) ) ) )
     : String tc_path ( nc_join ( string_data formal ) `lean-toolchain` )
     : String tc ?? ( nc_read ( string_data tc_path ) ) { T t → ( string_trim t ) F → ( string_new ) }

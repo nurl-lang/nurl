@@ -445,6 +445,13 @@ $ `coreir.nu`
     ( Vec i ) pads
     // (AGORA-1129) the function's bindings of a lent result (__lent_holds)
     ( Vec i ) lh
+    // (AGORA-1187) per data enum being expanded (`__lean_ty`), whether its
+    // own type was met inside it, under a Vec (`rv`): it is then `mus`
+    ( Vec b ) rvhit
+    // (AGORA-1187) the data enum matches open: each its matched core
+    // variable, then the variables v1 … v(n-2) of the tag chain
+    // (`__dmatch`), innermost last
+    ( Vec ( Vec i ) ) mch
 }
 
 // (temporaries bound before a statement: A2 variable, right-hand side)
@@ -463,6 +470,8 @@ $ `coreir.nu`
 @ __cf TlMod m i p → i { ^ ( vec_at [i] . m prog p ) }
 
 @ __name TlMod m i p → s { ^ ( string_data . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) name ) }
+
+@ __file TlMod m i p → s { ^ ( string_data . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) file ) }
 
 @ __ret TlMod m i p → s { ^ ( string_data . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) ret ) }
 
@@ -712,6 +721,54 @@ $ `coreir.nu`
     ^ + . t clo_base n
 }
 
+// (AGORA-1187) The closure types a function's translation meets, in its
+// order (C.Elab's cloScanT): its variables' and its result's (as
+// `__fn_sig_init` reads them before the body), then the `send` interface
+// of its spawned closure values and the run-once one of its run-once
+// values (as `__vlean` meets them in the body). A function given a stub
+// meets them too, so the program's interfaces, and the index of each,
+// are the program's, whichever of its functions are translated.
+@ __clo_meet TlMod m inout TlSt t i p → v {
+    : ( Vec i ) order ( __ids_order m p )
+    : ~ i j 0
+    ~ < j ( vec_len [i] order ) {
+        ( __clo_meet_ty m t ( __vty m p ( vec_at [i] order j ) ) 0 )
+        = j + j 1
+    }
+    ( __clo_meet_ty m t ( __ret m p ) 0 )
+    : ( Vec i ) sv ( vec_at [( Vec i )] . m sendv p )
+    ? & . m threaded > ( vec_len [i] sv ) 0 { ( __clo_meet_ty m t ( __vty m p ( vec_at [i] sv 0 ) ) 1 ) } {}
+    : ( Vec i ) tv ( vec_at [( Vec i )] . m takev p )
+    ? > ( vec_len [i] tv ) 0 { ( __clo_meet_ty m t ( __vty m p ( vec_at [i] tv 0 ) ) 2 ) } {}
+}
+
+// One type of `__clo_meet`: a closure type whose arguments and result
+// the translation takes (`__lean_ty`'s closure rule), at class `any` (0),
+// `send` (1) or run-once (2); any other type meets none.
+@ __clo_meet_ty TlMod m inout TlSt t s ty i cls → v {
+    : ( Vec String ) sig ( vec_new [String] )
+    ?? ( __clo_sig ty sig ) {
+        T isclo → {
+            ? isclo {
+                : i nexp ( vec_len [String] . t expanding )
+                : ~ b ok T
+                : ~ i k 0
+                ~ & ok < k ( vec_len [String] sig ) {
+                    ?? ( __lean_ty m t ( string_data ( vec_at [String] sig k ) ) ) { T _x → {} F _e → { = ok F } }
+                    = k + k 1
+                }
+                : b _t ( vec_truncate [String] . t expanding nexp )
+                ? ok {
+                    ? == cls 0 { : i _a ( __clo_index t ty ) } {
+                        ? == cls 1 { : i _b ( __clo_index_send t ty ) } { : i _c ( __clo_index_take t ty ) }
+                    }
+                } {}
+            } {}
+        }
+        F _e → {}
+    }
+}
+
 // The interface index of closure type `ty` taken at class `send` (A3: a
 // spawned closure's): an interface of its own, apart from the type's `any`
 // one (clo_list holds it as `send:` + ty).
@@ -914,6 +971,136 @@ $ `coreir.nu`
     ^ T
 }
 
+// (AGORA-1187) A data enum: the index of its type in the IR, -1 for any
+// other type. An enum (no fields) of two variants or more whose payloads
+// are not all numbers (`__scalar_enum`'s, an integer).
+@ __denum TlMod m s ty → i {
+    : i k ( core_ty_index . m ir ty )
+    ? < k 0 { ^ -1 } {}
+    : CoreTy ct ( vec_at [CoreTy] . . m ir tys k )
+    ? > ( vec_len [String] . ct ftys ) 0 { ^ -1 } {}
+    ? < ( vec_len [String] . ct vnames ) 2 { ^ -1 } {}
+    ? ( __scalar_enum m ty ) { ^ -1 } {}
+    ^ k
+}
+
+// (AGORA-1187) Variant `v`'s payload types of data enum `k`: [a, b) of vtys.
+@ __dv_a TlMod m i k i v → i { ^ ( vec_at [i] . ( vec_at [CoreTy] . . m ir tys k ) vstart v ) }
+
+@ __dv_b TlMod m i k i v → i { ^ ( vec_at [i] . ( vec_at [CoreTy] . . m ir tys k ) vstart + v 1 ) }
+
+@ __dv_ty TlMod m i k i j → s { ^ ( string_data ( vec_at [String] . ( vec_at [CoreTy] . . m ir tys k ) vtys j ) ) }
+
+@ __dv_n TlMod m i k → i { ^ ( vec_len [String] . ( vec_at [CoreTy] . . m ir tys k ) vnames ) }
+
+// (AGORA-1187) The variant of data enum `k` named `name`, -1 for none.
+@ __dv_ix TlMod m i k s name → i {
+    : CoreTy ct ( vec_at [CoreTy] . . m ir tys k )
+    : i n ( vec_len [String] . ct vnames )
+    : ~ i v 0
+    ~ < v n {
+        ? ( __eq ( string_data ( vec_at [String] . ct vnames v ) ) name ) { ^ v } {}
+        = v + v 1
+    }
+    ^ -1
+}
+
+// (AGORA-1187) A data enum met again inside its own expansion: the
+// recursive type's own `rv` (A2's `Ty.inst`), when a `Vec` lies between
+// (`[vec`, A2's `Ty.guardR`: each unfolding one heap node deeper) and no
+// other data enum does (whose `rv` it would be).
+@ __enum_rv TlMod m inout TlSt t s t2 → !String String {
+    : i ne ( vec_len [String] . t expanding )
+    : ~ b vec F
+    : ~ i k - ne 1
+    ~ >= k 0 {
+        : s e ( string_data ( vec_at [String] . t expanding k ) )
+        ? ( __eq e `[vec` ) { = vec T } {
+            ? ( __eq e t2 ) {
+                ? ! vec { ^ @ !String String { F ( __f1 `type %, recursive outside a Vec` t2 ) } } {}
+                : i nh ( vec_len [b] . t rvhit )
+                ( vec_put [b] . t rvhit - nh 1 T )
+                ^ @ !String String { T ( string_from `.rv` ) }
+            } {}
+            ? >= ( __denum m e ) 0 { ^ @ !String String { F ( __f1 `type %, recursive through another enum` t2 ) } } {}
+        }
+        = k - k 1
+    }
+    ^ @ !String String { F ( __f1 `type %, recursive` t2 ) }
+}
+
+// (AGORA-1187) Plain data of a recursive type's body (A2's `Ty.plainR`):
+// numbers, `Vec`s, pairs, sums and `rv`, read off its text.
+@ __plain_r s x → b {
+    : i n ( nurl_str_len x )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( nurl_str_get x k ) 46 {
+            : ~ i e + k 1
+            ~ & < e n | & >= ( nurl_str_get x e ) 97 <= ( nurl_str_get x e ) 122 & >= ( nurl_str_get x e ) 65 <= ( nurl_str_get x e ) 90 { = e + e 1 }
+            : String w ( __sl x + k 1 e )
+            : s ws ( string_data w )
+            ? ! | | | | | ( __eq ws `int` ) ( __eq ws `vec` ) ( __eq ws `prod` ) ( __eq ws `sum` ) ( __eq ws `rv` ) ( __eq ws `mus` ) { ^ F } {}
+            = k e
+        } { = k + k 1 }
+    }
+    ^ T
+}
+
+// (AGORA-1187) Data enum `k` (named t2) as A2's type: its variants'
+// payloads, in order, nested in sums to the right (`sum P0 (sum P1 …)`);
+// a payload of no value a number, of one its type, of more their pairs
+// nested to the right, as a struct's fields. One whose own type is met
+// inside it, under a `Vec`, is `mus` of that sum, its `rv` the type
+// itself (A2's `Ty.ok`: plain data, `rv` under a `Vec`).
+@ __enum_ty TlMod m inout TlSt t s t2 i k → !String String {
+    : i nv ( __dv_n m k )
+    ( vec_push [String] . t expanding ( string_from t2 ) )
+    ( vec_push [b] . t rvhit F )
+    : ( Vec String ) ps ( vec_new [String] )
+    : ~ i v 0
+    ~ < v nv {
+        : i a ( __dv_a m k v )
+        : i b ( __dv_b m k v )
+        : ( Vec String ) fs ( vec_new [String] )
+        : ~ i j a
+        ~ < j b {
+            : s ft ( __dv_ty m k j )
+            \ ( __no_clo ft )
+            // (a raw string held in a value is a view, as an option's)
+            ? ( __has ft `i8*` ) { ^ @ !String String { F ( __f1 `type %: a raw string held in a variant` t2 ) } } {}
+            : String x \ ( __lean_ty m t ft )
+            ( vec_push [String] fs x )
+            = j + j 1
+        }
+        : i nf ( vec_len [String] fs )
+        ? == nf 0 { ( vec_push [String] ps ( string_from `.int` ) ) } {
+            : ~ String acc ( string_clone ( vec_at [String] fs - nf 1 ) )
+            : ~ i q - nf 2
+            ~ >= q 0 {
+                = acc ( __f2 `(.prod % %)` ( string_data ( vec_at [String] fs q ) ) ( string_data acc ) )
+                = q - q 1
+            }
+            ( vec_push [String] ps acc )
+        }
+        = v + v 1
+    }
+    : ~ String acc ( string_clone ( vec_at [String] ps - nv 1 ) )
+    : ~ i q - nv 2
+    ~ >= q 0 {
+        = acc ( __f2 `(.sum % %)` ( string_data ( vec_at [String] ps q ) ) ( string_data acc ) )
+        = q - q 1
+    }
+    : ?b hit ( vec_pop [b] . t rvhit )
+    ( __exp_pop t )
+    : b rec ?? hit { T h → h F → F }
+    ? rec {
+        ? ! ( __plain_r ( string_data acc ) ) { ^ @ !String String { F ( __f1 `type %: a recursive enum holding more than numbers, Vecs, structs and enums` t2 ) } } {}
+        ^ @ !String String { T ( __f1 `(.mus %` ( string_data ( __from ( string_data acc ) 5 ) ) ) }
+    } {}
+    ^ @ !String String { T acc }
+}
+
 // lean_ty: an IR type as an A2 type.
 @ __lean_ty TlMod m inout TlSt t s ty → !String String {
     : String ls ( __lstrip_pct ty )
@@ -991,7 +1178,11 @@ $ `coreir.nu`
     ? ( __sw t2 `%Vec__` ) {
         : String inner ( __from t2 6 )
         \ ( __no_clo ( string_data inner ) )
+        // (AGORA-1187: a data enum met again below holds its own type
+        // under a Vec, `__enum_rv`)
+        ( vec_push [String] . t expanding ( string_from `[vec` ) )
         : String x \ ( __lean_ty m t ( string_data inner ) )
+        ( __exp_pop t )
         ^ @ !String String { T ( __f1 `(.vec %)` ( string_data x ) ) }
     } {}
     ? ( __sw t2 `%Channel__` ) {
@@ -1008,6 +1199,12 @@ $ `coreir.nu`
     ? ( __sw t2 `%Slice__` ) {
         : String x \ ( __lean_ty m t ( string_data ( __from t2 8 ) ) )
         ^ @ !String String { T ( __f1 `(.slice %)` ( string_data x ) ) }
+    } {}
+    : i dk ( __denum m t2 )
+    ? & >= dk 0 ! ( __dtor_has m t2 ) {
+        // (AGORA-1187) a data enum
+        ? ( __expanding t t2 ) { ^ ( __enum_rv m t t2 ) } {}
+        ^ ( __enum_ty m t t2 dk )
     } {}
     ? ( __dtor_has m t2 ) {
         // A2's destructor type (`Ty.dtor f u`): its values are bound by
@@ -1248,6 +1445,36 @@ $ `coreir.nu`
     ^ ( __sin ws ( string_data w ) )
 }
 
+// Is every word of `f`'s summary value `key` a parameter index below `n`
+// (C.Elab's `wordsBelow`)? No value: yes.
+@ __sum_words_below TlMod m s f s key i n → b {
+    : String v ( string_from ( __sval m f key `` ) )
+    : ( Vec String ) ws ( vec_new [String] )
+    : ( Slice u ) t ( slice_of_str ( string_data v ) )
+    ( core_split_words t 0 ( slice_len [u] t ) ws )
+    : i nw ( vec_len [String] ws )
+    : ~ i k 0
+    ~ < k nw {
+        : ( Slice u ) w ( string_bytes ( vec_at [String] ws k ) )
+        : i nb ( slice_len [u] w )
+        // (a number written as nurlc writes one: no leading zero, so the
+        // word read back by its text (`__sum_has_word`) is the same index;
+        // C.Elab's `wordsBelow` asks the same)
+        ? & > nb 1 == ( slice_byte w 0 ) 48 { ^ F } {}
+        : ~ i x 0
+        : ~ i q 0
+        ~ < q nb {
+            : i c ( slice_byte w q )
+            ? | < c 48 > c 57 { ^ F } {}
+            = x + * x 10 - c 48
+            ? >= x n { ^ F } {}
+            = q + q 1
+        }
+        = k + k 1
+    }
+    ^ T
+}
+
 @ __summary_change TlMod m s f i i → String {
     : b d ( __sum_has_word m f `drops` i )
     : b r ( __sum_has_word m f `reallocs` i )
@@ -1336,7 +1563,8 @@ $ `coreir.nu`
 }
 
 // lent_holds: the variables holding the result of a call that lends an
-// argument whole (__lends_whole), and every one a `let … use` binds it to:
+// argument whole (__lends_whole), or a `Slice` that borrows one
+// (__slice_lent_hit, AGORA-1193), and every one a `let … use` binds it to:
 // each is a borrow of the arguments (AGORA-1129).
 @ __lent_holds TlMod m i p → ( Vec i ) {
     : ( Vec i ) out ( vec_new [i] )
@@ -1352,7 +1580,9 @@ $ `coreir.nu`
                     : s w2 ( __wd m p l 2 )
                     : s op ( __wd m p l 3 )
                     : ~ b add F
-                    ? ( __eq w2 `call` ) { = add ( __lends_whole m op ) } {}
+                    ? ( __eq w2 `call` ) {
+                        = add | ( __lends_whole m op ) ( __slice_lent_hit m p l op T ( vec_new [i] ) )
+                    } {}
                     ? & ( __eq w2 `use` ) ( __vref op ) { = add ( __in out ( __pint_from op 1 ) ) } {}
                     ? add { ( vec_push [i] out j ) = changed T } {}
                 } {}
@@ -1381,6 +1611,45 @@ $ `coreir.nu`
             }
         } {}
         = j + j 1
+    }
+    ^ F
+}
+
+// (AGORA-1193) Does the call at line l, of `f`, binding `j`, hand back a
+// `Slice` of numbers that borrows its argument `i`, as __fn_sig_init reads
+// the callee's summary: `lkind` names it (with `retlend` or `ret_alias`), or
+// `retptr` does? C.Elab's `sliceLent`.
+@ __slice_lent_at TlMod m i p i j s f i i → b {
+    : s ty ( __vtyd m p j `` )
+    ? ! ( __sw ty `%Slice__` ) { ^ F } {}
+    : String el ( __sl ty 8 ( nurl_str_len ty ) )
+    ? ! ( __int_ty ( string_data el ) ) { ^ F } {}
+    ? ( __sum_has_word m f `retptr` i ) { ^ T } {}
+    ? ! | ( __shas m f `retlend` ) ( __shas m f `ret_alias` ) { ^ F } {}
+    : ( Slice u ) lk ( slice_of_str ( __sval m f `lkind` `` ) )
+    ^ & < i ( slice_len [u] lk ) != 48 ( slice_byte lk i )
+}
+
+// (AGORA-1193) Does the call at line l, of `f`, bind its `Slice` result,
+// a borrow of an argument (__slice_lent_at), and, where `out` is given, name
+// a variable of `out` in an argument it borrows?
+@ __slice_lent_hit TlMod m i p i l s f b any ( Vec i ) out → b {
+    : i j ( __pint ( __wd m p l 1 ) )
+    : i nw ( __nw m p l )
+    : ~ i a 0
+    ~ < + 5 a nw {
+        ? ( __slice_lent_at m p j f a ) {
+            ? any { ^ T } {}
+            : s arg ( __wd m p l + 5 a )
+            : i sl ( nurl_str_find arg `/` )
+            : String base ? < sl 0 ( string_from arg ) ( __sl arg 0 sl )
+            : ~ i q 0
+            ~ < q ( vec_len [i] out ) {
+                ? ( __is_v ( string_data base ) ( vec_at [i] out q ) ) { ^ T } {}
+                = q + q 1
+            }
+        } {}
+        = a + a 1
     }
     ^ F
 }
@@ -1434,6 +1703,14 @@ $ `coreir.nu`
                     } {}
                     ? hit {
                         : s w2 ( __wd m p l 2 )
+                        // (AGORA-1187: an enum's or an option's payload, lent
+                        // where its arm matched, unless a number, which is
+                        // copied out: a view of the matched variable; C.Elab's
+                        // `viewEdges` reads it so)
+                        ? & ( __eq w2 `payload` ) ! ( __int_ty ( __vtyd m p j `` ) ) {
+                            ( vec_push [i] out j )
+                            = changed T
+                        } {}
                         ? ( __eq w2 `call` ) {
                             : s f ( __wd m p l 3 )
                             ? | | | | ( __sw f `string_data` ) ( __sw f `slice_from_vec__` ) ( __sw f `vec_at__` ) ( __sw f `slice_at__` ) ( __borrowed m f ) {
@@ -1447,7 +1724,16 @@ $ `coreir.nu`
                                 ? & & ( __lends_whole m f ) ! ( __in . t lh k ) ( __lent_hit m p l f out ) {
                                     ( vec_push [i] out j )
                                     = changed T
-                                } {}
+                                } {
+                                    // (…or a `Slice` handed back that
+                                    // borrows an argument, AGORA-1193: of
+                                    // the ones its summary names, `retptr`
+                                    // too, besides any it lends whole)
+                                    ? & ! ( __in . t lh k ) ( __slice_lent_hit m p l f F out ) {
+                                        ( vec_push [i] out j )
+                                        = changed T
+                                    } {}
+                                }
                             }
                         } {
                             // (a raw view temporary, or a binding of a lent
@@ -1774,7 +2060,9 @@ $ `coreir.nu`
     : i p . t p
     : s k ( __rw m t r off 0 )
     : s w1 ? | | | ( __eq k `agg` ) ( __eq k `use` ) ( __eq k `payload` ) ( __eq k `scalar` ) ( __rw m t r off 1 ) ``
-    ? & & ( __eq k `agg` ) | ( __eq w1 `T` ) ( __eq w1 `F` ) != dest ( __nil ) {
+    // (AGORA-1187: by the destination's type first: a data enum's variant
+    // named `T` or `F` is its own, not an option's)
+    ? & & & ( __eq k `agg` ) | ( __eq w1 `T` ) ( __eq w1 `F` ) != dest ( __nil ) < ( __denum m ( __vty m p dest ) ) 0 {
         // (a result's literal: not translated; its type `sum E T` with an
         // integer E reads like an option's, whose None has no payload)
         ? ( __is_result ( __vty m p dest ) ) { ^ @ !String String { F ( __u m p `a result literal` ) } } {}
@@ -1795,6 +2083,148 @@ $ `coreir.nu`
         } {}
         : i x \ ( __field_var m t op dest )
         ^ @ !String String { T ( __f1 `.inr .int %` ( string_data ( __ns x ) ) ) }
+    } {}
+    ? & & ( __eq k `agg` ) != dest ( __nil ) >= ( __denum m ( __vty m p dest ) ) 0 {
+        // (a struct literal's `-` is no variant of a data enum)
+        ? ( __eq w1 `-` ) { ^ @ !String String { F ( __u m p `a struct literal of a data enum` ) } } {}
+        // (AGORA-1187) a data enum's variant: its payload (a number for
+        // none, its value, or its values nested in pairs to the right),
+        // then `inl` into the variants after it, then an `inr` past each
+        // variant before it; `fold` into a recursive enum
+        ? ! has_pre { ^ @ !String String { F ( __u m p `a variant literal where no binding may come before it` ) } } {}
+        : s ety ( __vty m p dest )
+        : i dk ( __denum m ety )
+        : i v ( __dv_ix m dk w1 )
+        ? < v 0 { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a variant % of no variant of its type` w1 ) ) ) } } {}
+        : String whole \ ( __lean_ty m t ety )
+        : i nv ( __dv_n m dk )
+        // each variant's payload type, as the enum's own (instantiated:
+        // read at the top, a recursive enum's `rv` is the enum)
+        : ( Vec String ) ps ( vec_new [String] )
+        : ~ i q 0
+        ~ < q nv {
+            : i a ( __dv_a m dk q )
+            : i b ( __dv_b m dk q )
+            : ( Vec String ) fs ( vec_new [String] )
+            : ~ i j a
+            ~ < j b {
+                : String x \ ( __lean_ty m t ( __dv_ty m dk j ) )
+                ( vec_push [String] fs x )
+                = j + j 1
+            }
+            : i nf ( vec_len [String] fs )
+            ? == nf 0 { ( vec_push [String] ps ( string_from `.int` ) ) } {
+                : ~ String acc ( string_clone ( vec_at [String] fs - nf 1 ) )
+                : ~ i z - nf 2
+                ~ >= z 0 { = acc ( __f2 `(.prod % %)` ( string_data ( vec_at [String] fs z ) ) ( string_data acc ) ) = z - z 1 }
+                ( vec_push [String] ps acc )
+            }
+            = q + q 1
+        }
+        // the payload's value
+        : i n ( __pcount ( __rw m t r off 2 ) )
+        : i nw ( __lnw m p r )
+        : ( Vec i ) vs ( vec_new [i] )
+        : ~ i j 0
+        ~ & < j n < + + off 3 j nw {
+            : s o ( __rw m t r off + 3 j )
+            ? ( __eq o `c` ) { ( vec_push [i] vs ( __lit_temp t ) ) } {
+                : i x \ ( __field_var m t o dest )
+                ( vec_push [i] vs x )
+            }
+            = j + j 1
+        }
+        ? != ( vec_len [i] vs ) - ( __dv_b m dk v ) ( __dv_a m dk v ) { ^ @ !String String { F ( __u m p `a variant literal of other than its payload's count` ) } } {}
+        : ~ i pv 0
+        : i nvs ( vec_len [i] vs )
+        ? == nvs 0 { = pv ( __lit_temp t ) } {
+            = pv ( vec_at [i] vs - nvs 1 )
+            : ~ i z - nvs 2
+            ~ >= z 0 {
+                : i y ( __fresh t )
+                ( __pre_add pre y ( string_data ( __f2 `.pair % %` ( string_data ( __ns ( vec_at [i] vs z ) ) ) ( string_data ( __ns pv ) ) ) ) )
+                = pv y
+                = z - z 1
+            }
+        }
+        // the sums from variant v outwards: S(q) = sum P(q) S(q+1), S(n-1) = P(n-1)
+        : ( Vec String ) ss ( vec_new [String] )
+        = q 0
+        ~ < q nv { ( vec_push [String] ss ( string_new ) ) = q + q 1 }
+        ( vec_put [String] ss - nv 1 ( string_clone ( vec_at [String] ps - nv 1 ) ) )
+        = q - nv 2
+        ~ >= q 0 {
+            ( vec_put [String] ss q ( __f2 `(.sum % %)` ( string_data ( vec_at [String] ps q ) ) ( string_data ( vec_at [String] ss + q 1 ) ) ) )
+            = q - q 1
+        }
+        : ~ String rhs ( string_new )
+        : ~ i cur pv
+        : ~ i lo v
+        ? < v - nv 1 {
+            = rhs ( __f2 `.inl % %` ( string_data ( __ns cur ) ) ( string_data ( vec_at [String] ss + v 1 ) ) )
+        } {
+            = rhs ( __f2 `.inr % %` ( string_data ( vec_at [String] ps - v 1 ) ) ( string_data ( __ns cur ) ) )
+            = lo - v 1
+        }
+        = q - lo 1
+        ~ >= q 0 {
+            : i y ( __fresh t )
+            ( __pre_add pre y ( string_data rhs ) )
+            = rhs ( __f2 `.inr % %` ( string_data ( vec_at [String] ps q ) ) ( string_data ( __ns y ) ) )
+            = q - q 1
+        }
+        ? ( __sw ( string_data whole ) `(.mus ` ) {
+            : i y ( __fresh t )
+            ( __pre_add pre y ( string_data rhs ) )
+            = rhs ( __f2 `.fold % %` ( string_data ( __ns y ) ) ( string_data whole ) )
+        } {}
+        ^ @ !String String { T rhs }
+    } {}
+    ? & & ( __eq k `payload` ) ( __vref w1 ) >= ( __denum m ( __vtyd m p ( __pint_from w1 1 ) `` ) ) 0 {
+        // (AGORA-1187) a data enum's payload, in the arm of its variant:
+        // lent from the tag chain (`getl` of v_k, the last variant `getr` of
+        // v(n-2)), a value of several through the pairs (`fst`, `snd`)
+        : i cv ( __pint_from w1 1 )
+        : i dk ( __denum m ( __vtyd m p cv `` ) )
+        : i v ( __dv_ix m dk ( __rw m t r off 2 ) )
+        // (a variant of no name of the enum: refused before its fields are
+        // read)
+        ? < v 0 { ^ @ !String String { F ( __u m p `a payload of no variant's value` ) } } {}
+        : i fj ( __pint_from ( __rw m t r off 3 ) 0 )
+        : i nv ( __dv_n m dk )
+        : i nf - ( __dv_b m dk v ) ( __dv_a m dk v )
+        ? | < fj 0 >= fj nf { ^ @ !String String { F ( __u m p `a payload of no variant's value` ) } } {}
+        // the innermost open match of that variable
+        : i nm ( vec_len [( Vec i )] . t mch )
+        : ~ i e - nm 1
+        ~ & >= e 0 != ( vec_at [i] ( vec_at [( Vec i )] . t mch e ) 0 ) cv { = e - e 1 }
+        ? < e 0 { ^ @ !String String { F ( __u m p `a payload outside a match of its enum` ) } } {}
+        : ( Vec i ) ch ( vec_at [( Vec i )] . t mch e )
+        // (the arm being walked is variant v's: a payload of another
+        // variant, or one read in the default arm, is refused; its
+        // projection would panic in A2 where the program reads another
+        // variant's bytes. C.Elab's `rhsPayload` asks the same)
+        ? != ( vec_at [i] ch + + nv 1 * 3 ( vec_at [i] ch nv ) ) v {
+            ^ @ !String String { F ( __u m p `a payload read outside its variant's arm` ) }
+        } {}
+        : i v0 \ ( __pvar m t w1 )
+        // v_k: v0, then the chain's
+        : i kk ? < v - nv 1 v - nv 2
+        : i vk ? == kk 0 v0 ( vec_at [i] ch kk )
+        : String base ( __f1 ? < v - nv 1 `.getl %` `.getr %` ( string_data ( __ns vk ) ) )
+        ? == nf 1 { ^ @ !String String { T base } } {}
+        ? ! has_pre { ^ @ !String String { F ( __u m p `a payload of several values where no binding may come before it` ) } } {}
+        : ~ i x ( __fresh t )
+        ( __pre_add pre x ( string_data base ) )
+        : i nsnd ? == fj - nf 1 - fj 1 fj
+        : ~ i z 0
+        ~ < z nsnd {
+            : i y ( __fresh t )
+            ( __pre_add pre y ( string_data ( __f1 `.snd %` ( string_data ( __ns x ) ) ) ) )
+            = x y
+            = z + z 1
+        }
+        ^ @ !String String { T ( __f1 ? == fj - nf 1 `.snd %` `.fst %` ( string_data ( __ns x ) ) ) }
     } {}
     ? & ( __eq k `payload` ) & ( __eq ( __rw m t r off 2 ) `T` ) ( __eq ( __rw m t r off 3 ) `0` ) {
         : i x \ ( __pvar m t w1 )
@@ -2997,6 +3427,29 @@ $ `coreir.nu`
     ^ | | | ( __eq f `nurl_println_int` ) ( __eq f `nurl_print_int` ) ( __eq f `nurl_eprint_int` ) ( __eq f `nurl_eprintln_int` )
 }
 
+// The host's canvas and audio calls (AGORA-1187: stdlib/ext/canvas.nu,
+// audio.nu, audio_out.nu, each over the C runtime's canvas or audio
+// device): numbers in, a number or nothing out. Each is the reads of its
+// numbers and a number the model does not track; nothing of the
+// program's memory is handed to the host (B.summaryTable). Its operand
+// count; -1: none of them.
+@ __host_num s f → i {
+    ? | | | | | ( __eq f `canvas_should_close` ) ( __eq f `canvas_close` ) ( __eq f `canvas_mouse_x` )
+    ( __eq f `canvas_mouse_y` ) ( __eq f `canvas_mouse_btn` ) ( __eq f `audio_level` ) { ^ 0 } {}
+    ? | | | | ( __eq f `audio_bin_count` ) ( __eq f `audio_peak_bin` ) ( __eq f `audio_centroid` )
+    ( __eq f `audio_sample_rate` ) ( __eq f `audio_ready` ) { ^ 0 } {}
+    ? | | | ( __eq f `canvas_sleep` ) ( __eq f `audio_bin` ) ( __eq f `audio_freq_of` ) ( __eq f `audio_is_silent` ) { ^ 1 } {}
+    ? ( __eq f `audio_out_open` ) { ^ 2 } {}
+    ^ -1
+}
+
+// A framebuffer or a block of samples handed to the host for the call
+// alone (canvas_present, audio_out_push): the Vec's length read, checked
+// live, as a text written out is; the host keeps nothing.
+@ __host_vec_read s f → b {
+    ^ | ( __eq f `canvas_present` ) ( __eq f `audio_out_push` )
+}
+
 // Two texts compared or searched: a number answered.
 @ __rt_text_cmp s f → b {
     ^ | | | | ( __eq f `nurl_str_eq` ) ( __eq f `nurl_str_cmp` ) ( __eq f `nurl_str_starts` ) ( __eq f `nurl_str_ends` ) ( __eq f `nurl_str_find` )
@@ -3254,7 +3707,7 @@ $ `coreir.nu`
         : String o \ ( __operand0 m t ( __opw m t r off 3 n 0 ) )
         ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns y ) ) ( string_data o ) rest ) )
     } {}
-    ? & & ( __rt_text_out f ) == n 1 == x ( __nil ) {
+    ? & & | ( __rt_text_out f ) ( __host_vec_read f ) == n 1 == x ( __nil ) {
         // it reads its argument: the read checked live
         ? ( __isc ( __opw m t r off 3 n 0 ) ) { ^ @ !String String { T ( string_from rest ) } } {}
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
@@ -3324,6 +3777,39 @@ $ `coreir.nu`
         // the runtime's counters: a number the model does not track
         ? == x ( __nil ) { ^ ( __ok ( string_from rest ) ) } {}
         ^ ( __ok ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest ) )
+    } {}
+    ? | == n ( __host_num f ) & ( __eq f `canvas_open` ) == n 2 {
+        // (AGORA-1187) a host call: the reads of its numbers, in order, then
+        // a number the model does not track; canvas_open's a fresh Vec of
+        // numbers (A2.NewEls: any), after a panic it may make first (the
+        // window not opened: nothing changed yet)
+        : b op ( __eq f `canvas_open` )
+        ? op { = x ( __xf t x ) } {}
+        : ( Vec String ) ys ( vec_new [String] )
+        : ( Vec String ) es ( vec_new [String] )
+        : ~ i j 0
+        ~ < j n {
+            : s o ( __opw m t r off 3 n j )
+            ? ! ( __isc o ) {
+                : i y ( __fresh t )
+                : String e \ ( __operand0 m t o )
+                ( vec_push [String] ys ( __ns y ) )
+                ( vec_push [String] es e )
+            } {}
+            = j + j 1
+        }
+        : ~ String st ( string_new )
+        ? op {
+            = st ( __f2 `(.seq (.ite .any .skip .panic) (.letv % (.new .int) %))` ( string_data ( __ns x ) ) rest )
+        } {
+            = st ? == x ( __nil ) ( string_from rest ) ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest )
+        }
+        : ~ i k - ( vec_len [String] ys ) 1
+        ~ >= k 0 {
+            = st ( __f3 `(.letv % (.expr %) %)` ( string_data ( vec_at [String] ys k ) ) ( string_data ( vec_at [String] es k ) ) ( string_data st ) )
+            = k - k 1
+        }
+        ^ ( __ok st )
     } {}
     ? & ( __eq f `nurl_str_int` ) == n 1 {
         // a number's digits: a fresh string, the number read first
@@ -4218,6 +4704,8 @@ $ `coreir.nu`
 //                        1 a call through a closure, 2 another value)
 //  16 SPLIT x2           the rest made: a cursor's own value bound over it
 //                        (__split_ok; t.ren_* maps the cursor to x2 there)
+//  18 MN li j b ti ei k nv mv  (AGORA-1187) arm k of a data enum's match
+//                        made (t.mch[ei] holds its walk order)
 @ __fr_n i k → i {
     ? | == k 2 == k 3 { ^ 0 } {}
     ? == k 16 { ^ 1 } {}
@@ -4227,6 +4715,7 @@ $ `coreir.nu`
     ? == k 11 { ^ 5 } {}
     ? | == k 5 == k 8 { ^ 6 } {}
     ? == k 10 { ^ 7 } {}
+    ? == k 18 { ^ 8 } {}
     ^ 8
 }
 
@@ -4436,6 +4925,11 @@ $ `coreir.nu`
         : ( Vec i ) arm_b ( vec_new [i] )
         : ~ i j + a 1
         ~ & < j b ( __eq ( __ls_word m p ls j b 0 ) `arm` ) {
+            // (AGORA-1187) an arm of one pattern word alone: nurlc writes
+            // ` ?` after it where a guard or a literal payload also decides
+            // the arm, which the core IR does not show as a branch, and an
+            // or-pattern as more words (C.Elab's parseOpen / parseLine)
+            ? > ( __lnw m p ( vec_at [i] ls j ) ) 2 { ^ @ !b String { F ( __u m p `a match arm with a guard, a literal pattern or more than one pattern` ) } } {}
             : i k ( __block_of m p ls + j 1 b )
             : s an ( __ls_word m p ls j b 1 )
             : ~ i q 0
@@ -4452,6 +4946,72 @@ $ `coreir.nu`
             = j k
         }
         : i na ( vec_len [String] arms )
+        // (AGORA-1187) a data enum's match: a test of the tag down the chain
+        // of its sums (`__dmatch`, frame 18)
+        : i mcv ? ( __vref h1 ) ( __pint_from h1 1 ) -1
+        : i mdk ? >= mcv 0 ( __denum m ( __vtyd m p mcv `` ) ) -1
+        ? >= mdk 0 {
+            : i nv ( __dv_n m mdk )
+            // each variant's arm (its index in `arms`, -1 for none); the default
+            : ( Vec i ) va ( vec_new [i] )
+            : ~ i q 0
+            ~ < q nv { ( vec_push [i] va -1 ) = q + q 1 }
+            : ~ i da -1
+            = q 0
+            ~ < q na {
+                : s an ( string_data ( vec_at [String] arms q ) )
+                ? ( __eq an `_` ) { = da q } {
+                    : i vx ( __dv_ix m mdk an )
+                    ? < vx 0 { ^ @ !b String { F ( __u m p ( string_data ( __f1 `a match arm % of no variant` an ) ) ) } } {}
+                    ( vec_put [i] va vx q )
+                }
+                = q + q 1
+            }
+            // (`_` is nurlc's "everything not matched above": an arm after
+            // it is one nurlc gives no meaning; C.Elab's goDmatch)
+            ? & >= da 0 != da - na 1 { ^ @ !b String { F ( __u m p `a match arm after its _ arm` ) } } {}
+            : ~ b missing F
+            = q 0
+            ~ < q nv { ? < ( vec_at [i] va q ) 0 { = missing T } {} = q + q 1 }
+            ? & missing < da 0 { ^ @ !b String { F ( __u m p `a match with no arm for a variant` ) } } {}
+            ( __need m p r0 2 )
+            : i mv \ ( __pvar m t h1 )
+            // the chain's variables v1 … v(n-2), the flag of the default, the
+            // count of arms walked, then each (variant, its arm's lines)
+            : ( Vec i ) ent ( vec_new [i] )
+            ( vec_push [i] ent mcv )
+            = q 1
+            ~ < q - nv 1 { ( vec_push [i] ent ( __fresh t ) ) = q + q 1 }
+            ( vec_push [i] ent ? missing ( __fresh t ) -1 )
+            ( vec_push [i] ent 0 )
+            : ~ i no 0
+            = q 0
+            ~ < q nv {
+                : i ai ( vec_at [i] va q )
+                ? >= ai 0 {
+                    ( vec_push [i] ent q ) ( vec_push [i] ent ( vec_at [i] arm_a ai ) ) ( vec_push [i] ent ( vec_at [i] arm_b ai ) )
+                    = no + no 1
+                } {}
+                = q + q 1
+            }
+            ? missing {
+                ( vec_push [i] ent -1 ) ( vec_push [i] ent ( vec_at [i] arm_a da ) ) ( vec_push [i] ent ( vec_at [i] arm_b da ) )
+                = no + no 1
+            } {}
+            ( vec_put [i] ent nv no )
+            // (past the arms: the variant whose arm is being walked, the
+            // first's here, -1 for the default; a payload is read only in
+            // its own variant's arm)
+            ( vec_push [i] ent ? > no 0 ( vec_at [i] ent + nv 1 ) -1 )
+            : i ea ( vec_at [i] ent + nv 2 )
+            : i eb ( vec_at [i] ent + nv 3 )
+            ( vec_push [( Vec i )] . t mch ent )
+            : i ei - ( vec_len [( Vec i )] . t mch ) 1
+            ( vec_push [i] . r fr li ) ( vec_push [i] . r fr j ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti )
+            ( vec_push [i] . r fr ei ) ( vec_push [i] . r fr 0 ) ( vec_push [i] . r fr nv ) ( vec_push [i] . r fr mv ) ( vec_push [i] . r fr 18 )
+            ( __rcall r li ea eb 1 )
+            ^ @ !b String { T T }
+        } {}
         ? | != na 2 | ! ( __sin arms `T` ) ! ( __sin arms `F` ) {
             // `sorted(arms)`, as Python prints a list of strings
             : ( Vec String ) srt ( vec_new [String] )
@@ -4884,6 +5444,71 @@ $ `coreir.nu`
         ( __rcall r f0 f5 f6 1 )
         ^ @ !b String { T T }
     } {}
+    ? == kind 18 {
+        // (AGORA-1187) MN li j b ti ei k nv mv: arm k of a data enum's
+        // match walked (its arms in variant order, then the default). The
+        // last made, the arms nest in the chain of its sums: variant q's
+        // arm where the tag of v_q says it (`isl`), v(q+1) = getr v_q
+        // lent past it; v0 = mv, the last variant the chain's end. A
+        // variant with no arm of its own sets the flag, and the default
+        // runs after the chain where it is set.
+        : i f2 ( __frf r base 2 )
+        : i f3 ( __frf r base 3 )
+        : i ei ( __frf r base 4 )
+        : i k ( __frf r base 5 )
+        : i nv ( __frf r base 6 )
+        : i mv ( __frf r base 7 )
+        : b _t ( vec_truncate [i] . r fr base )
+        : ( Vec i ) ent ( vec_at [( Vec i )] . t mch ei )
+        : i no ( vec_at [i] ent nv )
+        ? < + k 1 no {
+            : i o + + nv 1 * 3 + k 1
+            : i oa ( vec_at [i] ent + o 1 )
+            : i ob ( vec_at [i] ent + o 2 )
+            // (the next arm's variant is the one being walked)
+            : ( Vec i ) e2 ( vec_clone [i] ent )
+            ( vec_put [i] e2 + + nv 1 * 3 no ( vec_at [i] ent o ) )
+            : b _u ( vec_set [( Vec i )] . t mch ei e2 )
+            ( vec_push [i] . r fr f0 ) ( vec_push [i] . r fr f1 ) ( vec_push [i] . r fr f2 ) ( vec_push [i] . r fr f3 )
+            ( vec_push [i] . r fr ei ) ( vec_push [i] . r fr + k 1 ) ( vec_push [i] . r fr nv ) ( vec_push [i] . r fr mv ) ( vec_push [i] . r fr 18 )
+            ( __rcall r f0 oa ob 1 )
+            ^ @ !b String { T T }
+        } {}
+        : ( Vec String ) got ( vec_new [String] )
+        : ~ i q 0
+        ~ < q no { ( vec_push [String] got ( string_new ) ) = q + q 1 }
+        = q - no 1
+        ~ >= q 0 { ( vec_put [String] got q ( __rpop r ) ) = q - q 1 }
+        : i fl ( vec_at [i] ent - nv 1 )
+        : ( Vec String ) lv ( vec_new [String] )
+        = q 0
+        ~ < q nv {
+            ( vec_push [String] lv ( __f1 `(.assign % (.expr (.lit 1)))` ( string_data ( __ns fl ) ) ) )
+            = q + q 1
+        }
+        = q 0
+        ~ < q no {
+            : i vq ( vec_at [i] ent + + nv 1 * 3 q )
+            ? >= vq 0 { ( vec_put [String] lv vq ( string_clone ( vec_at [String] got q ) ) ) } {}
+            = q + q 1
+        }
+        : ~ String tm ( __f3 `(.ite (.isl %) % %)` ( string_data ( __ns ? == nv 2 mv ( vec_at [i] ent - nv 2 ) ) ) ( string_data ( vec_at [String] lv - nv 2 ) ) ( string_data ( vec_at [String] lv - nv 1 ) ) )
+        = q - nv 3
+        ~ >= q 0 {
+            : i vq ? == q 0 mv ( vec_at [i] ent q )
+            : String inner ( __f3 `(.letv % (.getr %) %)` ( string_data ( __ns ( vec_at [i] ent + q 1 ) ) ) ( string_data ( __ns vq ) ) ( string_data tm ) )
+            = tm ( __f3 `(.ite (.isl %) % %)` ( string_data ( __ns vq ) ) ( string_data ( vec_at [String] lv q ) ) ( string_data inner ) )
+            = q - q 1
+        }
+        ? >= fl 0 {
+            = tm ( __f4 `(.letv % (.expr (.lit 0)) (.seq % (.ite (.var %) % .skip)))` ( string_data ( __ns fl ) ) ( string_data tm ) ( string_data ( __ns fl ) ) ( string_data ( vec_at [String] got - no 1 ) ) )
+        } {}
+        : ?( Vec i ) _pm ( vec_pop [( Vec i )] . t mch )
+        ( vec_push [String] . r sv tm )
+        ( vec_push [i] . r fr 2 )
+        ( __rcall r f0 + f1 1 f2 f3 )
+        ^ @ !b String { T T }
+    } {}
     ? == kind 11 {
         // M2 li j b ti mv
         : i f2 ( __frf r base 2 )
@@ -4988,6 +5613,23 @@ $ `coreir.nu`
     : ( Vec i ) caps ( vec_clone [i] . t caps )
     : i n ( vec_len [i] caps )
     ? == n 0 { ^ @ !String String { T ( string_from inner ) } } {}
+    // (the environment is lent, `Implements`'s `inp`: a code that changes a
+    // capture it holds in place, or gives it a new value, changes what it
+    // takes lent, which the checker refuses, so it is not translated. A
+    // run-once closure's capture is taken out of an environment handed
+    // over, and is its own.)
+    ? ! ( vec_at [b] . m takec . t p ) {
+        : ~ i j 0
+        ~ < j n {
+            : i k ( vec_at [i] caps j )
+            ? | ( __changes m . t p k ) ( __replaces m . t p k ) {
+                : i k0 ( __vix m . t p k )
+                : s cn ( string_data . ( vec_at [CoreVar] . ( vec_at [CoreFn] . . m ir fns ( __cf m . t p ) ) vars k0 ) name )
+                ^ @ !String String { F ( __u m . t p ( string_data ( __f1 `a closure that changes % (a capture its environment holds)` cn ) ) ) }
+            } {}
+            = j + j 1
+        }
+    } {}
     // AGORA-1054: a run-once closure's capture is taken out of its
     // environment (`take`, which panics where it was taken already)
     ? & == n 1 ( vec_at [b] . m takec . t p ) {
@@ -5136,6 +5778,9 @@ $ `coreir.nu`
     = . t views ( vec_new [i] )
     = . t lh ( __lent_holds m p )
     = . t lends ( vec_new [String] )
+    // (no match entry of an earlier function's, one a failed translation
+    // left open, is read as this one's)
+    = . t mch ( vec_new [( Vec i )] )
     = . t depth 0
     : ( Vec i ) ids ( __ids_sorted m p )
     : i nids ( vec_len [i] ids )
@@ -5268,7 +5913,31 @@ $ `coreir.nu`
         ^ @ !v String { F ( __u m p `a result owned or lent per call` ) }
     } {}
     : b bor ( __borrowed m name )
-    ? & & ( __shas m name `ret_alias` ) ! bor . t res_own {
+    // (AGORA-1193) a slice handed back that nurlc marks lent (`retlend`,
+    // `lkind`: slice_of_str's view of its text) or pointing into
+    // parameters (`retptr`, each a parameter's index: string_bytes's view
+    // of its String's buffer): a borrow of all of them, as a result
+    // aliasing one (`ret_alias`). A `retptr` word that names no parameter
+    // is refused; a slice handed back marked neither way stays owned, which
+    // no checked body has (FnOK: an owned result is a Vec's). C.Elab's
+    // `lentSig` is the same rule.
+    : b sres ( __sw ( string_data . t res_ty ) `(.slice` )
+    : ~ b rp F
+    ? sres {
+        = j 0
+        ~ < j np {
+            ? ( __sum_has_word m name `retptr` j ) { = rp T } {}
+            = j + j 1
+        }
+    } {}
+    // (every `retptr` word of a slice handed back names a parameter: one
+    // past them is refused, whatever the other words name)
+    ? & & sres ( __shas m name `retptr` ) ! ( __sum_words_below m name `retptr` np ) {
+        ^ @ !v String { F ( __u m p `a slice handed back pointing into no parameter` ) }
+    } {}
+    : b lslice & sres ( __shas m name `retlend` )
+    : b vialk | ( __shas m name `ret_alias` ) lslice
+    ? & & | vialk rp ! bor . t res_own {
         // (AGORA-1105) a result that hands back a parameter, or a part of
         // one, on every call (`lkind`, a digit per parameter: 0 never, 1
         // the argument itself, 2 possibly a part of it; `retdyn` refused
@@ -5277,16 +5946,22 @@ $ `coreir.nu`
         : s lk ( __sval m name `lkind` `` )
         // (closure code: its interface's result is owned, and `lkind` counts
         // the code's parameters, environment included or not: not translated)
-        ? | | == 0 ( nurl_str_len lk ) ! ( __shas m name `retlend` ) . t closure {
+        ? | . t closure & vialk | == 0 ( nurl_str_len lk ) ! ( __shas m name `retlend` ) {
+            ? | lslice rp { ^ @ !v String { F ( __u m p `a lent slice handed back` ) } } {}
             ^ @ !v String { F ( __u m p ( string_data ( __f1 `a result aliasing parameter %` ( __sval m name `ret_alias` `` ) ) ) ) }
         } {}
         = . t res_own F
         : ( Slice u ) lt ( slice_of_str lk )
         : i nlk ( slice_len [u] lt )
         = j 0
-        ~ & < j nlk < j np {
-            : i c ( slice_byte lt j )
-            ? & >= c 49 <= c 57 {
+        ~ < j np {
+            : ~ b lent F
+            ? & vialk < j nlk {
+                : i c ( slice_byte lt j )
+                ? & >= c 49 <= c 57 { = lent T } {}
+            } {}
+            ? & sres ( __sum_has_word m name `retptr` j ) { = lent T } {}
+            ? lent {
                 ( vec_push [String] . t lends ( __f1 `(%, .view)` ( string_data ( __ns j ) ) ) )
                 ( vec_push [String] . t lends ( __f1 `(%, .self)` ( string_data ( __ns j ) ) ) )
             } {}
@@ -5335,10 +6010,82 @@ $ `coreir.nu`
     ^ @ !v String { T }
 }
 
+// (AGORA-1187) Is every payload read (`let k payload vY …`) one its arm
+// has named `vY` nowhere before, in a statement other than a payload read,
+// and no loop of the arm holds? nurlc binds an arm's payloads first, then
+// runs its body; a statement between the tag test and the read that writes
+// the matched value (an `assign`, an `inout` argument, a `drop`) would leave
+// the projection reading another variant, as one a loop runs again after a
+// write. A read so placed is refused (C.Elab's `payloadFresh`). The blocks
+// open, innermost last: the matched variable of a `match`, -2 for a loop, -1
+// for another block; and whether the arm walked so far named it.
+@ __payload_fresh TlMod m i p → !v String {
+    : i nl ( __nl m p )
+    : ( Vec i ) kind ( vec_new [i] )
+    : ( Vec b ) touched ( vec_new [b] )
+    : ~ i l 0
+    ~ < l nl {
+        : s w ( __wd m p l 0 )
+        : i nw ( __nw m p l )
+        ? ( __opener w ) {
+            : ~ i y -1
+            ? | ( __eq w `loop` ) ( __eq w `foreach` ) { = y -2 } {}
+            ? & & ( __eq w `match` ) > nw 1 ( __vref ( __wd m p l 1 ) ) { = y ( __pint_from ( __wd m p l 1 ) 1 ) } {}
+            ( vec_push [i] kind y )
+            ( vec_push [b] touched F )
+        } {
+            ? ( __eq w `end` ) {
+                : ?i _a ( vec_pop [i] kind )
+                : ?b _b ( vec_pop [b] touched )
+            } {
+                ? ( __eq w `arm` ) {
+                    : i d ( vec_len [i] kind )
+                    ? > d 0 { : b _s ( vec_set [b] touched - d 1 F ) } {}
+                } {
+                    ? | | | | ( __eq w `let` ) ( __eq w `assign` ) ( __eq w `eval` ) ( __eq w `drop` ) ( __eq w `ret` ) {
+                        : b pay & & ( __eq w `let` ) > nw 3 & ( __eq ( __wd m p l 2 ) `payload` ) ( __vref ( __wd m p l 3 ) )
+                        ? pay {
+                            : i y ( __pint_from ( __wd m p l 3 ) 1 )
+                            : ~ i q - ( vec_len [i] kind ) 1
+                            : ~ b loop F
+                            ~ & >= q 0 != ( vec_at [i] kind q ) y {
+                                ? == ( vec_at [i] kind q ) -2 { = loop T } {}
+                                = q - q 1
+                            }
+                            ? & >= q 0 | loop ( vec_at [b] touched q ) {
+                                ^ @ !v String { F ( __u m p `a payload read after its arm named the matched value, or in a loop of the arm` ) }
+                            } {}
+                        } {
+                            : ~ i j 1
+                            ~ < j nw {
+                                : s a ( __wd m p l j )
+                                : i sl ( nurl_str_find a `/` )
+                                : String base ? < sl 0 ( string_from a ) ( __sl a 0 sl )
+                                : ~ i q 0
+                                ~ < q ( vec_len [i] kind ) {
+                                    : i y ( vec_at [i] kind q )
+                                    // (named by its number, as __vref and
+                                    // __pint_from read it: `v00` is `v0`)
+                                    ? & & & >= y 0 ( __sw ( string_data base ) `v` ) ( __isdig_from ( string_data base ) 1 ) == ( __pint_from ( string_data base ) 1 ) y { : b _t ( vec_set [b] touched q T ) } {}
+                                    = q + q 1
+                                }
+                                = j + j 1
+                            }
+                        }
+                    } {}
+                }
+            }
+        }
+        = l + l 1
+    }
+    ^ @ !v String { T }
+}
+
 // Fn.__init__: the function's variables, A2's numbering of them, its
 // result and what it lends.
 @ __fn_init TlMod m inout TlSt t i p → !v String {
-    ^ ( __fn_sig_init m t p T )
+    \ ( __fn_sig_init m t p T )
+    ^ ( __payload_fresh m p )
 }
 
 // mode: parameter `i`'s A2 mode: `sink`, `inout`, a handle the function
@@ -6193,6 +6940,7 @@ $ `coreir.nu`
     ? | | | | ( __sw f `slice_from_vec__` ) ( __sw f `slice_len__` ) ( __sw f `chan_new__` )
     ( __sw f `Channel_share__` ) ( __sw f `chan_send__` ) { ^ T } {}
     ? | | ( __sw f `chan_recv__` ) ( __sw f `chan_try_recv__` ) ( __sw f `chan_close__` ) { ^ T } {}
+    ? | | >= ( __host_num f ) 0 ( __host_vec_read f ) ( __eq f `canvas_open` ) { ^ T } {}
     ^ | ( __eq f `thread_join` ) ( __eq f `slice_byte` )
 }
 
@@ -6282,7 +7030,26 @@ $ `coreir.nu`
         = sj + sj 1
     }
     \ ( __fn_sig_init m t p F )
+    // (AGORA-1187) a result that views what the function was handed: a
+    // slice handed back as owned no checked body has (a caller would keep a
+    // view with no lender behind it), and raw text lent from a view an
+    // argument holds is left to a body the translation checks; the stub
+    // assumes neither (C.Elab's fnStubElab: `.slice`, `borrowedB`). A slice
+    // nurlc marks lent (AGORA-1193: `retlend`, `lkind`) is a borrow of the
+    // parameters it names (__fn_sig_init), as a result aliasing one is.
+    ? & ( __sw ( string_data . t res_ty ) `(.slice` ) | . t res_own ( __borrowed m snm ) {
+        ^ @ !String String { F ( __u m p `stub: a result that views what the function was handed` ) }
+    } {}
     : String params \ ( __fn_params m t )
+    // (AGORA-1187) a library function that can be handed a closure: its body
+    // calls it, the closure's interface, which a stub, its statements left
+    // out, does not name. No real body would then complete the stub
+    // (`C.Completes` asks the same calls), and the conditional certificate
+    // would say nothing of the callback. Left out, as C.Elab's `fnStubElab`
+    // leaves it (`tyHoldsClo`).
+    ? & ( __sw ( __file m p ) `stdlib/` ) ( __has ( string_data params ) `(.fn ` ) {
+        ^ @ !String String { F ( __u m p `stub: a library function handed a closure` ) }
+    } {}
     : String lends ( __fn_lends t )
     : s own ? . t res_own `true` `false`
     : ( Vec i ) callees ( vec_new [i] )
@@ -6344,6 +7111,18 @@ $ `coreir.nu`
         } {}
         = l + l 1
     }
+    // (AGORA-1187) a library function taken in as a stub: its statements
+    // are left out, so what it changes is read off its summary, as a call
+    // of it is classed (`__stub_rv`): through a borrow unless its body was
+    // summarised whole and changes, reallocates, drops and takes `inout`
+    // nothing
+    ? ( __sw ( __file m p ) `stdlib/` ) {
+        : s ln ( __name m p )
+        : i si ( core_sum_index . m ir ln )
+        = has_thru ! & & >= si 0 ( __eq ( __sval m ln `body_done` `` ) `1` )
+        & ! ( __shas m ln `mutates` ) & ! ( __shas m ln `reallocs` )
+        & ! ( __shas m ln `ireallocs` ) & ! ( __shas m ln `drops` ) ! ( __shas m ln `inout` )
+    } {}
     : ~ String s ? has_thru ( string_from `(.edit true 0 (.trunc (.lit 0)))` ) ( string_from `.skip` )
     : ~ i q - ( vec_len [i] callees ) 1
     ~ >= q 0 {
@@ -6386,6 +7165,13 @@ $ `coreir.nu`
     ^ ( __ok ( __f3 `%    outHolds := [%], body := %, nvars := 0 }` ( string_data a ) ( string_data oh ) ( string_data body ) ) )
 }
 
+// __fn_lean_safe, but a library function taken in (AGORA-1187) is never
+// translated: it is assumed, by a stub made from its signature and summary.
+@ __fn_lean_lib TlMod m inout TlSt t i p → !String String {
+    ? ( __sw ( __file m p ) `stdlib/` ) { ^ @ !String String { F ( __f1 `%: a library function, assumed` ( __name m p ) ) } } {}
+    ^ ( __fn_lean_safe m t p )
+}
+
 // One function's term (`__fn_init`, then `__lean`), or why not.
 @ __fn_lean TlMod m inout TlSt t i p → !String String {
     \ ( __fn_init m t p )
@@ -6411,17 +7197,116 @@ $ `coreir.nu`
 // another's fields copies the whole core IR, which took a quarter of a
 // large program's translation and two more copies of the IR in memory
 // (AGORA-1049).
-@ __mod_base CoreIR ir → TlMod {
+@ __mod_base CoreIR ir → TlMod { ^ ( __mod_base_x ir ( map_new [String i] ) F ) }
+
+// Function `fn` with its statements left out: its header and variables.
+@ __fn_header CoreFn fn → CoreFn {
+    ^ @ CoreFn { ( string_clone . fn name ) ( string_clone . fn ret ) . fn np . fn line ( string_clone . fn file ) . fn flags ( string_clone . fn template )
+        ( vec_clone [CoreVar] . fn vars ) ( vec_clone [i] . fn vids ) ( vec_clone [i] . fn vrec ) ( vec_new [String] ) ( __vec1 0 ) ( vec_new [String] ) ( __vec1 0 ) }
+}
+
+@ __vec1 i x → ( Vec i ) {
+    : ( Vec i ) v ( vec_new [i] )
+    ( vec_push [i] v x )
+    ^ v
+}
+
+// (AGORA-1187) The library functions the program's own functions call
+// (`call f`, a word of a statement) that the program takes in as assumed
+// stubs: of the standard library's file, named like no library call the
+// translation lowers (`__lib_call_name`) and no destructor, and not in
+// `excl` (those whose stub cannot be built). One flag a function.
+@ __lib_stubs CoreIR ir ( HashMap String i ) excl → ( Vec b ) {
+    : i nall ( vec_len [CoreFn] . ir fns )
+    : ( Vec b ) take ( vec_new [b] )
+    : ( HashMap String i ) lib ( map_new [String i] )
+    : ( HashMap String i ) own ( map_new [String i] )
+    : ~ i k 0
+    ~ < k nall {
+        : CoreFn fn ( vec_at [CoreFn] . ir fns k )
+        ( vec_push [b] take F )
+        : s nm ( string_data . fn name )
+        ? ! ( __sw ( string_data . fn file ) `stdlib/` ) { ( __mset own nm k ) } {}
+        ? & & & ( __sw ( string_data . fn file ) `stdlib/` ) ! ( __lib_call_name nm ) ! ( __sw nm `drop__` ) < ( __mget excl nm ) 0 {
+            ? < ( __mget lib nm ) 0 { ( __mset lib nm k ) } {}
+        } {}
+        = k + k 1
+    }
+    = k 0
+    ~ < k nall {
+        : CoreFn fn ( vec_at [CoreFn] . ir fns k )
+        ? ! ( __sw ( string_data . fn file ) `stdlib/` ) {
+            : i nl - ( vec_len [i] . fn wstart ) 1
+            : ~ i l 0
+            ~ < l nl {
+                : i nw ( core_nwords fn l )
+                : ~ i j 0
+                ~ < + j 1 nw {
+                    ? ( __eq ( core_word fn l j ) `call` ) {
+                        : i g ( __mget lib ( core_word fn l + j 1 ) )
+                        ? >= g 0 { : b _t ( vec_set [b] take g T ) } {}
+                        = j + j 2
+                    } { = j + j 1 }
+                }
+                = l + l 1
+            }
+        } {}
+        = k + k 1
+    }
+    // (AGORA-1187) a taken function whose own body calls a function of the
+    // program (one of its own, or a library function taken here, itself
+    // included): its stub, its statements left out, names no callee, so no
+    // real body would complete it (`C.Completes` asks the same calls). Left
+    // out, as C.Elab's `progOfS` leaves it out; a call of it is refused as
+    // before. Decided against the set taken above, then applied.
+    : ( Vec i ) drop ( vec_new [i] )
+    = k 0
+    ~ < k nall {
+        ? ( vec_at [b] take k ) {
+            : CoreFn fn ( vec_at [CoreFn] . ir fns k )
+            : i nl - ( vec_len [i] . fn wstart ) 1
+            : ~ i l 0
+            : ~ b hit F
+            ~ & < l nl ! hit {
+                : i nw ( core_nwords fn l )
+                : ~ i j 0
+                ~ & < + j 1 nw ! hit {
+                    ? ( __eq ( core_word fn l j ) `call` ) {
+                        : s cn ( core_word fn l + j 1 )
+                        : i g ( __mget lib cn )
+                        ? | >= ( __mget own cn ) 0 & >= g 0 ( vec_at [b] take g ) { = hit T } {}
+                        = j + j 2
+                    } { = j + j 1 }
+                }
+                = l + l 1
+            }
+            ? hit { ( vec_push [i] drop k ) } {}
+        } {}
+        = k + k 1
+    }
+    : i nd ( vec_len [i] drop )
+    = k 0
+    ~ < k nd { : b _d ( vec_set [b] take ( vec_at [i] drop k ) F ) = k + k 1 }
+    ^ take
+}
+
+// The module of core IR `ir`, with the library functions `__lib_stubs`
+// takes (`lib`) as functions of the program whose statements are left out:
+// each is assumed, by a stub made from its header, its variables and its
+// summary alone.
+@ __mod_base_x CoreIR ir ( HashMap String i ) excl b lib → TlMod {
     : ( Vec i ) prog ( vec_new [i] )
     : ( HashMap String i ) names ( map_new [String i] )
     : ( HashMap String i ) dtor ( map_new [String i] )
     : i nall ( vec_len [CoreFn] . ir fns )
+    : ( Vec b ) take ? lib ( __lib_stubs ir excl ) ( vec_new [b] )
     : ~ i k 0
     ~ < k nall {
         : CoreFn fn ( vec_at [CoreFn] . ir fns k )
+        : b tk & lib ( vec_at [b] take k )
         // a library function: its file starts with `stdlib/` (caps.nu's
         // `__cp_is_lib` is the same rule: N.cap's indices are these)
-        ? ! ( __sw ( string_data . fn file ) `stdlib/` ) {
+        ? | tk ! ( __sw ( string_data . fn file ) `stdlib/` ) {
             ( __mset names ( string_data . fn name ) ( vec_len [i] prog ) )
             ( vec_push [i] prog k )
             // a `% Drop` of the program's own: it runs at the end of every
@@ -6433,6 +7318,18 @@ $ `coreir.nu`
         } {}
         = k + k 1
     }
+    // (AGORA-1187) a library function taken in: its statements left out,
+    // what C.Elab reads of it
+    ? lib {
+        = k 0
+        ~ < k nall {
+            ? ( vec_at [b] take k ) {
+                : CoreFn sf ( __fn_header ( vec_at [CoreFn] . ir fns k ) )
+                : b _s ( vec_set [CoreFn] . ir fns k sf )
+            } {}
+            = k + k 1
+        }
+    } {}
     : i nty ( vec_len [CoreTy] . ir tys )
     = k 0
     ~ < k nty {
@@ -6478,7 +7375,7 @@ $ `coreir.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     ^ @ TlSt { ( vec_new [String] ) ( vec_len [i] . mm prog ) ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) }
 }
 
 // (AGORA-1127) Program function `p`'s variables as its term in Program.lean
@@ -6554,6 +7451,69 @@ $ `coreir.nu`
 // core IR name; -1 for none (a function of the standard library).
 @ tolean_prog_ix TlMod m s name → i { ^ ( __mget . m names name ) }
 
+// (AGORA-1187) The module a translation of core IR `text` settles on, from
+// `mm`, its base (`__mod_base_x` with no exclusion): a conditional one
+// (`all`) takes in the library functions the program's own call, each
+// assumed by a stub; one whose stub cannot be built (its signature is
+// outside the translation) is left out, so a call of it is refused as
+// before, and the module is made again without it, and probed again, until
+// none more is left out. The numbering is A2's
+// `Prog`: Drops.lean's slot maps read it (`tolean_mod_settled`), so it is
+// made here alone. T when `mm` is left filled (`__mod_fill`).
+@ __mod_settle s text b all inout TlMod mm → !b String {
+    ? ! all { ^ @ !b String { T F } } {}
+    : ( HashMap String i ) excl ( map_new [String i] )
+    // (each module made again is probed in turn: a library function it
+    // takes in that the one before left out, as calling one this leaves
+    // out, is probed over the program it joins, until none more is left
+    // out; C.Elab's `settleExcl`)
+    : ~ b go T
+    ~ go {
+        ( __mod_fill mm )
+        : ~ TlSt ts ( __st_new mm )
+        : ( Vec TlStub ) sstubs ( vec_new [TlStub] )
+        : ~ i ne 0
+        : ~ i q 0
+        ~ < q ( vec_len [i] . mm prog ) {
+            ? ( __sw ( __file mm q ) `stdlib/` ) {
+                // (a probe that fails leaves no type expansion behind for the
+                // next: its stacks back where they were, as the translation's
+                // own loop restores them)
+                : i nclo0 ( vec_len [String] . ts clo_list )
+                : i nexp0 ( vec_len [String] . ts expanding )
+                : i nrv0 ( vec_len [b] . ts rvhit )
+                ?? ( __fn_stub mm ts q `a library function, assumed` sstubs ) {
+                    T _l → {}
+                    F _e → {
+                        : b _a ( vec_truncate [String] . ts clo_list nclo0 )
+                        : b _b ( vec_truncate [String] . ts expanding nexp0 )
+                        : b _c ( vec_truncate [b] . ts rvhit nrv0 )
+                        = . ts mch ( vec_new [( Vec i )] )
+                        ( __mset excl ( __name mm q ) 1 ) = ne + ne 1
+                    }
+                }
+            } {}
+            = q + q 1
+        }
+        ? > ne 0 {
+            : CoreIR ir2 \ ( core_read_strict text )
+            = mm ( __mod_base_x ir2 excl all )
+        } { = go F }
+    }
+    ^ @ !b String { T T }
+}
+
+// The module of core IR `text` numbered as certify's translation numbers
+// it (`tolean_translate_fns`: the library functions the program's own call
+// taken in), so a function's index is its `def fn<p>` in Program.lean;
+// `filled` says whether it is filled (`tolean_fill`).
+@ tolean_mod_settled s text inout b filled → !TlMod String {
+    : CoreIR ir \ ( core_read_strict text )
+    : ~ TlMod m ( __mod_base_x ir ( map_new [String i] ) T )
+    = filled \ ( __mod_settle text T m )
+    ^ @ !TlMod String { T m }
+}
+
 // The Lean file of the program in core IR `text` (the prototype's `emit`), or
 // why it is not translated; each of its own functions not translated goes
 // into `miss`, and `cur` holds the name of the function being translated.
@@ -6586,7 +7546,13 @@ $ `coreir.nu`
     //   destructor the translation does not see (`d`).
     // The standard library's functions are A2's constructs (`intrinsic`),
     // not bodies to check: their code is phase B's.
-    : ~ TlMod mm ( __mod_base ir )
+    // (AGORA-1187) a conditional translation (`all`) takes in the library
+    // functions the program's own call, each assumed by a stub; one whose
+    // stub cannot be built (its signature is outside the translation) is
+    // left out, so a call of it is refused as before, and the module is
+    // made again without it
+    : ~ TlMod mm ( __mod_base_x ir ( map_new [String i] ) all )
+    : ~ b filled \ ( __mod_settle text all mm )
     : i nfn ( vec_len [i] . mm prog )
     // A function of the program's own named like a library call (a program
     // that does not import the library's module may define its own
@@ -6605,7 +7571,7 @@ $ `coreir.nu`
     }
     : i main_ix ( __mget . mm names `main` )
     ? < main_ix 0 { ^ @ !String String { F ( string_from `no main` ) } } {}
-    ( __mod_fill mm )
+    ? ! filled { ( __mod_fill mm ) } {}
     : ~ TlSt t ( __st_new mm )
     // (A3: a program that spawns is decided by A3's checker, C.Cert3)
     : ~ String out ( string_from ? . mm threaded `import C.Cert3\nopen A2 C\n\n` `import C.A2Prog\nopen A2 C\n\n` )
@@ -6617,15 +7583,17 @@ $ `coreir.nu`
     ( vec_push [i] reached 1 )
     : ~ i p 0
     : ~ String first ( string_new )
+    : ~ String first_own ( string_new )
     : ~ b failed F
     : ~ b stub_ok all
     : ( Vec i ) assumed ( vec_new [i] )
     ~ & < p nfn | all ! failed {
         : i nclo0 ( vec_len [String] . t clo_list )
         : i nexp0 ( vec_len [String] . t expanding )
+        : i nrv0 ( vec_len [b] . t rvhit )
         ( vec_clear [String] cur )
         ( vec_push [String] cur ( string_from ( __name mm p ) ) )
-        ?? ( __fn_lean_safe mm t p ) {
+        ?? ( __fn_lean_lib mm t p ) {
             T l → {
                 ( string_push_str out `def fn` )
                 ( string_push_int out p )
@@ -6636,12 +7604,18 @@ $ `coreir.nu`
             F e → {
                 : b _a ( vec_truncate [String] . t clo_list nclo0 )
                 : b _b ( vec_truncate [String] . t expanding nexp0 )
+                : b _r ( vec_truncate [b] . t rvhit nrv0 )
+                = . t mch ( vec_new [( Vec i )] )
                 ( vec_push [TlMiss] miss @ TlMiss { ( string_from ( __name mm p ) ) ( string_clone e ) } )
                 ? ! failed {
                     = first ( string_clone e )
                     = failed T
                 } {}
+                // (a library function taken in is assumed by design: the
+                // reason the program is refused for is an own function's)
+                ? & == 0 ( string_len first_own ) ! ( __sw ( __file mm p ) `stdlib/` ) { = first_own ( string_clone e ) } {}
                 ? & stub_ok ! ( string_starts_with e `internal: ` ) {
+                    ( __clo_meet mm t p )
                     ?? ( __fn_stub mm t p ( string_data e ) stubs ) {
                         T sl → {
                             ( string_push_str out `def fn` )
@@ -6654,6 +7628,8 @@ $ `coreir.nu`
                         F _se → {
                             : b _c ( vec_truncate [String] . t clo_list nclo0 )
                             : b _d ( vec_truncate [String] . t expanding nexp0 )
+                            : b _s ( vec_truncate [b] . t rvhit nrv0 )
+                            = . t mch ( vec_new [( Vec i )] )
                             = stub_ok F
                         }
                     }
@@ -6671,6 +7647,7 @@ $ `coreir.nu`
     : b cond & & & failed stub_ok > na 0 < na nfn
     ? & failed ! cond {
         ( vec_clear [TlStub] stubs )
+        ? > ( string_len first_own ) 0 { ^ @ !String String { F first_own } } {}
         ^ @ !String String { F first }
     } {}
     // one interface per closure type: the receiver (the closure, lent),

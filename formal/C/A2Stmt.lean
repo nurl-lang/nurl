@@ -127,6 +127,12 @@ theorem inferRhs2_supported {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {
       · cases h
     · cases h
   | slit n => simp only [inferRhs2] at h; cases h; exact hs
+  | fold y σ =>
+    simp only [inferRhs2] at h; split at h
+    · split at h
+      · cases h; exact supported2_setE (supported2_kill hs _ _ _) (hD y (by simp [Rhs.vars])) _
+      · cases h
+    · cases h
   | _ => simp [inferRhs2] at h
 
 /-- `DbindSafe`, decided over the domain. -/

@@ -174,6 +174,12 @@ theorem covers_evalR {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (hc : Covers m)
       · subst hoy; unfold OwnedAt at hU; rw [hy] at hU; cases hU; exact Or.inr ⟨rfl, hiU⟩
       · exact Or.inl (Or.inl ⟨o', U, ownedAt_set.mpr (Or.inr ⟨hoy, hU⟩), hiU⟩)
     · exact Or.inl (Or.inr hp)
+  | @fold y _ _ hy =>
+    rcases hc i hi with ⟨o', U, hU, hiU⟩ | hp
+    · by_cases hoy : o' = y
+      · subst hoy; unfold OwnedAt at hU; rw [hy] at hU; cases hU; exact Or.inr ⟨rfl, hiU⟩
+      · exact Or.inl (Or.inl ⟨o', U, ownedAt_set.mpr (Or.inr ⟨hoy, hU⟩), hiU⟩)
+    · exact Or.inl (Or.inr hp)
   | @take y t c d es hy =>
     -- Agora #826: the fresh empty `Vec` is `y`'s; what `y` held moves out
     simp only [Mem.set] at hi

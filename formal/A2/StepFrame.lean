@@ -206,6 +206,9 @@ theorem evalR_none {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (he : EvalR m r (
   | @takel y _ hy | @taker y _ hy | @takeS y _ hy =>
     have : x ≠ y := fun e => by subst e; rw [hx] at hy; cases hy
     simp [Mem.set, upd_ne _ _ this, hx]
+  | @fold y _ _ hy =>
+    have : x ≠ y := fun e => by subst e; rw [hx] at hy; cases hy
+    simp [Mem.set, upd_ne _ _ this, hx]
   | _ => exact hx
 
 /-- Source code is inside no run-time scope. -/

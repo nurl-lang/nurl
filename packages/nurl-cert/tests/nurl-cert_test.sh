@@ -144,6 +144,18 @@ while read -r line; do
 done < <(sort "$TMP/progs.txt")
 nprog=$(ls tools/ncore/certify/*.nu | wc -l)
 [ "$(wc -l < "$TMP/progs.txt")" = "$nprog" ] || bad "every certify program reported ($(wc -l < "$TMP/progs.txt") of $nprog)"
+# (AGORA-1187) A program the translator declines on purpose
+# (tools/ncore/elab_parity.sh's EXPECT_EXCEPT): a closure that changes a
+# capture its environment holds is stubbed, so the conditional term decides
+# it. It stays refused, by the verified checker (C.certOK2BA false), and its
+# refusal bundle verifies.
+n=clo_pushes_under_a_view_of_its_capture_refused
+line=$(one "tools/ncore/elab/$n.nu")
+case "$line" in
+    ok*) if grep -q 'C.certOK2BA is false' "$TMP/progs/$n/certify.out"; then ok "$n refused by the conditional term"
+         else bad "$n: refused, but not by C.certOK2BA"; fi ;;
+    *) bad "${line#FAIL }" ;;
+esac
 # Exactly the certify programs in C.Elab's subset (tools/ncore/elab_parity.sh's
 # EXPECT_CERTIFY) get the kernel's term. A program in it that loses its
 # Elab.lean fails here: so does a stale constructor list in claims.nu
@@ -1427,12 +1439,51 @@ for n in pure prints closure unreached thread dtor; do
 done
 ok "the seeded N.cap bundles verify"
 
+# (AGORA-1187) A recursive enum, one holding itself under a `Vec`, is A2's
+# `mus`, its literal folded in: Lean checks the term, not the translation
+# alone. `width` matches the tag down the chain of sums and lends each
+# payload where its arm matched; both functions are proved, and the bundle
+# verifies.
+RT="$TMP/rectree"; rm -rf "$RT"; mkdir -p "$RT"
+cat > "$RT/tree.nu" <<'EOF3'
+$ `stdlib/core/vec.nu`
+
+: | Tree {
+    Leaf i
+    Node ( Vec Tree )
+    Nil
+}
+
+@ width Tree t → i {
+    ^ ?? t {
+        Leaf x → 1
+        Node ks → ( vec_len [Tree] ks )
+        Nil → 0
+    }
+}
+
+@ main → i {
+    : ( Vec Tree ) ks ( vec_new [Tree] )
+    ( vec_push [Tree] ks @ Tree { Leaf 3 } )
+    : Tree t @ Tree { Node ks }
+    ^ - ( width t ) 1
+}
+EOF3
+"$C" certify "$RT/tree.nu" "${CA[@]}" > "$RT/certify.out" 2>&1; rc=$?
+"$C" verify "$RT/tree.cert" --formal "$ROOT/formal" > "$RT/verify.out" 2>&1; vrc=$?
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q '"verdict": "accepted"' "$RT/tree.cert/manifest.json" \
+    && python3 -c 'import json, sys; m = json.load(open(sys.argv[1])); sys.exit(0 if sorted((f["name"], f["status"]) for f in m["coverage"]["functions"]) == [("main", "proved"), ("width", "proved")] else 1)' "$RT/tree.cert/manifest.json" \
+    && grep -q '(.mus ' "$RT/tree.cert/Program.lean" && grep -q '\.fold ' "$RT/tree.cert/Program.lean"; then
+    ok "a recursive enum's term (mus, its literal folded) is checked by Lean: width and main proved, the bundle verifies (AGORA-1187)"
+else bad "a recursive enum's term is checked by Lean (certify rc $rc, verify rc $vrc)"; head -5 "$RT/certify.out" "$RT/verify.out"; fi
+
 # A program that writes a file and one that opens a network connection
 # (AGORA-1038, AGORA-1044): stdlib's file and network calls return a result
 # (`!v IoErr`, `!TcpConn NetErr`), translated as `sum E T` with the error
-# enum an integer. Each helper calling one is assumed (its library callee is
-# not translated), so the bundles are conditional; N.cap names the classes
-# the calls reach, with the chain from the helper to the runtime.
+# enum an integer. A library callee whose stub can be built is taken in,
+# assumed (AGORA-1187: `write_file`), else the helper calling it is; either
+# way the bundles are conditional, and N.cap names the classes the calls
+# reach, with the chain from the function a run enters to the runtime.
 cat > "$NC/fwrite.nu" <<'EOF3'
 $ `stdlib/std/fs.nu`
 
@@ -1536,13 +1587,14 @@ EOF3
 if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe assumed" "$NC/rmatch.out" \
     && grep -q "params := \[(.inp, (.sum .int .int))\]" "$NC/rmatch.cert/Program.lean" \
     && grep -q "(.getl 0)" "$NC/rmatch.cert/Program.lean" && grep -q "(.getr 0)" "$NC/rmatch.cert/Program.lean" \
+    && grep -q "assumed-fn:write_file" "$NC/rmatch.cert/manifest.json" && grep -q "term: Cert.elab" "$NC/rmatch.out" \
     && python3 - "$NC/rmatch.cert/manifest.json" <<'EOF3'
 import json, sys
 m = json.load(open(sys.argv[1]))
 st = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
-sys.exit(0 if st.get("code") == "conditional" and st.get("main") == "unsupported" else 1)
+sys.exit(0 if st.get("code") == "conditional" and st.get("main") == "conditional" else 1)
 EOF3
-then ok "a function matching a result is translated and checked; only its caller is assumed"
+then ok "a function matching a result is translated and checked; only the library function it calls is assumed"
 else bad "a function matching a result is translated and checked (certify rc $crc, verify rc $vrc)"; tail -3 "$NC/rmatch.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
@@ -1553,9 +1605,11 @@ m = json.load(open(sys.argv[1])); n = sys.argv[2]
 nc = [c for c in m["claims"] if c["id"] == "N.cap"][0]
 ch = {w["class"]: [x.split(" (")[0] for x in w["chain"]] for w in m["capabilities"]["classes"]}
 fns = {f["name"] for f in m["capabilities"]["functions"]}
-ok = m["program"]["verdict"] == "accepted" and nc["status"] == "assumed" and fns == {"main", n == "fwrite" and "save" or "ping"}
+# (AGORA-1187: `write_file` is taken into the term, assumed by a stub, so
+# a run enters it and its chains start there)
+ok = m["program"]["verdict"] == "accepted" and nc["status"] == "assumed" and fns == ({"main", "save", "write_file"} if n == "fwrite" else {"main", "ping"})
 if n == "fwrite":
-    ok = ok and ch.get("fs.write", [])[:2] == ["save", "write_file"] and ch["fs.write"][-1] == "fopen" \
+    ok = ok and ch.get("fs.write", [])[:1] == ["write_file"] and ch["fs.write"][-1] == "fopen" \
         and not any(c.startswith("net.") for c in ch) and "create, write or remove files" in nc["sentence"]["en"].split("It never:")[0]
 else:
     ok = ok and ch.get("net.connect", [])[:2] == ["ping", "tcp_connect"] and ch["net.connect"][-1] == "nurl_tcp_connect_ms" \
@@ -1566,6 +1620,16 @@ EOF3
     then ok "$n: a result-returning library call certified conditionally; N.cap names what it reaches, and the bundle verifies"
     else bad "$n: N.cap of a result-returning library call (certify rc $crc, verify rc $vrc)"; tail -3 "$NC/$n.out"; fi
 done
+# The words keep the records of the library functions the term takes in
+# (`write_file`, a stub) and leave out whole one the translation leaves out
+# (`tcp_connect`, whose stub cannot be built): its `fn` line is not in
+# netc's Elab.lean, as of a library function no function calls.
+fnline() { python3 -c 'import sys; print("[nat_lit 0x16e66, nat_lit 0x1" + sys.argv[1].encode()[::-1].hex() + ",")' "$1"; }
+if [ -f "$NC/fwrite.cert/Elab.lean" ] && grep -qF "$(fnline write_file)" "$NC/fwrite.cert/Elab.lean" \
+    && grep -q "^fn	tcp_connect	" "$NC/netc.cert/Program.core" \
+    && [ -f "$NC/netc.cert/Elab.lean" ] && ! grep -qF "$(fnline tcp_connect)" "$NC/netc.cert/Elab.lean"; then
+    ok "the words keep a library function the term takes in and leave out one the translation leaves out"
+else bad "the words keep a library function the term takes in and leave out one the translation leaves out"; fi
 
 # Tampering with N.cap: each is refused by verify.
 K="$NC/prints.cert"
@@ -2577,11 +2641,14 @@ else bad "Phase D: fib's calls' registers are registers"; grep "R := " "$SE" | h
 # A binding to a view (`slice_from_vec`) is read like an expression's
 # (`SK.letLend`): vlen's body is read past it, and vlen is placed as a call
 # runs it: its `in` parameter's scope (`SK.rbind`) is entered past the
-# graph's arrival prelude (`lent 0`, so `k0 := 1`). A function the translation assumed (a call to a
-# library function it does not translate) is a stub, not its body, and gets
-# no record before its term is read. tlen's raw text (`nurl_str_int`) is
-# bound to a new value no slot of the graph is tied to: no emitted `new` can
-# shadow its ideal one, so the pass before the body is read rules it out.
+# graph's arrival prelude (`lent 0`, so `k0 := 1`). slice_of_str is a
+# library function taken in (fn0, AGORA-1187), ahead of the program's own:
+# each graph is still paired with its own function's term, numbered as
+# Program.lean numbers it, and llen's view of a literal is bound to a new
+# value no slot makes: no emitted `new` can shadow its ideal one, so the
+# pass before the body is read rules it out. tlen's raw text
+# (`nurl_str_int`) is released through `__nurl_rawstr_release`, and tlen is
+# placed (AGORA-1206).
 # main's `vec_new` is bound where its value is made (AGORA-1190), and main
 # is placed in its graph.
 EV="$TMP/embview"; rm -rf "$EV"; mkdir -p "$EV"
@@ -2615,13 +2682,13 @@ EOF
 ED="$EV/view_len.cert/Drops.lean"
 if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 3/4 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$EV/certify.out" \
     && grep -q "(.letv 2 (.view 0) " "$EV/view_len.cert/Program.lean" \
-    && grep -q "^-- embedded: __nurl_fn.vlen (fn0, graph 0)$" "$ED" \
+    && grep -q "^-- embedded: __nurl_fn.vlen (fn1, graph 0)$" "$ED" \
     && grep -q "R := \[\], k0 := 1 }" "$ED" \
-    && grep -q "^-- not embedded: __nurl_fn.llen: its term is a stub (def assumed)$" "$ED" \
-    && grep -q "^-- embedded: __nurl_fn.tlen (fn2, graph 2)$" "$ED" \
-    && grep -q "^-- embedded: _nurl_main (fn3, graph 3)$" "$ED" \
+    && grep -q "^-- not embedded: __nurl_fn.llen: variable 4 is bound to a new value no slot of the graph makes$" "$ED" \
+    && grep -q "^-- embedded: __nurl_fn.tlen (fn3, graph 2)$" "$ED" \
+    && grep -q "^-- embedded: _nurl_main (fn4, graph 3)$" "$ED" \
     && ! grep -q "SK.ofStmt does not read" "$ED"; then
-    ok "Phase D: vlen, its view binding read and its in parameter entered past the prelude, is placed; a stub is ruled out before the body is read; tlen's raw text, released through __nurl_rawstr_release, and main are placed (AGORA-1127, AGORA-1130, AGORA-1206)"
+    ok "Phase D: vlen, its view binding read and its in parameter entered past the prelude, is placed; a new value no slot makes is ruled out before the body is read; tlen's raw text, released through __nurl_rawstr_release, and main are placed (AGORA-1127, AGORA-1130, AGORA-1187, AGORA-1206)"
 else bad "Phase D: view binding, stub and slotless new (certify rc $rc, verify rc $vrc)"; grep "embedded" "$ED" "$EV/certify.out"; fi
 # A division's graph branches twice into a block that panics (by zero, and
 # the least value by -1), which the body's straight line never takes: the

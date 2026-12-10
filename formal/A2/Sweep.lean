@@ -377,6 +377,8 @@ theorem ArcIn.sub {τ : Ty} {T : Val} {u : Ty} {k : Nat} {p : Option Val} (h : A
   | inr _ ih => exact ih.imp (fun ⟨p, h⟩ => ⟨p, Sub.inr h⟩) Sub.inr
   | pkg _ _ ih => exact ih.imp (fun ⟨p, h⟩ => ⟨p, Sub.pkg h⟩) Sub.pkg
   | dtor _ ih => exact ih
+  | mus _ ih => mu_ih; exact ih
+  | mup _ ih => mu_ih; exact ih
 
 theorem Kept.shareIn {R : Val → Prop} {m : Mem} {v : Val} (h : Kept R m v) {k : Nat} (hs : ShareIn k v) :
     Reached R m.blk k := h k (Or.inl hs)
@@ -580,6 +582,8 @@ theorem ValOK.sweep (hu : StaticUniq m.blk) {τ : Ty} {v : Val} {P H : List Dep}
     exact .cell ⟨o, Mem.sweepR_blk.mpr ⟨ho, hv.cell (Sub.refl _)⟩⟩
       ⟨dep, hdp, n0, hr.sweep hR hu (hd dep (List.mem_append_left _ hdp)), hlk⟩
   | dtor _ ih => exact .dtor (ih hv hd)
+  | mus _ ih => mu_ih; exact .mus (ih hv hd)
+  | mup _ ih => mu_ih; exact .mup (ih hv hd)
 
 /-- A slot's facts hold over the swept store, given that the roots of what
     a live slot depends on and holds are kept by counted shares, and so are

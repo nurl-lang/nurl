@@ -1981,10 +1981,12 @@ theorem PkgKeep.of_edit {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
             have hhit : hits e hv r Ey = true := by
               unfold hits
               have hnt : (Ey.ty != .int || Ey.mode == .rootb) = true := by
-                cases hty : Ey.ty <;> simp_all
-                obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos
-                rw [hs] at hw; cases hw
-                rw [hty] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
+                by_cases hty : Ey.ty = .int
+                · exfalso
+                  obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos
+                  rw [hs] at hw; cases hw
+                  rw [hty] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
+                · simp [hty]
               rw [hnt, Bool.true_and, List.any_eq_true]
               exact ⟨dep, hdv, by rcases hdk with h | h <;> simp [hdr, h, hks, hkv]⟩
             exact hl.killed hhit hos
@@ -1998,10 +2000,12 @@ theorem PkgKeep.of_edit {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
             have hhit : hits e hv r Ey = true := by
               unfold hits
               have hnt : (Ey.ty != .int || Ey.mode == .rootb) = true := by
-                cases hty : Ey.ty <;> simp_all
-                obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos
-                rw [hs] at hw; cases hw
-                rw [hty] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
+                by_cases hty : Ey.ty = .int
+                · exfalso
+                  obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos
+                  rw [hs] at hw; cases hw
+                  rw [hty] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
+                · simp [hty]
               rw [hnt, Bool.true_and, List.any_eq_true]
               exact ⟨dep, hdv, by rcases hdk with h | h | h | ⟨j, h⟩ | h <;> simp [hdr, h, hks, hkv, hki, hkj, Eff.kills_own_of_inner hki]⟩
             exact hl.killed hhit hos
@@ -2078,10 +2082,12 @@ theorem PkgKeep.of_edit_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
             have hhit : hits e hv r Ey = true := by
               unfold hits
               have hnt : (Ey.ty != .int || Ey.mode == .rootb) = true := by
-                clear hxa; cases hty : Ey.ty <;> simp_all
-                obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos
-                rw [hs] at hw; cases hw
-                rw [hty] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
+                clear hxa; by_cases hty : Ey.ty = .int
+                · exfalso
+                  obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos
+                  rw [hs] at hw; cases hw
+                  rw [hty] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
+                · simp [hty]
               rw [hnt, Bool.true_and, List.any_eq_true]
               exact ⟨dep, hdv, by rcases hdk with h | h <;> simp [hdr, h, hks, hkv]⟩
             exact hl.killed hhit hos
@@ -2095,10 +2101,12 @@ theorem PkgKeep.of_edit_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
             have hhit : hits e hv r Ey = true := by
               unfold hits
               have hnt : (Ey.ty != .int || Ey.mode == .rootb) = true := by
-                clear hxa; cases hty : Ey.ty <;> simp_all
-                obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos
-                rw [hs] at hw; cases hw
-                rw [hty] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
+                clear hxa; by_cases hty : Ey.ty = .int
+                · exfalso
+                  obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos
+                  rw [hs] at hw; cases hw
+                  rw [hty] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
+                · simp [hty]
               rw [hnt, Bool.true_and, List.any_eq_true]
               exact ⟨dep, hdv, by rcases hdk with h | h | h | ⟨j, h⟩ | h <;> simp [hdr, h, hks, hkv, hki, hkj, Eff.kills_own_of_inner hki]⟩
             exact hl.killed hhit hos

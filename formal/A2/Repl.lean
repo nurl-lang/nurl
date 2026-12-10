@@ -349,6 +349,8 @@ theorem SharesIn.repl {B : Nat → Option Blk} {n n' : Val}
               u k p ha'
           · exact hs u k p (.child (List.mem_append_right _ (List.mem_cons_of_mem _ hx)) ha')
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | fst _ ih =>
     intro τ h hs
     peel_dtor τ τ' hnd h
@@ -359,6 +361,8 @@ theorem SharesIn.repl {B : Nat → Option Blk} {n n' : Val}
       | fst h' => exact ih ha (fun u k p h => hs u k p (.fst h)) u k p h'
       | snd h' => exact hs u k p (.snd h')
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | snd _ ih =>
     intro τ h hs
     peel_dtor τ τ' hnd h
@@ -369,6 +373,8 @@ theorem SharesIn.repl {B : Nat → Option Blk} {n n' : Val}
       | fst h' => exact hs u k p (.fst h')
       | snd h' => exact ih hb (fun u k p h => hs u k p (.snd h)) u k p h'
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | inl _ ih =>
     intro τ h hs
     peel_dtor τ τ' hnd h
@@ -377,6 +383,8 @@ theorem SharesIn.repl {B : Nat → Option Blk} {n n' : Val}
       intro u k p hA
       cases hA with | inl h' => exact ih ha (fun u k p h => hs u k p (.inl h)) u k p h'
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | inr _ ih =>
     intro τ h hs
     peel_dtor τ τ' hnd h
@@ -385,6 +393,8 @@ theorem SharesIn.repl {B : Nat → Option Blk} {n n' : Val}
       intro u k p hA
       cases hA with | inr h' => exact ih ha (fun u k p h => hs u k p (.inr h)) u k p h'
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | pkg _ ih =>
     intro τ h hs
     peel_dtor τ τ' hnd h
@@ -393,6 +403,8 @@ theorem SharesIn.repl {B : Nat → Option Blk} {n n' : Val}
       intro u k p hA
       cases hA with | pkg h' hsh => exact ih ha (fun u k p h => hs u k p (.pkg h hsh)) u k p h'
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
 
 /-- ... over a memory's blocks, for a node rewritten to one of its own type. -/
 theorem SharesOK.repl {m : Mem} {t : Ty} {c d d' : Nat} {es es' : List Val}
@@ -403,7 +415,9 @@ theorem SharesOK.repl {m : Mem} {t : Ty} {c d d' : Nat} {es es' : List Val}
     peel_dtor σ σ' hnd h
     cases h
     · exact hn
-    · exact absurd rfl (hnd _ _)) hr hw hs
+    · exact absurd rfl (hnd _ _)
+    · peel_mu
+    · peel_mu) hr hw hs
 
 /-- The node a `NodeOf` finds lies in its owner's tree. -/
 theorem NodeOf.sub {m : Mem} {x o : Var} {T : Val} {t : Ty} {c d : Nat} {es : List Val}

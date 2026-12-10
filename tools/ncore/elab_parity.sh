@@ -105,7 +105,17 @@ else
         || { echo "elab_parity.sh: can not list the programs"; exit 1; }
 fi
 mv -f "$W/progs.new" "$W/progs.txt" || exit 1
-{ ls tools/ncore/elab/*.nu; for c in $EXPECT_CERTIFY; do echo "tools/ncore/certify/$c.nu"; done; } > "$W/expect.txt"
+# Programs written for this test that the translator declines on purpose,
+# each with its reason; the certificate decides them conditionally instead.
+# - clo_pushes_under_a_view_of_its_capture_refused (AGORA-1187): a closure
+#   that changes a capture its environment holds is stubbed, not
+#   translated, until mutating closures are; the program stays refused, by
+#   the conditional term (C.certOK2BA).
+EXPECT_EXCEPT="clo_pushes_under_a_view_of_its_capture_refused"
+{ ls tools/ncore/elab/*.nu | while read -r f; do
+      case " $EXPECT_EXCEPT " in *" $(basename "$f" .nu) "*) ;; *) echo "$f" ;; esac
+  done
+  for c in $EXPECT_CERTIFY; do echo "tools/ncore/certify/$c.nu"; done; } > "$W/expect.txt"
 nprog=$(grep -c '' "$W/progs.txt")       # records: a last one without its newline counts
 [ "$nprog" -gt 0 ] || { echo "elab_parity.sh: no programs"; exit 1; }
 

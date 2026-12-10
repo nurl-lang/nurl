@@ -386,6 +386,8 @@ theorem EvalR.run {m m1 : Mem} {Γ : Ctx} (hi : MInv m Γ) {O : Var → Prop} (h
   | new hes => exact ⟨Good.newNode hh (Nat.le_refl _) (Nat.le_succ _) hes, h.of_st rfl⟩
   | moveOwn hs =>
     exact ⟨h _ (hy1 (by simp [Rhs.vars])) _ _ hs, h.set (fun _ h' => by cases h')⟩
+  | fold hs =>
+    exact ⟨h _ (hy1 (by simp [Rhs.vars])) _ _ hs, h.set (fun _ h' => by cases h')⟩
   | copy hs => exact ⟨h _ (hy1 (by simp [Rhs.vars])) _ _ hs, h⟩
   | borrowOwn hs =>
     exact ⟨Good.href (hh.run_ids (hy1 (by simp [Rhs.vars])) hs _ (by simp [Val.ids])), h⟩

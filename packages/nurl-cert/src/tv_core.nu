@@ -2760,7 +2760,12 @@ $ `shape.nu`
     : ( Vec ( Vec i ) ) out ( vec_new [( Vec i )] )
     : ( Vec i ) prog ( vec_new [i] )
     : i nr ( vec_len [TvFnRes] res )
-    : CoreIR ir0 ?? ( core_read core_text ) {
+    // (the module the translation makes of the core IR, numbered as
+    // Program.lean's `def fn<p>` are, the library functions it takes in
+    // included, and a state over it: the numbering is made from them, not
+    // from the term)
+    : ~ b filled F
+    : ~ TlMod m ?? ( tolean_mod_settled core_text filled ) {
         T x → x
         F _ → {
             : ~ i e 0
@@ -2772,11 +2777,7 @@ $ `shape.nu`
             ^ @ TvMaps { out prog ( vec_new [i] ) ( vec_new [b] ) }
         }
     }
-    // (the module the translation makes of the core IR, and a state over
-    // it: the numbering is made from them, not from the term)
-    : ~ TlMod m ( tolean_mod ir0 )
     : ~ TlSt t ( tolean_st m )
-    : ~ b filled F
     : FnVars fv ( cert_fn_nvars ptext )
     : i nfv ( vec_len [i] . fv nvars )
     : ( HashMap String i ) cidx ( map_new [String i] )

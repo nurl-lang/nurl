@@ -43,6 +43,9 @@ inductive ViewIn : Ty → Val → Ty → Val → Prop
       {v : Val} : ViewIn te x s v → ViewIn (.fn ms .any) (.pkg fs te ms x cs) s v
   /-- A2-drop.3: a destructor type's values are its inner type's. -/
   | dtor {f : Nat} {t : Ty} {x : Val} {s : Ty} {v : Val} : ViewIn t x s v → ViewIn (.dtor f t) x s v
+  /-- AGORA-1187: a recursive type's values are its unfolding's. -/
+  | mus {a b : Ty} {x : Val} {s : Ty} {v : Val} : ViewIn (Ty.mus a b).undtor x s v → ViewIn (.mus a b) x s v
+  | mup {a b : Ty} {x : Val} {s : Ty} {v : Val} : ViewIn (Ty.mup a b).undtor x s v → ViewIn (.mup a b) x s v
 
 -- `ArcIn`, `ArcBlk`, `ShareFits` and `SharesIn` are in `Semantics.lean` (A3.2's
 -- second cut: a lock scope gives back only a payload whose shares fit, `Giveable`).
@@ -235,6 +238,12 @@ theorem ArcIn.hasArc {τ : Ty} {T : Val} {u : Ty} {k : Nat} {p : Option Val} (h 
   | inr _ ih => simp [Ty.hasArc, ih]
   | pkg _ hq _ => exact hq
   | dtor _ ih => exact ih
+  | mus _ ih =>
+    simp only [Ty.undtor, Ty.hasArc, Ty.hasArc_inst] at ih ⊢
+    rw [← Ty.unfold_or (ra := Ty.hasRv _) (rb := Ty.hasRv _)]; exact ih
+  | mup _ ih =>
+    simp only [Ty.undtor, Ty.hasArc, Ty.hasArc_inst] at ih ⊢
+    rw [← Ty.unfold_or (ra := Ty.hasRv _) (rb := Ty.hasRv _)]; exact ih
 
 /-- A node whose elements are among another's, where the blocks are as
     they were (a `Vec` that shrank, or that was copied). -/
@@ -295,30 +304,40 @@ theorem SharesIn.sub {B : Nat → Option Blk} {n T : Val} (hs : Sub n T) :
     cases hw with
     | node hes => exact ih (hes _ he) (fun u k p ha => hsh u k p (.child he ha))
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | fst _ ih =>
     intro τ hw hsh
     peel_dtor τ τ' hnd hw
     cases hw with
     | pair ha _ => exact ih ha (fun u k p h => hsh u k p (.fst h))
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | snd _ ih =>
     intro τ hw hsh
     peel_dtor τ τ' hnd hw
     cases hw with
     | pair _ hb => exact ih hb (fun u k p h => hsh u k p (.snd h))
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | inl _ ih =>
     intro τ hw hsh
     peel_dtor τ τ' hnd hw
     cases hw with
     | inl ha => exact ih ha (fun u k p h => hsh u k p (.inl h))
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | inr _ ih =>
     intro τ hw hsh
     peel_dtor τ τ' hnd hw
     cases hw with
     | inr hb => exact ih hb (fun u k p h => hsh u k p (.inr h))
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | pkg _ ih =>
     intro τ hw hsh
     peel_dtor τ τ' hnd hw
@@ -328,6 +347,8 @@ theorem SharesIn.sub {B : Nat → Option Blk} {n T : Val} (hs : Sub n T) :
       · exact ih hwe (fun _ _ _ ha => by have h := ha.hasArc; rw [hq.2.2.1 hqs] at h; cases h)
       · exact ih hwe (fun u k p h => hsh u k p (.pkg h hqs))
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
 
 /-- AGORA-1077: a share inside a well-formed tree sits at a typed position
     of it (`ArcIn`), and the tree's type may hold shares (`Ty.hasArc`).
@@ -408,6 +429,14 @@ theorem WFv.arcIn {τ : Ty} {v : Val} (hw : WFv τ v) {k : Nat} :
     intro n hn h
     obtain ⟨ha, u, p, hin⟩ := ih hn h
     exact ⟨by simpa [Ty.hasArc] using ha, u, p, .dtor hin⟩
+  | mus _ ih =>
+    intro n hn h
+    obtain ⟨ha, u, p, hin⟩ := ih hn h
+    exact ⟨by rw [← Ty.hasArc_undtor]; exact ha, u, p, .mus hin⟩
+  | mup _ ih =>
+    intro n hn h
+    obtain ⟨ha, u, p, hin⟩ := ih hn h
+    exact ⟨by rw [← Ty.hasArc_undtor]; exact ha, u, p, .mup hin⟩
 
 /-- AGORA-1077: a share a well-formed tree holds names a block of the store
     whose shares the tree's are (`SharesOK`): an owned share's block is
@@ -457,6 +486,8 @@ theorem WFv.noCell_hasCell {τ : Ty} {v : Val} (hw : WFv τ v) (hnc : τ.hasCell
     simp only [Ty.hasCell, Bool.or_eq_false_iff] at hnc
     intro h; cases h with | inr h => exact ih hnc.2 h
   | dtor _ _ ih => exact ih hnc
+  | mus _ ih => mu_ih; exact ih hnc
+  | mup _ ih => mu_ih; exact ih hnc
 
 /-- ... so a node found in a well-formed tree holds the shares the tree's type
     says, at its own type `vec t`. -/
@@ -468,6 +499,8 @@ theorem SharesOK.sub_node {m : Mem} {τ : Ty} {T : Val} (hw : WFv τ T) (hsh : S
   cases hwσ
   · exact hshσ
   · exact absurd rfl (hnd _ _)
+  · peel_mu
+  · peel_mu
 
 /-- A3.1 (with #295): a node whose elements are the old node's or hold
     shares that name blocks, where the blocks are as they were. -/
@@ -775,6 +808,9 @@ inductive ValOK (m : Mem) : Ty → Val → List Dep → List Dep → Prop
       ValOK m (.cell t) (.cell k) P H
   /-- A2-drop.3: a destructor type's values are its inner type's. -/
   | dtor {f : Nat} {t : Ty} {v : Val} {P H : List Dep} : ValOK m t v P H → ValOK m (.dtor f t) v P H
+  /-- AGORA-1187: a recursive type's values are its unfolding's. -/
+  | mus {a b : Ty} {v : Val} {P H : List Dep} : ValOK m (Ty.mus a b).undtor v P H → ValOK m (.mus a b) v P H
+  | mup {a b : Ty} {v : Val} {P H : List Dep} : ValOK m (Ty.mup a b).undtor v P H → ValOK m (.mup a b) v P H
 
 section ValOK
 variable {m : Mem} {v : Val} {P H : List Dep}
@@ -787,6 +823,8 @@ theorem ViewIn.undtor_iff {τ : Ty} {x : Val} {s : Ty} {w : Val} :
     ViewIn τ.undtor x s w ↔ ViewIn τ x s w := by
   induction τ with
   | dtor _ _ ih => rw [Ty.undtor_dtor, ih, ViewIn.dtor_iff]
+  | mus a b => exact ⟨.mus, fun h => by cases h; assumption⟩
+  | mup a b => exact ⟨.mup, fun h => by cases h; assumption⟩
   | _ => exact Iff.rfl
 theorem ViewsOK.dtor_iff {f : Nat} {t : Ty} {T : Val} :
     ViewsOK m (.dtor f t) T H ↔ ViewsOK m t T H := by
@@ -802,6 +840,8 @@ theorem valOK_dtor {f : Nat} {t : Ty} : ValOK m (.dtor f t) v P H ↔ ValOK m t 
 theorem valOK_undtor {τ : Ty} : ValOK m τ.undtor v P H ↔ ValOK m τ v P H := by
   induction τ with
   | dtor _ _ ih => rw [Ty.undtor_dtor, ih, valOK_dtor]
+  | mus a b => exact ⟨.mus, fun h => by cases h; assumption⟩
+  | mup a b => exact ⟨.mup, fun h => by cases h; assumption⟩
   | _ => exact Iff.rfl
 
 theorem valOK_int : ValOK m .int v P H ↔ ∃ n, v = .int n := by
@@ -866,8 +906,11 @@ end ValOK
 /-- A2-drop.3: `peel_dtor` (`Semantics.lean`), now over the validity
     predicates too.  (Its names resolve where the rule is written.) -/
 macro_rules
-  | `(tactic| peel_dtor $τ $σ $hnd $hw) => `(tactic| (
+  | `(tactic| peel_dtor $τ $σ $hnd $hw) => do
+    let hm := Lean.mkIdentFrom hnd (hnd.getId.appendAfter "_mu")
+    `(tactic| (
       have $hnd := Ty.undtor_ne $τ
+      have $hm := Ty.undtor_notMu $τ
       replace $hw := WFv.undtor $hw
       try simp only [← ArcIn.undtor_iff (τ := $τ)] at *
       try simp only [← SharesIn.undtor_iff (τ := $τ)] at *
@@ -3571,6 +3614,11 @@ theorem Ty.Reaps.dtorFree {t : Ty} {f : Nat} {u : Ty} (h : t.Reaps f u) : t.dtor
     cases t with
     | dtor => rfl
     | prod a b => simp [Ty.undtor] at h; obtain ⟨rfl, rfl⟩ := h; simp [ih]
+    | mup a b =>
+      simp only [Ty.undtor, Ty.prod.injEq] at h
+      have ha := Ty.dtorFree_inst_le a (.mup a b) (by rw [h.1]; simpa using ih)
+      simp only [Ty.dtorFree, Bool.and_eq_false_iff] at ha ⊢
+      rcases ha with ha | ha <;> simp_all
     | _ => simp [Ty.undtor] at h
 
 /-- Its shapes: a destructor type or a drained `Vec` of them, or a channel's

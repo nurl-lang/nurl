@@ -200,6 +200,8 @@ theorem MovedInto.valOK {m m' : Mem} {ys : List Var} {w : Var} {T' : Val} (h : M
     obtain ⟨dep, hd, ha⟩ := hx
     exact .cell (by rw [h.blk]; exact hb) ⟨_, mem_rootToL_of hd, h.cellLanded ha⟩
   | dtor _ ih => exact .dtor ih
+  | mus _ ih => exact .mus ih
+  | mup _ ih => exact .mup ih
 
 /-! ### The context after the move, and the invariant (AGORA-1173, step 2;
 AGORA-1174: the owners `ys` moved in) -/

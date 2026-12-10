@@ -200,6 +200,7 @@ theorem EvalR.mix {m : Mem} {r : Rhs} {res : RRes} (h : EvalR m r res) {D b : Na
     rw [← patch_upd true (hfr m.nid (Nat.le_refl _)), ← patch_upd true (hfr (m.nid + 1) (by omega))] at h1
     exact ⟨_, h1, rfl, rfl, rfl⟩
   | moveOwn hy => exact ⟨_, .moveOwn hy, rfl, rfl, rfl⟩
+  | fold hy => exact ⟨_, .fold hy, rfl, rfl, rfl⟩
   | @take y t c d es hy =>
     have h1 : EvalR { m with alloc := patch D b m.alloc } (.take y)
         (.ok (.node t c d es) true

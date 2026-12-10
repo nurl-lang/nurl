@@ -106,7 +106,58 @@ inductive Ty where
                      -- block of type `prod (lk u) u` (`ArcBlk`), which lends the lock's payload
                      -- in place; `% NotSend`, so no value that crosses or is shared holds one
                      -- (`Ty.hasGuard`)
+  /-- AGORA-1187: a recursive enum (`mus`) or struct (`mup`): `sum a b` or
+      `prod a b` in which `rv` stands for the type itself.  A value of it is
+      a value of its unfolding (`Ty.undtor`: each `rv` replaced by the type),
+      so it is a transparent wrapper, as a destructor type is.  `Ty.ok`
+      admits one only of plain data (numbers, `Vec`s, structs and enums of
+      them) whose `rv` lies under a `Vec`, so every unfolding is one heap
+      node deeper and a value of it is a finite tree (nurlc's `% Json`). -/
+  | mus (a b : Ty)
+  | mup (a b : Ty)
+  /-- AGORA-1187: the recursive type around it (`mus`, `mup`); no value has
+      this type of its own. -/
+  | rv
 deriving DecidableEq, Repr
+
+/-- AGORA-1187: `rv` replaced by `s` (not under an inner recursive type,
+    whose `rv` is its own). -/
+def Ty.inst : Ty → Ty → Ty
+  | .int, _ => .int
+  | .vec t, s => .vec (t.inst s)
+  | .slice t, s => .slice (t.inst s)
+  | .prod a b, s => .prod (a.inst s) (b.inst s)
+  | .sum a b, s => .sum (a.inst s) (b.inst s)
+  | .fn ms q, _ => .fn ms q
+  | .arc t, s => .arc (t.inst s)
+  | .lk t, s => .lk (t.inst s)
+  | .cell t, s => .cell (t.inst s)
+  | .dtor f t, s => .dtor f (t.inst s)
+  | .rguard t, s => .rguard (t.inst s)
+  | .mus a b, _ => .mus a b
+  | .mup a b, _ => .mup a b
+  | .rv, s => s
+
+/-- AGORA-1187: every `rv` lies under a `Vec` (a heap node). -/
+def Ty.guardR : Ty → Bool
+  | .rv => false
+  | .vec _ => true
+  | .prod a b => a.guardR && b.guardR
+  | .sum a b => a.guardR && b.guardR
+  | _ => true
+
+/-- AGORA-1187: plain data of a recursive type's body: numbers, `Vec`s,
+    structs and enums of them, and `rv`. -/
+def Ty.plainR : Ty → Bool
+  | .int => true
+  | .rv => true
+  | .vec t => t.plainR
+  | .prod a b => a.plainR && b.plainR
+  | .sum a b => a.plainR && b.plainR
+  -- (another recursive type inside, of plain data, its `rv` its own)
+  | .mus a b => a.plainR && b.plainR && a.guardR && b.guardR
+  | .mup a b => a.plainR && b.plainR && a.guardR && b.guardR
+  | _ => false
 
 /-- A `Vec` type: a value of it is one node, so a root of it has no part at
     its top but that node, and what is reached `.inner` lies strictly inside
@@ -135,6 +186,9 @@ def Ty.holdsView : Ty → Bool
   | .cell t => t.holdsView
   | .dtor _ t => t.holdsView
   | .rguard t => t.holdsView
+  | .mus a b => a.holdsView || b.holdsView
+  | .mup a b => a.holdsView || b.holdsView
+  | .rv => false
 
 /-- May a value of this type hold a closure that holds bindings by name (or
     views)?  A3.5b: a Send closure (`fn ms q`, `q` not `any`) holds neither, so
@@ -151,6 +205,9 @@ def Ty.hasFn : Ty → Bool
   | .cell t => t.hasFn
   | .dtor _ t => t.hasFn
   | .rguard t => t.hasFn
+  | .mus a b => a.hasFn || b.hasFn
+  | .mup a b => a.hasFn || b.hasFn
+  | .rv => false
 
 /-- A3.1: may a value of this type hold a share (an `Arc`)?  A closure's
     environment may, unless its type says it holds none (A3.5b: `bare`). -/
@@ -166,6 +223,9 @@ def Ty.hasArc : Ty → Bool
   | .cell _ => true
   | .dtor _ t => t.hasArc
   | .rguard _ => true
+  | .mus a b => a.hasArc || b.hasArc
+  | .mup a b => a.hasArc || b.hasArc
+  | .rv => false
 
 /-- A3.5: may a value of this type hold a cell share (a library handle whose
     copies are one state)?  A closure's environment may, unless its type says
@@ -188,6 +248,9 @@ def Ty.hasCell : Ty → Bool
   | .cell _ => true
   | .dtor _ t => t.hasCell
   | .rguard t => t.hasCell
+  | .mus a b => a.hasCell || b.hasCell
+  | .mup a b => a.hasCell || b.hasCell
+  | .rv => false
 
 /-- A3.3, Agora #837: a read guard's type (`ArcBlk`: its share, and no
     other, names a view). -/
@@ -222,6 +285,9 @@ def Ty.hasGuard : Ty → Bool
   | .cell t => t.hasGuard
   | .dtor _ t => t.hasGuard
   | .rguard _ => true
+  | .mus a b => a.hasGuard || b.hasGuard
+  | .mup a b => a.hasGuard || b.hasGuard
+  | .rv => false
 
 theorem Ty.isGuard_of_hasGuard {t : Ty} (h : t.hasGuard = false) : t.isGuard = false := by
   cases t <;> simp_all [Ty.hasGuard, Ty.isGuard]
@@ -230,6 +296,9 @@ theorem Ty.isGuard_of_hasGuard {t : Ty} (h : t.hasGuard = false) : t.isGuard = f
     type's values are those of the type it wraps. -/
 def Ty.undtor : Ty → Ty
   | .dtor _ t => t.undtor
+  -- (AGORA-1187: a recursive type's values are its unfolding's)
+  | .mus a b => .sum (a.inst (.mus a b)) (b.inst (.mus a b))
+  | .mup a b => .prod (a.inst (.mup a b)) (b.inst (.mup a b))
   | t => t
 
 theorem Ty.undtor_ne (τ : Ty) (f : Nat) (t : Ty) : τ.undtor ≠ .dtor f t := by
@@ -238,6 +307,16 @@ theorem Ty.undtor_ne (τ : Ty) (f : Nat) (t : Ty) : τ.undtor ≠ .dtor f t := b
   | _ => intro h; cases h
 
 @[simp] theorem Ty.undtor_dtor (f : Nat) (t : Ty) : (Ty.dtor f t).undtor = t.undtor := rfl
+
+/-- AGORA-1187: under its wrappers a type is no recursive type (one unfolds). -/
+theorem Ty.undtor_ne_mus (τ : Ty) (a b : Ty) : τ.undtor ≠ .mus a b := by
+  induction τ with
+  | dtor _ _ ih => exact ih
+  | _ => intro h; cases h
+theorem Ty.undtor_ne_mup (τ : Ty) (a b : Ty) : τ.undtor ≠ .mup a b := by
+  induction τ with
+  | dtor _ _ ih => exact ih
+  | _ => intro h; cases h
 
 /-- A3.4, Agora #755: `τ` is a channel share of `s`: a lock share whose
     payload is the queue and the closed flag, `prod (vec s) int`, or that
@@ -254,15 +333,110 @@ def Ty.isChan : Ty → Bool
   | .prod (.vec _) .int => true
   | _ => false
 
+/-- AGORA-1187: does `rv` occur (not under an inner recursive type)? -/
+def Ty.hasRv : Ty → Bool
+  | .rv => true
+  | .vec t => t.hasRv
+  | .slice t => t.hasRv
+  | .prod a b => a.hasRv || b.hasRv
+  | .sum a b => a.hasRv || b.hasRv
+  | .arc t => t.hasRv
+  | .lk t => t.hasRv
+  | .cell t => t.hasRv
+  | .dtor _ t => t.hasRv
+  | .rguard t => t.hasRv
+  | _ => false
+
+/-- AGORA-1187: `rv` where it counts for what a type views or holds of
+    closures: not inside a share, whose payload views nothing outside its
+    block (AGORA-1179: `Ty.holdsView` and `Ty.hasFn` of `.arc _`). -/
+def Ty.hasRvV : Ty → Bool
+  | .rv => true
+  | .vec t => t.hasRvV
+  | .slice t => t.hasRvV
+  | .prod a b => a.hasRvV || b.hasRvV
+  | .sum a b => a.hasRvV || b.hasRvV
+  | .arc _ => false
+  | .lk t => t.hasRvV
+  | .cell t => t.hasRvV
+  | .dtor _ t => t.hasRvV
+  | .rguard t => t.hasRvV
+  | _ => false
+
+/-! AGORA-1187: what a type may hold, through `rv` replaced by `s`: what it
+    holds of its own, and what `s` holds where `rv` was. -/
+theorem Ty.holdsView_inst (t s : Ty) : (t.inst s).holdsView = (t.holdsView || (t.hasRvV && s.holdsView)) := by
+  induction t <;> simp_all [Ty.inst, Ty.holdsView, Ty.hasRvV] <;> grind
+theorem Ty.hasFn_inst (t s : Ty) : (t.inst s).hasFn = (t.hasFn || (t.hasRvV && s.hasFn)) := by
+  induction t <;> simp_all [Ty.inst, Ty.hasFn, Ty.hasRvV] <;> grind
+theorem Ty.hasArc_inst (t s : Ty) : (t.inst s).hasArc = (t.hasArc || (t.hasRv && s.hasArc)) := by
+  induction t <;> simp_all [Ty.inst, Ty.hasArc, Ty.hasRv] <;> grind
+-- (a cell share's: a lock's payload is not asked, so only one way round)
+theorem Ty.hasCell_inst_le (t s : Ty) (h : (t.inst s).hasCell = true) : t.hasCell = true ∨ s.hasCell = true := by
+  induction t <;> simp_all [Ty.inst, Ty.hasCell] <;> grind
+theorem Ty.hasCell_inst_ge (t s : Ty) (h : t.hasCell = true) : (t.inst s).hasCell = true := by
+  induction t <;> simp_all [Ty.inst, Ty.hasCell] <;> grind
+theorem Ty.hasGuard_inst (t s : Ty) : (t.inst s).hasGuard = (t.hasGuard || (t.hasRv && s.hasGuard)) := by
+  induction t <;> simp_all [Ty.inst, Ty.hasGuard, Ty.hasRv] <;> grind
+
+/-- What an unfolding holds is what the recursive type holds: `a` and `b`
+    hold it, or the type, where `rv` was, holds it, which is `a` and `b`
+    again. -/
+theorem Ty.unfold_or {pa pb ra rb : Bool} :
+    ((pa || (ra && (pa || pb))) || (pb || (rb && (pa || pb)))) = (pa || pb) := by
+  cases pa <;> cases pb <;> cases ra <;> cases rb <;> rfl
+
 theorem Ty.holdsView_undtor (τ : Ty) : τ.undtor.holdsView = τ.holdsView := by
   induction τ with
   | dtor _ _ ih => exact ih
+  | mus a b => simp only [Ty.undtor, Ty.holdsView, Ty.holdsView_inst]; exact Ty.unfold_or
+  | mup a b => simp only [Ty.undtor, Ty.holdsView, Ty.holdsView_inst]; exact Ty.unfold_or
   | _ => rfl
 
 theorem Ty.hasGuard_undtor (τ : Ty) : τ.undtor.hasGuard = τ.hasGuard := by
   induction τ with
   | dtor _ _ ih => exact ih
+  | mus a b => simp only [Ty.undtor, Ty.hasGuard, Ty.hasGuard_inst]; exact Ty.unfold_or
+  | mup a b => simp only [Ty.undtor, Ty.hasGuard, Ty.hasGuard_inst]; exact Ty.unfold_or
   | _ => rfl
+
+theorem Ty.hasArc_undtor (τ : Ty) : τ.undtor.hasArc = τ.hasArc := by
+  induction τ with
+  | dtor _ _ ih => exact ih
+  | mus a b => simp only [Ty.undtor, Ty.hasArc, Ty.hasArc_inst]; exact Ty.unfold_or
+  | mup a b => simp only [Ty.undtor, Ty.hasArc, Ty.hasArc_inst]; exact Ty.unfold_or
+  | _ => rfl
+
+theorem Ty.hasFn_undtor (τ : Ty) : τ.undtor.hasFn = τ.hasFn := by
+  induction τ with
+  | dtor _ _ ih => exact ih
+  | mus a b => simp only [Ty.undtor, Ty.hasFn, Ty.hasFn_inst]; exact Ty.unfold_or
+  | mup a b => simp only [Ty.undtor, Ty.hasFn, Ty.hasFn_inst]; exact Ty.unfold_or
+  | _ => rfl
+
+theorem Ty.unfold_cell {pa pb qa qb : Bool} (h1 : qa = true → pa = true ∨ (pa || pb) = true)
+    (h2 : qb = true → pb = true ∨ (pa || pb) = true) (h3 : pa = true → qa = true)
+    (h4 : pb = true → qb = true) : (qa || qb) = (pa || pb) := by
+  cases pa <;> cases pb <;> cases qa <;> cases qb <;> simp_all
+
+theorem Ty.hasCell_undtor (τ : Ty) : τ.undtor.hasCell = τ.hasCell := by
+  induction τ with
+  | dtor _ _ ih => exact ih
+  | mus a b =>
+    simp only [Ty.undtor, Ty.hasCell]
+    exact Ty.unfold_cell (Ty.hasCell_inst_le a _) (Ty.hasCell_inst_le b _)
+      (Ty.hasCell_inst_ge a _) (Ty.hasCell_inst_ge b _)
+  | mup a b =>
+    simp only [Ty.undtor, Ty.hasCell]
+    exact Ty.unfold_cell (Ty.hasCell_inst_le a _) (Ty.hasCell_inst_le b _)
+      (Ty.hasCell_inst_ge a _) (Ty.hasCell_inst_ge b _)
+  | _ => rfl
+
+/-- AGORA-1187: in a recursive type's case of an induction over a value
+    (`WFv.mus`, `ValOK.mus`, ...), the hypothesis is of the type's unfolding:
+    what it may hold is the type's (`Ty.holdsView_undtor`, ...). -/
+macro "mu_ih" : tactic => `(tactic| try simp only [Ty.holdsView_undtor, Ty.hasFn_undtor,
+  Ty.hasArc_undtor, Ty.hasCell_undtor, Ty.hasGuard_undtor] at *)
 
 /-- A type that holds no share holds no cell share. -/
 theorem Ty.hasCell_of_hasArc {t : Ty} (h : t.hasArc = false) : t.hasCell = false := by
@@ -282,6 +456,13 @@ theorem Ty.hasCell_of_hasArc {t : Ty} (h : t.hasArc = false) : t.hasCell = false
   | cell _ _ => cases h
   | dtor _ t ih => exact ih h
   | rguard _ _ => cases h
+  | mus a b iha ihb =>
+    simp only [Ty.hasArc, Bool.or_eq_false_iff] at h
+    simp [Ty.hasCell, iha h.1, ihb h.2]
+  | mup a b iha ihb =>
+    simp only [Ty.hasArc, Bool.or_eq_false_iff] at h
+    simp [Ty.hasCell, iha h.1, ihb h.2]
+  | rv => rfl
 
 /-- A3.6: does a value of this type synchronise itself, so that a module
     global set at start may hold it and every thread reach it?  A lock share
@@ -329,6 +510,8 @@ def Ty.holdsDtor : Ty → Bool
   | .sum a b => a.holdsDtor || b.holdsDtor
   | .vec t => t.holdsDtor
   | .fn _ q => q.drops   -- Agora #609: a closure whose environment may hold one
+  | .mus a b => a.holdsDtor || b.holdsDtor
+  | .mup a b => a.holdsDtor || b.holdsDtor
   | _ => false
 
 theorem Ty.hasDtor_of_holdsDtor {t : Ty} (h : t.holdsDtor = false) : t.hasDtor = false := by
@@ -358,6 +541,8 @@ def Ty.dtorFree : Ty → Bool
   | .prod a b => a.dtorFree && b.dtorFree
   | .sum a b => a.dtorFree && b.dtorFree
   | .fn _ q => !q.drops
+  | .mus a b => a.dtorFree && b.dtorFree
+  | .mup a b => a.dtorFree && b.dtorFree
   | _ => true
 
 /-- A2-drop.3b's drain: a `Vec` whose elements hold a destructor value
@@ -535,6 +720,10 @@ def Ty.ok : Ty → Bool
   -- it may be a destructor value, which the view reads in place: `Ty.rview`
   -- of the view's type `prod (lk u) u`)
   | .rguard u => u.ok && !u.holdsView && !u.hasGuard && u.lkPay && !u.hasCell
+  -- (AGORA-1187: a recursive type of plain data, its `rv` under a `Vec`)
+  | .mus a b => a.plainR && b.plainR && a.guardR && b.guardR
+  | .mup a b => a.plainR && b.plainR && a.guardR && b.guardR
+  | .rv => false
 
 @[simp] theorem Ty.dtorFree_int : Ty.int.dtorFree = true := rfl
 @[simp] theorem Ty.dtorFree_slice (t : Ty) : (Ty.slice t).dtorFree = true := rfl
@@ -553,7 +742,54 @@ theorem Ty.holdsDtor_eq_not_free (t : Ty) : t.holdsDtor = !t.dtorFree := by
   | sum a b iha ihb => simp [Ty.holdsDtor, iha, ihb, Bool.not_and]
   | vec t ih => simp [Ty.holdsDtor, ih]
   | fn _ q => simp [Ty.holdsDtor, Ty.dtorFree]
+  | mus a b iha ihb => simp [Ty.holdsDtor, Ty.dtorFree, iha, ihb, Bool.not_and]
+  | mup a b iha ihb => simp [Ty.holdsDtor, Ty.dtorFree, iha, ihb, Bool.not_and]
   | _ => rfl
+
+/-- AGORA-1187: what `rv` replaced owns a destructor value only where the
+    type or what replaced `rv` owns one. -/
+theorem Ty.dtorFree_inst_le (t s : Ty) (h : (t.inst s).dtorFree = false) :
+    t.dtorFree = false ∨ s.dtorFree = false := by
+  induction t <;> simp_all [Ty.inst, Ty.dtorFree] <;> grind
+
+/-- AGORA-1187: a type that owns no destructor value unfolds to one that owns
+    none either. -/
+theorem Ty.dtorFree_undtor {t : Ty} (h : t.dtorFree = true) : t.undtor.dtorFree = true := by
+  cases t with
+  | mus a b | mup a b =>
+    simp only [Ty.undtor, Ty.dtorFree, Bool.and_eq_true] at h ⊢
+    constructor <;>
+    · refine (Bool.eq_false_or_eq_true _).elim id fun hf => ?_
+      rcases Ty.dtorFree_inst_le _ _ hf with hf | hf <;> simp_all [Ty.dtorFree]
+  | _ => simp_all [Ty.undtor, Ty.dtorFree]
+
+/-- AGORA-1187: plain data owns no destructor value. -/
+theorem Ty.dtorFree_of_plainR {t : Ty} (h : t.plainR = true) : t.dtorFree = true := by
+  induction t <;> simp_all [Ty.plainR, Ty.dtorFree]
+
+/-- AGORA-1187: plain data with `rv` replaced by a well-formed type that owns
+    no destructor value is well formed and owns none. -/
+theorem Ty.inst_plain_ok {t s : Ty} (hp : t.plainR = true) (hs : s.ok = true) (hsd : s.dtorFree = true) :
+    (t.inst s).ok = true ∧ (t.inst s).dtorFree = true := by
+  induction t with
+  | int => exact ⟨rfl, rfl⟩
+  | rv => exact ⟨hs, hsd⟩
+  | vec t ih =>
+    obtain ⟨h1, h2⟩ := ih (by simpa [Ty.plainR] using hp)
+    simp [Ty.inst, Ty.ok, h1, h2]
+  | prod a b iha ihb =>
+    simp only [Ty.plainR, Bool.and_eq_true] at hp
+    obtain ⟨h1, h2⟩ := iha hp.1; obtain ⟨h3, h4⟩ := ihb hp.2
+    simp [Ty.inst, Ty.ok, h1, h2, h3, h4]
+  | sum a b iha ihb =>
+    simp only [Ty.plainR, Bool.and_eq_true] at hp
+    obtain ⟨h1, h2⟩ := iha hp.1; obtain ⟨h3, h4⟩ := ihb hp.2
+    simp [Ty.inst, Ty.ok, h1, h2, h3, h4]
+  | mus a b =>
+    refine ⟨by simpa [Ty.inst, Ty.ok, Ty.plainR] using hp, Ty.dtorFree_of_plainR hp⟩
+  | mup a b =>
+    refine ⟨by simpa [Ty.inst, Ty.ok, Ty.plainR] using hp, Ty.dtorFree_of_plainR hp⟩
+  | _ => simp [Ty.plainR] at hp
 
 theorem Ty.ok_prod {a b : Ty} (h : (Ty.prod a b).ok = true) : a.ok = true ∧ b.ok = true := by
   simp only [Ty.ok, Bool.and_eq_true] at h; exact h
@@ -581,6 +817,12 @@ theorem Ty.noFn_of_noView {t : Ty} (h : t.holdsView = false) : t.hasFn = false :
   | cell t ih => exact ih h
   | dtor _ t ih => exact ih h
   | rguard t ih => exact ih h
+  | mus a b iha ihb =>
+    simp only [Ty.holdsView, Bool.or_eq_false_iff] at h
+    simp only [Ty.hasFn, iha h.1, ihb h.2, Bool.or_self]
+  | mup a b iha ihb =>
+    simp only [Ty.holdsView, Bool.or_eq_false_iff] at h
+    simp only [Ty.hasFn, iha h.1, ihb h.2, Bool.or_self]
   | _ => rfl
 
 theorem Ty.PayViews.of_noView {t : Ty} (h : t.holdsView = false) : t.PayViews :=
@@ -784,6 +1026,18 @@ theorem Ty.ok_nest {n f : Nat} {u : Ty} (h : (Ty.dtor f u).ok = true) : (Ty.nest
 theorem Ty.ok_undtor {τ : Ty} (h : τ.ok = true) : τ.undtor.ok = true := by
   induction τ with
   | dtor _ _ ih => simp only [Ty.ok, Bool.and_eq_true] at h; exact ih h.2
+  | mus a b =>
+    have hp : (Ty.mus a b).plainR = true := by simpa [Ty.ok, Ty.plainR] using h
+    have hd := Ty.dtorFree_of_plainR hp
+    simp only [Ty.ok, Bool.and_eq_true] at h
+    simp [Ty.undtor, Ty.ok, (Ty.inst_plain_ok h.1.1.1 (by simpa [Ty.ok] using h) hd).1,
+      (Ty.inst_plain_ok h.1.1.2 (by simpa [Ty.ok] using h) hd).1]
+  | mup a b =>
+    have hp : (Ty.mup a b).plainR = true := by simpa [Ty.ok, Ty.plainR] using h
+    have hd := Ty.dtorFree_of_plainR hp
+    simp only [Ty.ok, Bool.and_eq_true] at h
+    simp [Ty.undtor, Ty.ok, (Ty.inst_plain_ok h.1.1.1 (by simpa [Ty.ok] using h) hd).1,
+      (Ty.inst_plain_ok h.1.1.2 (by simpa [Ty.ok] using h) hd).1]
   | _ => exact h
 
 theorem Ty.undtor_ne_int_of {τ : Ty} {a b : Ty} (h : τ.undtor = .prod a b) : τ ≠ .int := by
@@ -804,6 +1058,9 @@ def Ty.owning : Ty → Bool
   | .cell _ => true
   | .dtor _ _ => true
   | .rguard _ => true
+  | .mus _ _ => true
+  | .mup _ _ => true
+  | .rv => true
   | _ => false
 
 theorem Ty.owning_of_isStruct {t : Ty} (h : t.isStruct = true) : t.owning = true := by
@@ -1136,6 +1393,7 @@ inductive Rhs where
   | getr (y : Var)
   | takel (y : Var)            -- a match by value: the payload moves out, the enum is consumed
   | taker (y : Var)
+  | fold (y : Var) (σ : Ty)   -- AGORA-1187: an owner moves into a binding of recursive type `σ`, which unfolds to its type
   | pack (fs : List Nat) (te : Ty) (ms : List Nat) (y : Var) (cs : List (Var × PMode × Ty))
                                             -- a closure literal or `dyn`: the methods' code `fs`,
                                             -- the environment `y` (of type `te`) moved in, the
