@@ -1,3 +1,0 @@
-### Fixed
-
-- **`--engine-rawwalk`: a raw free through a struct's raw-pointer field ends the pointers read out of it** (AGORA-1154). A pointer handed to `nurl_free` or libc's `free`, if it was read out of a sealed struct's raw-pointer field, now releases what that field points to. That change inside the struct ends every view of it, and a function's summary carries it to its callers. Before this, a call that freed a struct's buffer through its field, given the struct `inout` or `in`, changed nothing the engine saw. A pointer read out of the field before the call was still accepted after it: a use after free. The same held for a free of `. db buf` in the function itself. These programs are refused now. The default build is unchanged.
