@@ -2386,6 +2386,10 @@ if "$C" tv "$TP/tv_raw_alias_released_twice.llir" --sums "$TS" --verbose 2>&1 | 
     && "$C" tv "$TP/tv_raw_fresh_in_a_generic_slot_then_handed_over.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released, sunk, or borrowed slot" \
     && "$C" tv "$TP/tv_raw_release_with_a_tab_before_true.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
     && "$C" tv "$TP/tv_raw_spaced_load_lent.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
+    && "$C" tv "$TP/tv_raw_slot_frame_read_with_spacing.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a read of the panic frame that holds raw text slots' addresses" \
+    && "$C" tv "$TP/tv_raw_slot_read_again_after_a_hand_over.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a raw text slot read again after a hand-over emptied it" \
+    && "$C" tv "$TP/tv_raw_released_text_handed_over_from_a_reused_slot.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main value handed to sink twice, after release, or while borrowed" \
+    && "$C" tv "$TP/tv_raw_generic_release_naming_the_raw_helper_in_a_bundle.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: __nurl_fn.brw slot released twice, after sink, or while borrowed" \
     && "$C" tv "$TP/tv_raw_borrowed_released_by_a_wrapper.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: __nurl_fn.brw unconditional drop of released, sunk, or borrowed slot" \
     && "$C" tv "$TP/tv_raw_null_fact_withdrawn_after_its_copy.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
     && "$C" tv "$TP/tv_raw_null_fact_withdrawn_before_its_copy.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a store through a pointer into a raw text slot" \

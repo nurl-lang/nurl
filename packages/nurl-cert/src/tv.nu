@@ -1622,6 +1622,21 @@ $ `tv_core.nu`
 // Is the line exactly nurlc's registration of its panic frame with the
 // journal, or that frame's forget - by the parsed callee and its every
 // argument, not by text anywhere in the line (AGORA-1206)?
+// (AGORA-1206) a load by its parsed form, whatever the spacing around `=`
+@ __tv_is_load s ls → b {
+    ? < ( nurl_str_find ls `load ` ) 0 { ^ F } {}
+    : LlLoad l ( ll_parse_load ls )
+    ^ != . l status 0
+}
+
+// (AGORA-1206) a call whose parsed callee is `@__nurl_rawstr_release`: the
+// name elsewhere in the line (an operand bundle) does not make it one
+@ __tv_is_raw_rel s ls → b {
+    ? < ( nurl_str_find ls `@__nurl_rawstr_release(` ) 0 { ^ F } {}
+    : LlCall c ( ll_parse_call ls )
+    ^ & . c has_callee ( nc_is . c callee `@__nurl_rawstr_release` )
+}
+
 @ __tv_is_jframe_reg s ls → b {
     : LlCall c ( ll_parse_call ls )
     ? | ! . c has_callee ! . c has_args { ^ F } {}
@@ -2856,7 +2871,7 @@ $ `tv_core.nu`
             : s sl ( string_data . pd b )
             // (a raw text release's flag is a constant: the null facts that
             // make a release no operation are read for `true` only)
-            ? & >= ( nurl_str_find ls `@__nurl_rawstr_release(` ) 0 ! | | | != 0 ( nurl_str_eq fv `true` ) != 0 ( nurl_str_eq fv `1` ) != 0 ( nurl_str_eq fv `false` ) != 0 ( nurl_str_eq fv `0` ) {
+            ? & ( __tv_is_raw_rel ls ) ! | | | != 0 ( nurl_str_eq fv `true` ) != 0 ( nurl_str_eq fv `1` ) != 0 ( nurl_str_eq fv `false` ) != 0 ( nurl_str_eq fv `0` ) {
                 ^ ( __tv_res_unsup fname `a raw text release whose flag is not a constant` )
             } {}
             ? | != 0 ( nurl_str_eq fv `true` ) != 0 ( nurl_str_eq fv `1` ) {
@@ -2864,7 +2879,7 @@ $ `tv_core.nu`
                     ^ ( __tv_res_unsup fname `a release of a slot that is not one of the function's allocas` )
                 } {}
                 ? ( ll_map_has . pinfo local sl ) {
-                    ? >= ( nurl_str_find ls `@__nurl_rawstr_release(` ) 0 { ( ll_map_set raw_slots sl 1 ) } {}
+                    ? ( __tv_is_raw_rel ls ) { ( ll_map_set raw_slots sl 1 ) } {}
                     : String uf ( string_from `!` )
                     ( string_push_str uf sl )
                     ? ! ( ll_map_has slot_idx sl ) {
@@ -3393,7 +3408,7 @@ $ `tv_core.nu`
                     ( ll_map_set dead_slot ( string_data . lst val ) ( ll_map_get slot_idx ( string_data . lst ptr ) ) )
                 } {}
             } {}
-            ? >= ( nurl_str_find lls ` = load ` ) 0 {
+            ? ( __tv_is_load lls ) {
                 : LlLoad lpl ( ll_parse_load lls )
                 ? == . lpl status 1 {
                     : String lk ( string_new )
@@ -3511,7 +3526,7 @@ $ `tv_core.nu`
                     : String odf ( ll_first_word rls )
                     ? ! ( ll_map_has raw_owncp ( string_data odf ) ) {
                         : ~ b oown F
-                        ? >= ( nurl_str_find rls ` = load ` ) 0 {
+                        ? ( __tv_is_load rls ) {
                             = oown ( __tv_rhs_names_raw_slot raw_slots raw_alias rls )
                         } {
                             ? == 3 ( __tv_line_kind rls ) {
@@ -3582,7 +3597,7 @@ $ `tv_core.nu`
             : ~ i rmi 0
             ~ < rmi nall {
                 : s rls ( string_data ( vec_at [String] . pinfo all_lines rmi ) )
-                ? & & & ( __tv_defines_reg rls ) < ( nurl_str_find rls ` = load ` ) 0 != 3 ( __tv_line_kind rls ) < ( nurl_str_find rls ` = icmp ` ) 0 {
+                ? & & & ( __tv_defines_reg rls ) ! ( __tv_is_load rls ) != 3 ( __tv_line_kind rls ) < ( nurl_str_find rls ` = icmp ` ) 0 {
                     : String mdf ( ll_first_word rls )
                     ? ! ( ll_map_has raw_mem_ld ( string_data mdf ) ) {
                         : ( Vec String ) mw ( __tv_operands rls )
@@ -3788,7 +3803,7 @@ $ `tv_core.nu`
                 // journal, and its forget, hand the frame to the runtime,
                 // which reads it only while unwinding: not a read here)
                 : b jfreg ( __tv_is_jframe_reg ls )
-                ? & & ! jfreg | ecall >= ( nurl_str_find ls ` = load ` ) 0 ( __tv_rhs_names_jf jf_regs ls ) {
+                ? & & ! jfreg | ecall ( __tv_is_load ls ) ( __tv_rhs_names_jf jf_regs ls ) {
                     ^ ( __tv_res_unsup fname `a read of the panic frame that holds raw text slots' addresses` )
                 } {}
                 ? | estore ecall {
@@ -3990,6 +4005,12 @@ $ `tv_core.nu`
                             ( vec_set [String] raw_ld si ( string_from r ) )
                             : b ld_init & < si ( vec_len [b] raw_init ) ( vec_at [b] raw_init si )
                             : b ld_nul & < si ( vec_len [b] raw_null ) ( vec_at [b] raw_null si )
+                            // (a slot a constant-true hand-over has emptied while its
+                            // value's owner is still pending reads null, but the model
+                            // still holds the owner there: refused, not given its group)
+                            ? & ld_nul != ( vec_at [i] . abs sk si ) SS_EMPTY {
+                                ^ ( __tv_res_unsup fname `a raw text slot read again after a hand-over emptied it` )
+                            } {}
                             ? & == ( vec_at [i] . abs sk si ) SS_EMPTY | ld_init ld_nul {
                                 ( ll_map_set raw_ld_null r 1 )
                                 // (a null fact read off the entry block's null is relied
@@ -5016,8 +5037,14 @@ $ `tv_core.nu`
                                                     // another kind is that slot's owner from here: its
                                                     // register carries the slot's group, so a later
                                                     // hand-over of it meets the same owner, not a second)
+                                                    // (a virtual slot of the register's own, copied from the
+                                                    // slot: the slot reused later does not rename it)
                                                     ? & sv_reg | ( __tv_is_raw_fresh ctx pinfo sv ) ( ll_map_has raw_sink_p sv ) {
-                                                        ( ll_map_set . meta reg_slot sv si )
+                                                        : i gv ( __tv_get_vslot vslot_map total_slots sv abs )
+                                                        : TvOp gcop @ TvOp { OP_COPY gv si }
+                                                        ( vec_push [TvOp] ops gcop )
+                                                        ? ! ( tv_step_abs abs gcop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
+                                                        ( ll_map_set . meta reg_slot sv gv )
                                                     } {}
                                                 }
                                             }
@@ -5241,7 +5268,7 @@ $ `tv_core.nu`
                             // `__nurl_rawstr_release`'s releases empties it - so releasing
                             // it then frees nothing, and is nothing in the model.
                             // AGORA-1206.)
-                            : b is_raw_rel & >= si 0 >= ( nurl_str_find ls `@__nurl_rawstr_release(` ) 0
+                            : b is_raw_rel & >= si 0 ( __tv_is_raw_rel ls )
                             : b slot_null ? & >= si 0 < si ( vec_len [b] raw_null ) ( vec_at [b] raw_null si ) F
                             : b slot_init ? & >= si 0 < si ( vec_len [b] raw_init ) ( vec_at [b] raw_init si ) F
                             ? & & & is_raw_rel slot_init ! slot_null == ( vec_at [i] . abs sk si ) SS_EMPTY {

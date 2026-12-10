@@ -596,10 +596,13 @@ $ `util.nu`
     // (no `@__dropif_` in the line: not this call; skip the parse - nor
     // `@__nurl_rawstr_release`, a raw text's release by the same protocol, named
     // outside `__dropif_` where a struct's mangle could take it: AGORA-1206)
-    : b rawd >= ( nurl_str_find line `@__nurl_rawstr_release(` ) 0
-    ? & < ( nurl_str_find line `@__dropif_` ) 0 ! rawd { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
+    // (the text search is a pre-screen; the parsed callee decides which
+    // release this is, so a name in an operand bundle selects nothing)
+    ? & < ( nurl_str_find line `@__dropif_` ) 0 < ( nurl_str_find line `@__nurl_rawstr_release(` ) 0 { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
     : LlCall c ( ll_parse_call line )
-    ? | ! . c has_callee ! | ( string_starts_with . c callee `@__dropif_` ) ( nc_is . c callee `@__nurl_rawstr_release` ) {
+    ? ! . c has_callee { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
+    : b rawd ( nc_is . c callee `@__nurl_rawstr_release` )
+    ? ! | ( string_starts_with . c callee `@__dropif_` ) rawd {
         ^ @ LlPair { 0 ( string_new ) ( string_new ) }
     } {}
     ? | ! . c has_args != ( vec_len [String] . c raw_args ) 2 {
