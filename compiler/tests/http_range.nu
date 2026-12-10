@@ -71,6 +71,10 @@ $ `stdlib/ext/http_range.nu`
     ( nurl_println `── edges ──` )
     = f + f ( check `bytes=0-99999999999999999999999` 10000 16 `206 0+10000` out )
     = f + f ( check `bytes=-99999999999999999999999` 10000 16 `206 0+10000` out )
+    = f + f ( check `bytes=99999999999999999999-99999999999999999998` 10 16 `200` out )
+    = f + f ( check `bytes=99999999999999999999-099999999999999999999` 10 16 `416` out )
+    = f + f ( check `bytes=0099999999999999999999-99999999999999999999` 10 16 `416` out )
+    = f + f ( check `bytes=99999999999999999999-100000000000000000000` 10 16 `416` out )
     = f + f ( check `bytes=9999-9999` 10000 16 `206 9999+1` out )
     = f + f ( check `bytes=10000-` 10000 16 `416` out )
     = f + f ( check `bytes=-0` 10000 16 `416` out )
@@ -136,8 +140,14 @@ $ `stdlib/ext/http_range.nu`
         ( nurl_println ` FAIL` )
         = f + f 1
     }
+    // (shown without its CRs: a console may double them)
     : String mp ( string_new )
-    ( string_push_window mp ( slice_from_vec [u] o ) 0 ( vec_len [u] o ) )
+    : ~ i q 0
+    ~ < q ( vec_len [u] o ) {
+        : i ch # i ( vec_at [u] o q )
+        ? != ch 13 { ( string_push_char mp ch ) } {}
+        = q + q 1
+    }
     ( nurl_print ( string_data mp ) )
     ? == f 0 { ( nurl_println `http_range: all checks passed` ) } { ( nurl_println `http_range: FAILURES` ) }
     ^ f

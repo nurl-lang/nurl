@@ -14,6 +14,7 @@ $ `stdlib/ext/http_request.nu`
 $ `stdlib/ext/http_response.nu`
 $ `stdlib/ext/http_static.nu`
 $ `stdlib/ext/env.nu`
+$ `stdlib/std/random.nu`
 
 @ ask s dir s method s range s range2 b if_range → HttpResponse {
     : HttpRequest req ( request_new )
@@ -60,7 +61,10 @@ $ `stdlib/ext/env.nu`
 @ main → i {
     : String tdir ( env_temp_dir )
     : String dir ( string_clone tdir )
-    ( string_push_str dir `/nurl_static_range_test` )
+    // a directory of this run's own: runs side by side do not share
+    // the fixture
+    ( string_push_str dir `/nurl_static_range_` )
+    ( string_append dir ( rand_hex_str 16 ) )
     : !v IoErr d1 ( dir_create_all ( string_data dir ) )
     ?? d1 { T _ → {} F _ → { ( nurl_println `SETUP FAIL: dir_create_all` ) } }
     : String fp ( string_clone dir )
@@ -108,6 +112,7 @@ $ `stdlib/ext/env.nu`
     : HttpResponse i ( ask d `GET` `bytes=0-1` `` T )
     = f + f ( want `If-Range without validators: whole` & == . i status 200 == ( vec_len [u] . i body ) 200 )
 
+    : !v IoErr _gone ( dir_remove_all ( string_data dir ) )
     ? == f 0 { ( nurl_println `http_static_range: all checks passed` ) } { ( nurl_println `http_static_range: FAILURES` ) }
     ^ f
 }

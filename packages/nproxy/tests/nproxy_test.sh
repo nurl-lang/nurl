@@ -198,9 +198,9 @@ expect "If-Range: the ETag" "$(code -r 0-1 -H "If-Range: $DET" "$D")" "206"
 expect "If-Range: another ETag" "$(curl -s -w ' %{http_code}' -r 0-1 -H 'If-Range: "zz"' "$D")" "0123456789 200"
 expect "If-Range: a weak ETag" "$(code -r 0-1 -H "If-Range: W/$DET" "$D")" "200"
 DLM=$(curl -s -D - -o /dev/null "$D" | tr -d '\r' | sed -n 's/^Last-Modified: //p')
-expect "If-Range: a date that is not yet strong" "$(code -r 0-1 -H "If-Range: $DLM" "$D")" "200"
+expect "If-Range: a date, the whole file" "$(code -r 0-1 -H "If-Range: $DLM" "$D")" "200"
 OLM=$(curl -s -D - -o /dev/null "$H/static/old.txt" | tr -d '\r' | sed -n 's/^Last-Modified: //p')
-expect "If-Range: a strong date" "$(code -r 0-1 -H "If-Range: $OLM" "$H/static/old.txt")" "206"
+expect "If-Range: an old date, the whole file too" "$(code -r 0-1 -H "If-Range: $OLM" "$H/static/old.txt")" "200"
 expect "If-None-Match before Range" "$(code -r 0-1 -H "If-None-Match: $DET" "$D")" "304"
 expect "Range kept through the proxy" "$(curl -s -r 0-3 -H 'If-Range: "t"' "$H/headers" | tr -d '\r' | grep -c -e '^Range: bytes=0-3$' -e '^If-Range: "t"$')" "2"
 expect "a 206 passed back" "$(curl -s -w ' %{http_code}' -r 0-3 "$H/range")" "0123 206"
@@ -303,6 +303,7 @@ fi
 # ── access log (flushed every second) ──────────────────────────────
 sleep 1.3
 contains "access log" "$(cat "$W/access.log")" "\"GET /health HTTP/1.1\" 200 8"
+contains "access log: a multipart answer counts its framing" "$(cat "$W/access.log")" "\"GET /static/k.txt HTTP/1.1\" 206 $MRLEN "
 
 # ── graceful stop ──────────────────────────────────────────────────
 kill -TERM "$NP"

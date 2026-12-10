@@ -15,8 +15,8 @@
 // Range field gets a 206 of that range by sendfile, several ranges a
 // multipart/byteranges body whose parts each go by sendfile too, and a
 // set with nothing in the file a 416. If-Range must name the file as it
-// is (its strong ETag, or its Last-Modified when that is strong), or the
-// whole file goes. Overlapping or nearby ranges are merged, and a field
+// is by its strong ETag, or the whole file goes (a date cannot: see
+// st_serve). Overlapping or nearby ranges are merged, and a field
 // with more than `max_ranges` of them is ignored, so a request cannot
 // make the answer larger than the file plus its framing.
 
@@ -373,10 +373,13 @@ $ `ctx.nu`
         : i ik ( __st_only . cx hs . h nhdr ( hd_kind_if_range ) )
         ? & >= rk 0 != ik -2 {
             ( cx_date cx )
-            // a date validates only when it is a strong one: a second or
-            // more before now (§8.8.2.2) — the stored time's fraction
-            // unknown here, two whole seconds of the clock
-            : b ok | < ik 0 ( range_if_range_ok ( __st_value b . cx hs ik ) ( slice_from_vec [u] etag ) ( string_bytes lm ) < + . st mtime 1 . cx date_sec )
+            // a date never validates here: Last-Modified has whole
+            // seconds, and nothing tells this server that the file did
+            // not change twice within one (§8.8.2.2) — a client holding
+            // the first version would be sent ranges of the second. The
+            // ETag (modification time to the nanosecond, and length) is
+            // the strong validator.
+            : b ok | < ik 0 ( range_if_range_ok ( __st_value b . cx hs ik ) ( slice_from_vec [u] etag ) ( string_bytes lm ) F )
             ? ok { = verdict ( range_eval ( __st_value b . cx hs rk ) . st size max_ranges . cx rg ) } {}
         } {}
     } {}
@@ -428,8 +431,12 @@ $ `ctx.nu`
         : ~ i k 0
         ~ < k nr {
             : ByteRange r ( vec_at [ByteRange] . cx rg k )
+            // (the first part's framing rides with the response head,
+            // which the log does not count)
+            : i hl ( vec_len [u] o )
             ( range_part_head o bs ctype r . st size )
             ?? ( tcp_write_all . cx c o ) { T _ → {} F _ → { ^ T } }
+            = . cx sent + . cx sent - ( vec_len [u] o ) hl
             ( vec_clear [u] o )
             ?? ( tcp_sendfile . cx c f . r start . r len ) {
                 T n → {
@@ -442,6 +449,7 @@ $ `ctx.nu`
         }
         ( range_multipart_end o bs )
         ?? ( tcp_write_all . cx c o ) { T _ → {} F _ → { ^ T } }
+        = . cx sent + . cx sent ( vec_len [u] o )
         ^ . h close
     } {}
     ?? ( tcp_write_all . cx c o ) { T _ → {} F _ → { ^ T } }

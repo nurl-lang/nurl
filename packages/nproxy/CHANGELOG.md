@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Byte ranges** (RFC 9110 §14) for static files: `206` by `sendfile`
   of the range, `multipart/byteranges` for several (each part by
   `sendfile`), `416` with `Content-Range: bytes */length`, `If-Range`
-  by strong `ETag` or a strong `Last-Modified`, and `Accept-Ranges:
+  by strong `ETag` (a date gets the whole file), and `Accept-Ranges:
   bytes` on every whole answer. Overlapping and nearby ranges are
   merged. The new `[global] max_ranges` (default 64; 0 turns ranges
   off) caps how many one `Range` field may ask for. The parsing and

@@ -95,6 +95,24 @@ $ `stdlib/std/bytes.nu`
     ^ p
 }
 
+// Is the number in v[a0..a1) smaller than the one in v[b0..b1)? Both
+// are digits, maybe with leading zeros, of any length.
+@ __rg_digits_less ( Slice u ) v i a0 i a1 i b0 i b1 → b {
+    : ~ i a a0
+    : ~ i b b0
+    ~ & < a - a1 1 == ( slice_byte v a ) 48 { = a + a 1 }
+    ~ & < b - b1 1 == ( slice_byte v b ) 48 { = b + b 1 }
+    ? != - a1 a - b1 b { ^ < - a1 a - b1 b } {}
+    ~ < a a1 {
+        : i x ( slice_byte v a )
+        : i y ( slice_byte v b )
+        ? != x y { ^ < x y } {}
+        = a + a 1
+        = b + b 1
+    }
+    ^ F
+}
+
 // `bytes` (any case) then `=`, at the start of v: where the set begins,
 // or -1.
 @ __rg_unit ( Slice u ) v → i {
@@ -195,7 +213,8 @@ $ `stdlib/std/bytes.nu`
             : ~ i last -1
             ? > le ls {
                 = last ( __rg_num v ls e )
-                ? < last first { ( vec_clear [ByteRange] out ) ^ ( range_whole ) } {}
+                // (two saturated numbers are told apart by their digits)
+                ? | < last first & == last ( __rg_big ) & == first ( __rg_big ) ( __rg_digits_less v ls le k fe ) { ( vec_clear [ByteRange] out ) ^ ( range_whole ) } {}
             } {}
             ? < first size {
                 : i top ? | < last 0 >= last size - size 1 last

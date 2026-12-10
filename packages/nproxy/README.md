@@ -45,9 +45,9 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   ranges get a `multipart/byteranges` body whose parts each go by
   `sendfile` too, with a boundary drawn from the OS's random source. A
   set with no byte in the file gets a `416` with `Content-Range: bytes
-  */length`. `If-Range` must name the file as it is: its strong `ETag`,
-  or its `Last-Modified` when that is a strong validator. Otherwise the
-  whole file goes. Overlapping or nearby ranges are merged, so a request
+  */length`. `If-Range` must name the file as it is by its strong
+  `ETag`; otherwise, a date included, the whole file goes (whole-second
+  dates cannot tell two versions written within one second apart). Overlapping or nearby ranges are merged, so a request
   cannot make an answer larger than the file plus its framing, and a
   field with more than `max_ranges` ranges (default 64) is ignored.
   Range requests pass through the proxy untouched, `206`s back.
