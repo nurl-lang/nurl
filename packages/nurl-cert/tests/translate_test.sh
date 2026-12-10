@@ -688,7 +688,7 @@ def refs(l):
     d = m = 0
     for c in l:
         if c == 123: d += 1; m = max(m, d)
-        elif c == 125: d -= 1
+        elif c == 125: d = max(0, d - 1)
     if m > 32: out.add(b"%*"); return out
     for k in range(len(l)):
         if l[k] == 123:
@@ -753,6 +753,18 @@ EOF2
 else
     echo "  SKIP  words parity: no python3"
 fi
+
+# (AGORA-1187) words' reference scan stays linear on a kept `ty` line of
+# 2000 unmatched closing braces, then 2000 nested pairs: the unmatched ones
+# hide no nesting after them, the depth past 32 names `%*`, and every `ty`
+# line is printed, the one no line names too (CodeRabbit on github#2741).
+python3 -c "print('ty\\t%\\t1\\t0-----\\t' + '}' * 2000 + '{' * 2000 + 'i64' + '}' * 2000 + '\\tF\\t1\\tx\\ti64\\nty\\t%Unused\\t1\\t0-----\\t\\tF\\t1\\tx\\ti64\\nfn\\tmain\\ti64\\t0\\t1\\tp.nu\\t0\\t\\nv\\t0\\t1\\t1\\t0\\t1\\t-1\\tx\\t%\\nret c\\nendfn\\nversion\\t3', end='')" > "$TMP/br.core" 2> /dev/null
+if [ -s "$TMP/br.core" ]; then
+    timeout 30 "$CERT" words "$TMP/br.core" > "$TMP/br.words" 2> "$TMP/br.err"; rc=$?
+    nr=$(grep -c '^  \[' "$TMP/br.words")
+    if [ "$rc" = 0 ] && [ "$nr" = 7 ]; then ok "words: unmatched closing braces before deep nesting keep the scan bounded and every ty line printed"
+    else bad "words: unmatched closing braces before deep nesting (exit $rc, $nr rows; want 0, 7)"; head -2 "$TMP/br.err"; fi
+else echo "  SKIP  words: deep braces (no python3 to write the line)"; fi
 
 echo "== 1d. a long body and deep blocks: the walk keeps its own stack (AGORA-1049)"
 # One function of 3000 statements, then an `if … else` chain 330 deep (its

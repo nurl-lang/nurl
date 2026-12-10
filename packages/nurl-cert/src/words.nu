@@ -499,7 +499,10 @@ $ `util.nu`
     ~ < k z {
         : i c0 ( slice_byte t k )
         ? == c0 123 { = bd + bd 1 ? > bd bm { = bm bd } {} } {}
-        ? == c0 125 { = bd - bd 1 } {}
+        // (a `}` with none open is not a level below the first: the
+        // depth stays at 0, so unmatched closing braces hide no nesting
+        // after them)
+        ? & == c0 125 > bd 0 { = bd - bd 1 } {}
         = k + k 1
     }
     ? > bm 32 {
