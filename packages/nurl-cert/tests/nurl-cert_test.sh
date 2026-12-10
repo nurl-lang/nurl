@@ -2327,7 +2327,8 @@ else bad "Phase D: temporaries tied by id (certify rc $rc, verify rc $vrc)"; sed
 # keeps its identity when its slot is given another: handed to a sink after,
 # it is refused, not taken for the slot's new value. A false-flag hand-over
 # lends the text to the next call only: handed over for real later, to a
-# keeper, the slot's release is refused.
+# keeper, the slot's release is refused, as it is when a keeper takes it in a
+# later call.
 TP="packages/nurl-cert/tests"; TS="$TP/tv_raw_probes.sums"
 if "$C" tv "$TP/tv_raw_alias_released_twice.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
     && "$C" tv "$TP/tv_raw_slot_released_again_empty.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
@@ -2338,7 +2339,8 @@ if "$C" tv "$TP/tv_raw_alias_released_twice.llir" --sums "$TS" --verbose 2>&1 | 
     && "$C" tv "$TP/tv_raw_fresh_released_each_round.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
     && "$C" tv "$TP/tv_raw_slot_restored_after_handover.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
     && "$C" tv "$TP/tv_raw_slot_reused_after_release.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main value handed to sink twice, after release" \
-    && "$C" tv "$TP/tv_raw_lent_then_handed_over.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released"; then
+    && "$C" tv "$TP/tv_raw_lent_then_handed_over.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released \
+    && "$C" tv "$TP/tv_raw_lent_past_its_call.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released"; then
     ok "tv: raw-text releases are no operation only on a slot known null; a raw slot owns only a fresh value (AGORA-1206)"
 else bad "tv: raw-text release nullness per slot, and fresh-only raw slots (AGORA-1206)"; fi
 # (AGORA-1206) A raw runtime text's binding is released through
