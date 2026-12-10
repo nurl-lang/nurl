@@ -49,6 +49,8 @@ ok "built"
 mkdir -p "$W/www/sub" "$W/www/.git" "$W/tls"
 printf '<h1>index</h1>\n' > "$W/www/index.html"
 printf 'plain file\n' > "$W/www/a.txt"
+printf '0123456789' > "$W/www/d.txt"
+head -c 1000 /dev/zero | tr '\0' k > "$W/www/k.txt"
 printf 'sub index\n' > "$W/www/sub/index.html"
 printf 'secret\n' > "$W/www/.git/config"
 # a sibling of the alias directory, which /pubfoo/ must not reach
@@ -166,6 +168,43 @@ expect "HEAD over the body limit: no body" "$(printf '%s' "$HEAD413" | tr -d '\r
 TWO=$(printf 'GET /static/a.txt HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\nGET /health HTTP/1.1\r\nHost: a\r\n\r\n' | curl -s --max-time 3 telnet://127.0.0.1:$P_HTTP || true)
 contains "static: Connection: close answered" "$TWO" "plain file"
 lacks "static: Connection: close closes" "$TWO" "healthy"
+
+# ── byte ranges ────────────────────────────────────────────────────
+D="$H/static/d.txt"
+contains "Accept-Ranges on a whole file" "$(curl -s -D - -o /dev/null "$D")" "Accept-Ranges: bytes"
+expect "range" "$(curl -s -w ' %{http_code}' -r 2-5 "$D")" "2345 206"
+contains "range: Content-Range" "$(curl -s -D - -o /dev/null -r 2-5 "$D")" "Content-Range: bytes 2-5/10"
+contains "range: Content-Length" "$(curl -s -D - -o /dev/null -r 2-5 "$D")" "Content-Length: 4"
+expect "suffix range" "$(curl -s -r -3 "$D")" "789"
+expect "open-ended range" "$(curl -s -r 7- "$D")" "789"
+expect "range past the end, clamped" "$(curl -s -r 8-100 "$D")" "89"
+expect "unsatisfiable range" "$(code -r 20- "$D")" "416"
+contains "416: Content-Range" "$(curl -s -D - -o /dev/null -r 20- "$D")" "Content-Range: bytes */10"
+K="$H/static/k.txt"
+MR=$(curl -s -D - -r 0-0,900-909 "$K" | tr -d '\r')
+contains "several ranges: multipart" "$MR" "Content-Type: multipart/byteranges; boundary="
+contains "several ranges: first part" "$MR" "Content-Range: bytes 0-0/1000"
+contains "several ranges: second part" "$MR" "Content-Range: bytes 900-909/1000"
+MRLEN=$(curl -s -D - -o /dev/null -r 0-0,900-909 "$K" | tr -d '\r' | sed -n 's/^Content-Length: //p')
+expect "several ranges: Content-Length is the body" "$(curl -s -r 0-0,900-909 "$K" | wc -c | tr -d ' ')" "$MRLEN"
+expect "ranges in the order asked" "$(curl -s -r 900-900,0-0 "$K" | tr -d '\r' | sed -n 's/^Content-Range: //p' | tr '\n' ' ')" "bytes 900-900/1000 bytes 0-0/1000 "
+expect "overlapping ranges merged" "$(curl -s -D - -r 0-1,1-2 "$D" | tr -d '\r' | sed -n 's/^Content-Range: //p')" "bytes 0-2/10"
+expect "a bad range set is ignored" "$(curl -s -w ' %{http_code}' -H 'Range: bytes=5-4' "$D")" "0123456789 200"
+expect "another unit is ignored" "$(code -H 'Range: items=0-1' "$D")" "200"
+expect "two Range fields: ignored" "$(code -H 'Range: bytes=0-1' -H 'Range: bytes=2-3' "$D")" "200"
+expect "HEAD ignores Range" "$(curl -s -I -o /dev/null -w '%{http_code}' -r 0-1 "$D")" "200"
+DET=$(curl -s -D - -o /dev/null "$D" | tr -d '\r' | sed -n 's/^ETag: //p')
+expect "If-Range: the ETag" "$(code -r 0-1 -H "If-Range: $DET" "$D")" "206"
+expect "If-Range: another ETag" "$(curl -s -w ' %{http_code}' -r 0-1 -H 'If-Range: "zz"' "$D")" "0123456789 200"
+expect "If-Range: a weak ETag" "$(code -r 0-1 -H "If-Range: W/$DET" "$D")" "200"
+DLM=$(curl -s -D - -o /dev/null "$D" | tr -d '\r' | sed -n 's/^Last-Modified: //p')
+expect "If-Range: a date that is not yet strong" "$(code -r 0-1 -H "If-Range: $DLM" "$D")" "200"
+OLM=$(curl -s -D - -o /dev/null "$H/static/old.txt" | tr -d '\r' | sed -n 's/^Last-Modified: //p')
+expect "If-Range: a strong date" "$(code -r 0-1 -H "If-Range: $OLM" "$H/static/old.txt")" "206"
+expect "If-None-Match before Range" "$(code -r 0-1 -H "If-None-Match: $DET" "$D")" "304"
+expect "Range kept through the proxy" "$(curl -s -r 0-3 -H 'If-Range: "t"' "$H/headers" | tr -d '\r' | grep -c -e '^Range: bytes=0-3$' -e '^If-Range: "t"$')" "2"
+expect "a 206 passed back" "$(curl -s -w ' %{http_code}' -r 0-3 "$H/range")" "0123 206"
+contains "a 206 passed back: Content-Range" "$(curl -s -D - -o /dev/null -r 0-3 "$H/range")" "Content-Range: bytes 0-3/10"
 
 # ── proxying ───────────────────────────────────────────────────────
 expect "proxied" "$(curl -s "$H/")" "upstream ok"

@@ -12,6 +12,9 @@
 //   client_header_timeout_ms = 30000
 //   max_head_bytes = 16384          # request line + fields
 //   max_body_bytes = 0              # 0 = no limit
+//   max_ranges = 64                 # byte ranges taken from one Range
+//                                   # field (more: the whole file); 0
+//                                   # turns range requests off
 //
 //   [[upstream]]
 //   name = "app"
@@ -105,6 +108,7 @@ $ `stdlib/ext/toml.nu`
     i header_ms
     i max_head
     i max_body
+    i max_ranges
     ( Vec Upstream ) upstreams
     ( Vec VServer ) servers
     ( Vec Listen ) listens
@@ -334,7 +338,7 @@ $ `stdlib/ext/toml.nu`
 
 @ __cf_spec_root → s { ^ `global:T upstream:A server:A ` }
 
-@ __cf_spec_global → s { ^ `access_log:s client_idle_timeout_ms:p client_header_timeout_ms:p max_head_bytes:p max_body_bytes:i ` }
+@ __cf_spec_global → s { ^ `access_log:s client_idle_timeout_ms:p client_header_timeout_ms:p max_head_bytes:p max_body_bytes:i max_ranges:i ` }
 
 @ __cf_spec_upstream → s {
     ^ `name:s servers:S balance:s keepalive:i keepalive_timeout_ms:p connect_timeout_ms:p read_timeout_ms:p max_fails:i fail_timeout_ms:p `
@@ -650,6 +654,7 @@ $ `stdlib/ext/toml.nu`
             ( __cf_int g `client_header_timeout_ms` 30000 )
             ( __cf_int g `max_head_bytes` 16384 )
             ( __cf_int g `max_body_bytes` 0 )
+            ( __cf_int g `max_ranges` 64 )
             ups servers listens
         } }
 }

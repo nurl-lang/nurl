@@ -75,6 +75,9 @@ $ `../src/chunked.nu`
             : i x 2
             ( check == ( hd_kind hs x ) 0 `X-Other is kind 0` )
             ( check == ( hd_value_len hs x ) 5 `X-Other value keeps inner OWS` )
+            ( check == ( hd_name_kind ( slice_of_str `If-Range` ) 0 8 ) ( hd_kind_if_range ) `If-Range kind` )
+            ( check == ( hd_name_kind ( slice_of_str `if-match` ) 0 8 ) ( hd_kind_if_match ) `If-Match kind beside it` )
+            ( check == ( hd_name_kind ( slice_of_str `RANGE` ) 0 5 ) ( hd_kind_range ) `Range kind` )
             : ( Vec i ) toks ( vec_new [i] )
             ( check ( hd_conn_tokens b hs . h nhdr toks ) `Connection names collected` )
             ( check == ( vec_len [i] toks ) 4 `two names in Connection` )

@@ -10,6 +10,15 @@
 //
 // Conditional requests: an ETag of mtime and size, as nginx makes them,
 // and Last-Modified; If-None-Match, else If-Modified-Since, answer 304.
+//
+// Byte ranges (RFC 9110 §14, stdlib/ext/http_range.nu): a GET with one
+// Range field gets a 206 of that range by sendfile, several ranges a
+// multipart/byteranges body whose parts each go by sendfile too, and a
+// set with nothing in the file a 416. If-Range must name the file as it
+// is (its strong ETag, or its Last-Modified when that is strong), or the
+// whole file goes. Overlapping or nearby ranges are merged, and a field
+// with more than `max_ranges` of them is ignored, so a request cannot
+// make the answer larger than the file plus its framing.
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -19,6 +28,8 @@ $ `stdlib/std/fs.nu`
 $ `stdlib/std/pfile.nu`
 $ `stdlib/std/net.nu`
 $ `stdlib/std/time.nu`
+$ `stdlib/std/random.nu`
+$ `stdlib/ext/http_range.nu`
 $ `head.nu`
 $ `config.nu`
 $ `ctx.nu`
@@ -207,9 +218,43 @@ $ `ctx.nu`
     ^ ! ( sv_simple cx 301 `` ( string_data lv ) . h close head_only )
 }
 
+// The one field of `kind` in the head: its index, -1 when there is
+// none, -2 when there are several.
+@ __st_only ( Vec i ) hs i n i kind → i {
+    : ~ i at -1
+    : ~ i k 0
+    ~ < k n {
+        ? == ( hd_kind hs k ) kind {
+            ? >= at 0 { ^ -2 } {}
+            = at k
+        } {}
+        = k + k 1
+    }
+    ^ at
+}
+
+@ __st_value ( Slice u ) b ( Vec i ) hs i k → ( Slice u ) {
+    ^ ( slice_window [u] b ( hd_value_off hs k ) ( hd_value_len hs k ) )
+}
+
+// A multipart boundary nobody can guess (so file bytes cannot be made
+// to look like a part's delimiter): 24 hex digits from the OS's
+// random source.
+@ __st_boundary ( Vec u ) bd → v {
+    : ~ i x ( rand_u64 )
+    : ~ i y ( rand_u64 )
+    : ~ i k 0
+    ~ < k 24 {
+        : i d & ? < k 12 x y 15
+        ( vec_push [u] bd # u ? < d 10 + 48 d + 87 d )
+        ? < k 12 { = x >> x 4 } { = y >> y 4 }
+        = k + k 1
+    }
+}
+
 // Serve the request from `loc.root`. Returns T when the connection must
 // close (a write failed).
-@ st_serve inout Cx cx ( Slice u ) b ReqHead h Location loc → b {
+@ st_serve inout Cx cx ( Slice u ) b ReqHead h Location loc i max_ranges → b {
     : i m . h method
     : b head_only == m ( hd_method_head )
     ? & != m ( hd_method_get ) ! head_only {
@@ -319,26 +364,94 @@ $ `ctx.nu`
         = . cx sent 0
         ?? ( tcp_write_all . cx c o ) { T _ → { ^ . h close } F _ → { ^ T } }
     } {}
-    ( sv_head_start cx 200 )
+    // Range (RFC 9110 §14.2): GET only, one Range field (two cannot both
+    // be meant), and If-Range, when sent once, naming this very
+    // representation (§13.1.5) — else the whole file goes
+    : ~ i verdict ( range_whole )
+    ? & > max_ranges 0 == m ( hd_method_get ) {
+        : i rk ( __st_only . cx hs . h nhdr ( hd_kind_range ) )
+        : i ik ( __st_only . cx hs . h nhdr ( hd_kind_if_range ) )
+        ? & >= rk 0 != ik -2 {
+            ( cx_date cx )
+            // a date validates only when it is a strong one: a second or
+            // more before now (§8.8.2.2) — the stored time's fraction
+            // unknown here, two whole seconds of the clock
+            : b ok | < ik 0 ( range_if_range_ok ( __st_value b . cx hs ik ) ( slice_from_vec [u] etag ) ( string_bytes lm ) < + . st mtime 1 . cx date_sec )
+            ? ok { = verdict ( range_eval ( __st_value b . cx hs rk ) . st size max_ranges . cx rg ) } {}
+        } {}
+    } {}
+    ? == verdict ( range_unsatisfiable ) {
+        ( sv_head_start cx 416 )
+        : ( Vec u ) o . cx out
+        ( bytes_extend_str o `Content-Range: ` )
+        ( range_content_range_unsat o . st size )
+        ( bytes_extend_str o ? . h close `\r\nContent-Length: 0\r\nConnection: close\r\n\r\n` `\r\nContent-Length: 0\r\n\r\n` )
+        = . cx status 416
+        = . cx sent 0
+        ?? ( tcp_write_all . cx c o ) { T _ → { ^ . h close } F _ → { ^ T } }
+    } {}
+    : s ctype ( st_mime ( string_bytes fp ) )
+    : b partial == verdict ( range_partial )
+    : i nr ( vec_len [ByteRange] . cx rg )
+    : ( Vec u ) bd ( vec_new [u] )
+    ? & partial > nr 1 { ( __st_boundary bd ) } {}
+    ( sv_head_start cx ? partial 206 200 )
     : ( Vec u ) o . cx out
     ( bytes_extend_str o `Content-Type: ` )
-    ( bytes_extend_str o ( st_mime ( string_bytes fp ) ) )
+    ? & partial > nr 1 {
+        ( bytes_extend_str o `multipart/byteranges; boundary=` )
+        ( bytes_extend_bytes o bd )
+    } { ( bytes_extend_str o ctype ) }
     ( bytes_extend_str o `\r\nContent-Length: ` )
-    ( bytes_push_int o . st size )
+    : ~ i blen . st size
+    ? partial {
+        = blen ? == nr 1 . ( vec_at [ByteRange] . cx rg 0 ) len ( range_multipart_length . cx rg ( vec_len [u] bd ) ( nurl_str_len ctype ) . st size )
+    } {}
+    ( bytes_push_int o blen )
+    ? & partial == nr 1 {
+        : ByteRange r ( vec_at [ByteRange] . cx rg 0 )
+        ( bytes_extend_str o `\r\nContent-Range: ` )
+        ( range_content_range o . r start . r len . st size )
+    } {}
+    ? > max_ranges 0 { ( bytes_extend_str o `\r\nAccept-Ranges: bytes` ) } {}
     ( bytes_extend_str o `\r\nLast-Modified: ` )
     ( bytes_extend_slice o ( string_bytes lm ) )
     ( bytes_extend_str o `\r\nETag: ` )
     ( bytes_extend_bytes o etag )
     ( bytes_extend_str o ? . h close `\r\nConnection: close\r\n\r\n` `\r\n\r\n` )
-    = . cx status 200
+    = . cx status ? partial 206 200
     = . cx sent 0
+    ? & partial > nr 1 {
+        // each part: its delimiter and fields (after the head, or after
+        // the part before), then its bytes from the file
+        : ( Slice u ) bs ( slice_from_vec [u] bd )
+        : ~ i k 0
+        ~ < k nr {
+            : ByteRange r ( vec_at [ByteRange] . cx rg k )
+            ( range_part_head o bs ctype r . st size )
+            ?? ( tcp_write_all . cx c o ) { T _ → {} F _ → { ^ T } }
+            ( vec_clear [u] o )
+            ?? ( tcp_sendfile . cx c f . r start . r len ) {
+                T n → {
+                    = . cx sent + . cx sent n
+                    ? < n . r len { ^ T } {}
+                }
+                F _ → { ^ T }
+            }
+            = k + k 1
+        }
+        ( range_multipart_end o bs )
+        ?? ( tcp_write_all . cx c o ) { T _ → {} F _ → { ^ T } }
+        ^ . h close
+    } {}
     ?? ( tcp_write_all . cx c o ) { T _ → {} F _ → { ^ T } }
     ? head_only { ^ . h close } {}
-    ?? ( tcp_sendfile . cx c f 0 . st size ) {
+    : i from ? partial . ( vec_at [ByteRange] . cx rg 0 ) start 0
+    ?? ( tcp_sendfile . cx c f from blen ) {
         T n → {
             = . cx sent n
             // the file shrank under us: the promised length was not sent
-            ? < n . st size { ^ T } {}
+            ? < n blen { ^ T } {}
         }
         F _ → { ^ T }
     }

@@ -5,6 +5,19 @@ All notable changes to `nproxy` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Byte ranges** (RFC 9110 §14) for static files: `206` by `sendfile`
+  of the range, `multipart/byteranges` for several (each part by
+  `sendfile`), `416` with `Content-Range: bytes */length`, `If-Range`
+  by strong `ETag` or a strong `Last-Modified`, and `Accept-Ranges:
+  bytes` on every whole answer. Overlapping and nearby ranges are
+  merged. The new `[global] max_ranges` (default 64; 0 turns ranges
+  off) caps how many one `Range` field may ask for. The parsing and
+  framing are the standard library's (`stdlib/ext/http_range.nu`).
+
 ## [0.1.0] — 2026-12-10
 
 Requires NURL 0.100.0 (`sys_fd_limit_raise`, `monotonic_ms`, `pfile_stat`, `PFILE_READ_NOWAIT`, `tcp_set_read_deadline`, `tcp_read_into` giving back an empty buffer's memory while it waits and telling a TLS read's timeout from a failure, and the TLS server's handshake bounded by the socket's timeout).

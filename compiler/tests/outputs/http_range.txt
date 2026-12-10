@@ -1,0 +1,68 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+── RFC 9110 §14.1.2 examples (10000 bytes) ──
+  [bytes=0-499] 206 0+500
+  [bytes=500-999] 206 500+500
+  [bytes=-500] 206 9500+500
+  [bytes=9500-] 206 9500+500
+  [bytes=0-0,-1] 206 0+1 9999+1
+  [bytes= 0-999, 4500-5499, -1000] 206 0+1000 4500+1000 9000+1000
+  [bytes=500-600,601-999] 206 500+500
+  [bytes=500-700,601-999] 206 500+500
+── order, coalescing, amplification ──
+  [bytes=5000-5099,0-99] 206 5000+100 0+100
+  [bytes=5000-5099,0-99,50-60] 206 0+100 5000+100
+  [bytes=0-,0-,0-] 206 0+10000
+  [bytes=0-9,30-39] 206 0+40
+  [bytes=0-9,200-209] 206 0+10 200+10
+── edges ──
+  [bytes=0-99999999999999999999999] 206 0+10000
+  [bytes=-99999999999999999999999] 206 0+10000
+  [bytes=9999-9999] 206 9999+1
+  [bytes=10000-] 416
+  [bytes=-0] 416
+  [bytes=20000-30000,-0] 416
+  [bytes=20000-30000,0-0] 206 0+1
+  [BYTES=1-2] 206 1+2
+  [bytes=,, 1-2 ,] 206 1+2
+  [bytes=0-0] 200
+  [bytes=-5] 200
+── ignored (200) ──
+  [bytes=5-4] 200
+  [bytes=0-1,5-4] 200
+  [bytes 0-1] 200
+  [bytes =0-1] 200
+  [items=0-1] 200
+  [bytes=] 200
+  [bytes=,] 200
+  [bytes=-] 200
+  [bytes=a-b] 200
+  [bytes=1-2x] 200
+  [bytes=1-2 3-4] 200
+  [bytes=--1] 200
+  [bytes=1] 200
+  [bytes=0-0,2-2,4-4] 200
+  [bytes=0-0,200-200] 206 0+1 200+1
+── If-Range ──
+── framing ──
+  multipart length 1290 = framing
+
+--0123456789abcdef
+Content-Type: text/plain
+Content-Range: bytes 0-0/10000
+
+
+--0123456789abcdef
+Content-Type: text/plain
+Content-Range: bytes 5000-5999/10000
+
+
+--0123456789abcdef
+Content-Type: text/plain
+Content-Range: bytes 9993-9999/10000
+
+
+--0123456789abcdef--
+http_range: all checks passed
