@@ -1,4 +1,4 @@
-### nurl-cert
+### Added
 
 - **A slice handed back that views a parameter is certified as a lent
   result** (AGORA-1193). `slice_of_str` and `string_bytes` hand back a
@@ -14,6 +14,9 @@
   the checker tracks it. C.Elab's `lentSig` is the same rule
   (`elab_parity`). A `retptr` word that names no parameter is refused, and
   a slice marked neither way is refused as before. Callers change nothing.
+
+### Fixed
+
 - **Drops.lean pairs each graph with its own function** (AGORA-1193).
   The slot maps numbered the program without the library functions the
   translation takes in (AGORA-1187), so a library stub ahead of the
