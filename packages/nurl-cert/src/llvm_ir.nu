@@ -592,10 +592,13 @@ $ `util.nu`
 }
 
 @ ll_dropif s line → LlPair {
-    // (no `@__dropif_` in the line: not this call; skip the parse)
-    ? < ( nurl_str_find line `@__dropif_` ) 0 { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
+    // (no `@__dropif_` in the line: not this call; skip the parse - nor
+    // `@__nurl_rawstr_release`, a raw text's release by the same protocol, named
+    // outside `__dropif_` where a struct's mangle could take it: AGORA-1206)
+    : b rawd >= ( nurl_str_find line `@__nurl_rawstr_release(` ) 0
+    ? & < ( nurl_str_find line `@__dropif_` ) 0 ! rawd { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
     : LlCall c ( ll_parse_call line )
-    ? | ! . c has_callee ! ( string_starts_with . c callee `@__dropif_` ) {
+    ? | ! . c has_callee ! | ( string_starts_with . c callee `@__dropif_` ) ( nc_is . c callee `@__nurl_rawstr_release` ) {
         ^ @ LlPair { 0 ( string_new ) ( string_new ) }
     } {}
     ? | ! . c has_args != ( vec_len [String] . c raw_args ) 2 {
@@ -1722,7 +1725,7 @@ $ `util.nu`
         }
         // (A raw text, `i8*`, owns or not by the slot it is in, not by its
         // type: a view of a String's bytes is one too. A slot of it is an
-        // owner where `__dropif_rawstr` releases it - AGORA-1206.)
+        // owner where `__nurl_rawstr_release` releases it - AGORA-1206.)
         ? & > ( string_len ot ) 0 ! ( nc_is ot `i8*` ) {
             ( ll_map_set owning_types ( string_data ot ) 1 )
             : i ni ( ll_map_get named_idx ( string_data ot ) )

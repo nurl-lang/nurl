@@ -2308,8 +2308,17 @@ assert "no slot of the graph makes" not in drops
 EOF2
 then ok "Phase D: a call's temporary is tied to its core variable by id, two on one line (AGORA-1195)"
 else bad "Phase D: temporaries tied by id (certify rc $rc, verify rc $vrc)"; sed 's/^/        /' "$SM/tmp.out" | tail -5; fi
+# (AGORA-1206) A raw text's release is no operation only where that very
+# slot is known to hold null - never set, or emptied by its own release in
+# the same block - not where its group is released: two slots holding one
+# pointer, the second released after the first, is a double free tv refuses;
+# one slot released again after its release frees null and is accepted.
+if "$C" tv packages/nurl-cert/tests/tv_raw_alias_released_twice.llir --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
+    && "$C" tv packages/nurl-cert/tests/tv_raw_slot_released_again_empty.llir --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0"; then
+    ok "tv: a raw text released through an alias, then its own slot, is refused; one slot released again is accepted (AGORA-1206)"
+else bad "tv: raw-text release nullness is per slot (AGORA-1206)"; fi
 # (AGORA-1206) A raw runtime text's binding is released through
-# `__dropif_rawstr`, last bound first, as A2's scope end releases it: main's
+# `__nurl_rawstr_release`, last bound first, as A2's scope end releases it: main's
 # body (fresh texts from nurl_str_int, nurl_strdup, nurl_str_cat3/4, one
 # reassigned) is placed in its graph, and the bundle verifies. Released in
 # the order they were bound, or by a bare `nurl_free`, it was not.
@@ -2318,7 +2327,7 @@ cp tools/ncore/certify/runtime_fresh_text_from_a_number.nu "$SM/"
 "$C" verify "$SM/runtime_fresh_text_from_a_number.cert" --formal "$ROOT/formal" > "$SM/raw_verify.out" 2>&1; vrc=$?
 if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 1/1 .*Cert.drops_embedded" "$SM/raw.out" \
     && ! grep -q "not embedded" "$SM/runtime_fresh_text_from_a_number.cert/Drops.lean"; then
-    ok "Phase D: raw runtime texts released last first through __dropif_rawstr; main embeds (AGORA-1206)"
+    ok "Phase D: raw runtime texts released last first through __nurl_rawstr_release; main embeds (AGORA-1206)"
 else bad "Phase D: raw runtime texts embed (certify rc $rc, verify rc $vrc)"; grep -h "embedded\|not embedded" "$SM/raw.out" "$SM/runtime_fresh_text_from_a_number.cert/Drops.lean" 2>/dev/null | sed 's/^/        /'; fi
 # An assumed function's stub has no variables (`nvars := 0`): each of its
 # slots has a number of its own. A cursor split at its `assign` stands for
@@ -2363,7 +2372,7 @@ else bad "Phase D: a graph with no slot map beside one that embeds (certify rc $
 # saying the parameter owns nothing would be one A2's call never makes true
 # (D.Tie.startB). tv writes no record for it and names why; the bundle keeps
 # drops_safe. (Since AGORA-1206 the parameter's release is read - it goes
-# through `__dropif_rawstr` - so the search gets further and stops at the
+# through `__nurl_rawstr_release` - so the search gets further and stops at the
 # body's end; still no record.)
 cp tools/ncore/certify/raw_string_given_to_a_sink.nu "$SM/"
 "$C" certify "$SM/raw_string_given_to_a_sink.nu" "${CA[@]}" > "$SM/eat.out" 2>&1; rc=$?
@@ -2515,7 +2524,7 @@ if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 3/4 validated LLVM grap
     && grep -q "^-- embedded: __nurl_fn.tlen (fn2, graph 2)$" "$ED" \
     && grep -q "^-- embedded: _nurl_main (fn3, graph 3)$" "$ED" \
     && ! grep -q "SK.ofStmt does not read" "$ED"; then
-    ok "Phase D: vlen, its view binding read and its in parameter entered past the prelude, is placed; a stub is ruled out before the body is read; tlen's raw text, released through __dropif_rawstr, and main are placed (AGORA-1127, AGORA-1130, AGORA-1206)"
+    ok "Phase D: vlen, its view binding read and its in parameter entered past the prelude, is placed; a stub is ruled out before the body is read; tlen's raw text, released through __nurl_rawstr_release, and main are placed (AGORA-1127, AGORA-1130, AGORA-1206)"
 else bad "Phase D: view binding, stub and slotless new (certify rc $rc, verify rc $vrc)"; grep "embedded" "$ED" "$EV/certify.out"; fi
 # A division's graph branches twice into a block that panics (by zero, and
 # the least value by -1), which the body's straight line never takes: the

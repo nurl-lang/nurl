@@ -2680,6 +2680,13 @@ $ `tv_core.nu`
     : ( Vec String ) flag_names ( vec_new [String] )
     : ( Vec b ) slot_uncond ( vec_new [b] )
     : ( Vec b ) slot_jonly ( vec_new [b] )
+    // (AGORA-1206) per concrete slot, its value is known to be null: a
+    // `null` was stored into it, or `__nurl_rawstr_release` - which empties
+    // only the slot it is handed - released it, and nothing was stored there
+    // since. SS_REL / SS_CLEARED say nothing of one slot: they are its
+    // group's, and a copy of the same pointer in another slot, released
+    // first, leaves this one holding it.
+    : ( Vec b ) raw_null ( vec_new [b] )
     : ( HashMap String i ) slot_idx ( map_new [String i] )
     : ( HashMap String i ) flag_idx ( map_new [String i] )
 
@@ -3312,6 +3319,11 @@ $ `tv_core.nu`
 
         : ~ TvAbs abs ( tv_abs_clone ( vec_at [TvAbs] invs cur ) )
         ( tv_abs_pad abs total_slots )
+        // (AGORA-1206) a slot's nullness is known only from this block's own
+        // stores and releases: the state this block starts from is a join
+        // of its predecessors', and one path's null is not another's
+        : ~ i rnz 0
+        ~ < rnz ( vec_len [b] raw_null ) { ( vec_set [b] raw_null rnz F ) = rnz + rnz 1 }
         : TvMeta meta ( __tv_meta_clone ( vec_at [TvMeta] metas cur ) )
         // (AGORA-1126) a register that may be a view of several blocks
         // (mv_n, for the function) is read through every one: a direct
@@ -4404,7 +4416,7 @@ $ `tv_core.nu`
                                 ? ( vec_at [b] slot_uncond si ) {
                                     // Unconditional `!slot`: owns immediately on store!
                                     // (…but `null` owns nothing: a raw text's slot
-                                    // emptied or initialised, `__dropif_rawstr`'s,
+                                    // emptied or initialised, `__nurl_rawstr_release`'s,
                                     // stays empty, and the release of an empty slot
                                     // is nothing in either model. Stored over a value
                                     // the slot owns, it would lose that value: refused.
@@ -4413,6 +4425,9 @@ $ `tv_core.nu`
                                     ? & st_null != ( vec_at [i] . abs sk si ) SS_EMPTY {
                                         ^ ( __tv_res_unsup fname `null stored over a value the slot owns` )
                                     } {}
+                                    : ~ i rnk ( vec_len [b] raw_null )
+                                    ~ <= rnk si { ( vec_push [b] raw_null F ) = rnk + rnk 1 }
+                                    ( vec_set [b] raw_null si st_null )
                                     ? st_null {} {
                                         ? & sv_reg ( ll_map_has . meta agg_of sv ) {
                                             // Aggregate stored into `!slot`: `!slot` takes ownership of its members
@@ -4673,13 +4688,21 @@ $ `tv_core.nu`
                             } {}
                             // (A raw text's slot holds null where it owns nothing -
                             // never set, handed on, or released already: each of
-                            // `__dropif_rawstr`'s releases empties it - so releasing
+                            // `__nurl_rawstr_release`'s releases empties it - so releasing
                             // it then frees nothing, and is nothing in the model.
                             // AGORA-1206.)
-                            : b raw_noop & & >= si 0 >= ( nurl_str_find ls `@__dropif_rawstr(` ) 0 | | == ( vec_at [i] . abs sk si ) SS_EMPTY == ( vec_at [i] . abs sk si ) SS_CLEARED == ( vec_at [i] . abs sk si ) SS_REL
+                            : b is_raw_rel & >= si 0 >= ( nurl_str_find ls `@__nurl_rawstr_release(` ) 0
+                            : b slot_null ? & >= si 0 < si ( vec_len [b] raw_null ) ( vec_at [b] raw_null si ) F
+                            : b raw_noop & is_raw_rel | == ( vec_at [i] . abs sk si ) SS_EMPTY slot_null
                             ? & >= si 0 ! raw_noop {
                                 : TvOp dop @ TvOp { OP_DROPFORCE si 0 }
                                 ( vec_push [TvOp] ops dop )
+                                // (the helper empties the slot it released)
+                                ? is_raw_rel {
+                                    : ~ i rnk2 ( vec_len [b] raw_null )
+                                    ~ <= rnk2 si { ( vec_push [b] raw_null F ) = rnk2 + rnk2 1 }
+                                    ( vec_set [b] raw_null si T )
+                                } {}
                                 ? ! ( tv_step_abs abs dop ) {
                                     ^ ( __tv_res_mis_at fname `unconditional drop of released, sunk, or borrowed slot` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                 } {}
