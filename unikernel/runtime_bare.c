@@ -1652,6 +1652,23 @@ void nurl_signal_install_shutdown(long long listener) {
     (void)listener;
 }
 
+/* std/signal.nu's handler API: a handler cannot be armed (-1, as on
+ * WASI), and no signal is ever pending to poll. */
+long long nurl_signal_register(long long signum, void *fn, void *env) {
+    (void)signum; (void)fn; (void)env;
+    return -1;
+}
+
+void nurl_signal_unregister(long long signum) { (void)signum; }
+
+long long nurl_signal_poll(void) { return -1; }
+
+void nurl_signal_dispatch(void) {}
+
+long long nurl_signal_pipe_fd(void) { return -1; }
+
+long long nurl_signal_raise(long long signum) { (void)signum; return -1; }
+
 /* ── §15  The system's TLS chain verifier ─────────────────────────
  *
  * runtime_ffi.c §14a asks Windows' chain engine whether it trusts a

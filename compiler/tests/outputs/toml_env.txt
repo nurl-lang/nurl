@@ -1,0 +1,25 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+a value in a string: ok
+a bare number: ok
+a default when unset: ok
+a default when empty: ok
+empty without a default: ok
+escaped in a basic string: ok
+a value cannot add a key: ok
+$${ is a literal: ok
+a lone $ stays: ok
+a comment is not looked up: ok
+a # in a string is no comment: ok
+an escaped quote keeps the string open: ok
+a literal string, as it is: ok
+a multi-line basic string: ok
+unset, no default: refused: line 2: ${NOPE} is not set
+a quote in a literal string: refused: line 1: the value of TICK cannot stand in this literal string (it holds a quote or a line break)
+a line break in a literal string: refused: line 1: the value of KEY cannot stand in this literal string (it holds a quote or a line break)
+not closed: refused: line 1: ${HOST is not closed with }
+no name: refused: line 1: a ${ with no variable name after it
+the document keeps its three keys: ok
+toml_env: all checks passed

@@ -166,6 +166,58 @@ location = [ { path = "/", return = 308, location = "https://example.com/" } ]
 
 `src/config.nu` documents every key.
 
+### The environment
+
+Every option has a variable, and a flag given wins over it:
+
+| variable | flag | default |
+|---|---|---|
+| `NPROXY_CONFIG` | `-c` | `nproxy.toml` |
+| `NPROXY_WORKERS` | `-w` | one per core |
+| `NPROXY_DRAIN_MS` | `--drain-ms` | `10000` |
+
+Any value in the file may come from the environment: `${NAME}`, or
+`${NAME:-default}` when it may be unset or empty. `$${` is a literal
+`${`.
+
+```toml
+[[upstream]]
+name = "app"
+servers = ["${APP_HOST}:${APP_PORT:-8080}"]
+keepalive = ${KEEPALIVE:-64}
+```
+
+A variable with no default that is not set is an error that names it
+and its line (`line 3: ${APP_HOST} is not set`), and `nproxy -t`
+reports it. Inside a quoted string the value is escaped, so it cannot
+end the string or add a key. A literal string (`'…'`) has no escapes,
+so a value holding a quote is refused there. Comments are not looked
+at. The filling is `stdlib/ext/toml_env.nu`'s, for any TOML document.
+
+### As a unikernel
+
+nproxy has no C dependency, so it also boots as a unikernel: a
+bootable x86-64 PVH image (QEMU microvm, Firecracker, cloud-hypervisor),
+about 1.9 MB, with the configuration, certificates and files baked in.
+
+```sh
+unikernel/build_unikernel.sh packages/nproxy/src/main.nu --fs ./root -o nproxy.elf
+NURL_APPEND='NPROXY_CONFIG=/nproxy.toml UPSTREAM=10.0.2.2:8081' \
+  unikernel/run_qemu.sh nproxy.elf -t 0 -- -m 256 \
+  -netdev user,id=n0,hostfwd=tcp::8080-:8080,hostfwd=tcp::8443-:8443,hostfwd=udp::8443-:8443 \
+  -device virtio-net-device,netdev=n0
+```
+
+`./root` becomes the guest's read-only `/`: `/nproxy.toml`, the
+certificate files and any static root. The kernel command line's
+`key=value` pairs are the guest's environment, so `NPROXY_CONFIG` and
+the file's `${NAME}` references come from there. The guest gets its
+address by DHCP, and the access log (`"-"`) goes to the console. All
+of HTTP/1.1, HTTP/2, HTTP/3, TLS and proxying work there, over the
+unikernel's own TCP/UDP stack. A guest has no signals, so it stops when
+the hypervisor stops it, without the graceful drain. It has one vCPU
+(`unikernel/README.md` states the limits).
+
 ## Performance
 
 Measured against nginx 1.29 on one machine (Intel i7-5930K, 6 cores /
@@ -243,6 +295,7 @@ nproxy used the equivalent `nproxy.toml` (`access_log = "off"`,
 ./nurl.sh packages/nproxy/tests/head_test.nu /tmp/t && /tmp/t     # parser, chunked scanner
 ./nurl.sh packages/nproxy/tests/config_test.nu /tmp/t && /tmp/t   # configuration
 packages/nproxy/tests/nproxy_test.sh                              # end to end (needs curl)
+packages/nproxy/tests/unikernel_test.sh                           # the same program as a unikernel guest (needs qemu)
 ```
 
 The end-to-end test starts nproxy in front of `tests/support/upstream.nu` and

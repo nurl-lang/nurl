@@ -109,6 +109,19 @@ ok "config check"
 printf '[[server]]\nlisten = ["127.0.0.1:1"]\nlocation = [ { path = "/", proxy_pass = "nowhere" } ]\n' > "$W/bad.toml"
 if "$W/nproxy" -t -c "$W/bad.toml" > /dev/null 2>&1; then fail "a bad config is refused"; fi
 ok "a bad config is refused"
+# the environment: NPROXY_CONFIG names the file, ${NAME} fills a value
+cat > "$W/env.toml" <<'EOT'
+[global]
+access_log = "off"
+[[server]]
+listen = ["127.0.0.1:${ENV_PORT}"]
+location = [ { exact = "/x", return = 200, body = "${ENV_MSG:-dflt}" } ]
+EOT
+if "$W/nproxy" -t -c "$W/env.toml" > /dev/null 2>&1; then fail "env: an unset variable is refused"; fi
+expect "env: the error names the variable" "$("$W/nproxy" -t -c "$W/env.toml" 2>&1)" "nproxy: $W/env.toml: line 4: \${ENV_PORT} is not set"
+ENV_PORT=$((P_HTTP + 7)) NPROXY_CONFIG="$W/env.toml" "$W/nproxy" -t > /dev/null || fail "env: NPROXY_CONFIG and a set variable"
+ok "env: NPROXY_CONFIG and a set variable"
+expect "env: a bad NPROXY_WORKERS is refused" "$(ENV_PORT=1 NPROXY_WORKERS=x "$W/nproxy" -c "$W/env.toml" 2>&1)" "nproxy: NPROXY_WORKERS takes a whole number from 0 to 4096, not x"
 
 "$W/upstream" "$P_UP" > "$W/up.log" 2>&1 & PIDS+=($!)
 NURL_WORKERS=2 "$W/nproxy" -c "$W/np.toml" > "$W/np.log" 2>&1 & NP=$!; PIDS+=($NP)
