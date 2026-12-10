@@ -3454,6 +3454,42 @@ $ `tv_core.nu`
                 = rli + rli 1
             }
         }
+        // (owned raw text and every copy of it: a `select`, `phi`, cast of a
+        // `ret_owned=str` result, a `sink` parameter or a value loaded from a raw slot)
+        : ( HashMap String i ) raw_owncp ( map_new [String i] )
+        : ~ b och T
+        ~ och {
+            = och F
+            : ~ i roi 0
+            ~ < roi nall {
+                : s rls ( string_data ( vec_at [String] . pinfo all_lines roi ) )
+                ? ( __tv_defines_reg rls ) {
+                    : String odf ( ll_first_word rls )
+                    ? ! ( ll_map_has raw_owncp ( string_data odf ) ) {
+                        : ~ b oown F
+                        ? >= ( nurl_str_find rls ` = load ` ) 0 {
+                            = oown ( __tv_rhs_names_raw_slot raw_slots raw_alias rls )
+                        } {
+                            ? >= ( nurl_str_find rls ` = call ` ) 0 {
+                                = oown ( __tv_is_raw_fresh ctx pinfo ( string_data odf ) )
+                            } {
+                                ? < ( nurl_str_find rls ` = icmp ` ) 0 {
+                                    : ( Vec String ) ow ( __tv_operands rls )
+                                    : ~ i owi 1
+                                    ~ < owi ( vec_len [String] ow ) {
+                                        : s w ( string_data ( vec_at [String] ow owi ) )
+                                        ? | | ( ll_map_has raw_owncp w ) ( ll_map_has raw_sink_p w ) ( __tv_is_raw_fresh ctx pinfo w ) { = oown T } {}
+                                        = owi + owi 1
+                                    }
+                                } {}
+                            }
+                        }
+                        ? oown { ( ll_map_set raw_owncp ( string_data odf ) 1 ) = och T } {}
+                    } {}
+                } {}
+                = roi + roi 1
+            }
+        }
         : ~ i rei 0
         ~ < rei nall {
             : s rls ( string_data ( vec_at [String] . pinfo all_lines rei ) )
@@ -3467,7 +3503,7 @@ $ `tv_core.nu`
                     : s rdr ( string_data ( vec_at [String] . pinfo def_rhs rdi ) )
                     ? >= ( nurl_str_find rdr `load ` ) 0 { = rfromslot ( __tv_rhs_names_raw_slot raw_slots raw_alias rdr ) } {}
                 } {}
-                : b rown | | ( __tv_is_raw_fresh ctx pinfo ( string_data rsv ) ) ( ll_map_has raw_sink_p ( string_data rsv ) ) rfromslot
+                : b rown | | | ( __tv_is_raw_fresh ctx pinfo ( string_data rsv ) ) ( ll_map_has raw_sink_p ( string_data rsv ) ) rfromslot ( ll_map_has raw_owncp ( string_data rsv ) )
                 ? & & rown ! ( ll_map_has slot_idx rsp ) ! ( ll_map_has jf_regs rsp ) { = raw_esc T } {}
             } {}
             ? & & ( __tv_defines_reg rls ) >= ( nurl_str_find rls ` = load ` ) 0 | >= ( nurl_str_find rls ` = load i8*,` ) 0 >= ( nurl_str_find rls ` = load ptr,` ) 0 {
@@ -3668,6 +3704,11 @@ $ `tv_core.nu`
                     // the slots to release on unwinding; the function itself
                     // never reads it back - checked below)
                     ? & == . est status 1 ! ( ll_map_has jf_regs ( string_data . est ptr ) ) { = estore T = esv ( ll_last_word ( string_data . est val ) ) } {}
+                    // (the frame's own address, or a pointer into it, stored anywhere:
+                    // it could be read back unseen - refused)
+                    ? & == . est status 1 ( ll_map_has jf_regs ( string_data ( ll_last_word ( string_data . est val ) ) ) ) {
+                        ^ ( __tv_res_unsup fname `a pointer into the panic frame stored to memory` )
+                    } {}
                 } {}
                 ? & | ecall >= ( nurl_str_find ls ` = load ` ) 0 ( __tv_rhs_names_jf jf_regs ls ) {
                     ^ ( __tv_res_unsup fname `a read of the panic frame that holds raw text slots' addresses` )
