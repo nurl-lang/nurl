@@ -1,3 +1,0 @@
-### Changed
-
-- **A field moved out of a local into a binding takes its views of itself along** (AGORA-869). `= gg . o meta` gives `gg` a field of `o` whole. Where `o` is released before `gg`, the compiler moves the field (it is emptied in `o`). The default build took the read for a copy and kept the field's views of its own `Vec` with `o`. So a struct whose slice field views its own `Vec` field was refused once `o` ended. Those views now go to `gg`. Growing `. gg v` still ends them. A field read into a literal (`@ ?Pair { T . o meta }`) is copied, not moved, and stays refused past `o`. Probe `self_viewing_field_moved_out_of_a_match_payload_into_an_outer_binding_runs_clean` and two guards.

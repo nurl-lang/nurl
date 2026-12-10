@@ -1374,6 +1374,7 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
         }
         T tc → {
             ( __starttls_register fd ( _tls_word tc ) )
+            ( __starttls_carry_deadline c )
             ^ @ !v NetErr { T 0 }
         }
     }
@@ -1413,6 +1414,7 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
             = . p kind 2
             = . p tlsh ( _tls_word tc )
             = . p owns T
+            ( __starttls_carry_deadline c )
             ^ @ !v NetErr { T 0 }
         }
         F _ → {
@@ -1451,6 +1453,7 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
             = . p tlsh ( _tls_word tc )
             = . p kind 1
             = . p owns T
+            ( __starttls_carry_deadline c )
             ^ @ !v NetErr { T 0 }
         }
         F _ → { ^ @ !v NetErr { F ( __starttls_err deadline_ns ) } }
@@ -1531,6 +1534,29 @@ unsafe & `c` @ nurl_tcp_listener_pending i handle i timeout_ms → i
     // the socket's own timeout again (a deadline left it at what was
     // left of itself)
     ? had { ( tcp_set_timeout c . ci dto ) } {}
+}
+
+// After an in-place upgrade: a read deadline set before it bounds the
+// TLS reads after it, as one set after it would. The record layer keeps
+// its own (_tls_set_read_deadline); the plain socket's was this conn's.
+@ __starttls_carry_deadline TcpConn c → v {
+    : *TcpConnImpl ci ( __tci c )
+    ? > . ci dl 0 {
+        ( _tls_set_read_deadline # TlsConn ( __conn_tlsptr c ) * . ci dl 1000000 . ci dto )
+    } {}
+}
+
+// Before a write on a plain socket under a read deadline: the socket's
+// own timeout, not what __read_left left of the deadline for the last
+// read. The runtime keeps one timeout for both directions (SO_RCVTIMEO and
+// SO_SNDTIMEO, and a parked fiber's wait either way), so the deadline
+// would otherwise shorten the write. (A TLS connection's record layer does
+// the same for its writes: tls.nu's __tls_unarm.)
+@ __write_timeout TcpConn c → v {
+    : *TcpConnImpl ci ( __tci c )
+    ? <= . ci dl 0 { ^ v } {}
+    ? | ( __tc_is_nt c ) != ( __conn_tlsptr c ) 0 { ^ v } {}
+    ( nurl_tcp_set_timeout ( __conn_fd c ) . ci dto )
 }
 
 // The socket's timeout as it stands (ms, 0 none).
@@ -1756,6 +1782,9 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
             // go then holds nothing for it but the wait. (One that keeps
             // its buffer keeps it.)
             ? bare { ( vec_shrink_to_fit [u] buf ) } {}
+            // What is left of a read deadline, taken again before every
+            // wait (see tcp_read_chunk_async).
+            ? == ( __read_left c ) 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
             : i rc ( nurl_reactor_wait_read fd ( __wait_ms raw ) )
             ? <= rc 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
             ? bare {
@@ -1980,6 +2009,7 @@ unsafe & `c` @ nurl_tcp_sendfile i conn i fd i off i n → i
 }
 
 @ tcp_write_all TcpConn c ( Vec u ) bytes → !v NetErr {
+    ( __write_timeout c )
     ? ( __tc_is_nt c ) { ^ ( nt_write ( __tc_nt c ) bytes ) } {}
     ? != ( __conn_tlsptr c ) 0 { ^ ( __tls_write_net c bytes ) } {}
     // Context-aware dispatch — see tcp_accept's note.
@@ -2011,6 +2041,8 @@ unsafe & `c` @ nurl_tcp_sendfile i conn i fd i off i n → i
         // not TcpConnImpl.raw, which only a plaintext connection fills.
         : i raw ( __conn_fd c )
         : i fd ( _pfile_fd f )
+        // (a write's timeout, not what a read deadline left)
+        ? != tls 0 { ( _tls_write_timeout # TlsConn tls ) } { ( __write_timeout c ) }
         : b on_fiber != ( nurl_fiber_current ) 0
         ? on_fiber { ( nurl_tcp_set_nonblock raw 1 ) } {}
         ~ < sent len {
@@ -2052,6 +2084,7 @@ unsafe & `c` @ nurl_tcp_sendfile i conn i fd i off i n → i
 // On TLS the record layer seals the pair straight from the two buffers.
 // Both inputs are BORROWED, as for tcp_write_all.
 @ tcp_write_all2 TcpConn c ( Vec u ) head ( Vec u ) body → !v NetErr {
+    ( __write_timeout c )
     ? ( __tc_is_nt c ) { ^ ( nt_write_all ( __tc_nt c ) head body ) } {}
     ? != ( __conn_tlsptr c ) 0 { ^ ( __tls_write_net2 c head body ) } {}
     : s rp # s . ( __tci c ) raw
@@ -2069,6 +2102,7 @@ unsafe & `c` @ nurl_tcp_sendfile i conn i fd i off i n → i
 // status-line case). The bytes [0..len) are sent — the trailing NUL is
 // NOT transmitted.
 @ tcp_write_str TcpConn c s text → !v NetErr {
+    ( __write_timeout c )
     ? ( __tc_is_nt c ) { ^ ( nt_write ( __tc_nt c ) ( bytes_from_str text ) ) } {}
     ? != ( __conn_tlsptr c ) 0 {
         : ( Vec u ) b ( bytes_from_str text )
@@ -2230,6 +2264,13 @@ unsafe & `c` @ nurl_tcp_unref i handle → v
             // have given up after 150 ms waited for a message that was
             // never going to come, and only on a runtime where threads
             // ARE fibers — which is why no hosted test saw it.
+            // Under a read deadline the wait is what is left of it, taken
+            // again before every wait: a readiness the read then finds
+            // EAGAIN on must not start a second full wait past it
+            // (__read_left also sets the socket's timeout to what is left).
+            ? == ( __read_left c ) 0 {
+                ^ @ !( Vec u ) NetErr { F # NetErr NetTimeout }
+            } {}
             : i rc ( nurl_reactor_wait_read fd ( __wait_ms raw ) )
             ? < rc 0 {
                 ^ @ !( Vec u ) NetErr { F # NetErr NetTimeout }
@@ -2248,6 +2289,7 @@ unsafe & `c` @ nurl_tcp_unref i handle → v
 // is delivered, parking on wait_writable when the kernel returns
 // EAGAIN.
 @ tcp_write_all_async TcpConn c ( Vec u ) bytes → !v NetErr {
+    ( __write_timeout c )
     ? ( __tc_is_nt c ) { ^ ( nt_write ( __tc_nt c ) bytes ) } {}
     ? != ( __conn_tlsptr c ) 0 { ^ ( __tls_write_net c bytes ) } {}
     : s rp # s . ( __tci c ) raw

@@ -7,7 +7,7 @@ Anything marked done here has a regression test in
 [`compiler/tests/`](compiler/tests/) and is covered by the bootstrap fixed
 point.
 
-_Last reviewed: 2026-12-04 · Current release: **0.99.0** · Language: **Grammar
+_Last reviewed: 2026-12-10 · Current release: **0.100.0** · Language: **Grammar
 v2.12** ([`spec/grammar.ebnf`](spec/grammar.ebnf))._
 
 ---
@@ -367,7 +367,9 @@ platform-specific shims.
   `tools/call` returns a pollable task handle instead of holding a
   JSON-RPC response open — and since 0.61.0 `auth`, the OAuth
   resource-server half of the MCP Authorization spec: RFC 9728 protected
-  resource metadata and the 401 challenge that points at it) and
+  resource metadata and the 401 challenge that points at it; since 0.100.0
+  `mcp_conn`, a client of one server given as an `.mcp.json` entry,
+  reached over stdio or Streamable HTTP) and
   `anthropic` (Claude Messages API incl.
   streaming SSE + tool-use deltas).
 - **ext/packaging** — `semver`, `manifest`, `lockfile`, `resolver`,
@@ -520,7 +522,8 @@ platform-specific shims.
   (`template` HTML templating, `http`, `http-client` — one client facade
   over HTTP/1.1, HTTP/2 and HTTP/3 — `gRPC`, a native client and server over
   that HTTP/2, and `oauth`, an OpenID Connect relying party and
-  resource-server guard in pure NURL), PKI (`pki-server` — a private CA
+  resource-server guard in pure NURL, and `nproxy`, a post-quantum web
+  server and reverse proxy with X25519MLKEM768 TLS 1.3 and no OpenSSL), PKI (`pki-server` — a private CA
   with a classical *or* post-quantum signing key), database clients
   (`psql`, `redis`
   — pure NURL), a relational database (`nurldb` — SQL, MVCC, a write-ahead
@@ -673,7 +676,7 @@ new language features.
   Lean 4 (`A1.memory_safe`, `A2.memory_safe`, `A2.no_leak_end`,
   `A2.no_leak_panic`, `A3.claim_full`, `A3.claim_made_full`), building without a
   warning on Lean 4.35. B (the standard library's `unsafe` base) has a
-  proven model of each piece it names (B1–B9, B11, B12); C (nurlc implements the
+  proven model of each piece it names (B1–B9, B11–B27); C (nurlc implements the
   rules, by certificate) has a verified checker for A1–A3 and per-program
   certificates (`nurl --certify` / `nurl verify`), conditional ones for a
   program with functions the translation leaves out (C15), and `N.cap`,
@@ -682,7 +685,11 @@ new language features.
   so what stays trusted is the core IR and how its parts are read as the
   calculus; D (code generation) validates the drops and the panic journal
   of the LLVM IR against a proven CFG drop-path model (D0–D4), tied to A2
-  one operation at a time. F (what a program computes, 0.98.0) has a
+  one operation at a time and, for a function with an embedding record
+  (`Cert.drops_embedded`), over each run of its body that ends normally
+  from a store related to a start that agrees with the parameters' arrival
+  (`D.Tie.FnEmb.Holds.sim`, under the program's typing and an invariant of
+  the run; a panicking run is not covered by it). F (what a program computes, 0.98.0) has a
   functional model over A2 for programs of numbers, structs, options and
   texts: a per-program claim F.model (`certify --model`), the places a
   program can stop with an error (`nurl-cert panics`), and, for a program

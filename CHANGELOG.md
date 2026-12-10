@@ -10,6 +10,1334 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/) until a release folds them in here (`tools/changelog.py`).
 
+## [0.100.0] — 2026-12-10
+
+### Added
+
+- **formal: phase B models `Box`** (`formal/B/Box.lean`, B13). `stdlib/core/box.nu`'s raw code runs on the provenance heap of `B/Vec.lean`, with one owner per block. A read, a replacement and a release through a handle the program holds all succeed on a live block (`B.boxGet_ok`, `B.boxReplace_ok`). `box_set` / `box_replace` hand out the old value exactly once. `box_into` / `Box_drop` hand out the value and free the block. No handle left names that block, and the heap refuses any read, replacement or release of it afterwards (`B.boxInto_ok`, `B.boxInto_then`). `box_clone`'s copy gets a block of its own (`B.boxClone_ok`). No axiom beyond Lean's standard three; `formal/check.sh` is complete. `B/COVERAGE.md` now names 12 of `box.nu`'s 17 functions, where it named none.
+
+- **formal: phase-B model of `Cell` (B14, `formal/B/Cell.lean`)**. The model is `stdlib/core/cell.nu`'s raw code on the provenance heap: a count block (`rcbox`) whose `RawBlock` names the bytes, shared by every copy of the handle. The count is the number of handles held, and no two count blocks share a byte block. Proven:
+  - `cell_read_u8`, `cell_write_u8` and `cell_zero_fill` through a held handle succeed and touch only that handle's own live block. An offset outside `[0, bytes)` touches nothing (`B.cellRead_ok`, `B.cellWrite_ok`, `B.cellZeroFill_ok`).
+  - `Cell_share` names the same bytes (`B.cellShare_ok`).
+  - The last handle's `Cell_drop` frees the count block and the bytes, and no remaining handle names either. The heap refuses any later read, write, share or drop through the dropped handle (`B.cellDrop_ok`, `B.cellDrop_then`).
+  - `cell_clone`'s copy has blocks of its own holding the same bytes (`B.cellClone_ok`).
+
+  The model takes as given that a `RawBlock` of `n > 0` bytes is a block, never a null pointer with a size, which `raw_block` now guarantees (see Fixed). `B/COVERAGE.md` then listed 13 of `cell.nu`'s 15 functions as named; by the end of this release it names all 15.
+
+- **formal: phase-B model of `Deque` (B15, `formal/B/Deque.lean`)**. The model is `stdlib/std/deque.nu`'s ring buffer on the provenance heap, as a refinement of a list: element `i` sits in slot `(head + i) % cap` of the live buffer. On a represented deque every operation succeeds and represents the list it means. Proven:
+  - `deque_push_back` / `deque_push_front` give `es ++ [x]` / `x :: es` and never write over a live element (`B.DQ.ring_inj`, `B.DQ.pushBack_ok`, `B.DQ.pushFront_ok`).
+  - `__dq_ensure`'s growth copies every element once, in order, and frees the old block after the last copy (`B.DQ.ensure_ok`).
+  - `deque_pop_front`, `deque_pop_back` and `deque_get` answer the list's head, last element and `es[idx]?` (`B.DQ.popFront_ok`, `B.DQ.popBack_ok`, `B.DQ.get_ok`).
+  - `Deque_clone` stopped after any `k` copies, as a panic in an element's `_clone` stops it (AGORA-1083), is a deque of exactly those duplicates in a block of its own (`B.DQ.clone_prefix`).
+
+  The release of the elements (`__dq_release`, `deque_clear`) is not in the model yet.
+
+- **formal: phase-B model of the symbol table (B16, `formal/B/SymTab.lean`)**. The model is `stdlib/core/symtab.nu` on the provenance heap: the hash chains threaded through the parallel `names` / `types` / `prev` arrays and the buckets, related slot by slot to the list of entries, with the hash any function. Proven:
+  - `nurl_sym_new` represents the empty list (`B.ST.new_ok`).
+  - `__sym_find`'s walk stops and answers exactly the index of the entry with the key, or -1; `nurl_sym_get` answers the bound value or none (`B.ST.find_ok`, `B.ST.find_absent`, `B.ST.get_found`, `B.ST.get_absent`).
+  - `nurl_sym_def` on a bound key replaces the value in place, handing the old one out once (`B.ST.def_replace`); on a new key it appends through any `__sym_grow` and `__sym_rehash` (`B.ST.grow_ok`, `B.ST.rehash_ok`, `B.ST.def_insert`).
+  - `nurl_sym_free` hands every entry out once and frees each block once (`B.ST.free_ok`).
+
+  `__sym_hash_n`'s reads of the key bytes are not in the model.
+
+- **formal: phase-B model of `MappedFile` (B17, `formal/B/Mmap.lean`)**. The model is `stdlib/std/mmap.nu` over B5's `Arc` on the provenance heap: the impl each count block stores, and its bytes, either a mapping the runtime made or the buffer of the `Vec` they were read into. Proven:
+  - `__file_map`'s mapping, `__mf_of_vec` over a `Vec` moved in (with or without a buffer), and `MappedFile_share` keep the invariant (`B.mfMap_ok`, `B.mfOfVec_ok`, `B.mfOfEmpty_ok`, `B.mfShare_ok`).
+  - A checked read of `mapped_bytes` through a held handle is a byte of a live block inside `[0, n)`, and the bounds panic outside it (`B.mfRead_ok`).
+  - The drop that is not the last frees nothing. The last frees the impl's one block, unmapped or freed with its `Vec` but never both, and frees no block another handle reads (`B.mfDrop_ok`, `B.mfDrop_then`).
+
+  `nurl_file_map` is taken to give a fresh block of `n` bytes for `n > 0`. `mapped_ptr` is `raw`, so it is outside the model.
+
+- **formal: phase-B model of `RwLocked` (B18, `formal/B/RwLock.lean`)**. The model is `stdlib/std/rwlock.nu` as a machine of one block, like `B/ArcSteps.lean`. Its steps are the lock, clone, unlock and release of every handle and guard, then the last owner's destroy and free, interleaved across threads in any order. The invariant is inductive (`B.RwStep.inv`, `B.RwRun.init_inv`). Proven:
+  - A write guard at rest is the only guard, with no acquisition under way (`B.rw_write_alone`).
+  - A read guard at rest sees no writer (`B.rw_read_shared`).
+  - Every unlock gives up a lock that is held (`B.rw_unlock_held`).
+  - While anything holds the block, the lock is not destroyed and the block is not freed (`B.rw_access_live`, `B.rw_step_live`).
+  - The lock is destroyed once and unheld, and only after that is the block freed (`B.rw_destroy_unheld`, `B.rw_once`).
+
+- **formal: the write loops of `std/fs` and `std/net` are cited by phase B.** `__fd_write_all` (behind `fd_write_all`) is B19's write loop over a whole `Vec` (`B.PF.fdWriteAll_ok`): every range it hands `write` lies inside the elements, and it stops. `__tcp_write_pair_sync` (behind `tcp_write_all`, `tcp_write_all2` and `tcp_write_str`) is B26's pair loop: the rest of the first buffer together with all of the second, then the rest of the second, every range inside its buffer, and it stops (`B.TLS.wr2_ok`). `__tcp_write_pair_async` hands the same ranges, including a repeat after a wait (`B.TLS.wr2Step_ok`); its stopping depends on the reactor's timeout, which is not modelled. No axiom beyond Lean's standard three.
+
+- **formal: phase-B model of `PFile`'s positional I/O loops (B19, `formal/B/PFile.lean`)**. `stdlib/std/pfile.nu`'s `nurl_pread` / `nurl_pwrite` loops, run through a raw data pointer against any kernel that answers at most the count asked, with any bytes. Proven:
+  - The read loop never stores outside its range, which fits the buffer. It answers a count within the request, with exactly that prefix written and nothing else changed (`B.PF.rdLoop_ok`, `B.PF.readAt_ok`, `B.PF.readVecAt_ok`).
+  - After `vec_reserve`'s room, `pfile_read_vec_into` writes only into the spare capacity. Its `vec_set_len` commits a length within the capacity at which every cell below holds a byte, so no uninitialised cell becomes an element (`B.PF.readVecInto_ok`).
+  - The write loop hands the kernel only ranges inside its slice, and it stops (`B.PF.wrLoop_ok`).
+  - The reads that call the kernel once and commit with `vec_set_len` meet the same: `file_read_chunk`, `tcp_read_chunk`, `tcp_read_into`, `udp_recv`, `udp_recv_from` and `__udp_recv_into_raw` (`B.PF.once_ok`).
+
+- **formal: phase-B model of the terminal's foreign hand-offs (B20, `formal/B/Term.lean`)**. The terminal's raw code hands C a data pointer and a byte count four times. The model takes any bytes C stores and assumes only the sizes the C interface promises. It proves that each hand-off stays inside its buffer:
+  - `term_raw_enable`'s `tcgetattr`, `cfmakeraw` and `tcsetattr` store and read only inside their `sizeof(struct termios)`-byte buffers, and the saved state holds that many written bytes.
+  - `term_raw_disable`'s restore reads only written cells of `saved`, whatever length a callee left it (agora #159's length test). On the state `term_raw_enable` made, it restores.
+  - `__term_winsz`'s `ioctl` fits its 8-byte word, and its answer is `-1` or a positive `u16`.
+  - `__term_getb`'s `read` fits its one byte.
+
+- **formal: phase-B model of SHA-256's workspace (B21, `formal/B/Sha256.lean`)**. `stdlib/std/hash_sha256.nu` keeps a stream's state, schedule and partial blocks in one `Vec u32` and reaches them by pointer arithmetic, and HMAC adds its own regions after them. Proven:
+  - The stream's 144 words, a prepared HMAC key's 244 and `hmac_sha256_pure`'s 120 are each split into regions that fit and do not overlap (`B.SHA.stream_layout`, `B.SHA.hmacKey_layout`, `B.SHA.hmacPure_layout`).
+  - `__sha256_absorb` and `__sha256_absorb_byte` copy only into the first 64 bytes of the partial block. They keep `blen < 64`, with `blen` becoming `(blen + n) % 64` (`B.SHA.absorb_ok`, `B.SHA.absorbByte_ok`).
+  - `__sha256_finish_to`'s padding stays inside the block's 128-byte room, and its length field never covers the `0x80` byte. The same holds on a snapshot's block (`B.SHA.finish_ok`, `B.SHA.snapshot_ok`).
+  - `hmac_sha256_mac_in` stores the MAC only where its 32 bytes fit inside `out` (`B.SHA.macIn_range`).
+
+- **formal: phase-B model of ChaCha20-Poly1305's raw ranges (B22, `formal/B/ChaCha.lean`)**. `stdlib/std/chacha20poly1305.nu` reads and writes byte ranges of the caller's `Vec`s through raw pointers, and its in-place AEAD keeps a 1728-byte workspace past the record in the same buffer. Proven:
+  - `chacha20_xor_range`'s range test passes exactly the ranges inside the input, and its keystream scratch fits the output's capacity apart from the output bytes. `__chacha20_xor_ptr`'s passes access only below `n` (`B.CC.xorRange_guard`, `B.CC.xorRange_ok`, `B.CC.pairLoop_ok`, `B.CC.tailLoop_ok`).
+  - The workspace's regions and Poly1305's tables and powers fit and do not overlap, and every index into them is in range (`B.CC.ws_layout`, `B.CC.st_layout`, `B.CC.putSet_ok`, `B.CC.powIdx_ok`).
+  - `chacha20poly1305_seal_in` and `chacha20poly1305_open_in` keep the workspace inside the reserved room and apart from the AAD, the data and the tag. The tag's append cannot reallocate the buffer under the pointer it copies from (`B.CC.sealIn_ok`, `B.CC.openIn_guard`, `B.CC.openIn_ok`).
+  - Under seal's length limit the 32-bit block counter never wraps back to the one-time key's block (`B.CC.counter_ok`, `B.CC.counter_tight`).
+
+- **formal: phase-B model of AES-GCM's raw ranges (B23, `formal/B/Gcm.lean`)**. `stdlib/std/aes_gcm.nu` runs its CTR pass and tag over raw memory with a 368-byte scratch past the data, in a fresh output or in the record's own buffer. Proven:
+  - The software path's and the hardware path's scratch regions each fit without overlap, and neither reaches the nonce the in-place callers build there (`B.GCM.sw_layout`, `B.GCM.hw_layout`).
+  - The software CTR pass touches only the `n` data bytes and indexes inside its keystream (`B.GCM.first_ok`, `B.GCM.batches_ok`).
+  - `aes_gcm_seal` and `aes_gcm_seal_in` append the tag within the reserved room, so the buffer cannot move under the pointer they copy from. `aes_gcm_open` and `aes_gcm_open_in` keep their ranges inside the buffer and apart from the scratch (`B.GCM.seal_ok`, `B.GCM.open_ok`, `B.GCM.sealIn_ok`, `B.GCM.openIn_ok`).
+  - Under GCM's cap the 32-bit counter never wraps to `J0`, the block that masks the tag (`B.GCM.counter_ok`, `B.GCM.counter_tight`).
+
+- **formal: phase-B model of ML-KEM's raw indexing (B24, `formal/B/Mlkem.lean`)**. `stdlib/std/mlkem.nu` indexes polynomials and byte strings through `vec_data` pointers with bounds fixed by FIPS 203's shapes. Proven:
+  - The transform table's stores stay inside their layers, and every zeta read is in range (`B.MLK.ztab_ok`, `B.MLK.ztab_inj`, `B.MLK.ztabBm_ok`).
+  - The samplers read and write inside their bytes and their 256 coefficients, and `__cbd` writes every coefficient (`B.MLK.rej_ok`, `B.MLK.cbd2_ok`, `B.MLK.cbd2_onto`, `B.MLK.cbd3_ok`, `B.MLK.cbd3_onto`).
+  - The byte encoder writes exactly the `32·d` bytes its length commits, and the decoder reads only its `32·d` (`B.MLK.encPoly_ok`, `B.MLK.encPoly_cover`, `B.MLK.decPoly_ok`, `B.MLK.byteEncode_ok`).
+
+- **formal: phase-B model of RSA's Montgomery rows (B25, `formal/B/RsaMont.lean`)**. `stdlib/std/rsa_mont.nu`'s row kernels zero only part of their `2n+1`-limb scratch and fill the rest with each row's carry word. Proven:
+  - Every multiply and squaring row reads only limbs written before it. It stores its carry where no earlier row's sum lies, and the rows leave `[0, 2n)` written for the diagonal pass and the reduction (`B.RM.mulRows_ok`, `B.RM.mulRows_done`, `B.RM.sqrRows_ok`, `B.RM.sqrRows_done`, `B.RM.redc_ok`).
+  - The generic multiply indexes in range, reads only q digits already computed, and overwrites a digit only once no later column reads it (`B.RM.mulGen_low`, `B.RM.mulGen_high`).
+
+- **formal: phase-B model of TLS's socket hand-offs (B26, `formal/B/Tls.lean`)**. `stdlib/std/tls.nu` hands the kernel ranges of its record buffers through raw pointers. Against any kernel that answers at most the count asked, as in B19:
+  - `_tls_sock_write`, `_tls_ktls_send` and `_tls_sock_write2` (a head and a body in one `sendmsg`) hand the kernel only ranges inside their buffers, and they stop (`B.TLS.sockWrite_ok`, `B.TLS.wr2Step_ok`, `B.TLS.wr2_ok`).
+  - `_tls_ktls_read_into`'s receive stays inside the room it reserved. It commits only written cells, and its control-record copy reads only cells the receive wrote (`B.TLS.ktlsRead_ok`).
+
+- **formal: phase B models the raw-field hand-over** (`formal/B/RawHand.lean`, B27, AGORA-1153). Under `--engine-rawwalk` the engine now accepts a pointer read out of a struct's raw field past the struct's release once a constant is stored into that field. The model releases the struct over an allocation map, with a destructor that frees through that field alone. A null, or no live block's address, stored into the field leaves the read block allocated after the release (`B.RH.handover_ok`). Each condition the engine checks is needed: storing the pointer back (`B.RH.storeBack_frees`), a join that one path reaches without the store (`B.RH.oneArm_frees`), a destructor that frees through another field aliasing the pointer (`B.RH.otherField_frees`), and a free between the read and the store (`B.RH.touched_frees`) each leave the block freed. No axiom beyond Lean's standard three. The acceptance stays outside A2: that the engine reads the destructor's body rightly is the engine's.
+
+- **`stdlib/ext/mcp_conn.nu`: an MCP client of one server, whichever way it
+  is reached.** It takes a server as `.mcp.json` writes one: a program to
+  start (`command`, `args`, `env`) or an address (`url`, `headers`).
+  `mcp_conn_open` starts and initializes it, `mcp_conn_tools` lists its
+  tools (every page), `mcp_conn_call` calls one and `mcp_result_text` reads
+  the result; `mcp_entry_check` says why an entry is no server. Over HTTP it
+  speaks the Streamable HTTP transport, which `mcp_client.nu` (one request,
+  no state) does not: the `Mcp-Session-Id` the server gives at initialize
+  and the protocol version it agreed to go with every request after it, and
+  a reply may be JSON or an event stream (the first event that is the
+  response; its lines end in CR, LF or CRLF, a CRLF split between two
+  reads being one line end). Request ids are one sequence per
+  connection (1, 2, …), stdio and HTTP alike, shared by every copy of it
+  (`mcp_conn_share`), so none is sent twice in a session; `mcp_stdio.nu`'s
+  `McpStdioClient` keeps that sequence (a new `seq` field) instead of
+  taking the millisecond clock as the id. Its errors are sentences a host can show its user. A program's
+  `env` goes through `env(1)`; on Windows it is not applied and the open
+  says so. ncode and nurllama use it; `compiler/tests/mcp_conn.nu` drives a
+  program and an HTTP server with a session and event-stream replies.
+  A failure says what is known of it (`McpConnErr`): a session the server
+  ended (HTTP 404 to its id — the spec's sign that it did not take the
+  request; open again, send again), a call that may or may not have been
+  done (the program exited, the connection broke, a 5xx, an answer over
+  16 MiB — read while it streams, never held whole), or one that was
+  refused. `tools/list` past 64 pages is an error, not a partial list.
+  `mcp_entry_check` refuses a header name that is not a token, a header
+  value with a line break or control character, and an environment name
+  that is empty or holds `=` (and a program's environment goes to
+  `env(1)` after `--`, so a name such as `--chdir` is a name, not an
+  option); and a credential in one of the forms recognised — an `Authorization`,
+  `Proxy-Authorization` or `Cookie` header, a header whose name holds
+  `token`, `secret`, `password`, `api-key` or `apikey`, or a user or
+  password in the URL — is refused over plain `http://` to a machine
+  other than this one (localhost, 127.x.x.x, `[::1]`). A credential in
+  the query string (`?token=…`) or under another header name is not
+  recognised, and is sent as given.
+  `mcp_entry_text` shows an entry whole for a host to ask about it, a
+  control character, C1 control or bidi override in it escaped
+  (`\u001b`); `mcp_entry_line` escapes them too, and `mcp_escape` escapes
+  any text the same way, for a host's own messages. `mcp_conn_alive` asks
+  the system whether a program has ended (`proc_try_wait`, new in
+  `stdlib/std/process.nu`: a waitpid that does not wait on POSIX, a wait
+  of 0 ms on the process handle on Windows — the new runtime function
+  `nurl_proc_spawn_try_wait`), so one that exited between two calls is
+  started again before the next is sent.
+  `stdlib/ext/http.nu` gains `http_stream_open_opts` (a streamed request
+  with timeouts and limits). The HTTP client (`stdlib/ext/http_pure.nu`)
+  sends a header blob only when it is header lines — each `Name: value`,
+  the name a token, the value free of control bytes, ended by CRLF or LF
+  — and a User-Agent with no control byte; otherwise the request fails
+  as `HttpInvalidHeader` before anything is sent, so no value can end its
+  line and add a header or end the header block (`hp_headers_ok`,
+  `hp_header_name_ok`, `hp_header_value_ok`;
+  `compiler/tests/http_header_injection.nu`).
+- **nurllama: the web chat's model calls the tools of MCP servers.** The
+  page's *MCP servers…* dialog lists, adds and removes them: a command the
+  server starts (stdio, with an optional environment) or a URL (Streamable
+  HTTP, with optional headers). They are kept in the config file under
+  `mcp_servers` and started when added, or when a chat first wants them.
+  A chat offers the model their tools through its own template, runs each
+  call it makes, and goes on with the result, up to 16 rounds (the last
+  offered no tools); the calls and results stream into the reply,
+  folded, and the conversation keeps each round as it ends, the calls as
+  they were sent. A call goes to the server its name meant when the reply
+  began. A model whose template takes no tools is told so instead. A
+  command runs as nurllama's user, for anyone with the server's token,
+  and the dialog says so. The config file is written owner-only, under
+  one lock, and one that cannot be read is not written over. A request
+  that changes something under `/web/` from another site's page (a
+  foreign `Origin`, `Sec-Fetch-Site: cross-site`) or with a body not sent
+  as `application/json` is refused; a server with no token that the
+  network reaches adds no command server, and one on this machine
+  answers only a request made to it as `localhost`, `127.x.x.x` or
+  `[::1]` (DNS rebinding; a server with a token answers any name, as a
+  TLS proxy in front of it forwards). A server is started before a
+  reply takes the model, and only for a model that may be offered tools;
+  never inside a reply: one that ended its session or had exited is
+  started again on its own and the call fails at once, not made.
+- **ncode: `/mcp`.** `/mcp` lists the MCP servers; `/mcp add NAME COMMAND
+  ARGS…` or `/mcp add NAME URL` saves one to the user's config file and
+  starts it (its tools are the model's from the next turn); `/mcp remove
+  NAME` stops it and takes it out. A `/remote` browser's MCP dialog does
+  the same through the session, and ncode asks first unless tools run
+  unasked (`--yes`), showing the server whole (command, arguments,
+  environment). ncode now speaks to HTTP MCP servers (`url`, `headers`)
+  and passes a server's `env`; it keeps where each server came from, and
+  writes the user's config owner-only, each change under its lock. A
+  server name it shows is escaped.
+
+- **nurllama: Qwen3.5 and Qwen4 see images.** The server loads a model's
+  vision projector (`mmproj-*.gguf`, a Qwen3-VL merger tower) with the
+  model. It takes the one named by `NURLLAMA_MMPROJ`, or one beside the
+  model file, or one hub has cached from the model's repository. The tower
+  runs on a GPU that the model does not use when one has room, and on the
+  model's own GPU otherwise. Its token rows match HF transformers' to
+  about 1e-5. An image's tokens take M-RoPE positions as llama.cpp gives
+  them, and Qwen4's sparse-attention pooled keys turn with them. Images
+  arrive as OpenAI `image_url` parts with `data:` URLs, as ollama's
+  `images`, and as PNG or JPEG attachments in the web chat. A cached
+  prompt prefix with images in it is reused across turns, and the last 16
+  images read are kept so that they are not run through the tower again.
+  `nurllama vision-embed` writes an image's rows, and
+  `tests/vision_test.sh` checks them against transformers.
+
+- **nurllama: ollama's timing fields in `/api/generate` and `/api/chat`**. The final frame carries `prompt_eval_duration`, `eval_duration`, `load_duration` and `total_duration` in nanoseconds, as ollama's do; `total_duration` includes a cold request's model load. Clients that read the speed from them (the ollama CLI's `--verbose`, benchmarks written for ollama) now work against nurllama unchanged.
+
+- **nurllama: the web chat disconnects and deletes ncode's remote
+  sessions.**
+  - **Disconnect:** a connected session's banner has a Disconnect link
+    (`POST /web/remote/:id/close`). It closes the session as ncode's own
+    close does: ncode's next push or poll finds no session, and ncode stops
+    mirroring and says so. The transcript stays.
+  - **Delete:** each session in the list has a delete button
+    (`DELETE /web/remote/:id`). It disconnects the agent and deletes the
+    session and its transcript from the history, so the session is not back
+    after a restart and the agent cannot reopen it.
+
+  Only the browser that owns a session can do either.
+
+- **nurllama: the web chat sets the reasoning effort.** For a model whose
+  template takes an effort, an Effort menu appears beside Think: Qwen4
+  offers low, high and xhigh, and GLM-5.3 offers low, high and max. The
+  menu applies while Think is on, and with Think off Qwen4 runs at effort
+  off. The choice is kept per browser. `GET /web/models` now lists the
+  default model's `efforts`, and `POST /web/chat/stream` takes an `effort`
+  field.
+
+- **formal A2: a block reached through counted shares has a count above zero** (AGORA-1077, item 1; `formal/A2/Count.lean`). `SReached` is the reach of a block through shares the runtime counts: from an owned slot's tree, then through the payloads of blocks so reached. `MInv.count_pos` proves that such a block's count is above zero. `MInv.count_iff` proves that, where every block of the store is so reached, `dead` or `static`, a block is in the store exactly when its count is above zero or it is one of those. That premise is not yet proven of the swept store. A2's sweep follows handles and views, which the runtime does not count, and A2 keeps a view stored in a tree valid after an edit drops the share it was valid through. nurlc ends such a view: two new probes are refused. `formal/A2/COUNT_DESIGN.md` sets out the model change that remains.
+
+- **nurl-cert translates a store to a scalar global** (AGORA-1102). A function that gave an int, float or bool module global a new value (`= RNG …`, the core IR's `assign c …`) was `unsupported: store to c`. Such a global is a relaxed atomic (docs/MEMORY.md) that A2 never tracks: every read of one is a constant operand, any value (CLAIM.md A3.6). The store now translates as its right-hand side evaluated and dropped, as an `eval` is, in the translator (`packages/nurl-cert/src/tolean.nu`) and in formal/C's elaborator (`C.Elab`) alike. Their parity is tested on `tools/ncore/elab/scalar_global_stored.nu`, and `formal/C/ElabWitness.lean` has examples of the store accepted and, if miscounted, refused. In `examples/`, the three functions refused for it (`primordial`'s `rand_next` among them) now translate. Nothing a program writes changes.
+- **`vec_set` and `vec_put` are proved library summaries, and nurl-cert certifies a number stored at an index** (AGORA-1102). `formal/B/Summaries.lean` gains `B.vec_set_refines` and `B.vec_put_refines`: the runtime's `vec_set` (B's `setC`, then the drop of the element it replaces, or of the value it was handed past the length) refines A2's `.edit … (.set i e)` through a borrow, and `vec_put` is that store after the length check, whose failure is A2's panic before anything changes. The summary table has two more `proved` rows (26), each checked by `formal/Check.lean` against its operation. The translator and `C.Elab` take both calls on a `Vec` of numbers, so a program that writes elements through `vec_put` instead of a raw `*i` pointer into the Vec's data can be certified with no `unsafe`. Parity is tested on `tools/ncore/elab/vec_set_and_put_numbers.nu`. The certify corpus gains `vec_numbers_stored_by_index` (accepted: M.safe, M.leak and N.cap proved) and `vec_number_stored_after_its_move_refused`.
+
+- **`term_enable_vt`** in `stdlib/std/term.nu` (AGORA-1102): turns on ANSI escape processing for standard output on a Windows 10+ console and does nothing elsewhere. It calls the runtime's `nurl_enable_vt` and hands it no memory, so a program can colour its output with no `unsafe` declaration of its own.
+
+- **nurl-cert: Drops.lean places each validated function's body in its graph** (AGORA-1127). For a function whose body `D.Tie.SK.ofStmt` reads, nurl-cert now records what the extractor decides and the term does not say (`D.Tie.FnEmb`, formal/D/EmbCert.lean). That is the drop flag per variable, the register an owned call result is made on, each call's registers (read off the graph's loads), the positions `D.Tie.embBX` takes (`D.Tie.EAE`: after each binding's operations, each scope's end, each branch arm and loop body, and the exits' targets), the end, and the registers. The bundle decides `D.Tie.FnEmb.ok` against Program.lean's term and the graph read through its slot map, with one `decide +kernel` per function under the default profile (kernel). Under the fast profile it is `native_decide`, which trusts compiled code: `Cert.drops_embedded` then rests on `Lean.ofReduceBool` too, as the verdict does there. A bundle's manifest names its profile (`profile`), and verify says which on its `the profile is kernel or fast:` line, with what decides the verdict and the records. It states what that gives through `D.Tie.FnEmb.ok_sound` (`Cert.drops_embedded`): the body read off the term, its embedding (`EmbE`) from the entry to the end of a returning block (one with no successor, as `D.PathIn.ret` ends a path), and the booleans `D.Tie.stepsK_lowered` takes. A function with no record gets no claim, and Drops.lean lists it with the reason, a graph with no slot map too; the others still embed. nurl-cert searches for the positions and checks the record with a mirror of the kernel's evaluation before stating it, so it states only records the kernel accepts, within a bounded cost. Such a Drops.lean imports Program and D.EmbCert. Certify prints `embedded: k/n` over the validated LLVM graphs (a function and its `.ctl` body are two), and `Cert.drops_embedded` must rest on the profile's axioms like `Cert.drops_safe`. Over the certify corpus, examples/, packages/, compiler/tests/ and the hole sweep, 295 of 2078 validated functions embed (13, 12, 1, 186 and 83). Lean accepts every record stated, and certify verdicts are unchanged. The coverage is thin: 295 of the 1633 that are not stubs. A function the translation assumed (445) is a stub, `.seq .skip .panic`, and gets no record. The top reason after that is a binding to a new value no slot of the graph is tied to (797). About 365 of them are a literal text handed to a call, which the translation binds as `.new .int` and a view of it while the binary keeps the text in its data with no slot; about 385 are a fresh string (a join, a number's digits, a copy) the graph makes no slot for; the rest a `vec_new` that A2 binds to a temporary and moves, while the graph makes it in the binding's slot. Next come bodies whose end is not where the function returns (191), most of them with a parameter whose entry operations no part of the body accounts for, right-hand sides `SK.ofStmt` does not read (196: `.fst`, `.pack`, `.pair`, `.borrow`, `.getl` and others), and an emitted panic point ahead of a `new`, which no ideal operation shadows (91). Before a body is read, one pass over its text rules out a function that cannot embed: an assumed function's stub, a statement or right-hand side `SK.ofStmt` does not read, a binding to a new value no slot of the graph makes, or positions past 4 KB. A record writes a set of numbers below n as a mask of n / 4 hex digits (`__te_mask`), and a number in Program.lean has no bound of its own, so two guards run before any mask is made. Once the body is read, a term whose `nvars` is 4 × `TE_REC_MAX` or more gets no record (`its record is too long to state`), nor does a body that names a variable at or past `nvars` (`variable N of its body is past the term's nvars`). The variables checked are those the record keeps: the bound variable of each binding, scope and assignment (`x` of `.letv x (.view y)` too), the source of a `.var` binding or assignment, and a call's arguments. The `y` of `.letv x (.view y)`, which the record does not keep, is not checked. Once the graph's slots and the entry's set are listed (as numbers, before any mask), a slot numbered 4 × `TE_REC_MAX` or past gets no record either (`its record is too long to state`). A binder of 10^12 in a bundle's Program.lean, its hash updated, made verify reserve 2.5e11 entries for one mask and abort; it is now refused at Drops.lean in well under a second (nurl-cert_test.sh). The search goes on past a block's branch into a panic (a division's checks) along the one successor a returning block is reachable from. Cost (whole run, Lean included, against main's binary, under `setarch -R`): over the 86 programs of the certify corpus, certify and verify together run 1.4 G fewer instructions than on main (788.96 G against 790.36 G, -0.18 %), and the sum of their max RSS is unchanged (certify -7 MB, verify +7 MB; the worst program +8 MB). A bundle that embeds nothing runs fewer instructions than on main, since Drops.lean's graphs are no longer compiled outside the fast profile (the 74 such bundles: -3.85 G); nurl-cert's own process stays within +0.12 %. A bundle that embeds decides one record per function: the 12 that embed one function each cost +2.45 G, 0.2 G a function for certify and verify. gcd, with all 4 functions embedded, +12.6 % and +0.2 s; gcd with 20 more functions like its `lcm` +16.3 % (0.13 G a function embedded, where one more such function costs main 0.74 G); while_loop_summing +4.7 %; http_binary_body, one function embedded, +0.2 % certify and +0.7 % verify. Most of what remains is the kernel stepping through the check (0.62 G for gcd's four functions) and Lean elaborating the records' positions (about 2 M instructions a node, 0.21 G for gcd's).
+
+- **`pfile_keep_in_children` and `pfile_try_hold`: a child process holds a file, and the lock on it** (AGORA-1127, stdlib/std/pfile.nu). A `PFile` is opened close-on-exec, so a child process never held it, and a lock taken with `pfile_try_lock` went with the process that took it. `( pfile_keep_in_children f )` makes every child started from then on (std/process forks and execs) hold the same open file. An flock belongs to the open file and is let go when its last holder closes it or ends, so a lock held around a child's run lasts as long as the child, even when the process that took it is killed first. It answers T on POSIX and F where a child cannot hold the lock: on Windows a LockFileEx lock (`pfile_try_lock`'s) goes with the process that took it, and WASI has no processes. `( pfile_try_hold path )` takes, without waiting, a hold that is the open file's on every platform: T (T h) when `h` holds it, T (F) when another holder has it. On POSIX it is `pfile_try_lock`'s flock; on Windows the file is opened sharing nothing (`nurl_fd_open_sole`), so no other open of it succeeds while any handle to this one lives, and `pfile_keep_in_children` makes that handle inherited (`nurl_fd_inherit`) and answers T. `pfile_open` no longer hands out descriptor 0, 1 or 2 on POSIX: a process started with a standard stream closed got the file there, and std/process writes a child's standard streams over 0, 1 and 2, which closed the file, and the lock, in the child. Such a file moves to the lowest free descriptor from 3 (`F_DUPFD_CLOEXEC`, still closed on exec, the same open file and lock); compiler/tests/pfile_std_streams_closed.nu opens one with stdin closed. nurl-cert holds formal/'s build lock this way while lake runs, and on Windows also runs lake with `process_run_tied`, so a killed run's lake ends with it.
+
+- **`process_run_tied`: a child that ends with its runner on Windows** (AGORA-1127, stdlib/std/process.nu). It is `process_run_ex`, and on Windows the child runs, with every process it starts, in a job object that is killed when its last handle closes. Only the runner holds one, and it closes the job when the call returns, so the child and everything it started end when the call returns or the runner ends, killed or not, as a timed `process_run_ex`'s child already did. A descendant the child leaves running when it exits is ended with the call, where an untimed `process_run_ex` leaves it running. With no timeout the run waits as long as the child runs. A run whose job cannot be made does not start (`ProcessExecFailed`). On POSIX it is `process_run_ex`: a killed parent's child goes on there, and keeps what it inherited (`pfile_keep_in_children`). The runtime's `nurl_proc_run_ex` takes the tie as bit 2 of its last argument (bit 1 is the shell). nurl-cert runs lake this way while it and lake hold the lock on formal/'s build (`pfile_try_hold`). `tools/tests/test_windows_process.py` kills a tied runner and its control on native Windows: the tied child ends, the untied one goes on.
+
+- **The formal D layer reads the statement forms nurl-cert builds a function body from: a block, its exits and the result's assignment** (AGORA-1127). Every body `packages/nurl-cert/src/tolean.nu` translates is `(.block …)` and returns through `.assign` of its result slot (an assumed function's stub is not a translated body and is not read here). An early return, a `break` and a `continue` leave by `.exit n`; a `void` function may also fall off the block's end, its result's assignment the last statement. `formal/D/CallStep.lean`'s statement skeleton `D.Tie.SK` gains `block`, `exit`, `assignExpr` (into a borrowing slot) and `assignVar` (from a variable: into an owning slot the old value is dropped and the owner moved in; into a borrowing one the borrow is copied). The ideal lowering `D.Tie.LowK` is now indexed by how a way ends, normally or by an exit that leaves `n` blocks besides the innermost after the ends of the scopes it leaves (`D.Tie.LowK.blockX0`, `D.Tie.LowK.blockX`, `D.Tie.LowK.seqX`, `D.Tie.LowK.whileX`). `D.Tie.stepK_low` covers each new shape, and `D.Tie.stepsK_low` still runs a whole body that ends normally. The new `formal/D/ExitFree.lean` keeps exits out of a call in flight and a destructor frame (`D.Tie.exitFree`, kept by every step: `D.Tie.Step.exitFree`), and a body that unwinds is `D.Tie.DeadX`, which no exit leaves. In `formal/D/ShadowEmb.lean` the embedding `D.Tie.EmbE` carries the blocks around each point (`D.Tie.XS`): a block's end is where an exit of it lands, and an exit's emitted operations shadow the ends of the scopes it leaves along a walk to its target (`D.Tie.EmbE.sound_out`). The check `D.Tie.embBE` reads the new positions (`D.Tie.EAE.block`, `.exit`, `.assign`; `D.Tie.embBX_sound`), with examples of a `void` body accepted and of an exit that skips a drop refused. `D.Tie.SK.ofStmt` reads the new shapes off A2's term. Not read at this step: `push`, a `view` binding, `assign x (new t)`, string literals and the hand-off of an owned result through the result slot. nurl-cert emitting the positions came later in this release (AGORA-1127, above).
+- **The formal D layer reads a loop with no condition: `while T`, and the control flow of a for loop** (AGORA-1127). `tolean.nu` emits both as a `.loop` in a block. A whole emitted for loop is not covered yet: it binds its element through a view (`.view`, `.sat`) or `.withElem`, which `D.Tie.SK.ofStmt` does not read. `D.Tie.SK.loop` runs its body round after round (A2's `Step.loop`), and only an exit leaves it: `break` leaves the loop's block, `continue` the round's. Its ways are rounds that end normally followed by a round that exits (`D.Tie.LowK.loopRound`, `D.Tie.LowK.loopX`), and `D.Tie.stepK_low` covers it (`D.Tie.loop_lowK`). In the embedding a loop has a `while`'s head and body positions and no edge out (`D.Tie.EmbE.loop`), and `D.Tie.embBE` reads it from a `while`'s positions. `D.Tie.SK.ofStmt` reads `.loop`. `formal/D/ShadowEmb.lean` has examples of a loop whose `break` and `continue` both drop the round's local, accepted, and of a `break` that leaves it live, refused. A scope whose body cannot end normally (`D.Tie.SK.noNormal`: every way through it takes an exit, `D.Tie.LowK.ne_none_of_noNormal`) embeds with no walk for its own end, which never runs (`D.Tie.EmbE.scopeX`), so a round `let x = new; break` is accepted when the `break` drops `x`, and refused when it does not; the checker computes `noNormal` itself and checks the scope's end whenever the body can fall through.
+
+- **The formal D layer reads a binding to a view** (AGORA-1127). `tolean.nu` binds `slice_from_vec`, `string_data` and a raw string literal's text as `.letv x (.view y)`. A2 evaluates `.view y` to a view of `y`'s elements without changing the store, and the binding owns nothing (`EvalR.view`), as an expression's does. `D.Tie.SK.letView` is that binding: its statement is `.letv x (.view y)`, its ideal lowering a `put x` (`D.Tie.LowK.letView`, `D.Tie.letView_lowK`, covered by `D.Tie.stepK_low`), and it embeds like an expression's binding (`D.Tie.Emb.letView`, `D.Tie.EmbE.letView`, read by `D.Tie.embB` and `D.Tie.embBX`). `D.Tie.SK.ofStmt` reads it. `formal/D/EmbCert.lean` has a whole function with a view binding accepted, and refused with the view's binding placed past its block, or with a part of a view (`.sat`), which `SK.ofStmt` does not read. A `panic` statement is still not read: in the corpora it is nearly always an assumed function's stub (`.seq .skip .panic`), whose embedding would say nothing about its body.
+
+- **formal D: one check for a function** (AGORA-1130; formal/D/ShadowEmb.lean). `stepsK_cert` is `stepsK_emb` with every premise on the graph turned into a boolean that a certificate decides by evaluation. These are the graph checker's verdict `checkCFG`, which gives the checker's verdict on every path from the entry (`checkCFG_prefix_flags`) and the entry block (`checkCFG_entry`); `embBE` from the entry, with no slot differing and any slots promised off (every flag starts off, so a loop or branch that needs a slot promised off from the entry is covered); `endB R KC`, which says that every slot that may differ at the end is a register or is off on the ideal side (`endB_sound`); and `J || noJpushB cfg`, which says the journal is compared or no block registers anything (`noJpushB_sound`). nurl-cert can thus discharge a function's whole-run simulation with a single `decide` over four booleans. A later step of this release has nurl-cert emit the positions and decide them in the bundle check (AGORA-1127, above). No NURL program, nurlc, nurl-cert or runtime code changes.
+- **formal D: the check through nurl-cert's slot map** (AGORA-1130; formal/D/ShadowEmb.lean). nurl-cert's graph names slots as its extractor numbered them, and `Drops.lean`'s `dropMaps` already gives the A2 variable for each slot (`D.SlotMap`, checked injective by `D.Lowers`). `stepsK_lowered` is `stepsK_cert` for the extracted graph read through that map. The checker accepts the extracted graph `cfg`, and its verdict on every path carries over to `cfg.ren sm.φ` (`runJCPreF_ren`, `checkCFG_prefix_flags_ren`, `checkCFG_entry_ren`). The positions, `endB` and `noJpushB` are decided on `cfg.ren sm.φ`. The run the theorem finds is an execution `o` of the extracted graph with its slots renamed. Examples checked by `decide` show that a graph whose extractor numbered the variable's slot differently is accepted through the map and refused without it. A later step of this release has nurl-cert emit the positions and decide them in the bundle check (AGORA-1127, above). No NURL program, nurlc, nurl-cert or runtime code changes.
+
+- **formal D: the emitted shapes inside the extracted graph** (AGORA-1130, step 2c-iv; formal/D/ShadowEmb.lean). `ShRun J A p q B` reads `Shadow` over runs. A position promises (`SZ`) the slots that may differ and the slots whose flag is off on the ideal side. From states that keep `A`'s promise, the ideal operations `p` and the emitted `q`, when both run and every emitted `dropForce` is on a set flag, end keeping `B`'s. It composes along a sequence (`ShRun.append`) and weakens at both ends (`ShRun.weaken`). `EmbE` places a body in the graph by its emitted chunks. Each binding's, scope end's and call's emitted operations lie along a walk of the graph and shadow its ideal chunk, from what the position before promises to what the position after does. A loop's head makes its own promise, which the position it is entered from keeps and each round returns to, so a loop whose body makes a local and releases it (`dropForce`) is accepted; a branch's arms promise the same at the join, an empty arm by giving up promises (`EmbE.skip`), so a branch that makes and releases a local in one arm only is accepted. `EmbE.sound`: every lowering of the body (`LowK`) has a walk of the graph from where the body starts to where it ends whose operations shadow it (a `ShRun`, not the indexed `Shadow` that `stepsK_emitted`'s `hem` names). `embBE` checks an embedding by evaluation against emitted positions (`EAE`). Each chunk is a walk (`wk`) and a shadow (`shadowB`), promising at its end at least what the next position does (`SZ.le`, `chunkB`, `embBE_sound`). `stepsK_emb` reaches `stepsK_emitted`'s conclusion through `ShRun`. Its premises: such an embedding from the graph's entry (no slot differing there, any slots promised off, as every flag starts off); the checker's verdict on every path from the entry (`hchk`); every slot that may differ at the end a register or off on the ideal side (`hKC`, checked apart from `embBE`, which takes no register set); and the journal compared or never registered (`hJ`). Then a whole run of the body ends related to an execution of the emitted graph once its registers are cleared and its dead slots wiped. A scope end where the slot was handed on has no emitted operation: the positions from the move to the scope end promise the slot's flag off, and the ideal `drop` there changes nothing (`Shadow.gone`). The same scope end where the flag may be set is refused; both are checked by evaluation. A later step of this release has nurl-cert emit the positions and decide them in the bundle check (AGORA-1127, above). No NURL program, nurlc, nurl-cert or runtime code changes.
+
+- **formal D: the emitted order against the ideal one** (AGORA-1130, step 2c-iv; formal/D/Shadow.lean). `LowK` is an ideal lowering, and the graph nurl-cert emits runs other operations in another order. `Ag J K a b`: two journal states agree but on the values and drop flags of the slots `K`, and on the journal when `J`. `Shadow J K Z p q K' Z'`: the emitted operations `q` shadow the ideal ones `p`, from slots `K` that may differ to slots `K'`, with `Z` and `Z'` the slots whose flag is off on the ideal side (`Off`, followed through each operation by `JOp.zs`, `zs_step`). An operation runs on both sides when it reads no slot of `K`, and one that makes its slot afresh (`new`, `put`, `lent`, a `copy` from an agreeing slot) makes it agree again (`both_step`). A quiet operation (a `copy`, `off` or `put`, a `read`, a panic point, a journal operation when the journal is not compared) runs on one side only, and its slot joins `K` (`quiet_step`). A registration moves ahead of an operation that does not touch the journal (`jswap_run`). `Shadow.run`: when both runs succeed from agreeing states, they end agreeing but on `K'`. The emitted run's success is the checker's: every finite execution of an accepted graph succeeds (`D.checkCFG_prefix_sound`). `shadowB` decides a shadow in one pass (`shadowB_sound`). `frameRelR_shadow`: an ideal run that ends in `FrameRelR` is shadowed by an emitted run that ends in it once its registers are cleared (`regsOff`) and its dead slots wiped (`wipeSt`, as `FrameRelD` does). A scope end's `dropForce` leaves the slot's flag set where the ideal run has it off, so a slot that may differ at the end is a register or has its flag off on the ideal side (`frameRelR_end`, `frameRelR_wipe`). The emitted graph clears them with one `off` each at a function's end (`runJOps_offs`). The journal is the ideal run's, or stays empty where the journal is off and the emitted run registers nothing (`runJOps_jr_nil`). This covers the six differences AGORA-1130 lists, the last for a slot that still owns: a call's sinks back to back with the registers cleared later, a panic point only at a call that may panic, a borrowed argument read through a register, no journal operations where the journal is off, and a registration ahead of the slot's `new`. Each is checked by evaluation on the shapes AGORA-1130 observed in `work` (`eat2`, `look`, `quiet`, `mix`), and two shapes that must not shadow are refused. A scope end runs `dropForce` only while the slot still owns. Where the slot still owns, the ideal `drop` and the emitted `dropForce` free the same block (`dropForce_step`). Whether a slot still owns is not a fact of the run alone: the checker takes `dropForce` only on a slot whose abstract state is `live`, and its invariant sets that slot's flag (`D.stepAbs_dropForce_flag`). So every `dropForce` of a finite execution of an accepted graph runs on a set flag (`D.runJCPreF`, `D.checkCFG_prefix_flags`, `D.checkCFGs_prefix_flags`, formal/D/ForceFlag.lean). `Shadow`'s `force` pairs the ideal `drop x` with the emitted `dropForce x`, and `Shadow.run` takes the emitted run's `runJCPreF`. Where the slot was handed on, the move cleared its flag (`off`) and nothing set it again, so the slot is in `Z`. There the ideal `drop` changes nothing (`drop_off_id`), and `Shadow`'s `gone` leaves it out of the emitted run. `shadowB` tries `gone` only after skipping a quiet emitted operation, so an emitted plain `drop` of such a slot that follows a quiet operation still pairs with the ideal one. `stepsK_emitted` carries the simulation of a whole run (`stepsK_low`) to the emitted graph. A run of the body to `skip` from a frame related to the graph's entry state ends related to an execution of the emitted graph, once its registers are cleared and its dead slots wiped. This holds if the graph has an execution from its entry that shadows each lowering. That execution runs by the checker's verdict (`runJOps_of_runJCPreF`, from `D.checkCFG_prefix_flags`). That execution comes from an embedding of the emitted shapes (formal/D/ShadowEmb.lean). A later step of this release has nurl-cert emit the positions and decide them in the bundle check (AGORA-1127, above). No NURL program, nurlc, nurl-cert or runtime code changes.
+
+- **nurllama: ncode's /remote sessions outlive a server restart** (AGORA-1136).
+  nurllama 0.31.0 writes every remote session's state, events and
+  unacknowledged messages through to its history database and loads them
+  back before it listens, so after an update, `nurllama stop` and `start`
+  or a crash, ncode and the browser carry on with the same session and no
+  new link. It is best effort: the reply being streamed is not kept, and a
+  write that fails is logged while the request still succeeds. `POST /remote/:id/reopen` lets a resumed agent take up its
+  session again after a clean exit closed it.
+
+- **ncode: the model sees images** (AGORA-1138). ncode 0.4.0 sends an
+  image as an OpenAI `image_url` part with a data URL, named in a text part
+  before it. Images come from `read_file` of a PNG or JPEG, which follows
+  the round's tool results in a user message because a tool result cannot
+  hold one; from `/image PATH` at the prompt and `--image FILE` on the
+  command line; and from the images a `/remote` browser sends. When a
+  server refuses a request that holds an image as malformed (400, 415 or
+  422), ncode tells the user and replaces every image in the conversation
+  with a note that the model was not given it. It then sends the request
+  again and sends no further images in that session, so the model never
+  answers as if it had seen a picture it was not given.
+- **nurllama: a /remote session's browser images reach the agent.** A
+  message's file heads mark images (`image: true`), the agent fetches
+  their bytes from `GET /remote/:id/files/:fid` with the session's secret
+  (only files that session's browser attached), and `context_images` is
+  the message's attached text without the images, which the agent sends
+  as images instead.
+
+- **gpukit: `PERM(x, y, s)`, byte selection in checked kernels** (AGORA-1140). CUDA's `__byte_perm`, with an exact CPU emulation: byte n of the result is byte `(s >> 4n) & 7` of y:x. Two of them look up a 16-entry byte table by 4-bit indices; nurllama's IQ4_XS prefill GEMM now decodes its codebook this way (−13…16%, bit-identical).
+
+- **nurllama: the int8 GEMM is tested on its own** (AGORA-1141). Until now `lk_gemm8`, CUDA's prefill GEMM, was checked only through whole-model logits. `tests/quant_mv_test` now runs it on every type it takes (Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS, and Q8_0 in its repacked layout) at batch 13, 70 and 200. Batch 200 covers the tail tiles split along K. The oracle rounds x to int8 the way `lk_quant_g8` does, then multiplies out in doubles. The kernel matches it to f32 precision: about 1.2e-7 of max |y| on an RTX A2000, and about 3e-5 for Q4_K and Q5_K, whose mins go through an f16 product. The tolerances are 1e-6 and 2e-4. With an oracle that does not round x, every type is 0.3–0.7% off and the test fails. So x's int8 rounding is the whole of the kernel's difference from the float result. That rounding is what `gemma4_test`'s `q8_0x8` reference reproduces.
+
+- **nurllama: `NURLLAMA_TC=0` turns the tensor-core matmuls off** (AGORA-1144). These are the f16 prefill GEMM, the skinny matvecs of 5–8 positions, the flash attention of `fattn_tc.nu` and the int8 prefill GEMM of `gemm8.nu`. The int8 x of the 1–8-position matvecs (`NURLLAMA_X8`) and the f16 KV cache (`NURLLAMA_KV`) are separate knobs: only with all three set (`NURLLAMA_TC=0 NURLLAMA_X8=0 NURLLAMA_KV=f32`) is every product f32, which is what the float-reference checks below run. The default is unchanged, and its logits are bit-identical to before.
+
+- **`tools/cuda_stubs_check.sh`** (AGORA-1145), a build step. Every CUDA
+  driver and NVRTC function a package declares must have a fallback in
+  `stdlib/cuda_stubs.c` / `stdlib/nvrtc_stubs.c`. A missing one only showed
+  up as a link failure on a machine without CUDA (`cuMemcpyPeer`,
+  `cuCtxGetCurrent`, `cuDevicePrimaryCtxGetState` were missing; they are
+  added).
+
+- **nurllama 0.32.0: the gemma4 architecture, Q2_K, and the gemma4 tokenizer** (AGORA-1141, github#2615). nurllama runs Gemma 4's 26B-A4B mixture-of-experts shape, its dense siblings and their finetunes. It reads every difference from the model's metadata: per-layer head width, KV heads, RoPE base and span, the sliding pattern, and a dense GeGLU MLP beside a softmax-routed MoE in every layer. E2B and E4B are refused at load instead of giving wrong text. Q2_K weights run on the device and on the CPU backend. gguf 0.6.4 dequantises Q2_K (checked bit for bit against ggml's decoder) and adds `gguf_kv_at` and `gguf_kv_int_at`, which read one metadata entry without copying the vocabulary. tokenizer 0.6.2 adds `PRE_GEMMA4`, which tokenises 25 hard strings exactly as `llama-tokenize` does, and `tok_id_of`.
+
+- **nurllama 0.34: Qwen4 (qwen4exp), and one model across several GPUs** (AGORA-1145, AGORA-1146, github#2640, github#2644). The qwen4exp architecture (Qwen4-35B-A3B) runs four hyper-connected residual streams, Gated DeltaNet, Qwen Sparse Attention, a softmax-routed MoE with a gated shared expert, and per-layer embeddings. It is checked against HF transformers and gives llama.cpp's greedy text. A model's layers divide over `--gpus` devices (`--split` shares, else by free memory; config `gpus` / `split`). The residual moves between devices as a peer copy, and a split on one device is the unsplit model bit for bit. Also new: BF16 weights stay BF16 on the device, MoE prefill experts run as grouped GEMMs, and devices without tensor cores get SIMT GEMMs. In 0.34.1 a panic during a load or a model call no longer leaves the generation lock held.
+
+- **`nurl-cert interp` runs aggregates, Vecs, Strings and closures** (AGORA-1108, nurl-cert 0.6.0, github#2621). It runs struct, enum and option literals, payloads, `/field` places, `match`, closures with their captures, and `Vec` / `String` at their library calls, modelled as `stdlib/core` defines them. Over compiler/tests/ and examples/, `tools/ncore/interp.sh` went from 18 to 189 programs agreeing with the binary, with none disagreeing. A program's own drop or copy hooks, which the IR leaves implicit, are refused, never guessed.
+
+- **nurl-lang.org: an agent catalog, WebMCP tools and `/auth.md`** (github#2679). `/.well-known/ard.json` and `/.well-known/ai-catalog.json` list the MCP server card, the NURL skill, the compiler OpenAPI, the docs and the registry. Every page registers the read-only WebMCP tools `search_nurl_docs`, `read_nurl_doc`, `list_nurl_docs` and `get_nurl_toolchain_setup`. `/auth.md` explains how to publish with a token. A conditional request for a Markdown twin now gets its 304, where it got a 404.
+
+- **nurllama 0.36.0: Qwen4 drafts with its MTP block** (AGORA-1145).
+  Qwen4's repositories ship the multi-token-prediction block as a GGUF of
+  its own (`mtp-<model>-<quant>.gguf`: one QSA layer with its MoE, the
+  projection of the token and the trunk's four hyper-connected streams,
+  and an output mixer). nurllama loads it with a qwen4exp model and
+  decodes speculatively with it: the block drafts, the model verifies the
+  drafts in one batch, and greedy text is the plain decode's byte for
+  byte. The file is the one `--mtp FILE` names (or the `mtp` key of
+  `nurllama start`'s config), else the one pulled with the model, else
+  one beside it, else one hub has cached from the model's repository —
+  the best of the files that fit the model. Fetching a Qwen4 GGUF by its
+  hub ref, or `nurllama pull`, fetches it too; a pull records it in the
+  model's manifest (no model of its own: `rm` removes it with the last
+  model holding it), and `pull hf.co/…` reads `$HF_ENDPOINT`. The sidecar's output and token
+  tables are not loaded (the model's are the same up to rounding); the
+  block takes ~1.2 GB of device memory, and under `--ctx max` it is left
+  off (the context takes that room). `--mtp off` or `NURLLAMA_MTP=0` runs
+  without it. A MoE block drafts one token a step by default (a
+  verification of Qwen4-35B-A3B reads every position's experts): on an
+  RTX 4090, ~0.85 of the drafts are kept and the Q4_K_M decodes at ~170
+  tok/s, ~130 without. The per-layer-embedding convolution keeps the
+  history of every drafted position, so a rejected draft rolls it back.
+  `tests/qwen4_test.sh` checks the block found, named and refused, and
+  the greedy text drafting 1 and 3 a step against the plain decode inside
+  and past the QSA budget and past a prefill chunk (a tiny random block
+  from llama.cpp's converter, every draft rolled back);
+  `QWEN4_MTP_MODEL=…` adds the real model's accepting side.
+
+- **nurllama: SVG images in the web chat.** A finished ```` ```svg ````
+  block in a reply (or an `xml`/`html` block that is an `<svg>`) shows as
+  the image, like a mermaid diagram (*Source* / *SVG* / *Copy*, larger on
+  a click). It is an `<img>` of a data: URL, never markup in the page: a
+  script or an external reference in the SVG neither runs nor loads.
+
+- **formal A2: a view through a share lands in a block its root reaches through shares** (AGORA-1158, step S2a of the shares-only sweep; `formal/A2/Invariant.lean`, `formal/A2/Stability.lean`, `formal/A2/Sweep.lean`). `ShReach m r k` says that root `r` reaches block `k` through shares, and `InPayOf m r n` that `n` lies in the payload of such a block. The memory invariant now holds them:
+  - `Landed`'s share case is `InPayOf`, in place of "the root reaches memory";
+  - `ArcLanded`'s share case asks that every share in the value be reached from the root.
+
+  How each step keeps them:
+  - A move empties the slot it moves from, which then reaches nothing (`ViewAt.of_empty`).
+  - An armed owner holds no share of itself, since every dropping edit kills share dependencies (`DtorSafe.no_share`).
+  - A borrow whose node is changed holds no share of the root it changes (below).
+
+  The model refuses one more shape; nurlc is unchanged. A change through a borrow of elements that hold views (`StmtT.editBV`, `StmtT.takeBV`) now also asks that no memory root of the borrow's path be a root of what the borrow holds in memory (`ThruV` over `D ++ memDeps Ex.held`). The checker in `formal/C/` decides it with the same `thruVB`. The certify corpus is unchanged by it.
+
+- **formal A2: what the memory invariant names is reached through counted shares** (AGORA-1158, store-wide part (B); `formal/A2/ShareKept.lean`). `MInv.rootSK` proves, of every root of the context, that every node it reaches has its shares reached through counted shares (`SReached`). Every node inside such a node lies in an owned tree, in what holders read of an `SReached` block, or in a `static` literal's block (`SLoc`). The proof is by induction back along a borrowed parameter's dependencies, which are earlier bindings. `MInv.borrow_sreached` follows: every share a live borrow holds is `SReached`. This is what the shares-only sweep (S0) needs to keep every block the invariant names.
+
+  `formal/A2/COUNT_DESIGN.md` records the design, and `formal/rules/t1158.md` adds the rules row.
+
+- **formal A2/A3: the model frees a block exactly when the runtime's count of it drops to zero** (AGORA-1158, step S3; `formal/A2/Count.lean`, `formal/A3/ClaimFull.lean`). These theorems need no premise:
+  - `MInv.sweep_count_iff` and `MInv.sweepD_count_iff`: a block is in a swept store exactly when its count is above zero, or it is a `static` literal's, or (marking sweep) `dead`, awaiting its destructor;
+  - `A3.reach_count_iff`: in every configuration a typed start reaches, a block is in the store exactly when a share in a thread's owned slot, a module global or a block's payload holds it, or it is `static` (`A3.reach_counted`, `A3.CInv.counted_blk`).
+
+  - `B.arcInv_count` and `B.rcInv_count` (`formal/B/ArcCount.lean`): where B's `Arc` / `rcbox` handles are the store's counted shares (`B.memKeys`), the counter word of a block is A2's count. `B.last_release_iff`: the release B's models name as the last is the one at which A2's count goes from one to zero.
+
+  The last edge of a sweep's chain into a kept block is a counted share or a view of a literal's text (`Reached.held`). The `sweepBlkD` chain lemmas (`Refers.of_sweepBlkD`, `Reached.of_sweepBlkD`, `Reached.sweepBlkD`) moved from A3 to `formal/A2/SweepD.lean`.
+
+- **formal A2: the reach through borrowed parameters, and its laws** (AGORA-1159, for AGORA-1077 item 1; `formal/A2/Typing.lean`, `formal/A2/Steps.lean`, `formal/A2/TypingFacts.lean`). `Reaches Γ v r` says that `v` reaches `r` through a memory dependency, or through a live borrowed parameter that reaches `r`. `NoSelf Γ` says that no live binding reaches itself. The new lemmas prove that `NoSelf` is kept:
+  - by kills, scope ends, new slots and moves;
+  - at the end of a live borrowed parameter's scope (`NoSelf.exitRoot`), the step a direct, one-step form of the invariant could not take;
+  - by a weaker context whose extra dependencies reach nothing back (`NewNoReach`, `NoSelf.of_new`).
+
+  `formal/A2/COUNT_DESIGN.md` records why the invariant belongs in `MInv`, the form `Weaker` must carry, and how it is carried through calls.
+- **formal A2: the memory invariant now proves that no live binding reaches itself** (AGORA-1159, for AGORA-1077 item 1). `MInv.noSelf` is a field of the invariant, and every step, call and weakening proves it.
+  - `Weaker` has a fourth part, `NewNoReach`: whatever the weaker context holds beyond the stronger reaches nothing back.
+  - The typing carries `NoSelfDep`, the one-step form of the property, through calls, panics, exits, loops and scope ends, and across a call's lift (`formal/A2/Rename.lean`).
+  - The checker in `formal/C/` decides the new premises.
+  - A change to a live owner's own tree no longer relies on a view in that tree staying valid through a share of the owner (`ViewsOK.keep_noSelf`). That case cannot arise for a live owner.
+
+  Two changes make the model refuse more; nurlc is unchanged:
+  - A callee's summary may no longer store an `inout` parameter's view into that same parameter. `FnOK` checks `o.2.1 ≠ o.1` for every `outHolds` entry. A2 roots a view at a whole binding, so such a view is a dependency of the parameter on itself. nurlc tracks it field by field (the `callee_leaving_its_inout_struct_viewing_its_own_field_then_the_field_grown_is_refused` probe), and such a callee is outside A2.
+  - The checker accepts a weakening only when it can show that the extra dependency is rooted elsewhere than its binding.
+
+  `formal/A2/COUNT_DESIGN.md` records the design, and `formal/rules/t1159.md` adds the rules row.
+
+- **formal B10: the runtime's text primitives are proved, no longer assumed** (AGORA-1164; `formal/B/StrRt.lean`, `formal/B/Summaries.lean`). `nurl_str_len`, `nurl_str_cat`, `nurl_str_cat3`, `nurl_str_cat4` (`stdlib/core/string.nu`) and `nurl_strdup` (`stdlib/runtime_core.c`) now hold a refinement to the A2 form the translation writes for them (`B.nurl_str_len_refines`, `B.nurl_str_cat_refines`, `B.nurl_str_cat3_refines`, `B.nurl_str_cat4_refines`, `B.nurl_strdup_refines`). libc's `strlen` is modelled by its specification (`B.strlenM`: it reads up to the NUL, inside the block) and `memcpy` as `copyAt`.
+  - `B.strlenM_ok`: `strlen` of a text answers its length.
+  - `B.catM_ok`: the copy and the concatenations do not go wrong. Their result is one fresh block that holds the texts' bytes one after the other and then the NUL. An empty result is the runtime's shared empty string, a static block, with nothing allocated. The sources stay as they were.
+
+- **formal B10: the runtime's text comparisons are proved, no longer assumed** (AGORA-1164; `formal/B/StrCmp.lean`, `formal/B/Summaries.lean`). `nurl_str_eq`, `nurl_str_cmp`, `nurl_str_starts`, `nurl_str_ends` and `nurl_str_find` (`stdlib/core/string.nu`) now hold a refinement to the A2 form the translation writes for them: the texts' reads, then a number A2 does not track (`B.nurl_str_eq_refines`, … `B.nurl_str_find_refines`). libc's `strcmp`, `strncmp`, `memcmp` and `strstr` are modelled by their specifications, each read inside its block.
+  - `B.strcmpM_ok`: `strcmp` of two texts answers their lexicographic order (`B.lexCmp`), 0 exactly for equal texts.
+  - `B.strncmpM_prefix` and `B.strEndsM_ok`: `nurl_str_starts` and `nurl_str_ends` answer 1 exactly for a prefix and a suffix.
+  - `B.strstrM_ok` and `B.firstAt_spec`: `nurl_str_find` answers the first offset at which the needle starts the haystack, or -1.
+
+  `formal/B/SUMMARIES.md` now has 34 proved rows and 14 assumed, where it had 24 and 24. A certificate of a program that calls one of these ten functions no longer lists it among the premises of `M.safe`, `M.leak` and `M.race`. Forms in the table changed text, not meaning: `nurl_str_len`'s is `(.letv x (.expr i) rest)` (the read of the argument, either a view's length or an owner's), and the cats', `nurl_strdup`'s and the five comparisons' drop their bracketed note (a comparison's reads of its arguments are statements before it, as the note said).
+
+- **formal B10: the runtime's printers and `nurl_str_int` are proved, no longer assumed** (AGORA-1169; `formal/B/RtOut.lean`, `formal/B/Summaries.lean`). Nine summary rows now hold a refinement to the A2 form the translation writes for them:
+  - `nurl_print`, `nurl_println`, `nurl_eprint` and `nurl_eprintln` (`B.textOutM_ok`): the bytes written are exactly the text's, and the newline for the `ln` ones. Every read is inside the text's block and the heap is unchanged.
+  - `nurl_print_int`, `nurl_println_int`, `nurl_eprint_int` and `nurl_eprintln_int`: the number's decimal text (`B.decText`) is written from a buffer on the C stack. Nothing of the heap is read.
+  - `nurl_str_int` (`B.intStrM_ok`): one fresh block holds the number's decimal text and its NUL, and every other block is as it was.
+
+  `formal/B/SUMMARIES.md` now has 43 proved rows and 5 assumed, where it had 34 and 14. A certificate of a program whose only runtime call is a printer has no `lib-summary` premise left on `M.safe`, `M.leak` or `M.race`. The forms in the table read `(.letv x (.expr i) rest)` for the printers and `(.letv x (.new .int) rest)` for `nurl_str_int`, not `(.letv _ (.expr (.var/.len/.slen a)) rest)` and its kin. These are the same statements: `i` is the argument's read, and a literal argument is still no statement.
+
+  At this step `nurl_str_to_int` stayed `assumed`, for two reasons. It was libc's `atoll`, whose result ISO C leaves undefined for a value out of range. And the targets disagreed: glibc, musl and the Windows CRT saturate, while the unikernel's nolibc wraps. The next entry, with AGORA-1170 under Changed, replaces `atoll` with NURL code and proves it.
+
+- **formal B10: `nurl_str_to_int` is proved, no longer assumed** (AGORA-1170; `formal/B/StrToInt.lean`, `formal/B/Summaries.lean`). The model is its code, read for read: `B.wsScan`, the sign, and `B.digScan`.
+  - `B.strToIntM_ok`: for a text in a live block it does not go wrong. Every scan stops at or before the text's NUL.
+  - `B.nurl_str_to_int_refines`: it refines `(.letv x (.expr .any) rest)`.
+
+  `formal/B/SUMMARIES.md` then had 44 proved rows and 4 assumed: `thread_spawn_owned`, `thread_join` and the two allocation counters. The released table has 46 proved (`vec_set` and `vec_put` were added later, AGORA-1102) and the same 4 assumed.
+
+- **formal A2-drop.3b: the drain of a `Vec` of destructor values is a theorem over the run** (AGORA-1171; `formal/A2/DtorDrain.lean`). That each element's destructor runs once, in index order, was read off the steps in `formal/CLAIM.md`; the theorems were one step each. Now:
+  - `A2.Dtor.scopeD_waits`: while a destructor frame's body is not done, every step of the frame is its body's, or the frame catching a panic out of it.
+  - `A2.Dtor.drain_binds_next`: the step after a drain step binds the `Vec`'s first element in a frame of its own, and leaves the rest in their order.
+  - `A2.Dtor.drain_runs`: the frame's run is its elements' runs in index order, each element's once. A panic out of one is caught by the frame, the drain goes on with the elements after it, and the panic is raised again after the frame.
+  - `A2.Dtor.ends_run` and `A2.Dtor.unwinds_run`: nested destructor frames, such as a struct's fields in its glue, end innermost first, each once. A panic out of the body is caught by each frame that owns its value, innermost first; that frame runs its end once and raises the panic again for the next frame out.
+
+- **formal A2-drop.3b: `vec_truncate`, `vec_clear` and `vec_set` of a `Vec` of destructor values are theorems over the run** (AGORA-1172; `formal/A2/DropCodeRun.lean`). That each dropped element's destructor runs was read off the steps of `letd`'s frame in `formal/CLAIM.md`. Now:
+  - `A2.Dtor.while_runs`: a `while` loop's run is its own steps, each with its marking sweep, and whole runs of the body between them.
+  - `A2.Dtor.trunc_runs`: the truncation's loop runs its elements' frames one after the other, element `k` of the `Vec` as it is each time. A frame whose run panics ends the loop, with the elements not reached still in the `Vec`. `vec_clear` is the truncation to 0.
+  - `A2.Dtor.remove_binds_next`: where the index has one value, the binding step moves that element and nothing else.
+  - `A2.Dtor.set_runs`: `vec_set`'s old element's frame runs to its end before the new value is inserted.
+  - `A2.Dtor.glue_kinds_end_calls`: a destructor frame's end runs into its glue's body in two steps, for every glue kind. The frame's end calls the glue, and the call binds the value to the glue's `sink` parameter, the binding left moved (`A2.Dtor.sink_call_binds`: that step is forced).
+  - `A2.Dtor.enum_glue_arm`: an enum's glue runs the arm of the variant its value is (`isl_arm` / `isr_arm`). This was "the step's, not a theorem".
+  - `vec_free`, `vec_truncate`, `vec_clear` and `vec_set` of a `Vec` of `Vec`s of destructor values are typed code at any depth (`A2.Dtor.vecFreeDN_typed`, `removeDN_typed`, `vecTruncDN_typed`, `vecClearDN_typed`, `vecSetDN_typed`); there was no lemma for them before. The one-level lemmas are their depth-0 case.
+  - The same lemmas hold for elements that hold views of older bindings (Agora #782): each element moved out is bound armed with those views (`A2.Dtor.endOK_bind_views`). The `…DN_typed` lemmas ask for no element type free of views.
+  - `A2.Dtor.hand_drop_calls`: a closure's drop method runs from the hand-over of the environment into the code's body, the environment bound as the code's `sink` parameter. The hand-over is the call's only step (`A2.Dtor.hand_drop_forced`). `formal/CLAIM.md` said this run was not traced.
+  - `A2.Dtor.struct_glue_unpairs`: a struct's glue takes its value apart first thing, each field to a binding of its own, and that step is forced (`unpair_forced`).
+  - `A2.Dtor.struct_end_unpairs`: a struct's destructor is one run, from its frame's end through the glue's call to its fields bound.
+  - `A2.Dtor.letd_var_forced`, `letd_takel_forced`, `letd_taker_forced`: each hand-over in a glue's tail to a `letd` is a forced step.
+  - `A2.Dtor.glue_tail_runs`: a glue's tail is one run: its hand-overs, its last statement, then its frames' ends, innermost first, each once. `A2.Dtor.struct_dtor_runs`: a struct's destructor is one run from its frame's end to its glue's body done.
+
+- **formal A2: a view kept across its owner's move into a literal is typed** (AGORA-1173; `formal/A2/MoveKeep.lean`, design in `formal/A2/MOVE_KEEP_DESIGN.md`). nurlc keeps a view of `a` after `: W w @ W { a 1 }` (Agora #799). A2's typing ended the view at the move, so the shape was the first entry of `formal/CLAIM.md`'s "Outside A2". Now:
+  - `A2.StmtT.letk`: the literal of an owner whose type holds no destructor and an integer roots every view of the owner at the literal's binding (`A2.keepCtx`), instead of ending it.
+  - `A2.MovedInto.viewsOK` and `A2.MInv.keepStep`: the store after the move validates every re-rooted view. Preservation, progress and the other facts over the typing take the new case. The renaming lemma takes it too: the re-root commutes with the lift (`A2.RSetup.liftE_moveAll`), and the frame holds nothing rooted at a moved owner (new field `A2.RSetup.OK.Φclean`).
+  - `A2.MoveKeepWitness`: the probe `view_of_a_vec_kept_across_its_move_into_a_literal_runs_clean` is typed, and every run of it is safe and leaks nothing.
+  - A literal of other fields, a struct of destructor values, and the `sink` call that hands the value back whole (AGORA-869) stay outside A2.
+
+- **formal A2: a view kept across its owner's move into a literal whose other field is a view** (AGORA-1174; `formal/A2/MoveKeep.lean`). `StmtT.letk` now types `@ W { a t }` when `t` is a slice, as well as when it is an integer.
+  - `KeepZ`: the second field depends on nothing rooted at `a`.
+  - `KeepH`: what the literal holds of the view reaches no cycle once `a`'s views are re-rooted at the literal.
+  - The re-root commutes with a call's lift (`RSetup.KeepZ.ren`, `RSetup.keepE_weaker`).
+  - `A2/MoveKeepViewWitness.lean`: the new probe `view_kept_in_a_literal_beside_its_moved_owner_and_a_second_view_runs_clean` is typed, safe and leak-free by `memory_safe` and `no_leak_end`.
+- **formal A2: two owners moved into one literal keep their views** (AGORA-1174). `StmtT.letk` now types `@ W { a b }` when `b` is another owner whose type holds no destructor.
+  - `KeepZ.own` and `MoveOK`: the literal moves the list of owners, and each of them is killed.
+  - `keepCtx` roots the views of every moved owner at the literal.
+  - `A2/MoveKeepTwoWitness.lean`: the probe `two_views_kept_in_a_literal_of_both_their_moved_owners_runs_clean` is typed, safe and leak-free.
+- **formal A2: a literal bound with its struct's destructor keeps the moved owner's views** (AGORA-1174). The new rule `StmtT.letdk` types `:drop W w @ W { a 1 }`. It keeps the views the way `letk` does and binds the literal at its destructor type, so the destructor runs where the scope ends.
+  - The struct may hold a view, `:drop W w @ W { a t }`. The binding is then armed and its destructor runs viewing what `t` views (`KeepUp`). The probe `view_of_a_vec_kept_across_its_move_into_a_struct_literal_with_a_destructor_and_a_view_runs_clean` is typed, safe and leak-free (`A2/MoveKeepArmedWitness.lean`).
+  - `keepE` now takes the literal's full type.
+  - `A2/MoveKeepDtorWitness.lean`: the probe `view_of_a_vec_kept_across_its_move_into_a_struct_literal_with_a_destructor_runs_clean` is typed, safe and leak-free.
+  - The moved owner's type may hold destructor values (`MoveOKd`). The literal is then bound under its glue: the probe `view_of_a_vec_of_destructor_values_kept_across_its_move_into_a_literal_runs_clean` is typed, safe and leak-free (`A2/MoveKeepGlueWitness.lean`).
+- **formal A2: a literal assigned to a dead owner keeps the moved owner's views** (AGORA-1174). The new rule `StmtT.assignk` types `= w @ W { a t }` when `w` is a dead owner of the struct's type that no live binding depends on. It keeps the views the way `letk` does, rooted at `w` (`keepCtx`). A callee sets its result slot this way, `^ @ W { v 1 }`, which is the first step towards a `sink` callee that hands the value back whole.
+- **formal A2: an owner moved whole into a dead owner keeps its views** (AGORA-1174). The new rule `StmtT.assignm` types `= w a` when `a` is an owner whose type holds no destructor and `w` is a dead owner of its type that no live binding depends on. The views of `a` are rooted at `w` (`keepCtx`, `MInv.keepStepVar`). A call moves its result slot to the caller's binding this way.
+- **formal A2: a view kept across a `sink` call that hands the owner back whole** (AGORA-1174). A program's function may now declare a `sink` parameter kept (`Fn.keeps`, empty by default): its body hands the parameter back whole, as its owned result or as the first field of a literal it returns.
+  - `FnOK` checks the declaration (`KeepOK`). The body, typed beside a ghost view of the parameter (`sigCtxK`), must end with the ghost rooted at the result slot.
+  - The new rule `StmtT.letcallk` types the call like `letcall`. It also keeps the caller's view of the whole argument as a view of the result (`KeptCall`).
+  - The kept call's step preserves the invariant (`keptCase`). `preserve` takes it beside the plain call's case.
+  - `RSetup.OK` gains `Φdn`: no dead binding of the frame holds anything by name. `RSetup.canon_noRef` uses it.
+  - `A2/SinkKeepWitness.lean`: the new probe `view_of_a_vec_kept_across_its_move_into_a_sink_call_that_hands_it_back_whole_runs_clean` is typed, safe and leak-free by `memory_safe` and `no_leak_end`.
+  - No break: every existing function keeps nothing (`KeepOK.nil`), and no rule of nurlc changes.
+  - Still outside A2 (AGORA-1177): the core library constructors. The owner handed back behind a copied first field is typed since AGORA-1177.
+
+- **formal A2-drop.3b: the drain's frame is a theorem for a `Vec` whose element type holds no view** (AGORA-1175; `formal/A2/SlotFrame.lean`, `formal/A2/RunFrame.lean`, `formal/A2/DrainFrame.lean`). `A2.Dtor.drain_runs` and `A2.Dtor.trunc_runs` took as given that each element's run leaves the `Vec`'s slot as the step that moved the element out left it. Now:
+  - `A2.Step.st_frame`: a step writes a slot only if its statement may kill it, it is fresh, or a borrow handle or a package that a killable slot holds reaches it.
+  - `A2.Step.runFrame`, `A2.Settle.runFrame`, `A2.Steps.runFrame`: a run whose own slots hold nothing of another owned tree keeps that through every step and reap of a typed run, so no other slot changes.
+  - `A2.Mem.sweepD_twice`: the drain step reaps nothing before the element's `letd`.
+  - `A2.DrainRun'.drainRun`, `A2.drain_runs_typed`: in a typed configuration with no reap pending, the elements' runs as the semantics takes them satisfy every slot premise of `DrainRun`.
+  - `A2.TruncRun'.truncRun`, `A2.trunc_runs_typed`: the same for `vec_truncate`'s loop, the element's run owning the loop's binding and the fresh names.
+  - An armed drain (Agora #782: elements that view other bindings) is still taken as given.
+
+- **formal A2: the steps that run a destructor are exactly the listed places, as a theorem** (AGORA-1176; `formal/A2/DtorPlaces.lean`). `formal/CLAIM.md` read this off the rules. Now, at every configuration a run of a `ProgOK` program from source code reaches (`A2.dtor_places`):
+  - `A2.Step.frame_starts`: a step makes a destructor frame only from a `letd`, a call's owned result of a destructor type, a reaped orphan, or a lock check-out of a destructor payload.
+  - `A2.Step.frame_ends`: a step leaves a destructor frame only by calling its destructor on the binding in its place, unless the binding owns nothing or an empty `Vec`.
+  - `A2.Step.panic_frames_moved`: a panic leaves only frames whose binding owns nothing.
+  - `A2.Steps.spined`: every run keeps run-time forms where execution is, which the step lemmas need.
+
+- **formal A2: `arc_new` keeps the moved owner's views** (AGORA-1177). The new rule `StmtT.letak` types `: ( Arc T ) a ( arc_new [T] w )` when `w` is an owner whose type holds no views, and keeps every live view of `w` as a share of `a` (`arcKeepCtx`, `Dep.arcTo`). The view stays readable while `a` lives.
+  - The step preserves the invariant (`MInv.arcKeepStep`): `w`'s block lands whole as the payload of the new block (`ArcMoved`).
+  - `A2/ArcKeepWitness.lean`: the probe `view_of_a_vec_moved_into_an_arc_payload_read_after_runs_clean` is typed, safe and leak-free by `memory_safe` and `no_leak_end`.
+  - No break: `RhsT.arcNew` is unchanged, and no rule of nurlc changes.
+  - Still outside A2: `rc_new` and `box_new` (AGORA-1181), a payload that views its own buffer (AGORA-1179), and a copied view moved deeper into its literal (AGORA-1180).
+
+- **formal A2: a view kept across its owner's move into a literal as its second field** (AGORA-1177). `StmtT.letk`, `StmtT.letdk` and `StmtT.assignk` take a swap flag (`Rhs.kpair`, `Ty.kprod`), so they type `@ W { 1 a }` and `^ @ W { 1 v }` as well as `@ W { a 1 }`.
+  - `SwapOK`: with the flag, the first field is a copied number or view, and the owner holds nothing and its type holds no views.
+  - `A2/MoveKeepSwapWitness.lean`: the new probe `view_of_a_vec_kept_across_its_move_into_a_literal_as_its_second_field_runs_clean` is typed, safe and leak-free by `memory_safe` and `no_leak_end`.
+  - `A2/SinkKeepSwapWitness.lean`: the probe `view_of_a_vec_handed_to_a_sink_that_hands_it_back_whole_runs_clean` is typed, safe and leak-free: a `sink` callee hands the owner back as its literal's second field.
+  - No break: every existing use is the flag unset (`SwapOK.false`), and no rule of nurlc changes.
+
+- **formal: a view of a `Vec` follows it through nested literals into an `Arc`** (AGORA-1180). The shape is `gpu_host_alloc`'s: `@ Host { p 1 @ ?Res { T @ Res { ( arc_new [Impl] @ Impl { 3 buf } ) } } }`, where `p` is a slice of `buf`, then `slice_at . h p 0`.
+  - A literal's view of its own tree (`Kind.own`) now lands as a share does: in the node it names, or in a block payload the tree reaches through its shares (`Landed`, `Kind.viaPay`). An edit through a borrowed path refuses it as it refuses a share (`ThruOK`, `ThruOKR`, C's `thruOKRB`).
+  - A fresh borrow may depend on a share of a frame binding (`FreshE`, C's `freshEB`), so `arc_new` keeps the freshness of the views it re-roots. `SelfView` accepts a view that reaches the moved owner by shares only.
+  - The new rule `StmtT.letki` types an enum literal of a moved owner (`T x`) keeping the owner's views, as `letk` does for a struct literal.
+  - The probe `view_of_a_vec_moved_through_nested_literals_into_an_arc_runs_clean` is typed, safe and leak-free (`A2.NestedArcWitness`).
+  - Migration, for proofs only: a proof that builds `RhsT.arcNewS` or `ArcPay`'s self-viewing case also shows that the payload type holds no `Arc` (`t.hasArc = false`). An induction over `StmtT` gains a `letki` case. No rule of nurlc changes, and no in-repo program changes behaviour.
+
+- **formal: `box_new` and `rc_new` keep the moved `Vec`'s views** (AGORA-1181). Both are raw code that nurlc reads by its declared summary: the result holds the argument whole.
+  - B proves that summary of the raw code: the new block holds the value whole, and no other block changes (`B.boxNew_keeps`; `B.srcNew` and `B.srcNew_keeps`, the model of `std/rc.nu`'s `rc_new`).
+  - A2 reads the summary as `A2.HeldKeep.heldFn`, a function that hands its `sink` parameter back whole. It is well typed and keeps its parameter, so A2's kept call (`StmtT.letcallk`) accepts it as it is, with no new rule.
+  - `A2/HeldKeep.lean` also has the witness: the new probe `view_of_a_vec_moved_into_box_new_read_after_runs_clean` is typed, safe and leak-free by `memory_safe` and `no_leak_end`. The probe `view_of_a_vec_moved_into_rc_new_read_after_runs_clean` is the same program with `rc_new`.
+  - No break, and no rule of nurlc changes.
+
+- **nurllama 0.37.0: the qwen35moe architecture** (AGORA-1186). This covers Qwen3.5/3.6-35B-A3B, the larger MoE models of the family and their finetunes. A file of this architecture stopped at "unsupported architecture 'qwen35moe'".
+  - It is qwen35's hybrid of Gated DeltaNet and gated full attention, with a MoE block for every layer's FFN, run as llama.cpp runs it:
+    - the router takes a softmax over every expert, keeps the top `expert_used_count` and renormalises their weights;
+    - the routed experts are separate or fused `gate_up` stacks;
+    - a shared expert is scaled by the sigmoid of its own gate.
+  - The file's MTP block is a full-attention layer with that MoE, and it drafts one token a step.
+  - Tokenizer, chat template and vision projector are qwen35's.
+  - The routed experts go through the batched expert kernels, or through the expert cache when they do not fit.
+  - Measured on an RTX 4090 with Qwen3.6-Fallen-Fabulist-35B-A3B i1-Q6_K (28.5 GB):
+    - 7409 of its 10240 experts are resident; it takes 21.1 GB of device memory and 20 GB peak RSS;
+    - decode runs at ~14 tok/s, and ~26 tok/s with the MTP drafts (0.93 kept a step);
+    - a 512-token prefill runs at ~830 tok/s.
+  - The same file gives llama.cpp's greedy text and top-5. The logprobs correlate at 0.985–0.9995.
+  - `tests/qwen35moe_test.sh` checks a tiny random checkpoint against HF transformers, using llama.cpp's converter:
+    - logits and greedy text, on CUDA and on the CPU backend;
+    - q8_0;
+    - the expert cache, byte for byte;
+    - on CUDA, the MTP block's logits against a torch forward of the block (the hidden tap `nurllama mtplogits`), and its drafts.
+  - Drafting with an MTP block runs on CUDA only. On the CPU backend the block is not loaded, and the README now says so.
+
+- **formal A2-drop.3b: the drain's frame is a theorem for every element type, armed ones included** (AGORA-1188; `formal/A2/DrainFrame.lean`). AGORA-1175 proved that an element's run leaves the draining `Vec`'s slot alone only for element types that hold no view. The armed case now follows from the typing:
+  - Once the drain step has moved the element out, its destructor frame names nothing of the `Vec`, so it types with the `Vec`'s name frozen (`A2.CfgF.addSkipD`).
+  - Preservation keeps every frozen slot through the run and its reaps (`A2.Steps.frz`, `A2.Settle.frz`).
+  - A panic drops only the scopes it leaves (`A2.Step.panic_spine`).
+  - `A2.DrainRun'.drainRunT`, `A2.drain_runs_typedT`, `A2.TruncRun'.truncRunT` and `A2.trunc_runs_typedT` take no premise on what the elements hold. They take a context that types its hole; the frames a run sits in do (`A2.CfgOK.seqIn`, `scopeIn`, `scopeDIn`, `frozenIn`, `catchIn`, `wrapPIn`).
+  - `A2.CfgOK` no longer asks for `Closed`, which no step needs. The AGORA-1175 theorems therefore take a weaker premise.
+
+- **nproxy 0.1.0: a post-quantum web server and reverse proxy in pure
+  NURL** (`packages/nproxy`). It serves TLS 1.3 with X25519MLKEM768 and an
+  ML-DSA certificate beside a classical one. It does reverse proxying with
+  keep-alive pools, passive health checks and safe retries, serves static
+  files by sendfile, and chooses virtual servers by Host. Its
+  HTTP/1.1 parser runs in place and refuses request smuggling. Every core
+  runs its connections as fibers.
+- **`stdlib/std/net.nu`: `tcp_read_pending`.** T when bytes have arrived
+  that no read has returned yet: over TLS, a record that came only partly
+  before a read timed out. A server that waits for the next request with
+  a short timeout can tell from it that the request has begun to arrive.
+- **`stdlib/std/sysinfo.nu`: `sys_fd_limit` and `sys_fd_limit_raise`.**
+  The soft open-descriptor limit (RLIMIT_NOFILE), and a call that raises
+  it to the hard limit (on macOS, to at most `kern.maxfilesperproc`). A
+  server calls it to hold as many connections as the host allows, where
+  the soft limit is commonly 1024. It is `None` on Windows, wasm and the
+  unikernel, which have no such limit. New runtime function:
+  `nurl_host_fd_limit`; nolibc gains `getrlimit` and `setrlimit` for it.
+- **`stdlib/std/time.nu`: `monotonic_ms`.** CLOCK_MONOTONIC in
+  milliseconds, for deadlines and durations. `now_ms` is the wall clock,
+  which a clock adjustment can step forwards or back.
+- **`stdlib/std/pfile.nu`: `pfile_stat`.** An open file's metadata read
+  from its descriptor. Use it for what was opened even when the path has
+  been renamed over since.
+- **`stdlib/std/pfile.nu`: `PFILE_READ_NOWAIT`.** A read-only open that
+  never waits: a FIFO with no writer, or a device, opens at once
+  (O_NONBLOCK). It is for a caller that then checks what it opened with
+  `pfile_stat`. Reads of a regular file behave as with `PFILE_READ`.
+- **`stdlib/std/net.nu`: `tcp_set_read_deadline`.** An absolute deadline
+  (monotonic ms) for reads on a connection, until it is cleared with 0.
+  A read waits at most until then and fails with `NetTimeout` after it,
+  however the peer spreads its bytes. Over TLS a record that arrives in
+  pieces is bounded as a whole, kTLS receive included. `tcp_read_into`,
+  `tcp_read_chunk` and `tcp_read_chunk_async` keep it. A socket timeout
+  bounds each wait alone; a peer that sends a byte just inside it can
+  hold a read open indefinitely, which this deadline prevents. The
+  socket's timeout still bounds each wait when it is sooner, and is the
+  socket's again once the deadline is cleared. A deadline set before
+  `tcp_starttls` or `tcp_starttls_server` bounds the TLS reads after the
+  upgrade too (`compiler/tests/net_read_deadline.nu` case 6). On a fiber,
+  `tcp_read_into` and `tcp_read_chunk_async` take what is left of it
+  again before every wait, so a readiness the read then finds empty does
+  not start a second full wait. A read that does not wait
+  (`tcp_try_read_into`) is not bounded by it, so what is there is read
+  even past it (case 7). A deadline bounds reads only: a write gets the
+  socket's own timeout back, not what the last read left of the deadline
+  (the runtime keeps one timeout for both directions), on plain TCP and
+  over TLS alike, so a large write after a read under a deadline is not
+  cut short (case 8, over TLS).
+
+- **Phase D ties a call's temporary to its core variable** (AGORA-1195). nurlc's `--slot-names` noted only named bindings and parameters (`; nurl.slot %rN name line`). The slot of a call's result held in a temporary was tied to no variable: `tv_slot_maps` numbered it past the term's `nvars`. A body that makes one in an `if` arm (`temporary_dropped_in_an_if_arm`) then stopped with "variable N is bound to a new value no slot of the graph makes".
+  - Under `--slot-names`, nurlc now also builds the core IR beside the code, so it knows each temporary's id. After a call bound to one it notes `; nurl.slot %rN #<id> <line>`. A temporary has no name, and one line can hold several, so its id is the key, not its line. The generated code is unchanged: over the 86 certify programs, the IR with comments stripped is byte-identical.
+  - tv now keys a register's own slot as `r%rN`, and `__tv_key_var` resolves `#<id>` to the core temporary of that id and line (`__tv_core_tmp_of`).
+  - Over the certify corpus, embedded functions go from 34 to 35 (`temporary_dropped_in_an_if_arm`'s main), and no program's verdict or claims change.
+  - nurl-cert_test.sh checks two String temporaries on one line, mapped to A2's variables below `nvars`.
+  - Still open: the corpus's other "no slot of the graph makes" functions have other causes. A temporary of A2's own translation is not in the core IR (`chan_int_sent_and_received`). Raw runtime text needs the model decision this task names (`raw_strings_*`, `runtime_*`).
+
+### Changed
+
+- **Faster compiles of library-heavy programs.** The engine read two of codegen's answer lists (`viewflags`, `retownflags`) by copying the rest of the list for every word it read. On a program with a few hundred such calls, that copied the whole list about 3,600 times. It now reads them with a cursor, as it already read the others. This saves about 25 M instructions on a stdlib-heavy compile. It pays for the engine's check of safe library bodies (AGORA-1114): across 11 stdlib-heavy examples the total is now 0.1% below main, and the self-compile is 1.0% below.
+
+- **Faster compiles: raw library bodies are no longer built as IR the engine throws away.** The engine does not read the body of a trusted function whose body crosses the raw boundary (`unsafe` raw memory or a foreign call): the walk's answers stand for it, and only its parameters and its callees are kept, so that `eng_may_unwind` can follow a panic through it. Its whole body was still built as core IR and then dropped at its end. Most library code is like this; on `tls_server` it was 698 of the 1,040 functions. Once the builder sees such a function cross the boundary, it now stops building and records only the names of the functions it calls (`core_raw_use`, builder state 2). Closures are still built whole, because their captures are found as their bodies read them. The generated LLVM and every diagnostic are byte-identical on all 2,131 examples and compiler tests. This saves about 1.5% of the instructions of a stdlib-heavy compile (56 M on `tls_server`). Across the 11 stdlib-heavy examples, every compile is now below main (−1.24% in total), and the self-compile is 1.37% below main. Peak RSS does not grow.
+
+- **Three compiler tests follow the engine's decisions.**
+  - `compiler/tests/vec_ctl_param.nu`: `take` gives the `inout` holder's field an empty `Vec` again instead of leaving it a null handle. An `inout` parameter goes back whole (docs/MEMORY.md §2.12), and the engine refuses one that goes back with a field taken. A caller could otherwise push through the null handle. The program prints the same output.
+  - `compiler/tests/lib_safe_fn.sh` expects the engine's wording of the return-view rule.
+  - `diag_borrow_elem_lend_grow_after_a_swap_in_a_loop` now names line 14 as the cause: after the swap, the push at line 14 grows the buffer `d1` views. It used to name the swap at line 17.
+
+- **Breaking: gpu 0.19 / gpukit 0.13 bind each handle's own device context** (AGORA-1146, github#2640). With two devices, an allocation, launch or copy could land on the wrong one, and a download could report success with stale bytes. `gpu_buffer_view`, `gpu_upload_batch` and `gpu_upload_views` now take the device, and `gpu_dtod` takes the source buffer and copies peer to peer. A graph capture's slot is taken under a lock (0.19.1). The packages that depend on gpu and gpukit take patch releases, so a registry graph resolves to one gpu and one gpukit.
+
+- **Breaking: `HttpErr` (`stdlib/ext/http.nu`) gains `HttpInvalidHeader`**
+  (error code 8, `NURL_HTTP_ERR_HEADER`): a request whose header blob is
+  not header lines, or whose User-Agent holds a control byte, is refused
+  before anything is sent and fails with it, where it failed as
+  `HttpInvalidUrl` before. `http_stream_err` now also names
+  `HttpTooLarge` and `HttpInvalidHeader` (it said `HttpOther`).
+  `ClaudeErr` (`stdlib/ext/anthropic.nu`) gains `ClaudeHttpInvalidHeader`
+  to match; `cluster.nu` reports it as `ClSerialize` (a request that
+  could not be formed, not worth another try) and `mcp_conn.nu` as a
+  failure in which nothing was sent. Migration: every exhaustive match
+  on `HttpErr` (`?? e { HttpConnect → … }`) adds an `HttpInvalidHeader`
+  arm, and every one on `ClaudeErr` a `ClaudeHttpInvalidHeader` arm; a
+  match with a `_` arm needs no change. In-repo code is migrated
+  (`examples/http_basic.nu`, openai 0.1.1).
+
+- **Tools and tests match the default checker's wording.** The ownership engine decides by default, and it words a use after a move "'x' is used after it was moved", a read through a view of an ended owner "'f' holds a view of 'x'", and a change inside an Arc's payload "… is inside what an Arc shares". The walk's wordings ("use of moved value", "an Arc's payload is frozen once made") remain under `--walk-decides`. This change updates `tools/metamorph/spellings.py` (each class also accepts the engine's wording), `tools/fuzz/genreject.py` (markers), `tools/tests/test_doc_examples.py`, `tools/tests/test_lsp_toolchain.py` and `packages/nurl-mcp/tests/stdio_test.sh`. The walk's own refusals in `compiler/tests/diagprobes/walk_*.nu` are probed with `--walk-decides` (`tools/check_diag_coverage.sh`). spellings.py's `handle-second-name/callee-returns-arg` moved to a runtime class, `lent-result-released`, which LeakSanitizer checks. A callee that may hand back its argument gives no second name: the binding of its result keeps the call's answer of whether it lent, and releasing it releases a copy when it lent (ncore: runs-clean).
+- **`examples/enigma.nu` reads its slice through the struct that took it over.** `@ P { @ O { 8 4 } s }` moves the owned slice literal `s` into `p` (MEMORY.md §2.1, §2.2). The walk let the fold read `s` after that. The engine and tools/ncore refuse it: "'s' is used after it was moved". The fold now reads `. p ____`, and the result is unchanged (35). A program that reads an owned slice after storing it in a literal reads it through its new owner, or stores a copy.
+
+- **A view re-pointed on one path, after what it viewed was replaced there, can be read after the paths join** (AGORA-869). On one branch, or in one round of a loop, `= a ( vec_new … )` then `= s ( slice_from_vec [i] a )`; after the branch, `s` read. The default build refused this: the old slice of `a` had ended on that path, and the ownership engine joined the ended loans of both paths without tracking which binding held them. It now keeps, per binding, which path the loan ended on, as the formal model's join does. A binding the same on both paths that viewed the old value is still refused, and so is a copy taken before the replacement. `let_of_an_identity_call_takes_the_old_value_on_one_path_runs_clean` is accepted now, as its probe says. Probes `view_re_pointed_after_its_vec_replaced_on_one_path_of_a_loop_runs_clean` and six kin.
+
+- **A field that views its own heap blocks can be handed back out of its local** (AGORA-869). A struct whose slice field views its own `Vec` field, held in a field of a local or of a match payload and handed back (`^ . o meta`, or `^ @ !Pair String { T . o meta }`), was refused as a view of a value released on the way out. The return moves the field out whole, and its views of its own heap blocks go with it, so the default build accepts it now. A view of a sibling field, and one that had ended before the hand-over (the field's `Vec` grown), are still refused. Probes `self_viewing_field_of_a_local_handed_back_runs_clean` and five kin.
+
+- **A field moved out of a local into a binding takes its views of itself along** (AGORA-869). `= gg . o meta` gives `gg` a field of `o` whole. Where `o` is released before `gg`, the compiler moves the field (it is emptied in `o`). The default build took the read for a copy and kept the field's views of its own `Vec` with `o`. So a struct whose slice field views its own `Vec` field was refused once `o` ended. Those views now go to `gg`. Growing `. gg v` still ends them. A field read into a literal (`@ ?Pair { T . o meta }`) is copied, not moved, and stays refused past `o`. Probe `self_viewing_field_moved_out_of_a_match_payload_into_an_outer_binding_runs_clean` and two guards.
+
+- **A value that views its own heap blocks can be sent whole to another thread** (AGORA-869). A struct whose slice field views its own `Vec` field, moved into a channel by `chan_send` (or pushed into a `Vec` of `Arc` handles), was refused: its views of itself counted as views of the sending side's storage. The value takes them with it, so the default build accepts it now. A view of another binding's storage is still refused, and so is a copy of the view kept on the sending side and read after the send. Probes `self_viewing_struct_sent_whole_on_a_channel_runs_clean`, `struct_viewing_another_local_vec_sent_on_a_channel_is_refused`, `copy_of_a_view_kept_after_its_self_viewing_holder_was_sent_on_a_channel`.
+
+- **A value that views its own parts can be handed to a `sink` callee that gives it back whole** (AGORA-869). This covers a struct whose slice field views its own Vec field. The core library's `arc_new` and `rc_new` keep the value whole in the payload they make. `rc_set` can still replace such a payload: the views inside the old payload go with it, and a read of one after is refused (probes `self_viewing_value_in_an_rc_payload_replaced_runs_clean`, `self_viewing_value_in_an_rc_read_after_its_payload_was_replaced`). A function of the program qualifies where its summary says so: on every return it either hands the parameter's value back whole and untouched at one place in its result, or still holds it untouched and lets it go at its exit, with nothing of it in the result. The value's views of its own parts then go on as views of the result's parts there (summary field `SM_RMOVES`, mirrored in tools/ncore as `rmoves`). Before, the call was refused ("a part of argument 1 views what the call changes in it"). A callee that changes the value on any path is still refused, and so is one that releases it before its exit: it could read a view it copied out after the release. Under `--engine-rawwalk`, this closes the false refusals of `__gguf_parse` (packages/gguf, packages/nurllama): a `MappedFile` read whole views its own buffer. Probes `self_viewing_value_wrapped_whole_by_a_sink_read_through_the_result_runs_clean`, `self_viewing_value_handed_to_a_sink_that_wraps_it_or_drops_it_at_exit_runs_clean`, `self_viewing_value_wrapped_whole_by_a_sink_grown_through_the_result_then_read`, `self_viewing_value_wrapped_by_a_sink_that_grows_it_on_one_path`, `self_viewing_value_handed_to_a_sink_that_releases_it_then_reads_a_view_copied_out`.
+- **Fewer diagnostics for a self-viewing element popped from a Vec**. The frozen-argument finding at `vec_pop` is no longer reported. A view held inside the part a core library function takes, replaces or releases goes with that part. The read of the popped value's view is still refused at the same line, so these programs are rejected as before, with one message fewer (`self_viewing_struct_pushed_popped_then_grown` and its kin).
+
+- **The repository's `unsafe` total fell from 3820 to 3810 across every `.nu` file, and from 2948 to 2938 `unsafe` functions.** The total must not grow. The work for AGORA-1151, AGORA-1153 and formal B24 added six `unsafe` functions, all in test programs. Each one exercises the raw boundary under test, and each now carries a comment saying why it is raw:
+  - `tools/fuzz/holes/raw_field_handed_over_by_a_null_store_read_after_the_struct_runs_clean.nu`: three;
+  - `tools/fuzz/holes/raw_struct_pointer_into_its_own_vec_viewed_after_the_struct_was_taken.nu`: two;
+  - `compiler/tests/mlkem_byte_encode_bad_d.nu`: one, which reaches `__byte_encode` through `vec_data`.
+
+  Sixteen `unsafe` markers in compiler tests guarded nothing and are gone. Each file was checked with the marker dropped, gave the same diagnostics, and still passes its golden output: `async_mn`, `chacha20poly1305_wycheproof`, `http3_client_server`, `json_packed_containers` (2), `quic_client_server` (3), `quic_frame_codec` (2), `quic_tls_server`, `quic_tp_codec` (2), `rsa16_kernel_agree`, `send_check_fiber_migration` and `tls_record_inplace`. Their `main`s and helpers call only safe library functions. A comment in nurlc.nu that said "unsafe code" for raw code now says "raw code". Nothing in the stdlib, packages or examples changed.
+
+- **A view into a popped or removed element's buffer can be read while the taken value lives** (AGORA-869). `: ( Slice i ) s ( slice_from_vec [i] ( vec_at [( Vec i )] vv i ) )`, then `: ?( Vec i ) p ( vec_pop [( Vec i )] vv )` (or `vec_remove`), then a read of `s` was refused: the take ended every view of the container's elements. It moves the element's handle into the result, not the buffer the element owns, so the slice still views live memory. The view now depends on both the container's elements and the result's payload. It ends when either does: a read after `p` is released, given a new value or grown is still refused, and so is one after the container's elements change. This holds where releasing the element runs no `% Drop` of the program's own. Under `--engine-rawwalk` it closes the false refusals at nwasm's `box_ptr` of a popped Box (interp.nu, 16 files). Probes `slice_of_a_vec_element_kept_across_its_pop_runs_clean`, `slice_of_a_vec_element_kept_across_its_remove_runs_clean`, `slice_of_a_vec_element_read_after_the_popped_value_was_replaced` and kin.
+- **A view stored out of a Vec's element, read after the element was popped and dropped, now names the popped value**. The message says the payload of `vec_pop`'s result was released, not that an element of the Vec ended (`callee_leaving_a_holder_viewing_an_arena_element_then_the_element_popped` and two kin). Still refused at the same line.
+
+- **A view of a Vec follows it into an `arc_new` payload, or through a `sink` callee that hands it back whole** (AGORA-869). Some programs keep a slice of a Vec, or a pointer to its data, and move the Vec into a literal handed to `arc_new` (`rc_new`, `box_new` and the other core library constructors too). The slice then views the payload's field, and reading it is accepted. Before, it was refused ("'p' uses a view of field 'host' of the literal …, which ended"). This also covers views held through nested literals, such as an option of a struct holding the Arc, and a copy the literal being built already holds. A function of the program qualifies if, on every return, it holds the `sink` parameter whole and untouched at one place in its result. A callee that releases the value on some path still ends the views: they would read freed memory. This is packages/gpu's `gpu_host_alloc` shape. Probes `view_of_a_vec_moved_into_an_arc_payload_read_after_runs_clean`, `view_of_a_vec_moved_through_nested_literals_into_an_arc_runs_clean`, `view_of_a_vec_handed_to_a_sink_that_hands_it_back_whole_runs_clean`, `view_kept_beside_its_vec_in_a_literal_moved_into_an_arc_runs_clean`, and the refusals `view_of_a_vec_moved_into_an_arc_read_after_the_arc_freed`, `view_of_a_vec_moved_into_an_arc_read_after_the_arc_replaced`, `view_of_a_vec_handed_back_whole_then_grown_through_the_result`, `view_of_a_vec_handed_to_a_sink_that_hands_it_back_on_one_path_only`, `view_of_a_vec_handed_to_a_sink_that_releases_it_at_exit`, `copy_of_a_self_view_in_an_arc_read_after_the_arc_freed`.
+
+- **Breaking: the ownership engine decides by default, and answers codegen** (AGORA-877). Plain `nurlc` (and `nurl.sh`, the test runner, the package tools) now compiles as `--engine-answers --walk-raw-only` did, mode B. The engine checks every ownership rule (docs/MEMORY.md §2) and tells codegen which values a call takes over, which are written back and which a literal copies. The borrow walk reads only functions that may use raw memory, for their summaries. `--walk-decides` gives the old default: the walk decides alone, and the engine is not run. Any other mode flag (`--engine`, `--engine-decides`, `--engine-answers`, `--walk-raw-only`, `--emit-core`, `--no-borrowck`, …) keeps its meaning, and no default is added to it.
+  - *What a program sees.* Over every tracked first-party `.nu` file the verdicts are the walk's. Over the hole probes, `tools/fuzz/holes/check.sh` finds no hole: every accepted probe runs clean under AddressSanitizer. Nine probes the walk refused are accepted, all memory-safe; their `// map:` lines now say `runs-clean`, and tools/ncore's known-gap list (`disagree.tsv`) drops them. Four memory-safe probes the walk accepted are refused: `fall_off_join_of_a_lending_call_and_a_local_runs_clean`, `let_of_an_identity_call_takes_the_old_value_on_one_path_runs_clean`, `self_viewing_struct_pushed_popped_read_runs_clean`, `string_maybe_lend_of_a_local_handed_to_a_sink`. No first-party code has these shapes, and the message names the remedy (a copy, `mem_dup`, or a binding of its own). `--walk-decides` still accepts them. Later changes in this release accept all four by default again (the AGORA-869 entries above). In the tests, two `borrow_closure_route` calls and one store in `diag_closure_gives_a_capture_a_view` are accepted: no view is live across the change.
+  - *Errors are worded the engine's way.* Each still names the same rule, then the line that ended the value and why, then the same kind of remedy. Its `note:` names the §2 rule. The last line says "N ownership violation(s)". A use after a move reads "'xs' is used after it was moved: at line 6 it was handed to 'dispose', which takes it over", not "use of moved value 'xs'".
+  - *Migration.* 187 test goldens in `compiler/tests/outputs/` were regenerated for the new wording. Every one was a refusal before and is one after, on the same lines. Three tests the walk refused are accepted, and they are renamed for what they now check. `borrow_closure_stored_capture_freed` is now `closure_stored_capture_copied`: storing a closure deep-copies its captures. `diag_closure_read_from_vec_borrows_it` is now `closure_read_from_vec_copied_when_changed`: `vec_at` of a local Vec lends while the Vec is unchanged and copies where it changes. `diag_lit_lent_kept` is now `closure_literal_lent_field_copied`. All three run clean under ASan. Nine doc examples' `expect-error` texts in docs/MEMORY.md and docs/spec.md now quote the engine. `tools/ncore/diagcmp.py` runs the walk with `--walk-decides`. A script that compares against the walk's own verdict should pass `--walk-decides`. The bootstrap snapshot (`compiler/nurlc_lastgood.*`) was refreshed, so stage 1 decides as stage 2 does.
+
+- **A certificate's record of a function now carries what the run theorem needs, and the library runs it (AGORA-1100).** `FnEmb.ok` used to decide the embedding of a function's body in its graph but not the premises `D.Tie.stepsK_lowered_at` takes about the body's calls and bindings (`SK.Calls`) and the registers of owned call results. So no theorem got from a certificate's `drops_embedded` to the run.
+  - `D.Tie.SK.callsB` decides `SK.Calls` (`D.Tie.SK.callsB_sound`). `FnEmb.ok` and `FnEmb.Holds` now include it, and also check that each owned call result's register is among the registers `R`.
+  - `D.Tie.FnEmb.Holds.sim` (new `formal/D/EmbSim.lean`) composes a record with the certificate's graph check (`D.checkCFGs`) and map check (`D.Lowers`) and with `stepsK_lowered_at`. It gives the entry prefix that is the parameters' arrival and the state it runs to. Then every ending run of the body, from a store related to that state, matches a path prefix of the extracted graph whose operations run, through the map, to a state the end store is related to. The hypotheses left are the program's typing, an A2 invariant of the run and the relation at the start. A certificate loads none of this: it is a library theorem over `drops_embedded`. No theorem statement was weakened and no axiom was added.
+  - The record names the entry prefix it checks (the entry block's first `k0` operations), and it checks that no register is a variable of the body. `D.Tie.relStart_empty` relates a frame none of whose slots holds anything to the journal's start. With these, `D.Tie.FnEmb.Holds.sim_empty` runs a record with no arrival prefix (`k0 = 0`) from a store in which none of the body's variables holds anything, with no hypothesis on the start. This covers 29 of the 35 corpus records.
+  - `D.Tie.relStart_lents` and `D.Tie.FnEmb.Holds.sim_lents` extend this to an arrival made only of borrows (`lent p` for each `in` parameter). A store in which no variable of the body owns relates to the state that arrival runs to, so 33 of the 35 corpus records run with no hypothesis on the start. The other two each have a `sink` parameter. Their arrival registers nothing in the journal while the parameter's slot owns, so the start relation's `JReg` cannot hold at the emitted state.
+  - `D.Tie.stepsK_emb_at`, `D.Tie.stepsK_lowered_at` and `D.Tie.FnEmb.Holds.sim` now relate the store to an ideal start that agrees with the emitted state (`Ag J []`), rather than to the emitted state itself. Where the journal is not compared (`J = false`), the ideal start may register what the emitted run does not. Callers pass `Ag.refl` for the old statement. `D.Tie.relStart_args` relates a store whose moved-in parameters each own a value (ids allocated, no two sharing one) to the arrival's state with each of them registered. `D.Tie.FnEmb.Holds.sim_args` runs a record with any arrival of borrows and moves (`lent p`; `new r; copy p r; off r`) whose journal is not compared. All 35 corpus records have `J = false`, so all 35 now run from a start lemma.
+  - `FnEmb.ok` now also decides the parameters' arrival (`D.Tie.arrB`). The entry block's first `k0` operations must read as `lent p` per `in` parameter and `new r; copy p r; off r` per `sink` one (`D.Tie.arrOf`). Each parameter must appear once and be a variable of the body, and each moved-in parameter's register must be a register. Where the journal is compared, nothing may be moved in. `FnEmb.Holds` carries the arrival read. `D.Tie.FnEmb.ok_tied` goes from the three booleans a certificate decides (`FnEmb.ok`, `D.checkCFGs`, `D.Lowers`) to the run of the function's body, with nothing about the record left to assume. What remains is the program's typing, an A2 invariant of the run, and the store the call enters with (its moved-in values owned, ids allocated and disjoint, no other body variable owning).
+  - `D.Tie.FnEmb.ok_run` (new `formal/D/EmbRun.lean`, AGORA-1199) discharges the run invariant `ok_tied` takes. `D.Tie.RunInv` is A2's own invariant of a run (what `A2.reach_ok` carries: the statement typed, `A2.Inv`, `A2.Closed`, the code, `A2.HZ`) with the body's variables allocated. `A2.preserve`, `A2.preservation` and `A2.codes_step` keep it over each step and its sweep. So `ok_run` takes the hypotheses `A2.soundness` takes of the start store, plus the store the call enters with, and no run invariant.
+  - `D.Tie.FnEmb.ok_call` (new `formal/D/EmbAt.lean`, AGORA-1199) runs the record at a call's frame. A2 runs a call as the body in its parameters' scopes renamed by `callRen` (`inout` parameters are the caller's arguments, every other variable is moved to the frame's base), which is `fnRun fn` renamed (`D.Tie.fnRun_callRen`). The record's placement, walks, shadows and calls hold renamed by any bijection of the slots (`D.Tie.EmbE.ren` and friends), and a renaming injective on the body's variables agrees there with a product of swaps (`D.Tie.swps_ext`). So, where `callRen` tells the body's variables apart, every ending run of the callee's statement from A2's typed start matches a path of the extracted graph read through the map and that bijection, related on the callee's slots.
+  - `D.Tie.FnEmb.ok_inflight` (new `formal/D/EmbCall.lean`) runs the record while its call is in flight, inside the caller's state `K (frozen z io B)`. The callee run's invariant is A2's invariant of the whole caller state with the callee's current statement in the hole, kept by A2's preservation through `A3.Redex.step`, with the hole's typing read off by `A3.Redex.typed`. So the start needs only what `A2.reach_ok` gives of any reachable caller state.
+  - **The callee's frame leaves out the caller's slots (AGORA-1199).** A record's run related the end store on every variable of the body, and its start hypothesis said that no variable but a moved-in parameter owned. Neither holds at a real call. An `inout` parameter is the caller's own slot: the callee's journal never tracks it, and the caller's frame keeps its block over the call. The callee's result slot is bound owning, and empty, before the body runs. So a record was vacuous at every call of a function with an `inout` parameter, or with an owned result its body sets. The frame a record holds is now `D.Tie.SK.ovars`: the body's variables but a call's non-`sink` arguments and a push's target. The steps that name those leave their slots' ownership as it is (`D.Tie.relK_reval` needs no frame membership), so no step needs them in the frame.
+  - `FnEmb.ok` now also checks `D.Tie.startB` against the function's parameters. The parameters moved in are exactly its `sink` ones, which `own` drops. An `in` parameter is not owned. An `inout` one is not in the frame. Where the frame holds the result slot, the slot's own bit is the function's `resOwn`. A record whose journal is compared has no owned result.
+  - The start hypothesis of `ok_run`, `ok_tied`, `ok_call` and `ok_inflight` is now what A2's call step gives. Each frame variable but a moved-in parameter owns as `own` says, and holds no value where it owns (and, where the journal is compared, owns nothing). Before, these theorems required that no such variable owned. `D.Tie.relStart_argsJ` registers the owning empty slots in the ideal start where the journal is not compared.
+  - tv_embed mirrors `startB` before it writes a record (`__te_ovar` reads `SK.ovars`): "a sink parameter is not moved in owning", "a parameter that is no sink one is moved in", "an in parameter owns", "an inout parameter is a slot of the body's frame", "the result slot does not own as the result does", "an owned result where the journal is compared". Verdicts over the certify corpus are unchanged, and 34 records are written.
+  - **Breaking (certificates):** one corpus record is no longer written. `raw_string_given_to_a_sink`'s `eat` takes a `sink` raw string. Phase D's extractor reads neither its hand-over nor its `nurl_free`, so its graph has no operations, and its old record said that the parameter owns nothing (`own := []`, no arrival). That is false at every call, because A2 binds the moved-in string owning. The record is now refused with the reason above and the bundle keeps `drops_safe`. A tv built before this change writes the old record, which the kernel now refuses, and that costs the bundle `drops_safe`. Rebuild nurl-cert with the library. Migration: no certificate bundle is kept in the repository, so nothing in-repo is re-certified. tv_embed and the formal library changed together in that commit, and packages/nurl-cert/tests/nurl-cert_test.sh now pins the new behavior: `eat` is listed `not embedded` with its reason, no record of it is written, and the bundle still verifies with `drops_safe`. A bundle certified elsewhere with an older tv is re-certified with the rebuilt nurl-cert (`nurl-cert certify`). Nothing changes for the program's author.
+  - `D.Tie.FnEmb.ok_at_call` runs a record at a call from the caller's state, with nothing about the call's start left to assume. The caller state is one A2's invariant holds of, as `A2.reach_ok` gives of every reachable state, whose redex is a call. The theorem takes the call's step and the sweep after it, and relates every ending run of the callee's body. The start hypotheses are discharged as follows:
+    - the moved-in parameters own the values their arguments owned (`D.Tie.bindParams_sinkAt`), with ids allocated and disjoint by `HeapOK` of that state;
+    - an `in` parameter borrows (`D.Tie.bindParams_inpAt`);
+    - a slot past the parameters is the result slot, owning as the result does, or empty in the caller's store;
+    - `callRen` tells the body's variables apart, because an `inout` argument is below the frame and no two of them are one argument (`D.Tie.letcall_callRen_inj`, from `CallT`).
+    The run is stated from the store the step and its sweep leave. A2's run reaches that store when the sweep leaves no orphan to reap (`A2.Settle.done`).
+  - A call's step leaves no orphan to reap (`D.Tie.letcall_settle`). A store that a run reaches is settled (`A2.Settled`), so every block in it is reached from its slots (`D.Tie.settled_reached`). Binding the parameters moves each `sink` argument's value to its parameter's slot, lends each `in` one into a fresh slot, and sets the result slots empty. That keeps every root and every block (`D.Tie.bindParams_vals`, `D.Tie.callStart_vals`), so the marking sweep after the step marks nothing (`D.Tie.settled_noOrphan_of_roots`).
+  - `D.Tie.FnEmb.ok_program` is the whole-program statement (AGORA-1199 step c). It covers the functions a certificate embeds, each with its record checked (`FnEmb.ok`), and starts from a configuration A2's soundness starts from, at a settled store such as the empty one. Take any state the run reaches whose redex is a call of one of those functions. A2 steps it to the call's inside, the settling after that step is the identity, and every ending run of the callee's body from there matches a path prefix of the callee's extracted graph, related on its frame. The call's name being unbound is read off its typing (`D.Tie.letcall_ctx_none`). Nothing about the call is assumed beyond the program having reached it.
+  - Cost of this work, measured against c48b376 (that commit's nurlc, nurl-cert and certificate modules, both certifiers built `-O0`), mean of two alternating rounds over the 86-program certify corpus. Verdicts are the same in every program. Totals are certify 86.2 s → 88.8 s (+3.0%) and verify 52.1 s → 54.2 s (+4.1%), with peak RSS 903.8 MB → 900.9 MB. The time comes from coverage: 34 corpus functions are embedded where c48b376 embedded 13, and each new embedding is one more `decide +kernel` proof. The 67 programs whose embeddings did not change cost +1.3% certify and +1.0% verify, inside the round-to-round drift (about 6% here). The 19 programs that gained an embedding cost +10%. Against the branch head before AGORA-1199, the record's frame and start checks cost +0.8% certify and +1.0% verify, also inside the drift.
+  - A certificate does not state the run. Doing so would load A2's semantics and the tie modules into every certificate's check, and the library theorem already says it of every certificate whose checks hold.
+  - tv_embed mirrors the arrival check before it writes a record: "a parameter arrives twice", "a moved-in parameter's register is no register", "a parameter is moved in where the journal is compared". Corpus verdicts and records are unchanged: 35 of 66 placed, every certificate verifies.
+  - Verdicts over the certify corpus and the four coverage corpora (holes, examples, tests, packages; 5 840 bundles) are unchanged. No record is refused for one of the new reasons. The one packages error (`nurllama`, an LLVM drop validation mismatch at a call that may panic) predates this work: the previous binary reports it too, and `formal/README.md`'s table lists it.
+  - Cost against main (main's nurl-cert, compiler and certificate modules, mean of two alternating rounds over the certify corpus): certify 90.9 s vs 90.6 s, verify 53.8 s vs 54.1 s, peak RSS 899.9 MB vs 902.9 MB.
+  - Formal definitions moved, names unchanged: `D.Tie.SK.vars` from `D/CallStep.lean` to `D/EmbDefs.lean`, and `A2.Expr.vars` and `A2.Edit.vars` from `A2/Typing.lean` to `A2/Syntax.lean`. `FnEmb.ok` reads them, and a certificate loads definitions, not theorems.
+  - **Fix (nurl-cert):** when a call's argument is passed with no copy, tv_embed gives it a fresh register that is no slot of the graph. That register was left out of the record's `R`, so the record did not meet `SK.Calls` (fib's two calls in `int_recursion_early_return`, among four corpus programs). `R` now lists every call's registers.
+  - tv_embed mirrors the new checks before it writes a record (`__te_calls_ok`): "a call or a binding is not as SK.Calls asks", "an owned call result is made on no register", "a register is a variable of the body". It now also reads the variables of an edit's index expression and bounds them by the term's `nvars`, as it already did for the other variables of the body.
+  - Coverage is unchanged: 35 of 66 corpus functions placed, all 35 corpus records (in 29 programs) meet `SK.Calls`, and every certificate verifies. A test pins fib's registers.
+
+- **Breaking: the pixel canvas and the playground's audio are standard-library modules with no raw pointer in them, and the framebuffer is the program's own `( Vec i )`** (AGORA-1102). A program used to declare the canvas itself (`` & `canvas` @ canvas_open i w i h → *i `` and friends), got back a pointer to a buffer the host owned and freed on `canvas_close`, and wrote pixels with `= . fb idx color`, so every canvas program had to be `unsafe` and nothing stopped a write past the window or after the close. Now ``$ `stdlib/ext/canvas.nu` `` gives `( canvas_open w h ) → ( Vec i )` (the window's w*h pixels, all 0), `( canvas_present fb )`, `( canvas_sleep ms )`, `( canvas_should_close ) → b`, `( canvas_close )`, `( canvas_mouse_x )`, `( canvas_mouse_y )` and `( canvas_mouse_btn ) → b`; pixels are written with `vec_put` and read with `vec_at`, bounds-checked, and the buffer is released with its owner. The host never hands memory out: `canvas_present` lends it the Vec's pixels for that one call (the host clamps to the window and to the Vec's length), so closing the window cannot leave a dangling buffer, and a program may present any Vec (double buffering is two Vecs). The microphone analysis is `stdlib/ext/audio.nu` (`audio_level`, `audio_bin`, `audio_bin_count`, `audio_peak_bin`, `audio_centroid`, `audio_freq_of`, `audio_sample_rate`, `audio_is_silent → b`, `audio_ready → b`), and sound output is `stdlib/ext/audio_out.nu` (`( audio_out_push samples )` queues a whole `( Vec i )` of packed-stereo samples; `audio_out_open`), kept apart so that a program that only plays sound does not ask for the microphone. The one place each address leaves NURL (`canvas_present`, `audio_out_push`) is an `unsafe` function of the standard library with the argument for it written beside it.
+  - **The host ABI** (`stdlib/canvas.h`): the C functions are `nurl_canvas_*` and `nurl_audio_*`, so the NURL wrappers can have the old names; `nurl_canvas_open` returns 1 or 0 instead of a pointer and allocates no framebuffer (opening an open window again at another size returns 0, and `canvas_open` panics, as the window is not resized), and `nurl_canvas_present(px, n)` takes the pixels. In wasm the "canvas" module's `present` import is called with `(ptr, count)` and `open` with a framebuffer of 0; the playground (`nurlapi/static/index.html`) and the two emulator pages read the pixels from present's arguments, and still from the address given to `open` when a module built before this passes none. The playground's sound-output imports are `env.nurl_audio_out_push` / `env.nurl_audio_out_open`. `nurl.sh`, `nurl.bat`, `wasmnurl.sh`, the playground API and `packages/wasmbuilder` detect the canvas and the microphone by the new names. `stdlib/caps.tsv` classes each new host function `device`.
+  - **Migration:** drop the `` & `canvas` `` / `` & `audio` `` declarations and import `stdlib/ext/canvas.nu` (and `stdlib/ext/audio.nu` / `stdlib/ext/audio_out.nu`); bind the framebuffer as `: ( Vec i ) fb ( canvas_open W H )`, write `( vec_put [i] fb idx color )` for `= . fb idx color`, pass it to `( canvas_present fb )`, and test `( canvas_should_close )` / `( canvas_mouse_btn )` / `( audio_ready )` / `( audio_is_silent pct )` as booleans. Every in-repo user is migrated: `gameoflife`, `sand`, `starfield`, `doomfire`, `pixels_demo`, `primordial_canvas`, `audio_tone`, `audio_sparkles`, `audio_sparcles2` and the Game Boy and C64 browser front-ends (`gb_wasm`, `c64_wasm` and their `_full` bundles).
+- **The canvas and audio examples are no longer `unsafe`** (AGORA-1102). Their own buffers (grids, particle pools, palettes, sine tables, sample blocks) are Vecs read with `vec_at` and written with `vec_put` in place of `RawBlock` + `# *i` casts, and the ones that called the C library's `rand` (`sand`, `starfield`, `doomfire`, `audio_sparkles`, `audio_sparcles2`) draw from the C standard's sample `rand()` (the same 0..32767 sequence, seed 1) written in NURL, so a run is the same on every platform. Each frame's work moved into functions of its own (`step`, `fall`, `burn`, `plasma`, `spawn`, …). With the C library's `rand` replaced by that generator, every frame is pixel-identical to before (and `audio_tone`'s samples too), over 300 frames each. `unsafe` in the repository: 13 fewer in the examples, 2 more in the standard library. Every bounds check stays: per frame, under a headless host, `sand` takes 1.34× the time of its raw-pointer version, `gameoflife` 1.26×, `pixels_demo` 1.25×, `doomfire` 1.21×, `primordial_canvas` 1.09× and the rest within 1.03× (0.01–0.19 ms of work in a 16.7 ms frame). The cost is the one check on the second Vec of a fill loop, which stops vectorization; AGORA-1182 is to remove it at the cause, by range-check elimination. All nine programs are now accepted by `nurl-cert certify`, conditionally: `main` is assumed, as it calls the canvas and audio modules, which have no library summary yet.
+- **`rule30` and `primordial` are no longer `unsafe`** (AGORA-1102): their rows and grids are `( Vec i )`s read with `vec_at` and written with `vec_put`, in place of a `RawBlock` and `# *i` casts. Their output is byte-identical. They execute 8.0 % (`rule30`: 0.94 M instructions against 0.87 M) and 4.5 % (`primordial`: 5.47 M against 5.24 M) more instructions than the raw-pointer versions, against 10.5 % and 8.0 % before AGORA-1165 hoisted the header reads of a loop over two Vecs.
+
+- **Ten examples are no longer `unsafe`** (AGORA-1102): `calculator`, `chaotic-aggressor`, `enigma`, `showcase`, `find`, `find_clone`, `ws_client`, `transport`, `jira_manager` and `distributed_map`, 22 `unsafe` fewer in all.
+  - `chaotic-aggressor`'s VM stack keeps its elements in a `Vec` read with `vec_at`.
+  - Their byte scans go through bounds-checked `Slice u` views (`slice_of_str`, `slice_byte`, `string_bytes`) instead of `# *u` casts.
+  - The expression trees of `calculator`, `enigma` and `showcase` are `( Box T )` enums instead of raw pointers.
+  - `find` colours through `term_enable_vt`.
+  - The six that run offline print byte-identical output before and after, and execute within 0.4 % of the instructions they did before (valgrind: -0.9 % to +0.4 %). The four network clients build; they were not run here.
+
+- **Core IR: a `ty` line keeps an unsigned number's type, and an arm taken on a condition says so** (AGORA-1108). This breaks the core IR's text, before v1.0.
+  - A type argument, a field and a payload on a `ty` line now name an unsigned number as nurlc's internal type (`u8`, `u16`, `u32`, `u64`), as a `v` line already did. Before, they printed the LLVM type, and a `u64` field read as `i64`. A reader that follows values (`nurl-cert interp`, `fmodel`) then took a division, a comparison or a widening of the field as signed: `% . p first 10` of a `u64` field 2^64-1 gave -1 where the binary gives 5.
+  - `arm <variant> ?` marks an arm taken only where its literal payloads (`ClientErr 404 →`) and its guard (`A n ? > n 3 →`) hold. The IR does not show those conditions: a guard's computation is in the arm, its result an `eval`. Before, such an arm read as one taken on its variant alone, so a reader took the first `ClientErr` arm for `ClientErr 400`. The `?` is on the `arm` line only, after an or-pattern's last variant too; the arm's `payload` lines name the variant alone.
+  - Migration: every reader in the repository is updated. `nurl-cert tv` lowers an unsigned type argument to its LLVM integer where it compares with the LLVM IR. `interp` and `fmodel` refuse an arm marked `?`, and `interp` reads an or-pattern's every variant. A reader of its own must take `u8`..`u64` where it took `i8`..`i64` on a `ty` line, and read a third word on an `arm` line. Normal compilation is unchanged: only `--emit-core` prints these lines.
+
+- **`http2_serve` owns the connection it serves; `mcp_server_run_http` hands its dispatch closure to `mcp_http_handler` as it is** (AGORA-1114). Both were refused once checked. `http2_serve` handed `h2_conn_serve` (which may give what it is handed `inout` a new value) a `: ~` binding that shares the match's payload, which the payload still holds and drops; the connection is now bound out of the match as a value of its own. `mcp_server_run_http` wrapped its dispatch parameter in a closure literal that the server's threads would hold as a view of the parameter; `mcp_http_handler` takes the parameter itself, as a program would write it. No signature changes; no caller changes.
+
+- **formal/D: the definitions an embedding record is checked with are in `D.EmbDefs`** (AGORA-1127). `D.Tie.FnEmb.ok` and `D.Tie.FnEmb.Holds` reach about a hundred definitions and no theorem, spread over `D.CallStep`, `D.Embed`, `D.Shadow`, `D.ShadowEmb`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag` and `D.TieReg`. They moved, with their names and text, into `D.EmbDefs`, which each of those modules imports. `D.EmbCert` exports it and imports the proofs privately (`D.EmbCheck`, below), so a certificate's Drops.lean, which imports `D.EmbCert`, loads the definitions and not the theorems: Lean's RSS on gcd's bundle is +4 MB over main's instead of +40 MB. `FnEmb.ok_sound` states what it did, and every constant still rests on `propext`, `Classical.choice` and `Quot.sound` only.
+- **The check of an embedding carries its promises as masks** (AGORA-1127). A position's promise (`D.Tie.SZ`: the slots that may differ, those whose flag is off) was two lists, and the kernel found a slot in one by walking it, and filtered them at each step of a shadow. A record's positions (`D.Tie.EAE`) now carry each as a mask (`D.Tie.SM`, bit `s` for slot `s`), and `D.Tie.embBX` checks with them as they are: the shadow is `D.Tie.shadowM`, `D.Tie.shadowB` on masks (`D.Tie.shadowM_toMask`), and the end of a chunk is within the next position's promise by two `|||` and `==` (`D.Tie.SM.leB`). `D.Tie.embBE` reads the entry's and the end's promises, which `FnEmb.Holds` names as lists, into masks (`D.Tie.SZ.toM`), so `FnEmb.ok` and `FnEmb.Holds` say what they said. A record writes those two as `D.Tie.ofMask` of a mask, one numeral for Lean to elaborate in place of a list. On gcd's bundle the four `decide +kernel` cost the kernel 0.62 G instructions where they cost 1.01 G.
+- **A certificate's check builds none of D's modules about A2's steps** (AGORA-1127). `D.EmbCert` imported `D.ShadowEmb` privately for `FnEmb.ok_sound`'s proof, so before Lean ran, the check's `lake build` went over that module's imports, all of D's simulation (0.15 G instructions a run). The theorems the proof rests on (`D.Tie.Shadow` and `D.Tie.Shadow.run`, `D.Tie.shadowB_sound`, `D.Tie.wk_sound`, `D.Tie.SK.ofStmt_sound`, `D.Tie.ShRun.weaken`, `D.Tie.embBE_sound` and what they use) moved, with their names and text, from `D.Shadow`, `D.Embed`, `D.ShadowEmb`, `D.HandOver` and `D.TieReg` into `D.EmbCheck`, which imports `D.EmbDefs` only and which each of those modules imports. `D.EmbCert` imports `D.EmbDefs` publicly and `D.EmbCheck` privately, and none of `D.ShadowEmb`, `D.Shadow`, `D.Embed`, `D.CallStep`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag` and `D.TieReg`: its build is 7 M instructions more than `D.Rename`'s.
+
+- **Phase D places a body that pushes into a `Vec` in its graph (AGORA-1130).** A push of an element that owns nothing (`vec_push v 7`) used to stop the embedding with "SK.ofStmt does not read its body: a statement .push". D now reads it as `SK.push x y`. Its ideal lowering runs no operation: the `Vec`'s slot keeps its block, which now holds one more element, possibly in a new buffer (`pushRealloc`). nurlc's register copy of the `inout` argument is quiet in the shadow.
+  - The proof: `D.Tie.push_lowK` proves the step against A2's `push` and `pushRealloc` rules. It uses `D.Tie.relK_reval` (an owning slot given a new value in place keeps the frame, the journal and the own bits, via `frameRelR_reown` and `HeapOK` after the step), and is added to `stepK_low`, `EmbE`, `embBX` and their soundness proofs. No theorem statement was weakened and no axiom was added.
+  - `SK.Calls` requires the element to own nothing (`own y = false`). tv_embed refuses a push of an owning element ("a push of an element that owns"), since that push moves the element out of its slot.
+  - Coverage: on the certify corpus, functions placed in their graphs go from 14 to 17 of 66. `vec_push_len`'s and `view_len`'s mains now embed.
+  - The nurl-cert tests follow: the no-claim example is now `raw_strings_literal_and_fresh` (a raw text no slot holds), `vec_push_len` is a placed example, `view_len` gains a raw-text function, and the `--rebuild` swap uses a program whose main still does not embed. Drops.lean is made from the bundle's term, so a refused term swapped in under `vec_push_len` (whose main is now placed) is refused by the Drops check before Lean runs. The test asserts that now, and its Lean-refusal case uses a twin of `use_after_move_refused` that pushes through the alias, for which both terms give the same Drops.lean.
+
+- **Phase D reads field reads and borrows as lent bindings (AGORA-1130).** Before, `SK.ofStmt` stopped at "a binding of .fst" and at `.snd` and `.borrow`. A2 evaluates each of these, and `.view`, without changing the store, to a value that owns nothing (`EvalR.fst`, `.snd`, `.borrowOwn`, `.borrowBor`, `.view`). So one constructor now covers all four.
+  - **Break (formal names):** `D.Tie.SK.letView x y` is now `D.Tie.SK.letLend x l`, with `l : D.Tie.Lend` (`.view y`, `.fst y`, `.snd y` or `.borrow y`) and statement `.letv x l.rhs`. `LowK`, `Emb`, `EmbE`, `letView_lowK` → `letLend_lowK` are renamed to match. The new `D.Tie.Lend.eval` gives the step's two facts for every case, so the proof is unchanged otherwise.
+  - **Migration:** the in-repo users are formal/D and a test comment; there are no others.
+  - **tv_embed:** reads `.fst`, `.snd` and `.borrow` (`TC_FST`, `TC_SND`, `TC_BORROW`) as it reads a view, as an expression's binding.
+  - **Coverage:** corpus functions placed go from 17 to 20 of 66: `struct_fields_read`'s `sum`, `struct_raw_text_field_handed_to_a_reader`'s `show`, and `clo_two_captures_passed_to_a_function`'s closure. A test pins `sum`.
+
+- **Phase D reads a change of a `Vec`'s elements through a borrow (AGORA-1130).** These are `vec_push`, `vec_truncate` and `vec_set` reached through a borrow: `.edit b x e`. Before, `SK.ofStmt` stopped at "a statement .edit".
+  - `D.Tie.SK.edit b x e` is that statement. Its ideal lowering runs no operation (`LowK.edit`).
+  - `D.Tie.edit_lowK` proves every rule: `editPush`, `editPushRealloc`, `editTrunc`, `editSet` and `editSetOOB`. The owner's slot gets a new value in place (`relK_reval`), and the element taken in owns nothing (`SK.Calls`: `Edit.Lends`).
+  - tv_embed reads `.edit` (`TC_EDIT`, `SKN_EDIT`) as it reads a push, and refuses an element that owns.
+  - Coverage: 20 → 22 of 66. The mains of `string_grown_by_chars` and `string_grown_by_a_one_field_struct_byte` are now placed; a test pins the first.
+
+- **Phase D reads element reads and panics (AGORA-1130).**
+  - **Element reads:** `Lend` gains `.at y i` (`vec_at`) and `.sat y i` (`slice_at`). A2 evaluates both without changing the store, to an element that owns nothing; out of range they panic (`EvalR.atOOB`, `.satOOB`). `Lend.eval` covers them with no change to its proof.
+  - **Panics:** `D.Tie.SK.panic` is the `panic` statement. It has no lowering: no run through it ends normally, and A2 has no normal step for it but a reap (`panic_lowK`). So `EmbE.panic` places it anywhere, and the check accepts it as `EAE.skip`.
+  - **tv_embed:** reads `.at` and `.sat` as lent bindings and `.panic` as `SKN_PANIC`, which ends wherever its block wants it to. The prescan no longer refuses `.panic`.
+  - **Pinned examples:** `formal/D/EmbCert.lean`'s `.sat` example is now accepted, and its refusal example moves to `.pop` (an element moved out). `formal/D/Embed.lean`'s examples follow.
+  - **Coverage:** 22 → 24 of 66: the mains of `vec_elements_read_between_pushes` and `foreach_summing_a_vec`. A test pins the first.
+  - **Not yet placed:** `vec_numbers_stored_by_index` and `vec_reserved_then_pushed` now stop at "a branch that is not at the end of a block with two successors". nurlc's bounds check before a `vec_set` is not where the term's branch is.
+
+- **Phase D places a function with parameters as a call runs it (AGORA-1130).** A `sink` parameter's drop at the return used to stop the embedding with "the body does not end where the function returns": the graph drops the parameter after the body's last operation, and the term's body has no such step. A2 runs a call's body inside its parameters' scopes (`wrapParams`), and that statement is now what a record is checked against (`D.Tie.fnRun`).
+  - **Parameters' scopes:** a `sink` parameter's is an `SK.scope`, whose end is the drop; `SK.ofStmt` now reads `.scope`. An `in` parameter's is the new `D.Tie.SK.rbind`, a borrow's end (`LowK.rbind`, `EmbE.rbind`, `DeadX.rbind`). `D.Tie.rbindEnd_lowK` proves A2's `rbindSkip` against it, and `stepK_low` its other steps. No exit passes an `rbind` in A2, so it has no lowering that takes one.
+  - **Where the body starts:** the graph opens with the parameters' arrival: an `in` parameter's `lent p`, a `sink` one's `new r; copy p r; off r` (its value made in a register and moved in). A record now carries `k0`, the number of such operations (default 0). `D.Tie.preB` checks that they are a walk from the entry whose run leaves each slot promised off there off. The body is embedded from `(0, k0)`. `D.Tie.stepsK_emb_at` and `D.Tie.stepsK_lowered_at` are `stepsK_emb` and `stepsK_lowered` from such a start: the frame is related to the state the arrival leaves, and the execution found is the arrival and then the body's. No theorem was weakened and no axiom was added.
+  - **Break (certificate format):** `D.Tie.FnEmb.ok` and `D.Tie.FnEmb.Holds` take the function (`fnN`), not its body (`fnN.body`). `A2.wrapParams` moves from `A2.Semantics` to `A2.Syntax`, under the same name, so a certificate's check reads it without the semantics. **Migration:** a `Drops.lean` written before this does not check; certify again. In-repo users are formal/D, tv_embed and the nurl-cert tests, all migrated.
+  - **tv_embed:** wraps the body in its parameters' scopes (`SKN_SCOPE`, the new `SKN_RBIND`). It reads `.inp` (`TC_INP`), finds `k0` (`__te_k0`), leaves out of `z0` the slots the arrival leaves set, and no longer counts an `in` parameter's slot as owning.
+  - **Pinned examples:** `formal/D/EmbCert.lean` gains `eat` (accepted) and the same record promising the parameter's slot off where the body starts (refused).
+  - **Coverage:** corpus functions placed go from 24 to 29 of 66: `eat` (twice), `drop__W` (twice) and `fwd`. `pick` now stops at its early return.
+
+- **Phase D places a function with an early return (AGORA-1130).** nurlc gives each `^` its own return block. When a function's exits landed in different blocks, the embedding stopped with "an early return: the function's exits end in different blocks".
+  - **Ends alike:** `D.Tie.RetEq cfg A B` holds when both positions lie in blocks with no successor, no further than the block's end, and have the same operations left. `AtEq` is that relation or equality. `Walk.retEq` and `Walk.atEq` show that a walk from either position runs the same operations to positions that are again alike. `atEqB` decides the relation.
+  - **Exits:** `EmbE.exit` lets an exit land at any point alike to its target. `EOut` and `EmbE.sound` now end at a point alike to the body's end, and `EOut.move` carries a way across alike points. The theorems on top (`stepsK_emb`, `stepsK_emb_at`, `stepsK_lowered*`) need only some path prefix, so their statements are unchanged. No theorem was weakened, no axiom was added, and FrameRel and LowK are unchanged.
+  - **Certificate format (addition):** `D.Tie.EAE.exitAt q T` is an exit that lands at `T`, a point alike to its target, and `embBX` checks it with `atEqB`. Records that use `.exit` keep their meaning, so there is nothing to migrate.
+  - **tv_embed:** the block-end search accepts landings that are alike (`__te_ret_eq`, `__te_at_eq`). An exit's chunk may land at such a point, and that landing is emitted as `.exitAt`.
+  - **Pinned examples:** `formal/D/EmbCert.lean` gains an early return. It is accepted, and refused when the last exit lands at a block with a successor. A nurl-cert test pins `int_recursion_early_return`'s `fib` and `main`.
+  - **Coverage:** 29 → 33 of 66: `fib`, its `main`, `pick` (lent back by a forwarder), and the loop `f` whose owner is moved only on its early return.
+
+- **Phase D places a bounds check made inside a call (AGORA-1130).** `vec_put` and `vec_reserve` check their index and panic past the end. A2 reads the check as `.ite c a .panic`, but nurlc's graph has no branch for it. The embedding stopped with "a branch that is not at the end of a block with two successors".
+  - **Formal:** the new rule `EmbE.iteP` places the first arm from where the branch starts. It is sound because no `LowK` derivation runs through `.panic`: in `EmbE.sound_out`, the `iteT` case goes through the arm and the `iteF` case is empty. Record `D.Tie.EAE.iteP`, checked by `embBX` on the first arm. This is a format addition, so there is nothing to migrate. No theorem was weakened and no axiom was added.
+  - **tv_embed:** a branch whose second arm panics is tried as `.iteP` first, wherever it stands. At a block's end the graph's branch may belong to the next statement. If that try fails there, the two-way placement is tried as before.
+  - **Pinned examples:** `formal/D/EmbCert.lean` gains a checked index write placed inside one block. The same record is refused when the second arm goes on (`.skip`). A nurl-cert test pins `vec_numbers_stored_by_index`'s `.iteP`.
+  - **Coverage:** 33 → 35 of 66: `vec_numbers_stored_by_index` and `vec_reserved_then_pushed`.
+
+- **gpu, gpukit: five functions are no longer `unsafe`** (AGORA-1141). The functions are `gpu_sm_count`, `gk_launch_set_i64`, `gk_launch_set_f64`, `gk_dbuf_upload_batch` and `_gk_slot_of`. None of their bodies uses raw memory: each one only calls other functions and checks its arguments. The `unsafe` marker therefore let them skip the checker for nothing. The checker now verifies them like any other code. Callers see no difference, since a safe function could already call them. Their code also gets smaller: the bookkeeping an unsafe body keeps for its raw parameters is gone (`_gk_slot_of` goes from 50 to 40 IR lines). This keeps the repository's unsafe total below its count before AGORA-1141: #2615's bootstrap refresh copied one function, unsafe in `compiler/nurlc.nu` since #2569, into `compiler/nurlc_lastgood.nu`.
+
+- **nurllama's tests against float references run the device in f32, and its int8-x matvecs are held to the rounding they do** (AGORA-1144). On CUDA, by default, several kernels round by design, as llama.cpp's do:
+  - a matvec of 1–8 positions rounds x to int8 per 32 values (`lk_matvec_x8`, like q8_1);
+  - a prefill of 9 or more positions rounds x the same way (`lk_gemm8`);
+  - 5–8 positions multiply on the tensor cores in f16;
+  - the KV cache is f16.
+
+  `tests/infer_test.sh` (Q4_K_M, Q5_K_M, qwen2) and `tests/qwen3_test.sh` compared that default path against float numpy references at a tolerance of 1e-4 of the span, and failed. The int8 x alone put a quantised model's logits 1–2% of the span off. On Qwen3-0.6B q8_0 with float x, 5 positions were still 5.2e-4 off, from the f16 matvecs and KV cache. Now:
+  - Those checks run the device with `NURLLAMA_X8=0 NURLLAMA_G8=0 NURLLAMA_TC=0 NURLLAMA_KV=f32`. It then matches the references as closely as the CPU backend: qwen3 5.6e-7 to 1e-6 of the span at 1, 5 and 13 tokens, where the CPU backend is at 6e-7 to 1e-6.
+  - `tests/quant_mv_test.sh` checks `lk_matvec_x8` against an oracle that rounds x as `lk_quant_x8` does. Every type is within 0.9e-7 to 3e-7, f32's own error, where the old check allowed 1%. The f16 kernels keep their f16 checks there.
+  - `infer_test`'s greedy-text checks still run the default path.
+
+- **`--engine-rawwalk`: a sealed struct's raw pointer into its own field is its own** (AGORA-1151). A `raw` struct, or one with a raw-pointer field, can keep a pointer into a Vec it owns beside it: `MappedFileImpl { p n F v }`, with `p` made from `v`'s buffer. Under `--engine-rawwalk`, that pointer was a loan on the Vec. A copy of a handle over the struct (`MappedFile_share`, an `Arc` share), with the original let go, ended the copy's view of its own bytes, and the copy was refused. The payload lives on in the copy, so the program was sound. Now the struct literal keeps no such loan: safe code can neither write a sealed field nor move one out, so the pointer stays good while the struct does. A raw pointer read out of such a struct is a view of the struct: moving, taking, dropping or replacing the struct ends it, as before. Writing through it with a foreign call (`nurl_poke`) does not end it. Over the tree, the files `--engine-rawwalk` refuses and the default accepts go from 86 to 32. Among the files accepted now are nurllama's `model.nu` and `finetune.nu` clusters, lingbot-map, map-anything, whisper and the gpu package. One is newly refused under `--engine-rawwalk`: `compiler/tests/arm_join_verdict_drop.nu` hands out, past its arm, the raw pointer a `% Drop` value frees in its drop. It runs clean only because codegen leaks that value. The default build refuses the safe twin of that program by the same rule. The older `--engine-rawwalk` also accepted the twin where codegen does drop the value, which is a use after free under ASan; that is refused now. The default build is unchanged: its tree sweep is byte-identical, and so is its compile time.
+
+- **`--engine-rawwalk`: a null stored into a raw-pointer field hands over the pointer read out of it** (AGORA-1153). A raw pointer read out of a sealed struct's raw-pointer field is a view of the struct (AGORA-1151), so it ended where the struct was released, even after the struct stopped holding it: `T db → { : *u q . db buf = . db buf # *u 0 q }` was refused at the end of the arm. Now a constant stored into that field hands the pointer over on that path, and the struct's release no longer ends it. This holds only where the release reaches memory through that field alone: the struct's `% Drop` names no other path of it, its summary changes nothing else in it, and no other field owns anything. The struct must also sit in no payload a handle shares. Since the pointer was read, neither it (or a copy) nor the struct may have been handed to a call, a closure, a literal or another value's field: the engine does not see a raw free, so such code may already have freed the block. Any other change to the struct after the hand-over ends the pointer as before, since it may store the pointer back (directly, through a copy, through a callee). A store in one arm only is undone at the join. A value that is not a constant (a binding, a number made from the pointer's address, a call's result) hands nothing over. Case 4 of `compiler/tests/arm_join_verdict_drop.nu` moves to the hand-over form, which is right whether or not its payload's drop runs. Its old form, which kept the pointer in the field, was right only because codegen leaves that drop out, and `--engine-rawwalk` still refuses it. The default build is unchanged: its tree sweep is byte-identical.
+
+- **formal A2/A3: the model's sweep keeps what the runtime's counts keep** (AGORA-1158, step S0 of the shares-only sweep; `formal/A2/Semantics.lean`, `formal/A2/Sweep.lean`, `formal/A3/Touch.lean`). This breaks the model's collection semantics: it now frees every block the runtime frees. Before, the sweep rooted at every slot's value and followed handles and views into payloads, which the runtime does not count. Now:
+  - it roots at owned slots' values, and at the views borrowed slots hold (`Slot.Root`, `Mem.vals`);
+  - it follows shares only. A handle, or a view of any block but a `static` literal's, keeps nothing (`Refers`);
+  - `SReached` follows what a reached block's holders read (`Blk.rd`), as a `recover` frame keeps it.
+
+  The proof shows the invariant needs nothing more:
+  - every block it names is kept (`MInv.sweep`, `MInv.regrow`);
+  - a thread reads a payload only through a live binding, whose target the sweep keeps (`A3.href_seen`, `A3.view_seen`, `A3.arc_reached`, `A3.lkFrame_sreached`).
+
+  `StaticUniq` (`static_rd_unique`) replaces `HeapOK` where the sweep's lemmas need a literal's block told apart, because `regrow`'s store is not `HeapOK`.
+
+  Migration, in-repo only (every theorem statement of the safety proof is unchanged):
+  - `Val.leaf` no longer counts a handle;
+  - `Mem.sweepD_keeps` asks for an owned slot;
+  - `A3.RootInv.sweepD` takes the configuration's parts;
+  - `A3.rTouch_seen` takes the right-hand side's typing (`A3.RTyped`) in place of `SatLive`.
+
+  nurlc is unchanged.
+
+- **Program-internal definitions** (AGORA-1165, inside a program's own
+  module only). A looping `@__nurl_fn.F` that borrows a Vec or String is
+  emitted as `@__nurl_fn.F` plus its body `@__nurl_fn.F.ctl`. Both are
+  outside the supported source API: no NURL source can name them. In the
+  whole-module IR, `F.ctl` has default linkage, so another LLVM module
+  linked with it could name it, as it could any `@__nurl_fn.` symbol. A
+  library (a module with no `main`) and every export are unchanged, so no
+  source code or linked object changes.
+  - Migrated in the same change:
+    - nurl-cert's Phase D reader (`packages/nurl-cert/src/llvm_ir.nu`)
+      reads `F.ctl`'s parameters and `F`'s arguments back to the handle.
+      It accepts only the exact crossing lines nurlc writes, and leaves
+      any function with another shape `unsupported` (`formal/CLAIM.md`,
+      Phase D). The order it checks is the one within a parameter (its
+      `.vz`, `.vh` and `insertvalue` lines, in that order) and within a
+      call argument; the order across parameters is not checked: each
+      parameter's rebuild is read on its own, so rebuilds of several
+      parameters may interleave or come in another order than the
+      parameters' (nurlc writes them one after another, in parameter
+      order). For the loop-entry statement it checks the contents (each
+      rebuilt block, 24 bytes, in the order the rebuilds begin, at their
+      `.vz` lines), not where or how often it stands, and drops it after the rebuild. What the statement says
+      holds at every point of the body, whose blocks are borrowed for the
+      whole call.
+    - `tv_own_defs` (`tv_core.nu`) takes `F.ctl` as a definition of `F`,
+      checked and called with `F`'s summary, as it does a `simd` tier.
+    - The TV selftest (`tools/ncore/tv/selftest.sh`, part 0b, with
+      `tools/ncore/tv/vec_borrowed_in_a_loop_through_its_block.nu`)
+      validates the module as written and as its handle form, and checks
+      that selected corruptions of the crossing are refused (among them
+      the null map, its test and its argument, a body that keeps the zero
+      block, a block named before or past its rebuild or never rebuilt, a
+      loop-entry statement of another size, a block stated twice in one
+      bundle (a repeat of the exact statement after the rebuild is read),
+      a crossing under a name nurlc does not write, a block handed to its
+      body untraced, the body called under its quoted name or with a blank
+      before its arguments, and a large struct handed on without the
+      `byval` its wrapper's header gives it). The same fixture with the
+      struct parameter named `vc0` validates: its `%vc0.bv` is a
+      parameter, not a crossing's register.
+      `tools/ncore/tv/vec_block_beside_a_large_struct.nu` checks that a
+      function whose loop runs beside a by-memory struct parameter
+      validates split: its wrapper hands the body each parameter exactly
+      as its header writes it.
+      `tools/ncore/tv/vec_block_beside_a_sink.nu` checks that a body
+      called twice with a String the function takes over is refused: a
+      mismatch under the body's bare name; unsupported under its quoted
+      name, its quoted name with an escaped `.` (`\2E`), or with a blank
+      before its arguments. A release helper called under its quoted
+      name or with a blank leaves its function unsupported too.
+  - New gate: `compiler/tests/vec_ctl_param_ir.sh`, run by `build.sh`.
+    It has a looping case for five of the exclusions: a sink, one that
+    grows its Vec, a read-only `inout` Vec, a `--keep` function and a
+    closure each keep the handle with a loop in their body. The
+    `alwaysinline` and `simd` exclusions have no looping case there. Its
+    -O2 check counts header reads in every loop inside `blend`'s row
+    loop, not only the deepest. It is a heuristic: a loop's depth is read
+    from the order of the blocks and their back branches, and a header
+    read is a load from a block parameter or from an address made of one
+    by any chain of GEPs.
+
+- **`nurl_str_to_int` means one thing on every target** (AGORA-1170; `stdlib/core/string.nu`). It was libc's `atoll`, whose result ISO C leaves undefined for a value outside i64's range. In practice glibc, musl and the Windows CRT saturated, and the unikernel's nolibc wrapped. It ran on text off the network: a `Content-Length` and an HTTP status (`ext/http_pure.nu`), a cookie's `Max-Age` (`ext/cookies.nu`), a JSON number (`ext/json.nu`).
+  - It is NURL code now: white space skipped, an optional sign, then the decimal digits up to the first byte that is not one, and 0 when there are none.
+  - A value out of range saturates to the nearer end of i64, which is what glibc answered. Only the unikernel's answer changes: wrapping becomes saturating.
+  - Nothing to migrate: no in-repo caller relied on wrapping.
+
+- **The formal memory model can now describe a value that holds a view of its own buffer** (AGORA-1179, groundwork). Before, A2 required every owned tree to view none of its own buffers (`HeapOK.self`). That requirement now lives in the memory invariant, as `MInv.selfOwn`. A tree may view itself only while its binding is live and records that view as a `Kind.own` dependency, and never once the binding is armed for a destructor. Every rule that could free or move such a buffer asks that the root holds no such view (`OwnFree`). These rules are `vec_push`, a change or take through a borrow (`ThruOK`), a through-changing call's region roots (`CallThruOK`) and the moves from P1b. The checker model computes the same test (`ownFreeB` in `thruOKB`/`thruOKRB` and `pushBT`), so no annotation is added. A new typing rule records such a view, `StmtT.letks`. It types a literal of an owner and a fresh view of that owner's own buffer (`: t @ Two { a s }`). The literal owns the buffer and the view, and its entry records the view as `⟨t, .own⟩`. A field read of the view through the literal (`. t s`) is typed, safe and leak-free (`A2.SelfKeepWitness`). nurlc already accepts these programs, so no in-repo program changes behaviour.
+- **The formal model lets an `Arc`'s payload hold views of its own buffer** (AGORA-1179, groundwork). `MInv.blocks` used to require that no block's type holds a view. It now asks `Blk.ViewsOK`: no views, or, for an `arc` block whose type holds no closure and no destructor value, only views that read the payload itself or a static literal's text, as a slot's view may (`PaySelf`, `PayView`). The sweep keeps such a static block while the payload is kept (`PaySelf.sweep`). `Ty.ok (arc t)` asks the same of `t` (`Ty.PayViews`). `Ty.holdsView` and `Ty.hasFn` of `arc t` are now `false`: a share views nothing outside its block. Before this change, these values were already `false` on every well-formed type. The Send lemmas no longer ask the payload for no views (`WFv.refers_noView`, `noGuard_of_free`, `sendCheck_free`, `giveCheck_of`), since a view refers only to a static literal's block. No typing rule makes such a block yet, so no in-repo program changes behaviour.
+- **A call now lifts what a held-fresh owner holds precisely in the formal model** (AGORA-1179, groundwork). A call used to lift an owner's `held` with everything the arguments hold. An owner gets only what the arguments hold by name, as a held-fresh borrow does, when three things hold: its type holds views, its `heldFresh` bit is set, and no `letd` made it (`RSetup.heldA`, `HeldP`). Under these rules an owner gains what another value holds, so each clears the bit for a type that holds views: `vec_push`, a change through a borrow (`Entry.hold`), and a take through a borrow (`takeBV`, which now holds `[]` at the roots it goes through). `Entry.arm` clears the bit, and so does `Entry.arcTo` for a borrow it hits. `EntryWeaker.heldFresh` asks the same of such owners. The checker model computes the same (`entryWeaker2B`, `pushBT`). nurlc does not change, so no in-repo program changes behaviour.
+- **The self-viewing literal is held-fresh in the formal model** (AGORA-1179, groundwork). `StmtT.letks` now continues in `selfCtx`. Its literal sets the `heldFresh` bit when the moved owner's type holds no view (`keepEB`, `keepCtxB`). The literal's only view is then its own `⟨t, .own⟩`, and a call lifts it without what the arguments hold in memory (`RSetup.keepA`, `canon_keep_pwB`). This lets an `arc_new` of the literal keep only views of its own payload. The other keep rules leave the bit clear, as before. nurlc does not change, so no in-repo program changes behaviour.
+- **`arc_new` of a literal that views its own buffer is inside the formal model** (AGORA-1179). The new right-hand side rule `RhsT.arcNewS` moves an owner whose tree holds in memory only views of itself (`ArcSelf`: held-fresh, not a `letd` binding's) into a new `Arc` block; its payload views only itself or a static literal's text (`PaySelf`, `rhs_arcNewS`). `StmtT.letak` now takes the owner by `MoveOKs` (`MoveOK` without `OwnFree`) and `ArcPay` (the old `OwnFree` case or `ArcSelf`); `rhs_arcNewG` holds the run step both rules share, and `rhs_move_post` the part of a move without the destination's out-set. The probe `view_kept_beside_its_vec_in_a_literal_moved_into_an_arc_runs_clean` is typed, safe and leak-free (`A2.ArcSelfWitness`). Migration: a proof that builds `StmtT.letak` passes `hys.s` for its `MoveOK` and `⟨hfn, Or.inl ⟨hv, hown⟩⟩` for its no-view premises. No rule of nurlc changes.
+
+- **A type may not be named `r` and digits** (found in review of
+  AGORA-1182). `r24` is how nurlc names its own values in the code it
+  writes (`%r24`), and a struct or enum of that name was written `%r24`
+  too. The passes that rewrite that code by spelling (the late flag fold,
+  and now a versioned loop's copy) took the type for the value, and LLVM
+  rejected the module (`%r16 = alloca false`). Such a name is now
+  refused where it is declared, with the rename to make: `R24` or
+  `r24_t`. A module's type is judged by its own name however the module
+  is imported, so `r24` behind an import alias is refused too.
+  Migration: rename the type; no code in this repository used such a
+  name. A versioned loop is also not copied when one of its
+  labels is spelled like a type of the program's own. A loop over a generic `Vec` of the program's
+  own, whose instance is spelled `%Vec__T` like the library's, is not
+  copied either: the guard reads only the library Vec's control block.
+
+- **The certificate binds a call's fresh value where the code makes it (AGORA-1190).** For `: String k ( nurl_strdup v )`, nurlc's core IR goes through a temporary: `let T call …`, `let k use vT`, `drop T`. Codegen makes the value in `k`'s slot, and the temporary has no slot of its own. The A2 term that `C.Elab.elabIR` and `nurl-cert translate` derive used to bind the value at the temporary and then move it into `k`: `.letv T (.new el) (.letv k (.var T) S)`. The phase-D embedding then had nowhere to put it ("variable N is bound to a new value no slot of the graph makes"). Both translators now bind the value at `k`, as `.letv k (.new el) S`, when the temporary only passes it through, so the term follows the graph. This covers the fresh texts from `string_from`, `nurl_strdup`, `nurl_str_int` and `nurl_str_cat`/`3`/`4`, and `vec_new`. Elab (`Ctx.mv`, `mvOf`, `newS`) and tolean (`ft_mv`, `__new_s`) stay word-for-word equal: `tools/ncore/elab_parity.sh` matches 318/318, each also checked by `decide` in the kernel. `C/ElabWitness.lean`'s expected terms follow, and no theorem statement changed. On the phase-D certify corpus, the "no slot" refusals fall from about 30 to 10; the fused functions now stop at the embedding's statement reader (`SK.ofStmt`), the next AGORA-1130 item. `nurl-cert translate` runs no slower, and every verdict is unchanged.
+
+- **`tcp_read_into` (`stdlib/std/net.nu`) keeps no memory for a buffer
+  that had none while its read waits.** A read into a Vec with no
+  capacity reserves room, finds nothing to read, gives the room back,
+  and waits. It reserves again once the socket is readable. A server
+  that lets an idle connection's buffers go (nproxy does after 100 ms
+  quiet) now holds nothing for that connection's read while it waits,
+  where it held the reservation (4 KiB for a 4096-byte read) for as long
+  as the connection stayed idle. A buffer that already has capacity
+  keeps it, as before. The result of the read is unchanged.
+- **One TLS read waits at most the socket's timeout as a whole**
+  (`stdlib/std/tls.nu`), as a plain read does. The bound starts at the
+  read's first wait and spans every wait after it: for the first byte,
+  for the rest of a record that came in pieces, for the next record.
+  Before, each socket read restarted the timeout, so a peer that sent a
+  record a byte at a time, each inside the timeout, held the read for as
+  long as it kept them coming. A read that times out keeps the record's
+  bytes, and the next read (a retry) has its own timeout to finish it.
+  The clock is read only before a wait. This holds for a TLS connection
+  on a socket, in userspace or with kTLS. A kTLS receive never blocks
+  now, on a thread either: the kernel takes in an empty record inside
+  one blocking receive and waits again with the whole timeout, and a
+  control record (a KeyUpdate) is followed by another receive, so a
+  peer sending either held a read past its bound. A receive with nothing
+  to read waits for what is left of the bound. Test:
+  `tls_ktls_read_bound` (a KeyUpdate every 100 ms held a 300 ms read for
+  1.5 s, until the peer closed). A connection over a `TlsTransport`
+  keeps its transport's timeout for each `tt_read`, which takes no
+  timeout to be given what is left. Under an explicit read deadline,
+  every path is bounded by the deadline as a whole. A TLS read that stops on
+  time reports `NetTimeout` on every path: a timeout, this bound, a
+  deadline, kTLS, and a connection over a transport.
+- **Breaking: `TlsTransport` has a `tt_timeout_ms` method, and `tt_read`
+  returns -2 when its read timeout passed** (`stdlib/std/tls.nu`). The
+  first lets a read deadline give a transport its real timeout back
+  when cleared, as it does for a socket; the second tells a timeout from
+  a broken connection. Migration: an implementation adds
+  `@ tt_timeout_ms T self → i` and returns -2 for a timeout
+  (`NtTlsStream` in `stdlib/std/net.nu` does both).
+- **A TLS server handshake (`tcp_conn_complete_tls`, `tls_accept*`) is
+  bounded by the socket's timeout as a whole.** With a timeout set on
+  the socket before the handshake, the whole exchange has that long. A
+  client that never sends its hello, or sends it a byte at a time, then
+  gives up its socket. Before, the handshake had no deadline: with no
+  timeout each read waited indefinitely, and with one each read started
+  the time again. Without a timeout it is unbounded, as before.
+  Afterwards the connection has the socket's timeout again.
+
+### Performance
+
+- **`--emit-core` prints the declared summaries a reader can use, not the whole table.** Before this change every IR opened with all 124 `prim` lines of nurlc's `eng_prims` table. Now it prints one only for a function that the IR calls, or defines by name or by template. Those are the names tools/ncore looks a summary up by: a callee, or the template of a library function's instance such as `vec_at` for `vec_at__str`. A small program's IR now carries 13–30 `prim` lines instead of 124. The certificate's kernel check of the IR (formal `C.Elab`, which passes `prim` lines over) and every other reader no longer read the rest. ncore's parity over its whole corpus is unchanged (`run.py --all`: 39 listed, 0 new, 0 changed kind), and the nurl-cert end-to-end test passes. The IR's format version stays 3: the record is unchanged, and a reader that looked for a summary of a function the IR does not name never used it.
+  - Cost against c48b376, measured as for AGORA-1199 under Changed: that commit's nurlc, nurl-cert and certificate modules against this change's, mean of two alternating rounds over the 86-program certify corpus. Every claim's status is the same in all 86 programs. Totals are certify 91.1 s → 82.0 s (−10.0%) and verify 55.0 s → 50.4 s (−8.3%), with peak RSS 926.1 MB → 916.8 MB (−1.0%). With its 21 more embedded functions, the release now certifies and verifies faster than c48b376 and in less memory. Before this change it was +3.0% and +4.1%.
+
+- **nurlc: the engine reads the sink and consume answer lists in one pass** (AGORA-869). `__eng_answer_list` took each word off the front of the list by copying the rest, so reading the list was quadratic in its length: about 400 M instructions of a 7.6 G compile of `compiler/tests/pkg_install_e2e.nu`. It now reads with a cursor, as the walk reads the same lists, and copies each word once. The answers are unchanged.
+
+  Measured against main (2bd2ce3), in compile instructions:
+
+  | program | change |
+  |---|---|
+  | `pkg_install_e2e` | 7.57 G → 7.44 G (−1.7%) |
+  | `tls_pq_certificate` | 4.50 G → 4.43 G (−1.5%) |
+  | `net_socket` | 862 M → 847 M (−1.7%) |
+  | `clone_basic` | 248 M → 242 M (−2.4%) |
+
+- **stdlib: `raw_block`'s null check, in a smaller body.** The check now tests `malloc`'s pointer before the `RawBlock` is built, with no local for the size. That saves 0.4 M instructions on the compile of every program that imports `mem.nu`. A HashMap/Deque program's run is 0.5% fewer instructions. `bench/nbody.nu` is unchanged.
+
+- **nurlc: the engine's fixed cost per compile is cut** (AGORA-869).
+  - A declared summary (`eng_prims`, 129 of them) is read on the engine's first question about that function, not all of them up front. The first pass notes only which entry declares each name.
+  - The sequence memo comes zeroed from the allocator (`nurl_zalloc`) instead of being cleared with a `memset`.
+  - Together these save about 0.5 M instructions on every compile: a program that imports only `mem.nu` drops from 38.2 M to 37.7 M.
+
+
+  The release's compile time and peak memory as a whole are in the AGORA-1150 entry below.
+
+- **nurlc: a call no longer asks a callee per call for an answer the module already has** (AGORA-869). A function returning a raw string publishes, at each return, whether its result is the caller's own. A caller compiled before that function's body cannot know the answer and reads the published value after every call. Both ends now go through flag constants decided once the whole module is compiled. `@.__nurl_rosask.N` is false at a call of a body that answers "not owned" on every path (`__ret_unowned`). The read then folds away, as it already did for a caller compiled after the body. `@.__nurl_rosneed.N` is false for a function that no caller asks, so it stops publishing. A module without `main` keeps publishing everywhere, because callers it does not see may ask. The symbol-table getters (`nurl_sym_get`, `nurl_sym_get2`, `nurl_intern_n`: 27 M calls a self-compile) were the main case. No answer changes and the emitted program behaves the same.
+- **nurlc: a two-part symbol lookup reads each candidate's stored name length** (AGORA-869). `nurl_sym_get2`, `nurl_sym_len2`, `nurl_sym_int2` and `nurl_sym_has_word2` measured every candidate name with `strlen`. Every name is interned, and the interner stores its length in the four bytes before it (the empty string now has an entry of its own too), so the lookups now read that.
+- **runtime: `nurl_str_int` writes two digits at a time** (AGORA-869). It counts the digits against a table of powers of ten, then writes them straight into the result from a table of digit pairs. Before, it divided once per digit into a stack buffer and copied that out. nurlc calls it about 3.9 M times a self-compile to name registers and labels. The output is unchanged; it was checked against `snprintf("%lld")` on the edge values and on two million random ones.
+- **The three changes above take 2.3% off the self-compile.** A stage-2 build.sh binary compiling its own source, under callgrind, goes from 26.72 G to 26.10 G instructions. That is below main 3358873a's 26.22 G, though this source is 18.6% larger. Peak RSS is 183 MB against main 3358873a's 269 MB. The emitted IR is byte-identical before and after the runtime change.
+
+- **nurlc: the symbol table's hash reads short and split windows by whole loads** (AGORA-869). A key's window of fewer than 8 bytes, and one that crosses from a name into its suffix (`<fn>__arity` looked up as `fn` + `__arity`), was put together a byte at a time. It is now at most two overlapping loads of a fixed width from each string, each inside that string. The hash values are bit-identical, and so is the emitted IR. The self-compile takes 0.21 G fewer instructions (26.93 G → 26.72 G under callgrind).
+
+- **The default compile is 0.65% faster and uses 1.7 MB less peak memory**, from running mode B. Self-compile of main 245c213's `compiler/nurlc.nu`, callgrind Ir: 25.624 G with main's default, 25.457 G now. Peak RSS: 189,080–189,236 KB with main's default, 187,320–187,524 KB now, over five runs each. The emitted IR is byte-identical.
+
+- **nurlc compiles 0.5% faster by default, and 4.7% faster with the engine deciding alone (mode B), which now runs fewer instructions than the default.** Measured in instructions compiling the compiler itself. A loop over a summary's set finds the field once rather than once a member, and a call reads its callee's summary in place after its first read. An engine state is only as long as its highest variable with a value, so the copies made at every branch are short. Whether the engine can read a function no longer readies a whole walk of it. A raw function's list of pending borrow rows is read with a cursor; the copy-per-word walk was quadratic in it. Output is unchanged.
+- **Mode B's peak memory is 2.3 MB lower on the self-compile** (182.8 MB, against 185.2 MB before and 184.6 MB for the default mode), from the shorter states.
+
+- **The formal D layer's step and embedding checks elaborate faster** (AGORA-1127). `D.Tie.stepK_low` keeps only its recursive cases and is an induction; each other case is a lemma of its own (`D.Tie.letNew_lowK`, `D.Tie.mid_lowK`, `D.Tie.scopeEnd_lowK` and the like). `D.Tie.embB_sound` and `D.Tie.embBX_sound` no longer unfold the check for every pair of shapes, and the step lemmas read a body's variables and statement off their definitions instead of by `simp`. Measured in instructions against the tree before AGORA-1127: `formal/D/CallStep.lean` grows by about 8 % with blocks, exits, assignments and loops added, and `formal/D/Embed.lean` and `formal/D/ShadowEmb.lean` shrink by about 6 % each. No statement changes.
+
+- **nurllama: prefill ~6% faster** (AGORA-1140). The int8 GEMM's prefetched weight words are combined and shifted where the next tile is stored instead of right after they load, so no warp waits on global memory in the middle of the MMA phase. Q6_K GEMM time −11%, Q5_K −3%, bit-identical output. Q6_K also scales a k32 step's two k16 sums by the x scale once (−4% more). pp512 on Qwen3.8-27B UD-Q5_K_XL (RTX 4090) 2820 → 2960–3030 tok/s.
+
+- **nurllama: SwiGLU fused into the up projection's int8 GEMM** (AGORA-1140). The epilogue gates by the gate projection and quantises the down projection's x directly (a second set of int8 buffers), so the separate SwiGLU pass and the float up output are gone. Bit-identical; about −1 ms a 512-position chunk on Qwen3.8-27B. `NURLLAMA_GLU=0` turns it off.
+
+- **nurllama: IQ4_NL on the int8 prefill GEMM** (AGORA-1140). IQ4_NL weights (unsloth's UD quants mix a few in) no longer fall back to the f16 tensor-core GEMM: 1.1 → 0.42 ms a 512-position chunk on Qwen3.8-27B UD-Q5_K_XL, logits as close to the f16 reference as the other types.
+
+- **A field of a struct binding is read and written in place** (AGORA-1141). `. s f` on a local, a parameter with storage or an `inout` parameter now emits a `getelementptr` to the field and one load, where it loaded the whole struct and took the field out with `extractvalue`. `= . s f v` no longer loads the whole struct only to drop it. SROA split every such whole load into a load per field, and IPSCCP then tracked each one: on nurllama's `LlmImpl` (hundreds of fields, read hundreds of times in one function) that came to millions of instructions. A cold nurllama build now takes 70 s and 1.9 GB peak memory, against 102 s and 5.9 GB before (114 s and 11.5 GB once gemma4 added its fields). nurlc's own build runs the same number of instructions as before (within 0.01%) at the same peak memory. 33 of the 36 bench programs compile to byte-identical `.text`. The other three differ only in LLVM's inlining choices (http_server's `.text` +1%), and their run times and HTTP throughput are within noise. No source changes; the bootstrap snapshot is refreshed.
+
+- **A large struct passed by value goes through memory** (AGORA-1145).
+  nurlc wrote a struct argument as an LLVM first-class aggregate, `%T %v`,
+  so the optimiser rebuilt each one a field at a time and instruction
+  selection took it apart again. For nurllama's 300-field model state, one
+  loader function took 27 s of a 72 s link. A struct of 64 or more scalar
+  leaves is now passed `ptr byval(%T)`, as clang passes one. The callee still
+  gets its own copy, made at the call, so the value semantics do not change.
+  Only the program's own functions (`@__nurl_fn.<name>`) and the helpers
+  the module defines for itself (below), called directly, are rewritten. A struct holding an over-aligned vector (a `v256` field)
+  keeps its vector ABI. Everything that can be reached from outside the
+  module keeps the platform's aggregate ABI: calls to C (declared)
+  functions, exported (`&`, `--keep`) and `dllexport` functions, the memory
+  model's copy and drop helpers, any function whose address is taken, and
+  every function of a module without `main` (a library linked on its own).
+  A helper the module defines for itself (`linkonce_odr`, such as a struct's
+  clone) is rewritten under its own name, `NAME.bv`, so another module's
+  copy of it never meets the rewritten one at link time.
+  Measured on nurllama with `clang -O2`: 61.6 s / 3.14 GB → 50.8 s /
+  1.79 GB. nurlc's own front end pays about 37 MB of peak RSS while it writes
+  the rewritten module (202 → 239 MB on nurllama). The module it was made
+  from is released before the rewritten one is emitted. A program with no
+  large struct is unchanged, byte for byte.
+
+- **gguf 0.6.5: `gguf_tensor_at g idx`, one tensor's record.**
+  `gguf_dequant_range` and `gguf_dequant` read the tensor they decode
+  through `gguf_tensors`, which copies the whole tensor table, names and
+  all, on every call. nurllama gathers Qwen4's per-layer-embedding rows
+  one `gguf_dequant_range` at a time (16 a token), so a 2048-token
+  prefill copied the 1000-entry table 65536 times: half the prefill was
+  that host work. Both now read the one record. nurllama reads tensor
+  records through it wherever it looks up one (the token table's rows,
+  expert stacks, vision tensors, finetune). Qwen4-35B-A3B Q4_K_M on an
+  RTX 4090: prefill 800 → 2370 tok/s, decode 117 → 130 tok/s; the
+  output is unchanged.
+
+- **nurlc: a compile's peak memory is lower than before the engine decided** (AGORA-1150).
+  With the ownership engine deciding (AGORA-877), the stdlib-heavy compiles had peaked 2–3 MB higher. Six changes bring them under main's peak:
+  - **Smaller symbol-table buckets.** A symbol table starts with 256 buckets, not 4096. It is rehashed to four times as many once it holds twice as many entries as buckets, as before. Each table zeroed 16 KB it mostly never used, and a compile makes about 80 tables.
+  - **Four-byte intern slots.** The interned strings' index holds four bytes a slot, not eight. A slot is the chunk's place in a list of chunk addresses and the string's offset in that chunk. That index is the interner's largest part at a compile's peak, and every page of it is touched.
+  - **Walk state released before the module's end.** The address-origin graph and about 60 tables that only the walk reads are released before the engine runs over the module (`walk_release`). That end is where a compile holds the most, with the module's whole IR in the buffer. What it allocates now reuses that memory.
+  - **Bounded binding marks.** A binding's `__cv` mark in the symbol table names its builder by nesting level, not by the function's serial. The marks are now a few hundred numbers the whole compile shares; before, every binding made one more interned string that lived for the whole compile (about 12,000 in `pkg_install_e2e`).
+  - **Packed engine IR and provenance records.** The engine keeps each function's header words packed two to a slot, like its IR. The raw-provenance records are 4-byte words.
+  - **Exact vector growth.** A vector asked for more than twice its room gets exactly that, not the next doubling.
+
+  This release's compiler as a whole against 2bd2ce3:
+
+  | program | compile instructions | peak RSS |
+  |---|---|---|
+  | `mem.nu` only | −2.6% | 13.1 → 13.0 MB |
+  | a HashMap/Deque program | −1.4% | 13.1 → 13.1 MB |
+  | `clone_basic` | −3.3% | 13.1 → 13.1 MB |
+  | `container_destructor_reenters` | 0.0% | 13.1 → 13.1 MB |
+  | `net_socket` | −2.6% | 16.2 → 15.6 MB |
+  | `tls_pq_certificate` | −1.9% | 46.7 → 44.8 MB |
+  | `pkg_install_e2e` | −2.3% | 64.1 → 63.2 MB |
+  | the self-compile | 26.94 G → 26.12 G (−3.0%) | 186.7 → 176.6 MB |
+
+  The binary is about 400 KB larger, and more of it now runs, so file-backed pages add about 0.9 MB on every compile. The figures above include them.
+
+- **A loop over several Vecs that a function borrows reads their headers
+  once** (AGORA-1165). A `( Vec T )` or `String` handle is the struct
+  `{ i8* }` holding its control block, which is null in the empty states. A
+  loop reads a Vec's data pointer and length through the block, with null
+  mapped to a zero block. Nothing told LLVM that a parameter's block was
+  there. So a header read placed after a bounds check (a panic edge leaves
+  the loop, which makes the read "conditionally executed") stayed in the
+  loop: one reload per iteration and per Vec, for every Vec but the first.
+  Now, when the module is written and every ownership summary is final, a
+  program function (`@__nurl_fn.F`) with a loop (a `~` or an iteration
+  `~ x xs`) that borrows a Vec or String by value (neither takes it over, `sink`, nor keeps it, nor may
+  grow it: a push writes the header a loop would read) is written as two
+  definitions:
+  - `F.ctl`, its body, takes each such handle as the block itself,
+    `i8* nonnull dereferenceable(24) align 8`, maps the zero block back to
+    null at entry and rebuilds the handle, so the body is the one it always
+    was. Where each loop is entered it states the blocks dereferenceable
+    again (`llvm.assume` with a `dereferenceable` bundle per block): from
+    LLVM 21 on, a parameter's `dereferenceable` holds at entry only, for
+    any function that may free (one that can panic drains the recover
+    journal). So without that statement clang 23, the pinned toolchain,
+    left the second and third Vec's header reads in the loop. With it,
+    LICM lifts them out of every loop, and the vectoriser can widen the
+    loop;
+  - `F`, `alwaysinline` and what every call names, maps a null block to the
+    zero block and calls `F.ctl`. In the whole module it is `linkonce_odr`
+    as well, so no copy of it is left once it is inlined.
+
+  Call sites do not change, and a function with no loop keeps the handle,
+  where a pointer would buy nothing. `inout` handles, closures, exports
+  (`&`, `--keep`), `alwaysinline` functions, `simd` tiers, every
+  function of a module without `main`, and a program's own `String` or
+  `Vec` of the library's layout (its one pointer may point at anything)
+  are unchanged. Against main, in
+  instructions (cachegrind, clang 23.1.5):
+  - the plasma kernel (a frame buffer and two tables read in one loop):
+    −11.5% with the buffer borrowed, −16.0% with it `inout`;
+  - blake2b −0.11%, csv_table_pipeline −0.11%;
+  - sha512 +0.10%: LTO's argument promotion turns the one block that
+    `__sha512_transform` only reads into a load at each call, which costs
+    a reload and a register move in its caller's loop;
+  - every other bench within ±0.01%; geomean of the 31 benches whose work
+    is fixed −0.004%. pq, pq_compare, stdlib_hotpath and crypto_hotpath
+    size their runs by time, so their counts do not compare.
+- **Only the data pointer's read states that the block is there**
+  (AGORA-1165). Every read of a Vec's control block carried an
+  `llvm.assume` with a `dereferenceable` bundle (AGORA-857), and each
+  costs every later LLVM pass that asks what is known of a value. Only the
+  data pointer's read needs it (it is sunk past a bounds check); a length
+  is read ahead of the check it feeds, and a block a looping function
+  borrows is now dereferenceable as its parameter. With this change as a
+  whole, against main (clang 23.1.5):
+  - clang -O2 on the benches' IR: −0.37% in all (geomean −0.42%);
+  - on nurl-cert's IR: −0.13%, with this change's reader in it;
+  - nurlc compiling itself (the same input): +0.16% instructions. Its own
+    code is +0.025%; the rest is libc's `strcmp` on the same 35 million
+    calls, landing on other alignments. CPU time is within noise (+0.15%
+    over 25 interleaved runs, sd 4%);
+  - peak memory unchanged;
+  - nurl-cert's `.text` +0.78% (same source): each call into a split
+    function maps a null block to the zero block where the handle is not
+    known non-null.
+  - nurl-cert's Phase D reader copies each line once (its comment and
+    trailing attachments are taken off in one pass, `__ll_strip_line`,
+    into a buffer of exactly the line's size, which a block keeps), and
+    asks whether it is blank without another copy. `nurl-cert tv --sums`
+    on nurlc's own IR (4153 functions), against the reader before this
+    change's checks were added: 1.7% fewer instructions (callgrind), and
+    peak RSS 177.3 MB vs 185.0 MB (-4.2%). On nurl-cert's own IR: 5.7%
+    fewer instructions.
+
+- **A loop over a Vec whose index stays in range runs without per-access
+  bounds checks** (AGORA-1182). An innermost `~ < i n { … }` loop that
+  steps its counter by one and reads or writes `( vec_at v + i c )` or
+  `( vec_put_loc v + i c … )` gets a second copy. One guard block before
+  the loop compares the counter's start and the bound with the Vec's
+  length once. If they fit, the copy runs, and ahead of each access's own
+  check it states `index < length` for LLVM, which then removes that check
+  as redundant wherever it can prove the length unchanged. If they do
+  not fit (a Vec too short for the loop's range at entry, a bound past
+  the end, values near the edge of i64), the original loop runs with
+  every check intact, so an out-of-range index still panics with the
+  same message. A Vec that shrinks inside the loop does not stop the
+  copy, whose accesses keep their check against the current length. The code author
+  writes nothing new. On the 300-frame example runs, sand uses 28% fewer
+  instructions (frame time −14%), gameoflife 59% fewer (−33%) and
+  pixels_demo 10% fewer (−4%), with every frame hash-identical. The
+  guard's arithmetic is proved in `formal/D/RangeVersion.lean`.
+
+- **A `?` / `??` join whose arms each hand back a call's result answers as those calls' returns would** (AGORA-1191). `^ ? c ( string_from a ) ( string_from b )` used to answer per call (`retdyn`) because the arms' ownership bits were still registers when the join was compiled, although every arm owns. Each call then published its answer to thread-local storage and each caller read it back. nurl-cert refused such a function as "a result owned or lent per call": examples/distributed_map.nu's `chunk_text`, and the programs that reach it. A join each of whose live arms is a call's own answer, a literal it owns, or a nested join of such arms, and which lends nothing of the frame, now records its callees as `^ ( g … )` does. The module's end decides per call only where one callee lends and another owns. Over examples/, 68 fewer of the calls whose answer is per call (the `@.__nurl_retdyn` constants that are `true`): 1206 to 1138 across 28 programs, and none gained one. distributed_map went from 31 to 26. On the repro looped 2 M times (t1 and t4 of AGORA-1191), the program runs 2.1 % fewer instructions (1.712 G to 1.676 G). Compile time: −0.038 % instructions over 12 sampled examples, none slower (http_basic −0.087 %), and +0.066 % for nurlc compiling itself; peak RSS is unchanged (184 MB). The join's facts are kept in two globals, not in the symbol table, whose writes cost +0.2 % in a first cut.  A join whose callees mix a lend and an owned value is made per call at the module's end, and the core IR's `sum` line says so (`fwd_mixed` in compiler/tests/join_retdyn_ir.sh; AGORA-1205, below).
+
+### Fixed
+
+- **The ownership engine sees the copy a return makes of what a call lent.** `^ ( g t )` copies the call's result on the runs where `g` lent out of a value this frame owns, and the function then answers per call. The engine still read the result as a lend of the argument, so it accepted a caller that handed back a view of a value it released. Example: `first` → `field` → `view`, where `view` returns `json_str_data` of an owned copy and the caller reads freed memory.
+  - The core IR now records the copy as a call before the `ret`:
+    - `nurl_strdup` (or `__nurl_ret_copy_v` for a type that holds views, which keeps what the argument held) where every run copies.
+    - `__nurl_ret_copyif` where only some runs copy. Its summary is a new `mixed` result: a lend of the argument, owned by the caller on some calls.
+  - A call result that is the caller's own on some calls, handed back as it is, now makes the function's own summary mixed too, in the engine and in `tools/ncore`.
+- **A payload matched out of a call that answers per call is a second name of what the call lent.** `?? ( row h 0 ) { T p → ( vec_push p k ) }` over a `row` that now answers per call bound `p` as its own value with no link to the element it may lend, so a push into an element inside an `Arc`'s payload was accepted. The match keeps the call's alias, and `p` names the payload of each place the call may lend: a change through `p` is a change there.
+- **`tools/ncore` follows the fix above.** A payload matched out of a call that answers per call keeps the call's alias, as in nurlc. A safe library function's call is answered by its declared summary, so a callee that grows a `Vec` of slices through `slice_at ( vec_at … )` ends the caller's view. The hole sweep's `arc_payload_*` and `*vec_of_slices*` probes are refused.
+- **A `sink` parameter whose summary keeps a held view at its root lends the whole value it consumes.** `opt_unwrap_or` on an option of a slice was refused as a partial lend.
+- **Engine diagnostics in a library file selected by `$NURL_STDLIB`.** These printed only a bare `nurlc: cannot open 'stdlib/…'`: the engine read the source by the IR's `stdlib/…` name. It now reads the file that name stands for.
+
+- **nurlc: the module writer folds the first ownership flag written after a body** (`compiler/nurlc.nu` `__fold_scan_flags`; test `compiler/tests/flag_fold_ir.sh`). The writer reads the flags (`@.__nurl_<kind>.<n> = private constant i1 …`) back from the gaps between function bodies so that it can fold every `load` of one. A gap opens on the first byte of its first line, but the scan began looking for "\n@.__nurl_" one byte further on and skipped that line. So the flag written first after each body stayed a `load` in every function that read it. LLVM folded it later. Phase D's drop validator did not: it refused a sink parameter whose drop flag was that load ("a drop flag given a computed value"). That raised nurl-cert's phase D count of unsupported functions from 12 to 14 once the `dtor` flags came to be written first. The scan now starts on the gap's newline. `tools/ncore/tv/selftest.sh` 2k no longer finds a sink key's `select` in `forward_enum_payload.nu`'s module, because the select is folded now. So it puts the select back where the generator wrote it and checks the validator on that. Each module comes out 2–4 IR lines smaller; compile time and memory are unchanged.
+
+- **`__byte_encode` (ML-KEM) could expose bytes it never wrote after a recovered panic.** It took the `32·d` new bytes into `out`'s length before checking `d`. A `d` no FIPS 203 parameter set has then panicked, and a caller that recovered found those uninitialised bytes as elements of `out`. Now the panic path gives the length back first. The fast path is unchanged: 8,097,112 instructions on `mlkem_vectors` before and after. Test: `compiler/tests/mlkem_byte_encode_bad_d.nu`.
+
+- **Core IR: an operator on a field of another integer type computes as the binary does** (follow-up to AGORA-1152). `nurlc --emit-core=values` converts an operand to the type its operator computes at when the operand is of another integer type, but it did so only for whole variables. A field operand, at any depth (`. x a`, `. . w p a`), kept its own type, and `nurl-cert interp` and the Lean model read both operands at the first one's type. On an `i8` field holding -1 and a `u8` field holding 255, the binary compares two equal bytes unsigned, so `== . x a . x b` is true, `< . x a . x b` is false and `/ . x a . x b` is 1. The interpreter answered false, true and 0, and `>> . x a # u8 4` gave 255 where the binary gives 15. The IR now converts a field operand as it converts a whole variable, taking the field's type from its struct as the `ty` line lists it. An operand that already has the operator's type is left as it is. Normal compilation is unchanged. `compiler/tests/field_mixed_signedness_binop.nu` pins the binary's answers, and `tools/ncore/interp.sh` and `nurl-cert_test.sh` check that the interpreter gives the same.
+- **Core IR: a bitwise `&` or `|` computes at its result's type** (follow-up to AGORA-1152). The values IR stated the result of `| a b` on an `i64` and a `u64` as `u64`, the operands' signedness joined, as codegen types it, but left both operands `i64`. The operator now computes at that type, and an operand of the other signedness is converted to it, as for every other binary operator. The bits are the same: no program's result changes. Over compiler/tests/, examples/ and the certify programs, no binary operator of the values IR now has number operands of two types, or a stated type other than theirs (but a comparison's `i1`). `nurl-cert interp` and `fmodel` (0.6.2) refuse an IR where one has, naming it, so a slip of this kind fails instead of computing another answer than the binary.
+
+- **nurllama: Qwen4's reasoning comes back as reasoning, not as the answer.**
+  Qwen4's chat template was taken for plain ChatML, so the model was never
+  told its reasoning effort and its generation prompt did not open the
+  `<think>` block the model reasons in. The model then reasoned without an
+  opening tag, and the web chat and both APIs returned the reasoning and
+  the answer as one text. Qwen4 now has a dialect of its own, rendered as
+  its template renders it:
+  - the opening system turn `Reasoning effort is set to E.`, where E comes
+    from `reasoning_effort` (xhigh, high, low, off; OpenAI's `none` is off,
+    `minimal` is low, anything else is high) or from `enable_thinking`
+    (false is off), and is high by default;
+  - assistant turns written as `<think>reasoning</think>answer`;
+  - tools, calls and tool results in the template's own layout and `tool`
+    turns;
+  - a generation prompt that opens `<think>`, or `<think></think>` when the
+    effort is off.
+
+  The web chat's thinking switch turns the effort off or sets it to high.
+  `tests/qwen4_chat_test.sh` renders 13 conversations byte-identical to HF
+  transformers' `apply_chat_template` with Qwen4's own template.
+
+  Qwen4's `<think>`, `</think>`, `<tool_call>` and `</tool_call>` are control
+  tokens, and control tokens decoded to nothing. So the reply's `</think>`
+  never reached the reasoning split, and its function calls never reached
+  the call parser. These four tags now decode as their text, as llama.cpp's
+  server keeps them as preserved tokens, and each still encodes as one
+  token. With the fix, Qwen4-35B-A3B returns its reasoning in
+  `reasoning_content`, its answer in `content` and its calls in
+  `tool_calls`.
+
+- **stdlib: `raw_block` / `raw_block_zero` never hand out a null block** (`stdlib/core/mem.nu`). When `malloc` or `calloc` answered NULL (out of memory), the `RawBlock` kept the null pointer together with the size it was asked for. A user that checks an offset against that size and then dereferences the pointer read or wrote address `off`. `cell_write_u8 c 4096 1` on a failed `cell_new` wrote to address 0x1000. The other users are `Set`, `HashMap`, `BTree`, `Deque`, `Arena`, `sort`'s scratch, and the blocks of `thread` / `rwlock`. A null result now aborts with the runtime's out-of-memory report (new `nurl_oom`: the same report and abort as `nurl_alloc`'s). The check follows libc's own call, so the optimiser still treats the result as fresh memory: `bench/nbody.nu` is unchanged (290.9 M instructions, same output). `cell_is_null` is now true only for a cell with no bytes. New test `oom_raw_block`. The sanitizer runner runs `oom_*` tests with `allocator_may_return_null=1`, so ASan's malloc answers NULL as libc's does instead of stopping the program itself.
+
+- **nurlc no longer leaks one string per library file it names in the core IR.** `bck_core_file_name` started from `__lex_normalize`'s raw buffer and lost it when it gave a library file its `stdlib/...` name. That happened once per library file, in every compile now that every compile builds the core IR (mode B). LeakSanitizer reported 1858 bytes in 81 blocks for `tools/fuzz/parse_harness.nu`. The name is now an owned string (`__text_norm`), freed like any other when it is replaced. No new `unsafe` and no new hand-written free.
+- **An aborting corpus test gives the same record on every host.** `run_tests.sh` keeps `timeout`'s own stderr out of a test's output. The program's stderr still joins its stdout, through `/bin/sh -c 'exec "$0" 2>&1'`, which keeps argv[0]. A container whose core_pattern is a pipe dumps core whatever `ulimit -c` says, and there `timeout` added "the monitored command dumped core" after a test that aborts. `run_tests.ps1` records Windows' abort status (0xC0000409) as `EXIT 134`, as a POSIX host reports SIGABRT. Only `oom_raw_block` aborts by design.
+- **`nurl_oom` has its capability row.** `raw_block` (stdlib/core/mem.nu) reports an out-of-memory malloc through `nurl_oom`, which writes to standard error and aborts. `stdlib/caps.tsv` now classes it `panic`. Without the row, a certificate that reaches it named the `ffi.unknown` door, and `tools/check_caps_table.sh` failed.
+
+- **A closure that runs a closure its capture holds runs it where it runs** (AGORA-869). A function that made a closure running the closure its struct parameter held (`: qq . s q ( qq )`) said nothing of it in its summary. A caller that handed it a closure giving a `: ~` Vec a new value, while it held a slice of that Vec, had the slice read after the buffer was released, and the default build accepted it (a use after free; `--walk-decides` refused it). The engine now runs what a closure's capture holds where the closure runs, or says in the function's summary that it runs a parameter's closures. Probe `closure_in_a_struct_parameter_run_by_a_closure_replaces_a_viewed_vec`.
+- **A closure that runs a closure read out of an `Arc`'s payload is accepted** (AGORA-869). Inside a closure body, running a closure nothing there knows ends the views of every capture, as before. The body's summary no longer claims it grows and clears every capture, only one taken by pointer or handed to the run. Running the closure that runs it no longer counts as a change to the `Arc`'s payload it captured. Probe `closure_runs_a_closure_read_from_an_arc_payloads_element_runs_clean`; packages/anomaly's MCP completions and packages/agora's service take this shape.
+
+- **A copy keeps its views into a shared payload** (AGORA-869). A struct holding an `Arc` whose payload views its own `Vec` (a tokenizer's arena and index, a mapped file and its bytes), copied into a literal (`@ ?Set { T . m st }`), shares that payload with its source. The default build kept the copy's views rooted at the source and refused the copy once the source's local ended. Those views are now the copy's. A copy's views of its source's own buffers outside a shared payload still end with the source, and replacing an `Rc` payload through the other handle (`rc_set`) still ends the copy's views. Probe `view_into_an_arc_payload_kept_by_a_copy_of_its_holder_runs_clean` and a guard.
+- **A call's result that views its own `Arc` payload can be pushed into a `Vec`** (AGORA-869). `( vec_push [H] v ( make ) )`, where `make` hands back a struct whose `Arc` payload views its own fields, was refused: "what another thread may receive holds a view". A binding stored whole already took its views of its own heap blocks along; a call's result stored whole now does too. A payload that views a local is still refused. Probe `self_viewing_arc_holder_made_by_a_call_pushed_into_a_vec_runs_clean` and a guard.
+- **A struct that views its own buffer can be pushed into a `Vec` and popped back out** (AGORA-869). `?? ( vec_pop [S] vs ) { T x → … }`, where the popped struct views its own `buf`, was refused at the pop: "the value of the call to 'vec_pop' holds a view of field 'buf' of an element of 'vs' … ended". The pop's own result kept its views at the element the pop took out. They now move to the result, as the views stored in the container already did. Growing the popped value's buffer and then reading its view is still refused, now at the line that grows it. Probe `self_viewing_struct_pushed_popped_read_runs_clean` (now accepted) and two guards (`self_viewing_struct_pushed_popped_grown_then_read`, `struct_viewing_another_element_popped_read_after_the_vec_was_cleared`).
+
+- **A binding a call may lend can be handed to a `sink`** (AGORA-869). `: String x ( maybe o k )`, where `maybe` hands back its argument on some runs and a fresh value on others, handed to a `sink` (`: i r ( eat x )`, `( vec_free [i] c )`, `( string_free s )`) was refused: "'x' may be a borrow (the call it is bound to lends on some runs), handed to 'eat' as if it owned the value". The binding carries a bit that says whether the call lent. On the runs it lent, the `sink` is handed a copy and releases that; the owner keeps and releases its own value. This already ran clean, and the walk accepted it when the call's result was handed back at once (`^ ( eat x )`). A value with no copy (a type with a `drop`) is still refused, and so is a binding of a call that lends on every run (`borrow_ret_alias_forward`): that copy is the author's to take. The same holds for releasing what a function hands back of its `in` option parameter's payload per call (`: String s ( f o ) ( string_free s )`, the h408 probes): the option keeps its payload. The refusal was added earlier in this release (AGORA-1118) and is withdrawn. `borrow_ret_alias` is now a run test.
+- **A join of a call's lend and a local can be handed back** (AGORA-869). `? c ( id x ) l`, where `id` lends the parameter `x` and `l` is a local, was refused as the function's last value or after `^`: "the returned value views a value that is released before it leaves". A join with a call's lend on one arm moved no owner out at the return. It now moves the owners the join names itself, as it does when no arm is a call: `l` goes to the caller. An owner reached only through the call (`? c ( id l ) m`) or one the call may also lend out of (`? c ( id l ) l`) is still released and still refused. Probes `fall_off_join_of_a_lending_call_and_a_local_runs_clean`, `fall_off_join_of_a_local_and_a_lending_call_runs_clean` and two guards.
+
+- **A view copied out of a self-viewing field outlived its holder's move** (AGORA-869). A struct whose slice field views its own Vec field (`= . h s ( slice_from_vec . h v )`, or a returned literal `@ Pair { s a }` of a Vec and a slice of it) could have that slice copied out (`: s . h s`, a getter), the struct handed to a `sink` callee that releases it, and the copy read: the default build accepted it and the read saw freed memory. The ownership engine let the moved value take its views of its own parts along by taking those loans off the ended set, and the copies held the same loans. The value that goes on now holds loans of its own, made at the move, and every other view of it ends there. `--walk-decides` refused the shape already.
+- **A `sink` parameter named in a literal a callee only borrows stays the function's** (AGORA-869). `( peek @ Holder { a 1 } )` followed by a use of `a` was refused in the default build ("'a' is used after it was moved … into field 1 of the literal"), though codegen moves the parameter into the literal only where the literal is taken, as it does an owned local, and `--walk-decides` accepted it. The engine now reads a `sink` parameter there as it reads a local.
+
+- **`--engine-rawwalk`: the ownership engine's stale-pointer findings in `unsafe` functions, and two summaries it derived from raw bodies** (AGORA-869). These affect only that flag, which is off by default; an ordinary compile is unchanged (the self-compile's LLVM is byte-identical).
+  - A raw function's findings were filtered down to ended views and released values by a comparison that missed the advice bit every ended-view finding carries since AGORA-1118, so the engine reported no stale pointer at all. A pointer read after a helper defined below it grew its Vec (`diag_stale_borrow_forward`) is reported again.
+  - An `in` parameter stored bitwise through a raw pointer (`= . data pos x`) is taken over by the function, whether or not its type has a copy: codegen stores it as it is, and the caller hands it over. A parameter that had a copy was read as copied into the slot, so a value handed to `rc_replace` and read after the Rc released it was accepted (a use after free).
+  - A value read through a pointer made of another pointer's field (`raw_block_ptr . sc buf`, `sc` from `box_ptr . d ctl`) holds what the binding the first pointer was made from holds. It held nothing.
+  - The library's functions are known by the name the core IR gives their file (`stdlib/…`). The engine opened that name as a path, which reaches the library only from its own root: from a package's root every library function read as the program's, and its raw body got the program's findings. A write guard's handle (`wguard_get`) read as ended at the first push through it, so nurldb's `wal.nu` and the package files that import it were refused. `compiler/tests/lib_root.sh` compiles that case from a package's root.
+  - A change made inside a Locked that lies in an Arc's payload reached through another Arc (`d.a[*].tm.a[*].locks`, nurldb's lock table) is kept in a caller's summary down to the Locked, past the depth a summary's paths are cut at otherwise: cut above it, it read as a change in place to the inner Arc's payload, which nothing orders, and every caller of `lock_acquire` through a `Db` was refused. The path goes one step into the first ordering value inside the last shared payload on it, no deeper than twice the usual depth.
+
+- **A view a value holds of itself is ended when the field it was stored into changes** (AGORA-869). A struct whose slice field views its own `Vec` field, stored into another struct's field by `=` (`= . w p q`), kept its view rooted at `q`. Growing `. . w p v` or giving `. w p` a new value then ended nothing, and reading the view (or a copy of it) afterwards was accepted by the default build: a use after free. The view now lives at the field, so those reads are refused, and a store of such a value into an `inout` parameter's field is accepted, its views going with it. Probes `self_viewing_struct_moved_into_a_field_read_after_the_fields_vec_grew` and three kin.
+
+- **A literal that views its own Vec, or a local, handed through a `sink` callee, then grown and read** (AGORA-869). `: H2 g ( idh @ H2 { s a } )`, where `s` is a slice of the Vec `a` and `idh` hands its `sink` parameter back, was accepted by the default build. The Vec was then grown through `g` and `. g s` read, which reads freed memory. The same held for a literal viewing a local (`( idh @ H2 { ( slice_from_vec [i] a ) … } )`, `a` grown after). The ownership engine let the views the argument held of its own parts, and of what it named, outlive the move into the call untracked. Now they go on only where the callee hands the value back whole, and end at the call everywhere else. A use after that is refused. Probes `self_viewing_literal_handed_through_a_sink_and_grown_after`, `literal_viewing_a_local_handed_through_a_sink_local_grown_after`.
+
+- **A view that had ended came back when its Vec was moved** (AGORA-869). A slice of a Vec, the Vec grown with `vec_push` (which may move its buffer) or given a new value, then the Vec moved into a struct literal, stored into a field or pushed into a container, then the slice read: the default build accepted it, a use after free. The ownership engine handed every view of the moved Vec to its new place, also views that had already ended. Now only a view still alive at the move goes with the Vec. A use of an ended one is refused, as `--walk-decides` refused it. Probes `view_of_a_vec_ended_by_a_push_then_the_vec_moved_into_a_literal`, `view_of_a_vec_ended_by_a_push_then_the_vec_stored_into_a_field`, `view_of_a_vec_ended_by_a_push_then_the_vec_pushed_into_a_container`, `view_of_an_old_vec_given_a_new_value_then_moved_into_a_literal`.
+
+- **The ownership engine (mode B, `--engine-answers --walk-raw-only`) accepts a `: ~` cursor re-pointed at a view of an inner block's local and used only inside that block, and reports a destructor's read of an ended view where the borrow walk does** (AGORA-877). `= p ( string_data x )` inside a block, `p` a `: ~` cursor of an outer block, was refused at the `=` with advice about handing values back. Now only a use of `p` after `x` ended is refused, at that use, as the default build does (probes `cursor_repointed_at_an_inner_blocks_local_used_there_runs_clean`, `cursor_repointed_at_an_inner_blocks_local_read_after_it`). A view a value with a `% Drop` holds, whose source is grown or released first, is now reported at the line that ends the source, with §2.14's advice, not at the drop, which is often a block's closing line. The default build's verdicts and output are unchanged.
+- **The ownership engine (mode B) refuses a caller's use of an argument the callee stored, through a `: ~` cursor of the parameter, into an `inout` parameter's field** (AGORA-877, agora #824). `@ put inout H dst ( Vec i ) v → v { : ~ ( Vec i ) cur v  = . dst items cur }` stores the caller's Vec itself, so `put` takes `v` over, as it does for `= . dst items v`, and the caller's `( vec_push [i] t 2 )` after `( put h t )` is a use after a move. Mode B accepted it, and the program freed the buffer twice. The default build already refused it.
+- **The ownership engine (mode B) ends a view of a field given through a `: ~` struct cursor where the cursor is given a new value** (AGORA-877). `: ~ H cur root  = . cur name ( string_from … )  : s v ( string_data . cur name )  = cur @ H { … }` released the new name with the cursor's copy, and mode B accepted a later read of `v`, which read freed memory. It is now refused at that read, as the default build refuses it.
+- **Mode B (`--engine-answers --walk-raw-only`) no longer leaks a value a call lends back whole inside its result, or an option literal's slice a call hands back fresh or lent** (AGORA-877). `@ hold Conn p → H { ^ @ H { p 0 } }` returned from `^ ( hold c )`: the engine answered that `hold` keeps `p`, so `c`'s drop flag was cleared before the call, and the result, the local handed over after it (AGORA-995), was then marked not owned. The `Conn` was never dropped. The engine now reads a parameter the result lends whole as a lend handed back. In `^ @ ?[i { T ( pick a fresh ) } }` codegen copies the slice on the runs `pick` lent. The engine saw `pick`'s value there, so it took the function's result for a lend of `a`, and callers never released it. The copy is now in the core IR both checkers read. Five probes that leaked under mode B run clean. The default build is unchanged.
+- **Mode B accepts a `: ~` closure binding given a closure field of an inner block's local and called only inside that block** (AGORA-877). `: ~ ( @ i ) f …  { : Holder h …  = f . h cb  ( f ) }` was refused at the `=`, with advice to take `h.cb` as a parameter. nurlc does not copy the closure there: `f` borrows h's closure. Only a call through `f` after `h` ends is refused now, at that call, as the default build does.
+
+- **The ownership engine no longer refuses programs the default build accepts on the seven shapes below.** This is the tree-wide check for AGORA-877, which makes the engine decide alone (`nurlc --engine-answers --walk-raw-only`, mode B). Every first-party `.nu` file was compiled in both modes. Of the 148 files mode B refused, 144 are now accepted, among them all of `packages/onnx`'s `runtime.nu` family and `packages/nurllama`. All seven shapes are memory-safe, and the default build and its output are unchanged.
+  - A view stored into a part of a value that no other thread can take out, beside a handle two threads share elsewhere in the value (`. c fs`, a Vec of slices next to a Vec of shared buffers). This is no longer treated as handing the view to another thread.
+  - A number written into a field of a Vec's element, through a copy of the element. This is no longer read as a new value for the whole Vec field, which ended the caller's copy.
+  - A binding that owns its value on some paths and borrows a parameter on others, named in a struct literal that is stored or pushed (`( vec_push … @ RT { b n } )`). The literal is given a copy where the binding borrowed, and the engine now knows it holds no borrow.
+  - `( mv m . m xd )`, with `m` passed `inout` and a field of it beside, where `mv` changes nothing in or above `. m xd` (it writes only numbers into other fields). Also a field handed to a parameter the callee keeps, which is given a copy. A callee that may replace `. m xd`, or all of `m`, is refused that call, as before. docs/MEMORY.md §2.4 now says so.
+  - `^ @ KK { @ K { p 0 } 1 }`: a literal nested in a returned one that names an `in` parameter with no copy, and holds no value of its own beside it, lends the parameter on, as the reference checker already said. One that holds a fresh value beside it is still refused.
+  - A copy of an element handed to a safe function that writes it back into its slot on every way out (through `vec_put_back`), beside the Vec it came from. In mode B the engine also answers codegen as the default build does for such a parameter: written back, not taken over.
+  - A closure's capture given, by `=`, a second name of a join over a local option holding a nested `None` and another that owns its value (`= cap e2`). Codegen gives the capture a value of its own; the engine now knows this for a type with no copy too.
+
+- **The ownership engine refuses programs it accepted, and its errors point where the walk's do** (AGORA-1118, part of AGORA-877). This matters once the engine decides alone (`nurlc --engine-answers --walk-raw-only`, mode B). In the default mode the walk already refused them, and nothing a program sees changes.
+  - A `?` nested in an arm of another, `: ( Vec i ) b ? c ? d a ( mk ) ( mk )`, selects the owner `a` on some paths. Freeing `b` and then `a` freed one buffer twice, which ASan reports, and mode B accepted it. A join's temporary given an inner join's temporary whole now selects what the inner one selects, as a binding of one already did. Hole probes `nested_select_frees_the_owner_it_selects_twice` and its control.
+  - An owned raw string binding handed to a parameter that codegen takes over (a `sink` such as `string_adopt`, or one the callee hands on to one) moves. Reading the binding afterwards is a use after a move (`borrow_owned_string_retained`).
+  - A view stored into the caller's storage, a field an `inout` parameter goes back without, and a view of a `sink` parameter handed back are reported at the statement that stores, takes or returns it. They were reported at the function's first line. A closure that leaves a capture or its `inout` parameter holding a view now names both and is reported at the closure. The closure's own line in `--emit-core` is the literal's line; it was the line after.
+  - Three programs the walk refuses and the engine accepts are left accepted. Each is memory-safe, and the walk's refusal was conservative. A closure stored into a struct is given its own deep copy of each capture when it is stored (`nurl_closure_adopt`), so releasing the captured value afterwards is fine (`borrow_closure_stored_capture_freed`). The other two are `diag_closure_read_from_vec_borrows_it` and `diag_lit_lent_kept`. Their goldens change when mode B becomes the default (AGORA-877).
+
+- **`nurl-cert tv`: a store whose address tv cannot follow may be into any slot** (AGORA-1141, nurl-cert 0.6.1, github#2627). tv followed a store's address back through at most 32 `getelementptr` / `bitcast` steps, and counted an address it could not follow (past those steps, or through a `phi` or `select`) as into no slot. So an owning store through such an address validated as a hand-off. The chain is now followed as far as the function's definitions reach, and an untraceable store makes the slot not outside the frame. Two new selftest tamper cases are refused. The validated counts are unchanged.
+
+- **`nurl-cert tv` reads a binding of a call that lends its argument back whole as a view** (AGORA-1126). Such a callee is `@ fwd String x → String { ^ x }`, tolean.nu's `__lends_whole`. tv took the bound result for a fresh block of the caller's own. It therefore refused the caller that binds it with no drop flag, which is what nurlc emits: `string_lent_back_by_a_forwarder`'s `main` was `unsupported`. Worse, it validated a caller that released both the owner and the view, a double free. The result is now the lent argument's slot, a view with no drop flag on any path (formal/D `XInv.end_flag_down`). Releasing it is a mismatch, and storing it into a slot that releases is refused. A lending callee that hands back anything but the block its summary says it lends (a clone, or a constant) is refused. A view read after a branch is the same view on every path. A borrowed slot that two paths give views of different blocks holds a view of either. A read of it reads both, and a return of it must lend both, where before tv kept the identity of whichever path it met first.
+- **`nurl-cert tv` reads a result lent back from either of several arguments as a read of each of them** (AGORA-1126). Such a callee is `@ pick String a String b i k → String`. Before, tv tracked no block for the result, so a read of it passed even after both `a` and `b` were released, a use after free that tv validated. This was so on main too. A read of the result now reads every argument it may be a view of, and is refused once any of them may be gone. A binding of such a result with no drop flag, which is what nurlc emits, is a view of every argument it may be of and validates (`string_lent_back_by_a_forwarder`'s `main`, so Phase D's unsupported count is back to 12). A release of any of them before a read through it is refused, also through a second forwarder (`fwd q`), whose result is a view of each of them too. A loop that gives such a slot a view of one block is refused, not reported as a mismatch. A read of such a view through a `__nurl_cloneif` that does not clone, or through a `select` whose choice is known, reads each block too, and storing a load of it into a slot that releases is refused.
+
+- **nurl-cert: two certify runs no longer build formal/ at once** (AGORA-1127). Before Lean reads a bundle's imports, certify and verify run `lake build` of them in formal/, and Lake does not build one workspace from two processes at once. Two runs that found the same module not built (one an earlier build had not made, as `D.EmbCert` in a CI cache from before it) both built it, and one's build could fail on the other's files half-written: that run checked its Drops.lean's imports as not its sources', checked the rest again without Drops.lean, and so gave its functions `unsupported` (the certify CI job counted 14 unsupported own functions over the certify corpus where main counts 12; certifying six programs that embed at once with D.EmbCert's build removed lost one Drops.lean in 3 of 9 rounds). A run now holds `formal/.lake/nurl-cert-build.lock` (`pfile_try_hold`) through its `lake build`, waiting for it, so a later run finds the module made (0 of 6 rounds). Lake holds it too (`pfile_keep_in_children`): a run killed while lake builds leaves it with lake, and the next run starts no lake until that one has ended. On POSIX the hold is flock(2) on the open file. On Windows, where a LockFileEx lock goes with the process that took it, it is the lock file opened sharing nothing, whose handle lake inherits; lake also runs tied to the run there (`process_run_tied`: a job object killed when the run ends), so a killed run's build stops rather than goes on alone. `tools/tests/test_windows_process.py` kills the first of two such runners (the probe standing in for lake) while its build runs: the second build starts only once the first is gone, and with a hold lake does not inherit (the control) it starts beside it. A lock file the run may only read is held as it is. A run that cannot have the lock builds nothing: lake runs with `--no-build`, so a build that is the tree's is checked as before, and a stale one fails closed with the reason (`cannot lock formal/.lake/nurl-cert-build.lock … without it nothing is built`). Before, a run whose lock file could not be made ran lake unlocked, taking that for a workspace lake cannot write either; but a `.lake/` that takes no new file may still let lake write `.lake/build/`, and two runs there built at once. nurl-cert_test.sh certifies against such a formal/ with D.EmbCert's build removed: the module is not built, and the run checks the rest without Drops.lean. The kernel lets go of the lock when its last holder ends, killed or not. certify.yml and certify-coverage.yml also build `D.EmbCert` with the checker's other modules.
+
+- **nurl-cert: Drops.lean's slot maps name A2's variables as Program.lean numbers them** (AGORA-1127). `dropMaps` gives each LLVM slot of a checked graph the A2 variable it stands for (`D.SlotMap`). It took the slot's core-IR variable id for that variable. The translation numbers a function's variables differently: a parameter keeps its id, the result is variable `np`, any other variable is its id + 1, and a closure's code is numbered afresh. So the maps named the term's temporaries. In a `main` that binds `w` and `u`, A2 variables 2 and 6, the map gave 1 and 5. The map's count was the core IR's (6), not the term's `nvars` (12), so the numbers it gave slots tied to no variable (6, 7, 8) were the term's own variables. `drops_lowered` stayed true, because it holds for any injective map, but the map did not name what Drops.lean says it names. The extractor now numbers each function as the translation does (tolean.nu's `tolean_num`: the module the translation makes of the core IR and its `__fn_sig_init`, without building the term), with the term's own `nvars` read off Program.lean. Each map counts the term's `nvars`, and a slot tied to no variable gets a number past it. An assumed function's stub has no variables (`nvars := 0`), so each of its slots gets a number of its own. A function with a cursor that may be given a value of its own (tolean.nu's split, asked of every `assign` of the body: one core variable, two A2 variables) has no one numbering, so it gets no map. A bundle with a graph that has no map states `drops_safe` but no `drops_lowered`, and no `dropMaps` unless another graph embeds: then `dropMaps` is written, with an empty map (no slot) for that graph, which no record reads. `verify` makes the maps from the bundle's Program.core and Program.lean without translating again, so a Program.lean swapped for a term with other variable counts, its hash updated, now fails a plain verify at Drops.lean. Certify verdicts and claims are unchanged over the certify corpus, examples/, packages/, compiler/tests/ and the hole sweep. packages/nurl-cert/tests/slot_map_*.nu check the maps against Program.lean's numbering, a stub's map, and a split's lack of one.
+
+- **tv_embed: a scope node's slot sets were owned twice.** In `__te_emb`, a scope whose body cannot end normally passed `. rb k1` and `. rb k2` by value into `__te_node`, which stores them, and then returned the same vectors in its `TeR`. The ownership checker on this branch rejects this as a use after a move. It now passes copies (`__te_copy`), as the neighbouring cases already do.
+
+- **tokenizer 0.6.3: the qwen2, llama3 and qwen35 pre-split takes a multibyte lead character with the letters after it** (AGORA-1144). Their regex lets a run of letters open with one character that is no letter, digit or newline. The split looked for the letters one byte after that character's start, so a CJK comma, French quotes or a combining accent became a pre-token of its own, and the text got different ids. On LLaDA2.1-mini's vocabulary, `你好，世界！今天天气真好。` gave 8 ids where Hugging Face's tokenizers gives 6. This affects bailingmoe2, qwen2, qwen3, Qwen3.5/3.8, llama3 and GLM models. The new `packages/tokenizer/tests/presplit_test.sh` checks the three splits against the regexes themselves, with no download. Before the fix 19 of its 30 splits matched; now all 30 do. nurllama's `tests/bailing_tok_test.sh` passes again.
+
+- **nurllama 0.36.0: the web chat page runs its script again** (0.35.0
+  broke it). A `\n` inside the page's NURL string became a raw line break in a
+  JavaScript string literal, so the page stopped at "connecting…" with
+  no model menu. `tests/webui_test.sh` now runs `node --check` on the
+  script the server sends.
+
+- **Values IR: a binary operator's operands are converted to the type it computes at, and float computations carry no annotation** (AGORA-1152). The values IR (`nurlc --emit-core=values`) is what nurl-cert's interpreter, the F model and `nurl-cert panics` read. Two of its statements did not say what the binary computes:
+  - In `@ shift i8 count → i8 { ^ << 1 count }`, codegen narrows the literal 1 to `i8` and shifts 8 bits, so a count of 8 panics. The IR bound the 1 as an `i64` and said `shl i8`. The interpreter took the shift limit from that `i64` operand and returned 0 where the binary panics. Each operand of an integer operator whose type differs from the one the operator computes at is now bound through `:: conv <type>` first, as codegen converts it. The interpreter now prints 2 at count 1 and panics at count 8, as the binary does. `nurl-cert panics` follows such a `conv` of a constant, so a shift by a constant below the width is still not listed.
+  - `+ a b` on two `f` parameters was emitted as `:: add double`. docs/dev/CORE_IR.md §8.3 says a float computation keeps the plain form, and the interpreter refused the float type. Float computations, float comparisons and casts to a float are now emitted in the plain form. A cast of a float to an integer keeps its `conv` to the integer type: codegen checks it for a value out of range, and `nurl-cert panics` lists it by that statement. Integer comparisons keep their annotation.
+
+  Only the IR the certificate tools read changes. The binary and its code are the same.
+- **Ownership engine: a loan's holders never take over an ended loan as a live one** (AGORA-1152). When a change may move a Vec's elements between slots (a push, an insert, a swap), a view held inside one element by its literal index becomes a view inside any element (AGORA-1120). The engine did this by moving the holders of that loan to a second loan, made under a key derived from the first. That second loan could still be ended from an earlier round of a loop. In `diag_borrow_elem_lend_grow_after_a_swap_in_a_loop.nu`, the view rebound at the end of each round was moved onto the loan the previous round's growth had ended. Every later conflict check then read that view as already ended. The engine now revives such a loan before moving holders onto it, the way it already revives a loan made again in a later round: whatever still holds the old loan keeps a dead stand-in, ended where the old loan ended. `eng_loan_x` and the move (`eng_loan_swap`) share that step (`eng_loan_revive`), and tools/ncore's reference checker (`revive`, `swap_loan`) mirrors it. This changes only the engine (`--engine`, `--engine-decides`), not the walk that decides a default compile. The engine's verdicts on compiler/tests and on every hole probe are unchanged.
+
+- **`--engine-rawwalk`: a raw free through a struct's raw-pointer field ends the pointers read out of it** (AGORA-1154). A pointer handed to `nurl_free` or libc's `free`, if it was read out of a sealed struct's raw-pointer field, now releases what that field points to. That change inside the struct ends every view of it, and a function's summary carries it to its callers. Before this, a call that freed a struct's buffer through its field, given the struct `inout` or `in`, changed nothing the engine saw. A pointer read out of the field before the call was still accepted after it: a use after free. The same held for a free of `. db buf` in the function itself. These programs are refused now. The default build is unchanged.
+
+- **Taking one element out of a Vec no longer forgets what the others view** (AGORA-1156). `vec_remove`, `vec_pop`, `vec_truncate` and `vec_set` change some elements of a Vec, and leave the others. The ownership engine took away everything held under the Vec's elements, so an element left was no longer known to view anything. Three use-after-frees were accepted by default:
+  - An element that viewed another Vec, read after that Vec was freed. `--walk-decides` refused this one.
+  - An element that viewed a sibling element's buffer, read after that sibling was removed.
+  - An element that viewed the payload of a sibling's `Rc`, read after the sibling's removal dropped the last share.
+
+  The elements left now keep what they hold. A view of a sibling's parts is marked when it is stored, and ends with the sibling. An element's view of its own parts goes with it, as before. A Vec whose elements view a sibling is accepted while no element is taken out. Probes: `vec_element_viewing_a_sibling_rc_payload_after_the_sibling_is_removed_is_refused`, `vec_element_viewing_a_sibling_buffer_after_the_sibling_is_removed_is_refused`, `vec_{remove,pop,truncate,set}_keeps_what_the_elements_left_view_is_refused`, and the guards `vec_element_viewing_its_own_buffer_survives_a_sibling_removal_runs_clean` and `vec_elements_viewing_a_sibling_rc_payload_never_removed_runs_clean`. tools/ncore's reference checker has the same rule. `--walk-decides` still accepts the two sibling forms (AGORA-1157).
+  - *What changes for a program:* a Vec emptied with `vec_clear` and then refilled is still taken to hold what its old elements viewed, as `--walk-decides` takes it. A program that frees what the old elements viewed, then reads the refilled Vec, is refused. Bind a new Vec instead (`= es ( vec_new )`).
+
+- **`--walk-decides`: an element of a Vec that views another element's buffer or Rc payload is refused after a `vec_remove`, `vec_pop`, `vec_truncate`, `vec_set` or `vec_clear` of that Vec** (AGORA-1157, the walk half of AGORA-1156). The walk recorded such a view only as the one per-binding flag `vsv_`, which cannot tell an element's view of its own parts from a view of a sibling's. So a drop of some elements ended nothing the elements left behind held, and they read freed memory.
+  - `bck_dep_add` now records a view reached through the holder's own elements (`^es` held by `es`) as a dependency. It is held through an element (`vdi_`), so a push that moves the buffer leaves it alone. A drop of some elements (`g_bck_end_eonly`) ends the holder, and the read after it is refused with "an element of 'es' holds a view of another element of 'es' …".
+  - A value that views its own storage, moved into its holder on the same row (`@ ?Tk { T tk }`), carries those views as its own and is not a sibling's (`g_bck_nosib`, keyed on the row that made the dependency). This is the ownership engine's `g_rr_now` rule.
+  - The ownership engine (the default) already refused these programs; no verdict of the default mode changes.
+  - Hole probes:
+    - `vec_element_viewing_a_sibling_buffer_after_the_sibling_is_removed_is_refused` and `…_rc_payload_…` are now refused by the walk too.
+    - New `vec_element_viewing_a_later_pushed_sibling_buffer_after_that_sibling_is_removed_is_refused` and `view_of_a_field_of_a_view_holding_struct_pushed_then_removed_is_refused` record the walk's remaining gap: a value whose type holds a view is tracked as a borrow, so its move into a container goes unseen (AGORA-1183).
+
+- **nurl-cert checks each definition of a function against what the core IR records for that function** (AGORA-1165). Phase D looked the function's sinks, lends, forgets, protected temporaries and arm bindings up under the LLVM definition's own name. A `simd` tier (`F.base`, `F.x86v3`, `F.x86v4`) and the new `F.ctl` body found none of them, so a temporary the core IR never moves could be handed on in such a body without a mismatch. Each definition is now looked up under its function (`tv_def_of`), and only a suffix after a whole function name counts: a source function named `ctl`, `base`, `x86v3` or `x86v4` (`__nurl_fn.ctl`) is its own, while its body `__nurl_fn.ctl.ctl` is its. The TV selftest refuses a `.ctl` body that hands a protected temporary to a sink (it validated before), and the same hand-on in a function named `ctl`.
+- **nurl-cert refuses a global named as nurlc never writes one** (AGORA-1165). LLVM reads `@"F"`, with its `\\` and `\XX` escapes, as the same symbol as `@F`, and `@F (…)` as a call of `F`. Phase D read such a call under another name: one matched no summary, destructor or `.ctl` body and was read as a call of an unsummarized callee, which borrows what it is passed, so a split function that handed a String it takes over to its body twice under `@"F.ctl"` validated. A function whose body names a global quoted, or a callee with a blank before its argument list, and a `define` whose name is quoted or so parted, is now `unsupported` (`__ll_odd_global`): nurlc writes neither (none in its own IR's 4153 functions). A call that names a `.ctl` block and whose callee the reader cannot take is refused as well. The TV selftest refuses each spelling; the quoted ones validated before.
+
+- **A value-bearing arm whose value is a Box drops its own Box locals**
+  (AGORA-1166). `? c { : ( Box E ) sa ( mk 1 )  ( mk 7 ) } { … }` and the
+  same in a `??` arm leaked `sa`: an arm keeps its locals past its exit
+  when its value's type may hold an address of one of them, and a Box,
+  `{ s ptr }` underneath, was read as a struct with a pointer field. A Box
+  now holds an address iff its payload can, as a Vec does, so an owned
+  Box value lets the arm's locals go; a lent one is still decided by the
+  value's ownership bit.
+
+- **`--walk-decides`: a field passed both by value and `inout` to a callee that gives it a new value is refused** (AGORA-1178). `( f . s v . s v )`, where `f` does `= s ( vec_new [i] )` on its `inout` parameter, freed the Vec that the by-value argument still read. The exclusivity check compares bare names only, so a field path got past it. The summary rule then asked about a replaced argument only when the program had read an enum payload in place.
+  - That gate is gone: `bck_call_alias_check` asks of every callee with a non-empty `g_fn_replaces`. The per-argument test (`__repl_any`) reads the summary in place instead of building the field list, so the extra check costs no compile time or memory (self-compile peak RSS is unchanged within noise, and slightly lower under `--walk-decides`).
+  - The ownership engine (the default) already refused these programs. No rule of the default mode changes, and no program in the tree changes its verdict.
+  - New test `borrow_field_path_aliased_mut` and hole probe `one_field_handed_by_value_and_inout_then_replaced`.
+
+- **`--walk-decides`: a struct value that owns storage and holds a view is moved when it is stored into a container, a literal or a sink** (AGORA-1183). The walk tracked such a value (`: E x @ E { xa ( slice_from_vec z ) }`) as a borrow, for the views it holds. So `( vec_push es x )` neither moved `x` nor handed the views of `x`'s own fields to the Vec's element. A read of `x` after the push was accepted, and so was a view of `. x v` read after the element was removed (valgrind: invalid read).
+  - A keeping call or a literal store now treats a borrow that owns storage of its own (`__bck_d_owner`: a struct literal whose type drops, `bty_`) as the owner it is: it becomes stored or moved. Later reads are refused, and `bck_borrow_sweep0` hands the views of its fields to the container, so a drop of that element ends them. Such a move is not reported as a borrow released as if owned.
+  - A struct of views only owns nothing and is still the borrow it was.
+  - The walk no longer falsely refuses such a value handed to a `sink` parameter (`( eat x )` for `@ eat sink E e`) as "a borrow released as if it owned the value". It is moved there, as the default mode already accepted.
+  - The ownership engine (the default) already refused these programs; no verdict of the default mode changes.
+  - Hole probes `view_of_a_field_of_a_view_holding_struct_pushed_then_removed_is_refused` and `vec_element_viewing_a_later_pushed_sibling_buffer_after_that_sibling_is_removed_is_refused` are now refused by the walk too.
+
+- **nurl-cert panics: a constant divisor converted to the operator's type is seen as one** (AGORA-1184). nurlc's values IR binds a literal operand of a mixed-width operation through a `conv` temporary (`u8 / 200`: the `i64` 200, then `conv u8`). `__pp_consts` followed a conversion only for values below 2^(w-1) of the target width w, so the `u8` divisor 200 was lost and the division was listed as one that can panic, though codegen emits it with no guard. A converted constant is now the value the target type holds of it (`__pp_as`: truncated to its width, read signed for an `iN`, unsigned for a `uN`). `# u8 256` is 0 and is still listed. An `i8` 255 is -1 and is listed as the least value divided by -1. Over-listing was the only effect: nothing unsound was admitted before. nurl-cert_test.sh checks `u8 / 200` (not listed), `u8 / 0` and `u8 / # u8 256` (listed).
+
+- **nurllama: the on-device MoE router takes any number of experts** (AGORA-1186). Past 256 experts it picked the wrong ones. Qwen3.5-397B-A17B has 512.
+  - The serial router kept 256 scores a position in per-thread arrays, but its loops ran over every expert. The checked kernel never wrote or read out of bounds: a store out of range does nothing and a read clamps. The routing was still wrong: on a 300-expert checkpoint the logits were 0.13 of the span off.
+  - The CUDA router ran only up to 256 experts.
+  - Past 256 experts a second serial router writes the scores over its logits, and a second CUDA router gives each thread every 256th expert. Up to 256 experts the router runs the same kernels as before, so its speed there is unchanged.
+  - A model routing more than 32 experts a token, or with more than 64 groups, is refused at load.
+  - `tests/qwen35moe_test.sh` checks a 300-expert, top-8 checkpoint against transformers.
+- **nurllama: `--ctx max` gives a MoE whose experts do not fit a usable context** (AGORA-1186). It gave such a model 256 positions, too few for a web chat's system prompt (Qwen3.6-35B-A3B Q6_K on a 24 GB card).
+  - The context was sized with every routed expert counted on the device; the expert cache then took the memory.
+  - Now, on one device with no cache size set by `NURLLAMA_EXPERT_CACHE` or `NURLLAMA_EXPERT_SLOTS`, the context is reserved first, 32768 positions or the model's own, and the expert cache takes the rest. A cache size set by hand keeps it, and the context is what is left beside it. If that leaves fewer slots than a token's experts in every MoE layer, the context gives, down to 4096 positions; below that the load is refused.
+  - `nurllama serve` logs the split: `context 32768, experts 7375/10240 on the device` for that Q6_K on a 24 GB card.
+  - `NURLLAMA_DEVICE_MIB` sizes the context and the cache as if the device were smaller; `tests/qwen35moe_test.sh` uses it.
+
+- **A closure's capture handed to a function that takes it over without
+  keeping it is handed a copy** (`compiler/nurlc.nu`). The env still owns
+  the capture and drops it. Since the ownership engine answers codegen
+  (AGORA-877), a function can be found to take a parameter over where the
+  walk found it borrowed: `serve` below hands what `tcp_conn_complete_tls`
+  gives back (on a plain listener, the connection itself) to a function
+  that keeps it. A spawned body that captured the accepted connection and
+  called `( serve l id c )` handed the capture over as it was, so `serve`
+  released the connection and the env released it again (a use after
+  free). The copy is made on the runs the module-end answer says the
+  callee takes the argument over, as for a binding lent by a bit. Test:
+  `closure_capture_taken_over_copied`.
+
+- **`tcp_read_chunk_async` and `tcp_write_all_async` (`stdlib/std/net.nu`)
+  on a TLS connection.** They used the connection's raw socket handle,
+  which a TLS connection does not have, so a read failed at once and a
+  write skipped the record layer. They now go through the record layer,
+  as `tcp_read_chunk` and `tcp_write_all` do.
+- **A TLS read that timed out is `NetTimeout`, not `NetRead`
+  (`tcp_read_into`, `tcp_read_chunk`, `tcp_read_chunk_async`).** The TLS
+  path reported every failed read as `NetRead`, so a caller could not
+  tell a quiet peer from a broken connection. A server that waits a
+  short time and then longer (nproxy's idle wait) closed every idle HTTPS
+  connection at the first, short timeout.
+- **A TLS handshake deadline bounded the handshake only between
+  records** (`stdlib/std/tls.nu` `__fill`). The time left was read once
+  per record, and every socket read inside that record got all of it
+  again. A peer that sent a record's bytes slowly, each within the time
+  left, could hold the handshake well past its deadline. The time left
+  is now read before every socket read and every wait, a wait after a
+  wake whose bytes another reader took included.
+- **`tcp_read_chunk` and `tcp_read_chunk_async` with `max` 0 on a TLS
+  connection** return an empty buffer, as on a plain one. They returned
+  `NetClosed`.
+
+- **The core IR's `sum` line says `retdyn=1` wherever the function answers per call, including where only the module's end decides it** (AGORA-1205). `core_print_sum` listed `retdyn` only for a function whose body marked itself per call. A function the module's end makes per call was listed as static, even though its callers' `@.__nurl_retdyn` constant was `true` and the binary publishes its answer on every call: for example, a lending call's result handed back on one path and a fresh value on another (`__hown_mixed`). nurl-cert reads `retdyn` (tolean.nu `__fn_sig_init`, tv_core.nu) and took such a result through `lkind` for a lend, a model that is not the binary's. `__core_ret_dyn` now asks `__hown_dyn` for every function a call asks about (`retown##`), the same answer the constant is made from. compiler/tests/join_retdyn_ir.sh pins `ret_mixed`, which has no join. Measured: nurl-cert's coverage tables over examples/ are unchanged (71 programs, 25 accepted, 0 refused; 483 own functions, 40 proved, 58 conditional), and no program of the certify corpus changes its `sum` lines.
+
+- **A copy `nurl_strdup` makes in safe code is freed** (AGORA-1206). `nurl_strdup`'s result was raw memory the caller "manages by hand". Safe code has no way to free it, so `: s k ( nurl_strdup v )` leaked every time it ran: LSan counts 32 bytes in 8 allocations for compiler/tests/strdup_copy_in_safe_code_is_released.nu on main. A2 frees such a value at its scope's end, so nurl-cert's M.leak, which is proved on A2, held for the model and not for the binary; tools/ncore/certify/runtime_fresh_text_from_a_number was certified `M.leak proved` while it leaked. `nurl_strdup` is now among the runtime calls whose result is owned (`__ret_owned str`, like `nurl_str_cat` and `nurl_str_int`), so the drops release it, reassignment frees the old copy, and a function that returns one hands it over. A `# s` cast still hides it, as the stdlib's own `nurl_strdup_n` wrappers do, and the compiler's own source (built without auto-drop) is unchanged.
+
+### Security
+
+- **A standard-library function with no raw memory in it is checked as safe code** (AGORA-1114). The library's trusted base is its raw code (docs/MEMORY.md §6.4), but every function of a library file was trusted: a safe one that handed back a view of a value it released compiled clean, and its caller read freed memory. nurlc now decides per function, from its signature and body, whether it uses raw memory (a pointer type, a cast to anything but a number or a bool, a sealed representation's field or literal, a raw, foreign or internal callee, a global that owns what it holds). Only one that does is trusted; any other gets every check a program's function gets, with the same diagnostics. CI compiles every library function (`tools/stdlib_eager.sh`), and compiler/tests/lib_safe_fn.sh holds the repro.
+
 ## [0.99.0] — 2026-12-04
 
 ### Added
