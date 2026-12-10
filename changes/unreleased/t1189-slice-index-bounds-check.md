@@ -46,9 +46,10 @@
   review of github#2697). `= . ( mk ) k v` left the slice `mk` made to no
   one, so it leaked on every run, with an index in range too. The store
   now reads whether the slice is the caller's before the index, as a read
-  of one does, and releases it after writing. When the index check
-  fails, the failing branch journals the slice, and the panic's unwind
-  releases it (probe
+  of one does, journals the slice it owns before the index is checked,
+  and releases it after writing. When the check fails, the panic's unwind
+  releases it from that journal entry; the failing branch journals
+  nothing more (probe
   `tools/fuzz/holes/slice_made_by_a_call_stored_into_in_range_and_past_the_end_under_recover_runs_clean.nu`).
 - **A literal's fields made before a checked slice read are released when
   it panics** (AGORA-1189, review of github#2697). A struct literal

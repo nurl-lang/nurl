@@ -89881,6 +89881,10 @@ unsafe @ gen_assign i lex i syms i cg → s {
     // view row, copied no borrowed argument, and moved nothing.
     : b __fs_nested != 0 ( nurl_sym_len syms `__field_store_nested__` )
     : b indirect & ! __fs_nested != 0 ( nurl_sym_len syms `__field_store_indirect__` )
+    // (…through a raw pointer: read here with the rest, before the value is
+    // made — a store inside it, `= . data 1 . data { = . nums 0 42 k }`,
+    // sets the flag again for its own target.)
+    : b __fs_rawptr & indirect != 0 ( nurl_sym_len syms `__field_store_rawptr__` )
     // A named field of a struct reached through a pointer: memory the
     // program manages by hand. A value stored there moves out of its
     // binding, but a borrowed one is stored as is (g_fn_stores).
@@ -89937,7 +89941,6 @@ unsafe @ gen_assign i lex i syms i cg → s {
     // element a store replaces freed what it had just stored (`= . s 0
     // . s k`, k = 0), and the slice's end freed a shared one twice (review
     // of github#2697).
-    : b __fs_rawptr & indirect != 0 ( nurl_sym_len syms `__field_store_rawptr__` )
     ? & & __fs_rawptr == __fs_tt TT_DOT == 0 ( nurl_str_len ( nurl_sym_get syms `__last_field_read__` ) )
     { = __fs_wb T } {}
     ? __fs_putback { = __fs_wb T } {}
