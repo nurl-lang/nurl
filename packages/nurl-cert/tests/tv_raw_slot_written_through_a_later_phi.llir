@@ -15,10 +15,12 @@ x:
 define i64 @_nurl_main(i1 %c) {
 entry:
   %a = alloca i8*
+  %b = alloca i8*
   store i8* null, i8** %a
+  store i8* null, i8** %b
   br label %body
 body:
-  %p = phi ptr [ %a, %entry ], [ %q, %back ]
+  %p = phi ptr [ %b, %entry ], [ %q, %back ]
   store i8* @byte, ptr %p
   br i1 %c, label %back, label %out
 back:
