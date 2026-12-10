@@ -41,7 +41,10 @@ elif command -v zig >/dev/null 2>&1; then :
 else say "SKIP: no zig — the wasm link needs one (set NURL_ZIG)"; exit 0; fi
 
 OUTDIR="${NURL_UNIKERNEL_OUT:-$ROOT/build/unikernel}"
-mkdir -p "$OUTDIR"; OUTDIR="$(cd "$OUTDIR" && pwd)"   # absolute: the corpus step cds
+# absolute (the corpus step cds), and nothing below runs on a path that
+# did not resolve: an empty OUTDIR would make WORK `/wasmc`
+mkdir -p "$OUTDIR" && OUTDIR="$(cd "$OUTDIR" && pwd)" && [ -n "$OUTDIR" ] \
+    || { say "FAIL: cannot use $OUTDIR as the output directory"; exit 1; }
 WORK="$OUTDIR/wasmc"
 rm -rf "$WORK"; mkdir -p "$WORK/fs" "$OUTDIR"
 

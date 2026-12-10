@@ -112,6 +112,7 @@ $ `stdlib/ext/server_stream.nu`
     i req_hi  // one past the highest request stream id taken in (0: none yet)
     i goaway_id  // the id our GOAWAY named: request streams from there on are refused
     i header_ms  // streaming mode: a request head must be whole this long after its first byte (0: no bound)
+    i drain_state  // a server's graceful stop: 0 not looked at · 1 GOAWAY owed or under way · 2 sent
 }
 
 // An H3Conn is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -214,6 +215,25 @@ $ `stdlib/ext/server_stream.nu`
     ( quic_conn_stream_reset . h qc . s id code )
     ( quic_conn_stream_stop_sending . h qc . s id code )
     = . s done 1
+}
+
+// Has our GOAWAY gone out — queued, and QUIC has sent the control
+// stream's bytes (sent, not acknowledged: QUIC retransmits)?
+@ h3_conn_goaway_out H3Conn h__h → b {
+    : *H3ConnImpl h ( __H3Conn_ptr h__h )
+    ? | == . h goaway_sent 0 < . h ctl_out 0 { ^ F } {}
+    ^ == ( quic_conn_stream_unsent . h qc . h ctl_out ) 0
+}
+
+// A draining server's count of connections whose GOAWAY has not gone
+// out: what this turn changes it by (+1 the first look, -1 once it is
+// out, or `gone`: the connection closed before).
+@ h3_conn_drain_note H3Conn h__h b gone → i {
+    : *H3ConnImpl h ( __H3Conn_ptr h__h )
+    : ~ i d 0
+    ? == . h drain_state 0 { = . h drain_state 1 = d 1 } {}
+    ? & == . h drain_state 1 | gone ( h3_conn_goaway_out h__h ) { = . h drain_state 2 = d - d 1 } {}
+    ^ d
 }
 
 @ h3_conn_goaway H3Conn h__h → v {
@@ -849,10 +869,13 @@ $ `stdlib/ext/server_stream.nu`
     ? != . k gone 0 { ^ } {}
     : b peer_reset >= ( quic_conn_stream_reset_err qc id ) 0
     : b peer_stop >= ( quic_conn_stream_stop_err qc id ) 0
-    ? | peer_reset peer_stop {
-        // the peer gave up on the request (a reset) or the answer (a
-        // STOP_SENDING): an answer not finished is abandoned, and its
-        // sending side reset so the stream can close
+    // The peer gave up on the answer (STOP_SENDING), or on its request
+    // before the answer was whole (a reset): an answer not finished is
+    // abandoned, and its sending side reset so the stream can close. A
+    // reset of the upload after the answer is complete (what our
+    // STOP_SENDING asks for, RFC 9114 §4.1) ends nothing: the answer is
+    // still sent, and counted until it is.
+    ? | peer_stop & peer_reset ! . k ended {
         ? ! . k ended { ( quic_conn_stream_reset qc id ( h3_err_request_cancelled ) ) } {}
         = . k ended T
         ( _ss_set_gone k 1 )

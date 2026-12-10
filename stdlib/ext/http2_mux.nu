@@ -239,7 +239,9 @@ $ `stdlib/ext/http2_conn.nu`
     ? != . k gone 0 { ^ F } {}
     ? . k ended { ^ T } {}
     ? | . k interim_set . k head_set {
-        ? ! . k head_sent { ^ . k head_set } {}
+        // (a 1xx not yet sent waits on its own, a 100 Continue before
+        // any answer)
+        ? ! . k head_sent { ^ T } {}
         ^ | < . k tx_off ( vec_len [u] . k tx ) . k tx_end
     } {}
     ^ F

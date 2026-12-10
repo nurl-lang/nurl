@@ -76,8 +76,9 @@ $ `stdlib/std/waker.nu`
     Mutex pm
     ( Vec i ) posted
     ( HashMap i i ) pset  // the keys in `posted`, each listed once
-    i post_all  // quic_server_post_all: every connection gets a turn
-    i all_turns  // such turns the loop has run
+    i all_asked  // quic_server_post_all calls so far: every connection gets a turn
+    i all_taken  // …the last of them the loop has taken up
+    i all_done  // …the last of them whose turns it has run
 }
 
 // A QuicServer is a handle on its state in an rcbox (stdlib/core/rcbox.nu).
@@ -118,8 +119,9 @@ $ `stdlib/std/waker.nu`
     = . s pm ( mutex_new )
     = . s posted ( vec_new [i] )
     = . s pset ( map_new [i i] )
-    = . s post_all 0
-    = . s all_turns 0
+    = . s all_asked 0
+    = . s all_taken 0
+    = . s all_done 0
     ^ @ QuicServer { s__box }
 }
 
@@ -159,17 +161,18 @@ $ `stdlib/std/waker.nu`
 @ quic_server_post_all QuicServer s__h → v {
     : *QuicServerImpl s ( __QuicServer_ptr s__h )
     ( mutex_lock . s pm )
-    = . s post_all 1
+    = . s all_asked + . s all_asked 1
     ( mutex_unlock . s pm )
     ( waker_wake . s w )
 }
 
-// Has the loop run every connection's turn since the last
-// quic_server_post_all? (F before any.)
+// Has the loop run every connection's turn for the latest
+// quic_server_post_all — a pass that began after it, and ended? (F
+// before any.)
 @ quic_server_post_all_done QuicServer s__h → b {
     : *QuicServerImpl s ( __QuicServer_ptr s__h )
     ( mutex_lock . s pm )
-    : b done & == . s post_all 0 > . s all_turns 0
+    : b done & > . s all_asked 0 >= . s all_done . s all_asked
     ( mutex_unlock . s pm )
     ^ done
 }
@@ -184,12 +187,13 @@ $ `stdlib/std/waker.nu`
     ^ ks
 }
 
-@ __qs_take_post_all inout QuicServerImpl s → b {
+// The post_all request a pass now takes up (0: none new).
+@ __qs_take_post_all inout QuicServerImpl s → i {
     ( mutex_lock . s pm )
-    : b all != . s post_all 0
-    = . s post_all 0
+    : i gen ? > . s all_asked . s all_taken . s all_asked 0
+    ? > gen 0 { = . s all_taken gen } {}
     ( mutex_unlock . s pm )
-    ^ all
+    ^ gen
 }
 
 @ __qs_turn inout QuicServerImpl s QuicConn c → v {
@@ -201,7 +205,8 @@ $ `stdlib/std/waker.nu`
 }
 
 @ __qs_run_posted inout QuicServerImpl s → v {
-    ? ( __qs_take_post_all s ) {
+    : i gen ( __qs_take_post_all s )
+    ? > gen 0 {
         : ( Vec i ) _ks ( __qs_take_posted s )
         : ~ i a 0
         ~ < a ( vec_len [QuicConn] . s conns ) {
@@ -209,7 +214,7 @@ $ `stdlib/std/waker.nu`
             = a + a 1
         }
         ( mutex_lock . s pm )
-        = . s all_turns + . s all_turns 1
+        = . s all_done gen
         ( mutex_unlock . s pm )
         ^
     } {}

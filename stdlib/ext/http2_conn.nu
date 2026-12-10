@@ -1968,15 +1968,22 @@ $ `stdlib/core/mem.nu`
             ? ! complete {
                 : HttpResponse r . item response
                 : i length ( vec_len [u] . r body )
+                // (a head the writer has no room for yet waits for a
+                // flush, as a body does)
+                : ~ b blocked F
                 ? ! . item headers_sent {
                     : ( Vec Header ) headers ( __h2_response_headers r )
                     : !v H2ConnErr hr ( h2_stream_headers c sid headers == length 0 )
-                    ?? hr { T _ → {} F e → { ^ @ !v H2ConnErr { F e } } }
-                    = . item headers_sent T
-                    = progress T
-                    = complete == length 0
+                    ?? hr {
+                        T _ → {
+                            = . item headers_sent T
+                            = progress T
+                            = complete == length 0
+                        }
+                        F e → { ?? e { H2ConnWouldBlock → { = blocked T } _ → { ^ @ !v H2ConnErr { F e } } } }
+                    }
                 } {}
-                ? ! complete {
+                ? & ! complete ! blocked {
                     : *u bp ( vec_data [u] . r body )
                     : ( Vec u ) view ( vec_borrow_raw [u] # *u + # i bp . item offset - length . item offset )
                     : !i H2ConnErr wr ( h2_stream_data c sid view T )
