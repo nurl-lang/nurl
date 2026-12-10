@@ -90745,7 +90745,15 @@ unsafe @ __replaces_note_io i syms s name s field → v {
 // Such a store has no value: a reader of one is refused by its type. A
 // number, or a view of memory the slice does not own, is a copy, and
 // stays the store's value.
-@ __st_tmp_value i syms s fl s elem_ty s rhs → s {
+@ __st_tmp_value i syms s fl s elem_ty s rhs0 s rhsc → s {
+    // (A closure element's value is the one the slot holds, `rhsc`: the
+    // store copied a view of an env another slot owns into it, and the env
+    // it was read from may be the one the store released — `= . cs 0
+    // . cs k`, k = 0, a block's or a `?`'s arm consuming its value cloned
+    // a freed env; review of github#2697. Any other element's value is
+    // the right-hand side's, which the store already owns as made.)
+    : s rhs ? ( __is_closure_ty elem_ty ) ( nurl_str_cat rhsc `` ) ( nurl_str_cat rhs0 `` )
+    ? ( __is_closure_ty elem_ty ) { ( nurl_set_last_type elem_ty ) } {}
     ? == 0 ( nurl_str_len fl ) { ^ ( nurl_str_cat rhs `` ) } {}
     ? ! | | ( __is_handle_ty elem_ty ) ( __is_closure_ty elem_ty ) ( __type_needs_drop elem_ty syms ) { ^ ( nurl_str_cat rhs `` ) } {}
     ( nurl_set_last_type `void` )
@@ -90956,7 +90964,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             ( mem_ff_putback_done syms cg )
             ( mem_slice_slot_drop_old syms cg elem_ty __st_old )
             ( __mb_slice_tmp_drop syms cg __st_fl pt pv )
-            ^ ( __st_tmp_value syms __st_fl elem_ty rhs )
+            ^ ( __st_tmp_value syms __st_fl elem_ty rhs rhsc )
         }
         { : s idx_val ( gen_expr lex syms cg )
             // `nurl_get_last_type` yields a NURL type name, so the GEP's
@@ -91009,7 +91017,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             ( mem_ff_putback_done syms cg )
             ( mem_slice_slot_drop_old syms cg elem_ty __st_old )
             ( __mb_slice_tmp_drop syms cg __st_fl pt pv )
-            ^ ( __st_tmp_value syms __st_fl elem_ty rhs )
+            ^ ( __st_tmp_value syms __st_fl elem_ty rhs rhsc )
         }
     }
     // Not a slice: check if this is numeric indexing or field name
