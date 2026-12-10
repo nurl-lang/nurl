@@ -6064,7 +6064,9 @@ $ `coreir.nu`
                                 : ~ i q 0
                                 ~ < q ( vec_len [i] kind ) {
                                     : i y ( vec_at [i] kind q )
-                                    ? & >= y 0 ( __is_v ( string_data base ) y ) { : b _t ( vec_set [b] touched q T ) } {}
+                                    // (named by its number, as __vref and
+                                    // __pint_from read it: `v00` is `v0`)
+                                    ? & & & >= y 0 ( __sw ( string_data base ) `v` ) ( __isdig_from ( string_data base ) 1 ) == ( __pint_from ( string_data base ) 1 ) y { : b _t ( vec_set [b] touched q T ) } {}
                                     = q + q 1
                                 }
                                 = j + j 1

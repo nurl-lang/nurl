@@ -5048,7 +5048,12 @@ def pfStep (acc : Option (List (Nat × Bool))) (l : List W) : Option (List (Nat 
                ((st.find? (·.1 == y + 2)).map (·.2)).getD false) then none
           else some st
         | none =>
-          let named := ws.filterMap fun x => rootId (wordOf x)
+          -- (a variable named by its number, as `vref` reads it: `v00` is
+          -- `v0`, and a place under it, `v00/1`, names it too)
+          let named := ws.filterMap fun x =>
+            match (wordOf x).takeWhile (· != 47) with
+            | 118 :: cs@(_ :: _) => digitsN cs 0
+            | _ => none
           some (st.map fun e => if e.1 ≥ 2 && named.contains (e.1 - 2) then (e.1, true) else e)
       else some st
 

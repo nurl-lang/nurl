@@ -423,6 +423,11 @@ else bad "a payload of two Strings: field 0 is the fst and field 1 the snd"; fi
 awk '/^fn\tf\t/{m=1} m && /^let 2 payload v0 Two 0$/ && !x {print; print "eval call string_len 1 v0"; x=1; next} {print}' "$TMP/two.core" > "$TMP/two2.core"
 grep -qx 'eval call string_len 1 v0' "$TMP/two2.core" || bad "the payload-freshness edit applied"
 expect_unsupported "a payload read after its arm named the matched value" "$TMP/two2.core" "a payload read after its arm named the matched value"
+# ...named as `v00` too, which reads as variable 0 (CodeRabbit on
+# github#2741)
+sed 's/^eval call string_len 1 v0$/eval call string_len 1 v00/' "$TMP/two2.core" > "$TMP/two3.core"
+grep -qx 'eval call string_len 1 v00' "$TMP/two3.core" || bad "the v00 edit applied"
+expect_unsupported "a payload read after its arm named the matched value as v00" "$TMP/two3.core" "a payload read after its arm named the matched value"
 cat > "$TMP/tree.nu" <<'NU'
 $ `stdlib/core/vec.nu`
 
