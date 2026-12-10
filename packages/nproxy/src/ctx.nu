@@ -16,6 +16,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/net.nu`
 $ `stdlib/std/time.nu`
+$ `stdlib/ext/http_range.nu`
 $ `head.nu`
 $ `config.nu`
 $ `upstream.nu`
@@ -63,6 +64,7 @@ $ `stdlib/std/atomic.nu`
     ( Vec u ) ip  // the client's address
     ( Vec u ) date  // the Date value, renewed once a second
     ( Vec u ) line  // the access-log line
+    ( Vec ByteRange ) rg  // the ranges a static answer sends (static.nu)
     i date_sec
     b tls
     i li  // the listener
@@ -101,7 +103,7 @@ $ `stdlib/std/atomic.nu`
     ^ @ Cx {
         c ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [u] ) ( vec_new [u] ) ( vec_new [u] ) ip
-        ( vec_with_cap [u] 32 ) ( vec_new [u] ) 0 tls li 0 0
+        ( vec_with_cap [u] 32 ) ( vec_new [u] ) ( vec_new [ByteRange] ) 0 tls li 0 0
     }
 }
 

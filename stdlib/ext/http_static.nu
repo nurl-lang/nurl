@@ -34,11 +34,15 @@
 //     `Content-Type` from `mime_for_ext`.
 //   * Sets the body from the OWNED file bytes (the bytes Vec is moved
 //     into the response — no extra copy).
+//   * Answers byte ranges (RFC 9110 §14, ext/http_range.nu): a GET with
+//     one Range field gets 206 with that range, several ranges a
+//     multipart/byteranges body, a set outside the file 416; every 200
+//     says Accept-Ranges: bytes. No validators are sent, so a request
+//     with If-Range gets the whole file.
 //
 // Limitations (deferred to Phase 8 hardening):
 //
 //   * No conditional GET (If-Modified-Since / ETag).
-//   * No Range support — the whole file is served in one body.
 //   * Files are read fully into memory before sending. Phase 8 adds a
 //     chunked-streaming variant for large files.
 
@@ -48,6 +52,10 @@ $ `stdlib/std/fs.nu`
 $ `stdlib/std/path.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/std/bytes.nu`
+$ `stdlib/std/random.nu`
+$ `stdlib/ext/http_range.nu`
 
 // ── mime_for_ext ─────────────────────────────────────────────────────
 //
@@ -236,6 +244,96 @@ $ `stdlib/core/vec.nu`
 // The body Vec is OWNED by the response after `response_set_body_bytes`
 // copies it; we then free the original buffer to avoid double ownership.
 
+// The Range field of a GET, when it has exactly one (two cannot both be
+// meant, RFC 9110 §14.2); and whether If-Range came with it.
+: StaticRange { i at b if_range }
+
+@ __static_range HttpRequest req → StaticRange {
+    : ~ StaticRange sr @ StaticRange { -1 F }
+    // (a method is case-sensitive, RFC 9110 §9.1)
+    ? == 0 ( nurl_str_eq ( string_data . req method ) `GET` ) { ^ sr } {}
+    : i n ( vec_len [Header] . req headers )
+    : ~ i k 0
+    ~ < k n {
+        : Header h ( vec_at [Header] . req headers k )
+        ? ( __ext_eq_ci ( string_data . h name ) `range` ) {
+            ? >= . sr at 0 { ^ @ StaticRange { -1 F } } {}
+            = . sr at k
+        } {}
+        ? ( __ext_eq_ci ( string_data . h name ) `if-range` ) { = . sr if_range T } {}
+        = k + k 1
+    }
+    ^ sr
+}
+
+// A file's bytes as the answer: whole (200, with Accept-Ranges), one
+// range (206), several (206 multipart/byteranges) or none in the file
+// (416) — stdlib/ext/http_range.nu decides. This handler sends no
+// validators, so a request with If-Range (which needs one to compare)
+// always gets the whole file (§13.1.5).
+@ __static_answer HttpRequest req sink ( Vec u ) body s mime → HttpResponse {
+    : StaticRange sr ( __static_range req )
+    : ( Vec ByteRange ) rs ( vec_new [ByteRange] )
+    : i size ( vec_len [u] body )
+    : ~ i verdict ( range_whole )
+    ? & >= . sr at 0 ! . sr if_range {
+        : Header h ( vec_at [Header] . req headers . sr at )
+        = verdict ( range_eval ( string_bytes . h value ) size ( static_max_ranges ) rs )
+    } {}
+    ? == verdict ( range_unsatisfiable ) {
+        : HttpResponse r ( response_new 416 )
+        : ( Vec u ) cr ( vec_new [u] )
+        ( range_content_range_unsat cr size )
+        : String crs ( string_new )
+        ( string_push_window crs ( slice_from_vec [u] cr ) 0 ( vec_len [u] cr ) )
+        ( response_set_header r `Content-Range` ( string_data crs ) )
+        ^ r
+    } {}
+    ? == verdict ( range_whole ) {
+        : HttpResponse r ( response_new 200 )
+        ( response_set_header r `Content-Type` mime )
+        ( response_set_header r `Accept-Ranges` `bytes` )
+        = . r body body
+        ^ r
+    } {}
+    : HttpResponse r ( response_new 206 )
+    ( response_set_header r `Accept-Ranges` `bytes` )
+    : ( Slice u ) all ( slice_from_vec [u] body )
+    : i nr ( vec_len [ByteRange] rs )
+    ? == nr 1 {
+        : ByteRange x ( vec_at [ByteRange] rs 0 )
+        : ( Vec u ) cr ( vec_new [u] )
+        ( range_content_range cr . x start . x len size )
+        : String crs ( string_new )
+        ( string_push_window crs ( slice_from_vec [u] cr ) 0 ( vec_len [u] cr ) )
+        ( response_set_header r `Content-Type` mime )
+        ( response_set_header r `Content-Range` ( string_data crs ) )
+        ( bytes_extend_slice . r body ( slice_window [u] all . x start . x len ) )
+        ^ r
+    } {}
+    // several: a boundary nobody can guess, so the file's bytes cannot
+    // pose as a part's delimiter
+    : String bd ( rand_hex_str 24 )
+    : ( Slice u ) bs ( string_bytes bd )
+    : String ct ( string_from `multipart/byteranges; boundary=` )
+    ( string_append ct bd )
+    ( response_set_header r `Content-Type` ( string_data ct ) )
+    ( vec_reserve [u] . r body ( range_multipart_length rs ( slice_len [u] bs ) ( nurl_str_len mime ) size ) )
+    : ~ i k 0
+    ~ < k nr {
+        : ByteRange x ( vec_at [ByteRange] rs k )
+        ( range_part_head . r body bs mime x size )
+        ( bytes_extend_slice . r body ( slice_window [u] all . x start . x len ) )
+        = k + k 1
+    }
+    ( range_multipart_end . r body bs )
+    ^ r
+}
+
+// The most ranges one Range field may ask for; past it the whole file
+// goes (as nginx's max_ranges).
+@ static_max_ranges → i { ^ 64 }
+
 @ serve_static s dir HttpRequest req → HttpResponse {
     // Decode to a guaranteed-relative tail FIRST (every escape resolved,
     // every leading separator stripped), then run the traversal defences
@@ -278,10 +376,7 @@ $ `stdlib/core/vec.nu`
         T body → {
             : String ext ( path_extension ( string_data full ) )
             : s mime ( mime_for_ext ( string_data ext ) )
-            : HttpResponse r ( response_new 200 )
-            ( response_set_header r `Content-Type` mime )
-            ( response_set_body_bytes r body )
-            ^ r
+            ^ ( __static_answer req body mime )
         }
         F _ → {
             ^ ( response_text 404 `not found\n` )
