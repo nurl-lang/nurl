@@ -55548,14 +55548,40 @@ unsafe @ __slice_len_comma s t → b {
 @ mem_drop_owned_strings i syms i cg s skip_ptr → v {
     : s snap ( nurl_sym_get g_fn_escapes `__dsnap_str__` )
     : ~ s rest ( nurl_sym_get syms `__owned_strings__` )
+    : ~ s rel ``
     ~ != 0 ( nurl_str_len rest ) {
         : s ptr ( str_first_word rest )
         = rest ( str_skip_word rest )
         ? & ! ( seq ptr skip_ptr ) ! ( str_contains_word snap ptr )
-        { ( emit_rawstr_release ( mem_guard_drop_slot syms ptr ) ) ( emit_dbg_eol )
-        }
+        { = rel ( __words_join rel ptr ) }
         { ? ( seq ptr skip_ptr ) {} { ( mem_dkeep_mark ptr ) } }
     }
+    ( mem_rawstr_release_lifo syms rel )
+}
+
+// (AGORA-1206) Release the raw texts of `ptrs` (bindings, in the order they
+// were bound) last first: a scope's owners end in reverse, as its other
+// owners' drops do and as A2's scope end releases them, so nurl-cert's
+// embedding finds each release where the model has it. The order of the
+// frees changes nothing the program computes.
+@ mem_rawstr_release_lifo i syms s ptrs → v {
+    : ~ s rest ( __words_rev ptrs )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s ptr ( str_first_word rest )
+        = rest ( str_skip_word rest )
+        ( emit_rawstr_release ( mem_guard_drop_slot syms ptr ) ) ( emit_dbg_eol )
+    }
+}
+
+// The words of `ws`, last first.
+@ __words_rev s ws → s {
+    : ~ s out ``
+    : ~ s rest ( nurl_str_cat ws `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 w ` ` out )
+    }
+    ^ out
 }
 
 // ── Phase 2C / 2D: owned struct-field tracking (gated on g_auto_drop_strings)
@@ -56448,21 +56474,18 @@ unsafe @ mem_path_to_indices s path → s {
     : s rest ( nurl_sym_get syms `__owned_strings__` )
     : i rest_n ( nurl_str_len rest )
     : ~ i rest_p ( __old_words_end rest rest_n old_list )
+    : ~ s rel ``
     ~ < rest_p rest_n {
         : i rest_e ( __word_end rest rest_n rest_p ) : s ptr ( __span_dup rest rest_p rest_e ) = rest_p + rest_e 1
         // (One walk of each list per entry: what the scope did not bind is
         // not looked up in the snapshot at all.)
         ? ( str_contains_word old_list ptr ) {} {
-            ? ( str_contains_word snap ptr ) { ( mem_dkeep_mark ptr ) }
-            { ( emit_rawstr_release ( mem_guard_drop_slot syms ptr ) ) ( emit_dbg_eol )
-                // Null the slot after freeing: a loop-body re-entry
-                // re-executes the binding's registration-time free-old
-                // (gen_let), which must see NULL, not this dangling
-                // pointer.
-                ( nurl_print `  store i8* null, i8** ` ) ( nurl_print ( mem_guard_drop_slot syms ptr ) ) ( emit_dbg_eol )
-            }
+            ? ( str_contains_word snap ptr ) { ( mem_dkeep_mark ptr ) } { = rel ( __words_join rel ptr ) }
         }
     }
+    // (Released last first; `__dropif_rawstr` empties each slot, so a
+    // loop body's next pass finds NULL at the binding's free-old.)
+    ( mem_rawstr_release_lifo syms rel )
 }
 
 @ mem_drop_new_struct_fields i syms i cg s old_list → v {
