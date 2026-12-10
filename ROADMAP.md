@@ -687,6 +687,7 @@ new language features.
   of the LLVM IR against a proven CFG drop-path model (D0–D4), tied to A2
   one operation at a time and, for a function with an embedding record
   (`Cert.drops_embedded`), over each run of its body that ends normally
+  from a store related to a start that agrees with the parameters' arrival
   (`D.Tie.FnEmb.Holds.sim`, under the program's typing and an invariant of
   the run; a panicking run is not covered by it). F (what a program computes, 0.98.0) has a
   functional model over A2 for programs of numbers, structs, options and

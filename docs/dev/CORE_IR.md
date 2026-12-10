@@ -343,7 +343,7 @@ compiler's own source runs clean.
 
 **What it is not yet.** The decider of drops (stage S3). It decides
 what a default compile accepts and its diagnostics are the compiler's
-(AGORA-877, AGORA-1118); the walk decides only where a mode flag keeps the engine off (`--walk-decides`, `--walk-rows-off`). `--engine-trace` names each function on stderr as it is
+(AGORA-877, AGORA-1118); the walk checks only raw code there (`g_walk_raw_only`). Other modes differ: under `--walk-decides` or `--walk-rows-off` the engine is off and the walk decides, and under `--engine-decides` alone the engine decides beside the walk, which still owns (`g_walk_owns`) and may refuse a program before the engine's verdict. `--engine-trace` names each function on stderr as it is
 read, and prints the summaries it made.
 
 ## 8. Values (`--emit-core=values`, AGORA-1021)

@@ -1312,9 +1312,13 @@ the LLVM / C11 memory model rather than redefining it.
   `D.Tie.FnEmb.Holds.sim` takes the record with the graphs' check
   (`D.checkCFGs`) and the maps' (`D.Lowers`), and gives, for every run of
   the function's body that ends normally (`.ok m' .skip`) from a store
-  related to the arrival's state (`FrameRelR`, `JReg`, `OwnAgree`), a path
-  of the extracted graph from the entry whose operations run to a state
-  the end store is related to. It goes one way: each such run has a
+  related (`FrameRelR`, `JReg`, `OwnAgree`) to an ideal start that agrees
+  with the arrival's state (`Ag E.J [] a0 st0`), a path of the extracted
+  graph from the entry whose operations, read through the map, run to a
+  state `b'`. The end store is related to `b'` with the registers off and
+  the slots the run released wiped (`regsOff E.R (wipeSt Dd b')`, no slot
+  of `Dd` a register), so a dead slot on the emitted side may keep its
+  flag. It goes one way: each such run has a
   matching path, not each path a run. A run that panics is not covered by
   it. Its hypotheses are the program's typing (`ProgOK`), an invariant of
   the run (`D/EmbRun.lean` gives A2's own), and the store a call enters

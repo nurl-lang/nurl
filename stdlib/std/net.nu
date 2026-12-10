@@ -1769,6 +1769,9 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
             // go then holds nothing for it but the wait. (One that keeps
             // its buffer keeps it.)
             ? bare { ( vec_shrink_to_fit [u] buf ) } {}
+            // What is left of a read deadline, taken again before every
+            // wait (see tcp_read_chunk_async).
+            ? == ( __read_left c ) 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
             : i rc ( nurl_reactor_wait_read fd ( __wait_ms raw ) )
             ? <= rc 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
             ? bare {
