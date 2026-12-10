@@ -2,7 +2,7 @@
 
 All notable changes to the `nurllama` package.
 
-## [0.37.0]
+## [0.37.0] — 2026-12-10
 
 ### Added
 

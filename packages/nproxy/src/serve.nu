@@ -173,7 +173,7 @@ $ `static.nu`
     : ~ b close . hh close
     ? == . loc action ( act_static ) {
         // (the call first: `|` would not make it when close is set)
-        : b sc ( st_serve cx b hh loc )
+        : b sc ( st_serve cx b hh loc . . rt cfg max_ranges )
         = close | close sc
     } {
         : b ok ( sv_simple cx . loc code ( string_data . loc body ) ( string_data . loc redirect ) close head_only )
@@ -203,6 +203,8 @@ $ `static.nu`
     ( vec_shrink_to_fit [i] . cx uhs )
     ( vec_clear [u] . cx line )
     ( vec_shrink_to_fit [u] . cx line )
+    ( vec_clear [ByteRange] . cx rg )
+    ( vec_shrink_to_fit [ByteRange] . cx rg )
 }
 
 // Wait for the next request's first bytes. A connection that is busy

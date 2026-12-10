@@ -73,6 +73,8 @@ $ `stdlib/core/slice.nu`
 
 @ hd_kind_if_unmodified_since → i { ^ 21 }
 
+@ hd_kind_if_range → i { ^ 22 }
+
 // Hop-by-hop fields (RFC 9110 §7.6.1): they describe one connection and
 // are never forwarded. Upgrade is forwarded only on an upgrade.
 @ hd_is_hop_by_hop i kind → b {
@@ -234,7 +236,11 @@ $ `stdlib/core/slice.nu`
     ? == len 9 { ? ( hd_ci_eq b off len `x-real-ip` ) { ^ 12 } {} ^ 0 } {}
     ? == len 5 { ? ( hd_ci_eq b off len `range` ) { ^ 18 } {} ^ 0 } {}
     ? == len 13 { ? ( hd_ci_eq b off len `if-none-match` ) { ^ 19 } {} ^ 0 } {}
-    ? == len 8 { ? ( hd_ci_eq b off len `if-match` ) { ^ 20 } {} ^ 0 } {}
+    ? == len 8 {
+        ? ( hd_ci_eq b off len `if-match` ) { ^ 20 } {}
+        ? ( hd_ci_eq b off len `if-range` ) { ^ 22 } {}
+        ^ 0
+    } {}
     ? == len 19 { ? ( hd_ci_eq b off len `if-unmodified-since` ) { ^ 21 } {} ^ 0 } {}
     ^ 0
 }

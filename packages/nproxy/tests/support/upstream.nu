@@ -13,6 +13,7 @@
 //   /big       2 MiB of `a`
 //   /conn      which accepted connection served this (keep-alive reuse)
 //   /status/N  an empty response with status N
+//   /range     206 of bytes 0-3 of `0123456789` (a range passed back)
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -125,6 +126,11 @@ $ `../../src/chunked.nu`
         ? ( __is b to tl `/big` ) {
             : ~ i k 0
             ~ < k 2097152 { ( vec_push [u] body 97 ) = k + k 1 }
+        } {}
+        ? ( __is b to tl `/range` ) {
+            = status 206
+            ( bytes_extend_str extra `Content-Range: bytes 0-3/10\r\n` )
+            ( bytes_extend_str body `0123` )
         } {}
         ? ( __is b to tl `/conn` ) { ( bytes_push_int body id ) ( vec_push [u] body 10 ) } {}
         ? ( __starts b to tl `/status/` ) {

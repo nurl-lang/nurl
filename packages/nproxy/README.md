@@ -40,6 +40,17 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   `rsync -t`) and a length keeps the old tag too: give such assets
   versioned names. A FIFO or device
   under the root is refused without the open waiting on it.
+- **Byte ranges** (RFC 9110 §14). A GET with one `Range` field gets a
+  `206` of that range, sent by `sendfile` from its offset. Several
+  ranges get a `multipart/byteranges` body whose parts each go by
+  `sendfile` too, with a boundary drawn from the OS's random source. A
+  set with no byte in the file gets a `416` with `Content-Range: bytes
+  */length`. `If-Range` must name the file as it is by its strong
+  `ETag`; otherwise, a date included, the whole file goes (whole-second
+  dates cannot tell two versions written within one second apart). Overlapping or nearby ranges are merged, so a request
+  cannot make an answer larger than the file plus its framing, and a
+  field with more than `max_ranges` ranges (default 64) is ignored.
+  Range requests pass through the proxy untouched, `206`s back.
 - **Fixed answers.** A location can return a status with a body, or a
   redirect.
 - **Virtual servers** are chosen by `Host` (exact or `*.suffix`, letters
@@ -76,8 +87,9 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   put in its place.
 
 HTTP/1.0 and HTTP/1.1 only, offered over ALPN as `http/1.1`. Not yet
-supported: HTTP/2, WebSocket tunnelling (a `101` from an upstream becomes
-a `502`), range requests and response caching.
+supported: HTTP/2 and HTTP/3 (under way: AGORA-1216, AGORA-1217),
+WebSocket tunnelling (a `101` from an upstream becomes a `502`) and
+response caching.
 
 ## Use
 
@@ -94,6 +106,7 @@ client_idle_timeout_ms = 60000
 client_header_timeout_ms = 30000
 max_head_bytes = 16384
 max_body_bytes = 0                           # 0 = no limit
+max_ranges = 64                              # 0 turns range requests off
 
 [[upstream]]
 name = "app"

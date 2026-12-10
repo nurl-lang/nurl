@@ -3,7 +3,8 @@
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { renderMarkdown } from "./src/markdown.ts";
-import { findReadmeInTar, normalizeRelPath, listTarFiles, listTarSrcModules, readmeFirstParagraph, gunzipBounded, countTarEntries, ArchiveTooLarge, MAX_UNPACKED_BYTES } from "./src/readme.ts";
+import { highlight, highlightLines, languageFor, languageForPath } from "./src/highlight.ts";
+import { findReadmeInTar, findTarMember, joinRelPath, normalizeRelPath, listTarFiles, listTarSrcModules, readmeFirstParagraph, gunzipBounded, countTarEntries, ArchiveTooLarge, MAX_UNPACKED_BYTES } from "./src/readme.ts";
 import { renderNurldoc, extractSymbols, symbolsIndex } from "./src/nurldoc.ts";
 
 let pass = 0, fail = 0;
@@ -254,6 +255,138 @@ const NUDOC = `// demo.nu — the fixture module.
   tar.set(new TextEncoder().encode("b.txt"), 1024);
   tar.set(new TextEncoder().encode("00000000000"), 1024 + 124);
   ok(countTarEntries(tar) === 2, `countTarEntries counts members (got ${countTarEntries(tar)})`);
+}
+
+// ── <details> / <summary> ─────────────────────────────────────────────
+{
+  const md = [
+    "   <details><summary>the nginx configuration</summary>",
+    "",
+    "```nginx",
+    "worker_processes 3;",
+    "```",
+    "",
+    "nproxy used the equivalent `nproxy.toml` (`access_log = \"off\"`,",
+    "`keepalive = 512`).",
+    "</details>",
+  ].join("\n");
+  const h = renderMarkdown(md);
+  has(h, "<details>\n<summary>the nginx configuration</summary>", "details + summary emitted");
+  has(h, `<pre><code class="language-nginx">`, "fenced code inside details");
+  has(h, "<code>keepalive = 512</code>).</p>\n</details>", "paragraph closes before </details>");
+  absent(h, "&lt;details", "details tags not shown as text");
+  absent(h, "&lt;summary", "summary tags not shown as text");
+  has(renderMarkdown("<details open>\n<summary>S</summary>\n\nbody\n\n</details>"), "<details open>", "details open kept");
+  has(renderMarkdown("<details>\n<summary>**b** <x></summary>\nbody</details>"), "<summary><strong>b</strong> &lt;x&gt;</summary>", "summary is inline-rendered + escaped");
+  has(renderMarkdown("<details>\nunclosed"), "</details>", "an unclosed details is closed at the end");
+  has(renderMarkdown("</details>"), "&lt;/details&gt;", "a stray </details> stays text");
+  absent(renderMarkdown("<details onclick=\"x()\">"), "<details onclick", "attributes never pass through");
+  has(renderMarkdown("```\n<details>\n```"), "&lt;details&gt;", "details inside fenced code is code");
+}
+
+// ── fences ────────────────────────────────────────────────────────────
+has(renderMarkdown("~~~\nx\n~~~"), "<pre><code>x</code></pre>", "tilde fence");
+has(renderMarkdown("````text\n```\ninner\n```\n````"), "```\ninner\n```", "a longer fence holds a shorter one");
+has(renderMarkdown("  ```\n    a\n  b\n  ```"), "<pre><code>  a\nb</code></pre>", "fence indentation stripped from content");
+has(renderMarkdown("```nurl params=\"x\"\n@ f → i { ^ 1 }\n```"), `class="language-nurl"`, "info string's first word is the language");
+
+// ── syntax highlighting (the playground's NURL grammar) ───────────────
+{
+  const h = highlight("@ main → i {\n  ( puts `hi\\n` ) // c\n  ^ 0\n}", "nurl");
+  has(h, "<span class=hb>@</span> <span class=hf>main</span>", "function sigil + name");
+  has(h, "<span class=ht>i</span>", "primitive type");
+  has(h, "<span class=hs>`hi</span><span class=he>\\n</span><span class=hs>`</span>", "string + escape");
+  has(h, "<span class=hc>// c</span>", "comment");
+  has(h, "<span class=hk>^</span> <span class=hn>0</span>", "return + number");
+  const multi = highlightLines("( x `a\nb` )", "nurl");
+  ok(multi.length === 2 && multi[1].startsWith("<span class=hs>b`</span>"), "a string state carries across lines");
+  has(highlight("<script>", "nurl"), "&lt;", "highlighted text is escaped");
+  absent(highlight("a <b> \"c\" & d", "sh"), "<b>", "no markup survives highlighting");
+  has(highlight('name = "x"', "toml"), '<span class=hi>name</span> <span class=ho>=</span> <span class=hs>&quot;x&quot;</span>', "toml");
+  has(highlight("worker_processes 3;", "nginx"), "<span class=hk>worker_processes</span>", "nginx directive");
+  ok(highlight("plain <x>", null) === "plain &lt;x&gt;", "unknown language: escaped only");
+  ok(languageFor("NU") === "nurl" && languageFor("jsonc") === "json" && languageFor("console") === "sh", "fence aliases");
+  ok(languageForPath("src/main.nu") === "nurl" && languageForPath("nurl.toml") === "toml" &&
+     languageForPath("Makefile") === "make" && languageForPath("LICENSE") === null, "file languages");
+  has(renderMarkdown("```nu\n@ f → i { ^ 1 }\n```"), "<span class=hf>f</span>", "README nurl block highlighted");
+  has(renderMarkdown("```sh\nls -l\n```"), `<pre><code class="language-sh">ls -l</code></pre>`, "plain shell words stay plain");
+}
+
+// ── mermaid + svg blocks ──────────────────────────────────────────────
+{
+  const mm = renderMarkdown("```mermaid\ngraph TD; A-->B\n```");
+  has(mm, `class="codewrap mmwrap" data-mm`, "mermaid block marked for drawing");
+  has(mm, `<code class="language-mermaid">graph TD; A--&gt;B</code>`, "mermaid source kept (escaped)");
+  const svg = renderMarkdown("```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>\n```");
+  has(svg, `<img class=svgimg alt="SVG image" src="data:image/svg+xml;charset=utf-8,%3Csvg`, "svg shown as a data: image");
+  absent(svg, "<svg", "svg markup never inlined");
+  absent(svg, "<script", "svg script never inlined");
+  has(renderMarkdown("```xml\n<?xml version=\"1.0\"?>\n<svg/>\n```"), "svgwrap", "xml that is an <svg> is an image");
+  absent(renderMarkdown("```xml\n<note/>\n```"), "svgwrap", "other xml is code");
+}
+
+// ── link resolution kinds ─────────────────────────────────────────────
+{
+  const kinds: string[] = [];
+  renderMarkdown("![i](a.png) [l](b.md)", (u, k) => { kinds.push(`${k}:${u}`); return u; });
+  ok(kinds.join(",") === "img:a.png,link:b.md", `resolver told img vs link (got ${kinds.join(",")})`);
+}
+
+// ── relative paths in the file viewer ─────────────────────────────────
+ok(joinRelPath("docs/deep", "../../README.md") === "README.md", "join climbs within the archive");
+ok(joinRelPath("", "./docs//x.md") === "docs/x.md", "join drops . and empty segments");
+ok(joinRelPath("docs", "../../x") === null, "join refuses to leave the archive");
+{
+  const t = tarMulti([
+    { name: "README.md", body: "r" },
+    { name: "leaf.nu", body: "deep", prefix: "very/deep/dir" },
+  ]);
+  ok(new TextDecoder().decode(findTarMember(t, "very/deep/dir/leaf.nu")!) === "deep", "findTarMember: long (prefixed) path");
+  ok(findTarMember(t, "leaf.nu") === null, "findTarMember: exact paths only");
+}
+
+// ── review fixes (PR #2736) ───────────────────────────────────────────
+{
+  // A line of thousands of </details> (or <details>) tags costs its length,
+  // not its length squared.
+  let t = performance.now();
+  const many = renderMarkdown("<details>\nx " + "</details>".repeat(52000));
+  ok(performance.now() - t < 3000, `52k closing tags render in linear time (${(performance.now() - t).toFixed(0)} ms)`);
+  ok(many.split("</details>").length - 1 === 1, "only the one open details is closed; the rest stay text");
+  t = performance.now();
+  renderMarkdown("<details>".repeat(52000) + "<summary>s</summary>x");
+  ok(performance.now() - t < 3000, `52k opening tags render in linear time (${(performance.now() - t).toFixed(0)} ms)`);
+  has(renderMarkdown("<details open><summary>a</summary> text </details>"),
+    "<details open>\n<summary>a</summary>\n<p>text</p>\n</details>", "open + summary + text + close on one line");
+
+  // Words that fail a lookahead are consumed once (CSS property, TOML key,
+  // C-family call): a long colon-free line is not quadratic.
+  for (const [lang, line] of [["css", "a".repeat(1000)], ["toml", "a-".repeat(500)], ["js", "a-".repeat(500)]] as const) {
+    const code = Array(130).fill(line).join("\n");
+    const t0 = performance.now();
+    highlight(code, lang);
+    ok(performance.now() - t0 < 1500, `${lang}: 128 KiB of failing words highlights in linear time (${(performance.now() - t0).toFixed(0)} ms)`);
+  }
+  has(highlight("a { color: red; }", "css"), "<span class=hi>color</span>", "css property still coloured");
+  has(highlight("margin: 10px;", "css"), "<span class=hn>10px</span>", "css number still coloured");
+  has(highlight("a.b-c = 1", "toml"), "<span class=hi>a.b-c</span>", "toml dotted key still coloured");
+  has(highlight("foo(1)", "js"), "<span class=hf>foo</span>", "js call still coloured");
+
+  // Listing and lookup share one canonical path form.
+  ok(normalizeRelPath("docs//./notes.txt/") === "docs/notes.txt", "normalize drops . and empty segments");
+  ok(normalizeRelPath("/etc/passwd") === null && normalizeRelPath("./") === null, "normalize rejects absolute + empty");
+  const t2 = tarMulti([
+    { name: "docs//notes.txt", body: "one" },
+    { name: "./docs/notes.txt", body: "second" },
+    { name: "../evil", body: "x" },
+    { name: "/abs", body: "x" },
+  ]);
+  const lf = listTarFiles(t2);
+  ok(lf.length === 1 && lf[0].path === "docs/notes.txt", `duplicates listed once under the canonical path (got ${JSON.stringify(lf)})`);
+  ok(lf[0].size === 6, "a duplicate is listed with the last copy's size");
+  ok(new TextDecoder().decode(findTarMember(t2, "docs/notes.txt")!) === "second", "lookup returns the last copy (what unpack leaves)");
+  ok(new TextDecoder().decode(findTarMember(t2, "docs//notes.txt")!) === "second", "a non-canonical request finds the canonical member");
+  ok(findTarMember(t2, "../evil") === null, "unsafe paths are never found");
 }
 
 console.log(`\n==== ${pass} passed, ${fail} failed ====`);

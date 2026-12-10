@@ -1,0 +1,22 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+  ok   no Range: 200, whole
+  ok   no Range: Accept-Ranges
+  ok   one range: 206
+  ok   one range: body
+  ok   one range: Content-Range
+  ok   one range: Content-Type
+  ok   suffix range
+  ok   unsatisfiable: 416
+  ok   unsatisfiable: Content-Range
+  ok   several: 206
+  ok   several: multipart
+  ok   several: parts
+  ok   several: closing delimiter
+  ok   HEAD ignores Range
+  ok   two Range fields ignored
+  ok   a bad set ignored
+  ok   If-Range without validators: whole
+http_static_range: all checks passed

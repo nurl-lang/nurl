@@ -161,3 +161,36 @@ proxied plain user 17 185 → 17 115. The fourth round read no clock
 until a record came in pieces, but then a byte arriving late in a wait
 restarted a full timeout (up to twice the timeout); the reactor reads
 no clock on its fast path, so the bound's start costs this one read.
+
+# Byte ranges (AGORA-1215, same machine, 2026-12-10)
+
+Baseline: main a86b1d0c3, recorded before the first change. Compile
+(setarch -R, build/nurlc, IR only; no compiler change in this work):
+
+| Source | before: instructions:u / peak RSS | after | Δ |
+|---|---:|---:|---:|
+| compiler/nurlc.nu | 25 372 651 445 / 182 836 KB | unchanged (not touched) | 0 |
+| bench/http_server.nu | 10 346 313 570 / 95 960 KB | 10 426 800 996 / 97 828 KB | +0.78 % |
+| packages/nproxy/src/main.nu | 5 176 610 464 / 52 320 KB | 5 269 359 617 / 52 728 KB | +1.79 % |
+| stdlib/ext/http_static.nu | 6 856 384 660 / 64 628 KB | 6 936 858 112 / 64 984 KB | +1.17 % |
+
+The growth is the new code being compiled, not a slower compiler: an
+A/B with only `$ stdlib/ext/http_range.nu` added to the old
+http_static.nu costs +54 M, of which range_eval is 26 M. Compiling a
+function costs the same in both contexts per call site (measured with
+generated bodies of 100 calls each). bench/http_server.nu grows because
+packages/http's static handler is serve_static.
+
+Run time (3 workers on cores 3–5, oha -c 64 for 5 s on 6–11, CPU µs
+per request from /proc/<pid>/stat, A/B alternated twice, two runs each):
+
+| | before | after |
+|---|---:|---:|
+| fixed answer | 19.85–20.29 | 20.04–20.26 |
+| static, 14 B file | 44.12–44.90 | 44.78–45.03 |
+| static, 1 MiB file | 243.8–251.0 | 244.6–256.0 |
+| proxied | 37.02–38.23 | 37.50–37.76 |
+| RSS after the runs | 3.7–4.5 MB | 3.8–4.5 MB |
+
+A whole-file answer now also says `Accept-Ranges: bytes` and looks for
+one Range field. That is within noise in every row.

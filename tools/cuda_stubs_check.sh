@@ -22,10 +22,15 @@ miss=0
 # as _cuInit — so it is stripped there, to compare with the C names)
 upfx=""
 [ "$(uname -s)" = Darwin ] && upfx="_"
+# The symbol lister: binutils' nm, else LLVM's llvm-nm (same output). An
+# image with only the pinned LLVM toolchain (nurlapi/Dockerfile,
+# tools/install-llvm.sh) has llvm-nm and no binutils. $NM overrides.
+NM="${NM:-$(command -v nm || command -v llvm-nm || true)}"
+[ -n "$NM" ] || { echo "cuda_stubs_check: neither nm nor llvm-nm is on PATH" >&2; exit 2; }
 for lib in cuda nvrtc; do
     obj="stdlib/${lib}_stubs.o"
     [ -f "$obj" ] || { echo "cuda_stubs_check: $obj not built — run ./build.sh" >&2; exit 2; }
-    have="$(nm "$obj" | awk -v p="$upfx" '$2 == "T" { s = $3; if (p != "" && substr(s, 1, 1) == p) s = substr(s, 2); print s }')" || exit 2
+    have="$("$NM" "$obj" | awk -v p="$upfx" '$2 == "T" { s = $3; if (p != "" && substr(s, 1, 1) == p) s = substr(s, 2); print s }')" || exit 2
     for f in $(grep -rhoE "^& \`$lib\` @ [A-Za-z0-9_]+" packages --include='*.nu' | awk '{print $4}' | sort -u); do
         if ! grep -qx "$f" <<< "$have"; then
             echo "cuda_stubs_check: $f is declared from \`$lib\` but stdlib/${lib}_stubs.c has no stub" >&2
