@@ -5648,8 +5648,25 @@ $ `tv_core.nu`
     } {}
 
     // (AGORA-1100) what each slot is: the allocas, then the owning
-    // parameters; the rest are registers
+    // parameters; the rest are registers, `r%rN` for one that is a
+    // register's own (vslot_map), which nurlc's --slot-names may tie to a
+    // core temporary (AGORA-1195)
     : ( Vec String ) skeys ( vec_new [String] )
+    : ( Vec String ) regk ( vec_new [String] )
+    : ~ i rki 0
+    ~ < rki total_slots { ( vec_push [String] regk ( string_new ) ) = rki + rki 1 }
+    : ( Vec String ) vks ( map_keys [String i] vslot_map )
+    : ~ i vki 0
+    ~ < vki ( vec_len [String] vks ) {
+        : s vk ( string_data ( vec_at [String] vks vki ) )
+        : i vx ( ll_map_get vslot_map vk )
+        ? & >= vx n_fixed < vx total_slots {
+            : String rk ( string_from `r` )
+            ( string_push_str rk vk )
+            ( vec_set [String] regk vx rk )
+        } {}
+        = vki + vki 1
+    }
     : ~ i ski 0
     ~ < ski total_slots {
         : String ky ( string_new )
@@ -5661,7 +5678,7 @@ $ `tv_core.nu`
                 : s ppn ( string_data ( vec_at [String] . f params ( vec_at [i] param_index - ski n_alloca ) ) )
                 ( string_push_char ky 112 )
                 ( string_push_str ky ppn )
-            } {}
+            } { ( string_push_str ky ( string_data ( vec_at [String] regk ski ) ) ) }
         }
         ( vec_push [String] skeys ky )
         = ski + ski 1
