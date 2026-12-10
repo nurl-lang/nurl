@@ -46550,7 +46550,20 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                             { ( die lex ( nurl_str_cat3
                                 ( nurl_str_cat4 `argument ` ( nurl_str_int + arg_idx 1 ) ` to '` fname )
                                 ( nurl_str_cat4 `' is the integer literal ` av ` where the parameter is a pointer ('` ( llvm_to_nurl ( nurl_llty __want ) ) )
-                                `') — a literal is not an address, and the callee would dereference it. Pass a string or buffer of that type; '0' is accepted as the null pointer, and a handle held in a binding is converted as before.` ) ) }
+                                `') — a literal is not an address, and the callee would dereference it. Pass a string or buffer of that type; '0' is accepted as the null pointer; no other literal is passed as a pointer directly. Only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may turn a number into a pointer.` ) ) }
+                            {}
+                            // …nor is a number held in a register, in safe
+                            // code: `: i n 5 ( nurl_println n )` handed the
+                            // callee 5 as an address and segfaulted, as did
+                            // a slice's length read as `. s 1` (AGORA-1201).
+                            // Only an `unsafe` function (or the trusted
+                            // library) turns a number into a pointer, and
+                            // there it vouches for what it points at.
+                            ? & & ( bck_sound ) ! ( bck_unsafe_ctx ) ! ( seq av `0` ) {
+                                ( die lex ( nurl_str_cat3
+                                ( nurl_str_cat4 `argument ` ( nurl_str_int + arg_idx 1 ) ` to '` fname )
+                                ( nurl_str_cat4 `' is a number (type '` ( llvm_to_nurl ( nurl_llty at ) ) `') where the parameter is a pointer ('` ( llvm_to_nurl ( nurl_llty __want ) ) )
+                                `') — a number is not an address, and the callee would read or write memory at it. Pass a value of the parameter's type (a string, a buffer). Turning a number into a pointer is raw memory: only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may do it.` ) ) }
                             {}
                             : s __nv ( nurl_cg_reg cg )
                             ( nurl_print `  ` ) ( nurl_print __nv )
