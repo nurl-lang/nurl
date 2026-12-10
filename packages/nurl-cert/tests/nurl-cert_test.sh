@@ -2333,7 +2333,8 @@ else bad "Phase D: temporaries tied by id (certify rc $rc, verify rc $vrc)"; sed
 # slot, it is lent no longer. A slot no store gave null in the entry block
 # holds what the stack held: its release is no no-op, and a slot given a
 # value copied from one is refused; a copy of a slot known null stays null,
-# and a write through a pointer into the slot ends what was known of it. A fresh value a call took over is no raw
+# and a write through a pointer into the slot ends what was known of it; a
+# null fact a release relied on, withdrawn later in the walk, refuses it. A fresh value a call took over is no raw
 # slot's, nor handed over again, and a keeps= parameter is a view, no owner.
 TP="packages/nurl-cert/tests"; TS="$TP/tv_raw_probes.sums"
 if "$C" tv "$TP/tv_raw_alias_released_twice.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
@@ -2356,6 +2357,8 @@ if "$C" tv "$TP/tv_raw_alias_released_twice.llir" --sums "$TS" --verbose 2>&1 | 
     && "$C" tv "$TP/tv_raw_slot_given_an_unset_value.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a raw text slot released whose value may never have been set" \
     && "$C" tv "$TP/tv_raw_slot_given_a_null_copy.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
     && "$C" tv "$TP/tv_raw_slot_written_through_an_alias.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
+    && "$C" tv "$TP/tv_raw_null_fact_withdrawn_after_its_copy.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a raw text slot's null fact withdrawn after a release relied on it" \
+    && "$C" tv "$TP/tv_raw_null_fact_withdrawn_before_its_copy.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a raw text slot released whose value may never have been set" \
     && "$C" tv "$TP/tv_raw_fresh_handed_over_twice.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: __nurl_fn.two: a value a call took over handed over again: %p" \
     && "$C" tv "$TP/tv_raw_fresh_handed_over_twice.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a value a call took over handed over again: %r"; then
     ok "tv: raw-text releases are no operation only on a slot known null; a raw slot owns only a fresh value (AGORA-1206)"
