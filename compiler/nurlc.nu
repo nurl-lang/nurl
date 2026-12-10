@@ -34386,11 +34386,16 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
 // Emitted wherever the function-exit owned-string drops run.
 @ mem_drain_deferred i cg → v {
     = g_drain_n + g_drain_n 1
-    : ~ s rest ( nurl_sym_get g_fn_escapes `__deferred_drops__` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s ptr ( str_first_word rest )
-        = rest ( str_skip_word rest )
-        ( emit_rawstr_release ptr ) ( emit_dbg_eol )
+    // (AGORA-1206: last parked first - the list, append-only for the
+    // back-edge cursor, walked back in place)
+    : s all ( nurl_sym_get g_fn_escapes `__deferred_drops__` )
+    : ( Slice u ) allv ( slice_of_str all )
+    : ~ i e ( nurl_str_len all )
+    ~ > e 0 {
+        : i b ( __word_start_back allv e )
+        : s ptr ( __span_dup all b e )
+        = e ? > b 0 - b 1 0
+        ? != 0 ( nurl_str_len ptr ) { ( emit_rawstr_release ptr ) ( emit_dbg_eol ) } {}
     }
 }
 
@@ -34417,11 +34422,14 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
     : s all ( nurl_sym_get g_fn_escapes `__deferred_drops__` )
     : i n ( nurl_str_len all )
     ? <= n from { ^ v } {}
-    : ~ s rest ( nurl_str_slice all from - n from )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s ptr ( str_first_word rest )
-        = rest ( str_skip_word rest )
-        ? & != 0 ( nurl_str_len ptr ) > ( nurl_str_to_int ( nurl_sym_get g_fn_escapes ( nurl_str_cat `__ddn` ptr ) ) ) exits {
+    // (last parked first: the part past `from` walked back in place)
+    : ( Slice u ) allv ( slice_of_str all )
+    : ~ i e n
+    ~ > e from {
+        : i b ( __word_start_back allv e )
+        : s ptr ( __span_dup all b e )
+        = e ? > b 0 - b 1 0
+        ? & & >= b from != 0 ( nurl_str_len ptr ) > ( nurl_str_to_int ( nurl_sym_get g_fn_escapes ( nurl_str_cat `__ddn` ptr ) ) ) exits {
             ( emit_rawstr_release ptr ) ( emit_dbg_eol )
         } {}
     }

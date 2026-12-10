@@ -3502,7 +3502,7 @@ $ `tv_core.nu`
                         ? >= ( nurl_str_find rls ` = load ` ) 0 {
                             = oown ( __tv_rhs_names_raw_slot raw_slots raw_alias rls )
                         } {
-                            ? >= ( nurl_str_find rls ` = call ` ) 0 {
+                            ? >= ( nurl_str_find rls ` call ` ) 0 {
                                 = oown ( __tv_is_raw_fresh ctx pinfo ( string_data odf ) )
                             } {
                                 ? < ( nurl_str_find rls ` = icmp ` ) 0 {
@@ -3550,18 +3550,14 @@ $ `tv_core.nu`
         : ~ i rli2 0
         ~ & raw_esc < rli2 nall {
             : s rls ( string_data ( vec_at [String] . pinfo all_lines rli2 ) )
-            ? & & ( __tv_defines_reg rls ) >= ( nurl_str_find rls ` = load ` ) 0 | >= ( nurl_str_find rls ` = load i8*,` ) 0 >= ( nurl_str_find rls ` = load ptr,` ) 0 {
-                ? ! ( __tv_rhs_names_raw_slot raw_slots raw_alias rls ) {
-                    : ( Vec String ) lw ( __tv_operands rls )
-                    : ~ String lsrc ( string_new )
-                    : ~ i lwi 1
-                    ~ < lwi ( vec_len [String] lw ) {
-                        ? ( string_starts_with ( vec_at [String] lw lwi ) `%` ) { = lsrc ( string_clone ( vec_at [String] lw lwi ) ) } {}
-                        = lwi + lwi 1
-                    }
+            // (the parsed load: `volatile` and `align` spellings alike)
+            : LlLoad mld ( ll_parse_load rls )
+            ? & == . mld status 1 | != 0 ( nurl_str_eq ( string_data . mld ty ) `i8*` ) != 0 ( nurl_str_eq ( string_data . mld ty ) `ptr` ) {
+                ? ! ( ll_map_has raw_slots ( string_data . mld ptr ) ) {
+                    : String lsrc ( string_clone . mld ptr )
                     : String lrt ( __tv_mem_root pinfo ( string_data lsrc ) )
                     ? | | esc_any == 0 ( string_len lrt ) ( ll_map_has esc_roots ( string_data lrt ) ) {
-                        ( ll_map_set raw_mem_ld ( string_data ( ll_first_word rls ) ) 1 )
+                        ( ll_map_set raw_mem_ld ( string_data . mld reg ) 1 )
                     } {}
                 } {}
             } {}
@@ -3574,7 +3570,7 @@ $ `tv_core.nu`
             : ~ i rmi 0
             ~ < rmi nall {
                 : s rls ( string_data ( vec_at [String] . pinfo all_lines rmi ) )
-                ? & & & ( __tv_defines_reg rls ) < ( nurl_str_find rls ` = load ` ) 0 < ( nurl_str_find rls ` = call ` ) 0 < ( nurl_str_find rls ` = icmp ` ) 0 {
+                ? & & & ( __tv_defines_reg rls ) < ( nurl_str_find rls ` = load ` ) 0 < ( nurl_str_find rls ` call ` ) 0 < ( nurl_str_find rls ` = icmp ` ) 0 {
                     : String mdf ( ll_first_word rls )
                     ? ! ( ll_map_has raw_mem_ld ( string_data mdf ) ) {
                         : ( Vec String ) mw ( __tv_operands rls )
@@ -3788,11 +3784,20 @@ $ `tv_core.nu`
                     ^ ( __tv_res_unsup fname `a store through a pointer into a raw text slot` )
                 } {}
             } {}
+            // (a load through a pointer derived from a raw slot: its value's
+            // identity is the slot's owner, which only a load of the slot
+            // itself carries - refused)
+            ? & == lk 1 > ( map_len [String i] raw_alias ) 0 {
+                : LlLoad ald ( ll_parse_load ls )
+                ? & == . ald status 1 ( ll_map_has raw_alias ( string_data . ald ptr ) ) {
+                    ^ ( __tv_res_unsup fname `a load through a pointer into a raw text slot` )
+                } {}
+            } {}
             // 0a'. a copy of owned raw text taken before the text has its
             // identity (its first store or hand-over): the copy would not
             // carry it, so a hand-over of the copy would go unseen - refused
             // (an `icmp` reads the pointer and yields an `i1`: no copy)
-            ? & & & ( __tv_defines_reg ls ) < ( nurl_str_find ls ` = load ` ) 0 < ( nurl_str_find ls ` = call ` ) 0 < ( nurl_str_find ls ` = icmp ` ) 0 {
+            ? & & & ( __tv_defines_reg ls ) < ( nurl_str_find ls ` = load ` ) 0 < ( nurl_str_find ls ` call ` ) 0 < ( nurl_str_find ls ` = icmp ` ) 0 {
                 : ( Vec String ) cw ( __tv_operands ls )
                 : String cdef ( ll_first_word ls )
                 : ~ i cwi 1
@@ -4879,7 +4884,11 @@ $ `tv_core.nu`
                                     // (…refused only over a value it owns: released,
                                     // handed on or never set, it holds nothing to lose)
                                     : i st_sk ( vec_at [i] . abs sk si )
-                                    ? & st_null | | == st_sk SS_LIVE == st_sk SS_MAYBE_F == st_sk SS_MAYBE_T {
+                                    // (…unless the slot is known null here: a constant-true
+                                    // hand-over cleared it, its value's group still live
+                                    // in the register that carries it on)
+                                    : b st_known_null & < si ( vec_len [b] raw_null ) ( vec_at [b] raw_null si )
+                                    ? & & st_null ! st_known_null | | == st_sk SS_LIVE == st_sk SS_MAYBE_F == st_sk SS_MAYBE_T {
                                         ^ ( __tv_res_unsup fname `null stored over a value the slot owns` )
                                     } {}
                                     // (A raw text's slot owns only what it is given
