@@ -113,6 +113,7 @@ $ `stdlib/std/tls_server.nu`
 $ `stdlib/std/pkey.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/thread.nu`
+$ `stdlib/std/waker.nu`
 
 : | NetErr {
     NetBind
@@ -1952,6 +1953,30 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
     ? != ( nurl_fiber_current ) 0 {
         ^ ( nurl_reactor_wait_io ( nurl_tcp_get_fd raw ) events wait )
     } {}
+    ^ ( nurl_tcp_wait_io raw events wait )
+}
+
+// tcp_wait_io that a waker_wake (stdlib/std/waker.nu) ends too: 1
+// ready, 2 woken, 0 timed out, -1 failed. The loop that owns a
+// connection waits here for its peer and for the fibers it serves at
+// once. Off a fiber, or on another transport (std/net_sim.nu), it is
+// tcp_wait_io, and a wake is seen by the next call.
+@ tcp_wait_io_wake TcpConn c b readable b writable Waker w i timeout_ms → i {
+    ? ( __tc_is_nt c ) { ^ ( nt_wait_io ( __tc_nt c ) readable writable timeout_ms ) } {}
+    ? & readable ( __tcp_buffered_read c ) { ^ 1 } {}
+    : i events + ? readable 1 0 ? writable 2 0
+    : i raw ( __conn_fd c )
+    : ~ i wait timeout_ms
+    ? writable {
+        : i remaining ( nurl_tcp_write_wait_ms raw )
+        ? == remaining 0 { ^ 0 } {}
+        ? & >= remaining 0 | < wait 0 < remaining wait { = wait remaining } {}
+    } {}
+    ? != ( nurl_fiber_current ) 0 {
+        // (no direction: the wake or the deadline alone)
+        ^ ( waker_wait_fd w ? == events 0 -1 ( nurl_tcp_get_fd raw ) events wait )
+    } {}
+    ? == events 0 { ^ -1 } {}
     ^ ( nurl_tcp_wait_io raw events wait )
 }
 

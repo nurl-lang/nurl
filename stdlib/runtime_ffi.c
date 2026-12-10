@@ -5793,6 +5793,8 @@ int nurl_cond_wait_ms(void *cv, void *m, long long ms) {
  * spinlock except the runtime's own park lock inside nurl_fiber_wake,
  * which never takes this one. */
 long long nurl_fiber_park_with_mutex_ms(long long mutex_h, long long timeout_ms);
+long long nurl_fiber_park_io_with_mutex_ms(long long mutex_h, long long fd,
+                                          long long events, long long timeout_ms);
 long long nurl_fiber_wake(long long fiber_h);
 
 typedef struct NurlFCondWaiter {
@@ -8648,11 +8650,12 @@ typedef struct NurlReactorWait {
     int                     heap_idx;    /* -1 = not in timer heap */
     struct NurlReactorWait *free_next;
     struct NurlReactorWait *wake_next;   /* transient wake batch */
-    /* A nurl_fiber_park_with_mutex_ms park (fd = -1): the fiber's
-     * timed_park points here until a wake or the deadline claims it.
-     * park_state: 0 registered, not yet activated; 1 activated (in the
-     * heap when it has a deadline); 2 woken before its activation —
-     * the activation then wakes it at once. Lock held for both. */
+    /* A nurl_fiber_park_io_with_mutex_ms park: the fiber's timed_park
+     * points here until a wake, the deadline or (fd >= 0) the fd's
+     * readiness claims it. park_state: 0 registered, not yet activated;
+     * 1 activated (in the heap when it has a deadline, on its fd's chain
+     * when it has one); 2 woken before its activation — the activation
+     * then wakes it at once. Lock held for all. */
     int                     mutex_park;
     int                     park_state;
     /* An accept's wait: the fiber runs as soon as it is polled ready
@@ -8972,6 +8975,13 @@ static void nurl__np_chain_remove(NurlReactorWait *w) {
     w->fd_next = NULL;
 }
 
+/* An entry taken off its fd's chain to be woken (ready, closed, shut):
+ * a wakeable park is claimed, so a later nurl_fiber_wake finds nothing
+ * and leaves the fiber alone. Lock held. */
+static void nurl__np_claim(NurlReactorWait *w) {
+    if (w->mutex_park && w->fiber) w->fiber->timed_park = NULL;
+}
+
 /* Persistent edge-triggered registration: once per fd lifetime.
  * 0 on success; -1 when the fd cannot be polled (closed, or a plain
  * file) — the caller wakes the waiter instead, the answer poll(2)
@@ -9051,6 +9061,7 @@ static NurlReactorWait *nurl__np_deliver_locked(NurlNpFd *s, unsigned pr,
             *pp = wt->fd_next;
             wt->fd_next = NULL;
             nurl__np_heap_remove(wt);
+            nurl__np_claim(wt);
             wt->result = 1;
             wt->wake_next = batch;
             batch = wt;
@@ -9105,6 +9116,7 @@ static NurlReactorWait *nurl__np_probe_all_locked(NurlReactorWait *batch) {
                 *pp = w->fd_next;
                 w->fd_next = NULL;
                 nurl__np_heap_remove(w);
+                nurl__np_claim(w);
                 w->result = 1;
                 w->wake_next = batch;
                 batch = w;
@@ -9426,7 +9438,12 @@ void nurl__reactor_activate(NurlReactorWait *wt) {
     int admit = wt->admit;
     int verdict = -1;   /* -1 parked; 0/1 wake now with that result */
     pthread_mutex_lock(&nurl__np.lock);
-    if (wt->fd >= 0) {
+    if (wt->fd >= 0 && wt->mutex_park && wt->park_state == 2) {
+        /* A wakeable I/O park woken between the mutex release and this
+         * activation: it never reaches the fd's chain (verdict 2). */
+        verdict = 2;
+    } else if (wt->fd >= 0) {
+        wt->park_state = 1;
         NurlNpFd *s = nurl__np_slot(wt->fd, 1);
         if (!s || nurl__np_register_fd(s, wt->fd, wt->events) != 0) {
             /* Unpollable fd (closed / plain file / table OOM): answer
@@ -9462,6 +9479,10 @@ void nurl__reactor_activate(NurlReactorWait *wt) {
         }
     }
     if (verdict >= 0) {
+        /* (a wakeable park answered here is claimed: no wake reaches a
+         * recycled entry) */
+        if (wt->mutex_park && fb) fb->timed_park = NULL;
+        wt->fiber = NULL;
         wt->free_next = nurl__np.freelist;
         nurl__np.freelist = wt;
     }
@@ -9625,11 +9646,49 @@ NURL_TLS_FN long long nurl_fiber_sleep_ms(long long ms) {
  * has lost nothing: the fiber relocks the mutex and looks again at what
  * it waited for. */
 NURL_TLS_FN long long nurl_fiber_park_with_mutex_ms(long long mutex_h, long long timeout_ms) {
+    return nurl_fiber_park_io_with_mutex_ms(mutex_h, -1, 0, timeout_ms);
+}
+
+/* nurl_fiber_park_with_mutex_ms that also ends when `fd` is ready for
+ * `events` (1 read, 2 write; fd -1: none): 1 ready (or woken, without
+ * an fd), 2 woken by nurl_fiber_wake, 0 the deadline passed — the mutex
+ * released in every case — or -1 not on a fiber, the mutex still held.
+ * One entry, so readiness, a wake and the deadline race for it under
+ * the netpoller lock and the fiber runs exactly once. An event loop
+ * waits on its socket this way while other fibers hand it work: they
+ * take the mutex, queue the work and wake it. A readiness edge banked
+ * before the park answers at once, without parking. */
+NURL_TLS_FN long long nurl_fiber_park_io_with_mutex_ms(long long mutex_h, long long fd,
+                                                       long long events, long long timeout_ms) {
     NurlWorker *w = nurl__tls_worker;
     if (!w || !w->current) return -1;
+    short mask = (short)(((events & 1) ? POLLIN : 0) | ((events & 2) ? POLLOUT : 0));
+    if (fd >= 0) {
+        long long v;
+        if (!mask || nurl__wait_fd_bad(fd, &v)) {
+            /* nothing to wait for, or no descriptor it can name: "ready",
+             * as nurl_reactor_wait_io answers */
+            pthread_mutex_unlock((pthread_mutex_t *)(uintptr_t)mutex_h);
+            return 1;
+        }
+    }
     nurl__np_start_if_needed();
     if (!nurl__np.started) return -1;
+#if defined(_WIN32)
+    if (fd >= 0 && !nurl__np.psn)
+        nurl_panic("async socket I/O needs Windows build 20348 or later (Windows 11, "
+                   "Windows Server 2022): this Windows has no ProcessSocketNotifications, "
+                   "which a fiber's socket wait is built on");
+#endif
     pthread_mutex_lock(&nurl__np.lock);
+    if (fd >= 0) {
+        NurlNpFd *s = nurl__np_slot((nurl_np_fd_t)fd, 0);
+        if (s && nurl__np_take_ready(s, mask)) {
+            pthread_mutex_unlock(&nurl__np.lock);
+            pthread_mutex_unlock((pthread_mutex_t *)(uintptr_t)mutex_h);
+            return 1;
+        }
+    }
     NurlReactorWait *wt = nurl__np.freelist;
     if (wt) nurl__np.freelist = wt->free_next;
     pthread_mutex_unlock(&nurl__np.lock);
@@ -9638,8 +9697,8 @@ NURL_TLS_FN long long nurl_fiber_park_with_mutex_ms(long long mutex_h, long long
         if (!wt) return -1;
     }
     NurlFiber *cur = w->current;
-    wt->fd = -1;
-    wt->events = 0;
+    wt->fd = fd >= 0 ? (nurl_np_fd_t)fd : -1;
+    wt->events = fd >= 0 ? mask : 0;
     wt->deadline_ms = (timeout_ms < 0) ? -1
                     : nurl__now_ms_internal() + timeout_ms;
     wt->fiber = cur;
@@ -9680,11 +9739,14 @@ long long nurl_fiber_wake(long long fiber_h) {
         return 1;
     }
     nurl__np_heap_remove(wt);
+    /* an I/O park is still on its fd's chain: off it, and woken (2) */
+    int io = wt->fd >= 0;
+    if (io) nurl__np_chain_remove(wt);
     wt->fiber = NULL;
     wt->free_next = nurl__np.freelist;
     nurl__np.freelist = wt;
     pthread_mutex_unlock(&nurl__np.lock);
-    f->last_park_result = 1;
+    f->last_park_result = io ? 2 : 1;
     nurl_fiber_unpark((long long)(uintptr_t)f);
     return 1;
 }
@@ -9755,6 +9817,7 @@ int nurl__np_close(nurl_sockfd_t sock) {
             NurlReactorWait *n = w->fd_next;
             w->fd_next = NULL;
             nurl__np_heap_remove(w);
+            nurl__np_claim(w);
             w->result = 1;
             w->wake_next = batch;
             batch = w;
@@ -9809,6 +9872,7 @@ void nurl__reactor_read_shut(long long fd) {
                 *pp = w->fd_next;
                 w->fd_next = NULL;
                 nurl__np_heap_remove(w);
+                nurl__np_claim(w);
                 w->result = 1;
                 w->wake_next = batch;
                 batch = w;
@@ -9867,9 +9931,9 @@ typedef struct NurlReactorWait {
                                           * inactive entries are skipped to
                                           * close the park/unpark race. */
     struct NurlReactorWait *next;
-    /* A nurl_fiber_park_with_mutex_ms park (fd = -1), as in the Linux
-     * backend: park_state 0 registered, 1 activated, 2 woken before its
-     * activation. Lock held for both. */
+    /* A nurl_fiber_park_io_with_mutex_ms park, as in the Linux backend:
+     * park_state 0 registered, 1 activated, 2 woken before its
+     * activation. Lock held for all. */
     int                     mutex_park;
     int                     park_state;
     /* An accept's wait (Admission, under "Service order"). */
@@ -10025,6 +10089,8 @@ static void *nurl__reactor_loop(void *arg) {
                 if (i > 0 && i < nfds && batch[i] == w &&
                     (fds[i].revents & (w->events | POLLERR | POLLHUP | POLLNVAL))) {
                     wake = 1; result = 1;
+                    /* readiness claims a wakeable I/O park */
+                    if (w->mutex_park && w->fiber) w->fiber->timed_park = NULL;
                 }
             }
             if (!wake && w->deadline_ms >= 0 && now >= w->deadline_ms) {
@@ -10105,12 +10171,14 @@ void nurl__reactor_activate(NurlReactorWait *w) {
     if (!w) return;
     NurlFiber *woken = NULL;
     pthread_mutex_lock(&nurl__reactor.lock);
+    int woken_io = 0;
     if (w->mutex_park && w->park_state == 2) {
         /* Woken between the mutex release and this activation: take the
          * entry back out of the list and wake the fiber now. */
         NurlReactorWait **pp = &nurl__reactor.waits;
         while (*pp && *pp != w) pp = &(*pp)->next;
         if (*pp) *pp = w->next;
+        woken_io = w->fd >= 0;
         woken = w->fiber;
         w->fiber = NULL;
         w->next = nurl__reactor.freelist;
@@ -10121,7 +10189,7 @@ void nurl__reactor_activate(NurlReactorWait *w) {
     }
     pthread_mutex_unlock(&nurl__reactor.lock);
     if (woken) {
-        woken->last_park_result = 1;
+        woken->last_park_result = woken_io ? 2 : 1;
         nurl_fiber_unpark((long long)(uintptr_t)woken);
         return;
     }
@@ -10235,8 +10303,25 @@ NURL_TLS_FN long long nurl_fiber_sleep_ms(long long ms) {
  * Linux backend documents, over this backend's wait list: the entry is
  * inactive until the worker loop activates it, after the mutex release. */
 NURL_TLS_FN long long nurl_fiber_park_with_mutex_ms(long long mutex_h, long long timeout_ms) {
+    return nurl_fiber_park_io_with_mutex_ms(mutex_h, -1, 0, timeout_ms);
+}
+
+/* The Linux backend's contract (1 ready, 2 woken, 0 the deadline; the
+ * mutex released; -1 not on a fiber, the mutex held), over this
+ * backend's wait list. No banked readiness here: the reactor polls the
+ * fd once the entry is active. */
+NURL_TLS_FN long long nurl_fiber_park_io_with_mutex_ms(long long mutex_h, long long fd,
+                                                       long long events, long long timeout_ms) {
     NurlWorker *w = nurl__tls_worker;
     if (!w || !w->current) return -1;
+    short mask = (short)(((events & 1) ? POLLIN : 0) | ((events & 2) ? POLLOUT : 0));
+    if (fd >= 0) {
+        long long v;
+        if (!mask || nurl__wait_fd_bad(fd, &v)) {
+            pthread_mutex_unlock((pthread_mutex_t *)(uintptr_t)mutex_h);
+            return 1;
+        }
+    }
     nurl__reactor_start_if_needed();
     if (!nurl__reactor.started) return -1;
     pthread_mutex_lock(&nurl__reactor.lock);
@@ -10249,8 +10334,8 @@ NURL_TLS_FN long long nurl_fiber_park_with_mutex_ms(long long mutex_h, long long
         pthread_mutex_lock(&nurl__reactor.lock);
     }
     NurlFiber *cur = w->current;
-    wt->fd = -1;
-    wt->events = 0;
+    wt->fd = fd >= 0 ? fd : -1;
+    wt->events = fd >= 0 ? mask : 0;
     wt->deadline_ms = (timeout_ms < 0) ? -1 :
                       (nurl__now_ms_internal() + timeout_ms);
     wt->fiber = cur;
@@ -10288,11 +10373,12 @@ long long nurl_fiber_wake(long long fiber_h) {
     NurlReactorWait **pp = &nurl__reactor.waits;
     while (*pp && *pp != wt) pp = &(*pp)->next;
     if (*pp) *pp = wt->next;
+    int io = wt->fd >= 0;
     wt->fiber = NULL;
     wt->next = nurl__reactor.freelist;
     nurl__reactor.freelist = wt;
     pthread_mutex_unlock(&nurl__reactor.lock);
-    f->last_park_result = 1;
+    f->last_park_result = io ? 2 : 1;
     nurl_fiber_unpark((long long)(uintptr_t)f);
     return 1;
 }
@@ -10350,6 +10436,10 @@ NURL_TLS_FN long long nurl_fiber_sleep_ms(long long ms) {
 /* No fiber to park: the caller waits on its condvar instead. */
 NURL_TLS_FN long long nurl_fiber_park_with_mutex_ms(long long mutex_h, long long timeout_ms) {
     (void)mutex_h; (void)timeout_ms; return -1;
+}
+NURL_TLS_FN long long nurl_fiber_park_io_with_mutex_ms(long long mutex_h, long long fd,
+                                                       long long events, long long timeout_ms) {
+    (void)mutex_h; (void)fd; (void)events; (void)timeout_ms; return -1;
 }
 long long nurl_fiber_wake(long long fiber_h) { (void)fiber_h; return 0; }
 

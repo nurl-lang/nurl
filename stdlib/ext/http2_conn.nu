@@ -64,6 +64,7 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/net.nu`
+$ `stdlib/std/waker.nu`
 $ `stdlib/std/panic.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/ext/http.nu`
@@ -180,6 +181,7 @@ $ `stdlib/core/mem.nu`
     b receiving_trailers
     b response_headers_sent
     b refused  // still decode its HPACK block to keep the connection table in sync
+    i credit_due  // app_credit: bytes the application consumed, not yet granted back
 }
 
 // `send_init` is the credit WE may send on this stream — it equals the
@@ -201,7 +203,7 @@ $ `stdlib/core/mem.nu`
         F
         send_init
         recv_init
-        0 F F F
+        0 F F F 0
     }
 }
 
@@ -262,6 +264,15 @@ $ `stdlib/core/mem.nu`
     b peer_settings_seen
     b peer_goaway
     H2FrameWriter writer
+    // A loop that serves streams on other fibers waits on its socket and
+    // on their work at once: a waker_wake ends the wait, and
+    // h2_conn_next answers with a control event (h2_conn_set_waker).
+    ? Waker waker
+    // T: a stream's receive window is given back only as the application
+    // says it consumed the bytes (h2_stream_release), so a stream whose
+    // reader is slow holds at most one window of the peer's data; F (the
+    // default): given back as it arrives (h2_conn_set_app_credit).
+    b app_credit
 }
 
 // Send what the connection still has queued — best effort, never waits:
@@ -387,6 +398,8 @@ $ `stdlib/core/mem.nu`
         ( response_text 500 `internal server error\n` )
         F F
         ( h2_frame_writer tcp 1048576 )
+        @ ?Waker { F }
+        F
     }
     ^ @ !H2Connection H2ConnErr { T c }
 }
@@ -1221,6 +1234,8 @@ $ `stdlib/core/mem.nu`
         ?? wr { T _ → {} F e → { ^ @ !v H2ConnErr { F ( __h2_frame_err_to_conn e ) } } }
         = . c conn_recv_window ( h2_default_initial_window_size )
     } {}
+    // (with app_credit, a stream's window comes back by h2_stream_release)
+    ? . c app_credit { ^ @ !v H2ConnErr { T 0 } } {}
     : ~ i k 0
     ~ < k ( vec_len [H2Stream] . c streams ) {
         : H2Stream s ( __h2_get_stream . c streams k )
@@ -1415,6 +1430,9 @@ $ `stdlib/core/mem.nu`
                     = . s body_received + . s body_received n
                     = . s recv_window - . s recv_window plen
                     = . c conn_recv_window - . c conn_recv_window plen
+                    // (padding is window the application never sees:
+                    // it is due back at once)
+                    ? . c app_credit { = . s credit_due + . s credit_due - plen n } {}
                     : b end != 0 & . frame flags ( h2_flag_end_stream )
                     ? end {
                         ? ( __h2_content_length_mismatch s ) {
@@ -1518,9 +1536,16 @@ $ `stdlib/core/mem.nu`
                 ? <= remaining 0 { ^ @ !v H2FrameErr { F H2FrameReadTimeout } } {}
                 = wait_ms + / remaining 1000000 ? > % remaining 1000000 0 1 0
             } {}
-            : i ready ( tcp_wait_io . c tcp T > ( h2_frame_writer_pending . c writer ) 0 wait_ms )
+            : b want_write > ( h2_frame_writer_pending . c writer ) 0
+            : i ready ?? . c waker {
+                T w → ( tcp_wait_io_wake . c tcp T want_write w wait_ms )
+                F → ( tcp_wait_io . c tcp T want_write wait_ms )
+            }
             ? == ready 0 { ^ @ !v H2FrameErr { F H2FrameReadTimeout } } {}
             ? < ready 0 { ^ @ !v H2FrameErr { F H2FrameReadIo } } {}
+            // woken: the caller has work for the connection (a control
+            // event); what was read stays buffered
+            ? == ready 2 { ^ @ !v H2FrameErr { F H2FrameWouldBlock } } {}
         } {}
     }
     ^ @ !v H2FrameErr { T 0 }
@@ -1602,6 +1627,52 @@ $ `stdlib/core/mem.nu`
 // ── Nonblocking-by-flow-control response writer ────────────────────────
 // These APIs never read from the socket. A short data write means the caller
 // retains the unsent bytes and drives h2_conn_next until credit is available.
+
+// Serve streams from other fibers: the connection's waits end on a
+// waker_wake of `w` too, answered as a control event (stdlib/std/waker.nu).
+@ h2_conn_set_waker inout H2Connection c Waker w → v { = . c waker @ ?Waker { T w } }
+
+// Give stream receive windows back as the application consumes, not as
+// DATA arrives (see the `app_credit` field). Set before the first stream.
+@ h2_conn_set_app_credit inout H2Connection c b on → v { = . c app_credit on }
+
+// `n` bytes of stream `sid`'s DATA were consumed (app_credit): they go
+// back to the peer as window, a WINDOW_UPDATE once a quarter of the
+// initial window is due, so a reader that takes small pieces does not
+// cost a frame each. A stream that is gone, or whose peer already ended
+// it, needs no window: nothing is sent.
+@ h2_stream_release inout H2Connection c i sid i n → !v H2ConnErr {
+    ? <= n 0 { ^ @ !v H2ConnErr { T 0 } } {}
+    : i idx ( __h2_find_stream_index c sid )
+    ? < idx 0 { ^ @ !v H2ConnErr { T 0 } } {}
+    : H2Stream s ( __h2_get_stream . c streams idx )
+    ? | . s end_stream_received == . s state ( h2_state_closed ) { ^ @ !v H2ConnErr { T 0 } } {}
+    : i due + . s credit_due n
+    ? < due / . c our_initial_window_size 4 {
+        : H2Stream acc ( __h2_get_stream . c streams idx )
+        = . acc credit_due due
+        ( __h2_set_stream c idx acc )
+        ^ @ !v H2ConnErr { T 0 }
+    } {}
+    : !v H2FrameErr wr ( __h2_send_window_update c sid due )
+    ?? wr { T _ → {} F e → { ^ @ !v H2ConnErr { F ( __h2_frame_err_to_conn e ) } } }
+    // Queuing the frame wrote the connection: the slot as it is now.
+    : H2Stream upd ( __h2_get_stream . c streams idx )
+    = . upd recv_window + . upd recv_window due
+    = . upd credit_due 0
+    ( __h2_set_stream c idx upd )
+    ^ @ !v H2ConnErr { T 0 }
+}
+
+// A graceful GOAWAY (NO_ERROR) naming the last stream the peer opened:
+// those still run, no new one starts (RFC 9113 §6.8). Sent once; flushed
+// now. T when this call sent it.
+@ h2_conn_goaway inout H2Connection c → b {
+    ? . c goaway_sent { ^ F } {}
+    : !v H2FrameErr wr ( __h2_send_goaway c . c last_peer_stream_id ( h2_err_no_error ) `` )
+    = . c goaway_sent T
+    ?? wr { T _ → { ^ T } F _ → { ^ F } }
+}
 
 @ h2_stream_reset inout H2Connection c i sid i code → !v H2ConnErr {
     : i idx ( __h2_find_stream_index c sid )
