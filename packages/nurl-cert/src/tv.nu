@@ -2698,6 +2698,11 @@ $ `tv_core.nu`
     // group's, and a copy of the same pointer in another slot, released
     // first, leaves this one holding it.
     : ( Vec b ) raw_null ( vec_new [b] )
+    // (AGORA-1206) per raw slot: given `null` in the entry block, as nurlc
+    // does right after its alloca - so a path that never stores into it
+    // leaves it null, and its release frees nothing. A slot with no such
+    // store holds whatever the stack held: releasing it is no no-op.
+    : ( Vec b ) raw_init ( vec_new [b] )
     // (AGORA-1206) the slots `__nurl_rawstr_release` releases: a raw text's,
     // owned by the slot (not by its type: a view is an `i8*` too)
     : ( HashMap String i ) raw_slots ( map_new [String i] )
@@ -3435,12 +3440,13 @@ $ `tv_core.nu`
                     : String axs ( ll_last_word ( string_data ( vec_at [String] . axc raw_args 1 ) ) )
                     : String axv ( ll_last_word ( string_data ( vec_at [String] . axc raw_args 2 ) ) )
                     : i axi ( ll_map_get slot_idx ( string_data axs ) )
+                    // (a lent mark is the next call's only: any hand-over of the
+                    // register ends it, whatever slot it names, and only a
+                    // recognised false one sets it anew)
+                    ( ll_map_del raw_lent ( string_data axv ) )
                     ? & & >= axi 0 < axi ( vec_len [String] raw_ld ) ( ll_map_has . m consts ( string_data axf ) ) {
                         : String axl ( vec_at [String] raw_ld axi )
                         : i axk ( ll_map_get . m consts ( string_data axf ) )
-                        // (a lent mark is the next call's only: any hand-over of the
-                        // register ends it, and the false one sets it anew)
-                        ( ll_map_del raw_lent ( string_data axv ) )
                         ? & & == 0 axk > ( string_len axl ) 0 != 0 ( nurl_str_eq ( string_data axl ) ( string_data axv ) ) {
                             ( ll_map_set raw_lent ( string_data axv ) + raw_call_no 1 )
                         } {}
@@ -4534,6 +4540,10 @@ $ `tv_core.nu`
                                     : ~ i rnk ( vec_len [b] raw_null )
                                     ~ <= rnk si { ( vec_push [b] raw_null F ) = rnk + rnk 1 }
                                     ( vec_set [b] raw_null si st_null )
+                                    ? & st_null == cur 0 {
+                                        ~ <= ( vec_len [b] raw_init ) si { ( vec_push [b] raw_init F ) }
+                                        ( vec_set [b] raw_init si T )
+                                    } {}
                                     ? < si ( vec_len [String] raw_ld ) { ( vec_set [String] raw_ld si ( string_new ) ) } {}
                                     ? st_null {} {
                                         ? & sv_reg ( ll_map_has . meta agg_of sv ) {
@@ -4818,7 +4828,8 @@ $ `tv_core.nu`
                             // AGORA-1206.)
                             : b is_raw_rel & >= si 0 >= ( nurl_str_find ls `@__nurl_rawstr_release(` ) 0
                             : b slot_null ? & >= si 0 < si ( vec_len [b] raw_null ) ( vec_at [b] raw_null si ) F
-                            : b raw_noop & is_raw_rel | == ( vec_at [i] . abs sk si ) SS_EMPTY slot_null
+                            : b slot_init ? & >= si 0 < si ( vec_len [b] raw_init ) ( vec_at [b] raw_init si ) F
+                            : b raw_noop & is_raw_rel | & slot_init == ( vec_at [i] . abs sk si ) SS_EMPTY slot_null
                             ? & >= si 0 ! raw_noop {
                                 : TvOp dop @ TvOp { OP_DROPFORCE si 0 }
                                 ( vec_push [TvOp] ops dop )
