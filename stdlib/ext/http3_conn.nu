@@ -44,6 +44,7 @@ $ `stdlib/ext/server_stream.nu`
     i body_seen  // …and the body's bytes the frames announced so far
     i clen  // streaming mode: the request's content-length (-1: none)
     i hstart  // streaming mode: when its first bytes came (ms), for the head's deadline
+    i srem  // streaming mode: bytes of an unknown frame still to skip
 }
 
 @ h3_kind_request → i { ^ 0 }
@@ -72,7 +73,7 @@ $ `stdlib/ext/server_stream.nu`
 
 @ __h3_stream_new i id i kind → H3StreamBox {
     ^ @ H3StreamBox { ( shared_new [H3Stream] @ H3Stream {
-            id kind ( vec_new [u] ) 0 ( vec_new [Header] ) ( vec_new [u] ) 0 0 0 -1 0
+            id kind ( vec_new [u] ) 0 ( vec_new [Header] ) ( vec_new [u] ) 0 0 0 -1 0 0
         } ) }
 }
 
@@ -726,6 +727,15 @@ $ `stdlib/ext/server_stream.nu`
             = . s drem - . s drem take
             continue
         } {}
+        // an unknown frame's payload is skipped as it comes, never held
+        ? > . s srem 0 {
+            : i avail ( vec_len [u] . s buf )
+            ? == avail 0 { break } {}
+            : i take ? < avail . s srem avail . s srem
+            ( __h3_consume . s buf take )
+            = . s srem - . s srem take
+            continue
+        } {}
         : H3FrameHead fh ( h3_frame_peek . s buf 0 )
         ? < . fh ftype 0 {
             ? & fin > ( vec_len [u] . s buf ) 0 { ( __h3_fail h ( h3_err_frame_error ) ) } {}
@@ -749,7 +759,17 @@ $ `stdlib/ext/server_stream.nu`
             = . s drem flen
             continue
         } {}
-        ? > flen + ( h3_default_max_field_section ) . h cap { ( __h3_fail h ( h3_err_excessive_load ) ) ^ } {}
+        ? != ft ( h3_ft_headers ) {
+            // reserved / unknown types: skipped (§7.2.8, §9), whatever
+            // their length
+            ? < ( vec_len [u] . s buf ) hl { break } {}
+            ( __h3_consume . s buf hl )
+            = . s srem flen
+            continue
+        } {}
+        // a head (or trailers) is taken whole, so one over the limit is
+        // refused before it is waited for: the read budget holds the limit
+        ? > flen . h max_field_section { ( __h3_fail h ( h3_err_excessive_load ) ) ^ } {}
         ? < - ( vec_len [u] . s buf ) hl flen {
             ? fin { ( __h3_fail h ( h3_err_frame_error ) ) } {}
             break
@@ -792,10 +812,9 @@ $ `stdlib/ext/server_stream.nu`
                 F code → { ( __h3_fail h code ) ^ }
             }
         } {}
-        // reserved / unknown types: skipped (§7.2.8, §9)
     }
     // the whole request has arrived
-    ? & fin & > . s drem 0 == ( vec_len [u] . s buf ) 0 { ( __h3_fail h ( h3_err_frame_error ) ) ^ } {}
+    ? & fin & | > . s drem 0 > . s srem 0 == ( vec_len [u] . s buf ) 0 { ( __h3_fail h ( h3_err_frame_error ) ) ^ } {}
     // less body than its content-length said: malformed (§4.1.2)
     ? & & & & fin == ( vec_len [u] . s buf ) 0 == . s drem 0 == . s done 0 & >= . s clen 0 != . s body_seen . s clen {
         ( __h3s_reject h s at ( h3_err_message_error ) )
