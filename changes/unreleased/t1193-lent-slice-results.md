@@ -14,6 +14,10 @@
   the checker tracks it. C.Elab's `lentSig` is the same rule
   (`elab_parity`). A `retptr` word that names no parameter is refused, whatever the other words name, and
   a slice marked neither way is refused as before. Callers change nothing.
+  The drop checks read the same lend: a drop of an argument the `Slice`
+  borrows ends the `Slice` too (`sliceLent` in `lentEdges` and
+  `lentHolds`; the translator's `__slice_lent_hit` in `__views_of` and
+  `__lent_holds`).
 
 ### Fixed
 

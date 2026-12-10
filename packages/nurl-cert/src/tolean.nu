@@ -1563,7 +1563,8 @@ $ `coreir.nu`
 }
 
 // lent_holds: the variables holding the result of a call that lends an
-// argument whole (__lends_whole), and every one a `let … use` binds it to:
+// argument whole (__lends_whole), or a `Slice` that borrows one
+// (__slice_lent_hit, AGORA-1193), and every one a `let … use` binds it to:
 // each is a borrow of the arguments (AGORA-1129).
 @ __lent_holds TlMod m i p → ( Vec i ) {
     : ( Vec i ) out ( vec_new [i] )
@@ -1579,7 +1580,9 @@ $ `coreir.nu`
                     : s w2 ( __wd m p l 2 )
                     : s op ( __wd m p l 3 )
                     : ~ b add F
-                    ? ( __eq w2 `call` ) { = add ( __lends_whole m op ) } {}
+                    ? ( __eq w2 `call` ) {
+                        = add | ( __lends_whole m op ) ( __slice_lent_hit m p l op T ( vec_new [i] ) )
+                    } {}
                     ? & ( __eq w2 `use` ) ( __vref op ) { = add ( __in out ( __pint_from op 1 ) ) } {}
                     ? add { ( vec_push [i] out j ) = changed T } {}
                 } {}
@@ -1608,6 +1611,45 @@ $ `coreir.nu`
             }
         } {}
         = j + j 1
+    }
+    ^ F
+}
+
+// (AGORA-1193) Does the call at line l, of `f`, binding `j`, hand back a
+// `Slice` of numbers that borrows its argument `i`, as __fn_sig_init reads
+// the callee's summary: `lkind` names it (with `retlend` or `ret_alias`), or
+// `retptr` does? C.Elab's `sliceLent`.
+@ __slice_lent_at TlMod m i p i j s f i i → b {
+    : s ty ( __vtyd m p j `` )
+    ? ! ( __sw ty `%Slice__` ) { ^ F } {}
+    : String el ( __sl ty 8 ( nurl_str_len ty ) )
+    ? ! ( __int_ty ( string_data el ) ) { ^ F } {}
+    ? ( __sum_has_word m f `retptr` i ) { ^ T } {}
+    ? ! | ( __shas m f `retlend` ) ( __shas m f `ret_alias` ) { ^ F } {}
+    : ( Slice u ) lk ( slice_of_str ( __sval m f `lkind` `` ) )
+    ^ & < i ( slice_len [u] lk ) != 48 ( slice_byte lk i )
+}
+
+// (AGORA-1193) Does the call at line l, of `f`, bind its `Slice` result,
+// a borrow of an argument (__slice_lent_at), and, where `out` is given, name
+// a variable of `out` in an argument it borrows?
+@ __slice_lent_hit TlMod m i p i l s f b any ( Vec i ) out → b {
+    : i j ( __pint ( __wd m p l 1 ) )
+    : i nw ( __nw m p l )
+    : ~ i a 0
+    ~ < + 5 a nw {
+        ? ( __slice_lent_at m p j f a ) {
+            ? any { ^ T } {}
+            : s arg ( __wd m p l + 5 a )
+            : i sl ( nurl_str_find arg `/` )
+            : String base ? < sl 0 ( string_from arg ) ( __sl arg 0 sl )
+            : ~ i q 0
+            ~ < q ( vec_len [i] out ) {
+                ? ( __is_v ( string_data base ) ( vec_at [i] out q ) ) { ^ T } {}
+                = q + q 1
+            }
+        } {}
+        = a + a 1
     }
     ^ F
 }
@@ -1682,7 +1724,15 @@ $ `coreir.nu`
                                 ? & & ( __lends_whole m f ) ! ( __in . t lh k ) ( __lent_hit m p l f out ) {
                                     ( vec_push [i] out j )
                                     = changed T
-                                } {}
+                                } {
+                                    // (…or a `Slice` handed back that
+                                    // borrows an argument, AGORA-1193: of
+                                    // the ones its summary names)
+                                    ? & & ! ( __lends_whole m f ) ! ( __in . t lh k ) ( __slice_lent_hit m p l f F out ) {
+                                        ( vec_push [i] out j )
+                                        = changed T
+                                    } {}
+                                }
                             }
                         } {
                             // (a raw view temporary, or a binding of a lent
@@ -4874,6 +4924,11 @@ $ `coreir.nu`
         : ( Vec i ) arm_b ( vec_new [i] )
         : ~ i j + a 1
         ~ & < j b ( __eq ( __ls_word m p ls j b 0 ) `arm` ) {
+            // (AGORA-1187) an arm of one pattern word alone: nurlc writes
+            // ` ?` after it where a guard or a literal payload also decides
+            // the arm, which the core IR does not show as a branch, and an
+            // or-pattern as more words (C.Elab's parseOpen / parseLine)
+            ? > ( __lnw m p ( vec_at [i] ls j ) ) 2 { ^ @ !b String { F ( __u m p `a match arm with a guard, a literal pattern or more than one pattern` ) } } {}
             : i k ( __block_of m p ls + j 1 b )
             : s an ( __ls_word m p ls j b 1 )
             : ~ i q 0

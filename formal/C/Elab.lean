@@ -1775,7 +1775,11 @@ def parseOpen (pb : PB) (pa : PA) (w : W) (ws : List W) (ls : List (List W)) (ac
     match ws with
     | c :: _ =>
       match ls with
-      | (a0 :: a1 :: _) :: ls1 =>
+      -- (AGORA-1187) an arm of one pattern word alone: nurlc writes ` ?`
+      -- after it where a guard or a literal payload also decides the arm,
+      -- which the IR does not show as a branch, and an or-pattern as more
+      -- words; the translator refuses both (`__stmt`'s match)
+      | [a0, a1] :: ls1 =>
         if a0 == kArm then
           match pa a1 ls1 [] with
           | some (arms, ls3) => pb ls3 (.mat c arms :: acc)
@@ -1798,8 +1802,8 @@ def parseLine (pb : PB) (pa : PA) (w : W) (ws : List W) (l : List W) (ls : List 
     | [] => none
   else if w == kArm then
     match ws with
-    | a :: _ => some (acc.reverse, .arm a, ls)
-    | [] => none
+    | [a] => some (acc.reverse, .arm a, ls)
+    | _ => none
   else if w == kDrop then pb ls (.dropAt l ls :: acc)
   else if w == kScope || w == kIf || w == kLoop || w == kForeach || w == kMatch then
     parseOpen pb pa w ws ls acc
@@ -2062,11 +2066,25 @@ def viewEdges (body : List (List W)) (vs : List (Nat × Nat × Nat × W)) (views
       | none => none
     | _ => none
 
+/-- (the translator's `__slice_lent_at`, AGORA-1193) The arguments, of `n`,
+    that a call binding `jj` to a `Slice` of numbers borrows, as `lentSig`
+    reads the callee's summary `sm`: each `lkind` names (with `retlend` or
+    `ret_alias`), and each `retptr` names. None where `jj` is no such
+    `Slice`. -/
+def sliceLent (vs : List (Nat × Nat × Nat × W)) (jj : Nat) (sm : Summary) (n : Nat) : List Nat :=
+  let cs := wordOf (((lastVar vs jj).map (·.2.2.2)).getD kEmpty)
+  if !(prefixN sliceTyB cs && intTyB (cs.drop 8)) then [] else
+  let viaLk := (sm.val kRetlend).isSome || (sm.val kRetAlias).isSome
+  let lk := (sm.val kLkind).getD []
+  (List.range n).filter fun i => numIn (sm.val kRetptr) i || (viaLk && lk.getD i 48 != 48)
+
 /-- (the translator's `__lent_holds`, AGORA-1129) The variables holding the
-    result of a call that lends an argument whole (`lendsWholeB`), and every
-    one a `let … use` binds it to, in the whole body: each a borrow of the
+    result of a call that lends an argument whole (`lendsWholeB`), or a
+    `Slice` that borrows one (`sliceLent`, AGORA-1193), and every one a
+    `let … use` binds it to, in the whole body: each a borrow of the
     arguments. Passes until one adds nothing (`n` of them). -/
-def lentHolds (tops : List (List W)) (body : List (List W)) : Nat → List Nat → List Nat
+def lentHolds (tops : List (List W)) (vs : List (Nat × Nat × Nat × W)) (body : List (List W)) :
+    Nat → List Nat → List Nat
   | 0, out => out
   | n + 1, out =>
     let o' := body.foldl (fun acc l => match l with
@@ -2075,12 +2093,13 @@ def lentHolds (tops : List (List W)) (body : List (List W)) : Nat → List Nat �
         match idOf j with
         | some jj =>
           if acc.contains jj then acc
-          else if h2 == kCall && lendsWholeB (sumOf tops op) then acc ++ [jj]
+          else if h2 == kCall && (lendsWholeB (sumOf tops op) ||
+              !(sliceLent vs jj (sumOf tops op) (l.drop 5).length).isEmpty) then acc ++ [jj]
           else if h2 == kUse && (match vref op with | some y => acc.contains y | none => false) then acc ++ [jj]
           else acc
         | none => acc
       | _ => acc) out
-    if o'.length == out.length then out else lentHolds tops body n o'
+    if o'.length == out.length then out else lentHolds tops vs body n o'
 
 /-- (AGORA-1129) The lines that make a lent result, as `viewEdges`' lines:
     a `let j call f n a₀ …` whose `f` lends an argument whole
@@ -2089,7 +2108,8 @@ def lentHolds (tops : List (List W)) (body : List (List W)) : Nat → List Nat �
     of what the result lends ends them too. (Not a drop of a lent binding
     itself, which releases nothing: the translator's `__views_of` leaves
     them out then.) -/
-def lentEdges (tops : List (List W)) (lh : List Nat) (body : List (List W)) : List (Nat × List Nat × Bool) :=
+def lentEdges (tops : List (List W)) (vs : List (Nat × Nat × Nat × W)) (lh : List Nat)
+    (body : List (List W)) : List (Nat × List Nat × Bool) :=
   let roots (ws : List W) : List Nat := ws.filterMap fun w => rootId (wordOf w)
   body.filterMap fun l => match l with
     | kLet :: j :: kCall :: f :: _ :: args =>
@@ -2099,7 +2119,12 @@ def lentEdges (tops : List (List W)) (lh : List Nat) (body : List (List W)) : Li
         if lendsWholeB sm then
           let lk := (sm.val kLkind).getD []
           some (jj, roots (((List.range args.length).zip args).filterMap fun (i, a) => if lk.getD i 48 != 48 then some a else none), false)
-        else none
+        else
+          -- (AGORA-1193) a `Slice` handed back that borrows an argument:
+          -- the ones its summary names, as the signature reads them
+          let ix := sliceLent vs jj sm args.length
+          if ix.isEmpty then none
+          else some (jj, roots (((List.range args.length).zip args).filterMap fun (i, a) => if ix.contains i then some a else none), false)
       | none => none
     | kLet :: j :: kUse :: more =>
       match idOf j with
@@ -5012,9 +5037,9 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   let items ← match parseB (fn.body.length + 1) fn.body [] with
     | some (its, .eof, _) => some its
     | _ => none
-  let lh := lentHolds tops fn.body (fn.body.length + 1) []
+  let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
-    fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops lh fn.body, [], []⟩
+    fn.np, none, tops, sv, tv, [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], []⟩
   let c := { c with mv := mvOf c fn.body }
   -- (step 8) a closure's code with a variable of a destructor type is
   -- refused (stricter: the translator checks its parameters' modes only)
@@ -5227,9 +5252,9 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   let (own, lends) ← lentSig sm fn own slice
   if slice && own then none
   let views := viewVars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
-  let lh := lentHolds tops fn.body (fn.body.length + 1) []
+  let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
-    fn.np, none, tops, [], [], [], !own, lh, lentEdges tops lh fn.body, [], []⟩
+    fn.np, none, tops, [], [], [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], []⟩
   let c := { c with mv := mvOf c fn.body }
   if (List.range fn.np).any (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
       (bitB (c.flags j) 1 || bitB (c.flags j) 2)) then none

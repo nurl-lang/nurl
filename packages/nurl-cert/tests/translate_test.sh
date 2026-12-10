@@ -646,7 +646,7 @@ def fields_ok(rest):
 def quiet(r):
     if len(r) < 5 or r[0] != b"ty" or b"F" in r[1:5]: return False
     # a `%` name the reference scan reads whole only
-    if r[1][:1] == b"%" and not re.fullmatch(rb"[A-Za-z0-9_.]*", r[1][1:]): return False
+    if r[1][:1] == b"%" and not re.fullmatch(rb"[A-Za-z0-9_.]+", r[1][1:]): return False
     if b"d" in r[3] or b"k" in r[3]: return False
     rest = r[5:]
     if len(rest) >= 2 and rest[0] == b"A":

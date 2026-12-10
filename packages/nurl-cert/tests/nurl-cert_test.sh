@@ -1439,6 +1439,44 @@ for n in pure prints closure unreached thread dtor; do
 done
 ok "the seeded N.cap bundles verify"
 
+# (AGORA-1187) A recursive enum, one holding itself under a `Vec`, is A2's
+# `mus`, its literal folded in: Lean checks the term, not the translation
+# alone. `width` matches the tag down the chain of sums and lends each
+# payload where its arm matched; both functions are proved, and the bundle
+# verifies.
+RT="$TMP/rectree"; rm -rf "$RT"; mkdir -p "$RT"
+cat > "$RT/tree.nu" <<'EOF3'
+$ `stdlib/core/vec.nu`
+
+: | Tree {
+    Leaf i
+    Node ( Vec Tree )
+    Nil
+}
+
+@ width Tree t → i {
+    ^ ?? t {
+        Leaf x → 1
+        Node ks → ( vec_len [Tree] ks )
+        Nil → 0
+    }
+}
+
+@ main → i {
+    : ( Vec Tree ) ks ( vec_new [Tree] )
+    ( vec_push [Tree] ks @ Tree { Leaf 3 } )
+    : Tree t @ Tree { Node ks }
+    ^ - ( width t ) 1
+}
+EOF3
+"$C" certify "$RT/tree.nu" "${CA[@]}" > "$RT/certify.out" 2>&1; rc=$?
+"$C" verify "$RT/tree.cert" --formal "$ROOT/formal" > "$RT/verify.out" 2>&1; vrc=$?
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q '"verdict": "accepted"' "$RT/tree.cert/manifest.json" \
+    && python3 -c 'import json, sys; m = json.load(open(sys.argv[1])); sys.exit(0 if sorted((f["name"], f["status"]) for f in m["coverage"]["functions"]) == [("main", "proved"), ("width", "proved")] else 1)' "$RT/tree.cert/manifest.json" \
+    && grep -q '(.mus ' "$RT/tree.cert/Program.lean" && grep -q '\.fold ' "$RT/tree.cert/Program.lean"; then
+    ok "a recursive enum's term (mus, its literal folded) is checked by Lean: width and main proved, the bundle verifies (AGORA-1187)"
+else bad "a recursive enum's term is checked by Lean (certify rc $rc, verify rc $vrc)"; head -5 "$RT/certify.out" "$RT/verify.out"; fi
+
 # A program that writes a file and one that opens a network connection
 # (AGORA-1038, AGORA-1044): stdlib's file and network calls return a result
 # (`!v IoErr`, `!TcpConn NetErr`), translated as `sum E T` with the error
