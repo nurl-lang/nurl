@@ -78,14 +78,18 @@ $ `stdlib/ext/env.nu`
 
 @ main → i {
     ( runtime_init 2 )
-    : String cpath ( env_temp_dir )
-    ( string_push_str cpath `/nurl_http3_streams.crt` )
-    : String kpath ( env_temp_dir )
-    ( string_push_str kpath `/nurl_http3_streams.key` )
+    // the certificate and key in a directory of this run's own
+    : String dir ?? ( fs_tempdir `` `nurl_http3_streams` ) { T d → d F _ → { ( nurl_println `no temporary directory` ) ^ 1 } }
+    : String cpath ( string_clone dir )
+    ( string_push_str cpath `/cert.pem` )
+    : String kpath ( string_clone dir )
+    ( string_push_str kpath `/key.pem` )
     : X509SelfSigned cert ( x509_selfsigned_p256 `localhost` 1 )
-    : !v IoErr _w1 ( write_file ( string_data cpath ) ( string_data . cert cert_pem ) )
-    : !v IoErr _w2 ( write_file ( string_data kpath ) ( string_data . cert key_pem ) )
+    : b w1 ?? ( write_file ( string_data cpath ) ( string_data . cert cert_pem ) ) { T _ → T F _ → F }
+    : b w2 ?? ( write_file ( string_data kpath ) ( string_data . cert key_pem ) ) { T _ → T F _ → F }
     : QuicCreds creds ( http3_creds_load ( string_data cpath ) ( string_data kpath ) )
+    : !v IoErr _rm ( dir_remove_all ( string_data dir ) )
+    ? | | ! w1 ! w2 ! ( http3_creds_ok creds ) { ( nurl_println `test credentials did not load` ) ^ 1 } {}
     : UdpSocket sock ?? ( udp_bind `127.0.0.1` 18964 ) { T x → x F _ → { ( nurl_println `udp_bind failed` ) ^ 1 } }
     : H3Server srv ( http3_server_new_streams sock creds ( tls_alpn_pack `h3` ) ( http3_default_tp ) ( ssh_new \ ServerStream st → v { ( handle st ) } ) 1048576 16384 )
     : H3Server srv2 ( H3Server_share srv )
@@ -98,21 +102,23 @@ $ `stdlib/ext/env.nu`
     : ( Channel Got ) s2 ( Channel_share [Got] slow )
     : ( Channel Got ) f2 ( Channel_share [Got] fast )
     : ( Channel Got ) e2 ( Channel_share [Got] echo )
-    : !Thread ThreadErr ta ( thread_spawn \ → v { : b _s ( chan_send [Got] s2 ( ask `GET` `/slow` ( vec_new [u] ) t0 ) ) } )
+    // (a client that did not start answers nothing: the test fails at
+    // once rather than wait for it)
+    : Thread ta ?? ( thread_spawn \ → v { : b _s ( chan_send [Got] s2 ( ask `GET` `/slow` ( vec_new [u] ) t0 ) ) } ) { T t → t F _ → { ( nurl_println `thread_spawn failed` ) ^ 1 } }
     ( sleep_ms 100 )
-    : !Thread ThreadErr tb ( thread_spawn \ → v { : b _s ( chan_send [Got] f2 ( ask `GET` `/fast` ( vec_new [u] ) t0 ) ) } )
-    : !Thread ThreadErr tc ( thread_spawn \ → v {
+    : Thread tb ?? ( thread_spawn \ → v { : b _s ( chan_send [Got] f2 ( ask `GET` `/fast` ( vec_new [u] ) t0 ) ) } ) { T t → t F _ → { ( nurl_println `thread_spawn failed` ) ^ 1 } }
+    : Thread tc ?? ( thread_spawn \ → v {
         : ( Vec u ) big ( vec_new [u] )
         : ~ i k 0
         ~ < k 300000 { ( vec_push [u] big # u + 97 % k 26 ) = k + k 1 }
         : b _s ( chan_send [Got] e2 ( ask `POST` `/echo` big t0 ) )
-    } )
+    } ) { T t → t F _ → { ( nurl_println `thread_spawn failed` ) ^ 1 } }
     : Got gs ?? ( chan_recv [Got] slow ) { T x → x F → @ Got { -3 0 0 F } }
     : Got gf ?? ( chan_recv [Got] fast ) { T x → x F → @ Got { -3 0 0 F } }
     : Got ge ?? ( chan_recv [Got] echo ) { T x → x F → @ Got { -3 0 0 F } }
-    ?? ta { T t → { ( thread_join t ) } F _ → {} }
-    ?? tb { T t → { ( thread_join t ) } F _ → {} }
-    ?? tc { T t → { ( thread_join t ) } F _ → {} }
+    ( thread_join ta )
+    ( thread_join tb )
+    ( thread_join tc )
     ( http3_server_stop srv )
     : ~ i bad 0
     ( nurl_print `slow answered: ` ) ( nurl_println ? == . gs status 200 `ok` `FAIL` )

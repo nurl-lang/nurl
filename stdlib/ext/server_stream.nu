@@ -135,7 +135,7 @@ $ `stdlib/ext/http.nu`
     ( Vec Header ) trl
     b trl_set
     i reset_out  // the handler's RST_STREAM code, -1 none
-    i gone  // 0 live · 1 the peer reset it · 2 the connection is gone · 3 finished
+    i gone  // 0 live · 1 the peer reset it · 2 the connection is gone · 3 finished, its answer sent · 4 reset by this side
     b queued  // on the connection's list
     i cap  // tx bytes before the writer waits
     // the loop's own
@@ -147,6 +147,7 @@ $ `stdlib/ext/http.nu`
     b waiting  // the loop's: listed among the streams waiting for send credit
     i rx_total  // the loop's: request body bytes delivered so far
     ? Atomic doneq  // lowered by one when the stream is over (sstream_count_until_done)
+    i end_pos  // the loop's: where its transport's output must reach for the answer to have left (-1: not yet known)
 }
 
 // As H2Mux: one stream's state, reached only under its mutex.
@@ -162,7 +163,7 @@ $ `stdlib/ext/http.nu`
     ^ @ ServerStream { ( shared_new [SsImpl] @ SsImpl {
             ( mutex_new ) ( waker_new ) q sid req ( vec_new [u] ) rx_end 0
             ( vec_new [Header] ) F ( vec_new [u] ) 0 F ( vec_new [Header] ) F
-            -1 0 F cap F F peer ( vec_new [Header] ) F F 0 @ ?Atomic { F }
+            -1 0 F cap F F peer ( vec_new [Header] ) F F 0 @ ?Atomic { F } -1
         } ) }
 }
 
@@ -343,9 +344,9 @@ $ `stdlib/ext/http.nu`
     : i dl ( _ss_deadline timeout_ms )
     ( mutex_lock . k m )
     ~ T {
-        // (a reset by the peer ends the stream too: that is no success)
+        // only a finished answer is a success: a reset (either side's) or
+        // a lost connection is none, and an answer queued is not yet sent
         ? != . k gone 0 { ( mutex_unlock . k m ) ^ == . k gone 3 } {}
-        ? . k ended { ( mutex_unlock . k m ) ^ T } {}
         ? ! ( _ss_wait k dl ) { ( mutex_unlock . k m ) ^ F } {}
     }
     ( mutex_unlock . k m )
@@ -365,7 +366,8 @@ $ `stdlib/ext/http.nu`
 }
 
 // Lock held (the loop): the stream is over for its handler — `why`: 1
-// the peer reset it, 2 the connection is gone, 3 finished.
+// the peer reset it, 2 the connection is gone, 3 finished (its answer
+// left), 4 reset by this side (its handler's sstream_reset, or a limit).
 @ _ss_set_gone * SsImpl k i why → v {
     ? == . k gone 0 {
         = . k gone why

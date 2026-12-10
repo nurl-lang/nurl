@@ -132,6 +132,8 @@ $ `../../src/chunked.nu`
         ? ( __is b to tl `/slow` ) {
             // (said on stdout: a test waits for it before it stops nproxy)
             ( nurl_println `slow: started` )
+            // (stdout is a file there: buffered until flushed)
+            ( nurl_flush_stdout )
             ( sleep_ms 800 )
             ( bytes_extend_str body `slow\n` )
         } {}

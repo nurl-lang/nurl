@@ -23,6 +23,11 @@
 //   ( quic_server_post s key )            → v   from any fiber or thread: wake the
 //                                               loop to run event 4 for that connection
 //   ( quic_server_conn_key c )            → i   the key a connection is posted by
+//   ( quic_server_post_all s )            → v   …for every connection (a graceful stop)
+//   ( quic_server_post_all_done s )       → b   the loop has run those turns
+//
+// When the loop stops (quic_server_stop), every connection still open
+// gets event 3 too.
 //
 // A QuicServer is a handle: every copy (the thread running the loop,
 // the one that stops it) is the same listener, and the last owner
@@ -70,6 +75,9 @@ $ `stdlib/std/waker.nu`
     Waker w
     Mutex pm
     ( Vec i ) posted
+    ( HashMap i i ) pset  // the keys in `posted`, each listed once
+    i post_all  // quic_server_post_all: every connection gets a turn
+    i all_turns  // such turns the loop has run
 }
 
 // A QuicServer is a handle on its state in an rcbox (stdlib/core/rcbox.nu).
@@ -109,6 +117,9 @@ $ `stdlib/std/waker.nu`
     = . s w ( waker_new )
     = . s pm ( mutex_new )
     = . s posted ( vec_new [i] )
+    = . s pset ( map_new [i i] )
+    = . s post_all 0
+    = . s all_turns 0
     ^ @ QuicServer { s__box }
 }
 
@@ -118,6 +129,8 @@ $ `stdlib/std/waker.nu`
 @ quic_server_stop QuicServer s__h → v {
     : *QuicServerImpl s ( __QuicServer_ptr s__h )
     ( atomic_store . s running 2 )
+    // (the loop sees it now, not at its next deadline)
+    ( waker_wake . s w )
 }
 
 // The key the listener knows connection `c` by: what quic_server_post
@@ -129,40 +142,83 @@ $ `stdlib/std/waker.nu`
 // what that queued. A key whose connection is gone is skipped.
 @ quic_server_post QuicServer s__h i key → v {
     : *QuicServerImpl s ( __QuicServer_ptr s__h )
+    : ( @ i i ) hf \ i x → i { ^ ( hash_int x ) }
+    : ( @ b i i ) ef \ i a i b → b { ^ ( eq_int a b ) }
     ( mutex_lock . s pm )
-    ( vec_push [i] . s posted key )
+    // (each connection listed once per turn, however often it is posted)
+    ? ! ( map_contains [i i] . s pset key hf ef ) {
+        : ?i _o ( map_set [i i] . s pset key 1 hf ef )
+        ( vec_push [i] . s posted key )
+    } {}
     ( mutex_unlock . s pm )
     ( waker_wake . s w )
 }
 
-// The posted keys, each connection once, for the loop.
+// quic_server_post for every connection the listener has: what a
+// server-wide change (a graceful stop) needs each of them to act on.
+@ quic_server_post_all QuicServer s__h → v {
+    : *QuicServerImpl s ( __QuicServer_ptr s__h )
+    ( mutex_lock . s pm )
+    = . s post_all 1
+    ( mutex_unlock . s pm )
+    ( waker_wake . s w )
+}
+
+// Has the loop run every connection's turn since the last
+// quic_server_post_all? (F before any.)
+@ quic_server_post_all_done QuicServer s__h → b {
+    : *QuicServerImpl s ( __QuicServer_ptr s__h )
+    ( mutex_lock . s pm )
+    : b done & == . s post_all 0 > . s all_turns 0
+    ( mutex_unlock . s pm )
+    ^ done
+}
+
+// The posted keys, each connection once, for the loop (a post after
+// this is for the next turn). T in `all`: every connection was posted.
 @ __qs_take_posted inout QuicServerImpl s → ( Vec i ) {
     ( mutex_lock . s pm )
     : ( Vec i ) ks ( mem_replace [( Vec i )] . s posted ( vec_new [i] ) )
+    ? > ( vec_len [i] ks ) 0 { = . s pset ( map_new [i i] ) } {}
     ( mutex_unlock . s pm )
     ^ ks
 }
 
+@ __qs_take_post_all inout QuicServerImpl s → b {
+    ( mutex_lock . s pm )
+    : b all != . s post_all 0
+    = . s post_all 0
+    ( mutex_unlock . s pm )
+    ^ all
+}
+
+@ __qs_turn inout QuicServerImpl s QuicConn c → v {
+    ? < ( quic_conn_state c ) 4 {
+        : ( @ v QuicConn i ) ev . s on_event
+        ( ev c 4 )
+        ( __qs_pump s c ( __qs_now ) )
+    } {}
+}
+
 @ __qs_run_posted inout QuicServerImpl s → v {
+    ? ( __qs_take_post_all s ) {
+        : ( Vec i ) _ks ( __qs_take_posted s )
+        : ~ i a 0
+        ~ < a ( vec_len [QuicConn] . s conns ) {
+            ?? ( vec_get [QuicConn] . s conns a ) { T c → { ( __qs_turn s c ) } F → {} }
+            = a + a 1
+        }
+        ( mutex_lock . s pm )
+        = . s all_turns + . s all_turns 1
+        ( mutex_unlock . s pm )
+        ^
+    } {}
     : ( Vec i ) ks ( __qs_take_posted s )
     : i n ( vec_len [i] ks )
     : ~ i k 0
     ~ < k n {
-        : i key ( vec_at [i] ks k )
-        // (each connection once, however often it was posted)
-        : ~ b dup F
-        : ~ i j 0
-        ~ & ! dup < j k { ? == ( vec_at [i] ks j ) key { = dup T } {} = j + j 1 }
-        ? ! dup {
-            : QuicConn c ( __qs_map_get . s by_cid key )
-            ? != 0 # i . c ctl {
-                ? < ( quic_conn_state c ) 4 {
-                    : ( @ v QuicConn i ) ev . s on_event
-                    ( ev c 4 )
-                    ( __qs_pump s c ( __qs_now ) )
-                } {}
-            } {}
-        } {}
+        : QuicConn c ( __qs_map_get . s by_cid ( vec_at [i] ks k ) )
+        ? != 0 # i . c ctl { ( __qs_turn s c ) } {}
         = k + k 1
     }
 }
@@ -408,5 +464,22 @@ $ `stdlib/std/waker.nu`
             = k + k 1
         }
         ( __qs_reap . s 0 )
+    }
+    // Stopped: the connections still open are over for their application
+    // too (event 3, as a closed one gets), and leave the table.
+    : ~ i r - ( vec_len [QuicConn] . s conns ) 1
+    ~ >= r 0 {
+        ?? ( vec_get [QuicConn] . s conns r ) {
+            T c → {
+                : ( @ v QuicConn i ) ev . s on_event
+                ( ev c 3 )
+                ( __qs_unregister . s by_cid c )
+                : ( Vec u ) od ( quic_conn_odcid c )
+                ? >= ( vec_len [u] od ) 8 { ( __qs_map_del . s by_cid ( __qs_key od 0 ) ) } {}
+            }
+            F → {}
+        }
+        : ?QuicConn _r ( vec_remove [QuicConn] . s conns r )
+        = r - r 1
     }
 }

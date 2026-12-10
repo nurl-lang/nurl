@@ -45,9 +45,10 @@ $ `stdlib/std/atomic.nu`
 : Drain {
     Atomic phase  // 0 serving, 1 stopping
     Atomic busy  // requests under way
+    Atomic h3_wait  // HTTP/3 listeners whose GOAWAYs have not gone out yet
 }
 
-@ drain_new → Drain { ^ @ Drain { ( atomic_new 0 ) ( atomic_new 0 ) } }
+@ drain_new → Drain { ^ @ Drain { ( atomic_new 0 ) ( atomic_new 0 ) ( atomic_new 0 ) } }
 
 // Everything the connections share: read-only configuration, the live
 // upstream state, the listeners and the access log.

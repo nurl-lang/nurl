@@ -1979,11 +1979,13 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
             : ~ i slice 10
             ? >= timeout_ms 0 {
                 : i left - timeout_ms - ( monotonic_ms ) t0
-                ? <= left 0 { ^ 0 } {}
-                ? < left slice { = slice left } {}
+                ? < left slice { = slice ? < left 0 0 left } {}
             } {}
+            // (polled at least once, so a zero timeout still sees what
+            // is ready)
             : i r ( nt_wait_io ( __tc_nt c ) readable writable slice )
             ? != r 0 { ^ r } {}
+            ? & >= timeout_ms 0 >= - ( monotonic_ms ) t0 timeout_ms { ^ 0 } {}
         }
         ^ 0
     } {}

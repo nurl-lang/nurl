@@ -47,6 +47,8 @@ $ `stdlib/ext/http3_client.nu`
     : String path ( string_clone ( vec_at [String] av 1 ) )
     : i nc ( nurl_str_to_int ( string_data ( vec_at [String] av 2 ) ) )
     : i nr ( nurl_str_to_int ( string_data ( vec_at [String] av 3 ) ) )
+    // (a word that is no number reads as 0)
+    ? | | < port 1 < nc 1 < nr nc { ( nurl_eprintln `h3load: PORT and CONNECTIONS must be positive, REQUESTS at least CONNECTIONS` ) ^ 2 } {}
     : i per / nr nc
     : ( Channel ( Vec i ) ) out ( chan_new [( Vec i )] )
     : i t0 ( monotonic_ns )

@@ -7,6 +7,8 @@
 //   ( http3_server_run s )                                         → v   the loop (a fiber or a thread)
 //   ( http3_server_stop s )                                        → v
 //   ( http3_server_drain s )                                       → v   GOAWAY to every connection
+//   ( http3_server_drain_sent s )                                  → b   …and the loop has sent them
+//   ( http3_server_set_header_ms s ms )                            → v   streaming mode: a head's deadline
 //   ( http3_server_accepted s )                                    → i   QUIC connections accepted so far
 //   ( http3_server_free s )                                        → v   early release (optional: the last
 //                                                                        owner of an H3Server releases it)
@@ -48,6 +50,7 @@ $ `stdlib/std/atomic.nu`
     i smode
     SsHandler hd
     i cap
+    i header_ms  // streaming mode: a request head is whole within this (0: no bound)
 }
 
 // An H3Server is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -91,6 +94,7 @@ $ `stdlib/std/atomic.nu`
             : i ck ( quic_server_conn_key qc )
             : SsQueue q ( ssq_new_poke \ → v { ( quic_server_post qs ck ) } )
             : H3Conn h ( h3_conn_new_streams qc . s body_max ( SsHandler_share . s hd ) q . s cap )
+            ( h3_conn_set_header_ms h . s header_ms )
             ? != 0 ( atomic_load . s draining ) { ( h3_conn_goaway h ) } {}
             ( __h3s_map_set . s h3s key h )
             ^
@@ -172,6 +176,14 @@ $ `stdlib/std/atomic.nu`
     ^ @ H3Server { s__box }
 }
 
+// Streaming mode: a request's head must be whole within `ms` of its first
+// byte (0, the default: no bound but QUIC's idle timeout), or the stream
+// is refused (H3_REQUEST_INCOMPLETE). Set before http3_server_run.
+@ http3_server_set_header_ms H3Server s__h i ms → v {
+    : *H3ServerImpl s ( __H3Server_ptr s__h )
+    = . s header_ms ms
+}
+
 @ http3_server_run H3Server s__h → v {
     : *H3ServerImpl s ( __H3Server_ptr s__h )
     ( quic_server_run . s qs )
@@ -183,11 +195,19 @@ $ `stdlib/std/atomic.nu`
 }
 
 // Begin a graceful stop: every connection is sent GOAWAY (RFC 9114 §5.2)
-// on its next event — new requests go elsewhere, those in flight finish.
-// Safe from any thread; `http3_server_stop` still ends the loop.
+// now — the loop gets a turn for each, an idle one too — so new requests
+// go elsewhere, and those in flight finish. Safe from any thread;
+// `http3_server_stop` still ends the loop.
 @ http3_server_drain H3Server s__h → v {
     : *H3ServerImpl s ( __H3Server_ptr s__h )
     ( atomic_store . s draining 1 )
+    ( quic_server_post_all . s qs )
+}
+
+// Has every connection been sent its GOAWAY since http3_server_drain?
+@ http3_server_drain_sent H3Server s__h → b {
+    : *H3ServerImpl s ( __H3Server_ptr s__h )
+    ^ ( quic_server_post_all_done . s qs )
 }
 
 @ http3_server_accepted H3Server s__h → i {

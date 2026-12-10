@@ -93,41 +93,53 @@ $ `stdlib/ext/http2_conn.nu`
 // ── the loop ───────────────────────────────────────────────────────
 
 // Lock held: move what stream `k` has queued into the connection, as
-// far as credit and the writer allow. F: a connection error.
+// far as credit and the writer allow. F: a connection error. A writer
+// with no room takes nothing: the stream stays waiting (__h2mx_stuck),
+// and a flush that makes room brings the loop back to it.
 @ __h2mx_pump inout H2Connection c * SsImpl k → b {
     : i sid . k sid
     ? != . k gone 0 { ^ T } {}
     ? >= . k reset_out 0 {
         : !v H2ConnErr r ( h2_stream_reset c sid . k reset_out )
         = . k ended T
-        ( _ss_set_gone k 3 )
-        ^ ?? r { T _ → T F _ → F }
+        // (reset by us: over, and no answer went)
+        ( _ss_set_gone k 4 )
+        // a stream the connection has closed already needs no frame
+        ^ ?? r { T _ → T F e → ?? e { H2ConnProtocol → T _ → F } }
     } {}
     // window for what the handler read
     ? > . k rx_taken 0 {
         : !v H2ConnErr rr ( h2_stream_release c sid . k rx_taken )
-        = . k rx_taken 0
-        ?? rr { T _ → {} F _ → { ^ F } }
+        ?? rr { T _ → { = . k rx_taken 0 } F _ → { ^ F } }
     } {}
     // an informational head (100 Continue) goes before the answer
     ? & . k interim_set ! . k head_sent {
-        : ( Vec Header ) ih ( mem_replace [( Vec Header )] . k interim ( vec_new [Header] ) )
+        : !v H2ConnErr ir ( h2_stream_informational c sid . k interim )
+        ?? ir {
+            T _ → {}
+            F e → {
+                ?? e {
+                    H2ConnWouldBlock → { ^ T }
+                    H2ConnProtocol → {}
+                    _ → { ^ F }
+                }
+            }
+        }
         = . k interim_set F
-        : !v H2ConnErr ir ( h2_stream_informational c sid ih )
-        ?? ir { T _ → {} F e → { ?? e { H2ConnProtocol → {} _ → { ^ F } } } }
+        ( vec_clear [Header] . k interim )
     } {}
     ? ! . k head_set { ^ T } {}
     : ~ b woke F
     ? ! . k head_sent {
         : b end_now & & . k tx_end == ( vec_len [u] . k tx ) . k tx_off ! . k trl_set
-        : ( Vec Header ) hd ( mem_replace [( Vec Header )] . k head ( vec_new [Header] ) )
-        : !v H2ConnErr hr ( h2_stream_headers c sid hd end_now )
+        : !v H2ConnErr hr ( h2_stream_headers c sid . k head end_now )
         ?? hr {
             T _ → {}
             F e → {
-                // a head the protocol refuses (a malformed field): the
-                // stream is reset, the connection carries on
                 ?? e {
+                    H2ConnWouldBlock → { ^ T }
+                    // a head the protocol refuses (a malformed field): the
+                    // stream is reset, the connection carries on
                     H2ConnProtocol → {
                         = . k reset_out ( h2_err_internal_error )
                         ^ ( __h2mx_pump c k )
@@ -136,6 +148,7 @@ $ `stdlib/ext/http2_conn.nu`
                 }
             }
         }
+        ( vec_clear [Header] . k head )
         = . k head_sent T
         ? end_now { = . k ended T } {}
     } {}
@@ -162,13 +175,26 @@ $ `stdlib/ext/http2_conn.nu`
             } {}
             ? & . k tx_end ! . k ended {
                 ? . k trl_set {
-                    : ( Vec Header ) tl ( mem_replace [( Vec Header )] . k trl ( vec_new [Header] ) )
-                    : !v H2ConnErr tr ( h2_stream_trailers c sid tl )
-                    ?? tr { T _ → {} F _ → { ^ F } }
-                    = . k ended T
+                    : !v H2ConnErr tr ( h2_stream_trailers c sid . k trl )
+                    ?? tr {
+                        T _ → {
+                            ( vec_clear [Header] . k trl )
+                            = . k ended T
+                        }
+                        F e → {
+                            ?? e {
+                                H2ConnWouldBlock → {}
+                                // trailers the protocol refuses: this
+                                // stream is reset, not the connection
+                                H2ConnProtocol → {
+                                    = . k reset_out ( h2_err_internal_error )
+                                    ^ ( __h2mx_pump c k )
+                                }
+                                _ → { ^ F }
+                            }
+                        }
+                    }
                 } {
-                    // (a writer with no room takes nothing: the stream
-                    // waits, and goes once a flush made room)
                     ?? ( h2_stream_end c sid ) { T q → { ? q { = . k ended T } {} } F _ → { ^ F } }
                 }
             } {}
@@ -182,17 +208,41 @@ $ `stdlib/ext/http2_conn.nu`
         }
     } {}
     ? . k ended {
-        // The answer is complete. A request body still coming is not
-        // wanted any more: RST_STREAM NO_ERROR (RFC 9113 §8.1).
-        ? ! . k rx_end {
-            : !v H2ConnErr nr ( h2_stream_reset c sid ( h2_err_no_error ) )
-            ?? nr { T _ → {} F _ → { ^ F } }
+        ? < . k end_pos 0 {
+            // The answer is complete. A request body still coming is not
+            // wanted any more: RST_STREAM NO_ERROR (RFC 9113 §8.1).
+            ? ! . k rx_end {
+                : !v H2ConnErr nr ( h2_stream_reset c sid ( h2_err_no_error ) )
+                ?? nr { T _ → {} F e → { ?? e { H2ConnProtocol → {} _ → { ^ F } } } }
+            } {}
+            = . k end_pos ( h2_frame_writer_mark . c writer )
         } {}
-        ( _ss_set_gone k 3 )
+        // over once its last byte has left, not when it was queued: a
+        // stop that waits for it (sstream_count_until_done) or a handler
+        // in sstream_flush sees the answer sent
+        ? >= ( h2_frame_writer_written . c writer ) . k end_pos {
+            ( _ss_set_gone k 3 )
+        } {
+            // (a flush that writes some brings the loop back)
+            ( h2_frame_writer_starve . c writer )
+        }
         ^ T
     } {}
     ? woke { ( waker_wake . k w ) } {}
     ^ T
+}
+
+// Lock held: does stream `k` need the loop again without its handler
+// asking — a head, bytes, an end or trailers the writer had no room or
+// credit for, or an answer queued and not yet written?
+@ __h2mx_stuck * SsImpl k → b {
+    ? != . k gone 0 { ^ F } {}
+    ? . k ended { ^ T } {}
+    ? | . k interim_set . k head_set {
+        ? ! . k head_sent { ^ . k head_set } {}
+        ^ | < . k tx_off ( vec_len [u] . k tx ) . k tx_end
+    } {}
+    ^ F
 }
 
 // The stream with `sid` among `active`, -1 when none.
@@ -219,7 +269,7 @@ $ `stdlib/ext/http2_conn.nu`
         = . k queued F
         : b ok ( __h2mx_pump c k )
         // (listed once: a stream that waits already is looked at below)
-        ? & & & ok ! . k ended & . k head_sent | < . k tx_off ( vec_len [u] . k tx ) . k tx_end ! . k waiting {
+        ? & & ok ( __h2mx_stuck k ) ! . k waiting {
             = . k waiting T
             ( vec_push [i] waiting . k sid )
         } {}
@@ -239,7 +289,7 @@ $ `stdlib/ext/http2_conn.nu`
             : *SsImpl k ( _ss_ptr ( vec_at [ServerStream] active at ) )
             ( mutex_lock . k m )
             : b ok ( __h2mx_pump c k )
-            : b still & & ok ! . k ended | < . k tx_off ( vec_len [u] . k tx ) . k tx_end
+            : b still & ok ( __h2mx_stuck k )
             = . k waiting still
             ( mutex_unlock . k m )
             ? ! ok { ^ F } {}
@@ -311,6 +361,7 @@ $ `stdlib/ext/http2_conn.nu`
     : ( Vec i ) waiting ( vec_new [i] )
     : ~ b peer_gone F
     : ~ i idle_since ( monotonic_ms )
+    : ~ i was_open 0
     : ~ i linger 0
     : ~ ! v H2ConnErr result @ !v H2ConnErr { T 0 }
     ~ T {
@@ -319,7 +370,10 @@ $ `stdlib/ext/http2_conn.nu`
             break
         } {}
         : i na ( vec_len [ServerStream] active )
-        ? > na 0 { = idle_since ( monotonic_ms ) } {}
+        // (idle from when the last stream closed, not from the turn before
+        // a long wait on it)
+        ? | > na 0 > was_open 0 { = idle_since ( monotonic_ms ) } {}
+        = was_open na
         ? & ( draining ) ( h2_conn_goaway c ) {} {}
         ? & . c goaway_sent < gcut 0 { = gcut . c last_peer_stream_id } {}
         // Going away with nothing open: what the peer still sent (a PING,
@@ -386,7 +440,7 @@ $ `stdlib/ext/http2_conn.nu`
                             // a body over the limit: this stream is reset,
                             // the connection carries on
                             = . k ended T
-                            ( _ss_set_gone k 1 )
+                            ( _ss_set_gone k 4 )
                             ( mutex_unlock . k m )
                             : !v H2ConnErr _rb ( h2_stream_reset c sid ( h2_err_cancel ) )
                             continue

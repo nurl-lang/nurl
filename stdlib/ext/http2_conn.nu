@@ -93,6 +93,7 @@ $ `stdlib/core/mem.nu`
     H2ConnGoaway  // peer initiated graceful shutdown
     H2ConnEnhanceCalm  // peer flooded cheap frames / reset streams (DoS)
     H2ConnOther
+    H2ConnWouldBlock  // a bounded writer has no room: nothing was queued, try again after a flush
 }
 
 @ h2_conn_err_name H2ConnErr e → s {
@@ -112,6 +113,7 @@ $ `stdlib/core/mem.nu`
         H2ConnGoaway → `H2ConnGoaway`
         H2ConnEnhanceCalm → `H2ConnEnhanceCalm`
         H2ConnOther → `H2ConnOther`
+        H2ConnWouldBlock → `H2ConnWouldBlock`
     }
 }
 
@@ -1693,8 +1695,8 @@ $ `stdlib/core/mem.nu`
 @ h2_conn_goaway inout H2Connection c → b {
     ? . c goaway_sent { ^ F } {}
     : !v H2FrameErr wr ( __h2_send_goaway c . c last_peer_stream_id ( h2_err_no_error ) `` )
-    = . c goaway_sent T
-    ?? wr { T _ → { ^ T } F _ → { ^ F } }
+    // (sent only once it is queued: a later call tries again)
+    ?? wr { T _ → { = . c goaway_sent T ^ T } F _ → { ^ F } }
 }
 
 @ h2_stream_reset inout H2Connection c i sid i code → !v H2ConnErr {
@@ -1722,6 +1724,16 @@ $ `stdlib/core/mem.nu`
     }
     ? & > . c peer_max_header_list_size 0 > list_size . c peer_max_header_list_size {
         ^ @ !v H2ConnErr { F H2ConnFrameSize }
+    } {}
+    // A bounded writer must have room for the whole block before HPACK
+    // encodes it (the encoder's table moves on with every block, so a
+    // block cannot be encoded and then dropped). The list size bounds the
+    // encoding; a frame header for each piece on top. A block that would
+    // not fit in an empty writer goes as before.
+    : i need + list_size * 9 + / list_size . c peer_max_frame_size 1
+    ? & ! ( h2_frame_writer_room . c writer need ) ( h2_frame_writer_fits . c writer need ) {
+        ( h2_frame_writer_starve . c writer )
+        ^ @ !v H2ConnErr { F H2ConnWouldBlock }
     } {}
     : HpackEncoded encoded ( hpack_encode_headers_dyn headers . c enc_dyn . c enc_size_update )
     = . c enc_size_update -1

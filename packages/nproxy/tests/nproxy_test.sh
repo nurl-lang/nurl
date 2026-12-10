@@ -414,7 +414,9 @@ D3=$!
 # both requests have reached the upstream before the stop
 want=$((SBASE + 1))
 curl --version | grep -q HTTP2 && want=$((want + 1))
-for _ in $(seq 1 100); do [ "$(grep -c '^slow: started' "$W/up.log" || true)" -ge "$want" ] && break; sleep 0.05; done
+got=0
+for _ in $(seq 1 100); do [ "$(grep -c '^slow: started' "$W/up.log" || true)" -ge "$want" ] && { got=1; break; }; sleep 0.05; done
+[ "$got" = 1 ] || fail "drain: the slow requests never reached the upstream (the stop would test nothing)"
 kill -TERM "$NP"
 for _ in $(seq 1 60); do kill -0 "$NP" 2>/dev/null || break; sleep 0.05; done
 if kill -0 "$NP" 2>/dev/null; then fail "SIGTERM stops"; fi

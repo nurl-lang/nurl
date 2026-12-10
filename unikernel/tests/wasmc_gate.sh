@@ -41,6 +41,7 @@ elif command -v zig >/dev/null 2>&1; then :
 else say "SKIP: no zig — the wasm link needs one (set NURL_ZIG)"; exit 0; fi
 
 OUTDIR="${NURL_UNIKERNEL_OUT:-$ROOT/build/unikernel}"
+mkdir -p "$OUTDIR"; OUTDIR="$(cd "$OUTDIR" && pwd)"   # absolute: the corpus step cds
 WORK="$OUTDIR/wasmc"
 rm -rf "$WORK"; mkdir -p "$WORK/fs" "$OUTDIR"
 

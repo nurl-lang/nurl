@@ -42,6 +42,8 @@ $ `stdlib/ext/server_stream.nu`
     i done
     i drem  // streaming mode: payload bytes of the DATA frame under way not read yet
     i body_seen  // …and the body's bytes the frames announced so far
+    i clen  // streaming mode: the request's content-length (-1: none)
+    i hstart  // streaming mode: when its first bytes came (ms), for the head's deadline
 }
 
 @ h3_kind_request → i { ^ 0 }
@@ -70,7 +72,7 @@ $ `stdlib/ext/server_stream.nu`
 
 @ __h3_stream_new i id i kind → H3StreamBox {
     ^ @ H3StreamBox { ( shared_new [H3Stream] @ H3Stream {
-            id kind ( vec_new [u] ) 0 ( vec_new [Header] ) ( vec_new [u] ) 0 0 0
+            id kind ( vec_new [u] ) 0 ( vec_new [Header] ) ( vec_new [u] ) 0 0 0 -1 0
         } ) }
 }
 
@@ -107,6 +109,9 @@ $ `stdlib/ext/server_stream.nu`
     ( Vec ServerStream ) active
     ( Vec i ) pend  // request streams with bytes left in QUIC: read once their box has room
     i cap  // body bytes a box holds before the stream is left unread
+    i req_hi  // one past the highest request stream id taken in (0: none yet)
+    i goaway_id  // the id our GOAWAY named: request streams from there on are refused
+    i header_ms  // streaming mode: a request head must be whole this long after its first byte (0: no bound)
 }
 
 // An H3Conn is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -216,14 +221,16 @@ $ `stdlib/ext/server_stream.nu`
     ? | != . h goaway_sent 0 < . h ctl_out 0 { ^ } {}
     = . h goaway_sent 1
     : ( Vec u ) p ( vec_new [u] )
-    // the smallest request stream id we will not process: "all seen so far"
-    : ~ i max_id 0
+    // the smallest request stream id we will not process: "all taken in
+    // so far" — those whose parser is done with (a handler has them) too
+    : ~ i max_id . h req_hi
     : ~ i k 0
     ~ < k ( vec_len [H3StreamBox] . h streams ) {
         : *H3Stream s ( __h3_si h k )
         ? & == . s kind 0 > + . s id 4 max_id { = max_id + . s id 4 } {}
         = k + k 1
     }
+    = . h goaway_id max_id
     ( quic_varint_push p max_id )
     : ( Vec u ) f ( vec_new [u] )
     ( h3_push_frame f ( h3_ft_goaway ) p )
@@ -571,8 +578,19 @@ $ `stdlib/ext/server_stream.nu`
     : b uni != & id 2 0
     ? == # i s 0 {
         ? & ( _qc_stream_is_server id ) T { ^ } {}
+        ? ! uni {
+            // a request past our GOAWAY is refused, never run (§5.2)
+            ? & != . h goaway_sent 0 >= id . h goaway_id {
+                ( quic_conn_stream_reset qc id ( h3_err_request_rejected ) )
+                ( quic_conn_stream_stop_sending qc id ( h3_err_request_rejected ) )
+                ( quic_conn_stream_done qc id )
+                ^
+            } {}
+            ? >= id . h req_hi { = . h req_hi + id 4 } {}
+        } {}
         : H3StreamBox nb ( __h3_stream_new id ? uni ( h3_kind_unknown ) ( h3_kind_request ) )
         = s ( shared_ptr [H3Stream] . nb ctl )
+        ? & ! uni != . h smode 0 { = . s hstart ( monotonic_ms ) } {}
         ( vec_push [H3StreamBox] . h streams nb )
     } {}
     ? != . s done 0 { ^ } {}
@@ -589,8 +607,11 @@ $ `stdlib/ext/server_stream.nu`
     // then holds the peer back (h3_conn_pump reads on)
     : b bounded & != . h smode 0 == . s kind ( h3_kind_request )
     : ~ b more T
+    // (a head may be larger than the body's room: up to its limit)
+    : ~ i budget + . h cap 16384
+    ? & == . s state 0 < budget + . h max_field_section 16 { = budget + . h max_field_section 16 } {}
     ~ more {
-        ? & bounded >= ( vec_len [u] . s buf ) + . h cap 16384 {
+        ? & bounded >= ( vec_len [u] . s buf ) budget {
             ( __h3s_pend h id )
             break
         } {}
@@ -690,7 +711,9 @@ $ `stdlib/ext/server_stream.nu`
             // its header now, its payload as it comes (above)
             ? < ( vec_len [u] . s buf ) hl { break } {}
             : i total + . s body_seen flen
-            ? & > . h body_max 0 > total . h body_max { ( __h3_stream_error h s ( h3_err_excessive_load ) ) ^ } {}
+            ? & > . h body_max 0 > total . h body_max { ( __h3s_reject h s at ( h3_err_excessive_load ) ) ^ } {}
+            // more body than its content-length said: malformed (§4.1.2)
+            ? & >= . s clen 0 > total . s clen { ( __h3s_reject h s at ( h3_err_message_error ) ) ^ } {}
             = . s body_seen total
             ( __h3_consume . s buf hl )
             = . s drem flen
@@ -714,8 +737,17 @@ $ `stdlib/ext/server_stream.nu`
                             ( __h3_stream_error h s bad )
                             ^
                         } {}
+                        : i cl ( __h3_declared_length hs )
+                        ? < cl -1 {
+                            ( __h3_stream_error h s ( h3_err_message_error ) )
+                            ^
+                        } {}
+                        = . s clen cl
                         = . s state 1
-                        : ServerStream st ( _ss_new ( SsQueue_share . h q ) . s id hs F . h cap ( udp_addr_format ( quic_conn_peer . h qc ) ) )
+                        // a request that ends with its head has no body,
+                        // known before its handler asks (sstream_has_body)
+                        : b whole & & fin == ( vec_len [u] . s buf ) 0 < cl 1
+                        : ServerStream st ( _ss_new ( SsQueue_share . h q ) . s id hs whole . h cap ( udp_addr_format ( quic_conn_peer . h qc ) ) )
                         ( vec_push [ServerStream] . h active ( ServerStream_share st ) )
                         = at - ( vec_len [ServerStream] . h active ) 1
                         // (the fiber takes the handler, not the connection:
@@ -734,6 +766,11 @@ $ `stdlib/ext/server_stream.nu`
     }
     // the whole request has arrived
     ? & fin & > . s drem 0 == ( vec_len [u] . s buf ) 0 { ( __h3_fail h ( h3_err_frame_error ) ) ^ } {}
+    // less body than its content-length said: malformed (§4.1.2)
+    ? & & & & fin == ( vec_len [u] . s buf ) 0 == . s drem 0 == . s done 0 & >= . s clen 0 != . s body_seen . s clen {
+        ( __h3s_reject h s at ( h3_err_message_error ) )
+        ^
+    } {}
     ? & & & & fin == ( vec_len [u] . s buf ) 0 == . s drem 0 == . s done 0 >= at 0 {
         : *SsImpl k ( _ss_ptr ( vec_at [ServerStream] . h active at ) )
         ( mutex_lock . k m )
@@ -746,82 +783,150 @@ $ `stdlib/ext/server_stream.nu`
     ? & fin < . s state 1 { ( __h3_stream_error h s ( h3_err_request_incomplete ) ) } {}
 }
 
-@ __h3s_send * H3ConnImpl h i id i ftype ( Slice u ) payload b fin → v {
+// A request the server will not take further (a limit, a malformed
+// body): the stream is reset both ways, and its handler, if it has one,
+// hears so (sstream_read fails) — the connection carries on.
+@ __h3s_reject * H3ConnImpl h * H3Stream s i at i code → v {
+    ( __h3_stream_error h s code )
+    ? >= at 0 {
+        : *SsImpl k ( _ss_ptr ( vec_at [ServerStream] . h active at ) )
+        ( mutex_lock . k m )
+        = . k ended T
+        ( _ss_set_gone k 4 )
+        ( mutex_unlock . k m )
+    } {}
+}
+
+// A request's content-length: -1 none, -2 malformed (not digits, or two
+// that differ).
+@ __h3_declared_length ( Vec Header ) hs → i {
+    : ~ i declared -1
+    : i nh ( vec_len [Header] hs )
+    : *Header hp ( vec_data [Header] hs )
+    : ~ i k 0
+    ~ < k nh {
+        : Header hh . hp k
+        ? ( __h3_eq ( string_data . hh name ) `content-length` ) {
+            : s vl ( string_data . hh value )
+            : i n ( nurl_str_len vl )
+            ? == n 0 { ^ -2 } {}
+            : ~ i acc 0
+            : ~ i j 0
+            ~ < j n {
+                : i c & ( nurl_str_at vl n j ) 255
+                ? | < c 48 > c 57 { ^ -2 } {}
+                ? > acc / - 9223372036854775807 - c 48 10 { ^ -2 } {}
+                = acc + * acc 10 - c 48
+                = j + j 1
+            }
+            ? & >= declared 0 != declared acc { ^ -2 } {}
+            = declared acc
+        } {}
+        = k + k 1
+    }
+    ^ declared
+}
+
+// Queue one frame, whole or not at all: F when the stream's send queue
+// has no room for all of it now (QUIC takes a part, and no FIN with a
+// part), so the caller keeps it for a later turn.
+@ __h3s_send * H3ConnImpl h i id i ftype ( Slice u ) payload b fin → b {
     : ( Vec u ) wire ( vec_with_cap [u] + ( slice_len [u] payload ) 16 )
     ( quic_varint_push wire ftype )
     ( quic_varint_push wire ( slice_len [u] payload ) )
     ( bytes_extend_slice wire payload )
-    : i _n ( quic_conn_stream_send . h qc id wire fin )
+    ? > ( vec_len [u] wire ) ( quic_conn_stream_room . h qc id ) { ^ F } {}
+    ^ == ( quic_conn_stream_send . h qc id wire fin ) ( vec_len [u] wire )
 }
 
 // Lock held: frame what box `k` queued, as far as the stream's send queue
-// has room under `cap`.
+// has room under `cap` (and QUIC's own bound). A frame goes whole or
+// waits for a later turn; the stream is over for its handler once QUIC
+// has sent its last byte and FIN, not when they were queued.
 @ __h3s_pump_one * H3ConnImpl h * SsImpl k → v {
     : QuicConn qc . h qc
     : i id . k sid
     ? != . k gone 0 { ^ } {}
-    ? >= ( quic_conn_stream_reset_err qc id ) 0 { = . k ended T ( _ss_set_gone k 1 ) ^ } {}
+    : b peer_reset >= ( quic_conn_stream_reset_err qc id ) 0
+    : b peer_stop >= ( quic_conn_stream_stop_err qc id ) 0
+    ? | peer_reset peer_stop {
+        // the peer gave up on the request (a reset) or the answer (a
+        // STOP_SENDING): an answer not finished is abandoned, and its
+        // sending side reset so the stream can close
+        ? ! . k ended { ( quic_conn_stream_reset qc id ( h3_err_request_cancelled ) ) } {}
+        = . k ended T
+        ( _ss_set_gone k 1 )
+        ^
+    } {}
     ? >= . k reset_out 0 {
         ( quic_conn_stream_reset qc id . k reset_out )
         ( quic_conn_stream_stop_sending qc id . k reset_out )
         = . k ended T
-        ( _ss_set_gone k 3 )
+        // (reset by us: over, and no answer went)
+        ( _ss_set_gone k 4 )
         ^
     } {}
-    ? >= ( quic_conn_stream_stop_err qc id ) 0 { = . k ended T ( _ss_set_gone k 1 ) ^ } {}
+    : b was_ended . k ended
     // an informational head (100 Continue) goes before the answer
     ? & . k interim_set ! . k head_sent {
-        : ( Vec Header ) ih ( mem_replace [( Vec Header )] . k interim ( vec_new [Header] ) )
+        : ( Vec u ) iblock ( qpack_encode_section . k interim )
+        ? ! ( __h3s_send h id ( h3_ft_headers ) ( slice_from_vec [u] iblock ) F ) { ^ } {}
         = . k interim_set F
-        : ( Vec u ) iblock ( qpack_encode_section ih )
-        ( __h3s_send h id ( h3_ft_headers ) ( slice_from_vec [u] iblock ) F )
+        ( vec_clear [Header] . k interim )
     } {}
     ? ! . k head_set { ^ } {}
     ? ! . k head_sent {
         : b end_now & & . k tx_end == ( vec_len [u] . k tx ) . k tx_off ! . k trl_set
-        : ( Vec Header ) hd ( mem_replace [( Vec Header )] . k head ( vec_new [Header] ) )
-        : ( Vec u ) block ( qpack_encode_section hd )
-        ( __h3s_send h id ( h3_ft_headers ) ( slice_from_vec [u] block ) end_now )
+        : ( Vec u ) block ( qpack_encode_section . k head )
+        ? ! ( __h3s_send h id ( h3_ft_headers ) ( slice_from_vec [u] block ) end_now ) { ^ } {}
+        ( vec_clear [Header] . k head )
         = . k head_sent T
         ? end_now { = . k ended T } {}
     } {}
     : ~ b woke F
     ? ! . k ended {
         : i unsent ( quic_conn_stream_unsent qc id )
-        : i room - . k cap unsent
+        : ~ i room - . k cap unsent
+        // (QUIC's own bound, a frame header's bytes below it)
+        : i qroom - ( quic_conn_stream_room qc id ) 16
+        ? < qroom room { = room qroom } {}
         : i have - ( vec_len [u] . k tx ) . k tx_off
         : i take ? > have room room have
         ? > take 0 {
             : b last & & . k tx_end == take have ! . k trl_set
-            ( __h3s_send h id ( h3_ft_data ) ( slice_window [u] ( slice_from_vec [u] . k tx ) . k tx_off take ) last )
-            = . k tx_off + . k tx_off take
-            ? last { = . k ended T } {}
-            ? == . k tx_off ( vec_len [u] . k tx ) {
-                ( vec_clear [u] . k tx )
-                = . k tx_off 0
-            } {
-                ( bytes_drop_front . k tx . k tx_off )
-                = . k tx_off 0
-            }
-            = woke T
+            ? ( __h3s_send h id ( h3_ft_data ) ( slice_window [u] ( slice_from_vec [u] . k tx ) . k tx_off take ) last ) {
+                = . k tx_off + . k tx_off take
+                ? last { = . k ended T } {}
+                ? == . k tx_off ( vec_len [u] . k tx ) {
+                    ( vec_clear [u] . k tx )
+                    = . k tx_off 0
+                } {
+                    ( bytes_drop_front . k tx . k tx_off )
+                    = . k tx_off 0
+                }
+                = woke T
+            } {}
         } {}
         ? & & ! . k ended . k tx_end == ( vec_len [u] . k tx ) . k tx_off {
             ? . k trl_set {
-                : ( Vec Header ) tl ( mem_replace [( Vec Header )] . k trl ( vec_new [Header] ) )
-                : ( Vec u ) block ( qpack_encode_section tl )
-                ( __h3s_send h id ( h3_ft_headers ) ( slice_from_vec [u] block ) T )
+                : ( Vec u ) block ( qpack_encode_section . k trl )
+                ? ( __h3s_send h id ( h3_ft_headers ) ( slice_from_vec [u] block ) T ) {
+                    ( vec_clear [Header] . k trl )
+                    = . k ended T
+                } {}
             } {
                 : ( Vec u ) none ( vec_new [u] )
-                : i _n ( quic_conn_stream_send qc id none T )
+                ? >= ( quic_conn_stream_send qc id none T ) 0 { = . k ended T } {}
             }
-            = . k ended T
         } {}
     } {}
     ? . k ended {
         // the answer is complete; a request body still coming is not
-        // wanted (RFC 9114 §4.1)
-        ? ! . k rx_end { ( quic_conn_stream_stop_sending qc id ( h3_err_no_error ) ) } {}
-        ( _ss_set_gone k 3 )
+        // wanted (RFC 9114 §4.1) — said once
+        ? & ! was_ended ! . k rx_end { ( quic_conn_stream_stop_sending qc id ( h3_err_no_error ) ) } {}
+        // over once QUIC has sent it (the listener's next turn after the
+        // packets that carry it; ACKs bring that turn)
+        ? ( quic_conn_stream_sent_all qc id ) { ( _ss_set_gone k 3 ) } {}
         ^
     } {}
     ? woke { ( waker_wake . k w ) } {}
@@ -843,13 +948,19 @@ $ `stdlib/ext/server_stream.nu`
         ( mutex_unlock . k m )
         = j + j 1
     }
-    // bodies that waited for room
+    // bodies that waited for room (a parser done with since is not
+    // brought back)
     : ( Vec i ) pend ( mem_replace [( Vec i )] . h pend ( vec_new [i] ) )
     : ~ i p 0
     ~ < p ( vec_len [i] pend ) {
-        ( __h3_on_stream h__h h ( vec_at [i] pend p ) \ HttpRequest r → HttpResponse { ^ ( response_new 500 ) } )
+        : i pid ( vec_at [i] pend p )
+        ? != 0 # i ( __h3_stream_get h pid ) {
+            ( __h3_on_stream h__h h pid \ HttpRequest r → HttpResponse { ^ ( response_new 500 ) } )
+        } {}
         = p + p 1
     }
+    // request heads that did not come whole in time
+    ? > . h header_ms 0 { ( __h3s_head_deadlines h ) } {}
     // every open stream once: what it queued, and what credit freed
     : ~ i r 0
     ~ < r ( vec_len [ServerStream] . h active ) {
@@ -864,6 +975,44 @@ $ `stdlib/ext/server_stream.nu`
             ( __h3_stream_drop h sid )
         } { = r + r 1 }
     }
+}
+
+// Request streams whose head is overdue are refused; the earliest
+// deadline still ahead becomes the connection's timer (a turn then).
+@ __h3s_head_deadlines * H3ConnImpl h → v {
+    : i now ( monotonic_ms )
+    : ( Vec i ) late ( vec_new [i] )
+    : ~ i next 0
+    : ~ i k 0
+    ~ < k ( vec_len [H3StreamBox] . h streams ) {
+        : *H3Stream s ( __h3_si h k )
+        ? & & & == . s kind ( h3_kind_request ) == . s state 0 == . s done 0 > . s hstart 0 {
+            : i due + . s hstart . h header_ms
+            ? <= due now { ( vec_push [i] late . s id ) } {
+                ? | == next 0 < due next { = next due } {}
+            }
+        } {}
+        = k + k 1
+    }
+    : ~ i j 0
+    ~ < j ( vec_len [i] late ) {
+        : i id ( vec_at [i] late j )
+        : *H3Stream s ( __h3_stream_get h id )
+        ? != 0 # i s {
+            ( __h3_stream_error h s ( h3_err_request_incomplete ) )
+            ( __h3_stream_drop h id )
+        } {}
+        = j + j 1
+    }
+    // (the listener's clock is ms since the same origin as monotonic_ms)
+    ( quic_conn_set_app_deadline . h qc next )
+}
+
+// Request heads must be whole within `ms` of their first byte (0: no
+// bound), as an HTTP/1.1 head must be.
+@ h3_conn_set_header_ms H3Conn h__h i ms → v {
+    : *H3ConnImpl h ( __H3Conn_ptr h__h )
+    = . h header_ms ms
 }
 
 // The connection is gone: every handler hears so.

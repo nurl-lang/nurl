@@ -121,9 +121,10 @@ $ `stdlib/ext/http2_client.nu`
     : TcpListener l ?? ( tcp_listen `127.0.0.1` 18978 ) { T x → x F _ → { ( nurl_println `listen failed` ) ^ 1 } }
     : ( Channel i ) done ( chan_new [i] )
     ( spawn \ → v { ( server l ) } )
-    : !Thread ThreadErr ct ( thread_spawn \ → v { ( client done ) } )
+    // (no client, no answer to wait for: the test fails at once)
+    : Thread ct ?? ( thread_spawn \ → v { ( client done ) } ) { T t → t F _ → { ( nurl_println `thread_spawn failed` ) ^ 1 } }
     : i bad ?? ( chan_recv [i] done ) { T v → v F → 1 }
-    ?? ct { T t → { ( thread_join t ) } F _ → {} }
+    ( thread_join ct )
     ( runtime_run )
     ( runtime_shutdown )
     ? == bad 0 { ( nurl_println `http2_mux_basic: all checks passed` ) } { ( nurl_println `http2_mux_basic: FAILURES` ) }

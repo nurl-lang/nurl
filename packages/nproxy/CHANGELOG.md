@@ -5,7 +5,9 @@ All notable changes to `nproxy` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] — unreleased
+
+Requires NURL 0.101.0 (`stdlib/ext/server_stream.nu`, `stdlib/ext/http2_mux.nu`, `http3_server_new_streams`, `stdlib/ext/http_range.nu`, `std/waker.nu` and the runtime's wakeable I/O park).
 
 ### Added
 

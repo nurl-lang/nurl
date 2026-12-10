@@ -387,6 +387,8 @@ $ `stdlib/std/udp.nu`
     : ( Arc Rt ) a2 ( arc_clone [Rt] a )
     : SsHandler hd ( ssh_new \ ServerStream st → v { ( __sv_mux_stream a2 ( vec_new [u] ) T li 3 st ) } )
     : H3Server srv ( http3_server_new_streams sock creds ( tls_alpn_pack `h3` ) ( http3_default_tp ) hd ? > . . rt cfg max_body 0 . . rt cfg max_body 0 65536 )
+    // a request's head has the time an HTTP/1.1 head has
+    ( http3_server_set_header_ms srv . . rt cfg header_ms )
     ^ @ !H3Server String { T srv }
 }
 
@@ -396,6 +398,9 @@ $ `stdlib/std/udp.nu`
     : Rt rt ( arc_get [Rt] a )
     ~ == ( atomic_load . . rt drain phase ) 0 { ( sleep_ms 100 ) }
     ( http3_server_drain srv )
+    // the stop waits until the loop has sent them (or its own deadline)
+    ~ ! ( http3_server_drain_sent srv ) { ( sleep_ms 5 ) }
+    ( atomic_sub . . rt drain h3_wait 1 )
 }
 
 // One accepted connection, on its own fiber.
@@ -486,7 +491,7 @@ $ `stdlib/std/udp.nu`
             // the last request under way has been answered, or the
             // drain's time is up: the process ends, and the kernel
             // closes every connection still open
-            ? | == ( atomic_load . d busy ) 0 >= ( monotonic_ms ) stop_at {
+            ? | & == ( atomic_load . d busy ) 0 == ( atomic_load . d h3_wait ) 0 >= ( monotonic_ms ) stop_at {
                 ( log_tick . rt log )
                 ( nurl_exit 0 )
             } {}
@@ -576,6 +581,7 @@ $ `stdlib/std/udp.nu`
     ~ < q nl {
         ? & . . rt0 cfg http3 . ( vec_at [Listen] . . rt0 cfg listens q ) tls {
             : H3Server srv ?? ( __sv_h3 a q ) { T x → x F m → { ^ @ !v String { F m } } }
+            ( atomic_add . . rt0 drain h3_wait 1 )
             : H3Server srv2 ( H3Server_share srv )
             ( spawn_owned \ → v { ( http3_server_run srv2 ) } )
             : H3Server srv3 ( H3Server_share srv )
