@@ -2710,6 +2710,13 @@ $ `tv_core.nu`
     // (AGORA-1206) raw slots given an empty value not known null: their
     // release is refused as unsupported, not counted as freeing nothing
     : ( Vec b ) raw_unk ( vec_new [b] )
+    // (AGORA-1206) raw slots whose release was taken as no operation on the
+    // strength of `raw_init`: that fact is function-wide, not part of the
+    // worklist's block state, so it may not be withdrawn afterwards
+    : ( Vec b ) raw_init_used ( vec_new [b] )
+    // (AGORA-1206) registers that point into a raw slot (`getelementptr`,
+    // `bitcast` of it): a store through one changes the slot
+    : ( HashMap String i ) raw_alias ( map_new [String i] )
     // (AGORA-1206) the slots `__nurl_rawstr_release` releases: a raw text's,
     // owned by the slot (not by its type: a view is an `i8*` too)
     : ( HashMap String i ) raw_slots ( map_new [String i] )
@@ -3467,6 +3474,37 @@ $ `tv_core.nu`
                             ( vec_set [b] raw_null axi T )
                         } {}
                     } {}
+                } {}
+            } {}
+            // 0a. a pointer into a raw slot, and a store through one: the
+            // slot's null facts no longer hold (AGORA-1206)
+            ? & > ( map_len [String i] raw_slots ) 0 | >= ( nurl_str_find ls ` = getelementptr ` ) 0 >= ( nurl_str_find ls ` = bitcast ` ) 0 {
+                : ( Vec String ) aw ( string_split ( string_from ls ) ` ` )
+                : String adef ( ll_first_word ls )
+                : ~ i awi 0
+                ~ < awi ( vec_len [String] aw ) {
+                    : String w0 ( vec_at [String] aw awi )
+                    : ~ String w ( string_clone w0 )
+                    ? & > ( string_len w ) 1 == 44 ( nurl_str_get ( string_data w ) - ( string_len w ) 1 ) { = w ( string_substr w 0 - ( string_len w ) 1 ) } {}
+                    ? & ( ll_map_has raw_slots ( string_data w ) ) != 0 ( nurl_str_cmp ( string_data w ) ( string_data adef ) ) {
+                        ( ll_map_set raw_alias ( string_data adef ) ( ll_map_get slot_idx ( string_data w ) ) )
+                    } {}
+                    ? ( ll_map_has raw_alias ( string_data w ) ) {
+                        ( ll_map_set raw_alias ( string_data adef ) ( ll_map_get raw_alias ( string_data w ) ) )
+                    } {}
+                    = awi + awi 1
+                }
+            } {}
+            ? & == lk 2 > ( map_len [String i] raw_alias ) 0 {
+                : LlStore ast ( ll_parse_store ls )
+                ? & == . ast status 1 ( ll_map_has raw_alias ( string_data . ast ptr ) ) {
+                    : i asi ( ll_map_get raw_alias ( string_data . ast ptr ) )
+                    ? & >= asi 0 < asi ( vec_len [b] raw_null ) { ( vec_set [b] raw_null asi F ) } {}
+                    ? & >= asi 0 < asi ( vec_len [String] raw_ld ) { ( vec_set [String] raw_ld asi ( string_new ) ) } {}
+                    ? & & >= asi 0 < asi ( vec_len [b] raw_init_used ) ( vec_at [b] raw_init_used asi ) {
+                        ^ ( __tv_res_unsup fname `a raw text slot's null fact withdrawn after a release relied on it` )
+                    } {}
+                    ? & >= asi 0 < asi ( vec_len [b] raw_init ) { ( vec_set [b] raw_init asi F ) } {}
                 } {}
             } {}
             // 0b. a register bound to a raw slot defined again: a new value
@@ -4566,6 +4604,9 @@ $ `tv_core.nu`
                                     ~ <= ( vec_len [b] raw_unk ) si { ( vec_push [b] raw_unk F ) }
                                     ? st_null { ( vec_set [b] raw_unk si F ) } {}
                                     ? & & & ! st_null >= vs 0 == ( vec_at [i] . abs sk vs ) SS_EMPTY ! ( ll_map_has raw_ld_null sv ) {
+                                        ? & < si ( vec_len [b] raw_init_used ) ( vec_at [b] raw_init_used si ) {
+                                            ^ ( __tv_res_unsup fname `a raw text slot's null fact withdrawn after a release relied on it` )
+                                        } {}
                                         ? < si ( vec_len [b] raw_init ) { ( vec_set [b] raw_init si F ) } {}
                                         ( vec_set [b] raw_unk si T )
                                     } {}
@@ -4858,6 +4899,10 @@ $ `tv_core.nu`
                             : b is_raw_rel & >= si 0 >= ( nurl_str_find ls `@__nurl_rawstr_release(` ) 0
                             : b slot_null ? & >= si 0 < si ( vec_len [b] raw_null ) ( vec_at [b] raw_null si ) F
                             : b slot_init ? & >= si 0 < si ( vec_len [b] raw_init ) ( vec_at [b] raw_init si ) F
+                            ? & & & is_raw_rel slot_init ! slot_null == ( vec_at [i] . abs sk si ) SS_EMPTY {
+                                ~ <= ( vec_len [b] raw_init_used ) si { ( vec_push [b] raw_init_used F ) }
+                                ( vec_set [b] raw_init_used si T )
+                            } {}
                             : b raw_noop & is_raw_rel | & slot_init == ( vec_at [i] . abs sk si ) SS_EMPTY slot_null
                             : b slot_unk & & >= si 0 < si ( vec_len [b] raw_unk ) ( vec_at [b] raw_unk si )
                             ? & & is_raw_rel ! raw_noop & slot_unk == ( vec_at [i] . abs sk si ) SS_EMPTY {
