@@ -561,7 +561,9 @@ handler runs synchronously inside the connection's loop, as it does for
 HTTP/2. `http3_server_new_streams` is the streaming mode: every request
 stream on a fiber of its own through the same `ServerStream` as
 `ext/http2_mux.nu`, bodies streamed both ways under QUIC flow control,
-GOAWAY on a drain, and a deadline for a request's head
-(`http3_server_set_header_ms`). One QUIC loop serves a listener.
+GOAWAY on a drain, and a deadline for a request's head. That deadline is
+off by default: set a positive one with `http3_server_set_header_ms`
+before `http3_server_run`, or a head that never completes is bounded only
+by QUIC's idle timeout. One QUIC loop serves a listener.
 The QUIC transport (`quic_conn_new_server`, `quic_conn_recv` /
 `quic_conn_send`, streams) is sans-IO and reusable without HTTP/3.
