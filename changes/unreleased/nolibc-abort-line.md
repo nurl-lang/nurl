@@ -1,3 +1,0 @@
-### Fixed
-
-- **The nolibc corpus runner reads nolibc's abort report as the exit status it is.** `unikernel/run_nolibc_tests.sh` failed `oom_raw_block` in every merge-queue run since github#2704: the output matched the golden except for a last `nurl: abort` line. nolibc's `abort()` writes that line before it exits 134, because a booted image has no shell to report the abort. Under glibc the shell's report goes to the runner and is not part of the program's output, so no hosted golden holds it. The runner now drops that one last line, and only when the exit status is 134. Nothing else in the corpus exits 134.
