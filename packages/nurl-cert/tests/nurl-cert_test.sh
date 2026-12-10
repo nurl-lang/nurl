@@ -2381,6 +2381,7 @@ if tv_rc "$TP/tv_raw_alias_released_twice.llir" 3 "mismatch: _nurl_main uncondit
     && tv_rc "$TP/tv_raw_hand_over_flag_not_a_constant.llir" 0 "unsupported: _nurl_main: a raw text hand-over whose flag is not a constant" \
     && tv_rc "$TP/tv_raw_fresh_compared_with_a_tab_before_its_store.llir" 0 "validated 2, unsupported 0, mismatch 0" \
     && tv_rc "$TP/tv_raw_null_handed_over_then_a_branch.llir" 0 "validated 3, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_hand_over_of_a_value_not_read_from_its_slot.llir" 0 "unsupported: _nurl_main: a raw text hand-over of a value not read from its slot" \
     && TS="$TSCR" tv_rc "$TP/tv_raw_fresh_compared_before_its_store.llir" 0 "validated 2, unsupported 0, mismatch 0" \
     && tv_rc "$TP/tv_raw_fresh_handed_over_from_untracked_memory_through_a_copy.llir" 0 "unsupported: _nurl_main: raw text handed over from memory the model does not track" \
     && tv_rc "$TP/tv_raw_fresh_copy_stored_in_untracked_memory_then_handed_over.llir" 0 "unsupported: _nurl_main: raw text handed over from memory the model does not track" \

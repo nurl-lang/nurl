@@ -1650,7 +1650,7 @@ $ `tv_core.nu`
 
 // (AGORA-1206) a load by its parsed form, whatever the spacing around `=`
 @ __tv_is_load s ls → b {
-    ? < ( nurl_str_find ls `load ` ) 0 { ^ F } {}
+    ? < ( nurl_str_find ls `load` ) 0 { ^ F } {}
     : LlLoad l ( ll_parse_load ls )
     ^ != . l status 0
 }
@@ -3600,7 +3600,7 @@ $ `tv_core.nu`
                 : ~ b rfromslot F
                 ? >= rdi 0 {
                     : s rdr ( string_data ( vec_at [String] . pinfo def_rhs rdi ) )
-                    ? >= ( nurl_str_find rdr `load ` ) 0 { = rfromslot ( __tv_rhs_names_raw_slot raw_slots raw_alias rdr ) } {}
+                    ? >= ( nurl_str_find rdr `load` ) 0 { = rfromslot ( __tv_rhs_names_raw_slot raw_slots raw_alias rdr ) } {}
                 } {}
                 : b rown | | | ( __tv_is_raw_fresh ctx pinfo ( string_data rsv ) ) ( ll_map_has raw_sink_p ( string_data rsv ) ) rfromslot ( ll_map_has raw_owncp ( string_data rsv ) )
                 ? & & rown ! ( ll_map_has slot_idx rsp ) ! ( ll_map_has jf_regs rsp ) {
@@ -3783,6 +3783,15 @@ $ `tv_core.nu`
                     // one not a constant empties the slot, or not, unseen)
                     ? & ( ll_map_has raw_slots ( string_data axs ) ) ! ( ll_map_has . m consts ( string_data axf ) ) {
                         ^ ( __tv_res_unsup fname `a raw text hand-over whose flag is not a constant` )
+                    } {}
+                    // (a true hand-over of a value not read from the slot: the
+                    // runtime empties the slot when the two are equal, which the
+                    // walk cannot tell - refused)
+                    ? & ( ll_map_has raw_slots ( string_data axs ) ) == 1 ( ll_map_get . m consts ( string_data axf ) ) {
+                        : String axl0 ? & >= axi 0 < axi ( vec_len [String] raw_ld ) ( string_clone ( vec_at [String] raw_ld axi ) ) ( string_new )
+                        ? | == 0 ( string_len axl0 ) == 0 ( nurl_str_eq ( string_data axl0 ) ( string_data axv ) ) {
+                            ^ ( __tv_res_unsup fname `a raw text hand-over of a value not read from its slot` )
+                        } {}
                     } {}
                     ? & & >= axi 0 < axi ( vec_len [String] raw_ld ) ( ll_map_has . m consts ( string_data axf ) ) {
                         : String axl ( vec_at [String] raw_ld axi )
