@@ -1622,6 +1622,20 @@ $ `tv_core.nu`
 // Is the line exactly nurlc's registration of its panic frame with the
 // journal, or that frame's forget - by the parsed callee and its every
 // argument, not by text anywhere in the line (AGORA-1206)?
+// (AGORA-1206) a `select i1` by its opcode after `=`, whatever the spacing:
+// where its operands start, or -1 when the line is not one
+@ __tv_select_i1_ops s ls → i {
+    : ( Slice u ) t ( slice_of_str ls )
+    : i n ( slice_len [u] t )
+    : i rp ( ll_rhs_pos t )
+    ? | < rp 0 ! ( ll_at t rp `select` ) { ^ -1 } {}
+    : i p ( ll_skip_ws t + rp 6 n )
+    ? | == p + rp 6 ! ( ll_at t p `i1` ) { ^ -1 } {}
+    : i q ( ll_skip_ws t + p 2 n )
+    ? == q + p 2 { ^ -1 } {}
+    ^ q
+}
+
 // (AGORA-1206) an `icmp` by its opcode after `=`, whatever the spacing
 @ __tv_is_icmp s ls → b {
     : ( Slice u ) t ( slice_of_str ls )
@@ -5697,13 +5711,14 @@ $ `tv_core.nu`
             // operand that is a register holding a slot's value is followed
             // (its slot, as a load of it gives); anything else stays as it
             // was: a value the walk does not follow.
-            ? & & ! handled == lk 0 ( string_contains l ` = select i1 ` ) {
+            // (the opcode and its `i1` read past any spacing, as a load's are)
+            : i selp ( __tv_select_i1_ops ls )
+            ? & & ! handled == lk 0 >= selp 0 {
                 : ( Slice u ) st ( slice_of_str ls )
                 : ~ i srs 0
                 ?? ( ll_lhs_reg st srs ) {
                     T sreg → {
-                        : i sp ( nurl_str_find ls `select i1 ` )
-                        : ( Vec String ) sops ( ll_split_top st + sp 10 ( slice_len [u] st ) )
+                        : ( Vec String ) sops ( ll_split_top st selp ( slice_len [u] st ) )
                         // (a result not mapped below keeps no mapping from an
                         // earlier visit of this line, review of github#2534)
                         ( ll_map_del . meta reg_slot ( string_data sreg ) )

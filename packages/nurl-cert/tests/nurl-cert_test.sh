@@ -2374,6 +2374,7 @@ if tv_rc "$TP/tv_raw_alias_released_twice.llir" 3 "mismatch: _nurl_main uncondit
     && tv_rc "$TP/tv_raw_slot_address_in_a_false_panic_frame.llir" 0 "unsupported: _nurl_main: a raw text slot's address stored or handed to a call" \
     && tv_rc "$TP/tv_raw_fresh_handed_over_from_untracked_memory.llir" 0 "unsupported: _nurl_main: raw text handed over from memory the model does not track" \
     && tv_rc "$TP/tv_raw_released_text_borrowed_from_untracked_memory.llir" 0 "unsupported: _nurl_main: raw text borrowed from memory the model does not track" \
+    && tv_rc "$TP/tv_raw_fresh_selected_with_spacing_then_handed_over.llir" 3 "mismatch: _nurl_main unconditional drop of released, sunk, or borrowed slot" \
     && tv_rc "$TP/tv_raw_fresh_handed_over_from_untracked_memory_through_a_copy.llir" 0 "unsupported: _nurl_main: raw text handed over from memory the model does not track" \
     && tv_rc "$TP/tv_raw_fresh_copy_stored_in_untracked_memory_then_handed_over.llir" 0 "unsupported: _nurl_main: raw text handed over from memory the model does not track" \
     && tv_rc "$TP/tv_raw_slot_address_reached_through_a_spilled_panic_frame.llir" 0 "unsupported: _nurl_main: a pointer into the panic frame stored to memory" \
