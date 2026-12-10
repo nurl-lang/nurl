@@ -4,4 +4,5 @@
 
 ### Fixed
 
+- `stdlib/ext/toml.nu` reads every escape TOML 1.0 defines in a basic string: `\b`, `\f`, and `\uXXXX` / `\UXXXXXXXX` written as UTF-8. A surrogate, or a code point past U+10FFFF, is `TomlBadEscape`. Before, only `\n \t \r \\ \"` were read, and a valid document with any other escape was refused.
 - `unikernel/runtime_bare.c`: std/signal.nu's handler API links in a guest and a nolibc build. A handler cannot be armed (`signal_install` answers -1, as on WASI), and no signal is ever pending. A program that installs handlers — nproxy's graceful stop — builds as a unikernel image.

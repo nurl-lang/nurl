@@ -24,7 +24,8 @@
 //                                         \t \r \uXXXX — a value cannot
 //                                         end the string or add a key
 //   in a literal string ('…', '''…''')    as it is; a value holding `'`
-//                                         (or, in '…', a line break) is an
+//                                         or a control byte but a tab (in
+//                                         '…', a line break too) is an
 //                                         error, since such a string has
 //                                         no escapes
 //   anywhere else                         as it is: a number, a boolean,
@@ -94,9 +95,12 @@ $ `stdlib/core/string.nu`
                 }
             }
         } {
-            // a literal string has no escapes
+            // a literal string has no escapes: no quote, and no control
+            // byte but a tab (a multi-line one keeps its line breaks)
             ? == c 39 { ^ F } {}
-            ? & == mode 2 | == c 10 == c 13 { ^ F } {}
+            ? | < c 32 == c 127 {
+                ? & != c 9 | == mode 2 & != c 10 != c 13 { ^ F } {}
+            } {}
             ( string_push_char out c )
         }
         = k + k 1
@@ -164,7 +168,7 @@ $ `stdlib/core/string.nu`
                     T v → {
                         ? & has_dflt == ( string_len v ) 0 { = use_dflt T } {
                             ? ! ( __te_put out v mode ) {
-                                ^ ( __te_err text n k `the value of ` name ` cannot stand in this literal string (it holds a quote or a line break)` )
+                                ^ ( __te_err text n k `the value of ` name ` cannot stand in this literal string (it holds a quote, a line break or a control byte)` )
                             } {}
                         }
                     }
@@ -197,8 +201,13 @@ $ `stdlib/core/string.nu`
         } {
             ? == st 1 { ? | == c 34 == c 10 { = st 0 } {} } {}
             ? == st 2 { ? | == c 39 == c 10 { = st 0 } {} } {}
-            ? & == st 3 & == c 34 three { = st 0 = take 3 } {}
-            ? & == st 4 & == c 39 three { = st 0 = take 3 } {}
+            // a multi-line string may end with up to two more quotes
+            // before its delimiter (`"""x""""` holds x"): the whole run goes
+            ? | & & == st 3 == c 34 three & & == st 4 == c 39 three {
+                = st 0
+                = take 3
+                ~ & < take 5 == ( __te_at text n + k take ) c { = take + take 1 }
+            } {}
         }
         : ~ i t 0
         ~ < t take { ( string_push_char out ( __te_at text n + k t ) ) = t + t 1 }

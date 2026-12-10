@@ -22,7 +22,18 @@ case "$P" in ''|*[!0-9]*) echo "NPROXY_UK_PORT is a port number"; exit 1 ;; esac
 P_TLS=$((P + 1)); P_UP=$((P + 2))
 W=$(mktemp -d)
 PIDS=()
-cleanup() { for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done; wait 2>/dev/null; rm -rf "$W"; }
+GUEST=""
+# The guest: run_qemu.sh, and the timeout it starts QEMU under — which
+# puts itself in a process group of its own, out of reach of a kill of
+# the wrapper's. Every process booting this run's image goes (its path
+# is this run's own temporary directory), so no QEMU keeps the ports.
+cleanup() {
+    [ -n "$GUEST" ] && kill -TERM "$GUEST" 2>/dev/null
+    pkill -TERM -f -- "$W/nproxy.elf" 2>/dev/null
+    for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done
+    wait 2>/dev/null
+    rm -rf "$W"
+}
 trap cleanup EXIT
 fail() { echo "FAIL $*"; [ -f "$W/qemu.log" ] && tail -20 "$W/qemu.log"; exit 1; }
 ok() { echo "ok $*"; }
@@ -71,7 +82,7 @@ ok "the image builds ($(stat -c%s "$W/nproxy.elf") bytes)"
 NURL_APPEND="NPROXY_CONFIG=/nproxy.toml UPSTREAM=10.0.2.2:$P_UP" \
     unikernel/run_qemu.sh "$W/nproxy.elf" -t 300 -- -m 256 \
     -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$P-:8080,hostfwd=tcp:127.0.0.1:$P_TLS-:8443,hostfwd=udp:127.0.0.1:$P_TLS-:8443" \
-    -device virtio-net-device,netdev=n0 > "$W/qemu.log" 2>&1 & PIDS+=($!)
+    -device virtio-net-device,netdev=n0 > "$W/qemu.log" 2>&1 & GUEST=$!
 # booted once it answers
 up=0
 for _ in $(seq 1 120); do curl -s -m 2 -o /dev/null "http://127.0.0.1:$P/health" && { up=1; break; }; sleep 0.5; done

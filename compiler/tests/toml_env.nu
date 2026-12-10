@@ -17,6 +17,12 @@ $ `stdlib/ext/toml_env.nu`
     ? != 0 ( nurl_str_eq nm `KEY` ) { ^ @ ?String { T ( string_from `x"
 y = 1` ) } } {}
     ? != 0 ( nurl_str_eq nm `TICK` ) { ^ @ ?String { T ( string_from `it's` ) } } {}
+    ? != 0 ( nurl_str_eq nm `ESC` ) {
+        : String v ( string_from `a` )
+        ( string_push_char v 27 )
+        ( string_push_str v `b` )
+        ^ @ ?String { T v }
+    } {}
     ^ @ ?String { F # String 0 }
 }
 
@@ -65,6 +71,10 @@ a = 1 # ${NOPE} too` )
     ( expect `a multi-line basic string` `s = """
 ${QUOTE}"""` `s = """
 a\"b\\c"""` )
+    ( expect `a control byte is escaped` `s = "${ESC}"` `s = "a\u001bb"` )
+    ( expect `extra closing quotes end a multi-line string` `a = """x"""" # ${NOPE}` `a = """x"""" # ${NOPE}` )
+    ( expect `…a multi-line literal one too` `a = '''x''''' # ${NOPE}` `a = '''x''''' # ${NOPE}` )
+    ( refuse `a control byte in a literal string` `s = '${ESC}'` )
     ( refuse `unset, no default` `a = 1
 b = "${NOPE}"` )
     ( refuse `a quote in a literal string` `s = '${TICK}'` )
@@ -90,6 +100,34 @@ note = "${KEY}"` look ) {
         }
         F m → { ( nurl_println ( string_data m ) ) = g_bad + g_bad 1 }
     }
+    // what the expander escapes, the parser reads back as it was
+    ?? ( toml_expand_env `s = "${ESC}"` look ) {
+        T doc → {
+            ?? ( toml_parse ( string_data doc ) ) {
+                T v → {
+                    : String got ?? ( toml_get v `s` ) { T x → ?? ( toml_as_str x ) { T t → t F → ( string_new ) } F → ( string_new ) }
+                    : b same & == ( string_len got ) 3 == ( string_get got 1 ) 27
+                    ( nurl_print `a control byte reads back as it was: ` ) ( nurl_println ? same `ok` `FAIL` )
+                    ? ! same { = g_bad + g_bad 1 } {}
+                }
+                F e → { ( nurl_print `the escaped document parses: FAIL ` ) ( nurl_println ( toml_err_name e ) ) = g_bad + g_bad 1 }
+            }
+        }
+        F m → { ( nurl_println ( string_data m ) ) = g_bad + g_bad 1 }
+    }
+    // \u and \U escapes are UTF-8 (TOML 1.0), a surrogate is refused
+    ?? ( toml_parse `s = "\u00e4\U0001F600"` ) {
+        T v → {
+            : String got ?? ( toml_get v `s` ) { T x → ?? ( toml_as_str x ) { T t → t F → ( string_new ) } F → ( string_new ) }
+            : b same != 0 ( nurl_str_eq ( string_data got ) `ä😀` )
+            ( nurl_print `\u and \U are UTF-8: ` ) ( nurl_println ? same `ok` `FAIL` )
+            ? ! same { = g_bad + g_bad 1 } {}
+        }
+        F e → { ( nurl_print `\u and \U are UTF-8: FAIL ` ) ( nurl_println ( toml_err_name e ) ) = g_bad + g_bad 1 }
+    }
+    : b sur ?? ( toml_parse `s = "\ud800"` ) { T _ → F F _ → T }
+    ( nurl_print `a surrogate is refused: ` ) ( nurl_println ? sur `ok` `FAIL` )
+    ? ! sur { = g_bad + g_bad 1 } {}
     ? == g_bad 0 { ( nurl_println `toml_env: all checks passed` ) } { ( nurl_println `toml_env: FAILURES` ) }
     ^ g_bad
 }

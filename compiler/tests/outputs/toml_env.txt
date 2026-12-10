@@ -16,10 +16,17 @@ a # in a string is no comment: ok
 an escaped quote keeps the string open: ok
 a literal string, as it is: ok
 a multi-line basic string: ok
+a control byte is escaped: ok
+extra closing quotes end a multi-line string: ok
+…a multi-line literal one too: ok
+a control byte in a literal string: refused: line 1: the value of ESC cannot stand in this literal string (it holds a quote, a line break or a control byte)
 unset, no default: refused: line 2: ${NOPE} is not set
-a quote in a literal string: refused: line 1: the value of TICK cannot stand in this literal string (it holds a quote or a line break)
-a line break in a literal string: refused: line 1: the value of KEY cannot stand in this literal string (it holds a quote or a line break)
+a quote in a literal string: refused: line 1: the value of TICK cannot stand in this literal string (it holds a quote, a line break or a control byte)
+a line break in a literal string: refused: line 1: the value of KEY cannot stand in this literal string (it holds a quote, a line break or a control byte)
 not closed: refused: line 1: ${HOST is not closed with }
 no name: refused: line 1: a ${ with no variable name after it
 the document keeps its three keys: ok
+a control byte reads back as it was: ok
+\u and \U are UTF-8: ok
+a surrogate is refused: ok
 toml_env: all checks passed
