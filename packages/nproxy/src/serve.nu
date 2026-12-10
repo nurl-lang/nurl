@@ -38,6 +38,8 @@ $ `log.nu`
 $ `ctx.nu`
 $ `proxy.nu`
 $ `static.nu`
+$ `h2.nu`
+$ `stdlib/ext/http2_mux.nu`
 
 // ── reading a request head ─────────────────────────────────────────
 
@@ -116,7 +118,7 @@ $ `static.nu`
     ~ > left 0 {
         ( vec_clear [u] rb )
         : i want ? < left 16384 left 16384
-        ?? ( tcp_read_into . cx c rb want ) { T _ → {} F _ → { ^ F } }
+        ?? ( cx_read_into cx rb want ) { T _ → {} F _ → { ^ F } }
         = left - left ( vec_len [u] rb )
     }
     ( vec_clear [u] rb )
@@ -249,27 +251,92 @@ $ `static.nu`
     ( vec_reserve [u] . cx npath 256 )
 }
 
-@ __sv_requests Rt rt inout Cx cx ( Vec u ) rb → v {
+// The requests of an HTTP/1.x connection. T: it opened with the HTTP/2
+// preface instead (prior knowledge, h2c), which `rb` now starts with.
+@ __sv_requests Rt rt inout Cx cx ( Vec u ) rb → b {
     : Drain d . rt drain
+    : b h2c & . . rt cfg http2 ! . cx tls
+    : ~ b first T
     ~ T {
         // a stop that began while the last request was under way
-        ? != ( atomic_load . d phase ) 0 { ^ v } {}
+        ? != ( atomic_load . d phase ) 0 { ^ F } {}
         ? == ( vec_len [u] rb ) 0 {
-            ? ! ( __sv_await rt cx rb ) { ^ v } {}
+            ? ! ( __sv_await rt cx rb ) { ^ F } {}
         } {}
         : i end ( __sv_read_head rt cx rb )
         ? == end -2 {
             // still busy while the answer goes out: a stop waits for it
             ( sv_simple cx 431 `` `` T F )
             ( atomic_sub . d busy 1 )
-            ^ v
+            ^ F
         } {}
-        ? < end 0 { ^ v } {}
+        ? < end 0 { ^ F } {}
+        // (the preface's first line reads as a head of its own)
+        ? & first & h2c ( h2_is_preface rb ) {
+            ( atomic_sub . d busy 1 )
+            ^ T
+        } {}
+        = first F
         ( __sv_busy cx )
         : b close ( __sv_one rt cx rb end )
         ( atomic_sub . d busy 1 )
-        ? close { ^ v } {}
+        ? close { ^ F } {}
     }
+    ^ F
+}
+
+// ── HTTP/2 (h2.nu) ─────────────────────────────────────────────────
+
+// One request stream, on its own fiber.
+@ __sv_h2_stream ( Arc Rt ) a ( Vec u ) ip b tls i li H2MuxStream st → v {
+    : Rt rt ( arc_get [Rt] a )
+    : Drain d . rt drain
+    // a request counts as under way from here, as a first byte does on
+    // HTTP/1.1 (ctx.nu "stopping"); one that sees the stop is refused,
+    // which tells the client it may retry it elsewhere (§8.7)
+    ( atomic_add . d busy 1 )
+    ? != ( atomic_load . d phase ) 0 {
+        ( h2ms_reset st ( h2_err_refused_stream ) )
+        ( atomic_sub . d busy 1 )
+        ^ v
+    } {}
+    : ( Vec Header ) req ( h2ms_take_request st )
+    : ( Vec u ) rb ( vec_with_cap [u] 512 )
+    : i fl ( h2_head req ( h2ms_has_body st ) rb )
+    ? < fl 0 {
+        ( h2ms_reset st ( h2_err_protocol_error ) )
+        ( atomic_sub . d busy 1 )
+        ^ v
+    } {}
+    : ~ Cx cx ( cx_new_h2 ip tls li st != & fl 1 0 != & fl 2 0 . . rt cfg idle_ms )
+    : i end ( vec_len [u] rb )
+    ? > end . . rt cfg max_head {
+        : b _s ( sv_simple cx 431 `` `` F . cx h2head )
+    } {
+        ( vec_reserve [i] . cx hs 160 )
+        ( vec_reserve [u] . cx out 1024 )
+        : b _c ( __sv_one rt cx rb end )
+    }
+    ( cx_h2_finish cx )
+    ( atomic_sub . d busy 1 )
+}
+
+// Serve connection `cx` as HTTP/2 until it ends. `carry`: what was read
+// of it already (the preface on), empty after an ALPN choice.
+@ sv_h2 ( Arc Rt ) a inout Cx cx sink ( Vec u ) carry → v {
+    : Rt rt ( arc_get [Rt] a )
+    : H2MuxOpts o @ H2MuxOpts { . . rt cfg max_body . . rt cfg idle_ms 65536 }
+    : ( Arc Rt ) a2 ( arc_clone [Rt] a )
+    : ( Arc Rt ) a3 ( arc_clone [Rt] a )
+    : ( Vec u ) ip ( vec_clone [u] . cx ip )
+    : b tls . cx tls
+    : i li . cx li
+    : H2Connection hc ?? ( h2_conn_new_buffered ( TcpConn_share . cx c ) carry ? > . o body_max 0 . o body_max ( h2_default_max_body_bytes ) ) {
+        T x → x
+        F _ → { ^ v }
+    }
+    : !v H2ConnErr _r ( h2mux_run hc o \ H2MuxStream st → v { ( __sv_h2_stream a2 ip tls li st ) }
+    \ → b { ^ != ( atomic_load . . ( arc_get [Rt] a3 ) drain phase ) 0 } )
 }
 
 // One accepted connection, on its own fiber.
@@ -283,8 +350,14 @@ $ `static.nu`
     : TcpConn c ?? ( tcp_conn_complete_tls l c0 ) { T x → x F _ → { ^ v } }
     ( tcp_set_timeout c . . rt cfg idle_ms )
     : ~ Cx cx ( cx_new c . ( vec_at [Listen] . . rt cfg listens li ) tls li )
+    // HTTP/2 by ALPN (the listener offers it when the configuration says)
+    ? & . cx tls ( tcp_alpn_is . cx c `h2` ) {
+        ( sv_h2 a cx ( vec_new [u] ) )
+        ( tcp_close_conn . cx c )
+        ^ v
+    } {}
     : ( Vec u ) rb ( vec_new [u] )
-    ( __sv_requests rt cx rb )
+    ? ( __sv_requests rt cx rb ) { ( sv_h2 a cx rb ) } {}
     // (the connection is the context's now)
     ( tcp_close_conn . cx c )
 }
@@ -360,9 +433,9 @@ $ `static.nu`
     : VServer v ( vec_at [VServer] . cfg servers ( vec_at [i] . l servers 0 ) )
     ? > ( string_len . v tls_pq_cert ) 0 {
         ^ ( tcp_listen_tls_dual host . l port ( tcp_listen_default_backlog ) ( string_data . v tls_cert ) ( string_data . v tls_key )
-        ( string_data . v tls_pq_cert ) ( string_data . v tls_pq_key ) `http/1.1` )
+        ( string_data . v tls_pq_cert ) ( string_data . v tls_pq_key ) ? . cfg http2 `h2 http/1.1` `http/1.1` )
     } {}
-    ^ ( tcp_listen_tls_with_alpn host . l port ( tcp_listen_default_backlog ) ( string_data . v tls_cert ) ( string_data . v tls_key ) `http/1.1` )
+    ^ ( tcp_listen_tls_with_alpn host . l port ( tcp_listen_default_backlog ) ( string_data . v tls_cert ) ( string_data . v tls_key ) ? . cfg http2 `h2 http/1.1` `http/1.1` )
 }
 
 // Bind every listening address of `cfg`. Err: which one failed and why.

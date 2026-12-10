@@ -34,6 +34,7 @@
 //                                          what is queued)
 //   ( h2ms_trailers st headers )         → b   trailers, then END_STREAM
 //   ( h2ms_reset st code )               → v   RST_STREAM with `code`
+//   ( h2ms_has_body st )                 → b   a request body is to come (or came)
 //   ( h2ms_gone st )                     → b   the peer reset the stream or the
 //                                          connection is gone: stop work
 //
@@ -72,10 +73,16 @@ $ `stdlib/ext/http2_conn.nu`
 
 // ── the connection's list of streams with work ─────────────────────
 
+// One stream, as its handler and the loop hold it (H2MsImpl below).
+: H2MuxStream { ( Shared H2MsImpl ) ctl }
+
 : H2MuxImpl {
     Mutex m
     ( Vec H2MuxStream ) dirty
     Waker w  // the loop's
+    // the handler: every stream's fiber holds a share of this block and
+    // calls it from there, so it lives as long as the last of them
+    ( @ v H2MuxStream ) on_stream
 }
 
 : H2Mux { ( Shared H2MuxImpl ) ctl }
@@ -117,8 +124,6 @@ $ `stdlib/ext/http2_conn.nu`
     b head_sent
     b ended  // END_STREAM (or a reset) went out
 }
-
-: H2MuxStream { ( Shared H2MsImpl ) ctl }
 
 // As H2Mux: one stream's state, reached only under its mutex.
 % Sync H2MuxStream {}
@@ -174,6 +179,16 @@ $ `stdlib/ext/http2_conn.nu`
     : ( Vec Header ) r ( mem_replace [( Vec Header )] . k req ( vec_new [Header] ) )
     ( mutex_unlock . k m )
     ^ r
+}
+
+// Will a request body come? F once the peer ended its half with
+// nothing left to read (a GET's HEADERS carry END_STREAM).
+@ h2ms_has_body H2MuxStream st → b {
+    : *H2MsImpl k ( __h2ms_ptr st )
+    ( mutex_lock . k m )
+    : b more | ! . k rx_end > ( vec_len [u] . k rx ) 0
+    ( mutex_unlock . k m )
+    ^ more
 }
 
 @ h2ms_gone H2MuxStream st → b {
@@ -303,8 +318,10 @@ $ `stdlib/ext/http2_conn.nu`
     ( mutex_unlock . k m )
 }
 
-@ __h2ms_run ( @ v H2MuxStream ) on_stream H2MuxStream st → v {
-    ( on_stream st )
+@ __h2ms_run H2Mux mux H2MuxStream st → v {
+    : *H2MuxImpl x ( __h2mx_ptr mux )
+    : ( @ v H2MuxStream ) f . x on_stream
+    ( f st )
     ( __h2ms_finish st )
 }
 
@@ -498,14 +515,18 @@ $ `stdlib/ext/http2_conn.nu`
     ( mutex_unlock . x m )
 }
 
-@ h2mux_serve TcpConn tcp sink ( Vec u ) carry H2MuxOpts o ( @ v H2MuxStream ) on_stream ( @ b ) draining → !v H2ConnErr {
+@ h2mux_serve TcpConn tcp sink ( Vec u ) carry H2MuxOpts o sink ( @ v H2MuxStream ) on_stream ( @ b ) draining → !v H2ConnErr {
     // (the connection keeps a share of the socket: the caller's stays its own)
-    : ~ H2Connection c ?? ( h2_conn_new_buffered ( TcpConn_share tcp ) carry ? > . o body_max 0 . o body_max ( h2_default_max_body_bytes ) ) {
-        T x → x
+    ?? ( h2_conn_new_buffered ( TcpConn_share tcp ) carry ? > . o body_max 0 . o body_max ( h2_default_max_body_bytes ) ) {
+        T c → { ^ ( h2mux_run c o on_stream draining ) }
         F e → { ^ @ !v H2ConnErr { F e } }
     }
-    : H2Mux mux @ H2Mux { ( shared_new [H2MuxImpl] @ H2MuxImpl { ( mutex_new ) ( vec_new [H2MuxStream] ) ( waker_new ) } ) }
-    ( h2_conn_set_waker c ( Waker_share . ( __h2mx_ptr mux ) w ) )
+}
+
+// h2mux_serve over a connection already set up (h2_conn_new_buffered).
+@ h2mux_run sink H2Connection conn H2MuxOpts o sink ( @ v H2MuxStream ) on_stream ( @ b ) draining → !v H2ConnErr {
+    : ~ H2Connection c conn
+    : H2Mux mux @ H2Mux { ( shared_new [H2MuxImpl] @ H2MuxImpl { ( mutex_new ) ( vec_new [H2MuxStream] ) ( waker_new ) on_stream } ) }
     ( h2_conn_set_app_credit c T )
     : ( Vec H2MuxStream ) active ( vec_new [H2MuxStream] )
     : ( Vec i ) waiting ( vec_new [i] )
@@ -528,7 +549,7 @@ $ `stdlib/ext/http2_conn.nu`
         // with nothing open, the idle time (or the linger) bounds the wait
         : i until ? > linger 0 linger + idle_since . o idle_ms
         : i dl ? == na 0 + ( monotonic_ns ) * - until ( monotonic_ms ) 1000000 0
-        ?? ( h2_conn_next_until c dl ) {
+        ?? ( h2_conn_next_wake c dl . ( __h2mx_ptr mux ) w ) {
             F e → {
                 ?? e {
                     H2ConnReadTimeout → {
@@ -552,8 +573,8 @@ $ `stdlib/ext/http2_conn.nu`
                     ? < ( __h2mx_find active sid ) 0 {
                         : H2MuxStream st ( __h2ms_new ( H2Mux_share mux ) sid . ev headers . ev end_stream . o stream_buffer )
                         ( vec_push [H2MuxStream] active ( H2MuxStream_share st ) )
-                        : ( @ v H2MuxStream ) h on_stream
-                        ( spawn_owned \ → v { ( __h2ms_run h st ) } )
+                        : H2Mux mx ( H2Mux_share mux )
+                        ( spawn_owned \ → v { ( __h2ms_run mx st ) } )
                     } {}
                 } {}
                 ? | == kind ( h2_event_data ) == kind ( h2_event_trailers ) {

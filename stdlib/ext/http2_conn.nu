@@ -264,10 +264,6 @@ $ `stdlib/core/mem.nu`
     b peer_settings_seen
     b peer_goaway
     H2FrameWriter writer
-    // A loop that serves streams on other fibers waits on its socket and
-    // on their work at once: a waker_wake ends the wait, and
-    // h2_conn_next answers with a control event (h2_conn_set_waker).
-    ? Waker waker
     // T: a stream's receive window is given back only as the application
     // says it consumed the bytes (h2_stream_release), so a stream whose
     // reader is slow holds at most one window of the peer's data; F (the
@@ -398,7 +394,6 @@ $ `stdlib/core/mem.nu`
         ( response_text 500 `internal server error\n` )
         F F
         ( h2_frame_writer tcp 1048576 )
-        @ ?Waker { F }
         F
     }
     ^ @ !H2Connection H2ConnErr { T c }
@@ -1484,14 +1479,14 @@ $ `stdlib/core/mem.nu`
     ^ @ !v H2FrameErr { T 0 }
 }
 
-@ __h2_read_frame_until H2Connection c i deadline_ns → !H2Frame H2FrameErr {
+@ __h2_read_frame_until H2Connection c i deadline_ns ? Waker wk → !H2Frame H2FrameErr {
     ? & > deadline_ns 0 >= ( monotonic_ns ) deadline_ns { ^ @ !H2Frame H2FrameErr { F H2FrameReadTimeout } } {}
-    : !v H2FrameErr hr ( __h2_duplex_ensure c 9 deadline_ns )
+    : !v H2FrameErr hr ( __h2_duplex_ensure c 9 deadline_ns wk )
     ?? hr { T _ → {} F e → { ^ @ !H2Frame H2FrameErr { F e } } }
     : *u p ( vec_data [u] . c rx )
     : i length + + << & # i . p 0 255 16 << & # i . p 1 255 8 & # i . p 2 255
     ? > length . c our_max_frame_size { ^ @ !H2Frame H2FrameErr { F H2FrameOversized } } {}
-    : !v H2FrameErr pr ( __h2_duplex_ensure c + 9 length deadline_ns )
+    : !v H2FrameErr pr ( __h2_duplex_ensure c + 9 length deadline_ns wk )
     ?? pr { T _ → {} F e → { ^ @ !H2Frame H2FrameErr { F e } } }
     ^ ( h2_read_frame_buf . c tcp . c rx . c our_max_frame_size )
 }
@@ -1503,7 +1498,7 @@ $ `stdlib/core/mem.nu`
 // output. Yield a control event when a flush frees room an application was
 // refused, so it can refill its bounded writer without waiting for an
 // unrelated peer frame.
-@ __h2_duplex_ensure H2Connection c i count i deadline_ns → !v H2FrameErr {
+@ __h2_duplex_ensure H2Connection c i count i deadline_ns ? Waker wk → !v H2FrameErr {
     ~ < ( vec_len [u] . c rx ) count {
         ? & > deadline_ns 0 >= ( monotonic_ns ) deadline_ns {
             ^ @ !v H2FrameErr { F H2FrameReadTimeout }
@@ -1537,7 +1532,7 @@ $ `stdlib/core/mem.nu`
                 = wait_ms + / remaining 1000000 ? > % remaining 1000000 0 1 0
             } {}
             : b want_write > ( h2_frame_writer_pending . c writer ) 0
-            : i ready ?? . c waker {
+            : i ready ?? wk {
                 T w → ( tcp_wait_io_wake . c tcp T want_write w wait_ms )
                 F → ( tcp_wait_io . c tcp T want_write wait_ms )
             }
@@ -1567,24 +1562,36 @@ $ `stdlib/core/mem.nu`
 // A deadline timeout is recoverable and does not emit GOAWAY: an RPC deadline
 // must be able to expire one stream while other streams remain alive.
 @ h2_conn_next_until inout H2Connection c i deadline_ns → !H2Event H2ConnErr {
+    ^ ( __h2_conn_next_wk c deadline_ns @ ?Waker { F } )
+}
+
+// h2_conn_next_until for a loop that serves streams on other fibers: it
+// waits on its socket and on their work at once — a waker_wake of `w`
+// (stdlib/std/waker.nu) ends the wait, answered as a control event, and
+// what was read stays buffered.
+@ h2_conn_next_wake inout H2Connection c i deadline_ns Waker w → !H2Event H2ConnErr {
+    ^ ( __h2_conn_next_wk c deadline_ns @ ?Waker { T ( Waker_share w ) } )
+}
+
+@ __h2_conn_next_wk inout H2Connection c i deadline_ns ? Waker wk → !H2Event H2ConnErr {
     : ~ i deadline deadline_ns
     ? <= deadline 0 {
         : i timeout_ms ( nurl_tcp_timeout_ms ( tcp_conn_raw . c tcp ) )
         ? > timeout_ms 0 { = deadline + ( monotonic_ns ) * timeout_ms 1000000 } {}
     } {}
     : i previous ( __h2_write_begin . c tcp deadline )
-    : !H2Event H2ConnErr result ( __h2_conn_next_until c deadline )
+    : !H2Event H2ConnErr result ( __h2_conn_next_until c deadline wk )
     ( tcp_set_write_deadline . c tcp previous )
     ^ result
 }
 
-@ __h2_conn_next_until inout H2Connection c i deadline_ns → !H2Event H2ConnErr {
+@ __h2_conn_next_until inout H2Connection c i deadline_ns ? Waker wk → !H2Event H2ConnErr {
     ? & > deadline_ns 0 >= ( monotonic_ns ) deadline_ns {
         ^ @ !H2Event H2ConnErr { F H2ConnReadTimeout }
     } {}
     : !v H2ConnErr credit ( __h2_receive_credit c )
     ?? credit { T _ → {} F e → { ^ @ !H2Event H2ConnErr { F e } } }
-    : !H2Frame H2FrameErr rr ( __h2_read_frame_until c deadline_ns )
+    : !H2Frame H2FrameErr rr ( __h2_read_frame_until c deadline_ns wk )
     ?? rr {
         F e → {
             ?? e {
@@ -1627,10 +1634,6 @@ $ `stdlib/core/mem.nu`
 // ── Nonblocking-by-flow-control response writer ────────────────────────
 // These APIs never read from the socket. A short data write means the caller
 // retains the unsent bytes and drives h2_conn_next until credit is available.
-
-// Serve streams from other fibers: the connection's waits end on a
-// waker_wake of `w` too, answered as a control event (stdlib/std/waker.nu).
-@ h2_conn_set_waker inout H2Connection c Waker w → v { = . c waker @ ?Waker { T w } }
 
 // Give stream receive windows back as the application consumes, not as
 // DATA arrives (see the `app_credit` field). Set before the first stream.

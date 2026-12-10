@@ -12,6 +12,8 @@
 //   client_header_timeout_ms = 30000
 //   max_head_bytes = 16384          # request line + fields
 //   max_body_bytes = 0              # 0 = no limit
+//   http2 = true                    # HTTP/2: by ALPN over TLS, by prior
+//                                   # knowledge (h2c) on plain addresses
 //   max_ranges = 64                 # byte ranges taken from one Range
 //                                   # field (more: the whole file); 0
 //                                   # turns range requests off
@@ -109,6 +111,7 @@ $ `stdlib/ext/toml.nu`
     i max_head
     i max_body
     i max_ranges
+    b http2  // HTTP/2: offered by ALPN on TLS addresses, by prior knowledge (h2c) on plain ones
     ( Vec Upstream ) upstreams
     ( Vec VServer ) servers
     ( Vec Listen ) listens
@@ -129,6 +132,14 @@ $ `stdlib/ext/toml.nu`
 @ __cf_int TomlValue t s key i dflt → i {
     ?? ( toml_get t key ) {
         T v → { ?? ( toml_as_int v ) { T x → { ^ x } F _ → {} } }
+        F _ → {}
+    }
+    ^ dflt
+}
+
+@ __cf_bool TomlValue t s key b dflt → b {
+    ?? ( toml_get t key ) {
+        T v → { ?? v { TBool x → { ^ x } _ → {} } }
         F _ → {}
     }
     ^ dflt
@@ -271,6 +282,7 @@ $ `stdlib/ext/toml.nu`
 
 @ __cf_type_ok TomlValue v i ty → b {
     ? == ty 115 { ^ ?? v { TStr _ → T _ → F } } {}
+    ? == ty 98 { ^ ?? v { TBool _ → T _ → F } } {}
     ? == ty 105 { ^ ?? v { TInt x → >= x 0 _ → F } } {}
     ? == ty 112 { ^ ?? v { TInt x → >= x 1 _ → F } } {}
     ? == ty 84 { ^ ( __cf_is_table v ) } {}
@@ -294,6 +306,7 @@ $ `stdlib/ext/toml.nu`
 
 @ __cf_type_name i ty → s {
     ? == ty 115 { ^ `a string` } {}
+    ? == ty 98 { ^ `true or false` } {}
     ? == ty 105 { ^ `a whole number (0 or more)` } {}
     ? == ty 112 { ^ `a whole number (1 or more)` } {}
     ? == ty 83 { ^ `a string or a list of strings` } {}
@@ -338,7 +351,7 @@ $ `stdlib/ext/toml.nu`
 
 @ __cf_spec_root → s { ^ `global:T upstream:A server:A ` }
 
-@ __cf_spec_global → s { ^ `access_log:s client_idle_timeout_ms:p client_header_timeout_ms:p max_head_bytes:p max_body_bytes:i max_ranges:i ` }
+@ __cf_spec_global → s { ^ `access_log:s client_idle_timeout_ms:p client_header_timeout_ms:p max_head_bytes:p max_body_bytes:i max_ranges:i http2:b ` }
 
 @ __cf_spec_upstream → s {
     ^ `name:s servers:S balance:s keepalive:i keepalive_timeout_ms:p connect_timeout_ms:p read_timeout_ms:p max_fails:i fail_timeout_ms:p `
@@ -655,6 +668,7 @@ $ `stdlib/ext/toml.nu`
             ( __cf_int g `max_head_bytes` 16384 )
             ( __cf_int g `max_body_bytes` 0 )
             ( __cf_int g `max_ranges` 64 )
+            ( __cf_bool g `http2` T )
             ups servers listens
         } }
 }

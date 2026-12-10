@@ -16,8 +16,13 @@ $ `stdlib/core/string.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/net.nu`
 $ `stdlib/std/time.nu`
+$ `stdlib/std/pfile.nu`
 $ `stdlib/ext/http_range.nu`
+$ `stdlib/ext/http.nu`
+$ `stdlib/ext/http2_frame.nu`
+$ `stdlib/ext/http2_mux.nu`
 $ `head.nu`
+$ `chunked.nu`
 $ `config.nu`
 $ `upstream.nu`
 $ `log.nu`
@@ -70,6 +75,20 @@ $ `stdlib/std/atomic.nu`
     i li  // the listener
     i status  // what the last response said, for the log
     i sent  // body bytes it carried
+    // ── the client's protocol ──
+    i proto  // 1 HTTP/1.x on the socket `c`, 2 one HTTP/2 stream `st`
+    ? H2MuxStream st
+    b h2head  // the stream's request is a HEAD: its answer has no body
+    i h2wait  // how long a stream waits on its peer (the idle timeout)
+    // the HTTP/2 sink (__cx_h2_write): what the handler writes in HTTP/1.1
+    // form becomes the stream's HEADERS and DATA
+    i h2state  // 0 no head yet · 1 body by length · 2 chunked · 3 to the end · 4 ended
+    i h2left  // 1: body bytes still due
+    ChunkScan h2cs  // 2: the framing being decoded
+    ( Vec i ) h2hs  // the head's field table
+    ( Vec u ) h2b  // decoded body bytes; a request body's chunk framing
+    b h2rq_chunked  // the request body reaches the handlers chunked (no length)
+    b h2rq_done  // …and its last chunk was handed out
 }
 
 @ cx_ub_cap → i { ^ 65536 }
@@ -104,7 +123,206 @@ $ `stdlib/std/atomic.nu`
         c ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [u] ) ( vec_new [u] ) ( vec_new [u] ) ip
         ( vec_with_cap [u] 32 ) ( vec_new [u] ) ( vec_new [ByteRange] ) 0 tls li 0 0
+        1 @ ?H2MuxStream { F } F 0 0 0 ( ck_new ) ( vec_new [i] ) ( vec_new [u] ) F F
     }
+}
+
+// The context of one HTTP/2 stream: the connection's client address,
+// listener and TLS, and buffers of its own. It has no socket: every read
+// and write goes through the stream (cx_write, cx_read_into), and `c` is
+// tcp_conn_none, closed from the start, so nothing written past those
+// could reach another connection's.
+@ cx_new_h2 ( Vec u ) ip b tls i li H2MuxStream st b head_req b body_chunked i wait → Cx {
+    ^ @ Cx {
+        ( tcp_conn_none ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
+        ( vec_new [u] ) ( vec_new [u] ) ( vec_new [u] ) ( vec_clone [u] ip )
+        ( vec_with_cap [u] 32 ) ( vec_new [u] ) ( vec_new [ByteRange] ) 0 tls li 0 0
+        2 @ ?H2MuxStream { T st } head_req wait 0 0 ( ck_new ) ( vec_new [i] ) ( vec_new [u] ) body_chunked F
+    }
+}
+
+// ── the client's side of an exchange ───────────────────────────────
+//
+// Handlers write what HTTP/1.1 would carry — a head, then the body in
+// the framing that head states — and read the request body likewise.
+// Over HTTP/1.x that is the socket. Over HTTP/2 the head becomes the
+// stream's HEADERS (its connection-specific fields dropped, RFC 9113
+// §8.2.2), a chunked body is decoded into DATA, and the end of the body
+// where its framing says becomes END_STREAM. A body that ends anywhere
+// else — an upstream that failed half way — is a RST_STREAM, so a
+// truncated body is never passed off as a whole one (cx_h2_finish).
+
+@ cx_write inout Cx cx ( Vec u ) o → b {
+    ? == . cx proto 1 { ?? ( tcp_write_all . cx c o ) { T _ → { ^ T } F _ → { ^ F } } } {}
+    ^ ( __cx_h2_write cx ( slice_from_vec [u] o ) )
+}
+
+@ cx_write_str inout Cx cx s t → b {
+    ? == . cx proto 1 { ?? ( tcp_write_str . cx c t ) { T _ → { ^ T } F _ → { ^ F } } } {}
+    ^ ( __cx_h2_write cx ( slice_of_str t ) )
+}
+
+// The body's next bytes from the client into `buf` (at most `want`): the
+// count, or NetClosed at its end / a reset, NetTimeout.
+@ cx_read_into inout Cx cx ( Vec u ) buf i want → !i NetErr {
+    ? == . cx proto 1 { ^ ( tcp_read_into . cx c buf want ) } {}
+    : H2MuxStream st ?? . cx st { T x → x F → { ^ @ !i NetErr { F NetClosed } } }
+    ? . cx h2rq_done { ^ @ !i NetErr { F NetClosed } } {}
+    ? ! . cx h2rq_chunked {
+        : i r ( h2ms_read st buf want . cx h2wait )
+        ? > r 0 { ^ @ !i NetErr { T r } } {}
+        ^ @ !i NetErr { F ? == r -2 NetTimeout NetClosed }
+    } {}
+    // no length was given: the body goes to the handlers chunked, a chunk
+    // per read, then the last chunk
+    ( vec_clear [u] . cx h2b )
+    : i r ( h2ms_read st . cx h2b ? > want 64 - want 32 32 . cx h2wait )
+    ? > r 0 {
+        : i before ( vec_len [u] buf )
+        ( __cx_chunk_head buf r )
+        ( bytes_extend_bytes buf . cx h2b )
+        ( bytes_extend_str buf `\r\n` )
+        ^ @ !i NetErr { T - ( vec_len [u] buf ) before }
+    } {}
+    ? == r 0 {
+        = . cx h2rq_done T
+        ( bytes_extend_str buf `0\r\n\r\n` )
+        ^ @ !i NetErr { T 5 }
+    } {}
+    ^ @ !i NetErr { F ? == r -2 NetTimeout NetClosed }
+}
+
+// cx_read_into into the connection's pump buffer `ub` (the proxy's
+// request body pump).
+@ cx_read_ub inout Cx cx i want → !i NetErr {
+    ? == . cx proto 1 { ^ ( tcp_read_into . cx c . cx ub want ) } {}
+    : ( Vec u ) got ( vec_new [u] )
+    : !i NetErr r ( cx_read_into cx got want )
+    ( bytes_extend_bytes . cx ub got )
+    ^ r
+}
+
+@ __cx_chunk_head ( Vec u ) o i n → v {
+    : ~ i sh 60
+    ~ & > sh 0 == & >> n sh 15 0 { = sh - sh 4 }
+    ~ >= sh 0 {
+        : i d & >> n sh 15
+        ( vec_push [u] o # u ? < d 10 + 48 d + 87 d )
+        = sh - sh 4
+    }
+    ( bytes_extend_str o `\r\n` )
+}
+
+// `n` bytes of `f` from `off`, as the body: by sendfile on the socket,
+// read and written as DATA on a stream. The count sent.
+@ cx_sendfile inout Cx cx PFile f i off i n → !i NetErr {
+    ? == . cx proto 1 { ^ ( tcp_sendfile . cx c f off n ) } {}
+    : ( Vec u ) b ( vec_with_cap [u] 16384 )
+    : ~ i done 0
+    ~ < done n {
+        ( vec_clear [u] b )
+        : i ask ? > - n done 16384 16384 - n done
+        : i got ?? ( pfile_read_vec_into f b + off done ask ) { T x → x F _ → { ^ @ !i NetErr { F NetRead } } }
+        ? <= got 0 { break } {}
+        ? ! ( __cx_h2_write cx ( slice_from_vec [u] b ) ) { ^ @ !i NetErr { F NetWrite } } {}
+        = done + done got
+    }
+    ^ @ !i NetErr { T done }
+}
+
+// An ASCII letter in lower case (an HTTP/2 field name has no upper case).
+@ __cx_lower i c → i { ^ ? & >= c 65 <= c 90 + c 32 c }
+
+@ __cx_field ( Slice u ) b i off i len b lower → String {
+    : String t ( string_new )
+    : ~ i k 0
+    ~ < k len {
+        : i ch ( slice_byte b + off k )
+        ( string_push_char t ? lower ( __cx_lower ch ) ch )
+        = k + k 1
+    }
+    ^ t
+}
+
+// One write of the handler's, on a stream: a head (the first write
+// starts with one), then body bytes in the head's framing.
+@ __cx_h2_write inout Cx cx ( Slice u ) b → b {
+    : H2MuxStream st ?? . cx st { T x → x F → { ^ F } }
+    : i n ( slice_len [u] b )
+    : ~ i k 0
+    ~ < k n {
+        : i state . cx h2state
+        ? == state 0 {
+            : ( Slice u ) w ( slice_window [u] b k - n k )
+            : i end ( hd_find_end w 0 )
+            // (every handler writes a head whole, in one write)
+            ? < end 0 { ^ F } {}
+            : RespHead r ?? ( hd_parse_response w end . cx h2hs ) { T x → x F _ → { ^ F } }
+            = k + k end
+            // an interim answer (100 Continue) has no place here
+            ? < . r status 200 { continue } {}
+            : ( Vec Header ) hd ( vec_with_cap [Header] + . r nhdr 1 )
+            : String sv ( string_new )
+            ( string_push_int sv . r status )
+            ( vec_push [Header] hd @ Header { ( string_from `:status` ) sv } )
+            : ~ i j 0
+            ~ < j . r nhdr {
+                : i kind ( hd_kind . cx h2hs j )
+                // connection-specific fields stay behind (Content-Length,
+                // kind 2, goes: it is the body's length on a stream too)
+                ? | < kind 3 > kind 9 {
+                    : String nm ( __cx_field w ( hd_name_off . cx h2hs j ) ( hd_name_len . cx h2hs j ) T )
+                    : String vl ( __cx_field w ( hd_value_off . cx h2hs j ) ( hd_value_len . cx h2hs j ) F )
+                    ( vec_push [Header] hd @ Header { nm vl } )
+                } {}
+                = j + j 1
+            }
+            : b nobody | | | . cx h2head == . r status 204 == . r status 304 & ! . r chunked == . r clen 0
+            ? ! ( h2ms_respond st hd nobody ) { ^ F } {}
+            = . cx h2state ? nobody 4 ? . r chunked 2 ? >= . r clen 0 1 3
+            = . cx h2left . r clen
+        } {
+            : ( Slice u ) w ( slice_window [u] b k - n k )
+            ? == state 1 {
+                : i take ? > ( slice_len [u] w ) . cx h2left . cx h2left ( slice_len [u] w )
+                ? ! ( h2ms_write st ( slice_window [u] w 0 take ) . cx h2wait ) { ^ F } {}
+                = . cx h2left - . cx h2left take
+                ? == . cx h2left 0 {
+                    = . cx h2state 4
+                    ? ! ( h2ms_end st ) { ^ F } {}
+                } {}
+            } {}
+            ? == state 2 {
+                ( vec_clear [u] . cx h2b )
+                : i e ( ck_scan_into . cx h2cs w 0 T . cx h2b )
+                ? == e -2 { ^ F } {}
+                ? > ( vec_len [u] . cx h2b ) 0 {
+                    ? ! ( h2ms_write st ( slice_from_vec [u] . cx h2b ) . cx h2wait ) { ^ F } {}
+                } {}
+                ? >= e 0 {
+                    = . cx h2state 4
+                    ? ! ( h2ms_end st ) { ^ F } {}
+                } {}
+            } {}
+            ? == state 3 {
+                ? ! ( h2ms_write st w . cx h2wait ) { ^ F } {}
+            } {}
+            = k n
+        }
+    }
+    ^ T
+}
+
+// The handler is done with the stream: a body that ended where its head
+// said has ended the stream already; one that runs to the end (no length,
+// no chunks) ends now; anything else — no head, a body cut short — is a
+// reset, never a truncated answer passed off as whole.
+@ cx_h2_finish inout Cx cx → v {
+    : H2MuxStream st ?? . cx st { T x → x F → { ^ v } }
+    : i state . cx h2state
+    ? == state 4 { ^ v } {}
+    ? == state 3 { : b _e ( h2ms_end st ) ^ v } {}
+    ( h2ms_reset st ( h2_err_internal_error ) )
 }
 
 // The Date value for this second.
@@ -195,13 +413,10 @@ $ `stdlib/std/atomic.nu`
     } {}
     = . cx status code
     = . cx sent 0
-    ?? ( tcp_write_all . cx c o ) {
-        T _ → {
-            = . cx sent ? head_only 0 blen
-            ^ T
-        }
-        F _ → { ^ F }
-    }
+    ? ( cx_write cx o ) {
+        = . cx sent ? head_only 0 blen
+        ^ T
+    } { ^ F }
 }
 
 // ── the path a location is chosen by ───────────────────────────────
@@ -400,7 +615,7 @@ $ `stdlib/std/atomic.nu`
     ( bytes_extend_slice o ( slice_window [u] b . h m_off . h m_len ) )
     ( vec_push [u] o 32 )
     ( __sv_log_esc o b . h t_off . h t_len )
-    ( bytes_extend_str o ? == . h minor 0 ` HTTP/1.0" ` ` HTTP/1.1" ` )
+    ( bytes_extend_str o ? == . cx proto 2 ` HTTP/2.0" ` ? == . h minor 0 ` HTTP/1.0" ` ` HTTP/1.1" ` )
 }
 
 // The target into the quoted field as nginx escapes it: `"`, `\` and any

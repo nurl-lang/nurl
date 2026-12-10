@@ -483,6 +483,13 @@ raw @ tcp_listener_over_tls sink %NetTransport t sink String local ( Arc TlsIden
 // writes go to it, and neither its drop nor tcp_close_conn closes it.
 @ tcp_conn_view i raw → TcpConn { ^ ( __tcp_conn_make raw 0 0 F ) }
 
+// A connection with no socket, closed from the start: every read and
+// write fails as on a closed one (NetClosed), and its drop closes
+// nothing. What a context that must hold a TcpConn but has its transport
+// elsewhere holds (an HTTP/2 stream's, packages/nproxy): nothing done
+// through it can reach another connection.
+@ tcp_conn_none → TcpConn { ^ ( __tcp_conn_make 0 0 0 F ) }
+
 // The runtime handle field of a connection (0 for a TLS conn, whose
 // socket lives in its TlsConn, and once it is closed).
 @ tcp_conn_raw TcpConn c → i { ^ . ( __tci c ) raw }

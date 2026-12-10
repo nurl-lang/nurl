@@ -262,7 +262,7 @@ $ `ctx.nu`
         ( bytes_extend_str . cx out `Allow: GET, HEAD\r\nContent-Length: 0\r\n\r\n` )
         = . cx status 405
         = . cx sent 0
-        ?? ( tcp_write_all . cx c . cx out ) { T _ → { ^ . h close } F _ → { ^ T } }
+        ? ( cx_write cx . cx out ) { ^ . h close } { ^ T }
     } {}
     ? ( st_hidden . cx npath ) { ^ ! ( sv_simple cx 404 `` `` . h close head_only ) } {}
     : String fp ( string_clone . loc root )
@@ -362,7 +362,7 @@ $ `ctx.nu`
         ( bytes_extend_str o ? . h close `\r\nConnection: close\r\n\r\n` `\r\n\r\n` )
         = . cx status 304
         = . cx sent 0
-        ?? ( tcp_write_all . cx c o ) { T _ → { ^ . h close } F _ → { ^ T } }
+        ? ( cx_write cx o ) { ^ . h close } { ^ T }
     } {}
     // Range (RFC 9110 §14.2): GET only, one Range field (two cannot both
     // be meant), and If-Range, when sent once, naming this very
@@ -391,7 +391,7 @@ $ `ctx.nu`
         ( bytes_extend_str o ? . h close `\r\nContent-Length: 0\r\nConnection: close\r\n\r\n` `\r\nContent-Length: 0\r\n\r\n` )
         = . cx status 416
         = . cx sent 0
-        ?? ( tcp_write_all . cx c o ) { T _ → { ^ . h close } F _ → { ^ T } }
+        ? ( cx_write cx o ) { ^ . h close } { ^ T }
     } {}
     : s ctype ( st_mime ( string_bytes fp ) )
     : b partial == verdict ( range_partial )
@@ -435,10 +435,10 @@ $ `ctx.nu`
             // which the log does not count)
             : i hl ( vec_len [u] o )
             ( range_part_head o bs ctype r . st size )
-            ?? ( tcp_write_all . cx c o ) { T _ → {} F _ → { ^ T } }
+            ? ( cx_write cx o ) {} { ^ T }
             = . cx sent + . cx sent - ( vec_len [u] o ) hl
             ( vec_clear [u] o )
-            ?? ( tcp_sendfile . cx c f . r start . r len ) {
+            ?? ( cx_sendfile cx f . r start . r len ) {
                 T n → {
                     = . cx sent + . cx sent n
                     ? < n . r len { ^ T } {}
@@ -448,14 +448,14 @@ $ `ctx.nu`
             = k + k 1
         }
         ( range_multipart_end o bs )
-        ?? ( tcp_write_all . cx c o ) { T _ → {} F _ → { ^ T } }
+        ? ( cx_write cx o ) {} { ^ T }
         = . cx sent + . cx sent ( vec_len [u] o )
         ^ . h close
     } {}
-    ?? ( tcp_write_all . cx c o ) { T _ → {} F _ → { ^ T } }
+    ? ( cx_write cx o ) {} { ^ T }
     ? head_only { ^ . h close } {}
     : i from ? partial . ( vec_at [ByteRange] . cx rg 0 ) start 0
-    ?? ( tcp_sendfile . cx c f from blen ) {
+    ?? ( cx_sendfile cx f from blen ) {
         T n → {
             = . cx sent n
             // the file shrank under us: the promised length was not sent

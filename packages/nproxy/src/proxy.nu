@@ -191,7 +191,7 @@ $ `ctx.nu`
     ~ > rest 0 {
         ( vec_clear [u] ub )
         : i want ? < rest ask rest ask
-        ?? ( tcp_read_into . cx c ub want ) { T _ → {} F _ → { ^ F } }
+        ?? ( cx_read_ub cx want ) { T _ → {} F _ → { ^ F } }
         = ask ( cx_ub_next want ( vec_len [u] ub ) )
         = rest - rest ( vec_len [u] ub )
         ?? ( tcp_write_all up ub ) { T _ → {} F _ → { ^ F } }
@@ -207,7 +207,7 @@ $ `ctx.nu`
     : ~ i ask ( cx_ub_first )
     ~ T {
         ( vec_clear [u] ub )
-        ?? ( tcp_read_into . cx c ub ask ) { T _ → {} F _ → { ^ -1 } }
+        ?? ( cx_read_ub cx ask ) { T _ → {} F _ → { ^ -1 } }
         = ask ( cx_ub_next ask ( vec_len [u] ub ) )
         : ( Slice u ) s ( slice_from_vec [u] ub )
         // (`cx.out` is not written to: only the framing is checked)
@@ -327,7 +327,7 @@ $ `ctx.nu`
     // what the head and the body bytes used of `rb` is spent
     ( bytes_drop_front rb + hl have )
     ? & . h expect100 ! body_done {
-        ?? ( tcp_write_str . cx c `HTTP/1.1 100 Continue\r\n\r\n` ) { T _ → {} F _ → { ^ T } }
+        ? ( cx_write_str cx `HTTP/1.1 100 Continue\r\n\r\n` ) {} { ^ T }
     } {}
 
     // Pick, connect, send; retry what may be retried: a request whose
@@ -538,7 +538,7 @@ $ `ctx.nu`
     } {}
     ? == framing 0 { ? > have 0 { = reuse F } {} } {}
     = . cx sent - ( vec_len [u] o ) hl
-    ?? ( tcp_write_all . cx c o ) { T _ → {} F _ → { ^ 1 } }
+    ? ( cx_write cx o ) {} { ^ 1 }
     ? done { ^ ( __px_bits close reuse ) } {}
     // the rest of the body
     : ~ i ask ( cx_ub_first )
@@ -555,7 +555,7 @@ $ `ctx.nu`
                 // passed off as a whole one.
                 : b eof ?? e { NetClosed → T _ → F }
                 ? & eof == recode 2 {
-                    ?? ( tcp_write_str . cx c `0\r\n\r\n` ) { T _ → { ^ ( __px_bits close F ) } F _ → { ^ 1 } }
+                    ? ( cx_write_str cx `0\r\n\r\n` ) { ^ ( __px_bits close F ) } { ^ 1 }
                 } {}
                 // only a close-delimited body ends by a close
                 ? & eof == framing 3 { ^ 1 } {}
@@ -578,7 +578,7 @@ $ `ctx.nu`
                     = fin T
                 } {}
             } {}
-            ?? ( tcp_write_all . cx c ub ) { T _ → {} F _ → { ^ 1 } }
+            ? ( cx_write cx ub ) {} { ^ 1 }
             = . cx sent + . cx sent ( vec_len [u] ub )
         } {
             ( vec_clear [u] o )
@@ -595,7 +595,7 @@ $ `ctx.nu`
                 ( bytes_extend_str o `\r\n` )
             }
             ? > ( vec_len [u] o ) 0 {
-                ?? ( tcp_write_all . cx c o ) { T _ → {} F _ → { ^ 1 } }
+                ? ( cx_write cx o ) {} { ^ 1 }
             } {}
             = . cx sent + . cx sent ( vec_len [u] o )
         }
