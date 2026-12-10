@@ -607,6 +607,12 @@ $ `util.nu`
     : String a0 ( string_clone ( vec_at [String] . c raw_args 0 ) )
     : String a1 ( string_clone ( vec_at [String] . c raw_args 1 ) )
     : String w1 ( ll_last_word ( string_data a1 ) )
+    // (a raw text release whose flag is `false` reads no slot: the helper
+    // branches on the flag first, so its pointer need not be one - AGORA-1206)
+    : String f0 ( ll_last_word ( string_data a0 ) )
+    ? & & rawd ( string_starts_with a0 `i1 ` ) | != 0 ( nurl_str_eq ( string_data f0 ) `false` ) != 0 ( nurl_str_eq ( string_data f0 ) `0` ) {
+        ^ @ LlPair { 1 f0 w1 }
+    } {}
     ? | ! ( string_starts_with a0 `i1 ` ) ! ( ll_is_reg ( string_data w1 ) ) {
         ^ @ LlPair { -1 ( string_new ) ( string_new ) }
     } {}

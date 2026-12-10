@@ -1589,6 +1589,36 @@ $ `tv_core.nu`
     ^ | | | == c 32 == c 44 | == c 9 == c 40 | | == c 41 == c 91 == c 93
 }
 
+// The local alloca a pointer register is derived from, through
+// `getelementptr` and `bitcast`, or "" when it is not one the function's
+// own (a parameter, a global, a load, a `select`...): AGORA-1206.
+@ __tv_mem_root TvPtrInfo pi s reg → String {
+    : ~ String cur ( string_from reg )
+    : ~ i steps 0
+    ~ < steps 64 {
+        : i di ( ll_map_get . pi def_idx ( string_data cur ) )
+        ? < di 0 { ^ ( string_new ) } {}
+        : s rhs ( string_data ( vec_at [String] . pi def_rhs di ) )
+        ? >= ( nurl_str_find rhs `alloca ` ) 0 { ^ cur } {}
+        ? & < ( nurl_str_find rhs `getelementptr` ) 0 < ( nurl_str_find rhs `bitcast ` ) 0 { ^ ( string_new ) } {}
+        : ( Vec String ) ow ( __tv_operands rhs )
+        : ~ String nb ( string_new )
+        : ~ i k 1
+        ~ & < k ( vec_len [String] ow ) == 0 ( string_len nb ) {
+            : String pw ( vec_at [String] ow - k 1 )
+            : String w ( vec_at [String] ow k )
+            ? & ( string_starts_with w `%` ) | != 0 ( nurl_str_eq ( string_data pw ) `ptr` ) == 42 ( nurl_str_get ( string_data pw ) - ( string_len pw ) 1 ) {
+                = nb ( string_clone w )
+            } {}
+            = k + k 1
+        }
+        ? == 0 ( string_len nb ) { ^ ( string_new ) } {}
+        = cur nb
+        = steps + steps 1
+    }
+    ^ ( string_new )
+}
+
 // Does an instruction's text name nurlc's panic frame or a pointer into it?
 @ __tv_rhs_names_jf ( HashMap String i ) jf_regs s txt → b {
     : ( Vec String ) ow ( __tv_operands txt )
@@ -2778,6 +2808,8 @@ $ `tv_core.nu`
     : ( HashMap String i ) jf_regs ( map_new [String i] )
     : ( HashMap String i ) raw_mem_ld ( map_new [String i] )
     : ~ b raw_esc F
+    : ~ b esc_any F
+    : ( HashMap String i ) esc_roots ( map_new [String i] )
     // (AGORA-1206) the slots `__nurl_rawstr_release` releases: a raw text's,
     // owned by the slot (not by its type: a view is an `i8*` too)
     : ( HashMap String i ) raw_slots ( map_new [String i] )
@@ -3504,14 +3536,36 @@ $ `tv_core.nu`
                     ? >= ( nurl_str_find rdr `load ` ) 0 { = rfromslot ( __tv_rhs_names_raw_slot raw_slots raw_alias rdr ) } {}
                 } {}
                 : b rown | | | ( __tv_is_raw_fresh ctx pinfo ( string_data rsv ) ) ( ll_map_has raw_sink_p ( string_data rsv ) ) rfromslot ( ll_map_has raw_owncp ( string_data rsv ) )
-                ? & & rown ! ( ll_map_has slot_idx rsp ) ! ( ll_map_has jf_regs rsp ) { = raw_esc T } {}
-            } {}
-            ? & & ( __tv_defines_reg rls ) >= ( nurl_str_find rls ` = load ` ) 0 | >= ( nurl_str_find rls ` = load i8*,` ) 0 >= ( nurl_str_find rls ` = load ptr,` ) 0 {
-                ? ! ( __tv_rhs_names_raw_slot raw_slots raw_alias rls ) {
-                    ( ll_map_set raw_mem_ld ( string_data ( ll_first_word rls ) ) 1 )
+                ? & & rown ! ( ll_map_has slot_idx rsp ) ! ( ll_map_has jf_regs rsp ) {
+                    = raw_esc T
+                    : String ert ( __tv_mem_root pinfo rsp )
+                    ? == 0 ( string_len ert ) { = esc_any T } { ( ll_map_set esc_roots ( string_data ert ) 1 ) }
                 } {}
             } {}
             = rei + rei 1
+        }
+        // (the raw text values loaded from memory the spill may have reached:
+        // its own alloca, or memory whose root is not known; a load from a
+        // local alloca no spill reached reads nothing owned)
+        : ~ i rli2 0
+        ~ & raw_esc < rli2 nall {
+            : s rls ( string_data ( vec_at [String] . pinfo all_lines rli2 ) )
+            ? & & ( __tv_defines_reg rls ) >= ( nurl_str_find rls ` = load ` ) 0 | >= ( nurl_str_find rls ` = load i8*,` ) 0 >= ( nurl_str_find rls ` = load ptr,` ) 0 {
+                ? ! ( __tv_rhs_names_raw_slot raw_slots raw_alias rls ) {
+                    : ( Vec String ) lw ( __tv_operands rls )
+                    : ~ String lsrc ( string_new )
+                    : ~ i lwi 1
+                    ~ < lwi ( vec_len [String] lw ) {
+                        ? ( string_starts_with ( vec_at [String] lw lwi ) `%` ) { = lsrc ( string_clone ( vec_at [String] lw lwi ) ) } {}
+                        = lwi + lwi 1
+                    }
+                    : String lrt ( __tv_mem_root pinfo ( string_data lsrc ) )
+                    ? | | esc_any == 0 ( string_len lrt ) ( ll_map_has esc_roots ( string_data lrt ) ) {
+                        ( ll_map_set raw_mem_ld ( string_data ( ll_first_word rls ) ) 1 )
+                    } {}
+                } {}
+            } {}
+            = rli2 + rli2 1
         }
         // (and every copy of such a value: a `select`, `phi`, cast...)
         : ~ b mch T
