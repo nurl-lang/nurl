@@ -15,8 +15,13 @@
 // (BORROWED: an application that keeps it keeps a `QuicConn_share`) and:
 // 1 = new connection (handshake confirmed, ALPN known) · 2 = streams
 // readable (`quic_conn_take_readable`) · 3 = connection gone (the
-// listener lets go of it right after the callback returns). What the
-// callback writes to the connection's streams is sent when it returns.
+// listener lets go of it right after the callback returns) · 4 = work
+// another fiber posted for it (`quic_server_post`). What the callback
+// writes to the connection's streams is sent when it returns.
+//
+//   ( quic_server_post s key )            → v   from any fiber or thread: wake the
+//                                               loop to run event 4 for that connection
+//   ( quic_server_conn_key c )            → i   the key a connection is posted by
 //
 // A QuicServer is a handle: every copy (the thread running the loop,
 // the one that stops it) is the same listener, and the last owner
@@ -41,6 +46,9 @@ $ `stdlib/std/quic_tp.nu`
 $ `stdlib/std/quic_conn.nu`
 $ `stdlib/core/rcbox.nu`
 $ `stdlib/std/atomic.nu`
+$ `stdlib/core/mem.nu`
+$ `stdlib/std/thread.nu`
+$ `stdlib/std/waker.nu`
 
 // The routing table maps the first 8 bytes of every connection ID a
 // connection answers to onto the connection (one owner per entry).
@@ -55,6 +63,12 @@ $ `stdlib/std/atomic.nu`
     Atomic running  // 0 not yet run · 1 the loop runs · 2 stopped
     Atomic accepted
     i rejected
+    // work other fibers hand the loop (quic_server_post): the keys of the
+    // connections it is for, under `pm`, and the Waker the loop waits on
+    // beside its socket
+    Waker w
+    Mutex pm
+    ( Vec i ) posted
 }
 
 // A QuicServer is a handle on its state in an rcbox (stdlib/core/rcbox.nu).
@@ -91,6 +105,9 @@ $ `stdlib/std/atomic.nu`
     = . s running ( atomic_new 0 )
     = . s accepted ( atomic_new 0 )
     = . s rejected 0
+    = . s w ( waker_new )
+    = . s pm ( mutex_new )
+    = . s posted ( vec_new [i] )
     ^ @ QuicServer { s__box }
 }
 
@@ -100,6 +117,53 @@ $ `stdlib/std/atomic.nu`
 @ quic_server_stop QuicServer s__h → v {
     : *QuicServerImpl s ( __QuicServer_ptr s__h )
     ( atomic_store . s running 2 )
+}
+
+// The key the listener knows connection `c` by: what quic_server_post
+// names it with.
+@ quic_server_conn_key QuicConn c → i { ^ ( __qs_key ( quic_conn_cids c ) 0 ) }
+
+// Hand the loop work for the connection with `key`, from any fiber or
+// thread: the loop wakes, calls `on_event conn 4` on the loop, then sends
+// what that queued. A key whose connection is gone is skipped.
+@ quic_server_post QuicServer s__h i key → v {
+    : *QuicServerImpl s ( __QuicServer_ptr s__h )
+    ( mutex_lock . s pm )
+    ( vec_push [i] . s posted key )
+    ( mutex_unlock . s pm )
+    ( waker_wake . s w )
+}
+
+// The posted keys, each connection once, for the loop.
+@ __qs_take_posted inout QuicServerImpl s → ( Vec i ) {
+    ( mutex_lock . s pm )
+    : ( Vec i ) ks ( mem_replace [( Vec i )] . s posted ( vec_new [i] ) )
+    ( mutex_unlock . s pm )
+    ^ ks
+}
+
+@ __qs_run_posted inout QuicServerImpl s → v {
+    : ( Vec i ) ks ( __qs_take_posted s )
+    : i n ( vec_len [i] ks )
+    : ~ i k 0
+    ~ < k n {
+        : i key ( vec_at [i] ks k )
+        // (each connection once, however often it was posted)
+        : ~ b dup F
+        : ~ i j 0
+        ~ & ! dup < j k { ? == ( vec_at [i] ks j ) key { = dup T } {} = j + j 1 }
+        ? ! dup {
+            : QuicConn c ( __qs_map_get . s by_cid key )
+            ? != 0 # i . c ctl {
+                ? < ( quic_conn_state c ) 4 {
+                    : ( @ v QuicConn i ) ev . s on_event
+                    ( ev c 4 )
+                    ( __qs_pump s c ( __qs_now ) )
+                } {}
+            } {}
+        } {}
+        = k + k 1
+    }
 }
 
 @ quic_server_accepted QuicServer s__h → i {
@@ -305,12 +369,14 @@ $ `stdlib/std/atomic.nu`
             }
             = k + k 1
         }
-        : !i NetErr r ( udp_recv_into_deadline . s sock buf from wait )
+        // a datagram, posted work (T -1), or the deadline
+        : !i NetErr r ( udp_recv_into_wake . s sock buf from wait . s w )
         : i now ( __qs_now )
         ?? r {
-            T n → { ( __qs_dispatch . s 0 buf from now ) }
+            T n → { ? >= n 0 { ( __qs_dispatch . s 0 buf from now ) } {} }
             F e → {}
         }
+        ( __qs_run_posted . s 0 )
         // drain what else is ready without blocking
         : ~ i more 1
         ~ != more 0 {

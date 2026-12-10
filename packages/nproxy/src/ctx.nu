@@ -77,7 +77,7 @@ $ `stdlib/std/atomic.nu`
     i sent  // body bytes it carried
     // ── the client's protocol ──
     i proto  // 1 HTTP/1.x on the socket `c`, 2 one HTTP/2 stream `st`
-    ? H2MuxStream st
+    ? ServerStream st
     b h2head  // the stream's request is a HEAD: its answer has no body
     i h2wait  // how long a stream waits on its peer (the idle timeout)
     // the HTTP/2 sink (__cx_h2_write): what the handler writes in HTTP/1.1
@@ -123,7 +123,7 @@ $ `stdlib/std/atomic.nu`
         c ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [u] ) ( vec_new [u] ) ( vec_new [u] ) ip
         ( vec_with_cap [u] 32 ) ( vec_new [u] ) ( vec_new [ByteRange] ) 0 tls li 0 0
-        1 @ ?H2MuxStream { F } F 0 0 0 ( ck_new ) ( vec_new [i] ) ( vec_new [u] ) F F
+        1 @ ?ServerStream { F } F 0 0 0 ( ck_new ) ( vec_new [i] ) ( vec_new [u] ) F F
     }
 }
 
@@ -132,12 +132,12 @@ $ `stdlib/std/atomic.nu`
 // and write goes through the stream (cx_write, cx_read_into), and `c` is
 // tcp_conn_none, closed from the start, so nothing written past those
 // could reach another connection's.
-@ cx_new_h2 ( Vec u ) ip b tls i li sink H2MuxStream st b head_req b body_chunked i wait → Cx {
+@ cx_new_h2 ( Vec u ) ip b tls i li sink ServerStream st b head_req b body_chunked i wait → Cx {
     ^ @ Cx {
         ( tcp_conn_none ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [u] ) ( vec_new [u] ) ( vec_new [u] ) ( vec_clone [u] ip )
         ( vec_with_cap [u] 32 ) ( vec_new [u] ) ( vec_new [ByteRange] ) 0 tls li 0 0
-        2 @ ?H2MuxStream { T st } head_req wait 0 0 ( ck_new ) ( vec_new [i] ) ( vec_new [u] ) body_chunked F
+        2 @ ?ServerStream { T st } head_req wait 0 0 ( ck_new ) ( vec_new [i] ) ( vec_new [u] ) body_chunked F
     }
 }
 
@@ -166,17 +166,17 @@ $ `stdlib/std/atomic.nu`
 // count, or NetClosed at its end / a reset, NetTimeout.
 @ cx_read_into inout Cx cx ( Vec u ) buf i want → !i NetErr {
     ? == . cx proto 1 { ^ ( tcp_read_into . cx c buf want ) } {}
-    : H2MuxStream st ?? . cx st { T x → x F → { ^ @ !i NetErr { F NetClosed } } }
+    : ServerStream st ?? . cx st { T x → x F → { ^ @ !i NetErr { F NetClosed } } }
     ? . cx h2rq_done { ^ @ !i NetErr { F NetClosed } } {}
     ? ! . cx h2rq_chunked {
-        : i r ( h2ms_read st buf want . cx h2wait )
+        : i r ( sstream_read st buf want . cx h2wait )
         ? > r 0 { ^ @ !i NetErr { T r } } {}
         ^ @ !i NetErr { F ? == r -2 NetTimeout NetClosed }
     } {}
     // no length was given: the body goes to the handlers chunked, a chunk
     // per read, then the last chunk
     ( vec_clear [u] . cx h2b )
-    : i r ( h2ms_read st . cx h2b ? > want 64 - want 32 32 . cx h2wait )
+    : i r ( sstream_read st . cx h2b ? > want 64 - want 32 32 . cx h2wait )
     ? > r 0 {
         : i before ( vec_len [u] buf )
         ( __cx_chunk_head buf r )
@@ -247,7 +247,7 @@ $ `stdlib/std/atomic.nu`
 // One write of the handler's, on a stream: a head (the first write
 // starts with one), then body bytes in the head's framing.
 @ __cx_h2_write inout Cx cx ( Slice u ) b → b {
-    : H2MuxStream st ?? . cx st { T x → x F → { ^ F } }
+    : ServerStream st ?? . cx st { T x → x F → { ^ F } }
     : i n ( slice_len [u] b )
     : ~ i k 0
     ~ < k n {
@@ -278,18 +278,18 @@ $ `stdlib/std/atomic.nu`
                 = j + j 1
             }
             : b nobody | | | . cx h2head == . r status 204 == . r status 304 & ! . r chunked == . r clen 0
-            ? ! ( h2ms_respond st hd nobody ) { ^ F } {}
+            ? ! ( sstream_respond st hd nobody ) { ^ F } {}
             = . cx h2state ? nobody 4 ? . r chunked 2 ? >= . r clen 0 1 3
             = . cx h2left . r clen
         } {
             : ( Slice u ) w ( slice_window [u] b k - n k )
             ? == state 1 {
                 : i take ? > ( slice_len [u] w ) . cx h2left . cx h2left ( slice_len [u] w )
-                ? ! ( h2ms_write st ( slice_window [u] w 0 take ) . cx h2wait ) { ^ F } {}
+                ? ! ( sstream_write st ( slice_window [u] w 0 take ) . cx h2wait ) { ^ F } {}
                 = . cx h2left - . cx h2left take
                 ? == . cx h2left 0 {
                     = . cx h2state 4
-                    ? ! ( h2ms_end st ) { ^ F } {}
+                    ? ! ( sstream_end st ) { ^ F } {}
                 } {}
             } {}
             ? == state 2 {
@@ -297,15 +297,15 @@ $ `stdlib/std/atomic.nu`
                 : i e ( ck_scan_into . cx h2cs w 0 T . cx h2b )
                 ? == e -2 { ^ F } {}
                 ? > ( vec_len [u] . cx h2b ) 0 {
-                    ? ! ( h2ms_write st ( slice_from_vec [u] . cx h2b ) . cx h2wait ) { ^ F } {}
+                    ? ! ( sstream_write st ( slice_from_vec [u] . cx h2b ) . cx h2wait ) { ^ F } {}
                 } {}
                 ? >= e 0 {
                     = . cx h2state 4
-                    ? ! ( h2ms_end st ) { ^ F } {}
+                    ? ! ( sstream_end st ) { ^ F } {}
                 } {}
             } {}
             ? == state 3 {
-                ? ! ( h2ms_write st w . cx h2wait ) { ^ F } {}
+                ? ! ( sstream_write st w . cx h2wait ) { ^ F } {}
             } {}
             = k n
         }
@@ -318,11 +318,11 @@ $ `stdlib/std/atomic.nu`
 // no chunks) ends now; anything else — no head, a body cut short — is a
 // reset, never a truncated answer passed off as whole.
 @ cx_h2_finish inout Cx cx → v {
-    : H2MuxStream st ?? . cx st { T x → x F → { ^ v } }
+    : ServerStream st ?? . cx st { T x → x F → { ^ v } }
     : i state . cx h2state
     ? == state 4 { ^ v } {}
-    ? == state 3 { : b _e ( h2ms_end st ) ^ v } {}
-    ( h2ms_reset st ( h2_err_internal_error ) )
+    ? == state 3 { : b _e ( sstream_end st ) ^ v } {}
+    ( sstream_reset st ( h2_err_internal_error ) )
 }
 
 // The Date value for this second.

@@ -288,7 +288,7 @@ $ `stdlib/ext/http2_mux.nu`
 // ── HTTP/2 (h2.nu) ─────────────────────────────────────────────────
 
 // One request stream, on its own fiber.
-@ __sv_h2_stream ( Arc Rt ) a ( Vec u ) ip b tls i li H2MuxStream st → v {
+@ __sv_h2_stream ( Arc Rt ) a ( Vec u ) ip b tls i li ServerStream st → v {
     : Rt rt ( arc_get [Rt] a )
     : Drain d . rt drain
     // a request counts as under way from here, as a first byte does on
@@ -296,19 +296,19 @@ $ `stdlib/ext/http2_mux.nu`
     // which tells the client it may retry it elsewhere (§8.7)
     ( atomic_add . d busy 1 )
     ? != ( atomic_load . d phase ) 0 {
-        ( h2ms_reset st ( h2_err_refused_stream ) )
+        ( sstream_reset st ( h2_err_refused_stream ) )
         ( atomic_sub . d busy 1 )
         ^ v
     } {}
-    : ( Vec Header ) req ( h2ms_take_request st )
+    : ( Vec Header ) req ( sstream_take_request st )
     : ( Vec u ) rb ( vec_with_cap [u] 512 )
-    : i fl ( h2_head req ( h2ms_has_body st ) rb )
+    : i fl ( h2_head req ( sstream_has_body st ) rb )
     ? < fl 0 {
-        ( h2ms_reset st ( h2_err_protocol_error ) )
+        ( sstream_reset st ( h2_err_protocol_error ) )
         ( atomic_sub . d busy 1 )
         ^ v
     } {}
-    : ~ Cx cx ( cx_new_h2 ip tls li ( H2MuxStream_share st ) != & fl 1 0 != & fl 2 0 . . rt cfg idle_ms )
+    : ~ Cx cx ( cx_new_h2 ip tls li ( ServerStream_share st ) != & fl 1 0 != & fl 2 0 . . rt cfg idle_ms )
     : i end ( vec_len [u] rb )
     ? > end . . rt cfg max_head {
         : b _s ( sv_simple cx 431 `` `` F . cx h2head )
@@ -335,7 +335,7 @@ $ `stdlib/ext/http2_mux.nu`
         T x → x
         F _ → { ^ v }
     }
-    : !v H2ConnErr _r ( h2mux_run hc o \ H2MuxStream st → v { ( __sv_h2_stream a2 ip tls li st ) }
+    : !v H2ConnErr _r ( h2mux_run hc o \ ServerStream st → v { ( __sv_h2_stream a2 ip tls li st ) }
     \ → b { ^ != ( atomic_load . . ( arc_get [Rt] a3 ) drain phase ) 0 } )
 }
 

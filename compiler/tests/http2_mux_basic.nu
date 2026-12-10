@@ -38,32 +38,32 @@ $ `stdlib/ext/http2_client.nu`
     ^ ( string_new )
 }
 
-@ handle H2MuxStream st → v {
-    : String p ( path_of ( h2ms_take_request st ) )
+@ handle ServerStream st → v {
+    : String p ( path_of ( sstream_take_request st ) )
     : ( Vec Header ) head ( vec_new [Header] )
     ( vec_push [Header] head ( hdr `:status` `200` ) )
     ? != 0 ( nurl_str_eq ( string_data p ) `/echo` ) {
-        : b _r ( h2ms_respond st head F )
+        : b _r ( sstream_respond st head F )
         : ( Vec u ) buf ( vec_new [u] )
         ~ T {
             ( vec_clear [u] buf )
-            : i n ( h2ms_read st buf 16384 5000 )
+            : i n ( sstream_read st buf 16384 5000 )
             ? <= n 0 { break } {}
-            ? ! ( h2ms_write st ( slice_from_vec [u] buf ) 5000 ) { ^ v } {}
+            ? ! ( sstream_write st ( slice_from_vec [u] buf ) 5000 ) { ^ v } {}
         }
-        : b _e ( h2ms_end st )
+        : b _e ( sstream_end st )
         ^ v
     } {}
     ? != 0 ( nurl_str_eq ( string_data p ) `/slow` ) { ( sleep_ms 400 ) } {}
-    : b _r ( h2ms_respond st head F )
+    : b _r ( sstream_respond st head F )
     : ( Vec u ) body ( bytes_from_str ( string_data p ) )
-    : b _w ( h2ms_write st ( slice_from_vec [u] body ) 5000 )
-    : b _e ( h2ms_end st )
+    : b _w ( sstream_write st ( slice_from_vec [u] body ) 5000 )
+    : b _e ( sstream_end st )
 }
 
 @ server TcpListener l → v {
     : TcpConn c ?? ( tcp_accept_async l ) { T x → x F _ → { ^ v } }
-    : !v H2ConnErr _r ( h2mux_serve c ( vec_new [u] ) ( h2mux_opts_default ) \ H2MuxStream st → v { ( handle st ) } \ → b { ^ F } )
+    : !v H2ConnErr _r ( h2mux_serve c ( vec_new [u] ) ( h2mux_opts_default ) \ ServerStream st → v { ( handle st ) } \ → b { ^ F } )
     ( tcp_close_conn c )
 }
 

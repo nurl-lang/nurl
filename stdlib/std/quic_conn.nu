@@ -151,6 +151,9 @@ $ `stdlib/core/mem.nu`
     i tx_stop_err
     i tx_done
     i app_done
+    // tx_buf's bytes before this were sent: a packet moves it on instead
+    // of copying the rest down; the buffer is compacted now and then
+    i tx_head
 }
 
 @ __qc_stream_is_bidi i id → b { ^ == & id 2 0 }
@@ -177,7 +180,7 @@ $ `stdlib/core/mem.nu`
     : QuicRxBuf rx ? has_rx ( quic_rxbuf_new rx_window ) @ QuicRxBuf { ( shared_null [QuicRxBufImpl] ) }
     ^ @ QuicStream { ( shared_new [QuicStreamImpl] @ QuicStreamImpl {
             id rx rx_window rx_window -1 -1 ? has_rx 0 1 0
-            ( vec_new [u] ) 0 0 0 tx_max -1 0 -1 ? has_tx 0 1 0 } ) }
+            ( vec_new [u] ) 0 0 0 tx_max -1 0 -1 ? has_tx 0 1 0 0 } ) }
 }
 
 // ── the connection ───────────────────────────────────────────────
@@ -768,7 +771,7 @@ $ `stdlib/core/mem.nu`
     ? == # i s 0 { ^ -1 } {}
     ? | != . s tx_done 0 != . s tx_fin 0 { ^ -1 } {}
     ? >= . s tx_reset_err 0 { ^ -1 } {}
-    : i room - 4194304 ( vec_len [u] . s tx_buf )
+    : i room - 4194304 - ( vec_len [u] . s tx_buf ) . s tx_head
     : i n ( vec_len [u] data )
     : i take ? < n room n room
     ? > take 0 {
@@ -779,6 +782,14 @@ $ `stdlib/core/mem.nu`
     ^ take
 }
 
+// The bytes queued on stream `id` and not sent yet (-1: no such stream).
+@ quic_conn_stream_unsent QuicConn c__h i id → i {
+    : ~ * QuicConnImpl c ( __QuicConn_ptr c__h )
+    : *QuicStreamImpl s ( __qc_stream_get . c 0 id )
+    ? == # i s 0 { ^ -1 } {}
+    ^ - ( vec_len [u] . s tx_buf ) . s tx_head
+}
+
 @ quic_conn_stream_reset QuicConn c__h i id i err → v {
     : ~ * QuicConnImpl c ( __QuicConn_ptr c__h )
     : *QuicStreamImpl s ( __qc_stream_get . c 0 id )
@@ -787,6 +798,7 @@ $ `stdlib/core/mem.nu`
     = . s tx_reset_err err
     = . s tx_reset_sent 0
     ( vec_clear [u] . s tx_buf )
+    = . s tx_head 0
 }
 
 @ quic_conn_stream_stop_sending QuicConn c__h i id i err → v {
@@ -812,7 +824,7 @@ $ `stdlib/core/mem.nu`
     : ~ i k 0
     ~ < k ( vec_len [QuicStream] . c streams ) {
         : *QuicStreamImpl s ( __QuicStream_ptr . ( vec_data [QuicStream] . c streams ) k )
-        : b tx_finished | != . s tx_done 0 | & != . s tx_fin_sent 0 == ( vec_len [u] . s tx_buf ) 0 != . s tx_reset_sent 0
+        : b tx_finished | != . s tx_done 0 | & != . s tx_fin_sent 0 == ( vec_len [u] . s tx_buf ) . s tx_head != . s tx_reset_sent 0
         : b rx_finished | != . s rx_done 0 >= . s rx_reset_err 0
         ? & & != . s app_done 0 tx_finished rx_finished {
             ? ! ( __qc_is_local c . s id ) {
@@ -1182,7 +1194,7 @@ $ `stdlib/core/mem.nu`
         ? == # i s 0 { ^ ? >= . c state 2 1 0 } {}
         ? < . s tx_stop_err 0 {
             = . s tx_stop_err ( quic_frame_b f )
-            ? < . s tx_reset_err 0 { = . s tx_reset_err ( quic_frame_b f ) = . s tx_reset_sent 0 ( vec_clear [u] . s tx_buf ) } {}
+            ? < . s tx_reset_err 0 { = . s tx_reset_err ( quic_frame_b f ) = . s tx_reset_sent 0 ( vec_clear [u] . s tx_buf ) = . s tx_head 0 } {}
             ( __qc_mark_readable c s )
         } {}
         ^ 0
@@ -1716,7 +1728,7 @@ $ `stdlib/core/mem.nu`
     = k 0
     ~ & < k ( vec_len [QuicStream] . c streams ) > left 8 {
         : *QuicStreamImpl s ( __QuicStream_ptr . ( vec_data [QuicStream] . c streams ) k )
-        : i pending ( vec_len [u] . s tx_buf )
+        : i pending - ( vec_len [u] . s tx_buf ) . s tx_head
         : b want_fin & != . s tx_fin 0 == . s tx_fin_sent 0
         ? & == . s tx_done 0 | > pending 0 want_fin {
             : i win_s - . s tx_max_data . s tx_off
@@ -1733,15 +1745,24 @@ $ `stdlib/core/mem.nu`
             ? > allow pending { = allow pending } {}
             : b fin_now & want_fin == allow pending
             ? | > allow 0 fin_now {
-                : ( Vec u ) chunk ( bytes_slice . s tx_buf 0 allow )
+                : ( Vec u ) chunk ( bytes_slice . s tx_buf . s tx_head + . s tx_head allow )
                 : ( Vec u ) fr ( vec_new [u] )
                 ( quic_push_stream fr . s id . s tx_off chunk fin_now )
                 ? <= ( vec_len [u] fr ) left {
                     ( bytes_extend_bytes out fr ) ( bytes_extend_bytes retx fr )
                     = left - left ( vec_len [u] fr )
                     = ae 1
-                    : ( Vec u ) rest ( bytes_slice . s tx_buf allow pending )
-                    ( vec_clear [u] . s tx_buf ) ( bytes_extend_bytes . s tx_buf rest )
+                    = . s tx_head + . s tx_head allow
+                    ? == . s tx_head ( vec_len [u] . s tx_buf ) {
+                        ( vec_clear [u] . s tx_buf )
+                        = . s tx_head 0
+                    } {
+                        // compact once the sent part is the larger half
+                        ? & >= . s tx_head 65536 >= * . s tx_head 2 ( vec_len [u] . s tx_buf ) {
+                            ( bytes_drop_front . s tx_buf . s tx_head )
+                            = . s tx_head 0
+                        } {}
+                    }
                     = . s tx_off + . s tx_off allow
                     = . c data_sent + . c data_sent allow
                     ? fin_now { = . s tx_fin_sent 1 = . s tx_done 1 } {}
@@ -1771,8 +1792,8 @@ $ `stdlib/core/mem.nu`
     ~ < k ( vec_len [QuicStream] . c streams ) {
         : *QuicStreamImpl s ( __QuicStream_ptr . ( vec_data [QuicStream] . c streams ) k )
         ? & >= . s tx_reset_err 0 == . s tx_reset_sent 0 { ^ T } {}
-        ? & == . s tx_done 0 | > ( vec_len [u] . s tx_buf ) 0 & != . s tx_fin 0 == . s tx_fin_sent 0 {
-            ? & > ( vec_len [u] . s tx_buf ) 0 | <= - . s tx_max_data . s tx_off 0 <= - . c max_data_peer . c data_sent 0 {} { ^ T }
+        ? & == . s tx_done 0 | > ( vec_len [u] . s tx_buf ) . s tx_head & != . s tx_fin 0 == . s tx_fin_sent 0 {
+            ? & > ( vec_len [u] . s tx_buf ) . s tx_head | <= - . s tx_max_data . s tx_off 0 <= - . c max_data_peer . c data_sent 0 {} { ^ T }
         } {}
         = k + k 1
     }

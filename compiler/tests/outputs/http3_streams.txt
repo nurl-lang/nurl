@@ -1,0 +1,9 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+slow answered: ok
+fast answered: ok
+the fast one did not wait for the slow one: ok
+300 KB echoed through flow control: ok
+http3_streams: all checks passed
