@@ -229,8 +229,9 @@ function being built above 2²⁰: a closure body tells its maker's bindings
 (`core_closure_begin` / `core_closure_end`), and the enclosing function's
 builder is set aside while it is.
 
-With `--emit-core` off (`g_core_live` 0) every hook is one test of a
-global.
+A default compile builds the core IR, because the ownership engine reads
+it (AGORA-877). Where none is built (`g_core_on` 0, as under
+`--walk-decides`), every hook is one test of a global.
 
 ## 4. Completeness is checked, not assumed
 
@@ -340,10 +341,9 @@ PYTHONUTF8=1 python tools/ncore/engcmp.py --list files.txt         its reading o
 shapes run clean, a use after a move is found on its line, and the
 compiler's own source runs clean.
 
-**What it is not yet.** The authority (the walk's refusals still stand
-and the engine's are only printed); a source of diagnostics (its messages
-are the reference's, without the walk's advice); the decider of drops
-(stage S3). `--engine-trace` names each function on stderr as it is
+**What it is not yet.** The decider of drops (stage S3). It decides
+what a default compile accepts and its diagnostics are the compiler's
+(AGORA-877, AGORA-1118); the walk decides only under `--walk-decides`. `--engine-trace` names each function on stderr as it is
 read, and prints the summaries it made.
 
 ## 8. Values (`--emit-core=values`, AGORA-1021)
@@ -506,7 +506,7 @@ as 0): the frame keeps, for each variable, whether it has one.
 ### 8.6 Cost
 
 The flag is off in an ordinary compile, and none of its paths run there
-(the builder is idle unless `--emit-core` is given). Measured on the
+(the values form is built only under `--emit-core=values`). Measured on the
 finished change against the base it was made on, both built from source
 on one machine, on the same input (`nurlc compiler/nurlc_lastgood.nu`):
 

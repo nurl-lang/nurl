@@ -18,7 +18,7 @@ build it from `nurlc_lastgood.ll` with nothing but clang). Why it is not
 split into modules of its own either:
 [ADR 0003](../adr/0003-one-file-compiler.md). There is **no
 AST**, and the one IR data structure, the core IR (below), is built beside
-the walk and read only by `--emit-core` and `--engine`: parsing, type checking, borrow checking
+the walk and read by the ownership engine on every compile (and printed by `--emit-core`): parsing, type checking, borrow checking
 and code generation are one recursive descent (`parse_program` →
 `gen_stmt` / `gen_expr` / `gen_*`) that **emits LLVM IR text to stdout
 as it walks** (`emit` = `nurl_print`). What crosses statement/function

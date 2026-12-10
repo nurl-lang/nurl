@@ -2870,7 +2870,7 @@ borrow.
 
 ## 9. Borrow checker
 
-The borrow checker is a static analysis pass over the parsed program.
+The borrow checker is a static analysis of the program, lowered to its core IR.
 It is **always on** (`--no-borrowck` is deprecated and warns: without the
 checker nothing guarantees memory safety). The rules are conservative,
 and each diagnostic names a fix (docs/MEMORY.md §6.3).

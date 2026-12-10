@@ -76,6 +76,15 @@ restore an earlier bound. The deadline covers short writes, TLS records
 and fiber waits; partial progress never extends it. The independent
 read/idle timeout remains configured through `tcp_set_timeout`.
 
+Reads get the same kind of bound with
+`tcp_set_read_deadline(conn, monotonic_ms)` (milliseconds, from
+`std/time.nu`'s `monotonic_ms`; zero clears it). A read waits at most
+until then and fails with `NetTimeout` after it, however the peer spreads
+its bytes: over TLS a record that arrives in pieces is bounded as a whole,
+kTLS receive included. `tcp_read_into`, `tcp_read_chunk` and
+`tcp_read_chunk_async` keep it. The socket timeout still bounds each wait
+when it is sooner.
+
 `tcp_set_send_buffer(conn, bytes)` requests the underlying socket's send
 buffer size on POSIX and Windows. It accepts 1 through 2147483647 bytes;
 the kernel may adjust the request. Providers without native buffer tuning

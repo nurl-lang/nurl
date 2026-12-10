@@ -29,7 +29,8 @@ and serves a public **MCP endpoint** at `/mcp`.
   URLs for the `.ll` and the binary.
 - `POST /build_windows` — cross-compile to a Windows **x86_64 `.exe`** via
   mingw-w64. Runtime is pre-built with static libcurl (Schannel TLS) so HTTP
-  works end-to-end; canvas/audio FFIs are rejected up front.
+  works end-to-end; programs using the canvas or audio (`stdlib/ext/canvas.nu`,
+  `stdlib/ext/audio.nu`) are rejected up front.
 - `POST /build_macos` — cross-compile to a macOS **x86_64 Mach-O** via `zig
   cc`. Links only libSystem; unsigned (clear the quarantine attribute before
   running). Thin wrapper over `/build_target`.
