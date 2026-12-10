@@ -55557,9 +55557,10 @@ unsafe @ __slice_len_comma s t → b {
     }
     // (then the releases, last bound first: the list walked back in place)
     : i n ( nurl_str_len all )
+    : ( Slice u ) allv ( slice_of_str all )
     : ~ i e n
     ~ > e 0 {
-        : i b ( __word_start_back all e )
+        : i b ( __word_start_back allv e )
         : s ptr ( __span_dup all b e )
         = e ? > b 0 - b 1 0
         ? & ! ( seq ptr skip_ptr ) ! ( str_contains_word snap ptr ) { ( mem_rawstr_release_one syms ptr ) } {}
@@ -55576,9 +55577,9 @@ unsafe @ __slice_len_comma s t → b {
 }
 
 // Where the word that ends at `e` in `ws` starts (words one space apart).
-@ __word_start_back s ws i e → i {
+@ __word_start_back ( Slice u ) wv i e → i {
     : ~ i b e
-    ~ & > b 0 != 32 ( nurl_str_get ws - b 1 ) { = b - b 1 }
+    ~ & > b 0 != 32 ( slice_byte wv - b 1 ) { = b - b 1 }
     ^ b
 }
 
@@ -56482,9 +56483,10 @@ unsafe @ mem_path_to_indices s path → s {
     // (Released last first, the scope's part of the list walked back in
     // place; `__nurl_rawstr_release` empties each slot, so a loop body's
     // next pass finds NULL at the binding's free-old.)
+    : ( Slice u ) restv ( slice_of_str rest )
     : ~ i e rest_n
     ~ > e first {
-        : i b ( __word_start_back rest e )
+        : i b ( __word_start_back restv e )
         : s ptr ( __span_dup rest b e )
         = e ? > b 0 - b 1 0
         ? | ( str_contains_word old_list ptr ) ( str_contains_word snap ptr ) {} { ( mem_rawstr_release_one syms ptr ) }
