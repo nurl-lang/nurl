@@ -1561,6 +1561,13 @@ $ `tv_core.nu`
 
 // (AGORA-1206) Is `reg` the result of a call whose summary says it hands
 // back a raw text the caller owns (`ret_owned=str`, ctx.raw_fresh)?
+// Does the instruction line define a register (`%x = ...`), whatever its
+// indentation?
+@ __tv_defines_reg s ls → b {
+    : String fw ( ll_first_word ls )
+    ^ & ( ll_is_reg ( string_data fw ) ) >= ( nurl_str_find ls ` = ` ) 0
+}
+
 @ __tv_is_raw_fresh TvCtx ctx TvPtrInfo pi s reg → b {
     : i di ( ll_map_get . pi def_idx reg )
     ? < di 0 { ^ F } {}
@@ -3478,7 +3485,7 @@ $ `tv_core.nu`
             // slot's address - `getelementptr`, `bitcast`, `select`, `phi`,
             // `ptrtoint`, a call's result - may yield it; only a `load` reads
             // the slot's value instead.
-            ? & & > ( map_len [String i] raw_slots ) 0 == 37 ( nurl_str_get ls 2 ) < ( nurl_str_find ls ` = load ` ) 0 {
+            ? & & > ( map_len [String i] raw_slots ) 0 ( __tv_defines_reg ls ) < ( nurl_str_find ls ` = load ` ) 0 {
                 : ( Vec String ) aw ( string_split ( string_from ls ) ` ` )
                 : String adef ( ll_first_word ls )
                 : ~ i awi 0
@@ -3502,8 +3509,26 @@ $ `tv_core.nu`
                     ^ ( __tv_res_unsup fname `a store through a pointer into a raw text slot` )
                 } {}
             } {}
+            // 0a'. a copy of owned raw text taken before the text has its
+            // identity (its first store or hand-over): the copy would not
+            // carry it, so a hand-over of the copy would go unseen - refused
+            ? & & ( __tv_defines_reg ls ) < ( nurl_str_find ls ` = load ` ) 0 < ( nurl_str_find ls ` = call ` ) 0 {
+                : ( Vec String ) cw ( string_split ( string_from ls ) ` ` )
+                : String cdef ( ll_first_word ls )
+                : ~ i cwi 1
+                ~ < cwi ( vec_len [String] cw ) {
+                    : ~ String w ( string_clone ( vec_at [String] cw cwi ) )
+                    ? & > ( string_len w ) 1 == 44 ( nurl_str_get ( string_data w ) - ( string_len w ) 1 ) { = w ( string_substr w 0 - ( string_len w ) 1 ) } {}
+                    ? & & ( ll_is_reg ( string_data w ) ) != 0 ( nurl_str_cmp ( string_data w ) ( string_data cdef ) ) ! ( ll_map_has . meta reg_slot ( string_data w ) ) {
+                        ? | ( __tv_is_raw_fresh ctx pinfo ( string_data w ) ) ( ll_map_has raw_sink_p ( string_data w ) ) {
+                            ^ ( __tv_res_unsup fname `a copy of owned raw text taken before the text is tracked` )
+                        } {}
+                    } {}
+                    = cwi + cwi 1
+                }
+            } {}
             // 0b. a register bound to a raw slot defined again: a new value
-            ? & > ( map_len [String i] raw_bound ) 0 == 37 ( nurl_str_get ls 2 ) {
+            ? & > ( map_len [String i] raw_bound ) 0 ( __tv_defines_reg ls ) {
                 : String dr ( ll_first_word ls )
                 ? ( ll_map_has raw_bound ( string_data dr ) ) {
                     ( ll_map_del raw_bound ( string_data dr ) )
