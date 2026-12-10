@@ -4506,9 +4506,12 @@ unsafe @ note_unsafe_item s pos s what → v {
 // published which call its bit answers for (`g_lc_at`: the symbols
 // `__last_lc_pair__` and `__last_lc_reg__`). A later call bumps the count, so
 // a stale pair is never read, without a symbol written on every stored
-// value (AGORA-1197).
+// value (AGORA-1197). Only a call made while `g_lc_want` is set publishes
+// them: the aggregate literal's payload, the one site that reads them, sets it
+// for its own call, so no other stored value defines a symbol.
 : ~ i g_lc_seq 0
 : ~ i g_lc_at -1
+: ~ i g_lc_want 0
 // Whether this function's walk has recorded any view dependency
 // (bck_dep_add), and statement `vpass` rows pending (bck_stash_vpass).
 : ~ i g_bck_has_deps 0
@@ -93716,7 +93719,8 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         : ~ s __fld_rpair ``
         : ~ s __fld_rreg ``
         ? ( is_ident_tok fld_first_tt )
-        { = fld_lent ( mem_lent_cond syms cg ( nurl_sym_get syms fld_first_val ) fld_first_tt fld_first_val )
+        { = g_lc_want 1
+            = fld_lent ( mem_lent_cond syms cg ( nurl_sym_get syms fld_first_val ) fld_first_tt fld_first_val )
             ? == g_lc_at g_lc_seq { = __fld_rreg ( nurl_sym_get syms `__last_lc_reg__` ) = __fld_rpair ( nurl_sym_get syms `__last_lc_pair__` ) } {}
             // (A view that cannot be copied, in a literal built as a call's
             // argument, is shown to the callee with the literal, as the
@@ -94114,6 +94118,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         ? & fld_is_clo ! agg_moves_fields { ( bck_note_clo_caps_stored syms fld_first_tt fld_first_val ( nurl_lex_line lex ) ) } {}
         // A borrowed String / Vec stored into the aggregate: its copy.
         ? ! ( is_ident_tok fld_first_tt ) {
+            = g_lc_want 1
             = fld_lent ( mem_lent_cond syms cg fty fld_eff_tt fld_first_val )
             ? == g_lc_at g_lc_seq { = __fld_rreg ( nurl_sym_get syms `__last_lc_reg__` ) = __fld_rpair ( nurl_sym_get syms `__last_lc_pair__` ) } {}
         } {}
@@ -120313,6 +120318,10 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 // `g_lc_seq`. AGORA-1197.)
 @ mem_lent_cond i syms i cg s ty i tt s val → s {
     = g_lc_seq + g_lc_seq 1
+    // (whether this call publishes its pair: asked for this call only, not
+    // for one it makes)
+    : b lc_pub == g_lc_want 1
+    = g_lc_want 0
     // A value that cannot be copied is lent exactly when it provably is a
     // borrow — a binding that borrowed it, a field of a parameter or behind
     // a pointer; anything else moves. Taken for moved always, a parameter's
@@ -120364,7 +120373,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
             // (A binding of a call, `: ( Vec u ) v ( vec_with_cap … )`, is
             // lent exactly where that call lent it: __mem_bind_bit's
             // `__sbcn`. Not a cursor over another value.)
-            ? == 0 ( nurl_sym_len2 syms up `__alias` ) {
+            ? & lc_pub == 0 ( nurl_sym_len2 syms up `__alias` ) {
                 ( nurl_sym_def syms `__last_lc_pair__` ( nurl_sym_get2 syms ( nurl_str_slice sb 1 - ( nurl_str_len sb ) 1 ) `__sbcn` ) )
                 ( nurl_sym_def syms `__last_lc_reg__` lr )
                 = g_lc_at g_lc_seq
@@ -120424,9 +120433,11 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
             : s l ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print l ) ( nurl_print ` = xor i1 ` ) ( nurl_print ro ) ( nurl_print `, 1\n` )
             // (…the call just made: mem_call_retown published its constant.)
-            ( nurl_sym_def syms `__last_lc_pair__` ( nurl_sym_get syms `__last_retown_const__` ) )
-            ( nurl_sym_def syms `__last_lc_reg__` l )
-            = g_lc_at g_lc_seq
+            ? lc_pub {
+                ( nurl_sym_def syms `__last_lc_pair__` ( nurl_sym_get syms `__last_retown_const__` ) )
+                ( nurl_sym_def syms `__last_lc_reg__` l )
+                = g_lc_at g_lc_seq
+            } {}
             ^ l
         } {}
         ^ ( nurl_str_cat `` `` )
