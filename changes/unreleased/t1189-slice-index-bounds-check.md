@@ -46,8 +46,9 @@
   review of github#2697). `= . ( mk ) k v` left the slice `mk` made to no
   one, so it leaked on every run, with an index in range too. The store
   now reads whether the slice is the caller's before the index, as a read
-  of one does, releases it after writing, and releases it before the panic
-  when the index check fails (probe
+  of one does, and releases it after writing. When the index check
+  fails, the failing branch journals the slice, and the panic's unwind
+  releases it (probe
   `tools/fuzz/holes/slice_made_by_a_call_stored_into_in_range_and_past_the_end_under_recover_runs_clean.nu`).
 - **A literal's fields made before a checked slice read are released when
   it panics** (AGORA-1189, review of github#2697). A struct literal
@@ -78,8 +79,8 @@
   panics** (AGORA-1189, review of github#2697). `. ( mk ) k` releases the
   slice `mk` made once the element is read. When `k` was past the end,
   the check panicked before that, and under `recover` the buffer leaked.
-  The check's failing branch now releases the temporary before it
-  panics, under the same ownership bit the read uses (probe
+  The check's failing branch now journals the temporary, under the same
+  ownership bit the read uses, and the panic's unwind releases it (probe
   `tools/fuzz/holes/slice_made_by_a_call_read_past_the_end_under_recover_runs_clean.nu`).
 - **A slice literal's elements made before an element that panics are
   released** (AGORA-1189, review of github#2697). A slice literal makes
@@ -177,7 +178,15 @@
   slice's registration at slot 0, so a later panic leaked the other
   elements. A store into a slice of closures now releases the
   environment of the closure it replaces; it was overwritten and leaked
-  (already so on main). A slice of a zero-size type with a `% Drop`
+  (already so on main). A store whose value is read out of an element of
+  a slice (`= . s 0 . s k`) copies it, for a String, a `Vec` or a
+  closure alike. It was taken for a move within the buffer, as a raw
+  buffer shifting its own elements is, so the value went in uncopied:
+  the release of the element the store replaces freed what it had just
+  stored (k = 0), and two slots owned one value, freed twice at the
+  slice's end (k = 1; probe
+  `tools/fuzz/holes/slice_element_stored_from_an_element_of_the_same_slice_runs_clean.nu`).
+  A move within a buffer stays a move only through a raw pointer. A slice of a zero-size type with a `% Drop`
   runs that drop once per element, as the plain loop did. An index past
   the end of a call's slice is the first panic: the failing check leaves
   the slice to the panic's unwind instead of releasing it first, where an

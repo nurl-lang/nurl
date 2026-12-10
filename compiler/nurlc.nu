@@ -35715,9 +35715,10 @@ unsafe @ __clo_copied_set s v → v { = g_clo_copied_val ( nurl_str_cat v `` ) }
 // of closures, whose element type is a closure type argument — is owned
 // by the storage, as a struct field's is (docs/MEMORY.md §7.5): a
 // literal's or a call's env moves in, a binding's or a parameter's is
-// copied (mem_clo_into_store). One read out of storage (`. data - i 1`, a
-// container shifting its own elements) moves as it is, and so does a
-// binding declared a write-back.
+// copied (mem_clo_into_store). One read out of storage moves as it is
+// only where it is a move within that storage (`. data - i 1`, a container
+// shifting its own elements); a read of another slot is copied. A binding
+// declared a write-back moves as it is too.
 @ mem_elem_store_val i syms i cg s st s val i first_tt → s {
     ? & ( __is_closure_ty st ) | | == first_tt TT_BACKSLASH == first_tt TT_LPAREN ( is_ident_tok first_tt ) {
         // A binding declared a write-back (mem_put_back) goes into the slot
@@ -35726,6 +35727,16 @@ unsafe @ __clo_copied_set s v → v { = g_clo_copied_val ( nurl_str_cat v `` ) }
         // elements changing places). Copied, the slot got a clone of its
         // environment and the one it came with was nobody's (agora #706).
         ? & ( is_ident_tok first_tt ) != 0 ( nurl_sym_len2 syms ( nurl_sym_get syms `__last_ident_name__` ) `__putback` ) { ^ ( nurl_str_cat val `` ) } {}
+        ^ ( mem_clo_into_store syms cg st val first_tt )
+    } {}
+    // A closure read out of storage (`= . cs 0 . cs k`) that is no move
+    // within it (gen_field_rhs's write-back, `__last_store_wb__`: a buffer
+    // shifting its own elements) is a view of an env another slot owns:
+    // stored as it was, two slots owned one env — the store's release of
+    // the element it replaced freed the env it had just stored (k = 0),
+    // and the slice's end freed a shared one twice (review of github#2697).
+    // It is copied, as a binding's is.
+    ? & & ( __is_closure_ty st ) == first_tt TT_DOT ! ( seq ( nurl_sym_get syms `__last_store_wb__` ) `1` ) {
         ^ ( mem_clo_into_store syms cg st val first_tt )
     } {}
     ^ ( nurl_str_cat val `` )
@@ -89918,8 +89929,16 @@ unsafe @ gen_assign i lex i syms i cg → s {
         ? != 0 ( nurl_str_len __wbp ) { = __fs_wb ( seq ( nurl_sym_get2 syms __wbp `__sborrow` ) `elem` ) } {}
     } {}
     // …and one element moved to another slot of a buffer (`= . data i
-    // . data - i 1`, vec_insert's shift): a move within the buffer.
-    ? & & indirect == __fs_tt TT_DOT == 0 ( nurl_str_len ( nurl_sym_get syms `__last_field_read__` ) )
+    // . data - i 1`, vec_insert's shift): a move within the buffer — one
+    // reached through a raw pointer, whose memory the program manages. A
+    // slice that owns its elements is no such buffer: the slot read keeps
+    // its element, so the value stored is a borrowed one, copied as any is.
+    // Taken for a move, two slots owned one value: the release of the
+    // element a store replaces freed what it had just stored (`= . s 0
+    // . s k`, k = 0), and the slice's end freed a shared one twice (review
+    // of github#2697).
+    : b __fs_rawptr & indirect != 0 ( nurl_sym_len syms `__field_store_rawptr__` )
+    ? & & __fs_rawptr == __fs_tt TT_DOT == 0 ( nurl_str_len ( nurl_sym_get syms `__last_field_read__` ) )
     { = __fs_wb T } {}
     ? __fs_putback { = __fs_wb T } {}
     // (gen_field_store: a write-back replaces nothing — the slot holds it.)
@@ -90829,6 +90848,10 @@ inline @ gen_field_store i lex i syms i cg → s {
     } {}
     ( nurl_sym_def syms `__field_store_indirect__`
     ? | ( is_ptr_ty pt ) ( mem_is_slice_ty pt ) `1` `` )
+    // (…and whether through a raw pointer: memory a program manages by
+    // hand, where an element read out of one slot and stored into another
+    // is a move within it — gen_field_rhs's write-back.)
+    ( nurl_sym_def syms `__field_store_rawptr__` ? ( is_ptr_ty pt ) `1` `` )
     // (A nested path, `= . . h w v x`, walks h's own storage by address:
     // the store is into h, whatever the pointer it went through — agora
     // #348. gen_field_rhs keeps the view it stores in h, as for `= . h v x`.)
