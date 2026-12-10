@@ -1569,13 +1569,15 @@ open A2 C
     ( vec_push [String] a2 ( string_from src ) )
     // (Lean's environment is set before the thread starts: `cert_lean_env`)
     ? ! ( cert_lean_env ( string_data . o formal ) ) { ^ ( __ct_fail `cannot set LEAN_PATH for Lean` ) } {}
+    // (formal/'s lake-manifest.json, part of the tree's hash: where it is
+    // missing, the prebuild's Lake may write it while the thread hashes, so
+    // the hash is taken again once the prebuild is done, below. It is looked
+    // for before the prebuild starts: a manifest Lake is still writing is
+    // not taken for one that was there)
+    : b manifest0 ( file_exists ( string_data ( nc_join ( string_data . o formal ) `lake-manifest.json` ) ) )
     : PreBuild pb ( __ct_prebuild ( string_clone . o lean ) ( string_clone . o formal ) )
     : ~ b pb_waited F
     : ~ b prebuilt F
-    // (formal/'s lake-manifest.json, part of the tree's hash: where it is
-    // missing, the prebuild's Lake may write it while the thread hashes, so
-    // the hash is taken again once the prebuild is done, below)
-    : b manifest0 ( file_exists ( string_data ( nc_join ( string_data . o formal ) `lake-manifest.json` ) ) )
     : Compile2 c2 ( __ct_compile2 ( string_clone . o nurlc ) a2 ( string_clone . o formal ) )
 
     // 3. The translation, held to the program grammar.

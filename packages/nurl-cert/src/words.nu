@@ -304,6 +304,19 @@ $ `util.nu`
     : i n / ( vec_len [i] ws ) 2
     ? < n 5 { ^ F } {}
     ? ! ( __wd_is t ( vec_at [i] ws 0 ) ( vec_at [i] ws 1 ) `ty` ) { ^ F } {}
+    // (a `%` name of bytes the reference scan reads whole, [A-Za-z0-9_.]:
+    // `__wd_tyrefs` could not recover one of any other, `%A-B`, from a line
+    // naming it, so its line is kept)
+    : i na ( vec_at [i] ws 2 )
+    : i nz ( vec_at [i] ws 3 )
+    ? & > nz na == ( slice_byte t na ) 37 {
+        : ~ i c1 + na 1
+        ~ < c1 nz {
+            : i b ( slice_byte t c1 )
+            ? ! | | | & >= b 65 <= b 90 & >= b 97 <= b 122 & >= b 48 <= b 57 | == b 95 == b 46 { ^ F } {}
+            = c1 + c1 1
+        }
+    } {}
     : ~ i q 1
     ~ < q 5 {
         ? ( __wd_is t ( vec_at [i] ws * q 2 ) ( vec_at [i] ws + * q 2 1 ) `F` ) { ^ F } {}

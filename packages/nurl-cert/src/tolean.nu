@@ -1457,6 +1457,10 @@ $ `coreir.nu`
     ~ < k nw {
         : ( Slice u ) w ( string_bytes ( vec_at [String] ws k ) )
         : i nb ( slice_len [u] w )
+        // (a number written as nurlc writes one: no leading zero, so the
+        // word read back by its text (`__sum_has_word`) is the same index;
+        // C.Elab's `wordsBelow` asks the same)
+        ? & > nb 1 == ( slice_byte w 0 ) 48 { ^ F } {}
         : ~ i x 0
         : ~ i q 0
         ~ < q nb {
@@ -1657,6 +1661,14 @@ $ `coreir.nu`
                     } {}
                     ? hit {
                         : s w2 ( __wd m p l 2 )
+                        // (AGORA-1187: an enum's or an option's payload, lent
+                        // where its arm matched, unless a number, which is
+                        // copied out: a view of the matched variable; C.Elab's
+                        // `viewEdges` reads it so)
+                        ? & ( __eq w2 `payload` ) ! ( __int_ty ( __vtyd m p j `` ) ) {
+                            ( vec_push [i] out j )
+                            = changed T
+                        } {}
                         ? ( __eq w2 `call` ) {
                             : s f ( __wd m p l 3 )
                             ? | | | | ( __sw f `string_data` ) ( __sw f `slice_from_vec__` ) ( __sw f `vec_at__` ) ( __sw f `slice_at__` ) ( __borrowed m f ) {
@@ -2021,7 +2033,9 @@ $ `coreir.nu`
         : i x \ ( __field_var m t op dest )
         ^ @ !String String { T ( __f1 `.inr .int %` ( string_data ( __ns x ) ) ) }
     } {}
-    ? & & & ( __eq k `agg` ) ! ( __eq w1 `-` ) != dest ( __nil ) >= ( __denum m ( __vty m p dest ) ) 0 {
+    ? & & ( __eq k `agg` ) != dest ( __nil ) >= ( __denum m ( __vty m p dest ) ) 0 {
+        // (a struct literal's `-` is no variant of a data enum)
+        ? ( __eq w1 `-` ) { ^ @ !String String { F ( __u m p `a struct literal of a data enum` ) } } {}
         // (AGORA-1187) a data enum's variant: its payload (a number for
         // none, its value, or its values nested in pairs to the right),
         // then `inl` into the variants after it, then an `inr` past each
@@ -2135,6 +2149,13 @@ $ `coreir.nu`
         ~ & >= e 0 != ( vec_at [i] ( vec_at [( Vec i )] . t mch e ) 0 ) cv { = e - e 1 }
         ? < e 0 { ^ @ !String String { F ( __u m p `a payload outside a match of its enum` ) } } {}
         : ( Vec i ) ch ( vec_at [( Vec i )] . t mch e )
+        // (the arm being walked is variant v's: a payload of another
+        // variant, or one read in the default arm, is refused; its
+        // projection would panic in A2 where the program reads another
+        // variant's bytes. C.Elab's `rhsPayload` asks the same)
+        ? != ( vec_at [i] ch + + nv 1 * 3 ( vec_at [i] ch nv ) ) v {
+            ^ @ !String String { F ( __u m p `a payload read outside its variant's arm` ) }
+        } {}
         : i v0 \ ( __pvar m t w1 )
         // v_k: v0, then the chain's
         : i kk ? < v - nv 1 v - nv 2
@@ -4919,6 +4940,10 @@ $ `coreir.nu`
                 = no + no 1
             } {}
             ( vec_put [i] ent nv no )
+            // (past the arms: the variant whose arm is being walked, the
+            // first's here, -1 for the default; a payload is read only in
+            // its own variant's arm)
+            ( vec_push [i] ent ? > no 0 ( vec_at [i] ent + nv 1 ) -1 )
             : i ea ( vec_at [i] ent + nv 2 )
             : i eb ( vec_at [i] ent + nv 3 )
             ( vec_push [( Vec i )] . t mch ent )
@@ -5379,9 +5404,15 @@ $ `coreir.nu`
         : i no ( vec_at [i] ent nv )
         ? < + k 1 no {
             : i o + + nv 1 * 3 + k 1
+            : i oa ( vec_at [i] ent + o 1 )
+            : i ob ( vec_at [i] ent + o 2 )
+            // (the next arm's variant is the one being walked)
+            : ( Vec i ) e2 ( vec_clone [i] ent )
+            ( vec_put [i] e2 + + nv 1 * 3 no ( vec_at [i] ent o ) )
+            : b _u ( vec_set [( Vec i )] . t mch ei e2 )
             ( vec_push [i] . r fr f0 ) ( vec_push [i] . r fr f1 ) ( vec_push [i] . r fr f2 ) ( vec_push [i] . r fr f3 )
             ( vec_push [i] . r fr ei ) ( vec_push [i] . r fr + k 1 ) ( vec_push [i] . r fr nv ) ( vec_push [i] . r fr mv ) ( vec_push [i] . r fr 18 )
-            ( __rcall r f0 ( vec_at [i] ent + o 1 ) ( vec_at [i] ent + o 2 ) 1 )
+            ( __rcall r f0 oa ob 1 )
             ^ @ !b String { T T }
         } {}
         : ( Vec String ) got ( vec_new [String] )
@@ -7055,11 +7086,13 @@ $ `coreir.nu`
     : i nall ( vec_len [CoreFn] . ir fns )
     : ( Vec b ) take ( vec_new [b] )
     : ( HashMap String i ) lib ( map_new [String i] )
+    : ( HashMap String i ) own ( map_new [String i] )
     : ~ i k 0
     ~ < k nall {
         : CoreFn fn ( vec_at [CoreFn] . ir fns k )
         ( vec_push [b] take F )
         : s nm ( string_data . fn name )
+        ? ! ( __sw ( string_data . fn file ) `stdlib/` ) { ( __mset own nm k ) } {}
         ? & & & ( __sw ( string_data . fn file ) `stdlib/` ) ! ( __lib_call_name nm ) ! ( __sw nm `drop__` ) < ( __mget excl nm ) 0 {
             ? < ( __mget lib nm ) 0 { ( __mset lib nm k ) } {}
         } {}
@@ -7086,6 +7119,40 @@ $ `coreir.nu`
         } {}
         = k + k 1
     }
+    // (AGORA-1187) a taken function whose own body calls a function of the
+    // program (one of its own, or a library function taken here, itself
+    // included): its stub, its statements left out, names no callee, so no
+    // real body would complete it (`C.Completes` asks the same calls). Left
+    // out, as C.Elab's `progOfS` leaves it out; a call of it is refused as
+    // before. Decided against the set taken above, then applied.
+    : ( Vec i ) drop ( vec_new [i] )
+    = k 0
+    ~ < k nall {
+        ? ( vec_at [b] take k ) {
+            : CoreFn fn ( vec_at [CoreFn] . ir fns k )
+            : i nl - ( vec_len [i] . fn wstart ) 1
+            : ~ i l 0
+            : ~ b hit F
+            ~ & < l nl ! hit {
+                : i nw ( core_nwords fn l )
+                : ~ i j 0
+                ~ & < + j 1 nw ! hit {
+                    ? ( __eq ( core_word fn l j ) `call` ) {
+                        : s cn ( core_word fn l + j 1 )
+                        : i g ( __mget lib cn )
+                        ? | >= ( __mget own cn ) 0 & >= g 0 ( vec_at [b] take g ) { = hit T } {}
+                        = j + j 2
+                    } { = j + j 1 }
+                }
+                = l + l 1
+            }
+            ? hit { ( vec_push [i] drop k ) } {}
+        } {}
+        = k + k 1
+    }
+    : i nd ( vec_len [i] drop )
+    = k 0
+    ~ < k nd { : b _d ( vec_set [b] take ( vec_at [i] drop k ) F ) = k + k 1 }
     ^ take
 }
 

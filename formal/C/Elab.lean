@@ -2047,6 +2047,13 @@ def viewEdges (body : List (List W)) (vs : List (Nat × Nat × Nat × W)) (views
           else if intTy (((lastVar vs jj).map (·.2.2.2)).getD kEmpty) then none
           else some (jj, roots more, true)
       | none => none
+    -- (AGORA-1187: an enum's or an option's payload, lent where its arm
+    -- matched, unless a number, which is copied out: a view of the matched
+    -- variable, as the translator's `__views_of` reads it)
+    | kLet :: j :: kPayload :: w :: _ =>
+      match idOf j with
+      | some jj => if intTy (((lastVar vs jj).map (·.2.2.2)).getD kEmpty) then none else some (jj, roots [w], false)
+      | none => none
     -- (AGORA-1101: a literal holding a view of the root, or of a value
     -- holding one: a struct with a raw-text field; CodeRabbit on #2572)
     | kLet :: j :: kAgg :: more =>
@@ -2166,8 +2173,9 @@ structure Ctx where
   ledges : List (Nat × List Nat × Bool) := []
   /-- (AGORA-1187) The data enum matches open around the statement, the
       innermost first: each the matched variable's id and its chain, `v0`
-      (the variable's own) then `v1 … v(n-2)` (`TlSt.mch`). -/
-  mch : List (Nat × List Nat) := []
+      (the variable's own) then `v1 … v(n-2)` (`TlSt.mch`), and the variant
+      whose arm is being walked (none in the default arm). -/
+  mch : List (Nat × List Nat × Option Nat) := []
   /-- (AGORA-1190) The temporaries a call's fresh value only passes
       through (`mvOf`), as A2 numbers: nurlc's codegen makes the value in
       its binding's slot, so the term binds it there too (`newS`). -/
@@ -2985,10 +2993,15 @@ def rhsPayload (c : Ctx) (w vn z : W) : M (List (Nat × Rhs) × Rhs) :=
     | none => M.fail
     | some y =>
       match enumVars c.cl.tyls (tyD c.rvars y kEmpty), natOf z, (c.mch.find? (·.1 == y)).map (·.2) with
-      | some vs, some fj, some ch =>
+      | some vs, some fj, some (ch, arm) =>
         match indexOfW (vs.map (·.1)) vn with
         | none => M.fail
         | some v =>
+          -- (the arm being walked is variant v's: a payload of another
+          -- variant, or one read in the default arm, is refused, as the
+          -- translator refuses it; its projection would panic in A2 where
+          -- the program reads another variant's bytes)
+          if arm != some v then M.fail else
           let nv := vs.length
           let nf := ((vs.getD v (0, [])).2).length
           if fj ≥ nf then M.fail else
@@ -3085,7 +3098,9 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
     -- (AGORA-1187) by the variable's type first, as the translator
     -- dispatches: a data enum's variant named `T` or `F` is its own,
     -- not an option's
-    if w1 != kDash && (enumVars c.cl.tyls (tyD c.rvars d kEmpty)).isSome then
+    if (enumVars c.cl.tyls (tyD c.rvars d kEmpty)).isSome then
+      -- (a struct literal's `-` is no variant of a data enum)
+      if w1 == kDash then M.fail else
       -- (AGORA-1187) a data enum's variant: its payload (a number for none,
       -- its value, or its values nested in pairs to the right), then `inl`
       -- into the variants after it, then an `inr` past each variant before
@@ -4586,10 +4601,10 @@ def goDmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (
   let chain ← (List.range (nv - 2)).mapM fun _ => M.fresh
   let fl ← (if missing then M.fresh else pure 0)
   let vq : List Nat := mv :: chain
-  let c' := { c with mch := (y, vq) :: c.mch }
-  let got ← va.mapM fun ob => match ob with
+  let c' := { c with mch := (y, vq, none) :: c.mch }
+  let got ← va.zipIdx.mapM fun (ob, q) => match ob with
     | some b => do
-      let t ← g c' true b .skip
+      let t ← g { c with mch := (y, vq, some q) :: c.mch } true b .skip
       pure (some t)
     | none => pure none
   let lv : List Stmt := got.map fun o => o.getD (.assign fl (.expr (.lit 1)))
@@ -4928,6 +4943,9 @@ def wordsBelow (v : Option (List Nat)) (n : Nat) : Bool :=
   | some cs => (wordsOf cs []).all fun w =>
       match w with
       | [] => true
+      -- (a number written as nurlc writes one: no leading zero, so a word
+      -- read back by its text is the same index, as the translator asks)
+      | 48 :: _ :: _ => false
       | _ => match digitsN w 0 with
         | some j => j < n
         | none => false
@@ -5741,7 +5759,14 @@ def progOfS (fns : List CoreFn) (excl : List W) : List CoreFn :=
   if fns.all own then fns
   else
     let called := (fns.filter own).foldr (fun f a => f.body.foldr (fun l b => callNames l ++ b) a) []
-    (firstLibs own (fns.filter fun f => own f || (libStubCand f && !excl.contains f.name && called.contains f.name)) []).map
+    let sel := fun (f : CoreFn) => libStubCand f && !excl.contains f.name && called.contains f.name
+    -- (AGORA-1187) a library function whose own body calls a function of the
+    -- program (its own, or one selected here, itself included) is left out:
+    -- its stub names no callee, so no real body would complete it
+    -- (`Completes`: the same calls), as the translator's `__lib_stubs`
+    let pnames := (fns.filter fun f => own f || sel f).map (·.name)
+    let quiet := fun (f : CoreFn) => !(f.body.any fun l => (callNames l).any pnames.contains)
+    (firstLibs own (fns.filter fun f => own f || (sel f && quiet f)) []).map
       fun f => if own f then f else { f with body := [] }
 
 /-- What the program's functions `prog` make of the closures and threads

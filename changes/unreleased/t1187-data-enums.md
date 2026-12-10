@@ -7,7 +7,7 @@
 - **A recursive enum, one holding itself under a `Vec`, is A2's `mus`** (`__enum_rv`), and its literal is rolled into it by `fold`. One that holds itself outside a `Vec`, or through another enum, is refused.
 - C's checker now decides `fold` (`inferRhs2`), proved sound in `inferRhs2_sound` and `inferRhs2_supported`. No theorem statement changed and no axiom was added.
 - C.Elab builds the same terms for data enums that are not recursive (`enumVars`, `tyR`, `parseArms`, the match in `go`, `aggS`, `rhsS`). The two new parity programs, `enum_variants_matched_with_a_default` and `enum_vec_payload_lent_in_each_arm`, match the translator by `decide +kernel`.
-- A variant literal and a payload are read by the destination's type first, in the translator and C.Elab alike: a data enum's variant named `T` or `F` is its own, not an option's. A payload of a variant of no name of the enum is refused before its fields are read.
+- A variant literal is read by its destination's type first, and a payload by the type of the enum variable it is read from, in the translator and C.Elab alike: a data enum's variant named `T` or `F` is its own, not an option's. A struct literal (`-`) of a data enum is refused. A payload is read only in the arm of its own variant, and one of no variant of the enum is refused before its fields are read. A payload that is not a number is a view of the enum it is read from, so a drop of the enum before the payload's last read is refused, for an option's payload too.
 - C.Elab is stricter than the translator in two places:
   - It refuses a recursive enum, because its `Vec` holds numbers only.
   - It refuses a match that repeats an arm's name.
