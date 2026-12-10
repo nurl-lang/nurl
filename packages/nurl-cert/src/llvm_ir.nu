@@ -433,6 +433,7 @@ $ `util.nu`
         T r → r
         F → { ^ @ LlLoad { 0 ( string_new ) ( string_new ) ( string_new ) } }
     }
+    = rhs rp0
     ? ! ( ll_at t rhs `load ` ) { ^ @ LlLoad { 0 ( string_new ) ( string_new ) ( string_new ) } } {}
     : ~ i p + rhs 5
     ? ( ll_at t p `volatile ` ) { = p + p 9 } {
