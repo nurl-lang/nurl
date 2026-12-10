@@ -12,6 +12,9 @@
 //      silent peer, a 100 ms timeout, a deadline 5 s away), and is the
 //      socket's again once the deadline is cleared.
 //   5. Nothing asked for, past the deadline: an empty read, no error.
+//   6. A deadline set before an in-place upgrade (tcp_starttls) bounds
+//      the TLS reads after it: a server that completes the handshake and
+//      sends nothing, the socket's timeout 5 s, a 500 ms deadline.
 // requires: live fibers
 
 $ `stdlib/core/string.nu`
@@ -83,6 +86,8 @@ $ `stdlib/ext/env.nu`
     : i tport ( __port tls )
     : TcpListener quiet ?? ( tcp_listen `127.0.0.1` 0 ) { T l → l F _ → { ^ 4 } }
     : i qport ( __port quiet )
+    : TcpListener up ?? ( tcp_listen_tls `127.0.0.1` 0 cp kp ) { T l → l F _ → { ^ 5 } }
+    : i uport ( __port up )
 
     // the dripping peer: a byte every 50 ms for 2 s
     ( spawn \ → v {
@@ -101,6 +106,13 @@ $ `stdlib/ext/env.nu`
     // the silent TLS client: connects, then waits 2 s
     ( spawn \ → v {
         ?? ( tcp_connect_tls `127.0.0.1` tport `localhost` 0 ) {
+            T c → { ( sleep_ms 2000 ) }
+            F _ → {}
+        }
+    } )
+    // the silent TLS server of case 6: the handshake, then 2 s of nothing
+    ( spawn \ → v {
+        ?? ( tcp_accept up ) {
             T c → { ( sleep_ms 2000 ) }
             F _ → {}
         }
@@ -157,6 +169,19 @@ $ `stdlib/ext/env.nu`
                 ?? ( tcp_read_chunk c 0 ) {
                     T v → { ( __say `empty_read=` ? == ( vec_len [u] v ) 0 `yes` `no` ) }
                     F e → { ( __say `empty_read=` ( net_err_name e ) ) }
+                }
+            }
+            F _ → {}
+        }
+        // 6. set before tcp_starttls, kept by the TLS reads after it
+        ?? ( tcp_connect `127.0.0.1` uport ) {
+            T c → {
+                ( tcp_set_timeout c 5000 )
+                : i t0 ( monotonic_ns )
+                ( tcp_set_read_deadline c + ( monotonic_ms ) 500 )
+                ?? ( tcp_starttls c `localhost` F ) {
+                    T _ → { ( __read_until_err c t0 400 1500 ) }
+                    F e → { ( __say `starttls=` ( net_err_name e ) ) }
                 }
             }
             F _ → {}

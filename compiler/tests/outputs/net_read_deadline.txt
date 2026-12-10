@@ -12,3 +12,5 @@ on_time=yes
 err=NetTimeout
 on_time=yes
 empty_read=yes
+err=NetTimeout
+on_time=yes

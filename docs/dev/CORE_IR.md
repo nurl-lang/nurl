@@ -231,7 +231,7 @@ builder is set aside while it is.
 
 A default compile builds the core IR, because the ownership engine reads
 it (AGORA-877). Where none is built (`g_core_on` 0, as under
-`--walk-decides`), every hook is one test of a global.
+`--walk-decides` or `--walk-rows-off`), every hook is one test of a global.
 
 ## 4. Completeness is checked, not assumed
 
@@ -343,7 +343,7 @@ compiler's own source runs clean.
 
 **What it is not yet.** The decider of drops (stage S3). It decides
 what a default compile accepts and its diagnostics are the compiler's
-(AGORA-877, AGORA-1118); the walk decides only under `--walk-decides`. `--engine-trace` names each function on stderr as it is
+(AGORA-877, AGORA-1118); the walk decides only where a mode flag keeps the engine off (`--walk-decides`, `--walk-rows-off`). `--engine-trace` names each function on stderr as it is
 read, and prints the summaries it made.
 
 ## 8. Values (`--emit-core=values`, AGORA-1021)

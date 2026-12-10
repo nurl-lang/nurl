@@ -1311,13 +1311,16 @@ the LLVM / C11 memory model rather than redefining it.
   a function a certificate's `drops_embedded` records:
   `D.Tie.FnEmb.Holds.sim` takes the record with the graphs' check
   (`D.checkCFGs`) and the maps' (`D.Lowers`), and gives, for every run of
-  the function's body that ends from a store related to the arrival's
-  state (`FrameRelR`, `JReg`, `OwnAgree`), a path of the extracted graph
-  from the entry whose operations run to a state the end store is related
-  to. Its hypotheses are the program's typing (`ProgOK`), an invariant of
+  the function's body that ends normally (`.ok m' .skip`) from a store
+  related to the arrival's state (`FrameRelR`, `JReg`, `OwnAgree`), a path
+  of the extracted graph from the entry whose operations run to a state
+  the end store is related to. It goes one way: each such run has a
+  matching path, not each path a run. A run that panics is not covered by
+  it. Its hypotheses are the program's typing (`ProgOK`), an invariant of
   the run (`D/EmbRun.lean` gives A2's own), and the store a call enters
   with. So, for such a function and under those hypotheses, an accepted
-  graph's runs are A2's frame semantics for its body. For a function with
+  graph has a path for each normally ending run of its body under A2's
+  frame semantics. For a function with
   no record, that is still the extractor's to get right, and trusted.
   What is also not proven: that `D.FnCFG` is the LLVM's. nurl-cert's extractor
   (`packages/nurl-cert/src/llvm_ir.nu`, `tv.nu`) builds it and is trusted
@@ -3226,8 +3229,8 @@ Even when every phase is done, these remain trusted rather than proven
   (`D.checkCFGs_sound`), and that no finite run of it takes a failing step (`D.checkCFGs_prefix_sound`);
   `D/Tie.lean` relates single frame operations to A2's `DropSlot`, `exitScopes`, and panic unwinding
   (`FrameRel`, `tie_dropSlot`, `tie_exit_scopes`, `tie_panic_accepted`, `tie_frame_end_no_leak`):
-  per-operation lemmas for canonical operation sequences, composed with a function's graph over
-  its whole run only for a function with an embedding record (`D.Tie.FnEmb.Holds.sim`,
+  per-operation lemmas for canonical operation sequences, composed with a function's graph only for a function with an embedding
+  record, and only for a run of its body that ends normally (`D.Tie.FnEmb.Holds.sim`,
   AGORA-1100); for any other function the correspondence between its graph and its A2 body is the
   extractor's, and trusted (AGORA-1072; the D section above says what is and is not stated).
   Every bundle nurlc compiled saves `Program.ll`. `Drops.lean` is in the bundle only when at least one

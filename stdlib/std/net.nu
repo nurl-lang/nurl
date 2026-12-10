@@ -1374,6 +1374,7 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
         }
         T tc → {
             ( __starttls_register fd ( _tls_word tc ) )
+            ( __starttls_carry_deadline c )
             ^ @ !v NetErr { T 0 }
         }
     }
@@ -1413,6 +1414,7 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
             = . p kind 2
             = . p tlsh ( _tls_word tc )
             = . p owns T
+            ( __starttls_carry_deadline c )
             ^ @ !v NetErr { T 0 }
         }
         F _ → {
@@ -1451,6 +1453,7 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
             = . p tlsh ( _tls_word tc )
             = . p kind 1
             = . p owns T
+            ( __starttls_carry_deadline c )
             ^ @ !v NetErr { T 0 }
         }
         F _ → { ^ @ !v NetErr { F ( __starttls_err deadline_ns ) } }
@@ -1531,6 +1534,16 @@ unsafe & `c` @ nurl_tcp_listener_pending i handle i timeout_ms → i
     // the socket's own timeout again (a deadline left it at what was
     // left of itself)
     ? had { ( tcp_set_timeout c . ci dto ) } {}
+}
+
+// After an in-place upgrade: a read deadline set before it bounds the
+// TLS reads after it, as one set after it would. The record layer keeps
+// its own (_tls_set_read_deadline); the plain socket's was this conn's.
+@ __starttls_carry_deadline TcpConn c → v {
+    : *TcpConnImpl ci ( __tci c )
+    ? > . ci dl 0 {
+        ( _tls_set_read_deadline # TlsConn ( __conn_tlsptr c ) * . ci dl 1000000 . ci dto )
+    } {}
 }
 
 // The socket's timeout as it stands (ms, 0 none).
@@ -2230,6 +2243,13 @@ unsafe & `c` @ nurl_tcp_unref i handle → v
             // have given up after 150 ms waited for a message that was
             // never going to come, and only on a runtime where threads
             // ARE fibers — which is why no hosted test saw it.
+            // Under a read deadline the wait is what is left of it, taken
+            // again before every wait: a readiness the read then finds
+            // EAGAIN on must not start a second full wait past it
+            // (__read_left also sets the socket's timeout to what is left).
+            ? == ( __read_left c ) 0 {
+                ^ @ !( Vec u ) NetErr { F # NetErr NetTimeout }
+            } {}
             : i rc ( nurl_reactor_wait_read fd ( __wait_ms raw ) )
             ? < rc 0 {
                 ^ @ !( Vec u ) NetErr { F # NetErr NetTimeout }
