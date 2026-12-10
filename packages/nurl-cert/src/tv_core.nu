@@ -87,6 +87,13 @@ $ `llvm_ir.nu`
     // A2 binds such a result as a borrow (`resOwn = false`); nurlc binds it
     // as a view, with no drop flag
     ( HashMap String i ) lend_whole
+    // (--sums, AGORA-1206) llvm fn -> 1 where its result is a raw text the
+    // caller owns (`ret_owned=str`): what nurlc releases through
+    // `__nurl_rawstr_release`. A raw text's slot is given only such a value
+    // (or one moved in from a tracked slot). `ret_unowned=1` beside it - as
+    // on nurl_str_cat3/4, whose `# s` cast the summary reads - does not take
+    // it out: codegen releases by `ret_owned`.
+    ( HashMap String i ) raw_fresh
 }
 
 @ tv_ctx_new → TvCtx {
@@ -113,6 +120,7 @@ $ `llvm_ir.nu`
         ( map_new [String i] )
         ( map_new [String i] )
         ( vec_new [String] )
+        ( map_new [String i] )
         ( map_new [String i] )
     }
 }
@@ -401,6 +409,7 @@ $ `llvm_ir.nu`
                     : ~ b h_rown F
                     : ~ b h_runown F
                     : ~ b h_rviews F
+                    : ~ b h_rstr F
                     : ~ i ci 3
                     ~ < ci nc {
                         : String kv ( vec_at [String] cols ci )
@@ -415,6 +424,7 @@ $ `llvm_ir.nu`
                         ? ( string_starts_with kv `ret_alias=` ) { = h_alias T } {}
                         ? ( string_starts_with kv `retlend=` ) { = h_rlend T } {}
                         ? ( string_starts_with kv `ret_owned=` ) { = h_rown T } {}
+                        ? ( nc_is kv `ret_owned=str` ) { = h_rstr T } {}
                         ? ( nc_is kv `ret_unowned=1` ) { = h_runown T } {}
                         ? & ( string_starts_with kv `rviews=` ) & ! ( nc_is kv `rviews=:` ) ! ( nc_is kv `rviews=` ) { = h_rviews T } {}
                         : ~ String rest ( string_new )
@@ -448,6 +458,12 @@ $ `llvm_ir.nu`
                     : i slot_i ( vec_len [i] . ctx sink_arity )
                     ( ll_map_set . ctx sink_of ( string_data lln ) slot_i )
                     ? fresh { ( ll_map_set . ctx ret_fresh ( string_data lln ) 1 ) } {}
+                    // (by the llvm name and by the summary's own: a runtime
+                    // function, `nurl_str_int`, is called by its C symbol)
+                    ? h_rstr {
+                        ( ll_map_set . ctx raw_fresh ( string_data lln ) 1 )
+                        ( ll_map_set . ctx raw_fresh ( string_data ( vec_at [String] cols 1 ) ) 1 )
+                    } {}
                     // (AGORA-1067) a `simd` function's tiers are the function: a
                     // call of one, its dispatcher's, is read with its summary
                     // (`tv_own_defs` refuses a tier whose parameters differ)

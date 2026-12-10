@@ -2312,11 +2312,18 @@ else bad "Phase D: temporaries tied by id (certify rc $rc, verify rc $vrc)"; sed
 # slot is known to hold null - never set, or emptied by its own release in
 # the same block - not where its group is released: two slots holding one
 # pointer, the second released after the first, is a double free tv refuses;
-# one slot released again after its release frees null and is accepted.
-if "$C" tv packages/nurl-cert/tests/tv_raw_alias_released_twice.llir --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
-    && "$C" tv packages/nurl-cert/tests/tv_raw_slot_released_again_empty.llir --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0"; then
-    ok "tv: a raw text released through an alias, then its own slot, is refused; one slot released again is accepted (AGORA-1206)"
-else bad "tv: raw-text release nullness is per slot (AGORA-1206)"; fi
+# one slot released again after its release frees null, and a null stored
+# after a release loses nothing: both accepted. A raw slot owns only a fresh
+# value (a call whose summary says `ret_owned=str`): a borrowed parameter
+# stored there, then released, is refused. (tv_raw_probes.sums: that summary
+# for nurl_str_int.)
+TP="packages/nurl-cert/tests"; TS="$TP/tv_raw_probes.sums"
+if "$C" tv "$TP/tv_raw_alias_released_twice.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
+    && "$C" tv "$TP/tv_raw_slot_released_again_empty.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
+    && "$C" tv "$TP/tv_raw_slot_given_a_parameter.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: __nurl_fn.f: a raw text slot given a value not known to be fresh: %p into %a" \
+    && "$C" tv "$TP/tv_raw_slot_nulled_after_release.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0"; then
+    ok "tv: raw-text releases are no operation only on a slot known null; a raw slot owns only a fresh value (AGORA-1206)"
+else bad "tv: raw-text release nullness per slot, and fresh-only raw slots (AGORA-1206)"; fi
 # (AGORA-1206) A raw runtime text's binding is released through
 # `__nurl_rawstr_release`, last bound first, as A2's scope end releases it: main's
 # body (fresh texts from nurl_str_int, nurl_strdup, nurl_str_cat3/4, one

@@ -1559,6 +1559,17 @@ $ `tv_core.nu`
     ^ ( ll_map_has . ctx ret_fresh ( string_data cn ) )
 }
 
+// (AGORA-1206) Is `reg` the result of a call whose summary says it hands
+// back a raw text the caller owns (`ret_owned=str`, ctx.raw_fresh)?
+@ __tv_is_raw_fresh TvCtx ctx TvPtrInfo pi s reg → b {
+    : i di ( ll_map_get . pi def_idx reg )
+    ? < di 0 { ^ F } {}
+    : LlCall dc ( ll_parse_call ( string_data ( vec_at [String] . pi def_rhs di ) ) )
+    ? | ! . dc has_callee ! ( string_starts_with . dc callee `@` ) { ^ F } {}
+    : String cn ( string_substr . dc callee 1 - ( string_len . dc callee ) 1 )
+    ^ ( ll_map_has . ctx raw_fresh ( string_data cn ) )
+}
+
 @ __tv_tmp_slot TvCtx ctx TvPtrInfo pi ( HashMap String i ) vslot_map inout i total_slots ( HashMap String i ) tmp_alias ( Vec String ) tmp_src ( HashMap String i ) tmp_roots inout TvAbs abs ( Vec TvOp ) ops TvMeta meta s reg → i {
     : String root ( __tv_tmp_root tmp_alias tmp_src reg )
     : i mark ( ll_map_get tmp_roots ( string_data root ) )
@@ -2687,6 +2698,9 @@ $ `tv_core.nu`
     // group's, and a copy of the same pointer in another slot, released
     // first, leaves this one holding it.
     : ( Vec b ) raw_null ( vec_new [b] )
+    // (AGORA-1206) the slots `__nurl_rawstr_release` releases: a raw text's,
+    // owned by the slot (not by its type: a view is an `i8*` too)
+    : ( HashMap String i ) raw_slots ( map_new [String i] )
     : ( HashMap String i ) slot_idx ( map_new [String i] )
     : ( HashMap String i ) flag_idx ( map_new [String i] )
 
@@ -2702,6 +2716,7 @@ $ `tv_core.nu`
                     ^ ( __tv_res_unsup fname `a release of a slot that is not one of the function's allocas` )
                 } {}
                 ? ( ll_map_has . pinfo local sl ) {
+                    ? >= ( nurl_str_find ls `@__nurl_rawstr_release(` ) 0 { ( ll_map_set raw_slots sl 1 ) } {}
                     : String uf ( string_from `!` )
                     ( string_push_str uf sl )
                     ? ! ( ll_map_has slot_idx sl ) {
@@ -4422,8 +4437,24 @@ $ `tv_core.nu`
                                     // the slot owns, it would lose that value: refused.
                                     // AGORA-1206.)
                                     : b st_null & ! sv_reg != 0 ( nurl_str_eq sv `null` )
-                                    ? & st_null != ( vec_at [i] . abs sk si ) SS_EMPTY {
+                                    // (…refused only over a value it owns: released,
+                                    // handed on or never set, it holds nothing to lose)
+                                    : i st_sk ( vec_at [i] . abs sk si )
+                                    ? & st_null | | == st_sk SS_LIVE == st_sk SS_MAYBE_F == st_sk SS_MAYBE_T {
                                         ^ ( __tv_res_unsup fname `null stored over a value the slot owns` )
+                                    } {}
+                                    // (A raw text's slot owns only what it is given
+                                    // fresh: a call whose summary says its result is the
+                                    // caller's. A borrowed parameter or any other value
+                                    // the model does not track stored there would be
+                                    // released as the slot's own - refused. A tracked
+                                    // slot's value goes the copy path below. AGORA-1206.)
+                                    ? & & ! st_null ( ll_map_has raw_slots ( string_data ( vec_at [String] slot_names si ) ) ) & sv_reg < ( ll_map_get . meta reg_slot sv ) 0 {
+                                        ? ! | ( __tv_is_fresh ctx pinfo tmp_alias tmp_src sv ) ( __tv_is_raw_fresh ctx pinfo sv ) {
+                                            : String rfw ( string_from `a raw text slot given a value not known to be fresh: ` )
+                                            ( string_push_str rfw sv ) ( string_push_str rfw ` into ` ) ( string_push_str rfw ( string_data ( vec_at [String] slot_names si ) ) )
+                                            ^ ( __tv_res_unsup fname ( string_data rfw ) )
+                                        } {}
                                     } {}
                                     : ~ i rnk ( vec_len [b] raw_null )
                                     ~ <= rnk si { ( vec_push [b] raw_null F ) = rnk + rnk 1 }

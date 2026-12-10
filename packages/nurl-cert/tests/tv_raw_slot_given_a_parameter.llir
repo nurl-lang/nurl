@@ -1,0 +1,24 @@
+; (AGORA-1206) A borrowed raw-text parameter stored into a raw-text slot that
+; __nurl_rawstr_release then releases: the slot would free memory its caller
+; owns. A raw slot is given only a fresh value: refused.
+declare i8* @nurl_str_int(i64)
+declare void @nurl_free(i8*)
+define linkonce_odr void @__nurl_rawstr_release(i1 %c, ptr %p) alwaysinline {
+entry:
+  br i1 %c, label %t, label %x
+t:
+  %v = load i8*, ptr %p
+  store i8* null, ptr %p
+  call void @nurl_free(i8* %v)
+  br label %x
+x:
+  ret void
+}
+define i64 @__nurl_fn.f(i8* %p) {
+entry:
+  %a = alloca i8*
+  store i8* null, i8** %a
+  store i8* %p, i8** %a
+  call void @__nurl_rawstr_release(i1 true, ptr %a)
+  ret i64 0
+}
