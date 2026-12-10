@@ -717,7 +717,12 @@ $ `stdlib/core/mem.nu`
             ( quic_push_max_data . c ctl2 . c max_data_local )
         } {}
     } {}
-    ? & >= . s rx_fin_off 0 == ( quic_rxbuf_consumed . s rx ) . s rx_fin_off { = . s rx_done 1 } {}
+    ? & >= . s rx_fin_off 0 == ( quic_rxbuf_consumed . s rx ) . s rx_fin_off {
+        = . s rx_done 1
+        // (a stream its application let go of is released once its
+        // late FIN is read, as when a side finishes elsewhere)
+        ? != . s app_done 0 { = . c gc_due 1 } {}
+    } {}
     ^ out
 }
 

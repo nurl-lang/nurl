@@ -93,6 +93,27 @@ $ `stdlib/ext/env.nu`
     ^ second
 }
 
+// More uploads answered early on one connection than the server's
+// initial stream credit (100): each stream's late FIN must release it,
+// or the client runs out of streams. How many were answered.
+@ many_early_answers i n → i {
+    : H3Client cl ( h3_client_connect `127.0.0.1` 18964 `localhost` 0 5000 )
+    ? | == 0 # i . cl ctl ! ( h3_client_connected cl ) { ^ -1 } {}
+    : ( Vec u ) body ( vec_new [u] )
+    : ~ i k 0
+    ~ < k 40000 { ( vec_push [u] body 121 ) = k + k 1 }
+    : ~ i ok 0
+    : ~ i j 0
+    ~ < j n {
+        : i st ?? ( h3_client_request cl `POST` `https` `localhost` `/early` ( vec_new [Header] ) ( vec_clone [u] body ) 10000 ) { T r → . r status F e → - 0 e }
+        ? != st 200 { ( nurl_print `request ` ) ( nurl_print_int j ) ( nurl_print `: ` ) ( nurl_print_int st ) ( nurl_println `` ) break } {}
+        = ok + ok 1
+        = j + j 1
+    }
+    ( h3_client_close cl )
+    ^ ok
+}
+
 @ main → i {
     ( runtime_init 2 )
     // the certificate and key in a directory of this run's own
@@ -151,6 +172,9 @@ $ `stdlib/ext/env.nu`
     : i after ( ask_after_early_answer )
     ( nurl_print `an upload answered early, and its connection after: ` ) ( nurl_println ? == after 200 `ok` `FAIL` )
     ? != after 200 { ( nurl_print_int after ) ( nurl_println `` ) = bad + bad 1 } {}
+    : i many ( many_early_answers 150 )
+    ( nurl_print `150 uploads answered early on one connection: ` ) ( nurl_println ? == many 150 `ok` `FAIL` )
+    ? != many 150 { = bad + bad 1 } {}
     ( http3_server_stop srv )
     ( runtime_run )
     ( runtime_shutdown )
