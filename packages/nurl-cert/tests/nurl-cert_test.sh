@@ -2256,13 +2256,16 @@ assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["function
 assert acc == 49, f"expected 49 accepted certify programs, got {acc}"
 assert own_proved >= 53, f"expected >= 53 proved-path-model own functions, got {own_proved}"
 # (string_lent_back_by_a_forwarder's main binds a lent result in a view
-# slot: no drop flag, never released, AGORA-1126)
-assert own_unsup <= 12, f"expected <= 12 unsupported own functions, got {own_unsup}"
+# slot: no drop flag, never released, AGORA-1126. raw_strings_held_in_a_vec's
+# main counted as validated only while tv did not see raw-text releases at
+# all; it releases a raw text vec_at_loc hands over at run time
+# (`select` on nurl_ret_owned_get), which tv does not model yet, AGORA-1206)
+assert own_unsup <= 13, f"expected <= 13 unsupported own functions, got {own_unsup}"
 s1126 = json.load(open(os.path.join(root, "string_lent_back_by_a_forwarder", "string_lent_back_by_a_forwarder.cert", "manifest.json"), encoding="utf-8"))
 m1126 = [f for f in s1126["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1126) == 1 and m1126[0]["binary"] == "proved-path-model", f"string_lent_back_by_a_forwarder main is not proved-path-model: {m1126}"
 EOF3
-then ok "Phase D: all 49 accepted certify programs verified (>=53 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec and string_lent_back_by_a_forwarder main)"
+then ok "Phase D: all 49 accepted certify programs verified (>=53 own proved-path-model, <=13 unsupported, incl. joins_each_freeing_a_different_vec and string_lent_back_by_a_forwarder main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
@@ -2334,6 +2337,121 @@ assert "no slot of the graph makes" not in drops
 EOF2
 then ok "Phase D: a call's temporary is tied to its core variable by id, two on one line (AGORA-1195)"
 else bad "Phase D: temporaries tied by id (certify rc $rc, verify rc $vrc)"; sed 's/^/        /' "$SM/tmp.out" | tail -5; fi
+# (AGORA-1206) A raw text's release is no operation only where that very
+# slot is known to hold null - never set, or emptied by its own release in
+# the same block - not where its group is released: two slots holding one
+# pointer, the second released after the first, is a double free tv refuses;
+# one slot released again after its release frees null, and a null stored
+# after a release loses nothing: both accepted. A raw slot owns only a fresh
+# value (a call whose summary says `ret_owned=str`): a borrowed parameter
+# stored there, then released, is refused. (tv_raw_probes.sums: that summary
+# for nurl_str_int.) A fresh value stored into two raw slots is one owner
+# copied, released twice: refused, as is a global's address. A fresh value
+# released in a loop is a new one each round. A value handed over by
+# `__nurl_argxfen` and stored back makes its slot own it again: given to a
+# sink after that, its release is a double free, refused. A released value
+# keeps its identity when its slot is given another: handed to a sink after,
+# it is refused, not taken for the slot's new value. A false-flag hand-over
+# lends the text to the next call only: handed over for real later, to a
+# keeper, the slot's release is refused, as it is when a keeper takes it in a
+# later call, or when another text's hand-over comes between. Lent to a call
+# at two keep positions, it is lent at both; handed over through any other
+# slot, it is lent no longer. A slot no store gave null in the entry block
+# holds what the stack held: its release is no no-op, and a slot given a
+# value copied from one is refused; a copy of a slot known null stays null,
+# and a write through a pointer into the slot is refused. Owned raw text
+# handed over gets its identity on that path: handed over again, or stored,
+# it is refused; handed over once in each of two exclusive arms, it is not. A fresh value a call took over is no raw
+# slot's, nor handed over again, and a keeps= parameter is a view, no owner.
+TP="packages/nurl-cert/tests"; TS="$TP/tv_raw_probes.sums"
+# (a probe holds only with tv's exit status too: 3 for a mismatch, 0 otherwise)
+tv_rc() { local out rc; out=$("$C" tv "$1" --sums "$TS" --verbose 2>&1); rc=$?; [ "$rc" = "$2" ] && grep -q -- "$3" <<< "$out"; }
+# (the same sums with CRLF line ends, made here: git would store them as LF)
+TSCR=$(mktemp); sed 's/$/\r/' "$TS" > "$TSCR"
+if tv_rc "$TP/tv_raw_alias_released_twice.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
+    && tv_rc "$TP/tv_raw_slot_released_again_empty.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_slot_given_a_parameter.llir" 0 "unsupported: __nurl_fn.f: a raw text slot given a value not known to be fresh: %p into %a" \
+    && tv_rc "$TP/tv_raw_slot_nulled_after_release.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_fresh_stored_in_two_slots.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
+    && tv_rc "$TP/tv_raw_slot_given_a_global.llir" 0 "a raw text slot given a value not known to be fresh: @byte into %a" \
+    && tv_rc "$TP/tv_raw_fresh_released_each_round.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_slot_restored_after_handover.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
+    && tv_rc "$TP/tv_raw_slot_reused_after_release.llir" 3 "mismatch: _nurl_main value handed to sink twice, after release" \
+    && tv_rc "$TP/tv_raw_lent_then_handed_over.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
+    && tv_rc "$TP/tv_raw_lent_past_its_call.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
+    && tv_rc "$TP/tv_raw_lent_not_renewed_by_another.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
+    && tv_rc "$TP/tv_raw_lent_to_two_keep_positions.llir" 0 "validated 3, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_lent_handed_over_through_another_slot.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
+    && tv_rc "$TP/tv_raw_slot_never_set.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
+    && tv_rc "$TP/tv_raw_fresh_sunk_then_stored.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
+    && tv_rc "$TP/tv_raw_slot_given_a_keeps_parameter.llir" 0 "a raw text slot given a value not known to be fresh: %p into %a" \
+    && tv_rc "$TP/tv_raw_slot_given_an_unset_value.llir" 0 "unsupported: _nurl_main: a raw text slot released whose value may never have been set" \
+    && tv_rc "$TP/tv_raw_slot_given_a_null_copy.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_slot_written_through_an_alias.llir" 0 "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
+    && tv_rc "$TP/tv_raw_slot_written_through_a_select.llir" 0 "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
+    && tv_rc "$TP/tv_raw_slot_written_through_an_indented_select.llir" 0 "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
+    && tv_rc "$TP/tv_raw_fresh_copied_before_its_store.llir" 0 "unsupported: _nurl_main: a copy of owned raw text taken before the text is tracked" \
+    && tv_rc "$TP/tv_raw_slot_address_spilled.llir" 0 "unsupported: _nurl_main: a raw text slot's address stored or handed to a call" \
+    && tv_rc "$TP/tv_raw_slot_address_read_back_from_the_panic_frame.llir" 0 "unsupported: _nurl_main: a read of the panic frame that holds raw text slots' addresses" \
+    && tv_rc "$TP/tv_raw_null_fact_withdrawn_by_an_unset_copy.llir" 0 "unsupported: _nurl_main: a raw text slot's null fact withdrawn after a release relied on it" \
+    && tv_rc "$TP/tv_raw_release_flag_not_a_constant.llir" 0 "unsupported: _nurl_main: a raw text release whose flag is not a constant" \
+    && tv_rc "$TP/tv_raw_fresh_compared_before_its_store.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_fresh_compared_with_spacing_before_its_store.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_slot_written_through_a_tight_select.llir" 0 "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
+    && tv_rc "$TP/tv_raw_slot_written_through_a_later_phi.llir" 0 "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
+    && tv_rc "$TP/tv_raw_slot_address_in_a_false_panic_frame.llir" 0 "unsupported: _nurl_main: a raw text slot's address stored or handed to a call" \
+    && tv_rc "$TP/tv_raw_fresh_handed_over_from_untracked_memory.llir" 0 "unsupported: _nurl_main: raw text handed over from memory the model does not track" \
+    && tv_rc "$TP/tv_raw_released_text_borrowed_from_untracked_memory.llir" 0 "unsupported: _nurl_main: raw text borrowed from memory the model does not track" \
+    && tv_rc "$TP/tv_raw_fresh_selected_with_spacing_then_handed_over.llir" 3 "mismatch: _nurl_main unconditional drop of released, sunk, or borrowed slot" \
+    && tv_rc "$TP/tv_raw_hand_over_then_a_branch_to_the_release.llir" 0 "unsupported: _nurl_main: a branch between a raw text hand-over and its call" \
+    && tv_rc "$TP/tv_raw_hand_over_flag_not_a_constant.llir" 0 "unsupported: _nurl_main: a raw text hand-over whose flag is not a constant" \
+    && tv_rc "$TP/tv_raw_fresh_compared_with_a_tab_before_its_store.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_null_handed_over_then_a_branch.llir" 0 "validated 3, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_hand_over_of_a_value_not_read_from_its_slot.llir" 0 "unsupported: _nurl_main: a raw text hand-over of a value not read from its slot" \
+    && tv_rc "$TP/tv_raw_fresh_in_a_flagged_slot_then_handed_over.llir" 0 "unsupported: _nurl_main: owned raw text stored into a slot released under a flag" \
+    && TS="$TSCR" tv_rc "$TP/tv_raw_fresh_compared_before_its_store.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_fresh_handed_over_from_untracked_memory_through_a_copy.llir" 0 "unsupported: _nurl_main: raw text handed over from memory the model does not track" \
+    && tv_rc "$TP/tv_raw_fresh_copy_stored_in_untracked_memory_then_handed_over.llir" 0 "unsupported: _nurl_main: raw text handed over from memory the model does not track" \
+    && tv_rc "$TP/tv_raw_slot_address_reached_through_a_spilled_panic_frame.llir" 0 "unsupported: _nurl_main: a pointer into the panic frame stored to memory" \
+    && tv_rc "$TP/tv_raw_view_reloaded_from_a_disjoint_local.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_release_of_null_with_false_flag.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_fresh_handed_over_through_a_volatile_reload.llir" 0 "unsupported: _nurl_main: raw text handed over from memory the model does not track" \
+    && tv_rc "$TP/tv_raw_slot_read_through_an_alias_then_handed_over.llir" 0 "unsupported: _nurl_main: a load through a pointer into a raw text slot" \
+    && tv_rc "$TP/tv_raw_fresh_borrowed_by_a_notail_call_before_its_store.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_release_of_null_with_false_flag_after_a_tab.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_fresh_borrowed_by_a_notail_call_with_a_tab.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_slot_registered_with_the_panic_journal.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_slot_frame_read_disguised_as_a_registration.llir" 0 "unsupported: _nurl_main: a read of the panic frame that holds raw text slots' addresses" \
+    && tv_rc "$TP/tv_raw_handover_faked_by_a_bundle.llir" 0 "unsupported: _nurl_main: a raw text slot's address stored or handed to a call" \
+    && tv_rc "$TP/tv_raw_fresh_in_a_generic_slot_then_handed_over.llir" 3 "mismatch: _nurl_main unconditional drop of released, sunk, or borrowed slot" \
+    && tv_rc "$TP/tv_raw_release_with_a_tab_before_true.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_spaced_load_lent.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_load_with_a_tab_lent.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_slot_also_released_under_a_flag.llir" 0 "unsupported: _nurl_main: a raw text slot also released under a flag" \
+    && tv_rc "$TP/tv_raw_slot_frame_read_with_spacing.llir" 0 "unsupported: _nurl_main: a read of the panic frame that holds raw text slots' addresses" \
+    && tv_rc "$TP/tv_raw_slot_read_again_after_a_hand_over.llir" 0 "unsupported: _nurl_main: a raw text slot read again after a hand-over emptied it" \
+    && tv_rc "$TP/tv_raw_released_text_handed_over_from_a_reused_slot.llir" 3 "mismatch: _nurl_main value handed to sink twice, after release, or while borrowed" \
+    && tv_rc "$TP/tv_raw_generic_release_naming_the_raw_helper_in_a_bundle.llir" 3 "mismatch: __nurl_fn.brw slot released twice, after sink, or while borrowed" \
+    && tv_rc "$TP/tv_raw_borrowed_released_by_a_wrapper.llir" 3 "mismatch: __nurl_fn.brw unconditional drop of released, sunk, or borrowed slot" \
+    && tv_rc "$TP/tv_raw_null_fact_withdrawn_after_its_copy.llir" 0 "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
+    && tv_rc "$TP/tv_raw_null_fact_withdrawn_before_its_copy.llir" 0 "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
+    && tv_rc "$TP/tv_raw_fresh_handed_over_in_each_arm.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_fresh_handed_over_twice.llir" 3 "mismatch: __nurl_fn.two value handed to sink twice" \
+    && tv_rc "$TP/tv_raw_fresh_handed_over_twice.llir" 3 "mismatch: _nurl_main value handed to sink twice"; then
+    ok "tv: raw-text releases are no operation only on a slot known null; a raw slot owns only a fresh value (AGORA-1206)"
+else bad "tv: raw-text release nullness per slot, and fresh-only raw slots (AGORA-1206)"; fi
+# (AGORA-1206) A raw runtime text's binding is released through
+# `__nurl_rawstr_release`, last bound first, as A2's scope end releases it: main's
+# body (fresh texts from nurl_str_int, nurl_strdup, nurl_str_cat3/4, one
+# reassigned) is placed in its graph, and the bundle verifies. Released in
+# the order they were bound, or by a bare `nurl_free`, it was not.
+cp tools/ncore/certify/runtime_fresh_text_from_a_number.nu "$SM/"
+"$C" certify "$SM/runtime_fresh_text_from_a_number.nu" "${CA[@]}" > "$SM/raw.out" 2>&1; rc=$?
+"$C" verify "$SM/runtime_fresh_text_from_a_number.cert" --formal "$ROOT/formal" > "$SM/raw_verify.out" 2>&1; vrc=$?
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 1/1 .*Cert.drops_embedded" "$SM/raw.out" \
+    && ! grep -q "not embedded" "$SM/runtime_fresh_text_from_a_number.cert/Drops.lean"; then
+    ok "Phase D: raw runtime texts released last first through __nurl_rawstr_release; main embeds (AGORA-1206)"
+else bad "Phase D: raw runtime texts embed (certify rc $rc, verify rc $vrc)"; grep -h "embedded\|not embedded" "$SM/raw.out" "$SM/runtime_fresh_text_from_a_number.cert/Drops.lean" 2>/dev/null | sed 's/^/        /'; fi
 # An assumed function's stub has no variables (`nvars := 0`): each of its
 # slots has a number of its own. A cursor split at its `assign` stands for
 # two of A2's variables: no one map names them, so Drops.lean states no slot
@@ -2373,16 +2491,18 @@ if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (3/4" "$SM/rest
     && ! grep -q "drops_lowered" "$RD"; then
     ok "Phase D: a graph with no slot map is listed with its reason, the others still embed (AGORA-1127)"
 else bad "Phase D: a graph with no slot map beside one that embeds (certify rc $rc, verify rc $vrc)"; fi
-# The break AGORA-1199 made: `eat` takes a `sink` raw string whose hand-over
-# and nurl_free Phase D's extractor does not read, so its record would say
-# the parameter owns nothing, which A2's call never makes true (D.Tie.startB).
-# tv writes no record for it and names why; the bundle keeps drops_safe.
+# The break AGORA-1199 made: `eat` takes a `sink` raw string, and a record
+# saying the parameter owns nothing would be one A2's call never makes true
+# (D.Tie.startB). tv writes no record for it and names why; the bundle keeps
+# drops_safe. (Since AGORA-1206 the parameter's release is read - it goes
+# through `__nurl_rawstr_release` - so the search gets further and stops at the
+# body's end; still no record.)
 cp tools/ncore/certify/raw_string_given_to_a_sink.nu "$SM/"
 "$C" certify "$SM/raw_string_given_to_a_sink.nu" "${CA[@]}" > "$SM/eat.out" 2>&1; rc=$?
 "$C" verify "$SM/raw_string_given_to_a_sink.cert" --formal "$ROOT/formal" > "$SM/eat_verify.out" 2>&1; vrc=$?
 ED="$SM/raw_string_given_to_a_sink.cert/Drops.lean"
 if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "^theorem drops_safe :$" "$ED" \
-    && grep -q "^-- not embedded: __nurl_fn.eat: a sink parameter is not moved in owning$" "$ED" \
+    && grep -q "^-- not embedded: __nurl_fn.eat: the body does not end where the function returns$" "$ED" \
     && ! grep -q "^-- embedded: __nurl_fn.eat " "$ED"; then
     ok "Phase D: a sink parameter whose hand-over the graph does not read gets no record, drops_safe stays (AGORA-1199)"
 else bad "Phase D: raw_string_given_to_a_sink's eat (certify rc $rc, verify rc $vrc)"; fi
@@ -2487,9 +2607,10 @@ else bad "Phase D: fib's calls' registers are registers"; grep "R := " "$SE" | h
 # library function taken in (fn0, AGORA-1187), ahead of the program's own:
 # each graph is still paired with its own function's term, numbered as
 # Program.lean numbers it, and llen's view of a literal is bound to a new
-# value no slot makes. tlen's raw text (`nurl_str_int`) is
-# bound to a new value no slot of the graph is tied to: no emitted `new` can
-# shadow its ideal one, so the pass before the body is read rules it out.
+# value no slot makes: no emitted `new` can shadow its ideal one, so the
+# pass before the body is read rules it out. tlen's raw text
+# (`nurl_str_int`) is released through `__nurl_rawstr_release`, and tlen is
+# placed (AGORA-1206).
 # main's `vec_new` is bound where its value is made (AGORA-1190), and main
 # is placed in its graph.
 EV="$TMP/embview"; rm -rf "$EV"; mkdir -p "$EV"
@@ -2521,15 +2642,15 @@ EOF
 "$C" certify "$EV/view_len.nu" "${CA[@]}" > "$EV/certify.out" 2>&1; rc=$?
 "$C" verify "$EV/view_len.cert" --formal "$ROOT/formal" > "$EV/verify.out" 2>&1; vrc=$?
 ED="$EV/view_len.cert/Drops.lean"
-if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 2/4 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$EV/certify.out" \
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 3/4 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$EV/certify.out" \
     && grep -q "(.letv 2 (.view 0) " "$EV/view_len.cert/Program.lean" \
     && grep -q "^-- embedded: __nurl_fn.vlen (fn1, graph 0)$" "$ED" \
     && grep -q "R := \[\], k0 := 1 }" "$ED" \
     && grep -q "^-- not embedded: __nurl_fn.llen: variable 4 is bound to a new value no slot of the graph makes$" "$ED" \
-    && grep -q "^-- not embedded: __nurl_fn.tlen: variable 2 is bound to a new value no slot of the graph makes$" "$ED" \
+    && grep -q "^-- embedded: __nurl_fn.tlen (fn3, graph 2)$" "$ED" \
     && grep -q "^-- embedded: _nurl_main (fn4, graph 3)$" "$ED" \
     && ! grep -q "SK.ofStmt does not read" "$ED"; then
-    ok "Phase D: vlen, its view binding read and its in parameter entered past the prelude, is placed; a new value no slot makes is ruled out before the body is read; main is placed (AGORA-1127, AGORA-1130, AGORA-1187)"
+    ok "Phase D: vlen, its view binding read and its in parameter entered past the prelude, is placed; a new value no slot makes is ruled out before the body is read; tlen's raw text, released through __nurl_rawstr_release, and main are placed (AGORA-1127, AGORA-1130, AGORA-1187, AGORA-1206)"
 else bad "Phase D: view binding, stub and slotless new (certify rc $rc, verify rc $vrc)"; grep "embedded" "$ED" "$EV/certify.out"; fi
 # A division's graph branches twice into a block that panics (by zero, and
 # the least value by -1), which the body's straight line never takes: the

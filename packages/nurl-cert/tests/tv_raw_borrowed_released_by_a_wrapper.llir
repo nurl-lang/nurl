@@ -1,0 +1,18 @@
+declare void @nurl_free(i8*)
+define linkonce_odr void @__dropif_rawstr(i1 %c, ptr %p) alwaysinline {
+entry:
+  br i1 %c, label %t, label %x
+t:
+  %v = load i8*, ptr %p
+  call void @nurl_free(i8* %v)
+  br label %x
+x:
+  ret void
+}
+define void @__nurl_fn.brw(i8* %p) {
+entry:
+  %a = alloca i8*
+  store i8* %p, i8** %a
+  call void @__dropif_rawstr(i1 true, ptr %a)
+  ret void
+}

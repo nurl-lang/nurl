@@ -89,6 +89,13 @@ $ `shape.nu`
     // A2 binds such a result as a borrow (`resOwn = false`); nurlc binds it
     // as a view, with no drop flag
     ( HashMap String i ) lend_whole
+    // (--sums, AGORA-1206) llvm fn -> 1 where its result is a raw text the
+    // caller owns (`ret_owned=str`): what nurlc releases through
+    // `__nurl_rawstr_release`. A raw text's slot is given only such a value
+    // (or one moved in from a tracked slot). `ret_unowned=1` beside it - as
+    // on nurl_str_cat3/4, whose `# s` cast the summary reads - does not take
+    // it out: codegen releases by `ret_owned`.
+    ( HashMap String i ) raw_fresh
 }
 
 @ tv_ctx_new → TvCtx {
@@ -115,6 +122,7 @@ $ `shape.nu`
         ( map_new [String i] )
         ( map_new [String i] )
         ( vec_new [String] )
+        ( map_new [String i] )
         ( map_new [String i] )
     }
 }
@@ -336,7 +344,8 @@ $ `shape.nu`
         // `fn`, `ty` or `sum` line is copied and split into columns; a
         // statement is only searched for `call mem_forget`, in place
         : i la ca
-        : i lz cz
+        // (a CRLF line ends at its CR: the last column reads the same)
+        : i lz ? & > cz ca == ( slice_byte ct - cz 1 ) 13 - cz 1 cz
         = ca + cz 1
         : b k_fn ( ll_at ct la `fn\t` )
         : b k_ty ( ll_at ct la `ty\t` )
@@ -403,6 +412,7 @@ $ `shape.nu`
                     : ~ b h_rown F
                     : ~ b h_runown F
                     : ~ b h_rviews F
+                    : ~ b h_rstr F
                     : ~ i ci 3
                     ~ < ci nc {
                         : String kv ( vec_at [String] cols ci )
@@ -417,6 +427,7 @@ $ `shape.nu`
                         ? ( string_starts_with kv `ret_alias=` ) { = h_alias T } {}
                         ? ( string_starts_with kv `retlend=` ) { = h_rlend T } {}
                         ? ( string_starts_with kv `ret_owned=` ) { = h_rown T } {}
+                        ? ( nc_is kv `ret_owned=str` ) { = h_rstr T } {}
                         ? ( nc_is kv `ret_unowned=1` ) { = h_runown T } {}
                         ? & ( string_starts_with kv `rviews=` ) & ! ( nc_is kv `rviews=:` ) ! ( nc_is kv `rviews=` ) { = h_rviews T } {}
                         : ~ String rest ( string_new )
@@ -450,6 +461,12 @@ $ `shape.nu`
                     : i slot_i ( vec_len [i] . ctx sink_arity )
                     ( ll_map_set . ctx sink_of ( string_data lln ) slot_i )
                     ? fresh { ( ll_map_set . ctx ret_fresh ( string_data lln ) 1 ) } {}
+                    // (by the llvm name and by the summary's own: a runtime
+                    // function, `nurl_str_int`, is called by its C symbol)
+                    ? h_rstr {
+                        ( ll_map_set . ctx raw_fresh ( string_data lln ) 1 )
+                        ( ll_map_set . ctx raw_fresh ( string_data ( vec_at [String] cols 1 ) ) 1 )
+                    } {}
                     // (AGORA-1067) a `simd` function's tiers are the function: a
                     // call of one, its dispatcher's, is read with its summary
                     // (`tv_own_defs` refuses a tier whose parameters differ)
@@ -459,6 +476,7 @@ $ `shape.nu`
                         ( string_push_str tn ( tv_tier_suffix ti ) )
                         ( ll_map_set . ctx sink_of ( string_data tn ) slot_i )
                         ? fresh { ( ll_map_set . ctx ret_fresh ( string_data tn ) 1 ) } {}
+                        ? h_rstr { ( ll_map_set . ctx raw_fresh ( string_data tn ) 1 ) } {}
                         = ti + ti 1
                     }
                     ( vec_push [i] . ctx sink_arity ar )
