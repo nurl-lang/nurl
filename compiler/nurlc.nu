@@ -292,7 +292,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_core_match_var 0
 : ~ i g_core_ty_n 0
 : ~ i g_core_ty_seen 0  // …and the table that says which are listed already
-: ~ i g_core_fflags 0  // the function being built: bit 0 its body may use raw memory (bck_unsafe_ctx); bit 3 it may start a panic itself (core_note_panic_point)
+: ~ i g_core_fflags 0  // the function being built: bit 0 its body may use raw memory (bck_unsafe_ctx); bit 3 it may start a panic itself (core_note_panic_point); bit 4 it checks a slice index inline (core_note_slice_check)
 : ~ i g_core_ftmpl 0  // …and the generic it is an instance of, interned (`` none)
 : ~ i g_core_acks 0  // bumped by the hooks of the constructs only a hook can lower (core_expr_exit)
 : ~ i g_core_lit_slot -1  // the operand-stack slot an integer literal was last left at, -1 none: an expression ending at that slot or below forgets it (gen_expr, AGORA-1120)
@@ -806,6 +806,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_sm_dyn 0  // the name `dyn` (interned): boxing a value as a trait object
 : ~ i g_sm_memtake 0  // the name `mem_take` (interned): a binding takes over what it read (g_eng_rawwalk, AGORA-877)
 : ~ i g_sm_memforget 0  // the name `mem_forget` (interned): the core IR names the binding it gives up (AGORA-989)
+: ~ i g_sm_inlchk 0  // the name `nurl_inline_check` (interned): a check codegen writes inline stands here (core_note_panic_point)
 : i TG_SC 32
 : i TG_RB 33  // a payload taken out of a temporary: what it holds of itself, of its new holder
 : i TG_CV 34  // a view a closure's body hands back: what it lends of an argument, a capture
@@ -2871,7 +2872,8 @@ unsafe @ agg_field_count i syms s ot → i {
 // whose elements may run a destructor of the program's own (__vec_drop_fn),
 // declares the runtime's release at its end; no other module's IR changes.
 // (g_use_drop_range: 1 the plain release, 2 the `_dtor` one, 3 both; 4
-// the release of elements moved out first, mem_move_drop.)
+// the release of elements moved out first, mem_move_drop; 8 an owned
+// slice's elements whose drops may run code, nurl_slice_drop_dtor.)
 : ~ i g_use_drop_range 0
 // A slice that owns its elements was journaled with them
 // (nurl_journal_push_slice, agora #509): declared at module end.
@@ -22002,7 +22004,11 @@ unsafe @ eng_byte s w i k → i {
 @ unw_mayp i name → b { ? < name 0 { ^ T } {} ^ ( eng_may_unwind name ) }
 
 // The callee as a finding names it (-1: `the closure`).
-@ unw_fname i name → s { ? < name 0 { ^ `the closure` } {} ^ ( eng_fname name ) }
+@ unw_fname i name → s {
+    ? < name 0 { ^ `the closure` } {}
+    ? == name g_sm_inlchk { ^ `a check at run time (an index, a division)` } {}
+    ^ ( eng_fname name )
+}
 
 @ unw_wv_has i w i x → b {
     ? < w 0 { ^ F } {}
@@ -25932,6 +25938,13 @@ unsafe @ eng_byte s w i k → i {
         : i ops ( wv_new )
         : ~ i j 0
         ~ < j n { ( wv_push ops ( eng_op ( ec + + at 3 j ) ) ) = j + j 1 }
+        ? & == n 0 == name g_sm_inlchk {
+            // A check codegen writes inline (core_note_panic_point): the
+            // frame may unwind here, as at a call that may.
+            ( wv_drop ops )
+            ( eng_unwind_point st name -1 -1 line )
+            ^ g_av_none
+        } {}
         ? & == n 1 == name g_sm_memforget {
             // `( mem_forget x )`: the engine's verdicts stay as they were
             // before the IR named x (AGORA-989); it asks nothing of the
@@ -30658,6 +30671,7 @@ unsafe @ eng_print_types → v {
     = g_sm_dyn ( __core_in `dyn` )
     = g_sm_memtake ( __core_in `mem_take` )
     = g_sm_memforget ( __core_in `mem_forget` )
+    = g_sm_inlchk ( __core_in `nurl_inline_check` )
     ( eng_sq_reset )
     ( __ep_init )
     ( __et_names )
@@ -31113,11 +31127,41 @@ unsafe @ eng_print_types → v {
 
 // The function being built may start a panic itself, with no call the
 // IR names: a check codegen writes inline (a division, a remainder or a
-// shift checked at run time, a float-to-integer conversion, a closure's
-// capture read after it was given away). `fn` flag bit 3: a call of it may
-// unwind its caller (eng_may_unwind).
+// shift checked at run time, a float-to-integer conversion, a slice index
+// past the slice's length, a closure's capture read after it was given
+// away). `fn` flag bit 3: a call of it may unwind its caller
+// (eng_may_unwind). And the walk records the point where it stands as it
+// records a call that may panic, a `unw` row (bck_note_unwind; its callee
+// `` as a closure value's: it may), so an `inout` parameter may not view a
+// value of this frame across it (__bck_unwind_check): the unwind frees
+// that value, and a `recover`ing caller reads the parameter on. Only in a
+// function with an `inout` parameter that can hold a view (g_fn_unw), as
+// for a call.
 @ core_note_panic_point → v {
     ? != 0 g_core_live { = g_core_fflags | g_core_fflags 8 } {}
+    // (…and where the engine decides, the point itself, as a call of
+    // `nurl_inline_check` with no operand: storage the caller holds may not
+    // view this frame's values across it, as across a call that may unwind
+    // (eng_unwind_point). Only the engine reads it: an IR the engine does not
+    // decide on is printed (`--emit-core`), and there the check is the
+    // statement's own operator, which the certificate's translation reads.)
+    ? & == 1 g_core_live != 0 g_eng_decide {
+        // (interned here: the engine's own names are interned when it starts,
+        // after the IR is built)
+        ? == 0 g_sm_inlchk { = g_sm_inlchk ( __core_in `nurl_inline_check` ) } {}
+        ( core_w CO_EVAL ) ( core_w RV_CALL ) ( core_w g_sm_inlchk ) ( core_w 0 )
+    } {}
+    ? != 0 g_fn_unw { ( bck_note_inline_unwind ) } {}
+}
+
+// A slice index codegen checks inline (emit_slice_index_guard): a panic
+// point as core_note_panic_point's, and `fn` flag bit 4 besides, so the
+// certificate's list of panic points names it at the function whatever
+// statement it stands in (a statement may also show a division, whose
+// listing would otherwise cover it, AGORA-1189).
+@ core_note_slice_check → v {
+    ( core_note_panic_point )
+    ? != 0 g_core_live { = g_core_fflags | g_core_fflags 16 } {}
 }
 
 @ core_fn_ret s ret_ty → v {
@@ -32991,6 +33035,58 @@ unsafe @ gen_ident i lex i syms i cg → s {
     ( emit `  unreachable` )
     ( emit ( nurl_str_cat ok `:` ) )
     ( nurl_sym_def syms `__cur_lbl__` ok )
+}
+
+// AGORA-1189: an element of a slice `{ T*, i64 }` read or written at a
+// runtime index (`. s k`, `= . s k x`) is inside its length, or the
+// program panics as `slice_at` does ("the index is 5 but the slice length
+// is 3", naming `at`), before the address is formed. `idx` is a value of
+// type `ity`, widened to i64 by its signedness, so a negative index is
+// past every length. Answers the index as an i64. The continuation becomes
+// the current block for surrounding phi nodes. `tmpfl`: where the slice is
+// a temporary a call made (`. ( mk ) k`), its ownership bit
+// (__mb_slice_tmp_flag), else ``: the failing branch journals its buffer
+// and the panic's unwind releases it, so an index past the end under
+// `recover` leaks no buffer, and the index panic is the first one (released
+// inline, an element's destructor that panicked was, and `recover`
+// reported it — review of github#2697). A store into such a slice journals
+// it before its index (__st_tmp_journal), and passes ``.
+@ emit_slice_index_guard i syms i cg s sty s sv s idx s ity s at s tmpfl → s {
+    : ~ s ix idx
+    : s ill ( nurl_llty ity )
+    ? ! ( seq ill `i64` ) {
+        = ix ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print ix )
+        ( nurl_print ? ( ty_is_unsigned ity ) ` = zext ` ` = sext ` ) ( nurl_print ill )
+        ( nurl_print ` ` ) ( nurl_print idx ) ( nurl_print ` to i64\n` )
+    } {}
+    : s len ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print len ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty sty ) )
+    ( nurl_print ` ` ) ( nurl_print sv ) ( nurl_print `, 1\n` )
+    : s bad ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print bad ) ( nurl_print ` = icmp uge i64 ` ) ( nurl_print ix )
+    ( nurl_print `, ` ) ( nurl_print len ) ( nurl_print `\n` )
+    : s fail ( nurl_cg_lbl cg `slice_index_fail` )
+    : s ok ( nurl_cg_lbl cg `slice_index_ok` )
+    ( core_note_slice_check )
+    ( nurl_print `  br i1 ` ) ( nurl_print bad )
+    ( nurl_print `, label %` ) ( nurl_print fail )
+    ( nurl_print `, label %` ) ( nurl_print ok ) ( nurl_print `\n` )
+    ( emit ( nurl_str_cat fail `:` ) )
+    ? != 0 ( nurl_str_len tmpfl ) {
+        ( __udrop_release_tmp syms sty )
+        ( __slice_buf_journal_if cg tmpfl sty sv )
+    } {}
+    : s what ( emit_deferred_cstr cg `slice length` )
+    : s where ( emit_deferred_cstr cg at )
+    // (an unsigned index is reported as its type reads it: a u64 of
+    // 2^64 - 1 is that number, not -1)
+    ( nurl_print ? ( ty_is_unsigned ity ) `  call void @nurl_panic_index_u(i64 ` `  call void @nurl_panic_index(i64 ` ) ( nurl_print ix ) ( nurl_print `, i64 ` ) ( nurl_print len )
+    ( nurl_print `, i8* ` ) ( nurl_print what ) ( nurl_print `, i8* ` ) ( nurl_print where ) ( nurl_print `)\n` )
+    ( emit `  unreachable` )
+    ( emit ( nurl_str_cat ok `:` ) )
+    ( nurl_sym_def syms `__cur_lbl__` ok )
+    ^ ix
 }
 
 // Scalar and aggregate-field casts share signedness, bool rejection and range
@@ -35611,6 +35707,7 @@ unsafe @ __clo_copied_set s v → v { = g_clo_copied_val ( nurl_str_cat v `` ) }
     ( nurl_print ` ` ) ( nurl_print val ) ( nurl_print `, 1\n` )
     ( nurl_print `  ` ) ( nurl_print cl ) ( nurl_print ` = call i8* @nurl_closure_own_copy(i8* ` )
     ( nurl_print env ) ( nurl_print `)\n` )
+    ( nurl_sym_def g_impl_name_syms `fldcopy##` `true` )
     ( nurl_print `  ` ) ( nurl_print out ) ( nurl_print ` = insertvalue ` ) ( nurl_print ll )
     ( nurl_print ` ` ) ( nurl_print val ) ( nurl_print `, i8* ` ) ( nurl_print cl ) ( nurl_print `, 1\n` )
     ^ out
@@ -35621,9 +35718,10 @@ unsafe @ __clo_copied_set s v → v { = g_clo_copied_val ( nurl_str_cat v `` ) }
 // of closures, whose element type is a closure type argument — is owned
 // by the storage, as a struct field's is (docs/MEMORY.md §7.5): a
 // literal's or a call's env moves in, a binding's or a parameter's is
-// copied (mem_clo_into_store). One read out of storage (`. data - i 1`, a
-// container shifting its own elements) moves as it is, and so does a
-// binding declared a write-back.
+// copied (mem_clo_into_store). One read out of storage moves as it is
+// only where it is a move within that storage (`. data - i 1`, a container
+// shifting its own elements); a read of another slot is copied. A binding
+// declared a write-back moves as it is too.
 @ mem_elem_store_val i syms i cg s st s val i first_tt → s {
     ? & ( __is_closure_ty st ) | | == first_tt TT_BACKSLASH == first_tt TT_LPAREN ( is_ident_tok first_tt ) {
         // A binding declared a write-back (mem_put_back) goes into the slot
@@ -35632,6 +35730,19 @@ unsafe @ __clo_copied_set s v → v { = g_clo_copied_val ( nurl_str_cat v `` ) }
         // elements changing places). Copied, the slot got a clone of its
         // environment and the one it came with was nobody's (agora #706).
         ? & ( is_ident_tok first_tt ) != 0 ( nurl_sym_len2 syms ( nurl_sym_get syms `__last_ident_name__` ) `__putback` ) { ^ ( nurl_str_cat val `` ) } {}
+        ^ ( mem_clo_into_store syms cg st val first_tt )
+    } {}
+    // Any other closure value stored into storage that owns it — a read
+    // out of a slot (`= . cs 0 . cs k`), a block's value (`{ . cs k }`), a
+    // `?`'s — is copied unless it is a move within the storage
+    // (gen_field_rhs's write-back, `__last_store_wb__`: a raw buffer
+    // shifting its own elements): mem_clo_into_store keeps a literal's or
+    // a call's fresh env and copies a view of one another place owns.
+    // Decided by the first token, a read out of a slot under any other
+    // spelling went in uncopied, and two slots owned one env — the release
+    // of the element the store replaced freed the env just stored (k = 0),
+    // the slice's end freed a shared one twice (review of github#2697).
+    ? & ( __is_closure_ty st ) ! ( seq ( nurl_sym_get syms `__last_store_wb__` ) `1` ) {
         ^ ( mem_clo_into_store syms cg st val first_tt )
     } {}
     ^ ( nurl_str_cat val `` )
@@ -55286,12 +55397,50 @@ unsafe @ __slice_len_comma s t → b {
     ^ ( nurl_str_cat val `` )
 }
 
-// Before an element store into a slice that owns its elements: drop the
-// element the store replaces (slot `gep`).
-@ mem_emit_slice_slot_drop i cg s elem s gep → v {
-    ? ! ( __slice_owns_elems ( nurl_llty elem ) ) { ^ v } {}
-    ( nurl_print `  call void @` ) ( nurl_print ( __slice_drop_request ( nurl_llty elem ) ) ) ( nurl_print `(i8* ` ) ( nurl_print gep )
-    ( nurl_print `, i64 1)` ) ( emit_dbg_eol )
+// An element store into a slice that owns its elements replaces the
+// element in slot `gep`: read here, before the store (the register holding
+// it, `` where the slice owns no elements)…
+@ mem_slice_slot_old i cg s elem s gep → s {
+    : s ell ( nurl_llty elem )
+    // (A slice of closures owns their envs, nurl_closure_slice_drop: the
+    // one a store replaces is released too. Overwritten, it was nobody's —
+    // a leak older than the release below, review of github#2697.)
+    ? ! | ( __is_closure_ty elem ) ( __slice_owns_elems ell ) { ^ ( nurl_str_cat `` `` ) } {}
+    : s ov ( nurl_cg_reg cg )
+    ( nurl_print ( __wide_load_ir ov ell gep ) )
+    ^ ov
+}
+
+// …and dropped after it, by value. (Dropped in the slot before the store,
+// the element was still named by the slice's journal registration: a panic
+// in its destructor drained the slice and ran that destructor again, and
+// the new element was owned by nothing. Released as a slice of one, slot
+// 0's release ended the whole slice's registration, and a later panic
+// leaked the other elements. Review of github#2697.)
+@ mem_slice_slot_drop_old i syms i cg s elem s ov → v {
+    ? == 0 ( nurl_str_len ov ) { ^ v } {}
+    // (A write-back replaces nothing: the value stored is the one the slot
+    // held — `( mem_put_back cb ) = . cs k cb`, a raw buffer's move within
+    // itself. Released, the env the slot still holds was freed; review of
+    // github#2697.)
+    ? ( seq ( nurl_sym_get syms `__last_store_wb__` ) `1` ) { ^ v } {}
+    : s ell ( nurl_llty elem )
+    ? ( __is_closure_ty elem ) {
+        // (The env's release runs its captures' destructors, which may be
+        // the program's and may panic. A closure's type names none of them,
+        // so no `__dtor_unw_of` row marks it: the point is marked as an
+        // inline check's is — for the walk that decides alone too, where
+        // nothing else marked it (review of github#2697).)
+        ? & & & != 0 g_fn_unw != 0 g_borrowck == 0 g_bck_rec_off != 0 g_user_drop_seen { ( bck_note_inline_unwind ) } {}
+        : s env ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print env ) ( nurl_print ` = extractvalue ` ) ( nurl_print ell ) ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `, 1\n` )
+        ( nurl_print `  call void @nurl_closure_drop(i8* ` ) ( nurl_print env ) ( nurl_print `)` ) ( emit_dbg_eol )
+        ^ v
+    } {}
+    ( __handle_drop_ensure ell )
+    ( __dropifv_request ell )
+    ( nurl_print `  call void @__dropifv_` ) ( nurl_print ( __drop_mangle ell ) ) ( nurl_print `(i1 true, ` )
+    ( nurl_print ell ) ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `)` ) ( emit_dbg_eol )
 }
 
 // `@__slice_drop__<m>(i8* data, i64 len)`, which drops each element of type
@@ -55320,10 +55469,15 @@ unsafe @ __slice_len_comma s t → b {
     ^ ( nurl_str_cat `__elem_drop__` m )
 }
 
+// (Each emitted once: a slice drop emitted later in the module-end walk
+// asks for more, g_elemdrop_n.)
+: ~ i g_elemdrop_n 0
+
 @ emit_pending_elem_drops i syms → v {
-    : ~ s rest ( nurl_sym_get g_impl_name_syms `__pending_elemdrops__` )
+    : ~ s rest ( str_skip_words ( nurl_sym_get g_impl_name_syms `__pending_elemdrops__` ) g_elemdrop_n )
     ~ != 0 ( nurl_str_len rest ) {
         : s elem ( __unpark_ty ( str_first_word rest ) ) = rest ( str_skip_word rest )
+        = g_elemdrop_n + g_elemdrop_n 1
         : s ll ( nurl_llty elem )
         // The element's own drop first: its definition must not land inside
         // this one.
@@ -55441,12 +55595,27 @@ unsafe @ __slice_len_comma s t → b {
         ( gen_drop_for_type elem syms )
         : ~ i ctr 0
         ( nurl_print `define linkonce_odr void @__slice_drop__` ) ( nurl_print ( __drop_mangle elem ) )
-        ( nurl_print `(i8* %p, i64 %n) {\nentry:\n  %b = bitcast i8* %p to ` ) ( nurl_print ll )
-        ( nurl_print `*\n  br label %h\nh:\n  %i = phi i64 [ 0, %entry ], [ %i2, %l ]\n  %c = icmp slt i64 %i, %n\n  br i1 %c, label %l, label %x\nl:\n  %ep = getelementptr ` )
-        ( nurl_print ll ) ( nurl_print `, ` ) ( nurl_print ll ) ( nurl_print `* %b, i64 %i\n  %ev = load ` )
-        ( nurl_print ll ) ( nurl_print `, ` ) ( nurl_print ll ) ( nurl_print `* %ep\n` )
-        ( emit_drop_value elem `%ev` ctr syms )
-        ( nurl_print `  %i2 = add i64 %i, 1\n  br label %h\nx:\n  ret void\n}\n` )
+        // An element whose drop may run code of the program's own, which
+        // may panic: the runtime's release, which passes each element
+        // before its drop runs and goes on with the rest after a panic,
+        // and leaves the buffer's journal registration naming the block
+        // alone (nurl_slice_drop_dtor). The plain loop left the
+        // registration naming every element: a panic in the second one's
+        // destructor drained it and dropped the first again (review of
+        // github#2697).
+        ? ( __drop_runs_code elem ) {
+            = g_use_drop_range | g_use_drop_range 8
+            ( nurl_print `(i8* %p, i64 %n) {\nentry:\n  %sz = getelementptr ` ) ( nurl_print ll )
+            ( nurl_print `, ptr null, i32 1\n  %szi = ptrtoint ptr %sz to i64\n  call void @nurl_slice_drop_dtor(ptr %p, i64 %n, ptr @` )
+            ( nurl_print ( __elem_drop_request elem ) ) ( nurl_print `, i64 %szi)\n  ret void\n}\n` )
+        } {
+            ( nurl_print `(i8* %p, i64 %n) {\nentry:\n  %b = bitcast i8* %p to ` ) ( nurl_print ll )
+            ( nurl_print `*\n  br label %h\nh:\n  %i = phi i64 [ 0, %entry ], [ %i2, %l ]\n  %c = icmp slt i64 %i, %n\n  br i1 %c, label %l, label %x\nl:\n  %ep = getelementptr ` )
+            ( nurl_print ll ) ( nurl_print `, ` ) ( nurl_print ll ) ( nurl_print `* %b, i64 %i\n  %ev = load ` )
+            ( nurl_print ll ) ( nurl_print `, ` ) ( nurl_print ll ) ( nurl_print `* %ep\n` )
+            ( emit_drop_value elem `%ev` ctr syms )
+            ( nurl_print `  %i2 = add i64 %i, 1\n  br label %h\nx:\n  ret void\n}\n` )
+        }
     }
 }
 
@@ -62374,16 +62543,38 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 // while the literal's later fields are evaluated: its slot, with its type's
 // thunk, or a closure's env (`j|slot`, ended by mem_drop_arg_temps); "" for
 // a value that owns nothing the journal can release.
-@ __agg_field_journal i cg s fty s fval → s {
+@ __agg_field_journal i cg s fty s fval s cond → s {
     ? ( __is_closure_llty fty ) {
-        : s env ( nurl_cg_reg cg )
-        ( nurl_print `  ` ) ( nurl_print env ) ( nurl_print ` = extractvalue ` ) ( nurl_print fty ) ( nurl_print ` ` ) ( nurl_print fval ) ( nurl_print `, 1\n` )
-        ^ ( mem_journal_push_cloenv cg env )
+        : s env0 ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print env0 ) ( nurl_print ` = extractvalue ` ) ( nurl_print fty ) ( nurl_print ` ` ) ( nurl_print fval ) ( nurl_print `, 1\n` )
+        ^ ( mem_journal_push_cloenv cg ( __jcond_ptr cg cond env0 ) )
+    } {}
+    // (A slice the literal made, `[i | 9]`, by its buffer, as a slice
+    // binding is (mem_journal_push_slice_buf): `p|buffer`, ended by
+    // forgetting it - AGORA-1189, review of github#2697.)
+    ? ( __owned_slice_ty fty ) {
+        : i tylen ( nurl_str_len fty )
+        : s dp ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print dp ) ( nurl_print ` = extractvalue ` ) ( nurl_print fty ) ( nurl_print ` ` ) ( nurl_print fval ) ( nurl_print `, 0\n` )
+        : s raw ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print raw ) ( nurl_print ` = bitcast ` ) ( nurl_print ( nurl_str_slice fty 2 - tylen 9 ) ) ( nurl_print ` ` ) ( nurl_print dp ) ( nurl_print ` to i8*\n` )
+        : s rawc ( __jcond_ptr cg cond raw )
+        ( mem_journal_push_slice_buf cg fty fval rawc )
+        ^ ( nurl_str_cat `p|` rawc )
     } {}
     ? ! | ( __is_handle_ty fty ) ( __type_needs_drop fty g_root_syms ) { ^ ( nurl_str_cat `` `` ) } {}
     : s fnv ( __jthunk_of fty )
     ? == 0 ( nurl_str_len fnv ) { ^ ( nurl_str_cat `` `` ) } {}
-    ^ ( mem_journal_push_temp_fn cg fty fval `true` fnv )
+    ^ ( mem_journal_push_temp_fn cg fty fval cond fnv )
+}
+
+// `p` where `cond` holds, null where it does not: a pointer journaled on
+// the runs a value is the journal's to release (`true`: always).
+@ __jcond_ptr i cg s cond s p → s {
+    ? ( seq cond `true` ) { ^ ( nurl_str_cat p `` ) } {}
+    : s r ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print r ) ( nurl_print ` = select i1 ` ) ( nurl_print cond ) ( nurl_print `, i8* ` ) ( nurl_print p ) ( nurl_print `, i8* null\n` )
+    ^ r
 }
 
 // The fields a literal made and has not journaled yet (`fty\tfval\n`
@@ -62398,17 +62589,51 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         : s e ( nurl_str_slice rest 0 nl )
         = rest ( nurl_str_slice rest + nl 1 - - ( nurl_str_len rest ) nl 1 )
         : i t ( nurl_str_find e `\t` )
-        : s w ( __agg_field_journal cg ( nurl_str_slice e 0 t ) ( nurl_str_slice e + t 1 - - ( nurl_str_len e ) t 1 ) )
+        : s fv0 ( nurl_str_slice e + t 1 - - ( nurl_str_len e ) t 1 )
+        // (`fval\tcond` where the field is the literal's on some runs only.)
+        : i t2 ( nurl_str_find fv0 `\t` )
+        : s fv ? < t2 0 ( nurl_str_cat fv0 `` ) ( nurl_str_slice fv0 0 t2 )
+        : s fc ? < t2 0 ( nurl_str_cat `true` `` ) ( nurl_str_slice fv0 + t2 1 - - ( nurl_str_len fv0 ) t2 1 )
+        : s w ( __agg_field_journal cg ( nurl_str_slice e 0 t ) fv fc )
         ? != 0 ( nurl_str_len w ) { = out ? == 0 ( nurl_str_len out ) w ( nurl_str_cat3 out ` ` w ) } {}
     }
     ^ out
 }
 
-// A field expression that cannot panic, from its first token: a name, a
-// number, a truth value, a field read of a name (`. h f`).
-@ __agg_field_quiet i lex i tt → b {
-    ? | | ( is_ident_tok tt ) == tt TT_INT == tt TT_BOOL { ^ T } {}
-    ^ & == tt TT_DOT ( is_ident_tok ( nurl_lex_peek_type lex ) )
+// A field expression that cannot panic, from its first tokens: a name, a
+// number, a truth value, a field read of a name (`. h f`, `. h 0`). Not a
+// slice's element at an index binding (`. xs k`): it is checked against
+// the slice's length and panics past it (AGORA-1189); its `ptr` and
+// `length` are reads. Not an index written as an expression (`. p ( g )`).
+// Not a name, nor a field read, whose value's drop may run code of the
+// program's own (__drop_runs_code): a borrowed one is copied in, and the
+// copy of a handle runs the handle's own `_clone`, code of the program or
+// a package that may panic (the clone graph runs no other code, and
+// running out of memory aborts) — review of github#2697.
+@ __agg_field_quiet i lex i syms i tt → b {
+    ? ( is_ident_tok tt ) { ^ ! ( __drop_runs_code ( nurl_llty ( nurl_sym_get syms ( nurl_lex_val lex ) ) ) ) } {}
+    ? | == tt TT_INT == tt TT_BOOL { ^ T } {}
+    ? | != tt TT_DOT ! ( is_ident_tok ( nurl_lex_peek_type lex ) ) { ^ F } {}
+    : i t2 ( nurl_lex_peek2_type lex )
+    : s bty0 ( nurl_llty ( nurl_sym_get syms ( nurl_lex_peek_val lex ) ) )
+    // (A pointer to a slice is read through as the slice is.)
+    : s bty ? != 0 ( nurl_str_ends bty0 `*` ) ( nurl_str_slice bty0 0 - ( nurl_str_len bty0 ) 1 ) bty0
+    ? ( mem_is_slice_ty bty ) {
+        ? == t2 TT_INT { ^ T } {}
+        ? ! ( is_ident_tok t2 ) { ^ F } {}
+        : s f ( nurl_lex_peek2_val lex )
+        ^ | ( seq f `ptr` ) ( seq f `length` )
+    } {}
+    // (A field is copied in where it owns something, and its copy may run
+    // code as a name's may: quiet only where its type's drop runs none —
+    // the field's own type where its name says which, the whole value's
+    // otherwise. Through a pointer too.)
+    : s sty bty
+    ? == t2 TT_INT { ^ ! ( __drop_runs_code sty ) } {}
+    ? ! ( is_ident_tok t2 ) { ^ F } {}
+    : s ft ( __ty_field_lty sty ( nurl_lex_peek2_val lex ) )
+    ? == 0 ( nurl_str_len ft ) { ^ ! ( __drop_runs_code sty ) } {}
+    ^ ! ( __drop_runs_code ft )
 }
 
 // …newest first: the journal pops the registration that ends inline
@@ -62423,7 +62648,9 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     }
     ~ != 0 ( nurl_str_len rev ) {
         : s w ( str_first_word rev ) = rev ( str_skip_word rev )
-        ( nurl_print `  call void @nurl_journal_forget_slot(ptr ` ) ( nurl_print ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 ) ) ( nurl_print `)\n` )
+        ? != 0 ( nurl_str_starts w `p|` ) {
+            ( nurl_print `  call void @nurl_journal_forget(i8* ` ) ( nurl_print ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 ) ) ( nurl_print `)\n` )
+        } { ( nurl_print `  call void @nurl_journal_forget_slot(ptr ` ) ( nurl_print ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 ) ) ( nurl_print `)\n` ) }
     }
 }
 
@@ -68045,6 +68272,12 @@ unsafe @ bck_stash_rc_value i line s callee i argidx s at → v {
     ? | | | == 0 g_fn_unw == 0 g_borrowck != 0 g_bck_rec_off == 0 g_user_drop_seen { ^ v } {}
     : s fns ( __udrop_fns ( nurl_llty vt ) )
     ? != 0 ( nurl_str_len fns ) { ( __udrop_unw_rows fns ) } {}
+}
+
+// The `unw` row of a check codegen writes inline that may panic
+// (core_note_panic_point), on the line of the statement being compiled.
+@ bck_note_inline_unwind → v {
+    ( bck_note_unwind ? != 0 g_bck_stmt_line g_bck_stmt_line g_stmt_line_done `` )
 }
 
 // The `unw` rows of a release that runs the destructors `fns` (agora #942).
@@ -74677,9 +74910,9 @@ unsafe @ bck_ret_drop_check s st i line → v {
 // The words of __bck_unwind_check's report (kept apart from the walk's
 // own functions, agora #942).
 @ __bck_unwind_msg s pn s sn → s {
-    : s m1 ( nurl_str_cat4 ( nurl_str_cat3 `'` pn `' is an 'inout' parameter, and it holds a view of '` ) sn ? g_bck_unw_dtor `', a value of this function, across the release of a value whose type's 'drop' may panic. ` `', a value of this function, across a call that may panic. ` `` )
+    : s m1 ( nurl_str_cat4 ( nurl_str_cat3 `'` pn `' is an 'inout' parameter, and it holds a view of '` ) sn ? g_bck_unw_dtor `', a value of this function, across the release of a value whose type's 'drop' may panic. ` `', a value of this function, across a call, or a check at run time (an index, a division), that may panic. ` `` )
     : s m2 ( nurl_str_cat4 `The unwind frees '` sn ( nurl_str_cat3 `' and hands '` pn `' back to its caller, which a 'recover' lets go on reading it: freed memory. Point '` ) pn )
-    ^ ( nurl_str_cat3 m1 m2 ? g_bck_unw_dtor `' back at what the caller passed before that value is released, or have it hold a copy that owns its data (string_from, slice_to_vec).` `' back at what the caller passed before the call, or have it hold a copy that owns its data (string_from, slice_to_vec).` )
+    ^ ( nurl_str_cat3 m1 m2 ? g_bck_unw_dtor `' back at what the caller passed before that value is released, or have it hold a copy that owns its data (string_from, slice_to_vec).` `' back at what the caller passed before it, or have it hold a copy that owns its data (string_from, slice_to_vec).` )
 }
 
 @ __bck_unwind_check s st i line → v {
@@ -86093,6 +86326,10 @@ unsafe @ borrowck_fn_end i lex i syms s fname → v {
 // Counted with gen_expr's levels (see the nesting limit above it).
 @ gen_stmt i lex i syms i cg → s {
     ? == g_cg_blk_depth g_rp_d0 { = g_rp_nstmt + g_rp_nstmt 1 = g_rp_rd 0 } {}
+    // (Why an earlier expression had no value is that expression's: a
+    // statement starts with none, so a later valueless one is not
+    // explained by it.)
+    ? != 0 ( nurl_str_len g_void_reason ) { ( __void_reason_clear ) } {}
     ( __nest_enter lex )
     : i __bsl g_bck_stmt_line
     = g_bck_stmt_line ( nurl_lex_line lex )
@@ -89670,6 +89907,10 @@ unsafe @ gen_assign i lex i syms i cg → s {
     // view row, copied no borrowed argument, and moved nothing.
     : b __fs_nested != 0 ( nurl_sym_len syms `__field_store_nested__` )
     : b indirect & ! __fs_nested != 0 ( nurl_sym_len syms `__field_store_indirect__` )
+    // (…through a raw pointer: read here with the rest, before the value is
+    // made — a store inside it, `= . data 1 . data { = . nums 0 42 k }`,
+    // sets the flag again for its own target.)
+    : b __fs_rawptr & indirect != 0 ( nurl_sym_len syms `__field_store_rawptr__` )
     // A named field of a struct reached through a pointer: memory the
     // program manages by hand. A value stored there moves out of its
     // binding, but a borrowed one is stored as is (g_fn_stores).
@@ -89718,8 +89959,15 @@ unsafe @ gen_assign i lex i syms i cg → s {
         ? != 0 ( nurl_str_len __wbp ) { = __fs_wb ( seq ( nurl_sym_get2 syms __wbp `__sborrow` ) `elem` ) } {}
     } {}
     // …and one element moved to another slot of a buffer (`= . data i
-    // . data - i 1`, vec_insert's shift): a move within the buffer.
-    ? & & indirect == __fs_tt TT_DOT == 0 ( nurl_str_len ( nurl_sym_get syms `__last_field_read__` ) )
+    // . data - i 1`, vec_insert's shift): a move within the buffer — one
+    // reached through a raw pointer, whose memory the program manages. A
+    // slice that owns its elements is no such buffer: the slot read keeps
+    // its element, so the value stored is a borrowed one, copied as any is.
+    // Taken for a move, two slots owned one value: the release of the
+    // element a store replaces freed what it had just stored (`= . s 0
+    // . s k`, k = 0), and the slice's end freed a shared one twice (review
+    // of github#2697).
+    ? & & __fs_rawptr == __fs_tt TT_DOT == 0 ( nurl_str_len ( nurl_sym_get syms `__last_field_read__` ) )
     { = __fs_wb T } {}
     ? __fs_putback { = __fs_wb T } {}
     // (gen_field_store: a write-back replaces nothing — the slot holds it.)
@@ -90466,6 +90714,65 @@ unsafe @ __replaces_note_io i syms s name s field → v {
     ^ F
 }
 
+// A slice a call made that a store writes into, `= . ( mk ) k v`, while
+// its index and its value are evaluated: journaled by its buffer, on the
+// runs it is the caller's (`fl`), so a panic in either releases it under a
+// `recover` (AGORA-1189, review of github#2697). Its release after the
+// store frees the buffer, and that ends the registration (nurl_free); a
+// failed index check leaves it to the panic's unwind.
+@ __st_tmp_journal i syms i cg s fl s pt s pv → v {
+    ? == 0 ( nurl_str_len fl ) { ^ v } {}
+    : s done ( __slice_buf_journal_if cg fl pt pv )
+    // (the block the index and value go on in: a short-circuit `&` or
+    // `|` there names it as its phi's predecessor)
+    ( nurl_sym_def syms `__cur_lbl__` done )
+}
+
+// Slice value `pv` (type `pt`)'s buffer journaled where `fl` holds (an
+// i1, or `true`): the label the code goes on at.
+@ __slice_buf_journal_if i cg s fl s pt s pv → s {
+    : s done ( nurl_cg_lbl cg `st_tmp_jdone` )
+    ? ! ( seq fl `true` ) {
+        : s push ( nurl_cg_lbl cg `st_tmp_jpush` )
+        ( nurl_print `  br i1 ` ) ( nurl_print fl ) ( nurl_print `, label %` ) ( nurl_print push ) ( nurl_print `, label %` ) ( nurl_print done ) ( nurl_print `\n` )
+        ( emit ( nurl_str_cat push `:` ) )
+    } {}
+    : i tylen ( nurl_str_len pt )
+    : s dp ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print dp ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty pt ) ) ( nurl_print ` ` ) ( nurl_print pv ) ( nurl_print `, 0\n` )
+    : s raw ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print raw ) ( nurl_print ` = bitcast ` ) ( nurl_print ( nurl_llty ( nurl_str_slice pt 2 - tylen 9 ) ) ) ( nurl_print ` ` ) ( nurl_print dp ) ( nurl_print ` to i8*\n` )
+    ( mem_journal_push_slice_buf cg pt pv raw )
+    ( nurl_print `  br label %` ) ( nurl_print done ) ( nurl_print `\n` )
+    ( emit ( nurl_str_cat done `:` ) )
+    ^ done
+}
+
+// The value of a store into a slice a call made, `= . ( mk ) k v`: the
+// value the element now holds, lent (__assign_result_lent), while the
+// slice lives. Where the slice is the caller's (`fl`), it is released
+// right after the store, and an element that owns memory goes with it: a
+// block ending in the store, `{ = . ( mk ) k ( string_from … ) }`, handed
+// back the String it had just freed (AGORA-1189, review of github#2697).
+// Such a store has no value: a reader of one is refused by its type. A
+// number, or a view of memory the slice does not own, is a copy, and
+// stays the store's value.
+@ __st_tmp_value i syms s fl s elem_ty s rhs0 s rhsc → s {
+    // (A closure element's value is the one the slot holds, `rhsc`: the
+    // store copied a view of an env another slot owns into it, and the env
+    // it was read from may be the one the store released — `= . cs 0
+    // . cs k`, k = 0, a block's or a `?`'s arm consuming its value cloned
+    // a freed env; review of github#2697. Any other element's value is
+    // the right-hand side's, which the store already owns as made.)
+    : s rhs ? ( __is_closure_ty elem_ty ) ( nurl_str_cat rhsc `` ) ( nurl_str_cat rhs0 `` )
+    ? ( __is_closure_ty elem_ty ) { ( nurl_set_last_type elem_ty ) } {}
+    ? == 0 ( nurl_str_len fl ) { ^ ( nurl_str_cat rhs `` ) } {}
+    ? ! | | ( __is_handle_ty elem_ty ) ( __is_closure_ty elem_ty ) ( __type_needs_drop elem_ty syms ) { ^ ( nurl_str_cat rhs `` ) } {}
+    ( nurl_set_last_type `void` )
+    = g_void_reason `this store writes into a slice a call made, which is released as the store ends, and the element it wrote goes with it: keep the slice in a binding first (': [T s ( mk )', then '= . s k v'), and read the element from there`
+    ^ ( nurl_str_cat `` `` )
+}
+
 inline @ gen_field_store i lex i syms i cg → s {
     ? != 1 g_core_live { ^ ( __gen_field_store_body lex syms cg ) } {}
     : i h0 g_core_os_n
@@ -90475,6 +90782,18 @@ inline @ gen_field_store i lex i syms i cg → s {
     ( core_field_store h0 g_core_mb_elem )
     = g_core_mb_elem e0
     ^ r
+}
+
+// The flags a field store's destination set (__gen_field_store_body), put
+// back before its value is made: an index made in between may hold a store
+// of its own, which set them for its target. Read stale, a slice store's
+// value read out of a slot was taken for a raw buffer's move within itself,
+// or a raw buffer's move for a copy (review of github#2697).
+@ __fs_flags_put i syms s ind s raw s nst s man → v {
+    ( nurl_sym_def syms `__field_store_indirect__` ind )
+    ( nurl_sym_def syms `__field_store_rawptr__` raw )
+    ( nurl_sym_def syms `__field_store_nested__` nst )
+    ( nurl_sym_def syms `__field_store_manual__` man )
 }
 
 @ __gen_field_store_body i lex i syms i cg → s {
@@ -90544,11 +90863,20 @@ inline @ gen_field_store i lex i syms i cg → s {
     // g_place_want. The store below GEPs from the binding's `__ptr`.)
     = g_place_got ``
     ? & ! nested != 0 ( nurl_str_len obj_name ) { = g_place_want ( __place_field_ok syms obj_name ( nurl_lex_peek_val lex ) ) } {}
+    : i __st_tt ( nurl_lex_type lex )
     : s pv ? nested ( gen_nested_lvalue_addr lex syms cg )
     ( gen_expr lex syms cg )  // pointer/aggregate value
     = g_place_want 0
     = g_place_got ``
     : s pt ( nurl_get_last_type )  // LLVM type, e.g. "%Node*", "i64*", "{ T*, i64 }", or "%Pair"
+    // (AGORA-1189: a slice a call made, `= . ( mk ) k v`, is a temporary
+    // of this statement's: whether it is the caller's, read now, before
+    // the index — a call there would answer instead — so the store
+    // releases it after writing, and the index check before panicking,
+    // as a read of it does (__mb_slice_tmp_flag). Left to no one, the
+    // slice leaked on every run.)
+    : s __st_fl ? & ! nested == __st_tt TT_LPAREN ( __mb_slice_tmp_flag syms cg __st_tt `` T pt ) ``
+    ( __st_tmp_journal syms cg __st_fl pt pv )
     ? == 1 g_core_live { ( core_store_elem syms pt lex ) } {}
     // A write through a pointer into a parameter's storage changes that
     // parameter (the mutation summary; raw provenance).
@@ -90569,6 +90897,10 @@ inline @ gen_field_store i lex i syms i cg → s {
     } {}
     ( nurl_sym_def syms `__field_store_indirect__`
     ? | ( is_ptr_ty pt ) ( mem_is_slice_ty pt ) `1` `` )
+    // (…and whether through a raw pointer: memory a program manages by
+    // hand, where an element read out of one slot and stored into another
+    // is a move within it — gen_field_rhs's write-back.)
+    ( nurl_sym_def syms `__field_store_rawptr__` ? ( is_ptr_ty pt ) `1` `` )
     // (A nested path, `= . . h w v x`, walks h's own storage by address:
     // the store is into h, whatever the pointer it went through — agora
     // #348. gen_field_rhs keeps the view it stores in h, as for `= . h v x`.)
@@ -90577,6 +90909,14 @@ inline @ gen_field_store i lex i syms i cg → s {
     ( nurl_sym_def syms `__field_store_manual__`
     ? & __fs_named != 0 ( nurl_sym_len syms ( nurl_str_cat4 ( nurl_str_slice pt 1 - ( nurl_str_len pt ) 2 ) `__` ( nurl_lex_val lex ) `__idx` ) )
     `1` `` )
+    // (The four, kept: the index is made after them and before the value,
+    // and a store inside the index (`= . xs { = . p 0 42 k } . xs j`) sets
+    // them for its own target — __fs_flags_put puts them back before the
+    // value is made; review of github#2697.)
+    : s __fsf_ind ( nurl_str_cat ( nurl_sym_get syms `__field_store_indirect__` ) `` )
+    : s __fsf_raw ( nurl_str_cat ( nurl_sym_get syms `__field_store_rawptr__` ) `` )
+    : s __fsf_nst ( nurl_str_cat ( nurl_sym_get syms `__field_store_nested__` ) `` )
+    : s __fsf_man ( nurl_str_cat ( nurl_sym_get syms `__field_store_manual__` ) `` )
 
     // Slice aggregate "{ T*, i64 }": extract data ptr, then GEP + store.
     // Must NOT match a pointer-to-aggregate "{ … }*" (e.g. an option-
@@ -90587,6 +90927,8 @@ inline @ gen_field_store i lex i syms i cg → s {
     { : i ptlen ( nurl_str_len pt )
         : s ptr_ty ( nurl_str_slice pt 2 - - ptlen 7 2 )
         : s elem_ty ( nurl_str_slice ptr_ty 0 - ( nurl_str_len ptr_ty ) 1 )
+        // (AGORA-1189: where the index is written, for its bounds check)
+        : s __si_at ( nurl_str_cat4 ( nurl_lex_filename lex ) `:` ( nurl_str_int ( nurl_lex_line lex ) ) ( nurl_str_cat `:` ( nurl_str_int ( nurl_lex_col lex ) ) ) )
         : s data_ptr ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print data_ptr )
         ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty pt ) )
@@ -90594,11 +90936,18 @@ inline @ gen_field_store i lex i syms i cg → s {
         ? == ( nurl_lex_type lex ) TT_INT
         { : i idx ( nurl_lex_inum lex )
             ( nurl_lex_advance lex )
+            // (AGORA-1189) inside the slice's length, or a panic. Checked
+            // before the value is made: an owned value (a fresh String, a
+            // closure's environment copy) made first would leak if the
+            // check panics and a recover catches it. The slice, and so
+            // its length, is already read, so the value cannot move it.
+            : s idx64 ( emit_slice_index_guard syms cg pt pv ( nurl_str_int idx ) `i64` __si_at `` )
             : i __es_tt ( nurl_lex_type lex )
             : s __es_v ( nurl_str_cat ( nurl_lex_val lex ) `` )
             : i __es_l ( nurl_lex_line lex )
             : i __es_c ( nurl_lex_col lex )
             ( __clo_tmp_set `` )
+            ( __fs_flags_put syms __fsf_ind __fsf_raw __fsf_nst __fsf_man )
             : s rhs ( gen_field_rhs lex syms cg )
             // Same store-time contract as the named-field path:
             // reject never-valid mixes, width-coerce the rest.
@@ -90617,15 +90966,17 @@ inline @ gen_field_store i lex i syms i cg → s {
             ( nurl_print ` = getelementptr ` ) ( nurl_print ( nurl_llty elem_ty ) )
             ( nurl_print `, ` ) ( nurl_print ( nurl_llty ptr_ty ) )
             ( nurl_print ` ` ) ( nurl_print data_ptr )
-            ( nurl_print `, i32 ` ) ( nurl_print ( nurl_str_int idx ) ) ( nurl_print `\n` )
-            ( mem_emit_slice_slot_drop cg elem_ty gep )
+            ( nurl_print `, i64 ` ) ( nurl_print idx64 ) ( nurl_print `\n` )
+            : s __st_old ( mem_slice_slot_old cg elem_ty gep )
             ( mem_ff_putback syms cg gep elem_ty )
             ( nurl_print `  store ` ) ( nurl_print ( nurl_llty elem_ty ) )
             ( nurl_print ` ` ) ( nurl_print rhsc )
             ( nurl_print `, ` ) ( nurl_print ( nurl_llty elem_ty ) )
             ( nurl_print `* ` ) ( nurl_print gep ) ( emit_dbg_line_eol bck_line )
             ( mem_ff_putback_done syms cg )
-            ^ rhs
+            ( mem_slice_slot_drop_old syms cg elem_ty __st_old )
+            ( __mb_slice_tmp_drop syms cg __st_fl pt pv )
+            ^ ( __st_tmp_value syms __st_fl elem_ty rhs rhsc )
         }
         { : s idx_val ( gen_expr lex syms cg )
             // `nurl_get_last_type` yields a NURL type name, so the GEP's
@@ -90638,11 +90989,18 @@ inline @ gen_field_store i lex i syms i cg → s {
             // an unsigned index but not write at one.
             : s idx_type ( nurl_get_last_type )
             ( die_if_not_index lex idx_type `element` )
+            // (AGORA-1189) inside the slice's length, or a panic. Checked
+            // before the value is made: an owned value (a fresh String, a
+            // closure's environment copy) made first would leak if the
+            // check panics and a recover catches it. The slice, and so
+            // its length, is already read, so the value cannot move it.
+            : s idx64 ( emit_slice_index_guard syms cg pt pv idx_val idx_type __si_at `` )
             : i __es_tt ( nurl_lex_type lex )
             : s __es_v ( nurl_str_cat ( nurl_lex_val lex ) `` )
             : i __es_l ( nurl_lex_line lex )
             : i __es_c ( nurl_lex_col lex )
             ( __clo_tmp_set `` )
+            ( __fs_flags_put syms __fsf_ind __fsf_raw __fsf_nst __fsf_man )
             : s rhs ( gen_field_rhs lex syms cg )
             // Same store-time contract as the named-field path:
             // reject never-valid mixes, width-coerce the rest.
@@ -90661,15 +91019,17 @@ inline @ gen_field_store i lex i syms i cg → s {
             ( nurl_print ` = getelementptr ` ) ( nurl_print ( nurl_llty elem_ty ) )
             ( nurl_print `, ` ) ( nurl_print ( nurl_llty ptr_ty ) )
             ( nurl_print ` ` ) ( nurl_print data_ptr )
-            ( nurl_print `, ` ) ( nurl_print ( nurl_llty idx_type ) ) ( nurl_print ` ` ) ( nurl_print idx_val ) ( nurl_print `\n` )
-            ( mem_emit_slice_slot_drop cg elem_ty gep )
+            ( nurl_print `, i64 ` ) ( nurl_print idx64 ) ( nurl_print `\n` )
+            : s __st_old ( mem_slice_slot_old cg elem_ty gep )
             ( mem_ff_putback syms cg gep elem_ty )
             ( nurl_print `  store ` ) ( nurl_print ( nurl_llty elem_ty ) )
             ( nurl_print ` ` ) ( nurl_print rhsc )
             ( nurl_print `, ` ) ( nurl_print ( nurl_llty elem_ty ) )
             ( nurl_print `* ` ) ( nurl_print gep ) ( emit_dbg_line_eol bck_line )
             ( mem_ff_putback_done syms cg )
-            ^ rhs
+            ( mem_slice_slot_drop_old syms cg elem_ty __st_old )
+            ( __mb_slice_tmp_drop syms cg __st_fl pt pv )
+            ^ ( __st_tmp_value syms __st_fl elem_ty rhs rhsc )
         }
     }
     // Not a slice: check if this is numeric indexing or field name
@@ -90683,6 +91043,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             // Generate RHS
             : i __es_tt ( nurl_lex_type lex )
             ( __clo_tmp_set `` )
+            ( __fs_flags_put syms __fsf_ind __fsf_raw __fsf_nst __fsf_man )
             : s rhs ( gen_field_rhs lex syms cg )
             // Same store-time contract as the named-field path:
             // reject never-valid mixes, width-coerce the rest.
@@ -90761,6 +91122,7 @@ inline @ gen_field_store i lex i syms i cg → s {
                         ( die_if_not_index lex idx_type `element` )
                         : i __es_tt ( nurl_lex_type lex )
                         ( __clo_tmp_set `` )
+                        ( __fs_flags_put syms __fsf_ind __fsf_raw __fsf_nst __fsf_man )
                         : s rhs ( gen_field_rhs lex syms cg )
                         // Same store-time contract as the named-field path:
                         // reject never-valid mixes, width-coerce the rest.
@@ -90808,6 +91170,7 @@ inline @ gen_field_store i lex i syms i cg → s {
                             ( nurl_sym_def syms `__last_field_fld__` ? ! nested ( nurl_str_cat fname `` ) ? == 0 ( nurl_str_len __fs_nn ) `` ( nurl_str_cat3 __fs_nn `.` fname ) )
                             : i __fs_px0 g_agg_fpfx_st
                             = g_agg_fpfx_st 1
+                            ( __fs_flags_put syms __fsf_ind __fsf_raw __fsf_nst __fsf_man )
                             : s rhs ( gen_field_rhs lex syms cg )
                             : b __fs_cenv != 0 ( nurl_sym_len syms `__last_closure_env__` )
                             = g_agg_fpfx_st __fs_px0
@@ -90917,6 +91280,7 @@ inline @ gen_field_store i lex i syms i cg → s {
                                 ( die_if_not_index lex idx_type `element` )
                                 : i __es_tt ( nurl_lex_type lex )
                                 ( __clo_tmp_set `` )
+                                ( __fs_flags_put syms __fsf_ind __fsf_raw __fsf_nst __fsf_man )
                                 : s rhs ( gen_field_rhs lex syms cg )
                                 // Same store-time contract as the named-field path:
                                 // reject never-valid mixes, width-coerce the rest.
@@ -90955,6 +91319,7 @@ inline @ gen_field_store i lex i syms i cg → s {
                     ( die_if_not_index lex idx_type `element` )
                     : i __es_tt ( nurl_lex_type lex )
                     ( __clo_tmp_set `` )
+                    ( __fs_flags_put syms __fsf_ind __fsf_raw __fsf_nst __fsf_man )
                     : s rhs ( gen_field_rhs lex syms cg )
                     // Same store-time contract as the named-field path:
                     // reject never-valid mixes, width-coerce the rest.
@@ -91036,6 +91401,7 @@ inline @ gen_field_store i lex i syms i cg → s {
                 ( nurl_sym_def syms `__last_field_fld__` fname )
                 : i __fs_px0 g_agg_fpfx_st
                 = g_agg_fpfx_st 1
+                ( __fs_flags_put syms __fsf_ind __fsf_raw __fsf_nst __fsf_man )
                 : s rhs ( gen_field_rhs lex syms cg )
                 : b __fs_cenv != 0 ( nurl_sym_len syms `__last_closure_env__` )
                 = g_agg_fpfx_st __fs_px0
@@ -92359,9 +92725,14 @@ unsafe @ gen_cast i lex i syms i cg → s {
 
 // The slice temporary `ov` (type `ot`) a read took what it needs from goes
 // now, where `fl` says it is the caller's. A read of a number out of it left
-// it to no one: `( n . ( mk ) 1 )` leaked the slice (agora #925).
-unsafe @ __mb_slice_tmp_drop i cg s fl s ot s ov → v {
+// it to no one: `( n . ( mk ) 1 )` leaked the slice (agora #925). The
+// release is one the borrow walk sees: the `% Drop` its elements run is a
+// call of that drop (__udrop_release_tmp), as a struct temporary's is — an
+// element read, a store, and a failed index check alike (review of
+// github#2697).
+unsafe @ __mb_slice_tmp_drop i syms i cg s fl s ot s ov → v {
     ? == 0 ( nurl_str_len fl ) { ^ v } {}
+    ( __udrop_release_tmp syms ot )
     ( __handle_drop_ensure ot )
     ( __dropifv_request ot )
     ( nurl_print `  call void @__dropifv_` ) ( nurl_print ( __drop_mangle ot ) ) ( nurl_print `(i1 ` ) ( nurl_print fl )
@@ -92682,7 +93053,7 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                 ( nurl_print ` ` ) ( nurl_print ov )
                 ( nurl_print `, ` ) ( nurl_print ( nurl_str_int idx ) ) ( nurl_print `\n` )
                 // (A slice temporary's length read: the slice goes now.)
-                ? & __mb_tobj ! ( is_ptr_ty ft ) { ( __mb_slice_tmp_drop cg ( __mb_slice_tmp_flag syms cg __mb_tt __mb_inner_tfo __mb_tobj ot ) ot ov ) } {}
+                ? & __mb_tobj ! ( is_ptr_ty ft ) { ( __mb_slice_tmp_drop syms cg ( __mb_slice_tmp_flag syms cg __mb_tt __mb_inner_tfo __mb_tobj ot ) ot ov ) } {}
                 ( nurl_set_last_type ft )
                 ^ res
             }
@@ -92695,6 +93066,10 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
             }
             ? ( is_ident_tok ( nurl_lex_type lex ) )
             { : s fname ( nurl_lex_val lex )
+                // (AGORA-1189: where a slice's index is written, for its
+                // bounds check; the text is built only for a slice)
+                : i __si_l ( nurl_lex_line lex )
+                : i __si_c ( nurl_lex_col lex )
                 ( nurl_lex_advance lex )
                 // Lint: a slice variable-index access `. slice i` loads the
                 // index binding directly below (not via gen_ident), so mark
@@ -92721,7 +93096,7 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                             ( nurl_print `  ` ) ( nurl_print res )
                             ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty ot ) )
                             ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `, 1\n` )
-                            ? __mb_tobj { ( __mb_slice_tmp_drop cg ( __mb_slice_tmp_flag syms cg __mb_tt __mb_inner_tfo __mb_tobj ot ) ot ov ) } {}
+                            ? __mb_tobj { ( __mb_slice_tmp_drop syms cg ( __mb_slice_tmp_flag syms cg __mb_tt __mb_inner_tfo __mb_tobj ot ) ot ov ) } {}
                             ( nurl_set_last_type `i64` )
                             ^ res
                         }
@@ -92748,6 +93123,13 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                             ? != 0 ( nurl_str_len idx_glb )
                             ( load_global syms cg idx_lt fname idx_glb )
                             ( nurl_str_cat `%` fname )
+                            // (AGORA-1189) inside the slice's length, or a panic
+                            : s __si_at ( nurl_str_cat4 ( nurl_lex_filename lex ) `:` ( nurl_str_int __si_l ) ( nurl_str_cat `:` ( nurl_str_int __si_c ) ) )
+                            // (a slice temporary's ownership bit, read once: the
+                            // guard's failing branch and the read below release
+                            // it by the same answer)
+                            : s __msf ? __mb_tobj ( __mb_slice_tmp_flag syms cg __mb_tt __mb_inner_tfo __mb_tobj ot ) ``
+                            : s idx64 ( emit_slice_index_guard syms cg ot ov idx_val idx_lt __si_at __msf )
                             // Extract data pointer from slice aggregate
                             : s data_ptr ( nurl_cg_reg cg )
                             ( nurl_print `  ` ) ( nurl_print data_ptr )
@@ -92760,7 +93142,7 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                             ( nurl_print ` = getelementptr ` ) ( nurl_print ( nurl_llty elem_ty ) )
                             ( nurl_print `, ` ) ( nurl_print ( nurl_llty ptr_ty ) )
                             ( nurl_print ` ` ) ( nurl_print data_ptr )
-                            ( nurl_print `, ` ) ( nurl_print ( nurl_llty idx_lt ) ) ( nurl_print ` ` ) ( nurl_print idx_val ) ( nurl_print `\n` )
+                            ( nurl_print `, i64 ` ) ( nurl_print idx64 ) ( nurl_print `\n` )
                             ( nurl_print `  ` ) ( nurl_print res )
                             ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty elem_ty ) )
                             ( nurl_print `, ` ) ( nurl_print ( nurl_llty elem_ty ) )
@@ -92773,11 +93155,10 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                             // Anything else stays a view of a slice nothing
                             // releases, as before. Agora #925.)
                             ? __mb_tobj {
-                                : s __msf ( __mb_slice_tmp_flag syms cg __mb_tt __mb_inner_tfo __mb_tobj ot )
-                                ? & != 0 ( nurl_str_len __msf ) ! | | ( is_ptr_ty elem_ty ) ( __type_needs_drop elem_ty syms ) ( __is_closure_ty elem_ty ) { ( __mb_slice_tmp_drop cg __msf ot ov ) } {
+                                ? & != 0 ( nurl_str_len __msf ) ! | | ( is_ptr_ty elem_ty ) ( __type_needs_drop elem_ty syms ) ( __is_closure_ty elem_ty ) { ( __mb_slice_tmp_drop syms cg __msf ot ov ) } {
                                     ? & & != 0 ( nurl_str_len __msf ) ( __is_handle_ty elem_ty ) ( __clone_supported elem_ty syms ) {
                                         : s __mse ( mem_emit_cloneif cg elem_ty res __msf )
-                                        ( __mb_slice_tmp_drop cg __msf ot ov )
+                                        ( __mb_slice_tmp_drop syms cg __msf ot ov )
                                         ( nurl_sym_def syms `__last_tmp_field_own__` __msf )
                                         ( nurl_sym_def syms `__last_tmp_field_rk__` ? == __mb_tt TT_LPAREN ( mem_call_retown_const syms ) __mb_inner_rk )
                                         ( nurl_set_last_type elem_ty )
@@ -93266,7 +93647,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // The fields made so far are journaled before an expression that
         // may panic (Agora #642 item 3).
         ? != 0 ( nurl_str_len __fj_pend ) {
-            ? ! ( __agg_field_quiet lex fld_first_tt ) {
+            ? ! ( __agg_field_quiet lex syms fld_first_tt ) {
                 = __fj_words ( __agg_field_journal_flush cg __fj_pend __fj_words )
                 = __fj_pend ``
             } {}
@@ -93533,6 +93914,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             } {}
         } {}
         : ~ s fval ( gen_expr lex syms cg )
+        ( nurl_sym_def g_impl_name_syms `fldcopy##` `` )
         // (An owned slice binding moved into a literal that leaves — returned,
         // or nested in one — hands its buffer to the field: its slot is left
         // empty once the field has read it, so the scope's release frees
@@ -95107,9 +95489,20 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // it to nobody (Agora #642 item 3). Where a field follows, it waits
         // in __fj_pend for a field that may panic, and is journaled from
         // there until the `}`.
-        ? & & & != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RBRACE ! ( seq actual_fval `zeroinitializer` ) | | == fld_first_tt TT_LPAREN == fld_first_tt TT_AT == fld_first_tt TT_BACKSLASH {
+        // (…and a field read, `. ( mks ) 0` or `. h s`, which the literal
+        // holds a copy of, or took over, by now: its own, unless it is
+        // kept lent as it is (`__lm_l`). Left out, a String cloned out of a
+        // call's slice leaked when a later field's index check panicked —
+        // AGORA-1189, review of github#2697.)
+        // (…and a binding's value the literal copied, on the runs it copied
+        // it (`fldcopy##`, mem_emit_clone_on): left out, `@ P { s . xs k }` with `s` a
+        // borrowed String leaked the copy when the index check panicked. One
+        // moved in stays its binding's until the `}`, and is not journaled
+        // twice. Review of github#2697.)
+        : s __fj_c ? ( is_ident_tok fld_first_tt ) ( nurl_sym_get g_impl_name_syms `fldcopy##` ) ( nurl_str_cat `true` `` )
+        ? & & & != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RBRACE ! ( seq actual_fval `zeroinitializer` ) | | | | | == fld_first_tt TT_LPAREN == fld_first_tt TT_AT == fld_first_tt TT_BACKSLASH == fld_first_tt TT_DOT == fld_first_tt TT_LBRACK & ( is_ident_tok fld_first_tt ) != 0 ( nurl_str_len __fj_c ) {
             ? ! ( seq __lm_l `1` ) {
-                = __fj_pend ( nurl_str_cat4 __fj_pend actual_fty `\t` ( nurl_str_cat actual_fval `\n` ) )
+                = __fj_pend ( nurl_str_cat4 __fj_pend actual_fty `\t` ( nurl_str_cat4 actual_fval `\t` __fj_c `\n` ) )
             } {}
         } {}
         = idx + idx 1
@@ -95338,7 +95731,21 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // Collect value registers (space-separated) and count
     : ~ s vals ``
     : ~ i count 0
+    // The elements made so far, as a struct literal's fields are
+    // (__agg_field_journal_flush): the literal is in no journal entry until
+    // its buffer holds them, so an element that panics after them left them
+    // to nobody under a `recover` (AGORA-1189, review of github#2697). They
+    // wait in `__se_pend` for an element that may panic, are journaled from
+    // there, and their registrations end once the buffer takes them.
+    : ~ s __se_pend ``
+    : ~ s __se_words ``
     ~ != ( nurl_lex_type lex ) TT_RBRACK {
+        ? != 0 ( nurl_str_len __se_pend ) {
+            ? ! ( __agg_field_quiet lex syms ( nurl_lex_type lex ) ) {
+                = __se_words ( __agg_field_journal_flush cg __se_pend __se_words )
+                = __se_pend ``
+            } {}
+        } {}
         // First token of the element — the enum branch below may only
         // trust a bare VARIANT spelling (`Red`), never ident residue.
         : i __setok ( nurl_lex_type lex )
@@ -95408,7 +95815,18 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         // that no rule saw (the binding handed on or freed, the slice read
         // on); a fresh one was owned by nothing and leaked.
         ? & & ! __se_bare ! ( __is_closure_ty vt ) ( __slice_owns_elems ( nurl_llty elem_ty ) ) {
-            : s __sll ? ( is_ident_tok __setok ) ( nurl_str_cat `1` `` ) ( mem_lent_cond syms cg vt ( __val_eff_tt __setok ) __sev0 )
+            : ~ s __sll ? ( is_ident_tok __setok ) ( nurl_str_cat `1` `` ) ( mem_lent_cond syms cg vt ( __val_eff_tt __setok ) __sev0 )
+            // (…but an element taken out of a call's result is a value of
+            // its own by the read's bit, h266, as a struct literal's field
+            // is: copied again, the read's copy leaked, `[String | . ( mk )
+            // k ]`.)
+            ? & == __setok TT_DOT != 0 ( nurl_sym_len syms `__last_tmp_field_own__` ) {
+                : s __tfo ( nurl_sym_get syms `__last_tmp_field_own__` )
+                ? ( seq __tfo `true` ) { = __sll `` } {
+                    = __sll ( nurl_cg_reg cg )
+                    ( nurl_print `  ` ) ( nurl_print __sll ) ( nurl_print ` = xor i1 ` ) ( nurl_print __tfo ) ( nurl_print `, 1\n` )
+                }
+            } {}
             ? != 0 ( nurl_str_len __sll ) {
                 ? ! ( __clone_supported vt syms ) {
                     ( die_pos lex __sel __sec ( nurl_str_cat3
@@ -95469,6 +95887,13 @@ inline @ gen_slice_literal i lex i syms i cg → s {
             { = v ( __emit_iwiden cg v vt __sew ) }
             {}
         } {}
+        // (Every element of a slice that owns its elements is the
+        // literal's by now: made here, moved in or copied in above.)
+        ? & & != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RBRACK | ( __is_closure_ty vt ) ( __slice_owns_elems ( nurl_llty elem_ty ) ) {
+            ? ! | __se_bare ( seq v `zeroinitializer` ) {
+                = __se_pend ( nurl_str_cat4 __se_pend ( nurl_llty elem_ty ) `\t` ( nurl_str_cat v `\n` ) )
+            } {}
+        } {}
         = vals ? == 0 count v ( nurl_str_cat vals ( nurl_str_cat ` ` v ) )
         = count + count 1
     }
@@ -95511,6 +95936,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         ( nurl_print ( nurl_llty elem_ty ) ) ( nurl_print `* ` ) ( nurl_print gep ) ( nurl_print `\n` )
         = idx + idx 1
     }
+    // (The buffer holds the elements: their registrations end.)
+    ( __agg_field_journal_end __se_words )
     // Build { elem_ty*, i64 } slice struct
     : s slice_ty ( nurl_str_cat `{ ` ( nurl_str_cat elem_ty `*, i64 }` ) )
     : s r0 ( nurl_cg_reg cg )
@@ -112912,6 +113339,13 @@ unsafe @ __hmemo_close s key i mark b r → v {
     ? | != 0 ( nurl_str_starts ty `%Vec__` ) != 0 ( nurl_str_starts ty `%Box__` ) {
         ^ ( __drop_runs_code ( __vec_elem_llvm ty ) )
     } {}
+    // An owned slice (a struct's field, an option's payload) runs what its
+    // elements' drops run. (Answered "no", a struct whose only such part was
+    // a `[Bomb` field was released from a slice of it by the plain loop,
+    // with the buffer's registration naming every struct: a panic in the
+    // second one's inner destructor drained it and dropped the first
+    // again, review of github#2697.)
+    ? ( __owned_slice_ty ty ) { ^ ( __drop_runs_code ( __owned_slice_elem ty ) ) } {}
     // An option's payload, a result's error (as __holds_user_drop reads
     // them), and a closure either holds.
     ? != 0 ( nurl_str_starts ty `{ i1, ` ) {
@@ -114253,6 +114687,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
             ( emit_rawdrop_thunk rid rty syms )
         }
         ? > ( count_words ( nurl_sym_get g_impl_name_syms `__pending_slicedrops__` ) ) g_slicedrop_n { ( emit_pending_slice_drops syms ) = more T } {}
+        ? > ( count_words ( nurl_sym_get g_impl_name_syms `__pending_elemdrops__` ) ) g_elemdrop_n { ( emit_pending_elem_drops syms ) = more T } {}
         : ~ s grest ( str_skip_words ( nurl_sym_get g_impl_name_syms `__pending_glue__` ) n_glue )
         ~ != 0 ( nurl_str_len grest ) {
             : s gty ( str_first_word grest ) = grest ( str_skip_word grest )
@@ -114324,6 +114759,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
     ? != 0 g_use_slot_take { ( nurl_print `declare void @nurl_vec_slot_take_if(i1, i8*, i64, i64, i64, i64, ptr)\n` ) } {}
     ? != 0 & g_use_drop_range 1 { ( nurl_print `declare void @nurl_vec_drop_range(i8*, i64, i64, ptr, i64)\n` ) } {}
     ? != 0 & g_use_drop_range 2 { ( nurl_print `declare void @nurl_vec_drop_range_dtor(i8*, i64, i64, ptr, i64)\n` ) } {}
+    ? != 0 & g_use_drop_range 8 { ( nurl_print `declare void @nurl_slice_drop_dtor(ptr, i64, ptr, i64)\n` ) } {}
     ? != 0 g_use_jslice { ( nurl_print `declare void @nurl_journal_push_slice(i8*, ptr, i64)\n` ) } {}
     ? != 0 & g_use_drop_range 4 { ( nurl_print `declare void @nurl_vec_move_drop_dtor(ptr, i64, ptr, i64, ptr, i64, ptr, i64)\n` ) } {}
     ? != 0 g_use_vec_drop_dtor { ( nurl_print `declare void @nurl_vec_drop_dtor(i8*, ptr, i64)\n` ) } {}
@@ -121356,8 +121792,17 @@ unsafe @ __jpb_note i cg s up → v {
                 ( __nc_copy_die ( nurl_sym_get g_root_syms `__fn_self_name__` ) ty )
             } {} } {} }
     : s cond ( mem_lent_reg cg cond0 )
-    // An option / result: copy the side its tag says is there.
-    ? != 0 ( nurl_str_starts ty `{ i1, ` ) { ^ ( mem_emit_cloneif_wrap cg ty val cond ) } {}
+    // (The condition the copy was made on, `fldcopy##`: a struct literal's
+    // field named by a binding is the literal's own where it was copied,
+    // and journaled on those runs — __fj_pend, review of github#2697.)
+    ( nurl_sym_def g_impl_name_syms `fldcopy##` cond )
+    // An option / result: copy the side its tag says is there. (Its sides'
+    // copies record their own conditions: the wrap's is the one made.)
+    ? != 0 ( nurl_str_starts ty `{ i1, ` ) {
+        : s wr ( mem_emit_cloneif_wrap cg ty val cond )
+        ( nurl_sym_def g_impl_name_syms `fldcopy##` cond )
+        ^ wr
+    } {}
     : s m ( __drop_mangle ty )
     ( __clone_request ty )
     : s ll ( nurl_llty ty )
@@ -125911,6 +126356,9 @@ unsafe @ __ir_calls_level s ir i set → i {
     ( __emit_rt_decl syms `declare void @nurl_signal_install_shutdown(i64) "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare void @nurl_signal_trigger_shutdown()` )
     ( __emit_rt_decl syms `declare void @nurl_panic(i8* nocapture) noreturn` )
+    // (AGORA-1189: a slice element's bounds check, emit_slice_index_guard)
+    ( __emit_rt_decl syms `declare void @nurl_panic_index(i64, i64, i8* nocapture, i8* nocapture) noreturn` )
+    ( __emit_rt_decl syms `declare void @nurl_panic_index_u(i64, i64, i8* nocapture, i8* nocapture) noreturn` )
     ( __emit_rt_decl syms `declare i64  @nurl_recover(i8*, i8*) "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare i8*  @nurl_panic_last_msg()` )
     ( emit `` )
@@ -131695,7 +132143,9 @@ unsafe @ __fold_byte i p → i {
     // (`nurl_panic_index`: an index past the end; `nurl_sendck_end`: a
     // thread crossing that leaves an owner behind; `nurl_cpu_*_missing`: a
     // tier the CPU lacks.)
-    ? | | ( seq nm `nurl_panic` ) ( seq nm `nurl_panic_index` ) ( seq nm `nurl_sendck_end` ) { ^ T } {}
+    ? | | | ( seq nm `nurl_panic` ) ( seq nm `nurl_panic_index` ) ( seq nm `nurl_panic_index_u` ) ( seq nm `nurl_sendck_end` ) { ^ T } {}
+    // (a check codegen writes inline, core_note_panic_point)
+    ? ( seq nm `nurl_inline_check` ) { ^ T } {}
     ? & != 0 ( nurl_str_starts nm `nurl_cpu_` ) != 0 ( nurl_str_ends nm `_missing` ) { ^ T } {}
     // An RwLocked taken by a thread that already holds it for writing.
     ? != 0 ( nurl_str_starts nm `nurl_rwlock_` ) { ^ | ( seq nm `nurl_rwlock_rdlock` ) ( seq nm `nurl_rwlock_wrlock` ) } {}
@@ -131707,10 +132157,18 @@ unsafe @ __fold_byte i p → i {
     ^ | != 0 ( nurl_str_starts nm `nurl_call_code` ) != 0 ( nurl_str_starts nm `nurl_cpu_launch` )
 }
 
+// A drop / clone walk of the runtime's that calls the thunk it is handed:
+// a Vec's, and an owned slice's release (nurl_slice_drop_dtor, which runs
+// the element's drop: not followed, a slice of `[Bomb` was taken for one
+// whose release cannot panic, review of github#2697).
+@ __mp_walk_name s nm → b {
+    ^ | | != 0 ( nurl_str_starts nm `nurl_vec_drop` ) != 0 ( nurl_str_starts nm `nurl_vec_clone` ) ( seq nm `nurl_slice_drop_dtor` )
+}
+
 // A runtime / external function that can start a panic on this thread.
 unsafe @ __mp_runtime_panics s nm i p i le → b {
     // Drop / clone walks that call a thunk; with no thunk they cannot.
-    ? | != 0 ( nurl_str_starts nm `nurl_vec_drop` ) != 0 ( nurl_str_starts nm `nurl_vec_clone` ) {
+    ? ( __mp_walk_name nm ) {
         ^ < ( nurl_memmem_range # s + g_dce_mod p - le p `, ptr null,` 11 ) 0
     } {}
     ? ( rt_starts_panic nm ) { ^ T } {}
@@ -131767,7 +132225,7 @@ unsafe @ __mp_fn_clo_kind i fi → i {
         : s nm ? < c 0 ( nurl_str_cat rest `` ) ( nurl_str_slice rest 0 c )
         = rest ? < c 0 `` ( nurl_str_slice rest + c 1 - - ( nurl_str_len rest ) c 1 )
         ? != 0 ( nurl_str_len nm ) {
-            : b thunked | | != 0 ( nurl_str_starts nm `nurl_vec_drop` ) != 0 ( nurl_str_starts nm `nurl_vec_clone` ) != 0 ( __mp_clo_family nm )
+            : b thunked | ( __mp_walk_name nm ) != 0 ( __mp_clo_family nm )
             : s v ? thunked `?` ? ( __mp_runtime_panics nm 0 0 ) `T` `F`
             ( nurl_println ( nurl_str_cat3 nm ` ` v ) )
         } {}
@@ -131795,7 +132253,7 @@ unsafe @ __mp_callee i cp i le → i {
             = . mp p # u 0
             : i ent ( nurl_sym_int g_dce_map # s + g_dce_mod ts )
             ? >= ent 0 { = . mp p sv ^ ent } {}
-            : b vwalk | != 0 ( nurl_str_starts # s + g_dce_mod ts `nurl_vec_drop` ) != 0 ( nurl_str_starts # s + g_dce_mod ts `nurl_vec_clone` )
+            : b vwalk ( __mp_walk_name # s + g_dce_mod ts )
             = . mp p sv
             // A drop / clone walk runs the thunk it is handed: that thunk is
             // the callee (a module function), no thunk none.
@@ -136141,6 +136599,7 @@ unsafe @ main → i {
     ( nurl_sym_def g_fn_noreturn `nurl_exit` `1` )
     ( nurl_sym_def g_fn_noreturn `nurl_panic` `1` )
     ( nurl_sym_def g_fn_noreturn `nurl_panic_index` `1` )
+    ( nurl_sym_def g_fn_noreturn `nurl_panic_index_u` `1` )
     = g_loop_break_used ( nurl_sym_new )
     = g_type_count 0
     = g_func_count 0

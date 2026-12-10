@@ -2756,6 +2756,11 @@ $ `tv_core.nu`
         ? == . pd status 1 {
             : s fv ( string_data . pd a )
             : s sl ( string_data . pd b )
+            // (a raw text release's flag is a constant: the null facts that
+            // make a release no operation are read for `true` only)
+            ? & >= ( nurl_str_find ls `@__nurl_rawstr_release(` ) 0 ! | | | != 0 ( nurl_str_eq fv `true` ) != 0 ( nurl_str_eq fv `1` ) != 0 ( nurl_str_eq fv `false` ) != 0 ( nurl_str_eq fv `0` ) {
+                ^ ( __tv_res_unsup fname `a raw text release whose flag is not a constant` )
+            } {}
             ? | != 0 ( nurl_str_eq fv `true` ) != 0 ( nurl_str_eq fv `1` ) {
                 ? ! ( ll_map_has . pinfo local sl ) {
                     ^ ( __tv_res_unsup fname `a release of a slot that is not one of the function's allocas` )
@@ -3543,7 +3548,8 @@ $ `tv_core.nu`
             // 0a'. a copy of owned raw text taken before the text has its
             // identity (its first store or hand-over): the copy would not
             // carry it, so a hand-over of the copy would go unseen - refused
-            ? & & ( __tv_defines_reg ls ) < ( nurl_str_find ls ` = load ` ) 0 < ( nurl_str_find ls ` = call ` ) 0 {
+            // (an `icmp` reads the pointer and yields an `i1`: no copy)
+            ? & & & ( __tv_defines_reg ls ) < ( nurl_str_find ls ` = load ` ) 0 < ( nurl_str_find ls ` = call ` ) 0 < ( nurl_str_find ls ` = icmp ` ) 0 {
                 : ( Vec String ) cw ( string_split ( string_from ls ) ` ` )
                 : String cdef ( ll_first_word ls )
                 : ~ i cwi 1

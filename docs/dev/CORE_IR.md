@@ -93,8 +93,13 @@ version 2
   call); bit 2 it calls a foreign function; bit 3 it may start a panic
   with no call the IR names - a check codegen writes inline (a division,
   a remainder or a shift checked at run time, a float-to-integer
-  conversion, a closure capture's taken check; `core_note_panic_point`). `template` is the generic an
-  instance was made from.
+  conversion, a closure capture's taken check; `core_note_panic_point`);
+  bit 4 it checks a slice index inline, a read or a store past the end
+  (`core_note_slice_check`, which sets bit 3 as well). Where the engine
+  decides, the check also stands in the body as `eval call
+  nurl_inline_check` with no operand, a point where the frame may unwind
+  (`eng_unwind_point`); an IR that is printed has no such statement.
+  `template` is the generic an instance was made from.
 - `v` kind: 0 parameter, 1 binding, 2 temporary, 3 capture. Flags: 1
   mutable, 2 `inout`, 4 `sink`, 8 a capture taken by pointer (a `: ~`
   binding the closure assigns, MEMORY.md §2.3). `depth` counts the scopes
@@ -229,8 +234,9 @@ function being built above 2²⁰: a closure body tells its maker's bindings
 (`core_closure_begin` / `core_closure_end`), and the enclosing function's
 builder is set aside while it is.
 
-With `--emit-core` off (`g_core_live` 0) every hook is one test of a
-global.
+A default compile builds the core IR, because the ownership engine reads
+it (AGORA-877). Where none is built (`g_core_on` 0, as under
+`--walk-decides` or `--walk-rows-off`), every hook is one test of a global.
 
 ## 4. Completeness is checked, not assumed
 
@@ -340,10 +346,9 @@ PYTHONUTF8=1 python tools/ncore/engcmp.py --list files.txt         its reading o
 shapes run clean, a use after a move is found on its line, and the
 compiler's own source runs clean.
 
-**What it is not yet.** The authority (the walk's refusals still stand
-and the engine's are only printed); a source of diagnostics (its messages
-are the reference's, without the walk's advice); the decider of drops
-(stage S3). `--engine-trace` names each function on stderr as it is
+**What it is not yet.** The decider of drops (stage S3). It decides
+what a default compile accepts and its diagnostics are the compiler's
+(AGORA-877, AGORA-1118); the walk records rows only for raw code there (`g_walk_raw_only`), though a few of its checks still run on safe code before the engine does and may refuse it first (`bck_check_owned_fields_alias`, a copy of a struct with owned raw-string or slice fields). Other modes differ: under `--walk-decides` or `--walk-rows-off` given alone (no flag that turns the engine on) the engine is off and the walk decides, and under `--engine-decides` alone the engine decides beside the walk, which still owns (`g_walk_owns`) and may refuse a program before the engine's verdict. `--engine-trace` names each function on stderr as it is
 read, and prints the summaries it made.
 
 ## 8. Values (`--emit-core=values`, AGORA-1021)
@@ -506,7 +511,7 @@ as 0): the frame keeps, for each variable, whether it has one.
 ### 8.6 Cost
 
 The flag is off in an ordinary compile, and none of its paths run there
-(the builder is idle unless `--emit-core` is given). Measured on the
+(the values form is built only under `--emit-core=values`). Measured on the
 finished change against the base it was made on, both built from source
 on one machine, on the same input (`nurlc compiler/nurlc_lastgood.nu`):
 

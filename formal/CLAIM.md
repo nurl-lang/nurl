@@ -1281,9 +1281,9 @@ the LLVM / C11 memory model rather than redefining it.
   into a fresh slot or out to a `sink` is what one fixed sequence of the
   path's operations releases (`tie_dropSlot`, `tie_exit_scopes`,
   `tie_panic_accepted`, `tie_sink_jop` for a hand-on whose flag is then
-  cleared, `tie_frame_end_no_leak`). They are **not composed** with an
-  accepted graph (AGORA-1072): no theorem has both `FrameRel` and
-  `D.checkCFG` in its statement, `FrameRel` is established for the empty
+  cleared, `tie_frame_end_no_leak`). On their own they are not composed
+  with an accepted graph (AGORA-1072; `D/EmbSim.lean` below composes
+  them): `FrameRel` is established for the empty
   frame and two hand-built witnesses only, and it does not hold after the
   extractor's register copies (which copy a slot's value and flag).
   `D/TieReg.lean` (AGORA-1079, step 1) relates the frame with its
@@ -1307,12 +1307,26 @@ the LLVM / C11 memory model rather than redefining it.
   no orphan), and that past a scope's end the released slot is dead
   (`FrameRelD`): every tie chains on past it (`tie_dead_lift`) and the
   release leaves it dead in the state it returns (`tie_dead_drop`). It
-  composes nothing either. So what
-  is proven is, separately: an accepted graph has no failing run in D's own
-  event model; and canonical A2 steps correspond to canonical operation
-  lists from a related state. That an accepted graph's runs are A2's frame
-  semantics for that function's body is the extractor's to get right, and
-  trusted; the simulation that would prove it is to be done, not left so.
+  composes nothing either. `D/EmbSim.lean` (AGORA-1100) composes them for
+  a function a certificate's `drops_embedded` records:
+  `D.Tie.FnEmb.Holds.sim` takes the record with the graphs' check
+  (`D.checkCFGs`) and the maps' (`D.Lowers`), and gives, for every run of
+  the function's body that ends normally (`.ok m' .skip`) from a store
+  related (`FrameRelR`, `JReg`, `OwnAgree`) to an ideal start that agrees
+  with the arrival's state (`Ag E.J [] a0 st0`), a path of the extracted
+  graph from the entry (a path prefix, `D.PathPre`, not said to reach a
+  return) whose operations, read through the map, run to a state `b'`.
+  The end store is related to `b'` with the registers off and some set
+  `Dd` of slots wiped (`regsOff E.R (wipeSt Dd b')`; the theorem says only
+  that no slot of `Dd` is a register), so a dead slot on the emitted side
+  may keep its flag. It goes one way: each such run has a
+  matching path, not each path a run. A run that panics is not covered by
+  it. Its hypotheses are the program's typing (`ProgOK`), an invariant of
+  the run (`D/EmbRun.lean` gives A2's own), and the store a call enters
+  with. So, for such a function and under those hypotheses, an accepted
+  graph has a path for each normally ending run of its body under A2's
+  frame semantics. For a function with
+  no record, that is still the extractor's to get right, and trusted.
   What is also not proven: that `D.FnCFG` is the LLVM's. nurl-cert's extractor
   (`packages/nurl-cert/src/llvm_ir.nu`, `tv.nu`) builds it and is trusted
   (`llvm-path-extractor`); it fails closed, so a function it cannot read
@@ -3220,9 +3234,10 @@ Even when every phase is done, these remain trusted rather than proven
   (`D.checkCFGs_sound`), and that no finite run of it takes a failing step (`D.checkCFGs_prefix_sound`);
   `D/Tie.lean` relates single frame operations to A2's `DropSlot`, `exitScopes`, and panic unwinding
   (`FrameRel`, `tie_dropSlot`, `tie_exit_scopes`, `tie_panic_accepted`, `tie_frame_end_no_leak`):
-  per-operation lemmas for canonical operation sequences, not yet composed with a function's graph,
-  so the correspondence between a function's graph and its A2 body is the extractor's, and trusted
-  (AGORA-1072; the D section above says what is and is not stated).
+  per-operation lemmas for canonical operation sequences, composed with a function's graph only for a function with an embedding
+  record, and only for a run of its body that ends normally (`D.Tie.FnEmb.Holds.sim`,
+  AGORA-1100); for any other function the correspondence between its graph and its A2 body is the
+  extractor's, and trusted (AGORA-1072; the D section above says what is and is not stated).
   Every bundle nurlc compiled saves `Program.ll`. `Drops.lean` is in the bundle only when at least one
   own function's drop paths were extracted and Lean proved `Cert.drops_safe` for them; otherwise the
   bundle has none, and those functions' `binary` says why.
