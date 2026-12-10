@@ -487,7 +487,7 @@ $ `util.nu`
 // Also each text from a `{` to the `}` that closes it, as is: a result's,
 // an option's or a closure's type, which they look up by its text, the
 // types inside it included. Whether any name was new.
-@ __wd_tyrefs ( Slice u ) t i a i z ( HashMap String i ) m → b {
+@ __wd_tyrefs ( Slice u ) t i a i z ( HashMap String i ) m ( Vec String ) fresh → b {
     : ~ b added F
     // (braces nested more than 32 deep, which no core IR nurlc writes
     // has, would make each nested text a name, scanned from its `{`: a
@@ -506,11 +506,17 @@ $ `util.nu`
         = k + k 1
     }
     ? > bm 32 {
-        : b was0 ?? ( map_set [String i] m ( string_from `%*` ) 1 \ String a → i { ^ ( hash_string ( string_data a ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } ) {
+        // (a name new to `m` goes into `fresh` too: the walk of the
+        // caller takes each once, AGORA-1187)
+        : b herewas0 ?? ( map_get_with [String i s] m `%*` \ s x → i { ^ ( hash_string x ) } \ String a s b → b { ^ ( eq_string ( string_data a ) b ) } ) {
             T _ → T
             F → F
         }
-        ? ! was0 { = added T } {}
+        ? ! herewas0 {
+            ( vec_push [String] fresh ( string_from `%*` ) )
+            : ?i _owas0 ( map_set [String i] m ( string_from `%*` ) 1 \ String a → i { ^ ( hash_string ( string_data a ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } )
+            = added T
+        } {}
     } {}
     = k ? > bm 32 z a
     ~ < k z {
@@ -530,11 +536,17 @@ $ `util.nu`
             ? >= close 0 {
                 : String w ( string_new )
                 ( string_push_window w t k + - close k 1 )
-                : b was ?? ( map_set [String i] m w 1 \ String a → i { ^ ( hash_string ( string_data a ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } ) {
+                // (a name new to `m` goes into `fresh` too: the walk of the
+                // caller takes each once, AGORA-1187)
+                : b herewas ?? ( map_get_with [String i s] m ( string_data w ) \ s x → i { ^ ( hash_string x ) } \ String a s b → b { ^ ( eq_string ( string_data a ) b ) } ) {
                     T _ → T
                     F → F
                 }
-                ? ! was { = added T } {}
+                ? ! herewas {
+                    ( vec_push [String] fresh ( string_clone w ) )
+                    : ?i _owas ( map_set [String i] m w 1 \ String a → i { ^ ( hash_string ( string_data a ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } )
+                    = added T
+                } {}
             } {}
         } {}
         = k + k 1
@@ -571,11 +583,17 @@ $ `util.nu`
             // `ty` line printed instead, `__wd_all_named`)
             : ~ i x ? > np 32 np 0
             ? > np 32 {
-                : b was ?? ( map_set [String i] m ( string_from `%*` ) 1 \ String a → i { ^ ( hash_string ( string_data a ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } ) {
+                // (a name new to `m` goes into `fresh` too: the walk of the
+                // caller takes each once, AGORA-1187)
+                : b herewas ?? ( map_get_with [String i s] m `%*` \ s x → i { ^ ( hash_string x ) } \ String a s b → b { ^ ( eq_string ( string_data a ) b ) } ) {
                     T _ → T
                     F → F
                 }
-                ? ! was { = added T } {}
+                ? ! herewas {
+                    ( vec_push [String] fresh ( string_from `%*` ) )
+                    : ?i _owas ( map_set [String i] m ( string_from `%*` ) 1 \ String a → i { ^ ( hash_string ( string_data a ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } )
+                    = added T
+                } {}
             } {}
             ~ < x np {
                 : ~ i y x
@@ -584,11 +602,17 @@ $ `util.nu`
                     : i pe ( vec_at [i] ends y )
                     : String w ( string_from `%` )
                     ? > pe ps { ( string_push_window w t ps - pe ps ) } {}
-                    : b was ?? ( map_set [String i] m w 1 \ String a → i { ^ ( hash_string ( string_data a ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } ) {
+                    // (a name new to `m` goes into `fresh` too: the walk of the
+                    // caller takes each once, AGORA-1187)
+                    : b herewas ?? ( map_get_with [String i s] m ( string_data w ) \ s x → i { ^ ( hash_string x ) } \ String a s b → b { ^ ( eq_string ( string_data a ) b ) } ) {
                         T _ → T
                         F → F
                     }
-                    ? ! was { = added T } {}
+                    ? ! herewas {
+                        ( vec_push [String] fresh ( string_clone w ) )
+                        : ?i _owas ( map_set [String i] m w 1 \ String a → i { ^ ( hash_string ( string_data a ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } )
+                        = added T
+                    } {}
                     = y + y 1
                 }
                 = x + x 1
@@ -788,6 +812,12 @@ $ `util.nu`
     // `__wd_scalar_ty`, never printed.)
     : ( HashMap String i ) tyref ( map_new [String i] )
     : ( Vec i ) tym ( vec_new [i] )
+    // (AGORA-1187) the names new to `tyref`, in the order they came, each
+    // once; and the `ty` lines that may be left out, by their name: the
+    // first of a name in `byname`, the next of it in `tnext`
+    : ( Vec String ) fresh ( vec_new [String] )
+    : ( HashMap String i ) byname ( map_new [String i] )
+    : ( Vec i ) tnext ( vec_new [i] )
     : i nk0 ( vec_len [i] kept )
     : ~ i r0 0
     ~ < r0 nk0 {
@@ -807,6 +837,19 @@ $ `util.nu`
             ? ( __wd_scalar_ty t ka kz ) { = mk 3 } {}
         } {}
         ( vec_push [i] tym mk )
+        ( vec_push [i] tnext -1 )
+        ? == mk 1 {
+            : ( Vec i ) wn ( vec_new [i] )
+            ( __wd_word t ka kz h 1 wn )
+            : String nm ( string_new )
+            ( string_push_window nm t ( vec_at [i] wn 0 ) - ( vec_at [i] wn 1 ) ( vec_at [i] wn 0 ) )
+            : i q0 / r0 3
+            ?? ( map_get_with [String i s] byname ( string_data nm ) \ s x → i { ^ ( hash_string x ) } \ String a s b → b { ^ ( eq_string ( string_data a ) b ) } ) {
+                T h0 → { ( vec_put [i] tnext q0 h0 ) }
+                F → {}
+            }
+            : ?i _ob ( map_set [String i] byname nm q0 \ String a → i { ^ ( hash_string ( string_data a ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } )
+        } {}
         // (only the lines printed name a type: not a top-level `prim`
         // line, nor a top-level `sum` line left out, below)
         : ~ b seed == mk 0
@@ -819,28 +862,27 @@ $ `util.nu`
                 ? & >= ss1 0 ! ( __wd_seen t ss1 ( vec_at [i] ws1 1 ) seen ) { = seed F } {}
             } {}
         } {}
-        ? seed { : b _a ( __wd_tyrefs t ka kz tyref ) } {}
+        ? seed { : b _a ( __wd_tyrefs t ka kz tyref fresh ) } {}
         = r0 + r0 3
     }
-    : ~ b grew T
-    ~ grew {
-        = grew F
-        : ~ i q 0
-        = r0 0
-        ~ < r0 nk0 {
-            ? == ( vec_at [i] tym q ) 1 {
-                : i ka ( vec_at [i] kept r0 )
-                : i kz ( vec_at [i] kept + r0 1 )
-                : ( Vec i ) w1 ( vec_new [i] )
-                ( __wd_word t ka kz ( __wd_header t ka kz ) 1 w1 )
-                ? ( __wd_seen t ( vec_at [i] w1 0 ) ( vec_at [i] w1 1 ) tyref ) {
-                    ( vec_put [i] tym q 2 )
-                    ? ( __wd_tyrefs t ka kz tyref ) { = grew T } {}
-                } {}
-            } {}
-            = q + q 1
-            = r0 + r0 3
+    // (each name new to `tyref` once, in turn: the lines of that name not
+    // yet named are named, and the names they print go on the list. Each
+    // name is looked up once, not each line once a pass: a chain of `ty`
+    // lines each naming the one before costs its length, not its square)
+    : ~ i fi 0
+    ~ < fi ( vec_len [String] fresh ) {
+        : ~ i q ?? ( map_get_with [String i s] byname ( string_data ( vec_at [String] fresh fi ) ) \ s x → i { ^ ( hash_string x ) } \ String a s b → b { ^ ( eq_string ( string_data a ) b ) } ) {
+            T h0 → h0
+            F → -1
         }
+        ~ >= q 0 {
+            ? == ( vec_at [i] tym q ) 1 {
+                ( vec_put [i] tym q 2 )
+                : b _g ( __wd_tyrefs t ( vec_at [i] kept * q 3 ) ( vec_at [i] kept + * q 3 1 ) tyref fresh )
+            } {}
+            = q ( vec_at [i] tnext q )
+        }
+        = fi + fi 1
     }
     // (a run too long to name each span of names every type, `%*`)
     : b all_named ?? ( map_get_with [String i s] tyref `%*` \ s x → i { ^ ( hash_string x ) } \ String a s b → b { ^ ( eq_string ( string_data a ) b ) } ) {
