@@ -2331,8 +2331,8 @@ else bad "Phase D: temporaries tied by id (certify rc $rc, verify rc $vrc)"; sed
 # later call, or when another text's hand-over comes between. Lent to a call
 # at two keep positions, it is lent at both; handed over through any other
 # slot, it is lent no longer. A slot no store gave null in the entry block
-# holds what the stack held: its release is no no-op, nor is that of a slot
-# given a value copied from one. A fresh value a call took over is no raw
+# holds what the stack held: its release is no no-op, and a slot given a
+# value copied from one is refused; a copy of a slot known null stays null. A fresh value a call took over is no raw
 # slot's, nor handed over again, and a keeps= parameter is a view, no owner.
 TP="packages/nurl-cert/tests"; TS="$TP/tv_raw_probes.sums"
 if "$C" tv "$TP/tv_raw_alias_released_twice.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
@@ -2352,7 +2352,8 @@ if "$C" tv "$TP/tv_raw_alias_released_twice.llir" --sums "$TS" --verbose 2>&1 | 
     && "$C" tv "$TP/tv_raw_slot_never_set.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
     && "$C" tv "$TP/tv_raw_fresh_sunk_then_stored.llir" --sums "$TS" --verbose 2>&1 | grep -q "a raw text slot given a value a call took over: %r into %a" \
     && "$C" tv "$TP/tv_raw_slot_given_a_keeps_parameter.llir" --sums "$TS" --verbose 2>&1 | grep -q "a raw text slot given a value not known to be fresh: %p into %a" \
-    && "$C" tv "$TP/tv_raw_slot_given_an_unset_value.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
+    && "$C" tv "$TP/tv_raw_slot_given_an_unset_value.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a raw text slot released whose value may never have been set" \
+    && "$C" tv "$TP/tv_raw_slot_given_a_null_copy.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
     && "$C" tv "$TP/tv_raw_fresh_handed_over_twice.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: __nurl_fn.two: a value a call took over handed over again: %p" \
     && "$C" tv "$TP/tv_raw_fresh_handed_over_twice.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a value a call took over handed over again: %r"; then
     ok "tv: raw-text releases are no operation only on a slot known null; a raw slot owns only a fresh value (AGORA-1206)"

@@ -2703,6 +2703,13 @@ $ `tv_core.nu`
     // leaves it null, and its release frees nothing. A slot with no such
     // store holds whatever the stack held: releasing it is no no-op.
     : ( Vec b ) raw_init ( vec_new [b] )
+    // (AGORA-1206) registers loaded from a raw slot known null at the load
+    // (empty, and given null in the entry block or in this block): the value
+    // is null, and a copy of it keeps its destination null
+    : ( HashMap String i ) raw_ld_null ( map_new [String i] )
+    // (AGORA-1206) raw slots given an empty value not known null: their
+    // release is refused as unsupported, not counted as freeing nothing
+    : ( Vec b ) raw_unk ( vec_new [b] )
     // (AGORA-1206) the slots `__nurl_rawstr_release` releases: a raw text's,
     // owned by the slot (not by its type: a view is an `i8*` too)
     : ( HashMap String i ) raw_slots ( map_new [String i] )
@@ -3611,6 +3618,9 @@ $ `tv_core.nu`
                         ? ( ll_map_has raw_slots ptr ) {
                             ~ <= ( vec_len [String] raw_ld ) si { ( vec_push [String] raw_ld ( string_new ) ) }
                             ( vec_set [String] raw_ld si ( string_from r ) )
+                            : b ld_init & < si ( vec_len [b] raw_init ) ( vec_at [b] raw_init si )
+                            : b ld_nul & < si ( vec_len [b] raw_null ) ( vec_at [b] raw_null si )
+                            ? & == ( vec_at [i] . abs sk si ) SS_EMPTY | ld_init ld_nul { ( ll_map_set raw_ld_null r 1 ) } { ( ll_map_del raw_ld_null r ) }
                         } {}
                         // Allocate virtual slot for `r` and copy `si` into `vr`
                         : i vr ( __tv_get_vslot vslot_map total_slots r abs )
@@ -4552,8 +4562,12 @@ $ `tv_core.nu`
                                     ( vec_set [b] raw_null si st_null )
                                     // (a value copied in from an empty group is not known
                                     // null: its source may never have been set)
-                                    ? & & ! st_null >= vs 0 == ( vec_at [i] . abs sk vs ) SS_EMPTY {
+                                    // (…unless it was loaded from a slot known null)
+                                    ~ <= ( vec_len [b] raw_unk ) si { ( vec_push [b] raw_unk F ) }
+                                    ? st_null { ( vec_set [b] raw_unk si F ) } {}
+                                    ? & & & ! st_null >= vs 0 == ( vec_at [i] . abs sk vs ) SS_EMPTY ! ( ll_map_has raw_ld_null sv ) {
                                         ? < si ( vec_len [b] raw_init ) { ( vec_set [b] raw_init si F ) } {}
+                                        ( vec_set [b] raw_unk si T )
                                     } {}
                                     ? & st_null == cur 0 {
                                         ~ <= ( vec_len [b] raw_init ) si { ( vec_push [b] raw_init F ) }
@@ -4845,6 +4859,10 @@ $ `tv_core.nu`
                             : b slot_null ? & >= si 0 < si ( vec_len [b] raw_null ) ( vec_at [b] raw_null si ) F
                             : b slot_init ? & >= si 0 < si ( vec_len [b] raw_init ) ( vec_at [b] raw_init si ) F
                             : b raw_noop & is_raw_rel | & slot_init == ( vec_at [i] . abs sk si ) SS_EMPTY slot_null
+                            : b slot_unk & & >= si 0 < si ( vec_len [b] raw_unk ) ( vec_at [b] raw_unk si )
+                            ? & & is_raw_rel ! raw_noop & slot_unk == ( vec_at [i] . abs sk si ) SS_EMPTY {
+                                ^ ( __tv_res_unsup fname `a raw text slot released whose value may never have been set` )
+                            } {}
                             ? & >= si 0 ! raw_noop {
                                 : TvOp dop @ TvOp { OP_DROPFORCE si 0 }
                                 ( vec_push [TvOp] ops dop )
