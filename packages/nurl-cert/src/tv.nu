@@ -1561,6 +1561,34 @@ $ `tv_core.nu`
 
 // (AGORA-1206) Is `reg` the result of a call whose summary says it hands
 // back a raw text the caller owns (`ret_owned=str`, ctx.raw_fresh)?
+// The words of an instruction line, split at spaces, commas, parentheses
+// and brackets, so an operand is a word of its own however it is written
+// (`ptr %a,ptr %b`, `(ptr %a)`, `[ %a, %bb ]`).
+@ __tv_operands s ls → ( Vec String ) {
+    : ( Slice u ) t ( slice_of_str ls )
+    : i n ( slice_len [u] t )
+    : ~ ( Vec String ) out ( vec_new [String] )
+    : ~ i a 0
+    : ~ i k 0
+    ~ <= k n {
+        : b sep | == k n ( __tv_is_sep ( slice_byte t k ) )
+        ? sep {
+            ? > k a {
+                : String w ( string_new )
+                ( string_push_window w t a - k a )
+                ( vec_push [String] out w )
+            } {}
+            = a + k 1
+        } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+@ __tv_is_sep i c → b {
+    ^ | | | == c 32 == c 44 | == c 9 == c 40 | | == c 41 == c 91 == c 93
+}
+
 // Does the instruction line define a register (`%x = ...`), whatever its
 // indentation?
 @ __tv_defines_reg s ls → b {
@@ -3491,7 +3519,7 @@ $ `tv_core.nu`
             // `ptrtoint`, a call's result - may yield it; only a `load` reads
             // the slot's value instead.
             ? & & > ( map_len [String i] raw_slots ) 0 ( __tv_defines_reg ls ) < ( nurl_str_find ls ` = load ` ) 0 {
-                : ( Vec String ) aw ( string_split ( string_from ls ) ` ` )
+                : ( Vec String ) aw ( __tv_operands ls )
                 : String adef ( ll_first_word ls )
                 : ~ i awi 0
                 ~ < awi ( vec_len [String] aw ) {
@@ -3525,7 +3553,7 @@ $ `tv_core.nu`
                     ^ ( __tv_res_unsup fname `a read of the panic frame that holds raw text slots' addresses` )
                 } {}
                 ? | estore ecall {
-                    : ( Vec String ) ew ( string_split ( string_from ls ) ` ` )
+                    : ( Vec String ) ew ( __tv_operands ls )
                     : ~ i ewi 0
                     ~ < ewi ( vec_len [String] ew ) {
                         : ~ String w ( string_clone ( vec_at [String] ew ewi ) )
@@ -3550,7 +3578,7 @@ $ `tv_core.nu`
             // carry it, so a hand-over of the copy would go unseen - refused
             // (an `icmp` reads the pointer and yields an `i1`: no copy)
             ? & & & ( __tv_defines_reg ls ) < ( nurl_str_find ls ` = load ` ) 0 < ( nurl_str_find ls ` = call ` ) 0 < ( nurl_str_find ls ` = icmp ` ) 0 {
-                : ( Vec String ) cw ( string_split ( string_from ls ) ` ` )
+                : ( Vec String ) cw ( __tv_operands ls )
                 : String cdef ( ll_first_word ls )
                 : ~ i cwi 1
                 ~ < cwi ( vec_len [String] cw ) {
