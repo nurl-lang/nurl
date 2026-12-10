@@ -4414,49 +4414,49 @@ $ `tv_core.nu`
                                         ^ ( __tv_res_unsup fname `null stored over a value the slot owns` )
                                     } {}
                                     ? st_null {} {
-                                    ? & sv_reg ( ll_map_has . meta agg_of sv ) {
-                                        // Aggregate stored into `!slot`: `!slot` takes ownership of its members
-                                        : i ai ( ll_map_get . meta agg_of sv )
-                                        : ( Vec i ) mems ( vec_at [( Vec i )] . meta agg_lists ai )
-                                        : i nm ( vec_len [i] mems )
-                                        ? > nm 0 {
-                                            : TvOp cop @ TvOp { OP_COPY si ( vec_at [i] mems 0 ) }
-                                            ( vec_push [TvOp] ops cop )
-                                            ? ! ( tv_step_abs abs cop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
-                                            : ( Vec i ) extras ( vec_new [i] )
-                                            : ~ i mi 1
-                                            ~ < mi nm { ( vec_push [i] extras ( vec_at [i] mems mi ) ) = mi + mi 1 }
-                                            ( vec_set [( Vec i )] . meta slot_members si extras )
-                                        } {
-                                            : TvOp nop @ TvOp { OP_NEW si 0 }
-                                            ( vec_push [TvOp] ops nop )
-                                            ? ! ( tv_step_abs abs nop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
-                                        }
-                                    } {
-                                        ? >= vs 0 {
-                                            : i vsk ( vec_at [i] . abs sk vs )
-                                            ? & == vsk SS_EMPTY & >= vs n_alloca < vs n_fixed {
-                                                : TvOp nop @ TvOp { OP_NEW vs 0 }
-                                                ( vec_push [TvOp] ops nop )
-                                                : b _o1 ( tv_step_abs abs nop )
-                                                : TvOp cop @ TvOp { OP_COPY si vs }
+                                        ? & sv_reg ( ll_map_has . meta agg_of sv ) {
+                                            // Aggregate stored into `!slot`: `!slot` takes ownership of its members
+                                            : i ai ( ll_map_get . meta agg_of sv )
+                                            : ( Vec i ) mems ( vec_at [( Vec i )] . meta agg_lists ai )
+                                            : i nm ( vec_len [i] mems )
+                                            ? > nm 0 {
+                                                : TvOp cop @ TvOp { OP_COPY si ( vec_at [i] mems 0 ) }
                                                 ( vec_push [TvOp] ops cop )
                                                 ? ! ( tv_step_abs abs cop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
-                                                : TvOp oop @ TvOp { OP_OFF vs 0 }
-                                                ( vec_push [TvOp] ops oop )
-                                                : b _o2 ( tv_step_abs abs oop )
-                                                ( __tv_moved_to meta vs si )
+                                                : ( Vec i ) extras ( vec_new [i] )
+                                                : ~ i mi 1
+                                                ~ < mi nm { ( vec_push [i] extras ( vec_at [i] mems mi ) ) = mi + mi 1 }
+                                                ( vec_set [( Vec i )] . meta slot_members si extras )
                                             } {
-                                                : TvOp cop @ TvOp { OP_COPY si vs }
-                                                ( vec_push [TvOp] ops cop )
-                                                ? ! ( tv_step_abs abs cop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
+                                                : TvOp nop @ TvOp { OP_NEW si 0 }
+                                                ( vec_push [TvOp] ops nop )
+                                                ? ! ( tv_step_abs abs nop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
                                             }
                                         } {
-                                            : TvOp nop @ TvOp { OP_NEW si 0 }
-                                            ( vec_push [TvOp] ops nop )
-                                            ? ! ( tv_step_abs abs nop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
+                                            ? >= vs 0 {
+                                                : i vsk ( vec_at [i] . abs sk vs )
+                                                ? & == vsk SS_EMPTY & >= vs n_alloca < vs n_fixed {
+                                                    : TvOp nop @ TvOp { OP_NEW vs 0 }
+                                                    ( vec_push [TvOp] ops nop )
+                                                    : b _o1 ( tv_step_abs abs nop )
+                                                    : TvOp cop @ TvOp { OP_COPY si vs }
+                                                    ( vec_push [TvOp] ops cop )
+                                                    ? ! ( tv_step_abs abs cop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
+                                                    : TvOp oop @ TvOp { OP_OFF vs 0 }
+                                                    ( vec_push [TvOp] ops oop )
+                                                    : b _o2 ( tv_step_abs abs oop )
+                                                    ( __tv_moved_to meta vs si )
+                                                } {
+                                                    : TvOp cop @ TvOp { OP_COPY si vs }
+                                                    ( vec_push [TvOp] ops cop )
+                                                    ? ! ( tv_step_abs abs cop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
+                                                }
+                                            } {
+                                                : TvOp nop @ TvOp { OP_NEW si 0 }
+                                                ( vec_push [TvOp] ops nop )
+                                                ? ! ( tv_step_abs abs nop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
+                                            }
                                         }
-                                    }
                                     }
                                     ? ! st_null { ( vec_set [i] . meta flag_v si 1 ) } {}
                                 } {
