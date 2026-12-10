@@ -2725,6 +2725,9 @@ $ `tv_core.nu`
     // of: a register the walk meets defined again (a loop's next round) is a
     // new value, and loses the binding
     : ( HashMap String i ) raw_bound ( map_new [String i] )
+    // (AGORA-1206) untracked registers a summarized call took over (`sink=`
+    // or `keeps=`): owned by the callee now, so no raw slot may own them
+    : ( HashMap String i ) raw_gone ( map_new [String i] )
     : ( HashMap String i ) slot_idx ( map_new [String i] )
     : ( HashMap String i ) flag_idx ( map_new [String i] )
 
@@ -2843,7 +2846,8 @@ $ `tv_core.nu`
             ? ! ( tv_vec_has_i fn_sidxs pi ) {
                 ( ll_map_set lent_params ( string_data ( vec_at [String] . f params pi ) ) 1 )
             } {
-                ? != 0 ( nurl_str_eq ( string_data ( vec_at [String] . f ptypes pi ) ) `i8*` ) {
+                // (a `keeps=` position is a view kept, not raw text handed over)
+                ? & != 0 ( nurl_str_eq ( string_data ( vec_at [String] . f ptypes pi ) ) `i8*` ) ! ( tv_vec_has_i ( vec_at [( Vec i )] . ctx keep_idxs fn_si ) pi ) {
                     ( ll_map_set raw_sink_p ( string_data ( vec_at [String] . f params pi ) ) 1 )
                 } {}
             }
@@ -3459,12 +3463,13 @@ $ `tv_core.nu`
                 } {}
             } {}
             // 0b. a register bound to a raw slot defined again: a new value
-            ? & > ( map_len [String i] raw_bound ) 0 == 37 ( nurl_str_get ls 2 ) {
+            ? & > + ( map_len [String i] raw_bound ) ( map_len [String i] raw_gone ) 0 == 37 ( nurl_str_get ls 2 ) {
                 : String dr ( ll_first_word ls )
                 ? ( ll_map_has raw_bound ( string_data dr ) ) {
                     ( ll_map_del raw_bound ( string_data dr ) )
                     ( ll_map_del . meta reg_slot ( string_data dr ) )
                 } {}
+                ( ll_map_del raw_gone ( string_data dr ) )
             } {}
             // 1. Journal push / forget / panic check (D1)
             : ~ b handled F
@@ -4529,6 +4534,11 @@ $ `tv_core.nu`
                                     // released as the slot's own - refused. A tracked
                                     // slot's value goes the copy path below. AGORA-1206.)
                                     ? & & ! st_null ( ll_map_has raw_slots ( string_data ( vec_at [String] slot_names si ) ) ) | ! sv_reg < ( ll_map_get . meta reg_slot sv ) 0 {
+                                        ? ( ll_map_has raw_gone sv ) {
+                                            : String rgw ( string_from `a raw text slot given a value a call took over: ` )
+                                            ( string_push_str rgw sv ) ( string_push_str rgw ` into ` ) ( string_push_str rgw ( string_data ( vec_at [String] slot_names si ) ) )
+                                            ^ ( __tv_res_unsup fname ( string_data rgw ) )
+                                        } {}
                                         : b fx_own ( ll_map_has raw_sink_p sv )
                                         ( ll_map_del raw_sink_p sv )
                                         ? ! | | ( __tv_is_fresh ctx pinfo tmp_alias tmp_src sv ) ( __tv_is_raw_fresh ctx pinfo sv ) fx_own {
@@ -4540,6 +4550,11 @@ $ `tv_core.nu`
                                     : ~ i rnk ( vec_len [b] raw_null )
                                     ~ <= rnk si { ( vec_push [b] raw_null F ) = rnk + rnk 1 }
                                     ( vec_set [b] raw_null si st_null )
+                                    // (a value copied in from an empty group is not known
+                                    // null: its source may never have been set)
+                                    ? & & ! st_null >= vs 0 == ( vec_at [i] . abs sk vs ) SS_EMPTY {
+                                        ? < si ( vec_len [b] raw_init ) { ( vec_set [b] raw_init si F ) } {}
+                                    } {}
                                     ? & st_null == cur 0 {
                                         ~ <= ( vec_len [b] raw_init ) si { ( vec_push [b] raw_init F ) }
                                         ( vec_set [b] raw_init si T )
@@ -4972,6 +4987,10 @@ $ `tv_core.nu`
                                     : b ar_lent & ( tv_vec_has_i kidxs ai ) == raw_call_no ( ll_map_get raw_lent ( string_data ar_s ) )
                                     ? & > ( string_len ar_s ) 0 ! ar_lent {
                                         ? ( tv_vec_has_i kidxs ai ) { ( vec_push [String] kept_regs ( string_clone ar_s ) ) } {}
+                                        ? < ( ll_map_get . meta reg_slot ( string_data ar_s ) ) 0 {
+                                            ( ll_map_set raw_gone ( string_data ar_s ) 1 )
+                                            ( ll_map_del raw_sink_p ( string_data ar_s ) )
+                                        } {}
                                         ( vec_push [String] sink_regs ar_s )
                                     } {}
                                     = j + j 1
