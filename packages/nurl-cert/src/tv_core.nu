@@ -1501,7 +1501,10 @@ $ `llvm_ir.nu`
 // require no `nurlc` subprocess even for programs that use `recover`.
 // Returns -1 for `?` (thunked / closure-env), 1 for `T`, 0 for `F`.
 @ __tv_rt_may_panic s nm → i {
-    ? | != 0 ( nurl_str_starts nm `nurl_vec_drop` ) != 0 ( nurl_str_starts nm `nurl_vec_clone` ) { ^ -1 } {}
+    // (A drop / clone walk runs the thunk it is handed: a Vec's, and an
+    // owned slice's release, nurl_slice_drop_dtor — as nurlc's
+    // __mp_walk_name answers; review of github#2697.)
+    ? | | != 0 ( nurl_str_starts nm `nurl_vec_drop` ) != 0 ( nurl_str_starts nm `nurl_vec_clone` ) != 0 ( nurl_str_eq nm `nurl_slice_drop_dtor` ) { ^ -1 } {}
     ? != 0 ( nurl_str_starts nm `nurl_closure_` ) {
         ? | | | | | | != 0 ( nurl_str_eq nm `nurl_closure_drop` )
         != 0 ( nurl_str_eq nm `nurl_closure_slice_drop` )
@@ -1511,7 +1514,7 @@ $ `llvm_ir.nu`
         != 0 ( nurl_str_eq nm `nurl_closure_own` )
         != 0 ( nurl_str_eq nm `nurl_closure_send_check` ) { ^ -1 } {}
     } {}
-    ? | | != 0 ( nurl_str_eq nm `nurl_panic` ) != 0 ( nurl_str_eq nm `nurl_panic_index` ) != 0 ( nurl_str_eq nm `nurl_sendck_end` ) { ^ 1 } {}
+    ? | | | != 0 ( nurl_str_eq nm `nurl_panic` ) != 0 ( nurl_str_eq nm `nurl_panic_index` ) != 0 ( nurl_str_eq nm `nurl_panic_index_u` ) != 0 ( nurl_str_eq nm `nurl_sendck_end` ) { ^ 1 } {}
     ? & != 0 ( nurl_str_starts nm `nurl_cpu_` ) != 0 ( nurl_str_ends nm `_missing` ) { ^ 1 } {}
     ? != 0 ( nurl_str_starts nm `nurl_rwlock_` ) {
         ^ ? | != 0 ( nurl_str_eq nm `nurl_rwlock_rdlock` ) != 0 ( nurl_str_eq nm `nurl_rwlock_wrlock` ) 1 0

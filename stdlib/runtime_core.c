@@ -1373,7 +1373,11 @@ static void nurl__put_str(char **pp, char *lim, const char *s) {
  * `vec_at` / `slice_at` call compiles to, so the message names the line
  * that asked — on a unikernel console, the only trace there is. Digits by
  * hand: the no-libc runtime has no snprintf. */
-void nurl_panic_index(long long idx, long long len, const char *what, const char *at) {
+/* The message of nurl_panic_index and nurl_panic_index_u: the index as
+ * the caller's type reads it, signed (`neg`: as a negative number when
+ * its sign bit is set) or unsigned. */
+static void nurl__panic_index(unsigned long long idx, int neg, long long len,
+                              const char *what, const char *at) {
     char buf[256];
     char *p = buf, *lim = buf + sizeof buf - 1;
     nurl__put_str(&p, lim, "index out of bounds");
@@ -1382,13 +1386,32 @@ void nurl_panic_index(long long idx, long long len, const char *what, const char
         nurl__put_str(&p, lim, at);
     }
     nurl__put_str(&p, lim, ": the index is ");
-    nurl__put_dec(&p, lim, idx);
+    if (neg && (long long)idx < 0) {
+        nurl__put_str(&p, lim, "-");
+        idx = 0ULL - idx;
+    }
+    {
+        char d[24];
+        char *e = d + sizeof d, *q = e;
+        do { *--q = (char)('0' + (idx % 10ULL)); idx /= 10ULL; } while (idx);
+        while (q < e && p < lim) *p++ = *q++;
+    }
     nurl__put_str(&p, lim, " but the ");
     nurl__put_str(&p, lim, what && *what ? what : "length");
     nurl__put_str(&p, lim, " is ");
     nurl__put_dec(&p, lim, len);
     *p = '\0';
     nurl_panic(buf);
+}
+
+void nurl_panic_index(long long idx, long long len, const char *what, const char *at) {
+    nurl__panic_index((unsigned long long)idx, 1, len, what, at);
+}
+
+/* The same for an index of an unsigned type: a u64 index of 2^64 - 1 is
+ * that number, not -1 (nurlc's slice index check, AGORA-1189). */
+void nurl_panic_index_u(unsigned long long idx, long long len, const char *what, const char *at) {
+    nurl__panic_index(idx, 0, len, what, at);
 }
 
 /* ── §2b  Shortest round-trip decimal for a double ───────────────
@@ -4414,9 +4437,12 @@ void *nurl_closure_own_copy(void *env) {
  * them all before its buffer is freed. The element layout is the closure
  * value itself, { fn, env }. */
 typedef struct { void *fn; void *env; } NurlClosureVal;
+/* (An env's drop runs its captures' destructors, which may panic: the
+ * elements go as nurl_slice_drop_dtor drops them, below.) */
+static void nurl__clo_elem_drop(void *e) { nurl_closure_drop(((NurlClosureVal *)e)->env); }
+void nurl_slice_drop_dtor(void *data, long long n, void (*elem_drop)(void*), long long elem_size);
 void nurl_closure_slice_drop(void *data, long long len) {
-    NurlClosureVal *c = (NurlClosureVal *)data;
-    for (long long i = 0; c && i < len; i++) nurl_closure_drop(c[i].env);
+    nurl_slice_drop_dtor(data, len, nurl__clo_elem_drop, (long long)sizeof(NurlClosureVal));
 }
 
 /* The env a new owner holds: `env` itself when `owner` says it already
@@ -11956,6 +11982,11 @@ typedef struct {
     void *own;                    /* a heap buffer of the release's own,
                                    * freed at the end (nurl_vec_move_drop_dtor;
                                    * NULL for its stack buffer) */
+    void *blk;                    /* an owned slice's block, freed at the end
+                                   * only where a panic's drain resumed the
+                                   * release: after a normal return the
+                                   * slice's own release frees it
+                                   * (nurl_slice_drop_dtor) */
 } NurlVecDrain;
 
 /* The end of a release. A whole Vec's release raised the collector's
@@ -12000,11 +12031,15 @@ static void nurl__vec_drain_resume(void *rec) {
     nurl__recover_enter(&frame);
     while (setjmp(frame.jb) != 0) nurl__vec_drain_caught(&frame);
     while (d->next < d->end) {
-        char *e = d->base + d->next * d->elem_size;
+        /* (Zero-size elements share one address, and their buffer may be
+         * NULL: no offset is applied to it — NULL + 0 is undefined in C,
+         * review of github#2697.) */
+        char *e = d->elem_size ? d->base + d->next * d->elem_size : d->base;
         d->next++;
         d->elem_drop(e);
     }
     nurl__recover_leave(&frame);
+    if (d->blk) nurl_free(d->blk);
     nurl__vec_drain_end(d);
 }
 
@@ -12021,11 +12056,12 @@ static void nurl__vec_drain_resume(void *rec) {
 __attribute__((no_sanitize("address", "undefined")))
 #endif
 NURL_TLS_FN static void nurl__vec_drain_run(void *ctl, char *base, long long from, long long to,
-                                            void (*elem_drop)(void*), long long elem_size, void *own) {
+                                            void (*elem_drop)(void*), long long elem_size, void *own,
+                                            void *blk) {
     /* (The record first: nothing is then held in a register across the
      * calls below — a thread-local access is one, in a position-
      * independent build.) */
-    NurlVecDrain d = { ctl, base, elem_drop, elem_size, from, to, own };
+    NurlVecDrain d = { ctl, base, elem_drop, elem_size, from, to, own, blk };
     if (d.ctl) {
         /* A whole Vec (nurl_vec_drop_dtor): its buffer and length, read
          * here so that the entry itself keeps no frame. A borrowed view
@@ -12038,7 +12074,7 @@ NURL_TLS_FN static void nurl__vec_drain_run(void *ctl, char *base, long long fro
     }
     nurl__jslot_push_slow(&d, nurl__vec_drain_resume, NULL);
     while (d.next < d.end) {
-        char *e = d.base + d.next * d.elem_size;
+        char *e = d.elem_size ? d.base + d.next * d.elem_size : d.base;
         d.next++;
         d.elem_drop(e);
     }
@@ -12051,7 +12087,7 @@ NURL_TLS_FN static void nurl__vec_drain_run(void *ctl, char *base, long long fro
 NURL_TLS_WRAP void nurl_vec_drop_dtor(void *ctl, void (*elem_drop)(void*), long long elem_size) {
     if (!ctl) return;
     if (__builtin_expect(NURL_TLS_LD(long long, nurl__jrnl_active) != 0, 0) && elem_drop) {
-        nurl__vec_drain_run(ctl, NULL, 0, 0, elem_drop, elem_size, NULL);
+        nurl__vec_drain_run(ctl, NULL, 0, 0, elem_drop, elem_size, NULL, NULL);
         return;
     }
     nurl_vec_drop(ctl, elem_drop, elem_size);
@@ -12063,10 +12099,43 @@ NURL_TLS_WRAP void nurl_vec_drop_range_dtor(void *data, long long from, long lon
                                             void (*elem_drop)(void*), long long elem_size) {
     if (!data || !elem_drop || elem_size <= 0 || from >= to) return;
     if (__builtin_expect(NURL_TLS_LD(long long, nurl__jrnl_active) != 0, 0)) {
-        nurl__vec_drain_run(NULL, (char*)data, from, to, elem_drop, elem_size, NULL);
+        nurl__vec_drain_run(NULL, (char*)data, from, to, elem_drop, elem_size, NULL, NULL);
         return;
     }
     nurl_vec_drop_range(data, from, to, elem_drop, elem_size);
+}
+
+/* An owned slice's elements whose drops may run code of the program's own
+ * (a `% Drop` inside them, a library handle, a closure's env): the slice's
+ * `__slice_drop__<T>` and nurl_closure_slice_drop release them here. The
+ * buffer's journal registration (nurl_journal_push_slice) named its
+ * elements, and a drain that met it dropped every one: left so, a panic in
+ * the second element's destructor dropped the first again (review of
+ * github#2697). So the release owns the block and its elements from here
+ * on: the registration ends, and the elements go as a Vec range's do — each
+ * is passed before its destructor runs, and a panic in one goes on with the
+ * rest, once each. The block is the release record's (`blk`): where a panic
+ * resumes the release, the record frees it after the last element; on a
+ * normal return the nurl_free the slice's release makes after this frees
+ * it. (A block no registration named — a slice field of a struct held in
+ * another slice — leaked when its element panicked, review of github#2697.) */
+NURL_TLS_WRAP void nurl_slice_drop_dtor(void *data, long long n,
+                                        void (*elem_drop)(void*), long long elem_size) {
+    /* (A zero-size element's drop runs too, once per element, at the one
+     * address they share — as the loop this replaced ran it; returning on
+     * size 0 skipped a fieldless type's `% Drop`, review of github#2697.
+     * Its buffer may be NULL: nothing is read through it.) */
+    if (n <= 0 || !elem_drop || elem_size < 0 || (!data && elem_size > 0)) return;
+    if (__builtin_expect(NURL_TLS_LD(long long, nurl__jrnl_active) != 0, 0)) {
+        nurl__jrnl_forget_slow(data);
+        nurl__vec_drain_run(NULL, (char*)data, 0, n, elem_drop, elem_size, NULL, data);
+        return;
+    }
+    if (elem_size == 0) {
+        for (long long i = 0; i < n; i++) elem_drop(data);
+        return;
+    }
+    nurl_vec_drop_range(data, 0, n, elem_drop, elem_size);
 }
 
 /* `( mem_move_drop [A] a na b nb w v )`: the elements a container's
@@ -12108,7 +12177,7 @@ NURL_TLS_WRAP void nurl_vec_move_drop_dtor(const void *a, long long na, const vo
     *w = v;
     void *own = buf == sbuf ? NULL : buf;
     if (__builtin_expect(NURL_TLS_LD(long long, nurl__jrnl_active) != 0, 0)) {
-        nurl__vec_drain_run(NULL, buf, 0, n, elem_drop, elem_size, own);
+        nurl__vec_drain_run(NULL, buf, 0, n, elem_drop, elem_size, own, NULL);
         return;
     }
     nurl_vec_drop_range(buf, 0, n, elem_drop, elem_size);
@@ -12121,6 +12190,15 @@ void nurl_vec_drop_dtor(void *ctl, void (*elem_drop)(void*), long long elem_size
 void nurl_vec_drop_range_dtor(void *data, long long from, long long to,
                               void (*elem_drop)(void*), long long elem_size) {
     nurl_vec_drop_range(data, from, to, elem_drop, elem_size);
+}
+void nurl_slice_drop_dtor(void *data, long long n,
+                          void (*elem_drop)(void*), long long elem_size) {
+    if (n <= 0 || !elem_drop || elem_size < 0 || (!data && elem_size > 0)) return;
+    if (elem_size == 0) {
+        for (long long i = 0; i < n; i++) elem_drop(data);
+        return;
+    }
+    nurl_vec_drop_range(data, 0, n, elem_drop, elem_size);
 }
 void nurl_vec_move_drop_dtor(const void *a, long long na, const void *b, long long nb,
                              long long *w, long long v,

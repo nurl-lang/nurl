@@ -3322,6 +3322,22 @@ else bad "a vec_at: its index check is listed"; sed 's/^/        /' "$PP/at.pp";
 if pp_list "$PP/sh.nu" && [ "$(grep -c '^panic point' "$PP/sh.pp")" = 1 ] && grep -q ': a shift by the width or more, in main → f$' "$PP/sh.pp"; then
     ok "a shift by a constant below the width is not listed; one by a variable is"
 else bad "a shift by a constant below the width is not listed; one by a variable is"; sed 's/^/        /' "$PP/sh.pp"; fi
+# (a slice store checked inline beside a division in the same function: the
+# division is listed by its statement, and the index check, which no
+# statement row shows, is listed at the function all the same - AGORA-1189)
+cat > "$PP/sx.nu" <<'EOF'
+@ f [i xs i k i d → i {
+    : i q / 10 d
+    = . xs k q
+    ^ q
+}
+
+@ main → i { : [i xs [i | 1] ^ ( f xs 1 1 ) }
+EOF
+if pp_list "$PP/sx.nu" && grep -q ': a division by zero, or of the least value by -1, in main → f$' "$PP/sx.pp" \
+    && grep -q ': an index past the end of a slice (a checked read or store), in main → f$' "$PP/sx.pp"; then
+    ok "a checked slice store beside a division: both are listed"
+else bad "a checked slice store beside a division: both are listed"; sed 's/^/        /' "$PP/sx.pp"; fi
 # (an `i8` shift: its constant count is an `i64` literal bound through a
 # `conv i8`, as codegen narrows it (AGORA-1152), and is still seen as one)
 cat > "$PP/sh8.nu" <<'EOF'

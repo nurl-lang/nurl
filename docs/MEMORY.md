@@ -1424,7 +1424,7 @@ A panic is not outside the model: what a panic abandons is reclaimed
 | Non-shareable value crossing a thread boundary | §6.5 |
 | Changing an `Arc`'s payload, which clones read without a lock | §6.5 |
 | Cycle of thread-shared handles | §7.7 |
-| Out-of-bounds element access | bounds-checked (`vec_at` panics, `vec_get` returns None) |
+| Out-of-bounds element access | bounds-checked (`vec_at`, `slice_at` and a slice's `. s k` / `= . s k v` panic, `vec_get` returns None) |
 | Raw pointers, casts, raw memory, foreign calls | only inside `unsafe` (spec §3.3d) |
 | A raw pointer handed out by a call, a caller-given length, a C `FILE*` | only inside `unsafe` (§6.2) |
 | A null string read as text | reads as the empty string |
@@ -2638,6 +2638,18 @@ journal** instead:
   the payloads) after the one being dropped are still dropped, in order
   and once each, if its destructor panics, and the box of a payload that
   lives in one is freed.
+- An owned slice whose elements may run a destructor is released as a
+  `Vec`'s elements are: each element is passed before its destructor
+  runs, and a panic goes on with the elements after it, once each. The
+  release owns the block from its start: the buffer's own record ends, and
+  the block is freed after the last element, whether a panic resumed the
+  release or not. This holds for a slice nested in what is released (a
+  struct's slice field, in a slice of such structs) as for a binding's.
+  A store over one element drops the element it replaces once, by
+  value, after the new one is in the slot: a panic in that destructor
+  finds the slice whole, with the new element in its place. In a slice
+  of closures, the replaced closure's environment is released the same
+  way. A zero-size element's destructor runs once per element too.
 - A closure's environment being released is recorded the same way: the
   captures after the one being dropped, and the environment's block, are
   still released if a capture's destructor panics; so is the box of a
