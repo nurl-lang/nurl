@@ -16,7 +16,7 @@ $ `stdlib/core/string.nu`
     : [i xs [i | 7]
     : !v PanicInfo e ( recover \ → v { ( make r xs 1 ) } )
     ?? e {
-        T _ → { ( nurl_println `no panic` ) }
+        T _ → { ( nurl_eprintln `probe check failed: the read past the end did not panic` ) }
         F _ → { ( nurl_println `recovered` ) }
     }
     ^ 0

@@ -35729,14 +35729,17 @@ unsafe @ __clo_copied_set s v → v { = g_clo_copied_val ( nurl_str_cat v `` ) }
         ? & ( is_ident_tok first_tt ) != 0 ( nurl_sym_len2 syms ( nurl_sym_get syms `__last_ident_name__` ) `__putback` ) { ^ ( nurl_str_cat val `` ) } {}
         ^ ( mem_clo_into_store syms cg st val first_tt )
     } {}
-    // A closure read out of storage (`= . cs 0 . cs k`) that is no move
-    // within it (gen_field_rhs's write-back, `__last_store_wb__`: a buffer
-    // shifting its own elements) is a view of an env another slot owns:
-    // stored as it was, two slots owned one env — the store's release of
-    // the element it replaced freed the env it had just stored (k = 0),
-    // and the slice's end freed a shared one twice (review of github#2697).
-    // It is copied, as a binding's is.
-    ? & & ( __is_closure_ty st ) == first_tt TT_DOT ! ( seq ( nurl_sym_get syms `__last_store_wb__` ) `1` ) {
+    // Any other closure value stored into storage that owns it — a read
+    // out of a slot (`= . cs 0 . cs k`), a block's value (`{ . cs k }`), a
+    // `?`'s — is copied unless it is a move within the storage
+    // (gen_field_rhs's write-back, `__last_store_wb__`: a raw buffer
+    // shifting its own elements): mem_clo_into_store keeps a literal's or
+    // a call's fresh env and copies a view of one another place owns.
+    // Decided by the first token, a read out of a slot under any other
+    // spelling went in uncopied, and two slots owned one env — the release
+    // of the element the store replaced freed the env just stored (k = 0),
+    // the slice's end freed a shared one twice (review of github#2697).
+    ? & ( __is_closure_ty st ) ! ( seq ( nurl_sym_get syms `__last_store_wb__` ) `1` ) {
         ^ ( mem_clo_into_store syms cg st val first_tt )
     } {}
     ^ ( nurl_str_cat val `` )
@@ -55414,10 +55417,21 @@ unsafe @ __slice_len_comma s t → b {
 // the new element was owned by nothing. Released as a slice of one, slot
 // 0's release ended the whole slice's registration, and a later panic
 // leaked the other elements. Review of github#2697.)
-@ mem_slice_slot_drop_old i cg s elem s ov → v {
+@ mem_slice_slot_drop_old i syms i cg s elem s ov → v {
     ? == 0 ( nurl_str_len ov ) { ^ v } {}
+    // (A write-back replaces nothing: the value stored is the one the slot
+    // held — `( mem_put_back cb ) = . cs k cb`, a raw buffer's move within
+    // itself. Released, the env the slot still holds was freed; review of
+    // github#2697.)
+    ? ( seq ( nurl_sym_get syms `__last_store_wb__` ) `1` ) { ^ v } {}
     : s ell ( nurl_llty elem )
     ? ( __is_closure_ty elem ) {
+        // (The env's release runs its captures' destructors, which may be
+        // the program's and may panic. A closure's type names none of them,
+        // so no `__dtor_unw_of` row marks it: the point is marked as an
+        // inline check's is — for the walk that decides alone too, where
+        // nothing else marked it (review of github#2697).)
+        ? & & & != 0 g_fn_unw != 0 g_borrowck == 0 g_bck_rec_off != 0 g_user_drop_seen { ( bck_note_inline_unwind ) } {}
         : s env ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print env ) ( nurl_print ` = extractvalue ` ) ( nurl_print ell ) ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `, 1\n` )
         ( nurl_print `  call void @nurl_closure_drop(i8* ` ) ( nurl_print env ) ( nurl_print `)` ) ( emit_dbg_eol )
@@ -90940,7 +90954,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             ( nurl_print `, ` ) ( nurl_print ( nurl_llty elem_ty ) )
             ( nurl_print `* ` ) ( nurl_print gep ) ( emit_dbg_line_eol bck_line )
             ( mem_ff_putback_done syms cg )
-            ( mem_slice_slot_drop_old cg elem_ty __st_old )
+            ( mem_slice_slot_drop_old syms cg elem_ty __st_old )
             ( __mb_slice_tmp_drop syms cg __st_fl pt pv )
             ^ ( __st_tmp_value syms __st_fl elem_ty rhs )
         }
@@ -90993,7 +91007,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             ( nurl_print `, ` ) ( nurl_print ( nurl_llty elem_ty ) )
             ( nurl_print `* ` ) ( nurl_print gep ) ( emit_dbg_line_eol bck_line )
             ( mem_ff_putback_done syms cg )
-            ( mem_slice_slot_drop_old cg elem_ty __st_old )
+            ( mem_slice_slot_drop_old syms cg elem_ty __st_old )
             ( __mb_slice_tmp_drop syms cg __st_fl pt pv )
             ^ ( __st_tmp_value syms __st_fl elem_ty rhs )
         }
