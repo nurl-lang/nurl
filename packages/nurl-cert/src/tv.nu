@@ -3502,7 +3502,7 @@ $ `tv_core.nu`
                         ? >= ( nurl_str_find rls ` = load ` ) 0 {
                             = oown ( __tv_rhs_names_raw_slot raw_slots raw_alias rls )
                         } {
-                            ? >= ( nurl_str_find rls ` call ` ) 0 {
+                            ? == 3 ( __tv_line_kind rls ) {
                                 = oown ( __tv_is_raw_fresh ctx pinfo ( string_data odf ) )
                             } {
                                 ? < ( nurl_str_find rls ` = icmp ` ) 0 {
@@ -3570,7 +3570,7 @@ $ `tv_core.nu`
             : ~ i rmi 0
             ~ < rmi nall {
                 : s rls ( string_data ( vec_at [String] . pinfo all_lines rmi ) )
-                ? & & & ( __tv_defines_reg rls ) < ( nurl_str_find rls ` = load ` ) 0 < ( nurl_str_find rls ` call ` ) 0 < ( nurl_str_find rls ` = icmp ` ) 0 {
+                ? & & & ( __tv_defines_reg rls ) < ( nurl_str_find rls ` = load ` ) 0 != 3 ( __tv_line_kind rls ) < ( nurl_str_find rls ` = icmp ` ) 0 {
                     : String mdf ( ll_first_word rls )
                     ? ! ( ll_map_has raw_mem_ld ( string_data mdf ) ) {
                         : ( Vec String ) mw ( __tv_operands rls )
@@ -3760,7 +3760,11 @@ $ `tv_core.nu`
                         ^ ( __tv_res_unsup fname `a pointer into the panic frame stored to memory` )
                     } {}
                 } {}
-                ? & | ecall >= ( nurl_str_find ls ` = load ` ) 0 ( __tv_rhs_names_jf jf_regs ls ) {
+                // (nurlc's own registration of the frame with the panic
+                // journal, and its forget, hand the frame to the runtime,
+                // which reads it only while unwinding: not a read here)
+                : b jfreg | >= ( nurl_str_find ls `@nurl_journal_push_drop2(ptr %__jf, ptr null, ptr @nurl_jframe_drop)` ) 0 >= ( nurl_str_find ls `@nurl_journal_forget_slot(ptr %__jf)` ) 0
+                ? & & ! jfreg | ecall >= ( nurl_str_find ls ` = load ` ) 0 ( __tv_rhs_names_jf jf_regs ls ) {
                     ^ ( __tv_res_unsup fname `a read of the panic frame that holds raw text slots' addresses` )
                 } {}
                 ? | estore ecall {
@@ -3797,7 +3801,7 @@ $ `tv_core.nu`
             // identity (its first store or hand-over): the copy would not
             // carry it, so a hand-over of the copy would go unseen - refused
             // (an `icmp` reads the pointer and yields an `i1`: no copy)
-            ? & & & ( __tv_defines_reg ls ) < ( nurl_str_find ls ` = load ` ) 0 < ( nurl_str_find ls ` call ` ) 0 < ( nurl_str_find ls ` = icmp ` ) 0 {
+            ? & & & ( __tv_defines_reg ls ) < ( nurl_str_find ls ` = load ` ) 0 != lk 3 < ( nurl_str_find ls ` = icmp ` ) 0 {
                 : ( Vec String ) cw ( __tv_operands ls )
                 : String cdef ( ll_first_word ls )
                 : ~ i cwi 1

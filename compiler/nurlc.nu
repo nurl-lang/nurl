@@ -88505,11 +88505,9 @@ unsafe @ gen_assign i lex i syms i cg → s {
         : b rhs_is_owned_call2 ( seq ( nurl_sym_get syms `__last_call_ret_owned__` ) `str` )
         : b rhs_is_owned_call & lhs_is_owned_str rhs_is_owned_call2
         ? rhs_is_owned_call
-        { : s old_reg ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print old_reg )
-            ( nurl_print ` = load i8*, i8** ` ) ( nurl_print ptr ) ( nurl_print `\n` )
-            ( nurl_print `  call void @nurl_free(i8* ` ) ( nurl_print old_reg ) ( nurl_print `)` ) ( emit_dbg_eol )
-        }
+        // (AGORA-1206: the old value released by the protocol - the RHS is
+        // already computed, so the release cannot free what it reads)
+        { ( emit_rawstr_release ptr ) ( emit_dbg_eol ) }
         {}
         // The remaining RHS shapes against a tracked owned-string LHS
         // (the fresh-call shape was handled just above). The invariant
@@ -88582,10 +88580,9 @@ unsafe @ gen_assign i lex i syms i cg → s {
                 ( nurl_print `  store i8* null, i8** ` ) ( nurl_print __ag ) ( emit_dbg_line_eol bck_line ) }
             {}
             = val dup_reg
-            : s old_reg2 ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print old_reg2 )
-            ( nurl_print ` = load i8*, i8** ` ) ( nurl_print ptr ) ( nurl_print `\n` )
-            ( nurl_print `  call void @nurl_free(i8* ` ) ( nurl_print old_reg2 ) ( nurl_print `)` ) ( emit_dbg_eol )
+            // (AGORA-1206: copied first, then the old value released by the
+            // protocol, so an RHS aliasing the old buffer is read before)
+            ( emit_rawstr_release ptr ) ( emit_dbg_eol )
         }
         {}
         // Slice reassignment-drop (rule 3 dual of the string block

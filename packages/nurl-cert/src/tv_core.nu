@@ -473,6 +473,7 @@ $ `llvm_ir.nu`
                         ( string_push_str tn ( tv_tier_suffix ti ) )
                         ( ll_map_set . ctx sink_of ( string_data tn ) slot_i )
                         ? fresh { ( ll_map_set . ctx ret_fresh ( string_data tn ) 1 ) } {}
+                        ? h_rstr { ( ll_map_set . ctx raw_fresh ( string_data tn ) 1 ) } {}
                         = ti + ti 1
                     }
                     ( vec_push [i] . ctx sink_arity ar )
