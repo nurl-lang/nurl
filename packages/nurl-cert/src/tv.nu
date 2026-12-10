@@ -3477,6 +3477,30 @@ $ `tv_core.nu`
             } {}
             = rei + rei 1
         }
+        // (and every copy of such a value: a `select`, `phi`, cast...)
+        : ~ b mch T
+        ~ mch {
+            = mch F
+            : ~ i rmi 0
+            ~ < rmi nall {
+                : s rls ( string_data ( vec_at [String] . pinfo all_lines rmi ) )
+                ? & & & ( __tv_defines_reg rls ) < ( nurl_str_find rls ` = load ` ) 0 < ( nurl_str_find rls ` = call ` ) 0 < ( nurl_str_find rls ` = icmp ` ) 0 {
+                    : String mdf ( ll_first_word rls )
+                    ? ! ( ll_map_has raw_mem_ld ( string_data mdf ) ) {
+                        : ( Vec String ) mw ( __tv_operands rls )
+                        : ~ i mwi 1
+                        ~ < mwi ( vec_len [String] mw ) {
+                            ? ( ll_map_has raw_mem_ld ( string_data ( vec_at [String] mw mwi ) ) ) {
+                                ( ll_map_set raw_mem_ld ( string_data mdf ) 1 )
+                                = mch T
+                                = mwi ( vec_len [String] mw )
+                            } { = mwi + mwi 1 }
+                        }
+                    } {}
+                } {}
+                = rmi + rmi 1
+            }
+        }
     } {}
     ( vec_set [b] visited 0 T )
     : TvMeta m0 ( vec_at [TvMeta] metas 0 )
