@@ -2316,12 +2316,21 @@ else bad "Phase D: temporaries tied by id (certify rc $rc, verify rc $vrc)"; sed
 # after a release loses nothing: both accepted. A raw slot owns only a fresh
 # value (a call whose summary says `ret_owned=str`): a borrowed parameter
 # stored there, then released, is refused. (tv_raw_probes.sums: that summary
-# for nurl_str_int.)
+# for nurl_str_int.) A fresh value stored into two raw slots is one owner
+# copied, released twice: refused. What a callee reports handing over
+# (`select %c, %v, null` on `nurl_ret_owned_get`) is fresh, once, carried
+# through one slot; a select on any other flag is not, nor is a global's
+# address.
 TP="packages/nurl-cert/tests"; TS="$TP/tv_raw_probes.sums"
 if "$C" tv "$TP/tv_raw_alias_released_twice.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
     && "$C" tv "$TP/tv_raw_slot_released_again_empty.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
     && "$C" tv "$TP/tv_raw_slot_given_a_parameter.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: __nurl_fn.f: a raw text slot given a value not known to be fresh: %p into %a" \
-    && "$C" tv "$TP/tv_raw_slot_nulled_after_release.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0"; then
+    && "$C" tv "$TP/tv_raw_slot_nulled_after_release.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
+    && "$C" tv "$TP/tv_raw_fresh_stored_in_two_slots.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
+    && "$C" tv "$TP/tv_raw_select_without_handover.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: __nurl_fn.f: a raw text slot given a value not known to be fresh: %s into %a" \
+    && "$C" tv "$TP/tv_raw_handover_through_a_slot.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
+    && "$C" tv "$TP/tv_raw_slot_given_a_global.llir" --sums "$TS" --verbose 2>&1 | grep -q "a raw text slot given a value not known to be fresh: @byte into %a" \
+    && "$C" tv "$TP/tv_raw_handover_stored_twice.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released"; then
     ok "tv: raw-text releases are no operation only on a slot known null; a raw slot owns only a fresh value (AGORA-1206)"
 else bad "tv: raw-text release nullness per slot, and fresh-only raw slots (AGORA-1206)"; fi
 # (AGORA-1206) A raw runtime text's binding is released through

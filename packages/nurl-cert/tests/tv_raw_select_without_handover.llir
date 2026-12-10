@@ -1,0 +1,24 @@
+declare i8* @nurl_str_int(i64)
+declare void @nurl_free(i8*)
+define linkonce_odr void @__nurl_rawstr_release(i1 %c, ptr %p) alwaysinline {
+entry:
+  br i1 %c, label %t, label %x
+t:
+  %v = load i8*, ptr %p
+  store i8* null, ptr %p
+  call void @nurl_free(i8* %v)
+  br label %x
+x:
+  ret void
+}
+declare i64 @nurl_ret_owned_get()
+define i64 @__nurl_fn.f(i8* %p, i64 %k) {
+entry:
+  %a = alloca i8*
+  store i8* null, i8** %a
+  %c = icmp ne i64 %k, 0
+  %s = select i1 %c, i8* %p, i8* null
+  store i8* %s, i8** %a
+  call void @__nurl_rawstr_release(i1 true, ptr %a)
+  ret i64 0
+}

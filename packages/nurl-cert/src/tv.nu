@@ -1570,6 +1570,27 @@ $ `tv_core.nu`
     ^ ( ll_map_has . ctx raw_fresh ( string_data cn ) )
 }
 
+// a line's words, split at spaces, with no empty word and no `,` after one
+@ __tv_ws s line → ( Vec String ) {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : ( Vec String ) out ( vec_new [String] )
+    : ~ i p 0
+    ~ < p n {
+        ~ & < p n == ( slice_byte t p ) 32 { = p + p 1 }
+        : i a p
+        ~ & < p n != ( slice_byte t p ) 32 { = p + p 1 }
+        : ~ i z p
+        ? & > z a == ( slice_byte t - z 1 ) 44 { = z - z 1 } {}
+        ? > z a {
+            : String w ( string_new )
+            ( string_push_window w t a - z a )
+            ( vec_push [String] out w )
+        } {}
+    }
+    ^ out
+}
+
 @ __tv_tmp_slot TvCtx ctx TvPtrInfo pi ( HashMap String i ) vslot_map inout i total_slots ( HashMap String i ) tmp_alias ( Vec String ) tmp_src ( HashMap String i ) tmp_roots inout TvAbs abs ( Vec TvOp ) ops TvMeta meta s reg → i {
     : String root ( __tv_tmp_root tmp_alias tmp_src reg )
     : i mark ( ll_map_get tmp_roots ( string_data root ) )
@@ -2701,6 +2722,25 @@ $ `tv_core.nu`
     // (AGORA-1206) the slots `__nurl_rawstr_release` releases: a raw text's,
     // owned by the slot (not by its type: a view is an `i8*` too)
     : ( HashMap String i ) raw_slots ( map_new [String i] )
+    // (AGORA-1206) per raw slot: the register last loaded from it in this
+    // block, while nothing was stored there since - what `__nurl_argxfen`
+    // compares the slot with before it empties it ("" = none known)
+    : ( Vec String ) raw_ld ( vec_new [String] )
+    // (AGORA-1206) raw text the caller owns that no call summary names, each
+    // taken once by the raw text slot it is stored into: a `sink` `i8*`
+    // parameter (the function's own), and in a block, `select %c, %v, null`
+    // on `%c = icmp ne (nurl_ret_owned_get), 0` - what the callee reported
+    // handing over - carried through one untracked slot (`raw_fx_at`)
+    : ~ ( HashMap String i ) raw_fx ( map_new [String i] )
+    // (AGORA-1206) raw text a call is handed with its slot keeping it: the
+    // hand-over flag is constant false (`__nurl_argxfen` leaves the slot as
+    // it is), so a callee that `keeps=` it keeps a view, and the slot still
+    // releases it
+    : ~ ( HashMap String i ) raw_lent ( map_new [String i] )
+    : ~ ( HashMap String i ) raw_fx_at ( map_new [String i] )
+    : ~ ( HashMap String i ) ro_get ( map_new [String i] )
+    : ~ ( HashMap String i ) ro_cmp ( map_new [String i] )
+    : ( HashMap String i ) raw_sink_p ( map_new [String i] )
     : ( HashMap String i ) slot_idx ( map_new [String i] )
     : ( HashMap String i ) flag_idx ( map_new [String i] )
 
@@ -2818,7 +2858,11 @@ $ `tv_core.nu`
         ~ < pi np {
             ? ! ( tv_vec_has_i fn_sidxs pi ) {
                 ( ll_map_set lent_params ( string_data ( vec_at [String] . f params pi ) ) 1 )
-            } {}
+            } {
+                ? != 0 ( nurl_str_eq ( string_data ( vec_at [String] . f ptypes pi ) ) `i8*` ) {
+                    ( ll_map_set raw_sink_p ( string_data ( vec_at [String] . f params pi ) ) 1 )
+                } {}
+            }
             = pi + pi 1
         }
         // Fixpoint: owning slots without drop flag that only ever store lent
@@ -3339,6 +3383,13 @@ $ `tv_core.nu`
         // of its predecessors', and one path's null is not another's
         : ~ i rnz 0
         ~ < rnz ( vec_len [b] raw_null ) { ( vec_set [b] raw_null rnz F ) = rnz + rnz 1 }
+        : ~ i rlz 0
+        ~ < rlz ( vec_len [String] raw_ld ) { ( vec_set [String] raw_ld rlz ( string_new ) ) = rlz + rlz 1 }
+        = raw_fx ( map_new [String i] )
+        = raw_lent ( map_new [String i] )
+        = raw_fx_at ( map_new [String i] )
+        = ro_get ( map_new [String i] )
+        = ro_cmp ( map_new [String i] )
         : TvMeta meta ( __tv_meta_clone ( vec_at [TvMeta] metas cur ) )
         // (AGORA-1126) a register that may be a view of several blocks
         // (mv_n, for the function) is read through every one: a direct
@@ -3395,6 +3446,72 @@ $ `tv_core.nu`
             // the line's kind (no copy): each step below reads only its own
             // kind, as its matcher would refuse any other
             : i lk ( __tv_line_kind ls )
+            // 0. `__nurl_argxfen(@flag, %slot, %v)` / `__nurl_argxfer(..)`, a
+            // sink's hand-over: with the flag constant true and `%v` the value
+            // the slot holds (loaded from it, nothing stored since), it empties
+            // the slot - so a raw text's later release of it frees nothing.
+            // Observed only; the steps below see the line as before. AGORA-1206.
+            ? & == lk 3 | >= ( nurl_str_find ls `@__nurl_argxfen(` ) 0 >= ( nurl_str_find ls `@__nurl_argxfer(` ) 0 {
+                : LlCall axc ( ll_parse_call ls )
+                ? & . axc has_args == ( vec_len [String] . axc raw_args ) 3 {
+                    : String axf ( ll_last_word ( string_data ( vec_at [String] . axc raw_args 0 ) ) )
+                    : String axs ( ll_last_word ( string_data ( vec_at [String] . axc raw_args 1 ) ) )
+                    : String axv ( ll_last_word ( string_data ( vec_at [String] . axc raw_args 2 ) ) )
+                    : i axi ( ll_map_get slot_idx ( string_data axs ) )
+                    ? & & >= axi 0 < axi ( vec_len [String] raw_ld ) ( ll_map_has . m consts ( string_data axf ) ) {
+                        : String axl ( vec_at [String] raw_ld axi )
+                        : i axk ( ll_map_get . m consts ( string_data axf ) )
+                        ? & & == 0 axk > ( string_len axl ) 0 != 0 ( nurl_str_eq ( string_data axl ) ( string_data axv ) ) {
+                            ( ll_map_set raw_lent ( string_data axv ) 1 )
+                        } {}
+                        ? & & == 1 axk > ( string_len axl ) 0 != 0 ( nurl_str_eq ( string_data axl ) ( string_data axv ) ) {
+                            : ~ i rnk3 ( vec_len [b] raw_null )
+                            ~ <= rnk3 axi { ( vec_push [b] raw_null F ) = rnk3 + rnk3 1 }
+                            ( vec_set [b] raw_null axi T )
+                        } {}
+                    } {}
+                } {}
+            } {}
+            // 0b. the hand-over a callee reports (see `raw_fx`), observed only
+            ? >= ( nurl_str_find ls `@nurl_ret_owned_get()` ) 0 {
+                : String rg ( ll_first_word ls )
+                ? ( ll_is_reg ( string_data rg ) ) { ( ll_map_set ro_get ( string_data rg ) 1 ) } {}
+            } {}
+            ? >= ( nurl_str_find ls ` = icmp ne i64 ` ) 0 {
+                : ( Vec String ) iw ( __tv_ws ls )
+                ? & == ( vec_len [String] iw ) 7 != 0 ( nurl_str_eq ( string_data ( vec_at [String] iw 6 ) ) `0` ) {
+                    ? ( ll_map_has ro_get ( string_data ( vec_at [String] iw 5 ) ) ) {
+                        ( ll_map_set ro_cmp ( string_data ( vec_at [String] iw 0 ) ) 1 )
+                    } {}
+                } {}
+            } {}
+            ? >= ( nurl_str_find ls ` = select i1 ` ) 0 {
+                // `%x = select i1 %c, i8* %v, i8* null`
+                : ( Vec String ) sw ( __tv_ws ls )
+                ? & == ( vec_len [String] sw ) 9 != 0 ( nurl_str_eq ( string_data ( vec_at [String] sw 8 ) ) `null` ) {
+                    ? ( ll_map_has ro_cmp ( string_data ( vec_at [String] sw 4 ) ) ) {
+                        ( ll_map_set raw_fx ( string_data ( vec_at [String] sw 0 ) ) 1 )
+                    } {}
+                } {}
+            } {}
+            ? == lk 2 {
+                : LlStore fxs ( ll_parse_store ls )
+                ? == . fxs status 1 {
+                    : s fxd ( string_data . fxs ptr )
+                    ( ll_map_del raw_fx_at fxd )
+                    ? & < ( ll_map_get slot_idx fxd ) 0 ( ll_map_has raw_fx ( string_data . fxs val ) ) {
+                        ( ll_map_del raw_fx ( string_data . fxs val ) )
+                        ( ll_map_set raw_fx_at fxd 1 )
+                    } {}
+                } {}
+            } {}
+            ? == lk 1 {
+                : LlLoad fxl ( ll_parse_load ls )
+                ? & == . fxl status 1 ( ll_map_has raw_fx_at ( string_data . fxl ptr ) ) {
+                    ( ll_map_del raw_fx_at ( string_data . fxl ptr ) )
+                    ( ll_map_set raw_fx ( string_data . fxl reg ) 1 )
+                } {}
+            } {}
             // 1. Journal push / forget / panic check (D1)
             : ~ b handled F
             // a panicking call into a summarized callee: its panic happens in
@@ -3532,6 +3649,10 @@ $ `tv_core.nu`
                             ( vec_push [TvOp] ops rop )
                         } {}
                         ( vec_set [b] . meta fresh_put si F )
+                        ? ( ll_map_has raw_slots ptr ) {
+                            ~ <= ( vec_len [String] raw_ld ) si { ( vec_push [String] raw_ld ( string_new ) ) }
+                            ( vec_set [String] raw_ld si ( string_from r ) )
+                        } {}
                         // Allocate virtual slot for `r` and copy `si` into `vr`
                         : i vr ( __tv_get_vslot vslot_map total_slots r abs )
                         // (kept only for a slot of untracked source: the one case read)
@@ -4449,8 +4570,10 @@ $ `tv_core.nu`
                                     // the model does not track stored there would be
                                     // released as the slot's own - refused. A tracked
                                     // slot's value goes the copy path below. AGORA-1206.)
-                                    ? & & ! st_null ( ll_map_has raw_slots ( string_data ( vec_at [String] slot_names si ) ) ) & sv_reg < ( ll_map_get . meta reg_slot sv ) 0 {
-                                        ? ! | ( __tv_is_fresh ctx pinfo tmp_alias tmp_src sv ) ( __tv_is_raw_fresh ctx pinfo sv ) {
+                                    ? & & ! st_null ( ll_map_has raw_slots ( string_data ( vec_at [String] slot_names si ) ) ) | ! sv_reg < ( ll_map_get . meta reg_slot sv ) 0 {
+                                        : b fx_own | ( ll_map_has raw_fx sv ) ( ll_map_has raw_sink_p sv )
+                                        ( ll_map_del raw_fx sv ) ( ll_map_del raw_sink_p sv )
+                                        ? ! | | ( __tv_is_fresh ctx pinfo tmp_alias tmp_src sv ) ( __tv_is_raw_fresh ctx pinfo sv ) fx_own {
                                             : String rfw ( string_from `a raw text slot given a value not known to be fresh: ` )
                                             ( string_push_str rfw sv ) ( string_push_str rfw ` into ` ) ( string_push_str rfw ( string_data ( vec_at [String] slot_names si ) ) )
                                             ^ ( __tv_res_unsup fname ( string_data rfw ) )
@@ -4459,6 +4582,7 @@ $ `tv_core.nu`
                                     : ~ i rnk ( vec_len [b] raw_null )
                                     ~ <= rnk si { ( vec_push [b] raw_null F ) = rnk + rnk 1 }
                                     ( vec_set [b] raw_null si st_null )
+                                    ? < si ( vec_len [String] raw_ld ) { ( vec_set [String] raw_ld si ( string_new ) ) } {}
                                     ? st_null {} {
                                         ? & sv_reg ( ll_map_has . meta agg_of sv ) {
                                             // Aggregate stored into `!slot`: `!slot` takes ownership of its members
@@ -4501,6 +4625,12 @@ $ `tv_core.nu`
                                                 : TvOp nop @ TvOp { OP_NEW si 0 }
                                                 ( vec_push [TvOp] ops nop )
                                                 ? ! ( tv_step_abs abs nop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
+                                                // (AGORA-1206) the raw text is the slot's now: the
+                                                // register names it, so a second store of it is a
+                                                // copy of this owner, released once, not a new one
+                                                ? & sv_reg ( ll_map_has raw_slots ( string_data ( vec_at [String] slot_names si ) ) ) {
+                                                    ( ll_map_set . meta reg_slot sv si )
+                                                } {}
                                             }
                                         }
                                     }
@@ -4733,6 +4863,7 @@ $ `tv_core.nu`
                                     : ~ i rnk2 ( vec_len [b] raw_null )
                                     ~ <= rnk2 si { ( vec_push [b] raw_null F ) = rnk2 + rnk2 1 }
                                     ( vec_set [b] raw_null si T )
+                                    ? < si ( vec_len [String] raw_ld ) { ( vec_set [String] raw_ld si ( string_new ) ) } {}
                                 } {}
                                 ? ! ( tv_step_abs abs dop ) {
                                     ^ ( __tv_res_mis_at fname `unconditional drop of released, sunk, or borrowed slot` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
@@ -4861,7 +4992,10 @@ $ `tv_core.nu`
                                         ^ ( __tv_res_unsup fname `summary sink index out of range` )
                                     } {}
                                     : String ar_s ( string_clone ( vec_at [String] . pc arg_regs ai ) )
-                                    ? > ( string_len ar_s ) 0 {
+                                    // (a raw text its slot keeps, given to a callee that
+                                    // keeps it: a view kept, nothing handed on)
+                                    : b ar_lent & ( tv_vec_has_i kidxs ai ) ( ll_map_has raw_lent ( string_data ar_s ) )
+                                    ? & > ( string_len ar_s ) 0 ! ar_lent {
                                         ? ( tv_vec_has_i kidxs ai ) { ( vec_push [String] kept_regs ( string_clone ar_s ) ) } {}
                                         ( vec_push [String] sink_regs ar_s )
                                     } {}

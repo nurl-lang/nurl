@@ -55547,16 +55547,23 @@ unsafe @ __slice_len_comma s t → b {
 
 @ mem_drop_owned_strings i syms i cg s skip_ptr → v {
     : s snap ( nurl_sym_get g_fn_escapes `__dsnap_str__` )
-    : ~ s rest ( nurl_sym_get syms `__owned_strings__` )
-    : ~ s rel ``
+    : s all ( nurl_sym_get syms `__owned_strings__` )
+    // (the marks first, in binding order, as before any release)
+    : ~ s rest all
     ~ != 0 ( nurl_str_len rest ) {
         : s ptr ( str_first_word rest )
         = rest ( str_skip_word rest )
-        ? & ! ( seq ptr skip_ptr ) ! ( str_contains_word snap ptr )
-        { = rel ( __words_join rel ptr ) }
-        { ? ( seq ptr skip_ptr ) {} { ( mem_dkeep_mark ptr ) } }
+        ? & ! ( seq ptr skip_ptr ) ( str_contains_word snap ptr ) { ( mem_dkeep_mark ptr ) } {}
     }
-    ( mem_rawstr_release_lifo syms rel )
+    // (then the releases, last bound first: the list walked back in place)
+    : i n ( nurl_str_len all )
+    : ~ i e n
+    ~ > e 0 {
+        : i b ( __word_start_back all e )
+        : s ptr ( __span_dup all b e )
+        = e ? > b 0 - b 1 0
+        ? & ! ( seq ptr skip_ptr ) ! ( str_contains_word snap ptr ) { ( mem_rawstr_release_one syms ptr ) } {}
+    }
 }
 
 // (AGORA-1206) Release the raw texts of `ptrs` (bindings, in the order they
@@ -55564,24 +55571,15 @@ unsafe @ __slice_len_comma s t → b {
 // owners' drops do and as A2's scope end releases them, so nurl-cert's
 // embedding finds each release where the model has it. The order of the
 // frees changes nothing the program computes.
-@ mem_rawstr_release_lifo i syms s ptrs → v {
-    : ~ s rest ( __words_rev ptrs )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s ptr ( str_first_word rest )
-        = rest ( str_skip_word rest )
-        ( emit_rawstr_release ( mem_guard_drop_slot syms ptr ) ) ( emit_dbg_eol )
-    }
+@ mem_rawstr_release_one i syms s ptr → v {
+    ( emit_rawstr_release ( mem_guard_drop_slot syms ptr ) ) ( emit_dbg_eol )
 }
 
-// The words of `ws`, last first.
-@ __words_rev s ws → s {
-    : ~ s out ``
-    : ~ s rest ( nurl_str_cat ws `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
-        = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 w ` ` out )
-    }
-    ^ out
+// Where the word that ends at `e` in `ws` starts (words one space apart).
+@ __word_start_back s ws i e → i {
+    : ~ i b e
+    ~ & > b 0 != 32 ( nurl_str_get ws - b 1 ) { = b - b 1 }
+    ^ b
 }
 
 // ── Phase 2C / 2D: owned struct-field tracking (gated on g_auto_drop_strings)
@@ -56474,18 +56472,23 @@ unsafe @ mem_path_to_indices s path → s {
     : s rest ( nurl_sym_get syms `__owned_strings__` )
     : i rest_n ( nurl_str_len rest )
     : ~ i rest_p ( __old_words_end rest rest_n old_list )
-    : ~ s rel ``
+    : i first rest_p
     ~ < rest_p rest_n {
         : i rest_e ( __word_end rest rest_n rest_p ) : s ptr ( __span_dup rest rest_p rest_e ) = rest_p + rest_e 1
         // (One walk of each list per entry: what the scope did not bind is
         // not looked up in the snapshot at all.)
-        ? ( str_contains_word old_list ptr ) {} {
-            ? ( str_contains_word snap ptr ) { ( mem_dkeep_mark ptr ) } { = rel ( __words_join rel ptr ) }
-        }
+        ? | ( str_contains_word old_list ptr ) ! ( str_contains_word snap ptr ) {} { ( mem_dkeep_mark ptr ) }
     }
-    // (Released last first; `__nurl_rawstr_release` empties each slot, so a
-    // loop body's next pass finds NULL at the binding's free-old.)
-    ( mem_rawstr_release_lifo syms rel )
+    // (Released last first, the scope's part of the list walked back in
+    // place; `__nurl_rawstr_release` empties each slot, so a loop body's
+    // next pass finds NULL at the binding's free-old.)
+    : ~ i e rest_n
+    ~ > e first {
+        : i b ( __word_start_back rest e )
+        : s ptr ( __span_dup rest b e )
+        = e ? > b 0 - b 1 0
+        ? | ( str_contains_word old_list ptr ) ( str_contains_word snap ptr ) {} { ( mem_rawstr_release_one syms ptr ) }
+    }
 }
 
 @ mem_drop_new_struct_fields i syms i cg s old_list → v {
