@@ -2937,6 +2937,15 @@ $ `tv_core.nu`
         } {}
         = li + li 1
     }
+    // (AGORA-1206) a raw text slot is released unconditionally: one also
+    // released under a flag would skip the raw-text rules on its stores
+    : ~ i rsi 0
+    ~ < rsi ( vec_len [String] slot_names ) {
+        ? & ( ll_map_has raw_slots ( string_data ( vec_at [String] slot_names rsi ) ) ) ! ( vec_at [b] slot_uncond rsi ) {
+            ^ ( __tv_res_unsup fname `a raw text slot also released under a flag` )
+        } {}
+        = rsi + rsi 1
+    }
 
     // Journal-only slots (when journal is on)
     ? journal {
