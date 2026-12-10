@@ -126186,6 +126186,12 @@ unsafe @ __canon_import_key s path → s {
         ( nurl_sym_def syms `nurl_read_stdin__ret_owned` `str` )
         // The next directory entry: a heap copy the caller takes over.
         ( nurl_sym_def syms `nurl_dir_list_next__ret_owned` `str` )
+        // A copy made by nurl_strdup in safe code: the caller's own, freed by
+        // the drops as nurl_str_cat's is. Left unowned, `: s k ( nurl_strdup v )`
+        // leaked (LSan), while A2 - which nurl-cert proves M.leak on - frees
+        // it at the scope's end (AGORA-1206). A `# s` cast still hides it, as
+        // the stdlib's own wrappers do.
+        ( nurl_sym_def syms `nurl_strdup__ret_owned` `str` )
         // The strdup-returning getters. Each returns a FRESH copy on
         // every path (`^ # s ( nurl_strdup … )` — the `# s` cast hid the
         // ownership from the return-site inference, so callers never
