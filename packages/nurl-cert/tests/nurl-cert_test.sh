@@ -2340,6 +2340,8 @@ else bad "Phase D: temporaries tied by id (certify rc $rc, verify rc $vrc)"; sed
 TP="packages/nurl-cert/tests"; TS="$TP/tv_raw_probes.sums"
 # (a probe holds only with tv's exit status too: 3 for a mismatch, 0 otherwise)
 tv_rc() { local out rc; out=$("$C" tv "$1" --sums "$TS" --verbose 2>&1); rc=$?; [ "$rc" = "$2" ] && grep -q -- "$3" <<< "$out"; }
+# (the same sums with CRLF line ends, made here: git would store them as LF)
+TSCR=$(mktemp); sed 's/$/\r/' "$TS" > "$TSCR"
 if tv_rc "$TP/tv_raw_alias_released_twice.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
     && tv_rc "$TP/tv_raw_slot_released_again_empty.llir" 0 "validated 2, unsupported 0, mismatch 0" \
     && tv_rc "$TP/tv_raw_slot_given_a_parameter.llir" 0 "unsupported: __nurl_fn.f: a raw text slot given a value not known to be fresh: %p into %a" \
@@ -2379,7 +2381,7 @@ if tv_rc "$TP/tv_raw_alias_released_twice.llir" 3 "mismatch: _nurl_main uncondit
     && tv_rc "$TP/tv_raw_hand_over_flag_not_a_constant.llir" 0 "unsupported: _nurl_main: a raw text hand-over whose flag is not a constant" \
     && tv_rc "$TP/tv_raw_fresh_compared_with_a_tab_before_its_store.llir" 0 "validated 2, unsupported 0, mismatch 0" \
     && tv_rc "$TP/tv_raw_null_handed_over_then_a_branch.llir" 0 "validated 3, unsupported 0, mismatch 0" \
-    && TS="$TP/tv_raw_probes_crlf.sums" tv_rc "$TP/tv_raw_fresh_compared_before_its_store.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && TS="$TSCR" tv_rc "$TP/tv_raw_fresh_compared_before_its_store.llir" 0 "validated 2, unsupported 0, mismatch 0" \
     && tv_rc "$TP/tv_raw_fresh_handed_over_from_untracked_memory_through_a_copy.llir" 0 "unsupported: _nurl_main: raw text handed over from memory the model does not track" \
     && tv_rc "$TP/tv_raw_fresh_copy_stored_in_untracked_memory_then_handed_over.llir" 0 "unsupported: _nurl_main: raw text handed over from memory the model does not track" \
     && tv_rc "$TP/tv_raw_slot_address_reached_through_a_spilled_panic_frame.llir" 0 "unsupported: _nurl_main: a pointer into the panic frame stored to memory" \
