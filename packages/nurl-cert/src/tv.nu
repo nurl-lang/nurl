@@ -1589,6 +1589,29 @@ $ `tv_core.nu`
     ^ | | | == c 32 == c 44 | == c 9 == c 40 | | == c 41 == c 91 == c 93
 }
 
+// Does an instruction's text name nurlc's panic frame or a pointer into it?
+@ __tv_rhs_names_jf ( HashMap String i ) jf_regs s txt → b {
+    : ( Vec String ) ow ( __tv_operands txt )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ow ) {
+        ? ( ll_map_has jf_regs ( string_data ( vec_at [String] ow k ) ) ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// Does an instruction's text name a raw slot or a pointer derived from one?
+@ __tv_rhs_names_raw_slot ( HashMap String i ) raw_slots ( HashMap String i ) raw_alias s txt → b {
+    : ( Vec String ) ow ( __tv_operands txt )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ow ) {
+        : s w ( string_data ( vec_at [String] ow k ) )
+        ? | ( ll_map_has raw_slots w ) ( ll_map_has raw_alias w ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 // Does the instruction line define a register (`%x = ...`), whatever its
 // indentation?
 @ __tv_defines_reg s ls → b {
@@ -2752,6 +2775,9 @@ $ `tv_core.nu`
     // (AGORA-1206) registers that point into a raw slot (`getelementptr`,
     // `bitcast` of it): a store through one changes the slot
     : ( HashMap String i ) raw_alias ( map_new [String i] )
+    : ( HashMap String i ) jf_regs ( map_new [String i] )
+    : ( HashMap String i ) raw_mem_ld ( map_new [String i] )
+    : ~ b raw_esc F
     // (AGORA-1206) the slots `__nurl_rawstr_release` releases: a raw text's,
     // owned by the slot (not by its type: a view is an `i8*` too)
     : ( HashMap String i ) raw_slots ( map_new [String i] )
@@ -3382,6 +3408,76 @@ $ `tv_core.nu`
     }
 
     // Seed entry block 0
+    // (AGORA-1206) Before the walk, over every block whatever their
+    // order: the pointers derived from a raw slot (`raw_alias`, a fixpoint:
+    // a `phi` may name a register a later block defines); nurlc's panic
+    // frame, `%__jf` and what is derived from it (`jf_regs`); and whether
+    // owned raw text is ever stored into memory the model does not
+    // track (`raw_esc`), with the raw text values loaded from such memory
+    // (`raw_mem_ld`), whose hand-over is then refused.
+    ? > ( map_len [String i] raw_slots ) 0 {
+        : ~ b rch T
+        ~ rch {
+            = rch F
+            : ~ i rli 0
+            ~ < rli nall {
+                : s rls ( string_data ( vec_at [String] . pinfo all_lines rli ) )
+                ? & ( __tv_defines_reg rls ) < ( nurl_str_find rls ` = load ` ) 0 {
+                    : String rdf ( ll_first_word rls )
+                    : ( Vec String ) rw ( __tv_operands rls )
+                    : ~ i rwi 1
+                    ~ < rwi ( vec_len [String] rw ) {
+                        : s w ( string_data ( vec_at [String] rw rwi ) )
+                        ? ! ( ll_map_has raw_alias ( string_data rdf ) ) {
+                            ? ( ll_map_has raw_slots w ) {
+                                ( ll_map_set raw_alias ( string_data rdf ) ( ll_map_get slot_idx w ) )
+                                = rch T
+                            } {
+                                ? ( ll_map_has raw_alias w ) {
+                                    ( ll_map_set raw_alias ( string_data rdf ) ( ll_map_get raw_alias w ) )
+                                    = rch T
+                                } {}
+                            }
+                        } {}
+                        ? ! ( ll_map_has jf_regs ( string_data rdf ) ) {
+                            ? | ( ll_map_has jf_regs w ) & != 0 ( nurl_str_eq w `%__jf` ) >= ( nurl_str_find rls ` = alloca ` ) 0 {
+                                ( ll_map_set jf_regs ( string_data rdf ) 1 )
+                                = rch T
+                            } {}
+                        } {}
+                        = rwi + rwi 1
+                    }
+                    ? & != 0 ( nurl_str_eq ( string_data rdf ) `%__jf` ) >= ( nurl_str_find rls ` = alloca ` ) 0 {
+                        ? ! ( ll_map_has jf_regs `%__jf` ) { ( ll_map_set jf_regs `%__jf` 1 ) = rch T } {}
+                    } {}
+                } {}
+                = rli + rli 1
+            }
+        }
+        : ~ i rei 0
+        ~ < rei nall {
+            : s rls ( string_data ( vec_at [String] . pinfo all_lines rei ) )
+            : LlStore rst ( ll_parse_store rls )
+            ? == . rst status 1 {
+                : String rsv ( ll_last_word ( string_data . rst val ) )
+                : s rsp ( string_data . rst ptr )
+                : i rdi ( ll_map_get . pinfo def_idx ( string_data rsv ) )
+                : ~ b rfromslot F
+                ? >= rdi 0 {
+                    : s rdr ( string_data ( vec_at [String] . pinfo def_rhs rdi ) )
+                    ? >= ( nurl_str_find rdr `load ` ) 0 { = rfromslot ( __tv_rhs_names_raw_slot raw_slots raw_alias rdr ) } {}
+                } {}
+                : b rown | | ( __tv_is_raw_fresh ctx pinfo ( string_data rsv ) ) ( ll_map_has raw_sink_p ( string_data rsv ) ) rfromslot
+                ? & & rown ! ( ll_map_has slot_idx rsp ) ! ( ll_map_has jf_regs rsp ) { = raw_esc T } {}
+            } {}
+            ? & & ( __tv_defines_reg rls ) >= ( nurl_str_find rls ` = load ` ) 0 | >= ( nurl_str_find rls ` = load i8*,` ) 0 >= ( nurl_str_find rls ` = load ptr,` ) 0 {
+                ? ! ( __tv_rhs_names_raw_slot raw_slots raw_alias rls ) {
+                    ( ll_map_set raw_mem_ld ( string_data ( ll_first_word rls ) ) 1 )
+                } {}
+            } {}
+            = rei + rei 1
+        }
+    } {}
     ( vec_set [b] visited 0 T )
     : TvMeta m0 ( vec_at [TvMeta] metas 0 )
     // Seed owning parameter reg_slot mappings in meta0
@@ -3547,9 +3643,9 @@ $ `tv_core.nu`
                     // (nurlc's panic frame, `%__jf`, holds the addresses of
                     // the slots to release on unwinding; the function itself
                     // never reads it back - checked below)
-                    ? & == . est status 1 ! ( string_starts_with . est ptr `%__jf` ) { = estore T = esv ( ll_last_word ( string_data . est val ) ) } {}
+                    ? & == . est status 1 ! ( ll_map_has jf_regs ( string_data . est ptr ) ) { = estore T = esv ( ll_last_word ( string_data . est val ) ) } {}
                 } {}
-                ? & >= ( nurl_str_find ls `%__jf` ) 0 | ecall >= ( nurl_str_find ls ` = load ` ) 0 {
+                ? & | ecall >= ( nurl_str_find ls ` = load ` ) 0 ( __tv_rhs_names_jf jf_regs ls ) {
                     ^ ( __tv_res_unsup fname `a read of the panic frame that holds raw text slots' addresses` )
                 } {}
                 ? | estore ecall {
@@ -5141,6 +5237,12 @@ $ `tv_core.nu`
                                         // (an ordinary fresh temporary is no matter here:
                                         // `__tv_tmp_slot` tracks it per path)
                                         : b ar_owned | ( __tv_is_raw_fresh ctx pinfo ( string_data ar_s ) ) ( ll_map_has raw_sink_p ( string_data ar_s ) )
+                                        // (raw text loaded back from memory the model does not
+                                        // track, where owned raw text was stored: its hand-over
+                                        // could be a second owner's - refused)
+                                        ? & & raw_esc ( ll_map_has raw_mem_ld ( string_data ar_s ) ) < ( ll_map_get . meta reg_slot ( string_data ar_s ) ) 0 {
+                                            ^ ( __tv_res_unsup fname `raw text handed over from memory the model does not track` )
+                                        } {}
                                         // (owned raw text not yet tracked gets its identity at
                                         // its first hand-over: a value of its own, on this path's
                                         // metadata, which the hand-over then sinks - a second
