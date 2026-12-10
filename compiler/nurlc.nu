@@ -90750,6 +90750,18 @@ inline @ gen_field_store i lex i syms i cg → s {
     ^ r
 }
 
+// The flags a field store's destination set (__gen_field_store_body), put
+// back before its value is made: an index made in between may hold a store
+// of its own, which set them for its target. Read stale, a slice store's
+// value read out of a slot was taken for a raw buffer's move within itself,
+// or a raw buffer's move for a copy (review of github#2697).
+@ __fs_flags_put i syms s ind s raw s nst s man → v {
+    ( nurl_sym_def syms `__field_store_indirect__` ind )
+    ( nurl_sym_def syms `__field_store_rawptr__` raw )
+    ( nurl_sym_def syms `__field_store_nested__` nst )
+    ( nurl_sym_def syms `__field_store_manual__` man )
+}
+
 @ __gen_field_store_body i lex i syms i cg → s {
     : i bck_line g_stmt_line
     ( nurl_lex_advance lex )  // consume '.'
@@ -90863,6 +90875,14 @@ inline @ gen_field_store i lex i syms i cg → s {
     ( nurl_sym_def syms `__field_store_manual__`
     ? & __fs_named != 0 ( nurl_sym_len syms ( nurl_str_cat4 ( nurl_str_slice pt 1 - ( nurl_str_len pt ) 2 ) `__` ( nurl_lex_val lex ) `__idx` ) )
     `1` `` )
+    // (The four, kept: the index is made after them and before the value,
+    // and a store inside the index (`= . xs { = . p 0 42 k } . xs j`) sets
+    // them for its own target — __fs_flags_put puts them back before the
+    // value is made; review of github#2697.)
+    : s __fsf_ind ( nurl_str_cat ( nurl_sym_get syms `__field_store_indirect__` ) `` )
+    : s __fsf_raw ( nurl_str_cat ( nurl_sym_get syms `__field_store_rawptr__` ) `` )
+    : s __fsf_nst ( nurl_str_cat ( nurl_sym_get syms `__field_store_nested__` ) `` )
+    : s __fsf_man ( nurl_str_cat ( nurl_sym_get syms `__field_store_manual__` ) `` )
 
     // Slice aggregate "{ T*, i64 }": extract data ptr, then GEP + store.
     // Must NOT match a pointer-to-aggregate "{ … }*" (e.g. an option-
@@ -90893,6 +90913,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             : i __es_l ( nurl_lex_line lex )
             : i __es_c ( nurl_lex_col lex )
             ( __clo_tmp_set `` )
+            ( __fs_flags_put syms __fsf_ind __fsf_raw __fsf_nst __fsf_man )
             : s rhs ( gen_field_rhs lex syms cg )
             // Same store-time contract as the named-field path:
             // reject never-valid mixes, width-coerce the rest.
@@ -90945,6 +90966,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             : i __es_l ( nurl_lex_line lex )
             : i __es_c ( nurl_lex_col lex )
             ( __clo_tmp_set `` )
+            ( __fs_flags_put syms __fsf_ind __fsf_raw __fsf_nst __fsf_man )
             : s rhs ( gen_field_rhs lex syms cg )
             // Same store-time contract as the named-field path:
             // reject never-valid mixes, width-coerce the rest.
@@ -90987,6 +91009,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             // Generate RHS
             : i __es_tt ( nurl_lex_type lex )
             ( __clo_tmp_set `` )
+            ( __fs_flags_put syms __fsf_ind __fsf_raw __fsf_nst __fsf_man )
             : s rhs ( gen_field_rhs lex syms cg )
             // Same store-time contract as the named-field path:
             // reject never-valid mixes, width-coerce the rest.
@@ -91065,6 +91088,7 @@ inline @ gen_field_store i lex i syms i cg → s {
                         ( die_if_not_index lex idx_type `element` )
                         : i __es_tt ( nurl_lex_type lex )
                         ( __clo_tmp_set `` )
+                        ( __fs_flags_put syms __fsf_ind __fsf_raw __fsf_nst __fsf_man )
                         : s rhs ( gen_field_rhs lex syms cg )
                         // Same store-time contract as the named-field path:
                         // reject never-valid mixes, width-coerce the rest.
@@ -91112,6 +91136,7 @@ inline @ gen_field_store i lex i syms i cg → s {
                             ( nurl_sym_def syms `__last_field_fld__` ? ! nested ( nurl_str_cat fname `` ) ? == 0 ( nurl_str_len __fs_nn ) `` ( nurl_str_cat3 __fs_nn `.` fname ) )
                             : i __fs_px0 g_agg_fpfx_st
                             = g_agg_fpfx_st 1
+                            ( __fs_flags_put syms __fsf_ind __fsf_raw __fsf_nst __fsf_man )
                             : s rhs ( gen_field_rhs lex syms cg )
                             : b __fs_cenv != 0 ( nurl_sym_len syms `__last_closure_env__` )
                             = g_agg_fpfx_st __fs_px0
@@ -91221,6 +91246,7 @@ inline @ gen_field_store i lex i syms i cg → s {
                                 ( die_if_not_index lex idx_type `element` )
                                 : i __es_tt ( nurl_lex_type lex )
                                 ( __clo_tmp_set `` )
+                                ( __fs_flags_put syms __fsf_ind __fsf_raw __fsf_nst __fsf_man )
                                 : s rhs ( gen_field_rhs lex syms cg )
                                 // Same store-time contract as the named-field path:
                                 // reject never-valid mixes, width-coerce the rest.
@@ -91259,6 +91285,7 @@ inline @ gen_field_store i lex i syms i cg → s {
                     ( die_if_not_index lex idx_type `element` )
                     : i __es_tt ( nurl_lex_type lex )
                     ( __clo_tmp_set `` )
+                    ( __fs_flags_put syms __fsf_ind __fsf_raw __fsf_nst __fsf_man )
                     : s rhs ( gen_field_rhs lex syms cg )
                     // Same store-time contract as the named-field path:
                     // reject never-valid mixes, width-coerce the rest.
@@ -91340,6 +91367,7 @@ inline @ gen_field_store i lex i syms i cg → s {
                 ( nurl_sym_def syms `__last_field_fld__` fname )
                 : i __fs_px0 g_agg_fpfx_st
                 = g_agg_fpfx_st 1
+                ( __fs_flags_put syms __fsf_ind __fsf_raw __fsf_nst __fsf_man )
                 : s rhs ( gen_field_rhs lex syms cg )
                 : b __fs_cenv != 0 ( nurl_sym_len syms `__last_closure_env__` )
                 = g_agg_fpfx_st __fs_px0
