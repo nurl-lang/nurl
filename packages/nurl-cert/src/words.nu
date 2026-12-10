@@ -543,7 +543,18 @@ $ `util.nu`
             }
             ( vec_push [i] ends e )
             : i np ( vec_len [i] starts )
-            : ~ i x 0
+            // (a run of more than 32 parts, which no core IR nurlc writes
+            // has, would make one name per span of them, a number of names
+            // the square of its parts: it names `%*`, which keeps every
+            // `ty` line printed instead, `__wd_all_named`)
+            : ~ i x ? > np 32 np 0
+            ? > np 32 {
+                : b was ?? ( map_set [String i] m ( string_from `%*` ) 1 \ String a → i { ^ ( hash_string ( string_data a ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } ) {
+                    T _ → T
+                    F → F
+                }
+                ? ! was { = added T } {}
+            } {}
             ~ < x np {
                 : ~ i y x
                 ~ < y np {
@@ -809,6 +820,11 @@ $ `util.nu`
             = r0 + r0 3
         }
     }
+    // (a run too long to name each span of names every type, `%*`)
+    : b all_named ?? ( map_get_with [String i s] tyref `%*` \ s x → i { ^ ( hash_string x ) } \ String a s b → b { ^ ( eq_string ( string_data a ) b ) } ) {
+        T _ → T
+        F → F
+    }
     = r 0
     ~ < r nk {
         : i ka ( vec_at [i] kept r )
@@ -821,7 +837,7 @@ $ `util.nu`
             : i s1 ( vec_at [i] w1 0 )
             ? & >= s1 0 ! ( __wd_seen t s1 ( vec_at [i] w1 1 ) seen ) { = out F } {}
         } {}
-        ? | == ( vec_at [i] tym / r 3 ) 1 == ( vec_at [i] tym / r 3 ) 3 { = out F } {}
+        ? | & == ( vec_at [i] tym / r 3 ) 1 ! all_named == ( vec_at [i] tym / r 3 ) 3 { = out F } {}
         ? & == ( vec_at [i] kept + r 2 ) 1 ( __wd_first t ka kz h `prim` ) { = out F } {}
         ? out { ( __wd_line t ka kz h o first ) } {}
         = r + r 3

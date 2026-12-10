@@ -630,6 +630,8 @@ def refs(l):
     out = set()
     for run in re.findall(rb"[A-Za-z0-9_.]+", l):
         ps = re.split(rb"(__|\.)", run); parts, seps = ps[0::2], ps[1::2]
+        # (a run of more than 32 parts names `%*`: every type is kept)
+        if len(parts) > 32: out.add(b"%*"); continue
         for i in range(len(parts)):
             acc = parts[i]; out.add(b"%" + acc)
             for j in range(i + 1, len(parts)):
@@ -685,6 +687,7 @@ while grew:
         if tyc(r, top) and i not in named and r[1] in reach:
             named.add(i); new = refs(l) - reach
             if new: reach |= new; grew = True
+if b"%*" in reach: named = set(range(len(kept)))
 kept = [r for i, (r, top, _) in enumerate(kept)
         if not sumout(r, top) and not tprim(r, top) and not tsc(r, top) and not (tyc(r, top) and i not in named)]
 num = lambda w: "nat_lit 0x1" + w[::-1].hex()
