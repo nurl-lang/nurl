@@ -2359,16 +2359,18 @@ if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (3/4" "$SM/rest
     && ! grep -q "drops_lowered" "$RD"; then
     ok "Phase D: a graph with no slot map is listed with its reason, the others still embed (AGORA-1127)"
 else bad "Phase D: a graph with no slot map beside one that embeds (certify rc $rc, verify rc $vrc)"; fi
-# The break AGORA-1199 made: `eat` takes a `sink` raw string whose hand-over
-# and nurl_free Phase D's extractor does not read, so its record would say
-# the parameter owns nothing, which A2's call never makes true (D.Tie.startB).
-# tv writes no record for it and names why; the bundle keeps drops_safe.
+# The break AGORA-1199 made: `eat` takes a `sink` raw string, and a record
+# saying the parameter owns nothing would be one A2's call never makes true
+# (D.Tie.startB). tv writes no record for it and names why; the bundle keeps
+# drops_safe. (Since AGORA-1206 the parameter's release is read - it goes
+# through `__dropif_rawstr` - so the search gets further and stops at the
+# body's end; still no record.)
 cp tools/ncore/certify/raw_string_given_to_a_sink.nu "$SM/"
 "$C" certify "$SM/raw_string_given_to_a_sink.nu" "${CA[@]}" > "$SM/eat.out" 2>&1; rc=$?
 "$C" verify "$SM/raw_string_given_to_a_sink.cert" --formal "$ROOT/formal" > "$SM/eat_verify.out" 2>&1; vrc=$?
 ED="$SM/raw_string_given_to_a_sink.cert/Drops.lean"
 if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "^theorem drops_safe :$" "$ED" \
-    && grep -q "^-- not embedded: __nurl_fn.eat: a sink parameter is not moved in owning$" "$ED" \
+    && grep -q "^-- not embedded: __nurl_fn.eat: the body does not end where the function returns$" "$ED" \
     && ! grep -q "^-- embedded: __nurl_fn.eat " "$ED"; then
     ok "Phase D: a sink parameter whose hand-over the graph does not read gets no record, drops_safe stays (AGORA-1199)"
 else bad "Phase D: raw_string_given_to_a_sink's eat (certify rc $rc, verify rc $vrc)"; fi
@@ -2505,15 +2507,15 @@ EOF
 "$C" certify "$EV/view_len.nu" "${CA[@]}" > "$EV/certify.out" 2>&1; rc=$?
 "$C" verify "$EV/view_len.cert" --formal "$ROOT/formal" > "$EV/verify.out" 2>&1; vrc=$?
 ED="$EV/view_len.cert/Drops.lean"
-if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 2/4 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$EV/certify.out" \
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 3/4 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$EV/certify.out" \
     && grep -q "(.letv 2 (.view 0) " "$EV/view_len.cert/Program.lean" \
     && grep -q "^-- embedded: __nurl_fn.vlen (fn0, graph 0)$" "$ED" \
     && grep -q "R := \[\], k0 := 1 }" "$ED" \
     && grep -q "^-- not embedded: __nurl_fn.llen: its term is a stub (def assumed)$" "$ED" \
-    && grep -q "^-- not embedded: __nurl_fn.tlen: variable 2 is bound to a new value no slot of the graph makes$" "$ED" \
+    && grep -q "^-- embedded: __nurl_fn.tlen (fn2, graph 2)$" "$ED" \
     && grep -q "^-- embedded: _nurl_main (fn3, graph 3)$" "$ED" \
     && ! grep -q "SK.ofStmt does not read" "$ED"; then
-    ok "Phase D: vlen, its view binding read and its in parameter entered past the prelude, is placed; a stub and a new value no slot makes are ruled out before the body is read; main is placed (AGORA-1127, AGORA-1130)"
+    ok "Phase D: vlen, its view binding read and its in parameter entered past the prelude, is placed; a stub is ruled out before the body is read; tlen's raw text, released through __dropif_rawstr, and main are placed (AGORA-1127, AGORA-1130, AGORA-1206)"
 else bad "Phase D: view binding, stub and slotless new (certify rc $rc, verify rc $vrc)"; grep "embedded" "$ED" "$EV/certify.out"; fi
 # A division's graph branches twice into a block that panics (by zero, and
 # the least value by -1), which the body's straight line never takes: the
