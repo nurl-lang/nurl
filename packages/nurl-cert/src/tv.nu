@@ -4403,6 +4403,17 @@ $ `tv_core.nu`
                                 } {}
                                 ? ( vec_at [b] slot_uncond si ) {
                                     // Unconditional `!slot`: owns immediately on store!
+                                    // (…but `null` owns nothing: a raw text's slot
+                                    // emptied or initialised, `__dropif_rawstr`'s,
+                                    // stays empty, and the release of an empty slot
+                                    // is nothing in either model. Stored over a value
+                                    // the slot owns, it would lose that value: refused.
+                                    // AGORA-1206.)
+                                    : b st_null & ! sv_reg != 0 ( nurl_str_eq sv `null` )
+                                    ? & st_null != ( vec_at [i] . abs sk si ) SS_EMPTY {
+                                        ^ ( __tv_res_unsup fname `null stored over a value the slot owns` )
+                                    } {}
+                                    ? st_null {} {
                                     ? & sv_reg ( ll_map_has . meta agg_of sv ) {
                                         // Aggregate stored into `!slot`: `!slot` takes ownership of its members
                                         : i ai ( ll_map_get . meta agg_of sv )
@@ -4446,7 +4457,8 @@ $ `tv_core.nu`
                                             ? ! ( tv_step_abs abs nop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
                                         }
                                     }
-                                    ( vec_set [i] . meta flag_v si 1 )
+                                    }
+                                    ? ! st_null { ( vec_set [i] . meta flag_v si 1 ) } {}
                                 } {
                                     // Flagged slot (or jonly): record pending store until `store i1 ...`
                                     ? ( vec_at [b] def_off si ) {
@@ -4659,7 +4671,13 @@ $ `tv_core.nu`
                             ? < si 0 {
                                 ^ ( __tv_res_unsup fname `an unconditional release of a slot the model does not track` )
                             } {}
-                            ? >= si 0 {
+                            // (A raw text's slot holds null where it owns nothing -
+                            // never set, handed on, or released already: each of
+                            // `__dropif_rawstr`'s releases empties it - so releasing
+                            // it then frees nothing, and is nothing in the model.
+                            // AGORA-1206.)
+                            : b raw_noop & & >= si 0 >= ( nurl_str_find ls `@__dropif_rawstr(` ) 0 | | == ( vec_at [i] . abs sk si ) SS_EMPTY == ( vec_at [i] . abs sk si ) SS_CLEARED == ( vec_at [i] . abs sk si ) SS_REL
+                            ? & >= si 0 ! raw_noop {
                                 : TvOp dop @ TvOp { OP_DROPFORCE si 0 }
                                 ( vec_push [TvOp] ops dop )
                                 ? ! ( tv_step_abs abs dop ) {

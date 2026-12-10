@@ -1720,7 +1720,10 @@ $ `util.nu`
                 }
             } {}
         }
-        ? > ( string_len ot ) 0 {
+        // (A raw text, `i8*`, owns or not by the slot it is in, not by its
+        // type: a view of a String's bytes is one too. A slot of it is an
+        // owner where `__dropif_rawstr` releases it - AGORA-1206.)
+        ? & > ( string_len ot ) 0 ! ( nc_is ot `i8*` ) {
             ( ll_map_set owning_types ( string_data ot ) 1 )
             : i ni ( ll_map_get named_idx ( string_data ot ) )
             ? >= ni 0 {
