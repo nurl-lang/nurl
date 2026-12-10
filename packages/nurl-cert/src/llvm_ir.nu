@@ -121,6 +121,13 @@ $ `util.nu`
     ^ T
 }
 
+// `w` at `p` as an LLVM token: followed by whitespace (a space or a tab)
+@ ll_at_tok ( Slice u ) t i p s w → b {
+    ? ! ( ll_at t p w ) { ^ F } {}
+    : i e + p ( nurl_str_len w )
+    ^ > ( ll_skip_ws t e ( slice_len [u] t ) ) e
+}
+
 @ ll_skip_ws ( Slice u ) t i i0 i n → i {
     : ~ i k i0
     ~ & < k n ( ll_is_ws ( slice_byte t k ) ) { = k + k 1 }
@@ -425,7 +432,7 @@ $ `util.nu`
 @ ll_parse_load s line → LlLoad {
     // (the opcode first: a line that is not one is answered with no copy)
     : i rp0 ( ll_rhs_pos ( slice_of_str line ) )
-    ? | < rp0 0 ! ( ll_at ( slice_of_str line ) rp0 `load ` ) { ^ @ LlLoad { 0 ( string_new ) ( string_new ) ( string_new ) } } {}
+    ? | < rp0 0 ! ( ll_at_tok ( slice_of_str line ) rp0 `load` ) { ^ @ LlLoad { 0 ( string_new ) ( string_new ) ( string_new ) } } {}
     : ( Slice u ) t ( slice_of_str line )
     : i n ( slice_len [u] t )
     : ~ i rhs 0
@@ -434,8 +441,7 @@ $ `util.nu`
         F → { ^ @ LlLoad { 0 ( string_new ) ( string_new ) ( string_new ) } }
     }
     = rhs rp0
-    ? ! ( ll_at t rhs `load ` ) { ^ @ LlLoad { 0 ( string_new ) ( string_new ) ( string_new ) } } {}
-    : ~ i p + rhs 5
+    : ~ i p ( ll_skip_ws t + rhs 4 n )
     ? ( ll_at t p `volatile ` ) { = p + p 9 } {
         ? ( ll_at t p `atomic ` ) { = p + p 7 } {}
     }

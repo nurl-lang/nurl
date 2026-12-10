@@ -2394,6 +2394,7 @@ if tv_rc "$TP/tv_raw_alias_released_twice.llir" 3 "mismatch: _nurl_main uncondit
     && tv_rc "$TP/tv_raw_fresh_in_a_generic_slot_then_handed_over.llir" 3 "mismatch: _nurl_main unconditional drop of released, sunk, or borrowed slot" \
     && tv_rc "$TP/tv_raw_release_with_a_tab_before_true.llir" 0 "validated 2, unsupported 0, mismatch 0" \
     && tv_rc "$TP/tv_raw_spaced_load_lent.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_load_with_a_tab_lent.llir" 0 "validated 2, unsupported 0, mismatch 0" \
     && tv_rc "$TP/tv_raw_slot_also_released_under_a_flag.llir" 0 "unsupported: _nurl_main: a raw text slot also released under a flag" \
     && tv_rc "$TP/tv_raw_slot_frame_read_with_spacing.llir" 0 "unsupported: _nurl_main: a read of the panic frame that holds raw text slots' addresses" \
     && tv_rc "$TP/tv_raw_slot_read_again_after_a_hand_over.llir" 0 "unsupported: _nurl_main: a raw text slot read again after a hand-over emptied it" \

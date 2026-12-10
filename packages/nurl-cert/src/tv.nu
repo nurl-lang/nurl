@@ -1750,7 +1750,7 @@ $ `tv_core.nu`
     : i n ( slice_len [u] t )
     : i rp ( ll_rhs_pos t )
     : i p ? >= rp 0 rp ( ll_skip_ws t 0 n )
-    ? ( ll_at t p `load ` ) { ^ 1 } {}
+    ? ( ll_at_tok t p `load` ) { ^ 1 } {}
     // (`call` as __ll_call_kw reads it: the word, then no letter, digit or `_`)
     : ~ i cp p
     ? ( ll_at t p `tail ` ) { = cp + p 5 } {
