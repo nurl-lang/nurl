@@ -5050,9 +5050,11 @@ $ `tv_core.nu`
                                     : b ar_lent & ( tv_vec_has_i kidxs ai ) == raw_call_no ( ll_map_get raw_lent ( string_data ar_s ) )
                                     ? & > ( string_len ar_s ) 0 ! ar_lent {
                                         ? ( tv_vec_has_i kidxs ai ) { ( vec_push [String] kept_regs ( string_clone ar_s ) ) } {}
-                                        // (only owned raw text: a fresh result or a sink
-                                        // parameter; a view handed on twice is no matter)
-                                        : b ar_owned | | ( __tv_is_fresh ctx pinfo tmp_alias tmp_src ( string_data ar_s ) ) ( __tv_is_raw_fresh ctx pinfo ( string_data ar_s ) ) | ( ll_map_has raw_sink_p ( string_data ar_s ) ) ( ll_map_has raw_gone ( string_data ar_s ) )
+                                        // (only owned raw text: a `ret_owned=str` result or a
+                                        // sink parameter; a view handed on twice is no matter)
+                                        // (an ordinary fresh temporary is no matter here:
+                                        // `__tv_tmp_slot` tracks it per path)
+                                        : b ar_owned | ( __tv_is_raw_fresh ctx pinfo ( string_data ar_s ) ) | ( ll_map_has raw_sink_p ( string_data ar_s ) ) ( ll_map_has raw_gone ( string_data ar_s ) )
                                         ? & ar_owned < ( ll_map_get . meta reg_slot ( string_data ar_s ) ) 0 {
                                             // (an untracked value handed over a second time:
                                             // the first callee owns it already)
