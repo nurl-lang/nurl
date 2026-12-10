@@ -4755,7 +4755,7 @@ unsafe @ note_unsafe_item s pos s what → v {
 : ~ i g_ost 0
 // Did the arm mem_arm_hown last answered for take a payload out of an enum?
 // 1 once a parked raw text's release was emitted: the module defines
-// `__dropif_rawstr` (AGORA-1206).
+// `__nurl_rawstr_release` (AGORA-1206).
 : ~ i g_need_rawstr_drop 0
 : ~ i g_arm_fresh 0
 // The call whose answer mem_arm_hown last handed back as the arm's bit
@@ -34299,12 +34299,12 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
 }
 
 // (AGORA-1206) Release the raw text parked slot `ptr` holds, and empty it:
-// `__dropif_rawstr`, inlined, the one protocol nurl-cert reads for every
+// `__nurl_rawstr_release`, inlined, the one protocol nurl-cert reads for every
 // owner's release (its graph's slot and drop), where a `load` and
 // `nurl_free` of the slot were one it did not see.
 @ emit_rawstr_release s ptr → v {
     = g_need_rawstr_drop 1
-    ( nurl_print `  call void @__dropif_rawstr(i1 true, ptr ` ) ( nurl_print ptr ) ( nurl_print `)` )
+    ( nurl_print `  call void @__nurl_rawstr_release(i1 true, ptr ` ) ( nurl_print ptr ) ( nurl_print `)` )
 }
 
 // …and, at a loop body's back-edge (its fall-through, a `continue`), the
@@ -56483,7 +56483,7 @@ unsafe @ mem_path_to_indices s path → s {
             ? ( str_contains_word snap ptr ) { ( mem_dkeep_mark ptr ) } { = rel ( __words_join rel ptr ) }
         }
     }
-    // (Released last first; `__dropif_rawstr` empties each slot, so a
+    // (Released last first; `__nurl_rawstr_release` empties each slot, so a
     // loop body's next pass finds NULL at the binding's free-old.)
     ( mem_rawstr_release_lifo syms rel )
 }
@@ -114309,7 +114309,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
     ( emit_pending_dkparks )
     ( emit_pending_dropifs )
     ? != 0 g_need_rawstr_drop {
-        ( nurl_print `define linkonce_odr void @__dropif_rawstr(i1 %c, ptr %p) alwaysinline {\nentry:\n  br i1 %c, label %t, label %x\nt:\n  %v = load i8*, ptr %p\n  store i8* null, ptr %p\n  call void @nurl_free(i8* %v)\n  br label %x\nx:\n  ret void\n}\n` )
+        ( nurl_print `define linkonce_odr void @__nurl_rawstr_release(i1 %c, ptr %p) alwaysinline {\nentry:\n  br i1 %c, label %t, label %x\nt:\n  %v = load i8*, ptr %p\n  store i8* null, ptr %p\n  call void @nurl_free(i8* %v)\n  br label %x\nx:\n  ret void\n}\n` )
     } {}
     ? != 0 g_use_jdrop_rawstr {
         ( nurl_print `define linkonce_odr void @__jdrop_rawstr(ptr %p) {\nentry:\n  %v = load i8*, ptr %p\n  store i8* null, ptr %p\n  call void @nurl_free(i8* %v)\n  ret void\n}\n` )
