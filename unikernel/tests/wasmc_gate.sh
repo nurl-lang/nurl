@@ -87,7 +87,10 @@ PROGS="hello showcase test_04_enum_variants_and_match test_05_closures_and_captu
 args=""
 for p in $PROGS; do
     cp "$ROOT/compiler/tests/$p.nu" "$WORK/fs/$p.nu"
-    if ! "$NURLC" "$WORK/fs/$p.nu" > "$WORK/fs/$p.nu.ll" 2>"$WORK/native.err"; then
+    # Named as the guest names it (a bare file name in its fs): the IR
+    # carries the source path (a bounds check's panic says where), so the
+    # same program under another path is not the same IR.
+    if ! ( cd "$WORK/fs" && "$NURLC" "$p.nu" > "$p.nu.ll" 2>"$WORK/native.err" ); then
         say "FAIL: the NATIVE compiler could not compile $p.nu"
         tail -3 "$WORK/native.err" | sed 's/^/wasmc_gate:   /'
         exit 1
