@@ -3466,7 +3466,7 @@ $ `tv_core.nu`
             : ~ i rli 0
             ~ < rli nall {
                 : s rls ( string_data ( vec_at [String] . pinfo all_lines rli ) )
-                ? & ( __tv_defines_reg rls ) < ( nurl_str_find rls ` = load ` ) 0 {
+                ? & ( __tv_defines_reg rls ) != 1 . ( ll_parse_load rls ) status {
                     : String rdf ( ll_first_word rls )
                     : ( Vec String ) rw ( __tv_operands rls )
                     : ~ i rwi 1
@@ -3704,7 +3704,12 @@ $ `tv_core.nu`
             // the slot holds (loaded from it, nothing stored since), it empties
             // the slot - so a raw text's later release of it frees nothing.
             // Observed only; the steps below see the line as before. AGORA-1206.
-            : b is_axf & == lk 3 | >= ( nurl_str_find ls `@__nurl_argxfen(` ) 0 >= ( nurl_str_find ls `@__nurl_argxfer(` ) 0
+            // (by the parsed callee, not by text anywhere in the line)
+            : ~ b is_axf F
+            ? == lk 3 {
+                : LlCall axk ( ll_parse_call ls )
+                = is_axf & . axk has_callee | ( nc_is . axk callee `@__nurl_argxfen` ) ( nc_is . axk callee `@__nurl_argxfer` )
+            } {}
             ? & == lk 3 ! is_axf { = raw_call_no + raw_call_no 1 } {}
             ? is_axf {
                 : LlCall axc ( ll_parse_call ls )
@@ -3736,7 +3741,7 @@ $ `tv_core.nu`
             // slot's address - `getelementptr`, `bitcast`, `select`, `phi`,
             // `ptrtoint`, a call's result - may yield it; only a `load` reads
             // the slot's value instead.
-            ? & & > ( map_len [String i] raw_slots ) 0 ( __tv_defines_reg ls ) < ( nurl_str_find ls ` = load ` ) 0 {
+            ? & & > ( map_len [String i] raw_slots ) 0 ( __tv_defines_reg ls ) != lk 1 {
                 : ( Vec String ) aw ( __tv_operands ls )
                 : String adef ( ll_first_word ls )
                 : ~ i awi 0
@@ -3757,7 +3762,14 @@ $ `tv_core.nu`
             // other than the protocol's own: a later reload or the callee
             // could write the slot unseen - refused
             ? > ( map_len [String i] raw_slots ) 0 {
-                : b ecall & >= ( nurl_str_find ls `call ` ) 0 & & < ( nurl_str_find ls `@__nurl_rawstr_release(` ) 0 < ( nurl_str_find ls `@__nurl_argxf` ) 0 < ( nurl_str_find ls `@__dropif` ) 0
+                // (the protocol's own calls by their parsed callee, not by text
+                // anywhere in the line)
+                : ~ b ecall F
+                ? == lk 3 {
+                    : LlCall ecc ( ll_parse_call ls )
+                    : b eproto & . ecc has_callee | | | ( nc_is . ecc callee `@__nurl_rawstr_release` ) ( nc_is . ecc callee `@__nurl_argxfen` ) ( nc_is . ecc callee `@__nurl_argxfer` ) ( string_starts_with . ecc callee `@__dropif` )
+                    = ecall ! eproto
+                } {}
                 : ~ b estore F
                 : ~ String esv ( string_new )
                 ? == lk 2 {
@@ -3813,7 +3825,7 @@ $ `tv_core.nu`
             // identity (its first store or hand-over): the copy would not
             // carry it, so a hand-over of the copy would go unseen - refused
             // (an `icmp` reads the pointer and yields an `i1`: no copy)
-            ? & & & ( __tv_defines_reg ls ) < ( nurl_str_find ls ` = load ` ) 0 != lk 3 < ( nurl_str_find ls ` = icmp ` ) 0 {
+            ? & & & ( __tv_defines_reg ls ) != lk 1 != lk 3 < ( nurl_str_find ls ` = icmp ` ) 0 {
                 : ( Vec String ) cw ( __tv_operands ls )
                 : String cdef ( ll_first_word ls )
                 : ~ i cwi 1
@@ -5000,6 +5012,13 @@ $ `tv_core.nu`
                                                     : TvOp nop @ TvOp { OP_NEW si 0 }
                                                     ( vec_push [TvOp] ops nop )
                                                     ? ! ( tv_step_abs abs nop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
+                                                    // (AGORA-1206: owned raw text stored into a slot of
+                                                    // another kind is that slot's owner from here: its
+                                                    // register carries the slot's group, so a later
+                                                    // hand-over of it meets the same owner, not a second)
+                                                    ? & sv_reg | ( __tv_is_raw_fresh ctx pinfo sv ) ( ll_map_has raw_sink_p sv ) {
+                                                        ( ll_map_set . meta reg_slot sv si )
+                                                    } {}
                                                 }
                                             }
                                         }

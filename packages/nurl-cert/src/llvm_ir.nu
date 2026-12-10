@@ -613,7 +613,7 @@ $ `util.nu`
     ? & & rawd != 0 ( nurl_str_eq ( string_data ( ll_first_word ( string_data a0 ) ) ) `i1` ) | != 0 ( nurl_str_eq ( string_data f0 ) `false` ) != 0 ( nurl_str_eq ( string_data f0 ) `0` ) {
         ^ @ LlPair { 1 f0 w1 }
     } {}
-    ? | ! ( string_starts_with a0 `i1 ` ) ! ( ll_is_reg ( string_data w1 ) ) {
+    ? | == 0 ( nurl_str_eq ( string_data ( ll_first_word ( string_data a0 ) ) ) `i1` ) ! ( ll_is_reg ( string_data w1 ) ) {
         ^ @ LlPair { -1 ( string_new ) ( string_new ) }
     } {}
     ^ @ LlPair { 1 ( ll_last_word ( string_data a0 ) ) w1 }

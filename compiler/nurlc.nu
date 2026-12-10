@@ -53268,7 +53268,10 @@ unsafe @ gen_match i lex i syms i cg → s {
                 : s nt ( __lc_new syms cs strs 1 F )
                 ( nurl_sym_set_deep syms `__owned_strings__` ( __lc_join nb strs ) )
                 ( mem_drop_new_strings syms cg strs )
-                ( nurl_sym_set_deep syms `__owned_strings__` ( __lc_join nt strs ) )
+                // (AGORA-1206: the retained records after the outer list, so
+                // the list stays in binding order and its backward release
+                // frees the last bound first)
+                ( nurl_sym_set_deep syms `__owned_strings__` ( __lc_join strs nt ) )
             } {}
         } {}
         : s cf ( nurl_sym_get syms `__owned_struct_fields__` )
