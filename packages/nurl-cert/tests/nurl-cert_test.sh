@@ -2366,6 +2366,7 @@ if "$C" tv "$TP/tv_raw_alias_released_twice.llir" --sums "$TS" --verbose 2>&1 | 
     && "$C" tv "$TP/tv_raw_null_fact_withdrawn_by_an_unset_copy.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a raw text slot's null fact withdrawn after a release relied on it" \
     && "$C" tv "$TP/tv_raw_release_flag_not_a_constant.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a raw text release whose flag is not a constant" \
     && "$C" tv "$TP/tv_raw_fresh_compared_before_its_store.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
+    && "$C" tv "$TP/tv_raw_fresh_compared_with_spacing_before_its_store.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
     && "$C" tv "$TP/tv_raw_slot_written_through_a_tight_select.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
     && "$C" tv "$TP/tv_raw_slot_written_through_a_later_phi.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
     && "$C" tv "$TP/tv_raw_slot_address_in_a_false_panic_frame.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a raw text slot's address stored or handed to a call" \

@@ -1622,6 +1622,13 @@ $ `tv_core.nu`
 // Is the line exactly nurlc's registration of its panic frame with the
 // journal, or that frame's forget - by the parsed callee and its every
 // argument, not by text anywhere in the line (AGORA-1206)?
+// (AGORA-1206) an `icmp` by its opcode after `=`, whatever the spacing
+@ __tv_is_icmp s ls → b {
+    : ( Slice u ) t ( slice_of_str ls )
+    : i rp ( ll_rhs_pos t )
+    ^ & >= rp 0 ( ll_at t rp `icmp ` )
+}
+
 // (AGORA-1206) a load by its parsed form, whatever the spacing around `=`
 @ __tv_is_load s ls → b {
     ? < ( nurl_str_find ls `load ` ) 0 { ^ F } {}
@@ -3532,7 +3539,7 @@ $ `tv_core.nu`
                             ? == 3 ( __tv_line_kind rls ) {
                                 = oown ( __tv_is_raw_fresh ctx pinfo ( string_data odf ) )
                             } {
-                                ? < ( nurl_str_find rls ` = icmp ` ) 0 {
+                                ? ! ( __tv_is_icmp rls ) {
                                     : ( Vec String ) ow ( __tv_operands rls )
                                     : ~ i owi 1
                                     ~ < owi ( vec_len [String] ow ) {
@@ -3597,7 +3604,7 @@ $ `tv_core.nu`
             : ~ i rmi 0
             ~ < rmi nall {
                 : s rls ( string_data ( vec_at [String] . pinfo all_lines rmi ) )
-                ? & & & ( __tv_defines_reg rls ) ! ( __tv_is_load rls ) != 3 ( __tv_line_kind rls ) < ( nurl_str_find rls ` = icmp ` ) 0 {
+                ? & & & ( __tv_defines_reg rls ) ! ( __tv_is_load rls ) != 3 ( __tv_line_kind rls ) ! ( __tv_is_icmp rls ) {
                     : String mdf ( ll_first_word rls )
                     ? ! ( ll_map_has raw_mem_ld ( string_data mdf ) ) {
                         : ( Vec String ) mw ( __tv_operands rls )
@@ -3840,7 +3847,7 @@ $ `tv_core.nu`
             // identity (its first store or hand-over): the copy would not
             // carry it, so a hand-over of the copy would go unseen - refused
             // (an `icmp` reads the pointer and yields an `i1`: no copy)
-            ? & & & ( __tv_defines_reg ls ) != lk 1 != lk 3 < ( nurl_str_find ls ` = icmp ` ) 0 {
+            ? & & & ( __tv_defines_reg ls ) != lk 1 != lk 3 ! ( __tv_is_icmp ls ) {
                 : ( Vec String ) cw ( __tv_operands ls )
                 : String cdef ( ll_first_word ls )
                 : ~ i cwi 1
