@@ -401,7 +401,11 @@ $ `stdlib/core/string.nu`
 NU
 "$NURLC" --emit-core "$TMP/two.nu" > "$TMP/two.core" 2> /dev/null || bad "two: nurlc --emit-core"
 rc=$(tl "$TMP/two.core")
-if [ "$rc" = 0 ] && python3 - "$TMP/out" <<'EOF2'
+if [ "$rc" != 0 ]; then
+    bad "a payload of two Strings translates (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3
+elif ! command -v python3 > /dev/null; then
+    echo "  SKIP  a payload of two Strings: the projections' order (no python3)"
+elif python3 - "$TMP/out" <<'EOF2'
 import re, sys
 t = open(sys.argv[1]).read()
 f = t[t.index("def fn0 "):t.index("def fn1 ")]
@@ -411,7 +415,7 @@ ok = a and b and a.group(2) != b.group(2) and f.index("(.len %s)" % a.group(2)) 
 sys.exit(0 if ok else 1)
 EOF2
 then ok "a payload of two Strings: field 0 is the fst and field 1 the snd of its variant's projection, read in order"
-else bad "a payload of two Strings: field 0 is the fst and field 1 the snd (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3; fi
+else bad "a payload of two Strings: field 0 is the fst and field 1 the snd"; fi
 # ...and a statement that names the matched value between two payload
 # reads of its arm (raw IR: nurlc binds an arm's payloads first) refuses
 # the second, which a write there could leave reading another variant
