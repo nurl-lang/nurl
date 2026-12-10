@@ -51,9 +51,12 @@ cd "$ROOT"
 #                            the code `( mem_send_check [T] x what )`
 #                            expands to (__nurl_sendck_<T>, a closure env's
 #                            sendck slot; MEMORY.md §6.5)
+#   nurl_panic_index_u     — compiler-emitted: a slice index of an unsigned
+#                            type checked past the length (AGORA-1189);
+#                            the library calls nurl_panic_index
 #   printf                 — variadic libc; documented C everywhere
 #   strtod                 — i8** out-param; use float.nu's checked parsers
-SKIP='^(llvm\.dbg\.declare|llvm\.trunc\.f32|llvm\.trunc\.f64|nurl_init|nurl_journal_push|nurl_journal_push_drop|nurl_journal_push_drop2|nurl_journal_forget|nurl_journal_forget_slot|nurl_journal_disown|nurl_jframe_drop|nurl_jframe_clo_drop|nurl_jdrop_cloenv|nurl_ret_owned_get|nurl_ret_owned_set|nurl_ret_hown_get|nurl_ret_hown_set|nurl_vec_slot_clear_if|nurl_closure_own|nurl_closure_adopt|nurl_closure_own_copy|nurl_closure_handover|nurl_closure_slice_drop|nurl_vec_drop|nurl_cc_visit|nurl_closure_cc_trace|nurl_closure_send_check|nurl_sendck_begin|nurl_sendck_visit|nurl_sendck_end|nurl_vec_clone|printf|strtod)$'
+SKIP='^(llvm\.dbg\.declare|llvm\.trunc\.f32|llvm\.trunc\.f64|nurl_init|nurl_journal_push|nurl_journal_push_drop|nurl_journal_push_drop2|nurl_journal_forget|nurl_journal_forget_slot|nurl_journal_disown|nurl_jframe_drop|nurl_jframe_clo_drop|nurl_jdrop_cloenv|nurl_ret_owned_get|nurl_ret_owned_set|nurl_ret_hown_get|nurl_ret_hown_set|nurl_vec_slot_clear_if|nurl_closure_own|nurl_closure_adopt|nurl_closure_own_copy|nurl_closure_handover|nurl_closure_slice_drop|nurl_vec_drop|nurl_cc_visit|nurl_closure_cc_trace|nurl_closure_send_check|nurl_sendck_begin|nurl_sendck_visit|nurl_sendck_end|nurl_vec_clone|nurl_panic_index_u|printf|strtod)$'
 
 # `__emit_rt_decl_as` is the same registration for a builtin the module
 # defines inline (nurl_free): the `declare` it is given is its contract.

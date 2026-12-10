@@ -248,6 +248,7 @@ $ `coreir.nu`
 @ __pp_rt_kind s nm → String {
     ? ( __pp_is nm `nurl_panic` ) { ^ ( string_from `an explicit panic (nurl_panic)` ) } {}
     ? ( __pp_is nm `nurl_panic_index` ) { ^ ( string_from `an index past the end (nurl_panic_index)` ) } {}
+    ? ( __pp_is nm `nurl_panic_index_u` ) { ^ ( string_from `an index past the end (nurl_panic_index_u)` ) } {}
     : String w ( string_from `a call to ` )
     ( string_push_str w nm )
     ( string_push_str w `, which can start a panic` )
@@ -290,8 +291,8 @@ $ `coreir.nu`
                             = q + q 1
                         }
                     } {
-                        // (the two that are a panic by their name need no answer)
-                        : i a ? | ( __pp_is callee `nurl_panic` ) ( __pp_is callee `nurl_panic_index` ) 1 ( __pp_get ans callee -1 )
+                        // (the three that are a panic by their name need no answer)
+                        : i a ? | | ( __pp_is callee `nurl_panic` ) ( __pp_is callee `nurl_panic_index` ) ( __pp_is callee `nurl_panic_index_u` ) 1 ( __pp_get ans callee -1 )
                         ? != a 0 {
                             : String kd ( __pp_rt_kind callee )
                             ? < a 0 { ( string_push_str kd ` (nurlc gave no answer for it)` ) } {}
@@ -381,6 +382,12 @@ $ `coreir.nu`
         ? cap { ( __pp_point pts f fn . fn line `a closure capture's taken check` ) } {
             ? | == inl 0 unk { ( __pp_point pts f fn . fn line `a check codegen writes inline that no statement shows` ) } {}
         }
+    } {}
+    // flag bit 4: a slice index checked inline, a read or a store past the
+    // end. No statement row shows it, so it is listed at the function
+    // whenever the function has one, beside whatever else is listed.
+    ? != 0 & . fn flags 16 {
+        ( __pp_point pts f fn . fn line `an index past the end of a slice (a checked read or store)` )
     } {}
 }
 

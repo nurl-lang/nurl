@@ -456,7 +456,10 @@ jobs:
           curl -fsSL --retry 5 --retry-delay 5 -o "$RUNNER_TEMP/lean.zip" \
             "https://github.com/leanprover/lean4/releases/download/v${LEAN_VERSION}/lean-${LEAN_VERSION}-windows.zip"
           echo "${LEAN_SHA256}  $RUNNER_TEMP/lean.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/lean.zip" -d "$RUNNER_TEMP/lean"
+          # (Windows' own bsdtar reads a zip; Git Bash's GNU tar does not, and
+          # some runner images have no unzip on its PATH - AGORA-1208)
+          mkdir -p "$RUNNER_TEMP/lean"
+          "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$RUNNER_TEMP/lean.zip")" -C "$(cygpath -w "$RUNNER_TEMP/lean")"
           echo "$(cygpath -w "$RUNNER_TEMP/lean/lean-${LEAN_VERSION}-windows/bin")" >> "$GITHUB_PATH"
       # formal/.lake from an earlier run (AGORA-1131): Lake builds again every module
       # whose sources or toolchain changed (its trace holds their hashes),

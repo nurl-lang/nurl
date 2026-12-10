@@ -232,6 +232,16 @@ one() {
     # …and strip the repo root, as both hosted runners do: an index panic
     # names its caller's file as compiled (absolute here).
     got_out=$(sed -e 's/\r$//' -e "s|$ROOT/||g" "$work/out.raw")
+    # nolibc's abort() says "nurl: abort" on stderr before it exits 134
+    # (unikernel/nolibc/misc.c): on a booted image there is no shell to
+    # report the abort, so the program says it itself. Under glibc the
+    # shell's "Aborted" goes to the runner, not into the program's output,
+    # so the hosted goldens never hold it. It is this target's report of
+    # the exit status, not the program's output: drop that one last line,
+    # and only with that status.
+    if [ "$got_exit" = 134 ]; then
+        got_out=$(printf '%s\n' "$got_out" | sed '${/^nurl: abort$/d;}')
+    fi
     if [ "$got_exit" = "$want_exit" ] && [ "$got_out" = "$want_out" ]; then
         echo "PASS $name"
     else

@@ -18,7 +18,7 @@ build it from `nurlc_lastgood.ll` with nothing but clang). Why it is not
 split into modules of its own either:
 [ADR 0003](../adr/0003-one-file-compiler.md). There is **no
 AST**, and the one IR data structure, the core IR (below), is built beside
-the walk and read only by `--emit-core` and `--engine`: parsing, type checking, borrow checking
+the walk; a default compile's ownership engine reads it, `--emit-core` prints it without running the engine, and `--walk-decides` builds none: parsing, type checking, borrow checking
 and code generation are one recursive descent (`parse_program` →
 `gen_stmt` / `gen_expr` / `gen_*`) that **emits LLVM IR text to stdout
 as it walks** (`emit` = `nurl_print`). What crosses statement/function
@@ -222,7 +222,7 @@ get — returned values are owned copies).
 | auto-drop | `mem_*` journal (function-local handles) + `g_auto_drop_strings` | owned-resource journal driving scope-exit frees |
 | DWARF | `g_dbg_*` | metadata id allocator + queued `!DI*` blobs; only live under `--g` |
 | lint | `g_lint*` | usage recording; only under `--lint` |
-| core IR | `g_core_*` | the function being lowered: statement words, variables, places, the operand stack, the temporaries not yet released; the printed module. Idle (`g_core_live` 0) without `--emit-core` |
+| core IR | `g_core_*` | the function being lowered: statement words, variables, places, the operand stack, the temporaries not yet released; the printed module. Built in a default compile, where the ownership engine reads it; idle (`g_core_on` 0) under `--walk-decides` or `--walk-rows-off` |
 | visibility/modules | `g_vis_syms`, `g_pending_pub` | import graph + pub tracking for cross-file access checks |
 | module emission | `g_dce_*`, `g_split_*`, `g_sanitize_address` | buffered module, live-function index, partitioning and ASan attribute policy; whole run, written at final emission |
 

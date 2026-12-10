@@ -12,6 +12,14 @@
 //      silent peer, a 100 ms timeout, a deadline 5 s away), and is the
 //      socket's again once the deadline is cleared.
 //   5. Nothing asked for, past the deadline: an empty read, no error.
+//   6. A deadline set before an in-place upgrade (tcp_starttls) bounds
+//      the TLS reads after it: a server that completes the handshake and
+//      sends nothing, the socket's timeout 5 s, a 500 ms deadline.
+//   7. A read that does not wait (tcp_try_read_into) on TLS past its
+//      deadline still reads the record that is there.
+//   8. A read deadline does not shorten a later write on TLS: after a
+//      read under a 300 ms deadline, 32 MB to a peer that starts reading
+//      only after 700 ms go out whole (the socket's timeout is 5 s).
 // requires: live fibers
 
 $ `stdlib/core/string.nu`
@@ -83,6 +91,12 @@ $ `stdlib/ext/env.nu`
     : i tport ( __port tls )
     : TcpListener quiet ?? ( tcp_listen `127.0.0.1` 0 ) { T l → l F _ → { ^ 4 } }
     : i qport ( __port quiet )
+    : TcpListener up ?? ( tcp_listen_tls `127.0.0.1` 0 cp kp ) { T l → l F _ → { ^ 5 } }
+    : i uport ( __port up )
+    : TcpListener tr ?? ( tcp_listen_tls `127.0.0.1` 0 cp kp ) { T l → l F _ → { ^ 6 } }
+    : i trport ( __port tr )
+    : TcpListener wr ?? ( tcp_listen_tls `127.0.0.1` 0 cp kp ) { T l → l F _ → { ^ 7 } }
+    : i wrport ( __port wr )
 
     // the dripping peer: a byte every 50 ms for 2 s
     ( spawn \ → v {
@@ -102,6 +116,44 @@ $ `stdlib/ext/env.nu`
     ( spawn \ → v {
         ?? ( tcp_connect_tls `127.0.0.1` tport `localhost` 0 ) {
             T c → { ( sleep_ms 2000 ) }
+            F _ → {}
+        }
+    } )
+    // the silent TLS server of case 6: the handshake, then 2 s of nothing
+    ( spawn \ → v {
+        ?? ( tcp_accept up ) {
+            T c → { ( sleep_ms 2000 ) }
+            F _ → {}
+        }
+    } )
+    // case 7's client: one record 100 ms after the handshake (so it is
+    // not read along with the handshake's last flight), then 2 s of nothing
+    ( spawn \ → v {
+        ?? ( tcp_connect_tls `127.0.0.1` trport `localhost` 0 ) {
+            T c → {
+                ( sleep_ms 100 )
+                ?? ( tcp_write_str c `hello` ) { T _ → {} F _ → {} }
+                ( sleep_ms 2000 )
+            }
+            F _ → {}
+        }
+    } )
+    // case 8's client: one byte 100 ms after the handshake (the server's
+    // read waits for it under the deadline), then 700 ms before it reads
+    // the 32 MB
+    ( spawn \ → v {
+        ?? ( tcp_connect_tls `127.0.0.1` wrport `localhost` 0 ) {
+            T c → {
+                ( sleep_ms 100 )
+                ?? ( tcp_write_str c `x` ) { T _ → {} F _ → {} }
+                ( sleep_ms 700 )
+                : ( Vec u ) b ( vec_new [u] )
+                : ~ i got 0
+                ~ < got 33554432 {
+                    ( vec_clear [u] b )
+                    ?? ( tcp_read_into c b 65536 ) { T k → { = got + got k } F _ → { ^ v } }
+                }
+            }
             F _ → {}
         }
     } )
@@ -157,6 +209,58 @@ $ `stdlib/ext/env.nu`
                 ?? ( tcp_read_chunk c 0 ) {
                     T v → { ( __say `empty_read=` ? == ( vec_len [u] v ) 0 `yes` `no` ) }
                     F e → { ( __say `empty_read=` ( net_err_name e ) ) }
+                }
+            }
+            F _ → {}
+        }
+        // 6. set before tcp_starttls, kept by the TLS reads after it
+        ?? ( tcp_connect `127.0.0.1` uport ) {
+            T c → {
+                ( tcp_set_timeout c 5000 )
+                : i t0 ( monotonic_ns )
+                ( tcp_set_read_deadline c + ( monotonic_ms ) 500 )
+                ?? ( tcp_starttls c `localhost` F ) {
+                    T _ → { ( __read_until_err c t0 400 1500 ) }
+                    F e → { ( __say `starttls=` ( net_err_name e ) ) }
+                }
+            }
+            F _ → {}
+        }
+        // 7. a try-read past the deadline reads what is there
+        ?? ( tcp_accept tr ) {
+            T c → {
+                ( tcp_set_timeout c 5000 )
+                ( tcp_set_read_deadline c + ( monotonic_ms ) 1 )
+                ( sleep_ms 300 )
+                : ( Vec u ) b ( vec_new [u] )
+                : ~ i n 0
+                : ~ i tries 0
+                ~ & == n 0 < tries 50 {
+                    ?? ( tcp_try_read_into c b 64 ) {
+                        T k → { = n k }
+                        F e → { ( __say `try_read=` ( net_err_name e ) ) = tries 50 }
+                    }
+                    = tries + tries 1
+                    ? == n 0 { ( sleep_ms 10 ) } {}
+                }
+                ( __say `try_read_past_deadline=` ? > n 0 `yes` `no` )
+            }
+            F _ → {}
+        }
+        // 8. a write after a read under a deadline has the socket's timeout
+        ?? ( tcp_accept wr ) {
+            T c → {
+                ( tcp_set_timeout c 5000 )
+                ( tcp_set_read_deadline c + ( monotonic_ms ) 300 )
+                : ( Vec u ) b ( vec_new [u] )
+                // the byte: this read gives the socket what is left of the
+                // deadline as its timeout, and the deadline stays set
+                ?? ( tcp_read_into c b 64 ) { T _ → {} F e → { ( __say `read=` ( net_err_name e ) ) } }
+                : ( Vec u ) big ( vec_new [u] )
+                : b _z ( vec_resize_zeroed [u] big 33554432 )
+                ?? ( tcp_write_all c big ) {
+                    T _ → { ( __say `write_after_read_deadline=` `yes` ) }
+                    F e → { ( __say `write_after_read_deadline=` ( net_err_name e ) ) }
                 }
             }
             F _ → {}
