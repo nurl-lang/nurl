@@ -4502,6 +4502,13 @@ unsafe @ note_unsafe_item s pos s what → v {
 : ~ i g_vis_file_gen 0
 : ~ i g_ut_gen -1
 : ~ b g_ut_res F
+// mem_lent_cond's calls, counted (`g_lc_seq`), and the one that last
+// published which call its bit answers for (`g_lc_at`: the symbols
+// `__last_lc_pair__` and `__last_lc_reg__`). A later call bumps the count, so
+// a stale pair is never read, without a symbol written on every stored
+// value (AGORA-1197).
+: ~ i g_lc_seq 0
+: ~ i g_lc_at -1
 // Whether this function's walk has recorded any view dependency
 // (bck_dep_add), and statement `vpass` rows pending (bck_stash_vpass).
 : ~ i g_bck_has_deps 0
@@ -93664,7 +93671,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         : ~ s __fld_rreg ``
         ? ( is_ident_tok fld_first_tt )
         { = fld_lent ( mem_lent_cond syms cg ( nurl_sym_get syms fld_first_val ) fld_first_tt fld_first_val )
-            = __fld_rreg ( nurl_sym_get syms `__last_lc_reg__` ) = __fld_rpair ? != 0 ( nurl_str_len __fld_rreg ) ( nurl_sym_get syms `__last_lc_pair__` ) ``
+            ? == g_lc_at g_lc_seq { = __fld_rreg ( nurl_sym_get syms `__last_lc_reg__` ) = __fld_rpair ( nurl_sym_get syms `__last_lc_pair__` ) } {}
             // (A view that cannot be copied, in a literal built as a call's
             // argument, is shown to the callee with the literal, as the
             // bare argument is: nothing of it is the literal's to drop
@@ -94062,7 +94069,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // A borrowed String / Vec stored into the aggregate: its copy.
         ? ! ( is_ident_tok fld_first_tt ) {
             = fld_lent ( mem_lent_cond syms cg fty fld_eff_tt fld_first_val )
-            = __fld_rreg ( nurl_sym_get syms `__last_lc_reg__` ) = __fld_rpair ? != 0 ( nurl_str_len __fld_rreg ) ( nurl_sym_get syms `__last_lc_pair__` ) ``
+            ? == g_lc_at g_lc_seq { = __fld_rreg ( nurl_sym_get syms `__last_lc_reg__` ) = __fld_rpair ( nurl_sym_get syms `__last_lc_pair__` ) } {}
         } {}
         // (…but a field taken out of a call's result is a value of its own,
         // h266: it moves in.)
@@ -94329,7 +94336,8 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                 // every payload is owned answers statically. Marked per call
                 // outright, env_get, bytes_from_hex and json_clone answered
                 // per call for a `string_from` or a fresh Vec, AGORA-1197.)
-                ? & & != 0 ( nurl_str_len __fld_rpair ) != 0 ( nurl_str_len __fld_rreg ) ( seq fld_lent __fld_rreg ) { ( mem_hown_dyn_if syms __fld_rpair ) } { ( mem_hown_mark_dyn syms ) }
+                : s __fld_rp ? & & != 0 ( nurl_str_len __fld_rpair ) != 0 ( nurl_str_len __fld_rreg ) ( seq fld_lent __fld_rreg ) ( __retown_pair __fld_rpair ) ``
+                ? != 0 ( nurl_str_len __fld_rp ) { ( mem_hown_dyn_if syms __fld_rp ) } { ( mem_hown_mark_dyn syms ) }
                 = fval ( mem_emit_cloneif cg fty fval ( mem_hown_static syms cg __dcc ) )
                 : ~ s __down ( nurl_cg_reg cg )
                 ( nurl_print `  ` ) ( nurl_print __down ) ( nurl_print ` = xor i1 ` ) ( nurl_print fld_lent ) ( nurl_print `, 1\n` )
@@ -120249,11 +120257,13 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 // Lentness of a value about to be stored, from how it was spelled: `` —
 // owned here (the store moves it), `1` — borrowed, or an i1 register.
 // (It publishes the call whose module-end answer its bit is, where one is —
-// `__last_lc_pair__`, `callee generic` as `retdynif##` takes it
-// (mem_hown_dyn_if) — and that bit's register, `__last_lc_reg__`; ``
-// where the bit is no call's. AGORA-1197.)
+// `__last_lc_pair__`, that call's `@.__nurl_retown.N` constant, which
+// __retown_pair turns into `callee generic` as `retdynif##` takes it
+// (mem_hown_dyn_if), only where a wrap reads it — and that bit's register,
+// `__last_lc_reg__`, both current while `g_lc_at` is this call's
+// `g_lc_seq`. AGORA-1197.)
 @ mem_lent_cond i syms i cg s ty i tt s val → s {
-    ( nurl_sym_def syms `__last_lc_reg__` `` )
+    = g_lc_seq + g_lc_seq 1
     // A value that cannot be copied is lent exactly when it provably is a
     // borrow — a binding that borrowed it, a field of a parameter or behind
     // a pointer; anything else moves. Taken for moved always, a parameter's
@@ -120306,8 +120316,9 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
             // lent exactly where that call lent it: __mem_bind_bit's
             // `__sbcn`. Not a cursor over another value.)
             ? == 0 ( nurl_sym_len2 syms up `__alias` ) {
-                ( nurl_sym_def syms `__last_lc_pair__` ( __retown_pair ( nurl_sym_get2 syms ( nurl_str_slice sb 1 - ( nurl_str_len sb ) 1 ) `__sbcn` ) ) )
+                ( nurl_sym_def syms `__last_lc_pair__` ( nurl_sym_get2 syms ( nurl_str_slice sb 1 - ( nurl_str_len sb ) 1 ) `__sbcn` ) )
                 ( nurl_sym_def syms `__last_lc_reg__` lr )
+                = g_lc_at g_lc_seq
             } {}
             ^ lr
         } {}
@@ -120364,8 +120375,9 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
             : s l ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print l ) ( nurl_print ` = xor i1 ` ) ( nurl_print ro ) ( nurl_print `, 1\n` )
             // (…the call just made: mem_call_retown published its constant.)
-            ( nurl_sym_def syms `__last_lc_pair__` ( __retown_pair ( nurl_sym_get syms `__last_retown_const__` ) ) )
+            ( nurl_sym_def syms `__last_lc_pair__` ( nurl_sym_get syms `__last_retown_const__` ) )
             ( nurl_sym_def syms `__last_lc_reg__` l )
+            = g_lc_at g_lc_seq
             ^ l
         } {}
         ^ ( nurl_str_cat `` `` )
