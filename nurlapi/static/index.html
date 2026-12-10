@@ -1335,7 +1335,8 @@ runBtn.addEventListener("click", run);
 // Monarch tokenizer for NURL — kept in lock-step with
 // tooling/vscode-nurl/syntaxes/nurl.tmLanguage.json. Any new
 // grammar token (sized type, shift op, escape sequence, …) needs to
-// be added BOTH HERE AND in the VS Code grammar; the
+// be added BOTH HERE AND in the VS Code grammar (and in the registry's
+// copy, registry/src/highlight.ts NURL_MONARCH); the
 // tooling/vscode-nurl/CHANGELOG.md and this comment block exist so
 // neither side drifts. Token names are picked to line up with the
 // vs-dark-plus theme so the result looks close to VS Code.

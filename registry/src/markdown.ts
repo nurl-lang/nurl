@@ -1,15 +1,22 @@
 // A small, dependency-free, XSS-safe Markdown -> HTML renderer.
 //
 // Scope: the subset that package READMEs actually use -- ATX headings,
-// fenced code blocks, blockquotes, unordered/ordered lists, GFM tables,
-// horizontal rules, paragraphs, and inline code / bold / italic / links.
+// fenced code blocks (syntax-highlighted; ```mermaid drawn as a diagram and
+// ```svg shown as an image), blockquotes, unordered/ordered lists, GFM
+// tables, horizontal rules, paragraphs, collapsible <details>/<summary>
+// sections, and inline code / bold / italic / links.
 // It is NOT a full CommonMark implementation; it is deliberately tiny and
 // predictable.
 //
 // Security: this renders untrusted input (any package author's README), so
 // every run of literal text is HTML-escaped, raw HTML in the source is
-// never passed through, and link targets are restricted to a safe scheme
-// allowlist (no javascript: / data:).
+// never passed through (the one exception is the <details>/<summary> pair,
+// which is recognised as structure and re-emitted as fixed tags, never
+// copied), and link targets are restricted to a safe scheme allowlist (no
+// javascript: / data:). SVG blocks become an <img> of a data: URL: an image
+// runs no script and loads nothing.
+
+import { highlight, languageFor, MAX_HIGHLIGHT_BYTES } from "./highlight.ts";
 
 function esc(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
@@ -39,7 +46,9 @@ const SENTINEL = String.fromCharCode(0xe000);
 // given a validated target, returns the URL to actually use. Default:
 // identity. The package page passes one that points relative paths at the
 // tarball-asset route so images and intra-package links resolve.
-export type UrlResolver = (url: string) => string;
+// `kind` says whether the target is an image source or a link: a package page
+// sends images to the raw-asset route and links to the file viewer.
+export type UrlResolver = (url: string, kind?: "img" | "link") => string;
 const identity: UrlResolver = (u) => u;
 
 // Inline formatting for a single run of text.
@@ -64,13 +73,13 @@ function inline(raw: string, resolve: UrlResolver = identity): string {
   // route); the scheme allowlist still rejects `javascript:` / `data:`.
   s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, alt: string, url: string) => {
     const safe = safeUrl(url);
-    return safe ? `<img src="${resolve(safe)}" alt="${alt}" loading="lazy" />` : m;
+    return safe ? `<img src="${resolve(safe, "img")}" alt="${alt}" loading="lazy" />` : m;
   });
 
   s = s.replace(/\[([^\]]*)\]\(([^)\s]+)\)/g, (_m, text: string, url: string) => {
     const safe = safeUrl(url);
     return safe
-      ? `<a href="${resolve(safe)}" rel="noopener nofollow">${text}</a>`
+      ? `<a href="${resolve(safe, "link")}" rel="noopener nofollow">${text}</a>`
       : `[${text}](${url})`;
   });
 
@@ -112,13 +121,94 @@ function renderTable(lines: string[], start: number, out: string[], resolve: Url
   return i - 1; // caller's loop does i++
 }
 
+// ── Code blocks ───────────────────────────────────────────────────────
+
+// An SVG block: one marked svg, or an xml/html one whose content is an <svg>.
+function isSvg(lang: string, code: string): boolean {
+  let t = code.trim();
+  if (!t) return false;
+  if (lang === "svg") return true;
+  if (lang !== "xml" && lang !== "html") return false;
+  if (t.startsWith("<?xml")) t = t.slice(t.indexOf("?>") + 2).trim();
+  return t.startsWith("<svg");
+}
+
+const MAX_SVG_BYTES = 512 * 1024;
+
+function codeHead(label: string, what: string): string {
+  return `<div class=codehead><span>${esc(label)}</span>` +
+    `<button class="cbtn mmtoggle" type=button title="Show the ${what} or its source">Source</button>` +
+    `<button class="cbtn mmsvg" type=button title="Download the ${what} as SVG">SVG</button>` +
+    `<button class="cbtn mmcopy" type=button title="Copy the source">Copy</button></div>`;
+}
+
+// A mermaid diagram: drawn in the browser by mermaid.js (the page loads it
+// only when one is present); until then, and without script, its source.
+export function mermaidBlock(code: string): string {
+  return `<div class="codewrap mmwrap" data-mm>${codeHead("mermaid", "diagram")}` +
+    `<div class=mmd><div class=mmwait>drawing the diagram…</div></div>` +
+    `<pre><code class="language-mermaid">${esc(code)}</code></pre></div>`;
+}
+
+// An SVG image: shown as an <img> of a data: URL, never inlined as markup.
+export function svgBlock(code: string): string {
+  const url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(code.trim());
+  return `<div class="codewrap mmwrap svgwrap">${codeHead("svg", "image")}` +
+    `<div class=mmd><img class=svgimg alt="SVG image" src="${esc(url)}"></div>` +
+    `<pre><code class="language-svg">${esc(code)}</code></pre></div>`;
+}
+
+// One fenced block, by its info string's first word.
+function codeBlock(info: string, code: string): string {
+  const lang = (info.split(/[\s,{]/)[0] ?? "").toLowerCase();
+  if (lang === "mermaid" && code.trim()) return mermaidBlock(code) + "\n";
+  if (isSvg(lang, code) && code.length <= MAX_SVG_BYTES) return svgBlock(code) + "\n";
+  const hl = languageFor(lang);
+  const body = hl && code.length <= MAX_HIGHLIGHT_BYTES ? highlight(code, hl) : esc(code);
+  return `<pre><code${lang ? ` class="language-${esc(lang)}"` : ""}>${body}</code></pre>\n`;
+}
+
+// ── <details> / <summary> ─────────────────────────────────────────────
+
+// Split the <details>, <summary>…</summary> and </details> tags that open
+// or close a line onto lines of their own (outside fenced code), so the
+// block loop meets each as a whole line: `<details><summary>x</summary>`
+// and `text</details>` are both common in READMEs.
+function splitDetails(lines: string[]): string[] {
+  const out: string[] = [];
+  let fence: { ch: string; n: number } | null = null;
+  for (const line of lines) {
+    const f = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fence) {
+      if (f && f[1][0] === fence.ch && f[1].length >= fence.n && line.trim() === f[1]) fence = null;
+      out.push(line);
+      continue;
+    }
+    if (f) { fence = { ch: f[1][0], n: f[1].length }; out.push(line); continue; }
+    let rest = line.trim();
+    if (!/^<\/?(details|summary)\b|<\/details>$/i.test(rest)) { out.push(line); continue; }
+    const tail: string[] = [];
+    let m: RegExpMatchArray | null;
+    while ((m = rest.match(/^(.*?)\s*<\/details>$/i))) { tail.unshift("</details>"); rest = m[1]; }
+    for (;;) {
+      if ((m = rest.match(/^(<details(?:\s+open)?\s*>)\s*(.*)$/i))) { out.push(m[1]); rest = m[2]; continue; }
+      if ((m = rest.match(/^(<summary>.*?<\/summary>)\s*(.*)$/i))) { out.push(m[1]); rest = m[2]; continue; }
+      break;
+    }
+    if (rest) out.push(rest);
+    out.push(...tail);
+  }
+  return out;
+}
+
 // ── Block renderer ────────────────────────────────────────────────────
 
 type Block = "p" | "ul" | "ol" | "bq" | null;
 
 export function renderMarkdown(src: string, resolve: UrlResolver = identity): string {
-  const lines = src.replace(/\r\n?/g, "\n").split("\n");
+  const lines = splitDetails(src.replace(/\r\n?/g, "\n").split("\n"));
   const out: string[] = [];
+  let details = 0; // open <details> elements
   let open: Block = null;
   // Raw lines of the current paragraph / blockquote. Inline formatting is
   // applied to the JOINED text, so links and other spans that wrap across
@@ -142,19 +232,33 @@ export function renderMarkdown(src: string, resolve: UrlResolver = identity): st
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
 
-    // Fenced code block.
-    const fence = line.match(/^\s*```(.*)$/);
-    if (fence) {
+    // Fenced code block: ``` or ~~~, closed by a fence of the same
+    // character at least as long. Content lines lose up to the opening
+    // fence's own indentation.
+    const fence = line.match(/^(\s*)(`{3,}|~{3,})(.*)$/);
+    if (fence && !(fence[2][0] === "`" && fence[3].includes("`"))) {
       close();
-      const lang = fence[1].trim();
-      out.push(`<pre><code${lang ? ` class="language-${esc(lang)}"` : ""}>`);
+      const indent = fence[1].length, ch = fence[2][0], n = fence[2].length;
+      const closeRe = new RegExp(`^\\s*${ch === "`" ? "`" : "~"}{${n},}\\s*$`);
       i++;
-      const buf: string[] = [];
-      while (i < lines.length && !/^\s*```/.test(lines[i])) { buf.push(esc(lines[i])); i++; }
-      out.push(buf.join("\n"));
-      out.push("</code></pre>\n");
+      const code: string[] = [];
+      while (i < lines.length && !closeRe.test(lines[i])) {
+        const l = lines[i];
+        const lead = l.match(/^ */)![0].length;
+        code.push(l.slice(Math.min(lead, indent)));
+        i++;
+      }
+      out.push(codeBlock(fence[3].trim(), code.join("\n")));
       continue; // i sits on the closing fence (or past end); loop ++ advances
     }
+
+    // <details> / <summary> / </details>, each on a line of its own
+    // (splitDetails put them there).
+    const det = line.trim().match(/^<details(\s+open)?\s*>$/i);
+    if (det) { close(); out.push(det[1] ? "<details open>\n" : "<details>\n"); details++; continue; }
+    const sum = line.trim().match(/^<summary>(.*?)<\/summary>$/i);
+    if (sum && details > 0) { close(); out.push(`<summary>${inline(sum[1], resolve)}</summary>\n`); continue; }
+    if (/^<\/details>$/i.test(line.trim()) && details > 0) { close(); out.push("</details>\n"); details--; continue; }
 
     if (line.trim() === "") { close(); continue; }
 
@@ -190,5 +294,6 @@ export function renderMarkdown(src: string, resolve: UrlResolver = identity): st
   }
 
   close();
+  while (details-- > 0) out.push("</details>\n");
   return out.join("");
 }

@@ -22,8 +22,9 @@
 // against a static python registry). It runs locally under `wrangler dev`
 // (miniflare simulates R2 + D1) — no Cloudflare account needed to test.
 
-import { renderMarkdown } from "./markdown.ts";
-import { extractReadme, extractFile, extractManifestRepository, extractManifestDescription, normalizeRelPath, listTarFiles, listTarSrcModules, extractPackageSymbols, descriptionInTar, symbolsInTar, gunzipBounded, countTarEntries, ArchiveTooLarge, MAX_TAR_ENTRIES } from "./readme.ts";
+import { renderMarkdown, mermaidBlock, type UrlResolver } from "./markdown.ts";
+import { highlightLines, languageForPath, HIGHLIGHT_CSS } from "./highlight.ts";
+import { findReadmeInTar, manifestKeyInTar, findTarMember, joinRelPath, extractFile, extractManifestDescription, normalizeRelPath, listTarFiles, listTarSrcModules, extractPackageSymbols, descriptionInTar, symbolsInTar, gunzipBounded, countTarEntries, ArchiveTooLarge, MAX_TAR_ENTRIES } from "./readme.ts";
 import { renderNurldoc, symbolsIndex } from "./nurldoc.ts";
 import { SPONSOR_LOGOS } from "./sponsors.ts";
 
@@ -737,7 +738,89 @@ const PAGE_STYLE =
   `details.versions .links{margin-left:auto}` +
   `.files{border-collapse:collapse;width:100%}` +
   `.files td{border-bottom:1px solid var(--line);padding:.3rem .5rem}` +
-  `footer{margin-top:4rem;padding-top:1rem;border-top:1px solid var(--line);font-size:.85rem;color:var(--muted)}`;
+  `footer{margin-top:4rem;padding-top:1rem;border-top:1px solid var(--line);font-size:.85rem;color:var(--muted)}` +
+  // README / changelog: collapsible sections
+  `.readme details{border:1px solid var(--line);border-radius:8px;padding:.45rem 1rem;margin:1rem 0}` +
+  `.readme summary{cursor:pointer;font-weight:600}.readme details[open]>summary{margin-bottom:.6rem}` +
+  // package tabs (Readme · Changelog · Files · API)
+  `.tabs{display:flex;flex-wrap:wrap;gap:.1rem;border-bottom:1px solid var(--line);margin:1.2rem 0 0}` +
+  `.tabs a{padding:.45rem .95rem;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}` +
+  `.tabs a:hover{color:var(--fg);text-decoration:none}` +
+  `.tabs a.on{color:var(--fg);border-bottom-color:var(--accent);font-weight:600}` +
+  // mermaid diagrams + svg images (as nurllama draws them)
+  `.codewrap{margin:1rem 0}` +
+  `.codehead{display:flex;align-items:center;gap:.3rem;background:var(--panel);border:1px solid var(--line);` +
+    `border-bottom:0;border-radius:8px 8px 0 0;padding:.15rem .4rem .15rem .85rem;font-size:.78rem;color:var(--muted)}` +
+  `.codehead span{flex:1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}` +
+  `.cbtn{font:inherit;font-size:.75rem;padding:.1rem .55rem;border:1px solid transparent;background:none;` +
+    `color:var(--muted);border-radius:6px;cursor:pointer}` +
+  `.cbtn:hover{color:var(--fg);border-color:var(--line);background:var(--code)}` +
+  `html:not(.js) .cbtn{display:none}` +
+  `.codewrap pre{margin:0;border-radius:0 0 8px 8px;border:1px solid var(--line)}` +
+  `.mmd{background:var(--code);border:1px solid var(--line);border-radius:0 0 8px 8px;padding:1rem;overflow-x:auto;text-align:center}` +
+  `.mmd svg{max-width:100%;height:auto;cursor:zoom-in}.mmd img.svgimg{max-width:100%;max-height:70vh;cursor:zoom-in}` +
+  `.mmwrap pre{display:none}.mmwrap.showsrc pre,.mmwrap.failed pre{display:block}.mmwrap.showsrc .mmd{display:none}` +
+  `html:not(.js) .mmwrap:not(.svgwrap) pre{display:block}html:not(.js) .mmwrap:not(.svgwrap) .mmd{display:none}` +
+  `.mmwrap.failed .mmd{border-radius:0;border-bottom:0;text-align:left}` +
+  `.mmwrap.failed .mmtoggle,.mmwrap.failed .mmsvg{display:none}` +
+  `.mmwait{color:var(--muted);font-size:.85rem}.mmerr{color:var(--bad);font-size:.85rem;white-space:pre-wrap}` +
+  `#lightbox{position:fixed;inset:0;background:rgba(0,0,0,.78);display:none;align-items:center;` +
+    `justify-content:center;z-index:50;cursor:zoom-out}#lightbox.show{display:flex}` +
+  `#lightbox img{width:92vw;height:92vh;object-fit:contain;background:var(--code);border-radius:8px}` +
+  // the file viewer
+  `.filehead{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem 1rem;margin:1.2rem 0 0;padding:.55rem .9rem;` +
+    `background:var(--panel);border:1px solid var(--line);border-radius:8px 8px 0 0;font-size:.88rem}` +
+  `.filehead .spacer{flex:1}.filehead code{background:none;padding:0;font-weight:600}` +
+  `.filebody{border:1px solid var(--line);border-top:0;border-radius:0 0 8px 8px;padding:.2rem 1.4rem 1rem;margin:0}` +
+  `pre.src{margin:0;border:1px solid var(--line);border-top:0;border-radius:0 0 8px 8px;counter-reset:ln;` +
+    `padding:.7rem 0;line-height:1.5;font-size:.84em}` +
+  `pre.src .l{display:block;padding-right:1rem;min-height:1.5em}` +
+  `pre.src .l::before{counter-increment:ln;content:counter(ln);display:inline-block;width:3.2em;` +
+    `margin-right:1.1em;text-align:right;color:var(--faint);user-select:none}` +
+  `pre.src .l:target{background:rgba(20,184,166,.16)}` +
+  `.fileimg{border:1px solid var(--line);border-top:0;border-radius:0 0 8px 8px;padding:1.2rem;text-align:center;background:var(--code)}` +
+  `.fileimg img{max-width:100%;max-height:80vh}` +
+  `.files a{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}` +
+  HIGHLIGHT_CSS;
+
+// mermaid.js for ```mermaid blocks — the release nurllama pins (same sha256),
+// from jsDelivr with Subresource Integrity, loaded only by pages that hold
+// a diagram.
+const MERMAID_SRC = "https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.min.js";
+const MERMAID_SRI = "sha384-z0cuOi4jvuyyFKlaE/uufTDT1IuX+FasUgwIYWcQpTQbzihEruzZs4waB7YMxREO";
+
+// The page script for diagram / svg blocks (see markdown.ts mermaidBlock /
+// svgBlock): draws the diagrams (strict mode — mermaid sanitises its own
+// output), Source/Diagram toggle, SVG download, copy, and a click-to-zoom
+// lightbox. Mirrors packages/nurllama/src/webui.nu.
+const CODE_SCRIPT = `(function(){
+var d=document,lib=null,seq=0;
+function g(i){return d.getElementById(i)}
+function dark(){return matchMedia("(prefers-color-scheme: dark)").matches}
+function err(w,msg){var b=w.querySelector(".mmd");b.textContent="";var e=d.createElement("div");e.className="mmerr";e.textContent=msg;b.appendChild(e);w.classList.add("failed")}
+function load(){if(!lib)lib=new Promise(function(ok,no){var s=d.createElement("script");s.src=${JSON.stringify(MERMAID_SRC)};s.integrity=${JSON.stringify(MERMAID_SRI)};s.crossOrigin="anonymous";s.async=true;
+s.onload=function(){ok()};s.onerror=function(){s.remove();lib=null;no(new Error("mermaid.js did not load"))};d.head.appendChild(s)});return lib}
+function draw(){var ws=[].slice.call(d.querySelectorAll(".mmwrap[data-mm]"));if(!ws.length)return;
+load().then(function(){mermaid.initialize({startOnLoad:false,securityLevel:"strict",theme:dark()?"dark":"default",fontFamily:"system-ui, sans-serif"});
+var p=Promise.resolve();ws.forEach(function(w){p=p.then(function(){var src=w.querySelector("code").textContent,id="mmd"+(++seq);
+return mermaid.render(id,src).then(function(r){w.querySelector(".mmd").innerHTML=r.svg;w.classList.remove("failed")},function(x){
+err(w,"This diagram does not parse: "+String((x&&x.message)||x));[id,"d"+id].forEach(function(k){var j=g(k);if(j)j.remove()})})})})},
+function(x){ws.forEach(function(w){err(w,"Diagrams are unavailable: "+x.message)})})}
+function box(src){var lb=g("lightbox");if(!lb){lb=d.createElement("div");lb.id="lightbox";lb.appendChild(d.createElement("img"));
+lb.onclick=function(){lb.classList.remove("show")};d.body.appendChild(lb)}lb.firstChild.src=src;lb.classList.add("show")}
+d.addEventListener("keydown",function(e){var lb=g("lightbox");if(e.key==="Escape"&&lb)lb.classList.remove("show")});
+d.addEventListener("error",function(e){var t=e.target;if(!t||!t.classList||!t.classList.contains("svgimg"))return;
+var w=t.closest(".svgwrap");if(w)err(w,"This SVG does not draw (not well-formed SVG)")},true);
+d.addEventListener("click",function(e){var t=e.target.closest(".mmtoggle"),w;
+if(t){w=t.closest(".mmwrap");t.textContent=w.classList.toggle("showsrc")?(w.classList.contains("svgwrap")?"Image":"Diagram"):"Source";return}
+t=e.target.closest(".mmcopy");if(t){w=t.closest(".codewrap");navigator.clipboard.writeText(w.querySelector("code").textContent).then(function(){t.textContent="Copied";setTimeout(function(){t.textContent="Copy"},1500)});return}
+t=e.target.closest(".mmsvg");if(t){w=t.closest(".mmwrap");var sv=w.querySelector(".mmd svg"),svgw=w.classList.contains("svgwrap"),txt=svgw?w.querySelector("code").textContent:sv?sv.outerHTML:"";if(!txt)return;
+var a=d.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"image/svg+xml"}));a.download=svgw?"image.svg":"diagram.svg";d.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(a.href)},5000);return}
+t=e.target.closest(".mmd img.svgimg, .fileimg img");if(t){box(t.src);return}
+t=e.target.closest(".mmd svg");if(t){var c=t.cloneNode(true),vb=t.viewBox&&t.viewBox.baseVal;if(vb&&vb.width){c.setAttribute("width",vb.width);c.setAttribute("height",vb.height);c.removeAttribute("style")}
+box("data:image/svg+xml;charset=utf-8,"+encodeURIComponent(c.outerHTML))}});
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change",function(){if(lib)draw()});
+draw()})();`;
 
 // Same icon as nurlapi/static/favicon.svg — served directly at /favicon.svg
 // so the registry header badge and tab icon work standalone without external
@@ -807,9 +890,12 @@ function htmlPage(title: string, bodyHtml: string, status = 200, meta: PageMeta 
     (meta.jsonLd
       ? `<script type="application/ld+json">${JSON.stringify(meta.jsonLd).replace(/</g, "\\u003c")}</script>`
       : "") +
-    `<style>${PAGE_STYLE}</style></head>`;
+    `<style>${PAGE_STYLE}</style>` +
+    `<script>document.documentElement.classList.add("js")</script></head>`;
+  // Diagram / svg blocks and images to zoom bring their page script.
+  const script = /class="codewrap|class=fileimg/.test(bodyHtml) ? `<script>${CODE_SCRIPT}</script>` : "";
   return new Response(
-    `${head}<body>${SITE_HEAD}<main>${bodyHtml}</main>${SITE_FOOT}</body></html>`,
+    `${head}<body>${SITE_HEAD}<main>${bodyHtml}</main>${SITE_FOOT}${script}</body></html>`,
     {
       status,
       headers: { "content-type": "text/html; charset=utf-8", "x-robots-tag": "all" },
@@ -938,41 +1024,38 @@ async function handlePackageDetail(env: Env, name: string): Promise<Response> {
     : `<p class=muted style="margin:0;font-size:.92rem">None.</p>`;
   const reqStr = latest ? `^${latest.version}` : "*";
 
-  // Repository link, read straight from the latest tarball's nurl.toml
-  // ([package].repository). Only http(s) URLs are rendered as links.
-  let repo = "";
+  // The latest release's tarball, unpacked once for the repository link,
+  // the README and the file list. Never let a missing/odd archive break
+  // the page.
+  let tar: Uint8Array | null = null;
   if (latest) {
     try {
-      const r = await extractManifestRepository(env.REG_BUCKET, name, latest.version);
-      if (r && /^https?:\/\//i.test(r)) repo = r;
-    } catch { /* no repository line */ }
+      const obj = await env.REG_BUCKET.get(`pkgs/${name}/${name}-${latest.version}.tar.gz`);
+      if (obj && obj.body) tar = await gunzipBounded(obj.body);
+    } catch { /* no tarball to read */ }
   }
 
+  // Repository link, read straight from the tarball's nurl.toml
+  // ([package].repository). Only http(s) URLs are rendered as links.
+  let repo = "";
+  if (tar) {
+    const r = manifestKeyInTar(tar, "repository");
+    if (r && /^https?:\/\//i.test(r)) repo = r;
+  }
+  const latestFiles = tar ? listTarFiles(tar) : [];
+
   // README of the latest published version, rendered from its tarball.
-  // Never let a missing/odd archive break the page.
   let readmeHtml = "";
-  if (latest) {
+  if (tar && latest) {
     try {
-      const md = await extractReadme(env.REG_BUCKET, name, latest.version);
+      const md = findReadmeInTar(tar);
       if (md && md.length <= 512 * 1024) {
-        // Point the README's relative targets (e.g. `docs/demo.png`) at the
-        // tarball-asset route so embedded images resolve; leave absolute /
-        // scheme / fragment URLs untouched.
-        const base = `/files/${name}/${latest.version}/`;
-        const resolve = (u: string): string => {
-          if (/^[a-z][a-z0-9+.-]*:/i.test(u) || u.startsWith("/") || u.startsWith("#")) return u;
-          // A monorepo sibling-package reference (`../onnx`, common in these
-          // READMEs) maps to that package's page, not a file in the tarball.
-          const sib = u.match(/^\.\.\/([a-z0-9][a-z0-9_-]*)\/?$/i);
-          if (sib) return `/packages/${sib[1].toLowerCase()}`;
-          const norm = normalizeRelPath(u);
-          return norm ? base + norm : u;
-        };
-        readmeHtml = `<div class="readme">${renderMarkdown(md, resolve)}</div>`;
+        readmeHtml = `<div class="readme">${renderMarkdown(md, pkgResolver(name, latest.version, ""))}</div>`;
       }
     } catch { /* fall through with no README */ }
   }
   if (!readmeHtml) readmeHtml = `<p class=muted>This package has no README.</p>`;
+  const changelog = changelogPath(latestFiles);
 
   const installText = `[dependencies]\n${name} = "${reqStr}"`;
   const latestBase = latest ? `/packages/${esc(name)}/${esc(latest.version)}` : "";
@@ -981,7 +1064,8 @@ async function handlePackageDetail(env: Env, name: string): Promise<Response> {
       (dateOf(latest.version) ? ` <span class=faint>· ${dateOf(latest.version)}</span>` : "") + `</dd>` : "") +
     (ownerRow ? `<dt>Owner</dt><dd>${ghLink(ownerRow.login)}</dd>` : "") +
     (repo ? `<dt>Repository</dt><dd><a href="${esc(repo)}">${esc(repo.replace(/^https?:\/\//i, ""))}</a></dd>` : "") +
-    (latest ? `<dt>Docs</dt><dd><a href="${latestBase}/api">API reference</a> · <a href="${latestBase}/files">files</a></dd>` : "");
+    (latest ? `<dt>Docs</dt><dd><a href="${latestBase}/api">API reference</a> · <a href="${latestBase}/files">files</a>` +
+      (changelog ? ` · <a href="${latestBase}/files/${encPath(changelog)}">changelog</a>` : "") + `</dd>` : "");
 
   const aside =
     `<aside>` +
@@ -1002,7 +1086,9 @@ async function handlePackageDetail(env: Env, name: string): Promise<Response> {
     `<p class=crumbs><a href="/">Packages</a> /</p>` +
     `<h1>${esc(name)} ${latest ? `<span class=ver>${esc(latest.version)}</span>` : `<span class=bad style="font-size:.5em">all versions yanked</span>`}</h1>` +
     (description ? `<p class=lead>${esc(description)}</p>` : "") +
-    `<div class=layout><article>${readmeHtml}</article>${aside}</div>`,
+    `<div class=layout><article>` +
+      (latest ? pkgTabs(name, latest.version, "readme", { latest: true, changelog }) : "") +
+      `${readmeHtml}</article>${aside}</div>`,
     200,
     {
       description: metaDesc,
@@ -1017,6 +1103,86 @@ async function handlePackageDetail(env: Env, name: string): Promise<Response> {
         ...(ownerRow ? { author: { "@type": "Person", name: ownerRow.login, url: `https://github.com/${ownerRow.login}` } } : {}),
       },
     });
+}
+
+// A tar member path as a URL path: each segment percent-encoded.
+function encPath(p: string): string {
+  return p.split("/").map(encodeURIComponent).join("/");
+}
+
+function unescHtml(s: string): string {
+  return s.replace(/&(amp|lt|gt|quot);/g, (_m, e: string) => ({ amp: "&", lt: "<", gt: ">", quot: '"' }[e]!));
+}
+
+// The resolver for relative targets in a package's markdown file sitting in
+// directory `dir` ("" = the root): images go to the raw-asset route, links
+// to the file viewer, both version-pinned; absolute / scheme / fragment
+// URLs are left alone. Gets (and returns) HTML-escaped URLs.
+function pkgResolver(name: string, version: string, dir: string): UrlResolver {
+  return (u, kind) => {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(u) || u.startsWith("/") || u.startsWith("#")) return u;
+    // A monorepo sibling-package reference (`../onnx`, common in these
+    // READMEs) maps to that package's page, not a file in the tarball.
+    const sib = u.match(/^\.\.\/([a-z0-9][a-z0-9_-]*)\/?$/i);
+    if (sib && dir === "") return `/packages/${sib[1].toLowerCase()}`;
+    const raw = unescHtml(u);
+    const cut = raw.search(/[?#]/);
+    const rel = cut < 0 ? raw : raw.slice(0, cut);
+    const frag = cut < 0 ? "" : raw.slice(cut);
+    let joined: string | null;
+    try { joined = joinRelPath(dir, decodeURIComponent(rel)); } catch { joined = null; }
+    if (!joined) return u;
+    const target = kind === "img"
+      ? `/files/${encodeURIComponent(name)}/${encodeURIComponent(version)}/${encPath(joined)}`
+      : `/packages/${encodeURIComponent(name)}/${encodeURIComponent(version)}/files/${encPath(joined)}${rel.endsWith("/") ? "/" : ""}`;
+    return esc(target + (kind === "img" ? "" : frag));
+  };
+}
+
+// The release's changelog at the archive root, if it has one.
+const CHANGELOG_NAMES = ["changelog.md", "changelog.markdown", "changelog", "changelog.txt", "changes.md", "history.md", "news.md"];
+function changelogPath(files: { path: string }[]): string | null {
+  for (const n of CHANGELOG_NAMES) {
+    const f = files.find((x) => x.path.toLowerCase() === n);
+    if (f) return f.path;
+  }
+  return null;
+}
+
+// The release's README at the archive root, if it has one.
+function readmePath(files: { path: string }[]): string | null {
+  for (const n of ["readme.md", "readme.markdown", "readme"]) {
+    const f = files.find((x) => x.path.toLowerCase() === n);
+    if (f) return f.path;
+  }
+  return null;
+}
+
+// Readme · Changelog · Files · API — the tabs over every package page.
+// `latest`: this is the package's current release, whose README is the
+// package page itself; for an older release the README tab opens its file.
+function pkgTabs(
+  name: string,
+  version: string,
+  on: "readme" | "changelog" | "files" | "api",
+  o: { latest?: boolean; changelog?: string | null; readme?: string | null },
+): string {
+  const base = `/packages/${esc(name)}/${esc(version)}`;
+  const tab = (key: string, href: string, label: string) =>
+    `<a${on === key ? " class=on" : ""} href="${href}">${label}</a>`;
+  const readmeHref = o.latest ? `/packages/${esc(name)}` : o.readme ? `${base}/files/${encPath(o.readme)}` : "";
+  return `<nav class=tabs>` +
+    (readmeHref ? tab("readme", readmeHref, "Readme") : "") +
+    (o.changelog ? tab("changelog", `${base}/files/${encPath(o.changelog)}`, "Changelog") : "") +
+    tab("files", `${base}/files`, "Files") +
+    tab("api", `${base}/api`, "API") +
+    `</nav>`;
+}
+
+// Is this release the package's newest non-yanked one?
+function isLatest(idx: PackageIndex, version: string): boolean {
+  const latest = [...idx.versions].reverse().find((v) => !v.yanked);
+  return latest?.version === version;
 }
 
 // "1.2 KB" / "3.4 MB" — display sizes for the files page.
@@ -1052,8 +1218,9 @@ async function handlePackageFiles(env: Env, name: string, version: string): Prom
   }
   const files = listTarFiles(ab);
   const total = files.reduce((s, f) => s + f.size, 0);
+  const base = `/packages/${esc(name)}/${esc(version)}/files`;
   const rows = files.map((f) =>
-    `<tr><td><code>${esc(f.path)}</code></td>` +
+    `<tr><td><a href="${base}/${encPath(f.path)}">${esc(f.path)}</a></td>` +
     `<td class=muted style="text-align:right">${fmtSize(f.size)}</td></tr>`).join("");
   const res = htmlPage(`${name} ${version} — files — NURL registry`,
     `<p class=crumbs><a href="/">Packages</a> / <a href="/packages/${esc(name)}">${esc(name)}</a> /</p>` +
@@ -1061,11 +1228,138 @@ async function handlePackageFiles(env: Env, name: string, version: string): Prom
     `<p class=muted>${files.length} file(s) · ${fmtSize(total)} unpacked · ` +
     `<a href="/packages/${esc(name)}/${esc(version)}/api">API reference</a>` +
     (ver.yanked ? ` · <span class=bad>yanked</span>` : "") + `</p>` +
+    pkgTabs(name, version, "files", { latest: isLatest(idx, version), changelog: changelogPath(files), readme: readmePath(files) }) +
     `<table class=files>${rows}</table>`,
     200,
     {
       description: `Files in ${name} ${version}, a package for the NURL programming language.`,
       canonical: `${siteOrigin(env)}/packages/${name}/${version}/files`,
+    });
+  res.headers.set("cache-control", "public, max-age=86400, immutable");
+  return res;
+}
+
+// What the file viewer shows: past this a file is offered raw only.
+const MAX_VIEW_BYTES = 1024 * 1024;
+
+// The file's text, or null when it is binary (a NUL byte, or not UTF-8).
+function asText(data: Uint8Array): string | null {
+  if (data.subarray(0, 8192).includes(0)) return null;
+  try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(data); } catch { return null; }
+}
+
+// GET /packages/<name>/<version>/files/<path> — one file of the release:
+// markdown rendered (?view=source for its source), mermaid drawn, images
+// shown, code highlighted with line numbers (#L<n> anchors). ?raw=1 serves
+// the bytes (text/plain or an attachment, sandboxed). Immutable-cacheable.
+async function handlePackageFileView(env: Env, url: URL, name: string, version: string, rel: string): Promise<Response> {
+  const safe = normalizeRelPath(rel.replace(/\/+$/, ""));
+  if (!NAME_RE.test(name) || !VERSION_RE.test(version) || !safe) {
+    return htmlPage("not found", `<p>Invalid package, version or path.</p>`, 404);
+  }
+  const idx = await readIndex(env, name);
+  const ver = idx.versions.find((v) => v.version === version);
+  if (!ver) {
+    return htmlPage("not found",
+      `<p><a href="/packages/${esc(name)}">← ${esc(name)}</a></p><p>Version not found.</p>`, 404);
+  }
+  const obj = await env.REG_BUCKET.get(`pkgs/${name}/${name}-${version}.tar.gz`);
+  if (!obj || !obj.body) {
+    return htmlPage("not found",
+      `<p><a href="/packages/${esc(name)}">← ${esc(name)}</a></p><p>Tarball missing.</p>`, 404);
+  }
+  let ab: Uint8Array;
+  try {
+    ab = await gunzipBounded(obj.body);
+  } catch {
+    return htmlPage("too large", `<p>This release's archive is too large to read.</p>`, 413);
+  }
+  const filesBase = `/packages/${esc(name)}/${esc(version)}/files`;
+  const crumbs =
+    `<p class=crumbs><a href="/">Packages</a> / <a href="/packages/${esc(name)}">${esc(name)}</a> / ` +
+    `<a href="${filesBase}">${esc(version)}</a> /</p>`;
+  const data = findTarMember(ab, safe);
+  if (!data) {
+    // A directory: its files.
+    const under = listTarFiles(ab).filter((f) => f.path.startsWith(safe + "/"));
+    if (under.length) {
+      const rows = under.map((f) =>
+        `<tr><td><a href="${filesBase}/${encPath(f.path)}">${esc(f.path)}</a></td>` +
+        `<td class=muted style="text-align:right">${fmtSize(f.size)}</td></tr>`).join("");
+      return htmlPage(`${name} ${version} — ${safe}/ — NURL registry`,
+        crumbs + `<h1>${esc(safe)}/</h1><table class=files>${rows}</table>`);
+    }
+    return htmlPage("not found", crumbs + `<p>No file <code>${esc(safe)}</code> in ${esc(name)} ${esc(version)}.</p>`, 404);
+  }
+
+  const text = asText(data);
+  const fileName = safe.split("/").pop()!;
+  if (url.searchParams.has("raw")) {
+    const headers = new Headers();
+    headers.set("content-type", text !== null ? "text/plain; charset=utf-8" : "application/octet-stream");
+    if (text === null) {
+      headers.set("content-disposition", `attachment; filename="${fileName.replace(/[^\w.\-]/g, "_")}"`);
+    }
+    headers.set("cache-control", "public, max-age=31536000, immutable");
+    headers.set("x-content-type-options", "nosniff");
+    headers.set("content-security-policy", "default-src 'none'; sandbox");
+    return new Response(data, { headers });
+  }
+
+  const files = listTarFiles(ab);
+  const changelog = changelogPath(files);
+  const readme = readmePath(files);
+  const latest = isLatest(idx, version);
+  const tabs = pkgTabs(name, version,
+    safe === changelog ? "changelog" : safe === readme && !latest ? "readme" : "files",
+    { latest, changelog, readme });
+
+  const ext = fileName.includes(".") ? fileName.split(".").pop()!.toLowerCase() : "";
+  const isMd = ["md", "markdown", "mdown", "mkd"].includes(ext) || /^(readme|changelog|changes|history|news)$/i.test(fileName);
+  const isMermaid = ext === "mmd" || ext === "mermaid";
+  const isImage = !!ASSET_MIME[ext];
+  const renderable = isMd || isMermaid || ext === "svg";
+  const sourceView = url.searchParams.get("view") === "source";
+  const self = `${filesBase}/${encPath(safe)}`;
+
+  const lines = text === null ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+  const facts = text !== null ? `${lines} line${lines === 1 ? "" : "s"} · ${fmtSize(data.length)}` : fmtSize(data.length);
+  const links: string[] = [];
+  if (renderable && text !== null) {
+    links.push(sourceView ? `<a href="${self}">${isMd ? "Rendered" : "Image"}</a>` : `<a href="${self}?view=source">Source</a>`);
+  }
+  links.push(`<a href="${self}?raw=1">Raw</a>`);
+  const head = `<div class=filehead><code>${esc(safe)}</code><span class=faint>${facts}</span>` +
+    `<span class=spacer></span>${links.join(" · ")}</div>`;
+
+  let body: string;
+  if (isImage && !(ext === "svg" && sourceView)) {
+    const src = `/files/${esc(name)}/${esc(version)}/${encPath(safe)}`;
+    body = `<div class=fileimg><img src="${src}" alt="${esc(fileName)}"></div>`;
+  } else if (text === null) {
+    body = `<div class=filebody><p class=muted>Binary file (${fmtSize(data.length)}) — <a href="${self}?raw=1">download</a>.</p></div>`;
+  } else if (data.length > MAX_VIEW_BYTES) {
+    body = `<div class=filebody><p class=muted>This file is too large to show here — <a href="${self}?raw=1">view it raw</a>.</p></div>`;
+  } else if (isMd && !sourceView) {
+    const dir = safe.includes("/") ? safe.slice(0, safe.lastIndexOf("/")) : "";
+    body = `<div class="readme filebody">${renderMarkdown(text, pkgResolver(name, version, dir))}</div>`;
+  } else if (isMermaid && !sourceView) {
+    body = `<div class=filebody>${mermaidBlock(text)}</div>`;
+  } else {
+    const lang = isMd ? "markdown" : isMermaid ? null : languageForPath(safe);
+    const hl = highlightLines(text.endsWith("\n") ? text.slice(0, -1) : text, lang);
+    body = `<pre class=src><code>${hl.map((l, i) => `<span class=l id=L${i + 1}>${l}</span>`).join("")}</code></pre>`;
+  }
+
+  const res = htmlPage(`${safe} — ${name} ${version} — NURL registry`,
+    crumbs +
+    `<h1>${esc(name)} <span class=ver>${esc(version)}</span></h1>` +
+    (ver.yanked ? `<p class=bad>This version is yanked.</p>` : "") +
+    tabs + head + body,
+    200,
+    {
+      description: `${safe} in ${name} ${version}, a package for the NURL programming language.`,
+      canonical: `${siteOrigin(env)}/packages/${name}/${version}/files/${encPath(safe)}`,
     });
   res.headers.set("cache-control", "public, max-age=86400, immutable");
   return res;
@@ -1095,11 +1389,13 @@ async function handlePackageApi(env: Env, name: string, version: string): Promis
     return htmlPage("too large", `<p>This release's archive is too large to document.</p>`, 413);
   }
   const mods = listTarSrcModules(ab);
+  const allFiles = listTarFiles(ab);
   let bodyHtml =
     `<p class=crumbs><a href="/">Packages</a> / <a href="/packages/${esc(name)}">${esc(name)}</a> /</p>` +
     `<h1>${esc(name)} <span class=ver>${esc(version)}</span> API</h1>` +
     `<p class=muted>${mods.length} module(s) · <a href="/packages/${esc(name)}/${esc(version)}/files">files</a>` +
-    (ver.yanked ? ` · <span class=bad>yanked</span>` : "") + `</p>`;
+    (ver.yanked ? ` · <span class=bad>yanked</span>` : "") + `</p>` +
+    pkgTabs(name, version, "api", { latest: isLatest(idx, version), changelog: changelogPath(allFiles), readme: readmePath(allFiles) });
   if (mods.length === 0) {
     bodyHtml += `<p class=muted>No <code>src/*.nu</code> modules in this release.</p>`;
   } else {
@@ -1419,10 +1715,15 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (path === "/api/v1/catalog") return handleCatalogJson(req, env);
     if (path === "/api/v1/stats") return handleStats(env);
     if (path.startsWith("/packages/")) {
-      const rest = decodeURIComponent(path.slice("/packages/".length));
+      let rest: string;
+      try { rest = decodeURIComponent(path.slice("/packages/".length)); }
+      catch { return htmlPage("not found", `<p>Invalid path.</p>`, 400); }
       // /packages/<name>/<version>/files — the tarball's file listing.
-      const m = rest.match(/^([^/]+)\/([^/]+)\/files$/);
+      const m = rest.match(/^([^/]+)\/([^/]+)\/files\/?$/);
       if (m) return handlePackageFiles(env, m[1].toLowerCase(), m[2]);
+      // /packages/<name>/<version>/files/<path> — one file, viewed.
+      const mf = rest.match(/^([^/]+)\/([^/]+)\/files\/(.+)$/);
+      if (mf) return handlePackageFileView(env, url, mf[1].toLowerCase(), mf[2], mf[3]);
       // /packages/<name>/<version>/api — nurldoc API docs.
       const ma = rest.match(/^([^/]+)\/([^/]+)\/api$/);
       if (ma) return handlePackageApi(env, ma[1].toLowerCase(), ma[2]);
