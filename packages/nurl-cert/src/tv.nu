@@ -3502,6 +3502,31 @@ $ `tv_core.nu`
                     = awi + awi 1
                 }
             } {}
+            // 0a''. a raw slot's address stored to memory or given to a call
+            // other than the protocol's own: a later reload or the callee
+            // could write the slot unseen - refused
+            ? > ( map_len [String i] raw_slots ) 0 {
+                : b ecall & >= ( nurl_str_find ls `call ` ) 0 & & < ( nurl_str_find ls `@__nurl_rawstr_release(` ) 0 < ( nurl_str_find ls `@__nurl_argxf` ) 0 < ( nurl_str_find ls `@__dropif` ) 0
+                : ~ b estore F
+                : ~ String esv ( string_new )
+                ? == lk 2 {
+                    : LlStore est ( ll_parse_store ls )
+                    ? == . est status 1 { = estore T = esv ( ll_last_word ( string_data . est val ) ) } {}
+                } {}
+                ? | estore ecall {
+                    : ( Vec String ) ew ( string_split ( string_from ls ) ` ` )
+                    : ~ i ewi 0
+                    ~ < ewi ( vec_len [String] ew ) {
+                        : ~ String w ( string_clone ( vec_at [String] ew ewi ) )
+                        ? & > ( string_len w ) 1 | == 44 ( nurl_str_get ( string_data w ) - ( string_len w ) 1 ) == 41 ( nurl_str_get ( string_data w ) - ( string_len w ) 1 ) { = w ( string_substr w 0 - ( string_len w ) 1 ) } {}
+                        : b isslot | ( ll_map_has raw_slots ( string_data w ) ) ( ll_map_has raw_alias ( string_data w ) )
+                        ? & isslot | ecall & estore != 0 ( nurl_str_eq ( string_data w ) ( string_data esv ) ) {
+                            ^ ( __tv_res_unsup fname `a raw text slot's address stored or handed to a call` )
+                        } {}
+                        = ewi + ewi 1
+                    }
+                } {}
+            } {}
             ? & == lk 2 > ( map_len [String i] raw_alias ) 0 {
                 : LlStore ast ( ll_parse_store ls )
                 ? & == . ast status 1 ( ll_map_has raw_alias ( string_data . ast ptr ) ) {
