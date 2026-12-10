@@ -85,7 +85,9 @@ kTLS receive included. `tcp_read_into`, `tcp_read_chunk` and
 `tcp_read_chunk_async` keep it, taking what is left of it again before
 every wait. A deadline set before `tcp_starttls` or `tcp_starttls_server`
 bounds the TLS reads after the upgrade too. The socket timeout still
-bounds each wait when it is sooner.
+bounds each wait when it is sooner. The deadline bounds reads only: a
+read that does not wait (`tcp_try_read_into`) still takes what is there
+after it has passed, and a write keeps the socket's own timeout.
 
 `tcp_set_send_buffer(conn, bytes)` requests the underlying socket's send
 buffer size on POSIX and Windows. It accepts 1 through 2147483647 bytes;

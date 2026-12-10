@@ -1546,6 +1546,19 @@ unsafe & `c` @ nurl_tcp_listener_pending i handle i timeout_ms → i
     } {}
 }
 
+// Before a write on a plain socket under a read deadline: the socket's
+// own timeout, not what __read_left left of the deadline for the last
+// read. The runtime keeps one timeout for both directions (SO_RCVTIMEO and
+// SO_SNDTIMEO, and a parked fiber's wait either way), so the deadline
+// would otherwise shorten the write. (A TLS connection's record layer does
+// the same for its writes: tls.nu's __tls_unarm.)
+@ __write_timeout TcpConn c → v {
+    : *TcpConnImpl ci ( __tci c )
+    ? <= . ci dl 0 { ^ v } {}
+    ? | ( __tc_is_nt c ) != ( __conn_tlsptr c ) 0 { ^ v } {}
+    ( nurl_tcp_set_timeout ( __conn_fd c ) . ci dto )
+}
+
 // The socket's timeout as it stands (ms, 0 none).
 @ __conn_timeout TcpConn c → i {
     ? ( __tc_is_nt c ) { ^ ( nt_timeout_ms ( __tc_nt c ) ) } {}
@@ -1996,6 +2009,7 @@ unsafe & `c` @ nurl_tcp_sendfile i conn i fd i off i n → i
 }
 
 @ tcp_write_all TcpConn c ( Vec u ) bytes → !v NetErr {
+    ( __write_timeout c )
     ? ( __tc_is_nt c ) { ^ ( nt_write ( __tc_nt c ) bytes ) } {}
     ? != ( __conn_tlsptr c ) 0 { ^ ( __tls_write_net c bytes ) } {}
     // Context-aware dispatch — see tcp_accept's note.
@@ -2027,6 +2041,8 @@ unsafe & `c` @ nurl_tcp_sendfile i conn i fd i off i n → i
         // not TcpConnImpl.raw, which only a plaintext connection fills.
         : i raw ( __conn_fd c )
         : i fd ( _pfile_fd f )
+        // (a write's timeout, not what a read deadline left)
+        ? != tls 0 { ( _tls_write_timeout # TlsConn tls ) } { ( __write_timeout c ) }
         : b on_fiber != ( nurl_fiber_current ) 0
         ? on_fiber { ( nurl_tcp_set_nonblock raw 1 ) } {}
         ~ < sent len {
@@ -2068,6 +2084,7 @@ unsafe & `c` @ nurl_tcp_sendfile i conn i fd i off i n → i
 // On TLS the record layer seals the pair straight from the two buffers.
 // Both inputs are BORROWED, as for tcp_write_all.
 @ tcp_write_all2 TcpConn c ( Vec u ) head ( Vec u ) body → !v NetErr {
+    ( __write_timeout c )
     ? ( __tc_is_nt c ) { ^ ( nt_write_all ( __tc_nt c ) head body ) } {}
     ? != ( __conn_tlsptr c ) 0 { ^ ( __tls_write_net2 c head body ) } {}
     : s rp # s . ( __tci c ) raw
@@ -2085,6 +2102,7 @@ unsafe & `c` @ nurl_tcp_sendfile i conn i fd i off i n → i
 // status-line case). The bytes [0..len) are sent — the trailing NUL is
 // NOT transmitted.
 @ tcp_write_str TcpConn c s text → !v NetErr {
+    ( __write_timeout c )
     ? ( __tc_is_nt c ) { ^ ( nt_write ( __tc_nt c ) ( bytes_from_str text ) ) } {}
     ? != ( __conn_tlsptr c ) 0 {
         : ( Vec u ) b ( bytes_from_str text )
@@ -2271,6 +2289,7 @@ unsafe & `c` @ nurl_tcp_unref i handle → v
 // is delivered, parking on wait_writable when the kernel returns
 // EAGAIN.
 @ tcp_write_all_async TcpConn c ( Vec u ) bytes → !v NetErr {
+    ( __write_timeout c )
     ? ( __tc_is_nt c ) { ^ ( nt_write ( __tc_nt c ) bytes ) } {}
     ? != ( __conn_tlsptr c ) 0 { ^ ( __tls_write_net c bytes ) } {}
     : s rp # s . ( __tci c ) raw

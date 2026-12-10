@@ -14,3 +14,5 @@ on_time=yes
 empty_read=yes
 err=NetTimeout
 on_time=yes
+try_read_past_deadline=yes
+write_after_read_deadline=yes

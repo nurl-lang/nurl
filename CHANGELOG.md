@@ -562,7 +562,13 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
   upgrade too (`compiler/tests/net_read_deadline.nu` case 6). On a fiber,
   `tcp_read_into` and `tcp_read_chunk_async` take what is left of it
   again before every wait, so a readiness the read then finds empty does
-  not start a second full wait.
+  not start a second full wait. A read that does not wait
+  (`tcp_try_read_into`) is not bounded by it, so what is there is read
+  even past it (case 7). A deadline bounds reads only: a write gets the
+  socket's own timeout back, not what the last read left of the deadline
+  (the runtime keeps one timeout for both directions), on plain TCP and
+  over TLS alike, so a large write after a read under a deadline is not
+  cut short (case 8, over TLS).
 
 - **Phase D ties a call's temporary to its core variable** (AGORA-1195). nurlc's `--slot-names` noted only named bindings and parameters (`; nurl.slot %rN name line`). The slot of a call's result held in a temporary was tied to no variable: `tv_slot_maps` numbered it past the term's `nvars`. A body that makes one in an `if` arm (`temporary_dropped_in_an_if_arm`) then stopped with "variable N is bound to a new value no slot of the graph makes".
   - Under `--slot-names`, nurlc now also builds the core IR beside the code, so it knows each temporary's id. After a call bound to one it notes `; nurl.slot %rN #<id> <line>`. A temporary has no name, and one line can hold several, so its id is the key, not its line. The generated code is unchanged: over the 86 certify programs, the IR with comments stripped is byte-identical.
