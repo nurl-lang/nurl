@@ -2338,66 +2338,69 @@ else bad "Phase D: temporaries tied by id (certify rc $rc, verify rc $vrc)"; sed
 # it is refused; handed over once in each of two exclusive arms, it is not. A fresh value a call took over is no raw
 # slot's, nor handed over again, and a keeps= parameter is a view, no owner.
 TP="packages/nurl-cert/tests"; TS="$TP/tv_raw_probes.sums"
-if "$C" tv "$TP/tv_raw_alias_released_twice.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
-    && "$C" tv "$TP/tv_raw_slot_released_again_empty.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
-    && "$C" tv "$TP/tv_raw_slot_given_a_parameter.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: __nurl_fn.f: a raw text slot given a value not known to be fresh: %p into %a" \
-    && "$C" tv "$TP/tv_raw_slot_nulled_after_release.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
-    && "$C" tv "$TP/tv_raw_fresh_stored_in_two_slots.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
-    && "$C" tv "$TP/tv_raw_slot_given_a_global.llir" --sums "$TS" --verbose 2>&1 | grep -q "a raw text slot given a value not known to be fresh: @byte into %a" \
-    && "$C" tv "$TP/tv_raw_fresh_released_each_round.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
-    && "$C" tv "$TP/tv_raw_slot_restored_after_handover.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
-    && "$C" tv "$TP/tv_raw_slot_reused_after_release.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main value handed to sink twice, after release" \
-    && "$C" tv "$TP/tv_raw_lent_then_handed_over.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
-    && "$C" tv "$TP/tv_raw_lent_past_its_call.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
-    && "$C" tv "$TP/tv_raw_lent_not_renewed_by_another.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
-    && "$C" tv "$TP/tv_raw_lent_to_two_keep_positions.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 3, unsupported 0, mismatch 0" \
-    && "$C" tv "$TP/tv_raw_lent_handed_over_through_another_slot.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
-    && "$C" tv "$TP/tv_raw_slot_never_set.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
-    && "$C" tv "$TP/tv_raw_fresh_sunk_then_stored.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released" \
-    && "$C" tv "$TP/tv_raw_slot_given_a_keeps_parameter.llir" --sums "$TS" --verbose 2>&1 | grep -q "a raw text slot given a value not known to be fresh: %p into %a" \
-    && "$C" tv "$TP/tv_raw_slot_given_an_unset_value.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a raw text slot released whose value may never have been set" \
-    && "$C" tv "$TP/tv_raw_slot_given_a_null_copy.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
-    && "$C" tv "$TP/tv_raw_slot_written_through_an_alias.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
-    && "$C" tv "$TP/tv_raw_slot_written_through_a_select.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
-    && "$C" tv "$TP/tv_raw_slot_written_through_an_indented_select.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
-    && "$C" tv "$TP/tv_raw_fresh_copied_before_its_store.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a copy of owned raw text taken before the text is tracked" \
-    && "$C" tv "$TP/tv_raw_slot_address_spilled.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a raw text slot's address stored or handed to a call" \
-    && "$C" tv "$TP/tv_raw_slot_address_read_back_from_the_panic_frame.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a read of the panic frame that holds raw text slots' addresses" \
-    && "$C" tv "$TP/tv_raw_null_fact_withdrawn_by_an_unset_copy.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a raw text slot's null fact withdrawn after a release relied on it" \
-    && "$C" tv "$TP/tv_raw_release_flag_not_a_constant.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a raw text release whose flag is not a constant" \
-    && "$C" tv "$TP/tv_raw_fresh_compared_before_its_store.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
-    && "$C" tv "$TP/tv_raw_fresh_compared_with_spacing_before_its_store.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
-    && "$C" tv "$TP/tv_raw_slot_written_through_a_tight_select.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
-    && "$C" tv "$TP/tv_raw_slot_written_through_a_later_phi.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
-    && "$C" tv "$TP/tv_raw_slot_address_in_a_false_panic_frame.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a raw text slot's address stored or handed to a call" \
-    && "$C" tv "$TP/tv_raw_fresh_handed_over_from_untracked_memory.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: raw text handed over from memory the model does not track" \
-    && "$C" tv "$TP/tv_raw_fresh_handed_over_from_untracked_memory_through_a_copy.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: raw text handed over from memory the model does not track" \
-    && "$C" tv "$TP/tv_raw_fresh_copy_stored_in_untracked_memory_then_handed_over.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: raw text handed over from memory the model does not track" \
-    && "$C" tv "$TP/tv_raw_slot_address_reached_through_a_spilled_panic_frame.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a pointer into the panic frame stored to memory" \
-    && "$C" tv "$TP/tv_raw_view_reloaded_from_a_disjoint_local.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
-    && "$C" tv "$TP/tv_raw_release_of_null_with_false_flag.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
-    && "$C" tv "$TP/tv_raw_fresh_handed_over_through_a_volatile_reload.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: raw text handed over from memory the model does not track" \
-    && "$C" tv "$TP/tv_raw_slot_read_through_an_alias_then_handed_over.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a load through a pointer into a raw text slot" \
-    && "$C" tv "$TP/tv_raw_fresh_borrowed_by_a_notail_call_before_its_store.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
-    && "$C" tv "$TP/tv_raw_release_of_null_with_false_flag_after_a_tab.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
-    && "$C" tv "$TP/tv_raw_fresh_borrowed_by_a_notail_call_with_a_tab.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
-    && "$C" tv "$TP/tv_raw_slot_registered_with_the_panic_journal.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
-    && "$C" tv "$TP/tv_raw_slot_frame_read_disguised_as_a_registration.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a read of the panic frame that holds raw text slots' addresses" \
-    && "$C" tv "$TP/tv_raw_handover_faked_by_a_bundle.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a raw text slot's address stored or handed to a call" \
-    && "$C" tv "$TP/tv_raw_fresh_in_a_generic_slot_then_handed_over.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main unconditional drop of released, sunk, or borrowed slot" \
-    && "$C" tv "$TP/tv_raw_release_with_a_tab_before_true.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
-    && "$C" tv "$TP/tv_raw_spaced_load_lent.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
-    && "$C" tv "$TP/tv_raw_slot_also_released_under_a_flag.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a raw text slot also released under a flag" \
-    && "$C" tv "$TP/tv_raw_slot_frame_read_with_spacing.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a read of the panic frame that holds raw text slots' addresses" \
-    && "$C" tv "$TP/tv_raw_slot_read_again_after_a_hand_over.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a raw text slot read again after a hand-over emptied it" \
-    && "$C" tv "$TP/tv_raw_released_text_handed_over_from_a_reused_slot.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main value handed to sink twice, after release, or while borrowed" \
-    && "$C" tv "$TP/tv_raw_generic_release_naming_the_raw_helper_in_a_bundle.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: __nurl_fn.brw slot released twice, after sink, or while borrowed" \
-    && "$C" tv "$TP/tv_raw_borrowed_released_by_a_wrapper.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: __nurl_fn.brw unconditional drop of released, sunk, or borrowed slot" \
-    && "$C" tv "$TP/tv_raw_null_fact_withdrawn_after_its_copy.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
-    && "$C" tv "$TP/tv_raw_null_fact_withdrawn_before_its_copy.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
-    && "$C" tv "$TP/tv_raw_fresh_handed_over_in_each_arm.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
-    && "$C" tv "$TP/tv_raw_fresh_handed_over_twice.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: __nurl_fn.two value handed to sink twice" \
-    && "$C" tv "$TP/tv_raw_fresh_handed_over_twice.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: _nurl_main value handed to sink twice"; then
+# (a probe holds only with tv's exit status too: 3 for a mismatch, 0 otherwise)
+tv_rc() { local out rc; out=$("$C" tv "$1" --sums "$TS" --verbose 2>&1); rc=$?; [ "$rc" = "$2" ] && grep -q -- "$3" <<< "$out"; }
+if tv_rc "$TP/tv_raw_alias_released_twice.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
+    && tv_rc "$TP/tv_raw_slot_released_again_empty.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_slot_given_a_parameter.llir" 0 "unsupported: __nurl_fn.f: a raw text slot given a value not known to be fresh: %p into %a" \
+    && tv_rc "$TP/tv_raw_slot_nulled_after_release.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_fresh_stored_in_two_slots.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
+    && tv_rc "$TP/tv_raw_slot_given_a_global.llir" 0 "a raw text slot given a value not known to be fresh: @byte into %a" \
+    && tv_rc "$TP/tv_raw_fresh_released_each_round.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_slot_restored_after_handover.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
+    && tv_rc "$TP/tv_raw_slot_reused_after_release.llir" 3 "mismatch: _nurl_main value handed to sink twice, after release" \
+    && tv_rc "$TP/tv_raw_lent_then_handed_over.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
+    && tv_rc "$TP/tv_raw_lent_past_its_call.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
+    && tv_rc "$TP/tv_raw_lent_not_renewed_by_another.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
+    && tv_rc "$TP/tv_raw_lent_to_two_keep_positions.llir" 0 "validated 3, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_lent_handed_over_through_another_slot.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
+    && tv_rc "$TP/tv_raw_slot_never_set.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
+    && tv_rc "$TP/tv_raw_fresh_sunk_then_stored.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
+    && tv_rc "$TP/tv_raw_slot_given_a_keeps_parameter.llir" 0 "a raw text slot given a value not known to be fresh: %p into %a" \
+    && tv_rc "$TP/tv_raw_slot_given_an_unset_value.llir" 0 "unsupported: _nurl_main: a raw text slot released whose value may never have been set" \
+    && tv_rc "$TP/tv_raw_slot_given_a_null_copy.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_slot_written_through_an_alias.llir" 0 "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
+    && tv_rc "$TP/tv_raw_slot_written_through_a_select.llir" 0 "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
+    && tv_rc "$TP/tv_raw_slot_written_through_an_indented_select.llir" 0 "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
+    && tv_rc "$TP/tv_raw_fresh_copied_before_its_store.llir" 0 "unsupported: _nurl_main: a copy of owned raw text taken before the text is tracked" \
+    && tv_rc "$TP/tv_raw_slot_address_spilled.llir" 0 "unsupported: _nurl_main: a raw text slot's address stored or handed to a call" \
+    && tv_rc "$TP/tv_raw_slot_address_read_back_from_the_panic_frame.llir" 0 "unsupported: _nurl_main: a read of the panic frame that holds raw text slots' addresses" \
+    && tv_rc "$TP/tv_raw_null_fact_withdrawn_by_an_unset_copy.llir" 0 "unsupported: _nurl_main: a raw text slot's null fact withdrawn after a release relied on it" \
+    && tv_rc "$TP/tv_raw_release_flag_not_a_constant.llir" 0 "unsupported: _nurl_main: a raw text release whose flag is not a constant" \
+    && tv_rc "$TP/tv_raw_fresh_compared_before_its_store.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_fresh_compared_with_spacing_before_its_store.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_slot_written_through_a_tight_select.llir" 0 "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
+    && tv_rc "$TP/tv_raw_slot_written_through_a_later_phi.llir" 0 "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
+    && tv_rc "$TP/tv_raw_slot_address_in_a_false_panic_frame.llir" 0 "unsupported: _nurl_main: a raw text slot's address stored or handed to a call" \
+    && tv_rc "$TP/tv_raw_fresh_handed_over_from_untracked_memory.llir" 0 "unsupported: _nurl_main: raw text handed over from memory the model does not track" \
+    && tv_rc "$TP/tv_raw_released_text_borrowed_from_untracked_memory.llir" 0 "unsupported: _nurl_main: raw text borrowed from memory the model does not track" \
+    && tv_rc "$TP/tv_raw_fresh_handed_over_from_untracked_memory_through_a_copy.llir" 0 "unsupported: _nurl_main: raw text handed over from memory the model does not track" \
+    && tv_rc "$TP/tv_raw_fresh_copy_stored_in_untracked_memory_then_handed_over.llir" 0 "unsupported: _nurl_main: raw text handed over from memory the model does not track" \
+    && tv_rc "$TP/tv_raw_slot_address_reached_through_a_spilled_panic_frame.llir" 0 "unsupported: _nurl_main: a pointer into the panic frame stored to memory" \
+    && tv_rc "$TP/tv_raw_view_reloaded_from_a_disjoint_local.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_release_of_null_with_false_flag.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_fresh_handed_over_through_a_volatile_reload.llir" 0 "unsupported: _nurl_main: raw text handed over from memory the model does not track" \
+    && tv_rc "$TP/tv_raw_slot_read_through_an_alias_then_handed_over.llir" 0 "unsupported: _nurl_main: a load through a pointer into a raw text slot" \
+    && tv_rc "$TP/tv_raw_fresh_borrowed_by_a_notail_call_before_its_store.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_release_of_null_with_false_flag_after_a_tab.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_fresh_borrowed_by_a_notail_call_with_a_tab.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_slot_registered_with_the_panic_journal.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_slot_frame_read_disguised_as_a_registration.llir" 0 "unsupported: _nurl_main: a read of the panic frame that holds raw text slots' addresses" \
+    && tv_rc "$TP/tv_raw_handover_faked_by_a_bundle.llir" 0 "unsupported: _nurl_main: a raw text slot's address stored or handed to a call" \
+    && tv_rc "$TP/tv_raw_fresh_in_a_generic_slot_then_handed_over.llir" 3 "mismatch: _nurl_main unconditional drop of released, sunk, or borrowed slot" \
+    && tv_rc "$TP/tv_raw_release_with_a_tab_before_true.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_spaced_load_lent.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_slot_also_released_under_a_flag.llir" 0 "unsupported: _nurl_main: a raw text slot also released under a flag" \
+    && tv_rc "$TP/tv_raw_slot_frame_read_with_spacing.llir" 0 "unsupported: _nurl_main: a read of the panic frame that holds raw text slots' addresses" \
+    && tv_rc "$TP/tv_raw_slot_read_again_after_a_hand_over.llir" 0 "unsupported: _nurl_main: a raw text slot read again after a hand-over emptied it" \
+    && tv_rc "$TP/tv_raw_released_text_handed_over_from_a_reused_slot.llir" 3 "mismatch: _nurl_main value handed to sink twice, after release, or while borrowed" \
+    && tv_rc "$TP/tv_raw_generic_release_naming_the_raw_helper_in_a_bundle.llir" 3 "mismatch: __nurl_fn.brw slot released twice, after sink, or while borrowed" \
+    && tv_rc "$TP/tv_raw_borrowed_released_by_a_wrapper.llir" 3 "mismatch: __nurl_fn.brw unconditional drop of released, sunk, or borrowed slot" \
+    && tv_rc "$TP/tv_raw_null_fact_withdrawn_after_its_copy.llir" 0 "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
+    && tv_rc "$TP/tv_raw_null_fact_withdrawn_before_its_copy.llir" 0 "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
+    && tv_rc "$TP/tv_raw_fresh_handed_over_in_each_arm.llir" 0 "validated 2, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_fresh_handed_over_twice.llir" 3 "mismatch: __nurl_fn.two value handed to sink twice" \
+    && tv_rc "$TP/tv_raw_fresh_handed_over_twice.llir" 3 "mismatch: _nurl_main value handed to sink twice"; then
     ok "tv: raw-text releases are no operation only on a slot known null; a raw slot owns only a fresh value (AGORA-1206)"
 else bad "tv: raw-text release nullness per slot, and fresh-only raw slots (AGORA-1206)"; fi
 # (AGORA-1206) A raw runtime text's binding is released through

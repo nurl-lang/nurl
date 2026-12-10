@@ -5527,6 +5527,12 @@ $ `tv_core.nu`
                         ~ < uri nur {
                             : s ur ( string_data ( vec_at [String] use_regs uri ) )
                             ? ! ( tv_vec_has_s sink_regs ur ) {
+                                // (AGORA-1206) raw text loaded back from memory the model
+                                // does not track, where owned raw text was stored: whose
+                                // lifetime the borrow reads is not known - refused)
+                                ? & & raw_esc ( ll_map_has raw_mem_ld ur ) < ( ll_map_get . meta reg_slot ur ) 0 {
+                                    ^ ( __tv_res_unsup fname `raw text borrowed from memory the model does not track` )
+                                } {}
                                 ? & ! ( __tv_use_read abs ops meta pinfo ur ) == 0 ( string_len lax_mis ) {
                                     ^ ( __tv_res_unsup fname `a value used after it may have been released or handed on` )
                                 } {}
