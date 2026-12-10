@@ -151,6 +151,13 @@ $ `stdlib/core/mem.nu`
     i tx_stop_err
     i tx_done
     i app_done
+    // tx_buf's bytes before this were sent: a packet moves it on instead
+    // of copying the rest down; the buffer is compacted now and then
+    i tx_head
+    // the stream's bytes counted as consumed for the connection's flow
+    // control: what the application read, and what it never will (a
+    // reset's final size, a stream it let go of)
+    i rx_credited
 }
 
 @ __qc_stream_is_bidi i id → b { ^ == & id 2 0 }
@@ -177,7 +184,7 @@ $ `stdlib/core/mem.nu`
     : QuicRxBuf rx ? has_rx ( quic_rxbuf_new rx_window ) @ QuicRxBuf { ( shared_null [QuicRxBufImpl] ) }
     ^ @ QuicStream { ( shared_new [QuicStreamImpl] @ QuicStreamImpl {
             id rx rx_window rx_window -1 -1 ? has_rx 0 1 0
-            ( vec_new [u] ) 0 0 0 tx_max -1 0 -1 ? has_tx 0 1 0 } ) }
+            ( vec_new [u] ) 0 0 0 tx_max -1 0 -1 ? has_tx 0 1 0 0 0 } ) }
 }
 
 // ── the connection ───────────────────────────────────────────────
@@ -283,6 +290,8 @@ $ `stdlib/core/mem.nu`
     ( Vec u ) server_name  // client: for certificate verification
     i verify
     i peer_closed  // the close code / reason came from the peer's CONNECTION_CLOSE
+    i gc_due  // a stream's side finished after its application let go: look for streams to release
+    i app_deadline  // ms: the application wants a turn then (0: none), quic_conn_set_app_deadline
 }
 
 // A QuicConn is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -437,6 +446,8 @@ $ `stdlib/core/mem.nu`
     = . c server_name ( vec_new [u] )
     = . c verify 0
     = . c peer_closed 0
+    = . c gc_due 0
+    = . c app_deadline 0
     ^ @ QuicConn { c__box }
 }
 
@@ -696,7 +707,6 @@ $ `stdlib/core/mem.nu`
     : ( Vec u ) out ( quic_rxbuf_read . s rx max )
     : i n ( vec_len [u] out )
     ? > n 0 {
-        = . c data_consumed + . c data_consumed n
         // stream window: re-advertise when half is used up
         : i consumed ( quic_rxbuf_consumed . s rx )
         ? < - . s rx_max_data consumed / . s rx_window 2 {
@@ -704,13 +714,15 @@ $ `stdlib/core/mem.nu`
             ( quic_rxbuf_set_cap . s rx . s rx_max_data )
             ( quic_push_max_stream_data . c ctl2 id . s rx_max_data )
         } {}
-        // connection window likewise
-        ? < - . c max_data_local . c data_consumed / ( quic_tp_initial_max_data . c local_tp ) 2 {
-            = . c max_data_local + . c data_consumed ( quic_tp_initial_max_data . c local_tp )
-            ( quic_push_max_data . c ctl2 . c max_data_local )
-        } {}
+        // the connection window likewise
+        ( __qc_credit_to . c 0 s consumed )
     } {}
-    ? & >= . s rx_fin_off 0 == ( quic_rxbuf_consumed . s rx ) . s rx_fin_off { = . s rx_done 1 } {}
+    ? & >= . s rx_fin_off 0 == ( quic_rxbuf_consumed . s rx ) . s rx_fin_off {
+        = . s rx_done 1
+        // (a stream its application let go of is released once its
+        // late FIN is read, as when a side finishes elsewhere)
+        ? != . s app_done 0 { = . c gc_due 1 } {}
+    } {}
     ^ out
 }
 
@@ -768,7 +780,7 @@ $ `stdlib/core/mem.nu`
     ? == # i s 0 { ^ -1 } {}
     ? | != . s tx_done 0 != . s tx_fin 0 { ^ -1 } {}
     ? >= . s tx_reset_err 0 { ^ -1 } {}
-    : i room - 4194304 ( vec_len [u] . s tx_buf )
+    : i room - 4194304 - ( vec_len [u] . s tx_buf ) . s tx_head
     : i n ( vec_len [u] data )
     : i take ? < n room n room
     ? > take 0 {
@@ -779,6 +791,44 @@ $ `stdlib/core/mem.nu`
     ^ take
 }
 
+// The bytes quic_conn_stream_send would take on stream `id` now (-1: no
+// such stream, or its sending side is over).
+@ quic_conn_stream_room QuicConn c__h i id → i {
+    : ~ * QuicConnImpl c ( __QuicConn_ptr c__h )
+    : *QuicStreamImpl s ( __qc_stream_get . c 0 id )
+    ? == # i s 0 { ^ -1 } {}
+    ? | | != . s tx_done 0 != . s tx_fin 0 >= . s tx_reset_err 0 { ^ -1 } {}
+    ^ - 4194304 - ( vec_len [u] . s tx_buf ) . s tx_head
+}
+
+// Has the application let go of stream `id` (quic_conn_stream_done) while
+// QUIC still keeps it, for a side not yet finished? F for a stream it
+// still has, and for one QUIC does not know.
+@ quic_conn_stream_released QuicConn c__h i id → b {
+    : ~ * QuicConnImpl c ( __QuicConn_ptr c__h )
+    : *QuicStreamImpl s ( __qc_stream_get . c 0 id )
+    ? == # i s 0 { ^ F } {}
+    ^ != . s app_done 0
+}
+
+// Has stream `id`'s sending side gone out whole — its last byte and its
+// FIN sent, or its reset — or is the stream gone? (Sent, not yet
+// acknowledged: QUIC retransmits what is lost.)
+@ quic_conn_stream_sent_all QuicConn c__h i id → b {
+    : ~ * QuicConnImpl c ( __QuicConn_ptr c__h )
+    : *QuicStreamImpl s ( __qc_stream_get . c 0 id )
+    ? == # i s 0 { ^ T } {}
+    ^ != . s tx_done 0
+}
+
+// The bytes queued on stream `id` and not sent yet (-1: no such stream).
+@ quic_conn_stream_unsent QuicConn c__h i id → i {
+    : ~ * QuicConnImpl c ( __QuicConn_ptr c__h )
+    : *QuicStreamImpl s ( __qc_stream_get . c 0 id )
+    ? == # i s 0 { ^ -1 } {}
+    ^ - ( vec_len [u] . s tx_buf ) . s tx_head
+}
+
 @ quic_conn_stream_reset QuicConn c__h i id i err → v {
     : ~ * QuicConnImpl c ( __QuicConn_ptr c__h )
     : *QuicStreamImpl s ( __qc_stream_get . c 0 id )
@@ -787,6 +837,7 @@ $ `stdlib/core/mem.nu`
     = . s tx_reset_err err
     = . s tx_reset_sent 0
     ( vec_clear [u] . s tx_buf )
+    = . s tx_head 0
 }
 
 @ quic_conn_stream_stop_sending QuicConn c__h i id i err → v {
@@ -797,11 +848,29 @@ $ `stdlib/core/mem.nu`
     ( quic_push_stop_sending . c ctl2 id err )
 }
 
+// Count stream `s`'s bytes up to `upto` as consumed for the connection's
+// flow control (each byte once), and re-advertise the connection window
+// when half of it is used up. Bytes no one will read count too — a
+// reset stream's up to its final size, and those of a stream its
+// application let go of — or they would hold the window shut for good
+// (RFC 9000 §4.5).
+@ __qc_credit_to inout QuicConnImpl c * QuicStreamImpl s i upto → v {
+    ? <= upto . s rx_credited { ^ } {}
+    = . c data_consumed + . c data_consumed - upto . s rx_credited
+    = . s rx_credited upto
+    ? < - . c max_data_local . c data_consumed / ( quic_tp_initial_max_data . c local_tp ) 2 {
+        = . c max_data_local + . c data_consumed ( quic_tp_initial_max_data . c local_tp )
+        ( quic_push_max_data . c ctl2 . c max_data_local )
+    } {}
+}
+
 @ quic_conn_stream_done QuicConn c__h i id → v {
     : ~ * QuicConnImpl c ( __QuicConn_ptr c__h )
     : *QuicStreamImpl s ( __qc_stream_get . c 0 id )
     ? == # i s 0 { ^ } {}
     = . s app_done 1
+    // what came and will not be read now is the connection's again
+    ? != 0 # i . . s rx ctl { ( __qc_credit_to . c 0 s ( quic_rxbuf_highest . s rx ) ) } {}
     ( __qc_stream_gc . c 0 )
 }
 
@@ -812,7 +881,7 @@ $ `stdlib/core/mem.nu`
     : ~ i k 0
     ~ < k ( vec_len [QuicStream] . c streams ) {
         : *QuicStreamImpl s ( __QuicStream_ptr . ( vec_data [QuicStream] . c streams ) k )
-        : b tx_finished | != . s tx_done 0 | & != . s tx_fin_sent 0 == ( vec_len [u] . s tx_buf ) 0 != . s tx_reset_sent 0
+        : b tx_finished | != . s tx_done 0 | & != . s tx_fin_sent 0 == ( vec_len [u] . s tx_buf ) . s tx_head != . s tx_reset_sent 0
         : b rx_finished | != . s rx_done 0 >= . s rx_reset_err 0
         ? & & != . s app_done 0 tx_finished rx_finished {
             ? ! ( __qc_is_local c . s id ) {
@@ -1123,6 +1192,8 @@ $ `stdlib/core/mem.nu`
         ? & >= . s rx_fin_off 0 > end . s rx_fin_off { ( __qc_fail c 0 ( quic_err_final_size ) ( quic_frame_type f ) ) ^ 1 } {}
     }
     ? ! ( quic_rxbuf_add . s rx off ( quic_frame_bytes f ) ) { ( __qc_fail c 0 ( quic_err_flow_control ) ( quic_frame_type f ) ) ^ 1 } {}
+    // (a stream its application let go of reads nothing more)
+    ? != . s app_done 0 { ( __qc_credit_to c s ( quic_rxbuf_highest . s rx ) ) } {}
     ? | > ( quic_rxbuf_avail . s rx ) 0 != ( quic_frame_d f ) 0 { ( __qc_mark_readable c s ) } {}
     ^ 0
 }
@@ -1170,6 +1241,9 @@ $ `stdlib/core/mem.nu`
         = . c data_recv + . c data_recv grow
         = . s rx_fin_off final
         ? < . s rx_reset_err 0 { = . s rx_reset_err ( quic_frame_b f ) } {}
+        // a reset stream's bytes, up to its final size, are never read
+        ( __qc_credit_to c s final )
+        ? != . s app_done 0 { = . c gc_due 1 } {}
         ( __qc_mark_readable c s )
         ^ 0
     } {}
@@ -1182,7 +1256,7 @@ $ `stdlib/core/mem.nu`
         ? == # i s 0 { ^ ? >= . c state 2 1 0 } {}
         ? < . s tx_stop_err 0 {
             = . s tx_stop_err ( quic_frame_b f )
-            ? < . s tx_reset_err 0 { = . s tx_reset_err ( quic_frame_b f ) = . s tx_reset_sent 0 ( vec_clear [u] . s tx_buf ) } {}
+            ? < . s tx_reset_err 0 { = . s tx_reset_err ( quic_frame_b f ) = . s tx_reset_sent 0 ( vec_clear [u] . s tx_buf ) = . s tx_head 0 } {}
             ( __qc_mark_readable c s )
         } {}
         ^ 0
@@ -1706,6 +1780,7 @@ $ `stdlib/core/mem.nu`
             ( quic_push_reset_stream retx . s id . s tx_reset_err . s tx_off )
             = . s tx_reset_sent 1
             = . s tx_done 1
+            ? != . s app_done 0 { = . c gc_due 1 } {}
             = left - room ( vec_len [u] out )
             = ae 1
         } {}
@@ -1716,7 +1791,7 @@ $ `stdlib/core/mem.nu`
     = k 0
     ~ & < k ( vec_len [QuicStream] . c streams ) > left 8 {
         : *QuicStreamImpl s ( __QuicStream_ptr . ( vec_data [QuicStream] . c streams ) k )
-        : i pending ( vec_len [u] . s tx_buf )
+        : i pending - ( vec_len [u] . s tx_buf ) . s tx_head
         : b want_fin & != . s tx_fin 0 == . s tx_fin_sent 0
         ? & == . s tx_done 0 | > pending 0 want_fin {
             : i win_s - . s tx_max_data . s tx_off
@@ -1733,18 +1808,33 @@ $ `stdlib/core/mem.nu`
             ? > allow pending { = allow pending } {}
             : b fin_now & want_fin == allow pending
             ? | > allow 0 fin_now {
-                : ( Vec u ) chunk ( bytes_slice . s tx_buf 0 allow )
+                : ( Vec u ) chunk ( bytes_slice . s tx_buf . s tx_head + . s tx_head allow )
                 : ( Vec u ) fr ( vec_new [u] )
                 ( quic_push_stream fr . s id . s tx_off chunk fin_now )
                 ? <= ( vec_len [u] fr ) left {
                     ( bytes_extend_bytes out fr ) ( bytes_extend_bytes retx fr )
                     = left - left ( vec_len [u] fr )
                     = ae 1
-                    : ( Vec u ) rest ( bytes_slice . s tx_buf allow pending )
-                    ( vec_clear [u] . s tx_buf ) ( bytes_extend_bytes . s tx_buf rest )
+                    = . s tx_head + . s tx_head allow
+                    ? == . s tx_head ( vec_len [u] . s tx_buf ) {
+                        ( vec_clear [u] . s tx_buf )
+                        = . s tx_head 0
+                    } {
+                        // compact once the sent part is the larger half
+                        ? & >= . s tx_head 65536 >= * . s tx_head 2 ( vec_len [u] . s tx_buf ) {
+                            ( bytes_drop_front . s tx_buf . s tx_head )
+                            = . s tx_head 0
+                        } {}
+                    }
                     = . s tx_off + . s tx_off allow
                     = . c data_sent + . c data_sent allow
-                    ? fin_now { = . s tx_fin_sent 1 = . s tx_done 1 } {}
+                    ? fin_now {
+                        = . s tx_fin_sent 1
+                        = . s tx_done 1
+                        // (a stream its application let go of earlier is
+                        // released once both sides are through)
+                        ? != . s app_done 0 { = . c gc_due 1 } {}
+                    } {}
                 } {}
             } {
                 // blocked by flow control: say so once per limit
@@ -1771,8 +1861,8 @@ $ `stdlib/core/mem.nu`
     ~ < k ( vec_len [QuicStream] . c streams ) {
         : *QuicStreamImpl s ( __QuicStream_ptr . ( vec_data [QuicStream] . c streams ) k )
         ? & >= . s tx_reset_err 0 == . s tx_reset_sent 0 { ^ T } {}
-        ? & == . s tx_done 0 | > ( vec_len [u] . s tx_buf ) 0 & != . s tx_fin 0 == . s tx_fin_sent 0 {
-            ? & > ( vec_len [u] . s tx_buf ) 0 | <= - . s tx_max_data . s tx_off 0 <= - . c max_data_peer . c data_sent 0 {} { ^ T }
+        ? & == . s tx_done 0 | > ( vec_len [u] . s tx_buf ) . s tx_head & != . s tx_fin 0 == . s tx_fin_sent 0 {
+            ? & > ( vec_len [u] . s tx_buf ) . s tx_head | <= - . s tx_max_data . s tx_off 0 <= - . c max_data_peer . c data_sent 0 {} { ^ T }
         } {}
         = k + k 1
     }
@@ -1782,6 +1872,7 @@ $ `stdlib/core/mem.nu`
 @ quic_conn_send QuicConn c__h i now → ( Vec u ) {
     : ~ * QuicConnImpl c ( __QuicConn_ptr c__h )
     = . c now now
+    ? != . c gc_due 0 { = . c gc_due 0 ( __qc_stream_gc . c 0 ) } {}
     : ( Vec u ) dgram ( vec_new [u] )
     ? >= . c state 3 { ^ dgram } {}
     // amplification limit before the address is validated (§8.1)
@@ -1885,12 +1976,22 @@ $ `stdlib/core/mem.nu`
 
 // ── timers ───────────────────────────────────────────────────────
 
+// The application wants a turn at `at_ms` (the listener's clock, ms;
+// 0: none) — a deadline of its own, such as a request head that must be
+// whole by then. Its listener gives the connection a timer turn then
+// (event 4 in std/quic_server.nu). One deadline: the latest call sets it.
+@ quic_conn_set_app_deadline QuicConn c__h i at_ms → v {
+    : *QuicConnImpl c ( __QuicConn_ptr c__h )
+    = . c app_deadline at_ms
+}
+
 @ quic_conn_next_timeout QuicConn c__h → i {
     : *QuicConnImpl c ( __QuicConn_ptr c__h )
     ? >= . c state 2 { ^ . c close_deadline } {}
     : ~ i best 0
     : i lt ( quic_rec_next_timeout . c rec )
     ? > lt 0 { = best lt } {}
+    ? & > . c app_deadline 0 | == best 0 < . c app_deadline best { = best . c app_deadline } {}
     ? == . c ack_needed2 2 {
         : i t + . c largest_rx_time2 25
         ? | == best 0 < t best { = best t } {}
@@ -1905,6 +2006,8 @@ $ `stdlib/core/mem.nu`
 @ quic_conn_on_timeout QuicConn c__h i now → v {
     : ~ * QuicConnImpl c ( __QuicConn_ptr c__h )
     = . c now now
+    // (the application's deadline is its turn now: it sets the next)
+    ? & > . c app_deadline 0 <= . c app_deadline now { = . c app_deadline 0 } {}
     ? >= . c state 2 {
         ? >= now . c close_deadline { = . c state 4 } {}
         ^

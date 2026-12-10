@@ -7,6 +7,8 @@
 //   ( http3_server_run s )                                         → v   the loop (a fiber or a thread)
 //   ( http3_server_stop s )                                        → v
 //   ( http3_server_drain s )                                       → v   GOAWAY to every connection
+//   ( http3_server_drain_sent s )                                  → b   …and the loop has sent them
+//   ( http3_server_set_header_ms s ms )                            → v   streaming mode: a head's deadline
 //   ( http3_server_accepted s )                                    → i   QUIC connections accepted so far
 //   ( http3_server_free s )                                        → v   early release (optional: the last
 //                                                                        owner of an H3Server releases it)
@@ -31,6 +33,7 @@ $ `stdlib/std/quic_server.nu`
 $ `stdlib/ext/http_request.nu`
 $ `stdlib/ext/http_response.nu`
 $ `stdlib/ext/http3_conn.nu`
+$ `stdlib/ext/server_stream.nu`
 $ `stdlib/core/rcbox.nu`
 $ `stdlib/std/atomic.nu`
 
@@ -42,6 +45,13 @@ $ `stdlib/std/atomic.nu`
     ( @ HttpResponse HttpRequest ) handler
     i body_max
     Atomic draining  // http3_server_drain: 1 = every connection gets GOAWAY
+    Atomic goaway_left  // draining: connections looked at whose GOAWAY has not gone out yet
+    // streaming mode (http3_server_new_streams): every request on a fiber
+    // of its own, answered by `hd` through a ServerStream
+    i smode
+    SsHandler hd
+    i cap
+    i header_ms  // streaming mode: a request head is whole within this (0: no bound)
 }
 
 // An H3Server is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -79,6 +89,17 @@ $ `stdlib/std/atomic.nu`
 @ __h3s_event * H3ServerImpl s QuicConn qc i ev → v {
     : i key # i . qc ctl
     ? == ev 1 {
+        ? != . s smode 0 {
+            // a connection's streams wake the listener's loop for it
+            : QuicServer qs ( QuicServer_share . s qs )
+            : i ck ( quic_server_conn_key qc )
+            : SsQueue q ( ssq_new_poke \ → v { ( quic_server_post qs ck ) } )
+            : H3Conn h ( h3_conn_new_streams qc . s body_max ( SsHandler_share . s hd ) q . s cap )
+            ( h3_conn_set_header_ms h . s header_ms )
+            ? != 0 ( atomic_load . s draining ) { ( h3_conn_goaway h ) } {}
+            ( __h3s_map_set . s h3s key h )
+            ^
+        } {}
         : H3Conn h ( h3_conn_new qc . s body_max )
         ? != 0 ( atomic_load . s draining ) { ( h3_conn_goaway h ) } {}
         ( __h3s_map_set . s h3s key h )
@@ -91,14 +112,49 @@ $ `stdlib/std/atomic.nu`
             T h → {
                 // A draining server says GOAWAY on each connection's next
                 // event (h3_conn_goaway is once per connection).
-                ? != 0 ( atomic_load . s draining ) { ( h3_conn_goaway h ) } {}
-                ( h3_conn_on_readable h . s handler )
+                ? != 0 ( atomic_load . s draining ) { ( __h3s_drain_turn s h ) } {}
+                ? != . s smode 0 { ( h3_conn_on_readable_streams h ) } { ( h3_conn_on_readable h . s handler ) }
             }
             F → {}
         }
         ^
     } {}
-    ? == ev 3 { ( __h3s_map_del . s h3s key ) } {}
+    ? == ev 4 {
+        : ( @ i i ) hf \ i x → i { ^ ( hash_int x ) }
+        : ( @ b i i ) ef \ i a i b → b { ^ ( eq_int a b ) }
+        ?? ( map_get [i H3Conn] . s h3s key hf ef ) {
+            T h → {
+                // (a drain's turn reaches a buffered connection too)
+                ? != 0 ( atomic_load . s draining ) { ( __h3s_drain_turn s h ) } {}
+                ? != . s smode 0 { ( h3_conn_pump h ) } {}
+            }
+            F → {}
+        }
+        ^
+    } {}
+    ? == ev 3 {
+        : ( @ i i ) hf \ i x → i { ^ ( hash_int x ) }
+        : ( @ b i i ) ef \ i a i b → b { ^ ( eq_int a b ) }
+        ?? ( map_get [i H3Conn] . s h3s key hf ef ) {
+            T h → {
+                ? != . s smode 0 { ( h3_conn_close_streams h ) } {}
+                // (a connection that closes owes no GOAWAY)
+                ? != 0 ( atomic_load . s draining ) {
+                    : i _o ( atomic_add . s goaway_left ( h3_conn_drain_note h T ) )
+                } {}
+            }
+            F → {}
+        }
+        ( __h3s_map_del . s h3s key )
+    } {}
+}
+
+// A draining server's turn on a connection: GOAWAY (once), and the count
+// of those not yet out kept in step. Its bytes leave when the turn
+// returns, so the turn after (an ACK's) sees them gone out.
+@ __h3s_drain_turn * H3ServerImpl s H3Conn h → v {
+    ( h3_conn_goaway h )
+    : i _o ( atomic_add . s goaway_left ( h3_conn_drain_note h F ) )
 }
 
 @ http3_server_new UdpSocket sock QuicCreds creds ( Vec u ) alpn_prefs QuicTp tp ( @ HttpResponse HttpRequest ) handler i body_max → H3Server {
@@ -108,11 +164,42 @@ $ `stdlib/std/atomic.nu`
     = . s handler handler
     = . s body_max body_max
     = . s draining ( atomic_new 0 )
+    = . s goaway_left ( atomic_new 0 )
     // The listener's event closure points back at this server without
     // owning it: the server owns the listener, which owns the closure.
     : ( @ v QuicConn i ) ev \ QuicConn qc i e → v { ( __h3s_event s qc e ) }
     = . s qs ( quic_server_new sock creds alpn_prefs tp ev )
     ^ @ H3Server { s__box }
+}
+
+// http3_server_new in streaming mode: each request stream gets a fiber of
+// its own, on which `hd` answers it through a ServerStream
+// (stdlib/ext/server_stream.nu) as it goes — the body read as it comes,
+// the answer written as it is made — so one slow request holds no other
+// back, on its connection or the listener. `cap`: the body bytes a
+// stream holds either way before its peer or its handler waits.
+@ http3_server_new_streams UdpSocket sock QuicCreds creds ( Vec u ) alpn_prefs QuicTp tp sink SsHandler hd i body_max i cap → H3Server {
+    : ( Shared H3ServerImpl ) s__box ( shared_zero [H3ServerImpl] )
+    : *H3ServerImpl s ( shared_ptr [H3ServerImpl] s__box )
+    = . s h3s ( map_new [i H3Conn] )
+    = . s handler \ HttpRequest r → HttpResponse { ^ ( response_new 500 ) }
+    = . s body_max body_max
+    = . s draining ( atomic_new 0 )
+    = . s goaway_left ( atomic_new 0 )
+    = . s smode 1
+    = . s hd hd
+    = . s cap cap
+    : ( @ v QuicConn i ) ev \ QuicConn qc i e → v { ( __h3s_event s qc e ) }
+    = . s qs ( quic_server_new sock creds alpn_prefs tp ev )
+    ^ @ H3Server { s__box }
+}
+
+// Streaming mode: a request's head must be whole within `ms` of its first
+// byte (0, the default: no bound but QUIC's idle timeout), or the stream
+// is refused (H3_REQUEST_INCOMPLETE). Set before http3_server_run.
+@ http3_server_set_header_ms H3Server s__h i ms → v {
+    : *H3ServerImpl s ( __H3Server_ptr s__h )
+    = . s header_ms ms
 }
 
 @ http3_server_run H3Server s__h → v {
@@ -126,11 +213,22 @@ $ `stdlib/std/atomic.nu`
 }
 
 // Begin a graceful stop: every connection is sent GOAWAY (RFC 9114 §5.2)
-// on its next event — new requests go elsewhere, those in flight finish.
-// Safe from any thread; `http3_server_stop` still ends the loop.
+// now — the loop gets a turn for each, an idle one too — so new requests
+// go elsewhere, and those in flight finish. Safe from any thread;
+// `http3_server_stop` still ends the loop.
 @ http3_server_drain H3Server s__h → v {
     : *H3ServerImpl s ( __H3Server_ptr s__h )
     ( atomic_store . s draining 1 )
+    ( quic_server_post_all . s qs )
+}
+
+// Has every connection's GOAWAY gone out since http3_server_drain — each
+// looked at (the drain's turn for all of them has run) and QUIC has sent
+// it? A peer that never lets it out (no credit, gone silent) keeps this F:
+// a stop bounds its wait with a deadline of its own.
+@ http3_server_drain_sent H3Server s__h → b {
+    : *H3ServerImpl s ( __H3Server_ptr s__h )
+    ^ & ( quic_server_post_all_done . s qs ) == ( atomic_load . s goaway_left ) 0
 }
 
 @ http3_server_accepted H3Server s__h → i {

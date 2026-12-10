@@ -2,7 +2,7 @@
 // (http_app_async) over the simulated network (agora #240). Same seam as
 // net_sim_http.nu, the other half of what "context-aware" means there: the
 // server's accept and connection fibers PARK on the network
-// (nurl_fiber_park_with_mutex_ms) while the clients, plain threads, BLOCK
+// (nurl_fiber_park_io_with_mutex_ms) while the clients, plain threads, BLOCK
 // on its condition variable — and each side wakes the other by moving
 // frames. Four clients on four nodes, each with its own keep-alive
 // connection, at once.

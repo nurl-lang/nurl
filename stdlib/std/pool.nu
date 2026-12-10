@@ -44,7 +44,7 @@
 // Waiting is context-aware, as a Channel's is: on a fiber, pool_get parks
 // the fiber (the worker runs other fibers meanwhile) with the runtime's
 // timed park, which a returning resource and the deadline race for
-// safely (nurl_fiber_park_with_mutex_ms); on a plain thread it waits on
+// safely (nurl_fiber_park_io_with_mutex_ms); on a plain thread it waits on
 // the pool's condvar with a bounded cond_wait_ms. Fibers and threads may
 // share one pool. Waiters are served first come, first served, fibers
 // before threads.
@@ -268,7 +268,7 @@ $ `stdlib/std/time.nu`
         : ~ b parked F
         ? != fcur 0 {
             ( vec_push [i] . p fibers fcur )
-            : i rc ( nurl_fiber_park_with_mutex_ms # i ( mutex_raw . p m ) left )
+            : i rc ( nurl_fiber_park_io_with_mutex_ms # i ( mutex_raw . p m ) -1 0 left )
             ? >= rc 0 {
                 = parked T
                 ( mutex_lock . p m )

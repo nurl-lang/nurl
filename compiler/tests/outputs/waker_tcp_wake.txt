@@ -1,0 +1,10 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+woken by another fiber: ok
+an earlier wake is kept: ok
+the deadline: ok
+the socket ready: ok
+2000 racing wakes, each seen once: ok
+waker_tcp_wake: all checks passed

@@ -197,6 +197,7 @@ nurl_fiber_current	thread	starts, joins, schedules or synchronises threads and f
 nurl_fiber_detach	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_fiber_join	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_fiber_park_with_mutex	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_fiber_park_io_with_mutex_ms	fd	parks the fiber until it is woken, the deadline, or a descriptor the program already holds is ready (what it may reach is the class of the call that opened it)
 nurl_fiber_park_with_mutex_ms	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_fiber_sleep_ms	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_fiber_spawn	thread	starts, joins, schedules or synchronises threads and fibers
