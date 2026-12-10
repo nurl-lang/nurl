@@ -2710,9 +2710,9 @@ $ `tv_core.nu`
     // it is), so a callee that `keeps=` it keeps a view, and the slot still
     // releases it
     : ~ ( HashMap String i ) raw_lent ( map_new [String i] )
-    // (set by a false-flag hand-over, cleared by the next call: a lent mark
-    // lives through that one call, and the call after it ends it)
-    : ~ b raw_lent_new F
+    // (the calls of the walk, numbered: a lent mark holds the number of the
+    // call it lends to - the next one - and holds for that call only)
+    : ~ i raw_call_no 0
     // (AGORA-1206) the function's own `sink` `i8*` parameters: raw text the
     // caller handed over, taken once by the raw text slot it is stored into
     : ( HashMap String i ) raw_sink_p ( map_new [String i] )
@@ -3365,7 +3365,6 @@ $ `tv_core.nu`
         : ~ i rlz 0
         ~ < rlz ( vec_len [String] raw_ld ) { ( vec_set [String] raw_ld rlz ( string_new ) ) = rlz + rlz 1 }
         = raw_lent ( map_new [String i] )
-        = raw_lent_new F
         : TvMeta meta ( __tv_meta_clone ( vec_at [TvMeta] metas cur ) )
         // (AGORA-1126) a register that may be a view of several blocks
         // (mv_n, for the function) is read through every one: a direct
@@ -3428,9 +3427,7 @@ $ `tv_core.nu`
             // the slot - so a raw text's later release of it frees nothing.
             // Observed only; the steps below see the line as before. AGORA-1206.
             : b is_axf & == lk 3 | >= ( nurl_str_find ls `@__nurl_argxfen(` ) 0 >= ( nurl_str_find ls `@__nurl_argxfer(` ) 0
-            ? & == lk 3 ! is_axf {
-                ? raw_lent_new { = raw_lent_new F } { ? > ( map_len [String i] raw_lent ) 0 { = raw_lent ( map_new [String i] ) } {} }
-            } {}
+            ? & == lk 3 ! is_axf { = raw_call_no + raw_call_no 1 } {}
             ? is_axf {
                 : LlCall axc ( ll_parse_call ls )
                 ? & . axc has_args == ( vec_len [String] . axc raw_args ) 3 {
@@ -3445,8 +3442,7 @@ $ `tv_core.nu`
                         // register ends it, and the false one sets it anew)
                         ( ll_map_del raw_lent ( string_data axv ) )
                         ? & & == 0 axk > ( string_len axl ) 0 != 0 ( nurl_str_eq ( string_data axl ) ( string_data axv ) ) {
-                            ( ll_map_set raw_lent ( string_data axv ) 1 )
-                            = raw_lent_new T
+                            ( ll_map_set raw_lent ( string_data axv ) + raw_call_no 1 )
                         } {}
                         ? & & == 1 axk > ( string_len axl ) 0 != 0 ( nurl_str_eq ( string_data axl ) ( string_data axv ) ) {
                             : ~ i rnk3 ( vec_len [b] raw_null )
@@ -4962,8 +4958,7 @@ $ `tv_core.nu`
                                     : String ar_s ( string_clone ( vec_at [String] . pc arg_regs ai ) )
                                     // (a raw text its slot keeps, given to a callee that
                                     // keeps it: a view kept, nothing handed on)
-                                    : b ar_lent & ( tv_vec_has_i kidxs ai ) ( ll_map_has raw_lent ( string_data ar_s ) )
-                                    ( ll_map_del raw_lent ( string_data ar_s ) )
+                                    : b ar_lent & ( tv_vec_has_i kidxs ai ) == raw_call_no ( ll_map_get raw_lent ( string_data ar_s ) )
                                     ? & > ( string_len ar_s ) 0 ! ar_lent {
                                         ? ( tv_vec_has_i kidxs ai ) { ( vec_push [String] kept_regs ( string_clone ar_s ) ) } {}
                                         ( vec_push [String] sink_regs ar_s )
