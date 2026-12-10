@@ -796,6 +796,16 @@ $ `stdlib/core/mem.nu`
     ^ - 4194304 - ( vec_len [u] . s tx_buf ) . s tx_head
 }
 
+// Has the application let go of stream `id` (quic_conn_stream_done) while
+// QUIC still keeps it, for a side not yet finished? F for a stream it
+// still has, and for one QUIC does not know.
+@ quic_conn_stream_released QuicConn c__h i id → b {
+    : ~ * QuicConnImpl c ( __QuicConn_ptr c__h )
+    : *QuicStreamImpl s ( __qc_stream_get . c 0 id )
+    ? == # i s 0 { ^ F } {}
+    ^ != . s app_done 0
+}
+
 // Has stream `id`'s sending side gone out whole — its last byte and its
 // FIN sent, or its reset — or is the stream gone? (Sent, not yet
 // acknowledged: QUIC retransmits what is lost.)

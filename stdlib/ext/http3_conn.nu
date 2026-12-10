@@ -598,11 +598,12 @@ $ `stdlib/ext/server_stream.nu`
     : b uni != & id 2 0
     ? == # i s 0 {
         ? & ( _qc_stream_is_server id ) T { ^ } {}
-        // A request stream taken in before whose parser is done with (its
-        // answer went before its upload ended, and asked the peer to stop
-        // it): what still comes is read and dropped until QUIC lets the
-        // stream go, never parsed as a new request.
-        ? & ! uni < id . h req_hi {
+        // A stream whose parser is done with (an answer that went before
+        // its upload ended, and asked the peer to stop it): what still
+        // comes is read and dropped until QUIC lets the stream go, never
+        // parsed as a new request. (Retired, as QUIC knows it: a lower id
+        // arriving after a higher one is a new request still.)
+        ? ( quic_conn_stream_released qc id ) {
             ~ > ( vec_len [u] ( quic_conn_stream_recv qc id 65536 ) ) 0 {}
             ^
         } {}
