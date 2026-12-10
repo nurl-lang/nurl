@@ -1253,7 +1253,7 @@ function asText(data: Uint8Array): string | null {
 // shown, code highlighted with line numbers (#L<n> anchors). ?raw=1 serves
 // the bytes (text/plain or an attachment, sandboxed). Immutable-cacheable.
 async function handlePackageFileView(env: Env, url: URL, name: string, version: string, rel: string): Promise<Response> {
-  const safe = normalizeRelPath(rel.replace(/\/+$/, ""));
+  const safe = normalizeRelPath(rel);
   if (!NAME_RE.test(name) || !VERSION_RE.test(version) || !safe) {
     return htmlPage("not found", `<p>Invalid package, version or path.</p>`, 404);
   }
@@ -1278,16 +1278,26 @@ async function handlePackageFileView(env: Env, url: URL, name: string, version: 
   const crumbs =
     `<p class=crumbs><a href="/">Packages</a> / <a href="/packages/${esc(name)}">${esc(name)}</a> / ` +
     `<a href="${filesBase}">${esc(version)}</a> /</p>`;
+  const files = listTarFiles(ab);
+  const changelog = changelogPath(files);
+  const readme = readmePath(files);
+  const latest = isLatest(idx, version);
   const data = findTarMember(ab, safe);
   if (!data) {
-    // A directory: its files.
-    const under = listTarFiles(ab).filter((f) => f.path.startsWith(safe + "/"));
+    // A directory: its files, under the package tabs.
+    const under = files.filter((f) => f.path.startsWith(safe + "/"));
     if (under.length) {
       const rows = under.map((f) =>
         `<tr><td><a href="${filesBase}/${encPath(f.path)}">${esc(f.path)}</a></td>` +
         `<td class=muted style="text-align:right">${fmtSize(f.size)}</td></tr>`).join("");
-      return htmlPage(`${name} ${version} — ${safe}/ — NURL registry`,
-        crumbs + `<h1>${esc(safe)}/</h1><table class=files>${rows}</table>`);
+      const res = htmlPage(`${name} ${version} — ${safe}/ — NURL registry`,
+        crumbs +
+        `<h1>${esc(name)} <span class=ver>${esc(version)}</span></h1>` +
+        pkgTabs(name, version, "files", { latest, changelog, readme }) +
+        `<div class=filehead><code>${esc(safe)}/</code><span class=faint>${under.length} file(s)</span></div>` +
+        `<table class=files>${rows}</table>`);
+      res.headers.set("cache-control", "public, max-age=86400, immutable");
+      return res;
     }
     return htmlPage("not found", crumbs + `<p>No file <code>${esc(safe)}</code> in ${esc(name)} ${esc(version)}.</p>`, 404);
   }
@@ -1306,10 +1316,6 @@ async function handlePackageFileView(env: Env, url: URL, name: string, version: 
     return new Response(data, { headers });
   }
 
-  const files = listTarFiles(ab);
-  const changelog = changelogPath(files);
-  const readme = readmePath(files);
-  const latest = isLatest(idx, version);
   const tabs = pkgTabs(name, version,
     safe === changelog ? "changelog" : safe === readme && !latest ? "readme" : "files",
     { latest, changelog, readme });
@@ -1322,7 +1328,11 @@ async function handlePackageFileView(env: Env, url: URL, name: string, version: 
   const sourceView = url.searchParams.get("view") === "source";
   const self = `${filesBase}/${encPath(safe)}`;
 
-  const lines = text === null ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+  // Line endings normalised once (CRLF and lone CR files count and show
+  // their lines as LF ones do); the final newline ends the last line.
+  const src = text === null ? "" : text.replace(/\r\n?/g, "\n");
+  const srcBody = src.endsWith("\n") ? src.slice(0, -1) : src;
+  const lines = text === null ? 0 : src === "" ? 0 : srcBody.split("\n").length;
   const facts = text !== null ? `${lines} line${lines === 1 ? "" : "s"} · ${fmtSize(data.length)}` : fmtSize(data.length);
   const links: string[] = [];
   if (renderable && text !== null) {
@@ -1347,7 +1357,7 @@ async function handlePackageFileView(env: Env, url: URL, name: string, version: 
     body = `<div class=filebody>${mermaidBlock(text)}</div>`;
   } else {
     const lang = isMd ? "markdown" : isMermaid ? null : languageForPath(safe);
-    const hl = highlightLines(text.endsWith("\n") ? text.slice(0, -1) : text, lang);
+    const hl = highlightLines(srcBody, lang);
     body = `<pre class=src><code>${hl.map((l, i) => `<span class=l id=L${i + 1}>${l}</span>`).join("")}</code></pre>`;
   }
 

@@ -345,5 +345,49 @@ ok(joinRelPath("docs", "../../x") === null, "join refuses to leave the archive")
   ok(findTarMember(t, "leaf.nu") === null, "findTarMember: exact paths only");
 }
 
+// ── review fixes (PR #2736) ───────────────────────────────────────────
+{
+  // A line of thousands of </details> (or <details>) tags costs its length,
+  // not its length squared.
+  let t = performance.now();
+  const many = renderMarkdown("<details>\nx " + "</details>".repeat(52000));
+  ok(performance.now() - t < 3000, `52k closing tags render in linear time (${(performance.now() - t).toFixed(0)} ms)`);
+  ok(many.split("</details>").length - 1 === 1, "only the one open details is closed; the rest stay text");
+  t = performance.now();
+  renderMarkdown("<details>".repeat(52000) + "<summary>s</summary>x");
+  ok(performance.now() - t < 3000, `52k opening tags render in linear time (${(performance.now() - t).toFixed(0)} ms)`);
+  has(renderMarkdown("<details open><summary>a</summary> text </details>"),
+    "<details open>\n<summary>a</summary>\n<p>text</p>\n</details>", "open + summary + text + close on one line");
+
+  // Words that fail a lookahead are consumed once (CSS property, TOML key,
+  // C-family call): a long colon-free line is not quadratic.
+  for (const [lang, line] of [["css", "a".repeat(1000)], ["toml", "a-".repeat(500)], ["js", "a-".repeat(500)]] as const) {
+    const code = Array(130).fill(line).join("\n");
+    const t0 = performance.now();
+    highlight(code, lang);
+    ok(performance.now() - t0 < 1500, `${lang}: 128 KiB of failing words highlights in linear time (${(performance.now() - t0).toFixed(0)} ms)`);
+  }
+  has(highlight("a { color: red; }", "css"), "<span class=hi>color</span>", "css property still coloured");
+  has(highlight("margin: 10px;", "css"), "<span class=hn>10px</span>", "css number still coloured");
+  has(highlight("a.b-c = 1", "toml"), "<span class=hi>a.b-c</span>", "toml dotted key still coloured");
+  has(highlight("foo(1)", "js"), "<span class=hf>foo</span>", "js call still coloured");
+
+  // Listing and lookup share one canonical path form.
+  ok(normalizeRelPath("docs//./notes.txt/") === "docs/notes.txt", "normalize drops . and empty segments");
+  ok(normalizeRelPath("/etc/passwd") === null && normalizeRelPath("./") === null, "normalize rejects absolute + empty");
+  const t2 = tarMulti([
+    { name: "docs//notes.txt", body: "one" },
+    { name: "./docs/notes.txt", body: "second" },
+    { name: "../evil", body: "x" },
+    { name: "/abs", body: "x" },
+  ]);
+  const lf = listTarFiles(t2);
+  ok(lf.length === 1 && lf[0].path === "docs/notes.txt", `duplicates listed once under the canonical path (got ${JSON.stringify(lf)})`);
+  ok(lf[0].size === 6, "a duplicate is listed with the last copy's size");
+  ok(new TextDecoder().decode(findTarMember(t2, "docs/notes.txt")!) === "second", "lookup returns the last copy (what unpack leaves)");
+  ok(new TextDecoder().decode(findTarMember(t2, "docs//notes.txt")!) === "second", "a non-canonical request finds the canonical member");
+  ok(findTarMember(t2, "../evil") === null, "unsafe paths are never found");
+}
+
 console.log(`\n==== ${pass} passed, ${fail} failed ====`);
 process.exit(fail ? 1 : 0);

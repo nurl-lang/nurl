@@ -170,6 +170,9 @@ function codeBlock(info: string, code: string): string {
 
 // ── <details> / <summary> ─────────────────────────────────────────────
 
+const OPEN_DETAILS = /<details(?:\s+open)?\s*>/iy;
+const SUMMARY = /<summary>.*?<\/summary>/iy;
+
 // Split the <details>, <summary>…</summary> and </details> tags that open
 // or close a line onto lines of their own (outside fenced code), so the
 // block loop meets each as a whole line: `<details><summary>x</summary>`
@@ -185,18 +188,35 @@ function splitDetails(lines: string[]): string[] {
       continue;
     }
     if (f) { fence = { ch: f[1][0], n: f[1].length }; out.push(line); continue; }
-    let rest = line.trim();
-    if (!/^<\/?(details|summary)\b|<\/details>$/i.test(rest)) { out.push(line); continue; }
-    const tail: string[] = [];
-    let m: RegExpMatchArray | null;
-    while ((m = rest.match(/^(.*?)\s*<\/details>$/i))) { tail.unshift("</details>"); rest = m[1]; }
+    const t = line.trim();
+    if (!/^<\/?(details|summary)\b|<\/details>$/i.test(t)) { out.push(line); continue; }
+    // One pass each way, append-only (a line of thousands of tags must
+    // cost its length, not its length squared): closing tags counted back
+    // from the end, then opening tags read forward up to them.
+    let end = t.length, closes = 0;
     for (;;) {
-      if ((m = rest.match(/^(<details(?:\s+open)?\s*>)\s*(.*)$/i))) { out.push(m[1]); rest = m[2]; continue; }
-      if ((m = rest.match(/^(<summary>.*?<\/summary>)\s*(.*)$/i))) { out.push(m[1]); rest = m[2]; continue; }
+      let e = end;
+      while (e > 0 && /\s/.test(t[e - 1])) e--;
+      if (e >= 10 && t.slice(e - 10, e).toLowerCase() === "</details>") { end = e - 10; closes++; continue; }
+      end = e;
       break;
     }
-    if (rest) out.push(rest);
-    out.push(...tail);
+    let pos = 0;
+    for (;;) {
+      let m: RegExpExecArray | null = null;
+      for (const re of [OPEN_DETAILS, SUMMARY]) {
+        re.lastIndex = pos;
+        m = re.exec(t);
+        if (m && pos + m[0].length <= end) break;
+        m = null;
+      }
+      if (!m) break;
+      out.push(m[0]);
+      pos += m[0].length;
+      while (pos < end && /\s/.test(t[pos])) pos++;
+    }
+    if (pos < end) out.push(t.slice(pos, end));
+    for (let k = 0; k < closes; k++) out.push("</details>");
   }
   return out;
 }

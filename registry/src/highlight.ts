@@ -130,7 +130,7 @@ function cLike(o: CLikeOpts): Grammar {
   root.push(
     [/\b0[xX][0-9a-fA-F_]+\b/, "number"],
     [/\b\d[\d_]*(\.\d[\d_]*)?([eE][+\-]?\d+)?[a-zA-Z]*\b/, "number"],
-    [/[A-Za-z_$][\w$]*(?=\s*\()/, {
+    [/(?=([A-Za-z_$][\w$]*))\1(?=\s*\()/, {
       cases: { "@keywords": "keyword", "@types": "type", "@constants": "constant.language", "@default": "entity.name.function" },
     }],
     [/[A-Za-z_$][\w$]*/, {
@@ -230,7 +230,11 @@ const TOML: Grammar = {
       [/^\s*\[\[?[^\]]*\]\]?/, "type.identifier"],
       [/"""/, { token: "string", next: "@tdq" }],
       [/'''/, { token: "string", next: "@tsq" }],
-      [/[A-Za-z0-9_.\-]+(?=\s*=)/, "identifier"],
+      // `(?=(x+))\1` is an atomic match: a word that is no key fails once
+      // and the next rule consumes it whole, instead of being rescanned
+      // from each of its characters (quadratic on a long word).
+      [/(?=([A-Za-z0-9_.\-]+))\1(?=\s*=)/, "identifier"],
+      [/[A-Za-z0-9_.\-]+/, ""],
       [/"(?=(?:[^"\\]|\\.)*"\s*=)/, { token: "identifier", next: "@keyq" }],
       [/"/, { token: "string", next: "@dq" }],
       [/'[^']*'/, "string"],
@@ -348,9 +352,11 @@ const CSS: Grammar = {
     root: [
       [/\/\*/, { token: "comment", next: "@comment" }],
       [/@[\w-]+/, "keyword"],
-      [/[\w-]+(?=\s*:[^{;]*[;}]|\s*:\s*$)/, "identifier"],
-      [/#[0-9a-fA-F]{3,8}\b/, "number"],
+      // a property name (atomic, see TOML), else the word consumed whole
+      [/(?=([\w-]+))\1(?=\s*:[^{;]*[;}]|\s*:\s*$)/, "identifier"],
       [/-?\d*\.?\d+(px|em|rem|%|vh|vw|s|ms|deg|fr)?\b/, "number"],
+      [/[\w-]+/, ""],
+      [/#[0-9a-fA-F]{3,8}\b/, "number"],
       [/"[^"]*"|'[^']*'/, "string"],
       [/[.#][\w-]+/, "type.identifier"],
       [/[{}()\[\]]/, "@brackets"],
@@ -539,7 +545,10 @@ function tokenClass(tok: string): string {
 // Past these sizes code is shown plain: highlighting is CPU a Worker pays
 // for on every view.
 export const MAX_HIGHLIGHT_BYTES = 128 * 1024;
-const MAX_LINE = 4000;
+// A line past this is shown plain: a rule whose match fails part-way
+// rescans the rest of the line, so its cost grows with the line's length
+// (minified code and data are the only such lines in practice).
+const MAX_LINE = 1000;
 
 // Highlight `code` as language `lang` (a key from languageFor), returning
 // one HTML string per source line. Unknown language → escaped lines.
