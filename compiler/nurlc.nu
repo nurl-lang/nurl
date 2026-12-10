@@ -56550,11 +56550,16 @@ unsafe @ mem_path_to_indices s path → s {
 // the top-level ownership list.
 @ mem_cleanup_snap_drops i syms i cg → v {
     : s skips ( nurl_sym_get g_fn_escapes `__dret_skips__` )
-    : ~ s rest ( nurl_sym_get g_fn_escapes `__dsnap_str__` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s ptr ( str_first_word rest )
-        = rest ( str_skip_word rest )
-        ? ( str_contains_word skips ptr )
+    // (AGORA-1206: the raw texts last bound first, as every scope end
+    // releases them - the snapshot list walked back in place)
+    : s sall ( nurl_sym_get g_fn_escapes `__dsnap_str__` )
+    : ( Slice u ) sallv ( slice_of_str sall )
+    : ~ i se ( nurl_str_len sall )
+    ~ > se 0 {
+        : i sb ( __word_start_back sallv se )
+        : s ptr ( __span_dup sall sb se )
+        = se ? > sb 0 - sb 1 0
+        ? | == 0 ( nurl_str_len ptr ) ( str_contains_word skips ptr )
         {}
         { : s gk ( __dret_guard_open cg ptr )
             : s kk ( __dkeep_guard_open cg ptr )
@@ -56563,7 +56568,7 @@ unsafe @ mem_path_to_indices s path → s {
             ( __dret_guard_close gk )
         }
     }
-    = rest ( nurl_sym_get g_fn_escapes `__dsnap_sfield__` )
+    : ~ s rest ( nurl_sym_get g_fn_escapes `__dsnap_sfield__` )
     ~ != 0 ( nurl_str_len rest ) {
         : s ptr ( str_first_word rest ) = rest ( str_skip_word rest )
         : s sname ( str_first_word rest ) = rest ( str_skip_word rest )
