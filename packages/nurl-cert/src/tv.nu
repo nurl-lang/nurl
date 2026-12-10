@@ -1619,6 +1619,18 @@ $ `tv_core.nu`
     ^ ( string_new )
 }
 
+// Is the line exactly nurlc's registration of its panic frame with the
+// journal, or that frame's forget - by the parsed callee and its every
+// argument, not by text anywhere in the line (AGORA-1206)?
+@ __tv_is_jframe_reg s ls → b {
+    : LlCall c ( ll_parse_call ls )
+    ? | ! . c has_callee ! . c has_args { ^ F } {}
+    : i na ( vec_len [String] . c raw_args )
+    ? & & ( nc_is . c callee `@nurl_journal_push_drop2` ) == na 3 & & ( nc_is ( vec_at [String] . c raw_args 0 ) `ptr %__jf` ) ( nc_is ( vec_at [String] . c raw_args 1 ) `ptr null` ) ( nc_is ( vec_at [String] . c raw_args 2 ) `ptr @nurl_jframe_drop` ) { ^ T } {}
+    ? & & ( nc_is . c callee `@nurl_journal_forget_slot` ) == na 1 ( nc_is ( vec_at [String] . c raw_args 0 ) `ptr %__jf` ) { ^ T } {}
+    ^ F
+}
+
 // Does an instruction's text name nurlc's panic frame or a pointer into it?
 @ __tv_rhs_names_jf ( HashMap String i ) jf_regs s txt → b {
     : ( Vec String ) ow ( __tv_operands txt )
@@ -3763,7 +3775,7 @@ $ `tv_core.nu`
                 // (nurlc's own registration of the frame with the panic
                 // journal, and its forget, hand the frame to the runtime,
                 // which reads it only while unwinding: not a read here)
-                : b jfreg | >= ( nurl_str_find ls `@nurl_journal_push_drop2(ptr %__jf, ptr null, ptr @nurl_jframe_drop)` ) 0 >= ( nurl_str_find ls `@nurl_journal_forget_slot(ptr %__jf)` ) 0
+                : b jfreg ( __tv_is_jframe_reg ls )
                 ? & & ! jfreg | ecall >= ( nurl_str_find ls ` = load ` ) 0 ( __tv_rhs_names_jf jf_regs ls ) {
                     ^ ( __tv_res_unsup fname `a read of the panic frame that holds raw text slots' addresses` )
                 } {}

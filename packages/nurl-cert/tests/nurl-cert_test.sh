@@ -2381,6 +2381,7 @@ if "$C" tv "$TP/tv_raw_alias_released_twice.llir" --sums "$TS" --verbose 2>&1 | 
     && "$C" tv "$TP/tv_raw_release_of_null_with_false_flag_after_a_tab.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
     && "$C" tv "$TP/tv_raw_fresh_borrowed_by_a_notail_call_with_a_tab.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
     && "$C" tv "$TP/tv_raw_slot_registered_with_the_panic_journal.llir" --sums "$TS" --verbose 2>&1 | grep -q "validated 2, unsupported 0, mismatch 0" \
+    && "$C" tv "$TP/tv_raw_slot_frame_read_disguised_as_a_registration.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a read of the panic frame that holds raw text slots' addresses" \
     && "$C" tv "$TP/tv_raw_borrowed_released_by_a_wrapper.llir" --sums "$TS" --verbose 2>&1 | grep -q "mismatch: __nurl_fn.brw unconditional drop of released, sunk, or borrowed slot" \
     && "$C" tv "$TP/tv_raw_null_fact_withdrawn_after_its_copy.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
     && "$C" tv "$TP/tv_raw_null_fact_withdrawn_before_its_copy.llir" --sums "$TS" --verbose 2>&1 | grep -q "unsupported: _nurl_main: a store through a pointer into a raw text slot" \
