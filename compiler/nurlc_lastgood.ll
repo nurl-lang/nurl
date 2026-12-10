@@ -296760,7 +296760,7 @@ then_3420:
   call void @nurl_free(i8* null)
   call void @nurl_free(i8* %r17367)
 ;                                          
-  %r17419 = getelementptr [296 x i8], [296 x i8]* @.str.10423, i64 0, i64 0
+  %r17419 = getelementptr [346 x i8], [346 x i8]* @.str.10423, i64 0, i64 0
   %r17420 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r17332, i8* %r17391, i8* %r17419)
   store i8* null, i8** %r17421
   %r17428 = load i8*, i8** %r17421
@@ -296892,7 +296892,7 @@ then_3427:
   call void @nurl_free(i8* %r17522)
   call void @nurl_free(i8* %r17551)
 ;                                          
-  %r17627 = getelementptr [265 x i8], [265 x i8]* @.str.10429, i64 0, i64 0
+  %r17627 = getelementptr [315 x i8], [315 x i8]* @.str.10429, i64 0, i64 0
   %r17628 = call i8* @__nurl_fn.nurl_str_cat3(i8* %r17489, i8* %r17575, i8* %r17627)
   store i8* null, i8** %r17629
   %r17636 = load i8*, i8** %r17629
@@ -310478,13 +310478,13 @@ end_4190:
 @.str.10420 = private unnamed_addr constant [6 x i8] c" to '\00"
 @.str.10421 = private unnamed_addr constant [26 x i8] c"' is the integer literal \00"
 @.str.10422 = private unnamed_addr constant [37 x i8] c" where the parameter is a pointer ('\00"
-@.str.10423 = private unnamed_addr constant [296 x i8] c"') \E2\80\94 a literal is not an address, and the callee would dereference it. Pass a string or buffer of that type; '0' is accepted as the null pointer; no other literal is passed as a pointer directly. Only an 'unsafe' function, which vouches for what it points at, may turn a number into a pointer.\00"
+@.str.10423 = private unnamed_addr constant [346 x i8] c"') \E2\80\94 a literal is not an address, and the callee would dereference it. Pass a string or buffer of that type; '0' is accepted as the null pointer; no other literal is passed as a pointer directly. Only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may turn a number into a pointer.\00"
 @.str.10424 = private unnamed_addr constant [2 x i8] c"0\00"
 @.str.10425 = private unnamed_addr constant [10 x i8] c"argument \00"
 @.str.10426 = private unnamed_addr constant [6 x i8] c" to '\00"
 @.str.10427 = private unnamed_addr constant [22 x i8] c"' is a number (type '\00"
 @.str.10428 = private unnamed_addr constant [39 x i8] c"') where the parameter is a pointer ('\00"
-@.str.10429 = private unnamed_addr constant [265 x i8] c"') \E2\80\94 a number is not an address, and the callee would read or write memory at it. Pass a value of the parameter's type (a string, a buffer). Turning a number into a pointer is raw memory: only an 'unsafe' function, which vouches for what it points at, may do it.\00"
+@.str.10429 = private unnamed_addr constant [315 x i8] c"') \E2\80\94 a number is not an address, and the callee would read or write memory at it. Pass a value of the parameter's type (a string, a buffer). Turning a number into a pointer is raw memory: only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may do it.\00"
 @.str.10430 = private unnamed_addr constant [3 x i8] c"  \00"
 @.str.10431 = private unnamed_addr constant [13 x i8] c" = inttoptr \00"
 @.str.10432 = private unnamed_addr constant [2 x i8] c" \00"

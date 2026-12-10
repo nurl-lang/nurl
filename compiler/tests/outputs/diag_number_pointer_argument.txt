@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_number_pointer_argument.nu:9:22: error: argument 1 to 'nurl_println' is a number (type 'i') where the parameter is a pointer ('s') — a number is not an address, and the callee would read or write memory at it. Pass a value of the parameter's type (a string, a buffer). Turning a number into a pointer is raw memory: only an 'unsafe' function, which vouches for what it points at, may do it.
+compiler/tests/diag_number_pointer_argument.nu:9:22: error: argument 1 to 'nurl_println' is a number (type 'i') where the parameter is a pointer ('s') — a number is not an address, and the callee would read or write memory at it. Pass a value of the parameter's type (a string, a buffer). Turning a number into a pointer is raw memory: only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may do it.
     ( nurl_println n )
                      ^
 error: aborting due to 1 previous error
