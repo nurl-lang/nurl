@@ -889,8 +889,9 @@ theorem rootb_anchor {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
   | _ p ih =>
   intro E n hp hm hrn hnn
   have hlive := hi.rootbLive p E hp hm
-  obtain ⟨sl, hsl, _, hso, _, hbor⟩ := hi.slot p E hp
+  obtain ⟨sl, hsl, _, hso0, _, hbor⟩ := hi.slotS p E hp (hi.noDyn p E hp)
   have hos : E.mode.ownSlot = false := by rw [hm]; rfl
+  have hso : sl.own = E.mode.ownSlot := hso0
   obtain ⟨v, hv, hok⟩ := hbor hos hlive
   have hsl' : sl = ⟨false, some v⟩ := by
     obtain ⟨own, val⟩ := sl
@@ -917,13 +918,14 @@ theorem rootb_anchor {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
   · exact Or.inl ⟨dep.root, T, hF, hown, hl.sub.trans ht.sub⟩
   all_goals
     have hlt := hi.rootbLt p E hp hm dep.root hdv
-    obtain ⟨slr, hslr, _, hsor, _, _⟩ := hi.slot dep.root Er hEr
+    obtain ⟨slr, hslr, _, hsor, _, _⟩ := hi.slotS dep.root Er hEr (hi.noDyn dep.root Er hEr)
     have hrb : Er.mode = .rootb := by
       rw [hc] at hslr; cases hslr
       cases hme : Er.mode with
       | own => rw [hme] at hsor; simp [Mode.ownSlot] at hsor
       | inout b => exact absurd hme (hi.noInout _ Er b hEr)
       | region => exact absurd hme (hi.noRegion _ Er hEr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hroot; simp [Mode.isRoot] at hroot
   · rcases ih dep.root hlt Er n0 hEr hrb (Or.inr (Or.inl ⟨w, c, hc, ht, hn⟩)) hnn0 with
@@ -956,13 +958,14 @@ theorem rootKeep_frame {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
   · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨w, k, q, by rw [hsame]; exact hc, ht, hn⟩)))
   · exact Or.inr (Or.inr (Or.inr (Or.inr ⟨w, k, by rw [hsame]; exact hc, ht, hn⟩)))
   all_goals
-    obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slot r Er hr
+    obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slotS r Er hr (hi.noDyn r Er hr)
     have hrb : Er.mode = .rootb := by
       rw [hc] at hsl; cases hsl
       cases hme : Er.mode with
       | own => rw [hme] at hso; simp [Mode.ownSlot] at hso
       | inout b => exact absurd hme (hi.noInout _ Er b hr)
       | region => exact absurd hme (hi.noRegion _ Er hr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hr)
       | rootb => rfl
       | bor => rw [hme] at hroot; simp [Mode.isRoot] at hroot
   · obtain ⟨ty, d, es, hneq⟩ := hnode.eq
@@ -1000,8 +1003,9 @@ theorem rootb_anchor_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
   | _ p ih =>
   intro E n hp hm hrn hnn
   have hlive := hi.rootbLive p E hp hm
-  obtain ⟨sl, hsl, _, hso, _, hbor⟩ := hi.slot p E hp
+  obtain ⟨sl, hsl, _, hso0, _, hbor⟩ := hi.slotS p E hp (hi.noDyn p E hp)
   have hos : E.mode.ownSlot = false := by rw [hm]; rfl
+  have hso : sl.own = E.mode.ownSlot := hso0
   obtain ⟨v, hv, hok⟩ := hbor hos hlive
   have hsl' : sl = ⟨false, some v⟩ := by
     obtain ⟨own, val⟩ := sl
@@ -1040,13 +1044,14 @@ theorem rootb_anchor_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
   · exact Or.inl ⟨dep.root, T, hF, hdx, hown, hl.sub.trans ht.sub⟩
   all_goals
     have hlt := hi.rootbLt p E hp hm dep.root hdv
-    obtain ⟨slr, hslr, _, hsor, _, _⟩ := hi.slot dep.root Er hEr
+    obtain ⟨slr, hslr, _, hsor, _, _⟩ := hi.slotS dep.root Er hEr (hi.noDyn dep.root Er hEr)
     have hrb : Er.mode = .rootb := by
       rw [hc] at hslr; cases hslr
       cases hme : Er.mode with
       | own => rw [hme] at hsor; simp [Mode.ownSlot] at hsor
       | inout b => exact absurd hme (hi.noInout _ Er b hEr)
       | region => exact absurd hme (hi.noRegion _ Er hEr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hroot; simp [Mode.isRoot] at hroot
   · rcases ih dep.root hlt Er n0 hEr hrb (Or.inr (Or.inl ⟨w, c, hc, ht, hn⟩)) hnn0 with
@@ -1082,13 +1087,14 @@ theorem rootKeep_frame_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ
   · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨w, k, q, by rw [hsame]; exact hc, ht, hn⟩)))
   · exact Or.inr (Or.inr (Or.inr (Or.inr ⟨w, k, by rw [hsame]; exact hc, ht, hn⟩)))
   all_goals
-    obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slot r Er hr
+    obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slotS r Er hr (hi.noDyn r Er hr)
     have hrb : Er.mode = .rootb := by
       rw [hc] at hsl; cases hsl
       cases hme : Er.mode with
       | own => rw [hme] at hso; simp [Mode.ownSlot] at hso
       | inout b => exact absurd hme (hi.noInout _ Er b hr)
       | region => exact absurd hme (hi.noRegion _ Er hr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hr)
       | rootb => rfl
       | bor => rw [hme] at hroot; simp [Mode.isRoot] at hroot
   · obtain ⟨ty, d, es, hneq⟩ := hnode.eq
@@ -1121,8 +1127,9 @@ theorem rootb_anchor_sp {m : Mem} {Γ : Ctx} {F sp : List Var} (hi : MInv m Γ)
   | _ p ih =>
   intro E n hp hm hps hrn hnn
   have hlive := hi.rootbLive p E hp hm
-  obtain ⟨sl, hsl, _, hso, _, hbor⟩ := hi.slot p E hp
+  obtain ⟨sl, hsl, _, hso0, _, hbor⟩ := hi.slotS p E hp (hi.noDyn p E hp)
   have hos : E.mode.ownSlot = false := by rw [hm]; rfl
+  have hso : sl.own = E.mode.ownSlot := hso0
   obtain ⟨v, hv, hok⟩ := hbor hos hlive
   have hsl' : sl = ⟨false, some v⟩ := by
     obtain ⟨own, val⟩ := sl
@@ -1149,13 +1156,14 @@ theorem rootb_anchor_sp {m : Mem} {Γ : Ctx} {F sp : List Var} (hi : MInv m Γ)
   · exact Or.inl ⟨dep.root, T, hF, hown, hl.sub.trans ht.sub⟩
   all_goals
     have hlt := hi.rootbLt p E hp hm dep.root hdv
-    obtain ⟨slr, hslr, _, hsor, _, _⟩ := hi.slot dep.root Er hEr
+    obtain ⟨slr, hslr, _, hsor, _, _⟩ := hi.slotS dep.root Er hEr (hi.noDyn dep.root Er hEr)
     have hrb : Er.mode = .rootb := by
       rw [hc] at hslr; cases hslr
       cases hme : Er.mode with
       | own => rw [hme] at hsor; simp [Mode.ownSlot] at hsor
       | inout b => exact absurd hme (hi.noInout _ Er b hEr)
       | region => exact absurd hme (hi.noRegion _ Er hEr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hroot; simp [Mode.isRoot] at hroot
   · rcases ih dep.root hlt Er n0 hEr hrb (hpin p E hp hm hps dep.root hdv) (Or.inr (Or.inl ⟨w, c, hc, ht, hn⟩))
@@ -1192,13 +1200,14 @@ theorem rootKeep_frame_sp {m m' : Mem} {Γ : Ctx} {F sp : List Var} (hi : MInv m
   · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨w, k, q, by rw [hsame]; exact hc, ht, hn⟩)))
   · exact Or.inr (Or.inr (Or.inr (Or.inr ⟨w, k, by rw [hsame]; exact hc, ht, hn⟩)))
   all_goals
-    obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slot r Er hr
+    obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slotS r Er hr (hi.noDyn r Er hr)
     have hrb : Er.mode = .rootb := by
       rw [hc] at hsl; cases hsl
       cases hme : Er.mode with
       | own => rw [hme] at hso; simp [Mode.ownSlot] at hso
       | inout b => exact absurd hme (hi.noInout _ Er b hr)
       | region => exact absurd hme (hi.noRegion _ Er hr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hr)
       | rootb => rfl
       | bor => rw [hme] at hroot; simp [Mode.isRoot] at hroot
   · obtain ⟨ty, d, es, hneq⟩ := hnode.eq

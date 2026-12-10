@@ -334,18 +334,16 @@ theorem SlotOK.weaker' {m : Mem} {E E' : Entry} {sl : Slot} (ht : E'.ty = E.ty) 
     (hl : E'.live = true → E.live = true ∧ (E.mode.ownSlot = false → E.path ⊆ E'.path) ∧ E.held ⊆ E'.held)
     (h : SlotOK m E sl) : SlotOK m E' sl := by
   obtain ⟨ho, hown, hbor⟩ := h
-  refine ⟨by rw [hm]; exact ho, fun hos => ?_, fun hos => ?_⟩
-  · rw [hm] at hos
-    obtain ⟨hvec, hwf, hlive⟩ := hown hos
+  refine ⟨fun hd => by rw [hm] at hd ⊢; exact ho hd, fun hos => ?_, fun hos => ?_⟩
+  · obtain ⟨hvec, hwf, hlive⟩ := hown hos
     refine ⟨by rw [ht]; exact hvec, fun T hT => by rw [ht]; exact hwf T hT, fun hl' => ?_⟩
     obtain ⟨a, _, hh⟩ := hl hl'
     obtain ⟨T, hT, hv⟩ := hlive a
     exact ⟨T, hT, by rw [ht]; exact hv.mono hh⟩
-  · rw [hm] at hos
-    intro hl'
+  · intro hl'
     obtain ⟨a, hp, hh⟩ := hl hl'
     obtain ⟨v, hv, hok⟩ := hbor hos a
-    exact ⟨v, hv, by rw [ht]; exact hok.mono (hp hos) hh⟩
+    exact ⟨v, hv, by rw [ht]; exact hok.mono (hp (SlotOK.ownSlot_false ho hos)) hh⟩
 
 
 theorem SlotOK.weaker {m : Mem} {E E' : Entry} {sl : Slot} (hw : EntryWeaker E E')
@@ -394,6 +392,9 @@ theorem MInv.weaker {m : Mem} {Γ Γ' : Ctx} (hi : MInv m Γ) (hw : Weaker Γ Γ
   noRegion v E' hv := by
     obtain ⟨E, hE, hwe⟩ := hw.get' hv
     rw [hwe.mode]; exact hi.noRegion v E hE
+  noDyn v E' hv := by
+    obtain ⟨E, hE, hwe⟩ := hw.get' hv
+    rw [hwe.mode]; exact hi.noDyn v E hE
   wf := hw.wf
   noSelf := hw.noSelf hi.noSelf
   fresh := hi.fresh.weaker hw

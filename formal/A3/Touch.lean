@@ -57,10 +57,11 @@ theorem seen_of_sloc {m : Mem} {n : Val} (h : SLoc m n) : ∀ i ∈ n.ids, Seen 
 theorem bor_live {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
     (hl : E.live = true) {w : Val} (hv : m.st y = some ⟨false, some w⟩) :
     ValOK m E.ty w E.path E.held ∧ (E.ty ≠ .int → ∀ dep ∈ E.path ++ E.held, RootSK m dep.root) := by
+  -- (A slot that does not own is a lend's, `.dyn` or not.)
   obtain ⟨sl, hsl, _, hso, _, hb⟩ := hi.slot y E hy
   rw [hv] at hsl; cases hsl
-  have hos : E.mode.ownSlot = false := by simpa using hso.symm
-  obtain ⟨w', hw', hok⟩ := hb hos hl
+  have hos : E.mode.ownSlot = false := SlotOK.ownSlot_false hso rfl
+  obtain ⟨w', hw', hok⟩ := hb rfl hl
   cases hw'
   refine ⟨hok, fun hnint dep hd => ?_⟩
   have hdv : dep.root ∈ roots E.vdeps := by

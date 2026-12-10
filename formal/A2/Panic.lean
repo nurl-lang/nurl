@@ -111,9 +111,8 @@ theorem step_release {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch
   have hwv : WFv t v ∧ SharesOK m t v := by
     cases o with
     | true =>
-      obtain ⟨hown0, hown, _⟩ := hslot
-      have hos : E.mode.ownSlot = true := by rw [← hown0]
-      obtain ⟨_, hwf, _⟩ := hown hos
+      obtain ⟨_, hown, _⟩ := hslot
+      obtain ⟨_, hwf, _⟩ := hown rfl
       have hsh := hi.shares x E _ v hx hsl rfl rfl
       rw [hty] at hwf hsh
       exact ⟨hwf v rfl, hsh⟩

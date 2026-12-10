@@ -598,13 +598,15 @@ theorem SlotOK.sweep (hu : StaticUniq m.blk) {v : Var} {E : Entry} {sl : Slot} (
     refine ⟨a, b, fun hl => ?_⟩
     obtain ⟨T, hT, hvs⟩ := c hl
     have hx : m.st v = some ⟨true, some T⟩ := by
-      obtain ⟨o, val⟩ := sl; simp only at hT h1; subst hT; rw [h1, ho] at hsl; exact hsl
+      obtain ⟨o, val⟩ := sl; simp only at hT ho; subst hT; subst ho; exact hsl
     refine ⟨T, hT, hvs.sweep hR hu (Kept.slot hR hx) fun hn dep hd _ => hroot hl hn dep ?_⟩
-    simp only [Entry.vdeps, ho, ↓reduceIte, List.nil_append]; exact hd
-  · obtain ⟨w, hw, hvk⟩ := h3 ho hl
+    -- (what a slot holds is among what the entry depends on, `.dyn` too)
+    simp only [Entry.vdeps]; split <;> simp [hd]
+  · have hos : E.mode.ownSlot = false := SlotOK.ownSlot_false h1 ho
+    obtain ⟨w, hw, hvk⟩ := h3 ho hl
     refine ⟨w, hw, ?_⟩
     have hsw : sl = ⟨false, some w⟩ := by
-      obtain ⟨o, val⟩ := sl; simp only at hw h1; subst hw; rw [h1, ho]
+      obtain ⟨o, val⟩ := sl; simp only at hw ho; subst hw; subst ho; rfl
     have hx : m.st v = some ⟨false, some w⟩ := hsw ▸ hsl
     by_cases hnint : E.ty = .int
     · rw [hnint] at hvk ⊢
@@ -612,7 +614,7 @@ theorem SlotOK.sweep (hu : StaticUniq m.blk) {v : Var} {E : Entry} {sl : Slot} (
       exact .int
     refine hvk.sweep hR hu (Kept.borrowed hR hx fun k hs => (hsr hl w hsw k hs).reached hR) fun dep hd => ?_
     refine hroot hl hnint dep ?_
-    simp only [Entry.vdeps, ho, Bool.false_eq_true, ↓reduceIte]; exact hd
+    simp only [Entry.vdeps, hos, Bool.false_eq_true, ↓reduceIte]; exact hd
 
 /-- An armed slot's views stay valid, given that the roots of what it holds
     are kept by counted shares. -/
@@ -644,6 +646,7 @@ theorem MInv.sweepR {Γ : Ctx} (hi : MInv m Γ) : MInv (m.sweepR R) Γ where
   nvSt := hi.nvSt
   noInout := hi.noInout
   noRegion := hi.noRegion
+  noDyn := hi.noDyn
   wf := hi.wf
   noSelf := hi.noSelf
   rootbLive := hi.rootbLive
@@ -657,7 +660,7 @@ theorem MInv.sweepR {Γ : Ctx} (hi : MInv m Γ) : MInv (m.sweepR R) Γ where
     have hsl : m.st v = some sl := hsl
     obtain ⟨sl', hsl', _, hs⟩ := hi.slot v E hE
     rw [hsl] at hsl'; cases hsl'
-    refine (hi.armed v E sl hE hsl).sweep hR hi.heap.staticUniq hsl hs.1 fun hdb hos hn dep hd hnm => ?_
+    refine (hi.armed v E sl hE hsl).sweep hR hi.heap.staticUniq hsl (hs.1 (hi.noDyn v E hE)) fun hdb hos hn dep hd hnm => ?_
     obtain ⟨Er, hEr, hro⟩ := hi.wf.dtor v E hE hdb hos (Or.inl hn) dep hd hnm
     exact hi.rootSK dep.root hEr hro
   shares v E sl T hE hsl hown hT := by

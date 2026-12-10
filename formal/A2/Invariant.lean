@@ -1070,12 +1070,31 @@ theorem BlkOwn.frame {m m' : Mem} (h : BlkOwn m) (hb : m'.blk = m.blk) (hn : m.n
 
 /-- A binding's slot agrees with its entry. -/
 def SlotOK (m : Mem) (E : Entry) (sl : Slot) : Prop :=
-  sl.own = E.mode.ownSlot ∧
-  (E.mode.ownSlot = true →
+  (E.mode ≠ .dyn → sl.own = E.mode.ownSlot) ∧
+  (sl.own = true →
     E.ty.owning = true ∧ (∀ T, sl.val = some T → WFv E.ty T) ∧
     (E.live = true → ∃ T, sl.val = some T ∧ ViewsOK m E.ty T E.held)) ∧
-  (E.mode.ownSlot = false →
+  (sl.own = false →
     (E.live = true → ∃ v, sl.val = some v ∧ ValOK m E.ty v E.path E.held))
+
+/-- AGORA-1197: a slot that does not own is a lend's, also for a `.dyn` entry
+    (whose mode owns no slot statically). -/
+theorem SlotOK.ownSlot_false {E : Entry} {sl : Slot} (ho : E.mode ≠ .dyn → sl.own = E.mode.ownSlot)
+    (h : sl.own = false) : E.mode.ownSlot = false := by
+  by_cases hd : E.mode = .dyn
+  · rw [hd]; rfl
+  · rw [← ho hd]; exact h
+
+/-- …and a slot that owns is an owner's, unless the entry is `.dyn`. -/
+theorem SlotOK.ownSlot_true {E : Entry} {sl : Slot} (ho : E.mode ≠ .dyn → sl.own = E.mode.ownSlot)
+    (hd : E.mode ≠ .dyn) (h : sl.own = true) : E.mode.ownSlot = true := by
+  rw [← ho hd]; exact h
+
+/-- A slot whose entry statically owns is an owning slot: an owner is never
+    `.dyn`. -/
+theorem SlotOK.own_of_ownSlot {E : Entry} {sl : Slot} (ho : E.mode ≠ .dyn → sl.own = E.mode.ownSlot)
+    (h : E.mode.ownSlot = true) : sl.own = true := by
+  rw [ho (fun hd => by rw [hd] at h; cases h)]; exact h
 
 /-- A2-drop.2: a binding `letd` made whose slot owns a value is armed, and
     the value's views are valid, whether its entry is live or not: the
@@ -2057,6 +2076,8 @@ structure MInv (m : Mem) (Γ : Ctx) : Prop where
   noInout   : ∀ v E b, Γ v = some E → E.mode ≠ .inout b
   /-- AGORA-937 (stage 1a): no binding is a parameter's region yet. -/
   noRegion  : ∀ v E, Γ v = some E → E.mode ≠ .region
+  /-- AGORA-1197 (stage 1a): no binding is a per-call result yet. -/
+  noDyn     : ∀ v E, Γ v = some E → E.mode ≠ .dyn
   wf        : CtxWF Γ
   /-- AGORA-1077: no live binding reaches itself in memory (`NoSelf`). -/
   noSelf    : NoSelf Γ
@@ -2119,6 +2140,51 @@ structure MInv (m : Mem) (Γ : Ctx) : Prop where
       binding's tree is never read again but by its destructor. -/
   selfOwn   : ∀ v E T, Γ v = some E → m.st v = some ⟨true, some T⟩ →
                 (E.live = true ∧ OwnFree v E ∨ E.dbind = true) → SelfFree T
+
+/-- AGORA-1197: `SlotOK` for an entry that is not `.dyn`, in the shape keyed
+    by the entry's mode: its slot owns exactly where the mode does. -/
+def SlotOK0 (m : Mem) (E : Entry) (sl : Slot) : Prop :=
+  sl.own = E.mode.ownSlot ∧
+  (E.mode.ownSlot = true →
+    E.ty.owning = true ∧ (∀ T, sl.val = some T → WFv E.ty T) ∧
+    (E.live = true → ∃ T, sl.val = some T ∧ ViewsOK m E.ty T E.held)) ∧
+  (E.mode.ownSlot = false →
+    (E.live = true → ∃ v, sl.val = some v ∧ ValOK m E.ty v E.path E.held))
+
+theorem SlotOK.old {m : Mem} {E : Entry} {sl : Slot} (h : SlotOK m E sl) (hd : E.mode ≠ .dyn) :
+    SlotOK0 m E sl := by
+  obtain ⟨ho, h2, h3⟩ := h
+  have ho := ho hd
+  exact ⟨ho, fun hos => h2 (ho.trans hos), fun hos => h3 (ho.trans hos)⟩
+
+theorem SlotOK0.slotOK {m : Mem} {E : Entry} {sl : Slot} (h : SlotOK0 m E sl) : SlotOK m E sl := by
+  obtain ⟨ho, h2, h3⟩ := h
+  exact ⟨fun _ => ho, fun hos => h2 (ho.symm.trans hos), fun hos => h3 (ho.symm.trans hos)⟩
+
+/-- A slot read through the invariant, for an entry that is not `.dyn`. -/
+theorem MInv.slotS {m : Mem} {Γ : Ctx} (hi : MInv m Γ) (v : Var) (E : Entry) (hv : Γ v = some E)
+    (hd : E.mode ≠ .dyn) : ∃ sl, m.st v = some sl ∧ E.ty.ok = true ∧ SlotOK0 m E sl := by
+  obtain ⟨sl, h1, h2, h3⟩ := hi.slot v E hv
+  exact ⟨sl, h1, h2, SlotOK.old h3 hd⟩
+
+/-- AGORA-1197: a slot read for a `.dyn` entry. Its slot's own flag,
+    which the callee set, says which it is: a lend's slot, read as the
+    entry itself is (`.dyn` owns no slot statically), or an owner's, read
+    as the same entry with mode `.own`, which has the same type, liveness
+    and holds. A site that read a binding's slot through `slotS` takes
+    both branches, each with the proof it already has for that mode. -/
+theorem MInv.slotDyn {m : Mem} {Γ : Ctx} (hi : MInv m Γ) (v : Var) (E : Entry) (hv : Γ v = some E)
+    (hd : E.mode = .dyn) : ∃ sl, m.st v = some sl ∧ E.ty.ok = true ∧
+      ((sl.own = false ∧ SlotOK0 m E sl) ∨ (sl.own = true ∧ SlotOK0 m { E with mode := .own } sl)) := by
+  obtain ⟨sl, h1, h2, _, hown, hlend⟩ := hi.slot v E hv
+  refine ⟨sl, h1, h2, ?_⟩
+  cases ho : sl.own with
+  | false =>
+    have hos : E.mode.ownSlot = false := by rw [hd]; rfl
+    exact .inl ⟨rfl, by rw [ho, hos], fun h => absurd (hos ▸ h) (by simp),
+      fun _ => hlend ho⟩
+  | true =>
+    exact .inr ⟨rfl, by rw [ho]; rfl, fun _ => hown ho, fun h => absurd h (by simp [Mode.ownSlot])⟩
 
 /-- The packages in `V` capture `w` only `.inp`. -/
 def ValCapsInp (V : Val) (w : Var) : Prop :=
@@ -3503,13 +3569,9 @@ theorem CallT.res_sink_free {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args
     · cases hd
     obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd
     rw [Dep.coarse_root]
-    unfold derive at hd0; split at hd0
-    · simp only [List.mem_singleton] at hd0; subst hd0; exact (hj jk.1 hlt hne).1
-    · rename_i hnr
-      obtain ⟨e, he, rfl⟩ := List.mem_map.mp hd0
-      intro hc; apply hno jk.1 hlt
-      have hos : (argE Γ (args.getD jk.1 0)).mode.ownSlot = false := by
-        revert hnr; cases (argE Γ (args.getD jk.1 0)).mode <;> simp [Mode.isRoot, Mode.ownSlot]
+    rcases mem_derive hd0 with ⟨_, rfl⟩ | ⟨hos, e, he, rfl⟩
+    · exact (hj jk.1 hlt hne).1
+    · intro hc; apply hno jk.1 hlt
       exact List.mem_map.mpr ⟨e, by
         simp only [Entry.vdeps, hos, Bool.false_eq_true, ↓reduceIte]; exact List.mem_append_left _ he, hc⟩
   · rcases List.mem_append.mp hd with hd | hd

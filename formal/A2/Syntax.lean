@@ -1845,7 +1845,13 @@ def Stmt.storeGlobal (h x : Var) (g : Nat) (e : Expr) (s : Stmt) : Stmt :=
     (parameter index, kind).  AGORA-1174: `keeps` names the `sink`
     parameters whose value the result holds whole, at its top, on every
     return: a caller's view of such an argument is kept, rooted at the
-    result (`KeepOK`). -/
+    result (`KeepOK`).
+
+    AGORA-1197: `resDyn` says the result is owned or lent PER CALL (nurlc's
+    `retdyn`): a fresh value on some paths, a lend of what `lends` names on
+    others.  The caller's binding is then a `.dyn` one (`resMode`): it
+    borrows the arguments, and its slot's own flag, which the callee's last
+    assignment to its result set, says whether it owns its value too. -/
 structure Fn where
   params   : List (PMode × Ty)
   resTy    : Ty
@@ -1856,6 +1862,7 @@ structure Fn where
   body     : Stmt
   nvars    : Nat
   keeps    : List Nat := []
+  resDyn   : Bool := false
 
 abbrev Prog := List Fn
 

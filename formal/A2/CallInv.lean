@@ -540,13 +540,17 @@ theorem callProgress {P : Prog} {Γ : Ctx} {F : List Var} {x : Var} {f : Nat} {a
       obtain ⟨pm, t⟩ := p
       refine ⟨fun hm => ?_, fun hm => ?_⟩
       · simp only at hm; subst hm
-        rcases hi.mode_cases hEa with hmo | hmo | hmo
-        · obtain ⟨T, hT, _, _⟩ := hi.own_val hEa hl (by rw [hmo]; rfl)
-          exact ⟨_, by rw [hT]; rfl⟩
-        · obtain ⟨v, hv, _⟩ := hi.bor_val hEa hl (by rw [hmo]; rfl)
-          exact ⟨v, by rw [hv]; rfl⟩
-        · obtain ⟨v, hv, _⟩ := hi.bor_val hEa hl (by rw [hmo]; rfl)
-          exact ⟨v, by rw [hv]; rfl⟩
+        -- (A live argument's slot holds a value whether it owns it or
+        -- lends it, for every mode, `.dyn` too: lent out, read either way.)
+        obtain ⟨⟨o, val⟩, hsl, _, _, hown, hlend⟩ := hi.slot a Ea hEa
+        cases ho : o
+        · obtain ⟨v, hv, _⟩ := hlend ho hl
+          simp only at hv; subst hv
+          exact ⟨v, by rw [hsl, ho]; rfl⟩
+        · obtain ⟨_, _, hlive⟩ := hown ho
+          obtain ⟨T, hT, _⟩ := hlive hl
+          simp only at hT; subst hT
+          exact ⟨_, by rw [hsl, ho]; rfl⟩
       · simp only at hm; subst hm
         obtain ⟨_, hmo, _⟩ := hok
         obtain ⟨T, hT, _⟩ := hi.own_val hEa hl (by rw [hmo]; rfl)

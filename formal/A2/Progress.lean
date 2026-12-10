@@ -9,41 +9,55 @@ panics, which is a defined way to stop). -/
 
 namespace A2
 
-/-- A live enum binding holds an enum. -/
+/-- A live enum binding holds an enum. AGORA-1197: read by the slot's own
+    flag `o`, which is the mode's unless the entry is `.dyn` (whose flag the
+    callee set): an owner's slot holds a tree of the type, a lend's a value
+    valid at it. -/
 theorem sum_slot {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
     (hl : E.live = true) {a b : Ty} (ht : E.ty = .sum a b) :
-    ∃ v, (m.st y = some ⟨E.mode.ownSlot, some (.inl v)⟩) ∨ (m.st y = some ⟨E.mode.ownSlot, some (.inr v)⟩) := by
-  rcases hi.mode_cases hy with hm | hm | hm
-  · obtain ⟨T, hT, hw, _⟩ := hi.own_val hy hl (by rw [hm]; rfl)
-    rw [ht] at hw; rw [hm]
-    cases hw with
-    | inl _ => exact ⟨_, Or.inl hT⟩
-    | inr _ => exact ⟨_, Or.inr hT⟩
-  all_goals
-    obtain ⟨v, hv, hok⟩ := hi.bor_val hy hl (by rw [hm]; rfl)
-    rw [ht] at hok; rw [hm]
+    ∃ o v, ((m.st y = some ⟨o, some (.inl v)⟩) ∨ (m.st y = some ⟨o, some (.inr v)⟩)) ∧
+      (E.mode ≠ .dyn → o = E.mode.ownSlot) := by
+  obtain ⟨sl, hsl, _, hmo, hown, hlend⟩ := hi.slot y E hy
+  obtain ⟨o, val⟩ := sl
+  cases o
+  · obtain ⟨v, hv, hok⟩ := hlend rfl hl
+    simp only at hv; subst hv
+    rw [ht] at hok
     rcases valOK_sum.mp hok with ⟨x, rfl, _⟩ | ⟨x, rfl, _⟩
-    · exact ⟨_, Or.inl hv⟩
-    · exact ⟨_, Or.inr hv⟩
+    · exact ⟨false, _, Or.inl hsl, hmo⟩
+    · exact ⟨false, _, Or.inr hsl, hmo⟩
+  · obtain ⟨_, hwf, hlv⟩ := hown rfl
+    obtain ⟨T, hT, _⟩ := hlv hl
+    simp only at hT; subst hT
+    have hw := hwf _ rfl
+    rw [ht] at hw
+    cases hw with
+    | inl _ => exact ⟨true, _, Or.inl hsl, hmo⟩
+    | inr _ => exact ⟨true, _, Or.inr hsl, hmo⟩
 
 /-- …through a destructor type (A2-drop.3a: `getl` / `getr` lend a payload of
     a destructor enum). -/
 theorem sum_slot_undtor {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
     (hl : E.live = true) {a b : Ty} (ht : E.ty.undtor = .sum a b) :
-    ∃ v, (m.st y = some ⟨E.mode.ownSlot, some (.inl v)⟩) ∨ (m.st y = some ⟨E.mode.ownSlot, some (.inr v)⟩) := by
-  rcases hi.mode_cases hy with hm | hm | hm
-  · obtain ⟨T, hT, hw, _⟩ := hi.own_val hy hl (by rw [hm]; rfl)
-    have hw' := hw.undtor
-    rw [ht] at hw'; rw [hm]
-    cases hw' with
-    | inl _ => exact ⟨_, Or.inl hT⟩
-    | inr _ => exact ⟨_, Or.inr hT⟩
-  all_goals
-    obtain ⟨v, hv, hok⟩ := hi.bor_val hy hl (by rw [hm]; rfl)
-    rw [← valOK_undtor, ht] at hok; rw [hm]
+    ∃ o v, ((m.st y = some ⟨o, some (.inl v)⟩) ∨ (m.st y = some ⟨o, some (.inr v)⟩)) ∧
+      (E.mode ≠ .dyn → o = E.mode.ownSlot) := by
+  obtain ⟨sl, hsl, _, hmo, hown, hlend⟩ := hi.slot y E hy
+  obtain ⟨o, val⟩ := sl
+  cases o
+  · obtain ⟨v, hv, hok⟩ := hlend rfl hl
+    simp only at hv; subst hv
+    rw [← valOK_undtor, ht] at hok
     rcases valOK_sum.mp hok with ⟨x, rfl, _⟩ | ⟨x, rfl, _⟩
-    · exact ⟨_, Or.inl hv⟩
-    · exact ⟨_, Or.inr hv⟩
+    · exact ⟨false, _, Or.inl hsl, hmo⟩
+    · exact ⟨false, _, Or.inr hsl, hmo⟩
+  · obtain ⟨_, hwf, hlv⟩ := hown rfl
+    obtain ⟨T, hT, _⟩ := hlv hl
+    simp only at hT; subst hT
+    have hw' := (hwf _ rfl).undtor
+    rw [ht] at hw'
+    cases hw' with
+    | inl _ => exact ⟨true, _, Or.inl hsl, hmo⟩
+    | inr _ => exact ⟨true, _, Or.inr hsl, hmo⟩
 
 theorem eval_exists {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {e : Expr} (he : ExprT Γ e) :
     ∃ n, Eval m e n := by
@@ -55,10 +69,10 @@ theorem eval_exists {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {e : Expr} (he : ExprT
       cases h : E.mode.ownSlot with
       | false => rfl
       | true =>
-        obtain ⟨_, _, _, _, hown, _⟩ := hi.slot x E hx
+        obtain ⟨_, _, _, _, hown, _⟩ := hi.slotS x E hx (hi.noDyn x E hx)
         obtain ⟨h', _⟩ := hown h
         rw [ht] at h'; cases h'
-    obtain ⟨v, hv, hok⟩ := hi.bor_val hx hl hos
+    obtain ⟨v, hv, hok⟩ := hi.bor_val hx hl hos (hi.noDyn _ _ hx)
     rw [ht] at hok
     obtain ⟨n, rfl⟩ := valOK_int.mp hok
     exact ⟨n, Eval.var hv⟩
@@ -75,7 +89,7 @@ theorem eval_exists {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {e : Expr} (he : ExprT
     obtain ⟨d, o, l, _, _, hs, _⟩ := hi.slice_node hx hl ht
     exact ⟨_, Eval.slen hs⟩
   | isl hx hl ht =>
-    obtain ⟨v, hv | hv⟩ := sum_slot_undtor hi hx hl ht
+    obtain ⟨_, v, hv | hv, _⟩ := sum_slot_undtor hi hx hl ht
     · exact ⟨_, Eval.isl hv⟩
     · exact ⟨_, Eval.isr hv⟩
   | any => exact ⟨0, Eval.any⟩
@@ -86,7 +100,7 @@ theorem frees_owned {m : Mem} (hh : HeapOK m) {x : Var} {τ : Ty} {t : Val}
 
 theorem dropSlot_exists {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : Entry}
     (hx : Γ x = some E) : ∃ sl a', m.st x = some sl ∧ DropSlot m.alloc sl a' := by
-  obtain ⟨sl, hsl, _, hso, hown, _⟩ := hi.slot x E hx
+  obtain ⟨sl, hsl, _, hso, hown, _⟩ := hi.slotS x E hx (hi.noDyn x E hx)
   obtain ⟨o, val⟩ := sl
   cases o with
   | false => exact ⟨_, m.alloc, hsl, DropSlot.borrowed⟩
@@ -105,10 +119,12 @@ theorem PushArg.bor_noCell {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {F : List Var} 
     {t : Ty} {D : List Dep} {Γ1 : Ctx} (hpa : PushArg Γ F y E t D Γ1) (hy : Γ y = some E)
     (hl : E.live = true) (hty : E.ty = t) {v : Val} (hv : m.st y = some ⟨false, some v⟩) :
     ∀ k, ¬ Sub (.cell k) v := by
-  obtain ⟨sl, hsl, _, hso, _, hbor⟩ := hi.slot y E hy
+  -- (AGORA-1197: a slot that does not own is a lend's, for every mode,
+  -- `.dyn` too, `SlotOK.ownSlot_false`.)
+  obtain ⟨sl, hsl, _, hmo, _, hbor⟩ := hi.slot y E hy
   rw [hv] at hsl; cases hsl
-  have hos : E.mode.ownSlot = false := by simpa using hso.symm
-  obtain ⟨w, hw, hok⟩ := hbor hos hl
+  have hos : E.mode.ownSlot = false := SlotOK.ownSlot_false hmo rfl
+  obtain ⟨w, hw, hok⟩ := hbor rfl hl
   cases hw
   intro k hs
   cases hpa with
@@ -120,26 +136,40 @@ theorem PushArg.bor_noCell {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {F : List Var} 
 theorem takeVal_exists {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
     (hl : E.live = true) {F : List Var} {t : Ty} {D : List Dep} {Γ1 : Ctx} (hpa : PushArg Γ F y E t D Γ1)
     (hty : E.ty = t) : ∃ v m1, TakeVal m y v m1 := by
-  rcases hi.mode_cases hy with hm | hm | hm
-  · obtain ⟨T, hT, _⟩ := hi.own_val hy hl (by rw [hm]; rfl)
-    exact ⟨T, _, TakeVal.own hT⟩
-  all_goals
-    obtain ⟨v, hv, _⟩ := hi.bor_val hy hl (by rw [hm]; rfl)
-    exact ⟨v, m, TakeVal.bor hv (hpa.bor_noCell hi hy hl hty hv)⟩
+  -- (AGORA-1197: by the slot's own flag, for every mode: an owner's tree
+  -- is taken, a lend's value handed on.)
+  obtain ⟨sl0, hsl0, _, _, hown0, hlend0⟩ := hi.slot y E hy
+  obtain ⟨o0, val0⟩ := sl0
+  cases o0
+  case true =>
+    obtain ⟨T, hT0, _⟩ := (hown0 rfl).2.2 hl
+    simp only at hT0; subst hT0
+    exact ⟨T, _, TakeVal.own hsl0⟩
+  case false =>
+    obtain ⟨v, hv0, _⟩ := hlend0 rfl hl
+    simp only at hv0; subst hv0
+    exact ⟨v, m, TakeVal.bor hsl0 (hpa.bor_noCell hi hy hl hty hsl0)⟩
 
 /-- A live struct binding holds a struct. -/
 theorem pair_slot {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
     (hl : E.live = true) {a b : Ty} (ht : E.ty.undtor = .prod a b) :
     ∃ o v w, m.st y = some ⟨o, some (.pair v w)⟩ := by
-  rcases hi.mode_cases hy with hm | hm | hm
-  · obtain ⟨T, hT, hw, _⟩ := hi.own_val hy hl (by rw [hm]; rfl)
-    have hw' := hw.undtor
+  -- (AGORA-1197: by the slot's own flag, for every mode.)
+  obtain ⟨sl0, hsl0, _, _, hown0, hlend0⟩ := hi.slot y E hy
+  obtain ⟨o0, val0⟩ := sl0
+  cases o0
+  case true =>
+    obtain ⟨_, hwf, hlv⟩ := hown0 rfl
+    obtain ⟨T, hT0, _⟩ := hlv hl
+    simp only at hT0; subst hT0
+    have hw' := (hwf _ rfl).undtor
     rw [ht] at hw'; cases hw'
-    exact ⟨_, _, _, hT⟩
-  all_goals
-    obtain ⟨v, hv, hok⟩ := hi.bor_val hy hl (by rw [hm]; rfl)
+    exact ⟨_, _, _, hsl0⟩
+  case false =>
+    obtain ⟨v, hv0, hok⟩ := hlend0 rfl hl
+    simp only at hv0; subst hv0
     rw [← valOK_undtor, ht] at hok; obtain ⟨x, z, rfl, _⟩ := valOK_prod.mp hok
-    exact ⟨_, _, _, hv⟩
+    exact ⟨_, _, _, hsl0⟩
 
 theorem evalR_exists {m : Mem} {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : Entry} (hi : MInv m Γ)
     (hanchS : RootbAnchS Γ F V) (hV : ∀ y ∈ r.vars, y ∈ V)
@@ -168,16 +198,16 @@ theorem evalR_exists {m : Mem} {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : En
     obtain ⟨T, hT, _⟩ := hi.own_val hy hl hm.ownSlot
     exact ⟨_, EvalR.fold hT⟩
   | copyRoot hy hl hm =>
-    obtain ⟨v, hv, _⟩ := hi.bor_val hy hl (by rw [hm]; rfl)
+    obtain ⟨v, hv, _⟩ := hi.bor_val hy hl (by rw [hm]; rfl) (by rw [hm]; decide)
     exact ⟨_, EvalR.copy hv⟩
   | copyBor hy hl hm =>
-    obtain ⟨v, hv, _⟩ := hi.bor_val hy hl (by rw [hm]; rfl)
+    obtain ⟨v, hv, _⟩ := hi.bor_val hy hl (by rw [hm]; rfl) (by rw [hm]; decide)
     exact ⟨_, EvalR.copy hv⟩
   | moveUp hy hl hm =>
     obtain ⟨T, hT, _⟩ := hi.own_val hy hl (by rw [hm]; rfl)
     exact ⟨_, EvalR.moveOwn hT⟩
   | copyUp hy hl hm =>
-    obtain ⟨v, hv, _⟩ := hi.bor_val hy hl (by rw [hm]; rfl)
+    obtain ⟨v, hv, _⟩ := hi.bor_val hy hl (by rw [hm]; rfl) (by rw [hm]; decide)
     exact ⟨_, EvalR.copy hv⟩
   | borrow hy hl ht =>
     obtain ⟨c, d, es, ⟨_, _, hvec⟩, _⟩ := hi.vec_node hy hl ht
@@ -256,19 +286,21 @@ theorem evalR_exists {m : Mem} {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : En
     obtain ⟨v, m1, htk⟩ := takeVal_exists hi hy hly hpa hte
     exact ⟨_, EvalR.pack htk⟩
   | getl hy hl ht =>
-    obtain ⟨v, hv | hv⟩ := sum_slot_undtor hi hy hl ht
+    obtain ⟨_, v, hv | hv, _⟩ := sum_slot_undtor hi hy hl ht
     · exact ⟨_, EvalR.getl hv⟩
     · exact ⟨_, EvalR.getlP hv⟩
   | getr hy hl ht =>
-    obtain ⟨v, hv | hv⟩ := sum_slot_undtor hi hy hl ht
+    obtain ⟨_, v, hv | hv, _⟩ := sum_slot_undtor hi hy hl ht
     · exact ⟨_, EvalR.getrP hv⟩
     · exact ⟨_, EvalR.getr hv⟩
   | takel hy hl hm ht _ _ =>
-    obtain ⟨v, hv | hv⟩ := sum_slot_undtor hi hy hl (take_undtor ht) <;> rw [hm] at hv
+    obtain ⟨o, v, hv | hv, ho⟩ := sum_slot_undtor hi hy hl (take_undtor ht) <;>
+      rw [ho (by rw [hm]; decide), hm] at hv
     · exact ⟨_, EvalR.takel hv⟩
     · exact ⟨_, EvalR.takelP hv⟩
   | taker hy hl hm ht _ _ =>
-    obtain ⟨v, hv | hv⟩ := sum_slot_undtor hi hy hl (take_undtor ht) <;> rw [hm] at hv
+    obtain ⟨o, v, hv | hv, ho⟩ := sum_slot_undtor hi hy hl (take_undtor ht) <;>
+      rw [ho (by rw [hm]; decide), hm] at hv
     · exact ⟨_, EvalR.takerP hv⟩
     · exact ⟨_, EvalR.taker hv⟩
   | arcNew hy hly hty _ _ _ _ hpa =>
@@ -737,7 +769,7 @@ theorem progress {P : Prog} (hsk : SrcCase P)
         obtain ⟨hout, _, hh1, _⟩ := panic_unwind hr hi.heap hi.cover hi0.spineNd
         have hxs : x ∉ k.spine := by
           have := hi.spineNd; simp only [Stmt.spine, List.nodup_cons] at this; exact this.1
-        obtain ⟨sl, hsl, _, hso, hown, _⟩ := hi.slot x Ex hx
+        obtain ⟨sl, hsl, _, hso, hown, _⟩ := hi.slotS x Ex hx (hi.noDyn x Ex hx)
         have hsl1 : m1.st x = some sl := by rw [hout x hxs]; exact hsl
         obtain ⟨a', hd⟩ : ∃ a', DropSlot m1.alloc sl a' := by
           obtain ⟨o, val⟩ := sl
@@ -783,7 +815,7 @@ theorem progress {P : Prog} (hsk : SrcCase P)
         obtain ⟨hout, _, hh1, _⟩ := panic_unwind hr hi.heap hi.cover hi0.spineNd
         have hxs : x ∉ k.spine := by
           have := hi.spineNd; simp only [Stmt.spine, List.nodup_cons] at this; exact this.1
-        obtain ⟨sl, hsl, _, hso, hown, _⟩ := hi.slot x Ex hx
+        obtain ⟨sl, hsl, _, hso, hown, _⟩ := hi.slotS x Ex hx (hi.noDyn x Ex hx)
         have hsl1 : m1.st x = some sl := by rw [hout x hxs]; exact hsl
         obtain ⟨a', hd⟩ : ∃ a', DropSlot m1.alloc sl a' := by
           obtain ⟨o, val⟩ := sl
@@ -824,7 +856,7 @@ theorem progress {P : Prog} (hsk : SrcCase P)
     -- `x` owns its slot: a value, or none once moved
     have hown : ∀ m' : Mem, m'.st x = m.st x → ∃ val, m'.st x = some ⟨true, val⟩ := by
       intro m' he
-      obtain ⟨⟨o, val⟩, hsl, _, hso, _⟩ := hi.slot x Ex hx
+      obtain ⟨⟨o, val⟩, hsl, _, hso, _⟩ := hi.slotS x Ex hx (hi.noDyn x Ex hx)
       rw [hmo] at hso; simp [Mode.ownSlot] at hso; subst hso; exact ⟨val, by rw [he, hsl]⟩
     rcases ih hcd hi0 with rfl | hbl | ⟨n, e, hex⟩ | ⟨r, hr⟩
     · obtain ⟨val, hsl⟩ := hown m rfl
@@ -857,7 +889,7 @@ theorem progress {P : Prog} (hsk : SrcCase P)
     intro m hcd hi
     have hi0 : Inv m Γ F k := hi.rbindIn hp hroots
     obtain ⟨w, hpb⟩ : ∃ w, m.st p = some ⟨false, w⟩ := by
-      obtain ⟨⟨o, w⟩, hsl, _, hso, _⟩ := hi.slot p Ep hp
+      obtain ⟨⟨o, w⟩, hsl, _, hso, _⟩ := hi.slotS p Ep hp (hi.noDyn p Ep hp)
       rw [hm] at hso; simp [Mode.ownSlot] at hso; subst hso; exact ⟨w, hsl⟩
     rcases ih hcd hi0 with rfl | hbl | ⟨n, e, hex⟩ | ⟨r, hr⟩
     · exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.rbindSkip hpb⟩
@@ -940,12 +972,18 @@ theorem progress {P : Prog} (hsk : SrcCase P)
       · obtain ⟨T, hT, _⟩ := hi.own_val hx hl (by rw [hmx]; rfl); rw [hT] at h; cases h
     -- the value to push
     have htake : ∃ v m1, TakeVal m y v m1 ∧ m1.st x = m.st x ∧ m1.alloc = m.alloc := by
-      rcases hi.mode_cases hy with h | h | h
-      · obtain ⟨T, hT', _⟩ := hi.own_val hy hly (by rw [h]; rfl)
-        exact ⟨T, _, TakeVal.own hT', by simp [upd_ne _ _ (Ne.symm hyx)], rfl⟩
-      all_goals
-        obtain ⟨v, hv, _⟩ := hi.bor_val hy hly (by rw [h]; rfl)
-        exact ⟨v, m, TakeVal.bor hv (hpa.bor_noCell hi.toMInv hy hly htyy hv), rfl, rfl⟩
+      -- (By the slot's own flag, for every mode, `.dyn` too: an owner's
+      -- tree is taken, a lend's value handed on.)
+      obtain ⟨⟨o0, val0⟩, hsl0, _, _, hown0, hlend0⟩ := hi.toMInv.slot y Ey hy
+      cases o0
+      case true =>
+        obtain ⟨T, hT0, _⟩ := (hown0 rfl).2.2 hly
+        simp only at hT0; subst hT0
+        exact ⟨T, _, TakeVal.own hsl0, by simp [upd_ne _ _ (Ne.symm hyx)], rfl⟩
+      case false =>
+        obtain ⟨v, hv0, _⟩ := hlend0 rfl hly
+        simp only at hv0; subst hv0
+        exact ⟨v, m, TakeVal.bor hsl0 (hpa.bor_noCell hi.toMInv hy hly htyy hsl0), rfl, rfl⟩
     obtain ⟨v, m1, htk, hst, hal⟩ := htake
     exact Or.inr <| Or.inr <| Or.inr ⟨_, Step.push htk (by rw [hst]; exact hT) (by rw [hal]; exact hac)
       (by rw [hal]; exact had)⟩

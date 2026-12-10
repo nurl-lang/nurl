@@ -256,7 +256,7 @@ theorem frameRel_reown {S : List Var} {m m' : Mem} {fr : D.Fr} {live : List Nat}
     place is read off the contexts before and after it. -/
 theorem owns_of_entry {m : Mem} {Γ : Ctx} (hm : MInv m Γ) {x : Var} {E : Entry}
     (hx : Γ x = some E) (ho : E.mode.ownSlot = true) (hl : E.live = true) : Owns m x := by
-  obtain ⟨sl, hsl, _, hok⟩ := hm.slot x E hx
+  obtain ⟨sl, hsl, _, hok⟩ := hm.slotS x E hx (Mode.ne_dyn_of_ownSlot ho)
   obtain ⟨T, hT, _⟩ := (hok.2.1 ho).2.2 hl
   refine ⟨T, ?_⟩
   rw [hsl]

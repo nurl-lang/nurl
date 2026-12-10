@@ -1,0 +1,7 @@
+### Added
+
+- **A2 has a binding whose ownership a call decides** (AGORA-1197, stage 1). A function whose result is owned on some calls and lent on others (nurlc's `retdyn`) gets `Fn.resDyn`. A caller's binding of such a result has the new mode `.dyn`: it borrows what the result may lend, and its slot's own flag, which the callee set, says whether it owns its value too.
+  - `SlotOK` ties a slot's own flag to its entry's mode only off `.dyn`. A `.dyn` entry's slot is read by that flag (`MInv.slotDyn`): a lend's slot, read as the entry itself is, or an owner's, read as the same entry with mode `.own`.
+  - The slot reads of the invariant, the values, the stores, the calls and the threads now go by the slot's own flag for every mode, `.dyn` included (`owned_wf`, `MInv.plain`, `bor_live`, `goodInt`, `sum_slot`, `vec_node`, `slice_node`, `takeVal_exists`, `pair_slot`, `pkg_slot`, `pkg_fits`, `int_names`, `callProgress`).
+  - Until the checker and the translation make `.dyn` bindings, the memory invariant says no binding is one (`MInv.noDyn`), proved for the empty context as `MInv.noRegion` was for AGORA-937's regions. The sites that still read a slot through it are the ones stage 2 turns to the `.dyn` case.
+- Every theorem of A1, A2, A3, B, C, D and F holds, with no statement weakened and no new axiom (`formal/check.sh`: the three standard axioms only). `C.Elab`'s signature comparison (`fnBeq`, `SameSig`) compares `resDyn` too. The translation sets no `resDyn`, which is `false` by default, so every certificate's term is the one it was.

@@ -597,6 +597,7 @@ theorem MInv.arcKeep {m m' : Mem} {Γ K : Ctx} {y x : Var} {k : Nat} {V : Val} {
       nvSt := hk.nvSt
       noInout := fun v E b hv => ?_
       noRegion := fun v E hv => ?_
+      noDyn := fun v E hv => ?_
       wf := hi.wf.arcKeep hx
       noSelf := hi.noSelf.arcKeep hi.wf hx ⟨Ey, hy⟩
       rootbLive := fun p E hp hm => ?_
@@ -636,6 +637,10 @@ theorem MInv.arcKeep {m m' : Mem} {Γ K : Ctx} {y x : Var} {k : Nat} {V : Val} {
     · exact hk.noRegion _ _ hkx
     · subst hvy; rw [hy] at h0; cases h0; exact hk.noRegion _ _ hkw
     · simpa using hi.noRegion v E0 h0
+  · rcases arcKeepCtx_get hv with ⟨rfl, rfl⟩ | ⟨_, hvy, E0, h0, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩
+    · exact hk.noDyn _ _ hkx
+    · subst hvy; rw [hy] at h0; cases h0; exact hk.noDyn _ _ hkw
+    · simpa using hi.noDyn v E0 h0
   · rcases arcKeepCtx_get hp with ⟨rfl, rfl⟩ | ⟨_, hvy, E0, h0, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩
     · exact hk.rootbLive _ _ hkx hm
     · subst hvy; rw [hy] at h0; cases h0; exact hk.rootbLive _ _ hkw hm
@@ -792,7 +797,7 @@ theorem MInv.arcKeepStep {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y : Var} {Ey 
   have hyx : y ≠ x := fun h => hxy (by rw [← h]; simp)
   have hmx : m.st x = none := by
     have := hi.dom x; rw [hx] at this; cases h : m.st x <;> simp_all
-  obtain ⟨sly, hsly, _, hsoy⟩ := hi.slot y Ey hy
+  obtain ⟨sly, hsly, _, hsoy⟩ := hi.slotS y Ey hy (hi.noDyn y Ey hy)
   have hyown : sly.own = true := by rw [hsoy.1, hym]; rfl
   cases he with
   | arcNew htk hfr =>

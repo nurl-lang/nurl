@@ -190,7 +190,7 @@ structure VFn where
   nvars    : Nat
 
 def VFn.erase (f : VFn) : Fn :=
-  ⟨f.params, f.resTy, f.resOwn, f.lends, f.rholds, f.outHolds, f.body.erase, f.nvars, []⟩
+  ⟨f.params, f.resTy, f.resOwn, f.lends, f.rholds, f.outHolds, f.body.erase, f.nvars, [], false⟩
 
 abbrev VProg := List VFn
 

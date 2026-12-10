@@ -1201,6 +1201,7 @@ theorem inoutArgs_mem {ps : List (PMode × Ty)} {args : List Var} {a : Var} (h :
 theorem resMode_ne' (fn : Fn) : resMode fn ≠ .rootb := by unfold resMode; split <;> simp
 theorem resMode_inout (fn : Fn) (b : Eff) : resMode fn ≠ .inout b := by unfold resMode; split <;> simp
 theorem resMode_region (fn : Fn) : resMode fn ≠ .region := by unfold resMode; split <;> simp
+theorem resMode_dyn (fn : Fn) : resMode fn ≠ .dyn := by unfold resMode; split <;> simp
 
 theorem clean_fixed_iff (E : Entry) : E.clean.fixed ↔ E.fixed := by
   unfold Entry.clean; split <;> simp [Entry.fixed_def]
@@ -5109,7 +5110,7 @@ theorem lift_sub_sub (h : CallH P Γ F x fn args base kv) {L0 T X : List Dep}
 
 theorem liftE_eq (S : RSetup) {v : Var} {E : Entry} (hrb : E.mode ≠ .rootb) :
     S.liftE v E = ⟨E.ty, liftMode E.mode, E.live,
-      rds S.ρ E.path ++ (if E.mode.ownSlot || (E.fresh && E.ty != .int) then [] else S.A),
+      rds S.ρ E.path ++ (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn) then [] else S.A),
       rds S.ρ E.held ++ ownHeld E.mode.ownSlot E.ty (S.heldA E), E.dtor, E.dbind, E.fresh, E.heldFresh⟩ := by
   simp only [RSetup.liftE, hrb, ↓reduceIte]
 

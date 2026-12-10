@@ -169,7 +169,7 @@ def liftE (v : Var) (E : Entry) : Entry :=
     ⟨E.ty, liftMode E.mode, E.live,
      -- Agora #909: a fresh borrow, holding memory, reaches only the frame's own
      -- blocks (`FreshOK`), so nothing the arguments hold
-     rds S.ρ E.path ++ (if E.mode.ownSlot || (E.fresh && E.ty != .int) then [] else S.A),
+     rds S.ρ E.path ++ (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn) then [] else S.A),
      -- Agora #916: ... and a held-fresh borrow holds, in memory, only the frame's
      -- own blocks, so nothing the arguments hold in memory (their names it may)
      rds S.ρ E.held ++ ownHeld E.mode.ownSlot E.ty (S.heldA E), E.dtor, E.dbind, E.fresh, E.heldFresh⟩
@@ -859,7 +859,7 @@ theorem liftMode_rootb {m : Mode} : liftMode m = .rootb ↔ m = .rootb := by cas
     path, what the arguments hold (none to a fresh one's), and to `held`,
     `heldA`. -/
 def liftDeps (E : Entry) : List Dep :=
-  (if E.mode.ownSlot || (E.fresh && E.ty != .int) then [] else S.A) ++ ownHeld E.mode.ownSlot E.ty (S.heldA E)
+  (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn) then [] else S.A) ++ ownHeld E.mode.ownSlot E.ty (S.heldA E)
 
 theorem liftDeps_sub (E : Entry) : S.liftDeps E ⊆ S.A := by
   intro d hd
@@ -876,7 +876,7 @@ theorem liftDeps_own {E : Entry} (h : E.mode.ownSlot = true)
 theorem mem_liftE_vdeps {v : Var} {E : Entry} (hrb : E.mode ≠ .rootb) {d : Dep} :
     d ∈ (S.liftE v E).vdeps ↔ (∃ d0 ∈ E.vdeps, d = d0.ren S.ρ) ∨ d ∈ S.liftDeps E := by
   have hv : (S.liftE v E).vdeps = (if E.mode.ownSlot then [] else
-        rds S.ρ E.path ++ (if E.fresh && E.ty != .int then [] else S.A)) ++
+        rds S.ρ E.path ++ (if E.fresh && E.ty != .int && E.mode != .dyn then [] else S.A)) ++
       (rds S.ρ E.held ++ ownHeld E.mode.ownSlot E.ty (S.heldA E)) := by
     simp only [liftE, hrb, ↓reduceIte, Entry.vdeps, liftMode_ownSlot]
     cases E.mode.ownSlot <;> simp
@@ -897,7 +897,7 @@ theorem liftE_ty (v : Var) {E : Entry} (hrb : E.mode ≠ .rootb) : (S.liftE v E)
 /-- A lift of no borrowed parameter, in closed form: `liftE`'s second branch. -/
 theorem liftE_of_ne (v : Var) {E : Entry} (hrb : E.mode ≠ .rootb) :
     S.liftE v E = ⟨E.ty, liftMode E.mode, E.live,
-      rds S.ρ E.path ++ (if E.mode.ownSlot || (E.fresh && E.ty != .int) then [] else S.A),
+      rds S.ρ E.path ++ (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn) then [] else S.A),
       rds S.ρ E.held ++ ownHeld E.mode.ownSlot E.ty (S.heldA E), E.dtor, E.dbind, E.fresh, E.heldFresh⟩ := by
   unfold liftE; split
   · exact absurd ‹_› hrb
@@ -1426,14 +1426,16 @@ theorem liftE_weaker {v : Var} {E E' : Entry} (hw : EntryWeaker E E') (hnr : E.m
     refine ⟨by rw [liftE_live]; exact hl0, fun ho => ?_, ?_⟩
     · rw [liftE_mode v hrb, liftMode_ownSlot] at ho
       simp only [liftE, hrb, ↓reduceIte, hm, ho, Bool.false_or, ht]
-      by_cases hfl : (E'.fresh && E.ty != .int) = true
+      by_cases hfl : (E'.fresh && E.ty != .int && E.mode != .dyn) = true
       · simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hfl
-        -- (a region binding is an integer's place: it is no case here)
+        -- (a region binding is an integer's place: it is no case here;
+        -- AGORA-1197: nor is a per-call result, whose lift takes the arguments)
         have hb0 : E'.mode = .bor := by
-          have hnr' : E.mode ≠ .region := fun hr => hfl.2 (hnr hr)
-          rw [hm]; revert ho hrb hnr'; cases E.mode <;> simp [Mode.ownSlot]
-        obtain ⟨hfE, _⟩ := hwf hl' (by rw [ht]; exact hfl.2) hb0 hfl.1
-        simp [hfE, hfl.1, hfl.2]
+          have hnr' : E.mode ≠ .region := fun hr => hfl.1.2 (hnr hr)
+          have hnd := hfl.2
+          rw [hm]; revert ho hrb hnr' hnd; cases E.mode <;> simp [Mode.ownSlot]
+        obtain ⟨hfE, _⟩ := hwf hl' (by rw [ht]; exact hfl.1.2) hb0 hfl.1.1
+        simp [hfE, hfl.1.1, hfl.1.2, hfl.2]
         exact rds_subset (hp ho)
       · rw [ite_eq_right hfl]
         exact append_sub (rds_subset (hp ho)) (by split <;> simp)
@@ -2620,7 +2622,7 @@ theorem projE_lift (h : S.OK) (hab : S.AbsOK Γa) {y : Var} {Ey : Entry} (hy : �
       have hf : Ey.mode.ownSlot = false := by simpa using hos'
       intro d hd
       have := (by simpa [liftE, hrb, this, hf] using hd :
-        d ∈ rds S.ρ Ey.path ∨ (Ey.fresh = true → Ey.ty = Ty.int) ∧ d ∈ S.A)
+        d ∈ rds S.ρ Ey.path ∨ (Ey.fresh = true → ¬Ey.ty = Ty.int → Ey.mode = Mode.dyn) ∧ d ∈ S.A)
       rcases this with h1 | h1
       · exact List.mem_append.mpr (Or.inl h1)
       · exact List.mem_append.mpr (Or.inr h1.2)
@@ -8332,7 +8334,7 @@ theorem liftE_hold_weaker {v : Var} {E : Entry} (hrb : E.mode ≠ .rootb) (hdb :
     (hos : E.mode.ownSlot = true)
     {D D' : List Dep} (hD : D' ⊆ rds S.ρ D ++ S.A) : EntryWeaker ((S.liftE v E).hold D') (S.liftE v (E.hold D)) := by
   have hl : ∀ E0 : Entry, E0.mode ≠ .rootb → S.liftE v E0 = ⟨E0.ty, liftMode E0.mode, E0.live,
-      rds S.ρ E0.path ++ (if E0.mode.ownSlot || (E0.fresh && E0.ty != .int) then [] else S.A),
+      rds S.ρ E0.path ++ (if E0.mode.ownSlot || (E0.fresh && E0.ty != .int && E0.mode != .dyn) then [] else S.A),
       rds S.ρ E0.held ++ ownHeld E0.mode.ownSlot E0.ty (S.heldA E0), E0.dtor, E0.dbind, E0.fresh,
       E0.heldFresh⟩ := fun E0 h0 => by
     simp only [RSetup.liftE, h0, ↓reduceIte]
@@ -9451,7 +9453,7 @@ theorem liftE_moveAll (h : S.OK) (v y x : Var) (E : Entry) :
     · exact (hpe _ (by unfold Entry.vdeps; exact List.subset_append_right _ _)).symm
   · simp only [liftE, Entry.moveAll, hrb, ↓reduceIte, rootTo_append, rds_rootTo h]
     congr 2
-    · by_cases hc : (m.ownSlot || fr && t != Ty.int) = true
+    · by_cases hc : (m.ownSlot || fr && t != Ty.int && m != Mode.dyn) = true
       · simp only [hc, ↓reduceIte]; rfl
       · simp only [hc, ↓reduceIte, Bool.false_eq_true]; exact (rootTo_A h y _ (List.Subset.refl _)).symm
     · exact (rootTo_A h y _ (fun d hd => S.heldA_sub _ (ownHeld_sub _ _ _ hd))).symm
@@ -9661,8 +9663,9 @@ theorem SelfView.ren (h : S.OK) {Γa : Ctx} (hab : S.AbsOK Γa) {y z : Var} {Ey 
   have hpth : ∀ d ∈ (S.subE (S.liftE z Ez)).path, ∃ d0 ∈ Ez.path, d = Dep.ren S.ρ d0 := by
     intro d hd
     simp only [subE, liftE, hrb, ↓reduceIte, hm, hf, ht, Mode.ownSlot] at hd
+    have hbd : (Mode.bor != Mode.dyn) = true := rfl
     simp only [Bool.false_or, Bool.true_and, ne_eq, reduceCtorEq, not_false_eq_true, bne_iff_ne,
-      ↓reduceIte, List.append_nil, rds, List.flatMap_map] at hd
+      ↓reduceIte, List.append_nil, rds, List.flatMap_map, hbd, Bool.and_true] at hd
     obtain ⟨d0, hd0, he⟩ := List.mem_flatMap.mp hd
     rw [hsub d0 hd0, List.mem_singleton] at he
     exact ⟨d0, hd0, he⟩
@@ -10011,18 +10014,18 @@ theorem canon_arcTo_weaker (h : S.OK) {v y x : Var} (hpy : S.isPi y = false) (hp
     have : S.heldA (E.arcTo y x) = S.heldA E := by rw [e1]; unfold heldA; simp
     rw [this]; exact List.Subset.refl _
   have hp1 : (S.subE (S.liftE v (E.arcTo y x))).path = (rds S.ρ (E.path.map (Dep.arcTo y x)) ++
-      (if E.mode.ownSlot || (E.fresh && E.ty != .int) then [] else S.A)).flatMap S.subD := by
+      (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn) then [] else S.A)).flatMap S.subD := by
     rw [subE_path, liftE_of_ne v hrb1, e1]
   have hh1 : (S.subE (S.liftE v (E.arcTo y x))).held = (rds S.ρ (E.held.map (Dep.arcTo y x)) ++
       ownHeld E.mode.ownSlot E.ty (S.heldA (E.arcTo y x))).flatMap S.subD := by
     rw [subE_held, liftE_of_ne v hrb1]; simp [e1]
-  have hX : (if E.mode.ownSlot || (E.fresh && E.ty != .int) then [] else S.A) ⊆ S.A := by
+  have hX : (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn) then [] else S.A) ⊆ S.A := by
     split
     · exact List.nil_subset _
     · exact List.Subset.refl _
   have hY : ownHeld E.mode.ownSlot E.ty (S.heldA E) ⊆ S.A := fun d hd => S.heldA_sub _ (ownHeld_sub _ _ _ hd)
   have hp0 : ((S.subE (S.liftE v E)).arcTo (S.ρ y) (S.ρ x)).path = (rds S.ρ (E.path.map (Dep.arcTo y x)) ++
-      (if E.mode.ownSlot || (E.fresh && E.ty != .int) then [] else S.A)).flatMap S.subD := by
+      (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn) then [] else S.A)).flatMap S.subD := by
     rw [Entry.arcTo_path, subE_path, liftE_of_ne v hrb]; exact flatMap_subD_arcTo h hpy hpx _ hX
   have hh0 : ((S.subE (S.liftE v E)).arcTo (S.ρ y) (S.ρ x)).held = (rds S.ρ (E.held.map (Dep.arcTo y x)) ++
       ownHeld E.mode.ownSlot E.ty (S.heldA E)).flatMap S.subD := by
@@ -11504,13 +11507,16 @@ theorem StmtT.ren (h : S.OK) {P : Prog} (hP : ProgOK P) {Γa : Ctx} {Fa : List V
         rw [this]; exact List.Subset.refl _
     have hf : S.liftE x { E with mode := Ex.mode } =
         ⟨E.ty, liftMode Ex.mode, E.live,
-         rds S.ρ E.path ++ (if Ex.mode.ownSlot || (E.fresh && E.ty != .int) then [] else S.A),
+         rds S.ρ E.path ++ (if Ex.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn) then [] else S.A),
          rds S.ρ E.held ++ ownHeld Ex.mode.ownSlot E.ty (S.heldA { E with mode := Ex.mode }), E.dtor, E.dbind,
          E.fresh, E.heldFresh⟩ := by
-      simp only [liftE, hrbx, ↓reduceIte]
+      -- (the assigned and the given value have the same mode, so the same AGORA-1197 test)
+      have hdd : (Ex.mode != .dyn) = (E.mode != .dyn) := by
+        rcases hmodes with ⟨h1, h2⟩ | ⟨h1, h2⟩ | ⟨h1, h2⟩ <;> rw [h1, h2] <;> rfl
+      simp only [liftE, hrbx, ↓reduceIte]; rw [hdd]
     have hf' : S.liftE x E =
         ⟨E.ty, liftMode E.mode, E.live,
-         rds S.ρ E.path ++ (if E.mode.ownSlot || (E.fresh && E.ty != .int) then [] else S.A),
+         rds S.ρ E.path ++ (if E.mode.ownSlot || (E.fresh && E.ty != .int && E.mode != .dyn) then [] else S.A),
          rds S.ρ E.held ++ ownHeld E.mode.ownSlot E.ty (S.heldA E), E.dtor, E.dbind, E.fresh, E.heldFresh⟩ := by
       simp only [liftE, hrbE, ↓reduceIte]
     rw [hf, hmx']

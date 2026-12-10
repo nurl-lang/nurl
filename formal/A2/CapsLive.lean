@@ -187,7 +187,7 @@ theorem Ty.ok_slice_noView {τ s : Ty} (h : τ.ok = true) (hu : τ.undtor = .sli
 theorem MInv.viewTargetCaps {m : Mem} {Γ : Ctx} (hM : MInv m Γ) {y : Var} {E : Entry} {o : Bool}
     {d o' l : Nat} {n : Val} (hy : Γ y = some E) (hl : E.live = true)
     (hs : m.st y = some ⟨o, some (.view d o' l)⟩) (hda : DataAt m d n) (w : Var) : ValCapsInp n w := by
-  obtain ⟨sl, hsl, hok, hown, howning, hbor⟩ := hM.slot y E hy
+  obtain ⟨sl, hsl, hok, hown, howning, hbor⟩ := hM.slotS y E hy (hM.noDyn y E hy)
   rw [hs] at hsl; cases hsl
   -- (…or of a static literal's text, AGORA-980: a node of integers in a
   -- static block, which holds no package)
@@ -515,7 +515,7 @@ theorem RhsT.liveCapsSt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : En
 theorem MInv.liveCapsAll {m : Mem} {Γ : Ctx} {w : Var} (hM : MInv m Γ) (hnm : NoMutLive Γ w) :
     LiveCaps m Γ w := by
   intro v E o V hv hl hs
-  obtain ⟨sl, hsl, hok, hown, howning, hbor⟩ := hM.slot v E hv
+  obtain ⟨sl, hsl, hok, hown, howning, hbor⟩ := hM.slotS v E hv (hM.noDyn v E hv)
   rw [hs] at hsl; cases hsl
   refine ⟨hM.liveCaps hnm v E o V hv hl hs, ?_⟩
   rintro c hcs x t n hx hsn ⟨ty, d, es, rfl⟩
@@ -538,7 +538,7 @@ theorem MInv.liveCapsAll {m : Mem} {Γ : Ctx} {w : Var} (hM : MInv m Γ) (hnm : 
 theorem MInv.goodOf {m : Mem} {Γ : Ctx} {w : Var} (hM : MInv m Γ) {v : Var} {E : Entry} {o : Bool} {V : Val}
     (hv : Γ v = some E) (hl : E.live = true) (hs : m.st v = some ⟨o, some V⟩)
     (hnm : ∀ d ∈ E.held, d.root = w → d.kind.bound = .none) : LiveGood m w V := by
-  obtain ⟨sl, hsl, hok, hown, howning, hbor⟩ := hM.slot v E hv
+  obtain ⟨sl, hsl, hok, hown, howning, hbor⟩ := hM.slotS v E hv (hM.noDyn v E hv)
   rw [hs] at hsl; cases hsl
   refine ⟨ValCapsInp.of_namesIn (hM.held v E _ V hv hl hs rfl) (hM.pkgs v _ V hs rfl) hnm, ?_⟩
   rintro c hcs x t n hx hsn ⟨ty, d, es, rfl⟩
@@ -609,7 +609,7 @@ theorem MInv.slot_no_href {m : Mem} {Γ : Ctx} (hM : MInv m Γ) {x : Var} {T : V
   have hd := hM.dom x
   rw [hx] at hd
   obtain ⟨Ex, hEx⟩ := Option.isSome_iff_exists.mp (by simpa using hd)
-  obtain ⟨sl, hsl, _, hown, howning, _⟩ := hM.slot x Ex hEx
+  obtain ⟨sl, hsl, _, hown, howning, _⟩ := hM.slotS x Ex hEx (hM.noDyn x Ex hEx)
   rw [hx] at hsl; cases hsl
   have hos : Ex.mode.ownSlot = true := by rw [← hown]
   exact ((howning hos).2.1 T rfl).href_sub_false hs
@@ -704,7 +704,7 @@ theorem LiveCaps.slotTgt {m : Mem} {Γ : Ctx} {w : Var} (h : LiveCaps m Γ w) (h
 theorem MInv.bor_no_node {m : Mem} {Γ : Ctx} (hM : MInv m Γ) {y : Var} {E : Entry} {V : Val}
     (hy : Γ y = some E) (hl : E.live = true) (hs : m.st y = some ⟨false, some V⟩) {ty : Ty} {c d : Nat}
     {es : List Val} (hn : Sub (.node ty c d es) V) : False := by
-  obtain ⟨sl, hsl, _, hown, _, hbor⟩ := hM.slot y E hy
+  obtain ⟨sl, hsl, _, hown, _, hbor⟩ := hM.slotS y E hy (hM.noDyn y E hy)
   rw [hs] at hsl; cases hsl
   obtain ⟨V', hV', hvok⟩ := hbor (by rw [← hown]) hl
   cases hV'
@@ -1275,7 +1275,7 @@ theorem Step.panic_st {P : Prog} {m m' : Mem} {s : Stmt} (h : Step P m s (.panic
 theorem MInv.own_noFn {m : Mem} {Γ : Ctx} (hM : MInv m Γ) {x : Var} {E : Entry} {o : Bool} {V : Val}
     (hE : Γ x = some E) (hos : E.mode.ownSlot = true) (hf : E.ty.hasFn = false)
     (hs : m.st x = some ⟨o, some V⟩) : V.names = [] ∧ ∀ c, Sub (.href c) V → False := by
-  obtain ⟨sl, hsl, _, _, howning, _⟩ := hM.slot x E hE
+  obtain ⟨sl, hsl, _, _, howning, _⟩ := hM.slotS x E hE (Mode.ne_dyn_of_ownSlot hos)
   rw [hs] at hsl; cases hsl
   have hw := (howning hos).2.1 V rfl
   exact ⟨hw.names_nil_fn hf, fun c hc => hw.href_sub_false hc⟩

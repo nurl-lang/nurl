@@ -287,6 +287,7 @@ theorem MInv.unbind {m : Mem} {Γ : Ctx} (hi : MInv m Γ) (a : Nat → Bool) (ha
   nvSt _ h := by cases h
   noInout _ _ _ h := by cases h
   noRegion _ _ h := by cases h
+  noDyn _ _ h := by cases h
   wf := ⟨fun _ _ h => (by cases h), fun _ _ h => (by cases h), fun _ _ h => (by cases h),
     fun _ _ h => (by cases h)⟩
   noSelf _ _ h := by cases h
@@ -349,7 +350,7 @@ theorem make_ok {P : Prog} {spawn : Nat → Bool} (hP : ProgOK P) (hPc : ProgCod
     rcases hmo with h | h
     · exact h
     · exact absurd h (hi.noInout 0 E .replace hE)
-  obtain ⟨sl, hsl, htok, hso⟩ := hi.slot 0 E hE
+  obtain ⟨sl, hsl, htok, hso⟩ := hi.slotS 0 E hE (hi.noDyn 0 E hE)
   have hsl' : sl = ⟨o, some v⟩ := by
     change st 0 = some sl at hsl
     rw [hst] at hsl; cases hsl; rfl

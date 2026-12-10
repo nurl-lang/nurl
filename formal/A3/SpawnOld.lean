@@ -942,9 +942,11 @@ theorem owned_wf {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {t : Val}
   have hd := hi.dom y
   rw [hy] at hd
   obtain ⟨E, hE⟩ := Option.isSome_iff_exists.mp hd
-  obtain ⟨sl, hsl, _, ho, hown, _⟩ := hi.slot y E hE
+  -- (Read off the slot's own flag, whatever the mode: a `.dyn` slot that
+  -- owns holds an owner's tree too.)
+  obtain ⟨sl, hsl, _, _, hown, _⟩ := hi.slot y E hE
   rw [hy] at hsl; cases hsl
-  exact ⟨E, hE, (hown ho.symm).2.1 t rfl, hi.shares y E _ t hE hy rfl rfl⟩
+  exact ⟨E, hE, (hown rfl).2.1 t rfl, hi.shares y E _ t hE hy rfl rfl⟩
 
 /-- A source call's body is a source statement. -/
 theorem letcall_src {P : Prog} {Γ : Ctx} {F : List Var} {x f : Nat} {args : List Var} {k : Stmt}
