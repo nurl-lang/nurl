@@ -56401,6 +56401,14 @@ unsafe @ mem_path_to_indices s path → s {
     : i nc ( nurl_str_len cur )
     // (`pre` is a prefix of `cur`: only this function adds to the list.)
     : s tail ? > nc np ( nurl_str_slice cur ? == 0 np 0 + np 1 - nc ? == 0 np 0 + np 1 ) ``
+    // (AGORA-1206: the raw texts' list stays in binding order, a later
+    // chunk after the earlier ones, so the cleanup's backward walk releases
+    // the last bound first; the other lists keep their order, which their
+    // forward cleanup walks rely on)
+    ? != 0 ( nurl_str_eq dst_key `__dsnap_str__` ) {
+        ( nurl_sym_set g_fn_escapes dst_key ? == 0 nc ( nurl_str_cat chunk `` ) ( nurl_str_cat3 cur ` ` chunk ) )
+        ^ v
+    } {}
     : s head ? == 0 np ( nurl_str_cat chunk `` ) ( nurl_str_cat3 pre ` ` chunk )
     ( nurl_sym_set g_fn_escapes dst_key ? == 0 ( nurl_str_len tail ) ( nurl_str_cat head `` ) ( nurl_str_cat3 head ` ` tail ) )
 }
