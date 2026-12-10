@@ -11,25 +11,19 @@ t:
 x:
   ret void
 }
-declare i64 @nurl_ret_owned_get()
-declare i8* @g()
 define i64 @_nurl_main() {
 entry:
   %a = alloca i8*
   store i8* null, i8** %a
-  %b = alloca i8*
-  store i8* null, i8** %b
-  %t = alloca i8*
-  store i8* null, i8** %t
-  %v = call i8* @g()
-  %g = call i64 @nurl_ret_owned_get()
-  %c = icmp ne i64 %g, 0
-  %s = select i1 %c, i8* %v, i8* null
-  store i8* %s, i8** %t
-  %l = load i8*, i8** %t
-  store i8* %l, i8** %a
-  store i8* %l, i8** %b
+  br label %head
+head:
+  %i = phi i64 [ 0, %entry ], [ %j, %head ]
+  %r = call i8* @nurl_str_int(i64 %i)
+  store i8* %r, i8** %a
   call void @__nurl_rawstr_release(i1 true, ptr %a)
-  call void @__nurl_rawstr_release(i1 true, ptr %b)
+  %j = add i64 %i, 1
+  %c = icmp slt i64 %j, 3
+  br i1 %c, label %head, label %done
+done:
   ret i64 0
 }

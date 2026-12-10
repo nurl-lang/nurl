@@ -1,1 +1,2 @@
 sum	nurl_str_int	1	ret_owned=str
+sum	snk	1	sink=0
