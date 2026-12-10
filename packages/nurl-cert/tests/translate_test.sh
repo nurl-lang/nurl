@@ -620,8 +620,9 @@ var_ok = lambda r: len(r) > 5 and nat(r[1]) and nat(r[2]) and int(r[2]) <= 3 and
 records = lambda fn: [(r, False, l) for r, l in fn if r and r[0] in (b"fn", b"v", b"endfn")]
 # (AGORA-1187) the names the program's own functions call: the word after
 # each `call` of a statement of a function, opened at the top, whose file
-# is not the standard library's; a library function of such a name keeps
-# its records
+# is not the standard library's (every line of it but its `v` lines, a
+# header-shaped `sum` or `ty` line too, split as the row is); a library
+# function of such a name keeps its records
 called, own, d = set(), False, 0
 for r in rows:
     w0 = r[0] if r else None
@@ -631,7 +632,7 @@ for r in rows:
     elif w0 == b"endfn":
         if d > 0: d -= 1
         own = False
-    elif own and w0 not in (b"v", b"ty", b"sum"):
+    elif own and w0 != b"v":
         after = False
         for w in r:
             if after: called.add(w); after = False
@@ -788,6 +789,21 @@ printf 'ty\t%%%%X{\t1\t0-----\t\tF\t1\tx\ti64\nty\t{ i1, %%%%X{ }\t1\t0-----\t\t
 nr=$(grep -c '^  \[' "$TMP/bn.words")
 if [ "$rc" = 0 ] && [ "$nr" = 8 ]; then ok "words: a ty line of a brace name the scan cannot read back is kept"
 else bad "words: a ty line of a brace name the scan cannot read back is kept (exit $rc, $nr rows; want 0, 8)"; head -2 "$TMP/bn.err"; fi
+
+# (AGORA-1187) A line the reader splits at tabs is a statement inside a
+# function too, and `C.Elab.callNames` reads its `call` words: a library
+# function a stub may stand for keeps its `sum\tcall\tmain` (`progOfS`
+# leaves out a library function that calls the program), and a
+# `sum\tcall\tL` of the program's own function makes `L` called, so its
+# records and `call` statements are printed (CodeRabbit on github#2741).
+printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\neval call L 0\nret c\nendfn\nfn\tL\ti64\t0\t1\tstdlib/x.nu\t0\t\nsum\tcall\tmain\nret c\nendfn\nversion\t3\n' > "$TMP/hc1.core"
+printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nsum\tcall\tL\nret c\nendfn\nfn\tL\ti64\t0\t1\tstdlib/x.nu\t0\t\neval call foo 0\nret c\nendfn\nversion\t3\n' > "$TMP/hc2.core"
+for k in hc1 hc2; do
+    "$CERT" words "$TMP/$k.core" > "$TMP/$k.words" 2> "$TMP/$k.err"; rc=$?
+    nr=$(grep -c '^  \[' "$TMP/$k.words")
+    if [ "$rc" = 0 ] && [ "$nr" = 8 ]; then ok "words: $k: a header-shaped call statement is read as Lean's reader reads it"
+    else bad "words: $k: a header-shaped call statement is read as Lean's reader reads it (exit $rc, $nr rows; want 0, 8)"; head -2 "$TMP/$k.err"; fi
+done
 
 echo "== 1d. a long body and deep blocks: the walk keeps its own stack (AGORA-1049)"
 # One function of 3000 statements, then an `if … else` chain 330 deep (its

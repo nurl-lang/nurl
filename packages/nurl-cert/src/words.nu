@@ -463,7 +463,9 @@ $ `util.nu`
 // it as it would on every line. With `calls`, a function a stub may stand
 // for, each statement with a `call` word too: `C.Elab.progOfS` reads its
 // callees, and leaves out one that calls a function of the program, as it
-// does on every line (AGORA-1187).
+// does on every line (AGORA-1187). A statement is any line but those
+// records, a header-shaped one (`sum\tcall\tf`) too, split as the reader
+// splits it.
 @ __wd_records ( Slice u ) t i a i b b calls ( Vec i ) kept → v {
     : i n ( slice_len [u] t )
     : ~ i p a
@@ -471,18 +473,23 @@ $ `util.nu`
         : i q ( __wd_eol t p n )
         ? ! ( __wd_blank t p q ) {
             : b h ( __wd_header t p q )
-            ? | | | ( __wd_first t p q h `fn` ) ( __wd_first t p q h `v` ) ( __wd_first t p q h `endfn` ) & & calls ! h ( __wd_has_call t p q ) { ( __wd_keep kept p q F ) } {}
+            ? | | | ( __wd_first t p q h `fn` ) ( __wd_first t p q h `v` ) ( __wd_first t p q h `endfn` ) & calls ( __wd_has_call t p q h ) { ( __wd_keep kept p q F ) } {}
         } {}
         = p + q 1
     }
 }
 
-// Is a word of the statement t[a, z) (split at spaces and tabs) `call`?
-@ __wd_has_call ( Slice u ) t i a i z → b {
+// Is a word of the statement t[a, z) `call`? Split as `__wd_word` splits
+// it: a header-shaped line at tabs, any other at spaces and tabs.
+@ __wd_has_call ( Slice u ) t i a i z b header → b {
     : ~ i k a
     ~ < k z {
         : ~ i e k
-        ~ & & < e z != ( slice_byte t e ) 32 != ( slice_byte t e ) 9 { = e + e 1 }
+        ? header {
+            ~ & < e z != ( slice_byte t e ) 9 { = e + e 1 }
+        } {
+            ~ & & < e z != ( slice_byte t e ) 32 != ( slice_byte t e ) 9 { = e + e 1 }
+        }
         ? & > e k ( __wd_is t k e `call` ) { ^ T } {}
         = k + e 1
     }
@@ -640,15 +647,21 @@ $ `util.nu`
     ^ added
 }
 
-// (AGORA-1187) The words after each `call` word of the statement t[a, z)
-// (split at spaces and tabs, as `__wd_line` splits it), each put in `m`.
-@ __wd_calls ( Slice u ) t i a i z ( HashMap String i ) m → v {
+// (AGORA-1187) The words after each `call` word of the statement t[a, z),
+// each put in `m`, as `C.Elab.callNames` reads them: split as `__wd_word`
+// splits it, a header-shaped line at tabs (an empty word is one), any
+// other at spaces and tabs.
+@ __wd_calls ( Slice u ) t i a i z b header ( HashMap String i ) m → v {
     : ~ b after F
     : ~ i k a
     ~ <= k z {
         : ~ i e k
-        ~ & & < e z != ( slice_byte t e ) 32 != ( slice_byte t e ) 9 { = e + e 1 }
-        ? > e k {
+        ? header {
+            ~ & < e z != ( slice_byte t e ) 9 { = e + e 1 }
+        } {
+            ~ & & < e z != ( slice_byte t e ) 32 != ( slice_byte t e ) 9 { = e + e 1 }
+        }
+        ? | header > e k {
             ? after {
                 : String w ( string_new )
                 ( string_push_window w t k - e k )
@@ -688,7 +701,10 @@ $ `util.nu`
                     ? > depth 0 { = depth - depth 1 } {}
                     = own F
                 } {
-                    ? & own ! header { ( __wd_calls t a z m ) } {}
+                    // every line of the function but its `v` lines is a
+                    // statement to Lean's reader (`readIn`), a header-shaped
+                    // `sum` or `ty` line too
+                    ? & own ! ( __wd_first t a z header `v` ) { ( __wd_calls t a z header m ) } {}
                 }
             }
         } {}
