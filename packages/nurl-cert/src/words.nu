@@ -308,6 +308,23 @@ $ `util.nu`
     // or `%` alone, from a line naming it, so its line is kept)
     : i na ( vec_at [i] ws 2 )
     : i nz ( vec_at [i] ws 3 )
+    // (a `{ … }` name the reference scan reads whole: the `}` closing its
+    // first `{` its last byte, as the scan takes a text from a `{` to the
+    // `}` that closes it; a name of any other shape, `{ i1, %X{ }`, it
+    // could not recover from a line naming it, so its line is kept)
+    ? & > nz na == ( slice_byte t na ) 123 {
+        : ~ i bd 0
+        : ~ i c2 na
+        ~ < c2 nz {
+            : i b2 ( slice_byte t c2 )
+            ? == b2 123 { = bd + bd 1 } {}
+            ? == b2 125 { = bd - bd 1 } {}
+            ? & == bd 0 < + c2 1 nz { ^ F } {}
+            ? < bd 0 { ^ F } {}
+            = c2 + c2 1
+        }
+        ? != bd 0 { ^ F } {}
+    } {}
     ? & > nz na == ( slice_byte t na ) 37 {
         ? == nz + na 1 { ^ F } {}
         : ~ i c1 + na 1

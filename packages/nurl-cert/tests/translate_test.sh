@@ -723,6 +723,13 @@ def quiet(r):
     if len(r) < 5 or r[0] != b"ty" or b"F" in r[1:5]: return False
     # a `%` name the reference scan reads whole only
     if r[1][:1] == b"%" and not re.fullmatch(rb"[A-Za-z0-9_.]+", r[1][1:]): return False
+    # a `{ … }` name the scan reads whole: its first `{` closed by its last byte
+    if r[1][:1] == b"{":
+        d = 0
+        for k, c in enumerate(r[1]):
+            d += (c == 123) - (c == 125)
+            if d < 0 or (d == 0 and k + 1 < len(r[1])): return False
+        if d != 0: return False
     if b"d" in r[3] or b"k" in r[3]: return False
     rest = r[5:]
     if len(rest) >= 2 and rest[0] == b"A":
@@ -770,6 +777,17 @@ if [ -s "$TMP/br.core" ]; then
     if [ "$rc" = 0 ] && [ "$nr" = 7 ]; then ok "words: unmatched closing braces before deep nesting keep the scan bounded and every ty line printed"
     else bad "words: unmatched closing braces before deep nesting (exit $rc, $nr rows; want 0, 7)"; head -2 "$TMP/br.err"; fi
 else echo "  SKIP  words: deep braces (no python3 to write the line)"; fi
+
+# ...and a `ty` line of a `{ … }` name whose first `{` does not close at
+# its end, `{ i1, %X{ }`, is kept: the scan takes a text from a `{` to the
+# `}` closing it, so it could not recover that name from the line naming
+# it, and leaving the line out would change what the kernel reads of the
+# variable's type (CodeRabbit on github#2741).
+printf 'ty\t%%%%X{\t1\t0-----\t\tF\t1\tx\ti64\nty\t{ i1, %%%%X{ }\t1\t0-----\t\tF\t0\tV\t2\tA\t1\t%%%%Vec__i64\tB\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\t{ i1, %%%%X{ }\nlet 0 agg T 1 c\nret c\nendfn\nversion\t3\n' > "$TMP/bn.core"
+"$CERT" words "$TMP/bn.core" > "$TMP/bn.words" 2> "$TMP/bn.err"; rc=$?
+nr=$(grep -c '^  \[' "$TMP/bn.words")
+if [ "$rc" = 0 ] && [ "$nr" = 8 ]; then ok "words: a ty line of a brace name the scan cannot read back is kept"
+else bad "words: a ty line of a brace name the scan cannot read back is kept (exit $rc, $nr rows; want 0, 8)"; head -2 "$TMP/bn.err"; fi
 
 echo "== 1d. a long body and deep blocks: the walk keeps its own stack (AGORA-1049)"
 # One function of 3000 statements, then an `if … else` chain 330 deep (its
