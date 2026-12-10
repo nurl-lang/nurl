@@ -1727,8 +1727,9 @@ $ `coreir.nu`
                                 } {
                                     // (…or a `Slice` handed back that
                                     // borrows an argument, AGORA-1193: of
-                                    // the ones its summary names)
-                                    ? & & ! ( __lends_whole m f ) ! ( __in . t lh k ) ( __slice_lent_hit m p l f F out ) {
+                                    // the ones its summary names, `retptr`
+                                    // too, besides any it lends whole)
+                                    ? & ! ( __in . t lh k ) ( __slice_lent_hit m p l f F out ) {
                                         ( vec_push [i] out j )
                                         = changed T
                                     } {}

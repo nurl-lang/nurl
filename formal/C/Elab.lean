@@ -2116,15 +2116,14 @@ def lentEdges (tops : List (List W)) (vs : List (Nat × Nat × Nat × W)) (lh : 
       match idOf j with
       | some jj =>
         let sm := sumOf tops f
-        if lendsWholeB sm then
-          let lk := (sm.val kLkind).getD []
-          some (jj, roots (((List.range args.length).zip args).filterMap fun (i, a) => if lk.getD i 48 != 48 then some a else none), false)
-        else
-          -- (AGORA-1193) a `Slice` handed back that borrows an argument:
-          -- the ones its summary names, as the signature reads them
-          let ix := sliceLent vs jj sm args.length
-          if ix.isEmpty then none
-          else some (jj, roots (((List.range args.length).zip args).filterMap fun (i, a) => if ix.contains i then some a else none), false)
+        let lk := (sm.val kLkind).getD []
+        -- the arguments lent whole (`lkind`), and (AGORA-1193) those a
+        -- `Slice` handed back borrows as the signature reads them
+        -- (`sliceLent`: `retptr` too): every lender, both ways at once
+        let wh := if lendsWholeB sm then (List.range args.length).filter (fun i => lk.getD i 48 != 48) else []
+        let ix := wh ++ sliceLent vs jj sm args.length
+        if ix.isEmpty then none
+        else some (jj, roots (((List.range args.length).zip args).filterMap fun (i, a) => if ix.contains i then some a else none), false)
       | none => none
     | kLet :: j :: kUse :: more =>
       match idOf j with

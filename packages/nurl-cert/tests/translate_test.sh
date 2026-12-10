@@ -97,6 +97,21 @@ rc=$(tl "$TMP/cf.core"); [ "$rc" = 0 ] && ok "a result lent from a cursor transl
 awk '/^fn\tmain\t/{m=1} m && /^eval call string_len 1 v/ && !x {print "drop 1"; x=1} {print}' "$TMP/cf.core" > "$TMP/cf1.core"
 grep -qx 'drop 1' "$TMP/cf1.core" || bad "the cursor-lend edit applied"
 expect_unsupported "a result lent from a cursor read after the owner's drop" "$TMP/cf1.core" "read after its drop"
+# (AGORA-1193) A `Slice` handed back borrows every argument its summary
+# names, both ways at once: `lkind` with `ret_alias` / `retlend` (argument
+# 0 here) and `retptr` (argument 1). A raw summary naming both, edited in:
+# a read of the Slice after a drop of either argument is of released
+# memory (CodeRabbit on github#2741). Unedited, it translates.
+printf '$ `stdlib/core/vec.nu`\n$ `stdlib/core/slice.nu`\n\n@ second ( Vec u ) a ( Vec u ) b → ( Slice u ) { ^ ( slice_from_vec [u] b ) }\n\n@ main → i {\n    : ( Vec u ) s ( vec_new [u] )\n    : ( Vec u ) t ( vec_new [u] )\n    : ( Slice u ) v ( second s t )\n    ^ ( slice_len [u] v )\n}\n' > "$TMP/sl.nu"
+"$NURLC" --emit-core "$TMP/sl.nu" > "$TMP/sl0.core" 2> /dev/null || bad "sl: nurlc --emit-core"
+sed 's/^sum\tsecond\t2\t.*/sum\tsecond\t2\tsafe=1\tvkeeps=:\tvholds=:\tinvoke_only=0\tret_alias=0\tretlend=1\tlkind=10\tretptr=1\tbody_done=1/' "$TMP/sl0.core" > "$TMP/sl.core"
+grep -q 'lkind=10.retptr=1' "$TMP/sl.core" || bad "the mixed-summary edit applied"
+rc=$(tl "$TMP/sl.core"); [ "$rc" = 0 ] && ok "a Slice lent by two summaries translates" || bad "a Slice lent by two summaries translates (exit $rc)"
+for k in 1 3; do
+    awk -v d="drop $k" '/^fn\tmain\t/{m=1} m && /^eval call slice_len__u8 1 v5$/ && !x {print d; x=1} {print}' "$TMP/sl.core" > "$TMP/sl$k.core"
+    grep -qx "drop $k" "$TMP/sl$k.core" || bad "the slice edit drop $k applied"
+    expect_unsupported "a Slice read after a drop of the argument its $([ $k = 1 ] && echo lkind || echo retptr) names" "$TMP/sl$k.core" "read after its drop"
+done
 
 # A statement the translation has no rule for.
 awk '/^fn\tmain\t/{m=1} m && /^scope$/ && !d {print; print "defer"; print "end"; d=1; next} {print}' \
