@@ -4566,18 +4566,18 @@ $ `tv_core.nu`
                                                     ? ! ( tv_step_abs abs cop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
                                                 }
                                             } {
-                                                // (AGORA-1206) a raw text stored from a register is a
-                                                // value of its own (a virtual slot), copied into the
-                                                // slot: the register names that value, not the slot,
+                                                // (AGORA-1206) a raw text stored from a register is the
+                                                // slot's, and the register names a copy of it (a virtual
+                                                // slot, as a load's): the value, not the slot,
                                                 // so a second store of it copies the one owner, and
                                                 // the slot given another value later leaves the
                                                 // register's value as it was (released, say)
                                                 ? & sv_reg ( ll_map_has raw_slots ( string_data ( vec_at [String] slot_names si ) ) ) {
-                                                    : i rv ( __tv_get_vslot vslot_map total_slots sv abs )
-                                                    : TvOp rnop @ TvOp { OP_NEW rv 0 }
+                                                    : TvOp rnop @ TvOp { OP_NEW si 0 }
                                                     ( vec_push [TvOp] ops rnop )
                                                     ? ! ( tv_step_abs abs rnop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
-                                                    : TvOp rcop @ TvOp { OP_COPY si rv }
+                                                    : i rv ( __tv_get_vslot vslot_map total_slots sv abs )
+                                                    : TvOp rcop @ TvOp { OP_COPY rv si }
                                                     ( vec_push [TvOp] ops rcop )
                                                     ? ! ( tv_step_abs abs rcop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
                                                     ( ll_map_set . meta reg_slot sv rv )
