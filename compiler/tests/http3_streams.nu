@@ -169,10 +169,20 @@ $ `stdlib/ext/env.nu`
     ( nurl_print `300 KB echoed through flow control: ` ) ( nurl_println ? eok `ok` `FAIL` )
     ? ! eok { ( nurl_print_int . ge status ) ( nurl_print ` ` ) ( nurl_print_int . ge len ) ( nurl_println `` ) } {}
     ? ! eok { = bad + bad 1 } {}
-    : i after ( ask_after_early_answer )
+    : ( Channel i ) ac ( chan_new [i] )
+    : ( Channel i ) ac2 ( Channel_share [i] ac )
+    : Thread tq ?? ( thread_spawn \ → v { : b _s ( chan_send [i] ac2 ( ask_after_early_answer ) ) } ) { T t → t F _ → { ( nurl_println `thread_spawn failed` ) ^ 1 } }
+    : i after ?? ( chan_recv [i] ac ) { T x → x F → -3 }
+    ( thread_join tq )
     ( nurl_print `an upload answered early, and its connection after: ` ) ( nurl_println ? == after 200 `ok` `FAIL` )
     ? != after 200 { ( nurl_print_int after ) ( nurl_println `` ) = bad + bad 1 } {}
-    : i many ( many_early_answers 150 )
+    // (on a thread of its own, as the clients above: the server's loop
+    // and handlers run on the runtime meanwhile)
+    : ( Channel i ) mc ( chan_new [i] )
+    : ( Channel i ) mc2 ( Channel_share [i] mc )
+    : Thread tm ?? ( thread_spawn \ → v { : b _s ( chan_send [i] mc2 ( many_early_answers 150 ) ) } ) { T t → t F _ → { ( nurl_println `thread_spawn failed` ) ^ 1 } }
+    : i many ?? ( chan_recv [i] mc ) { T x → x F → -3 }
+    ( thread_join tm )
     ( nurl_print `150 uploads answered early on one connection: ` ) ( nurl_println ? == many 150 `ok` `FAIL` )
     ? != many 150 { = bad + bad 1 } {}
     ( http3_server_stop srv )

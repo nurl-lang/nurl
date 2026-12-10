@@ -154,6 +154,10 @@ $ `stdlib/core/mem.nu`
     // tx_buf's bytes before this were sent: a packet moves it on instead
     // of copying the rest down; the buffer is compacted now and then
     i tx_head
+    // the stream's bytes counted as consumed for the connection's flow
+    // control: what the application read, and what it never will (a
+    // reset's final size, a stream it let go of)
+    i rx_credited
 }
 
 @ __qc_stream_is_bidi i id → b { ^ == & id 2 0 }
@@ -180,7 +184,7 @@ $ `stdlib/core/mem.nu`
     : QuicRxBuf rx ? has_rx ( quic_rxbuf_new rx_window ) @ QuicRxBuf { ( shared_null [QuicRxBufImpl] ) }
     ^ @ QuicStream { ( shared_new [QuicStreamImpl] @ QuicStreamImpl {
             id rx rx_window rx_window -1 -1 ? has_rx 0 1 0
-            ( vec_new [u] ) 0 0 0 tx_max -1 0 -1 ? has_tx 0 1 0 0 } ) }
+            ( vec_new [u] ) 0 0 0 tx_max -1 0 -1 ? has_tx 0 1 0 0 0 } ) }
 }
 
 // ── the connection ───────────────────────────────────────────────
@@ -703,7 +707,6 @@ $ `stdlib/core/mem.nu`
     : ( Vec u ) out ( quic_rxbuf_read . s rx max )
     : i n ( vec_len [u] out )
     ? > n 0 {
-        = . c data_consumed + . c data_consumed n
         // stream window: re-advertise when half is used up
         : i consumed ( quic_rxbuf_consumed . s rx )
         ? < - . s rx_max_data consumed / . s rx_window 2 {
@@ -711,11 +714,8 @@ $ `stdlib/core/mem.nu`
             ( quic_rxbuf_set_cap . s rx . s rx_max_data )
             ( quic_push_max_stream_data . c ctl2 id . s rx_max_data )
         } {}
-        // connection window likewise
-        ? < - . c max_data_local . c data_consumed / ( quic_tp_initial_max_data . c local_tp ) 2 {
-            = . c max_data_local + . c data_consumed ( quic_tp_initial_max_data . c local_tp )
-            ( quic_push_max_data . c ctl2 . c max_data_local )
-        } {}
+        // the connection window likewise
+        ( __qc_credit_to . c 0 s consumed )
     } {}
     ? & >= . s rx_fin_off 0 == ( quic_rxbuf_consumed . s rx ) . s rx_fin_off {
         = . s rx_done 1
@@ -848,11 +848,29 @@ $ `stdlib/core/mem.nu`
     ( quic_push_stop_sending . c ctl2 id err )
 }
 
+// Count stream `s`'s bytes up to `upto` as consumed for the connection's
+// flow control (each byte once), and re-advertise the connection window
+// when half of it is used up. Bytes no one will read count too — a
+// reset stream's up to its final size, and those of a stream its
+// application let go of — or they would hold the window shut for good
+// (RFC 9000 §4.5).
+@ __qc_credit_to inout QuicConnImpl c * QuicStreamImpl s i upto → v {
+    ? <= upto . s rx_credited { ^ } {}
+    = . c data_consumed + . c data_consumed - upto . s rx_credited
+    = . s rx_credited upto
+    ? < - . c max_data_local . c data_consumed / ( quic_tp_initial_max_data . c local_tp ) 2 {
+        = . c max_data_local + . c data_consumed ( quic_tp_initial_max_data . c local_tp )
+        ( quic_push_max_data . c ctl2 . c max_data_local )
+    } {}
+}
+
 @ quic_conn_stream_done QuicConn c__h i id → v {
     : ~ * QuicConnImpl c ( __QuicConn_ptr c__h )
     : *QuicStreamImpl s ( __qc_stream_get . c 0 id )
     ? == # i s 0 { ^ } {}
     = . s app_done 1
+    // what came and will not be read now is the connection's again
+    ? != 0 # i . . s rx ctl { ( __qc_credit_to . c 0 s ( quic_rxbuf_highest . s rx ) ) } {}
     ( __qc_stream_gc . c 0 )
 }
 
@@ -1174,6 +1192,8 @@ $ `stdlib/core/mem.nu`
         ? & >= . s rx_fin_off 0 > end . s rx_fin_off { ( __qc_fail c 0 ( quic_err_final_size ) ( quic_frame_type f ) ) ^ 1 } {}
     }
     ? ! ( quic_rxbuf_add . s rx off ( quic_frame_bytes f ) ) { ( __qc_fail c 0 ( quic_err_flow_control ) ( quic_frame_type f ) ) ^ 1 } {}
+    // (a stream its application let go of reads nothing more)
+    ? != . s app_done 0 { ( __qc_credit_to c s ( quic_rxbuf_highest . s rx ) ) } {}
     ? | > ( quic_rxbuf_avail . s rx ) 0 != ( quic_frame_d f ) 0 { ( __qc_mark_readable c s ) } {}
     ^ 0
 }
@@ -1221,6 +1241,8 @@ $ `stdlib/core/mem.nu`
         = . c data_recv + . c data_recv grow
         = . s rx_fin_off final
         ? < . s rx_reset_err 0 { = . s rx_reset_err ( quic_frame_b f ) } {}
+        // a reset stream's bytes, up to its final size, are never read
+        ( __qc_credit_to c s final )
         ? != . s app_done 0 { = . c gc_due 1 } {}
         ( __qc_mark_readable c s )
         ^ 0
