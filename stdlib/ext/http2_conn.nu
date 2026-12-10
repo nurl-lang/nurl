@@ -64,6 +64,7 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/net.nu`
+$ `stdlib/std/waker.nu`
 $ `stdlib/std/panic.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/ext/http.nu`
@@ -92,6 +93,7 @@ $ `stdlib/core/mem.nu`
     H2ConnGoaway  // peer initiated graceful shutdown
     H2ConnEnhanceCalm  // peer flooded cheap frames / reset streams (DoS)
     H2ConnOther
+    H2ConnWouldBlock  // a bounded writer has no room: nothing was queued, try again after a flush
 }
 
 @ h2_conn_err_name H2ConnErr e → s {
@@ -111,6 +113,7 @@ $ `stdlib/core/mem.nu`
         H2ConnGoaway → `H2ConnGoaway`
         H2ConnEnhanceCalm → `H2ConnEnhanceCalm`
         H2ConnOther → `H2ConnOther`
+        H2ConnWouldBlock → `H2ConnWouldBlock`
     }
 }
 
@@ -180,6 +183,7 @@ $ `stdlib/core/mem.nu`
     b receiving_trailers
     b response_headers_sent
     b refused  // still decode its HPACK block to keep the connection table in sync
+    i credit_due  // app_credit: bytes the application consumed, not yet granted back
 }
 
 // `send_init` is the credit WE may send on this stream — it equals the
@@ -201,7 +205,7 @@ $ `stdlib/core/mem.nu`
         F
         send_init
         recv_init
-        0 F F F
+        0 F F F 0
     }
 }
 
@@ -262,6 +266,11 @@ $ `stdlib/core/mem.nu`
     b peer_settings_seen
     b peer_goaway
     H2FrameWriter writer
+    // T: a stream's receive window is given back only as the application
+    // says it consumed the bytes (h2_stream_release), so a stream whose
+    // reader is slow holds at most one window of the peer's data; F (the
+    // default): given back as it arrives (h2_conn_set_app_credit).
+    b app_credit
 }
 
 // Send what the connection still has queued — best effort, never waits:
@@ -387,6 +396,7 @@ $ `stdlib/core/mem.nu`
         ( response_text 500 `internal server error\n` )
         F F
         ( h2_frame_writer tcp 1048576 )
+        F
     }
     ^ @ !H2Connection H2ConnErr { T c }
 }
@@ -1221,6 +1231,8 @@ $ `stdlib/core/mem.nu`
         ?? wr { T _ → {} F e → { ^ @ !v H2ConnErr { F ( __h2_frame_err_to_conn e ) } } }
         = . c conn_recv_window ( h2_default_initial_window_size )
     } {}
+    // (with app_credit, a stream's window comes back by h2_stream_release)
+    ? . c app_credit { ^ @ !v H2ConnErr { T 0 } } {}
     : ~ i k 0
     ~ < k ( vec_len [H2Stream] . c streams ) {
         : H2Stream s ( __h2_get_stream . c streams k )
@@ -1415,6 +1427,11 @@ $ `stdlib/core/mem.nu`
                     = . s body_received + . s body_received n
                     = . s recv_window - . s recv_window plen
                     = . c conn_recv_window - . c conn_recv_window plen
+                    // (padding is window the application never sees:
+                    // it is due back at once — sent from here when enough
+                    // is due, so a peer that pads its frames is not
+                    // starved waiting on a read that has nothing to take)
+                    ? . c app_credit { = . s credit_due + . s credit_due - plen n } {}
                     : b end != 0 & . frame flags ( h2_flag_end_stream )
                     ? end {
                         ? ( __h2_content_length_mismatch s ) {
@@ -1422,7 +1439,25 @@ $ `stdlib/core/mem.nu`
                         } {}
                         : H2Stream ended ( __h2_remote_end s )
                         ( __h2_set_stream c idx ended )
-                    } { ( __h2_set_stream c idx s ) }
+                    } {
+                        ( __h2_set_stream c idx s )
+                        // padding owed back past the threshold goes now: a
+                        // peer that pads its frames is not left waiting on a
+                        // read that has nothing to take
+                        ? & . c app_credit > - plen n 0 {
+                            : H2Stream cur ( __h2_get_stream . c streams idx )
+                            : i due . cur credit_due
+                            ? >= due / . c our_initial_window_size 4 {
+                                : !v H2FrameErr wu ( __h2_send_window_update c sid due )
+                                ?? wu { T _ → {} F e → { ^ @ !H2Event H2ConnErr { F ( __h2_frame_err_to_conn e ) } } }
+                                // Queuing the frame wrote the connection: the slot as it is now.
+                                : H2Stream upd ( __h2_get_stream . c streams idx )
+                                = . upd recv_window + . upd recv_window due
+                                = . upd credit_due 0
+                                ( __h2_set_stream c idx upd )
+                            } {}
+                        } {}
+                    }
                     ^ @ !H2Event H2ConnErr { T @ H2Event {
                             ( h2_event_data ) sid ( vec_new [Header] ) data end 0 } }
                 }
@@ -1466,14 +1501,14 @@ $ `stdlib/core/mem.nu`
     ^ @ !v H2FrameErr { T 0 }
 }
 
-@ __h2_read_frame_until H2Connection c i deadline_ns → !H2Frame H2FrameErr {
+@ __h2_read_frame_until H2Connection c i deadline_ns ? Waker wk → !H2Frame H2FrameErr {
     ? & > deadline_ns 0 >= ( monotonic_ns ) deadline_ns { ^ @ !H2Frame H2FrameErr { F H2FrameReadTimeout } } {}
-    : !v H2FrameErr hr ( __h2_duplex_ensure c 9 deadline_ns )
+    : !v H2FrameErr hr ( __h2_duplex_ensure c 9 deadline_ns wk )
     ?? hr { T _ → {} F e → { ^ @ !H2Frame H2FrameErr { F e } } }
     : *u p ( vec_data [u] . c rx )
     : i length + + << & # i . p 0 255 16 << & # i . p 1 255 8 & # i . p 2 255
     ? > length . c our_max_frame_size { ^ @ !H2Frame H2FrameErr { F H2FrameOversized } } {}
-    : !v H2FrameErr pr ( __h2_duplex_ensure c + 9 length deadline_ns )
+    : !v H2FrameErr pr ( __h2_duplex_ensure c + 9 length deadline_ns wk )
     ?? pr { T _ → {} F e → { ^ @ !H2Frame H2FrameErr { F e } } }
     ^ ( h2_read_frame_buf . c tcp . c rx . c our_max_frame_size )
 }
@@ -1485,7 +1520,7 @@ $ `stdlib/core/mem.nu`
 // output. Yield a control event when a flush frees room an application was
 // refused, so it can refill its bounded writer without waiting for an
 // unrelated peer frame.
-@ __h2_duplex_ensure H2Connection c i count i deadline_ns → !v H2FrameErr {
+@ __h2_duplex_ensure H2Connection c i count i deadline_ns ? Waker wk → !v H2FrameErr {
     ~ < ( vec_len [u] . c rx ) count {
         ? & > deadline_ns 0 >= ( monotonic_ns ) deadline_ns {
             ^ @ !v H2FrameErr { F H2FrameReadTimeout }
@@ -1518,9 +1553,16 @@ $ `stdlib/core/mem.nu`
                 ? <= remaining 0 { ^ @ !v H2FrameErr { F H2FrameReadTimeout } } {}
                 = wait_ms + / remaining 1000000 ? > % remaining 1000000 0 1 0
             } {}
-            : i ready ( tcp_wait_io . c tcp T > ( h2_frame_writer_pending . c writer ) 0 wait_ms )
+            : b want_write > ( h2_frame_writer_pending . c writer ) 0
+            : i ready ?? wk {
+                T w → ( tcp_wait_io_wake . c tcp T want_write w wait_ms )
+                F → ( tcp_wait_io . c tcp T want_write wait_ms )
+            }
             ? == ready 0 { ^ @ !v H2FrameErr { F H2FrameReadTimeout } } {}
             ? < ready 0 { ^ @ !v H2FrameErr { F H2FrameReadIo } } {}
+            // woken: the caller has work for the connection (a control
+            // event); what was read stays buffered
+            ? == ready 2 { ^ @ !v H2FrameErr { F H2FrameWouldBlock } } {}
         } {}
     }
     ^ @ !v H2FrameErr { T 0 }
@@ -1542,24 +1584,36 @@ $ `stdlib/core/mem.nu`
 // A deadline timeout is recoverable and does not emit GOAWAY: an RPC deadline
 // must be able to expire one stream while other streams remain alive.
 @ h2_conn_next_until inout H2Connection c i deadline_ns → !H2Event H2ConnErr {
+    ^ ( __h2_conn_next_wk c deadline_ns @ ?Waker { F } )
+}
+
+// h2_conn_next_until for a loop that serves streams on other fibers: it
+// waits on its socket and on their work at once — a waker_wake of `w`
+// (stdlib/std/waker.nu) ends the wait, answered as a control event, and
+// what was read stays buffered.
+@ h2_conn_next_wake inout H2Connection c i deadline_ns Waker w → !H2Event H2ConnErr {
+    ^ ( __h2_conn_next_wk c deadline_ns @ ?Waker { T ( Waker_share w ) } )
+}
+
+@ __h2_conn_next_wk inout H2Connection c i deadline_ns ? Waker wk → !H2Event H2ConnErr {
     : ~ i deadline deadline_ns
     ? <= deadline 0 {
         : i timeout_ms ( nurl_tcp_timeout_ms ( tcp_conn_raw . c tcp ) )
         ? > timeout_ms 0 { = deadline + ( monotonic_ns ) * timeout_ms 1000000 } {}
     } {}
     : i previous ( __h2_write_begin . c tcp deadline )
-    : !H2Event H2ConnErr result ( __h2_conn_next_until c deadline )
+    : !H2Event H2ConnErr result ( __h2_conn_next_until c deadline wk )
     ( tcp_set_write_deadline . c tcp previous )
     ^ result
 }
 
-@ __h2_conn_next_until inout H2Connection c i deadline_ns → !H2Event H2ConnErr {
+@ __h2_conn_next_until inout H2Connection c i deadline_ns ? Waker wk → !H2Event H2ConnErr {
     ? & > deadline_ns 0 >= ( monotonic_ns ) deadline_ns {
         ^ @ !H2Event H2ConnErr { F H2ConnReadTimeout }
     } {}
     : !v H2ConnErr credit ( __h2_receive_credit c )
     ?? credit { T _ → {} F e → { ^ @ !H2Event H2ConnErr { F e } } }
-    : !H2Frame H2FrameErr rr ( __h2_read_frame_until c deadline_ns )
+    : !H2Frame H2FrameErr rr ( __h2_read_frame_until c deadline_ns wk )
     ?? rr {
         F e → {
             ?? e {
@@ -1603,6 +1657,48 @@ $ `stdlib/core/mem.nu`
 // These APIs never read from the socket. A short data write means the caller
 // retains the unsent bytes and drives h2_conn_next until credit is available.
 
+// Give stream receive windows back as the application consumes, not as
+// DATA arrives (see the `app_credit` field). Set before the first stream.
+@ h2_conn_set_app_credit inout H2Connection c b on → v { = . c app_credit on }
+
+// `n` bytes of stream `sid`'s DATA were consumed (app_credit): they go
+// back to the peer as window, a WINDOW_UPDATE once a quarter of the
+// initial window is due, so a reader that takes small pieces does not
+// cost a frame each. A stream that is gone, or whose peer already ended
+// it, needs no window: nothing is sent.
+@ h2_stream_release inout H2Connection c i sid i n → !v H2ConnErr {
+    ? <= n 0 { ^ @ !v H2ConnErr { T 0 } } {}
+    : i idx ( __h2_find_stream_index c sid )
+    ? < idx 0 { ^ @ !v H2ConnErr { T 0 } } {}
+    : H2Stream s ( __h2_get_stream . c streams idx )
+    ? | . s end_stream_received == . s state ( h2_state_closed ) { ^ @ !v H2ConnErr { T 0 } } {}
+    : i due + . s credit_due n
+    ? < due / . c our_initial_window_size 4 {
+        : H2Stream acc ( __h2_get_stream . c streams idx )
+        = . acc credit_due due
+        ( __h2_set_stream c idx acc )
+        ^ @ !v H2ConnErr { T 0 }
+    } {}
+    : !v H2FrameErr wr ( __h2_send_window_update c sid due )
+    ?? wr { T _ → {} F e → { ^ @ !v H2ConnErr { F ( __h2_frame_err_to_conn e ) } } }
+    // Queuing the frame wrote the connection: the slot as it is now.
+    : H2Stream upd ( __h2_get_stream . c streams idx )
+    = . upd recv_window + . upd recv_window due
+    = . upd credit_due 0
+    ( __h2_set_stream c idx upd )
+    ^ @ !v H2ConnErr { T 0 }
+}
+
+// A graceful GOAWAY (NO_ERROR) naming the last stream the peer opened:
+// those still run, no new one starts (RFC 9113 §6.8). Sent once; flushed
+// now. T when this call sent it.
+@ h2_conn_goaway inout H2Connection c → b {
+    ? . c goaway_sent { ^ F } {}
+    : !v H2FrameErr wr ( __h2_send_goaway c . c last_peer_stream_id ( h2_err_no_error ) `` )
+    // (sent only once it is queued: a later call tries again)
+    ?? wr { T _ → { = . c goaway_sent T ^ T } F _ → { ^ F } }
+}
+
 @ h2_stream_reset inout H2Connection c i sid i code → !v H2ConnErr {
     : i idx ( __h2_find_stream_index c sid )
     ? < idx 0 { ^ @ !v H2ConnErr { F H2ConnProtocol } } {}
@@ -1628,6 +1724,16 @@ $ `stdlib/core/mem.nu`
     }
     ? & > . c peer_max_header_list_size 0 > list_size . c peer_max_header_list_size {
         ^ @ !v H2ConnErr { F H2ConnFrameSize }
+    } {}
+    // A bounded writer must have room for the whole block before HPACK
+    // encodes it (the encoder's table moves on with every block, so a
+    // block cannot be encoded and then dropped). The list size bounds the
+    // encoding; a frame header for each piece on top. A block that would
+    // not fit in an empty writer goes as before.
+    : i need + list_size * 9 + / list_size . c peer_max_frame_size 1
+    ? & ! ( h2_frame_writer_room . c writer need ) ( h2_frame_writer_fits . c writer need ) {
+        ( h2_frame_writer_starve . c writer )
+        ^ @ !v H2ConnErr { F H2ConnWouldBlock }
     } {}
     : HpackEncoded encoded ( hpack_encode_headers_dyn headers . c enc_dyn . c enc_size_update )
     = . c enc_size_update -1
@@ -1691,6 +1797,36 @@ $ `stdlib/core/mem.nu`
         ( __h2_set_stream c idx ended )
     } { ( __h2_set_stream c idx sent ) }
     ^ @ !v H2ConnErr { T 0 }
+}
+
+// An informational head (RFC 9113 §8.1: 1xx, not 101) before the final
+// one: no END_STREAM, and the final head may still follow.
+@ h2_stream_informational inout H2Connection c i sid ( Vec Header ) headers → !v H2ConnErr {
+    : i idx ( __h2_find_stream_index c sid )
+    ? < idx 0 { ^ @ !v H2ConnErr { F H2ConnProtocol } } {}
+    : H2Stream s ( __h2_get_stream . c streams idx )
+    ? | . s response_headers_sent | == . s state ( h2_state_closed ) == . s state ( h2_state_half_closed_local ) {
+        ^ @ !v H2ConnErr { F H2ConnProtocol }
+    } {}
+    ? == ( vec_len [Header] headers ) 0 { ^ @ !v H2ConnErr { F H2ConnProtocol } } {}
+    : Header h0 ( vec_at [Header] headers 0 )
+    ? == 0 ( nurl_str_eq ( string_data . h0 name ) `:status` ) { ^ @ !v H2ConnErr { F H2ConnProtocol } } {}
+    : i status ( __h2_parse_dec ( string_data . h0 value ) )
+    ? | | < status 100 > status 199 == status 101 { ^ @ !v H2ConnErr { F H2ConnProtocol } } {}
+    ^ ( __h2_write_header_block c sid headers F )
+}
+
+// END_STREAM with no data, when the connection's writer has room for it:
+// T queued, F not now (the writer is full: call again once a control
+// event says it drained). An empty h2_stream_data cannot tell those apart.
+@ h2_stream_end inout H2Connection c i sid → !b H2ConnErr {
+    ? ! ( h2_frame_writer_room . c writer 9 ) {
+        ( h2_frame_writer_starve . c writer )
+        ^ @ !b H2ConnErr { T F }
+    } {}
+    : ( Vec u ) none ( vec_new [u] )
+    : !i H2ConnErr r ( h2_stream_data c sid none T )
+    ?? r { T _ → { ^ @ !b H2ConnErr { T T } } F e → { ^ @ !b H2ConnErr { F e } } }
 }
 
 @ h2_stream_trailers inout H2Connection c i sid ( Vec Header ) headers → !v H2ConnErr {
@@ -1832,15 +1968,22 @@ $ `stdlib/core/mem.nu`
             ? ! complete {
                 : HttpResponse r . item response
                 : i length ( vec_len [u] . r body )
+                // (a head the writer has no room for yet waits for a
+                // flush, as a body does)
+                : ~ b blocked F
                 ? ! . item headers_sent {
                     : ( Vec Header ) headers ( __h2_response_headers r )
                     : !v H2ConnErr hr ( h2_stream_headers c sid headers == length 0 )
-                    ?? hr { T _ → {} F e → { ^ @ !v H2ConnErr { F e } } }
-                    = . item headers_sent T
-                    = progress T
-                    = complete == length 0
+                    ?? hr {
+                        T _ → {
+                            = . item headers_sent T
+                            = progress T
+                            = complete == length 0
+                        }
+                        F e → { ?? e { H2ConnWouldBlock → { = blocked T } _ → { ^ @ !v H2ConnErr { F e } } } }
+                    }
                 } {}
-                ? ! complete {
+                ? & ! complete ! blocked {
                     : *u bp ( vec_data [u] . r body )
                     : ( Vec u ) view ( vec_borrow_raw [u] # *u + # i bp . item offset - length . item offset )
                     : !i H2ConnErr wr ( h2_stream_data c sid view T )

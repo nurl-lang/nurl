@@ -4763,6 +4763,9 @@ unsafe @ note_unsafe_item s pos s what → v {
 //           is asking.
 : ~ i g_ost 0
 // Did the arm mem_arm_hown last answered for take a payload out of an enum?
+// 1 once a parked raw text's release was emitted: the module defines
+// `__nurl_rawstr_release` (AGORA-1206).
+: ~ i g_need_rawstr_drop 0
 : ~ i g_arm_fresh 0
 // The call whose answer mem_arm_hown last handed back as the arm's bit
 // (`callee`, a non-generic call's own `@.__nurl_retown.N`), `!` for a
@@ -34390,15 +34393,26 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
 // Emitted wherever the function-exit owned-string drops run.
 @ mem_drain_deferred i cg → v {
     = g_drain_n + g_drain_n 1
-    : ~ s rest ( nurl_sym_get g_fn_escapes `__deferred_drops__` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s ptr ( str_first_word rest )
-        = rest ( str_skip_word rest )
-        : s v ( nurl_cg_reg cg )
-        ( nurl_print `  ` ) ( nurl_print v )
-        ( nurl_print ` = load i8*, i8** ` ) ( nurl_print ptr ) ( nurl_print `\n` )
-        ( nurl_print `  call void @nurl_free(i8* ` ) ( nurl_print v ) ( nurl_print `)` ) ( emit_dbg_eol )
+    // (AGORA-1206: last parked first - the list, append-only for the
+    // back-edge cursor, walked back in place)
+    : s all ( nurl_sym_get g_fn_escapes `__deferred_drops__` )
+    : ( Slice u ) allv ( slice_of_str all )
+    : ~ i e ( nurl_str_len all )
+    ~ > e 0 {
+        : i b ( __word_start_back allv e )
+        : s ptr ( __span_dup all b e )
+        = e ? > b 0 - b 1 0
+        ? != 0 ( nurl_str_len ptr ) { ( emit_rawstr_release ptr ) ( emit_dbg_eol ) } {}
     }
+}
+
+// (AGORA-1206) Release the raw text parked slot `ptr` holds, and empty it:
+// `__nurl_rawstr_release`, inlined, the one protocol nurl-cert reads for every
+// owner's release (its graph's slot and drop), where a `load` and
+// `nurl_free` of the slot were one it did not see.
+@ emit_rawstr_release s ptr → v {
+    = g_need_rawstr_drop 1
+    ( nurl_print `  call void @__nurl_rawstr_release(i1 true, ptr ` ) ( nurl_print ptr ) ( nurl_print `)` )
 }
 
 // …and, at a loop body's back-edge (its fall-through, a `continue`), the
@@ -34415,16 +34429,15 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
     : s all ( nurl_sym_get g_fn_escapes `__deferred_drops__` )
     : i n ( nurl_str_len all )
     ? <= n from { ^ v } {}
-    : ~ s rest ( nurl_str_slice all from - n from )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s ptr ( str_first_word rest )
-        = rest ( str_skip_word rest )
-        ? & != 0 ( nurl_str_len ptr ) > ( nurl_str_to_int ( nurl_sym_get g_fn_escapes ( nurl_str_cat `__ddn` ptr ) ) ) exits {
-            : s v ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print v )
-            ( nurl_print ` = load i8*, i8** ` ) ( nurl_print ptr ) ( nurl_print `\n` )
-            ( nurl_print `  call void @nurl_free(i8* ` ) ( nurl_print v ) ( nurl_print `)\n` )
-            ( nurl_print `  store i8* null, i8** ` ) ( nurl_print ptr ) ( emit_dbg_eol )
+    // (last parked first: the part past `from` walked back in place)
+    : ( Slice u ) allv ( slice_of_str all )
+    : ~ i e n
+    ~ > e from {
+        : i b ( __word_start_back allv e )
+        : s ptr ( __span_dup all b e )
+        = e ? > b 0 - b 1 0
+        ? & & >= b from != 0 ( nurl_str_len ptr ) > ( nurl_str_to_int ( nurl_sym_get g_fn_escapes ( nurl_str_cat `__ddn` ptr ) ) ) exits {
+            ( emit_rawstr_release ptr ) ( emit_dbg_eol )
         } {}
     }
 }
@@ -35009,9 +35022,7 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
         ( nurl_print `  ` ) ( nurl_print ks ) ( nurl_print ` = alloca i8*\n` )
         : s kv ( nurl_cg_reg cg )
         ( emit_sink_owner_select keep `i8*` owner `null` kv )
-        : s old ( nurl_cg_reg cg )
-        ( nurl_print `  ` ) ( nurl_print old ) ( nurl_print ` = load i8*, i8** ` ) ( nurl_print ks ) ( nurl_print `\n` )
-        ( nurl_print `  call void @nurl_free(i8* ` ) ( nurl_print old ) ( nurl_print `)\n` )
+        ( emit_rawstr_release ks ) ( nurl_print `\n` )
         ( nurl_print `  store i8* ` ) ( nurl_print kv ) ( nurl_print `, i8** ` ) ( nurl_print ks ) ( nurl_print `\n` )
         ( mem_defer_slot_add ks )
         : s fv ( nurl_cg_reg cg )
@@ -37307,11 +37318,8 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
     : s cond ( nurl_cg_reg cg )
     : s value ( nurl_cg_reg cg )
     : s owner ( nurl_cg_reg cg )
-    : s old ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print drop_slot ) ( nurl_print ` = alloca i8*\n` )
-    ( nurl_print `  ` ) ( nurl_print old ) ( nurl_print ` = load i8*, i8** ` )
-    ( nurl_print drop_slot ) ( nurl_print `\n` )
-    ( nurl_print `  call void @nurl_free(i8* ` ) ( nurl_print old ) ( nurl_print `)\n` )
+    ( emit_rawstr_release drop_slot ) ( nurl_print `\n` )
     ( emit_sink_flag_load ( nurl_str_cat `@.__nurl_guard.` ( nurl_str_int id ) ) cond )
     ( nurl_print `  ` ) ( nurl_print value ) ( nurl_print ` = load i8*, i8** ` )
     ( nurl_print slot ) ( nurl_print `\n` )
@@ -46557,7 +46565,20 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                             { ( die lex ( nurl_str_cat3
                                 ( nurl_str_cat4 `argument ` ( nurl_str_int + arg_idx 1 ) ` to '` fname )
                                 ( nurl_str_cat4 `' is the integer literal ` av ` where the parameter is a pointer ('` ( llvm_to_nurl ( nurl_llty __want ) ) )
-                                `') — a literal is not an address, and the callee would dereference it. Pass a string or buffer of that type; '0' is accepted as the null pointer, and a handle held in a binding is converted as before.` ) ) }
+                                `') — a literal is not an address, and the callee would dereference it. Pass a string or buffer of that type; '0' is accepted as the null pointer; no other literal is passed as a pointer directly. Only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may turn a number into a pointer.` ) ) }
+                            {}
+                            // …nor is a number held in a register, in safe
+                            // code: `: i n 5 ( nurl_println n )` handed the
+                            // callee 5 as an address and segfaulted, as did
+                            // a slice's length read as `. s 1` (AGORA-1201).
+                            // Only an `unsafe` function (or the trusted
+                            // library) turns a number into a pointer, and
+                            // there it vouches for what it points at.
+                            ? & & ( bck_sound ) ! ( bck_unsafe_ctx ) ! ( seq av `0` ) {
+                                ( die lex ( nurl_str_cat3
+                                ( nurl_str_cat4 `argument ` ( nurl_str_int + arg_idx 1 ) ` to '` fname )
+                                ( nurl_str_cat4 `' is a number (type '` ( llvm_to_nurl ( nurl_llty at ) ) `') where the parameter is a pointer ('` ( llvm_to_nurl ( nurl_llty __want ) ) )
+                                `') — a number is not an address, and the callee would read or write memory at it. Pass a value of the parameter's type (a string, a buffer). Turning a number into a pointer is raw memory: only an 'unsafe' function, or a standard-library function that uses raw memory, vouches for what it points at and may do it.` ) ) }
                             {}
                             : s __nv ( nurl_cg_reg cg )
                             ( nurl_print `  ` ) ( nurl_print __nv )
@@ -55723,18 +55744,40 @@ unsafe @ __slice_len_comma s t → b {
 
 @ mem_drop_owned_strings i syms i cg s skip_ptr → v {
     : s snap ( nurl_sym_get g_fn_escapes `__dsnap_str__` )
-    : ~ s rest ( nurl_sym_get syms `__owned_strings__` )
+    : s all ( nurl_sym_get syms `__owned_strings__` )
+    // (the marks first, in binding order, as before any release)
+    : ~ s rest all
     ~ != 0 ( nurl_str_len rest ) {
         : s ptr ( str_first_word rest )
         = rest ( str_skip_word rest )
-        ? & ! ( seq ptr skip_ptr ) ! ( str_contains_word snap ptr )
-        { : s v ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print v )
-            ( nurl_print ` = load i8*, i8** ` ) ( nurl_print ( mem_guard_drop_slot syms ptr ) ) ( nurl_print `\n` )
-            ( nurl_print `  call void @nurl_free(i8* ` ) ( nurl_print v ) ( nurl_print `)` ) ( emit_dbg_eol )
-        }
-        { ? ( seq ptr skip_ptr ) {} { ( mem_dkeep_mark ptr ) } }
+        ? & ! ( seq ptr skip_ptr ) ( str_contains_word snap ptr ) { ( mem_dkeep_mark ptr ) } {}
     }
+    // (then the releases, last bound first: the list walked back in place)
+    : i n ( nurl_str_len all )
+    : ( Slice u ) allv ( slice_of_str all )
+    : ~ i e n
+    ~ > e 0 {
+        : i b ( __word_start_back allv e )
+        : s ptr ( __span_dup all b e )
+        = e ? > b 0 - b 1 0
+        ? & ! ( seq ptr skip_ptr ) ! ( str_contains_word snap ptr ) { ( mem_rawstr_release_one syms ptr ) } {}
+    }
+}
+
+// (AGORA-1206) Release the raw texts of `ptrs` (bindings, in the order they
+// were bound) last first: a scope's owners end in reverse, as its other
+// owners' drops do and as A2's scope end releases them, so nurl-cert's
+// embedding finds each release where the model has it. The order of the
+// frees changes nothing the program computes.
+@ mem_rawstr_release_one i syms s ptr → v {
+    ( emit_rawstr_release ( mem_guard_drop_slot syms ptr ) ) ( emit_dbg_eol )
+}
+
+// Where the word that ends at `e` in `ws` starts (words one space apart).
+@ __word_start_back ( Slice u ) wv i e → i {
+    : ~ i b e
+    ~ & > b 0 != 32 ( slice_byte wv - b 1 ) { = b - b 1 }
+    ^ b
 }
 
 // ── Phase 2C / 2D: owned struct-field tracking (gated on g_auto_drop_strings)
@@ -56386,6 +56429,14 @@ unsafe @ mem_path_to_indices s path → s {
     : i nc ( nurl_str_len cur )
     // (`pre` is a prefix of `cur`: only this function adds to the list.)
     : s tail ? > nc np ( nurl_str_slice cur ? == 0 np 0 + np 1 - nc ? == 0 np 0 + np 1 ) ``
+    // (AGORA-1206: the raw texts' list stays in binding order, a later
+    // chunk after the earlier ones, so the cleanup's backward walk releases
+    // the last bound first; the other lists keep their order, which their
+    // forward cleanup walks rely on)
+    ? != 0 ( nurl_str_eq dst_key `__dsnap_str__` ) {
+        ( nurl_sym_set g_fn_escapes dst_key ? == 0 nc ( nurl_str_cat chunk `` ) ( nurl_str_cat3 cur ` ` chunk ) )
+        ^ v
+    } {}
     : s head ? == 0 np ( nurl_str_cat chunk `` ) ( nurl_str_cat3 pre ` ` chunk )
     ( nurl_sym_set g_fn_escapes dst_key ? == 0 ( nurl_str_len tail ) ( nurl_str_cat head `` ) ( nurl_str_cat3 head ` ` tail ) )
 }
@@ -56535,24 +56586,25 @@ unsafe @ mem_path_to_indices s path → s {
 // the top-level ownership list.
 @ mem_cleanup_snap_drops i syms i cg → v {
     : s skips ( nurl_sym_get g_fn_escapes `__dret_skips__` )
-    : ~ s rest ( nurl_sym_get g_fn_escapes `__dsnap_str__` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s ptr ( str_first_word rest )
-        = rest ( str_skip_word rest )
-        ? ( str_contains_word skips ptr )
+    // (AGORA-1206: the raw texts last bound first, as every scope end
+    // releases them - the snapshot list walked back in place)
+    : s sall ( nurl_sym_get g_fn_escapes `__dsnap_str__` )
+    : ( Slice u ) sallv ( slice_of_str sall )
+    : ~ i se ( nurl_str_len sall )
+    ~ > se 0 {
+        : i sb ( __word_start_back sallv se )
+        : s ptr ( __span_dup sall sb se )
+        = se ? > sb 0 - sb 1 0
+        ? | == 0 ( nurl_str_len ptr ) ( str_contains_word skips ptr )
         {}
         { : s gk ( __dret_guard_open cg ptr )
             : s kk ( __dkeep_guard_open cg ptr )
-            : s v ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print v )
-            ( nurl_print ` = load i8*, i8** ` ) ( nurl_print ( mem_guard_drop_slot syms ptr ) ) ( nurl_print `\n` )
-            ( nurl_print `  call void @nurl_free(i8* ` ) ( nurl_print v ) ( nurl_print `)` ) ( emit_dbg_eol )
-            ( nurl_print `  store i8* null, i8** ` ) ( nurl_print ( mem_guard_drop_slot syms ptr ) ) ( emit_dbg_eol )
+            ( emit_rawstr_release ( mem_guard_drop_slot syms ptr ) ) ( emit_dbg_eol )
             ( __dret_guard_close kk )
             ( __dret_guard_close gk )
         }
     }
-    = rest ( nurl_sym_get g_fn_escapes `__dsnap_sfield__` )
+    : ~ s rest ( nurl_sym_get g_fn_escapes `__dsnap_sfield__` )
     ~ != 0 ( nurl_str_len rest ) {
         : s ptr ( str_first_word rest ) = rest ( str_skip_word rest )
         : s sname ( str_first_word rest ) = rest ( str_skip_word rest )
@@ -56631,23 +56683,23 @@ unsafe @ mem_path_to_indices s path → s {
     : s rest ( nurl_sym_get syms `__owned_strings__` )
     : i rest_n ( nurl_str_len rest )
     : ~ i rest_p ( __old_words_end rest rest_n old_list )
+    : i first rest_p
     ~ < rest_p rest_n {
         : i rest_e ( __word_end rest rest_n rest_p ) : s ptr ( __span_dup rest rest_p rest_e ) = rest_p + rest_e 1
         // (One walk of each list per entry: what the scope did not bind is
         // not looked up in the snapshot at all.)
-        ? ( str_contains_word old_list ptr ) {} {
-            ? ( str_contains_word snap ptr ) { ( mem_dkeep_mark ptr ) }
-            { : s v ( nurl_cg_reg cg )
-                ( nurl_print `  ` ) ( nurl_print v )
-                ( nurl_print ` = load i8*, i8** ` ) ( nurl_print ( mem_guard_drop_slot syms ptr ) ) ( nurl_print `\n` )
-                ( nurl_print `  call void @nurl_free(i8* ` ) ( nurl_print v ) ( nurl_print `)` ) ( emit_dbg_eol )
-                // Null the slot after freeing: a loop-body re-entry
-                // re-executes the binding's registration-time free-old
-                // (gen_let), which must see NULL, not this dangling
-                // pointer.
-                ( nurl_print `  store i8* null, i8** ` ) ( nurl_print ( mem_guard_drop_slot syms ptr ) ) ( emit_dbg_eol )
-            }
-        }
+        ? | ( str_contains_word old_list ptr ) ! ( str_contains_word snap ptr ) {} { ( mem_dkeep_mark ptr ) }
+    }
+    // (Released last first, the scope's part of the list walked back in
+    // place; `__nurl_rawstr_release` empties each slot, so a loop body's
+    // next pass finds NULL at the binding's free-old.)
+    : ( Slice u ) restv ( slice_of_str rest )
+    : ~ i e rest_n
+    ~ > e first {
+        : i b ( __word_start_back restv e )
+        : s ptr ( __span_dup rest b e )
+        = e ? > b 0 - b 1 0
+        ? | ( str_contains_word old_list ptr ) ( str_contains_word snap ptr ) {} { ( mem_rawstr_release_one syms ptr ) }
     }
 }
 
@@ -87390,10 +87442,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
         // entry-block null-init; free(NULL) is a no-op.
         ? & & != 0 g_auto_drop_strings ( seq ( nurl_llty vt ) `i8*` )
         | ( seq ( nurl_sym_get syms `__last_call_ret_owned__` ) `str` ) lit_track
-        { : s __ov ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print __ov )
-            ( nurl_print ` = load i8*, i8** ` ) ( nurl_print ptr ) ( nurl_print `\n` )
-            ( nurl_print `  call void @nurl_free(i8* ` ) ( nurl_print __ov ) ( nurl_print `)` ) ( emit_dbg_eol )
+        { ( emit_rawstr_release ptr ) ( emit_dbg_eol )
         } {}
         ( nurl_print `  store ` ) ( nurl_print ( nurl_llty vt ) ) ( nurl_print ` ` )
         ( nurl_print val ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty vt ) )
@@ -87861,10 +87910,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
             // see the type-inference path's twin above.
             ? & & != 0 g_auto_drop_strings ( seq ( nurl_llty ptype ) `i8*` )
             | ( seq ( nurl_sym_get syms `__last_call_ret_owned__` ) `str` ) lit_track
-            { : s __ov ( nurl_cg_reg cg )
-                ( nurl_print `  ` ) ( nurl_print __ov )
-                ( nurl_print ` = load i8*, i8** ` ) ( nurl_print ptr ) ( nurl_print `\n` )
-                ( nurl_print `  call void @nurl_free(i8* ` ) ( nurl_print __ov ) ( nurl_print `)` ) ( emit_dbg_eol )
+            { ( emit_rawstr_release ptr ) ( emit_dbg_eol )
             } {}
             ( nurl_print `  store ` ) ( nurl_print ( nurl_llty ptype ) ) ( nurl_print ` ` )
             ( nurl_print store_val ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty ptype ) )
@@ -88479,11 +88525,9 @@ unsafe @ gen_assign i lex i syms i cg → s {
         : b rhs_is_owned_call2 ( seq ( nurl_sym_get syms `__last_call_ret_owned__` ) `str` )
         : b rhs_is_owned_call & lhs_is_owned_str rhs_is_owned_call2
         ? rhs_is_owned_call
-        { : s old_reg ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print old_reg )
-            ( nurl_print ` = load i8*, i8** ` ) ( nurl_print ptr ) ( nurl_print `\n` )
-            ( nurl_print `  call void @nurl_free(i8* ` ) ( nurl_print old_reg ) ( nurl_print `)` ) ( emit_dbg_eol )
-        }
+        // (AGORA-1206: the old value released by the protocol - the RHS is
+        // already computed, so the release cannot free what it reads)
+        { ( emit_rawstr_release ptr ) ( emit_dbg_eol ) }
         {}
         // The remaining RHS shapes against a tracked owned-string LHS
         // (the fresh-call shape was handled just above). The invariant
@@ -88556,10 +88600,9 @@ unsafe @ gen_assign i lex i syms i cg → s {
                 ( nurl_print `  store i8* null, i8** ` ) ( nurl_print __ag ) ( emit_dbg_line_eol bck_line ) }
             {}
             = val dup_reg
-            : s old_reg2 ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print old_reg2 )
-            ( nurl_print ` = load i8*, i8** ` ) ( nurl_print ptr ) ( nurl_print `\n` )
-            ( nurl_print `  call void @nurl_free(i8* ` ) ( nurl_print old_reg2 ) ( nurl_print `)` ) ( emit_dbg_eol )
+            // (AGORA-1206: copied first, then the old value released by the
+            // protocol, so an RHS aliasing the old buffer is read before)
+            ( emit_rawstr_release ptr ) ( emit_dbg_eol )
         }
         {}
         // Slice reassignment-drop (rule 3 dual of the string block
@@ -114761,6 +114804,9 @@ unsafe @ __type_needs_drop s ty i syms → b {
     ( emit_pending_sendck syms )
     ( emit_pending_dkparks )
     ( emit_pending_dropifs )
+    ? != 0 g_need_rawstr_drop {
+        ( nurl_print `define linkonce_odr void @__nurl_rawstr_release(i1 %c, ptr %p) alwaysinline {\nentry:\n  br i1 %c, label %t, label %x\nt:\n  %v = load i8*, ptr %p\n  store i8* null, ptr %p\n  call void @nurl_free(i8* %v)\n  br label %x\nx:\n  ret void\n}\n` )
+    } {}
     ? != 0 g_use_jdrop_rawstr {
         ( nurl_print `define linkonce_odr void @__jdrop_rawstr(ptr %p) {\nentry:\n  %v = load i8*, ptr %p\n  store i8* null, ptr %p\n  call void @nurl_free(i8* %v)\n  ret void\n}\n` )
     } {}

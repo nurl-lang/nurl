@@ -67,6 +67,9 @@ location = [ { path = "/", return = 404 } ]
         T c → {
             ( check ( cf_eq ( string_data . c access_log ) `off` ) `access_log` )
             ( check == . c max_head 8192 `max_head_bytes` )
+            ( check == . c max_ranges 64 `max_ranges by default` )
+            ( check . c http2 `http2 by default` )
+            ( check . c http3 `http3 by default` )
             ( check == ( vec_len [Upstream] . c upstreams ) 1 `one upstream` )
             : Upstream up ( vec_at [Upstream] . c upstreams 0 )
             ( check . up least_conn `least_conn` )
@@ -170,6 +173,14 @@ location = [ { path = "/", return = 200 } ]` `tls_pq_cert and tls_pq_key go toge
 max_head_bytes = 10
 [[server]]
 location = [ { path = "/", return = 200 } ]` `max_head_bytes is 256 or more` ) `tiny head limit refused` )
+    ( check ( refused `[global]
+max_ranges = -1
+[[server]]
+location = [ { path = "/", return = 200 } ]` `global.max_ranges must be a whole number` ) `negative max_ranges refused` )
+    ( check ( refused `[global]
+http2 = 1
+[[server]]
+location = [ { path = "/", return = 200 } ]` `global.http2 must be true or false` ) `http2 must be a boolean` )
     ( nurl_print `all ` )
     ( nurl_print ( nurl_str_int g_n ) )
     ( nurl_println ` checks passed` )

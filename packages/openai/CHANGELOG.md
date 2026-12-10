@@ -2,7 +2,7 @@
 
 All notable changes to this package are documented here.
 
-## [0.1.1]
+## [0.1.1] — 2026-12-10
 
 Requires NURL 0.100.0.
 

@@ -1,0 +1,32 @@
+declare i8* @nurl_str_int(i64)
+declare void @nurl_free(i8*)
+define linkonce_odr void @__nurl_rawstr_release(i1 %c, ptr %p) alwaysinline {
+entry:
+  br i1 %c, label %t, label %x
+t:
+  %v = load i8*, ptr %p
+  store i8* null, ptr %p
+  call void @nurl_free(i8* %v)
+  br label %x
+x:
+  ret void
+}
+@byte = global i8 0
+define i64 @_nurl_main(i1 %c) {
+entry:
+  %a = alloca i8*
+  %b = alloca i8*
+  store i8* null, i8** %a
+  store i8* null, i8** %b
+  br label %body
+body:
+  %p = phi ptr [ %b, %entry ], [ %q, %back ]
+  store i8* @byte, ptr %p
+  br i1 %c, label %back, label %out
+back:
+  %q = getelementptr i8*, ptr %a, i64 0
+  br label %body
+out:
+  call void @__nurl_rawstr_release(i1 true, ptr %a)
+  ret i64 0
+}

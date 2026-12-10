@@ -601,6 +601,54 @@ $ `stdlib/std/time.nu`
 // machine's paths).
 @ cert_formal_build s lean s formal s text → ?String {
     : ( Vec String ) mods ( __lt_imports text )
+    ^ ( __lt_build_mods lean formal mods )
+}
+
+// Every module a bundle's check imports (`__lt_combined`'s header: the
+// templates' imports, each one's own).
+@ __lt_all_mods → ( Vec String ) {
+    : ( Vec String ) v ( vec_new [String] )
+    ( vec_push [String] v ( string_from `C.Cert` ) )
+    ( vec_push [String] v ( string_from `C.Cert3` ) )
+    ( vec_push [String] v ( string_from `C.Complete` ) )
+    ( vec_push [String] v ( string_from `C.Complete3` ) )
+    ( vec_push [String] v ( string_from `C.Elab` ) )
+    ( vec_push [String] v ( string_from `C.Caps` ) )
+    ( vec_push [String] v ( string_from `C.Caps3` ) )
+    ( vec_push [String] v ( string_from `D.Rename` ) )
+    ( vec_push [String] v ( string_from `D.EmbCert` ) )
+    ^ v
+}
+
+// formal/'s build of every module a bundle's check may import
+// (`__lt_all_mods`), as `cert_formal_build` makes it of the ones a check
+// does import: certify asks it on a thread while it translates, so that
+// the check's own wait on lake is none (`cert_lean_check4`'s `prebuilt`).
+// True when lake made them all, or found them made.
+@ cert_formal_build_all s lean s formal → b {
+    ^ ?? ( __lt_build_mods lean formal ( __lt_all_mods ) ) { T _ → F F → T }
+}
+
+// Is each module `text` imports one of `__lt_all_mods`?
+@ __lt_all_known s text → b {
+    : ( Vec String ) mods ( __lt_imports text )
+    : ( Vec String ) all ( __lt_all_mods )
+    : i n ( vec_len [String] mods )
+    : ~ i k 0
+    ~ < k n {
+        : ~ b found F
+        : ~ i j 0
+        ~ < j ( vec_len [String] all ) {
+            ? ( string_eq ( vec_at [String] mods k ) ( vec_at [String] all j ) ) { = found T } {}
+            = j + j 1
+        }
+        ? ! found { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+@ __lt_build_mods s lean s formal ( Vec String ) mods → ?String {
     ? == 0 ( vec_len [String] mods ) { ^ @ ?String { F } } {}
     : String lake ( __lt_lake lean )
     : ( Vec String ) a ( vec_new [String] )
@@ -708,6 +756,13 @@ $ `stdlib/std/time.nu`
 // ... and with Drops.lean too (`drops`, Phase D, AGORA-1017): its messages,
 // from line `dstart` on, are its own part (`drops_log`).
 @ cert_lean_check3 s lean s formal s bundle s work b elab b caps b drops → LeanRun {
+    ^ ( cert_lean_check4 lean formal bundle work elab caps drops F )
+}
+
+// ... where `prebuilt` says formal/'s build of every module a check may
+// import was made from the tree in this run (`cert_formal_build_all`): a
+// header of those modules alone is then not asked of lake again.
+@ cert_lean_check4 s lean s formal s bundle s work b elab b caps b drops b prebuilt → LeanRun {
     : ~ String log ( string_new )
     : String prog ( nc_join bundle `Program.lean` )
     : String claims ( nc_join bundle `Claims.lean` )
@@ -767,7 +822,7 @@ $ `stdlib/std/time.nu`
     // formal/'s build of the imports is the tree's (`cert_formal_build`), or
     // Lean does not run: the header is not loaded, as when Lean cannot load
     // it, and the parts are checked again with fewer imports below.
-    : ?String berr ( cert_formal_build lean formal ( string_data text ) )
+    : ?String berr ? & prebuilt ( __lt_all_known ( string_data text ) ) @ ?String { F } ( cert_formal_build lean formal ( string_data text ) )
     : Run r ?? berr { T _ → @ Run { T 1 ( string_new ) ( string_new ) } F → ( nc_run lean a1 ) }
     : b has_elab ?? etext { T _ → T F → F }
     : b has_caps ?? ktext { T _ → T F → F }

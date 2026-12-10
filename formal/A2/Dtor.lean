@@ -673,7 +673,23 @@ def _root_.A2.Ty.noDropd : Ty → Bool
   | .sum a b => a.noDropd && b.noDropd
   | .fn _ q => !q.drops
   | .dtor _ t => t.noDropd
+  | .mus a b => a.noDropd && b.noDropd
+  | .mup a b => a.noDropd && b.noDropd
   | _ => true
+
+/-- AGORA-1187: unfolding a recursive type keeps it free of dropping
+    closures. -/
+theorem _root_.A2.Ty.noDropd_inst {t s : Ty} (ht : t.noDropd = true) (hs : s.noDropd = true) :
+    (t.inst s).noDropd = true := by
+  induction t <;> simp_all [Ty.inst, Ty.noDropd]
+
+theorem _root_.A2.Ty.noDropd_undtor_mu {a b : Ty} (h : (a.noDropd && b.noDropd) = true) :
+    (Ty.mus a b).undtor.noDropd = true ∧ (Ty.mup a b).undtor.noDropd = true := by
+  simp only [Bool.and_eq_true] at h
+  have hm : (Ty.mus a b).noDropd = true := by simp [Ty.noDropd, h]
+  have hp : (Ty.mup a b).noDropd = true := by simp [Ty.noDropd, h]
+  simp [Ty.undtor, Ty.noDropd, Ty.noDropd_inst h.1 hm, Ty.noDropd_inst h.2 hm,
+    Ty.noDropd_inst h.1 hp, Ty.noDropd_inst h.2 hp]
 
 theorem _root_.A2.Ty.noDropd_of_free {t : Ty} (h : t.holdsDtor = false) : t.noDropd = true := by
   induction t <;> simp_all [Ty.holdsDtor, Ty.noDropd]
@@ -712,6 +728,8 @@ theorem _root_.A2.WFv.pkg_env_dtor_free {τ : Ty} {v : Val} (hw : WFv τ v) (hdf
   | lk => cases hs
   | cell => cases hs
   | dtor _ _ ih => exact ih (by simpa [Ty.noDropd] using hdf) hs
+  | mus _ ih => exact ih (Ty.noDropd_undtor_mu (by simpa [Ty.noDropd] using hdf)).1 hs
+  | mup _ ih => exact ih (Ty.noDropd_undtor_mu (by simpa [Ty.noDropd] using hdf)).2 hs
 
 /-- **A2-drop.3c: in a running configuration no package an owner's slot
     holds, at any depth of a tree whose type has no closure of the dropping
@@ -777,8 +795,11 @@ def payloads : Ty → List Ty
   | .dtor _ t => payloads t
   | .prod a b => payloads a ++ payloads b
   | .sum a b => payloads a ++ payloads b
+  | .mus a b => payloads a ++ payloads b
+  | .mup a b => payloads a ++ payloads b
   | .int => []
   | .fn _ _ => []
+  | .rv => []
 
 /-- ... and those of the lock and cell shares alone: what a check-out
     binding (`withLock`, `withCell`) may be of. -/
@@ -792,8 +813,18 @@ def lockPayloads : Ty → List Ty
   | .dtor _ t => lockPayloads t
   | .prod a b => lockPayloads a ++ lockPayloads b
   | .sum a b => lockPayloads a ++ lockPayloads b
+  | .mus a b => lockPayloads a ++ lockPayloads b
+  | .mup a b => lockPayloads a ++ lockPayloads b
   | .int => []
   | .fn _ _ => []
+  | .rv => []
+
+/-- AGORA-1187: plain data (a recursive type's body) holds no share. -/
+theorem payloads_plainR {t : Ty} (h : t.plainR = true) : payloads t = [] := by
+  induction t <;> simp_all [Ty.plainR, payloads]
+
+theorem lockPayloads_plainR {t : Ty} (h : t.plainR = true) : lockPayloads t = [] := by
+  induction t <;> simp_all [Ty.plainR, lockPayloads]
 
 /-- A2-drop.3d, Agora #610: a well-formed type's share payloads own no
     destructor value, or (an `Arc`'s) are one at their top, or a drained `Vec` of them (Agora #755).
@@ -828,6 +859,13 @@ theorem ok_payloads_free {t : Ty} (h : t.ok = true) :
     rintro u (rfl | hu)
     · exact Ty.lkPay_free_or_dnest (Ty.ok_cell_pay h)
     · exact ih (Ty.ok_cell h).1 u hu
+  | mus a b _ _ =>
+    simp only [Ty.ok, Bool.and_eq_true] at h
+    simp [payloads, payloads_plainR h.1.1.1, payloads_plainR h.1.1.2]
+  | mup a b _ _ =>
+    simp only [Ty.ok, Bool.and_eq_true] at h
+    simp [payloads, payloads_plainR h.1.1.1, payloads_plainR h.1.1.2]
+  | rv => simp [payloads]
   | dtor _ t ih =>
     simp only [Ty.ok, Bool.and_eq_true] at h
     simpa only [payloads] using ih h.2
@@ -868,6 +906,13 @@ theorem ok_lockPayloads_free {t : Ty} (h : t.ok = true) : ∀ u ∈ lockPayloads
     rintro u (rfl | hu)
     · exact Ty.ok_cell_pay h
     · exact ih (Ty.ok_cell h).1 u hu
+  | mus a b _ _ =>
+    simp only [Ty.ok, Bool.and_eq_true] at h
+    simp [lockPayloads, lockPayloads_plainR h.1.1.1, lockPayloads_plainR h.1.1.2]
+  | mup a b _ _ =>
+    simp only [Ty.ok, Bool.and_eq_true] at h
+    simp [lockPayloads, lockPayloads_plainR h.1.1.1, lockPayloads_plainR h.1.1.2]
+  | rv => simp [lockPayloads]
   | dtor _ t ih =>
     simp only [Ty.ok, Bool.and_eq_true] at h
     simpa only [lockPayloads] using ih h.2
@@ -1018,8 +1063,15 @@ def vecElems : Ty → List Ty
   | .dtor _ t => vecElems t
   | .prod a b => vecElems a ++ vecElems b
   | .sum a b => vecElems a ++ vecElems b
+  | .mus a b => vecElems a ++ vecElems b
+  | .mup a b => vecElems a ++ vecElems b
   | .int => []
   | .fn _ _ => []
+  | .rv => []
+
+/-- AGORA-1187: the `Vec`s in plain data have plain elements. -/
+theorem vecElems_plainR {t : Ty} (h : t.plainR = true) : ∀ u ∈ vecElems t, u.plainR = true := by
+  induction t <;> simp_all [Ty.plainR, vecElems] <;> grind
 
 /-- Every `Vec` in a well-formed type has elements that own no destructor
     value, or are of a destructor type themselves, or `Vec`s of them in turn (a
@@ -1043,6 +1095,19 @@ theorem ok_vecElems {t : Ty} (h : t.ok = true) :
     simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h; simpa only [vecElems] using ih h.1.1.1
   | cell t ih =>
     simp only [Ty.ok, Bool.and_eq_true, Bool.not_eq_true'] at h; simpa only [vecElems] using ih h.1.1.1
+  | mus a b _ _ =>
+    simp only [Ty.ok, Bool.and_eq_true] at h
+    simp only [vecElems, List.mem_append]
+    rintro u (hu | hu)
+    · exact .inl (Ty.dtorFree_of_plainR (vecElems_plainR h.1.1.1 u hu))
+    · exact .inl (Ty.dtorFree_of_plainR (vecElems_plainR h.1.1.2 u hu))
+  | mup a b _ _ =>
+    simp only [Ty.ok, Bool.and_eq_true] at h
+    simp only [vecElems, List.mem_append]
+    rintro u (hu | hu)
+    · exact .inl (Ty.dtorFree_of_plainR (vecElems_plainR h.1.1.1 u hu))
+    · exact .inl (Ty.dtorFree_of_plainR (vecElems_plainR h.1.1.2 u hu))
+  | rv => simp [vecElems]
   | dtor _ t ih =>
     simp only [Ty.ok, Bool.and_eq_true] at h
     simpa only [vecElems] using ih h.2

@@ -232,6 +232,7 @@ theorem EvalR.keys {m m' : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (.
     exact ⟨hk.of_eq rfl rfl rfl (by show m.nid ≤ m.nid + 2; omega),
       .node fun _ h => by obtain ⟨_, _, rfl⟩ := hes.elem h; exact .int⟩
   | moveOwn hy => exact ⟨hk.set _ (fun _ h => by cases h), hk.st _ _ _ hy⟩
+  | fold hy => exact ⟨hk.set _ (fun _ h => by cases h), hk.st _ _ _ hy⟩
   | take hy =>
     exact ⟨(hk.withAN _ (n := m.nid + 2) (by omega)).set _ (fun _ h => by cases h; exact .node fun _ h => by cases h),
       (hk.st _ _ _ hy).mono (by show m.nid ≤ m.nid + 2; omega)⟩
@@ -545,6 +546,8 @@ theorem KB.of_noArc {n : Nat} {τ : Ty} {T : Val} (hw : WFv τ T) (ha : τ.hasAr
   | lk => cases ha
   | cell => cases ha
   | dtor _ _ ih => exact ih ha
+  | mus _ ih => mu_ih; exact ih ha
+  | mup _ ih => mu_ih; exact ih ha
 
 /-- **A typed tree's shares name blocks**, so keys below `n` when every
     block's is. -/
@@ -574,6 +577,8 @@ theorem KB.of_wfv {B : Nat → Option Blk} {n : Nat} (hB : ∀ k bl, B k = some 
     obtain ⟨o, h⟩ := hs _ _ _ .cell
     exact .cell (hB _ _ h)
   | dtor _ _ ih => exact ih (SharesIn.dtor_iff.mp hs)
+  | mus _ ih => exact ih (SharesIn.undtor_iff.mpr hs)
+  | mup _ ih => exact ih (SharesIn.undtor_iff.mpr hs)
 
 /-! ### A configuration's shares -/
 

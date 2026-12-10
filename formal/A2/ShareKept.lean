@@ -214,6 +214,8 @@ theorem ValOK.leaf {τ : Ty} {w : Val} {P H : List Dep} (hok : ValOK m τ w P H)
     exact ⟨by simp, by simp, fun k q => by cases q <;> simp [Val.share],
       fun k hk => by cases hk; exact ⟨dep, List.mem_append_left _ hd, r⟩⟩
   | dtor _ ih => exact ih hs
+  | mus _ ih => exact ih hs
+  | mup _ ih => exact ih hs
 
 /-- **The shares inside a borrowed value are reached through counted
     shares**, given that the roots of what it depends on and holds are

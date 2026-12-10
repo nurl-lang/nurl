@@ -572,6 +572,19 @@ $ `coreir.nu`
     ^ ( string_starts_with f `stdlib/` )
 }
 
+// (AGORA-1187) Is `n` one of `libs`: the library functions the translation
+// takes in, each assumed by a stub (its stubs' names: `cert_lib_names`), so
+// that they are the program's functions here too, at the term's indices.
+@ _cp_lib_in ( Vec String ) libs String n → b {
+    : i nl ( vec_len [String] libs )
+    : ~ i k 0
+    ~ < k nl {
+        ? ( string_eq ( vec_at [String] libs k ) n ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 // What N.cap reads of the core IR, and nothing more: each function's
 // header (name, file, line, flags), the callees its statements name (a
 // `call`'s and a `closure`'s, each with the `line` it is on) and the `virt`
@@ -779,7 +792,7 @@ $ `coreir.nu`
 // calls, and its callees', the library's and the program's alike, as far
 // as the calls go), the program's functions by their term index, and the
 // union over `runs` with one shortest chain each.
-@ cert_caps_fns String text ( Vec CapRow ) tab ( Vec i ) runs → !CapsRes String {
+@ cert_caps_fns String text ( Vec CapRow ) tab ( Vec i ) runs ( Vec String ) libs → !CapsRes String {
     : CapIR ir ( __cp_scan ( string_data text ) )
     : i nf ( vec_len [String] . ir names )
     // every `fn` closed by its `endfn`, or the core IR is refused
@@ -877,13 +890,20 @@ $ `coreir.nu`
             = k + k 1
         }
     }
-    // the program's functions, in order: the term's indices 0 …
+    // the program's functions, in order: the term's indices 0 … (a
+    // library function the first of its name, as the translator takes it
+    // and `cert_prog_functions` numbers it: a second record of the name is
+    // not in the term, and counting it would shift every index after it)
     : ( Vec i ) prog ( vec_new [i] )
     : ( Vec String ) names ( vec_new [String] )
     : ( Vec ( Vec String ) ) pcls ( vec_new [( Vec String )] )
+    : ( Vec String ) libseen ( vec_new [String] )
     = k 0
     ~ < k nf {
-        ? ! ( __cp_is_lib ( vec_at [String] . ir files k ) ) {
+        : b islib ( __cp_is_lib ( vec_at [String] . ir files k ) )
+        : b takelib & & islib ( _cp_lib_in libs ( vec_at [String] . ir names k ) ) ! ( _cp_lib_in libseen ( vec_at [String] . ir names k ) )
+        ? takelib { ( vec_push [String] libseen ( string_clone ( vec_at [String] . ir names k ) ) ) } {}
+        ? | ! islib takelib {
             ( vec_push [i] prog k )
             ( vec_push [String] names ( string_clone ( vec_at [String] . ir names k ) ) )
             ( vec_push [( Vec String )] pcls ( __cp_sort_doors ( vec_at [( Vec String )] all k ) ) )
@@ -1095,10 +1115,10 @@ $ `manifest.nu`
     Json json
 }
 
-@ cert_caps_make String lean String core String table → !CapsMade String {
+@ cert_caps_make String lean String core String table ( Vec String ) libs → !CapsMade String {
     : ( Vec i ) runs ?? ( cert_runs lean ) { T r → r F → { ^ @ !CapsMade String { F ( string_from `the term has no entry statement, declares its functions out of order, or names one it does not declare` ) } } }
     : ( Vec CapRow ) tab \ ( cert_caps_table table )
-    : CapsRes res \ ( cert_caps_fns core tab runs )
+    : CapsRes res \ ( cert_caps_fns core tab runs libs )
     : Json j ( cert_caps_json runs res )
     ^ @ !CapsMade String { T @ CapsMade { runs res j } }
 }

@@ -432,6 +432,8 @@ theorem valOK (h : ArcMoved m m' y w k V t) {τ : Ty} {T : Val} {P H : List Dep}
     obtain ⟨dep, hd, ha⟩ := hx
     exact .cell (let ⟨o, ho⟩ := hb; ⟨o, h.blk _ _ ho⟩) ⟨_, mem_arcTo_of hd, h.cellLanded ha⟩
   | dtor _ ih => exact .dtor ih
+  | mus _ ih => exact .mus ih
+  | mup _ ih => exact .mup ih
 
 end ArcMoved
 

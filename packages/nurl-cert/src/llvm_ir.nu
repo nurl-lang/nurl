@@ -121,6 +121,13 @@ $ `util.nu`
     ^ T
 }
 
+// `w` at `p` as an LLVM token: followed by whitespace (a space or a tab)
+@ ll_at_tok ( Slice u ) t i p s w → b {
+    ? ! ( ll_at t p w ) { ^ F } {}
+    : i e + p ( nurl_str_len w )
+    ^ > ( ll_skip_ws t e ( slice_len [u] t ) ) e
+}
+
 @ ll_skip_ws ( Slice u ) t i i0 i n → i {
     : ~ i k i0
     ~ & < k n ( ll_is_ws ( slice_byte t k ) ) { = k + k 1 }
@@ -425,7 +432,7 @@ $ `util.nu`
 @ ll_parse_load s line → LlLoad {
     // (the opcode first: a line that is not one is answered with no copy)
     : i rp0 ( ll_rhs_pos ( slice_of_str line ) )
-    ? | < rp0 0 ! ( ll_at ( slice_of_str line ) rp0 `load ` ) { ^ @ LlLoad { 0 ( string_new ) ( string_new ) ( string_new ) } } {}
+    ? | < rp0 0 ! ( ll_at_tok ( slice_of_str line ) rp0 `load` ) { ^ @ LlLoad { 0 ( string_new ) ( string_new ) ( string_new ) } } {}
     : ( Slice u ) t ( slice_of_str line )
     : i n ( slice_len [u] t )
     : ~ i rhs 0
@@ -433,8 +440,8 @@ $ `util.nu`
         T r → r
         F → { ^ @ LlLoad { 0 ( string_new ) ( string_new ) ( string_new ) } }
     }
-    ? ! ( ll_at t rhs `load ` ) { ^ @ LlLoad { 0 ( string_new ) ( string_new ) ( string_new ) } } {}
-    : ~ i p + rhs 5
+    = rhs rp0
+    : ~ i p ( ll_skip_ws t + rhs 4 n )
     ? ( ll_at t p `volatile ` ) { = p + p 9 } {
         ? ( ll_at t p `atomic ` ) { = p + p 7 } {}
     }
@@ -592,10 +599,16 @@ $ `util.nu`
 }
 
 @ ll_dropif s line → LlPair {
-    // (no `@__dropif_` in the line: not this call; skip the parse)
-    ? < ( nurl_str_find line `@__dropif_` ) 0 { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
+    // (no `@__dropif_` in the line: not this call; skip the parse - nor
+    // `@__nurl_rawstr_release`, a raw text's release by the same protocol, named
+    // outside `__dropif_` where a struct's mangle could take it: AGORA-1206)
+    // (the text search is a pre-screen; the parsed callee decides which
+    // release this is, so a name in an operand bundle selects nothing)
+    ? & < ( nurl_str_find line `@__dropif_` ) 0 < ( nurl_str_find line `@__nurl_rawstr_release(` ) 0 { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
     : LlCall c ( ll_parse_call line )
-    ? | ! . c has_callee ! ( string_starts_with . c callee `@__dropif_` ) {
+    ? ! . c has_callee { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
+    : b rawd ( nc_is . c callee `@__nurl_rawstr_release` )
+    ? ! | ( string_starts_with . c callee `@__dropif_` ) rawd {
         ^ @ LlPair { 0 ( string_new ) ( string_new ) }
     } {}
     ? | ! . c has_args != ( vec_len [String] . c raw_args ) 2 {
@@ -604,7 +617,13 @@ $ `util.nu`
     : String a0 ( string_clone ( vec_at [String] . c raw_args 0 ) )
     : String a1 ( string_clone ( vec_at [String] . c raw_args 1 ) )
     : String w1 ( ll_last_word ( string_data a1 ) )
-    ? | ! ( string_starts_with a0 `i1 ` ) ! ( ll_is_reg ( string_data w1 ) ) {
+    // (a raw text release whose flag is `false` reads no slot: the helper
+    // branches on the flag first, so its pointer need not be one - AGORA-1206)
+    : String f0 ( ll_last_word ( string_data a0 ) )
+    ? & & rawd != 0 ( nurl_str_eq ( string_data ( ll_first_word ( string_data a0 ) ) ) `i1` ) | != 0 ( nurl_str_eq ( string_data f0 ) `false` ) != 0 ( nurl_str_eq ( string_data f0 ) `0` ) {
+        ^ @ LlPair { 1 f0 w1 }
+    } {}
+    ? | == 0 ( nurl_str_eq ( string_data ( ll_first_word ( string_data a0 ) ) ) `i1` ) ! ( ll_is_reg ( string_data w1 ) ) {
         ^ @ LlPair { -1 ( string_new ) ( string_new ) }
     } {}
     ^ @ LlPair { 1 ( ll_last_word ( string_data a0 ) ) w1 }
@@ -1720,6 +1739,10 @@ $ `util.nu`
                 }
             } {}
         }
+        // (A raw text's own release, `__nurl_rawstr_release`, is not a
+        // `__dropif_` wrapper and makes no type an owner: its slot is one -
+        // AGORA-1206. A generic wrapper keeps the type it frees an owner,
+        // `i8*` included, so a borrowed value stored for it stays lent.)
         ? > ( string_len ot ) 0 {
             ( ll_map_set owning_types ( string_data ot ) 1 )
             : i ni ( ll_map_get named_idx ( string_data ot ) )

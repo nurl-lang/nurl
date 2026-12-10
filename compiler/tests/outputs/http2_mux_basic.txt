@@ -1,0 +1,10 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+fast answered: ok
+slow answered: ok
+300 KB echoed through flow control: ok
+the fast stream did not wait for the slow one: ok
+the slow one took its time: ok
+http2_mux_basic: all checks passed

@@ -212,6 +212,8 @@ theorem ValOK.keep {m m' : Mem} {τ : Ty} {v : Val} {P H : List Dep}
       · exact hr dep hd
     exact .pkg (ih hph hr) hq
   | dtor _ ih => exact .dtor (ih hp hh)
+  | mus _ ih => mu_ih; exact .mus (ih hp hh)
+  | mup _ ih => mu_ih; exact .mup (ih hp hh)
 
 /-! ### Borrowed parameters reach only frozen owners -/
 
@@ -225,6 +227,8 @@ theorem ViewIn.holdsView {τ T s v} (h : ViewIn τ T s v) : τ.holdsView = true 
   | inr _ ih => simp [Ty.holdsView, ih]
   | pkg _ ih => rfl
   | dtor _ ih => exact ih
+  | mus _ ih => mu_ih; exact ih
+  | mup _ ih => mu_ih; exact ih
 
 theorem no_views {t : Ty} (ht : t.holdsView = false) (m : Mem) (T : Val) (H : List Dep) :
     ViewsOK m (.vec t) T H := by
@@ -589,6 +593,8 @@ theorem valOK_href {m : Mem} (hh : HeapOK m) {c : Nat} {n : Val} (hn : NodeAt m 
     cases ht with
     | pkg ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_envDeps_sub hd, rest⟩
   | dtor _ ih => exact ih ht
+  | mus _ ih => mu_ih; exact ih ht
+  | mup _ ih => mu_ih; exact ih ht
 
 /-- A view inside a borrowed value reaches its buffer through one of the
     value's dependencies, of a kind that ends views. -/
@@ -626,6 +632,8 @@ theorem valOK_view {m : Mem} (hh : HeapOK m) {d o l : Nat} {n : Val} (hn : DataA
     cases ht with
     | pkg ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_envDeps_sub hd, rest⟩
   | dtor _ ih => exact ih ht
+  | mus _ ih => mu_ih; exact ih ht
+  | mup _ ih => mu_ih; exact ih ht
 
 /-- A value held at the top of a borrowed slot `y` is valid through `y`
     itself: every handle in it is one `y` holds. -/
@@ -675,6 +683,8 @@ theorem valOK_via {m : Mem} {y : Var} {T : Val} (hy : m.st y = some ⟨false, so
     intro Q ht hq
     exact .pkg (ih (Top.trans (Top.pkg (Top.refl _)) ht) (List.mem_append_left _ hq)) hfq
   | dtor _ ih => intro Q ht hq; exact .dtor (ih ht hq)
+  | mus _ ih => mu_ih; intro Q ht hq; exact .mus (ih ht hq)
+  | mup _ ih => mu_ih; intro Q ht hq; exact .mup (ih ht hq)
 
 /-- A3.1: a share at the top of a borrowed value lands through one of the
     value's dependencies. -/
@@ -709,6 +719,8 @@ theorem valOK_arc {m : Mem} {k : Nat} {q : Val} {τ : Ty} {w : Val} {P H : List 
     cases ht with
     | pkg ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_envDeps_sub hd, rest⟩
   | dtor _ ih => exact ih ht
+  | mus _ ih => mu_ih; exact ih ht
+  | mup _ ih => mu_ih; exact ih ht
 
 /-- AGORA-1077: so does a lock share. -/
 theorem valOK_lk {m : Mem} {k : Nat} {τ : Ty} {w : Val} {P H : List Dep}
@@ -739,6 +751,8 @@ theorem valOK_lk {m : Mem} {k : Nat} {τ : Ty} {w : Val} {P H : List Dep}
     cases ht with
     | pkg ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_envDeps_sub hd, rest⟩
   | dtor _ ih => exact ih ht
+  | mus _ ih => mu_ih; exact ih ht
+  | mup _ ih => mu_ih; exact ih ht
 
 /-- ... so does any share (`Val.share`). -/
 theorem valOK_share {m : Mem} {k : Nat} {q : Option Val} {τ : Ty} {w : Val} {P H : List Dep}
@@ -777,6 +791,8 @@ theorem valOK_cell {m : Mem} {k : Nat} {τ : Ty} {w : Val} {P H : List Dep}
     cases ht with
     | pkg ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_envDeps_sub hd, rest⟩
   | dtor _ ih => exact ih ht
+  | mus _ ih => mu_ih; exact ih ht
+  | mup _ ih => mu_ih; exact ih ht
 
 /-- What a borrowed slot reaches, it reaches through the dependencies of the
     value it holds (a node; a share it holds lands as a share does,
@@ -1251,6 +1267,8 @@ theorem WFv.names_nil_fn {τ : Ty} {v : Val} (h : WFv τ v) (ht : τ.hasFn = fal
     obtain ⟨_, hf, hcs⟩ := hq.send ht
     simp [Val.names, hcs, ih hf]
   | dtor _ _ ih => exact ih ht
+  | mus _ ih => mu_ih; exact ih ht
+  | mup _ ih => mu_ih; exact ih ht
 
 /-- A value of a type that holds no closure is valid through its
     dependencies on memory alone: it holds nothing by name, and its handles
@@ -1301,6 +1319,8 @@ theorem ValOK.memDeps {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK 
     rw [app, memDeps_envDeps] at hx
     exact .pkg (by rw [envDeps_memDeps]; exact hx) hq
   | dtor _ ih => exact .dtor (ih hf)
+  | mus _ ih => mu_ih; exact .mus (ih hf)
+  | mup _ ih => mu_ih; exact .mup (ih hf)
 
 /-- A borrowed value of a type that holds no closure holds nothing by name. -/
 theorem ValOK.names_nil_fn {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m τ v P H)
@@ -1323,6 +1343,8 @@ theorem ValOK.names_nil_fn {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : V
     obtain ⟨_, hf', hcs⟩ := hq.send hf
     simp [Val.names, hcs, ih hf']
   | dtor _ ih => exact ih hf
+  | mus _ ih => mu_ih; exact ih hf
+  | mup _ ih => mu_ih; exact ih hf
 
 /-- A value whose type holds no views holds no closure, so captures nothing
     by name. -/
@@ -1344,6 +1366,8 @@ theorem WFv.names_nil {τ : Ty} {v : Val} (h : WFv τ v) (ht : τ.holdsView = fa
     obtain ⟨hv, _, hcs⟩ := hq.send ht
     simp [Val.names, hcs, ih hv]
   | dtor _ _ ih => exact ih ht
+  | mus _ ih => mu_ih; exact ih ht
+  | mup _ ih => mu_ih; exact ih ht
 
 theorem no_names {t : Ty} {T : Val} (hw : WFv (.vec t) T) (ht : t.holdsView = false) (H : List Dep) :
     NamesIn T H := by
@@ -1369,8 +1393,8 @@ theorem ownHeld_views (o : Bool) {t : Ty} (h : t.holdsView = true) (H : List Dep
   simp [ownHeld, h]
 
 /-- Only a type that holds views has a view inside its values. -/
-theorem viewIn_holds {t : Ty} {T : Val} {s : Ty} {v : Val} (h : ViewIn t T s v) : t.holdsView = true := by
-  induction h <;> simp_all [Ty.holdsView]
+theorem viewIn_holds {t : Ty} {T : Val} {s : Ty} {v : Val} (h : ViewIn t T s v) : t.holdsView = true :=
+  h.holdsView
 
 theorem ViewsOK.ownHeld {m : Mem} {t : Ty} {T : Val} {H : List Dep} (o : Bool) (h : ViewsOK m t T H) :
     ViewsOK m t T (ownHeld o t H) := by

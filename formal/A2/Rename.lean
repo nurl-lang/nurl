@@ -2448,6 +2448,24 @@ theorem elemE_lift (h : S.OK) (hab : S.AbsOK Γa) {y : Var} {Ey : Entry} (hy : �
     · simp only [elemE, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
       exact derive_lift h hab hy .inner rfl
     · simp only [elemE, ownHeld_false]; exact hl
+  | mus _ _ =>
+    rw [S.liftE_of_bor x (elemE_mode y Ey _)]
+    refine EntryWeaker.mk' (by simp [elemE]) (by simp [elemE]) (by simp [elemE]) (by simp [elemE]) (fun _ => ?_) ?_
+    · simp only [elemE, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+      exact derive_lift h hab hy .inner rfl
+    · simp only [elemE, ownHeld_false]; exact hl
+  | mup _ _ =>
+    rw [S.liftE_of_bor x (elemE_mode y Ey _)]
+    refine EntryWeaker.mk' (by simp [elemE]) (by simp [elemE]) (by simp [elemE]) (by simp [elemE]) (fun _ => ?_) ?_
+    · simp only [elemE, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+      exact derive_lift h hab hy .inner rfl
+    · simp only [elemE, ownHeld_false]; exact hl
+  | rv =>
+    rw [S.liftE_of_bor x (elemE_mode y Ey _)]
+    refine EntryWeaker.mk' (by simp [elemE]) (by simp [elemE]) (by simp [elemE]) (by simp [elemE]) (fun _ => ?_) ?_
+    · simp only [elemE, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+      exact derive_lift h hab hy .inner rfl
+    · simp only [elemE, ownHeld_false]; exact hl
 
 theorem popE_lift (h : S.OK) (hab : S.AbsOK Γa) {y : Var} {Ey : Entry} (hy : Γa y = some Ey)
     {t : Ty} (ht : Ey.ty = .vec t) (hrb : Ey.mode ≠ .rootb) (hos : Ey.mode.ownSlot = true) (x : Var) :
@@ -2500,6 +2518,21 @@ theorem popE_lift (h : S.OK) (hab : S.AbsOK Γa) {y : Var} {Ey : Entry} (hy : Γ
   | int => exact elemE_lift h hab hy .int x
   | slice s => exact elemE_lift h hab hy (.slice s) x
   | dtor f a =>
+    refine EntryWeaker.mk' (by simp [popE, liftE]) (by simp [popE, liftE, liftMode])
+      (by simp [popE]) (by simp [popE, liftE]) (fun h' => by simp [popE, Mode.ownSlot] at h') ?_
+    show (S.liftE y Ey).held ⊆ _
+    refine hl.trans ?_; rw [liftE_held (by simp [popE])]; simp [popE, Mode.ownSlot]
+  | mus _ _ =>
+    refine EntryWeaker.mk' (by simp [popE, liftE]) (by simp [popE, liftE, liftMode])
+      (by simp [popE]) (by simp [popE, liftE]) (fun h' => by simp [popE, Mode.ownSlot] at h') ?_
+    show (S.liftE y Ey).held ⊆ _
+    refine hl.trans ?_; rw [liftE_held (by simp [popE])]; simp [popE, Mode.ownSlot]
+  | mup _ _ =>
+    refine EntryWeaker.mk' (by simp [popE, liftE]) (by simp [popE, liftE, liftMode])
+      (by simp [popE]) (by simp [popE, liftE]) (fun h' => by simp [popE, Mode.ownSlot] at h') ?_
+    show (S.liftE y Ey).held ⊆ _
+    refine hl.trans ?_; rw [liftE_held (by simp [popE])]; simp [popE, Mode.ownSlot]
+  | rv =>
     refine EntryWeaker.mk' (by simp [popE, liftE]) (by simp [popE, liftE, liftMode])
       (by simp [popE]) (by simp [popE, liftE]) (fun h' => by simp [popE, Mode.ownSlot] at h') ?_
     show (S.liftE y Ey).held ⊆ _
@@ -2699,6 +2732,21 @@ theorem compE_lift (h : S.OK) (hab : S.AbsOK Γa) {y : Var} {Ey : Entry} (hy : �
       (by simp [compE]) (by simp [compE]) (fun h' => by simp [compE, Mode.ownSlot] at h') ?_
     simp only [compE, Mode.ownSlot]; exact ownHeld_lift hl
   | dtor f a =>
+    rw [S.liftE_of_ne x (by simp [compE])]
+    refine EntryWeaker.mk' (by simp [compE]) (by simp [compE, liftMode])
+      (by simp [compE]) (by simp [compE]) (fun h' => by simp [compE, Mode.ownSlot] at h') ?_
+    simp only [compE, Mode.ownSlot]; exact ownHeld_lift hl
+  | mus _ _ =>
+    rw [S.liftE_of_ne x (by simp [compE])]
+    refine EntryWeaker.mk' (by simp [compE]) (by simp [compE, liftMode])
+      (by simp [compE]) (by simp [compE]) (fun h' => by simp [compE, Mode.ownSlot] at h') ?_
+    simp only [compE, Mode.ownSlot]; exact ownHeld_lift hl
+  | mup _ _ =>
+    rw [S.liftE_of_ne x (by simp [compE])]
+    refine EntryWeaker.mk' (by simp [compE]) (by simp [compE, liftMode])
+      (by simp [compE]) (by simp [compE]) (fun h' => by simp [compE, Mode.ownSlot] at h') ?_
+    simp only [compE, Mode.ownSlot]; exact ownHeld_lift hl
+  | rv =>
     rw [S.liftE_of_ne x (by simp [compE])]
     refine EntryWeaker.mk' (by simp [compE]) (by simp [compE, liftMode])
       (by simp [compE]) (by simp [compE]) (fun h' => by simp [compE, Mode.ownSlot] at h') ?_
@@ -3553,6 +3601,40 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
     rw [subE_held, subE_held]; refine S.flatMap_subD_mono ?_
     rw [liftE_held hrb, liftE_held (by simp), hos,
       S.heldA_of (E := ⟨Ey.ty, .own, true, [], Ey.held, false, false, false, false⟩) rfl]
+    exact append_sub (List.Subset.refl _) (ownHeld_sub_mono (S.heldA_sub _))
+  | @fold y Ey σ hy hl hcan hyF _ hds hmu hok hu hof =>
+    -- AGORA-1095: an `inout .replace` parameter's move is its caller's owner's
+    have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
+    have hc : S.canon Γa (S.ρ y) = some (S.subE (S.liftE y Ey)) := canon_some h hy hpy
+    have hos := hcan.ownSlot
+    have hrb : Ey.mode ≠ .rootb := fun e => by rw [e] at hos; cases hos
+    have hm3' : Ey.mode = .own ∨ Ey.mode = .inout .replace ∨ Ey.mode = .bor := by
+      rcases canDo_replace_cases hcan with e | e
+      · exact Or.inl e
+      · exact Or.inr (Or.inl e)
+    have hal : Allowed S .replace false y := by
+      rcases allowed_canDo' hab hy hcan with h0 | ⟨b, hb, hbd, hk⟩
+      · exact Or.inl h0
+      · exact Or.inr ⟨b, hb, hbd, fun k _ => hk k (by simp [Eff.kills])⟩
+    have hctx : S.canon (setE (kill .replace false y Γa) y { Ey with live := false, dtor := false }) =
+        setE (kill .replace false (S.ρ y) (S.canon Γa)) (S.ρ y)
+          { S.subE (S.liftE y Ey) with live := false, dtor := false } := by
+      rw [canon_setEs h _ hpy, canon_kill h hab hal hpy (hab.notReg hy (fun h' => by rw [h'] at hos; cases hos)),
+        liftE_moved _ hrb]; rfl
+    rw [hctx]
+    refine ⟨_, RhsT.fold (hof := OwnFree.lift h hrb hof) hc (by rw [subE_live, liftE_live]; exact hl)
+      (by rw [subE_mode, liftE_mode y hrb]; exact canDo_lift hcan)
+      (h.Fcout y) (NoPin.lift h hab (bnd_replace hab hy hm3'))
+      (DtorSafe.canon h hal hds) hmu hok (by rw [subE_ty, liftE_ty y hrb]; exact hu), fun x => ?_⟩
+    have hv : σ.holdsView = Ey.ty.holdsView := by rw [← hu, Ty.holdsView_undtor]
+    -- (moveOwn's, at σ: σ holds a view exactly where its unfolding does)
+    refine EntryWeaker.mk' (by simp [liftE, hrb]) (by simp [liftE, liftMode]) (by simp [liftE, Entry.fixed])
+      (by simp [liftE]) (fun h' => by simp [liftE, liftMode, Mode.ownSlot] at h') ?_
+    show (S.subE (S.liftE y Ey)).held ⊆ (S.subE (S.liftE x _)).held
+    rw [subE_held, subE_held]; refine S.flatMap_subD_mono ?_
+    rw [liftE_held hrb, liftE_held (by simp), hos,
+      S.heldA_of (E := ⟨σ, .own, true, [], Ey.held, false, false, false, false⟩) rfl]
+    simp only [ownHeld, hv]
     exact append_sub (List.Subset.refl _) (ownHeld_sub_mono (S.heldA_sub _))
   | @take y Ey t hy hl hty hhv hcan hdb hyF _ hds hof =>
     -- Agora #826: an `inout .replace` parameter's take is its caller's owner's
@@ -6822,6 +6904,10 @@ theorem RhsT.absOK {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : Rhs
   | @takeS y Ey _ hy _ _ _ hcan =>
     exact (hab.kill _ _ _).setE' hab hy rfl rfl
       (fun e => by have := hcan.ownSlot; rw [e] at this; cases this) (fun _ => ⟨rfl, rfl⟩)
+  | @fold y Ey _ hy _ hcan _ _ _ _ _ =>
+    exact (hab.kill _ _ _).setE' hab hy rfl rfl
+      (fun e => by have := hcan.ownSlot; rw [e] at this; cases this)
+      (fun hf => by rcases canDo_replace_cases hcan with e | e <;> simp [Entry.fixed, e] at hf)
   | _ => exact hab
 
 theorem CallT.absOK {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : List Var} {E : Entry}

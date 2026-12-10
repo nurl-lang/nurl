@@ -156,18 +156,6 @@ theorem fixedB_sound {E : Entry} (h : fixedB E = false) : ¬ E.fixed := by
   · simp [fixedB, hm] at h
   · simp [fixedB, hm, hb, hv] at h
 
-def isFrame (m : Mode) : Bool :=
-  match m with
-  | .own => true
-  | .inout _ => true
-  | _ => false
-
-theorem isFrame_sound {m : Mode} (h : isFrame m = true) : m.frame := by
-  unfold isFrame at h; split at h
-  · exact Or.inl rfl
-  · rename_i b; exact Or.inr ⟨b, rfl⟩
-  · cases h
-
 /-- `FreshE`, decided. -/
 def freshEB (Γ : Ctx) (E : Entry) : Bool :=
   !E.live || !(decide (E.ty ≠ .int)) || !(decide (E.mode = .bor)) || !E.fresh ||

@@ -1,8 +1,8 @@
 [package]
 name = "nproxy"
-version = "0.1.0"
-nurl-version = "0.100.0"
-description = "A post-quantum web server and reverse proxy in pure NURL, in the class of nginx. TLS 1.3 with the X25519MLKEM768 hybrid key exchange and ML-DSA certificates (beside a classical one, chosen per client), virtual servers by Host, locations by exact path and longest prefix, reverse proxying to upstream groups (round robin or least connections, keep-alive pools, passive health checks, safe retries), static files by sendfile with conditional GET, and an access log. The HTTP/1.1 data plane parses heads in place and streams bodies both ways without gathering them; every core serves connections through the fiber runtime, as many at once as the platform allows."
+version = "0.2.0"
+nurl-version = "0.101.0"
+description = "A post-quantum web server and reverse proxy in pure NURL, in the class of nginx. TLS 1.3 with the X25519MLKEM768 hybrid key exchange and ML-DSA certificates (beside a classical one, chosen per client), virtual servers by Host, locations by exact path and longest prefix, reverse proxying to upstream groups (round robin or least connections, keep-alive pools, passive health checks, safe retries), static files by sendfile with conditional GET and byte ranges, and an access log. Clients speak HTTP/1.1, HTTP/2 (h2 by ALPN, h2c) or HTTP/3 over QUIC (advertised by Alt-Svc), every request stream on a fiber of its own through the same handlers. The HTTP/1.1 data plane parses heads in place and streams bodies both ways without gathering them; every core serves connections through the fiber runtime, as many at once as the platform allows."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/nurl-lang/nurl/tree/main/packages/nproxy"
 

@@ -40,6 +40,17 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   `rsync -t`) and a length keeps the old tag too: give such assets
   versioned names. A FIFO or device
   under the root is refused without the open waiting on it.
+- **Byte ranges** (RFC 9110 §14). A GET with one `Range` field gets a
+  `206` of that range, sent by `sendfile` from its offset. Several
+  ranges get a `multipart/byteranges` body whose parts each go by
+  `sendfile` too, with a boundary drawn from the OS's random source. A
+  set with no byte in the file gets a `416` with `Content-Range: bytes
+  */length`. `If-Range` must name the file as it is by its strong
+  `ETag`; otherwise, a date included, the whole file goes (whole-second
+  dates cannot tell two versions written within one second apart). Overlapping or nearby ranges are merged, so a request
+  cannot make an answer larger than the file plus its framing, and a
+  field with more than `max_ranges` ranges (default 64) is ignored.
+  Range requests pass through the proxy untouched, `206`s back.
 - **Fixed answers.** A location can return a status with a body, or a
   redirect.
 - **Virtual servers** are chosen by `Host` (exact or `*.suffix`, letters
@@ -75,9 +86,34 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   type, is an error that `nproxy -t` reports. A default is never quietly
   put in its place.
 
-HTTP/1.0 and HTTP/1.1 only, offered over ALPN as `http/1.1`. Not yet
-supported: HTTP/2, WebSocket tunnelling (a `101` from an upstream becomes
-a `502`), range requests and response caching.
+- **HTTP/2** (RFC 9113) to clients: by ALPN (`h2`) on TLS addresses
+  and by prior knowledge (h2c) on plain ones, beside HTTP/1.1 on the
+  same address (`[global] http2 = false` turns it off). The standard
+  library's HTTP/2 layer does the protocol: framing, HPACK, flow
+  control both ways and the flood limits. Every stream runs on a fiber
+  of its own, so a stream waiting on a slow upstream holds no other
+  stream back. A stream is served by the same routing, static, return
+  and proxy code as an HTTP/1.1 request. A chunked upstream body is
+  decoded into DATA, and a body cut short is a `RST_STREAM`, never an
+  answer passed off as whole. Request bodies are flow controlled: the
+  window goes back to the client only as the upstream takes the bytes.
+  Upstreams stay HTTP/1.1 with their keep-alive pools. h2spec passes
+  145 of its 146 tests. The one it fails sends an invalid preface,
+  which a port that also speaks HTTP/1.1 answers as an HTTP/1.1
+  request (`400`).
+
+- **HTTP/3** (RFC 9114) over QUIC on every TLS address, on the same port
+  over UDP (`[global] http3 = false` turns it off). The answers on the TCP
+  side carry `Alt-Svc: h3=":port"`. The handshake is the standard
+  library's QUIC TLS 1.3, with X25519MLKEM768 first. Request streams run as
+  HTTP/2's do: a fiber each, through the same handlers, and bodies stream
+  both ways under QUIC's flow control. A stop says GOAWAY on every
+  connection and lets the streams under way finish. One QUIC loop serves
+  each address for now; a loop per worker (SO_REUSEPORT) is the next step
+  (AGORA-1222).
+
+Not yet supported: WebSocket tunnelling (a `101` from an upstream becomes
+a `502`) and response caching.
 
 ## Use
 
@@ -94,6 +130,9 @@ client_idle_timeout_ms = 60000
 client_header_timeout_ms = 30000
 max_head_bytes = 16384
 max_body_bytes = 0                           # 0 = no limit
+max_ranges = 64                              # 0 turns range requests off
+http2 = true                                 # h2 by ALPN on TLS, h2c on plain addresses
+http3 = true                                 # HTTP/3 (UDP, same port) beside TLS addresses
 
 [[upstream]]
 name = "app"

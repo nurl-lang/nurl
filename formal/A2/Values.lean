@@ -217,6 +217,8 @@ theorem WFv.leaf_noArc {τ : Ty} {v : Val} (hw : WFv τ v) (h : τ.hasArc = fals
   | lk => simp [Ty.hasArc] at h
   | cell => simp [Ty.hasArc] at h
   | dtor _ _ ih => exact ih h hs
+  | mus _ ih => mu_ih; exact ih h hs
+  | mup _ ih => mu_ih; exact ih h hs
 
 /-- AGORA-1180: what a root reaches through shares starts at a share in
     its own node. -/
@@ -394,6 +396,8 @@ theorem ValOK.href_at {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK 
     obtain ⟨dep, hd, hh⟩ := h
     exact ⟨dep, hd, _, hh⟩
   | dtor _ ih => exact ih
+  | mus _ ih => mu_ih; exact ih
+  | mup _ ih => mu_ih; exact ih
   | _ => intro c hc; cases hc
 
 /-- **A live borrow's node** lies in an owned tree, or its address is a
@@ -529,6 +533,8 @@ theorem WFv.href_false {τ : Ty} {c : Nat} (h : WFv τ (.href c)) : False := by
   generalize hv : (Val.href c) = v at h
   induction h with
   | dtor _ _ ih => exact ih hv
+  | mus _ ih => mu_ih; exact ih hv
+  | mup _ ih => mu_ih; exact ih hv
   | _ => cases hv
 
 /-- A handle lent out of an owned value is a node's. -/
@@ -851,6 +857,8 @@ theorem WFv.noView {τ : Ty} {v : Val} (hw : WFv τ v) (hhv : τ.holdsView = fal
     simp only [Ty.holdsView, Bool.or_eq_false_iff] at hhv
     intro h; cases h with | inr h => exact ih hhv.2 h
   | dtor _ _ ih => exact ih (by simpa [Ty.holdsView] using hhv)
+  | mus _ ih => mu_ih; exact ih (by simpa [Ty.holdsView] using hhv)
+  | mup _ ih => mu_ih; exact ih (by simpa [Ty.holdsView] using hhv)
 
 /-- An owned value holds no handle. -/
 theorem WFv.noHref {τ : Ty} {v : Val} (hw : WFv τ v) {c : Nat} : ¬ Sub (.href c) v := by
@@ -874,6 +882,8 @@ theorem WFv.noHref {τ : Ty} {v : Val} (hw : WFv τ v) {c : Nat} : ¬ Sub (.href
   | inl _ ih => intro h; cases h with | inl h => exact ih h
   | inr _ ih => intro h; cases h with | inr h => exact ih h
   | dtor _ _ ih => exact ih
+  | mus _ ih => mu_ih; exact ih
+  | mup _ ih => mu_ih; exact ih
 
 theorem VecOf.home {m : Mem} {y : Var} {t : Ty} {c d : Nat} {es : List Val} (h : VecOf m y t c d es) :
     Home m (.node t c d es) := by
@@ -909,6 +919,8 @@ theorem WFv.owning_noView {τ : Ty} {v : Val} (hw : WFv τ v) (ho : τ.owning = 
   induction hw with
   | view => simp [Ty.owning] at ho
   | dtor hs _ ih => exact ih (Ty.owning_of_isStruct hs)
+  | mus _ ih => exact ih rfl
+  | mup _ ih => exact ih rfl
   | int | node | pair | inl | inr | pkg | arc | lk | cell | rguard => intro h; cases h
 
 theorem WFv.view_holdsView {τ : Ty} {d o l : Nat} (h : WFv τ (.view d o l)) : τ.holdsView = true := by
@@ -916,6 +928,8 @@ theorem WFv.view_holdsView {τ : Ty} {d o l : Nat} (h : WFv τ (.view d o l)) : 
   induction h with
   | view => rfl
   | dtor _ _ ih => simpa [Ty.holdsView] using ih hv
+  | mus _ ih => mu_ih; simpa [Ty.holdsView] using ih hv
+  | mup _ ih => mu_ih; simpa [Ty.holdsView] using ih hv
   | _ => cases hv
 
 /-- Every view a well-formed value holds is one `ViewIn` reaches. -/
@@ -944,6 +958,8 @@ theorem WFv.viewIn {τ : Ty} {T : Val} (hw : WFv τ T) {d o l : Nat} (hs : Sub (
       | any => obtain ⟨s, h'⟩ := ih h; exact ⟨s, .pkg h'⟩
       | _ => exact absurd h (hw'.noView (hq.1 rfl).1)
   | dtor _ _ ih => obtain ⟨s, h⟩ := ih hs; exact ⟨s, .dtor h⟩
+  | mus _ ih => mu_ih; obtain ⟨s, h⟩ := ih hs; exact ⟨s, .mus h⟩
+  | mup _ ih => mu_ih; obtain ⟨s, h⟩ := ih hs; exact ⟨s, .mup h⟩
 
 theorem ViewAt.home {m : Mem} (hh : HeapOK m) {dep : Dep} {d o l : Nat} {t : Ty} (h : ViewAt m dep d o l t) :
     (∃ r T, m.st r = some ⟨true, some T⟩ ∧ d ∈ T.ids) ∨ PayAddr m d := by
@@ -1040,6 +1056,8 @@ theorem ValOK.bare_href {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValO
   | inl _ ih => intro c hb; cases hb with | inl h => exact ih c h
   | inr _ ih => intro c hb; cases hb with | inr h => exact ih c h
   | dtor _ ih => exact ih
+  | mus _ ih => mu_ih; exact ih
+  | mup _ ih => mu_ih; exact ih
   | _ => intro c hb; cases hb
 
 theorem ValOK.bare_view {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m τ v P H) :
@@ -1064,6 +1082,8 @@ theorem ValOK.bare_view {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValO
   | inl _ ih => intro d o l hb; cases hb with | inl h => exact ih d o l h
   | inr _ ih => intro d o l hb; cases hb with | inr h => exact ih d o l h
   | dtor _ ih => exact ih
+  | mus _ ih => mu_ih; exact ih
+  | mup _ ih => mu_ih; exact ih
   | _ => intro d o l hb; cases hb
 
 /-- **What a live binding names lies in memory**: in an owned tree, or in a
@@ -1141,6 +1161,8 @@ theorem ValOK.bare_href' {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : Val
     cases hb with
     | inr h => obtain ⟨dep, hd, r⟩ := ih c h; exact ⟨dep, mem_PHH hd, r⟩
   | dtor _ ih => exact ih
+  | mus _ ih => mu_ih; exact ih
+  | mup _ ih => mu_ih; exact ih
   | int => intro c hb; cases hb
   | sview => intro c hb; cases hb
   | view => intro c hb; cases hb
@@ -1203,6 +1225,8 @@ theorem ValOK.bare_href_held {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h :
     cases hb with
     | inr h => obtain ⟨dep, hd, r⟩ := ih c h; exact ⟨dep, mem_PHH hd, r⟩
   | dtor _ ih => exact ih
+  | mus _ ih => mu_ih; exact ih
+  | mup _ ih => mu_ih; exact ih
   | _ => intro c hb; cases hb
 
 /-- AGORA-901: a view a value holds directly is valid through a dependency
@@ -1235,6 +1259,8 @@ theorem ValOK.bare_view_in {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : V
     cases hb with
     | inr h => exact (ih d o l h).imp_left fun ⟨dep, hd, r⟩ => ⟨dep, mem_PHH hd, r⟩
   | dtor _ ih => exact ih
+  | mus _ ih => mu_ih; exact ih
+  | mup _ ih => mu_ih; exact ih
   | _ => intro d o l hb; cases hb
 
 /-- AGORA-901: a view stored in the node of an owned tree that a value's

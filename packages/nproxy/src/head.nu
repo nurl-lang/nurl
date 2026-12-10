@@ -73,6 +73,8 @@ $ `stdlib/core/slice.nu`
 
 @ hd_kind_if_unmodified_since → i { ^ 21 }
 
+@ hd_kind_if_range → i { ^ 22 }
+
 // Hop-by-hop fields (RFC 9110 §7.6.1): they describe one connection and
 // are never forwarded. Upgrade is forwarded only on an upgrade.
 @ hd_is_hop_by_hop i kind → b {
@@ -172,13 +174,17 @@ $ `stdlib/core/slice.nu`
 }
 
 // RFC 9110 §5.6.2 tchar.
-@ hd_tchar i c → b {
-    ? & >= c 97 <= c 122 { ^ T } {}
-    ? & >= c 65 <= c 90 { ^ T } {}
-    ? & >= c 48 <= c 57 { ^ T } {}
-    ? | == c 45 | == c 46 | == c 95 | == c 33 | == c 35 | == c 36 | == c 37 | == c 38 | == c 39 | == c 42 | == c 43 | == c 94 | == c 96 | == c 124 == c 126 { ^ T } {}
+// Is byte `c` in the set the 128-bit map lo:hi holds (bit c of `lo`
+// below 64, bit c-64 of `hi` above)? A shift and a mask: no table to
+// load, no chain of compares, for the bytes every head is made of.
+inline @ __hd_in i c i lo i hi → b {
+    ? < c 64 { ^ != 0 & >> lo c 1 } {}
+    ? < c 128 { ^ != 0 & >> hi - c 64 1 } {}
     ^ F
 }
+
+// tchar (RFC 9110 5.6.2): ALPHA DIGIT and !#$%&'*+-.^_`|~
+inline @ hd_tchar i c → b { ^ ( __hd_in c 288068722172624896 6341068274398134270 ) }
 
 // `b[off..off+len)` equals the lower-case ASCII `lit`, ignoring case. The
 // fields compared hold letters, digits and `-` only, where `| c 32` folds
@@ -234,7 +240,11 @@ $ `stdlib/core/slice.nu`
     ? == len 9 { ? ( hd_ci_eq b off len `x-real-ip` ) { ^ 12 } {} ^ 0 } {}
     ? == len 5 { ? ( hd_ci_eq b off len `range` ) { ^ 18 } {} ^ 0 } {}
     ? == len 13 { ? ( hd_ci_eq b off len `if-none-match` ) { ^ 19 } {} ^ 0 } {}
-    ? == len 8 { ? ( hd_ci_eq b off len `if-match` ) { ^ 20 } {} ^ 0 } {}
+    ? == len 8 {
+        ? ( hd_ci_eq b off len `if-match` ) { ^ 20 } {}
+        ? ( hd_ci_eq b off len `if-range` ) { ^ 22 } {}
+        ^ 0
+    } {}
     ? == len 19 { ? ( hd_ci_eq b off len `if-unmodified-since` ) { ^ 21 } {} ^ 0 } {}
     ^ 0
 }
@@ -404,12 +414,8 @@ $ `stdlib/core/slice.nu`
 
 // A byte of a reg-name (RFC 3986 3.2.2): unreserved or sub-delims (`%`
 // starts a pct-encoding, checked by the caller).
-@ __hd_reg_byte i c → b {
-    ? | & >= c 97 <= c 122 | & >= c 65 <= c 90 & >= c 48 <= c 57 { ^ T } {}
-    ? | | | == c 45 == c 46 == c 95 == c 126 { ^ T } {}
-    ? | | | | | == c 33 == c 36 == c 38 == c 39 == c 40 == c 41 { ^ T } {}
-    ^ | | | | == c 42 == c 43 == c 44 == c 59 == c 61
-}
+// unreserved / sub-delims (RFC 3986): ALPHA DIGIT -._~ !$&'()*+,;=
+inline @ __hd_reg_byte i c → b { ^ ( __hd_in c 3170393202611978240 5188146764422578174 ) }
 
 // Is b[off..off+len) an authority as Host carries one: uri-host
 // [ ":" port ] (RFC 9110 7.2), maybe empty? The host is a reg-name (its

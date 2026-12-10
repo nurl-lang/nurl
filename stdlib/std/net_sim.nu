@@ -35,7 +35,7 @@
 // ── time and blocking ────────────────────────────────────────────
 //
 // The clock is the runtime's (monotonic, in ms), and a wait is the
-// runtime's: a fiber parks (nurl_fiber_park_with_mutex_ms), a thread
+// runtime's: a fiber parks (nurl_fiber_park_io_with_mutex_ms), a thread
 // blocks on the network's condition variable, each for as long as the
 // next thing that can change the answer — the bus's next delivery, a
 // node's next TCP timer, or the caller's own deadline. So on today's
@@ -388,7 +388,7 @@ $ `stdlib/std/random.nu`
     : i fcur ( nurl_fiber_current )
     ? != fcur 0 {
         ( vec_push [i] . w fibers fcur )
-        : i rc ( nurl_fiber_park_with_mutex_ms # i ( mutex_raw . w m ) ms )
+        : i rc ( nurl_fiber_park_io_with_mutex_ms # i ( mutex_raw . w m ) -1 0 ms )
         ? >= rc 0 {
             ( mutex_lock . w m )
             // Its deadline came first: still listed, so it leaves.

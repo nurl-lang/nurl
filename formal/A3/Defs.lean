@@ -2032,6 +2032,8 @@ theorem _root_.A2.WFv.noView_fits {τ : Ty} {v : Val} (hw : WFv τ v) (hhv : τ.
   | lk => cases hs
   | cell => cases hs
   | dtor _ _ ih => simp [Ty.dtorFree] at hdf
+  | mus _ ih => exact ih (by rw [Ty.holdsView_undtor]; exact hhv) (Ty.dtorFree_undtor hdf) hs
+  | mup _ ih => exact ih (by rw [Ty.holdsView_undtor]; exact hhv) (Ty.dtorFree_undtor hdf) hs
 
 /-- So what a spawned function takes holds no trait object but one whose box
     `: Send` admits: none whose box holds a view, none of a trait the spawn's

@@ -1258,6 +1258,8 @@ theorem DSH_repl_wf {n n' : Val} (hn : ∀ σ, WFv σ n → WFv σ n') {T T' : V
         · exact ih (hes e (List.mem_append_right _ (List.mem_cons_self ..)))
         · exact hes x (List.mem_append_right _ (List.mem_cons_of_mem _ hx))
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | fst _ ih =>
     intro τ h
     refine WFv.rewrap h ?_
@@ -1265,6 +1267,8 @@ theorem DSH_repl_wf {n n' : Val} (hn : ∀ σ, WFv σ n → WFv σ n') {T T' : V
     cases h with
     | pair ha hb => exact WFv.pair (ih ha) hb
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | snd _ ih =>
     intro τ h
     refine WFv.rewrap h ?_
@@ -1272,6 +1276,8 @@ theorem DSH_repl_wf {n n' : Val} (hn : ∀ σ, WFv σ n → WFv σ n') {T T' : V
     cases h with
     | pair ha hb => exact WFv.pair ha (ih hb)
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | inl _ ih =>
     intro τ h
     refine WFv.rewrap h ?_
@@ -1279,6 +1285,8 @@ theorem DSH_repl_wf {n n' : Val} (hn : ∀ σ, WFv σ n → WFv σ n') {T T' : V
     cases h with
     | inl ha => exact WFv.inl (ih ha)
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | inr _ ih =>
     intro τ h
     refine WFv.rewrap h ?_
@@ -1286,6 +1294,8 @@ theorem DSH_repl_wf {n n' : Val} (hn : ∀ σ, WFv σ n → WFv σ n') {T T' : V
     cases h with
     | inr ha => exact WFv.inr (ih ha)
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | pkg _ ih =>
     intro τ h
     refine WFv.rewrap h ?_
@@ -1293,6 +1303,8 @@ theorem DSH_repl_wf {n n' : Val} (hn : ∀ σ, WFv σ n → WFv σ n') {T T' : V
     cases h with
     | pkg ha hq => exact WFv.pkg (ih ha) hq
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
 
 /-- A view stored in the new tree is stored in the old one, when the
     replacement stores it at no type the hole is well-formed at. -/
@@ -1314,6 +1326,8 @@ theorem DSH_viewIn {n n' : Val} {s : Ty} {v : Val} (hn : ∀ σ, WFv σ n → ¬
               (ih (hes e (List.mem_append_right _ (List.mem_cons_self ..))) hv')
           · exact ViewIn.child (List.mem_append_right _ (List.mem_cons_of_mem _ hx)) hv'
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | fst _ ih =>
     intro τ hw hv
     peel_dtor τ τ' hnd hw
@@ -1323,6 +1337,8 @@ theorem DSH_viewIn {n n' : Val} {s : Ty} {v : Val} (hn : ∀ σ, WFv σ n → ¬
       | fst hv' => exact ViewIn.fst (ih ha hv')
       | snd hv' => exact ViewIn.snd hv'
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | snd _ ih =>
     intro τ hw hv
     peel_dtor τ τ' hnd hw
@@ -1332,24 +1348,32 @@ theorem DSH_viewIn {n n' : Val} {s : Ty} {v : Val} (hn : ∀ σ, WFv σ n → ¬
       | fst hv' => exact ViewIn.fst hv'
       | snd hv' => exact ViewIn.snd (ih hb hv')
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | inl _ ih =>
     intro τ hw hv
     peel_dtor τ τ' hnd hw
     cases hw with
     | inl ha => cases hv with | inl hv' => exact ViewIn.inl (ih ha hv')
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | inr _ ih =>
     intro τ hw hv
     peel_dtor τ τ' hnd hw
     cases hw with
     | inr ha => cases hv with | inr hv' => exact ViewIn.inr (ih ha hv')
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | pkg _ ih =>
     intro τ hw hv
     peel_dtor τ τ' hnd hw
     cases hw with
     | pkg ha => cases hv with | pkg hv' => exact ViewIn.pkg (ih ha hv')
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
 
 /-- A replacement that captures nothing by name adds nothing to what the
     tree captures by name (`Repl.names_split`). -/
@@ -1649,6 +1673,8 @@ theorem NSE_wf {n n' T T' : Val} (hr : Repl n n' T T') :
         · exact ih (hes e (List.mem_append_right _ (List.mem_cons_self ..))) h
         · exact hes x (List.mem_append_right _ (List.mem_cons_of_mem _ hx))
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | fst _ ih =>
     intro τ hw h
     refine WFv.rewrap hw ?_
@@ -1656,6 +1682,8 @@ theorem NSE_wf {n n' T T' : Val} (hr : Repl n n' T T') :
     cases hw with
     | pair ha hb => exact WFv.pair (ih ha h) hb
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | snd _ ih =>
     intro τ hw h
     refine WFv.rewrap hw ?_
@@ -1663,6 +1691,8 @@ theorem NSE_wf {n n' T T' : Val} (hr : Repl n n' T T') :
     cases hw with
     | pair ha hb => exact WFv.pair ha (ih hb h)
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | inl _ ih =>
     intro τ hw h
     refine WFv.rewrap hw ?_
@@ -1670,6 +1700,8 @@ theorem NSE_wf {n n' T T' : Val} (hr : Repl n n' T T') :
     cases hw with
     | inl ha => exact WFv.inl (ih ha h)
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | inr _ ih =>
     intro τ hw h
     refine WFv.rewrap hw ?_
@@ -1677,6 +1709,8 @@ theorem NSE_wf {n n' T T' : Val} (hr : Repl n n' T T') :
     cases hw with
     | inr ha => exact WFv.inr (ih ha h)
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | pkg _ ih =>
     intro τ hw h
     refine WFv.rewrap hw ?_
@@ -1684,6 +1718,8 @@ theorem NSE_wf {n n' T T' : Val} (hr : Repl n n' T T') :
     cases hw with
     | pkg ha hq => exact WFv.pkg (ih ha h) hq
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
 
 /-- A view the rewritten tree stores is one the old tree stored, when the
     replacement stores none at the hole's type. -/
@@ -1706,6 +1742,8 @@ theorem NSE_viewIn {n n' T T' : Val} (hr : Repl n n' T T') :
               (ih (hes e (List.mem_append_right _ (List.mem_cons_self ..))) h hin')
           · exact ViewIn.child (List.mem_append_right _ (List.mem_cons_of_mem _ hx)) hin'
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | fst _ ih =>
     intro τ s v hw h hin
     peel_dtor τ τ' hnd hw
@@ -1715,6 +1753,8 @@ theorem NSE_viewIn {n n' T T' : Val} (hr : Repl n n' T T') :
       | fst hin' => exact ViewIn.fst (ih ha h hin')
       | snd hin' => exact ViewIn.snd hin'
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | snd _ ih =>
     intro τ s v hw h hin
     peel_dtor τ τ' hnd hw
@@ -1724,24 +1764,32 @@ theorem NSE_viewIn {n n' T T' : Val} (hr : Repl n n' T T') :
       | fst hin' => exact ViewIn.fst hin'
       | snd hin' => exact ViewIn.snd (ih hb h hin')
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | inl _ ih =>
     intro τ s v hw h hin
     peel_dtor τ τ' hnd hw
     cases hw with
     | inl ha => cases hin with | inl hin' => exact ViewIn.inl (ih ha h hin')
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | inr _ ih =>
     intro τ s v hw h hin
     peel_dtor τ τ' hnd hw
     cases hw with
     | inr ha => cases hin with | inr hin' => exact ViewIn.inr (ih ha h hin')
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
   | pkg _ ih =>
     intro τ s v hw h hin
     peel_dtor τ τ' hnd hw
     cases hw with
     | pkg ha => cases hin with | pkg hin' => exact ViewIn.pkg (ih ha h hin')
     | dtor => exact absurd rfl (hnd _ _)
+    | mus => peel_mu
+    | mup => peel_mu
 
 /-- A part of the rewritten tree lies in the replacement, or is a part of
     the old tree, or is the counterpart of a part of the old tree with the

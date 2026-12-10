@@ -13,6 +13,8 @@
 //   /big       2 MiB of `a`
 //   /conn      which accepted connection served this (keep-alive reuse)
 //   /status/N  an empty response with status N
+//   /range     206 of bytes 0-3 of `0123456789` (a range passed back)
+//   /slow      `slow` after 800 ms (one stream waiting, others not)
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -20,6 +22,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/args.nu`
 $ `stdlib/std/net.nu`
+$ `stdlib/std/time.nu`
 $ `stdlib/std/async.nu`
 $ `stdlib/std/atomic.nu`
 $ `stdlib/std/arc.nu`
@@ -125,6 +128,19 @@ $ `../../src/chunked.nu`
         ? ( __is b to tl `/big` ) {
             : ~ i k 0
             ~ < k 2097152 { ( vec_push [u] body 97 ) = k + k 1 }
+        } {}
+        ? ( __is b to tl `/slow` ) {
+            // (said on stdout: a test waits for it before it stops nproxy)
+            ( nurl_println `slow: started` )
+            // (stdout is a file there: buffered until flushed)
+            ( nurl_flush_stdout )
+            ( sleep_ms 800 )
+            ( bytes_extend_str body `slow\n` )
+        } {}
+        ? ( __is b to tl `/range` ) {
+            = status 206
+            ( bytes_extend_str extra `Content-Range: bytes 0-3/10\r\n` )
+            ( bytes_extend_str body `0123` )
         } {}
         ? ( __is b to tl `/conn` ) { ( bytes_push_int body id ) ( vec_push [u] body 10 ) } {}
         ? ( __starts b to tl `/status/` ) {

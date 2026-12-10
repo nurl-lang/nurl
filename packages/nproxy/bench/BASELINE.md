@@ -161,3 +161,124 @@ proxied plain user 17 185 → 17 115. The fourth round read no clock
 until a record came in pieces, but then a byte arriving late in a wait
 restarted a full timeout (up to twice the timeout); the reactor reads
 no clock on its fast path, so the bound's start costs this one read.
+
+# Byte ranges (AGORA-1215, same machine, 2026-12-10)
+
+Baseline: main a86b1d0c3, recorded before the first change. Compile
+(setarch -R, build/nurlc, IR only; no compiler change in this work):
+
+| Source | before: instructions:u / peak RSS | after | Δ |
+|---|---:|---:|---:|
+| compiler/nurlc.nu | 25 372 651 445 / 182 836 KB | unchanged (not touched) | 0 |
+| bench/http_server.nu | 10 346 313 570 / 95 960 KB | 10 426 800 996 / 97 828 KB | +0.78 % |
+| packages/nproxy/src/main.nu | 5 176 610 464 / 52 320 KB | 5 269 359 617 / 52 728 KB | +1.79 % |
+| stdlib/ext/http_static.nu | 6 856 384 660 / 64 628 KB | 6 936 858 112 / 64 984 KB | +1.17 % |
+
+The growth is the new code being compiled, not a slower compiler: an
+A/B with only `$ stdlib/ext/http_range.nu` added to the old
+http_static.nu costs +54 M, of which range_eval is 26 M. Compiling a
+function costs the same in both contexts per call site (measured with
+generated bodies of 100 calls each). bench/http_server.nu grows because
+packages/http's static handler is serve_static.
+
+Run time (3 workers on cores 3–5, oha -c 64 for 5 s on 6–11, CPU µs
+per request from /proc/<pid>/stat, A/B alternated twice, two runs each):
+
+| | before | after |
+|---|---:|---:|
+| fixed answer | 19.85–20.29 | 20.04–20.26 |
+| static, 14 B file | 44.12–44.90 | 44.78–45.03 |
+| static, 1 MiB file | 243.8–251.0 | 244.6–256.0 |
+| proxied | 37.02–38.23 | 37.50–37.76 |
+| RSS after the runs | 3.7–4.5 MB | 3.8–4.5 MB |
+
+A whole-file answer now also says `Accept-Ranges: bytes` and looks for
+one Range field. That is within noise in every row.
+
+# HTTP/2 (AGORA-1216, same machine, 2026-12-10)
+
+Against the same baseline (main a86b1d0c3). Compile (setarch -R, IR only):
+
+| Source | before | after | Δ |
+|---|---:|---:|---:|
+| compiler/nurlc.nu | 25 372 651 445 | 25 372 653 245 | 0.00 % |
+| bench/http_server.nu | 10 346 313 570 / 95 960 KB | 10 453 117 396 / 98 128 KB | +1.03 % (Range +0.78, this +0.25) |
+| packages/nproxy/src/main.nu | 5 176 610 464 / 52 320 KB | 6 220 811 827 / 60 332 KB | +20.2 % (the HTTP/2 server it now holds) |
+
+Run time, HTTP/1.1 paths, instructions per request (perf stat on the
+proxy, 200 000 requests, oha -c 64; user / kernel):
+
+| | before | after |
+|---|---:|---:|
+| fixed answer | 11 296 / 28 387 | 11 061 / 28 418 (−2.1 % user) |
+| static, 14 B file | 20 282 / 66 589 | 17 570 / 66 562 (−13.4 % user) |
+| proxied | 18 152 / 60 915 | 17 762 / 60 297 (−2.1 % user, −1.0 % kernel) |
+
+The new client I/O layer (ctx.nu cx_write) cost about 170 user instructions
+per request. Two changes more than pay for it: request heads are checked by
+bit-map character classes, and the standard library's `posix_const`
+(nurl_native_constant) now keeps each answer instead of scanning a hundred
+names with strcmp. pfile_open asked seven of those per static file.
+
+HTTP/2, same cores (3 workers), oha `--http2 -c 8 -p 8` (64 streams at
+once) against HTTP/1.1 `-c 64`:
+
+| | HTTP/1.1 req/s · p50 · p99 · CPU µs | HTTP/2 req/s · p50 · p99 · CPU µs |
+|---|---|---|
+| fixed answer | 146 933 · 0.43 · 0.60 ms · 20.3 | 101 413 · 0.62 · 1.15 ms · 28.7 |
+| proxied | 73 233 · 0.69 · 3.71 ms · 37.9 | 59 574 · 1.06 · 1.61 ms · 49.1 |
+| static, 14 B | 67 353 · 0.93 · 1.24 ms · 44.4 | 69 120 · 0.91 · 1.68 ms · 42.4 |
+
+Peak RSS over all six runs: 15.9 MB. An HTTP/2 request costs more CPU than
+an HTTP/1.1 one for now, mostly in allocation: the standard library's
+header lists are owned Strings, and each stream's context is fresh. The
+proxied p99 is lower than HTTP/1.1's. Static files cost less, because a
+stream's DATA leaves in fewer system calls than a response per
+connection.
+
+# HTTP/3, and the review round of HTTP/2 (AGORA-1216, AGORA-1217, 2026-12-10)
+
+Against the same baseline (main a86b1d0c3). Compile (setarch -R, IR only):
+
+| Source | before | after | Δ |
+|---|---:|---:|---:|
+| compiler/nurlc.nu | 25 372 651 445 | 25 372 652 579 | 0.00 % |
+| bench/http_server.nu | 10 346 313 570 / 95 960 KB | 10 655 642 504 / 99 580 KB | +3.0 % |
+| packages/nproxy/src/main.nu | 5 176 610 464 / 52 320 KB | 9 274 248 541 / 91 560 KB | +79 % |
+
+The compiler itself is no slower: the growth is the code these programs now
+contain. nproxy holds a whole HTTP/2 server and a whole QUIC + HTTP/3 stack
+it did not before. bench/http_server.nu goes through packages/http, which
+imports the HTTP/3 server, so the streaming mode added there is compiled for
+it too.
+
+Run time, HTTP/1.1 (instructions per request, user / kernel, 200 000
+requests):
+
+| | before | after |
+|---|---:|---:|
+| fixed answer | 11 297 / 28 489 | 11 302 / 28 422 |
+| static, 14 B file | 20 304 / 66 683 | 17 836 / 66 585 (−12.2 % user) |
+| proxied | 18 179 / 61 062 | 18 183 / 60 679 (−0.6 % kernel) |
+
+HTTP/2 (oha --http2 -c 8 -p 8, 3 workers): fixed answer 103 583 req/s at
+28.3 µs CPU, proxied 59 345 req/s at 49.3 µs, static 69 177 req/s at 42.4 µs.
+A stream is counted under way until its connection's loop has sent it
+(sstream_count_until_done), not by its handler waiting for that: the wait
+cost 9 %.
+
+HTTP/3 (bench/h3load.nu, 64 connections, one request after another on each,
+the client also NURL on cores 6–11):
+
+| nproxy workers | req/s | p50 | p99 | CPU µs / request | peak RSS |
+|---|---:|---:|---:|---:|---:|
+| 1 | 18 051 | 3.15 ms | 5.34 ms | 48.4 | 8.9 MB |
+| 3 | 13 719 | 4.53 ms | 8.10 ms | 105.6 | 15.3 MB |
+
+One QUIC loop serves an address, so more workers only move the stream
+fibers away from it (AGORA-1222: a loop per worker, SO_REUSEPORT). The
+client's QUIC stack waits in 2 ms steps, so one connection alone sees 2 ms
+per request whatever the server does. The standard library's own buffered
+HTTP/3 server, on the same client, does 25 700 req/s at 28 µs: nproxy's
+stream path adds a fiber per request and the HTTP/1.1-form head it serves
+from.

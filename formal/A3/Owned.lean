@@ -126,6 +126,7 @@ theorem EvalR.ownedId {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r
     simp only [ids_node, hes.ids, List.mem_cons, List.not_mem_nil, or_false] at hi
     rcases hi with rfl | rfl <;> omega
   | moveOwn hy => exact ⟨fun _ i hi => .inl (OwnedId.of_slot hy hi), fun i hi => .inl (OwnedId.set_none hi)⟩
+  | fold hy => exact ⟨fun _ i hi => .inl (OwnedId.of_slot hy hi), fun i hi => .inl (OwnedId.set_none hi)⟩
   -- Agora #826: a take hands on `y`'s tree; the fresh empty `Vec` `y` keeps is new
   | take hy =>
     refine ⟨fun _ i hi => .inl (OwnedId.of_slot hy hi), fun i hi => ?_⟩

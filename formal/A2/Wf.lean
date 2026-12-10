@@ -250,11 +250,51 @@ theorem RhsT.wf_takeS {Γ : Ctx} {y : Var} {Ey : Entry} {b : Ty} (h : CtxWF Γ) 
       | lk c => exact ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr)
       | cell c => exact ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr)
       | dtor c d => exact ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr)
+      | mus _ _ => exact ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr)
+      | mup _ _ => exact ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr)
+      | rv => exact ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr)
     obtain ⟨Er, hEr, hro⟩ : ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true :=
       h y Ey hy hl (Or.inl (by rw [hty]; simp)) r (by
         simp only [roots, Entry.vdeps, List.map_append, List.mem_append]; exact Or.inr hr')
     by_cases hry : r = y
     · subst hry; exact ⟨⟨Ey.ty, Ey.mode, true, [], [], false, false, false, false⟩, by simp [A2.setE], Mode.isRoot_of_ownSlot hos⟩
+    · obtain ⟨E', h', hro'⟩ := kill_root (e := .replace) (hv := false) (y := y) hEr hro
+      exact ⟨E', by simp only [A2.setE, upd_ne _ _ hry]; exact h', hro'⟩
+
+/-- What a move out of an owner `y` leaves (`RhsT.moveOwn`, and AGORA-1187's
+    `RhsT.fold`, which types the value at a recursive type `τ` that unfolds
+    to `y`'s): the context stays well formed, and what the value holds is
+    rooted where the context has roots. -/
+theorem RhsT.wf_move {Γ : Ctx} {y : Var} {Ey : Entry} {τ : Ty} (h : CtxWF Γ)
+    (hy : Γ y = some Ey) (hl : Ey.live = true) (hm : canDo Ey.mode .replace)
+    (hτ : τ ≠ .int → Ey.ty ≠ .int)
+    (hheld : (Ey.ty ≠ .int ∨ Ey.mode = .rootb) → ∀ r ∈ roots Ey.held, ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true) :
+    CtxWF (A2.setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) ∧
+    (∀ x, (A2.setE (kill .replace false y Γ) y { Ey with live := false, dtor := false } x).isSome = (Γ x).isSome) ∧
+    (∀ x E1, A2.setE (kill .replace false y Γ) y { Ey with live := false, dtor := false } x = some E1 →
+      ∃ E0, Γ x = some E0 ∧ E1.mode = E0.mode) ∧
+    ((⟨τ, .own, true, [], Ey.held, false, false, false, false⟩ : Entry).live = true →
+      (τ ≠ .int ∨ Mode.own = .rootb) → ∀ r ∈ roots (⟨τ, .own, true, [], Ey.held, false, false, false, false⟩ : Entry).vdeps,
+      ∃ Er, A2.setE (kill .replace false y Γ) y { Ey with live := false, dtor := false } r = some Er ∧
+        Er.mode.isRoot = true) := by
+  have hwf : CtxWF (A2.setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) :=
+    h.moveOut hy .replace false
+  refine ⟨hwf, fun x => ?_, fun x E1 h1 => ?_, fun _ hn r hr => ?_⟩
+  · by_cases hxy : x = y
+    · subst hxy; simp [A2.setE, hy]
+    · simp only [A2.setE, upd_ne _ _ hxy]; exact kill_dom ..
+  · by_cases hxy : x = y
+    · subst hxy; simp only [A2.setE, upd_same, Option.some.injEq] at h1; subst h1; exact ⟨Ey, hy, rfl⟩
+    · simp only [A2.setE, upd_ne _ _ hxy] at h1
+      obtain ⟨E0, h0, hm0, _⟩ := kill_cmode h1; exact ⟨E0, h0, hm0⟩
+  · have hr' : r ∈ roots Ey.held := by simpa [roots, Entry.vdeps, Mode.ownSlot] using hr
+    have hn' : Ey.ty ≠ .int ∨ Ey.mode = .rootb := by
+      rcases hn with h' | h'
+      · exact Or.inl (hτ h')
+      · cases h'
+    obtain ⟨Er, hEr, hro⟩ := hheld hn' r hr'
+    by_cases hry : r = y
+    · subst hry; exact ⟨{ Ey with live := false, dtor := false }, by simp [A2.setE], Mode.isRoot_of_ownSlot hm.ownSlot⟩
     · obtain ⟨E', h', hro'⟩ := kill_root (e := .replace) (hv := false) (y := y) hEr hro
       exact ⟨E', by simp only [A2.setE, upd_ne _ _ hry]; exact h', hro'⟩
 
@@ -304,23 +344,9 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
   | new _ => exact ⟨h, fun _ => rfl, same, fun _ _ r hr => by simp [roots, Entry.vdeps, Mode.ownSlot] at hr⟩
   | slit => exact ⟨h, fun _ => rfl, same, fun _ _ r hr => by simp [roots, Entry.vdeps, Mode.ownSlot] at hr⟩
   | @moveOwn y Ey hy hl hm _ _ =>
-    have hwf : CtxWF (A2.setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) :=
-      h.moveOut hy .replace false
-    refine ⟨hwf, fun x => ?_, fun x E1 h1 => ?_, fun _ hn r hr => ?_⟩
-    · by_cases hxy : x = y
-      · subst hxy; simp [A2.setE, hy]
-      · simp only [A2.setE, upd_ne _ _ hxy]; exact kill_dom ..
-    · by_cases hxy : x = y
-      · subst hxy; simp only [A2.setE, upd_same, Option.some.injEq] at h1; subst h1; exact ⟨Ey, hy, rfl⟩
-      · simp only [A2.setE, upd_ne _ _ hxy] at h1
-        obtain ⟨E0, h0, hm0, _⟩ := kill_cmode h1; exact ⟨E0, h0, hm0⟩
-    · have hr' : r ∈ roots Ey.held := by simpa [roots, Entry.vdeps, Mode.ownSlot] using hr
-      have hn' : Ey.ty ≠ .int ∨ Ey.mode = .rootb := by rcases hn with h' | h' <;> simp_all
-      obtain ⟨Er, hEr, hro⟩ := hheld y Ey hy hl hn' r hr'
-      by_cases hry : r = y
-      · subst hry; exact ⟨{ Ey with live := false, dtor := false }, by simp [A2.setE], Mode.isRoot_of_ownSlot hm.ownSlot⟩
-      · obtain ⟨E', h', hro'⟩ := kill_root (e := .replace) (hv := false) (y := y) hEr hro
-        exact ⟨E', by simp only [A2.setE, upd_ne _ _ hry]; exact h', hro'⟩
+    exact RhsT.wf_move h hy hl hm id fun hn => hheld y Ey hy hl hn
+  | @fold y Ey σ hy hl hm _ _ _ hmu _ hu =>
+    exact RhsT.wf_move h hy hl hm (fun _ => hu ▸ Ty.undtor_ne_int_of_isMu hmu) fun hn => hheld y Ey hy hl hn
   | @take y Ey t hy hl hty _ hcan _ _ _ _ =>
     -- Agora #826: `y` replaced, live again, holding nothing
     have hos := hcan.ownSlot
@@ -391,6 +417,9 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
     | lk ms => exact app _ _ (hderive y Ey .inner hy hl hn') (hheld y Ey hy hl hn')
     | cell ms => exact app _ _ (hderive y Ey .inner hy hl hn') (hheld y Ey hy hl hn')
     | dtor f a => exact app _ _ (hderive y Ey .inner hy hl hn') (hheld y Ey hy hl hn')
+    | mus _ _ => exact app _ _ (hderive y Ey .inner hy hl hn') (hheld y Ey hy hl hn')
+    | mup _ _ => exact app _ _ (hderive y Ey .inner hy hl hn') (hheld y Ey hy hl hn')
+    | rv => exact app _ _ (hderive y Ey .inner hy hl hn') (hheld y Ey hy hl hn')
   | @atIdx y n Ey s hy hl ht hmo =>
     refine ⟨h, fun _ => rfl, same, fun _ _ => ?_⟩
     have hn' : Ey.ty ≠ .int ∨ Ey.mode = .rootb := Or.inl (by rw [ht]; simp)
@@ -417,6 +446,9 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
     | lk ms => exact app _ _ (hderive y Ey .inner hy hl hn') (hheld y Ey hy hl hn')
     | cell ms => exact app _ _ (hderive y Ey .inner hy hl hn') (hheld y Ey hy hl hn')
     | dtor f a => exact app _ _ (hderive y Ey .inner hy hl hn') (hheld y Ey hy hl hn')
+    | mus _ _ => exact app _ _ (hderive y Ey .inner hy hl hn') (hheld y Ey hy hl hn')
+    | mup _ _ => exact app _ _ (hderive y Ey .inner hy hl hn') (hheld y Ey hy hl hn')
+    | rv => exact app _ _ (hderive y Ey .inner hy hl hn') (hheld y Ey hy hl hn')
   | @pop y Ey t hy hl ht _ _ =>
     have hwf := h.kill .drop t.holdsView y
     refine ⟨hwf, fun x => kill_dom .., fun x E1 h1 => ?_, fun _ hn r hr => ?_⟩
@@ -435,6 +467,9 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
         | lk => simpa [popE, roots, Entry.vdeps, Mode.ownSlot] using hr
         | cell => simpa [popE, roots, Entry.vdeps, Mode.ownSlot] using hr
         | dtor f a => simpa [popE, roots, Entry.vdeps, Mode.ownSlot] using hr
+        | mus _ _ => simpa [popE, roots, Entry.vdeps, Mode.ownSlot] using hr
+        | mup _ _ => simpa [popE, roots, Entry.vdeps, Mode.ownSlot] using hr
+        | rv => simpa [popE, roots, Entry.vdeps, Mode.ownSlot] using hr
       obtain ⟨Er, hEr, hro⟩ := hheld y Ey hy hl hn' r hr'
       exact kill_root hEr hro
   | @remove y _ Ey t hy hl ht _ _ =>
@@ -455,6 +490,9 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
         | lk => simpa [popE, roots, Entry.vdeps, Mode.ownSlot] using hr
         | cell => simpa [popE, roots, Entry.vdeps, Mode.ownSlot] using hr
         | dtor f a => simpa [popE, roots, Entry.vdeps, Mode.ownSlot] using hr
+        | mus _ _ => simpa [popE, roots, Entry.vdeps, Mode.ownSlot] using hr
+        | mup _ _ => simpa [popE, roots, Entry.vdeps, Mode.ownSlot] using hr
+        | rv => simpa [popE, roots, Entry.vdeps, Mode.ownSlot] using hr
       obtain ⟨Er, hEr, hro⟩ := hheld y Ey hy hl hn' r hr'
       exact kill_root hEr hro
   | @pair y z Ey Ez Γ1 Γ2 Dy Dz hy hly hpa1 hz hlz hpa2 _ =>
@@ -599,6 +637,9 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
         | lk c => exact ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr)
         | cell c => exact ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr)
         | dtor c d => exact ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr)
+        | mus _ _ => exact ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr)
+        | mup _ _ => exact ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr)
+        | rv => exact ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr)
       have hn' : Ey.ty ≠ .int ∨ Ey.mode = .rootb := Or.inl (take_ne_int hty)
       obtain ⟨Er, hEr, hro⟩ := hheld y Ey hy hl hn' r hr'
       by_cases hry : r = y
@@ -632,6 +673,9 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
         | lk c => exact ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr)
         | cell c => exact ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr)
         | dtor c d => exact ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr)
+        | mus _ _ => exact ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr)
+        | mup _ _ => exact ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr)
+        | rv => exact ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr)
       have hn' : Ey.ty ≠ .int ∨ Ey.mode = .rootb := Or.inl (take_ne_int hty)
       obtain ⟨Er, hEr, hro⟩ := hheld y Ey hy hl hn' r hr'
       by_cases hry : r = y
@@ -1045,6 +1089,8 @@ theorem RhsT.domMode {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : R
   | @take y Ey _ hy => exact (DomMode.refl Γ |>.kill .replace false y).setE ⟨Ey, hy, rfl⟩
   | @takeS y Ey _ hy => exact (DomMode.refl Γ |>.kill .replace false y).setE ⟨Ey, hy, rfl⟩
   | @taker y Ey _ _ hy _ _ _ _ _ => exact (DomMode.refl Γ |>.kill .replace false y).setE ⟨Ey, hy, rfl⟩
+  | @fold y Ey _ hy _ _ _ _ _ _ _ =>
+    exact (DomMode.refl Γ |>.kill .replace false y).setE ⟨Ey, hy, rfl⟩
   | _ => exact DomMode.refl Γ
 
 theorem EditArg.domMode {Γ Γ1 : Ctx} {F : List Var} {op : Edit} {t : Ty} {D : List Dep}
@@ -1115,6 +1161,9 @@ theorem CtxWF.unpair {Γ : Ctx} (h : CtxWF Γ) {y x z : Var} {E : Entry} {a b : 
     | lk a => exact hH r (ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr))
     | cell a => exact hH r (ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr))
     | dtor f a => exact hH r (ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr))
+    | mus _ _ => exact hH r (ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr))
+    | mup _ _ => exact hH r (ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr))
+    | rv => exact hH r (ownHeld_roots (by simpa [compE, Entry.vdeps, Mode.ownSlot] using hr))
   have hx1 : A2.setE (A2.kill .replace false y Γ) y { E with live := false, dtor := false } x = none := by
     simp [A2.setE, upd_ne _ _ hxy, A2.kill, hx]
   have hw2 := hw1.add hx1 (hcomp _ a hheld)

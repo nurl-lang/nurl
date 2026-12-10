@@ -253,6 +253,7 @@ theorem EvalR.kinds_of {κ : Nat → Bool} {m m' : Mem} {r : Rhs} {v : Val} {o :
   | expr _ => exact ⟨hk, .int⟩
   | new hes => exact ⟨hk.of_eq rfl rfl rfl, .node fun _ h => by obtain ⟨_, _, rfl⟩ := hes.elem h; exact .int⟩
   | moveOwn hy => exact ⟨hk.set _ (fun _ h => by cases h), hk.st _ _ _ hy⟩
+  | fold hy => exact ⟨hk.set _ (fun _ h => by cases h), hk.st _ _ _ hy⟩
   | take hy =>
     exact ⟨(hk.of_eq (m' := { m with alloc := upd (upd m.alloc m.nid true) (m.nid + 1) true, nid := m.nid + 2 })
       rfl rfl rfl).set _

@@ -604,11 +604,13 @@ $ `stdlib/core/slice.nu`
 //
 // state: [0] flushed offset into pending, [1] failed, [2] starved — a queue
 // was refused for lack of room, so the owner owes the application a control
-// event once a flush frees some.
+// event once a flush frees some, [3] wire bytes ever queued, [4] wire bytes
+// ever written (so an owner can tell when a frame it queued has left:
+// h2_frame_writer_mark, h2_frame_writer_written).
 : H2FrameWriter { TcpConn tcp ( Vec u ) pending ( Vec u ) head ( Vec i ) state i max_pending }
 
 @ h2_frame_writer TcpConn tcp i max_pending → H2FrameWriter {
-    ^ @ H2FrameWriter { tcp ( vec_new [u] ) ( vec_with_cap [u] 9 ) ( vec_zeroed [i] 3 ) max_pending }
+    ^ @ H2FrameWriter { tcp ( vec_new [u] ) ( vec_with_cap [u] 9 ) ( vec_zeroed [i] 5 ) max_pending }
 }
 
 // The state words, in place (a Vec so that every copy of the writer shares
@@ -631,15 +633,30 @@ $ `stdlib/core/slice.nu`
 // Conservative TLS overhead reservation (covers TLS1.2 AES explicit nonces as
 // well as TLS1.3). Check before sealing: rejected data must not consume a nonce.
 @ h2_frame_writer_room H2FrameWriter writer i plaintext_bytes → b {
+    ^ <= ( __h2w_reserve plaintext_bytes ) - . writer max_pending ( h2_frame_writer_pending writer )
+}
+
+// Would `plaintext_bytes` fit once everything queued has left?
+@ h2_frame_writer_fits H2FrameWriter writer i plaintext_bytes → b {
+    ^ <= ( __h2w_reserve plaintext_bytes ) . writer max_pending
+}
+
+@ __h2w_reserve i plaintext_bytes → i {
     : i records + / plaintext_bytes 16384 1
     // Also reserve one TLS KeyUpdate response that prepare_write may prepend.
-    : i reserve + 64 + plaintext_bytes * records 40
-    ^ <= reserve - . writer max_pending ( h2_frame_writer_pending writer )
+    ^ + 64 + plaintext_bytes * records 40
 }
 
 // The application asked for room and was refused: remember to tell it when
 // a flush makes some.
 @ h2_frame_writer_starve H2FrameWriter writer → v { ( __h2w_set writer 2 1 ) }
+
+// Where the writer's output stands: everything queued so far has left
+// once h2_frame_writer_written reaches this.
+@ h2_frame_writer_mark H2FrameWriter writer → i { ^ ( __h2w_get writer 3 ) }
+
+// Wire bytes the socket has taken, ever.
+@ h2_frame_writer_written H2FrameWriter writer → i { ^ ( __h2w_get writer 4 ) }
 
 @ h2_frame_writer_take_starved H2FrameWriter writer → b {
     : i starved ( __h2w_get writer 2 )
@@ -651,7 +668,15 @@ $ `stdlib/core/slice.nu`
     ? != 0 ( __h2w_get writer 1 ) { ^ @ !v H2FrameErr { F H2FrameWriteIo } } {}
     : i n ( vec_len [u] . frame payload )
     ? > n max_frame_size { ^ @ !v H2FrameErr { F H2FrameOversized } } {}
-    ? ! ( h2_frame_writer_room writer + 9 n ) {
+    // A control frame (RST_STREAM, WINDOW_UPDATE, GOAWAY, a PING or
+    // SETTINGS answer) gets 64 KiB more than the bound: it is small, the
+    // peer's own frames pace it (its floods are refused elsewhere), and
+    // held back behind a full queue of DATA it would stall what that
+    // queue waits for.
+    : i ft . frame frame_type
+    : b control & & & != ft 0 != ft 1 != ft 9 != ft 5
+    : i slack ? control 65536 0
+    ? < - + . writer max_pending slack ( h2_frame_writer_pending writer ) ( __h2w_reserve + 9 n ) {
         ( h2_frame_writer_starve writer )
         ^ @ !v H2FrameErr { F H2FrameWouldBlock }
     } {}
@@ -659,9 +684,13 @@ $ `stdlib/core/slice.nu`
     ? > offset 0 { ( h2_rx_consume . writer pending offset ) ( __h2w_set writer 0 0 ) } {}
     ( vec_clear [u] . writer head )
     ( h2_push_frame_header . writer head n . frame frame_type . frame flags . frame stream_id )
+    : i before ( vec_len [u] . writer pending )
     : !v NetErr encoded ( tcp_prepare_write2_to . writer tcp . writer pending . writer head . frame payload )
     ?? encoded {
-        T _ → ^ @ !v H2FrameErr { T 0 }
+        T _ → {
+            ( __h2w_set writer 3 + ( __h2w_get writer 3 ) - ( vec_len [u] . writer pending ) before )
+            ^ @ !v H2FrameErr { T 0 }
+        }
         F _ → {
             ( __h2w_set writer 1 1 )
             ^ @ !v H2FrameErr { F H2FrameWriteIo }
@@ -677,6 +706,7 @@ $ `stdlib/core/slice.nu`
     : !i NetErr sent ( tcp_try_write_wire . writer tcp . writer pending offset )
     ?? sent {
         T count → {
+            ( __h2w_set writer 4 + ( __h2w_get writer 4 ) count )
             : i next + offset count
             ? == next ( vec_len [u] . writer pending ) {
                 ( vec_clear [u] . writer pending ) ( __h2w_set writer 0 0 )
@@ -698,4 +728,5 @@ $ `stdlib/core/slice.nu`
 @ h2_frame_writer_controls H2FrameWriter writer → v {
     ? < - . writer max_pending ( h2_frame_writer_pending writer ) 64 { ^ } {}
     : i appended ( tcp_prepare_control_to . writer tcp . writer pending )
+    ? > appended 0 { ( __h2w_set writer 3 + ( __h2w_get writer 3 ) appended ) } {}
 }

@@ -15,12 +15,28 @@ context. `NoPin` says no borrowed parameter changes the binding by name,
 and `DtorSafe` says no armed destructor views it. Over a supported context
 (`Supported2 Γ D`) both are decided by loops over `D` (`noPinB_sound`,
 `dtorSafeB_sound`). `inferRhs2_sound` gives `RhsT`. The other A2 forms
-(fields, enums, closures, shares, regions) and fresh borrows follow.
+(fields, enums, closures, shares, regions) follow. A borrow of a frame's own
+binding is fresh (AGORA-909): `edit false` changes through it.
 -/
 
 namespace C
 
 open A2
+
+/-- A frame's own binding's mode (an owner, or an `inout` parameter), decided
+    (AGORA-909: what a fresh borrow may be taken from). -/
+def isFrame (m : Mode) : Bool :=
+  match m with
+  | .own => true
+  | .inout _ => true
+  | _ => false
+
+theorem isFrame_sound {m : Mode} (h : isFrame m = true) : m.frame := by
+  unfold isFrame at h; split at h
+  · exact Or.inl rfl
+  · rename_i b; exact Or.inr ⟨b, rfl⟩
+  · cases h
+
 
 /-- `Γ` names nothing outside `D`. -/
 def Supported2 (Γ : Ctx) (D : List Var) : Prop := ∀ v, v ∉ D → Γ v = none
@@ -155,7 +171,7 @@ def inferRhs2 (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry �
     | none => none
   | .borrow y => match liveE2 Γ y with
     | some E => match vecElem2 E.ty with
-      | some _ => some (⟨E.ty, .bor, true, derive y E .self, E.held, false, false, false, false⟩, Γ)
+      | some _ => some (⟨E.ty, .bor, true, derive y E .self, E.held, false, false, isFrame E.mode, false⟩, Γ)
       | none => none
     | none => none
   | .at y i => match liveE2 Γ y with
@@ -188,6 +204,14 @@ def inferRhs2 (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry �
           ownFreeB y E then
           some (popE y E t, kill .drop t.holdsView y Γ) else none
       | none => none
+    | none => none
+  -- AGORA-1187: a recursive enum's value rolled into its `mus` type, an own-move of the unrolled value
+  | .fold y σ => match liveE2 Γ y with
+    | some E => if canDoB2 E.mode .replace && decide (y ∉ F) && noPinB D Γ y && dtorSafeB D Γ .replace false y &&
+        σ.isMu && σ.ok && decide (σ.undtor = E.ty) && ownFreeB y E then
+          some (⟨σ, .own, true, [], E.held, false, false, false, false⟩,
+            setE (kill .replace false y Γ) y { E with live := false, dtor := false })
+        else none
     | none => none
   | _ => none
 
@@ -237,7 +261,7 @@ theorem inferRhs2_sound {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
       obtain ⟨hy, hl⟩ := liveE2_some hE0
       split at h
       · rename_i t ht; cases h
-        exact .borrow (f := false) hy hl (vecElem2_some ht) (fun e => by cases e)
+        exact .borrow (f := isFrame E0.mode) hy hl (vecElem2_some ht) (fun e => ⟨E0, hy, Or.inl (isFrame_sound e)⟩)
       · cases h
     · cases h
   | «at» y i =>
@@ -310,6 +334,20 @@ theorem inferRhs2_sound {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
           exact .remove hy hl (vecElem2_some ht) (canDoB2_sound hcd) hF (dtorSafeB_sound hs hd) (checkExpr2_sound hi)
             (ownFreeB_sound ho)
         · cases h
+      · cases h
+    · cases h
+  | fold y σ =>
+    simp only [inferRhs2] at h
+    split at h
+    · rename_i E0 hE0
+      obtain ⟨hy, hl⟩ := liveE2_some hE0
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+        obtain ⟨⟨⟨⟨⟨⟨⟨hcd, hF⟩, hp⟩, hd⟩, hmu⟩, hok⟩, heq⟩, ho⟩ := hc
+        cases h
+        exact .fold hy hl (canDoB2_sound hcd) hF (noPinB_sound hs hp) (dtorSafeB_sound hs hd) hmu hok heq
+          (ownFreeB_sound ho)
       · cases h
     · cases h
   | _ => simp [inferRhs2] at h

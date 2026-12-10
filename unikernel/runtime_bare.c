@@ -198,6 +198,10 @@ struct NbCoro {
 #ifdef NURL_SIM
     unsigned long long sim_id;    /* creation number: the trace's name for it */
 #endif
+    /* nurl_fiber_park_io_with_mutex_ms: a socket wait that a
+     * nurl_fiber_wake ends too (io_woken, set only while io_wakeable). */
+    int          io_wakeable;
+    int          io_woken;
     int          wake_pending;    /* an unpark that arrived before the
                                    * park — consumed by the next park   */
     int          owns_env;        /* free env after the body returns    */
@@ -1452,9 +1456,42 @@ long long nurl_fiber_park_with_mutex_ms(long long mutex_h, long long ms) {
  * a lost race leaves no permit behind to cut short an unrelated park. */
 long long nurl_fiber_wake(long long h) {
     NbCoro *c = (NbCoro *)(unsigned long)h;
+    /* a wakeable socket wait sees the wake whether or not it is parked
+     * at this moment (net/sockets.nu __wait_k looks before each park) */
+    if (c && c->io_wakeable) c->io_woken = 1;
     if (!c || c->state != NB_PARKED) return 0;
     nurl_fiber_unpark(h);
     return 1;
+}
+
+/* The socket wait's half of nurl_fiber_park_io_with_mutex_ms: has a
+ * nurl_fiber_wake come for the waiting coroutine? (net/sockets.nu) */
+long long nurl_bare_io_woken(void) { return nb_current ? nb_current->io_woken : 0; }
+
+/* net/sockets.nu's, in an image with the network stack; weak, so an
+ * image without one (the nolibc test runner's) still links and has no
+ * socket to wait on. */
+extern long long nurl_reactor_wait_io(long long fd, long long events, long long timeout_ms)
+    __attribute__((weak));
+
+/* nurl_fiber_park_with_mutex_ms that also ends when `fd` is ready for
+ * `events` — the hosted runtime's contract: 1 ready, 2 woken by
+ * nurl_fiber_wake, 0 the deadline passed, the mutex released; -1 not on
+ * a coroutine. One vCPU and cooperative scheduling: nothing runs between
+ * the release and the socket wait's first look at io_woken, so the
+ * mutex can go first. */
+long long nurl_fiber_park_io_with_mutex_ms(long long mutex_h, long long fd,
+                                           long long events, long long ms) {
+    if (fd < 0) return nurl_fiber_park_with_mutex_ms(mutex_h, ms);
+    NbCoro *c = nb_current;
+    if (!c || !nurl_reactor_wait_io) return -1;
+    c->io_woken = 0;
+    c->io_wakeable = 1;
+    if (mutex_h) nurl__bare_mutex_release((void *)(unsigned long)mutex_h);
+    long long r = nurl_reactor_wait_io(fd, events, ms);
+    c->io_wakeable = 0;
+    if (c->io_woken) { c->io_woken = 0; return 2; }
+    return r < 0 ? 1 : r;
 }
 
 void nurl_fiber_join(long long h) {

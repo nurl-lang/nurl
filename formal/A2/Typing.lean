@@ -169,6 +169,9 @@ def rootKind (t : Ty) (k : Kind) : Kind :=
   | .sum _ _, .self => .view
   | .fn _ _, .self => .view
   | .dtor _ _, .self => .view   -- A2-drop.3: a destructor value is lent as a struct is
+  | .mus _ _, .self => .view   -- AGORA-1187: so is a recursive enum's or struct's
+  | .mup _ _, .self => .view
+  | .rv, .self => .view
   | _, k => k
 
 /-- A root lends in the way asked, or (a whole struct, view or closure) as a view. -/
@@ -1277,6 +1280,9 @@ def elemE (y : Var) (E : Entry) : Ty → Entry
   | .cell t => ⟨.cell t, .bor, true, derive y E .inner, E.held, false, false, false, false⟩
   | .dtor f t => ⟨.dtor f t, .bor, true, derive y E .inner, E.held, false, false, false, false⟩
   | .rguard t => ⟨.rguard t, .bor, true, derive y E .inner, E.held, false, false, false, false⟩
+  | .mus a b => ⟨.mus a b, .bor, true, derive y E .inner, E.held, false, false, false, false⟩
+  | .mup a b => ⟨.mup a b, .bor, true, derive y E .inner, E.held, false, false, false, false⟩
+  | .rv => ⟨.rv, .bor, true, derive y E .inner, E.held, false, false, false, false⟩
 
 /-- An element moved out of `y` by `vec_pop`: an element `Vec` or struct is
     owned. -/
@@ -1290,6 +1296,9 @@ def popE (y : Var) (E : Entry) : Ty → Entry
   | .cell t => ⟨.cell t, .own, true, [], E.held, false, false, false, false⟩
   | .dtor f t => ⟨.dtor f t, .own, true, [], E.held, false, false, false, false⟩
   | .rguard t => ⟨.rguard t, .own, true, [], E.held, false, false, false, false⟩
+  | .mus a b => ⟨.mus a b, .own, true, [], E.held, false, false, false, false⟩
+  | .mup a b => ⟨.mup a b, .own, true, [], E.held, false, false, false, false⟩
+  | .rv => ⟨.rv, .own, true, [], E.held, false, false, false, false⟩
   | t => elemE y E t
 
 /-- Agora #607: what moves out of a drained `Vec` is owned, at its own type. -/
@@ -1500,6 +1509,14 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       Γ y = some E → E.live = true → canDo E.mode .replace → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
       (hof : OwnFree y E := by own_free) →
       RhsT Γ F (.var y) ⟨E.ty, .own, true, [], E.held, false, false, false, false⟩
+        (setE (kill .replace false y Γ) y { E with live := false, dtor := false })
+  /-- AGORA-1187: an owner moves into a binding of a recursive type that
+      unfolds to its own (the fold; what unfolds needs no rule: every
+      elimination reads a type under its wrappers, `Ty.undtor`). -/
+  | fold {y : Var} {E : Entry} {σ : Ty} :
+      Γ y = some E → E.live = true → canDo E.mode .replace → y ∉ F → NoPin Γ y → DtorSafe Γ .replace false y →
+      σ.isMu = true → σ.ok = true → σ.undtor = E.ty → (hof : OwnFree y E := by own_free) →
+      RhsT Γ F (.fold y σ) ⟨σ, .own, true, [], E.held, false, false, false, false⟩
         (setE (kill .replace false y Γ) y { E with live := false, dtor := false })
   | copyRoot {y : Var} {E : Entry} :
       Γ y = some E → E.live = true → E.mode = .rootb →
@@ -1876,6 +1893,7 @@ theorem RhsT.out {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT 
   | expr => exact ⟨Or.inr rfl, rfl⟩
   | new => exact ⟨Or.inl rfl, rfl⟩
   | moveOwn => exact ⟨Or.inl rfl, rfl⟩
+  | fold => exact ⟨Or.inl rfl, rfl⟩
   | copyRoot => exact ⟨Or.inr rfl, rfl⟩
   | copyBor _ hl hm => exact ⟨Or.inr hm, hl⟩
   | moveUp => exact ⟨Or.inl rfl, rfl⟩
@@ -1946,6 +1964,7 @@ def Entry.rootTo (y x : Var) (E : Entry) : Entry := { E with held := A2.rootTo y
   | .var y => some y
   | .takel y => some y
   | .taker y => some y
+  | .fold y _ => some y
   | _ => none
 
 /-- AGORA-1177: the literal `letk`, `letdk` and `assignk` type: the moved
@@ -2568,7 +2587,7 @@ theorem Entry.rootTo_vdeps {y x : Var} {E : Entry} (h : E.mode.ownSlot = true) :
   unfold Rhs.bindE; rw [h]
 
 /-- ... as `simp` finds it, from the right-hand side's form. -/
-@[simp] theorem Rhs.bindE_of_noMove {r : Rhs} (h : ∀ y, r ≠ .var y ∧ r ≠ .takel y ∧ r ≠ .taker y) (x : Var)
+@[simp] theorem Rhs.bindE_of_noMove {r : Rhs} (h : ∀ y, r ≠ .var y ∧ r ≠ .takel y ∧ r ≠ .taker y ∧ ∀ σ, r ≠ .fold y σ) (x : Var)
     (E : Entry) : r.bindE x E = E :=
   Rhs.bindE_of_ne (by cases r <;> simp_all) x E
 
@@ -3046,6 +3065,12 @@ theorem RhsT.noRootFrom {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hw 
     hw y Ey hy hly hny d (List.mem_append_right _ hdy) hnm ho
   cases hr <;> simp only [Rhs.movesFrom, Option.some.injEq, reduceCtorEq] at hmf <;> subst hmf
   · rename_i Ey hy hly _ _ _ _ _; exact hv hy hly (by first | simpa using hn | exact Or.inl (by simpa using hn)) hd
+  · -- AGORA-1187: the fold's owner is of the type `σ` unfolds to, a sum or
+    -- a product
+    rename_i Ey σ hy hly _ _ _ _ hmu _ hu _
+    have hne : Ey.ty ≠ .int := by
+      rw [← hu]; cases σ <;> simp [Ty.isMu] at hmu <;> simp [Ty.undtor]
+    exact hv hy hly (Or.inl hne) hd
   · rename_i Ey hy hly _; exact hv hy hly (by first | simpa using hn | exact Or.inl (by simpa using hn)) hd
   · rename_i Ey hy hly _; exact hv hy hly (by first | simpa using hn | exact Or.inl (by simpa using hn)) hd
   · rename_i Ey _ _ _ hy hly _ _ _ _ hty _ _; exact hv hy hly (Or.inl (by rw [hty]; simp)) hd
@@ -4324,6 +4349,15 @@ theorem hasFn_holdsView {t : Ty} (h : t.hasFn = true) : t.holdsView = true := by
   | cell t ih => exact ih h
   | dtor _ t ih => exact ih h
   | rguard t ih => exact ih h
+  | mus a b iha ihb =>
+    simp only [Ty.hasFn, Bool.or_eq_true] at h
+    simp only [Ty.holdsView, Bool.or_eq_true]
+    exact h.imp iha ihb
+  | mup a b iha ihb =>
+    simp only [Ty.hasFn, Bool.or_eq_true] at h
+    simp only [Ty.holdsView, Bool.or_eq_true]
+    exact h.imp iha ihb
+  | rv => cases h
 
 /-- A3.5b: the environment of a Send closure (its type's `q` is not `any`)
     holds no view, so no closure that holds bindings by name, and the closure
@@ -4537,6 +4571,7 @@ def Rhs.vars : Rhs → List Var
   | .getr y => [y]
   | .takel y => [y]
   | .taker y => [y]
+  | .fold y _ => [y]
   | .pack _ _ _ y cs => y :: cs.map (·.1)
   | .arcNew _ y => [y]
   | .arcClone a => [a]

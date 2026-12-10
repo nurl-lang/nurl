@@ -1,0 +1,11 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+slow answered: ok
+fast answered: ok
+the fast one did not wait for the slow one: ok
+300 KB echoed through flow control: ok
+an upload answered early, and its connection after: ok
+150 uploads answered early on one connection: ok
+http3_streams: all checks passed

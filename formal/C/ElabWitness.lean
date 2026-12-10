@@ -1057,9 +1057,18 @@ example : (elabS3 (irThrW (thrVs ++ [["v", "8", "1", "1", "0", "7", "-1", "e", "
     (thrSpawn ++ [["let", "8", "agg", "F", "1", "c"]] ++ thrMatch) thrErrTy)).isNone := by decide +kernel
 example : (elabS3 (irThrW (thrVs ++ [["v", "8", "1", "1", "0", "7", "-1", "e", "{ i1, i64 }"]])
     (thrSpawn ++ [["let", "8", "agg", "F", "1", "c"]] ++ thrMatch) thrErrTy)).isSome := by decide +kernel
-/-- …and a result type where the program spawns no thread (A2's
-    translation reads it as an option of two members, which it is not). -/
-example : (elabL (strs (irM [["v", "0", "1", "1", "0", "1", "-1", "r", "{ i1, i64, i64 }"]] [["ret", "c"]] []))).isNone := by
+/-- …and a result type where the program spawns no thread is read as one
+    too (`.sum E T`, AGORA-1187), as the translator reads it; a result
+    holding raw text is refused. -/
+example : (elabL (strs (irM [["v", "0", "1", "1", "0", "1", "-1", "r", "{ i1, i64, i64 }"]] [["ret", "c"]] []))).isSome := by
+  decide +kernel
+example : (elabL (strs (irM [["v", "0", "1", "1", "0", "1", "-1", "r", "{ i1, i8*, i64 }"]] [["ret", "c"]] []))).isNone := by
+  decide +kernel
+/-- …as `.sum E T`, the error first: with payloads of two types, a `Vec`
+    error and a number result, the order is the type's, not either way. -/
+example : tyR [] [] tyFuel [] (enc "{ i1, i64, %Vec__i64 }") = some (.sum (.vec .int) .int) := by
+  decide +kernel
+example : tyR [] [] tyFuel [] (enc "{ i1, i64, %Vec__i64 }") ≠ some (.sum .int (.vec .int)) := by
   decide +kernel
 
 /-! ### Conditional stub elaboration witness (AGORA-1036) -/
