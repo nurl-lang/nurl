@@ -1723,10 +1723,11 @@ $ `util.nu`
                 }
             } {}
         }
-        // (A raw text, `i8*`, owns or not by the slot it is in, not by its
-        // type: a view of a String's bytes is one too. A slot of it is an
-        // owner where `__nurl_rawstr_release` releases it - AGORA-1206.)
-        ? & > ( string_len ot ) 0 ! ( nc_is ot `i8*` ) {
+        // (A raw text's own release, `__nurl_rawstr_release`, is not a
+        // `__dropif_` wrapper and makes no type an owner: its slot is one -
+        // AGORA-1206. A generic wrapper keeps the type it frees an owner,
+        // `i8*` included, so a borrowed value stored for it stays lent.)
+        ? > ( string_len ot ) 0 {
             ( ll_map_set owning_types ( string_data ot ) 1 )
             : i ni ( ll_map_get named_idx ( string_data ot ) )
             ? >= ni 0 {

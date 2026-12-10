@@ -3473,9 +3473,12 @@ $ `tv_core.nu`
                     } {}
                 } {}
             } {}
-            // 0a. a pointer into a raw slot, and a store through one: the
-            // slot's null facts no longer hold (AGORA-1206)
-            ? & > ( map_len [String i] raw_slots ) 0 | >= ( nurl_str_find ls ` = getelementptr ` ) 0 >= ( nurl_str_find ls ` = bitcast ` ) 0 {
+            // 0a. a pointer derived from a raw slot, and a store through one
+            // (AGORA-1206). Every instruction that defines a register from the
+            // slot's address - `getelementptr`, `bitcast`, `select`, `phi`,
+            // `ptrtoint`, a call's result - may yield it; only a `load` reads
+            // the slot's value instead.
+            ? & & > ( map_len [String i] raw_slots ) 0 == 37 ( nurl_str_get ls 2 ) < ( nurl_str_find ls ` = load ` ) 0 {
                 : ( Vec String ) aw ( string_split ( string_from ls ) ` ` )
                 : String adef ( ll_first_word ls )
                 : ~ i awi 0
