@@ -8629,7 +8629,8 @@ long long nurl_fiber_sleep_ms(long long ms);
  *     not park (nurl__reactor_read_shut);
  *   - a socket has at most one notification in the port, and an edge
  *     that comes while it waits there to be dequeued is DROPPED, not
- *     added to its event mask (measured on Windows 11 and Server 2025:
+ *     added to its event mask (measured on Windows 11; the Server 2025
+ *     CI runner stalled the same way:
  *     a writer's OUT edge, raised while the IN notification its peer's
  *     bytes raised was queued, never arrived — its fiber slept on with
  *     an empty send buffer, AGORA-1235). So a dequeued notification
