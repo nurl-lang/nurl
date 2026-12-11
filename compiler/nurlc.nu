@@ -120582,24 +120582,30 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         ? | | ( seq sb `1` ) ( seq sb `local` ) ( seq sb `elem` ) { ^ ( nurl_str_cat `1` `` ) } {}
         ? == ( nurl_str_get sb 0 ) 33 { ^ ( nurl_str_cat sb `` ) } {}
         ? == ( nurl_str_get sb 0 ) 64 {
-            : s lr0 ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print lr0 ) ( nurl_print ` = load i1, ptr ` ) ( nurl_print ( nurl_str_slice sb 1 - ( nurl_str_len sb ) 1 ) ) ( nurl_print `\n` )
-            // (…and not where the binding owns its value now, by its flag: a
-            // read before an `=` in a loop - `= r a` on one run, which made
-            // the slot "lent", then `= r ( mk )` on another, which gave r a
-            // value of its own and left the slot as it was - reads the slot
-            // on the run after. By the slot alone the fresh value was lent
-            // to the caller and leaked, AGORA-1234. Only a `: ~` binding read
-            // in a loop can be read so, and only a returned wrap's payload
-            // (lc_pub) hands the answer to the caller: a store that reads a
-            // stale "lent" copies, which the binding's flag then drops. At the
-            // bind the slot is the flag's negation, so this changes nothing
-            // else.)
-            : s lr ? && && lc_pub != 0 g_loop_nest && != 0 ( nurl_sym_len2 syms val `__mutable` ) != 0 ( nurl_sym_len2 syms up `__live` ) ( __and_not cg lr0 ( mem_udrop_flag_get syms cg up ) ) lr0
+            // (…by its flag instead, where the slot may be stale: a read placed
+            // before an `=` in a loop reads the slot on the run after it, and
+            // an `=` writes the slot only where it lends a parameter
+            // (__slot_lent_on_param). `= r ( mk )` after `= r a` left it
+            // "lent" for a value of r's own - the fresh value was lent to the
+            // caller and leaked; `= r ( either a 1 )` left the bind's "owned"
+            // for the caller's value - the wrap handed it back as owned. The
+            // flag is set exactly while r holds a value of its own (clear
+            // because it moved out is a use the walk refuses), and at the
+            // bind the slot is its negation, so this changes nothing else.
+            // Only a `: ~` binding read in a loop can be read so, and only a
+            // returned wrap's payload (lc_pub) hands the answer to the caller:
+            // a store that reads a stale "lent" copies, which the binding's
+            // flag then drops. AGORA-1234.)
+            : b __bystale && && lc_pub != 0 g_loop_nest && != 0 ( nurl_sym_len2 syms val `__mutable` ) != 0 ( nurl_sym_len2 syms up `__live` )
+            : s lr ? __bystale ( __not_i1 cg ( mem_udrop_flag_get syms cg up ) ) ( nurl_cg_reg cg )
+            ? ! __bystale { ( nurl_print `  ` ) ( nurl_print lr ) ( nurl_print ` = load i1, ptr ` ) ( nurl_print ( nurl_str_slice sb 1 - ( nurl_str_len sb ) 1 ) ) ( nurl_print `\n` ) } {}
             // (A binding of a call, `: ( Vec u ) v ( vec_with_cap … )`, is
             // lent exactly where that call lent it: __mem_bind_bit's
             // `__sbcn`. Not a cursor over another value.)
-            ? & lc_pub == 0 ( nurl_sym_len2 syms up `__alias` ) {
+            // (Not one read by its flag: an `=` gave it another call's value
+            // since, or a parameter's, so the slot's call does not answer for
+            // it - the wrap answers per call, mem_hown_mark_dyn.)
+            ? & & lc_pub ! __bystale == 0 ( nurl_sym_len2 syms up `__alias` ) {
                 ( nurl_sym_def syms `__last_lc_pair__` ( nurl_sym_get2 syms ( nurl_str_slice sb 1 - ( nurl_str_len sb ) 1 ) `__sbcn` ) )
                 ( nurl_sym_def syms `__last_lc_reg__` lr )
                 = g_lc_at g_lc_seq
@@ -120620,7 +120626,17 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         // (A binding some `=` or `:` gave a call's lend, on the runs the
         // call lent: it owns its value exactly where its flag says, and
         // holds that lend where it does not - __mlent_note.)
-        ? & == 0 ( nurl_str_len al ) ( __mlent_of syms up ) {
+        // (…and one an `=` further on in the loop may give one: a returned
+        // wrap's payload (lc_pub) read in a loop is read on the run after
+        // that `=`, which marks the binding only for what is compiled after
+        // it. By its `__sborrow` alone it was owned, and `= r ( either a 1
+        // )` on one run had the wrap hand the caller's value back as owned
+        // on the next, AGORA-1234. A `: ~` binding with a flag only: its
+        // flag is set exactly while it holds a value of its own (clear
+        // because the value moved out is a use the walk refuses), so where
+        // no `=` lends, "not the flag" is "owned", as before.)
+        : b __mlent_ahead && && && lc_pub != 0 g_loop_nest == 0 ( nurl_sym_len2 syms up `__sborrow` ) && != 0 ( nurl_sym_len2 syms val `__mutable` ) != 0 ( nurl_sym_len2 syms up `__live` )
+        ? & == 0 ( nurl_str_len al ) | ( __mlent_of syms up ) __mlent_ahead {
             : s mf ( mem_udrop_flag_get syms cg up )
             : s mr ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print mr ) ( nurl_print ` = xor i1 ` ) ( nurl_print mf ) ( nurl_print `, 1\n` )

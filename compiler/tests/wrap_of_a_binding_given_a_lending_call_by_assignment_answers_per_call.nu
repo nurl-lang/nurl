@@ -12,7 +12,8 @@
 // `=` too, on the run after it: the binding's call slot says "lent" from the
 // `=` on - and given a fresh value again on a later run, handed back after
 // that by its flag, which owns it there: every outcome runs clean under
-// the sanitizer.
+// the sanitizer. So is a call's per-call result given by `=` and handed
+// back before it on the next run.
 
 $ `stdlib/core/string.nu`
 
@@ -109,6 +110,34 @@ $ `stdlib/core/string.nu`
     ^ r
 }
 
+// Given a call's per-call result by `=` in the loop, handed back before
+// the `=` on the run after it: the binding's slot still says what its
+// bind said ("owned"), and the wrap answers by its flag, which the `=` set
+// to the call's answer - lent, where the call handed back `a`.
+@ wrap_s_loop_call_early String a i n → ?String {
+    : ~ String r ( string_from `made in wrap_s_loop_call_early, long enough for the heap` )
+    : ~ i k 0
+    ~ < k n {
+        ? == k 1 { ^ @ ?String { T r } } {}
+        = r ( either_s a 1 )
+        = k + k 1
+    }
+    ^ @ ?String { T r }
+}
+
+// …a fresh result on one run and the caller's on the next, handed back
+// on the run after that.
+@ wrap_s_loop_call_alt String a i n → ?String {
+    : ~ String r ( string_from `made in wrap_s_loop_call_alt, long enough for the heap` )
+    : ~ i k 0
+    ~ < k n {
+        ? == k 2 { ^ @ ?String { T r } } {}
+        = r ( either_s a % k 2 )
+        = k + k 1
+    }
+    ^ @ ?String { T r }
+}
+
 @ wrap_r R a i c i d → ?R {
     : ~ R r ( mk )
     : R s ( either a c )
@@ -148,6 +177,11 @@ $ `stdlib/core/string.nu`
         : String w ( ret_s_fresh_after keep f )
         ( nurl_println ( nurl_str_cat4 `fresh after: ` ( nurl_str_int ( len_s ( wrap_s_fresh_after keep f ) ) ) ` ` ( nurl_str_int ( nurl_str_len ( string_data w ) ) ) ) )
         = f + f 1
+    }
+    : ~ i g 0
+    ~ < g 4 {
+        ( nurl_println ( nurl_str_cat4 `call after: ` ( nurl_str_int ( len_s ( wrap_s_loop_call_early keep g ) ) ) ` ` ( nurl_str_int ( len_s ( wrap_s_loop_call_alt keep g ) ) ) ) )
+        = g + g 1
     }
     ( nurl_println ( string_data keep ) )
     ( nurl_println ( string_data . keep_r b ) )
