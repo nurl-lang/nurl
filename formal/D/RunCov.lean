@@ -27,69 +27,95 @@ namespace D.Tie
 
 open A2 A3
 
-/-- The slot `y`, owned in `M`, is covered along the statement's spine in
-    memory `m`. -/
-def Cov (M : Mem) (y : Var) (m : Mem) : Stmt → Prop
-  | .seq a b => (Pend b ∧ a.noex = true) ∨ Cov M y m a
-  | .scope _ s => Cov M y m s
-  | .scopeD _ _ s => Cov M y m s
-  | .rbind _ s => Cov M y m s
-  | .scopeL _ _ _ s => Cov M y m s
-  | .block s => Cov M y m s
-  | .give _ _ _ s => Cov M y m s
-  | .frozen _ io s => (y ∈ io → Owns M y) ∧ (y ∈ io ∨ Cov M y m s)
-  | .catchR _ m0 _ => KO (M.st y) (m0.st y)
+/-- The slot `y`, in `M`, is covered along the statement's spine in memory
+    `m`. With `any = false` (a heapless slot), `KOA false` rules out in-place
+    replacement of a heapless value, and a frozen node only records slots that
+    already owned heap addresses. -/
+def CovA (any : Bool) (M : Mem) (y : Var) (m : Mem) : Stmt → Prop
+  | .seq a b => (Pend b ∧ a.noex = true) ∨ CovA any M y m a
+  | .scope _ s => CovA any M y m s
+  | .scopeD _ _ s => CovA any M y m s
+  | .rbind _ s => CovA any M y m s
+  | .scopeL _ _ _ s => CovA any M y m s
+  | .block s => CovA any M y m s
+  | .give _ _ _ s => CovA any M y m s
+  | .frozen _ io s =>
+      (y ∈ io → ∃ T, M.st y = some ⟨true, some T⟩ ∧ (any = true ∨ T.ids ≠ [])) ∧
+      (y ∈ io ∨ CovA any M y m s)
+  | .catchR _ m0 _ => KOA any (M.st y) (m0.st y)
   | .panic => True
-  | _ => KO (M.st y) (m.st y)
+  | _ => KOA any (M.st y) (m.st y)
+
+abbrev Cov := CovA true
+
+theorem covA_of_src {any : Bool} {M m : Mem} {y : Var} {s : Stmt} (hs : s.src = true)
+    (hk : KOA any (M.st y) (m.st y)) : CovA any M y m s := by
+  induction s <;> simp_all [CovA, Stmt.src]
 
 theorem cov_of_src {M m : Mem} {y : Var} {s : Stmt} (hs : s.src = true)
-    (hk : KO (M.st y) (m.st y)) : Cov M y m s := by
-  induction s <;> simp_all [Cov, Stmt.src]
+    (hk : KOA true (M.st y) (m.st y)) : Cov M y m s := covA_of_src hs hk
 
-theorem cov_src_inv {M m : Mem} {y : Var} {s : Stmt} (hs : s.src = true)
-    (hc : Cov M y m s) : KO (M.st y) (m.st y) ∨ Pend s := by
+theorem covA_src_inv {any : Bool} {M m : Mem} {y : Var} {s : Stmt} (hs : s.src = true)
+    (hc : CovA any M y m s) : KOA any (M.st y) (m.st y) ∨ Pend s := by
   induction s with
   | seq a b iha _ =>
-    simp only [Cov, Pend, Stmt.src, Bool.and_eq_true] at hc hs ⊢
+    simp only [CovA, Pend, Stmt.src, Bool.and_eq_true] at hc hs ⊢
     rcases hc with h | h
     · exact .inr (.inr h)
     · exact (iha hs.1 h).imp id .inl
   | panic => exact .inr trivial
   | block _ ih => exact ih hs hc
-  | _ => simp_all [Cov, Stmt.src]
+  | _ => simp_all [CovA, Stmt.src]
 
-theorem cov_of_pend {M m : Mem} {y : Var} {s : Stmt} (hs : s.src = true) (hp : Pend s) :
-    Cov M y m s := by
+theorem cov_src_inv {M m : Mem} {y : Var} {s : Stmt} (hs : s.src = true)
+    (hc : Cov M y m s) : KOA true (M.st y) (m.st y) ∨ Pend s := covA_src_inv hs hc
+
+theorem covA_of_pend {any : Bool} {M m : Mem} {y : Var} {s : Stmt} (hs : s.src = true)
+    (hp : Pend s) : CovA any M y m s := by
   induction s with
   | seq a b iha _ =>
     simp only [Stmt.src, Bool.and_eq_true] at hs
     rcases hp with h | h
     · exact .inr (iha hs.1 h)
     · exact .inl h
-  | _ => simp_all [Cov, Pend, Stmt.src]
+  | _ => simp_all [CovA, Pend, Stmt.src]
+
+theorem cov_of_pend {M m : Mem} {y : Var} {s : Stmt} (hs : s.src = true) (hp : Pend s) :
+    Cov M y m s := covA_of_pend hs hp
+
+theorem covA_wrap {any : Bool} {M m : Mem} {y : Var} (s : Stmt) :
+    ∀ (ps : List (PMode × Ty)) (base i : Nat), CovA any M y m s →
+      CovA any M y m (wrapParams ps base i s)
+  | [], _, _, h => h
+  | (.inp, _) :: ps, base, i, h => covA_wrap s ps base (i + 1) h
+  | (.sink, _) :: ps, base, i, h => covA_wrap s ps base (i + 1) h
+  | (.inout _, _) :: ps, base, i, h => covA_wrap s ps base (i + 1) h
 
 theorem cov_wrap {M m : Mem} {y : Var} (s : Stmt) :
-    ∀ (ps : List (PMode × Ty)) (base i : Nat), Cov M y m s → Cov M y m (wrapParams ps base i s)
-  | [], _, _, h => h
-  | (.inp, _) :: ps, base, i, h => cov_wrap s ps base (i + 1) h
-  | (.sink, _) :: ps, base, i, h => cov_wrap s ps base (i + 1) h
-  | (.inout _, _) :: ps, base, i, h => cov_wrap s ps base (i + 1) h
+    ∀ (ps : List (PMode × Ty)) (base i : Nat), Cov M y m s → Cov M y m (wrapParams ps base i s) :=
+  covA_wrap s
 
 /-- A call's inside covers a slot still owned. -/
-theorem cov_callIn {M m : Mem} {y : Var} {fn : Fn} (hb : fn.body.src = true) (args : List Var)
-    (base : Nat) (x : Var) (hio : y ∈ inoutArgs fn.params args → Owns M y)
-    (hk : KO (M.st y) (m.st y)) : Cov M y m (callIn fn args base x) := by
-  have h : Cov M y m (.seq (.frozen ((List.range base).filter
+theorem covA_callIn {any : Bool} {M m : Mem} {y : Var} {fn : Fn} (hb : fn.body.src = true)
+    (args : List Var) (base : Nat) (x : Var)
+    (hio : y ∈ inoutArgs fn.params args → ∃ T, M.st y = some ⟨true, some T⟩ ∧ (any = true ∨ T.ids ≠ []))
+    (hk : KOA any (M.st y) (m.st y)) : CovA any M y m (callIn fn args base x) := by
+  have h : CovA any M y m (.seq (.frozen ((List.range base).filter
       (fun v => !(inoutArgs fn.params args).contains v)) (inoutArgs fn.params args)
       (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))
       (.assign x (.var (base + fn.params.length)))) :=
-    .inr ⟨hio, .inr (cov_wrap _ _ _ _ (cov_of_src (by rw [RSetup.src_rename]; exact hb) hk))⟩
+    .inr ⟨hio, .inr (covA_wrap _ _ _ _ (covA_of_src (by rw [RSetup.src_rename]; exact hb) hk))⟩
   unfold callIn resFrame; split <;> exact h
+
+theorem cov_callIn {M m : Mem} {y : Var} {fn : Fn} (hb : fn.body.src = true) (args : List Var)
+    (base : Nat) (x : Var) (hio : y ∈ inoutArgs fn.params args → Owns M y)
+    (hk : KOA true (M.st y) (m.st y)) : Cov M y m (callIn fn args base x) :=
+  covA_callIn hb args base x (fun hv => let ⟨T, hT⟩ := hio hv; ⟨T, hT, .inl rfl⟩) hk
 
 /-- An exit's way along a covered spine meets no record nor waiting panic:
     the slot is owned. -/
-theorem _root_.A2.ExitAt.cov_ko {M m : Mem} {y : Var} {s e : Stmt} {n : Nat} (h : ExitAt s n e)
-    (hc : Cov M y m s) : KO (M.st y) (m.st y) := by
+theorem _root_.A2.ExitAt.covA_ko {any : Bool} {M m : Mem} {y : Var} {s e : Stmt} {n : Nat}
+    (h : ExitAt s n e) (hc : CovA any M y m s) : KOA any (M.st y) (m.st y) := by
   induction h with
   | exit => exact hc
   | seq hx ih =>
@@ -98,12 +124,18 @@ theorem _root_.A2.ExitAt.cov_ko {M m : Mem} {y : Var} {s e : Stmt} {n : Nat} (h 
     · exact ih hc
   | scope _ ih | scopeD _ ih | block _ ih | give _ ih => exact ih hc
 
+theorem _root_.A2.ExitAt.cov_ko {M m : Mem} {y : Var} {s e : Stmt} {n : Nat} (h : ExitAt s n e)
+    (hc : Cov M y m s) : KOA true (M.st y) (m.st y) := h.covA_ko hc
+
 /-- What an exit leaves covers a slot still owned. -/
-theorem _root_.A2.ExitAt.cov_e {M m : Mem} {y : Var} {s e : Stmt} {n : Nat} (h : ExitAt s n e)
-    (hk : KO (M.st y) (m.st y)) : Cov M y m e := by
+theorem _root_.A2.ExitAt.covA_e {any : Bool} {M m : Mem} {y : Var} {s e : Stmt} {n : Nat}
+    (h : ExitAt s n e) (hk : KOA any (M.st y) (m.st y)) : CovA any M y m e := by
   induction h with
   | exit => exact hk
   | seq _ ih | scope _ ih | scopeD _ ih | block _ ih | give _ ih => exact ih
+
+theorem _root_.A2.ExitAt.cov_e {M m : Mem} {y : Var} {s e : Stmt} {n : Nat} (h : ExitAt s n e)
+    (hk : KOA true (M.st y) (m.st y)) : Cov M y m e := h.covA_e hk
 
 /-- A binding form of a typed statement is source code. -/
 def _root_.A2.Stmt.binder : Stmt → Bool
@@ -158,9 +190,16 @@ theorem spine_sub {v : Var} {s : Stmt} (h : v ∈ s.spine) :
 theorem noRec_of_src {y : Var} {s : Stmt} (hs : s.src = true) : NoRec y s := by
   induction s <;> simp_all [NoRec, Stmt.src]
 
-theorem ko_of_owns {M m : Mem} {y : Var} (hM : Owns M y) (h : Owns m y) : KO (M.st y) (m.st y) := by
-  obtain ⟨T, hT⟩ := hM; obtain ⟨T', hT'⟩ := h
-  exact .inr ⟨T, T', hT, hT'⟩
+theorem koa_of_owns {any : Bool} {M m : Mem} {y : Var}
+    (hM : ∃ T, M.st y = some ⟨true, some T⟩ ∧ (any = true ∨ T.ids ≠ [])) (h : Owns m y) :
+    KOA any (M.st y) (m.st y) := by
+  obtain ⟨T, hT, hany⟩ := hM; obtain ⟨T', hT'⟩ := h
+  exact .inr ⟨T, T', hT, hT', hany⟩
+
+theorem ko_of_owns {M m : Mem} {y : Var} (hM : Owns M y) (h : Owns m y) :
+    KOA true (M.st y) (m.st y) := by
+  obtain ⟨T, hT⟩ := hM
+  exact koa_of_owns ⟨T, hT, .inl rfl⟩ h
 
 theorem inoutArgs_mem_iff {ps : List (PMode × Ty)} {args : List Var} {v : Var}
     (h : v ∈ inoutArgs ps args) : ∃ i b t, ps[i]? = some (.inout b, t) ∧ args.getD i 0 = v := by
@@ -203,16 +242,36 @@ theorem letcall_inout_owns {P : Prog} {m : Mem} {x : Var} {f : Nat} {args : List
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
 
-/-- A typed call through a package: an `inout` parameter's argument, but the
-    environment's binding, owns a value: an argument the call names (`CallT`),
-    or a binding the package captures by name (`A2.pkg_caps`). -/
+/-- Every `inout` argument of a typed call is one of the call's arguments. -/
+theorem letcall_inout_mem_args {P : Prog} {m : Mem} {x : Var} {f : Nat} {args : List Var} {k : Stmt}
+    {fn : Fn} (ht : TypedAt P m (.letcall x f args k)) (hf : P[f]? = some fn) :
+    ∀ v ∈ inoutArgs fn.params args, v ∈ args := by
+  have hlen : args.length = fn.params.length := by
+    obtain ⟨_, Γ, F, Δ, ht, -⟩ := ht
+    generalize hs : Stmt.letcall x f args k = s0 at ht
+    induction ht with
+    | letcall _ _ _ h4 =>
+      cases hs; obtain ⟨fn', hf', hlen, -⟩ := h4; rw [hf] at hf'; cases hf'; exact hlen
+    | letcallk _ _ _ h4 =>
+      cases hs; obtain ⟨fn', hf', hlen, -⟩ := h4; rw [hf] at hf'; cases hf'; exact hlen
+    | sub _ _ _ ih => exact ih hs
+    | _ => cases hs
+  intro v hv
+  obtain ⟨i, _, _, hp, rfl⟩ := inoutArgs_mem_iff hv
+  have hil : i < fn.params.length := (List.getElem?_eq_some_iff.mp hp).1
+  rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (hlen ▸ hil)]
+  exact List.getElem_mem _
+
+/-- A typed call through a package: an `inout` parameter's argument is the
+    fresh environment slot, one of the call's own arguments, or a by-name
+    capture of a `Vec` (whose value carries heap addresses, `PkgsOK`). -/
 theorem callc_inout_owns {P : Prog} {m : Mem} (hcd : MemCodes P m) {x c : Var} {j σ : Nat}
     {zs : List Var} {k : Stmt} (ht : TypedAt P m (.callc x c j σ zs k)) {o : Bool} {fs : List Nat}
     {te : Ty} {ms : List Nat} {env : Val} {cs : List (Var × PMode × Ty)} {f : Nat} {fn : Fn}
     (hc : m.st c = some ⟨o, some (.pkg fs te ms env cs)⟩) (hfs : fs[j]? = some f)
     (hf : P[f]? = some fn) :
     ∀ p ∈ fn.params.zip (m.nv :: zs ++ cs.map (·.1)), (∃ b, p.1.1 = .inout b) →
-      p.2 = m.nv ∨ Owns m p.2 := by
+      p.2 = m.nv ∨ p.2 ∈ zs ∨ ∃ T, m.st p.2 = some ⟨true, some T⟩ ∧ T.ids ≠ [] := by
   obtain ⟨_, Γ, F, Δ, ht, hi⟩ := ht
   generalize hs : Stmt.callc x c j σ zs k = s0 at ht
   induction ht with
@@ -224,7 +283,7 @@ theorem callc_inout_owns {P : Prog} {m : Mem} (hcd : MemCodes P m) {x c : Var} {
     rw [hc] at hslot0; cases hslot0
     obtain ⟨f', fn', hfs', hf', hps, _⟩ := pkg_code hcd hc h6 h7 h8
     rw [hfs] at hfs'; cases hfs'; rw [hf] at hf'; cases hf'
-    obtain ⟨sig', hσ', hlen, harg, _⟩ := h10
+    obtain ⟨sig', hσ', hlen, _, _⟩ := h10
     have heq : sig' = _ := Option.some.inj (hσ'.symm.trans h7)
     subst heq
     have hzl : ((PMode.inp, te) :: sig'.params.tail).length = (m.nv :: zs).length := by
@@ -236,55 +295,66 @@ theorem callc_inout_owns {P : Prog} {m : Mem} (hcd : MemCodes P m) {x c : Var} {
     · simp only [List.zip_cons_cons, List.mem_cons] at hp
       rcases hp with rfl | hp
       · exact .inl rfl
-      · right
-        obtain ⟨i, hi', rfl⟩ := List.mem_iff_getElem.mp hp
-        simp only [List.getElem_zip, List.length_zip] at hi' hpi ⊢
-        have hi1 : i + 1 < sig'.params.length := by
-          have := hi'; simp only [List.length_tail, Nat.lt_min] at this; omega
-        obtain ⟨Ea, hEa, hl, hpo, -⟩ := harg (i + 1) hi1
-        obtain ⟨b, hb⟩ := hpi
-        have he : sig'.params[i + 1] = sig'.params.tail[i] := by simp
-        rw [he] at hpo
-        rcases hq : sig'.params.tail[i] with ⟨pm, t⟩
-        rw [hq] at hpo hb; simp only at hb; subst hb
+      · obtain ⟨i, hi', rfl⟩ := List.mem_iff_getElem.mp hp
+        simp only [List.getElem_zip, List.length_zip] at hi' ⊢
         have hzi : i < zs.length := by simp at hi'; omega
-        have hge : (c :: zs).getD (i + 1) 0 = zs[i] := by
-          simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hzi]
-        rw [hge] at hEa
-        exact owns_of_entry hi hEa hpo.2.1.ownSlot hl
+        exact .inr (.inl (List.getElem_mem hzi))
     · obtain ⟨ci, hci, rfl⟩ := mem_zip_map hp
-      right
-      obtain ⟨Ev, hEv, hlv, -, -, hown, -⟩ := (pkg_caps hi h4 hlc h5 hc).2.2 ci hci
-      exact owns_of_entry hi hEv hown hlv
+      right; right
+      obtain ⟨b, hb⟩ := hpi
+      have hpk := (hi.pkgs c _ _ hc rfl fs te ms env cs (Sub.refl _)).2.1 ci hci
+      rcases hpk with h | ⟨_, _, _, s, hty⟩
+      · rw [hb] at h; cases h
+      · obtain ⟨Ev, hEv, hlv, -, hEvty, hown, -⟩ := (pkg_caps hi h4 hlc h5 hc).2.2 ci hci
+        obtain ⟨sl, hsl, -, hok⟩ := hi.slotS ci.1 Ev hEv (Mode.ne_dyn_of_ownSlot hown)
+        have hsl_own : sl.own = true := hok.1.trans hown
+        obtain ⟨T, hT, -⟩ := (hok.2.1 hown).2.2 hlv
+        have hwf : WFv Ev.ty T := (hok.2.1 hown).2.1 T hT
+        rw [hEvty, hty] at hwf
+        cases hwf with
+        | @node _ c' d' es' _ =>
+          refine ⟨Val.node s c' d' es', ?_, by simp [Val.ids]⟩
+          rcases sl with ⟨o', v'⟩
+          simp only at hsl_own hT
+          rw [hsl, hsl_own, hT]
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
 
 /-- A slot owning after a change that keeps it owned was owning before. -/
-theorem owns_of_ko {M m : Mem} {y : Var} (hk : KO (M.st y) (m.st y)) (h : Owns m y) : Owns M y := by
-  rcases hk with hk | ⟨T, _, hT, _⟩
+theorem owns_of_koa {any : Bool} {M m : Mem} {y : Var} (hk : KOA any (M.st y) (m.st y))
+    (h : Owns m y) : Owns M y := by
+  rcases hk with hk | ⟨T, _, hT, _, _⟩
   · obtain ⟨v, hv⟩ := h; exact ⟨v, by rw [← hk, hv]⟩
   · exact ⟨T, hT⟩
 
+theorem owns_of_ko {M m : Mem} {y : Var} (hk : KOA false (M.st y) (m.st y)) (h : Owns m y) :
+    Owns M y := owns_of_koa hk h
+
 /-- A change that keeps a slot owned keeps whether it owns. -/
-theorem owns_iff_of_ko {M m : Mem} {y : Var} (hk : KO (M.st y) (m.st y)) : Owns M y ↔ Owns m y := by
-  refine ⟨fun h => ?_, owns_of_ko hk⟩
-  rcases hk with hk | ⟨_, T', _, hT'⟩
+theorem owns_iff_of_koa {any : Bool} {M m : Mem} {y : Var} (hk : KOA any (M.st y) (m.st y)) :
+    Owns M y ↔ Owns m y := by
+  refine ⟨fun h => ?_, owns_of_koa hk⟩
+  rcases hk with hk | ⟨_, T', _, hT', _⟩
   · obtain ⟨v, hv⟩ := h; exact ⟨v, by rw [hk, hv]⟩
   · exact ⟨T', hT'⟩
 
-/-- **A step keeps a caller slot covered** (`Cov`), given that it keeps the
+theorem owns_iff_of_ko {M m : Mem} {y : Var} (hk : KOA false (M.st y) (m.st y)) :
+    Owns M y ↔ Owns m y := owns_iff_of_koa hk
+
+/-- **A step keeps a caller slot covered** (`CovA`), given that it keeps the
     slot owned while no record on the spine holds it (`Step.koKeep`). -/
-theorem Step.covAux {P : Prog} (hP : ProgOK P) {M : Mem} {y : Var}
+theorem Step.covAAux {P : Prog} (hP : ProgOK P) {any : Bool} {M : Mem} {y : Var}
     {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) :
     ∀ {m' : Mem} {s' : Stmt}, r = .ok m' s' → MemCodes P m → (NoRec y s → KO (m.st y) (m'.st y)) →
-      TypedAt P m s → CatchOK m s → y ∉ s.nmx → y < m.nv → Cov M y m s → Cov M y m' s' := by
+      TypedAt P m s → CatchOK m s → y ∉ s.nmx → y < m.nv → CovA any M y m s →
+      CovA any M y m' s' := by
   induction h with
   | seqSkip =>
     intro m' s' he hcd _ ht _ _ hlt hco; cases he
     obtain ⟨_, _, _, _, ht', _⟩ := ht
     rcases hco with ⟨hp, _⟩ | hk
-    · exact cov_of_pend ht'.seq_src hp
-    · exact cov_of_src ht'.seq_src hk
+    · exact covA_of_pend ht'.seq_src hp
+    · exact covA_of_src ht'.seq_src hk
   | seqL hst ih =>
     intro m' s' he hcd hK ht hck hy hlt hco; cases he
     rcases hco with ⟨hp, hn⟩ | hco
@@ -324,69 +394,79 @@ theorem Step.covAux {P : Prog} (hP : ProgOK P) {M : Mem} {y : Var}
   | @catchSkip x m0 =>
     intro m' s' he hcd _ _ hck hy hlt hco; cases he
     have hyx : y ≠ x := fun e => hy (by simp [Stmt.nmx, e])
-    show KO _ _
+    show KOA any _ _
     rw [hck.1 y (by simp [Stmt.spine]) hyx]; exact hco
   | @frozenSkip z io =>
     intro m' s' he hcd _ ht _ _ hlt hco; cases he
     obtain ⟨hown, hio | hk⟩ := hco
-    · exact ko_of_owns (hown hio) (owns_at_frozen_end ht .here y hio)
+    · exact koa_of_owns (hown hio) (owns_at_frozen_end ht .here y hio)
     · exact hk
   | blockExit hx =>
     intro m' s' he hcd _ _ _ _ hlt hco; cases he
-    exact hx.cov_e (hx.cov_ko hco)
+    exact hx.covA_e (hx.covA_ko hco)
   | scopeDP | scopeDPDrain | scopeLPD =>
     intro m' s' he hcd _ _ _ _ hlt _; cases he; exact Or.inl ⟨trivial, rfl⟩
   | @letrec x =>
     intro m' s' he hcd _ _ _ hy hlt hco; cases he
     have hyx : y ≠ x := fun e => hy (by simp [Stmt.nmx, e])
     refine Or.inr ?_
-    show KO _ _
+    show KOA any _ _
     simp only [Mem.set_st]; rw [upd_ne _ _ hyx]; exact hco
   | reap hsrc =>
     intro m' s' he hcd hK _ _ _ hlt hco; cases he
-    rcases cov_src_inv hsrc hco with hk | hp
-    · exact Or.inr (hk.trans (hK (noRec_of_src hsrc)))
+    rcases covA_src_inv hsrc hco with hk | hp
+    · exact Or.inr (KOA.trans hk (hK (noRec_of_src hsrc)).to_any)
     · exact Or.inl ⟨hp, rfl⟩
   | letcall hf =>
-    intro m' s' he hcd hK ht _ _ _ hco; cases he
-    exact Or.inr (cov_callIn (body_src hP hf) _ _ _
-      (fun hv => owns_of_ko hco (letcall_inout_owns ht hf y hv)) (KO.trans hco (hK trivial)))
+    intro m' s' he hcd hK ht _ hy _ hco; cases he
+    exact Or.inr (covA_callIn (body_src hP hf) _ _ _
+      (fun hv => absurd (letcall_inout_mem_args ht hf y hv) (fun h => hy (by simp [Stmt.nmx, h])))
+      (KOA.trans hco (hK trivial).to_any))
   | @callc m1 x c j σc zs k o0 fs te ms env cs f fn hc hfs hf hx hb =>
-    intro m' s' he hcd hK ht _ _ hlt hco; cases he
+    intro m' s' he hcd hK ht _ hy hlt hco; cases he
     refine Or.inr (And.intro (fun hv => (List.not_mem_nil hv).elim) (Or.inr ?_))
-    refine cov_callIn (body_src hP hf) _ _ _ (fun hv => ?_) (KO.trans hco (hK trivial))
+    refine covA_callIn (body_src hP hf) _ _ _ (fun hv => ?_) (KOA.trans hco (hK trivial).to_any)
     obtain ⟨i, b, t, hp, he⟩ := inoutArgs_mem_iff hv
     have hz := mem_zip_of_getElem? (BindParams.len hb) hp
     rw [he] at hz
-    rcases callc_inout_owns hcd ht hc hfs hf _ hz ⟨b, rfl⟩ with h | h
+    rcases callc_inout_owns hcd ht hc hfs hf _ hz ⟨b, rfl⟩ with h | h | ⟨T, hT, hne⟩
     · exact absurd h (Nat.ne_of_lt hlt)
-    · exact owns_of_ko hco h
+    · exact absurd h (fun h' => hy (by simp [Stmt.nmx, h']))
+    · rcases hco with heq | ⟨T0, _, hT0, _, hany⟩
+      · exact ⟨T, heq ▸ hT, .inr hne⟩
+      · exact ⟨T0, hT0, hany⟩
   | callcE | callcD =>
     intro m' s' he hcd hK _ _ _ hlt hco; cases he
     first
-      | exact Or.inr (Or.inr (KO.trans hco (hK trivial)))
-      | exact Or.inr (KO.trans hco (hK trivial))
+      | exact Or.inr (Or.inr (KOA.trans hco (hK trivial).to_any))
+      | exact Or.inr (KOA.trans hco (hK trivial).to_any)
   | _ =>
     intro m' s' he hcd hK ht _ _ hlt hco; cases he <;>
     first
       | trivial
-      | exact KO.trans hco (hK (by simp [NoRec]))
+      | exact KOA.trans hco (hK (by simp [NoRec])).to_any
       | (obtain ⟨_, _, _, _, ht', _⟩ := ht
          have hsrc := ht'.binder_src rfl
-         have hk := KO.trans hco (hK trivial)
+         have hk := KOA.trans hco (hK trivial).to_any
          simp only [Stmt.src, Bool.and_eq_true] at hsrc
          first
-           | (have := cov_of_src (M := M) hsrc hk; first | exact this | exact Or.inr this)
-           | (have := cov_of_src (M := M) hsrc.1 hk; exact this)
-           | (have := cov_of_src (M := M) hsrc.2 hk; exact this))
+           | (have := covA_of_src (M := M) hsrc hk; first | exact this | exact Or.inr this)
+           | (have := covA_of_src (M := M) hsrc.1 hk; exact this)
+           | (have := covA_of_src (M := M) hsrc.2 hk; exact this))
 
 /-- **A step keeps a caller slot covered.** -/
+theorem Step.covA {P : Prog} (hP : ProgOK P) {any : Bool} {M : Mem} {y : Var}
+    {m m' : Mem} {s s' : Stmt} (h : Step P m s (.ok m' s')) (hcd : MemCodes P m)
+    (ht : TypedAt P m s) (hck : CatchOK m s) (hy : y ∉ s.nmx) (hlt : y < m.nv)
+    (hco : CovA any M y m s) : CovA any M y m' s' ∧ y ∉ s'.nmx :=
+  ⟨Step.covAAux hP h rfl hcd (fun hr => Step.koKeep h (TypedAt.capS hcd y ht) hy hr hlt) ht hck hy hlt hco,
+    Step.nmx_keep h rfl hy hlt⟩
+
 theorem Step.cov {P : Prog} (hP : ProgOK P) {M : Mem} {y : Var}
     {m m' : Mem} {s s' : Stmt} (h : Step P m s (.ok m' s')) (hcd : MemCodes P m)
     (ht : TypedAt P m s) (hck : CatchOK m s) (hy : y ∉ s.nmx) (hlt : y < m.nv)
     (hco : Cov M y m s) : Cov M y m' s' ∧ y ∉ s'.nmx :=
-  ⟨Step.covAux hP h rfl hcd (fun hr => Step.koKeep h (TypedAt.capS hcd y ht) hy hr hlt) ht hck hy hlt hco,
-    Step.nmx_keep h rfl hy hlt⟩
+  Step.covA hP h hcd ht hck hy hlt hco
 
 /-- A typed step only adds bindings (`A2.preserve`). -/
 theorem preservation_nv {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
@@ -398,26 +478,53 @@ theorem preservation_nv {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s 
   exact hnv
 
 /-- Coverage reads the memory only at the slot. -/
-theorem cov_st {M m m' : Mem} {y : Var} {s : Stmt} (h : m'.st y = m.st y) (hc : Cov M y m s) :
-    Cov M y m' s := by
+theorem covA_st {any : Bool} {M m m' : Mem} {y : Var} {s : Stmt} (h : m'.st y = m.st y)
+    (hc : CovA any M y m s) : CovA any M y m' s := by
   induction s with
   | seq _ _ iha _ => exact hc.imp id iha
   | frozen _ _ _ ih => exact ⟨hc.1, hc.2.imp id ih⟩
-  | _ => simp_all [Cov]
+  | _ => simp_all [CovA]
+
+theorem cov_st {M m m' : Mem} {y : Var} {s : Stmt} (h : m'.st y = m.st y) (hc : Cov M y m s) :
+    Cov M y m' s := covA_st h hc
 
 /-- A typed step keeps a caller slot covered, with the typing. -/
+theorem step_covA {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {any : Bool} {Γ : Ctx}
+    {F : List Var} {s : Stmt} {Δ : Ctx} (ht : StmtT P ξ Γ F s Δ) {m : Mem} (hcd : MemCodes P m)
+    (hsc : s.codesOK P) (hi : A2.Inv m Γ F s) (hz : HZ m Γ s) {m' : Mem} {s' : Stmt}
+    (hst : Step P m s (.ok m' s')) {M : Mem} {y : Var} (hy : y ∉ s.nmx)
+    (hlt : y < m.nv) (hco : CovA any M y m s) :
+    ∃ Γ', StmtT P ξ Γ' F s' Δ ∧ A2.Inv m' Γ' F s' ∧ MemCodes P m' ∧ s'.codesOK P ∧ HZ m' Γ' s' ∧
+      CovA any M y m' s' ∧ y ∉ s'.nmx ∧ y < m'.nv := by
+  obtain ⟨Γ', ht', hi', _, hz', _⟩ := preservation_frz hP ht hcd hi hst hz
+  obtain ⟨hcd', hsc'⟩ := (codes_step hPc hst hcd hcd.blk.1 hsc).1 _ _ rfl
+  obtain ⟨hc', hy'⟩ := Step.covA hP hst hcd ⟨_, Γ, F, Δ, ht, hi.toMInv⟩ hi.catchOK hy hlt hco
+  exact ⟨Γ', ht', hi', hcd', hsc', hz', hc', hy',
+    Nat.lt_of_lt_of_le hlt (preservation_nv hP ht hcd hi hst hz)⟩
+
 theorem step_cov {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {Γ : Ctx} {F : List Var}
     {s : Stmt} {Δ : Ctx} (ht : StmtT P ξ Γ F s Δ) {m : Mem} (hcd : MemCodes P m)
     (hsc : s.codesOK P) (hi : A2.Inv m Γ F s) (hz : HZ m Γ s) {m' : Mem} {s' : Stmt}
     (hst : Step P m s (.ok m' s')) {M : Mem} {y : Var} (hy : y ∉ s.nmx)
     (hlt : y < m.nv) (hco : Cov M y m s) :
     ∃ Γ', StmtT P ξ Γ' F s' Δ ∧ A2.Inv m' Γ' F s' ∧ MemCodes P m' ∧ s'.codesOK P ∧ HZ m' Γ' s' ∧
-      Cov M y m' s' ∧ y ∉ s'.nmx ∧ y < m'.nv := by
-  obtain ⟨Γ', ht', hi', _, hz', _⟩ := preservation_frz hP ht hcd hi hst hz
-  obtain ⟨hcd', hsc'⟩ := (codes_step hPc hst hcd hcd.blk.1 hsc).1 _ _ rfl
-  obtain ⟨hc', hy'⟩ := Step.cov hP hst hcd ⟨_, Γ, F, Δ, ht, hi.toMInv⟩ hi.catchOK hy hlt hco
-  exact ⟨Γ', ht', hi', hcd', hsc', hz', hc', hy',
-    Nat.lt_of_lt_of_le hlt (preservation_nv hP ht hcd hi hst hz)⟩
+      Cov M y m' s' ∧ y ∉ s'.nmx ∧ y < m'.nv :=
+  step_covA hP hPc ht hcd hsc hi hz hst hy hlt hco
+
+theorem settle_covA {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {any : Bool} {Γ : Ctx}
+    {F : List Var} {s : Stmt} {Δ : Ctx} (ht : StmtT P ξ Γ F s Δ) {m : Mem} (hcd : MemCodes P m)
+    (hsc : s.codesOK P) (hi : A2.Inv m Γ F s) (hz : HZ m Γ s) {m' : Mem} {s' : Stmt}
+    (hs : Settle P m s m' s') {M : Mem} {y : Var} (hy : y ∉ s.nmx)
+    (hlt : y < m.nv) (hco : CovA any M y m s) :
+    ∃ Γ', StmtT P ξ Γ' F s' Δ ∧ A2.Inv m' Γ' F s' ∧ MemCodes P m' ∧ s'.codesOK P ∧ HZ m' Γ' s' ∧
+      CovA any M y m' s' ∧ y ∉ s'.nmx ∧ y < m'.nv := by
+  induction hs generalizing Γ with
+  | done _ => exact ⟨Γ, ht, hi, hcd, hsc, hz, hco, hy, hlt⟩
+  | reap hst _ _ ih =>
+    obtain ⟨Γ', ht', hi', hcd', hsc', hz', hc', hy', hlt'⟩ :=
+      step_covA hP hPc ht hcd hsc hi hz hst hy hlt hco
+    exact ih ht' hcd'.sweepD hsc' hi'.sweepD hz'.sweepD hy' (by simpa using hlt')
+      (covA_st (by rw [Mem.sweepD_st]) hc')
 
 theorem settle_cov {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {Γ : Ctx} {F : List Var}
     {s : Stmt} {Δ : Ctx} (ht : StmtT P ξ Γ F s Δ) {m : Mem} (hcd : MemCodes P m)
@@ -425,44 +532,65 @@ theorem settle_cov {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {Γ : Ctx} {F 
     (hs : Settle P m s m' s') {M : Mem} {y : Var} (hy : y ∉ s.nmx)
     (hlt : y < m.nv) (hco : Cov M y m s) :
     ∃ Γ', StmtT P ξ Γ' F s' Δ ∧ A2.Inv m' Γ' F s' ∧ MemCodes P m' ∧ s'.codesOK P ∧ HZ m' Γ' s' ∧
-      Cov M y m' s' ∧ y ∉ s'.nmx ∧ y < m'.nv := by
-  induction hs generalizing Γ with
-  | done _ => exact ⟨Γ, ht, hi, hcd, hsc, hz, hco, hy, hlt⟩
-  | reap hst _ _ ih =>
-    obtain ⟨Γ', ht', hi', hcd', hsc', hz', hc', hy', hlt'⟩ :=
-      step_cov hP hPc ht hcd hsc hi hz hst hy hlt hco
-    exact ih ht' hcd'.sweepD hsc' hi'.sweepD hz'.sweepD hy' (by simpa using hlt')
-      (cov_st (by rw [Mem.sweepD_st]) hc')
+      Cov M y m' s' ∧ y ∉ s'.nmx ∧ y < m'.nv :=
+  settle_covA hP hPc ht hcd hsc hi hz hs hy hlt hco
 
 /-- **A typed run keeps a caller slot covered.** -/
-theorem steps_cov {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {Γ : Ctx} {F : List Var}
-    {s : Stmt} {Δ : Ctx} (ht : StmtT P ξ Γ F s Δ) {m : Mem} (hcd : MemCodes P m)
+theorem steps_covA {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {any : Bool} {Γ : Ctx}
+    {F : List Var} {s : Stmt} {Δ : Ctx} (ht : StmtT P ξ Γ F s Δ) {m : Mem} (hcd : MemCodes P m)
     (hsc : s.codesOK P) (hi : A2.Inv m Γ F s) (hz : HZ m Γ s) {m' : Mem} {s' : Stmt}
     (hs : Steps P m s (.ok m' s')) {M : Mem} {y : Var} (hy : y ∉ s.nmx)
-    (hlt : y < m.nv) (hco : Cov M y m s) : Cov M y m' s' ∧ y ∉ s'.nmx := by
+    (hlt : y < m.nv) (hco : CovA any M y m s) : CovA any M y m' s' ∧ y ∉ s'.nmx := by
   generalize hr : (Res.ok m' s') = r at hs
   induction hs generalizing Γ with
   | refl => cases hr; exact ⟨hco, hy⟩
   | step hst hse _ ih =>
     obtain ⟨Γ', ht', hi', hcd', hsc', hz', hc', hy', hlt'⟩ :=
-      step_cov hP hPc ht hcd hsc hi hz hst hy hlt hco
+      step_covA hP hPc ht hcd hsc hi hz hst hy hlt hco
     obtain ⟨Γ'', ht'', hi'', hcd'', hsc'', hz'', hc'', hy'', hlt''⟩ :=
-      settle_cov hP hPc ht' hcd'.sweepD hsc' hi'.sweepD hz'.sweepD hse hy' (by simpa using hlt')
-        (cov_st (by rw [Mem.sweepD_st]) hc')
+      settle_covA hP hPc ht' hcd'.sweepD hsc' hi'.sweepD hz'.sweepD hse hy' (by simpa using hlt')
+        (covA_st (by rw [Mem.sweepD_st]) hc')
     exact ih ht'' hcd'' hsc'' hi'' hz'' hy'' hlt'' hc'' hr
   | panic _ => cases hr
 
+theorem steps_cov {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {Γ : Ctx} {F : List Var}
+    {s : Stmt} {Δ : Ctx} (ht : StmtT P ξ Γ F s Δ) {m : Mem} (hcd : MemCodes P m)
+    (hsc : s.codesOK P) (hi : A2.Inv m Γ F s) (hz : HZ m Γ s) {m' : Mem} {s' : Stmt}
+    (hs : Steps P m s (.ok m' s')) {M : Mem} {y : Var} (hy : y ∉ s.nmx)
+    (hlt : y < m.nv) (hco : Cov M y m s) : Cov M y m' s' ∧ y ∉ s'.nmx :=
+  steps_covA hP hPc ht hcd hsc hi hz hs hy hlt hco
+
 /-- **A call's inside that ends normally leaves a caller slot it holds
-    nowhere outside a record, and that was owned, owned** (`KO`). -/
+    nowhere outside a record, and that was owned, owned** (`KOA`). -/
+theorem steps_covA_end {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {any : Bool} {Γ : Ctx}
+    {F : List Var} {s : Stmt} {Δ : Ctx} (ht : StmtT P ξ Γ F s Δ) {m : Mem} (hcd : MemCodes P m)
+    (hsc : s.codesOK P) (hi : A2.Inv m Γ F s) (hz : HZ m Γ s) {m' : Mem}
+    (hs : Steps P m s (.ok m' .skip)) {M : Mem} {y : Var} (hy : y ∉ s.nmx)
+    (hlt : y < m.nv) (hco : CovA any M y m s) : KOA any (M.st y) (m'.st y) :=
+  (steps_covA hP hPc ht hcd hsc hi hz hs hy hlt hco).1
+
 theorem steps_cov_end {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {Γ : Ctx} {F : List Var}
     {s : Stmt} {Δ : Ctx} (ht : StmtT P ξ Γ F s Δ) {m : Mem} (hcd : MemCodes P m)
     (hsc : s.codesOK P) (hi : A2.Inv m Γ F s) (hz : HZ m Γ s) {m' : Mem}
     (hs : Steps P m s (.ok m' .skip)) {M : Mem} {y : Var} (hy : y ∉ s.nmx)
-    (hlt : y < m.nv) (hco : Cov M y m s) : KO (M.st y) (m'.st y) :=
-  (steps_cov hP hPc ht hcd hsc hi hz hs hy hlt hco).1
+    (hlt : y < m.nv) (hco : Cov M y m s) : KOA true (M.st y) (m'.st y) :=
+  steps_covA_end hP hPc ht hcd hsc hi hz hs hy hlt hco
+
+theorem callIn_keeps_ownedA {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {any : Bool} {fn : Fn}
+    (hb : fn.body.src = true) {args : List Var} {base : Nat} {x : Var} {Γ : Ctx} {F : List Var}
+    {Δ : Ctx} (ht : StmtT P ξ Γ F (callIn fn args base x) Δ) {M : Mem} (hcd : MemCodes P M)
+    (hsc : (callIn fn args base x).codesOK P) (hi : A2.Inv M Γ F (callIn fn args base x))
+    (hz : HZ M Γ (callIn fn args base x))
+    (hio : ∀ v ∈ inoutArgs fn.params args,
+      ∃ T, M.st v = some ⟨true, some T⟩ ∧ (any = true ∨ T.ids ≠ []))
+    {m' : Mem} (hs : Steps P M (callIn fn args base x) (.ok m' .skip)) {y : Var}
+    (hyb : y < base) (hyx : y ≠ x) (hbase : base ≤ M.nv) : KOA any (M.st y) (m'.st y) :=
+  steps_covA_end hP hPc ht hcd hsc hi hz hs
+    (fun h => (nmx_callIn h).elim (fun h => absurd hyb (Nat.not_lt.mpr h)) hyx)
+    (Nat.lt_of_lt_of_le hyb hbase) (covA_callIn hb _ _ _ (hio y) (Or.inl rfl))
 
 /-- **A call that returns leaves every caller slot as it found it, or, one it
-    found owned, still owned** (`KO`: a `Vec` changed in place still owns
+    found owned, still owned** (`KOA true`: a `Vec` changed in place still owns
     one). An `inout` argument is handed back at its frozen node's end, a slot
     a closure captures by name at the end of the node of the call through it,
     and every other slot is kept. The call's `inout` arguments own a value at
@@ -473,10 +601,9 @@ theorem callIn_keeps_owned {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {fn : 
     (hsc : (callIn fn args base x).codesOK P) (hi : A2.Inv M Γ F (callIn fn args base x))
     (hz : HZ M Γ (callIn fn args base x)) (hio : ∀ v ∈ inoutArgs fn.params args, Owns M v)
     {m' : Mem} (hs : Steps P M (callIn fn args base x) (.ok m' .skip)) {y : Var}
-    (hyb : y < base) (hyx : y ≠ x) (hbase : base ≤ M.nv) : KO (M.st y) (m'.st y) :=
-  steps_cov_end hP hPc ht hcd hsc hi hz hs
-    (fun h => (nmx_callIn h).elim (fun h => absurd hyb (Nat.not_lt.mpr h)) hyx)
-    (Nat.lt_of_lt_of_le hyb hbase) (cov_callIn hb _ _ _ (hio y) (Or.inl rfl))
+    (hyb : y < base) (hyx : y ≠ x) (hbase : base ≤ M.nv) : KOA true (M.st y) (m'.st y) :=
+  callIn_keeps_ownedA hP hPc hb ht hcd hsc hi hz
+    (fun v hv => let ⟨T, hT⟩ := hio v hv; ⟨T, hT, .inl rfl⟩) hs hyb hyx hbase
 
 /-- **... so it keeps which of them own a value.** -/
 theorem callIn_owns_iff {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {fn : Fn}
@@ -486,6 +613,6 @@ theorem callIn_owns_iff {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {fn : Fn}
     (hz : HZ M Γ (callIn fn args base x)) (hio : ∀ v ∈ inoutArgs fn.params args, Owns M v)
     {m' : Mem} (hs : Steps P M (callIn fn args base x) (.ok m' .skip)) {y : Var}
     (hyb : y < base) (hyx : y ≠ x) (hbase : base ≤ M.nv) : Owns M y ↔ Owns m' y :=
-  owns_iff_of_ko (callIn_keeps_owned hP hPc hb ht hcd hsc hi hz hio hs hyb hyx hbase)
+  owns_iff_of_koa (callIn_keeps_owned hP hPc hb ht hcd hsc hi hz hio hs hyb hyx hbase)
 
 end D.Tie

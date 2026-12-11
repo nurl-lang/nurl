@@ -256,6 +256,18 @@ def Lend.ren (β : Var → Var) : Lend → Lend
 theorem Lend.rhs_ren (β : Var → Var) (l : Lend) : (l.ren β).rhs = l.rhs.rename β := by
   cases l <;> rfl
 
+def Make.ren (β : Var → Var) : Make → Make
+  | .pair y z => .pair (β y) (β z)
+  | .pack fs te ms y cs => .pack fs te ms (β y) (cs.map (fun c => (β c.1, c.2)))
+  | .inl y b => .inl (β y) b
+  | .inr a y => .inr a (β y)
+
+theorem Make.rhs_ren (β : Var → Var) (mk : Make) : (mk.ren β).rhs = mk.rhs.rename β := by
+  cases mk <;> rfl
+
+theorem Make.args_ren (β : Var → Var) (mk : Make) : (mk.ren β).args = mk.args.map β := by
+  cases mk <;> rfl
+
 /-- A body with its variables renamed. -/
 def SK.ren (β : Var → Var) : SK → SK
   | .skip => .skip
@@ -263,6 +275,7 @@ def SK.ren (β : Var → Var) : SK → SK
   | .letNew x t s => .letNew (β x) t (s.ren β)
   | .letExpr x e s => .letExpr (β x) (e.rename β) (s.ren β)
   | .letLend x l s => .letLend (β x) (l.ren β) (s.ren β)
+  | .letMake x mk s => .letMake (β x) (mk.ren β) (s.ren β)
   | .letVar x y s => .letVar (β x) (β y) (s.ren β)
   | .scope x s => .scope (β x) (s.ren β)
   | .rbind p s => .rbind (β p) (s.ren β)
@@ -283,12 +296,12 @@ def SK.ren (β : Var → Var) : SK → SK
 theorem SK.stmt_ren (β : Var → Var) : ∀ s : SK, (s.ren β).stmt = s.stmt.rename β := by
   intro s
   induction s <;>
-    simp_all [SK.ren, SK.stmt, Stmt.rename, Rhs.rename, Lend.rhs_ren]
+    simp_all [SK.ren, SK.stmt, Stmt.rename, Rhs.rename, Lend.rhs_ren, Make.rhs_ren]
 
 theorem SK.vars_ren (β : Var → Var) : ∀ s : SK, (s.ren β).vars = s.vars.map β := by
   intro s
   induction s <;>
-    simp_all [SK.ren, SK.vars, Edit.vars_rename, List.map_append]
+    simp_all [SK.ren, SK.vars, Edit.vars_rename, Make.args_ren, List.map_append]
 
 theorem SK.ovars_ren (P : Prog) (β : Var → Var) :
     ∀ s : SK, (s.ren β).ovars P = (s.ovars P).map β := by
@@ -298,7 +311,7 @@ theorem SK.ovars_ren (P : Prog) (β : Var → Var) :
     simp only [SK.ren, SK.ovars, ih, List.map_cons, List.map_append]
     congr 2
     split <;> simp [sinkArgs_map]
-  | _ => simp_all [SK.ren, SK.ovars, Edit.vars_rename, List.map_append]
+  | _ => simp_all [SK.ren, SK.ovars, Edit.vars_rename, Make.args_ren, List.map_append]
 
 theorem SK.noMid_ren (β : Var → Var) : ∀ s : SK, (s.ren β).noMid ↔ s.noMid := by
   intro s
@@ -318,9 +331,9 @@ theorem nodup_map_inj {β : Nat → Nat} (hβ : D.SlotInj β) :
     obtain ⟨b, hb, e⟩ := List.mem_map.mp hm
     rw [← hβ _ _ e]; exact hb
 
-theorem SK.Calls.ren {β : Var → Var} (hβ : D.SlotInj β) {P : Prog} {R : List Var}
+theorem SK.Calls.ren {β : Var → Var} (hβ : D.SlotInj β) {P : Prog} {S R : List Var}
     {own own' : Var → Bool} (hown : ∀ x, own' (β x) = own x) :
-    ∀ {s : SK}, s.Calls P R own → (s.ren β).Calls P (R.map β) own'
+    ∀ {s : SK}, s.Calls P S R own → (s.ren β).Calls P (S.map β) (R.map β) own'
   | .skip, h | .exit _, h | .panic, h => h
   | .push _ y, h => by show own' (β y) = false; rw [hown]; exact h
   | .edit _ _ e, h => by
@@ -331,15 +344,27 @@ theorem SK.Calls.ren {β : Var → Var} (hβ : D.SlotInj β) {P : Prog} {R : Lis
   | .seq a b, h | .ite _ a b, h => ⟨SK.Calls.ren hβ hown h.1, SK.Calls.ren hβ hown h.2⟩
   | .letNew x _ s, h | .letExpr x _ s, h | .letLend x _ s, h =>
     ⟨by rw [hown]; exact h.1, SK.Calls.ren hβ hown h.2⟩
+  | .letMake x mk s, h =>
+    ⟨by rw [hown]; exact h.1, fun y hy => by
+        rw [Make.args_ren] at hy
+        obtain ⟨y0, h0, rfl⟩ := List.mem_map.mp hy
+        rw [hown]; exact h.2.1 y0 h0,
+      SK.Calls.ren hβ hown h.2.2⟩
   | .letVar x y s, h => ⟨by rw [hown, hown]; exact h.1, SK.Calls.ren hβ hown h.2⟩
   | .scope _ s, h | .rbind _ s, h | .while _ s, h | .block s, h | .loop s, h | .dtor _ _ s, h =>
     SK.Calls.ren hβ hown (s := s) h
   | .letcall x f args rs k, h => by
-    obtain ⟨⟨fn, hf, ho⟩, hl, hn, hR, hk⟩ := h
-    exact ⟨⟨fn, hf, by rw [hown]; exact ho⟩, by simp [hl], nodup_map_inj hβ hn,
-      fun r hr => by
-        obtain ⟨r0, h0, rfl⟩ := List.mem_map.mp hr; exact List.mem_map_of_mem (hR r0 h0),
-      SK.Calls.ren hβ hown hk⟩
+    obtain ⟨⟨fn, hf, ho, hsk, hio⟩, hl, hn, hR, hk⟩ := h
+    refine ⟨⟨fn, hf, by rw [hown]; exact ho, fun a ha => ?_, fun a ha haS => ?_⟩,
+      by simp [hl], nodup_map_inj hβ hn, fun r hr => ?_, SK.Calls.ren hβ hown hk⟩
+    · rw [sinkArgs_map] at ha
+      obtain ⟨a0, h0, rfl⟩ := List.mem_map.mp ha
+      rw [hown]; exact hsk a0 h0
+    · rw [inoutArgsK_map] at ha
+      obtain ⟨a0, h0, rfl⟩ := List.mem_map.mp ha
+      obtain ⟨s0, hs0, he⟩ := List.mem_map.mp haS
+      rw [hown]; exact hio a0 h0 (hβ _ _ he ▸ hs0)
+    · obtain ⟨r0, h0, rfl⟩ := List.mem_map.mp hr; exact List.mem_map_of_mem (hR r0 h0)
   | .mid x _ _ _ k, h => ⟨by rw [hown]; exact h.1, SK.Calls.ren hβ hown h.2⟩
   | .assignExpr x _, h => by show own' (β x) = false; rw [hown]; exact h
   | .assignVar x y, h => ⟨fun e => h.1 (hβ _ _ e), by rw [hown, hown]; exact h.2⟩
@@ -426,6 +451,7 @@ theorem EmbE.ren {β γ : Nat → Nat} (h : Bij β γ) {J : Bool} {P : Prog} {cf
   | letNew hw hs _ ih => exact .letNew hw.ren (by simpa [D.JOp.ren] using hs.ren h) ih
   | letExpr hw hs _ ih => exact .letExpr hw.ren (by simpa [D.JOp.ren] using hs.ren h) ih
   | letLend hw hs _ ih => exact .letLend hw.ren (by simpa [D.JOp.ren] using hs.ren h) ih
+  | letMake hw hs _ ih => exact .letMake hw.ren (by simpa [D.JOp.ren] using hs.ren h) ih
   | letVar hw hs _ ih =>
     exact .letVar hw.ren (by rw [varOps_ren hown]; exact hs.ren h) ih
   | scope _ hw hs ih =>
@@ -506,8 +532,9 @@ theorem FnEmb.Holds.sim_ren {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
         (_hdj : ∀ p ∈ sinksOf as, ∀ q ∈ sinksOf as, p ≠ q →
           ∀ i ∈ idsAt m (β p), i ∉ idsAt m (β q))
         (_hm : ∀ y ∈ s.ovars P, y ∉ sinksOf as → ∀ sl, m.st (β y) = some sl →
-          sl.own = ownOf E.own y ∧ (sl.own = true → sl.val = none))
-        (_hJ : E.J = false ∨ ∀ y ∈ s.ovars P, y ∉ sinksOf as → ¬ OwnBit m (β y)),
+          (ownOf E.own y = true → sl.own = true) ∧ (sl.own = true → sl.val = none))
+        (_hJ : E.J = false ∨ ∀ y ∈ s.ovars P, y ∉ sinksOf as → (m.st (β y)).isSome = true →
+          ownOf E.own y = false),
         ∃ o b' ownMap' Dd, D.PathPre f.cfg 0 o ∧
           runJOps (o.map (D.JOp.ren (fun x => β (sm.φ x)))) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R.map β) ∧
@@ -595,16 +622,17 @@ theorem FnEmb.Holds.sim_ren {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
     obtain ⟨q0, h1, rfl⟩ := List.mem_map.mp hq
     exact hdj p0 h0 q0 h1 (fun e => hpq (by rw [e]))
   have hm' : ∀ y ∈ (s.ovars P).map β, y ∉ sinksOf (arrRen β as) → ∀ sl, m.st y = some sl →
-      sl.own = own' y ∧ (sl.own = true → sl.val = none) := by
+      (own' y = true → sl.own = true) ∧ (sl.own = true → sl.val = none) := by
     intro y hy hny sl hsl
     obtain ⟨y0, h0, rfl⟩ := List.mem_map.mp hy
     rw [hown]
     exact hm y0 h0 (fun e => hny (by rw [sinksOf_ren]; exact List.mem_map_of_mem e)) sl hsl
   have hJm' : E.J = false ∨ ∀ y ∈ (s.ovars P).map β, y ∉ sinksOf (arrRen β as) →
-      ¬ OwnBit m y := by
-    refine hJm.imp id fun h y hy hny => ?_
+      (m.st y).isSome = true → own' y = false := by
+    refine hJm.imp id fun h y hy hny hs => ?_
     obtain ⟨y0, h0, rfl⟩ := List.mem_map.mp hy
-    exact h y0 h0 (fun e => hny (by rw [sinksOf_ren]; exact List.mem_map_of_mem e))
+    rw [hown]
+    exact h y0 h0 (fun e => hny (by rw [sinksOf_ren]; exact List.mem_map_of_mem e)) hs
   have hJa' : E.J = false ∨ sinksOf (arrRen β as) = [] := by
     rcases hJa with h | h
     · exact .inl h
@@ -639,8 +667,9 @@ theorem FnEmb.ok_run_at {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Lis
         (_hdj : ∀ p ∈ sinksOf as, ∀ q ∈ sinksOf as, p ≠ q →
           ∀ i ∈ idsAt m (β p), i ∉ idsAt m (β q))
         (_hm : ∀ y ∈ s.ovars P, y ∉ sinksOf as → ∀ sl, m.st (β y) = some sl →
-          sl.own = ownOf E.own y ∧ (sl.own = true → sl.val = none))
-        (_hJ : E.J = false ∨ ∀ y ∈ s.ovars P, y ∉ sinksOf as → ¬ OwnBit m (β y)),
+          (ownOf E.own y = true → sl.own = true) ∧ (sl.own = true → sl.val = none))
+        (_hJ : E.J = false ∨ ∀ y ∈ s.ovars P, y ∉ sinksOf as → (m.st (β y)).isSome = true →
+          ownOf E.own y = false),
         ∃ o b' ownMap' Dd, D.PathPre f.cfg 0 o ∧
           runJOps (o.map (D.JOp.ren (fun x => β (sm.φ x)))) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R.map β) ∧
@@ -677,7 +706,7 @@ theorem SK.stmt_ren_congr {β σ : Var → Var} :
     simp only [SK.stmt, Stmt.rename, Stmt.vars, List.mem_append] at h ⊢
     rw [Expr.rename_congr c (fun v hv => h v (.inl (.inl hv))),
       iha hm.1 (fun v hv => h v (.inl (.inr hv))), ihb hm.2 (fun v hv => h v (.inr hv))]
-  | letNew x t k ih | letExpr x _ k ih | letLend x _ k ih | letVar x _ k ih =>
+  | letNew x t k ih | letExpr x _ k ih | letLend x _ k ih | letMake x _ k ih | letVar x _ k ih =>
     intro hm h
     simp only [SK.stmt, Stmt.rename, Stmt.vars, List.mem_append, List.mem_cons] at h ⊢
     rw [h x (.inl (.inl rfl)), Rhs.rename_congr _ (fun v hv => h v (.inl (.inr hv))),
@@ -778,9 +807,9 @@ theorem FnEmb.ok_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List 
           ∀ i ∈ idsAt m (callRen fn.params args base p), i ∉ idsAt m (callRen fn.params args base q))
         (_hm : ∀ y ∈ s.ovars P, y ∉ sinksOf as → ∀ sl,
           m.st (callRen fn.params args base y) = some sl →
-          sl.own = ownOf E.own y ∧ (sl.own = true → sl.val = none))
+          (ownOf E.own y = true → sl.own = true) ∧ (sl.own = true → sl.val = none))
         (_hJ : E.J = false ∨ ∀ y ∈ s.ovars P, y ∉ sinksOf as →
-          ¬ OwnBit m (callRen fn.params args base y)),
+          (m.st (callRen fn.params args base y)).isSome = true → ownOf E.own y = false),
         ∃ o b' ownMap' Dd, D.PathPre f.cfg 0 o ∧
           runJOps (o.map (D.JOp.ren (fun x => β (sm.φ x)))) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R.map β) ∧

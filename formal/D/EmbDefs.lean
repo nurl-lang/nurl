@@ -106,6 +106,20 @@ theorem sinkArgs_map (β : Var → Var) : ∀ (ps : List (PMode × Ty)) (as : Li
     simp [sinkArgs, sinkArgs_map β ps as]
   | [], _ | _ :: _, [] => by simp [sinkArgs]
 
+/-- The arguments a call passes to `inout` parameters, mirroring `A2.inoutArgs`
+    without importing `A2.Semantics`. -/
+def inoutArgsK : List (PMode × Ty) → List Var → List Var
+  | (.inout _, _) :: ps, a :: as => a :: inoutArgsK ps as
+  | _ :: ps, _ :: as => inoutArgsK ps as
+  | _, _ => []
+
+theorem inoutArgsK_map (β : Var → Var) : ∀ (ps : List (PMode × Ty)) (as : List Var),
+    inoutArgsK ps (as.map β) = (inoutArgsK ps as).map β
+  | (.inout _, _) :: ps, a :: as => by simp [inoutArgsK, inoutArgsK_map β ps as]
+  | (.inp, _) :: ps, _ :: as | (.sink, _) :: ps, _ :: as => by
+    simp [inoutArgsK, inoutArgsK_map β ps as]
+  | [], _ | _ :: _, [] => by simp [inoutArgsK]
+
 /-- The extractor's shape for an owned call result put into a binding: a
     block made on the register `v`, copied into `x`, the register's flag
     then off. -/
@@ -157,6 +171,30 @@ def Lend.rhs : Lend → Rhs
   | .getl y => .getl y
   | .getr y => .getr y
 
+/-- A heapless compound value binding (AGORA-1194): a pair (struct literal),
+    a closure package (`.pack`), or a sum variant (`.inl`/`.inr`) whose
+    arguments carry no heap addresses (`own = false`). A2 makes the binding an
+    owning slot (`EvalR ... (.ok v true m2)`), while the binary gives it no
+    drop flag (`own x = false`, `v.ids = []`). -/
+inductive Make where
+  | pair (y z : Var)
+  | pack (fs : List Nat) (te : Ty) (ms : List Nat) (y : Var) (cs : List (Var × PMode × Ty))
+  | inl (y : Var) (b : Ty)
+  | inr (a : Ty) (y : Var)
+
+def Make.rhs : Make → Rhs
+  | .pair y z => .pair y z
+  | .pack fs te ms y cs => .pack fs te ms y cs
+  | .inl y b => .inl y b
+  | .inr a y => .inr a y
+
+/-- The operand slots taken into the compound value (`TakeVal`). -/
+def Make.args : Make → List Var
+  | .pair y z => [y, z]
+  | .pack _ _ _ y _ => [y]
+  | .inl y _ => [y]
+  | .inr _ y => [y]
+
 /-- A body with branches, loops and calls, and a call in flight. -/
 inductive SK where
   | skip
@@ -166,6 +204,11 @@ inductive SK where
   /-- a lent binding (`Lend`): a view, a field read, a borrow. It owns
       nothing, like an expression's -/
   | letLend (x : Var) (l : Lend) (body : SK)
+  /-- a heapless compound value binding (`Make`, AGORA-1194): `.pair`, `.pack`,
+      `.inl`, or `.inr` whose operands carry no heap addresses (`own = false`).
+      A2 makes it an owning slot with `v.ids = []`; the binary gives it no drop
+      flag (`put x`). -/
+  | letMake (x : Var) (mk : Make) (body : SK)
   | letVar (x y : Var) (body : SK)
   | scope (x : Var) (body : SK)
   /-- an `in` parameter's scope (A2's `rbind`, AGORA-1130): a borrow bound
@@ -199,6 +242,7 @@ def SK.stmt : SK → Stmt
   | .letNew x t s => .letv x (.new t) s.stmt
   | .letExpr x e s => .letv x (.expr e) s.stmt
   | .letLend x l s => .letv x l.rhs s.stmt
+  | .letMake x mk s => .letv x mk.rhs s.stmt
   | .letVar x y s => .letv x (.var y) s.stmt
   | .scope x s => .scope x s.stmt
   | .rbind p s => .rbind p s.stmt
@@ -223,6 +267,7 @@ def SK.noMid : SK → Prop
   | .letNew _ _ s => s.noMid
   | .letExpr _ _ s => s.noMid
   | .letLend _ _ s => s.noMid
+  | .letMake _ _ s => s.noMid
   | .letVar _ _ s => s.noMid
   | .scope _ s => s.noMid
   | .rbind _ s => s.noMid
@@ -319,6 +364,10 @@ def SK.ofStmt (regs : Var → List Var) : Stmt → Option SK
   | .letv x (.sat y i) s => (SK.ofStmt regs s).map (.letLend x (.sat y i))
   | .letv x (.getl y) s => (SK.ofStmt regs s).map (.letLend x (.getl y))
   | .letv x (.getr y) s => (SK.ofStmt regs s).map (.letLend x (.getr y))
+  | .letv x (.pair y z) s => (SK.ofStmt regs s).map (.letMake x (.pair y z))
+  | .letv x (.pack fs te ms y cs) s => (SK.ofStmt regs s).map (.letMake x (.pack fs te ms y cs))
+  | .letv x (.inl y b) s => (SK.ofStmt regs s).map (.letMake x (.inl y b))
+  | .letv x (.inr a y) s => (SK.ofStmt regs s).map (.letMake x (.inr a y))
   | .letv x (.var y) s => (SK.ofStmt regs s).map (.letVar x y)
   | .ite c a b =>
     match SK.ofStmt regs a, SK.ofStmt regs b with
@@ -536,6 +585,7 @@ def SK.noNormal : SK → Bool
   | .letNew _ _ s => s.noNormal
   | .letExpr _ _ s => s.noNormal
   | .letLend _ _ s => s.noNormal
+  | .letMake _ _ s => s.noNormal
   | .letVar _ _ s => s.noNormal
   | .letcall _ _ _ _ k => k.noNormal
   | _ => false
@@ -568,6 +618,12 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
       Walk cfg A q B → ShRun J KA [.put x] q KB →
       EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
       EmbE J P cfg own rv Γ (.letLend x l s) A KA C KC
+  /-- a heapless compound value binding: no drop flag (`put x`) -/
+  | letMake {Γ : XS} {x : Var} {mk : Make} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
+      {q : List D.JOp} :
+      Walk cfg A q B → ShRun J KA [.put x] q KB →
+      EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
+      EmbE J P cfg own rv Γ (.letMake x mk s) A KA C KC
   | letVar {Γ : XS} {x y : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
       Walk cfg A q B → ShRun J KA (varOps own x y) q KB →
       EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
@@ -794,6 +850,8 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
       chunkB J cfg n A KA [.put x] q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
     | .letLend x _ s =>
       chunkB J cfg n A KA [.put x] q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
+    | .letMake x _ s =>
+      chunkB J cfg n A KA [.put x] q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
     | .letVar x y s =>
       chunkB J cfg n A KA (varOps own x y) q B KB &&
         embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
@@ -870,6 +928,7 @@ def SK.vars : SK → List Var
   | .letNew x _ s => x :: s.vars
   | .letExpr x _ s => x :: s.vars
   | .letLend x _ s => x :: s.vars
+  | .letMake x mk s => x :: (mk.args ++ s.vars)
   | .letVar x y s => x :: y :: s.vars
   | .scope x s => x :: s.vars
   | .rbind p s => p :: s.vars
@@ -900,6 +959,7 @@ def SK.ovars (P : Prog) : SK → List Var
   | .letNew x _ s => x :: s.ovars P
   | .letExpr x _ s => x :: s.ovars P
   | .letLend x _ s => x :: s.ovars P
+  | .letMake x mk s => x :: (mk.args ++ s.ovars P)
   | .letVar x y s => x :: y :: s.ovars P
   | .scope x s => x :: s.ovars P
   | .rbind p s => p :: s.ovars P
@@ -929,6 +989,9 @@ theorem SK.ovars_sub (P : Prog) : ∀ (s : SK), ∀ v ∈ s.ovars P, v ∈ s.var
   | .rbind x s, v, h | .mid x _ _ _ s, v, h => by
     simp only [SK.ovars, SK.vars, List.mem_cons] at h ⊢
     exact h.imp id (SK.ovars_sub P s v)
+  | .letMake x mk s, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_cons, List.mem_append] at h ⊢
+    exact h.imp id (Or.imp id (SK.ovars_sub P s v))
   | .letVar x y s, v, h => by
     simp only [SK.ovars, SK.vars, List.mem_cons] at h ⊢
     exact h.imp id (Or.imp id (SK.ovars_sub P s v))
@@ -950,30 +1013,36 @@ theorem SK.ovars_sub (P : Prog) : ∀ (s : SK), ∀ v ∈ s.ovars P, v ∈ s.var
     exact .inr h
 
 /-- `SK.Calls` as a check: each call names a function of `P` and a register
-    per argument, among `R`, the registers distinct; each binding's own bit
-    is the one `own` gives it (`D.Tie.SK.callsB_sound`). -/
-def SK.callsB (P : Prog) (R : List Var) (own : Var → Bool) : SK → Bool
+    per argument, among `R`, the registers distinct; each `sink` argument and
+    each `inout` argument in `S` is drop-flagged (`own`); each binding's own
+    bit is the one `own` gives it (`D.Tie.SK.callsB_sound`). -/
+def SK.callsB (P : Prog) (S R : List Var) (own : Var → Bool) : SK → Bool
   | .skip => true
-  | .seq a b => a.callsB P R own && b.callsB P R own
-  | .letNew x _ s => own x && s.callsB P R own
-  | .letExpr x _ s => !own x && s.callsB P R own
-  | .letLend x _ s => !own x && s.callsB P R own
-  | .letVar x y s => own x == own y && s.callsB P R own
-  | .scope _ s => s.callsB P R own
-  | .rbind _ s => s.callsB P R own
-  | .ite _ a b => a.callsB P R own && b.callsB P R own
-  | .while _ s => s.callsB P R own
+  | .seq a b => a.callsB P S R own && b.callsB P S R own
+  | .letNew x _ s => own x && s.callsB P S R own
+  | .letExpr x _ s => !own x && s.callsB P S R own
+  | .letLend x _ s => !own x && s.callsB P S R own
+  | .letMake x mk s => !own x && mk.args.all (fun y => !own y) && s.callsB P S R own
+  | .letVar x y s => own x == own y && s.callsB P S R own
+  | .scope _ s => s.callsB P S R own
+  | .rbind _ s => s.callsB P S R own
+  | .ite _ a b => a.callsB P S R own && b.callsB P S R own
+  | .while _ s => s.callsB P S R own
   | .letcall x f args rs k =>
-      (match P[f]? with | some fn => own x == fn.resOwn | none => false) &&
+      (match P[f]? with
+       | some fn => own x == fn.resOwn &&
+           (sinkArgs fn.params args).all own &&
+           (inoutArgsK fn.params args).all (fun a => !S.contains a || own a)
+       | none => false) &&
         rs.length == args.length && decide rs.Nodup && rs.all (fun r => R.contains r) &&
-        k.callsB P R own
-  | .mid x fn _ _ k => own x == fn.resOwn && k.callsB P R own
-  | .dtor _ _ k => k.callsB P R own
-  | .block s => s.callsB P R own
+        k.callsB P S R own
+  | .mid x fn _ _ k => own x == fn.resOwn && k.callsB P S R own
+  | .dtor _ _ k => k.callsB P S R own
+  | .block s => s.callsB P S R own
   | .exit _ => true
   | .assignExpr x _ => !own x
   | .assignVar x y => x != y && own x == own y
-  | .loop s => s.callsB P R own
+  | .loop s => s.callsB P S R own
   | .push _ y => !own y
   | .edit _ _ e => match e with | .push y => !own y | .trunc _ => true | .set _ y => !own y
   | .panic => true

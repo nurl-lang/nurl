@@ -214,12 +214,14 @@ theorem ECtx.plug_inj : ∀ (C : ECtx) {a b : Stmt}, C.plug a = C.plug b → a =
     a panic left to raise; `MidCall`
     holds after it; and the caller's frame runs no operation, so its
     `FrameRelR`, kept at the call's start, is untouched. -/
-theorem midCall_stepK {P : Prog} (hP : ProgOK P) {x : Var} {c k : Stmt} (C : ECtx) {m : Mem}
+theorem midCall_stepK {P : Prog} (hP : ProgOK P) {own : Var → Bool} {x : Var} {c k : Stmt}
+    (C : ECtx) {m : Mem}
     (hfc : InCall c) (hcd : MemCodes P m) (ht : TypedAt P m (C.plug (.scope x (.seq c k))))
     (hck : CatchOK m (C.plug (.scope x (.seq c k))))
     {m' : Mem} {t : Stmt} (hst : Step P m (C.plug (.scope x (.seq c k))) (.ok m' t))
-    (hnv : m.nv ≤ m'.nv) {S : List Var} {M : Mem} (hmc : MidCall S x M m c) :
-    ∃ c', t = C.plug (.scope x (.seq c' k)) ∧ (InCall c' ∨ c' = .skip ∨ Unw c') ∧ MidCall S x M m' c' := by
+    (hnv : m.nv ≤ m'.nv) {S : List Var} {M : Mem} (hmc : MidCall own S x M m c) :
+    ∃ c', t = C.plug (.scope x (.seq c' k)) ∧ (InCall c' ∨ c' = .skip ∨ Unw c') ∧
+      MidCall own S x M m' c' := by
   obtain ⟨c', ht', hmc'⟩ := midCall_stepC hP C hcd ht hck hst hfc.src hnv hmc
   obtain ⟨c'', he, hstc⟩ := ctx_call_step hfc.src C hst
   rw [ht'] at he

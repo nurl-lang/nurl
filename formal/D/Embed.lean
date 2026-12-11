@@ -112,6 +112,9 @@ inductive Emb (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option
   | letLend {x : Var} {l : Lend} {s : SK} {A B C : Nat × Nat} :
       Walk cfg A [.put x] B → Emb P cfg own rv (.scope x s) B C →
       Emb P cfg own rv (.letLend x l s) A C
+  | letMake {x : Var} {mk : Make} {s : SK} {A B C : Nat × Nat} :
+      Walk cfg A [.put x] B → Emb P cfg own rv (.scope x s) B C →
+      Emb P cfg own rv (.letMake x mk s) A C
   | letVar {x y : Var} {s : SK} {A B C : Nat × Nat} :
       Walk cfg A (if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]) B →
       Emb P cfg own rv (.scope x s) B C → Emb P cfg own rv (.letVar x y s) A C
@@ -155,6 +158,9 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Op
   | letLend _ ih =>
     intro A C he; cases he with
     | letLend hw h2 => exact hw.trans (ih hn h2)
+  | letMake _ ih =>
+    intro A C he; cases he with
+    | letMake hw h2 => exact hw.trans (ih hn h2)
   | letVar ho _ ih =>
     intro A C he; cases he with
     | letVar hw h2 => rw [ho] at hw; exact hw.trans (ih hn h2)
@@ -227,6 +233,7 @@ def embB (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var)
     wk cfg n A [.new x, .jpush x x] B && embB P cfg own rv n (.scope x s) e B C
   | .letExpr x _ s, .bind B e, A, C => wk cfg n A [.put x] B && embB P cfg own rv n (.scope x s) e B C
   | .letLend x _ s, .bind B e, A, C => wk cfg n A [.put x] B && embB P cfg own rv n (.scope x s) e B C
+  | .letMake x _ s, .bind B e, A, C => wk cfg n A [.put x] B && embB P cfg own rv n (.scope x s) e B C
   | .letVar x y s, .bind B e, A, C =>
     wk cfg n A (if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]) B &&
       embB P cfg own rv n (.scope x s) e B C
@@ -279,6 +286,10 @@ theorem embB_sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → O
       have h : (wk cfg n A [.put x] B && embB P cfg own rv n (.scope x b) e B C) = true := h
       simp only [Bool.and_eq_true] at h
       exact .letLend (wk_sound h.1) (ih h.2)
+    case letMake x mk b =>
+      have h : (wk cfg n A [.put x] B && embB P cfg own rv n (.scope x b) e B C) = true := h
+      simp only [Bool.and_eq_true] at h
+      exact .letMake (wk_sound h.1) (ih h.2)
     case letVar x y b =>
       have h : (wk cfg n A (if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]) B &&
           embB P cfg own rv n (.scope x b) e B C) = true := h

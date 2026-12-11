@@ -173,8 +173,9 @@ theorem frameRel_wipe {S : List Var} {m : A2.Mem} {fr : D.Fr} {live : List Nat}
       split
       · rename_i v hv
         rw [hv] at this
-        obtain ⟨b, _, _, hf', _⟩ := this
-        rw [hf] at hf'; cases hf'
+        rcases this with ⟨hv0, _⟩ | ⟨b, _, _, hf', _⟩
+        · exact .inl ⟨hv0, trivial⟩
+        · rw [hf] at hf'; cases hf'
       · trivial
     · simp only [wipe, hxd, ite_false]; exact this
   held := fun b hb => by
@@ -351,7 +352,7 @@ theorem stepsK_emitted {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var �
     (hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) → I m'.sweepD s2)
     {cfg : D.CFG} (hchk : ∀ ops, D.PathPre cfg 0 ops → D.runJCPreF ops D.JState.init = true)
     {J : Bool} {m m' : Mem} {s : SK} (hrun : Steps P m s.stmt (.ok m' .skip))
-    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
+    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P S R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
     {ownMap : Nat → List Nat} (hr : RelK own S R s m D.JState.init ownMap)
     (hem : ∀ p, LowK P own rv s none p → ∃ q Z0 K' Z', D.PathPre cfg 0 q ∧ Shadow J [] Z0 p q K' Z' ∧
       (∀ x ∈ K', x ∈ R ∨ x ∈ Z') ∧ (J = true ∨ ∀ o ∈ q, ∀ s f, o ≠ .jpush s f)) :

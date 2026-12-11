@@ -498,7 +498,8 @@ theorem runJOps_jr_sub : ∀ {os : List D.JOp} {st st' : D.JState}, runJOps os s
     journal (its registration forgotten before its scope ends). -/
 theorem tie_dead_drop {S R Dd : List Var} {m : Mem} {st : D.JState} {ownMap : Nat → List Nat}
     (h : FrameRelD S R Dd m st ownMap) {s r : Var} (hsS : s ∈ S) (hrR : r ∈ R) {v : Val}
-    {a' : Nat → Bool} (hst : m.st s = some ⟨true, some v⟩) (hf : A2.Frees m.alloc v a')
+    {a' : Nat → Bool} (hst : m.st s = some ⟨true, some v⟩) (hfs : st.fr.flg s = true)
+    (hf : A2.Frees m.alloc v a')
     (hjs : ∀ p ∈ st.jr, p.1 ≠ s) :
     ∃ st2 b, b ∈ st.live ∧ st.fr.val s = some b ∧ ownMap b = v.ids ∧
       a' = clearIds m.alloc (ownMap b) ∧
@@ -509,7 +510,8 @@ theorem tie_dead_drop {S R Dd : List Var} {m : Mem} {st : D.JState} {ownMap : Na
   have hrD : r ∉ Dd := fun hd => (h.deadOut r hd).2 hrR
   have hsR : s ∉ R := fun hr => h.rel.disj s hr hsS
   have hrs : r ≠ s := fun e => hsR (e ▸ hrR)
-  obtain ⟨st', b, hbL, hvs, hob, ha, hrun, hlive, hrel⟩ := tie_reg_drop h.rel hsS hrR hst hf
+  have hfs' : (wipeSt Dd st).fr.flg s = true := by simpa [wipeSt, wipe, hsD] using hfs
+  obtain ⟨st', b, hbL, hvs, hob, ha, hrun, hlive, hrel⟩ := tie_reg_drop h.rel hsS hrR hst hfs' hf
   have ho : ∀ o ∈ [D.JOp.read s, .copy r s, .read r, .dropForce s, .off r],
       ∀ x ∈ jopSlots o, x ∉ Dd := by
     intro o ho x hx
