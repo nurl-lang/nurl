@@ -530,6 +530,13 @@ class WindowsProcess(unittest.TestCase):
         abis = [('clang', str(self.base / 'no-zig.exe'))]
         if zig.exists():
             abis.append(('zig', str(zig)))
+        elif os.environ.get('CI'):
+            # windows-tests fetches a zig before this file runs: its absence
+            # there is a broken job, not a machine without one
+            self.fail('vendor/zig/zig.exe is missing: the MinGW ABI went untested')
+        else:
+            with self.subTest(abi='zig'):
+                self.skipTest('no vendor/zig/zig.exe: the MinGW ABI is not run here')
         for abi, zig_path in abis:
             with self.subTest(abi=abi):
                 env = {**self.env, 'NURL_ZIG': zig_path}
