@@ -2,7 +2,7 @@
 
 ## [0.7.0] — 2026-12-11
 
-Requires NURL 0.101.0: a raw runtime text's binding is now released through `__dropif_rawstr` (AGORA-1206), which this version's translation validation reads.
+Requires NURL 0.101.0: a raw runtime text's binding is now released through `__nurl_rawstr_release` (AGORA-1206), which this version's translation validation reads.
 
 ### Added
 
