@@ -23,17 +23,23 @@ $ `stdlib/ext/tunnel.nu`
     ? ! ok { = g_bad + g_bad 1 } {}
 }
 
-// echo: every byte back, until the peer closes
-@ echo_server TcpListener l → v {
+// echo: every byte back, until the peer closes (what it read and wrote
+// counted, said only when the run goes wrong)
+@ echo_server TcpListener l Atomic rd Atomic wr → v {
     ~ T {
         ?? ( tcp_accept_async l ) {
             T c → {
+                : Atomic rd2 ( Atomic_share rd )
+                : Atomic wr2 ( Atomic_share wr )
                 ( spawn \ → v {
                     : ( Vec u ) buf ( vec_new [u] )
                     ~ T {
                         ( vec_clear [u] buf )
                         ?? ( tcp_read_into c buf 65536 ) {
-                            T n → { ?? ( tcp_write_all c buf ) { T _ → {} F _ → { break } } }
+                            T n → {
+                                : i _r ( atomic_add rd2 n )
+                                ?? ( tcp_write_all c buf ) { T _ → { : i _w ( atomic_add wr2 n ) } F _ → { break } }
+                            }
                             F _ → { break }
                         }
                     }
@@ -114,7 +120,11 @@ $ `stdlib/ext/tunnel.nu`
     ( runtime_init 2 )
     : TcpListener el ?? ( tcp_listen `127.0.0.1` 18961 ) { T x → x F _ → { ( nurl_println `listen failed` ) ^ 1 } }
     : TcpListener rl ?? ( tcp_listen `127.0.0.1` 18962 ) { T x → x F _ → { ( nurl_println `listen failed` ) ^ 1 } }
-    ( spawn \ → v { ( echo_server el ) } )
+    : Atomic erd ( atomic_new 0 )
+    : Atomic ewr ( atomic_new 0 )
+    : Atomic erd2 ( Atomic_share erd )
+    : Atomic ewr2 ( Atomic_share ewr )
+    ( spawn \ → v { ( echo_server el erd2 ewr2 ) } )
     : ( Channel i ) stats ( chan_new [i] )
     : ( Channel i ) s2 ( Channel_share [i] stats )
     // bytes the relay holds for the echo side before the client sends any
@@ -133,7 +143,8 @@ $ `stdlib/ext/tunnel.nu`
     ( check == ba + 9 4194304 `bytes counted server to client` )
     ? > g_bad 0 {
         ( nurl_print `client=` ) ( nurl_print_int cr ) ( nurl_print ` end=` ) ( nurl_print_int end )
-        ( nurl_print ` a_to_b=` ) ( nurl_print_int ab ) ( nurl_print ` b_to_a=` ) ( nurl_print_int ba ) ( nurl_println `` )
+        ( nurl_print ` a_to_b=` ) ( nurl_print_int ab ) ( nurl_print ` b_to_a=` ) ( nurl_print_int ba )
+        ( nurl_print ` echo_read=` ) ( nurl_print_int ( atomic_load erd ) ) ( nurl_print ` echo_wrote=` ) ( nurl_print_int ( atomic_load ewr ) ) ( nurl_println `` )
     } {}
     // a tunnel nobody uses ends on its idle bound
     : TcpListener rl2 ?? ( tcp_listen `127.0.0.1` 18963 ) { T x → x F _ → { ( nurl_println `listen failed` ) ^ 1 } }
