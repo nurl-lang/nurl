@@ -16,7 +16,7 @@ other half: **a function that is not named is cited by no model**, and a file wi
 function has no model at all.
 
 - **Files listed**: 31, of which 26 hold raw code; with at least one named function: 29; with none: 2.
-- **Functions in those files**: 1385; named in `formal/B/`: 272.
+- **Functions in those files**: 1390; named in `formal/B/`: 272.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -29,7 +29,7 @@ function has no model at all.
 | `stdlib/core/string.nu` | yes | 76 | 19 | 57 |
 | `stdlib/core/symtab.nu` | yes | 11 | 10 | 1 |
 | `stdlib/core/vec.nu` | yes | 81 | 38 | 43 |
-| `stdlib/std/aes_gcm.nu` | yes | 96 | 8 | 88 |
+| `stdlib/std/aes_gcm.nu` | yes | 97 | 8 | 89 |
 | `stdlib/std/arc.nu` | yes | 19 | 10 | 9 |
 | `stdlib/std/async_ffi.nu` | yes | 0 | 0 | 0 |
 | `stdlib/std/btree.nu` | no | 47 | 8 | 39 |
@@ -50,7 +50,7 @@ function has no model at all.
 | `stdlib/std/term.nu` | yes | 42 | 5 | 37 |
 | `stdlib/std/thread.nu` | yes | 55 | 2 | 53 |
 | `stdlib/std/tls.nu` | yes | 198 | 4 | 194 |
-| `stdlib/std/udp.nu` | yes | 43 | 3 | 40 |
+| `stdlib/std/udp.nu` | yes | 47 | 3 | 44 |
 
 ## `stdlib/core/box.nu`
 
@@ -110,7 +110,7 @@ Not named: `__vec_data_raw`, `__vec_len_raw`, `__vec_cap_raw`, `__vec_is_borrowe
 
 Named: `__ctr_fill`, `__gcm_scratch`, `__gcm_scr_at`, `__gcm_core`, `aes_gcm_seal`, `aes_gcm_open`, `aes_gcm_seal_in`, `aes_gcm_open_in`.
 
-Not named: `__aes_bget`, `__gf_mul`, `__gf_inv`, `__rotl8`, `__aes_sbox_ct`, `__aes128_expand`, `__aes256_expand`, `__aes_expand`, `__aes_nr`, `__ld32le`, `__st32le`, `__swapn`, `__ortho8`, `__ilv_in`, `__ilv_out`, `__hsub_at`, `__skey_bitslice`, `__aes_ct64_enc4`, `__rev64`, `__bmul64`, `__be64_pad`, `__ghash_blocks`, `__st64be`, `__gcm_tag_raw`, `__ks_chain`, `__ks_subword`, `__ks_next_rcon`, `__aes_hw_expand128`, `__aes_hw_expand256`, `__aes_hw_enc1`, `__ghw_finish`, `__ghw_mul`, `__ghw_twist`, `__gcm_hw_init`, `__lowmask`, `__ghw_fold8`, `__ctr_blk`, `__ctr_add`, `__ghw_acc1`, `__ghw_take`, `__aes_round8`, `__aes_hw_enc2`, `__aes_hw_enc4`, `__aes_hw_enc8`, `__gcm_hw_stitch8`, `__gcm_hw_run`, `__aes_hw_block`, `__gcm_vaes_at`, `__gcm_vaes_len`, `__gcm_vaes_init`, `__aes_round16`, `__ghw2_acc`, `__ghw2_finish`, `__ctr2_add`, `__ctr2_blk`, `__ghw_fold16`, `__gcm_vaes_stitch16`, `__gcm_vaes_tail`, `__ghw_aad`, `__gcm_vaes_run`, `__ghw4_finish`, `__aes_round16x4`, `__ghw4_acc`, `__ghw4_fold`, `__ctr4_add`, `__ctr4_blk`, `__gcm_vaes512_stitch16`, `__gcm_vaes512_run`, `AesGcmKey_share`, `AesGcmKey_drop`, `__AesGcmKey_ptr`, `aes_gcm_key_ok`, `aes_gcm_key_new`, `__aes_cpu_tier`, `aes_gcm_cpu_tier`, `_aes_gcm_key_tier`, `_aes_gcm_key_sw`, `aes_gcm_key_free`, `aes_block_encrypt`, `__gcm_run`, `__tag16_eq`, `__seq_nonce`, `__gcm_seal`, `__gcm_open`, `aes128_gcm_encrypt`, `aes128_gcm_decrypt`, `aes256_gcm_encrypt`, `aes256_gcm_decrypt`.
+Not named: `__aes_bget`, `__gf_mul`, `__gf_inv`, `__rotl8`, `__aes_sbox_ct`, `__aes128_expand`, `__aes256_expand`, `__aes_expand`, `__aes_nr`, `__ld32le`, `__st32le`, `__swapn`, `__ortho8`, `__ilv_in`, `__ilv_out`, `__hsub_at`, `__skey_bitslice`, `__aes_ct64_enc4`, `__rev64`, `__bmul64`, `__be64_pad`, `__ghash_blocks`, `__st64be`, `__gcm_tag_raw`, `__ks_chain`, `__ks_subword`, `__ks_next_rcon`, `__aes_hw_expand128`, `__aes_hw_expand256`, `__aes_hw_enc1`, `__ghw_finish`, `__ghw_mul`, `__ghw_twist`, `__gcm_hw_init`, `__lowmask`, `__ghw_fold8`, `__ctr_blk`, `__ctr_add`, `__ghw_acc1`, `__ghw_take`, `__aes_round8`, `__aes_hw_enc2`, `__aes_hw_enc4`, `__aes_hw_enc8`, `__gcm_hw_stitch8`, `__gcm_hw_run`, `__aes_hw_block`, `__gcm_vaes_at`, `__gcm_vaes_len`, `__gcm_vaes_init`, `__aes_round16`, `__ghw2_acc`, `__ghw2_finish`, `__ctr2_add`, `__ctr2_blk`, `__ghw_fold16`, `__gcm_vaes_stitch16`, `__gcm_vaes_tail`, `__ghw_aad`, `__gcm_vaes_run`, `__ghw4_finish`, `__aes_round16x4`, `__ghw4_acc`, `__ghw4_fold`, `__ctr4_add`, `__ctr4_blk`, `__gcm_vaes512_stitch16`, `__gcm_vaes512_run`, `AesGcmKey_share`, `AesGcmKey_drop`, `__AesGcmKey_ptr`, `aes_gcm_key_ok`, `aes_gcm_key_new`, `__aes_cpu_tier`, `aes_gcm_cpu_tier`, `_aes_gcm_key_tier`, `_aes_gcm_key_sw`, `aes_gcm_key_free`, `aes_block_encrypt`, `aes_block_encrypt_at`, `__gcm_run`, `__tag16_eq`, `__seq_nonce`, `__gcm_seal`, `__gcm_open`, `aes128_gcm_encrypt`, `aes128_gcm_decrypt`, `aes256_gcm_encrypt`, `aes256_gcm_decrypt`.
 
 ## `stdlib/std/arc.nu`
 
@@ -236,4 +236,4 @@ Not named: `_tls_io_wait`, `__tt_word`, `__tt_release`, `__tt`, `tls_err_name`, 
 
 Named: `udp_recv_from`, `udp_recv`, `__udp_recv_into_raw`.
 
-Not named: `UdpSocket_share`, `UdpSocket_drop`, `__udp_raw`, `__udp_make`, `udp_socket_none`, `udp_bind`, `udp_bind_any`, `udp_connect`, `udp_close`, `udp_peer_addr`, `udp_local_addr`, `udp_family`, `udp_get_fd`, `udp_set_timeout`, `udp_set_nonblock`, `udp_set_broadcast`, `udp_join_group`, `udp_leave_group`, `udp_set_multicast_ttl`, `udp_set_multicast_loop`, `udp_packet_free`, `udp_send_to`, `udp_send_str_to`, `udp_send`, `udp_recv_from_async`, `udp_recv_async`, `udp_send_to_async`, `udp_send_async`, `udp_addr_new`, `__udp_addr_ptr`, `udp_addr_resolve`, `udp_addr_format`, `udp_addr_family`, `udp_addr_port`, `udp_addr_eq`, `udp_recv_into_deadline`, `udp_recv_into_wake`, `udp_recv_into`, `udp_send_addr`, `udp_setsockopt_int`.
+Not named: `UdpSocket_share`, `UdpSocket_drop`, `__udp_raw`, `__udp_make`, `__udp_nb`, `udp_socket_none`, `udp_bind`, `udp_bind_opts_default`, `udp_bind_opts`, `udp_bind_any`, `udp_connect`, `udp_close`, `udp_peer_addr`, `udp_local_addr`, `udp_family`, `udp_get_fd`, `udp_set_timeout`, `udp_set_nonblock`, `udp_set_broadcast`, `udp_join_group`, `udp_leave_group`, `udp_set_multicast_ttl`, `udp_set_multicast_loop`, `udp_packet_free`, `udp_send_to`, `udp_send_str_to`, `udp_send`, `udp_recv_from_async`, `udp_recv_async`, `udp_send_to_async`, `udp_send_async`, `udp_addr_new`, `__udp_addr_ptr`, `udp_addr_resolve`, `udp_addr_format`, `udp_addr_family`, `udp_addr_port`, `udp_addr_eq`, `udp_recv_into_deadline`, `udp_recv_into_wake`, `udp_recv_into`, `udp_send_addr`, `udp_send_batch`, `udp_setsockopt_int`.

@@ -1062,6 +1062,13 @@ unsafe @ __peer_forget * Shim sh i conn → v {
     ^ ( sock_udp_bind st want port )
 }
 
+// One stack, one socket per port: SO_REUSEPORT has nothing to spread
+// across, so the options are ignored (a second bind of the port is
+// refused, as without them).
+@ nurl_udp_bind_opts s host i port i flags → i {
+    ^ ( nurl_udp_bind host port )
+}
+
 // `udp_close`: the socket stops (its reads answer closed) and keeps its
 // slot, which its last owner frees with nurl_udp_close — freed here, the
 // slot could be another socket's by the time that owner closed it.
@@ -1207,6 +1214,20 @@ unsafe @ nurl_udp_send_addr i handle * u buf i n * u addr → i {
     : i ip ( __udp_addr_ip addr )
     ? < ip 0 { ^ -1 } {}
     ^ ( __udp_send ( __tab ) handle ip ( __udp_addr_port addr ) buf n )
+}
+
+// One send a datagram: the batch is a loop of them (the stack has no
+// batching call to make).
+unsafe @ nurl_udp_send_batch i handle * u buf * i lens * u addrs i count → i {
+    : ~ i done 0
+    : ~ i off 0
+    ~ < done count {
+        : i n . lens done
+        ? < ( nurl_udp_send_addr handle # *u + # i buf off n # *u + # i addrs * 24 done ) 0 { ^ ? > done 0 done -1 } {}
+        = off + off n
+        = done + done 1
+    }
+    ^ done
 }
 
 unsafe @ nurl_udp_addr_resolve s host i port s addr_out → i {

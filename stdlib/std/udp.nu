@@ -8,6 +8,7 @@
 //
 //   ( udp_bind             s host i port )                    → ! UdpSocket NetErr
 //   ( udp_bind_any                       )                    → ! UdpSocket NetErr (wildcard, ephemeral port)
+//   ( udp_bind_opts        s host i port UdpBindOpts o )      → ! UdpSocket NetErr (reuse_port: SO_REUSEPORT)
 //   ( udp_connect          UdpSocket s s host i port )        → ! v NetErr
 //   ( udp_send_to          UdpSocket s ( Vec u ) bytes s host i port ) → ! i NetErr
 //   ( udp_send_str_to      UdpSocket s s text s host i port ) → ! i NetErr
@@ -38,6 +39,12 @@
 //   ( udp_recv_into        UdpSocket s ( Vec u ) buf ( Vec u ) from )            → ! i NetErr
 //   ( udp_recv_into_deadline UdpSocket s ( Vec u ) buf ( Vec u ) from i ms )     → ! i NetErr (NetTimeout)
 //   ( udp_send_addr        UdpSocket s ( Vec u ) bytes ( Vec u ) to )             → ! i NetErr
+//   ( udp_send_batch       UdpSocket s ( Vec u ) data ( Vec i ) lens ( Vec u ) tos ) → ! i NetErr
+//                          datagrams back to back in `data`, `lens` their lengths, `tos` their
+//                          24-byte addresses: as few calls as the kernel allows (sendmmsg);
+//                          T how many went, in order — on a fiber all of them (a full buffer is
+//                          waited out); elsewhere the rest did not go. NetOther: a length
+//                          negative or past the end of `data`, or `tos` too short
 //   ( udp_setsockopt_int   UdpSocket s i level i opt i val )                     → ! v NetErr
 //
 //   `udp_recv_into` fills `buf` up to its CAPACITY (vec_with_cap sizes
@@ -97,6 +104,9 @@ $ `stdlib/std/async_ffi.nu`
 
 & `c` @ nurl_udp_bind in s host i port → i
 
+// SO_REUSEPORT (flags bit 1, as nurl_tcp_listen_opts) is set before the bind.
+& `c` @ nurl_udp_bind_opts in s host i port i flags → i
+
 unsafe & `c` @ nurl_udp_connect i handle s host i port → i
 
 unsafe & `c` @ nurl_udp_send_to i handle *u buf i n s host i port → i
@@ -139,6 +149,8 @@ unsafe & `c` @ nurl_udp_recv_into i handle *u buf i cap *u addr_out → i
 
 unsafe & `c` @ nurl_udp_send_addr i handle *u buf i n *u addr → i
 
+unsafe & `c` @ nurl_udp_send_batch i handle *u buf *i lens *u addrs i count → i
+
 & `c` @ nurl_udp_addr_resolve in s host i port *u addr_out → i
 
 & `c` @ nurl_udp_addr_format in *u addr → sink s
@@ -150,7 +162,10 @@ unsafe & `c` @ nurl_udp_setsockopt_int i handle i level i opt i val → i
 // The socket's state: the runtime handle. An early udp_close stops it
 // (closes the fd); the last owner releases the handle.
 // Sealed (`raw`): `raw` is the runtime socket record its drop frees.
-raw : UdpSocketImpl { i raw }
+raw : UdpSocketImpl {
+    i raw
+    i nb  // the mode the socket is in (udp_set_nonblock, the async paths): 1 non-blocking
+}
 
 % Drop UdpSocketImpl {
     @ drop UdpSocketImpl u → v { ( nurl_udp_close . u raw ) }
@@ -172,7 +187,15 @@ raw : UdpSocketImpl { i raw }
 // The runtime handle behind a socket (0: none).
 @ __udp_raw UdpSocket sk → i { ^ . ( shared_ptr [UdpSocketImpl] . sk ctl ) raw }
 
-@ __udp_make i raw → UdpSocket { ^ @ UdpSocket { ( shared_new [UdpSocketImpl] @ UdpSocketImpl { raw } ) } }
+@ __udp_make i raw → UdpSocket { ^ @ UdpSocket { ( shared_new [UdpSocketImpl] @ UdpSocketImpl { raw 0 } ) } }
+
+// The socket's mode, set and remembered (a call that flips it for itself
+// puts back what was there).
+@ __udp_nb UdpSocket sk i on → v {
+    : *UdpSocketImpl p ( shared_ptr [UdpSocketImpl] . sk ctl )
+    ( nurl_udp_set_nonblock . p raw on )
+    = . p nb on
+}
 
 // A socket that is none, for a place a bind fills later: every operation
 // on it reports an error.
@@ -189,6 +212,31 @@ raw : UdpSocketImpl { i raw }
 // picks an ephemeral port (read it back with `udp_local_addr`).
 @ udp_bind s host i port → !UdpSocket NetErr {
     : i raw ( nurl_udp_bind host port )
+    ? == raw 0 { ^ @ !UdpSocket NetErr { F # NetErr NetOther } } {}
+    : i ek ( nurl_udp_err_kind raw )
+    ? != ek 0 {
+        ( nurl_udp_close raw )
+        ^ @ !UdpSocket NetErr { F ( _net_err_of ek ) }
+    } {}
+    ^ @ !UdpSocket NetErr { T ( __udp_make raw ) }
+}
+
+// Bind options:
+//   reuse_port  SO_REUSEPORT: several sockets may bind the same address
+//               (each must ask, the first included), and the kernel
+//               spreads the datagrams across them by their peer — one
+//               peer's always to the same socket — so one receive loop per
+//               worker can share a port. Linux and the BSDs; on Windows
+//               the sockets share the port and one of them gets the
+//               datagrams; the wasm host and the unikernel's stack take
+//               no options (a second bind of the port is refused there).
+: UdpBindOpts { b reuse_port }
+
+@ udp_bind_opts_default → UdpBindOpts { ^ @ UdpBindOpts { F } }
+
+// udp_bind with `o` (UdpBindOpts).
+@ udp_bind_opts s host i port UdpBindOpts o → !UdpSocket NetErr {
+    : i raw ( nurl_udp_bind_opts host port ? . o reuse_port 1 0 )
     ? == raw 0 { ^ @ !UdpSocket NetErr { F # NetErr NetOther } } {}
     : i ek ( nurl_udp_err_kind raw )
     ? != ek 0 {
@@ -258,7 +306,7 @@ raw : UdpSocketImpl { i raw }
 
 @ udp_set_nonblock UdpSocket sk i on → v {
     : i raw ( __udp_raw sk )
-    ( nurl_udp_set_nonblock raw on )
+    ( __udp_nb sk on )
 }
 
 @ udp_set_broadcast UdpSocket sk i on → !v NetErr {
@@ -448,7 +496,7 @@ raw : UdpSocketImpl { i raw }
 
 @ udp_recv_from_async UdpSocket sk i max → !UdpPacket NetErr {
     : i raw ( __udp_raw sk )
-    ( nurl_udp_set_nonblock raw 1 )
+    ( __udp_nb sk 1 )
     : i fd ( nurl_udp_get_fd raw )
     ? <= max 0 {
         : ( Vec u ) v0 ( vec_new [u] )
@@ -481,7 +529,7 @@ raw : UdpSocketImpl { i raw }
 
 @ udp_recv_async UdpSocket sk i max → !( Vec u ) NetErr {
     : i raw ( __udp_raw sk )
-    ( nurl_udp_set_nonblock raw 1 )
+    ( __udp_nb sk 1 )
     : i fd ( nurl_udp_get_fd raw )
     ? <= max 0 {
         : ( Vec u ) v0 ( vec_new [u] )
@@ -511,7 +559,7 @@ raw : UdpSocketImpl { i raw }
 
 @ udp_send_to_async UdpSocket sk ( Vec u ) bytes s host i port → !i NetErr {
     : i raw ( __udp_raw sk )
-    ( nurl_udp_set_nonblock raw 1 )
+    ( __udp_nb sk 1 )
     : i fd ( nurl_udp_get_fd raw )
     : i n ( vec_len [u] bytes )
     : *u p ( vec_data [u] bytes )
@@ -534,7 +582,7 @@ raw : UdpSocketImpl { i raw }
 
 @ udp_send_async UdpSocket sk ( Vec u ) bytes → !i NetErr {
     : i raw ( __udp_raw sk )
-    ( nurl_udp_set_nonblock raw 1 )
+    ( __udp_nb sk 1 )
     : i fd ( nurl_udp_get_fd raw )
     : i n ( vec_len [u] bytes )
     : *u p ( vec_data [u] bytes )
@@ -633,16 +681,31 @@ raw : UdpSocketImpl { i raw }
     ? <= ( vec_cap [u] buf ) 0 { ^ @ !i NetErr { F # NetErr NetRead } } {}
     : i fcur ( nurl_fiber_current )
     ? == fcur 0 {
-        ? >= deadline_ms 0 { ( nurl_udp_set_timeout raw ? == deadline_ms 0 1 deadline_ms ) } {}
+        // 0: what is there now, without waiting (SO_RCVTIMEO cannot say
+        // that — its 0 is "forever" — and a 1 ms timeout in its place
+        // cost every drain of a socket that had nothing left a whole
+        // millisecond: the HTTP/3 client's request took 2 ms on loopback)
+        ? == deadline_ms 0 {
+            : i was . ( shared_ptr [UdpSocketImpl] . sk ctl ) nb
+            ( __udp_nb sk 1 )
+            : i n0 ( __udp_recv_into_raw raw buf from )
+            ( __udp_nb sk was )
+            ? < n0 0 {
+                : i ek0 ( nurl_udp_err_kind raw )
+                ^ @ !i NetErr { F ? == ek0 7 # NetErr NetTimeout ( _net_err_of ek0 ) }
+            } {}
+            ^ @ !i NetErr { T n0 }
+        } {}
+        ? > deadline_ms 0 { ( nurl_udp_set_timeout raw deadline_ms ) } {}
         : i n ( __udp_recv_into_raw raw buf from )
-        ? >= deadline_ms 0 { ( nurl_udp_set_timeout raw 0 ) } {}
+        ? > deadline_ms 0 { ( nurl_udp_set_timeout raw 0 ) } {}
         ? < n 0 {
             : i ek ( nurl_udp_err_kind raw )
             ^ @ !i NetErr { F ( _net_err_of ek ) }
         } {}
         ^ @ !i NetErr { T n }
     } {}
-    ( nurl_udp_set_nonblock raw 1 )
+    ( __udp_nb sk 1 )
     : i fd ( nurl_udp_get_fd raw )
     : i t0 ( nurl_monotonic_ns )
     ~ T {
@@ -672,7 +735,7 @@ raw : UdpSocketImpl { i raw }
     ? == ( nurl_fiber_current ) 0 { ^ ( udp_recv_into_deadline sk buf from deadline_ms ) } {}
     : i raw ( __udp_raw sk )
     ? <= ( vec_cap [u] buf ) 0 { ^ @ !i NetErr { F # NetErr NetRead } } {}
-    ( nurl_udp_set_nonblock raw 1 )
+    ( __udp_nb sk 1 )
     : i fd ( nurl_udp_get_fd raw )
     : i t0 ( nurl_monotonic_ns )
     ~ T {
@@ -715,7 +778,7 @@ raw : UdpSocketImpl { i raw }
         } {}
         ^ @ !i NetErr { T sent }
     } {}
-    ( nurl_udp_set_nonblock raw 1 )
+    ( __udp_nb sk 1 )
     : i fd ( nurl_udp_get_fd raw )
     ~ T {
         : i sent ( nurl_udp_send_addr raw pbuf n pa )
@@ -726,6 +789,53 @@ raw : UdpSocketImpl { i raw }
         ? < rc 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
     }
     ^ @ !i NetErr { F # NetErr NetOther }
+}
+
+@ udp_send_batch UdpSocket sk ( Vec u ) data ( Vec i ) lens ( Vec u ) tos → !i NetErr {
+    : i count ( vec_len [i] lens )
+    ? == count 0 { ^ @ !i NetErr { T 0 } } {}
+    ? < ( vec_len [u] tos ) * 24 count { ^ @ !i NetErr { F # NetErr NetOther } } {}
+    // the lengths must lie inside `data`: the runtime walks them as given
+    : ~ i total 0
+    : ~ i k 0
+    ~ < k count {
+        : i l ?? ( vec_get [i] lens k ) { T x → x F → -1 }
+        ? | < l 0 > l - ( vec_len [u] data ) total { ^ @ !i NetErr { F # NetErr NetOther } } {}
+        = total + total l
+        = k + k 1
+    }
+    : i raw ( __udp_raw sk )
+    ? == ( nurl_fiber_current ) 0 {
+        : s pbuf ? <= ( vec_len [u] data ) 0 `` # s ( vec_data [u] data )
+        : i sent ( nurl_udp_send_batch raw pbuf ( vec_data [i] lens ) # s ( vec_data [u] tos ) count )
+        ? < sent 0 { ^ @ !i NetErr { F ( _net_err_of ( nurl_udp_err_kind raw ) ) } } {}
+        ^ @ !i NetErr { T sent }
+    } {}
+    ( __udp_nb sk 1 )
+    : i fd ( nurl_udp_get_fd raw )
+    // on a fiber all of them go: a full buffer is waited out, and the
+    // datagrams after those sent go next (as udp_send_addr's one does)
+    : ~ i done 0
+    : ~ i off 0
+    ~ < done count {
+        : s pbuf ? >= off ( vec_len [u] data ) `` # s ( slice_data [u] ( slice_window [u] ( slice_from_vec [u] data ) off - ( vec_len [u] data ) off ) )
+        : *i pl ( slice_data [i] ( slice_window [i] ( slice_from_vec [i] lens ) done - count done ) )
+        : s pa # s ( slice_data [u] ( slice_window [u] ( slice_from_vec [u] tos ) * 24 done * 24 - count done ) )
+        : i sent ( nurl_udp_send_batch raw pbuf pl pa - count done )
+        ? > sent 0 {
+            : ~ i j 0
+            ~ < j sent { = off + off ?? ( vec_get [i] lens + done j ) { T x → x F → 0 } = j + j 1 }
+            = done + done sent
+        } {
+            ? < sent 0 {
+                : i ek ( nurl_udp_err_kind raw )
+                ? != ek 7 { ^ @ !i NetErr { F ( _net_err_of ek ) } } {}
+            } {}
+            : i rc ( nurl_reactor_wait_write fd - 0 1 )
+            ? < rc 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
+        }
+    }
+    ^ @ !i NetErr { T done }
 }
 
 // setsockopt with an int value. `level` and `opt` come from

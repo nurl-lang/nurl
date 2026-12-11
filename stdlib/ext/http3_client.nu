@@ -21,6 +21,8 @@
 //                                            with the HTTP/3 code) · 4 response too large · 5 refused
 //                                            (the server's GOAWAY or a stream reset)
 //   ( h3_client_close cl )                → v     H3_NO_ERROR application close, driven to the peer
+//   ( h3_client_rebind cl )               → b     a new local port, as a NAT rebinding gives the
+//                                                 server (quic_client_rebind)
 //   ( h3_client_free cl )                 → v     early release (optional): the last owner of an
 //                                                 H3Client closes its socket
 //   ( h3_client_set_body_max cl n )       → v     response body cap (default 64 MiB)
@@ -289,6 +291,11 @@ $ `stdlib/core/mem.nu`
 @ h3_client_last_refusal H3Client h__h → i {
     : *H3ClientImpl h ( __H3Client_ptr h__h )
     ^ . h last_refusal
+}
+
+@ h3_client_rebind H3Client h__h → b {
+    : *H3ClientImpl h ( __H3Client_ptr h__h )
+    ^ ( quic_client_rebind . h qc )
 }
 
 @ h3_client_close H3Client h__h → v {

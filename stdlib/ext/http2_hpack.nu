@@ -647,15 +647,11 @@ $ `stdlib/ext/http2_frame.nu`
 // Combined HPACK index of an exact (name, value) match — static table
 // first (1..61), then dynamic (62..) — or 0.
 @ __hpack_find_exact HpackDynTable dyn s name s value → i {
-    : ~ i k 1
-    ~ <= k ( hpack_static_table_size ) {
-        ? & != 0 ( nurl_str_eq ( hpack_static_name k ) name )
-        != 0 ( nurl_str_eq ( hpack_static_value k ) value ) { ^ k } {}
-        = k + k 1
-    }
+    : i st ( hpack_static_find name value )
+    ? > st 0 { ^ st } {}
+    : ~ i k 0
     : i n ( vec_len [Header] . dyn entries )
     : *Header ep ( vec_data [Header] . dyn entries )
-    = k 0
     ~ < k n {
         : Header h . ep k
         ? & != 0 ( nurl_str_eq ( string_data . h name ) name )
@@ -667,18 +663,84 @@ $ `stdlib/ext/http2_frame.nu`
 
 // Combined HPACK index of the first entry with this name, or 0.
 @ __hpack_find_name HpackDynTable dyn s name → i {
-    : ~ i k 1
-    ~ <= k ( hpack_static_table_size ) {
-        ? != 0 ( nurl_str_eq ( hpack_static_name k ) name ) { ^ k } {}
-        = k + k 1
-    }
+    : i st ( hpack_static_find_name name )
+    ? > st 0 { ^ st } {}
+    : ~ i k 0
     : i n ( vec_len [Header] . dyn entries )
     : *Header ep ( vec_data [Header] . dyn entries )
-    = k 0
     ~ < k n {
         : Header h . ep k
         ? != 0 ( nurl_str_eq ( string_data . h name ) name ) { ^ + ( hpack_static_table_size ) + k 1 } {}
         = k + k 1
+    }
+    ^ 0
+}
+// The static table's names by length: the first index of each name
+// that long, two letters an index (k = 26·(a - 'A') + (b - 'A')).
+@ __hpk_by_len i n → s {
+    ^ ?? n {
+        3 → `AVCI`
+        4 → `BHBIBLBMBTCH`
+        5 → `AEAWBY`
+        6 → `ATBGBJCC`
+        7 → `ACAGAIBKBZCA`
+        8 → `BNBQBU`
+        10 → `ABCDCG`
+        11 → `CB`
+        12 → `BFBV`
+        13 → `ASAXAYBEBPBS`
+        14 → `APBC`
+        15 → `AQAR`
+        16 → `BABBBDCJ`
+        17 → `BOCF`
+        18 → `BW`
+        19 → `AZBRBX`
+        25 → `CE`
+        27 → `AU`
+        _ → ``
+    }
+}
+
+// Every index of the name whose first entry is `k0`, the same way
+// ("" for a name with one entry).
+@ __hpk_same i k0 → s {
+    ^ ?? k0 {
+        2 → `ACAD`
+        4 → `AEAF`
+        6 → `AGAH`
+        8 → `AIAJAKALAMANAO`
+        _ → ``
+    }
+}
+
+@ __hpk_at s list i k → i { ^ + * - ( nurl_str_get list * 2 k ) 65 26 - ( nurl_str_get list + * 2 k 1 ) 65 }
+
+// The static table's first index with this name (1..61), or 0: the names
+// as long as this one, compared — a few, never the table.
+@ hpack_static_find_name s name → i {
+    : s cands ( __hpk_by_len ( nurl_str_len name ) )
+    : i nc / ( nurl_str_len cands ) 2
+    : ~ i c 0
+    ~ < c nc {
+        : i k0 ( __hpk_at cands c )
+        ? != 0 ( nurl_str_eq ( hpack_static_name k0 ) name ) { ^ k0 } {}
+        = c + c 1
+    }
+    ^ 0
+}
+
+// The static table's index of an exact (name, value) match (1..61), or 0.
+@ hpack_static_find s name s value → i {
+    : i k0 ( hpack_static_find_name name )
+    ? == k0 0 { ^ 0 } {}
+    : s same ( __hpk_same k0 )
+    : i ns / ( nurl_str_len same ) 2
+    ? == ns 0 { ^ ? != 0 ( nurl_str_eq ( hpack_static_value k0 ) value ) k0 0 } {}
+    : ~ i j 0
+    ~ < j ns {
+        : i k ( __hpk_at same j )
+        ? != 0 ( nurl_str_eq ( hpack_static_value k ) value ) { ^ k } {}
+        = j + j 1
     }
     ^ 0
 }

@@ -1,0 +1,7 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+every request answered, a move between each two: ok
+a move crossed to the other loop's socket and was handed back: ok
+http3_steer_migrate: all checks passed

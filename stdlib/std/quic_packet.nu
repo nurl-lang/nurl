@@ -65,6 +65,7 @@ $ `stdlib/core/rcbox.nu`
     ( Vec u ) hp
     AesGcmKey aead
     AesGcmKey hpk
+    ( Vec u ) mask  // the header-protection mask's buffer (the *_in functions), reused
 }
 
 // A QuicKeys is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -94,6 +95,7 @@ $ `stdlib/core/rcbox.nu`
         = . k aead @ AesGcmKey { ( shared_null [AesGcmKeyImpl] ) }
         = . k hpk @ AesGcmKey { ( shared_null [AesGcmKeyImpl] ) }
     }
+    = . k mask ( vec_zeroed [u] 16 )
     ^ @ QuicKeys { k__box }
 }
 
@@ -236,6 +238,111 @@ $ `stdlib/core/rcbox.nu`
     : ~ i i 0
     ~ < i pn_len { = v | << v 8 ( __qp_bget pkt + pn_off i ) = i + i 1 }
     ^ v
+}
+
+// ── Packet protection where the packet lies ──────────────────────
+//
+// The functions above make a Vec for every step (nonce, sample, mask,
+// sealed body, the packet); a server sealing and opening every packet
+// paid more for the allocator than for AES. These work inside the
+// caller's buffer: the AEAD in place (aes_gcm_seal_in / _open_in,
+// chacha20poly1305_seal_in / _open_in — whose nonce is the IV XOR the
+// packet number, as QUIC's is) and the header-protection mask in the
+// keys' own 16-byte buffer.
+
+// The mask for the sample at `buf[at, at + 16)`, into the keys' buffer.
+@ __qp_mask_in * QuicKeysImpl k ( Vec u ) buf i at → b {
+    ? == . k cipher 1 { ^ ( aes_block_encrypt_at . k hpk buf at . k mask ) } {}
+    : ( Vec u ) sample ( bytes_slice buf at + at 16 )
+    : ( Vec u ) m ( quic_hp_mask_chacha . k hp sample )
+    ( vec_clear [u] . k mask )
+    ( bytes_extend_bytes . k mask m )
+    ^ T
+}
+
+@ quic_hp_mask_chacha ( Vec u ) hp ( Vec u ) sample → ( Vec u ) {
+    : i counter | | | ( __qp_bget sample 0 ) << ( __qp_bget sample 1 ) 8 << ( __qp_bget sample 2 ) 16 << ( __qp_bget sample 3 ) 24
+    : ( Vec u ) nonce ( bytes_slice sample 4 16 )
+    : ( Vec u ) block ( chacha20_block hp counter nonce )
+    ^ ( bytes_slice block 0 5 )
+}
+
+// Header protection on the packet at `buf[start, …)`, its packet number
+// at `start + pn_off` and `pn_len` long (§5.4). F: too short to sample.
+@ quic_hp_apply_in QuicKeys k__h ( Vec u ) buf i start i pn_off i pn_len → b {
+    : *QuicKeysImpl k ( __QuicKeys_ptr k__h )
+    : i len ( vec_len [u] buf )
+    // the offsets inside `buf` before any sum of them (which could wrap)
+    ? | | | | < start 0 < pn_off 1 > start len > pn_off len | < pn_len 1 > pn_len 4 { ^ F } {}
+    : i at + + start pn_off 4
+    ? > at - len 16 { ^ F } {}
+    ? ! ( __qp_mask_in k buf at ) { ^ F } {}
+    : *u p ( vec_data [u] buf )
+    : *u m ( vec_data [u] . k mask )
+    : i b0 # i . p start
+    : i lowmask ? != & b0 128 0 15 31
+    = . p start # u ^^ b0 & # i . m 0 lowmask
+    : ~ i i 0
+    ~ < i pn_len {
+        : i q + + start pn_off i
+        = . p q # u ^^ # i . p q # i . m + 1 i
+        = i + i 1
+    }
+    ^ T
+}
+
+// Header protection off the packet at `buf[start, end)`: its length of
+// packet number, or -1 when it is too short to sample.
+@ quic_hp_remove_in QuicKeys k__h ( Vec u ) buf i start i pn_off i end → i {
+    : *QuicKeysImpl k ( __QuicKeys_ptr k__h )
+    // the offsets inside `buf` before any sum of them (which could wrap)
+    ? | | | | < start 0 < pn_off 1 >= start end > end ( vec_len [u] buf ) > pn_off end { ^ -1 } {}
+    : i at + + start pn_off 4
+    ? > at - end 16 { ^ -1 } {}
+    ? ! ( __qp_mask_in k buf at ) { ^ -1 } {}
+    : *u p ( vec_data [u] buf )
+    : *u m ( vec_data [u] . k mask )
+    : i b0 # i . p start
+    : i lowmask ? != & b0 128 0 15 31
+    : i nb0 ^^ b0 & # i . m 0 lowmask
+    = . p start # u nb0
+    : i pn_len + & nb0 3 1
+    : ~ i i 0
+    ~ < i pn_len {
+        : i q + + start pn_off i
+        = . p q # u ^^ # i . p q # i . m + 1 i
+        = i + i 1
+    }
+    ^ pn_len
+}
+
+// Seal `buf[data_at, len)` in place under packet number `pn`, the header
+// `buf[aad_at, data_at)` its AAD, and append the 16-byte tag.
+@ quic_seal_in QuicKeys k__h i pn ( Vec u ) buf i aad_at i data_at → b {
+    : *QuicKeysImpl k ( __QuicKeys_ptr k__h )
+    ? == . k cipher 1 { ^ ( aes_gcm_seal_in . k aead . k iv pn buf aad_at data_at ) } {}
+    ^ ( chacha20poly1305_seal_in . k key . k iv pn buf aad_at data_at )
+}
+
+// Open `buf[data_at, end)` (ciphertext and tag) in place: on T,
+// `buf[data_at, end - 16)` is the plaintext. On F the range is zeroed.
+@ quic_open_in QuicKeys k__h i pn ( Vec u ) buf i aad_at i data_at i end → b {
+    : *QuicKeysImpl k ( __QuicKeys_ptr k__h )
+    ? == . k cipher 1 { ^ ( aes_gcm_open_in . k aead . k iv pn buf aad_at data_at end ) } {}
+    ^ ( chacha20poly1305_open_in . k key . k iv pn buf aad_at data_at end )
+}
+
+// quic_packet_protect onto the end of `out`: the header, the sealed
+// payload and its tag, header-protected where they lie. Returns the
+// packet's length.
+@ quic_packet_protect_onto QuicKeys k__h ( Vec u ) out ( Vec u ) header i pn i pn_len ( Vec u ) payload → i {
+    : i start ( vec_len [u] out )
+    : i hlen ( vec_len [u] header )
+    ( bytes_extend_bytes out header )
+    ( bytes_extend_bytes out payload )
+    : b _s ( quic_seal_in k__h pn out start + start hlen )
+    : b _h ( quic_hp_apply_in k__h out start - hlen pn_len pn_len )
+    ^ - ( vec_len [u] out ) start
 }
 
 // Seal + header-protect in one go. `header` must already end with the

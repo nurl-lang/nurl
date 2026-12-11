@@ -26,6 +26,23 @@
 //   ( quic_server_post_all s )            → v   …for every connection (a graceful stop)
 //   ( quic_server_post_all_done s )       → b   the loop has run those turns
 //
+// Several loops on one address — one per worker, each with a UDP socket
+// of its own bound with SO_REUSEPORT (udp_bind_opts), the kernel giving
+// each peer's datagrams to one of them:
+//
+//   ( quic_steer_new n )                  → QuicSteer   n loops' meeting point
+//   ( quic_server_steer s g idx )         → v           before quic_server_run: this
+//                                                       loop is `idx` of `g`'s n
+//   ( quic_steer_forwarded g )            → i           datagrams one loop handed another so far
+//
+// A steered loop's connection IDs start with its index, so every loop
+// knows the owner of a datagram's destination. One the kernel gave the
+// wrong loop — after the peer's address changed (a NAT rebinding: the
+// kernel hashes the new 4-tuple to another socket), or before an eBPF
+// steering program existed to say otherwise — is handed to its owner in
+// the process (a queue and a wake), not dropped. Without that it would be
+// lost, and the connection with it once the peer stopped retrying.
+//
 // When the loop stops (quic_server_stop), every connection still open
 // gets event 3 too.
 //
@@ -79,6 +96,126 @@ $ `stdlib/std/waker.nu`
     i all_asked  // quic_server_post_all calls so far: every connection gets a turn
     i all_taken  // …the last of them the loop has taken up
     i all_done  // …the last of them whose turns it has run
+    // steering (quic_server_steer): this loop's index among `steer`'s, -1 alone
+    i idx
+    QuicSteer steer
+    ( Vec u ) tx  // the datagram being sent (__qs_pump), its buffer kept
+    // the datagrams a turn of the loop sends, sent together at its end
+    // (udp_send_batch: one sendmmsg for them where the kernel has it)
+    ( Vec u ) txb
+    ( Vec i ) txl
+    ( Vec u ) txa
+}
+
+// One loop's inbox: datagrams another loop of the same address received
+// for it, each [length u16][peer address, 24][bytes].
+: QuicInboxImpl {
+    Mutex m
+    ( Vec u ) q
+    Waker w  // the owning loop's
+}
+
+: QuicInbox { ( Shared QuicInboxImpl ) ctl }
+
+// Its copies are the loops' (one owns it, the others push to it); the
+// queue is reached only under its mutex. An assertion, not a proof
+// (stdlib/core/marker.nu).
+% Sync QuicInbox {}
+
+@ QuicInbox_share QuicInbox h → QuicInbox { ^ @ QuicInbox { ( shared_clone [QuicInboxImpl] . h ctl ) } }
+
+@ QuicInbox_drop sink QuicInbox h → v {}
+
+: QuicSteerImpl {
+    ( Vec QuicInbox ) boxes
+    Atomic forwarded
+}
+
+// The loops of one address. It holds their inboxes, not the loops: each
+// loop holds the steer, so nothing holds itself.
+: QuicSteer { ( Shared QuicSteerImpl ) ctl }
+
+% Sync QuicSteer {}
+
+@ QuicSteer_share QuicSteer h → QuicSteer { ^ @ QuicSteer { ( shared_clone [QuicSteerImpl] . h ctl ) } }
+
+@ QuicSteer_drop sink QuicSteer h → v {}
+
+// Room for n loops (1..255: a connection ID's first byte names one).
+@ quic_steer_new i n → QuicSteer {
+    : ( Vec QuicInbox ) boxes ( vec_new [QuicInbox] )
+    : i m ? < n 1 1 ? > n 255 255 n
+    : ~ i k 0
+    ~ < k m {
+        ( vec_push [QuicInbox] boxes @ QuicInbox { ( shared_new [QuicInboxImpl] @ QuicInboxImpl { ( mutex_new ) ( vec_new [u] ) ( waker_new ) } ) } )
+        = k + k 1
+    }
+    ^ @ QuicSteer { ( shared_new [QuicSteerImpl] @ QuicSteerImpl { boxes ( atomic_new 0 ) } ) }
+}
+
+@ quic_steer_forwarded QuicSteer g → i {
+    ? == 0 ( shared_addr [QuicSteerImpl] . g ctl ) { ^ 0 } {}
+    ^ ( atomic_load . ( shared_ptr [QuicSteerImpl] . g ctl ) forwarded )
+}
+
+@ __qsteer_n QuicSteer g → i {
+    ? == 0 ( shared_addr [QuicSteerImpl] . g ctl ) { ^ 0 } {}
+    ^ ( vec_len [QuicInbox] . ( shared_ptr [QuicSteerImpl] . g ctl ) boxes )
+}
+
+@ __qsteer_box QuicSteer g i k → *QuicInboxImpl {
+    ^ ( shared_ptr [QuicInboxImpl] . ( vec_at [QuicInbox] . ( shared_ptr [QuicSteerImpl] . g ctl ) boxes k ) ctl )
+}
+
+// Loop `idx` of `g`: its connection IDs start with `idx`, datagrams for
+// the others go to them, and theirs for it come in through its inbox
+// (whose Waker is the one its socket waits beside). Before
+// quic_server_run.
+@ quic_server_steer QuicServer s__h QuicSteer g i idx → v {
+    : *QuicServerImpl s ( __QuicServer_ptr s__h )
+    ? | < idx 0 >= idx ( __qsteer_n g ) { ^ } {}
+    = . s idx idx
+    = . s steer ( QuicSteer_share g )
+    : *QuicInboxImpl b ( __qsteer_box g idx )
+    = . b w ( Waker_share . s w )
+}
+
+// Hand a datagram to loop `k` (lock held there only for the push).
+@ __qs_forward inout QuicServerImpl s i k ( Vec u ) dgram ( Vec u ) from → v {
+    : *QuicInboxImpl b ( __qsteer_box . s steer k )
+    : i n ( vec_len [u] dgram )
+    ( mutex_lock . b m )
+    // a loop that is far behind sheds what it cannot take (QUIC resends)
+    : b took < ( vec_len [u] . b q ) 4194304
+    ? took {
+        ( vec_push [u] . b q # u >> n 8 )
+        ( vec_push [u] . b q # u & n 255 )
+        ( bytes_extend_bytes . b q from )
+        ( bytes_extend_bytes . b q dgram )
+    } {}
+    ( mutex_unlock . b m )
+    ? took {
+        : i _f ( atomic_add . ( shared_ptr [QuicSteerImpl] . . s steer ctl ) forwarded 1 )
+        ( waker_wake . b w )
+    } {}
+}
+
+// What the other loops handed this one: dispatched as if received here.
+@ __qs_take_inbox inout QuicServerImpl s → v {
+    ? < . s idx 0 { ^ } {}
+    : *QuicInboxImpl b ( __qsteer_box . s steer . s idx )
+    ( mutex_lock . b m )
+    : ( Vec u ) q ( mem_replace [( Vec u )] . b q ( vec_new [u] ) )
+    ( mutex_unlock . b m )
+    : i total ( vec_len [u] q )
+    : ~ i off 0
+    ~ <= + off 26 total {
+        : i n | << # i ( vec_at [u] q off ) 8 # i ( vec_at [u] q + off 1 )
+        : ( Vec u ) from ( bytes_slice q + off 2 + off 26 )
+        : ( Vec u ) d ( bytes_slice q + off 26 + + off 26 n )
+        ( __qs_dispatch s d from ( __qs_now ) F )
+        = off + + off 26 n
+    }
 }
 
 // A QuicServer is a handle on its state in an rcbox (stdlib/core/rcbox.nu).
@@ -122,6 +259,13 @@ $ `stdlib/std/waker.nu`
     = . s all_asked 0
     = . s all_taken 0
     = . s all_done 0
+    = . s idx -1
+    // (a datagram, and the AEAD's scratch past its end: aes_gcm_seal_in)
+    = . s tx ( vec_with_cap [u] 4096 )
+    = . s txb ( vec_with_cap [u] 65536 )
+    = . s txl ( vec_with_cap [i] 64 )
+    = . s txa ( vec_with_cap [u] 1536 )
+    = . s steer @ QuicSteer { ( shared_null [QuicSteerImpl] ) }
     ^ @ QuicServer { s__box }
 }
 
@@ -306,29 +450,61 @@ $ `stdlib/std/waker.nu`
     }
 }
 
+// The batch out, then empty. What the socket would not take is dropped:
+// QUIC resends it, as it would one a full buffer refused alone.
+@ __qs_flush inout QuicServerImpl s → v {
+    ? == ( vec_len [i] . s txl ) 0 { ^ } {}
+    : !i NetErr _w ( udp_send_batch . s sock . s txb . s txl . s txa )
+    ( vec_clear [u] . s txb )
+    ( vec_clear [i] . s txl )
+    ( vec_clear [u] . s txa )
+}
+
 @ __qs_pump inout QuicServerImpl s QuicConn c i now → v {
     : ~ i guard 0
     ~ < guard 64 {
-        : ( Vec u ) d ( quic_conn_send c now )
-        ? == ( vec_len [u] d ) 0 { = guard 64 } {
-            : !i NetErr w ( udp_send_addr . s sock d ( quic_conn_peer c ) )
-            ?? w { T _ → {} F _ → {} }
+        ( vec_clear [u] . s tx )
+        ( quic_conn_send_into c now . s tx )
+        ? == ( vec_len [u] . s tx ) 0 { = guard 64 } {
+            ( bytes_extend_bytes . s txb . s tx )
+            ( vec_push [i] . s txl ( vec_len [u] . s tx ) )
+            ( bytes_extend_bytes . s txa ( quic_conn_peer c ) )
+            ? >= ( vec_len [i] . s txl ) 64 { ( __qs_flush s ) } {}
             = guard + guard 1
         }
     }
+    // a graceful stop counts what has gone out (a GOAWAY's bytes QUIC has
+    // sent): from its start, sent means submitted, not batched for the
+    // turn's end (only this loop writes all_taken)
+    ? > . s all_taken 0 { ( __qs_flush s ) } {}
     // issued connection ids may have grown
     ( __qs_register . s by_cid c )
 }
 
-@ __qs_dispatch inout QuicServerImpl s ( Vec u ) dgram ( Vec u ) from i now → v {
+// `fwd`: a datagram with no connection here goes to the loop its
+// destination names (F for one another loop already handed over).
+@ __qs_dispatch inout QuicServerImpl s ( Vec u ) dgram ( Vec u ) from i now b fwd → v {
     : i n ( vec_len [u] dgram )
     ? < n 1 { ^ } {}
     : QuicHdr h ( quic_hdr_parse dgram 0 ( quic_conn_scid_len ) )
     ? < . h ptype 0 { ^ } {}
-    : ( Vec u ) dcid ( quic_hdr_dcid h dgram )
+    // (the destination's first 8 bytes route it: read where they lie)
+    : i dlen . h dcid_len
+    : i doff . h dcid_off
     : ~ QuicConn c @ QuicConn { ( shared_null [QuicConnImpl] ) }
-    ? >= ( vec_len [u] dcid ) 8 { = c ( __qs_map_get . s by_cid ( __qs_key dcid 0 ) ) } {}
+    ? >= dlen 8 { = c ( __qs_map_get . s by_cid ( __qs_key dgram doff ) ) } {}
+    // another loop's connection (a Handshake or 1-RTT packet carries the
+    // ID that loop issued): to it
+    ? & & & fwd == 0 # i . c ctl >= . s idx 0 & >= dlen 8 | == . h ptype 2 == . h ptype 4 {
+        : i owner # i ( vec_at [u] dgram doff )
+        ? & != owner . s idx < owner ( __qsteer_n . s steer ) {
+            ( __qs_forward s owner dgram from )
+            ^
+        } {}
+    } {}
     ? == 0 # i . c ctl {
+        // no connection: a new one, or a version to negotiate
+        : ( Vec u ) dcid ( quic_hdr_dcid h dgram )
         ? & != . h ptype 4 != . h version 1 {
             // Version Negotiation (§6): the client's ids swapped, our versions
             ? != . h ptype 5 {
@@ -344,6 +520,7 @@ $ `stdlib/std/waker.nu`
             ? & & == . h ptype 0 >= n 1200 >= ( vec_len [u] dcid ) 8 {
                 : ( Vec u ) scid ( __qs_new_scid s )
                 = c ( quic_conn_new_server scid dcid from . s creds . s alpn_prefs . s tp now )
+                ? >= . s idx 0 { ( quic_conn_set_cid_lead c . s idx ) } {}
                 ( vec_push [QuicConn] . s conns ( QuicConn_share c ) )
                 ( __qs_map_set . s by_cid ( __qs_key dcid 0 ) c )
                 ( __qs_register . s by_cid c )
@@ -363,6 +540,8 @@ $ `stdlib/std/waker.nu`
     ~ T {
         : i r ( nurl_rand_fill # *u ( vec_data [u] v ) 8 )
         ? == r 0 { ( nurl_panic `quic: CSPRNG (nurl_rand_fill) failed` ) } {}
+        // a steered loop's IDs name it (quic_server_steer)
+        ? >= . s idx 0 { : b _set ( vec_set [u] v 0 # u . s idx ) } {}
         ? ! ( __qs_map_has . s by_cid ( __qs_key v 0 ) ) { ^ v } {}
     }
     ^ v
@@ -438,16 +617,17 @@ $ `stdlib/std/waker.nu`
         : !i NetErr r ( udp_recv_into_wake . s sock buf from wait . s w )
         : i now ( __qs_now )
         ?? r {
-            T n → { ? >= n 0 { ( __qs_dispatch . s 0 buf from now ) } {} }
+            T n → { ? >= n 0 { ( __qs_dispatch . s 0 buf from now T ) } {} }
             F e → {}
         }
+        ( __qs_take_inbox . s 0 )
         ( __qs_run_posted . s 0 )
         // drain what else is ready without blocking
         : ~ i more 1
         ~ != more 0 {
             : !i NetErr r2 ( udp_recv_into_deadline . s sock buf from 0 )
             ?? r2 {
-                T n → { ( __qs_dispatch . s 0 buf from ( __qs_now ) ) }
+                T n → { ( __qs_dispatch . s 0 buf from ( __qs_now ) T ) }
                 F e → { = more 0 }
             }
         }
@@ -468,6 +648,8 @@ $ `stdlib/std/waker.nu`
             }
             = k + k 1
         }
+        // what this turn sent, out together
+        ( __qs_flush . s 0 )
         ( __qs_reap . s 0 )
     }
     // Stopped: the connections still open are over for their application

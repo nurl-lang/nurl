@@ -11,6 +11,8 @@
 // the same (RFC 9204 §4.1.2 / RFC 7541 Appendix B).
 //
 //   ( qpack_static_name idx ) · ( qpack_static_value idx )     → s   ("" past 98)
+//   ( qpack_static_find name value )   → i   exact entry's index; -(k+2) for a name-only
+//                                            hit (k its first entry); -1 none
 //   ( qpack_decode_section block )      → !( Vec Header ) i    fields, or an HTTP/3 error code
 //   ( qpack_encode_section headers )    → ( Vec u )            static index / name reference / literal
 //   ( qpack_encoder_instruction buf off ) → i                  -1 need more · -2 error (QPACK_ENCODER_STREAM_ERROR)
@@ -37,188 +39,192 @@ $ `stdlib/std/quic_varint.nu`
 @ qpack_static_table_size → i { ^ 99 }
 
 @ qpack_static_name i idx → s {
-    ? == idx 0 { ^ `:authority` } {}
-    ? == idx 1 { ^ `:path` } {}
-    ? == idx 2 { ^ `age` } {}
-    ? == idx 3 { ^ `content-disposition` } {}
-    ? == idx 4 { ^ `content-length` } {}
-    ? == idx 5 { ^ `cookie` } {}
-    ? == idx 6 { ^ `date` } {}
-    ? == idx 7 { ^ `etag` } {}
-    ? == idx 8 { ^ `if-modified-since` } {}
-    ? == idx 9 { ^ `if-none-match` } {}
-    ? == idx 10 { ^ `last-modified` } {}
-    ? == idx 11 { ^ `link` } {}
-    ? == idx 12 { ^ `location` } {}
-    ? == idx 13 { ^ `referer` } {}
-    ? == idx 14 { ^ `set-cookie` } {}
-    ? == idx 15 { ^ `:method` } {}
-    ? == idx 16 { ^ `:method` } {}
-    ? == idx 17 { ^ `:method` } {}
-    ? == idx 18 { ^ `:method` } {}
-    ? == idx 19 { ^ `:method` } {}
-    ? == idx 20 { ^ `:method` } {}
-    ? == idx 21 { ^ `:method` } {}
-    ? == idx 22 { ^ `:scheme` } {}
-    ? == idx 23 { ^ `:scheme` } {}
-    ? == idx 24 { ^ `:status` } {}
-    ? == idx 25 { ^ `:status` } {}
-    ? == idx 26 { ^ `:status` } {}
-    ? == idx 27 { ^ `:status` } {}
-    ? == idx 28 { ^ `:status` } {}
-    ? == idx 29 { ^ `accept` } {}
-    ? == idx 30 { ^ `accept` } {}
-    ? == idx 31 { ^ `accept-encoding` } {}
-    ? == idx 32 { ^ `accept-ranges` } {}
-    ? == idx 33 { ^ `access-control-allow-headers` } {}
-    ? == idx 34 { ^ `access-control-allow-headers` } {}
-    ? == idx 35 { ^ `access-control-allow-origin` } {}
-    ? == idx 36 { ^ `cache-control` } {}
-    ? == idx 37 { ^ `cache-control` } {}
-    ? == idx 38 { ^ `cache-control` } {}
-    ? == idx 39 { ^ `cache-control` } {}
-    ? == idx 40 { ^ `cache-control` } {}
-    ? == idx 41 { ^ `cache-control` } {}
-    ? == idx 42 { ^ `content-encoding` } {}
-    ? == idx 43 { ^ `content-encoding` } {}
-    ? == idx 44 { ^ `content-type` } {}
-    ? == idx 45 { ^ `content-type` } {}
-    ? == idx 46 { ^ `content-type` } {}
-    ? == idx 47 { ^ `content-type` } {}
-    ? == idx 48 { ^ `content-type` } {}
-    ? == idx 49 { ^ `content-type` } {}
-    ? == idx 50 { ^ `content-type` } {}
-    ? == idx 51 { ^ `content-type` } {}
-    ? == idx 52 { ^ `content-type` } {}
-    ? == idx 53 { ^ `content-type` } {}
-    ? == idx 54 { ^ `content-type` } {}
-    ? == idx 55 { ^ `range` } {}
-    ? == idx 56 { ^ `strict-transport-security` } {}
-    ? == idx 57 { ^ `strict-transport-security` } {}
-    ? == idx 58 { ^ `strict-transport-security` } {}
-    ? == idx 59 { ^ `vary` } {}
-    ? == idx 60 { ^ `vary` } {}
-    ? == idx 61 { ^ `x-content-type-options` } {}
-    ? == idx 62 { ^ `x-xss-protection` } {}
-    ? == idx 63 { ^ `:status` } {}
-    ? == idx 64 { ^ `:status` } {}
-    ? == idx 65 { ^ `:status` } {}
-    ? == idx 66 { ^ `:status` } {}
-    ? == idx 67 { ^ `:status` } {}
-    ? == idx 68 { ^ `:status` } {}
-    ? == idx 69 { ^ `:status` } {}
-    ? == idx 70 { ^ `:status` } {}
-    ? == idx 71 { ^ `:status` } {}
-    ? == idx 72 { ^ `accept-language` } {}
-    ? == idx 73 { ^ `access-control-allow-credentials` } {}
-    ? == idx 74 { ^ `access-control-allow-credentials` } {}
-    ? == idx 75 { ^ `access-control-allow-headers` } {}
-    ? == idx 76 { ^ `access-control-allow-methods` } {}
-    ? == idx 77 { ^ `access-control-allow-methods` } {}
-    ? == idx 78 { ^ `access-control-allow-methods` } {}
-    ? == idx 79 { ^ `access-control-expose-headers` } {}
-    ? == idx 80 { ^ `access-control-request-headers` } {}
-    ? == idx 81 { ^ `access-control-request-method` } {}
-    ? == idx 82 { ^ `access-control-request-method` } {}
-    ? == idx 83 { ^ `alt-svc` } {}
-    ? == idx 84 { ^ `authorization` } {}
-    ? == idx 85 { ^ `content-security-policy` } {}
-    ? == idx 86 { ^ `early-data` } {}
-    ? == idx 87 { ^ `expect-ct` } {}
-    ? == idx 88 { ^ `forwarded` } {}
-    ? == idx 89 { ^ `if-range` } {}
-    ? == idx 90 { ^ `origin` } {}
-    ? == idx 91 { ^ `purpose` } {}
-    ? == idx 92 { ^ `server` } {}
-    ? == idx 93 { ^ `timing-allow-origin` } {}
-    ? == idx 94 { ^ `upgrade-insecure-requests` } {}
-    ? == idx 95 { ^ `user-agent` } {}
-    ? == idx 96 { ^ `x-forwarded-for` } {}
-    ? == idx 97 { ^ `x-frame-options` } {}
-    ? == idx 98 { ^ `x-frame-options` } {}
-    ^ ``
+    ^ ?? idx {
+        0 → `:authority`
+        1 → `:path`
+        2 → `age`
+        3 → `content-disposition`
+        4 → `content-length`
+        5 → `cookie`
+        6 → `date`
+        7 → `etag`
+        8 → `if-modified-since`
+        9 → `if-none-match`
+        10 → `last-modified`
+        11 → `link`
+        12 → `location`
+        13 → `referer`
+        14 → `set-cookie`
+        15 → `:method`
+        16 → `:method`
+        17 → `:method`
+        18 → `:method`
+        19 → `:method`
+        20 → `:method`
+        21 → `:method`
+        22 → `:scheme`
+        23 → `:scheme`
+        24 → `:status`
+        25 → `:status`
+        26 → `:status`
+        27 → `:status`
+        28 → `:status`
+        29 → `accept`
+        30 → `accept`
+        31 → `accept-encoding`
+        32 → `accept-ranges`
+        33 → `access-control-allow-headers`
+        34 → `access-control-allow-headers`
+        35 → `access-control-allow-origin`
+        36 → `cache-control`
+        37 → `cache-control`
+        38 → `cache-control`
+        39 → `cache-control`
+        40 → `cache-control`
+        41 → `cache-control`
+        42 → `content-encoding`
+        43 → `content-encoding`
+        44 → `content-type`
+        45 → `content-type`
+        46 → `content-type`
+        47 → `content-type`
+        48 → `content-type`
+        49 → `content-type`
+        50 → `content-type`
+        51 → `content-type`
+        52 → `content-type`
+        53 → `content-type`
+        54 → `content-type`
+        55 → `range`
+        56 → `strict-transport-security`
+        57 → `strict-transport-security`
+        58 → `strict-transport-security`
+        59 → `vary`
+        60 → `vary`
+        61 → `x-content-type-options`
+        62 → `x-xss-protection`
+        63 → `:status`
+        64 → `:status`
+        65 → `:status`
+        66 → `:status`
+        67 → `:status`
+        68 → `:status`
+        69 → `:status`
+        70 → `:status`
+        71 → `:status`
+        72 → `accept-language`
+        73 → `access-control-allow-credentials`
+        74 → `access-control-allow-credentials`
+        75 → `access-control-allow-headers`
+        76 → `access-control-allow-methods`
+        77 → `access-control-allow-methods`
+        78 → `access-control-allow-methods`
+        79 → `access-control-expose-headers`
+        80 → `access-control-request-headers`
+        81 → `access-control-request-method`
+        82 → `access-control-request-method`
+        83 → `alt-svc`
+        84 → `authorization`
+        85 → `content-security-policy`
+        86 → `early-data`
+        87 → `expect-ct`
+        88 → `forwarded`
+        89 → `if-range`
+        90 → `origin`
+        91 → `purpose`
+        92 → `server`
+        93 → `timing-allow-origin`
+        94 → `upgrade-insecure-requests`
+        95 → `user-agent`
+        96 → `x-forwarded-for`
+        97 → `x-frame-options`
+        98 → `x-frame-options`
+        _ → ``
+    }
 }
 
 @ qpack_static_value i idx → s {
-    ? == idx 1 { ^ `/` } {}
-    ? == idx 2 { ^ `0` } {}
-    ? == idx 4 { ^ `0` } {}
-    ? == idx 15 { ^ `CONNECT` } {}
-    ? == idx 16 { ^ `DELETE` } {}
-    ? == idx 17 { ^ `GET` } {}
-    ? == idx 18 { ^ `HEAD` } {}
-    ? == idx 19 { ^ `OPTIONS` } {}
-    ? == idx 20 { ^ `POST` } {}
-    ? == idx 21 { ^ `PUT` } {}
-    ? == idx 22 { ^ `http` } {}
-    ? == idx 23 { ^ `https` } {}
-    ? == idx 24 { ^ `103` } {}
-    ? == idx 25 { ^ `200` } {}
-    ? == idx 26 { ^ `304` } {}
-    ? == idx 27 { ^ `404` } {}
-    ? == idx 28 { ^ `503` } {}
-    ? == idx 29 { ^ `*/*` } {}
-    ? == idx 30 { ^ `application/dns-` } {}
-    ? == idx 31 { ^ `gzip, deflate, br` } {}
-    ? == idx 32 { ^ `bytes` } {}
-    ? == idx 33 { ^ `cache-control` } {}
-    ? == idx 34 { ^ `content-type` } {}
-    ? == idx 35 { ^ `*` } {}
-    ? == idx 36 { ^ `max-age=0` } {}
-    ? == idx 37 { ^ `max-age=2592000` } {}
-    ? == idx 38 { ^ `max-age=604800` } {}
-    ? == idx 39 { ^ `no-cache` } {}
-    ? == idx 40 { ^ `no-store` } {}
-    ? == idx 41 { ^ `public, max-` } {}
-    ? == idx 42 { ^ `br` } {}
-    ? == idx 43 { ^ `gzip` } {}
-    ? == idx 44 { ^ `application/dns-` } {}
-    ? == idx 45 { ^ `application/` } {}
-    ? == idx 46 { ^ `application/json` } {}
-    ? == idx 47 { ^ `application/x-www-` } {}
-    ? == idx 48 { ^ `image/gif` } {}
-    ? == idx 49 { ^ `image/jpeg` } {}
-    ? == idx 50 { ^ `image/png` } {}
-    ? == idx 51 { ^ `text/css` } {}
-    ? == idx 52 { ^ `text/html;` } {}
-    ? == idx 53 { ^ `text/plain` } {}
-    ? == idx 54 { ^ `text/` } {}
-    ? == idx 55 { ^ `bytes=0-` } {}
-    ? == idx 56 { ^ `max-age=31536000` } {}
-    ? == idx 57 { ^ `max-age=31536000;` } {}
-    ? == idx 58 { ^ `max-age=31536000;` } {}
-    ? == idx 59 { ^ `accept-encoding` } {}
-    ? == idx 60 { ^ `origin` } {}
-    ? == idx 61 { ^ `nosniff` } {}
-    ? == idx 62 { ^ `1; mode=block` } {}
-    ? == idx 63 { ^ `100` } {}
-    ? == idx 64 { ^ `204` } {}
-    ? == idx 65 { ^ `206` } {}
-    ? == idx 66 { ^ `302` } {}
-    ? == idx 67 { ^ `400` } {}
-    ? == idx 68 { ^ `403` } {}
-    ? == idx 69 { ^ `421` } {}
-    ? == idx 70 { ^ `425` } {}
-    ? == idx 71 { ^ `500` } {}
-    ? == idx 73 { ^ `FALSE` } {}
-    ? == idx 74 { ^ `TRUE` } {}
-    ? == idx 75 { ^ `*` } {}
-    ? == idx 76 { ^ `get` } {}
-    ? == idx 77 { ^ `get, post, options` } {}
-    ? == idx 78 { ^ `options` } {}
-    ? == idx 79 { ^ `content-length` } {}
-    ? == idx 80 { ^ `content-type` } {}
-    ? == idx 81 { ^ `get` } {}
-    ? == idx 82 { ^ `post` } {}
-    ? == idx 83 { ^ `clear` } {}
-    ? == idx 85 { ^ `script-src 'none';` } {}
-    ? == idx 86 { ^ `1` } {}
-    ? == idx 91 { ^ `prefetch` } {}
-    ? == idx 93 { ^ `*` } {}
-    ? == idx 94 { ^ `1` } {}
-    ? == idx 97 { ^ `deny` } {}
-    ? == idx 98 { ^ `sameorigin` } {}
-    ^ ``
+    ^ ?? idx {
+        1 → `/`
+        2 → `0`
+        4 → `0`
+        15 → `CONNECT`
+        16 → `DELETE`
+        17 → `GET`
+        18 → `HEAD`
+        19 → `OPTIONS`
+        20 → `POST`
+        21 → `PUT`
+        22 → `http`
+        23 → `https`
+        24 → `103`
+        25 → `200`
+        26 → `304`
+        27 → `404`
+        28 → `503`
+        29 → `*/*`
+        30 → `application/dns-`
+        31 → `gzip, deflate, br`
+        32 → `bytes`
+        33 → `cache-control`
+        34 → `content-type`
+        35 → `*`
+        36 → `max-age=0`
+        37 → `max-age=2592000`
+        38 → `max-age=604800`
+        39 → `no-cache`
+        40 → `no-store`
+        41 → `public, max-`
+        42 → `br`
+        43 → `gzip`
+        44 → `application/dns-`
+        45 → `application/`
+        46 → `application/json`
+        47 → `application/x-www-`
+        48 → `image/gif`
+        49 → `image/jpeg`
+        50 → `image/png`
+        51 → `text/css`
+        52 → `text/html;`
+        53 → `text/plain`
+        54 → `text/`
+        55 → `bytes=0-`
+        56 → `max-age=31536000`
+        57 → `max-age=31536000;`
+        58 → `max-age=31536000;`
+        59 → `accept-encoding`
+        60 → `origin`
+        61 → `nosniff`
+        62 → `1; mode=block`
+        63 → `100`
+        64 → `204`
+        65 → `206`
+        66 → `302`
+        67 → `400`
+        68 → `403`
+        69 → `421`
+        70 → `425`
+        71 → `500`
+        73 → `FALSE`
+        74 → `TRUE`
+        75 → `*`
+        76 → `get`
+        77 → `get, post, options`
+        78 → `options`
+        79 → `content-length`
+        80 → `content-type`
+        81 → `get`
+        82 → `post`
+        83 → `clear`
+        85 → `script-src 'none';`
+        86 → `1`
+        91 → `prefetch`
+        93 → `*`
+        94 → `1`
+        97 → `deny`
+        98 → `sameorigin`
+        _ → ``
+    }
 }
 
 @ __qpk_bget ( Vec u ) v i k → i {
@@ -336,19 +342,89 @@ $ `stdlib/std/quic_varint.nu`
 // Exact static match → index; name-only match → name reference; else
 // literal. Values as-is (no Huffman). The prefix is 0x00 0x00 (Required
 // Insert Count 0, Base 0).
-@ __qpack_static_find s name s value → i {
-    : ~ i best -1
-    : ~ i k 0
-    ~ < k ( qpack_static_table_size ) {
-        ? ( nurl_str_eq ( qpack_static_name k ) name ) {
-            ? ( nurl_str_eq ( qpack_static_value k ) value ) { ^ k } {}
-            // -(k+2), so that k = 0 (:authority) is told apart from "no hit"
-            ? < best 0 { = best - - 0 k 2 } {}
-        } {}
-        = k + k 1
+// The static table's names by length: the first index of each name
+// that long, two letters an index (k = 26·(a - 'A') + (b - 'A')).
+@ __qpk_by_len i n → s {
+    ^ ?? n {
+        3 → `AC`
+        4 → `AGAHALCH`
+        5 → `ABCD`
+        6 → `AFBDDMDO`
+        7 → `ANAPAWAYDFDN`
+        8 → `AMDL`
+        9 → `DJDK`
+        10 → `AAAODIDR`
+        12 → `BS`
+        13 → `AJAKBGBKDG`
+        14 → `AE`
+        15 → `BFCUDSDT`
+        16 → `BQCK`
+        17 → `AI`
+        19 → `ADDP`
+        22 → `CJ`
+        23 → `DH`
+        25 → `CEDQ`
+        27 → `BJ`
+        28 → `BHCY`
+        29 → `DBDD`
+        30 → `DC`
+        32 → `CV`
+        _ → ``
     }
-    // a name-only hit is returned as -(k+2)
-    ^ best
+}
+
+// Every index of the name whose first entry is `k0`, the same way
+// ("" for a name with one entry).
+@ __qpk_same i k0 → s {
+    ^ ?? k0 {
+        15 → `APAQARASATAUAV`
+        22 → `AWAX`
+        24 → `AYAZBABBBCCLCMCNCOCPCQCRCSCT`
+        29 → `BDBE`
+        33 → `BHBICX`
+        36 → `BKBLBMBNBOBP`
+        42 → `BQBR`
+        44 → `BSBTBUBVBWBXBYBZCACBCC`
+        56 → `CECFCG`
+        59 → `CHCI`
+        73 → `CVCW`
+        76 → `CYCZDA`
+        81 → `DDDE`
+        97 → `DTDU`
+        _ → ``
+    }
+}
+
+@ __qpk_at s list i k → i { ^ + * - ( nurl_str_get list * 2 k ) 65 26 - ( nurl_str_get list + * 2 k 1 ) 65 }
+
+// Exact static match → index; name-only match → -(k+2) of the name's
+// first entry (k = 0, :authority, is told apart from "no hit"); else -1.
+// The names as long as this one, then this name's entries: a few
+// comparisons, never a walk of the table.
+@ qpack_static_find s name s value → i {
+    : s cands ( __qpk_by_len ( nurl_str_len name ) )
+    : i nc / ( nurl_str_len cands ) 2
+    : ~ i c 0
+    ~ < c nc {
+        : i k0 ( __qpk_at cands c )
+        ? != 0 ( nurl_str_eq ( qpack_static_name k0 ) name ) {
+            : s same ( __qpk_same k0 )
+            : i ns / ( nurl_str_len same ) 2
+            ? == ns 0 {
+                ? != 0 ( nurl_str_eq ( qpack_static_value k0 ) value ) { ^ k0 } {}
+                ^ - - 0 k0 2
+            } {}
+            : ~ i j 0
+            ~ < j ns {
+                : i k ( __qpk_at same j )
+                ? != 0 ( nurl_str_eq ( qpack_static_value k ) value ) { ^ k } {}
+                = j + j 1
+            }
+            ^ - - 0 k0 2
+        } {}
+        = c + c 1
+    }
+    ^ -1
 }
 
 @ __qpack_push_string ( Vec u ) out i prefix_bits i first_or s text → v {
@@ -358,7 +434,17 @@ $ `stdlib/std/quic_varint.nu`
 }
 
 @ qpack_encode_section ( Vec Header ) headers → ( Vec u ) {
-    : ( Vec u ) out ( vec_new [u] )
+    // sized once: the prefix, and each field at most its two strings and
+    // their length prefixes
+    : ~ i need 2
+    : i nh0 ( vec_len [Header] headers )
+    : ~ i k0 0
+    ~ < k0 nh0 {
+        : Header h0 ( vec_at [Header] headers k0 )
+        = need + + need ( string_len . h0 name ) + ( string_len . h0 value ) 12
+        = k0 + k0 1
+    }
+    : ( Vec u ) out ( vec_with_cap [u] need )
     ( vec_push [u] out # u 0 )
     ( vec_push [u] out # u 0 )
     : i nh ( vec_len [Header] headers )
@@ -368,7 +454,7 @@ $ `stdlib/std/quic_varint.nu`
         : Header h . hp k
         : s nm ( string_data . h name )
         : s vl ( string_data . h value )
-        : i f ( __qpack_static_find nm vl )
+        : i f ( qpack_static_find nm vl )
         ? >= f 0 {
             ( hpack_encode_int out 6 192 f )
         } {

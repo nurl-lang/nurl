@@ -1943,6 +1943,26 @@ unsafe simd @ __gcm_vaes512_run * u hk i nr * u nonce * u aadp i aadlen * u inp 
     ^ out
 }
 
+// aes_block_encrypt of `src[at, at + 16)`, the block written to `dst[0, 16)`
+// (made 16 long; its buffer is reused, so a caller with one at hand
+// allocates nothing). F — `dst` untouched — for a null key or a block
+// past `src`'s end.
+@ aes_block_encrypt_at AesGcmKey k__h ( Vec u ) src i at ( Vec u ) dst → b {
+    // (`at` against the length first: `at + 16` could wrap)
+    ? | | == 0 # i . k__h ctl < at 0 > at - ( vec_len [u] src ) 16 { ^ F } {}
+    : *AesGcmKeyImpl k ( __AesGcmKey_ptr k__h )
+    ? < ( vec_len [u] dst ) 16 { : b _z ( vec_resize_zeroed [u] dst 16 ) } {}
+    : *u ip # *u + # i ( vec_data [u] src ) at
+    ? > ( vec_len [u] . k hkey ) 0 {
+        ( __aes_hw_block ( vec_data [u] . k hkey ) . k nr ip ( vec_data [u] dst ) )
+        ^ T
+    } {}
+    : ( Vec u ) blk ( bytes_slice src at + at 16 )
+    : ( Vec u ) out ( aes_block_encrypt k__h blk )
+    ( nurl_memcpy ( vec_data [u] dst ) ( vec_data [u] out ) 16 )
+    ^ T
+}
+
 // One CTR pass plus the tag, on raw memory: `n` bytes from `inp` to `op`
 // — `op` may be `inp`, so a record can be sealed or opened where it lies
 // — under the 12-byte nonce at `np`, the tag over the CIPHERTEXT (`op`

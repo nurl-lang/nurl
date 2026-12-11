@@ -378,24 +378,44 @@ $ `stdlib/std/udp.nu`
 // whose request streams run as HTTP/2's do (__sv_mux_stream). Its loop
 // is a fiber of its own; the handshake is the QUIC stack's TLS 1.3 with
 // the same certificate and the X25519MLKEM768 group first.
-@ __sv_h3 ( Arc Rt ) a i li → !H3Server String {
-    : Rt rt ( arc_get [Rt] a )
+// The UDP sockets of TLS listener `li`'s HTTP/3: one per QUIC loop, `want`
+// of them sharing the port (SO_REUSEPORT) when more than one is asked
+// for. A platform that cannot share one (the unikernel's stack, the wasm
+// host) gets the one it can bind.
+@ __sv_h3_socks Rt rt i li i want → !( Vec UdpSocket ) String {
+    : Listen l ( vec_at [Listen] . . rt cfg listens li )
+    : UdpBindOpts o @ UdpBindOpts { > want 1 }
+    : ( Vec UdpSocket ) socks ( vec_new [UdpSocket] )
+    ~ < ( vec_len [UdpSocket] socks ) want {
+        ?? ( udp_bind_opts ( string_data . l host ) . l port o ) {
+            T x → { ( vec_push [UdpSocket] socks x ) }
+            F e → {
+                ? > ( vec_len [UdpSocket] socks ) 0 { break } {}
+                : String m ( string_from `cannot bind UDP for HTTP/3 on ` )
+                ( string_append m . l host )
+                ( string_push_char m 58 )
+                ( string_push_int m . l port )
+                ( string_push_str m `: ` )
+                ( string_push_str m ( net_err_name e ) )
+                ^ @ !( Vec UdpSocket ) String { F m }
+            }
+        }
+    }
+    ^ @ !( Vec UdpSocket ) String { T socks }
+}
+
+// The certificate an HTTP/3 listener shows: its server's, as on TCP.
+@ __sv_h3_creds Rt rt i li → !QuicCreds String {
     : Listen l ( vec_at [Listen] . . rt cfg listens li )
     : VServer v ( vec_at [VServer] . . rt cfg servers ( vec_at [i] . l servers 0 ) )
     : QuicCreds creds ( http3_creds_load ( string_data . v tls_cert ) ( string_data . v tls_key ) )
-    ? == 0 # i . creds ctl { ^ @ !H3Server String { F ( string_from `cannot load the certificate for HTTP/3` ) } } {}
-    : UdpSocket sock ?? ( udp_bind ( string_data . l host ) . l port ) {
-        T x → x
-        F e → {
-            : String m ( string_from `cannot bind UDP for HTTP/3 on ` )
-            ( string_append m . l host )
-            ( string_push_char m 58 )
-            ( string_push_int m . l port )
-            ( string_push_str m `: ` )
-            ( string_push_str m ( net_err_name e ) )
-            ^ @ !H3Server String { F m }
-        }
-    }
+    ? == 0 # i . creds ctl { ^ @ !QuicCreds String { F ( string_from `cannot load the certificate for HTTP/3` ) } } {}
+    ^ @ !QuicCreds String { T creds }
+}
+
+// One QUIC loop of TLS listener `li` on `sock`.
+@ __sv_h3 ( Arc Rt ) a i li UdpSocket sock QuicCreds creds → !H3Server String {
+    : Rt rt ( arc_get [Rt] a )
     : ( Arc Rt ) a2 ( arc_clone [Rt] a )
     : SsHandler hd ( ssh_new \ ServerStream st → v { ( __sv_mux_stream a2 ( vec_new [u] ) T li 3 st ) } )
     : H3Server srv ( http3_server_new_streams sock creds ( tls_alpn_pack `h3` ) ( http3_default_tp ) hd ? > . . rt cfg max_body 0 . . rt cfg max_body 0 65536 )
@@ -589,18 +609,36 @@ $ `stdlib/std/udp.nu`
         = q + q 1
     }
     : ( Arc Rt ) a ( arc_new [Rt] @ Rt { cfg ups ls log ( drain_new ) alts ( locked_new [( Vec Waker )] ( vec_new [Waker] ) ) } )
-    // HTTP/3 listeners, each loop a fiber of its own
+    // HTTP/3 listeners: a QUIC loop per worker on each address, each a
+    // fiber with a UDP socket of its own (SO_REUSEPORT: the kernel gives
+    // each client's datagrams to one of them), steered by connection ID
+    // (quic_server_steer: what a loop gets for another goes to it)
     : Rt rt0 ( arc_get [Rt] a )
     = q 0
     ~ < q nl {
         ? & . . rt0 cfg http3 . ( vec_at [Listen] . . rt0 cfg listens q ) tls {
-            : H3Server srv ?? ( __sv_h3 a q ) { T x → x F m → { ^ @ !v String { F m } } }
-            ( atomic_add . . rt0 drain h3_wait 1 )
-            : H3Server srv2 ( H3Server_share srv )
-            ( spawn_owned \ → v { ( http3_server_run srv2 ) } )
-            : H3Server srv3 ( H3Server_share srv )
-            : ( Arc Rt ) a4 ( arc_clone [Rt] a )
-            ( spawn_owned \ → v { ( __sv_h3_watch a4 srv3 ) } )
+            : QuicCreds creds ?? ( __sv_h3_creds rt0 q ) { T x → x F m → { ^ @ !v String { F m } } }
+            // (two loops a worker: the kernel spreads clients over the
+            // sockets by a hash of their addresses, so a few loops get
+            // more than their share; twice as many, smaller shares even
+            // out, and the runtime moves a loop to whichever worker is
+            // free — measured on 64 connections: 86 k req/s steady on 3
+            // workers, against 65–91 k with one loop each)
+            : ( Vec UdpSocket ) socks ?? ( __sv_h3_socks rt0 q * 2 ? > nw 0 nw 1 ) { T x → x F m → { ^ @ !v String { F m } } }
+            : i n3 ( vec_len [UdpSocket] socks )
+            : QuicSteer g ( quic_steer_new n3 )
+            : ~ i k3 0
+            ~ < k3 n3 {
+                : H3Server srv ?? ( __sv_h3 a q ( vec_at [UdpSocket] socks k3 ) creds ) { T x → x F m → { ^ @ !v String { F m } } }
+                ? > n3 1 { ( http3_server_steer srv g k3 ) } {}
+                ( atomic_add . . rt0 drain h3_wait 1 )
+                : H3Server srv2 ( H3Server_share srv )
+                ( spawn_owned \ → v { ( http3_server_run srv2 ) } )
+                : H3Server srv3 ( H3Server_share srv )
+                : ( Arc Rt ) a4 ( arc_clone [Rt] a )
+                ( spawn_owned \ → v { ( __sv_h3_watch a4 srv3 ) } )
+                = k3 + k3 1
+            }
         } {}
         = q + q 1
     }

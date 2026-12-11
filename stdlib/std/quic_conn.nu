@@ -10,6 +10,7 @@
 //                                                                                  `alpn` = "h3" (preference list);
 //                                                                                  verify = 1 checks the certificate chain
 //                                                                                  + hostname (std/tls_verify.nu)
+//   ( quic_conn_set_cid_lead c lead )                    → v        IDs it issues from now on start with `lead`
 //   ( quic_conn_free c )                                 → v        early release (optional: the last
 //                                                                   owner of a QuicConn releases it)
 //   ( quic_conn_recv c dgram from now )                  → v        one UDP datagram (coalesced packets)
@@ -198,9 +199,12 @@ $ `stdlib/core/mem.nu`
     ( Vec u ) peer
     ( Vec u ) cids
     ( Vec u ) retired_cids  // issued ids the peer retired, until the listener unroutes them
+    ( Vec u ) rxs  // the packet being opened (__qc_recv_packet), its buffer kept between packets
+    QuicFrame rxf  // the frame being handled, parsed into again for the next (its buffers kept)
     ( Vec i ) cid_seqs
     i cid_next_seq
     i cid_extra_issued
+    i cid_lead1  // 0, or 1 + the byte every ID this endpoint issues starts with (quic_conn_set_cid_lead)
     ( Vec u ) peer_cids
     ( Vec i ) peer_cid_seqs
     i peer_cid_retire_prior
@@ -315,6 +319,15 @@ $ `stdlib/core/mem.nu`
 
 @ quic_conn_default_max_streams_uni → i { ^ 3 }
 
+// Every connection ID this endpoint issues from now on starts with
+// `lead` (0..255): a listener with a loop per worker names the loop that
+// owns the connection in its IDs (quic_server_steer), so a datagram that
+// reaches another loop finds its way back.
+@ quic_conn_set_cid_lead QuicConn h i lead → v {
+    : *QuicConnImpl c ( __QuicConn_ptr h )
+    = . c cid_lead1 ? | < lead 0 > lead 255 0 + lead 1
+}
+
 // Did this endpoint open stream `id`? (server: odd ids; client: even)
 @ __qc_is_local inout QuicConnImpl c i id → b { ^ == & id 1 ? != . c is_client 0 0 1 }
 
@@ -339,6 +352,8 @@ $ `stdlib/core/mem.nu`
     = . c peer ( bytes_slice peer 0 ( vec_len [u] peer ) )
     = . c cids ( bytes_slice scid 0 ( vec_len [u] scid ) )
     = . c retired_cids ( vec_new [u] )
+    = . c rxs ( vec_new [u] )
+    = . c rxf ( quic_frame_new )
     = . c cid_seqs ( vec_new [i] )
     ( vec_push [i] . c cid_seqs 0 )
     = . c cid_next_seq 1
@@ -1151,6 +1166,7 @@ $ `stdlib/core/mem.nu`
     ? > want 2 { = want 2 } {}
     ~ < . c cid_extra_issued want {
         : ( Vec u ) cid ( __qc_rand 8 )
+        ? > . c cid_lead1 0 { : b _l ( vec_set [u] cid 0 # u - . c cid_lead1 1 ) } {}
         : ( Vec u ) tok ( __qc_rand 16 )
         ( quic_push_new_connection_id . c ctl2 . c cid_next_seq 0 cid tok )
         ( bytes_extend_bytes . c cids cid )
@@ -1469,6 +1485,13 @@ $ `stdlib/core/mem.nu`
 
 // One packet out of a datagram. Returns the offset after it, or -1 to
 // stop processing the datagram.
+// `pkt[at, …)` = `dgram[from, end)` again (a failed open zeroes what it
+// tried).
+@ __qc_refill ( Vec u ) pkt ( Vec u ) dgram i from i end i at → v {
+    : b _l ( vec_set_len [u] pkt at )
+    ( bytes_extend_slice pkt ( slice_window [u] ( slice_from_vec [u] dgram ) from - end from ) )
+}
+
 @ __qc_recv_packet inout QuicConnImpl c ( Vec u ) dgram i off → i {
     : QuicHdr h ( quic_hdr_parse dgram off 8 )
     ? < . h ptype 0 { ^ -1 } {}
@@ -1485,32 +1508,54 @@ $ `stdlib/core/mem.nu`
     ? & == space 2 < . c tls_state 2 { ^ end } {}
     : QuicKeys keys ( __qc_rx_keys c space )
     ? == 0 # i . keys ctl { ^ end } {}
-    : ( Vec u ) pkt ( bytes_slice dgram off end )
+    // The packet is opened where it lies, in the connection's own
+    // buffer (taken out for the packet and given back after it): a copy of
+    // its bytes, no allocation once the buffer has grown.
+    : ( Vec u ) pkt ( mem_replace [( Vec u )] . c rxs ( vec_new [u] ) )
+    ( vec_clear [u] pkt )
+    ( bytes_extend_slice pkt ( slice_window [u] ( slice_from_vec [u] dgram ) off - end off ) )
+    : i r ( __qc_open_packet c dgram h off end space keys pkt )
+    = . c rxs pkt
+    ^ r
+}
+
+// The packet `dgram[off, end)`, copied into `pkt`: its protection off,
+// then what it carries. What __qc_recv_packet returns.
+@ __qc_open_packet inout QuicConnImpl c ( Vec u ) dgram QuicHdr h i off i end i space QuicKeys keys ( Vec u ) pkt → i {
+    : i ptype . h ptype
+    : i plen - end off
     : i pn_off - . h pn_off off
-    : i pn_len ( quic_hp_remove keys pkt pn_off )
+    : i pn_len ( quic_hp_remove_in keys pkt 0 pn_off plen )
     ? < pn_len 0 { ^ end } {}
     : i b0 ( __qc_bget pkt 0 )
     : i pn ( quic_pn_decode ( quic_pn_read pkt pn_off pn_len ) pn_len ( __qc_largest_rx c space ) )
-    : ( Vec u ) hdr ( bytes_slice pkt 0 + pn_off pn_len )
-    : ( Vec u ) body ( bytes_slice pkt + pn_off pn_len ( vec_len [u] pkt ) )
-    : ~ ( Vec u ) payload ( vec_new [u] )
+    : i hl + pn_off pn_len
     : ~ b opened F
     : ~ b phase_flip F
     ? == space 2 {
         : i phase ? != & b0 4 0 1 0
         ? == phase . c key_phase {
-            ?? ( quic_open keys pn hdr body ) { T p → { = payload p = opened T } F → {} }
-            // an old-phase packet after an update
+            = opened ( quic_open_in keys pn pkt 0 hl plen )
+            // an old-phase packet after an update (the failed open zeroed
+            // the body: its ciphertext again)
             ? & ! opened != 0 # i . . c k_rx2_prev ctl {
-                ?? ( quic_open . c k_rx2_prev pn hdr body ) { T p → { = payload p = opened T } F → {} }
+                ( __qc_refill pkt dgram + off hl end hl )
+                = opened ( quic_open_in . c k_rx2_prev pn pkt 0 hl plen )
             } {}
         } {
             ? == 0 # i . . c k_rx2_next ctl { = . c k_rx2_next ( quic_keys_update . c k_rx2 ) } {}
-            ?? ( quic_open . c k_rx2_next pn hdr body ) { T p → { = payload p = opened T = phase_flip T } F → {} }
+            = opened ( quic_open_in . c k_rx2_next pn pkt 0 hl plen )
+            = phase_flip opened
         }
     } {
-        ?? ( quic_open keys pn hdr body ) { T p → { = payload p = opened T } F → {} }
+        = opened ( quic_open_in keys pn pkt 0 hl plen )
     }
+    // the plaintext alone: header and tag off
+    ? opened {
+        : b _t ( vec_set_len [u] pkt - plen 16 )
+        ( bytes_drop_front pkt hl )
+    } {}
+    : ( Vec u ) payload pkt
     // the server's SCID from its first authenticated Initial is the DCID
     // we send to from now on (§7.2)
     : ( Vec u ) srv_scid ? & & opened == space 0 == . c dcid_learned 0 ( quic_hdr_scid h dgram ) ( vec_new [u] )
@@ -1544,9 +1589,9 @@ $ `stdlib/core/mem.nu`
     : ~ i p 0
     : ~ i ack_eliciting 0
     : ~ i stop 0
+    : QuicFrame f ( QuicFrame_share . c rxf )
     ~ & == stop 0 < p ( vec_len [u] payload ) {
-        : QuicFrame f ( quic_frame_parse payload p )
-        ? == 0 # i . f ctl {
+        ? ! ( quic_frame_parse_into f payload p ) {
             : i ft ( quic_varint_read payload p )
             ( __qc_fail c 0 ( quic_err_frame_encoding ) ? < ft 0 0 ft )
             = stop 1
@@ -1670,8 +1715,7 @@ $ `stdlib/core/mem.nu`
         ? == 0 # i . f ctl { : b _t ( vec_set_len [u] src p ) = p ( vec_len [u] src ) } {
             : i fl - ( quic_frame_next f ) p
             ? > fl - room used { = p ( vec_len [u] src ) } {
-                : ( Vec u ) piece ( bytes_slice src p ( quic_frame_next f ) )
-                ( bytes_extend_bytes dst piece )
+                ( bytes_extend_slice dst ( slice_window [u] ( slice_from_vec [u] src ) p fl ) )
                 = used + used fl
                 = p ( quic_frame_next f )
             }
@@ -1808,12 +1852,15 @@ $ `stdlib/core/mem.nu`
             ? > allow pending { = allow pending } {}
             : b fin_now & want_fin == allow pending
             ? | > allow 0 fin_now {
-                : ( Vec u ) chunk ( bytes_slice . s tx_buf . s tx_head + . s tx_head allow )
-                : ( Vec u ) fr ( vec_new [u] )
-                ( quic_push_stream fr . s id . s tx_off chunk fin_now )
-                ? <= ( vec_len [u] fr ) left {
-                    ( bytes_extend_bytes out fr ) ( bytes_extend_bytes retx fr )
-                    = left - left ( vec_len [u] fr )
+                // the frame straight into `out`, from where its bytes lie,
+                // and the same bytes into `retx` (the overhead bound above
+                // keeps it within `left`)
+                : i fat ( vec_len [u] out )
+                ( quic_push_stream_slice out . s id . s tx_off ( slice_window [u] ( slice_from_vec [u] . s tx_buf ) . s tx_head allow ) fin_now )
+                : i flen - ( vec_len [u] out ) fat
+                ? <= flen left {
+                    ( bytes_extend_slice retx ( slice_window [u] ( slice_from_vec [u] out ) fat flen ) )
+                    = left - left flen
                     = ae 1
                     = . s tx_head + . s tx_head allow
                     ? == . s tx_head ( vec_len [u] . s tx_buf ) {
@@ -1835,7 +1882,10 @@ $ `stdlib/core/mem.nu`
                         // released once both sides are through)
                         ? != . s app_done 0 { = . c gc_due 1 } {}
                     } {}
-                } {}
+                } {
+                    // (it did not fit after all: not sent)
+                    : b _cut ( vec_set_len [u] out fat )
+                }
             } {
                 // blocked by flow control: say so once per limit
                 ? & > pending 0 <= win_s 0 { ( quic_push_stream_data_blocked out . s id . s tx_max_data ) = left - room ( vec_len [u] out ) = ae 1 } {}
@@ -1870,17 +1920,24 @@ $ `stdlib/core/mem.nu`
 }
 
 @ quic_conn_send QuicConn c__h i now → ( Vec u ) {
+    : ( Vec u ) dgram ( vec_new [u] )
+    ( quic_conn_send_into c__h now dgram )
+    ^ dgram
+}
+
+// quic_conn_send into `dgram` (empty: the caller's buffer, reused from
+// one datagram to the next).
+@ quic_conn_send_into QuicConn c__h i now ( Vec u ) dgram → v {
     : ~ * QuicConnImpl c ( __QuicConn_ptr c__h )
     = . c now now
     ? != . c gc_due 0 { = . c gc_due 0 ( __qc_stream_gc . c 0 ) } {}
-    : ( Vec u ) dgram ( vec_new [u] )
-    ? >= . c state 3 { ^ dgram } {}
+    ? >= . c state 3 { ^ } {}
     // amplification limit before the address is validated (§8.1)
     : ~ i budget . c max_udp
     ? == . c validated 0 {
         : i allowed - * 3 . c bytes_recv . c bytes_sent
         ? < allowed budget { = budget allowed } {}
-        ? < budget 40 { ^ dgram } {}
+        ? < budget 40 { ^ } {}
     } {}
     : i probe ( quic_rec_take_probe . c rec )
     ? >= probe 0 {
@@ -1926,7 +1983,7 @@ $ `stdlib/core/mem.nu`
     } {}
     ? == . c state 2 { ? | | != has0 0 != has1 0 != has2 0 { = . c close_sent 1 } {} } {}
     ? & & == has0 0 == has1 0 == has2 0 {
-        ^ dgram
+        ^
     } {}
     // A datagram carrying an ack-eliciting Initial is padded to 1200
     // (§14.1) — a client pads every datagram with an Initial in it.
@@ -1943,9 +2000,8 @@ $ `stdlib/core/mem.nu`
         : i pn_len 4
         : i length + + pn_len ( vec_len [u] pay0 ) 16
         : ( Vec u ) hdr ( quic_long_hdr_build 0 . c dcid . c scid . c token length pn pn_len )
-        : ( Vec u ) pkt ( quic_packet_protect . c k_tx0 hdr pn pn_len pay0 )
-        ( bytes_extend_bytes dgram pkt )
-        ( quic_rec_on_sent . c rec 0 pn now ( vec_len [u] pkt ) ae0 rt0 )
+        : i plen ( quic_packet_protect_onto . c k_tx0 dgram hdr pn pn_len pay0 )
+        ( quic_rec_on_sent . c rec 0 pn now plen ae0 rt0 )
         ( __qc_bump_pn . c 0 0 )
     } {}
     ? != has1 0 {
@@ -1953,25 +2009,23 @@ $ `stdlib/core/mem.nu`
         : i pn_len 4
         : i length + + pn_len ( vec_len [u] pay1 ) 16
         : ( Vec u ) hdr ( quic_long_hdr_build 2 . c dcid . c scid empty length pn pn_len )
-        : ( Vec u ) pkt ( quic_packet_protect . c k_tx1 hdr pn pn_len pay1 )
-        ( bytes_extend_bytes dgram pkt )
-        ( quic_rec_on_sent . c rec 1 pn now ( vec_len [u] pkt ) ae1 rt1 )
+        : i plen ( quic_packet_protect_onto . c k_tx1 dgram hdr pn pn_len pay1 )
+        ( quic_rec_on_sent . c rec 1 pn now plen ae1 rt1 )
         ( __qc_bump_pn . c 0 1 )
     } {}
     ? != has2 0 {
         : i pn . c next_pn2
         : i pn_len 4
         : ( Vec u ) hdr ( quic_short_hdr_build . c dcid . c key_phase pn pn_len )
-        : ( Vec u ) pkt ( quic_packet_protect . c k_tx2 hdr pn pn_len pay2 )
-        ( bytes_extend_bytes dgram pkt )
-        ( quic_rec_on_sent . c rec 2 pn now ( vec_len [u] pkt ) ae2 rt2 )
+        : i plen ( quic_packet_protect_onto . c k_tx2 dgram hdr pn pn_len pay2 )
+        ( quic_rec_on_sent . c rec 2 pn now plen ae2 rt2 )
         ( __qc_bump_pn . c 0 2 )
     } {}
     = . c bytes_sent + . c bytes_sent ( vec_len [u] dgram )
     ? > ( vec_len [u] dgram ) 0 { = . c last_activity now } {}
     // a client discards Initial keys when it first sends a Handshake packet (§4.9.1)
     ? & != . c is_client 0 != has1 0 { ( __qc_drop_keys . c 0 0 ) } {}
-    ^ dgram
+    ^
 }
 
 // ── timers ───────────────────────────────────────────────────────
