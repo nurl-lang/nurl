@@ -1051,7 +1051,10 @@ unsafe @ __peer_forget * Shim sh i conn → v {
 // wait for — there is no handshake and no window — so only the receive
 // side ever blocks.
 
-@ nurl_udp_bind s host i port → i {
+// Both entry points bind here. Neither calls the other: each is an FFI
+// name to a program that links this shim, and a safe function may not
+// call one.
+@ __udp_bind_at s host i port b reuse_port → i {
     : SockTab st ( __tab )
     : i ip ( __resolve host )
     // An empty host means "any address", the way `udp_bind \`\` 0` spells
@@ -1059,15 +1062,14 @@ unsafe @ __peer_forget * Shim sh i conn → v {
     : i want ? < ip 0 ? == 0 ( nurl_str_len host ) 0 -1 ip
     ? < want 0 { ^ ( sock_err_fd st ( sock_err_bind ) ) } {}
     ? && != want 0 != want ( __lo_ip ) { ^ ( sock_err_fd st ( sock_err_bind ) ) } {}
-    ^ ( sock_udp_bind st want port )
+    ^ ( sock_udp_bind_opts st want port reuse_port )
 }
 
-// One stack, one socket per port: SO_REUSEPORT has nothing to spread
-// across, so the options are ignored (a second bind of the port is
-// refused, as without them).
-@ nurl_udp_bind_opts s host i port i flags → i {
-    ^ ( nurl_udp_bind host port )
-}
+@ nurl_udp_bind s host i port → i { ^ ( __udp_bind_at host port F ) }
+
+// SO_REUSEPORT is flags bit 1 (std/udp.nu): sockets that all ask share
+// the port, and the stack spreads its datagrams over them by peer.
+@ nurl_udp_bind_opts s host i port i flags → i { ^ ( __udp_bind_at host port != & flags 1 0 ) }
 
 // `udp_close`: the socket stops (its reads answer closed) and keeps its
 // slot, which its last owner frees with nurl_udp_close — freed here, the

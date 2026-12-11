@@ -298,8 +298,36 @@ $ `stdlib/net/socket.nu`
     ( sock_udp_recv_from st us u1 64 )
     ( pb `send without a peer is an error, not a silent drop: ` == ( sock_udp_send st us ping 0 4 8300 ) - 0 ( sock_err_write ) )
 
-    ( sock_close st us 8400 )
-    ( sock_close st uc 8400 )
+    // ── UDP: an SO_REUSEPORT group sharing one port ──────────────
+    // Members that all asked share the port; one that did not ask
+    // cannot join. A member connected to the sender takes that
+    // sender's datagrams, one connected elsewhere takes none of the
+    // others', and a stopped member takes nothing.
+    : i g1 ( sock_udp_bind_opts st ( lo_ip ) 0 T )
+    : i gport ( sock_local_port st g1 )
+    : i g2 ( sock_udp_bind_opts st ( lo_ip ) gport T )
+    ( pb `a socket that asks shares the port: ` == 0 ( sock_err st g2 ) )
+    : i glone ( sock_udp_bind st ( lo_ip ) gport )
+    ( pb `one that does not ask cannot join: ` == ( sock_err st glone ) ( sock_err_addr_in_use ) )
+    ( sock_close st glone 8400 )
+    ( sock_udp_connect st g2 ( lo_ip ) ( sock_local_port st uc ) )
+    ( sock_udp_send_to st uc ( lo_ip ) gport ping 0 4 8400 )
+    ( sock_udp_send_to st uc ( lo_ip ) gport ping 0 4 8400 )
+    ( sock_udp_send_to st us ( lo_ip ) gport ping 0 4 8400 )
+    ( pump st 8400 8 )
+    ( pb `the member connected to the sender takes its datagrams: ` == 2 ( sock_udp_pending st g2 ) )
+    ( pb `and no one else's: ` == 1 ( sock_udp_pending st g1 ) )
+    : i g3 ( sock_udp_bind_opts st ( lo_ip ) gport T )
+    ( sock_shutdown st g1 )
+    ( sock_udp_send_to st us ( lo_ip ) gport ping 0 4 8500 )
+    ( sock_udp_send_to st us ( lo_ip ) gport ping 0 4 8500 )
+    ( pump st 8500 8 )
+    ( pb `a stopped member takes nothing: ` == 1 ( sock_udp_pending st g1 ) )
+    ( pb `its live sibling takes it all: ` == 2 ( sock_udp_pending st g3 ) )
+    ( sock_close st g1 8600 ) ( sock_close st g2 8600 ) ( sock_close st g3 8600 )
+
+    ( sock_close st us 8600 )
+    ( sock_close st uc 8600 )
     ( vec_free [u] ping ) ( vec_free [u] ugot ) ( vec_free [u] u1 )
 
     // ── a stack that knows its own address ───────────────────────
