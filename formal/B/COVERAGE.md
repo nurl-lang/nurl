@@ -16,7 +16,7 @@ other half: **a function that is not named is cited by no model**, and a file wi
 function has no model at all.
 
 - **Files listed**: 31, of which 26 hold raw code; with at least one named function: 29; with none: 2.
-- **Functions in those files**: 1389; named in `formal/B/`: 272.
+- **Functions in those files**: 1390; named in `formal/B/`: 272.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -50,7 +50,7 @@ function has no model at all.
 | `stdlib/std/term.nu` | yes | 42 | 5 | 37 |
 | `stdlib/std/thread.nu` | yes | 55 | 2 | 53 |
 | `stdlib/std/tls.nu` | yes | 198 | 4 | 194 |
-| `stdlib/std/udp.nu` | yes | 46 | 3 | 43 |
+| `stdlib/std/udp.nu` | yes | 47 | 3 | 44 |
 
 ## `stdlib/core/box.nu`
 
@@ -236,4 +236,4 @@ Not named: `_tls_io_wait`, `__tt_word`, `__tt_release`, `__tt`, `tls_err_name`, 
 
 Named: `udp_recv_from`, `udp_recv`, `__udp_recv_into_raw`.
 
-Not named: `UdpSocket_share`, `UdpSocket_drop`, `__udp_raw`, `__udp_make`, `udp_socket_none`, `udp_bind`, `udp_bind_opts_default`, `udp_bind_opts`, `udp_bind_any`, `udp_connect`, `udp_close`, `udp_peer_addr`, `udp_local_addr`, `udp_family`, `udp_get_fd`, `udp_set_timeout`, `udp_set_nonblock`, `udp_set_broadcast`, `udp_join_group`, `udp_leave_group`, `udp_set_multicast_ttl`, `udp_set_multicast_loop`, `udp_packet_free`, `udp_send_to`, `udp_send_str_to`, `udp_send`, `udp_recv_from_async`, `udp_recv_async`, `udp_send_to_async`, `udp_send_async`, `udp_addr_new`, `__udp_addr_ptr`, `udp_addr_resolve`, `udp_addr_format`, `udp_addr_family`, `udp_addr_port`, `udp_addr_eq`, `udp_recv_into_deadline`, `udp_recv_into_wake`, `udp_recv_into`, `udp_send_addr`, `udp_send_batch`, `udp_setsockopt_int`.
+Not named: `UdpSocket_share`, `UdpSocket_drop`, `__udp_raw`, `__udp_make`, `__udp_nb`, `udp_socket_none`, `udp_bind`, `udp_bind_opts_default`, `udp_bind_opts`, `udp_bind_any`, `udp_connect`, `udp_close`, `udp_peer_addr`, `udp_local_addr`, `udp_family`, `udp_get_fd`, `udp_set_timeout`, `udp_set_nonblock`, `udp_set_broadcast`, `udp_join_group`, `udp_leave_group`, `udp_set_multicast_ttl`, `udp_set_multicast_loop`, `udp_packet_free`, `udp_send_to`, `udp_send_str_to`, `udp_send`, `udp_recv_from_async`, `udp_recv_async`, `udp_send_to_async`, `udp_send_async`, `udp_addr_new`, `__udp_addr_ptr`, `udp_addr_resolve`, `udp_addr_format`, `udp_addr_family`, `udp_addr_port`, `udp_addr_eq`, `udp_recv_into_deadline`, `udp_recv_into_wake`, `udp_recv_into`, `udp_send_addr`, `udp_send_batch`, `udp_setsockopt_int`.

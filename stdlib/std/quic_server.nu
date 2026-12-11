@@ -186,15 +186,18 @@ $ `stdlib/std/waker.nu`
     : i n ( vec_len [u] dgram )
     ( mutex_lock . b m )
     // a loop that is far behind sheds what it cannot take (QUIC resends)
-    ? < ( vec_len [u] . b q ) 4194304 {
+    : b took < ( vec_len [u] . b q ) 4194304
+    ? took {
         ( vec_push [u] . b q # u >> n 8 )
         ( vec_push [u] . b q # u & n 255 )
         ( bytes_extend_bytes . b q from )
         ( bytes_extend_bytes . b q dgram )
     } {}
     ( mutex_unlock . b m )
-    : i _f ( atomic_add . ( shared_ptr [QuicSteerImpl] . . s steer ctl ) forwarded 1 )
-    ( waker_wake . b w )
+    ? took {
+        : i _f ( atomic_add . ( shared_ptr [QuicSteerImpl] . . s steer ctl ) forwarded 1 )
+        ( waker_wake . b w )
+    } {}
 }
 
 // What the other loops handed this one: dispatched as if received here.
@@ -470,6 +473,10 @@ $ `stdlib/std/waker.nu`
             = guard + guard 1
         }
     }
+    // a graceful stop counts what has gone out (a GOAWAY's bytes QUIC has
+    // sent): from its start, sent means submitted, not batched for the
+    // turn's end (only this loop writes all_taken)
+    ? > . s all_taken 0 { ( __qs_flush s ) } {}
     // issued connection ids may have grown
     ( __qs_register . s by_cid c )
 }

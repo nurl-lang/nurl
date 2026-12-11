@@ -8,4 +8,6 @@ nor can they join one that did not: ok
 every datagram reached one of the two: ok
 one peer's datagrams all reach the same socket: ok
 the kernel spreads the peers over both: ok
+a batch whose lengths run past its data is refused: ok
+and one with a negative length: ok
 udp_reuseport: all checks passed

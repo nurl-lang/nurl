@@ -1,13 +1,14 @@
 // http3_steer_migrate.nu — two HTTP/3 loops on one address
 // (udp_bind_opts reuse_port, http3_server_steer): each with its own UDP
 // socket, the kernel giving each client's datagrams to one of them. A
-// client asks, then moves to a new local port twelve times (a NAT
-// rebinding, h3_client_rebind), asking again after each move: the new
-// address hashes to either socket, and a datagram the wrong loop gets is
-// handed to the loop that owns the connection (its connection IDs name
-// it). Every request must be answered, and with twelve moves at least
-// one has crossed to the other socket (one in 4096 runs would not: the
-// check of that says so rather than fail).
+// client asks, then moves to a new local port (a NAT rebinding,
+// h3_client_rebind), asking again after each move: a datagram the wrong
+// loop gets is handed to the loop that owns the connection (its
+// connection IDs name it). Every request must be answered. Only Linux
+// spreads a shared port's datagrams by the peer's address (elsewhere one
+// socket gets them all, and nothing crosses): there the client moves 48
+// times, each new address hashing to either socket, so a move crosses
+// in all but one run in 2^48 — and that one is checked.
 // requires: live fibers
 
 $ `stdlib/core/string.nu`
@@ -19,6 +20,7 @@ $ `stdlib/std/channel.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/udp.nu`
+$ `stdlib/std/sysinfo.nu`
 $ `stdlib/std/x509_gen.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/ext/http_response.nu`
@@ -87,12 +89,14 @@ $ `stdlib/ext/http3_client.nu`
     : ~ i bad 0
     : ( Channel i ) res ( chan_new [i] )
     : ( Channel i ) r2 ( Channel_share [i] res )
-    : Thread t ?? ( thread_spawn \ → v { : b _s ( chan_send [i] r2 ( client 12 ) ) } ) { T x → x F _ → { ( nurl_println `thread_spawn failed` ) ^ 1 } }
+    : b linux == ( sys_os ) SYS_OS_LINUX
+    : i moves ? linux 48 12
+    : Thread t ?? ( thread_spawn \ → v { : b _s ( chan_send [i] r2 ( client moves ) ) } ) { T x → x F _ → { ( nurl_println `thread_spawn failed` ) ^ 1 } }
     : i ok ?? ( chan_recv [i] res ) { T x → x F → -2 }
     ( thread_join t )
-    = bad + bad ( say `13 requests, 12 moves between them, all answered` == ok 13 )
+    = bad + bad ( say `every request answered, a move between each two` == ok + moves 1 )
     : i fwd ( quic_steer_forwarded g )
-    ( say `a move crossed to the other loop's socket and was handed back` > fwd 0 )
+    = bad + bad ( say `a move crossed to the other loop's socket and was handed back` | ! linux > fwd 0 )
     ( http3_server_stop h0 )
     ( http3_server_stop h1 )
     ( runtime_run )

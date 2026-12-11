@@ -271,8 +271,11 @@ $ `stdlib/core/rcbox.nu`
 // at `start + pn_off` and `pn_len` long (§5.4). F: too short to sample.
 @ quic_hp_apply_in QuicKeys k__h ( Vec u ) buf i start i pn_off i pn_len → b {
     : *QuicKeysImpl k ( __QuicKeys_ptr k__h )
+    : i len ( vec_len [u] buf )
+    // the offsets inside `buf` before any sum of them (which could wrap)
+    ? | | | | < start 0 < pn_off 1 > start len > pn_off len | < pn_len 1 > pn_len 4 { ^ F } {}
     : i at + + start pn_off 4
-    ? > + at 16 ( vec_len [u] buf ) { ^ F } {}
+    ? > at - len 16 { ^ F } {}
     ? ! ( __qp_mask_in k buf at ) { ^ F } {}
     : *u p ( vec_data [u] buf )
     : *u m ( vec_data [u] . k mask )
@@ -292,8 +295,10 @@ $ `stdlib/core/rcbox.nu`
 // packet number, or -1 when it is too short to sample.
 @ quic_hp_remove_in QuicKeys k__h ( Vec u ) buf i start i pn_off i end → i {
     : *QuicKeysImpl k ( __QuicKeys_ptr k__h )
+    // the offsets inside `buf` before any sum of them (which could wrap)
+    ? | | | | < start 0 < pn_off 1 >= start end > end ( vec_len [u] buf ) > pn_off end { ^ -1 } {}
     : i at + + start pn_off 4
-    ? | > + at 16 end > end ( vec_len [u] buf ) { ^ -1 } {}
+    ? > at - end 16 { ^ -1 } {}
     ? ! ( __qp_mask_in k buf at ) { ^ -1 } {}
     : *u p ( vec_data [u] buf )
     : *u m ( vec_data [u] . k mask )

@@ -1948,7 +1948,8 @@ unsafe simd @ __gcm_vaes512_run * u hk i nr * u nonce * u aadp i aadlen * u inp 
 // allocates nothing). F — `dst` untouched — for a null key or a block
 // past `src`'s end.
 @ aes_block_encrypt_at AesGcmKey k__h ( Vec u ) src i at ( Vec u ) dst → b {
-    ? | | == 0 # i . k__h ctl < at 0 > + at 16 ( vec_len [u] src ) { ^ F } {}
+    // (`at` against the length first: `at + 16` could wrap)
+    ? | | == 0 # i . k__h ctl < at 0 > at - ( vec_len [u] src ) 16 { ^ F } {}
     : *AesGcmKeyImpl k ( __AesGcmKey_ptr k__h )
     ? < ( vec_len [u] dst ) 16 { : b _z ( vec_resize_zeroed [u] dst 16 ) } {}
     : *u ip # *u + # i ( vec_data [u] src ) at

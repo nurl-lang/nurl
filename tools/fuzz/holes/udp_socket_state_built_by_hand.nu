@@ -6,7 +6,7 @@
 $ `stdlib/std/udp.nu`
 
 @ main → i {
-    : UdpSocketImpl u @ UdpSocketImpl { 4096 }
+    : UdpSocketImpl u @ UdpSocketImpl { 4096 0 }
     ( nurl_println_int . u raw )
     ^ 0
 }

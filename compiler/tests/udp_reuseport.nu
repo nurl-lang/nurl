@@ -84,6 +84,17 @@ $ `stdlib/std/sysinfo.nu`
     ? == ( sys_os ) SYS_OS_LINUX {
         = bad + bad ( say `the kernel spreads the peers over both` & > na 0 > nb 0 )
     } { ( say `the kernel spreads the peers over both` T ) }
+    // udp_send_batch walks the lengths as given: one past `data` is
+    // refused before any byte is read, as is a negative one
+    : ( Vec u ) to ?? ( udp_addr_resolve `127.0.0.1` port ) { T x → x F _ → ( udp_addr_new ) }
+    : ( Vec u ) one ( vec_new [u] )
+    ( vec_push [u] one # u 1 )
+    : ( Vec i ) past ( vec_new [i] )
+    ( vec_push [i] past 64 )
+    = bad + bad ( say `a batch whose lengths run past its data is refused` ?? ( udp_send_batch lone one past to ) { T _ → F F e → == # i e # i NetOther } )
+    : ( Vec i ) neg ( vec_new [i] )
+    ( vec_push [i] neg -1 )
+    = bad + bad ( say `and one with a negative length` ?? ( udp_send_batch lone one neg to ) { T _ → F F e → == # i e # i NetOther } )
     ( udp_close a ) ( udp_close b ) ( udp_close lone )
     ? == bad 0 { ( nurl_println `udp_reuseport: all checks passed` ) } { ( nurl_println `udp_reuseport: FAILURES` ) }
     ^ bad
