@@ -14,7 +14,7 @@ namespace A2
 theorem MInv.own_wfv {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
     (hm : E.mode.ownSlot = true) {o : Bool} {T : Val} (hsl : m.st y = some ⟨o, some T⟩) :
     WFv E.ty T := by
-  obtain ⟨sl, hsl', _, hso, hown, _⟩ := hi.slot y E hy
+  obtain ⟨sl, hsl', _, hso, hown, _⟩ := hi.slotS y E hy (Mode.ne_dyn_of_ownSlot hm)
   obtain ⟨_, hwf, _⟩ := hown hm
   rw [hsl] at hsl'; cases hsl'
   exact hwf T rfl
@@ -30,7 +30,7 @@ theorem WFv.dtor_isNode {f : Nat} {t : Ty} {T : Val} (h : WFv (.dtor f t) T) : T
 theorem MInv.own_val {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
     (hl : E.live = true) (hm : E.mode.ownSlot = true) :
     ∃ T, m.st y = some ⟨true, some T⟩ ∧ WFv E.ty T ∧ ViewsOK m E.ty T E.held := by
-  obtain ⟨sl, hsl, _, hso, hown, _⟩ := hi.slot y E hy
+  obtain ⟨sl, hsl, _, hso, hown, _⟩ := hi.slotS y E hy (Mode.ne_dyn_of_ownSlot hm)
   obtain ⟨_, hwf, hlv⟩ := hown hm
   obtain ⟨T, hT, hv⟩ := hlv hl
   obtain ⟨o, val⟩ := sl
@@ -65,9 +65,11 @@ theorem MInv.takeS_node {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
   rw [hT] at hT'; cases hT'; rw [hty] at hw; cases hw
 
 theorem MInv.bor_val {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
-    (hl : E.live = true) (hm : E.mode.ownSlot = false) :
+    (hl : E.live = true) (hm : E.mode.ownSlot = false) (hd : E.mode ≠ .dyn) :
     ∃ v, m.st y = some ⟨false, some v⟩ ∧ ValOK m E.ty v E.path E.held := by
-  obtain ⟨sl, hsl, _, hso, _, hbor⟩ := hi.slot y E hy
+  -- (AGORA-1197: a `.dyn` entry's slot may own — the callee's flag says —
+  -- so a lend's slot is read here only for a mode that is not `.dyn`.)
+  obtain ⟨sl, hsl, _, hso, _, hbor⟩ := hi.slotS y E hy hd
   obtain ⟨v, hv, hok⟩ := hbor hm hl
   obtain ⟨o, val⟩ := sl
   simp only at hso hv
@@ -85,8 +87,22 @@ theorem MInv.mode_cases {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
   | own => exact Or.inl rfl
   | inout b => exact absurd h (hi.noInout y E b hy)
   | region => exact absurd h (hi.noRegion y E hy)
+  | dyn => exact absurd h (hi.noDyn y E hy)
   | rootb => exact Or.inr (Or.inl rfl)
   | bor => exact Or.inr (Or.inr rfl)
+
+/-- AGORA-1197: the modes a binding of the invariant can have, `.dyn` among
+    them (no `MInv.noDyn`): a site that splits on the mode takes the `.dyn`
+    case, read by its slot's own flag (`MInv.slotDyn`). -/
+theorem MInv.mode_cases' {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry}
+    (hy : Γ y = some E) : E.mode = .own ∨ E.mode = .rootb ∨ E.mode = .bor ∨ E.mode = .dyn := by
+  cases h : E.mode with
+  | own => exact Or.inl rfl
+  | inout b => exact absurd h (hi.noInout y E b hy)
+  | region => exact absurd h (hi.noRegion y E hy)
+  | dyn => exact Or.inr (Or.inr (Or.inr rfl))
+  | rootb => exact Or.inr (Or.inl rfl)
+  | bor => exact Or.inr (Or.inr (Or.inl rfl))
 
 /-- A3.1: an address of a value lying in an owned tree or a live payload is live. -/
 theorem HeapOK.inMem_alloc {m : Mem} (hh : HeapOK m) {n : Val} (h : InMem m n) :
@@ -105,21 +121,32 @@ theorem MInv.vec_node {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry
       (E.mode.isRoot = true → RootNode m y (.node t c d es)) ∧
       (E.mode = .bor → ∃ dep ∈ E.path, Landed m dep (.node t c d es)) ∧
       NamesIn (.node t c d es) E.held ∧ SharesOK m (.vec t) (.node t c d es) := by
-  rcases hi.mode_cases hy with hm | hm | hm
-  · have hos : E.mode.ownSlot = true := by rw [hm]; rfl
-    obtain ⟨T, hT, hw, hv⟩ := hi.own_val hy hl hos
+  -- (AGORA-1197: by the slot's own flag, for every mode — a `.dyn` slot
+  -- holds an owner's tree or a lend's value, as its flag says. A slot that
+  -- owns is no `.bor`'s: a mode that is not `.dyn` owns where its slot does.)
+  obtain ⟨sl0, hsl0, _, hmo, hown0, hlend0⟩ := hi.slot y E hy
+  obtain ⟨o0, val0⟩ := sl0
+  cases o0
+  case true =>
+    obtain ⟨_, hwf, hlv⟩ := hown0 rfl
+    obtain ⟨T, hT0, hv⟩ := hlv hl
+    simp only at hT0; subst hT0
+    have hT : m.st y = some ⟨true, some T⟩ := hsl0
+    have hw := hwf T rfl
     rw [ht] at hw hv
     cases hw with
     | node hes =>
       rename_i c d es
       have ha := hi.heap.alloc y _ hT
       refine ⟨c, d, es, ⟨(ha c (by simp)).1, (ha d (by simp)).1, Or.inl hT⟩, WFv.node hes, hv,
-        fun _ => Or.inl ⟨_, hT, Top.refl _⟩, (fun h => by rw [hm] at h; cases h),
+        fun _ => Or.inl ⟨_, hT, Top.refl _⟩,
+        (fun h => by have := hmo (by rw [h]; decide); rw [h] at this; cases this),
         hi.held y E _ _ hy hl hT rfl,
         by have := hi.shares y E _ _ hy hT rfl rfl; rw [ht] at this; exact this⟩
-  all_goals
-    have hos : E.mode.ownSlot = false := by rw [hm]; rfl
-    obtain ⟨v, hv, hok⟩ := hi.bor_val hy hl hos
+  case false =>
+    obtain ⟨v, hv0, hok⟩ := hlend0 rfl hl
+    simp only at hv0; subst hv0
+    have hv : m.st y = some ⟨false, some v⟩ := hsl0
     rw [ht] at hok
     obtain ⟨c, rfl, dep, hd, hh⟩ := valOK_vec.mp hok
     obtain ⟨d, es, hla, hw, hvs, hns, hsh⟩ := hh
@@ -139,14 +166,18 @@ theorem MInv.slice_node {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
       (SViewAt m d o l t ∨
         (E.mode.isRoot = true → RootNode m y (.node t c d es)) ∧
         (E.mode = .bor → ∃ dep ∈ E.path, dep.kind ≠ .self ∧ Landed m dep (.node t c d es))) := by
-  rcases hi.mode_cases hy with hm | hm | hm
-  · have hos : E.mode.ownSlot = true := by rw [hm]; rfl
-    obtain ⟨sl, _, _, _, hown, _⟩ := hi.slot y E hy
-    obtain ⟨hty, _⟩ := hown hos
+  -- (AGORA-1197: by the slot's own flag, for every mode: a slice owns
+  -- nothing, so no slot of its type owns — `.dyn` included.)
+  obtain ⟨sl0, hsl0, _, _, hown0, hlend0⟩ := hi.slot y E hy
+  obtain ⟨o0, val0⟩ := sl0
+  cases o0
+  case true =>
+    obtain ⟨hty, _⟩ := hown0 rfl
     rw [ht] at hty; simp [Ty.owning] at hty
-  all_goals
-    have hos : E.mode.ownSlot = false := by rw [hm]; rfl
-    obtain ⟨v, hv, hok⟩ := hi.bor_val hy hl hos
+  case false =>
+    obtain ⟨v, hv0, hok⟩ := hlend0 rfl hl
+    simp only at hv0; subst hv0
+    have hv : m.st y = some ⟨false, some v⟩ := hsl0
     rw [ht] at hok
     obtain ⟨d, o, l, rfl, ⟨dep, hd, hh⟩ | hsv⟩ := valOK_slice.mp hok
     · obtain ⟨c, es, hk, hla, hlen, hw⟩ := hh
@@ -278,8 +309,8 @@ theorem derive_lands {m : Mem} {y : Var} {E : Entry} {N N' : Val} {k : Kind}
   unfold derive
   cases h : E.mode.isRoot with
   | true =>
-    simp only [↓reduceIte, List.mem_singleton]
-    exact ⟨_, rfl, Or.inl ⟨N, hroot h, by rw [hrk]; exact hk⟩⟩
+    simp only [↓reduceIte]
+    exact ⟨_, List.mem_cons_self, Or.inl ⟨N, hroot h, by rw [hrk]; exact hk⟩⟩
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte, List.mem_map]
     obtain ⟨dep, hd, hla⟩ := hbor h
@@ -304,14 +335,14 @@ theorem MInv.thru_owner {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : En
         o = dep.root ∧ T' = T ∧ t' = t ∧ c' = c ∧ d' = d ∧ es' = es) ∧
       SharesOK m (.vec t) (.node t c d es) := by
   have hos : Ex.mode.ownSlot = false := by rw [hmx]; rfl
-  obtain ⟨v, hv, hok⟩ := hi.bor_val hx hl hos
+  obtain ⟨v, hv, hok⟩ := hi.bor_val hx hl hos (hi.noDyn _ _ hx)
   rw [hty] at hok
   obtain ⟨c, rfl, dep, hdp, hh⟩ := valOK_vec.mp hok
   obtain ⟨d, es, hlan, hw, hvs, hns, hsh⟩ := hh
   have hdm : dep ∈ memDeps Ex.path := List.mem_filter.mpr ⟨hdp, by simp [hlan.notName]⟩
   obtain ⟨n0, hr, hla⟩ := hlan.root (hnsh dep hdm)
   obtain ⟨Er, hEr, hEro⟩ := hro dep hdm
-  obtain ⟨sl, hsl, _, hso, _⟩ := hi.slot dep.root Er hEr
+  obtain ⟨sl, hsl, _, hso, _⟩ := hi.slotS dep.root Er hEr (hi.noDyn dep.root Er hEr)
   have hsl1 : sl.own = true := by rw [hso, hEro]
   -- an owning root reaches its own tree
   obtain ⟨T, hT, htop⟩ : ∃ T, m.st dep.root = some ⟨true, some T⟩ ∧ Top n0 T := by
@@ -406,7 +437,7 @@ theorem MInv.href_home {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entr
     (hl : E.live = true) (hos : E.mode.ownSlot = false) {c : Nat}
     (hs : m.st y = some ⟨false, some (.href c)⟩) :
     (∃ x T, m.st x = some ⟨true, some T⟩ ∧ c ∈ T.ids) ∨ PayAddr m c := by
-  obtain ⟨v, hv, hok⟩ := hi.bor_val hy hl hos
+  obtain ⟨v, hv, hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
   rw [hs] at hv; cases hv
   obtain ⟨dep, _, t, d, es, hlan, _⟩ := hok.href_at c rfl
   rcases hlan.home with ⟨x, T, hT, hsT⟩ | hp
@@ -608,7 +639,7 @@ theorem derive_clean {Γ : Ctx} {y : Var} {E : Entry} {k : Kind} (hkn : k.isName
   · have hmem : (⟨y, rootKind E.ty k⟩ : Dep) ∈ memDeps (derive y E k) := by
       unfold derive memDeps; rw [ite_eq_left hr]
       rcases rootKind_cases E.ty k with h | ⟨_, h⟩ <;> rw [h]
-      · simp only [List.filter_cons, List.filter_nil, hkn, Bool.not_false, ite_true, List.mem_singleton]
+      · simp [List.filter_cons, hkn]
       · simp [Kind.isName]
     exact (h _ hmem).2
   · obtain ⟨hd, hdn⟩ := List.mem_filter.mp hd
@@ -631,7 +662,7 @@ theorem MInv.vecOf_free {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
   obtain ⟨_, _, hv⟩ := hvec
   rcases hv with hv | ⟨hv, hna⟩
   · exact ⟨PkgFreeAt.top hi.heap hv (i := c) (by simp [Val.ids]), Or.inl ⟨y, _, hv, Sub.refl _⟩⟩
-  · obtain ⟨sl, hsl, _, hso, _⟩ := hi.slot y E hy
+  · obtain ⟨sl, hsl, _, hso, _⟩ := hi.slotS y E hy (hi.noDyn y E hy)
     rw [hv] at hsl; cases hsl
     have hos : E.mode.ownSlot = false := hso.symm
     have hfree : PkgFreeId m c := by
@@ -642,6 +673,7 @@ theorem MInv.vecOf_free {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
         exact hi.pkgFree y E _ _ hy (Or.inl hl) hv c
           (PkgNames.href (Or.inr hm) ((hroot (by rw [hm]; rfl)).rootb_inv hy hm) c)
       | region => exact absurd hm (hi.noRegion y E hy)
+      | dyn => exact absurd hm (hi.noDyn y E hy)
       | _ => rw [hm] at hos; cases hos
     refine ⟨hfree.at (by simp [Val.head]), ?_⟩
     rcases hna with ⟨x, T, hT, hs, _⟩ | ⟨k', bl, hk, hs, _⟩
@@ -907,10 +939,11 @@ theorem derive_clean_path {Γ : Ctx} {y : Var} {E : Entry} (hy : Γ y = some E)
 /-- A borrowed slot is a borrow's or a borrowed parameter's. -/
 theorem MInv.bor_mode {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
     {v : Val} (hv : m.st y = some ⟨false, some v⟩) : E.mode = .bor ∨ E.mode = .rootb := by
-  obtain ⟨sl, hsl, _, hso, _⟩ := hi.slot y E hy
+  obtain ⟨sl, hsl, _, hso, _⟩ := hi.slotS y E hy (hi.noDyn y E hy)
   rw [hv] at hsl; cases hsl
   have h := hso.symm
   have hnr := hi.noRegion y E hy
+  have hnr_d := hi.noDyn y E hy
   cases hm : E.mode <;> simp_all [Mode.ownSlot]
 
 /-- An owned value is no view: only a slice's is, and a slice owns nothing. -/
@@ -1016,7 +1049,7 @@ theorem MInv.vecOf_views {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : En
     (hl : E.live = true) {t : Ty} {c d : Nat} {es : List Val} (hvec : VecOf m y t c d es)
     (hc : CleanDeps Γ E.held) : ∀ i o l, Sub (.view i o l) (.node t c d es) → PkgFreeId m i := by
   intro i o l hv
-  obtain ⟨sl, hsl, _, hso, _⟩ := hi.slot y E hy
+  obtain ⟨sl, hsl, _, hso, _⟩ := hi.slotS y E hy (hi.noDyn y E hy)
   obtain ⟨_, _, hvv⟩ := hvec
   rcases hvv with hst | ⟨hst, hna⟩
   · rw [hst] at hsl; cases hsl
@@ -1025,6 +1058,7 @@ theorem MInv.vecOf_views {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : En
     have hm : E.mode = .bor ∨ E.mode = .rootb := by
       have h := hso.symm
       have hnr := hi.noRegion y E hy
+      have hnr_d := hi.noDyn y E hy
       cases hm : E.mode <;> simp_all [Mode.ownSlot]
     rcases hna with ⟨r, T, hT, hs, _⟩ | ⟨k, bl, hk, hs, _⟩
     · exact hi.pkgFree y E false _ hy (Or.inl hl) hst i
@@ -1093,7 +1127,7 @@ theorem MInv.named_home {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {Ey : En
     (hn : PkgNames m Γ Ey v i) : (∃ r T, m.st r = some ⟨true, some T⟩ ∧ i ∈ T.ids) ∨ PayAddr m i := by
   have hbor : (Ey.mode = .bor ∨ Ey.mode = .rootb) → ValOK m Ey.ty v Ey.path Ey.held := fun hm => by
     have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
-    obtain ⟨w, hw, hok⟩ := hi.bor_val hy (hl.live_of_bor hm) hos
+    obtain ⟨w, hw, hok⟩ := hi.bor_val hy (hl.live_of_bor hm) hos (by rcases hm with h | h <;> rw [h] <;> decide)
     rw [hs] at hw; cases hw; exact hok
   have hhref : ∀ c, Bare (.href c) v → (Ey.mode = .bor ∨ Ey.mode = .rootb) →
       (∃ r T, m.st r = some ⟨true, some T⟩ ∧ c ∈ T.ids) ∨ PayAddr m c := fun c hb hm => by
@@ -1121,7 +1155,7 @@ theorem MInv.named_home {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {Ey : En
     · cases hvv; exact hva.home hi.heap
     · cases hvv; exact .inr hsv.payAddr
   · -- an owner's views: live, or made by `letd` (`MInv.armed`)
-    obtain ⟨sl, hsl, _, hso, hown, _⟩ := hi.slot y Ey hy
+    obtain ⟨sl, hsl, _, hso, hown, _⟩ := hi.slotS y Ey hy (hi.noDyn y Ey hy)
     rw [hs] at hsl; cases hsl
     have hwT : WFv Ey.ty v := (hown hos).2.1 v rfl
     have hvsT : ViewsOK m Ey.ty v Ey.held := by
@@ -1180,7 +1214,7 @@ theorem Hollow.noMem {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {r : Var} (h : Hollow
   induction h with
   | @rootb p Ep hp hm _ ih =>
     have hos : Ep.mode.ownSlot = false := by rw [hm]; rfl
-    obtain ⟨w, hw, hok⟩ := hi.bor_val hp (hi.rootbLive p Ep hp hm) hos
+    obtain ⟨w, hw, hok⟩ := hi.bor_val hp (hi.rootbLive p Ep hp hm) hos (by rw [hm]; decide)
     have key : ∀ dep ∈ Ep.path ++ Ep.held, dep.kind.isName = false → ¬ RootMem m dep.root :=
       fun dep hd hn => ih dep (List.mem_filter.mpr ⟨hd, by simp [hn]⟩)
     rintro (⟨o, ho⟩ | ⟨n0, hr⟩)
@@ -1298,7 +1332,7 @@ theorem MInv.root_namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (ha
     ∃ dep ∈ Ey.vdeps, dep.root = x ∧ (dep.kind = .self ∨ dep.kind = .view) := by
   have hm := hi.bor_mode hy hs
   have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
-  obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos
+  obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
   rw [hs] at hw; cases hw
   have hint : Ey.ty ≠ .int := fun ht => by
     rw [ht] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
@@ -1321,13 +1355,14 @@ theorem MInv.root_namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (ha
     have hrb : (∃ w, m.st dep.root = some ⟨false, some w⟩) → ∃ Er, Γ dep.root = some Er ∧ Er.mode = .rootb := by
       rintro ⟨w, hw⟩
       obtain ⟨Er, hEr, hro⟩ := hi.wf y Ey hy hl (Or.inl hint) dep.root (List.mem_map_of_mem hdv)
-      obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slot dep.root Er hEr
+      obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slotS dep.root Er hEr (hi.noDyn dep.root Er hEr)
       rw [hw] at hsl; cases hsl
       refine ⟨Er, hEr, ?_⟩
       cases hme : Er.mode with
       | own => rw [hme] at hso; simp [Mode.ownSlot] at hso
       | inout b => exact absurd hme (hi.noInout _ Er b hEr)
       | region => exact absurd hme (hi.noRegion _ Er hEr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
     rcases hr with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
@@ -1379,7 +1414,7 @@ theorem MInv.root_namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
     ∃ dep ∈ Ey.vdeps, dep.root = x ∧ (dep.kind = .self ∨ dep.kind = .view) := by
   have hm := hi.bor_mode hy hs
   have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
-  obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos
+  obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
   rw [hs] at hw; cases hw
   have hint : Ey.ty ≠ .int := fun ht => by
     rw [ht] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
@@ -1402,13 +1437,14 @@ theorem MInv.root_namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
     have hrb : (∃ w, m.st dep.root = some ⟨false, some w⟩) → ∃ Er, Γ dep.root = some Er ∧ Er.mode = .rootb := by
       rintro ⟨w, hw⟩
       obtain ⟨Er, hEr, hro⟩ := hi.wf y Ey hy hl (Or.inl hint) dep.root (List.mem_map_of_mem hdv)
-      obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slot dep.root Er hEr
+      obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slotS dep.root Er hEr (hi.noDyn dep.root Er hEr)
       rw [hw] at hsl; cases hsl
       refine ⟨Er, hEr, ?_⟩
       cases hme : Er.mode with
       | own => rw [hme] at hso; simp [Mode.ownSlot] at hso
       | inout b => exact absurd hme (hi.noInout _ Er b hEr)
       | region => exact absurd hme (hi.noRegion _ Er hEr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
     rcases hr with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
@@ -1458,7 +1494,7 @@ theorem MInv.namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch :
       (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own) := by
   have hm := hi.bor_mode hy hs
   have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
-  obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos
+  obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
   rw [hs] at hw; cases hw
   have hint : Ey.ty ≠ .int := fun ht => by
     rw [ht] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
@@ -1477,13 +1513,14 @@ theorem MInv.namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch :
     have hrb : (∃ w, m.st dep.root = some ⟨false, some w⟩) → ∃ Er, Γ dep.root = some Er ∧ Er.mode = .rootb := by
       rintro ⟨w, hw⟩
       obtain ⟨Er, hEr, hro⟩ := hi.wf y Ey hy hl (Or.inl hint) dep.root (List.mem_map_of_mem hdv)
-      obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slot dep.root Er hEr
+      obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slotS dep.root Er hEr (hi.noDyn dep.root Er hEr)
       rw [hw] at hsl; cases hsl
       refine ⟨Er, hEr, ?_⟩
       cases hme : Er.mode with
       | own => rw [hme] at hso; simp [Mode.ownSlot] at hso
       | inout b => exact absurd hme (hi.noInout _ Er b hEr)
       | region => exact absurd hme (hi.noRegion _ Er hEr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
     have hk : dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨
@@ -1530,7 +1567,7 @@ theorem MInv.namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
       (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own) := by
   have hm := hi.bor_mode hy hs
   have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
-  obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos
+  obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
   rw [hs] at hw; cases hw
   have hint : Ey.ty ≠ .int := fun ht => by
     rw [ht] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
@@ -1549,13 +1586,14 @@ theorem MInv.namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
     have hrb : (∃ w, m.st dep.root = some ⟨false, some w⟩) → ∃ Er, Γ dep.root = some Er ∧ Er.mode = .rootb := by
       rintro ⟨w, hw⟩
       obtain ⟨Er, hEr, hro⟩ := hi.wf y Ey hy hl (Or.inl hint) dep.root (List.mem_map_of_mem hdv)
-      obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slot dep.root Er hEr
+      obtain ⟨sl, hsl, _, hso, _, _⟩ := hi.slotS dep.root Er hEr (hi.noDyn dep.root Er hEr)
       rw [hw] at hsl; cases hsl
       refine ⟨Er, hEr, ?_⟩
       cases hme : Er.mode with
       | own => rw [hme] at hso; simp [Mode.ownSlot] at hso
       | inout b => exact absurd hme (hi.noInout _ Er b hEr)
       | region => exact absurd hme (hi.noRegion _ Er hEr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
     have hk : dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨

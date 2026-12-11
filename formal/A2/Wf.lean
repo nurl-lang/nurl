@@ -159,18 +159,12 @@ theorem derive_roots {Γ : Ctx} (h : CtxWF Γ) {y : Var} {Ey : Entry} (hy : Γ y
     (hl : Ey.live = true) (hn : Ey.ty ≠ .int ∨ Ey.mode = .rootb) (k : Kind) :
     ∀ r ∈ roots (derive y Ey k), ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true := by
   intro r hr
-  unfold derive at hr
-  cases hrt : Ey.mode.isRoot with
-  | true =>
-    simp only [hrt, ↓reduceIte, roots, List.map_cons, List.map_nil, List.mem_singleton] at hr
-    subst hr; exact ⟨Ey, hy, hrt⟩
-  | false =>
-    simp only [hrt, Bool.false_eq_true, ↓reduceIte, roots, List.map_map, List.mem_map,
-      Function.comp] at hr
-    obtain ⟨dep, hd, rfl⟩ := hr
-    have hos : Ey.mode.ownSlot = false := by
-      cases hm : Ey.mode <;> simp_all [Mode.isRoot, Mode.ownSlot]
-    exact h y Ey hy hl hn dep.root (by simp [roots, Entry.vdeps, hos, List.mem_map_of_mem hd])
+  rcases roots_derive hr with ⟨hrt, rfl⟩ | ⟨hos, hrp⟩
+  · exact ⟨Ey, hy, hrt⟩
+  · exact h y Ey hy hl hn r (by
+      simp only [roots, Entry.vdeps, hos, Bool.false_eq_true, ↓reduceIte, List.map_append,
+        List.mem_append]
+      exact Or.inl hrp)
 
 /-- What `vec_push` or a struct literal takes from `y`, and what the value
     then holds, depend on roots the context has. -/
@@ -309,18 +303,12 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
   have hderive : ∀ y Ey k, Γ y = some Ey → Ey.live = true → (Ey.ty ≠ .int ∨ Ey.mode = .rootb) →
       ∀ r ∈ roots (derive y Ey k), ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true := by
     intro y Ey k hy hl hn r hr
-    unfold derive at hr
-    cases hrt : Ey.mode.isRoot with
-    | true =>
-      simp only [hrt, ↓reduceIte, roots, List.map_cons, List.map_nil, List.mem_singleton] at hr
-      subst hr; exact ⟨Ey, hy, hrt⟩
-    | false =>
-      simp only [hrt, Bool.false_eq_true, ↓reduceIte, roots, List.map_map, List.mem_map,
-        Function.comp] at hr
-      obtain ⟨dep, hd, rfl⟩ := hr
-      have hos : Ey.mode.ownSlot = false := by
-        cases hm : Ey.mode <;> simp_all [Mode.isRoot, Mode.ownSlot]
-      exact h y Ey hy hl hn dep.root (by simp [roots, Entry.vdeps, hos, List.mem_map_of_mem hd])
+    rcases roots_derive hr with ⟨hrt, rfl⟩ | ⟨hos, hrp⟩
+    · exact ⟨Ey, hy, hrt⟩
+    · exact h y Ey hy hl hn r (by
+        simp only [roots, Entry.vdeps, hos, Bool.false_eq_true, ↓reduceIte, List.map_append,
+          List.mem_append]
+        exact Or.inl hrp)
   have hheld : ∀ y Ey, Γ y = some Ey → Ey.live = true → (Ey.ty ≠ .int ∨ Ey.mode = .rootb) →
       ∀ r ∈ roots Ey.held, ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true := by
     intro y Ey hy hl hn r hr
@@ -527,7 +515,7 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
       obtain ⟨d, hd, rfl⟩ := hr; exact ⟨d, projHeld_sub _ _ _ hd, rfl⟩))) (hheld y Ey hy hl hn')
     unfold projDeps; split
     · rename_i hos; intro r hr; simp [roots] at hr; subst hr
-      exact ⟨Ey, hy, by cases hm : Ey.mode <;> simp_all [Mode.ownSlot, Mode.isRoot]⟩
+      exact ⟨Ey, hy, Mode.isRoot_of_ownSlot hos⟩
     · split
       · rename_i hrb; intro r hr; simp [roots] at hr; subst hr
         exact ⟨Ey, hy, by simp_all [Mode.isRoot]⟩
@@ -547,7 +535,7 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
       obtain ⟨d, hd, rfl⟩ := hr; exact ⟨d, projHeld_sub _ _ _ hd, rfl⟩))) (hheld y Ey hy hl hn')
     unfold projDeps; split
     · rename_i hos; intro r hr; simp [roots] at hr; subst hr
-      exact ⟨Ey, hy, by cases hm : Ey.mode <;> simp_all [Mode.ownSlot, Mode.isRoot]⟩
+      exact ⟨Ey, hy, Mode.isRoot_of_ownSlot hos⟩
     · split
       · rename_i hrb; intro r hr; simp [roots] at hr; subst hr
         exact ⟨Ey, hy, by simp_all [Mode.isRoot]⟩
@@ -585,7 +573,7 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
       obtain ⟨d, hd, rfl⟩ := hr; exact ⟨d, projHeld_sub _ _ _ hd, rfl⟩))) (hheld y Ey hy hl hn')
     unfold projDeps; split
     · rename_i hos; intro r hr; simp [roots] at hr; subst hr
-      exact ⟨Ey, hy, by cases hm : Ey.mode <;> simp_all [Mode.ownSlot, Mode.isRoot]⟩
+      exact ⟨Ey, hy, Mode.isRoot_of_ownSlot hos⟩
     · split
       · rename_i hrb; intro r hr; simp [roots] at hr; subst hr
         exact ⟨Ey, hy, by simp_all [Mode.isRoot]⟩
@@ -605,7 +593,7 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
       obtain ⟨d, hd, rfl⟩ := hr; exact ⟨d, projHeld_sub _ _ _ hd, rfl⟩))) (hheld y Ey hy hl hn')
     unfold projDeps; split
     · rename_i hos; intro r hr; simp [roots] at hr; subst hr
-      exact ⟨Ey, hy, by cases hm : Ey.mode <;> simp_all [Mode.ownSlot, Mode.isRoot]⟩
+      exact ⟨Ey, hy, Mode.isRoot_of_ownSlot hos⟩
     · split
       · rename_i hrb; intro r hr; simp [roots] at hr; subst hr
         exact ⟨Ey, hy, by simp_all [Mode.isRoot]⟩

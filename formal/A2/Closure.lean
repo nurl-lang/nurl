@@ -50,27 +50,37 @@ theorem ok_undtor_fn {τ : Ty} {ms : List Nat} {q : Cross} (hok : τ.ok = true) 
 theorem pkg_slot {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {c : Var} {E : Entry} (hc : Γ c = some E)
     (hl : E.live = true) {ms : List Nat} {q : Cross} (ht : E.ty.undtor = .fn ms q) :
     ∃ o fs te env cs, m.st c = some ⟨o, some (.pkg fs te ms env cs)⟩ := by
-  rcases hi.mode_cases hc with hm | hm | hm
-  · obtain ⟨T, hT, hw, _⟩ := hi.own_val hc hl (by rw [hm]; rfl)
-    have hw := hw.undtor; rw [ht] at hw; cases hw
-    exact ⟨_, _, _, _, _, hT⟩
-  all_goals
-    obtain ⟨v, hv, hok⟩ := hi.bor_val hc hl (by rw [hm]; rfl)
+  -- (AGORA-1197: by the slot's own flag, for every mode.)
+  obtain ⟨sl0, hsl0, _, _, hown0, hlend0⟩ := hi.slot c E hc
+  obtain ⟨o0, val0⟩ := sl0
+  cases o0
+  case true =>
+    obtain ⟨_, hwf, hlv⟩ := hown0 rfl
+    obtain ⟨T, hT0, _⟩ := hlv hl
+    simp only at hT0; subst hT0
+    have hw := (hwf _ rfl).undtor; rw [ht] at hw; cases hw
+    exact ⟨_, _, _, _, _, hsl0⟩
+  case false =>
+    obtain ⟨v, hv0, hok⟩ := hlend0 rfl hl
+    simp only at hv0; subst hv0
     rw [← valOK_undtor, ht] at hok; obtain ⟨fs, te, x, cs, rfl, _⟩ := valOK_fn.mp hok
-    exact ⟨_, _, _, _, _, hv⟩
+    exact ⟨_, _, _, _, _, hsl0⟩
 
 /-- A3.5b: a live package binding holds a package that fits its type. -/
 theorem pkg_fits {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {c : Var} {E : Entry} (hc : Γ c = some E)
     (hl : E.live = true) {ms : List Nat} {q : Cross} (ht : E.ty.undtor = .fn ms q) {o : Bool} {fs : List Nat}
     {te : Ty} {env : Val} {cs : List (Var × PMode × Ty)} (hslot : m.st c = some ⟨o, some (.pkg fs te ms env cs)⟩) :
     q.Fits te cs := by
-  rcases hi.mode_cases hc with hm | hm | hm
-  · obtain ⟨T, hT, hw, _⟩ := hi.own_val hc hl (by rw [hm]; rfl)
-    rw [hslot] at hT; cases hT
-    have hw := hw.undtor; rw [ht] at hw; cases hw with | pkg _ hq => exact hq
-  all_goals
-    obtain ⟨v, hv, hok⟩ := hi.bor_val hc hl (by rw [hm]; rfl)
-    rw [hslot] at hv; cases hv
+  -- (AGORA-1197: by the slot's own flag, for every mode.)
+  obtain ⟨sl0, hsl0, _, _, hown0, hlend0⟩ := hi.slot c E hc
+  rw [hslot] at hsl0; cases hsl0
+  cases o
+  case true =>
+    have hw := ((hown0 rfl).2.1 _ rfl).undtor
+    rw [ht] at hw; cases hw with | pkg _ hq => exact hq
+  case false =>
+    obtain ⟨v, hv0, hok⟩ := hlend0 rfl hl
+    simp only at hv0; cases hv0
     rw [← valOK_undtor, ht] at hok; obtain ⟨_, _, _, _, he, _, hq⟩ := valOK_fn.mp hok
     cases he; exact hq
 
@@ -206,7 +216,7 @@ theorem MInv.addRootb {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x
     · subst hwx
       simp only [setE, upd_same, Option.some.injEq] at hw
       subst hw
-      refine ⟨⟨false, some v⟩, by simp, htok, ⟨by show false = E.mode.ownSlot; rw [hos],
+      refine ⟨⟨false, some v⟩, by simp, htok, SlotOK0.slotOK ⟨by show false = E.mode.ownSlot; rw [hos],
         (fun h => by rw [hos] at h; cases h), fun _ _ => ⟨v, rfl, hok.keep (fun dep _ => ?_) (fun dep _ => ?_)⟩⟩⟩
       · exact ⟨(rootKeep_ext hext dep.root).vkeep, (rootKeep_ext hext dep.root).hkeep⟩
       · exact ⟨(rootKeep_ext hext dep.root).vkeep, (rootKeep_ext hext dep.root).hkeep⟩
@@ -230,6 +240,12 @@ theorem MInv.addRootb {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x
       simp only [setE, upd_same, Option.some.injEq] at hw
       subst hw; rw [hm]; simp
     · simp only [setE, upd_ne _ _ hwx] at hw; exact hi.noRegion w Ew hw
+  · intro w Ew hw
+    by_cases hwx : w = x
+    · subst hwx
+      simp only [setE, upd_same, Option.some.injEq] at hw
+      subst hw; rw [hm]; simp
+    · simp only [setE, upd_ne _ _ hwx] at hw; exact hi.noDyn w Ew hw
   · exact hi.wf.add hx (fun _ _ r hr => hwf r hr) (fun _ hos => by rw [hm] at hos; cases hos)
       (fun h => by rw [hdt] at h; cases h) (fun h => by rw [hdb] at h; cases h)
   · exact noSelf_add hi.wf hi.noSelf hx (fun _ _ r hr => hwf r hr)
@@ -691,6 +707,9 @@ theorem MInv.clean {m : Mem} {Γ : Ctx} (hi : MInv m Γ) : MInv m (cleanC Γ) wh
   noRegion v E hv := by
     obtain ⟨E0, h0, rfl⟩ := cleanC_some hv
     rw [clean_mode]; exact hi.noRegion v E0 h0
+  noDyn v E hv := by
+    obtain ⟨E0, h0, rfl⟩ := cleanC_some hv
+    rw [clean_mode]; exact hi.noDyn v E0 h0
   wf := hi.wf.clean
   rootbLive p E hp hm := by
     obtain ⟨E0, h0, rfl⟩ := cleanC_some hp
@@ -705,7 +724,7 @@ theorem MInv.clean {m : Mem} {Γ : Ctx} (hi : MInv m Γ) : MInv m (cleanC Γ) wh
     have hcl : CleanLe (cleanC Γ) Γ := CleanLe.of_entries fun y E' hy => by
       obtain ⟨E1, h1, rfl⟩ := cleanC_some hy
       exact ⟨E1, h1, clean_mode E1, fun hm => by rw [clean_rootb hm]; exact ⟨rfl, rfl⟩⟩
-    obtain ⟨sl', hsl', _, _, hown, hbor⟩ := hi.slot v E0 h0
+    obtain ⟨sl', hsl', _, _, hown, hbor⟩ := hi.slotS v E0 h0 (hi.noDyn v E0 h0)
     rw [hsl] at hsl'; cases hsl'
     cases hos : E0.mode.ownSlot
     · have hmb : E0.mode = .bor ∨ E0.mode = .rootb := by
@@ -1928,10 +1947,9 @@ theorem pkg_cap {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {c : Var} {Ec : Entry} (hc
   obtain ⟨_, _, hcaps⟩ := pkg_caps hi hc hl ht hslot
   obtain ⟨Ev, hEv, hlv, hhv, htv, hov, hvv, hbd⟩ := hcaps ci hci
   have hmo : Ev.mode = .own := by
-    rcases hi.mode_cases hEv with h | h | h
+    rcases hi.mode_cases' hEv with h | h | h | h
     · exact h
-    · rw [h] at hov; cases hov
-    · rw [h] at hov; cases hov
+    all_goals rw [h] at hov; cases hov
   have hmd := (hi.pkgs c _ _ hslot rfl fs te ms env cs (Sub.refl _)).2.1 ci hci
   refine ⟨Ev, hEv, hlv, hhv, htv, hmo, by simp [Entry.vdeps, hmo, Mode.ownSlot, hhv], hvv, ?_⟩
   rcases hmd with h | ⟨b, hb, hbn, _⟩
@@ -2403,7 +2421,7 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
           (by have := hi.shares c Ec _ _ hc hslot rfl rfl; rw [← SharesOK.undtor_iff, htc] at this; exact this.pkg' hq)
           (fun s _ => ViewsOK.mono hsub hvr)
         all_goals simp [envE0, hd, mem_envDeps, ownWriter, Kind.bound]
-    · obtain ⟨v, hv, hok⟩ := hi.bor_val hc hlc (by rw [hm]; rfl)
+    · obtain ⟨v, hv, hok⟩ := hi.bor_val hc hlc (by rw [hm]; rfl) (by rw [hm]; decide)
       rw [hslot] at hv; cases hv
       rw [← valOK_undtor, htc] at hok
       cases hok with
@@ -2412,7 +2430,7 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
           simp only [derive, hm, Mode.isRoot, ite_true, rootKind_self_fn htc]
         rw [hokE.lend]
         exact valOK_via hslot hokE (Top.pkg (Top.refl _)) (by simp [envE0, hd, mem_envDeps, ownWriter, Kind.bound])
-    · obtain ⟨v, hv, hok⟩ := hi.bor_val hc hlc (by rw [hm]; rfl)
+    · obtain ⟨v, hv, hok⟩ := hi.bor_val hc hlc (by rw [hm]; rfl) (by rw [hm]; decide)
       rw [hslot] at hv; cases hv
       rw [← valOK_undtor, htc] at hok
       cases hok with

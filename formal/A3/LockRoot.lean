@@ -894,7 +894,7 @@ theorem rbOK_of {P : Prog} {m : Mem} : ∀ (s : Stmt) {ξ : Exits} {Γ : Ctx} {F
     | withLock _ _ _ h4 _ _ _ _ h9 _ =>
       cases hs
       intro v hv
-      obtain ⟨sl, hsl, _, hown, _⟩ := hi.slot _ _ h4
+      obtain ⟨sl, hsl, _, hown, _⟩ := hi.slotS _ _ h4 (hi.noDyn _ _ h4)
       rw [hv] at hsl; cases hsl
       rcases hi.mode_cases h4 with hm | hm | hm
       · rw [hm] at hown; cases hown

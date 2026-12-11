@@ -360,7 +360,7 @@ theorem frame_slot {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {t : Ty} (hi : MIn
     (hx : Γ x = some E) (hrb : E.mode ≠ .rootb) (hmo : t ≠ .int → E.mode = .own) (hty : E.ty = t) :
     (∃ w, m.st x = some ⟨true, w⟩ ∧ (∀ v, w = some v → WFv t v) ∧ (E.live = true → ∃ v, w = some v)) ∨
       (t = .int ∧ ∃ w, m.st x = some ⟨false, w⟩ ∧ (E.live = true → ∃ n, w = some (.int n))) := by
-  obtain ⟨⟨o, w⟩, hsl, _, hown, hok, hbor⟩ := hi.slot x E hx
+  obtain ⟨⟨o, w⟩, hsl, _, hown, hok, hbor⟩ := hi.slotS x E hx (hi.noDyn x E hx)
   by_cases hm : E.mode = .own
   · rw [hm] at hown hok
     obtain ⟨_, hw, hlive⟩ := hok rfl
@@ -375,6 +375,7 @@ theorem frame_slot {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {t : Ty} (hi : MIn
       | own => exact absurd hE hm
       | inout b => exact absurd hE (hi.noInout x E b hx)
       | region => exact absurd hE (hi.noRegion x E hx)
+      | dyn => exact absurd hE (hi.noDyn x E hx)
       | rootb => exact absurd hE hrb
       | bor => rfl
     rw [hb] at hown hbor

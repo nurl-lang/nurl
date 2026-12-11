@@ -1639,7 +1639,7 @@ theorem MInv.revive {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : Entry}
   rw [hsl] at hsl0; cases hsl0
   obtain ⟨_, hown0, _⟩ := hslot0
   have hos : Ex.mode.ownSlot = true := by rw [hmo]; rfl
-  obtain ⟨howning, hwf, _⟩ := hown0 hos
+  obtain ⟨howning, hwf, _⟩ := hown0 rfl
   have hwfv : WFv Ex.ty v := hwf v rfl
   have hvs := revive_views hi hx hos hdbv hsl hds
   -- what the revived binding depends on: bound roots (`x` itself, through a share)
@@ -1711,6 +1711,10 @@ theorem MInv.revive {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : Entry}
         by_cases hwx : w = x
         · subst hwx; simp only [setE, upd_same, Option.some.injEq] at hw; subst hw; simp [Entry.revive, hmo]
         · simp only [setE, upd_ne _ _ hwx] at hw; exact hi.noRegion w E hw
+      noDyn := fun w E hw => by
+        by_cases hwx : w = x
+        · subst hwx; simp only [setE, upd_same, Option.some.injEq] at hw; subst hw; simp [Entry.revive, hmo]
+        · simp only [setE, upd_ne _ _ hwx] at hw; exact hi.noDyn w E hw
       wf := ⟨fun w E hw hl hni r hr => ?_, fun w E hw hd hos' hni dep hdd hnm => ?_, fun w E hw ha => ?_,
         fun w E hw hd => ?_⟩
       noSelf := noSelf_upd hi.noSelf (fun hm => by simp [Entry.revive, hmo] at hm)
@@ -1863,6 +1867,10 @@ theorem MInv.rearm {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : Entry} (
         rcases hcase w Ew hw with ⟨rfl, rfl⟩ | ⟨_, hw'⟩
         · exact hi.noRegion w E hx
         · exact hi.noRegion w Ew hw'
+      noDyn := fun w Ew hw => by
+        rcases hcase w Ew hw with ⟨rfl, rfl⟩ | ⟨_, hw'⟩
+        · exact hi.noDyn w E hx
+        · exact hi.noDyn w Ew hw'
       wf := ⟨fun w Ew hw hlw hni r hr => ?_, fun w Ew hw hd hos' hni dep hdd hnm => ?_, fun w Ew hw ha => ?_,
         fun w Ew hw hd => ?_⟩
       noSelf := noSelf_upd hi.noSelf (fun hm => by simp only at hm; rw [hm] at hos; cases hos)
@@ -1918,7 +1926,7 @@ theorem MInv.rearm {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : Entry} (
     · intro _ _ T hT
       obtain ⟨sl0, hsl0, _, hs0⟩ := hi.slot w E hx
       rw [hsw] at hsl0; cases hsl0
-      obtain ⟨T1, hT1, hvs⟩ := (hs0.2.1 hos).2.2 hl
+      obtain ⟨T1, hT1, hvs⟩ := (hs0.2.1 (SlotOK.own_of_ownSlot hs0.1 hos)).2.2 hl
       rw [hT] at hT1; cases hT1
       exact ⟨rfl, hvs⟩
     · exact hi.armed w Ew sl hw' hsw
@@ -2141,8 +2149,9 @@ theorem SlotOK.keepRoots {m m1 : Mem} {E : Entry} {sl : Slot} (hs : SlotOK m E s
       obtain ⟨T, hT, hvs⟩ := hv hl
       exact ⟨T, hT, hvs.keep (hb := BlkLe.of_eq hb) fun h hh => (hk' h (by simp [Entry.vdeps, ho, hh])).1⟩
     · obtain ⟨v, hv, hok⟩ := h3 ho hl
-      exact ⟨v, hv, hok.keep (fun dep hd => hk' dep (by simp [Entry.vdeps, ho, hd]))
-        (fun dep hd => hk' dep (by simp [Entry.vdeps, ho, hd])) hb⟩
+      have hos := SlotOK.ownSlot_false h1 ho
+      exact ⟨v, hv, hok.keep (fun dep hd => hk' dep (by simp [Entry.vdeps, hos, hd]))
+        (fun dep hd => hk' dep (by simp [Entry.vdeps, hos, hd])) hb⟩
 
 /-- Agora #909: the unwind keeps fresh borrows fresh: what depended on the
     unwound scope is dead, and the scope's owner keeps its mode. -/
@@ -2209,7 +2218,7 @@ theorem MInv.unwind0 {m m1 : Mem} {Γ : Ctx} {F : List Var} {x : Var} {k : Stmt}
   rw [← hout x hxk, hsl] at hsl0; cases hsl0
   obtain ⟨_, hown0, _⟩ := hslot0
   have hos : Ex.mode.ownSlot = true := by rw [hmo]; rfl
-  obtain ⟨howning, hwf, _⟩ := hown0 hos
+  obtain ⟨howning, hwf, _⟩ := hown0 rfl
   have hwfv : WFv Ex.ty v0 := hwf v0 rfl
   have hux : unwindCtx k.spine x Γ x = some (Ex.revive x) := by
     rw [unwindCtx_x hxk, hx]; rfl
@@ -2326,6 +2335,13 @@ theorem MInv.unwind0 {m m1 : Mem} {Γ : Ctx} {F : List Var} {x : Var} {k : Stmt}
         · rw [hwx, hux] at hw; cases hw; simp [Entry.revive, hmo]
         · obtain ⟨_, E0, h0, hc⟩ := unwindCtx_cases hw hwx
           rcases hc with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact hi.noRegion w E0 h0
+      noDyn := fun w E hw => by
+        by_cases hwk : w ∈ k.spine
+        · rw [unwindCtx_sp hwk] at hw; cases hw
+        by_cases hwx : w = x
+        · rw [hwx, hux] at hw; cases hw; simp [Entry.revive, hmo]
+        · obtain ⟨_, E0, h0, hc⟩ := unwindCtx_cases hw hwx
+          rcases hc with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact hi.noDyn w E0 h0
       wf := ?_
       noSelf := ?noSelf
       rootbLive := fun p E hp hm => ?_
@@ -5206,7 +5222,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         | none => exact absurd (fun w hw => by rw [h] at hw; cases hw) hng
       have hxsp : x ∉ k.spine := by
         have := hi.spineNd; simp only [Stmt.spine, List.nodup_cons] at this; exact this.1
-      obtain ⟨⟨o, val⟩, hsl0, _, hso, _⟩ := hi.slot x Ex hx
+      obtain ⟨⟨o, val⟩, hsl0, _, hso, _⟩ := hi.slotS x Ex hx (hi.noDyn x Ex hx)
       rw [hmo] at hso; simp [Mode.ownSlot] at hso; subst hso
       have hsl' : m'.st x = some ⟨true, some v⟩ := by
         rw [hout x hxsp, hsl0]; rw [hout x hxsp, hsl0] at hsl; cases hsl; simp at hv; rw [hv]
@@ -6278,8 +6294,8 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         unfold OwnedAt at hT
         rw [hout x hxs] at hT
         obtain ⟨E'', h'', hm'', _⟩ := hKO.1 x E0 h0 hxs
-        obtain ⟨sl, hsl, _, hsok, _⟩ := hM.slot x E'' h''
-        obtain ⟨sl0, hsl0, _, hsok0, _⟩ := hi.slot x E0 h0
+        obtain ⟨sl, hsl, _, hsok, _⟩ := hM.slotS x E'' h'' (hM.noDyn x E'' h'')
+        obtain ⟨sl0, hsl0, _, hsok0, _⟩ := hi.slotS x E0 h0 (hi.noDyn x E0 h0)
         simp at hsl; subst hsl
         rw [hT] at hsl0; cases hsl0
         simp only at hsok hsok0

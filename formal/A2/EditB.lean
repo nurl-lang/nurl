@@ -274,6 +274,10 @@ theorem MInv.kill_pin {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
     simp only [A2.kill] at h
     obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.mp h
     rw [killE_mode]; exact hi.noRegion v E hE
+  noDyn v E' h := by
+    simp only [A2.kill] at h
+    obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [killE_mode]; exact hi.noDyn v E hE
   wf := hi.wf.kill e hv r
   noSelf := hi.noSelf.kill e hv r
   rootbLive p E' h hm := by
@@ -339,6 +343,10 @@ theorem MInv.kill_norootb {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {r : Var} {e : E
     simp only [A2.kill] at h
     obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.mp h
     rw [killE_mode]; exact hi.noRegion v E hE
+  noDyn v E' h := by
+    simp only [A2.kill] at h
+    obtain ⟨E, hE, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [killE_mode]; exact hi.noDyn v E hE
   wf := hi.wf.kill e hv r
   noSelf := hi.noSelf.kill e hv r
   rootbLive p E' h hm := by
@@ -566,7 +574,7 @@ theorem MInv.reset {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex E0 : Entr
         obtain ⟨_, _, h0, _⟩ := hi.slot v _ hx; rw [← ht0]; exact h0
       refine ⟨_, hw, hok0, ?_⟩
       show SlotOK m Ex ⟨false, some w⟩
-      exact ⟨by rw [hmx]; rfl, fun hos => (by rw [hmx] at hos; cases hos), fun _ _ => ⟨w, rfl, hok⟩⟩
+      exact SlotOK0.slotOK ⟨by rw [hmx]; rfl, fun hos => (by rw [hmx] at hos; cases hos), fun _ _ => ⟨w, rfl, hok⟩⟩
     · simp only [A2.setE, upd_ne _ _ hvx] at h; exact hi.slot v E' h
   heap := hi.heap
   nvSt := hi.nvSt
@@ -578,6 +586,10 @@ theorem MInv.reset {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex E0 : Entr
     by_cases hvx : v = x
     · subst hvx; simp only [A2.setE, upd_same, Option.some.injEq] at h; subst h; rw [hmx]; simp
     · simp only [A2.setE, upd_ne _ _ hvx] at h; exact hi.noRegion v E' h
+  noDyn v E' h := by
+    by_cases hvx : v = x
+    · subst hvx; simp only [A2.setE, upd_same, Option.some.injEq] at h; subst h; rw [hmx]; simp
+    · simp only [A2.setE, upd_ne _ _ hvx] at h; exact hi.noDyn v E' h
   wf := hi.wf.reset hx hm0 ht0 hd0 hb0 (by rw [hmx]; rfl) hroots
   noSelf := noSelf_upd hi.noSelf (fun hm => by rw [hmx] at hm; cases hm) hS
   rootbLive p E' h hm := by
@@ -1887,7 +1899,7 @@ theorem NewSlot.edit {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi : MI
   obtain ⟨sl0, hsl0, hok0, hs0⟩ := hi.slot o Eo ho
   rw [hT] at hsl0; cases hsl0
   obtain ⟨_, hown0, _⟩ := hs0
-  obtain ⟨howning, hwf0, hlv0⟩ := hown0 hos
+  obtain ⟨howning, hwf0, hlv0⟩ := hown0 rfl
   have hwT : WFv Eo.ty T := hwf0 T rfl
   have hnint : Eo.ty ≠ .int := fun h => by rw [h] at howning; cases howning
   -- AGORA-1179: an armed owner's tree views none of itself (`MInv.selfOwn`)
@@ -1925,7 +1937,7 @@ theorem NewSlot.edit {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi : MI
   have hlive : (killE e false o Eo).live = true → Eo.live = true := fun h => by
     rw [killE_live] at h; simp only [Bool.and_eq_true] at h; exact h.1
   refine ⟨⟨true, some T'⟩, hT', by rw [killE_ty]; exact hok0,
-    ⟨by rw [killE_mode, hmo]; rfl, fun _ => ⟨by rw [killE_ty]; exact howning,
+    SlotOK0.slotOK ⟨by rw [killE_mode, hmo]; rfl, fun _ => ⟨by rw [killE_ty]; exact howning,
       fun U hU => by cases hU; rw [killE_ty]; exact hwT', fun hl' => ⟨T', rfl, ?_⟩⟩,
       fun h => by rw [killE_mode, hmo] at h; cases h⟩,
     killE_mode .., fun hl' _ r hr' => ?_, killE_ty .., fun hl' _ => ?_, fun hl' U hU => ?_,
@@ -2036,7 +2048,7 @@ theorem NewSlot.edit_ne {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi :
   obtain ⟨sl0, hsl0, hok0, hs0⟩ := hi.slot o Eo ho
   rw [hT] at hsl0; cases hsl0
   obtain ⟨_, hown0, _⟩ := hs0
-  obtain ⟨howning, hwf0, hlv0⟩ := hown0 hos
+  obtain ⟨howning, hwf0, hlv0⟩ := hown0 rfl
   have hwT : WFv Eo.ty T := hwf0 T rfl
   have hnint : Eo.ty ≠ .int := fun h => by rw [h] at howning; cases howning
   -- AGORA-1179: an armed owner's tree views none of itself (`MInv.selfOwn`)
@@ -2074,7 +2086,7 @@ theorem NewSlot.edit_ne {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi :
   have hlive : (killE e false o Eo).live = true → Eo.live = true := fun h => by
     rw [killE_live] at h; simp only [Bool.and_eq_true] at h; exact h.1
   refine ⟨⟨true, some T'⟩, hT', by rw [killE_ty]; exact hok0,
-    ⟨by rw [killE_mode, hmo]; rfl, fun _ => ⟨by rw [killE_ty]; exact howning,
+    SlotOK0.slotOK ⟨by rw [killE_mode, hmo]; rfl, fun _ => ⟨by rw [killE_ty]; exact howning,
       fun U hU => by cases hU; rw [killE_ty]; exact hwT', fun hl' => ⟨T', rfl, ?_⟩⟩,
       fun h => by rw [killE_mode, hmo] at h; cases h⟩,
     killE_mode .., fun hl' _ r hr' => ?_, killE_ty .., fun hl' _ => ?_, fun hl' U hU => ?_,

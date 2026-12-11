@@ -43,14 +43,16 @@ theorem SameSig.outHolds {f f' : Fn} (h : SameSig f f') : f.outHolds = f'.outHol
   by have := congrArg Fn.outHolds (show f.sig = f'.sig from h); exact this
 theorem SameSig.keeps {f f' : Fn} (h : SameSig f f') : f.keeps = f'.keeps :=
   by have := congrArg Fn.keeps (show f.sig = f'.sig from h); exact this
+theorem SameSig.resDyn {f f' : Fn} (h : SameSig f f') : f.resDyn = f'.resDyn :=
+  by have := congrArg Fn.resDyn (show f.sig = f'.sig from h); exact this
 
 /-- A function of `fn` that reads only its signature takes the same value
     at a function of the same signature. -/
 theorem SameSig.eq_with {f f' : Fn} (h : SameSig f f') : f' = { f with body := f'.body, nvars := f'.nvars } := by
   cases f; cases f'
   simp only [SameSig, Fn.sig, Fn.mk.injEq] at h
-  obtain ⟨h1, h2, h3, h4, h5, h6, -, -, h9⟩ := h
-  subst h1 h2 h3 h4 h5 h6 h9; rfl
+  obtain ⟨h1, h2, h3, h4, h5, h6, -, -, h9, h10⟩ := h
+  subst h1 h2 h3 h4 h5 h6 h9 h10; rfl
 
 theorem callRes_sig {Γ : Ctx} {f f' : Fn} {args : List Var} (h : SameSig f f') :
     callRes Γ f' args = callRes Γ f args := by

@@ -337,7 +337,7 @@ theorem ownBit_iff_mode {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : Ent
     (hx : Γ x = some E) : OwnBit m x ↔ E.mode.ownSlot = true := by
   obtain ⟨sl, hsl, -, hok, -⟩ := hi.slot x E hx
   obtain ⟨o, v⟩ := sl
-  have ho : o = E.mode.ownSlot := hok
+  have ho : o = E.mode.ownSlot := hok (hi.noDyn x E hx)
   constructor
   · rintro ⟨w, hw⟩
     rw [hsl] at hw

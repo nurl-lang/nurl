@@ -185,6 +185,7 @@ theorem inv_empty {s : Stmt} {nv : Nat} (hs : s.src = true) (hv : ∀ v ∈ s.va
   nvSt _ h := by cases h
   noInout _ _ _ h := by cases h
   noRegion _ _ h := by cases h
+  noDyn _ _ h := by cases h
   wf := ⟨fun _ _ h => (by cases h), fun _ _ h => (by cases h), fun _ _ h => (by cases h),
     fun _ _ h => (by cases h)⟩
   noSelf _ _ h := by cases h

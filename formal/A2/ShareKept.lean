@@ -249,7 +249,7 @@ theorem MInv.rootSK {m : Mem} {Γ : Ctx} (hi : MInv m Γ) :
   have hbor : ∀ v, m.st r = some ⟨false, some v⟩ →
       ValOK m Er.ty v Er.path Er.held ∧ ∀ dep ∈ Er.path ++ Er.held, RootSK m dep.root := by
     intro v hv
-    obtain ⟨sl, hsl, _, hso, _, hb⟩ := hi.slot r Er hr
+    obtain ⟨sl, hsl, _, hso, _, hb⟩ := hi.slotS r Er hr (hi.noDyn r Er hr)
     rw [hv] at hsl; cases hsl
     have hos : Er.mode.ownSlot = false := by simpa using hso.symm
     have hrb : Er.mode = .rootb := by
@@ -257,6 +257,7 @@ theorem MInv.rootSK {m : Mem} {Γ : Ctx} (hi : MInv m Γ) :
       | own => rw [hme] at hos; cases hos
       | inout b => exact absurd hme (hi.noInout _ Er b hr)
       | region => exact absurd hme (hi.noRegion _ Er hr)
+      | dyn => exact absurd hme (hi.noDyn _ Er hr)
       | rootb => rfl
       | bor => rw [hme] at hroot; cases hroot
     have hl := hi.rootbLive r Er hr hrb
@@ -314,7 +315,7 @@ theorem MInv.rootSK {m : Mem} {Γ : Ctx} (hi : MInv m Γ) :
 theorem MInv.borrow_sreached {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {v : Var} {E : Entry} {w : Val}
     (hv : Γ v = some E) (hl : E.live = true) (hsl : m.st v = some ⟨false, some w⟩) {k : Nat}
     (hs : ShareIn k w) : SReached m k := by
-  obtain ⟨sl, hsl', _, hso, _, hb⟩ := hi.slot v E hv
+  obtain ⟨sl, hsl', _, hso, _, hb⟩ := hi.slotS v E hv (hi.noDyn v E hv)
   rw [hsl] at hsl'; cases hsl'
   have hos : E.mode.ownSlot = false := by simpa using hso.symm
   obtain ⟨w', hw', hok⟩ := hb hos hl

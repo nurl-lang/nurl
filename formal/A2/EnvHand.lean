@@ -77,8 +77,8 @@ theorem MInv.addUnset {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x
       simp only [setE, upd_same, Option.some.injEq] at hw
       subst hw
       have hl' : ∀ {α : Prop}, E.live = true → α := fun h => by rw [hl] at h; cases h
-      refine ⟨⟨E.mode.ownSlot, none⟩, by simp, htok, rfl, fun hos => ⟨?_, fun T hT => (by cases hT),
-        fun h => hl' h⟩, fun _ h => hl' h⟩
+      refine ⟨⟨E.mode.ownSlot, none⟩, by simp, htok, SlotOK0.slotOK ⟨rfl, fun hos => ⟨?_, fun T hT => (by cases hT),
+        fun h => hl' h⟩, fun _ h => hl' h⟩⟩
       rcases hm with h | h
       · exact hown h
       · rw [h] at hos; cases hos
@@ -104,6 +104,13 @@ theorem MInv.addUnset {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x
       subst hw
       rcases hm with h | h <;> rw [h] <;> simp
     · simp only [setE, upd_ne _ _ hwx] at hw; exact hi.noRegion w Ew hw
+  · intro w Ew hw
+    by_cases hwx : w = x
+    · subst hwx
+      simp only [setE, upd_same, Option.some.injEq] at hw
+      subst hw
+      rcases hm with h | h <;> rw [h] <;> simp
+    · simp only [setE, upd_ne _ _ hwx] at hw; exact hi.noDyn w Ew hw
   · refine ⟨?live, ?dtorc, ?armc, ?viewc⟩
     case armc =>
       intro w Ew hw hd
@@ -2472,7 +2479,7 @@ theorem hand_found {P : Prog} {m : Mem} {Γ Γ1 : Ctx} {F : List Var} (hi : MInv
     · exact h
     · exact absurd h (hi.noInout c Ec _ hc)
   obtain ⟨o, fs, te, env, cs, hslot⟩ := pkg_slot hi hc hlc (by rw [htc]; rfl)
-  obtain ⟨sl, hsl, _, hso, _⟩ := hi.slot c Ec hc
+  obtain ⟨sl, hsl, _, hso, _⟩ := hi.slotS c Ec hc (hi.noDyn c Ec hc)
   rw [hslot] at hsl; cases hsl
   rw [hmo] at hso; simp only [Mode.ownSlot] at hso; subst hso
   obtain ⟨f, fn, hfs, hf, hps, hcs, hrt, hro, hl, hr, ho, hnt⟩ := pkg_code_recv hcd hslot hj hσ

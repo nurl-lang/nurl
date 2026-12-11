@@ -291,7 +291,7 @@ theorem MInv.wrapSelf {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {T : Val} {u : 
   have hst : ∀ v, v ≠ x → (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩).st v = m.st v := fun v hv => by simp [upd_ne _ _ hv]
   have hΓ'x : (A2.setE Γ x (E.selfAt x (Ty.kprod sw E.ty (.slice u)) bf)) x = some (E.selfAt x (Ty.kprod sw E.ty (.slice u)) bf) := by simp [A2.setE]
   have hΓ'v : ∀ v, v ≠ x → (A2.setE Γ x (E.selfAt x (Ty.kprod sw E.ty (.slice u)) bf)) v = Γ v := fun v hv => by simp [A2.setE, upd_ne _ _ hv]
-  obtain ⟨sl, hsl, hok, hso⟩ := hi.slot x E hx
+  obtain ⟨sl, hsl, hok, hso⟩ := hi.slotS x E hx (hi.noDyn x E hx)
   rw [hT] at hsl; cases hsl
   have hos : E.mode.ownSlot = true := by rw [hm]; rfl
   obtain ⟨hown, hwf, hvs⟩ := hso.2.1 hos
@@ -324,6 +324,7 @@ theorem MInv.wrapSelf {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {T : Val} {u : 
       nvSt := fun v hv => ?_
       noInout := fun v E' b hv => ?_
       noRegion := fun v E' hv => ?_
+      noDyn := fun v E' hv => ?_
       wf := hi.wf.selfAt hx hm hEt hdb
       noSelf := hi.noSelf.selfAt hx hEt
       rootbLive := fun p E' hp hmp => ?_
@@ -404,6 +405,9 @@ theorem MInv.wrapSelf {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {T : Val} {u : 
   · by_cases hvx : v = x
     · subst v; rw [hΓ'x] at hv; cases hv; simp [hm]
     · rw [hΓ'v v hvx] at hv; exact hi.noRegion v E' hv
+  · by_cases hvx : v = x
+    · subst v; rw [hΓ'x] at hv; cases hv; simp [hm]
+    · rw [hΓ'v v hvx] at hv; exact hi.noDyn v E' hv
   · by_cases hpx : p = x
     · subst p; rw [hΓ'x] at hp; cases hp; simp [hm] at hmp
     · rw [hΓ'v p hpx] at hp; exact hi.rootbLive p E' hp hmp
@@ -568,9 +572,9 @@ theorem MInv.keepStepSelf {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {
   obtain ⟨hzt, hzm, _, _, _, _, hzp, hzk⟩ := hzv
   have hyt : Ey.ty ≠ .int := fun h => by rw [h] at hyo; simp [Ty.owning] at hyo
   have hzy : z ≠ y := fun h => by rw [h, hy] at hz; cases hz; rw [hym] at hzm; cases hzm
-  obtain ⟨sly, hsly, _, hsoy⟩ := hi.slot y Ey hy
+  obtain ⟨sly, hsly, _, hsoy⟩ := hi.slotS y Ey hy (hi.noDyn y Ey hy)
   have hyown : sly.own = true := by rw [hsoy.1, hym]; rfl
-  obtain ⟨⟨zo, zval⟩, hslz, hzok, hsoz⟩ := hi.slot z Ez hz
+  obtain ⟨⟨zo, zval⟩, hslz, hzok, hsoz⟩ := hi.slotS z Ez hz (hi.noDyn z Ez hz)
   have hzos : Ez.mode.ownSlot = false := by rw [hzm]; rfl
   have hzown : zo = false := by have := hsoz.1; rw [hzos] at this; exact this
   subst hzown
@@ -756,14 +760,14 @@ theorem MInv.kpairSelf_eval {m : Mem} {Γ : Ctx} {F : List Var} {y z : Var} {Ey 
   rw [hy] at hy'; cases hy'
   obtain ⟨hzt, hzm, _, _, _, _, _⟩ := hzv
   have hzy : z ≠ y := fun h => by rw [h, hy] at hz; cases hz; rw [hym] at hzm; cases hzm
-  obtain ⟨⟨yo, yv⟩, hsly, _, hsoy⟩ := hi.slot y Ey hy
+  obtain ⟨⟨yo, yv⟩, hsly, _, hsoy⟩ := hi.slotS y Ey hy (hi.noDyn y Ey hy)
   have hyos : Ey.mode.ownSlot = true := by rw [hym]; rfl
   have hyo : yo = true := by have := hsoy.1; rw [hyos] at this; exact this
   subst hyo
   obtain ⟨_, _, hlv⟩ := hsoy.2.1 hyos
   obtain ⟨T, hTv, _⟩ := hlv hyl
   cases hTv
-  obtain ⟨⟨zo, zval⟩, hslz, _, hsoz⟩ := hi.slot z Ez hz
+  obtain ⟨⟨zo, zval⟩, hslz, _, hsoz⟩ := hi.slotS z Ez hz (hi.noDyn z Ez hz)
   have hzos : Ez.mode.ownSlot = false := by rw [hzm]; rfl
   have hzo : zo = false := by have := hsoz.1; rw [hzos] at this; exact this
   subst hzo

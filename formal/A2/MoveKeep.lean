@@ -762,6 +762,7 @@ theorem MInv.moveKeepWith {m m' : Mem} {Γ K : Ctx} {ys : List Var} {x : Var} {E
       nvSt := hk.nvSt
       noInout := fun v E b hv => ?_
       noRegion := fun v E hv => ?_
+      noDyn := fun v E hv => ?_
       wf := hwf
       noSelf := hns
       rootbLive := fun p E hp hm => ?_
@@ -807,6 +808,10 @@ theorem MInv.moveKeepWith {m m' : Mem} {Γ K : Ctx} {ys : List Var} {x : Var} {E
     · exact hk.noRegion _ _ hkx
     · exact hk.noRegion _ _ (hkw v hvy E0 h0)
     · exact hi.noRegion v E0 h0
+  · rcases keepCtx_getB hv with ⟨rfl, rfl⟩ | ⟨_, hvy, E0, h0, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩
+    · exact hk.noDyn _ _ hkx
+    · exact hk.noDyn _ _ (hkw v hvy E0 h0)
+    · exact hi.noDyn v E0 h0
   · rcases keepCtx_getB hp with ⟨rfl, rfl⟩ | ⟨_, hvy, E0, h0, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩
     · exact hk.rootbLive _ _ hkx hm
     · exact hk.rootbLive _ _ (hkw p hvy E0 h0) hm
@@ -1228,7 +1233,7 @@ theorem MInv.keepStepInj {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y : Var} {Ey 
   have hyx : y ≠ x := fun h => hxy (by rw [← h]; simp)
   have hmx : m.st x = none := by
     have := hi.dom x; rw [hx] at this; cases h : m.st x <;> simp_all
-  obtain ⟨sly, hsly, _, hsoy⟩ := hi.slot y Ey hy
+  obtain ⟨sly, hsly, _, hsoy⟩ := hi.slotS y Ey hy (hi.noDyn y Ey hy)
   have hyown : sly.own = true := by rw [hsoy.1, hym]; rfl
   -- the run: `y`'s tree taken, under the variant
   obtain ⟨T, hT, rfl, rfl, rfl⟩ : ∃ T, m.st y = some ⟨true, some T⟩ ∧
@@ -1319,9 +1324,9 @@ theorem MInv.keepStep {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {Ey E
   have hyx : y ≠ x := fun h => hxy (by rw [← h]; simp)
   have hmx : m.st x = none := by
     have := hi.dom x; rw [hx] at this; cases h : m.st x <;> simp_all
-  obtain ⟨sly, hsly, _, hsoy⟩ := hi.slot y Ey hy
+  obtain ⟨sly, hsly, _, hsoy⟩ := hi.slotS y Ey hy (hi.noDyn y Ey hy)
   have hyown : sly.own = true := by rw [hsoy.1, hym]; rfl
-  obtain ⟨slz, hslz, _, hsoz⟩ := hi.slot z Ez hz
+  obtain ⟨slz, hslz, _, hsoz⟩ := hi.slotS z Ez hz (hi.noDyn z Ez hz)
   cases sw <;> simp only [Rhs.kpair, cond_false, cond_true] at he
   · -- the owner first
     cases he with
@@ -1707,7 +1712,7 @@ theorem MInv.keepStepVar {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y : Var} {Ey 
   have hyx : y ≠ x := fun h => hxy (by rw [← h]; simp)
   have hmx : m.st x = none := by
     have := hi.dom x; rw [hx] at this; cases h : m.st x <;> simp_all
-  obtain ⟨sly, hsly, _, hsoy⟩ := hi.slot y Ey hy
+  obtain ⟨sly, hsly, _, hsoy⟩ := hi.slotS y Ey hy (hi.noDyn y Ey hy)
   have hyown : sly.own = true := by rw [hsoy.1, hym]; rfl
   cases he with
   | copy hb => rw [hsly] at hb; cases hb; simp at hyown

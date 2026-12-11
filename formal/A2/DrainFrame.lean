@@ -314,9 +314,9 @@ theorem Plain.sub {v w : Val} (h : Plain v) (hs : Sub w v) : Plain w :=
     there captures a name (`MInv.noPkg`). -/
 theorem MInv.plain {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : Entry} (hE : Γ x = some E)
     (hv : E.ty.holdsView = false) {T : Val} (hx : m.st x = some ⟨true, some T⟩) : Plain T := by
-  obtain ⟨sl, hsl, _, hok⟩ := hi.slot x E hE
+  obtain ⟨sl, hsl, _, _, hown, _⟩ := hi.slot x E hE
   rw [hx] at hsl; cases hsl
-  have hw : WFv E.ty T := (hok.2.1 hok.1.symm).2.1 _ rfl
+  have hw : WFv E.ty T := (hown rfl).2.1 _ rfl
   refine ⟨fun a ha => ?_, fun fs te ms env cs hs => hi.noPkg x E _ _ hE hx rfl (Ty.noFn_of_noView hv) fs te ms env cs hs⟩
   rcases ha with h | ⟨o, l, h⟩
   · exact hw.noHref h

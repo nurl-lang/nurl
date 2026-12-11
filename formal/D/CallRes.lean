@@ -32,7 +32,7 @@ theorem assign_var_flag {P : Prog} {m m1 : Mem} {x r : Var} {v : Val} {o fx : Bo
   | @assign _ Γ Γ1 F x' r' Ex E hEx _ hpair hrt =>
     cases hs
     -- `x`'s flag is its mode's
-    obtain ⟨sl, hsl, -, hok⟩ := hi.slot x Ex hEx
+    obtain ⟨sl, hsl, -, hok⟩ := hi.slotS x Ex hEx (hi.noDyn x Ex hEx)
     rw [hx] at hsl; cases hsl
     have hfx : fx = Ex.mode.ownSlot := hok.1
     -- the right-hand side's mode owns its slot exactly when `x`'s does
@@ -41,7 +41,7 @@ theorem assign_var_flag {P : Prog} {m m1 : Mem} {x r : Var} {v : Val} {o fx : Bo
     -- and `r`'s flag, which `EvalR` hands over, is the right-hand side's mode's
     have hro : ∀ Er, Γ r = some Er → (∃ sl, m.st r = some sl ∧ sl.own = Er.mode.ownSlot) := by
       intro Er hEr
-      obtain ⟨sl, h1, -, h2⟩ := hi.slot r Er hEr
+      obtain ⟨sl, h1, -, h2⟩ := hi.slotS r Er hEr (hi.noDyn r Er hEr)
       exact ⟨sl, h1, h2.1⟩
     have hflag : ∀ b, m.st r = some ⟨b, some v⟩ → o = b := by
       intro b hb
@@ -67,11 +67,11 @@ theorem assign_var_flag {P : Prog} {m m1 : Mem} {x r : Var} {v : Val} {o fx : Bo
     | copyUp hEr _ hm => exact hown _ hEr (by rw [hm])
   | @assignm _ Γ F x' y Ex Ey hEx _ hxm _ _ _ _ _ _ hy hys =>
     cases hs
-    obtain ⟨sl, hsl, -, hok⟩ := hi.slot x Ex hEx
+    obtain ⟨sl, hsl, -, hok⟩ := hi.slotS x Ex hEx (hi.noDyn x Ex hEx)
     rw [hx] at hsl; cases hsl
     obtain ⟨Ey', hy', _, hym, _⟩ := hys r (by simp)
     rw [hy] at hy'; cases hy'
-    obtain ⟨sly, hsly, -, hoky⟩ := hi.slot r Ey hy
+    obtain ⟨sly, hsly, -, hoky⟩ := hi.slotS r Ey hy (hi.noDyn r Ey hy)
     have h1 : fx = true := by have := hok.1; rw [hxm] at this; exact this
     have h2 : sly.own = true := by rw [hoky.1, hym]; rfl
     cases hev with

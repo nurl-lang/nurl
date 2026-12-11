@@ -253,12 +253,12 @@ theorem newThread_inv {P : Prog} {fn : Fn} (hok : FnOK P fn)
       · have hvl : v < vs.length := by rw [hlen]; exact (List.getElem?_eq_some_iff.mp hp).1
         obtain ⟨w, hw⟩ : ∃ w, vs[v]? = some w := ⟨_, List.getElem?_eq_getElem hvl⟩
         obtain ⟨htok, hsink, -⟩ := hps _ (List.mem_of_getElem? hp)
-        refine ⟨⟨true, some w⟩, spawnSt_of hlen hw, htok, rfl,
+        refine ⟨⟨true, some w⟩, spawnSt_of hlen hw, htok, fun _ => rfl,
           fun _ => ⟨hsink rfl, fun T hT => ?_, fun _ => ⟨w, rfl, ViewsOK.none ht w []⟩⟩,
           fun h => (by cases h)⟩
         cases hT; exact hwf v w _ hw hp
-      · refine ⟨⟨false, none⟩, spawnSt_res fn vs, hrok, (by rw [hmode]; rfl),
-          fun h => (by rw [hmode] at h; cases h), fun _ h => (by cases h)⟩
+      · refine ⟨⟨false, none⟩, spawnSt_res fn vs, hrok, fun _ => (by rw [hmode]; rfl),
+          fun h => (by cases h), fun _ h => (by cases h)⟩
     heap := {
       nodup := fun x t h => hnd t (hmem h rfl)
       disj := fun x y t u hne h1 h2 => hdisj x y t u hne (spawnSt_val h1 rfl).1 (spawnSt_val h2 rfl).1
@@ -278,6 +278,10 @@ theorem newThread_inv {P : Prog} {fn : Fn} (hok : FnOK P fn)
       rcases sigCtx_spawn hpar hv with ⟨t, _, _, rfl⟩ | ⟨_, rfl⟩
       · exact fun h => (by cases h)
       · exact resMode_region fn
+    noDyn := fun v E hv => by
+      rcases sigCtx_spawn hpar hv with ⟨t, _, _, rfl⟩ | ⟨_, rfl⟩
+      · exact fun h => (by cases h)
+      · exact resMode_dyn fn
     wf := sigCtx_wf fn hnv
     noSelf := (sigCtx_noSelfDep fn hnv).noSelf_of_noRootb hrb
     rootbLive := fun p E hp hm => absurd hm (hrb p E hp)

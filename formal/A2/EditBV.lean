@@ -650,7 +650,7 @@ theorem NewSlot.editV {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
   obtain ⟨sl0, hsl0, hok0, hs0⟩ := hi.slot o Eo ho
   rw [hT] at hsl0; cases hsl0
   obtain ⟨_, hown0, _⟩ := hs0
-  obtain ⟨howning, hwf0, hlv0⟩ := hown0 hos
+  obtain ⟨howning, hwf0, hlv0⟩ := hown0 rfl
   have hwT : WFv Eo.ty T := hwf0 T rfl
   have hnint : Eo.ty ≠ .int := fun h => by rw [h] at howning; cases howning
   have hvd : Eo.vdeps = Eo.held := by simp [Entry.vdeps, hos]
@@ -693,7 +693,7 @@ theorem NewSlot.editV {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
   have hm' : ((killE .drop true o Eo).hold D).mode = .own := by rw [Entry.hold_mode, killE_mode, hmo]
   have ht' : ((killE .drop true o Eo).hold D).ty = Eo.ty := by rw [Entry.hold_ty, killE_ty]
   refine ⟨⟨true, some T'⟩, hT', by rw [ht']; exact hok0,
-    ⟨by rw [hm']; rfl, fun _ => ⟨by rw [ht']; exact howning, fun U hU => ?_, fun hl' => ⟨T', rfl, ?_⟩⟩,
+    SlotOK0.slotOK ⟨by rw [hm']; rfl, fun _ => ⟨by rw [ht']; exact howning, fun U hU => ?_, fun hl' => ⟨T', rfl, ?_⟩⟩,
       fun h => by rw [hm'] at h; cases h⟩,
     by rw [Entry.hold_mode, killE_mode], fun hl' _ r hr' => ?_, ht', fun hl' _ => ?_, fun hl' U hU => ?_,
     fun U hU => ?_, fun h => absurd (h.symm.trans hdb') (by decide), fun h => ?_,
@@ -911,17 +911,17 @@ theorem MInv.holdOn {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {rs : List Var} {D : L
   dom v := by rw [holdOn_isSome]; exact hi.dom v
   slot v E' h := by
     obtain ⟨E, hE, rfl⟩ := holdOn_get h
-    obtain ⟨sl, hsl, hok, hs⟩ := hi.slot v E hE
     by_cases hvr : v ∈ rs
     · rw [ite_eq_left hvr]
+      obtain ⟨sl, hsl, hok, hs⟩ := hi.slotS v E hE (hi.noDyn v E hE)
       obtain ⟨hos, _⟩ := hrs v hvr E hE
       obtain ⟨h1, h2, _⟩ := hs
       obtain ⟨how, hwf, hlv⟩ := h2 hos
-      refine ⟨sl, hsl, hok, h1, fun _ => ⟨how, hwf, fun hl => ?_⟩,
-        fun h => by rw [Entry.hold_mode, hos] at h; cases h⟩
+      refine ⟨sl, hsl, hok, SlotOK0.slotOK ⟨h1, fun _ => ⟨how, hwf, fun hl => ?_⟩,
+        fun h => by rw [Entry.hold_mode, hos] at h; cases h⟩⟩
       obtain ⟨T, hT, hv⟩ := hlv hl
       exact ⟨T, hT, hv.mono (List.subset_append_left _ _)⟩
-    · rw [ite_eq_right hvr]; exact ⟨sl, hsl, hok, hs⟩
+    · rw [ite_eq_right hvr]; exact hi.slot v E hE
   heap := hi.heap
   nvSt := hi.nvSt
   noInout v E' b h := by
@@ -930,6 +930,9 @@ theorem MInv.holdOn {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {rs : List Var} {D : L
   noRegion v E' h := by
     obtain ⟨E, hE, rfl⟩ := holdOn_get h
     split <;> exact hi.noRegion v E hE
+  noDyn v E' h := by
+    obtain ⟨E, hE, rfl⟩ := holdOn_get h
+    split <;> exact hi.noDyn v E hE
   wf := hi.wf.holdOn hroot
   noSelf := hi.noSelf.holdOn (fun v hv E hE hm => by
     have := (hrs v hv E hE).1; rw [hm] at this; cases this) hS

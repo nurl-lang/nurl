@@ -321,7 +321,7 @@ theorem MInv.selfOwn_kill {m : Mem} {Γ : Ctx} (hi : MInv m Γ) (e : Eff) (hv : 
 /-- An owned slot's binding is of a type that owns memory: no `int`. -/
 theorem MInv.own_ne_int {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {o : Var} {Eo : Entry} (ho : Γ o = some Eo)
     {T : Val} (hT : m.st o = some ⟨true, some T⟩) : Eo.ty ≠ .int := by
-  obtain ⟨sl0, hsl0, _, hs0⟩ := hi.slot o Eo ho
+  obtain ⟨sl0, hsl0, _, hs0⟩ := hi.slotS o Eo ho (hi.noDyn o Eo ho)
   rw [hT] at hsl0; cases hsl0
   obtain ⟨howning, _, _⟩ := hs0.2.1 hs0.1.symm
   exact fun h => by rw [h] at howning; cases howning
@@ -335,7 +335,7 @@ theorem MInv.selfOwn_killE {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {o : Var} {Eo :
   intro ho'
   refine hi.selfOwn o Eo T ho hT ?_
   rcases ho' with hl' | hdb
-  · obtain ⟨sl0, hsl0, _, hs0⟩ := hi.slot o Eo ho
+  · obtain ⟨sl0, hsl0, _, hs0⟩ := hi.slotS o Eo ho (hi.noDyn o Eo ho)
     rw [hT] at hsl0; cases hsl0
     have hos : Eo.mode.ownSlot = true := hs0.1.symm
     obtain ⟨howning, _, _⟩ := hs0.2.1 hos
@@ -417,11 +417,12 @@ theorem SlotOK.keepLive {m m' : Mem} {E : Entry} {sl : Slot} (h : SlotOK m E sl)
     refine ⟨h1, h2, fun hl => ?_⟩
     obtain ⟨T, hT, hv⟩ := h3 hl
     refine ⟨T, hT, hv.keep (hb := BlkLe.of_eq hb) fun dep hd => (hk hl dep ?_).1⟩
-    simp [Entry.vdeps, hos, hd]
-  · obtain ⟨v, hv, hok⟩ := hbor hos hl
+    simp [Entry.vdeps, hd]
+  · have hos' := SlotOK.ownSlot_false ho hos
+    obtain ⟨v, hv, hok⟩ := hbor hos hl
     refine ⟨v, hv, hok.keep (fun dep hd => hk hl dep ?_) (fun dep hd => hk hl dep ?_) hb⟩
-    · simp [Entry.vdeps, hos, hd]
-    · simp [Entry.vdeps, hos, hd]
+    · simp [Entry.vdeps, hos', hd]
+    · simp [Entry.vdeps, hos', hd]
 
 theorem SlotOK.keep {m m' : Mem} {E : Entry} {sl : Slot} (h : SlotOK m E sl)
     (hk : ∀ dep ∈ E.vdeps, VKeep m m' dep ∧ HKeep m m' dep) (hb : m'.blk = m.blk := by rfl) :
@@ -479,7 +480,7 @@ theorem NewSlot.noSelf {m' : Mem} {Γ0 : Ctx} {x : Var} {Ex Ex' : Entry} (h : Ne
 /-- An integer holds no closure, so captures nothing by name. -/
 theorem names_nil_of_int {m : Mem} {E : Entry} {sl : Slot} {T : Val} (h : SlotOK m E sl)
     (hint : E.ty = .int) (hl : E.live = true) (hT : sl.val = some T) : T.names = [] := by
-  cases ho : E.mode.ownSlot
+  cases ho : sl.own
   · obtain ⟨v, hv, hok⟩ := h.2.2 ho hl
     rw [hint] at hok; obtain ⟨n, rfl⟩ := valOK_int.mp hok
     rw [hT] at hv; cases hv; rfl
@@ -1129,6 +1130,14 @@ theorem MInv.change {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
       rw [hm]; exact hi.noRegion v Ex hx
     · obtain ⟨E, hE, rfl⟩ := getE v E' hv' hvx
       rw [killE_mode]; exact hi.noRegion v E hE
+  · intro v E' hv'
+    by_cases hvx : v = x
+    · subst hvx
+      have := getX E' hv'; subst this
+      obtain ⟨_, _, _, _, hm, _⟩ := hox
+      rw [hm]; exact hi.noDyn v Ex hx
+    · obtain ⟨E, hE, rfl⟩ := getE v E' hv' hvx
+      rw [killE_mode]; exact hi.noDyn v E hE
   · refine ⟨?live, ?dtorc, ?armc, ?viewc⟩
     case armc =>
       intro v E' hv' hd
@@ -1498,6 +1507,14 @@ theorem MInv.change_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
       rw [hm]; exact hi.noRegion v Ex hx
     · obtain ⟨E, hE, rfl⟩ := getE v E' hv' hvx
       rw [killE_mode]; exact hi.noRegion v E hE
+  · intro v E' hv'
+    by_cases hvx : v = x
+    · subst hvx
+      have := getX E' hv'; subst this
+      obtain ⟨_, _, _, _, hm, _⟩ := hox
+      rw [hm]; exact hi.noDyn v Ex hx
+    · obtain ⟨E, hE, rfl⟩ := getE v E' hv' hvx
+      rw [killE_mode]; exact hi.noDyn v E hE
   · refine ⟨?live, ?dtorc, ?armc, ?viewc⟩
     case armc =>
       intro v E' hv' hd
@@ -1838,7 +1855,7 @@ theorem MInv.pkgFree_setFresh {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {o
         simp only [Mem.set_st, upd_same, Option.some.injEq, Slot.mk.injEq] at hT
         obtain ⟨ho, rfl⟩ := hT
         have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
-        obtain ⟨w, hw, hok⟩ := hi.bor_val hy (hl.live_of_bor hm) hos
+        obtain ⟨w, hw, hok⟩ := hi.bor_val hy (hl.live_of_bor hm) hos (by rcases hm with h | h <;> rw [h] <;> decide)
         rw [hs] at hw; cases hw
         obtain ⟨dep, t', H', d', es', hlan, _⟩ := hok.bare_href c hb
         have hh : (∃ r T, m.st r = some ⟨true, some T⟩ ∧ c ∈ T.ids) ∨ PayAddr m c := by
@@ -1868,7 +1885,7 @@ theorem MInv.pkgFree_add {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : En
     exact hself i hn
   rw [setE, upd_ne _ _ hyx] at hy
   simp only [Mem.set_st, upd_ne _ _ hyx] at hs
-  obtain ⟨sl, hsl, _, hso, hown, hbor⟩ := hi.slot y Ey hy
+  obtain ⟨sl, hsl, _, hso, hown, hbor⟩ := hi.slotS y Ey hy (hi.noDyn y Ey hy)
   rw [hs] at hsl; cases hsl
   -- the value names something only if it holds memory
   have hint : Ey.ty ≠ .int ∨ Ey.mode = .rootb := by
@@ -1879,6 +1896,7 @@ theorem MInv.pkgFree_add {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E : En
         cases hos : Ey.mode.ownSlot
         · have hm : Ey.mode = .bor ∨ Ey.mode = .rootb := by
             have := hi.noRegion y Ey hy
+            have := hi.noDyn y Ey hy
             cases hme : Ey.mode <;> simp_all [Mode.ownSlot]
           obtain ⟨w, hw, hok⟩ := hbor hos (hl.live_of_bor hm)
           cases hw
@@ -1964,7 +1982,7 @@ theorem PkgKeep.of_edit {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
           · exact Or.inr (Or.inr (Or.inl ⟨hm, hc, c, r, _, t1, d1, es1, hb, hT, hs0, o', l, hvw i o' l hvn⟩))
           · exfalso
             have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
-            obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos
+            obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos (by rcases hm with h | h <;> rw [h] <;> decide)
             rw [hs] at hw; cases hw
             obtain ⟨dep, t', H', d', es', hlan, _⟩ := hok.bare_href c hb
             refine hhome c ?_ hfc
@@ -1973,7 +1991,7 @@ theorem PkgKeep.of_edit {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
             · exact Or.inr (hp.payAddr hi.heap c (by simp [Val.ids]))
           · exfalso
             have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
-            obtain ⟨sl, hsl, _, hso, _⟩ := hi.slot y Ey hEy
+            obtain ⟨sl, hsl, _, hso, _⟩ := hi.slotS y Ey hEy (hi.noDyn y Ey hEy)
             rw [hs] at hsl; cases hsl
             have ho : o = false := by have := hso; simp only at this; rw [this, hos]
             subst ho
@@ -1983,7 +2001,7 @@ theorem PkgKeep.of_edit {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
               have hnt : (Ey.ty != .int || Ey.mode == .rootb) = true := by
                 by_cases hty : Ey.ty = .int
                 · exfalso
-                  obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos
+                  obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos (by rcases hm with h | h <;> rw [h] <;> decide)
                   rw [hs] at hw; cases hw
                   rw [hty] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
                 · simp [hty]
@@ -1992,7 +2010,7 @@ theorem PkgKeep.of_edit {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
             exact hl.killed hhit hos
           · exfalso
             have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
-            obtain ⟨sl, hsl, _, hso, _⟩ := hi.slot y Ey hEy
+            obtain ⟨sl, hsl, _, hso, _⟩ := hi.slotS y Ey hEy (hi.noDyn y Ey hEy)
             rw [hs] at hsl; cases hsl
             have ho : o = false := by have := hso; simp only at this; rw [this, hos]
             subst ho
@@ -2002,7 +2020,7 @@ theorem PkgKeep.of_edit {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
               have hnt : (Ey.ty != .int || Ey.mode == .rootb) = true := by
                 by_cases hty : Ey.ty = .int
                 · exfalso
-                  obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos
+                  obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos (by rcases hm with h | h <;> rw [h] <;> decide)
                   rw [hs] at hw; cases hw
                   rw [hty] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
                 · simp [hty]
@@ -2065,7 +2083,7 @@ theorem PkgKeep.of_edit_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
           · exact Or.inr (Or.inr (Or.inl ⟨hm, hc, c, r, _, t1, d1, es1, hb, hT, hs0, o', l, hvw i o' l hvn⟩))
           · exfalso
             have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
-            obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos
+            obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos (by rcases hm with h | h <;> rw [h] <;> decide)
             rw [hs] at hw; cases hw
             obtain ⟨dep, t', H', d', es', hlan, _⟩ := hok.bare_href c hb
             refine hhome c ?_ hfc
@@ -2074,7 +2092,7 @@ theorem PkgKeep.of_edit_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
             · exact Or.inr (hp.payAddr hi.heap c (by simp [Val.ids]))
           · exfalso
             have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
-            obtain ⟨sl, hsl, _, hso, _⟩ := hi.slot y Ey hEy
+            obtain ⟨sl, hsl, _, hso, _⟩ := hi.slotS y Ey hEy (hi.noDyn y Ey hEy)
             rw [hs] at hsl; cases hsl
             have ho : o = false := by have := hso; simp only at this; rw [this, hos]
             subst ho
@@ -2084,7 +2102,7 @@ theorem PkgKeep.of_edit_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
               have hnt : (Ey.ty != .int || Ey.mode == .rootb) = true := by
                 clear hxa; by_cases hty : Ey.ty = .int
                 · exfalso
-                  obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos
+                  obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos (by rcases hm with h | h <;> rw [h] <;> decide)
                   rw [hs] at hw; cases hw
                   rw [hty] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
                 · simp [hty]
@@ -2093,7 +2111,7 @@ theorem PkgKeep.of_edit_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
             exact hl.killed hhit hos
           · exfalso
             have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
-            obtain ⟨sl, hsl, _, hso, _⟩ := hi.slot y Ey hEy
+            obtain ⟨sl, hsl, _, hso, _⟩ := hi.slotS y Ey hEy (hi.noDyn y Ey hEy)
             rw [hs] at hsl; cases hsl
             have ho : o = false := by have := hso; simp only at this; rw [this, hos]
             subst ho
@@ -2103,7 +2121,7 @@ theorem PkgKeep.of_edit_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
               have hnt : (Ey.ty != .int || Ey.mode == .rootb) = true := by
                 clear hxa; by_cases hty : Ey.ty = .int
                 · exfalso
-                  obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos
+                  obtain ⟨w, hw, hok⟩ := hi.bor_val hEy (hla.live_of_bor hm) hos (by rcases hm with h | h <;> rw [h] <;> decide)
                   rw [hs] at hw; cases hw
                   rw [hty] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; cases hb
                 · simp [hty]
@@ -2191,7 +2209,7 @@ theorem MInv.pkgFree_addNone {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E 
   simp only [Mem.set_st, upd_ne _ _ hyx] at hs
   replace hn := PkgNames.of_fewer hsub hn
   refine PkgFreeId.of_fewer hsub (hi.pkgFree y Ey o' vy hy hl hs i ?_)
-  obtain ⟨sl, hsl, _, hso, hown, hbor⟩ := hi.slot y Ey hy
+  obtain ⟨sl, hsl, _, hso, hown, hbor⟩ := hi.slotS y Ey hy (hi.noDyn y Ey hy)
   rw [hs] at hsl; cases hsl
   have hint : Ey.ty ≠ .int ∨ Ey.mode = .rootb := by
     by_cases ht : Ey.ty = .int
@@ -2201,6 +2219,7 @@ theorem MInv.pkgFree_addNone {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {E 
         cases hos : Ey.mode.ownSlot
         · have hm : Ey.mode = .bor ∨ Ey.mode = .rootb := by
             have := hi.noRegion y Ey hy
+            have := hi.noDyn y Ey hy
             cases hme : Ey.mode <;> simp_all [Mode.ownSlot]
           obtain ⟨w, hw, hok⟩ := hbor hos (hl.live_of_bor hm)
           cases hw

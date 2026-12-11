@@ -70,12 +70,16 @@ theorem MInv.reView {m : Mem} {Γ0 : Ctx} {sv b : Var} {u : Ty} {G0 : Entry} (hi
   nvSt := hi.nvSt
   selfOwn v E T hv hT ho := by
     rcases setE_get hv with ⟨rfl, rfl⟩ | ⟨_, hv0⟩
-    · rw [hsv] at hT; cases hT; cases hsl.1
+    · rw [hsv] at hT; cases hT; cases hsl.1 (by simp [ghostE])
     · exact hi.selfOwn v E T hv0 hT ho
   noInout v E b' hv := by
     rcases setE_get hv with ⟨rfl, rfl⟩ | ⟨_, hv0⟩
     · simp [ghostE]
     · exact hi.noInout v E b' hv0
+  noDyn v E hv := by
+    rcases setE_get hv with ⟨rfl, rfl⟩ | ⟨_, hv0⟩
+    · simp [ghostE]
+    · exact hi.noDyn v E hv0
   noRegion v E hv := by
     rcases setE_get hv with ⟨rfl, rfl⟩ | ⟨_, hv0⟩
     · simp [ghostE]
@@ -445,7 +449,7 @@ theorem viewAt_sink (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem
   rcases hl with ⟨n0, hn, hla⟩ | ⟨hks, _, _⟩
   · refine Or.inl ⟨n0, ?_, hla⟩
     obtain ⟨Ea, hEa, _, hok, _⟩ := h.arg k (lt_of_get hk)
-    obtain ⟨sl, hsl, _, hso, _⟩ := hi.slot _ Ea hEa
+    obtain ⟨sl, hsl, _, hso, _⟩ := hi.slotS _ Ea hEa (hi.noDyn _ Ea hEa)
     rw [get_of hk] at hok
     have hown : sl.own = true := by rw [hso, hok.2.1]; rfl
     have hst := h.st_sink hb hk
@@ -462,8 +466,10 @@ theorem slotOK_sink (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem
     {u : Ty} {sl : Slot} (hsl : SlotOK m (ghostE u (args.getD k 0)) sl) :
     SlotOK (callMem m m1 fn x) (ghostE u (m.nv + k)) sl := by
   obtain ⟨ho, _, hbr⟩ := hsl
-  refine ⟨ho, fun h => by simp [ghostE, Mode.ownSlot] at h, fun _ hl => ?_⟩
-  obtain ⟨v, hv, hok⟩ := hbr (by simp [ghostE, Mode.ownSlot]) hl
+  -- (a ghost is a borrow, never `.dyn`: its slot does not own)
+  have hso : sl.own = false := by simpa [ghostE, Mode.ownSlot] using ho (by simp [ghostE])
+  refine ⟨fun _ => (by simpa [ghostE, Mode.ownSlot] using hso), fun h => (by rw [hso] at h; cases h), fun _ hl => ?_⟩
+  obtain ⟨v, hv, hok⟩ := hbr hso hl
   refine ⟨v, hv, ?_⟩
   simp only [ghostE] at hok ⊢
   cases hok with
