@@ -19,7 +19,8 @@
   another call, now records both calls. `r` stays owned when neither call
   can lend, so a closure may store into one of its fields. When either call
   can lend, `r` answers per call, including when the assignment is inside a
-  branch (test `compiler/tests/closure_field_store_after_owned_reassign.nu`).
+  branch (tests `compiler/tests/closure_field_store_after_owned_reassign.nu`
+  and `compiler/tests/wrap_of_a_binding_given_a_later_call_in_one_arm_answers_per_call.nu`).
 - **The core summary's `retdyn` is the answer callers read** (AGORA-1197).
   `nurlc --emit-core` marked a function `retdyn` only from its own
   marker. A function that answers per call only through a call it hands
