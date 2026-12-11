@@ -17,16 +17,27 @@
 // the body as DATA, END_STREAM where the body's framing ends, and a reset
 // for a body cut short. Upstreams stay HTTP/1.1 with their keep-alive
 // pools, as nginx proxies HTTP/2 clients.
+//
+// An extended CONNECT (RFC 8441 over HTTP/2, RFC 9220 over HTTP/3:
+// `:method CONNECT` with `:protocol`, a WebSocket on the stream) becomes
+// the HTTP/1.1 upgrade it stands for: `GET` of its `:path`, with
+// `Connection: upgrade` and `Upgrade: <protocol>` — and, for a WebSocket,
+// a Sec-WebSocket-Key of its own, which the stream's client never sends.
+// The upstream's `101` goes back as a `200`, and the stream's DATA is the
+// tunnel from then on (proxy.nu __px_switch).
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/net.nu`
+$ `stdlib/std/random.nu`
+$ `stdlib/std/encode.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/ext/http2_frame.nu`
 $ `stdlib/ext/http2_conn.nu`
 $ `stdlib/ext/http2_mux.nu`
+$ `head.nu`
 
 // Does `rb` start with the HTTP/2 client preface's first line, `PRI *
 // HTTP/2.0` CRLF CRLF? (What an HTTP/1.1 head reader reads of it, the
@@ -40,36 +51,71 @@ $ `stdlib/ext/http2_mux.nu`
 
 @ __h2_is String s s lit → b { ^ != 0 ( nurl_str_eq ( string_data s ) lit ) }
 
+// A fresh Sec-WebSocket-Key: 16 random bytes, base64 (RFC 6455 §4.1).
+@ __h2_ws_key → String {
+    : ( Vec u ) nonce ( vec_with_cap [u] 16 )
+    : i r0 ( rand_u64 )
+    : i r1 ( rand_u64 )
+    : ~ i k 0
+    ~ < k 16 {
+        : i r ? < k 8 r0 r1
+        ( vec_push [u] nonce # u & 255 >> r * % k 8 8 )
+        = k + k 1
+    }
+    ^ ( b64_encode_vec nonce )
+}
+
 // The request's fields as an HTTP/1.1 head in `rb`. Bit 1: a HEAD
 // request; bit 2: its body (no content-length) is framed as chunks for
-// the handlers. -1: no method, or no path where one belongs (the stream
-// is reset: the stdlib already refused every other malformed field).
+// the handlers; bit 4: an extended CONNECT, written as the upgrade it
+// asks for. -1: no method, or no path where one belongs (the stream is
+// reset: the stdlib already refused every other malformed field).
 @ h2_head ( Vec Header ) req b has_body ( Vec u ) rb → i {
     : i n ( vec_len [Header] req )
     : ~ i im -1
     : ~ i ip -1
     : ~ i ia -1
+    : ~ i ipr -1
     : ~ b clen F
+    : ~ b wskey F
+    : ~ b wsver F
     : ~ i k 0
     ~ < k n {
         : Header h ( vec_at [Header] req k )
-        ? ( __h2_is . h name `:method` ) { = im k } {}
-        ? ( __h2_is . h name `:path` ) { = ip k } {}
-        ? ( __h2_is . h name `:authority` ) { = ia k } {}
-        ? ( __h2_is . h name `content-length` ) { = clen T } {}
+        // (by the first byte: one comparison or none for most fields)
+        : i c0 ? > ( string_len . h name ) 0 ( string_get . h name 0 ) 0
+        ? == c0 58 {
+            ? ( __h2_is . h name `:method` ) { = im k } {}
+            ? ( __h2_is . h name `:path` ) { = ip k } {}
+            ? ( __h2_is . h name `:authority` ) { = ia k } {}
+            ? ( __h2_is . h name `:protocol` ) { = ipr k } {}
+        } {}
+        ? == c0 99 { ? ( __h2_is . h name `content-length` ) { = clen T } {} } {}
+        ? == c0 115 {
+            ? ( __h2_is . h name `sec-websocket-key` ) { = wskey T } {}
+            ? ( __h2_is . h name `sec-websocket-version` ) { = wsver T } {}
+        } {}
         = k + k 1
     }
     ? < im 0 { ^ -1 } {}
     : String m . ( vec_at [Header] req im ) value
     : b connect ( __h2_is m `CONNECT` )
     ? & < ip 0 ! connect { ^ -1 } {}
-    ( bytes_extend_slice rb ( string_bytes m ) )
-    ( vec_push [u] rb 32 )
+    // the stdlib lets :protocol through only on a CONNECT with a :path
+    : b ext & connect >= ipr 0
+    ? ext {
+        ? < ip 0 { ^ -1 } {}
+        ( bytes_extend_str rb `GET ` )
+        ( bytes_extend_slice rb ( string_bytes . ( vec_at [Header] req ip ) value ) )
+    } {
+        ( bytes_extend_slice rb ( string_bytes m ) )
+        ( vec_push [u] rb 32 )
+    }
     // CONNECT names its target by its authority alone (§8.5)
-    ? connect {
-        ? < ia 0 { ^ -1 } {}
-        ( bytes_extend_slice rb ( string_bytes . ( vec_at [Header] req ia ) value ) )
-    } { ( bytes_extend_slice rb ( string_bytes . ( vec_at [Header] req ip ) value ) ) }
+    ? ext {} { ? connect {
+            ? < ia 0 { ^ -1 } {}
+            ( bytes_extend_slice rb ( string_bytes . ( vec_at [Header] req ia ) value ) )
+        } { ( bytes_extend_slice rb ( string_bytes . ( vec_at [Header] req ip ) value ) ) } }
     ( bytes_extend_str rb ` HTTP/1.1\r\n` )
     ? >= ia 0 {
         ( bytes_extend_str rb `Host: ` )
@@ -112,6 +158,23 @@ $ `stdlib/ext/http2_mux.nu`
         } {}
         = k + k 1
     }
+    ? ext {
+        : String pr . ( vec_at [Header] req ipr ) value
+        ( bytes_extend_str rb `Connection: upgrade\r\nUpgrade: ` )
+        ( bytes_extend_slice rb ( string_bytes pr ) )
+        ( bytes_extend_str rb `\r\n` )
+        ? ( hd_ci_eq ( string_bytes pr ) 0 ( string_len pr ) `websocket` ) {
+            ? ! wskey {
+                ( bytes_extend_str rb `Sec-WebSocket-Key: ` )
+                ( bytes_extend_slice rb ( string_bytes ( __h2_ws_key ) ) )
+                ( bytes_extend_str rb `\r\n` )
+            } {}
+            ? ! wsver { ( bytes_extend_str rb `Sec-WebSocket-Version: 13\r\n` ) } {}
+        } {}
+        // the stream's DATA is the tunnel's, not a body
+        ( bytes_extend_str rb `\r\n` )
+        ^ 4
+    } {}
     : b chunk & has_body ! clen
     ? chunk { ( bytes_extend_str rb `Transfer-Encoding: chunked\r\n` ) } {}
     ( bytes_extend_str rb `\r\n` )

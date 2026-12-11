@@ -96,6 +96,7 @@ $ `stdlib/std/atomic.nu`
     b h2rq_chunked  // the request body reaches the handlers chunked (no length)
     b h2rq_done  // …and its last chunk was handed out
     ( Vec u ) altsvc  // an Alt-Svc field line every answer carries (HTTP/3 offered), or empty
+    ( Vec u ) logdate  // the access log's `[dd/Mon/yyyy:hh:mm:ss +0000]` for date_sec
 }
 
 @ cx_ub_cap → i { ^ 65536 }
@@ -118,7 +119,7 @@ $ `stdlib/std/atomic.nu`
         c ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [u] ) ( vec_new [u] ) ( vec_new [u] ) ip
         ( vec_with_cap [u] 32 ) ( vec_new [u] ) ( vec_new [ByteRange] ) 0 tls li 0 0
-        1 @ ?ServerStream { F } F 0 0 0 ( ck_new ) ( vec_new [i] ) ( vec_new [u] ) F F ( vec_new [u] )
+        1 @ ?ServerStream { F } F 0 0 0 ( ck_new ) ( vec_new [i] ) ( vec_new [u] ) F F ( vec_new [u] ) ( vec_new [u] )
     }
 }
 
@@ -148,7 +149,7 @@ $ `stdlib/std/atomic.nu`
         ( tcp_conn_none ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [u] ) ( vec_new [u] ) ( vec_new [u] ) ( vec_clone [u] ip )
         ( vec_with_cap [u] 32 ) ( vec_new [u] ) ( vec_new [ByteRange] ) 0 tls li 0 0
-        proto @ ?ServerStream { T st } head_req wait 0 0 ( ck_new ) ( vec_new [i] ) ( vec_new [u] ) body_chunked F ( vec_clone [u] altsvc )
+        proto @ ?ServerStream { T st } head_req wait 0 0 ( ck_new ) ( vec_new [i] ) ( vec_new [u] ) body_chunked F ( vec_clone [u] altsvc ) ( vec_new [u] )
     }
 }
 
@@ -347,11 +348,31 @@ $ `stdlib/std/atomic.nu`
 }
 
 // The Date value for this second.
+// The log's time for `sec` onto `o`: `[dd/Mon/yyyy:hh:mm:ss +0000]`.
+@ __sv_logdate ( Vec u ) o i sec → v {
+    : Time t ( time_from_unix sec )
+    ( vec_push [u] o 91 )
+    ( __sv_2 o . t day )
+    ( vec_push [u] o 47 )
+    ( bytes_extend_str o ( __sv_month . t month ) )
+    ( vec_push [u] o 47 )
+    ( bytes_push_int o . t year )
+    ( vec_push [u] o 58 )
+    ( __sv_2 o . t hour )
+    ( vec_push [u] o 58 )
+    ( __sv_2 o . t min )
+    ( vec_push [u] o 58 )
+    ( __sv_2 o . t sec )
+    ( bytes_extend_str o ` +0000]` )
+}
+
 @ cx_date inout Cx cx → v {
     : i now ( now_seconds )
     ? == now . cx date_sec { ^ v } {}
     = . cx date_sec now
     ( vec_clear [u] . cx date )
+    // (the log's, made when a line first asks: sv_log_begin)
+    ( vec_clear [u] . cx logdate )
     : String d ( time_format_http ( time_from_unix now ) )
     ( bytes_extend_slice . cx date ( string_bytes d ) )
 }
@@ -620,20 +641,14 @@ $ `stdlib/std/atomic.nu`
     : ( Vec u ) o . cx line
     ( vec_clear [u] o )
     ( bytes_extend_bytes o . cx ip )
-    ( bytes_extend_str o ` - - [` )
-    : Time t ( time_from_unix . cx date_sec )
-    ( __sv_2 o . t day )
-    ( vec_push [u] o 47 )
-    ( bytes_extend_str o ( __sv_month . t month ) )
-    ( vec_push [u] o 47 )
-    ( bytes_push_int o . t year )
-    ( vec_push [u] o 58 )
-    ( __sv_2 o . t hour )
-    ( vec_push [u] o 58 )
-    ( __sv_2 o . t min )
-    ( vec_push [u] o 58 )
-    ( __sv_2 o . t sec )
-    ( bytes_extend_str o ` +0000] "` )
+    ( bytes_extend_str o ` - - ` )
+    // (on a connection made once a second, as the Date value is: cx_date;
+    // a stream's context lives for one request, so it writes its own)
+    ? == . cx proto 1 {
+        ? == ( vec_len [u] . cx logdate ) 0 { ( __sv_logdate . cx logdate . cx date_sec ) } {}
+        ( bytes_extend_bytes o . cx logdate )
+    } { ( __sv_logdate o . cx date_sec ) }
+    ( bytes_extend_str o ` "` )
     ( bytes_extend_slice o ( slice_window [u] b . h m_off . h m_len ) )
     ( vec_push [u] o 32 )
     ( __sv_log_esc o b . h t_off . h t_len )

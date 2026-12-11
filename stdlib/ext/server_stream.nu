@@ -12,6 +12,9 @@
 //   ( sstream_take_request st )            → ( Vec Header )   the request's fields,
 //                                            pseudo-headers first (once)
 //   ( sstream_has_body st )                → b   a request body is to come (or came)
+//   ( sstream_is_tunnel st )               → b   an extended CONNECT (RFC 8441 / 9220): the
+//                                                stream's DATA is a tunnel's both ways once
+//                                                answered 2xx, and no body limit holds it
 //   ( sstream_read st buf max timeout_ms ) → i   >0 body bytes appended to `buf`,
 //                                            0 the body ended, -1 reset or gone, -2 timed out
 //   ( sstream_respond st headers end )     → b   the response head (`:status` first);
@@ -19,6 +22,11 @@
 //   ( sstream_write st bytes timeout_ms )  → b   body bytes, queued; waits while the
 //                                            stream's queue is full. F: reset, gone, timed out
 //   ( sstream_interim st headers )         → b   an informational head (1xx) first
+//   ( sstream_try_write st bytes )         → i   as many body bytes as the queue
+//                                            has room for now (0: none), -1 reset or gone
+//   ( sstream_waker st )                   → Waker   woken when body bytes come,
+//                                            room frees or the stream ends: a fiber
+//                                            that also waits on a socket waits on both
 //   ( sstream_end st )                     → b   the body is complete
 //   ( sstream_trailers st headers )        → b   trailers, then the end
 //   ( sstream_reset st code )              → v   reset, with the protocol's error code
@@ -148,6 +156,7 @@ $ `stdlib/ext/http.nu`
     i rx_total  // the loop's: request body bytes delivered so far
     ? Atomic doneq  // lowered by one when the stream is over (sstream_count_until_done)
     i end_pos  // the loop's: where its transport's output must reach for the answer to have left (-1: not yet known)
+    b tunnel  // an extended CONNECT (`:protocol`): its DATA is a tunnel's, not a body under the body limit
 }
 
 // As H2Mux: one stream's state, reached only under its mutex.
@@ -160,10 +169,22 @@ $ `stdlib/ext/http.nu`
 @ _ss_ptr ServerStream x → *SsImpl { ^ ( shared_ptr [SsImpl] . x ctl ) }
 
 @ _ss_new SsQueue q i sid sink ( Vec Header ) req b rx_end i cap sink String peer → ServerStream {
+    // (a connection lets `:protocol` through only when it offered extended
+    // CONNECT and the request is one: http2_conn.nu, http3_conn.nu)
+    // (pseudo-header fields come first: the look ends at the first other)
+    : ~ b tunnel F
+    : i nh ( vec_len [Header] req )
+    : ~ i k 0
+    ~ < k nh {
+        : String nm . ( vec_at [Header] req k ) name
+        ? | == ( string_len nm ) 0 != ( string_get nm 0 ) 58 { break } {}
+        ? & == ( string_len nm ) 9 != 0 ( nurl_str_eq ( string_data nm ) `:protocol` ) { = tunnel T break } {}
+        = k + k 1
+    }
     ^ @ ServerStream { ( shared_new [SsImpl] @ SsImpl {
             ( mutex_new ) ( waker_new ) q sid req ( vec_new [u] ) rx_end 0
             ( vec_new [Header] ) F ( vec_new [u] ) 0 F ( vec_new [Header] ) F
-            -1 0 F cap F F peer ( vec_new [Header] ) F F 0 @ ?Atomic { F } -1
+            -1 0 F cap F F peer ( vec_new [Header] ) F F 0 @ ?Atomic { F } -1 tunnel
         } ) }
 }
 
@@ -216,6 +237,8 @@ $ `stdlib/ext/http.nu`
 
 // Will a request body come? F once the peer ended its half with
 // nothing left to read (a GET's HEADERS carry END_STREAM).
+@ sstream_is_tunnel ServerStream st → b { ^ . ( _ss_ptr st ) tunnel }
+
 @ sstream_has_body ServerStream st → b {
     : *SsImpl k ( _ss_ptr st )
     ( mutex_lock . k m )
@@ -303,6 +326,26 @@ $ `stdlib/ext/http.nu`
     ( mutex_unlock . k m )
     ^ T
 }
+
+// sstream_write without the wait: the bytes the queue takes now.
+@ sstream_try_write ServerStream st ( Slice u ) bytes → i {
+    : *SsImpl k ( _ss_ptr st )
+    ( mutex_lock . k m )
+    ? | | ! . k head_set . k tx_end | != . k gone 0 >= . k reset_out 0 { ( mutex_unlock . k m ) ^ -1 } {}
+    : i room - . k cap - ( vec_len [u] . k tx ) . k tx_off
+    : i n ( slice_len [u] bytes )
+    : i take ? > n room room n
+    ? > take 0 {
+        ( bytes_extend_slice . k tx ( slice_window [u] bytes 0 take ) )
+        ( _ss_kick st k )
+    } {}
+    ( mutex_unlock . k m )
+    ^ ? < take 0 0 take
+}
+
+// The Waker this stream's handler waits on: the loop wakes it when body
+// bytes come, when the queue has room again and when the stream ends.
+@ sstream_waker ServerStream st → Waker { ^ ( Waker_share . ( _ss_ptr st ) w ) }
 
 @ sstream_end ServerStream st → b {
     : *SsImpl k ( _ss_ptr st )

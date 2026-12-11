@@ -5,6 +5,7 @@
 // HEADERS + DATA + FIN.
 //
 //   ( h3_conn_new qc body_max )                 → H3Conn    opens our control / QPACK streams, sends SETTINGS
+//   ( h3_conn_new_streams qc body_max hd q cap ext_connect ) → H3Conn   streaming mode; ext: RFC 9220 offered
 //                                                           (one more owner of `qc`)
 //   ( h3_conn_free h )                          → v         early release (optional: the last owner
 //                                                           of an H3Conn releases it)
@@ -114,6 +115,7 @@ $ `stdlib/ext/server_stream.nu`
     i goaway_id  // the id our GOAWAY named: request streams from there on are refused
     i header_ms  // streaming mode: a request head must be whole this long after its first byte (0: no bound)
     i drain_state  // a server's graceful stop: 0 not looked at · 1 GOAWAY owed or under way · 2 sent
+    b ext_connect  // our SETTINGS took extended CONNECT (RFC 9220): `:protocol` is a request's
 }
 
 // An H3Conn is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -129,7 +131,9 @@ $ `stdlib/ext/server_stream.nu`
 
 @ h3_default_max_field_section → i { ^ 65536 }
 
-@ h3_conn_new QuicConn qc i body_max → H3Conn {
+@ h3_conn_new QuicConn qc i body_max → H3Conn { ^ ( __h3_conn_new qc body_max F ) }
+
+@ __h3_conn_new QuicConn qc i body_max b ext_connect → H3Conn {
     : ( Shared H3ConnImpl ) h__box ( shared_zero [H3ConnImpl] )
     : *H3ConnImpl h ( shared_ptr [H3ConnImpl] h__box )
     = . h qc ( QuicConn_share qc )
@@ -142,6 +146,7 @@ $ `stdlib/ext/server_stream.nu`
     = . h body_max body_max
     = . h goaway_sent 0
     = . h failed 0
+    = . h ext_connect ext_connect
     = . h active ( vec_new [ServerStream] )
     = . h pend ( vec_new [i] )
     // our unidirectional streams: control (type 0x00 + SETTINGS), QPACK
@@ -152,7 +157,7 @@ $ `stdlib/ext/server_stream.nu`
     ? >= . h ctl_out 0 {
         : ( Vec u ) c ( vec_new [u] )
         ( quic_varint_push c ( h3_st_control ) )
-        ( h3_push_settings c ( h3_default_max_field_section ) )
+        ( h3_push_settings_ext c ( h3_default_max_field_section ) ext_connect )
         : i _n ( quic_conn_stream_send qc . h ctl_out c F )
     } {}
     ? >= . h enc_out 0 {
@@ -275,12 +280,18 @@ $ `stdlib/ext/server_stream.nu`
 @ __h3_eq s a s b → b { ^ != 0 ( nurl_str_eq a b ) }
 
 // 0 when the field section is a valid request; else H3_MESSAGE_ERROR.
-@ _h3_validate_request ( Vec Header ) hs → i {
+@ _h3_validate_request ( Vec Header ) hs → i { ^ ( _h3_validate_request_ext hs F ) }
+
+// …and `ext_connect` (our SETTINGS took extended CONNECT, RFC 9220 §3): a
+// CONNECT with `:protocol` carries :scheme, :path and :authority as any
+// request does (RFC 8441 §4).
+@ _h3_validate_request_ext ( Vec Header ) hs b ext_connect → i {
     : ~ i seen_method 0
     : ~ i seen_scheme 0
     : ~ i seen_path 0
     : ~ i seen_authority 0
     : ~ i seen_host 0
+    : ~ i seen_protocol 0
     : ~ i regular_seen 0
     : ~ b is_connect F
     : ~ b scheme_needs_authority F
@@ -314,8 +325,13 @@ $ `stdlib/ext/server_stream.nu`
                             ? != seen_authority 0 { ^ ( h3_err_message_error ) } {}
                             = seen_authority 1
                         } {
-                            // :status, :protocol (no extended CONNECT offered), anything else
-                            ^ ( h3_err_message_error )
+                            ? & ext_connect ( __h3_eq nm `:protocol` ) {
+                                ? != seen_protocol 0 { ^ ( h3_err_message_error ) } {}
+                                = seen_protocol 1
+                            } {
+                                // :status, :protocol where no extended CONNECT is offered, anything else
+                                ^ ( h3_err_message_error )
+                            }
                         }
                     }
                 }
@@ -329,9 +345,11 @@ $ `stdlib/ext/server_stream.nu`
         }
         = k + k 1
     }
-    ? is_connect {
+    ? & != seen_protocol 0 ! is_connect { ^ ( h3_err_message_error ) } {}
+    ? & is_connect == seen_protocol 0 {
         ? | | == seen_authority 0 != seen_scheme 0 != seen_path 0 { ^ ( h3_err_message_error ) } {}
     } {
+        ? & != seen_protocol 0 == seen_authority 0 { ^ ( h3_err_message_error ) } {}
         ? | | == seen_method 0 == seen_scheme 0 == seen_path 0 { ^ ( h3_err_message_error ) } {}
         // http / https targets need an authority: :authority or Host (§4.3.1)
         ? & & scheme_needs_authority == seen_authority 0 == seen_host 0 { ^ ( h3_err_message_error ) } {}
@@ -473,7 +491,7 @@ $ `stdlib/ext/server_stream.nu`
         ?? ( qpack_decode_section payload ) {
             T hs → {
                 ? == . s state 0 {
-                    : i bad ( _h3_validate_request hs )
+                    : i bad ( _h3_validate_request_ext hs . h ext_connect )
                     ? != bad 0 {
                         ( __h3_stream_error h s bad )
                         ^ F
@@ -751,7 +769,8 @@ $ `stdlib/ext/server_stream.nu`
             // its header now, its payload as it comes (above)
             ? < ( vec_len [u] . s buf ) hl { break } {}
             : i total + . s body_seen flen
-            ? & > . h body_max 0 > total . h body_max { ( __h3s_reject h s at ( h3_err_excessive_load ) ) ^ } {}
+            // (a tunnel's bytes are no body: flow control bounds them)
+            ? & & > . h body_max 0 > total . h body_max ! ( __h3s_tunnel h at ) { ( __h3s_reject h s at ( h3_err_excessive_load ) ) ^ } {}
             // more body than its content-length said: malformed (§4.1.2)
             ? & >= . s clen 0 > total . s clen { ( __h3s_reject h s at ( h3_err_message_error ) ) ^ } {}
             = . s body_seen total
@@ -782,7 +801,7 @@ $ `stdlib/ext/server_stream.nu`
             ?? ( qpack_decode_section payload ) {
                 T hs → {
                     ? == . s state 0 {
-                        : i bad ( _h3_validate_request hs )
+                        : i bad ( _h3_validate_request_ext hs . h ext_connect )
                         ? != bad 0 {
                             ( __h3_stream_error h s bad )
                             ^
@@ -835,6 +854,12 @@ $ `stdlib/ext/server_stream.nu`
 // A request the server will not take further (a limit, a malformed
 // body): the stream is reset both ways, and its handler, if it has one,
 // hears so (sstream_read fails) — the connection carries on.
+// Is the active stream at `at` (-1: none) an extended CONNECT's tunnel?
+@ __h3s_tunnel * H3ConnImpl h i at → b {
+    ? < at 0 { ^ F } {}
+    ^ ( sstream_is_tunnel ( vec_at [ServerStream] . h active at ) )
+}
+
 @ __h3s_reject * H3ConnImpl h * H3Stream s i at i code → v {
     ( __h3_stream_error h s code )
     ? >= at 0 {
@@ -1086,8 +1111,10 @@ $ `stdlib/ext/server_stream.nu`
 // h3_conn_new in streaming mode: the handler `hd` runs on a fiber of its
 // own per request; `q` is the list its streams post themselves on (the
 // listener's poke: quic_server_post).
-@ h3_conn_new_streams QuicConn qc i body_max sink SsHandler hd sink SsQueue q i cap → H3Conn {
-    : H3Conn hc ( h3_conn_new qc body_max )
+// `ext_connect`: our SETTINGS take extended CONNECT (RFC 9220), and such
+// a request reaches `hd` as a stream whose DATA is the tunnel.
+@ h3_conn_new_streams QuicConn qc i body_max sink SsHandler hd sink SsQueue q i cap b ext_connect → H3Conn {
+    : H3Conn hc ( __h3_conn_new qc body_max ext_connect )
     : *H3ConnImpl h ( __H3Conn_ptr hc )
     = . h smode 1
     = . h hd hd

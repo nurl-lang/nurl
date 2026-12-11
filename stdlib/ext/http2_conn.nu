@@ -271,6 +271,10 @@ $ `stdlib/core/mem.nu`
     // reader is slow holds at most one window of the peer's data; F (the
     // default): given back as it arrives (h2_conn_set_app_credit).
     b app_credit
+    // T: our SETTINGS said SETTINGS_ENABLE_CONNECT_PROTOCOL (RFC 8441), so a
+    // request may be an extended CONNECT (`:method CONNECT` with
+    // `:protocol`, a WebSocket over this stream): h2_conn_new_buffered_ext
+    b ext_connect
 }
 
 // Send what the connection still has queued — best effort, never waits:
@@ -333,6 +337,15 @@ $ `stdlib/core/mem.nu`
 // typically rides in the same TCP segment as the preface. `body_max` caps
 // each request body (the HttpServer's HttpLimits value).
 @ h2_conn_new_buffered TcpConn tcp sink ( Vec u ) carry i body_max → !H2Connection H2ConnErr {
+    ^ ( h2_conn_new_buffered_ext tcp carry body_max F )
+}
+
+// h2_conn_new_buffered, and `ext_connect`: the server takes extended
+// CONNECT (RFC 8441) — it says so in its SETTINGS, and a request with
+// `:method CONNECT` and `:protocol` (`websocket`) then reaches it as one,
+// its `:scheme`, `:path` and `:authority` checked as for any request. Its
+// owner answers it with a 2xx and the stream's DATA is the tunnel.
+@ h2_conn_new_buffered_ext TcpConn tcp sink ( Vec u ) carry i body_max b ext_connect → !H2Connection H2ConnErr {
     : !v H2FrameErr pr ( h2_read_preface_buf tcp carry )
     ?? pr {
         T _ → {}
@@ -367,6 +380,10 @@ $ `stdlib/core/mem.nu`
         ( h2_settings_max_frame_size ) 16384 } )
     ( vec_push [H2Setting] initial_settings @ H2Setting {
         ( h2_settings_max_header_list_size ) ( _h2_max_header_block_bytes ) } )
+    ? ext_connect {
+        ( vec_push [H2Setting] initial_settings @ H2Setting {
+            ( h2_settings_enable_connect_protocol ) 1 } )
+    } {}
     : !v H2FrameErr sr ( h2_send_settings tcp initial_settings )
     ?? sr {
         T _ → {}
@@ -397,6 +414,7 @@ $ `stdlib/core/mem.nu`
         F F
         ( h2_frame_writer tcp 1048576 )
         F
+        ext_connect
     }
     ^ @ !H2Connection H2ConnErr { T c }
 }
@@ -782,7 +800,7 @@ $ `stdlib/core/mem.nu`
     ^ bad
 }
 
-@ __h2_validate_request_headers H2Stream s → H2ConnErr {
+@ __h2_validate_request_headers H2Stream s b ext_connect → H2ConnErr {
     : ( Vec Header ) hdrs . s decoded_headers
     : i nh ( vec_len [Header] hdrs )
     : *Header hp ( vec_data [Header] hdrs )
@@ -791,6 +809,8 @@ $ `stdlib/core/mem.nu`
     : ~ i n_scheme 0
     : ~ i n_path 0
     : ~ i n_authority 0
+    : ~ i n_protocol 0
+    : ~ b connect F
     : ~ b path_empty F
     : ~ b bad F
     : ~ i k 0
@@ -812,6 +832,7 @@ $ `stdlib/core/mem.nu`
             ? regular_seen { = bad T } {
                 ? != 0 ( __h2_eq_ci nm `:method` ) {
                     = n_method + n_method 1
+                    = connect != 0 ( nurl_str_eq vl `CONNECT` )
                 } {
                     ? != 0 ( __h2_eq_ci nm `:scheme` ) {
                         = n_scheme + n_scheme 1
@@ -823,9 +844,15 @@ $ `stdlib/core/mem.nu`
                             ? != 0 ( __h2_eq_ci nm `:authority` ) {
                                 = n_authority + n_authority 1
                             } {
-                                // Unknown pseudo OR a response-only pseudo
-                                // (e.g. :status) in a request block.
-                                = bad T
+                                // RFC 8441 §4: :protocol, only where our
+                                // SETTINGS said we take it
+                                ? & ext_connect != 0 ( __h2_eq_ci nm `:protocol` ) {
+                                    = n_protocol + n_protocol 1
+                                } {
+                                    // Unknown pseudo OR a response-only pseudo
+                                    // (e.g. :status) in a request block.
+                                    = bad T
+                                }
                             } } } }
             }
         } {}
@@ -846,6 +873,9 @@ $ `stdlib/core/mem.nu`
     ? | | == n_method 0 == n_scheme 0 == n_path 0
     { ^ # H2ConnErr H2ConnProtocol } {}
     ? path_empty { ^ # H2ConnErr H2ConnProtocol } {}
+    // an extended CONNECT carries :protocol (once), and :protocol only an
+    // extended CONNECT with an :authority (RFC 8441 §4)
+    ? | > n_protocol 1 & == n_protocol 1 | ! connect == n_authority 0 { ^ # H2ConnErr H2ConnProtocol } {}
     ^ # H2ConnErr H2ConnOther  // sentinel "no error"; callers check via the wrapper
 }
 
@@ -853,8 +883,8 @@ $ `stdlib/core/mem.nu`
 // H2ConnOther tag is reused as the "no validation error" sentinel
 // since H2ConnOther is only ever produced by this validator on the
 // happy path.
-@ __h2_check_request_headers H2Stream s → ?H2ConnErr {
-    : H2ConnErr e ( __h2_validate_request_headers s )
+@ __h2_check_request_headers H2Stream s b ext_connect → ?H2ConnErr {
+    : H2ConnErr e ( __h2_validate_request_headers s ext_connect )
     ?? e {
         H2ConnOther → { ^ @ ?H2ConnErr { F # H2ConnErr H2ConnOther } }
         _ → { ^ @ ?H2ConnErr { T e } }
@@ -1161,7 +1191,7 @@ $ `stdlib/core/mem.nu`
             // The slot as it now is: `s` was a copy of it, and writing the
             // connection may have changed what the table holds.
             : H2Stream cur ( __h2_get_stream . c streams idx )
-            : ?H2ConnErr vr ( __h2_check_request_headers cur )
+            : ?H2ConnErr vr ( __h2_check_request_headers cur . c ext_connect )
             ?? vr { T e → { ^ @ !H2Event H2ConnErr { F e } } F _ → {} }
             ? & . cur end_stream_received ( __h2_content_length_mismatch cur ) {
                 ^ @ !H2Event H2ConnErr { F H2ConnProtocol }

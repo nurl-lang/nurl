@@ -58,9 +58,13 @@ $ `stdlib/ext/http2_conn.nu`
     i idle_ms  // a connection with no stream open closes after this
     i stream_buffer  // response bytes a stream queues before its writer waits
     i header_ms  // a header block (HEADERS and its CONTINUATIONs) must be whole within this (0: no bound)
+    // extended CONNECT offered (RFC 8441): a request `:method CONNECT`
+    // with `:protocol` (a WebSocket) reaches the handler, which opens the
+    // tunnel by answering 2xx — the stream's DATA is the tunnel's from then
+    b ext_connect
 }
 
-@ h2mux_opts_default → H2MuxOpts { ^ @ H2MuxOpts { 0 60000 65536 30000 } }
+@ h2mux_opts_default → H2MuxOpts { ^ @ H2MuxOpts { 0 60000 65536 30000 F } }
 
 // ── the connection's shared state ──────────────────────────────────
 
@@ -332,7 +336,7 @@ $ `stdlib/ext/http2_conn.nu`
 
 @ h2mux_serve TcpConn tcp sink ( Vec u ) carry H2MuxOpts o sink ( @ v ServerStream ) on_stream ( @ b ) draining → !v H2ConnErr {
     // (the connection keeps a share of the socket: the caller's stays its own)
-    ?? ( h2_conn_new_buffered ( TcpConn_share tcp ) carry ? > . o body_max 0 . o body_max ( h2_default_max_body_bytes ) ) {
+    ?? ( h2_conn_new_buffered_ext ( TcpConn_share tcp ) carry ? > . o body_max 0 . o body_max ( h2_default_max_body_bytes ) . o ext_connect ) {
         T c → { ^ ( h2mux_run ( h2mux_new on_stream ) c o draining ) }
         F e → { ^ @ !v H2ConnErr { F e } }
     }
@@ -438,7 +442,8 @@ $ `stdlib/ext/http2_conn.nu`
                         : *SsImpl k ( _ss_ptr ( vec_at [ServerStream] active at ) )
                         ( mutex_lock . k m )
                         = . k rx_total + . k rx_total ( vec_len [u] . ev data )
-                        ? & > . o body_max 0 > . k rx_total . o body_max {
+                        // (a tunnel's bytes are no body: flow control bounds them)
+                        ? & & > . o body_max 0 > . k rx_total . o body_max ! . k tunnel {
                             // a body over the limit: this stream is reset,
                             // the connection carries on
                             = . k ended T

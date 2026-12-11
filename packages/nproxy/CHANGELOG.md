@@ -5,6 +5,30 @@ All notable changes to `nproxy` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **WebSockets through the proxy** (AGORA-1229): an HTTP/1.1 upgrade
+  (`Connection: upgrade` with an `Upgrade` field) goes on to the
+  upstream, and its `101` joins the two connections into one tunnel
+  (stdlib/ext/tunnel.nu) until a side closes or nothing moves for
+  `[global] websocket_idle_timeout_ms` (default 3 600 000). Over HTTP/2
+  (RFC 8441) and HTTP/3 (RFC 9220) an extended CONNECT is offered: it
+  goes up as the HTTP/1.1 upgrade it stands for (with a
+  `Sec-WebSocket-Key` of nproxy's own), and the upstream's `101` is the
+  client's `200`, the stream's DATA the tunnel. A location's
+  `websocket = false` passes no upgrade (an extended CONNECT there gets
+  `501`); `Upgrade: h2c` is never passed on; a `101` nobody asked for is
+  a `502`. An open tunnel does not hold up a stop. The access log line
+  comes when the tunnel ends, with status `101` (`200` on a stream).
+
+### Performance
+
+- The access log's time field is made once a second on an HTTP/1.1
+  connection, as the `Date` value is, not for every request: 2 % to 6 %
+  fewer instructions per request (proxied, static file, fixed answer).
+
 ## [0.2.0] — 2026-12-11
 
 Requires NURL 0.101.0 (`stdlib/ext/toml_env.nu`, `stdlib/ext/server_stream.nu`, `stdlib/ext/http2_mux.nu`, `http3_server_new_streams`, `stdlib/ext/http_range.nu`, `std/waker.nu` and the runtime's wakeable I/O park).

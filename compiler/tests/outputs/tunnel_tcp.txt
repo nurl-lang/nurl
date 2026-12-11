@@ -1,0 +1,10 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+the bytes held for one side, then an echo, and 4 MB each way at once: ok
+the client's close ends the tunnel: ok
+bytes counted client to server: ok
+bytes counted server to client: ok
+an idle tunnel ends on its bound: ok
+tunnel_tcp: all checks passed

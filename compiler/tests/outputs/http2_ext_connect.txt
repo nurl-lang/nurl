@@ -1,0 +1,13 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+the server's SETTINGS offer extended CONNECT: ok
+the extended CONNECT is sent: ok
+200: the tunnel is open: ok
+the first bytes come back: ok
+and the next, the client's side ended: ok
+the server ends the tunnel after the client: ok
+a plain server does not offer it: ok
+and the client does not send one there: ok
+http2_ext_connect: all checks passed

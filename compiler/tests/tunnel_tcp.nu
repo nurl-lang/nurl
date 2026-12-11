@@ -1,0 +1,144 @@
+// tunnel_tcp: two connections joined into one byte tunnel (ext/tunnel.nu).
+//
+// A relay accepts a client and joins it to an echo server. What the
+// client sends comes back through both legs. A large write and a large
+// read run at once, so neither direction may wait on the other. Bytes the
+// relay already held for the echo side (as a proxy holds what came with
+// a head) go first. The client's close ends the tunnel as "a closed". A
+// tunnel nobody uses ends on its idle bound.
+
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/bytes.nu`
+$ `stdlib/std/net.nu`
+$ `stdlib/std/async.nu`
+$ `stdlib/std/channel.nu`
+$ `stdlib/std/thread.nu`
+$ `stdlib/std/time.nu`
+$ `stdlib/ext/tunnel.nu`
+
+: ~ i g_bad 0
+
+@ check b ok s what → v {
+    ( nurl_print what ) ( nurl_println ? ok `: ok` `: FAIL` )
+    ? ! ok { = g_bad + g_bad 1 } {}
+}
+
+// echo: every byte back, until the peer closes
+@ echo_server TcpListener l → v {
+    ~ T {
+        ?? ( tcp_accept_async l ) {
+            T c → {
+                ( spawn \ → v {
+                    : ( Vec u ) buf ( vec_new [u] )
+                    ~ T {
+                        ( vec_clear [u] buf )
+                        ?? ( tcp_read_into c buf 65536 ) {
+                            T n → { ?? ( tcp_write_all c buf ) { T _ → {} F _ → { break } } }
+                            F _ → { break }
+                        }
+                    }
+                    ( tcp_close_conn c )
+                } )
+            }
+            F _ → { break }
+        }
+    }
+}
+
+// the relay: one client joined to the echo server, its stats sent on `out`
+@ relay TcpListener l i echo_port i idle ( Vec u ) pre ( Channel i ) out → v {
+    ?? ( tcp_accept_async l ) {
+        T c → {
+            ?? ( tcp_connect `127.0.0.1` echo_port ) {
+                T up → {
+                    : TunnelStats st ( tunnel_tcp c up idle pre ( vec_new [u] ) )
+                    ( tcp_close_conn up )
+                    ( tcp_close_conn c )
+                    : b _s ( chan_send [i] out . st end )
+                    : b _t ( chan_send [i] out . st a_to_b )
+                    : b _u ( chan_send [i] out . st b_to_a )
+                }
+                F _ → { : b _s ( chan_send [i] out -1 ) }
+            }
+        }
+        F _ → { : b _s ( chan_send [i] out -1 ) }
+    }
+}
+
+@ read_exact TcpConn c i n → ( Vec u ) {
+    : ( Vec u ) got ( vec_new [u] )
+    : ( Vec u ) buf ( vec_new [u] )
+    ~ < ( vec_len [u] got ) n {
+        ( vec_clear [u] buf )
+        ?? ( tcp_read_into c buf 65536 ) { T _ → { ( bytes_extend_bytes got buf ) } F _ → { break } }
+    }
+    ^ got
+}
+
+// the client: the held bytes, an echo, then 4 MB each way at once (a
+// writer thread; this one reads). 0 when all came back as sent.
+@ client → i {
+    : TcpConn c ?? ( tcp_connect `127.0.0.1` 18962 ) { T x → x F _ → { ^ 100 } }
+    : ~ i bad 0
+    ?? ( tcp_write_all c ( bytes_from_str `hello` ) ) { T _ → {} F _ → { = bad + bad 1 } }
+    : ( Vec u ) g ( read_exact c 9 )
+    ? ! ( bytes_eq g ( bytes_from_str `pre:hello` ) ) { = bad + bad 1 } {}
+    : i big 4194304
+    : ( Vec u ) data ( vec_new [u] )
+    : ~ i k 0
+    ~ < k big { ( vec_push [u] data # u % * k 7 251 ) = k + k 1 }
+    // one fiber writes and reads without waiting on either: the echo's
+    // bytes come back while ours still go out
+    : ( Vec u ) back ( vec_new [u] )
+    : ~ i off 0
+    ~ | < off big < ( vec_len [u] back ) big {
+        : ~ b moved F
+        ? < off big {
+            ?? ( tcp_try_write_wire c data off ) { T w → { ? > w 0 { = off + off w = moved T } {} } F _ → { break } }
+        } {}
+        ?? ( tcp_try_read_into c back 65536 ) { T n → { ? > n 0 { = moved T } {} } F _ → { break } }
+        ? ! moved { : i _w ( tcp_wait_io c T < off big 1000 ) } {}
+    }
+    ? ! ( bytes_eq back data ) { = bad + bad 2 } {}
+    ( tcp_close_conn c )
+    ^ bad
+}
+
+@ main → i {
+    ( runtime_init 2 )
+    : TcpListener el ?? ( tcp_listen `127.0.0.1` 18961 ) { T x → x F _ → { ( nurl_println `listen failed` ) ^ 1 } }
+    : TcpListener rl ?? ( tcp_listen `127.0.0.1` 18962 ) { T x → x F _ → { ( nurl_println `listen failed` ) ^ 1 } }
+    ( spawn \ → v { ( echo_server el ) } )
+    : ( Channel i ) stats ( chan_new [i] )
+    : ( Channel i ) s2 ( Channel_share [i] stats )
+    // bytes the relay holds for the echo side before the client sends any
+    ( spawn \ → v { ( relay rl 18961 5000 ( bytes_from_str `pre:` ) s2 ) } )
+    : ( Channel i ) res ( chan_new [i] )
+    : ( Channel i ) r2 ( Channel_share [i] res )
+    : Thread t ?? ( thread_spawn \ → v { : b _s ( chan_send [i] r2 ( client ) ) } ) { T x → x F _ → { ( nurl_println `thread_spawn failed` ) ^ 1 } }
+    : i cr ?? ( chan_recv [i] res ) { T x → x F → -1 }
+    ( thread_join t )
+    ( check == cr 0 `the bytes held for one side, then an echo, and 4 MB each way at once` )
+    : i end ?? ( chan_recv [i] stats ) { T x → x F → -1 }
+    : i ab ?? ( chan_recv [i] stats ) { T x → x F → -1 }
+    : i ba ?? ( chan_recv [i] stats ) { T x → x F → -1 }
+    ( check == end ( tunnel_end_a_closed ) `the client's close ends the tunnel` )
+    ( check == ab + 5 4194304 `bytes counted client to server` )
+    ( check == ba + 9 4194304 `bytes counted server to client` )
+    // a tunnel nobody uses ends on its idle bound
+    : TcpListener rl2 ?? ( tcp_listen `127.0.0.1` 18963 ) { T x → x F _ → { ( nurl_println `listen failed` ) ^ 1 } }
+    : ( Channel i ) s3 ( Channel_share [i] stats )
+    ( spawn \ → v { ( relay rl2 18961 300 ( vec_new [u] ) s3 ) } )
+    : i t0 ( monotonic_ms )
+    : TcpConn idle ?? ( tcp_connect `127.0.0.1` 18963 ) { T x → x F _ → { ( nurl_println `connect failed` ) ^ 1 } }
+    : i iend ?? ( chan_recv [i] stats ) { T x → x F → -1 }
+    : i _a ?? ( chan_recv [i] stats ) { T x → x F → -1 }
+    : i _b ?? ( chan_recv [i] stats ) { T x → x F → -1 }
+    : i took - ( monotonic_ms ) t0
+    ( check & == iend ( tunnel_end_idle ) & >= took 250 < took 3000 `an idle tunnel ends on its bound` )
+    ( tcp_close_conn idle )
+    ( tcp_close_listener el )
+    ( runtime_shutdown )
+    ? == g_bad 0 { ( nurl_println `tunnel_tcp: all checks passed` ) } { ( nurl_println `tunnel_tcp: FAILURES` ) }
+    ^ g_bad
+}

@@ -169,8 +169,9 @@ $ `stdlib/std/udp.nu`
         ^ ! ( __sv_skip_body cx rb h )
     } {}
     : Location loc ( vec_at [Location] . vs locs lk )
+    ? . hh upgrade { ? ( __sv_no_tunnel rt cx loc head_only started ) { ^ T } {} } {}
     ? == . loc action ( act_proxy ) {
-        : b close ( px_handle rt cx rb hh . loc upstream )
+        : b close ( px_handle rt cx rb hh . loc upstream . loc websocket )
         ( sv_log_end rt cx started )
         ^ close
     } {}
@@ -254,6 +255,16 @@ $ `stdlib/std/udp.nu`
     ( vec_reserve [u] . cx npath 256 )
 }
 
+// A stream's upgrade is an extended CONNECT (h2.nu: a stream's own
+// fields cannot say Connection or Upgrade). Where no tunnel can open it is
+// refused, `501`: any 2xx would tell the client one had. T: refused.
+@ __sv_no_tunnel Rt rt inout Cx cx Location loc b head_only i started → b {
+    ? | == . cx proto 1 & == . loc action ( act_proxy ) . loc websocket { ^ F } {}
+    : b _r ( sv_simple cx 501 `` `` T head_only )
+    ( sv_log_end rt cx started )
+    ^ T
+}
+
 // The requests of an HTTP/1.x connection. T: it opened with the HTTP/2
 // preface instead (prior knowledge, h2c), which `rb` now starts with.
 @ __sv_requests Rt rt inout Cx cx ( Vec u ) rb → b {
@@ -334,13 +345,14 @@ $ `stdlib/std/udp.nu`
 // of it already (the preface on), empty after an ALPN choice.
 @ sv_h2 ( Arc Rt ) a inout Cx cx sink ( Vec u ) carry → v {
     : Rt rt ( arc_get [Rt] a )
-    : H2MuxOpts o @ H2MuxOpts { . . rt cfg max_body . . rt cfg idle_ms 65536 . . rt cfg header_ms }
+    // (extended CONNECT: a WebSocket over a stream, h2.nu)
+    : H2MuxOpts o @ H2MuxOpts { . . rt cfg max_body . . rt cfg idle_ms 65536 . . rt cfg header_ms T }
     : ( Arc Rt ) a2 ( arc_clone [Rt] a )
     : ( Arc Rt ) a3 ( arc_clone [Rt] a )
     : ( Vec u ) ip ( vec_clone [u] . cx ip )
     : b tls . cx tls
     : i li . cx li
-    : H2Connection hc ?? ( h2_conn_new_buffered ( TcpConn_share . cx c ) carry ? > . o body_max 0 . o body_max ( h2_default_max_body_bytes ) ) {
+    : H2Connection hc ?? ( h2_conn_new_buffered_ext ( TcpConn_share . cx c ) carry ? > . o body_max 0 . o body_max ( h2_default_max_body_bytes ) . o ext_connect ) {
         T x → x
         F _ → { ^ v }
     }
@@ -389,6 +401,8 @@ $ `stdlib/std/udp.nu`
     : H3Server srv ( http3_server_new_streams sock creds ( tls_alpn_pack `h3` ) ( http3_default_tp ) hd ? > . . rt cfg max_body 0 . . rt cfg max_body 0 65536 )
     // a request's head has the time an HTTP/1.1 head has
     ( http3_server_set_header_ms srv . . rt cfg header_ms )
+    // a WebSocket over a stream (RFC 9220): h2.nu, proxy.nu __px_switch
+    ( http3_server_set_ext_connect srv T )
     ^ @ !H3Server String { T srv }
 }
 

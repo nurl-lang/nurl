@@ -21,4 +21,13 @@ te_gzip: PASS
 empty_path: PASS
 connect_with_path: PASS
 connect_without_authority: PASS
+protocol_not_offered: PASS
+ext_ok_websocket: PASS
+ext_plain_connect_still_ok: PASS
+ext_plain_get_still_ok: PASS
+ext_protocol_on_get: PASS
+ext_without_path: PASS
+ext_without_scheme: PASS
+ext_without_authority: PASS
+ext_duplicate_protocol: PASS
 http3_request_validate: all PASS

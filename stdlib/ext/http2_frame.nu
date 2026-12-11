@@ -76,6 +76,9 @@ $ `stdlib/core/slice.nu`
 
 @ h2_settings_max_header_list_size → i { ^ 6 }
 
+// RFC 8441 §3 — the server takes extended CONNECT (`:protocol`).
+@ h2_settings_enable_connect_protocol → i { ^ 8 }
+
 // RFC 9113 §7 — error code registry.
 @ h2_err_no_error → i { ^ 0 }
 
