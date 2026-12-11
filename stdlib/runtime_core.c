@@ -10656,6 +10656,13 @@ long long readlink(const char *p, char *buf, unsigned long long n) {
         if (!hd->print_len && wn >= 4 && w[0] == L'\\' && w[1] == L'?' &&
             w[2] == L'?' && w[3] == L'\\') {
             w += 4; wn -= 4;
+            /* `\??\UNC\server\share` is `\\server\share`: two characters
+             * on, the C of UNC becomes the second backslash (the buffer
+             * is this call's own). */
+            if (wn >= 4 && w[0] == L'U' && w[1] == L'N' && w[2] == L'C' && w[3] == L'\\') {
+                w += 2; wn -= 2;
+                ((WCHAR *)w)[0] = L'\\';
+            }
         }
         int mb = wn ? WideCharToMultiByte(CP_ACP, 0, w, wn, NULL, 0, NULL, NULL) : 0;
         if (wn && mb <= 0) { errno = EIO; goto done; }

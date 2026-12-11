@@ -1394,14 +1394,19 @@ unsafe @ __update_candidate Manifest m Dep d → !String i {
 @ __abs_join s base s relpath → String {
     // Absolute as the host spells it: `/x`, and on Windows `C:\x`, `C:/x`
     // and `\x` too (a link nurlpkg made itself reads back that way there).
-    ? ( path_is_absolute relpath ) { ^ ( string_from relpath ) } {}
+    // A POSIX name may hold `\` or begin `C:` and still be relative.
+    : b win ( __is_windows )
+    : i rlen ( nurl_str_len relpath )
+    ? > rlen 0 {
+        : b abs ? win ( path_is_absolute relpath ) == ( nurl_str_get relpath 0 ) 47
+        ? abs { ^ ( string_from relpath ) } {}
+    } {}
     : String out ( string_from base )
     : i blen ( string_len out )
     ? > blen 0 {
         : i last ( nurl_str_get ( string_data out ) - blen 1 )
-        ? & != last 47 != last 92 {
-            ( string_push_char out 47 )
-        } {}
+        : b sep_end | == last 47 & win == last 92
+        ? ! sep_end { ( string_push_char out 47 ) } {}
     } { ( string_push_char out 47 ) }
     ( string_push_str out relpath )
     ^ out
