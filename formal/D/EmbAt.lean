@@ -250,6 +250,8 @@ def Lend.ren (β : Var → Var) : Lend → Lend
   | .borrow y => .borrow (β y)
   | .at y i => .at (β y) (i.rename β)
   | .sat y i => .sat (β y) (i.rename β)
+  | .getl y => .getl (β y)
+  | .getr y => .getr (β y)
 
 theorem Lend.rhs_ren (β : Var → Var) (l : Lend) : (l.ren β).rhs = l.rhs.rename β := by
   cases l <;> rfl

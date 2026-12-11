@@ -130,11 +130,13 @@ open A2
 /-- What a lent binding reads (AGORA-1130): a view of `y`'s elements
     (`slice_from_vec`, `string_data`), a field of the struct `y` (`.fst`,
     `.snd`), `y` borrowed (a cursor, a borrowed argument), or an element of
-    the `Vec` or slice `y` (`vec_at`, `slice_at`). A2 evaluates each without
-    changing the store, to a value that owns nothing (`EvalR.view`, `.fst`,
-    `.snd`, `.borrowOwn`, `.borrowBor`, `.at`, `.sat`); an element out of
-    range panics (`.atOOB`, `.satOOB`), and no run through a panic ends
-    normally. -/
+    the `Vec` or slice `y` (`vec_at`, `slice_at`), or the payload of the enum
+    `y` a match lends (`.getl`, `.getr`, AGORA-1196). A2 evaluates each
+    without changing the store, to a value that owns nothing (`EvalR.view`,
+    `.fst`, `.snd`, `.borrowOwn`, `.borrowBor`, `.at`, `.sat`, `.getl`,
+    `.getr`); an element out of range, or an enum in the other variant,
+    panics (`.atOOB`, `.satOOB`, `.getlP`, `.getrP`), and no run through a
+    panic ends normally. -/
 inductive Lend where
   | view (y : Var)
   | fst (y : Var)
@@ -142,6 +144,8 @@ inductive Lend where
   | borrow (y : Var)
   | at (y : Var) (i : Expr)
   | sat (y : Var) (i : Expr)
+  | getl (y : Var)
+  | getr (y : Var)
 
 def Lend.rhs : Lend → Rhs
   | .view y => .view y
@@ -150,6 +154,8 @@ def Lend.rhs : Lend → Rhs
   | .borrow y => .borrow y
   | .at y i => .at y i
   | .sat y i => .sat y i
+  | .getl y => .getl y
+  | .getr y => .getr y
 
 /-- A body with branches, loops and calls, and a call in flight. -/
 inductive SK where
@@ -311,6 +317,8 @@ def SK.ofStmt (regs : Var → List Var) : Stmt → Option SK
   | .letv x (.borrow y) s => (SK.ofStmt regs s).map (.letLend x (.borrow y))
   | .letv x (.at y i) s => (SK.ofStmt regs s).map (.letLend x (.at y i))
   | .letv x (.sat y i) s => (SK.ofStmt regs s).map (.letLend x (.sat y i))
+  | .letv x (.getl y) s => (SK.ofStmt regs s).map (.letLend x (.getl y))
+  | .letv x (.getr y) s => (SK.ofStmt regs s).map (.letLend x (.getr y))
   | .letv x (.var y) s => (SK.ofStmt regs s).map (.letVar x y)
   | .ite c a b =>
     match SK.ofStmt regs a, SK.ofStmt regs b with

@@ -200,6 +200,8 @@ $ `tv_core.nu`
 : i TC_AT 22
 : i TC_SAT 23
 : i TC_INP 24
+: i TC_GETL 25
+: i TC_GETR 26
 
 // Node `n`'s constructor, as one of `TC_*`.
 @ __te_code TeTerm tm i n → i {
@@ -233,6 +235,9 @@ $ `tv_core.nu`
         ? & == c1 118 == c2 105 { = code TC_VIEW = w `.view` } {}
         ? & == c1 112 == c2 117 { = code TC_PUSH = w `.push` } {}
         ? & == c1 101 == c2 100 { = code TC_EDIT = w `.edit` } {}
+        ? & == c1 103 == c2 101 {
+            ? == ( slice_byte t + a 4 ) 108 { = code TC_GETL = w `.getl` } { = code TC_GETR = w `.getr` }
+        } {}
         ? & == c1 101 == c2 120 {
             ? == ( slice_byte t + a 3 ) 105 { = code TC_EXIT = w `.exit` } { = code TC_EXPR = w `.expr` }
         } {}
@@ -541,7 +546,7 @@ $ `tv_core.nu`
                 ? & >= f 0 & < f z == ( slice_byte t f ) 46 {
                     : ~ i g + f 1
                     ~ & < g z ! ( __te_punct ( slice_byte t g ) ) { = g + g 1 }
-                    : b ok ? == kind 3 | | | ( __te_at t f `.new ` ) ( __te_at t f `.expr ` ) ( __te_at t f `.var ` ) | | | ( __te_at t f `.view ` ) ( __te_at t f `.fst ` ) ( __te_at t f `.snd ` ) | | ( __te_at t f `.borrow ` ) ( __te_at t f `.at ` ) ( __te_at t f `.sat ` ) | ( __te_at t f `.expr ` ) ( __te_at t f `.var ` )
+                    : b ok ? == kind 3 | | | ( __te_at t f `.new ` ) ( __te_at t f `.expr ` ) ( __te_at t f `.var ` ) | | | ( __te_at t f `.view ` ) ( __te_at t f `.fst ` ) ( __te_at t f `.snd ` ) | | ( __te_at t f `.borrow ` ) ( __te_at t f `.at ` ) | | ( __te_at t f `.sat ` ) ( __te_at t f `.getl ` ) ( __te_at t f `.getr ` ) | ( __te_at t f `.expr ` ) ( __te_at t f `.var ` )
                     ? ! ok {
                         : String w ( string_from ? == kind 3 `SK.ofStmt does not read its body: a binding of ` `SK.ofStmt does not read its body: an assignment of ` )
                         ( string_push_str w ( string_data ( string_substr text f - g f ) ) )
@@ -690,10 +695,11 @@ $ `tv_core.nu`
         ? == rc TC_NEW { = kind SKN_LETNEW } {}
         ? == rc TC_EXPR { = kind SKN_LETEXPR } {}
         // (a lent binding, `SK.letLend`: a view, a field read, a borrow, an
-        // element (`.at`, `.sat`: out of range, a panic), is
+        // element (`.at`, `.sat`: out of range, a panic), a match arm's
+        // payload (`.getl`, `.getr`: the other variant, a panic), is
         // checked as an expression's binding is: the same ideal chunk,
         // `put x`, and a slot that owns nothing)
-        ? | | | | | == rc TC_VIEW == rc TC_FST == rc TC_SND == rc TC_BORROW == rc TC_AT == rc TC_SAT { = kind SKN_LETEXPR } {}
+        ? | | | | | | | == rc TC_VIEW == rc TC_FST == rc TC_SND == rc TC_BORROW == rc TC_AT == rc TC_SAT == rc TC_GETL == rc TC_GETR { = kind SKN_LETEXPR } {}
         ? == rc TC_VAR {
             = kind SKN_LETVAR
             = y ( __te_num tm ( __te_kid tm r 1 ) )

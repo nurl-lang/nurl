@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Drops.lean places a match arm that lends its enum's payload** (AGORA-1196): `tv_embed.nu` reads `.letv x (.getl y)` and `.letv x (.getr y)` as `D.Tie.SK.letLend`, as `D.Tie.SK.ofStmt` now does. A function that matches a result parameter embeds; it was refused with "SK.ofStmt does not read its body: a binding of .getl".
+
 ## [0.7.0] — 2026-12-11
 
 Requires NURL 0.101.0: a raw runtime text's binding is now released through `__nurl_rawstr_release` (AGORA-1206), which this version's translation validation reads.
