@@ -110,6 +110,10 @@ $ `stdlib/std/channel.nu`
     ( result `sent` sent total )
     ( result `echoed` got total )
     ( tcp_close_listener l )
+    // both fibers end before the runtime does: the echo on the end of
+    // stream the pump's close gives it (a fiber still parked at shutdown
+    // is never resumed, and what it holds is lost)
+    ( runtime_run )
     ( runtime_shutdown )
     ^ 0
 }

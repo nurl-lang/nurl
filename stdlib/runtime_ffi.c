@@ -9975,6 +9975,14 @@ void nurl__reactor_cleanup(void) {
     close(nurl__np.evfd);
     nurl__np.ep = nurl__np.evfd = -1;
 #endif
+    /* A fiber still parked here at shutdown leaves its entry behind: a
+     * timer-only one in the heap alone, a socket wait on its fd's chain —
+     * and, with a deadline, in the heap as well. So the heap is read
+     * first, while every entry is still there, and frees only the
+     * timer-only ones; the chains free the rest. (Read after the chains,
+     * a socket wait with a deadline was read after its free.) */
+    for (int i = 0; i < nurl__np.heap_len; i++)
+        if (nurl__np.heap[i]->fd < 0) free(nurl__np.heap[i]);
     for (int fd = 0; fd < nurl__np.byfd_cap; fd++) {
         NurlReactorWait *w = nurl__np.byfd[fd].chain;
         while (w) { NurlReactorWait *n = w->fd_next; free(w); w = n; }
@@ -9982,9 +9990,6 @@ void nurl__reactor_cleanup(void) {
     free(nurl__np.byfd);
     nurl__np.byfd = NULL;
     nurl__np.byfd_cap = 0;
-    /* Timer-only entries live in the heap and no chain. */
-    for (int i = 0; i < nurl__np.heap_len; i++)
-        if (nurl__np.heap[i]->fd < 0) free(nurl__np.heap[i]);
     free(nurl__np.heap);
     nurl__np.heap = NULL;
     nurl__np.heap_len = nurl__np.heap_cap = 0;
