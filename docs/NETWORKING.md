@@ -490,10 +490,16 @@ client. Performance is measured separately in
 [`bench/HTTP2_RESULTS.md`](https://github.com/nurl-lang/nurl/blob/bench-data/bench/HTTP2_RESULTS.md) (`bench/run_http2.sh`),
 next to the HTTP/1.1 report.
 
-Limits: the handler runs synchronously inside the connection's frame loop,
-one stream at a time — a slow handler delays the other streams on that
-connection (each connection is its own fiber, so other connections are
-unaffected). The incremental event API permits streaming application work.
+Limits: the HttpApp handler runs synchronously inside the connection's
+frame loop, one stream at a time — a slow handler delays the other streams
+on that connection (each connection is its own fiber, so other connections
+are unaffected). The incremental event API permits streaming application
+work. **`ext/http2_mux.nu`** is the other shape: `h2mux_serve` (or
+`h2mux_new` / `h2mux_run`) runs every stream on a fiber of its own, its
+handler reading the request body and writing the answer through a
+`ServerStream` (`ext/server_stream.nu`) as they go, under HTTP/2 flow
+control both ways, so one slow stream holds no other back. nproxy serves
+HTTP/2 that way.
 Server push is disabled; servers do not send the client-only
 `SETTINGS_ENABLE_PUSH` setting. The HttpApp WebSocket upgrade hooks remain
 HTTP/1.1-only. An idle HTTP/2
@@ -550,7 +556,16 @@ Limits, stated rather than hidden: no 0-RTT, no Retry / address-validation
 tokens, no `preferred_address`, no stateless-reset emission, no ECN
 marking, no path migration beyond following a validated peer address, no
 server push, no extended CONNECT; 1-RTT packets that arrive before the
-client's Finished are dropped (the peer's PTO resends them); the handler
-runs synchronously inside the connection's loop, as it does for HTTP/2.
+client's Finished are dropped (the peer's PTO resends them); the HttpApp
+handler runs synchronously inside the connection's loop, as it does for
+HTTP/2. `http3_server_new_streams` is the streaming mode: every request
+stream on a fiber of its own through the same `ServerStream` as
+`ext/http2_mux.nu`, bodies streamed both ways under QUIC flow control,
+GOAWAY on a drain, and a deadline for a request's head. That deadline is
+off by default: set a positive one with `http3_server_set_header_ms`
+before `http3_server_run`. Without it nothing bounds a head that never
+completes: QUIC's idle timeout closes only a connection that goes quiet,
+and a client that keeps sending other traffic keeps it open. One QUIC loop
+serves a listener.
 The QUIC transport (`quic_conn_new_server`, `quic_conn_recv` /
 `quic_conn_send`, streams) is sans-IO and reusable without HTTP/3.

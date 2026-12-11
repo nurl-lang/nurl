@@ -341,7 +341,9 @@ platform-specific shims.
   HttpApp listener, ALPN `h2` over TLS and prior knowledge on cleartext,
   h2spec-gated in CI), **HTTP/3 over a pure-NURL QUIC** (RFC 9000/9001/9002 +
   9114 + QPACK, served beside every HttpApp TLS listener with Alt-Svc,
-  h3spec-gated in CI), **WebSocket** (RFC 6455, **server
+  h3spec-gated in CI; since 0.101.0 also a streaming server mode with every
+  request stream on a fiber, as `ext/http2_mux.nu` does for HTTP/2), **byte
+  ranges** (RFC 9110 §14: `ext/http_range.nu`, `serve_static`), **WebSocket** (RFC 6455, **server
   and client**, with **permessage-deflate** compression — RFC 7692),
   reverse proxy with binary-safe streaming. Since 0.46.0 the serve path's
   scaling mode is **fiber-per-connection** (`http_app_async n`): TLS record
@@ -523,7 +525,10 @@ platform-specific shims.
   over HTTP/1.1, HTTP/2 and HTTP/3 — `gRPC`, a native client and server over
   that HTTP/2, and `oauth`, an OpenID Connect relying party and
   resource-server guard in pure NURL, and `nproxy`, a post-quantum web
-  server and reverse proxy with X25519MLKEM768 TLS 1.3 and no OpenSSL), PKI (`pki-server` — a private CA
+  server and reverse proxy with X25519MLKEM768 TLS 1.3 and no OpenSSL,
+  speaking HTTP/1.1, HTTP/2 and HTTP/3 with every stream on a fiber, byte
+  ranges, configuration from the environment, and booting as a unikernel
+  too), PKI (`pki-server` — a private CA
   with a classical *or* post-quantum signing key), database clients
   (`psql`, `redis`
   — pure NURL), a relational database (`nurldb` — SQL, MVCC, a write-ahead
