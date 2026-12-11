@@ -211,7 +211,24 @@ theorem callStmt_step {P : Prog} {m m' : Mem} {x : Var} {c k t : Stmt}
 
 /-- **A typed step of the caller inside a call keeps the cover on the call's
     inside**: the caller stays typed, and each caller slot stays covered by
-    `c` (`Step.cov` on the step of `c`, `callStmt_step`). -/
+    `c` (`Step.covA` on the step of `c`, `callStmt_step`). -/
+theorem step_covEA {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {any : Bool} {Γ : Ctx}
+    {F : List Var} {x : Var} {c k : Stmt} {Δ : Ctx} (ht : StmtT P ξ Γ F (.scope x (.seq c k)) Δ)
+    {m : Mem} (hcd : MemCodes P m) (hsc : (Stmt.scope x (.seq c k)).codesOK P)
+    (hi : A2.Inv m Γ F (.scope x (.seq c k))) (hz : HZ m Γ (.scope x (.seq c k)))
+    {m' : Mem} {t : Stmt} (hst : Step P m (.scope x (.seq c k)) (.ok m' t)) (hc : c.src = false)
+    {M : Mem} {y : Var} (hy : y ∉ c.nmx) (hlt : y < m.nv) (hco : CovA any M y m c) :
+    ∃ c', t = .scope x (.seq c' k) ∧
+      ∃ Γ', StmtT P ξ Γ' F t Δ ∧ A2.Inv m' Γ' F t ∧ MemCodes P m' ∧ t.codesOK P ∧ HZ m' Γ' t ∧
+        CovA any M y m' c' ∧ y ∉ c'.nmx ∧ y < m'.nv := by
+  obtain ⟨c', rfl, hstc⟩ := callStmt_step hst hc
+  have hta : TypedAt P m c := (TypedAt.scope ⟨_, Γ, F, Δ, ht, hi.toMInv⟩).seq
+  obtain ⟨hc', hy'⟩ := Step.covA hP hstc hcd hta hi.catchOK hy hlt hco
+  obtain ⟨Γ', ht', hi', _, hz', _⟩ := preservation_frz hP ht hcd hi hst hz
+  obtain ⟨hcd', hsc'⟩ := (codes_step hPc hst hcd hcd.blk.1 hsc).1 _ _ rfl
+  exact ⟨c', rfl, Γ', ht', hi', hcd', hsc', hz', hc', hy',
+    Nat.lt_of_lt_of_le hlt (preservation_nv hP ht hcd hi hst hz)⟩
+
 theorem step_covE {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {Γ : Ctx} {F : List Var}
     {x : Var} {c k : Stmt} {Δ : Ctx} (ht : StmtT P ξ Γ F (.scope x (.seq c k)) Δ) {m : Mem}
     (hcd : MemCodes P m) (hsc : (Stmt.scope x (.seq c k)).codesOK P)
@@ -220,14 +237,8 @@ theorem step_covE {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {Γ : Ctx} {F :
     {M : Mem} {y : Var} (hy : y ∉ c.nmx) (hlt : y < m.nv) (hco : Cov M y m c) :
     ∃ c', t = .scope x (.seq c' k) ∧
       ∃ Γ', StmtT P ξ Γ' F t Δ ∧ A2.Inv m' Γ' F t ∧ MemCodes P m' ∧ t.codesOK P ∧ HZ m' Γ' t ∧
-        Cov M y m' c' ∧ y ∉ c'.nmx ∧ y < m'.nv := by
-  obtain ⟨c', rfl, hstc⟩ := callStmt_step hst hc
-  have hta : TypedAt P m c := (TypedAt.scope ⟨_, Γ, F, Δ, ht, hi.toMInv⟩).seq
-  obtain ⟨hc', hy'⟩ := Step.cov hP hstc hcd hta hi.catchOK hy hlt hco
-  obtain ⟨Γ', ht', hi', _, hz', _⟩ := preservation_frz hP ht hcd hi hst hz
-  obtain ⟨hcd', hsc'⟩ := (codes_step hPc hst hcd hcd.blk.1 hsc).1 _ _ rfl
-  exact ⟨c', rfl, Γ', ht', hi', hcd', hsc', hz', hc', hy',
-    Nat.lt_of_lt_of_le hlt (preservation_nv hP ht hcd hi hst hz)⟩
+        Cov M y m' c' ∧ y ∉ c'.nmx ∧ y < m'.nv :=
+  step_covEA hP hPc ht hcd hsc hi hz hst hc hy hlt hco
 
 /-- A call's inside is a frame, not source code. -/
 theorem callIn_src (fn : Fn) (args : List Var) (base : Nat) (x : Var) :
@@ -236,16 +247,26 @@ theorem callIn_src (fn : Fn) (args : List Var) (base : Nat) (x : Var) :
 
 /-- **The cover at the call's start**: each caller slot older than the call
     but `x` is held by the call's inside only in its frozen node's record,
-    and covered by it (`cov_callIn`; the `inout` arguments own a value,
-    `letcall_inout_start`). -/
+    and covered by it (`covA_callIn`). -/
+theorem callStart_covA {P : Prog} {any : Bool} {m m1 : Mem} {x : Var} {f : Nat} {args : List Var}
+    {k : Stmt} {fn : Fn} (hP : ProgOK P) (htl : TypedAt P m (.letcall x f args k))
+    (hf : P[f]? = some fn) (hx : m.st x = none) (hb : BindParams m fn.params args m.nv 0 m1)
+    (hlt : ∀ a ∈ args, a < m.nv) {y : Var} (hyb : y < m.nv) (hyx : y ≠ x)
+    (hio : y ∈ inoutArgs fn.params args → any = true) :
+    CovA any (callStart m m1 fn x) y (callStart m m1 fn x) (callIn fn args m.nv x) ∧
+      y ∉ (callIn fn args m.nv x).nmx :=
+  ⟨covA_callIn (body_src hP hf) _ _ _
+    (fun hv => let ⟨T, hT⟩ := letcall_inout_start htl hf hx hb hlt y hv; ⟨T, hT, .inl (hio hv)⟩)
+    (Or.inl rfl),
+    fun h => (nmx_callIn h).elim (fun h => absurd hyb (Nat.not_lt.mpr h)) hyx⟩
+
 theorem callStart_cov {P : Prog} {m m1 : Mem} {x : Var} {f : Nat} {args : List Var}
     {k : Stmt} {fn : Fn} (hP : ProgOK P) (htl : TypedAt P m (.letcall x f args k))
     (hf : P[f]? = some fn) (hx : m.st x = none) (hb : BindParams m fn.params args m.nv 0 m1)
     (hlt : ∀ a ∈ args, a < m.nv) {y : Var} (hyb : y < m.nv) (hyx : y ≠ x) :
     Cov (callStart m m1 fn x) y (callStart m m1 fn x) (callIn fn args m.nv x) ∧
       y ∉ (callIn fn args m.nv x).nmx :=
-  ⟨cov_callIn (body_src hP hf) _ _ _ (letcall_inout_start htl hf hx hb hlt y) (Or.inl rfl),
-    fun h => (nmx_callIn h).elim (fun h => absurd hyb (Nat.not_lt.mpr h)) hyx⟩
+  callStart_covA hP htl hf hx hb hlt hyb hyx (fun _ => rfl)
 
 /-- The result binding owns nothing when the call's inside starts. -/
 theorem callStart_x_not_owns {m m1 : Mem} {fn : Fn} {x : Var} (hx : x < m.nv) :
@@ -255,31 +276,128 @@ theorem callStart_x_not_owns {m m1 : Mem} {fn : Fn} {x : Var} (hx : x < m.nv) :
   rintro ⟨w, hw⟩
   simp [callStart, Mem.set, upd_ne _ _ hxr] at hw
 
+/-- An unflagged owning slot kept by `KOA false` remains heapless. -/
+theorem heapless_of_koa {S : List Var} {M m' : Mem} {fr : D.Fr} {live : List Nat}
+    {ownMap : Nat → List Nat} (hr : FrameRel S M fr live ownMap) {y : Var} (hy : y ∈ S)
+    (hfy : fr.flg y = false) (hk : KOA false (M.st y) (m'.st y))
+    {v : Val} (hv : m'.st y = some ⟨true, some v⟩) : v.ids = [] := by
+  rcases hk with heq | ⟨T, _, hT, _, hne⟩
+  · rcases (ownIff_of (hr.ownIff y hy)).1 v (heq ▸ hv) with ⟨h0, _⟩ | ⟨_, _, _, ht, _⟩
+    · exact h0
+    · rw [hfy] at ht; cases ht
+  · rcases (ownIff_of (hr.ownIff y hy)).1 T hT with ⟨h0, _⟩ | ⟨_, _, _, ht, _⟩
+    · exact absurd h0 (by simpa using hne)
+    · rw [hfy] at ht; cases ht
+
 /-- **The caller's frame once the call's inside has closed**: if every
-    caller slot of `S` but `x` is kept (`KO`, which a cover of `skip` is)
-    from the call's start `M` to `m'`, the `sink` hand-overs and then, if `x`
-    comes to own a value, `new x` relate the frame to `m'`. -/
+    caller slot of `S` but `x` is kept (`KOA`), from the call's start `M` to
+    `m'`, and unflagged slots remain heapless, the `sink` hand-overs and then,
+    if `x` comes to own a value, `new x` relate the frame to `m'`. -/
 theorem frame_of_ko {m m1 m' : Mem} {x : Var} {args : List Var} {fn : Fn}
     (hx : m.st x = none) (hb : BindParams m fn.params args m.nv 0 m1)
     {S : List Var} (hargs : ∀ a ∈ args, a ∈ S) (hlt : ∀ y ∈ S, y < m.nv) (hxS : x ∈ S)
     {st : D.JState} {ownMap : Nat → List Nat} (hr : FrameRel S m st.fr st.live ownMap)
-    (hko : ∀ y ∈ S, y ≠ x → KO ((callStart m m1 fn x).st y) (m'.st y)) (hh : HeapOK m') :
+    (hflg : ∀ p ∈ fn.params.zip args, p.1.1 = .sink → st.fr.flg p.2 = true)
+    (hko : ∀ y ∈ S, y ≠ x → KOA true ((callStart m m1 fn x).st y) (m'.st y))
+    (hhl : ∀ y ∈ S, y ≠ x → st.fr.flg y = false → ∀ v, m'.st y = some ⟨true, some v⟩ → v.ids = [])
+    (hh : HeapOK m') :
     ∃ st1, runJOps (sinkOps fn.params args) st = some st1 ∧
       ∃ st2, (st2 = st1 ∨ D.stepJC st1 (.new x) = some st2) ∧
         st2.lentB = st.lentB ∧ st2.jr = st.jr ∧
         ∃ ownMap', FrameRel S m' st2.fr st2.live ownMap' := by
-  obtain ⟨st1, hrun, hl1, hj1, hr1⟩ := letcall_frame hx hb hargs hlt hr
+  obtain ⟨st1, hrun, hl1, hj1, hr1⟩ := letcall_frame hx hb hargs hlt hr hflg
   refine ⟨st1, hrun, ?_⟩
   have hiff : ∀ y ∈ S, y ≠ x → (Owns (callStart m m1 fn x) y ↔ Owns m' y) := fun y hy hyx =>
-    owns_iff_of_ko (hko y hy hyx)
+    owns_iff_of_koa (hko y hy hyx)
   have hnx := callStart_x_not_owns (m := m) (m1 := m1) (fn := fn) (hlt x hxS)
+  have hhl1 : ∀ y ∈ S, y ≠ x → st1.fr.flg y = false → ∀ v, m'.st y = some ⟨true, some v⟩ → v.ids = [] := by
+    intro y hy hyx hfy v hv
+    have hownM : Owns (callStart m m1 fn x) y := (hiff y hy hyx).mpr ⟨v, hv⟩
+    have hny_sink : ∀ p ∈ fn.params.zip args, p.1.1 = .sink → p.2 ≠ y := by
+      intro p hp hps he
+      subst he
+      -- If y were a sink arg, BindParams cleared it to none, contradicting hownM
+      obtain ⟨w, hw⟩ := hownM
+      have hstM : (callStart m m1 fn x).st p.2 = m1.st p.2 := by
+        have hpr : p.2 ≠ m.nv + fn.params.length := fun e =>
+          Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) (e ▸ hlt p.2 hy))
+        simp [callStart, Mem.set, upd_ne _ _ hpr, upd_ne _ _ hyx]
+      rw [hstM] at hw
+      have hclr : ∀ {m0 m2 : Mem} {ps : List (PMode × Ty)} {as : List Var} {base i : Nat},
+          BindParams m0 ps as base i m2 → (∀ y ∈ S, y < base) → p ∈ ps.zip as → p.1.1 = .sink →
+          ∀ w, m2.st p.2 ≠ some ⟨true, some w⟩ := by
+        intro m0 m2 ps as base i hb0
+        induction hb0 with
+        | nil => intro _ hp0; cases hp0
+        | inp _ _ _ ih =>
+          intro hlt0 hp0 hps0 w0 hw0
+          rcases List.mem_cons.mp hp0 with rfl | hp0
+          · cases hps0
+          · exact ih hlt0 hp0 hps0 w0 hw0
+        | @sink m0 m2 t ps a as base i v0 _ hb' ih =>
+          intro hlt0 hp0 hps0 w0 hw0
+          rcases List.mem_cons.mp hp0 with rfl | hp0
+          · obtain ⟨w1, hw1⟩ := bindParams_owns hb' (hlt0 a hy) ⟨w0, hw0⟩
+            have hne : a ≠ base + i := fun e =>
+              Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) (e ▸ hlt0 a hy))
+            simp [Mem.set, upd_ne _ _ hne] at hw1
+          · exact ih hlt0 hp0 hps0 w0 hw0
+        | inout _ ih =>
+          intro hlt0 hp0 hps0 w0 hw0
+          rcases List.mem_cons.mp hp0 with rfl | hp0
+          · cases hps0
+          · exact ih hlt0 hp0 hps0 w0 hw0
+      exact hclr hb hlt hp hps w hw
+    have hfy0 : st.fr.flg y = false := by
+      have hkeep : ∀ {ps : List (PMode × Ty)} {as : List Var} {s0 s1 : D.JState},
+          runJOps (sinkOps ps as) s0 = some s1 →
+          (∀ p ∈ ps.zip as, p.1.1 = .sink → p.2 ≠ y) → s1.fr.flg y = s0.fr.flg y := by
+        intro ps as
+        induction ps generalizing as with
+        | nil => intro s0 s1 hr0 _; cases hr0; rfl
+        | cons p ps ih =>
+          intro s0 s1 hr0 hne
+          cases as with
+          | nil => simp [sinkOps, runJOps] at hr0; subst hr0; rfl
+          | cons a as =>
+            cases p with
+            | mk pm t =>
+              cases pm with
+              | sink =>
+                simp only [sinkOps, runJOps] at hr0
+                cases hs : D.stepJC s0 (.sink a) with
+                | none => rw [hs] at hr0; cases hr0
+                | some sa =>
+                  rw [hs, Option.bind_some] at hr0
+                  have hya : y ≠ a := (hne _ List.mem_cons_self rfl).symm
+                  cases ho : D.stepJC sa (.off a) with
+                  | none => rw [ho] at hr0; cases hr0
+                  | some sb =>
+                    rw [ho, Option.bind_some] at hr0
+                    have h1 := ih hr0 (fun q hq => hne q (List.mem_cons_of_mem _ hq))
+                    rw [h1]
+                    obtain ⟨⟨val, flg, n⟩, live, lb, jr⟩ := s0
+                    simp only [D.stepJC] at hs
+                    cases hv : val a with
+                    | none => simp [hv] at hs
+                    | some b =>
+                      simp [hv] at hs; obtain ⟨-, rfl⟩ := hs
+                      simp only [D.stepJC, Option.some.injEq] at ho; subst ho
+                      simp [D.upd, hya]
+              | inp | inout _ =>
+                exact ih hr0 (fun q hq => hne q (List.mem_cons_of_mem _ hq))
+      rw [← hkeep hrun hny_sink]; exact hfy
+    exact hhl y hy hyx hfy0 v hv
   by_cases hox : Owns m' x
-  · obtain ⟨st2, hnew, hl2, hj2, hr2⟩ := frameRel_new_owner hr1 hxS hnx hox hiff hh
+  · obtain ⟨st2, hnew, hl2, hj2, hr2⟩ := frameRel_new_owner hr1 hxS hnx hox hiff hhl1 hh
     exact ⟨st2, .inr hnew, hl2.trans hl1, hj2.trans hj1, hr2⟩
-  · refine ⟨st1, .inl rfl, hl1, hj1, frameRel_reown hr1 (fun y hy => ?_) hh⟩
-    by_cases hyx : y = x
-    · subst hyx; exact ⟨fun h => absurd h hnx, fun h => absurd h hox⟩
-    · exact hiff y hy hyx
+  · refine ⟨st1, .inl rfl, hl1, hj1, frameRel_reown hr1 (fun y hy => ?_) (fun y hy hfy v hv => ?_) hh⟩
+    · by_cases hyx : y = x
+      · subst hyx; exact ⟨fun h => absurd h hnx, fun h => absurd h hox⟩
+      · exact hiff y hy hyx
+    · by_cases hyx : y = x
+      · subst hyx; exact absurd ⟨v, hv⟩ hox
+      · exact hhl1 y hy hyx hfy v hv
 
 /-- **A whole call, on the caller's frame.** A typed call `x := f(args)` that
     returns: its first step binds the parameters (`A2.Step.letcall`), and
@@ -295,6 +413,8 @@ theorem call_frame {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {m m1 : Mem} {
     (hb : BindParams m fn.params args m.nv 0 m1)
     {S : List Var} (hargs : ∀ a ∈ args, a ∈ S) (hlt : ∀ y ∈ S, y < m.nv) (hxS : x ∈ S)
     {st : D.JState} {ownMap : Nat → List Nat} (hr : FrameRel S m st.fr st.live ownMap)
+    (hflg : ∀ p ∈ fn.params.zip args, p.1.1 = .sink → st.fr.flg p.2 = true)
+    (hio_flg : ∀ y ∈ S, st.fr.flg y = false → y ∉ inoutArgs fn.params args)
     {Γ : Ctx} {F : List Var} {Δ : Ctx} (ht : StmtT P ξ Γ F (callIn fn args m.nv x) Δ)
     (hcd : MemCodes P (callStart m m1 fn x)) (hsc : (callIn fn args m.nv x).codesOK P)
     (hi : A2.Inv (callStart m m1 fn x) Γ F (callIn fn args m.nv x))
@@ -308,9 +428,22 @@ theorem call_frame {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {m m1 : Mem} {
     obtain ⟨_, _, hi', _⟩ := steps_frz hP hPc ht hcd hsc hi hz hs
     exact hi'.heap
   have hio := letcall_inout_start htl hf hx hb (fun a ha => hlt a (hargs a ha))
-  exact frame_of_ko hx hb hargs hlt hxS hr (fun y hy hyx =>
+  refine frame_of_ko hx hb hargs hlt hxS hr hflg (fun y hy hyx =>
     callIn_keeps_owned hP hPc (body_src hP hf) ht hcd hsc hi hz hio hs (hlt y hy) hyx
-      (Nat.le_add_right _ _)) hh
+      (Nat.le_add_right _ _)) (fun y hy hyx hfy v hv => ?_) hh
+  have hk0 : KOA false ((callStart m m1 fn x).st y) (m'.st y) :=
+    steps_covA_end (any := false) hP hPc ht hcd hsc hi hz hs
+      (fun h => (nmx_callIn h).elim (fun h => absurd (hlt y hy) (Nat.not_lt.mpr h)) hyx)
+      (Nat.lt_of_lt_of_le (hlt y hy) (Nat.le_add_right _ _))
+      (covA_callIn (body_src hP hf) _ _ _ (fun hmem => absurd hmem (hio_flg y hy hfy)) (Or.inl rfl))
+  have hstM : (callStart m m1 fn x).st y = m.st y := by
+    have hyr : y ≠ m.nv + fn.params.length := fun e =>
+      Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) (e ▸ hlt y hy))
+    simp only [callStart, Mem.set, upd_ne _ _ hyr, upd_ne _ _ hyx]
+    exact bindParams_keep hb (hlt y hy) (fun p hp hps he => by
+      subst he; have := hflg p hp hps; rw [hfy] at this; cases this)
+  rw [hstM] at hk0
+  exact heapless_of_koa hr hy hfy hk0 hv
 
 /-! ## The same, with the extractor's registers (`FrameRelR`)
 
@@ -323,9 +456,12 @@ runs `new x` on a variable, keeps them. -/
 /-- `frameRel_reown` on `FrameRelR`. -/
 theorem frameRelR_reown {S R : List Var} {m m' : Mem} {st : D.JState}
     {ownMap : Nat → List Nat} (h : FrameRelR S R m st ownMap)
-    (hown : ∀ x ∈ S, Owns m x ↔ Owns m' x) (hh : HeapOK m') :
+    (hown : ∀ x ∈ S, Owns m x ↔ Owns m' x)
+    (hhl : ∀ x ∈ S, st.fr.flg x = false → ∀ v, m'.st x = some ⟨true, some v⟩ → v.ids = [])
+    (hh : HeapOK m') :
     ∃ ownMap', FrameRelR S R m' st ownMap' := by
-  obtain ⟨ownMap', hr'⟩ := frameRel_reown h.rel hown hh
+  obtain ⟨ownMap', hr'⟩ := frameRel_reown h.rel hown (fun x hx hfx =>
+    hhl x hx (by have hxR : x ∉ R := fun hr => h.disj x hr hx; simpa [scrub, hxR] using hfx)) hh
   exact ⟨ownMap', h.disj, h.regFlg, h.regMade, h.lentMade, h.jrIn, h.jrNodup, hr'⟩
 
 /-- `new x` on a variable commutes with wiping the registers. -/
@@ -347,13 +483,16 @@ theorem scrub_new {R : List Var} {st st' : D.JState} {x : Var} (hxR : x ∉ R)
 theorem frameRelR_new_owner {S R : List Var} {m m' : Mem} {st : D.JState}
     {ownMap : Nat → List Nat} (hr : FrameRelR S R m st ownMap) {x : Var} (hxS : x ∈ S)
     (hnx : ¬ Owns m x) (hx' : Owns m' x) (hiff : ∀ y ∈ S, y ≠ x → (Owns m y ↔ Owns m' y))
+    (hhl : ∀ y ∈ S, y ≠ x → st.fr.flg y = false → ∀ v, m'.st y = some ⟨true, some v⟩ → v.ids = [])
     (hh : HeapOK m') :
     ∃ st', D.stepJC st (.new x) = some st' ∧ st'.lentB = st.lentB ∧ st'.jr = st.jr ∧
       ∃ ownMap', FrameRelR S R m' st' ownMap' := by
   have hxR : x ∉ R := fun h => hr.disj x h hxS
   obtain ⟨⟨val, flg, n⟩, live, lentB, jr⟩ := st
   obtain ⟨st2, hnew, -, -, ownMap', hr2⟩ :=
-    frameRel_new_owner (st := ⟨scrub R ⟨val, flg, n⟩, live, lentB, jr⟩) hr.rel hxS hnx hx' hiff hh
+    frameRel_new_owner (st := ⟨scrub R ⟨val, flg, n⟩, live, lentB, jr⟩) hr.rel hxS hnx hx' hiff
+      (fun y hy hyx hfy => hhl y hy hyx (by
+        have hyR : y ∉ R := fun h => hr.disj y h hy; simpa [scrub, hyR] using hfy)) hh
   have hst : D.stepJC ⟨⟨val, flg, n⟩, live, lentB, jr⟩ (.new x) =
       some ⟨⟨D.upd val x (some n), D.upd flg x true, n + 1⟩, n :: live, lentB, jr⟩ := rfl
   have hsc := scrub_new hxR hst
@@ -374,80 +513,106 @@ theorem frameRelR_new_owner {S R : List Var} {m m' : Mem} {st : D.JState}
 /-- **The caller's frame at the call's end, with registers**: the frame
     related to the call's start `M` (after the `sink` hand-overs) is related
     to the store `m'` after it, through `new x` if `x` comes to own a value,
-    when every other variable is kept (`KO`) and `x` owned nothing at the
+    when every other variable is kept (`KOA`) and `x` owned nothing at the
     start. -/
 theorem frameR_of_ko {S R : List Var} {M m' : Mem} {st : D.JState} {ownMap : Nat → List Nat}
     (hr : FrameRelR S R M st ownMap) {x : Var} (hxS : x ∈ S) (hnx : ¬ Owns M x)
-    (hko : ∀ y ∈ S, y ≠ x → KO (M.st y) (m'.st y)) (hh : HeapOK m') :
+    (hko : ∀ y ∈ S, y ≠ x → KOA true (M.st y) (m'.st y))
+    (hhl : ∀ y ∈ S, y ≠ x → st.fr.flg y = false → ∀ v, m'.st y = some ⟨true, some v⟩ → v.ids = [])
+    (hh : HeapOK m') :
     ∃ st2, (st2 = st ∨ D.stepJC st (.new x) = some st2) ∧
       st2.lentB = st.lentB ∧ st2.jr = st.jr ∧ ∃ ownMap', FrameRelR S R m' st2 ownMap' := by
   have hiff : ∀ y ∈ S, y ≠ x → (Owns M y ↔ Owns m' y) := fun y hy hyx =>
-    owns_iff_of_ko (hko y hy hyx)
+    owns_iff_of_koa (hko y hy hyx)
   by_cases hox : Owns m' x
-  · obtain ⟨st2, hnew, hl, hj, hr2⟩ := frameRelR_new_owner hr hxS hnx hox hiff hh
+  · obtain ⟨st2, hnew, hl, hj, hr2⟩ := frameRelR_new_owner hr hxS hnx hox hiff hhl hh
     exact ⟨st2, .inr hnew, hl, hj, hr2⟩
-  · refine ⟨st, .inl rfl, rfl, rfl, frameRelR_reown hr (fun y hy => ?_) hh⟩
-    by_cases hyx : y = x
-    · subst hyx; exact ⟨fun h => absurd h hnx, fun h => absurd h hox⟩
-    · exact hiff y hy hyx
+  · refine ⟨st, .inl rfl, rfl, rfl, frameRelR_reown hr (fun y hy => ?_) (fun y hy hfy v hv => ?_) hh⟩
+    · by_cases hyx : y = x
+      · subst hyx; exact ⟨fun h => absurd h hnx, fun h => absurd h hox⟩
+      · exact hiff y hy hyx
+    · by_cases hyx : y = x
+      · subst hyx; exact absurd ⟨v, hv⟩ hox
+      · exact hhl y hy hyx hfy v hv
 
 /-! ## The caller inside a call: one invariant for every caller slot
 
-`MidCall S x M m c`: at the store `m`, the call's inside `c` (started at
-`M`) covers every caller slot of `S` but the result binding `x`, holds it
-nowhere outside a record, and the slot is older than `m`'s fresh ones. The
-caller's simulation carries it from the call's start (`midCall_start`)
-over each step (`midCall_step`) and the sweep after it (`midCall_sweepD`),
+`MidCall own S x M m c`: at the store `m`, the call's inside `c` (started at
+`M`) covers every caller slot of `S` but the result binding `x` (`CovA (own y)`),
+holds it nowhere outside a record, and the slot is older than `m`'s fresh ones.
+The caller's simulation carries it from the call's start (`midCall_start`) over
+each step (`midCall_step`) and the sweep after it (`midCall_sweepD`),
 and reads the frame off it when `c` is `skip` (`midCall_end`). -/
 
-def MidCall (S : List Var) (x : Var) (M m : Mem) (c : Stmt) : Prop :=
-  ∀ y ∈ S, y ≠ x → Cov M y m c ∧ y ∉ c.nmx ∧ y < m.nv
+def MidCall (own : Var → Bool) (S : List Var) (x : Var) (M m : Mem) (c : Stmt) : Prop :=
+  ∀ y ∈ S, y ≠ x → CovA (own y) M y m c ∧ y ∉ c.nmx ∧ y < m.nv
 
 /-- At the call's start. -/
-theorem midCall_start {P : Prog} {m m1 : Mem} {x : Var} {f : Nat} {args : List Var}
-    {k : Stmt} {fn : Fn} (hP : ProgOK P) (htl : TypedAt P m (.letcall x f args k))
+theorem midCall_start {P : Prog} {own : Var → Bool} {m m1 : Mem} {x : Var} {f : Nat}
+    {args : List Var} {k : Stmt} {fn : Fn} (hP : ProgOK P) (htl : TypedAt P m (.letcall x f args k))
     (hf : P[f]? = some fn) (hx : m.st x = none) (hb : BindParams m fn.params args m.nv 0 m1)
-    {S : List Var} (hlt : ∀ y ∈ S, y < m.nv) :
-    MidCall S x (callStart m m1 fn x) (callStart m m1 fn x) (callIn fn args m.nv x) := by
+    {S : List Var} (hlt : ∀ y ∈ S, y < m.nv)
+    (hio : ∀ y ∈ S, y ∈ inoutArgs fn.params args → own y = true) :
+    MidCall own S x (callStart m m1 fn x) (callStart m m1 fn x) (callIn fn args m.nv x) := by
   intro y hy hyx
-  obtain ⟨hc, hn⟩ := callStart_cov hP htl hf hx hb (letcall_args_lt htl) (hlt y hy) hyx
+  obtain ⟨hc, hn⟩ := callStart_covA hP htl hf hx hb (letcall_args_lt htl) (hlt y hy) hyx (hio y hy)
   exact ⟨hc, hn, Nat.lt_of_lt_of_le (hlt y hy) (Nat.le_add_right _ _)⟩
 
 /-- **Over a typed step of the caller**, while the inside is a frame. -/
-theorem midCall_step {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {Γ : Ctx} {F : List Var}
-    {x : Var} {c k : Stmt} {Δ : Ctx} (ht : StmtT P ξ Γ F (.scope x (.seq c k)) Δ) {m : Mem}
+theorem midCall_step {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {own : Var → Bool}
+    {Γ : Ctx} {F : List Var} {x : Var} {c k : Stmt} {Δ : Ctx}
+    (ht : StmtT P ξ Γ F (.scope x (.seq c k)) Δ) {m : Mem}
     (hcd : MemCodes P m) (hsc : (Stmt.scope x (.seq c k)).codesOK P)
     (hi : A2.Inv m Γ F (.scope x (.seq c k))) (hz : HZ m Γ (.scope x (.seq c k)))
     {m' : Mem} {t : Stmt} (hst : Step P m (.scope x (.seq c k)) (.ok m' t)) (hc : c.src = false)
-    {S : List Var} {M : Mem} (hmc : MidCall S x M m c) :
+    {S : List Var} {M : Mem} (hmc : MidCall own S x M m c) :
     ∃ c', t = .scope x (.seq c' k) ∧
       ∃ Γ', StmtT P ξ Γ' F t Δ ∧ A2.Inv m' Γ' F t ∧ MemCodes P m' ∧ t.codesOK P ∧ HZ m' Γ' t ∧
-        MidCall S x M m' c' := by
+        MidCall own S x M m' c' := by
   obtain ⟨c', rfl, hstc⟩ := callStmt_step hst hc
   obtain ⟨Γ', ht', hi', _, hz', _⟩ := preservation_frz hP ht hcd hi hst hz
   obtain ⟨hcd', hsc'⟩ := (codes_step hPc hst hcd hcd.blk.1 hsc).1 _ _ rfl
   refine ⟨c', rfl, Γ', ht', hi', hcd', hsc', hz', fun y hy hyx => ?_⟩
   obtain ⟨hco, hyn, hlt⟩ := hmc y hy hyx
   obtain ⟨c'', he, -, -, -, -, -, -, hc', hy', hlt'⟩ :=
-    step_covE hP hPc ht hcd hsc hi hz hst hc hyn hlt hco
+    step_covEA hP hPc ht hcd hsc hi hz hst hc hyn hlt hco
   cases he
   exact ⟨hc', hy', hlt'⟩
 
 /-- **Over the sweep** after a step: it keeps every slot. -/
-theorem midCall_sweepD {S : List Var} {x : Var} {M m : Mem} {c : Stmt}
-    (h : MidCall S x M m c) : MidCall S x M m.sweepD c := fun y hy hyx =>
+theorem midCall_sweepD {own : Var → Bool} {S : List Var} {x : Var} {M m : Mem} {c : Stmt}
+    (h : MidCall own S x M m c) : MidCall own S x M m.sweepD c := fun y hy hyx =>
   have ⟨hc, hn, hl⟩ := h y hy hyx
-  ⟨cov_st (by rw [Mem.sweepD_st]) hc, hn, by simpa using hl⟩
+  ⟨covA_st (by rw [Mem.sweepD_st]) hc, hn, by simpa using hl⟩
+
+/-- An unflagged caller slot in `S` kept by `MidCall` remains heapless at the
+    call's end. -/
+theorem midCall_end_heapless {own : Var → Bool} {S R : List Var} {M m' : Mem} {st : D.JState}
+    {ownMap : Nat → List Nat} (hr : FrameRelR S R M st ownMap) {x : Var}
+    (hmc : MidCall own S x M m' .skip)
+    (hownF : ∀ y ∈ S, y ≠ x → Owns M y → st.fr.flg y = false → own y = false) :
+    ∀ y ∈ S, y ≠ x → st.fr.flg y = false → ∀ v, m'.st y = some ⟨true, some v⟩ → v.ids = [] := by
+  intro y hy hyx hfy v hv
+  have hk := (hmc y hy hyx).1
+  have hownM := owns_of_koa hk ⟨v, hv⟩
+  have hof := hownF y hy hyx hownM hfy
+  rw [hof] at hk
+  have hyR : y ∉ R := fun h => hr.disj y h hy
+  exact heapless_of_koa hr.rel hy (by simpa [scrub, hyR] using hfy) hk hv
 
 /-- **At the call's end** (the inside is `skip`): the caller's frame, related
     at the call's start, is related after it, through `new x` if `x` comes to
     own a value. -/
-theorem midCall_end {S R : List Var} {M m' : Mem} {st : D.JState} {ownMap : Nat → List Nat}
-    (hr : FrameRelR S R M st ownMap) {x : Var} (hxS : x ∈ S) (hnx : ¬ Owns M x)
-    (hmc : MidCall S x M m' .skip) (hh : HeapOK m') :
+theorem midCall_end {own : Var → Bool} {S R : List Var} {M m' : Mem} {st : D.JState}
+    {ownMap : Nat → List Nat} (hr : FrameRelR S R M st ownMap) {x : Var} (hxS : x ∈ S)
+    (hnx : ¬ Owns M x) (hmc : MidCall own S x M m' .skip)
+    (hownF : ∀ y ∈ S, y ≠ x → Owns M y → st.fr.flg y = false → own y = false)
+    (hh : HeapOK m') :
     ∃ st2, (st2 = st ∨ D.stepJC st (.new x) = some st2) ∧
       st2.lentB = st.lentB ∧ st2.jr = st.jr ∧ ∃ ownMap', FrameRelR S R m' st2 ownMap' :=
-  frameR_of_ko hr hxS hnx (fun y hy hyx => (hmc y hy hyx).1) hh
+  frameR_of_ko hr hxS hnx (fun y hy hyx =>
+      (hmc y hy hyx).1.imp id (fun ⟨T, T', h1, h2, _⟩ => ⟨T, T', h1, h2, .inl rfl⟩))
+    (midCall_end_heapless hr hmc hownF) hh
 
 /-! ## The call's first step with the extractor's registers
 
@@ -477,6 +642,45 @@ def sinkOpsR : List (PMode × Ty) → List Var → List Var → List D.JOp
   | _ :: ps, _ :: as, _ :: rs => sinkOpsR ps as rs
   | _, _, _ => []
 
+theorem reg_sink_flg {st st' : D.JState} {a r z : Var} (hza : z ≠ a) (hzr : z ≠ r)
+    (h : runJOps [.read a, .copy r a, .off a, .sink r, .off r] st = some st') :
+    st'.fr.flg z = st.fr.flg z := by
+  simp only [runJOps, Option.bind_eq_some_iff] at h
+  obtain ⟨s1, h1, s2, h2, s3, h3, s4, h4, s5, h5, he⟩ := h
+  cases he
+  have f1 : s1.fr.flg z = st.fr.flg z := by
+    obtain ⟨⟨val, flg, n⟩, live, lb, jr⟩ := st
+    simp only [D.stepJC] at h1
+    cases hv : val a <;> simp [hv] at h1
+    · subst h1; rfl
+    · obtain ⟨-, rfl⟩ := h1; rfl
+  have f2 : s2.fr.flg z = s1.fr.flg z := by
+    obtain ⟨⟨val, flg, n⟩, live, lb, jr⟩ := s1
+    simp only [D.stepJC, Option.some.injEq] at h2; subst h2; simp [D.upd, hzr]
+  have f3 : s3.fr.flg z = s2.fr.flg z := by
+    obtain ⟨⟨val, flg, n⟩, live, lb, jr⟩ := s2
+    simp only [D.stepJC, Option.some.injEq] at h3; subst h3; simp [D.upd, hza]
+  have f4 : s4.fr.flg z = s3.fr.flg z := by
+    obtain ⟨⟨val, flg, n⟩, live, lb, jr⟩ := s3
+    simp only [D.stepJC] at h4
+    cases hv : val r with
+    | none => simp [hv] at h4
+    | some b => simp [hv] at h4; obtain ⟨-, rfl⟩ := h4; rfl
+  have f5 : st'.fr.flg z = s4.fr.flg z := by
+    obtain ⟨⟨val, flg, n⟩, live, lb, jr⟩ := s4
+    simp only [D.stepJC, Option.some.injEq] at h5; subst h5; simp [D.upd, hzr]
+  rw [f5, f4, f3, f2, f1]
+
+theorem mem_sinkArgs : ∀ {ps : List (PMode × Ty)} {as : List Var} {p : (PMode × Ty) × Var},
+    p ∈ ps.zip as → p.1.1 = .sink → p.2 ∈ sinkArgs ps as
+  | [], _, _, hp, _ => by simp at hp
+  | _, [], _, hp, _ => by simp at hp
+  | (pm, t) :: ps, a :: as, p, hp, hps => by
+    simp only [List.zip_cons_cons, List.mem_cons] at hp
+    rcases hp with rfl | hp
+    · simp only at hps; subst hps; simp [sinkArgs]
+    · cases pm <;> simp [sinkArgs, mem_sinkArgs hp hps]
+
 /-- **Binding the parameters, with registers**: the hand-overs of the `sink`
     arguments through their registers take a frame related to the caller's
     store to one related to the store with the parameters bound. -/
@@ -485,39 +689,55 @@ theorem bindParams_frameR {S R : List Var} :
       BindParams m ps as base i m' → ∀ {rs : List Var}, rs.length = as.length →
       (∀ r ∈ rs, r ∈ R) → (∀ a ∈ sinkArgs ps as, a ∈ S) → (∀ y ∈ S, y < base) →
       ∀ {st : D.JState} {ownMap : Nat → List Nat}, FrameRelR S R m st ownMap →
+      (∀ p ∈ ps.zip as, p.1.1 = .sink → st.fr.flg p.2 = true) →
         ∃ st', runJOps (sinkOpsR ps as rs) st = some st' ∧ FrameRelR S R m' st' ownMap := by
   intro m m' ps as base i hb
   induction hb with
-  | nil => intro rs _ _ _ _ st _ hr; exact ⟨st, by cases rs <;> rfl, hr⟩
+  | nil => intro rs _ _ _ _ st _ hr _; exact ⟨st, by cases rs <;> rfl, hr⟩
   | @inp m m' t ps a as base i sl v _ _ _ ih =>
-    intro rs hlen hrR has hlt st ownMap hr
+    intro rs hlen hrR has hlt st ownMap hr hflg
     obtain _ | ⟨r, rs⟩ := rs
     · cases hlen
     have hout : base + i ∉ S := fun h =>
       Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right base i) (hlt _ h))
     exact ih (Nat.succ.inj hlen) (fun r' h => hrR r' (List.mem_cons_of_mem _ h))
       (fun a' h => has a' (by simpa [sinkArgs] using h)) hlt (frameRelR_set hr (Or.inl hout))
-  | @sink m m' t ps a as base i v hav _ ih =>
-    intro rs hlen hrR has hlt st ownMap hr
+      (fun p hp => hflg p (List.mem_cons_of_mem _ hp))
+  | @sink m m' t ps a as base i v hav hb' ih =>
+    intro rs hlen hrR has hlt st ownMap hr hflg
     obtain _ | ⟨r, rs⟩ := rs
     · cases hlen
     have haS : a ∈ S := has a (by simp [sinkArgs])
+    have hfa : st.fr.flg a = true := hflg _ List.mem_cons_self rfl
     obtain ⟨st1, -, -, -, -, hrun1, -, hr1⟩ :=
-      tie_reg_sink hr haS (hrR r List.mem_cons_self) hav
+      tie_reg_sink hr haS (hrR r List.mem_cons_self) hav hfa
     have hout : base + i ∉ S := fun h =>
       Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right base i) (hlt _ h))
+    have hflg1 : ∀ p ∈ ps.zip as, p.1.1 = .sink → st1.fr.flg p.2 = true := by
+      intro p hp hps
+      have hpS : p.2 ∈ S := has p.2 (by simp [sinkArgs, mem_sinkArgs hp hps])
+      have hpr : p.2 ≠ r := fun e => hr.disj r (hrR r List.mem_cons_self) (e ▸ hpS)
+      have hpa : p.2 ≠ a := by
+        intro he; subst he
+        obtain ⟨w, hw⟩ := bindParams_sink_owns hb' p hp hps (hlt p.2 hpS)
+        have hne : p.2 ≠ base + i := fun e =>
+          Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right base i) (e ▸ hlt p.2 hpS))
+        simp [Mem.set, upd_ne _ _ hne] at hw
+      rw [reg_sink_flg hpa hpr hrun1]
+      exact hflg p (List.mem_cons_of_mem _ hp) hps
     obtain ⟨st', hrun, hr'⟩ := ih (Nat.succ.inj hlen) (fun r' h => hrR r' (List.mem_cons_of_mem _ h))
-      (fun a' h => has a' (by simp [sinkArgs, h])) hlt (frameRelR_set hr1 (Or.inl hout))
+      (fun a' h => has a' (by simp [sinkArgs, h])) hlt (frameRelR_set hr1 (Or.inl hout)) hflg1
     refine ⟨st', ?_, hr'⟩
     simp only [sinkOpsR]
     rw [runJOps_append, hrun1]
     exact hrun
   | @inout m m' b t ps a as base i _ ih =>
-    intro rs hlen hrR has hlt st ownMap hr
+    intro rs hlen hrR has hlt st ownMap hr hflg
     obtain _ | ⟨r, rs⟩ := rs
     · cases hlen
     exact ih (Nat.succ.inj hlen) (fun r' h => hrR r' (List.mem_cons_of_mem _ h))
       (fun a' h => has a' (by simpa [sinkArgs] using h)) hlt hr
+      (fun p hp => hflg p (List.mem_cons_of_mem _ hp))
 
 /-- **A call's first step, with registers** (`letcall_frame` on
     `FrameRelR`): the caller's frame after the register hand-overs is related
@@ -526,10 +746,11 @@ theorem letcall_frameR {S R : List Var} {m m1 : Mem} {fn : Fn} {args : List Var}
     (hx : m.st x = none) (hb : BindParams m fn.params args m.nv 0 m1)
     {rs : List Var} (hlen : rs.length = args.length) (hrR : ∀ r ∈ rs, r ∈ R)
     (hargs : ∀ a ∈ sinkArgs fn.params args, a ∈ S) (hlt : ∀ y ∈ S, y < m.nv)
-    {st : D.JState} {ownMap : Nat → List Nat} (hr : FrameRelR S R m st ownMap) :
+    {st : D.JState} {ownMap : Nat → List Nat} (hr : FrameRelR S R m st ownMap)
+    (hflg : ∀ p ∈ fn.params.zip args, p.1.1 = .sink → st.fr.flg p.2 = true) :
     ∃ st', runJOps (sinkOpsR fn.params args rs) st = some st' ∧
       FrameRelR S R (callStart m m1 fn x) st' ownMap := by
-  obtain ⟨st', hrun, hr'⟩ := bindParams_frameR hb hlen hrR hargs hlt hr
+  obtain ⟨st', hrun, hr'⟩ := bindParams_frameR hb hlen hrR hargs hlt hr hflg
   refine ⟨st', hrun, ?_⟩
   have h1 := frameRelR_set hr' (x := x) (sl := ⟨fn.resOwn, none⟩) (by
     by_cases hxS : x ∈ S
@@ -616,18 +837,20 @@ theorem ECtx.catchOK {m : Mem} {s : Stmt} : ∀ C : ECtx, CatchOK m (C.plug s) �
   | .scope _ C, h => ECtx.catchOK C h
 
 /-- **`MidCall` over a caller step inside a context.** -/
-theorem midCall_stepC {P : Prog} (hP : ProgOK P) {x : Var} {c k : Stmt} (C : ECtx) {m : Mem}
+theorem midCall_stepC {P : Prog} (hP : ProgOK P) {own : Var → Bool} {x : Var} {c k : Stmt}
+    (C : ECtx) {m : Mem}
     (hcd : MemCodes P m) (ht : TypedAt P m (C.plug (.scope x (.seq c k))))
     (hck : CatchOK m (C.plug (.scope x (.seq c k))))
     {m' : Mem} {t : Stmt} (hst : Step P m (C.plug (.scope x (.seq c k))) (.ok m' t))
-    (hc : c.src = false) (hnv : m.nv ≤ m'.nv) {S : List Var} {M : Mem} (hmc : MidCall S x M m c) :
-    ∃ c', t = C.plug (.scope x (.seq c' k)) ∧ MidCall S x M m' c' := by
+    (hc : c.src = false) (hnv : m.nv ≤ m'.nv) {S : List Var} {M : Mem}
+    (hmc : MidCall own S x M m c) :
+    ∃ c', t = C.plug (.scope x (.seq c' k)) ∧ MidCall own S x M m' c' := by
   obtain ⟨c', rfl, hstc⟩ := ctx_call_step hc C hst
   have hta : TypedAt P m c := ((ECtx.typedAt C ht).scope).seq
   have hckc : CatchOK m c := ECtx.catchOK (s := .scope x (.seq c k)) C hck
   refine ⟨c', rfl, fun y hy hyx => ?_⟩
   obtain ⟨hco, hyn, hlt⟩ := hmc y hy hyx
-  obtain ⟨hc', hy'⟩ := Step.cov hP hstc hcd hta hckc hyn hlt hco
+  obtain ⟨hc', hy'⟩ := Step.covA hP hstc hcd hta hckc hyn hlt hco
   exact ⟨hc', hy', Nat.lt_of_lt_of_le hlt hnv⟩
 
 
@@ -637,22 +860,28 @@ theorem midCall_stepC {P : Prog} (hP : ProgOK P) {x : Var} {c k : Stmt} (C : ECt
     `resOps fn.resOwn x`, decided by the callee's signature. (The
     extractor may emit that `new` later, on a virtual slot, for a result
     it holds in a register; relating the two is step 2c-iv's.) -/
-theorem midCall_end_res {S R : List Var} {M m' : Mem} {st : D.JState}
+theorem midCall_end_res {own : Var → Bool} {S R : List Var} {M m' : Mem} {st : D.JState}
     {ownMap : Nat → List Nat} (hr : FrameRelR S R M st ownMap) {x : Var} (hxS : x ∈ S)
-    (hnx : ¬ Owns M x) (hmc : MidCall S x M m' .skip) (hh : HeapOK m') {resOwn : Bool}
+    (hnx : ¬ Owns M x) (hmc : MidCall own S x M m' .skip)
+    (hownF : ∀ y ∈ S, y ≠ x → Owns M y → st.fr.flg y = false → own y = false)
+    (hh : HeapOK m') {resOwn : Bool}
     (hres : Owns m' x ↔ resOwn = true) :
     ∃ st2, runJOps (resOps resOwn x) st = some st2 ∧
       st2.lentB = st.lentB ∧ st2.jr = st.jr ∧ ∃ ownMap', FrameRelR S R m' st2 ownMap' := by
   have hiff : ∀ y ∈ S, y ≠ x → (Owns M y ↔ Owns m' y) := fun y hy hyx =>
-    owns_iff_of_ko (hmc y hy hyx).1
+    owns_iff_of_koa (hmc y hy hyx).1
+  have hhl := midCall_end_heapless hr hmc hownF
   cases ho : resOwn
   · have hox : ¬ Owns m' x := fun h => by rw [ho] at hres; exact absurd (hres.mp h) (by simp)
-    refine ⟨st, rfl, rfl, rfl, frameRelR_reown hr (fun y hy => ?_) hh⟩
-    by_cases hyx : y = x
-    · subst hyx; exact ⟨fun h => absurd h hnx, fun h => absurd h hox⟩
-    · exact hiff y hy hyx
+    refine ⟨st, rfl, rfl, rfl, frameRelR_reown hr (fun y hy => ?_) (fun y hy hfy v hv => ?_) hh⟩
+    · by_cases hyx : y = x
+      · subst hyx; exact ⟨fun h => absurd h hnx, fun h => absurd h hox⟩
+      · exact hiff y hy hyx
+    · by_cases hyx : y = x
+      · subst hyx; exact absurd ⟨v, hv⟩ hox
+      · exact hhl y hy hyx hfy v hv
   · have hox : Owns m' x := hres.mpr ho
-    obtain ⟨st2, hnew, hl, hj, hr2⟩ := frameRelR_new_owner hr hxS hnx hox hiff hh
+    obtain ⟨st2, hnew, hl, hj, hr2⟩ := frameRelR_new_owner hr hxS hnx hox hiff hhl hh
     refine ⟨st2, ?_, hl, hj, hr2⟩
     simp only [resOps, ite_true, runJOps, hnew, Option.bind_some]
 

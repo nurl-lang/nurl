@@ -42,6 +42,13 @@ theorem SK.vars_sub : ∀ (s : SK), ∀ v ∈ s.vars, v ∈ s.stmt.vars := by
     intro v hv
     simp only [SK.vars, SK.stmt, Stmt.vars, List.mem_append, List.mem_cons] at hv ⊢
     exact hv.elim (fun h => Or.inl (Or.inl h)) (fun h => Or.inr (ih v h))
+  | letMake x mk k ih =>
+    intro v hv
+    simp only [SK.vars, SK.stmt, Stmt.vars, List.mem_append, List.mem_cons] at hv ⊢
+    rcases hv with h | h | h
+    · exact Or.inl (Or.inl h)
+    · exact Or.inl (Or.inr (by cases mk <;> simp [Make.args, Make.rhs, Rhs.vars] at h ⊢ <;> simp_all))
+    · exact Or.inr (ih v h)
   | letVar x y k ih =>
     intro v hv
     simp only [SK.vars, SK.stmt, Stmt.vars, Rhs.vars, List.mem_append, List.mem_cons] at hv ⊢
@@ -145,8 +152,9 @@ theorem FnEmb.ok_run {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D
           ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
         (_hdj : ∀ p ∈ sinksOf as, ∀ q ∈ sinksOf as, p ≠ q → ∀ i ∈ idsAt m p, i ∉ idsAt m q)
         (_hm : ∀ y ∈ s.ovars P, y ∉ sinksOf as → ∀ sl, m.st y = some sl →
-          sl.own = ownOf E.own y ∧ (sl.own = true → sl.val = none))
-        (_hJ : E.J = false ∨ ∀ y ∈ s.ovars P, y ∉ sinksOf as → ¬ OwnBit m y),
+          (ownOf E.own y = true → sl.own = true) ∧ (sl.own = true → sl.val = none))
+        (_hJ : E.J = false ∨ ∀ y ∈ s.ovars P, y ∉ sinksOf as → (m.st y).isSome = true →
+          ownOf E.own y = false),
         ∃ o b' ownMap' Dd, D.PathPre f.cfg 0 o ∧
           runJOps (o.map (D.JOp.ren sm.φ)) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R) ∧

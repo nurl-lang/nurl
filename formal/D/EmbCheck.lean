@@ -640,7 +640,7 @@ theorem SK.ofStmt_sound {regs : Var → List Var} :
     all_goals
       obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
       obtain ⟨h1, h2⟩ := ih hs
-      exact ⟨by simp [SK.stmt, Lend.rhs, h1], h2⟩
+      exact ⟨by simp [SK.stmt, Lend.rhs, Make.rhs, h1], h2⟩
   | ite c a b iha ihb =>
     intro k h
     simp only [SK.ofStmt] at h
@@ -931,6 +931,13 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       simp only [Bool.and_eq_true] at h
       obtain ⟨hw, hs⟩ := chunkB_sound h.1
       exact .letLend hw hs (ih h.2)
+    case letMake x mk b =>
+      have h : (chunkB J cfg n A KA.toM [.put x] q B KB &&
+          embBX J P cfg own rv n (Γ.map XT.toM) (.scope x b) e B KB C KC.toM) = true := h
+      rw [← SM.sz_toM KB] at h
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨hw, hs⟩ := chunkB_sound h.1
+      exact .letMake hw hs (ih h.2)
     case letVar x y b =>
       have h : (chunkB J cfg n A KA.toM (varOps own x y) q B KB &&
           embBX J P cfg own rv n (Γ.map XT.toM) (.scope x b) e B KB C KC.toM) = true := h

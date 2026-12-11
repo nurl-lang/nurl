@@ -236,8 +236,8 @@ def startB (fn : Fn) (own : Var → Bool) (J : Bool) (ov : List Var)
       | some (.inp, _) => !(sinksOf as).contains i && !own i
       | some (.inout _, _) => !(sinksOf as).contains i && !ov.contains i
       | none => true) &&
-    (!ov.contains fn.params.length || own fn.params.length == fn.resOwn) &&
-    (!J || !fn.resOwn)
+    (!ov.contains fn.params.length || !own fn.params.length || fn.resOwn) &&
+    (!J || !own fn.params.length)
 
 /-- The parameters' arrival, checked: the first `k0` operations of the
     entry block read as one (`arrOf`), each parameter once and a slot the
@@ -299,7 +299,7 @@ def FnEmb.ok (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.SlotMap
         E.C E.KC &&
       retAtB (embCfg cfgs maps ix) E.C && endB E.R E.KC &&
         (E.J || noJpushB (embCfg cfgs maps ix)) &&
-      s.callsB P E.R (ownOf E.own) && E.rv.all (fun p => E.R.contains p.2) &&
+      s.callsB P (s.ovars P) E.R (ownOf E.own) && E.rv.all (fun p => E.R.contains p.2) &&
       s.vars.all (fun v => !E.R.contains v) &&
       arrB (embCfg cfgs maps ix) E.k0 E.J (s.ovars P) E.R fn (ownOf E.own)
   | none => false
@@ -340,7 +340,7 @@ def FnEmb.Holds (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.Slot
     EmbE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) [] s (0, E.k0) ([], E.z0) E.C E.KC ∧
     RetAt (embCfg cfgs maps ix) E.C ∧ endB E.R E.KC = true ∧
     (E.J || noJpushB (embCfg cfgs maps ix)) = true ∧
-    s.callsB P E.R (ownOf E.own) = true ∧ (∀ x v, rvOf E.rv x = some v → v ∈ E.R) ∧
+    s.callsB P (s.ovars P) E.R (ownOf E.own) = true ∧ (∀ x v, rvOf E.rv x = some v → v ∈ E.R) ∧
     (∀ r ∈ E.R, r ∉ s.vars) ∧
     (∃ b as, (embCfg cfgs maps ix)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps ∧
       (as.map Prod.fst).Nodup ∧ (∀ a ∈ as, a.1 ∈ s.ovars P) ∧
@@ -604,6 +604,67 @@ example : FnEmb.ok
         (.letv 2 (.expr .any) (.seq (.ite .any (.assign 1 (.expr (.var 0))) .skip)
           (.assign 1 (.expr .any))))) (.exit 0)) } =
       false := by
+  decide
+
+/-- AGORA-1194: a heapless compound value binding (`.pair`, `.pack`, `.inl`,
+    `.inr` with `own = false` on result and operands) runs `put x` on the
+    ideal side and needs no emitted operation; returning it as a heapless
+    owned result (`resOwn = true`, `own` false on the result slot) is
+    accepted by `startB`, even when `J = true`. -/
+example : FnEmb.ok
+    { J := true, own := [], rv := [], regs := [], n := 4,
+      e := .block (.bind [] (0, 0) (nat_lit 0x4, nat_lit 0x7)
+        (.scope (0, 0) (nat_lit 0x4, nat_lit 0x7) []
+          (.seq (0, 0) (nat_lit 0x4, nat_lit 0x7) (.assign []) (.exit [])))),
+      z0 := D.Tie.ofMask (nat_lit 0x7), C := (0, 0),
+      KC := (D.Tie.ofMask (nat_lit 0x4), D.Tie.ofMask (nat_lit 0x7)), R := [] }
+    [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
+    { params := [], resTy := .prod .int .int, resOwn := true, lends := [], rholds := [],
+      outHolds := [], nvars := 3,
+      body := .block (.letv 2 (.pair 1 1) (.seq (.assign 0 (.var 2)) (.exit 0))) } = true := by
+  decide
+
+/-- A `.pair` whose operand has a drop flag (`own 1 = true`) is refused by
+    `SK.callsB`: heapful compound bindings are not placed as `SK.letMake`. -/
+example : FnEmb.ok
+    { J := false, own := [1], rv := [], regs := [], n := 4,
+      e := .block (.bind [] (0, 0) (nat_lit 0x4, nat_lit 0x7)
+        (.scope (0, 0) (nat_lit 0x4, nat_lit 0x7) []
+          (.seq (0, 0) (nat_lit 0x4, nat_lit 0x7) (.assign []) (.exit [])))),
+      z0 := D.Tie.ofMask (nat_lit 0x7), C := (0, 0),
+      KC := (D.Tie.ofMask (nat_lit 0x4), D.Tie.ofMask (nat_lit 0x7)), R := [] }
+    [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
+    { params := [], resTy := .prod .int .int, resOwn := true, lends := [], rholds := [],
+      outHolds := [], nvars := 3,
+      body := .block (.letv 2 (.pair 1 1) (.seq (.assign 0 (.var 2)) (.exit 0))) } = false := by
+  decide
+
+/-- Heapless `.pack`, `.inl`, and `.inr` bindings are placed the same way. -/
+example : FnEmb.ok
+    { J := false, own := [], rv := [], regs := [], n := 4,
+      e := .block (.bind [] (0, 0) (nat_lit 0x4, nat_lit 0x7)
+        (.scope (0, 0) (nat_lit 0x4, nat_lit 0x7) []
+          (.seq (0, 0) (nat_lit 0x4, nat_lit 0x7) (.assign []) (.exit [])))),
+      z0 := D.Tie.ofMask (nat_lit 0x7), C := (0, 0),
+      KC := (D.Tie.ofMask (nat_lit 0x4), D.Tie.ofMask (nat_lit 0x7)), R := [] }
+    [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
+    { params := [], resTy := .sum .int .int, resOwn := true, lends := [], rholds := [],
+      outHolds := [], nvars := 3,
+      body := .block (.letv 2 (.inl 1 .int) (.seq (.assign 0 (.var 2)) (.exit 0))) } = true := by
+  decide
+
+example : FnEmb.ok
+    { J := false, own := [], rv := [], regs := [], n := 4,
+      e := .block (.bind [] (0, 0) (nat_lit 0x4, nat_lit 0x7)
+        (.scope (0, 0) (nat_lit 0x4, nat_lit 0x7) []
+          (.seq (0, 0) (nat_lit 0x4, nat_lit 0x7) (.assign []) (.exit [])))),
+      z0 := D.Tie.ofMask (nat_lit 0x7), C := (0, 0),
+      KC := (D.Tie.ofMask (nat_lit 0x4), D.Tie.ofMask (nat_lit 0x7)), R := [] }
+    [] [⟨0, [⟨[], [], true⟩], [⟨[], [], 0⟩]⟩] [⟨3, []⟩] 0
+    { params := [], resTy := .fn [3] .any, resOwn := true, lends := [], rholds := [],
+      outHolds := [], nvars := 3,
+      body := .block (.letv 2 (.pack [] .int [] 1 []) (.seq (.assign 0 (.var 2)) (.exit 0))) } =
+      true := by
   decide
 
 end D.Tie

@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Drops.lean places heapless `.pair`, `.pack`, `.inl` and `.inr` bindings** (AGORA-1194): `tv_embed.nu` reads `.letv x (.pair y z)`, `.pack … y …`, `.inl y …` and `.inr … y` as `D.Tie.SK.letMake` (`put x`, `own = false` on the result and operands), mirrors `D.Tie.SK.callsB` on `sink` and in-frame `inout` call arguments, and mirrors `D.Tie.startB`'s allowance of heapless owned return slots (`resOwn = true`, `own = false`). Over the certify corpus, embedded functions rise from 36 to 43 (`struct_fields_read`'s `main`, `struct_raw_text_field_viewing_a_string`'s `main`, `struct_raw_text_field_handed_to_a_reader`'s `main`, `string_grown_by_a_field_byte`'s `main`, `clo_two_captures_passed_to_a_function`'s `main`, `clo_returned_with_a_number_capture`'s `mk_add`, and `option_built_and_matched`'s `pick` now embed).
 - **Drops.lean places a match arm that lends its enum's payload** (AGORA-1196): `tv_embed.nu` reads `.letv x (.getl y)` and `.letv x (.getr y)` as `D.Tie.SK.letLend`, as `D.Tie.SK.ofStmt` now does. A function that matches a result parameter embeds; it was refused with "SK.ofStmt does not read its body: a binding of .getl".
 
 ## [0.7.0] — 2026-12-11

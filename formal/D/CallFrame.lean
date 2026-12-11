@@ -185,7 +185,8 @@ theorem frameRel_mk {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
     (huniq : ∀ x y b, x ∈ S → y ∈ S → b ∈ live →
       fr.val x = some b → fr.flg x = true → fr.val y = some b → fr.flg y = true → x = y)
     (hheld : ∀ b ∈ live, ∃ y ∈ S, fr.val y = some b ∧ fr.flg y = true ∧ Owns m y)
-    (hown : ∀ y ∈ S, Owns m y → ∃ b ∈ live, fr.val y = some b ∧ fr.flg y = true)
+    (hown : ∀ y ∈ S, ∀ v, m.st y = some ⟨true, some v⟩ →
+      (v.ids = [] ∧ fr.flg y = false) ∨ ∃ b ∈ live, fr.val y = some b ∧ fr.flg y = true)
     (hnown : ∀ y ∈ S, ¬ Owns m y → fr.flg y = false) (hh : HeapOK m) :
     ∃ ownMap, FrameRel S m fr live ownMap := by
   classical
@@ -227,27 +228,28 @@ theorem frameRel_mk {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
       subst he; rw [hv1] at hv2; exact hne (Option.some.inj hv2)
     exact hh.disj x1 x2 v1 v2 hne' hx1 hx2 i (hob1 ▸ hi1) (hob2 ▸ hi2)
   · refine ownIff_split (fun v hxv => ?_) (hnown x hx)
-    obtain ⟨b, hb, hv, hf⟩ := hown x hx ⟨v, hxv⟩
-    exact ⟨b, hb, hv, hf, hmap b hb x hx hv hf v hxv⟩
+    rcases hown x hx v hxv with ⟨hv0, hf⟩ | ⟨b, hb, hv, hf⟩
+    · exact .inl ⟨hv0, hf⟩
+    · exact .inr ⟨b, hb, hv, hf, hmap b hb x hx hv hf v hxv⟩
 
 /-- **The frame rule of `FrameRel`, values changed in place**: a store in
-    which every slot of `S` owns a value exactly when it did, and A2's heap
-    invariant holds, relates to the same D frame, each block now standing
-    for the addresses of the value its owner holds now. This is the effect
-    on the caller's frame of a slot a call changes but leaves owned (an
-    `inout` argument, a root a closure or a view changes): the graph's
-    block is the same, only what it holds is new. -/
+    which every slot of `S` owns a value exactly when it did, unflagged slots
+    remain heapless, and A2's heap invariant holds, relates to the same D frame,
+    each block now standing for the addresses of the value its owner holds now. -/
 theorem frameRel_reown {S : List Var} {m m' : Mem} {fr : D.Fr} {live : List Nat}
     {ownMap : Nat → List Nat} (h : FrameRel S m fr live ownMap)
-    (hown : ∀ x ∈ S, Owns m x ↔ Owns m' x) (hh : HeapOK m') :
+    (hown : ∀ x ∈ S, Owns m x ↔ Owns m' x)
+    (hhl : ∀ x ∈ S, fr.flg x = false → ∀ v, m'.st x = some ⟨true, some v⟩ → v.ids = [])
+    (hh : HeapOK m') :
     ∃ ownMap', FrameRel S m' fr live ownMap' := by
   refine frameRel_mk h.nodup h.liveMade h.valMade h.outside h.uniqOwner (fun b hb => ?_)
-    (fun y hy ho => ?_) (fun y hy hn => ?_) hh
+    (fun y hy v hv' => ?_) (fun y hy hn => ?_) hh
   · obtain ⟨y, hy, v, hyv, hv, hf, _⟩ := h.held b hb
     exact ⟨y, hy, hv, hf, (hown y hy).mp ⟨v, hyv⟩⟩
-  · obtain ⟨v, hv⟩ := (hown y hy).mpr ho
-    obtain ⟨b, hb, hvb, hf, _⟩ := (ownIff_of (h.ownIff y hy)).1 v hv
-    exact ⟨b, hb, hvb, hf⟩
+  · obtain ⟨v0, hv0⟩ := (hown y hy).mpr ⟨v, hv'⟩
+    rcases (ownIff_of (h.ownIff y hy)).1 v0 hv0 with ⟨_, hf⟩ | ⟨b, hb, hvb, hf, _⟩
+    · exact .inl ⟨hhl y hy hf v hv', hf⟩
+    · exact .inr ⟨b, hb, hvb, hf⟩
   · exact (ownIff_of (h.ownIff y hy)).2 (fun ho => hn ((hown y hy).mp ho))
 
 /-- The bridge from A2's typing to `Owns`: a binding whose entry owns and is
@@ -378,6 +380,28 @@ theorem frameRel_set {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
     exact ⟨y, hy, v, by simp [Mem.set, upd_ne _ _ hyx, hyv], hv, hf, hob⟩
   uniqOwner := h.uniqOwner
 
+/-- Clearing a heapless owning slot (moving out an unflagged value via `TakeVal.own`)
+    keeps `FrameRel` unchanged. -/
+theorem frameRel_clear_heapless {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
+    {ownMap : Nat → List Nat} (h : FrameRel S m fr live ownMap) {x : Var}
+    (hfx : fr.flg x = false) :
+    FrameRel S (m.set x ⟨true, none⟩) fr live ownMap where
+  nodup := h.nodup
+  liveMade := h.liveMade
+  valMade := h.valMade
+  outside := h.outside
+  addrLive := h.addrLive
+  addrDisj := h.addrDisj
+  ownIff := fun y hy => by
+    by_cases hyx : y = x
+    · subst hyx; simp [Mem.set, hfx]
+    · simp only [Mem.set, upd_ne _ _ hyx]; exact h.ownIff y hy
+  held := fun b hb => by
+    obtain ⟨y, hy, v, hyv, hv, hf, hob⟩ := h.held b hb
+    have hyx : y ≠ x := fun e => by subst e; rw [hfx] at hf; cases hf
+    exact ⟨y, hy, v, by simp [Mem.set, upd_ne _ _ hyx, hyv], hv, hf, hob⟩
+  uniqOwner := h.uniqOwner
+
 /-- `FrameRel` does not read the next fresh variable. -/
 theorem frameRel_nv {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
     {ownMap : Nat → List Nat} (h : FrameRel S m fr live ownMap) (n : Nat) :
@@ -399,6 +423,39 @@ def sinkOps : List (PMode × Ty) → List Var → List D.JOp
   | _ :: ps, _ :: as => sinkOps ps as
   | _, _ => []
 
+/-- Every `sink` argument that `BindParams` binds owns a value in the starting store. -/
+theorem bindParams_sink_owns :
+    ∀ {m m' : Mem} {ps : List (PMode × Ty)} {as : List Var} {base i : Nat},
+      BindParams m ps as base i m' →
+      ∀ p ∈ ps.zip as, p.1.1 = .sink → p.2 < base → Owns m p.2 := by
+  intro m m' ps as base i hb
+  induction hb with
+  | nil => intro p hp; simp at hp
+  | @inp m m' t ps a as base i sl v _ _ _ ih =>
+    intro p hp hps hlt
+    simp only [List.zip_cons_cons, List.mem_cons] at hp
+    rcases hp with rfl | hp
+    · cases hps
+    · obtain ⟨w, hw⟩ := ih p hp hps hlt
+      have hne : p.2 ≠ base + i := Nat.ne_of_lt (Nat.lt_of_lt_of_le hlt (Nat.le_add_right _ _))
+      exact ⟨w, by simpa [Mem.set, upd_ne _ _ hne] using hw⟩
+  | @sink m m' t ps a as base i v hav _ ih =>
+    intro p hp hps hlt
+    simp only [List.zip_cons_cons, List.mem_cons] at hp
+    rcases hp with rfl | hp
+    · exact ⟨v, hav⟩
+    · obtain ⟨w, hw⟩ := ih p hp hps hlt
+      have hne : p.2 ≠ base + i := Nat.ne_of_lt (Nat.lt_of_lt_of_le hlt (Nat.le_add_right _ _))
+      by_cases hpa : p.2 = a
+      · subst hpa; simp [Mem.set, upd_ne _ _ hne] at hw
+      · exact ⟨w, by simpa [Mem.set, upd_ne _ _ hne, upd_ne _ _ hpa] using hw⟩
+  | @inout m m' b t ps a as base i _ ih =>
+    intro p hp hps hlt
+    simp only [List.zip_cons_cons, List.mem_cons] at hp
+    rcases hp with rfl | hp
+    · cases hps
+    · exact ih p hp hps hlt
+
 /-- **Binding the parameters, on the caller's frame**: the `sink` arguments'
     hand-overs run on the D frame (`sinkOps`) and leave it related to the
     store the binding leaves; the callee's slots, at `base` and above, are
@@ -407,32 +464,45 @@ theorem bindParams_frame {S : List Var} :
     ∀ {m m' : Mem} {ps : List (PMode × Ty)} {as : List Var} {base i : Nat},
       BindParams m ps as base i m' → (∀ a ∈ as, a ∈ S) → (∀ y ∈ S, y < base) →
       ∀ {st : D.JState} {ownMap : Nat → List Nat}, FrameRel S m st.fr st.live ownMap →
+        (∀ p ∈ ps.zip as, p.1.1 = .sink → st.fr.flg p.2 = true) →
         ∃ st', runJOps (sinkOps ps as) st = some st' ∧ st'.lentB = st.lentB ∧ st'.jr = st.jr ∧
           FrameRel S m' st'.fr st'.live ownMap := by
   intro m m' ps as base i hb
   induction hb with
-  | nil => intro _ _ st _ hr; exact ⟨st, rfl, rfl, rfl, hr⟩
+  | nil => intro _ _ st _ hr _; exact ⟨st, rfl, rfl, rfl, hr⟩
   | @inp m m' t ps a as base i sl v _ _ _ ih =>
-    intro has hlt st ownMap hr
+    intro has hlt st ownMap hr hflg
     have hout : base + i ∉ S := fun h =>
       Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right base i) (hlt _ h))
     exact ih (fun a' h => has a' (List.mem_cons_of_mem _ h)) hlt (frameRel_set hr (Or.inl hout))
-  | @sink m m' t ps a as base i v hav _ ih =>
-    intro has hlt st ownMap hr
+      (fun p hp => hflg p (List.mem_cons_of_mem _ hp))
+  | @sink m m' t ps a as base i v hav hb' ih =>
+    intro has hlt st ownMap hr hflg
     obtain ⟨fr, live, lentB, jr⟩ := st
     have haS : a ∈ S := has a List.mem_cons_self
-    obtain ⟨b, _, _, _, h1, h2, hr1⟩ := tie_sink_jop hr haS hav lentB jr
+    have hfa : fr.flg a = true := hflg ((.sink, t), a) List.mem_cons_self rfl
+    obtain ⟨b, _, _, _, h1, h2, hr1⟩ := tie_sink_jop hr haS hav hfa lentB jr
     have hout : base + i ∉ S := fun h =>
       Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right base i) (hlt _ h))
+    have hflg' : ∀ p ∈ ps.zip as, p.1.1 = .sink → D.upd fr.flg a false p.2 = true := by
+      intro p hp hps
+      have hne : p.2 ≠ a := fun e => by
+        obtain ⟨w, hw⟩ := bindParams_sink_owns hb' p hp hps (hlt p.2 (has p.2 (List.mem_cons_of_mem _ (List.of_mem_zip hp).2)))
+        have hltA : a < base + i := Nat.lt_of_lt_of_le (hlt a haS) (Nat.le_add_right _ _)
+        rw [e] at hw
+        simp [Mem.set, upd_ne _ _ (Nat.ne_of_lt hltA)] at hw
+      simp only [D.upd, hne, ite_false]
+      exact hflg p (List.mem_cons_of_mem _ hp) hps
     obtain ⟨st', hrun, hl, hj, hr'⟩ := ih (fun a' h => has a' (List.mem_cons_of_mem _ h)) hlt
       (st := ⟨⟨fr.val, D.upd fr.flg a false, fr.next⟩, live.erase b, lentB, jr⟩)
-      (frameRel_set hr1 (Or.inl hout))
+      (frameRel_set hr1 (Or.inl hout)) hflg'
     refine ⟨st', ?_, hl, hj, hr'⟩
     simp only [sinkOps, runJOps, h1, Option.bind_some, h2]
     exact hrun
   | @inout m m' b t ps a as base i _ ih =>
-    intro has hlt st ownMap hr
+    intro has hlt st ownMap hr hflg
     exact ih (fun a' h => has a' (List.mem_cons_of_mem _ h)) hlt hr
+      (fun p hp => hflg p (List.mem_cons_of_mem _ hp))
 
 /-- Binding the parameters gives no caller slot a value it did not own. -/
 theorem bindParams_owns : ∀ {m m' : Mem} {ps : List (PMode × Ty)} {as : List Var} {base i : Nat},
@@ -463,11 +533,12 @@ theorem bindParams_owns : ∀ {m m' : Mem} {ps : List (PMode × Ty)} {as : List 
 theorem letcall_frame {S : List Var} {m m' : Mem} {fn : Fn} {args : List Var} {x : Var}
     (hx : m.st x = none) (hb : BindParams m fn.params args m.nv 0 m')
     (hargs : ∀ a ∈ args, a ∈ S) (hlt : ∀ y ∈ S, y < m.nv)
-    {st : D.JState} {ownMap : Nat → List Nat} (hr : FrameRel S m st.fr st.live ownMap) :
+    {st : D.JState} {ownMap : Nat → List Nat} (hr : FrameRel S m st.fr st.live ownMap)
+    (hflg : ∀ p ∈ fn.params.zip args, p.1.1 = .sink → st.fr.flg p.2 = true) :
     ∃ st', runJOps (sinkOps fn.params args) st = some st' ∧ st'.lentB = st.lentB ∧ st'.jr = st.jr ∧
       FrameRel S { (m'.set x ⟨fn.resOwn, none⟩).set (m.nv + fn.params.length) ⟨fn.resOwn, none⟩
                     with nv := m.nv + fn.nvars } st'.fr st'.live ownMap := by
-  obtain ⟨st', hrun, hl, hj, hr'⟩ := bindParams_frame hb hargs hlt hr
+  obtain ⟨st', hrun, hl, hj, hr'⟩ := bindParams_frame hb hargs hlt hr hflg
   refine ⟨st', hrun, hl, hj, ?_⟩
   have h1 := frameRel_set hr' (x := x) (sl := ⟨fn.resOwn, none⟩) (by
     by_cases hxS : x ∈ S
@@ -490,6 +561,7 @@ addresses are the owners' values'. -/
 theorem frameRel_new_owner {S : List Var} {m m' : Mem} {st : D.JState}
     {ownMap : Nat → List Nat} (hr : FrameRel S m st.fr st.live ownMap) {x : Var} (hxS : x ∈ S)
     (hnx : ¬ Owns m x) (hx' : Owns m' x) (hiff : ∀ y ∈ S, y ≠ x → (Owns m y ↔ Owns m' y))
+    (hhl : ∀ y ∈ S, y ≠ x → st.fr.flg y = false → ∀ v, m'.st y = some ⟨true, some v⟩ → v.ids = [])
     (hh : HeapOK m') :
     ∃ st', D.stepJC st (.new x) = some st' ∧ st'.lentB = st.lentB ∧ st'.jr = st.jr ∧
       ∃ ownMap', FrameRel S m' st'.fr st'.live ownMap' := by
@@ -542,12 +614,15 @@ theorem frameRel_new_owner {S : List Var} {m m' : Mem} {st : D.JState}
     · obtain ⟨y, hy, hyx, hv, hf, ho⟩ := hold b hb
       exact ⟨y, hy, by simp [D.upd, hyx, hv], by simp [D.upd, hyx, hf],
         (hiff y hy hyx).mp ho⟩
-  · intro y hy ho
+  · intro y hy v hv'
     by_cases hyx : y = x
-    · subst hyx; exact ⟨n, List.mem_cons_self, by simp [D.upd], by simp [D.upd]⟩
-    · obtain ⟨b, hb, hv, hf, _⟩ := (ownIff_of (hr.ownIff y hy)).1 _ ((hiff y hy hyx).mpr ho).choose_spec
-      simp only at hv hf
-      exact ⟨b, List.mem_cons_of_mem _ hb, by simp [D.upd, hyx, hv], by simp [D.upd, hyx, hf]⟩
+    · subst hyx; exact .inr ⟨n, List.mem_cons_self, by simp [D.upd], by simp [D.upd]⟩
+    · obtain ⟨v0, hv0⟩ := (hiff y hy hyx).mpr ⟨v, hv'⟩
+      rcases (ownIff_of (hr.ownIff y hy)).1 v0 hv0 with ⟨_, hf⟩ | ⟨b, hb, hv, hf, _⟩
+      · simp only at hf
+        exact .inl ⟨hhl y hy hyx hf v hv', by simp [D.upd, hyx, hf]⟩
+      · simp only at hv hf
+        exact .inr ⟨b, List.mem_cons_of_mem _ hb, by simp [D.upd, hyx, hv], by simp [D.upd, hyx, hf]⟩
   · intro y hy hn
     by_cases hyx : y = x
     · exact absurd (hyx ▸ hx') hn
