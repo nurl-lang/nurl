@@ -46,6 +46,21 @@ $ `stdlib/ext/http3_conn.nu`
     ^ ( check_int label got want )
 }
 
+// An extended CONNECT whole (method, :scheme, :authority, :path), with a
+// `:protocol` and one more field: the case's own fault is then the only one.
+@ run_ext6 s label i want s proto s n5 s v5 → i {
+    : ( Vec Header ) hs ( vec_new [Header] )
+    ( vec_push [Header] hs ( header_new `:method` `CONNECT` ) )
+    ( vec_push [Header] hs ( header_new `:protocol` proto ) )
+    ( vec_push [Header] hs ( header_new `:scheme` `https` ) )
+    ( vec_push [Header] hs ( header_new `:authority` `h` ) )
+    ( vec_push [Header] hs ( header_new `:path` `/ws` ) )
+    ? > ( nurl_str_len n5 ) 0 { ( vec_push [Header] hs ( header_new n5 v5 ) ) } {}
+    : i got ( _h3_validate_request_ext hs T )
+    ( vec_free [Header] hs )
+    ^ ( check_int label got want )
+}
+
 @ main → i {
     : ~ i fails 0
     : i E 270
@@ -78,7 +93,14 @@ $ `stdlib/ext/http3_conn.nu`
     = fails + fails ( run_ext `ext_without_path` E `:method` `CONNECT` `:protocol` `websocket` `:scheme` `https` `:authority` `h` `` `` )
     = fails + fails ( run_ext `ext_without_scheme` E `:method` `CONNECT` `:protocol` `websocket` `:authority` `h` `:path` `/ws` `` `` )
     = fails + fails ( run_ext `ext_without_authority` E `:method` `CONNECT` `:protocol` `websocket` `:scheme` `https` `:path` `/ws` `host` `h` )
-    = fails + fails ( run_ext `ext_duplicate_protocol` E `:method` `CONNECT` `:protocol` `websocket` `:protocol` `websocket` `:authority` `h` `:path` `/ws` )
+    = fails + fails ( run_ext6 `ext_whole` 0 `websocket` `sec-websocket-version` `13` )
+    = fails + fails ( run_ext6 `ext_duplicate_protocol` E `websocket` `:protocol` `websocket` )
+    = fails + fails ( run_ext6 `ext_empty_protocol` E `` `` `` )
+    // a value with CR or LF would forge a field once carried into an
+    // HTTP/1.1 head (a proxy's upgrade): malformed, as on HTTP/2
+    = fails + fails ( run_ext6 `ext_protocol_crlf` E `websocket\r\nx-injected: yes` `` `` )
+    = fails + fails ( run `crlf_in_value` E `:method` `GET` `:scheme` `https` `:authority` `h` `:path` `/` `accept` `a\r\nx-injected: yes` )
+    = fails + fails ( run `lf_in_value` E `:method` `GET` `:scheme` `https` `:authority` `h` `:path` `/` `accept` `a\nb` )
     ? == fails 0 { ( nurl_print `http3_request_validate: all PASS\n` ) } { ( nurl_print `http3_request_validate: FAILURES\n` ) }
     ^ fails
 }

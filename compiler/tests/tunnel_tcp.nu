@@ -6,6 +6,7 @@
 // relay already held for the echo side (as a proxy holds what came with
 // a head) go first. The client's close ends the tunnel as "a closed". A
 // tunnel nobody uses ends on its idle bound.
+// requires: live fibers
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
@@ -52,6 +53,14 @@ $ `stdlib/ext/tunnel.nu`
 }
 
 // the relay: one client joined to the echo server, its stats sent on `out`
+// A relay that could not start: its whole record (end, both counts), so
+// the reader takes three as from a tunnel and reports it.
+@ __fail3 ( Channel i ) out → v {
+    : b _a ( chan_send [i] out -1 )
+    : b _b ( chan_send [i] out -1 )
+    : b _c ( chan_send [i] out -1 )
+}
+
 @ relay TcpListener l i echo_port i idle ( Vec u ) pre ( Channel i ) out → v {
     ?? ( tcp_accept_async l ) {
         T c → {
@@ -64,10 +73,10 @@ $ `stdlib/ext/tunnel.nu`
                     : b _t ( chan_send [i] out . st a_to_b )
                     : b _u ( chan_send [i] out . st b_to_a )
                 }
-                F _ → { : b _s ( chan_send [i] out -1 ) }
+                F _ → { ( __fail3 out ) }
             }
         }
-        F _ → { : b _s ( chan_send [i] out -1 ) }
+        F _ → { ( __fail3 out ) }
     }
 }
 
@@ -90,7 +99,7 @@ $ `stdlib/ext/tunnel.nu`
 }
 
 @ client → i {
-    : TcpConn c ?? ( tcp_connect `127.0.0.1` 18962 ) { T x → x F _ → { ^ 100 } }
+    : TcpConn c ?? ( tcp_connect `127.0.0.1` 18969 ) { T x → x F _ → { ^ 100 } }
     : ~ i bad 0
     ?? ( tcp_write_all c ( bytes_from_str `hello` ) ) { T _ → {} F _ → { = bad + bad 1 } }
     : ( Vec u ) g ( read_exact c 9 )
@@ -118,8 +127,8 @@ $ `stdlib/ext/tunnel.nu`
 
 @ main → i {
     ( runtime_init 2 )
-    : TcpListener el ?? ( tcp_listen `127.0.0.1` 18961 ) { T x → x F _ → { ( nurl_println `listen failed` ) ^ 1 } }
-    : TcpListener rl ?? ( tcp_listen `127.0.0.1` 18962 ) { T x → x F _ → { ( nurl_println `listen failed` ) ^ 1 } }
+    : TcpListener el ?? ( tcp_listen `127.0.0.1` 18968 ) { T x → x F _ → { ( nurl_println `listen failed` ) ^ 1 } }
+    : TcpListener rl ?? ( tcp_listen `127.0.0.1` 18969 ) { T x → x F _ → { ( nurl_println `listen failed` ) ^ 1 } }
     : Atomic erd ( atomic_new 0 )
     : Atomic ewr ( atomic_new 0 )
     : Atomic erd2 ( Atomic_share erd )
@@ -128,7 +137,7 @@ $ `stdlib/ext/tunnel.nu`
     : ( Channel i ) stats ( chan_new [i] )
     : ( Channel i ) s2 ( Channel_share [i] stats )
     // bytes the relay holds for the echo side before the client sends any
-    ( spawn \ → v { ( relay rl 18961 5000 ( bytes_from_str `pre:` ) s2 ) } )
+    ( spawn \ → v { ( relay rl 18968 5000 ( bytes_from_str `pre:` ) s2 ) } )
     : ( Channel i ) res ( chan_new [i] )
     : ( Channel i ) r2 ( Channel_share [i] res )
     : Thread t ?? ( thread_spawn \ → v { : b _s ( chan_send [i] r2 ( client ) ) } ) { T x → x F _ → { ( nurl_println `thread_spawn failed` ) ^ 1 } }
@@ -147,11 +156,11 @@ $ `stdlib/ext/tunnel.nu`
         ( nurl_print ` echo_read=` ) ( nurl_print_int ( atomic_load erd ) ) ( nurl_print ` echo_wrote=` ) ( nurl_print_int ( atomic_load ewr ) ) ( nurl_println `` )
     } {}
     // a tunnel nobody uses ends on its idle bound
-    : TcpListener rl2 ?? ( tcp_listen `127.0.0.1` 18963 ) { T x → x F _ → { ( nurl_println `listen failed` ) ^ 1 } }
+    : TcpListener rl2 ?? ( tcp_listen `127.0.0.1` 18970 ) { T x → x F _ → { ( nurl_println `listen failed` ) ^ 1 } }
     : ( Channel i ) s3 ( Channel_share [i] stats )
-    ( spawn \ → v { ( relay rl2 18961 300 ( vec_new [u] ) s3 ) } )
+    ( spawn \ → v { ( relay rl2 18968 300 ( vec_new [u] ) s3 ) } )
     : i t0 ( monotonic_ms )
-    : TcpConn idle ?? ( tcp_connect `127.0.0.1` 18963 ) { T x → x F _ → { ( nurl_println `connect failed` ) ^ 1 } }
+    : TcpConn idle ?? ( tcp_connect `127.0.0.1` 18970 ) { T x → x F _ → { ( nurl_println `connect failed` ) ^ 1 } }
     : i iend ?? ( chan_recv [i] stats ) { T x → x F → -1 }
     : i _a ?? ( chan_recv [i] stats ) { T x → x F → -1 }
     : i _b ?? ( chan_recv [i] stats ) { T x → x F → -1 }

@@ -29,5 +29,10 @@ ext_protocol_on_get: PASS
 ext_without_path: PASS
 ext_without_scheme: PASS
 ext_without_authority: PASS
+ext_whole: PASS
 ext_duplicate_protocol: PASS
+ext_empty_protocol: PASS
+ext_protocol_crlf: PASS
+crlf_in_value: PASS
+lf_in_value: PASS
 http3_request_validate: all PASS

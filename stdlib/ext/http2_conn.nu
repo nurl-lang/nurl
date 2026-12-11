@@ -848,6 +848,7 @@ $ `stdlib/core/mem.nu`
                                 // SETTINGS said we take it
                                 ? & ext_connect != 0 ( __h2_eq_ci nm `:protocol` ) {
                                     = n_protocol + n_protocol 1
+                                    ? == 0 ( nurl_str_len vl ) { = bad T } {}
                                 } {
                                     // Unknown pseudo OR a response-only pseudo
                                     // (e.g. :status) in a request block.

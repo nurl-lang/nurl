@@ -32,7 +32,11 @@
 //                                            tunnel is open); the error is an H3ClientErr code, or
 //                                            the status when it was not a 2xx (≥ 100), or 6 when
 //                                            the server's SETTINGS did not take extended CONNECT
-//   ( h3_client_stream_send cl sid bytes fin ) → b   bytes onto the tunnel (one DATA frame); fin ends our side
+//                                            (H3NoExtendedConnect)
+//   ( h3_client_stream_status cl sid )    → i     the status the server answered the stream with (0: none yet)
+//   ( h3_client_stream_send cl sid bytes fin timeout_ms ) → b   bytes onto the tunnel (one DATA
+//                                            frame, waiting up to timeout_ms for room for all of
+//                                            it); fin ends our side. F: no room, or the connection gone
 //   ( h3_client_stream_recv cl sid timeout_ms ) → !( Vec u ) i
 //                                            OWNED: what the server sent since the last call, once
 //                                            there is some; empty: the server ended its side.
@@ -73,6 +77,7 @@ $ `stdlib/core/mem.nu`
     ( Vec u ) body
     i done
     i err  // H3ClientErr code once the stream failed (0 none)
+    i tx_fin  // a tunnel (h3_client_stream_send): our side ended (FIN queued)
 }
 
 : H3ClientImpl {
@@ -119,6 +124,7 @@ $ `stdlib/core/mem.nu`
     ? == e 3 { ^ `H3Protocol` } {}
     ? == e 4 { ^ `H3TooLarge` } {}
     ? == e 5 { ^ `H3Refused` } {}
+    ? == e 6 { ^ `H3NoExtendedConnect` } {}
     ^ `H3Ok`
 }
 
@@ -134,7 +140,7 @@ $ `stdlib/core/mem.nu`
 
 @ __h3c_stream_new i id i kind → H3CStreamBox {
     ^ @ H3CStreamBox { ( shared_new [H3CStream] @ H3CStream {
-            id kind ( vec_new [u] ) 0 0 ( vec_new [Header] ) ( vec_new [u] ) 0 0
+            id kind ( vec_new [u] ) 0 0 ( vec_new [Header] ) ( vec_new [u] ) 0 0 0
         } ) }
 }
 
@@ -684,12 +690,37 @@ $ `stdlib/core/mem.nu`
     ^ @ !i i { T sid }
 }
 
-@ h3_client_stream_send H3Client h__h i sid ( Vec u ) bytes b fin → b {
+@ h3_client_stream_status H3Client h__h i sid → i {
     : *H3ClientImpl h ( __H3Client_ptr h__h )
-    ? ! ( h3_client_alive h__h ) { ^ F } {}
+    : *H3CStream s ( __h3c_stream_get h sid )
+    ? == # i s 0 { ^ 0 } {}
+    ^ . s status
+}
+
+// A stream already open goes on after a GOAWAY (which only refuses new
+// ones): the connection's health is what matters here. The frame goes
+// whole or not at all — a part of one would leave the stream's framing
+// broken — so it waits for the room.
+@ h3_client_stream_send H3Client h__h i sid ( Vec u ) bytes b fin i timeout_ms → b {
+    : *H3ClientImpl h ( __H3Client_ptr h__h )
+    : QuicConn c . h c
+    ? | != . h failed 0 != ( quic_conn_state c ) 1 { ^ F } {}
     : ( Vec u ) wire ( vec_with_cap [u] + ( vec_len [u] bytes ) 16 )
     ? > ( vec_len [u] bytes ) 0 { ( h3_push_frame wire ( h3_ft_data ) bytes ) } {}
-    : i n ( quic_conn_stream_send . h c sid wire fin )
+    : i deadline + ( __h3c_now ) timeout_ms
+    ~ T {
+        : i room ( quic_conn_stream_room c sid )
+        ? < room 0 { ^ F } {}
+        ? >= room ( vec_len [u] wire ) { break } {}
+        : i now ( __h3c_now )
+        ? >= now deadline { ^ F } {}
+        ? ! ( __h3c_turn h - deadline now ) { ^ F } {}
+    }
+    : i n ( quic_conn_stream_send c sid wire fin )
+    ? & fin >= n 0 {
+        : *H3CStream s ( __h3c_stream_get h sid )
+        ? != # i s 0 { = . s tx_fin 1 } {}
+    } {}
     ( quic_client_pump . h qc )
     ^ >= n 0
 }
@@ -712,10 +743,12 @@ $ `stdlib/core/mem.nu`
     : *H3ClientImpl h ( __H3Client_ptr h__h )
     : QuicConn c . h c
     ? == ( quic_conn_state c ) 1 {
+        // each half on its own: the server's FIN (done) says nothing of
+        // ours, and a side still open would keep the stream retained
         : *H3CStream s ( __h3c_stream_get h sid )
-        ? & != # i s 0 == . s done 0 {
-            ( quic_conn_stream_reset c sid ( h3_err_request_cancelled ) )
-            ( quic_conn_stream_stop_sending c sid ( h3_err_request_cancelled ) )
+        ? != # i s 0 {
+            ? == . s tx_fin 0 { ( quic_conn_stream_reset c sid ( h3_err_request_cancelled ) ) } {}
+            ? == . s done 0 { ( quic_conn_stream_stop_sending c sid ( h3_err_request_cancelled ) ) } {}
         } {}
         ( quic_client_pump . h qc )
     } {}

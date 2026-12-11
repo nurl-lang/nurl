@@ -77,7 +77,6 @@ $ `head.nu`
     : ~ i ia -1
     : ~ i ipr -1
     : ~ b clen F
-    : ~ b wskey F
     : ~ b wsver F
     : ~ i k 0
     ~ < k n {
@@ -92,7 +91,6 @@ $ `head.nu`
         } {}
         ? == c0 99 { ? ( __h2_is . h name `content-length` ) { = clen T } {} } {}
         ? == c0 115 {
-            ? ( __h2_is . h name `sec-websocket-key` ) { = wskey T } {}
             ? ( __h2_is . h name `sec-websocket-version` ) { = wsver T } {}
         } {}
         = k + k 1
@@ -131,7 +129,11 @@ $ `head.nu`
         : b pseudo & > ( slice_len [u] nb ) 0 == ( slice_byte nb 0 ) 58
         // :authority, when there is one, is the Host
         : b host & >= ia 0 ( __h2_is . h name `host` )
-        ? ! | pseudo host {
+        // An extended CONNECT's upgrade carries no body framing (the
+        // stream's DATA is the tunnel's, not a body), and its key is
+        // nproxy's own: a key from the stream's client is not passed on.
+        : b drop & ext | | ( __h2_is . h name `content-length` ) ( __h2_is . h name `sec-websocket-key` ) ( __h2_is . h name `transfer-encoding` )
+        ? ! | | pseudo host drop {
             ? ( __h2_is . h name `cookie` ) {
                 ? ! cookie {
                     ( bytes_extend_str rb `cookie: ` )
@@ -164,11 +166,10 @@ $ `head.nu`
         ( bytes_extend_slice rb ( string_bytes pr ) )
         ( bytes_extend_str rb `\r\n` )
         ? ( hd_ci_eq ( string_bytes pr ) 0 ( string_len pr ) `websocket` ) {
-            ? ! wskey {
-                ( bytes_extend_str rb `Sec-WebSocket-Key: ` )
-                ( bytes_extend_slice rb ( string_bytes ( __h2_ws_key ) ) )
-                ( bytes_extend_str rb `\r\n` )
-            } {}
+            // always nproxy's own (RFC 8441 §5: the stream's client sends none)
+            ( bytes_extend_str rb `Sec-WebSocket-Key: ` )
+            ( bytes_extend_slice rb ( string_bytes ( __h2_ws_key ) ) )
+            ( bytes_extend_str rb `\r\n` )
             ? ! wsver { ( bytes_extend_str rb `Sec-WebSocket-Version: 13\r\n` ) } {}
         } {}
         // the stream's DATA is the tunnel's, not a body

@@ -279,6 +279,18 @@ $ `stdlib/ext/server_stream.nu`
 
 @ __h3_eq s a s b → b { ^ != 0 ( nurl_str_eq a b ) }
 
+// Does the value hold NUL, CR or LF?
+@ __h3_value_bad String v → b {
+    : i n ( string_len v )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( string_get v k )
+        ? | | == c 0 == c 10 == c 13 { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 // 0 when the field section is a valid request; else H3_MESSAGE_ERROR.
 @ _h3_validate_request ( Vec Header ) hs → i { ^ ( _h3_validate_request_ext hs F ) }
 
@@ -303,6 +315,10 @@ $ `stdlib/ext/server_stream.nu`
         : s nm ( string_data . hh name )
         : s vl ( string_data . hh value )
         ? ! ( __h3_lower_ok nm ) { ^ ( h3_err_message_error ) } {}
+        // a value must not hold NUL, CR or LF (RFC 9114 §4.2, RFC 9110
+        // §5.5): carried into an HTTP/1.1 head they would end a field and
+        // forge another (HTTP/2's check is __h2_value_malformed)
+        ? ( __h3_value_bad . hh value ) { ^ ( h3_err_message_error ) } {}
         ? == ( nurl_str_get nm 0 ) 58 {
             ? != regular_seen 0 { ^ ( h3_err_message_error ) } {}
             ? ( __h3_eq nm `:method` ) {
@@ -327,6 +343,7 @@ $ `stdlib/ext/server_stream.nu`
                         } {
                             ? & ext_connect ( __h3_eq nm `:protocol` ) {
                                 ? != seen_protocol 0 { ^ ( h3_err_message_error ) } {}
+                                ? == ( nurl_str_len vl ) 0 { ^ ( h3_err_message_error ) } {}
                                 = seen_protocol 1
                             } {
                                 // :status, :protocol where no extended CONNECT is offered, anything else

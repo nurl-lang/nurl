@@ -508,7 +508,10 @@ stream) is offered with `H2MuxOpts ext_connect` (or
 `SETTINGS_ENABLE_CONNECT_PROTOCOL`, a request `:method CONNECT` with
 `:protocol` reaches the handler (`sstream_is_tunnel`), and a `2xx` answer
 opens the tunnel — the stream's DATA both ways, with no body limit over
-it. HTTP/3 offers the same (RFC 9220) with `http3_server_set_ext_connect`.
+it. HTTP/3 offers the same (RFC 9220) with `http3_server_set_ext_connect`
+on a server made by `http3_server_new_streams` (the streaming mode: a tunnel
+needs a stream its handler reads and writes as it goes), called before
+`http3_server_run`; the ordinary HTTP/3 server never offers it.
 The clients open one with `h2_client_open_protocol` (after
 `h2_client_ext_connect` says the server takes it) and
 `h3_client_open_protocol` / `h3_client_stream_send` /
@@ -568,7 +571,8 @@ the HTTP/1.1 and HTTP/2 reports.
 Limits, stated rather than hidden: no 0-RTT, no Retry / address-validation
 tokens, no `preferred_address`, no stateless-reset emission, no ECN
 marking, no path migration beyond following a validated peer address, no
-server push, no extended CONNECT; 1-RTT packets that arrive before the
+server push, no extended CONNECT in the ordinary (buffered) server mode —
+the streaming mode offers it on request (above); 1-RTT packets that arrive before the
 client's Finished are dropped (the peer's PTO resends them); the HttpApp
 handler runs synchronously inside the connection's loop, as it does for
 HTTP/2. `http3_server_new_streams` is the streaming mode: every request

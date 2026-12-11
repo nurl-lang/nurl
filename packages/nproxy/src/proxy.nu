@@ -308,10 +308,105 @@ $ `stdlib/ext/tunnel.nu`
     ? ! & ws . h upgrade { ^ F } {}
     : ~ i k 0
     ~ < k . h nhdr {
-        ? & == ( hd_kind hs k ) ( hd_kind_upgrade ) ( hd_ci_eq b ( hd_value_off hs k ) ( hd_value_len hs k ) `h2c` ) { ^ F } {}
+        // every protocol the field offers: `websocket, h2c` names h2c too
+        ? & == ( hd_kind hs k ) ( hd_kind_upgrade ) ( __px_list_has b ( hd_value_off hs k ) ( hd_value_len hs k ) `h2c` ) { ^ F } {}
         = k + k 1
     }
     ^ T
+}
+
+// Does the comma-separated list at `b[off, off + len)` name protocol `p`
+// (its name, case aside, with or without a `/version`)?
+@ __px_list_has ( Slice u ) b i off i len s p → b {
+    : i pn ( nurl_str_len p )
+    : i e + off len
+    : ~ i k off
+    ~ < k e {
+        // one item: spaces off both ends
+        ~ & < k e | == ( slice_byte b k ) 32 == ( slice_byte b k ) 9 { = k + k 1 }
+        : i s0 k
+        ~ & < k e != ( slice_byte b k ) 44 { = k + k 1 }
+        : ~ i s1 k
+        ~ & > s1 s0 | == ( slice_byte b - s1 1 ) 32 == ( slice_byte b - s1 1 ) 9 { = s1 - s1 1 }
+        // the name: up to a `/`
+        : ~ i ne s0
+        ~ & < ne s1 != ( slice_byte b ne ) 47 { = ne + ne 1 }
+        ? & == - ne s0 pn ( hd_ci_eq b s0 pn p ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// The request's Upgrade value (what the switch may take up), copied.
+@ __px_offer ( Slice u ) b ( Vec i ) hs i n → ( Vec u ) {
+    : ( Vec u ) o ( vec_new [u] )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( hd_kind hs k ) ( hd_kind_upgrade ) {
+            ? > ( vec_len [u] o ) 0 { ( vec_push [u] o 44 ) } {}
+            ( bytes_extend_slice o ( slice_window [u] b ( hd_value_off hs k ) ( hd_value_len hs k ) ) )
+        } {}
+        = k + k 1
+    }
+    ^ o
+}
+
+// Does the switch's Upgrade take up only what was offered (RFC 9110
+// §7.8: the server names the protocol it switches to, from the client's
+// list)? Each protocol it names must be in `offer`, exactly, case aside.
+@ __px_switch_offered ( Vec u ) offer ( Slice u ) b ( Vec i ) hs i n → b {
+    : ( Slice u ) ob ( slice_from_vec [u] offer )
+    : i olen ( vec_len [u] offer )
+    : ~ b named F
+    : ~ i k 0
+    ~ < k n {
+        ? == ( hd_kind hs k ) ( hd_kind_upgrade ) {
+            : i vo ( hd_value_off hs k )
+            : i ve + vo ( hd_value_len hs k )
+            : ~ i j vo
+            ~ < j ve {
+                ~ & < j ve | == ( slice_byte b j ) 32 == ( slice_byte b j ) 9 { = j + j 1 }
+                : i s0 j
+                ~ & < j ve != ( slice_byte b j ) 44 { = j + j 1 }
+                : ~ i s1 j
+                ~ & > s1 s0 | == ( slice_byte b - s1 1 ) 32 == ( slice_byte b - s1 1 ) 9 { = s1 - s1 1 }
+                ? > s1 s0 {
+                    ? ! ( __px_list_item ob olen b s0 - s1 s0 ) { ^ F } {}
+                    = named T
+                } {}
+                = j + j 1
+            }
+        } {}
+        = k + k 1
+    }
+    ^ named
+}
+
+// Is `b[at, at + n)` an item of the list `ob[0, olen)`, case aside?
+@ __px_list_item ( Slice u ) ob i olen ( Slice u ) b i at i n → b {
+    : ~ i k 0
+    ~ < k olen {
+        ~ & < k olen | == ( slice_byte ob k ) 32 == ( slice_byte ob k ) 9 { = k + k 1 }
+        : i s0 k
+        ~ & < k olen != ( slice_byte ob k ) 44 { = k + k 1 }
+        : ~ i s1 k
+        ~ & > s1 s0 | == ( slice_byte ob - s1 1 ) 32 == ( slice_byte ob - s1 1 ) 9 { = s1 - s1 1 }
+        ? == - s1 s0 n {
+            : ~ b same T
+            : ~ i q 0
+            ~ & same < q n {
+                : ~ i x ( slice_byte ob + s0 q )
+                : ~ i y ( slice_byte b + at q )
+                ? & >= x 65 <= x 90 { = x + x 32 } {}
+                ? & >= y 65 <= y 90 { = y + y 32 } {}
+                = same == x y
+                = q + q 1
+            }
+            ? same { ^ T } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
 }
 
 // `ui`: the location's upstream group; `ws`: the location passes an
@@ -350,6 +445,14 @@ $ `stdlib/ext/tunnel.nu`
     }
     : ( Slice u ) rbs ( slice_from_vec [u] rb )
     : b upg ( __px_upgrade_ok rbs . cx hs h ws )
+    // A stream's upgrade is an extended CONNECT: one that cannot go on
+    // (`:protocol h2c`) is refused, as any 2xx would tell the client a
+    // tunnel opened. (On HTTP/1.1 the request goes on without it.)
+    ? & & ! upg != . cx proto 1 . h upgrade {
+        ( sv_simple cx 501 `` `` T ho )
+        ^ T
+    } {}
+    : ( Vec u ) offer ? upg ( __px_offer rbs . cx hs . h nhdr ) ( vec_new [u] )
     ? ! ( __px_request_head cx rbs h cfg upg ) {
         ( sv_simple cx 400 `` `` T ho )
         ^ T
@@ -442,7 +545,7 @@ $ `stdlib/ext/tunnel.nu`
         ( vec_clear [u] . cx ub )
         : i got ( __px_read_head cx up )
         ? >= got 0 {
-            : i r ( __px_response rt cx up h got rb upg )
+            : i r ( __px_response rt cx up h got rb upg offer )
             ( up_end u k )
             // a broken response counts against the server, as a failed
             // connect does (a client that went away does not)
@@ -486,7 +589,8 @@ $ `stdlib/ext/tunnel.nu`
 // carry another request. `upg`: the request's upgrade went on, and a
 // `101` joins the two connections into a tunnel, with `rb` — what the
 // client sent past its head — first.
-@ __px_response Rt rt inout Cx cx TcpConn up ReqHead h i end0 ( Vec u ) rb b upg → i {
+// `offer`: the protocols the upgrade offered (its Upgrade value).
+@ __px_response Rt rt inout Cx cx TcpConn up ReqHead h i end0 ( Vec u ) rb b upg ( Vec u ) offer → i {
     : ~ i end end0
     : b head_req == . h method ( hd_method_head )
     // interim responses (100, 103) are not forwarded
@@ -513,7 +617,8 @@ $ `stdlib/ext/tunnel.nu`
     // `101` — one nobody asked for, or with no protocol named — is a
     // broken upstream.
     ? == . r status 101 {
-        ? ! & upg . r upgrade {
+        // …and one that takes up a protocol the client did not offer
+        ? | ! & upg . r upgrade ! ( __px_switch_offered offer ( slice_from_vec [u] . cx ub ) . cx uhs . r nhdr ) {
             ( sv_simple cx 502 `` `` T head_req )
             ^ 5
         } {}
@@ -652,8 +757,10 @@ $ `stdlib/ext/tunnel.nu`
 // §3): a `200`, the upstream's end-to-end fields, and none of the upgrade's
 // own — Upgrade and Connection are hop-by-hop, and Sec-WebSocket-Accept
 // answers a key the stream's client never sent.
-@ __px_stream_switch_head inout Cx cx ( Slice u ) b RespHead r → v {
+@ __px_stream_switch_head inout Cx cx ( Slice u ) b RespHead r → b {
     : ( Vec i ) hs . cx uhs
+    // (and the fields its Connection names: hop-by-hop too)
+    ? ! ( hd_conn_tokens b hs . r nhdr . cx cn ) { ^ F } {}
     ( vec_clear [u] . cx out )
     : ( Vec u ) o . cx out
     ( bytes_extend_str o `HTTP/1.1 200 OK\r\n` )
@@ -661,7 +768,7 @@ $ `stdlib/ext/tunnel.nu`
     ~ < k . r nhdr {
         : i no ( hd_name_off hs k )
         : i nl ( hd_name_len hs k )
-        ? ! | ( hd_is_hop_by_hop ( hd_kind hs k ) ) ( hd_ci_eq b no nl `sec-websocket-accept` ) {
+        ? ! | | ( hd_is_hop_by_hop ( hd_kind hs k ) ) ( hd_conn_listed b hs . cx cn k ) ( hd_ci_eq b no nl `sec-websocket-accept` ) {
             ( bytes_extend_slice o ( slice_window [u] b no nl ) )
             ( bytes_extend_str o `: ` )
             ( bytes_extend_slice o ( slice_window [u] b ( hd_value_off hs k ) ( hd_value_len hs k ) ) )
@@ -670,6 +777,7 @@ $ `stdlib/ext/tunnel.nu`
         = k + k 1
     }
     ( bytes_extend_str o `\r\n` )
+    ^ T
 }
 
 // The switch goes to the client — a `101` on HTTP/1.1, a `200` on a
@@ -691,7 +799,10 @@ $ `stdlib/ext/tunnel.nu`
         ( __px_response_head cx hb r 0 0 F F )
         = . cx status 101
     } {
-        ( __px_stream_switch_head cx hb r )
+        ? ! ( __px_stream_switch_head cx hb r ) {
+            ( sv_simple cx 502 `` `` T F )
+            ^ 5
+        } {}
         = . cx status 200
     }
     ? ( cx_write cx . cx out ) {} { ^ 1 }
@@ -699,18 +810,20 @@ $ `stdlib/ext/tunnel.nu`
     : ( Vec u ) to_up ( bytes_slice rb 0 ( vec_len [u] rb ) )
     ( vec_clear [u] rb )
     : ( Vec u ) to_client ( bytes_slice . cx ub end ( vec_len [u] . cx ub ) )
-    ( atomic_sub busy 1 )
+    : i early ( vec_len [u] to_client )
     ? h1 {
+        ( atomic_sub busy 1 )
         : TunnelStats st ( tunnel_tcp . cx c up ws_idle to_up to_client )
         ( atomic_add busy 1 )
-        = . cx sent . st b_to_a
+        = . cx sent + early . st b_to_a
         ^ 1
     } {}
-    : i early ( vec_len [u] to_client )
-    ? > early 0 { ? ! ( cx_write cx to_client ) { ( atomic_add busy 1 ) ^ 1 } {} } {}
-    : ServerStream s ?? . cx st { T x → x F → { ( atomic_add busy 1 ) ^ 1 } }
+    ? > early 0 { ? ! ( cx_write cx to_client ) { ^ 1 } {} } {}
+    : ServerStream s ?? . cx st { T x → x F → { ^ 1 } }
+    // a stream is counted under way until it is over
+    // (sstream_count_until_done): a tunnel lets go of that now, once
+    ( sstream_uncount s )
     : TunnelStats st ( tunnel_stream s up ws_idle to_up )
-    ( atomic_add busy 1 )
     = . cx sent + early . st b_to_a
     // the client's end of the stream is the upstream's, and the upstream's
     // (tunnel_stream) the stream's; a tunnel cut short is a reset

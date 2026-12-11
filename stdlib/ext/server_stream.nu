@@ -12,6 +12,7 @@
 //   ( sstream_take_request st )            → ( Vec Header )   the request's fields,
 //                                            pseudo-headers first (once)
 //   ( sstream_has_body st )                → b   a request body is to come (or came)
+//   ( sstream_uncount st )                 → v   no longer counted under way (a tunnel opened)
 //   ( sstream_is_tunnel st )               → b   an extended CONNECT (RFC 8441 / 9220): the
 //                                                stream's DATA is a tunnel's both ways once
 //                                                answered 2xx, and no body limit holds it
@@ -431,6 +432,17 @@ $ `stdlib/ext/http.nu`
     ? != . k gone 0 {
         : i _o ( atomic_sub counter 1 )
     } { = . k doneq @ ?Atomic { T ( Atomic_share counter ) } }
+    ( mutex_unlock . k m )
+}
+
+// The stream no longer counts as under way (sstream_count_until_done):
+// the counter goes down now, once, and not again when the stream ends. A
+// tunnel says so as it opens — a graceful stop does not wait for one.
+@ sstream_uncount ServerStream st → v {
+    : *SsImpl k ( _ss_ptr st )
+    ( mutex_lock . k m )
+    ?? . k doneq { T a → { : i _o ( atomic_sub a 1 ) } F → {} }
+    = . k doneq @ ?Atomic { F }
     ( mutex_unlock . k m )
 }
 

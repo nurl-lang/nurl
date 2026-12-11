@@ -16,7 +16,10 @@
 //   /range     206 of bytes 0-3 of `0123456789` (a range passed back)
 //   /slow      `slow` after 800 ms (one stream waiting, others not)
 //   /ws        a WebSocket: the handshake (101), then every message back
-//              as it came; `X-Upgrade-Seen` says what Upgrade arrived
+//              as it came; `X-Upgrade-Seen` says what Upgrade arrived. A
+//              handshake without `Upgrade: websocket` or with a key that is
+//              not 16 bytes of base64 gets a 400
+//   /switch-other  a 101 to a protocol nobody asked for (`Upgrade: foo`)
 //   /nows/…    as `…` (a location of the proxy's that passes no upgrade)
 
 $ `stdlib/core/vec.nu`
@@ -152,6 +155,11 @@ $ `../../src/chunked.nu`
             ( __ws_echo c b hs . h nhdr )
             ^ v
         } {}
+        ? ( __is b to tl `/switch-other` ) {
+            : !v NetErr _w ( tcp_write_str c `HTTP/1.1 101 Switching Protocols\r\nUpgrade: foo\r\nConnection: Upgrade\r\n\r\n` )
+            ( tcp_close_conn c )
+            ^ v
+        } {}
         ? ( __starts b to tl `/status/` ) {
             = status 0
             : ~ i k + to 8
@@ -183,6 +191,14 @@ $ `../../src/chunked.nu`
 @ __ws_echo TcpConn c ( Slice u ) b ( Vec i ) hs i n → v {
     : String key ( __field b hs n `sec-websocket-key` )
     : String up ( __field b hs n `upgrade` )
+    // the handshake whole (RFC 6455 §4.2.1), or no switch
+    : b up_ok ( hd_ci_eq ( string_bytes up ) 0 ( string_len up ) `websocket` )
+    : b key_ok ?? ( b64_decode_vec ( string_data key ) ) { T k → == ( vec_len [u] k ) 16 F _ → F }
+    ? ! & up_ok key_ok {
+        : !v NetErr _w ( tcp_write_str c `HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n` )
+        ( tcp_close_conn c )
+        ^
+    } {}
     : ( Vec u ) out ( vec_new [u] )
     ( bytes_extend_str out `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ` )
     ( bytes_extend_str out ( string_data ( ws_accept_key ( string_data key ) ) ) )

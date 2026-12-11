@@ -29,6 +29,13 @@
 // A tunnel ends when a side ends and what it sent has gone out to the
 // other, when a side fails, or when nothing moved for `idle_ms` (≤ 0: no
 // bound). Closing the connections is the caller's.
+//
+// TLS records a side owes its peer on its own (a KeyUpdate's answer) go
+// out with nothing to carry them: a peer that asked for one waits for it
+// before it sends more.
+//
+// Both run on a fiber (the runtime's waits are what let one fiber wait
+// on two things); called anywhere else they end at once, `failed`.
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -99,6 +106,12 @@ $ `stdlib/ext/server_stream.nu`
 // `wire`/`off`: what waits to be written to `b`, sealed for it.
 @ __tn_move TcpConn a TcpConn b ( Vec u ) buf ( Vec u ) wire inout i off inout b a_eof inout i moved inout b failed → b {
     : ~ b progress F
+    // what `b`'s TLS owes its peer first (nothing on a plain connection)
+    ? == off ( vec_len [u] wire ) {
+        ( vec_clear [u] wire )
+        = off 0
+        ? > ( tcp_prepare_control_to b wire ) 0 { = progress T } {}
+    } {}
     ? & == off ( vec_len [u] wire ) ! a_eof {
         ( vec_clear [u] buf )
         ?? ( tcp_try_read_into a buf ( __tn_chunk ) ) {
@@ -134,6 +147,7 @@ $ `stdlib/ext/server_stream.nu`
     // readiness notifications, and the tunnel waited for an edge that
     // never came (CI: a 4 MB echo stalled after 130 KB and hit the idle
     // bound).
+    ? == ( nurl_fiber_current ) 0 { ^ @ TunnelStats { 0 0 ( tunnel_end_failed ) } } {}
     ( tcp_set_nonblock_conn a 1 )
     ( tcp_set_nonblock_conn b 1 )
     : ( Vec u ) buf ( vec_with_cap [u] ( __tn_chunk ) )
@@ -201,6 +215,7 @@ $ `stdlib/ext/server_stream.nu`
 }
 
 @ tunnel_stream ServerStream s TcpConn up i idle_ms ( Vec u ) to_up → TunnelStats {
+    ? == ( nurl_fiber_current ) 0 { ^ @ TunnelStats { 0 0 ( tunnel_end_failed ) } } {}
     // (non-blocking for good: see tunnel_tcp)
     ( tcp_set_nonblock_conn up 1 )
     : ( Vec u ) buf ( vec_with_cap [u] ( __tn_chunk ) )
@@ -217,6 +232,15 @@ $ `stdlib/ext/server_stream.nu`
     : ~ i last ( monotonic_ms )
     ~ T {
         : ~ b progress F
+        // a stream the client reset (or whose connection went) is over,
+        // whatever either side still holds
+        ? ( sstream_gone s ) { = . st end ( tunnel_end_failed ) break } {}
+        // what the connection's TLS owes its peer first
+        ? == upo ( vec_len [u] upw ) {
+            ( vec_clear [u] upw )
+            = upo 0
+            ? > ( tcp_prepare_control_to up upw ) 0 { = progress T } {}
+        } {}
         // the stream's body to the connection
         ? & == upo ( vec_len [u] upw ) ! s_eof {
             ( vec_clear [u] buf )

@@ -40,3 +40,11 @@
   which never got their echo with more than one worker thread
   (`compiler/tests/waker_ready_and_wake.nu`: one round in a few hundred
   lost its edge before).
+
+### Security
+
+- **HTTP/3 refuses NUL, CR and LF in a request's field values** (RFC 9114
+  §4.2), as HTTP/2 already did. A server that carries the request on as
+  HTTP/1.1 — nproxy, to its upstreams — passed such a value through, and
+  a value with CR LF in it forged a field of the client's choosing in the
+  upstream request. An empty `:protocol` is refused too.

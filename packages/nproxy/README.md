@@ -289,8 +289,9 @@ clients on loopback, `packages/nproxy/tests/support/ws_probe.nu`):
 | 10 000 tunnels' clients gone: all closed | 0.7 s | — |
 
 An idle tunnel's 30 KB is two connections' state (the client's and the
-upstream's) and the fiber that waits on the upstream's side; its read
-buffers take memory only as bytes pass. An echo with one message in
+upstream's), the fiber that waits on the upstream's side, and the 16 KiB
+read buffer the tunnel reserves as it opens — counted in the 30 KB only for
+the pages that bytes have touched, as the measure is resident memory. An echo with one message in
 flight pays the extra hop (2.1 s for 100 MB against 1.7 s direct).
 
 <details><summary>the nginx configuration</summary>

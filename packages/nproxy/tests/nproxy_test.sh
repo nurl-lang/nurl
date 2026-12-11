@@ -423,6 +423,8 @@ UPH=$(curl -s -H 'Connection: Upgrade' -H 'Upgrade: websocket' "$H/headers")
 contains "ws: the upgrade goes on (Upgrade)" "$UPH" "Upgrade: websocket"
 contains "ws: the upgrade goes on (Connection)" "$UPH" "Connection: upgrade"
 lacks "ws: h2c is this hop's, never passed on" "$(curl -s -H 'Connection: Upgrade' -H 'Upgrade: h2c' "$H/headers")" "Upgrade"
+lacks "ws: nor in a list with another protocol" "$(curl -s -H 'Connection: Upgrade' -H 'Upgrade: websocket, h2c' "$H/headers")" "Upgrade"
+expect "ws: a 101 to a protocol not offered is a broken upstream" "$(code -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Sec-WebSocket-Version: 13' "$H/switch-other")" "502"
 lacks "ws: websocket = false passes no upgrade" "$(curl -s -H 'Connection: Upgrade' -H 'Upgrade: websocket' "$H/nows/headers")" "Upgrade"
 expect "ws: websocket = false: no switch" "$(WS "$P_HTTP" /nows/ws 0 echo)" "error=WsClientBadStatus"
 expect "ws: a 101 nobody asked for is a broken upstream" "$(code "$H/status/101")" "502"

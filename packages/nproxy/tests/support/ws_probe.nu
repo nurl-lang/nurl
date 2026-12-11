@@ -46,6 +46,7 @@ $ `stdlib/ext/http3_client.nu`
     H2Client c
     i sid
     ( Vec u ) rx  // the stream's bytes not yet read as frames
+    i status  // what the server answered the CONNECT with
 }
 
 // An extended CONNECT for a WebSocket at `path`; its answer's status
@@ -65,7 +66,7 @@ $ `stdlib/ext/http3_client.nu`
             T st → {
                 ? != . st status 0 {
                     ? | < . st status 200 >= . st status 300 { ^ @ !H2Ws i { F . st status } } {}
-                    ^ @ !H2Ws i { T @ H2Ws { c sid ( vec_new [u] ) } }
+                    ^ @ !H2Ws i { T @ H2Ws { c sid ( vec_new [u] ) . st status } }
                 } {}
                 ? . st complete { ^ @ !H2Ws i { F -1 } } {}
             }
@@ -124,7 +125,7 @@ $ `stdlib/ext/http3_client.nu`
         T x → x
         F st → { ( nurl_print `status=` ) ( nurl_print_int st ) ( nurl_println `` ) ^ 1 }
     }
-    ( nurl_println `status=200` )
+    ( nurl_print `status=` ) ( nurl_print_int . w status ) ( nurl_println `` )
     ? != 0 ( nurl_str_eq mode `h2echo` ) {
         ? ! ( h2ws_send w ( ws_opcode_text ) ( bytes_from_str `hello websocket` ) ) { ( nurl_println `error=send` ) ^ 1 } {}
         ?? ( h2ws_read w ) {
@@ -208,15 +209,15 @@ $ `stdlib/ext/http3_client.nu`
         T x → x
         F e → { ( nurl_print `status=` ) ( nurl_print_int e ) ( nurl_println `` ) ^ 1 }
     }
-    ( nurl_println `status=200` )
+    ( nurl_print `status=` ) ( nurl_print_int ( h3_client_stream_status cl sid ) ) ( nurl_println `` )
     : ( Vec u ) rx ( vec_new [u] )
     ? != 0 ( nurl_str_eq mode `h3echo` ) {
-        ? ! ( h3_client_stream_send cl sid ( masked ( ws_opcode_text ) ( bytes_from_str `hello websocket` ) ) F ) { ( nurl_println `error=send` ) ^ 1 } {}
+        ? ! ( h3_client_stream_send cl sid ( masked ( ws_opcode_text ) ( bytes_from_str `hello websocket` ) ) F 5000 ) { ( nurl_println `error=send` ) ^ 1 } {}
         ?? ( h3_read cl sid rx ) {
             T pl → { ( nurl_print `echo=` ) ( nurl_println ( string_data ( string_from_vec pl ) ) ) }
             F → { ( nurl_println `error=read` ) ^ 1 }
         }
-        : b _c ( h3_client_stream_send cl sid ( masked ( ws_opcode_close ) ( vec_new [u] ) ) T )
+        : b _c ( h3_client_stream_send cl sid ( masked ( ws_opcode_close ) ( vec_new [u] ) ) T 5000 )
         : ?( Vec u ) _r ( h3_read cl sid rx )
         ( h3_client_stream_close cl sid )
         ( h3_client_close cl )
@@ -230,7 +231,7 @@ $ `stdlib/ext/http3_client.nu`
     : i t0 ( monotonic_ms )
     : ~ i j 0
     ~ & ok < j count {
-        ? ! ( h3_client_stream_send cl sid ( masked ( ws_opcode_binary ) msg ) F ) { = ok F } {}
+        ? ! ( h3_client_stream_send cl sid ( masked ( ws_opcode_binary ) msg ) F 10000 ) { = ok F } {}
         ?? ( h3_read cl sid rx ) { T pl → { ? ! ( bytes_eq pl msg ) { = ok F } {} } F → { = ok F } }
         = j + j 1
     }
@@ -271,9 +272,16 @@ $ `stdlib/ext/http3_client.nu`
         ?? ( ws_client_read_message c lim ) { T _ → {} F _ → { ( nurl_println `error=read` ) ^ 1 } }
         : i t0 ( monotonic_ms )
         // (the read ends with the close: nothing more is sent either way)
-        ( tcp_set_timeout c 20000 )
-        : ?WsFrame _f ?? ( ws_client_read_frame c lim ) { T f → @ ?WsFrame { T f } F _ → @ ?WsFrame { F } }
-        ( nurl_print `closed_after=` ) ( nurl_print_int - ( monotonic_ms ) t0 ) ( nurl_println `` )
+        // the close must be the transport's end: a frame instead, or
+        // the read's own timeout, is no evidence of it
+        ( tcp_set_timeout c 6000 )
+        ?? ( ws_client_read_frame c lim ) {
+            T _ → { ( nurl_println `error=a frame, not the close` ) ^ 1 }
+            F _ → {}
+        }
+        : i took - ( monotonic_ms ) t0
+        ? >= took 5900 { ( nurl_println `error=no close within 6 s` ) ^ 1 } {}
+        ( nurl_print `closed_after=` ) ( nurl_print_int took ) ( nurl_println `` )
         ^ 0
     } {}
     ? < ( vec_len [String] av ) 5 { ( nurl_eprintln `this mode takes a count` ) ^ 2 } {}

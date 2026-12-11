@@ -344,7 +344,7 @@ $ `stdlib/std/atomic.nu`
     : i state . cx h2state
     ? == state 4 { ^ v } {}
     ? == state 3 { : b _e ( sstream_end st ) ^ v } {}
-    ( sstream_reset st ( h2_err_internal_error ) )
+    ( sstream_reset st ? == . cx proto 3 ( h3_err_internal ) ( h2_err_internal_error ) )
 }
 
 // The Date value for this second.

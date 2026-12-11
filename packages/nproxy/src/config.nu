@@ -20,7 +20,7 @@
 //   max_ranges = 64                 # byte ranges taken from one Range
 //                                   # field (more: the whole file); 0
 //                                   # turns range requests off
-//   websocket_idle_timeout_ms = 3600000  # a WebSocket tunnel with no byte
+//   websocket_idle_timeout_ms = 3600000  # (at most 30 days) a WebSocket tunnel with no byte
 //                                   # either way this long is closed
 //
 // Any value may come from the environment: ${NAME}, or ${NAME:-default}
@@ -582,6 +582,9 @@ $ `stdlib/ext/env.nu`
     : TomlValue g ?? ( toml_get root `global` ) { T v → v F _ → @ TomlValue { TTable ( vec_new [TomlEntry] ) } }
     ?? ( __cf_check g ( __cf_spec_global ) `global` ) { T _ → {} F m → { ^ @ !Config String { F m } } }
     ? < ( __cf_int g `max_head_bytes` 16384 ) 256 { ^ ( __cf_err `max_head_bytes is 256 or more` `` ) } {}
+    // (a deadline the runtime adds to its clock: thirty days is past any
+    // tunnel's use and far from overflowing)
+    ? > ( __cf_int g `websocket_idle_timeout_ms` 3600000 ) 2592000000 { ^ ( __cf_err `websocket_idle_timeout_ms is at most 2592000000 (30 days)` `` ) } {}
     : ( Vec Upstream ) ups ?? ( __cf_upstreams root ) { T u → u F m → { ^ @ !Config String { F m } } }
     : ( Vec VServer ) servers ( vec_new [VServer] )
     : ( Vec Listen ) listens ( vec_new [Listen] )
