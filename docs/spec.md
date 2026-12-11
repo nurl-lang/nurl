@@ -2138,6 +2138,10 @@ compile time: every variant MUST be covered, or a `_` wildcard arm
 MUST be present. Duplicate arms (without literal constraints) are
 rejected.
 
+Every arm that reaches the end of a value-producing match must produce
+a value. A match with a fallthrough arm that produces no value can
+still be used as a statement.
+
 A pattern is one of:
 
 - `IDENT` — a variant name (or the boolean pattern `T`/`F` when

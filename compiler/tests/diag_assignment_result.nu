@@ -32,4 +32,18 @@ $ `stdlib/core/string.nu`
     ^ result
 }
 
+@ matched_mixed ? i opt → i {
+    : ~ i x 1
+    : i result ?? opt { T n → { = x n } F → 3 }
+    ^ result
+}
+
+: | Choice { Store Small Wide }
+
+@ matched_widths Choice choice → i {
+    : ~ i x 1
+    : i result ?? choice { Small → # u 2 Wide → 3 Store → { = x 4 } }
+    ^ result
+}
+
 @ main → i { ^ 0 }

@@ -52232,10 +52232,8 @@ unsafe @ gen_match i lex i syms i cg → s {
 
             // Branch to end + record phi entry only when the arm didn't
             // return (a returning arm terminates with `ret`, so its block
-            // is not a predecessor of end_label). Void-typed arms still
-            // branch to end_label, so they need an `[ undef, %arm_lbl ]`
-            // placeholder entry — otherwise the PHI's predecessor list
-            // is missing entries and LLVM rejects the IR.
+            // is not a predecessor of end_label). A live void arm reaches
+            // the merge with no result, so neither value join is valid.
             ? == arm_did_ret 0 {
                 : s owner_entry ( nurl_str_cat4 `[ ` arm_owner `, %` ( nurl_str_cat arm_lbl ` ]` ) )
                 = owner_entries ? == 0 ( nurl_str_len owner_entries )
@@ -52334,16 +52332,8 @@ unsafe @ gen_match i lex i syms i cg → s {
                     ( nurl_str_cat entry64 `` )
                     ( nurl_str_cat phi_entries64 ( nurl_str_cat `, ` entry64 ) )
                 } {
-                    : s eu64 ( nurl_str_cat `[ undef, %` ( nurl_str_cat arm_lbl ` ]` ) )
-                    = phi_entries64 ? == 0 ( nurl_str_len phi_entries64 )
-                    ( nurl_str_cat eu64 `` )
-                    ( nurl_str_cat phi_entries64 ( nurl_str_cat `, ` eu64 ) )
-                    : s entry ( nurl_str_cat `[ undef, %` ( nurl_str_cat arm_lbl ` ]` ) )
-                    = phi_entries ? == 0 ( nurl_str_len phi_entries )
-                    ( nurl_str_cat entry `` )
-                    ( nurl_str_cat phi_entries ( nurl_str_cat `, ` entry ) )
-                    : s __slf ( nurl_str_cat3 `[ false, %` arm_lbl ` ]` )
-                    = m_sl_bits ? == 0 ( nurl_str_len m_sl_bits ) __slf ( nurl_str_cat3 m_sl_bits `, ` __slf )
+                    = phi_ok F
+                    = all_int64 F
                 }
                 ( nurl_print `  br label %` )
                 ? arm_via_exit { ( nurl_print arm_lbl ) } { ( nurl_print end_label ) }
