@@ -4193,7 +4193,41 @@ static char *nurl__net_format_sockaddr(const struct sockaddr *sa,
     return out;
 }
 
+/* A bound socket that shares its port (`flags` NURL_LISTEN_REUSEPORT, as
+ * a listener's): SO_REUSEPORT before the bind — the kernel then spreads
+ * the datagrams of different peers across the sockets of one port, one
+ * peer always to the same socket (Linux hashes the 4-tuple). Every socket
+ * on the port must ask, the first included. Windows has no spreading: its
+ * SO_REUSEADDR lets the sockets share the port and one of them gets the
+ * datagrams. 0, or -1 with the error kind in `*err`. */
+static int nurl__udp_share_port(nurl_sockfd_t fd, long long flags, long long *err) {
+    if (!(flags & NURL_LISTEN_REUSEPORT)) return 0;
+    int on = 1;
+#if defined(_WIN32)
+    if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char*)&on, (int)sizeof(on)) != 0) {
+        *err = nurl__net_map_wsa(WSAGetLastError(), NURL_NET_ERR_BIND);
+        return -1;
+    }
+#elif defined(SO_REUSEPORT)
+    if (setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, (const char*)&on, (int)sizeof(on)) != 0) {
+        *err = nurl__net_map_errno(errno, NURL_NET_ERR_BIND);
+        return -1;
+    }
+#else
+    (void)fd; (void)on; (void)err;
+#endif
+    return 0;
+}
+
+long long nurl_udp_bind_opts(const char *host, long long port, long long flags);
+
 long long nurl_udp_bind(const char *host, long long port) {
+    return nurl_udp_bind_opts(host, port, 0);
+}
+
+/* nurl_udp_bind with options (std/udp.nu UdpBindOpts), the bit set a
+ * listener takes: 1 SO_REUSEPORT (nurl__udp_share_port). */
+long long nurl_udp_bind_opts(const char *host, long long port, long long flags) {
 #ifdef _WIN32
     if (!nurl__net_wsa_init()) {
         NurlUdp *h = nurl__udp_new_handle();
@@ -4265,6 +4299,11 @@ long long nurl_udp_bind(const char *host, long long port) {
             setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY,
                        (const char*)&off, (int)sizeof(off));
         }
+        if (nurl__udp_share_port(fd, flags, &last_err) != 0) {
+            nurl_close_sock(fd);
+            fd = NURL_INVALID_SOCK;
+            continue;
+        }
         if (bind(fd, ai->ai_addr, (int)ai->ai_addrlen) == 0) {
             chosen_family = ai->ai_family;
             break;
@@ -4297,6 +4336,11 @@ long long nurl_udp_bind(const char *host, long long port) {
                 if (fd == NURL_INVALID_SOCK && nurl__fd_reclaim()) fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
                 if (fd == NURL_INVALID_SOCK) continue;
                 /* (no SO_REUSEADDR: see above) */
+                if (nurl__udp_share_port(fd, flags, &last_err) != 0) {
+                    nurl_close_sock(fd);
+                    fd = NURL_INVALID_SOCK;
+                    continue;
+                }
                 if (bind(fd, ai->ai_addr, (int)ai->ai_addrlen) == 0) {
                     chosen_family = ai->ai_family;
                     break;
@@ -5175,6 +5219,67 @@ long long nurl_udp_send_addr(long long handle, const char *buf, long long n,
     return (long long)sent;
 }
 
+/* Datagrams `count` of them, back to back in `buf` (lengths in `lens`),
+ * each to its own 24-byte NurlUdpAddr in `addrs`, in as few calls as the
+ * kernel allows: sendmmsg on Linux, 64 at a time; one sendto each
+ * elsewhere. A QUIC listener with many connections sends one batch per
+ * turn of its loop instead of a syscall per packet. Returns how many went
+ * (in order); the first that did not, and what follows it, did not — a
+ * full socket buffer stops the batch as it stops a single send, and the
+ * caller's transport resends — or -1 when none did. */
+long long nurl_udp_send_batch(long long handle, const char *buf, const long long *lens,
+                              const char *addrs, long long count) {
+    NurlUdp *h = (NurlUdp*)(uintptr_t)handle;
+    if (!h) return -1;
+    if (h->fd == NURL_INVALID_SOCK) { h->err_kind = NURL_NET_ERR_CLOSED; return -1; }
+    if (count <= 0) return 0;
+    if (!buf || !lens || !addrs) { h->err_kind = NURL_NET_ERR_WRITE; return -1; }
+#if defined(__linux__)
+    enum { NB = 64 };
+    struct mmsghdr msgs[NB];
+    struct iovec iov[NB];
+    struct sockaddr_storage sa[NB];
+    long long done = 0;
+    const char *p = buf;
+    while (done < count) {
+        int m = 0;
+        while (m < NB && done + m < count) {
+            long long k = done + m;
+            socklen_t sl = nurl__udp_addr_to_sa((const unsigned char*)addrs + 24 * k, h->family, &sa[m]);
+            if (sl == 0 || lens[k] < 0) break;
+            iov[m].iov_base = (void*)p;
+            iov[m].iov_len = (size_t)lens[k];
+            p += lens[k];
+            memset(&msgs[m], 0, sizeof msgs[m]);
+            msgs[m].msg_hdr.msg_name = &sa[m];
+            msgs[m].msg_hdr.msg_namelen = sl;
+            msgs[m].msg_hdr.msg_iov = &iov[m];
+            msgs[m].msg_hdr.msg_iovlen = 1;
+            m++;
+        }
+        if (m == 0) { h->err_kind = NURL_NET_ERR_WRITE; return done > 0 ? done : -1; }
+        int r;
+        do { r = sendmmsg(h->fd, msgs, (unsigned)m, MSG_NOSIGNAL); } while (r < 0 && errno == EINTR);
+        if (r < 0) {
+            h->err_kind = nurl__net_map_errno(errno, NURL_NET_ERR_WRITE);
+            return done > 0 ? done : -1;
+        }
+        done += r;
+        if (r < m) return done;
+    }
+    return done;
+#else
+    long long done = 0;
+    const char *p = buf;
+    for (long long k = 0; k < count; k++) {
+        if (nurl_udp_send_addr(handle, p, lens[k], addrs + 24 * k) < 0) return done > 0 ? done : -1;
+        p += lens[k];
+        done++;
+    }
+    return done;
+#endif
+}
+
 /* host:port → NurlUdpAddr. Numeric literals never touch a resolver;
  * names do (one getaddrinfo per call — the point is to call this once
  * per peer, not per packet). 0 on success, -1 otherwise. */
@@ -5449,6 +5554,11 @@ void nurl_tcp_unref(long long h)                      { nurl__ni_tcp_unref(h); }
 long long nurl_udp_bind(const char *h, long long p) {
     return nurl__ni_udp_bind(h ? h : "", p);
 }
+/* The host import takes no socket options: SO_REUSEPORT is not available. */
+long long nurl_udp_bind_opts(const char *h, long long p, long long flags) {
+    (void)flags;
+    return nurl__ni_udp_bind(h ? h : "", p);
+}
 long long nurl_udp_connect(long long h, const char *host, long long p) {
     return nurl__ni_udp_connect(h, host ? host : "", p);
 }
@@ -5537,6 +5647,17 @@ long long nurl_udp_send_addr(long long h, const char *b, long long n, const char
         snprintf(host, sizeof(host), "%s", full + 1);
     }
     return nurl__ni_udp_send_to(h, b, n, host, (long long)port);
+}
+/* The host import sends one datagram a call: the batch is a loop of them. */
+long long nurl_udp_send_batch(long long h, const char *b, const long long *lens,
+                              const char *addrs, long long count) {
+    long long done = 0;
+    for (long long k = 0; k < count; k++) {
+        if (nurl_udp_send_addr(h, b, lens[k], addrs + 24 * k) < 0) return done > 0 ? done : -1;
+        b += lens[k];
+        done++;
+    }
+    return done;
 }
 long long nurl_udp_addr_resolve(const char *host, long long port, char *addr_out) {
     if (!addr_out) return -1;
@@ -5643,6 +5764,9 @@ void nurl_tcp_unref(long long h)                       { (void)h; }
 long long nurl_udp_bind(const char *h, long long p) {
     (void)h; (void)p; return 0;
 }
+long long nurl_udp_bind_opts(const char *h, long long p, long long flags) {
+    (void)h; (void)p; (void)flags; return 0;
+}
 long long nurl_udp_connect(long long h, const char *host, long long p) {
     (void)h; (void)host; (void)p; return -1;
 }
@@ -5681,6 +5805,10 @@ long long nurl_udp_recv_into(long long h, char *b, long long cap, char *addr_out
 }
 long long nurl_udp_send_addr(long long h, const char *b, long long n, const char *addr) {
     (void)h; (void)b; (void)n; (void)addr; return -1;
+}
+long long nurl_udp_send_batch(long long h, const char *b, const long long *lens,
+                              const char *addrs, long long count) {
+    (void)h; (void)b; (void)lens; (void)addrs; (void)count; return -1;
 }
 long long nurl_udp_addr_resolve(const char *host, long long port, char *addr_out) {
     (void)host; (void)port; if (addr_out) memset(addr_out, 0, NURL_UDP_ADDR_LEN); return -1;
@@ -7978,11 +8106,23 @@ void nurl_fiber_park_with_mutex(long long mutex_h) {
     nurl__swap_to_loop(cur, w);
 }
 
+/* A fiber woken from a worker joins THAT worker's queue (Go's `runnext`
+ * reason): the waker and the woken work on the same data — a connection's
+ * loop and the stream it just handed bytes, a stream and the loop it
+ * handed an answer — and the woken one runs where that data is still in
+ * cache, after the waker yields. An idle peer still takes it when the
+ * queue holds more (stealing takes from a queue of two or more). Woken
+ * from off a worker (a plain thread, a signal), it goes to the global
+ * queue as before. noinline: it reads the __thread worker (see the spawn
+ * family's note). */
+__attribute__((noinline))
 void nurl_fiber_unpark(long long fiber_h) {
     NurlFiber *f = (NurlFiber*)(uintptr_t)fiber_h;
     if (!f) return;
     f->state = NF_RUNNABLE;
-    nurl__rq_push_global(f);
+    NurlWorker *w = nurl__tls_worker;
+    if (w) nurl__rq_push_local(w, f);
+    else   nurl__rq_push_global(f);
     nurl__wake_one();
 }
 

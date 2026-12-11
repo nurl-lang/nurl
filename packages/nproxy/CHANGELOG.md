@@ -23,8 +23,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a `502`. An open tunnel does not hold up a stop. The access log line
   comes when the tunnel ends, with status `101` (`200` on a stream).
 
+- **HTTP/3 on every core** (AGORA-1230): two QUIC loops per worker on
+  each TLS address, each with a UDP socket of its own (SO_REUSEPORT), the
+  connections steered by connection ID — a datagram that reaches another
+  loop after the client's address changed is handed to its own.
+
 ### Performance
 
+- **HTTP/3**: 25 µs CPU per fixed answer on one worker (was 42), and
+  three workers serve 2.2× what one does (was 0.76×: one loop an address,
+  the streams moved away from it). With the same client shape (64
+  connections, one request at a time) HTTP/3 now costs what HTTP/2 does.
+  `bench/h3load.nu` runs its connections on fibers, and the client's own
+  2 ms wait per request is gone (stdlib).
+- **HTTP/2**: 11 % less CPU per fixed answer, 14 % less per static file
+  (HPACK's static table found by name, not walked).
 - The access log's time field is made once a second on an HTTP/1.1
   connection, as the `Date` value is, not for every request: 2 % to 6 %
   fewer instructions per request (proxied, static file, fixed answer).

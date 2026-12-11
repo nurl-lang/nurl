@@ -1,0 +1,6 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+cases: all pairs
+hpack_qpack_static_find: all checks passed

@@ -218,35 +218,58 @@ $ `stdlib/core/rcbox.nu`
 }
 
 @ quic_frame_parse ( Vec u ) buf i off → QuicFrame {
+    : QuicFrame h ( __qf_new 0 )
+    ? ( __qf_parse_into ( __QuicFrame_ptr h ) buf off ) { ^ h } {}
+    ^ ( __qf_fail )
+}
+
+// A frame to parse into again and again (quic_frame_parse_into).
+@ quic_frame_new → QuicFrame { ^ ( __qf_new 0 ) }
+
+// quic_frame_parse into `h`, which keeps its buffers' room from one frame
+// to the next: a connection parsing every frame of every packet made a
+// frame, and its byte and integer vectors, each time. F: malformed (`h`'s
+// fields are then meaningless).
+@ quic_frame_parse_into QuicFrame h ( Vec u ) buf i off → b {
+    ^ ( __qf_parse_into ( __QuicFrame_ptr h ) buf off )
+}
+
+@ __qf_parse_into * QuicFrameImpl fp ( Vec u ) buf i off → b {
+    : ~ * QuicFrameImpl f fp
     : i n ( vec_len [u] buf )
-    ? | < off 0 >= off n { ^ ( __qf_fail ) } {}
+    ? | < off 0 >= off n { ^ F } {}
     : i ft ( quic_varint_read buf off )
-    ? < ft 0 { ^ ( __qf_fail ) } {}
-    : QuicFrame h ( __qf_new ft )
-    : ~ * QuicFrameImpl f ( __QuicFrame_ptr h )
+    ? < ft 0 { ^ F } {}
+    = . f ftype ft
+    = . f a 0
+    = . f b 0
+    = . f c 0
+    = . f d 0
+    ( vec_clear [u] . f bytes )
+    ( vec_clear [i] . f ints )
     = . f next + off ( quic_varint_len_at buf off )
     ? == ft 0 {
         // PADDING: swallow the whole run so a 1200-byte Initial is one frame.
         ~ & < . f next n == ( __qf_bget buf . f next ) 0 { = . f next + . f next 1 }
-        ^ h
+        ^ T
     } {}
-    ? == ft 1 { ^ h } {}
+    ? == ft 1 { ^ T } {}
     ? | == ft 2 == ft 3 {
         = . f a ( __qf_vi . f 0 buf )
         = . f b ( __qf_vi . f 0 buf )
         : i count ( __qf_vi . f 0 buf )
         = . f c ( __qf_vi . f 0 buf )
-        ? | | | < . f a 0 < . f b 0 < count 0 < . f c 0 { ^ ( __qf_fail ) } {}
-        ? > . f c . f a { ^ ( __qf_fail ) } {}
+        ? | | | < . f a 0 < . f b 0 < count 0 < . f c 0 { ^ F } {}
+        ? > . f c . f a { ^ F } {}
         : ~ i smallest - . f a . f c
         : ~ i i 0
         ~ < i count {
             : i gap ( __qf_vi . f 0 buf )
             : i len ( __qf_vi . f 0 buf )
-            ? | < gap 0 < len 0 { ^ ( __qf_fail ) } {}
+            ? | < gap 0 < len 0 { ^ F } {}
             // Each range must fit below the previous one (§19.3.1).
             : i largest_next - - smallest gap 2
-            ? < largest_next len { ^ ( __qf_fail ) } {}
+            ? < largest_next len { ^ F } {}
             = smallest - largest_next len
             ( vec_push [i] . f ints gap )
             ( vec_push [i] . f ints len )
@@ -257,105 +280,105 @@ $ `stdlib/core/rcbox.nu`
             : ~ i e 0
             ~ < e 3 {
                 : i v ( __qf_vi . f 0 buf )
-                ? < v 0 { ^ ( __qf_fail ) } {}
+                ? < v 0 { ^ F } {}
                 ( vec_push [i] . f ints v )
                 = e + e 1
             }
         } {}
-        ^ h
+        ^ T
     } {}
     ? == ft 4 {
         = . f a ( __qf_vi . f 0 buf )
         = . f b ( __qf_vi . f 0 buf )
         = . f c ( __qf_vi . f 0 buf )
-        ? | | < . f a 0 < . f b 0 < . f c 0 { ^ ( __qf_fail ) } {}
-        ^ h
+        ? | | < . f a 0 < . f b 0 < . f c 0 { ^ F } {}
+        ^ T
     } {}
     ? == ft 5 {
         = . f a ( __qf_vi . f 0 buf )
         = . f b ( __qf_vi . f 0 buf )
-        ? | < . f a 0 < . f b 0 { ^ ( __qf_fail ) } {}
-        ^ h
+        ? | < . f a 0 < . f b 0 { ^ F } {}
+        ^ T
     } {}
     ? == ft 6 {
         = . f a ( __qf_vi . f 0 buf )
         = . f b ( __qf_vi . f 0 buf )
-        ? | < . f a 0 < . f b 0 { ^ ( __qf_fail ) } {}
-        ? > + . f a . f b ( quic_varint_max ) { ^ ( __qf_fail ) } {}
-        ? ! ( __qf_take . f 0 buf . f b ) { ^ ( __qf_fail ) } {}
-        ^ h
+        ? | < . f a 0 < . f b 0 { ^ F } {}
+        ? > + . f a . f b ( quic_varint_max ) { ^ F } {}
+        ? ! ( __qf_take . f 0 buf . f b ) { ^ F } {}
+        ^ T
     } {}
     ? == ft 7 {
         : i tl ( __qf_vi . f 0 buf )
-        ? <= tl 0 { ^ ( __qf_fail ) } {}
-        ? ! ( __qf_take . f 0 buf tl ) { ^ ( __qf_fail ) } {}
-        ^ h
+        ? <= tl 0 { ^ F } {}
+        ? ! ( __qf_take . f 0 buf tl ) { ^ F } {}
+        ^ T
     } {}
     ? ( quic_frame_is_stream ft ) {
         = . f a ( __qf_vi . f 0 buf )
-        ? < . f a 0 { ^ ( __qf_fail ) } {}
-        ? != & ft 4 0 { = . f b ( __qf_vi . f 0 buf ) ? < . f b 0 { ^ ( __qf_fail ) } {} } {}
+        ? < . f a 0 { ^ F } {}
+        ? != & ft 4 0 { = . f b ( __qf_vi . f 0 buf ) ? < . f b 0 { ^ F } {} } {}
         : ~ i len - n . f next
-        ? != & ft 2 0 { = len ( __qf_vi . f 0 buf ) ? < len 0 { ^ ( __qf_fail ) } {} } {}
+        ? != & ft 2 0 { = len ( __qf_vi . f 0 buf ) ? < len 0 { ^ F } {} } {}
         = . f c len
         = . f d ? != & ft 1 0 1 0
-        ? > + . f b len ( quic_varint_max ) { ^ ( __qf_fail ) } {}
-        ? ! ( __qf_take . f 0 buf len ) { ^ ( __qf_fail ) } {}
-        ^ h
+        ? > + . f b len ( quic_varint_max ) { ^ F } {}
+        ? ! ( __qf_take . f 0 buf len ) { ^ F } {}
+        ^ T
     } {}
     ? | | == ft 16 == ft 20 == ft 18 {
         = . f a ( __qf_vi . f 0 buf )
-        ? < . f a 0 { ^ ( __qf_fail ) } {}
+        ? < . f a 0 { ^ F } {}
         ? == ft 18 { = . f b 1 } {}
-        ^ h
+        ^ T
     } {}
     ? | | == ft 19 == ft 22 == ft 23 {
         = . f a ( __qf_vi . f 0 buf )
-        ? < . f a 0 { ^ ( __qf_fail ) } {}
+        ? < . f a 0 { ^ F } {}
         = . f b ? == ft 22 1 0
-        ^ h
+        ^ T
     } {}
     ? | == ft 17 == ft 21 {
         = . f a ( __qf_vi . f 0 buf )
         = . f b ( __qf_vi . f 0 buf )
-        ? | < . f a 0 < . f b 0 { ^ ( __qf_fail ) } {}
-        ^ h
+        ? | < . f a 0 < . f b 0 { ^ F } {}
+        ^ T
     } {}
     ? == ft 24 {
         = . f a ( __qf_vi . f 0 buf )
         = . f b ( __qf_vi . f 0 buf )
-        ? | < . f a 0 < . f b 0 { ^ ( __qf_fail ) } {}
-        ? > . f b . f a { ^ ( __qf_fail ) } {}
-        ? >= . f next n { ^ ( __qf_fail ) } {}
+        ? | < . f a 0 < . f b 0 { ^ F } {}
+        ? > . f b . f a { ^ F } {}
+        ? >= . f next n { ^ F } {}
         : i cl ( __qf_bget buf . f next )
         = . f next + . f next 1
-        ? | < cl 1 > cl 20 { ^ ( __qf_fail ) } {}
+        ? | < cl 1 > cl 20 { ^ F } {}
         = . f c cl
-        ? ! ( __qf_take . f 0 buf + cl 16 ) { ^ ( __qf_fail ) } {}
-        ^ h
+        ? ! ( __qf_take . f 0 buf + cl 16 ) { ^ F } {}
+        ^ T
     } {}
     ? == ft 25 {
         = . f a ( __qf_vi . f 0 buf )
-        ? < . f a 0 { ^ ( __qf_fail ) } {}
-        ^ h
+        ? < . f a 0 { ^ F } {}
+        ^ T
     } {}
     ? | == ft 26 == ft 27 {
-        ? ! ( __qf_take . f 0 buf 8 ) { ^ ( __qf_fail ) } {}
-        ^ h
+        ? ! ( __qf_take . f 0 buf 8 ) { ^ F } {}
+        ^ T
     } {}
     ? | == ft 28 == ft 29 {
         = . f a ( __qf_vi . f 0 buf )
-        ? < . f a 0 { ^ ( __qf_fail ) } {}
-        ? == ft 28 { = . f b ( __qf_vi . f 0 buf ) ? < . f b 0 { ^ ( __qf_fail ) } {} } { = . f c 1 }
+        ? < . f a 0 { ^ F } {}
+        ? == ft 28 { = . f b ( __qf_vi . f 0 buf ) ? < . f b 0 { ^ F } {} } { = . f c 1 }
         : i rl ( __qf_vi . f 0 buf )
-        ? < rl 0 { ^ ( __qf_fail ) } {}
-        ? ! ( __qf_take . f 0 buf rl ) { ^ ( __qf_fail ) } {}
-        ^ h
+        ? < rl 0 { ^ F } {}
+        ? ! ( __qf_take . f 0 buf rl ) { ^ F } {}
+        ^ T
     } {}
-    ? == ft 30 { ^ h } {}
+    ? == ft 30 { ^ T } {}
     // Anything else — including DATAGRAM (0x30/0x31), which this
     // endpoint has not negotiated — is unknown here.
-    ^ ( __qf_fail )
+    ^ F
 }
 
 @ __qf_bget ( Vec u ) v i k → i {
@@ -474,6 +497,19 @@ $ `stdlib/core/rcbox.nu`
     ? > off 0 { ( quic_varint_push out off ) } {}
     ( quic_varint_push out ( vec_len [u] data ) )
     ( bytes_extend_bytes out data )
+}
+
+// quic_push_stream of `data` named by a slice (bytes where they lie: a
+// stream's send buffer), so nothing is copied out first.
+@ quic_push_stream_slice ( Vec u ) out i id i off ( Slice u ) data b fin → v {
+    : i ft | | 8 ? fin 1 0 | 2 ? > off 0 4 0
+    : i n ( slice_len [u] data )
+    ( vec_reserve [u] out + + ( vec_len [u] out ) n 17 )
+    ( vec_push [u] out # u ft )
+    ( quic_varint_push out id )
+    ? > off 0 { ( quic_varint_push out off ) } {}
+    ( quic_varint_push out n )
+    ( bytes_extend_slice out data )
 }
 
 @ quic_push_max_data ( Vec u ) out i v → v {

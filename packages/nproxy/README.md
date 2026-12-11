@@ -108,9 +108,16 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   library's QUIC TLS 1.3, with X25519MLKEM768 first. Request streams run as
   HTTP/2's do: a fiber each, through the same handlers, and bodies stream
   both ways under QUIC's flow control. A stop says GOAWAY on every
-  connection and lets the streams under way finish. One QUIC loop serves
-  each address for now; a loop per worker (SO_REUSEPORT) is the next step
-  (AGORA-1230).
+  connection and lets the streams under way finish. Each address has two
+  QUIC loops per worker, each with a UDP socket of its own bound with
+  SO_REUSEPORT: the kernel gives every client's datagrams to one of them,
+  and the runtime runs a loop on whichever worker is free. A loop's
+  connection IDs name it, so a datagram that reaches another loop — the
+  client's address changed (a NAT rebinding), and its new address hashes
+  to another socket — is handed to the owner, not dropped. Where a socket
+  cannot share its port (the unikernel's stack), the one loop it can bind
+  serves the address. There is no eBPF steering program: the in-process
+  hand-over is the path a datagram on the wrong socket takes.
 
 - **WebSockets** (and any HTTP/1.1 upgrade) through the proxy. A request
   with `Connection: upgrade` and an `Upgrade` field keeps both on its way

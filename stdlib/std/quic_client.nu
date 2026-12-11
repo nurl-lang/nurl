@@ -16,6 +16,8 @@
 //                                                          checks the certificate against the system roots
 //                                                          + `server_name`
 //   ( quic_client_connected cl )           → b             the handshake completed (streams may open)
+//   ( quic_client_rebind cl )              → b             a new local port, as a NAT rebinding gives
+//                                                          the server: the connection goes on from it
 //   ( quic_client_free cl )                → v             early release (optional): the last owner of a
 //                                                          QuicClient closes the socket and lets go of
 //                                                          the connection
@@ -45,6 +47,7 @@ $ `stdlib/core/rcbox.nu`
     ( Vec u ) buf
     ( Vec u ) from
     i has_sock
+    ( Vec u ) tx  // the datagram being sent (__qcl_pump), its buffer kept
 }
 
 // A QuicClient is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -113,6 +116,8 @@ $ `stdlib/core/rcbox.nu`
     = . cl peer peer
     = . cl buf ( vec_with_cap [u] 65536 )
     = . cl from ( udp_addr_new )
+    // (a datagram, and the AEAD's scratch past its end: aes_gcm_seal_in)
+    = . cl tx ( vec_with_cap [u] 4096 )
     = . cl conn ( quic_conn_new_client peer server_name alpn tp verify ( __qcl_now ) )
     ( __qcl_pump . cl 0 )
     : i deadline + ( __qcl_now ) timeout_ms
@@ -138,13 +143,32 @@ $ `stdlib/core/rcbox.nu`
 @ __qcl_pump inout QuicClientImpl cl → v {
     : ~ i guard 0
     ~ < guard 64 {
-        : ( Vec u ) d ( quic_conn_send . cl conn ( __qcl_now ) )
-        ? == ( vec_len [u] d ) 0 { = guard 64 } {
-            : !i NetErr w ( udp_send_addr . cl sock d . cl peer )
+        ( vec_clear [u] . cl tx )
+        ( quic_conn_send_into . cl conn ( __qcl_now ) . cl tx )
+        ? == ( vec_len [u] . cl tx ) 0 { = guard 64 } {
+            : !i NetErr w ( udp_send_addr . cl sock . cl tx . cl peer )
             ?? w { T _ → {} F _ → {} }
             = guard + guard 1
         }
     }
+}
+
+// The client's socket swapped for a new one on another local port, the
+// connection unchanged: to the server this is a NAT rebinding (RFC 9000
+// §9.3), a peer address it follows once a packet from it authenticates.
+// The client does not migrate on its own (the server may forbid it); this
+// is for showing that a server copes. F: no socket could be bound (the old
+// one stays).
+@ quic_client_rebind QuicClient cl__h → b {
+    : ~ * QuicClientImpl cl ( __QuicClient_ptr cl__h )
+    ?? ( udp_bind ? == ( udp_addr_family . cl peer ) 6 `::` `0.0.0.0` 0 ) {
+        T s → {
+            = . cl sock s
+            ^ T
+        }
+        F _ → { ^ F }
+    }
+    ^ F
 }
 
 // Send everything the connection has ready.

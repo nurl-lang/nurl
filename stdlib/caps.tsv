@@ -402,6 +402,7 @@ nurl_tz_offset	sys.info	reads facts about the host, the user or other processes
 nurl_udp_addr_format	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_udp_addr_resolve	net.dns	resolves names
 nurl_udp_bind	net.listen	accepts connections or binds a port
+nurl_udp_bind_opts	net.listen	accepts connections or binds a port
 nurl_udp_close	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_udp_connect	net.connect	opens a network connection, or sends to an address
 nurl_udp_err_kind	net.io	reads, writes, configures or closes a connection the program already holds
@@ -416,6 +417,7 @@ nurl_udp_recv_from	net.io	reads, writes, configures or closes a connection the p
 nurl_udp_recv_into	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_udp_send	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_udp_send_addr	net.connect	opens a network connection, or sends to an address
+nurl_udp_send_batch	net.connect	opens a network connection, or sends to an address
 nurl_udp_send_to	net.connect	opens a network connection, or sends to an address
 nurl_udp_set_broadcast	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_udp_set_multicast_loop	net.io	reads, writes, configures or closes a connection the program already holds

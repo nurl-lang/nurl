@@ -10,7 +10,7 @@
 //   ( quic_rec_free r )                           → v    early release (optional: the last owner
 //                                                        of a QuicRecovery releases it)
 //   ( quic_rec_set_peer r max_ack_delay ack_exp ) → v    from the peer's transport parameters
-//   ( quic_rec_on_sent r space pn now size ack_eliciting frames ) → v   `frames` = retransmittable bytes, copied
+//   ( quic_rec_on_sent r space pn now size ack_eliciting frames ) → v   `frames` = retransmittable bytes, taken
 //   ( quic_rec_on_ack r space ack now )           → i    0 ok · -1 the ACK names a packet never sent
 //   ( quic_rec_on_timeout r now )                 → v    run whichever of loss-time / PTO is due
 //   ( quic_rec_next_timeout r )                   → i    absolute ms of the earliest timer, 0 = none
@@ -216,13 +216,13 @@ raw : QuicRecoveryImpl {
     ^ # *QuicSentPkt + # i ( vec_data [QuicSentPkt] l ) * k Z QuicSentPkt
 }
 
-@ quic_rec_on_sent QuicRecovery r__h i space i pn i now i size i ack_eliciting ( Vec u ) frames → v {
+@ quic_rec_on_sent QuicRecovery r__h i space i pn i now i size i ack_eliciting sink ( Vec u ) frames → v {
     : ~ * QuicRecoveryImpl r ( __QuicRecovery_ptr r__h )
     // Only ack-eliciting packets count as in flight (§2 / §7.2): a peer
     // never has to acknowledge an ACK-only packet, so counting one would
     // fill the congestion window with bytes that are never released.
     : i in_flight ? != ack_eliciting 0 1 0
-    ( vec_push [QuicSentPkt] ( __qr_sent . r 0 space ) @ QuicSentPkt { pn now size ack_eliciting in_flight ( bytes_slice frames 0 ( vec_len [u] frames ) ) } )
+    ( vec_push [QuicSentPkt] ( __qr_sent . r 0 space ) @ QuicSentPkt { pn now size ack_eliciting in_flight frames } )
     ? != ack_eliciting 0 { = . r bytes_in_flight + . r bytes_in_flight size } {}
     ? == space 0 { = . r largest_sent0 pn } {}
     ? == space 1 { = . r largest_sent1 pn } {}

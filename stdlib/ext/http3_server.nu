@@ -10,6 +10,8 @@
 //   ( http3_server_drain_sent s )                                  → b   …and the loop has sent them
 //   ( http3_server_set_header_ms s ms )                            → v   streaming mode: a head's deadline
 //   ( http3_server_set_ext_connect s on )                          → v   streaming mode: RFC 9220 offered
+//   ( http3_server_steer s g idx )                                 → v   loop `idx` of several on one address
+//                                                                        (quic_server_steer: a socket each, SO_REUSEPORT)
 //   ( http3_server_accepted s )                                    → i   QUIC connections accepted so far
 //   ( http3_server_free s )                                        → v   early release (optional: the last
 //                                                                        owner of an H3Server releases it)
@@ -212,6 +214,15 @@ $ `stdlib/std/atomic.nu`
 @ http3_server_set_ext_connect H3Server s__h b on → v {
     : *H3ServerImpl s ( __H3Server_ptr s__h )
     = . s ext_connect on
+}
+
+// One of several loops on one address, each with a UDP socket of its own
+// bound with SO_REUSEPORT (udp_bind_opts): this one is `idx` of `g`'s
+// (quic_steer_new). Its connection IDs name it, and a datagram the
+// kernel gives another loop comes back to it. Before http3_server_run.
+@ http3_server_steer H3Server s__h QuicSteer g i idx → v {
+    : *H3ServerImpl s ( __H3Server_ptr s__h )
+    ( quic_server_steer . s qs g idx )
 }
 
 @ http3_server_run H3Server s__h → v {

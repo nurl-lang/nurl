@@ -282,3 +282,77 @@ per request whatever the server does. The standard library's own buffered
 HTTP/3 server, on the same client, does 25 700 req/s at 28 µs: nproxy's
 stream path adds a fiber per request and the HTTP/1.1-form head it serves
 from.
+
+# WebSockets, and HTTP/3 on every core (AGORA-1229, AGORA-1230, 2026-12-11)
+
+Against main d94c01857. Every A/B here is of `NURL_SPLIT=0` builds: the
+default split build moved its partition boundaries when a module was
+added and swung nproxy's per-request instructions by 20 % on its own.
+
+**The machine's cores.** CPUs 6–11 of this i7-5930K are the hyperthreads
+of 0–5, so the setup above (server on 3–5, generator on 6–11) puts the
+generator on the server's own cores: with three busy workers the two
+share every physical core. The HTTP/3 scaling numbers below are given
+both ways; "isolated" is server on 3–5 alone (9–11 idle), generator on
+0–2 and 6–8.
+
+HTTP/1.1, instructions per request (user / kernel):
+
+| | before | after |
+|---|---:|---:|
+| fixed answer | 9 106 / 28 619 | 8 589 / 28 597 (−5.7 %) |
+| static, 14 B file | 15 333 / 67 067 | 14 905 / 67 077 (−2.8 %) |
+| proxied | 14 701 / 61 055 | 14 343 / 60 680 (−2.4 %) |
+
+The access log's time is made once a second per connection.
+
+HTTP/2 (oha --http2 -c 8 -p 8 on 6–11, 3 workers):
+
+| | before | after |
+|---|---:|---:|
+| fixed answer | 106 956 req/s, 27.3 µs | 120 519 req/s, 24.1 µs |
+| proxied | 60 454 req/s, 48.2 µs | 63 740 req/s, 45.7 µs |
+| static | 70 599 req/s, 41.5 µs | 82 558 req/s, 35.3 µs |
+| peak RSS | 15.6 MB | 13.0 MB |
+
+HTTP/3 (bench/h3load.nu, 64 connections, one request after another on
+each; the generator now runs its connections on fibers — as threads it
+waited 1 ms in every drain of its socket, the stdlib bug fixed here, and
+spent more CPU than the server):
+
+| setup | workers | before | after | p50 | p99 | CPU µs / request |
+|---|---:|---:|---:|---:|---:|---:|
+| generator on 6–11 | 1 | 26 226 req/s | 31 619 req/s | 1.90 ms | 3.35 ms | 37.9 → 31.5 |
+| generator on 6–11 | 3 | 24 598 req/s | 67 758 req/s | 0.79 ms | 2.23 ms | 78.7 → 42.6 |
+| isolated | 1 | | 39 616 req/s | 1.60 ms | 2.44 ms | 25.1 |
+| isolated | 3 | | 86 095 req/s | 0.63 ms | 1.64 ms | 33.1 |
+
+Three workers serve 2.14× (generator on 6–11) to 2.2× (isolated) what one
+does; before, three served less than one. The same generator shape over
+HTTP/2 (oha --http2 -c 64 -p 1, isolated) costs 28.5 µs a request on one
+worker and 35.8 µs on three, so HTTP/3 now costs what HTTP/2 does —
+0.88× and 0.92× — and HTTP/2 scales 2.33× on this machine with that
+client. Multiplexed (-c 8 -p 8) HTTP/2 needs 13.7 µs: eight streams share
+each connection's reads and writes, which one request at a time on 64
+connections cannot. The task asked for 2.5× and ≤ 1.2× HTTP/2: the
+second holds; the first is above what HTTP/2 itself reaches here (the
+cycles per request grow by a third from one busy core to three, the same
+instructions — allocator and cache traffic between the cores).
+
+What changed on the HTTP/3 path, in the order it paid: the QUIC packet
+sealed and opened where it lies (no Vec per nonce, sample, mask, body,
+packet), frames parsed into one kept frame, QPACK's and HPACK's static
+tables found by the name's length instead of a 99-way comparison chain
+per entry, a stream's bytes written into its frame from the send buffer,
+a turn's datagrams sent together (sendmmsg), a fiber woken from a worker
+queued on that worker, two QUIC loops per worker (the kernel's
+per-address hash then evens out), and the client's 2 ms gone.
+
+WebSocket tunnels: see README (100 MB each way at the direct
+connection's speed; 10 000 idle tunnels at 30 KB each).
+
+Compile (instructions, IR only): bench/http_server.nu 10 833 705 625 →
+10 910 068 884 (+0.7 %), packages/nproxy/src/main.nu 9 432 334 739 →
+9 661 968 292 (+2.4 %): extended CONNECT, the tunnel, the steering and
+batching paths are new code these programs compile. compiler/nurlc.nu is
+unchanged.
