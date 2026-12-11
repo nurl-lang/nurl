@@ -48571,6 +48571,10 @@ unsafe @ __ty_no_address s ty0 i depth → b {
 // exit. The parked lists are cleared: the label counter is per
 // function, so the key would otherwise meet a namesake later.
 @ mem_arm_exits_emit i syms i cg s records b drop → v {
+    ( mem_arm_exits_emit_match syms cg records drop `` )
+}
+
+@ mem_arm_exits_emit_match i syms i cg s records b drop s discard_join → v {
     : ~ s rest ( nurl_str_cat records `` )
     ~ != 0 ( nurl_str_len rest ) {
         : s rec ( str_first_word rest ) = rest ( str_skip_word rest )
@@ -48583,6 +48587,29 @@ unsafe @ __ty_no_address s ty0 i depth → b {
         : s lkey ( nurl_str_cat lbl `__x_slices` )
         : s hown ( nurl_sym_get g_fn_escapes hkey )
         ( nurl_print lbl ) ( nurl_print `:\n` )
+        // A match without a value still owns the temporaries its arms made.
+        // The target label keeps nested, still-valid joins out of this path.
+        ? && != 0 ( nurl_str_len discard_join ) ( seq discard_join end_label ) {
+            : s key ( nurl_str_cat lbl `__x_result` )
+            : s result ( nurl_sym_get g_fn_escapes key )
+            ? != 0 ( nurl_str_len result ) {
+                : s bit ( str_first_word result )
+                : s rest0 ( str_skip_word result )
+                : s val ( str_first_word rest0 )
+                : s ty ( __unpark_ty ( str_skip_word rest0 ) )
+                : s rt ( __udrop_regty ty )
+                ( __udrop_release_tmp syms rt )
+                ( __handle_drop_ensure rt )
+                // Options and results have a named registration type
+                // with the same layout as the ordinary value.
+                : s ll ( nurl_llty ty )
+                : s slot ( nurl_cg_reg cg )
+                ( nurl_print `  ` ) ( nurl_print slot ) ( nurl_print ` = alloca ` ) ( nurl_print ll ) ( nurl_print `\n` )
+                ( nurl_print `  store ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print val )
+                ( nurl_print `, ptr ` ) ( nurl_print slot ) ( nurl_print `\n` )
+                ( mem_emit_gated_drop_when cg slot rt `` `` bit )
+            } {}
+        } {}
         ? & ! drop != 0 ( nurl_str_len hown )
         { : ~ s urest ( nurl_sym_get g_fn_escapes ukey )
             ~ != 0 ( nurl_str_len urest ) {
@@ -48651,6 +48678,7 @@ unsafe @ __ty_no_address s ty0 i depth → b {
         ( nurl_sym_set g_fn_escapes ukey `` )
         ( nurl_sym_set g_fn_escapes skey `` )
         ( nurl_sym_set g_fn_escapes hkey `` )
+        ( nurl_sym_set g_fn_escapes ( nurl_str_cat lbl `__x_result` ) `` )
     }
 }
 
@@ -52224,6 +52252,17 @@ unsafe @ gen_match i lex i syms i cg → s {
                         : s __axr ( nurl_str_cat3 __ax `>` end_label )
                         = m_exits ( mem_exits_join m_exits __axr ) }
                     {} } {} }
+            // Preserve the arm result's owner bit until the join knows
+            // whether it has a value. A live void sibling may discard it.
+            ? && && && m_is_stmt == 0 arm_did_ret != 0 g_auto_drop_strings ! ( seq arm_hown `false` ) {
+                ? ! arm_via_exit {
+                    = arm_lbl ( nurl_cg_lbl cg `arm_exit` )
+                    = arm_via_exit T
+                    = m_exits ( mem_exits_join m_exits ( nurl_str_cat3 arm_lbl `>` end_label ) )
+                } {}
+                ( nurl_sym_set g_fn_escapes ( nurl_str_cat arm_lbl `__x_result` )
+                ( nurl_str_cat4 arm_hown ` ` arm_result ( nurl_str_cat ` ` ( __park_ty arm_type ) ) ) )
+            } {}
             ? == arm_did_ret 0
             { ( mem_drop_new_closure_envs syms cg old_closure_m ) } {}
             ? != 0 g_auto_drop_strings { ( nurl_sym_pop syms ) } {}
@@ -52409,7 +52448,7 @@ unsafe @ gen_match i lex i syms i cg → s {
         ? & m_val m_tail
         { ( mem_exits_pend_add m_exits ) }
         { : b m_used & m_val ! m_is_stmt
-            ( mem_arm_exits_emit syms cg m_exits ! m_used ) } }
+            ( mem_arm_exits_emit_match syms cg m_exits ! m_used ? m_val `` end_label ) } }
     {}
 
     // A match with no arms is not a match: nothing is dispatched, and
