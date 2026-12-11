@@ -706,7 +706,7 @@ $ `stdlib/core/mem.nu`
     ~ == . h peer_settings 0 {
         : i now ( __h3c_now )
         ? >= now deadline { ^ @ !i i { F 2 } } {}
-        ? ! ( __h3c_turn h - deadline now ) { ^ @ !i i { F 1 } } {}
+        ? ! ( __h3c_turn h - deadline now ) { ^ @ !i i { F ? != . h failed 0 3 1 } } {}
     }
     ? ! . h peer_ext_connect { ^ @ !i i { F 6 } } {}
     // (a GOAWAY may have come with the SETTINGS: admission again)
