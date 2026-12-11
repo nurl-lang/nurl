@@ -1,0 +1,6 @@
+### Fixed
+
+- **A per-call result bound and handed back in a literal no longer releases the caller's argument** (AGORA-1227). Take a function `either` that lends its `String` parameter on some calls and hands back a fresh one on others. Then `: String r ( either a c )  ^ @ ?String { T r }` released `a`, the caller's own `String`, on the calls where `either` made a fresh value, and the caller then read and released it again. That was a use after free in safe code. The cause was in the ownership engine. It read the binding, named whole in a literal handed back uncopied, as a handle of the binding the literal holds. From there it took the result to hold a handle of the parameter, a value kept, so the function took `a` over on entry.
+  - The engine now reads such a binding as the call itself in its place (`^ @ ?String { T ( either a c ) }`): the literal lends what the binding may borrow, on the runs the call lent, and the function takes none of its arguments over.
+  - The binding moves into the literal as before, and the code author writes nothing new.
+  - Probe: `tools/fuzz/holes/binding_of_a_per_call_result_handed_back_in_a_literal_keeps_the_callers_argument_runs_clean.nu`, which runs clean under the address sanitizer with leak detection.

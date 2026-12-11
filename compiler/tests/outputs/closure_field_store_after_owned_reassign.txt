@@ -1,0 +1,21 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+gamma, also long enough for the heap
+made by mk1, long enough for the heap
+made by mk2, long enough for the heap
+made by mk1, long enough for the heap
+made by mk1, long enough for the heap
+made by mk2, long enough for the heap
+made by mk1, long enough for the heap
+made by mk2, long enough for the heap
+made by mk2, long enough for the heap
+made by mk2, long enough for the heap
+made by mk2, long enough for the heap
+made by mk2, long enough for the heap
+made by mk2, long enough for the heap
+made by mk2, long enough for the heap
+made by mk1, long enough for the heap
+made by mk1, long enough for the heap
+made by mk2, long enough for the heap
