@@ -8,8 +8,9 @@
 // for owned outright, the wrap moved the value out while the function
 // answered "lent": the fresh value leaked, and before AGORA-1197's wrap
 // fix the caller's was freed under it. String and struct, given always,
-// in one arm, from the parameter, and in a loop: every outcome runs clean
-// under the sanitizer.
+// in one arm, from the parameter, and in a loop - handed back before the
+// `=` too, on the run after it: the binding's call slot says "lent" from the
+// `=` on - every outcome runs clean under the sanitizer.
 
 $ `stdlib/core/string.nu`
 
@@ -62,6 +63,28 @@ $ `stdlib/core/string.nu`
     ^ @ ?String { T r }
 }
 
+@ wrap_s_loop_early String a i n → ?String {
+    : ~ String r ( string_from `made in wrap_s_loop_early, long enough for the heap` )
+    : ~ i k 0
+    ~ < k n {
+        ? == k 1 { ^ @ ?String { T r } } {}
+        = r a
+        = k + k 1
+    }
+    ^ @ ?String { T r }
+}
+
+@ ret_s_loop_early String a i n → String {
+    : ~ String r ( string_from `made in ret_s_loop_early, long enough for the heap` )
+    : ~ i k 0
+    ~ < k n {
+        ? == k 1 { ^ r } {}
+        = r a
+        = k + k 1
+    }
+    ^ r
+}
+
 @ wrap_r R a i c i d → ?R {
     : ~ R r ( mk )
     : R s ( either a c )
@@ -90,6 +113,12 @@ $ `stdlib/core/string.nu`
     ( nurl_println ( nurl_str_cat `loop: ` ( nurl_str_int ( len_s ( wrap_s_loop keep 0 ) ) ) ) )
     ( nurl_println ( nurl_str_cat `loop: ` ( nurl_str_int ( len_s ( wrap_s_loop keep 1 ) ) ) ) )
     ( nurl_println ( nurl_str_cat `loop: ` ( nurl_str_int ( len_s ( wrap_s_loop keep 2 ) ) ) ) )
+    : ~ i e 0
+    ~ < e 3 {
+        : String v ( ret_s_loop_early keep e )
+        ( nurl_println ( nurl_str_cat4 `early: ` ( nurl_str_int ( len_s ( wrap_s_loop_early keep e ) ) ) ` ` ( nurl_str_int ( nurl_str_len ( string_data v ) ) ) ) )
+        = e + e 1
+    }
     ( nurl_println ( string_data keep ) )
     ( nurl_println ( string_data . keep_r b ) )
     ^ 0

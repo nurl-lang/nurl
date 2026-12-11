@@ -57609,6 +57609,20 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ( nurl_sym_def g_pending_impl k ? == 0 ( nurl_str_len ofs ) ( nurl_str_cat ptr `` ) ( nurl_str_cat3 ofs ` ` ptr ) )
 }
 
+// `ptr`, bound from a call whose answer its slot holds (`@<slot>`: lent,
+// __mem_bind_bit), given by `=` a parameter's value it does not own: the
+// slot says "lent" from here on that path, as its flag does. A read of the
+// slot placed before the `=` in a loop - a wrap or a return - reads it on
+// the next run. Left as the call's answer, it said "owned" for the
+// caller's value, and the caller released what it still owned
+// (AGORA-1234).
+@ __slot_lent_on_param i syms s ptr s src → v {
+    ? ! ( __src_lent_param syms src ) { ^ v } {}
+    : s sb ( nurl_sym_get2 syms ptr `__sborrow` )
+    ? | == 0 ( nurl_str_len sb ) != ( nurl_str_get sb 0 ) 64 { ^ v } {}
+    ( nurl_print `  store i1 1, ptr ` ) ( nurl_print ( nurl_str_slice sb 1 - ( nurl_str_len sb ) 1 ) ) ( nurl_print `\n` )
+}
+
 // Is `ptr` an owner __mark_ownflag recorded in the function compiled now?
 @ __is_ownflag i syms s ptr → b {
     : s ofs ( nurl_sym_get g_pending_impl ( nurl_str_cat `ownflags##` ( nurl_sym_get syms `__fn_self_name__` ) ) )
@@ -59660,6 +59674,7 @@ unsafe @ __src_has_raw_ptr s text → b {
         <= ( nurl_str_to_int ( nurl_sym_get2 syms src `__depth` ) ) ( nurl_str_to_int ( nurl_sym_get2 syms ptr `__depth` ) )
         { ( mem_udrop_link_alias syms ptr src )
             ( __mark_ownflag syms ptr src )
+            ( __slot_lent_on_param syms ptr src )
             ( mem_udrop_flag_set syms cg ptr `0` )
             ( __sb syms ptr `` )
             ^ v }
@@ -59672,7 +59687,7 @@ unsafe @ __src_has_raw_ptr s text → b {
             // (An `=` only, and of a value that can be copied: a declaration
             // `: R r p` of a `% Drop` parameter takes p's own value over,
             // __pmove below - AGORA-876.)
-            ? & & ( __src_lent_param syms src ) != 0 ( nurl_sym_len syms `__assign_name__` ) ! ( __nc_drop_ty ty ) { ( mem_udrop_link_alias syms ptr src ) ( __mark_ownflag syms ptr src ) } {}
+            ? & & ( __src_lent_param syms src ) != 0 ( nurl_sym_len syms `__assign_name__` ) ! ( __nc_drop_ty ty ) { ( mem_udrop_link_alias syms ptr src ) ( __mark_ownflag syms ptr src ) ( __slot_lent_on_param syms ptr src ) } {}
             ? != 0 g_most_n { ( nurl_sym_def g_ost `fl` ( nurl_str_cat3 f ` ` src ) ) } {}
             ( mem_udrop_flag_set syms cg ptr f )
             ( mem_udrop_flag_set syms cg src `0` )

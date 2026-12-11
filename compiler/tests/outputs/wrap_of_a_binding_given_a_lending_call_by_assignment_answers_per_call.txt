@@ -9,5 +9,8 @@ OUTPUT
 loop: 45
 loop: 45
 loop: 38
+early: 51 50
+early: 38 38
+early: 38 38
 kept by main, long enough for the heap
 made by mk, long enough for the heap
