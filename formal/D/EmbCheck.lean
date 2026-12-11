@@ -619,8 +619,8 @@ theorem Walk.atEq {cfg : D.CFG} {A A' B : Nat × Nat} {q : List D.JOp} (hw : Wal
 
 /-- **The body read off a statement is that statement**, with nothing in
     flight. -/
-theorem SK.ofStmt_sound {regs : Var → List Var} :
-    ∀ {t : Stmt} {k : SK}, SK.ofStmt regs t = some k → k.stmt = t ∧ k.noMid := by
+theorem SK.ofStmt_sound {regs : Var → List Var} {fregs : Var → Option Var} :
+    ∀ {t : Stmt} {k : SK}, SK.ofStmt regs fregs t = some k → k.stmt = t ∧ k.noMid := by
   intro t
   induction t with
   | skip => intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
@@ -683,6 +683,9 @@ theorem SK.ofStmt_sound {regs : Var → List Var} :
     exact ⟨by simp [SK.stmt, h1], h2⟩
   | push x y =>
     intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
+  | free x =>
+    intro k h; simp only [SK.ofStmt, Option.map_eq_some_iff] at h
+    obtain ⟨r, -, rfl⟩ := h; exact ⟨rfl, trivial⟩
   | edit b x e =>
     intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
   | panic =>
@@ -1055,6 +1058,9 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
     case push =>
       obtain ⟨hw, hs⟩ := chunkB_sound h
       exact .push hw hs
+    case free =>
+      obtain ⟨hw, hs⟩ := chunkB_sound h
+      exact .free hw hs
     case edit =>
       obtain ⟨hw, hs⟩ := chunkB_sound h
       exact .edit hw hs

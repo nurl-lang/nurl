@@ -195,7 +195,7 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Op
       have := hw.trans (ih hn h2)
       simpa [List.append_assoc] using this
   | seqX _ _ | whileX _ _ | blockX _ _ | exit | loopX _ _ => cases hn
-  | mid _ _ | dtor _ _ | block _ _ | blockX0 _ _ | assignExpr | assignVar _ | assignVarB _ | push | edit
+  | mid _ _ | dtor _ _ | block _ _ | blockX0 _ _ | assignExpr | assignVar _ | assignVarB _ | push | free _ | edit
   | loopRound _ _ _ _ | rbind _ _ => intro A C he; cases he
 
 /-- **A run's lowering is an execution of the graph**: a way through a body
@@ -364,33 +364,40 @@ statement, with nothing in flight. -/
 
 /-- A `void` function's body as nurl-cert's `tolean.nu` emits it: a block
     around the result's assignment and the exit of the block. -/
-example : SK.ofStmt (fun _ => []) (.block (.seq (.assign 2 (.expr (.lit 0))) (.exit 0))) =
+example : SK.ofStmt (fun _ => []) (fun _ => none) (.block (.seq (.assign 2 (.expr (.lit 0))) (.exit 0))) =
     some (.block (.seq (.assignExpr 2 (.lit 0)) (.exit 0))) := rfl
 
 /-- An early return from inside a scope: the result from a variable, then the
     exit; what follows it is read too. -/
-example : (SK.ofStmt (fun _ => [])
+example : (SK.ofStmt (fun _ => []) (fun _ => none)
     (.block (.seq (.letv 3 (.new .int) (.seq (.assign 2 (.var 3)) (.exit 0))) (.exit 0)))).isSome =
       true := rfl
 
 /-- A view bound for the body after it (a for loop's `slice_from_vec`), an
     element of a view (`sat`, lent), and a binding of a kind the body read
     does not take (`pop`, an element moved out). -/
-example : SK.ofStmt (fun _ => []) (.letv 4 (.view 3) .skip) = some (.letLend 4 (.view 3) .skip) := rfl
-example : SK.ofStmt (fun _ => []) (.letv 4 (.sat 3 (.lit 0)) .skip) =
+example : SK.ofStmt (fun _ => []) (fun _ => none) (.letv 4 (.view 3) .skip) = some (.letLend 4 (.view 3) .skip) := rfl
+example : SK.ofStmt (fun _ => []) (fun _ => none) (.letv 4 (.sat 3 (.lit 0)) .skip) =
     some (.letLend 4 (.sat 3 (.lit 0)) .skip) := rfl
-example : SK.ofStmt (fun _ => []) (.letv 4 (.pop 3) .skip) = none := rfl
+example : SK.ofStmt (fun _ => []) (fun _ => none) (.letv 4 (.pop 3) .skip) = none := rfl
 
 /-- A match arm's payload, lent from the enum it matches (`getl`, `getr`,
     AGORA-1196): a lent binding, as a field read is; the other variant
     panics. -/
-example : SK.ofStmt (fun _ => []) (.letv 4 (.getr 3) .skip) = some (.letLend 4 (.getr 3) .skip) := rfl
-example : SK.ofStmt (fun _ => []) (.letv 4 (.getl 3) .skip) = some (.letLend 4 (.getl 3) .skip) := rfl
+example : SK.ofStmt (fun _ => []) (fun _ => none) (.letv 4 (.getr 3) .skip) = some (.letLend 4 (.getr 3) .skip) := rfl
+example : SK.ofStmt (fun _ => []) (fun _ => none) (.letv 4 (.getl 3) .skip) = some (.letLend 4 (.getl 3) .skip) := rfl
+
+/-- `vec_free x` (AGORA-1196): the slot's block is handed over through the
+    register the graph loads it into, the slot owns nothing after it; with no
+    register listed for it, the body is not read. -/
+example : SK.ofStmt (fun _ => []) (fun x => if x = 3 then some 9 else none) (.seq (.free 3) .skip) =
+    some (.seq (.free 3 9) .skip) := rfl
+example : SK.ofStmt (fun _ => []) (fun _ => none) (.seq (.free 3) .skip) = none := rfl
 
 /-- `while T` as `tolean.nu` emits it, a loop in a block whose round is a
     block: `continue` leaves the round's block (`exit 0`), `break` the loop's
     (`exit 1`). -/
-example : SK.ofStmt (fun _ => [])
+example : SK.ofStmt (fun _ => []) (fun _ => none)
     (.block (.loop (.block (.ite (.lit 1) (.exit 1) (.exit 0))))) =
     some (.block (.loop (.block (.ite (.lit 1) (.exit 1) (.exit 0))))) := rfl
 

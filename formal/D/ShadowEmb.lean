@@ -331,6 +331,9 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   | push =>
     intro Γ A C KA KC he; cases he with
     | push hw hs => exact ⟨C, _, .refl _ _, hw, hs⟩
+  | free _ =>
+    intro Γ A C KA KC he; cases he with
+    | free hw hs => exact ⟨C, _, .refl _ _, hw, hs⟩
   | edit =>
     intro Γ A C KA KC he; cases he with
     | edit hw hs => exact ⟨C, _, .refl _ _, hw, hs⟩
