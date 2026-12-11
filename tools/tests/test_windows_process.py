@@ -474,6 +474,29 @@ class WindowsProcess(unittest.TestCase):
                                  + '\nscratch ' + self.produced(scratch))
                 self.assertFalse(list(scratch.glob('nurlpkg-run-*')))
 
+    def test_a_second_install_verifies_the_path_dependency_links_it_made(self):
+        # AGORA-1133: nurlpkg links deps/<name> to a path dependency, and the
+        # next install reads that link back (readlink: a symlink, or a
+        # junction where symlinks need Developer Mode) to verify it. The link
+        # holds the target as nurlpkg wrote it — on Windows a drive path,
+        # which must count as absolute when the two are compared.
+        library = self.directory / 'lib'
+        app = self.directory / 'app'
+        for folder, manifest in (
+                (library, '[package]\nname = "lib"\nversion = "0.1.0"\n'),
+                (app, '[package]\nname = "app"\nversion = "0.1.0"\n\n[dependencies]\n'
+                      'lib = { path = "../lib", version = "^0.1" }\n')):
+            folder.mkdir()
+            (folder / 'nurl.toml').write_text(manifest, encoding='utf-8')
+        for attempt in ('first', 'second'):
+            with self.subTest(install=attempt):
+                result = subprocess.run([str(ROOT / 'build/nurlpkg.exe'), 'install'], cwd=app,
+                                        env=self.env, capture_output=True, timeout=180)
+                text = (result.stdout + result.stderr).decode(errors='replace')
+                self.assertEqual(result.returncode, 0, text)
+        self.assertIn('lib (already installed, verified)', text)
+        self.assertTrue((app / 'deps/lib/nurl.toml').exists())
+
     def test_installed_shims_preserve_literal_paths(self):
         prefix = self.directory / 'installed %NURL_TEST_VALUE% & !keep!'
         env = {**self.env, 'NURL_HOME': str(prefix),
