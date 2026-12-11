@@ -497,6 +497,67 @@ class WindowsProcess(unittest.TestCase):
         self.assertIn('lib (already installed, verified)', text)
         self.assertTrue((app / 'deps/lib/nurl.toml').exists())
 
+    def test_argv_environment_and_file_names_are_utf8_on_both_abis(self):
+        # AGORA-1135: every NURL image carries a manifest whose activeCodePage
+        # is UTF-8, so what the OS hands the narrow APIs — argv, getenv, the
+        # file layer — is UTF-8, as NURL strings are, not the ANSI code page
+        # (cp1252 here: ä came in as the byte E4). Python passes all of it
+        # through the wide APIs, so this is the OS boundary itself.
+        source = self.directory / 'utf8 probe.nu'
+        source.write_text(
+            '$ `stdlib/core/io.nu`\n$ `stdlib/ext/env.nu`\n$ `stdlib/std/fs.nu`\n'
+            '@ main → i {\n'
+            '    ( nurl_println ( string_data ( env_arg 1 ) ) )\n'
+            '    ?? ( env_get `NURL_UTF8_PROBE` ) { T v → { ( nurl_println ( string_data v ) ) } F → { ( nurl_println `no value` ) } }\n'
+            '    ?? ( read_file ( string_data ( env_arg 2 ) ) ) { T c → { ( nurl_println ( string_data c ) ) } F → { ( nurl_println `no file` ) } }\n'
+            '    ?? ( dir_list ( string_data ( env_arg 3 ) ) ) {\n'
+            '        T names → {\n'
+            '            : ~ i k 0\n'
+            '            ~ < k ( vec_len [String] names ) {\n'
+            '                ?? ( vec_get [String] names k ) { T n → { ( nurl_println ( string_data n ) ) } F → {} }\n'
+            '                = k + k 1\n'
+            '            }\n'
+            '        }\n'
+            '        F → { ( nurl_println `no directory` ) }\n'
+            '    }\n'
+            '    : !v IoErr _w ( write_file ( string_data ( env_arg 4 ) ) `made` )\n'
+            '    ^ 0\n'
+            '}\n', encoding='utf-8')
+        folder = self.directory / 'ünï 日本'
+        folder.mkdir()
+        (folder / 'äiti.txt').write_text('sisältö', encoding='utf-8')
+        zig = ROOT / 'vendor/zig/zig.exe'
+        abis = [('clang', str(self.base / 'no-zig.exe'))]
+        if zig.exists():
+            abis.append(('zig', str(zig)))
+        elif os.environ.get('CI'):
+            # windows-tests fetches a zig before this file runs: its absence
+            # there is a broken job, not a machine without one
+            self.fail('vendor/zig/zig.exe is missing: the MinGW ABI went untested')
+        else:
+            with self.subTest(abi='zig'):
+                self.skipTest('no vendor/zig/zig.exe: the MinGW ABI is not run here')
+        for abi, zig_path in abis:
+            with self.subTest(abi=abi):
+                env = {**self.env, 'NURL_ZIG': zig_path}
+                output = self.directory / f'probe-{abi}'
+                result = self.invoke('run', ROOT / 'nurl.bat', [source, output], env=env,
+                                     cwd=self.directory)
+                self.assertEqual(result.returncode, 0,
+                                 (result.stdout + result.stderr).decode(errors='replace'))
+                made = folder / f'tehty-{abi}-ñ.txt'
+                run = subprocess.run([str(output.with_name(output.name + '.exe')), 'äiti ☃',
+                                      str(folder / 'äiti.txt'), str(folder), str(made)],
+                                     env={**env, 'NURL_UTF8_PROBE': 'Grüße, 世界'},
+                                     capture_output=True, timeout=60)
+                self.assertEqual(run.returncode, 0, run.stderr.decode(errors='replace'))
+                lines = run.stdout.replace(b'\r\n', b'\n').decode('utf-8').split('\n')
+                self.assertEqual(lines[0], 'äiti ☃')
+                self.assertEqual(lines[1], 'Grüße, 世界')
+                self.assertEqual(lines[2], 'sisältö')
+                self.assertIn('äiti.txt', lines[3:])
+                self.assertTrue(made.exists(), sorted(p.name for p in folder.iterdir()))
+
     def test_installed_shims_preserve_literal_paths(self):
         prefix = self.directory / 'installed %NURL_TEST_VALUE% & !keep!'
         env = {**self.env, 'NURL_HOME': str(prefix),

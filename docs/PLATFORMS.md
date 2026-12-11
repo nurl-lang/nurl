@@ -46,6 +46,13 @@ socket I/O work there; the first socket wait from a fiber panics with a
 message that says so. Before v1.0 this replaced the `WSAPoll` reactor
 thread, whose wake waited for that thread's time slice.
 
+Every Windows program NURL links speaks **UTF-8** to the OS, as NURL
+strings are: the runtime object carries an application manifest whose
+`activeCodePage` is UTF-8, so a program's argv, its environment and every
+file name it opens or lists are UTF-8 on all three Windows toolchains
+(AGORA-1135). That takes **Windows 10 version 1903** or later; an older
+Windows ignores the setting and the process keeps its ANSI code page.
+
 There is a THIRD Windows toolchain, and for two releases nothing tested
 it: the distro `mingw-w64` (`x86_64-w64-mingw32-gcc`), which the hosted
 playground's `/build_windows` cross-compiles with. It targets the older

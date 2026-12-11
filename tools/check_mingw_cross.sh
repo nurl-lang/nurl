@@ -82,5 +82,21 @@ if ! "$CC" "$TMP/main.c" "$TMP/runtime.o" -o "$TMP/a.exe" \
     exit 1
 fi
 
-say "ok — stdlib/runtime.c compiles and links with $("$CC" -dumpmachine)"
+# The runtime object carries the image's UTF-8 activeCodePage manifest
+# as .rsrc$01/.rsrc$02 sections (AGORA-1135): GNU ld must merge them into
+# the image's resource section, or argv, the environment and file names
+# come in the ANSI code page in every program the playground builds.
+OBJCOPY="${MINGW_OBJCOPY:-${CC%gcc}objcopy}"
+if command -v "$OBJCOPY" >/dev/null 2>&1; then
+    "$OBJCOPY" -O binary --only-section=.rsrc "$TMP/a.exe" "$TMP/rsrc.bin" 2>/dev/null || :
+    if ! grep -q ">UTF-8</activeCodePage>" "$TMP/rsrc.bin" 2>/dev/null; then
+        say "FAIL: the linked image has no UTF-8 activeCodePage manifest in .rsrc"
+        say "      (stdlib/runtime_core.c emits it as .rsrc\$01/.rsrc\$02; see AGORA-1135)"
+        exit 1
+    fi
+else
+    say "note: no $OBJCOPY, the image's manifest is not checked"
+fi
+
+say "ok — stdlib/runtime.c compiles and links with $("$CC" -dumpmachine), manifest in .rsrc"
 exit 0

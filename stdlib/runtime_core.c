@@ -10393,6 +10393,64 @@ void* nurl_malloc(long long bytes) { return nurl_alloc(bytes); }
 #  include <windows.h>
 /* pthreads: winpthreads, or the Win32 shim near the top of this file. */
 
+/* ── The application manifest every NURL image carries ──────────────
+ *
+ * NURL strings are UTF-8, and a Windows process speaks its ANSI code page
+ * (cp1252 on most western machines) wherever a narrow API is used: argv,
+ * getenv, fopen and _open, CreateFileA, MoveFileExA, FindFirstFileA. So
+ * `ncode -p "äiti"` handed the program byte 0xE4 for ä, a file name with
+ * a non-ASCII character came in as ANSI bytes, and nurl_file_map, which
+ * alone converts its path as UTF-8, disagreed with the rest of the file
+ * layer (AGORA-1135). A manifest whose activeCodePage is UTF-8 makes the
+ * process's ANSI code page 65001 (Windows 10 1903 and later), and every
+ * one of those APIs then speaks UTF-8. The console's code page is the
+ * console's own (AGORA-1134).
+ *
+ * It lives here, in the runtime object, because every Windows image links
+ * that object and nothing else is common to all of them: nurl.bat with
+ * clang (link.exe or lld-link) and with the bundled zig (lld, MinGW), the
+ * Linux-hosted cross link with mingw-w64's GNU ld, and the toolchain's
+ * own nurlc, nurlpkg and nurlfmt. Each of those linkers merges the
+ * .rsrc$01 / .rsrc$02 sections of its objects into the image's resource
+ * section, the shape a resource compiler (cvtres, windres) writes; the
+ * three were each checked to load the manifest (GetACP() == 65001). No
+ * resource compiler takes part in any build, and no link line changes.
+ *
+ * The tree is the one llvm-rc writes for `1 24 "file"`: RT_MANIFEST (24)
+ * → id 1 → language 0x0409 → a data entry. Offsets in the tree count from
+ * the start of .rsrc ($01 comes first, and this is the image's only
+ * resource object); the data entry holds the manifest's RVA (`.rva`, an
+ * image-relative relocation). asInvoker keeps Windows' installer
+ * detection away from a program named like an installer. */
+__asm__(
+    ".section .rsrc$01,\"dr\"\n"
+    ".p2align 2\n"
+    "nurl__rsrc_root:\n"
+    "  .long 0, 0\n  .short 0, 0, 0, 1\n"
+    "  .long 24, 0x80000000 + (nurl__rsrc_name - nurl__rsrc_root)\n"
+    "nurl__rsrc_name:\n"
+    "  .long 0, 0\n  .short 0, 0, 0, 1\n"
+    "  .long 1, 0x80000000 + (nurl__rsrc_lang - nurl__rsrc_root)\n"
+    "nurl__rsrc_lang:\n"
+    "  .long 0, 0\n  .short 0, 0, 0, 1\n"
+    "  .long 0x0409, nurl__rsrc_entry - nurl__rsrc_root\n"
+    "nurl__rsrc_entry:\n"
+    "  .rva nurl__rsrc_manifest\n"
+    "  .long nurl__rsrc_manifest_end - nurl__rsrc_manifest, 0, 0\n"
+    ".section .rsrc$02,\"dr\"\n"
+    ".p2align 3\n"
+    "nurl__rsrc_manifest:\n"
+    "  .ascii \"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\" standalone=\\\"yes\\\"?>\\n\"\n"
+    "  .ascii \"<assembly xmlns=\\\"urn:schemas-microsoft-com:asm.v1\\\" manifestVersion=\\\"1.0\\\">\\n\"\n"
+    "  .ascii \"<trustInfo xmlns=\\\"urn:schemas-microsoft-com:asm.v3\\\"><security><requestedPrivileges>\"\n"
+    "  .ascii \"<requestedExecutionLevel level=\\\"asInvoker\\\" uiAccess=\\\"false\\\"/>\"\n"
+    "  .ascii \"</requestedPrivileges></security></trustInfo>\\n\"\n"
+    "  .ascii \"<application xmlns=\\\"urn:schemas-microsoft-com:asm.v3\\\"><windowsSettings>\"\n"
+    "  .ascii \"<activeCodePage xmlns=\\\"http://schemas.microsoft.com/SMI/2019/WindowsSettings\\\">UTF-8</activeCodePage>\"\n"
+    "  .ascii \"</windowsSettings></application>\\n</assembly>\\n\"\n"
+    "nurl__rsrc_manifest_end:\n"
+    ".text\n");
+
 /* ── MSVC-target libc compat (mingw-w64 ships these, UCRT doesn't) ──
  *
  * Three tiers:
