@@ -2235,11 +2235,11 @@ unsafe & `c` @ nurl_tcp_unref i handle → v
     ( nurl_tcp_set_nonblock raw on )
 }
 
+// (A TLS connection's socket is its TlsConn's: `raw` is 0 there, and the
+// mode went nowhere.)
 @ tcp_set_nonblock_conn TcpConn c i on → v {
     ? ( __tc_is_nt c ) { ( nt_set_nonblock ( __tc_nt c ) != on 0 ) ^ v } {}
-    : s rp # s . ( __tci c ) raw
-    : i raw # i rp
-    ( nurl_tcp_set_nonblock raw on )
+    ( nurl_tcp_set_nonblock ( __conn_fd c ) on )
 }
 
 // The deadline to hand the reactor for this socket: what the caller set
