@@ -50,7 +50,8 @@ $ `stdlib/ext/http3_client.nu`
     : ~ i ok 0
     : ~ i k 0
     ~ <= k moves {
-        ? > k 0 { : b _m ( h3_client_rebind cl ) } {}
+        // a move that did not happen would let the answers prove nothing
+        ? & > k 0 ! ( h3_client_rebind cl ) { ( h3_client_close cl ) ^ -1 } {}
         ?? ( h3_client_request cl `GET` `https` `localhost` `/` ( vec_new [Header] ) ( vec_new [u] ) 5000 ) {
             T r → { ? & == . r status 200 ( bytes_eq . r body ( bytes_from_str `still here` ) ) { = ok + ok 1 } {} }
             F _ → {}
