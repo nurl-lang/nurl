@@ -10,7 +10,9 @@
 // fix the caller's was freed under it. String and struct, given always,
 // in one arm, from the parameter, and in a loop - handed back before the
 // `=` too, on the run after it: the binding's call slot says "lent" from the
-// `=` on - every outcome runs clean under the sanitizer.
+// `=` on - and given a fresh value again on a later run, handed back after
+// that by its flag, which owns it there: every outcome runs clean under
+// the sanitizer.
 
 $ `stdlib/core/string.nu`
 
@@ -85,6 +87,28 @@ $ `stdlib/core/string.nu`
     ^ r
 }
 
+@ wrap_s_fresh_after String a i n → ?String {
+    : ~ String r ( string_from `made in wrap_s_fresh_after, long enough for the heap` )
+    : ~ i k 0
+    ~ < k n {
+        ? == k 2 { ^ @ ?String { T r } } {}
+        ? == k 0 { = r a } { = r ( either_s a 0 ) }
+        = k + k 1
+    }
+    ^ @ ?String { T r }
+}
+
+@ ret_s_fresh_after String a i n → String {
+    : ~ String r ( string_from `made in ret_s_fresh_after, long enough for the heap` )
+    : ~ i k 0
+    ~ < k n {
+        ? == k 2 { ^ r } {}
+        ? == k 0 { = r a } { = r ( string_from `fresh again in ret_s_fresh_after, long enough` ) }
+        = k + k 1
+    }
+    ^ r
+}
+
 @ wrap_r R a i c i d → ?R {
     : ~ R r ( mk )
     : R s ( either a c )
@@ -118,6 +142,12 @@ $ `stdlib/core/string.nu`
         : String v ( ret_s_loop_early keep e )
         ( nurl_println ( nurl_str_cat4 `early: ` ( nurl_str_int ( len_s ( wrap_s_loop_early keep e ) ) ) ` ` ( nurl_str_int ( nurl_str_len ( string_data v ) ) ) ) )
         = e + e 1
+    }
+    : ~ i f 0
+    ~ < f 4 {
+        : String w ( ret_s_fresh_after keep f )
+        ( nurl_println ( nurl_str_cat4 `fresh after: ` ( nurl_str_int ( len_s ( wrap_s_fresh_after keep f ) ) ) ` ` ( nurl_str_int ( nurl_str_len ( string_data w ) ) ) ) )
+        = f + f 1
     }
     ( nurl_println ( string_data keep ) )
     ( nurl_println ( string_data . keep_r b ) )

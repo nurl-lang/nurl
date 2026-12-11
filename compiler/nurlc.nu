@@ -4512,6 +4512,9 @@ unsafe @ note_unsafe_item s pos s what → v {
 : ~ i g_lc_seq 0
 : ~ i g_lc_at -1
 : ~ i g_lc_want 0
+// How many owners __mark_ownflag has recorded in this module: none, and
+// __is_ownflag answers without building a key (AGORA-1234).
+: ~ i g_ownflag_n 0
 // Whether this function's walk has recorded any view dependency
 // (bck_dep_add), and statement `vpass` rows pending (bck_stash_vpass).
 : ~ i g_bck_has_deps 0
@@ -57595,9 +57598,9 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // the runs r held its own value, which leaked, and a returned wrap of r
 // kept the parameter's value: the caller's was freed (AGORA-1234).
 @ __mark_ownflag i syms s ptr s src → v {
-    ? ! ( __src_lent_param syms src ) { ^ v } {}
     // (Given by `=`: a declaration is no owner re-pointed.)
     ? == 0 ( nurl_sym_len syms `__assign_name__` ) { ^ v } {}
+    ? ! ( __src_lent_param syms src ) { ^ v } {}
     ? ! ( nurl_sym_has_word syms `__user_drops__` ptr ) { ^ v } {}
     // (An owner: of its own value, or of a call's result by that call's
     // answer, `@<slot>` - its flag holds that answer.)
@@ -57607,6 +57610,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     : s ofs ( nurl_sym_get g_pending_impl k )
     ? ( str_contains_word ofs ptr ) { ^ v } {}
     ( nurl_sym_def g_pending_impl k ? == 0 ( nurl_str_len ofs ) ( nurl_str_cat ptr `` ) ( nurl_str_cat3 ofs ` ` ptr ) )
+    = g_ownflag_n + g_ownflag_n 1
 }
 
 // `ptr`, bound from a call whose answer its slot holds (`@<slot>`: lent,
@@ -57617,6 +57621,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // caller's value, and the caller released what it still owned
 // (AGORA-1234).
 @ __slot_lent_on_param i syms s ptr s src → v {
+    ? == 0 ( nurl_sym_len syms `__assign_name__` ) { ^ v } {}
     ? ! ( __src_lent_param syms src ) { ^ v } {}
     : s sb ( nurl_sym_get2 syms ptr `__sborrow` )
     ? | == 0 ( nurl_str_len sb ) != ( nurl_str_get sb 0 ) 64 { ^ v } {}
@@ -57625,6 +57630,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 
 // Is `ptr` an owner __mark_ownflag recorded in the function compiled now?
 @ __is_ownflag i syms s ptr → b {
+    ? == g_ownflag_n 0 { ^ F } {}
     : s ofs ( nurl_sym_get g_pending_impl ( nurl_str_cat `ownflags##` ( nurl_sym_get syms `__fn_self_name__` ) ) )
     ? == 0 ( nurl_str_len ofs ) { ^ F } {}
     ^ ( str_contains_word ofs ptr )
@@ -59687,7 +59693,7 @@ unsafe @ __src_has_raw_ptr s text → b {
             // (An `=` only, and of a value that can be copied: a declaration
             // `: R r p` of a `% Drop` parameter takes p's own value over,
             // __pmove below - AGORA-876.)
-            ? & & ( __src_lent_param syms src ) != 0 ( nurl_sym_len syms `__assign_name__` ) ! ( __nc_drop_ty ty ) { ( mem_udrop_link_alias syms ptr src ) ( __mark_ownflag syms ptr src ) ( __slot_lent_on_param syms ptr src ) } {}
+            ? && && != 0 ( nurl_sym_len syms `__assign_name__` ) ( __src_lent_param syms src ) ! ( __nc_drop_ty ty ) { ( mem_udrop_link_alias syms ptr src ) ( __mark_ownflag syms ptr src ) ( __slot_lent_on_param syms ptr src ) } {}
             ? != 0 g_most_n { ( nurl_sym_def g_ost `fl` ( nurl_str_cat3 f ` ` src ) ) } {}
             ( mem_udrop_flag_set syms cg ptr f )
             ( mem_udrop_flag_set syms cg src `0` )
@@ -120576,8 +120582,20 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         ? | | ( seq sb `1` ) ( seq sb `local` ) ( seq sb `elem` ) { ^ ( nurl_str_cat `1` `` ) } {}
         ? == ( nurl_str_get sb 0 ) 33 { ^ ( nurl_str_cat sb `` ) } {}
         ? == ( nurl_str_get sb 0 ) 64 {
-            : s lr ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print lr ) ( nurl_print ` = load i1, ptr ` ) ( nurl_print ( nurl_str_slice sb 1 - ( nurl_str_len sb ) 1 ) ) ( nurl_print `\n` )
+            : s lr0 ( nurl_cg_reg cg )
+            ( nurl_print `  ` ) ( nurl_print lr0 ) ( nurl_print ` = load i1, ptr ` ) ( nurl_print ( nurl_str_slice sb 1 - ( nurl_str_len sb ) 1 ) ) ( nurl_print `\n` )
+            // (…and not where the binding owns its value now, by its flag: a
+            // read before an `=` in a loop - `= r a` on one run, which made
+            // the slot "lent", then `= r ( mk )` on another, which gave r a
+            // value of its own and left the slot as it was - reads the slot
+            // on the run after. By the slot alone the fresh value was lent
+            // to the caller and leaked, AGORA-1234. Only a `: ~` binding read
+            // in a loop can be read so, and only a returned wrap's payload
+            // (lc_pub) hands the answer to the caller: a store that reads a
+            // stale "lent" copies, which the binding's flag then drops. At the
+            // bind the slot is the flag's negation, so this changes nothing
+            // else.)
+            : s lr ? && && lc_pub != 0 g_loop_nest && != 0 ( nurl_sym_len2 syms val `__mutable` ) != 0 ( nurl_sym_len2 syms up `__live` ) ( __and_not cg lr0 ( mem_udrop_flag_get syms cg up ) ) lr0
             // (A binding of a call, `: ( Vec u ) v ( vec_with_cap … )`, is
             // lent exactly where that call lent it: __mem_bind_bit's
             // `__sbcn`. Not a cursor over another value.)
