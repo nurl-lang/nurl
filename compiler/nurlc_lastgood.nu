@@ -26078,6 +26078,23 @@ unsafe @ eng_byte s w i k → i {
                 = held ( sq_union held ( held_root ( av_held cur ) fp ) )
                 = next T
             } {}
+            // (…a binding of a call that is the caller's own on some calls
+            // only (FX_CALL_MIXED), named whole in a literal codegen built
+            // without copying it (agglend): the binding moves in, and the
+            // literal lends what it may borrow, on the runs the call lent -
+            // as the call itself in its place does (`^ @ ?S { T ( g a ) }`).
+            // Taken for a handle of the binding the literal holds, the
+            // result held a handle of the parameter the call lends, a value
+            // kept: the function took it over on entry and released the
+            // caller's argument on the runs the call made a fresh value -
+            // `: String r ( either a c )  ^ @ ?String { T r }`, AGORA-1227)
+            ? & & & & & ! next agglend whole >= ov 0 ( fx_has ov FX_CALL_MIXED ) & != cur 0 != ( av_loans cur ) 0 {
+                = nc_loans ( sq_union nc_loans ( av_loans cur ) )
+                = nc_alias ( sq_union nc_alias ( av_alias cur ) )
+                = held ( sq_union held ( held_root ( av_held cur ) fp ) )
+                : i _mv ( eng_transfer st op line TG_ARG + * at 256 i dest_depth fty WK_FIELD + i 1 TF_STORED -1 )
+                = next T
+            } {}
             // (…a `sink` parameter is the function's own as a local is:
             // codegen moves it into the literal only where the literal is
             // taken, as it does a local - AGORA-869)
