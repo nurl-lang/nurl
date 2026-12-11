@@ -45,6 +45,15 @@ $ `stdlib/std/bytes.nu`
     ^ ( pick a )
 }
 
+// A wrap of that call: per call, so a caller releases the payload only
+// where the call made it fresh, and the String it lends stays its
+// owner's. (A wrap of a binding of it, `: String r ( either a c )  ^ @
+// ?String { T r }`, releases the parameter it may lend: AGORA-1227, open.)
+@ wrap_either String a i c → ?String {
+    ? == c 2 { ^ @ ?String { F # String 0 } } {}
+    ^ @ ?String { T ( either a c ) }
+}
+
 @ main → i {
     : String keep ( string_from `kept by main` )
     : ~ i total 0
@@ -63,6 +72,14 @@ $ `stdlib/std/bytes.nu`
         : String x ( either keep 0 )
         : String y ( either keep 1 )
         = total + total + ( nurl_str_len ( string_data x ) ) ( nurl_str_len ( string_data y ) )
+        : ~ i c 0
+        ~ < c 3 {
+            : ?String w ( wrap_either keep c )
+            ?? w { T s → = total + total ( nurl_str_len ( string_data s ) ) F → = total + total 7 }
+            // (the lent payloads were never released: keep is whole)
+            = total + total ( nurl_str_len ( string_data keep ) )
+            = c + c 1
+        }
         = k + k 1
     }
     ( nurl_println_int total )
