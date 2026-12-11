@@ -10586,8 +10586,97 @@ int ioctl(int fd, long long req, void *argp) {
     errno = ENOSYS;
     return -1;
 }
+/* POSIX readlink(2): a symbolic link's target, or a junction's (the
+ * directory link Windows makes without Developer Mode), in the code page
+ * the rest of this file layer speaks (CreateSymbolicLinkA, GetFileAttributesA
+ * …), so what symlink() was given comes back byte for byte. Like POSIX it
+ * writes no NUL and truncates at n; EINVAL for anything that is not a link
+ * — a plain file or directory, or another kind of reparse point.
+ *
+ * The link is opened itself (OPEN_REPARSE_POINT; BACKUP_SEMANTICS lets a
+ * directory open) and its reparse data read. The print name is the target
+ * as it was written (`..\gpu`, `C:\x`); the substitute name, used only when
+ * a link has no print name, carries the NT prefix `\??\` an absolute target
+ * is stored with. The data's layout is the SDK's REPARSE_DATA_BUFFER, which
+ * lives in the driver kit's ntifs.h — so it is spelled out here. */
+#  include <winioctl.h>
+#  ifndef IO_REPARSE_TAG_SYMLINK
+#    define IO_REPARSE_TAG_SYMLINK     0xA000000CUL
+#  endif
+#  ifndef IO_REPARSE_TAG_MOUNT_POINT
+#    define IO_REPARSE_TAG_MOUNT_POINT 0xA0000003UL
+#  endif
+#  ifndef MAXIMUM_REPARSE_DATA_BUFFER_SIZE
+#    define MAXIMUM_REPARSE_DATA_BUFFER_SIZE (16 * 1024)
+#  endif
+typedef struct {
+    ULONG  tag;
+    USHORT data_len, reserved;
+    USHORT sub_off, sub_len, print_off, print_len;
+    /* A symbolic link has a ULONG of flags here; a junction does not. */
+} NurlReparseHead;
+
 long long readlink(const char *p, char *buf, unsigned long long n) {
-    (void)p; (void)buf; (void)n; errno = ENOSYS; return -1;
+    if (!p || (!buf && n)) { errno = EINVAL; return -1; }
+    HANDLE h = CreateFileA(p, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        errno = (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) ? ENOENT
+              : (e == ERROR_ACCESS_DENIED) ? EACCES : EIO;
+        return -1;
+    }
+    /* On the heap: 16 KB is too much to put on a fiber's stack. ULONG
+     * elements keep it aligned for the reads below. */
+    ULONG *rd = (ULONG *)malloc(MAXIMUM_REPARSE_DATA_BUFFER_SIZE);
+    if (!rd) { CloseHandle(h); errno = ENOMEM; return -1; }
+    DWORD got = 0;
+    BOOL ok = DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, NULL, 0,
+                              rd, MAXIMUM_REPARSE_DATA_BUFFER_SIZE, &got, NULL);
+    DWORD e = ok ? 0 : GetLastError();
+    CloseHandle(h);
+    long long r = -1;
+    const NurlReparseHead *hd = (const NurlReparseHead *)rd;
+    size_t path_at = 0;
+    if (!ok)
+        errno = (e == ERROR_NOT_A_REPARSE_POINT) ? EINVAL : EIO;
+    else if (got >= sizeof *hd + sizeof(ULONG) && hd->tag == IO_REPARSE_TAG_SYMLINK)
+        path_at = sizeof *hd + sizeof(ULONG);
+    else if (got >= sizeof *hd && hd->tag == IO_REPARSE_TAG_MOUNT_POINT)
+        path_at = sizeof *hd;
+    else
+        errno = EINVAL;
+    if (path_at) {
+        USHORT off = hd->print_len ? hd->print_off : hd->sub_off;
+        USHORT len = hd->print_len ? hd->print_len : hd->sub_len;
+        if (path_at + (size_t)off + len > got) { errno = EIO; goto done; }
+        const WCHAR *w = (const WCHAR *)((const char *)rd + path_at + off);
+        int wn = (int)(len / sizeof(WCHAR));
+        if (!hd->print_len && wn >= 4 && w[0] == L'\\' && w[1] == L'?' &&
+            w[2] == L'?' && w[3] == L'\\') {
+            w += 4; wn -= 4;
+        }
+        int mb = wn ? WideCharToMultiByte(CP_ACP, 0, w, wn, NULL, 0, NULL, NULL) : 0;
+        if (wn && mb <= 0) { errno = EIO; goto done; }
+        if ((unsigned long long)mb <= n) {
+            if (mb) WideCharToMultiByte(CP_ACP, 0, w, wn, buf, mb, NULL, NULL);
+            r = mb;
+        } else {
+            /* POSIX truncates at n; WideCharToMultiByte would rather fail
+             * than cut a name short, so the whole name goes through a
+             * scratch buffer. */
+            char *tmp = (char *)malloc((size_t)mb);
+            if (!tmp) { errno = ENOMEM; goto done; }
+            WideCharToMultiByte(CP_ACP, 0, w, wn, tmp, mb, NULL, NULL);
+            memcpy(buf, tmp, (size_t)n);
+            free(tmp);
+            r = (long long)n;
+        }
+    }
+done:
+    free(rd);
+    return r;
 }
 int  fork(void)                            { errno = ENOSYS; return -1; }
 int  waitpid(int pid, int *st, int flags)  { (void)pid; (void)st; (void)flags; errno = ENOSYS; return -1; }
