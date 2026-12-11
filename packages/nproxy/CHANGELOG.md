@@ -5,11 +5,23 @@ All notable changes to `nproxy` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.2.0] — unreleased
+## [0.2.0] — 2026-12-11
 
-Requires NURL 0.101.0 (`stdlib/ext/server_stream.nu`, `stdlib/ext/http2_mux.nu`, `http3_server_new_streams`, `stdlib/ext/http_range.nu`, `std/waker.nu` and the runtime's wakeable I/O park).
+Requires NURL 0.101.0 (`stdlib/ext/toml_env.nu`, `stdlib/ext/server_stream.nu`, `stdlib/ext/http2_mux.nu`, `http3_server_new_streams`, `stdlib/ext/http_range.nu`, `std/waker.nu` and the runtime's wakeable I/O park).
 
 ### Added
+
+- **The environment.** `NPROXY_CONFIG`, `NPROXY_WORKERS` and
+  `NPROXY_DRAIN_MS` stand for `-c`, `-w` and `--drain-ms`, and a flag
+  given wins. The configuration file's `${NAME}` and `${NAME:-default}`
+  are filled from the environment before it is parsed. An unset
+  variable with no default is an error naming its line, and a value
+  inside a quoted string is escaped, so it cannot add a key.
+- **A unikernel build.** nproxy boots as a PVH image
+  (`unikernel/build_unikernel.sh`) and serves HTTP/1.1, HTTP/2, HTTP/3,
+  TLS and proxies over the guest's own network stack.
+  `tests/unikernel_test.sh` boots it under QEMU and asks it all of
+  these from the host.
 
 - **HTTP/3 to clients**, over QUIC on every TLS address (the same port,
   UDP; `[global] http3`, default true), with `Alt-Svc: h3=":port"` on the

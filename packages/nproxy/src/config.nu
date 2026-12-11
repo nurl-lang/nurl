@@ -21,6 +21,13 @@
 //                                   # field (more: the whole file); 0
 //                                   # turns range requests off
 //
+// Any value may come from the environment: ${NAME}, or ${NAME:-default}
+// when it may be unset (`servers = ["${APP_HOST}:8080"]`,
+// `keepalive = ${KEEPALIVE:-64}`); $${ is a literal `${`. A variable
+// with no default that is not set is an error, as an unknown key is.
+// Inside a quoted string the value is escaped, so it cannot end the
+// string; comments are not looked at.
+//
 //   [[upstream]]
 //   name = "app"
 //   servers = ["127.0.0.1:8081", "127.0.0.1:8082"]
@@ -52,6 +59,8 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/ext/toml.nu`
+$ `stdlib/ext/toml_env.nu`
+$ `stdlib/ext/env.nu`
 
 @ act_proxy → i { ^ 0 }
 
@@ -678,9 +687,19 @@ $ `stdlib/ext/toml.nu`
         } }
 }
 
+// The file, its ${NAME} references filled from the environment first
+// (stdlib/ext/toml_env.nu: ${NAME}, ${NAME:-default}, $${ for a literal;
+// an unset variable with no default is an error, and a value cannot
+// change the shape of the document).
 @ config_load s path → !Config String {
     ?? ( read_file path ) {
-        T text → { ^ ( config_parse ( string_data text ) ) }
+        T text → {
+            : ( @ ?String String ) look \ String name → ?String { ^ ( env_get ( string_data name ) ) }
+            ?? ( toml_expand_env ( string_data text ) look ) {
+                T doc → { ^ ( config_parse ( string_data doc ) ) }
+                F m → { ^ @ !Config String { F m } }
+            }
+        }
         F _ → { ^ ( __cf_err `cannot read the configuration file: ` path ) }
     }
 }

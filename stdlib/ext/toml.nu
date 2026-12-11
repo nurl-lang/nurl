@@ -199,6 +199,56 @@ $ `stdlib/std/float.nu`
     ^ ( __keyresult_ok key k )
 }
 
+// The byte a one-letter escape stands for (\b \t \n \f \r \" \\), -1
+// for none.
+@ __t_simple_escape i c → i {
+    ? == c 98 { ^ 8 } {}
+    ? == c 116 { ^ 9 } {}
+    ? == c 110 { ^ 10 } {}
+    ? == c 102 { ^ 12 } {}
+    ? == c 114 { ^ 13 } {}
+    ? == c 34 { ^ 34 } {}
+    ? == c 92 { ^ 92 } {}
+    ^ -1
+}
+
+// `digits` hex digits at `pos` as a Unicode scalar value, appended to
+// `out` as UTF-8. The digits read, or -1: too few, not hex, a surrogate,
+// or past U+10FFFF.
+@ __t_unicode_escape s src i n i pos i digits String out → i {
+    ? > + pos digits n { ^ -1 } {}
+    : ~ i cp 0
+    : ~ i k 0
+    ~ < k digits {
+        : i c & ( nurl_str_at src n + pos k ) 255
+        : ~ i d -1
+        ? & >= c 48 <= c 57 { = d - c 48 } {}
+        ? & >= c 97 <= c 102 { = d - c 87 } {}
+        ? & >= c 65 <= c 70 { = d - c 55 } {}
+        ? < d 0 { ^ -1 } {}
+        = cp + * cp 16 d
+        = k + k 1
+    }
+    ? | > cp 1114111 & >= cp 55296 <= cp 57343 { ^ -1 } {}
+    ? < cp 128 { ( string_push_char out cp ) ^ digits } {}
+    ? < cp 2048 {
+        ( string_push_char out | 192 >> cp 6 )
+        ( string_push_char out | 128 & cp 63 )
+        ^ digits
+    } {}
+    ? < cp 65536 {
+        ( string_push_char out | 224 >> cp 12 )
+        ( string_push_char out | 128 & >> cp 6 63 )
+        ( string_push_char out | 128 & cp 63 )
+        ^ digits
+    } {}
+    ( string_push_char out | 240 >> cp 18 )
+    ( string_push_char out | 128 & >> cp 12 63 )
+    ( string_push_char out | 128 & >> cp 6 63 )
+    ( string_push_char out | 128 & cp 63 )
+    ^ digits
+}
+
 // Parse a `"..."`-delimited string, returning the unescaped content.
 // Cursor must be on the opening `"`.
 @ __t_parse_quoted_string s src i n i pos → KeyResult {
@@ -222,15 +272,16 @@ $ `stdlib/std/float.nu`
                         = err T = ek # TomlErr TomlUnterminated = done T
                     } {
                         : i nc ( nurl_str_at src n + cur 1 )
-                        ? == nc 110 { ( string_push_char out 10 ) = cur + cur 2 } {
-                            ? == nc 116 { ( string_push_char out 9 ) = cur + cur 2 } {
-                                ? == nc 114 { ( string_push_char out 13 ) = cur + cur 2 } {
-                                    ? == nc 92 { ( string_push_char out 92 ) = cur + cur 2 } {
-                                        ? == nc 34 { ( string_push_char out 34 ) = cur + cur 2 } {
-                                            = err T = ek # TomlErr TomlBadEscape = done T
-                                        }
-                                    }
-                                }
+                        // \uXXXX and \UXXXXXXXX: a Unicode scalar value,
+                        // written as UTF-8 (TOML 1.0 §strings)
+                        ? | == nc 117 == nc 85 {
+                            : i used ( __t_unicode_escape src n + cur 2 ? == nc 117 4 8 out )
+                            ? < used 0 { = err T = ek # TomlErr TomlBadEscape = done T } { = cur + + cur 2 used }
+                        } {
+                            : i e ( __t_simple_escape nc )
+                            ? < e 0 { = err T = ek # TomlErr TomlBadEscape = done T } {
+                                ( string_push_char out e )
+                                = cur + cur 2
                             }
                         }
                     }
