@@ -2065,7 +2065,8 @@ of a `% Drop` struct takes its owner's drop flag, so the replacing call
 makes it the owner (§7.6). nurldb's tests then found a `?` statement
 whose arm ended in an assignment from a join (`= lo ? c ( f ) ( g )`)
 dropping the value `lo` had just received as the statement's discarded
-value (h371, h372): an assignment's value is lent to whatever reads it.
+value (h371, h372): an assignment has no result, so the arm has nothing to drop.
+Reading the target after the assignment follows the ordinary borrow rules.
 A join that hands a binding its own value back (`= x ? c x ( f )`) had x
 drop it first (h373, h374): where such a join lends, the value is copied
 in. And a closure's env was not in the panic journal (h375–h377): a

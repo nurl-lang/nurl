@@ -2,15 +2,8 @@
 // an assignment from a join (`= x ? c ( f ) ( g )`): the value is the
 // target's, and the statement drops nothing of it.
 //
-// An assignment publishes the stored value's type, so an arm ending in
-// one is value-typed and its statement joins the arms' values. The arm's
-// ownership bit was the RHS's: a `?` / `??` on the right said "owned", the
-// statement's discarded value was dropped on that path, and `x` was left
-// holding freed memory. nurldb's `__pick_access` handed back an `Access`
-// whose key it had freed that way (agora #132). An assignment's value is
-// now lent to whatever reads it. Each case reads what the target holds
-// afterwards: a premature free shows as a wrong length or a crash here, and
-// as a heap-use-after-free in the sanitizer corpus.
+// The assignment consumes the RHS; its enclosing arm has no result to drop.
+// Each case reads the target afterwards to check it still owns the value.
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`

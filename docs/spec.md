@@ -1818,6 +1818,9 @@ that allocation (§8).
 
 Reassigns an existing binding (local or global), or writes a struct
 field / array slot / slice element / pointer element via GEP + store.
+An assignment produces no value. A block or conditional arm ending in an
+assignment can be used as a statement. To use the stored value, read the
+target after the assignment; the ordinary rules for that read apply.
 
 Reassigning an *immutable* binding, a parameter (without `inout`
 convention), or an immutable global is a compile error.
