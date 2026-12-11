@@ -110,6 +110,14 @@ one() {
         net_connect_fiber_timeout|net_resolve_fiber)
             echo "SKIP $name (pins host-kernel connect and resolver threads)"; return 0 ;;
     esac
+    # A signal is the host kernel's to deliver, and this runtime has none
+    # (runtime_bare.c §14): signal_install answers -1 and nothing is ever
+    # pending. This one raises SIGTERM at itself and waits for the drain
+    # it starts, which never comes here.
+    case "$name" in
+        http_app_sigterm_drain)
+            echo "SKIP $name (pins host signal delivery; this runtime has no signals)"; return 0 ;;
+    esac
     # The host kernel's TCP is what these pin, and the NURL socket layer
     # is a different, in-process stack by design:
     #   http_response_recycle counts the process's allocations per
