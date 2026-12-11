@@ -8626,7 +8626,20 @@ long long nurl_fiber_sleep_ms(long long ms);
  *     every one follows an EAGAIN;
  *   - Winsock reports a receive-side shutdown to nobody, so the slot
  *     keeps it (`shut`): a reader parked on it wakes, a later one does
- *     not park (nurl__reactor_read_shut). */
+ *     not park (nurl__reactor_read_shut);
+ *   - a socket has at most one notification in the port, and an edge
+ *     that comes while it waits there to be dequeued is DROPPED, not
+ *     added to its event mask (measured on Windows 11 and Server 2025:
+ *     a writer's OUT edge, raised while the IN notification its peer's
+ *     bytes raised was queued, never arrived — its fiber slept on with
+ *     an empty send buffer, AGORA-1235). So a dequeued notification
+ *     vouches only for the directions it carries: the slot marks the
+ *     others `blind`, and the socket itself is asked about a blind
+ *     direction before a fiber parks on it, or at once when one already
+ *     is (nurl__np_look_blind). A direction is blind only until the next
+ *     notification carries it or a look answers for it; a reader woken
+ *     by IN notifications, whose writes never fill the send buffer,
+ *     never looks. */
 #if defined(_WIN32)
 /* A SOCKET, signed so that -1 (INVALID_SOCKET) is the pure-timer mark
  * the shared code tests with `fd >= 0`. */
@@ -8678,7 +8691,11 @@ typedef struct NurlNpFd {
     NurlReactorWait *chain;       /* parked waiters */
 #if defined(_WIN32)
     unsigned         gen;         /* advanced by each close (nurl__np_key) */
-    int              shut;        /* read side shut: reads never park */
+    unsigned char    shut;        /* read side shut: reads never park */
+    /* Directions (NURL_SN_EVENT_IN / _OUT) whose edge the last
+     * notification may have swallowed: looked at before a wait for one
+     * parks (nurl__np_look_blind). Fits the padding after `gen`. */
+    unsigned char    blind;
 #endif
 } NurlNpFd;
 
@@ -8965,6 +8982,45 @@ static int nurl__np_take_ready(NurlNpFd *s, short events) {
 #endif
     return 0;
 }
+
+#if defined(_WIN32)
+/* A wait's events (POLLIN/POLLOUT) as notification directions. */
+static unsigned nurl__np_dirs(unsigned events) {
+    return ((events & POLLIN) ? NURL_SN_EVENT_IN : 0) |
+           ((events & POLLOUT) ? NURL_SN_EVENT_OUT : 0);
+}
+
+/* Directions `dirs` of slot `s` that no notification vouches for
+ * (`blind`, see "WINDOWS" above): ask the socket, now. Returns what is
+ * ready, in the slots' POLLIN/POLLOUT spelling, for the caller to deliver
+ * to a fiber parked on it or bank for one about to park. Each direction
+ * asked about stops being blind: from here on a change raises a
+ * notification of its own, or, swallowed by one queued meanwhile, makes
+ * that one's dequeue mark it again. A socket the call cannot ask any
+ * more (closed under the waiter) answers ready, as the rescan does.
+ * Lock held. */
+static unsigned nurl__np_look_blind(NurlNpFd *s, unsigned dirs) {
+    dirs &= s->blind;
+    if (!dirs) return 0;
+    s->blind &= (unsigned char)~dirs;
+    nurl_pollfd_t p;
+    p.fd = (SOCKET)nurl__np_fd_of((int)(s - nurl__np.byfd));
+    p.events = (short)(((dirs & NURL_SN_EVENT_IN) ? POLLIN : 0) |
+                       ((dirs & NURL_SN_EVENT_OUT) ? POLLOUT : 0));
+    p.revents = 0;
+    int pr = nurl__poll(&p, 1, 0);
+    if (pr < 0) p.revents = POLLNVAL;
+    else if (pr == 0) return 0;
+    return nurl__np_bits((unsigned)p.revents) & (unsigned)p.events;
+}
+
+/* nurl__np_take_ready for a wait about to park, once its blind
+ * directions are asked about: 1 ready, no park. Lock held. */
+static int nurl__np_take_looked(NurlNpFd *s, short events) {
+    s->ready |= nurl__np_look_blind(s, nurl__np_dirs((unsigned)events));
+    return nurl__np_take_ready(s, events);
+}
+#endif
 
 static void nurl__np_chain_remove(NurlReactorWait *w) {
     NurlNpFd *s = nurl__np_slot(w->fd, 0);
@@ -9360,6 +9416,17 @@ static NurlFiber *nurl__np_poll_at(NurlWorker *w, int *held, int block) {
             unsigned pr = 0;
             if (got & (NURL_SN_EVENT_IN  | NURL_SN_EVENT_ERR | NURL_SN_EVENT_HANGUP)) pr |= POLLIN;
             if (got & (NURL_SN_EVENT_OUT | NURL_SN_EVENT_ERR | NURL_SN_EVENT_HANGUP)) pr |= POLLOUT;
+            /* What this notification does not carry, an edge it swallowed
+             * while it was queued may have: blind until asked. A fiber
+             * already parked on such a direction is asked for now. */
+            s->blind = (unsigned char)(nurl__np_dirs(~pr) &
+                                       (NURL_SN_EVENT_IN | NURL_SN_EVENT_OUT));
+            if (s->blind) {
+                unsigned parked = 0;
+                for (NurlReactorWait *wt = s->chain; wt; wt = wt->fd_next)
+                    parked |= (unsigned)wt->events;
+                pr |= nurl__np_look_blind(s, nurl__np_dirs(parked));
+            }
             if (pr) batch = nurl__np_deliver_locked(s, pr, batch);
         }
 #elif defined(NURL_NP_KQUEUE)
@@ -9455,6 +9522,12 @@ void nurl__reactor_activate(NurlReactorWait *wt) {
              * this activation, or banked from earlier) — consume it
              * and skip the park entirely. */
             verdict = 1;
+#if defined(_WIN32)
+        } else if (nurl__np_take_looked(s, wt->events)) {
+            /* The edge a notification swallowed (`blind`): the socket
+             * says it is ready now — no park. */
+            verdict = 1;
+#endif
         } else {
             wt->fd_next = s->chain;
             s->chain = wt;
@@ -9812,6 +9885,7 @@ int nurl__np_close(nurl_sockfd_t sock) {
 #if defined(_WIN32)
         s->gen++;
         s->shut = 0;
+        s->blind = 0;
 #endif
         while (w) {
             NurlReactorWait *n = w->fd_next;
