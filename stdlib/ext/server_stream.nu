@@ -441,7 +441,8 @@ $ `stdlib/ext/http.nu`
 @ sstream_uncount ServerStream st → v {
     : *SsImpl k ( _ss_ptr st )
     ( mutex_lock . k m )
-    ?? . k doneq { T a → { : i _o ( atomic_sub a 1 ) } F → {} }
+    // (a stream already over lowered it then: not again)
+    ? == . k gone 0 { ?? . k doneq { T a → { : i _o ( atomic_sub a 1 ) } F → {} } } {}
     = . k doneq @ ?Atomic { F }
     ( mutex_unlock . k m )
 }

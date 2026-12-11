@@ -104,7 +104,9 @@ $ `stdlib/ext/server_stream.nu`
 // Move the bytes `a` has for `b` as far as they go now. A side is read
 // only once what it sent last has gone out. T: something moved.
 // `wire`/`off`: what waits to be written to `b`, sealed for it.
-@ __tn_move TcpConn a TcpConn b ( Vec u ) buf ( Vec u ) wire inout i off inout b a_eof inout i moved inout b failed → b {
+// `held`: the plaintext bytes `wire` carries, counted into `moved` once
+// all of it has gone out (bytes read but never sent are not "moved").
+@ __tn_move TcpConn a TcpConn b ( Vec u ) buf ( Vec u ) wire inout i off inout i held inout b a_eof inout i moved inout b failed → b {
     : ~ b progress F
     // what `b`'s TLS owes its peer first (nothing on a plain connection)
     ? == off ( vec_len [u] wire ) {
@@ -121,7 +123,7 @@ $ `stdlib/ext/server_stream.nu`
                     = off 0
                     : ( Vec u ) none ( vec_new [u] )
                     ?? ( tcp_prepare_write2_to b wire none buf ) { T _ → {} F _ → { = failed T ^ T } }
-                    = moved + moved n
+                    = held n
                     = progress T
                 } {}
             }
@@ -133,7 +135,10 @@ $ `stdlib/ext/server_stream.nu`
     } {}
     ? < off ( vec_len [u] wire ) {
         ?? ( tcp_try_write_wire b wire off ) {
-            T w → { ? > w 0 { = off + off w = progress T } {} }
+            T w → {
+                ? > w 0 { = off + off w = progress T } {}
+                ? == off ( vec_len [u] wire ) { = moved + moved held = held 0 } {}
+            }
             F _ → { = failed T ^ T }
         }
     } {}
@@ -159,6 +164,8 @@ $ `stdlib/ext/server_stream.nu`
     ?? ( tcp_prepare_write2_to a baw none to_a ) { T _ → {} F _ → { = . st end ( tunnel_end_failed ) ^ st } }
     : ~ i abo 0
     : ~ i bao 0
+    : ~ i abh 0
+    : ~ i bah 0
     : ~ b a_eof F
     : ~ b b_eof F
     : ~ b failed F
@@ -178,9 +185,9 @@ $ `stdlib/ext/server_stream.nu`
     } {}
     : ~ i last ( monotonic_ms )
     ~ T {
-        : b p1 ( __tn_move a b buf abw abo a_eof ab failed )
+        : b p1 ( __tn_move a b buf abw abo abh a_eof ab failed )
         ? failed { = . st end ( tunnel_end_failed ) break } {}
-        : b p2 ( __tn_move b a buf baw bao b_eof ba failed )
+        : b p2 ( __tn_move b a buf baw bao bah b_eof ba failed )
         ? failed { = . st end ( tunnel_end_failed ) break } {}
         // a side has ended and all it sent is out: the tunnel is over
         ? & a_eof == abo ( vec_len [u] abw ) { = . st end ( tunnel_end_a_closed ) break } {}
@@ -225,6 +232,7 @@ $ `stdlib/ext/server_stream.nu`
     : ~ TunnelStats st @ TunnelStats { 0 0 0 }
     ?? ( tcp_prepare_write2_to up upw none to_up ) { T _ → {} F _ → { = . st end ( tunnel_end_failed ) ^ st } }
     : ~ i upo 0
+    : ~ i uph 0  // the stream's bytes `upw` carries, counted once sent
     : ~ i backo 0
     : ~ b s_eof F
     : ~ b up_eof F
@@ -249,7 +257,7 @@ $ `stdlib/ext/server_stream.nu`
                 ( vec_clear [u] upw )
                 = upo 0
                 ?? ( tcp_prepare_write2_to up upw none buf ) { T _ → {} F _ → { = . st end ( tunnel_end_failed ) break } }
-                = . st a_to_b + . st a_to_b n
+                = uph n
                 = progress T
             } {}
             ? == n 0 { = s_eof T = progress T } {}
@@ -257,7 +265,10 @@ $ `stdlib/ext/server_stream.nu`
         } {}
         ? < upo ( vec_len [u] upw ) {
             ?? ( tcp_try_write_wire up upw upo ) {
-                T k → { ? > k 0 { = upo + upo k = progress T } {} }
+                T k → {
+                    ? > k 0 { = upo + upo k = progress T } {}
+                    ? == upo ( vec_len [u] upw ) { = . st a_to_b + . st a_to_b uph = uph 0 } {}
+                }
                 F _ → { = . st end ( tunnel_end_failed ) break }
             }
         } {}
@@ -266,7 +277,7 @@ $ `stdlib/ext/server_stream.nu`
             ( vec_clear [u] back )
             = backo 0
             ?? ( tcp_try_read_into up back ( __tn_chunk ) ) {
-                T n → { ? > n 0 { = . st b_to_a + . st b_to_a n = progress T } {} }
+                T n → { ? > n 0 { = progress T } {} }
                 F e → {
                     ?? e { NetClosed → { = up_eof T = progress T } _ → { = . st end ( tunnel_end_failed ) break } }
                 }
@@ -274,6 +285,8 @@ $ `stdlib/ext/server_stream.nu`
         } {}
         ? < backo ( vec_len [u] back ) {
             : i k ( sstream_try_write s ( slice_window [u] ( slice_from_vec [u] back ) backo - ( vec_len [u] back ) backo ) )
+            // (counted as the stream takes them)
+            ? > k 0 { = . st b_to_a + . st b_to_a k } {}
             ? < k 0 { = . st end ( tunnel_end_failed ) break } {}
             ? > k 0 { = backo + backo k = progress T } {}
         } {}

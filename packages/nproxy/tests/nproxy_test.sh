@@ -437,6 +437,7 @@ contains "h2c: an echo through the tunnel" "$H2W" "echo=hello websocket"
 contains "h2: an echo through the tunnel (TLS)" "$(WS "$P_TLS" /ws 1 h2echo)" "echo=hello websocket"
 contains "h2: 8 MB each way" "$(WS "$P_TLS" /ws 1 h2big 8)" "ok=T"
 expect "h2: websocket = false refuses the CONNECT" "$(WS "$P_TLS" /nows/ws 1 h2echo)" "status=501"
+expect "h2: an upstream accept that is not the key's is a broken upstream" "$(WS "$P_TLS" /ws-badaccept 1 h2echo)" "status=502"
 H3W=$(WS "$P_TLS" /ws 1 h3echo)
 contains "h3: extended CONNECT answered 200" "$H3W" "status=200"
 contains "h3: an echo through the tunnel" "$H3W" "echo=hello websocket"

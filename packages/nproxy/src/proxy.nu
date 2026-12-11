@@ -41,6 +41,8 @@ $ `config.nu`
 $ `upstream.nu`
 $ `ctx.nu`
 $ `stdlib/ext/tunnel.nu`
+$ `stdlib/std/hash.nu`
+$ `stdlib/std/encode.nu`
 
 // ── the request head for the upstream ──────────────────────────────
 
@@ -382,6 +384,30 @@ $ `stdlib/ext/tunnel.nu`
     ^ named
 }
 
+// A field's value, by its lower-case name, copied ("" when absent).
+@ __px_field ( Slice u ) b ( Vec i ) hs i n s name → ( Vec u ) {
+    : i nl ( nurl_str_len name )
+    : ~ i k 0
+    ~ < k n {
+        ? & == ( hd_name_len hs k ) nl ( hd_ci_eq b ( hd_name_off hs k ) nl name ) {
+            ^ ( slice_to_vec [u] ( slice_window [u] b ( hd_value_off hs k ) ( hd_value_len hs k ) ) )
+        } {}
+        = k + k 1
+    }
+    ^ ( vec_new [u] )
+}
+
+// Does the switch's Sec-WebSocket-Accept answer `key` (RFC 6455 §4.2.2:
+// base64 of SHA-1 over the key and the GUID)? A stream's client never
+// sees the field (its handshake is the 200), so nproxy checks it there.
+@ __px_ws_accept_ok ( Vec u ) key ( Slice u ) b ( Vec i ) hs i n → b {
+    : ( Vec u ) got ( __px_field b hs n `sec-websocket-accept` )
+    : ( Vec u ) input ( vec_clone [u] key )
+    ( bytes_extend_str input `258EAFA5-E914-47DA-95CA-C5AB0DC85B11` )
+    : String want ( b64_encode_vec ( sha1_bytes input ) )
+    ^ ( slice_bytes_eq ( slice_from_vec [u] got ) ( string_bytes want ) )
+}
+
 // Is `b[at, at + n)` an item of the list `ob[0, olen)`, case aside?
 @ __px_list_item ( Slice u ) ob i olen ( Slice u ) b i at i n → b {
     : ~ i k 0
@@ -453,6 +479,9 @@ $ `stdlib/ext/tunnel.nu`
         ^ T
     } {}
     : ( Vec u ) offer ? upg ( __px_offer rbs . cx hs . h nhdr ) ( vec_new [u] )
+    // a stream's WebSocket key is nproxy's own (h2.nu): its answer is
+    // checked here, as the stream's client cannot
+    : ( Vec u ) wskey ? & upg != . cx proto 1 ( __px_field rbs . cx hs . h nhdr `sec-websocket-key` ) ( vec_new [u] )
     ? ! ( __px_request_head cx rbs h cfg upg ) {
         ( sv_simple cx 400 `` `` T ho )
         ^ T
@@ -545,7 +574,7 @@ $ `stdlib/ext/tunnel.nu`
         ( vec_clear [u] . cx ub )
         : i got ( __px_read_head cx up )
         ? >= got 0 {
-            : i r ( __px_response rt cx up h got rb upg offer )
+            : i r ( __px_response rt cx up h got rb upg offer wskey )
             ( up_end u k )
             // a broken response counts against the server, as a failed
             // connect does (a client that went away does not)
@@ -590,7 +619,8 @@ $ `stdlib/ext/tunnel.nu`
 // `101` joins the two connections into a tunnel, with `rb` — what the
 // client sent past its head — first.
 // `offer`: the protocols the upgrade offered (its Upgrade value).
-@ __px_response Rt rt inout Cx cx TcpConn up ReqHead h i end0 ( Vec u ) rb b upg ( Vec u ) offer → i {
+// `wskey`: the WebSocket key a stream's upgrade carried (nproxy's own), or "".
+@ __px_response Rt rt inout Cx cx TcpConn up ReqHead h i end0 ( Vec u ) rb b upg ( Vec u ) offer ( Vec u ) wskey → i {
     : ~ i end end0
     : b head_req == . h method ( hd_method_head )
     // interim responses (100, 103) are not forwarded
@@ -619,6 +649,11 @@ $ `stdlib/ext/tunnel.nu`
     ? == . r status 101 {
         // …and one that takes up a protocol the client did not offer
         ? | ! & upg . r upgrade ! ( __px_switch_offered offer ( slice_from_vec [u] . cx ub ) . cx uhs . r nhdr ) {
+            ( sv_simple cx 502 `` `` T head_req )
+            ^ 5
+        } {}
+        // …and, for a stream's WebSocket, one whose accept is not the key's
+        ? & > ( vec_len [u] wskey ) 0 ! ( __px_ws_accept_ok wskey ( slice_from_vec [u] . cx ub ) . cx uhs . r nhdr ) {
             ( sv_simple cx 502 `` `` T head_req )
             ^ 5
         } {}

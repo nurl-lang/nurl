@@ -20,6 +20,7 @@
 //              handshake without `Upgrade: websocket` or with a key that is
 //              not 16 bytes of base64 gets a 400
 //   /switch-other  a 101 to a protocol nobody asked for (`Upgrade: foo`)
+//   /ws-badaccept  /ws's 101 with a Sec-WebSocket-Accept that is not the key's
 //   /nows/…    as `…` (a location of the proxy's that passes no upgrade)
 
 $ `stdlib/core/vec.nu`
@@ -152,7 +153,11 @@ $ `../../src/chunked.nu`
         } {}
         ? ( __is b to tl `/conn` ) { ( bytes_push_int body id ) ( vec_push [u] body 10 ) } {}
         ? ( __is b to tl `/ws` ) {
-            ( __ws_echo c b hs . h nhdr )
+            ( __ws_echo c b hs . h nhdr F )
+            ^ v
+        } {}
+        ? ( __is b to tl `/ws-badaccept` ) {
+            ( __ws_echo c b hs . h nhdr T )
             ^ v
         } {}
         ? ( __is b to tl `/switch-other` ) {
@@ -188,7 +193,7 @@ $ `../../src/chunked.nu`
 
 // /ws: the server's half of a WebSocket handshake, then an echo of every
 // frame until a close.
-@ __ws_echo TcpConn c ( Slice u ) b ( Vec i ) hs i n → v {
+@ __ws_echo TcpConn c ( Slice u ) b ( Vec i ) hs i n b bad_accept → v {
     : String key ( __field b hs n `sec-websocket-key` )
     : String up ( __field b hs n `upgrade` )
     // the handshake whole (RFC 6455 §4.2.1), or no switch
@@ -201,7 +206,7 @@ $ `../../src/chunked.nu`
     } {}
     : ( Vec u ) out ( vec_new [u] )
     ( bytes_extend_str out `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ` )
-    ( bytes_extend_str out ( string_data ( ws_accept_key ( string_data key ) ) ) )
+    ( bytes_extend_str out ? bad_accept `s3pPLMBiTxaQ9kYGzzhZRbK+xOo=` ( string_data ( ws_accept_key ( string_data key ) ) ) )
     ( bytes_extend_str out `\r\nX-Upgrade-Seen: ` )
     ( bytes_extend_str out ( string_data up ) )
     ( bytes_extend_str out `\r\n\r\n` )

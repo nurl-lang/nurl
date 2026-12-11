@@ -657,6 +657,20 @@ $ `stdlib/core/mem.nu`
     ^ & == . h failed 0 < ( quic_conn_state c ) 2
 }
 
+// One turn of the connection whatever it brings — an ACK or a credit that
+// frees send room as much as a stream's bytes — waiting up to `ms`.
+@ __h3c_step * H3ClientImpl h i ms → b {
+    : QuicConn c . h c
+    ( quic_client_step . h qc ms )
+    : ( Vec i ) ids ( quic_conn_take_readable c )
+    : ~ i k 0
+    ~ & < k ( vec_len [i] ids ) == . h failed 0 {
+        ( __h3c_on_stream h ( __h3c_ri ids k ) )
+        = k + k 1
+    }
+    ^ & == . h failed 0 < ( quic_conn_state c ) 2
+}
+
 @ h3_client_open_protocol H3Client h__h s protocol s scheme s authority s path ( Vec Header ) headers i timeout_ms → !i i {
     : *H3ClientImpl h ( __H3Client_ptr h__h )
     ? ! ( h3_client_alive h__h ) { ^ @ !i i { F 1 } } {}
@@ -714,7 +728,9 @@ $ `stdlib/core/mem.nu`
         ? >= room ( vec_len [u] wire ) { break } {}
         : i now ( __h3c_now )
         ? >= now deadline { ^ F } {}
-        ? ! ( __h3c_turn h - deadline now ) { ^ F } {}
+        // (room comes back with the peer's ACKs and credit, which make no
+        // stream readable: a turn at a time, the room looked at after each)
+        ? ! ( __h3c_step h ? < - deadline now 20 - deadline now 20 ) { ^ F } {}
     }
     : i n ( quic_conn_stream_send c sid wire fin )
     ? & fin >= n 0 {
