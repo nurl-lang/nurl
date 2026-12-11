@@ -57491,18 +57491,6 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ^ ( nurl_llty lay )
 }
 
-// Is one of the values the cursor `ptr` may hold a parameter's that this
-// function does not own (mem_lent_cond takes such a cursor for no lend of
-// its own: a store the callee keeps is handed the value)? AGORA-1234.
-@ __alias_lent_param i syms s ptr → b {
-    : ~ s al ( nurl_sym_get2 syms ptr `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
-        ? & | != 0 ( nurl_sym_len2 syms w `__pname` ) != 0 ( nurl_sym_len2 syms w `__optparam` ) ! ( __param_owned_slot syms w ) { ^ T } {}
-    }
-    ^ F
-}
-
 // Whether `ptr`'s value is this frame's own, as an i1, when its flag is a
 // call's answer (__call_owned_by): its flag, or — where it holds the very
 // value of a local it may be a cursor over (or of a parameter this
@@ -57599,9 +57587,9 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // `ptr`, an owner with a drop flag, given the value of `src`, a parameter it
 // does not own: from here its flag says, per run, whether its value is this
 // frame's own - its own value on the runs the `=` did not run, the caller's
-// on the others (`: ~ String r ( mk )  ? d { = r a } {}`). Recorded in the
-// function's `__ownflags__`, past the scope the `=` is in: the arm's `=`
-// holds after it. Read by
+// on the others (`: ~ String r ( mk )  ? d { = r a } {}`). Recorded per
+// function (`ownflags##<f>`), past the scope the `=` is in: the arm's `=`
+// holds after it - and only for a function that has one. Read by
 // __call_owned_by, so whatever hands r on answers per call by that flag.
 // Taken for a lend of the parameter throughout, `^ r` answered "lent" on
 // the runs r held its own value, which leaked, and a returned wrap of r
@@ -57615,9 +57603,17 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     // answer, `@<slot>` - its flag holds that answer.)
     : s sb ( nurl_sym_get2 syms ptr `__sborrow` )
     ? & != 0 ( nurl_str_len sb ) != ( nurl_str_get sb 0 ) 64 { ^ v } {}
-    : s ofs ( nurl_sym_get syms `__ownflags__` )
+    : s k ( nurl_str_cat `ownflags##` ( nurl_sym_get syms `__fn_self_name__` ) )
+    : s ofs ( nurl_sym_get g_pending_impl k )
     ? ( str_contains_word ofs ptr ) { ^ v } {}
-    ( nurl_sym_set_deep syms `__ownflags__` ? == 0 ( nurl_str_len ofs ) ( nurl_str_cat ptr `` ) ( nurl_str_cat3 ofs ` ` ptr ) )
+    ( nurl_sym_def g_pending_impl k ? == 0 ( nurl_str_len ofs ) ( nurl_str_cat ptr `` ) ( nurl_str_cat3 ofs ` ` ptr ) )
+}
+
+// Is `ptr` an owner __mark_ownflag recorded in the function compiled now?
+@ __is_ownflag i syms s ptr → b {
+    : s ofs ( nurl_sym_get g_pending_impl ( nurl_str_cat `ownflags##` ( nurl_sym_get syms `__fn_self_name__` ) ) )
+    ? == 0 ( nurl_str_len ofs ) { ^ F } {}
+    ^ ( str_contains_word ofs ptr )
 }
 
 // The binding whose flag says, per run, whether `ptr`'s value is this
@@ -57647,7 +57643,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ? two { ^ ( nurl_str_cat `` `` ) } {}
     // (…an owner re-pointed at a parameter it does not own, `= r a` on some
     // runs, and at no local: its own flag says, __mark_ownflag.)
-    ? == 0 ( nurl_str_len one ) { ^ ? ( nurl_sym_has_word syms `__ownflags__` ptr ) ( nurl_str_cat ptr `` ) ( nurl_str_cat `` `` ) } {}
+    ? == 0 ( nurl_str_len one ) { ^ ? ( __is_ownflag syms ptr ) ( nurl_str_cat ptr `` ) ( nurl_str_cat `` `` ) } {}
     : s ob ( nurl_sym_get2 syms one `__sborrow` )
     ? | == 0 ( nurl_str_len ob ) != ( nurl_str_get ob 0 ) 64 { ^ ( nurl_str_cat `` `` ) } {}
     : s oal ( nurl_sym_get2 syms one `__alias` )
@@ -93917,9 +93913,9 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             : s __iup ( mem_udrop_ptr_of syms fld_first_val )
             // (Only one that may be a cursor over such a source, `__alias`:
             // with none, by identity is by its flag, which fld_lent says.)
-            // (…or a cursor over a parameter it does not own, `= r a`: lent
-            // where it holds the caller's value - its flag - AGORA-1234.)
-            ? & & != 0 ( nurl_str_len __iup ) != 0 ( nurl_sym_len2 syms __iup `__alias` ) | != 0 ( nurl_str_len ( __call_owned_by syms __iup ) ) ( __alias_lent_param syms __iup ) { = fld_idown ( __own_by_identity syms cg __iup F ) } {}
+            // (…an owner re-pointed at a parameter, `= r a`, included: its
+            // own flag says, __call_owned_by - AGORA-1234.)
+            ? & & != 0 ( nurl_str_len __iup ) != 0 ( nurl_sym_len2 syms __iup `__alias` ) != 0 ( nurl_str_len ( __call_owned_by syms __iup ) ) { = fld_idown ( __own_by_identity syms cg __iup F ) } {}
             // (…and lent wherever it does not own its value by identity: a
             // cursor over a parameter, `: ~ String r ( mk )  : String s (
             // either a c )  = r s`, holds the caller's value on the runs s
@@ -109511,8 +109507,6 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     // Borrow provenance: does THIS function return a borrow (a value that
     // aliases a parameter)? Set by gen_ret from __last_value_borrow__.
     ( nurl_sym_def syms `__fn_ret_borrow__` `` )
-    // (The owners whose flag says, per run, what they own: __mark_ownflag.)
-    ( nurl_sym_def syms `__ownflags__` `` )
     // …and one that is not explained by the parameters it hands back,
     // whole or in part (a borrowed local, a cast): mem_fn_lends_params.
     ( nurl_sym_def syms `__fn_ret_borrow_x__` `` )
