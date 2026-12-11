@@ -125,7 +125,14 @@ $ `stdlib/std/async.nu`
   for a closed socket never reaches the socket that reuses the handle
   value; and since an edge registration does not report a state that
   is already true, a socket's first registration is followed by one
-  zero-timeout probe. On an older Windows a socket wait from a fiber
+  zero-timeout probe. A socket has at most one notification queued,
+  and an edge raised while it waits to be dequeued is dropped, not
+  added to its event mask (AGORA-1235): a dequeued notification
+  vouches only for the directions it carries, so the slot marks the
+  others blind, and the socket is asked about a blind direction before
+  a fiber parks on it, or at once when one already is. A reader woken
+  by IN notifications, whose writes never fill the send buffer, never
+  asks. On an older Windows a socket wait from a fiber
   panics with that explanation; timers and channel parks still work.
 - **Reactor (other POSIX).** NetBSD, DragonFly and any other host
   without one of those queues run a dedicated thread with the portable

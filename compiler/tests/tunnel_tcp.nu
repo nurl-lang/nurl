@@ -168,6 +168,11 @@ $ `stdlib/ext/tunnel.nu`
     ( check & == iend ( tunnel_end_idle ) & >= took 250 < took 3000 `an idle tunnel ends on its bound` )
     ( tcp_close_conn idle )
     ( tcp_close_listener el )
+    // every fiber ends before the runtime does: the echo server's accept
+    // loop on the listener's close, its last connection's fiber on the
+    // idle tunnel's close (a fiber still parked at shutdown is never
+    // resumed, and what it holds is lost)
+    ( runtime_run )
     ( runtime_shutdown )
     ? == g_bad 0 { ( nurl_println `tunnel_tcp: all checks passed` ) } { ( nurl_println `tunnel_tcp: FAILURES` ) }
     ^ g_bad
