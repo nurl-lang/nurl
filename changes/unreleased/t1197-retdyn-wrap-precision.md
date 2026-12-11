@@ -14,6 +14,12 @@
   can lend on some paths still answers per call (test
   `compiler/tests/wrap_of_a_call_answers_by_that_call.nu`, run leak-free
   under the sanitizer). The code author writes nothing new.
+- **A binding given another call's value keeps both calls' answers**
+  (AGORA-1197). `: ~ R r ( mk1 )` followed by `= r s`, with `s` bound from
+  another call, now records both calls. `r` stays owned when neither call
+  can lend, so a closure may store into one of its fields. When either call
+  can lend, `r` answers per call, including when the assignment is inside a
+  branch (test `compiler/tests/closure_field_store_after_owned_reassign.nu`).
 - **The core summary's `retdyn` is the answer callers read** (AGORA-1197).
   `nurlc --emit-core` marked a function `retdyn` only from its own
   marker. A function that answers per call only through a call it hands

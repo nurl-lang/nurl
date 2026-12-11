@@ -6102,17 +6102,36 @@ unsafe @ nurl_cg_lbl i h s hint → s {
 
 // The call behind a `@.__nurl_retown.N` constant, as `callee generic`.
 @ __retown_pair s k → s {
-    ? == 0 ( nurl_str_starts k `@.__nurl_retown.` ) { ^ ( nurl_str_cat `` `` ) } {}
-    ^ ( nurl_str_cat ( nurl_sym_get g_pending_impl ( nurl_str_cat `retownpair##` ( nurl_str_slice k 16 - ( nurl_str_len k ) 16 ) ) ) `` )
+    // (…a slot whose bit one of several calls made, by the path: `k` names
+    // each of their constants, and the answer is each one's pair, in turn -
+    // or none, where one of them is no call's constant: AGORA-1197)
+    : ~ s rest ( nurl_str_cat k `` )
+    : ~ s out ``
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? == 0 ( nurl_str_starts w `@.__nurl_retown.` ) { ^ ( nurl_str_cat `` `` ) } {}
+        : s pr ( nurl_sym_get g_pending_impl ( nurl_str_cat `retownpair##` ( nurl_str_slice w 16 - ( nurl_str_len w ) 16 ) ) )
+        ? == 0 ( nurl_str_len pr ) { ^ ( nurl_str_cat `` `` ) } {}
+        = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat pr `` ) ( nurl_str_cat3 out ` ` pr )
+    }
+    ^ out
 }
 
 // This function answers per call if the call `pair` can lend its result.
 @ mem_hown_dyn_if i syms s pair → v {
     ? == 0 ( nurl_sym_len syms `__ret_hown_slot__` ) { ^ v } {}
     : s k ( nurl_str_cat `retdynif##` ( nurl_sym_get syms `__fn_self_name__` ) )
-    : s cur ( nurl_sym_get g_pending_impl k )
-    ? ( str_contains_word cur ( str_first_word pair ) ) { ^ v } {}
-    ( nurl_sym_def g_pending_impl k ? == 0 ( nurl_str_len cur ) ( nurl_str_cat pair `` ) ( nurl_str_cat3 cur ` ` pair ) )
+    : ~ s cur ( nurl_sym_get g_pending_impl k )
+    // (`pair` may be several `callee generic` pairs: each one not there yet)
+    : ~ s rest ( nurl_str_cat pair `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s g ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? ! ( str_contains_word cur c ) {
+            = cur ? == 0 ( nurl_str_len cur ) ( nurl_str_cat3 c ` ` g ) ( nurl_str_cat4 cur ` ` c ( nurl_str_cat ` ` g ) )
+        } {}
+    }
+    ( nurl_sym_def g_pending_impl k cur )
 }
 
 // This function answers per call if any argument of the calls `triples`
@@ -59598,18 +59617,26 @@ unsafe @ __src_has_raw_ptr s text → b {
                 : s __pv ( nurl_cg_reg cg )
                 ( nurl_print `  ` ) ( nurl_print __pv ) ( nurl_print ` = load i1, ptr ` ) ( nurl_print ( nurl_str_slice __ssb 1 - ( nurl_str_len __ssb ) 1 ) ) ( nurl_print `\n` )
                 ( nurl_print `  store i1 ` ) ( nurl_print __pv ) ( nurl_print `, ptr ` ) ( nurl_print ( nurl_str_slice __psb 1 - ( nurl_str_len __psb ) 1 ) ) ( nurl_print `\n` )
-                // (…and the slot no longer says which call made its bit
-                // (`__sbcn`) where the source's call is another: the slot
-                // holds the one call's bit or the other's, by the path. Left
-                // naming the old call, `: ~ R r ( mk )  : R s ( either a c )
-                // = r s` answered by mk's module-end fact for either's bit -
-                // a lend taken for owned, or the reverse. Named by neither, its
-                // readers answer per call (mem_lent_cond, gen_ret) or take it
-                // for no certain owner (__binding_owned_now), AGORA-1197.)
+                // (…and the slot names the source's call too (`__sbcn`): it holds
+                // the one call's bit or the other's, by the path, so its readers
+                // ask after both - lent where either may lend, certainly owned
+                // where both always own. Left naming the old call alone, `: ~ R
+                // r ( mk )  : R s ( either a c )  = r s` answered by mk's
+                // module-end fact for either's bit - a lend taken for owned, or
+                // the reverse. Written past the scope the `=` is in: an arm's
+                // `=` goes on holding after the arm, AGORA-1197.)
                 : s __pslot ( nurl_str_slice __psb 1 - ( nurl_str_len __psb ) 1 )
-                ? ! ( seq ( nurl_sym_get2 syms __pslot `__sbcn` ) ( nurl_sym_get2 syms ( nurl_str_slice __ssb 1 - ( nurl_str_len __ssb ) 1 ) `__sbcn` ) ) {
-                    ( nurl_sym_def syms ( nurl_str_cat __pslot `__sbcn` ) `` )
-                } {}
+                : ~ s __pcn ( nurl_sym_get2 syms __pslot `__sbcn` )
+                : ~ s __scn ( nurl_sym_get2 syms ( nurl_str_slice __ssb 1 - ( nurl_str_len __ssb ) 1 ) `__sbcn` )
+                // (one of them unknown - no call made it, as far as is known -
+                // and the slot names none: no reader takes it for certain)
+                ? | == 0 ( nurl_str_len __pcn ) == 0 ( nurl_str_len __scn ) { = __pcn `` } {
+                    ~ != 0 ( nurl_str_len __scn ) {
+                        : s w ( str_first_word __scn ) = __scn ( str_skip_word __scn )
+                        ? ! ( str_contains_word __pcn w ) { = __pcn ( nurl_str_cat3 __pcn ` ` w ) } {}
+                    }
+                }
+                ( nurl_sym_set_deep syms ( nurl_str_cat __pslot `__sbcn` ) __pcn )
             } { ( __sb syms ptr __ssb ) }
             // (…and, a source that owns its value on some paths only, what it
             // holds on the others: a payload of an enum this frame keeps — a
@@ -61722,11 +61749,22 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     ? != 0 ( nurl_sym_len2 syms ptr `__alias` ) { ^ F } {}
     : s sb ( nurl_sym_get2 syms ptr `__sborrow` )
     ? | == 0 ( nurl_str_len sb ) != ( nurl_str_get sb 0 ) 64 { ^ F } {}
-    : s pr ( __retown_pair ( nurl_sym_get2 syms ( nurl_str_slice sb 1 - ( nurl_str_len sb ) 1 ) `__sbcn` ) )
-    : s cn ( str_first_word pr )
-    : s gn ( str_first_word ( str_skip_word pr ) )
-    ? | == 0 ( nurl_str_len cn ) == 0 ( nurl_sym_len g_fn_compiled cn ) { ^ F } {}
-    ^ & ! ( __callee_lent syms cn gn ) ! | ( __hown_dyn syms cn ) ( __hown_dyn syms gn )
+    ^ ( __pairs_own_certainly syms ( __retown_pair ( nurl_sym_get2 syms ( nurl_str_slice sb 1 - ( nurl_str_len sb ) 1 ) `__sbcn` ) ) )
+}
+
+// Do the calls `pairs` names (`callee generic`, each compiled already, its
+// summary final) all hand back a value of their caller's own, on every
+// call? None named, or one not compiled yet: not certainly (AGORA-1197).
+@ __pairs_own_certainly i syms s pairs → b {
+    ? == 0 ( nurl_str_len pairs ) { ^ F } {}
+    : ~ s rest ( nurl_str_cat pairs `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s cn ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s gn ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? | == 0 ( nurl_str_len cn ) == 0 ( nurl_sym_len g_fn_compiled cn ) { ^ F } {}
+        ? | ( __callee_lent syms cn gn ) | ( __hown_dyn syms cn ) ( __hown_dyn syms gn ) { ^ F } {}
+    }
+    ^ T
 }
 
 // `ptr`, owning some fields on its own, moves out with the rest of what
@@ -86751,11 +86789,7 @@ unsafe @ borrowck_fn_end i lex i syms s fname → v {
             // Bound from a call (`@slot`): owned when that call — compiled
             // already, its summary final — never lends.
             ? == ( nurl_str_get sb 0 ) 64 {
-                : s pr ( __retown_pair ( nurl_sym_get2 syms ( nurl_str_slice sb 1 - ( nurl_str_len sb ) 1 ) `__sbcn` ) )
-                : s cn ( str_first_word pr )
-                : s gn ( str_first_word ( str_skip_word pr ) )
-                ? & & & != 0 ( nurl_str_len cn ) != 0 ( nurl_sym_len g_fn_compiled cn )
-                ! ( __callee_lent syms cn gn ) ! | ( __hown_dyn syms cn ) ( __hown_dyn syms gn ) { ( nurl_sym_def g_ptrtab ( nurl_str_cat up `__oname` ) nm ) ^ ( nurl_str_cat up `` ) } {}
+                ? ( __pairs_own_certainly syms ( __retown_pair ( nurl_sym_get2 syms ( nurl_str_slice sb 1 - ( nurl_str_len sb ) 1 ) `__sbcn` ) ) ) { ( nurl_sym_def g_ptrtab ( nurl_str_cat up `__oname` ) nm ) ^ ( nurl_str_cat up `` ) } {}
             } {}
             ^ ( nurl_str_cat `` `` )
         } {}
