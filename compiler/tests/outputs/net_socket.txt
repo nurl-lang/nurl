@@ -83,6 +83,12 @@ connect records a peer: ok
 send with no address uses it: ok
 and it arrives: ok
 send without a peer is an error, not a silent drop: ok
+a socket that asks shares the port: ok
+one that does not ask cannot join: ok
+the member connected to the sender takes its datagrams: ok
+and no one else's: ok
+a stopped member takes nothing: ok
+its live sibling takes it all: ok
 the seeded stack sends the SYN, not an ARP request: ok
 and connects with no retransmit at all: ok
 the far end accepted it: ok

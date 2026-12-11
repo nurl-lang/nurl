@@ -10393,6 +10393,64 @@ void* nurl_malloc(long long bytes) { return nurl_alloc(bytes); }
 #  include <windows.h>
 /* pthreads: winpthreads, or the Win32 shim near the top of this file. */
 
+/* ── The application manifest every NURL image carries ──────────────
+ *
+ * NURL strings are UTF-8, and a Windows process speaks its ANSI code page
+ * (cp1252 on most western machines) wherever a narrow API is used: argv,
+ * getenv, fopen and _open, CreateFileA, MoveFileExA, FindFirstFileA. So
+ * `ncode -p "äiti"` handed the program byte 0xE4 for ä, a file name with
+ * a non-ASCII character came in as ANSI bytes, and nurl_file_map, which
+ * alone converts its path as UTF-8, disagreed with the rest of the file
+ * layer (AGORA-1135). A manifest whose activeCodePage is UTF-8 makes the
+ * process's ANSI code page 65001 (Windows 10 1903 and later), and every
+ * one of those APIs then speaks UTF-8. The console's code page is the
+ * console's own (AGORA-1134).
+ *
+ * It lives here, in the runtime object, because every Windows image links
+ * that object and nothing else is common to all of them: nurl.bat with
+ * clang (link.exe or lld-link) and with the bundled zig (lld, MinGW), the
+ * Linux-hosted cross link with mingw-w64's GNU ld, and the toolchain's
+ * own nurlc, nurlpkg and nurlfmt. Each of those linkers merges the
+ * .rsrc$01 / .rsrc$02 sections of its objects into the image's resource
+ * section, the shape a resource compiler (cvtres, windres) writes; the
+ * three were each checked to load the manifest (GetACP() == 65001). No
+ * resource compiler takes part in any build, and no link line changes.
+ *
+ * The tree is the one llvm-rc writes for `1 24 "file"`: RT_MANIFEST (24)
+ * → id 1 → language 0x0409 → a data entry. Offsets in the tree count from
+ * the start of .rsrc ($01 comes first, and this is the image's only
+ * resource object); the data entry holds the manifest's RVA (`.rva`, an
+ * image-relative relocation). asInvoker keeps Windows' installer
+ * detection away from a program named like an installer. */
+__asm__(
+    ".section .rsrc$01,\"dr\"\n"
+    ".p2align 2\n"
+    "nurl__rsrc_root:\n"
+    "  .long 0, 0\n  .short 0, 0, 0, 1\n"
+    "  .long 24, 0x80000000 + (nurl__rsrc_name - nurl__rsrc_root)\n"
+    "nurl__rsrc_name:\n"
+    "  .long 0, 0\n  .short 0, 0, 0, 1\n"
+    "  .long 1, 0x80000000 + (nurl__rsrc_lang - nurl__rsrc_root)\n"
+    "nurl__rsrc_lang:\n"
+    "  .long 0, 0\n  .short 0, 0, 0, 1\n"
+    "  .long 0x0409, nurl__rsrc_entry - nurl__rsrc_root\n"
+    "nurl__rsrc_entry:\n"
+    "  .rva nurl__rsrc_manifest\n"
+    "  .long nurl__rsrc_manifest_end - nurl__rsrc_manifest, 0, 0\n"
+    ".section .rsrc$02,\"dr\"\n"
+    ".p2align 3\n"
+    "nurl__rsrc_manifest:\n"
+    "  .ascii \"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\" standalone=\\\"yes\\\"?>\\n\"\n"
+    "  .ascii \"<assembly xmlns=\\\"urn:schemas-microsoft-com:asm.v1\\\" manifestVersion=\\\"1.0\\\">\\n\"\n"
+    "  .ascii \"<trustInfo xmlns=\\\"urn:schemas-microsoft-com:asm.v3\\\"><security><requestedPrivileges>\"\n"
+    "  .ascii \"<requestedExecutionLevel level=\\\"asInvoker\\\" uiAccess=\\\"false\\\"/>\"\n"
+    "  .ascii \"</requestedPrivileges></security></trustInfo>\\n\"\n"
+    "  .ascii \"<application xmlns=\\\"urn:schemas-microsoft-com:asm.v3\\\"><windowsSettings>\"\n"
+    "  .ascii \"<activeCodePage xmlns=\\\"http://schemas.microsoft.com/SMI/2019/WindowsSettings\\\">UTF-8</activeCodePage>\"\n"
+    "  .ascii \"</windowsSettings></application>\\n</assembly>\\n\"\n"
+    "nurl__rsrc_manifest_end:\n"
+    ".text\n");
+
 /* ── MSVC-target libc compat (mingw-w64 ships these, UCRT doesn't) ──
  *
  * Three tiers:
@@ -10586,8 +10644,104 @@ int ioctl(int fd, long long req, void *argp) {
     errno = ENOSYS;
     return -1;
 }
+/* POSIX readlink(2): a symbolic link's target, or a junction's (the
+ * directory link Windows makes without Developer Mode), in the code page
+ * the rest of this file layer speaks (CreateSymbolicLinkA, GetFileAttributesA
+ * …), so what symlink() was given comes back byte for byte. Like POSIX it
+ * writes no NUL and truncates at n; EINVAL for anything that is not a link
+ * — a plain file or directory, or another kind of reparse point.
+ *
+ * The link is opened itself (OPEN_REPARSE_POINT; BACKUP_SEMANTICS lets a
+ * directory open) and its reparse data read. The print name is the target
+ * as it was written (`..\gpu`, `C:\x`); the substitute name, used only when
+ * a link has no print name, carries the NT prefix `\??\` an absolute target
+ * is stored with. The data's layout is the SDK's REPARSE_DATA_BUFFER, which
+ * lives in the driver kit's ntifs.h — so it is spelled out here. */
+#  include <winioctl.h>
+#  ifndef IO_REPARSE_TAG_SYMLINK
+#    define IO_REPARSE_TAG_SYMLINK     0xA000000CUL
+#  endif
+#  ifndef IO_REPARSE_TAG_MOUNT_POINT
+#    define IO_REPARSE_TAG_MOUNT_POINT 0xA0000003UL
+#  endif
+#  ifndef MAXIMUM_REPARSE_DATA_BUFFER_SIZE
+#    define MAXIMUM_REPARSE_DATA_BUFFER_SIZE (16 * 1024)
+#  endif
+typedef struct {
+    ULONG  tag;
+    USHORT data_len, reserved;
+    USHORT sub_off, sub_len, print_off, print_len;
+    /* A symbolic link has a ULONG of flags here; a junction does not. */
+} NurlReparseHead;
+
 long long readlink(const char *p, char *buf, unsigned long long n) {
-    (void)p; (void)buf; (void)n; errno = ENOSYS; return -1;
+    if (!p || (!buf && n)) { errno = EINVAL; return -1; }
+    HANDLE h = CreateFileA(p, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        errno = (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) ? ENOENT
+              : (e == ERROR_ACCESS_DENIED) ? EACCES : EIO;
+        return -1;
+    }
+    /* On the heap: 16 KB is too much to put on a fiber's stack. ULONG
+     * elements keep it aligned for the reads below. */
+    ULONG *rd = (ULONG *)malloc(MAXIMUM_REPARSE_DATA_BUFFER_SIZE);
+    if (!rd) { CloseHandle(h); errno = ENOMEM; return -1; }
+    DWORD got = 0;
+    BOOL ok = DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, NULL, 0,
+                              rd, MAXIMUM_REPARSE_DATA_BUFFER_SIZE, &got, NULL);
+    DWORD e = ok ? 0 : GetLastError();
+    CloseHandle(h);
+    long long r = -1;
+    const NurlReparseHead *hd = (const NurlReparseHead *)rd;
+    size_t path_at = 0;
+    if (!ok)
+        errno = (e == ERROR_NOT_A_REPARSE_POINT) ? EINVAL : EIO;
+    else if (got >= sizeof *hd + sizeof(ULONG) && hd->tag == IO_REPARSE_TAG_SYMLINK)
+        path_at = sizeof *hd + sizeof(ULONG);
+    else if (got >= sizeof *hd && hd->tag == IO_REPARSE_TAG_MOUNT_POINT)
+        path_at = sizeof *hd;
+    else
+        errno = EINVAL;
+    if (path_at) {
+        USHORT off = hd->print_len ? hd->print_off : hd->sub_off;
+        USHORT len = hd->print_len ? hd->print_len : hd->sub_len;
+        if (path_at + (size_t)off + len > got) { errno = EIO; goto done; }
+        const WCHAR *w = (const WCHAR *)((const char *)rd + path_at + off);
+        int wn = (int)(len / sizeof(WCHAR));
+        if (!hd->print_len && wn >= 4 && w[0] == L'\\' && w[1] == L'?' &&
+            w[2] == L'?' && w[3] == L'\\') {
+            w += 4; wn -= 4;
+            /* `\??\UNC\server\share` is `\\server\share`: two characters
+             * on, the C of UNC becomes the second backslash (the buffer
+             * is this call's own). */
+            if (wn >= 4 && w[0] == L'U' && w[1] == L'N' && w[2] == L'C' && w[3] == L'\\') {
+                w += 2; wn -= 2;
+                ((WCHAR *)w)[0] = L'\\';
+            }
+        }
+        int mb = wn ? WideCharToMultiByte(CP_ACP, 0, w, wn, NULL, 0, NULL, NULL) : 0;
+        if (wn && mb <= 0) { errno = EIO; goto done; }
+        if ((unsigned long long)mb <= n) {
+            if (mb) WideCharToMultiByte(CP_ACP, 0, w, wn, buf, mb, NULL, NULL);
+            r = mb;
+        } else {
+            /* POSIX truncates at n; WideCharToMultiByte would rather fail
+             * than cut a name short, so the whole name goes through a
+             * scratch buffer. */
+            char *tmp = (char *)malloc((size_t)mb);
+            if (!tmp) { errno = ENOMEM; goto done; }
+            WideCharToMultiByte(CP_ACP, 0, w, wn, tmp, mb, NULL, NULL);
+            memcpy(buf, tmp, (size_t)n);
+            free(tmp);
+            r = (long long)n;
+        }
+    }
+done:
+    free(rd);
+    return r;
 }
 int  fork(void)                            { errno = ENOSYS; return -1; }
 int  waitpid(int pid, int *st, int flags)  { (void)pid; (void)st; (void)flags; errno = ENOSYS; return -1; }

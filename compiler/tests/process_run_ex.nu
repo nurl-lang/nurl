@@ -3,7 +3,7 @@
 // its process group.
 //
 // The timed-out run backgrounds a job that would hold the capture pipes
-// open and write a file a second later: the run must return at its
+// open and write a file two seconds later: the run must return at its
 // timeout (plus a short grace), and the job must be gone with it. The
 // deadline must also hold for a child that closed both outputs, and for
 // one that never reads the megabyte of input it is given; and a child
@@ -40,7 +40,7 @@ $ `stdlib/ext/env.nu`
 }
 
 // Milliseconds since `t0`, and whether that is under three seconds (a
-// run killed at its 300 ms timeout, not one that waited out a sleep 7).
+// run killed at its timeout, not one that waited out a sleep 7).
 @ quick s what i t0 → v {
     : i ms / - ( monotonic_ns ) t0 1000000
     ( nurl_print what )
@@ -63,12 +63,25 @@ $ `stdlib/ext/env.nu`
     ( string_push_int dir ( getpid ) )
     : !v IoErr _m ( dir_create ( string_data dir ) )
 
-    // killed at its timeout with what it started: the background job,
-    // which would write `alive` a second later, never does
+    // The shell is started once with no deadline before any run that has
+    // one. A deadline counts from the spawn, so a run's budget covers the
+    // shell's own start-up too, and a first start is the slow one: on the
+    // Windows runner the first `sh` of a run (the MSYS runtime loading
+    // cold) took longer than 300 ms now and then, and was killed before
+    // it had written anything at all — the `timeout` case below then read
+    // empty output it was never given (AGORA-1163).
+    : !Output ProcessErr _warm ( process_run_ex `sh` ( sh_c `:` ) `` `` 0 )
+
+    // killed at its timeout with what it started: what it wrote before
+    // the kill comes back, and the background job, which would write
+    // `alive` two seconds after the start, never does. The budget is a
+    // second, not 300 ms: `start` must be written before the kill for the
+    // check to mean anything, and a loaded runner may take a while to
+    // get the shell that far even warm.
     : ~ i t0 ( monotonic_ns )
-    ( show `timeout` ( process_run_ex `sh` ( sh_c `echo start; (sleep 1; echo x > alive) & sleep 7; echo never` ) `` ( string_data dir ) 300 ) )
+    ( show `timeout` ( process_run_ex `sh` ( sh_c `echo start; (sleep 2; echo x > alive) & sleep 7; echo never` ) `` ( string_data dir ) 1000 ) )
     ( quick `timeout` t0 )
-    ( sleep_ms 1500 )
+    ( sleep_ms 2000 )
     : String alive ( string_from ( string_data dir ) )
     ( string_push_str alive `/alive` )
     ( nurl_print `the background job survived=` )

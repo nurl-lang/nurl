@@ -271,6 +271,7 @@ $ `stdlib/core/mem.nu`
     ( Vec i ) readable
     i idle_timeout
     i last_activity
+    i rx_authed  // packets that decrypted: what commits a peer-address move
     i handshake_done_sent
     i confirmed
     i close_code
@@ -439,6 +440,7 @@ $ `stdlib/core/mem.nu`
     = . c readable ( vec_new [i] )
     = . c idle_timeout ( quic_tp_max_idle_timeout tp )
     = . c last_activity now
+    = . c rx_authed 0
     = . c handshake_done_sent 0
     = . c confirmed 0
     = . c close_code -1
@@ -1580,6 +1582,7 @@ $ `stdlib/core/mem.nu`
     } {}
     ( __qc_rx_record c space pn )
     = . c last_activity . c now
+    = . c rx_authed + . c rx_authed 1
     // a Handshake packet proves the address (§8.1) and ends Initial (§4.9.1)
     ? == space 1 {
         = . c validated 1
@@ -1632,12 +1635,14 @@ $ `stdlib/core/mem.nu`
     // cleartext DCID could otherwise redirect it with one junk datagram.
     // The move is committed AFTER the packet loop, and only if a packet
     // from the new address actually authenticated — tracked by whether
-    // last_activity advances, which happens solely on a successful
-    // decrypt. A spoofed datagram never decrypts, so it never migrates
-    // the connection. (RFC 9000 §9 — a path must be validated by an
+    // rx_authed advances, which happens solely on a successful decrypt.
+    // (Not last_activity: a send moves that too, so a packet decrypted
+    // in the millisecond the connection last sent would lose its move.)
+    // A spoofed datagram never decrypts, so it never migrates the
+    // connection. (RFC 9000 §9 — a path must be validated by an
     // authenticated packet before it is used.)
     : b __addr_changed & != . c validated 0 ! ( bytes_eq from . c peer )
-    : i __la_before . c last_activity
+    : i __authed_before . c rx_authed
     // first Initial: learn the peer's SCID
     ? == ( vec_len [u] . c dcid ) 0 {
         : QuicHdr h ( quic_hdr_parse dgram 0 8 )
@@ -1653,9 +1658,9 @@ $ `stdlib/core/mem.nu`
         = off ( __qc_recv_packet . c 0 dgram off )
     }
     // Commit a peer-address migration only now, and only if a packet in
-    // this datagram authenticated (last_activity advanced). This ties the
+    // this datagram authenticated (rx_authed advanced). This ties the
     // move to a decrypt success, defeating off-path address-spoofing.
-    ? & __addr_changed > . c last_activity __la_before {
+    ? & __addr_changed > . c rx_authed __authed_before {
         ( vec_clear [u] . c peer )
         ( bytes_extend_bytes . c peer from )
     } {}

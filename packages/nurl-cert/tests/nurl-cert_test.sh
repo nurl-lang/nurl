@@ -1567,7 +1567,9 @@ EOF3
 done
 # A function of the program's own that takes a result and matches it is
 # translated (`(.sum .int .int)`, `.isl`, `.getl`, `.getr`) and checked by the
-# kernel; only `main`, which calls write_file, is assumed.
+# kernel; only `main`, which calls write_file, is assumed. `code`'s body, its
+# arms lending the payload (`.getl`, `.getr`, AGORA-1196), is placed in its
+# graph: Drops.lean embeds it.
 cat > "$NC/rmatch.nu" <<'EOF3'
 $ `stdlib/std/fs.nu`
 
@@ -1587,6 +1589,7 @@ EOF3
 if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe assumed" "$NC/rmatch.out" \
     && grep -q "params := \[(.inp, (.sum .int .int))\]" "$NC/rmatch.cert/Program.lean" \
     && grep -q "(.getl 0)" "$NC/rmatch.cert/Program.lean" && grep -q "(.getr 0)" "$NC/rmatch.cert/Program.lean" \
+    && grep -q "^-- embedded: __nurl_fn.code " "$NC/rmatch.cert/Drops.lean" \
     && grep -q "assumed-fn:write_file" "$NC/rmatch.cert/manifest.json" && grep -q "term: Cert.elab" "$NC/rmatch.out" \
     && python3 - "$NC/rmatch.cert/manifest.json" <<'EOF3'
 import json, sys
