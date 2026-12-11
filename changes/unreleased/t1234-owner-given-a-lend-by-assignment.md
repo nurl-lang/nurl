@@ -6,7 +6,7 @@
   the caller's: a binding of a call that hands back its argument on some
   calls (`= r s`), or the parameter itself (`= r a`). This can happen on
   every run or in one arm only. When r was then handed back, as
-  `^ @ ?T { T r }` or `^ r`, the program misbehaved in five ways:
+  `^ @ ?T { T r }` or `^ r`, the program misbehaved in seven ways:
   - The wrap took r for an owned value and moved it out, while the
     function's summary said "lent". The fresh value leaked, and on main
     the caller's argument was freed under it.
@@ -17,6 +17,14 @@
   - A caller that handed such a result on as an argument, or discarded
     it, never released it. The function was summarised as handing back a
     borrow, although it answers per call.
+  - A binding with nothing recorded at its bind (a struct from a
+    literal, `: ~ R r @ R { … }`) lost the mark an `=` in an arm or a loop
+    body gave it with the arm, and the wrap after the arm answered "owned"
+    for the caller's value (AGORA-1238).
+  - Given what a call that always lends hands back (`= r ( pick a )`), r
+    was read as holding a handle of the parameter: the function took the
+    caller's argument over and released it on every run, including the one
+    that handed it back (AGORA-1238).
   - In a loop, a wrap placed before the `=` reads r on the run after it.
     It answered by r's call slot, which only the bind had written:
     "owned" after `= r ( either a 1 )`, where the call had handed back the
@@ -25,7 +33,9 @@
 
   Now r's own flag says, per run, whether its value is the function's own
   (`__mark_ownflag`, `__call_owned_by`), and the engine marks r as such a
-  binding (FX_CALL_MIXED). The wrap and the return answer by that flag, as
+  binding (FX_CALL_MIXED), whether it is given the parameter or a call's
+  lend of it. An `=`'s mark is kept for the function, past the arm or loop
+  body it is made in. The wrap and the return answer by that flag, as
   `^ r` does for a binding of a call. A returned wrap of a `: ~` binding
   read in a loop answers by the flag too, never by a slot an `=` further
   on may have left stale. A caller releases a per-call
@@ -34,3 +44,14 @@
   and in a loop: every outcome runs clean under the sanitizer (test
   `compiler/tests/wrap_of_a_binding_given_a_lending_call_by_assignment_answers_per_call.nu`).
   The code author writes nothing new.
+
+### Performance
+
+- **nurlc drops a scope's values without re-reading its function's whole
+  list** (AGORA-1234). At every scope end, `mem_drop_new_user_drops`
+  walked every value with a destructor that the function had registered
+  so far, and searched the scope's list of older values for each one:
+  quadratic in the size of the function. The list grows at its head, so
+  the older values are its tail. Only the head is walked now, in the same
+  order, with the same result. Compiling nurl-cert takes 4% fewer
+  instructions.

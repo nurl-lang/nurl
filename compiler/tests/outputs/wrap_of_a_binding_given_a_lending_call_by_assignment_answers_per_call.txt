@@ -4,8 +4,8 @@ EXIT 0
 OUTPUT
 0 0: 45 44 46 36
 1 0: 38 44 46 36
-0 1: 45 45 38 36
-1 1: 38 38 38 36
+0 1: 45 45 38 47
+1 1: 38 38 38 54
 loop: 45
 loop: 45
 loop: 38
@@ -20,5 +20,9 @@ call after: 56 54
 call after: 38 45
 call after: 38 38
 call after: 38 38
+struct 0 0: 37 36 45 42 42
+struct 1 0: 37 36 45 54 54
+struct 0 1: 47 54 38 54 54
+struct 1 1: 54 54 38 54 54
 kept by main, long enough for the heap
-made by mk, long enough for the heap
+kept by main as a struct, long enough for the heap too

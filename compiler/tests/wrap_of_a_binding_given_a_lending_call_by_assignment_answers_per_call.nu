@@ -13,7 +13,8 @@
 // `=` on - and given a fresh value again on a later run, handed back after
 // that by its flag, which owns it there: every outcome runs clean under
 // the sanitizer. So is a call's per-call result given by `=` and handed
-// back before it on the next run.
+// back before it on the next run, a struct bound from a literal, and a
+// call that always lends handing the parameter's value on (AGORA-1238).
 
 $ `stdlib/core/string.nu`
 
@@ -21,10 +22,12 @@ $ `stdlib/core/string.nu`
 
 @ mk → R { ^ @ R { ( string_from `made by mk, long enough for the heap` ) } }
 
+@ mk_e → R { ^ @ R { ( string_from `fresh from either, longer than mk's own payload` ) } }
+
 @ pick R a → R { ^ a }
 
 @ either R a i c → R {
-    ? == c 0 { ^ ( mk ) } {}
+    ? == c 0 { ^ ( mk_e ) } {}
     ^ ( pick a )
 }
 
@@ -149,13 +152,49 @@ $ `stdlib/core/string.nu`
     ?? u { T x → ^ ( nurl_str_len ( string_data x ) ) F → ^ 0 }
 }
 
+// A struct bound from a literal - no call slot, no record of its bind -
+// given a call's lend by `=` in an arm: handed back after it, by its flag
+// (AGORA-1238).
+@ wrap_r_lit R a i c i d → ?R {
+    : ~ R r @ R { ( string_from `a literal in wrap_r_lit, for the heap` ) }
+    ? == d 1 { = r ( either a c ) } {}
+    ^ @ ?R { T r }
+}
+
+// …given what a call that always lends hands back: the parameter's value,
+// through the call (AGORA-1238).
+@ wrap_r_pick R a i d → ?R {
+    : ~ R r ( mk )
+    ? == d 1 { = r ( pick a ) } {}
+    ^ @ ?R { T r }
+}
+
+@ wrap_s_pick String a i d → ?String {
+    : ~ String r ( string_from `made in wrap_s_pick, long enough for the heap` )
+    ? == d 1 { = r ( pick_s a ) } {}
+    ^ @ ?String { T r }
+}
+
+// …and in a loop, handed back before the `=` on the run after it: the
+// parameter itself, and through such a call.
+@ wrap_r_lit_loop R a i n i how → ?R {
+    : ~ R r @ R { ( string_from `a literal in wrap_r_lit_loop, for the heap` ) }
+    : ~ i k 0
+    ~ < k n {
+        ? == k 1 { ^ @ ?R { T r } } {}
+        ? == how 0 { = r a } { = r ( pick a ) }
+        = k + k 1
+    }
+    ^ @ ?R { T r }
+}
+
 @ len_r ? R u → i {
     ?? u { T x → ^ ( nurl_str_len ( string_data . x b ) ) F → ^ 0 }
 }
 
 @ main → i {
     : String keep ( string_from `kept by main, long enough for the heap` )
-    : R keep_r ( mk )
+    : R keep_r @ R { ( string_from `kept by main as a struct, long enough for the heap too` ) }
     : ~ i m 0
     ~ < m 4 {
         : i c & m 1
@@ -182,6 +221,13 @@ $ `stdlib/core/string.nu`
     ~ < g 4 {
         ( nurl_println ( nurl_str_cat4 `call after: ` ( nurl_str_int ( len_s ( wrap_s_loop_call_early keep g ) ) ) ` ` ( nurl_str_int ( len_s ( wrap_s_loop_call_alt keep g ) ) ) ) )
         = g + g 1
+    }
+    : ~ i h 0
+    ~ < h 4 {
+        : i c & h 1
+        : i d & >> h 1 1
+        ( nurl_println ( nurl_str_cat4 ( nurl_str_cat4 `struct ` ( nurl_str_int c ) ` ` ( nurl_str_int d ) ) `: ` ( nurl_str_cat4 ( nurl_str_int ( len_r ( wrap_r_lit keep_r c d ) ) ) ` ` ( nurl_str_int ( len_r ( wrap_r_pick keep_r d ) ) ) ` ` ) ( nurl_str_cat4 ( nurl_str_int ( len_s ( wrap_s_pick keep d ) ) ) ` ` ( nurl_str_int ( len_r ( wrap_r_lit_loop keep_r h 0 ) ) ) ( nurl_str_cat ` ` ( nurl_str_int ( len_r ( wrap_r_lit_loop keep_r h 1 ) ) ) ) ) ) )
+        = h + h 1
     }
     ( nurl_println ( string_data keep ) )
     ( nurl_println ( string_data . keep_r b ) )
