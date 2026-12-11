@@ -27,7 +27,8 @@ open A2 A3
 def KOA (any : Bool) (a b : Option A2.Slot) : Prop :=
   b = a ∨ ∃ T T', a = some ⟨true, some T⟩ ∧ b = some ⟨true, some T'⟩ ∧ (any = true ∨ T.ids ≠ [])
 
-/-- The slot is as it was, or still owns a heap-bearing value (`T.ids ≠ []`). -/
+/-- The slot is unchanged, or remains owned while its original value `T` had
+    nonempty heap IDs (`T.ids ≠ []`). -/
 abbrev KO := KOA false
 
 theorem KOA.to_any {any : Bool} {a b : Option A2.Slot} (h : KO a b) : KOA any a b :=

@@ -585,6 +585,21 @@ theorem midCall_sweepD {own : Var → Bool} {S : List Var} {x : Var} {M m : Mem}
   have ⟨hc, hn, hl⟩ := h y hy hyx
   ⟨covA_st (by rw [Mem.sweepD_st]) hc, hn, by simpa using hl⟩
 
+/-- An unflagged caller slot in `S` kept by `MidCall` remains heapless at the
+    call's end. -/
+theorem midCall_end_heapless {own : Var → Bool} {S R : List Var} {M m' : Mem} {st : D.JState}
+    {ownMap : Nat → List Nat} (hr : FrameRelR S R M st ownMap) {x : Var}
+    (hmc : MidCall own S x M m' .skip)
+    (hownF : ∀ y ∈ S, y ≠ x → Owns M y → st.fr.flg y = false → own y = false) :
+    ∀ y ∈ S, y ≠ x → st.fr.flg y = false → ∀ v, m'.st y = some ⟨true, some v⟩ → v.ids = [] := by
+  intro y hy hyx hfy v hv
+  have hk := (hmc y hy hyx).1
+  have hownM := owns_of_koa hk ⟨v, hv⟩
+  have hof := hownF y hy hyx hownM hfy
+  rw [hof] at hk
+  have hyR : y ∉ R := fun h => hr.disj y h hy
+  exact heapless_of_koa hr.rel hy (by simpa [scrub, hyR] using hfy) hk hv
+
 /-- **At the call's end** (the inside is `skip`): the caller's frame, related
     at the call's start, is related after it, through `new x` if `x` comes to
     own a value. -/
@@ -594,16 +609,10 @@ theorem midCall_end {own : Var → Bool} {S R : List Var} {M m' : Mem} {st : D.J
     (hownF : ∀ y ∈ S, y ≠ x → Owns M y → st.fr.flg y = false → own y = false)
     (hh : HeapOK m') :
     ∃ st2, (st2 = st ∨ D.stepJC st (.new x) = some st2) ∧
-      st2.lentB = st.lentB ∧ st2.jr = st.jr ∧ ∃ ownMap', FrameRelR S R m' st2 ownMap' := by
-  refine frameR_of_ko hr hxS hnx (fun y hy hyx =>
+      st2.lentB = st.lentB ∧ st2.jr = st.jr ∧ ∃ ownMap', FrameRelR S R m' st2 ownMap' :=
+  frameR_of_ko hr hxS hnx (fun y hy hyx =>
       (hmc y hy hyx).1.imp id (fun ⟨T, T', h1, h2, _⟩ => ⟨T, T', h1, h2, .inl rfl⟩))
-    (fun y hy hyx hfy v hv => ?_) hh
-  have hk := (hmc y hy hyx).1
-  have hownM := owns_of_koa hk ⟨v, hv⟩
-  have hof := hownF y hy hyx hownM hfy
-  rw [hof] at hk
-  have hyR : y ∉ R := fun h => hr.disj y h hy
-  exact heapless_of_koa hr.rel hy (by simpa [scrub, hyR] using hfy) hk hv
+    (midCall_end_heapless hr hmc hownF) hh
 
 /-! ## The call's first step with the extractor's registers
 
@@ -861,14 +870,7 @@ theorem midCall_end_res {own : Var → Bool} {S R : List Var} {M m' : Mem} {st :
       st2.lentB = st.lentB ∧ st2.jr = st.jr ∧ ∃ ownMap', FrameRelR S R m' st2 ownMap' := by
   have hiff : ∀ y ∈ S, y ≠ x → (Owns M y ↔ Owns m' y) := fun y hy hyx =>
     owns_iff_of_koa (hmc y hy hyx).1
-  have hhl : ∀ y ∈ S, y ≠ x → st.fr.flg y = false → ∀ v, m'.st y = some ⟨true, some v⟩ → v.ids = [] := by
-    intro y hy hyx hfy v hv
-    have hk := (hmc y hy hyx).1
-    have hownM := owns_of_koa hk ⟨v, hv⟩
-    have hof := hownF y hy hyx hownM hfy
-    rw [hof] at hk
-    have hyR : y ∉ R := fun h => hr.disj y h hy
-    exact heapless_of_koa hr.rel hy (by simpa [scrub, hyR] using hfy) hk hv
+  have hhl := midCall_end_heapless hr hmc hownF
   cases ho : resOwn
   · have hox : ¬ Owns m' x := fun h => by rw [ho] at hres; exact absurd (hres.mp h) (by simp)
     refine ⟨st, rfl, rfl, rfl, frameRelR_reown hr (fun y hy => ?_) (fun y hy hfy v hv => ?_) hh⟩

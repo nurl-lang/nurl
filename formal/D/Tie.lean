@@ -305,10 +305,13 @@ private theorem runOpsC_drop_off_fr {x : Var} {fr fr' : D.Fr} {live live' : List
 
 /-- **Tie 1 (Scope end / `DropSlot`)**: A2's `DropSlot m.alloc sl a'` on `x ∈ S`
     (with `x` removed or cleared) matches `[D.Op.drop x, D.Op.off x]`:
-    - when `sl = ⟨true, some v⟩`, D releases `x`'s live block `b` and A2 frees the
-      exact addresses `ownMap b = v.ids`;
+    - when `sl = ⟨true, some v⟩` and `fr.flg x = true` (flagged owner), D releases
+      `x`'s live block `b` and A2 frees the exact addresses `ownMap b = v.ids`;
+    - when `sl = ⟨true, some v⟩` and `fr.flg x = false` (heapless owner,
+      `v.ids = []`), D's `drop x` is a no-op and both `live` and `alloc` stay
+      unchanged (`live' = live`, `a' = m.alloc`);
     - when `sl = ⟨true, none⟩` (moved) or `sl = ⟨false, _⟩` (borrowed), D's `drop x`
-      is a no-op and A2 frees nothing (`a' = m.alloc`). -/
+      is a no-op and A2 frees nothing (`live' = live`, `a' = m.alloc`). -/
 theorem tie_dropSlot {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
     {ownMap : Nat → List Nat} (hr : FrameRel S m fr live ownMap)
     {x : Var} (hxS : x ∈ S) {sl : A2.Slot} {a' : Nat → Bool}
@@ -556,13 +559,16 @@ theorem tie_letv_new {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
           simp only [D.upd, hyx, hzx, ↓reduceIte] at hvy hfy hvz hfz
           exact hr.uniqOwner y z b hyS hzS hb hvy hfy hvz hfz }
 
-/-- **Tie 3 (Unowned binding: `letv x r s` with `o = false`)**: matches `D.Op.put x`. -/
-theorem tie_letv_unowned {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
+/-- Shared frame update for `D.Op.put x` into a fresh slot `x ∈ S`: holds for
+    any new slot `sl` that satisfies `ownIff` at `x` with flag `false`
+    (borrowed or heapless owned). -/
+theorem tie_letv_put {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
     {ownMap : Nat → List Nat} (hr : FrameRel S m fr live ownMap)
-    {x : Var} (hxS : x ∈ S) (hnone : m.st x = none) (v : Val) :
+    {x : Var} (hxS : x ∈ S) (hnone : m.st x = none) (sl : A2.Slot)
+    (hsl : match sl with | ⟨true, some v⟩ => v.ids = [] | _ => True) :
     ∃ fr' live',
       D.stepC fr live (.put x) = some (fr', live') ∧
-      FrameRel S (m.set x ⟨false, some v⟩) fr' live' ownMap := by
+      FrameRel S (m.set x sl) fr' live' ownMap := by
   refine ⟨_, _, rfl, ?_⟩
   exact
     { nodup := hr.nodup
@@ -578,7 +584,16 @@ theorem tie_letv_unowned {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
       addrDisj := hr.addrDisj
       ownIff := fun y hyS => by
         by_cases hyx : y = x
-        · subst hyx; simp [Mem.set, A2.upd, D.upd]
+        · subst hyx
+          simp only [Mem.set, A2.upd, ↓reduceIte]
+          cases sl with
+          | mk o vo =>
+            cases o with
+            | false => simp [D.upd]
+            | true =>
+              cases vo with
+              | none => simp [D.upd]
+              | some v => exact .inl ⟨hsl, by simp [D.upd]⟩
         · simp only [Mem.set, A2.upd, hyx, ↓reduceIte]
           have hyOwn := hr.ownIff y hyS
           cases hmy : m.st y with
@@ -606,6 +621,15 @@ theorem tie_letv_unowned {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
         have hzx : z ≠ x := fun e => by subst e; simp [D.upd] at hfz
         simp only [D.upd, hyx, hzx, ↓reduceIte] at hvy hfy hvz hfz
         exact hr.uniqOwner y z b hyS hzS hb hvy hfy hvz hfz }
+
+/-- **Tie 3 (Unowned binding: `letv x r s` with `o = false`)**: matches `D.Op.put x`. -/
+theorem tie_letv_unowned {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
+    {ownMap : Nat → List Nat} (hr : FrameRel S m fr live ownMap)
+    {x : Var} (hxS : x ∈ S) (hnone : m.st x = none) (v : Val) :
+    ∃ fr' live',
+      D.stepC fr live (.put x) = some (fr', live') ∧
+      FrameRel S (m.set x ⟨false, some v⟩) fr' live' ownMap :=
+  tie_letv_put hr hxS hnone ⟨false, some v⟩ trivial
 
 /-- **Tie 3b (Heapless owned binding: `letv x r s` with `o = true` and `v.ids = []`)**:
     matches `D.Op.put x`, leaving `x` unflagged with no live D block (AGORA-1194). -/
@@ -614,54 +638,15 @@ theorem tie_letv_heapless {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
     {x : Var} (hxS : x ∈ S) (hnone : m.st x = none) {v : Val} (hids : v.ids = []) :
     ∃ fr' live',
       D.stepC fr live (.put x) = some (fr', live') ∧
-      FrameRel S (m.set x ⟨true, some v⟩) fr' live' ownMap := by
-  refine ⟨_, _, rfl, ?_⟩
-  exact
-    { nodup := hr.nodup
-      liveMade := hr.liveMade
-      valMade := fun s b hv => by
-        dsimp only [D.upd] at hv; split at hv; · cases hv
-        exact hr.valMade s b hv
-      outside := fun y hy => by
-        have hne : y ≠ x := fun e => hy (e ▸ hxS)
-        have ⟨h1, h2⟩ := hr.outside y hy
-        exact ⟨by simp [D.upd, hne, h1], by simp [D.upd, hne, h2]⟩
-      addrLive := hr.addrLive
-      addrDisj := hr.addrDisj
-      ownIff := fun y hyS => by
-        by_cases hyx : y = x
-        · subst hyx; simp only [Mem.set, A2.upd, ↓reduceIte]; exact .inl ⟨hids, by simp [D.upd]⟩
-        · simp only [Mem.set, A2.upd, hyx, ↓reduceIte]
-          have hyOwn := hr.ownIff y hyS
-          cases hmy : m.st y with
-          | none => simp [hmy] at hyOwn; simp [D.upd, hyx, hyOwn]
-          | some sy =>
-            cases sy with
-            | mk oy vy =>
-              cases oy with
-              | false => simp [hmy] at hyOwn; simp [D.upd, hyx, hyOwn]
-              | true =>
-                cases vy with
-                | none => simp [hmy] at hyOwn; simp [D.upd, hyx, hyOwn]
-                | some w =>
-                  simp only [hmy] at hyOwn
-                  rcases hyOwn with ⟨hv0, hfy⟩ | ⟨b, hbL, hvy, hfy, hbIds⟩
-                  · exact .inl ⟨hv0, by simp [D.upd, hyx, hfy]⟩
-                  · exact .inr ⟨b, hbL, by simp [D.upd, hyx, hvy], by simp [D.upd, hyx, hfy], hbIds⟩
-      held := fun b hb => by
-        obtain ⟨y, hyS, w, hmy, hvy, hfy, hbIds⟩ := hr.held b hb
-        have hyx : y ≠ x := fun e => by subst e; rw [hnone] at hmy; cases hmy
-        exact ⟨y, hyS, w, by simp [Mem.set, A2.upd, hyx, hmy],
-          by simp [D.upd, hyx, hvy], by simp [D.upd, hyx, hfy], hbIds⟩
-      uniqOwner := fun y z b hyS hzS hb hvy hfy hvz hfz => by
-        have hyx : y ≠ x := fun e => by subst e; simp [D.upd] at hfy
-        have hzx : z ≠ x := fun e => by subst e; simp [D.upd] at hfz
-        simp only [D.upd, hyx, hzx, ↓reduceIte] at hvy hfy hvz hfz
-        exact hr.uniqOwner y z b hyS hzS hb hvy hfy hvz hfz }
+      FrameRel S (m.set x ⟨true, some v⟩) fr' live' ownMap :=
+  tie_letv_put hr hxS hnone ⟨true, some v⟩ hids
 
 /-- **Tie 4 (Move: `letv x (.var y) s` via `EvalR.moveOwn`)**: moving an owned
-    local `y` into a fresh slot `x` matches `[D.Op.copy x y, D.Op.off y]`,
-    transferring the exact D block `b` (and `ownMap b = v.ids`) from `y` to `x`. -/
+    local `y` into a fresh slot `x` matches `[D.Op.copy x y, D.Op.off y]`:
+    - when `y` is flagged (`fr.flg y = true`), D transfers `y`'s live block `b`
+      (with `ownMap b = v.ids`) and flag from `y` to `x`;
+    - when `y` is an unflagged heapless owner (`v.ids = []`, `fr.flg y = false`,
+      created by `put`), A2 moves the value to `x` and D leaves `x`'s flag clear. -/
 theorem tie_letv_move {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
     {ownMap : Nat → List Nat} (hr : FrameRel S m fr live ownMap)
     {x y : Var} (hxS : x ∈ S) (hyS : y ∈ S) (hne : x ≠ y)
