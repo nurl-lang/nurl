@@ -370,6 +370,12 @@ example : SK.ofStmt (fun _ => []) (.letv 4 (.sat 3 (.lit 0)) .skip) =
     some (.letLend 4 (.sat 3 (.lit 0)) .skip) := rfl
 example : SK.ofStmt (fun _ => []) (.letv 4 (.pop 3) .skip) = none := rfl
 
+/-- A match arm's payload, lent from the enum it matches (`getl`, `getr`,
+    AGORA-1196): a lent binding, as a field read is; the other variant
+    panics. -/
+example : SK.ofStmt (fun _ => []) (.letv 4 (.getr 3) .skip) = some (.letLend 4 (.getr 3) .skip) := rfl
+example : SK.ofStmt (fun _ => []) (.letv 4 (.getl 3) .skip) = some (.letLend 4 (.getl 3) .skip) := rfl
+
 /-- `while T` as `tolean.nu` emits it, a loop in a block whose round is a
     block: `continue` leaves the round's block (`exit 0`), `break` the loop's
     (`exit 1`). -/

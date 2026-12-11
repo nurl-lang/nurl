@@ -202,7 +202,9 @@ public import D.EmbCall
   `D.Tie.LowK.loopRound`, `D.Tie.LowK.loopX`, `D.Tie.loop_lowK`), and a push of an element
   that owns nothing into a `Vec` an owning slot holds, which runs no operation: the slot keeps
   its block, now holding one more element, maybe in a new buffer (AGORA-1130: `D.Tie.SK.push`,
-  `D.Tie.LowK.push`, `D.Tie.push_lowK` over `D.Tie.relK_reval`). These are forms, not every
+  `D.Tie.LowK.push`, `D.Tie.push_lowK` over `D.Tie.relK_reval`). A match arm's payload, lent
+  from the enum it matches, is a lent binding as a field read is (AGORA-1196: `D.Tie.Lend.getl`,
+  `D.Tie.Lend.getr`, through `D.Tie.letLend_lowK`). These are forms, not every
   emitted body: a for loop binds its element through a view (`.view`, `.sat`) or `withElem`,
   which `SK.ofStmt` does not read yet. `D.Tie.LowK` is indexed by how a way ends, normally or by an exit
   that leaves `n` blocks besides the innermost (`D.Tie.LowK.blockX0`, `D.Tie.LowK.blockX`).
