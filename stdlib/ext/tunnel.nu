@@ -87,7 +87,6 @@ $ `stdlib/ext/server_stream.nu`
             continue
         } {}
         : i r ( waker_wait_fd ww fd ev slice )
-        ? == r 0 { ( nurl_eprint `TW timeout ev=` ) ( nurl_eprint_int ev ) ( nurl_eprintln `` ) } {}
         ? == r 1 {
             ( waker_wake wm )
             : i _a ( waker_wait_fd ww -1 0 slice )
@@ -156,8 +155,6 @@ $ `stdlib/ext/server_stream.nu`
         ( spawn_owned \ → v { ( __tn_watch fd ww2 wm2 mask2 idle_ms ) } )
     } {}
     : ~ i last ( monotonic_ms )
-    // DIAG (temporary, Windows CI): the last waits, said on an idle end
-    : ( Vec i ) ring ( vec_new [i] )
     ~ T {
         : b p1 ( __tn_move a b buf abw abo a_eof ab failed )
         ? failed { = . st end ( tunnel_end_failed ) break } {}
@@ -185,25 +182,8 @@ $ `stdlib/ext/server_stream.nu`
             ? | < wait 0 > wait 10 { = wait 10 } {}
         }
         : i r ( tcp_wait_io_wake a ra wa wm wait )
-        ( vec_push [i] ring + + + + * mb 10000 * ? ra 1 0 1000 * ? wa 1 0 100 + 10 r * ab 0 )
-        ( vec_push [i] ring ab ) ( vec_push [i] ring ba ) ( vec_push [i] ring abo ) ( vec_push [i] ring ( vec_len [u] abw ) ) ( vec_push [i] ring bao ) ( vec_push [i] ring ( vec_len [u] baw ) )
-        ? > ( vec_len [i] ring ) 280 {
-            : ~ i z 0
-            ~ < z 7 { : ?i _z ( vec_remove [i] ring 0 ) = z + z 1 }
-        } {}
         ? < r 0 { = . st end ( tunnel_end_failed ) break } {}
     }
-    ? == . st end ( tunnel_end_idle ) {
-        : ~ i q 0
-        ~ < + q 6 ( vec_len [i] ring ) {
-            ( nurl_eprint `TN mb/ra/wa/r=` ) ( nurl_eprint_int ( vec_at [i] ring q ) )
-            ( nurl_eprint ` ab=` ) ( nurl_eprint_int ( vec_at [i] ring + q 1 ) ) ( nurl_eprint ` ba=` ) ( nurl_eprint_int ( vec_at [i] ring + q 2 ) )
-            ( nurl_eprint ` abo=` ) ( nurl_eprint_int ( vec_at [i] ring + q 3 ) ) ( nurl_eprint `/` ) ( nurl_eprint_int ( vec_at [i] ring + q 4 ) )
-            ( nurl_eprint ` bao=` ) ( nurl_eprint_int ( vec_at [i] ring + q 5 ) ) ( nurl_eprint `/` ) ( nurl_eprint_int ( vec_at [i] ring + q 6 ) )
-            ( nurl_eprintln `` )
-            = q + q 7
-        }
-    } {}
     // the watcher stops before the caller closes anything
     ( atomic_store mask ( __tn_stop ) )
     ( waker_wake ww )
