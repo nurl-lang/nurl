@@ -26,9 +26,9 @@ $ `stdlib/core/string.nu`
 @ main → i {
     : R keep ( mk )
     : ?R u ( wb keep 0 )
-    ?? u { T x → ( nurl_println_int ( slice_len [u] . x v ) ) F → {} }
+    ?? u { T x → ( nurl_println_int + ( slice_len [u] . x v ) ( slice_byte . x v 0 ) ) F → {} }
     : ?R w ( wb keep 1 )
-    ?? w { T x → ( nurl_println_int ( slice_len [u] . x v ) ) F → {} }
+    ?? w { T x → ( nurl_println_int + ( slice_len [u] . x v ) ( slice_byte . x v 0 ) ) F → {} }
     ( nurl_println ( string_data . keep b ) )
     ^ 0
 }
