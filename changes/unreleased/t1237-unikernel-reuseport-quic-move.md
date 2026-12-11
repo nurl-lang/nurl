@@ -17,7 +17,9 @@
   ask for SO_REUSEPORT now share it, and the stack spreads their
   datagrams by a hash of the sender's address, so one peer's datagrams
   always reach the same socket, as on Linux. A socket that did not ask
-  can neither join such a group nor be joined. New:
+  can neither join such a group nor be joined. Within a group, a member
+  connected to the sender takes its datagrams, a member connected
+  elsewhere takes no one else's, and a stopped member takes none. New:
   `sock_udp_bind_opts`. `udp_reuseport` passes with no libc.
 - **Unikernel: the socket shim compiles into programs that import
   `std/udp.nu`** (AGORA-1237). `nurl_udp_bind_opts` called
