@@ -495,7 +495,11 @@ $ `stdlib/core/mem.nu`
 // way Linux does: by a hash of the sender's address, so one peer's
 // datagrams all reach the same socket while many peers spread over the
 // group. Only a reuse group can match more than once — the bind refuses
-// any other second socket on a port.
+// any other second socket on a port. Within a group, as in Linux's
+// lookup, a member connected to exactly this sender takes the datagram,
+// a member connected elsewhere never does, and the hash spreads the
+// rest over the unconnected members. A stopped socket (udp_close'd,
+// its handle not yet dropped) takes nothing: its reads answer closed.
 @ __udp_deliver * SockTabImpl st ( Vec u ) frame TRx r → v {
     : i n ( vec_len [( Box Sock )] . st fds )
     : ~ i m 0
@@ -509,8 +513,15 @@ $ `stdlib/core/mem.nu`
                 ( __udp_push s frame r )
                 ^
             } {}
-            ? == m 0 { = first k } {}
-            = m + m 1
+            ? . s connected {
+                ? && == . s peer_ip . r src_ip == . s peer_port . r src_port {
+                    ( __udp_push s frame r )
+                    ^
+                } {}
+            } {
+                ? == m 0 { = first k } {}
+                = m + m 1
+            }
         } {}
         = k + k 1
     }
@@ -524,7 +535,7 @@ $ `stdlib/core/mem.nu`
     = k first
     ~ < k n {
         : *Sock s ( __sock_at st k )
-        ? ( __udp_matches s r ) {
+        ? && ( __udp_matches s r ) ! . s connected {
             ? == pick 0 {
                 ( __udp_push s frame r )
                 ^
@@ -537,7 +548,7 @@ $ `stdlib/core/mem.nu`
 
 @ __udp_matches * Sock s TRx r → b {
     ? == # i s 0 { ^ F } {}
-    ^ && . s used && == . s kind ( sock_kind_udp )
+    ^ && . s used && ! . s shut && == . s kind ( sock_kind_udp )
     && == . s local_port . r dst_port
     || == . s local_ip 0 == . s local_ip . r dst_ip
 }
