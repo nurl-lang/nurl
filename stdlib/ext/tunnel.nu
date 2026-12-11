@@ -147,11 +147,8 @@ $ `stdlib/ext/server_stream.nu`
 
 @ tunnel_tcp TcpConn a TcpConn b i idle_ms ( Vec u ) to_b ( Vec u ) to_a → TunnelStats {
     // Both sockets non-blocking for good: every read and write here is a
-    // try, and a socket left blocking has its mode flipped around each
-    // one — on Windows the flip back to blocking unhooks the socket's
-    // readiness notifications, and the tunnel waited for an edge that
-    // never came (CI: a 4 MB echo stalled after 130 KB and hit the idle
-    // bound).
+    // try, and a socket left blocking has its mode flipped around each one
+    // (two syscalls a try, for nothing).
     ? == ( nurl_fiber_current ) 0 { ^ @ TunnelStats { 0 0 ( tunnel_end_failed ) } } {}
     ( tcp_set_nonblock_conn a 1 )
     ( tcp_set_nonblock_conn b 1 )
