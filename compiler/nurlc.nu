@@ -6105,6 +6105,11 @@ unsafe @ nurl_cg_lbl i h s hint → s {
     // (…a slot whose bit one of several calls made, by the path: `k` names
     // each of their constants, and the answer is each one's pair, in turn -
     // or none, where one of them is no call's constant: AGORA-1197)
+    // (one constant, as nearly always: its pair, with no list built)
+    ? < ( nurl_str_find k ` ` ) 0 {
+        ? == 0 ( nurl_str_starts k `@.__nurl_retown.` ) { ^ ( nurl_str_cat `` `` ) } {}
+        ^ ( nurl_str_cat ( nurl_sym_get g_pending_impl ( nurl_str_cat `retownpair##` ( nurl_str_slice k 16 - ( nurl_str_len k ) 16 ) ) ) `` )
+    } {}
     : ~ s rest ( nurl_str_cat k `` )
     : ~ s out ``
     ~ != 0 ( nurl_str_len rest ) {
@@ -6121,6 +6126,13 @@ unsafe @ nurl_cg_lbl i h s hint → s {
 @ mem_hown_dyn_if i syms s pair → v {
     ? == 0 ( nurl_sym_len syms `__ret_hown_slot__` ) { ^ v } {}
     : s k ( nurl_str_cat `retdynif##` ( nurl_sym_get syms `__fn_self_name__` ) )
+    // (one `callee generic` pair, as nearly always: added unless there)
+    ? == ( str_last_space pair ) ( nurl_str_find pair ` ` ) {
+        : s cur1 ( nurl_sym_get g_pending_impl k )
+        ? ( str_contains_word cur1 ( str_first_word pair ) ) { ^ v } {}
+        ( nurl_sym_def g_pending_impl k ? == 0 ( nurl_str_len cur1 ) ( nurl_str_cat pair `` ) ( nurl_str_cat3 cur1 ` ` pair ) )
+        ^ v
+    } {}
     : ~ s cur ( nurl_sym_get g_pending_impl k )
     // (`pair` may be several `callee generic` pairs: each one not there yet)
     : ~ s rest ( nurl_str_cat pair `` )
@@ -59630,13 +59642,16 @@ unsafe @ __src_has_raw_ptr s text → b {
                 : ~ s __scn ( nurl_sym_get2 syms ( nurl_str_slice __ssb 1 - ( nurl_str_len __ssb ) 1 ) `__sbcn` )
                 // (one of them unknown - no call made it, as far as is known -
                 // and the slot names none: no reader takes it for certain)
-                ? | == 0 ( nurl_str_len __pcn ) == 0 ( nurl_str_len __scn ) { = __pcn `` } {
-                    ~ != 0 ( nurl_str_len __scn ) {
-                        : s w ( str_first_word __scn ) = __scn ( str_skip_word __scn )
-                        ? ! ( str_contains_word __pcn w ) { = __pcn ( nurl_str_cat3 __pcn ` ` w ) } {}
+                // (the same calls on both sides: the slot already names them)
+                ? ! ( seq __pcn __scn ) {
+                    ? | == 0 ( nurl_str_len __pcn ) == 0 ( nurl_str_len __scn ) { = __pcn `` } {
+                        ~ != 0 ( nurl_str_len __scn ) {
+                            : s w ( str_first_word __scn ) = __scn ( str_skip_word __scn )
+                            ? ! ( str_contains_word __pcn w ) { = __pcn ( nurl_str_cat3 __pcn ` ` w ) } {}
+                        }
                     }
-                }
-                ( nurl_sym_set_deep syms ( nurl_str_cat __pslot `__sbcn` ) __pcn )
+                    ( nurl_sym_set_deep syms ( nurl_str_cat __pslot `__sbcn` ) __pcn )
+                } {}
             } { ( __sb syms ptr __ssb ) }
             // (…and, a source that owns its value on some paths only, what it
             // holds on the others: a payload of an enum this frame keeps — a
@@ -61757,6 +61772,13 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 // call? None named, or one not compiled yet: not certainly (AGORA-1197).
 @ __pairs_own_certainly i syms s pairs → b {
     ? == 0 ( nurl_str_len pairs ) { ^ F } {}
+    // (one pair, as nearly always: read in place)
+    ? == ( str_last_space pairs ) ( nurl_str_find pairs ` ` ) {
+        : s cn1 ( str_first_word pairs )
+        : s gn1 ( str_first_word ( str_skip_word pairs ) )
+        ? | == 0 ( nurl_str_len cn1 ) == 0 ( nurl_sym_len g_fn_compiled cn1 ) { ^ F } {}
+        ^ & ! ( __callee_lent syms cn1 gn1 ) ! | ( __hown_dyn syms cn1 ) ( __hown_dyn syms gn1 )
+    } {}
     : ~ s rest ( nurl_str_cat pairs `` )
     ~ != 0 ( nurl_str_len rest ) {
         : s cn ( str_first_word rest ) = rest ( str_skip_word rest )
