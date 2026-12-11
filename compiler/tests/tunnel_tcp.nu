@@ -77,6 +77,12 @@ $ `stdlib/ext/tunnel.nu`
 
 // the client: the held bytes, an echo, then 4 MB each way at once (a
 // writer thread; this one reads). 0 when all came back as sent.
+// (said only when the run goes wrong: what the client saw)
+@ diag s what NetErr e i sent i got → v {
+    ( nurl_print what ) ( nurl_print `: ` ) ( nurl_print ( net_err_name e ) )
+    ( nurl_print ` sent=` ) ( nurl_print_int sent ) ( nurl_print ` got=` ) ( nurl_print_int got ) ( nurl_println `` )
+}
+
 @ client → i {
     : TcpConn c ?? ( tcp_connect `127.0.0.1` 18962 ) { T x → x F _ → { ^ 100 } }
     : ~ i bad 0
@@ -94,9 +100,9 @@ $ `stdlib/ext/tunnel.nu`
     ~ | < off big < ( vec_len [u] back ) big {
         : ~ b moved F
         ? < off big {
-            ?? ( tcp_try_write_wire c data off ) { T w → { ? > w 0 { = off + off w = moved T } {} } F _ → { break } }
+            ?? ( tcp_try_write_wire c data off ) { T w → { ? > w 0 { = off + off w = moved T } {} } F e → { ( diag `client write` e off ( vec_len [u] back ) ) break } }
         } {}
-        ?? ( tcp_try_read_into c back 65536 ) { T n → { ? > n 0 { = moved T } {} } F _ → { break } }
+        ?? ( tcp_try_read_into c back 65536 ) { T n → { ? > n 0 { = moved T } {} } F e → { ( diag `client read` e off ( vec_len [u] back ) ) break } }
         ? ! moved { : i _w ( tcp_wait_io c T < off big 1000 ) } {}
     }
     ? ! ( bytes_eq back data ) { = bad + bad 2 } {}
@@ -125,6 +131,10 @@ $ `stdlib/ext/tunnel.nu`
     ( check == end ( tunnel_end_a_closed ) `the client's close ends the tunnel` )
     ( check == ab + 5 4194304 `bytes counted client to server` )
     ( check == ba + 9 4194304 `bytes counted server to client` )
+    ? > g_bad 0 {
+        ( nurl_print `client=` ) ( nurl_print_int cr ) ( nurl_print ` end=` ) ( nurl_print_int end )
+        ( nurl_print ` a_to_b=` ) ( nurl_print_int ab ) ( nurl_print ` b_to_a=` ) ( nurl_print_int ba ) ( nurl_println `` )
+    } {}
     // a tunnel nobody uses ends on its idle bound
     : TcpListener rl2 ?? ( tcp_listen `127.0.0.1` 18963 ) { T x → x F _ → { ( nurl_println `listen failed` ) ^ 1 } }
     : ( Channel i ) s3 ( Channel_share [i] stats )
