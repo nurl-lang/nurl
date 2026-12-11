@@ -26098,6 +26098,11 @@ unsafe @ eng_byte s w i k → i {
                 = nc_loans ( sq_union nc_loans ( av_loans mv ) )
                 = nc_alias ( sq_union nc_alias ( av_alias mv ) )
                 = held ( sq_union held ( held_root ( closure_owned ( av_held mv ) ) fp ) )
+                // (…and is the caller's own on the calls that made it fresh,
+                // as the binding handed back bare is (`^ r`, stmt_ret): the
+                // summary says so (SM_MIXED). The handle is a lend, never
+                // held, so nothing of the parameter is taken over)
+                ( fx_set dest FX_CALL_MIXED )
                 = next T
             } {}
             // (…a `sink` parameter is the function's own as a local is:
