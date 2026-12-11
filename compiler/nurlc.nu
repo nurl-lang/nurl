@@ -26089,10 +26089,15 @@ unsafe @ eng_byte s w i k → i {
             // caller's argument on the runs the call made a fresh value -
             // `: String r ( either a c )  ^ @ ?String { T r }`, AGORA-1227)
             ? & & & & & ! next agglend whole >= ov 0 ( fx_has ov FX_CALL_MIXED ) & != cur 0 != ( av_loans cur ) 0 {
-                = nc_loans ( sq_union nc_loans ( av_loans cur ) )
-                = nc_alias ( sq_union nc_alias ( av_alias cur ) )
-                = held ( sq_union held ( held_root ( av_held cur ) fp ) )
-                : i _mv ( eng_transfer st op line TG_ARG + * at 256 i dest_depth fty WK_FIELD + i 1 TF_STORED -1 )
+                // (…the value as the move leaves it, rebased onto the field it
+                // went to, as the move below does for any other field: what
+                // it held of itself is held of the field from here on)
+                : ~ i mv ( eng_transfer st op line TG_ARG + * at 256 i dest_depth fty WK_FIELD + i 1 TF_STORED -1 )
+                = mv ( eng_reroot st mv dest fp )
+                ? == ( st_own st ov ) OW_M { = held ( rehome_views_h st ov ( pl_make dest fp ) held ) } {}
+                = nc_loans ( sq_union nc_loans ( av_loans mv ) )
+                = nc_alias ( sq_union nc_alias ( av_alias mv ) )
+                = held ( sq_union held ( held_root ( closure_owned ( av_held mv ) ) fp ) )
                 = next T
             } {}
             // (…a `sink` parameter is the function's own as a local is:
