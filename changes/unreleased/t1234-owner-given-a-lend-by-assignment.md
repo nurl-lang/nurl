@@ -47,11 +47,16 @@
 
 ### Performance
 
-- **nurlc drops a scope's values without re-reading its function's whole
-  list** (AGORA-1234). At every scope end, `mem_drop_new_user_drops`
-  walked every value with a destructor that the function had registered
-  so far, and searched the scope's list of older values for each one:
-  quadratic in the size of the function. The list grows at its head, so
-  the older values are its tail. Only the head is walked now, in the same
-  order, with the same result. Compiling nurl-cert takes 4% fewer
-  instructions.
+- **nurlc compiles 14% faster on large functions with many loops and
+  scopes** (AGORA-1234). Two walks over lists that grow with the function
+  were quadratic:
+  - At every scope end, `mem_drop_new_user_drops` walked every value with
+    a destructor the function had registered so far, and searched the
+    scope's list of older values for each one. The list grows at its head,
+    so the older values are its tail, and only the head is walked now.
+  - At every loop body's end, `__loop_arg_replay` copied the rest of the
+    list for each entry and rebuilt the list of kept entries for each one
+    kept. It now walks a cursor and appends.
+
+  The output is byte for byte the same. Compiling nurl-cert takes 13.8%
+  fewer instructions, with 63 KB less heap at its peak.
