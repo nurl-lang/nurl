@@ -228,8 +228,9 @@ raw : UdpSocketImpl {
 //               peer's always to the same socket — so one receive loop per
 //               worker can share a port. Linux and the BSDs; on Windows
 //               the sockets share the port and one of them gets the
-//               datagrams; the wasm host and the unikernel's stack take
-//               no options (a second bind of the port is refused there).
+//               datagrams; the unikernel's stack shares and spreads the
+//               same way Linux does; the wasm host takes no options (a
+//               second bind of the port is refused there).
 : UdpBindOpts { b reuse_port }
 
 @ udp_bind_opts_default → UdpBindOpts { ^ @ UdpBindOpts { F } }

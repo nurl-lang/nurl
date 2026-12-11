@@ -153,6 +153,7 @@ $ `stdlib/core/mem.nu`
     UdpMailbox udp  // a UDP socket's mailbox; a null handle otherwise
     b connected  // UDP: a default peer is set
     i opts  // UDP: setsockopt bits, recorded and answered
+    b reuse_port  // UDP: bound with SO_REUSEPORT — shares its port with others that asked
 }
 
 : SockTabImpl {
@@ -257,6 +258,7 @@ $ `stdlib/core/mem.nu`
     = . s udp @ UdpMailbox { ( shared_null [UdpBox] ) }
     = . s connected F
     = . s opts 0
+    = . s reuse_port F
 }
 
 // The ceiling, and a way to raise or remove it (0 = no ceiling). A
@@ -488,27 +490,56 @@ $ `stdlib/core/mem.nu`
 // host owes the sender, and this stack does not send it yet — dropping
 // it silently is at least honest about that, where inventing a reply
 // would not be.
+//
+// Sockets that share the port by SO_REUSEPORT split its datagrams the
+// way Linux does: by a hash of the sender's address, so one peer's
+// datagrams all reach the same socket while many peers spread over the
+// group. Only a reuse group can match more than once — the bind refuses
+// any other second socket on a port.
 @ __udp_deliver * SockTabImpl st ( Vec u ) frame TRx r → v {
     : i n ( vec_len [( Box Sock )] . st fds )
+    : ~ i m 0
     : ~ i k 0
     ~ < k n {
+        ? ( __udp_matches ( __sock_at st k ) r ) { = m + m 1 } {}
+        = k + k 1
+    }
+    ? == m 0 { ^ } {}
+    : ~ i pick 0
+    ? > m 1 {
+        : i h + * . r src_ip 2654435761 * . r src_port 40503
+        = pick % & ^^ h >> h 16 2147483647 m
+    } {}
+    = k 0
+    ~ < k n {
         : *Sock s ( __sock_at st k )
-        ? && != # i s 0 && . s used && == . s kind ( sock_kind_udp )
-        && == . s local_port . r dst_port
-        || == . s local_ip 0 == . s local_ip . r dst_ip {
-            : *UdpBox b ( __udp_mailbox_ptr . s udp )
-            ? != # i b 0 {
-                ( vec_extend_range [u] ( pktbuf_bytes . b q ) frame . r payload_off . r payload_len )
-                // …_empty, not _mark: a zero-length datagram is a
-                // datagram, and it has to arrive as one.
-                ( pktbuf_mark_empty . b q )
-                ( vec_push [i] . b src . r src_ip )
-                ( vec_push [i] . b src . r src_port )
+        ? ( __udp_matches s r ) {
+            ? == pick 0 {
+                ( __udp_push s frame r )
+                ^
             } {}
-            ^
+            = pick - pick 1
         } {}
         = k + k 1
     }
+}
+
+@ __udp_matches * Sock s TRx r → b {
+    ? == # i s 0 { ^ F } {}
+    ^ && . s used && == . s kind ( sock_kind_udp )
+    && == . s local_port . r dst_port
+    || == . s local_ip 0 == . s local_ip . r dst_ip
+}
+
+@ __udp_push * Sock s ( Vec u ) frame TRx r → v {
+    : *UdpBox b ( __udp_mailbox_ptr . s udp )
+    ? == # i b 0 { ^ } {}
+    ( vec_extend_range [u] ( pktbuf_bytes . b q ) frame . r payload_off . r payload_len )
+    // …_empty, not _mark: a zero-length datagram is a
+    // datagram, and it has to arrive as one.
+    ( pktbuf_mark_empty . b q )
+    ( vec_push [i] . b src . r src_ip )
+    ( vec_push [i] . b src . r src_port )
 }
 
 @ sock_tick SockTab st__h i now → i {
@@ -714,12 +745,18 @@ $ `stdlib/core/mem.nu`
 // `again` when the mailbox is empty, and readiness an event loop can
 // ask about.
 
-@ sock_udp_bind SockTab st__h i ip i port → i {
+@ sock_udp_bind SockTab st__h i ip i port → i { ^ ( sock_udp_bind_opts st__h ip port F ) }
+
+// sock_udp_bind with SO_REUSEPORT when `reuse_port`: sockets that all
+// asked share the port and __udp_deliver spreads its datagrams over
+// them by peer. A socket that did not ask can neither join such a group
+// nor be joined, as on Linux.
+@ sock_udp_bind_opts SockTab st__h i ip i port b reuse_port → i {
     : *SockTabImpl st ( __SockTab_ptr st__h )
     ? || < port 0 > port 65535 { ^ ( __sock_err_fd st ( sock_err_bind ) ) } {}
     : i p ? == port 0 ( __next_free_port st ) port
     ? == p 0 { ^ ( __sock_err_fd st ( sock_err_bind ) ) } {}
-    ? && != port 0 ( __port_taken_kind st ( sock_kind_udp ) p ) {
+    ? && != port 0 ( __udp_port_refuses st p reuse_port ) {
         ^ ( __sock_err_fd st ( sock_err_addr_in_use ) )
     } {}
     ? ! ( __sock_can_open st ) { ^ ( __sock_err_fd st ( sock_err_other ) ) } {}
@@ -731,7 +768,23 @@ $ `stdlib/core/mem.nu`
     = . s local_ip ip
     = . s local_port p
     = . s udp @ UdpMailbox { box }
+    = . s reuse_port reuse_port
     ^ fd
+}
+
+// Does a UDP socket on `port` keep a new one off it? Any does, unless
+// the newcomer and every holder asked for SO_REUSEPORT.
+@ __udp_port_refuses * SockTabImpl st i port b reuse_port → b {
+    : i n ( vec_len [( Box Sock )] . st fds )
+    : ~ i k 0
+    ~ < k n {
+        : *Sock s ( __sock_at st k )
+        ? && != # i s 0 && . s used && == . s kind ( sock_kind_udp ) == . s local_port port {
+            ? || ! reuse_port ! . s reuse_port { ^ T } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
 }
 
 @ __udp_box * SockTabImpl st i fd → *UdpBox {
