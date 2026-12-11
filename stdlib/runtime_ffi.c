@@ -3305,21 +3305,33 @@ long long nurl_tcp_write_nowait(long long handle, const char *buf, long long n) 
 # ifdef MSG_NOSIGNAL
         flags |= MSG_NOSIGNAL;
 # endif
-# ifdef MSG_DONTWAIT
-        flags |= MSG_DONTWAIT;
-# else
-        int original = fcntl(h->fd, F_GETFL, 0);
-        if (original < 0 || fcntl(h->fd, F_SETFL, original | O_NONBLOCK) != 0) {
-            h->err_kind = NURL_NET_ERR_WRITE; return -1;
-        }
+        /* The socket's own O_NONBLOCK makes the attempt nonblocking when it
+         * is set; otherwise MSG_DONTWAIT does, where send honours it.
+         * Darwin's does NOT (macOS 15, xnu 11417): send and sendmsg with
+         * MSG_DONTWAIT on a blocking TCP socket sleep until the send
+         * buffer has room, though recv honours the flag. A fiber's "try"
+         * write then held its worker in the kernel: on one worker nobody
+         * polled again, so the peer fiber that would have drained the
+         * buffer was never woken (net_full_duplex_fibers, tunnel_tcp,
+         * AGORA-1236). There, and where the flag does not exist,
+         * O_NONBLOCK is set for this one call. */
+        int toggle = !h->nonblock;
+# if defined(MSG_DONTWAIT) && !defined(__APPLE__)
+        if (toggle) flags |= MSG_DONTWAIT;
+        toggle = 0;
 # endif
+        int original = 0;
+        if (toggle) {
+            original = fcntl(h->fd, F_GETFL, 0);
+            if (original < 0 || fcntl(h->fd, F_SETFL, original | O_NONBLOCK) != 0) {
+                h->err_kind = NURL_NET_ERR_WRITE; return -1;
+            }
+        }
         ssize_t wn = send(h->fd, buf, (size_t)n, flags);
         int saved = errno;
-# ifndef MSG_DONTWAIT
-        if (fcntl(h->fd, F_SETFL, original) != 0) {
+        if (toggle && fcntl(h->fd, F_SETFL, original) != 0) {
             h->err_kind = NURL_NET_ERR_WRITE; return wn > 0 ? wn : -1;
         }
-# endif
         errno = saved;
         if (wn < 0 && saved == EINTR) continue;
 #endif
