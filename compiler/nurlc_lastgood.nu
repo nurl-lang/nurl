@@ -27312,6 +27312,16 @@ unsafe @ eng_byte s w i k → i {
             ? & & & & ( fv_mut vid ) == kind VK_LOCAL >= msrc 0 ( fx_has msrc FX_CALL_MIXED ) & != vty ET_NONE & ! ( et_is_view vty ) ( et_owning vty ) {
                 ( fx_set vid FX_CALL_MIXED )
             } {}
+            // (…and so is one that owned its value and is given a lend of a
+            // parameter, `: ~ String r ( mk )  ? d { = r a } {}`: from here
+            // r holds a value of its own on some runs and the caller's on the
+            // others, by its flag. Read as a binding that holds a handle of
+            // the parameter, `^ @ ?String { T r }` kept the parameter's value,
+            // and the function took the caller's argument over on entry and
+            // released it on the runs it did not hand it back - AGORA-1234)
+            ? & & & & & & ( fv_mut vid ) == kind VK_LOCAL == cown OW_O == ( av_own new ) OW_L && >= msrc 0 >= ( fv_pidx msrc ) g_f_ncap != vty ET_NONE & ! ( et_is_view vty ) ( et_owning vty ) {
+                ( fx_set vid FX_CALL_MIXED )
+            } {}
         }
         ( younger_views vid ( sq_union ( held_from ( av_loans new ) 0 ) ( av_held new ) ) )
         ? & & first == ( av_loans new ) 0 == ( av_held new ) 0 {
@@ -35554,7 +35564,9 @@ unsafe @ __clo_copied_set s v → v { = g_clo_copied_val ( nurl_str_cat v `` ) }
     : b __jt & | == tt TT_QUEST == tt TT_QUESTQUEST != 0 ( nurl_sym_len syms `__last_join_own__` )
     : s __jown ? __jt ( nurl_sym_get syms `__last_join_own__` ) ``
     ( nurl_sym_def syms `__last_join_own__` `` )
-    : ~ b __dcall & == tt TT_LPAREN == 0 ( nurl_sym_len syms `__last_value_borrow__` )
+    // (…a call summarised as handing back a borrow that answers per call
+    // goes by that answer, as a call's temporary argument does: AGORA-1234.)
+    : ~ b __dcall & == tt TT_LPAREN | == 0 ( nurl_sym_len syms `__last_value_borrow__` ) ( __call_answers syms tt )
     ? & __dcall != 0 ( nurl_sym_len syms `__last_call_ret_view__` ) { = __dcall ( __call_answers syms tt ) } {}
     ? & & & | __dcall __jt != 0 ( nurl_str_len val ) != 0 g_auto_drop_strings ( __is_handle_ty dty ) {
         : s ro ? __jt __jown ( mem_call_retown syms cg )
@@ -57479,6 +57491,18 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ^ ( nurl_llty lay )
 }
 
+// Is one of the values the cursor `ptr` may hold a parameter's that this
+// function does not own (mem_lent_cond takes such a cursor for no lend of
+// its own: a store the callee keeps is handed the value)? AGORA-1234.
+@ __alias_lent_param i syms s ptr → b {
+    : ~ s al ( nurl_sym_get2 syms ptr `__alias` )
+    ~ != 0 ( nurl_str_len al ) {
+        : s w ( str_first_word al ) = al ( str_skip_word al )
+        ? & | != 0 ( nurl_sym_len2 syms w `__pname` ) != 0 ( nurl_sym_len2 syms w `__optparam` ) ! ( __param_owned_slot syms w ) { ^ T } {}
+    }
+    ^ F
+}
+
 // Whether `ptr`'s value is this frame's own, as an i1, when its flag is a
 // call's answer (__call_owned_by): its flag, or — where it holds the very
 // value of a local it may be a cursor over (or of a parameter this
@@ -57565,6 +57589,37 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ( mem_udrop_flag_set syms cg src nf )
 }
 
+// Is `src` a parameter this function does not own (an `in` one, an option
+// parameter it only reads): its value is the caller's, here only lent?
+@ __src_lent_param i syms s src → b {
+    ? == 0 ( nurl_str_len src ) { ^ F } {}
+    ^ & | != 0 ( nurl_sym_len2 syms src `__pname` ) != 0 ( nurl_sym_len2 syms src `__optparam` ) ! ( __param_owned_slot syms src )
+}
+
+// `ptr`, an owner with a drop flag, given the value of `src`, a parameter it
+// does not own: from here its flag says, per run, whether its value is this
+// frame's own - its own value on the runs the `=` did not run, the caller's
+// on the others (`: ~ String r ( mk )  ? d { = r a } {}`). Recorded in the
+// function's `__ownflags__`, past the scope the `=` is in: the arm's `=`
+// holds after it. Read by
+// __call_owned_by, so whatever hands r on answers per call by that flag.
+// Taken for a lend of the parameter throughout, `^ r` answered "lent" on
+// the runs r held its own value, which leaked, and a returned wrap of r
+// kept the parameter's value: the caller's was freed (AGORA-1234).
+@ __mark_ownflag i syms s ptr s src → v {
+    ? ! ( __src_lent_param syms src ) { ^ v } {}
+    // (Given by `=`: a declaration is no owner re-pointed.)
+    ? == 0 ( nurl_sym_len syms `__assign_name__` ) { ^ v } {}
+    ? ! ( nurl_sym_has_word syms `__user_drops__` ptr ) { ^ v } {}
+    // (An owner: of its own value, or of a call's result by that call's
+    // answer, `@<slot>` - its flag holds that answer.)
+    : s sb ( nurl_sym_get2 syms ptr `__sborrow` )
+    ? & != 0 ( nurl_str_len sb ) != ( nurl_str_get sb 0 ) 64 { ^ v } {}
+    : s ofs ( nurl_sym_get syms `__ownflags__` )
+    ? ( str_contains_word ofs ptr ) { ^ v } {}
+    ( nurl_sym_set_deep syms `__ownflags__` ? == 0 ( nurl_str_len ofs ) ( nurl_str_cat ptr `` ) ( nurl_str_cat3 ofs ` ` ptr ) )
+}
+
 // The binding whose flag says, per run, whether `ptr`'s value is this
 // frame's own, when that flag is a call's own answer (agora #459): `ptr`
 // itself bound straight from a call (`@<slot>`, __mem_bind_call_bit), or the
@@ -57589,7 +57644,10 @@ unsafe @ __pfo_bind_lends i syms s name → v {
             ? != 0 ( nurl_str_len one ) { = two T } { = one ( nurl_str_cat w `` ) }
         } {}
     }
-    ? | two == 0 ( nurl_str_len one ) { ^ ( nurl_str_cat `` `` ) } {}
+    ? two { ^ ( nurl_str_cat `` `` ) } {}
+    // (…an owner re-pointed at a parameter it does not own, `= r a` on some
+    // runs, and at no local: its own flag says, __mark_ownflag.)
+    ? == 0 ( nurl_str_len one ) { ^ ? ( nurl_sym_has_word syms `__ownflags__` ptr ) ( nurl_str_cat ptr `` ) ( nurl_str_cat `` `` ) } {}
     : s ob ( nurl_sym_get2 syms one `__sborrow` )
     ? | == 0 ( nurl_str_len ob ) != ( nurl_str_get ob 0 ) 64 { ^ ( nurl_str_cat `` `` ) } {}
     : s oal ( nurl_sym_get2 syms one `__alias` )
@@ -58868,6 +58926,11 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     : b __topt | != 0 ( nurl_str_len __top ) != 0 ( nurl_str_len __toe )
     // (A call that hands back a view of its argument but answers per call
     // whether it lent goes by that answer: __call_answers, agora #185. So
+    // does one summarised as handing back a borrow (`__ret_borrow`) that
+    // answers per call: a cursor over a parameter, `= r s  ^ r`, is the
+    // caller's value on the runs it lent and its own on the others. Taken
+    // for a borrow outright, its result handed on as an argument was never
+    // released on the runs it was owned, AGORA-1234. So
     // does one handed a temporary it lends back: its bit says whether the
     // result is the caller's — the temporary moved in, or a copy —
     // mem_own_lendback.)
@@ -58884,7 +58947,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     // (Asked as far as needed, `&&` / `||`: of every argument, most of them
     // no call's temporary.)
     ? || || __tfo __tjo && && && && != 0 g_auto_drop_strings == arg_tt TT_LPAREN || || || ( __is_handle_ty at ) __topt __tsl && ( __nc_drop_ty at ) == 0 ( nurl_str_starts at `%dyn.` )
-    == 0 ( nurl_sym_len syms `__last_value_borrow__` ) || || == 0 ( nurl_sym_len syms `__last_call_ret_view__` ) ( __call_answers syms arg_tt )
+    || == 0 ( nurl_sym_len syms `__last_value_borrow__` ) ( __call_answers syms arg_tt ) || || == 0 ( nurl_sym_len syms `__last_call_ret_view__` ) ( __call_answers syms arg_tt )
     ( seq ( nurl_sym_get syms `__last_call_lendback__` ) `1` ) {
         : b __scalar_ret ( __ret_holds_no_address __crt )
         : ~ s __tro ? __tfo ( nurl_sym_get syms `__last_tmp_field_own__` ) ? __tjo ( nurl_str_cat __jown `` ) ? __tsl ( __slice_call_own_bit syms cg ) ( mem_call_retown syms cg )
@@ -59600,12 +59663,20 @@ unsafe @ __src_has_raw_ptr s text → b {
         ? & & & & ( __is_handle_ty ty ) != 0 ( nurl_str_len src ) ! ( seq src ptr ) ! ( amv_moves rhs_val )
         <= ( nurl_str_to_int ( nurl_sym_get2 syms src `__depth` ) ) ( nurl_str_to_int ( nurl_sym_get2 syms ptr `__depth` ) )
         { ( mem_udrop_link_alias syms ptr src )
+            ( __mark_ownflag syms ptr src )
             ( mem_udrop_flag_set syms cg ptr `0` )
             ( __sb syms ptr `` )
             ^ v }
         {}
         ? & != 0 ( nurl_str_len src ) ! ( seq src ptr )
         { : s f ( mem_udrop_flag_get syms cg src )
+            // (An owner given a parameter's value it does not own is a cursor
+            // over it from here, as a handle is above: what it is handed to
+            // is told by its flag, AGORA-1234.)
+            // (An `=` only, and of a value that can be copied: a declaration
+            // `: R r p` of a `% Drop` parameter takes p's own value over,
+            // __pmove below - AGORA-876.)
+            ? & & ( __src_lent_param syms src ) != 0 ( nurl_sym_len syms `__assign_name__` ) ! ( __nc_drop_ty ty ) { ( mem_udrop_link_alias syms ptr src ) ( __mark_ownflag syms ptr src ) } {}
             ? != 0 g_most_n { ( nurl_sym_def g_ost `fl` ( nurl_str_cat3 f ` ` src ) ) } {}
             ( mem_udrop_flag_set syms cg ptr f )
             ( mem_udrop_flag_set syms cg src `0` )
@@ -93846,7 +93917,22 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             : s __iup ( mem_udrop_ptr_of syms fld_first_val )
             // (Only one that may be a cursor over such a source, `__alias`:
             // with none, by identity is by its flag, which fld_lent says.)
-            ? & & != 0 ( nurl_str_len __iup ) != 0 ( nurl_sym_len2 syms __iup `__alias` ) != 0 ( nurl_str_len ( __call_owned_by syms __iup ) ) { = fld_idown ( __own_by_identity syms cg __iup F ) } {}
+            // (…or a cursor over a parameter it does not own, `= r a`: lent
+            // where it holds the caller's value - its flag - AGORA-1234.)
+            ? & & != 0 ( nurl_str_len __iup ) != 0 ( nurl_sym_len2 syms __iup `__alias` ) | != 0 ( nurl_str_len ( __call_owned_by syms __iup ) ) ( __alias_lent_param syms __iup ) { = fld_idown ( __own_by_identity syms cg __iup F ) } {}
+            // (…and lent wherever it does not own its value by identity: a
+            // cursor over a parameter, `: ~ String r ( mk )  : String s (
+            // either a c )  = r s`, holds the caller's value on the runs s
+            // lent it. Taken for owned outright (mem_lent_cond's parameter
+            // owner, there for a store the callee keeps), the wrap moved it
+            // out while the function answered "lent" by its summary: the
+            // fresh value leaked, and on main the caller's was freed. Per
+            // call, as `^ r` answers (gen_ret), AGORA-1234.)
+            ? & != 0 ( nurl_str_len fld_idown ) == 0 ( nurl_str_len fld_lent ) {
+                : s __ilr ( nurl_cg_reg cg )
+                ( nurl_print `  ` ) ( nurl_print __ilr ) ( nurl_print ` = xor i1 ` ) ( nurl_print fld_idown ) ( nurl_print `, 1\n` )
+                = fld_lent __ilr
+            } {}
         } {}
         // A parameter in a literal this function keeps to itself (`: H2Frame
         // f @ H2Frame { … payload }`) is copied: its caller still owns the
@@ -109425,6 +109511,8 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     // Borrow provenance: does THIS function return a borrow (a value that
     // aliases a parameter)? Set by gen_ret from __last_value_borrow__.
     ( nurl_sym_def syms `__fn_ret_borrow__` `` )
+    // (The owners whose flag says, per run, what they own: __mark_ownflag.)
+    ( nurl_sym_def syms `__ownflags__` `` )
     // …and one that is not explained by the parameters it hands back,
     // whole or in part (a borrowed local, a cast): mem_fn_lends_params.
     ( nurl_sym_def syms `__fn_ret_borrow_x__` `` )
