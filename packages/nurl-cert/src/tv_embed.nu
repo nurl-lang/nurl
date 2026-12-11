@@ -981,6 +981,16 @@ $ `tv_core.nu`
     ^ o
 }
 
+// Forget the calls' and frees' registers recorded past the first `mcall`
+// and `mfree`: what an attempt that failed found.
+@ __te_regs_undo TeCtx c i mcall i mfree → v {
+    ( vec_truncate [i] . c call_x mcall )
+    ( vec_truncate [( Vec i )] . c call_rs mcall )
+    ( vec_truncate [i] . c call_rv mcall )
+    ( vec_truncate [i] . c free_x mfree )
+    ( vec_truncate [i] . c free_r mfree )
+}
+
 // The register a free of `x` hands its block over through, -1 if none is
 // recorded (`D.Tie.fregOf`).
 @ __te_free_reg TeCtx c i x → i {
@@ -1986,6 +1996,11 @@ $ `tv_core.nu`
         : b n2 ( __te_no_normal sk nb )
         : ~ i ord 0
         ~ < ord 2 {
+            // (each ordering starts from the calls' and frees' registers as
+            // found before it: a failed one's records would name registers
+            // the other ordering's lines do not load)
+            : i mcall ( vec_len [i] . c call_x )
+            : i mfree ( vec_len [i] . c free_x )
             : i s1 ( vec_at [i] . blk succs ord )
             : i s2 ( vec_at [i] . blk succs - 1 ord )
             : TePos p1 ( __te_adv c s1 0 )
@@ -2048,6 +2063,7 @@ $ `tv_core.nu`
                 } {}
             } {}
             ? > ( vec_at [i] . c ctr 1 ) TE_WORK { ^ ( __te_bad c `` ) } {}
+            ( __te_regs_undo c mcall mfree )
             = ord + ord 1
         }
         ^ ( __te_bad c `a branch whose arms do not embed` )
