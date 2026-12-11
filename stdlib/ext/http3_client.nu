@@ -77,7 +77,6 @@ $ `stdlib/core/mem.nu`
     ( Vec u ) body
     i done
     i err  // H3ClientErr code once the stream failed (0 none)
-    i tx_fin  // a tunnel (h3_client_stream_send): our side ended (FIN queued)
 }
 
 : H3ClientImpl {
@@ -140,7 +139,7 @@ $ `stdlib/core/mem.nu`
 
 @ __h3c_stream_new i id i kind → H3CStreamBox {
     ^ @ H3CStreamBox { ( shared_new [H3CStream] @ H3CStream {
-            id kind ( vec_new [u] ) 0 0 ( vec_new [Header] ) ( vec_new [u] ) 0 0 0
+            id kind ( vec_new [u] ) 0 0 ( vec_new [Header] ) ( vec_new [u] ) 0 0
         } ) }
 }
 
@@ -671,25 +670,29 @@ $ `stdlib/core/mem.nu`
     ^ & == . h failed 0 < ( quic_conn_state c ) 2
 }
 
-// All of `wire` onto stream `sid`, a part at a time as room comes (a
+// All of `wire` onto request stream `s`, a part at a time as room comes (a
 // header block is not cut: what is queued gets the rest after it). 0 sent,
-// 2 the deadline passed, 1 the stream or connection is over.
-@ __h3c_send_all * H3ClientImpl h i sid ( Vec u ) wire i deadline → i {
+// else the H3ClientErr: the stream's own (a refusal), 5 for a GOAWAY that
+// cut it off, 2 the deadline passed, 3 the connection failed, 1 over.
+@ __h3c_send_all * H3ClientImpl h * H3CStream s ( Vec u ) wire i deadline → i {
     : QuicConn c . h c
+    : i sid . s id
     : ~ i off 0
     : i n ( vec_len [u] wire )
     ~ < off n {
+        ? != . s err 0 { ^ . s err } {}
+        ? & >= . h goaway_id 0 >= sid . h goaway_id { ^ 5 } {}
         : i room ( quic_conn_stream_room c sid )
-        ? < room 0 { ^ 1 } {}
+        ? < room 0 { ^ ? != . h failed 0 3 1 } {}
         ? > room 0 {
             : i k ? == off 0 ( quic_conn_stream_send c sid wire F ) ( quic_conn_stream_send c sid ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] wire ) off - n off ) ) F )
-            ? < k 0 { ^ 1 } {}
+            ? < k 0 { ^ ? != . h failed 0 3 1 } {}
             = off + off k
         } {}
         ? < off n {
             : i now ( __h3c_now )
             ? >= now deadline { ^ 2 } {}
-            ? ! ( __h3c_step h ? < - deadline now 20 - deadline now 20 ) { ^ 1 } {}
+            ? ! ( __h3c_step h ? < - deadline now 20 - deadline now 20 ) { ^ ? != . s err 0 . s err ? != . h failed 0 3 1 } {}
         } {}
     }
     ^ 0
@@ -716,8 +719,8 @@ $ `stdlib/core/mem.nu`
     ( vec_push [H3CStreamBox] . h streams nb )
     : ( Vec u ) wire ( vec_new [u] )
     ( h3_push_frame wire ( h3_ft_headers ) ( __h3c_request_block `CONNECT` protocol scheme authority path headers ) )
-    : i sent ( __h3c_send_all h sid wire deadline )
-    ? != sent 0 { ( h3_client_stream_close h__h sid ) ^ @ !i i { F ? & == sent 1 != . h failed 0 3 sent } } {}
+    : i sent ( __h3c_send_all h s wire deadline )
+    ? != sent 0 { ( h3_client_stream_close h__h sid ) ^ @ !i i { F sent } } {}
     ( quic_client_pump . h qc )
     ~ & == . s state 0 & == . s done 0 == . s err 0 {
         // a GOAWAY below this stream says the server will not take it
@@ -762,10 +765,6 @@ $ `stdlib/core/mem.nu`
         ? ! ( __h3c_step h ? < - deadline now 20 - deadline now 20 ) { ^ F } {}
     }
     : i n ( quic_conn_stream_send c sid wire fin )
-    ? & fin >= n 0 {
-        : *H3CStream s ( __h3c_stream_get h sid )
-        ? != # i s 0 { = . s tx_fin 1 } {}
-    } {}
     ( quic_client_pump . h qc )
     ^ >= n 0
 }
@@ -792,7 +791,9 @@ $ `stdlib/core/mem.nu`
         // ours, and a side still open would keep the stream retained
         : *H3CStream s ( __h3c_stream_get h sid )
         ? != # i s 0 {
-            ? == . s tx_fin 0 { ( quic_conn_stream_reset c sid ( h3_err_request_cancelled ) ) } {}
+            // (a FIN only queued is not ours sent: bytes held back by the
+            // peer's credit would keep the stream; QUIC knows which)
+            ? ! ( quic_conn_stream_sent_all c sid ) { ( quic_conn_stream_reset c sid ( h3_err_request_cancelled ) ) } {}
             ? == . s done 0 { ( quic_conn_stream_stop_sending c sid ( h3_err_request_cancelled ) ) } {}
         } {}
         ( quic_client_pump . h qc )
