@@ -671,6 +671,30 @@ $ `stdlib/core/mem.nu`
     ^ & == . h failed 0 < ( quic_conn_state c ) 2
 }
 
+// All of `wire` onto stream `sid`, a part at a time as room comes (a
+// header block is not cut: what is queued gets the rest after it). 0 sent,
+// 2 the deadline passed, 1 the stream or connection is over.
+@ __h3c_send_all * H3ClientImpl h i sid ( Vec u ) wire i deadline → i {
+    : QuicConn c . h c
+    : ~ i off 0
+    : i n ( vec_len [u] wire )
+    ~ < off n {
+        : i room ( quic_conn_stream_room c sid )
+        ? < room 0 { ^ 1 } {}
+        ? > room 0 {
+            : i k ? == off 0 ( quic_conn_stream_send c sid wire F ) ( quic_conn_stream_send c sid ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] wire ) off - n off ) ) F )
+            ? < k 0 { ^ 1 } {}
+            = off + off k
+        } {}
+        ? < off n {
+            : i now ( __h3c_now )
+            ? >= now deadline { ^ 2 } {}
+            ? ! ( __h3c_step h ? < - deadline now 20 - deadline now 20 ) { ^ 1 } {}
+        } {}
+    }
+    ^ 0
+}
+
 @ h3_client_open_protocol H3Client h__h s protocol s scheme s authority s path ( Vec Header ) headers i timeout_ms → !i i {
     : *H3ClientImpl h ( __H3Client_ptr h__h )
     ? ! ( h3_client_alive h__h ) { ^ @ !i i { F 1 } } {}
@@ -692,9 +716,12 @@ $ `stdlib/core/mem.nu`
     ( vec_push [H3CStreamBox] . h streams nb )
     : ( Vec u ) wire ( vec_new [u] )
     ( h3_push_frame wire ( h3_ft_headers ) ( __h3c_request_block `CONNECT` protocol scheme authority path headers ) )
-    : i _n ( quic_conn_stream_send c sid wire F )
+    : i sent ( __h3c_send_all h sid wire deadline )
+    ? != sent 0 { ( h3_client_stream_close h__h sid ) ^ @ !i i { F ? & == sent 1 != . h failed 0 3 sent } } {}
     ( quic_client_pump . h qc )
     ~ & == . s state 0 & == . s done 0 == . s err 0 {
+        // a GOAWAY below this stream says the server will not take it
+        ? & >= . h goaway_id 0 >= sid . h goaway_id { ( h3_client_stream_close h__h sid ) ^ @ !i i { F 5 } } {}
         : i now ( __h3c_now )
         ? >= now deadline { ( h3_client_stream_close h__h sid ) ^ @ !i i { F 2 } } {}
         ? ! ( __h3c_turn h - deadline now ) { ( h3_client_stream_close h__h sid ) ^ @ !i i { F ? != . h failed 0 3 1 } } {}
