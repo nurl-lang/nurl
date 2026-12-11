@@ -401,6 +401,14 @@ $ `stdlib/std/encode.nu`
 // base64 of SHA-1 over the key and the GUID)? A stream's client never
 // sees the field (its handshake is the 200), so nproxy checks it there.
 @ __px_ws_accept_ok ( Vec u ) key ( Slice u ) b ( Vec i ) hs i n → b {
+    // exactly one (RFC 6455 §11.3.3)
+    : ~ i count 0
+    : ~ i k 0
+    ~ < k n {
+        ? & == ( hd_name_len hs k ) 20 ( hd_ci_eq b ( hd_name_off hs k ) 20 `sec-websocket-accept` ) { = count + count 1 } {}
+        = k + k 1
+    }
+    ? != count 1 { ^ F } {}
     : ( Vec u ) got ( __px_field b hs n `sec-websocket-accept` )
     : ( Vec u ) input ( vec_clone [u] key )
     ( bytes_extend_str input `258EAFA5-E914-47DA-95CA-C5AB0DC85B11` )

@@ -682,6 +682,8 @@ $ `stdlib/core/mem.nu`
         ? ! ( __h3c_turn h - deadline now ) { ^ @ !i i { F 1 } } {}
     }
     ? ! . h peer_ext_connect { ^ @ !i i { F 6 } } {}
+    // (a GOAWAY may have come with the SETTINGS: admission again)
+    ? ! ( h3_client_alive h__h ) { ^ @ !i i { F 1 } } {}
     : QuicConn c . h c
     : i sid ( quic_conn_open_bidi c )
     ? < sid 0 { ^ @ !i i { F 1 } } {}
