@@ -78,21 +78,32 @@ $ `stdlib/ext/server_stream.nu`
 // wait at once when the tunnel re-arms it (a new mask) or stops it.
 @ __tn_watch i fd Waker ww Waker wm Atomic mask i idle_ms → v {
     : i slice ? > idle_ms 0 idle_ms 60000
+    // DIAG (temporary): the watcher's last waits
+    : ( Vec i ) wr ( vec_new [i] )
     ~ T {
         : i m ( atomic_load mask )
         ? != & m ( __tn_stop ) 0 { break } {}
         : i ev & m 3
         ? == ev 0 {
             : i _w ( waker_wait_fd ww -1 0 slice )
+            ( vec_push [i] wr + 900 _w )
             continue
         } {}
         : i r ( waker_wait_fd ww fd ev slice )
-        ? == r 0 { ( nurl_eprint `TW timeout ev=` ) ( nurl_eprint_int ev ) ( nurl_eprintln `` ) } {}
+        ( vec_push [i] wr + * ev 10 r )
         ? == r 1 {
             ( waker_wake wm )
             : i _a ( waker_wait_fd ww -1 0 slice )
+            ( vec_push [i] wr + 800 _a )
         } {}
+        ? > ( vec_len [i] wr ) 60 { : ?i _z ( vec_remove [i] wr 0 ) } {}
     }
+    ? != & ( atomic_load mask ) 8 0 {
+        ( nurl_eprint `TW fd=` ) ( nurl_eprint_int fd ) ( nurl_eprint ` last:` )
+        : ~ i q 0
+        ~ < q ( vec_len [i] wr ) { ( nurl_eprint ` ` ) ( nurl_eprint_int ( vec_at [i] wr q ) ) = q + q 1 }
+        ( nurl_eprintln `` )
+    } {}
 }
 
 // Move the bytes `a` has for `b` as far as they go now. A side is read
@@ -205,7 +216,7 @@ $ `stdlib/ext/server_stream.nu`
         }
     } {}
     // the watcher stops before the caller closes anything
-    ( atomic_store mask ( __tn_stop ) )
+    ( atomic_store mask | ( __tn_stop ) ? == . st end ( tunnel_end_idle ) 8 0 )
     ( waker_wake ww )
     = . st a_to_b ab
     = . st b_to_a ba
