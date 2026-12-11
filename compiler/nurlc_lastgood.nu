@@ -109080,7 +109080,7 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
 
 @ __lazy_eligible s fname → b {
     ? | == g_lazy 0 != g_lazy_force 0 { ^ F } {}
-    ? | != g_pending_simd 0 != g_pending_inline 0 { ^ F } {}
+    ? != g_pending_simd 0 { ^ F } {}
     ? ( seq fname `main` ) { ^ F } {}
     ? ! ( __lazy_lib_file ( vis_current_src_file ) ) { ^ F } {}
     ? != 0 ( nurl_sym_len g_fn_link_exports fname ) { ^ F } {}
@@ -109105,6 +109105,10 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
     ( nurl_sym_def g_lazy ( nurl_str_cat fname `__line` ) ( nurl_str_int line ) )
     ( nurl_sym_def g_lazy ( nurl_str_cat fname `__file` ) ( vis_current_src_file ) )
     ( nurl_sym_def g_lazy ( nurl_str_cat fname `__lexfile` ) ( nurl_lex_filename lex ) )
+    // (`inline` is read where the function compiles: kept for then, and
+    // not left pending for the next declaration)
+    ? != g_pending_inline 0 { ( nurl_sym_def g_lazy ( nurl_str_cat fname `__inl` ) `1` ) } {}
+    = g_pending_inline 0
 }
 
 // Queue every lazy function the module text emitted since the last scan
@@ -109164,6 +109168,7 @@ unsafe @ __lazy_emit s fname i syms i cg → v {
     : i saved_force g_lazy_force
     = g_lazy_force 1
     : i lx ( nurl_lex_new full lexfile )
+    = g_pending_inline ? != 0 ( nurl_sym_len2 g_lazy fname `__inl` ) 1 0
     ( gen_fn_decl lx syms cg )
     ( nurl_lex_free lx )
     = g_lazy_force saved_force
@@ -129508,9 +129513,11 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                     // Read-and-clear here, where the prefix was parsed,
                     // and hand the answer to the one arm that wants it.
                     : b decl_pub ( vis_take_pending_pub )
-                    // (A `simd` / `inline` function compiles eagerly: a root of
-                    // the lazy-compilation reach, lazy_reach.)
-                    : b decl_eager | != 0 g_pending_simd != 0 g_pending_inline
+                    // (A `simd` function compiles eagerly: a root of the
+                    // lazy-compilation reach, lazy_reach. An `inline` one is
+                    // like any other — compiled where something reaches it,
+                    // its prefix kept for a late compile (gen_fn_decl_or_lazy).)
+                    : b decl_eager != 0 g_pending_simd
                     // Same read-and-clear discipline for `simd`. This pass
                     // only collects signatures — codegen re-lexes and sets
                     // the flag again — but a prefix left pending here would
