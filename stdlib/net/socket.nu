@@ -499,18 +499,29 @@ $ `stdlib/core/mem.nu`
 @ __udp_deliver * SockTabImpl st ( Vec u ) frame TRx r → v {
     : i n ( vec_len [( Box Sock )] . st fds )
     : ~ i m 0
+    : ~ i first -1
     : ~ i k 0
     ~ < k n {
-        ? ( __udp_matches ( __sock_at st k ) r ) { = m + m 1 } {}
+        : *Sock s ( __sock_at st k )
+        ? ( __udp_matches s r ) {
+            // a socket that did not ask for SO_REUSEPORT has the port alone
+            ? ! . s reuse_port {
+                ( __udp_push s frame r )
+                ^
+            } {}
+            ? == m 0 { = first k } {}
+            = m + m 1
+        } {}
         = k + k 1
     }
     ? == m 0 { ^ } {}
-    : ~ i pick 0
-    ? > m 1 {
-        : i h + * . r src_ip 2654435761 * . r src_port 40503
-        = pick % & ^^ h >> h 16 2147483647 m
+    ? == m 1 {
+        ( __udp_push ( __sock_at st first ) frame r )
+        ^
     } {}
-    = k 0
+    : i h + * . r src_ip 2654435761 * . r src_port 40503
+    : ~ i pick % & ^^ h >> h 16 2147483647 m
+    = k first
     ~ < k n {
         : *Sock s ( __sock_at st k )
         ? ( __udp_matches s r ) {
