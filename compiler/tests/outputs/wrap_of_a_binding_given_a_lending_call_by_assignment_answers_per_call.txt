@@ -24,5 +24,8 @@ struct 0 0: 37 36 45 42 42
 struct 1 0: 37 36 45 54 54
 struct 0 1: 47 54 38 54 54
 struct 1 1: 54 54 38 54 54
+bound pick 0: 36 51 35
+bound pick 1: 54 38 54
+bound pick 2: 36 51 54
 kept by main, long enough for the heap
 kept by main as a struct, long enough for the heap too
