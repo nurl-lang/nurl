@@ -20,6 +20,8 @@
 //   max_ranges = 64                 # byte ranges taken from one Range
 //                                   # field (more: the whole file); 0
 //                                   # turns range requests off
+//   websocket_idle_timeout_ms = 3600000  # (at most 30 days) a WebSocket tunnel with no byte
+//                                   # either way this long is closed
 //
 // Any value may come from the environment: ${NAME}, or ${NAME:-default}
 // when it may be unset (`servers = ["${APP_HOST}:8080"]`,
@@ -48,7 +50,7 @@
 //   tls_pq_cert = "mldsa.pem"       # optional ML-DSA leaf beside it
 //   tls_pq_key = "mldsa.key"
 //   location = [
-//     { path = "/", proxy_pass = "app" },
+//     { path = "/", proxy_pass = "app" },        # websocket = false: no upgrade passed on
 //     { path = "/static/", alias = "/srv/www" },  # /static/a → /srv/www/a
 //     { path = "/img/", root = "/srv" },          # /img/a → /srv/img/a
 //     { exact = "/health", return = 200, body = "ok\n" },
@@ -69,12 +71,15 @@ $ `stdlib/ext/env.nu`
 @ act_return → i { ^ 2 }
 
 : Location {
+    // (the flags side by side: one word for the three, where each took
+    // one of its own — the location is copied for every request)
     b exact
+    b alias  // act_static: alias (+ the path past the location's prefix), not root (+ the whole path)
+    b websocket  // act_proxy: an upgrade (a WebSocket) is passed on, and its tunnel kept
     String path
     i action
     i upstream  // index into Config.upstreams (act_proxy)
-    String root  // act_static: the directory (root: + the whole path;
-    b alias  //   alias: + the path past the location's prefix)
+    String root  // act_static: the directory
     String index  // act_static: file served for a directory
     i code  // act_return
     String body  // act_return
@@ -125,6 +130,7 @@ $ `stdlib/ext/env.nu`
     i max_ranges
     b http2  // HTTP/2: offered by ALPN on TLS addresses, by prior knowledge (h2c) on plain ones
     b http3  // HTTP/3: a UDP listener beside every TLS address, offered by Alt-Svc
+    i ws_idle_ms  // a WebSocket (upgrade) tunnel with no byte either way this long is closed
     ( Vec Upstream ) upstreams
     ( Vec VServer ) servers
     ( Vec Listen ) listens
@@ -364,7 +370,7 @@ $ `stdlib/ext/env.nu`
 
 @ __cf_spec_root → s { ^ `global:T upstream:A server:A ` }
 
-@ __cf_spec_global → s { ^ `access_log:s client_idle_timeout_ms:p client_header_timeout_ms:p max_head_bytes:p max_body_bytes:i max_ranges:i http2:b http3:b ` }
+@ __cf_spec_global → s { ^ `access_log:s client_idle_timeout_ms:p client_header_timeout_ms:p max_head_bytes:p max_body_bytes:i max_ranges:i http2:b http3:b websocket_idle_timeout_ms:p ` }
 
 @ __cf_spec_upstream → s {
     ^ `name:s servers:S balance:s keepalive:i keepalive_timeout_ms:p connect_timeout_ms:p read_timeout_ms:p max_fails:i fail_timeout_ms:p `
@@ -372,7 +378,7 @@ $ `stdlib/ext/env.nu`
 
 @ __cf_spec_server → s { ^ `listen:S server_name:S tls_cert:s tls_key:s tls_pq_cert:s tls_pq_key:s location:A ` }
 
-@ __cf_spec_location → s { ^ `path:s exact:s proxy_pass:s root:s alias:s index:s return:i body:s location:s ` }
+@ __cf_spec_location → s { ^ `path:s exact:s proxy_pass:s root:s alias:s index:s return:i body:s location:s websocket:b ` }
 
 // ── errors ─────────────────────────────────────────────────────────
 
@@ -450,7 +456,7 @@ $ `stdlib/ext/env.nu`
     // a root without its trailing slash, so root + path never doubles it
     : String root ? & > rl 1 == ( string_get given_root - rl 1 ) 47 ( string_substr given_root 0 - rl 1 ) ( string_clone given_root )
     ^ @ !Location String { T @ Location {
-            exact path action up root alias ( __cf_str t `index` `index.html` )
+            exact alias ( __cf_bool t `websocket` T ) path action up root ( __cf_str t `index` `index.html` )
             code ( __cf_str t `body` `` ) ( __cf_str t `location` `` )
         } }
 }
@@ -576,6 +582,9 @@ $ `stdlib/ext/env.nu`
     : TomlValue g ?? ( toml_get root `global` ) { T v → v F _ → @ TomlValue { TTable ( vec_new [TomlEntry] ) } }
     ?? ( __cf_check g ( __cf_spec_global ) `global` ) { T _ → {} F m → { ^ @ !Config String { F m } } }
     ? < ( __cf_int g `max_head_bytes` 16384 ) 256 { ^ ( __cf_err `max_head_bytes is 256 or more` `` ) } {}
+    // (a deadline the runtime adds to its clock: thirty days is past any
+    // tunnel's use and far from overflowing)
+    ? > ( __cf_int g `websocket_idle_timeout_ms` 3600000 ) 2592000000 { ^ ( __cf_err `websocket_idle_timeout_ms is at most 2592000000 (30 days)` `` ) } {}
     : ( Vec Upstream ) ups ?? ( __cf_upstreams root ) { T u → u F m → { ^ @ !Config String { F m } } }
     : ( Vec VServer ) servers ( vec_new [VServer] )
     : ( Vec Listen ) listens ( vec_new [Listen] )
@@ -683,6 +692,7 @@ $ `stdlib/ext/env.nu`
             ( __cf_int g `max_ranges` 64 )
             ( __cf_bool g `http2` T )
             ( __cf_bool g `http3` T )
+            ( __cf_int g `websocket_idle_timeout_ms` 3600000 )
             ups servers listens
         } }
 }

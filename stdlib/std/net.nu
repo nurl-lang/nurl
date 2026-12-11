@@ -1221,6 +1221,15 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
 // socket, reported readable while the caller's own had nothing.
 @ tcp_conn_fd TcpConn c → i { ^ ( __conn_fd c ) }
 
+// The OS descriptor whose readiness says the connection's — what a fiber
+// waits on beside a Waker (waker_wait_fd) — or -1 when there is none
+// (another transport, std/net_sim.nu). Readiness only: a TLS connection
+// may hold read bytes no descriptor shows (tcp_try_read_into first).
+@ tcp_conn_wait_fd TcpConn c → i {
+    ? ( __tc_is_nt c ) { ^ -1 } {}
+    ^ ( nurl_tcp_get_fd ( __conn_fd c ) )
+}
+
 // Run the server-side pure-TLS handshake over a freshly accepted raw
 // conn handle, using the listener's parked cert/key material. Consumes
 // `craw` (the TlsConn owns the socket on success; closed on failure).
@@ -2226,11 +2235,11 @@ unsafe & `c` @ nurl_tcp_unref i handle → v
     ( nurl_tcp_set_nonblock raw on )
 }
 
+// (A TLS connection's socket is its TlsConn's: `raw` is 0 there, and the
+// mode went nowhere.)
 @ tcp_set_nonblock_conn TcpConn c i on → v {
     ? ( __tc_is_nt c ) { ( nt_set_nonblock ( __tc_nt c ) != on 0 ) ^ v } {}
-    : s rp # s . ( __tci c ) raw
-    : i raw # i rp
-    ( nurl_tcp_set_nonblock raw on )
+    ( nurl_tcp_set_nonblock ( __conn_fd c ) on )
 }
 
 // The deadline to hand the reactor for this socket: what the caller set

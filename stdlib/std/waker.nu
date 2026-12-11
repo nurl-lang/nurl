@@ -15,7 +15,10 @@
 //       2 woken, 0 the deadline passed (timeout_ms < 0: none), -1 not
 //       on a fiber or the wait failed (a plain thread waits its own way;
 //       a wake is kept for the next wait). A wake that comes while nobody waits is kept:
-//       the next wait answers 2 at once.
+//       the next wait answers 2 at once — and so is one that comes with
+//       the fd's readiness: that wait answers 1, the next 2 at once.
+//       Readiness is an edge the runtime reports once, so an answer
+//       must never trade it away for the wake.
 //   ( waker_take w )                           → b    woken since the last look (no wait)
 //   ( waker_same a b )                         → b    copies of one Waker
 //   ( Waker_share w )                          → Waker   another owner
@@ -99,8 +102,13 @@ $ `stdlib/std/async_ffi.nu`
         ? >= rc 0 {
             ( mutex_lock . k m )
             = . k fiber 0
-            : b woke != . k pending 0
-            = . k pending 0
+            // the fd ready (1, with an fd) and a wake as well: the
+            // readiness now, the wake kept for the next wait — a caller
+            // that waits on the fd without reading it (a watcher) would
+            // never hear of that edge again
+            : b ready & >= fd 0 == rc 1
+            : b woke & ! ready != . k pending 0
+            ? woke { = . k pending 0 } {}
             ( mutex_unlock . k m )
             ^ ? woke 2 rc
         } {}

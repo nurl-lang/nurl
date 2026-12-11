@@ -26,6 +26,23 @@
 //   ( h3_client_set_body_max cl n )       → v     response body cap (default 64 MiB)
 //   ( h3_client_last_refusal cl )         → i     the HTTP/3 code of the server's last stream reset (-1 none)
 //
+// Extended CONNECT (RFC 9220: a WebSocket over a request stream):
+//   ( h3_client_open_protocol cl protocol scheme authority path headers timeout_ms )
+//                                         → !i i   the stream id once the server answered 2xx (the
+//                                            tunnel is open); the error is an H3ClientErr code, or
+//                                            the status when it was not a 2xx (≥ 100), or 6 when
+//                                            the server's SETTINGS did not take extended CONNECT
+//                                            (H3NoExtendedConnect)
+//   ( h3_client_stream_status cl sid )    → i     the status the server answered the stream with (0: none yet)
+//   ( h3_client_stream_send cl sid bytes fin timeout_ms ) → b   bytes onto the tunnel (one DATA
+//                                            frame, waiting up to timeout_ms for room for all of
+//                                            it); fin ends our side. F: no room, or the connection gone
+//   ( h3_client_stream_recv cl sid timeout_ms ) → !( Vec u ) i
+//                                            OWNED: what the server sent since the last call, once
+//                                            there is some; empty: the server ended its side.
+//                                            Error: an H3ClientErr code (2 timed out)
+//   ( h3_client_stream_close cl sid )     → v     let the stream go
+//
 // `headers` is BORROWED (the caller keeps it); pseudo-headers are
 // added here; hop-by-hop fields are dropped (§4.2); names go on the
 // wire lower-case. `body` is BORROWED. One request at a time — the
@@ -78,6 +95,7 @@ $ `stdlib/core/mem.nu`
     i failed
     i goaway_id  // the server's GOAWAY: request streams ≥ this were not processed (-1 none)
     i last_refusal  // the HTTP/3 code of the last RESET_STREAM / STOP_SENDING the server sent on a request (-1 none)
+    b peer_ext_connect  // the server's SETTINGS took extended CONNECT (RFC 9220 §3)
 }
 
 // An H3Client is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -105,6 +123,7 @@ $ `stdlib/core/mem.nu`
     ? == e 3 { ^ `H3Protocol` } {}
     ? == e 4 { ^ `H3TooLarge` } {}
     ? == e 5 { ^ `H3Refused` } {}
+    ? == e 6 { ^ `H3NoExtendedConnect` } {}
     ^ `H3Ok`
 }
 
@@ -301,9 +320,11 @@ $ `stdlib/core/mem.nu`
 
 // The request's field section: pseudo-headers first (§4.3.1), then the
 // caller's fields lower-cased, hop-by-hop ones left out (§4.2).
-@ __h3c_request_block s method s scheme s authority s path ( Vec Header ) headers → ( Vec u ) {
+// `protocol`: an extended CONNECT's `:protocol` (RFC 9220), or "".
+@ __h3c_request_block s method s protocol s scheme s authority s path ( Vec Header ) headers → ( Vec u ) {
     : ( Vec Header ) all ( vec_new [Header] )
     ( vec_push [Header] all ( header_new `:method` method ) )
+    ? > ( nurl_str_len protocol ) 0 { ( vec_push [Header] all ( header_new `:protocol` protocol ) ) } {}
     ( vec_push [Header] all ( header_new `:scheme` scheme ) )
     ( vec_push [Header] all ( header_new `:authority` authority ) )
     ( vec_push [Header] all ( header_new `:path` path ) )
@@ -458,6 +479,7 @@ $ `stdlib/core/mem.nu`
             : i bad ( h3_settings_parse payload )
             ? != bad 0 { ( __h3c_fail h bad ) ^ } {}
             = . h peer_settings 1
+            = . h peer_ext_connect == ( h3_settings_get payload ( h3_setting_enable_connect_protocol ) ) 1
             : i mfs ( h3_settings_get payload ( h3_setting_max_field_section_size ) )
             ? > mfs 0 { ? < mfs . h max_field_section { = . h max_field_section mfs } {} } {}
         } {}
@@ -569,7 +591,7 @@ $ `stdlib/core/mem.nu`
     : H3CStreamBox nb ( __h3c_stream_new sid 0 )
     : *H3CStream s ( shared_ptr [H3CStream] . nb ctl )
     ( vec_push [H3CStreamBox] . h streams nb )
-    : ( Vec u ) block ( __h3c_request_block method scheme authority path headers )
+    : ( Vec u ) block ( __h3c_request_block method `` scheme authority path headers )
     : ( Vec u ) wire ( vec_new [u] )
     ( h3_push_frame wire ( h3_ft_headers ) block )
     ? > ( vec_len [u] body ) 0 { ( h3_push_frame wire ( h3_ft_data ) body ) } {}
@@ -614,4 +636,168 @@ $ `stdlib/core/mem.nu`
     ( quic_conn_stream_done c sid )
     ( __h3c_stream_drop h sid )
     ^ @ !HttpResponse i { T r }
+}
+
+// ── extended CONNECT (RFC 9220) ─────────────────────────────────
+
+// One turn of the connection: wait up to `ms` for what the server sent,
+// take it in, send what is due. F: the connection is gone.
+@ __h3c_turn * H3ClientImpl h i ms → b {
+    : QuicConn c . h c
+    ? ( quic_client_wait_readable . h qc ms ) {
+        : ( Vec i ) ids ( quic_conn_take_readable c )
+        : ~ i k 0
+        ~ & < k ( vec_len [i] ids ) == . h failed 0 {
+            ( __h3c_on_stream h ( __h3c_ri ids k ) )
+            = k + k 1
+        }
+    } {}
+    ( quic_client_pump . h qc )
+    ^ & == . h failed 0 < ( quic_conn_state c ) 2
+}
+
+// One turn of the connection whatever it brings — an ACK or a credit that
+// frees send room as much as a stream's bytes — waiting up to `ms`.
+@ __h3c_step * H3ClientImpl h i ms → b {
+    : QuicConn c . h c
+    ( quic_client_step . h qc ms )
+    : ( Vec i ) ids ( quic_conn_take_readable c )
+    : ~ i k 0
+    ~ & < k ( vec_len [i] ids ) == . h failed 0 {
+        ( __h3c_on_stream h ( __h3c_ri ids k ) )
+        = k + k 1
+    }
+    ^ & == . h failed 0 < ( quic_conn_state c ) 2
+}
+
+// All of `wire` onto request stream `s`, a part at a time as room comes (a
+// header block is not cut: what is queued gets the rest after it). 0 sent,
+// else the H3ClientErr: the stream's own (a refusal), 5 for a GOAWAY that
+// cut it off, 2 the deadline passed, 3 the connection failed, 1 over.
+@ __h3c_send_all * H3ClientImpl h * H3CStream s ( Vec u ) wire i deadline → i {
+    : QuicConn c . h c
+    : i sid . s id
+    : ~ i off 0
+    : i n ( vec_len [u] wire )
+    ~ < off n {
+        ? != . s err 0 { ^ . s err } {}
+        ? & >= . h goaway_id 0 >= sid . h goaway_id { ^ 5 } {}
+        : i room ( quic_conn_stream_room c sid )
+        ? < room 0 { ^ ? != . h failed 0 3 1 } {}
+        ? > room 0 {
+            : i k ? == off 0 ( quic_conn_stream_send c sid wire F ) ( quic_conn_stream_send c sid ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] wire ) off - n off ) ) F )
+            ? < k 0 { ^ ? != . h failed 0 3 1 } {}
+            = off + off k
+        } {}
+        ? < off n {
+            : i now ( __h3c_now )
+            ? >= now deadline { ^ 2 } {}
+            ? ! ( __h3c_step h ? < - deadline now 20 - deadline now 20 ) { ^ ? != . s err 0 . s err ? != . h failed 0 3 1 } {}
+        } {}
+    }
+    ^ 0
+}
+
+@ h3_client_open_protocol H3Client h__h s protocol s scheme s authority s path ( Vec Header ) headers i timeout_ms → !i i {
+    : *H3ClientImpl h ( __H3Client_ptr h__h )
+    ? ! ( h3_client_alive h__h ) { ^ @ !i i { F 1 } } {}
+    : i deadline + ( __h3c_now ) timeout_ms
+    // the server's SETTINGS say whether it takes one (RFC 9220 §3)
+    ~ == . h peer_settings 0 {
+        : i now ( __h3c_now )
+        ? >= now deadline { ^ @ !i i { F 2 } } {}
+        ? ! ( __h3c_turn h - deadline now ) { ^ @ !i i { F ? != . h failed 0 3 1 } } {}
+    }
+    ? ! . h peer_ext_connect { ^ @ !i i { F 6 } } {}
+    // (a GOAWAY may have come with the SETTINGS: admission again)
+    ? ! ( h3_client_alive h__h ) { ^ @ !i i { F 1 } } {}
+    : QuicConn c . h c
+    : i sid ( quic_conn_open_bidi c )
+    ? < sid 0 { ^ @ !i i { F 1 } } {}
+    : H3CStreamBox nb ( __h3c_stream_new sid 0 )
+    : *H3CStream s ( shared_ptr [H3CStream] . nb ctl )
+    ( vec_push [H3CStreamBox] . h streams nb )
+    : ( Vec u ) wire ( vec_new [u] )
+    ( h3_push_frame wire ( h3_ft_headers ) ( __h3c_request_block `CONNECT` protocol scheme authority path headers ) )
+    : i sent ( __h3c_send_all h s wire deadline )
+    ? != sent 0 { ( h3_client_stream_close h__h sid ) ^ @ !i i { F sent } } {}
+    ( quic_client_pump . h qc )
+    ~ & == . s state 0 & == . s done 0 == . s err 0 {
+        // a GOAWAY below this stream says the server will not take it
+        ? & >= . h goaway_id 0 >= sid . h goaway_id { ( h3_client_stream_close h__h sid ) ^ @ !i i { F 5 } } {}
+        : i now ( __h3c_now )
+        ? >= now deadline { ( h3_client_stream_close h__h sid ) ^ @ !i i { F 2 } } {}
+        ? ! ( __h3c_turn h - deadline now ) { ( h3_client_stream_close h__h sid ) ^ @ !i i { F ? != . h failed 0 3 1 } } {}
+    }
+    : i err ? != . s err 0 . s err ? == . s state 0 3 0
+    ? != err 0 { ( h3_client_stream_close h__h sid ) ^ @ !i i { F err } } {}
+    : i st . s status
+    ? | < st 200 >= st 300 { ( h3_client_stream_close h__h sid ) ^ @ !i i { F st } } {}
+    ^ @ !i i { T sid }
+}
+
+@ h3_client_stream_status H3Client h__h i sid → i {
+    : *H3ClientImpl h ( __H3Client_ptr h__h )
+    : *H3CStream s ( __h3c_stream_get h sid )
+    ? == # i s 0 { ^ 0 } {}
+    ^ . s status
+}
+
+// A stream already open goes on after a GOAWAY (which only refuses new
+// ones): the connection's health is what matters here. The frame goes
+// whole or not at all — a part of one would leave the stream's framing
+// broken — so it waits for the room.
+@ h3_client_stream_send H3Client h__h i sid ( Vec u ) bytes b fin i timeout_ms → b {
+    : *H3ClientImpl h ( __H3Client_ptr h__h )
+    : QuicConn c . h c
+    ? | != . h failed 0 != ( quic_conn_state c ) 1 { ^ F } {}
+    : ( Vec u ) wire ( vec_with_cap [u] + ( vec_len [u] bytes ) 16 )
+    ? > ( vec_len [u] bytes ) 0 { ( h3_push_frame wire ( h3_ft_data ) bytes ) } {}
+    : i deadline + ( __h3c_now ) timeout_ms
+    ~ T {
+        : i room ( quic_conn_stream_room c sid )
+        ? < room 0 { ^ F } {}
+        ? >= room ( vec_len [u] wire ) { break } {}
+        : i now ( __h3c_now )
+        ? >= now deadline { ^ F } {}
+        // (room comes back with the peer's ACKs and credit, which make no
+        // stream readable: a turn at a time, the room looked at after each)
+        ? ! ( __h3c_step h ? < - deadline now 20 - deadline now 20 ) { ^ F } {}
+    }
+    : i n ( quic_conn_stream_send c sid wire fin )
+    ( quic_client_pump . h qc )
+    ^ >= n 0
+}
+
+@ h3_client_stream_recv H3Client h__h i sid i timeout_ms → !( Vec u ) i {
+    : *H3ClientImpl h ( __H3Client_ptr h__h )
+    : *H3CStream s ( __h3c_stream_get h sid )
+    ? == # i s 0 { ^ @ !( Vec u ) i { F 1 } } {}
+    : i deadline + ( __h3c_now ) timeout_ms
+    ~ & == ( vec_len [u] . s body ) 0 & == . s done 0 == . s err 0 {
+        : i now ( __h3c_now )
+        ? >= now deadline { ^ @ !( Vec u ) i { F 2 } } {}
+        ? ! ( __h3c_turn h - deadline now ) { ^ @ !( Vec u ) i { F ? != . h failed 0 3 1 } } {}
+    }
+    ? & != . s err 0 == ( vec_len [u] . s body ) 0 { ^ @ !( Vec u ) i { F . s err } } {}
+    ^ @ !( Vec u ) i { T ( mem_replace [( Vec u )] . s body ( vec_new [u] ) ) }
+}
+
+@ h3_client_stream_close H3Client h__h i sid → v {
+    : *H3ClientImpl h ( __H3Client_ptr h__h )
+    : QuicConn c . h c
+    ? == ( quic_conn_state c ) 1 {
+        // each half on its own: the server's FIN (done) says nothing of
+        // ours, and a side still open would keep the stream retained
+        : *H3CStream s ( __h3c_stream_get h sid )
+        ? != # i s 0 {
+            // (a FIN only queued is not ours sent: bytes held back by the
+            // peer's credit would keep the stream; QUIC knows which)
+            ? ! ( quic_conn_stream_sent_all c sid ) { ( quic_conn_stream_reset c sid ( h3_err_request_cancelled ) ) } {}
+            ? == . s done 0 { ( quic_conn_stream_stop_sending c sid ( h3_err_request_cancelled ) ) } {}
+        } {}
+        ( quic_client_pump . h qc )
+    } {}
+    ( quic_conn_stream_done c sid )
+    ( __h3c_stream_drop h sid )
 }

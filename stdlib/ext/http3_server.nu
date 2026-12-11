@@ -9,6 +9,7 @@
 //   ( http3_server_drain s )                                       → v   GOAWAY to every connection
 //   ( http3_server_drain_sent s )                                  → b   …and the loop has sent them
 //   ( http3_server_set_header_ms s ms )                            → v   streaming mode: a head's deadline
+//   ( http3_server_set_ext_connect s on )                          → v   streaming mode: RFC 9220 offered
 //   ( http3_server_accepted s )                                    → i   QUIC connections accepted so far
 //   ( http3_server_free s )                                        → v   early release (optional: the last
 //                                                                        owner of an H3Server releases it)
@@ -52,6 +53,7 @@ $ `stdlib/std/atomic.nu`
     SsHandler hd
     i cap
     i header_ms  // streaming mode: a request head is whole within this (0: no bound)
+    b ext_connect  // streaming mode: extended CONNECT offered (http3_server_set_ext_connect)
 }
 
 // An H3Server is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -94,7 +96,7 @@ $ `stdlib/std/atomic.nu`
             : QuicServer qs ( QuicServer_share . s qs )
             : i ck ( quic_server_conn_key qc )
             : SsQueue q ( ssq_new_poke \ → v { ( quic_server_post qs ck ) } )
-            : H3Conn h ( h3_conn_new_streams qc . s body_max ( SsHandler_share . s hd ) q . s cap )
+            : H3Conn h ( h3_conn_new_streams qc . s body_max ( SsHandler_share . s hd ) q . s cap . s ext_connect )
             ( h3_conn_set_header_ms h . s header_ms )
             ? != 0 ( atomic_load . s draining ) { ( h3_conn_goaway h ) } {}
             ( __h3s_map_set . s h3s key h )
@@ -200,6 +202,16 @@ $ `stdlib/std/atomic.nu`
 @ http3_server_set_header_ms H3Server s__h i ms → v {
     : *H3ServerImpl s ( __H3Server_ptr s__h )
     = . s header_ms ms
+}
+
+// Streaming mode: offer extended CONNECT (RFC 9220, a WebSocket over a
+// request stream). The handler then gets such a request — `:method
+// CONNECT` with `:protocol` — and opens the tunnel by answering it with a
+// 2xx; the stream's DATA is the tunnel's both ways from then on. Set
+// before http3_server_run.
+@ http3_server_set_ext_connect H3Server s__h b on → v {
+    : *H3ServerImpl s ( __H3Server_ptr s__h )
+    = . s ext_connect on
 }
 
 @ http3_server_run H3Server s__h → v {

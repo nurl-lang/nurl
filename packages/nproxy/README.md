@@ -110,10 +110,29 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   both ways under QUIC's flow control. A stop says GOAWAY on every
   connection and lets the streams under way finish. One QUIC loop serves
   each address for now; a loop per worker (SO_REUSEPORT) is the next step
-  (AGORA-1222).
+  (AGORA-1230).
 
-Not yet supported: WebSocket tunnelling (a `101` from an upstream becomes
-a `502`) and response caching.
+- **WebSockets** (and any HTTP/1.1 upgrade) through the proxy. A request
+  with `Connection: upgrade` and an `Upgrade` field keeps both on its way
+  up, and the upstream's `101` joins the two connections into one
+  tunnel (stdlib/ext/tunnel.nu), both ways at once, until either side
+  closes or nothing moves for `websocket_idle_timeout_ms` (default an
+  hour). Over HTTP/2 (RFC 8441) and HTTP/3 (RFC 9220) a client opens a
+  WebSocket with an extended CONNECT: nproxy offers it in its SETTINGS,
+  sends the upstream the HTTP/1.1 upgrade it stands for (with a
+  `Sec-WebSocket-Key` of its own), answers the client's `200` when the
+  upstream switches, and the stream's DATA is the tunnel. Each tunnel
+  is one fiber doing all of its I/O, so a TLS connection is never read
+  and written from two places at once. A side is read again only once
+  its last bytes went out, so a slow reader holds its writer back and
+  memory stays bounded. `websocket = false` on a location passes no
+  upgrade (an extended CONNECT there gets a `501`), `Upgrade: h2c` is
+  never passed on, and a `101` that nobody asked for is a `502`. An open
+  tunnel does not hold up a stop. The access log line comes when the
+  tunnel ends: status `101` (`200` on a stream), the bytes sent to the
+  client and the tunnel's lifetime.
+
+Not yet supported: response caching.
 
 ## Use
 
@@ -256,6 +275,24 @@ nproxy about 5.3 KB: 4 KB is the connection fiber's stack, and the rest
 is its state. So nproxy uses less memory up to about 19 000 connections
 and nginx uses less beyond that. A connection quiet for 100 ms gives its
 buffers back to the allocator, and its next request takes them again.
+
+WebSocket tunnels, on the same machine (2 worker threads, upstream and
+clients on loopback, `packages/nproxy/tests/support/ws_probe.nu`):
+
+| WebSocket | through nproxy | direct |
+|---|---:|---:|
+| 100 MB each way, 64 KiB messages, 8 in flight | **0.48 s** | 0.48 s |
+| … the same over TLS (`wss`) | 0.65 s | — |
+| 10 000 idle tunnels: memory | 30 KB each | — |
+| 10 000 idle tunnels: CPU | none (0.8 ms in 2 s) | — |
+| 10 000 tunnels opened (5 clients) | 1.7 s | 1.1 s |
+| 10 000 tunnels' clients gone: all closed | 0.7 s | — |
+
+An idle tunnel's 30 KB is two connections' state (the client's and the
+upstream's), the fiber that waits on the upstream's side, and the 16 KiB
+read buffer the tunnel reserves as it opens — counted in the 30 KB only for
+the pages that bytes have touched, as the measure is resident memory. An echo with one message in
+flight pays the extra hop (2.1 s for 100 MB against 1.7 s direct).
 
 <details><summary>the nginx configuration</summary>
 

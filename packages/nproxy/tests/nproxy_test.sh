@@ -5,7 +5,9 @@
 # loopback ports, and checks what a client sees through the proxy:
 # routing, static files, proxying (headers, bodies, framings, keep-alive
 # reuse, a dead upstream), request smuggling refused, TLS with the
-# post-quantum group and the ML-DSA certificate, and the graceful stop.
+# post-quantum group and the ML-DSA certificate, WebSocket tunnels (HTTP/1.1
+# upgrade, and extended CONNECT over HTTP/2 and HTTP/3), and the graceful
+# stop.
 #
 #   packages/nproxy/tests/nproxy_test.sh        from the repository root
 #
@@ -41,7 +43,7 @@ lacks() {
     case "$2" in *"$3"*) fail "$1: [$3] in [$2]" ;; *) ok "$1" ;; esac
 }
 
-for t in nproxy:src/main.nu upstream:tests/support/upstream.nu tls_probe:tests/support/tls_probe.nu h3_probe:tests/support/h3_probe.nu; do
+for t in nproxy:src/main.nu upstream:tests/support/upstream.nu tls_probe:tests/support/tls_probe.nu h3_probe:tests/support/h3_probe.nu ws_probe:tests/support/ws_probe.nu; do
     "$ROOT/nurl.sh" "$PKG/${t#*:}" "$W/${t%%:*}" > "$W/build.log" 2>&1 || { cat "$W/build.log"; fail "build ${t%%:*}"; }
 done
 ok "built"
@@ -68,6 +70,7 @@ cat > "$W/np.toml" <<EOF
 access_log = "$W/access.log"
 max_body_bytes = 1048576
 client_header_timeout_ms = 1000
+websocket_idle_timeout_ms = 1500
 
 [[upstream]]
 name = "app"
@@ -83,6 +86,7 @@ connect_timeout_ms = 500
 listen = ["127.0.0.1:$P_HTTP"]
 location = [
   { path = "/", proxy_pass = "app" },
+  { path = "/nows/", proxy_pass = "app", websocket = false },
   { path = "/dead/", proxy_pass = "dead" },
   { path = "/static/", alias = "$W/www" },
   { path = "/pub", alias = "$W/www" },
@@ -99,6 +103,7 @@ tls_pq_cert = "$W/tls/localhost-mldsa.pem"
 tls_pq_key = "$W/tls/localhost-mldsa.key"
 location = [
   { path = "/", proxy_pass = "app" },
+  { path = "/nows/", proxy_pass = "app", websocket = false },
   { path = "/static/", alias = "$W/www" },
   { exact = "/health", return = 200, body = "healthy\n" },
 ]
@@ -408,12 +413,45 @@ contains "h3: slow answered" "$(cat "$W/h3slow")" "body=slow"
 [ -n "$FMS" ] && [ "$FMS" -lt 400 ] || fail "h3: a slow stream holds no other back: fast took [$FMS] ms"
 ok "h3: a slow stream holds no other back"
 
+# ── WebSocket tunnels ──────────────────────────────────────────────
+WS() { "$W/ws_probe" "$@"; }
+expect "ws: an echo through the tunnel" "$(WS "$P_HTTP" /ws 0 echo)" "echo=hello websocket"
+contains "ws: 8 MB each way, 4 messages in flight" "$(WS "$P_HTTP" /ws 0 big 8 4)" "ok=T"
+expect "wss: an echo through the tunnel" "$(WS "$P_TLS" /ws 1 echo)" "echo=hello websocket"
+contains "wss: 8 MB each way" "$(WS "$P_TLS" /ws 1 big 8 4)" "ok=T"
+UPH=$(curl -s -H 'Connection: Upgrade' -H 'Upgrade: websocket' "$H/headers")
+contains "ws: the upgrade goes on (Upgrade)" "$UPH" "Upgrade: websocket"
+contains "ws: the upgrade goes on (Connection)" "$UPH" "Connection: upgrade"
+lacks "ws: h2c is this hop's, never passed on" "$(curl -s -H 'Connection: Upgrade' -H 'Upgrade: h2c' "$H/headers")" "Upgrade"
+lacks "ws: nor in a list with another protocol" "$(curl -s -H 'Connection: Upgrade' -H 'Upgrade: websocket, h2c' "$H/headers")" "Upgrade"
+expect "ws: a 101 to a protocol not offered is a broken upstream" "$(code -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Sec-WebSocket-Version: 13' "$H/switch-other")" "502"
+lacks "ws: websocket = false passes no upgrade" "$(curl -s -H 'Connection: Upgrade' -H 'Upgrade: websocket' "$H/nows/headers")" "Upgrade"
+expect "ws: websocket = false: no switch" "$(WS "$P_HTTP" /nows/ws 0 echo)" "error=WsClientBadStatus"
+expect "ws: a 101 nobody asked for is a broken upstream" "$(code "$H/status/101")" "502"
+CA=$(WS "$P_HTTP" /ws 0 idle | sed -n 's/closed_after=//p')
+[ -n "$CA" ] && [ "$CA" -ge 1300 ] && [ "$CA" -lt 2500 ] || fail "ws: an idle tunnel closes at websocket_idle_timeout_ms (1500): after [$CA] ms"
+ok "ws: an idle tunnel closes at websocket_idle_timeout_ms (${CA} ms)"
+H2W=$(WS "$P_HTTP" /ws 0 h2echo)
+contains "h2c: extended CONNECT answered 200" "$H2W" "status=200"
+contains "h2c: an echo through the tunnel" "$H2W" "echo=hello websocket"
+contains "h2: an echo through the tunnel (TLS)" "$(WS "$P_TLS" /ws 1 h2echo)" "echo=hello websocket"
+contains "h2: 8 MB each way" "$(WS "$P_TLS" /ws 1 h2big 8)" "ok=T"
+expect "h2: websocket = false refuses the CONNECT" "$(WS "$P_TLS" /nows/ws 1 h2echo)" "status=501"
+expect "h2: an upstream accept that is not the key's is a broken upstream" "$(WS "$P_TLS" /ws-badaccept 1 h2echo)" "status=502"
+H3W=$(WS "$P_TLS" /ws 1 h3echo)
+contains "h3: extended CONNECT answered 200" "$H3W" "status=200"
+contains "h3: an echo through the tunnel" "$H3W" "echo=hello websocket"
+contains "h3: 2 MB each way" "$(WS "$P_TLS" /ws 1 h3big 2)" "ok=T"
+expect "h3: websocket = false refuses the CONNECT" "$(WS "$P_TLS" /nows/ws 1 h3echo)" "status=501"
+
 # ── access log (flushed every second) ──────────────────────────────
 sleep 1.3
 contains "access log" "$(cat "$W/access.log")" "\"GET /health HTTP/1.1\" 200 8"
 contains "access log: HTTP/3" "$(cat "$W/access.log")" "\"GET /health HTTP/3.0\" 200 8"
 if curl --version | grep -q HTTP2; then contains "access log: HTTP/2" "$(cat "$W/access.log")" "\"GET /health HTTP/2.0\" 200 8"; fi
 contains "access log: a multipart answer counts its framing" "$(cat "$W/access.log")" "\"GET /static/k.txt HTTP/1.1\" 206 $MRLEN "
+contains "access log: a WebSocket tunnel" "$(cat "$W/access.log")" "\"GET /ws HTTP/1.1\" 101 "
+contains "access log: a WebSocket over HTTP/2" "$(cat "$W/access.log")" "\"GET /ws HTTP/2.0\" 200 "
 
 # ── graceful stop ──────────────────────────────────────────────────
 # (an HTTP/2 stream under way when the stop comes is answered first)

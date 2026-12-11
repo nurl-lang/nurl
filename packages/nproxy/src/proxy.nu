@@ -40,11 +40,16 @@ $ `chunked.nu`
 $ `config.nu`
 $ `upstream.nu`
 $ `ctx.nu`
+$ `stdlib/ext/tunnel.nu`
+$ `stdlib/std/hash.nu`
+$ `stdlib/std/encode.nu`
 
 // ── the request head for the upstream ──────────────────────────────
 
 // F: the head names more fields in Connection than hd_conn_tokens takes.
-@ __px_request_head inout Cx cx ( Slice u ) b ReqHead h Upstream cfg → b {
+// `upg`: the request's upgrade goes on (its Upgrade field, and
+// `Connection: upgrade`, the one Connection token kept).
+@ __px_request_head inout Cx cx ( Slice u ) b ReqHead h Upstream cfg b upg → b {
     : ( Vec i ) hs . cx hs
     : i n . h nhdr
     ? ! ( hd_conn_tokens b hs n . cx cn ) { ^ F } {}
@@ -69,6 +74,11 @@ $ `ctx.nu`
             // (to what the client sent, unless it named the field as its
             // hop's own)
             ? & == kind 11 ! listed { ? < xff 0 { = xff k } {} } {}
+            ? & upg == kind ( hd_kind_upgrade ) {
+                ( bytes_extend_str o `Upgrade: ` )
+                ( bytes_extend_slice o ( slice_window [u] b ( hd_value_off hs k ) ( hd_value_len hs k ) ) )
+                ( bytes_extend_str o `\r\n` )
+            } {}
         } {
             ( bytes_extend_slice o ( slice_window [u] b ( hd_name_off hs k ) ( hd_name_len hs k ) ) )
             ( bytes_extend_str o `: ` )
@@ -102,6 +112,7 @@ $ `ctx.nu`
     } {}
     ( bytes_extend_bytes o . cx ip )
     ( bytes_extend_str o ? . cx tls `\r\nX-Forwarded-Proto: https\r\n` `\r\nX-Forwarded-Proto: http\r\n` )
+    ? upg { ( bytes_extend_str o `Connection: upgrade\r\n` ) } {}
     ? . h chunked { ( bytes_extend_str o `Transfer-Encoding: chunked\r\n` ) } {
         ? >= . h clen 0 {
             ( bytes_extend_str o `Content-Length: ` )
@@ -130,6 +141,7 @@ $ `ctx.nu`
 // failure, and the connection can stay open). `cx.cn` holds the head's
 // Connection names (hd_conn_tokens).
 @ __px_response_head inout Cx cx ( Slice u ) b RespHead r i framing i recode b close b client10 → v {
+    : b switching == . r status 101
     : ( Vec i ) hs . cx uhs
     : i n . r nhdr
     : ( Vec u ) o . cx out
@@ -147,7 +159,8 @@ $ `ctx.nu`
     : ~ i k 0
     ~ < k n {
         : i kind ( hd_kind hs k )
-        ? ! | ( hd_is_hop_by_hop kind ) ( hd_conn_listed b hs . cx cn k ) {
+        // a switch's Upgrade names the protocol taken up: it goes on
+        ? | ! | ( hd_is_hop_by_hop kind ) ( hd_conn_listed b hs . cx cn k ) & switching == kind ( hd_kind_upgrade ) {
             ( bytes_extend_slice o ( slice_window [u] b ( hd_name_off hs k ) ( hd_name_len hs k ) ) )
             ( bytes_extend_str o `: ` )
             ( bytes_extend_slice o ( slice_window [u] b ( hd_value_off hs k ) ( hd_value_len hs k ) ) )
@@ -155,6 +168,10 @@ $ `ctx.nu`
         } {}
         = k + k 1
     }
+    ? switching {
+        ( bytes_extend_str o `Connection: upgrade\r\n\r\n` )
+        ^
+    } {}
     ( bytes_extend_bytes o . cx altsvc )
     ? == framing 1 {
         ( bytes_extend_str o `Content-Length: ` )
@@ -286,9 +303,150 @@ $ `ctx.nu`
     ^ & > mx 0 > . h clen mx
 }
 
-// `ui`: the location's upstream group. (A Content-Length over the body
-// limit was answered before this, serve.nu.)
-@ px_handle Rt rt inout Cx cx ( Vec u ) rb ReqHead h i ui → b {
+// May this request's upgrade go on? It asked for one (Connection:
+// upgrade, an Upgrade field), its location lets upgrades through, and it
+// is not `h2c` — this hop's own switch, never an upstream's.
+@ __px_upgrade_ok ( Slice u ) b ( Vec i ) hs ReqHead h b ws → b {
+    ? ! & ws . h upgrade { ^ F } {}
+    : ~ i k 0
+    ~ < k . h nhdr {
+        // every protocol the field offers: `websocket, h2c` names h2c too
+        ? & == ( hd_kind hs k ) ( hd_kind_upgrade ) ( __px_list_has b ( hd_value_off hs k ) ( hd_value_len hs k ) `h2c` ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// Does the comma-separated list at `b[off, off + len)` name protocol `p`
+// (its name, case aside, with or without a `/version`)?
+@ __px_list_has ( Slice u ) b i off i len s p → b {
+    : i pn ( nurl_str_len p )
+    : i e + off len
+    : ~ i k off
+    ~ < k e {
+        // one item: spaces off both ends
+        ~ & < k e | == ( slice_byte b k ) 32 == ( slice_byte b k ) 9 { = k + k 1 }
+        : i s0 k
+        ~ & < k e != ( slice_byte b k ) 44 { = k + k 1 }
+        : ~ i s1 k
+        ~ & > s1 s0 | == ( slice_byte b - s1 1 ) 32 == ( slice_byte b - s1 1 ) 9 { = s1 - s1 1 }
+        // the name: up to a `/`
+        : ~ i ne s0
+        ~ & < ne s1 != ( slice_byte b ne ) 47 { = ne + ne 1 }
+        ? & == - ne s0 pn ( hd_ci_eq b s0 pn p ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// The request's Upgrade value (what the switch may take up), copied.
+@ __px_offer ( Slice u ) b ( Vec i ) hs i n → ( Vec u ) {
+    : ( Vec u ) o ( vec_new [u] )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( hd_kind hs k ) ( hd_kind_upgrade ) {
+            ? > ( vec_len [u] o ) 0 { ( vec_push [u] o 44 ) } {}
+            ( bytes_extend_slice o ( slice_window [u] b ( hd_value_off hs k ) ( hd_value_len hs k ) ) )
+        } {}
+        = k + k 1
+    }
+    ^ o
+}
+
+// Does the switch's Upgrade take up only what was offered (RFC 9110
+// §7.8: the server names the protocol it switches to, from the client's
+// list)? Each protocol it names must be in `offer`, exactly, case aside.
+@ __px_switch_offered ( Vec u ) offer ( Slice u ) b ( Vec i ) hs i n → b {
+    : ( Slice u ) ob ( slice_from_vec [u] offer )
+    : i olen ( vec_len [u] offer )
+    : ~ b named F
+    : ~ i k 0
+    ~ < k n {
+        ? == ( hd_kind hs k ) ( hd_kind_upgrade ) {
+            : i vo ( hd_value_off hs k )
+            : i ve + vo ( hd_value_len hs k )
+            : ~ i j vo
+            ~ < j ve {
+                ~ & < j ve | == ( slice_byte b j ) 32 == ( slice_byte b j ) 9 { = j + j 1 }
+                : i s0 j
+                ~ & < j ve != ( slice_byte b j ) 44 { = j + j 1 }
+                : ~ i s1 j
+                ~ & > s1 s0 | == ( slice_byte b - s1 1 ) 32 == ( slice_byte b - s1 1 ) 9 { = s1 - s1 1 }
+                ? > s1 s0 {
+                    ? ! ( __px_list_item ob olen b s0 - s1 s0 ) { ^ F } {}
+                    = named T
+                } {}
+                = j + j 1
+            }
+        } {}
+        = k + k 1
+    }
+    ^ named
+}
+
+// A field's value, by its lower-case name, copied ("" when absent).
+@ __px_field ( Slice u ) b ( Vec i ) hs i n s name → ( Vec u ) {
+    : i nl ( nurl_str_len name )
+    : ~ i k 0
+    ~ < k n {
+        ? & == ( hd_name_len hs k ) nl ( hd_ci_eq b ( hd_name_off hs k ) nl name ) {
+            ^ ( slice_to_vec [u] ( slice_window [u] b ( hd_value_off hs k ) ( hd_value_len hs k ) ) )
+        } {}
+        = k + k 1
+    }
+    ^ ( vec_new [u] )
+}
+
+// Does the switch's Sec-WebSocket-Accept answer `key` (RFC 6455 §4.2.2:
+// base64 of SHA-1 over the key and the GUID)? A stream's client never
+// sees the field (its handshake is the 200), so nproxy checks it there.
+@ __px_ws_accept_ok ( Vec u ) key ( Slice u ) b ( Vec i ) hs i n → b {
+    // exactly one (RFC 6455 §11.3.3)
+    : ~ i count 0
+    : ~ i k 0
+    ~ < k n {
+        ? & == ( hd_name_len hs k ) 20 ( hd_ci_eq b ( hd_name_off hs k ) 20 `sec-websocket-accept` ) { = count + count 1 } {}
+        = k + k 1
+    }
+    ? != count 1 { ^ F } {}
+    : ( Vec u ) got ( __px_field b hs n `sec-websocket-accept` )
+    : ( Vec u ) input ( vec_clone [u] key )
+    ( bytes_extend_str input `258EAFA5-E914-47DA-95CA-C5AB0DC85B11` )
+    : String want ( b64_encode_vec ( sha1_bytes input ) )
+    ^ ( slice_bytes_eq ( slice_from_vec [u] got ) ( string_bytes want ) )
+}
+
+// Is `b[at, at + n)` an item of the list `ob[0, olen)`, case aside?
+@ __px_list_item ( Slice u ) ob i olen ( Slice u ) b i at i n → b {
+    : ~ i k 0
+    ~ < k olen {
+        ~ & < k olen | == ( slice_byte ob k ) 32 == ( slice_byte ob k ) 9 { = k + k 1 }
+        : i s0 k
+        ~ & < k olen != ( slice_byte ob k ) 44 { = k + k 1 }
+        : ~ i s1 k
+        ~ & > s1 s0 | == ( slice_byte ob - s1 1 ) 32 == ( slice_byte ob - s1 1 ) 9 { = s1 - s1 1 }
+        ? == - s1 s0 n {
+            : ~ b same T
+            : ~ i q 0
+            ~ & same < q n {
+                : ~ i x ( slice_byte ob + s0 q )
+                : ~ i y ( slice_byte b + at q )
+                ? & >= x 65 <= x 90 { = x + x 32 } {}
+                ? & >= y 65 <= y 90 { = y + y 32 } {}
+                = same == x y
+                = q + q 1
+            }
+            ? same { ^ T } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// `ui`: the location's upstream group; `ws`: the location passes an
+// upgrade (a WebSocket) on. (A Content-Length over the body limit was
+// answered before this, serve.nu.)
+@ px_handle Rt rt inout Cx cx ( Vec u ) rb ReqHead h i ui b ws → b {
     : Upstream cfg ( vec_at [Upstream] . . rt cfg upstreams ui )
     : UpRt u ( vec_at [UpRt] . rt ups ui )
     : i mx . . rt cfg max_body
@@ -320,7 +478,19 @@ $ `ctx.nu`
         } { = have 0 }
     }
     : ( Slice u ) rbs ( slice_from_vec [u] rb )
-    ? ! ( __px_request_head cx rbs h cfg ) {
+    : b upg ( __px_upgrade_ok rbs . cx hs h ws )
+    // A stream's upgrade is an extended CONNECT: one that cannot go on
+    // (`:protocol h2c`) is refused, as any 2xx would tell the client a
+    // tunnel opened. (On HTTP/1.1 the request goes on without it.)
+    ? & & ! upg != . cx proto 1 . h upgrade {
+        ( sv_simple cx 501 `` `` T ho )
+        ^ T
+    } {}
+    : ( Vec u ) offer ? upg ( __px_offer rbs . cx hs . h nhdr ) ( vec_new [u] )
+    // a stream's WebSocket key is nproxy's own (h2.nu): its answer is
+    // checked here, as the stream's client cannot
+    : ( Vec u ) wskey ? & upg != . cx proto 1 ( __px_field rbs . cx hs . h nhdr `sec-websocket-key` ) ( vec_new [u] )
+    ? ! ( __px_request_head cx rbs h cfg upg ) {
         ( sv_simple cx 400 `` `` T ho )
         ^ T
     } {}
@@ -412,7 +582,7 @@ $ `ctx.nu`
         ( vec_clear [u] . cx ub )
         : i got ( __px_read_head cx up )
         ? >= got 0 {
-            : i r ( __px_response cx up h got )
+            : i r ( __px_response rt cx up h got rb upg offer wskey )
             ( up_end u k )
             // a broken response counts against the server, as a failed
             // connect does (a client that went away does not)
@@ -453,8 +623,12 @@ $ `ctx.nu`
 
 // The response: head rewritten, body pumped. Returns bit 1 when the
 // client connection must close, bit 2 when the upstream connection may
-// carry another request.
-@ __px_response inout Cx cx TcpConn up ReqHead h i end0 → i {
+// carry another request. `upg`: the request's upgrade went on, and a
+// `101` joins the two connections into a tunnel, with `rb` — what the
+// client sent past its head — first.
+// `offer`: the protocols the upgrade offered (its Upgrade value).
+// `wskey`: the WebSocket key a stream's upgrade carried (nproxy's own), or "".
+@ __px_response Rt rt inout Cx cx TcpConn up ReqHead h i end0 ( Vec u ) rb b upg ( Vec u ) offer ( Vec u ) wskey → i {
     : ~ i end end0
     : b head_req == . h method ( hd_method_head )
     // interim responses (100, 103) are not forwarded
@@ -477,9 +651,26 @@ $ `ctx.nu`
         } {}
         = end got
     }
-    // an upgrade the client did not get to ask for (Upgrade is not
-    // forwarded) is a broken upstream
+    // A switch: the upgrade the client asked for, taken up. Any other
+    // `101` — one nobody asked for, or with no protocol named — is a
+    // broken upstream.
     ? == . r status 101 {
+        // …and one that takes up a protocol the client did not offer
+        ? | ! & upg . r upgrade ! ( __px_switch_offered offer ( slice_from_vec [u] . cx ub ) . cx uhs . r nhdr ) {
+            ( sv_simple cx 502 `` `` T head_req )
+            ^ 5
+        } {}
+        // …and, for a stream's WebSocket, one whose accept is not the key's
+        ? & > ( vec_len [u] wskey ) 0 ! ( __px_ws_accept_ok wskey ( slice_from_vec [u] . cx ub ) . cx uhs . r nhdr ) {
+            ( sv_simple cx 502 `` `` T head_req )
+            ^ 5
+        } {}
+        ^ ( __px_switch cx up r end rb . . rt cfg ws_idle_ms . rt drain )
+    } {}
+    // a stream's extended CONNECT is answered by a 2xx only when its
+    // tunnel opens: an upstream that took the upgrade for a plain request
+    // is a broken one
+    ? & & upg != . cx proto 1 & >= . r status 200 < . r status 300 {
         ( sv_simple cx 502 `` `` T head_req )
         ^ 5
     } {}
@@ -602,6 +793,85 @@ $ `ctx.nu`
         }
         ? fin { ^ ( __px_bits close reuse ) } {}
     }
+    ^ 1
+}
+
+// The head a stream's client gets for a switch (RFC 8441 §5, RFC 9220
+// §3): a `200`, the upstream's end-to-end fields, and none of the upgrade's
+// own — Upgrade and Connection are hop-by-hop, and Sec-WebSocket-Accept
+// answers a key the stream's client never sent.
+@ __px_stream_switch_head inout Cx cx ( Slice u ) b RespHead r → b {
+    : ( Vec i ) hs . cx uhs
+    // (and the fields its Connection names: hop-by-hop too)
+    ? ! ( hd_conn_tokens b hs . r nhdr . cx cn ) { ^ F } {}
+    ( vec_clear [u] . cx out )
+    : ( Vec u ) o . cx out
+    ( bytes_extend_str o `HTTP/1.1 200 OK\r\n` )
+    : ~ i k 0
+    ~ < k . r nhdr {
+        : i no ( hd_name_off hs k )
+        : i nl ( hd_name_len hs k )
+        ? ! | | ( hd_is_hop_by_hop ( hd_kind hs k ) ) ( hd_conn_listed b hs . cx cn k ) ( hd_ci_eq b no nl `sec-websocket-accept` ) {
+            ( bytes_extend_slice o ( slice_window [u] b no nl ) )
+            ( bytes_extend_str o `: ` )
+            ( bytes_extend_slice o ( slice_window [u] b ( hd_value_off hs k ) ( hd_value_len hs k ) ) )
+            ( bytes_extend_str o `\r\n` )
+        } {}
+        = k + k 1
+    }
+    ( bytes_extend_str o `\r\n` )
+    ^ T
+}
+
+// The switch goes to the client — a `101` on HTTP/1.1, a `200` on a
+// stream — then the two are one tunnel until either ends (ext/tunnel.nu).
+// Neither is used again after it: the client's connection closes (bit 1)
+// or its stream ends, and the upstream's is not pooled. An open tunnel is
+// no request under way: a stop does not wait for it (`busy` is given back
+// for its time, and taken again for the caller, who counts the request
+// done), and the process's end closes it.
+@ __px_switch inout Cx cx TcpConn up RespHead r i end ( Vec u ) rb i ws_idle Drain d → i {
+    : Atomic busy . d busy
+    : ( Slice u ) hb ( slice_from_vec [u] . cx ub )
+    : b h1 == . cx proto 1
+    ? h1 {
+        ? ! ( hd_conn_tokens hb . cx uhs . r nhdr . cx cn ) {
+            ( sv_simple cx 502 `` `` T F )
+            ^ 5
+        } {}
+        ( __px_response_head cx hb r 0 0 F F )
+        = . cx status 101
+    } {
+        ? ! ( __px_stream_switch_head cx hb r ) {
+            ( sv_simple cx 502 `` `` T F )
+            ^ 5
+        } {}
+        = . cx status 200
+    }
+    ? ( cx_write cx . cx out ) {} { ^ 1 }
+    // what came after each head is the other side's first bytes
+    : ( Vec u ) to_up ( bytes_slice rb 0 ( vec_len [u] rb ) )
+    ( vec_clear [u] rb )
+    : ( Vec u ) to_client ( bytes_slice . cx ub end ( vec_len [u] . cx ub ) )
+    : i early ( vec_len [u] to_client )
+    ? h1 {
+        ( atomic_sub busy 1 )
+        : TunnelStats st ( tunnel_tcp . cx c up ws_idle to_up to_client )
+        ( atomic_add busy 1 )
+        = . cx sent + early . st b_to_a
+        ^ 1
+    } {}
+    ? > early 0 { ? ! ( cx_write cx to_client ) { ^ 1 } {} } {}
+    : ServerStream s ?? . cx st { T x → x F → { ^ 1 } }
+    // a stream is counted under way until it is over
+    // (sstream_count_until_done): a tunnel lets go of that now, once
+    ( sstream_uncount s )
+    : TunnelStats st ( tunnel_stream s up ws_idle to_up )
+    = . cx sent + early . st b_to_a
+    // the client's end of the stream is the upstream's, and the upstream's
+    // (tunnel_stream) the stream's; a tunnel cut short is a reset
+    ? == . st end ( tunnel_end_a_closed ) { : b _e ( sstream_end s ) } {}
+    = . cx h2state ? | == . st end ( tunnel_end_a_closed ) == . st end ( tunnel_end_b_closed ) 4 0
     ^ 1
 }
 

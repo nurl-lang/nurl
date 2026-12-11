@@ -5,6 +5,7 @@
 //   ( h3_frame_peek buf off )            → H3FrameHead    ftype -1 when the header is not complete yet
 //   ( h3_push_frame out ftype payload )  → v
 //   ( h3_push_settings out max_field_section_size ) → v   the SETTINGS this endpoint sends
+//   ( h3_push_settings_ext out max ext_connect ) → v      …taking extended CONNECT (RFC 9220)
 //   ( h3_settings_parse payload )        → i        0 ok · else H3_SETTINGS_ERROR (reserved H2 ids, dup)
 //   ( h3_settings_get payload id )       → i        value or -1
 //   ( h3_type_is_reserved t )            → b        0x1f * N + 0x21 grease (§7.2.8)
@@ -48,6 +49,9 @@ $ `stdlib/std/quic_varint.nu`
 @ h3_setting_qpack_max_table_capacity → i { ^ 1 }
 
 @ h3_setting_max_field_section_size → i { ^ 6 }
+
+// RFC 9220 §3 (RFC 8441's setting, the same id): extended CONNECT taken.
+@ h3_setting_enable_connect_protocol → i { ^ 8 }
 
 @ h3_setting_qpack_blocked_streams → i { ^ 7 }
 
@@ -116,6 +120,11 @@ $ `stdlib/std/quic_varint.nu`
 
 // SETTINGS: QPACK capacity 0, blocked streams 0, and the field-section cap.
 @ h3_push_settings ( Vec u ) out i max_field_section_size → v {
+    ( h3_push_settings_ext out max_field_section_size F )
+}
+
+// h3_push_settings, and `ext_connect`: ENABLE_CONNECT_PROTOCOL = 1.
+@ h3_push_settings_ext ( Vec u ) out i max_field_section_size b ext_connect → v {
     : ( Vec u ) p ( vec_new [u] )
     ( quic_varint_push p ( h3_setting_qpack_max_table_capacity ) )
     ( quic_varint_push p 0 )
@@ -123,6 +132,10 @@ $ `stdlib/std/quic_varint.nu`
     ( quic_varint_push p 0 )
     ( quic_varint_push p ( h3_setting_max_field_section_size ) )
     ( quic_varint_push p max_field_section_size )
+    ? ext_connect {
+        ( quic_varint_push p ( h3_setting_enable_connect_protocol ) )
+        ( quic_varint_push p 1 )
+    } {}
     ( h3_push_frame out ( h3_ft_settings ) p )
 }
 

@@ -165,6 +165,7 @@ $ `stdlib/core/mem.nu`
     ( Vec u ) rx  // partial wire frame retained across deadline wakeups
     ( Vec u ) header_block  // incremental HEADERS / CONTINUATION assembly
     H2FrameWriter writer
+    b peer_ext_connect  // the server's SETTINGS took extended CONNECT (RFC 8441 §3)
 }
 
 // An H2Client is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -350,6 +351,14 @@ $ `stdlib/core/mem.nu`
                     = . c peer_mfs value
                 }
             }
+            8 → {  // ENABLE_CONNECT_PROTOCOL (RFC 8441 §3): 0 or 1, never back to 0
+                ? | > value 1 & == value 0 . c peer_ext_connect {
+                    = err # H2ClientErr H2CProtocol
+                    = status 1
+                } {
+                    = . c peer_ext_connect == value 1
+                }
+            }
             _ → {}  // ENABLE_PUSH(2) / MAX_HEADER_LIST_SIZE(6) / unknown — ignore
         }
         = k + k 6
@@ -395,6 +404,7 @@ $ `stdlib/core/mem.nu`
             10485760 10485760 100  // send queue, receive buffer, retained streams
             0 0 0 0  // continuation sid / END_STREAM / count, connection error
             dec_box ( vec_new [H2CStream] ) ( vec_new [u] ) ( vec_new [u] ) ( h2_frame_writer ( TcpConn_share conn ) 1048576 )
+            F  // no extended CONNECT until the peer's SETTINGS say so
         } ) }
     : *H2ClientImpl c ( __H2Client_ptr h )
     // RFC 9113 §3.4 requires the first peer frame to be non-ACK SETTINGS.
@@ -581,7 +591,8 @@ $ `stdlib/core/mem.nu`
 // Open a new stream: encode + send request HEADERS, register the stream,
 // and flush as much body as the flow-control windows currently permit.
 // Returns the assigned (odd) stream id. TAKES OWNERSHIP of `body`.
-@ __h2c_submit * H2ClientImpl c s method s scheme s authority s path
+// `protocol`: an extended CONNECT's `:protocol` (RFC 8441 §4), or "".
+@ __h2c_submit * H2ClientImpl c s method s protocol s scheme s authority s path
 ( Vec Header ) headers sink ( Vec u ) body b streaming i deadline_ns → !i H2ClientErr {
     ? | != 0 ( __h2c_goaway c ) != 0 . c conn_error {
         ^ @ !i H2ClientErr { F # H2ClientErr H2CRefused }
@@ -607,6 +618,7 @@ $ `stdlib/core/mem.nu`
     // (§8.3.1), then regular headers — lowercased, hop-by-hop dropped.
     : ( Vec Header ) all ( vec_new [Header] )
     ( vec_push [Header] all ( header_new `:method` method ) )
+    ? > ( nurl_str_len protocol ) 0 { ( vec_push [Header] all ( header_new `:protocol` protocol ) ) } {}
     ( vec_push [Header] all ( header_new `:scheme` scheme ) )
     ( vec_push [Header] all ( header_new `:authority` authority ) )
     ( vec_push [Header] all ( header_new `:path` path ) )
@@ -673,13 +685,28 @@ $ `stdlib/core/mem.nu`
 @ h2_client_submit H2Client c__h s method s scheme s authority s path
 ( Vec Header ) headers sink ( Vec u ) body → !i H2ClientErr {
     : *H2ClientImpl c ( __H2Client_ptr c__h )
-    ^ ( __h2c_submit c method scheme authority path headers body F 0 )
+    ^ ( __h2c_submit c method `` scheme authority path headers body F 0 )
 }
 
 @ h2_client_open H2Client c__h s method s scheme s authority s path
 ( Vec Header ) headers → !i H2ClientErr {
     : *H2ClientImpl c ( __H2Client_ptr c__h )
-    ^ ( __h2c_submit c method scheme authority path headers ( vec_new [u] ) T 0 )
+    ^ ( __h2c_submit c method `` scheme authority path headers ( vec_new [u] ) T 0 )
+}
+
+// Did the server's SETTINGS take extended CONNECT (RFC 8441 §3)?
+@ h2_client_ext_connect H2Client c__h → b { ^ . ( __H2Client_ptr c__h ) peer_ext_connect }
+
+// An extended CONNECT (RFC 8441 §4): a stream for `protocol` (`websocket`)
+// at `path`, opened as h2_client_open opens one — the request's body is
+// the stream's bytes to the server, its response's body theirs back, and
+// a 2xx says the tunnel is open. Refused (H2CRefused) unless the server
+// said it takes one (h2_client_ext_connect).
+@ h2_client_open_protocol H2Client c__h s protocol s scheme s authority s path
+( Vec Header ) headers → !i H2ClientErr {
+    : *H2ClientImpl c ( __H2Client_ptr c__h )
+    ? ! . c peer_ext_connect { ^ @ !i H2ClientErr { F # H2ClientErr H2CRefused } } {}
+    ^ ( __h2c_submit c `CONNECT` protocol scheme authority path headers ( vec_new [u] ) T 0 )
 }
 
 // Same open operation with its deadline active before initial HEADERS write.
@@ -690,7 +717,7 @@ $ `stdlib/core/mem.nu`
     ? & > deadline_ns 0 >= ( monotonic_ns ) deadline_ns {
         ^ @ !i H2ClientErr { F # H2ClientErr H2CDeadline }
     } {}
-    ^ ( __h2c_submit c method scheme authority path headers ( vec_new [u] ) T deadline_ns )
+    ^ ( __h2c_submit c method `` scheme authority path headers ( vec_new [u] ) T deadline_ns )
 }
 
 @ h2_client_stream_state H2Client c__h i sid → ?H2CStream {
