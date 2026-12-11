@@ -206,7 +206,8 @@ theorem frees_eq_clearIds :
     local slots `S` of one function frame) to a D2/D3 concrete frame `(fr, live)`.
     - Every live D block `b ∈ live` represents a disjoint set `ownMap b` of live
       A2 heap addresses (`< m.nid`).
-    - Every owned A2 slot `x ∈ S` (`m.st x = some ⟨true, some v⟩`) has `fr.flg x = true`
+    - Every owned A2 slot `x ∈ S` (`m.st x = some ⟨true, some v⟩`) either holds a
+      heapless value (`v.ids = []`) with `fr.flg x = false`, or has `fr.flg x = true`
       and holds a live D block `b ∈ live` with `ownMap b = v.ids`.
     - Every non-owned A2 slot `x ∈ S` (moved `⟨true, none⟩`, borrowed `⟨false, _⟩`,
       or out of scope `none`) has `fr.flg x = false`.
@@ -221,7 +222,9 @@ structure FrameRel (S : List Var) (m : Mem) (fr : D.Fr) (live : List Nat)
   addrDisj : ∀ b1 ∈ live, ∀ b2 ∈ live, b1 ≠ b2 → ∀ i ∈ ownMap b1, i ∉ ownMap b2
   ownIff : ∀ x ∈ S,
     match m.st x with
-    | some ⟨true, some v⟩ => ∃ b ∈ live, fr.val x = some b ∧ fr.flg x = true ∧ ownMap b = v.ids
+    | some ⟨true, some v⟩ =>
+      (v.ids = [] ∧ fr.flg x = false) ∨
+      ∃ b ∈ live, fr.val x = some b ∧ fr.flg x = true ∧ ownMap b = v.ids
     | _ => fr.flg x = false
   held : ∀ b ∈ live, ∃ x ∈ S, ∃ v, m.st x = some ⟨true, some v⟩ ∧
     fr.val x = some b ∧ fr.flg x = true ∧ ownMap b = v.ids
@@ -315,65 +318,91 @@ theorem tie_dropSlot {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
       FrameRel S ({ m with alloc := a' }.remove x) fr' live' ownMap ∧
       match sl with
       | ⟨true, some v⟩ =>
-        ∃ b ∈ live, fr.val x = some b ∧ ownMap b = v.ids ∧
-          live' = live.erase b ∧ a' = clearIds m.alloc (ownMap b)
+        (v.ids = [] ∧ fr.flg x = false ∧ live' = live ∧ a' = m.alloc) ∨
+        (∃ b ∈ live, fr.val x = some b ∧ fr.flg x = true ∧ ownMap b = v.ids ∧
+          live' = live.erase b ∧ a' = clearIds m.alloc (ownMap b))
       | _ => live' = live ∧ a' = m.alloc := by
   have hown := hr.ownIff x hxS
   rw [hst] at hown
   cases hd with
   | owned hf =>
     rename_i t
-    obtain ⟨b, hbL, hvx, hfx, hids⟩ := hown
     obtain ⟨haEq, _, _⟩ := frees_eq_clearIds.1 hf
-    refine ⟨⟨fr.val, D.upd fr.flg x false, fr.next⟩, live.erase b,
-      by simp [runOpsC, D.stepC, hfx, hvx, hbL], ?_,
-      ⟨b, hbL, hvx, hids, rfl, by rw [hids, haEq]⟩⟩
-    refine
-      { nodup := hr.nodup.erase b
-        liveMade := fun c hc => hr.liveMade c (List.mem_of_mem_erase hc)
-        valMade := hr.valMade
-        outside := fun y hy => by
-          have hne : y ≠ x := fun e => hy (e ▸ hxS)
-          have ⟨h1, h2⟩ := hr.outside y hy
-          exact ⟨h1, by simp [D.upd, hne, h2]⟩
-        addrLive := fun c hc i hi => by
-          rw [hr.nodup.mem_erase_iff] at hc
-          have ⟨h1, h2⟩ := hr.addrLive c hc.2 i hi
-          have hni : i ∉ t.ids := fun hm => hr.addrDisj c hc.2 b hbL hc.1 i hi (hids ▸ hm)
-          exact ⟨by simp [Mem.remove, haEq, clearIds_apply, h1, hni], h2⟩
-        addrDisj := fun c1 hc1 c2 hc2 hne =>
-          hr.addrDisj c1 (List.mem_of_mem_erase hc1) c2 (List.mem_of_mem_erase hc2) hne
-        ownIff := fun y hyS => by
-          by_cases hyx : y = x
-          · subst hyx; simp [Mem.remove, A2.upd, D.upd]
-          · simp only [Mem.remove, A2.upd, hyx, ↓reduceIte]
-            have hyOwn := hr.ownIff y hyS
-            cases hmy : m.st y with
-            | none => simp [hmy] at hyOwn; simp [D.upd, hyx, hyOwn]
-            | some sy =>
-              cases sy with
-              | mk oy vy =>
-                cases oy with
-                | false => simp [hmy] at hyOwn; simp [D.upd, hyx, hyOwn]
-                | true =>
-                  cases vy with
-                  | none => simp [hmy] at hyOwn; simp [D.upd, hyx, hyOwn]
-                  | some v =>
-                    simp only [hmy] at hyOwn
-                    obtain ⟨c, hcL, hvy, hfy, hcIds⟩ := hyOwn
-                    have hcb : c ≠ b := fun heq => hyx (hr.uniqOwner y x b hyS hxS hbL (heq ▸ hvy) hfy hvx hfx)
-                    exact ⟨c, hr.nodup.mem_erase_iff.mpr ⟨hcb, hcL⟩, hvy, by simp [D.upd, hyx, hfy], hcIds⟩
-        held := fun c hc => by
-          rw [hr.nodup.mem_erase_iff] at hc
-          obtain ⟨y, hyS, v, hmy, hvy, hfy, hcIds⟩ := hr.held c hc.2
-          have hyx : y ≠ x := fun heq => hc.1 (by subst heq; rw [hvx] at hvy; cases hvy; rfl)
-          exact ⟨y, hyS, v, by simp [Mem.remove, A2.upd, hyx, hmy], hvy, by simp [D.upd, hyx, hfy], hcIds⟩
-        uniqOwner := fun y z c hyS hzS hc hvy hfy hvz hfz => by
-          have hcL := List.mem_of_mem_erase hc
-          have hyx : y ≠ x := fun e => by subst e; simp [D.upd] at hfy
-          have hzx : z ≠ x := fun e => by subst e; simp [D.upd] at hfz
-          simp only [D.upd, hyx, hzx, ↓reduceIte] at hfy hfz
-          exact hr.uniqOwner y z c hyS hzS hcL hvy hfy hvz hfz }
+    rcases hown with ⟨hv0, hfx⟩ | ⟨b, hbL, hvx, hfx, hids⟩
+    · have haId : a' = m.alloc := by rw [haEq, hv0]; rfl
+      refine ⟨⟨fr.val, D.upd fr.flg x false, fr.next⟩, live,
+        by simp [runOpsC, D.stepC, hfx], ?_, .inl ⟨hv0, hfx, rfl, haId⟩⟩
+      have hflgEq : D.upd fr.flg x false = fr.flg := by
+        funext u; simp only [D.upd]; split
+        · rename_i h; subst h; exact hfx.symm
+        · rfl
+      rw [hflgEq, haId]
+      exact
+        { nodup := hr.nodup
+          liveMade := hr.liveMade
+          valMade := hr.valMade
+          outside := hr.outside
+          addrLive := hr.addrLive
+          addrDisj := hr.addrDisj
+          ownIff := fun y hyS => by
+            by_cases hyx : y = x
+            · subst hyx; simp [Mem.remove, A2.upd, hfx]
+            · simp only [Mem.remove, A2.upd, hyx, ↓reduceIte]; exact hr.ownIff y hyS
+          held := fun c hc => by
+            obtain ⟨y, hyS, v, hmy, hvy, hfy, hcIds⟩ := hr.held c hc
+            have hyx : y ≠ x := fun heq => by subst heq; rw [hfx] at hfy; cases hfy
+            exact ⟨y, hyS, v, by simp [Mem.remove, A2.upd, hyx, hmy], hvy, hfy, hcIds⟩
+          uniqOwner := hr.uniqOwner }
+    · refine ⟨⟨fr.val, D.upd fr.flg x false, fr.next⟩, live.erase b,
+        by simp [runOpsC, D.stepC, hfx, hvx, hbL], ?_,
+        .inr ⟨b, hbL, hvx, hfx, hids, rfl, by rw [hids, haEq]⟩⟩
+      refine
+        { nodup := hr.nodup.erase b
+          liveMade := fun c hc => hr.liveMade c (List.mem_of_mem_erase hc)
+          valMade := hr.valMade
+          outside := fun y hy => by
+            have hne : y ≠ x := fun e => hy (e ▸ hxS)
+            have ⟨h1, h2⟩ := hr.outside y hy
+            exact ⟨h1, by simp [D.upd, hne, h2]⟩
+          addrLive := fun c hc i hi => by
+            rw [hr.nodup.mem_erase_iff] at hc
+            have ⟨h1, h2⟩ := hr.addrLive c hc.2 i hi
+            have hni : i ∉ t.ids := fun hm => hr.addrDisj c hc.2 b hbL hc.1 i hi (hids ▸ hm)
+            exact ⟨by simp [Mem.remove, haEq, clearIds_apply, h1, hni], h2⟩
+          addrDisj := fun c1 hc1 c2 hc2 hne =>
+            hr.addrDisj c1 (List.mem_of_mem_erase hc1) c2 (List.mem_of_mem_erase hc2) hne
+          ownIff := fun y hyS => by
+            by_cases hyx : y = x
+            · subst hyx; simp [Mem.remove, A2.upd, D.upd]
+            · simp only [Mem.remove, A2.upd, hyx, ↓reduceIte]
+              have hyOwn := hr.ownIff y hyS
+              cases hmy : m.st y with
+              | none => simp [hmy] at hyOwn; simp [D.upd, hyx, hyOwn]
+              | some sy =>
+                cases sy with
+                | mk oy vy =>
+                  cases oy with
+                  | false => simp [hmy] at hyOwn; simp [D.upd, hyx, hyOwn]
+                  | true =>
+                    cases vy with
+                    | none => simp [hmy] at hyOwn; simp [D.upd, hyx, hyOwn]
+                    | some v =>
+                      simp only [hmy] at hyOwn
+                      rcases hyOwn with ⟨hv0, hfy⟩ | ⟨c, hcL, hvy, hfy, hcIds⟩
+                      · exact .inl ⟨hv0, by simp [D.upd, hyx, hfy]⟩
+                      · have hcb : c ≠ b := fun heq => hyx (hr.uniqOwner y x b hyS hxS hbL (heq ▸ hvy) hfy hvx hfx)
+                        exact .inr ⟨c, hr.nodup.mem_erase_iff.mpr ⟨hcb, hcL⟩, hvy, by simp [D.upd, hyx, hfy], hcIds⟩
+          held := fun c hc => by
+            rw [hr.nodup.mem_erase_iff] at hc
+            obtain ⟨y, hyS, v, hmy, hvy, hfy, hcIds⟩ := hr.held c hc.2
+            have hyx : y ≠ x := fun heq => hc.1 (by subst heq; rw [hvx] at hvy; cases hvy; rfl)
+            exact ⟨y, hyS, v, by simp [Mem.remove, A2.upd, hyx, hmy], hvy, by simp [D.upd, hyx, hfy], hcIds⟩
+          uniqOwner := fun y z c hyS hzS hc hvy hfy hvz hfz => by
+            have hcL := List.mem_of_mem_erase hc
+            have hyx : y ≠ x := fun e => by subst e; simp [D.upd] at hfy
+            have hzx : z ≠ x := fun e => by subst e; simp [D.upd] at hfz
+            simp only [D.upd, hyx, hzx, ↓reduceIte] at hfy hfz
+            exact hr.uniqOwner y z c hyS hzS hcL hvy hfy hvz hfz }
   | moved =>
     refine ⟨⟨fr.val, D.upd fr.flg x false, fr.next⟩, live,
       by simp [runOpsC, D.stepC, hown], ?_, ⟨rfl, rfl⟩⟩
@@ -485,7 +514,7 @@ theorem tie_letv_new {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
         by_cases hyx : y = x
         · subst hyx
           simp only [m', Mem.set, A2.upd, ↓reduceIte]
-          exact ⟨fr.next, List.mem_cons_self .., by simp [D.upd], by simp [D.upd], by simp [ownMap', Val.ids, A2.NewEls.ids hes]⟩
+          exact .inr ⟨fr.next, List.mem_cons_self .., by simp [D.upd], by simp [D.upd], by simp [ownMap', Val.ids, A2.NewEls.ids hes]⟩
         · simp only [m', Mem.set, A2.upd, hyx, ↓reduceIte]
           have hyOwn := hr.ownIff y hyS
           cases hmy : m.st y with
@@ -500,10 +529,11 @@ theorem tie_letv_new {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
                 | none => simp [hmy] at hyOwn; simp [D.upd, hyx, hyOwn]
                 | some v =>
                   simp only [hmy] at hyOwn
-                  obtain ⟨b, hbL, hvy, hfy, hbIds⟩ := hyOwn
-                  have hne : b ≠ fr.next := Nat.ne_of_lt (hr.liveMade b hbL)
-                  exact ⟨b, List.mem_cons_of_mem _ hbL, by simp [D.upd, hyx, hvy],
-                    by simp [D.upd, hyx, hfy], by simp [ownMap', hne, hbIds]⟩
+                  rcases hyOwn with ⟨hv0, hfy⟩ | ⟨b, hbL, hvy, hfy, hbIds⟩
+                  · exact .inl ⟨hv0, by simp [D.upd, hyx, hfy]⟩
+                  · have hne : b ≠ fr.next := Nat.ne_of_lt (hr.liveMade b hbL)
+                    exact .inr ⟨b, List.mem_cons_of_mem _ hbL, by simp [D.upd, hyx, hvy],
+                      by simp [D.upd, hyx, hfy], by simp [ownMap', hne, hbIds]⟩
       held := fun b hb => by
         rcases List.mem_cons.mp hb with rfl | hb
         · exact ⟨x, hxS, .node t m.nid (m.nid + 1) es, by simp [m', Mem.set, A2.upd],
@@ -563,8 +593,61 @@ theorem tie_letv_unowned {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
                 | none => simp [hmy] at hyOwn; simp [D.upd, hyx, hyOwn]
                 | some w =>
                   simp only [hmy] at hyOwn
-                  obtain ⟨b, hbL, hvy, hfy, hbIds⟩ := hyOwn
-                  exact ⟨b, hbL, by simp [D.upd, hyx, hvy], by simp [D.upd, hyx, hfy], hbIds⟩
+                  rcases hyOwn with ⟨hv0, hfy⟩ | ⟨b, hbL, hvy, hfy, hbIds⟩
+                  · exact .inl ⟨hv0, by simp [D.upd, hyx, hfy]⟩
+                  · exact .inr ⟨b, hbL, by simp [D.upd, hyx, hvy], by simp [D.upd, hyx, hfy], hbIds⟩
+      held := fun b hb => by
+        obtain ⟨y, hyS, w, hmy, hvy, hfy, hbIds⟩ := hr.held b hb
+        have hyx : y ≠ x := fun e => by subst e; rw [hnone] at hmy; cases hmy
+        exact ⟨y, hyS, w, by simp [Mem.set, A2.upd, hyx, hmy],
+          by simp [D.upd, hyx, hvy], by simp [D.upd, hyx, hfy], hbIds⟩
+      uniqOwner := fun y z b hyS hzS hb hvy hfy hvz hfz => by
+        have hyx : y ≠ x := fun e => by subst e; simp [D.upd] at hfy
+        have hzx : z ≠ x := fun e => by subst e; simp [D.upd] at hfz
+        simp only [D.upd, hyx, hzx, ↓reduceIte] at hvy hfy hvz hfz
+        exact hr.uniqOwner y z b hyS hzS hb hvy hfy hvz hfz }
+
+/-- **Tie 3b (Heapless owned binding: `letv x r s` with `o = true` and `v.ids = []`)**:
+    matches `D.Op.put x`, leaving `x` unflagged with no live D block (AGORA-1194). -/
+theorem tie_letv_heapless {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
+    {ownMap : Nat → List Nat} (hr : FrameRel S m fr live ownMap)
+    {x : Var} (hxS : x ∈ S) (hnone : m.st x = none) {v : Val} (hids : v.ids = []) :
+    ∃ fr' live',
+      D.stepC fr live (.put x) = some (fr', live') ∧
+      FrameRel S (m.set x ⟨true, some v⟩) fr' live' ownMap := by
+  refine ⟨_, _, rfl, ?_⟩
+  exact
+    { nodup := hr.nodup
+      liveMade := hr.liveMade
+      valMade := fun s b hv => by
+        dsimp only [D.upd] at hv; split at hv; · cases hv
+        exact hr.valMade s b hv
+      outside := fun y hy => by
+        have hne : y ≠ x := fun e => hy (e ▸ hxS)
+        have ⟨h1, h2⟩ := hr.outside y hy
+        exact ⟨by simp [D.upd, hne, h1], by simp [D.upd, hne, h2]⟩
+      addrLive := hr.addrLive
+      addrDisj := hr.addrDisj
+      ownIff := fun y hyS => by
+        by_cases hyx : y = x
+        · subst hyx; simp only [Mem.set, A2.upd, ↓reduceIte]; exact .inl ⟨hids, by simp [D.upd]⟩
+        · simp only [Mem.set, A2.upd, hyx, ↓reduceIte]
+          have hyOwn := hr.ownIff y hyS
+          cases hmy : m.st y with
+          | none => simp [hmy] at hyOwn; simp [D.upd, hyx, hyOwn]
+          | some sy =>
+            cases sy with
+            | mk oy vy =>
+              cases oy with
+              | false => simp [hmy] at hyOwn; simp [D.upd, hyx, hyOwn]
+              | true =>
+                cases vy with
+                | none => simp [hmy] at hyOwn; simp [D.upd, hyx, hyOwn]
+                | some w =>
+                  simp only [hmy] at hyOwn
+                  rcases hyOwn with ⟨hv0, hfy⟩ | ⟨b, hbL, hvy, hfy, hbIds⟩
+                  · exact .inl ⟨hv0, by simp [D.upd, hyx, hfy]⟩
+                  · exact .inr ⟨b, hbL, by simp [D.upd, hyx, hvy], by simp [D.upd, hyx, hfy], hbIds⟩
       held := fun b hb => by
         obtain ⟨y, hyS, w, hmy, hvy, hfy, hbIds⟩ := hr.held b hb
         have hyx : y ≠ x := fun e => by subst e; rw [hnone] at hmy; cases hmy
@@ -589,7 +672,6 @@ theorem tie_letv_move {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
       FrameRel S ((m.set y ⟨true, none⟩).set x ⟨true, some v⟩) fr' live' ownMap := by
   have hyOwn := hr.ownIff y hyS
   rw [hyv] at hyOwn
-  obtain ⟨b0, hb0L, hvy0, hfy0, hb0Ids⟩ := hyOwn
   refine ⟨⟨D.upd fr.val x (fr.val y), D.upd (D.upd fr.flg x (fr.flg y)) y false, fr.next⟩,
     live, rfl, rfl, ?_⟩
   refine
@@ -610,7 +692,9 @@ theorem tie_letv_move {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
         by_cases hzx : z = x
         · subst hzx
           simp only [Mem.set, A2.upd, ↓reduceIte]
-          exact ⟨b0, hb0L, by simp [D.upd, hvy0], by simp [D.upd, hne, hfy0], hb0Ids⟩
+          rcases hyOwn with ⟨hv0, hfy0⟩ | ⟨b0, hb0L, hvy0, hfy0, hb0Ids⟩
+          · exact .inl ⟨hv0, by simp [D.upd, hne, hfy0]⟩
+          · exact .inr ⟨b0, hb0L, by simp [D.upd, hvy0], by simp [D.upd, hne, hfy0], hb0Ids⟩
         · by_cases hzy : z = y
           · subst hzy
             simp only [Mem.set, A2.upd, hzx, ↓reduceIte, D.upd]
@@ -628,18 +712,25 @@ theorem tie_letv_move {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
                   | none => simp [hmz] at hzOwn; simp [D.upd, hzx, hzy, hzOwn]
                   | some w =>
                     simp only [hmz] at hzOwn
-                    obtain ⟨b, hbL, hvz, hfz, hbIds⟩ := hzOwn
-                    exact ⟨b, hbL, by simp [D.upd, hzx, hvz], by simp [D.upd, hzx, hzy, hfz], hbIds⟩
+                    rcases hzOwn with ⟨hv0, hfz⟩ | ⟨b, hbL, hvz, hfz, hbIds⟩
+                    · exact .inl ⟨hv0, by simp [D.upd, hzx, hzy, hfz]⟩
+                    · exact .inr ⟨b, hbL, by simp [D.upd, hzx, hvz], by simp [D.upd, hzx, hzy, hfz], hbIds⟩
       held := fun b hb => by
-        by_cases hbb0 : b = b0
-        · subst hbb0
-          exact ⟨x, hxS, v, by simp [Mem.set, A2.upd], by simp [D.upd, hvy0],
-            by simp [D.upd, hne, hfy0], hb0Ids⟩
+        rcases hyOwn with ⟨_, hfy0⟩ | ⟨b0, hb0L, hvy0, hfy0, hb0Ids⟩
         · obtain ⟨z, hzS, w, hmz, hvz, hfz, hbIds⟩ := hr.held b hb
           have hzx : z ≠ x := fun e => by subst e; rw [hnone] at hmz; cases hmz
-          have hzy : z ≠ y := fun e => by subst e; rw [hvy0] at hvz; cases hvz; exact hbb0 rfl
+          have hzy : z ≠ y := fun e => by subst e; rw [hfy0] at hfz; cases hfz
           exact ⟨z, hzS, w, by simp [Mem.set, A2.upd, hzx, hzy, hmz],
             by simp [D.upd, hzx, hvz], by simp [D.upd, hzx, hzy, hfz], hbIds⟩
+        · by_cases hbb0 : b = b0
+          · subst hbb0
+            exact ⟨x, hxS, v, by simp [Mem.set, A2.upd], by simp [D.upd, hvy0],
+              by simp [D.upd, hne, hfy0], hb0Ids⟩
+          · obtain ⟨z, hzS, w, hmz, hvz, hfz, hbIds⟩ := hr.held b hb
+            have hzx : z ≠ x := fun e => by subst e; rw [hnone] at hmz; cases hmz
+            have hzy : z ≠ y := fun e => by subst e; rw [hvy0] at hvz; cases hvz; exact hbb0 rfl
+            exact ⟨z, hzS, w, by simp [Mem.set, A2.upd, hzx, hzy, hmz],
+              by simp [D.upd, hzx, hvz], by simp [D.upd, hzx, hzy, hfz], hbIds⟩
       uniqOwner := fun z1 z2 b hz1 hz2 hb hv1 hf1 hv2 hf2 => by
         have h1y : z1 ≠ y := fun e => by subst e; simp [D.upd] at hf1
         have h2y : z2 ≠ y := fun e => by subst e; simp [D.upd] at hf2
@@ -662,14 +753,15 @@ theorem tie_letv_move {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
 theorem tie_free {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
     {ownMap : Nat → List Nat} (hr : FrameRel S m fr live ownMap)
     {x : Var} (hxS : x ∈ S) {v : Val} {a' : Nat → Bool}
-    (hst : m.st x = some ⟨true, some v⟩) (hf : A2.Frees m.alloc v a') :
+    (hst : m.st x = some ⟨true, some v⟩) (hfx : fr.flg x = true) (hf : A2.Frees m.alloc v a') :
     ∃ fr' live' b,
       b ∈ live ∧ fr.val x = some b ∧ ownMap b = v.ids ∧
       runOpsC [.drop x, .off x] fr live = some (fr', live') ∧
       live' = live.erase b ∧ a' = clearIds m.alloc (ownMap b) ∧
       FrameRel S ({ m with alloc := a' }.set x ⟨true, none⟩) fr' live' ownMap := by
-  obtain ⟨fr', live', hrun, hrel, b, hbL, hvx, hids, rfl, haEq⟩ :=
-    tie_dropSlot hr hxS hst (.owned hf)
+  obtain ⟨fr', live', hrun, hrel, hcase⟩ := tie_dropSlot hr hxS hst (.owned hf)
+  obtain ⟨b, hbL, hvx, _, hids, rfl, haEq⟩ :=
+    hcase.resolve_left (fun h => by rw [h.2.1] at hfx; cases hfx)
   refine ⟨fr', live.erase b, b, hbL, hvx, hids, hrun, rfl, haEq, ?_⟩
   -- `set x ⟨true, none⟩` vs `remove x`: both are non-owned (`fr'.flg x = false`)!
   have hfx' : fr'.flg x = false := by
@@ -699,7 +791,8 @@ theorem tie_free {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
     the callee/caller now owns `ownMap b = v.ids`). -/
 theorem tie_sink_handover {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
     {ownMap : Nat → List Nat} (hr : FrameRel S m fr live ownMap)
-    {x : Var} (hxS : x ∈ S) {v : Val} (hst : m.st x = some ⟨true, some v⟩) :
+    {x : Var} (hxS : x ∈ S) {v : Val} (hst : m.st x = some ⟨true, some v⟩)
+    (hfx : fr.flg x = true) :
     ∃ fr' live' b,
       b ∈ live ∧ fr.val x = some b ∧ ownMap b = v.ids ∧
       D.stepC fr live (.clr x) = some (fr', live') ∧
@@ -707,7 +800,7 @@ theorem tie_sink_handover {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
       FrameRel S (m.set x ⟨true, none⟩) fr' live' ownMap := by
   have hown := hr.ownIff x hxS
   rw [hst] at hown
-  obtain ⟨b, hbL, hvx, hfx, hids⟩ := hown
+  obtain ⟨b, hbL, hvx, hfx, hids⟩ := hown.resolve_left (fun h => by rw [h.2] at hfx; cases hfx)
   refine ⟨⟨fr.val, D.upd fr.flg x false, fr.next⟩, live.erase b, b, hbL, hvx, hids,
     by simp [D.stepC, hfx, hvx, hbL], rfl, ?_⟩
   refine
@@ -738,9 +831,10 @@ theorem tie_sink_handover {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
                 | none => simp [hmy] at hyOwn; simp [D.upd, hyx, hyOwn]
                 | some w =>
                   simp only [hmy] at hyOwn
-                  obtain ⟨c, hcL, hvy, hfy, hcIds⟩ := hyOwn
-                  have hcb : c ≠ b := fun heq => hyx (hr.uniqOwner y x b hyS hxS hbL (heq ▸ hvy) hfy hvx hfx)
-                  exact ⟨c, hr.nodup.mem_erase_iff.mpr ⟨hcb, hcL⟩, hvy, by simp [D.upd, hyx, hfy], hcIds⟩
+                  rcases hyOwn with ⟨hv0, hfy⟩ | ⟨c, hcL, hvy, hfy, hcIds⟩
+                  · exact .inl ⟨hv0, by simp [D.upd, hyx, hfy]⟩
+                  · have hcb : c ≠ b := fun heq => hyx (hr.uniqOwner y x b hyS hxS hbL (heq ▸ hvy) hfy hvx hfx)
+                    exact .inr ⟨c, hr.nodup.mem_erase_iff.mpr ⟨hcb, hcL⟩, hvy, by simp [D.upd, hyx, hfy], hcIds⟩
       held := fun c hc => by
         rw [hr.nodup.mem_erase_iff] at hc
         obtain ⟨y, hyS, w, hmy, hvy, hfy, hcIds⟩ := hr.held c hc.2
@@ -766,6 +860,7 @@ theorem tie_sink_handover {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
 theorem tie_sink_jop {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
     {ownMap : Nat → List Nat} (hr : FrameRel S m fr live ownMap)
     {x : Var} (hxS : x ∈ S) {v : Val} (hst : m.st x = some ⟨true, some v⟩)
+    (hfx : fr.flg x = true)
     (lentB : List Nat) (jr : List (D.Slot × D.Slot)) :
     ∃ b, b ∈ live ∧ fr.val x = some b ∧ ownMap b = v.ids ∧
       D.stepJC ⟨fr, live, lentB, jr⟩ (.sink x) = some ⟨fr, live.erase b, lentB, jr⟩ ∧
@@ -773,12 +868,7 @@ theorem tie_sink_jop {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
         some ⟨⟨fr.val, D.upd fr.flg x false, fr.next⟩, live.erase b, lentB, jr⟩ ∧
       FrameRel S (m.set x ⟨true, none⟩) ⟨fr.val, D.upd fr.flg x false, fr.next⟩
         (live.erase b) ownMap := by
-  obtain ⟨fr', live', b, hbL, hvx, hids, hstep, hlive', hrel⟩ := tie_sink_handover hr hxS hst
-  have hfx : fr.flg x = true := by
-    have hown := hr.ownIff x hxS
-    rw [hst] at hown
-    obtain ⟨c, _, hvc, hfc, _⟩ := hown
-    exact hfc
+  obtain ⟨fr', live', b, hbL, hvx, hids, hstep, hlive', hrel⟩ := tie_sink_handover hr hxS hst hfx
   have hfr' : fr' = ⟨fr.val, D.upd fr.flg x false, fr.next⟩ := by
     simp [D.stepC, hfx, hvx, hbL] at hstep
     exact hstep.1.symm
@@ -1072,23 +1162,32 @@ theorem tie_panic_journal {P : Prog} {S : List Var} {xs : List Var} {m m' : Mem}
             simp only [D.upd, hyx, ↓reduceIte] at hfyM
             exact ⟨y, hyS, by simp [hyx, hyNot], hfyM, hvyM⟩
         | some v =>
-          obtain ⟨b0, hb0L, hvx0, hids0, hliveMid, haEq0⟩ := hcase
-          obtain ⟨_, _, _, hfx0, _⟩ := hown1
-          refine ⟨rem, ?_, hrelEnd', ?_, ?_⟩
-          · simp only [List.map_cons, D.drainGo, hfx0, hvx0, hb0L, ↓reduceIte]
-            rw [← hliveMid, hDagree]; exact hDrest
-          · intro b hb hbn i hi
-            by_cases hbb0 : b = b0
-            · subst hbb0
-              apply hmono ys ({ m1 with alloc := a' }.remove x) m2 hrest i
-              simp [Mem.remove, haEq0, clearIds_apply, hi]
-            · exact hFreedRest b (by rw [hliveMid]; exact hr1.nodup.mem_erase_iff.mpr ⟨hbb0, hb⟩) hbn i hi
-          · intro b hb
-            obtain ⟨y, hyS, hyNot, hfyM, hvyM⟩ := hRemRest b hb
-            rw [hfrMid] at hfyM hvyM
-            have hyx : y ≠ x := fun e => by subst e; simp [D.upd] at hfyM
-            simp only [D.upd, hyx, ↓reduceIte] at hfyM
-            exact ⟨y, hyS, by simp [hyx, hyNot], hfyM, hvyM⟩
+          rcases hcase with ⟨_, hfx0, hliveMid, haEq0⟩ | ⟨b0, hb0L, hvx0, hfx0, hids0, hliveMid, haEq0⟩
+          · rw [hliveMid] at hDagree hDrest hFreedRest
+            refine ⟨rem, ?_, hrelEnd', hFreedRest, ?_⟩
+            · simp only [List.map_cons, D.drainGo, hfx0, Bool.false_eq_true, ↓reduceIte]
+              rw [hDagree]; exact hDrest
+            · intro b hb
+              obtain ⟨y, hyS, hyNot, hfyM, hvyM⟩ := hRemRest b hb
+              rw [hfrMid] at hfyM hvyM
+              have hyx : y ≠ x := fun e => by subst e; simp [D.upd] at hfyM
+              simp only [D.upd, hyx, ↓reduceIte] at hfyM
+              exact ⟨y, hyS, by simp [hyx, hyNot], hfyM, hvyM⟩
+          · refine ⟨rem, ?_, hrelEnd', ?_, ?_⟩
+            · simp only [List.map_cons, D.drainGo, hfx0, hvx0, hb0L, ↓reduceIte]
+              rw [← hliveMid, hDagree]; exact hDrest
+            · intro b hb hbn i hi
+              by_cases hbb0 : b = b0
+              · subst hbb0
+                apply hmono ys ({ m1 with alloc := a' }.remove x) m2 hrest i
+                simp [Mem.remove, haEq0, clearIds_apply, hi]
+              · exact hFreedRest b (by rw [hliveMid]; exact hr1.nodup.mem_erase_iff.mpr ⟨hbb0, hb⟩) hbn i hi
+            · intro b hb
+              obtain ⟨y, hyS, hyNot, hfyM, hvyM⟩ := hRemRest b hb
+              rw [hfrMid] at hfyM hvyM
+              have hyx : y ≠ x := fun e => by subst e; simp [D.upd] at hfyM
+              simp only [D.upd, hyx, ↓reduceIte] at hfyM
+              exact ⟨y, hyS, by simp [hyx, hyNot], hfyM, hvyM⟩
 
 /-- **Tie 9b (the accepted journal)**: at a `panicPt` D3 accepted (`panicOK`
     under `AbsInv`), draining the frame's recorded journal `st.jr` releases
@@ -1110,18 +1209,20 @@ theorem tie_panic_accepted {P : Prog} {S : List Var} {xs : List Var} {m m' : Mem
 
 /-- **Tie 10 (No leak at return)**: Whenever a frame satisfies `FrameRel S m fr live ownMap`
     and D's return condition holds (`live.isEmpty = true`, as guaranteed by
-    `D.validated_safe` / `D.checkCFG_sound`), NO slot of `S` owns a live value in A2. -/
+    `D.validated_safe` / `D.checkCFG_sound`), no slot of `S` owns any live heap
+    address in A2 (`v.ids = []`). -/
 theorem tie_frame_end_no_leak {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
     {ownMap : Nat → List Nat} (hr : FrameRel S m fr live ownMap)
     (hempty : live.isEmpty = true) :
-    ∀ x ∈ S, ∀ v, m.st x ≠ some ⟨true, some v⟩ := by
+    ∀ x ∈ S, ∀ v, m.st x = some ⟨true, some v⟩ → v.ids = [] := by
   intro x hxS v hst
   have hown := hr.ownIff x hxS
   rw [hst] at hown
-  obtain ⟨b, hbL, _, _, _⟩ := hown
-  have hnil : live = [] := List.isEmpty_iff.mp hempty
-  rw [hnil] at hbL
-  cases hbL
+  rcases hown with ⟨hv0, _⟩ | ⟨b, hbL, _, _, _⟩
+  · exact hv0
+  · have hnil : live = [] := List.isEmpty_iff.mp hempty
+    rw [hnil] at hbL
+    cases hbL
 
 /-! ## Concrete witnesses applying the tie theorems -/
 
@@ -1171,7 +1272,7 @@ theorem tie_witness_move_and_exit :
     by simp [m1, Mem.set, A2.upd],
     by simp [m2, Mem.set, A2.upd],
     by simp [m2, Mem.set, A2.upd],
-    tie_frame_end_no_leak hr3 (by simp [hlive3]), ?_⟩
+    fun x hx v => by simp [S] at hx; rcases hx with rfl | rfl <;> simp [m3, m2a, Mem.remove, A2.upd], ?_⟩
   intro i
   by_cases h0 : i = 0 <;> by_cases h1i : i = 1 <;> simp [m3, m2a, m2, m1, m0, Mem.remove, Mem.set, A2.upd, h0, h1i]
 

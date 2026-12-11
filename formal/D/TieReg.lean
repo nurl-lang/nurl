@@ -352,16 +352,17 @@ theorem tie_lift {S R : List Var} {m m' : Mem} {st : D.JState} {ownMap ownMap' :
     leaves is related to the same A2 store (a read changes no store). -/
 theorem tie_reg_read {S R : List Var} {m : Mem} {st : D.JState} {ownMap : Nat → List Nat}
     (hr : FrameRelR S R m st ownMap) {s r : Var} (hsS : s ∈ S) (hrR : r ∈ R) {v : Val}
-    (hst : m.st s = some ⟨true, some v⟩) :
+    (hst : m.st s = some ⟨true, some v⟩) (hfs : st.fr.flg s = true) :
     ∃ st', runJOps [.read s, .copy r s, .read r, .off r] st = some st' ∧
       st'.live = st.live ∧ FrameRelR S R m st' ownMap := by
   have hsR : s ∉ R := fun h => hr.disj s h hsS
   have hrs : r ≠ s := fun e => hsR (e ▸ hrR)
   obtain ⟨⟨val, flg, next⟩, live, lentB, jr⟩ := st
+  simp only at hfs
   have hown := hr.rel.ownIff s hsS
   rw [hst] at hown
-  obtain ⟨b, hbL, hvs, hfs, -⟩ := hown
-  simp only [scrub, hsR, ite_false] at hvs hfs hbL
+  obtain ⟨b, hbL, hvs, hfs', -⟩ := hown.resolve_left (fun h => by simp [scrub] at h; rw [h.2] at hfs; cases hfs)
+  simp only [scrub, hsR, ite_false] at hvs hfs' hbL
   have hfr : flg r = false := by have h1 := hr.regFlg r hrR; simpa using h1
   refine ⟨⟨⟨D.upd val r (some b), D.upd (D.upd flg r (flg s)) r false, next⟩, live, lentB, jr⟩,
     ?_, rfl, ?_⟩
@@ -397,21 +398,17 @@ theorem tie_reg_read {S R : List Var} {m : Mem} {st : D.JState} {ownMap : Nat �
     `BindParams.sink`: the callee owns `ownMap b = v.ids` now). -/
 theorem tie_reg_sink {S R : List Var} {m : Mem} {st : D.JState} {ownMap : Nat → List Nat}
     (hr : FrameRelR S R m st ownMap) {s r : Var} (hsS : s ∈ S) (hrR : r ∈ R) {v : Val}
-    (hst : m.st s = some ⟨true, some v⟩) :
+    (hst : m.st s = some ⟨true, some v⟩) (hfs : st.fr.flg s = true) :
     ∃ st' b, b ∈ st.live ∧ st.fr.val s = some b ∧ ownMap b = v.ids ∧
       runJOps [.read s, .copy r s, .off s, .sink r, .off r] st = some st' ∧
       st'.live = st.live.erase b ∧ FrameRelR S R (m.set s ⟨true, none⟩) st' ownMap := by
   have hsR : s ∉ R := fun h => hr.disj s h hsS
   have hrs : r ≠ s := fun e => hsR (e ▸ hrR)
   obtain ⟨⟨val, flg, next⟩, live, lentB, jr⟩ := st
+  simp only at hfs
   obtain ⟨fr', live', b, hbL, hvs0, hids, hstep, hlive', hrel'⟩ :=
-    tie_sink_handover hr.rel hsS hst
+    tie_sink_handover hr.rel hsS hst (by simpa [scrub] using hfs)
   have hvs : val s = some b := by simpa [scrub, hsR] using hvs0
-  have hfs : flg s = true := by
-    have hown := hr.rel.ownIff s hsS
-    rw [hst] at hown
-    obtain ⟨b', -, -, hf', -⟩ := hown
-    simpa [scrub] using hf'
   have hfr : flg r = false := by have h1 := hr.regFlg r hrR; simpa using h1
   have hstep' : D.stepC (scrub R ⟨val, flg, next⟩) live (.clr s) =
       some (⟨(scrub R ⟨val, flg, next⟩).val, D.upd flg s false, next⟩, live.erase b) := by
@@ -591,7 +588,8 @@ theorem tie_reg_read_lent {S R : List Var} {m : Mem} {st : D.JState} {ownMap : N
     slot, which the relation has yet to drop from `S` (AGORA-1079, step 2). -/
 theorem tie_reg_drop {S R : List Var} {m : Mem} {st : D.JState} {ownMap : Nat → List Nat}
     (hr : FrameRelR S R m st ownMap) {s r : Var} (hsS : s ∈ S) (hrR : r ∈ R) {v : Val}
-    {a' : Nat → Bool} (hst : m.st s = some ⟨true, some v⟩) (hf : A2.Frees m.alloc v a') :
+    {a' : Nat → Bool} (hst : m.st s = some ⟨true, some v⟩) (hfs : st.fr.flg s = true)
+    (hf : A2.Frees m.alloc v a') :
     ∃ st' b, b ∈ st.live ∧ st.fr.val s = some b ∧ ownMap b = v.ids ∧
       a' = clearIds m.alloc (ownMap b) ∧
       runJOps [.read s, .copy r s, .read r, .dropForce s, .off r] st = some st' ∧
@@ -601,14 +599,11 @@ theorem tie_reg_drop {S R : List Var} {m : Mem} {st : D.JState} {ownMap : Nat �
   have hsR : s ∉ R := fun h => hr.disj s h hsS
   have hrs : r ≠ s := fun e => hsR (e ▸ hrR)
   obtain ⟨⟨val, flg, next⟩, live, lentB, jr⟩ := st
-  obtain ⟨fr', live', hrun, hrel', b, hbL, hvs0, hids, hlive', haEq⟩ :=
-    tie_dropSlot hr.rel hsS hst (.owned hf)
+  simp only at hfs
+  obtain ⟨fr', live', hrun, hrel', hcase⟩ := tie_dropSlot hr.rel hsS hst (.owned hf)
+  obtain ⟨b, hbL, hvs0, -, hids, hlive', haEq⟩ :=
+    hcase.resolve_left (fun h => by simp [scrub] at h; rw [h.2.1] at hfs; cases hfs)
   have hvs : val s = some b := by simpa [scrub, hsR] using hvs0
-  have hfs : flg s = true := by
-    have hown := hr.rel.ownIff s hsS
-    rw [hst] at hown
-    obtain ⟨b', -, -, hf', -⟩ := hown
-    simpa [scrub] using hf'
   have hfr : flg r = false := by have h1 := hr.regFlg r hrR; simpa using h1
   simp only at hbL hlive' hrun
   have hrun' : runOpsC [.drop s, .off s] (scrub R ⟨val, flg, next⟩) live =
@@ -791,7 +786,8 @@ theorem tie_panicPt {S R : List Var} {m : Mem} {st : D.JState} {ownMap : Nat →
       · simp [scrub] at h; rw [h] at hfp; cases hfp
       · simp [scrub] at h; rw [h] at hfp; cases hfp
       · simp [scrub] at h; rw [h] at hfp; cases hfp
-      · obtain ⟨b, hbL, hvb, -, -⟩ := h
+      · obtain ⟨b, hbL, hvb, -, -⟩ :=
+          h.resolve_left (fun h0 => by simp [scrub] at h0; rw [h0.2] at hfp; cases hfp)
         exact ⟨b, by rw [← hval p.1 hpS]; exact hvb, hbL⟩
   have huniq : ∀ p ∈ st.jr, ∀ q ∈ st.jr, st.fr.flg p.1 = true → st.fr.flg q.1 = true →
       st.fr.val p.1 = st.fr.val q.1 → p.1 = q.1 := by
@@ -838,12 +834,19 @@ theorem tie_witness_registers :
     simp only [List.map_cons, List.map_nil, D.Op.toJOp] at this
     rw [show D.JState.init = ⟨D.Fr.init, [], [], []⟩ from rfl, this]
     simp [runOpsC, h1]
+  have hflg1 : fr1.flg 0 = true := by
+    simp [D.stepC, D.Fr.init] at h1; rw [← h1.1]; simp [D.upd]
   obtain ⟨st2, h2, hlive2, hrr2⟩ :=
     tie_reg_read hrr1 (s := 0) (r := 2) (by simp [S]) (by simp [R]) (v := .node .int 0 1 [])
-      (by simp [Mem.set, A2.upd])
+      (by simp [Mem.set, A2.upd]) hflg1
+  have hflg2 : st2.fr.flg 0 = true := by
+    have hv1 : fr1.val 0 = some 0 ∧ 0 ∈ live1 := by
+      simp [D.stepC, D.Fr.init] at h1; rw [← h1.1, ← h1.2]; simp [D.upd]
+    simp [runJOps, D.stepJC, hv1.1, hv1.2, D.upd] at h2
+    rw [← h2]; simp [D.upd, hflg1]
   obtain ⟨st3, b, hb, -, -, h3, hlive3, hrr3⟩ :=
     tie_reg_sink hrr2 (s := 0) (r := 3) (by simp [S]) (by simp [R]) (v := .node .int 0 1 [])
-      (by simp [Mem.set, A2.upd])
+      (by simp [Mem.set, A2.upd]) hflg2
   refine ⟨_, st3, _, ?_, hrr3, ?_, by simp [Mem.set, A2.upd]⟩
   · rw [runJOps_append, runJOps_append, hst1]
     simp only [Option.bind_some]

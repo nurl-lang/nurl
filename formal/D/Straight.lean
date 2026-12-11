@@ -47,11 +47,15 @@ theorem frameRel_setVal {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
     · subst hyx
       revert hy
       split
-      · rintro ⟨b, -, -, hfy, -⟩; simp [hf] at hfy
+      · rintro (⟨hv0, hfy⟩ | ⟨b, -, -, hfy, -⟩)
+        · exact .inl ⟨hv0, hfy⟩
+        · simp [hf] at hfy
       · intro h; exact h
     · revert hy
       split
-      · rintro ⟨b, hb, hvy, hfy, hids⟩; exact ⟨b, hb, by simp [D.upd, hyx, hvy], hfy, hids⟩
+      · rintro (⟨hv0, hfy⟩ | ⟨b, hb, hvy, hfy, hids⟩)
+        · exact .inl ⟨hv0, hfy⟩
+        · exact .inr ⟨b, hb, by simp [D.upd, hyx, hvy], hfy, hids⟩
       · intro h; exact h
   held := fun b hb => by
     obtain ⟨y, hyS, w, hmy, hvy, hfy, hids⟩ := hr.held b hb
