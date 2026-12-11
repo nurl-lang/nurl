@@ -27270,6 +27270,17 @@ unsafe @ eng_byte s w i k → i {
                     ( st_put st vid ( av_make OW_L ( av_loans new ) ( av_alias new ) ( av_held new ) F ) )
                 } { ( st_put st vid new ) }
             }
+            // (…and a `: ~` slot of any owning type given a binding of such a
+            // call is such a binding itself, as the one bound from the call
+            // is (FX_CALL_MIXED): its value is the caller's own on the calls
+            // that made it fresh, a lend on the others. Without it, `: ~ R r
+            // ( mk )  : R s ( either a c )  = r s  ^ @ ?R { T r }` read r in
+            // the literal as a handle the literal holds, a value of the
+            // parameter kept, and the function took the caller's argument
+            // over on entry - AGORA-1227 through an assignment)
+            ? & & & & ( fv_mut vid ) == kind VK_LOCAL >= msrc 0 ( fx_has msrc FX_CALL_MIXED ) & != vty ET_NONE & ! ( et_is_view vty ) ( et_owning vty ) {
+                ( fx_set vid FX_CALL_MIXED )
+            } {}
         }
         ( younger_views vid ( sq_union ( held_from ( av_loans new ) 0 ) ( av_held new ) ) )
         ? & & first == ( av_loans new ) 0 == ( av_held new ) 0 {
@@ -59587,6 +59598,18 @@ unsafe @ __src_has_raw_ptr s text → b {
                 : s __pv ( nurl_cg_reg cg )
                 ( nurl_print `  ` ) ( nurl_print __pv ) ( nurl_print ` = load i1, ptr ` ) ( nurl_print ( nurl_str_slice __ssb 1 - ( nurl_str_len __ssb ) 1 ) ) ( nurl_print `\n` )
                 ( nurl_print `  store i1 ` ) ( nurl_print __pv ) ( nurl_print `, ptr ` ) ( nurl_print ( nurl_str_slice __psb 1 - ( nurl_str_len __psb ) 1 ) ) ( nurl_print `\n` )
+                // (…and the slot no longer says which call made its bit
+                // (`__sbcn`) where the source's call is another: the slot
+                // holds the one call's bit or the other's, by the path. Left
+                // naming the old call, `: ~ R r ( mk )  : R s ( either a c )
+                // = r s` answered by mk's module-end fact for either's bit -
+                // a lend taken for owned, or the reverse. Named by neither, its
+                // readers answer per call (mem_lent_cond, gen_ret) or take it
+                // for no certain owner (__binding_owned_now), AGORA-1197.)
+                : s __pslot ( nurl_str_slice __psb 1 - ( nurl_str_len __psb ) 1 )
+                ? ! ( seq ( nurl_sym_get2 syms __pslot `__sbcn` ) ( nurl_sym_get2 syms ( nurl_str_slice __ssb 1 - ( nurl_str_len __ssb ) 1 ) `__sbcn` ) ) {
+                    ( nurl_sym_def syms ( nurl_str_cat __pslot `__sbcn` ) `` )
+                } {}
             } { ( __sb syms ptr __ssb ) }
             // (…and, a source that owns its value on some paths only, what it
             // holds on the others: a payload of an enum this frame keeps — a
