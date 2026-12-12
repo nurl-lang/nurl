@@ -1757,6 +1757,78 @@ rv_unsup ret_owned_shuttle_overwritten_by_i1 '
 rv_unsup ret_owned_shuttle_escapes '
   print; if ($0 == "  store i8* " SELR ", i8** " SH) print "  call void @nurl_println(ptr " SH ")"'
 
+# 10. (AGORA-1218) worklist closures (reverse-ordered chains) and bare-symbol
+# `ret_owned=str` restricted to declared external/runtime callees only.
+python3 - <<'EOF' > "$TMP/wl_chain.ll"
+print("declare void @__nurl_rawstr_release(i1, ptr)")
+print("define i64 @_nurl_main() {")
+print("entry:")
+print("  %s = alloca i8*")
+print("  store i8* null, i8** %s")
+print("  br label %b0")
+for i in range(60, 0, -1):
+    print(f"b{i}:")
+    print(f"  %p{i} = getelementptr i8, ptr %p{i-1}, i64 0")
+    print(f"  br label %{'end' if i == 60 else f'b{i+1}'}")
+print("b0:")
+print("  %p0 = getelementptr i8, ptr %s, i64 0")
+print("  br label %b1")
+print("end:")
+print("  %bad = load i8*, ptr %p60")
+print("  call void @__nurl_rawstr_release(i1 true, ptr %s)")
+print("  ret i64 0")
+print("}")
+EOF
+if "$NURL_CERT" tv "$TMP/wl_chain.ll" --fn _nurl_main -v | grep -qF "a load through a pointer into a raw text slot"; then
+  echo "ok: worklist_reverse_raw_alias_chain refused"
+else echo "FAIL: worklist_reverse_raw_alias_chain not refused"; fail=1; fi
+# Bare-symbol `ret_owned=str`: a declared runtime symbol (`@nurl_str_int`)
+# matches `ret_owned=str`, while a module-defined bare `@foo` does not
+cat > "$TMP/bare_ro.core" <<'EOF'
+sum	nurl_str_int	1	ret_owned=str	body_done=1
+sum	foo	1	ret_owned=str	body_done=1
+sum	keep_str	1	keeps=0	body_done=1
+EOF
+cat > "$TMP/bare_ro.ll" <<'EOF'
+declare void @__nurl_rawstr_release(i1, ptr)
+declare i8* @nurl_str_int(i64)
+declare void @__nurl_fn.keep_str(i8*)
+define i8* @foo(i8* %x) {
+entry:
+  ret i8* %x
+}
+define i64 @__nurl_fn.use_rt() {
+entry:
+  %s = alloca i8*
+  store i8* null, i8** %s
+  %r = call i8* @nurl_str_int(i64 42)
+  store i8* %r, i8** %s
+  call void @__nurl_rawstr_release(i1 true, ptr %s)
+  ret i64 0
+}
+define i64 @__nurl_fn.use_bare_defined(i8* %x) {
+entry:
+  %r = call i8* @foo(i8* %x)
+  call void @__nurl_fn.keep_str(i8* %r)
+  call void @__nurl_fn.keep_str(i8* %r)
+  ret i64 0
+}
+define i64 @__nurl_fn.use_bare_defined_raw(i8* %x) {
+entry:
+  %s = alloca i8*
+  store i8* null, i8** %s
+  %r = call i8* @foo(i8* %x)
+  store i8* %r, i8** %s
+  call void @__nurl_rawstr_release(i1 true, ptr %s)
+  ret i64 0
+}
+EOF
+vok __nurl_fn.use_rt "$TMP/bare_ro.ll" --sums "$TMP/bare_ro.core" --fn __nurl_fn.use_rt || { echo "FAIL: declared runtime bare ret_owned=str did not validate"; fail=1; }
+vok __nurl_fn.use_bare_defined "$TMP/bare_ro.ll" --sums "$TMP/bare_ro.core" --fn __nurl_fn.use_bare_defined || { echo "FAIL: module-defined bare @foo falsely treated as ret_owned=str"; fail=1; }
+if "$NURL_CERT" tv "$TMP/bare_ro.ll" --sums "$TMP/bare_ro.core" --fn __nurl_fn.use_bare_defined_raw -v | grep -qF "a raw text slot given a value not known to be fresh"; then
+  echo "ok: module_defined_bare_foo_not_treated_as_raw_fresh refused"
+else echo "FAIL: module_defined_bare_foo_not_treated_as_raw_fresh not refused"; fail=1; fi
+
 # The Lean route of every refusal (AGORA-1056)
 for br in "$REF_DIR"/*.broken; do
   [ -e "$br" ] || continue

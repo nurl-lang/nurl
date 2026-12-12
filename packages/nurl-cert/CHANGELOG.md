@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Worklist the AGORA-1206 whole-function closures and scope bare `ret_owned=str` to declared runtime callees** (AGORA-1218): `tv.nu` builds one integer def-use graph in a single pass and propagates `raw_alias`, `jf_regs`, `raw_owncp`, and `raw_mem_ld` by O(N + E) worklists instead of quadratic rescan loops; `llvm_ir.nu` tracks module `def_fns` and `decl_fns` so bare-symbol `ret_owned=str` summaries in `tv_core.nu` match only declared external/runtime callees (not functions defined in the module).
+
 ### Added
 
 - **Translation validation models run-time raw-text hand-overs (`select` on `nurl_ret_owned_get`)** (AGORA-1209): `tv.nu` ties `nurl_ret_owned_get()` and its `icmp ne/eq 0` to the immediately preceding raw-pointer call in the same block (invalidated by any intervening call or block boundary), allocates one virtual slot per hand-over keyed on the call result so repeated `select`s share one owner, and tracks non-escaping local shuttle `alloca i8*` slots in `TvMeta` (intersected on CFG join, cleared on non-hand-over stores) so every load aliases the same owner. `raw_strings_held_in_a_vec`'s `main` now validates as `proved-path-model` (certify-gate unsupported own functions: 13 -> 12).

@@ -461,11 +461,16 @@ $ `shape.nu`
                     : i slot_i ( vec_len [i] . ctx sink_arity )
                     ( ll_map_set . ctx sink_of ( string_data lln ) slot_i )
                     ? fresh { ( ll_map_set . ctx ret_fresh ( string_data lln ) 1 ) } {}
-                    // (by the llvm name and by the summary's own: a runtime
-                    // function, `nurl_str_int`, is called by its C symbol)
+                    // (AGORA-1218) register the mangled NURL symbol as 1, and
+                    // the bare C runtime name (e.g. `nurl_str_int`) as 2 only
+                    // when distinct: value 2 matches only a declared external
+                    // callee (not a function defined in the LLVM module).
                     ? h_rstr {
+                        : s bare_n ( string_data ( vec_at [String] cols 1 ) )
+                        ? & == 0 ( nurl_str_eq bare_n ( string_data lln ) ) ! ( ll_map_has . ctx raw_fresh bare_n ) {
+                            ( ll_map_set . ctx raw_fresh bare_n 2 )
+                        } {}
                         ( ll_map_set . ctx raw_fresh ( string_data lln ) 1 )
-                        ( ll_map_set . ctx raw_fresh ( string_data ( vec_at [String] cols 1 ) ) 1 )
                     } {}
                     // (AGORA-1067) a `simd` function's tiers are the function: a
                     // call of one, its dispatcher's, is read with its summary
