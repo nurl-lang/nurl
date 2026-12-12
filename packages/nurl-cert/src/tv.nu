@@ -825,6 +825,12 @@ $ `tv_core.nu`
     // no slot holds, or literals of them) it carries besides its tracked
     // members: what a journal registration of its members does not cover
     ( HashMap String i ) agg_tmpn
+    // (AGORA-1209) run-time raw-text hand-over (`select` on `nurl_ret_owned_get`):
+    // call result reg -> virtual slot holding its single allocation identity
+    ( HashMap String i ) ret_own_slot
+    // (AGORA-1209) non-escaping local shuttle `alloca i8*` -> virtual slot
+    // holding the hand-over currently stored in it
+    ( HashMap String i ) shuttle_val
 }
 
 @ __tv_clone_i_vec ( Vec i ) v → ( Vec i ) {
@@ -853,6 +859,7 @@ $ `tv_core.nu`
 
 @ __tv_clone_map ( HashMap String i ) m → ( HashMap String i ) {
     : ( HashMap String i ) o ( map_new [String i] )
+    ? == 0 ( map_len [String i] m ) { ^ o } {}
     : ( Vec String ) ks ( map_keys [String i] m )
     : i n ( vec_len [String] ks )
     : ~ i k 0
@@ -898,6 +905,8 @@ $ `tv_core.nu`
         ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
+        ( map_new [String i] )
+        ( map_new [String i] )
     }
 }
 
@@ -930,6 +939,8 @@ $ `tv_core.nu`
         ( __tv_clone_map . m moved_to )
         ( __tv_clone_map . m kept )
         ( __tv_clone_map . m agg_tmpn )
+        ( __tv_clone_map . m ret_own_slot )
+        ( __tv_clone_map . m shuttle_val )
     }
 }
 
@@ -1032,19 +1043,21 @@ $ `tv_core.nu`
         = k + k 1
     }
     // Intersect known non-drop-flag bools
-    : ( Vec String ) nks ( map_keys [String i] . a nflag_v )
-    : i nn ( vec_len [String] nks )
-    = k 0
-    ~ < k nn {
-        : s ky ( string_data ( vec_at [String] nks k ) )
-        : i va ( ll_map_get . a nflag_v ky )
-        : i vb ( ll_map_get . b nflag_v ky )
-        ? != va vb {
-            ( ll_map_del . a nflag_v ky )
-            = chg T
-        } {}
-        = k + k 1
-    }
+    ? > ( map_len [String i] . a nflag_v ) 0 {
+        : ( Vec String ) nks ( map_keys [String i] . a nflag_v )
+        : i nn ( vec_len [String] nks )
+        = k 0
+        ~ < k nn {
+            : s ky ( string_data ( vec_at [String] nks k ) )
+            : i va ( ll_map_get . a nflag_v ky )
+            : i vb ( ll_map_get . b nflag_v ky )
+            ? != va vb {
+                ( ll_map_del . a nflag_v ky )
+                = chg T
+            } {}
+            = k + k 1
+        }
+    } {}
     // Union kept
     : ( Vec String ) kpk ? == 0 ( map_len [String i] . b kept ) ( vec_new [String] ) ( map_keys [String i] . b kept )
     : i nkp ( vec_len [String] kpk )
@@ -1104,72 +1117,109 @@ $ `tv_core.nu`
         = k + k 1
     }
     // Intersect reg_bool
-    : ( Vec String ) rks ( map_keys [String i] . a reg_bool )
-    : i nr ( vec_len [String] rks )
-    = k 0
-    ~ < k nr {
-        : s ky ( string_data ( vec_at [String] rks k ) )
-        : i va ( ll_map_get . a reg_bool ky )
-        : i vb ( ll_map_get . b reg_bool ky )
-        ? != va vb {
-            ( ll_map_del . a reg_bool ky )
-            = chg T
-        } {}
-        = k + k 1
-    }
+    ? > ( map_len [String i] . a reg_bool ) 0 {
+        : ( Vec String ) rks ( map_keys [String i] . a reg_bool )
+        : i nr ( vec_len [String] rks )
+        = k 0
+        ~ < k nr {
+            : s ky ( string_data ( vec_at [String] rks k ) )
+            : i va ( ll_map_get . a reg_bool ky )
+            : i vb ( ll_map_get . b reg_bool ky )
+            ? != va vb {
+                ( ll_map_del . a reg_bool ky )
+                = chg T
+            } {}
+            = k + k 1
+        }
+    } {}
     // Union reg_maybe
-    : ( Vec String ) mks ( map_keys [String i] . b reg_maybe )
-    : i nm ( vec_len [String] mks )
-    = k 0
-    ~ < k nm {
-        : s ky ( string_data ( vec_at [String] mks k ) )
-        ? ! ( ll_map_has . a reg_maybe ky ) {
-            ( ll_map_set . a reg_maybe ky 1 )
-            = chg T
-        } {}
-        = k + k 1
-    }
+    ? > ( map_len [String i] . b reg_maybe ) 0 {
+        : ( Vec String ) mks ( map_keys [String i] . b reg_maybe )
+        : i nm ( vec_len [String] mks )
+        = k 0
+        ~ < k nm {
+            : s ky ( string_data ( vec_at [String] mks k ) )
+            ? ! ( ll_map_has . a reg_maybe ky ) {
+                ( ll_map_set . a reg_maybe ky 1 )
+                = chg T
+            } {}
+            = k + k 1
+        }
+    } {}
     // Union reg_slot for live SSA registers defined before the join
-    : ( Vec String ) sks ( map_keys [String i] . b reg_slot )
-    : i ns ( vec_len [String] sks )
-    = k 0
-    ~ < k ns {
-        : s ky ( string_data ( vec_at [String] sks k ) )
-        ? ! ( ll_map_has . a reg_slot ky ) {
-            ( ll_map_set . a reg_slot ky ( ll_map_get . b reg_slot ky ) )
-            = chg T
-        } {}
-        = k + k 1
-    }
+    ? > ( map_len [String i] . b reg_slot ) 0 {
+        : ( Vec String ) sks ( map_keys [String i] . b reg_slot )
+        : i ns ( vec_len [String] sks )
+        = k 0
+        ~ < k ns {
+            : s ky ( string_data ( vec_at [String] sks k ) )
+            ? ! ( ll_map_has . a reg_slot ky ) {
+                ( ll_map_set . a reg_slot ky ( ll_map_get . b reg_slot ky ) )
+                = chg T
+            } {}
+            = k + k 1
+        }
+    } {}
     // (AGORA-1106) carried fresh values: the larger count where the paths
     // differ (a count is only ever read to refuse)
-    : ( Vec String ) tks ( map_keys [String i] . b agg_tmpn )
-    : i ntk ( vec_len [String] tks )
-    = k 0
-    ~ < k ntk {
-        : s tky ( string_data ( vec_at [String] tks k ) )
-        : i tb ( ll_map_get . b agg_tmpn tky )
-        ? > tb ( ll_map_get . a agg_tmpn tky ) {
-            ( ll_map_set . a agg_tmpn tky tb )
-            = chg T
-        } {}
-        = k + k 1
-    }
+    ? > ( map_len [String i] . b agg_tmpn ) 0 {
+        : ( Vec String ) tks ( map_keys [String i] . b agg_tmpn )
+        : i ntk ( vec_len [String] tks )
+        = k 0
+        ~ < k ntk {
+            : s tky ( string_data ( vec_at [String] tks k ) )
+            : i tb ( ll_map_get . b agg_tmpn tky )
+            ? > tb ( ll_map_get . a agg_tmpn tky ) {
+                ( ll_map_set . a agg_tmpn tky tb )
+                = chg T
+            } {}
+            = k + k 1
+        }
+    } {}
     // Union agg_of for live SSA aggregates
-    : ( Vec String ) aks ( map_keys [String i] . b agg_of )
-    : i nag ( vec_len [String] aks )
-    = k 0
-    ~ < k nag {
-        : s ky ( string_data ( vec_at [String] aks k ) )
-        ? ! ( ll_map_has . a agg_of ky ) {
-            : i bi_ag ( ll_map_get . b agg_of ky )
-            : i ai_ag ( vec_len [( Vec i )] . a agg_lists )
-            ( vec_push [( Vec i )] . a agg_lists ( __tv_clone_i_vec ( vec_at [( Vec i )] . b agg_lists bi_ag ) ) )
-            ( ll_map_set . a agg_of ky ai_ag )
-            = chg T
-        } {}
-        = k + k 1
-    }
+    ? > ( map_len [String i] . b agg_of ) 0 {
+        : ( Vec String ) aks ( map_keys [String i] . b agg_of )
+        : i nag ( vec_len [String] aks )
+        = k 0
+        ~ < k nag {
+            : s ky ( string_data ( vec_at [String] aks k ) )
+            ? ! ( ll_map_has . a agg_of ky ) {
+                : i bi_ag ( ll_map_get . b agg_of ky )
+                : i ai_ag ( vec_len [( Vec i )] . a agg_lists )
+                ( vec_push [( Vec i )] . a agg_lists ( __tv_clone_i_vec ( vec_at [( Vec i )] . b agg_lists bi_ag ) ) )
+                ( ll_map_set . a agg_of ky ai_ag )
+                = chg T
+            } {}
+            = k + k 1
+        }
+    } {}
+    // (AGORA-1209) intersect ret_own_slot and shuttle_val on CFG join
+    ? > ( map_len [String i] . a ret_own_slot ) 0 {
+        : ( Vec String ) rks ( map_keys [String i] . a ret_own_slot )
+        : i nrk ( vec_len [String] rks )
+        = k 0
+        ~ < k nrk {
+            : s ky ( string_data ( vec_at [String] rks k ) )
+            ? | ! ( ll_map_has . b ret_own_slot ky ) != ( ll_map_get . a ret_own_slot ky ) ( ll_map_get . b ret_own_slot ky ) {
+                ( ll_map_del . a ret_own_slot ky )
+                = chg T
+            } {}
+            = k + k 1
+        }
+    } {}
+    ? > ( map_len [String i] . a shuttle_val ) 0 {
+        : ( Vec String ) shks ( map_keys [String i] . a shuttle_val )
+        : i nshk ( vec_len [String] shks )
+        = k 0
+        ~ < k nshk {
+            : s ky ( string_data ( vec_at [String] shks k ) )
+            ? | ! ( ll_map_has . b shuttle_val ky ) != ( ll_map_get . a shuttle_val ky ) ( ll_map_get . b shuttle_val ky ) {
+                ( ll_map_del . a shuttle_val ky )
+                = chg T
+            } {}
+            = k + k 1
+        }
+    } {}
     ^ chg
 }
 
@@ -2720,9 +2770,12 @@ $ `tv_core.nu`
     : ( Vec String ) st_ptr ( vec_new [String] )
     : ( Vec String ) st_val ( vec_new [String] )
     : i nall ( vec_len [String] . pinfo all_lines )
+    // (AGORA-1209) whether this function calls `nurl_ret_owned_get()`
+    : ~ b has_ret_own_get F
     : ~ i li 0
     ~ < li nall {
         : s ls ( string_data ( vec_at [String] . pinfo all_lines li ) )
+        ? & ! has_ret_own_get >= ( nurl_str_find ls `@nurl_ret_owned_get(` ) 0 { = has_ret_own_get T } {}
         // (one parse of the line: a flag load is a load of an `i1` through a
         // register, `ll_load_flag`'s answer)
         : LlLoad pl ( ll_parse_load ls )
@@ -2751,13 +2804,23 @@ $ `tv_core.nu`
     // known, so no branch is pruned and no clone decided on it.
     : ( HashMap String i ) esc ( map_new [String i] )
     // only i1 allocas matter: drop flags and the bools a branch may be pruned on
+    // (and, when `nurl_ret_owned_get` is used, local `alloca i8*`/`ptr` shuttle
+    // candidates, tracked in `raw_shuttle_cand` so any escaping one is rejected)
     : ( HashMap String i ) i1_alloca ( map_new [String i] )
+    : ( HashMap String i ) raw_shuttle_cand ( map_new [String i] )
     = li 0
     ~ < li nall {
         : String al ( vec_at [String] . pinfo all_lines li )
         ? ( string_contains al `= alloca i1` ) {
             : LlAlloca pa1 ( ll_parse_alloca ( string_data al ) )
             ? & == . pa1 status 1 ( nc_is . pa1 ty `i1` ) { ( ll_map_set i1_alloca ( string_data . pa1 reg ) 1 ) } {}
+        } {}
+        ? & has_ret_own_get | ( string_contains al `= alloca i8*` ) ( string_contains al `= alloca ptr` ) {
+            : LlAlloca par ( ll_parse_alloca ( string_data al ) )
+            ? & == . par status 1 | ( nc_is . par ty `i8*` ) ( nc_is . par ty `ptr` ) {
+                ( ll_map_set i1_alloca ( string_data . par reg ) 1 )
+                ( ll_map_set raw_shuttle_cand ( string_data . par reg ) 1 )
+            } {}
         } {}
         = li + li 1
     }
@@ -2890,6 +2953,16 @@ $ `tv_core.nu`
     // of: a register the walk meets defined again (a loop's next round) is a
     // new value, and loses the binding
     : ( HashMap String i ) raw_bound ( map_new [String i] )
+    // (AGORA-1209) virtual slots created for run-time raw-text hand-overs
+    // (`select` on `nurl_ret_owned_get`): eligible for non-escaping shuttle allocas
+    : ( Vec b ) is_ret_own_slot ( vec_new [b] )
+    // (AGORA-1209) per-block state tying `nurl_ret_owned_get()` and its `icmp`
+    // to the immediately preceding raw-pointer call in the same block
+    : ~ String last_raw_call ( string_new )
+    : ~ ( Vec String ) ret_own_names ( vec_new [String] )
+    : ~ ( HashMap String i ) ret_own_get ( map_new [String i] )
+    : ~ ( HashMap String i ) ret_own_cond_v ( map_new [String i] )
+    : ~ ( HashMap String i ) ret_own_cond_pol ( map_new [String i] )
     : ( HashMap String i ) slot_idx ( map_new [String i] )
     : ( HashMap String i ) flag_idx ( map_new [String i] )
 
@@ -3700,6 +3773,13 @@ $ `tv_core.nu`
         = raw_lent ( map_new [String i] )
         = raw_pend ( map_new [String i] )
         = raw_pend_v ( vec_new [String] )
+        ? has_ret_own_get {
+            ? > ( string_len last_raw_call ) 0 { = last_raw_call ( string_new ) } {}
+            ? > ( vec_len [String] ret_own_names ) 0 { = ret_own_names ( vec_new [String] ) } {}
+            ? > ( map_len [String i] ret_own_get ) 0 { = ret_own_get ( map_new [String i] ) } {}
+            ? > ( map_len [String i] ret_own_cond_v ) 0 { = ret_own_cond_v ( map_new [String i] ) } {}
+            ? > ( map_len [String i] ret_own_cond_pol ) 0 { = ret_own_cond_pol ( map_new [String i] ) } {}
+        } {}
         : TvMeta meta ( __tv_meta_clone ( vec_at [TvMeta] metas cur ) )
         // (AGORA-1126) a register that may be a view of several blocks
         // (mv_n, for the function) is read through every one: a direct
@@ -3763,7 +3843,7 @@ $ `tv_core.nu`
             // Observed only; the steps below see the line as before. AGORA-1206.
             // (by the parsed callee, not by text anywhere in the line)
             : ~ b is_axf F
-            ? == lk 3 {
+            ? & == lk 3 >= ( nurl_str_find ls `@__nurl_argxfe` ) 0 {
                 : LlCall axk ( ll_parse_call ls )
                 = is_axf & . axk has_callee | ( nc_is . axk callee `@__nurl_argxfen` ) ( nc_is . axk callee `@__nurl_argxfer` )
             } {}
@@ -3926,6 +4006,57 @@ $ `tv_core.nu`
             } {}
             // 1. Journal push / forget / panic check (D1)
             : ~ b handled F
+            // (AGORA-1209) Tie `nurl_ret_owned_get()` to the immediately
+            // preceding raw-pointer call in this block: any other call
+            // updates (or clears) `last_raw_call`.
+            ? & has_ret_own_get == lk 3 {
+                : ~ b is_rog F
+                ? >= ( nurl_str_find ls `@nurl_ret_owned_get(` ) 0 {
+                    : LlCall gc ( ll_parse_call ls )
+                    ? & & & . gc has_callee ( nc_is . gc callee `@nurl_ret_owned_get` ) > ( string_len . gc res ) 0 == ( vec_len [String] . gc raw_args ) 0 {
+                        = is_rog T
+                        : s gres ( string_data . gc res )
+                        ? > ( string_len last_raw_call ) 0 {
+                            : i rni ( vec_len [String] ret_own_names )
+                            ( vec_push [String] ret_own_names ( string_clone last_raw_call ) )
+                            ( ll_map_set ret_own_get gres rni )
+                        } {
+                            ( ll_map_del ret_own_get gres )
+                        }
+                        = handled T
+                    } {}
+                } {}
+                ? ! is_rog {
+                    : ~ String cres_raw ( string_new )
+                    ? & ( ll_call_ret_raw ls cres_raw ) > ( string_len cres_raw ) 0 {
+                        : s cr_s ( string_data cres_raw )
+                        ? ( ll_map_has . meta ret_own_slot cr_s ) {
+                            : i old_hv ( ll_map_get . meta ret_own_slot cr_s )
+                            : TvOp rput @ TvOp { OP_PUT old_hv 0 }
+                            ? ! ( tv_step_abs abs rput ) {
+                                ^ ( __tv_res_unsup fname `a run-time raw-text hand-over still owned where its call runs again` )
+                            } {}
+                            ( vec_push [TvOp] ops rput )
+                            ( ll_map_del . meta ret_own_slot cr_s )
+                            ( ll_map_del . meta reg_slot cr_s )
+                            ? > ( map_len [String i] . meta shuttle_val ) 0 {
+                                : ( Vec String ) sks_r ( map_keys [String i] . meta shuttle_val )
+                                : ~ i ski_r 0
+                                ~ < ski_r ( vec_len [String] sks_r ) {
+                                    : s sk_r ( string_data ( vec_at [String] sks_r ski_r ) )
+                                    ? == ( ll_map_get . meta shuttle_val sk_r ) old_hv {
+                                        ( ll_map_del . meta shuttle_val sk_r )
+                                    } {}
+                                    = ski_r + ski_r 1
+                                }
+                            } {}
+                        } {}
+                        = last_raw_call cres_raw
+                    } {
+                        ? > ( string_len last_raw_call ) 0 { = last_raw_call ( string_new ) } {}
+                    }
+                } {}
+            } {}
             // a panicking call into a summarized callee: its panic happens in
             // the callee, after the call hands its sink arguments over (the
             // callee journals what it took, and its own check says so), so
@@ -4124,7 +4255,16 @@ $ `tv_core.nu`
                                 ? ( ll_map_has . pinfo mv_n r ) { ( __tv_mv_add pinfo r bv ) } {}
                             } {}
                             = handled T
-                        } {}
+                        } {
+                            // (AGORA-1209) load from a non-escaping local shuttle
+                            // `alloca i8*`: every load aliases the same hand-over
+                            // owner (never a fresh value)
+                            ? & has_ret_own_get & | ( nc_is . pl ty `i8*` ) ( nc_is . pl ty `ptr` ) ( ll_map_has . meta shuttle_val ptr ) {
+                                : i sh_vs ( ll_map_get . meta shuttle_val ptr )
+                                ( ll_map_set . meta reg_slot r sh_vs )
+                                = handled T
+                            } {}
+                        }
                     }
                 } {}
             } {}
@@ -4639,6 +4779,7 @@ $ `tv_core.nu`
                             ( ll_map_del . meta nflag_v fp )
                         }
                     }
+                    ? has_ret_own_get { ( ll_map_del . meta shuttle_val fp ) } {}
                     = handled T
                 } {}
             } {}
@@ -4942,7 +5083,10 @@ $ `tv_core.nu`
                                 } {}
                                 ? == cm 3 { ( ll_map_set tmp_roots ( string_data sroot ) 2 ) } {}
                             } {}
-                            : i vs ? sv_reg ( ll_map_get . meta reg_slot sv ) -1
+                            : ~ i vs ? sv_reg ( ll_map_get . meta reg_slot sv ) -1
+                            ? & & & has_ret_own_get sv_reg < vs 0 ( ll_map_has . meta ret_own_slot sv ) {
+                                = vs ( ll_map_get . meta ret_own_slot sv )
+                            } {}
                             // (AGORA-1126) a view of more than one argument a call
                             // lends back names no value the walk follows: in a slot
                             // that releases what it holds it would be taken for a
@@ -5007,7 +5151,7 @@ $ `tv_core.nu`
                                     // the model does not track stored there would be
                                     // released as the slot's own - refused. A tracked
                                     // slot's value goes the copy path below. AGORA-1206.)
-                                    ? & & ! st_null ( ll_map_has raw_slots ( string_data ( vec_at [String] slot_names si ) ) ) | ! sv_reg < ( ll_map_get . meta reg_slot sv ) 0 {
+                                    ? & & ! st_null ( ll_map_has raw_slots ( string_data ( vec_at [String] slot_names si ) ) ) | ! sv_reg < vs 0 {
                                         : b fx_own ( ll_map_has raw_sink_p sv )
                                         ? ! | | ( __tv_is_fresh ctx pinfo tmp_alias tmp_src sv ) ( __tv_is_raw_fresh ctx pinfo sv ) fx_own {
                                             : String rfw ( string_from `a raw text slot given a value not known to be fresh: ` )
@@ -5166,7 +5310,25 @@ $ `tv_core.nu`
                             } {}
                         } {
                             // Store into non-tracked memory (`dst`): hand-on ONLY if `ptr_root(dst) == 1 ("other")`
-                            ? sv_reg {
+                            // (AGORA-1209) a non-escaping local shuttle `alloca i8*`
+                            // carrying a run-time raw-text hand-over keeps that
+                            // owner's virtual slot so every load aliases it; any
+                            // other store into it clears the shuttle entry.
+                            : ~ b sh_stored F
+                            ? has_ret_own_get {
+                                ? & & ( ll_map_has raw_shuttle_cand dst ) ! ( ll_map_has esc dst ) | ( nc_is . ms ty `i8*` ) ( nc_is . ms ty `ptr` ) {
+                                    : i sh_vs ? sv_reg ( ll_map_get . meta reg_slot sv ) -1
+                                    ? & & & sv_reg >= sh_vs 0 < sh_vs ( vec_len [b] is_ret_own_slot ) ( vec_at [b] is_ret_own_slot sh_vs ) {
+                                        ( ll_map_set . meta shuttle_val dst sh_vs )
+                                        = sh_stored T
+                                    } {
+                                        ( ll_map_del . meta shuttle_val dst )
+                                    }
+                                } {
+                                    ( ll_map_del . meta shuttle_val dst )
+                                }
+                            } {}
+                            ? & ! sh_stored sv_reg {
                                 // a register whose value moved into a slot hands on what
                                 // that slot holds (the same block)
                                 : ~ i vs ( __tv_moved_slot abs meta ( ll_map_get . meta reg_slot sv ) )
@@ -5500,6 +5662,11 @@ $ `tv_core.nu`
                                         ? & & raw_esc ( ll_map_has raw_mem_ld ( string_data ar_s ) ) < ( ll_map_get . meta reg_slot ( string_data ar_s ) ) 0 {
                                             ^ ( __tv_res_unsup fname `raw text handed over from memory the model does not track` )
                                         } {}
+                                        // (AGORA-1209) if this sink arg already has a run-time
+                                        // hand-over identity, reuse it instead of creating a second
+                                        ? & has_ret_own_get & < ( ll_map_get . meta reg_slot ( string_data ar_s ) ) 0 ( ll_map_has . meta ret_own_slot ( string_data ar_s ) ) {
+                                            ( ll_map_set . meta reg_slot ( string_data ar_s ) ( ll_map_get . meta ret_own_slot ( string_data ar_s ) ) )
+                                        } {}
                                         // (owned raw text not yet tracked gets its identity at
                                         // its first hand-over: a value of its own, on this path's
                                         // metadata, which the hand-over then sinks - a second
@@ -5784,10 +5951,56 @@ $ `tv_core.nu`
                                     = handled T
                                 } {}
                             } {
+                                // (AGORA-1209) a `select` on `icmp ne/eq (nurl_ret_owned_get()), 0`
+                                // tying the selected `%v` to the immediately preceding call:
+                                // one virtual slot per hand-over, keyed on `%v`, never duplicated
+                                // across repeated selects.
+                                : String sc_k ( string_trim ( vec_at [String] sops 0 ) )
+                                : ~ b ro_sel F
+                                ? ( ll_map_has ret_own_cond_v ( string_data sc_k ) ) {
+                                    : s want_v ( string_data ( vec_at [String] ret_own_names ( ll_map_get ret_own_cond_v ( string_data sc_k ) ) ) )
+                                    : i pol ( ll_map_get ret_own_cond_pol ( string_data sc_k ) )
+                                    : String t_op ( string_trim ( vec_at [String] sops 1 ) )
+                                    : String f_op ( string_trim ( vec_at [String] sops 2 ) )
+                                    : String t_ty ( ll_first_word ( string_data t_op ) )
+                                    : String f_ty ( ll_first_word ( string_data f_op ) )
+                                    : b ptr_tys & | ( nc_is t_ty `i8*` ) ( nc_is t_ty `ptr` ) | ( nc_is f_ty `i8*` ) ( nc_is f_ty `ptr` )
+                                    ? ptr_tys {
+                                        : String t_val ( ll_last_word ( string_data t_op ) )
+                                        : String f_val ( ll_last_word ( string_data f_op ) )
+                                        : s val_s ? == pol 1 ( string_data t_val ) ( string_data f_val )
+                                        : s nul_s ? == pol 1 ( string_data f_val ) ( string_data t_val )
+                                        ? & & != 0 ( nurl_str_eq nul_s `null` ) != 0 ( nurl_str_eq val_s want_v ) ! | ( ll_map_has . pinfo lviews want_v ) ( ll_map_has . pinfo mv_n want_v ) {
+                                            : i v_rs ( ll_map_get . meta reg_slot want_v )
+                                            : b v_lent & >= v_rs 0 == ( vec_at [i] . abs sk v_rs ) SS_LENT
+                                            ? ! v_lent {
+                                                : ~ i hv ( ll_map_get . meta ret_own_slot want_v )
+                                                ? < hv 0 {
+                                                    ? >= v_rs 0 {
+                                                        = hv v_rs
+                                                    } {
+                                                        = hv ( __tv_get_vslot vslot_map total_slots want_v abs )
+                                                        : TvOp rhnop @ TvOp { OP_NEW hv 0 }
+                                                        ( vec_push [TvOp] ops rhnop )
+                                                        ? ! ( tv_step_abs abs rhnop ) {
+                                                            ^ ( __tv_res_unsup fname `a run-time raw-text hand-over overwrote a live slot` )
+                                                        } {}
+                                                    }
+                                                    ( ll_map_set . meta ret_own_slot want_v hv )
+                                                } {}
+                                                ~ <= ( vec_len [b] is_ret_own_slot ) hv { ( vec_push [b] is_ret_own_slot F ) }
+                                                ( vec_set [b] is_ret_own_slot hv T )
+                                                ( ll_map_set . meta reg_slot ( string_data sreg ) hv )
+                                                = ro_sel T
+                                                = handled T
+                                            } {}
+                                        } {}
+                                    } {}
+                                } {}
                                 // (the choice not known: an operand the walk follows
                                 // would be handed on, or not, unseen; refused)
                                 : ~ i so 1
-                                ~ < so 3 {
+                                ~ & ! ro_sel < so 3 {
                                     : String ow ( ll_last_word ( string_data ( string_trim ( vec_at [String] sops so ) ) ) )
                                     : s ows ( string_data ow )
                                     ? | | | >= ( ll_map_get . meta reg_slot ows ) 0 ( ll_map_has . meta agg_of ows ) ( ll_map_has tmp_roots ows ) ( ll_map_has . pinfo mv_n ows ) {
@@ -5803,8 +6016,9 @@ $ `tv_core.nu`
             } {}
 
             // 12a. Known bools: a load of a constant key, and its negation
-            // (the release flag of a temporary).
-            ? & ! handled | == lk 7 & == lk 1 ( string_contains l `= load i1, ` ) {
+            // (the release flag of a temporary), plus `icmp eq/ne i64` on
+            // `nurl_ret_owned_get()` (AGORA-1209).
+            ? & ! handled | | == lk 7 & == lk 1 ( string_contains l `= load i1, ` ) & & has_ret_own_get == lk 0 > ( map_len [String i] ret_own_get ) 0 {
                 : ( Slice u ) bt ( slice_of_str ls )
                 : ~ i brs 0
                 ?? ( ll_lhs_reg bt brs ) {
@@ -5832,6 +6046,32 @@ $ `tv_core.nu`
                                     ( ll_map_del . meta reg_bool ( string_data breg ) )
                                 }
                                 = handled T
+                            } {}
+                        } {}
+                        ? | ( string_starts_with brhs `icmp eq i64 ` ) ( string_starts_with brhs `icmp ne i64 ` ) {
+                            : b eq64 ( string_starts_with brhs `icmp eq i64 ` )
+                            : ( Slice u ) q6t ( slice_of_str ( string_data brhs ) )
+                            : ( Vec String ) q6o ( ll_split_top q6t 12 ( slice_len [u] q6t ) )
+                            ( ll_map_del ret_own_cond_v ( string_data breg ) )
+                            ( ll_map_del ret_own_cond_pol ( string_data breg ) )
+                            ? == ( vec_len [String] q6o ) 2 {
+                                : String q6a ( string_trim ( vec_at [String] q6o 0 ) )
+                                : String q6b ( string_trim ( vec_at [String] q6o 1 ) )
+                                : s q6as ( string_data q6a )
+                                : s q6bs ( string_data q6b )
+                                : ~ i rgi -1
+                                ? & != 0 ( nurl_str_eq q6bs `0` ) ( ll_map_has ret_own_get q6as ) {
+                                    = rgi ( ll_map_get ret_own_get q6as )
+                                } {
+                                    ? & != 0 ( nurl_str_eq q6as `0` ) ( ll_map_has ret_own_get q6bs ) {
+                                        = rgi ( ll_map_get ret_own_get q6bs )
+                                    } {}
+                                }
+                                ? >= rgi 0 {
+                                    ( ll_map_set ret_own_cond_v ( string_data breg ) rgi )
+                                    ( ll_map_set ret_own_cond_pol ( string_data breg ) ? eq64 0 1 )
+                                    = handled T
+                                } {}
                             } {}
                         } {}
                         ? ( string_starts_with brhs `xor i1 ` ) {
@@ -6188,6 +6428,17 @@ $ `tv_core.nu`
                     : i bvs ( ll_map_get . meta bor_val ( string_data ( vec_at [String] bks bi ) ) )
                     ? >= bvs 0 { ( vec_push [i] live_vs bvs ) } {}
                     = bi + bi 1
+                }
+            } {}
+            // (AGORA-1209) nor those a non-escaping shuttle holds
+            // (shuttle_val): a load of the shuttle in a later block aliases that owner
+            ? > ( map_len [String i] . meta shuttle_val ) 0 {
+                : ( Vec String ) shks ( map_keys [String i] . meta shuttle_val )
+                : ~ i shi 0
+                ~ < shi ( vec_len [String] shks ) {
+                    : i shvs ( ll_map_get . meta shuttle_val ( string_data ( vec_at [String] shks shi ) ) )
+                    ? >= shvs 0 { ( vec_push [i] live_vs shvs ) } {}
+                    = shi + shi 1
                 }
             } {}
             = ri 0
