@@ -1,6 +1,0 @@
-### Fixed
-
-- **A program's own generic `Vec` is no longer taken for the library's Vec** (AGORA-1192). A program that does not import stdlib/core/vec.nu may declare `: Vec [T] { … }` of its own. Its instances are spelled `%Vec__…`, as the library's are, and codegen read that spelling as the library's handle. The drop glue handed the first field to `nurl_vec_drop` as a Vec's buffer. With an `i` first field the module was ill-typed and clang refused it. With a pointer first field, a pointer of the program's was freed as a Vec buffer, which is memory-unsafe in safe code.
-  - Cause: every place that tells the library's Vec by its spelling (60 in codegen and the borrow rules, plus the engine's `EK_VEC`) asked the spelling alone.
-  - Fix: a program that declares its own generic `Vec` cannot also import core/vec.nu, because that would be a duplicate generic struct. So whether `%Vec__…` is the library's is one fact per program: `g_own_vec`, set when the name scan meets a generic `Vec` outside core/vec.nu. Every such place now asks `__vec_sp`, and the engine asks the same flag. A library type is told by what it is, not by how its name is spelled, as for `Arc` (agora #639).
-  - Test: `compiler/tests/own_generic_vec_is_not_the_librarys.nu`.

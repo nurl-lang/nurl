@@ -447,9 +447,9 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
 // POSIX symlink(2) — `target` is what the link points TO (stored
 // verbatim in the symlink), `linkpath` is the new symlink entry to
 // create. Returns 0 on success, -1 on failure with errno set.
-// Windows is NOT supported here; CreateSymbolicLinkW needs a privilege
-// (`SeCreateSymbolicLinkPrivilege`) most accounts lack — Win32 users
-// of nurlpkg should fall back to copying.
+// On Windows this is CreateSymbolicLinkA, which needs Developer Mode or
+// `SeCreateSymbolicLinkPrivilege`; without either the call fails
+// (EPERM).
 & `c` @ symlink in s target in s linkpath → i32
 
 & `c` @ nurl_hard_link in s target in s linkpath → i32

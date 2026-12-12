@@ -115,8 +115,8 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   connection IDs name it, so a datagram that reaches another loop — the
   client's address changed (a NAT rebinding), and its new address hashes
   to another socket — is handed to the owner, not dropped. Where a socket
-  cannot share its port (the unikernel's stack), the one loop it can bind
-  serves the address. There is no eBPF steering program: the in-process
+  cannot share its port (the wasm host), the one loop it can bind serves
+  the address. There is no eBPF steering program: the in-process
   hand-over is the path a datagram on the wrong socket takes.
 
 - **WebSockets** (and any HTTP/1.1 upgrade) through the proxy. A request

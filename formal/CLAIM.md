@@ -1451,9 +1451,8 @@ one of two kinds:
 Classified by claude-formal after v0.85.0 and github#1549 (2026-11-03).
 The A2 rule that refuses each shape is named. The lists below are that
 classification as of that date. Every hole opened since then (#464 and
-later) has been closed, and none is open now (`tools/fuzz/holes/open/`
-holds no `t<N>.md`; `docs/LIMITATIONS.md`: "No soundness hole is known
-open"). The default build is the ownership engine (AGORA-877). The old
+later) has been closed except those `docs/LIMITATIONS.md` lists as open
+(one file each in `tools/fuzz/holes/open/`; agora #1220 at v0.102.0). The default build is the ownership engine (AGORA-877). The old
 borrow walk, still selectable with `--walk-decides`, accepts the two
 sibling-view probes of AGORA-1156, a use after free (AGORA-1157).
 

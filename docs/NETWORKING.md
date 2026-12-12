@@ -56,7 +56,10 @@ the other POSIX hosts (see [`ASYNC.md`](ASYNC.md)).
   thread), `udp_send_addr` sends to such an address, `udp_addr_resolve`
   builds one from host:port once per peer, `udp_setsockopt_int` sets the
   integer options `posix_const` names (`SO_REUSEPORT`, `UDP_SEGMENT`,
-  `IP_TOS`, …). The same encoding is produced by the in-process
+  `IP_TOS`, …) after the bind; `udp_bind_opts` (`UdpBindOpts reuse_port`)
+  sets SO_REUSEPORT before it, so several sockets share a port, and
+  `udp_send_batch` sends datagrams to many peers in as few calls as the
+  kernel allows. The same encoding is produced by the in-process
   unikernel stack, so peers compare as bytes on every runtime.
 - **DNS** (`stdlib/std/dns.nu`) — system-resolver wrappers over
   `getaddrinfo` / `getnameinfo`, no c-ares dep. `dns_resolve host → ! (Vec
@@ -583,6 +586,10 @@ off by default: set a positive one with `http3_server_set_header_ms`
 before `http3_server_run`. Without it nothing bounds a head that never
 completes: QUIC's idle timeout closes only a connection that goes quiet,
 and a client that keeps sending other traffic keeps it open. One QUIC loop
-serves a listener.
+serves an `HttpApp` listener. A program that runs `http3_server_new*`
+itself can run several loops on one address, each on its own
+SO_REUSEPORT socket (`quic_steer_new` + `http3_server_steer`): a
+loop's connection IDs name it, and a datagram that reaches another
+loop is handed over.
 The QUIC transport (`quic_conn_new_server`, `quic_conn_recv` /
 `quic_conn_send`, streams) is sans-IO and reusable without HTTP/3.

@@ -38,7 +38,14 @@ consumer goes by the bit.
   it, and is refused where it would have to be copied (#186, #203, #205).
 - A raw string handed back answers the same way (`__ret_unowned`, #206).
 
-## Why A2 cannot type the bit directly
+## Why the encoding came first
+
+*Historical: AGORA-1197 stage 1 added the direct mode — `Fn.resDyn` and
+a binding mode `.dyn`, whose slot is read by its own flag (`SlotOK` ties
+the flag to the mode only off `.dyn`). Until the checker and the
+translation make `.dyn` bindings, `MInv.noDyn` says none exist. The
+reasoning below is why the encoding was done first.*
+
 
 - `Fn.resOwn : Bool`, so `resMode fn` is `.own` or `.bor` for every call.
 - `StmtT.assign` pairs an owner with an owned value and a borrow with a
@@ -104,6 +111,5 @@ explicitly, and a checker would type the encoded program.
   standard library's (B).
 - **Destructors as code.** A `% Drop` that runs a function and may panic
   is the next refinement (`CLAIM.md`).
-- **A direct mode `.dyn`.** It would let a certificate skip the cell, at
-  the price of reproving the invariant's root lemmas. It is worth doing
-  only if phase C needs it.
+- **Making `.dyn` bindings.** The mode exists (AGORA-1197 stage 1); the
+  checker and the translation producing it are stage 2.
