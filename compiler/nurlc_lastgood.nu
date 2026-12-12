@@ -23212,7 +23212,7 @@ unsafe @ eng_byte s w i k → i {
                     // is given a copy, where one can be made
                     = copied ( sq_add copied ck ) = done T
                 } {}
-                ? & & & & & & & ! done == cown OW_P >= ( fv_pidx ov ) 0 < ( fv_pidx ov ) g_f_ncap ! ( fv_byref ov ) & != cty ET_NONE & ( et_copyable cty ) ! ( et_scalar cty ) == ( smb_mode sb ck ) PM_IN {
+                ? & & & & & & ! done == cown OW_P >= ( fv_pidx ov ) 0 < ( fv_pidx ov ) g_f_ncap ! ( fv_byref ov ) & != cty ET_NONE & ( et_copyable cty ) ! ( et_scalar cty ) == ( smb_mode sb ck ) PM_IN {
                     // a closure's capture that has a copy, handed to a
                     // function that keeps its `in` parameter: it is given a
                     // copy, and the closure keeps its own. (A `sink` takes
@@ -23338,7 +23338,7 @@ unsafe @ eng_byte s w i k → i {
                         // and a value the call owned is released by the
                         // binding's own drop, as the walk says, AGORA-1118)
                         : b mixedb ( fx_has ov FX_CALL_MIXED )
-                        ? & & & & & cbind sinkmode | ( fx_has ov FX_CALL_LENT_ONLY ) mixedb ( smw_has ( smb sb SM_CONSUMES ) ck ) ! ( smb_keeps_arg sb ck ) {
+                        ? & & & & cbind sinkmode | ( fx_has ov FX_CALL_LENT_ONLY ) mixedb ( smw_has ( smb sb SM_CONSUMES ) ck ) ! ( smb_keeps_arg sb ck ) {
                             : s what ? mixedb ( nurl_str_cat ` may be a borrow (the call it is bound to lends on some runs), handed to ` ( eng_fname name ) ) ( nurl_str_cat ` is a borrow, handed to ` ( eng_fname name ) )
                             ( eng_err_named line EG_TAKESBORROW ( nurl_str_cat3 ( eng_vname ov ) what ` as if it owned the value` ) ( eng_vname ov ) ( eng_fname name ) )
                             = done T
@@ -48609,6 +48609,10 @@ unsafe @ __ty_no_address s ty0 i depth → b {
 // exit. The parked lists are cleared: the label counter is per
 // function, so the key would otherwise meet a namesake later.
 @ mem_arm_exits_emit i syms i cg s records b drop → v {
+    ( mem_arm_exits_emit_match syms cg records drop `` )
+}
+
+@ mem_arm_exits_emit_match i syms i cg s records b drop s discard_join → v {
     : ~ s rest ( nurl_str_cat records `` )
     ~ != 0 ( nurl_str_len rest ) {
         : s rec ( str_first_word rest ) = rest ( str_skip_word rest )
@@ -48621,6 +48625,29 @@ unsafe @ __ty_no_address s ty0 i depth → b {
         : s lkey ( nurl_str_cat lbl `__x_slices` )
         : s hown ( nurl_sym_get g_fn_escapes hkey )
         ( nurl_print lbl ) ( nurl_print `:\n` )
+        // A match without a value still owns the temporaries its arms made.
+        // The target label keeps nested, still-valid joins out of this path.
+        ? && != 0 ( nurl_str_len discard_join ) ( seq discard_join end_label ) {
+            : s key ( nurl_str_cat lbl `__x_result` )
+            : s result ( nurl_sym_get g_fn_escapes key )
+            ? != 0 ( nurl_str_len result ) {
+                : s bit ( str_first_word result )
+                : s rest0 ( str_skip_word result )
+                : s val ( str_first_word rest0 )
+                : s ty ( __unpark_ty ( str_skip_word rest0 ) )
+                : s rt ( __udrop_regty ty )
+                ( __udrop_release_tmp syms rt )
+                ( __handle_drop_ensure rt )
+                // Options and results have a named registration type
+                // with the same layout as the ordinary value.
+                : s ll ( nurl_llty ty )
+                : s slot ( nurl_cg_reg cg )
+                ( nurl_print `  ` ) ( nurl_print slot ) ( nurl_print ` = alloca ` ) ( nurl_print ll ) ( nurl_print `\n` )
+                ( nurl_print `  store ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print val )
+                ( nurl_print `, ptr ` ) ( nurl_print slot ) ( nurl_print `\n` )
+                ( mem_emit_gated_drop_when cg slot rt `` `` bit )
+            } {}
+        } {}
         ? & ! drop != 0 ( nurl_str_len hown )
         { : ~ s urest ( nurl_sym_get g_fn_escapes ukey )
             ~ != 0 ( nurl_str_len urest ) {
@@ -48689,6 +48716,7 @@ unsafe @ __ty_no_address s ty0 i depth → b {
         ( nurl_sym_set g_fn_escapes ukey `` )
         ( nurl_sym_set g_fn_escapes skey `` )
         ( nurl_sym_set g_fn_escapes hkey `` )
+        ( nurl_sym_set g_fn_escapes ( nurl_str_cat lbl `__x_result` ) `` )
     }
 }
 
@@ -49135,10 +49163,10 @@ unsafe @ gen_cond i lex i syms i cg → s {
     : s t_cm ? & != 0 g_borrowck ( __is_closure_ty tt2 ) ( __clo_val_members syms t_tt0 t_v0 ) ``
     // A closure-valued `?` is an owned temporary (docs/MEMORY.md §7.4):
     // each arm hands the join an env of its own — a literal or a call's
-    // result as is, anything borrowed (a binding, an assignment's value)
+    // result as is, anything borrowed (such as a binding)
     // as a clone. A join nothing takes (a statement) owns nothing: each
-    // arm drops the temporary it made, and an assignment's value stays
-    // the assigned binding's (mem_clo_arm_discard).
+    // arm drops the temporary it made, and an assignment leaves its RHS in
+    // the assigned binding (mem_clo_arm_discard).
     ? ( __is_closure_ty tt2 ) { ? c_valu { = tv ( mem_clo_into_owner syms cg tt2 tv t_tt0 ) } { ( mem_clo_arm_discard syms cg tt2 tv t_tt0 ) } } {}
     // (Whether the arm's value is a fresh slice: a length test, no copy.)
     : b t_slice_lit != 0 ( nurl_sym_len syms `__last_slice_owned__` )
@@ -52262,6 +52290,17 @@ unsafe @ gen_match i lex i syms i cg → s {
                         : s __axr ( nurl_str_cat3 __ax `>` end_label )
                         = m_exits ( mem_exits_join m_exits __axr ) }
                     {} } {} }
+            // Preserve the arm result's owner bit until the join knows
+            // whether it has a value. A live void sibling may discard it.
+            ? && && && m_is_stmt == 0 arm_did_ret != 0 g_auto_drop_strings ! ( seq arm_hown `false` ) {
+                ? ! arm_via_exit {
+                    = arm_lbl ( nurl_cg_lbl cg `arm_exit` )
+                    = arm_via_exit T
+                    = m_exits ( mem_exits_join m_exits ( nurl_str_cat3 arm_lbl `>` end_label ) )
+                } {}
+                ( nurl_sym_set g_fn_escapes ( nurl_str_cat arm_lbl `__x_result` )
+                ( nurl_str_cat4 arm_hown ` ` arm_result ( nurl_str_cat ` ` ( __park_ty arm_type ) ) ) )
+            } {}
             ? == arm_did_ret 0
             { ( mem_drop_new_closure_envs syms cg old_closure_m ) } {}
             ? != 0 g_auto_drop_strings { ( nurl_sym_pop syms ) } {}
@@ -52270,10 +52309,8 @@ unsafe @ gen_match i lex i syms i cg → s {
 
             // Branch to end + record phi entry only when the arm didn't
             // return (a returning arm terminates with `ret`, so its block
-            // is not a predecessor of end_label). Void-typed arms still
-            // branch to end_label, so they need an `[ undef, %arm_lbl ]`
-            // placeholder entry — otherwise the PHI's predecessor list
-            // is missing entries and LLVM rejects the IR.
+            // is not a predecessor of end_label). A live void arm reaches
+            // the merge with no result, so neither value join is valid.
             ? == arm_did_ret 0 {
                 : s owner_entry ( nurl_str_cat4 `[ ` arm_owner `, %` ( nurl_str_cat arm_lbl ` ]` ) )
                 = owner_entries ? == 0 ( nurl_str_len owner_entries )
@@ -52372,16 +52409,8 @@ unsafe @ gen_match i lex i syms i cg → s {
                     ( nurl_str_cat entry64 `` )
                     ( nurl_str_cat phi_entries64 ( nurl_str_cat `, ` entry64 ) )
                 } {
-                    : s eu64 ( nurl_str_cat `[ undef, %` ( nurl_str_cat arm_lbl ` ]` ) )
-                    = phi_entries64 ? == 0 ( nurl_str_len phi_entries64 )
-                    ( nurl_str_cat eu64 `` )
-                    ( nurl_str_cat phi_entries64 ( nurl_str_cat `, ` eu64 ) )
-                    : s entry ( nurl_str_cat `[ undef, %` ( nurl_str_cat arm_lbl ` ]` ) )
-                    = phi_entries ? == 0 ( nurl_str_len phi_entries )
-                    ( nurl_str_cat entry `` )
-                    ( nurl_str_cat phi_entries ( nurl_str_cat `, ` entry ) )
-                    : s __slf ( nurl_str_cat3 `[ false, %` arm_lbl ` ]` )
-                    = m_sl_bits ? == 0 ( nurl_str_len m_sl_bits ) __slf ( nurl_str_cat3 m_sl_bits `, ` __slf )
+                    = phi_ok F
+                    = all_int64 F
                 }
                 ( nurl_print `  br label %` )
                 ? arm_via_exit { ( nurl_print arm_lbl ) } { ( nurl_print end_label ) }
@@ -52457,7 +52486,7 @@ unsafe @ gen_match i lex i syms i cg → s {
         ? & m_val m_tail
         { ( mem_exits_pend_add m_exits ) }
         { : b m_used & m_val ! m_is_stmt
-            ( mem_arm_exits_emit syms cg m_exits ! m_used ) } }
+            ( mem_arm_exits_emit_match syms cg m_exits ! m_used ? m_val `` end_label ) } }
     {}
 
     // A match with no arms is not a match: nothing is dispatched, and
@@ -86660,13 +86689,11 @@ unsafe @ borrowck_fn_end i lex i syms s fname → v {
     // whose value is taken (g_rpg_bw; known to be the tail only once the
     // statement is compiled), the body's own value? A `?`/`??` heading it
     // collects its arms' values then (g_rpg_swant), statement or not.
-    // __gs_v0: the name the statement's value is, when it is one — the
-    // identifier it is, the binding an `=` stores to.
     : b __gs_want != 0 g_rpg_want
     = g_rpg_want 0
     : b __gs_bw != 0 g_rpg_bw
     = g_rpg_swant ? | | __gs_want __gs_imp __gs_bw 1 0
-    : s __gs_v0 ? == 0 g_rpg_on `` ? ( is_ident_tok tt ) ( nurl_lex_val lex ) ? != tt TT_EQ `` ? ( is_ident_tok ( nurl_lex_peek_type lex ) ) ( nurl_lex_peek_val lex ) ? & == ( nurl_lex_peek_type lex ) TT_DOT ( is_ident_tok ( nurl_lex_peek2_type lex ) ) ( nurl_lex_peek2_val lex ) ``
+    : s __gs_v0 ? & != 0 g_rpg_on ( is_ident_tok tt ) ( nurl_lex_val lex ) ``
     : i bck_line ( nurl_lex_line lex )
     : i __lf_col ( nurl_lex_col lex )
     : s __lf_callee ? & != 0 g_lint == tt TT_LPAREN ( nurl_lex_peek_val lex ) ``
@@ -86694,7 +86721,7 @@ unsafe @ borrowck_fn_end i lex i syms s fname → v {
     = g_dkeep_bind 0
     ? & != 0 g_dloop == tt TT_COLON { ? ( __dloop_defer_ahead lex ) { = g_dkeep_bind 1 } {} } {}
     : s gs_rv ? == tt TT_COLON ( gen_let_or_struct lex syms cg )
-    ? == tt TT_EQ ( gen_assign lex syms cg )
+    ? == tt TT_EQ { ( gen_assign lex syms cg ) ( nurl_str_cat `` `` ) }
     ? == tt TT_TILDE ( gen_loop lex syms cg )
     ? == tt TT_BREAK ( gen_loop_jump lex syms cg T )
     ? == tt TT_CONTINUE ( gen_loop_jump lex syms cg F )
@@ -86743,34 +86770,14 @@ unsafe @ borrowck_fn_end i lex i syms s fname → v {
             ? == tt TT_LPAREN { ( bck_record `expr` `` bck_line ) } {}
             bck_ev }
     }
-    // (…and a statement that is no expression: an `=` hands on what it
-    // stored, which its binding reaches — every storage parameter when the
-    // place is deeper than one field; a declaration, a loop, a jump, a
-    // defer, a return have no value to hand on.)
+    // Statements do not forward any address reads from their operands.
     ? & != 0 g_rpg_on | __gs_want & __gs_bw == ( nurl_lex_type lex ) TT_RBRACE {
-        ? == tt TT_EQ {
-            ? & == 2 g_rpg_on ! ( __ty_holds_addr ( nurl_get_last_type ) 0 ) { = g_rpg_vreads `` } {
-                ? != 0 ( nurl_str_len __gs_v0 ) { ( __rpg_vreads_set __gs_v0 ) } { ( __rpg_vreads_set ( nurl_sym_get syms `__fn_storage_params__` ) ) }
-            }
-            ( __rpg_ovreads_set ? & & == 1 g_rpg_on != 0 ( nurl_str_len __gs_v0 ) ( __rpg_ownv ( nurl_get_last_type ) ) ( __rpg_oname __gs_v0 ) `` )
-        } {
-            ? | | | | | == tt TT_CARET == tt TT_COLON == tt TT_TILDE == tt TT_BREAK == tt TT_CONTINUE == tt TT_SEMICOL { = g_rpg_vreads `` ( __rpg_ovreads_set `` ) } {}
-        }
+        ? | | | | | | == tt TT_EQ == tt TT_CARET == tt TT_COLON == tt TT_TILDE == tt TT_BREAK == tt TT_CONTINUE == tt TT_SEMICOL { = g_rpg_vreads `` ( __rpg_ovreads_set `` ) } {}
     } {}
-    // A `:` declaration is a STATEMENT — it must not type the enclosing
-    // block/arm as value-producing. gen_let_or_struct leaves the RHS's
-    // type in last_type as a side effect; an arm whose LAST statement is
-    // a decl then looked value-typed to gen_cond/gen_match, which (a)
-    // suppressed the Phase 2D arm-local fall-through drop ("value may
-    // flow to the phi consumer") — leaking the binding — and (b) emitted
-    // a bogus phi over the discarded decl value. `=` assignment is NOT
-    // reset here: gen_assign publishes the LHS type deliberately (its
-    // store_val legitimately feeds `?? r { F e → { = rc e } }`-shaped
-    // arm phis; see gen_assign's tail comment).
     // (…kept from here on: what is in sight now is what that `;` will see.)
     ? != 0 g_dkeep_bind { ( __defer_snap_take syms cg ) ( nurl_sym_set g_fn_escapes `__dkeep_pre__` `` ) } {}
     = g_dkeep_bind __gs_dk
-    ? == tt TT_COLON { ( nurl_set_last_type `void` ) } {}
+    ? | == tt TT_COLON == tt TT_EQ { ( nurl_set_last_type `void` ) } {}
     // Borrow checker (Phase 1): drain this statement's move stash into
     // `move` rows — placed AFTER the statement's own record so the
     // consuming call itself reads the binding while still Owned.
@@ -86804,11 +86811,7 @@ unsafe @ borrowck_fn_end i lex i syms s fname → v {
     // literal still receives the ordinary dead-value warning.
     ? & == tt TT_BACKSLASH ( seq ( nurl_sym_get syms `__last_backslash_try__` ) `1` )
     { = g_stmt_bare_value 0 } {}
-    // A `:` or `=` statement's VALUE is the pointer just stored into the
-    // binding — an alias, whatever the right-hand side was. Its own
-    // scope-exit drop owns that buffer, and a join containing such an
-    // arm publishes "not owned", so no consumer will ever free the
-    // arm's value: copying it in-arm mints a buffer nobody consumes.
+    // A declaration or store consumes its RHS; it has no owned result.
     // A `?`/`??` statement publishes its OWN alias verdict (a join whose
     // live arms are all aliases is one too) — clearing it here would make
     // an enclosing arm copy the join value, and that copy has no consumer.
@@ -88290,31 +88293,13 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
     }
 }
 
-// What an assignment's value is to whatever reads it — the arm of a `?` /
-// `??` that ends in `= x …`, joined with its sibling: the value its
-// target now holds, lent. Never a fresh owner: the target owns it, and a
-// join that took the RHS's own bit (a `?` or `??` on the right, a call's
-// result) for the arm's dropped it as a discarded statement's value — on
-// the path where the target had just received it (#132: nurldb's
-// `__pick_access` handed back an `Access` whose key it had freed).
-@ __assign_result_lent i syms → v {
-    ( nurl_sym_def syms `__last_value_hown__` `false` )
-    ( nurl_sym_def syms `__last_join_own__` `` )
-    ( nurl_sym_def syms `__last_call_ret_owned__` `` )
-    ( nurl_sym_def syms `__last_slice_owned__` `` )
-    ( nurl_sym_def syms `__last_phi_idents__` `` )
-    ( nurl_sym_def syms `__last_value_alias__` `1` )
-}
-
-unsafe @ gen_assign i lex i syms i cg → s {
+unsafe @ gen_assign i lex i syms i cg → v {
     // Borrow checker: source line of the `=` token.
     : i bck_line ( nurl_lex_line lex )
     ( nurl_lex_advance lex )
     // Field store: = . obj field val
     ? == ( nurl_lex_type lex ) TT_DOT
-    { : s __fs_v ( gen_field_store lex syms cg )
-        ( __assign_result_lent syms )
-        ^ __fs_v }
+    { ( gen_field_store lex syms cg ) ^ v }
     {}
     ? ( is_ident_tok ( nurl_lex_type lex ) )
     { : s name ( nurl_lex_val lex )
@@ -90081,21 +90066,7 @@ unsafe @ gen_assign i lex i syms i cg → s {
             ( __ptr_own_note syms name __asrc )
             ( __ptr_revive name )
         } {}
-        // Publish the LHS type as the assignment's result type. If the
-        // assignment lands as the last expression of a match arm or block
-        // ( `?? r { F e → { = err e } }` ), gen_match's phi-typing logic
-        // queries nurl_get_last_type to decide arm_type — without this it
-        // would see whatever coerce_store_val's RHS-evaluation last set,
-        // which can be the un-coerced value type (e.g. raw i64 for the
-        // RHS expression) and disagree with the stored register's actual
-        // type (`%WsErr` post-coercion), producing a phi type mismatch.
-        ( nurl_set_last_type vt )
         ? != 0 g_most_n { ( __most_wcheck syms __ud_ptr0 ) } {}
-        ( __assign_result_lent syms )
-        // A COPY: store_val may alias `val`, a tracked local this
-        // function's scope exit frees — returning the alias hands the
-        // caller freed memory once gen_* results carry ownership.
-        ^ ( nurl_str_cat store_val `` )
     }
     { ( die lex ( nurl_str_cat3
         `expected the target of '=', found ` ( tok_here lex )
@@ -91030,40 +91001,14 @@ unsafe @ __replaces_note_io i syms s name s field → v {
     ^ done
 }
 
-// The value of a store into a slice a call made, `= . ( mk ) k v`: the
-// value the element now holds, lent (__assign_result_lent), while the
-// slice lives. Where the slice is the caller's (`fl`), it is released
-// right after the store, and an element that owns memory goes with it: a
-// block ending in the store, `{ = . ( mk ) k ( string_from … ) }`, handed
-// back the String it had just freed (AGORA-1189, review of github#2697).
-// Such a store has no value: a reader of one is refused by its type. A
-// number, or a view of memory the slice does not own, is a copy, and
-// stays the store's value.
-@ __st_tmp_value i syms s fl s elem_ty s rhs0 s rhsc → s {
-    // (A closure element's value is the one the slot holds, `rhsc`: the
-    // store copied a view of an env another slot owns into it, and the env
-    // it was read from may be the one the store released — `= . cs 0
-    // . cs k`, k = 0, a block's or a `?`'s arm consuming its value cloned
-    // a freed env; review of github#2697. Any other element's value is
-    // the right-hand side's, which the store already owns as made.)
-    : s rhs ? ( __is_closure_ty elem_ty ) ( nurl_str_cat rhsc `` ) ( nurl_str_cat rhs0 `` )
-    ? ( __is_closure_ty elem_ty ) { ( nurl_set_last_type elem_ty ) } {}
-    ? == 0 ( nurl_str_len fl ) { ^ ( nurl_str_cat rhs `` ) } {}
-    ? ! | | ( __is_handle_ty elem_ty ) ( __is_closure_ty elem_ty ) ( __type_needs_drop elem_ty syms ) { ^ ( nurl_str_cat rhs `` ) } {}
-    ( nurl_set_last_type `void` )
-    = g_void_reason `this store writes into a slice a call made, which is released as the store ends, and the element it wrote goes with it: keep the slice in a binding first (': [T s ( mk )', then '= . s k v'), and read the element from there`
-    ^ ( nurl_str_cat `` `` )
-}
-
-inline @ gen_field_store i lex i syms i cg → s {
-    ? != 1 g_core_live { ^ ( __gen_field_store_body lex syms cg ) } {}
+inline @ gen_field_store i lex i syms i cg → v {
+    ? != 1 g_core_live { ( __gen_field_store_body lex syms cg ) ^ v } {}
     : i h0 g_core_os_n
     : i e0 g_core_mb_elem
     = g_core_mb_elem 0
-    : s r ( __gen_field_store_body lex syms cg )
+    ( __gen_field_store_body lex syms cg )
     ( core_field_store h0 g_core_mb_elem )
     = g_core_mb_elem e0
-    ^ r
 }
 
 // The flags a field store's destination set (__gen_field_store_body), put
@@ -91078,7 +91023,7 @@ inline @ gen_field_store i lex i syms i cg → s {
     ( nurl_sym_def syms `__field_store_manual__` man )
 }
 
-@ __gen_field_store_body i lex i syms i cg → s {
+@ __gen_field_store_body i lex i syms i cg → v {
     : i bck_line g_stmt_line
     ( nurl_lex_advance lex )  // consume '.'
     // A second '.' means the object is itself a field path. When that path
@@ -91258,7 +91203,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             ( mem_ff_putback_done syms cg )
             ( mem_slice_slot_drop_old syms cg elem_ty __st_old )
             ( __mb_slice_tmp_drop syms cg __st_fl pt pv )
-            ^ ( __st_tmp_value syms __st_fl elem_ty rhs rhsc )
+            ^ v
         }
         { : s idx_val ( gen_expr lex syms cg )
             // `nurl_get_last_type` yields a NURL type name, so the GEP's
@@ -91311,7 +91256,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             ( mem_ff_putback_done syms cg )
             ( mem_slice_slot_drop_old syms cg elem_ty __st_old )
             ( __mb_slice_tmp_drop syms cg __st_fl pt pv )
-            ^ ( __st_tmp_value syms __st_fl elem_ty rhs rhsc )
+            ^ v
         }
     }
     // Not a slice: check if this is numeric indexing or field name
@@ -91352,7 +91297,7 @@ inline @ gen_field_store i lex i syms i cg → s {
             ( nurl_print `, ` ) ( nurl_print ( nurl_llty elem_type ) )
             ( nurl_print `* ` ) ( nurl_print gep ) ( nurl_print ( mem_velem_tag syms obj_name ( nurl_llty elem_type ) ) ) ( emit_dbg_line_eol bck_line )
             ( mem_ff_putback_done syms cg )
-            ^ rhs
+            ^ v
         }
         {  // Not TT_INT: struct field name or raw-pointer variable index
             : i ptlen ( nurl_str_len pt )
@@ -91430,7 +91375,7 @@ inline @ gen_field_store i lex i syms i cg → s {
                         ( nurl_print `, ` ) ( nurl_print ( nurl_llty st ) )
                         ( nurl_print `* ` ) ( nurl_print gep ) ( nurl_print ( mem_velem_tag syms obj_name ( nurl_llty st ) ) ) ( emit_dbg_line_eol bck_line )
                         ( mem_ff_putback_done syms cg )
-                        ^ rhs
+                        ^ v
                     }
                     {  // Not an integer variable (or shadowed by a field): try field.
                         ? != 0 ( nurl_str_len fidx_s )
@@ -91544,7 +91489,7 @@ inline @ gen_field_store i lex i syms i cg → s {
                             ( nurl_print `* ` ) ( nurl_print gep ) ( emit_dbg_line_eol bck_line )
                             ( __fs_store_done syms cg __nl_alloca __nl_ffv )
                             ( __fs_late_emit )
-                            ^ rhs
+                            ^ v
                         }
                         {  // Neither integer variable nor field. Two cases
                             // reach here and both are a general index
@@ -91588,7 +91533,7 @@ inline @ gen_field_store i lex i syms i cg → s {
                                 ( nurl_print `, ` ) ( nurl_print ( nurl_llty st ) )
                                 ( nurl_print `* ` ) ( nurl_print gep ) ( nurl_print ( mem_velem_tag syms obj_name ( nurl_llty st ) ) ) ( emit_dbg_line_eol bck_line )
                                 ( mem_ff_putback_done syms cg )
-                                ^ rhs
+                                ^ v
                             }
                             { ( die lex ( nurl_str_cat3 `unknown field or variable '` fname `' — it is not a field of the struct being accessed, nor a binding in scope. Field access is prefix: '. obj field'. Check the spelling and that the field is declared on this struct.` ) ) }
                         }
@@ -91627,7 +91572,7 @@ inline @ gen_field_store i lex i syms i cg → s {
                     ( nurl_print `, ` ) ( nurl_print ( nurl_llty st ) )
                     ( nurl_print `* ` ) ( nurl_print gep ) ( nurl_print ( mem_velem_tag syms obj_name ( nurl_llty st ) ) ) ( emit_dbg_line_eol bck_line )
                     ( mem_ff_putback_done syms cg )
-                    ^ rhs
+                    ^ v
                 }
             }
             {  // Struct by value "%T": use alloca ptr from obj_name__ptr as GEP base
@@ -91849,7 +91794,7 @@ inline @ gen_field_store i lex i syms i cg → s {
                 ? __fs_slmv { ( __slice_slot_empty syms __fs_v1 ftype ) ( bck_stash_move __fs_v1 __fs_l1 ( nurl_str_cat3 `the field store that moved its buffer to '` ( nurl_str_cat3 obj_name `.` fname ) `'` ) ) } {}
                 ( __fs_store_done syms cg alloca_ptr __ffv )
                 ( __fs_late_emit )
-                ^ rhs
+                ^ v
             }
         }
     }
@@ -127158,8 +127103,6 @@ unsafe @ __canon_import_key s path → s {
         ( nurl_sym_def syms `gen_block_ret__ret_owned` `str` )
         ( nurl_sym_def syms `gen_block_stmts__ret_owned` `str` )
         ( nurl_sym_def syms `gen_let_or_struct__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_assign__ret_owned` `str` )
-        ( nurl_sym_def syms `gen_field_store__ret_owned` `str` )
         ( nurl_sym_def syms `gen_loop__ret_owned` `str` )
         ( nurl_sym_def syms `gen_foreach__ret_owned` `str` )
         ( nurl_sym_def syms `load_var__ret_owned` `str` )

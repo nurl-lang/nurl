@@ -1,5 +1,5 @@
 // closure_join_assign_arms.nu — a `?` / `??` whose arms end in assigning a
-// closure binding (`= base ( wrap base )`) yields that binding's closure.
+// closure binding has no value unless the arm then reads the closure.
 // A join nothing takes (a statement) owns nothing: an arm's own temporary
 // (a call's result) is dropped in the arm. A join whose value is taken
 // gets an owned copy from every arm (h259).
@@ -28,8 +28,8 @@ $ `stdlib/core/io.nu`
     // statement joins of call results: dropped in their arms
     ? > k 0 { ( mk k ) } { ( mk 1 ) }
     ?? @ ?i { T 1 } { T _ → { ( mk k ) } F → { ( mk 2 ) } }
-    // a value-position join with an assigning arm: its own copy
-    : ( @ i i ) g ? > k 0 { = base ( wrap base ) } { ( mk 3 ) }
+    // A value-position arm stores, then reads the closure for the join.
+    : ( @ i i ) g ? > k 0 { = base ( wrap base ) base } { ( mk 3 ) }
     : ( @ i i ) h1 . s h
     ^ + + ( base 1 ) ( h1 1 ) ( g 1 )
 }

@@ -1,5 +1,5 @@
 // arm_assigned_from_a_join_dropped_as_the_statement_value: a `?` statement whose arm ends in `= lo ? c ( f ) ( g )` beside an arm assigning another binding: the statement joined the arms' values with the RHS join's ownership bit, and dropped the "discarded" value on that path — the one `lo` had just received. nurldb's __pick_access returned an Access whose key it had freed (agora #132).
-// Closed: an assignment's value is lent to whatever reads it (`__assign_result_lent`): the arm hands its join nothing to drop.
+// An assignment is a statement. An enclosing block or arm takes no value from its target.
 // v0.79.0: accepted; ASan reported heap-use-after-free.
 // map: §7.6 | A2 | runs-clean | h371 | a ? statement whose arm ends in = x ? c ( f ) ( g ) beside an arm assigning another binding: the statement dropped the joined value as discarded, the one x had just received; an assignment's value is lent to whatever reads it
 $ `stdlib/core/vec.nu`
