@@ -1,0 +1,517 @@
+{
+  "schema": 1,
+  "kind": "wasm",
+  "workload_scale": 600,
+  "generated_utc": "2026-12-12T14:30:14Z",
+  "commit": "bf37bb76564d67a27126fbcafbf96bf238fa0437",
+  "run_url": "https://github.com/nurl-lang/nurl/actions/runs/48961552485",
+  "host": {
+    "label": "GitHub Actions ubuntu-latest runner",
+    "kernel": "Linux 7.0.0-1020-azure x86_64",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "cores": 4,
+    "mem_kb": 16366636
+  },
+  "toolchains": {
+    "nurl": "v0.101.0-21-gbf37bb765",
+    "clang": "clang version 23.1.5 (https://github.com/llvm/llvm-project 392dfff97d29b59d77e5cac6d4b6ef2585fe7117)",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "zig": "zig 0.17.1",
+    "wasmbuilder": "wasmbuilder 0.3.9",
+    "wasm_runtime_ref": "wasmtime 48.0.2 (e9f1ea232 2026-09-10)",
+    "wasm_runtime_nurl": "nwasm 3.1.7 (pure NURL)"
+  },
+  "settings": {
+    "opt": "-O2",
+    "wasm_target_c": "wasm32-wasi",
+    "wasm_target_rust": "wasm32-wasip1",
+    "max_reps": 5,
+    "budget_ms": 8000,
+    "timeout_s": 900,
+    "compile_reps": 3,
+    "interpreter_all_languages": true
+  },
+  "floor_ms": {
+    "native": { "nurl": 3.355, "c": 3.055, "rust": 3.150 },
+    "wasm_ref": { "nurl": 11.322, "c": 8.401, "rust": 27.619, "nurl_no_gc_sections": 135.760 },
+    "wasm_nwasm": { "nurl": 5.621, "c": 4.710, "rust": 6.185 }
+  },
+  "floor_compile_ms": { "nurl_frontend": 4.974, "nurl_native": 66.489, "nurl_wasm": 62.033, "nurl_wasm_no_gc_sections": 64.925, "c_native": 29.872, "c_wasm": 38.709, "rust_native": 60.870, "rust_wasm": 124.977 },
+  "benchmarks": [
+    {
+      "name": "lcg",
+      "blurb": "20M-step 64-bit LCG + xorshift",
+      "measures": "Loop-carried mul/add/shift/xor dependency the unroller cannot compose",
+      "checksum": "-8650406145409291438",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 19640.043, "c": 19640.779, "rust": 19636.038 },
+        "wasm_ref": { "nurl": 19668.254, "c": 19663.915, "rust": 19658.816, "nurl_no_gc_sections": 19783.568 },
+        "wasm_nwasm":  { "nurl": 19657.268, "c": 19651.459, "rust": 19645.476 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 5.138, "nurl_native": 76.967, "nurl_wasm": 67.747, "nurl_wasm_no_gc_sections": 68.740, "c_native": 34.987, "c_wasm": 56.521, "rust_native": 70.471, "rust_wasm": 89.662 },
+      "bytes": { "nurl_native": 11168, "nurl_wasm": 25480, "nurl_wasm_no_gc_sections": 390818, "c_native": 6176, "c_wasm": 951923, "rust_native": 4493016, "rust_wasm": 2188612 }
+    },
+    {
+      "name": "packet_classifier",
+      "blurb": "25M unpredictable branches",
+      "measures": "A data-dependent 50/50 branch the predictor cannot learn",
+      "checksum": "2699123911",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 28647.656, "c": 28652.249, "rust": 28650.716 },
+        "wasm_ref": { "nurl": 26630.195, "c": 26637.446, "rust": 26632.118, "nurl_no_gc_sections": 26746.958 },
+        "wasm_nwasm":  { "nurl": 24550.907, "c": 24549.529, "rust": 24585.152 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 5.188, "nurl_native": 78.677, "nurl_wasm": 67.335, "nurl_wasm_no_gc_sections": 67.988, "c_native": 35.861, "c_wasm": 39.770, "rust_native": 69.110, "rust_wasm": 86.467 },
+      "bytes": { "nurl_native": 11168, "nurl_wasm": 25437, "nurl_wasm_no_gc_sections": 390731, "c_native": 6176, "c_wasm": 951994, "rust_native": 4493416, "rust_wasm": 2188555 }
+    },
+    {
+      "name": "ring_write",
+      "blurb": "20M ring-buffer stores",
+      "measures": "Dependent store per iteration plus address computation",
+      "checksum": "2108043425520633427",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 21289.163, "c": 21282.571, "rust": 21280.284 },
+        "wasm_ref": { "nurl": 26220.321, "c": 26215.934, "rust": 26220.314, "nurl_no_gc_sections": 26346.560 },
+        "wasm_nwasm":  { "nurl": 22934.018, "c": 22924.315, "rust": 22934.524 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 10.098, "nurl_native": 86.123, "nurl_wasm": 79.114, "nurl_wasm_no_gc_sections": 79.415, "c_native": 39.864, "c_wasm": 39.716, "rust_native": 71.182, "rust_wasm": 80.392 },
+      "bytes": { "nurl_native": 11504, "nurl_wasm": 25538, "nurl_wasm_no_gc_sections": 391027, "c_native": 6368, "c_wasm": 952268, "rust_native": 4493432, "rust_wasm": 2188596 }
+    },
+    {
+      "name": "histogram_bins",
+      "blurb": "20M binned increments",
+      "measures": "Read-modify-write at a data-dependent index",
+      "checksum": "15121316676",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 19880.770, "c": 19869.869, "rust": 19869.612 },
+        "wasm_ref": { "nurl": 25876.809, "c": 23704.724, "rust": 25109.020, "nurl_no_gc_sections": 26317.024 },
+        "wasm_nwasm":  { "nurl": 20420.882, "c": 20893.765, "rust": 20425.907 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 10.009, "nurl_native": 86.551, "nurl_wasm": 77.177, "nurl_wasm_no_gc_sections": 79.149, "c_native": 38.419, "c_wasm": 39.488, "rust_native": 73.029, "rust_wasm": 87.362 },
+      "bytes": { "nurl_native": 11760, "nurl_wasm": 25635, "nurl_wasm_no_gc_sections": 390893, "c_native": 6608, "c_wasm": 952469, "rust_native": 4493680, "rust_wasm": 2188700 }
+    },
+    {
+      "name": "prefix_scan",
+      "blurb": "1M 16-wide prefix scans",
+      "measures": "Store-bound fill then a serial load/add dependency chain",
+      "checksum": "1138306325",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 10576.664, "c": 10578.702, "rust": 10588.038 },
+        "wasm_ref": { "nurl": 4469.485, "c": 4340.179, "rust": 4461.371, "nurl_no_gc_sections": 4565.903 },
+        "wasm_nwasm":  { "nurl": 3283.752, "c": 4339.605, "rust": 3290.064 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 2, "c": 1, "rust": 2 }
+      },
+      "compile_ms": { "nurl_frontend": 10.118, "nurl_native": 86.502, "nurl_wasm": 79.847, "nurl_wasm_no_gc_sections": 81.043, "c_native": 37.555, "c_wasm": 38.519, "rust_native": 70.775, "rust_wasm": 90.502 },
+      "bytes": { "nurl_native": 11408, "nurl_wasm": 25889, "nurl_wasm_no_gc_sections": 391160, "c_native": 6424, "c_wasm": 953245, "rust_native": 4493648, "rust_wasm": 2188956 }
+    },
+    {
+      "name": "binary_search",
+      "blurb": "5M lower-bound searches",
+      "measures": "Pointer-chasing: each load address depends on the last compare",
+      "checksum": "3613496341",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 18347.256, "c": 15983.360, "rust": 21384.524 },
+        "wasm_ref": { "nurl": 29183.898, "c": 30602.894, "rust": 29622.083, "nurl_no_gc_sections": 29322.857 },
+        "wasm_nwasm":  { "nurl": 24423.395, "c": 25584.710, "rust": 27186.381 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 10.518, "nurl_native": 89.461, "nurl_wasm": 79.233, "nurl_wasm_no_gc_sections": 79.726, "c_native": 36.490, "c_wasm": 40.223, "rust_native": 73.821, "rust_wasm": 83.527 },
+      "bytes": { "nurl_native": 12360, "nurl_wasm": 25647, "nurl_wasm_no_gc_sections": 390905, "c_native": 6760, "c_wasm": 953000, "rust_native": 4494328, "rust_wasm": 2189460 }
+    },
+    {
+      "name": "sort_window",
+      "blurb": "2M 8-element bubble sorts",
+      "measures": "Branchless compare/exchange mill over a 64-byte window (~50 cmovs/iter)",
+      "checksum": "4357421800",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 13426.619, "c": 34732.183, "rust": 13128.028 },
+        "wasm_ref": { "nurl": 19559.145, "c": 15881.315, "rust": 15505.450, "nurl_no_gc_sections": 18952.308 },
+        "wasm_nwasm":  { "nurl": 19510.652, "c": 18471.638, "rust": 17797.336 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 10.361, "nurl_native": 91.625, "nurl_wasm": 90.630, "nurl_wasm_no_gc_sections": 86.840, "c_native": 39.604, "c_wasm": 67.091, "rust_native": 77.001, "rust_wasm": 92.760 },
+      "bytes": { "nurl_native": 11600, "nurl_wasm": 25914, "nurl_wasm_no_gc_sections": 391555, "c_native": 6408, "c_wasm": 953541, "rust_native": 4493744, "rust_wasm": 2189052 }
+    },
+    {
+      "name": "bloom_filter",
+      "blurb": "4M Bloom-filter queries",
+      "measures": "Four unpredictable loads per query over a 2 KB working set",
+      "checksum": "1411544748",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 7217.344, "c": 8670.254, "rust": 8675.529 },
+        "wasm_ref": { "nurl": 7933.973, "c": 8215.092, "rust": 7684.047, "nurl_no_gc_sections": 7997.976 },
+        "wasm_nwasm":  { "nurl": 6396.271, "c": 6461.709, "rust": 6491.632 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 10.812, "nurl_native": 89.139, "nurl_wasm": 84.442, "nurl_wasm_no_gc_sections": 82.525, "c_native": 39.330, "c_wasm": 38.421, "rust_native": 72.510, "rust_wasm": 82.051 },
+      "bytes": { "nurl_native": 11664, "nurl_wasm": 25778, "nurl_wasm_no_gc_sections": 391309, "c_native": 6512, "c_wasm": 953532, "rust_native": 4493608, "rust_wasm": 2188814 }
+    },
+    {
+      "name": "hash_join",
+      "blurb": "5M hash-table probes",
+      "measures": "Cheap Bloom early-out plus a rare, branchy join path",
+      "checksum": "0",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 11867.201, "c": 13361.059, "rust": 13437.501 },
+        "wasm_ref": { "nurl": 19867.679, "c": 18306.990, "rust": 18962.130, "nurl_no_gc_sections": 18230.725 },
+        "wasm_nwasm":  { "nurl": 17919.167, "c": 18075.502, "rust": 18194.899 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 13.006, "nurl_native": 142.145, "nurl_wasm": 128.781, "nurl_wasm_no_gc_sections": 129.019, "c_native": 59.307, "c_wasm": 38.613, "rust_native": 100.838, "rust_wasm": 212.641 },
+      "bytes": { "nurl_native": 18984, "nurl_wasm": 27818, "nurl_wasm_no_gc_sections": 394024, "c_native": 8480, "c_wasm": 960599, "rust_native": 4495840, "rust_wasm": 2191115 }
+    },
+    {
+      "name": "sieve",
+      "blurb": "Sieve of Eratosthenes to 10M",
+      "measures": "Irregular-stride byte writes, then one linear scan",
+      "checksum": "398747400",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 8481.342, "c": 8415.645, "rust": 8307.968 },
+        "wasm_ref": { "nurl": 9717.192, "c": 12285.882, "rust": 12141.572, "nurl_no_gc_sections": 12117.541 },
+        "wasm_nwasm":  { "nurl": 11803.669, "c": 11996.494, "rust": 9336.463 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 10.205, "nurl_native": 89.921, "nurl_wasm": 80.260, "nurl_wasm_no_gc_sections": 80.275, "c_native": 42.736, "c_wasm": 40.386, "rust_native": 81.344, "rust_wasm": 91.940 },
+      "bytes": { "nurl_native": 11808, "nurl_wasm": 25616, "nurl_wasm_no_gc_sections": 390903, "c_native": 7016, "c_wasm": 953170, "rust_native": 4492992, "rust_wasm": 2188584 }
+    },
+    {
+      "name": "fib",
+      "blurb": "Recursive fib(35)",
+      "measures": "The call/return path: ~15M calls after LLVM turns one recursion into a loop",
+      "checksum": "5536479000",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 12167.705, "c": 12730.161, "rust": 14633.601 },
+        "wasm_ref": { "nurl": 20119.149, "c": 19169.419, "rust": 18636.585, "nurl_no_gc_sections": 20280.675 },
+        "wasm_nwasm":  { "nurl": 14150.404, "c": 14158.360, "rust": 13718.443 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 5.385, "nurl_native": 79.433, "nurl_wasm": 68.623, "nurl_wasm_no_gc_sections": 68.557, "c_native": 36.384, "c_wasm": 39.269, "rust_native": 69.554, "rust_wasm": 81.806 },
+      "bytes": { "nurl_native": 11192, "nurl_wasm": 25436, "nurl_wasm_no_gc_sections": 390656, "c_native": 6272, "c_wasm": 951959, "rust_native": 4492560, "rust_wasm": 2188190 }
+    },
+    {
+      "name": "collatz",
+      "blurb": "Longest Collatz chain below 100k",
+      "measures": "Control-flow-heavy inner loop with no array at all",
+      "checksum": "744",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 8783.642, "c": 8762.295, "rust": 8756.461 },
+        "wasm_ref": { "nurl": 14343.488, "c": 14360.366, "rust": 14332.027, "nurl_no_gc_sections": 14459.545 },
+        "wasm_nwasm":  { "nurl": 14264.339, "c": 14279.126, "rust": 14280.258 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 5.396, "nurl_native": 79.069, "nurl_wasm": 69.009, "nurl_wasm_no_gc_sections": 69.715, "c_native": 34.863, "c_wasm": 39.633, "rust_native": 69.876, "rust_wasm": 78.046 },
+      "bytes": { "nurl_native": 11104, "nurl_wasm": 25421, "nurl_wasm_no_gc_sections": 390763, "c_native": 6136, "c_wasm": 952011, "rust_native": 4492448, "rust_wasm": 2188168 }
+    },
+    {
+      "name": "matmul",
+      "blurb": "256x256 integer matrix product",
+      "measures": "Triple-nested loop, flat indexing, column-strided reads",
+      "checksum": "235929565",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 20123.452, "c": 20495.636, "rust": 20174.360 },
+        "wasm_ref": { "nurl": 17537.981, "c": 14412.961, "rust": 13140.845, "nurl_no_gc_sections": 17645.810 },
+        "wasm_nwasm":  { "nurl": 15422.279, "c": 11417.399, "rust": 10955.162 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 10.291, "nurl_native": 93.345, "nurl_wasm": 80.939, "nurl_wasm_no_gc_sections": 82.000, "c_native": 42.765, "c_wasm": 38.879, "rust_native": 85.320, "rust_wasm": 92.099 },
+      "bytes": { "nurl_native": 12112, "nurl_wasm": 25883, "nurl_wasm_no_gc_sections": 391141, "c_native": 7112, "c_wasm": 953803, "rust_native": 4493840, "rust_wasm": 2189310 }
+    },
+    {
+      "name": "json_parse",
+      "blurb": "20 parses of a 64 KB document",
+      "measures": "Allocator pressure, string handling, recursive descent",
+      "checksum": "12000",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 1718.812, "c": 4654.140, "rust": 6952.690 },
+        "wasm_ref": { "nurl": 4952.735, "c": 2702.567, "rust": 5159.255, "nurl_no_gc_sections": 5115.156 },
+        "wasm_nwasm":  { "nurl": 5183.948, "c": 2428.391, "rust": 5365.647 }
+      },
+      "reps": {
+        "native":   { "nurl": 4, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 2, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 3, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 35.918, "nurl_native": 318.044, "nurl_wasm": 273.789, "nurl_wasm_no_gc_sections": 278.154, "c_native": 62.434, "c_wasm": 41.021, "rust_native": 153.847, "rust_wasm": 140.038 },
+      "bytes": { "nurl_native": 40616, "nurl_wasm": 47359, "nurl_wasm_no_gc_sections": 404860, "c_native": 10040, "c_wasm": 1045239, "rust_native": 4507112, "rust_wasm": 2219695 }
+    },
+    {
+      "name": "nbody",
+      "blurb": "500k n-body integration steps",
+      "measures": "IEEE-754 doubles: sqrt and divide throughput, the FPU rather than the ALU",
+      "checksum": "4595259955815426647",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 20605.152, "c": 22342.017, "rust": 19546.508 },
+        "wasm_ref": { "nurl": 19890.592, "c": 19983.235, "rust": 19779.768, "nurl_no_gc_sections": 20025.025 },
+        "wasm_nwasm":  { "nurl": 23767.500, "c": 20057.150, "rust": 21542.440 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 12.219, "nurl_native": 101.597, "nurl_wasm": 100.878, "nurl_wasm_no_gc_sections": 101.252, "c_native": 53.639, "c_wasm": 41.225, "rust_native": 93.860, "rust_wasm": 102.858 },
+      "bytes": { "nurl_native": 13032, "nurl_wasm": 27490, "nurl_wasm_no_gc_sections": 392748, "c_native": 8112, "c_wasm": 956112, "rust_native": 4494312, "rust_wasm": 2189861 }
+    },
+    {
+      "name": "safe_record_array",
+      "blurb": "10M by-value record updates in a Vec",
+      "measures": "Aggregate layout, by-value pass/return and whole-record moves through the safe, bounds-checked Vec API",
+      "checksum": "5192740105084098478",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 27920.374, "c": 27247.100, "rust": 32825.265 },
+        "wasm_ref": { "nurl": 37510.206, "c": 34424.234, "rust": 34316.681, "nurl_no_gc_sections": 37859.728 },
+        "wasm_nwasm":  { "nurl": 38434.089, "c": 36041.588, "rust": 36289.437 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 13.140, "nurl_native": 201.019, "nurl_wasm": 114.644, "nurl_wasm_no_gc_sections": 114.204, "c_native": 42.919, "c_wasm": 66.706, "rust_native": 90.141, "rust_wasm": 110.978 },
+      "bytes": { "nurl_native": 32240, "nurl_wasm": 36503, "nurl_wasm_no_gc_sections": 393588, "c_native": 6872, "c_wasm": 955718, "rust_native": 4494568, "rust_wasm": 2190008 }
+    },
+    {
+      "name": "payload_state_machine",
+      "blurb": "10M events through an enum/result state machine",
+      "measures": "Payload-bearing enum, option and result matches; an owned String on the error exit",
+      "checksum": "4593914653205899257",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 38940.895, "c": 36673.604, "rust": 37353.343 },
+        "wasm_ref": { "nurl": 84629.310, "c": 53281.557, "rust": 53146.785, "nurl_no_gc_sections": 84934.780 },
+        "wasm_nwasm":  { "nurl": 92457.594, "c": 52338.755, "rust": 53876.811 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 18.209, "nurl_native": 179.073, "nurl_wasm": 129.240, "nurl_wasm_no_gc_sections": 129.194, "c_native": 44.118, "c_wasm": 38.031, "rust_native": 91.971, "rust_wasm": 96.986 },
+      "bytes": { "nurl_native": 26568, "nurl_wasm": 33564, "nurl_wasm_no_gc_sections": 394052, "c_native": 7048, "c_wasm": 957976, "rust_native": 4495184, "rust_wasm": 2190225 }
+    },
+    {
+      "name": "captured_closure_queue",
+      "blurb": "10M calls through a queue of 16 closures",
+      "measures": "Indirect calls through heap environments of five capture shapes, the queue refilled as it runs",
+      "checksum": "5775802101480076528",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 50844.709, "c": 42331.473, "rust": 50479.749 },
+        "wasm_ref": { "nurl": 80872.092, "c": 72487.093, "rust": 76846.765, "nurl_no_gc_sections": 82107.495 },
+        "wasm_nwasm":  { "nurl": 96033.207, "c": 74071.639, "rust": 86817.987 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 16.220, "nurl_native": 227.877, "nurl_wasm": 139.900, "nurl_wasm_no_gc_sections": 148.347, "c_native": 47.997, "c_wasm": 38.982, "rust_native": 113.165, "rust_wasm": 113.402 },
+      "bytes": { "nurl_native": 37336, "nurl_wasm": 39233, "nurl_wasm_no_gc_sections": 395806, "c_native": 9120, "c_wasm": 961941, "rust_native": 4500288, "rust_wasm": 2193360 }
+    },
+    {
+      "name": "dynamic_method_mix",
+      "blurb": "10M two-method calls on 64 trait objects",
+      "measures": "Vtable dispatch on a receiver of input-chosen type: two indirect calls per step",
+      "checksum": "3225130831199114420",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 74976.979, "c": 64376.459, "rust": 59511.836 },
+        "wasm_ref": { "nurl": 103803.348, "c": 95482.749, "rust": 97693.974, "nurl_no_gc_sections": 106657.837 },
+        "wasm_nwasm":  { "nurl": 114421.169, "c": 117568.721, "rust": 124538.932 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 15.125, "nurl_native": 228.524, "nurl_wasm": 141.645, "nurl_wasm_no_gc_sections": 142.430, "c_native": 47.689, "c_wasm": 40.274, "rust_native": 109.086, "rust_wasm": 111.308 },
+      "bytes": { "nurl_native": 36376, "nurl_wasm": 38135, "nurl_wasm_no_gc_sections": 395563, "c_native": 8872, "c_wasm": 959301, "rust_native": 4498336, "rust_wasm": 2192050 }
+    },
+    {
+      "name": "csv_table_pipeline",
+      "blurb": "4 parses + scans of a 100k-row RFC 4180 table",
+      "measures": "The stdlib CSVTable hot path: quote-aware parse, cell index, zero-copy views, allocation",
+      "checksum": "5660479789786776355",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 29778.546, "c": 48165.606, "rust": 29212.976 },
+        "wasm_ref": { "nurl": 62953.811, "c": 56895.233, "rust": 47832.873, "nurl_no_gc_sections": 62526.867 },
+        "wasm_nwasm":  { "nurl": 60575.564, "c": 55091.378, "rust": 47237.261 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 62.606, "nurl_native": 500.066, "nurl_wasm": 448.945, "nurl_wasm_no_gc_sections": 455.648, "c_native": 120.049, "c_wasm": 39.086, "rust_native": 214.047, "rust_wasm": 214.821 },
+      "bytes": { "nurl_native": 69000, "nurl_wasm": 70056, "nurl_wasm_no_gc_sections": 414283, "c_native": 17232, "c_wasm": 988521, "rust_native": 4505088, "rust_wasm": 2199746 }
+    },
+    {
+      "name": "chacha20",
+      "blurb": "ChaCha20 over 16 MiB (RFC 8439)",
+      "measures": "32-bit add/rotate/xor rounds; NURL calls stdlib chacha20_xor (v128 lanes)",
+      "checksum": "6133757260871302443",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 1925.419, "c": 18598.835, "rust": 20193.277 },
+        "wasm_ref": { "nurl": 18496.860, "c": 21556.731, "rust": 21286.186, "nurl_no_gc_sections": 19742.967 },
+        "wasm_nwasm":  { "nurl": 18471.713, "c": 22878.857, "rust": 23379.474 }
+      },
+      "reps": {
+        "native":   { "nurl": 4, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 51.923, "nurl_native": 495.787, "nurl_wasm": 686.932, "nurl_wasm_no_gc_sections": 691.252, "c_native": 59.056, "c_wasm": 40.460, "rust_native": 109.628, "rust_wasm": 117.350 },
+      "bytes": { "nurl_native": 45552, "nurl_wasm": 39493, "nurl_wasm_no_gc_sections": 468283, "c_native": 7648, "c_wasm": 959598, "rust_native": 4494016, "rust_wasm": 2189784 }
+    },
+    {
+      "name": "poly1305",
+      "blurb": "Poly1305 MACs over 64 MiB (RFC 8439)",
+      "measures": "Serial 64x64->128 multiply/carry chain through the accumulator, radix 2^44",
+      "checksum": "1209724446057737957",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 5566.532, "c": 10178.292, "rust": 10234.396 },
+        "wasm_ref": { "nurl": 54508.515, "c": 51224.646, "rust": 62650.870, "nurl_no_gc_sections": 54611.742 },
+        "wasm_nwasm":  { "nurl": 30479.416, "c": 27045.928, "rust": 27956.072 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 44.614, "nurl_native": 385.145, "nurl_wasm": 347.910, "nurl_wasm_no_gc_sections": 349.263, "c_native": 66.012, "c_wasm": 40.161, "rust_native": 114.828, "rust_wasm": 123.308 },
+      "bytes": { "nurl_native": 38424, "nurl_wasm": 35016, "nurl_wasm_no_gc_sections": 432662, "c_native": 7520, "c_wasm": 957647, "rust_native": 4493824, "rust_wasm": 2189477 }
+    },
+    {
+      "name": "blake2b",
+      "blurb": "BLAKE2b-512 over 32 MiB (RFC 7693)",
+      "measures": "64-bit add/xor/rotate G mixes with SIGMA-permuted message gathers",
+      "checksum": "954987538080118933",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 21200.503, "c": 33368.570, "rust": 36749.248 },
+        "wasm_ref": { "nurl": 23494.443, "c": 37345.676, "rust": 45509.615, "nurl_no_gc_sections": 23618.312 },
+        "wasm_nwasm":  { "nurl": 25856.801, "c": 40641.983, "rust": 49141.671 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 27.252, "nurl_native": 325.005, "nurl_wasm": 231.766, "nurl_wasm_no_gc_sections": 232.733, "c_native": 59.098, "c_wasm": 40.152, "rust_native": 118.380, "rust_wasm": 124.195 },
+      "bytes": { "nurl_native": 39192, "nurl_wasm": 43411, "nurl_wasm_no_gc_sections": 403366, "c_native": 9072, "c_wasm": 962125, "rust_native": 4496384, "rust_wasm": 2191853 }
+    },
+    {
+      "name": "sha512",
+      "blurb": "SHA-512 over 16 MiB (FIPS 180-4)",
+      "measures": "80-round 64-bit serial compression chain plus the message schedule",
+      "checksum": "427354359209170830",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 22568.080, "c": 23867.261, "rust": 24241.416 },
+        "wasm_ref": { "nurl": 26973.152, "c": 28036.782, "rust": 28517.300, "nurl_no_gc_sections": 27085.289 },
+        "wasm_nwasm":  { "nurl": 27081.674, "c": 29291.159, "rust": 30530.532 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 24.660, "nurl_native": 326.683, "nurl_wasm": 212.934, "nurl_wasm_no_gc_sections": 214.142, "c_native": 52.175, "c_wasm": 40.642, "rust_native": 105.220, "rust_wasm": 111.665 },
+      "bytes": { "nurl_native": 36728, "nurl_wasm": 41565, "nurl_wasm_no_gc_sections": 401073, "c_native": 8368, "c_wasm": 958640, "rust_native": 4495040, "rust_wasm": 2190793 }
+    },
+    {
+      "name": "x25519",
+      "blurb": "1000 chained X25519 scalar mults (RFC 7748)",
+      "measures": "Montgomery ladder over GF(2^255-19): radix-2^51 128-bit field multiplies",
+      "checksum": "3113131106907158931",
+      "verified": true,
+      "run_ms": {
+        "native":   { "nurl": 15949.710, "c": 28078.796, "rust": 26708.768 },
+        "wasm_ref": { "nurl": 126406.880, "c": 160708.243, "rust": 209694.125, "nurl_no_gc_sections": 149477.706 },
+        "wasm_nwasm":  { "nurl": 72025.237, "c": 71811.996, "rust": 71930.990 }
+      },
+      "reps": {
+        "native":   { "nurl": 1, "c": 1, "rust": 1 },
+        "wasm_ref": { "nurl": 1, "c": 1, "rust": 1, "nurl_no_gc_sections": 1 },
+        "wasm_nwasm":  { "nurl": 1, "c": 1, "rust": 1 }
+      },
+      "compile_ms": { "nurl_frontend": 38.139, "nurl_native": 1078.621, "nurl_wasm": 701.082, "nurl_wasm_no_gc_sections": 701.935, "c_native": 469.764, "c_wasm": 40.493, "rust_native": 541.874, "rust_wasm": 565.447 },
+      "bytes": { "nurl_native": 46816, "nurl_wasm": 48744, "nurl_wasm_no_gc_sections": 423064, "c_native": 40312, "c_wasm": 1203753, "rust_native": 4527024, "rust_wasm": 2244457 }
+    }
+  ]
+}
