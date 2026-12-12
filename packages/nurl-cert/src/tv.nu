@@ -4038,6 +4038,7 @@ $ `tv_core.nu`
                             } {}
                             ( vec_push [TvOp] ops rput )
                             ( ll_map_del . meta ret_own_slot cr_s )
+                            ( ll_map_del . meta reg_slot cr_s )
                             ? > ( map_len [String i] . meta shuttle_val ) 0 {
                                 : ( Vec String ) sks_r ( map_keys [String i] . meta shuttle_val )
                                 : ~ i ski_r 0
