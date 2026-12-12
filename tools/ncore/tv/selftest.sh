@@ -1876,6 +1876,169 @@ case "$("$NURL_CERT" tv "$TMP/rsink_pp.ll" --sums "$TMP/rsink_pp.core" --fn __nu
   *) echo "FAIL: raw_sink_param_same_path_double_free not caught as mismatch"; fail=1 ;;
 esac
 
+# 12. (AGORA-1212, AGORA-1213) raw-text nullness carried across edges & joins
+# (including loop pre-store release), null loads right after own release, and
+# proven-null register copies into raw slots.
+cat > "$TMP/rnull.core" <<'EOF'
+sum	nurl_str_int	1	ret_owned=str	body_done=1
+EOF
+cat > "$TMP/rnull.ll" <<'EOF'
+declare i8* @nurl_str_int(i64)
+declare void @nurl_free(i8*)
+define linkonce_odr void @__nurl_rawstr_release(i1 %c, ptr %p) alwaysinline {
+entry:
+  br i1 %c, label %t, label %x
+t:
+  %v = load i8*, ptr %p
+  store i8* null, ptr %p
+  call void @nurl_free(i8* %v)
+  br label %x
+x:
+  ret void
+}
+define i64 @__nurl_fn.raw_null_across_edge() {
+entry:
+  %s = alloca i8*
+  store i8* null, i8** %s
+  br label %next
+next:
+  call void @__nurl_rawstr_release(i1 true, ptr %s)
+  ret i64 0
+}
+define i64 @__nurl_fn.raw_null_both_join_paths(i1 %c) {
+entry:
+  %s = alloca i8*
+  store i8* null, i8** %s
+  br i1 %c, label %then, label %else
+then:
+  %r1 = call i8* @nurl_str_int(i64 1)
+  store i8* %r1, i8** %s
+  call void @__nurl_rawstr_release(i1 true, ptr %s)
+  br label %join
+else:
+  %r2 = call i8* @nurl_str_int(i64 2)
+  store i8* %r2, i8** %s
+  call void @__nurl_rawstr_release(i1 true, ptr %s)
+  br label %join
+join:
+  call void @__nurl_rawstr_release(i1 true, ptr %s)
+  ret i64 0
+}
+define i64 @__nurl_fn.raw_null_only_one_join_path(i1 %c) {
+entry:
+  %s = alloca i8*
+  br i1 %c, label %then, label %else
+then:
+  store i8* null, i8** %s
+  br label %join
+else:
+  br label %join
+join:
+  call void @__nurl_rawstr_release(i1 true, ptr %s)
+  ret i64 0
+}
+define i64 @__nurl_fn.raw_null_loop_pre_store_release(i1 %c) {
+entry:
+  %s = alloca i8*
+  store i8* null, i8** %s
+  br label %hdr
+hdr:
+  br i1 %c, label %body, label %exit
+body:
+  call void @__nurl_rawstr_release(i1 true, ptr %s)
+  %r = call i8* @nurl_str_int(i64 1)
+  store i8* %r, i8** %s
+  call void @__nurl_rawstr_release(i1 true, ptr %s)
+  br label %hdr
+exit:
+  call void @__nurl_rawstr_release(i1 true, ptr %s)
+  ret i64 0
+}
+define i64 @__nurl_fn.raw_null_loop_alias_rel_backedge(i1 %c) {
+entry:
+  %s = alloca i8*
+  %t = alloca i8*
+  store i8* null, i8** %s
+  store i8* null, i8** %t
+  br label %hdr
+hdr:
+  br i1 %c, label %body, label %exit
+body:
+  call void @__nurl_rawstr_release(i1 true, ptr %s)
+  %r = call i8* @nurl_str_int(i64 1)
+  store i8* %r, i8** %s
+  store i8* %r, i8** %t
+  call void @__nurl_rawstr_release(i1 true, ptr %t)
+  br label %hdr
+exit:
+  ret i64 0
+}
+define i64 @__nurl_fn.raw_null_load_after_own_release() {
+entry:
+  %a = alloca i8*
+  %b = alloca i8*
+  store i8* null, i8** %a
+  %r = call i8* @nurl_str_int(i64 1)
+  store i8* %r, i8** %a
+  call void @__nurl_rawstr_release(i1 true, ptr %a)
+  %v = load i8*, i8** %a
+  store i8* %v, i8** %b
+  call void @__nurl_rawstr_release(i1 true, ptr %b)
+  ret i64 0
+}
+define i64 @__nurl_fn.raw_dangling_load_after_alias_release(i1 %c) {
+entry:
+  %a = alloca i8*
+  %b = alloca i8*
+  store i8* null, i8** %a
+  store i8* null, i8** %b
+  br i1 %c, label %then, label %else
+then:
+  %r = call i8* @nurl_str_int(i64 1)
+  store i8* %r, i8** %a
+  store i8* %r, i8** %b
+  call void @__nurl_rawstr_release(i1 true, ptr %b)
+  %v = load i8*, i8** %a
+  ret i64 0
+else:
+  call void @__nurl_rawstr_release(i1 true, ptr %a)
+  ret i64 0
+}
+define i64 @__nurl_fn.raw_proven_null_stored_over_live() {
+entry:
+  %a = alloca i8*
+  %b = alloca i8*
+  store i8* null, i8** %a
+  store i8* null, i8** %b
+  %r = call i8* @nurl_str_int(i64 1)
+  store i8* %r, i8** %b
+  %v = load i8*, i8** %a
+  store i8* %v, i8** %b
+  call void @__nurl_rawstr_release(i1 true, ptr %a)
+  call void @__nurl_rawstr_release(i1 true, ptr %b)
+  ret i64 0
+}
+EOF
+vok __nurl_fn.raw_null_across_edge "$TMP/rnull.ll" --sums "$TMP/rnull.core" --fn __nurl_fn.raw_null_across_edge || { echo "FAIL: raw_null_across_edge did not validate"; fail=1; }
+vok __nurl_fn.raw_null_both_join_paths "$TMP/rnull.ll" --sums "$TMP/rnull.core" --fn __nurl_fn.raw_null_both_join_paths || { echo "FAIL: raw_null_both_join_paths did not validate"; fail=1; }
+vok __nurl_fn.raw_null_loop_pre_store_release "$TMP/rnull.ll" --sums "$TMP/rnull.core" --fn __nurl_fn.raw_null_loop_pre_store_release || { echo "FAIL: raw_null_loop_pre_store_release did not validate"; fail=1; }
+vok __nurl_fn.raw_null_load_after_own_release "$TMP/rnull.ll" --sums "$TMP/rnull.core" --fn __nurl_fn.raw_null_load_after_own_release || { echo "FAIL: raw_null_load_after_own_release did not validate"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/rnull.ll" --sums "$TMP/rnull.core" --fn __nurl_fn.raw_null_only_one_join_path | tail -1)" in
+  *"mismatch 1") echo "ok: raw_null_only_one_join_path caught (mismatch 1)" ;;
+  *) echo "FAIL: raw_null_only_one_join_path not caught as mismatch"; fail=1 ;;
+esac
+case "$("$NURL_CERT" tv "$TMP/rnull.ll" --sums "$TMP/rnull.core" --fn __nurl_fn.raw_null_loop_alias_rel_backedge | tail -1)" in
+  *"mismatch 1") echo "ok: raw_null_loop_alias_rel_backedge caught (mismatch 1)" ;;
+  *) echo "FAIL: raw_null_loop_alias_rel_backedge not caught as mismatch"; fail=1 ;;
+esac
+case "$("$NURL_CERT" tv "$TMP/rnull.ll" --sums "$TMP/rnull.core" --fn __nurl_fn.raw_dangling_load_after_alias_release | tail -1)" in
+  *"mismatch 1") echo "ok: raw_dangling_load_after_alias_release caught (mismatch 1)" ;;
+  *) echo "FAIL: raw_dangling_load_after_alias_release not caught as mismatch"; fail=1 ;;
+esac
+if "$NURL_CERT" tv "$TMP/rnull.ll" --sums "$TMP/rnull.core" --fn __nurl_fn.raw_proven_null_stored_over_live -v | grep -qF "null stored over a value the slot owns"; then
+  echo "ok: raw_proven_null_stored_over_live refused"
+else echo "FAIL: raw_proven_null_stored_over_live not refused"; fail=1; fi
+
 # The Lean route of every refusal (AGORA-1056)
 for br in "$REF_DIR"/*.broken; do
   [ -e "$br" ] || continue

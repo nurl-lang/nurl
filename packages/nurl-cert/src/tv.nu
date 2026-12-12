@@ -831,6 +831,12 @@ $ `tv_core.nu`
     // (AGORA-1209) non-escaping local shuttle `alloca i8*` -> virtual slot
     // holding the hand-over currently stored in it
     ( HashMap String i ) shuttle_val
+    // (AGORA-1212, AGORA-1213) per tracked alloca slot: known null on every
+    // incoming path (intersected at joins), and may hold an unset copied value
+    // (unioned at joins); plus proven-null registers (intersected at joins)
+    ( Vec b ) raw_null
+    ( Vec b ) raw_unk
+    ( HashMap String i ) reg_null
 }
 
 @ __tv_clone_i_vec ( Vec i ) v → ( Vec i ) {
@@ -871,7 +877,7 @@ $ `tv_core.nu`
     ^ o
 }
 
-@ __tv_meta_init i n_alloca → TvMeta {
+@ __tv_meta_init i n_alloca b has_raw → TvMeta {
     : ( Vec i ) fv ( vec_new [i] )
     : ( Vec b ) fp ( vec_new [b] )
     : ( Vec i ) ps ( vec_new [i] )
@@ -880,6 +886,8 @@ $ `tv_core.nu`
     : ( Vec b ) sm ( vec_new [b] )
     : ( Vec String ) jf ( vec_new [String] )
     : ( Vec ( Vec i ) ) smb ( vec_new [( Vec i )] )
+    : ( Vec b ) rnul ( vec_new [b] )
+    : ( Vec b ) runk ( vec_new [b] )
     : ~ i k 0
     ~ < k n_alloca {
         ( vec_push [i] fv -1 )
@@ -890,6 +898,10 @@ $ `tv_core.nu`
         ( vec_push [b] sm F )
         ( vec_push [String] jf ( string_new ) )
         ( vec_push [( Vec i )] smb ( vec_new [i] ) )
+        ? has_raw {
+            ( vec_push [b] rnul F )
+            ( vec_push [b] runk F )
+        } {}
         = k + k 1
     }
     ^ @ TvMeta {
@@ -906,6 +918,8 @@ $ `tv_core.nu`
         ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
+        ( map_new [String i] )
+        rnul runk
         ( map_new [String i] )
     }
 }
@@ -941,6 +955,9 @@ $ `tv_core.nu`
         ( __tv_clone_map . m agg_tmpn )
         ( __tv_clone_map . m ret_own_slot )
         ( __tv_clone_map . m shuttle_val )
+        ( __tv_clone_b_vec . m raw_null )
+        ( __tv_clone_b_vec . m raw_unk )
+        ( __tv_clone_map . m reg_null )
     }
 }
 
@@ -1042,6 +1059,21 @@ $ `tv_core.nu`
         } {}
         = k + k 1
     }
+    : i nr ( vec_len [b] . a raw_null )
+    ? > nr 0 {
+        = k 0
+        ~ < k nr {
+            ? & ( vec_at [b] . a raw_null k ) ! ( vec_at [b] . b raw_null k ) {
+                ( vec_set [b] . a raw_null k F )
+                = chg T
+            } {}
+            ? & ( vec_at [b] . b raw_unk k ) ! ( vec_at [b] . a raw_unk k ) {
+                ( vec_set [b] . a raw_unk k T )
+                = chg T
+            } {}
+            = k + k 1
+        }
+    } {}
     // Intersect known non-drop-flag bools
     ? > ( map_len [String i] . a nflag_v ) 0 {
         : ( Vec String ) nks ( map_keys [String i] . a nflag_v )
@@ -1215,6 +1247,19 @@ $ `tv_core.nu`
             : s ky ( string_data ( vec_at [String] shks k ) )
             ? | ! ( ll_map_has . b shuttle_val ky ) != ( ll_map_get . a shuttle_val ky ) ( ll_map_get . b shuttle_val ky ) {
                 ( ll_map_del . a shuttle_val ky )
+                = chg T
+            } {}
+            = k + k 1
+        }
+    } {}
+    ? > ( map_len [String i] . a reg_null ) 0 {
+        : ( Vec String ) rnks ( map_keys [String i] . a reg_null )
+        : i nrnk ( vec_len [String] rnks )
+        = k 0
+        ~ < k nrnk {
+            : s ky ( string_data ( vec_at [String] rnks k ) )
+            ? ! ( ll_map_has . b reg_null ky ) {
+                ( ll_map_del . a reg_null ky )
                 = chg T
             } {}
             = k + k 1
@@ -2918,29 +2963,6 @@ $ `tv_core.nu`
     : ( Vec String ) flag_names ( vec_new [String] )
     : ( Vec b ) slot_uncond ( vec_new [b] )
     : ( Vec b ) slot_jonly ( vec_new [b] )
-    // (AGORA-1206) per concrete slot, its value is known to be null: a
-    // `null` was stored into it, or `__nurl_rawstr_release` - which empties
-    // only the slot it is handed - released it, and nothing was stored there
-    // since. SS_REL / SS_CLEARED say nothing of one slot: they are its
-    // group's, and a copy of the same pointer in another slot, released
-    // first, leaves this one holding it.
-    : ( Vec b ) raw_null ( vec_new [b] )
-    // (AGORA-1206) per raw slot: given `null` in the entry block, as nurlc
-    // does right after its alloca - so a path that never stores into it
-    // leaves it null, and its release frees nothing. A slot with no such
-    // store holds whatever the stack held: releasing it is no no-op.
-    : ( Vec b ) raw_init ( vec_new [b] )
-    // (AGORA-1206) registers loaded from a raw slot known null at the load
-    // (empty, and given null in the entry block or in this block): the value
-    // is null, and a copy of it keeps its destination null
-    : ( HashMap String i ) raw_ld_null ( map_new [String i] )
-    // (AGORA-1206) raw slots given an empty value not known null: their
-    // release is refused as unsupported, not counted as freeing nothing
-    : ( Vec b ) raw_unk ( vec_new [b] )
-    // (AGORA-1206) raw slots whose release was taken as no operation on the
-    // strength of `raw_init`: that fact is function-wide, not part of the
-    // worklist's block state, so it may not be withdrawn afterwards
-    : ( Vec b ) raw_init_used ( vec_new [b] )
     // (AGORA-1206) registers that point into a raw slot (`getelementptr`,
     // `bitcast` of it): a store through one changes the slot
     : ( HashMap String i ) raw_alias ( map_new [String i] )
@@ -3593,12 +3615,13 @@ $ `tv_core.nu`
     : ( Vec ( Vec TvOp ) ) blk_ops ( vec_new [( Vec TvOp )] )
     : ( Vec ( Vec i ) ) blk_succs ( vec_new [( Vec i )] )
     : ( Vec b ) blk_is_ret ( vec_new [b] )
+    : b has_raw_slots > ( map_len [String i] raw_slots ) 0
     = bi 0
     ~ < bi nb {
         ( vec_push [b] visited F )
         ( vec_push [i] visit_cnt 0 )
         ( vec_push [TvAbs] invs ( tv_abs_init total_slots ) )
-        ( vec_push [TvMeta] metas ( __tv_meta_init n_alloca ) )
+        ( vec_push [TvMeta] metas ( __tv_meta_init n_alloca has_raw_slots ) )
         ( vec_push [( Vec TvOp )] blk_ops ( vec_new [TvOp] ) )
         ( vec_push [( Vec i )] blk_succs ( vec_new [i] ) )
         ( vec_push [b] blk_is_ret F )
@@ -3851,11 +3874,9 @@ $ `tv_core.nu`
 
         : ~ TvAbs abs ( tv_abs_clone ( vec_at [TvAbs] invs cur ) )
         ( tv_abs_pad abs total_slots )
-        // (AGORA-1206) a slot's nullness is known only from this block's own
-        // stores and releases: the state this block starts from is a join
-        // of its predecessors', and one path's null is not another's
-        : ~ i rnz 0
-        ~ < rnz ( vec_len [b] raw_null ) { ( vec_set [b] raw_null rnz F ) = rnz + rnz 1 }
+        // (AGORA-1212, AGORA-1213) `raw_null`, `raw_unk` and `reg_null` are
+        // carried in `TvMeta` across edges and joined at CFG joins; only
+        // block-local load/lent/pending hand-over tables reset here.
         : ~ i rlz 0
         ~ < rlz ( vec_len [String] raw_ld ) { ( vec_set [String] raw_ld rlz ( string_new ) ) = rlz + rlz 1 }
         = raw_lent ( map_new [String i] )
@@ -3968,11 +3989,12 @@ $ `tv_core.nu`
                             ( ll_map_set raw_lent ( string_data axv ) + raw_call_no 1 )
                         } {}
                         ? & & == 1 axk > ( string_len axl ) 0 != 0 ( nurl_str_eq ( string_data axl ) ( string_data axv ) ) {
-                            : ~ i rnk3 ( vec_len [b] raw_null )
-                            ~ <= rnk3 axi { ( vec_push [b] raw_null F ) = rnk3 + rnk3 1 }
-                            ( vec_set [b] raw_null axi T )
+                            ? < axi ( vec_len [b] . meta raw_null ) {
+                                ( vec_set [b] . meta raw_null axi T )
+                                ( vec_set [b] . meta raw_unk axi F )
+                            } {}
                             // (a value known null hands nothing on: nothing pending)
-                            ? ! ( ll_map_has raw_ld_null ( string_data axv ) ) {
+                            ? ! ( ll_map_has . meta reg_null ( string_data axv ) ) {
                                 ( ll_map_set raw_pend ( string_data axv ) 1 )
                                 ( vec_push [String] raw_pend_v ( string_clone axv ) )
                             } {}
@@ -4084,13 +4106,14 @@ $ `tv_core.nu`
                     = cwi + cwi 1
                 }
             } {}
-            // 0b. a register bound to a raw slot defined again: a new value
-            ? & > ( map_len [String i] raw_bound ) 0 ( __tv_defines_reg ls ) {
+            // 0b. a register bound to a raw slot or proven-null defined again: a new value
+            ? & | > ( map_len [String i] raw_bound ) 0 > ( map_len [String i] . meta reg_null ) 0 ( __tv_defines_reg ls ) {
                 : String dr ( ll_first_word ls )
                 ? ( ll_map_has raw_bound ( string_data dr ) ) {
                     ( ll_map_del raw_bound ( string_data dr ) )
                     ( ll_map_del . meta reg_slot ( string_data dr ) )
                 } {}
+                ( ll_map_del . meta reg_null ( string_data dr ) )
             } {}
             // 1. Journal push / forget / panic check (D1)
             : ~ b handled F
@@ -4259,72 +4282,79 @@ $ `tv_core.nu`
                     : s ptr ( string_data . pl ptr )
                     : i si ( ll_map_get slot_idx ptr )
                     ? >= si 0 {
-                        // D0c: read-after-release check (for non-jonly, non-uncond slots)
-                        ? ! ( vec_at [b] slot_jonly si ) {
-                            : TvOp rop @ TvOp { OP_READ si 0 }
-                            ? ! ( tv_step_abs abs rop ) {
-                                // A callee kept the value (`keeps=`): it may still be
-                                // there, held by the keeper; the model cannot tell.
-                                ? ( __tv_is_kept meta si ) {
-                                    ^ ( __tv_res_unsup fname `a slot read after a callee kept its value` )
-                                } {}
-                                ? == ( vec_at [i] . abs sk si ) SS_REL {
-                                    // the read is in the graph: the run that fails on it is the kernel's
-                                    ( vec_push [TvOp] ops rop )
-                                    ^ ( __tv_res_mis_at fname `slot read after its value was released` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
-                                } {}
-                                // a slot cleared with its block still live (handed nowhere) reads
-                                // that block: the fault is the leak, seen at the return
-                                ? == 0 ( string_len lax_mis ) { = lax_mis ( string_from `slot read while not readable` ) } {}
-                            } {}
-                            ( vec_push [TvOp] ops rop )
+                        // (AGORA-1212) A load from a raw slot known null on
+                        // every incoming path (initialised to null, or right
+                        // after its own `__nurl_rawstr_release`, where `sk` is
+                        // `SS_EMPTY` or `SS_REL`): reads `null`, not a released
+                        // value. Give `r` a proven-null identity (`reg_null`)
+                        // with no `OP_READ` / `OP_COPY`. A slot emptied by a
+                        // constant-true hand-over while its owner is still live
+                        // (`sk != SS_EMPTY && sk != SS_REL`) stays refused.
+                        : b is_raw_sl ( ll_map_has raw_slots ptr )
+                        : b ld_nul & is_raw_sl & < si ( vec_len [b] . meta raw_null ) ( vec_at [b] . meta raw_null si )
+                        : i ld_sk ( vec_at [i] . abs sk si )
+                        ? & ld_nul & != ld_sk SS_EMPTY != ld_sk SS_REL {
+                            ^ ( __tv_res_unsup fname `a raw text slot read again after a hand-over emptied it` )
                         } {}
-                        ( vec_set [b] . meta fresh_put si F )
-                        ? ( ll_map_has raw_slots ptr ) {
+                        ? & ld_nul | == ld_sk SS_EMPTY == ld_sk SS_REL {
+                            ( vec_set [b] . meta fresh_put si F )
                             ~ <= ( vec_len [String] raw_ld ) si { ( vec_push [String] raw_ld ( string_new ) ) }
                             ( vec_set [String] raw_ld si ( string_from r ) )
-                            : b ld_init & < si ( vec_len [b] raw_init ) ( vec_at [b] raw_init si )
-                            : b ld_nul & < si ( vec_len [b] raw_null ) ( vec_at [b] raw_null si )
-                            // (a slot a constant-true hand-over has emptied while its
-                            // value's owner is still pending reads null, but the model
-                            // still holds the owner there: refused, not given its group)
-                            ? & ld_nul != ( vec_at [i] . abs sk si ) SS_EMPTY {
-                                ^ ( __tv_res_unsup fname `a raw text slot read again after a hand-over emptied it` )
-                            } {}
-                            ? & == ( vec_at [i] . abs sk si ) SS_EMPTY | ld_init ld_nul {
-                                ( ll_map_set raw_ld_null r 1 )
-                                // (a null fact read off the entry block's null is relied
-                                // on from here: withdrawn later, the function is refused)
-                                ? & ld_init ! ld_nul {
-                                    ~ <= ( vec_len [b] raw_init_used ) si { ( vec_push [b] raw_init_used F ) }
-                                    ( vec_set [b] raw_init_used si T )
+                            ( ll_map_del . meta reg_slot r )
+                            ( ll_map_set . meta reg_null r 1 )
+                            = handled T
+                        } {
+                            // D0c: read-after-release check (for non-jonly, non-uncond slots)
+                            ? ! ( vec_at [b] slot_jonly si ) {
+                                : TvOp rop @ TvOp { OP_READ si 0 }
+                                ? ! ( tv_step_abs abs rop ) {
+                                    // A callee kept the value (`keeps=`): it may still be
+                                    // there, held by the keeper; the model cannot tell.
+                                    ? ( __tv_is_kept meta si ) {
+                                        ^ ( __tv_res_unsup fname `a slot read after a callee kept its value` )
+                                    } {}
+                                    ? == ( vec_at [i] . abs sk si ) SS_REL {
+                                        // the read is in the graph: the run that fails on it is the kernel's
+                                        ( vec_push [TvOp] ops rop )
+                                        ^ ( __tv_res_mis_at fname `slot read after its value was released` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                                    } {}
+                                    // a slot cleared with its block still live (handed nowhere) reads
+                                    // that block: the fault is the leak, seen at the return
+                                    ? == 0 ( string_len lax_mis ) { = lax_mis ( string_from `slot read while not readable` ) } {}
                                 } {}
-                            } { ( ll_map_del raw_ld_null r ) }
-                        } {}
-                        // Allocate virtual slot for `r` and copy `si` into `vr`
-                        : i vr ( __tv_get_vslot vslot_map total_slots r abs )
-                        // (kept only for a slot of untracked source: the one case read)
-                        ? | ( vec_at [b] . meta slot_unk si ) ( vec_at [b] . meta slot_mearly si ) {
-                            : String vrk ( string_new )
-                            ( string_push_int vrk vr )
-                            ( ll_map_set vload_src ( string_data vrk ) si )
-                        } {}
-                        : TvOp cop @ TvOp { OP_COPY vr si }
-                        ( vec_push [TvOp] ops cop )
-                        ? ! ( tv_step_abs abs cop ) {
-                            ^ ( __tv_res_unsup fname `load copy failed` )
-                        } {}
-                        ( ll_map_set . meta reg_slot r vr )
-                        // Complete deferred `store i1 0, %flag` that preceded this move-load
-                        ? ( vec_at [b] def_off si ) {
-                            ( vec_set [b] def_off si F )
-                            : TvOp doop @ TvOp { OP_OFF si 0 }
-                            ( vec_push [TvOp] ops doop )
-                            ? ! ( tv_step_abs abs doop ) {
-                                ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
+                                ( vec_push [TvOp] ops rop )
                             } {}
-                        } {}
-                        = handled T
+                            ( vec_set [b] . meta fresh_put si F )
+                            ? is_raw_sl {
+                                ~ <= ( vec_len [String] raw_ld ) si { ( vec_push [String] raw_ld ( string_new ) ) }
+                                ( vec_set [String] raw_ld si ( string_from r ) )
+                                ( ll_map_del . meta reg_null r )
+                            } {}
+                            // Allocate virtual slot for `r` and copy `si` into `vr`
+                            : i vr ( __tv_get_vslot vslot_map total_slots r abs )
+                            // (kept only for a slot of untracked source: the one case read)
+                            ? | ( vec_at [b] . meta slot_unk si ) ( vec_at [b] . meta slot_mearly si ) {
+                                : String vrk ( string_new )
+                                ( string_push_int vrk vr )
+                                ( ll_map_set vload_src ( string_data vrk ) si )
+                            } {}
+                            : TvOp cop @ TvOp { OP_COPY vr si }
+                            ( vec_push [TvOp] ops cop )
+                            ? ! ( tv_step_abs abs cop ) {
+                                ^ ( __tv_res_unsup fname `load copy failed` )
+                            } {}
+                            ( ll_map_set . meta reg_slot r vr )
+                            // Complete deferred `store i1 0, %flag` that preceded this move-load
+                            ? ( vec_at [b] def_off si ) {
+                                ( vec_set [b] def_off si F )
+                                : TvOp doop @ TvOp { OP_OFF si 0 }
+                                ( vec_push [TvOp] ops doop )
+                                ? ! ( tv_step_abs abs doop ) {
+                                    ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
+                                } {}
+                            } {}
+                            = handled T
+                        }
                     } {
                         ? ( ll_map_has borrowed ptr ) {
                             : i bv ( ll_map_get . meta bor_val ptr )
@@ -5201,9 +5231,12 @@ $ `tv_core.nu`
                                 } {}
                             } {}
                             : b same_val & & >= vs 0 >= ( tv_ss_grp abs vs ) 0 == ( tv_ss_grp abs vs ) ( tv_ss_grp abs si )
-                            // (AGORA-1206) any store gives a raw slot what it stores:
-                            // known null only if that is `null`, and no load of it since
-                            ? & same_val < si ( vec_len [b] raw_null ) { ( vec_set [b] raw_null si F ) } {}
+                            // (AGORA-1206, AGORA-1212) any store gives a raw slot what it stores:
+                            // known null only if that is `null` (or a proven-null reg), and no load since
+                            ? & same_val < si ( vec_len [b] . meta raw_null ) {
+                                ( vec_set [b] . meta raw_null si F )
+                                ( vec_set [b] . meta raw_unk si F )
+                            } {}
                             ? & same_val < si ( vec_len [String] raw_ld ) { ( vec_set [String] raw_ld si ( string_new ) ) } {}
                             ? ! same_val {
                                 // Check not overwriting an owned slot (`owns(si)`)
@@ -5222,14 +5255,17 @@ $ `tv_core.nu`
                                     // is nothing in either model. Stored over a value
                                     // the slot owns, it would lose that value: refused.
                                     // AGORA-1206.)
-                                    : b st_null & & ! sv_reg != 0 ( nurl_str_eq sv `null` ) ( ll_map_has raw_slots ( string_data ( vec_at [String] slot_names si ) ) )
+                                    // (AGORA-1206, AGORA-1212) literal `null` or a proven-null
+                                    // register (`meta.reg_null`) owns nothing and sets the
+                                    // destination raw slot's null fact.
+                                    : b st_null & ( ll_map_has raw_slots ( string_data ( vec_at [String] slot_names si ) ) ) | & ! sv_reg != 0 ( nurl_str_eq sv `null` ) & sv_reg ( ll_map_has . meta reg_null sv )
                                     // (…refused only over a value it owns: released,
                                     // handed on or never set, it holds nothing to lose)
                                     : i st_sk ( vec_at [i] . abs sk si )
                                     // (…unless the slot is known null here: a constant-true
                                     // hand-over cleared it, its value's group still live
                                     // in the register that carries it on)
-                                    : b st_known_null & < si ( vec_len [b] raw_null ) ( vec_at [b] raw_null si )
+                                    : b st_known_null & < si ( vec_len [b] . meta raw_null ) ( vec_at [b] . meta raw_null si )
                                     ? & & st_null ! st_known_null | | == st_sk SS_LIVE == st_sk SS_MAYBE_F == st_sk SS_MAYBE_T {
                                         ^ ( __tv_res_unsup fname `null stored over a value the slot owns` )
                                     } {}
@@ -5247,24 +5283,19 @@ $ `tv_core.nu`
                                             ^ ( __tv_res_unsup fname ( string_data rfw ) )
                                         } {}
                                     } {}
-                                    : ~ i rnk ( vec_len [b] raw_null )
-                                    ~ <= rnk si { ( vec_push [b] raw_null F ) = rnk + rnk 1 }
-                                    ( vec_set [b] raw_null si st_null )
-                                    // (a value copied in from an empty group is not known
-                                    // null: its source may never have been set)
-                                    // (…unless it was loaded from a slot known null)
-                                    ~ <= ( vec_len [b] raw_unk ) si { ( vec_push [b] raw_unk F ) }
-                                    ? st_null { ( vec_set [b] raw_unk si F ) } {}
-                                    ? & & & ! st_null >= vs 0 == ( vec_at [i] . abs sk vs ) SS_EMPTY ! ( ll_map_has raw_ld_null sv ) {
-                                        ? & < si ( vec_len [b] raw_init_used ) ( vec_at [b] raw_init_used si ) {
-                                            ^ ( __tv_res_unsup fname `a raw text slot's null fact withdrawn after a release relied on it` )
-                                        } {}
-                                        ? < si ( vec_len [b] raw_init ) { ( vec_set [b] raw_init si F ) } {}
-                                        ( vec_set [b] raw_unk si T )
-                                    } {}
-                                    ? & st_null == cur 0 {
-                                        ~ <= ( vec_len [b] raw_init ) si { ( vec_push [b] raw_init F ) }
-                                        ( vec_set [b] raw_init si T )
+                                    ? < si ( vec_len [b] . meta raw_null ) {
+                                        ( vec_set [b] . meta raw_null si st_null )
+                                        // (a value copied in from an empty group not known null
+                                        // may hold an unset stack value)
+                                        ? st_null {
+                                            ( vec_set [b] . meta raw_unk si F )
+                                        } {
+                                            ? & >= vs 0 == ( vec_at [i] . abs sk vs ) SS_EMPTY {
+                                                ( vec_set [b] . meta raw_unk si T )
+                                            } {
+                                                ( vec_set [b] . meta raw_unk si F )
+                                            }
+                                        }
                                     } {}
                                     ? < si ( vec_len [String] raw_ld ) { ( vec_set [String] raw_ld si ( string_new ) ) } {}
                                     ? st_null {} {
@@ -5580,20 +5611,15 @@ $ `tv_core.nu`
                             ? < si 0 {
                                 ^ ( __tv_res_unsup fname `an unconditional release of a slot the model does not track` )
                             } {}
-                            // (A raw text's slot holds null where it owns nothing -
-                            // never set, handed on, or released already: each of
-                            // `__nurl_rawstr_release`'s releases empties it - so releasing
-                            // it then frees nothing, and is nothing in the model.
-                            // AGORA-1206.)
+                            // (AGORA-1206, AGORA-1212, AGORA-1213) A raw text's slot
+                            // holds null only where `meta.raw_null[si]` proves it on
+                            // every incoming path (initialised to null, handed on, or
+                            // released by its own `__nurl_rawstr_release`), never
+                            // inferred from `SS_REL` or `SS_EMPTY` alone.
                             : b is_raw_rel & >= si 0 ( __tv_is_raw_rel ls )
-                            : b slot_null ? & >= si 0 < si ( vec_len [b] raw_null ) ( vec_at [b] raw_null si ) F
-                            : b slot_init ? & >= si 0 < si ( vec_len [b] raw_init ) ( vec_at [b] raw_init si ) F
-                            ? & & & is_raw_rel slot_init ! slot_null == ( vec_at [i] . abs sk si ) SS_EMPTY {
-                                ~ <= ( vec_len [b] raw_init_used ) si { ( vec_push [b] raw_init_used F ) }
-                                ( vec_set [b] raw_init_used si T )
-                            } {}
-                            : b raw_noop & is_raw_rel | & slot_init == ( vec_at [i] . abs sk si ) SS_EMPTY slot_null
-                            : b slot_unk & & >= si 0 < si ( vec_len [b] raw_unk ) ( vec_at [b] raw_unk si )
+                            : b slot_null ? & >= si 0 < si ( vec_len [b] . meta raw_null ) ( vec_at [b] . meta raw_null si ) F
+                            : b raw_noop & is_raw_rel slot_null
+                            : b slot_unk & & >= si 0 < si ( vec_len [b] . meta raw_unk ) ( vec_at [b] . meta raw_unk si )
                             ? & & is_raw_rel ! raw_noop & slot_unk == ( vec_at [i] . abs sk si ) SS_EMPTY {
                                 ^ ( __tv_res_unsup fname `a raw text slot released whose value may never have been set` )
                             } {}
@@ -5602,9 +5628,10 @@ $ `tv_core.nu`
                                 ( vec_push [TvOp] ops dop )
                                 // (the helper empties the slot it released)
                                 ? is_raw_rel {
-                                    : ~ i rnk2 ( vec_len [b] raw_null )
-                                    ~ <= rnk2 si { ( vec_push [b] raw_null F ) = rnk2 + rnk2 1 }
-                                    ( vec_set [b] raw_null si T )
+                                    ? < si ( vec_len [b] . meta raw_null ) {
+                                        ( vec_set [b] . meta raw_null si T )
+                                        ( vec_set [b] . meta raw_unk si F )
+                                    } {}
                                     ? < si ( vec_len [String] raw_ld ) { ( vec_set [String] raw_ld si ( string_new ) ) } {}
                                 } {}
                                 ? ! ( tv_step_abs abs dop ) {
