@@ -4518,6 +4518,13 @@ unsafe @ note_unsafe_item s pos s what → v {
 : ~ i g_ownflag_n 0
 : ~ i g_mlent_n 0  // `=` marks __mlent_note recorded in the function compiled now (mlent##<f>); 0: none, and __mlent_of builds no key
 : ~ i g_plp_n 0  // bindings __call_lends_params_only marked `__plp` in this module; 0: __plp_of looks nothing up
+// 1 when the program declares a generic struct of its own named `Vec`,
+// outside the standard library's core/vec.nu (scan_type_names): it cannot
+// import core/vec.nu then (a duplicate generic struct), so no `%Vec__…`
+// instance is the library's Vec, whose spelling codegen and the engine read
+// as the handle - drop glue, `__dropif`, clone and trace hooks, the borrow
+// rules (AGORA-1192). Read by __vec_sp.
+: ~ i g_own_vec 0
 // Whether this function's walk has recorded any view dependency
 // (bck_dep_add), and statement `vpass` rows pending (bck_stash_vpass).
 : ~ i g_bck_has_deps 0
@@ -13808,7 +13815,7 @@ unsafe @ eng_keep_fn → v {
     ~ != 0 ( nurl_str_len arg ) { = ac + ac 1 = arg ( __inst_targ ty ac ) }
     : i a0 ? > ac 0 ( et_of ( __core_in ( nurl_llty ( __inst_targ ty 0 ) ) ) ) ET_NONE
     ? & == base g_etn_String == ac 0 { ( wv_put g_et + * t ET_W ET_KIND EK_STRING ) ( wv_put g_et + * t ET_W ET_FLAGS flags ) ^ t } {}
-    ? & == base g_etn_Vec == ac 1 { ( wv_put g_et + * t ET_W ET_KIND EK_VEC ) ( wv_put g_et + * t ET_W ET_E1 a0 ) ( wv_put g_et + * t ET_W ET_FLAGS flags ) ^ t } {}
+    ? && == base g_etn_Vec && == ac 1 == 0 g_own_vec { ( wv_put g_et + * t ET_W ET_KIND EK_VEC ) ( wv_put g_et + * t ET_W ET_E1 a0 ) ( wv_put g_et + * t ET_W ET_FLAGS flags ) ^ t } {}
     ? & == base g_etn_Box == ac 1 { ( wv_put g_et + * t ET_W ET_KIND EK_BOX ) ( wv_put g_et + * t ET_W ET_E1 a0 ) ( wv_put g_et + * t ET_W ET_FLAGS flags ) ^ t } {}
     ? & == base g_etn_Slice == ac 1 { ( wv_put g_et + * t ET_W ET_KIND EK_SLICE ) ( wv_put g_et + * t ET_W ET_E1 a0 ) ( wv_put g_et + * t ET_W ET_FLAGS flags ) ^ t } {}
     ( wv_put g_et + * t ET_W ET_KIND EK_NAMED )
@@ -35981,7 +35988,7 @@ unsafe @ __clo_copied_set s v → v { = g_clo_copied_val ( nurl_str_cat v `` ) }
     : ~ s __la ( nurl_sym_get syms `__last_call_args__` )
     ~ != 0 ( nurl_str_len __la ) {
         : s nm ( str_first_word __la ) = __la ( str_skip_word __la )
-        ? & ! ( seq nm `-` ) != 0 ( nurl_str_starts ( nurl_sym_get syms nm ) `%Vec__` ) { ( __clol_srcs_set ( nurl_str_cat3 g_clol_srcs ? == 0 ( nurl_str_len g_clol_srcs ) `` ` ` ( nurl_str_cat3 nm ` ` ( nurl_str_int k ) ) ) ) } {}
+        ? & ! ( seq nm `-` ) != 0 ( __vec_sp ( nurl_sym_get syms nm ) ) { ( __clol_srcs_set ( nurl_str_cat3 g_clol_srcs ? == 0 ( nurl_str_len g_clol_srcs ) `` ` ` ( nurl_str_cat3 nm ` ` ( nurl_str_int k ) ) ) ) } {}
     }
     = g_use_clo_cloneif 1
     : s kl ( nurl_cg_reg cg )
@@ -36077,6 +36084,8 @@ unsafe @ __clol_srcs_set s v → v { = g_clol_srcs ( nurl_str_cat v `` ) }
 // that owns its Vec by name (`__last_call_args__`): no parameter, cursor,
 // borrow, field or lend of a call.
 @ __clo_lend_args_local i syms s argstr → b {
+    // (no Vec argument is the library's where the program has its own)
+    ? != 0 g_own_vec { ^ F } {}
     : ~ i nvec 0
     : ~ s rest ( nurl_str_cat argstr `` )
     : ~ i at ( nurl_str_find rest `%Vec__` )
@@ -36091,7 +36100,7 @@ unsafe @ __clol_srcs_set s v → v { = g_clol_srcs ( nurl_str_cat v `` ) }
     ~ != 0 ( nurl_str_len args ) {
         : s nm ( str_first_word args ) = args ( str_skip_word args )
         ? ! ( seq nm `-` ) {
-            ? != 0 ( nurl_str_starts ( nurl_sym_get syms nm ) `%Vec__` ) {
+            ? != 0 ( __vec_sp ( nurl_sym_get syms nm ) ) {
                 : s up ( mem_udrop_ptr_of syms nm )
                 ? & & & & & != 0 ( nurl_str_len up ) == 0 ( nurl_sym_len2 syms up `__pname` ) == 0 ( nurl_sym_len2 syms up `__alias` )
                 ( __clo_sb_owned syms nm up ) == 0 ( nurl_sym_len2 syms nm `__borrow` ) == 0 ( nurl_sym_len2 syms up `__optparam` ) { = nok + nok 1 } {}
@@ -36134,7 +36143,7 @@ unsafe @ __clol_srcs_set s v → v { = g_clol_srcs ( nurl_str_cat v `` ) }
     ~ != 0 ( nurl_str_len ps ) {
         : s w ( str_first_word ps ) = ps ( str_skip_word ps )
         : s t ( nurl_sym_get syms w )
-        ? != 0 ( nurl_str_starts t `%Vec__` ) { = nvec + nvec 1 } {
+        ? != 0 ( __vec_sp t ) { = nvec + nvec 1 } {
             ? | ( __is_handle_ty t ) | ( __type_needs_drop t g_root_syms ) == ( nurl_str_get t 0 ) 37 { ^ F } {}
         }
     }
@@ -42421,7 +42430,7 @@ unsafe @ __ty_numbers_only s ty0 i depth → b {
         ? ! ( __ty_numbers_only a depth ) { ^ F } {}
         ^ | == 0 ( nurl_str_len b ) ( __ty_numbers_only b depth )
     } {}
-    ? | | | != ( nurl_str_get ty 0 ) 37 ( seq ty `%String` ) != 0 ( nurl_str_starts ty `%Vec__` ) ( __is_libh ty ) { ^ F } {}
+    ? | | | != ( nurl_str_get ty 0 ) 37 ( seq ty `%String` ) != 0 ( __vec_sp ty ) ( __is_libh ty ) { ^ F } {}
     ? == 0 g_root_syms { ^ F } {}
     : s sname ( nurl_str_slice ty 1 - n 1 )
     // An enum of bare tags (`: | NoiseErr { NoiseBadMsg NoiseAuth … }`) is
@@ -48568,7 +48577,7 @@ unsafe @ __ty_no_address s ty0 i depth → b {
     ? == ( nurl_str_get ty - n 1 ) 42 { ^ F } {}
     ? | | | > ( int_width ty ) 0 ( seq ty `double` ) ( seq ty `float` ) ( __is_vec_num_ty ty ) { ^ T } {}
     ? ( seq ty `%String` ) { ^ T } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) { ^ ( __ty_no_address ( __vec_elem_llvm ty ) depth ) } {}
+    ? != 0 ( __vec_sp ty ) { ^ ( __ty_no_address ( __vec_elem_llvm ty ) depth ) } {}
     // A Box owns its slot as a Vec owns its buffer: what an owned one
     // holds is its payload, so it holds an address iff the payload can.
     // (Its `{ s ptr }` read as a struct with a pointer field said yes, and
@@ -48872,7 +48881,7 @@ unsafe @ __ty_no_address s ty0 i depth → b {
     ? & & != c0 37 != c0 123 != c0 91 { ^ F } {}
     ? == ( nurl_str_get ll - n 1 ) 42 { ^ F } {}
     ? != c0 37 { ^ T } {}
-    ? | ( seq ll `%String` ) != 0 ( nurl_str_starts ll `%Vec__` ) { ^ F } {}
+    ? | ( seq ll `%String` ) != 0 ( __vec_sp ll ) { ^ F } {}
     ? | == 0 g_root_syms > depth 8 { ^ T } {}
     : s sname ( nurl_str_slice ll 1 - n 1 )
     ? != 0 ( nurl_sym_len2 g_root_syms sname `__variants` ) {
@@ -53029,7 +53038,7 @@ unsafe @ gen_match i lex i syms i cg → s {
     //                          "invalid indices for extractvalue"); the
     //                          Vec branch below replaces that with the
     //                          control-block accessor pair.
-    : b is_vec != 0 ( nurl_str_starts slice_ty `%Vec__` )
+    : b is_vec != 0 ( __vec_sp slice_ty )
     // Only those two carriers can be iterated. Anything else fell into
     // the slice branch below, which takes the element type by slicing
     // fixed offsets out of `{ T*, i64 }` — on an `i64` that yields an
@@ -57951,7 +57960,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
         ^ T
     } {}
     ? ( seq ll `%String` ) { ^ T } {}
-    ? != 0 ( nurl_str_starts ll `%Vec__` ) { ^ ( __is_plain_num_llty ( nurl_str_slice ll 6 - ( nurl_str_len ll ) 6 ) ) } {}
+    ? != 0 ( __vec_sp ll ) { ^ ( __is_plain_num_llty ( nurl_str_slice ll 6 - ( nurl_str_len ll ) 6 ) ) } {}
     ^ F
 }
 
@@ -58043,7 +58052,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     // (An enum by its active variant's key, mem_enum_variant_key: one with
     // a variant that owns a buffer.)
     ? ( __is_handle_enum t ) { ^ ( __enum_any_keyed_variant t ) } {}
-    ? | ( seq t `%String` ) != 0 ( nurl_str_starts t `%Vec__` ) { ^ T } {}
+    ? | ( seq t `%String` ) != 0 ( __vec_sp t ) { ^ T } {}
     // (A library handle that is one pointer — an Rc's, an Arc's or a Box's
     // control block — by that pointer, as mem_identity_key keys it: answered
     // F here, `= o ( f1 o )` through a forwarder declared above its callee
@@ -58415,7 +58424,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // given another value (not `~`), and the binding its name names here. The
 // walk reads this as the borrower owning the old value (AGORA-1003).
 @ __ho_certain i syms s ptr s b s vt → b {
-    ? ! | ( seq vt `%String` ) != 0 ( nurl_str_starts vt `%Vec__` ) { ^ F } {}
+    ? ! | ( seq vt `%String` ) != 0 ( __vec_sp vt ) { ^ F } {}
     ? ! ( seq ( nurl_sym_get2 syms b `__udty` ) vt ) { ^ F } {}
     ? ! ( seq ( nurl_sym_get2 syms b `__alias` ) ptr ) { ^ F } {}
     ? ( seq ( nurl_sym_get2 syms b `__alias_part` ) `1` ) { ^ F } {}
@@ -58463,7 +58472,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // since a later field may own memory (`nonnull`: a unit variant there keys
 // nothing). An option, a result or a library handle has none (agora #361).
 @ __handle_keyed s ty b nonnull → b {
-    ? | ( seq ty `%String` ) != 0 ( nurl_str_starts ty `%Vec__` ) { ^ T } {}
+    ? | ( seq ty `%String` ) != 0 ( __vec_sp ty ) { ^ T } {}
     ? ( __is_handle_enum ty ) { ^ ( __enum_keyed ty nonnull ) } {}
     ? ! ( __is_owned_struct_ty ty ) { ^ F } {}
     : s sname ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
@@ -58583,7 +58592,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // compares a value with a copy of its own handle, asks mem_handle_key
 // (agora #431).
 @ mem_identity_key i cg s ty s val → s {
-    ? | ( seq ty `%String` ) != 0 ( nurl_str_starts ty `%Vec__` ) { ^ ( mem_handle_key cg ty val ) } {}
+    ? | ( seq ty `%String` ) != 0 ( __vec_sp ty ) { ^ ( mem_handle_key cg ty val ) } {}
     // (An enum by its active variant's key: agora #450.)
     ? ( __is_handle_enum ty ) { ^ ( mem_enum_variant_key cg ty val ) } {}
     // (A library handle that is one pointer: agora #456.)
@@ -58665,7 +58674,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // buffer of a String / Vec, or of a struct's first String / Vec field; ``
 // when there is none.
 @ mem_handle_key i cg s ty s val → s {
-    ? | ( seq ty `%String` ) != 0 ( nurl_str_starts ty `%Vec__` ) {
+    ? | ( seq ty `%String` ) != 0 ( __vec_sp ty ) {
         : s r ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print r ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty ty ) ) ( nurl_print ` ` ) ( nurl_print val ) ( nurl_print `, 0\n` )
         ^ r
@@ -64399,13 +64408,13 @@ unsafe @ bck_add_cap_name s name → v {
 // elements, as before.
 @ __vat_idx_ok i syms s name → b {
     : s ty0 ( nurl_sym_get syms name )
-    ? == 0 ( nurl_str_starts ty0 `%Vec__` ) { ^ F } {}
+    ? == 0 ( __vec_sp ty0 ) { ^ F } {}
     ? | | | != 0 ( nurl_sym_len2 syms name `__param` ) != 0 ( nurl_sym_len2 syms name `__inout` ) != 0 ( nurl_sym_len2 syms name `__sinkp` ) ( nurl_sym_has_word syms `__fn_param_names__` name ) { ^ F } {}
     ? | | != 0 ( nurl_sym_len2 syms name `__captured_byref` ) != 0 ( nurl_sym_len2 syms name `__global` ) != 0 ( nurl_sym_len2 syms name `__borrow` ) { ^ F } {}
     : s ty ( nurl_sym_get syms name )
-    ? == 0 ( nurl_str_starts ty `%Vec__` ) { ^ F } {}
+    ? == 0 ( __vec_sp ty ) { ^ F } {}
     : s el ( __vec_elem_llvm ty )
-    ? ! | ( seq el `%String` ) != 0 ( nurl_str_starts el `%Vec__` ) { ^ F } {}
+    ? ! | ( seq el `%String` ) != 0 ( __vec_sp el ) { ^ F } {}
     ^ ( __vat_elem_no_view el )
 }
 
@@ -64414,7 +64423,7 @@ unsafe @ bck_add_cap_name s name → v {
 // inside one ends every element's (`Eff.kills (.dropInAt i)`'s `hv`).
 @ __vat_elem_no_view s el → b {
     ? ( seq el `%String` ) { ^ T } {}
-    ? != 0 ( nurl_str_starts el `%Vec__` ) { ^ ( __vat_elem_no_view ( __vec_elem_llvm el ) ) } {}
+    ? != 0 ( __vec_sp el ) { ^ ( __vat_elem_no_view ( __vec_elem_llvm el ) ) } {}
     ^ ( str_contains_word `i64 i32 i16 i8 i1 double float` el )
 }
 
@@ -65310,7 +65319,7 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
     : ~ b sealed F
     ? == 0 ( nurl_sym_len2 g_root_syms sname `__variants` ) {
         ? != 0 ( nurl_sym_len2 g_root_syms sname `__rawrep` ) { = sealed T } {
-            ? | | ( seq ty `%String` ) != 0 ( nurl_str_starts ty `%Vec__` ) ( __is_libh ty ) {
+            ? | | ( seq ty `%String` ) != 0 ( __vec_sp ty ) ( __is_libh ty ) {
                 : s gbase ( nurl_sym_get2 g_impl_name_syms `libhs##` ty )
                 : s base ? == 0 ( nurl_str_len gbase ) sname gbase
                 : s dfile ? == 0 ( nurl_str_len gbase ) ( nurl_sym_get2 g_vis_syms base `__src_file` ) ( nurl_sym_get2 g_generic_struct_syms base `__sfile` )
@@ -66077,7 +66086,7 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     // (`fborrowh`: the field holds a library handle, which an emptied field
     // holds none of — a String or a Vec left empty is one, a null PNCounter
     // or HashMap is not. Taken over, the field is gone: h348.)
-    : b hfield & & taker ( __is_libh bt ) == 0 ( nurl_str_starts bt `%Vec__` )
+    : b hfield & & taker ( __is_libh bt ) == 0 ( __vec_sp bt )
     // (`vborrow`: a copy of a binding's own value — a field of it, all of
     // it by name, or an argument a call hands back whole — holding no
     // view: what it reads is that binding's bytes, so elements changing
@@ -66118,7 +66127,7 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 // owners its initialiser read, bck_owning_reads) a copy of one of their
 // handles: each of them a binding of that very type?
 @ __handle_copy_of_reads i syms s bt s reads → b {
-    ? | ! | ( seq bt `%String` ) != 0 ( nurl_str_starts bt `%Vec__` ) == 0 ( nurl_str_len reads ) { ^ F } {}
+    ? | ! | ( seq bt `%String` ) != 0 ( __vec_sp bt ) == 0 ( nurl_str_len reads ) { ^ F } {}
     : ~ s rest ( nurl_str_cat reads `` )
     ~ != 0 ( nurl_str_len rest ) {
         : s w ( str_first_word rest ) = rest ( str_skip_word rest )
@@ -66976,7 +66985,7 @@ unsafe @ __ty_holds_view s ty i depth → b {
     ? == ( nurl_str_at ty_p n - n 1 ) 42 { ^ T } {}
     ? ( __is_closure_ty ty ) { ^ T } {}
     ? ( seq ty `%String` ) { ^ F } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) { ^ ( __ty_holds_view ( __vec_elem_llvm ty ) + depth 1 ) } {}
+    ? != 0 ( __vec_sp ty ) { ^ ( __ty_holds_view ( __vec_elem_llvm ty ) + depth 1 ) } {}
     : i c0 ( nurl_str_at ty_p n 0 )
     // `{ … }` (an option, a result) and `[ N x T ]`: their parts.
     ? | == c0 123 == c0 91 {
@@ -67620,6 +67629,28 @@ unsafe @ bck_stash_move s name i line s cause → v {
 // spelled: a program that imports no std/arc may declare a generic `Arc`
 // of its own, and what a rule grants an Arc, a Locked or a Channel is the
 // library's promise about its own code, not the name's.
+// Is LLVM type `t` spelled as the library's Vec (`%Vec__…`)? Never once the
+// program has a `Vec` of its own (g_own_vec): taken for the library's, its
+// instance's first field went to nurl_vec_drop as a Vec's buffer - an
+// ill-typed module, or a pointer of the program's freed as one
+// (AGORA-1192). An i, as nurl_str_starts.
+@ __vec_sp s t → i {
+    ? != 0 g_own_vec { ^ 0 } {}
+    ^ ( nurl_str_starts t `%Vec__` )
+}
+
+// Is `f` the standard library's core/vec.nu, the one file whose generic
+// `Vec` is the library's? Asked by the file's canonical key against the
+// selected root's (__trust_key, as bck_trusted_file asks): a path the file
+// was read by - a link to it, `..` in it - names the same file.
+@ __core_vec_file s f → b {
+    ? ! ( bck_trusted_file f ) { ^ F } {}
+    // (g_trust_roots: the root's key, `/` and `\n`, set by bck_trusted_file)
+    : i rn ( nurl_str_find g_trust_roots `\n` )
+    ? < rn 0 { ^ F } {}
+    ^ ( __trust_key_eq ( __trust_key f ) ( nurl_str_cat ( nurl_str_slice g_trust_roots 0 rn ) `core/vec.nu` ) )
+}
+
 @ __ty_std_named s ty s name → b {
     : ~ s t ( nurl_str_cat ty `` )
     ~ != 0 ( nurl_str_ends t `*` ) { = t ( nurl_str_slice t 0 - ( nurl_str_len t ) 1 ) }
@@ -68317,7 +68348,7 @@ unsafe @ __vk_union_of s fns s seen b dyn → s {
         : s fnm ( nurl_sym_get syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int i ) `__name` ) ) )
         : s rel ? == 0 ( nurl_str_len pre ) ( nurl_str_cat fnm `` ) ( nurl_str_cat3 pre `.` fnm )
         : ~ s add ``
-        ? | | ( __is_handle_ty ft ) ( seq ft `%String` ) != 0 ( nurl_str_starts ft `%Vec__` ) { = add rel } {
+        ? | | ( __is_handle_ty ft ) ( seq ft `%String` ) != 0 ( __vec_sp ft ) { = add rel } {
             ? ( __type_needs_drop ft syms ) { = add ( __vself_fb_rels syms ft rel ) } {}
         }
         ? != 0 ( nurl_str_len add ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat add `` ) ( nurl_str_cat3 out `,` add ) } {}
@@ -79261,12 +79292,12 @@ unsafe @ __sx_names_any s sx → b {
     : b clo & != 0 g_bck_closure_depth != 0 ( nurl_str_len g_clo_cur )
     ? & ! clo == 0 ( nurl_str_len g_cur_params ) { ^ v } {}
     // (…and an Rc, as __drop_note_via admits it: agora #734, #770.)
-    : b via | | ( seq at `%String` ) & != 0 ( nurl_str_starts at `%Vec__` ) ( __elem_owns ( __vec_elem_llvm at ) syms ) != 0 ( nurl_str_starts at `%Rc__` )
+    : b via | | ( seq at `%String` ) & != 0 ( __vec_sp at ) ( __elem_owns ( __vec_elem_llvm at ) syms ) != 0 ( nurl_str_starts at `%Rc__` )
     : ~ s rest ( __sx_leaf_names sx )
     // (…or a struct, an option or a Box read out of a local a parameter was
     // put into — `( setw ( vec_at ws 0 ) )` with `ws` holding `@ W { h }`:
     // per leaf, as __drop_note_via admits it; agora #786.)
-    : b stv & & != 0 ( nurl_str_len g_pd_put ) == 0 ( nurl_str_starts at `%Vec__` ) & | == ( nurl_str_get at 0 ) 37 == ( nurl_str_get at 0 ) 123 ( __type_needs_drop at syms )
+    : b stv & & != 0 ( nurl_str_len g_pd_put ) == 0 ( __vec_sp at ) & | == ( nurl_str_get at 0 ) 37 == ( nurl_str_get at 0 ) 123 ( __type_needs_drop at syms )
     ~ != 0 ( nurl_str_len rest ) {
         : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s r ( __path_root_name w )
@@ -79489,7 +79520,7 @@ unsafe @ __pderiv_note i syms s name s vt i rhs_tt s rhs_val s lend s sx → v {
     // (…or a struct, an option, a Box a parameter was PUT into — `: W w @ W
     // { h }`, `( box_new h )`: the local holds the parameter's value whole,
     // and what a callee changes of it is the parameter's (agora #770).)
-    : b __dnv_put & & & != 0 ( nurl_str_len g_pd_put ) == 0 ( nurl_str_starts at `%Vec__` ) | == ( nurl_str_get at 0 ) 37 == ( nurl_str_get at 0 ) 123 ( __pd_is_put syms ( __path_root_name name ) )
+    : b __dnv_put & & & != 0 ( nurl_str_len g_pd_put ) == 0 ( __vec_sp at ) | == ( nurl_str_get at 0 ) 37 == ( nurl_str_get at 0 ) 123 ( __pd_is_put syms ( __path_root_name name ) )
     // (…or a slice of one: its elements are the Vec's, `( slice_put sl 0 x )`
     // replaces one of them - agora #844.)
     : b __dnv_slc != 0 ( nurl_str_starts at `%Slice__` )
@@ -79502,7 +79533,7 @@ unsafe @ __pderiv_note i syms s name s vt i rhs_tt s rhs_val s lend s sx → v {
     // does not keep either (__pd_may_field); a field of a struct read some
     // other way - `. cl transport` of `( rc_get . . call client a )` - would
     // end every borrow of the parameter, the edge naming no path into it.)
-    : b __dnv_rd0 & & == 0 ( nurl_str_starts at `%Vec__` ) | == ( nurl_str_get at 0 ) 37 == ( nurl_str_get at 0 ) 123 & ! __dnv_slc ( __type_needs_drop at syms )
+    : b __dnv_rd0 & & == 0 ( __vec_sp at ) | == ( nurl_str_get at 0 ) 37 == ( nurl_str_get at 0 ) 123 & ! __dnv_slc ( __type_needs_drop at syms )
     : i __dnv_dot ( nurl_str_find name `.` )
     : b __dnv_rd & __dnv_rd0 | < __dnv_dot 0 ! ( __pd_may_field syms ( __path_root_name name ) )
     // (…a field of a parameter's field read whole, by the path it was read
@@ -79512,7 +79543,7 @@ unsafe @ __pderiv_note i syms s name s vt i rhs_tt s rhs_val s lend s sx → v {
         ? != 0 ( nurl_str_len __dnv_pp ) { ( __drop_note ( nurl_str_cat __dnv_pp ( nurl_str_slice name __dnv_dot - ( nurl_str_len name ) __dnv_dot ) ) callee aix ) ^ v } {}
     } {}
     ? & & & ! __dnv_rc ! __dnv_put ! __dnv_rd ! ( seq at `%String` ) {
-        ? & == 0 ( nurl_str_starts at `%Vec__` ) ! __dnv_slc { ^ v } {}
+        ? & == 0 ( __vec_sp at ) ! __dnv_slc { ^ v } {}
         ? ! ( __elem_owns ? __dnv_slc ( demangle_type ( nurl_str_slice at 8 - ( nurl_str_len at ) 8 ) ) ( __vec_elem_llvm at ) syms ) { ^ v } {}
     } {}
     : s root ( __path_root_name name )
@@ -89627,12 +89658,12 @@ unsafe @ gen_assign i lex i syms i cg → v {
         // (A String or a Vec only, and not one whose lend may be this
         // binding's own value — a payload of a call handed it, `?? ( f o ) {
         // T x → { = o x } }`: copied, its old value released under x.)
-        : b __io_rlend & & & & | ( seq vt `%String` ) != 0 ( nurl_str_starts vt `%Vec__` ) != 0 ( nurl_str_len __io_rup ) | ( seq ( nurl_sym_get2 syms __io_rup `__sborrow` ) `1` ) != 0 ( nurl_str_len __io_ral ) ! ( str_contains_word __io_ral ptr ) ! ( str_contains_word ( bck_swap_char ( nurl_sym_get2 syms bck_rhs_val `__pljr` ) 10 32 ) name )
+        : b __io_rlend & & & & | ( seq vt `%String` ) != 0 ( __vec_sp vt ) != 0 ( nurl_str_len __io_rup ) | ( seq ( nurl_sym_get2 syms __io_rup `__sborrow` ) `1` ) != 0 ( nurl_str_len __io_ral ) ! ( str_contains_word __io_ral ptr ) ! ( str_contains_word ( bck_swap_char ( nurl_sym_get2 syms bck_rhs_val `__pljr` ) 10 32 ) name )
         // (…and one whose lend may be this binding's own value or another's
         // — `: String t ( pick o other k )  = o t`: by its key at run time,
         // as #438 does for the call itself: the old value itself stays; any
         // other value is copied in and the old one released; agora #456.)
-        ? & & & & & & & != 0 g_auto_drop_strings != 0 ( nurl_str_len ptr ) __tg_io | ( seq vt `%String` ) != 0 ( nurl_str_starts vt `%Vec__` ) != 0 ( nurl_str_len __io_rup ) ! __io_keyed ( str_contains_word ( bck_swap_char ( nurl_sym_get2 syms bck_rhs_val `__pljr` ) 10 32 ) name ) ( __clone_supported vt syms ) {
+        ? & & & & & & & != 0 g_auto_drop_strings != 0 ( nurl_str_len ptr ) __tg_io | ( seq vt `%String` ) != 0 ( __vec_sp vt ) != 0 ( nurl_str_len __io_rup ) ! __io_keyed ( str_contains_word ( bck_swap_char ( nurl_sym_get2 syms bck_rhs_val `__pljr` ) 10 32 ) name ) ( __clone_supported vt syms ) {
             : s __io_ov5 ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print __io_ov5 ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty vt ) ) ( nurl_print `, ptr ` ) ( nurl_print ptr ) ( nurl_print `\n` )
             : s __io_ok5 ( mem_identity_key cg vt __io_ov5 )
@@ -92419,7 +92450,7 @@ unsafe @ __ty_holds_addr s ty i depth → b {
     ? != 0 ( nurl_sym_len2 g_root_syms sname `__variants` ) {
         = r != 0 ( nurl_str_to_int ( nurl_sym_get2 g_root_syms sname `__max_payloads` ) )
     } {
-        ? | | ( seq ty `%String` ) != 0 ( nurl_str_starts ty `%Vec__` ) ( __is_libh ty ) { = r T } {
+        ? | | ( seq ty `%String` ) != 0 ( __vec_sp ty ) ( __is_libh ty ) { = r T } {
             : i fc ( nurl_str_to_int ( nurl_sym_get2 g_root_syms sname `__field_count` ) )
             : ~ i fi 0
             ~ & < fi fc ! r {
@@ -92628,7 +92659,7 @@ unsafe @ gen_cast i lex i syms i cg → s {
     // word — a table's handle, a graph's initializers — as binding it is.
     // Returned as an owner, every caller released the holder's value.)
     : s __cwv_ll ( nurl_llty dt )
-    : b __cast_word_view & | | ( __is_libh __cwv_ll ) ( seq __cwv_ll `%String` ) != 0 ( nurl_str_starts __cwv_ll `%Vec__` )
+    : b __cast_word_view & | | ( __is_libh __cwv_ll ) ( seq __cwv_ll `%String` ) != 0 ( __vec_sp __cwv_ll )
     != source_tt TT_INT
     ( nurl_sym_def syms `__last_cast_lit__` ? & ! __cast_word_view | == source_tt TT_INT & > ( int_width st ) 0 ! __cast_global `1` `` )
     ? ( seq st `void` )
@@ -94419,7 +94450,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // value's block, or a type with nothing to release — a Slice. A
         // struct that also owns things is the caller's own; its view of the
         // parameter is a dependency of its own, not a lend.)
-        ? & & & & & == 1 g_rpg_on agg_moves_fields == ( bck_bind_class fty ) 2 ! ( __is_libh agg_ty ) | | ( seq agg_ty `%String` ) != 0 ( nurl_str_starts agg_ty `%Vec__` ) ! ( __type_needs_drop agg_ty g_root_syms ) ! | ( seq ( nurl_sym_get syms `__last_call_ret_owned__` ) `str` ) ( seq ( nurl_sym_get syms `__last_call_ret_owned__` ) `1` ) {
+        ? & & & & & == 1 g_rpg_on agg_moves_fields == ( bck_bind_class fty ) 2 ! ( __is_libh agg_ty ) | | ( seq agg_ty `%String` ) != 0 ( __vec_sp agg_ty ) ! ( __type_needs_drop agg_ty g_root_syms ) ! | ( seq ( nurl_sym_get syms `__last_call_ret_owned__` ) `str` ) ( seq ( nurl_sym_get syms `__last_call_ret_owned__` ) `1` ) {
             : s __frall ( __word_union ( __rpg_sub_reads __fr0 __fs0 ) ( __rpg_arg_extra syms fld_first_tt ) )
             ? != 0 ( nurl_str_len __frall ) { ( __rprov_lend_expr syms __frall fld_first_tt fty T ) } {}
         } {}
@@ -112907,7 +112938,7 @@ unsafe @ __ffi_param_count s pt → i {
     // A pointer TO a handle (`*( Vec T )`) is not one.
     ? == ( nurl_str_get ty - n 1 ) 42 { ^ F } {}
     ? ( seq ty `%String` ) { ^ != 0 ( nurl_sym_len g_impl_name_syms `handle##%String` ) } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) { ^ T } {}
+    ? != 0 ( __vec_sp ty ) { ^ T } {}
     // An option binding's registration type (__udrop_regty).
     ? != 0 ( nurl_str_starts ty `%__opt.` ) { ^ T } {}
     ? ( __is_handle_enum ty ) { ^ T } {}
@@ -113223,7 +113254,7 @@ unsafe @ __opt_err_mangle s e → s {
 @ __zero_drops_user_walk s ty i depth → b {
     ? > depth 16 { = g_zdu_cut 1 ^ T } {}
     ? | ( __has_user_drop ty ) ( __is_moveonly_libh ty ) { ^ T } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) { ^ F } {}
+    ? != 0 ( __vec_sp ty ) { ^ F } {}
     ? != 0 ( nurl_str_starts ty `{ i1, ` ) { ^ F } {}
     ? | == 0 g_root_syms != ( nurl_str_get ty 0 ) 37 { ^ F } {}
     ? | ( __is_libh ty ) ( seq ty `%String` ) { ^ F } {}
@@ -113279,7 +113310,7 @@ unsafe @ __opt_err_mangle s e → s {
         : s ft ( nurl_sym_get g_root_syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int fi ) `__type` ) ) )
         ? ( __type_needs_drop ft g_root_syms )
         { ? ! ( __is_value_handle ft ) { = r F } {} } {}
-        ? & != 0 ( nurl_str_starts ft `%Vec__` ) r
+        ? & != 0 ( __vec_sp ft ) r
         { : s el ( __vec_elem_llvm ft )
             ? & ( __type_needs_drop el g_root_syms ) ! ( __clone_supported el g_root_syms ) { = r F } {} } {}
         // (…and an owned slice field's elements, copied with it.)
@@ -113538,7 +113569,7 @@ unsafe @ __hmemo_close s key i mark b r → v {
         ? ( __libh_clone_ok ty syms ) { ( __libh_defer ty ( __libh_copy_op ty ) ) } {}
         ^ v
     } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) { ( __libh_walk ( __vec_elem_llvm ty ) syms ) ^ v } {}
+    ? != 0 ( __vec_sp ty ) { ( __libh_walk ( __vec_elem_llvm ty ) syms ) ^ v } {}
     : s sname ( nurl_str_slice ty 1 - n 1 )
     : s vlist ( nurl_sym_get2 syms sname `__variants` )
     ? != 0 ( nurl_str_len vlist ) {
@@ -113568,7 +113599,7 @@ unsafe @ __hmemo_close s key i mark b r → v {
     ? ( seq ty `%String` ) { ^ T } {}
     ? != 0 ( nurl_str_starts ty `{ i1, ` ) { ^ & != 0 ( nurl_str_len ( __wrap_twin ty ) ) ( __clone_supported ty g_root_syms ) } {}
     ? ( __is_libh ty ) { ^ ( __libh_clone_ok ty g_root_syms ) } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) { ^ T } {}
+    ? != 0 ( __vec_sp ty ) { ^ T } {}
     ^ | ( __is_owned_struct_ty ty ) ( __is_handle_enum ty )
 }
 
@@ -113670,7 +113701,7 @@ unsafe @ __hmemo_close s key i mark b r → v {
     // A trait object runs the destructor of what it boxes: one of the
     // trait's impls (`implsof##`, known from the signature scan).
     ? != 0 ( nurl_str_starts ty `%dyn.` ) { ^ ( __dyn_drop_may_read_view ( nurl_str_slice ty 5 - ( nurl_str_len ty ) 5 ) ) } {}
-    ? | != 0 ( nurl_str_starts ty `%Vec__` ) != 0 ( nurl_str_starts ty `%Box__` ) {
+    ? | != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%Box__` ) {
         ^ ( __drop_may_read_view ( __vec_elem_llvm ty ) )
     } {}
     // An option's payload (__opt_payload: an option or a result of one
@@ -113792,7 +113823,7 @@ unsafe @ __hmemo_close s key i mark b r → v {
     ? == ( nurl_str_get ty - ( nurl_str_len ty ) 1 ) 42 { ^ F } {}
     ? | ( __is_closure_llty ty ) != 0 ( nurl_str_starts ty `%dyn.` ) { ^ T } {}
     ? ( seq ty `%String` ) { ^ F } {}
-    ? | != 0 ( nurl_str_starts ty `%Vec__` ) != 0 ( nurl_str_starts ty `%Box__` ) {
+    ? | != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%Box__` ) {
         ^ ( __drop_runs_code ( __vec_elem_llvm ty ) )
     } {}
     // An owned slice (a struct's field, an option's payload) runs what its
@@ -113925,7 +113956,7 @@ unsafe @ __holds_user_drop s ty i depth → b {
 
 @ __hud_walk s ty i depth → b {
     ? | | ( __has_user_drop ty ) != 0 ( nurl_sym_len2 g_impl_name_syms `synthdrop##` ty ) ( __is_moveonly_libh ty ) { ^ T } {}
-    ? | != 0 ( nurl_str_starts ty `%Vec__` ) != 0 ( nurl_str_starts ty `%Box__` ) {
+    ? | != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%Box__` ) {
         ^ ( __holds_user_drop ( __vec_elem_llvm ty ) + depth 1 )
     } {}
     // (…a result's error too: `! i Res` with Res a `% Drop` held nobody's
@@ -114259,7 +114290,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
     // drop glue (`drop__Vec__u8*`) clang rejects (agora #355).
     ? == ( nurl_str_get ty - ( nurl_str_len ty ) 1 ) 42 { ^ F } {}
     ? ( seq ty `%String` ) { ^ T } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) { ^ T } {}
+    ? != 0 ( __vec_sp ty ) { ^ T } {}
     // A `%dyn.Trait` object owns its heap box (and, via the vtable, the boxed
     // value's own resources) — always droppable.
     ? != 0 ( nurl_str_starts ty `%dyn.` ) { ^ T } {}
@@ -114421,7 +114452,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
 // closure, a wrap or a library handle as its source names it.
 @ __zty_show s ty → s {
     ? ( __is_closure_llty ty ) { ^ ( nurl_str_cat `( @ … )` `` ) } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) { ^ ( nurl_str_cat3 `( Vec ` ( __wrap_show ( __vec_elem_llvm ty ) ) ` )` ) } {}
+    ? != 0 ( __vec_sp ty ) { ^ ( nurl_str_cat3 `( Vec ` ( __wrap_show ( __vec_elem_llvm ty ) ) ` )` ) } {}
     ^ ( __wrap_show ty )
 }
 
@@ -114450,7 +114481,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
         ^ ( __zero_invalid ( nurl_str_slice ty + x 3 - - n x 4 ) syms )
     } {}
     ? != ( nurl_str_get ty 0 ) 37 { ^ F } {}
-    ? | | | ( seq ty `%String` ) != 0 ( nurl_str_starts ty `%Vec__` ) != 0 ( nurl_str_starts ty `%dyn.` ) ( __is_libh ty ) { ^ T } {}
+    ? | | | ( seq ty `%String` ) != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%dyn.` ) ( __is_libh ty ) { ^ T } {}
     : s key ( nurl_str_cat `zinv##` ty )
     ? != 0 ( nurl_sym_len g_impl_name_syms key ) { ^ ( seq ( nurl_sym_get g_impl_name_syms key ) `1` ) } {}
     ( nurl_sym_def g_impl_name_syms key `-` )
@@ -114490,7 +114521,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
     ? ( seq pt `%String` ) { ^ T } {}
     // (A slice payload owns its buffer, boxed: agora #841.)
     ? & != 0 g_auto_drop_strings ( __is_slice_ll ( nurl_llty pt ) ) { ^ T } {}
-    ? != 0 ( nurl_str_starts pt `%Vec__` ) { ^ T } {}
+    ? != 0 ( __vec_sp pt ) { ^ T } {}
     ? ( __is_libh pt ) { ^ T } {}
     ? ( __drop_is_boxed pt syms ) { ^ T } {}
     ? & == ( nurl_str_get pt 0 ) 37 != ( nurl_str_get pt - ( nurl_str_len pt ) 1 ) 42 {
@@ -114582,7 +114613,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
         ( nurl_print `  call void @nurl_vec_drop(i8* ` ) ( nurl_print c ) ( nurl_print `, ptr null, i64 1)\n` )
         ^ v
     } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) {
+    ? != 0 ( __vec_sp ty ) {
         : s c ( __dr ctr )
         ( nurl_print `  ` ) ( nurl_print c ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty ty ) ) ( nurl_print ` ` ) ( nurl_print valreg ) ( nurl_print `, 0\n` )
         : s elem ( __vec_elem_llvm ty )
@@ -114831,7 +114862,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
     // Any other one-pointer struct (a library handle: Rc, Box, HashMap, …)
     // is stored in the slot itself, as construction stores it
     // (enum_payload_storage 2) — not boxed: rebuild it and drop it.
-    ? & == 0 ( nurl_str_starts pt `%Vec__` ) == ( enum_payload_storage pt syms ) 2 {
+    ? & == 0 ( __vec_sp pt ) == ( enum_payload_storage pt syms ) 2 {
         // (A zero slot was moved out — mem_enum_take: nothing to drop.)
         : s hz ( __dr ctr )
         : s hl ( nurl_str_cat `drop_hlive_` ( nurl_str_int ctr ) )
@@ -114878,7 +114909,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
         ( nurl_print `  br label %` ) ( nurl_print sd ) ( nurl_print `\n` ) ( nurl_print sd ) ( nurl_print `:\n` )
         ^ v
     } {}
-    ? != 0 ( nurl_str_starts pt `%Vec__` ) {
+    ? != 0 ( __vec_sp pt ) {
         : s elem ( __vec_elem_llvm pt )
         ? ( __elem_owns elem syms ) {
             : s szp ( __dr ctr )
@@ -115382,7 +115413,7 @@ unsafe @ __cc_walk_r s ty i syms → s {
     } {}
     ? != ( nurl_str_get ty 0 ) 37 { ^ ( nurl_str_cat `` `` ) } {}
     ? ( __cc_is_rc ty ) { ^ ( __libh_targ ty 0 ) } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) { ^ ( __cc_walk_r ( __vec_elem_llvm ty ) syms ) } {}
+    ? != 0 ( __vec_sp ty ) { ^ ( __cc_walk_r ( __vec_elem_llvm ty ) syms ) } {}
     ? ( __is_libh ty ) {
         : s b ( __libh_base ty )
         // (A Weak owns nothing; Arc / Channel contents are Send / Sync.)
@@ -115556,7 +115587,7 @@ unsafe @ __cc_walk_r s ty i syms → s {
         ^ ( __bar_add ( __bar_add `` ( __wrap_part ty 0 ) ) ( __wrap_part ty 1 ) )
     } {}
     ? != ( nurl_str_get ty 0 ) 37 { ^ ( nurl_str_cat `` `` ) } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) { ^ ( __vec_elem_llvm ty ) } {}
+    ? != 0 ( __vec_sp ty ) { ^ ( __vec_elem_llvm ty ) } {}
     ? ( __is_libh ty ) {
         // (A Weak owns nothing.)
         ? ( seq ( __libh_base ty ) `Weak` ) { ^ ( nurl_str_cat `` `` ) } {}
@@ -115641,7 +115672,7 @@ unsafe @ __ts_walk_r s ty i syms → s {
     // (Asked what it may hold: an owned slice's elements, and a view's.)
     ? & & != 0 g_ts_all == ( nurl_str_get ty 0 ) 123 ( __is_slice_ll ty ) { ^ ( __ts_walk_r ( __owned_slice_elem ty ) syms ) } {}
     ? != ( nurl_str_get ty 0 ) 37 { ^ ( nurl_str_cat `` `` ) } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) { ^ ( __ts_walk_r ( __vec_elem_llvm ty ) syms ) } {}
+    ? != 0 ( __vec_sp ty ) { ^ ( __ts_walk_r ( __vec_elem_llvm ty ) syms ) } {}
     ? & != 0 g_ts_all != 0 ( nurl_str_starts ty `%Slice__` ) { ^ ( __ts_walk_r ( demangle_type ( nurl_str_slice ty 8 - ( nurl_str_len ty ) 8 ) ) syms ) } {}
     ? ( __is_libh ty ) {
         : s b ( __libh_base ty )
@@ -117949,7 +117980,7 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
         ? ( __cc_cyclic u syms ) { ( __cc_request_ops u syms ) } {}
         ^ v
     } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) { ( __cc_request_trace ( __vec_elem_llvm ty ) syms ) ^ v } {}
+    ? != 0 ( __vec_sp ty ) { ( __cc_request_trace ( __vec_elem_llvm ty ) syms ) ^ v } {}
     ? ( __is_closure_ty ty ) { ^ v } {}
     ? ( __is_libh ty ) {
         ? ! ( __libh_has_op ( __libh_base ty ) `trace` ) {
@@ -118137,7 +118168,7 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
         ( nurl_print `  ret void\n}\n` )
         ^ v
     } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) {
+    ? != 0 ( __vec_sp ty ) {
         : s el ( __vec_elem_llvm ty )
         : s ell ( nurl_llty el )
         // [ data ][ len ][ cap ]; a borrowed view (cap < 0) owns nothing.
@@ -118327,7 +118358,7 @@ unsafe @ __sk_walk_calc s ty i syms → b {
     // library's: a program's own struct named `Weak` is walked by its
     // fields — one holding a share crossed uncounted, agora #714.)
     ? & | ( seq bn `Rc` ) ( seq bn `Weak` ) ( __ty_std_named ty bn ) { ^ F } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) { ^ ( __sk_walk ( __vec_elem_llvm ty ) syms F ) } {}
+    ? != 0 ( __vec_sp ty ) { ^ ( __sk_walk ( __vec_elem_llvm ty ) syms F ) } {}
     ? ( __is_libh ty ) {
         : i na ( count_words ( nurl_sym_get2 g_impl_name_syms `libhta##` ty ) )
         : ~ i k 0
@@ -118419,7 +118450,7 @@ unsafe @ __sk_walk_calc s ty i syms → b {
         }
         ^ v
     } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) { ( __sk_request ( __vec_elem_llvm ty ) syms ) ^ v } {}
+    ? != 0 ( __vec_sp ty ) { ( __sk_request ( __vec_elem_llvm ty ) syms ) ^ v } {}
     ? ( __is_libh ty ) {
         : s lb ( __libh_base ty )
         ? ! ( __libh_has_op lb `sendck` ) {
@@ -118616,7 +118647,7 @@ unsafe @ __sk_walk_calc s ty i syms → b {
         ( nurl_print `  ret void\n}\n` )
         ^ v
     } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) {
+    ? != 0 ( __vec_sp ty ) {
         : s el ( __vec_elem_llvm ty )
         // [ data ][ len ][ cap ] — a view's elements too: the one owner of
         // each is then the Vec it views.
@@ -118746,7 +118777,7 @@ unsafe @ __sk_walk_calc s ty i syms → b {
         ? & != 0 ( nurl_str_len wp ) ! ( __clone_supported wp syms ) { ^ F } {}
         ^ | == 0 ( nurl_str_len we ) ( __clone_supported we syms )
     } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) {
+    ? != 0 ( __vec_sp ty ) {
         : s elem ( __vec_elem_llvm ty )
         ^ | ! ( __type_needs_drop elem syms ) ( __clone_supported elem syms )
     } {}
@@ -122499,10 +122530,10 @@ unsafe @ __jpb_note i cg s up → v {
         ( nurl_print ll ) ( nurl_print ` %r\n}\n` )
         ^ v
     } {}
-    ? | ( seq ty `%String` ) != 0 ( nurl_str_starts ty `%Vec__` ) {
+    ? | ( seq ty `%String` ) != 0 ( __vec_sp ty ) {
         : ~ s hook `null`
         : ~ s esz `1`
-        ? != 0 ( nurl_str_starts ty `%Vec__` ) {
+        ? != 0 ( __vec_sp ty ) {
             : s elem ( __vec_elem_llvm ty )
             = esz ``
             ? ( __elem_owns elem syms ) {
@@ -122765,7 +122796,7 @@ unsafe @ __jpb_note i cg s up → v {
         ( __park_append g_impl_name_syms `__pending_wrap_drops__` mangle )
         ^ v
     } {}
-    ? != 0 ( nurl_str_starts ty `%Vec__` ) {
+    ? != 0 ( __vec_sp ty ) {
         : s elem ( __vec_elem_llvm ty )
         ? ( __elem_owns elem syms ) {
             ( gen_drop_for_type elem syms )
@@ -130558,7 +130589,12 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                                             ( __vis_note_type name decl_pub )
                                             ( nurl_lex_advance lex )
                                             ( record_type_layout lex name `struct` )
-                                        } { ( __scan_template_decl lex T ) }
+                                        } {
+                                            // (a generic `Vec` of the program's own:
+                                            // no instance is the library's, __vec_sp)
+                                            ? & ( seq name `Vec` ) ! ( __core_vec_file ( nurl_lex_filename lex ) ) { = g_own_vec 1 } {}
+                                            ( __scan_template_decl lex T )
+                                        }
                                     }
                                     {}
                                 }
@@ -134952,7 +134988,7 @@ unsafe @ __ir_fold_range i st i en i part → v {
 // a pointer (`: String { s ptr }`) can point at a 3-byte literal, where
 // `dereferenceable(24)` would be false. Then read off the struct as well.
 @ __vctl_ty s t → b {
-    ? | ( seq t `%String` ) & == 1 ( nurl_str_starts t `%Vec__` ) < ( nurl_str_find t `*` ) 0 {} { ^ F }
+    ? | ( seq t `%String` ) & == 1 ( __vec_sp t ) < ( nurl_str_find t `*` ) 0 {} { ^ F }
     // (a generic instance's template and file as __ty_sealed reads them)
     : b str ( seq t `%String` )
     : s gbase ( nurl_sym_get2 g_impl_name_syms `libhs##` t )
