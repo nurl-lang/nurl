@@ -509,7 +509,8 @@ $ `tv_core.nu`
 // The first thing in the body in `text`'s bytes [a, z) that rules its
 // record out, as its reason reads, found by one pass over the text with
 // nothing built: a statement `SK.ofStmt` has no form for, or a binding's
-// or an assignment's right-hand side it has none for; or a binding to a
+// or an assignment's right-hand side it has none for; or, where it meets
+// none of those, a binding to a
 // new value of a variable no slot of the graph is tied to (`vars`: the
 // slot map's variables), whose `new` no emitted operation can shadow (an
 // ideal `new x` is matched only by an emitted `new x`, which the graph
@@ -529,6 +530,11 @@ $ `tv_core.nu`
 // constructor shares stands for a statement wherever it is.
 @ __te_prescan String text i a i z ( Vec i ) vars → String {
     : ( Slice u ) t ( string_bytes text )
+    // (the first binding to a new value no slot is tied to: the reason only
+    // where the read meets nothing it has no form for, which says more -
+    // `chan_new`'s queue is bound so, and the `.lockNew` it goes into is no
+    // form of SK.ofStmt's, AGORA-1207)
+    : ~ String noslot ( string_new )
     : ~ i lb 0
     : ~ i k a
     ~ < k z {
@@ -568,13 +574,12 @@ $ `tv_core.nu`
                         ( string_push_str w ( string_data ( string_substr text f - g f ) ) )
                         ^ w
                     } {}
-                    ? & == kind 3 ( __te_at t f `.new ` ) {
+                    ? & & == kind 3 ( __te_at t f `.new ` ) == 0 ( string_len noslot ) {
                         : i x ( __te_num_at t e z )
                         ? & >= x 0 ! ( __te_has vars x ) {
-                            : String w ( string_from `variable ` )
-                            ( string_push_int w x )
-                            ( string_push_str w ` is bound to a new value no slot of the graph makes` )
-                            ^ w
+                            = noslot ( string_from `variable ` )
+                            ( string_push_int noslot x )
+                            ( string_push_str noslot ` is bound to a new value no slot of the graph makes` )
                         } {}
                     } {}
                 } {}
@@ -584,7 +589,7 @@ $ `tv_core.nu`
             = k + k 1
         }
     }
-    ^ ( string_new )
+    ^ noslot
 }
 
 // Why function `p` of Program.lean `text` (definitions at `offs`, whether
