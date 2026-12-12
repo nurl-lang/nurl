@@ -514,6 +514,176 @@ theorem shadowB_sound {J : Bool} :
       · rename_i hq; exact .left hq (shadowB_sound h)
       · cases h
 
+/-! ## Register aliases (AGORA-1196)
+
+`shadowAl` (D/EmbDefs.lean) is `shadowB` with the aliases the emitted run's
+copies make: `(r, y)` says the emitted state gives `r` the value and the flag
+of `y` (`AlOK`). An operation keeps every alias whose slots it does not write
+(`stepJC_wrs`), and a copy makes one (`alStep_ok`). With `y` agreeing, the
+emitted `copy d r` then makes `d` what the ideal `copy d y` makes it
+(`via_step`). `shadowAl_run` is `Shadow.run` for it. -/
+
+/-- The aliases hold in `b`: each pair's slots have the same value and flag. -/
+def AlOK (L : AL) (b : D.JState) : Prop :=
+  ∀ r y, (r, y) ∈ L → b.fr.val r = b.fr.val y ∧ b.fr.flg r = b.fr.flg y
+
+/-- **An operation changes no slot it does not write**, value or flag. -/
+theorem stepJC_wrs {st st' : D.JState} {o : D.JOp} (h : D.stepJC st o = some st')
+    {x : D.Slot} (hx : x ∉ o.wrs) : st'.fr.val x = st.fr.val x ∧ st'.fr.flg x = st.fr.flg x := by
+  obtain ⟨⟨val, flg, next⟩, live, lentB, jr⟩ := st
+  cases o <;> simp only [D.JOp.wrs, List.mem_cons, List.not_mem_nil, or_false] at hx <;>
+    simp only [D.stepJC] at h <;> (repeat' split at h) <;> (try cases h) <;>
+    (try (simp only [Option.some.injEq] at h; subst h)) <;>
+    simp [D.upd, hx]
+
+theorem alKill_ok {L : AL} {o : D.JOp} {b b' : D.JState} (hL : AlOK L b)
+    (h : D.stepJC b o = some b') : AlOK (alKill o L) b' := by
+  intro r y hm
+  simp only [alKill, List.mem_filter, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hm
+  obtain ⟨hm, hr, hy⟩ := hm
+  obtain ⟨e1, f1⟩ := stepJC_wrs h (x := r) (by simpa using hr)
+  obtain ⟨e2, f2⟩ := stepJC_wrs h (x := y) (by simpa using hy)
+  obtain ⟨hv, hf⟩ := hL r y hm
+  exact ⟨by rw [e1, e2, hv], by rw [f1, f2, hf]⟩
+
+/-- **The aliases after an emitted operation** hold: those it leaves alone,
+    and the one a copy makes. -/
+theorem alStep_ok {L : AL} {o : D.JOp} {b b' : D.JState} (hL : AlOK L b)
+    (h : D.stepJC b o = some b') : AlOK (alStep o L) b' := by
+  cases o with
+  | copy r y =>
+    intro r' y' hm
+    simp only [alStep, List.mem_cons, Prod.mk.injEq] at hm
+    rcases hm with ⟨rfl, rfl⟩ | hm
+    · obtain ⟨⟨val, flg, next⟩, live, lentB, jr⟩ := b
+      simp only [D.stepJC, Option.some.injEq] at h; subst h
+      simp only [D.upd]
+      by_cases hyr : y' = r' <;> simp [hyr]
+    · exact alKill_ok hL h r' y' hm
+  | new _ | put _ | lent _ | clr _ | sink _ | off _ | drop _ | dropForce _ | read _ | jpush _ _
+  | jforget _ | panicPt => exact alKill_ok hL h
+
+/-- **A copy through a register**: the emitted `copy d r`, `r` holding what
+    `y` holds there, makes `d` what the ideal `copy d y` makes it, where `y`
+    agrees. -/
+theorem via_step {J : Bool} {K : List D.Slot} {L : AL} {a a' b b' : D.JState} {d y r : D.Slot}
+    (h : Ag J K a b) (hL : AlOK L b) (hm : (r, y) ∈ L) (hy : y ∉ K)
+    (ha : D.stepJC a (.copy d y) = some a') (hb : D.stepJC b (.copy d r) = some b') :
+    Ag J ((D.JOp.copy d y).after K) a' b' := by
+  obtain ⟨hrv, hrf⟩ := hL r y hm
+  obtain ⟨⟨va, fa, na⟩, la, lba, ja⟩ := a
+  obtain ⟨⟨vb, fb, nb⟩, lb, lbb, jb⟩ := b
+  obtain ⟨hl, hlb, hn, hv, hf, hj⟩ := h
+  simp only at hl hlb hn hv hf hj hrv hrf
+  subst hl hlb hn
+  simp only [D.stepJC, Option.some.injEq] at ha hb; subst ha hb
+  simp only [JOp.after, JOp.made]
+  refine ⟨rfl, rfl, rfl, ?_, ?_, hj⟩
+  · simp only; rw [hrv, ← hv y hy]; exact upd_ag hv
+  · simp only; rw [hrf, ← hf y hy]; exact upd_ag hf
+
+theorem viaB_sound {K : List D.Slot} {L : AL} {o o' : D.JOp} (h : viaB K L o o' = true) :
+    ∃ d y r, o = .copy d y ∧ o' = .copy d r ∧ (r, y) ∈ L ∧ y ∉ K := by
+  cases o <;> cases o' <;> simp only [viaB, Bool.false_eq_true] at h
+  simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_eq_eq_not, Bool.not_true] at h
+  obtain ⟨⟨rfl, h1⟩, h2⟩ := h
+  exact ⟨_, _, _, rfl, rfl, by simpa using h1, by simpa using h2⟩
+
+/-- **`shadowAl` decides a shadow**: from agreeing states, with the slots of
+    `Z` off on the ideal side and the aliases `L` holding on the emitted side,
+    two runs that succeed end agreeing but on `K'`, with the slots of `Z'`
+    off. -/
+theorem shadowAl_run {J : Bool} :
+    ∀ {n : Nat} {K Z : List D.Slot} {L : AL} {p q : List D.JOp} {K' Z' : List D.Slot},
+      shadowAl J n K Z L p q = some (K', Z') →
+      ∀ {a b a' b' : D.JState}, Ag J K a b → Off Z a → AlOK L b → runJOps p a = some a' →
+        runJOps q b = some b' → D.runJCPreF q b = true → Ag J K' a' b' ∧ Off Z' a'
+  | 0, K, Z, L, [], [], K', Z', h, _, b, _, _, hab, hz, _, ha, hb, _ => by
+    simp only [shadowAl, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp only [runJOps, Option.some.injEq] at ha hb; subst ha hb; exact ⟨hab, hz⟩
+  | n + 1, K, Z, L, [], [], K', Z', h, _, b, _, _, hab, hz, _, ha, hb, _ => by
+    simp only [shadowAl, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp only [runJOps, Option.some.injEq] at ha hb; subst ha hb; exact ⟨hab, hz⟩
+  | 0, K, Z, L, _ :: _, _, K', Z', h, _, _, _, _, _, _, _, _, _, _ => by simp [shadowAl] at h
+  | 0, K, Z, L, [], _ :: _, K', Z', h, _, _, _, _, _, _, _, _, _, _ => by simp [shadowAl] at h
+  | n + 1, K, Z, L, o :: p', o' :: q', K', Z', h, a, b, a', b', hab, hz, hL, ha, hb, hf => by
+    simp only [shadowAl] at h
+    split at h
+    · rename_i hc
+      obtain ⟨rfl, hall⟩ := hc
+      obtain ⟨a1, h1, ha⟩ := runJOps_cons_some.mp ha
+      obtain ⟨b1, h2, hb⟩ := runJOps_cons_some.mp hb
+      have hrd : ∀ s ∈ o.rd, s ∉ K := fun s hs hk => by
+        have := List.all_eq_true.mp hall s hs
+        simp [hk] at this
+      exact shadowAl_run h (both_step hrd hab h1 h2) (zs_step hz h1) (alStep_ok hL h2) ha hb
+        (runJCPreF_cons hf h2).2
+    · split at h
+      · rename_i hfb
+        obtain ⟨x, rfl, rfl, hx⟩ := forceB_sound hfb
+        obtain ⟨a1, h1, ha⟩ := runJOps_cons_some.mp ha
+        obtain ⟨b1, h2, hb⟩ := runJOps_cons_some.mp hb
+        obtain ⟨hok, hf'⟩ := runJCPreF_cons hf h2
+        have hfb' : b.fr.flg x = true := hok
+        have hL' : AlOK L b1 := by
+          intro r y hm
+          exact alKill_ok (o := .dropForce x) hL h2 r y
+            (List.mem_filter.mpr ⟨hm, by simp [D.JOp.wrs]⟩)
+        exact shadowAl_run h (dropForce_step hx ((hab.flg _ hx).trans hfb') hab h1 h2)
+          (zs_step hz h1) hL' ha hb hf'
+      · split at h
+        · rename_i hv
+          obtain ⟨d, y, r, rfl, rfl, hm, hy⟩ := viaB_sound hv
+          obtain ⟨a1, h1, ha⟩ := runJOps_cons_some.mp ha
+          obtain ⟨b1, h2, hb⟩ := runJOps_cons_some.mp hb
+          exact shadowAl_run h (via_step hab hL hm hy h1 h2) (zs_step hz h1) (alStep_ok hL h2)
+            ha hb (runJCPreF_cons hf h2).2
+        · split at h
+          · rename_i hg
+            obtain ⟨x, rfl, hx⟩ := goneB_sound hg
+            obtain ⟨a1, h1, ha⟩ := runJOps_cons_some.mp ha
+            rw [drop_off_id (hz _ hx) h1] at ha
+            exact shadowAl_run h hab hz hL ha hb hf
+          · split at h
+            · rename_i hq
+              have hq : o.quiet J = true := by simp only [Bool.and_eq_true] at hq; exact hq.1
+              obtain ⟨a1, h1, ha⟩ := runJOps_cons_some.mp ha
+              exact shadowAl_run h (quiet_step hq h1 hab) (zs_step hz h1) hL ha hb hf
+            · split at h
+              · rename_i hq
+                obtain ⟨b1, h2, hb⟩ := runJOps_cons_some.mp hb
+                exact shadowAl_run h (quiet_step hq h2 hab.symm).symm hz (alStep_ok hL h2) ha hb
+                  (runJCPreF_cons hf h2).2
+              · split at h
+                · split at h
+                  · rename_i hj
+                    exact shadowAl_run h hab hz hL (jswap_run hj ha) hb hf
+                  · cases h
+                · cases h
+  | n + 1, K, Z, L, [], o' :: q', K', Z', h, a, b, a', b', hab, hz, hL, ha, hb, hf => by
+    simp only [shadowAl] at h
+    split at h
+    · rename_i hq
+      obtain ⟨b1, h2, hb⟩ := runJOps_cons_some.mp hb
+      exact shadowAl_run h (quiet_step hq h2 hab.symm).symm hz (alStep_ok hL h2) ha hb
+        (runJCPreF_cons hf h2).2
+    · cases h
+  | n + 1, K, Z, L, o :: p', [], K', Z', h, a, b, a', b', hab, hz, hL, ha, hb, hf => by
+    simp only [shadowAl] at h
+    split at h
+    · rename_i hg
+      obtain ⟨x, rfl, hx⟩ := goneB_sound hg
+      obtain ⟨a1, h1, ha⟩ := runJOps_cons_some.mp ha
+      rw [drop_off_id (hz _ hx) h1] at ha
+      exact shadowAl_run h hab hz hL ha hb hf
+    · split at h
+      · rename_i hq
+        obtain ⟨a1, h1, ha⟩ := runJOps_cons_some.mp ha
+        exact shadowAl_run h (quiet_step hq h1 hab) (zs_step hz h1) hL ha hb hf
+      · cases h
+
 /-! ### From `D.Embed` -/
 
 theorem wk_sound {cfg : D.CFG} :
@@ -855,21 +1025,73 @@ theorem shadowM_toMask {J : Bool} : ∀ (n : Nat) (K Z : List D.Slot) (p q : Lis
     · rfl
     · split <;> rfl
 
+theorem viaM_toMask {K : List D.Slot} {L : AL} {o o' : D.JOp} :
+    viaM (toMask K) L o o' = viaB K L o o' := by
+  cases o <;> cases o' <;> simp only [viaM, viaB, testBit_toMask_contains]
+
+/-- **`shadowAlM` is `shadowAl` on masks.** -/
+theorem shadowAlM_toMask {J : Bool} : ∀ (n : Nat) (K Z : List D.Slot) (L : AL) (p q : List D.JOp),
+    shadowAlM J n (toMask K) (toMask Z) L p q = (shadowAl J n K Z L p q).map SZ.toM
+  | 0, _, _, _, [], [] => rfl
+  | _ + 1, _, _, _, [], [] => rfl
+  | 0, _, _, _, _ :: _, _ => rfl
+  | 0, _, _, _, [], _ :: _ => rfl
+  | n + 1, K, Z, L, o :: p', o' :: q' => by
+    simp only [shadowAl, shadowAlM, testBit_toMask_contains, forceM_toMask, goneM_toMask,
+      viaM_toMask, afterM_toMask, zsM_toMask, taintM_toMask, shadowAlM_toMask n]
+    split
+    · rfl
+    · split
+      · rfl
+      · split
+        · rfl
+        · split
+          · rfl
+          · split
+            · rfl
+            · split
+              · rfl
+              · split
+                · split <;> rfl
+                · rfl
+  | n + 1, K, Z, L, [], o' :: q' => by
+    simp only [shadowAl, shadowAlM, taintM_toMask, shadowAlM_toMask n]
+    split <;> rfl
+  | n + 1, K, Z, L, o :: p', [] => by
+    simp only [shadowAl, shadowAlM, goneM_toMask, taintM_toMask, zsM_toMask, shadowAlM_toMask n]
+    split
+    · rfl
+    · split <;> rfl
+
 theorem chunkB_sound {J : Bool} {cfg : D.CFG} {n : Nat} {A B : Nat × Nat} {KA KB : SZ}
     {p q : List D.JOp} (h : chunkB J cfg n A KA.toM p q B KB.toM = true) :
     Walk cfg A q B ∧ ShRun J KA p q KB := by
-  simp only [chunkB, Bool.and_eq_true] at h
-  obtain ⟨hw, hs⟩ := h
-  refine ⟨wk_sound hw, ?_⟩
-  have e : shadowM J n KA.toM.1 KA.toM.2 p q = (shadowB J n KA.1 KA.2 p q).map SZ.toM :=
-    shadowM_toMask n KA.1 KA.2 p q
-  rw [e] at hs
-  cases hK : shadowB J n KA.1 KA.2 p q with
-  | none => rw [hK] at hs; cases hs
-  | some K' =>
-    obtain ⟨K1, Z1⟩ := K'
-    rw [hK] at hs
-    exact ShRun.weaken (shadowB_sound hK).shRun (SZ.le_refl _) (SM.leB_sound hs)
+  simp only [chunkB, Bool.and_eq_true, Bool.or_eq_true] at h
+  obtain ⟨hw, hs | hs⟩ := h
+  · refine ⟨wk_sound hw, ?_⟩
+    have e : shadowM J n KA.toM.1 KA.toM.2 p q = (shadowB J n KA.1 KA.2 p q).map SZ.toM :=
+      shadowM_toMask n KA.1 KA.2 p q
+    rw [e] at hs
+    cases hK : shadowB J n KA.1 KA.2 p q with
+    | none => rw [hK] at hs; cases hs
+    | some K' =>
+      obtain ⟨K1, Z1⟩ := K'
+      rw [hK] at hs
+      exact ShRun.weaken (shadowB_sound hK).shRun (SZ.le_refl _) (SM.leB_sound hs)
+  · -- (…through register aliases, AGORA-1196)
+    refine ⟨wk_sound hw, ?_⟩
+    have e : shadowAlM J n KA.toM.1 KA.toM.2 [] p q =
+        (shadowAl J n KA.1 KA.2 [] p q).map SZ.toM :=
+      shadowAlM_toMask n KA.1 KA.2 [] p q
+    rw [e] at hs
+    cases hK : shadowAl J n KA.1 KA.2 [] p q with
+    | none => rw [hK] at hs; cases hs
+    | some K' =>
+      obtain ⟨K1, Z1⟩ := K'
+      rw [hK] at hs
+      have hr : ShRun J KA p q (K1, Z1) := fun _ _ _ _ hab hz hp hq hf =>
+        shadowAl_run hK hab hz (fun _ _ hm => absurd hm List.not_mem_nil) hp hq hf
+      exact ShRun.weaken hr (SZ.le_refl _) (SM.leB_sound hs)
 
 theorem push_toM {x : Var} {Γ : XS} : XTM.push x (Γ.map XT.toM) = (XS.push x Γ).map XT.toM := by
   cases Γ <;> rfl

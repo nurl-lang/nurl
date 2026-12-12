@@ -510,6 +510,83 @@ def shadowB (J : Bool) :
       else if o.quiet J then shadowB J n (o.taint K) (o.zs Z) p' [] else none
     | [], [] => some (K, Z)
 
+/-! ### Register aliases (AGORA-1196)
+
+The compiler often moves a value through a register: it loads the source into
+the register (`copy r y`, a quiet operation of the emitted run only) and copies
+the register on (`copy x r`), where the ideal run copies the source directly
+(`copy x y`). `shadowB` cannot pair the two copies: the register differs, so
+the target would differ after them. An alias `(r, y)` says that on the emitted
+side the register holds what `y` holds, value and flag, until either is
+written. Then the emitted `copy x r` makes `x` what the ideal `copy x y` makes
+it, where `y` agrees (`viaB`). `shadowAl` is `shadowB` with the aliases the
+emitted run's copies make, and with the ideal run's quiet operations taken
+ahead of the emitted run's, so that an ideal copy meets the emitted one it
+pairs with. A chunk is checked with `shadowB` first and with `shadowAl` where
+that fails (`chunkB`), so every chunk `shadowB` accepts is accepted as before. -/
+
+/-- The slots whose value or flag an operation may change, on the side it runs
+    on. A `sink`, a `drop` and a `dropForce` change the live blocks only. -/
+def _root_.D.JOp.wrs : D.JOp → List D.Slot
+  | .new s | .put s | .lent s | .clr s | .off s => [s]
+  | .copy d _ => [d]
+  | _ => []
+
+/-- Register aliases: pairs `(r, y)` whose value and flag agree on the emitted
+    side. -/
+abbrev AL := List (D.Slot × D.Slot)
+
+/-- The aliases an operation leaves alone: those whose slots it does not
+    write. -/
+def alKill (o : D.JOp) (L : AL) : AL :=
+  L.filter (fun p => !o.wrs.contains p.1 && !o.wrs.contains p.2)
+
+/-- The aliases after an operation of the emitted run: those it leaves alone,
+    and the one a copy makes. -/
+def alStep (o : D.JOp) (L : AL) : AL :=
+  match o with
+  | .copy r y => (r, y) :: alKill o L
+  | _ => alKill o L
+
+/-- A `copy`: the ideal run's copy waits for the emitted run's quiet
+    operations, which may load the register it is matched through (`viaB`). -/
+def _root_.D.JOp.isCopy : D.JOp → Bool
+  | .copy _ _ => true
+  | _ => false
+
+/-- The ideal run's `copy d y` against the emitted run's `copy d r`, where `r`
+    holds what `y` holds on the emitted side and `y` agrees. -/
+def viaB (K : List D.Slot) (L : AL) : D.JOp → D.JOp → Bool
+  | .copy d y, .copy d' r => d == d' && L.contains (r, y) && !K.contains y
+  | _, _ => false
+
+/-- `shadowB` with register aliases: the same moves and a copy through a
+    register (`viaB`), the ideal run's quiet operations ahead of the emitted
+    run's, but for a copy, which lets the emitted run's go first. -/
+def shadowAl (J : Bool) :
+    Nat → List D.Slot → List D.Slot → AL → List D.JOp → List D.JOp →
+      Option (List D.Slot × List D.Slot)
+  | _, K, Z, _, [], [] => some (K, Z)
+  | 0, _, _, _, _, _ => none
+  | n + 1, K, Z, L, p, q =>
+    match p, q with
+    | o :: p', o' :: q' =>
+      if o = o' ∧ o.rd.all (fun s => !K.contains s) then
+        shadowAl J n (o.after K) (o.zs Z) (alStep o L) p' q'
+      else if forceB K o o' then shadowAl J n K Z L p' q'
+      else if viaB K L o o' then shadowAl J n (o.after K) (o.zs Z) (alStep o' L) p' q'
+      else if goneB Z o then shadowAl J n K Z L p' q
+      else if o.quiet J && !(o.isCopy && o'.quiet J) then shadowAl J n (o.taint K) (o.zs Z) L p' q
+      else if o'.quiet J then shadowAl J n (o'.taint K) Z (alStep o' L) p q'
+      else match p' with
+        | .jpush s f :: p'' => if o.jfree then shadowAl J n K Z L (.jpush s f :: o :: p'') q else none
+        | _ => none
+    | [], o' :: q' => if o'.quiet J then shadowAl J n (o'.taint K) Z (alStep o' L) [] q' else none
+    | o :: p', [] =>
+      if goneB Z o then shadowAl J n K Z L p' []
+      else if o.quiet J then shadowAl J n (o.taint K) (o.zs Z) L p' [] else none
+    | [], [] => some (K, Z)
+
 end D.Tie
 
 /-! ## From `D.ShadowEmb` -/
@@ -789,6 +866,34 @@ def shadowM (J : Bool) : Nat → Nat → Nat → List D.JOp → List D.JOp → O
       else if o.quiet J then shadowM J n (o.taintM k) (o.zsM z) p' [] else none
     | [], [] => some (k, z)
 
+/-- `viaB` on a mask. -/
+def viaM (k : Nat) (L : AL) : D.JOp → D.JOp → Bool
+  | .copy d y, .copy d' r => d == d' && L.contains (r, y) && !k.testBit y
+  | _, _ => false
+
+/-- `shadowAl` on masks (`shadowAlM_toMask`); the aliases stay a list. -/
+def shadowAlM (J : Bool) : Nat → Nat → Nat → AL → List D.JOp → List D.JOp → Option SM
+  | _, k, z, _, [], [] => some (k, z)
+  | 0, _, _, _, _, _ => none
+  | n + 1, k, z, L, p, q =>
+    match p, q with
+    | o :: p', o' :: q' =>
+      if o = o' ∧ o.rd.all (fun s => !k.testBit s) then
+        shadowAlM J n (o.afterM k) (o.zsM z) (alStep o L) p' q'
+      else if forceM k o o' then shadowAlM J n k z L p' q'
+      else if viaM k L o o' then shadowAlM J n (o.afterM k) (o.zsM z) (alStep o' L) p' q'
+      else if goneM z o then shadowAlM J n k z L p' q
+      else if o.quiet J && !(o.isCopy && o'.quiet J) then shadowAlM J n (o.taintM k) (o.zsM z) L p' q
+      else if o'.quiet J then shadowAlM J n (o'.taintM k) z (alStep o' L) p q'
+      else match p' with
+        | .jpush s f :: p'' => if o.jfree then shadowAlM J n k z L (.jpush s f :: o :: p'') q else none
+        | _ => none
+    | [], o' :: q' => if o'.quiet J then shadowAlM J n (o'.taintM k) z (alStep o' L) [] q' else none
+    | o :: p', [] =>
+      if goneM z o then shadowAlM J n k z L p' []
+      else if o.quiet J then shadowAlM J n (o.taintM k) (o.zsM z) L p' [] else none
+    | [], [] => some (k, z)
+
 /-- The positions of an emitted embedding, each with the slots that may differ
     there as masks (`SM`), and each chunk's emitted operations. A block's end
     is the body's; an exit's target is its block's. A loop with no condition
@@ -840,9 +945,13 @@ def exitOpsM (own : Var → Bool) : List XTM → Nat → List D.JOp
 def chunkB (J : Bool) (cfg : D.CFG) (n : Nat) (A : Nat × Nat) (KA : SM)
     (p q : List D.JOp) (B : Nat × Nat) (KB : SM) : Bool :=
   wk cfg n A q B &&
-    match shadowM J n KA.1 KA.2 p q with
-    | some K' => SM.leB K' KB
-    | none => false
+    ((match shadowM J n KA.1 KA.2 p q with
+      | some K' => SM.leB K' KB
+      | none => false) ||
+     -- (…else through register aliases, AGORA-1196)
+     (match shadowAlM J n KA.1 KA.2 [] p q with
+      | some K' => SM.leB K' KB
+      | none => false))
 
 /-- The emitted embedding inside the blocks `Γ`, checked against the
     positions, with `n` moves allowed per walk and per shadow, each promise as

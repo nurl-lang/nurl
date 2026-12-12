@@ -1403,6 +1403,166 @@ $ `tv_core.nu`
     ^ out
 }
 
+// ── `D.Tie.shadowAl`: the shadow through register aliases (AGORA-1196) ──
+
+// `JOp.wrs`: the slot whose value or flag an operation changes, -1: none.
+@ __te_wrs TvOp o → i {
+    : i k . o kind
+    ? | | | | | == k OP_NEW == k OP_PUT == k OP_LENT == k OP_CLR == k OP_OFF == k OP_COPY { ^ . o a } {}
+    ^ -1
+}
+
+// `alStep o L` in place, the aliases as two vectors of the same length
+// (register, source): those `o` leaves alone, and the one a copy makes.
+@ __te_al_step TvOp o ( Vec i ) ar ( Vec i ) ay → v {
+    : i w ( __te_wrs o )
+    ? >= w 0 {
+        : ~ i t 0
+        ~ < t ( vec_len [i] ar ) {
+            ? | == ( vec_at [i] ar t ) w == ( vec_at [i] ay t ) w {
+                : i n ( vec_len [i] ar )
+                ( vec_put [i] ar t ( vec_at [i] ar - n 1 ) )
+                ( vec_put [i] ay t ( vec_at [i] ay - n 1 ) )
+                ?? ( vec_pop [i] ar ) { T _ → {} F → {} }
+                ?? ( vec_pop [i] ay ) { T _ → {} F → {} }
+            } { = t + t 1 }
+        }
+    } {}
+    ? == . o kind OP_COPY {
+        ( vec_push [i] ar . o a )
+        ( vec_push [i] ay . o b )
+    } {}
+}
+
+@ __te_al_has ( Vec i ) ar ( Vec i ) ay i r i y → b {
+    : i n ( vec_len [i] ar )
+    : ~ i t 0
+    ~ < t n { ? & == ( vec_at [i] ar t ) r == ( vec_at [i] ay t ) y { ^ T } {} = t + t 1 }
+    ^ F
+}
+
+// `shadowAl j fuel k z [] p q`, as `__te_shadow` is `shadowB`: the same
+// moves, a copy through a register (`viaB`), and the ideal run's quiet
+// operations ahead of the emitted run's, but for a copy, which lets the
+// emitted run's go first: they may load the register it goes through.
+@ __te_shadow_al b j i fuel ( Vec i ) k0 ( Vec i ) z0 ( Vec TvOp ) p0 ( Vec TvOp ) q → TeSh {
+    : ( Vec TvOp ) p ( vec_clone [TvOp] p0 )
+    : i np ( vec_len [TvOp] p0 )
+    : i nq ( vec_len [TvOp] q )
+    : ~ ( Vec i ) k ( __te_copy k0 )
+    : ~ ( Vec i ) z ( __te_copy z0 )
+    : ( Vec i ) ar ( vec_new [i] )
+    : ( Vec i ) ay ( vec_new [i] )
+    : ~ i pi 0
+    : ~ i qi 0
+    : ~ i n fuel
+    : ~ i steps 0
+    ~ T {
+        : b pe >= pi np
+        : b qe >= qi nq
+        ? & pe qe { ^ @ TeSh { T steps k z } } {}
+        ? == n 0 { ^ @ TeSh { F steps k z } } {}
+        = n - n 1
+        = steps + steps 1
+        ? & ! pe ! qe {
+            : TvOp o ( vec_at [TvOp] p pi )
+            : TvOp o2 ( vec_at [TvOp] q qi )
+            : i r ( __te_rd o )
+            ? & ( __te_op_eq o o2 ) | < r 0 ! ( __te_has k r ) {
+                : i d ( __te_made o )
+                ? >= d 0 { ( __te_del_in k d ) } {}
+                ( __te_zs_in o z )
+                ( __te_al_step o ar ay )
+                = pi + pi 1
+                = qi + qi 1
+            } {
+                ? & & & == . o kind OP_DROP == . o2 kind OP_DROPFORCE == . o a . o2 a ! ( __te_has k . o a ) {
+                    = pi + pi 1
+                    = qi + qi 1
+                } {
+                    ? & & & & == . o kind OP_COPY == . o2 kind OP_COPY == . o a . o2 a ( __te_al_has ar ay . o2 b . o b ) ! ( __te_has k . o b ) {
+                        ( __te_del_in k . o a )
+                        ( __te_zs_in o z )
+                        ( __te_al_step o2 ar ay )
+                        = pi + pi 1
+                        = qi + qi 1
+                    } {
+                        ? & == . o kind OP_DROP ( __te_has z . o a ) {
+                            = pi + pi 1
+                        } {
+                            ? & ( __te_quiet j o ) ! & == . o kind OP_COPY ( __te_quiet j o2 ) {
+                                ( __te_taint_in o k )
+                                ( __te_zs_in o z )
+                                = pi + pi 1
+                            } {
+                                ? ( __te_quiet j o2 ) {
+                                    ( __te_taint_in o2 k )
+                                    ( __te_al_step o2 ar ay )
+                                    = qi + qi 1
+                                } {
+                                    ? & & < + pi 1 np == . ( vec_at [TvOp] p + pi 1 ) kind OP_JPUSH ( __te_jfree o ) {
+                                        ( vec_put [TvOp] p pi ( vec_at [TvOp] p + pi 1 ) )
+                                        ( vec_put [TvOp] p + pi 1 o )
+                                    } {
+                                        ^ @ TeSh { F steps k z }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } {
+            ? ! qe {
+                : TvOp o2 ( vec_at [TvOp] q qi )
+                ? ! ( __te_quiet j o2 ) { ^ @ TeSh { F steps k z } } {}
+                ( __te_taint_in o2 k )
+                ( __te_al_step o2 ar ay )
+                = qi + qi 1
+            } {
+                : TvOp o ( vec_at [TvOp] p pi )
+                ? & == . o kind OP_DROP ( __te_has z . o a ) {
+                    = pi + pi 1
+                } {
+                    ? ! ( __te_quiet j o ) { ^ @ TeSh { F steps k z } } {}
+                    ( __te_taint_in o k )
+                    ( __te_zs_in o z )
+                    = pi + pi 1
+                }
+            }
+        }
+    }
+    ^ @ TeSh { F steps k z }
+}
+
+// `__te_shadow_all`'s answer through `__te_shadow_al`, one walk per prefix
+// of `q`. Only a chunk whose ideal operations copy can pair a copy through
+// a register, so for any other the answer is that no prefix shadows it.
+@ __te_shadow_al_all b j i fuel ( Vec i ) k0 ( Vec i ) z0 ( Vec TvOp ) p ( Vec TvOp ) q ( Vec b ) chk ( Vec i ) w1 ( Vec i ) w2 → TeShs {
+    : TeShs out @ TeShs { ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) }
+    : i nq ( vec_len [TvOp] q )
+    : ~ b copies F
+    : ~ i t 0
+    ~ < t ( vec_len [TvOp] p ) { ? == . ( vec_at [TvOp] p t ) kind OP_COPY { = copies T } {} = t + t 1 }
+    : ( Vec TvOp ) qq ( vec_new [TvOp] )
+    : ~ i m 0
+    ~ <= m nq {
+        ? copies {
+            : TeSh sh ( __te_shadow_al j fuel k0 z0 p qq )
+            ( vec_push [b] . out ok . sh ok )
+            ( vec_push [i] . out steps . sh steps )
+            ( vec_push [b] . out kept & & . sh ok ( vec_at [b] chk m ) & ( __te_sub . sh k w1 ) ( __te_sub w2 . sh z ) )
+        } {
+            ( vec_push [b] . out ok F )
+            ( vec_push [i] . out steps 0 )
+            ( vec_push [b] . out kept F )
+        }
+        ? < m nq { ( vec_push [TvOp] qq ( vec_at [TvOp] q m ) ) } {}
+        = m + m 1
+    }
+    ^ out
+}
+
 // ── The embedding's state ────────────────────────────────────────────
 
 : i EAN_SKIP 0
@@ -1667,23 +1827,60 @@ $ `tv_core.nu`
     }
     // (the shadow over each prefix of the line, from one walk)
     : TeShs shs ( __te_shadow_all . c j big k1 k2 p . st ops chk w1 w2 )
+    : TeCh r ( __te_chunk_pick c st ai ak k1 k2 p want wi wk wantk w1 w2 shs F )
+    // (…or through register aliases, as `chunkB` falls back to
+    // `shadowAlM`: where the plain shadow finds none, or, with no end
+    // sought, where the aliases leave fewer slots that may differ. A
+    // register a statement's value goes through differs at its end, the
+    // value's slot does not: taken for the plain shadow's, that slot
+    // differed from there on, and a loop's head promise grew to hold
+    // every owner the loop moves - owners_rotated_in_a_loop, AGORA-1196.)
+    ? & . r ok | want wantk { ^ r } {}
+    : TeShs sha ( __te_shadow_al_all . c j big k1 k2 p . st ops chk w1 w2 )
+    : TeCh r2 ( __te_chunk_pick c st ai ak k1 k2 p want wi wk wantk w1 w2 sha T )
+    ? . r2 ok {
+        ? ! . r ok { ^ r2 } {}
+        ? < ( vec_len [i] . r2 k1 ) ( vec_len [i] . r k1 ) { ^ r2 } {}
+    } {}
+    ? . r ok { ^ r } {}
+    ? == 0 ( vec_len [String] . c why ) {
+        // (the first attempt's reason, `bi` of a failed pick)
+        ? == . r bi 1 {
+            : String w ( string_from `no emitted operations shadow ` )
+            ( __te_ops_text w p )
+            ( vec_push [String] . c why w )
+        } {
+            ? == . r bi 2 { ( vec_push [String] . c why ( string_from `a chunk's shadow differs from its prefix's` ) ) } {
+                ( vec_push [String] . c why ( string_from ? want `a chunk's emitted operations do not reach where the body goes on` `a chunk's emitted operations do not shadow it` ) )
+            }
+        }
+    } {}
+    ^ ( __te_ch_bad )
+}
+
+// A failed pick, its reason in `bi`: 1 no prefix shadows the chunk, 2 the
+// sets of the one taken differ from its prefix's, 3 no prefix ends where
+// the body goes on, or keeps its promise there.
+@ __te_ch_why i r → TeCh { ^ @ TeCh { F ( vec_new [TvOp] ) r 0 ( vec_new [i] ) ( vec_new [i] ) } }
+
+// `__te_chunk`'s choice among the prefixes `shs` answers for: the fewest
+// emitted operations that shadow `p` and the quiet ones after, short of a
+// hand-over's load. With `al` the sets at the end are those of the walk
+// through register aliases (`__te_shadow_al`).
+@ __te_chunk_pick TeCtx c TeStream st i ai i ak ( Vec i ) k1 ( Vec i ) k2 ( Vec TvOp ) p b want i wi i wk b wantk ( Vec i ) w1 ( Vec i ) w2 TeShs shs b al → TeCh {
+    : i ns ( vec_len [TvOp] . st ops )
+    : i big 1000000000
     // the fewest
     : ~ i m0 -1
     : ~ i m 0
     ~ & < m0 0 <= m ns {
         ? ( vec_at [b] . shs ok m ) { = m0 m } { = m + m 1 }
     }
-    ? < m0 0 {
-        ? == 0 ( vec_len [String] . c why ) {
-            : String w ( string_from `no emitted operations shadow ` )
-            ( __te_ops_text w p )
-            ( vec_push [String] . c why w )
-        } {}
-        ^ ( __te_ch_bad )
-    } {}
+    ? < m0 0 { ^ ( __te_ch_why 1 ) } {}
     : ~ i m2 m0
     ~ & & < m2 ns ( __te_quiet . c j ( vec_at [TvOp] . st ops m2 ) ) ! ( __te_handover_at c . st ops m2 ) { = m2 + m2 1 }
     // try from the longest down (from the fewest up for a given end)
+    : ~ TeCh best ( __te_ch_why 3 )
     : ~ i cur ? want m0 m2
     ~ ? want <= cur ns >= cur m0 {
         ? ( vec_at [b] . shs ok cur ) {
@@ -1702,20 +1899,24 @@ $ `tv_core.nu`
                 ( __te_need c + + + cur ne . e ne 1 )
                 ? wantk { ^ @ TeCh { T qq . e bi . e bk ( __te_copy w1 ) ( __te_copy w2 ) } } {}
                 // (the sets at its end: the walk over this prefix alone)
-                : TeSh sh ( __te_shadow . c j big k1 k2 p qq )
-                ? ! . sh ok {
-                    ? == 0 ( vec_len [String] . c why ) { ( vec_push [String] . c why ( string_from `a chunk's shadow differs from its prefix's` ) ) } {}
-                    ^ ( __te_ch_bad )
-                } {}
-                ^ @ TeCh { T qq . e bi . e bk ( __te_sorted . sh k ) ( __te_sorted . sh z ) }
+                : TeSh sh ? al ( __te_shadow_al . c j big k1 k2 p qq ) ( __te_shadow . c j big k1 k2 p qq )
+                ? ! . sh ok { ^ ( __te_ch_why 2 ) } {}
+                : TeCh got @ TeCh { T qq . e bi . e bk ( __te_sorted . sh k ) ( __te_sorted . sh z ) }
+                ? | want ! al { ^ got } {}
+                // (through aliases, with no end sought: the shortest prefix
+                // whose shadow leaves the fewest slots that may differ. A
+                // longer one takes in the loads of the statements after,
+                // whose registers then differ at its end and its value's
+                // slot with them; and an alias lives within its chunk, so
+                // the load of a register the next statement copies through
+                // is that statement's.)
+                ? | ! . best ok <= ( vec_len [i] . got k1 ) ( vec_len [i] . best k1 ) { = best got } {}
             } {}
         } {}
         = cur ? want + cur 1 - cur 1
     }
-    ? == 0 ( vec_len [String] . c why ) {
-        ( vec_push [String] . c why ( string_from ? want `a chunk's emitted operations do not reach where the body goes on` `a chunk's emitted operations do not shadow it` ) )
-    } {}
-    ^ ( __te_ch_bad )
+    ? . best ok { ^ best } {}
+    ^ ( __te_ch_why 3 )
 }
 
 // ── Placing the body ─────────────────────────────────────────────────
@@ -2246,8 +2447,11 @@ $ `tv_core.nu`
     ? ! ( __te_wk c n ai ak q 0 bi bk ) { ^ F } {}
     : TeSh sh ( __te_shadow . c j n k1 k2 p q )
     ( vec_put [i] . c ctr 3 + ( vec_at [i] . c ctr 3 ) . sh steps )
-    ? ! . sh ok { ^ F } {}
-    ^ & ( __te_sub . sh k b1 ) ( __te_sub b2 . sh z )
+    ? & . sh ok & ( __te_sub . sh k b1 ) ( __te_sub b2 . sh z ) { ^ T } {}
+    // (…or through register aliases, as `chunkB` falls back to `shadowAlM`)
+    : TeSh sa ( __te_shadow_al . c j n k1 k2 p q )
+    ( vec_put [i] . c ctr 3 + ( vec_at [i] . c ctr 3 ) . sa steps )
+    ^ & . sa ok & ( __te_sub . sa k b1 ) ( __te_sub b2 . sa z )
 }
 
 @ __te_le ( Vec i ) a1 ( Vec i ) a2 ( Vec i ) b1 ( Vec i ) b2 → b { ^ & ( __te_sub a1 b1 ) ( __te_sub b2 a2 ) }
