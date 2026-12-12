@@ -3615,6 +3615,7 @@ $ `tv_core.nu`
         : ( Vec i ) pw_loads ( vec_new [i] )
         : ( Vec i ) pw_stores ( vec_new [i] )
         : ( HashMap String i ) raw_owncp ( map_new [String i] )
+        : ( HashMap String i ) raw_fresh_reg ( map_new [String i] )
         : ~ i rli 0
         ~ < rli nall {
             : s rls ( string_data ( vec_at [String] . pinfo all_lines rli ) )
@@ -3639,6 +3640,7 @@ $ `tv_core.nu`
                             } {}
                         } {}
                         ? & == rlk 3 ( __tv_is_raw_fresh ctx m pinfo rdfs ) {
+                            ( ll_map_set raw_fresh_reg rdfs 1 )
                             ? ! ( ll_map_has raw_owncp rdfs ) {
                                 ( ll_map_set raw_owncp rdfs 1 )
                                 ( vec_push [String] oc_q ( string_clone rdf ) )
@@ -3653,10 +3655,6 @@ $ `tv_core.nu`
                                 ? & ! ( ll_map_has raw_alias rdfs ) ( ll_map_has raw_slots w ) {
                                     ( ll_map_set raw_alias rdfs ( ll_map_get slot_idx w ) )
                                     ( vec_push [String] ra_q ( string_clone rdf ) )
-                                } {}
-                                ? & & is_copy ! ( ll_map_has raw_owncp rdfs ) | ( ll_map_has raw_sink_p w ) ( __tv_is_raw_fresh ctx m pinfo w ) {
-                                    ( ll_map_set raw_owncp rdfs 1 )
-                                    ( vec_push [String] oc_q ( string_clone rdf ) )
                                 } {}
                             } {}
                             = rwi + rwi 1
@@ -3703,6 +3701,14 @@ $ `tv_core.nu`
         }
         // Worklist 3: `raw_owncp` closure (seeded from raw-slot loads, fresh
         // calls, and sink parameters)
+        ? > ( map_len [String i] raw_sink_p ) 0 {
+            : ( Vec String ) rsp_ks ( map_keys [String i] raw_sink_p )
+            : ~ i rski 0
+            ~ < rski ( vec_len [String] rsp_ks ) {
+                ( vec_push [String] oc_q ( string_clone ( vec_at [String] rsp_ks rski ) ) )
+                = rski + rski 1
+            }
+        } {}
         : ~ i pli 0
         ~ < pli ( vec_len [i] pw_loads ) {
             : s rls ( string_data ( vec_at [String] . pinfo all_lines ( vec_at [i] pw_loads pli ) ) )
@@ -3748,7 +3754,7 @@ $ `tv_core.nu`
                     : s rdr ( string_data ( vec_at [String] . pinfo def_rhs rdi ) )
                     ? >= ( nurl_str_find rdr `load` ) 0 { = rfromslot ( __tv_rhs_names_raw_slot raw_slots raw_alias rdr ) } {}
                 } {}
-                : b rown | | | ( __tv_is_raw_fresh ctx m pinfo ( string_data rsv ) ) ( ll_map_has raw_sink_p ( string_data rsv ) ) rfromslot ( ll_map_has raw_owncp ( string_data rsv ) )
+                : b rown | | | ( ll_map_has raw_fresh_reg ( string_data rsv ) ) ( ll_map_has raw_sink_p ( string_data rsv ) ) rfromslot ( ll_map_has raw_owncp ( string_data rsv ) )
                 ? & & rown ! ( ll_map_has slot_idx rsp ) ! ( ll_map_has jf_regs rsp ) {
                     = raw_esc T
                     : String ert ( __tv_mem_root pinfo rsp )
