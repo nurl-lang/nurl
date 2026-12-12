@@ -5060,7 +5060,12 @@ $ `coreir.nu`
             = bb k
         } {}
         ( __need m p r0 2 )
-        : String c \ ( __operand0 m t h1 )
+        // (a literal condition, `if T` / `if F`: the code branches on it
+        // alone, and so does A2 on `.lit`, AGORA-1196; C.Elab reads it so)
+        : ~ String c ( string_new )
+        ? ( __eq h1 `T` ) { = c ( string_from `(.lit 1)` ) } {
+            ? ( __eq h1 `F` ) { = c ( string_from `(.lit 0)` ) } { = c \ ( __operand0 m t h1 ) }
+        }
         ( vec_push [String] . r sv c )
         ( vec_push [i] . r fr li ) ( vec_push [i] . r fr ba ) ( vec_push [i] . r fr bb ) ( vec_push [i] . r fr k ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti ) ( vec_push [i] . r fr 8 )
         ( __rcall r li + a 1 j 1 )

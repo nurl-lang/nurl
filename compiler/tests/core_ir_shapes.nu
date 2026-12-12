@@ -51,6 +51,15 @@ $ `stdlib/core/string.nu`
     ^ k
 }
 
+// A literal condition: the code branches on it alone, and the IR says
+// which (`if T`, `if F`; AGORA-1196).
+@ shape_if_literal i n → i {
+    : ~ i k n
+    ? T { = k + k 1 } {}
+    ? F { = k + k 10 } {}
+    ^ k
+}
+
 @ shape_store → i {
     : ( Vec String ) v ( vec_new [String] )
     : ~ P p @ P { v 1 }
@@ -132,5 +141,5 @@ $ `stdlib/core/string.nu`
     : String fell ( shape_fall T )
     : i falls + ( string_len fell ) ( shape_fall_closure F )
     : ( @ i i ) owns ( shape_ret_closure_owns_vec )
-    ^ ? & & & & & one > total 0 == falls 6 == ( shape_loop_always 3 ) 3 == ( shape_arm_temp 0 ) 11 == ( owns 1 ) 2 0 1
+    ^ ? & & & & & & one > total 0 == falls 6 == ( shape_loop_always 3 ) 3 == ( shape_arm_temp 0 ) 11 == ( owns 1 ) 2 == ( shape_if_literal 1 ) 2 0 1
 }

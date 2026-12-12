@@ -207,6 +207,7 @@ $ `tv_core.nu`
 : i TC_INL 29
 : i TC_INR 30
 : i TC_FREE 31
+: i TC_LIT 32
 
 // Node `n`'s constructor, as one of `TC_*`.
 @ __te_code TeTerm tm i n → i {
@@ -236,6 +237,7 @@ $ `tv_core.nu`
         } {}
         ? == c1 110 { = code TC_NEW = w `.new` } {}
         ? == c1 118 { = code TC_VAR = w `.var` } {}
+        ? & == c1 108 == c2 105 { = code TC_LIT = w `.lit` } {}
     } {}
     ? == m 5 {
         ? & == c1 115 == c2 107 { = code TC_SKIP = w `.skip` } {}
@@ -712,7 +714,17 @@ $ `tv_core.nu`
         ? < ra 0 { ^ -1 } {}
         : i rb ( __te_sk_of tm sk ( __te_kid tm n + o 1 ) )
         ? < rb 0 { ^ -1 } {}
-        ^ ( __te_sk_node sk ? == c TC_SEQ SKN_SEQ SKN_ITE 0 0 0 ( vec_new [i] ) ra rb )
+        // (a branch on a literal, `.ite (.lit k) a b`: x is k + 1, the arm
+        // A2 takes alone - `EmbE.iteL`; 0 for any other condition)
+        : ~ i lx 0
+        ? == c TC_ITE {
+            : i cn ( __te_kid tm n 1 )
+            ? == ( __te_code tm cn ) TC_LIT {
+                : i lv ( __te_num tm ( __te_kid tm cn 1 ) )
+                ? >= lv 0 { = lx + lv 1 } {}
+            } {}
+        } {}
+        ^ ( __te_sk_node sk ? == c TC_SEQ SKN_SEQ SKN_ITE lx 0 0 ( vec_new [i] ) ra rb )
     } {}
     ? == c TC_LETV {
         : i x ( __te_num tm ( __te_kid tm n 1 ) )
@@ -1580,6 +1592,7 @@ $ `tv_core.nu`
 : i EAN_EXIT 7
 : i EAN_ASSIGN 8
 : i EAN_ITEP 9
+: i EAN_ITEL 10
 
 // The graph (in the term's variables), what the checks decide, the
 // positions' nodes (`D.Tie.EAE`), the blocks' landings while their end is
@@ -2180,6 +2193,16 @@ $ `tv_core.nu`
         ^ @ TeR { T . ch bi . ch bk . ch k1 . ch k2 ( __te_node c EAN_SCOPE . rb ci . rb ck . rb k1 . rb k2 . ch q . rb e -1 ) }
     } {}
     ? == kind SKN_ITE {
+        // (a branch on a literal: A2 takes one arm alone, and the compiled
+        // code, which folds the branch, runs it: that arm from here,
+        // `EmbE.iteL` / `iteL0`)
+        : i lx ( vec_at [i] . sk x n )
+        ? > lx 0 {
+            : i arm ? == lx 1 ( vec_at [i] . sk b n ) ( vec_at [i] . sk a n )
+            : TeR rl ( __te_emb c sk g arm ai ak k1 k2 want wi wk wantk w1 w2 )
+            ? ! . rl ok { ^ rl } {}
+            ^ @ TeR { T . rl ci . rl ck . rl k1 . rl k2 ( __te_node c EAN_ITEL 0 0 ( vec_new [i] ) ( vec_new [i] ) none . rl e -1 ) }
+        } {}
         : TvBlock blk ( vec_at [TvBlock] . c cfg ai )
         : b atend & == ak ( vec_len [TvOp] . blk ops ) == ( vec_len [i] . blk succs ) 2
         // (a branch whose second arm panics, a bounds check the graph makes
@@ -2505,6 +2528,13 @@ $ `tv_core.nu`
         ? != ( vec_at [i] . sk kind ( vec_at [i] . sk b n ) ) SKN_PANIC { ^ F } {}
         ^ ( __te_check c sk ( vec_at [i] . sk a n ) g ea ai ak k1 k2 ci ck c1 c2 )
     } {}
+    ? == ek EAN_ITEL {
+        ? != kind SKN_ITE { ^ F } {}
+        : i lx ( vec_at [i] . sk x n )
+        ? == lx 0 { ^ F } {}
+        : i arm ? == lx 1 ( vec_at [i] . sk b n ) ( vec_at [i] . sk a n )
+        ^ ( __te_check c sk arm g ea ai ak k1 k2 ci ck c1 c2 )
+    } {}
     ? == ek EAN_ITE {
         ? != kind SKN_ITE { ^ F } {}
         : ( Vec TvOp ) none ( vec_new [TvOp] )
@@ -2690,6 +2720,10 @@ $ `tv_core.nu`
     } {}
     ? == ek EAN_ITEP {
         ( string_push_str o `.iteP ` )
+        ( __te_eae_text c o ea )
+    } {}
+    ? == ek EAN_ITEL {
+        ( string_push_str o `.iteL ` )
         ( __te_eae_text c o ea )
     } {}
     ? == ek EAN_ITE {

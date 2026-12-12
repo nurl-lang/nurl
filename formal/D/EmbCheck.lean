@@ -1217,6 +1217,20 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
     rename_i c a b
     cases b <;> try exact (Bool.false_ne_true h).elim
     exact .iteP (ih h)
+  | iteL e ih =>
+    intro Γ s A C KA KC h
+    cases s <;> try exact (Bool.false_ne_true h).elim
+    rename_i c a b
+    cases c <;> try exact (Bool.false_ne_true h).elim
+    rename_i k
+    have h : (if k = 0 then embBX J P cfg own rv n (Γ.map XT.toM) b e A KA.toM C KC.toM
+      else embBX J P cfg own rv n (Γ.map XT.toM) a e A KA.toM C KC.toM) = true := h
+    by_cases hk : k = 0
+    · subst hk
+      rw [if_pos rfl] at h
+      exact .iteL0 (ih h)
+    · rw [if_neg hk] at h
+      exact .iteL hk (ih h)
   | «while» B H e ih =>
     intro Γ s A C KA KC h
     cases s <;> try exact (Bool.false_ne_true h).elim
