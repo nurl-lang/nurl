@@ -1765,17 +1765,23 @@ $ `tv_core.nu`
     }
 }
 
-@ __tv_is_raw_fresh TvCtx ctx LlMod m TvPtrInfo pi s reg → b {
+@ __tv_is_raw_fresh TvCtx ctx LlMod m TvPtrInfo pi ( HashMap String i ) cache s reg → b {
+    ? == 0 ( map_len [String i] . ctx raw_fresh ) { ^ F } {}
+    : i cv ( ll_map_get cache reg )
+    ? >= cv 0 { ^ == cv 1 } {}
     : i di ( ll_map_get . pi def_idx reg )
-    ? < di 0 { ^ F } {}
+    ? < di 0 { ( ll_map_set cache reg 0 ) ^ F } {}
     : LlCall dc ( ll_parse_call ( string_data ( vec_at [String] . pi def_rhs di ) ) )
-    ? | ! . dc has_callee ! ( string_starts_with . dc callee `@` ) { ^ F } {}
+    ? | ! . dc has_callee ! ( string_starts_with . dc callee `@` ) { ( ll_map_set cache reg 0 ) ^ F } {}
     : String cn ( string_substr . dc callee 1 - ( string_len . dc callee ) 1 )
     : s cns ( string_data cn )
     : i rf ( ll_map_get . ctx raw_fresh cns )
-    ? == rf 1 { ^ T } {}
-    ? == rf 2 { ^ & ( ll_map_has . m decl_fns cns ) ! ( ll_map_has . m def_fns cns ) } {}
-    ^ F
+    : ~ b res F
+    ? == rf 1 { = res T } {
+        ? == rf 2 { = res & ( ll_map_has . m decl_fns cns ) ! ( ll_map_has . m def_fns cns ) } {}
+    }
+    ( ll_map_set cache reg ? res 1 0 )
+    ^ res
 }
 
 @ __tv_tmp_slot TvCtx ctx TvPtrInfo pi ( HashMap String i ) vslot_map inout i total_slots ( HashMap String i ) tmp_alias ( Vec String ) tmp_src ( HashMap String i ) tmp_roots inout TvAbs abs ( Vec TvOp ) ops TvMeta meta s reg → i {
@@ -2970,6 +2976,9 @@ $ `tv_core.nu`
     // of: a register the walk meets defined again (a loop's next round) is a
     // new value, and loses the binding
     : ( HashMap String i ) raw_bound ( map_new [String i] )
+    // (AGORA-1218) per-register memo table for `__tv_is_raw_fresh` (0/1) so
+    // each call is parsed at most once across the pre-walk and block walk
+    : ( HashMap String i ) raw_fresh_cache ( map_new [String i] )
     // (AGORA-1209) virtual slots created for run-time raw-text hand-overs
     // (`select` on `nurl_ret_owned_get`): eligible for non-escaping shuttle allocas
     : ( Vec b ) is_ret_own_slot ( vec_new [b] )
@@ -3639,7 +3648,7 @@ $ `tv_core.nu`
                                 ( vec_push [String] jf_q ( string_from `%__jf` ) )
                             } {}
                         } {}
-                        ? & == rlk 3 ( __tv_is_raw_fresh ctx m pinfo rdfs ) {
+                        ? & == rlk 3 ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache rdfs ) {
                             ( ll_map_set raw_fresh_reg rdfs 1 )
                             ? ! ( ll_map_has raw_owncp rdfs ) {
                                 ( ll_map_set raw_owncp rdfs 1 )
@@ -4068,7 +4077,7 @@ $ `tv_core.nu`
                     : ~ String w ( string_clone ( vec_at [String] cw cwi ) )
                     ? & > ( string_len w ) 1 == 44 ( nurl_str_get ( string_data w ) - ( string_len w ) 1 ) { = w ( string_substr w 0 - ( string_len w ) 1 ) } {}
                     ? & & ( ll_is_reg ( string_data w ) ) != 0 ( nurl_str_cmp ( string_data w ) ( string_data cdef ) ) ! ( ll_map_has . meta reg_slot ( string_data w ) ) {
-                        ? | ( __tv_is_raw_fresh ctx m pinfo ( string_data w ) ) ( ll_map_has raw_sink_p ( string_data w ) ) {
+                        ? | ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache ( string_data w ) ) ( ll_map_has raw_sink_p ( string_data w ) ) {
                             ^ ( __tv_res_unsup fname `a copy of owned raw text taken before the text is tracked` )
                         } {}
                     } {}
@@ -5232,7 +5241,7 @@ $ `tv_core.nu`
                                     // slot's value goes the copy path below. AGORA-1206.)
                                     ? & & ! st_null ( ll_map_has raw_slots ( string_data ( vec_at [String] slot_names si ) ) ) | ! sv_reg < vs 0 {
                                         : b fx_own ( ll_map_has raw_sink_p sv )
-                                        ? ! | | ( __tv_is_fresh ctx pinfo tmp_alias tmp_src sv ) ( __tv_is_raw_fresh ctx m pinfo sv ) fx_own {
+                                        ? ! | | ( __tv_is_fresh ctx pinfo tmp_alias tmp_src sv ) ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache sv ) fx_own {
                                             : String rfw ( string_from `a raw text slot given a value not known to be fresh: ` )
                                             ( string_push_str rfw sv ) ( string_push_str rfw ` into ` ) ( string_push_str rfw ( string_data ( vec_at [String] slot_names si ) ) )
                                             ^ ( __tv_res_unsup fname ( string_data rfw ) )
@@ -5323,7 +5332,7 @@ $ `tv_core.nu`
                                                     // hand-over of it meets the same owner, not a second)
                                                     // (a virtual slot of the register's own, copied from the
                                                     // slot: the slot reused later does not rename it)
-                                                    ? & sv_reg | ( __tv_is_raw_fresh ctx m pinfo sv ) ( ll_map_has raw_sink_p sv ) {
+                                                    ? & sv_reg | ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache sv ) ( ll_map_has raw_sink_p sv ) {
                                                         : i gv ( __tv_get_vslot vslot_map total_slots sv abs )
                                                         : TvOp gcop @ TvOp { OP_COPY gv si }
                                                         ( vec_push [TvOp] ops gcop )
@@ -5340,7 +5349,7 @@ $ `tv_core.nu`
                                     // (AGORA-1206) owned raw text with no tracked owner taken
                                     // by a flagged slot: the slot's owner would not be the
                                     // register's, and a later hand-over of it a second - refused)
-                                    ? & & sv_reg < ( ll_map_get . meta reg_slot sv ) 0 | ( __tv_is_raw_fresh ctx m pinfo sv ) ( ll_map_has raw_sink_p sv ) {
+                                    ? & & sv_reg < ( ll_map_get . meta reg_slot sv ) 0 | ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache sv ) ( ll_map_has raw_sink_p sv ) {
                                         ^ ( __tv_res_unsup fname `owned raw text stored into a slot released under a flag` )
                                     } {}
                                     ? ( vec_at [b] def_off si ) {
@@ -5734,7 +5743,7 @@ $ `tv_core.nu`
                                         // sink parameter; a view handed on twice is no matter)
                                         // (an ordinary fresh temporary is no matter here:
                                         // `__tv_tmp_slot` tracks it per path)
-                                        : b ar_owned | ( __tv_is_raw_fresh ctx m pinfo ( string_data ar_s ) ) ( ll_map_has raw_sink_p ( string_data ar_s ) )
+                                        : b ar_owned | ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache ( string_data ar_s ) ) ( ll_map_has raw_sink_p ( string_data ar_s ) )
                                         // (raw text loaded back from memory the model does not
                                         // track, where owned raw text was stored: its hand-over
                                         // could be a second owner's - refused)
