@@ -2436,7 +2436,7 @@ if tv_rc "$TP/tv_raw_alias_released_twice.llir" 3 "mismatch: _nurl_main uncondit
     && tv_rc "$TP/tv_raw_fresh_copied_before_its_store.llir" 0 "unsupported: _nurl_main: a copy of owned raw text taken before the text is tracked" \
     && tv_rc "$TP/tv_raw_slot_address_spilled.llir" 0 "unsupported: _nurl_main: a raw text slot's address stored or handed to a call" \
     && tv_rc "$TP/tv_raw_slot_address_read_back_from_the_panic_frame.llir" 0 "unsupported: _nurl_main: a read of the panic frame that holds raw text slots' addresses" \
-    && tv_rc "$TP/tv_raw_null_fact_withdrawn_by_an_unset_copy.llir" 0 "unsupported: _nurl_main: a raw text slot's null fact withdrawn after a release relied on it" \
+    && tv_rc "$TP/tv_raw_null_fact_withdrawn_by_an_unset_copy.llir" 0 "unsupported: _nurl_main: a raw text slot released whose value may never have been set" \
     && tv_rc "$TP/tv_raw_release_flag_not_a_constant.llir" 0 "unsupported: _nurl_main: a raw text release whose flag is not a constant" \
     && tv_rc "$TP/tv_raw_fresh_compared_before_its_store.llir" 0 "validated 2, unsupported 0, mismatch 0" \
     && tv_rc "$TP/tv_raw_fresh_compared_with_spacing_before_its_store.llir" 0 "validated 2, unsupported 0, mismatch 0" \
