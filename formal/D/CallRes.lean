@@ -118,17 +118,23 @@ theorem reapMem_st {m m1 : Mem} (h : ReapMem m m1) {y : Var} (hy : y < m.nv) :
   simp [Mem.set, upd_ne _ _ (Nat.ne_of_lt hy)]
 
 /-- The destructor frame a `reap` puts in front covers an older slot kept so far. -/
-theorem cov_reap {M m : Mem} {x : Var} {f : Nat} {p : Val} {bl : Nat → Option Blk}
-    (hk : KO (M.st x) (m.st x)) (hlt : x < m.nv) :
-    Cov M x { (m.set m.nv ⟨true, some p⟩) with nv := m.nv + 1, blk := bl } (.scopeD m.nv f .skip) := by
-  show KO (M.st x) ((m.set m.nv _).st x)
+theorem covA_reap {any : Bool} {M m : Mem} {x : Var} {f : Nat} {p : Val} {bl : Nat → Option Blk}
+    (hk : KOA any (M.st x) (m.st x)) (hlt : x < m.nv) :
+    CovA any M x { (m.set m.nv ⟨true, some p⟩) with nv := m.nv + 1, blk := bl } (.scopeD m.nv f .skip) := by
+  show KOA any (M.st x) ((m.set m.nv _).st x)
   simpa [Mem.set, upd_ne _ _ (Nat.ne_of_lt hlt)] using hk
+
+theorem cov_reap {M m : Mem} {x : Var} {f : Nat} {p : Val} {bl : Nat → Option Blk}
+    (hk : KOA true (M.st x) (m.st x)) (hlt : x < m.nv) :
+    Cov M x { (m.set m.nv ⟨true, some p⟩) with nv := m.nv + 1, blk := bl } (.scopeD m.nv f .skip) :=
+  covA_reap hk hlt
 
 theorem nmx_reap {x n : Var} {f : Nat} (h : x < n) : x ∉ (Stmt.scopeD n f .skip).nmx := by
   simp only [Stmt.nmx, List.mem_cons, List.not_mem_nil, or_false]; exact Nat.ne_of_lt h
 
-/-- `KO` from a slot that owns nothing is equality. -/
-theorem ko_none {a b : Option A2.Slot} {o : Bool} (ha : a = some ⟨o, none⟩) (h : KO a b) : b = a := by
+/-- `KOA` from a slot that owns nothing is equality. -/
+theorem ko_none {any : Bool} {a b : Option A2.Slot} {o : Bool} (ha : a = some ⟨o, none⟩)
+    (h : KOA any a b) : b = a := by
   rcases h with h | ⟨T, T', h1, -⟩
   · exact h
   · rw [ha] at h1; simp at h1
@@ -214,8 +220,8 @@ theorem XInv.end_owns {M : Mem} {x : Var} {fn : Fn} {m : Mem} (h : XInv M x fn m
     Owns m x ↔ fn.resOwn = true := by
   rcases h with h | ⟨M2, v, hM2, hco, -⟩ | h
   · exact absurd rfl h.ne_skip
-  · have hk : KO (M2.st x) (m.st x) := hco
-    rcases hk with h | ⟨T, T', h1, h2⟩
+  · have hk : KOA true (M2.st x) (m.st x) := hco
+    rcases hk with h | ⟨T, T', h1, h2, _⟩
     · rw [hM2] at h
       constructor
       · rintro ⟨w, hw⟩; rw [h] at hw; simp only [Option.some.injEq, A2.Slot.mk.injEq] at hw; exact hw.1

@@ -2601,9 +2601,24 @@ else bad "Phase D: vec_push_len's main is placed in its graph"; fi
 # view's binding): struct_fields_read's `sum` reads both fields of `p` and is
 # placed in its graph
 SF="$TMP/progs/struct_fields_read/struct_fields_read.cert/Drops.lean"
-if grep -q "^-- embedded: __nurl_fn.sum (fn0, graph 0)$" "$SF" && grep -q "drops_embedded :" "$SF"; then
-    ok "Phase D: struct_fields_read's sum, its field reads lent bindings, is placed in its graph (AGORA-1130)"
-else bad "Phase D: struct_fields_read's sum is placed in its graph"; grep "embedded" "$SF" | head -4; fi
+if grep -q "^-- embedded: __nurl_fn.sum (fn0, graph 0)$" "$SF" \
+    && grep -q "^-- embedded: _nurl_main (fn1, graph 1)$" "$SF" && grep -q "drops_embedded :" "$SF"; then
+    ok "Phase D: struct_fields_read's sum and main (heapless .pair), placed in their graphs (AGORA-1130, AGORA-1194)"
+else bad "Phase D: struct_fields_read's sum and main are placed in their graphs"; grep "embedded" "$SF" | head -4; fi
+# (AGORA-1194) Heapless compound value bindings (`.pair`, `.pack`, `.inl`,
+# `.inr`, `SK.letMake`) with `own = false` on result and operands, and
+# heapless owned return slots (`startB`): mk_add (`.pack` returning a closure
+# with a number capture), pick (`.inl`/`.inr` returning `?i`), and
+# string_grown_by_a_field_byte (`.pair` + `.fst` + `.edit`) are all placed
+# in their graphs and checked by Lean's kernel.
+MK="$TMP/progs/clo_returned_with_a_number_capture/clo_returned_with_a_number_capture.cert/Drops.lean"
+PK="$TMP/progs/option_built_and_matched/option_built_and_matched.cert/Drops.lean"
+FB="$TMP/progs/string_grown_by_a_field_byte/string_grown_by_a_field_byte.cert/Drops.lean"
+if grep -q "^-- embedded: __nurl_fn.mk_add (fn1, graph 0)$" "$MK" && grep -q "drops_embedded :" "$MK" \
+    && grep -q "^-- embedded: __nurl_fn.pick (fn0, graph 0)$" "$PK" && grep -q "drops_embedded :" "$PK" \
+    && grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$FB" && grep -q "drops_embedded :" "$FB"; then
+    ok "Phase D: heapless .pack (mk_add), .inl/.inr (pick) and .pair (string_grown_by_a_field_byte) placed (AGORA-1194)"
+else bad "Phase D: heapless .pack/.inl/.inr/.pair placed (AGORA-1194)"; grep "embedded" "$MK" "$PK" "$FB" | head -8; fi
 # (AGORA-1130) A change of a `Vec`'s elements through a borrow (`SK.edit`:
 # a push, a truncation or a set) revalues the owner's slot in place and runs
 # no operation of the ideal lowering: string_grown_by_chars' main is placed
@@ -2611,6 +2626,58 @@ SG="$TMP/progs/string_grown_by_chars/string_grown_by_chars.cert/Drops.lean"
 if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$SG" && grep -q "drops_embedded :" "$SG"; then
     ok "Phase D: string_grown_by_chars' main, its edits read as SK.edit, is placed in its graph (AGORA-1130)"
 else bad "Phase D: string_grown_by_chars' main is placed in its graph"; grep "embedded" "$SG" | head -4; fi
+# (AGORA-1196) A `vec_free` of an owning slot (`SK.free x r`) is the
+# hand-over of a `sink` argument through the register the graph loads it
+# into (`D.Tie.freeOps`), the register read off the graph (`fregs`). A call
+# given the `Vec` after a borrow of it (`vec_len`) is placed too: the chunk
+# before it stops short of the hand-over's load.
+VF="$TMP/vecfree"; mkdir -p "$VF"
+cat > "$VF/vfree.nu" <<'EOF3'
+$ `stdlib/core/vec.nu`
+
+@ eat ( Vec i ) v → i {
+    : i n ( vec_len [i] v )
+    ( vec_free [i] v )
+    ^ n
+}
+
+@ count i k → i {
+    : ( Vec i ) v ( vec_new [i] )
+    : ~ i j 0
+    ~ < j k {
+        ( vec_push [i] v j )
+        = j + j 1
+    }
+    : i n ( vec_len [i] v )
+    ( vec_free [i] v )
+    ^ n
+}
+
+@ given i k → i {
+    : ( Vec i ) v ( vec_new [i] )
+    : ~ i j 0
+    ~ < j k {
+        ( vec_push [i] v j )
+        = j + j 1
+    }
+    : i n ( vec_len [i] v )
+    : i m ( eat v )
+    ^ + n m
+}
+
+@ main → i {
+    ^ - + ( count 7 ) ( given 9 ) 25
+}
+EOF3
+"$C" certify "$VF/vfree.nu" "${CA[@]}" > "$VF/certify.out" 2>&1; rc=$?
+"$C" verify "$VF/vfree.cert" --formal "$ROOT/formal" > "$VF/verify.out" 2>&1; vrc=$?
+VD="$VF/vfree.cert/Drops.lean"
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe proved" "$VF/certify.out" \
+    && grep -q "(.free 3)" "$VF/vfree.cert/Program.lean" \
+    && grep -q "^-- embedded: __nurl_fn.count " "$VD" && grep -q "^-- embedded: __nurl_fn.given " "$VD" \
+    && grep -q "fregs := \[(3, [0-9]*)\]" "$VD" && grep -q "^theorem drops_embedded :$" "$VD"; then
+    ok "Phase D: a vec_free, the hand-over of its block through a register, and a call given a Vec after a borrow of it are placed in their graphs (AGORA-1196)"
+else bad "Phase D: vec_free and a call after a borrow placed (certify rc $rc, verify rc $vrc)"; grep "embedded" "$VD" "$VF/certify.out" | head -6; fi
 # (AGORA-1130) An element read (`vec_at`: `SK.letLend` of `.at`, out of
 # range a panic, which no run that ends normally takes) is lent:
 # vec_elements_read_between_pushes' main is placed in its graph

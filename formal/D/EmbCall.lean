@@ -110,7 +110,7 @@ theorem FnEmb.ok_inflight {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : L
     (hl : maps.all D.Lowers = true) (args : List Var) (base : Nat)
     (hσ : ∀ v ∈ (fnRun fn).vars, ∀ w ∈ (fnRun fn).vars,
       callRen fn.params args base v = callRen fn.params args base w → v = w) :
-    ∃ s f sm as β, SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
+    ∃ s f sm as β, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
       cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧
       (∃ b, (f.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
       startB fn (ownOf E.own) E.J (s.ovars P) as = true ∧
@@ -127,9 +127,9 @@ theorem FnEmb.ok_inflight {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : L
           ∀ i ∈ idsAt m (callRen fn.params args base p), i ∉ idsAt m (callRen fn.params args base q))
         (_hm : ∀ y ∈ s.ovars P, y ∉ sinksOf as → ∀ sl,
           m.st (callRen fn.params args base y) = some sl →
-          sl.own = ownOf E.own y ∧ (sl.own = true → sl.val = none))
+          (ownOf E.own y = true → sl.own = true) ∧ (sl.own = true → sl.val = none))
         (_hJ : E.J = false ∨ ∀ y ∈ s.ovars P, y ∉ sinksOf as →
-          ¬ OwnBit m (callRen fn.params args base y)),
+          (m.st (callRen fn.params args base y)).isSome = true → ownOf E.own y = false),
         ∃ o b' ownMap' Dd, D.PathPre f.cfg 0 o ∧
           runJOps (o.map (D.JOp.ren (fun x => β (sm.φ x)))) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R.map β) ∧
@@ -178,7 +178,8 @@ theorem FnEmb.ok_inflight {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : L
     (fun p hp q hq hpq => by rw [hsink p hp, hsink q hq]; exact hdj p hp q hq hpq)
     (fun y hy hny sl hsl => hm y hy hny sl (by
       have e := hsv y hy; simp only [σ] at e; rw [← e]; exact hsl))
-    (hJ.imp id fun h y hy hny => by have e := hsv y hy; simp only [σ] at e; rw [e]; exact h y hy hny)
+    (hJ.imp id fun h y hy hny hs => h y hy hny (by
+      have e := hsv y hy; simp only [σ] at e; rw [← e]; exact hs))
   refine ⟨o, b', ow, Dd, h1, h2, h3, ?_⟩
   rwa [List.map_congr_left hsv] at h4
 
@@ -348,13 +349,13 @@ theorem startB_sound {fn : Fn} {own : Var → Bool} {J : Bool} {ov : List Var}
     (∀ i t, fn.params[i]? = some (.sink, t) → i ∈ sinksOf as ∧ own i = true) ∧
     (∀ i t, fn.params[i]? = some (.inp, t) → i ∉ sinksOf as ∧ own i = false) ∧
     (∀ i b t, fn.params[i]? = some (.inout b, t) → i ∉ sinksOf as ∧ i ∉ ov) ∧
-    (fn.params.length ∈ ov → own fn.params.length = fn.resOwn) ∧
-    (J = true → fn.resOwn = false) := by
+    (fn.params.length ∈ ov → own fn.params.length = true → fn.resOwn = true) ∧
+    (J = true → own fn.params.length = false) := by
   unfold startB at h
   simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, List.mem_range] at h
   obtain ⟨⟨⟨hlt, hps⟩, hres⟩, hJ⟩ := h
   have hi : ∀ i, i < fn.params.length → _ := hps
-  refine ⟨hlt, fun i t hi' => ?_, fun i t hi' => ?_, fun i b t hi' => ?_, fun hn => ?_, fun hj => ?_⟩
+  refine ⟨hlt, fun i t hi' => ?_, fun i t hi' => ?_, fun i b t hi' => ?_, fun hn ho => ?_, fun hj => ?_⟩
   · have := hps i (List.getElem?_eq_some_iff.mp hi').1
     rw [hi'] at this
     simpa [List.contains_iff_mem] using this
@@ -364,9 +365,10 @@ theorem startB_sound {fn : Fn} {own : Var → Bool} {J : Bool} {ov : List Var}
   · have := hps i (List.getElem?_eq_some_iff.mp hi').1
     rw [hi'] at this
     simpa [List.contains_iff_mem] using this
-  · simp only [Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true, beq_iff_eq] at hres
-    rcases hres with hr | hr
+  · simp only [Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hres
+    rcases hres with (hr | hr) | hr
     · rw [List.contains_iff_mem.mpr hn] at hr; cases hr
+    · rw [ho] at hr; cases hr
     · exact hr
   · subst hj; simpa using hJ
 
@@ -438,7 +440,8 @@ theorem callStart_frame {P : Prog} {m m1 : Mem} {x : Var} {f : Nat} {args : List
     (∀ p ∈ sinksOf as, ∃ v, (callStart m m1 fn x).st (callRen fn.params args m.nv p) =
         some ⟨true, some v⟩ ∧ own p = true) ∧
     (∀ y ∈ ov, y ∉ sinksOf as → ∀ sl, (callStart m m1 fn x).st (callRen fn.params args m.nv y) = some sl →
-        sl.own = own y ∧ (sl.own = true → sl.val = none ∧ fn.resOwn = true)) := by
+        (own y = true → sl.own = true) ∧ (sl.own = true → sl.val = none) ∧
+        (own y = true → y = fn.params.length)) := by
   obtain ⟨hslt, hsk, hin, hio, hres, -⟩ := startB_sound hsb
   have hlt := letcall_args_lt ht
   obtain ⟨_, Γ, -, -, -, hmi⟩ := ht
@@ -465,7 +468,7 @@ theorem callStart_frame {P : Prog} {m m1 : Mem} {x : Var} {f : Nat} {args : List
       · subst hyn
         simp [callStart, Mem.set] at hsl
         subst hsl
-        exact ⟨(hres hy).symm, fun h => ⟨rfl, h⟩⟩
+        exact ⟨hres hy, fun _ => rfl, fun _ => rfl⟩
       · rw [callStart_st_hi hx hyn] at hsl
         have hge : fn.params.length ≤ y := List.getElem?_eq_none_iff.mp hpy
         rw [bindParams_other hb (y := m.nv + y) (fun h => by
@@ -485,7 +488,9 @@ theorem callStart_frame {P : Prog} {m m1 : Mem} {x : Var} {f : Nat} {args : List
         rw [hren y (fun b t' h => by rw [hpy] at h; cases h), callStart_st_hi hx hyn] at hsl
         rw [show m.nv + 0 + y = m.nv + y by omega, hsl] at hv
         cases hv
-        exact ⟨(hin y t hpy).2.symm, fun h => by cases h⟩
+        have ho := (hin y t hpy).2
+        exact ⟨fun ht => (by rw [ho] at ht; cases ht), fun h => (by cases h),
+          fun ht => (by rw [ho] at ht; cases ht)⟩
 
 /-- The callee's body is the redex of what a call becomes, inside its
     parameters' scopes and the frozen caller (`A2.callStmt`). -/
@@ -664,7 +669,7 @@ theorem FnEmb.ok_at_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Li
     (hrun : Steps P (callStart m m1 fn x).sweepD
       (wrapParams fn.params m.nv 0 (fn.body.rename (callRen fn.params args m.nv))) (.ok m' .skip)) :
     ∃ s fc sm, ∃ as : List (Var × Option Var), ∃ β o b' ownMap' Dd,
-      SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧
+      SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧
       cfgs[ix]? = some fc ∧ maps[ix]? = some sm ∧
       (∃ b, (fc.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
       D.SlotInj β ∧ (∀ v ∈ (fnRun fn).vars, β v = callRen fn.params args m.nv v) ∧
@@ -700,15 +705,20 @@ theorem FnEmb.ok_at_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Li
       simp only [idsAt, Mem.sweepD_st, hv, hw]
       exact hheap.disj _ _ v w hne (by simpa [OwnedAt] using hv) (by simpa [OwnedAt] using hw))
     (fun y hy hys sl hsl => by
-      obtain ⟨e1, e2⟩ := hfr y hy hys sl (by simpa using hsl)
-      exact ⟨e1, fun h => (e2 h).1⟩)
+      obtain ⟨e1, e2, -⟩ := hfr y hy hys sl (by simpa using hsl)
+      exact ⟨e1, e2⟩)
     (by
       cases hJ : E.J
       · exact Or.inl rfl
-      · refine Or.inr fun y hy hys ⟨v, hv⟩ => ?_
-        have hro := (startB_sound hstB).2.2.2.2.2 hJ
-        have := ((hfr y hy hys _ (by simpa using hv)).2 rfl).2
-        rw [hro] at this; cases this)
+      · refine Or.inr fun y hy hys hs => ?_
+        cases hmy : (callStart m m1 fn x).sweepD.st (callRen fn.params args m.nv y) with
+        | none => rw [hmy] at hs; cases hs
+        | some sl =>
+          cases ho : ownOf E.own y
+          · rfl
+          · have hyr := (hfr y hy hys sl (by simpa using hmy)).2.2 ho
+            have hro := (startB_sound hstB).2.2.2.2.2 hJ
+            rw [hyr, hro] at ho; cases ho)
   exact ⟨s, fc, sm, as, β, o, b', ow, Dd, hs, hfc, hsm, hb0, hβ, hβv, h1, h2, h3, h4⟩
 
 /-- A typed call's result is a name the context does not bind yet. -/
@@ -755,7 +765,7 @@ theorem FnEmb.ok_program {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap
           (wrapParams fn.params m1.nv 0 (fn.body.rename (callRen fn.params args m1.nv)))
           (.ok m' .skip) →
         ∃ s fc sm, ∃ as : List (Var × Option Var), ∃ β o b' ownMap' Dd,
-          SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧
+          SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧
           cfgs[ix]? = some fc ∧ maps[ix]? = some sm ∧
           (∃ b, (fc.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
           D.SlotInj β ∧ (∀ v ∈ (fnRun fn).vars, β v = callRen fn.params args m1.nv v) ∧

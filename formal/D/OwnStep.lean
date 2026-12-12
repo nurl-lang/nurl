@@ -21,9 +21,48 @@ namespace D.Tie
 
 open A2 A3
 
-/-- The slot is as it was, or still owns a value. -/
-def KO (a b : Option A2.Slot) : Prop :=
-  b = a ∨ ∃ T T', a = some ⟨true, some T⟩ ∧ b = some ⟨true, some T'⟩
+/-- The slot is as it was, or still owns a value; when `any = false`, the
+    original tree had live heap addresses (`T.ids ≠ []`), as every `Vec` edit
+    in place does (so a heapless slot is left unchanged). -/
+def KOA (any : Bool) (a b : Option A2.Slot) : Prop :=
+  b = a ∨ ∃ T T', a = some ⟨true, some T⟩ ∧ b = some ⟨true, some T'⟩ ∧ (any = true ∨ T.ids ≠ [])
+
+/-- The slot is unchanged, or remains owned while its original value `T` had
+    nonempty heap IDs (`T.ids ≠ []`). -/
+abbrev KO := KOA false
+
+theorem KOA.to_any {any : Bool} {a b : Option A2.Slot} (h : KO a b) : KOA any a b :=
+  h.imp id (fun ⟨T, T', h1, h2, h3⟩ => ⟨T, T', h1, h2, h3.elim (fun e => by cases e) .inr⟩)
+
+theorem mem_idsL_of_mem {e : Val} {es : List Val} (he : e ∈ es) {i : Nat} (hi : i ∈ e.ids) :
+    i ∈ A2.idsL es := by
+  induction es with
+  | nil => cases he
+  | cons x xs ih =>
+    simp only [A2.idsL, List.mem_append]
+    rcases List.mem_cons.mp he with rfl | he
+    · exact .inl hi
+    · exact .inr (ih he)
+
+theorem sub_mem_ids {v T : Val} (h : Sub v T) {i : Nat} (hi : i ∈ v.ids) : i ∈ T.ids := by
+  induction h with
+  | refl => exact hi
+  | child he _ ih =>
+    simp only [Val.ids, List.mem_cons]
+    exact .inr (.inr (mem_idsL_of_mem he ih))
+  | fst _ ih => simp only [Val.ids, List.mem_append]; exact .inl ih
+  | snd _ ih => simp only [Val.ids, List.mem_append]; exact .inr ih
+  | inl _ ih => simpa [Val.ids] using ih
+  | inr _ ih => simpa [Val.ids] using ih
+  | pkg _ ih => simpa [Val.ids] using ih
+
+theorem NodeOf.ids_ne_nil {m : Mem} {x ow : Var} {T : Val} {t : Ty} {c d : Nat} {es : List Val}
+    (h : NodeOf m x ow T t c d es) : T.ids ≠ [] := by
+  have hc : c ∈ T.ids := by
+    rcases h.2.2.2 with ⟨_, rfl⟩ | ⟨_, hsub⟩
+    · simp [Val.ids]
+    · exact sub_mem_ids hsub (by simp [Val.ids])
+  intro he; rw [he] at hc; cases hc
 
 /-- A call through a package passes the slot `y` only to `in` parameters. -/
 def CapY (P : Prog) (st : Var → Option A2.Slot) (nv : Nat) (y : Var) : Stmt → Prop
@@ -46,12 +85,13 @@ local macro "nm_close" : tactic => `(tactic| simp_all only [Stmt.nm, Rhs.vars, E
   not_false_eq_true, and_true, true_and, and_self, ne_eq, List.cons_append, List.nil_append,
   List.mem_map, List.map_nil])
 
-/-- An owner set to a tree, from an owner: still owning. -/
+/-- An owner set to a tree, from a heap-bearing owner: still owning. -/
 theorem ko_set {m m1 : Mem} {y ow : Var} {T T' : Val} (h1 : m1.st y = m.st y)
-    (hn : m1.st ow = some ⟨true, some T⟩) : KO (m.st y) ((m1.set ow ⟨true, some T'⟩).st y) := by
+    (hn : m1.st ow = some ⟨true, some T⟩) (hids : T.ids ≠ []) :
+    KO (m.st y) ((m1.set ow ⟨true, some T'⟩).st y) := by
   by_cases hyo : y = ow
   · subst hyo
-    refine Or.inr ⟨T, T', by rw [← h1, hn], by simp [Mem.set]⟩
+    refine Or.inr ⟨T, T', by rw [← h1, hn], by simp [Mem.set], .inr hids⟩
   · left; simp only [Mem.set_st]; rw [upd_ne _ _ hyo]; exact h1
 
 theorem Step.keepOwn {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) :
@@ -177,20 +217,20 @@ theorem Step.keepOwn {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r
     refine ⟨?_, fun _ _ he => by cases he; nm_close⟩
     have h1 := TakeVal.st_ne ht hyn.2
     show KO _ ((m1.set ow _).st y)
-    exact ko_set h1 hn.2.2.1
+    exact ko_set h1 hn.2.2.1 (NodeOf.ids_ne_nil hn)
   | @editPushRealloc m1 b x y' ow v T T' t c d es ht hn _ =>
     intro y _ hyn _
     simp only [Stmt.nm, Edit.vars, List.mem_cons, List.not_mem_nil, or_false, not_or] at hyn
     refine ⟨?_, fun _ _ he => by cases he; nm_close⟩
     have h1 := TakeVal.st_ne ht hyn.2
     show KO _ ((({ m1 with alloc := _, nid := _ } : Mem).set ow _).st y)
-    exact ko_set (m1 := { m1 with alloc := _, nid := _ }) h1 hn.2.2.1
+    exact ko_set (m1 := { m1 with alloc := _, nid := _ }) h1 hn.2.2.1 (NodeOf.ids_ne_nil hn)
   | @editTrunc b x ow i n T T' t c d es a' _ hn _ _ =>
     intro y _ hyn _
     simp only [Stmt.nm, List.mem_cons, not_or] at hyn
     refine ⟨?_, fun _ _ he => by cases he; nm_close⟩
     show KO _ ((({ m with alloc := a' } : Mem).set ow _).st y)
-    exact ko_set (m1 := { m with alloc := a' }) rfl hn.2.2.1
+    exact ko_set (m1 := { m with alloc := a' }) rfl hn.2.2.1 (NodeOf.ids_ne_nil hn)
   | @editSet m1 b x y' ow i n v T T' t c d es a' _ _ ht hn _ _ =>
     intro y _ hyn _
     simp only [Stmt.nm, Edit.vars, List.mem_cons, List.mem_append, List.not_mem_nil, or_false,
@@ -198,7 +238,7 @@ theorem Step.keepOwn {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r
     refine ⟨?_, fun _ _ he => by cases he; nm_close⟩
     have h1 := TakeVal.st_ne ht hyn.2.2
     show KO _ ((({ m1 with alloc := a' } : Mem).set ow _).st y)
-    exact ko_set (m1 := { m1 with alloc := a' }) h1 hn.2.2.1
+    exact ko_set (m1 := { m1 with alloc := a' }) h1 hn.2.2.1 (NodeOf.ids_ne_nil hn)
   | @editSetOOB m1 b x y' ow i n v T t c d es a' _ ht _ _ _ =>
     intro y _ hyn _
     simp only [Stmt.nm, Edit.vars, List.mem_cons, List.mem_append, List.not_mem_nil, or_false,
@@ -222,7 +262,7 @@ theorem Step.keepOwn {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r
     simp only [Stmt.nm, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
     refine ⟨?_, fun _ _ he => by cases he; nm_close⟩
     show KO _ (((m.set ow _).set y' _).st y)
-    rw [Mem.set_st, upd_ne _ _ hyn.1]; exact ko_set (m1 := m) rfl hn.2.2.1
+    rw [Mem.set_st, upd_ne _ _ hyn.1]; exact ko_set (m1 := m) rfl hn.2.2.1 (NodeOf.ids_ne_nil hn)
   | @free x t a' _ _ =>
     intro y _ hyn _
     simp only [Stmt.nm, List.mem_cons, List.not_mem_nil, or_false] at hyn
@@ -379,13 +419,18 @@ theorem Step.keepOwn {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r
     rw [upd_ne _ _ hyv]
 
 
-/-- `KO` composes. -/
-theorem KO.trans {a b c : Option A2.Slot} (h1 : KO a b) (h2 : KO b c) : KO a c := by
-  rcases h1 with rfl | ⟨T, T', rfl, rfl⟩
+/-- `KOA` composes. -/
+theorem KOA.trans {any : Bool} {a b c : Option A2.Slot} (h1 : KOA any a b) (h2 : KOA any b c) :
+    KOA any a c := by
+  rcases h1 with rfl | ⟨T, T', rfl, rfl, hT⟩
   · exact h2
-  · rcases h2 with rfl | ⟨U, U', hU, rfl⟩
-    · exact Or.inr ⟨T, T', rfl, rfl⟩
-    · exact Or.inr ⟨T, U', rfl, rfl⟩
+  · rcases h2 with rfl | ⟨U, U', hU, rfl, _⟩
+    · exact Or.inr ⟨T, T', rfl, rfl, hT⟩
+    · exact Or.inr ⟨T, U', rfl, rfl, hT⟩
+
+/-- `KO` composes. -/
+theorem KO.trans {a b c : Option A2.Slot} (h1 : KO a b) (h2 : KO b c) : KO a c :=
+  KOA.trans h1 h2
 
 /-- **A run keeps the ownership of a slot it never names** (`Step.keepOwn`,
     composed over `A2.Steps0`): given an invariant of the run's
@@ -716,22 +761,22 @@ theorem Step.koKeep {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r)
     intro y _ hyn _ _
     simp only [Stmt.nmx, Edit.vars, List.mem_cons, List.not_mem_nil, or_false, not_or] at hyn
     show KO _ ((m1.set ow _).st y)
-    exact ko_set (TakeVal.st_ne ht hyn.2) hn.2.2.1
+    exact ko_set (TakeVal.st_ne ht hyn.2) hn.2.2.1 (NodeOf.ids_ne_nil hn)
   | @editPushRealloc m1 b x y' ow v T T' t c d es ht hn _ =>
     intro y _ hyn _ _
     simp only [Stmt.nmx, Edit.vars, List.mem_cons, List.not_mem_nil, or_false, not_or] at hyn
     show KO _ ((({ m1 with alloc := _, nid := _ } : Mem).set ow _).st y)
-    exact ko_set (m1 := { m1 with alloc := _, nid := _ }) (TakeVal.st_ne ht hyn.2) hn.2.2.1
+    exact ko_set (m1 := { m1 with alloc := _, nid := _ }) (TakeVal.st_ne ht hyn.2) hn.2.2.1 (NodeOf.ids_ne_nil hn)
   | @editTrunc b x ow i n T T' t c d es a' _ hn _ _ =>
     intro y _ _ _ _
     show KO _ ((({ m with alloc := a' } : Mem).set ow _).st y)
-    exact ko_set (m1 := { m with alloc := a' }) rfl hn.2.2.1
+    exact ko_set (m1 := { m with alloc := a' }) rfl hn.2.2.1 (NodeOf.ids_ne_nil hn)
   | @editSet m1 b x y' ow i n v T T' t c d es a' _ _ ht hn _ _ =>
     intro y _ hyn _ _
     simp only [Stmt.nmx, Edit.vars, List.mem_cons, List.mem_append, List.not_mem_nil, or_false,
       not_or] at hyn
     show KO _ ((({ m1 with alloc := a' } : Mem).set ow _).st y)
-    exact ko_set (m1 := { m1 with alloc := a' }) (TakeVal.st_ne ht hyn.2.2) hn.2.2.1
+    exact ko_set (m1 := { m1 with alloc := a' }) (TakeVal.st_ne ht hyn.2.2) hn.2.2.1 (NodeOf.ids_ne_nil hn)
   | @editSetOOB m1 b x y' ow i n v T t c d es a' _ ht _ _ _ =>
     intro y _ hyn _ _
     simp only [Stmt.nmx, Edit.vars, List.mem_cons, List.mem_append, List.not_mem_nil, or_false,
@@ -751,7 +796,7 @@ theorem Step.koKeep {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r)
     intro y _ hyn _ _
     simp only [Stmt.nmx, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
     show KO _ (((m.set ow _).set y' _).st y)
-    rw [Mem.set_st, upd_ne _ _ hyn.1]; exact ko_set (m1 := m) rfl hn.2.2.1
+    rw [Mem.set_st, upd_ne _ _ hyn.1]; exact ko_set (m1 := m) rfl hn.2.2.1 (NodeOf.ids_ne_nil hn)
   | @free x t a' _ _ =>
     intro y _ hyn _ _
     simp only [Stmt.nmx, List.mem_cons, List.not_mem_nil, or_false] at hyn

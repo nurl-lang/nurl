@@ -94,6 +94,7 @@ theorem LowK.ne_none_of_noNormal {P : Prog} {own : Var → Bool} {rv : Var → O
   | letNew _ ih => exact ih
   | letExpr _ ih => exact ih
   | letLend _ ih => exact ih
+  | letMake _ ih => exact ih
   | letVar _ _ ih => exact ih
   | letVarB _ _ ih => exact ih
   | scope _ _ ih => exact ih
@@ -180,6 +181,9 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   | letLend _ ih =>
     intro Γ A C KA KC he; cases he with
     | letLend hw hs h2 => simpa using (ih h2).pre hw hs
+  | letMake _ ih =>
+    intro Γ A C KA KC he; cases he with
+    | letMake hw hs h2 => simpa using (ih h2).pre hw hs
   | letVar ho _ ih =>
     intro Γ A C KA KC he; cases he with
     | letVar hw hs h2 =>
@@ -327,6 +331,9 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   | push =>
     intro Γ A C KA KC he; cases he with
     | push hw hs => exact ⟨C, _, .refl _ _, hw, hs⟩
+  | free _ =>
+    intro Γ A C KA KC he; cases he with
+    | free hw hs => exact ⟨C, _, .refl _ _, hw, hs⟩
   | edit =>
     intro Γ A C KA KC he; cases he with
     | edit hw hs => exact ⟨C, _, .refl _ _, hw, hs⟩
@@ -375,7 +382,7 @@ theorem stepsK_emb {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bo
     (he : EmbE J P cfg own rv [] s (0, 0) ([], Z0) C KC) (hKC : ∀ x ∈ KC.1, x ∈ R ∨ x ∈ KC.2)
     (hJ : J = true ∨ ∀ ops, D.PathPre cfg 0 ops → ∀ o ∈ ops, ∀ s f, o ≠ .jpush s f)
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
-    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
+    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P S R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
     {ownMap : Nat → List Nat} (hr : RelK own S R s m D.JState.init ownMap) :
     ∃ q b' ownMap' Dd, D.PathPre cfg 0 q ∧ runJOps q D.JState.init = some b' ∧
       (∀ d ∈ Dd, d ∉ R) ∧ FrameRelR S R m' (regsOff R (wipeSt Dd b')) ownMap' := by
@@ -414,7 +421,7 @@ theorem stepsK_emb_at {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var →
     (he : EmbE J P cfg own rv [] s A ([], Z0) C KC) (hKC : ∀ x ∈ KC.1, x ∈ R ∨ x ∈ KC.2)
     (hJ : J = true ∨ ∀ ops, D.PathPre cfg 0 ops → ∀ o ∈ ops, ∀ s f, o ≠ .jpush s f)
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
-    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
+    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P S R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
     {a0 : D.JState} (hag : Ag J [] a0 st0)
     {ownMap : Nat → List Nat} (hr : RelK own S R s m a0 ownMap) :
     ∃ q b' ownMap' Dd, D.PathPre cfg 0 (pre ++ q) ∧ runJOps (pre ++ q) D.JState.init = some b' ∧
@@ -493,7 +500,7 @@ theorem stepsK_cert {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → B
     (he : embBE J P cfg own rv k s e (0, 0) ([], Z0) C KC = true) (hend : endB R KC = true)
     (hJ : (J || noJpushB cfg) = true)
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
-    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
+    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P S R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
     {ownMap : Nat → List Nat} (hr : RelK own S R s m D.JState.init ownMap) :
     ∃ q b' ownMap' Dd, D.PathPre cfg 0 q ∧ runJOps q D.JState.init = some b' ∧
       (∀ d ∈ Dd, d ∉ R) ∧ FrameRelR S R m' (regsOff R (wipeSt Dd b')) ownMap' := by
@@ -576,7 +583,7 @@ theorem stepsK_lowered {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var �
     (he : embBE J P (cfg.ren sm.φ) own rv k s e (0, 0) ([], Z0) C KC = true)
     (hend : endB R KC = true) (hJ : (J || noJpushB (cfg.ren sm.φ)) = true)
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
-    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
+    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P S R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
     {ownMap : Nat → List Nat} (hr : RelK own S R s m D.JState.init ownMap) :
     ∃ o b' ownMap' Dd, D.PathPre cfg 0 o ∧
       runJOps (o.map (D.JOp.ren sm.φ)) D.JState.init = some b' ∧
@@ -615,7 +622,7 @@ theorem stepsK_lowered_at {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var
     (he : EmbE J P (cfg.ren sm.φ) own rv [] s A ([], Z0) C KC)
     (hend : endB R KC = true) (hJ : (J || noJpushB (cfg.ren sm.φ)) = true)
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
-    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
+    (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P S R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
     {a0 : D.JState} (hag : Ag J [] a0 st0)
     {ownMap : Nat → List Nat} (hr : RelK own S R s m a0 ownMap) :
     ∃ o b' ownMap' Dd, D.PathPre cfg 0 o ∧

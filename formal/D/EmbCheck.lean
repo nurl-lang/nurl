@@ -619,8 +619,8 @@ theorem Walk.atEq {cfg : D.CFG} {A A' B : Nat × Nat} {q : List D.JOp} (hw : Wal
 
 /-- **The body read off a statement is that statement**, with nothing in
     flight. -/
-theorem SK.ofStmt_sound {regs : Var → List Var} :
-    ∀ {t : Stmt} {k : SK}, SK.ofStmt regs t = some k → k.stmt = t ∧ k.noMid := by
+theorem SK.ofStmt_sound {regs : Var → List Var} {fregs : Var → Option Var} :
+    ∀ {t : Stmt} {k : SK}, SK.ofStmt regs fregs t = some k → k.stmt = t ∧ k.noMid := by
   intro t
   induction t with
   | skip => intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
@@ -640,7 +640,7 @@ theorem SK.ofStmt_sound {regs : Var → List Var} :
     all_goals
       obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
       obtain ⟨h1, h2⟩ := ih hs
-      exact ⟨by simp [SK.stmt, Lend.rhs, h1], h2⟩
+      exact ⟨by simp [SK.stmt, Lend.rhs, Make.rhs, h1], h2⟩
   | ite c a b iha ihb =>
     intro k h
     simp only [SK.ofStmt] at h
@@ -683,6 +683,9 @@ theorem SK.ofStmt_sound {regs : Var → List Var} :
     exact ⟨by simp [SK.stmt, h1], h2⟩
   | push x y =>
     intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
+  | free x =>
+    intro k h; simp only [SK.ofStmt, Option.map_eq_some_iff] at h
+    obtain ⟨r, -, rfl⟩ := h; exact ⟨rfl, trivial⟩
   | edit b x e =>
     intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
   | panic =>
@@ -931,6 +934,13 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       simp only [Bool.and_eq_true] at h
       obtain ⟨hw, hs⟩ := chunkB_sound h.1
       exact .letLend hw hs (ih h.2)
+    case letMake x mk b =>
+      have h : (chunkB J cfg n A KA.toM [.put x] q B KB &&
+          embBX J P cfg own rv n (Γ.map XT.toM) (.scope x b) e B KB C KC.toM) = true := h
+      rw [← SM.sz_toM KB] at h
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨hw, hs⟩ := chunkB_sound h.1
+      exact .letMake hw hs (ih h.2)
     case letVar x y b =>
       have h : (chunkB J cfg n A KA.toM (varOps own x y) q B KB &&
           embBX J P cfg own rv n (Γ.map XT.toM) (.scope x b) e B KB C KC.toM) = true := h
@@ -1048,6 +1058,9 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
     case push =>
       obtain ⟨hw, hs⟩ := chunkB_sound h
       exact .push hw hs
+    case free =>
+      obtain ⟨hw, hs⟩ := chunkB_sound h
+      exact .free hw hs
     case edit =>
       obtain ⟨hw, hs⟩ := chunkB_sound h
       exact .edit hw hs

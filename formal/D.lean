@@ -204,7 +204,10 @@ public import D.EmbCall
   its block, now holding one more element, maybe in a new buffer (AGORA-1130: `D.Tie.SK.push`,
   `D.Tie.LowK.push`, `D.Tie.push_lowK` over `D.Tie.relK_reval`). A match arm's payload, lent
   from the enum it matches, is a lent binding as a field read is (AGORA-1196: `D.Tie.Lend.getl`,
-  `D.Tie.Lend.getr`, through `D.Tie.letLend_lowK`). These are forms, not every
+  `D.Tie.Lend.getr`, through `D.Tie.letLend_lowK`). A `vec_free` of the `Vec` an owning slot holds hands
+  its block over through the register the graph loads it into, as a `sink` argument's, and
+  leaves the slot as a move out does (AGORA-1196: `D.Tie.SK.free`, `D.Tie.freeOps`,
+  `D.Tie.LowK.free`, `D.Tie.free_lowK` over `D.Tie.tie_reg_sink` and `D.Tie.frameRelR_alloc`). These are forms, not every
   emitted body: a for loop binds its element through a view (`.view`, `.sat`) or `withElem`,
   which `SK.ofStmt` does not read yet. `D.Tie.LowK` is indexed by how a way ends, normally or by an exit
   that leaves `n` blocks besides the innermost (`D.Tie.LowK.blockX0`, `D.Tie.LowK.blockX`).
@@ -320,8 +323,13 @@ public import D.EmbCall
   The record also checks what the run theorem asks of the body's calls and bindings
   (`D.Tie.SK.callsB`, sound for `D.Tie.SK.Calls` by `D.Tie.SK.callsB_sound`): each binding's
   own bit, each call's registers one per argument, distinct, among the registers `R` (a
-  register nurl-cert makes for an argument passed with no copy included), and each owned call
-  result's register among them too.
+  register nurl-cert makes for an argument passed with no copy included), each `sink` and
+  in-frame `inout` call argument drop-flagged, and each owned call result's register among
+  `R` too. Heapless compound value bindings (`.pair`, `.pack`, `.inl`, `.inr`, `D.Tie.Make`,
+  `D.Tie.SK.letMake`, AGORA-1194) lower to `put x` when `own` is false on the binding and its
+  operands (`D.Tie.letMake_lowK`, `D.Tie.tie_letv_heapless`), and `D.Tie.startB` accepts a
+  heapless owned return slot (`resOwn = true`, `own = false`), under the refined `FrameRel` /
+  `JReg` / `OwnAgree` / `KOA` / `CovA` invariants.
 - **D/EmbSim.lean (AGORA-1100)**: `D.Tie.FnEmb.Holds.sim` runs a record. With the
   certificate's graphs' check (`D.checkCFGs`) and maps' (`D.Lowers`) it gives the prefix of
   the entry block that is the parameters' arrival and the state it runs to; and every run of
