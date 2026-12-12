@@ -934,7 +934,8 @@ $ `stdlib/core/slice.nu`
 : i CO_ARM 8
 : i CO_LOOP 9  // condition statements, CO_LOOPCOND operand, body, CO_END
 : i CO_LOOPCOND 10
-: i CORE_OP_TRUE -2  // a loop condition that is a true literal (core_loop_cond)
+: i CORE_OP_TRUE -2  // a loop condition that is a true literal (core_loop_cond), or an `if`'s (core_if_begin)
+: i CORE_OP_FALSE -3  // an `if` condition that is a false literal, printed `F` (core_if_begin, AGORA-1196)
 : i CORE_OP_K0 -16  // the index argument of an element read that a literal number n wrote: CORE_OP_K0 - n, printed `c<n>` (AGORA-1120)
 : i CORE_K_MAX 4194304  // …for n below this
 : i CO_FOREACH 11  // vid operand … CO_END
@@ -15887,14 +15888,19 @@ unsafe @ eng_byte s w i k → i {
 // result is its payload, of a slice or a Vec an element; a field read
 // through a Box is a field of what it holds.
 @ eng_op i irop → i {
-    ? == irop 0 { ^ OP_CONST } {}
-    ? == irop CORE_OP_TRUE { ^ OP_CONST } {}
-    // (a value, `--emit-core=values`: what it was before values had a range)
-    ? ( __core_is_kop irop ) { ^ OP_NONE } {}
-    // (a literal index: a number to every rule but the element reads')
-    ? <= irop CORE_OP_K0 { ^ + OP_K0 - irop CORE_OP_K0 } {}
-    ? < irop 0 { ^ OP_NONE } {}
-    ? == irop 1 { ( eng_unsup `operand nurlc did not name` ) ^ OP_UNSUP } {}
+    // (no place, the rare operands: one compare for the places, most of
+    // them)
+    ? < irop 2 {
+        ? == irop 0 { ^ OP_CONST } {}
+        ? | == irop CORE_OP_TRUE == irop CORE_OP_FALSE { ^ OP_CONST } {}
+        // (a value, `--emit-core=values`: what it was before values had a range)
+        ? ( __core_is_kop irop ) { ^ OP_NONE } {}
+        // (a literal index: a number to every rule but the element reads')
+        ? <= irop CORE_OP_K0 { ^ + OP_K0 - irop CORE_OP_K0 } {}
+        ? < irop 0 { ^ OP_NONE } {}
+        ( eng_unsup `operand nurlc did not name` )
+        ^ OP_UNSUP
+    } {}
     // (a variable itself, most operands: no elements to read)
     ? < ( ep - irop 2 1 ) 0 {
         : i v0 ( ep - irop 2 0 )
@@ -31495,9 +31501,17 @@ unsafe @ eng_print_types → v {
 // ── Core IR: joins and loops ─────────────────────────────────────────
 
 // `? c a b` after its condition (the operand on top): the join's
-// temporary, which each arm assigns its value.
-@ core_if_begin → i {
-    : i op ( core_pop )
+// temporary, which each arm assigns its value. `cv`: the condition as the
+// code has it; a literal (`? T`, `? F`, or one folded to a constant) is
+// printed `T` or `F`, as the code branches on it alone (AGORA-1196: a
+// reader takes that arm only). The values IR keeps its own operand.
+@ core_if_begin s cv → i {
+    : ~ i op ( core_pop )
+    // (a register, `%…`, is turned away by its first byte)
+    ? && == op 0 && == 0 g_core_vals == 0 ( nurl_str_starts cv `%` ) {
+        ? | ( seq cv `1` ) ( seq cv `true` ) { = op CORE_OP_TRUE } {}
+        ? | ( seq cv `0` ) ( seq cv `false` ) { = op CORE_OP_FALSE } {}
+    } {}
     : i j ( core_temp `` )
     ( core_w CO_LET ) ( core_w j ) ( core_w RV_NONE )
     ( core_w CO_IF ) ( core_w op )
@@ -32155,6 +32169,7 @@ unsafe @ __core_o s x → v {
 // with `/field`, `/*`, `/#Variant.i` steps.
 @ __core_o_op i op → v {
     ? == op CORE_OP_TRUE { ( __core_o `T` ) ^ } {}
+    ? == op CORE_OP_FALSE { ( __core_o `F` ) ^ } {}
     ? ( __core_is_kop op ) { ( __core_o `c` ) ^ } {}
     ? <= op CORE_OP_K0 { ( __core_o `c` ) ( __core_oi - CORE_OP_K0 op ) ^ } {}
     ? == op 0 { ( __core_o `c` ) ^ } {}
@@ -49114,7 +49129,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     // (What the arm stashes from here is the arm's: agora #757.)
     // (Only an arm that is a literal or a join stores values of its own.)
     : b __aj_t & != 0 g_borrowck | | == t_tt0 TT_AT == t_tt0 TT_QUEST == t_tt0 TT_QUESTQUEST
-    : i __cj ? == 1 g_core_live ( core_if_begin ) 0
+    : i __cj ? == 1 g_core_live ( core_if_begin cv ) 0
     : ~ i __cjt g_core_tmp_n
     : s __aj0 ? __aj_t ( nurl_str_cat ( __sym_peek g_bck `ppends` ) `` ) ``
     : s __ajj0 ? __aj_t ( nurl_str_cat ( nurl_sym_get g_bck `pajoins` ) `` ) ``

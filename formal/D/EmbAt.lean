@@ -463,6 +463,8 @@ theorem EmbE.ren {β γ : Nat → Nat} (h : Bij β γ) {J : Bool} {P : Prog} {cf
   | rbind _ hw hs ih => exact .rbind ih hw.ren (by rw [endOps_ren hown]; exact hs.ren h)
   | ite hw1 _ hw2 _ ih1 ih2 => exact .ite hw1.ren ih1 hw2.ren ih2
   | iteP _ ih => exact .iteP ih
+  | iteL hn _ ih => exact .iteL hn ih
+  | iteL0 _ ih => exact .iteL0 ih
   | «while» hl hw1 _ hw2 ih => exact .while hl.ren hw1.ren ih hw2.ren
   | loop hl hw _ ih => exact .loop hl.ren hw.ren ih
   | letcall hf hw hs _ ih =>

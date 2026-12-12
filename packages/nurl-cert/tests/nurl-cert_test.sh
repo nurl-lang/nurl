@@ -2620,6 +2620,15 @@ if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$OR" && grep -q "drops_em
     && grep -q "embedded: 1/1 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/owners_rotated_in_a_loop/certify.out"; then
     ok "Phase D: owners_rotated_in_a_loop's main, its owners moved through registers, is placed in its graph (AGORA-1196)"
 else bad "Phase D: owners_rotated_in_a_loop's main is placed in its graph"; fi
+# (AGORA-1196) A branch on a literal (`? T { … } {}`): the compiled code
+# runs its first arm alone, with no branch in the graph. nurlc prints the
+# condition `if T`, A2 has `.ite (.lit 1)`, and the arm A2 takes is placed
+# from where the branch starts (`EmbE.iteL`): main is placed in its graph.
+MB="$TMP/progs/moved_on_one_branch_only/moved_on_one_branch_only.cert"
+if grep -q "^if T$" "$MB/Program.core" && grep -q "^-- embedded: _nurl_main (fn1, graph 1)$" "$MB/Drops.lean" \
+    && grep -q "embedded: 2/2 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/moved_on_one_branch_only/certify.out"; then
+    ok "Phase D: moved_on_one_branch_only's main, its branch on a literal, is placed in its graph (AGORA-1196)"
+else bad "Phase D: moved_on_one_branch_only's main is placed in its graph"; fi
 # (AGORA-1130) A field read lends what the field holds (`SK.letLend`, as a
 # view's binding): struct_fields_read's `sum` reads both fields of `p` and is
 # placed in its graph

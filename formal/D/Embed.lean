@@ -173,10 +173,10 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Op
   | scopeB ho _ ih =>
     intro A C he; cases he with
     | scope h1 hw => rw [ho] at hw; exact (ih hn h1).trans hw
-  | iteT _ ih =>
+  | iteT _ _ ih =>
     intro A C he; cases he with
     | ite w1 h1 _ _ => exact w1.trans (ih hn h1)
-  | iteF _ ih =>
+  | iteF _ _ ih =>
     intro A C he; cases he with
     | ite _ _ w2 h2 => exact w2.trans (ih hn h2)
   | whileExit =>
