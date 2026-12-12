@@ -67630,8 +67630,16 @@ unsafe @ bck_stash_move s name i line s cause → v {
 }
 
 // Is `f` the standard library's core/vec.nu, the one file whose generic
-// `Vec` is the library's?
-@ __core_vec_file s f → b { ^ & ( bck_trusted_file f ) != 0 ( nurl_str_ends f `core/vec.nu` ) }
+// `Vec` is the library's? Asked by the file's canonical key against the
+// selected root's (__trust_key, as bck_trusted_file asks): a path the file
+// was read by - a link to it, `..` in it - names the same file.
+@ __core_vec_file s f → b {
+    ? ! ( bck_trusted_file f ) { ^ F } {}
+    // (g_trust_roots: the root's key, `/` and `\n`, set by bck_trusted_file)
+    : i rn ( nurl_str_find g_trust_roots `\n` )
+    ? < rn 0 { ^ F } {}
+    ^ ( __trust_key_eq ( __trust_key f ) ( nurl_str_cat ( nurl_str_slice g_trust_roots 0 rn ) `core/vec.nu` ) )
+}
 
 @ __ty_std_named s ty s name → b {
     : ~ s t ( nurl_str_cat ty `` )
