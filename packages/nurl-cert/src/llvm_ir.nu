@@ -1029,6 +1029,10 @@ $ `util.nu`
     // named types (`%Name = type { … }`): name -> index into type_body
     ( HashMap String i ) type_idx
     ( Vec String ) type_body
+    // (AGORA-1218) functions defined (`define ... @name`) and declared
+    // (`declare ... @name`) in this module, without leading `@`
+    ( HashMap String i ) def_fns
+    ( HashMap String i ) decl_fns
 }
 
 // Parse `define ... @name(params)`: returns function name or empty, setting
@@ -1235,12 +1239,15 @@ $ `util.nu`
     // (`ptr byval(%T) align 8 %m.bv`): what a wrapper hands its `.ctl`
     // body (__ll_vctl_call_bad)
     ( Vec String ) cur_praw
+    // (AGORA-1218) declared external function names (`declare ... @name(...)`)
+    ( HashMap String i ) decl_fns
 }
 
 @ __ll_parse_new → LlParse {
     ^ @ LlParse { ( vec_new [LlFn] ) ( map_new [String i] ) ( map_new [String i] ) ( vec_new [String] ) ( map_new [String i] )
         F F ( string_new ) ( vec_new [String] ) ( vec_new [String] ) F ( vec_new [LlBlock] ) ( vec_new [String] )
-        ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) }
+        ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] )
+        ( map_new [String i] ) }
 }
 
 // ── A Vec or String handle passed as its control block (AGORA-1165) ──
@@ -1689,6 +1696,33 @@ $ `util.nu`
             }
         } {}
     } {}
+    ? & ! . st in_fn ( string_starts_with raw `declare ` ) {
+        : ( Slice u ) dt ( slice_of_str rs )
+        : i dn ( slice_len [u] dt )
+        : ~ i di 8
+        ~ < di dn {
+            ? == ( slice_byte dt di ) 64 {
+                : ~ i de + di 1
+                ? & < de dn == ( slice_byte dt de ) 34 {
+                    = de + de 1
+                    ~ & < de dn != ( slice_byte dt de ) 34 { = de + de 1 }
+                    ? < de dn { = de + de 1 } {}
+                } {
+                    ~ & < de dn ( ll_is_id_ch ( slice_byte dt de ) ) { = de + de 1 }
+                }
+                ? & > de + di 1 & < de dn == ( slice_byte dt de ) 40 {
+                    : String dnm ( string_new )
+                    ( string_push_window dnm dt + di 1 - de + di 1 )
+                    ( ll_map_set . st decl_fns ( string_data dnm ) 1 )
+                    = di dn
+                } {
+                    = di ? > de + di 1 de + di 1
+                }
+            } {
+                = di + di 1
+            }
+        }
+    } {}
     ? ( string_starts_with raw `define ` ) {
         : ( Vec String ) ps ( vec_new [String] )
         : ( Vec String ) pts ( vec_new [String] )
@@ -1768,12 +1802,15 @@ $ `util.nu`
     : ( HashMap String i ) owning_types ( map_new [String i] )
     : ( Vec String ) named_vals . st named_vals
     : ( HashMap String i ) named_idx . st named_idx
+    : ( HashMap String i ) def_fns ( map_new [String i] )
+    : ( HashMap String i ) decl_fns . st decl_fns
     : b has_recover . st has_recover
     // Resolve OWNING_T from `__dropif_` and `__dropifv_` definitions
     : i nf ( vec_len [LlFn] fns )
     : ~ i fi 0
     ~ < fi nf {
         : LlFn f ( vec_at [LlFn] fns fi )
+        ( ll_map_set def_fns ( string_data . f name ) 1 )
         : ~ String ot ( string_new )
         ? & ( string_starts_with . f name `__dropifv_` ) == ( vec_len [String] . f ptypes ) 2 {
             = ot ( string_clone ( vec_at [String] . f ptypes 1 ) )
@@ -1807,7 +1844,7 @@ $ `util.nu`
         } {}
         = fi + fi 1
     }
-    ^ @ LlMod { fns consts owning_names owning_types has_recover named_idx named_vals }
+    ^ @ LlMod { fns consts owning_names owning_types has_recover named_idx named_vals def_fns decl_fns }
 }
 
 @ ll_parse_module s text → LlMod {
