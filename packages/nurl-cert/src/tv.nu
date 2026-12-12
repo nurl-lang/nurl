@@ -6429,6 +6429,17 @@ $ `tv_core.nu`
                     = bi + bi 1
                 }
             } {}
+            // (AGORA-1209) nor those a non-escaping shuttle holds
+            // (shuttle_val): a load of the shuttle in a later block aliases that owner
+            ? > ( map_len [String i] . meta shuttle_val ) 0 {
+                : ( Vec String ) shks ( map_keys [String i] . meta shuttle_val )
+                : ~ i shi 0
+                ~ < shi ( vec_len [String] shks ) {
+                    : i shvs ( ll_map_get . meta shuttle_val ( string_data ( vec_at [String] shks shi ) ) )
+                    ? >= shvs 0 { ( vec_push [i] live_vs shvs ) } {}
+                    = shi + shi 1
+                }
+            } {}
             = ri 0
             ~ < ri nrk {
                 : s rn ( string_data ( vec_at [String] rks ri ) )
