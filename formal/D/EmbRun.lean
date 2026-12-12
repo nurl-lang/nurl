@@ -90,6 +90,7 @@ theorem SK.vars_sub : ∀ (s : SK), ∀ v ∈ s.vars, v ∈ s.stmt.vars := by
       or_false] at hv ⊢
     exact hv
   | push x y | edit _ x _ => intro v hv; exact hv
+  | free x _ => intro v hv; exact hv
 
 /-- The invariant of a run that `stepsK_low` takes, A2's: the statement
     typed, `Inv`, `Closed`, the store's code and the statement's, `HZ`
@@ -141,7 +142,7 @@ theorem RunInv.pres {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {S : List Var
 theorem FnEmb.ok_run {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
     {ix : Nat} {fn : Fn} (hok : E.ok P cfgs maps ix fn = true) (hchk : D.checkCFGs cfgs = true)
     (hl : maps.all D.Lowers = true) :
-    ∃ s f sm as, SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
+    ∃ s f sm as, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
       cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧
       (∃ b, (f.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
       ∀ (_hP : ProgOK P) (_hPc : ProgCodes P) {ξ Γ F Δ} {m m' : Mem}

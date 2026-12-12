@@ -290,6 +290,7 @@ def SK.ren (β : Var → Var) : SK → SK
   | .assignVar x y => .assignVar (β x) (β y)
   | .loop s => .loop (s.ren β)
   | .push x y => .push (β x) (β y)
+  | .free x r => .free (β x) (β r)
   | .edit b x e => .edit b (β x) (e.rename β)
   | .panic => .panic
 
@@ -336,6 +337,7 @@ theorem SK.Calls.ren {β : Var → Var} (hβ : D.SlotInj β) {P : Prog} {S R : L
     ∀ {s : SK}, s.Calls P S R own → (s.ren β).Calls P (S.map β) (R.map β) own'
   | .skip, h | .exit _, h | .panic, h => h
   | .push _ y, h => by show own' (β y) = false; rw [hown]; exact h
+  | .free x _, h => ⟨by show own' (β x) = true; rw [hown]; exact h.1, List.mem_map_of_mem h.2⟩
   | .edit _ _ e, h => by
     cases e with
     | push y => show own' (β y) = false; rw [hown]; exact h
@@ -472,6 +474,7 @@ theorem EmbE.ren {β γ : Nat → Nat} (h : Bij β γ) {J : Bool} {P : Prog} {cf
   | assignExpr hw hs => exact .assignExpr hw.ren (by simpa using hs.ren h)
   | assignVar hw hs => exact .assignVar hw.ren (by rw [asgOps_ren hown]; exact hs.ren h)
   | push hw hs => exact .push hw.ren (by simpa using hs.ren h)
+  | free hw hs => exact .free hw.ren (by simpa [freeOps, D.JOp.ren] using hs.ren h)
   | edit hw hs => exact .edit hw.ren (by simpa using hs.ren h)
   | panic => exact .panic
 
@@ -516,7 +519,7 @@ theorem FnEmb.Holds.sim_ren {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
     {maps : List D.SlotMap} {ix : Nat} {fn : Fn} (hH : E.Holds P cfgs maps ix fn)
     (hchk : D.checkCFGs cfgs = true) (hl : maps.all D.Lowers = true)
     {β γ : Nat → Nat} (hβ : Bij β γ) :
-    ∃ s f sm as, SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
+    ∃ s f sm as, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
       cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧
       (∃ b, (f.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
       s.noMid ∧ (∀ a ∈ as, a.1 ∈ s.ovars P) ∧ startB fn (ownOf E.own) E.J (s.ovars P) as = true ∧
@@ -653,7 +656,7 @@ theorem FnEmb.Holds.sim_ren {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
 theorem FnEmb.ok_run_at {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
     {ix : Nat} {fn : Fn} (hok : E.ok P cfgs maps ix fn = true) (hchk : D.checkCFGs cfgs = true)
     (hl : maps.all D.Lowers = true) {β γ : Nat → Nat} (hβ : Bij β γ) :
-    ∃ s f sm as, SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
+    ∃ s f sm as, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
       cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧
       (∃ b, (f.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
       s.noMid ∧ (∀ a ∈ as, a.1 ∈ s.ovars P) ∧ startB fn (ownOf E.own) E.J (s.ovars P) as = true ∧
@@ -738,6 +741,10 @@ theorem SK.stmt_ren_congr {β σ : Var → Var} :
     intro _ h
     simp only [SK.stmt, Stmt.rename, Stmt.vars, List.mem_cons] at h ⊢
     rw [h x (.inl rfl), h y (.inr (.inl rfl))]
+  | free x _ =>
+    intro _ h
+    simp only [SK.stmt, Stmt.rename, Stmt.vars, List.mem_cons] at h ⊢
+    rw [h x (.inl rfl)]
   | edit b x e =>
     intro _ h
     simp only [SK.stmt, Stmt.rename, Stmt.vars, List.mem_cons] at h ⊢
@@ -793,7 +800,7 @@ theorem FnEmb.ok_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List 
     (hl : maps.all D.Lowers = true) (args : List Var) (base : Nat)
     (hσ : ∀ v ∈ (fnRun fn).vars, ∀ w ∈ (fnRun fn).vars,
       callRen fn.params args base v = callRen fn.params args base w → v = w) :
-    ∃ s f sm as β, SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
+    ∃ s f sm as β, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
       cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧
       (∃ b, (f.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
       D.SlotInj β ∧ (∀ v ∈ (fnRun fn).vars, β v = callRen fn.params args base v) ∧

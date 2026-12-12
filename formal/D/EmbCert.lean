@@ -21,7 +21,7 @@ whole run of the graph, not a prefix of one.
 A function's record (`FnEmb`) carries what the extractor decides and the term
 does not say: the drop flag per variable (`own`), the register an owned call
 result is made on (`rv`), each call's registers (`regs`, read off the graph's
-loads), the positions (`EAE`), the slots promised off at the entry (`z0`), the
+loads), each free's register (`fregs`), the positions (`EAE`), the slots promised off at the entry (`z0`), the
 end and the registers (`R`). One boolean checks it against what a call of the
 term runs, its body inside its parameters' scopes (`fnRun`: a `sink`
 parameter's drop at the return is that scope's end), and graph `ix`
@@ -59,6 +59,9 @@ def rvOf (l : List (Var × Var)) : Var → Option Var := fun x => l.lookup x
 
 /-- A call's registers, per result binding; none listed is none. -/
 def regsOf (l : List (Var × List Var)) : Var → List Var := fun x => (l.lookup x).getD []
+
+/-- A free's register, per slot it frees; none listed reads no free. -/
+def fregOf (l : List (Var × Var)) : Var → Option Var := fun x => l.lookup x
 
 /-- Graph `i` of a certificate read through map `i`: the graph in the body's
     variables. No graph or no map is the empty graph, which embeds nothing. -/
@@ -123,6 +126,8 @@ structure FnEmb where
       arrival (an `in` one's `lent p`, a `sink` one's `new r; copy p r;
       off r`), none by default -/
   k0 : Nat := 0
+  /-- each free's register, per slot it frees; none by default -/
+  fregs : List (Var × Var) := []
 deriving Repr
 
 /-- What a call of `fn` runs of it, in its own variables: its body inside its
@@ -292,7 +297,7 @@ theorem arrB_sound {cfg : D.CFG} {k0 : Nat} {J : Bool} {vs R : List Var} {fn : F
     made on a register, and no register is a variable of the body. -/
 def FnEmb.ok (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.SlotMap) (ix : Nat)
     (fn : Fn) : Bool :=
-  match SK.ofStmt (regsOf E.regs) (fnRun fn) with
+  match SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) with
   | some s =>
     preB (embCfg cfgs maps ix) E.n E.k0 E.z0 &&
       embBE E.J P (embCfg cfgs maps ix) (ownOf E.own) (rvOf E.rv) E.n s E.e (0, E.k0) ([], E.z0)
@@ -331,7 +336,7 @@ theorem preB_sound {cfg : D.CFG} {n k0 : Nat} {z0 : List D.Slot} (h : preB cfg n
     variables. -/
 def FnEmb.Holds (E : FnEmb) (P : Prog) (cfgs : List D.FnCFG) (maps : List D.SlotMap) (ix : Nat)
     (fn : Fn) : Prop :=
-  ∃ s, SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧ s.noMid ∧
+  ∃ s, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧ s.noMid ∧
     (∃ b st0, (embCfg cfgs maps ix)[0]? = some b ∧
       Walk (embCfg cfgs maps ix) (0, 0) (b.ops.take E.k0) (0, E.k0) ∧
       runJOps (b.ops.take E.k0) D.JState.init = some st0 ∧ Off E.z0 st0) ∧

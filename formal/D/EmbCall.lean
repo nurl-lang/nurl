@@ -110,7 +110,7 @@ theorem FnEmb.ok_inflight {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : L
     (hl : maps.all D.Lowers = true) (args : List Var) (base : Nat)
     (hσ : ∀ v ∈ (fnRun fn).vars, ∀ w ∈ (fnRun fn).vars,
       callRen fn.params args base v = callRen fn.params args base w → v = w) :
-    ∃ s f sm as β, SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
+    ∃ s f sm as β, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
       cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧
       (∃ b, (f.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
       startB fn (ownOf E.own) E.J (s.ovars P) as = true ∧
@@ -669,7 +669,7 @@ theorem FnEmb.ok_at_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Li
     (hrun : Steps P (callStart m m1 fn x).sweepD
       (wrapParams fn.params m.nv 0 (fn.body.rename (callRen fn.params args m.nv))) (.ok m' .skip)) :
     ∃ s fc sm, ∃ as : List (Var × Option Var), ∃ β o b' ownMap' Dd,
-      SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧
+      SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧
       cfgs[ix]? = some fc ∧ maps[ix]? = some sm ∧
       (∃ b, (fc.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
       D.SlotInj β ∧ (∀ v ∈ (fnRun fn).vars, β v = callRen fn.params args m.nv v) ∧
@@ -765,7 +765,7 @@ theorem FnEmb.ok_program {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap
           (wrapParams fn.params m1.nv 0 (fn.body.rename (callRen fn.params args m1.nv)))
           (.ok m' .skip) →
         ∃ s fc sm, ∃ as : List (Var × Option Var), ∃ β o b' ownMap' Dd,
-          SK.ofStmt (regsOf E.regs) (fnRun fn) = some s ∧
+          SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧
           cfgs[ix]? = some fc ∧ maps[ix]? = some sm ∧
           (∃ b, (fc.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
           D.SlotInj β ∧ (∀ v ∈ (fnRun fn).vars, β v = callRen fn.params args m1.nv v) ∧

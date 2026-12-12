@@ -204,7 +204,10 @@ public import D.EmbCall
   its block, now holding one more element, maybe in a new buffer (AGORA-1130: `D.Tie.SK.push`,
   `D.Tie.LowK.push`, `D.Tie.push_lowK` over `D.Tie.relK_reval`). A match arm's payload, lent
   from the enum it matches, is a lent binding as a field read is (AGORA-1196: `D.Tie.Lend.getl`,
-  `D.Tie.Lend.getr`, through `D.Tie.letLend_lowK`). These are forms, not every
+  `D.Tie.Lend.getr`, through `D.Tie.letLend_lowK`). A `vec_free` of the `Vec` an owning slot holds hands
+  its block over through the register the graph loads it into, as a `sink` argument's, and
+  leaves the slot as a move out does (AGORA-1196: `D.Tie.SK.free`, `D.Tie.freeOps`,
+  `D.Tie.LowK.free`, `D.Tie.free_lowK` over `D.Tie.tie_reg_sink` and `D.Tie.frameRelR_alloc`). These are forms, not every
   emitted body: a for loop binds its element through a view (`.view`, `.sat`) or `withElem`,
   which `SK.ofStmt` does not read yet. `D.Tie.LowK` is indexed by how a way ends, normally or by an exit
   that leaves `n` blocks besides the innermost (`D.Tie.LowK.blockX0`, `D.Tie.LowK.blockX`).

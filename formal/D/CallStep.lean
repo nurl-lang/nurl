@@ -125,6 +125,7 @@ def SK.WF : SK → Prop
   | .assignVar _ _ => True
   | .loop s => s.noMid
   | .push _ _ => True
+  | .free _ _ => True
   | .edit _ _ _ => True
   | .panic => True
 
@@ -168,6 +169,8 @@ def SK.Calls (P : Prog) (S R : List Var) (own : Var → Bool) : SK → Prop
   | .loop s => s.Calls P S R own
   -- the element owns no heap addresses: either borrowed or heapless owned
   | .push _ y => own y = false
+  -- the slot freed owns its `Vec`; its block goes through a register
+  | .free x r => own x = true ∧ r ∈ R
   | .edit _ _ e => e.Lends own
   | .panic => True
 
@@ -221,6 +224,7 @@ theorem SK.callsB_sound {P : Prog} {S R : List Var} {own : Var → Bool} :
     intro h; simp only [SK.callsB, Bool.and_eq_true, bne_iff_ne, beq_iff_eq] at h; exact h
   | loop s ih => exact ih
   | push _ y => intro h; simpa [SK.callsB, SK.Calls] using h
+  | free x r => intro h; simpa [SK.callsB, SK.Calls] using h
   | edit _ _ e => intro h; cases e <;> simp_all [SK.callsB, SK.Calls, _root_.A2.Edit.Lends]
   | panic => intro _; trivial
 
@@ -381,6 +385,10 @@ inductive LowK (P : Prog) (own : Var → Bool) (rv : Var → Option Var) :
   /-- a push of an element that owns nothing: the `Vec`'s block stays its
       owner's, only what it holds grows -/
   | push {x y : Var} : LowK P own rv (.push x y) none []
+  /-- a free of an owning slot's `Vec`: its block is handed over through
+      the register `r` and freed, and the slot owns nothing after it, as
+      after a move out -/
+  | free {x r : Var} : own x = true → LowK P own rv (.free x r) none (freeOps x r)
   | edit {b : Bool} {x : Var} {e : Edit} : LowK P own rv (.edit b x e) none []
 
 /-- The slot `y` is an owning slot: its own bit is set, whether or not it
@@ -745,6 +753,35 @@ theorem run2_copy_off_flg {st st' : D.JState} {x y z : Var} (hne : x ≠ y)
   · by_cases hzy : z = y
     · subst hzy; simp [D.upd, hzx]
     · simp [D.upd, hzx, hzy]
+
+/-- A free's operations (`freeOps x r`) clear the slot's flag and the
+    register's, and keep every other slot's. -/
+theorem run_freeOps_flg {st st' : D.JState} {x r z : Var}
+    (h : runJOps (freeOps x r) st = some st') :
+    st'.fr.flg z = if z = x ∨ z = r then false else st.fr.flg z := by
+  simp only [freeOps, runJOps, Option.bind_eq_some_iff] at h
+  obtain ⟨s1, h1, s2, h2, s3, h3, s4, h4, s5, h5, he⟩ := h
+  cases he
+  have e1 : s1.fr = st.fr := by
+    simp only [D.stepJC] at h1
+    split at h1
+    · split at h1
+      · cases h1; rfl
+      · cases h1
+    · cases h1; rfl
+  have e4 : s4.fr = s3.fr := by
+    simp only [D.stepJC] at h4
+    split at h4
+    · split at h4
+      · cases h4; rfl
+      · cases h4
+    · cases h4
+  simp only [D.stepJC, Option.some.injEq] at h2 h3 h5
+  subst h2 h3 h5
+  simp only [e4, e1, D.upd]
+  by_cases hzr : z = r
+  · simp [hzr]
+  · by_cases hzx : z = x <;> simp [hzr, hzx]
 
 theorem run_jpush_flg {st st' : D.JState} {x f : Var} (h : runJOps [.jpush x f] st = some st') :
     st'.fr.flg = st.fr.flg := by
@@ -1326,6 +1363,57 @@ theorem push_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var →
       (by simp [Mem.set]; exact rfl) (fun z hz => by simp [Mem.set, upd_ne _ _ hz]) hh
     exact .inr ⟨.skip, rfl, trivial, trivial, fun _ h => (List.not_mem_nil h).elim, [], st, ow',
       fun _ p2 h2 => by cases h2; exact .push, rfl, hr', hj', ho'⟩
+
+/-- A store whose heap keeps every address a live block owns relates to the
+    same frame. -/
+theorem frameRelR_alloc {S R : List Var} {m : Mem} {st : D.JState} {ownMap : Nat → List Nat}
+    (h : FrameRelR S R m st ownMap) {a : Nat → Bool}
+    (ha : ∀ b ∈ st.live, ∀ i ∈ ownMap b, a i = true) :
+    FrameRelR S R { m with alloc := a } st ownMap :=
+  ⟨h.disj, h.regFlg, h.regMade, h.lentMade, h.jrIn, h.jrNodup,
+    { h.rel with addrLive := fun b hb i hi => ⟨ha b hb i hi, (h.rel.addrLive b hb i hi).2⟩ }⟩
+
+/-- The step of a free of an owning slot's `Vec` (`Step.free`): what the slot
+    held is handed over through the register `r` and freed
+    (`read x; copy r x; off x; sink r; off r`, `tie_reg_sink`), as a `sink`
+    argument is; the slot keeps its own bit, so its registration stays. -/
+theorem free_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var → Option Var}
+    {x r : Var} {m m' : Mem} {s' : Stmt} {st : D.JState} {ownMap : Nat → List Nat}
+    (h : Step P m (SK.free x r).stmt (.ok m' s')) (hwf : (SK.free x r).WF)
+    (hcl : (SK.free x r).Calls P S R own) (hS : ∀ z ∈ (SK.free x r).ovars P, z ∈ S)
+    (hlt : ∀ y ∈ S, y < m.nv) (hr : RelK own S R (.free x r) m st ownMap) :
+    DeadX s' ∨ ∃ s2 : SK, s2.stmt = s' ∧ s2.WF ∧ s2.Calls P S R own ∧ (∀ z ∈ s2.ovars P, z ∈ S) ∧
+      ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 →
+        LowK P own rv (.free x r) o (ops ++ p2)) ∧
+        runJOps ops st = some st' ∧ RelK own S R s2 m' st' ownMap' := by
+  have hx : x ∈ S := hS x List.mem_cons_self
+  obtain ⟨hr, hj, ho⟩ : FrameRelR S R m st ownMap ∧ JReg own S m st ∧ OwnAgree own S m := hr
+  have ⟨hox, hrR⟩ : own x = true ∧ r ∈ R := hcl
+  cases h with
+  | reap hs _ _ => exact .inr (reap_low hwf hs hcl hS hlt hr hj ho)
+  | free hxv hf =>
+    have hfx0 : st.fr.flg x = true := (hj x hx).2.mpr ⟨⟨_, hxv⟩, hox⟩
+    obtain ⟨st1, b, hbL, -, hids, hrunJ1, hlive1, hr1⟩ := tie_reg_sink hr hx hrR hxv hfx0
+    obtain ⟨haEq, _, _⟩ := frees_eq_clearIds.1 hf
+    have hjr1 : st1.jr = st.jr := runJOps_jr (by simp [jfree]) hrunJ1
+    refine .inr ⟨.skip, rfl, trivial, trivial, fun _ h => (List.not_mem_nil h).elim,
+      freeOps x r, st1, _, fun _ p2 h2 => by cases h2; exact .free hox, hrunJ1,
+      frameRelR_alloc hr1 (fun c hc i hi => ?_), ?_, ?_⟩
+    · rw [hlive1, hr.rel.nodup.mem_erase_iff] at hc
+      have hni : i ∉ _ := fun hm => hr.rel.addrDisj c hc.2 b hbL hc.1 i hi (hids ▸ hm)
+      simp [haEq, clearIds_apply, (hr.rel.addrLive c hc.2 i hi).1, hni]
+    · refine hj.of_dom (fun z _ => ?_) hjr1 (fun z hz => ?_)
+      · by_cases hzx : z = x
+        · subst hzx; simp [Mem.set, hxv]
+        · simp [Mem.set, upd_ne _ _ hzx]
+      · have hzr : z ≠ r := fun e => hr.disj r hrR (e ▸ hz)
+        rw [run_freeOps_flg hrunJ1]
+        by_cases hzx : z = x
+        · subst hzx; simp [Owns, Mem.set]
+        · simp only [hzx, hzr, or_self, ite_false]; rw [(hj z hz).2]
+          simp [Owns, Mem.set, upd_ne _ _ hzx]
+    · exact OwnAgree.set (m := ({ m with alloc := _ } : Mem)) ho
+        ⟨fun _ => rfl, fun hof => by rw [hox] at hof; cases hof⟩
 
 /-- The step of a change of a `Vec`'s elements through a borrow: it runs no
     operation. The owner's slot keeps its block, which now holds the new
@@ -2474,6 +2562,9 @@ theorem stepK_low {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Boo
   | push =>
     intro m m' s' st ownMap h hwf hcl hS hlt hcd ht hck hnv hh hr
     exact push_lowK h hwf hcl hS hlt hh hr
+  | free =>
+    intro m m' s' st ownMap h hwf hcl hS hlt hcd ht hck hnv hh hr
+    exact free_lowK h hwf hcl hS hlt hr
   | edit =>
     intro m m' s' st ownMap h hwf hcl hS hlt hcd ht hck hnv hh hr
     exact edit_lowK h hwf hcl hS hlt hh hr
