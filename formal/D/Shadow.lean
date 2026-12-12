@@ -429,4 +429,22 @@ example : shadowB true 16 [] [] [.new 3] [.new 3, .drop 3] = none := by decide
 /-- Nor a `drop` left out where the flag may be set. -/
 example : shadowB true 16 [] [] [.new 3, .drop 3] [.new 3] = none := by decide
 
+/-- An owner given another binding's value through a register (`= t a`,
+    owners_rotated_in_a_loop, AGORA-1196): the emitted run loads `a` into the
+    register `7` and copies the register on, the ideal run copies `a`.
+    `shadowB` cannot pair the copies; `shadowAl` can, through the alias
+    `(7, 2)` the load makes, and only the register differs at the end. -/
+example : shadowB true 32 [] [] (asgOps (fun _ => true) 6 2)
+    [.read 2, .copy 7 2, .drop 6, .copy 6 7, .off 2] = some ([2, 6, 6, 2, 6, 7], [2]) := by decide
+example : shadowAl true 32 [] [] [] (asgOps (fun _ => true) 6 2)
+    [.read 2, .copy 7 2, .drop 6, .copy 6 7, .off 2] = some ([7], [2]) := by decide
+/-- No alias where the register was written after the load. -/
+example : shadowAl true 32 [] [] [] (asgOps (fun _ => true) 6 2)
+    [.read 2, .copy 7 2, .off 7, .drop 6, .copy 6 7, .off 2] = some ([2, 6, 2, 6, 6, 7, 7], [2]) := by
+  decide
+/-- Nor where the source was. -/
+example : shadowAl true 32 [] [] [] (asgOps (fun _ => true) 6 2)
+    [.read 2, .copy 7 2, .put 2, .drop 6, .copy 6 7, .off 2] = some ([2, 6, 2, 6, 6, 2, 7], [2]) := by
+  decide
+
 end D.Tie
