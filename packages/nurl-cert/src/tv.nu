@@ -4778,6 +4778,7 @@ $ `tv_core.nu`
                             ( ll_map_del . meta nflag_v fp )
                         }
                     }
+                    ? has_ret_own_get { ( ll_map_del . meta shuttle_val fp ) } {}
                     = handled T
                 } {}
             } {}

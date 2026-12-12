@@ -1748,9 +1748,11 @@ rv_mis ret_owned_shuttle_two_loads_double_free '
 # (3b) hand-over released nowhere (final release deleted) -> leak caught
 rv_mis ret_owned_handover_leaked '
   if ($0 == "  call void @__nurl_rawstr_release(i1 true, ptr " SL ")" && ++rel == 2) next; print'
-# (3c) shuttle slot overwritten with null before load -> refused
+# (3c) shuttle slot overwritten with null (or an i1 store) before load -> refused
 rv_unsup ret_owned_shuttle_overwritten_before_load '
   print; if ($0 == "  store i8* " SELR ", i8** " SH) print "  store i8* null, i8** " SH'
+rv_unsup ret_owned_shuttle_overwritten_by_i1 '
+  print; if ($0 == "  store i8* " SELR ", i8** " SH) print "  store i1 true, ptr " SH'
 # (3d) shuttle slot escapes (its address passed to a call) -> refused
 rv_unsup ret_owned_shuttle_escapes '
   print; if ($0 == "  store i8* " SELR ", i8** " SH) print "  call void @nurl_println(ptr " SH ")"'
