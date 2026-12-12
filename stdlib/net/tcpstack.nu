@@ -521,7 +521,9 @@ $ `stdlib/core/box.nu`
     : *TcpStackImpl ts ( __TcpStack_ptr ts__h )
     : i idx ( __conn_alloc ts )
     : *TConn c ( __tconn_ptr ts idx )
-    = . c local_ip ( stack_our_ip . ts net )
+    // (from the address a datagram to the peer leaves from: 127.0.0.1
+    // for a loopback peer, as on Linux, AGORA-1240)
+    = . c local_ip ( stack_src_for . ts net remote_ip )
     = . c local_port ? > local_port 0 local_port ( __next_ephemeral ts )
     = . c remote_ip remote_ip
     = . c remote_port remote_port
