@@ -13815,7 +13815,7 @@ unsafe @ eng_keep_fn → v {
     ~ != 0 ( nurl_str_len arg ) { = ac + ac 1 = arg ( __inst_targ ty ac ) }
     : i a0 ? > ac 0 ( et_of ( __core_in ( nurl_llty ( __inst_targ ty 0 ) ) ) ) ET_NONE
     ? & == base g_etn_String == ac 0 { ( wv_put g_et + * t ET_W ET_KIND EK_STRING ) ( wv_put g_et + * t ET_W ET_FLAGS flags ) ^ t } {}
-    ? && == base g_etn_Vec == ac 1 == 0 g_own_vec { ( wv_put g_et + * t ET_W ET_KIND EK_VEC ) ( wv_put g_et + * t ET_W ET_E1 a0 ) ( wv_put g_et + * t ET_W ET_FLAGS flags ) ^ t } {}
+    ? && == base g_etn_Vec && == ac 1 == 0 g_own_vec { ( wv_put g_et + * t ET_W ET_KIND EK_VEC ) ( wv_put g_et + * t ET_W ET_E1 a0 ) ( wv_put g_et + * t ET_W ET_FLAGS flags ) ^ t } {}
     ? & == base g_etn_Box == ac 1 { ( wv_put g_et + * t ET_W ET_KIND EK_BOX ) ( wv_put g_et + * t ET_W ET_E1 a0 ) ( wv_put g_et + * t ET_W ET_FLAGS flags ) ^ t } {}
     ? & == base g_etn_Slice == ac 1 { ( wv_put g_et + * t ET_W ET_KIND EK_SLICE ) ( wv_put g_et + * t ET_W ET_E1 a0 ) ( wv_put g_et + * t ET_W ET_FLAGS flags ) ^ t } {}
     ( wv_put g_et + * t ET_W ET_KIND EK_NAMED )
