@@ -14,7 +14,8 @@
 // that by its flag, which owns it there: every outcome runs clean under
 // the sanitizer. So is a call's per-call result given by `=` and handed
 // back before it on the next run, a struct bound from a literal, and a
-// call that always lends handing the parameter's value on (AGORA-1238).
+// call that always lends handing the parameter's value on (AGORA-1238),
+// directly or through a binding of it (AGORA-1239).
 
 $ `stdlib/core/string.nu`
 
@@ -188,6 +189,35 @@ $ `stdlib/core/string.nu`
     ^ @ ?R { T r }
 }
 
+// …given a binding of such a call, made first (AGORA-1239): that binding
+// holds the parameter's value, the owner given it a cursor over the
+// parameter - in an arm, and in a loop whose body made the binding.
+@ wrap_r_bound_pick R a i d → ?R {
+    : ~ R r ( mk )
+    : R s ( pick a )
+    ? == d 1 { = r s } {}
+    ^ @ ?R { T r }
+}
+
+@ wrap_s_bound_pick String a i d → ?String {
+    : ~ String r ( string_from `made in wrap_s_bound_pick, long enough for the heap` )
+    : String s ( pick_s a )
+    ? == d 1 { = r s } {}
+    ^ @ ?String { T r }
+}
+
+@ wrap_r_bound_pick_loop R a i n → ?R {
+    : ~ R r @ R { ( string_from `a literal in the loop, for the heap` ) }
+    : ~ i k 0
+    ~ < k n {
+        ? == k 1 { ^ @ ?R { T r } } {}
+        : R s ( pick a )
+        = r s
+        = k + k 1
+    }
+    ^ @ ?R { T r }
+}
+
 @ len_r ? R u → i {
     ?? u { T x → ^ ( nurl_str_len ( string_data . x b ) ) F → ^ 0 }
 }
@@ -228,6 +258,11 @@ $ `stdlib/core/string.nu`
         : i d & >> h 1 1
         ( nurl_println ( nurl_str_cat4 ( nurl_str_cat4 `struct ` ( nurl_str_int c ) ` ` ( nurl_str_int d ) ) `: ` ( nurl_str_cat4 ( nurl_str_int ( len_r ( wrap_r_lit keep_r c d ) ) ) ` ` ( nurl_str_int ( len_r ( wrap_r_pick keep_r d ) ) ) ` ` ) ( nurl_str_cat4 ( nurl_str_int ( len_s ( wrap_s_pick keep d ) ) ) ` ` ( nurl_str_int ( len_r ( wrap_r_lit_loop keep_r h 0 ) ) ) ( nurl_str_cat ` ` ( nurl_str_int ( len_r ( wrap_r_lit_loop keep_r h 1 ) ) ) ) ) ) )
         = h + h 1
+    }
+    : ~ i q 0
+    ~ < q 3 {
+        ( nurl_println ( nurl_str_cat4 ( nurl_str_cat4 `bound pick ` ( nurl_str_int q ) `: ` ( nurl_str_int ( len_r ( wrap_r_bound_pick keep_r q ) ) ) ) ` ` ( nurl_str_cat4 ( nurl_str_int ( len_s ( wrap_s_bound_pick keep q ) ) ) ` ` ( nurl_str_int ( len_r ( wrap_r_bound_pick_loop keep_r q ) ) ) `` ) `` ) )
+        = q + q 1
     }
     ( nurl_println ( string_data keep ) )
     ( nurl_println ( string_data . keep_r b ) )

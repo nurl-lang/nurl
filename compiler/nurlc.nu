@@ -4516,6 +4516,7 @@ unsafe @ note_unsafe_item s pos s what → v {
 // __is_ownflag answers without building a key (AGORA-1234).
 : ~ i g_ownflag_n 0
 : ~ i g_mlent_n 0  // `=` marks __mlent_note recorded in the function compiled now (mlent##<f>); 0: none, and __mlent_of builds no key
+: ~ i g_plp_n 0  // bindings __call_lends_params_only marked `__plp` in this module; 0: __plp_of looks nothing up
 // Whether this function's walk has recorded any view dependency
 // (bck_dep_add), and statement `vpass` rows pending (bck_stash_vpass).
 : ~ i g_bck_has_deps 0
@@ -27346,7 +27347,7 @@ unsafe @ eng_byte s w i k → i {
             // found ev`, and a part of one, `( vec_get [S] v 0 )`, are lends
             // the binding only ever holds - a find loop lends, as before)
             ? & & & & & & ( fv_mut vid ) == kind VK_LOCAL == cown OW_O == ( av_own new ) OW_L >= msrc 0 != vty ET_NONE & ! ( et_is_view vty ) ( et_owning vty ) {
-                ? || >= ( fv_pidx msrc ) g_f_ncap && && == ( fv_kind msrc ) VK_TEMP ( av_call new ) ( __loans_of_param ( av_loans new ) ) { ( fx_set vid FX_CALL_MIXED ) } {}
+                ? || >= ( fv_pidx msrc ) g_f_ncap && ( av_call new ) ( __loans_of_param ( av_loans new ) ) { ( fx_set vid FX_CALL_MIXED ) } {}
             } {}
         }
         ( younger_views vid ( sq_union ( held_from ( av_loans new ) 0 ) ( av_held new ) ) )
@@ -57632,6 +57633,82 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ( mem_udrop_flag_set syms cg src nf )
 }
 
+// …or a binding of a call that lends only such parameters (`: R s ( pick
+// a )`, `__plp`): its value is the caller's, here only lent (AGORA-1239).
+@ __src_lends_param i syms s src → b {
+    ? ( __src_lent_param syms src ) { ^ T } {}
+    ^ ( __plp_of syms src )
+}
+
+// Is `src` such a binding (`__plp`)? None in the module so far: one compare.
+@ __plp_of i syms s src → b {
+    ? == g_plp_n 0 { ^ F } {}
+    ^ & != 0 ( nurl_str_len src ) != 0 ( nurl_sym_len2 syms src `__plp` )
+}
+
+// `ptr`, an owner given by `=` the caller's value through `src`: a cursor
+// over the parameter itself. One bound from a call that lends a parameter
+// whole (`__plp`) is a cursor over that parameter, its `__alias`, and not
+// over itself: a binding of the loop body (`: R s ( pick a )  = r s` in it)
+// is gone after the loop, which then found nothing it could answer by and
+// took r's own value for a lend, AGORA-1239.
+@ __link_owner_cursor i syms s ptr s src → v {
+    ? ( __src_lent_param syms src ) { ( mem_udrop_link_alias syms ptr src ) ^ v } {}
+    : ~ s al ( nurl_sym_get2 syms src `__alias` )
+    ? == 0 ( nurl_str_len al ) { ( mem_udrop_link_alias syms ptr src ) ^ v } {}
+    ~ != 0 ( nurl_str_len al ) {
+        : s w ( str_first_word al ) = al ( str_skip_word al )
+        ( mem_udrop_link_alias syms ptr w )
+    }
+}
+
+// Does the call just made lend nothing but parameters this function does
+// not own, each one whole, on every call (`( pick a )`: its result is `a`
+// itself)? Read as
+// __bind_hand reads a call that hands a local back whole: a callee compiled
+// already, every argument it lends from lent whole (`retwhole##`, lend kind
+// 1) and a parameter here. A part of one (`( vec_get [S] va k )`, an
+// element) is not the parameter's own value: such a binding stays a lend.
+@ __call_lends_params_only i syms → b {
+    // (most calls lend nothing: answered by a length, nothing copied;
+    // most that lend, lend a local: answered by the lenders, before the
+    // callee's records are read)
+    ? == 0 ( nurl_sym_len syms `__last_call_lend_idents__` ) { ^ F } {}
+    : ~ s ids ( nurl_sym_get syms `__last_call_lend_idents__` )
+    ~ != 0 ( nurl_str_len ids ) {
+        : s id ( str_first_word ids ) = ids ( str_skip_word ids )
+        // (a name that is no parameter at all: one search of the names)
+        ? < ( nurl_sym_word_index syms `__fn_param_names__` id ) 0 { ^ F } {}
+        ? ! ( __src_lent_param syms ( mem_udrop_ptr_of syms id ) ) { ^ F } {}
+    }
+    : s key ( nurl_sym_get syms `__last_call_lend_key__` )
+    ? | == 0 ( nurl_str_len key ) ( seq key `__field__` ) { ^ F } {}
+    : s cn ( str_first_word key )
+    : s gn0 ( str_first_word ( str_skip_word key ) )
+    : s who ? != 0 ( nurl_sym_len2 syms cn `__body_done` ) cn ? ( seq gn0 `-` ) `` gn0
+    ? | == 0 ( nurl_str_len who ) == 0 ( nurl_sym_len2 syms who `__body_done` ) { ^ F } {}
+    : s whole ( nurl_sym_get g_pending_impl ( nurl_str_cat `retwhole##` who ) )
+    : ~ s args ( nurl_str_cat ( nurl_sym_get syms `__last_call_args__` ) `` )
+    : ~ i idx 0
+    : ~ i n 0
+    ~ != 0 ( nurl_str_len args ) {
+        : s nm ( str_first_word args ) = args ( str_skip_word args )
+        : s ix ( nurl_str_int idx )
+        : i kind ( mem_fn_lend_kind syms who idx )
+        ? != kind 0 {
+            ? | | | ( seq nm `-` ) != kind 1 ! ( str_contains_word whole ix ) ! ( __src_lent_param syms ( mem_udrop_ptr_of syms nm ) ) { ^ F } {}
+            = n + n 1
+        } {}
+        = idx + idx 1
+    }
+    ? == n 0 { ^ F } {}
+    // (…and never hands back a value of its own: one that does on some
+    // calls, `( either a c )`, is answered per call by its own bit. Asked
+    // last: the answer is memoised in the module's records, and an entry
+    // there for every call bound would lengthen every later lookup.)
+    ^ ! ( __hown_dyn syms ( nurl_sym_get syms `__last_call_name__` ) )
+}
+
 // Is `src` a parameter this function does not own (an `in` one, an option
 // parameter it only reads): its value is the caller's, here only lent?
 @ __src_lent_param i syms s src → b {
@@ -57652,7 +57729,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 @ __mark_ownflag i syms s ptr s src → v {
     // (Given by `=`: a declaration is no owner re-pointed.)
     ? == 0 ( nurl_sym_len syms `__assign_name__` ) { ^ v } {}
-    ? ! ( __src_lent_param syms src ) { ^ v } {}
+    ? ! ( __src_lends_param syms src ) { ^ v } {}
     ? ! ( nurl_sym_has_word syms `__user_drops__` ptr ) { ^ v } {}
     // (An owner: of its own value, or of a call's result by that call's
     // answer, `@<slot>` - its flag holds that answer.)
@@ -57674,7 +57751,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // (AGORA-1234).
 @ __slot_lent_on_param i syms s ptr s src → v {
     ? == 0 ( nurl_sym_len syms `__assign_name__` ) { ^ v } {}
-    ? ! ( __src_lent_param syms src ) { ^ v } {}
+    ? ! ( __src_lends_param syms src ) { ^ v } {}
     : s sb ( nurl_sym_get2 syms ptr `__sborrow` )
     ? | == 0 ( nurl_str_len sb ) != ( nurl_str_get sb 0 ) 64 { ^ v } {}
     ( nurl_print `  store i1 1, ptr ` ) ( nurl_print ( nurl_str_slice sb 1 - ( nurl_str_len sb ) 1 ) ) ( nurl_print `\n` )
@@ -57716,6 +57793,10 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     // (…an owner re-pointed at a parameter it does not own, `= r a` on some
     // runs, and at no local: its own flag says, __mark_ownflag.)
     ? == 0 ( nurl_str_len one ) { ^ ? ( __is_ownflag syms ptr ) ( nurl_str_cat ptr `` ) ( nurl_str_cat `` `` ) } {}
+    // (…or at a local that holds only such a parameter's value, a binding of
+    // a call that lends it whole (`: R s ( pick a )  = r s`, `__plp`): the
+    // same, AGORA-1239.)
+    ? ( __plp_of syms one ) { ^ ? ( __is_ownflag syms ptr ) ( nurl_str_cat ptr `` ) ( nurl_str_cat `` `` ) } {}
     : s ob ( nurl_sym_get2 syms one `__sborrow` )
     ? | == 0 ( nurl_str_len ob ) != ( nurl_str_get ob 0 ) 64 { ^ ( nurl_str_cat `` `` ) } {}
     : s oal ( nurl_sym_get2 syms one `__alias` )
@@ -59680,6 +59761,10 @@ unsafe @ __src_has_raw_ptr s text → b {
     // (Kept only where there is one: a word per binding otherwise.)
     : s __bhn ? == rhs_tt TT_LPAREN ( __bind_hand_note syms ) ``
     ? != 0 ( nurl_str_len __bhn ) { ( nurl_sym_def syms ( nurl_str_cat ptr `__lhand` ) __bhn ) } {}
+    // (A binding of a call that lends only the caller's values, each whole
+    // (`: R s ( pick a )`): given on by `=`, an owner answers per call by its
+    // flag, as for `= r a` - __src_lends_param, AGORA-1239.)
+    ? & == rhs_tt TT_LPAREN ( __call_lends_params_only syms ) { ( nurl_sym_def syms ( nurl_str_cat ptr `__plp` ) `1` ) = g_plp_n + g_plp_n 1 } {}
     ? & ( is_ident_tok rhs_tt ) != 0 ( nurl_sym_len2 syms rhs_val `__ptr` )
     {  // (`: T s s`: by name, the right-hand side is this binding itself; its
         // source is the one it shadows, whose slot gen_let_or_struct read
@@ -59730,7 +59815,7 @@ unsafe @ __src_has_raw_ptr s text → b {
         // agora #634.)
         ? & & & & ( __is_handle_ty ty ) != 0 ( nurl_str_len src ) ! ( seq src ptr ) ! ( amv_moves rhs_val )
         <= ( nurl_str_to_int ( nurl_sym_get2 syms src `__depth` ) ) ( nurl_str_to_int ( nurl_sym_get2 syms ptr `__depth` ) )
-        { ( mem_udrop_link_alias syms ptr src )
+        { ? & != 0 ( nurl_sym_len syms `__assign_name__` ) ( __plp_of syms src ) { ( __link_owner_cursor syms ptr src ) } { ( mem_udrop_link_alias syms ptr src ) }
             ( __mark_ownflag syms ptr src )
             ( __slot_lent_on_param syms ptr src )
             ( mem_udrop_flag_set syms cg ptr `0` )
@@ -59745,7 +59830,8 @@ unsafe @ __src_has_raw_ptr s text → b {
             // (An `=` only, and of a value that can be copied: a declaration
             // `: R r p` of a `% Drop` parameter takes p's own value over,
             // __pmove below - AGORA-876.)
-            ? && && != 0 ( nurl_sym_len syms `__assign_name__` ) ( __src_lent_param syms src ) ! ( __nc_drop_ty ty ) { ( mem_udrop_link_alias syms ptr src ) ( __mark_ownflag syms ptr src ) ( __slot_lent_on_param syms ptr src ) } {}
+            : b __opl && && != 0 ( nurl_sym_len syms `__assign_name__` ) ( __src_lends_param syms src ) ! ( __nc_drop_ty ty )
+            ? __opl { ( __link_owner_cursor syms ptr src ) ( __mark_ownflag syms ptr src ) ( __slot_lent_on_param syms ptr src ) } {}
             ? != 0 g_most_n { ( nurl_sym_def g_ost `fl` ( nurl_str_cat3 f ` ` src ) ) } {}
             ( mem_udrop_flag_set syms cg ptr f )
             ( mem_udrop_flag_set syms cg src `0` )
@@ -59792,7 +59878,11 @@ unsafe @ __src_has_raw_ptr s text → b {
                     }
                     ( nurl_sym_set_deep syms ( nurl_str_cat __pslot `__sbcn` ) __pcn )
                 } {}
-            } { ( __sb syms ptr __ssb ) }
+                // (…an owner re-pointed at a lend of the caller's value goes by its
+                // flag: not "borrowed" outright, as the binding it was given may
+                // be - `: R s ( pick a )` - on the runs it kept its own, that
+                // value was taken for a lend and never released, AGORA-1239.)
+            } { ( __sb syms ptr ? & __opl ( seq __ssb `1` ) `` __ssb ) }
             // (…and, a source that owns its value on some paths only, what it
             // holds on the others: a payload of an enum this frame keeps — a
             // `sink` is handed a copy there, __lent_by_join — or a local's
@@ -60082,7 +60172,11 @@ unsafe @ __src_has_raw_ptr s text → b {
             ? ( __mem_bind_call_bit syms cg ptr ) { ^ v } {}
         } {}
     } {}
-    ? != 0 ( nurl_str_len rhs_borrow ) { ( mem_udrop_flag_set syms cg ptr `0` ) ( __sb syms ptr `1` ) ^ v } {}
+    ? != 0 ( nurl_str_len rhs_borrow ) {
+        // (…a lend of the caller's values only: what it holds is a parameter's
+        // the function does not own, as `a` itself is - an owner given it by
+        // `=` answers per call by its flag, as for `= r a`, AGORA-1239.)
+        ( mem_udrop_flag_set syms cg ptr `0` ) ( __sb syms ptr `1` ) ^ v } {}
     // A handle from a call that returns a view into, or an alias of,
     // something its argument owns (`__sbuf`, an accessor handing back a
     // parameter's field — g_fn_ret_view / the returned-handle summary).
@@ -80962,6 +81056,11 @@ unsafe @ __bck_rcp_ret s st s sx s wn → v {
     // (A cursor walk: a first/skip_word step copied the whole rest of the
     // list, quadratic in its length.)
     : i rest_n ( nurl_str_len rest )
+    // (The state this sweep started from, measured once: bck_st_raw
+    // measures it up to the binding asked, quadratic in the bindings per
+    // row, and it does not change under the sweep.)
+    : ( Slice u ) istv ( slice_of_str ist )
+    : i ist_n ( slice_len [u] istv )
     : ~ i rest_p 0
     ~ < rest_p rest_n {
         : i rest_e ( __word_end rest rest_n rest_p ) : s srcs ( __span_dup rest rest_p rest_e ) = rest_p + rest_e 1
@@ -80969,8 +81068,8 @@ unsafe @ __bck_rcp_ret s st s sx s wn → v {
         // A field lives and dies with its binding.
         : i rid ( bck_path_root sid )
         // (Read once as it is: BCK_MAYBE_OWNED is a borrow here but for
-        // a re-point, below.)
-        : i wasr ( bck_st_raw ist rid )
+        // a re-point, below. bck_st_raw's answer, by the length above.)
+        : i wasr ? & >= rid 0 < rid ist_n - ( slice_byte istv rid ) 48 BCK_UNINIT
         : i was ? == wasr BCK_MAYBE_OWNED BCK_BORROWED_SHARED wasr
         : i now ( bck_st_get out rid )
         : ~ s why ``
