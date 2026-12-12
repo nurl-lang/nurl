@@ -2591,6 +2591,14 @@ if grep -q "^-- not embedded: _nurl_main: variable 1 is bound to a new value no 
     && grep -q "embedded: 0/1 validated LLVM graphs have their function's body placed in them$" "$TMP/progs/raw_strings_literal_and_fresh/certify.out"; then
     ok "Phase D: a function that cannot embed gets no embedding claim, and Drops.lean says why (AGORA-1127)"
 else bad "Phase D: raw_strings_literal_and_fresh's main has no embedding claim"; fi
+# (AGORA-1130) A push of an element that owns nothing (`SK.push`) runs no
+# operation of the ideal lowering: vec_push_len's main, its `vec_new` bound
+# where its value is made (AGORA-1190), is placed in its graph
+VP="$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean"
+if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$VP" && grep -q "drops_embedded :" "$VP" \
+    && grep -q "embedded: 1/1 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/vec_push_len/certify.out"; then
+    ok "Phase D: vec_push_len's main, its pushes read as SK.push, is placed in its graph (AGORA-1130)"
+else bad "Phase D: vec_push_len's main is placed in its graph"; fi
 # (AGORA-1196) An owner given another binding's value through a register
 # (`= t a  = a b  = b t` in a loop): the graph loads the value into a
 # register and copies the register on, the ideal lowering copies the
@@ -2602,14 +2610,6 @@ if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$OR" && grep -q "drops_em
     && grep -q "embedded: 1/1 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/owners_rotated_in_a_loop/certify.out"; then
     ok "Phase D: owners_rotated_in_a_loop's main, its owners moved through registers, is placed in its graph (AGORA-1196)"
 else bad "Phase D: owners_rotated_in_a_loop's main is placed in its graph"; fi
-# (AGORA-1130) A push of an element that owns nothing (`SK.push`) runs no
-# operation of the ideal lowering: vec_push_len's main, its `vec_new` bound
-# where its value is made (AGORA-1190), is placed in its graph
-VP="$TMP/progs/vec_push_len/vec_push_len.cert/Drops.lean"
-if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$VP" && grep -q "drops_embedded :" "$VP" \
-    && grep -q "embedded: 1/1 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/vec_push_len/certify.out"; then
-    ok "Phase D: vec_push_len's main, its pushes read as SK.push, is placed in its graph (AGORA-1130)"
-else bad "Phase D: vec_push_len's main is placed in its graph"; fi
 # (AGORA-1130) A field read lends what the field holds (`SK.letLend`, as a
 # view's binding): struct_fields_read's `sum` reads both fields of `p` and is
 # placed in its graph
