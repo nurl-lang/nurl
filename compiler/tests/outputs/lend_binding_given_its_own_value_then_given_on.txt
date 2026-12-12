@@ -1,0 +1,16 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+made in ws, long enough for the heap, r
+made in ws, long enough for the heap, r
+the caller's a, long enough for the heap, kept
+fresh s in ws, long enough for the heap!!
+made in wall, long enough for the heap, r
+fresh s in wall, long enough for the heap!!
+the caller's a, long enough for the heap, kept
+made in wr, long enough for the heap, r
+made in wr, long enough for the heap, r
+the caller's R, long enough for the heap, kept
+fresh s in wr, long enough for the heap!!
+the caller's R, long enough for the heap, kept

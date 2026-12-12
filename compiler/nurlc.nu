@@ -27368,6 +27368,16 @@ unsafe @ eng_byte s w i k → i {
             ? & & & & & & ( fv_mut vid ) == kind VK_LOCAL == cown OW_O == ( av_own new ) OW_L >= msrc 0 != vty ET_NONE & ! ( et_is_view vty ) ( et_owning vty ) {
                 ? || >= ( fv_pidx msrc ) g_f_ncap && ( av_call new ) ( __loans_of_param ( av_loans new ) ) { ( fx_set vid FX_CALL_MIXED ) } {}
             } {}
+            // (…and so, the other way round, is one that held such a lend and
+            // is given a value of its own, `: ~ String s ( pick a )  ? e { = s
+            // ( mk ) } {}`: from here s holds its own value on some runs and
+            // the caller's on the others, by its flag. Read as a lend still,
+            // `= r s  ^ @ ?String { T r }` kept the parameter's value, and
+            // the function took the caller's argument over on entry and
+            // released it on every run - AGORA-1241)
+            ? && == cown OW_L && == ( av_own new ) OW_O && ( fv_mut vid ) && == kind VK_LOCAL && != vty ET_NONE && ! ( et_is_view vty ) && ( et_owning vty ) ( __loans_of_param ( av_loans cur ) ) {
+                ( fx_set vid FX_CALL_MIXED )
+            } {}
         }
         ( younger_views vid ( sq_union ( held_from ( av_loans new ) 0 ) ( av_held new ) ) )
         ? & & first == ( av_loans new ) 0 == ( av_held new ) 0 {
@@ -89360,6 +89370,15 @@ unsafe @ gen_assign i lex i syms i cg → v {
         // as a binding's, agora #849.)
         : s __ud_iop ? & __tg_io != 0 ( nurl_sym_len2 syms __ud_ptr0 `__sinkflag` ) ( nurl_str_cat __ud_ptr0 `` ) ``
         : s __ud_ptr ? != 0 ( nurl_str_len __ud_iop ) `` ( nurl_str_cat __ud_ptr0 `` )
+        // (A binding of a call that lends only the caller's values (`__plp`)
+        // given anything by `=` holds a value of its own from here, on the
+        // runs the `=` ran, unless that is such a lend again, which marks it
+        // anew (__mem_udrop_bind_flag, after the right-hand side). Still
+        // taken for one, `= s ( mk )  = r s` linked r to the parameter and
+        // not to s: the return answered by r's flag alone, "lent" on the
+        // runs s's own value went to r, and s released what the function
+        // handed back - AGORA-1241.)
+        ? ( __plp_of syms __ud_ptr ) { ( nurl_sym_set_deep syms ( nurl_str_cat __ud_ptr `__plp` ) `` ) } {}
         // (An `inout` parameter that owns something given a new value: h295.)
         ? __tg_io {
             ? | | ( __is_handle_ty vt ) ( __type_needs_drop vt syms ) ( mem_is_slice_ty vt ) { ( __replaces_note_io syms name `` ) } {}
