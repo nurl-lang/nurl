@@ -486,7 +486,9 @@ $ `stdlib/core/mem.nu`
 }
 
 // A received datagram belongs to the socket bound to its destination
-// port. No match is not an error here: ICMP port-unreachable is what a
+// port; a connected socket's only if it comes from the peer the socket
+// is connected to, as on Linux (std/udp.nu's `udp_recv` contract). No
+// match is not an error here: ICMP port-unreachable is what a
 // host owes the sender, and this stack does not send it yet — dropping
 // it silently is at least honest about that, where inventing a reply
 // would not be.
@@ -508,9 +510,12 @@ $ `stdlib/core/mem.nu`
     ~ < k n {
         : *Sock s ( __sock_at st k )
         ? ( __udp_matches s r ) {
-            // a socket that did not ask for SO_REUSEPORT has the port alone
+            // a socket that did not ask for SO_REUSEPORT has the port
+            // alone; connected, it hears only its peer (AGORA-1240)
             ? ! . s reuse_port {
-                ( __udp_push s frame r )
+                ? || ! . s connected && == . s peer_ip . r src_ip == . s peer_port . r src_port {
+                    ( __udp_push s frame r )
+                } {}
                 ^
             } {}
             ? . s connected {
@@ -824,9 +829,10 @@ $ `stdlib/core/mem.nu`
     ^ - ( pktbuf_count . b q ) . b head
 }
 
-// Set a default peer. UDP's `connect` filters nothing here — it
-// records where `sock_udp_send` goes, which is the half of the POSIX
-// contract a caller can actually observe on a host with one address.
+// Set a default peer: where `sock_udp_send` goes, and the one sender
+// whose datagrams `__udp_deliver` still hands the socket. The peer's
+// replies come from the address it was sent to (`stack_src_for` picks
+// 127.0.0.1 for a datagram to loopback), so the filter matches them.
 @ sock_udp_connect SockTab st__h i fd i ip i port → i {
     : *SockTabImpl st ( __SockTab_ptr st__h )
     : *Sock s ( __sock st fd )
@@ -977,7 +983,7 @@ $ `stdlib/core/mem.nu`
     = . s kind ( sock_kind_conn )
     = . s idx cidx
     = . s gen ( tstack_conn_gen . st ts cidx )
-    = . s local_ip . st our_ip
+    = . s local_ip ( stack_src_for ( tstack_net . st ts ) ip )
     = . s local_port ( tstack_conn_local_port . st ts cidx )
     = . s peer_ip ip
     = . s peer_port port

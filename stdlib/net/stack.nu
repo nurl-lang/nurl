@@ -185,6 +185,20 @@ $ `stdlib/core/rcbox.nu`
     ^ . st our_ip
 }
 
+// The address a datagram to `dst_ip` leaves from when its sender named
+// none, as Linux picks it: 127.0.0.1 for a loopback destination, whatever
+// address the interface has (or before it has one), and the interface's
+// address otherwise. A peer that answers a datagram to 127.0.0.1 answers
+// from 127.0.0.1, so a socket connected there hears it: the connected
+// peer the UDP layer filters by is the one it named (AGORA-1240).
+@ stack_src_for NetStack st__h i dst_ip → i { ^ ( __src_for ( __NetStack_ptr st__h ) 0 dst_ip ) }
+
+@ __src_for * NetStackImpl st i src_ip i dst_ip → i {
+    ? != src_ip 0 { ^ src_ip } {}
+    ? ( ipv4_is_loopback dst_ip ) { ^ ( ipv4_make 127 0 0 1 ) } {}
+    ^ . st our_ip
+}
+
 @ stack_netmask NetStack st__h → i {
     : *NetStackImpl st ( __NetStack_ptr st__h )
     ^ . st netmask
@@ -431,7 +445,7 @@ $ `stdlib/core/rcbox.nu`
 // exactly what happened — a guest with an interface address could not
 // talk to itself over loopback at all, and nothing anywhere reported a
 // drop, because a TCP segment failing its checksum is not a frame-level
-// drop. Zero means "whatever this interface's address is".
+// drop. Zero means the address `stack_src_for` picks for `dst_ip`.
 // Resolve a next hop before anything needs it. Answers T when the MAC
 // is already known, F when a request has just gone out (or one is
 // still in flight) and the caller should ask again.
@@ -465,7 +479,7 @@ $ `stdlib/core/rcbox.nu`
 }
 
 @ __tx_ip4 * NetStackImpl st i src_ip i dst_ip i proto ( Vec u ) dg i dg_off i dg_len i now PktBuf out → TxResult {
-    : i src ? != src_ip 0 src_ip . st our_ip
+    : i src ( __src_for st src_ip dst_ip )
     ? == src 0 { ^ @ TxResult { ( tx_no_address ) 0 } } {}
     : i hop ( __next_hop st dst_ip )
     : ~ i dst_mac 0
@@ -495,12 +509,11 @@ $ `stdlib/core/rcbox.nu`
     ^ @ TxResult { ( tx_sent ) - ( pktbuf_total out ) before }
 }
 
-// `src_ip` as above: zero means this interface's address, and a socket
-// bound to loopback passes 127.0.0.1 so its datagrams checksum the way
-// their receiver — itself — expects.
+// `src_ip` as above: zero picks the source as `stack_src_for` does, the
+// one the checksum's pseudo-header is then summed over.
 @ stack_tx_udp NetStack st__h i src_ip i dst_ip i src_port i dst_port ( Vec u ) payload i pay_off i pay_len i now PktBuf out → TxResult {
     : *NetStackImpl st ( __NetStack_ptr st__h )
-    : i src ? != src_ip 0 src_ip . st our_ip
+    : i src ( __src_for st src_ip dst_ip )
     : ( Vec u ) dg ( vec_new [u] )
     ( udp4_push dg src dst_ip src_port dst_port payload pay_off pay_len )
     : TxResult r ( __tx_ip4 st src dst_ip ( ip_proto_udp ) dg 0 ( vec_len [u] dg ) now out )

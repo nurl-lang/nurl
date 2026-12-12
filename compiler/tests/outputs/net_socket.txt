@@ -92,6 +92,13 @@ its live sibling takes it all: ok
 the seeded stack sends the SYN, not an ARP request: ok
 and connects with no retransmit at all: ok
 the far end accepted it: ok
+a connected send reaches the server: ok
+from 127.0.0.1, not the interface's address: ok
+the server's reply reaches the connected socket: ok
+another sender's datagrams do not: ok
+nothing strays to the third socket: ok
+(and the connected one can still send_to it): ok
+a TCP connect to loopback is from loopback too: ok
 the default ceiling is a POSIX-shaped 1024: ok
 accept past the ceiling is refused: ok
 and the pending connection is still pending: ok

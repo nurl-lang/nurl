@@ -352,6 +352,51 @@ $ `stdlib/net/socket.nu`
     ( tstack_free ts2 )
     ( stack_free net2 )
 
+    // ── UDP: a connected socket hears only its peer ──────────────
+    // On a stack whose interface has an address other than loopback, a
+    // datagram to 127.0.0.1 from a socket bound to the wildcard leaves
+    // from 127.0.0.1, as on Linux, so the reply a server sends back to
+    // where it came from reaches a socket connected to 127.0.0.1; any
+    // other sender's datagram does not (AGORA-1240).
+    : NetStack net5 ( stack_new ( lo_mac ) ( ipv4_make 10 0 2 15 ) ( ipv4_make 255 255 255 0 ) 0 )
+    : TcpStack ts5 ( tstack_new net5 9000 )
+    : SockTab st5 ( sock_new ts5 ( ipv4_make 10 0 2 15 ) )
+    ( sock_seed_self st5 9000 )
+    ( sock_seed_addr st5 ( lo_ip ) 9000 )
+    : ( Vec u ) hi ( vec_new [u] )
+    ( bytes_extend_str hi `hi` )
+    : ( Vec u ) got5 ( vec_new [u] )
+    : i vs ( sock_udp_bind st5 0 0 )
+    : i vc ( sock_udp_bind st5 0 0 )
+    : i vx ( sock_udp_bind st5 0 0 )
+    ( sock_udp_connect st5 vc ( lo_ip ) ( sock_local_port st5 vs ) )
+    ( sock_udp_send st5 vc hi 0 2 9000 )
+    ( pump st5 9000 8 )
+    ( pb `a connected send reaches the server: ` == 2 ( sock_udp_recv_from st5 vs got5 64 ) )
+    ( pb `from 127.0.0.1, not the interface's address: ` == ( sock_udp_last_ip st5 vs ) ( lo_ip ) )
+    ( sock_udp_send_to st5 vs ( sock_udp_last_ip st5 vs ) ( sock_udp_last_port st5 vs ) hi 0 2 9100 )
+    ( pump st5 9100 8 )
+    ( pb `the server's reply reaches the connected socket: ` == 1 ( sock_udp_pending st5 vc ) )
+    ( sock_udp_send_to st5 vx ( lo_ip ) ( sock_local_port st5 vc ) hi 0 2 9200 )
+    ( sock_udp_send_to st5 vx ( ipv4_make 10 0 2 15 ) ( sock_local_port st5 vc ) hi 0 2 9200 )
+    ( sock_udp_send_to st5 vs ( ipv4_make 10 0 2 15 ) ( sock_local_port st5 vc ) hi 0 2 9200 )
+    ( pump st5 9200 8 )
+    ( pb `another sender's datagrams do not: ` == 1 ( sock_udp_pending st5 vc ) )
+    ( pb `nothing strays to the third socket: ` == 0 ( sock_udp_pending st5 vx ) )
+    ( sock_udp_send_to st5 vc ( lo_ip ) ( sock_local_port st5 vx ) hi 0 2 9300 )
+    ( pump st5 9300 8 )
+    ( pb `(and the connected one can still send_to it): ` == 1 ( sock_udp_pending st5 vx ) )
+    : i k5 ( sock_connect st5 ( lo_ip ) 9443 0 9300 )
+    ( pb `a TCP connect to loopback is from loopback too: ` == ( sock_local_ip st5 k5 ) ( lo_ip ) )
+    ( sock_close st5 k5 9300 )
+    ( sock_close st5 vs 9300 ) ( sock_close st5 vc 9300 ) ( sock_close st5 vx 9300 )
+    ( pump st5 9300 24 )
+    ( sock_tick st5 + 9300 ( tcp_2msl_ms ) )
+    ( vec_free [u] hi ) ( vec_free [u] got5 )
+    ( sock_free st5 )
+    ( tstack_free ts5 )
+    ( stack_free net5 )
+
     // ── the ceiling on open sockets ──────────────────────────────
     //
     // A hosted program gets this from the kernel whether it asks or
