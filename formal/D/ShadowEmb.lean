@@ -99,8 +99,8 @@ theorem LowK.ne_none_of_noNormal {P : Prog} {own : Var → Bool} {rv : Var → O
   | letVarB _ _ ih => exact ih
   | scope _ _ ih => exact ih
   | scopeB _ _ ih => exact ih
-  | iteT _ ih => intro h; exact ih (Bool.and_eq_true_iff.mp h).1
-  | iteF _ ih => intro h; exact ih (Bool.and_eq_true_iff.mp h).2
+  | iteT _ _ ih => intro h; exact ih (Bool.and_eq_true_iff.mp h).1
+  | iteF _ _ ih => intro h; exact ih (Bool.and_eq_true_iff.mp h).2
   | letcall _ _ ih => exact ih
   | loopRound _ _ _ ih => exact ih
   | seqX | whileX | blockX | exit | loopX => intro _; exact Option.some_ne_none _
@@ -243,14 +243,18 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       obtain ⟨B', q1, hB, w1, s1⟩ := ih h1
       obtain ⟨C', w2, hC⟩ := hw.atEq hB
       exact ⟨C', _, hC, w1.trans w2, s1.append hs⟩
-  | iteT _ ih =>
+  | iteT hc _ ih =>
     intro Γ A C KA KC he; cases he with
     | ite w1 h1 _ _ => simpa using (ih h1).pre w1 (ShRun.nil _ _)
     | iteP h1 => exact ih h1
-  | iteF hb ih =>
+    | iteL _ h1 => exact ih h1
+    | iteL0 _ => simp [Expr.mayT] at hc
+  | iteF hc hb ih =>
     intro Γ A C KA KC he; cases he with
     | ite _ _ w2 h2 => simpa using (ih h2).pre w2 (ShRun.nil _ _)
     | iteP _ => cases hb
+    | iteL hn _ => exact absurd (by simpa [Expr.mayF] using hc) hn
+    | iteL0 h1 => exact ih h1
   | whileExit =>
     intro Γ A C KA KC he; cases he with
     | «while» hle _ _ w2 => exact ⟨C, [], .refl _ _, w2, (ShRun.nil _ _).weaken hle (SZ.le_refl _)⟩

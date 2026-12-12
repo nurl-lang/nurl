@@ -340,9 +340,12 @@ inductive LowK (P : Prog) (own : Var → Bool) (rv : Var → Option Var) :
       leaves it (A2 has none through it) -/
   | rbind {x : Var} {s : SK} {p : List D.JOp} : own x = false →
       LowK P own rv s none p → LowK P own rv (.rbind x s) none (p ++ [.drop x, .off x])
-  | iteT {c : Expr} {a b : SK} {o : Option Nat} {p : List D.JOp} :
+  /-- a branch's first arm, on a condition that may be true: on a literal,
+      one not 0 (`Step.iteT` evaluates it) -/
+  | iteT {c : Expr} {a b : SK} {o : Option Nat} {p : List D.JOp} : c.mayT = true →
       LowK P own rv a o p → LowK P own rv (.ite c a b) o p
-  | iteF {c : Expr} {a b : SK} {o : Option Nat} {p : List D.JOp} :
+  /-- …and its second, on one that may be false: on a literal, 0 -/
+  | iteF {c : Expr} {a b : SK} {o : Option Nat} {p : List D.JOp} : c.mayF = true →
       LowK P own rv b o p → LowK P own rv (.ite c a b) o p
   | whileExit {c : Expr} {s : SK} : LowK P own rv (.while c s) none []
   | whileRound {c : Expr} {s : SK} {o : Option Nat} {p q : List D.JOp} :
@@ -2027,6 +2030,20 @@ theorem letVar_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var �
         · subst hzy; simp [hzx, hoy]
         · simp only [hzx, hzy, ite_false]; rw [(hj z hz).2]; simp [Owns, Mem.set, upd_ne _ _ hzx]
 
+/-- A branch that A2 takes into its first arm is on a condition that may be
+    true: a literal it evaluates is that literal. -/
+theorem _root_.A2.Expr.mayT_of_eval {m : Mem} {c : Expr} {n : Nat} (h : Eval m c n) (hn : n ≠ 0) :
+    c.mayT = true := by
+  cases c with
+  | lit k => cases h; simpa [Expr.mayT] using hn
+  | _ => rfl
+
+/-- …and into its second, on one that may be false. -/
+theorem _root_.A2.Expr.mayF_of_eval {m : Mem} {c : Expr} (h : Eval m c 0) : c.mayF = true := by
+  cases c with
+  | lit k => cases h; rfl
+  | _ => rfl
+
 /-- The step of a branch: it runs no operation. -/
 theorem ite_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var → Option Var}
     {c : Expr} {a b : SK} {m m' : Mem} {s' : Stmt} {st : D.JState} {ownMap : Nat → List Nat}
@@ -2041,13 +2058,13 @@ theorem ite_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var → 
   have hSb : ∀ x ∈ b.ovars P, x ∈ S := fun x hx => hS x (List.mem_append_right _ hx)
   cases h with
   | reap hs _ _ => exact .inr (reap_lowK hwf hs hcl hS hlt hr)
-  | iteT _ _ =>
+  | iteT he hn =>
     refine .inr ⟨a, rfl, SK.WF.of_noMid hwf.1, hcl.1, hSa, [], st, ownMap,
-      fun _ p2 h2 => .iteT h2, rfl, ?_⟩
+      fun _ p2 h2 => .iteT (Expr.mayT_of_eval he hn) h2, rfl, ?_⟩
     exact (RelK.of_noMid hwf.1).mpr ((RelK.of_noMid (s := .ite c a b) hwf).mp hr)
-  | iteF _ =>
+  | iteF he =>
     refine .inr ⟨b, rfl, SK.WF.of_noMid hwf.2, hcl.2, hSb, [], st, ownMap,
-      fun _ p2 h2 => .iteF h2, rfl, ?_⟩
+      fun _ p2 h2 => .iteF (Expr.mayF_of_eval he) h2, rfl, ?_⟩
     exact (RelK.of_noMid hwf.2).mpr ((RelK.of_noMid (s := .ite c a b) hwf).mp hr)
 
 /-- The step of a loop with a condition: it unfolds one round and runs no
@@ -2072,11 +2089,11 @@ theorem while_lowK {P : Prog} {S R : List Var} {own : Var → Bool} {rv : Var �
       · exact (List.not_mem_nil hx).elim
     · intro _ p2 h2
       cases h2 with
-      | iteT h2 =>
+      | iteT _ h2 =>
         cases h2 with
         | seq hp hq => rw [List.nil_append]; exact .whileRound hp hq
         | seqX hp => exact .whileX hp
-      | iteF h2 => cases h2; exact .whileExit
+      | iteF _ h2 => cases h2; exact .whileExit
     · exact (RelK.of_noMid (s := .ite c (.seq body (.while c body)) .skip) ⟨⟨hwf, hwf⟩, trivial⟩).mpr
         ((RelK.of_noMid (s := .while c body) hwf).mp hr)
 

@@ -4581,9 +4581,11 @@ def goSt (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) : List W → M Stm
       | [] => M.fail
     else M.fail
 
-/-- `if cw a b`. -/
+/-- `if cw a b`. A literal condition (`if T`, `if F`: nurlc's `core_if_begin`
+    prints one the code branches on alone) is that number (AGORA-1196). -/
 def goIte (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (cw : W) (a b : List Item) : M Stmt := do
-  let o ← M.lift (operandE c cw)
+  let o ← (if cw == kT then pure (.lit 1) else if cw == kF then pure (.lit 0)
+    else M.lift (operandE c cw))
   let sa ← g c true a .skip
   let sb ← g c true b .skip
   let r ← g c false rest tail

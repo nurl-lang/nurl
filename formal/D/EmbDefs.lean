@@ -195,6 +195,18 @@ def Make.args : Make → List Var
   | .inl y _ => [y]
   | .inr _ y => [y]
 
+/-- May a branch on `c` take its first arm? Not on the literal 0, which
+    A2 evaluates to 0 alone (`Eval.lit`, `Step.iteT` needs a value not 0). -/
+def _root_.A2.Expr.mayT : Expr → Bool
+  | .lit n => n != 0
+  | _ => true
+
+/-- May a branch on `c` take its second arm? Only on the literal 0 among
+    literals (`Step.iteF` needs the value 0). -/
+def _root_.A2.Expr.mayF : Expr → Bool
+  | .lit n => n == 0
+  | _ => true
+
 /-- A body with branches, loops and calls, and a call in flight. -/
 inductive SK where
   | skip
@@ -744,6 +756,15 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
       and the graph needs no edge for it -/
   | iteP {Γ : XS} {c : Expr} {a : SK} {A C : Nat × Nat} {K KC : SZ} :
       EmbE J P cfg own rv Γ a A K C KC → EmbE J P cfg own rv Γ (.ite c a .panic) A K C KC
+  /-- a branch on a literal not 0 (`? T`): A2 takes the first arm alone, and
+      so does the compiled code, which folds the branch; that arm is placed
+      from where the branch starts -/
+  | iteL {Γ : XS} {n : Nat} {a b : SK} {A C : Nat × Nat} {K KC : SZ} :
+      n ≠ 0 → EmbE J P cfg own rv Γ a A K C KC →
+      EmbE J P cfg own rv Γ (.ite (.lit n) a b) A K C KC
+  /-- …and on the literal 0 (`? F`): the second arm alone -/
+  | iteL0 {Γ : XS} {a b : SK} {A C : Nat × Nat} {K KC : SZ} :
+      EmbE J P cfg own rv Γ b A K C KC → EmbE J P cfg own rv Γ (.ite (.lit 0) a b) A K C KC
   | while {Γ : XS} {c : Expr} {s : SK} {A B C : Nat × Nat} {K H : SZ} :
       SZ.le K H → Walk cfg A [] B → EmbE J P cfg own rv Γ s B H A H → Walk cfg A [] C →
       EmbE J P cfg own rv Γ (.while c s) A K C H
@@ -907,6 +928,8 @@ inductive EAE where
   | ite (A1 A2 : Nat × Nat) (a b : EAE)
   /-- a branch whose second arm panics: the first arm's positions -/
   | iteP (a : EAE)
+  /-- a branch on a literal: the positions of the arm it takes -/
+  | iteL (a : EAE)
   | while (B : Nat × Nat) (H : SM) (body : EAE)
   | block (body : EAE)
   | exit (q : List D.JOp)
@@ -1007,6 +1030,12 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
   | Γ, s, .iteP e, A, KA, C, KC =>
     match s with
     | .ite _ a .panic => embBX J P cfg own rv n Γ a e A KA C KC
+    | _ => false
+  | Γ, s, .iteL e, A, KA, C, KC =>
+    match s with
+    | .ite (.lit k) a b =>
+      if k = 0 then embBX J P cfg own rv n Γ b e A KA C KC
+      else embBX J P cfg own rv n Γ a e A KA C KC
     | _ => false
   | Γ, s, .while B H e, A, KA, C, KC =>
     match s with

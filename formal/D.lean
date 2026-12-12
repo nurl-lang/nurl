@@ -312,6 +312,11 @@ public import D.EmbCall
   A branch whose second arm panics (a bounds check nurlc makes inside a call, with no branch
   in the graph) places its first arm from where the branch starts (`EmbE.iteP`, record
   `EAE.iteP`): no lowering runs through a panic, so the second arm needs no way of its own.
+  A branch on a literal (`.ite (.lit k) a b`: nurlc prints `if T` / `if F` for a condition
+  the code branches on alone, and folds the branch) places only the arm A2 takes from where
+  the branch starts (`EmbE.iteL` for `k ≠ 0`, `EmbE.iteL0` for `0`; record `EAE.iteL`).
+  `LowK.iteT` and `iteF` carry `Expr.mayT` / `Expr.mayF` (`Expr.mayT_of_eval`): the ideal
+  lowering takes no arm a literal rules out, so the arm not placed needs no way of its own.
   `D.Tie.FnEmb.ok_sound` gives the body, that start, its embedding (`EmbE`) to the end of a
   returning block (`D.Tie.RetAt`: a block with no successor that returns, as `D.PathIn.ret`
   ends a path, decided by `D.Tie.retAtB`) and the booleans `D.Tie.stepsK_lowered_at` takes:

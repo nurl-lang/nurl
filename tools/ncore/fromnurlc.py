@@ -491,7 +491,9 @@ class Reader:
                 self.pos += 1
                 out.append(("scope", inner, ln))
             elif k == "if":
-                cop = self.operand(toks[1], fn)
+                # (`T` / `F`: a literal condition, the code branches on it
+                # alone - nurlc's core_if_begin, AGORA-1196; a number here)
+                cop = ("c", ("i",)) if toks[1] in ("T", "F") else self.operand(toks[1], fn)
                 a = self.block(lines, fn, ("else", "end"))
                 b = []
                 if lines[self.pos] == "else":
