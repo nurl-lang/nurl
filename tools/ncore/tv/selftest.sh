@@ -1829,6 +1829,53 @@ if "$NURL_CERT" tv "$TMP/bare_ro.ll" --sums "$TMP/bare_ro.core" --fn __nurl_fn.u
   echo "ok: module_defined_bare_foo_not_treated_as_raw_fresh refused"
 else echo "FAIL: module_defined_bare_foo_not_treated_as_raw_fresh not refused"; fail=1; fi
 
+# 11. (AGORA-1210) a `sink` i8* parameter is taken per path (via meta.reg_slot),
+# not per function: two mutually exclusive arms each storing it into a raw slot
+# and releasing it both validate, while two stores on the same path are caught
+# as a double free (mismatch 1, refuted in the kernel).
+cat > "$TMP/rsink_pp.core" <<'EOF'
+sum	f_both_arms	2	sink=0	body_done=1
+sum	f_same_path	1	sink=0	body_done=1
+EOF
+cat > "$TMP/rsink_pp.ll" <<'EOF'
+declare void @__nurl_rawstr_release(i1, ptr)
+define i64 @__nurl_fn.f_both_arms(i8* %x, i1 %c) {
+entry:
+  %s1 = alloca i8*
+  store i8* null, i8** %s1
+  %s2 = alloca i8*
+  store i8* null, i8** %s2
+  br i1 %c, label %then, label %else
+then:
+  store i8* %x, i8** %s1
+  call void @__nurl_rawstr_release(i1 true, ptr %s1)
+  br label %join
+else:
+  store i8* %x, i8** %s2
+  call void @__nurl_rawstr_release(i1 true, ptr %s2)
+  br label %join
+join:
+  ret i64 0
+}
+define i64 @__nurl_fn.f_same_path(i8* %x) {
+entry:
+  %s1 = alloca i8*
+  store i8* null, i8** %s1
+  %s2 = alloca i8*
+  store i8* null, i8** %s2
+  store i8* %x, i8** %s1
+  store i8* %x, i8** %s2
+  call void @__nurl_rawstr_release(i1 true, ptr %s1)
+  call void @__nurl_rawstr_release(i1 true, ptr %s2)
+  ret i64 0
+}
+EOF
+vok __nurl_fn.f_both_arms "$TMP/rsink_pp.ll" --sums "$TMP/rsink_pp.core" --fn __nurl_fn.f_both_arms || { echo "FAIL: raw sink parameter on two mutually exclusive arms did not validate"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/rsink_pp.ll" --sums "$TMP/rsink_pp.core" --fn __nurl_fn.f_same_path | tail -1)" in
+  *"mismatch 1") echo "ok: raw_sink_param_same_path_double_free caught (mismatch 1)" ;;
+  *) echo "FAIL: raw_sink_param_same_path_double_free not caught as mismatch"; fail=1 ;;
+esac
+
 # The Lean route of every refusal (AGORA-1056)
 for br in "$REF_DIR"/*.broken; do
   [ -e "$br" ] || continue
