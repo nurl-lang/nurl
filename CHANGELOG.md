@@ -125,8 +125,9 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
   bound. `sstream_try_write` and `sstream_waker` let a stream's writer
   go without waiting.
 - **Extended CONNECT over HTTP/2 (RFC 8441) and HTTP/3 (RFC 9220).** A
-  server offers it (`H2MuxOpts ext_connect`, `h2_conn_new_buffered_ext`,
-  `http3_server_set_ext_connect`): its SETTINGS carry
+  server offers it (`H2MuxOpts ext_connect` for `h2mux_serve`, which
+  streams a tunnel's DATA to the handler as it comes; the connection
+  underneath is `h2_conn_new_buffered_ext`; `http3_server_set_ext_connect`): its SETTINGS carry
   `ENABLE_CONNECT_PROTOCOL`, a `:method CONNECT` request with `:protocol`
   is let through to the handler with its `:scheme`, `:path` and
   `:authority` checked (`:protocol` anywhere else stays a malformed
@@ -142,8 +143,8 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
   set before the bind, so several sockets share a port and the kernel
   spreads their peers over them (Linux, the BSDs; on Windows the sockets
   share the port; the unikernel's stack shares and spreads them as Linux
-  does; the wasm host takes no options). `udp_send_batch`: datagrams to many peers in as few calls as
-  the kernel allows (sendmmsg on Linux).
+  does; the wasm host takes no options). `udp_send_batch`: datagrams to many peers in calls of up to
+  64 (sendmmsg on Linux).
 - **QUIC loops per worker** (AGORA-1230). `quic_steer_new`,
   `quic_server_steer` / `http3_server_steer`: one of several loops on one
   address. A steered loop's connection IDs start with its index

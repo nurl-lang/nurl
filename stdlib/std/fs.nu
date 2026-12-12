@@ -449,7 +449,7 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
 // create. Returns 0 on success, -1 on failure with errno set.
 // On Windows this is CreateSymbolicLinkA, which needs Developer Mode or
 // `SeCreateSymbolicLinkPrivilege`; without either the call fails
-// (EPERM).
+// (EACCES).
 & `c` @ symlink in s target in s linkpath → i32
 
 & `c` @ nurl_hard_link in s target in s linkpath → i32
