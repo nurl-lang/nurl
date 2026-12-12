@@ -592,6 +592,61 @@ $ `util.nu`
     ^ @ LlCall { T F F res ( string_new ) ( vec_new [String] ) ( vec_new [String] ) }
 }
 
+// (AGORA-1209) Does a `call` line return a raw pointer (`i8*` or `ptr`)?
+// Populates `res` with the LHS register name (empty if void/no LHS).
+@ ll_call_ret_raw s line inout String res → b {
+    : ( Slice u ) t ( slice_of_str line )
+    : i n ( slice_len [u] t )
+    : i start ( __ll_call_kw t res )
+    ? < start 0 { ^ F } {}
+    : ~ i depth 0
+    : ~ i i start
+    : ~ i ts -1
+    : ~ i te -1
+    ~ < i n {
+        : i ch ( slice_byte t i )
+        ? ( ll_is_open ch ) {
+            = depth + depth 1
+            = i + i 1
+        } {
+            ? ( ll_is_close ch ) {
+                = depth - depth 1
+                = i + i 1
+            } {
+                ? & == depth 0 | == ch 64 == ch 37 {
+                    : ~ i e + i 1
+                    ? & < e n == ( slice_byte t e ) 34 {
+                        = e + e 1
+                        ~ & < e n != ( slice_byte t e ) 34 { = e + e 1 }
+                        ? < e n { = e + e 1 } {}
+                    } {
+                        ~ & < e n ( ll_is_id_ch ( slice_byte t e ) ) { = e + e 1 }
+                    }
+                    ? & > e + i 1 & < e n == ( slice_byte t e ) 40 {
+                        ? | < ts 0 <= te ts { ^ F } {}
+                        ? == - te ts 3 {
+                            ^ | ( ll_at t ts `i8*` ) ( ll_at t ts `ptr` )
+                        } {}
+                        ^ F
+                    } {}
+                    = i ? > e + i 1 e + i 1
+                } {
+                    ? & == depth 0 ! ( ll_is_ws ch ) {
+                        = ts i
+                        ~ & < i n & ! ( ll_is_ws ( slice_byte t i ) ) & ! ( ll_is_open ( slice_byte t i ) ) ! ( ll_is_close ( slice_byte t i ) ) {
+                            = i + i 1
+                        }
+                        = te i
+                    } {
+                        = i + i 1
+                    }
+                }
+            }
+        }
+    }
+    ^ F
+}
+
 : LlPair {
     i status
     String a

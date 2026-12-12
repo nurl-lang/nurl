@@ -1689,6 +1689,72 @@ awk 'index($0, "define") && index($0, "@__nurl_fn.put(") { m = 1 }
 cmp -s "$TMP/fo_put.ll" "$TMP/fo_put2.ll" && { echo "FAIL: put's second store was not added"; fail=1; }
 foc a_value_stored_into_a_parameters_fields_twice "$TMP/fo_put2.ll" put
 
+# 9. (AGORA-1209) run-time raw-text hand-over (`select` on `nurl_ret_owned_get()`
+# through a non-escaping shuttle alloca): positive control + negative controls
+# for each of the three soundness requirements.
+"$NURLC" "$ROOT/tools/ncore/certify/raw_strings_held_in_a_vec.nu" > "$TMP/rv.ll" || exit 1
+"$NURLC" --emit-core "$ROOT/tools/ncore/certify/raw_strings_held_in_a_vec.nu" > "$TMP/rv.core" || exit 1
+vok _nurl_main "$TMP/rv.ll" --sums "$TMP/rv.core" --fn _nurl_main || { echo "FAIL: raw_strings_held_in_a_vec main does not validate"; fail=1; }
+# Extract the exact registers from _nurl_main so edits survive reg numbering changes
+read -r RV_CALL RV_GET RV_CMP RV_SEL RV_SHUT RV_SLOT RV_LOAD RV_OTHER <<< "$(awk '
+  /^define i64 @_nurl_main\(/ { m = 1 }
+  m && /^}/ { m = 0 }
+  m && /= call i8\* @__nurl_fn\.nurl_str_cat\(/ && !other { other = $1 }
+  m && /= call i8\* @__nurl_fn\.vec_at_loc__str\(/ { vc = $1 }
+  m && /= call i64 @nurl_ret_owned_get\(\)/ { rg = $1 }
+  m && /= icmp ne i64 / && rg != "" && index($0, rg) { rc = $1 }
+  m && /= select i1 / && rc != "" && index($0, rc) { rs = $1 }
+  m && /^  store i8\* / && rs != "" && index($0, rs ",") && !sh { sh = $NF }
+  m && /= load i8\*, i8\*\* / && sh != "" && $NF == sh && !ld { ld = $1 }
+  m && /^  store i8\* / && ld != "" && index($0, ld ",") && !sl { sl = $NF }
+  END { print vc, rg, rc, rs, sh, sl, ld, other }' "$TMP/rv.ll")"
+[ -n "$RV_SLOT" ] && [ -n "$RV_OTHER" ] || { echo "FAIL: could not locate AGORA-1209 registers in rv.ll"; fail=1; }
+rv_unsup() { # rv_unsup <name> <awk program>
+  awk -v VC="$RV_CALL" -v RG="$RV_GET" -v RC="$RV_CMP" -v SELR="$RV_SEL" -v SH="$RV_SHUT" -v SL="$RV_SLOT" -v LD="$RV_LOAD" -v OT="$RV_OTHER" \
+    '/^define i64 @_nurl_main\(/{m=1} m && /^}/{m=0} { if (m) { '"$2"' } else print }' "$TMP/rv.ll" > "$TMP/rv_$1.ll"
+  cmp -s "$TMP/rv.ll" "$TMP/rv_$1.ll" && { echo "FAIL: $1: edit did not apply"; fail=1; return; }
+  case "$("$NURL_CERT" tv "$TMP/rv_$1.ll" --sums "$TMP/rv.core" --fn _nurl_main | tail -1)" in
+    "validated 0, unsupported 1, mismatch 0") echo "ok: $1 refused (unsupported)" ;;
+    *) echo "FAIL: $1 not refused as unsupported"; fail=1 ;;
+  esac
+}
+rv_mis() { # rv_mis <name> <awk program>
+  awk -v VC="$RV_CALL" -v RG="$RV_GET" -v RC="$RV_CMP" -v SELR="$RV_SEL" -v SH="$RV_SHUT" -v SL="$RV_SLOT" -v LD="$RV_LOAD" -v OT="$RV_OTHER" \
+    '/^define i64 @_nurl_main\(/{m=1} m && /^}/{m=0} { if (m) { '"$2"' } else print }' "$TMP/rv.ll" > "$TMP/rv_$1.ll"
+  cmp -s "$TMP/rv.ll" "$TMP/rv_$1.ll" && { echo "FAIL: $1: edit did not apply"; fail=1; return; }
+  case "$("$NURL_CERT" tv "$TMP/rv_$1.ll" --sums "$TMP/rv.core" --fn _nurl_main | tail -1)" in
+    *"mismatch 1") echo "ok: $1 caught (mismatch 1)" ;;
+    *) echo "FAIL: $1 not caught as mismatch"; fail=1 ;;
+  esac
+}
+# (1a) select picks a different call's result (%other), not the call nurl_ret_owned_get reports on
+rv_unsup ret_owned_select_wrong_call 'if ($1 == SELR) sub("i8\\* " VC ",", "i8* " OT ","); print'
+# (1b) intervening call between vec_at_loc__str and nurl_ret_owned_get invalidates the tie
+rv_unsup ret_owned_intervening_call 'if ($1 == RG) print "  call void @nurl_ret_owned_set(i64 1)"; print'
+# (1c) inverted icmp polarity (icmp eq 0 selecting %v on true, null on false)
+rv_unsup ret_owned_inverted_icmp 'if ($1 == RC) sub("icmp ne i64", "icmp eq i64"); print'
+# (2) repeated select on the same call result stored into two raw slots and both released -> double free
+rv_mis ret_owned_repeated_select_double_free '
+  if ($0 ~ "^  " SL " = alloca i8\\*$") { print; print "  %rv_dup = alloca i8*"; print "  store i8* null, i8** %rv_dup"; next }
+  if ($1 == SELR) { print; print "  %rv_sel2 = select i1 " RC ", i8* " VC ", i8* null"; print "  store i8* %rv_sel2, i8** %rv_dup"; next }
+  if ($0 == "  call void @__nurl_rawstr_release(i1 true, ptr " SL ")" && ++rel == 2) { print; print "  call void @__nurl_rawstr_release(i1 true, ptr %rv_dup)"; next }
+  print'
+# (3a) two loads from the shuttle slot stored into two raw slots and both released -> double free
+rv_mis ret_owned_shuttle_two_loads_double_free '
+  if ($0 ~ "^  " SL " = alloca i8\\*$") { print; print "  %rv_dup = alloca i8*"; print "  store i8* null, i8** %rv_dup"; next }
+  if ($1 == LD) { print; print "  %rv_ld2 = load i8*, i8** " SH; print "  store i8* %rv_ld2, i8** %rv_dup"; next }
+  if ($0 == "  call void @__nurl_rawstr_release(i1 true, ptr " SL ")" && ++rel == 2) { print; print "  call void @__nurl_rawstr_release(i1 true, ptr %rv_dup)"; next }
+  print'
+# (3b) hand-over released nowhere (final release deleted) -> leak caught
+rv_mis ret_owned_handover_leaked '
+  if ($0 == "  call void @__nurl_rawstr_release(i1 true, ptr " SL ")" && ++rel == 2) next; print'
+# (3c) shuttle slot overwritten with null before load -> refused
+rv_unsup ret_owned_shuttle_overwritten_before_load '
+  print; if ($0 == "  store i8* " SELR ", i8** " SH) print "  store i8* null, i8** " SH'
+# (3d) shuttle slot escapes (its address passed to a call) -> refused
+rv_unsup ret_owned_shuttle_escapes '
+  print; if ($0 == "  store i8* " SELR ", i8** " SH) print "  call void @nurl_println(ptr " SH ")"'
+
 # The Lean route of every refusal (AGORA-1056)
 for br in "$REF_DIR"/*.broken; do
   [ -e "$br" ] || continue
