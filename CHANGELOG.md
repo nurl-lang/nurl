@@ -10,6 +10,543 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/) until a release folds them in here (`tools/changelog.py`).
 
+## [0.102.0] — 2026-12-12
+
+### Added
+
+- **Phase D places heapless `.pair`, `.pack`, `.inl` and `.inr` bindings**
+  (AGORA-1194). `D.Tie.FrameRel.ownIff`, `D.Tie.JReg` and `D.Tie.OwnAgree`
+  now distinguish a drop-flagged owning slot from a heapless owned slot
+  (`sl.own = true`, `v.ids = []`, D flag down and unregistered): `OwnAgree`
+  allows `own y = false` on an owned slot when any value it holds has
+  `v.ids = []`; `JReg` ties journal registration and D's drop flag to
+  `own y = true`; `D.Tie.KOA` and `D.Tie.CovA` keep a heapless owned slot's
+  exact value across calls and destructor frames; and `D.Tie.SK.callsB`
+  checks that every `sink` argument and every in-frame `inout` argument is
+  drop-flagged. On that base, `D.Tie.Make` and `D.Tie.SK.letMake` read
+  `.letv x (.pair y z)`, `.pack fs te ms y cs`, `.inl y b` and `.inr a y`
+  when `own = false` on `x` and its operands, lowering to `put x`
+  (`D.Tie.letMake_lowK`, `D.Tie.tie_letv_heapless`), and `D.Tie.startB`
+  accepts a function whose owned return value is heapless (`resOwn = true`,
+  `own = false` on the result slot). Top-level `D.Tie.FnEmb.ok_at_call` and
+  `D.Tie.FnEmb.ok_program` keep their exact statements with no new axioms
+  (`formal/check.sh`: A1–F complete).
+
+  `nurl-cert`'s `tv_embed.nu` mirrors `SK.letMake`, `SK.callsB` and
+  `startB`. Over the certify corpus, embedded functions rise from 36 to 43
+  (+7: `struct_fields_read`'s `main`,
+  `struct_raw_text_field_viewing_a_string`'s `main`,
+  `struct_raw_text_field_handed_to_a_reader`'s `main`,
+  `string_grown_by_a_field_byte`'s `main`,
+  `clo_two_captures_passed_to_a_function`'s `main`,
+  `clo_returned_with_a_number_capture`'s `mk_add`, and
+  `option_built_and_matched`'s `pick`), with zero remaining `.pair`,
+  `.pack`, `.inl` or `.inr` binding refusals.
+
+- **Phase D places a branch on a literal** (AGORA-1196, part 4). For
+  `? T { … } {}` the compiled code runs the first arm alone, with no
+  branch in the graph, while the core IR said `if c` and A2 had
+  `.ite .any`, a branch that may take either arm. nurlc's core IR now
+  prints a condition the code branches on alone as `if T` or `if F` (the
+  plain IR only; `--emit-core=values` keeps its own operand), and C.Elab,
+  nurl-cert's translation and `tools/ncore` read it as `.lit 1` / `.lit 0`.
+  `EmbE.iteL` (`k ≠ 0`) and `EmbE.iteL0` (`0`) place only the arm A2
+  takes, from where the branch starts (record `EAE.iteL`, decided by
+  `embBX`). `LowK.iteT` and `iteF` now carry `Expr.mayT` / `Expr.mayF`:
+  the ideal lowering takes no arm a literal rules out. `ite_lowK` gets these
+  facts from the evaluation (`Expr.mayT_of_eval`, `Expr.mayF_of_eval`), so
+  every lowering found before is still found, and the shadow's simulation
+  covers the new cases. There is no new axiom and no weakened statement
+  (`lake build`: complete).
+
+- **Phase D places a `vec_free`** (AGORA-1196, part 2). `.free x` is now
+  `D.Tie.SK.free x r`: what the compiled code does, a hand-over of the
+  owning slot's block through the register `r` it loads it into, as a
+  `sink` argument's (`D.Tie.freeOps`: `read x; copy r x; off x; sink r;
+  off r`). `D.Tie.SK.ofStmt` reads the register off a new map, the
+  certificate record's `fregs` (default empty, so other records are
+  unchanged). `D.Tie.free_lowK` ties A2's `Step.free` to those operations
+  through `D.Tie.tie_reg_sink` and the new `D.Tie.frameRelR_alloc` (the
+  freed addresses are no live block's), with no new axiom and no weakened
+  statement (`formal/check.sh`: A1–F complete).
+
+- **Phase D places a match arm that lends its enum's payload** (AGORA-1196,
+  part 1). `.letv x (.getl y)` and `.letv x (.getr y)` are what a match on a
+  borrowed or owned enum binds. They are now lent bindings in
+  `D.Tie.Lend` (`getl`, `getr`), read by `D.Tie.SK.ofStmt` and by
+  nurl-cert's `tv_embed.nu`. A2 evaluates each without changing the store,
+  to a value that owns nothing (`EvalR.getl`, `EvalR.getr`), and the other
+  variant panics (`getlP`, `getrP`). `D.Tie.letLend_lowK`,
+  `D.Tie.Lend.eval` and `D.Tie.SK.ofStmt_sound` cover them unchanged, with
+  no new axiom and no weakened statement (`formal/check.sh`: A1–F
+  complete).
+
+  A function that matches a `!v IoErr` parameter (nurl-cert_test.sh's
+  `rmatch`) now embeds. It was refused with "a binding of .getl" before.
+  In the certify corpus, `option_built_and_matched`'s `main` now reads
+  past its `.getr` and stops at the call that returns its `?i` by value
+  ("no emitted operations shadow [.panicPt, .new 1, .jpush 1 1]"). The
+  other 85 programs embed exactly as before. `.inl` builds an owned
+  heapless value, as `.pair` does, and stays with AGORA-1194's model.
+
+- **Phase D pairs a copy through a register** (AGORA-1196, part 3). The
+  compiled code moves a value from one owner to another by loading it
+  into a register and copying the register on (`read a; copy r a; …;
+  copy t r`), where the ideal lowering copies the owner (`copy t a`).
+  `D.Tie.shadowAl` is `shadowB` with register aliases: a copy into a
+  register records that the register holds what its source holds, until
+  either is written (`D.Tie.alStep`, `D.JOp.wrs`), and the ideal
+  run's `copy t a` pairs with the emitted `copy t r` while that alias
+  stands and `a` agrees (`D.Tie.viaB`). An ideal copy lets the emitted
+  run's quiet operations go first, as they may make the alias it needs.
+  `D.Tie.chunkB` accepts a chunk that `shadowM` or `D.Tie.shadowAlM`
+  (the alias shadow on masks) shadows, so every chunk accepted before is
+  accepted now.
+  `D.Tie.shadowAl_run` proves the new shadow sound against the operations'
+  semantics, `D.Tie.shadowAlM_toMask` ties the mask form to it, and
+  `chunkB_sound` covers both cases. There is no new axiom and no weakened
+  statement (`formal/check.sh`: A1–F complete, standard axioms only).
+
+- **A2 has a binding whose ownership a call decides** (AGORA-1197, stage 1). A function whose result is owned on some calls and lent on others (nurlc's `retdyn`) gets `Fn.resDyn`. A caller's binding of such a result has the new mode `.dyn`: it borrows what the result may lend, and its slot's own flag, which the callee set, says whether it owns its value too.
+  - `SlotOK` ties a slot's own flag to its entry's mode only off `.dyn`. A `.dyn` entry's slot is read by that flag (`MInv.slotDyn`): a lend's slot, read as the entry itself is, or an owner's, read as the same entry with mode `.own`.
+  - The slot reads of the invariant, the values, the stores, the calls and the threads now go by the slot's own flag for every mode, `.dyn` included (`owned_wf`, `MInv.plain`, `bor_live`, `goodInt`, `sum_slot`, `vec_node`, `slice_node`, `takeVal_exists`, `pair_slot`, `pkg_slot`, `pkg_fits`, `int_names`, `callProgress`).
+  - Until the checker and the translation make `.dyn` bindings, the memory invariant says no binding is one (`MInv.noDyn`), proved for the empty context as `MInv.noRegion` was for AGORA-937's regions. The sites that still read a slot through it are the ones stage 2 turns to the `.dyn` case.
+- Every theorem of A1, A2, A3, B, C, D and F holds, with no statement weakened and no new axiom (`formal/check.sh`: the three standard axioms only). `C.Elab`'s signature comparison (`fnBeq`, `SameSig`) compares `resDyn` too. The translation sets no `resDyn`, which is `false` by default, so every certificate's term is the one it was.
+
+- **`nurl-cert tv` models run-time raw-text hand-overs (`select` on `nurl_ret_owned_get`)** (AGORA-1209): ties `nurl_ret_owned_get()` and its `icmp ne/eq 0` to the immediately preceding raw-pointer call in the same block, allocates one virtual slot per hand-over keyed on the call result so repeated `select`s share one owner, and tracks non-escaping local shuttle `alloca i8*` slots in `TvMeta` so every load aliases the same owner (`raw_strings_held_in_a_vec`'s `main` is now `proved-path-model`; certify-gate unsupported own functions: 13 → 12).
+
+- **WebSocket and upgrade tunnels** (AGORA-1229). `stdlib/ext/tunnel.nu`
+  joins two connections (`tunnel_tcp`), or a multiplexed request stream
+  and a connection (`tunnel_stream`), into one byte tunnel, both ways at
+  once on one fiber: a TLS connection is never read and written from two
+  places, a side is read again only once its last bytes went out (a
+  slow reader holds back its writer, and memory stays bounded), and the
+  tunnel ends when a side closes, fails or nothing moves for its idle
+  bound. `sstream_try_write` and `sstream_waker` let a stream's writer
+  go without waiting.
+- **Extended CONNECT over HTTP/2 (RFC 8441) and HTTP/3 (RFC 9220).** A
+  server offers it (`H2MuxOpts ext_connect` for `h2mux_serve`, which
+  streams a tunnel's DATA to the handler as it comes; the connection
+  underneath is `h2_conn_new_buffered_ext`; `http3_server_set_ext_connect`): its SETTINGS carry
+  `ENABLE_CONNECT_PROTOCOL`, a `:method CONNECT` request with `:protocol`
+  is let through to the handler with its `:scheme`, `:path` and
+  `:authority` checked (`:protocol` anywhere else stays a malformed
+  request), `sstream_is_tunnel` says so, and its DATA is no body under
+  the body limit. The clients open one: `h2_client_open_protocol` after
+  `h2_client_ext_connect`, and `h3_client_open_protocol`,
+  `h3_client_stream_send`, `h3_client_stream_recv`,
+  `h3_client_stream_close` for a tunnel over HTTP/3.
+- `tcp_conn_wait_fd`: the OS descriptor whose readiness is a
+  connection's (`waker_wait_fd` beside it), or -1 when it has none.
+
+- **`udp_bind_opts`** (std/udp.nu, `UdpBindOpts reuse_port`): SO_REUSEPORT
+  set before the bind, so several sockets share a port and the kernel
+  spreads their peers over them (Linux, the BSDs; on Windows the sockets
+  share the port; the unikernel's stack shares and spreads them as Linux
+  does; the wasm host takes no options). `udp_send_batch`: datagrams to many peers in calls of up to
+  64 (sendmmsg on Linux).
+- **QUIC loops per worker** (AGORA-1230). `quic_steer_new`,
+  `quic_server_steer` / `http3_server_steer`: one of several loops on one
+  address. A steered loop's connection IDs start with its index
+  (`quic_conn_set_cid_lead`), and a datagram another loop receives for it
+  — the peer's address changed and now hashes to another socket — is
+  handed over in the process, not dropped (`quic_steer_forwarded` counts
+  them). `quic_client_rebind` / `h3_client_rebind` move a client to a new
+  local port, as a NAT rebinding looks to the server.
+- `quic_conn_send_into`, `quic_frame_parse_into` / `quic_frame_new`,
+  `quic_packet_protect_onto`, `quic_seal_in` / `quic_open_in`,
+  `quic_hp_apply_in` / `quic_hp_remove_in`, `aes_block_encrypt_at`,
+  `quic_push_stream_slice`: the packet and frame paths where the bytes
+  lie, in buffers the caller keeps. `qpack_static_find`,
+  `hpack_static_find`, `hpack_static_find_name`: the static tables by
+  name, not by walking them.
+
+### Changed
+
+- **A wrapped call result answers by that call** (AGORA-1197). A function
+  that returns an option or a result whose payload is a call's result,
+  or a binding of one, answered "owned or lent, decided per call" for
+  every call: `^ @ ?String { T ( string_from p ) }` beside a `None` made
+  `env_get`, `bytes_from_hex` and `json_clone` publish a run-time answer
+  that their callers read and branched on, although the payload is
+  always fresh. The wrap is now settled at module end, as `^ ( g x )`
+  already is: it answers per call only where the wrapped call can lend.
+  A function whose every payload is owned answers statically, its
+  callers release the value without a run-time flag, and the
+  certificate sees one ownership answer for it. A wrap of a call that
+  can lend on some paths still answers per call (test
+  `compiler/tests/wrap_of_a_call_answers_by_that_call.nu`, run leak-free
+  under the sanitizer). The code author writes nothing new.
+- **A binding given another call's value keeps both calls' answers**
+  (AGORA-1197). `: ~ R r ( mk1 )` followed by `= r s`, with `s` bound from
+  another call, now records both calls. `r` stays owned when neither call
+  can lend, so a closure may store into one of its fields. When either call
+  can lend, `r` answers per call, including when the assignment is inside a
+  branch (tests `compiler/tests/closure_field_store_after_owned_reassign.nu`
+  and `compiler/tests/wrap_of_a_binding_given_a_later_call_in_one_arm_answers_per_call.nu`).
+- **The core summary's `retdyn` is the answer callers read** (AGORA-1197).
+  `nurlc --emit-core` marked a function `retdyn` only from its own
+  marker. A function that answers per call only through a call it hands
+  back as is was left unmarked, and nurl-cert took it for one with a
+  static answer. The row now carries the module-end answer that the
+  callers' code reads (`@.__nurl_retdyn.N`), so the certificate refuses
+  to model such a function as owned.
+
+- **Assignment has no result** (#2705, AGORA-1203). A block or conditional arm ending in a store can no longer lend the stored value. Code that used that result must read the target after storing: for example, replace `{ = x expr }` in a value position with `{ = x expr x }`. That read follows the usual ownership rules. Assignments used as statements need no change.
+
+- **`nurl-cert tv`: carry raw-text nullness across edges, joins, and loops** (AGORA-1212, AGORA-1213): moves `raw_null` (intersected on CFG join), `raw_unk` (unioned on CFG join), and proven-null registers `reg_null` (intersected on CFG join) into `TvMeta`, replacing the function-wide `raw_init`/`raw_init_used`/`raw_ld_null` approximations. Enables loop pre-store `__nurl_rawstr_release`, gives loads right after a slot's own release a proven-null identity, and propagates proven-null registers stored into raw slots.
+
+- **`nurl-cert tv`: O(N + E) worklists for AGORA-1206 closures and scoped bare `ret_owned=str`** (AGORA-1218): replaces the quadratic whole-function fixpoint rescan loops (`raw_alias`, `jf_regs`, `raw_owncp`, `raw_mem_ld`) in `packages/nurl-cert/src/tv.nu` with a single-pass integer def-use graph and worklist propagation, and restricts bare-symbol `ret_owned=str` matching in `tv_core.nu`/`tv.nu` to declared external/runtime callees (not functions defined in the LLVM module).
+
+- `h3_conn_new_streams` takes a sixth argument, `ext_connect` (pass `F`
+  for what it did before). `H2MuxOpts` has a fifth field, `ext_connect`
+  (`h2mux_opts_default` sets it `F`).
+
+- `quic_rec_on_sent` takes its frames (`sink`), no longer copies them.
+
+### Performance
+
+- **HTTP/3 and HTTP/2 cost less per request.** QUIC opens and seals
+  every packet in place (no Vec per nonce, sample, mask, body and
+  packet), a connection parses its frames into one frame it keeps, a
+  stream's bytes go into the frame straight from its send buffer, a
+  listener sends the datagrams of a turn in one batch, and HPACK and QPACK
+  find a field in their static tables by its name's length instead of
+  walking the table — QPACK did that with a 99-way comparison chain per
+  entry, so a response head cost thousands of string compares. nproxy's
+  HTTP/3 fixed answer: 42 → 25 µs CPU per request on one worker, and its
+  HTTP/2 one 27 → 24 µs.
+- **A fiber woken from a worker runs on that worker** (nurl_fiber_unpark
+  joins the waker's queue, as Go's `runnext` does; from off a worker it
+  still goes to the global queue). The waker and the woken work on the
+  same data — a connection's loop and the stream it just fed — which is
+  then still in cache.
+
+- **Library `inline` functions compile only when something reaches them**
+  (AGORA-1230 follow-up). Lazy compilation treated every `inline`
+  function in an imported library file as a root. Each one compiled, along
+  with all it referenced, even in a program that used none of them. An
+  `inline` function is now like any other library function: lazy_reach
+  reaches it by name and compiles it in place, and a late compile keeps
+  its `alwaysinline` prefix. `simd` functions stay roots. An empty `main`
+  that imports `std/udp` compiles in 8.5 % fewer instructions
+  (2.01 G → 1.84 G, peak RSS 28.5 → 27.2 MB), one that imports
+  `ext/json` in 9.8 % fewer, and nproxy in 0.27 % fewer. The output is
+  the same program: everything a program uses is compiled as before.
+
+- **nurlc compiles 14% faster on large functions with many loops and
+  scopes** (AGORA-1234). Two walks over lists that grow with the function
+  were quadratic:
+  - At every scope end, `mem_drop_new_user_drops` walked every value with
+    a destructor the function had registered so far, and searched the
+    scope's list of older values for each one. The list grows at its head,
+    so the older values are its tail, and only the head is walked now.
+  - At every loop body's end, `__loop_arg_replay` copied the rest of the
+    list for each entry and rebuilt the list of kept entries for each one
+    kept. It now walks a cursor and appends.
+
+  The output is byte for byte the same. Compiling nurl-cert takes 13.8%
+  fewer instructions, with 63 KB less heap at its peak.
+
+- **The borrow checker's sweep of a row reads the state it started from
+  by a length measured once** (AGORA-1239). `bck_borrow_sweep0` asked
+  `bck_st_raw` for each source binding, and each ask measured the state
+  up to that binding: quadratic in the bindings, per row. It now reads
+  the state through a slice measured once before the walk. nurl-cert
+  compiles in 0.24–0.33% fewer instructions and the compiler itself in
+  0.07% fewer. The output is byte for byte the same.
+
+### Fixed
+
+- **`fs_readlink` reads links on Windows, so a second `nurlpkg install`
+  accepts the path dependencies it linked itself** (AGORA-1133). The
+  runtime's Windows `readlink` was a stub that always failed with ENOSYS.
+  As a result, `nurlpkg install` took every `deps/<name>` link it had made
+  for "not a link" on the next run, refused each path dependency and
+  exited 1. `readlink` now opens the link itself and reads its reparse
+  data: the target of a symbolic link, or of a junction, in the code page
+  `symlink` writes. Like POSIX it writes no NUL, truncates at the buffer
+  size, and answers EINVAL for anything that is not a link. Then a
+  second fault showed: nurlpkg's join of a link's target onto its
+  directory took only a leading `/` for absolute. So the drive path a
+  Windows link holds (`C:\…\app/../lib`) was joined under the directory
+  and never matched. It now asks `path_is_absolute`. `fs_advanced`'s
+  symlink round trip runs on Windows as everywhere else (its
+  Windows-only golden, which recorded the stub's error, is gone), and
+  `tools/tests/test_windows_process.py` installs a path dependency twice.
+
+- **Windows programs see their argv, environment and file names as UTF-8**
+  (AGORA-1135). A Windows process speaks its ANSI code page (cp1252 on most
+  western machines) through every narrow API: argv, `getenv`, `fopen`,
+  `CreateFileA`, `FindFirstFileA`. NURL strings are UTF-8, so
+  `ncode -p "äiti"` handed the program the byte 0xE4 for ä. A path with a
+  non-ASCII character was not found, and `file_map`, which converts its
+  path as UTF-8, disagreed with the rest of the file layer. The runtime
+  object now carries an application manifest whose `activeCodePage` is
+  UTF-8. Every image links that object, so each one is affected:
+  `nurl.bat` with clang and with the bundled zig, the Linux-hosted mingw-w64
+  cross link, and the toolchain's own `nurlc`, `nurlpkg` and `nurlfmt`.
+  The manifest is written as resource sections in the runtime's own
+  source, so no resource compiler and no link-line change is needed. It
+  needs Windows 10 version 1903 or later; an older Windows keeps the ANSI
+  code page. `tools/tests/test_windows_process.py` passes a non-ASCII
+  argument, environment value, file and directory through the wide Windows
+  APIs to a program built on each ABI.
+
+- **A program's own generic `Vec` is no longer taken for the library's Vec** (AGORA-1192). A program that does not import stdlib/core/vec.nu may declare `: Vec [T] { … }` of its own. Its instances are spelled `%Vec__…`, as the library's are, and codegen read that spelling as the library's handle. The drop glue handed the first field to `nurl_vec_drop` as a Vec's buffer. With an `i` first field the module was ill-typed and clang refused it. With a pointer first field, a pointer of the program's was freed as a Vec buffer, which is memory-unsafe in safe code.
+  - Cause: every place that tells the library's Vec by its spelling (60 in codegen and the borrow rules, plus the engine's `EK_VEC`) asked the spelling alone.
+  - Fix: a program that declares its own generic `Vec` cannot also import core/vec.nu, because that would be a duplicate generic struct. So whether `%Vec__…` is the library's is one fact per program: `g_own_vec`, set when the name scan meets a generic `Vec` outside core/vec.nu. Every such place now asks `__vec_sp`, and the engine asks the same flag. A library type is told by what it is, not by how its name is spelled, as for `Arc` (agora #639).
+  - Test: `compiler/tests/own_generic_vec_is_not_the_librarys.nu`.
+
+- **nurl-cert places moved_on_one_branch_only's main** (AGORA-1196).
+  It used to say "no positions: a branch that is not at the end of a block
+  with two successors". nurl-cert now reads `.ite (.lit k)` as a branch on
+  a literal and places the arm A2 takes (`EAN_ITEL`, checked as
+  `EmbE.iteL`).
+
+  In the certify corpus only `moved_on_one_branch_only` changes: 45 → 46
+  functions embedded. Certify wall time over the corpus is 165.1 s →
+  164.6 s, within noise.
+
+  Cost: `eng_op` now turns the operands that are places, most of them, to
+  their own path with one compare, before the literal and value cases. The
+  compiler's self-compile (callgrind) takes 26,737.2 M → 26,723.1 M
+  instructions, and the IR it emits is identical. Peak RSS is
+  182.6 MB against the baseline's 182.0–182.7 MB.
+
+- **nurl-cert places a call given a `Vec` after a borrow of it**
+  (AGORA-1196). The chunk before a call or a free took every quiet
+  operation after its own, the call's load of its `sink` argument
+  included, so the call's chunk could never shadow its `sink`
+  ("no emitted operations shadow [.read 3, .copy 16 3, .off 3, .sink 16,
+  …]"). A chunk now stops short of a hand-over's load: a `read s; copy r s`
+  whose register a later operation sinks.
+
+  In the certify corpus, `raw_string_given_to_a_sink`'s `main` now
+  embeds, and `joins_each_freeing_a_different_vec` reads past its frees
+  and stops at the record's size bound (22 `Vec`s, 22 joins). The other
+  84 programs embed exactly as before (43 → 44 functions embedded; certify
+  wall time over the corpus 138.5 s → 141.4 s and, in an earlier run,
+  149.9 s → 145.0 s: within noise).
+
+- **nurl-cert places owners rotated through registers in a loop**
+  (AGORA-1196). nurl-cert mirrors the alias shadow (`__te_shadow_al`) and
+  checks each chunk against both shadows, as `chunkB` does. Where no end is
+  sought, a chunk takes the alias shadow when it leaves fewer slots that
+  may differ, and among those the shortest prefix. Before, the first
+  statement's chunk took every quiet operation of the loop's round, the
+  next statements' loads included. Their registers and owners then
+  differed at its end, and the loop's head promise grew to hold every
+  owner it moves, so no round could be shadowed ("no emitted operations
+  shadow [.drop 6, .off 6, .copy 6 2, .off 2]").
+
+  In the certify corpus, `owners_rotated_in_a_loop`'s `main` now embeds.
+  The other 85 programs embed exactly as before (44 → 45 functions
+  embedded; certify wall time over the corpus 164.6 s → 166.9 s, and
+  182.6 s → 168.0 s in an earlier run: within noise).
+
+- **nurl-cert names the form a body stops at before a slot it lacks**
+  (AGORA-1207). Drops.lean said `chan_int_sent_and_received`'s `main`
+  "variable 12 is bound to a new value no slot of the graph makes".
+  Variable 12 is `chan_new`'s queue, a temporary of the translation's own
+  that the compiled code never holds: the runtime call makes it inside the
+  channel. That reason hid the one that decides, the `.lockNew` it goes
+  into, which is A3's and no form of `D.Tie.SK.ofStmt`'s. The prescan now
+  gives a binding to a new value no slot is tied to as the reason only
+  where the read meets nothing it has no form for, so the function's
+  reason is now "SK.ofStmt does not read its body: a binding of
+  .lockNew". `view_handed_to_a_raw_text_parameter`'s reason is unchanged:
+  its variable 5 is the buffer the translation makes for the literal
+  `abc` (A2 has no static strings), which the compiled code passes as a
+  constant.
+
+- **A per-call result bound and handed back in a literal no longer releases the caller's argument** (AGORA-1227). Take a function `either` that lends its `String` parameter on some calls and hands back a fresh one on others. Then `: String r ( either a c )  ^ @ ?String { T r }` released `a`, the caller's own `String`, on the calls where `either` made a fresh value, and the caller then read and released it again. That was a use after free in safe code. The cause was in the ownership engine. It read the binding, named whole in a literal handed back uncopied, as a handle of the binding the literal holds. From there it took the result to hold a handle of the parameter, a value kept, so the function took `a` over on entry.
+  - The engine now reads such a binding as the call itself in its place (`^ @ ?String { T ( either a c ) }`): the literal lends what the binding may borrow, on the runs the call lent, and the function takes none of its arguments over.
+  - The binding moves into the literal as before, and the code author writes nothing new.
+  - Probe: `tools/fuzz/holes/binding_of_a_per_call_result_handed_back_in_a_literal_keeps_the_callers_argument_runs_clean.nu`, which runs clean under the address sanitizer with leak detection.
+
+- **`waker_wait_fd` lost an fd's readiness when a wake came with it.**
+  The wait answered `2` (woken) for both, and the runtime reports a
+  readiness edge once, so a fiber that waits on a descriptor it does not
+  read itself (a watcher) slept on bytes already there. Now that wait
+  answers `1` and the wake is kept: the next wait answers `2` at once.
+  Found by 10 000 concurrent WebSocket tunnels through nproxy, a few of
+  which never got their echo with more than one worker thread
+  (`compiler/tests/waker_ready_and_wake.nu`: one round in a few hundred
+  lost its edge before).
+
+- **A plain thread's `udp_recv_into_deadline` with a 0 deadline waited a
+  millisecond.** SO_RCVTIMEO's 0 means "forever", so 0 became 1 ms, and
+  every drain of a socket with nothing left cost one: the HTTP/3 client's
+  request took 2 ms on loopback (`bench/h3load.nu` measured the client).
+  A 0 now reads without waiting.
+- QPACK's static lookup returned the LAST entry with a matching name for a
+  name-only reference, though its comment said the first; both are valid
+  references, and it now returns the first.
+
+- **A binding that owned its value and is given a lend by `=` answers per
+  call where it is handed on** (AGORA-1234). Take a `: ~` binding made
+  by a call, `: ~ String r ( mk )`. It is then given a value that may be
+  the caller's: a binding of a call that hands back its argument on some
+  calls (`= r s`), or the parameter itself (`= r a`). This can happen on
+  every run or in one arm only. When r was then handed back, as
+  `^ @ ?T { T r }` or `^ r`, the program misbehaved in seven ways:
+  - The wrap took r for an owned value and moved it out, while the
+    function's summary said "lent". The fresh value leaked, and on main
+    the caller's argument was freed under it.
+  - `= r a` made the engine read the result as holding a handle of the
+    parameter. The function took the caller's argument over on entry and
+    freed it on the runs it did not hand it back: a use after free.
+  - `^ r` answered "lent" on the runs r held its own value, which leaked.
+  - A caller that handed such a result on as an argument, or discarded
+    it, never released it. The function was summarised as handing back a
+    borrow, although it answers per call.
+  - A binding with nothing recorded at its bind (a struct from a
+    literal, `: ~ R r @ R { … }`) lost the mark an `=` in an arm or a loop
+    body gave it with the arm, and the wrap after the arm answered "owned"
+    for the caller's value (AGORA-1238).
+  - Given what a call that always lends hands back (`= r ( pick a )`), r
+    was read as holding a handle of the parameter: the function took the
+    caller's argument over and released it on every run, including the one
+    that handed it back (AGORA-1238).
+  - In a loop, a wrap placed before the `=` reads r on the run after it.
+    It answered by r's call slot, which only the bind had written:
+    "owned" after `= r ( either a 1 )`, where the call had handed back the
+    caller's value, which the caller then freed under it. It also
+    answered "lent" for a fresh value given after `= r a`, which leaked.
+
+  Now r's own flag says, per run, whether its value is the function's own
+  (`__mark_ownflag`, `__call_owned_by`), and the engine marks r as such a
+  binding (FX_CALL_MIXED), whether it is given the parameter or a call's
+  lend of it. An `=`'s mark is kept for the function, past the arm or loop
+  body it is made in. The wrap and the return answer by that flag, as
+  `^ r` does for a binding of a call. A returned wrap of a `: ~` binding
+  read in a loop answers by the flag too, never by a slot an `=` further
+  on may have left stale. A caller releases a per-call
+  result by the call's answer, even when the result was summarised as a
+  borrow. String and struct, given always, in one arm, from the parameter
+  and in a loop: every outcome runs clean under the sanitizer (test
+  `compiler/tests/wrap_of_a_binding_given_a_lending_call_by_assignment_answers_per_call.nu`).
+  The code author writes nothing new.
+
+- **Windows: a fiber no longer sleeps on a socket that is ready** (AGORA-1235). A Windows socket has at most one readiness notification queued in the completion port, and an edge that comes while that notification waits to be dequeued is dropped, not added to its event mask: measured on Windows 11 (the Windows Server 2025 CI runner stalled the same way), a writer's "room to write" edge raised while its peer's bytes had a notification queued never arrived. Under full-duplex load a fiber parked for room to write, or for bytes, then slept on with an empty send buffer, or bytes in its socket, until its timeout: a relay's echo server stalled after 0.4-1.6 MB of a 4 MB echo. The netpoller now treats a dequeued notification as vouching only for the directions it carries. The other directions are marked blind until a later notification carries them, and the socket itself is asked about a blind direction when a fiber is about to park on it, or at once when one already is. A reader woken by IN notifications, whose writes never fill the send buffer, never asks: no extra system call on that path. Linux, macOS and the BSDs are unchanged. New test `net_full_duplex_fibers`: an echo fiber and a full-duplex pump, 8 MB each way at once (it stalled at about 2 MB on every Windows run before the fix). `tunnel_tcp` runs on Windows again: its entry in `run_tests.ps1`'s skip list is gone.
+- **The netpoller's teardown no longer reads a wait it has freed** (AGORA-1235). `runtime_shutdown` with a fiber still parked on a socket wait that has a deadline (on its fd's chain and in the timer heap both) freed the entry with the chains, then read it in the heap to find the timer-only entries: a heap use after free on Linux, macOS, FreeBSD and Windows, found by the sanitizer corpus. The heap is read first now. `tunnel_tcp` and `net_full_duplex_fibers` call `runtime_run` before `runtime_shutdown`, so no fiber of theirs is still parked when the runtime ends (one that is is never resumed, and LeakSanitizer reported what `tunnel_tcp`'s last echo fiber held).
+
+- **macOS: a fiber's nonblocking socket write no longer blocks its worker**
+  (AGORA-1236). On Darwin, `send` and `sendmsg` ignore `MSG_DONTWAIT` on
+  a blocking TCP socket; this was measured on macOS 15 (xnu 11417). With
+  a full send buffer they slept in the kernel, although `recv` honours the
+  same flag. `tcp_try_write` and `tcp_try_write_wire` relied on that flag,
+  and so does every write a fiber parks behind (`nurl_tcp_write_nowait`).
+  Such a write held its worker thread. On one worker nobody polled again,
+  so the peer fiber that would have drained the buffer was never woken:
+  `net_full_duplex_fibers` hung and `tunnel_tcp` stalled until its idle
+  bound, and `macos-tests` was red on main. On Darwin the attempt now sets
+  `O_NONBLOCK` for that one call. Linux and the BSDs keep `MSG_DONTWAIT`,
+  and a socket already in `O_NONBLOCK` takes neither.
+
+- **QUIC: a peer's address move is followed even in the millisecond the
+  connection last sent** (AGORA-1237). `quic_conn_recv` commits a NAT
+  rebinding only when a packet from the new address authenticates. It
+  judged that by whether `last_activity` advanced while the datagram was
+  read, but a send also sets `last_activity`: a packet that decrypted in
+  the same millisecond as the connection's last send lost its move. The
+  connection now counts the packets that decrypt and commits the move on
+  that count. Under the unikernel's no-libc build both ends' timers fire
+  together, so nearly every move crossing between loops was lost and
+  waited 3–5 s for a retransmit; hosted `http3_steer_migrate` drops from
+  about 2.8 s to 0.1–0.6 s. New test: `quic_migrate_same_ms`.
+- **Unikernel: `udp_bind_opts` with `reuse_port` shares the port**
+  (AGORA-1237). The sans-IO socket layer (`stdlib/net/socket.nu`)
+  refused a second bind of a port whatever the options. Sockets that all
+  ask for SO_REUSEPORT now share it, and the stack spreads their
+  datagrams by a hash of the sender's address, so one peer's datagrams
+  always reach the same socket, as on Linux. A socket that did not ask
+  can neither join such a group nor be joined. Within a group, a member
+  connected to the sender takes its datagrams, a member connected
+  elsewhere takes no one else's, and a stopped member takes none. New:
+  `sock_udp_bind_opts`. `udp_reuseport` passes with no libc.
+- **Unikernel: the socket shim compiles into programs that import
+  `std/udp.nu`** (AGORA-1237). `nurl_udp_bind_opts` called
+  `nurl_udp_bind`, which such a program sees as an FFI name, and a safe
+  function may not call one; the wasmc appliance image stopped
+  compiling. Both entry points now call one safe `__udp_bind_at`.
+
+- **An owner given, by `=`, a binding that holds the caller's value
+  answers per call where it is handed on** (AGORA-1239). Take
+  `: ~ R r ( mk )  : R s ( pick a )  ? d { = r s } {}  ^ @ ?R { T r }`,
+  where `pick` hands back its parameter on every call. `s` holds the
+  caller's `a`, so after `= r s` r holds it too on the runs the arm ran.
+  The wrap then went wrong in two ways:
+  - It took `a` for r's own value. The caller freed what it still kept:
+    a use after free.
+  - With the engine's half alone, the summary was right but the wrap
+    still answered "lent" outright, and r's own value leaked on the
+    other runs.
+
+  Now a binding of a call that only ever lends parameters the function
+  does not own, each whole, is marked so (`__plp`,
+  `__call_lends_params_only`), and an owner given it is handled as for
+  `= r a`. Its flag says, per run, whether its value is its own, and it
+  is a cursor over the parameter itself rather than the binding, which in
+  a loop body is gone at the loop's exit. A lend of a part (`vec_get`) or
+  a call that answers per call (`either`) stays as it was. String and
+  struct, in an arm and in a loop: every outcome runs clean under the
+  sanitizer (test
+  `compiler/tests/wrap_of_a_binding_given_a_lending_call_by_assignment_answers_per_call.nu`).
+  The code author writes nothing new.
+
+- **Unikernel UDP: a connected socket hears only its peer** (AGORA-1240).
+  `std/udp.nu` documents `udp_recv` as connected-mode, but on the
+  sans-IO stack `sock_udp_connect` only recorded a default peer and
+  `__udp_deliver` handed a lone socket every datagram sent to its port.
+  The cause sat a layer lower. A socket bound to the wildcard sent from
+  the interface's address whatever the destination, so a reply to a
+  datagram sent to 127.0.0.1 came back from that address. A filter by
+  peer would have dropped it.
+
+  The stack now picks a source as Linux does (`stack_src_for`):
+  127.0.0.1 for a loopback destination, whatever address the interface
+  has (or before it has one), and the interface's address otherwise.
+  UDP sends, `stack_tx_ip4` with no source, and a TCP connect all use
+  it, so a connection to 127.0.0.1 is from 127.0.0.1 too, and it works
+  before DHCP has given the interface an address. `__udp_deliver` then
+  drops a datagram for a connected socket unless it comes from that
+  socket's peer, as a reuse-port group already did (AGORA-1237).
+  `compiler/tests/net_socket.nu` checks both on a stack with a
+  non-loopback address.
+
+- **A lend binding given its own value on some runs, then given on, no longer releases the caller's argument** (AGORA-1241). Take `pick_s`, which hands its parameter back. In `: ~ String s ( pick_s a )  ? e { = s ( mk ) } {}  ? d { = r s } {}  ^ @ ?String { T r }`, the function took the caller's `a` over on entry and released it on every run, even on runs where neither arm ran. The caller then read freed memory. The struct form did the same. That was a use after free in safe code.
+  - Cause, in the ownership engine: it marked an owner given a lend of the parameter as owning its value on some runs only (FX_CALL_MIXED), but missed the converse. A binding that held a whole lend of the parameter and is then given a value of its own by `=` was read as a lend still. `= r s` then made r hold a handle of the parameter, the literal kept it, and the function took the parameter over.
+  - The engine now marks such a binding as its own on the runs it was given a value, and the caller's on the others. The literal answers per call, and the function takes none of its arguments over.
+  - Cause, in codegen: AGORA-1239's mark for a binding of a call that lends only the caller's values (`__plp`) stayed on after `=` gave the binding something else. An owner given that binding on (`= r s`) was then linked to the parameter instead of to s. The return answered by r's flag alone, so it said "lent" on the runs s's own value went to r, and s released what the function handed back. Main had this bug since AGORA-1239, also for a binding given its own value on every run. The mark now goes at every `=` to the binding, and comes back only if the new value is such a lend again.
+  - The code author writes nothing new. The compiler compiling itself: 26,765.1 M → 26,765.5 M instructions (callgrind, within its run-to-run noise), identical IR, same peak RSS (182.2 MB).
+  - Probe: `tools/fuzz/holes/lend_binding_given_its_own_value_on_some_runs_then_given_on_keeps_the_callers_argument_runs_clean.nu`. Test: `compiler/tests/lend_binding_given_its_own_value_then_given_on.nu`.
+
+- **A second name of a per-call result, handed back in a literal, no longer releases the caller's argument** (AGORA-1241). Take a function `either` that lends its parameter on some calls and hands back a fresh value on the others. `: String r ( either a c )  : String s r  ^ @ ?String { T s }` then released `a`, the caller's own value, on the calls where `either` made a fresh one, and the caller read and released it again. The same happened for a struct, and when `r` was re-pointed at the parameter afterwards (`= r a`). That was a use after free in safe code. AGORA-1227 fixed it for the binding of the call itself; a second name given that binding's value whole was missed.
+  - Cause: the ownership engine marks a binding of such a call as the caller's own on the fresh calls only, but did not carry that mark to a second name the value moves to. It then read the second name in the literal as a handle the literal holds, a value of the parameter kept, and the function took the parameter over on entry.
+  - The engine now carries the mark with the value to a second name, a third, and one bound in a loop, so the literal lends what the name may borrow, and the function takes none of its arguments over.
+  - With that fixed, the shapes where the first name is a `: ~` binding leaked the fresh value instead: the second name is then a cursor over the first, the return handed the first name's value over with the result by identity, but answered "lent". Codegen asks which binding's flag says, per run, whether a cursor's value is the function's own, and it found none for a cursor over a cursor (`: String t s` of `: String s r`), or over an owner that `=` had since given the parameter (`= r a`) or another such call's value (`= r ( either a c )`). It now finds the first name in all three, so the result is owned exactly on the runs it holds a value of the function's own.
+  - The code author writes nothing new. The compiler compiling itself: instructions unchanged within callgrind's run-to-run noise (no NURL function moves by more than 5k instructions), identical IR, same peak RSS.
+  - Probe: `tools/fuzz/holes/second_name_of_a_per_call_result_handed_back_in_a_literal_keeps_the_callers_argument_runs_clean.nu`. Test: `compiler/tests/second_name_of_a_call_result_wrapped.nu`.
+
+### Security
+
+- **HTTP/3 refuses NUL, CR and LF in a request's field values** (RFC 9114
+  §4.2), as HTTP/2 already did. A server that carries the request on as
+  HTTP/1.1 — nproxy, to its upstreams — passed such a value through, and
+  a value with CR LF in it forged a field of the client's choosing in the
+  upstream request. An empty `:protocol` is refused too.
+
+### Known issues
+
+- **One soundness hole is open, with a fix in progress**: agora
+  #1220 (a borrowed closure parameter, copied into a binding and
+  captured by `spawn_owned`, outlives its environment).
+  `docs/LIMITATIONS.md` gives its shape and how to stay clear of it.
+  Closed in this release: agora #1192, #1227, #1234, #1238, #1239,
+  #1241.
+
 ## [0.101.0] — 2026-12-11
 
 ### Added
