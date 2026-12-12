@@ -26910,7 +26910,20 @@ unsafe @ eng_byte s w i k → i {
         // is one to what it may borrow (eng_effect: its alias is kept)
         = new ( av_make OW_O ( av_loans new ) ( av_alias new ) ( av_held new ) F )
         ( fx_set vid FX_CALL_MIXED )
-    } {}
+    } {
+        // (…and so is a second name given such a binding's value whole, `:
+        // String s r`: the value moves with the name, and it is the caller's
+        // own on the same calls. Without it, `^ @ ?String { T s }` read s in
+        // the literal as a handle the literal holds, a value of the
+        // parameter the call may lend kept, and the function took the
+        // caller's argument over on entry and released it on the runs the
+        // call made a fresh value - AGORA-1241)
+        // (tested in the order that turns most bindings away first: a
+        // binding from no local has src -1)
+        ? && >= src 0 && == kind VK_LOCAL && ( fx_has src FX_CALL_MIXED ) && == ( av_own new ) OW_O && == ( fv_kind src ) VK_LOCAL && != vty ET_NONE && ! ( et_is_view vty ) ( et_owning vty ) {
+            ( fx_set vid FX_CALL_MIXED )
+        } {}
+    }
     ? & & & & == ( av_own new ) OW_L != ( av_loans new ) 0 != kind VK_TEMP & != vty ET_NONE ! ( et_is_view vty ) ( et_copyable vty ) {
         : i loans ( av_loans new )
         : ~ b all T
@@ -57780,33 +57793,70 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     // binding, `: A r { ? c x a }` — or one a join's arms gave a value of
     // their own on some runs (`dyn`): its flag says what it owns itself.)
     ? | == 0 ( nurl_sym_len2 syms ptr `__live` ) ! | | == 0 ( nurl_str_len sb ) ( seq sb `1` ) ( seq sb `dyn` ) { ^ ( nurl_str_cat `` `` ) } {}
+    // (The locals it may be a cursor over, parameters aside.)
     : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
-    : ~ s one ``
-    : ~ b two F
+    : ~ s locs ``
     ~ != 0 ( nurl_str_len rest ) {
         : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & == 0 ( nurl_sym_len2 syms w `__pname` ) == 0 ( nurl_sym_len2 syms w `__optparam` ) {
-            ? != 0 ( nurl_str_len one ) { = two T } { = one ( nurl_str_cat w `` ) }
+            = locs ? == 0 ( nurl_str_len locs ) ( nurl_str_cat w `` ) ( nurl_str_cat3 locs ` ` w )
         } {}
     }
-    ? two { ^ ( nurl_str_cat `` `` ) } {}
     // (…an owner re-pointed at a parameter it does not own, `= r a` on some
     // runs, and at no local: its own flag says, __mark_ownflag.)
-    ? == 0 ( nurl_str_len one ) { ^ ? ( __is_ownflag syms ptr ) ( nurl_str_cat ptr `` ) ( nurl_str_cat `` `` ) } {}
-    // (…or at a local that holds only such a parameter's value, a binding of
-    // a call that lends it whole (`: R s ( pick a )  = r s`, `__plp`): the
-    // same, AGORA-1239.)
-    ? ( __plp_of syms one ) { ^ ? ( __is_ownflag syms ptr ) ( nurl_str_cat ptr `` ) ( nurl_str_cat `` `` ) } {}
-    : s ob ( nurl_sym_get2 syms one `__sborrow` )
-    ? | == 0 ( nurl_str_len ob ) != ( nurl_str_get ob 0 ) 64 { ^ ( nurl_str_cat `` `` ) } {}
+    ? == 0 ( nurl_str_len locs ) { ^ ? ( __is_ownflag syms ptr ) ( nurl_str_cat ptr `` ) ( nurl_str_cat `` `` ) } {}
+    // (…or only at locals that hold nothing but such a parameter's value,
+    // bindings of a call that lends it whole (`: R s ( pick a )  = r s`,
+    // `__plp`): the same, AGORA-1239.)
+    : ~ b allplp != 0 g_plp_n
+    : ~ s rp ( nurl_str_cat locs `` )
+    ~ && allplp != 0 ( nurl_str_len rp ) {
+        : s wp ( str_first_word rp ) = rp ( str_skip_word rp )
+        ? ! ( __plp_of syms wp ) { = allplp F } {}
+    }
+    ? allplp { ^ ? ( __is_ownflag syms ptr ) ( nurl_str_cat ptr `` ) ( nurl_str_cat `` `` ) } {}
+    // That local: the one among them bound straight from a call (`@<slot>`),
+    // re-pointed at a parameter since (__is_ownflag), or given a call's
+    // value by `=` that the call may have lent (__mlent_of), whose own flag
+    // says per run whether its value is this frame's. (…a cursor over such
+    // an owner, `: String s r` of `: ~ String r ( either a c )` with `= r a`
+    // or `= r ( either a c )` after it, included: by r's flag and by
+    // identity, as r's own return answers. Taken for no call's, the wrap of
+    // s answered "lent" while the return handed r's fresh value over with
+    // it - AGORA-1241.)
+    : ~ s one ``
+    : ~ b two F
+    : ~ s r1 ( nurl_str_cat locs `` )
+    ~ != 0 ( nurl_str_len r1 ) {
+        : s w1 ( str_first_word r1 ) = r1 ( str_skip_word r1 )
+        : s wb ( nurl_sym_get2 syms w1 `__sborrow` )
+        ? | | & != 0 ( nurl_str_len wb ) == ( nurl_str_get wb 0 ) 64 ( __is_ownflag syms w1 ) ( __mlent_of syms w1 ) {
+            ? != 0 ( nurl_str_len one ) { = two T } { = one ( nurl_str_cat w1 `` ) }
+        } {}
+    }
+    ? | two == 0 ( nurl_str_len one ) { ^ ( nurl_str_cat `` `` ) } {}
     : s oal ( nurl_sym_get2 syms one `__alias` )
+    // Every other local it may be a cursor over is itself only a cursor over
+    // that one (`: String t s` of `: String s r`), with no value that is no
+    // value of that one's: the return hands over whichever holds the very
+    // value by identity, each by its flag (__own_by_identity).
+    : ~ s r3 ( nurl_str_cat locs `` )
+    ~ != 0 ( nurl_str_len r3 ) {
+        : s w3 ( str_first_word r3 ) = r3 ( str_skip_word r3 )
+        ? ! ( seq w3 one ) {
+            : ~ s wal ( nurl_sym_get2 syms w3 `__alias` )
+            ? ! ( str_contains_word wal one ) { ^ ( nurl_str_cat `` `` ) } {}
+            ~ != 0 ( nurl_str_len wal ) {
+                : s w4 ( str_first_word wal ) = wal ( str_skip_word wal )
+                ? & & ! ( seq w4 one ) ! ( str_contains_word oal w4 ) ! ( str_contains_word locs w4 ) { ^ ( nurl_str_cat `` `` ) } {}
+            }
+        } {}
+    }
     : ~ s r2 ( nurl_sym_get2 syms ptr `__alias` )
-    : ~ b other F
     ~ != 0 ( nurl_str_len r2 ) {
         : s w2 ( str_first_word r2 ) = r2 ( str_skip_word r2 )
-        ? & ! ( seq w2 one ) ! ( str_contains_word oal w2 ) { = other T } {}
+        ? & & ! ( seq w2 one ) ! ( str_contains_word oal w2 ) ! ( str_contains_word locs w2 ) { ^ ( nurl_str_cat `` `` ) } {}
     }
-    ? other { ^ ( nurl_str_cat `` `` ) } {}
     ^ one
 }
 
