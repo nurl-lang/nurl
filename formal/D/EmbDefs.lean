@@ -261,6 +261,13 @@ inductive SK where
   | ite (c : Expr) (a b : SK)
   | while (c : Expr) (body : SK)
   | letcall (x : Var) (f : Nat) (args rs : List Var) (k : SK)
+  /-- a call through a closure package (A2's `callc`, AGORA-1248): `x` takes
+      the result of the code at index `j` of the package `c` holds, called
+      with `c`'s environment as its receiver and `zs` after it; its interface
+      is `P[σ]`. `rs` are the registers the `sink` arguments among `zs` are
+      loaded into, as `letcall`'s. The captures are `inp`/`inout`, never
+      `sink` (`CapsOK`), so the interface says every hand-over. -/
+  | callc (x c : Var) (j σ : Nat) (zs rs : List Var) (k : SK)
   | mid (x : Var) (fn : Fn) (M : Mem) (c : Stmt) (k : SK)
   | dtor (M : Mem) (c : Stmt) (k : SK)
   | block (body : SK)
@@ -331,6 +338,7 @@ def SK.stmt : SK → Stmt
   | .ite c a b => .ite c a.stmt b.stmt
   | .while c s => .while c s.stmt
   | .letcall x f args _ k => .letcall x f args k.stmt
+  | .callc x c j σ zs _ k => .callc x c j σ zs k.stmt
   | .mid x _ _ c k => .scope x (.seq c k.stmt)
   | .dtor _ c k => .seq c k.stmt
   | .block s => .block s.stmt
@@ -376,6 +384,7 @@ def SK.noMid : SK → Prop
   | .ite _ a b => a.noMid ∧ b.noMid
   | .while _ s => s.noMid
   | .letcall _ _ _ _ k => k.noMid
+  | .callc _ _ _ _ _ _ k => k.noMid
   | .mid _ _ _ _ _ => False
   | .dtor _ _ _ => False
   | .block s => s.noMid
@@ -505,6 +514,7 @@ def SK.ofStmt (regs : Var → List Var) (fregs : Var → Option Var) : Stmt → 
   | .scope x s => (SK.ofStmt regs fregs s).map (.scope x)
   | .rbind p s => (SK.ofStmt regs fregs s).map (.rbind p)
   | .letcall x f args s => (SK.ofStmt regs fregs s).map (.letcall x f args (regs x))
+  | .callc x c j σ zs s => (SK.ofStmt regs fregs s).map (.callc x c j σ zs (regs x))
   | .block s => (SK.ofStmt regs fregs s).map .block
   | .exit n => some (.exit n)
   | .assign x (.expr e) => some (.assignExpr x e)
@@ -804,6 +814,7 @@ def SK.noNormal : SK → Bool
   | .letMake _ _ s => s.noNormal
   | .letVar _ _ s => s.noNormal
   | .letcall _ _ _ _ k => k.noNormal
+  | .callc _ _ _ _ _ _ k => k.noNormal
   | .letChanNew _ _ _ _ _ s => s.noNormal
   | .letChanSend _ _ _ s => s.noNormal
   | .letChanRecv _ _ _ s => s.noNormal
@@ -1275,6 +1286,7 @@ def SK.vars : SK → List Var
   | .ite _ a b => a.vars ++ b.vars
   | .while _ s => s.vars
   | .letcall x _ args _ k => x :: (args ++ k.vars)
+  | .callc x c _ _ zs _ k => x :: c :: (zs ++ k.vars)
   | .mid x _ _ _ k => x :: k.vars
   | .dtor _ _ k => k.vars
   | .block s => s.vars
@@ -1319,6 +1331,10 @@ def SK.ovars (P : Prog) : SK → List Var
       x :: ((match P[f]? with
         | some fn => sinkArgs fn.params args
         | none => args) ++ k.ovars P)
+  | .callc x _ _ σ zs _ k =>
+      x :: ((match P[σ]? with
+        | some sig => sinkArgs sig.params.tail zs
+        | none => zs) ++ k.ovars P)
   | .mid x _ _ _ k => x :: k.ovars P
   | .dtor _ _ k => k.ovars P
   | .block s => s.ovars P
@@ -1370,6 +1386,12 @@ theorem SK.ovars_sub (P : Prog) : ∀ (s : SK), ∀ v ∈ s.ovars P, v ∈ s.var
     split
     · exact sinkArgs_sub
     · exact id
+  | .callc x c _ σ zs _ k, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_cons, List.mem_append] at h ⊢
+    refine h.imp id (fun h' => .inr (h'.imp ?_ (SK.ovars_sub P k v)))
+    split
+    · exact sinkArgs_sub
+    · exact id
   | .exit _, v, h | .assignExpr _ _, v, h | .assignVar _ _, v, h | .edit _ _ _, v, h
   | .free _ _, v, h | .panic, v, h => h
   | .letChanNew q k p x _ s, v, h | .chanNewMid _ q k p x _ _ _ s, v, h => by
@@ -1394,7 +1416,7 @@ def SK.hlVars : SK → List Var
   | .chanNewMid _ _ _ _ x el _ _ s => if el.isHeapless then x :: s.hlVars else s.hlVars
   | .scope _ s | .rbind _ s | .while _ s | .block s | .loop s
   | .letNew _ _ s | .letExpr _ _ s | .letLend _ _ s | .letMake _ _ s
-  | .letVar _ _ s | .letcall _ _ _ _ s | .mid _ _ _ _ s | .dtor _ _ s
+  | .letVar _ _ s | .letcall _ _ _ _ s | .callc _ _ _ _ _ _ s | .mid _ _ _ _ s | .dtor _ _ s
   | .letChanSend _ _ _ s | .letChanRecv _ _ _ s | .letChanClose _ _ s
   | .letdMake _ _ _ s | .letdVar _ _ _ s | .scopeD _ _ s => s.hlVars
   | _ => []
@@ -1426,6 +1448,15 @@ def SK.callsHlB (P : Prog) (S R : List Var) (own : Var → Bool) (hl : List Var)
            (inoutArgsK fn.params args).all (fun a => (!S.contains a || own a) && !hl.contains a)
        | none => false) &&
         rs.length == args.length && decide rs.Nodup && rs.all (fun r => R.contains r) &&
+        k.callsHlB P S R own hl
+  | .callc x _ _ σ zs rs k =>
+      !hl.contains x &&
+      (match P[σ]? with
+       | some sig => own x == sig.resOwn &&
+           (sinkArgs sig.params.tail zs).all own &&
+           (inoutArgsK sig.params.tail zs).all (fun a => (!S.contains a || own a) && !hl.contains a)
+       | none => false) &&
+        rs.length == zs.length && decide rs.Nodup && rs.all (fun r => R.contains r) &&
         k.callsHlB P S R own hl
   | .mid x fn _ _ k => own x == fn.resOwn && !hl.contains x && k.callsHlB P S R own hl
   | .dtor _ _ k => k.callsHlB P S R own hl

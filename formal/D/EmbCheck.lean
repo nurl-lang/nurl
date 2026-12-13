@@ -872,6 +872,11 @@ theorem SK.ofStmt_sound {regs : Var → List Var} {fregs : Var → Option Var} :
       obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
       obtain ⟨h1, h2⟩ := ih' (by simp_wf; omega) hs
       exact ⟨by simp [SK.stmt, h1], h2⟩
+    | callc x c j σ zs s =>
+      unfold SK.ofStmt at h
+      obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
+      obtain ⟨h1, h2⟩ := ih' (by simp_wf; omega) hs
+      exact ⟨by simp [SK.stmt, h1], h2⟩
     | block s =>
       unfold SK.ofStmt at h
       obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
