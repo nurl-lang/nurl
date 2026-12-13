@@ -573,6 +573,22 @@ $ `stdlib/ext/env.nu`
     ^ low
 }
 
+// No label of `n` (a canonical name: its one trailing dot gone) is empty:
+// no leading dot, no "..", no dot left at the end ("b.test.." is not a
+// name, and stripped of one dot it would match one by TLS but not by Host).
+@ __cf_labels_ok String n → b {
+    : ( Slice u ) b ( string_bytes n )
+    : i l ( slice_len [u] b )
+    ? == l 0 { ^ F } {}
+    ? | == ( slice_byte b 0 ) 46 == ( slice_byte b - l 1 ) 46 { ^ F } {}
+    : ~ i k 1
+    ~ < k l {
+        ? & == ( slice_byte b k ) 46 == ( slice_byte b - k 1 ) 46 { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
 @ __cf_host_name String n → b {
     : ( Slice u ) b ( string_bytes n )
     : i l ( slice_len [u] b )
@@ -757,7 +773,16 @@ $ `stdlib/ext/env.nu`
         : ( Vec String ) given ( __cf_strs t `server_name` )
         : i gn ( vec_len [String] given )
         : ~ i j 0
-        ~ < j gn { ( vec_push [String] names ( __cf_canon_name ( vec_at [String] given j ) ) ) = j + j 1 }
+        ~ < j gn {
+            : String nm ( __cf_canon_name ( vec_at [String] given j ) )
+            ? ! ( __cf_labels_ok nm ) {
+                : String m ( string_from `server_name has an empty label: ` )
+                ( string_append m ( vec_at [String] given j ) )
+                ^ @ !Config String { F m }
+            } {}
+            ( vec_push [String] names nm )
+            = j + j 1
+        }
         : String cert ( __cf_str t `tls_cert` `` )
         : String key ( __cf_str t `tls_key` `` )
         : b tls > ( string_len cert ) 0

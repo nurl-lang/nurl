@@ -111,6 +111,12 @@ location = [ { path = "/", return = 404 } ]
     ( check ( string_starts_with ( err_of `[[server]]
 location = [ { path = "/", proxy_pass = "nope" } ]` ) `proxy_pass names no upstream` ) `unknown upstream refused` )
     ( check ( string_starts_with ( err_of `[[server]]
+server_name = "b.test.."
+location = [ { path = "/", return = 200 } ]` ) `server_name has an empty label` ) `a name with two trailing dots refused` )
+    ( check ( string_starts_with ( err_of `[[server]]
+server_name = "a..test"
+location = [ { path = "/", return = 200 } ]` ) `server_name has an empty label` ) `a name with an empty label refused` )
+    ( check ( string_starts_with ( err_of `[[server]]
 location = [ { path = "x", return = 200 } ]` ) `a location path must start` ) `relative path refused` )
     ( check ( string_starts_with ( err_of `[[upstream]]
 name = "a"
