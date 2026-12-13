@@ -105,6 +105,12 @@ $ `config.nu`
     }
 }
 
+// The state of a certificate and key on disk, in one number (as a pair's
+// stamp): it changes when either file does; 0: one cannot be read.
+@ certs_stamp String cert String key → i {
+    ^ ( __ct_stamp cert key ( string_new ) ( string_new ) )
+}
+
 @ __ct_load String cert String key String pq_cert String pq_key → !TlsCertSet NetErr {
     ^ ( tls_cert_set_load ( string_data cert ) ( string_data key ) ( string_data pq_cert ) ( string_data pq_key ) )
 }
@@ -127,7 +133,10 @@ $ `config.nu`
     : !TlsCertSet NetErr got ?? r {
         T set → @ !TlsCertSet NetErr { T set }
         F e → {
-            ? ! . v acme { ^ @ !i String { F ( __ct_load_err . v tls_cert . v tls_key . v tls_pq_cert . v tls_pq_key e ) } } {}
+            // (the stand-in is for the pair ACME keeps: post-quantum files
+            // beside it that do not load are the configuration's to fix)
+            : b own ?? ( __ct_load . v tls_cert . v tls_key ( string_new ) ( string_new ) ) { T _ → F F _ → T }
+            ? ! & . v acme own { ^ @ !i String { F ( __ct_load_err . v tls_cert . v tls_key . v tls_pq_cert . v tls_pq_key e ) } } {}
             ? != stamp 0 {
                 ( nurl_eprint `nproxy: acme: ` )
                 ( nurl_eprint ( string_data ( __ct_load_err . v tls_cert . v tls_key . v tls_pq_cert . v tls_pq_key e ) ) )

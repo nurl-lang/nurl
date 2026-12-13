@@ -102,6 +102,9 @@ start() {
 }
 # shown name → the certificate a client asking for it gets
 SHOWN() { echo | openssl s_client -connect "127.0.0.1:$P_TLS" -servername "$1" 2>/dev/null | openssl x509 -noout "${@:2}" 2>/dev/null; }
+# the CA's certificate served for a name, waited for (up to 10 s: the
+# listeners take a pair on disk up within seconds)
+SERVED_BY_CA() { for _ in $(seq 1 100); do SHOWN "$1" -issuer | grep -q "Pebble Intermediate" && break; sleep 0.1; done; SHOWN "$1" -issuer; }
 
 # before issuance a self-signed certificate is shown: against a CA that
 # does not answer (nothing listens on its port), so none can be issued
@@ -117,11 +120,10 @@ for _ in $(seq 1 300); do [ -s "$W/acme/a.test.crt" ] && break; sleep 0.1; done
 ok "issued over http-01 into the state directory"
 contains "the log says so" "$(cat "$W/np.log")" "acme: certificate issued: $W/acme/a.test.crt"
 [ "$(stat -c %a "$W/acme/a.test.key")" = 600 ] || fail "the key is readable by others"
-[ "$(stat -c %a "$W/acme/account.key")" = 600 ] || fail "the account key is readable by others"
+[ "$(stat -c %a "$W/acme/account.pem")" = 600 ] || fail "the account key is readable by others"
 ok "the keys are the owner's alone"
-sleep 1.5
 for h in a.test b.test; do
-    contains "the CA's certificate served for $h" "$(SHOWN "$h" -issuer)" "Pebble Intermediate"
+    contains "the CA's certificate served for $h" "$(SERVED_BY_CA "$h")" "Pebble Intermediate"
     contains "…naming $h" "$(SHOWN "$h" -ext subjectAltName)" "DNS:$h"
 done
 FIRST=$(SHOWN a.test -serial)
@@ -148,7 +150,7 @@ ok "the renewed certificate is served by the same process"
 kill "$NPS"; wait "$NPS" 2>/dev/null || true
 kill "$PBS"; wait "$PBS" 2>/dev/null || true
 rm -f "$W/acme/a.test.crt" "$W/acme/a.test.key"
-ACCT=$(sha256sum < "$W/acme/account.key")
+ACCT=$(sha256sum < "$W/acme/account.pem")
 pebble_start 7776000
 N=$(grep -c "certificate issued" "$W/np.log")
 start
@@ -157,11 +159,10 @@ for _ in $(seq 1 300); do [ "$(grep -c "certificate issued" "$W/np.log")" -gt "$
 kill "$NPS"; wait "$NPS" 2>/dev/null || true
 N=$(grep -c "certificate issued" "$W/np.log")
 start
-sleep 1.5
-contains "after a restart the issued certificate is served at once" "$(SHOWN a.test -issuer)" "Pebble Intermediate"
+contains "after a restart the issued certificate is served at once" "$(SERVED_BY_CA a.test)" "Pebble Intermediate"
 [ "$(grep -c "certificate issued" "$W/np.log")" = "$N" ] || fail "a restart ordered a certificate it had"
 ok "a restart orders nothing it has"
-[ "$(sha256sum < "$W/acme/account.key")" = "$ACCT" ] || fail "the account key was made again"
+[ "$(sha256sum < "$W/acme/account.pem")" = "$ACCT" ] || fail "the account key was made again"
 ok "the account key is kept"
 
 # a pair left unloadable (a key that is not the certificate's: a write cut
@@ -173,8 +174,7 @@ start
 for _ in $(seq 1 300); do [ "$(grep -c "certificate issued" "$W/np.log")" -gt "$N" ] && break; sleep 0.1; done
 contains "a pair that does not load is reported" "$(cat "$W/np.log")" "a self-signed stand-in until it is issued again"
 [ "$(grep -c "certificate issued" "$W/np.log")" -gt "$N" ] || fail "a pair that does not load was not issued again"
-sleep 1.5
-contains "…and issued again, then served" "$(SHOWN a.test -issuer)" "Pebble Intermediate"
+contains "…and issued again, then served" "$(SERVED_BY_CA a.test)" "Pebble Intermediate"
 grep -q "acme: no certificate" "$W/np.log" && fail "a failure was logged: $(grep "acme:" "$W/np.log" | head -3)"
 ok "no failure on the way"
 echo "nproxy acme: all checks passed"

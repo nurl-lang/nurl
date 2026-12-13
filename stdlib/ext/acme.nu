@@ -552,7 +552,10 @@ $ `stdlib/ext/http.nu`
 // the life is left, when the window starts before then: an order can take
 // minutes, and a point at the end of a window that runs to the expiry (a
 // test CA's) would leave the certificate expired while it is renewed. A
-// window that starts later is the CA's to decide, and is kept. An expired
+// window that starts later is the CA's to decide, and is kept. When the
+// window cannot be fetched, the two-thirds point still holds, but the
+// window is asked for again first (§4.3.3): when the CA says (Retry-After,
+// six hours without one), or in an hour when it did not answer. An expired
 // certificate is due now, before any request (ARI is for certificates
 // still valid, §4.3); 0: the certificate cannot be read (renew now).
 @ acme_renewal_at inout Acme a s cert_pem i now → i {
@@ -569,27 +572,36 @@ $ `stdlib/ext/http.nu`
     : String url ( string_clone . a renewal_info )
     ? ! ( string_ends_with url `/` ) { ( string_push_str url `/` ) } {}
     ( string_append url id )
-    : Response r ?? ( http_request_with_opts `GET` ( string_data url ) `` `` . a opt ) { T x → x F _ → { ^ fallback } }
-    ? != ( http_status r ) 200 { ^ fallback } {}
-    : Json j ?? ( __ac_json r ) { T x → x F _ → { ^ fallback } }
+    : Response r ?? ( http_request_with_opts `GET` ( string_data url ) `` `` . a opt ) {
+        T x → x
+        F _ → { ^ ? < fallback + now 3600 fallback + now 3600 }
+    }
+    : i again + now ( __ac_retry_after r now )
+    : i soon ? < fallback again fallback again
+    ? != ( http_status r ) 200 { ^ soon } {}
+    : Json j ?? ( __ac_json r ) { T x → x F _ → { ^ soon } }
     : i ws ?? ( json_get j `suggestedWindow.start` ) { T v → ?? ( time_parse_iso ( json_str_data v ) ) { T t → t F _ → 0 } F → 0 }
     : i we ?? ( json_get j `suggestedWindow.end` ) { T v → ?? ( time_parse_iso ( json_str_data v ) ) { T t → t F _ → 0 } F → 0 }
-    ? | == ws 0 < we ws { ^ fallback } {}
+    ? | == ws 0 < we ws { ^ soon } {}
     // a fixed point of the window per certificate: its serial's bytes
     : ( Vec u ) h ( sha256_pure ( __ac_bytes id ) )
     : i frac & | << # i ( vec_at [u] h 0 ) 8 # i ( vec_at [u] h 1 ) 65535
     : i latest - na / life 5
     : i end ? & > latest ws < latest we latest we
     : i at + ws / * - end ws frac 65536
-    : i again + now ( __ac_retry_after r )
     ^ ? < again at again at
 }
 
 // The seconds an ARI answer asks the client to wait before fetching the
-// window again (Retry-After as delta-seconds), held to a minute .. a day;
-// six hours when it gives none it can read (RFC 9773 §4.3.2).
-@ __ac_retry_after Response r → i {
-    : i n ?? ( string_to_int ( __ac_header r `Retry-After` ) ) { T v → v F _ → 21600 }
+// window again (Retry-After: delta-seconds, or an HTTP-date less `now`),
+// held to a minute .. a day; six hours when it gives none it can read
+// (RFC 9773 §4.3.2, RFC 9110 §10.2.3).
+@ __ac_retry_after Response r i now → i {
+    : String h ( __ac_header r `Retry-After` )
+    : i n ?? ( string_to_int h ) {
+        T v → v
+        F _ → ?? ( http_date_parse ( string_data h ) ) { T t → - t now F _ → 21600 }
+    }
     ? < n 60 { ^ 60 } {}
     ? > n 86400 { ^ 86400 } {}
     ^ n

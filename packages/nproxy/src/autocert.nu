@@ -3,7 +3,8 @@
 //
 // One fiber (`au_run`, started by serve.nu when a server has tls_acme)
 // keeps every tls_acme server's pair in [acme] state: the account key
-// (account.key, made on first start), then for each server
+// (account.pem, made on first start — never a name a pair's files can
+// have, which end in .crt and .key), then for each server
 // <first name>.crt and .key. A pair is issued when its files are missing,
 // do not load (a key that is not the certificate's: a write the process
 // did not live to finish), or no longer name every server_name, and
@@ -36,6 +37,7 @@ $ `stdlib/ext/http.nu`
 $ `stdlib/ext/acme.nu`
 $ `config.nu`
 $ `ctx.nu`
+$ `certs.nu`
 
 // ── the http-01 answers ─────────────────────────────────────────────
 
@@ -93,12 +95,12 @@ $ `ctx.nu`
     ^ p
 }
 
-// The account's key: account.key in the state directory, made (and
+// The account's key: account.pem in the state directory, made (and
 // written, owner-only) the first time — only when there is no such file:
 // one that cannot be read is reported, never replaced (it is the account).
 // Err: why it can be neither.
 @ __au_account_key String state → !( Vec u ) String {
-    : String path ( __au_path state `account.key` )
+    : String path ( __au_path state `account.pem` )
     ?? ( read_file ( string_data path ) ) {
         T pem → {
             ?? ( ec_p256_priv_from_pem ( string_data pem ) ) {
@@ -315,17 +317,21 @@ $ `ctx.nu`
 
 // Every tls_acme pair looked after when its own time comes (`at`, per
 // server), a failure tried again after its own backoff (`back`), until the
-// process stops.
+// process stops. A time holds for the files it was taken from (`seen`):
+// a pair changed on disk since (put there by hand, say) is looked at
+// anew at the next wake, whose time may be sooner.
 @ __au_tend_all Rt rt sink Acme a0 → v {
     : Config cfg . rt cfg
     : ~ Acme a a0
     : i ns ( vec_len [VServer] . cfg servers )
     : ( Vec i ) at ( vec_new [i] )
     : ( Vec i ) back ( vec_new [i] )
+    : ( Vec i ) seen ( vec_new [i] )
     : ~ i k 0
     ~ < k ns {
         ( vec_push [i] at 0 )
         ( vec_push [i] back 60 )
+        ( vec_push [i] seen 0 )
         = k + k 1
     }
     ~ T {
@@ -334,11 +340,13 @@ $ `ctx.nu`
         ~ < k ns {
             : VServer v ( vec_at [VServer] . cfg servers k )
             ? & . v acme ! ( __au_seen cfg k ) {
-                ? >= ( now_seconds ) ( vec_at [i] at k ) {
+                : b moved != ( certs_stamp . v tls_cert . v tls_key ) ( vec_at [i] seen k )
+                ? | moved >= ( now_seconds ) ( vec_at [i] at k ) {
                     : i r ( vec_at [i] back k )
                     : AuLook lk ( __au_tend a . rt acme_answers v r )
                     ( vec_put [i] at k . lk at )
                     ( vec_put [i] back k ? . lk failed ? < r 1800 * r 2 3600 60 )
+                    ( vec_put [i] seen k ( certs_stamp . v tls_cert . v tls_key ) )
                 } {}
                 = next ? < ( vec_at [i] at k ) next ( vec_at [i] at k ) next
             } {}
