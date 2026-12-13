@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A response cache** (AGORA-1231): `[[cache]]` zones in shared
+  memory (LRU within `max_mem` and `max_entries`), named by a proxying
+  location's `cache = "zone"`. The RFC 9111 decisions are
+  stdlib/ext/http_cache.nu's. Storability is a shared cache's; freshness
+  comes from s-maxage, max-age, Expires, or a heuristic capped at
+  `heuristic_max_s`. A stale entry with a validator is revalidated and a
+  `304` refreshes it. stale-while-revalidate, stale-if-error, max-stale,
+  min-fresh, `no-cache` and `Pragma: no-cache` are honoured. Vary is
+  supported, and HEAD and conditional requests are answered from a
+  stored GET. Concurrent misses make one upstream request
+  (`lock_timeout_ms`). An unsafe method invalidates the key. Answers
+  carry `Cache-Status` (RFC 9211) and hits `Age`. Bodies are kept as they
+  stream. A hit serves about 95–100 k req/s against 56–58 k for a small
+  static file on the same box; a proxied request to a location without
+  a cache takes no more work than before (BASELINE.md).
+  `tests/cache_test.sh` checks it end to end.
+
 - **WebSockets through the proxy** (AGORA-1229): an HTTP/1.1 upgrade
   (`Connection: upgrade` with an `Upgrade` field) goes on to the
   upstream, and its `101` joins the two connections into one tunnel

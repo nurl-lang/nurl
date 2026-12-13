@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# packages/nproxy/tests/cache_test.sh — nproxy's response cache end to end.
+#
+# Builds nproxy and tests/support/cache_upstream.nu, whose every answer
+# carries how many requests reached its route: an answer from the cache
+# repeats the count it was stored with. Checks a hit and a miss, HEAD and
+# conditional requests answered from the cache, a revalidation by 304,
+# Vary, request coalescing (concurrent misses, one upstream request),
+# what is never stored (no-store, private, Set-Cookie, too large),
+# chunked bodies, invalidation by an unsafe method, stale-if-error,
+# request no-cache, and a hit over HTTP/2.
+#
+#   packages/nproxy/tests/cache_test.sh        from the repository root
+#
+# Needs curl. Prints `ok <what>` per check; exits 1 on the first failure.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+PKG="$ROOT/packages/nproxy"
+W="$(mktemp -d)"
+PIDS=()
+cleanup() {
+    for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
+    wait 2>/dev/null || true
+    rm -rf "$W"
+}
+trap cleanup EXIT
+P_HTTP=${NPROXY_CACHE_TEST_PORT:-18290}
+case "$P_HTTP" in ''|*[!0-9]*) echo "NPROXY_CACHE_TEST_PORT is a port number"; exit 1 ;; esac
+P_UP=$((P_HTTP + 1))
+
+fail() { echo "FAIL $*"; [ -f "$W/np.log" ] && tail -20 "$W/np.log"; exit 1; }
+ok() { echo "ok $*"; }
+expect() { # what got want
+    [ "$2" = "$3" ] || fail "$1: got [$2] want [$3]"
+    ok "$1"
+}
+contains() { # what haystack needle
+    case "$2" in *"$3"*) ok "$1" ;; *) fail "$1: [$3] not in [$2]" ;; esac
+}
+
+for t in nproxy:src/main.nu cache_upstream:tests/support/cache_upstream.nu; do
+    "$ROOT/nurl.sh" "$PKG/${t#*:}" "$W/${t%%:*}" > "$W/build.log" 2>&1 || { cat "$W/build.log"; fail "build ${t%%:*}"; }
+done
+ok "built"
+
+cat > "$W/np.toml" <<EOF
+[global]
+access_log = "off"
+
+[[upstream]]
+name = "app"
+servers = ["127.0.0.1:$P_UP"]
+
+[[cache]]
+name = "main"
+max_mem = 4194304
+max_object = 100000
+lock_timeout_ms = 3000
+
+[[server]]
+listen = ["127.0.0.1:$P_HTTP"]
+location = [
+  { path = "/c/", proxy_pass = "app", cache = "main" },
+  { path = "/", proxy_pass = "app" },
+]
+EOF
+
+"$W/nproxy" -t -c "$W/np.toml" > /dev/null || fail "config check"
+ok "config check"
+printf '[[upstream]]\nname = "a"\nservers = ["127.0.0.1:1"]\n[[server]]\nlisten = ["127.0.0.1:1"]\nlocation = [ { path = "/", proxy_pass = "a", cache = "nowhere" } ]\n' > "$W/bad.toml"
+if "$W/nproxy" -t -c "$W/bad.toml" > /dev/null 2>&1; then fail "a location naming no cache zone is refused"; fi
+ok "a location naming no cache zone is refused"
+
+"$W/cache_upstream" "$P_UP" > "$W/up.log" 2>&1 & PIDS+=($!)
+NURL_WORKERS=2 "$W/nproxy" -c "$W/np.toml" > "$W/np.log" 2>&1 & PIDS+=($!)
+for _ in $(seq 1 100); do
+    curl -s -o /dev/null "http://127.0.0.1:$P_UP/stats/0" && curl -s -o /dev/null "http://127.0.0.1:$P_HTTP/stats/0" && break
+    sleep 0.05
+done
+
+H="http://127.0.0.1:$P_HTTP"
+body() { curl -s "$@"; }
+head_of() { curl -s -D - -o /dev/null "$@" | tr -d '\r'; }
+stats() { curl -s "http://127.0.0.1:$P_UP/stats/$1"; }
+
+# a miss, stored; then hits with the stored body
+contains "miss: Cache-Status" "$(head_of "$H/c/fresh")" "Cache-Status: nproxy; fwd=uri-miss; stored"
+expect "hit: the stored body" "$(body "$H/c/fresh")" "fresh 1"
+hh="$(head_of "$H/c/fresh")"
+contains "hit: Cache-Status" "$hh" "Cache-Status: nproxy; hit; ttl="
+contains "hit: Age" "$hh" "Age: "
+contains "hit: Content-Length" "$hh" "Content-Length: 8"
+expect "hit: the upstream asked once" "$(stats 0)" "count 1"
+expect "HEAD answered from the GET's entry" "$(curl -s -I "$H/c/fresh" | tr -d '\r' | head -1)" "HTTP/1.1 200 X"
+expect "HEAD: no body" "$(curl -s -I "$H/c/fresh" | tr -d '\r' | tail -c 1 | od -An -c | tr -d ' ')" "\\n"
+expect "If-None-Match answered from the cache" "$(curl -s -o /dev/null -w '%{http_code}' -H 'If-None-Match: "f"' "$H/c/fresh")" "304"
+expect "…and a weak tag matches" "$(curl -s -o /dev/null -w '%{http_code}' -H 'If-None-Match: W/"f"' "$H/c/fresh")" "304"
+expect "…a tag that differs gets the body" "$(body -H 'If-None-Match: "g"' "$H/c/fresh")" "fresh 1"
+expect "still one upstream request" "$(stats 0)" "count 1"
+
+# max-age=0 with a validator: every reuse is a revalidation, answered 304
+expect "revalidate: first" "$(body "$H/c/etag")" "etag 1"
+expect "revalidate: the stored body after a 304" "$(body "$H/c/etag")" "etag 1"
+expect "revalidate: the upstream was asked" "$(stats 1)" "count 2"
+
+# Vary: one entry per Accept-Encoding value
+expect "vary: gzip" "$(body -H 'Accept-Encoding: gzip' "$H/c/vary")" "vary gzip 1"
+expect "vary: gzip again" "$(body -H 'Accept-Encoding: gzip' "$H/c/vary")" "vary gzip 1"
+expect "vary: br" "$(body -H 'Accept-Encoding: br' "$H/c/vary")" "vary br 2"
+expect "vary: gzip still" "$(body -H 'Accept-Encoding:   gzip ' "$H/c/vary")" "vary gzip 1"
+
+# coalescing: 50 concurrent misses on one key, one upstream request
+CP=()
+for i in $(seq 1 50); do curl -s -m 20 -o "$W/slow.$i" "$H/c/slow" & CP+=($!); done
+# (only the clients: a bare wait would wait for the servers too)
+for p in "${CP[@]}"; do wait "$p"; done
+expect "coalescing: one upstream request for 50 misses" "$(stats 3)" "count 1"
+expect "coalescing: every client got the body" "$(cat "$W"/slow.* | sort -u)" "slow 1"
+
+# never stored
+body "$H/c/nostore" > /dev/null
+expect "no-store is not stored" "$(body "$H/c/nostore")" "nostore 2"
+body "$H/c/private" > /dev/null
+expect "private is not stored" "$(body "$H/c/private")" "private 2"
+body "$H/c/cookie" > /dev/null
+expect "Set-Cookie is not stored" "$(body "$H/c/cookie")" "cookie 2"
+expect "too large: passed on whole" "$(body "$H/c/big" | wc -c | tr -d ' ')" "300000"
+body "$H/c/big" > /dev/null
+expect "too large: not stored" "$(stats 9)" "count 2"
+
+# a chunked body is stored decoded and answered with a length
+expect "chunked: first" "$(body "$H/c/chunked")" "chunked 1"
+expect "chunked: from the cache" "$(body "$H/c/chunked")" "chunked 1"
+contains "chunked: a hit has a length" "$(head_of "$H/c/chunked")" "Content-Length: 10"
+
+# an unsafe method makes the key's entry stale (RFC 9111 §4.4)
+curl -s -o /dev/null -X POST -d x "$H/c/fresh"
+expect "POST invalidates" "$(body "$H/c/fresh")" "fresh 3"
+expect "…and the new response is stored" "$(body "$H/c/fresh")" "fresh 3"
+
+# request no-cache: the stored response is not used without the origin
+expect "request no-cache goes to the upstream" "$(body -H 'Cache-Control: no-cache' "$H/c/fresh")" "fresh 4"
+
+# stale-if-error: the origin fails after the entry went stale
+expect "stale-if-error: stored" "$(body "$H/c/sie")" "sie 1"
+sleep 2.2
+expect "stale-if-error: a 500 answered with the stale entry" "$(body -w ' %{http_code}' "$H/c/sie")" "sie 1
+ 200"
+
+# HTTP/2 to the client: a hit through the stream
+expect "h2: a hit" "$(curl -s --http2-prior-knowledge "$H/c/fresh")" "fresh 4"
+
+echo "cache: all ok"

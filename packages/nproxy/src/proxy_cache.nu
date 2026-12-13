@@ -1,0 +1,487 @@
+// proxy_cache.nu — the response cache in the proxy's exchange.
+//
+// px_handle asks __pc_lookup before it goes to an upstream: a stored
+// response that may answer does (after the request's own conditionals
+// are evaluated against it, RFC 9111 §4.3.2), and one that must be
+// revalidated sends the upstream request with its validators (§4.3.1).
+// __px_response then refreshes the entry on a 304 (§4.3.4), answers a
+// failure with a stale entry where stale-if-error allows (RFC 5861),
+// and keeps the body of a storable response as it goes to the client,
+// to store it once it has all come.
+
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/std/bytes.nu`
+$ `stdlib/std/time.nu`
+$ `stdlib/std/arc.nu`
+$ `stdlib/ext/http_cache.nu`
+$ `head.nu`
+$ `chunked.nu`
+$ `config.nu`
+$ `ctx.nu`
+$ `cache.nu`
+
+// What one request does with its location's cache: flags and numbers
+// alone, so a request to a location with no cache builds it for nothing
+// (no allocation); what the cache path keeps is in a CFillD beside it,
+// made only on that path.
+: CFill {
+    b on  // the location has a cache and the request may use it
+    b fill  // this request fills its key: a storable response is kept
+    b reval  // validators went with the upstream request: a 304 refreshes the old entry
+    b has_old  // CFillD.old holds a stored, stale response for the request
+    b keep  // a response is being kept (CFillD.ne / buf)
+    i ci  // the zone
+    i gen
+    i req_time  // seconds: when the upstream request went
+    i rqn  // the kept request head's field count
+    i limit
+    CReq cr
+    ChunkScan dcs
+}
+
+// The cache path's state, every part a Vec changed in place.
+: CFillD {
+    ( Vec u ) key  // the request key
+    ( Vec u ) rkey  // the response key marked busy for this fill
+    ( Vec CEntry ) old  // the stale entry (0 or 1)
+    ( Vec u ) rqh  // the request head, for the key of a response that varies
+    ( Vec i ) rqhs
+    ( Vec CEntry ) ne  // what the response will be stored as, its body still to come (0 or 1)
+    ( Vec u ) nvary
+    ( Vec u ) buf  // its body so far
+}
+
+@ pc_none → CFill {
+    ^ @ CFill { F F F F F -1 0 0 0 0 @ CReq { ( cc_new ) F F F F } ( ck_new ) }
+}
+
+@ pc_data_new → CFillD {
+    ^ @ CFillD {
+        ( vec_new [u] ) ( vec_new [u] ) ( vec_new [CEntry] ) ( vec_new [u] ) ( vec_new [i] ) ( vec_new [CEntry] ) ( vec_new [u] ) ( vec_new [u] )
+    }
+}
+
+// A fill's busy mark goes when the request is done with the key, by
+// whichever way it leaves: stored, refused, failed, or a panic. (Empty
+// for a request that fills nothing.)
+: CGuardD { ( Locked CZone ) z String rkey }
+
+: CGuard { ? CGuardD d }
+
+@ CGuard_drop sink CGuard g → v {
+    ?? . g d {
+        T x → {
+            ( locked_update [CZone] . x z \ inout CZone z → v {
+                : i bi ( ch_busy_index z ( string_data . x rkey ) )
+                ? >= bi 0 { : ?CBusy _g ( vec_remove [CBusy] . z busy bi ) } {}
+            } )
+        }
+        F → {}
+    }
+}
+
+@ pc_guard Rt rt CFill fl ? CFillD od → CGuard {
+    ? ! . fl fill { ^ @ CGuard { @ ?CGuardD { F } } } {}
+    ^ ?? od {
+        T d → {
+            : Cache c ( vec_at [Cache] . rt caches . fl ci )
+            @ CGuard { @ ?CGuardD { T @ CGuardD { ( Locked_share [CZone] . c z ) ( bytes_to_str . d rkey ) } } }
+        }
+        F → @ CGuard { @ ?CGuardD { F } }
+    }
+}
+
+// ── answering from the cache ──────────────────────────────────────
+
+// Do the request's conditionals (If-None-Match, else If-Modified-Since)
+// say the client's copy is the stored one (RFC 9110 §13.2.2)?
+@ __pc_not_modified ( Slice u ) b ( Vec i ) hs CEntry e → b {
+    : i inm ( hd_find hs ( hd_kind_if_none_match ) )
+    ? >= inm 0 {
+        : ( Slice u ) v ( slice_window [u] b ( hd_value_off hs inm ) ( hd_value_len hs inm ) )
+        ? == 0 ( string_len . e etag ) { ^ F } {}
+        ^ ( __pc_etag_listed v ( slice_of_str ( string_data . e etag ) ) )
+    } {}
+    : i ims ( hd_find hs ( hd_kind_if_modified_since ) )
+    ? < ims 0 { ^ F } {}
+    ? == 0 ( string_len . e lastmod ) { ^ F } {}
+    : i since ( cache_date ( slice_window [u] b ( hd_value_off hs ims ) ( hd_value_len hs ims ) ) )
+    : i lm ( cache_date ( slice_of_str ( string_data . e lastmod ) ) )
+    ^ & & >= since 0 >= lm 0 <= lm since
+}
+
+// Is `tag` in the If-None-Match list `v` (`*`, or a weak match)?
+@ __pc_etag_listed ( Slice u ) v ( Slice u ) tag → b {
+    : ( Slice u ) t ( __pc_opaque tag )
+    : i n ( slice_len [u] v )
+    : ~ i p 0
+    ~ < p n {
+        ~ & < p n | | == ( slice_byte v p ) 32 == ( slice_byte v p ) 9 == ( slice_byte v p ) 44 { = p + p 1 }
+        : i a p
+        ~ & < p n != ( slice_byte v p ) 44 { = p + p 1 }
+        : ~ i e p
+        ~ & > e a | == ( slice_byte v - e 1 ) 32 == ( slice_byte v - e 1 ) 9 { = e - e 1 }
+        ? > e a {
+            : ( Slice u ) one ( slice_window [u] v a - e a )
+            ? & == ( slice_len [u] one ) 1 == ( slice_byte one 0 ) 42 { ^ T } {}
+            ? ( slice_bytes_eq ( __pc_opaque one ) t ) { ^ T } {}
+        } {}
+    }
+    ^ F
+}
+
+// An entity-tag without its weakness prefix (`W/`): the weak comparison.
+@ __pc_opaque ( Slice u ) t → ( Slice u ) {
+    ? & > ( slice_len [u] t ) 2 & == ( slice_byte t 0 ) 87 == ( slice_byte t 1 ) 47 { ^ ( slice_window [u] t 2 - ( slice_len [u] t ) 2 ) } {}
+    ^ t
+}
+
+// The stored response for this request: a hit, or a 304 when the
+// request's conditionals match it. `ttl`: its freshness left (negative:
+// stale). F: the client went away.
+@ pc_serve inout Cx cx CEntry e i age b notmod b head_only b close → b {
+    : ( Vec u ) cs ( vec_new [u] )
+    ( cache_status_hit cs `nproxy` - . e lifetime age )
+    : ( Vec u ) o . cx out
+    ( vec_clear [u] o )
+    : ( Vec u ) hd ( arc_get [( Vec u )] . e head )
+    ? notmod {
+        // the stored fields under a 304's status line (RFC 9110 §15.4.5)
+        ( bytes_extend_str o `HTTP/1.1 304 Not Modified` )
+        : ~ i k 0
+        ~ & < k ( vec_len [u] hd ) != ( vec_at [u] hd k ) 13 { = k + k 1 }
+        ( bytes_extend_slice o ( slice_window [u] ( slice_from_vec [u] hd ) k - ( vec_len [u] hd ) k ) )
+    } { ( bytes_extend_bytes o hd ) }
+    ( bytes_extend_str o `Age: ` )
+    ( bytes_push_int o age )
+    ( bytes_extend_str o `\r\nCache-Status: ` )
+    ( bytes_extend_bytes o cs )
+    ( bytes_extend_str o `\r\n` )
+    ( bytes_extend_bytes o . cx altsvc )
+    : ( Vec u ) body ( arc_get [( Vec u )] . e body )
+    : b nobody | | notmod == . e status 204 == . e status 304
+    ? ! nobody {
+        ( bytes_extend_str o `Content-Length: ` )
+        ( bytes_push_int o ( vec_len [u] body ) )
+        ( bytes_extend_str o `\r\n` )
+    } {}
+    ? close { ( bytes_extend_str o `Connection: close\r\n` ) } {}
+    ( bytes_extend_str o `\r\n` )
+    = . cx status ? notmod 304 . e status
+    = . cx sent 0
+    ? | head_only nobody { ^ ( cx_write cx o ) } {}
+    // the body goes with the head, in one write, from the connection's
+    // own buffer: a write may work on its bytes in place (a TLS record),
+    // and the stored body is shared
+    ( bytes_extend_bytes o body )
+    ? ( cx_write cx o ) {} { ^ F }
+    = . cx sent ( vec_len [u] body )
+    ^ T
+}
+
+// ── before the upstream ───────────────────────────────────────────
+
+// Look the request up. 0: not answered (go to the upstream; `fl` says
+// whether to fill, revalidate, or keep a stale entry for a failure);
+// 1: answered, the connection stays; 2: answered, it closes.
+@ pc_lookup Rt rt inout Cx cx ( Slice u ) b ReqHead h i ci inout CFill fl ? CFillD od b ho → i {
+    ^ ?? od {
+        T d → ( __pc_lookup rt cx b h ci fl d ho )
+        F → 0
+    }
+}
+
+@ __pc_lookup Rt rt inout Cx cx ( Slice u ) b ReqHead h i ci inout CFill fl CFillD d b ho → i {
+    : Cache c ( vec_at [Cache] . rt caches ci )
+    : ( Vec u ) tmp ( vec_new [u] )
+    : CReq cr ( ch_req b . cx hs . h nhdr tmp )
+    = . fl on T
+    = . fl ci ci
+    = . fl cr cr
+    ( ch_key . cx tls b h . d key )
+    // no-store: neither stored nor answered from the cache (§5.2.1.5)
+    ? . . cr cc no_store { ^ 0 } {}
+    // a conditional or a range request goes on as it is: what comes back
+    // (a 304, a 206) is not a whole response to store; a HEAD is answered
+    // from a GET's entry, never stored itself
+    : b want ! | | . cr cond . cr range ho
+    : i close ? . h close 2 1
+    : i deadline + ( monotonic_ms ) . c lock_ms
+    ~ T {
+        : CLook l ( ch_lookup c . d key b . cx hs . h nhdr want )
+        ? == . l found 1 {
+            : CEntry e . l e
+            : i age ( cache_age . e date . e age_value . e req_time . e resp_time ( now_seconds ) )
+            : i v ( cache_decide . cr cc . e rc . e lifetime age . cr pragma )
+            ? != v ( hc_validate ) {
+                ? . l fill { ( ch_unbusy c . l rkey ) } {}
+                : b nm & . cr cond ( __pc_not_modified b . cx hs e )
+                ? ( pc_serve cx e age nm ho == close 2 ) { ^ close } { ^ 2 }
+            } {}
+            ? . l fill {
+                = . fl fill T
+                = . fl has_old T
+                = . fl gen . l gen
+                = . fl reval | > ( string_len . e etag ) 0 > ( string_len . e lastmod ) 0
+                ( __pc_set_rkey d . l rkey )
+                ( vec_clear [CEntry] . d old )
+                ( vec_push [CEntry] . d old e )
+                ( __pc_keep_request fl d b h . cx hs )
+                ^ 0
+            } {}
+            // a revalidation of it is under way: wait for it, as for a fill
+            ? ! want { ^ 0 } {}
+        } {}
+        ? . . cr cc only_if_cached {
+            ? . l fill { ( ch_unbusy c . l rkey ) } {}
+            : b _w ( sv_simple cx 504 `` `` T ho )
+            ^ 2
+        } {}
+        ? & == . l found 0 . l fill {
+            = . fl fill T
+            = . fl gen . l gen
+            ( __pc_set_rkey d . l rkey )
+            ( __pc_keep_request fl d b h . cx hs )
+            ^ 0
+        } {}
+        ? == . l found 0 { ^ 0 } {}
+        // another request's fill: wait for it to land, up to the zone's
+        // lock timeout, then go to the upstream without filling
+        ? > ( monotonic_ms ) deadline { ^ 0 } {}
+        ( sleep_ms 2 )
+    }
+    ^ 0
+}
+
+@ __pc_set_rkey CFillD d String rk → v {
+    ( vec_clear [u] . d rkey )
+    ( bytes_extend_str . d rkey ( string_data rk ) )
+}
+
+// The request head, kept for the key of a response that varies.
+@ __pc_keep_request inout CFill fl CFillD d ( Slice u ) b ReqHead h ( Vec i ) hs → v {
+    ( vec_clear [u] . d rqh )
+    ( bytes_extend_slice . d rqh ( slice_window [u] b 0 . h len ) )
+    ( vec_clear [i] . d rqhs )
+    : i n ( vec_len [i] hs )
+    : ~ i k 0
+    ~ < k n { ( vec_push [i] . d rqhs ( vec_at [i] hs k ) ) = k + k 1 }
+    = . fl rqn . h nhdr
+}
+
+// The validators of the stale entry, into the upstream request head in
+// `o` (which ends with its blank line).
+@ pc_add_validators ( Vec u ) o ? CFillD od → v {
+    ?? od {
+        T d → {
+            ?? ( vec_get [CEntry] . d old 0 ) {
+                T e → {
+                    ( vec_truncate [u] o - ( vec_len [u] o ) 2 )
+                    ? > ( string_len . e etag ) 0 {
+                        ( bytes_extend_str o `If-None-Match: ` )
+                        ( bytes_extend_str o ( string_data . e etag ) )
+                        ( bytes_extend_str o `\r\n` )
+                    } {}
+                    ? > ( string_len . e lastmod ) 0 {
+                        ( bytes_extend_str o `If-Modified-Since: ` )
+                        ( bytes_extend_str o ( string_data . e lastmod ) )
+                        ( bytes_extend_str o `\r\n` )
+                    } {}
+                    ( bytes_extend_str o `\r\n` )
+                }
+                F → {}
+            }
+        }
+        F → {}
+    }
+}
+
+// A failure the request may be answered with its stale entry for
+// (stale-if-error). T: it was.
+@ pc_stale_on_error inout Cx cx CFill fl ? CFillD od b ho → b {
+    ? ! . fl has_old { ^ F } {}
+    ^ ?? od {
+        T d → ?? ( vec_get [CEntry] . d old 0 ) {
+            T e → {
+                : i age ( cache_age . e date . e age_value . e req_time . e resp_time ( now_seconds ) )
+                ? ( cache_stale_if_error . . fl cr cc . e rc - age . e lifetime ) {
+                    : b _w ( pc_serve cx e age F ho T )
+                    T
+                } { F }
+            }
+            F → F
+        }
+        F → F
+    }
+}
+
+// ── the response ──────────────────────────────────────────────────
+
+// The fields a stored response keeps (RFC 9111 §3.1): the end-to-end
+// ones, without the framing (re-made for each answer) and Age (made
+// from the entry).
+@ __pc_stored_head ( Slice u ) b RespHead r ( Vec i ) hs ( Vec i ) cn ( Vec u ) o → v {
+    ( vec_clear [u] o )
+    ( bytes_extend_str o `HTTP/1.1` )
+    : ~ i e 8
+    ~ != ( slice_byte b e ) 13 { = e + e 1 }
+    ( bytes_extend_slice o ( slice_window [u] b 8 - e 8 ) )
+    ? == e 12 { ( vec_push [u] o 32 ) } {}
+    ( bytes_extend_str o `\r\n` )
+    : i n . r nhdr
+    : ~ i k 0
+    ~ < k n {
+        : i kind ( hd_kind hs k )
+        : b age ( hd_ci_eq b ( hd_name_off hs k ) ( hd_name_len hs k ) `age` )
+        ? ! | | ( hd_is_hop_by_hop kind ) ( hd_conn_listed b hs cn k ) age {
+            ( bytes_extend_slice o ( slice_window [u] b ( hd_name_off hs k ) ( hd_name_len hs k ) ) )
+            ( bytes_extend_str o `: ` )
+            ( bytes_extend_slice o ( slice_window [u] b ( hd_value_off hs k ) ( hd_value_len hs k ) ) )
+            ( bytes_extend_str o `\r\n` )
+        } {}
+        = k + k 1
+    }
+}
+
+// Decide from its head whether a response may be stored; T when it may
+// (and then CFillD.ne holds what it will be stored as).
+@ pc_consider Cache c inout CFill fl ? CFillD od ( Slice u ) b RespHead r ( Vec i ) hs ( Vec i ) cn → b {
+    ? ! . fl fill { ^ F } {}
+    ^ ?? od {
+        T d → ( __pc_consider c fl d b r hs cn )
+        F → F
+    }
+}
+
+@ __pc_consider Cache c inout CFill fl CFillD d ( Slice u ) b RespHead r ( Vec i ) hs ( Vec i ) cn → b {
+    : ( Vec u ) tmp ( vec_new [u] )
+    : ~ CacheCtl rc ( cc_new )
+    ? ( ch_field b hs . r nhdr `cache-control` tmp ) { ( cc_parse rc ( slice_from_vec [u] tmp ) ) } {}
+    : b has_exp ( ch_field b hs . r nhdr `expires` tmp )
+    : i expires ? has_exp ( cache_date ( slice_from_vec [u] tmp ) ) -1
+    : b cookie ( ch_field b hs . r nhdr `set-cookie` tmp )
+    : b has_vary ( ch_field b hs . r nhdr `vary` tmp )
+    ( vec_clear [u] . d nvary )
+    ? has_vary { ( bytes_extend_bytes . d nvary tmp ) } {}
+    : b vstar & has_vary ( cache_vary_star ( slice_from_vec [u] . d nvary ) )
+    ? ! ( cache_storable T . r status . . fl cr cc rc has_exp . . fl cr auth cookie vstar ) { ^ F } {}
+    // a body longer than the zone takes: passed on, not kept
+    ? > . r clen . c max_object { ^ F } {}
+    : i now ( now_seconds )
+    : i dt ? ( ch_field b hs . r nhdr `date` tmp ) ( cache_date ( slice_from_vec [u] tmp ) ) -1
+    : i date ? >= dt 0 dt now
+    : i agev ? ( ch_field b hs . r nhdr `age` tmp ) ( __pc_digits ( slice_from_vec [u] tmp ) ) -1
+    : String lastmod ? ( ch_field b hs . r nhdr `last-modified` tmp ) ( bytes_to_str tmp ) ( string_new )
+    : i lm ? > ( string_len lastmod ) 0 ( cache_date ( slice_of_str ( string_data lastmod ) ) ) -1
+    : String etag ? ( ch_field b hs . r nhdr `etag` tmp ) ( bytes_to_str tmp ) ( string_new )
+    : i life ( cache_lifetime rc . r status date expires ? >= lm 0 lm -1 . c heur_max )
+    : ( Vec u ) head ( vec_new [u] )
+    ( __pc_stored_head b r hs cn head )
+    ( vec_clear [CEntry] . d ne )
+    ( vec_push [CEntry] . d ne @ CEntry {
+        0 ( arc_new [( Vec u )] head ) ( arc_new [( Vec u )] ( vec_new [u] ) ) . r status . fl req_time now date agev life rc
+        etag lastmod 0 ( string_new ) 0
+    } )
+    = . fl keep T
+    = . fl limit . c max_object
+    ( vec_clear [u] . d buf )
+    = . fl dcs ( ck_new )
+    ^ T
+}
+
+@ __pc_digits ( Slice u ) v → i {
+    : i n ( slice_len [u] v )
+    : ~ i x 0
+    : ~ i p 0
+    ~ & < p n & >= ( slice_byte v p ) 48 <= ( slice_byte v p ) 57 {
+        ? < x 2147483648 { = x + * x 10 - ( slice_byte v p ) 48 } {}
+        = p + p 1
+    }
+    ^ ? == p 0 -1 x
+}
+
+// Body bytes of the response as they came from the upstream (`chunked`:
+// in its framing, decoded here), into the entry being kept. Past the
+// zone's object size the entry is given up.
+@ pc_tee inout CFill fl ? CFillD od ( Slice u ) s b chunked → v {
+    ? ! . fl keep { ^ } {}
+    ?? od {
+        T d → {
+            ? chunked {
+                : i e ( ck_scan_into . fl dcs s 0 T . d buf )
+                ? == e -2 { = . fl keep F } {}
+            } { ( bytes_extend_slice . d buf s ) }
+            ? > ( vec_len [u] . d buf ) . fl limit {
+                = . fl keep F
+                ( vec_clear [u] . d buf )
+            } {}
+        }
+        F → {}
+    }
+}
+
+// The whole body came: the entry goes into the zone.
+@ pc_finish Cache c inout CFill fl ? CFillD od → v {
+    ? ! . fl keep { ^ } {}
+    = . fl keep F
+    ?? od {
+        T d → {
+            ?? ( vec_get [CEntry] . d ne 0 ) {
+                T ne → {
+                    : ( Vec u ) rk ( vec_new [u] )
+                    ( ch_rkey . d key . fl gen ( slice_from_vec [u] . d nvary ) ( slice_from_vec [u] . d rqh ) . d rqhs . fl rqn rk )
+                    : String rks ( bytes_to_str rk )
+                    : ( Vec u ) body ( vec_new [u] )
+                    ( bytes_extend_bytes body . d buf )
+                    ( vec_clear [u] . d buf )
+                    : i size + + ( vec_len [u] body ) ( vec_len [u] ( arc_get [( Vec u )] . ne head ) ) 256
+                    : CEntry e @ CEntry {
+                        0 ( arc_clone [( Vec u )] . ne head ) ( arc_new [( Vec u )] body ) . ne status . ne req_time . ne resp_time . ne date
+                        . ne age_value . ne lifetime . ne rc ( string_clone . ne etag ) ( string_clone . ne lastmod ) size ( string_new ) 0
+                    }
+                    ( ch_store c . d key . fl gen ( bytes_to_str . d nvary ) rks e )
+                }
+                F → {}
+            }
+        }
+        F → {}
+    }
+}
+
+// A 304 for a revalidation (§4.3.4): the stale entry, refreshed by what
+// the 304 says (its Cache-Control, Expires, Date, Age), stored again
+// under the key it was found under. The refreshed entry.
+@ pc_refresh Cache c inout CFill fl ? CFillD od ( Slice u ) b RespHead r ( Vec i ) hs → CEntry {
+    ^ ?? od {
+        T d → ?? ( vec_get [CEntry] . d old 0 ) {
+            T o → ( __pc_refresh c fl d o b r hs )
+            F → ( ch_empty_entry )
+        }
+        F → ( ch_empty_entry )
+    }
+}
+
+@ __pc_refresh Cache c inout CFill fl CFillD d CEntry o ( Slice u ) b RespHead r ( Vec i ) hs → CEntry {
+    : ( Vec u ) tmp ( vec_new [u] )
+    : ~ CacheCtl rc . o rc
+    ? ( ch_field b hs . r nhdr `cache-control` tmp ) {
+        = rc ( cc_new )
+        ( cc_parse rc ( slice_from_vec [u] tmp ) )
+    } {}
+    : b has_exp ( ch_field b hs . r nhdr `expires` tmp )
+    : i expires ? has_exp ( cache_date ( slice_from_vec [u] tmp ) ) -1
+    : i now ( now_seconds )
+    : i dt ? ( ch_field b hs . r nhdr `date` tmp ) ( cache_date ( slice_from_vec [u] tmp ) ) -1
+    : i date ? >= dt 0 dt now
+    : i agev ? ( ch_field b hs . r nhdr `age` tmp ) ( __pc_digits ( slice_from_vec [u] tmp ) ) -1
+    : i lm ? > ( string_len . o lastmod ) 0 ( cache_date ( slice_of_str ( string_data . o lastmod ) ) ) -1
+    : i life ( cache_lifetime rc . o status date expires ? >= lm 0 lm -1 . c heur_max )
+    : CEntry e @ CEntry {
+        0 ( arc_clone [( Vec u )] . o head ) ( arc_clone [( Vec u )] . o body ) . o status . fl req_time now date agev life rc
+        ( string_clone . o etag ) ( string_clone . o lastmod ) . o size ( string_new ) 0
+    }
+    ( ch_store_at c . d key ( bytes_to_str . d rkey ) ( ch_dup e ) )
+    ^ e
+}

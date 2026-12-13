@@ -181,6 +181,62 @@ location = [ { path = "/", return = 200 } ]` `global.max_ranges must be a whole 
 http2 = 1
 [[server]]
 location = [ { path = "/", return = 200 } ]` `global.http2 must be true or false` ) `http2 must be a boolean` )
+    // response cache zones
+    : s ctext `[[upstream]]
+name = "app"
+servers = ["127.0.0.1:1"]
+[[cache]]
+name = "main"
+max_mem = 1000000
+[[cache]]
+name = "small"
+max_object = 10
+heuristic_max_s = 60
+[[server]]
+location = [ { path = "/a/", proxy_pass = "app", cache = "small" }, { path = "/", proxy_pass = "app" } ]`
+    ?? ( config_parse ctext ) {
+        T c → {
+            ( check == ( vec_len [CacheZone] . c caches ) 2 `two cache zones` )
+            : CacheZone z0 ( vec_at [CacheZone] . c caches 0 )
+            : CacheZone z1 ( vec_at [CacheZone] . c caches 1 )
+            ( check == . z0 max_mem 1000000 `max_mem read` )
+            ( check == . z0 max_object 8388608 `max_object default` )
+            ( check == . z0 lock_ms 5000 `lock_timeout_ms default` )
+            ( check & == . z1 max_object 10 == . z1 heur_max 60 `max_object and heuristic_max_s read` )
+            : VServer v ( vec_at [VServer] . c servers 0 )
+            : ~ i with -9
+            : ~ i without -9
+            : i nl ( vec_len [Location] . v locs )
+            : ~ i k 0
+            ~ < k nl {
+                : Location l ( vec_at [Location] . v locs k )
+                ? != 0 ( nurl_str_eq ( string_data . l path ) `/a/` ) { = with . l cache } { = without . l cache }
+                = k + k 1
+            }
+            ( check == with 1 `a location names its zone` )
+            ( check == without -1 `a location without one has none` )
+        }
+        F m → { ( nurl_eprintln ( string_data m ) ) ( check F `cache config parses` ) }
+    }
+    ( check ( refused `[[upstream]]
+name = "app"
+servers = ["127.0.0.1:1"]
+[[server]]
+location = [ { path = "/", proxy_pass = "app", cache = "none" } ]` `cache names no [[cache]] zone` ) `an unknown zone refused` )
+    ( check ( refused `[[cache]]
+name = "z"
+[[server]]
+location = [ { path = "/", return = 200, cache = "z" } ]` `cache is for a proxy_pass location` ) `cache on a non-proxy location refused` )
+    ( check ( refused `[[cache]]
+name = "z"
+[[cache]]
+name = "z"
+[[server]]
+location = [ { path = "/", return = 200 } ]` `two [[cache]] zones are named` ) `duplicate zone names refused` )
+    ( check ( refused `[[cache]]
+max_mem = 5
+[[server]]
+location = [ { path = "/", return = 200 } ]` `a [[cache]] zone needs a name` ) `a nameless zone refused` )
     ( nurl_print `all ` )
     ( nurl_print ( nurl_str_int g_n ) )
     ( nurl_println ` checks passed` )
