@@ -2989,6 +2989,33 @@ theorem letcall_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : V
         obtain ⟨h1, h2⟩ := ho y hy sl0 h0
         exact ⟨fun ht => hso ▸ h1 ht, fun hf hown v hv => h2 hf (hso.symm ▸ hown) v (hval v hv)⟩
 
+/-- **A step of a wrapped call in flight** (AGORA-1248): a step of the
+    call's inside under its wrapper, or — once the inside is done — the
+    wrapper closing: the receiver binding first (`frb` → `fr`, its slot
+    removed), then the frozen frame (`fr` → done). No `reap` lands on a
+    wrapper (it is not source code). -/
+theorem Wrap.step {P : Prog} {m m' : Mem} {c d : Stmt} :
+    ∀ (w : Wrap), Step P m (w.wrap c) (.ok m' d) → w ≠ .none →
+    (∃ c', Step P m c (.ok m' c') ∧ d = w.wrap c') ∨
+    (c = .skip ∧ ((∃ hd p wv, w = .frb hd p ∧ m.st p = some ⟨false, wv⟩ ∧ m' = m.remove p ∧
+        d = Wrap.wrap (.fr hd) .skip) ∨ (∃ hd, w = .fr hd ∧ m' = m ∧ d = .skip)))
+  | .none, _, hne => absurd rfl hne
+  | .fr hd, h, _ => by
+    simp only [Wrap.wrap] at h ⊢
+    cases h with
+    | frozenSkip => exact .inr ⟨rfl, .inr ⟨hd, rfl, rfl, rfl⟩⟩
+    | frozenIn hs => exact .inl ⟨_, hs, rfl⟩
+    | reap hs => simp [Stmt.src] at hs
+  | .frb hd p, h, _ => by
+    simp only [Wrap.wrap] at h ⊢
+    cases h with
+    | frozenIn hs =>
+      cases hs with
+      | rbindSkip hp => exact .inr ⟨rfl, .inl ⟨hd, p, _, rfl, hp, rfl, rfl⟩⟩
+      | rbindIn hs' => exact .inl ⟨_, hs', rfl⟩
+      | reap hs => simp [Stmt.src] at hs
+    | reap hs => simp [Stmt.src] at hs
+
 /-- The step of a call in flight: it runs on, returns (its panic point and
     the result's operations), or unwinds. -/
 theorem mid_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : Var → Option Var}
