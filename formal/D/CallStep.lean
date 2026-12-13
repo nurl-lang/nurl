@@ -192,7 +192,9 @@ def SK.CallsHl (P : Prog) (S R : List Var) (own : Var → Bool) (hl : List Var) 
         (∀ a ∈ sinkArgs sig.params.tail zs, own a = true) ∧
         (∀ a ∈ inoutArgsK sig.params.tail zs, (a ∈ S → own a = true) ∧ a ∉ hl)) ∧
       rs.length = zs.length ∧ rs.Nodup ∧ (∀ r ∈ rs, r ∈ R) ∧ k.CallsHl P S R own hl
-  | .mid x fn _ _ _ k => own x = fn.resOwn ∧ x ∉ hl ∧ k.CallsHl P S R own hl
+  | .mid x fn _ w _ k => own x = fn.resOwn ∧ x ∉ hl ∧ k.CallsHl P S R own hl ∧
+      -- a closure call's receiver binding is the call's own fresh slot
+      (∀ hd q, w = some (hd, q) → q ∉ S ∧ q ∉ R)
   -- a closure call's receiver binding is the call's own fresh slot
   | .wrapEnd _ rb b => (∀ q, rb = some q → q ∉ S ∧ q ∉ R) ∧ b.CallsHl P S R own hl
   | .dtor _ _ k => k.CallsHl P S R own hl
@@ -304,10 +306,13 @@ theorem SK.callsHlB_sound {P : Prog} {S R : List Var} {own : Var → Bool} :
       rcases (hf.2 a ha).1 with hno | ho
       · exact absurd haS hno
       · exact ho
-  | mid x fn _ _ _ k ih =>
+  | mid x fn _ w _ k ih =>
     intro hl h
     simp only [SK.callsHlB, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', contains_eq_false_iff] at h
-    exact ⟨h.1.1, h.1.2, ih h.2⟩
+    refine ⟨h.1.1.1, h.1.1.2, ih h.1.2, fun hd q hw => ?_⟩
+    subst hw
+    simp only [Bool.and_eq_true, Bool.not_eq_true', contains_eq_false_iff] at h
+    exact h.2
   | wrapEnd _ rb b ih =>
     intro hl h
     simp only [SK.callsHlB, Bool.and_eq_true] at h
@@ -459,9 +464,9 @@ theorem SK.CallsHl.weaken {P : Prog} {S R : List Var} {own : Var → Bool} :
     intro hl hl2 ⟨hq, hb⟩ hsub hnew
     exact ⟨hq, ih hb hsub hnew⟩
   | mid x fn _ _ _ k ih =>
-    intro hl hl2 ⟨h1, hxh, hk⟩ hsub hnew
+    intro hl hl2 ⟨h1, hxh, hk, hrc⟩ hsub hnew
     refine ⟨h1, fun h2 => (hnew x h2).elim hxh fun hnv => hnv List.mem_cons_self,
-      ih hk hsub (fun v hv => (hnew v hv).imp id fun hnv hv' => hnv (List.mem_cons_of_mem _ hv'))⟩
+      ih hk hsub (fun v hv => (hnew v hv).imp id fun hnv hv' => hnv (List.mem_cons_of_mem _ hv')), hrc⟩
   | dtor _ _ k ih | block k ih =>
     intro hl hl2 hk hsub hnew; exact ih hk hsub hnew
   | assignExpr x _ =>
@@ -2990,7 +2995,7 @@ theorem letcall_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : V
           simp [Owns, hst_eq]
     have hioS : ∀ y ∈ S, y ∈ inoutArgs fn.params args → own y = true := fun y hy hv =>
       (hioOwn y (inoutArgs_sub_inoutArgsK (BindParams.len hb).symm hv)).1 hy
-    refine .inr ⟨.mid x fn (callStart m m1 fn x) .none (callIn fn args m.nv x) k, rfl, ⟨exitFree_callIn _ _ _ _, hwf⟩, ⟨hown0, hxhl, hclk⟩,
+    refine .inr ⟨.mid x fn (callStart m m1 fn x) .none (callIn fn args m.nv x) k, rfl, ⟨exitFree_callIn _ _ _ _, hwf⟩, ⟨hown0, hxhl, hclk, fun _ _ h => nomatch h⟩,
       fun y hy => (List.mem_cons.mp hy).elim (fun e => e ▸ hx)
         (fun h => hS y (List.mem_cons_of_mem _ (List.mem_append_right _ h))),
       (fun fn' hf' _ => by obtain rfl := Option.some.inj (hf.symm.trans hf'); rfl),
@@ -3031,32 +3036,119 @@ theorem callWrap_step {P : Prog} {m m' : Mem} {c d : Stmt} {hd : List Var} {p : 
     | reap hs => simp [Stmt.src] at hs
   | reap hs => simp [Stmt.src] at hs
 
+theorem callWrap_inj {w : Option (List Var × Var)} {a b : Stmt} (h : callWrap w a = callWrap w b) :
+    a = b := by
+  rcases w with _ | ⟨hd, p⟩
+  · exact h
+  · simp only [callWrap, Stmt.frozen.injEq, Stmt.rbind.injEq] at h; exact h.2.2.2
+
+/-- A step of a call in flight is a step of the callee's frames, bare or
+    under the closure call's wrapper (AGORA-1248). -/
+theorem mid_inner_step {P : Prog} {x : Var} {fn : Fn} {M : Mem} {w : Option (List Var × Var)}
+    {c : Stmt} {k : SK} {m m' : Mem} {s' : Stmt}
+    (h : Step P m (SK.mid x fn M w c k).stmt (.ok m' s')) (hfc : InCall c)
+    (ht : TypedAt P m (SK.mid x fn M w c k).stmt) (hck : CatchOK m (SK.mid x fn M w c k).stmt) :
+    ∃ c', s' = .scope x (.seq (callWrap w c') k.stmt) ∧
+      Step P m c (.ok m' c') ∧ TypedAt P m c ∧ CatchOK m c := by
+  cases w with
+  | none =>
+    obtain ⟨c', he, hstc⟩ := callStmt_step h hfc.src
+    exact ⟨c', he, hstc, ht.scope.seq, hck⟩
+  | some hp =>
+    obtain ⟨hd, p⟩ := hp
+    have h1 : Step P m (.scope x (.seq (callWrap (some (hd, p)) c) k.stmt)) (.ok m' s') := h
+    have ht1 : TypedAt P m (.scope x (.seq (callWrap (some (hd, p)) c) k.stmt)) := ht
+    cases h1 with
+    | scopeIn hs =>
+      cases hs with
+      | seqL hW =>
+        obtain ⟨c', hstc, rfl⟩ := callWrap_step hW hfc.ne_skip
+        exact ⟨c', rfl, hstc, ht1.scope.seq.frozen.rbind, hck⟩
+      | reap hs => simp [callWrap, Stmt.src] at hs
+    | reap hs => simp [Stmt.src] at hs
+
+/-- What a returned call leaves to close (AGORA-1248): nothing for a
+    direct call, the closure call's wrapper otherwise. -/
+def SK.retOf : Option (List Var × Var) → SK
+  | none => .skip
+  | some (hd, p) => .wrapEnd hd (some p) .skip
+
+theorem SK.retOf_stmt {x : Var} {k : SK} (w : Option (List Var × Var)) :
+    (SK.scope x (.seq (SK.retOf w) k)).stmt = .scope x (.seq (callWrap w .skip) k.stmt) := by
+  rcases w with _ | ⟨hd, p⟩ <;> rfl
+
+theorem SK.retOf_wf (w : Option (List Var × Var)) : (SK.retOf w).WF := by
+  rcases w with _ | ⟨hd, p⟩ <;> exact trivial
+
+theorem SK.retOf_calls {P : Prog} {S R hl : List Var} {own : Var → Bool} {w : Option (List Var × Var)}
+    (h : ∀ hd q, w = some (hd, q) → q ∉ S ∧ q ∉ R) : (SK.retOf w).CallsHl P S R own hl := by
+  rcases w with _ | ⟨hd, p⟩
+  · exact trivial
+  · exact ⟨fun q hq => by cases hq; exact h hd _ rfl, trivial⟩
+
+theorem SK.retOf_hlVars (w : Option (List Var × Var)) : (SK.retOf w).hlVars = [] := by
+  rcases w with _ | ⟨hd, p⟩ <;> rfl
+
+theorem SK.retOf_ovars {P : Prog} {x : Var} {fn : Fn} {M : Mem} {w : Option (List Var × Var)}
+    {c : Stmt} {k : SK} {y : Var} (h : y ∈ (SK.scope x (.seq (SK.retOf w) k)).ovars P) :
+    y ∈ (SK.mid x fn M w c k).ovars P := by
+  rcases w with _ | ⟨hd, p⟩ <;> simpa [SK.ovars, SK.retOf] using h
+
+theorem SK.retOf_lowK {P : Prog} {own : Var → Bool} {rv : Var → Option Var} {x : Var} {k : SK}
+    {w : Option (List Var × Var)} {o : Option Nat} {q : List D.JOp}
+    (h : LowK P own rv (.scope x (.seq (SK.retOf w) k)) o q) :
+    LowK P own rv (.scope x (.seq .skip k)) o q := by
+  rcases w with _ | ⟨hd, p⟩
+  · exact h
+  · cases h with
+    | scope hx hs =>
+      cases hs with
+      | seq ha hb => cases ha with | wrapEnd hq => cases hq; exact .scope hx (.seq .skip hb)
+      | seqX ha => cases ha with | wrapEnd hq => cases hq
+    | scopeB hx hs =>
+      cases hs with
+      | seq ha hb => cases ha with | wrapEnd hq => cases hq; exact .scopeB hx (.seq .skip hb)
+      | seqX ha => cases ha with | wrapEnd hq => cases hq
+
+theorem RelK.retOf {own : Var → Bool} {S R : List Var} {x : Var} {k : SK} {w : Option (List Var × Var)}
+    {m : Mem} {st : D.JState} {ownMap : Nat → List Nat} (hk : k.noMid) :
+    RelK own S R (.scope x (.seq (SK.retOf w) k)) m st ownMap ↔
+      FrameRelR S R m st ownMap ∧ JReg own S m st ∧ OwnAgree own S m := by
+  rcases w with _ | ⟨hd, p⟩
+  · exact RelK.of_noMid ⟨trivial, hk⟩
+  · simp only [RelK, SK.call?, SK.dt?, SK.cn?, SK.de?, SK.retOf]
+
+theorem RelChanHl.retOf {hl : List Var} {x : Var} {k : SK} {w : Option (List Var × Var)} {m : Mem}
+    (hk : k.noMid) : RelChanHl hl (.scope x (.seq (SK.retOf w) k)) m ↔ ChanHl hl m := by
+  rcases w with _ | ⟨hd, p⟩
+  · exact RelChanHl.of_noMid ⟨trivial, hk⟩
+  · simp only [RelChanHl, SK.call?, SK.dt?, SK.cn?, SK.de?, SK.retOf]
+
 /-- The step of a call in flight: it runs on, returns (its panic point and
     the result's operations), or unwinds. -/
 theorem mid_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : Var → Option Var}
-    {x : Var} {fn : Fn} {M : Mem} {c : Stmt} {k : SK}
+    {x : Var} {fn : Fn} {M : Mem} {w : Option (List Var × Var)} {c : Stmt} {k : SK}
     {m m' : Mem} {s' : Stmt} {st : D.JState} {ownMap : Nat → List Nat}
     (hP : ProgOK P) (hrv : ∀ x v, rv x = some v → v ∈ R)
-    (h : Step P m (SK.mid x fn M .none c k).stmt (.ok m' s')) (hwf : (SK.mid x fn M .none c k).WF)
-    (hcl : (SK.mid x fn M .none c k).CallsHl P S R own hl) (hS : ∀ z ∈ (SK.mid x fn M .none c k).ovars P, z ∈ S)
-    (hlt : ∀ y ∈ S, y < m.nv) (hcd : MemCodes P m) (ht : TypedAt P m (SK.mid x fn M .none c k).stmt)
-    (hck : CatchOK m (SK.mid x fn M .none c k).stmt) (hnv : m.nv ≤ m'.nv) (hh : HeapOK m')
-    (hr : RelK own S R (SK.mid x fn M .none c k) m st ownMap) :
+    (h : Step P m (SK.mid x fn M w c k).stmt (.ok m' s')) (hwf : (SK.mid x fn M w c k).WF)
+    (hcl : (SK.mid x fn M w c k).CallsHl P S R own hl) (hS : ∀ z ∈ (SK.mid x fn M w c k).ovars P, z ∈ S)
+    (hlt : ∀ y ∈ S, y < m.nv) (hcd : MemCodes P m) (ht : TypedAt P m (SK.mid x fn M w c k).stmt)
+    (hck : CatchOK m (SK.mid x fn M w c k).stmt) (hnv : m.nv ≤ m'.nv) (hh : HeapOK m')
+    (hr : RelK own S R (SK.mid x fn M w c k) m st ownMap) :
     DeadX s' ∨ ∃ s2 : SK, s2.stmt = s' ∧ s2.WF ∧ s2.CallsHl P S R own hl ∧ (∀ z ∈ s2.ovars P, z ∈ S) ∧
-      (s2 = .scope x (.seq .skip k) ∨ ∃ c', s2 = .mid x fn M .none c' k) ∧
+      (s2 = .scope x (.seq (SK.retOf w) k) ∨ ∃ c', s2 = .mid x fn M w c' k) ∧
       ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 →
-        LowK P own rv (SK.mid x fn M .none c k) o (ops ++ p2)) ∧
+        LowK P own rv (SK.mid x fn M w c k) o (ops ++ p2)) ∧
         runJOps ops st = some st' ∧ RelK own S R s2 m' st' ownMap' := by
   obtain ⟨hrM, hjM, hxj, hmc, hnx, hxS, hfc, hMx, hxi, hoM⟩ := hr
-  obtain ⟨c', hs', hc', hmc'⟩ := midCall_stepK hP .hole hfc hcd ht hck h hnv hmc
-  simp only [ECtx.plug] at hs'
-  subst hs'
-  obtain ⟨c'', he, hstc⟩ := callStmt_step h hfc.src
-  simp only [Stmt.scope.injEq, Stmt.seq.injEq] at he
-  obtain ⟨-, rfl, -⟩ := he
-  have hxi' := XInv.step hP hMx hstc hcd ht.scope.seq hck (hlt x hxS) hxi
-  rcases hc' with hc' | rfl | hu
-  · exact .inr ⟨.mid x fn M .none c' k, rfl, ⟨Step.exitFree hstc rfl hwf.1, hwf.2⟩, hcl, hS,
+  obtain ⟨c', rfl, hstc, htc, hckc⟩ := mid_inner_step h hfc ht hck
+  have hmc' : MidCall own S x M m' c' := fun y hy hyx => by
+    obtain ⟨hco, hyn, hly⟩ := hmc y hy hyx
+    obtain ⟨hc', hy'⟩ := Step.covA hP hstc hcd htc hckc hyn hly hco
+    exact ⟨hc', hy', Nat.lt_of_lt_of_le hly hnv⟩
+  have hxi' := XInv.step hP hMx hstc hcd htc hckc (hlt x hxS) hxi
+  rcases hfc.step hstc with hc' | rfl | hu
+  · exact .inr ⟨.mid x fn M w c' k, rfl, ⟨Step.exitFree hstc rfl hwf.1, hwf.2⟩, hcl, hS,
       .inr ⟨c', rfl⟩, [], st, ownMap,
       fun _ p2 h2 => by cases h2 with | mid hq => exact .mid hq, rfl,
       hrM, hjM, hxj, hmc', hnx, hxS, hc', hMx, hxi', hoM⟩
@@ -3085,14 +3177,17 @@ theorem mid_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : Var �
       · obtain ⟨st3, hrun3, -, hj3, hr3⟩ := tie_jpush hr2 hxS (by rw [hjr2]; exact hxj)
         exact ⟨st3, hrun3, .inl ⟨by rw [hj3, hjr2], hxi'.end_isSome, hcl.1.trans hro⟩,
           run_jpush_flg hrun3, hr3⟩
-    refine .inr ⟨.scope x (.seq .skip k), rfl, ⟨trivial, hwf.2⟩, ⟨trivial, hcl.2.2, fun _ hv => by cases hv⟩,
-      fun y hy => hS y hy, .inl rfl, .panicPt :: (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x), st3, ow2,
-      (fun _ p2 h2 => by simp only [List.cons_append, List.append_assoc]; exact .mid h2), ?_, ?_⟩
+    refine .inr ⟨.scope x (.seq (SK.retOf w) k), SK.retOf_stmt w, ⟨SK.retOf_wf w, hwf.2⟩,
+      ⟨SK.retOf_calls (fun hd q hw => hcl.2.2.2 hd q hw), hcl.2.2.1, fun v hv => by
+        rw [SK.retOf_hlVars] at hv; cases hv⟩,
+      fun y hy => hS y (SK.retOf_ovars hy), .inl rfl,
+      .panicPt :: (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x), st3, ow2,
+      (fun _ p2 h2 => by simp only [List.cons_append, List.append_assoc]; exact .mid (SK.retOf_lowK h2)), ?_, ?_⟩
     · show runJOps ([.panicPt] ++ (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x)) st = some st3
       rw [runJOps_append, hpp]
       show runJOps (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x) st = some st3
       rw [runJOps_append, hrun2]; exact hrun3
-    · rw [RelK.of_noMid (s := .scope x (.seq .skip k)) ⟨trivial, hwf.2⟩]
+    · rw [RelK.retOf hwf.2]
       refine ⟨hr3, hjM.bind hxj (fun z hz hzx => (isSome_iff_of_koa (hmc' z hz hzx).1).symm) hjr3
         (fun z hz => ?_), fun y hy sl hsl => ?_⟩
       · rw [hflg3, resOpsO_flg hrv (fun r hrR hS => hrM.disj r hrR hS) hrun2 hz]
@@ -3114,7 +3209,9 @@ theorem mid_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : Var �
             have h2 := hb.mp h1
             rw [← hcl.1, hf] at h2; cases h2
         · exact hoM.koa_at hy (hmc' y hy hyx).1 hsl
-  · exact .inl (DeadX.ctx hu.deadX .hole)
+  · cases w with
+    | none => exact .inl (DeadX.ctx hu.deadX .hole)
+    | some hp => exact .inl (.scope _ (.seqL _ (.frozen _ _ (.rbind _ hu.deadX))))
 
 /-- The step of a destructor frame: it runs on, returns, or unwinds. -/
 theorem dtor_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : Var → Option Var}
@@ -5217,51 +5314,43 @@ theorem stepK_low_hl {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → 
         · simp only [RelChanHl, SK.call?, SK.dt?, SK.cn?, SK.de?]; exact hcM
       | reap hs => simp [Stmt.src] at hs
   | mid x fn M w c k =>
-    cases w with
-    | none =>
-        intro hl m m' s' st ownMap h hwf hcl hS hlt hcd hiv hck hnv hh hr hch hhlS
-        have ht := hiv.typedAt
-        obtain ⟨hchM, hbtM, hmc_hl⟩ : ChanHl hl M ∧ (hl ≠ [] → BlkTyLe M m) ∧ MidCall (fun _ => false) hl x M m c := hch
-        have hbtM' : hl ≠ [] → BlkTyLe M m' := fun hne => (hbtM hne).trans (Step.blkTyLe h)
-        rcases mid_lowK hP hrv h hwf hcl hS hlt hcd ht hck hnv hh hr with
-          hd | ⟨s2, hs2, hwf2, hcl2, hS2, hs2_eq, ops, st', ow', hlow, hrun, hr'⟩
-        · exact .inl hd
-        obtain ⟨_, _, _, _, _, _, hfc, _, _, _⟩ := hr
-        obtain ⟨c'', he, hstc⟩ := callStmt_step h hfc.src
-        have hmc_hl' : MidCall (fun _ => false) hl x M m' c'' := fun a ha hax => by
-          obtain ⟨hco, hyn, hly⟩ := hmc_hl a ha hax
-          obtain ⟨hc', hy'⟩ := Step.covA (any := false) hP hstc hcd ht.scope.seq hck hyn hly hco
-          exact ⟨hc', hy', Nat.lt_of_lt_of_le hly hnv⟩
-        rcases hs2_eq with rfl | ⟨c', rfl⟩
-        · have hc''_skip : c'' = .skip := by
-            rw [he] at hs2; dsimp [SK.stmt] at hs2
-            have := (Stmt.scope.injEq ..).mp hs2
-            have := (Stmt.seq.injEq ..).mp this.2
-            exact this.1.symm
-          subst hc''_skip
-          have hch' : ChanHl hl m' := by
-            cases hl with
-            | nil => exact ChanHl.nil _
-            | cons _ _ =>
-              exact hchM.mono_ty (hbtM' (List.cons_ne_nil _ _)) (fun a ha =>
-                .inl (hchM.eq_of_ko ha (hmc_hl' a ha (fun e => hcl.2.1 (by subst e; exact ha))).1))
-          exact .inr ⟨.scope x (.seq .skip k), hl, hs2, hwf2, hcl2, hS2, fun _ ha => ha, fun _ ha => .inl ha,
-            by simp [SK.hlVars], hhlS, ops, st', ow', hlow, hrun, hr',
-            (RelChanHl.of_noMid (s := .scope x (.seq .skip k)) (by simp [SK.noMid, hwf.2])).mpr hch'⟩
-        · have hc''_eq : c'' = c' := by
-            rw [he] at hs2; dsimp [SK.stmt] at hs2
-            have := (Stmt.scope.injEq ..).mp hs2
-            have := (Stmt.seq.injEq ..).mp this.2
-            exact this.1.symm
-          subst hc''_eq
-          exact .inr ⟨.mid x fn M .none c'' k, hl, hs2, hwf2, hcl2, hS2, fun _ ha => ha, fun _ ha => .inl ha,
-            fun _ hv => hv, hhlS, ops, st', ow', hlow, hrun, hr', ⟨hchM, hbtM', hmc_hl'⟩⟩
-    | some hp =>
-      -- OPEN (AGORA-1248, note agora-1248-callc-wip): a step of the callee's
-      -- frames under `.frozen held [] (.rbind p _)` (callWrap_step), the
-      -- call returning to `.scope x (.seq (.wrapEnd held (some p) .skip) k)`
-      -- when they are done.
-      intro hl m m' s' st ownMap h hwf hcl hS hlt hcd hiv hck hnv hh hr hch hhlS
+    intro hl m m' s' st ownMap h hwf hcl hS hlt hcd hiv hck hnv hh hr hch hhlS
+    have ht := hiv.typedAt
+    obtain ⟨hchM, hbtM, hmc_hl⟩ : ChanHl hl M ∧ (hl ≠ [] → BlkTyLe M m) ∧ MidCall (fun _ => false) hl x M m c := hch
+    have hbtM' : hl ≠ [] → BlkTyLe M m' := fun hne => (hbtM hne).trans (Step.blkTyLe h)
+    rcases mid_lowK hP hrv h hwf hcl hS hlt hcd ht hck hnv hh hr with
+      hd | ⟨s2, hs2, hwf2, hcl2, hS2, hs2_eq, ops, st', ow', hlow, hrun, hr'⟩
+    · exact .inl hd
+    obtain ⟨_, _, _, _, _, _, hfc, _, _, _⟩ := hr
+    obtain ⟨c'', he, hstc, htc, hckc⟩ := mid_inner_step h hfc ht hck
+    have hmc_hl' : MidCall (fun _ => false) hl x M m' c'' := fun a ha hax => by
+      obtain ⟨hco, hyn, hly⟩ := hmc_hl a ha hax
+      obtain ⟨hc', hy'⟩ := Step.covA (any := false) hP hstc hcd htc hckc hyn hly hco
+      exact ⟨hc', hy', Nat.lt_of_lt_of_le hly hnv⟩
+    rcases hs2_eq with rfl | ⟨c', rfl⟩
+    · have hc''_skip : c'' = .skip := by
+        rw [he, SK.retOf_stmt] at hs2
+        have := (Stmt.scope.injEq ..).mp hs2
+        have := (Stmt.seq.injEq ..).mp this.2
+        exact (callWrap_inj this.1).symm
+      subst hc''_skip
+      have hch' : ChanHl hl m' := by
+        cases hl with
+        | nil => exact ChanHl.nil _
+        | cons _ _ =>
+          exact hchM.mono_ty (hbtM' (List.cons_ne_nil _ _)) (fun a ha =>
+            .inl (hchM.eq_of_ko ha (hmc_hl' a ha (fun e => hcl.2.1 (by subst e; exact ha))).1))
+      exact .inr ⟨.scope x (.seq (SK.retOf w) k), hl, hs2, hwf2, hcl2, hS2, fun _ ha => ha, fun _ ha => .inl ha,
+        fun v hv => by simpa [SK.hlVars, SK.retOf_hlVars] using hv, hhlS, ops, st', ow', hlow, hrun, hr',
+        (RelChanHl.retOf hwf.2).mpr hch'⟩
+    · have hc''_eq : c'' = c' := by
+        rw [he] at hs2; dsimp [SK.stmt] at hs2
+        have := (Stmt.scope.injEq ..).mp hs2
+        have := (Stmt.seq.injEq ..).mp this.2
+        exact (callWrap_inj this.1).symm
+      subst hc''_eq
+      exact .inr ⟨.mid x fn M w c'' k, hl, hs2, hwf2, hcl2, hS2, fun _ ha => ha, fun _ ha => .inl ha,
+        fun _ hv => hv, hhlS, ops, st', ow', hlow, hrun, hr', ⟨hchM, hbtM', hmc_hl'⟩⟩
   | dtor M c k =>
     intro hl m m' s' st ownMap h hwf hcl hS hlt hcd hiv hck hnv hh hr hch hhlS
     have ht := hiv.typedAt

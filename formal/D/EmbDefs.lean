@@ -1470,7 +1470,10 @@ def SK.callsHlB (P : Prog) (S R : List Var) (own : Var → Bool) (hl : List Var)
        | none => false) &&
         rs.length == zs.length && decide rs.Nodup && rs.all (fun r => R.contains r) &&
         k.callsHlB P S R own hl
-  | .mid x fn _ _ _ k => own x == fn.resOwn && !hl.contains x && k.callsHlB P S R own hl
+  | .mid x fn _ w _ k => own x == fn.resOwn && !hl.contains x && k.callsHlB P S R own hl &&
+      (match w with
+       | some (_, q) => !S.contains q && !R.contains q
+       | none => true)
   | .wrapEnd _ rb b =>
       (match rb with
        | some q => !S.contains q && !R.contains q
