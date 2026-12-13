@@ -72,6 +72,8 @@ $ `config.nu`
     // the disk tier's index: an entry per file, its body left in the file
     ( LruCache CEntry ) disk
     i dbytes
+    // min_uses: how often each key not stored yet was asked
+    ( LruCache i ) uses
 }
 
 // A zone as the workers share it, with its limits.
@@ -83,16 +85,19 @@ $ `config.nu`
     i lock_ms
     String path  // the disk tier's directory, "" for none
     i max_disk
+    b ignore_cc
+    i default_ttl
+    i min_uses
 }
 
 // A zone, its disk tier read back from the files a run before left.
 @ ch_new CacheZone cfg → Cache {
-    : ~ CZone z @ CZone { ( lru_new [CEntry] . cfg max_entries ) ( vec_new [CBusy] ) 1 0 ( lru_new [CEntry] . cfg max_entries ) 0 }
+    : ~ CZone z @ CZone { ( lru_new [CEntry] . cfg max_entries ) ( vec_new [CBusy] ) 1 0 ( lru_new [CEntry] . cfg max_entries ) 0 ( lru_new [i] ? > . cfg min_uses 1 . cfg max_entries 1 ) }
     ? > ( string_len . cfg path ) 0 {
         ?? ( dir_create_all ( string_data . cfg path ) ) { T _ → {} F _ → {} }
         ( __ch_disk_load z . cfg path . cfg max_disk )
     } {}
-    ^ @ Cache { ( locked_new [CZone] z ) . cfg max_mem . cfg max_object . cfg heur_max . cfg lock_ms ( string_clone . cfg path ) . cfg max_disk }
+    ^ @ Cache { ( locked_new [CZone] z ) . cfg max_mem . cfg max_object . cfg heur_max . cfg lock_ms ( string_clone . cfg path ) . cfg max_disk . cfg ignore_cc . cfg default_ttl . cfg min_uses }
 }
 
 @ ch_empty_entry → CEntry {
@@ -259,6 +264,7 @@ $ `config.nu`
     : ( Vec CLook ) res ( vec_new [CLook] )
     : i now ( monotonic_ms )
     : i lock_ms . c lock_ms
+    : i min_uses . c min_uses
     ( locked_update [CZone] . c z \ inout CZone z → v {
         : String dk ( __ch_dkey key )
         : ~ i gen 0
@@ -293,7 +299,16 @@ $ `config.nu`
         }
         : ~ b fill F
         : ~ i tok 0
-        ? want_fill {
+        // min_uses: a key is filled once it was asked that many times
+        : ~ b fillable want_fill
+        ? & & want_fill == found 0 > min_uses 1 {
+            : ~ i seen 0
+            ?? ( lru_peek [i] . z uses ( string_data rks ) ) { T x → { = seen x } F → {} }
+            = seen + seen 1
+            : ?i _u ( lru_put [i] . z uses ( string_data rks ) seen )
+            ? < seen min_uses { = fillable F } {}
+        } {}
+        ? fillable {
             : i bi ( ch_busy_index z ( string_data rks ) )
             ? < bi 0 {
                 = tok . z next_token

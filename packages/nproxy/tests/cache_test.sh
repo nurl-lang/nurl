@@ -235,4 +235,36 @@ total=$(cat "$W"/cdisk/* 2>/dev/null | wc -c | tr -d ' ')
 [ "$total" -le 3000 ] || fail "disk: max_disk holds ($total bytes)"
 ok "disk: max_disk holds ($total of 3000 bytes in $(ls "$W/cdisk" | wc -l | tr -d ' ') files)"
 
+# zone overrides: ignore_cache_control with default_ttl_s, and min_uses
+P_IG=$((P_HTTP + 3))
+cat > "$W/ig.toml" <<EOT
+[global]
+access_log = "off"
+[[upstream]]
+name = "app"
+servers = ["127.0.0.1:$P_UP"]
+[[cache]]
+name = "ig"
+ignore_cache_control = true
+default_ttl_s = 60
+min_uses = 2
+[[server]]
+listen = ["127.0.0.1:$P_IG"]
+location = [ { path = "/c/", proxy_pass = "app", cache = "ig" } ]
+EOT
+NURL_WORKERS=2 "$W/nproxy" -c "$W/ig.toml" > "$W/ig.log" 2>&1 & PIDS+=($!)
+G="http://127.0.0.1:$P_IG"
+for _ in $(seq 1 100); do curl -s -o /dev/null "$G/c/fresh" && break; sleep 0.05; done
+# (that first request was the key's first use: not stored)
+e0="$(stats 1)"
+body "$G/c/etag" > /dev/null
+body "$G/c/etag" > /dev/null
+e2="$(stats 1)"
+body "$G/c/etag" > /dev/null
+expect "ignore_cache_control: max-age=0 kept for default_ttl_s (no revalidation)" "$(stats 1)" "$e2"
+expect "min_uses: the first use is not stored, the second is" "${e2#count }" "$(( ${e0#count } + 2 ))"
+n0="$(stats 4)"
+body "$G/c/nostore" > /dev/null; body "$G/c/nostore" > /dev/null; body "$G/c/nostore" > /dev/null
+expect "ignore_cache_control: no-store is still never stored" "$(stats 4)" "count $(( ${n0#count } + 3 ))"
+
 echo "cache: all ok"

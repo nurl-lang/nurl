@@ -128,6 +128,9 @@ $ `stdlib/ext/env.nu`
     i lock_ms  // how long a request waits for another's fill of the same key
     String path  // the disk tier's directory, "" for none
     i max_disk  // bytes of files it holds
+    b ignore_cc  // freshness from default_ttl, not the response's Cache-Control / Expires
+    i default_ttl  // seconds (with ignore_cc)
+    i min_uses  // a response is stored once its key was asked this many times
 }
 
 : Listen {
@@ -387,7 +390,7 @@ $ `stdlib/ext/env.nu`
 
 @ __cf_spec_root → s { ^ `global:T upstream:A cache:A server:A ` }
 
-@ __cf_spec_cache → s { ^ `name:s max_mem:p max_entries:p max_object:p heuristic_max_s:i lock_timeout_ms:p path:s max_disk:p ` }
+@ __cf_spec_cache → s { ^ `name:s max_mem:p max_entries:p max_object:p heuristic_max_s:i lock_timeout_ms:p path:s max_disk:p ignore_cache_control:b default_ttl_s:i min_uses:p ` }
 
 @ __cf_spec_global → s { ^ `access_log:s client_idle_timeout_ms:p client_header_timeout_ms:p max_head_bytes:p max_body_bytes:i max_ranges:i http2:b http3:b websocket_idle_timeout_ms:p ` }
 
@@ -639,6 +642,7 @@ $ `stdlib/ext/env.nu`
         ( vec_push [CacheZone] zs @ CacheZone {
             name ( __cf_int t `max_mem` 67108864 ) ( __cf_int t `max_entries` 65536 ) ( __cf_int t `max_object` 8388608 )
             hm ( __cf_int t `lock_timeout_ms` 5000 ) ( __cf_str t `path` `` ) ( __cf_int t `max_disk` 1073741824 )
+            ( __cf_bool t `ignore_cache_control` F ) ( __cf_int t `default_ttl_s` 600 ) ( __cf_int t `min_uses` 1 )
         } )
         = k + k 1
     }

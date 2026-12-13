@@ -427,7 +427,12 @@ $ `cache.nu`
     ( vec_clear [u] . d nvary )
     ? has_vary { ( bytes_extend_bytes . d nvary tmp ) } {}
     : b vstar & has_vary ( cache_vary_star ( slice_from_vec [u] . d nvary ) )
-    ? ! ( cache_storable T . r status . . fl cr cc rc has_exp . . fl cr auth cookie vstar ) { ^ F } {}
+    // ignore_cache_control: the zone's default_ttl_s, whatever the response's
+    // Cache-Control and Expires say — but a private or no-store one is
+    // still never stored
+    : CacheCtl rc2 ? . c ignore_cc ( __pc_ignored rc ) rc
+    : b exp2 | has_exp . c ignore_cc
+    ? ! ( cache_storable T . r status . . fl cr cc rc2 exp2 . . fl cr auth cookie vstar ) { ^ F } {}
     // a body longer than the zone takes: passed on, not kept
     ? > . r clen . c max_object { ^ F } {}
     : i now ( now_seconds )
@@ -437,12 +442,12 @@ $ `cache.nu`
     : String lastmod ? ( ch_field b hs . r nhdr `last-modified` tmp ) ( bytes_to_str tmp ) ( string_new )
     : i lm ? > ( string_len lastmod ) 0 ( cache_date ( slice_of_str ( string_data lastmod ) ) ) -1
     : String etag ? ( ch_field b hs . r nhdr `etag` tmp ) ( bytes_to_str tmp ) ( string_new )
-    : i life ( cache_lifetime rc . r status date expires ? >= lm 0 lm -1 . c heur_max )
+    : i life ? . c ignore_cc ? ( cache_heuristic_status . r status ) . c default_ttl 0 ( cache_lifetime rc . r status date expires ? >= lm 0 lm -1 . c heur_max )
     : ( Vec u ) head ( vec_new [u] )
     ( __pc_stored_head b r hs cn head )
     ( vec_clear [CEntry] . d ne )
     ( vec_push [CEntry] . d ne @ CEntry {
-        0 ( arc_new [( Vec u )] head ) ( arc_new [( Vec u )] ( vec_new [u] ) ) . r status . fl req_time now date agev life rc
+        0 ( arc_new [( Vec u )] head ) ( arc_new [( Vec u )] ( vec_new [u] ) ) . r status . fl req_time now date agev life rc2
         etag lastmod 0 ( string_new ) 0 ( string_new ) 0 0
     } )
     = . fl keep T
@@ -552,10 +557,12 @@ $ `cache.nu`
     : String lastmod ? ( ch_field mb mhs mn `last-modified` tmp ) ( bytes_to_str tmp ) ( string_new )
     : i lm ? > ( string_len lastmod ) 0 ( cache_date ( slice_of_str ( string_data lastmod ) ) ) -1
     : String etag ? ( ch_field mb mhs mn `etag` tmp ) ( bytes_to_str tmp ) ( string_new )
-    : i life ( cache_lifetime rc . o status date expires ? >= lm 0 lm -1 . c heur_max )
+    // (ignore_cache_control: the zone's default_ttl_s, as when it was stored)
+    : CacheCtl rcx ? . c ignore_cc ( __pc_ignored rc ) rc
+    : i life ? . c ignore_cc ? ( cache_heuristic_status . o status ) . c default_ttl 0 ( cache_lifetime rc . o status date expires ? >= lm 0 lm -1 . c heur_max )
     : i size + + ( vec_len [u] ( arc_get [( Vec u )] . o body ) ) ( vec_len [u] head ) 256
     : CEntry e @ CEntry {
-        0 ( arc_new [( Vec u )] head ) ( arc_clone [( Vec u )] . o body ) . o status . fl req_time now date agev life rc
+        0 ( arc_new [( Vec u )] head ) ( arc_clone [( Vec u )] . o body ) . o status . fl req_time now date agev life rcx
         etag lastmod size ( string_new ) 0 ( string_clone . o file ) . o boff . o blen
     }
     // stored again only while it may be (§3): a 304 that makes it
@@ -565,7 +572,7 @@ $ `cache.nu`
     : String nvary ? nv ( bytes_to_str tmp ) ( string_new )
     : String ovary ( __pc_head_field ( arc_get [( Vec u )] . o head ) `vary` )
     : b vstar & nv ( cache_vary_star ( slice_of_str ( string_data nvary ) ) )
-    : b ok & ( cache_storable T . o status . . fl cr cc rc has_exp . . fl cr auth cookie vstar ) != 0 ( nurl_str_eq ( string_data nvary ) ( string_data ovary ) )
+    : b ok & ( cache_storable T . o status . . fl cr cc rcx | has_exp . c ignore_cc . . fl cr auth cookie vstar ) != 0 ( nurl_str_eq ( string_data nvary ) ( string_data ovary ) )
     ? ok { ( ch_store_at c . d key ( bytes_to_str . d rkey ) ( ch_dup e ) ) } { ( ch_drop c ( bytes_to_str . d rkey ) ) }
     ^ e
 }
@@ -709,7 +716,7 @@ $ `cache.nu`
 // A share of zone `ci`, for a fiber of its own.
 @ pc_cache_share Rt rt i ci → Cache {
     : Cache c ( vec_at [Cache] . rt caches ci )
-    ^ @ Cache { ( Locked_share [CZone] . c z ) . c max_bytes . c max_object . c heur_max . c lock_ms ( string_clone . c path ) . c max_disk }
+    ^ @ Cache { ( Locked_share [CZone] . c z ) . c max_bytes . c max_object . c heur_max . c lock_ms ( string_clone . c path ) . c max_disk . c ignore_cc . c default_ttl . c min_uses }
 }
 
 // The revalidation itself, on a fiber of its own: `req` (a whole GET
@@ -940,4 +947,14 @@ $ `cache.nu`
         ? < k 12 { = x >> x 4 } { = y >> y 4 }
         = k + k 1
     }
+}
+
+// A response's Cache-Control as ignore_cache_control reads it: nothing
+// but what keeps it out of a shared cache (private, no-store).
+@ __pc_ignored CacheCtl rc → CacheCtl {
+    : ~ CacheCtl x ( cc_new )
+    = . x private . rc private
+    = . x no_store . rc no_store
+    = . x present T
+    ^ x
 }

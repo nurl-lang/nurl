@@ -213,6 +213,9 @@ heuristic_max_s = 86400                      # the longest heuristic freshness (
 lock_timeout_ms = 5000                       # how long a miss waits for another's fill of its key
 path = "/var/cache/nproxy"                   # optional disk tier: survives a restart
 max_disk = 1073741824                        # bytes of files in it
+ignore_cache_control = false                 # true: freshness is default_ttl_s, not the response's
+default_ttl_s = 600                          #   Cache-Control / Expires (private, no-store still refused)
+min_uses = 1                                 # store a response once its key was asked this many times
 
 [[server]]
 listen = ["0.0.0.0:443"]
