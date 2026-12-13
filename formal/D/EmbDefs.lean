@@ -220,6 +220,19 @@ def _root_.A2.Ty.isHeapless : Ty → Bool
   | .dtor _ t => t.isHeapless
   | _ => false
 
+/-- An in-flight destructor cleanup closing `x`: either `.scope x b`,
+    `.scopeD x f b`, or an unwinding `.seq c .panic` around one (AGORA-1245).
+    Its statement is never `.skip` and never source (`src = false`). -/
+inductive DtorC (x : Var) where
+  | scope (b : Stmt)
+  | scopeD (f : Nat) (b : Stmt)
+  | unw (c : DtorC x)
+
+def DtorC.stmt {x : Var} : DtorC x → Stmt
+  | .scope b => .scope x b
+  | .scopeD f b => .scopeD x f b
+  | .unw c => .seq c.stmt .panic
+
 /-- A body with branches, loops and calls, and a call in flight. -/
 inductive SK where
   | skip
@@ -282,6 +295,19 @@ inductive SK where
   /-- `chan_close a` (AGORA-1242): closes channel `a`, returning an unowned
       integer (`put x`). -/
   | letChanClose (x a : Var) (body : SK)
+  /-- `letd x f mk s` (AGORA-1245): binds a heapless compound destructor value
+      (`pair`/`pack`/`inl`/`inr`), either with a drop flag (`own x = true`:
+      `[.new x, .jpush x x]`) or without (`own x = false`: `[.put x]`). -/
+  | letdMake (x : Var) (f : Nat) (mk : Make) (body : SK)
+  /-- `letd x f (.var y) s` (AGORA-1245): moves a destructor value from `y`
+      into `x` (`dvarOps own x y`). -/
+  | letdVar (x : Var) (f : Nat) (y : Var) (body : SK)
+  /-- `scopeD x f s` (AGORA-1245): destructor frame of `x`, running `f` on `x`
+      at scope end before dropping `x` (`endOps own x`). -/
+  | scopeD (x : Var) (f : Nat) (body : SK)
+  /-- In-flight destructor cleanup of `scopeD x f .skip` (AGORA-1245): `c` runs
+      `f` and closes `x` (`noMid = false`). -/
+  | dtorEnd (x : Var) (M : Mem) (c : DtorC x)
   /-- `panic` (AGORA-1130): no run through it ends normally, so it has no
       lowering and is placed anywhere -/
   | panic
@@ -324,6 +350,10 @@ def SK.stmt : SK → Stmt
   | .letChanSend x a y s => .letv x (.chanSend a y) s.stmt
   | .letChanRecv x w a s => .letv x (.chanRecv w a) s.stmt
   | .letChanClose x a s => .letv x (.chanClose a) s.stmt
+  | .letdMake x f mk s => .letd x f mk.rhs s.stmt
+  | .letdVar x f y s => .letd x f (.var y) s.stmt
+  | .scopeD x f s => .scopeD x f s.stmt
+  | .dtorEnd _ _ c => c.stmt
   | .panic => .panic
 
 /-- Nothing in flight anywhere: no call, no destructor. -/
@@ -355,6 +385,10 @@ def SK.noMid : SK → Prop
   | .letChanSend _ _ _ s => s.noMid
   | .letChanRecv _ _ _ s => s.noMid
   | .letChanClose _ _ s => s.noMid
+  | .letdMake _ _ _ s => s.noMid
+  | .letdVar _ _ _ s => s.noMid
+  | .scopeD _ _ s => s.noMid
+  | .dtorEnd _ _ _ => False
   | .panic => True
 
 /-- The journal registration of a call's result, when the callee hands back
@@ -451,6 +485,11 @@ def SK.ofStmt (regs : Var → List Var) (fregs : Var → Option Var) : Stmt → 
   | .letv x (.inl y b) s => (SK.ofStmt regs fregs s).map (.letMake x (.inl y b))
   | .letv x (.inr a y) s => (SK.ofStmt regs fregs s).map (.letMake x (.inr a y))
   | .letv x (.var y) s => (SK.ofStmt regs fregs s).map (.letVar x y)
+  | .letd x f (.pair y z) s => (SK.ofStmt regs fregs s).map (.letdMake x f (.pair y z))
+  | .letd x f (.pack fs te ms y cs) s => (SK.ofStmt regs fregs s).map (.letdMake x f (.pack fs te ms y cs))
+  | .letd x f (.inl y b) s => (SK.ofStmt regs fregs s).map (.letdMake x f (.inl y b))
+  | .letd x f (.inr a y) s => (SK.ofStmt regs fregs s).map (.letdMake x f (.inr a y))
+  | .letd x f (.var y) s => (SK.ofStmt regs fregs s).map (.letdVar x f y)
   | .ite c a b =>
     match SK.ofStmt regs fregs a, SK.ofStmt regs fregs b with
     | some a', some b' => some (.ite c a' b')
@@ -695,6 +734,12 @@ def endOps (own : Var → Bool) (x : Var) : List D.JOp :=
 def varOps (own : Var → Bool) (x y : Var) : List D.JOp :=
   if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]
 
+/-- The ideal chunk of a `letd` from a variable: when `x` gains a drop flag
+    from a heapless unflagged source `y`, `new x; jpush x x`; otherwise
+    `varOps own x y` (AGORA-1245). -/
+def dvarOps (own : Var → Bool) (x y : Var) : List D.JOp :=
+  if own x && !own y then [.new x, .jpush x x] else varOps own x y
+
 /-- The ideal chunk of a call: the loads, the sinks, the panic point and the
     result's operations. -/
 def callOps (rv : Var → Option Var) (fn : Fn) (x : Var) (args rs : List Var) : List D.JOp :=
@@ -756,6 +801,9 @@ def SK.noNormal : SK → Bool
   | .letChanSend _ _ _ s => s.noNormal
   | .letChanRecv _ _ _ s => s.noNormal
   | .letChanClose _ _ s => s.noNormal
+  | .letdMake _ _ _ s => s.noNormal
+  | .letdVar _ _ _ s => s.noNormal
+  | .scopeD _ _ s => s.noNormal
   | _ => false
 
 /-- `EmbE J P cfg own rv Γ s A KA C KC`: the body `s`, inside the blocks `Γ`,
@@ -895,6 +943,22 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
       Walk cfg A qs B → ShRun J KA [.put x] qs KB →
       EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
       EmbE J P cfg own rv Γ (.letChanClose x a s) A KA C KC
+  | letdMake {Γ : XS} {x : Var} {f : Nat} {mk : Make} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
+      {q : List D.JOp} :
+      Walk cfg A q B → ShRun J KA (if own x then [.new x, .jpush x x] else [.put x]) q KB →
+      EmbE J P cfg own rv Γ (.scopeD x f s) B KB C KC →
+      EmbE J P cfg own rv Γ (.letdMake x f mk s) A KA C KC
+  | letdVar {Γ : XS} {x : Var} {f : Nat} {y : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
+      {q : List D.JOp} :
+      Walk cfg A q B → ShRun J KA (dvarOps own x y) q KB →
+      EmbE J P cfg own rv Γ (.scopeD x f s) B KB C KC →
+      EmbE J P cfg own rv Γ (.letdVar x f y s) A KA C KC
+  | scopeD {Γ : XS} {x : Var} {f : Nat} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
+      EmbE J P cfg own rv (XS.push x Γ) s A KA B KB → Walk cfg B q C →
+      ShRun J KB (endOps own x) q KC → EmbE J P cfg own rv Γ (.scopeD x f s) A KA C KC
+  | scopeDX {Γ : XS} {x : Var} {f : Nat} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ} :
+      s.noNormal = true → EmbE J P cfg own rv (XS.push x Γ) s A KA B KB →
+      EmbE J P cfg own rv Γ (.scopeD x f s) A KA C KC
   /-- a panic: no lowering of it ends normally, so it ends anywhere -/
   | panic {Γ : XS} {A C : Nat × Nat} {KA KC : SZ} : EmbE J P cfg own rv Γ .panic A KA C KC
 
@@ -1113,10 +1177,20 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
         embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
     | .letChanClose x _ s =>
       chunkB J cfg n A KA [.put x] q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
+    | .letdMake x f _ s =>
+      chunkB J cfg n A KA (if own x then [.new x, .jpush x x] else [.put x]) q B KB &&
+        embBX J P cfg own rv n Γ (.scopeD x f s) e B KB C KC
+    | .letdVar x f y s =>
+      chunkB J cfg n A KA (dvarOps own x y) q B KB &&
+        embBX J P cfg own rv n Γ (.scopeD x f s) e B KB C KC
     | _ => false
   | Γ, s, .scope B KB q e, A, KA, C, KC =>
     match s with
     | .scope x s =>
+      if s.noNormal then embBX J P cfg own rv n (XTM.push x Γ) s e A KA B KB
+      else embBX J P cfg own rv n (XTM.push x Γ) s e A KA B KB &&
+        chunkB J cfg n B KB (endOps own x) q C KC
+    | .scopeD x _ s =>
       if s.noNormal then embBX J P cfg own rv n (XTM.push x Γ) s e A KA B KB
       else embBX J P cfg own rv n (XTM.push x Γ) s e A KA B KB &&
         chunkB J cfg n B KB (endOps own x) q C KC
@@ -1209,6 +1283,10 @@ def SK.vars : SK → List Var
   | .letChanSend x a y s => x :: a :: y :: s.vars
   | .letChanRecv x _ a s => x :: a :: s.vars
   | .letChanClose x a s => x :: a :: s.vars
+  | .letdMake x _ mk s => x :: (mk.args ++ s.vars)
+  | .letdVar x _ y s => x :: y :: s.vars
+  | .scopeD x _ s => x :: s.vars
+  | .dtorEnd _ _ _ => []
   | .panic => []
 
 /-- The caller's slots whose ownership the body's steps read or change, which
@@ -1249,6 +1327,10 @@ def SK.ovars (P : Prog) : SK → List Var
   | .letChanSend x a y s => x :: a :: y :: s.ovars P
   | .letChanRecv x _ a s => x :: a :: s.ovars P
   | .letChanClose x a s => x :: a :: s.ovars P
+  | .letdMake x _ mk s => x :: (mk.args ++ s.ovars P)
+  | .letdVar x _ y s => x :: y :: s.ovars P
+  | .scopeD x _ s => x :: s.ovars P
+  | .dtorEnd _ _ _ => []
   | .panic => []
 
 theorem SK.ovars_sub (P : Prog) : ∀ (s : SK), ∀ v ∈ s.ovars P, v ∈ s.vars
@@ -1260,12 +1342,16 @@ theorem SK.ovars_sub (P : Prog) : ∀ (s : SK), ∀ v ∈ s.ovars P, v ∈ s.var
   | .rbind x s, v, h | .mid x _ _ _ s, v, h => by
     simp only [SK.ovars, SK.vars, List.mem_cons] at h ⊢
     exact h.imp id (SK.ovars_sub P s v)
-  | .letMake x mk s, v, h => by
+  | .letMake x mk s, v, h | .letdMake x _ mk s, v, h => by
     simp only [SK.ovars, SK.vars, List.mem_cons, List.mem_append] at h ⊢
     exact h.imp id (Or.imp id (SK.ovars_sub P s v))
-  | .letVar x y s, v, h => by
+  | .letVar x y s, v, h | .letdVar x _ y s, v, h => by
     simp only [SK.ovars, SK.vars, List.mem_cons] at h ⊢
     exact h.imp id (Or.imp id (SK.ovars_sub P s v))
+  | .scopeD x _ s, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_cons] at h ⊢
+    exact h.imp id (SK.ovars_sub P s v)
+  | .dtorEnd _ _ _, _, h => h
   | .ite _ a b, v, h => by
     simp only [SK.ovars, SK.vars, List.mem_append] at h ⊢
     exact h.imp (SK.ovars_sub P a v) (SK.ovars_sub P b v)
@@ -1302,7 +1388,8 @@ def SK.hlVars : SK → List Var
   | .scope _ s | .rbind _ s | .while _ s | .block s | .loop s
   | .letNew _ _ s | .letExpr _ _ s | .letLend _ _ s | .letMake _ _ s
   | .letVar _ _ s | .letcall _ _ _ _ s | .mid _ _ _ _ s | .dtor _ _ s
-  | .letChanSend _ _ _ s | .letChanRecv _ _ _ s | .letChanClose _ _ s => s.hlVars
+  | .letChanSend _ _ _ s | .letChanRecv _ _ _ s | .letChanClose _ _ s
+  | .letdMake _ _ _ s | .letdVar _ _ _ s | .scopeD _ _ s => s.hlVars
   | _ => []
 
 /-- `SK.Calls` as a check, carrying `hl` (variables known to hold heapless-element
@@ -1356,6 +1443,11 @@ def SK.callsHlB (P : Prog) (S R : List Var) (own : Var → Bool) (hl : List Var)
   | .letChanSend x _ y s => !own x && !own y && !hl.contains x && s.callsHlB P S R own hl
   | .letChanRecv x _ a s => (own x || hl.contains a) && !hl.contains x && s.callsHlB P S R own hl
   | .letChanClose x _ s => !own x && !hl.contains x && s.callsHlB P S R own hl
+  | .letdMake x _ mk s => !hl.contains x && mk.args.all (fun y => !own y) &&
+      s.callsHlB P S R own hl
+  | .letdVar x _ y s => (!own y || own x) && !hl.contains x && s.callsHlB P S R own hl
+  | .scopeD _ _ s => s.callsHlB P S R own hl
+  | .dtorEnd _ _ _ => true
   | .panic => true
 
 /-- `SK.Calls` as a check: each call names a function of `P` and a register

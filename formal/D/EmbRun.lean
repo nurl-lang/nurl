@@ -160,6 +160,25 @@ theorem SK.vars_sub : ∀ (s : SK), ∀ v ∈ s.vars, v ∈ s.stmt.vars := by
     · exact .inl (.inl rfl)
     · exact .inl (.inr (.inl rfl))
     · exact .inr (ih v hs)
+  | letdMake x _ mk s ih =>
+    intro v hv
+    simp only [SK.vars, SK.stmt, Stmt.vars, List.mem_cons, List.mem_append] at hv ⊢
+    rcases hv with rfl | hmk | hs
+    · exact .inl (.inl rfl)
+    · exact .inl (.inr (by cases mk <;> simp [Make.args, Make.rhs, Rhs.vars] at hmk ⊢ <;> simp [hmk]))
+    · exact .inr (ih v hs)
+  | letdVar x _ y s ih =>
+    intro v hv
+    simp only [SK.vars, SK.stmt, Stmt.vars, Rhs.vars, List.mem_cons, List.mem_append] at hv ⊢
+    rcases hv with rfl | rfl | hs
+    · exact .inl (.inl rfl)
+    · exact .inl (.inr (.inl rfl))
+    · exact .inr (ih v hs)
+  | scopeD x _ s ih =>
+    intro v hv
+    simp only [SK.vars, SK.stmt, Stmt.vars, List.mem_cons] at hv ⊢
+    exact hv.imp id (ih v)
+  | dtorEnd _ _ _ => intro _ h; cases h
 
 /-- The invariant of a run that `stepsK_low` takes, A2's: the statement
     typed, `Inv`, `Closed`, the store's code and the statement's, `HZ`

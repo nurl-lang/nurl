@@ -845,6 +845,14 @@ theorem SK.ofStmt_sound {regs : Var → List Var} {fregs : Var → Option Var} :
         | (obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
            obtain ⟨h1, h2⟩ := ih' (by simp_wf; omega) hs
            exact ⟨by simp [SK.stmt, Lend.rhs, Make.rhs, h1], h2⟩)
+    | letd x f r s =>
+      cases r <;>
+      · unfold SK.ofStmt at h
+        first
+        | cases h
+        | (obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
+           obtain ⟨h1, h2⟩ := ih' (by simp_wf; omega) hs
+           exact ⟨by simp [SK.stmt, Make.rhs, h1], h2⟩)
     | ite c a b =>
       unfold SK.ofStmt at h
       split at h
@@ -1236,6 +1244,20 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       simp only [Bool.and_eq_true] at h
       obtain ⟨hw, hs⟩ := chunkB_sound h.1
       exact .letChanClose hw hs (ih h.2)
+    case letdMake x f mk b =>
+      have h : (chunkB J cfg n A KA.toM (if own x then [.new x, .jpush x x] else [.put x]) q B KB &&
+          embBX J P cfg own rv n (Γ.map XT.toM) (.scopeD x f b) e B KB C KC.toM) = true := h
+      rw [← SM.sz_toM KB] at h
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨hw, hs⟩ := chunkB_sound h.1
+      exact .letdMake hw hs (ih h.2)
+    case letdVar x f y b =>
+      have h : (chunkB J cfg n A KA.toM (dvarOps own x y) q B KB &&
+          embBX J P cfg own rv n (Γ.map XT.toM) (.scopeD x f b) e B KB C KC.toM) = true := h
+      rw [← SM.sz_toM KB] at h
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨hw, hs⟩ := chunkB_sound h.1
+      exact .letdVar hw hs (ih h.2)
   | scope B KB q e ih =>
     intro Γ s A C KA KC h
     cases s <;> try exact (Bool.false_ne_true h).elim
@@ -1246,6 +1268,17 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       simp only [Bool.and_eq_true] at h
       obtain ⟨hw, hs⟩ := chunkB_sound h.2
       exact .rbind (ih h.1) hw hs
+    case scopeD x f b =>
+      have h : (if b.noNormal then embBX J P cfg own rv n (XTM.push x (Γ.map XT.toM)) b e A KA.toM B KB
+        else embBX J P cfg own rv n (XTM.push x (Γ.map XT.toM)) b e A KA.toM B KB &&
+          chunkB J cfg n B KB (endOps own x) q C KC.toM) = true := h
+      rw [push_toM, ← SM.sz_toM KB] at h
+      cases hn : b.noNormal
+      · simp only [hn, Bool.false_eq_true, ite_false, Bool.and_eq_true] at h
+        obtain ⟨hw, hs⟩ := chunkB_sound h.2
+        exact .scopeD (ih h.1) hw hs
+      · simp only [hn, ite_true] at h
+        exact .scopeDX hn (ih h)
     rename_i x b
     have h : (if b.noNormal then embBX J P cfg own rv n (XTM.push x (Γ.map XT.toM)) b e A KA.toM B KB
       else embBX J P cfg own rv n (XTM.push x (Γ.map XT.toM)) b e A KA.toM B KB &&

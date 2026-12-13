@@ -1,0 +1,3 @@
+### Added
+
+- **Phase D embedding covers destructor-bearing bindings (`D.Tie.SK.letdMake`, `letdVar`, `scopeD`)** (AGORA-1245). `D.Tie.SK` now has structural forms for `.letd x f r s` where `r` is a heapless constructor (`.pair`, `.pack`, `.inl`, `.inr`) or variable (`.var`), plus in-flight destructor scope-close state (`dtorEnd` with `DtorC`), proved end-to-end in `formal/D/CallStep.lean` and `formal/D/EmbCheck.lean` (`formal/check.sh` 0 `sorry`, `[propext, Classical.choice, Quot.sound]` only). `tv_embed.nu` mirrors `.letd` in prescan, `SK.ofStmt`, `dvarOps`, and `callsHlB`. Both destructor certify programs (`destructor_reads_a_view_of_a_live_source.nu` 2/2 and `destructor_frame_left_by_an_early_return.nu` 3/3) now kernel-check `Cert.drops_embedded`.

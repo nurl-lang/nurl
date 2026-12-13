@@ -2600,6 +2600,19 @@ if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$CI" && grep -q "drops_em
     && grep -q "embedded: 1/1 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/chan_int_sent_and_received/certify.out"; then
     ok "Phase D: chan_int_sent_and_received's main (chan_new/send/recv/close) is placed in its graph (AGORA-1242)"
 else bad "Phase D: chan_int_sent_and_received's main is placed in its graph"; grep -h "embedded" "$CI" 2>/dev/null | sed 's/^/        /'; fi
+# (AGORA-1245) Destructor-bearing bindings (.letd x f r s with .pair/.pack/.inl/.inr/.var)
+# are read by SK.ofStmt (letdMake, letdVar, scopeD), so both destructor certify
+# programs have every validated function placed in its graph.
+DV="$TMP/progs/destructor_reads_a_view_of_a_live_source/destructor_reads_a_view_of_a_live_source.cert/Drops.lean"
+if grep -q "^-- embedded: _nurl_main (fn1, graph 1)$" "$DV" && grep -q "drops_embedded :" "$DV" \
+    && grep -q "embedded: 2/2 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/destructor_reads_a_view_of_a_live_source/certify.out"; then
+    ok "Phase D: destructor_reads_a_view_of_a_live_source's main (.letd) is placed in its graph (AGORA-1245)"
+else bad "Phase D: destructor_reads_a_view_of_a_live_source's main is placed in its graph"; grep -h "embedded" "$DV" 2>/dev/null | sed 's/^/        /'; fi
+DE="$TMP/progs/destructor_frame_left_by_an_early_return/destructor_frame_left_by_an_early_return.cert/Drops.lean"
+if grep -q "^-- embedded: __nurl_fn.pick (fn1, graph 1)$" "$DE" && grep -q "drops_embedded :" "$DE" \
+    && grep -q "embedded: 3/3 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/destructor_frame_left_by_an_early_return/certify.out"; then
+    ok "Phase D: destructor_frame_left_by_an_early_return's pick (.letd + early return) is placed in its graph (AGORA-1245)"
+else bad "Phase D: destructor_frame_left_by_an_early_return's pick is placed in its graph"; grep -h "embedded" "$DE" 2>/dev/null | sed 's/^/        /'; fi
 # (AGORA-1130) A push of an element that owns nothing (`SK.push`) runs no
 # operation of the ideal lowering: vec_push_len's main, its `vec_new` bound
 # where its value is made (AGORA-1190), is placed in its graph

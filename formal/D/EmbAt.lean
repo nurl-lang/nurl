@@ -269,6 +269,17 @@ theorem Make.args_ren (β : Var → Var) (mk : Make) : (mk.ren β).args = mk.arg
   cases mk <;> rfl
 
 /-- A body with its variables renamed. -/
+def DtorC.ren {x : Var} (β : Var → Var) : DtorC x → DtorC (β x)
+  | .scope b => .scope (b.rename β)
+  | .scopeD f b => .scopeD f (b.rename β)
+  | .unw c => .unw (c.ren β)
+
+theorem DtorC.stmt_ren {x : Var} (β : Var → Var) :
+    ∀ c : DtorC x, (c.ren β).stmt = c.stmt.rename β
+  | .scope _ => rfl
+  | .scopeD _ _ => rfl
+  | .unw c => by simp [DtorC.ren, DtorC.stmt, Stmt.rename, DtorC.stmt_ren β c]
+
 def SK.ren (β : Var → Var) : SK → SK
   | .skip => .skip
   | .seq a b => .seq (a.ren β) (b.ren β)
@@ -298,6 +309,10 @@ def SK.ren (β : Var → Var) : SK → SK
   | .letChanSend x a y s => .letChanSend (β x) (β a) (β y) (s.ren β)
   | .letChanRecv x w a s => .letChanRecv (β x) w (β a) (s.ren β)
   | .letChanClose x a s => .letChanClose (β x) (β a) (s.ren β)
+  | .letdMake x f mk s => .letdMake (β x) f (mk.ren β) (s.ren β)
+  | .letdVar x f y s => .letdVar (β x) f (β y) (s.ren β)
+  | .scopeD x f s => .scopeD (β x) f (s.ren β)
+  | .dtorEnd x M c => .dtorEnd (β x) M (c.ren β)
   | .panic => .panic
 
 theorem SK.stmt_ren (β : Var → Var) : ∀ s : SK, (s.ren β).stmt = s.stmt.rename β := by
@@ -327,7 +342,7 @@ theorem SK.stmt_ren (β : Var → Var) : ∀ s : SK, (s.ren β).stmt = s.stmt.re
         | succ _ =>
           simp only [SK.ren, SK.stmt, Stmt.rename]
           rw [← fold_ren]; simp [Stmt.rename, Rhs.rename, ih]
-  | _ => simp_all [SK.ren, SK.stmt, Stmt.rename, Rhs.rename, Expr.rename, Lend.rhs_ren, Make.rhs_ren]
+  | _ => simp_all [SK.ren, SK.stmt, Stmt.rename, Rhs.rename, Expr.rename, Lend.rhs_ren, Make.rhs_ren, DtorC.stmt_ren]
 
 theorem SK.vars_ren (β : Var → Var) : ∀ s : SK, (s.ren β).vars = s.vars.map β := by
   intro s
@@ -402,6 +417,19 @@ theorem SK.CallsHl.ren {β : Var → Var} (hβ : D.SlotInj β) {P : Prog} {S R :
       obtain ⟨y0, h0, rfl⟩ := List.mem_map.mp hy
       rw [hown]; exact h3 y0 h0,
      SK.CallsHl.ren hβ hown h4⟩
+  | .letdMake x _ mk s, _, ⟨h2, h3, h4⟩ =>
+    ⟨fun hm => by obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact h2 (hβ _ _ he ▸ hv0),
+     fun y hy => by
+      rw [Make.args_ren] at hy
+      obtain ⟨y0, h0, rfl⟩ := List.mem_map.mp hy
+      rw [hown]; exact h3 y0 h0,
+     SK.CallsHl.ren hβ hown h4⟩
+  | .letdVar x _ y s, _, ⟨h1, h2, h3⟩ =>
+    ⟨by rw [hown, hown]; exact h1, fun hm => by
+      obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact h2 (hβ _ _ he ▸ hv0),
+     SK.CallsHl.ren hβ hown h3⟩
+  | .scopeD _ _ s, _, h => SK.CallsHl.ren hβ hown (s := s) h
+  | .dtorEnd _ _ _, _, _ => trivial
   | .letVar x y s, _, ⟨h1, h2, h3⟩ =>
     ⟨by rw [hown, hown]; exact h1, fun hm => by
       obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact h2 (hβ _ _ he ▸ hv0),
@@ -555,6 +583,19 @@ theorem EmbE.ren {β γ : Nat → Nat} (h : Bij β γ) {J : Bool} {P : Prog} {cf
     exact .letChanRecv hw.ren (by
       rw [hown]; split <;> rename_i hox <;> simpa [hox, D.JOp.ren] using hs.ren h) ih
   | letChanClose hw hs _ ih => exact .letChanClose hw.ren (by simpa [D.JOp.ren] using hs.ren h) ih
+  | letdMake hw hs _ ih =>
+    exact .letdMake hw.ren (by
+      rw [hown]; split <;> rename_i hox <;> simpa [hox, D.JOp.ren] using hs.ren h) ih
+  | letdVar hw hs _ ih =>
+    exact .letdVar hw.ren (by
+      simp only [dvarOps, hown]
+      split <;> rename_i hox
+      · simpa [dvarOps, hox, D.JOp.ren] using hs.ren h
+      · rw [varOps_ren hown]; simpa [dvarOps, hox] using hs.ren h) ih
+  | scopeD _ hw hs ih =>
+    exact .scopeD (by rw [XS.push_ren]; exact ih) hw.ren (by rw [endOps_ren hown]; exact hs.ren h)
+  | scopeDX hn _ ih =>
+    exact .scopeDX (by rw [SK.noNormal_ren]; exact hn) (by rw [XS.push_ren]; exact ih)
   | letVar hw hs _ ih =>
     exact .letVar hw.ren (by rw [varOps_ren hown]; exact hs.ren h) ih
   | scope _ hw hs ih =>
@@ -850,6 +891,21 @@ theorem SK.stmt_ren_congr {β σ : Var → Var} :
     simp only [SK.stmt, Stmt.rename, Stmt.vars, List.mem_append, List.mem_cons] at h ⊢
     rw [h x (.inl (.inl rfl)), Rhs.rename_congr _ (fun v hv => h v (.inl (.inr hv))),
       ih hm (fun v hv => h v (.inr hv))]
+  | letdMake x _ mk k ih =>
+    intro hm h
+    simp only [SK.stmt, Stmt.rename, Stmt.vars, List.mem_append, List.mem_cons] at h ⊢
+    rw [h x (.inl (.inl rfl)), Rhs.rename_congr _ (fun v hv => h v (.inl (.inr hv))),
+      ih hm (fun v hv => h v (.inr hv))]
+  | letdVar x _ y k ih =>
+    intro hm h
+    simp only [SK.stmt, Stmt.rename, Stmt.vars, List.mem_append, List.mem_cons] at h ⊢
+    rw [h x (.inl (.inl rfl)), Rhs.rename_congr _ (fun v hv => h v (.inl (.inr hv))),
+      ih hm (fun v hv => h v (.inr hv))]
+  | scopeD x _ k ih =>
+    intro hm h
+    simp only [SK.stmt, Stmt.rename, Stmt.vars, List.mem_cons] at h ⊢
+    rw [h x (.inl rfl), ih hm (fun v hv => h v (.inr hv))]
+  | dtorEnd _ _ _ => intro hm; cases hm
   | assignExpr x e | assignVar x e =>
     intro _ h
     simp only [SK.stmt, Stmt.rename, Stmt.vars, List.mem_cons] at h ⊢
