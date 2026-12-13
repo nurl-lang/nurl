@@ -24,6 +24,9 @@ Cache-Control parsing (§5.2):
   a quoted-pair is decoded = 60
   junk after a value: invalid = 0
   space before the comma is fine = 3600
+  an unterminated quote: invalid = 0
+  a malformed public grants nothing = 0
+  public with a value grants nothing = 0
 Storable (§3, §3.5):
   200, no directives = 1
   POST = 0

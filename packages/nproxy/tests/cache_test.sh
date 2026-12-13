@@ -86,7 +86,7 @@ head_of() { curl -s -D - -o /dev/null "$@" | tr -d '\r'; }
 stats() { curl -s "http://127.0.0.1:$P_UP/stats/$1"; }
 
 # a miss, stored; then hits with the stored body
-contains "miss: Cache-Status" "$(head_of "$H/c/fresh")" "Cache-Status: nproxy; fwd=uri-miss; stored"
+contains "miss: Cache-Status" "$(head_of "$H/c/fresh")" "Cache-Status: nproxy; fwd=uri-miss"
 expect "hit: the stored body" "$(body "$H/c/fresh")" "fresh 1"
 hh="$(head_of "$H/c/fresh")"
 contains "hit: Cache-Status" "$hh" "Cache-Status: nproxy; hit; ttl="
@@ -177,7 +177,8 @@ sleep 2.2
 hh="$(curl -s -D - "$H/c/swr" | tr -d '\r')"
 contains "swr: served stale at once" "$hh" "swr 1"
 contains "swr: a stale hit (negative ttl)" "$hh" "ttl=-"
-sleep 0.5
+# (the revalidation runs on a fiber of its own: polled for, up to 5 s)
+for _ in $(seq 1 50); do [ "$(body "$H/c/swr")" = "swr 2" ] && break; sleep 0.1; done
 expect "swr: refreshed in the background" "$(body "$H/c/swr")" "swr 2"
 
 # HTTP/2 to the client: a hit through the stream
@@ -205,7 +206,7 @@ servers = ["127.0.0.1:$P_UP"]
 [[cache]]
 name = "d"
 path = "$W/cdisk"
-max_disk = 3000
+max_disk = 10000
 [[server]]
 listen = ["127.0.0.1:$P_DISK"]
 location = [
@@ -220,8 +221,9 @@ start_disk() {
 }
 start_disk
 first="$(body "$D/c/fresh")"
+body "$D/c/nocache" > /dev/null
 published() { ls "$W/cdisk" | grep -cE '^[0-9a-f]{64}-[0-9]+$' || true; }
-expect "disk: a file per response" "$(published)" "1"
+expect "disk: a file per response" "$(published)" "2"
 kill "$DP"; wait "$DP" 2>/dev/null || true
 # a temporary file a crash left, and a file that is not the cache's
 cp "$W/cdisk/$(ls "$W/cdisk" | head -1)" "$W/cdisk/$(printf '0%.0s' $(seq 1 64))-1.tmp"
@@ -230,16 +232,25 @@ start_disk
 expect "disk: a temporary file is removed at start" "$(ls "$W/cdisk" | grep -c '\.tmp$' || true)" "0"
 expect "disk: a file that is not the cache's is left alone" "$(cat "$W/cdisk/NOTES.txt")" "keep"
 dh="$(curl -s -D - "$D/c/fresh" | tr -d '\r')"
+# no-cache survives the restart: the stored response is still validated
+nc0="$(stats 12)"
+body "$D/c/nocache" > /dev/null
+expect "disk: no-cache still validated after a restart" "$(stats 12)" "count $(( ${nc0#count } + 1 ))"
 contains "disk: after a restart, a hit" "$dh" "Cache-Status: nproxy; hit"
 contains "disk: …with the stored body" "$dh" "$first"
 expect "disk: purge removes the file" "$(curl -s -X PURGE "$D/_purge/c/fresh"; published)" "purged 1
-0"
+1"
 body "$D/c/fresh" > /dev/null
 expect "disk: a range from the file" "$(curl -s -H 'Range: bytes=0-4' "$D/c/fresh")" "fresh"
-for r in fresh chunked vary private etag swr; do body "$D/c/$r" > /dev/null; done
+# the budget: three 4 KB responses do not fit in 10 000 bytes, so the
+# first one's entry goes from the disk tier, its file with it
+for r in 1 2 3; do body "$D/c/k/$r" > /dev/null; done
 total=$(find "$W/cdisk" -type f -name '*-*' -exec cat {} + | wc -c | tr -d ' ')
-[ "$total" -le 3000 ] || fail "disk: max_disk holds ($total bytes)"
-ok "disk: max_disk holds ($total of 3000 bytes in $(published) files)"
+[ "$total" -le 10000 ] || fail "disk: max_disk holds ($total bytes)"
+ok "disk: max_disk holds ($total of 10000 bytes in $(published) files)"
+# (least recently used first: no-cache's and the first one's files went,
+# the two newest stand)
+expect "disk: the oldest files went to make room" "$(published)" "2"
 
 # zone overrides: ignore_cache_control with default_ttl_s, and min_uses
 P_IG=$((P_HTTP + 3))

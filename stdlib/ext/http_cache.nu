@@ -174,6 +174,7 @@ $ `stdlib/std/time.nu`
         ~ & < p n ( __hc_ows ( slice_byte v p ) ) { = p + p 1 }
         : ~ b has F
         : ~ b quoted F
+        : ~ b open F
         : ~ i va p
         : ~ i ve p
         ? & < p n == ( slice_byte v p ) 61 {
@@ -190,7 +191,8 @@ $ `stdlib/std/time.nu`
                     ? & == ( slice_byte v p ) 92 < + p 1 n { = p + p 2 } { = p + p 1 }
                 }
                 = ve ? > p n n p
-                ? < p n { = p + p 1 } {}
+                // (no closing quote: not a value, `max-age="60` is invalid)
+                ? < p n { = p + p 1 } { = open T }
             } {
                 = va p
                 ~ & < p n ( __hc_digit_or_alpha_ok ( slice_byte v p ) ) { = p + p 1 }
@@ -200,7 +202,7 @@ $ `stdlib/std/time.nu`
         // anything else up to the next comma is not part of a directive:
         // a value followed by it (`max-age=60/x`) is not a valid one
         ~ & < p n ( __hc_ows ( slice_byte v p ) ) { = p + p 1 }
-        : b junk & < p n != ( slice_byte v p ) 44
+        : b junk | open & < p n != ( slice_byte v p ) 44
         ~ & < p n != ( slice_byte v p ) 44 { = p + p 1 }
         ? == ne na { continue } {}
         ? ( __hc_is v na ne `max-age` ) {
@@ -233,7 +235,13 @@ $ `stdlib/std/time.nu`
         ? ( __hc_is v na ne `no-store` ) { = . c no_store T continue } {}
         ? ( __hc_is v na ne `no-cache` ) { = . c no_cache T continue } {}
         ? ( __hc_is v na ne `private` ) { = . c private T continue } {}
-        ? ( __hc_is v na ne `public` ) { = . c public T continue } {}
+        // (a permission is granted only by the directive as it is written:
+        // `public/x` or `public=1` grants nothing; the restricting ones
+        // count however they are written)
+        ? ( __hc_is v na ne `public` ) {
+            ? ! | junk has { = . c public T } {}
+            continue
+        } {}
         ? ( __hc_is v na ne `must-revalidate` ) { = . c must_revalidate T continue } {}
         ? ( __hc_is v na ne `proxy-revalidate` ) { = . c proxy_revalidate T continue } {}
         ? ( __hc_is v na ne `immutable` ) { = . c immutable T continue } {}

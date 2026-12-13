@@ -238,7 +238,14 @@ $ `cache.nu`
     = . fl cr cr
     ( ch_key . cx tls b h . d key )
     // no-store: neither stored nor answered from the cache (§5.2.1.5)
-    ? . . cr cc no_store { ^ 0 } {}
+    ? . . cr cc no_store {
+        // (with only-if-cached too, nothing stored may answer: 504)
+        ? . . cr cc only_if_cached {
+            : b _w ( sv_simple cx 504 `` `` T ho )
+            ^ 2
+        } {}
+        ^ 0
+    } {}
     // a conditional or a range request goes on as it is: what comes back
     // (a 304, a 206) is not a whole response to store; a HEAD is answered
     // from a GET's entry, never stored itself
@@ -269,7 +276,7 @@ $ `cache.nu`
                 } {}
                 : b nm & . cr cond ( __pc_not_modified b . cx hs . h nhdr e )
                 // a Range request is answered from a stored 200's bytes
-                : b w ? & & . cr range ! nm == . e status 200 ( pc_serve_range cx e age b . cx hs . h nhdr . . rt cfg max_ranges ho == close 2 ) ( pc_serve cx e age nm ho == close 2 )
+                : b w ? & & & . cr range ! nm ! ho == . e status 200 ( pc_serve_range cx e age b . cx hs . h nhdr . . rt cfg max_ranges ho == close 2 ) ( pc_serve cx e age nm ho == close 2 )
                 ^ + ? w close 2 ? bg 2 0
             } {}
             // only-if-cached: a stored response that may not answer as it
@@ -442,7 +449,7 @@ $ `cache.nu`
     : String lastmod ? ( ch_field b hs . r nhdr `last-modified` tmp ) ( bytes_to_str tmp ) ( string_new )
     : i lm ? > ( string_len lastmod ) 0 ( cache_date ( slice_of_str ( string_data lastmod ) ) ) -1
     : String etag ? ( ch_field b hs . r nhdr `etag` tmp ) ( bytes_to_str tmp ) ( string_new )
-    : i life ? . c ignore_cc ? ( cache_heuristic_status . r status ) . c default_ttl 0 ( cache_lifetime rc . r status date expires ? >= lm 0 lm -1 . c heur_max )
+    : i life ? . c ignore_cc . c default_ttl ( cache_lifetime rc . r status date expires ? >= lm 0 lm -1 . c heur_max )
     : ( Vec u ) head ( vec_new [u] )
     ( __pc_stored_head b r hs cn head )
     ( vec_clear [CEntry] . d ne )
@@ -529,7 +536,20 @@ $ `cache.nu`
     }
 }
 
-@ __pc_refresh Cache c inout CFill fl CFillD d CEntry o ( Slice u ) b RespHead r ( Vec i ) hs → CEntry {
+@ __pc_refresh Cache c inout CFill fl CFillD d CEntry o0 ( Slice u ) b RespHead r ( Vec i ) hs → CEntry {
+    : ( Vec u ) tmp0 ( vec_new [u] )
+    // a 304 naming another representation (a strong ETag that is not the
+    // stored one's) does not validate this one (§4.3.4): it is not merged,
+    // and the entry stays as it was — stale, to be validated again
+    ? ( ch_field b hs . r nhdr `etag` tmp0 ) {
+        : ( Slice u ) nt ( slice_from_vec [u] tmp0 )
+        : b weak & > ( slice_len [u] nt ) 1 & == ( slice_byte nt 0 ) 87 == ( slice_byte nt 1 ) 47
+        ? & ! weak ! ( slice_bytes_eq nt ( slice_of_str ( string_data . o0 etag ) ) ) { ^ ( ch_dup o0 ) } {}
+    } {}
+    // a disk entry's body comes into memory first: the refreshed response
+    // is stored whole (a new file), and the request is answered from it
+    // even when it may no longer be stored
+    : CEntry o ( __pc_in_memory o0 )
     // the stored head, its fields updated by the 304's (§3.2): what the
     // 304 says replaces what was stored under the same name
     : ( Vec i ) cn ( vec_new [i] )
@@ -559,11 +579,11 @@ $ `cache.nu`
     : String etag ? ( ch_field mb mhs mn `etag` tmp ) ( bytes_to_str tmp ) ( string_new )
     // (ignore_cache_control: the zone's default_ttl_s, as when it was stored)
     : CacheCtl rcx ? . c ignore_cc ( __pc_ignored rc ) rc
-    : i life ? . c ignore_cc ? ( cache_heuristic_status . o status ) . c default_ttl 0 ( cache_lifetime rc . o status date expires ? >= lm 0 lm -1 . c heur_max )
+    : i life ? . c ignore_cc . c default_ttl ( cache_lifetime rc . o status date expires ? >= lm 0 lm -1 . c heur_max )
     : i size + + ( vec_len [u] ( arc_get [( Vec u )] . o body ) ) ( vec_len [u] head ) 256
     : CEntry e @ CEntry {
         0 ( arc_new [( Vec u )] head ) ( arc_clone [( Vec u )] . o body ) . o status . fl req_time now date agev life rcx
-        etag lastmod size ( string_new ) 0 ( string_clone . o file ) . o boff . o blen
+        etag lastmod size ( string_new ) 0 ( string_new ) 0 0
     }
     // stored again only while it may be (§3): a 304 that makes it
     // private or no-store, sets a cookie, or changes its Vary, takes it out
@@ -573,8 +593,24 @@ $ `cache.nu`
     : String ovary ( __pc_head_field ( arc_get [( Vec u )] . o head ) `vary` )
     : b vstar & nv ( cache_vary_star ( slice_of_str ( string_data nvary ) ) )
     : b ok & ( cache_storable T . o status . . fl cr cc rcx | has_exp . c ignore_cc . . fl cr auth cookie vstar ) != 0 ( nurl_str_eq ( string_data nvary ) ( string_data ovary ) )
-    ? ok { ( ch_store_at c . d key ( bytes_to_str . d rkey ) ( ch_dup e ) ) } { ( ch_drop c ( bytes_to_str . d rkey ) ) }
+    // (stored as a fill is: under its key, if this request's fill still
+    // owns it and no invalidation came meanwhile — a late 304 cannot put
+    // back what a purge took away)
+    ? ok { ( ch_store c . d key . fl gen ovary ( bytes_to_str . d rkey ) ( bytes_to_str . d rkey ) . fl token ( ch_dup e ) ) } { ( ch_drop c ( bytes_to_str . d rkey ) ) }
     ^ e
+}
+
+// An entry with its body in memory: a disk tier entry's read from its
+// file (the entry as it is when that fails).
+@ __pc_in_memory CEntry o → CEntry {
+    ? == 0 ( string_len . o file ) { ^ ( ch_dup o ) } {}
+    : PFile f ?? ( pfile_open ( string_data . o file ) PFILE_READ ) { T x → x F _ → { ^ ( ch_dup o ) } }
+    : ( Vec u ) body ?? ( pfile_read_vec_at f . o boff . o blen ) { T x → x F _ → { ^ ( ch_dup o ) } }
+    ? != ( vec_len [u] body ) . o blen { ^ ( ch_dup o ) } {}
+    ^ @ CEntry {
+        0 ( arc_clone [( Vec u )] . o head ) ( arc_new [( Vec u )] body ) . o status . o req_time . o resp_time . o date
+        . o age_value . o lifetime . o rc ( string_clone . o etag ) ( string_clone . o lastmod ) . o size ( string_new ) 0 ( string_new ) 0 0
+    }
 }
 
 // The value of field `lname` in a stored head (its lines joined), "".
@@ -742,6 +778,9 @@ $ `cache.nu`
     // 304 or 204, Content-Length bytes, the last chunk, or else the close
     : ~ i end -1
     : ~ b whole F
+    // (one chunk scanner for the body, fed only the bytes each read adds)
+    : ~ ChunkScan cs0 ( ck_new )
+    : ~ i scanned -1
     ~ & ! whole < ( vec_len [u] rb ) cap {
         : ~ b eof F
         ?? ( tcp_read_into up rb 65536 ) {
@@ -750,16 +789,38 @@ $ `cache.nu`
                 ? ?? e { NetClosed → T _ → F } { = eof T } { ^ }
             }
         }
+        // interim heads (103 Early Hints, a 100) come first: each is
+        // dropped, and the final head is the one read
+        : ~ b again T
+        ~ again {
+            = again F
+            : ( Slice u ) sv0 ( slice_from_vec [u] rb )
+            ? < end 0 { = end ( hd_find_end sv0 0 ) } {}
+            ? >= end 0 {
+                ?? ( hd_parse_response sv0 end hs ) {
+                    T r1 → {
+                        ? & >= . r1 status 100 < . r1 status 200 {
+                            ( bytes_drop_front rb end )
+                            = end -1
+                            = again T
+                        } {}
+                    }
+                    F _ → { ^ }
+                }
+            } {}
+        }
         : ( Slice u ) sv ( slice_from_vec [u] rb )
-        ? < end 0 { = end ( hd_find_end sv 0 ) } {}
         ? >= end 0 {
             ?? ( hd_parse_response sv end hs ) {
                 T r0 → {
                     : i bl0 - ( vec_len [u] rb ) end
                     ? | == . r0 status 304 == . r0 status 204 { = whole T } {
                         ? . r0 chunked {
-                            : ~ ChunkScan cs0 ( ck_new )
-                            = whole >= ( ck_scan cs0 ( slice_window [u] sv end bl0 ) 0 ) 0
+                            ? < scanned end { = scanned end } {}
+                            : i ce ( ck_scan cs0 sv scanned )
+                            ? == ce -2 { ^ } {}
+                            = whole >= ce 0
+                            = scanned ( vec_len [u] rb )
                         } {
                             ? >= . r0 clen 0 { = whole >= bl0 . r0 clen } { = whole eof }
                         }
@@ -860,7 +921,10 @@ $ `cache.nu`
     // If-Range by date only for a strong Last-Modified: a second or more
     // before the response's Date (RFC 9110 §8.8.2.2)
     : i lm ? > ( string_len . e lastmod ) 0 ( cache_date ( slice_of_str ( string_data . e lastmod ) ) ) -1
-    : b lm_strong & >= lm 0 <= + lm 1 . e date
+    // (and only against a Date the origin sent: the time it was received is
+    // no evidence of the origin's clock)
+    : i odate ( cache_date ( slice_of_str ( string_data ( __pc_head_field ( arc_get [( Vec u )] . e head ) `date` ) ) ) )
+    : b lm_strong & & >= lm 0 >= odate 0 <= + lm 1 odate
     : b ok | < ik 0 ( range_if_range_ok ( slice_window [u] b ( hd_value_off hs ik ) ( hd_value_len hs ik ) ) ( slice_of_str ( string_data . e etag ) ) ( slice_of_str ( string_data . e lastmod ) ) lm_strong )
     : i verdict ? & ok >= rk 0 ( range_eval ( slice_window [u] b ( hd_value_off hs rk ) ( hd_value_len hs rk ) ) size max_ranges . cx rg ) ( range_whole )
     ? == verdict ( range_whole ) { ^ ( pc_serve cx e age F ho close ) } {}
@@ -872,6 +936,8 @@ $ `cache.nu`
     ? == verdict ( range_unsatisfiable ) {
         ( bytes_extend_str o `HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: ` )
         ( range_content_range_unsat o size )
+        ( bytes_extend_str o `\r\nAge: ` )
+        ( bytes_push_int o age )
         ( bytes_extend_str o `\r\nCache-Status: ` )
         ( bytes_extend_bytes o cs )
         ( bytes_extend_str o `\r\nContent-Length: 0\r\n` )

@@ -622,6 +622,13 @@ $ `stdlib/ext/env.nu`
 }
 
 // The [[cache]] zones: a name each, once.
+// A directory as compared: without its trailing slashes.
+@ __cf_dir_key String p → String {
+    : ~ i n ( string_len p )
+    ~ & > n 1 == ( string_get p - n 1 ) 47 { = n - n 1 }
+    ^ ( string_substr p 0 n )
+}
+
 @ __cf_caches TomlValue root → !( Vec CacheZone ) String {
     : ( Vec CacheZone ) zs ( vec_new [CacheZone] )
     : ( Vec TomlValue ) ts ( __cf_tables root `cache` )
@@ -636,6 +643,22 @@ $ `stdlib/ext/env.nu`
             : String msg ( string_from `two [[cache]] zones are named ` )
             ( string_append msg name )
             ^ @ !( Vec CacheZone ) String { F msg }
+        } {}
+        // two zones on one directory would read each other's files back
+        // at start — a response of one answering the other's requests
+        : String zpath ( __cf_str t `path` `` )
+        ? > ( string_len zpath ) 0 {
+            : String zp ( __cf_dir_key zpath )
+            : ~ i q 0
+            ~ < q ( vec_len [CacheZone] zs ) {
+                : String other . ( vec_at [CacheZone] zs q ) path
+                ? & > ( string_len other ) 0 ( string_eq ( __cf_dir_key other ) zp ) {
+                    : String msg ( string_from `two [[cache]] zones share the directory ` )
+                    ( string_append msg zpath )
+                    ^ @ !( Vec CacheZone ) String { F msg }
+                } {}
+                = q + q 1
+            }
         } {}
         : i hm ( __cf_int t `heuristic_max_s` 86400 )
         ? < hm 0 { ^ @ !( Vec CacheZone ) String { F ( string_from `heuristic_max_s is 0 or more` ) } } {}

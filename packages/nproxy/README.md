@@ -227,7 +227,6 @@ tls_pq_key = "example.com-mldsa.key"
 location = [
   { path = "/", proxy_pass = "app" },
   { path = "/api/", proxy_pass = "app", cache = "main" },
-  { path = "/_purge/", purge = "main" },       # PURGE /_purge/api/x, PURGE /_purge/api/*
   { path = "/static/", alias = "/srv/www" },  # /static/a → /srv/www/a
   { path = "/img/", root = "/srv" },          # /img/a → /srv/img/a
   { exact = "/health", return = 200, body = "ok\n" },
@@ -237,6 +236,10 @@ location = [
 [[server]]
 listen = ["0.0.0.0:80"]
 location = [ { path = "/", return = 308, location = "https://example.com/" } ]
+
+[[server]]                                   # operators only: the purge endpoint has no authentication
+listen = ["127.0.0.1:8081"]
+location = [ { path = "/_purge/", purge = "main" } ]  # PURGE /_purge/api/x, PURGE /_purge/api/*
 ```
 
 `src/config.nu` documents every key.

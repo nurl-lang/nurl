@@ -459,7 +459,10 @@ c_swr-serves-stale() { local url; url=$(u "$(R 200 'Cache-Control: max-age=1, st
 def swr-background-refresh "stale-while-revalidate: the stale answer starts a revalidation"
 c_swr-background-refresh() {
     local url; url=$(u "$(R 200 'Cache-Control: max-age=1, stale-while-revalidate=600' 'Age: 10')|$(R 200 'Cache-Control: max-age=3600')")
-    fetch "$url"; fetch "$url"; sleep 1; fetch "$url"
+    fetch "$url"; fetch "$url"
+    # (the revalidation runs in the background: polled for, up to 5 s)
+    local t; for t in $(seq 1 50); do [ "$(count)" -ge 2 ] && break; sleep 0.1; done
+    for t in $(seq 1 50); do fetch "$url"; [ "$BD" = r2 ] && break; sleep 0.1; done
     eq body "$BD" r2; eq "origin requests" "$(count)" 2
 }
 def swr-past-window "stale-while-revalidate: past the window, to the origin"
@@ -492,12 +495,18 @@ def key-path "another path is another key"
 c_key-path() { local s; s=$(R 200 'Cache-Control: max-age=3600'); fetch "$(u "$s" /a)"; fetch "$(u "$s" /b)"; eq "origin requests" "$(count)" 2; }
 def key-host-case "the host is matched in any case"
 c_key-host-case() { local url; url=$(u "$(R 200 'Cache-Control: max-age=3600')"); fetch -H 'Host: Example.COM' "$url"; fetch -H 'Host: example.com' "$url"; eq "origin requests" "$(count)" 1; }
-def cache-status "Cache-Status (RFC 9211): fwd=uri-miss; stored, then hit"
-c_cache-status() { local url; url=$(u "$(R 200 'Cache-Control: max-age=3600')"); fetch "$url"; has "miss" "$(hdr Cache-Status)" "fwd=uri-miss; stored"; fetch "$url"; has "hit" "$(hdr Cache-Status)" "hit"; }
+def cache-status "Cache-Status (RFC 9211): fwd=uri-miss, then hit"
+c_cache-status() { local url; url=$(u "$(R 200 'Cache-Control: max-age=3600')"); fetch "$url"; has "miss" "$(hdr Cache-Status)" "fwd=uri-miss"; fetch "$url"; has "hit" "$(hdr Cache-Status)" "hit"; }
 
 # ── run ───────────────────────────────────────────────────────────────
 [ ${#CASES[@]} -le 512 ] || { echo "FAIL more than 512 cases: the origin has 1024 ids"; exit 1; }
 SELECT=("$@")
+# a selector that names no case is a mistake, not an empty run
+for s in "${SELECT[@]}"; do
+    known=0
+    for name in "${CASES[@]}"; do [ "$s" = "$name" ] && known=1; done
+    [ $known = 1 ] || { echo "FAIL no case is named $s"; exit 1; }
+done
 CPIDS=()
 idx=0
 for name in "${CASES[@]}"; do

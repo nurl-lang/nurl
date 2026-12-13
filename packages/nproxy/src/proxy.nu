@@ -508,11 +508,12 @@ $ `proxy_cache.nu`
     // (whatever this request does with its key, the busy mark it took
     // goes when it is done: CGuard_drop)
     : CGuard _cg ( pc_guard rt fl od )
-    // a change through an unsafe method makes the key's entries stale
-    // (RFC 9111 §4.4)
+    // a change through an unsafe method — any but the known safe ones, a
+    // method whose safety is not known (PROPPATCH) included — makes the
+    // key's entries stale (RFC 9111 §4.4)
     // (when its final response head comes: __px_response, pc_invalidate)
     : i mt0 . h method
-    : b unsafe_m & >= ci 0 | | | == mt0 ( hd_method_post ) == mt0 ( hd_method_put ) == mt0 ( hd_method_delete ) == mt0 ( hd_method_patch )
+    : b unsafe_m & >= ci 0 ! | | | == mt0 ( hd_method_get ) == mt0 ( hd_method_head ) == mt0 ( hd_method_options ) == mt0 ( hd_method_trace )
     ? unsafe_m {
         = od @ ?CFillD { T ( pc_data_new ) }
         ?? od { T d → { ( ch_key . cx tls rbs h . d key ) } F → {} }
@@ -773,7 +774,10 @@ $ `proxy_cache.nu`
     ( __px_response_head cx hb r framing recode close client10 )
     ? . fl on {
         : b keeping ? . fl fill ( pc_consider ( vec_at [Cache] . rt caches . fl ci ) fl od hb r . cx uhs . cx cn ) F
-        ( __px_cache_status . cx out fl keeping )
+        // (`stored` is not said: the store happens once the body has all
+        // come, which this head goes out before — RFC 9211 §2.6)
+        : b _k keeping
+        ( __px_cache_status . cx out fl F )
     } {}
     = . cx status . r status
     // body bytes that came with the head, after it in `out`

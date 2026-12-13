@@ -66,6 +66,9 @@ $ `stdlib/ext/http_cache.nu`
     = f + f ( eq `a quoted-pair is decoded` . ( cc `max-age="6\\0"` ) max_age 60 )
     = f + f ( eq `junk after a value: invalid` . ( cc `max-age=3600/invalid` ) max_age 0 )
     = f + f ( eq `space before the comma is fine` . ( cc `max-age=3600 , public` ) max_age 3600 )
+    = f + f ( eq `an unterminated quote: invalid` . ( cc `max-age="60` ) max_age 0 )
+    = f + f ( eq `a malformed public grants nothing` ( bit . ( cc `max-age=60, public/x` ) public ) 0 )
+    = f + f ( eq `public with a value grants nothing` ( bit . ( cc `public=1` ) public ) 0 )
 
     ( nurl_println `Storable (§3, §3.5):` )
     : CacheCtl none ( cc_new )
