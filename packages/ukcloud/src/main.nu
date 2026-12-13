@@ -625,9 +625,11 @@ $ `stdlib/ext/tar.nu`
 
 // Milliseconds left before an absolute `monotonic_ms` deadline (0 =
 // none: a full minute per request). Every request of a bounded wait
-// asks this anew, so none starts with time it no longer has; the
-// transport's timeout is per socket operation, so a request overruns the
-// deadline by at most one operation, and its answer is then discarded.
+// asks this anew, so none STARTS after the deadline. It does not bound a
+// request already started: the transport's timeout applies to each socket
+// read and write, not to the whole request, and the TCP dial has none yet
+// (ext/http.nu). A request can therefore run past the deadline; whatever
+// it answers then is discarded by the caller (`__late`).
 @ __left i deadline → i {
     ? == deadline 0 { ^ 60000 } {}
     ^ - deadline ( monotonic_ms )
