@@ -81,6 +81,18 @@ int main(void)
     env_case("GRUB's re-quoting reads the same", "\"msg=a b\" k=v",
              L("msg=a b", "k=v"));
     env_case("args= is argv's", "args=\"x y\" k=v", L("k=v"));
+    {
+        /* QEMU's AArch64 virt board: 32 virtio-mmio transports, each a
+         * `virtio_mmio.device=` token, plus the host's keys. The device
+         * list is not configuration and must not crowd the keys out. */
+        char line[4096];
+        unsigned long n = 0;
+        n += (unsigned long)snprintf(line + n, sizeof line - n, "wallclock=17 k=v");
+        for (int i = 0; i < 32; i++)
+            n += (unsigned long)snprintf(line + n, sizeof line - n,
+                                         " virtio_mmio.device=512@0x%x:%d", 0xa000000 + 0x200 * i, 48 + i);
+        env_case("the device list is not environment", line, L("wallclock=17", "k=v"));
+    }
 
     argv_case("null line", 0, L("nurl"));
     argv_case("args= quoted", "k=v args=\"alpha beta\" z=1",
@@ -126,9 +138,6 @@ int main(void)
              L("netdev.ip=10.0.10.125/30:10.0.10.126:10.0.10.126::nurl-probe:internal",
                "FOO=bar", "NPROXY_CONFIG=/x.toml", "pci=off",
                "ukp.boottimer_addr=0xd0000000",
-               "virtio_mmio.device=4K@0xc0001000:5",
-               "virtio_mmio.device=4K@0xc0002000:6",
-               "virtio_mmio.device=4K@0xc0003000:7",
                "ip=10.0.10.125/30", "gw=10.0.10.126", "dns=10.0.10.126"));
 
     argv_case("-- passes the rest through", "k=v -- a b  c", L("nurl", "a", "b", "c"));

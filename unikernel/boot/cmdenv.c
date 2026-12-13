@@ -13,7 +13,9 @@
  * the three argv scanners missed GRUB's quoting).
  *
  * ENVIRONMENT. Every `key=value` token becomes one environ entry,
- * except `args="…"` (that token is argv's). A value may be quoted to
+ * except `args="…"` (that token is argv's) and `virtio_mmio.device=…`
+ * (the hypervisor's device list, which hal/virtio.nu reads off the raw
+ * line). A value may be quoted to
  * carry spaces — GRUB re-quotes the whole line, so quotes appear
  * around values that never had them under QEMU; they are dropped,
  * which makes the two spellings read identically.
@@ -157,8 +159,14 @@ int nl_env_from_cmdline(const char *cl, char *buf, unsigned long bufsz,
             if (tok < 0) { envv[0] = 0; return -1; }
             char *t = &buf[tok];
 
-            if (!has_eq || has_prefix(t, "args=")) {
-                w = before;          /* a bare word, or argv's token */
+            /* A bare word, argv's token, or the hypervisor's device list —
+             * none is configuration. The devices are read off the raw
+             * line by hal/virtio.nu; as environment they were only a
+             * crowd (QEMU's AArch64 `virt` board alone states 32 of
+             * them, which used to push a program's own keys off the end
+             * of the list). */
+            if (!has_eq || has_prefix(t, "args=") || has_prefix(t, "virtio_mmio.device=")) {
+                w = before;
                 continue;
             }
             if (has_prefix(t, "env.vars=")) {
