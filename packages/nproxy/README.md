@@ -53,13 +53,28 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   Range requests pass through the proxy untouched, `206`s back.
 - **Fixed answers.** A location can return a status with a body, or a
   redirect.
-- **Virtual servers** are chosen by `Host` (exact or `*.suffix`, letters
-  compared without case), or by an absolute-form target's authority.
+- **Virtual servers** are chosen by `Host` (letters compared without
+  case): the server with the exact name, else the one with the longest
+  `*.suffix` over it, the first in the file on a tie, as nginx orders
+  them; or by an absolute-form target's authority.
   **Locations** are matched as exact paths first, then by the longest
-  prefix. One TLS address serves one certificate (and its ML-DSA twin).
-  The standard library's TLS server cannot yet choose a certificate by
-  SNI, so the configuration check refuses TLS servers with different
-  certificates on one address.
+  prefix.
+- **Many certificates on one address (SNI).** Each TLS server on an
+  address brings its own certificate (and ML-DSA twin), and a client is
+  shown the one whose `server_name` matches the name it asks for:
+  exact names first, then the longest `*.suffix`. The same choice is
+  made over HTTP/1.1, HTTP/2 and HTTP/3. A name no server has gets the
+  address's first server's certificate, or the handshake fails
+  (`unrecognized_name`) with `strict_sni = true`. Session tickets are
+  bound to the name they were issued for.
+- **Certificates renewed without a restart.** Certificate files changed
+  on disk (modification time, size or inode, so a symlink swap counts)
+  are read again within a second, and at once on SIGHUP. New
+  connections get the new certificate, and a handshake under way keeps
+  the one it began with, so no connection is dropped. A pair that does
+  not load (a key that is not the certificate's, a file half written) is
+  logged and the old pair stays. `nproxy -t` loads every pair, so it
+  also catches a key that does not match its certificate.
 - **Strict HTTP/1.1.** Request smuggling is refused at the parser:
   `Content-Length` together with `Transfer-Encoding`, differing
   `Content-Length`s, unknown codings, whitespace before a colon, line
@@ -237,6 +252,13 @@ location = [
 listen = ["0.0.0.0:80"]
 location = [ { path = "/", return = 308, location = "https://example.com/" } ]
 
+[[server]]                                   # another site on the same address: its own certificate (SNI)
+listen = ["0.0.0.0:443"]
+server_name = ["shop.example.org"]
+tls_cert = "shop.example.org.pem"
+tls_key = "shop.example.org.key"
+location = [ { path = "/", proxy_pass = "app" } ]
+
 [[server]]                                   # operators only: the purge endpoint has no authentication
 listen = ["127.0.0.1:8081"]
 location = [ { path = "/_purge/", purge = "main" } ]  # PURGE /_purge/api/x, PURGE /_purge/api/*
@@ -410,7 +432,10 @@ The end-to-end test starts nproxy in front of `tests/support/upstream.nu` and
 checks the routing, static files, proxying (headers, bodies, framings,
 connection reuse, a dead upstream), the smuggling refusals, pipelining,
 TLS (the hybrid group and the ML-DSA certificate, through
-`tests/support/tls_probe.nu`), the access log and the graceful stop.
+`tests/support/tls_probe.nu`), three hosts on one TLS address each shown
+its own certificate over HTTP/1.1, HTTP/2 and HTTP/3, a certificate
+renewed on disk under a live connection, the access log and the graceful
+stop.
 
 ## Layout
 

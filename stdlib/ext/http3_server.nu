@@ -15,7 +15,7 @@
 //   ( http3_server_accepted s )                                    → i   QUIC connections accepted so far
 //   ( http3_server_free s )                                        → v   early release (optional: the last
 //                                                                        owner of an H3Server releases it)
-//   ( http3_creds_load cert_path key_path )                        → QuicCreds    null (`== 0 # i . k ctl`) on error
+//   ( http3_creds_load cert_path key_path )                        → QuicCreds    empty on error (http3_creds_ok F)
 //                                                                                 (EC P-256, RSA or ML-DSA PEM)
 //   ( http3_default_tp )                                           → QuicTp       the limits this server advertises
 //
@@ -155,7 +155,9 @@ $ `stdlib/std/atomic.nu`
 
 // A draining server's turn on a connection: GOAWAY (once), and the count
 // of those not yet out kept in step. Its bytes leave when the turn
-// returns, so the turn after (an ACK's) sees them gone out.
+// returns, so the turn after sees them gone out: the drain's own second
+// turn (quic_server_post_all), or, when QUIC could not send them yet (no
+// credit), the turn an ACK or a timer brings.
 @ __h3s_drain_turn * H3ServerImpl s H3Conn h → v {
     ( h3_conn_goaway h )
     : i _o ( atomic_add . s goaway_left ( h3_conn_drain_note h F ) )
@@ -268,13 +270,13 @@ $ `stdlib/std/atomic.nu`
 @ http3_creds_load s cert_path s key_path → QuicCreds {
     ^ ?? ( _load_tls_ident cert_path key_path ) {
         T id → ( quic_creds_ident id )
-        F _ → @ QuicCreds { ( shared_null [QuicCredsImpl] ) }
+        F _ → ( quic_creds_none )
     }
 }
 
 // Did the files load? F for the empty credentials http3_creds_load
 // answers when the certificate or the key cannot be read or parsed.
-@ http3_creds_ok QuicCreds k → b { ^ != 0 ( shared_addr [QuicCredsImpl] . k ctl ) }
+@ http3_creds_ok QuicCreds k → b { ^ ( quic_creds_ok k ) }
 
 // Add the second, ML-DSA identity `tcp_listen_tls_dual` serves on the TCP
 // side, so QUIC connections get the same per-ClientHello choice

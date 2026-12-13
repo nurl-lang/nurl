@@ -546,33 +546,39 @@ $ `stdlib/std/atomic.nu`
 // An ASCII letter in lower case; every other byte as it is.
 @ __sv_lower i c → i { ^ ? & >= c 65 <= c 90 + c 32 c }
 
-// `name` (lower case, maybe "*.suffix") matches host b[off..off+len).
-@ __sv_name_match String name ( Slice u ) b i off i len → b {
+// How well server name `name` matches the host b[off, off+len): 0 not at
+// all, the suffix's length for a wildcard (*.example.com: any name ending
+// in .example.com), and more than any suffix for the exact name.
+@ __sv_name_rank String name ( Slice u ) b i off i len → i {
     : ( Slice u ) nb ( string_bytes name )
     : i nl ( slice_len [u] nb )
     ? & > nl 2 & == ( slice_byte nb 0 ) 42 == ( slice_byte nb 1 ) 46 {
-        // *.example.com: any name ending in .example.com
         : i sl - nl 1
-        ? <= len sl { ^ F } {}
+        ? <= len sl { ^ 0 } {}
         : i from - + off len sl
         : ~ i k 0
         ~ < k sl {
-            ? != ( __sv_lower ( slice_byte b + from k ) ) ( slice_byte nb + k 1 ) { ^ F } {}
+            ? != ( __sv_lower ( slice_byte b + from k ) ) ( slice_byte nb + k 1 ) { ^ 0 } {}
             = k + k 1
         }
-        ^ T
+        ^ sl
     } {}
-    ? != nl len { ^ F } {}
+    ? != nl len { ^ 0 } {}
     : ~ i k 0
     ~ < k len {
-        ? != ( __sv_lower ( slice_byte b + off k ) ) ( slice_byte nb k ) { ^ F } {}
+        ? != ( __sv_lower ( slice_byte b + off k ) ) ( slice_byte nb k ) { ^ 0 } {}
         = k + k 1
     }
-    ^ T
+    ^ 65536
 }
 
-// The server for a request on listener `li`: the one whose name matches
-// Host (its port dropped), else the address's first.
+// The server for a request on listener `li`, by Host (its port and an
+// absolute name's trailing dot dropped):
+// the one with that exact name, else the one with the longest wildcard
+// over it, the first in the file on a tie; else the address's first. The
+// same order picks a TLS client's certificate by its name (certs.nu,
+// std/tls_server.nu), so a host's certificate and its content come from
+// one server.
 @ sv_pick_server Rt rt i li ( Slice u ) b ReqHead h → i {
     : Listen lst ( vec_at [Listen] . . rt cfg listens li )
     : i ns ( vec_len [i] . lst servers )
@@ -588,6 +594,11 @@ $ `stdlib/std/atomic.nu`
         ? | < c 48 > c 57 { break } {}
         = k - k 1
     }
+    // an absolute name's trailing dot: example.com. is example.com (the
+    // configured names are kept without it, config.nu __cf_canon_name)
+    ? & > len 1 == ( slice_byte b - + off len 1 ) 46 { = len - len 1 } {}
+    : ~ i best first
+    : ~ i best_rank 0
     : ~ i j 0
     ~ < j ns {
         : i si ( vec_at [i] . lst servers j )
@@ -595,12 +606,14 @@ $ `stdlib/std/atomic.nu`
         : i nn ( vec_len [String] names )
         : ~ i q 0
         ~ < q nn {
-            ? ( __sv_name_match ( vec_at [String] names q ) b off len ) { ^ si } {}
+            : i r ( __sv_name_rank ( vec_at [String] names q ) b off len )
+            ? == r 65536 { ^ si } {}
+            ? > r best_rank { = best_rank r = best si } {}
             = q + q 1
         }
         = j + j 1
     }
-    ^ first
+    ^ best
 }
 
 // The location for the normalised path, -1 when none matches.

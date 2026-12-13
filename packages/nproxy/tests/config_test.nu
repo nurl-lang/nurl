@@ -39,7 +39,7 @@ location = [
 
 [[server]]
 listen = ["127.0.0.1:8080"]
-server_name = "other.org"
+server_name = "Other.ORG."
 location = [ { path = "/", return = 404 } ]
 `
 }
@@ -86,6 +86,8 @@ location = [ { path = "/", return = 404 } ]
             ( check ( cf_eq ( string_data . l1 host ) `0.0.0.0` ) `:9090 binds all` )
             : VServer v0 ( vec_at [VServer] . c servers 0 )
             ( check ( cf_eq ( string_data ( vec_at [String] . v0 names 0 ) ) `example.com` ) `names lower-cased` )
+            : VServer v1 ( vec_at [VServer] . c servers 1 )
+            ( check ( cf_eq ( string_data ( vec_at [String] . v1 names 0 ) ) `other.org` ) `an absolute name's dot dropped` )
             : Location f0 ( vec_at [Location] . v0 locs 0 )
             ( check & . f0 exact ( cf_eq ( string_data . f0 path ) `/health` ) `exact first` )
             : Location f1 ( vec_at [Location] . v0 locs 1 )
@@ -108,6 +110,12 @@ location = [ { path = "/", return = 404 } ]
     }
     ( check ( string_starts_with ( err_of `[[server]]
 location = [ { path = "/", proxy_pass = "nope" } ]` ) `proxy_pass names no upstream` ) `unknown upstream refused` )
+    ( check ( string_starts_with ( err_of `[[server]]
+server_name = "b.test.."
+location = [ { path = "/", return = 200 } ]` ) `server_name has an empty label` ) `a name with two trailing dots refused` )
+    ( check ( string_starts_with ( err_of `[[server]]
+server_name = "a..test"
+location = [ { path = "/", return = 200 } ]` ) `server_name has an empty label` ) `a name with an empty label refused` )
     ( check ( string_starts_with ( err_of `[[server]]
 location = [ { path = "x", return = 200 } ]` ) `a location path must start` ) `relative path refused` )
     ( check ( string_starts_with ( err_of `[[upstream]]
@@ -146,16 +154,28 @@ servers = ["h:1"]
 keepalive = -2
 [[server]]
 location = [ { path = "/", proxy_pass = "a" } ]` `upstream.keepalive must be a whole number (0 or more)` ) `negative keepalive refused` )
-    ( check ( refused `[[server]]
+    // two certificates on one TLS address: the client's name (SNI) picks
+    ?? ( config_parse `[global]
+strict_sni = true
+[[server]]
 listen = "127.0.0.1:443"
+server_name = "a.test"
 tls_cert = "a.pem"
 tls_key = "a.key"
 location = [ { path = "/", return = 200 } ]
 [[server]]
 listen = "127.0.0.1:443"
+server_name = "b.test"
 tls_cert = "b.pem"
 tls_key = "b.key"
-location = [ { path = "/", return = 200 } ]` `TLS servers with different certificates` ) `two identities on one TLS address refused` )
+location = [ { path = "/", return = 200 } ]` ) {
+        T c2 → {
+            ( check == ( vec_len [Listen] . c2 listens ) 1 `two certificates share one TLS address` )
+            ( check == ( vec_len [i] . ( vec_at [Listen] . c2 listens 0 ) servers ) 2 `both servers on it` )
+            ( check . c2 strict_sni `strict_sni read` )
+        }
+        F m → { ( nurl_eprintln ( string_data m ) ) ( check F `two certificates share one TLS address` ) }
+    }
     ( check ( refused `[[upstream]]
 name = "app group"
 servers = ["h:1"]

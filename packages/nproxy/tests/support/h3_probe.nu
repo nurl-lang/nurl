@@ -1,9 +1,11 @@
 // tests/support/h3_probe.nu — an HTTP/3 request, for tests/nproxy_test.sh.
 //
-//   h3_probe PORT METHOD PATH [BODY_BYTES] [HEADER: VALUE]
+//   h3_probe [--name NAME] [--verify] PORT METHOD PATH [BODY_BYTES] [HEADER: VALUE]
 //
-// Connects to 127.0.0.1:PORT over QUIC (name `localhost`, the certificate
-// not verified), sends one request — BODY_BYTES of `a`..`z` repeating as
+// Connects to 127.0.0.1:PORT over QUIC (name NAME, `localhost` by
+// default; the certificate verified for that name only with --verify,
+// against SSL_CERT_FILE — so a test can tell which certificate the
+// server chose), sends one request — BODY_BYTES of `a`..`z` repeating as
 // its body, and the header when one is given — and prints
 //   status=N pq=T|F len=L same=T|F ms=M
 //   <the response's fields, one `name: value` a line>
@@ -20,7 +22,11 @@ $ `stdlib/ext/http3_client.nu`
 
 @ main → i {
     : ArgParser p ( args_new `h3_probe` `one HTTP/3 request` )
+    ( args_opt p `name` 0 `NAME` `the server name asked for (default localhost)` )
+    ( args_flag p `verify` 0 `verify the certificate for NAME` )
     ? ! ( args_parse_argv p ) { ^ 2 } {}
+    : String name ( args_value_or p `name` `localhost` )
+    : i verify ? ( args_present p `verify` ) 1 0
     : ( Vec String ) av ( args_positionals p )
     ? < ( vec_len [String] av ) 3 { ( nurl_eprintln `usage: h3_probe PORT METHOD PATH [BODY_BYTES] [HEADER: VALUE]` ) ^ 2 } {}
     : i port ( nurl_str_to_int ( string_data ( vec_at [String] av 0 ) ) )
@@ -46,10 +52,10 @@ $ `stdlib/ext/http3_client.nu`
     ~ < k nb { ( vec_push [u] body # u + 97 % k 26 ) = k + k 1 }
     : ( Vec u ) want ( vec_clone [u] body )
     : i t0 ( monotonic_ms )
-    : H3Client cl ( h3_client_connect `127.0.0.1` port `localhost` 0 5000 )
+    : H3Client cl ( h3_client_connect `127.0.0.1` port ( string_data name ) verify 5000 )
     ? | == 0 # i . cl ctl ! ( h3_client_connected cl ) { ( nurl_println `status=connect-failed` ) ^ 1 } {}
     : b pq ( h3_client_is_pq cl )
-    ?? ( h3_client_request cl ( string_data method ) `https` `localhost` ( string_data path ) hs body 10000 ) {
+    ?? ( h3_client_request cl ( string_data method ) `https` ( string_data name ) ( string_data path ) hs body 10000 ) {
         T r → {
             ( nurl_print `status=` ) ( nurl_print_int . r status )
             ( nurl_print ` pq=` ) ( nurl_print ? pq `T` `F` )

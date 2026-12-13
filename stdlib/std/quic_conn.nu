@@ -58,6 +58,7 @@ $ `stdlib/std/quic_tls.nu`
 $ `stdlib/std/quic_recovery.nu`
 $ `stdlib/core/rcbox.nu`
 $ `stdlib/core/mem.nu`
+$ `stdlib/std/thread.nu`
 
 // ── error codes (RFC 9000 §20.1) ─────────────────────────────────
 @ quic_err_no_error → i { ^ 0 }
@@ -80,35 +81,51 @@ $ `stdlib/core/mem.nu`
 
 @ quic_err_application → i { ^ 12 }
 
-// Server credentials: the identity every connection presents, its key
-// prepared once (std/tls_server.nu TlsIdent), and an optional SECOND
-// identity `pq` — an ML-DSA leaf served beside the classical one to
-// clients whose signature_algorithms list it (`quic_creds_set_pq`, the
-// tls_accept_ident_dual inputs). A QuicCreds is shared by every
-// connection of a listener, and each handshake takes a count on its
-// identities; quic_creds_free is an early release (optional: the last
-// owner releases it).
-: QuicCredsImpl {
-    ( Arc TlsIdent ) id
-    ? ( Arc TlsIdent ) pq
-}
+// Server credentials: the certificates connections are shown —
+// std/tls_server.nu TlsSites: sets chosen by the client's name (SNI),
+// each an identity with its key prepared once (TlsIdent) and an optional
+// ML-DSA twin served to clients whose signature_algorithms list it
+// (`quic_creds_set_pq`, the tls_accept_ident_dual inputs). A QuicCreds
+// is shared by every connection of a listener, on every worker, and by
+// whoever renews its certificates: every copy is the same credentials,
+// and the last owner releases them. Each handshake takes a count on the
+// sites it begins with, so quic_creds_set_sites (a renewal, a host
+// added) changes what the next connection gets and never one under way.
+// The sites are a Locked's value (std/thread.nu), so the handle is Sync
+// by its fields, and a change from any thread is one under the lock.
+// quic_creds_free is an early release (optional). `ok`: F for the empty
+// credentials http3_creds_load gives when its files do not load.
+: QuicCreds { ( Locked ( Arc TlsSites ) ) sites b ok }
 
-// A QuicCreds is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
-// every copy is the same state, and the last owner releases it.
-: QuicCreds { ( Shared QuicCredsImpl ) ctl }
-
-@ QuicCreds_share QuicCreds h → QuicCreds { ^ @ QuicCreds { ( shared_clone [QuicCredsImpl] . h ctl ) } }
-
-@ QuicCreds_drop sink QuicCreds h → v {}
-
-@ __QuicCreds_ptr QuicCreds h → *QuicCredsImpl { ^ ( shared_ptr [QuicCredsImpl] . h ctl ) }
+@ QuicCreds_share QuicCreds h → QuicCreds { ^ @ QuicCreds { ( Locked_share [( Arc TlsSites )] . h sites ) . h ok } }
 
 @ quic_creds_ident ( Arc TlsIdent ) id → QuicCreds {
-    : ( Shared QuicCredsImpl ) k__box ( shared_zero [QuicCredsImpl] )
-    : *QuicCredsImpl k ( shared_ptr [QuicCredsImpl] k__box )
-    = . k id ( arc_clone [TlsIdent] id )
-    = . k pq @ ?( Arc TlsIdent ) { F }
-    ^ @ QuicCreds { k__box }
+    ^ ( quic_creds_sites ( arc_new [TlsSites] ( tls_sites_new ( tls_cert_set id @ ?( Arc TlsIdent ) { F } ) F ) ) )
+}
+
+// Credentials serving `sites` (a count on them).
+@ quic_creds_sites ( Arc TlsSites ) sites → QuicCreds {
+    ^ @ QuicCreds { ( locked_new [( Arc TlsSites )] ( arc_clone [TlsSites] sites ) ) T }
+}
+
+// Credentials that serve nothing (`ok` F): what a load that failed gives.
+@ quic_creds_none → QuicCreds {
+    : TlsSites none @ TlsSites { ( vec_new [TlsCertSet] ) ( vec_new [TlsSiteName] ) T }
+    ^ @ QuicCreds { ( locked_new [( Arc TlsSites )] ( arc_new [TlsSites] none ) ) F }
+}
+
+// Do the credentials serve anything? (F: quic_creds_none.)
+@ quic_creds_ok QuicCreds k → b { ^ . k ok }
+
+// Serve `sites` from the next connection on; those under way keep what
+// they began with.
+@ quic_creds_set_sites QuicCreds k__h ( Arc TlsSites ) sites → v {
+    ( locked_set [( Arc TlsSites )] . k__h sites ( arc_clone [TlsSites] sites ) )
+}
+
+// The sites served now (a count on them).
+@ quic_creds_get_sites QuicCreds k__h → ( Arc TlsSites ) {
+    ^ ( locked_get [( Arc TlsSites )] . k__h sites )
 }
 
 // The same from the inputs `tls_accept_dual_alpn` takes: keytype 0 = EC
@@ -118,10 +135,14 @@ $ `stdlib/core/mem.nu`
     ^ ( quic_creds_ident ( __srv_ident_of cert_chain keytype ec_priv rsa_n rsa_e rsa_d ml_level ) )
 }
 
-// Park an ML-DSA identity beside the classical one.
+// Park an ML-DSA identity beside the default classical one.
 @ quic_creds_set_pq_ident QuicCreds k__h ( Arc TlsIdent ) pq → v {
-    : *QuicCredsImpl k ( __QuicCreds_ptr k__h )
-    = . k pq @ ?( Arc TlsIdent ) { T ( arc_clone [TlsIdent] pq ) }
+    : ( Arc TlsSites ) cur ( quic_creds_get_sites k__h )
+    : TlsSites ns ( tls_sites_copy ( arc_get [TlsSites] cur ) )
+    : TlsCertSet d ( vec_at [TlsCertSet] . ns sets 0 )
+    : TlsCertSet nd ( tls_cert_set . d id @ ?( Arc TlsIdent ) { T ( arc_clone [TlsIdent] pq ) } )
+    : b _r ( tls_sites_replace ns 0 nd )
+    ( quic_creds_set_sites k__h ( arc_new [TlsSites] ns ) )
 }
 
 @ quic_creds_set_pq QuicCreds k__h ( Vec u ) pq_chain i pq_level ( Vec u ) pq_sk → v {
@@ -471,7 +492,6 @@ $ `stdlib/core/mem.nu`
 // The transport parameters this server sends: `tp` is the caller's
 // template (limits); the connection IDs are filled in here.
 @ quic_conn_new_server ( Vec u ) scid ( Vec u ) odcid ( Vec u ) peer QuicCreds creds__h ( Vec u ) alpn_prefs QuicTp tp i now → QuicConn {
-    : *QuicCredsImpl creds ( __QuicCreds_ptr creds__h )
     : QuicConn h ( __qc_new_common scid peer tp now )
     : *QuicConnImpl c ( __QuicConn_ptr h )
     ( bytes_extend_bytes . c odcid odcid )
@@ -480,8 +500,7 @@ $ `stdlib/core/mem.nu`
     : ( Vec u ) tok ( __qc_rand 16 )
     ( quic_tp_set_stateless_reset_token mine tok )
     : ( Vec u ) tpb ( quic_tp_encode mine T )
-    = . c tls ( quic_tls_srv_new . creds id alpn_prefs tpb )
-    ?? . creds pq { T a → ( quic_tls_srv_set_pq . c tls a ) F → {} }
+    = . c tls ( quic_tls_srv_new_sites ( quic_creds_get_sites creds__h ) alpn_prefs tpb )
     = . c k_rx0 ( quic_initial_keys odcid T )
     = . c k_tx0 ( quic_initial_keys odcid F )
     ^ h

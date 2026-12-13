@@ -7,7 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Break: a request goes to the server with the exact host name, then
+  the longest wildcard** (AGORA-1228). Host routing took the first server
+  in the file whose name matched, so `*.example.com` listed before
+  `api.example.com` took its requests. It now takes the exact name first,
+  then the longest `*.suffix` (a tie goes to the first), which is nginx's
+  order and the one a TLS client's certificate is chosen by. Migration:
+  only a configuration that relied on a wildcard listed first shadowing
+  an exact name changes; move that exact name into the wildcard's server.
+
 ### Added
+
+- **Several TLS sites on one address, chosen by SNI** (AGORA-1228).
+  TLS servers sharing a `listen` address no longer need one
+  certificate: each server's pair is shown to clients asking for one of
+  its `server_name`s (exact, then the longest wildcard) over HTTP/1.1,
+  HTTP/2 and HTTP/3; others get the address's first server's, or with
+  `strict_sni = true` an `unrecognized_name` alert. HTTP/3 now also
+  serves a server's ML-DSA twin, as TCP did.
+- **Certificates renewed without a restart** (AGORA-1228). Changed
+  certificate files are read again within a second, at once on SIGHUP.
+  New connections get the new pair and those under way keep theirs. A
+  pair that does not load is logged and the old one stays. `nproxy -t`
+  loads every pair and refuses a key that is not its certificate's.
 
 - **A response cache** (AGORA-1231): `[[cache]]` zones in shared
   memory (LRU within `max_mem` and `max_entries`), named by a proxying

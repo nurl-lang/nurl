@@ -405,3 +405,60 @@ RSS 21 MB warm, 28 MB at most (+7 MB); the disk tier 15 MB at most,
 3 903 files. Before std/hashmap.nu cleared tombstones at the same size,
 the LRU's index doubled under the churn and the same run reached
 +59 MB (and kept doubling).
+
+# SNI and certificate reload (AGORA-1228, same machine, 2026-12-13)
+
+Baseline: main 6c6b5ecee, recorded before the first change. The
+compiler is untouched; the standard library gains SNI selection and
+copy-on-write certificate sets (std/tls_server.nu, std/net.nu,
+std/quic_conn.nu), and nproxy gains certs.nu. nproxy on 4 workers
+(cores 0–3), clients on 4–7 and 12–15, `bench/handshakes.nu` with 64
+connections for 5 s (X25519MLKEM768, no resumption).
+
+TLS handshakes, main and branch alternated over four rounds, server
+instructions per handshake from `perf stat -p` (user / kernel):
+
+| | main | this change | Δ |
+|---|---:|---:|---:|
+| ECDSA P-256: handshakes/s | 17 593–19 080 | 17 322–18 457 | −1.7 % |
+| ECDSA P-256: user / kernel instr per handshake | 951 630 / 114 762 | 956 860 / 114 858 | +0.55 % / +0.08 % |
+| ECDSA + ML-DSA-65 twin: handshakes/s | 10 323–10 813 | 10 311–10 387 | −1.6 % |
+| ECDSA + ML-DSA-65: user / kernel instr per handshake | 2 642 284 / 124 777 | 2 639 682 / 124 838 | −0.10 % / +0.05 % |
+
+The handshake path does the same work as before when an address has one
+certificate set and no names: no SNI is parsed and nothing more is
+allocated. The +0.55 % on the ECDSA path comes with generic byte helpers
+LTO now leaves out of line, not from code the handshake runs. Classical
+clients (oha, X25519, no keep-alive, two rounds of 3 × 5 s): 25 286–26 196 req/s
+before, 25 011–25 328 after; HTTPS keep-alive c256 409–437 k before,
+399–432 k after, p99 1.0 ms both.
+
+Three sites on one address (a.test, b.test and a default), every client
+asking for the default name, so each handshake parses SNI and searches
+the names: 16 539–17 054 handshakes/s, against 17 012–17 593 for the
+one-certificate configuration in the same runs (−2.4 % on the means). Main could not
+serve this configuration.
+
+Memory: RSS at start 3 768 KB (ECDSA) and 3 800 KB (with the ML-DSA
+twin), against 3 320–3 424 and 3 440–3 560. The difference is the
+P-256 fixed-base table every ECDSA handshake builds on first use, now
+built when the key is checked against its certificate. Peak RSS after the
+runs is the same: 30 112 KB against 30 108 (ECDSA). A first version
+checked the pair by signing and verifying a CertificateVerify. That held
+on to the ML-DSA signer's working memory (+688 KB for the server's whole
+life), so the check now compares public keys instead (d·G, the RSA
+modulus, ML-DSA's `tr`).
+
+Compile (setarch -R, build/nurlc, IR only, same nurlc):
+
+| Source | main | this change | Δ |
+|---|---:|---:|---:|
+| packages/nproxy/src/main.nu | 10 455 283 253 / 104 428 KB | 10 662 189 256 / 106 588 KB | +1.98 % / +2.1 % |
+| bench/http_server.nu | 10 457 399 390 / 101 120 KB | 10 565 420 101 / 101 960 KB | +1.03 % / +0.8 % |
+
+That is the new code being compiled (SNI selection, name validation,
+the sites builders, certs.nu); the compiler is unchanged.
+
+A graceful stop with HTTP/3 also no longer waits for a client gone
+silent: it ended in about 300 ms once the last request was answered,
+where it could take up to `drain_ms` (std/quic_server.nu post_all).

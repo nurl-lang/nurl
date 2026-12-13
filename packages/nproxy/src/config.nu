@@ -22,6 +22,11 @@
 //                                   # turns range requests off
 //   websocket_idle_timeout_ms = 3600000  # (at most 30 days) a WebSocket tunnel with no byte
 //                                   # either way this long is closed
+//   strict_sni = false              # a TLS client asking for a name (SNI)
+//                                   # no server on its address has, or for
+//                                   # none, is refused (unrecognized_name)
+//                                   # rather than shown the address's
+//                                   # first certificate
 //
 // Any value may come from the environment: ${NAME}, or ${NAME:-default}
 // when it may be unset (`servers = ["${APP_HOST}:8080"]`,
@@ -44,11 +49,21 @@
 //
 //   [[server]]
 //   listen = ["0.0.0.0:443"]
-//   server_name = ["example.com", "*.example.com"]
+//   server_name = ["example.com", "*.example.com"]   # a request (by Host) and a TLS
+//                                   # client (by SNI) go to the server with
+//                                   # the exact name, else the longest
+//                                   # *.suffix over it, the first on a tie
 //   tls_cert = "ec.pem"             # a classical leaf (EC P-256 / RSA)
 //   tls_key = "ec.key"
 //   tls_pq_cert = "mldsa.pem"       # optional ML-DSA leaf beside it
 //   tls_pq_key = "mldsa.key"
+//   # Several servers may share a TLS address, each with its own
+//   # certificate: a client is shown the one whose server_name matches
+//   # the name it asks for (SNI) — exactly, else the longest *.suffix —
+//   # and otherwise the first server's on the address. Certificate and
+//   # key files changed on disk (a renewal) are served from the next
+//   # connection on, within about a second, or at once on SIGHUP; a pair
+//   # that does not load is reported and the old one stays.
 //   location = [
 //     { path = "/", proxy_pass = "app" },        # websocket = false: no upgrade passed on
 //     { path = "/static/", alias = "/srv/www" },  # /static/a → /srv/www/a
@@ -150,6 +165,7 @@ $ `stdlib/ext/env.nu`
     b http2  // HTTP/2: offered by ALPN on TLS addresses, by prior knowledge (h2c) on plain ones
     b http3  // HTTP/3: a UDP listener beside every TLS address, offered by Alt-Svc
     i ws_idle_ms  // a WebSocket (upgrade) tunnel with no byte either way this long is closed
+    b strict_sni  // TLS: refuse a client whose name (SNI) no server on its address has
     ( Vec Upstream ) upstreams
     ( Vec CacheZone ) caches
     ( Vec VServer ) servers
@@ -392,7 +408,7 @@ $ `stdlib/ext/env.nu`
 
 @ __cf_spec_cache → s { ^ `name:s max_mem:p max_entries:p max_object:p heuristic_max_s:i lock_timeout_ms:p path:s max_disk:p ignore_cache_control:b default_ttl_s:i min_uses:p ` }
 
-@ __cf_spec_global → s { ^ `access_log:s client_idle_timeout_ms:p client_header_timeout_ms:p max_head_bytes:p max_body_bytes:i max_ranges:i http2:b http3:b websocket_idle_timeout_ms:p ` }
+@ __cf_spec_global → s { ^ `access_log:s client_idle_timeout_ms:p client_header_timeout_ms:p max_head_bytes:p max_body_bytes:i max_ranges:i http2:b http3:b websocket_idle_timeout_ms:p strict_sni:b ` }
 
 @ __cf_spec_upstream → s {
     ^ `name:s servers:S balance:s keepalive:i keepalive_timeout_ms:p connect_timeout_ms:p read_timeout_ms:p max_fails:i fail_timeout_ms:p `
@@ -546,6 +562,32 @@ $ `stdlib/ext/env.nu`
 }
 
 // ── loading ────────────────────────────────────────────────────────
+
+// A server name as a client's request and TLS name are compared with
+// it: lower case, and without the trailing dot of an absolute name
+// ("Example.COM." is example.com, as std/tls_server.nu reads a TLS name).
+@ __cf_canon_name String n → String {
+    : String low ( string_to_lower n )
+    : i l ( string_len low )
+    ? & > l 1 == ( slice_byte ( string_bytes low ) - l 1 ) 46 { ^ ( string_substr low 0 - l 1 ) } {}
+    ^ low
+}
+
+// No label of `n` (a canonical name: its one trailing dot gone) is empty:
+// no leading dot, no "..", no dot left at the end ("b.test.." is not a
+// name, and stripped of one dot it would match one by TLS but not by Host).
+@ __cf_labels_ok String n → b {
+    : ( Slice u ) b ( string_bytes n )
+    : i l ( slice_len [u] b )
+    ? == l 0 { ^ F } {}
+    ? | == ( slice_byte b 0 ) 46 == ( slice_byte b - l 1 ) 46 { ^ F } {}
+    : ~ i k 1
+    ~ < k l {
+        ? & == ( slice_byte b k ) 46 == ( slice_byte b - k 1 ) 46 { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
 
 @ __cf_host_name String n → b {
     : ( Slice u ) b ( string_bytes n )
@@ -731,7 +773,16 @@ $ `stdlib/ext/env.nu`
         : ( Vec String ) given ( __cf_strs t `server_name` )
         : i gn ( vec_len [String] given )
         : ~ i j 0
-        ~ < j gn { ( vec_push [String] names ( string_to_lower ( vec_at [String] given j ) ) ) = j + j 1 }
+        ~ < j gn {
+            : String nm ( __cf_canon_name ( vec_at [String] given j ) )
+            ? ! ( __cf_labels_ok nm ) {
+                : String m ( string_from `server_name has an empty label: ` )
+                ( string_append m ( vec_at [String] given j ) )
+                ^ @ !Config String { F m }
+            } {}
+            ( vec_push [String] names nm )
+            = j + j 1
+        }
         : String cert ( __cf_str t `tls_cert` `` )
         : String key ( __cf_str t `tls_key` `` )
         : b tls > ( string_len cert ) 0
@@ -774,20 +825,6 @@ $ `stdlib/ext/env.nu`
                     ( string_append m ( vec_at [String] addrs j ) )
                     ^ @ !Config String { F m }
                 } {}
-                // One certificate per TLS address: choosing one by the
-                // name a client asks for (SNI) is not in std/tls yet, and
-                // serving the first server's to a name it does not cover
-                // would be wrong. Servers that share an identity may
-                // share the address.
-                ? tls {
-                    : VServer v0 ( vec_at [VServer] servers ( vec_at [i] . l servers 0 ) )
-                    : VServer me ( vec_at [VServer] servers sidx )
-                    ? | ! ( string_eq . v0 tls_cert . me tls_cert ) ! ( string_eq . v0 tls_pq_cert . me tls_pq_cert ) {
-                        : String m ( string_from `TLS servers with different certificates need addresses of their own: ` )
-                        ( string_append m ( vec_at [String] addrs j ) )
-                        ^ @ !Config String { F m }
-                    } {}
-                } {}
                 ( vec_push [i] . l servers sidx )
             }
             = j + j 1
@@ -804,6 +841,7 @@ $ `stdlib/ext/env.nu`
             ( __cf_bool g `http2` T )
             ( __cf_bool g `http3` T )
             ( __cf_int g `websocket_idle_timeout_ms` 3600000 )
+            ( __cf_bool g `strict_sni` F )
             ups caches servers listens
         } }
 }

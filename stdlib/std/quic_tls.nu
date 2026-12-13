@@ -8,6 +8,8 @@
 // the connection derives packet keys with `quic_keys_derive`.
 //
 //   ( quic_tls_srv_new ( Arc TlsIdent ) id alpn_prefs tp )   id: std/tls_server.nu tls_ident_*
+//   ( quic_tls_srv_new_sites ( Arc TlsSites ) sites alpn_prefs tp )   certificates chosen by the
+//                                                    client's name (SNI), std/tls_server.nu TlsSites
 //                                         → QuicTlsSrv    `tp` = encoded quic_transport_parameters body
 //   ( quic_tls_srv_set_pq s ( Arc TlsIdent ) pq ) → v   optional ML-DSA identity beside the classical one
 //   ( quic_tls_srv_free s )               → v             early release (optional: the last owner
@@ -81,9 +83,19 @@ $ `stdlib/core/rcbox.nu`
 @ __QuicTlsSrv_ptr QuicTlsSrv h → *QuicTlsSrvImpl { ^ ( shared_ptr [QuicTlsSrvImpl] . h ctl ) }
 
 @ quic_tls_srv_new ( Arc TlsIdent ) id ( Vec u ) alpn_prefs ( Vec u ) tp → QuicTlsSrv {
+    ^ ( __quic_tls_srv_on ( _srv_hs_new id alpn_prefs ) tp )
+}
+
+// The handshake choosing its certificates by the client's name (SNI)
+// from `sites`, as the TCP listener's does (std/tls_server.nu TlsSites).
+@ quic_tls_srv_new_sites ( Arc TlsSites ) sites ( Vec u ) alpn_prefs ( Vec u ) tp → QuicTlsSrv {
+    ^ ( __quic_tls_srv_on ( _srv_hs_new_sites sites alpn_prefs ) tp )
+}
+
+@ __quic_tls_srv_on sink SrvHs hs ( Vec u ) tp → QuicTlsSrv {
     : ( Shared QuicTlsSrvImpl ) s__box ( shared_zero [QuicTlsSrvImpl] )
     : *QuicTlsSrvImpl s ( shared_ptr [QuicTlsSrvImpl] s__box )
-    = . s hs ( _srv_hs_new id alpn_prefs )
+    = . s hs hs
     // EncryptedExtensions carries quic_transport_parameters (0x0039).
     : ( Vec u ) ext ( vec_with_cap [u] + 4 ( vec_len [u] tp ) )
     ( _tls_u16 ext 57 )
