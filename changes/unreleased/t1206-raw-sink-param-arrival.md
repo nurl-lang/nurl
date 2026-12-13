@@ -1,0 +1,3 @@
+### Fixed
+
+- **A function that takes a raw text as a `sink` parameter is placed in its graph** (AGORA-1206). nurlc now names the slot it copies such a parameter into (`; nurl.slot %rN name param` under `--slot-names`, as for every other parameter's copy; the code is unchanged). nurl-cert's tv now reads the parameter's arrival as it reads an owning parameter of any other type: the value made in a register and moved into the slot (`new r; copy p r; off r`, `D.Tie.FnEmb.k0`). Before, the slot was tied to no variable and the arrival read as a fresh value of the slot's own, so the body never matched. `raw_string_given_to_a_sink`'s `eat` and the `keep` of two certify programs now embed.
