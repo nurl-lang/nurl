@@ -1306,7 +1306,10 @@ def SK.hlVars : SK → List Var
   | _ => []
 
 /-- `SK.Calls` as a check, carrying `hl` (variables known to hold heapless-element
-    channels so `chanRecv` with `own x = false` is sound). -/
+    channels so `chanRecv` with `own x = false` is sound). Heapless channels
+    created inside a loop body are intentionally unsupported (`s.hlVars` disjoint
+    from `s.vars`, which `tv_embed.nu` mirrors) so `hl` grows monotonically across
+    steps without needing per-iteration fact retraction. -/
 def SK.callsHlB (P : Prog) (S R : List Var) (own : Var → Bool) (hl : List Var) : SK → Bool
   | .skip => true
   | .seq a b => a.callsHlB P S R own hl && b.callsHlB P S R own hl &&

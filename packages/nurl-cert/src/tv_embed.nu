@@ -2138,6 +2138,38 @@ $ `tv_core.nu`
 }
 
 // The call of binding `x`: its index among the calls, -1: none yet.
+// `D.Tie.SK.hlVars`: variables bound to heapless-element channels in subtree `n`.
+@ __te_sk_hl_vars TeSk sk i n ( Vec i ) out → v {
+    ? < n 0 { ^ } {}
+    : i k ( vec_at [i] . sk kind n )
+    ? & == k SKN_LETCHANNEW == ( vec_at [i] . sk y n ) 1 {
+        ( __te_add_in out ( vec_at [i] . sk x n ) )
+    } {}
+    : i a ( vec_at [i] . sk a n )
+    : i bb ( vec_at [i] . sk b n )
+    ? >= a 0 { ( __te_sk_hl_vars sk a out ) } {}
+    ? >= bb 0 { ( __te_sk_hl_vars sk bb out ) } {}
+}
+
+// Whether `v` is in `D.Tie.SK.vars` of subtree `n`.
+@ __te_sk_has_var TeSk sk i n i v → b {
+    ? < n 0 { ^ F } {}
+    : i k ( vec_at [i] . sk kind n )
+    ? ! | | | | | | | == k SKN_PANIC == k SKN_SKIP == k SKN_SEQ == k SKN_ITE == k SKN_WHILE == k SKN_BLOCK == k SKN_LOOP == k SKN_EXIT {
+        ? == ( vec_at [i] . sk x n ) v { ^ T } {}
+    } {}
+    ? & | | | | | | == k SKN_LETVAR == k SKN_ASGV == k SKN_PUSH == k SKN_EDIT == k SKN_LETCHANSEND == k SKN_LETCHANRECV == k SKN_LETCHANCLOSE == ( vec_at [i] . sk y n ) v { ^ T } {}
+    ? & == k SKN_LETCHANSEND == ( vec_at [i] . sk f n ) v { ^ T } {}
+    ? | | | == k SKN_LETCALL == k SKN_EDIT == k SKN_LETMAKE == k SKN_LETCHANNEW {
+        ? ( __te_has ( vec_at [( Vec i )] . sk args n ) v ) { ^ T } {}
+    } {}
+    : i a ( vec_at [i] . sk a n )
+    : i bb ( vec_at [i] . sk b n )
+    ? & >= a 0 ( __te_sk_has_var sk a v ) { ^ T } {}
+    ? & >= bb 0 ( __te_sk_has_var sk bb v ) { ^ T } {}
+    ^ F
+}
+
 // `D.Tie.SK.callsHlB`, mirrored over the body's nodes from `n` with `hl`
 // tracking variables bound to heapless-element channels.
 @ __te_calls_hl_ok TeCtx c TeSk sk i n ( Vec i ) rr ( Vec i ) hl → b {
@@ -2242,6 +2274,31 @@ $ `tv_core.nu`
             ? ! ( __te_has rr r ) { ^ F } {}
             : ~ i w + u 1
             ~ < w nr { ? == ( vec_at [i] rs w ) r { ^ F } {} = w + w 1 }
+            = u + u 1
+        }
+        ^ ( __te_calls_hl_ok c sk a rr hl )
+    } {}
+    ? == k SKN_SEQ {
+        : ( Vec i ) ah ( vec_new [i] )
+        ( __te_sk_hl_vars sk a ah )
+        : i nah ( vec_len [i] ah )
+        : ~ i u 0
+        ~ < u nah {
+            ? ( __te_sk_has_var sk bb ( vec_at [i] ah u ) ) { ^ F } {}
+            = u + u 1
+        }
+        ? ! ( __te_calls_hl_ok c sk a rr hl ) { ^ F } {}
+        ^ ( __te_calls_hl_ok c sk bb rr hl )
+    } {}
+    ? | == k SKN_WHILE == k SKN_LOOP {
+        // Heapless channels created inside a loop body are rejected to match
+        // `D.Tie.SK.callsHlB` (which requires `s.hlVars` disjoint from `s.vars`).
+        : ( Vec i ) sh ( vec_new [i] )
+        ( __te_sk_hl_vars sk a sh )
+        : i nsh ( vec_len [i] sh )
+        : ~ i u 0
+        ~ < u nsh {
+            ? ( __te_sk_has_var sk a ( vec_at [i] sh u ) ) { ^ F } {}
             = u + u 1
         }
         ^ ( __te_calls_hl_ok c sk a rr hl )
@@ -2486,14 +2543,14 @@ $ `tv_core.nu`
                             // One arm may have stopped early before an empty diamond;
                             // try asking the other arm to reach its partner's endpoint.
                             : TeR r2b ( __te_emb c sk g nb . p2 bi . p2 bk k1 k2 T . r1 ci . r1 ck F ( vec_new [i] ) ( vec_new [i] ) )
-                            ? . r2b ok {
+                            ? & . r2b ok & == . r2b ci . r1 ci == . r2b ck . r1 ck {
                                 = ci . r1 ci
                                 = ck . r1 ck
                                 = c1 ( __te_union . r1 k1 . r2b k1 )
                                 = c2 ( __te_inter . r1 k2 . r2b k2 )
                             } {
                                 : TeR r1b ( __te_emb c sk g na . p1 bi . p1 bk k1 k2 T . r2 ci . r2 ck F ( vec_new [i] ) ( vec_new [i] ) )
-                                ? . r1b ok {
+                                ? & . r1b ok & == . r1b ci . r2 ci == . r1b ck . r2 ck {
                                     = ci . r2 ci
                                     = ck . r2 ck
                                     = c1 ( __te_union . r1b k1 . r2 k1 )

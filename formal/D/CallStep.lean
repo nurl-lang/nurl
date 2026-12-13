@@ -161,6 +161,9 @@ def SK.CallsHl (P : Prog) (S R : List Var) (own : Var → Bool) (hl : List Var) 
   | .scope _ s => s.CallsHl P S R own hl
   | .rbind _ s => s.CallsHl P S R own hl
   | .ite _ a b => a.CallsHl P S R own hl ∧ b.CallsHl P S R own hl
+  -- Heapless channels created inside a loop body are intentionally unsupported
+  -- (`s.hlVars` disjoint from `s.vars`, mirrored in `tv_embed.nu`) so `hl`
+  -- grows monotonically across steps.
   | .while _ s => s.CallsHl P S R own hl ∧ ∀ v ∈ s.hlVars, v ∉ s.vars
   | .letcall x f args rs k =>
       x ∉ hl ∧
