@@ -43,6 +43,8 @@ $ `ctx.nu`
 $ `stdlib/ext/tunnel.nu`
 $ `stdlib/std/hash.nu`
 $ `stdlib/std/encode.nu`
+$ `cache.nu`
+$ `proxy_cache.nu`
 
 // ── the request head for the upstream ──────────────────────────────
 
@@ -446,7 +448,7 @@ $ `stdlib/std/encode.nu`
 // `ui`: the location's upstream group; `ws`: the location passes an
 // upgrade (a WebSocket) on. (A Content-Length over the body limit was
 // answered before this, serve.nu.)
-@ px_handle Rt rt inout Cx cx ( Vec u ) rb ReqHead h i ui b ws → b {
+@ px_handle Rt rt inout Cx cx ( Vec u ) rb ReqHead h i ui i ci b ws → b {
     : Upstream cfg ( vec_at [Upstream] . . rt cfg upstreams ui )
     : UpRt u ( vec_at [UpRt] . rt ups ui )
     : i mx . . rt cfg max_body
@@ -490,9 +492,41 @@ $ `stdlib/std/encode.nu`
     // a stream's WebSocket key is nproxy's own (h2.nu): its answer is
     // checked here, as the stream's client cannot
     : ( Vec u ) wskey ? & upg != . cx proto 1 ( __px_field rbs . cx hs . h nhdr `sec-websocket-key` ) ( vec_new [u] )
+    // The response cache (proxy_cache.nu): a GET or HEAD with no body
+    // may be answered from it, and one that misses may fill it.
+    : ~ CFill fl ( pc_none )
+    : ~ ? CFillD od @ ?CFillD { F }
+    ? & & & >= ci 0 ! upg | == . h method ( hd_method_get ) ho & body_done == have 0 {
+        = od @ ?CFillD { T ( pc_data_new ) }
+        : i pl ( pc_lookup rt cx rbs h ci fl od ho )
+        ? > pl 0 {
+            ? > pl 2 { ( __px_bg_refresh rt cx rbs h cfg u ci fl od ) } {}
+            ( bytes_drop_front rb hl )
+            ^ | == pl 2 == pl 4
+        } {}
+    } {}
+    // (whatever this request does with its key, the busy mark it took
+    // goes when it is done: CGuard_drop)
+    : CGuard _cg ( pc_guard rt fl od )
+    // a change through an unsafe method — any but the known safe ones, a
+    // method whose safety is not known (PROPPATCH) included — makes the
+    // key's entries stale (RFC 9111 §4.4)
+    // (when its final response head comes: __px_response, pc_invalidate)
+    : i mt0 . h method
+    : b unsafe_m & >= ci 0 ! | | | == mt0 ( hd_method_get ) == mt0 ( hd_method_head ) == mt0 ( hd_method_options ) == mt0 ( hd_method_trace )
+    ? unsafe_m {
+        = od @ ?CFillD { T ( pc_data_new ) }
+        ?? od { T d → { ( ch_key . cx tls rbs h . d key ) } F → {} }
+        = . fl inval T
+        = . fl ci ci
+    } {}
     ? ! ( __px_request_head cx rbs h cfg upg ) {
         ( sv_simple cx 400 `` `` T ho )
         ^ T
+    } {}
+    ? . fl reval {
+        = . fl reqlen - ( vec_len [u] . cx out ) 2
+        ( pc_add_validators . cx out od )
     } {}
     ( bytes_extend_slice . cx out ( slice_window [u] rbs hl have ) )
     // what the head and the body bytes used of `rb` is spent
@@ -515,7 +549,7 @@ $ `stdlib/std/encode.nu`
     ~ T {
         = attempts + attempts 1
         ? > attempts max_attempts {
-            ( sv_simple cx 502 `` `` T ho )
+            ( __px_fail cx fl od 502 ho )
             ^ T
         } {}
         // the time now, not the request's start: an attempt may follow
@@ -523,7 +557,7 @@ $ `stdlib/std/encode.nu`
         : i now ( monotonic_ms )
         = k ( up_pick u cfg tried now )
         ? < k 0 {
-            ( sv_simple cx 502 `` `` T ho )
+            ( __px_fail cx fl od 502 ho )
             ^ T
         } {}
         : UpServer srv ( vec_at [UpServer] . cfg servers k )
@@ -544,6 +578,9 @@ $ `stdlib/std/encode.nu`
         }
         ? ! reused { ( tcp_set_timeout up . cfg read_ms ) } {}
         ( up_begin u k )
+        // (when the request went: the stored response's age counts the
+        // whole exchange, RFC 9111 §4.2.3)
+        = . fl req_time ( now_seconds )
         ? ! ( __px_send up . cx out ) {
             ( up_end u k )
             ? ! reused {
@@ -553,7 +590,7 @@ $ `stdlib/std/encode.nu`
             // how much of the request got out before the failure is not
             // known: only one that may be repeated goes again
             ? ! idem {
-                ( sv_simple cx 502 `` `` T ho )
+                ( __px_fail cx fl od 502 ho )
                 ^ T
             } {}
             continue
@@ -573,7 +610,7 @@ $ `stdlib/std/encode.nu`
             } ( __px_pump_len cx up body_left )
             ? ! ok {
                 ( up_end u k )
-                ( sv_simple cx 502 `` `` T ho )
+                ( __px_fail cx fl od 502 ho )
                 ^ T
             } {}
             = body_done T
@@ -582,8 +619,18 @@ $ `stdlib/std/encode.nu`
         ( vec_clear [u] . cx ub )
         : i got ( __px_read_head cx up )
         ? >= got 0 {
-            : i r ( __px_response rt cx up h got rb upg offer wskey )
+            : i r ( __px_response rt cx up h got rb upg offer wskey fl od )
             ( up_end u k )
+            ? != & r 8 0 {
+                // the stale entry could not be validated: the request again,
+                // as it came (the validators taken back out); its answer fills
+                ( vec_truncate [u] . cx out . fl reqlen )
+                ( bytes_extend_str . cx out `\r\n` )
+                = . fl reval F
+                = . fl refuse F
+                = . fl has_old F
+                continue
+            } {}
             // a broken response counts against the server, as a failed
             // connect does (a client that went away does not)
             ? != & r 4 0 { ( up_failed u cfg k ( monotonic_ms ) ) } {}
@@ -602,23 +649,53 @@ $ `stdlib/std/encode.nu`
             } {}
             ( up_failed u cfg k ( monotonic_ms ) )
             ? | == got -3 == got -4 {
-                ( sv_simple cx ? == got -3 504 502 `` `` T ho )
+                ( __px_fail cx fl od ? == got -3 504 502 ho )
                 ^ T
             } {}
             ? == got -2 {
-                ( sv_simple cx 502 `` `` T ho )
+                ( __px_fail cx fl od 502 ho )
                 ^ T
             } {}
             // closed before a byte, on a fresh connection: the next
             // server, if this one may be asked again
             ? ! again {
-                ( sv_simple cx 502 `` `` T ho )
+                ( __px_fail cx fl od 502 ho )
                 ^ T
             } {}
             = tried | tried ( up_bit k )
         }
     }
     ^ T
+}
+
+// A stale entry answered within stale-while-revalidate: its
+// revalidation, on a fiber of its own (pc_bg_fetch), with the request's
+// head as it would go up, the entry's validators, and Connection: close.
+// When that cannot start, the key's busy mark goes now.
+@ __px_bg_refresh Rt rt inout Cx cx ( Slice u ) b ReqHead h Upstream cfg UpRt u i ci CFill fl ? CFillD od → v {
+    : i k ( up_pick u cfg 0 ( monotonic_ms ) )
+    ? | < k 0 ! ( __px_request_head cx b h cfg F ) {
+        : CGuard _g ( pc_guard rt fl od )
+        ^
+    } {}
+    ( pc_add_validators . cx out od )
+    : ( Vec u ) req ( vec_new [u] )
+    ( bytes_extend_slice req ( slice_window [u] ( slice_from_vec [u] . cx out ) 0 - ( vec_len [u] . cx out ) 2 ) )
+    ( bytes_extend_str req `Connection: close\r\n\r\n` )
+    : UpServer srv ( vec_at [UpServer] . cfg servers k )
+    : String host ( string_clone . srv host )
+    : i port . srv port
+    : i cms . cfg connect_ms
+    : i rms . cfg read_ms
+    : Cache c ( pc_cache_share rt ci )
+    : CFill f2 fl
+    ( spawn \ → v { ( pc_bg_fetch c host port cms rms req f2 od ) } )
+}
+
+// An upstream failure, answered with the request's stale entry where
+// stale-if-error allows (RFC 5861 §4), else with `code`.
+@ __px_fail inout Cx cx CFill fl ? CFillD od i code b ho → v {
+    ? ( pc_stale_on_error cx fl od ho ) {} { : b _w ( sv_simple cx code `` `` T ho ) }
 }
 
 // The response: head rewritten, body pumped. Returns bit 1 when the
@@ -628,7 +705,7 @@ $ `stdlib/std/encode.nu`
 // client sent past its head — first.
 // `offer`: the protocols the upgrade offered (its Upgrade value).
 // `wskey`: the WebSocket key a stream's upgrade carried (nproxy's own), or "".
-@ __px_response Rt rt inout Cx cx TcpConn up ReqHead h i end0 ( Vec u ) rb b upg ( Vec u ) offer ( Vec u ) wskey → i {
+@ __px_response Rt rt inout Cx cx TcpConn up ReqHead h i end0 ( Vec u ) rb b upg ( Vec u ) offer ( Vec u ) wskey inout CFill fl ? CFillD od → i {
     : ~ i end end0
     : b head_req == . h method ( hd_method_head )
     // interim responses (100, 103) are not forwarded
@@ -674,7 +751,24 @@ $ `stdlib/std/encode.nu`
         ( sv_simple cx 502 `` `` T head_req )
         ^ 5
     } {}
+    // A revalidation the upstream answered "not modified": the stale
+    // entry, refreshed, answers (RFC 9111 §4.3.4).
+    ? & . fl reval == . r status 304 {
+        : CEntry e ( pc_refresh ( vec_at [Cache] . rt caches . fl ci ) fl od ( slice_from_vec [u] . cx ub ) r . cx uhs )
+        // a 304 that did not validate the stale entry: px_handle asks again
+        // without the validators (bit 8)
+        ? . fl refuse { ^ 8 } {}
+        : i age ( cache_age . e date . e age_value . e req_time . e resp_time ( now_seconds ) )
+        : b keep_up & ! . r close == ( vec_len [u] . cx ub ) end
+        ? ( pc_serve cx e age F head_req . h close ) { ^ ( __px_bits . h close keep_up ) } { ^ 1 }
+    } {}
+    // a server error, answered with the stale entry where stale-if-error
+    // allows (its body is not read: the upstream connection goes)
+    ? & . fl has_old | | | == . r status 500 == . r status 502 == . r status 503 == . r status 504 {
+        ? ( pc_stale_on_error cx fl od head_req ) { ^ 1 } {}
+    } {}
     : b no_body | | head_req == . r status 204 == . r status 304
+    ? < . r status 400 { ( pc_invalidate rt fl od ) } {}
     // a body in a transfer coding nproxy does not decode; one with no
     // body may name it (a HEAD's, a 304's: RFC 9112 §6.1)
     ? & . r te_other ! no_body {
@@ -694,6 +788,13 @@ $ `stdlib/std/encode.nu`
         ^ 5
     } {}
     ( __px_response_head cx hb r framing recode close client10 )
+    ? . fl on {
+        : b keeping ? . fl fill ( pc_consider ( vec_at [Cache] . rt caches . fl ci ) fl od hb r . cx uhs . cx cn ) F
+        // (`stored` is not said: the store happens once the body has all
+        // come, which this head goes out before — RFC 9211 §2.6)
+        : b _k keeping
+        ( __px_cache_status . cx out fl F )
+    } {}
     = . cx status . r status
     // body bytes that came with the head, after it in `out`
     : ( Vec u ) ub . cx ub
@@ -709,6 +810,7 @@ $ `stdlib/std/encode.nu`
         = left - . r clen take
         = done == left 0
         ( bytes_extend_slice o ( slice_window [u] ( slice_from_vec [u] ub ) end take ) )
+        ( pc_tee fl od ( slice_window [u] ( slice_from_vec [u] ub ) end take ) F )
     } {}
     ? == framing 2 {
         : i e ( ck_scan_into cs ( slice_from_vec [u] ub ) end == recode 1 o )
@@ -718,6 +820,7 @@ $ `stdlib/std/encode.nu`
             ^ 5
         } {}
         : i upto ? >= e 0 e ( vec_len [u] ub )
+        ( pc_tee fl od ( slice_window [u] ( slice_from_vec [u] ub ) end - upto end ) T )
         ? == recode 0 { ( bytes_extend_slice o ( slice_window [u] ( slice_from_vec [u] ub ) end - upto end ) ) } {}
         ? < upto ( vec_len [u] ub ) { = reuse F } {}
         = done >= e 0
@@ -725,13 +828,17 @@ $ `stdlib/std/encode.nu`
     ? == framing 3 {
         ? & > have 0 == recode 2 { ( __px_chunk_head o have ) } {}
         ( bytes_extend_slice o ( slice_window [u] ( slice_from_vec [u] ub ) end have ) )
+        ( pc_tee fl od ( slice_window [u] ( slice_from_vec [u] ub ) end have ) F )
         ? & > have 0 == recode 2 { ( bytes_extend_str o `\r\n` ) } {}
         = done F
     } {}
     ? == framing 0 { ? > have 0 { = reuse F } {} } {}
     = . cx sent - ( vec_len [u] o ) hl
     ? ( cx_write cx o ) {} { ^ 1 }
-    ? done { ^ ( __px_bits close reuse ) } {}
+    ? done {
+        ( __px_cache_done rt fl od )
+        ^ ( __px_bits close reuse )
+    } {}
     // the rest of the body
     : ~ i ask ( cx_ub_first )
     ~ T {
@@ -747,14 +854,19 @@ $ `stdlib/std/encode.nu`
                 // passed off as a whole one.
                 : b eof ?? e { NetClosed → T _ → F }
                 ? & eof == recode 2 {
+                    ( __px_cache_done rt fl od )
                     ? ( cx_write_str cx `0\r\n\r\n` ) { ^ ( __px_bits close F ) } { ^ 1 }
                 } {}
                 // only a close-delimited body ends by a close
-                ? & eof == framing 3 { ^ 1 } {}
+                ? & eof == framing 3 {
+                    ( __px_cache_done rt fl od )
+                    ^ 1
+                } {}
                 ^ 5
             }
         }
         : i n ( vec_len [u] ub )
+        ( pc_tee fl od ( slice_from_vec [u] ub ) == framing 2 )
         = ask ( cx_ub_next want n )
         : ~ b fin F
         ? == framing 1 {
@@ -791,9 +903,29 @@ $ `stdlib/std/encode.nu`
             } {}
             = . cx sent + . cx sent ( vec_len [u] o )
         }
-        ? fin { ^ ( __px_bits close reuse ) } {}
+        ? fin {
+            ( __px_cache_done rt fl od )
+            ^ ( __px_bits close reuse )
+        } {}
     }
     ^ 1
+}
+
+// The kept body has all come: into the zone.
+@ __px_cache_done Rt rt inout CFill fl ? CFillD od → v {
+    ? . fl keep { ( pc_finish ( vec_at [Cache] . rt caches . fl ci ) fl od ) } {}
+    ? . fl retire { ( pc_retire_late ( vec_at [Cache] . rt caches . fl ci ) fl od ) } {}
+}
+
+// Cache-Status on a forwarded response (RFC 9211 §2.2): why it went to
+// the upstream, and whether it is being stored. `o` ends with the head's
+// blank line.
+@ __px_cache_status ( Vec u ) o CFill fl b stored → v {
+    ( vec_truncate [u] o - ( vec_len [u] o ) 2 )
+    ( bytes_extend_str o `Cache-Status: ` )
+    : s fwd ? . fl has_old `stale` ? . fl fill `uri-miss` `bypass`
+    ( cache_status_fwd o `nproxy` fwd stored F )
+    ( bytes_extend_str o `\r\n\r\n` )
 }
 
 // The head a stream's client gets for a switch (RFC 8441 §5, RFC 9220

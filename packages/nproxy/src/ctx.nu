@@ -26,6 +26,7 @@ $ `chunked.nu`
 $ `config.nu`
 $ `upstream.nu`
 $ `log.nu`
+$ `cache.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/waker.nu`
 $ `stdlib/std/atomic.nu`
@@ -62,6 +63,7 @@ $ `stdlib/std/atomic.nu`
     // the loops of the HTTP/2 connections open now: a stop wakes them, so
     // an idle one says GOAWAY at once
     ( Locked ( Vec Waker ) ) h2loops
+    ( Vec Cache ) caches  // the response cache zones, as Config.caches
 }
 
 : Cx {

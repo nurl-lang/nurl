@@ -139,7 +139,41 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   tunnel ends: status `101` (`200` on a stream), the bytes sent to the
   client and the tunnel's lifetime.
 
-Not yet supported: response caching.
+- **A response cache** (RFC 9111) per location, in shared memory: a
+  `[[cache]]` zone (a byte budget and an entry count, LRU) that a
+  location names with `cache = "zone"`. What may be stored, for how
+  long, and when a stored response may answer follow RFC 9111 for a
+  shared cache (stdlib/ext/http_cache.nu): `private`, `no-store`,
+  `Set-Cookie` and `Vary: *` are never stored, Authorization only with
+  `public`, `must-revalidate` or `s-maxage`; freshness from s-maxage,
+  max-age, Expires, or a capped heuristic. A stale entry with a
+  validator is revalidated (`If-None-Match` / `If-Modified-Since`), and
+  a `304` refreshes it. Within stale-while-revalidate a stale entry
+  answers at once and a fiber revalidates it in the background.
+  stale-if-error, max-stale, min-fresh, `no-cache` and `Pragma: no-cache`
+  are honoured.
+  Responses vary by their `Vary` fields. HEAD and conditional requests
+  are answered from a stored GET. Concurrent misses on one key make one
+  upstream request; the others wait for it, up to `lock_timeout_ms`. A
+  successful POST, PUT, DELETE or PATCH makes the key's entries stale.
+  Every answer through a cached location carries `Cache-Status`
+  (RFC 9211) and a hit carries `Age`. Bodies are kept as they stream to
+  the client, never gathered first. A response over `max_object` is
+  passed on, not kept. A location with `purge = "zone"` is that zone's
+  purge endpoint: `PURGE` (or `DELETE`) of its prefix plus a path makes
+  that URL's entries stale, and a trailing `*` does so for every URL it
+  begins. The answer is `200 purged N` or `404`. Put it on an address
+  only operators reach.
+
+  With `path` set, a zone has a disk tier as well: every stored response
+  is also a file there (named by its key's SHA-256, written whole or not
+  at all), its body sent by sendfile. The files are read back at start,
+  so the cache survives a restart, and `max_disk` bounds them (least
+  recently used first). Purges and invalidations remove their files.
+
+  A Range request a stored `200` can answer gets its bytes from it
+  (`206`, multipart for several ranges, `416`, If-Range honoured); one
+  with nothing stored goes to the upstream as it is, and is not stored.
 
 ## Use
 
@@ -170,6 +204,19 @@ read_timeout_ms = 60000
 max_fails = 1
 fail_timeout_ms = 10000
 
+[[cache]]                                    # a response cache zone (RFC 9111)
+name = "main"
+max_mem = 67108864                           # bytes of responses held
+max_entries = 65536
+max_object = 8388608                         # a larger response is passed on, not stored
+heuristic_max_s = 86400                      # the longest heuristic freshness (Last-Modified)
+lock_timeout_ms = 5000                       # how long a miss waits for another's fill of its key
+path = "/var/cache/nproxy"                   # optional disk tier: survives a restart
+max_disk = 1073741824                        # bytes of files in it
+ignore_cache_control = false                 # true: freshness is default_ttl_s, not the response's
+default_ttl_s = 600                          #   Cache-Control / Expires (private, no-store still refused)
+min_uses = 1                                 # store a response once its key was asked this many times
+
 [[server]]
 listen = ["0.0.0.0:443"]
 server_name = ["example.com", "*.example.com"]
@@ -179,6 +226,7 @@ tls_pq_cert = "example.com-mldsa.pem"        # optional ML-DSA certificate
 tls_pq_key = "example.com-mldsa.key"
 location = [
   { path = "/", proxy_pass = "app" },
+  { path = "/api/", proxy_pass = "app", cache = "main" },
   { path = "/static/", alias = "/srv/www" },  # /static/a → /srv/www/a
   { path = "/img/", root = "/srv" },          # /img/a → /srv/img/a
   { exact = "/health", return = 200, body = "ok\n" },
@@ -188,6 +236,10 @@ location = [
 [[server]]
 listen = ["0.0.0.0:80"]
 location = [ { path = "/", return = 308, location = "https://example.com/" } ]
+
+[[server]]                                   # operators only: the purge endpoint has no authentication
+listen = ["127.0.0.1:8081"]
+location = [ { path = "/_purge/", purge = "main" } ]  # PURGE /_purge/api/x, PURGE /_purge/api/*
 ```
 
 `src/config.nu` documents every key.
@@ -262,9 +314,19 @@ post-quantum handshakes, since oha's TLS stack only negotiates X25519.
 | HTTP, fixed answer, 256 connections | **155 100** (2.1 ms) | 130 600 (3.8 ms) |
 | HTTPS, fixed answer, 256 connections | **131 400** (2.6 ms) | 75 000 (6.5 ms) |
 | HTTPS, proxied, 256 connections | **77 100** (4.2 ms) | 47 300 (9.9 ms) |
+| HTTP, cache hit, 50 connections | **106 100** (1.3 ms) | 67 700 (**1.1 ms**) |
+| HTTP, cache hit, 256 connections | **105 700** (7.6 ms) | 67 900 (**4.3 ms**) |
 | TLS handshakes, X25519 + ECDSA (oha) | **9 580** | 4 510 |
 | TLS handshakes, X25519MLKEM768 + ECDSA | **7 290** | 4 110 |
 | TLS handshakes, X25519MLKEM768 + ML-DSA-65 | 4 310 | — |
+
+The cache rows store one 8-byte response (`max-age=60`) and ask for it
+200 000 times: nproxy's `[[cache]]` zone against nginx's `proxy_cache`,
+both warmed (`bench/cache_vs_nginx.sh`). nproxy answers more requests,
+and nginx's tail latency is lower. `bench/cache_soak.sh` holds the
+budgets under load: 120 s of requests, each for a new key (1.4 million
+misses, fills and evictions), grew nproxy's RSS by 7 MB against an 8 MB
+`max_mem`, and the disk tier stayed under its 16 MB `max_disk`.
 
 Both servers ran at about 300 % CPU in the handshake rows. For
 reference, the upstream alone serves about 146 000 requests a second
@@ -339,6 +401,8 @@ nproxy used the equivalent `nproxy.toml` (`access_log = "off"`,
 ./nurl.sh packages/nproxy/tests/head_test.nu /tmp/t && /tmp/t     # parser, chunked scanner
 ./nurl.sh packages/nproxy/tests/config_test.nu /tmp/t && /tmp/t   # configuration
 packages/nproxy/tests/nproxy_test.sh                              # end to end (needs curl)
+packages/nproxy/tests/cache_test.sh                               # the response cache, end to end
+packages/nproxy/tests/cache_conformance.sh                        # the cache against RFC 9111 (tests/CONFORMANCE.md)
 packages/nproxy/tests/unikernel_test.sh                           # the same program as a unikernel guest (needs qemu)
 ```
 
@@ -358,6 +422,8 @@ TLS (the hybrid group and the ML-DSA certificate, through
 | `src/upstream.nu` | upstream state shared by every worker: picks, pools, health |
 | `src/ctx.nu` | the connection context, path normalisation, server and location choice |
 | `src/proxy.nu` | proxying one request: the forwarded head, bodies, retries |
+| `src/cache.nu` | the response cache's zones: entries, keys, coalescing, the byte budget |
+| `src/proxy_cache.nu` | the cache in the proxy's exchange: lookup, revalidation, keeping a body |
 | `src/static.nu` | static files |
 | `src/log.nu` | the access log |
 | `src/serve.nu` | listeners, the request loop, the stop |

@@ -356,3 +356,52 @@ Compile (instructions, IR only): bench/http_server.nu 10 833 705 625 →
 9 661 968 292 (+2.4 %): extended CONNECT, the tunnel, the steering and
 batching paths are new code these programs compile. compiler/nurlc.nu is
 unchanged.
+
+## The response cache (AGORA-1231)
+
+Measured against main e033f4df9 built with the same nurlc. Run time:
+`perf stat -e instructions:u,instructions:k` on the proxy over 200 000
+requests, `oha -c 64`, two workers, after a 20 000-request warm-up; each
+row two runs.
+
+| | before | after |
+|---|---:|---:|
+| proxied, a location without a cache: user / kernel instructions per request | 15 616–15 619 / 59 535–59 959 | 14 398–14 399 / 59 574–59 680 (−7.8 % user) |
+| proxied, req/s | 62 374–64 727 | 59 199–64 364 (noise of the box) |
+
+A request to a location without a cache builds nothing for it: the
+cache's per-request state is flags and numbers (`CFill`), and its
+buffers (`CFillD`) are made only on the cache path. The −7.8 % user
+instructions is code placement around px_handle (the work is the same),
+not a saving the change was designed for.
+
+Cache hit vs static file, same server, same small body (8 bytes):
+
+| | user / kernel instructions per request | req/s |
+|---|---:|---:|
+| cache hit (`/c/fresh`) | 22 228–22 235 / 29 707–29 879 | 95 217–102 633 |
+| static file (`/s/f.txt`) | 14 305–14 354 / 67 094–67 101 | 56 423–58 426 |
+
+A hit does more user work (key, two lock rounds, Age and Cache-Status)
+but no file system calls, and serves 1.7× the static path's rate.
+
+Compile (setarch -R, IR only, same nurlc): packages/nproxy/src/main.nu
+9 722 422 860 → 10 321 504 316 instructions (+6.2 %), peak RSS
+95 184 → 100 364 KB, from the code it adds (ext/http_cache.nu,
+cache.nu, proxy_cache.nu, std/lru.nu): the compiler itself is unchanged.
+
+Cache hits against nginx 1.29's proxy_cache (bench/cache_vs_nginx.sh;
+3 workers each on cores 0-2, upstream on 3-5, oha on 6-11, 200 000
+requests for one stored 8-byte response):
+
+| | nproxy | nginx |
+|---|---:|---:|
+| 50 connections: req/s (p99) | 106 096 (1.3 ms) | 67 685 (1.1 ms) |
+| 256 connections: req/s (p99) | 105 694 (7.6 ms) | 67 894 (4.3 ms) |
+
+Soak (bench/cache_soak.sh, SOAK_SECONDS=120, max_mem 8 MB, max_disk
+16 MB, a new 4 KB key per request): 1 424 371 responses at 11 869 req/s;
+RSS 21 MB warm, 28 MB at most (+7 MB); the disk tier 15 MB at most,
+3 903 files. Before std/hashmap.nu cleared tombstones at the same size,
+the LRU's index doubled under the churn and the same run reached
++59 MB (and kept doubling).

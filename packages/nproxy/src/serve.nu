@@ -171,7 +171,7 @@ $ `stdlib/std/udp.nu`
     : Location loc ( vec_at [Location] . vs locs lk )
     ? . hh upgrade { ? ( __sv_no_tunnel rt cx loc head_only started ) { ^ T } {} } {}
     ? == . loc action ( act_proxy ) {
-        : b close ( px_handle rt cx rb hh . loc upstream . loc websocket )
+        : b close ( px_handle rt cx rb hh . loc upstream . loc cache . loc websocket )
         ( sv_log_end rt cx started )
         ^ close
     } {}
@@ -181,10 +181,15 @@ $ `stdlib/std/udp.nu`
         // (the call first: `|` would not make it when close is set)
         : b sc ( st_serve cx b hh loc . . rt cfg max_ranges )
         = close | close sc
-    } {
+    } {}
+    ? == . loc action ( act_purge ) {
+        : b pc ( pc_purge rt cx b hh loc head_only )
+        = close | close pc
+    } {}
+    ? == . loc action ( act_return ) {
         : b ok ( sv_simple cx . loc code ( string_data . loc body ) ( string_data . loc redirect ) close head_only )
         = close | close ! ok
-    }
+    } {}
     ( sv_log_end rt cx started )
     ? close { ^ T } {}
     ( bytes_drop_front rb . h len )
@@ -608,7 +613,14 @@ $ `stdlib/std/udp.nu`
         ( vec_push [String] alts alt )
         = q + q 1
     }
-    : ( Arc Rt ) a ( arc_new [Rt] @ Rt { cfg ups ls log ( drain_new ) alts ( locked_new [( Vec Waker )] ( vec_new [Waker] ) ) } )
+    : ( Vec Cache ) zones ( vec_new [Cache] )
+    : i nz ( vec_len [CacheZone] . cfg caches )
+    : ~ i zi 0
+    ~ < zi nz {
+        ( vec_push [Cache] zones ( ch_new ( vec_at [CacheZone] . cfg caches zi ) ) )
+        = zi + zi 1
+    }
+    : ( Arc Rt ) a ( arc_new [Rt] @ Rt { cfg ups ls log ( drain_new ) alts ( locked_new [( Vec Waker )] ( vec_new [Waker] ) ) zones } )
     // HTTP/3 listeners: a QUIC loop per worker on each address, each a
     // fiber with a UDP socket of its own (SO_REUSEPORT: the kernel gives
     // each client's datagrams to one of them), steered by connection ID
