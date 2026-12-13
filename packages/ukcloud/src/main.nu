@@ -604,11 +604,13 @@ $ `stdlib/ext/tar.nu`
     }
 }
 
-@ __instance_field s name s field i ms → !String String {
-    ?? ( __instance_path name `` ms ) {
+@ __instance_field s name s field i deadline → !String String {
+    ? ( __late deadline ) { ^ @ !String String { F ( string_from `the deadline passed` ) } } {}
+    ?? ( __instance_path name `` ( __left deadline ) ) {
         F e → { ^ @ !String String { F e } }
         T path → {
-            ?? ( __api_ms `GET` ( string_data path ) `` ms ) {
+            ? ( __late deadline ) { ^ @ !String String { F ( string_from `the deadline passed` ) } } {}
+            ?? ( __api_ms `GET` ( string_data path ) `` ( __left deadline ) ) {
                 F e → { ^ @ !String String { F e } }
                 T j → {
                     : String p ( string_from `data.instances.0.` )
@@ -620,6 +622,18 @@ $ `stdlib/ext/tar.nu`
         }
     }
 }
+
+// Milliseconds left before an absolute `monotonic_ms` deadline (0 =
+// none: a full minute per request). Every request of a bounded wait
+// asks this anew, so none starts with time it no longer has; the
+// transport's timeout is per socket operation, so a request overruns the
+// deadline by at most one operation, and its answer is then discarded.
+@ __left i deadline → i {
+    ? == deadline 0 { ^ 60000 } {}
+    ^ - deadline ( monotonic_ms )
+}
+
+@ __late i deadline → b { ^ & != deadline 0 >= ( monotonic_ms ) deadline }
 
 // A whole decimal number, nothing else (`128x`, `443:8080:9`, `` are not).
 @ __digits String t → b {
@@ -740,29 +754,33 @@ $ `stdlib/ext/tar.nu`
     // exits with ITS status; a server comes back `running`.
     : i deadline + ( monotonic_ms ) * 1000 tmo_s
     : ~ String last ( string_new )
-    ~ < ( monotonic_ms ) deadline {
-        : i left - deadline ( monotonic_ms )
-        ?? ( __instance_field name `state` left ) {
+    ~ ! ( __late deadline ) {
+        ?? ( __instance_field name `state` deadline ) {
             F e → { = last e }
             T st → {
-                ? >= ( monotonic_ms ) deadline {} {
+                ? ( __late deadline ) {} {
                     ? & ! wait != 0 ( nurl_str_eq ( string_data st ) `running` ) {
                         ( nurl_print `running\n` )
                         ^ 0
                     } {}
                     ? ( nurl_str_eq ( string_data st ) `stopped` ) {
-                        ?? ( __log_bytes name - deadline ( monotonic_ms ) ) {
+                        ?? ( __log_bytes name deadline ) {
                             T t → {
-                                ( write_bytes t )
-                                ? >= ( monotonic_ms ) deadline {} { ^ ( __guest_exit t ) }
+                                // a console that came after the deadline is not an answer
+                                ? ( __late deadline ) {} {
+                                    ( write_bytes t )
+                                    ^ ( __guest_exit t )
+                                }
                             }
-                            F e → { ( __die ( string_data e ) ) ^ 1 }
+                            F e → {
+                                ? ( __late deadline ) { = last e } { ( __die ( string_data e ) ) ^ 1 }
+                            }
                         }
                     } {}
                 }
             }
         }
-        ? < ( monotonic_ms ) deadline { ( sleep_ms 250 ) } {}
+        ? ( __late deadline ) {} { ( sleep_ms 250 ) }
     }
     ? > ( string_len last ) 0 { ( __die ( string_data last ) ) } {}
     ( __die ? wait `the instance did not stop in time` `the instance did not start in time` )
@@ -772,18 +790,20 @@ $ `stdlib/ext/tar.nu`
 // The console, all of it, as bytes (a guest may print anything, NUL
 // included): the API hands it out in pages of at most 16383 bytes,
 // base64. `ms` bounds every request.
-@ __log_bytes s name i ms → !( Vec u ) String {
+@ __log_bytes s name i deadline → !( Vec u ) String {
     : ( Vec u ) out ( vec_new [u] )
     : ~ i off 0
     ~ T {
+        ? ( __late deadline ) { ^ @ !( Vec u ) String { F ( string_from `the deadline passed` ) } } {}
         : ~ String path ( string_new )
-        ?? ( __instance_path name `/log?offset=` ms ) {
+        ?? ( __instance_path name `/log?offset=` ( __left deadline ) ) {
             F e → { ^ @ !( Vec u ) String { F e } }
             T pth → { = path pth }
         }
         ( string_push_int path off )
         ( string_push_str path `&limit=16383` )
-        ?? ( __api_ms `GET` ( string_data path ) `` ms ) {
+        ? ( __late deadline ) { ^ @ !( Vec u ) String { F ( string_from `the deadline passed` ) } } {}
+        ?? ( __api_ms `GET` ( string_data path ) `` ( __left deadline ) ) {
             F e → { ^ @ !( Vec u ) String { F e } }
             T j → {
                 : ~ i end 0
@@ -812,7 +832,7 @@ $ `stdlib/ext/tar.nu`
 }
 
 @ __cmd_logs s name → i {
-    ?? ( __log_bytes name 60000 ) {
+    ?? ( __log_bytes name 0 ) {
         F e → { ( __die ( string_data e ) ) ^ 1 }
         T t → { ( write_bytes t ) ^ 0 }
     }
