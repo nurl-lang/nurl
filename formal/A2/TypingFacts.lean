@@ -707,6 +707,29 @@ theorem Inv.scopeL_iff {m : Mem} {Γ : Ctx} {F : List Var} {k : Nat} {t : Ty} {x
         simpa [Stmt.spine] using this
       dtorIn := hi.dtorIn }
 
+/-- AGORA-1246: a block reads as its body: the invariant reads a statement
+    only through its variables, spine, killable names and catches, and a
+    block adds none of them. -/
+theorem Inv.blockIn {m : Mem} {Γ : Ctx} {F : List Var} {s : Stmt} (hi : Inv m Γ F (.block s)) :
+    Inv m Γ F s :=
+  { toMInv := hi.toMInv
+    nvS := fun v hv => hi.nvS v (by simpa [Stmt.vars] using hv)
+    nvF := hi.nvF
+    anch := fun p E hp hm hps => AnchoredS.anti (hi.anch p E hp hm (by simpa [Stmt.spine] using hps))
+      (fun v hv => by simpa [Stmt.killVars] using hv)
+    spineNd := by simpa [Stmt.spine] using hi.spineNd
+    spineDom := fun v hv => hi.spineDom v (by simpa [Stmt.spine] using hv)
+    catchOK := by simpa [CatchOK] using hi.catchOK
+    cover := hi.cover
+    pinOut := fun p E hp hm hps r hr => by
+      have := hi.pinOut p E hp hm (by simpa [Stmt.spine] using hps) r hr
+      simpa [Stmt.spine] using this
+    pinIn := by simpa [PinOK] using hi.pinIn
+    dtorOut := fun v E hv hd hos hn hvs d hdd hnm => by
+      have := hi.dtorOut v E hv hd hos hn (by simpa [Stmt.spine] using hvs) d hdd hnm
+      simpa [Stmt.spine] using this
+    dtorIn := by simpa [DtorPinOK] using hi.dtorIn }
+
 theorem Inv.rbindIn {m : Mem} {Γ : Ctx} {F : List Var} {p : Var} {k : Stmt} {Ep : Entry}
     (hi : Inv m Γ F (.rbind p k)) (hp : Γ p = some Ep) (hroots : AnchoredS Γ Ep F (p :: k.killVars)) :
     Inv m Γ F k :=
