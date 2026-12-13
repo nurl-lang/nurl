@@ -238,6 +238,13 @@ $ `cache.nu`
                 : b w ( pc_serve cx e age nm ho == close 2 )
                 ^ + ? w close 2 ? bg 2 0
             } {}
+            // only-if-cached: a stored response that may not answer as it
+            // is does not send the request on (§5.2.1.7)
+            ? . . cr cc only_if_cached {
+                ? . l fill { ( ch_unbusy c . l rkey ) } {}
+                : b _w5 ( sv_simple cx 504 `` `` T ho )
+                ^ 2
+            } {}
             ? . l fill {
                 = . fl fill T
                 = . fl has_old T
@@ -482,26 +489,102 @@ $ `cache.nu`
 }
 
 @ __pc_refresh Cache c inout CFill fl CFillD d CEntry o ( Slice u ) b RespHead r ( Vec i ) hs → CEntry {
+    // the stored head, its fields updated by the 304's (§3.2): what the
+    // 304 says replaces what was stored under the same name
+    : ( Vec i ) cn ( vec_new [i] )
+    : b _t ( hd_conn_tokens b hs . r nhdr cn )
+    : ( Vec u ) head ( vec_new [u] )
+    ( __pc_merge_head ( arc_get [( Vec u )] . o head ) b r hs cn head )
+    // …and read again as a head, for what freshness it now has
+    : ( Vec u ) hb ( vec_new [u] )
+    ( bytes_extend_bytes hb head )
+    ( bytes_extend_str hb `\r\n` )
+    : ( Slice u ) mb ( slice_from_vec [u] hb )
+    : ( Vec i ) mhs ( vec_new [i] )
+    : i mn ?? ( hd_parse_response mb ( vec_len [u] hb ) mhs ) { T x → . x nhdr F _ → -1 }
+    ? < mn 0 { ^ ( ch_dup o ) } {}
     : ( Vec u ) tmp ( vec_new [u] )
-    : ~ CacheCtl rc . o rc
-    ? ( ch_field b hs . r nhdr `cache-control` tmp ) {
-        = rc ( cc_new )
-        ( cc_parse rc ( slice_from_vec [u] tmp ) )
-    } {}
-    : b has_exp ( ch_field b hs . r nhdr `expires` tmp )
+    : ~ CacheCtl rc ( cc_new )
+    ? ( ch_field mb mhs mn `cache-control` tmp ) { ( cc_parse rc ( slice_from_vec [u] tmp ) ) } {}
+    : b has_exp ( ch_field mb mhs mn `expires` tmp )
     : i expires ? has_exp ( cache_date ( slice_from_vec [u] tmp ) ) -1
     : i now ( now_seconds )
-    : i dt ? ( ch_field b hs . r nhdr `date` tmp ) ( cache_date ( slice_from_vec [u] tmp ) ) -1
+    : i dt ? ( ch_field mb mhs mn `date` tmp ) ( cache_date ( slice_from_vec [u] tmp ) ) -1
     : i date ? >= dt 0 dt now
+    // (Age is the 304's own: the stored head keeps none)
     : i agev ? ( ch_field b hs . r nhdr `age` tmp ) ( __pc_digits ( slice_from_vec [u] tmp ) ) -1
-    : i lm ? > ( string_len . o lastmod ) 0 ( cache_date ( slice_of_str ( string_data . o lastmod ) ) ) -1
+    : String lastmod ? ( ch_field mb mhs mn `last-modified` tmp ) ( bytes_to_str tmp ) ( string_new )
+    : i lm ? > ( string_len lastmod ) 0 ( cache_date ( slice_of_str ( string_data lastmod ) ) ) -1
+    : String etag ? ( ch_field mb mhs mn `etag` tmp ) ( bytes_to_str tmp ) ( string_new )
     : i life ( cache_lifetime rc . o status date expires ? >= lm 0 lm -1 . c heur_max )
+    : i size + + ( vec_len [u] ( arc_get [( Vec u )] . o body ) ) ( vec_len [u] head ) 256
     : CEntry e @ CEntry {
-        0 ( arc_clone [( Vec u )] . o head ) ( arc_clone [( Vec u )] . o body ) . o status . fl req_time now date agev life rc
-        ( string_clone . o etag ) ( string_clone . o lastmod ) . o size ( string_new ) 0
+        0 ( arc_new [( Vec u )] head ) ( arc_clone [( Vec u )] . o body ) . o status . fl req_time now date agev life rc
+        etag lastmod size ( string_new ) 0
     }
     ( ch_store_at c . d key ( bytes_to_str . d rkey ) ( ch_dup e ) )
     ^ e
+}
+
+// A stored head (`old`: status line and fields, CRLF each) with a 304's
+// fields put in (§3.2): an old field the 304 also has goes, and the
+// 304's end-to-end fields are added, except its framing and Age.
+@ __pc_merge_head ( Vec u ) old ( Slice u ) b RespHead r ( Vec i ) hs ( Vec i ) cn ( Vec u ) out → v {
+    ( vec_clear [u] out )
+    : ( Vec u ) ob ( vec_new [u] )
+    ( bytes_extend_bytes ob old )
+    ( bytes_extend_str ob `\r\n` )
+    : ( Slice u ) os ( slice_from_vec [u] ob )
+    : ( Vec i ) ohs ( vec_new [i] )
+    : i on ?? ( hd_parse_response os ( vec_len [u] ob ) ohs ) { T x → . x nhdr F _ → -1 }
+    ? < on 0 {
+        ( bytes_extend_bytes out old )
+        ^
+    } {}
+    // the status line
+    : ~ i e 0
+    ~ & < e ( vec_len [u] old ) != ( vec_at [u] old e ) 10 { = e + e 1 }
+    ( bytes_extend_slice out ( slice_window [u] os 0 + e 1 ) )
+    : ~ i k 0
+    ~ < k on {
+        : ( Slice u ) nm ( slice_window [u] os ( hd_name_off ohs k ) ( hd_name_len ohs k ) )
+        ? ! ( __pc_has_field b hs . r nhdr cn nm ) {
+            ( bytes_extend_slice out nm )
+            ( bytes_extend_str out `: ` )
+            ( bytes_extend_slice out ( slice_window [u] os ( hd_value_off ohs k ) ( hd_value_len ohs k ) ) )
+            ( bytes_extend_str out `\r\n` )
+        } {}
+        = k + k 1
+    }
+    : ~ i j 0
+    ~ < j . r nhdr {
+        ? ( __pc_mergeable b hs cn j ) {
+            ( bytes_extend_slice out ( slice_window [u] b ( hd_name_off hs j ) ( hd_name_len hs j ) ) )
+            ( bytes_extend_str out `: ` )
+            ( bytes_extend_slice out ( slice_window [u] b ( hd_value_off hs j ) ( hd_value_len hs j ) ) )
+            ( bytes_extend_str out `\r\n` )
+        } {}
+        = j + j 1
+    }
+}
+
+// Is field `k` of a 304 one that updates a stored response?
+@ __pc_mergeable ( Slice u ) b ( Vec i ) hs ( Vec i ) cn i k → b {
+    ? | ( hd_is_hop_by_hop ( hd_kind hs k ) ) ( hd_conn_listed b hs cn k ) { ^ F } {}
+    : i o ( hd_name_off hs k )
+    : i l ( hd_name_len hs k )
+    ^ ! | ( hd_ci_eq b o l `age` ) ( hd_ci_eq b o l `content-length` )
+}
+
+// Does the 304 carry an updating field named `nm`?
+@ __pc_has_field ( Slice u ) b ( Vec i ) hs i n ( Vec i ) cn ( Slice u ) nm → b {
+    : String lname ( ch_lower nm )
+    : ~ i k 0
+    ~ < k n {
+        ? & ( hd_ci_eq b ( hd_name_off hs k ) ( hd_name_len hs k ) ( string_data lname ) ) ( __pc_mergeable b hs cn k ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
 }
 
 // ── purge ─────────────────────────────────────────────────────────

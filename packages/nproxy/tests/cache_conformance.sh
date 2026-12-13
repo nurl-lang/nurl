@@ -28,19 +28,13 @@
 # | nocache-qualified        | 9111 §5.2.2.4       | no-cache="f" is taken as no-cache: revalidated (choice)  |
 # | head-stored              | 9110 §9.3.2         | a HEAD response is never stored itself (choice)          |
 # | range-from-stored        | 9111 §3.4, 9110 §14 | a Range request goes to the upstream (not yet)           |
-# | swr-background-refresh   | RFC 5861 §3         | stale is served, no background revalidation (not yet)    |
 # | invalidate-location      | 9111 §4.4           | Location of an unsafe method's answer: not invalidated   |
 # | invalidate-content-location | 9111 §4.4        | Content-Location likewise (a MAY)                        |
-# | req-max-age-0            | 9111 §5.2.1.1       | max-age=0 takes an entry of age 0 (0 <= 0, RFC-literal)  |
 #
 # Known bugs (KNOWN_BUG below; listed until fixed, so the suite stays green):
 #
 # | case                     | RFC                 | observed                                                 |
 # |--------------------------|---------------------|----------------------------------------------------------|
-# | req-only-if-cached-stale | 9111 §5.2.1.7       | a stale entry: the request goes upstream, not a 504      |
-# | reval-304-updates-fields | 9111 §4.3.4         | a 304's fields do not replace the stored ones            |
-# | reval-304-updates-cc     | 9111 §4.3.4         | the same, seen on Cache-Control                          |
-# | reval-304-keeps-expires  | 9111 §4.3.4, §4.2.1 | after a 304 the stored Expires is lost for freshness     |
 #
 # There is no disk tier yet: nothing here tests one.
 set -uo pipefail
@@ -66,17 +60,11 @@ declare -A DEVIATION=(
     [nocache-qualified]="qualified no-cache treated as unqualified (deliberate)"
     [head-stored]="a HEAD response is never stored itself (deliberate)"
     [range-from-stored]="ranges go to the upstream, not answered from a stored response"
-    [swr-background-refresh]="stale-while-revalidate serves stale without a background refresh"
     [invalidate-location]="Location of a POST's answer is not invalidated (MAY)"
     [invalidate-content-location]="Content-Location of a POST's answer is not invalidated (MAY)"
-    [req-max-age-0]="request max-age=0 on an entry of age 0 is served: 0 <= 0 (RFC-literal; cache-tests' check ccreq-ma0 expects a revalidation)"
 )
 # real bugs, listed until they are fixed
 declare -A KNOWN_BUG=(
-    [req-only-if-cached-stale]="§5.2.1.7: a stale entry sends an only-if-cached request upstream (revalidation) instead of a 504"
-    [reval-304-updates-fields]="§4.3.4: a 304's header fields do not replace the stored ones (the stored head is kept as it was)"
-    [reval-304-keeps-expires]="§4.3.4: freshness after a 304 is computed from the 304's Expires alone, not from the stored fields it updates"
-    [reval-304-updates-cc]="§4.3.4: as reval-304-updates-fields; the 304's Cache-Control sets the freshness but the client sees the old one"
 )
 
 # ── build and start ───────────────────────────────────────────────────

@@ -67,21 +67,11 @@ feature is not there yet:
 | `nocache-qualified` | 9111 §5.2.2.4 | `no-cache="f"` is treated as unqualified `no-cache`, so the response is revalidated before every reuse. This is a choice, and the RFC notes that caches commonly do this. |
 | `head-stored` | 9110 §9.3.2 | A HEAD response is never stored itself. A HEAD is answered from a stored GET. This is a choice. |
 | `range-from-stored` | 9111 §3.4, 9110 §14 | A Range request goes to the upstream and is not answered from a stored complete response. Not implemented yet. |
-| `swr-background-refresh` | RFC 5861 §3 | Inside the stale-while-revalidate window the stale entry is served, but no background revalidation starts. Not implemented yet. |
 | `invalidate-location` | 9111 §4.4 | The Location of an unsafe method's response is not invalidated (the RFC says MAY). |
 | `invalidate-content-location` | 9111 §4.4 | The Content-Location of an unsafe method's response is not invalidated either (MAY). |
-| `req-max-age-0` | 9111 §5.2.1.1 | A request with `max-age=0` is answered by an entry whose age is 0, because 0 ≤ 0 under the RFC's literal reading. cache-tests' check `ccreq-ma0` (kind `check`, not required) expects a revalidation instead. |
 
 There is no disk tier yet, so no case tests one.
 
 ## Known bugs
 
-These are real bugs, not choices. Each stays listed as `KNOWN-BUG` until
-it is fixed, which keeps the suite green.
-
-| case | RFC | observed |
-|------|-----|----------|
-| `req-only-if-cached-stale` | 9111 §5.2.1.7 | With a stale entry stored, an `only-if-cached` request goes upstream as a revalidation. It should get a 504, or the stale entry where max-stale allows it. |
-| `reval-304-updates-fields` | 9111 §4.3.4 | A 304's header fields do not replace the stored ones. After the 304, the client still sees the old values. |
-| `reval-304-updates-cc` | 9111 §4.3.4 | The same bug seen on Cache-Control: the 304's Cache-Control sets the new freshness, but the client is served the old field. |
-| `reval-304-keeps-expires` | 9111 §4.3.4, §4.2.1 | After a 304, freshness is computed from the 304's Expires alone. A stored Expires that the 304 does not repeat is lost. |
+None. The four this suite found when it was written are fixed: only-if-cached with a stale entry (§5.2.1.7), and a 304's fields replacing the stored ones, including Cache-Control and a stored Expires the 304 does not repeat (§4.3.4). A case listed here stays `KNOWN-BUG` until its fix lands, which keeps the suite green.

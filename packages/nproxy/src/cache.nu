@@ -175,14 +175,14 @@ $ `config.nu`
     : ~ i j 0
     ~ < j nn {
         : ( Slice u ) name ( slice_window [u] vary ( vec_at [i] names * j 2 ) ( vec_at [i] names + * j 2 1 ) )
-        : String lname ( __ch_lower name )
+        : String lname ( ch_lower name )
         ? ( ch_field b hs n ( string_data lname ) val ) {} { ( vec_clear [u] val ) }
         ( cache_key_field out name ( slice_from_vec [u] val ) )
         = j + j 1
     }
 }
 
-@ __ch_lower ( Slice u ) v → String {
+@ ch_lower ( Slice u ) v → String {
     : String t ( string_new )
     : i n ( slice_len [u] v )
     : ~ i k 0

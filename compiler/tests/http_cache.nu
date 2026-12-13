@@ -113,6 +113,7 @@ $ `stdlib/ext/http_cache.nu`
     = f + f ( eq `Pragma beside Cache-Control` ( cache_decide ( cc `max-stale` ) r60 60 1 T ) ( hc_fresh ) )
     = f + f ( eq `Pragma beside an empty Cache-Control` ( cache_decide ( cc `` ) r60 60 1 T ) ( hc_fresh ) )
     = f + f ( eq `request max-age` ( cache_decide ( cc `max-age=5` ) r60 60 10 F ) ( hc_validate ) )
+    = f + f ( eq `request max-age=0 always validates` ( cache_decide ( cc `max-age=0` ) r60 60 0 F ) ( hc_validate ) )
     = f + f ( eq `request min-fresh` ( cache_decide ( cc `min-fresh=55` ) r60 60 10 F ) ( hc_validate ) )
     = f + f ( eq `request max-stale` ( cache_decide ( cc `max-stale=30` ) r60 60 80 F ) ( hc_stale ) )
     = f + f ( eq `max-stale too short` ( cache_decide ( cc `max-stale=10` ) r60 60 80 F ) ( hc_validate ) )

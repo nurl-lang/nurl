@@ -65,6 +65,7 @@ Reuse (§4, RFC 5861):
   Pragma beside Cache-Control = 0
   Pragma beside an empty Cache-Control = 0
   request max-age = 3
+  request max-age=0 always validates = 3
   request min-fresh = 3
   request max-stale = 1
   max-stale too short = 3

@@ -301,7 +301,9 @@ $ `stdlib/std/time.nu`
 // when it has no Cache-Control, §5.4).
 @ cache_decide CacheCtl req CacheCtl rc i lifetime i age b pragma_no_cache → i {
     ? | | . rc no_cache . req no_cache & pragma_no_cache ! . req present { ^ ( hc_validate ) } {}
-    ? & >= . req max_age 0 > age . req max_age { ^ ( hc_validate ) } {}
+    // (request max-age=0 always asks the origin: ages are whole seconds,
+    // so an entry of age "0" may be most of a second old; a reload)
+    ? & >= . req max_age 0 | > age . req max_age == . req max_age 0 { ^ ( hc_validate ) } {}
     ? & >= . req min_fresh 0 < - lifetime age . req min_fresh { ^ ( hc_validate ) } {}
     ? > lifetime age { ^ ( hc_fresh ) } {}
     ? ( __hc_strict rc ) { ^ ( hc_validate ) } {}
