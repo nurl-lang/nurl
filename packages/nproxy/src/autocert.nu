@@ -238,12 +238,16 @@ $ `certs.nu`
 
 // When to look at a pair again (unix seconds), and whether this look
 // failed.
-: AuLook { i at b failed }
+: AuLook { i at b failed i stamp }
 
 // Server `v`'s pair looked after once: issued or renewed when due. Its
 // times count from when the look ends (an order may take minutes).
+// `stamp`: the files' state the time is for, taken before they are read,
+// so a pair replaced during the look is looked at again; 0 after an
+// issuance (our own files, looked at once more to take theirs).
 @ __au_tend inout Acme a ( Locked ( Vec String ) ) answers VServer v i retry → AuLook {
     : i now ( now_seconds )
+    : i st ( certs_stamp . v tls_cert . v tls_key )
     : ~ String old ( string_new )
     : ~ i due 0
     ?? ( read_file ( string_data . v tls_cert ) ) {
@@ -257,7 +261,7 @@ $ `certs.nu`
         }
         F _ → {}
     }
-    ? > due now { ^ @ AuLook { due F } } {}
+    ? > due now { ^ @ AuLook { due F st } } {}
     : String id ( acme_cert_id ( string_data old ) )
     : ~ ! String String r ( __au_issue a answers v ( string_data id ) )
     // a CA may refuse to replace a certificate it does not know (another
@@ -271,14 +275,14 @@ $ `certs.nu`
             // looked at again when its renewal is due — not sooner than in
             // ten seconds, whatever the CA's window says
             : i at ( acme_renewal_at a ( string_data chain ) done )
-            ^ @ AuLook { ? < at + done 10 + done 10 at F }
+            ^ @ AuLook { ? < at + done 10 + done 10 at F 0 }
         }
         F m → {
             : String w ( string_clone . v tls_cert )
             ( string_push_str w `: ` )
             ( string_append w m )
             ( __au_say `no certificate: ` w )
-            ^ @ AuLook { + done retry T }
+            ^ @ AuLook { + done retry T st }
         }
     }
 }
@@ -346,7 +350,7 @@ $ `certs.nu`
                     : AuLook lk ( __au_tend a . rt acme_answers v r )
                     ( vec_put [i] at k . lk at )
                     ( vec_put [i] back k ? . lk failed ? < r 1800 * r 2 3600 60 )
-                    ( vec_put [i] seen k ( certs_stamp . v tls_cert . v tls_key ) )
+                    ( vec_put [i] seen k . lk stamp )
                 } {}
                 = next ? < ( vec_at [i] at k ) next ( vec_at [i] at k ) next
             } {}
