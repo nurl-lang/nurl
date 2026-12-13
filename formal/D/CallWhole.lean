@@ -788,6 +788,64 @@ theorem bindParams_frameR {S R : List Var} :
       (fun a' h => has a' (by simpa [sinkArgs] using h)) hlt hr
       (fun p hp => hflg p (List.mem_cons_of_mem _ hp))
 
+/-- `bindParams_frameR` with registers that matter only where a parameter
+    is `sink` (AGORA-1248): a closure call's receiver (`inp`) and captures
+    (never `sink`) take a register position each and use none. -/
+theorem bindParams_frameR' {S R : List Var} :
+    ∀ {m m' : Mem} {ps : List (PMode × Ty)} {as : List Var} {base i : Nat},
+      BindParams m ps as base i m' → ∀ {rs : List Var}, rs.length = as.length →
+      (∀ q ∈ ps.zip rs, q.1.1 = .sink → q.2 ∈ R) → (∀ a ∈ sinkArgs ps as, a ∈ S) → (∀ y ∈ S, y < base) →
+      ∀ {st : D.JState} {ownMap : Nat → List Nat}, FrameRelR S R m st ownMap →
+      (∀ p ∈ ps.zip as, p.1.1 = .sink → st.fr.flg p.2 = true) →
+        ∃ st', runJOps (sinkOpsR ps as rs) st = some st' ∧ FrameRelR S R m' st' ownMap := by
+  intro m m' ps as base i hb
+  induction hb with
+  | nil => intro rs _ _ _ _ st _ hr _; exact ⟨st, by cases rs <;> rfl, hr⟩
+  | @inp m m' t ps a as base i sl v _ _ _ ih =>
+    intro rs hlen hrR has hlt st ownMap hr hflg
+    obtain _ | ⟨r, rs⟩ := rs
+    · cases hlen
+    have hout : base + i ∉ S := fun h =>
+      Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right base i) (hlt _ h))
+    exact ih (Nat.succ.inj hlen) (fun q h => hrR q (List.mem_cons_of_mem _ h))
+      (fun a' h => has a' (by simpa [sinkArgs] using h)) hlt (frameRelR_set hr (Or.inl hout))
+      (fun p hp => hflg p (List.mem_cons_of_mem _ hp))
+  | @sink m m' t ps a as base i v hav hb' ih =>
+    intro rs hlen hrR has hlt st ownMap hr hflg
+    obtain _ | ⟨r, rs⟩ := rs
+    · cases hlen
+    have haS : a ∈ S := has a (by simp [sinkArgs])
+    have hfa : st.fr.flg a = true := hflg _ List.mem_cons_self rfl
+    obtain ⟨st1, -, -, -, -, hrun1, -, hr1⟩ :=
+      tie_reg_sink hr haS (hrR (_, r) List.mem_cons_self rfl) hav hfa
+    have hout : base + i ∉ S := fun h =>
+      Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right base i) (hlt _ h))
+    have hflg1 : ∀ p ∈ ps.zip as, p.1.1 = .sink → st1.fr.flg p.2 = true := by
+      intro p hp hps
+      have hpS : p.2 ∈ S := has p.2 (by simp [sinkArgs, mem_sinkArgs hp hps])
+      have hpr : p.2 ≠ r := fun e => hr.disj r (hrR (_, r) List.mem_cons_self rfl) (e ▸ hpS)
+      have hpa : p.2 ≠ a := by
+        intro he; subst he
+        obtain ⟨w, hw⟩ := bindParams_sink_owns hb' p hp hps (hlt p.2 hpS)
+        have hne : p.2 ≠ base + i := fun e =>
+          Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right base i) (e ▸ hlt p.2 hpS))
+        simp [Mem.set, upd_ne _ _ hne] at hw
+      rw [reg_sink_flg hpa hpr hrun1]
+      exact hflg p (List.mem_cons_of_mem _ hp) hps
+    obtain ⟨st', hrun, hr'⟩ := ih (Nat.succ.inj hlen) (fun q h => hrR q (List.mem_cons_of_mem _ h))
+      (fun a' h => has a' (by simp [sinkArgs, h])) hlt (frameRelR_set hr1 (Or.inl hout)) hflg1
+    refine ⟨st', ?_, hr'⟩
+    simp only [sinkOpsR]
+    rw [runJOps_append, hrun1]
+    exact hrun
+  | @inout m m' b t ps a as base i _ ih =>
+    intro rs hlen hrR has hlt st ownMap hr hflg
+    obtain _ | ⟨r, rs⟩ := rs
+    · cases hlen
+    exact ih (Nat.succ.inj hlen) (fun q h => hrR q (List.mem_cons_of_mem _ h))
+      (fun a' h => has a' (by simpa [sinkArgs] using h)) hlt hr
+      (fun p hp => hflg p (List.mem_cons_of_mem _ hp))
+
 /-- **A call's first step, with registers** (`letcall_frame` on
     `FrameRelR`): the caller's frame after the register hand-overs is related
     to the call's start. -/
@@ -848,6 +906,34 @@ theorem callc_frameR {S R : List Var} {m m1 : Mem} {fn : Fn} {env : Val} {args :
   have hlt1 : ∀ y ∈ S, y < m.nv + 1 := fun y hy => Nat.lt_succ_of_lt (hlt y hy)
   obtain ⟨st', hrun, hr'⟩ :=
     bindParams_frameR hb hlen hrR hargs hlt1 (envMem_frameR hr hlt env) hflg
+  refine ⟨st', hrun, ?_⟩
+  -- (`x` is the caller's binding, not the environment's: `hxv`)
+  have hxe : (envMem m env).st x = none := by simp [envMem, Mem.set, hxv, hx]
+  have h1 := frameRelR_set hr' (x := x) (sl := ⟨fn.resOwn, none⟩) (by
+    by_cases hxS : x ∈ S
+    · refine Or.inr ⟨fun ho => ?_, fun v h => by injection h with _ h2; cases h2⟩
+      obtain ⟨w, hw⟩ := bindParams_owns hb (hlt1 x hxS) ho
+      rw [hxe] at hw; cases hw
+    · exact Or.inl hxS)
+  have hout : m.nv + 1 + fn.params.length ∉ S := fun h =>
+    Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) (hlt1 _ h))
+  exact frameRelR_nv (frameRelR_set h1 (Or.inl hout)) _
+
+/-- `callc_frameR` with registers only at the `sink` positions. -/
+theorem callc_frameR' {S R : List Var} {m m1 : Mem} {fn : Fn} {env : Val} {args : List Var}
+    {x : Var} (hx : m.st x = none) (hxv : x ≠ m.nv)
+    (hb : BindParams (envMem m env) fn.params (m.nv :: args) (m.nv + 1) 0 m1)
+    {rs : List Var} (hlen : rs.length = (m.nv :: args).length)
+    (hrR : ∀ q ∈ fn.params.zip rs, q.1.1 = .sink → q.2 ∈ R)
+    (hargs : ∀ a ∈ sinkArgs fn.params (m.nv :: args), a ∈ S) (hlt : ∀ y ∈ S, y < m.nv)
+    {st : D.JState} {ownMap : Nat → List Nat} (hr : FrameRelR S R m st ownMap)
+    (hflg : ∀ p ∈ fn.params.zip (m.nv :: args), p.1.1 = .sink → st.fr.flg p.2 = true) :
+    ∃ st', runJOps (sinkOpsR fn.params (m.nv :: args) rs) st = some st' ∧
+      FrameRelR S R { (m1.set x ⟨fn.resOwn, none⟩).set (m.nv + 1 + fn.params.length)
+          ⟨fn.resOwn, none⟩ with nv := m.nv + 1 + fn.nvars } st' ownMap := by
+  have hlt1 : ∀ y ∈ S, y < m.nv + 1 := fun y hy => Nat.lt_succ_of_lt (hlt y hy)
+  obtain ⟨st', hrun, hr'⟩ :=
+    bindParams_frameR' hb hlen hrR hargs hlt1 (envMem_frameR hr hlt env) hflg
   refine ⟨st', hrun, ?_⟩
   -- (`x` is the caller's binding, not the environment's: `hxv`)
   have hxe : (envMem m env).st x = none := by simp [envMem, Mem.set, hxv, hx]
