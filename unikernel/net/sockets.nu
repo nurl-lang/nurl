@@ -59,6 +59,7 @@ $ `stdlib/net/tcpstack.nu`
 $ `stdlib/net/socket.nu`
 $ `stdlib/net/dnsclient.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/hal/mmio.nu`
 
 // The interface, whichever one this build has: netdev_virtio.nu in the
 // guest, netdev_none.nu everywhere else. Two implementations of three
@@ -127,6 +128,11 @@ $ `stdlib/core/slice.nu`
 
 : ~ i g_shim 0
 
+// The hosting platform's device, when there is one: the address the
+// kernel command line names as `ukp.boottimer_addr=` (Unikraft Cloud
+// states it; nothing else does), 0 otherwise. Read once, in __shim.
+: ~ i g_ukp 0
+
 @ __lo_mac → i { ^ 2199023255553 }  // 02:00:00:00:00:01
 
 @ __lo_ip → i { ^ ( ipv4_make 127 0 0 1 ) }
@@ -171,6 +177,9 @@ unsafe @ __shim → *Shim {
     ( sock_seed_addr . sh st ( __lo_ip ) now )
     ( sock_seed_self . sh st now )
     = g_shim # i sh
+    // boot/platform_x86.c already refused a malformed address before
+    // main; the same parser, so the two agree on what was stated.
+    = g_ukp ( nl_parse_addr ( getenv `ukp.boottimer_addr` ) )
     // The address comes from the network, and it has to be there
     // before the first bind: a listener with a source address of
     // 0.0.0.0 checksums every segment against the wrong pseudo-header
@@ -191,6 +200,46 @@ unsafe @ __shim → *Shim {
 }
 
 & `c` @ getenv s name → s
+
+& `c` @ nl_parse_addr s text → i
+
+// ── telling the platform which ports are open ───────────────────
+//
+// Unikraft Cloud routes nothing to a guest port until the guest says
+// the port is open: its edge answers a client by connecting to the
+// instance, and an instance that never announced a listener gets no
+// connection at all — not a refused one, none. A Linux guest there
+// announces from inside the kernel, on listen(); this is the same
+// announcement, from the one place this machine listens.
+//
+// The note is one 64-bit store at the device's offset 0 (read from the
+// platform's Linux driver, 2026-12-13):
+//
+//   bits 63..32  the address, in network byte order (as it sits in a
+//                struct in_addr); a wildcard listener gives the
+//                machine's own address, never 0.0.0.0
+//   bits 31..16  the port, in network byte order
+//   bit  10      UDP (unset: TCP)
+//   bit   8      closed (unset: opened)
+//   bits  7..0   124 — the command; 123, a byte, is "booted"
+//
+// TCP only. The platform's edge carries TCP; a UDP note has nothing
+// to route. Loopback listeners are no one else's business.
+@ __bswap32 i x → i {
+    ^ | | | << & x 255 24 << & >> x 8 255 16 << & >> x 16 255 8 & >> x 24 255
+}
+
+@ __platform_port SockTab st i fd b closed → v {
+    ? == g_ukp 0 { ^ } {}
+    ? != ( sock_kind st fd ) ( sock_kind_listener ) { ^ } {}
+    : i bound ( sock_local_ip st fd )
+    ? == bound ( __lo_ip ) { ^ } {}
+    : i ip ? == bound 0 ( sock_our_ip st ) bound
+    : i port ( sock_local_port st fd )
+    : i port_be | << & port 255 8 & >> port 8 255
+    : i cmd ? closed 380 124
+    ( mmio_write64 g_ukp | | << ( __bswap32 ip ) 32 << port_be 16 cmd )
+}
 
 unsafe @ __dns_cmdline_override * Shim sh → v {
     : s v ( getenv `dns` )
@@ -735,6 +784,7 @@ unsafe @ __wait_k i fd i for_write i timeout_ms i admit → i {
 
 unsafe @ nurl_tcp_close i handle → v {
     : *Shim sh ( __shim )
+    ( __platform_port . sh st handle T )
     ( __peer_forget sh handle )
     ( sock_close . sh st handle ( __ms ) )
     // Anyone parked on this fd has to wake and find it gone. Closing a
@@ -769,7 +819,9 @@ unsafe @ nurl_tcp_close i handle → v {
     : i ip ( __resolve host )
     ? < ip 0 { ^ ( sock_err_fd st ( sock_err_bind ) ) } {}
     ? && != ip 0 != ip ( __lo_ip ) { ^ ( sock_err_fd st ( sock_err_bind ) ) } {}
-    ^ ( sock_listen st ip port backlog )
+    : i fd ( sock_listen st ip port backlog )
+    ? >= fd 0 { ( __platform_port st fd F ) } {}
+    ^ fd
 }
 
 // One stack, one socket per port: SO_REUSEPORT has nothing to spread
@@ -806,6 +858,30 @@ unsafe @ nurl_tcp_close i handle → v {
     ^ ? > l 0 l 0
 }
 
+// Where a connect goes. The hosted runtime's connect takes a NAME as
+// readily as an address (getaddrinfo inside), and std/net hands the
+// caller's host straight through — so here a name is resolved too, by
+// the same resolver nurl_dns_resolve answers from, first answer first.
+// Without this every `tcp_connect "example.com" …` in a guest failed
+// as if the network were down, while the resolver itself worked.
+@ __connect_ip s host → i {
+    : i lit ( __resolve host )
+    ? >= lit 0 { ^ lit } {}
+    : s answers ( nurl_dns_resolve host )
+    : ( Slice u ) av ( slice_of_str answers )
+    : i n ( nurl_str_len answers )
+    : String first ( string_new )
+    : ~ i k 0
+    ~ && < k n != ( slice_byte av k ) 10 {
+        ( string_push_char first ( slice_byte av k ) )
+        = k + k 1
+    }
+    ?? ( ipv4_parse ( string_data first ) ) {
+        T a → { ^ a }
+        F → { ^ -1 }
+    }
+}
+
 // `nurl_tcp_connect` with a deadline over the whole call (`ms` <= 0 =
 // none): the hosted runtime's contract, a timed-out connect reports
 // NetTimeout (`sock_err_again`). Waiting here already lets every other
@@ -813,7 +889,7 @@ unsafe @ nurl_tcp_close i handle → v {
 @ nurl_tcp_connect_ms s host i port i ms → i {
     : i deadline ? > ms 0 + ( __ms ) ms 0
     : SockTab st ( __tab )
-    : i ip ( __resolve host )
+    : i ip ( __connect_ip host )
     ? < ip 0 { ^ ( sock_err_fd st ( sock_err_other ) ) } {}
     : i fd ( sock_connect st ip port 0 ( __ms ) )
     ? != ( sock_err st fd ) 0 { ^ fd } {}

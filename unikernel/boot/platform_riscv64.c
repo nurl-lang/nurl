@@ -647,41 +647,13 @@ extern int main(int argc, char **argv);
 static char *guest_argv[ARGV_MAX + 1];
 static char  argv_buf[1024];
 
-static int build_argv(const char *cl) {
-    int argc = 1;
-    guest_argv[0] = (char *)"nurl";
-    if (!cl) return argc;
-
-    const char *p = cl;
-    while (*p) {
-        if (p[0] == 'a' && p[1] == 'r' && p[2] == 'g' && p[3] == 's' &&
-            p[4] == '=' && p[5] == '"') {
-            const char *q = p + 6;
-            unsigned long n = 0;
-            while (*q && *q != '"' && n < sizeof argv_buf - 1) argv_buf[n++] = *q++;
-            argv_buf[n] = 0;
-            unsigned long i = 0;
-            while (i < n && argc < ARGV_MAX) {
-                while (i < n && argv_buf[i] == ' ') argv_buf[i++] = 0;
-                if (i >= n) break;
-                guest_argv[argc++] = &argv_buf[i];
-                while (i < n && argv_buf[i] != ' ') i++;
-            }
-            break;
-        }
-        while (*p && *p != ' ') p++;
-        while (*p == ' ') p++;
-    }
-    guest_argv[argc] = 0;
-    return argc;
-}
+extern int nl_argv_from_cmdline(const char *, char *, unsigned long, char **, int);
 
 extern unsigned char fault_stack_top[];
 
 void kmain(unsigned long dtb);
 
 void kmain(unsigned long dtb) {
-    static char *no_argv[2];
 
     uart_init();
     *nl_file_flags(stdout) |= PF_F_LINEBUF;
@@ -719,8 +691,8 @@ void kmain(unsigned long dtb) {
     time_init();
     nl_tls_init_guest();
 
-    /* Plan B7: getenv reads the cmdline's key=value pairs (args="…"
-     * stays argv's) — boot/cmdenv.c, shared with the other boards. */
+    /* Plan B7: the environment and argv both come from the command
+     * line — boot/cmdenv.c, shared with the other boards. */
     {
         static char env_buf[1024];
         static char *envv[33];
@@ -728,9 +700,9 @@ void kmain(unsigned long dtb) {
                                        unsigned long, char **, int);
         nl_env_from_cmdline(cmdline, env_buf, sizeof env_buf, envv, 32);
         environ = envv;
-        (void)no_argv;
     }
 
-    int argc = build_argv(cmdline);
+    int argc = nl_argv_from_cmdline(cmdline, argv_buf, sizeof argv_buf,
+                                    guest_argv, ARGV_MAX);
     exit(main(argc, guest_argv));
 }

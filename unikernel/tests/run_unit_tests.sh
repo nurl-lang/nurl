@@ -95,6 +95,12 @@ step malloc_fuzz "$OUT/malloc_fuzz"
 # munmap. Ordinary hosted C: it is portable by construction, and the
 # oracle needs a real region to write patterns into.
 # shellcheck disable=SC2086
+# The kernel command line's grammar (boot/cmdenv.c): every loader's
+# spelling, Unikraft Cloud's line byte for byte, and the capacity caps.
+$CC -O2 -Wall -o "$OUT/cmdline_test" "$ROOT/unikernel/tests/cmdline_test.c" \
+    "$ROOT/unikernel/boot/cmdenv.c" || exit 2
+step cmdline_test "$OUT/cmdline_test"
+
 $CC -O2 -o "$OUT/pagealloc_fuzz" "$ROOT/unikernel/tests/pagealloc_fuzz.c" \
     "$ROOT/unikernel/boot/pagealloc.c" || exit 2
 step pagealloc_fuzz "$OUT/pagealloc_fuzz"

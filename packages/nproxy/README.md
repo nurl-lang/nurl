@@ -318,6 +318,21 @@ unikernel's own TCP/UDP stack. A guest has no signals, so it stops when
 the hypervisor stops it, without the graceful drain. It has one vCPU
 (`unikernel/README.md` states the limits).
 
+The same image runs on Unikraft Cloud, deployed with `packages/ukcloud`
+and no Docker image. The platform's edge terminates TLS on its public
+ports, so the edge talks to nproxy's plain listener, and nproxy's own
+post-quantum TLS serves the other instances over the private network:
+
+```sh
+UKC_TOKEN=… ukcloud deploy nproxy.elf web --port 443:8080 \
+  --env NPROXY_CONFIG=/nproxy.toml --env UPSTREAM=app.internal:8081
+```
+
+`tests/unikraft_cloud_test.sh` is that deployment end to end (opt-in,
+needs a token). It covers a static file and a proxied answer through
+the edge, and a pqc guest that probes nproxy's TLS listener and sees
+X25519MLKEM768.
+
 ## Performance
 
 Measured against nginx 1.29 on one machine (Intel i7-5930K, 6 cores /
@@ -426,6 +441,7 @@ packages/nproxy/tests/nproxy_test.sh                              # end to end (
 packages/nproxy/tests/cache_test.sh                               # the response cache, end to end
 packages/nproxy/tests/cache_conformance.sh                        # the cache against RFC 9111 (tests/CONFORMANCE.md)
 packages/nproxy/tests/unikernel_test.sh                           # the same program as a unikernel guest (needs qemu)
+packages/nproxy/tests/unikraft_cloud_test.sh                      # …on Unikraft Cloud (needs UKC_TOKEN; opt-in)
 ```
 
 The end-to-end test starts nproxy in front of `tests/support/upstream.nu` and

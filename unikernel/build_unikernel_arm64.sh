@@ -259,6 +259,7 @@ $ZIG cc -target $TARGET -nostdlib -static -Wl,-T,"$BOOT/link_arm64.ld" \
     "$CACHE/boot_fdt.o" "$CACHE/boot_cmdenv.o" "$CACHE/cuda_stubs.o" "$CACHE/nvrtc_stubs.o" \
     "$OUTDIR/$base.initfs_data.o" \
     "${NL_LINK[@]}"
+"$ROOT/unikernel/check_tls.sh" "$OUT" || { rm -f "$OUT"; exit 1; }
 
 # ── the flat Image, beside the ELF ───────────────────────────────
 #

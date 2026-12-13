@@ -297,9 +297,13 @@ rather than guessed:
 | key | meaning | when it is required |
 |---|---|---|
 | `tsc_khz=N` | the TSC frequency | when no CPUID leaf reports one — i.e. under TCG. Asking for the time without it PANICS rather than inventing a number |
-| `wallclock=N` | the boot epoch, seconds | whenever X.509 validity is checked: TLS client verification, and a server whose certificate has dates |
+| `wallclock=N` | the boot epoch, seconds | whenever X.509 validity is checked and no KVM publishes the time: under KVM (Firecracker, cloud-hypervisor, QEMU with KVM, Unikraft Cloud) the guest reads kvmclock's wall clock when this key is absent, so in practice it is TCG's key. Stated wins |
 | `virtio_mmio.device=…` | where the devices are | appended by the hypervisor; the guest parses it, and a guest with no match reports "no device" rather than probing blindly |
 | `args="…"` | the program's argv | when the program takes arguments. ONE key, quoted, because QEMU appends its own entries after `-append` and a program that read the tail of the line would be handed them |
+| `-- ARG…` | the program's argv, Linux-style | when there is no `args=` key: everything after a bare `--`. That is how Unikraft Cloud passes an instance's `args`. Under QEMU microvm the auto-appended device list would land after it too, so use `args=` there |
+| `env.vars=K=V` | the variable `K=V` | Unikraft's spelling of one environment variable, repeated per variable (Unikraft Cloud writes it) |
+| `netdev.ip=A/P:GW:DNS0:DNS1:HOST:DOMAIN` | address, gateway, resolver | Unikraft's spelling (Unikraft Cloud writes it): read as `ip=A/P`, `gw=GW`, `dns=DNS0` (or DNS1). An explicit `ip=`/`gw=`/`dns=` wins. Empty fields are absent. The first one only, because this guest drives one interface |
+| `ukp.boottimer_addr=0x…` | the platform device | written by Unikraft Cloud: the guest writes the boot-complete byte there before `main`, and announces every TCP listener to it (see "Unikraft Cloud"). An address that is malformed or at or above 4 GiB exits 127 |
 | `ip=A.B.C.D/prefix` | the machine's own address | on a network with no DHCP server — a tap with static addresses, for instance. Told beats asked: with this key the guest does not run the DHCP client at all. Stated-but-unparseable exits 127 |
 | `gw=A.B.C.D` | the default route | with `ip=`, when peers are off-subnet. Optional: a machine whose peers are all on its own subnet needs none, and an invented gateway is a first packet sent to a host that is not there |
 | `dns=ip[:port]` | the resolver | when a name must resolve and DHCP's option 6 is absent or wrong; stated-but-unparseable exits 127 rather than resolving against a guessed server |
@@ -628,6 +632,64 @@ nothing on an x86 developer machine to run them on, and the gate says
 that rather than implying coverage it does not have. QEMU boots the
 flat Image here, which is what proves the header's branch and its load
 address agree.
+
+## Unikraft Cloud
+
+The same PVH image runs as an instance on Unikraft Cloud. The
+platform's VMM is Firecracker-derived and boots by the PVH note.
+`packages/ukcloud` delivers the image with no Docker image in the path:
+the OCI image Unikraft's tooling lays out, one layer holding the kernel at
+`unikraft/bin/kernel`, pushed to the platform's registry and started
+through its API.
+
+```sh
+unikernel/build_unikernel.sh packages/nproxy/src/main.nu --fs ./root -o nproxy.elf
+UKC_TOKEN=… ukcloud deploy nproxy.elf web --port 443:8080 --env NPROXY_CONFIG=/nproxy.toml
+```
+
+What the guest does for the platform, all of it read from the platform
+itself (a running instance's command line, and the platform's own Linux
+guest driver):
+
+- **The command line** is the platform's, in Unikraft's spelling:
+  `netdev.ip=` and `env.vars=` before the devices, the instance's args
+  after `--`. boot/cmdenv.c reads them (table above).
+  `unikernel/tests/cmdline_test.c` holds a real line byte for byte.
+- **"Booted"** is the byte 123 at the address `ukp.boottimer_addr=`
+  names. That is Firecracker's boot-timer value, and the guest writes it
+  just before `main`. Until it is written, the instance stays `starting`.
+- **Ports are announced.** The platform's edge routes nothing to a guest
+  port until the guest says the port is open. A Linux guest there
+  announces from inside its kernel on `listen()`. This guest announces
+  from `nurl_tcp_listen`, and `nurl_tcp_close` announces the close
+  (net/sockets.nu `__platform_port`). The note is one 64-bit store at the
+  device's offset 0: the address in network byte order in bits 63..32
+  (a wildcard listener gives the machine's own address), the port in
+  network byte order in 31..16, bit 10 for UDP, bit 8 for closed, and
+  124 in the low byte. Only TCP is announced, because UDP has no route
+  through the public edge.
+- **Shutdown** is the i8042 reset command, which is Firecracker's stop.
+  The VMM reads a triple fault as a crash. The console sentinel stays the
+  exit protocol: the platform reports no exit code, and `ukcloud deploy
+  --wait` reads the sentinel back.
+- **The clock** is kvmclock's: no `wallclock=` is stated there.
+
+The edge terminates TLS on every public port (443 must have its `tls`
+and `http` handlers, every other port `tls`; raw TCP and UDP are for
+self-hosted installations only). So on the public platform a guest
+terminates its own TLS for other instances, over the private network,
+where `<name>.internal` resolves. `packages/nproxy/tests/unikraft_cloud_test.sh`
+checks the whole path, and it is opt-in because it needs a token. nproxy
+sits behind the edge, which itself negotiates X25519MLKEM768, and proxies
+to an upstream instance by its private name. A pqc guest then probes
+nproxy's own TLS listener and sees X25519MLKEM768. Everything the test
+created is deleted afterwards.
+
+Not done: the platform's snapshot/scale-to-zero. On a restore the
+platform asks a guest to re-read its address and to take fresh entropy
+through the same device. This guest does neither yet, so `ukcloud` never
+enables scale-to-zero. A restored clone sharing the RNG state of its
+template would be a TLS key-reuse bug, which is why it stays off.
 
 ## On real hardware, off a USB stick
 
