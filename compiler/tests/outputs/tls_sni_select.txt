@@ -15,11 +15,13 @@ exact_over_wildcard  ok
 apex_is_not_wild     ok
 unknown_default      ok
 no_sni_default       ok
+malformed_sni        ok
 pq_twin_in_set       ok
 no_twin_no_mldsa     ok
 strict_known         ok
 strict_unknown       ok
 strict_no_sni        ok
+strict_malformed     ok
 ticket_bound         ok
 e2e_a                ok
 e2e_w                ok

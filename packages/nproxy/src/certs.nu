@@ -192,8 +192,8 @@ $ `config.nu`
         : CertPair p ( vec_at [CertPair] . c pairs k )
         : i st ( __ct_stamp . p cert . p key . p pq_cert . p pq_key )
         // (0: a file is missing just now — a renewal between its writes;
-        // the next look sees it)
-        ? & != st 0 | force != st . p stamp {
+        // the next look sees it. SIGHUP tries anyway, and says why not.)
+        ? | force & != st 0 != st . p stamp {
             ?? ( __ct_load . p cert . p key . p pq_cert . p pq_key ) {
                 T set → {
                     ( nurl_eprint `nproxy: certificate reloaded: ` )

@@ -53,8 +53,10 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   Range requests pass through the proxy untouched, `206`s back.
 - **Fixed answers.** A location can return a status with a body, or a
   redirect.
-- **Virtual servers** are chosen by `Host` (exact or `*.suffix`, letters
-  compared without case), or by an absolute-form target's authority.
+- **Virtual servers** are chosen by `Host` (letters compared without
+  case): the server with the exact name, else the one with the longest
+  `*.suffix` over it, the first in the file on a tie, as nginx orders
+  them; or by an absolute-form target's authority.
   **Locations** are matched as exact paths first, then by the longest
   prefix.
 - **Many certificates on one address (SNI).** Each TLS server on an

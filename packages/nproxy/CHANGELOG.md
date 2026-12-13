@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Break: a request goes to the server with the exact host name, then
+  the longest wildcard** (AGORA-1228). Host routing took the first server
+  in the file whose name matched, so `*.example.com` listed before
+  `api.example.com` took its requests. It now takes the exact name first,
+  then the longest `*.suffix` (a tie goes to the first), which is nginx's
+  order and the one a TLS client's certificate is chosen by. Migration:
+  only a configuration that relied on a wildcard listed first shadowing
+  an exact name changes; move that exact name into the wildcard's server.
+
 ### Added
 
 - **Several TLS sites on one address, chosen by SNI** (AGORA-1228).

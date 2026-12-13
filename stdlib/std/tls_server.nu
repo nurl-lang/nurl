@@ -517,7 +517,7 @@ $ `stdlib/std/arc.nu`
 // identity is loaded, so a mismatched pair is refused there instead of
 // failing every handshake. Nothing is signed: the leaf's public key is
 // compared with what the private key determines — P-256: the point d·G;
-// RSA: the modulus; ML-DSA: `tr`, which FIPS 204 keeps in the secret key
+// RSA: the modulus and exponent; ML-DSA: `tr`, which FIPS 204 keeps in the secret key
 // as H(pk) (Algorithm 6), against H of the leaf's key. (A signature made
 // and verified here held on to the ML-DSA signer's working memory: ~0.4–
 // 0.7 MB more resident for the server's whole life.)
@@ -536,7 +536,8 @@ $ `stdlib/std/arc.nu`
     } {}
     ? == . id keytype 1 {
         ? != . leaf key_alg 1 { ^ F } {}
-        ^ ( bytes_eq ( __srv_unsigned ( rsa_key_n . id rsa ) ) ( __srv_unsigned . leaf rsa_n ) )
+        ? ! ( bytes_eq ( __srv_unsigned ( rsa_key_n . id rsa ) ) ( __srv_unsigned . leaf rsa_n ) ) { ^ F } {}
+        ^ ( bytes_eq ( __srv_unsigned ( rsa_key_e . id rsa ) ) ( __srv_unsigned . leaf rsa_e ) )
     } {}
     ? | != . leaf key_alg 4 != . leaf ec_curve ( mldsa_key_level . id ml ) { ^ F } {}
     ^ ( bytes_eq . . id ml tr ( shake256_pure . leaf ec_point 64 ) )
@@ -720,8 +721,10 @@ $ `stdlib/std/arc.nu`
 @ __srv_site_key s name ( Vec u ) out → b {
     : ( Slice u ) nv ( slice_of_str name )
     : ~ i n ( slice_len [u] nv )
+    // one trailing dot (the root) may be written; a second is an empty label
     ? & > n 0 == ( slice_byte nv - n 1 ) 46 { = n - n 1 } {}
     ? | < n 1 > n 255 { ^ F } {}
+    ? == ( slice_byte nv - n 1 ) 46 { ^ F } {}
     : i base ( vec_len [u] out )
     : ~ i k 0
     ~ < k n {
@@ -791,10 +794,18 @@ $ `stdlib/std/arc.nu`
     : ~ i n nl
     ? == ( _t_bget ch - + + p 5 nl 1 ) 46 { = n - n 1 } {}
     ? | < n 1 > n 255 { ^ F } {}
+    // A host name (RFC 6066 §3: no IP literal, no trailing dot but the
+    // root's): letters, digits, `-`, labels joined by single dots. One that
+    // is not — an empty label, a leading dot, a `*` — matches nothing (the
+    // default set, or unrecognized_name when strict), never a wildcard.
+    : i base ( vec_len [u] out )
     : ~ i k 0
     ~ < k n {
-        : i c ( _t_bget ch + + p 5 k )
-        ( vec_push [u] out # u ? & >= c 65 <= c 90 + c 32 c )
+        : i c0 ( _t_bget ch + + p 5 k )
+        : i c ? & >= c0 65 <= c0 90 + c0 32 c0
+        ? ! | | | & >= c 97 <= c 122 & >= c 48 <= c 57 == c 45 == c 46 { ^ F } {}
+        ? & == c 46 | == k 0 | == + k 1 n == ( _t_bget out - + base k 1 ) 46 { ^ F } {}
+        ( vec_push [u] out # u c )
         = k + k 1
     }
     ^ T

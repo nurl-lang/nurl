@@ -18,6 +18,10 @@
 //     unknown_default      a name nothing matches gets the default set
 //     no_sni_default       so does a hello without server_name
 //     strict_unknown       strict sites refuse it: unrecognized_name (112)
+//     malformed_sni        a leading dot, an empty label, a `*` or a second
+//                          trailing dot in the hello's name: no name (the
+//                          default set), never a wildcard's
+//     strict_malformed     …and strict sites refuse it (112)
 //     strict_no_sni        and the hello without a name
 //     pq_twin_in_set       within a set, signature_algorithms still pick
 //                          its ML-DSA twin (and the classical leaf for a
@@ -199,7 +203,7 @@ $ `stdlib/std/net.nu`
     = all & all ( chk `names_mapped        ` named )
 
     // malformed, or mapped already
-    : b bad_ok & & & & & & & ! ( tls_sites_name s ka `` ) ! ( tls_sites_name s ka `a..b` ) ! ( tls_sites_name s ka `*a.com` )
+    : b bad_ok & & & & & & & & ! ( tls_sites_name s ka `x.example.com..` ) ! ( tls_sites_name s ka `` ) ! ( tls_sites_name s ka `a..b` ) ! ( tls_sites_name s ka `*a.com` )
     ! ( tls_sites_name s ka `a*.com` ) ! ( tls_sites_name s ka `*.` ) ! ( tls_sites_name s ka `a.example.com` )
     ! ( tls_sites_name s 99 `z.test` ) ! ( tls_sites_name s ka `sp ace.test` )
     = all & all ( chk `bad_names           ` bad_ok )
@@ -226,6 +230,10 @@ $ `stdlib/std/net.nu`
     = all & all ( chk `apex_is_not_wild    ` ( shown sa ( hello_for `example.com` none ) dflt ) )
     = all & all ( chk `unknown_default     ` ( shown sa ( hello_for `other.org` none ) dflt ) )
     = all & all ( chk `no_sni_default      ` ( shown sa ( hello_for `` none ) dflt ) )
+    // a name that is not a host name matches nothing, a wildcard least of all
+    : b mal & & & ( shown sa ( hello_for `.x.example.com` none ) dflt ) ( shown sa ( hello_for `x..example.com` none ) dflt )
+    ( shown sa ( hello_for `*.example.com` none ) dflt ) ( shown sa ( hello_for `x.example.com..` none ) dflt )
+    = all & all ( chk `malformed_sni       ` mal )
     : ( Vec u ) algs_pq ( hx `090504030804` )
     = all & all ( chk `pq_twin_in_set      ` & ( shown sa ( hello_for `pq.test` algs_pq ) pm ) ( shown sa ( hello_for `pq.test` none ) p ) )
     = all & all ( chk `no_twin_no_mldsa    ` ( shown sa ( hello_for `a.example.com` algs_pq ) a ) )
@@ -237,6 +245,7 @@ $ `stdlib/std/net.nu`
     = all & all ( chk `strict_known        ` ( shown sst ( hello_for `a.example.com` none ) a ) )
     = all & all ( chk `strict_unknown      ` == ( _t_bget ( flight sst ( hello_for `other.org` none ) ) 0 ) 112 )
     = all & all ( chk `strict_no_sni       ` == ( _t_bget ( flight sst ( hello_for `` none ) ) 0 ) 112 )
+    = all & all ( chk `strict_malformed    ` == ( _t_bget ( flight sst ( hello_for `.a.example.com` none ) ) 0 ) 112 )
 
     // a ticket opens under its own name only
     : ( Vec u ) psk ( hx `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f` )

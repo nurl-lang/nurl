@@ -49,7 +49,10 @@
 //
 //   [[server]]
 //   listen = ["0.0.0.0:443"]
-//   server_name = ["example.com", "*.example.com"]
+//   server_name = ["example.com", "*.example.com"]   # a request (by Host) and a TLS
+//                                   # client (by SNI) go to the server with
+//                                   # the exact name, else the longest
+//                                   # *.suffix over it, the first on a tie
 //   tls_cert = "ec.pem"             # a classical leaf (EC P-256 / RSA)
 //   tls_key = "ec.key"
 //   tls_pq_cert = "mldsa.pem"       # optional ML-DSA leaf beside it

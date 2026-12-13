@@ -448,7 +448,10 @@ expect "h3: websocket = false refuses the CONNECT" "$(WS "$P_TLS" /nows/ws 1 h3e
 # Three hosts on one TLS address, each with its own certificate, shown
 # over HTTP/1.1, HTTP/2 and HTTP/3 by the name the client asks for; then
 # one certificate replaced on disk: new connections get the new one
-# within 2 s, and a connection made before carries on.
+# within 2 s, and a connection made before carries on. The first server
+# also holds *.test, so b.test and c.test check that an exact name wins
+# over a wildcard listed before it, for the certificate and the content
+# alike.
 P_SNI=$((P_HTTP + 4))
 mkdir -p "$W/sni" "$W/sni2"
 for h in a.test b.test c.test; do (cd "$W/sni" && "$W/nproxy" --gen-cert "$h" > /dev/null); done
@@ -456,7 +459,8 @@ for h in a.test b.test c.test; do (cd "$W/sni" && "$W/nproxy" --gen-cert "$h" > 
 {
     printf '[global]\naccess_log = "off"\n'
     for h in a.test b.test c.test; do
-        printf '[[server]]\nlisten = ["127.0.0.1:%s"]\nserver_name = ["%s"]\n' "$P_SNI" "$h"
+        W1=""; [ "$h" = a.test ] && W1=', "*.test"'
+        printf '[[server]]\nlisten = ["127.0.0.1:%s"]\nserver_name = ["%s"%s]\n' "$P_SNI" "$h" "$W1"
         printf 'tls_cert = "%s/sni/%s.pem"\ntls_key = "%s/sni/%s.key"\n' "$W" "$h" "$W" "$h"
         printf 'location = [ { exact = "/who", return = 200, body = "%s\\n" } ]\n' "$h"
     done
@@ -478,8 +482,11 @@ for h in a.test b.test c.test; do
     # host's own certificate alone, so only the right one connects
     contains "SNI h3: $h is shown its own certificate" "$(SSL_CERT_FILE="$W/sni/$h.pem" "$W/h3_probe" --name "$h" --verify "$P_SNI" GET /who)" "body=$h"
 done
-contains "SNI: an unknown name gets the first server's certificate" "$(SUBJ --resolve "z.test:$P_SNI:127.0.0.1" "https://z.test:$P_SNI/who")" "CN=a.test"
+contains "SNI: a name under the first server's wildcard gets its certificate" "$(SUBJ --resolve "z.test:$P_SNI:127.0.0.1" "https://z.test:$P_SNI/who")" "CN=a.test"
+expect "SNI: …and its content" "$(curl -sk --resolve "z.test:$P_SNI:127.0.0.1" "https://z.test:$P_SNI/who")" "a.test"
+contains "SNI: an unknown name gets the first server's certificate" "$(SUBJ --resolve "z.example:$P_SNI:127.0.0.1" "https://z.example:$P_SNI/who")" "CN=a.test"
 expect "SNI h3: the wrong certificate does not verify" "$(SSL_CERT_FILE="$W/sni/b.test.pem" "$W/h3_probe" --name a.test --verify "$P_SNI" GET /who | head -1)" "status=connect-failed"
+if command -v openssl > /dev/null; then
 # a connection made before the renewal (a keep-alive TLS client)
 mkfifo "$W/held_in"
 { openssl s_client -quiet -connect "127.0.0.1:$P_SNI" -servername a.test < "$W/held_in" > "$W/held_out" 2>/dev/null; } &
@@ -524,8 +531,12 @@ kill -TERM "$NPS"; wait "$NPS" 2>/dev/null || true
 NURL_WORKERS=2 "$W/nproxy" -c "$W/sni.toml" > "$W/sni.log" 2>&1 & NPS=$!; PIDS+=($NPS)
 for _ in $(seq 1 100); do curl -sk -o /dev/null --resolve "a.test:$P_SNI:127.0.0.1" "https://a.test:$P_SNI/who" && break; sleep 0.05; done
 expect "strict_sni: a known name served" "$(curl -sk --resolve "b.test:$P_SNI:127.0.0.1" "https://b.test:$P_SNI/who")" "b.test"
-contains "strict_sni: an unknown name refused (unrecognized_name)" "$(echo | openssl s_client -connect "127.0.0.1:$P_SNI" -servername z.test 2>&1)" "unrecognized name"
+contains "strict_sni: an unknown name refused (unrecognized_name)" "$(echo | openssl s_client -connect "127.0.0.1:$P_SNI" -servername z.example 2>&1)" "unrecognized name"
 kill -TERM "$NPS"; wait "$NPS" 2>/dev/null || true
+else
+    echo "skip SNI renewal, SIGHUP and strict_sni checks: no openssl"
+    kill -TERM "$NPS"; wait "$NPS" 2>/dev/null || true
+fi
 lacks "SNI: no panic" "$(cat "$W/sni.log")" "panic"
 
 # ── access log (flushed every second) ──────────────────────────────
