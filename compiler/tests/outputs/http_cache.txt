@@ -17,7 +17,13 @@ Cache-Control parsing (§5.2):
   unknown directive ignored = 7
   stale-while-revalidate = 30
   stale-if-error = 600
-  empty field = 0
+  an empty field is present = 1
+  no field: absent = 0
+  an invalid first stale-while-revalidate stands = -1
+  an invalid first max-age stands (stale) = 0
+  a quoted-pair is decoded = 60
+  junk after a value: invalid = 0
+  space before the comma is fine = 3600
 Storable (§3, §3.5):
   200, no directives = 1
   POST = 0
@@ -33,6 +39,8 @@ Storable (§3, §3.5):
   Authorization + s-maxage = 1
   Set-Cookie = 0
   Vary: * = 0
+  no-cache alone does not allow a 302 = 0
+  no-cache on a 200: stored, validated on reuse = 1
 Freshness lifetime (§4.2.1, §4.2.2):
   s-maxage over max-age = 20
   max-age over Expires = 10
@@ -55,6 +63,7 @@ Reuse (§4, RFC 5861):
   request no-cache = 3
   Pragma: no-cache = 3
   Pragma beside Cache-Control = 0
+  Pragma beside an empty Cache-Control = 0
   request max-age = 3
   request min-fresh = 3
   request max-stale = 1
@@ -67,12 +76,14 @@ Reuse (§4, RFC 5861):
   stale-if-error (request) = 1
   stale-if-error too stale = 0
   stale-if-error vs must-revalidate = 0
+  stale-if-error vs no-cache = 0
 Keys and Cache-Status:
   key = https://example.com/a?b=1
-accept-encoding:gzip, br
+accept-encoding:gzip,   br
   vary names = 2
   second name at = 19
   Vary: * = 1
+  a*b is a field name = 0
   hit = nproxy; hit; ttl=42
   miss = nproxy; fwd=uri-miss; stored
   date = 784111777
