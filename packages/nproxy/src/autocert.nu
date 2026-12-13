@@ -268,7 +268,7 @@ $ `certs.nu`
     : String id ( acme_cert_id ( string_data old ) )
     // (a CA that will not replace the old one: acme_issue orders afresh;
     // any other failure, the files' writes included, waits its backoff)
-    : ! String String r ( __au_issue a answers v ( string_data id ) )
+    : !String String r ( __au_issue a answers v ( string_data id ) )
     : i done ( now_seconds )
     ?? r {
         T chain → {
