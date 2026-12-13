@@ -735,6 +735,16 @@ inductive LowK (P : Prog) (own : Var → Bool) (rv : Var → Option Var) :
       LowK P own rv (.letcall x f args rs k) o
         (loadsR fn.params args rs ++ (sinksR fn.params args rs ++
           .panicPt :: (resOpsO rv fn.resOwn x ++ (resJ fn.resOwn x ++ q))))
+  /-- a call through a closure package (AGORA-1248), keyed on its
+      interface `P[σ]`: the `sink` arguments among `zs` are loaded and
+      handed over as a direct call's are (the receiver is `inp`, a capture
+      never `sink`), then the panic point and the result's operations -/
+  | callc {x c : Var} {j σ : Nat} {zs rs : List Var} {k : SK} {sig : Fn} {o : Option Nat}
+      {q : List D.JOp} :
+      P[σ]? = some sig → LowK P own rv (.scope x (.seq .skip k)) o q →
+      LowK P own rv (.callc x c j σ zs rs k) o
+        (loadsR sig.params.tail zs rs ++ (sinksR sig.params.tail zs rs ++
+          .panicPt :: (resOpsO rv sig.resOwn x ++ (resJ sig.resOwn x ++ q))))
   /-- a returned closure call's wrapper closing: nothing of its own -/
   | wrapEnd {hd : List Var} {rb : Option Var} {b : SK} {o : Option Nat} {q : List D.JOp} :
       LowK P own rv b o q → LowK P own rv (.wrapEnd hd rb b) o q
