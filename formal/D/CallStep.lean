@@ -4764,6 +4764,46 @@ theorem reap_lowK_hl {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : V
   · simp only [RelChanHl, SK.call?, SK.dt?]
     exact ⟨hch0, fun _ => BlkTyLe.upd_ty (Nat.le_refl _) hk rfl rfl⟩
 
+/-- Removing a slot outside `S` keeps the caller's frame relation
+    (AGORA-1248: a returned closure call's receiver binding closes). -/
+theorem FrameRel.remove {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
+    {ownMap : Nat → List Nat} (h : FrameRel S m fr live ownMap) {p : Var} (hp : p ∉ S) :
+    FrameRel S (m.remove p) fr live ownMap where
+  nodup := h.nodup
+  liveMade := h.liveMade
+  valMade := h.valMade
+  outside := h.outside
+  addrLive := h.addrLive
+  addrDisj := h.addrDisj
+  ownIff := fun x hx => by
+    have hxp : x ≠ p := fun e => hp (e ▸ hx)
+    simpa [Mem.remove, upd_ne _ _ hxp] using h.ownIff x hx
+  held := fun b hb => by
+    obtain ⟨x, hx, v, hv, h2⟩ := h.held b hb
+    have hxp : x ≠ p := fun e => hp (e ▸ hx)
+    exact ⟨x, hx, v, by simpa [Mem.remove, upd_ne _ _ hxp] using hv, h2⟩
+  uniqOwner := h.uniqOwner
+
+theorem FrameRelR.remove {S R : List Var} {m : Mem} {st : D.JState} {ownMap : Nat → List Nat}
+    (h : FrameRelR S R m st ownMap) {p : Var} (hp : p ∉ S) : FrameRelR S R (m.remove p) st ownMap :=
+  { h with rel := h.rel.remove hp }
+
+theorem JReg.remove {own : Var → Bool} {S : List Var} {m : Mem} {st : D.JState}
+    (h : JReg own S m st) {p : Var} (hp : p ∉ S) : JReg own S (m.remove p) st := fun y hy => by
+  have hyp : y ≠ p := fun e => hp (e ▸ hy)
+  simpa [Owns, Mem.remove, upd_ne _ _ hyp] using h y hy
+
+theorem OwnAgree.remove' {own : Var → Bool} {S : List Var} {m : Mem} (ho : OwnAgree own S m)
+    {p : Var} : OwnAgree own S (m.remove p) := by
+  have := ho.remove (x := p) (a := m.alloc)
+  simpa using this
+
+theorem ChanHl.remove {hl : List Var} {m : Mem} (h : ChanHl hl m) {p : Var} (hp : p ∉ hl) :
+    ChanHl hl (m.remove p) :=
+  h.mono_ty (BlkTyLe.refl _) (fun a ha => .inl (by
+    have hap : a ≠ p := fun e => hp (e ▸ ha)
+    simp [Mem.remove, upd_ne _ _ hap]))
+
 /-- **One step of a body with calls, with registers and heapless-channel tracking.** -/
 theorem stepK_low_hl {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bool}
     {rv : Var → Option Var} (hrv : ∀ x v, rv x = some v → v ∈ R) :
@@ -5111,6 +5151,71 @@ theorem stepK_low_hl {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → 
       exact .inr ⟨_, hl, rfl, hwf2, hcl2, hS2, fun _ ha => ha, fun _ ha => .inl ha,
         fun _ hv => hv, hhlS, ops, st', ow', hlow, hrun, hr',
         ⟨hch', fun _ => BlkTyLe.refl _, hmc_hl⟩⟩
+  | wrapEnd hd rb b ih =>
+    intro hl m m' s' st ownMap h hwf hcl hS hlt hcd hiv hck hnv hh hr hch hhlS
+    have hr0 : RelK own S R b m st ownMap := hr
+    have hch0 : RelChanHl hl b m := hch
+    -- the wrapper's closing leaves the plain frame relation at a skip body
+    have plain : b = .skip → FrameRelR S R m st ownMap ∧ JReg own S m st ∧ OwnAgree own S m ∧
+        ChanHl hl m := by
+      rintro rfl
+      have h3 : FrameRelR S R m st ownMap ∧ JReg own S m st ∧ OwnAgree own S m := by
+        simpa [RelK, SK.call?, SK.dt?, SK.cn?, SK.de?] using hr0
+      exact ⟨h3.1, h3.2.1, h3.2.2, by simpa [RelChanHl, SK.call?, SK.dt?, SK.cn?, SK.de?] using hch0⟩
+    cases rb with
+    | some p =>
+      have h' : Step P m (.frozen hd [] (.rbind p b.stmt)) (.ok m' s') := h
+      have hiv' : InvAt P m (.frozen hd [] (.rbind p b.stmt)) := hiv
+      have hck' : CatchOK m b.stmt := hck
+      generalize hB : b.stmt = B at h' hiv' hck'
+      cases h' with
+      | frozenIn hs =>
+        cases hs with
+        | rbindIn hb =>
+          subst hB
+          rcases ih hb hwf hcl.2 hS hlt hcd hiv'.frozen.rbind hck' hnv hh hr0 hch0 hhlS with
+            hd' | ⟨b2, hl2, rfl, hwf2, hcl2, hS2, hsub, hnew, hhlv, hhlS2, ops, st', ow', hlow, hrun, hr', hch'⟩
+          · exact .inl (.frozen _ _ (.rbind _ hd'))
+          · exact .inr ⟨.wrapEnd hd (some p) b2, hl2, rfl, hwf2, ⟨hcl.1, hcl2⟩, hS2, hsub, hnew, hhlv,
+              hhlS2, ops, st', ow', fun o p2 h2 => (by cases h2 with | wrapEnd hq => exact .wrapEnd (hlow o p2 hq)),
+              hrun, hr', hch'⟩
+        | rbindSkip hp =>
+          obtain rfl := SK.stmt_skip hB
+          obtain ⟨hrM, hjM, hoM, hcM⟩ := plain rfl
+          have hpS : p ∉ S := (hcl.1 p rfl).1
+          have hphl : p ∉ hl := fun h => hpS (hhlS p h)
+          refine .inr ⟨.wrapEnd hd none .skip, hl, rfl, trivial, ⟨(fun _ h => nomatch h), trivial⟩,
+            (fun _ h => nomatch h), fun _ ha => ha, fun _ ha => .inl ha, (fun _ h => nomatch h), hhlS,
+            [], st, ownMap, fun o p2 h2 => (by cases h2 with | wrapEnd hq => exact .wrapEnd hq), rfl, ?_, ?_⟩
+          · simp only [RelK, SK.call?, SK.dt?, SK.cn?, SK.de?]
+            exact ⟨hrM.remove hpS, hjM.remove hpS, hoM.remove'⟩
+          · simp only [RelChanHl, SK.call?, SK.dt?, SK.cn?, SK.de?]
+            exact hcM.remove hphl
+        | reap hs => simp [Stmt.src] at hs
+      | reap hs => simp [Stmt.src] at hs
+    | none =>
+      have h' : Step P m (.frozen hd [] b.stmt) (.ok m' s') := h
+      have hiv' : InvAt P m (.frozen hd [] b.stmt) := hiv
+      have hck' : CatchOK m b.stmt := hck
+      generalize hB : b.stmt = B at h' hiv' hck'
+      cases h' with
+      | frozenIn hb =>
+        subst hB
+        rcases ih hb hwf hcl.2 hS hlt hcd hiv'.frozen hck' hnv hh hr0 hch0 hhlS with
+          hd' | ⟨b2, hl2, rfl, hwf2, hcl2, hS2, hsub, hnew, hhlv, hhlS2, ops, st', ow', hlow, hrun, hr', hch'⟩
+        · exact .inl (.frozen _ _ hd')
+        · exact .inr ⟨.wrapEnd hd none b2, hl2, rfl, hwf2, ⟨hcl.1, hcl2⟩, hS2, hsub, hnew, hhlv,
+            hhlS2, ops, st', ow', fun o p2 h2 => (by cases h2 with | wrapEnd hq => exact .wrapEnd (hlow o p2 hq)),
+            hrun, hr', hch'⟩
+      | frozenSkip =>
+        obtain rfl := SK.stmt_skip hB
+        obtain ⟨hrM, hjM, hoM, hcM⟩ := plain rfl
+        refine .inr ⟨.skip, hl, rfl, trivial, trivial, (fun _ h => nomatch h), fun _ ha => ha,
+          fun _ ha => .inl ha, (fun _ h => nomatch h), hhlS, [], st, ownMap,
+          fun o p2 h2 => (by cases h2 with | skip => exact .wrapEnd .skip), rfl, ?_, ?_⟩
+        · simp only [RelK, SK.call?, SK.dt?, SK.cn?, SK.de?]; exact ⟨hrM, hjM, hoM⟩
+        · simp only [RelChanHl, SK.call?, SK.dt?, SK.cn?, SK.de?]; exact hcM
+      | reap hs => simp [Stmt.src] at hs
   | mid x fn M w c k =>
     cases w with
     | none =>
