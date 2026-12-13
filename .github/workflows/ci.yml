@@ -1046,6 +1046,34 @@ jobs:
         timeout-minutes: 5
         run: ./packages/nproxy/tests/cache_conformance.sh
 
+      - name: Install pebble 2.10.3 (Let's Encrypt's test ACME CA)
+        # Pinned release binaries and the repository's test certificates
+        # at the same tag, checksum-verified. (The archives store the
+        # binaries without the execute bit: `install -m 0755`.)
+        run: |
+          P=/tmp/pebble && mkdir -p "$P/certs/localhost"
+          R=https://github.com/letsencrypt/pebble
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/pebble.tgz "$R/releases/download/v2.10.3/pebble-linux-amd64.tar.gz"
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/challtestsrv.tgz "$R/releases/download/v2.10.3/pebble-challtestsrv-linux-amd64.tar.gz"
+          for f in pebble.minica.pem localhost/cert.pem localhost/key.pem; do
+            curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$P/certs/$f" "https://raw.githubusercontent.com/letsencrypt/pebble/v2.10.3/test/certs/$f"
+          done
+          printf '%s\n' \
+            "7e33cf3e426b67e9e647c44e8cc91683caa8ab331f7a99e5e27fcee291c4c7e2  /tmp/pebble.tgz" \
+            "00b2c5ef525cd8ad56cda898a7cac6169a10b0fd3f2a7456fe0cec92e7b36cb6  /tmp/challtestsrv.tgz" \
+            "0c502e52627ff7de972c7e9e065640103b4589b4e2d23d3fcf21bef1e3c8c67c  $P/certs/pebble.minica.pem" \
+            "c87fb918d9bac8db11aa54493b5f0cf6e0725a3fe73f617d1c64737e1ab4caf9  $P/certs/localhost/cert.pem" \
+            "0977979255b0e0721c17335c056b627f66a43cf56e5a52f3cda81fb111ecf00e  $P/certs/localhost/key.pem" | sha256sum -c -
+          tar -xzf /tmp/pebble.tgz -C /tmp && install -m 0755 /tmp/pebble-linux-amd64/linux/amd64/pebble "$P/pebble"
+          tar -xzf /tmp/challtestsrv.tgz -C /tmp && install -m 0755 /tmp/pebble-challtestsrv-linux-amd64/linux/amd64/pebble-challtestsrv "$P/pebble-challtestsrv"
+
+      - name: nproxy certificates from an ACME CA (against pebble)
+        # A tls_acme server's certificate issued over http-01 for two
+        # names, served, renewed by the same process when due (30-second
+        # certificates), and kept across a restart (AGORA-1228).
+        timeout-minutes: 5
+        run: PEBBLE_DIR=/tmp/pebble ./packages/nproxy/tests/acme_test.sh
+
       - name: playground MCP end to end (native builds)
         # nurlapi built from this checkout, run against the repo's own
         # compiler/stdlib/docs, and driven over REST and /mcp: the

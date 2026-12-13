@@ -9,6 +9,8 @@
 //       .cert_pem   -----BEGIN CERTIFICATE-----      (X.509 v3, ECDSA-P256)
 //       .key_pem    -----BEGIN EC PRIVATE KEY-----   (SEC1 / RFC 5915)
 //   ( x509_selfsigned_free c )                       early release (optional)
+//   ( ec_p256_key_new )                              a fresh P-256 scalar
+//   ( ec_p256_key_pem scalar )                       its SEC1 PEM
 //
 // The key PEM is exactly the shape `openssl ecparam -genkey` writes and
 // `ec_p256_priv_from_pem` (std/pkey.nu) parses, so the pure TLS server
@@ -301,31 +303,42 @@ $ `stdlib/std/time.nu`
     ( bytes_extend_bytes cert_body sig_bs )
     : ( Vec u ) cert_der ( _xg_tlv 48 cert_body )
 
-    // SEC1 / RFC 5915 ECPrivateKey =
-    //   SEQ{ INTEGER 1, OCTET scalar, [0]{OID prime256v1}, [1]{BIT STRING pub} }
+    ^ @ X509SelfSigned {
+        ( _xg_pem `CERTIFICATE` cert_der )
+        ( __xg_sec1_pem scalar pubkey )
+    }
+}
+
+// SEC1 / RFC 5915 ECPrivateKey =
+//   SEQ{ INTEGER 1, OCTET scalar, [0]{OID prime256v1}, [1]{BIT STRING pub} }
+@ __xg_sec1_pem ( Vec u ) scalar ( Vec u ) pubkey → String {
     : ( Vec u ) scalar_copy ( bytes_slice scalar 0 32 )
     : ~ ( Vec u ) key_body ( _xg_int1 1 )
     : ( Vec u ) sk_oct ( _xg_tlv 4 scalar_copy )
     ( bytes_extend_bytes key_body sk_oct )
     : ( Vec u ) crv ( _xg_tlv 160 ( _xg_oid `2a8648ce3d030107` ) )
     ( bytes_extend_bytes key_body crv )
-    : ( Vec u ) pub_bs ( _xg_tlv 161 ( _xg_bitstring pubkey ) )
+    : ( Vec u ) pub_bs ( _xg_tlv 161 ( _xg_bitstring ( bytes_slice pubkey 0 ( vec_len [u] pubkey ) ) ) )
     ( bytes_extend_bytes key_body pub_bs )
     : ( Vec u ) key_der ( _xg_tlv 48 key_body )
+    ^ ( _xg_pem `EC PRIVATE KEY` key_der )
+}
 
-    ^ @ X509SelfSigned {
-        ( _xg_pem `CERTIFICATE` cert_der )
-        ( _xg_pem `EC PRIVATE KEY` key_der )
-    }
+// A P-256 private key (its 32-byte scalar) as the PEM `openssl ecparam
+// -genkey` writes and ec_p256_priv_from_pem (std/pkey.nu) reads.
+@ ec_p256_key_pem ( Vec u ) scalar → String { ^ ( __xg_sec1_pem scalar ( p256_ecdh_keygen scalar ) ) }
+
+// A fresh P-256 private scalar, in [1, n-1].
+@ ec_p256_key_new → ( Vec u ) {
+    : ~ ( Vec u ) k ( _xg_rand_bytes 32 )
+    ~ ! ( _xg_scalar_ok k ) { = k ( _xg_rand_bytes 32 ) }
+    ^ k
 }
 
 // Convenience wrapper: fresh random key + serial, validity from one day
 // ago (clock-skew slack) to `days` days ahead.
 @ x509_selfsigned_p256 s cn i days → X509SelfSigned {
-    : ~ ( Vec u ) scalar ( _xg_rand_bytes 32 )
-    ~ ! ( _xg_scalar_ok scalar ) {
-        = scalar ( _xg_rand_bytes 32 )
-    }
+    : ( Vec u ) scalar ( ec_p256_key_new )
     : ( Vec u ) serial ( _xg_rand_bytes 12 )
     : i now ( now_seconds )
     : X509SelfSigned out ( x509_selfsigned_p256_pinned scalar serial cn - now 86400 + now * days 86400 )

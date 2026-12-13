@@ -41,6 +41,7 @@ $ `config.nu`
 $ `upstream.nu`
 $ `log.nu`
 $ `certs.nu`
+$ `autocert.nu`
 $ `ctx.nu`
 $ `proxy.nu`
 $ `static.nu`
@@ -163,6 +164,21 @@ $ `stdlib/std/udp.nu`
         ( sv_simple cx 400 `` `` T head_only )
         ( sv_log_end rt cx started )
         ^ T
+    } {}
+    // the CA's http-01 request for a token an order waits on (autocert.nu),
+    // on a plain address, before any location
+    ? & . . rt cfg acme_on ! . ( vec_at [Listen] . . rt cfg listens . cx li ) tls {
+        ?? ( au_answer . rt acme_answers . cx npath ) {
+            T ka → {
+                : b cl | . h close stopping
+                : b ok ( sv_simple cx 200 ( string_data ka ) `` cl head_only )
+                ( sv_log_end rt cx started )
+                ? | ! ok cl { ^ T } {}
+                ( bytes_drop_front rb . h len )
+                ^ ! ( __sv_skip_body cx rb h )
+            }
+            F → {}
+        }
     } {}
     : i lk ( sv_pick_location vs . cx npath )
     : ~ ReqHead hh h
@@ -642,7 +658,7 @@ $ `stdlib/std/udp.nu`
         ( vec_push [Cache] zones ( ch_new ( vec_at [CacheZone] . cfg caches zi ) ) )
         = zi + zi 1
     }
-    : ( Arc Rt ) a ( arc_new [Rt] @ Rt { cfg ups ls log ( drain_new ) alts ( locked_new [( Vec Waker )] ( vec_new [Waker] ) ) zones } )
+    : ( Arc Rt ) a ( arc_new [Rt] @ Rt { cfg ups ls log ( drain_new ) alts ( locked_new [( Vec Waker )] ( vec_new [Waker] ) ) zones ( locked_new [( Vec String )] ( vec_new [String] ) ) } )
     // HTTP/3 listeners: a QUIC loop per worker on each address, each a
     // fiber with a UDP socket of its own (SO_REUSEPORT: the kernel gives
     // each client's datagrams to one of them), steered by connection ID
@@ -700,6 +716,11 @@ $ `stdlib/std/udp.nu`
     }
     : ( Arc Rt ) a3 ( arc_clone [Rt] a )
     ( spawn_owned \ → v { ( __sv_house a3 drain_ms certs h3 ) } )
+    // certificates from an ACME CA, issued and renewed (autocert.nu)
+    ? . . rt0 cfg acme_on {
+        : ( Arc Rt ) a5 ( arc_clone [Rt] a )
+        ( spawn_owned \ → v { ( au_run a5 ) } )
+    } {}
     ( runtime_run )
     ^ @ !v String { T 0 }
 }
