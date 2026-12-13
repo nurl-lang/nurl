@@ -406,15 +406,10 @@ $ `stdlib/ext/http.nu`
     ^ T
 }
 
-// A certificate for `names` (the first its subject), its key `cert_key`
-// (a P-256 scalar): an order (§7.4), each name proved over http-01, the
-// order finalized with a CSR (std/csr.nu), and the chain downloaded — its
-// PEM, leaf first. `replaces`: the certID (acme_cert_id) of the
-// certificate this one renews, or "" (RFC 9773 §5).
-@ acme_issue inout Acme a ( Vec String ) names ( Vec u ) cert_key ( @ v s s ) publish ( @ v s ) unpublish s replaces → !String String {
+// A newOrder payload (§7.4): an identifier for each of `names`, and the
+// certificate it replaces unless `replaces` is "" (RFC 9773 §5).
+@ __ac_order_payload ( Vec String ) names s replaces → String {
     : i nn ( vec_len [String] names )
-    ? == nn 0 { ^ @ !String String { F ( string_from `acme: an order needs a name` ) } } {}
-    ? == ( string_len . a kid ) 0 { ^ @ !String String { F ( string_from `acme: no account (acme_account first)` ) } } {}
     : ( Vec u ) op ( vec_new [u] )
     : JsonWriter w ( json_writer )
     ( jw_obj w op )
@@ -429,13 +424,41 @@ $ `stdlib/ext/http.nu`
         = k + k 1
     }
     ( jw_end w op )
-    ? & > ( nurl_str_len replaces ) 0 > ( string_len . a renewal_info ) 0 {
+    ? > ( nurl_str_len replaces ) 0 {
         ( jw_key w op `replaces` ) ( jw_str w op replaces )
     } {}
     ( jw_end w op )
-    : String payload ( string_from_vec op )
+    ^ ( string_from_vec op )
+}
+
+// The CA's answer to a newOrder for `names` naming `replaces` (when the
+// CA has ARI): if it refuses one that names it (a 4xx), its answer to the
+// same order without it.
+@ __ac_new_order inout Acme a ( Vec String ) names s replaces → !Response String {
+    : b named & > ( nurl_str_len replaces ) 0 > ( string_len . a renewal_info ) 0
     : String nou ( string_clone . a new_order )
-    : Response r ?? ( __ac_post a ( string_data nou ) ( string_data payload ) `` ) { T x → x F m → { ^ @ !String String { F m } } }
+    ?? ( __ac_post a ( string_data nou ) ( string_data ( __ac_order_payload names ? named replaces `` ) ) `` ) {
+        T r → {
+            : i st ( http_status r )
+            ? ! & & named >= st 400 < st 500 { ^ @ !Response String { T r } } {}
+        }
+        F m → { ^ @ !Response String { F m } }
+    }
+    ^ ( __ac_post a ( string_data nou ) ( string_data ( __ac_order_payload names `` ) ) `` )
+}
+
+// A certificate for `names` (the first its subject), its key `cert_key`
+// (a P-256 scalar): an order (§7.4), each name proved over http-01, the
+// order finalized with a CSR (std/csr.nu), and the chain downloaded — its
+// PEM, leaf first. `replaces`: the certID (acme_cert_id) of the
+// certificate this one renews, or "" (RFC 9773 §5). An order naming it
+// that the CA refuses (a certificate it does not know — another CA's — or
+// one replaced already: a 4xx) is placed again without it, once.
+@ acme_issue inout Acme a ( Vec String ) names ( Vec u ) cert_key ( @ v s s ) publish ( @ v s ) unpublish s replaces → !String String {
+    : i nn ( vec_len [String] names )
+    ? == nn 0 { ^ @ !String String { F ( string_from `acme: an order needs a name` ) } } {}
+    ? == ( string_len . a kid ) 0 { ^ @ !String String { F ( string_from `acme: no account (acme_account first)` ) } } {}
+    : Response r ?? ( __ac_new_order a names replaces ) { T x → x F m → { ^ @ !String String { F m } } }
     ? != ( http_status r ) 201 { ^ @ !String String { F ( __ac_problem r `acme: the order was refused` ) } } {}
     : String order_url ( __ac_header r `Location` )
     : Json o ?? ( __ac_json r ) { T x → x F m → { ^ @ !String String { F m } } }

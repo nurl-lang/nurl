@@ -265,11 +265,9 @@ $ `certs.nu`
     }
     ? > due now { ^ @ AuLook { due F st 0 } } {}
     : String id ( acme_cert_id ( string_data old ) )
-    : ~ ! String String r ( __au_issue a answers v ( string_data id ) )
-    // a CA may refuse to replace a certificate it does not know (another
-    // CA's, or one replaced already): a fresh order then
-    : b again ?? r { T _ → F F _ → > ( string_len id ) 0 }
-    ? again { = r ( __au_issue a answers v `` ) } {}
+    // (a CA that will not replace the old one: acme_issue orders afresh;
+    // any other failure, the files' writes included, waits its backoff)
+    : ! String String r ( __au_issue a answers v ( string_data id ) )
     : i done ( now_seconds )
     ?? r {
         T chain → {
