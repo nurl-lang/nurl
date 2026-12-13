@@ -238,13 +238,15 @@ $ `certs.nu`
 
 // When to look at a pair again (unix seconds), and whether this look
 // failed.
-: AuLook { i at b failed i stamp }
+: AuLook { i at b failed i stamp i calm }
 
 // Server `v`'s pair looked after once: issued or renewed when due. Its
 // times count from when the look ends (an order may take minutes).
 // `stamp`: the files' state the time is for, taken before they are read,
 // so a pair replaced during the look is looked at again; 0 after an
-// issuance (our own files, looked at once more to take theirs).
+// issuance (our own files, looked at once more to take theirs). `calm`:
+// no look before then, changed files or not — ten seconds after an
+// issuance, so no wake orders again at once.
 @ __au_tend inout Acme a ( Locked ( Vec String ) ) answers VServer v i retry → AuLook {
     : i now ( now_seconds )
     : i st ( certs_stamp . v tls_cert . v tls_key )
@@ -261,7 +263,7 @@ $ `certs.nu`
         }
         F _ → {}
     }
-    ? > due now { ^ @ AuLook { due F st } } {}
+    ? > due now { ^ @ AuLook { due F st 0 } } {}
     : String id ( acme_cert_id ( string_data old ) )
     : ~ ! String String r ( __au_issue a answers v ( string_data id ) )
     // a CA may refuse to replace a certificate it does not know (another
@@ -275,14 +277,14 @@ $ `certs.nu`
             // looked at again when its renewal is due — not sooner than in
             // ten seconds, whatever the CA's window says
             : i at ( acme_renewal_at a ( string_data chain ) done )
-            ^ @ AuLook { ? < at + done 10 + done 10 at F 0 }
+            ^ @ AuLook { ? < at + done 10 + done 10 at F 0 + done 10 }
         }
         F m → {
             : String w ( string_clone . v tls_cert )
             ( string_push_str w `: ` )
             ( string_append w m )
             ( __au_say `no certificate: ` w )
-            ^ @ AuLook { + done retry T st }
+            ^ @ AuLook { + done retry T st 0 }
         }
     }
 }
@@ -323,7 +325,7 @@ $ `certs.nu`
 // server), a failure tried again after its own backoff (`back`), until the
 // process stops. A time holds for the files it was taken from (`seen`):
 // a pair changed on disk since (put there by hand, say) is looked at
-// anew at the next wake, whose time may be sooner.
+// anew at the next wake, whose time may be sooner — not before `calm`.
 @ __au_tend_all Rt rt sink Acme a0 → v {
     : Config cfg . rt cfg
     : ~ Acme a a0
@@ -331,11 +333,13 @@ $ `certs.nu`
     : ( Vec i ) at ( vec_new [i] )
     : ( Vec i ) back ( vec_new [i] )
     : ( Vec i ) seen ( vec_new [i] )
+    : ( Vec i ) calm ( vec_new [i] )
     : ~ i k 0
     ~ < k ns {
         ( vec_push [i] at 0 )
         ( vec_push [i] back 60 )
         ( vec_push [i] seen 0 )
+        ( vec_push [i] calm 0 )
         = k + k 1
     }
     ~ T {
@@ -345,12 +349,14 @@ $ `certs.nu`
             : VServer v ( vec_at [VServer] . cfg servers k )
             ? & . v acme ! ( __au_seen cfg k ) {
                 : b moved != ( certs_stamp . v tls_cert . v tls_key ) ( vec_at [i] seen k )
-                ? | moved >= ( now_seconds ) ( vec_at [i] at k ) {
+                : i t ( now_seconds )
+                ? & >= t ( vec_at [i] calm k ) | moved >= t ( vec_at [i] at k ) {
                     : i r ( vec_at [i] back k )
                     : AuLook lk ( __au_tend a . rt acme_answers v r )
                     ( vec_put [i] at k . lk at )
                     ( vec_put [i] back k ? . lk failed ? < r 1800 * r 2 3600 60 )
                     ( vec_put [i] seen k . lk stamp )
+                    ( vec_put [i] calm k . lk calm )
                 } {}
                 = next ? < ( vec_at [i] at k ) next ( vec_at [i] at k ) next
             } {}
