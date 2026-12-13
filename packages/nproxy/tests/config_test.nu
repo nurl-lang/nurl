@@ -257,6 +257,44 @@ location = [ { path = "/", return = 200 } ]` `two [[cache]] zones are named` ) `
 max_mem = 5
 [[server]]
 location = [ { path = "/", return = 200 } ]` `a [[cache]] zone needs a name` ) `a nameless zone refused` )
+    : String acme_hdr ( string_from `[acme]
+directory = "https://ca.test/dir"
+state = "/var/lib/np"
+[[server]]
+listen = "127.0.0.1:80"
+location = [ { path = "/", return = 200 } ]
+` )
+    : String same ( string_clone acme_hdr )
+    ( string_push_str same `[[server]]
+listen = "127.0.0.1:443"
+server_name = ["a.test", "b.test"]
+tls_acme = true
+location = [ { path = "/", return = 200 } ]
+[[server]]
+listen = "127.0.0.1:8443"
+server_name = ["B.test", "a.test"]
+tls_acme = true
+location = [ { path = "/", return = 200 } ]` )
+    ?? ( config_parse ( string_data same ) ) {
+        T c → {
+            : VServer va ( vec_at [VServer] . c servers 1 )
+            ( check ( cf_eq ( string_data . va tls_cert ) `/var/lib/np/a.test.crt` ) `a tls_acme pair in the state directory` )
+            ( check ( cf_eq ( string_data . va tls_key ) `/var/lib/np/a.test.key` ) `…its key beside it` )
+        }
+        F m → { ( nurl_println ( string_data m ) ) ( check F `tls_acme servers with the same names share a pair` ) }
+    }
+    : String differ ( string_clone acme_hdr )
+    ( string_push_str differ `[[server]]
+listen = "127.0.0.1:443"
+server_name = ["a.test", "b.test"]
+tls_acme = true
+location = [ { path = "/", return = 200 } ]
+[[server]]
+listen = "127.0.0.1:8443"
+server_name = ["a.test", "c.test"]
+tls_acme = true
+location = [ { path = "/", return = 200 } ]` )
+    ( check ( refused ( string_data differ ) `tls_acme servers named first a.test share one certificate` ) `tls_acme servers sharing a pair with other names refused` )
     ( nurl_print `all ` )
     ( nurl_print ( nurl_str_int g_n ) )
     ( nurl_println ` checks passed` )

@@ -542,15 +542,24 @@ $ `stdlib/ext/http.nu`
     ^ ( time_to_unix @ Time { y mo d % / st 10000 100 % / st 100 100 % st 100 0 0 } )
 }
 
-// When to renew `cert_pem` (unix seconds): within the CA's suggested
-// window (RFC 9773 §4.2) when it has ARI — a point in it chosen by the
-// certificate, so a restart does not move it — else two thirds into the
-// certificate's life. 0: the certificate cannot be read (renew now).
+// When to look at `cert_pem` again (unix seconds), renewing it when that
+// time has come: within the CA's suggested window (RFC 9773 §4.2) when it
+// has ARI — a point in it chosen by the certificate, so a restart does not
+// move it — else two thirds into the certificate's life. Sooner when the
+// CA asks for the window to be fetched again first (Retry-After, §4.3.2;
+// six hours without one): the window is fetched anew then and may have
+// moved. Never later than when a fifth of the life is left: an order can
+// take minutes, and a window that runs to the expiry (a test CA's) would
+// otherwise leave the certificate expired while it is renewed. An expired
+// certificate is due now, before any request (ARI is for certificates
+// still valid, §4.3); 0: the certificate cannot be read (renew now).
 @ acme_renewal_at inout Acme a s cert_pem i now → i {
     : X509 leaf ( x509_parse ( __ac_leaf_der cert_pem ) )
     ? ! . leaf ok { ^ 0 } {}
     : i nb ( __ac_unix . leaf not_before )
-    : i life - ( __ac_unix . leaf not_after ) nb
+    : i na ( __ac_unix . leaf not_after )
+    ? >= now na { ^ now } {}
+    : i life - na nb
     : i fallback + nb / * life 2 3
     ? == ( string_len . a renewal_info ) 0 { ^ fallback } {}
     : String id ( acme_cert_id cert_pem )
@@ -567,5 +576,19 @@ $ `stdlib/ext/http.nu`
     // a fixed point of the window per certificate: its serial's bytes
     : ( Vec u ) h ( sha256_pure ( __ac_bytes id ) )
     : i frac & | << # i ( vec_at [u] h 0 ) 8 # i ( vec_at [u] h 1 ) 65535
-    ^ + ws / * - we ws frac 65536
+    : i pt + ws / * - we ws frac 65536
+    : i latest - na / life 5
+    : i at ? < pt latest pt latest
+    : i again + now ( __ac_retry_after r )
+    ^ ? < again at again at
+}
+
+// The seconds an ARI answer asks the client to wait before fetching the
+// window again (Retry-After as delta-seconds), held to a minute .. a day;
+// six hours when it gives none it can read (RFC 9773 §4.3.2).
+@ __ac_retry_after Response r → i {
+    : i n ?? ( string_to_int ( __ac_header r `Retry-After` ) ) { T v → v F _ → 21600 }
+    ? < n 60 { ^ 60 } {}
+    ? > n 86400 { ^ 86400 } {}
+    ^ n
 }

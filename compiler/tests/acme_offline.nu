@@ -12,6 +12,7 @@
 //                   reports (the serial's DER content keeps its 00)
 //   no_aki          a self-signed leaf without AKI has no certID
 //   renew_fallback  without ARI, renewal is two thirds into the life
+//   expired         a certificate past its notAfter is due at once
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -101,5 +102,8 @@ O/lPAiEA57YbKjIVdty8+uAn5n+Ai76R/MVvvflXtATtiCxv/jU=
     // notBefore 2026-12-13T16:46:01Z = 1797180361
     : b rf == at + 1797180361 518400
     = all & all ( chk `renew_fallback ` rf )
+    // notAfter is 9 days after notBefore: a second later it is due then
+    : i late + + 1797180361 777600 1
+    = all & all ( chk `expired        ` == ( acme_renewal_at a ( leaf_pem ) late ) late )
     ^ ? all 0 1
 }

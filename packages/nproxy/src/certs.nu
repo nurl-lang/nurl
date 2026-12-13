@@ -17,9 +17,11 @@
 // a second later, so a renewal caught between writing its key and its
 // certificate is not taken for a broken one.
 //
-// A tls_acme server's pair (acme.nu) not issued yet — its files missing —
-// is a self-signed certificate for its first name, made at start; the
-// issued one replaces it as any renewal does.
+// A tls_acme server's pair (acme.nu) not issued yet — its files missing,
+// or left unloadable by a write the process did not live to finish — is a
+// self-signed certificate for its first name, made at start; the issued
+// one replaces it as any renewal does (autocert.nu issues a pair that does
+// not load again).
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -120,12 +122,19 @@ $ `config.nu`
     }
     : i stamp ( __ct_stamp . v tls_cert . v tls_key . v tls_pq_cert . v tls_pq_key )
     : !TlsCertSet NetErr r ( __ct_load . v tls_cert . v tls_key . v tls_pq_cert . v tls_pq_key )
-    // (an ACME pair not issued yet: the placeholder, stamp 0 — the issued
-    // files, when they come, are a change)
-    : b wait & . v acme == stamp 0
+    // (an ACME pair not issued yet, or not loading: the placeholder — the
+    // issued files, when they come, are a change)
     : !TlsCertSet NetErr got ?? r {
         T set → @ !TlsCertSet NetErr { T set }
-        F e → ? wait ( __ct_placeholder ( vec_at [String] . v names 0 ) ) @ !TlsCertSet NetErr { F e }
+        F e → {
+            ? ! . v acme { ^ @ !i String { F ( __ct_load_err . v tls_cert . v tls_key . v tls_pq_cert . v tls_pq_key e ) } } {}
+            ? != stamp 0 {
+                ( nurl_eprint `nproxy: acme: ` )
+                ( nurl_eprint ( string_data ( __ct_load_err . v tls_cert . v tls_key . v tls_pq_cert . v tls_pq_key e ) ) )
+                ( nurl_eprintln `; a self-signed stand-in until it is issued again` )
+            } {}
+            ( __ct_placeholder ( vec_at [String] . v names 0 ) )
+        }
     }
     ?? got {
         T set → {

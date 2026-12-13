@@ -9,3 +9,4 @@ post_as_get     ok
 cert_id         ok
 no_aki          ok
 renew_fallback  ok
+expired         ok

@@ -770,6 +770,24 @@ $ `stdlib/ext/env.nu`
     ^ @ !String String { T base }
 }
 
+// `a` and `b` hold the same names, in any order.
+@ __cf_same_names ( Vec String ) a ( Vec String ) b → b {
+    : i na ( vec_len [String] a )
+    ? != na ( vec_len [String] b ) { ^ F } {}
+    : ~ i k 0
+    ~ < k na {
+        : ~ b found F
+        : ~ i j 0
+        ~ & ! found < j na {
+            = found ( string_eq ( vec_at [String] a k ) ( vec_at [String] b j ) )
+            = j + j 1
+        }
+        ? ! found { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
 @ config_parse s text → !Config String {
     : TomlValue root ?? ( toml_parse text ) {
         T v → v
@@ -898,6 +916,26 @@ $ `stdlib/ext/env.nu`
             = j + j 1
         }
         = k + k 1
+    }
+    // tls_acme servers whose first names match share their files: only
+    // with the same names, or one would show the other's certificate,
+    // which does not name all of its own
+    : i nsv ( vec_len [VServer] servers )
+    : ~ i sa 0
+    ~ < sa nsv {
+        : VServer va ( vec_at [VServer] servers sa )
+        : ~ i sb + sa 1
+        ~ & . va acme < sb nsv {
+            : VServer vb ( vec_at [VServer] servers sb )
+            ? & & . vb acme ( string_eq . va tls_cert . vb tls_cert ) ! ( __cf_same_names . va names . vb names ) {
+                : String m ( string_from `tls_acme servers named first ` )
+                ( string_append m ( vec_at [String] . va names 0 ) )
+                ( string_push_str m ` share one certificate, so they need the same server_names` )
+                ^ @ !Config String { F m }
+            } {}
+            = sb + sb 1
+        }
+        = sa + sa 1
     }
     // the CA asks for its http-01 answer over plain HTTP (port 80)
     ? & any_acme ! any_plain { ^ ( __cf_err `tls_acme needs a plain address (port 80) for the CA's http-01 challenge` `` ) } {}

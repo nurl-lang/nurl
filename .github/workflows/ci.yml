@@ -1048,7 +1048,8 @@ jobs:
 
       - name: Install pebble 2.10.3 (Let's Encrypt's test ACME CA)
         # Pinned release binaries and the repository's test certificates
-        # at the same tag, checksum-verified.
+        # at the same tag, checksum-verified. (The archives store the
+        # binaries without the execute bit: `install -m 0755`.)
         run: |
           P=/tmp/pebble && mkdir -p "$P/certs/localhost"
           R=https://github.com/letsencrypt/pebble
@@ -1063,8 +1064,8 @@ jobs:
             "0c502e52627ff7de972c7e9e065640103b4589b4e2d23d3fcf21bef1e3c8c67c  $P/certs/pebble.minica.pem" \
             "c87fb918d9bac8db11aa54493b5f0cf6e0725a3fe73f617d1c64737e1ab4caf9  $P/certs/localhost/cert.pem" \
             "0977979255b0e0721c17335c056b627f66a43cf56e5a52f3cda81fb111ecf00e  $P/certs/localhost/key.pem" | sha256sum -c -
-          tar -xzf /tmp/pebble.tgz -C /tmp && cp /tmp/pebble-linux-amd64/linux/amd64/pebble "$P/"
-          tar -xzf /tmp/challtestsrv.tgz -C /tmp && cp /tmp/pebble-challtestsrv-linux-amd64/linux/amd64/pebble-challtestsrv "$P/"
+          tar -xzf /tmp/pebble.tgz -C /tmp && install -m 0755 /tmp/pebble-linux-amd64/linux/amd64/pebble "$P/pebble"
+          tar -xzf /tmp/challtestsrv.tgz -C /tmp && install -m 0755 /tmp/pebble-challtestsrv-linux-amd64/linux/amd64/pebble-challtestsrv "$P/pebble-challtestsrv"
 
       - name: nproxy certificates from an ACME CA (against pebble)
         # A tls_acme server's certificate issued over http-01 for two

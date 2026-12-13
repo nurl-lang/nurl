@@ -36,7 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`directory`, `email`, `state`), and a server with `tls_acme = true`
   has its certificate issued for all of its names over http-01, renewed
   in the CA's ARI window or at two thirds of its life, and served without
-  a restart. A self-signed one stands in until the first is issued.
+  a restart. A self-signed one stands in until the first is issued, or
+  while a pair does not load, which is then issued again. Each server
+  keeps its own retry schedule.
   Tested against pebble in CI (`tests/acme_test.sh`).
 
 - **A response cache** (AGORA-1231): `[[cache]]` zones in shared

@@ -4,11 +4,13 @@
 // One fiber (`au_run`, started by serve.nu when a server has tls_acme)
 // keeps every tls_acme server's pair in [acme] state: the account key
 // (account.key, made on first start), then for each server
-// <first name>.crt and .key. A pair is issued when its files are missing
-// or no longer name every server_name, and renewed in the CA's renewal
-// window (RFC 9773) or two thirds into its life. The files are written
-// key first, each by an atomic rename, and certs.nu serves them from the
-// next connection on, as any renewal on disk.
+// <first name>.crt and .key. A pair is issued when its files are missing,
+// do not load (a key that is not the certificate's: a write the process
+// did not live to finish), or no longer name every server_name, and
+// renewed in the CA's renewal window (RFC 9773) or two thirds into its
+// life. The files are written key first, each by an atomic rename, and
+// certs.nu serves them from the next connection on, as any renewal on
+// disk.
 //
 // The CA proves each name over http-01: it fetches
 // http://<name>/.well-known/acme-challenge/<token>, and `au_answer`
@@ -17,7 +19,7 @@
 //
 // A failure (the CA unreachable, a name it could not reach) is reported
 // and tried again after a minute, then after twice as long each time, up
-// to an hour; what is served meanwhile stays.
+// to an hour, for that server alone; what is served meanwhile stays.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -29,6 +31,7 @@ $ `stdlib/std/time.nu`
 $ `stdlib/std/pkey.nu`
 $ `stdlib/std/x509.nu`
 $ `stdlib/std/x509_gen.nu`
+$ `stdlib/std/net.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/ext/acme.nu`
 $ `config.nu`
@@ -91,7 +94,9 @@ $ `ctx.nu`
 }
 
 // The account's key: account.key in the state directory, made (and
-// written, owner-only) the first time. Err: why it can be neither.
+// written, owner-only) the first time — only when there is no such file:
+// one that cannot be read is reported, never replaced (it is the account).
+// Err: why it can be neither.
 @ __au_account_key String state → !( Vec u ) String {
     : String path ( __au_path state `account.key` )
     ?? ( read_file ( string_data path ) ) {
@@ -105,7 +110,15 @@ $ `ctx.nu`
                 }
             }
         }
-        F _ → {}
+        F e → {
+            ? ! ( __au_absent e ) {
+                : String m ( string_from `cannot read ` )
+                ( string_append m path )
+                ( string_push_str m `: ` )
+                ( string_push_str m ( io_err_msg e ) )
+                ^ @ !( Vec u ) String { F m }
+            } {}
+        }
     }
     ?? ( dir_create_all ( string_data state ) ) {
         T _ → {}
@@ -128,6 +141,27 @@ $ `ctx.nu`
             ( string_push_str m ( io_err_msg e ) )
             ^ @ !( Vec u ) String { F m }
         }
+    }
+}
+
+@ __au_absent IoErr e → b {
+    ^ ?? e {
+        NotFound → T
+        PermissionDenied → F
+        AlreadyExists → F
+        Interrupted → F
+        UnexpectedEof → F
+        WriteFailed → F
+        ReadFailed → F
+        Other → F
+    }
+}
+
+// The certificate `pem` loads with the key at `key_path` (its own key).
+@ __au_pair_ok String pem String key_path → b {
+    ?? ( read_file ( string_data key_path ) ) {
+        T kp → { ?? ( tls_ident_pem pem kp ) { T _ → { ^ T } F _ → { ^ F } } }
+        F _ → { ^ F }
     }
 }
 
@@ -204,14 +238,18 @@ $ `ctx.nu`
 // failed.
 : AuLook { i at b failed }
 
-// Server `v`'s pair looked after once: issued or renewed when due.
-@ __au_tend inout Acme a ( Locked ( Vec String ) ) answers VServer v i now i retry → AuLook {
+// Server `v`'s pair looked after once: issued or renewed when due. Its
+// times count from when the look ends (an order may take minutes).
+@ __au_tend inout Acme a ( Locked ( Vec String ) ) answers VServer v i retry → AuLook {
+    : i now ( now_seconds )
     : ~ String old ( string_new )
     : ~ i due 0
     ?? ( read_file ( string_data . v tls_cert ) ) {
         T pem → {
             ? ( __au_names_ok ( string_data pem ) . v names ) {
-                = due ( acme_renewal_at a ( string_data pem ) now )
+                // (a pair that does not load is due now; it still names
+                // the certificate it replaces)
+                ? ( __au_pair_ok pem . v tls_key ) { = due ( acme_renewal_at a ( string_data pem ) now ) } {}
                 = old pem
             } {}
         }
@@ -224,20 +262,21 @@ $ `ctx.nu`
     // CA's, or one replaced already): a fresh order then
     : b again ?? r { T _ → F F _ → > ( string_len id ) 0 }
     ? again { = r ( __au_issue a answers v `` ) } {}
+    : i done ( now_seconds )
     ?? r {
         T chain → {
             ( __au_say `certificate issued: ` . v tls_cert )
             // looked at again when its renewal is due — not sooner than in
             // ten seconds, whatever the CA's window says
-            : i at ( acme_renewal_at a ( string_data chain ) now )
-            ^ @ AuLook { ? < at + now 10 + now 10 at F }
+            : i at ( acme_renewal_at a ( string_data chain ) done )
+            ^ @ AuLook { ? < at + done 10 + done 10 at F }
         }
         F m → {
             : String w ( string_clone . v tls_cert )
             ( string_push_str w `: ` )
             ( string_append w m )
             ( __au_say `no certificate: ` w )
-            ^ @ AuLook { + now retry T }
+            ^ @ AuLook { + done retry T }
         }
     }
 }
@@ -274,26 +313,37 @@ $ `ctx.nu`
     }
 }
 
+// Every tls_acme pair looked after when its own time comes (`at`, per
+// server), a failure tried again after its own backoff (`back`), until the
+// process stops.
 @ __au_tend_all Rt rt sink Acme a0 → v {
     : Config cfg . rt cfg
     : ~ Acme a a0
-    : ~ i retry 60
+    : i ns ( vec_len [VServer] . cfg servers )
+    : ( Vec i ) at ( vec_new [i] )
+    : ( Vec i ) back ( vec_new [i] )
+    : ~ i k 0
+    ~ < k ns {
+        ( vec_push [i] at 0 )
+        ( vec_push [i] back 60 )
+        = k + k 1
+    }
     ~ T {
-        : i now ( now_seconds )
-        : ~ i next + now 3600
-        : ~ b failed F
-        : i ns ( vec_len [VServer] . cfg servers )
-        : ~ i k 0
+        : ~ i next + ( now_seconds ) 3600
+        = k 0
         ~ < k ns {
             : VServer v ( vec_at [VServer] . cfg servers k )
             ? & . v acme ! ( __au_seen cfg k ) {
-                : AuLook lk ( __au_tend a . rt acme_answers v now retry )
-                = failed | failed . lk failed
-                = next ? < . lk at next . lk at next
+                ? >= ( now_seconds ) ( vec_at [i] at k ) {
+                    : i r ( vec_at [i] back k )
+                    : AuLook lk ( __au_tend a . rt acme_answers v r )
+                    ( vec_put [i] at k . lk at )
+                    ( vec_put [i] back k ? . lk failed ? < r 1800 * r 2 3600 60 )
+                } {}
+                = next ? < ( vec_at [i] at k ) next ( vec_at [i] at k ) next
             } {}
             = k + k 1
         }
-        = retry ? failed ? < retry 1800 * retry 2 3600 60
         ? ! ( __au_wait rt next ) { ^ } {}
     }
 }

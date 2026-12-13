@@ -96,15 +96,22 @@ EOF
 ok "an [acme] configuration passes the check"
 
 start() {
-    SSL_CERT_FILE="$PB/certs/pebble.minica.pem" "$W/nproxy" -c "$W/np.toml" >> "$W/np.log" 2>&1 &
+    SSL_CERT_FILE="$PB/certs/pebble.minica.pem" "$W/nproxy" -c "${1:-$W/np.toml}" >> "$W/np.log" 2>&1 &
     NPS=$!; PIDS+=($NPS)
     for _ in $(seq 1 100); do curl -s -o /dev/null "http://127.0.0.1:$P_HTTP/" && break; sleep 0.05; done
 }
-start
 # shown name → the certificate a client asking for it gets
 SHOWN() { echo | openssl s_client -connect "127.0.0.1:$P_TLS" -servername "$1" 2>/dev/null | openssl x509 -noout "${@:2}" 2>/dev/null; }
 
+# before issuance a self-signed certificate is shown: against a CA that
+# does not answer (nothing listens on its port), so none can be issued
+sed -e "s#localhost:$P_ACME/dir#localhost:$((P_HTTP + 6))/dir#" -e "s#$W/acme#$W/acme-down#" "$W/np.toml" > "$W/np-down.toml"
+start "$W/np-down.toml"
 contains "before issuance: a self-signed certificate is shown" "$(SHOWN a.test -issuer)" "a.test"
+kill "$NPS"; wait "$NPS" 2>/dev/null || true
+: > "$W/np.log"
+
+start
 for _ in $(seq 1 300); do [ -s "$W/acme/a.test.crt" ] && break; sleep 0.1; done
 [ -s "$W/acme/a.test.crt" ] || fail "no certificate issued within 30 s: $(grep acme: "$W/np.log" | head -3)"
 ok "issued over http-01 into the state directory"
@@ -118,6 +125,7 @@ for h in a.test b.test; do
     contains "…naming $h" "$(SHOWN "$h" -ext subjectAltName)" "DNS:$h"
 done
 FIRST=$(SHOWN a.test -serial)
+FIRST_END=$(date -d "$(SHOWN a.test -enddate | cut -d= -f2)" +%s)
 contains "content over TLS" "$(curl -sk --resolve "a.test:$P_TLS:127.0.0.1" "https://a.test:$P_TLS/")" "tls"
 
 # renewal: two thirds into its life (or in the CA's window), served from
@@ -126,10 +134,10 @@ for _ in $(seq 1 $((LIFE * 4))); do
     [ "$(grep -c "certificate issued: $W/acme/a.test.crt" "$W/np.log")" -ge 2 ] && break; sleep 0.5
 done
 [ "$(grep -c "certificate issued: $W/acme/a.test.crt" "$W/np.log")" -ge 2 ] || fail "not renewed within $((LIFE * 2)) s"
-ok "renewed before it expired"
-sleep 1.5
-SECOND=$(SHOWN a.test -serial)
+for _ in $(seq 1 30); do SECOND=$(SHOWN a.test -serial); [ -n "$SECOND" ] && [ "$SECOND" != "$FIRST" ] && break; sleep 0.1; done
 [ -n "$SECOND" ] && [ "$SECOND" != "$FIRST" ] || fail "the renewed certificate is not served: $FIRST / $SECOND"
+[ "$(date +%s)" -lt "$FIRST_END" ] || fail "the renewal was served after the first certificate expired"
+ok "renewed, and served before the first certificate expired"
 kill -0 "$NPS" || fail "nproxy is gone"
 ok "the renewed certificate is served by the same process"
 
@@ -155,6 +163,18 @@ contains "after a restart the issued certificate is served at once" "$(SHOWN a.t
 ok "a restart orders nothing it has"
 [ "$(sha256sum < "$W/acme/account.key")" = "$ACCT" ] || fail "the account key was made again"
 ok "the account key is kept"
+
+# a pair left unloadable (a key that is not the certificate's: a write cut
+# short) stands in self-signed and is issued again
+kill "$NPS"; wait "$NPS" 2>/dev/null || true
+openssl ecparam -name prime256v1 -genkey -noout -out "$W/acme/a.test.key" 2>/dev/null
+N=$(grep -c "certificate issued" "$W/np.log")
+start
+for _ in $(seq 1 300); do [ "$(grep -c "certificate issued" "$W/np.log")" -gt "$N" ] && break; sleep 0.1; done
+contains "a pair that does not load is reported" "$(cat "$W/np.log")" "a self-signed stand-in until it is issued again"
+[ "$(grep -c "certificate issued" "$W/np.log")" -gt "$N" ] || fail "a pair that does not load was not issued again"
+sleep 1.5
+contains "…and issued again, then served" "$(SHOWN a.test -issuer)" "Pebble Intermediate"
 grep -q "acme: no certificate" "$W/np.log" && fail "a failure was logged: $(grep "acme:" "$W/np.log" | head -3)"
 ok "no failure on the way"
 echo "nproxy acme: all checks passed"

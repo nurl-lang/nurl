@@ -83,8 +83,13 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   the state directory, its key owner-only. It is renewed in the CA's
   renewal window (ARI, RFC 9773) or two thirds into its life, and served
   from the next connection on, as any renewal. Until the first one
-  arrives a self-signed certificate is shown. A failure is logged and
-  tried again after a minute, then less often, up to hourly.
+  arrives a self-signed certificate is shown, and the same holds for a
+  pair left unloadable by a write the process did not live to finish,
+  which is issued again. A failure is logged and tried again for that
+  server after a minute, then less often, up to hourly. The account key
+  is made only when there is none: one that cannot be read is reported,
+  never replaced. Servers whose first names match share their files, so
+  they must have the same `server_name`s.
 - **Strict HTTP/1.1.** Request smuggling is refused at the parser:
   `Content-Length` together with `Transfer-Encoding`, differing
   `Content-Length`s, unknown codings, whitespace before a colon, line
