@@ -1028,4 +1028,133 @@ theorem panicPt_of_pre {S R : List Var} {m : Mem} {st0 st : D.JState}
     simp [runJOps, D.stepJC, hd]
   · simp [hd] at h
 
+/-! ### AGORA-1246: a closure call's hand-overs are its interface's -/
+
+/-- No `sink` parameter: nothing is handed over. -/
+theorem loadsR_noSink : ∀ {ps : List (PMode × Ty)} {as rs : List Var},
+    (∀ p ∈ ps, p.1 ≠ .sink) → loadsR ps as rs = []
+  | [], _, _, _ => by simp [loadsR]
+  | _ :: _, [], _, _ => by simp [loadsR]
+  | _ :: _, _ :: _, [], _ => by simp [loadsR]
+  | (md, t) :: ps, a :: as, r :: rs, h => by
+    have hmd : md ≠ .sink := h (md, t) List.mem_cons_self
+    have ih := loadsR_noSink (as := as) (rs := rs) fun p hp => h p (List.mem_cons_of_mem _ hp)
+    cases md with
+    | sink => exact absurd rfl hmd
+    | inp => simpa [loadsR] using ih
+    | inout b => simpa [loadsR] using ih
+
+theorem sinksR_noSink : ∀ {ps : List (PMode × Ty)} {as rs : List Var},
+    (∀ p ∈ ps, p.1 ≠ .sink) → sinksR ps as rs = []
+  | [], _, _, _ => by simp [sinksR]
+  | _ :: _, [], _, _ => by simp [sinksR]
+  | _ :: _, _ :: _, [], _ => by simp [sinksR]
+  | (md, t) :: ps, a :: as, r :: rs, h => by
+    have hmd : md ≠ .sink := h (md, t) List.mem_cons_self
+    have ih := sinksR_noSink (as := as) (rs := rs) fun p hp => h p (List.mem_cons_of_mem _ hp)
+    cases md with
+    | sink => exact absurd rfl hmd
+    | inp => simpa [sinksR] using ih
+    | inout b => simpa [sinksR] using ih
+
+theorem sinkArgs_noSink : ∀ {ps : List (PMode × Ty)} {as : List Var},
+    (∀ p ∈ ps, p.1 ≠ .sink) → sinkArgs ps as = []
+  | [], _, _ => by simp [sinkArgs]
+  | _ :: _, [], _ => by simp [sinkArgs]
+  | (md, t) :: ps, a :: as, h => by
+    have hmd : md ≠ .sink := h (md, t) List.mem_cons_self
+    have ih := sinkArgs_noSink (as := as) fun p hp => h p (List.mem_cons_of_mem _ hp)
+    cases md with
+    | sink => exact absurd rfl hmd
+    | inp => simpa [sinkArgs] using ih
+    | inout b => simpa [sinkArgs] using ih
+
+theorem loadsR_append : ∀ {ps1 : List (PMode × Ty)} {as1 rs1 : List Var} (ps2 : List (PMode × Ty))
+    (as2 rs2 : List Var), as1.length = ps1.length → rs1.length = ps1.length →
+    loadsR (ps1 ++ ps2) (as1 ++ as2) (rs1 ++ rs2) = loadsR ps1 as1 rs1 ++ loadsR ps2 as2 rs2
+  | [], [], [], _, _, _, _, _ => rfl
+  | [], _ :: _, _, _, _, _, h, _ => by simp at h
+  | [], [], _ :: _, _, _, _, _, h => by simp at h
+  | _ :: _, [], _, _, _, _, h, _ => by simp at h
+  | _ :: _, _ :: _, [], _, _, _, _, h => by simp at h
+  | (md, t) :: ps1, a :: as1, r :: rs1, ps2, as2, rs2, h1, h2 => by
+    have ih := loadsR_append (ps1 := ps1) (as1 := as1) (rs1 := rs1) ps2 as2 rs2
+      (by simpa using h1) (by simpa using h2)
+    cases md <;> simp [loadsR, ih]
+
+theorem sinksR_append : ∀ {ps1 : List (PMode × Ty)} {as1 rs1 : List Var} (ps2 : List (PMode × Ty))
+    (as2 rs2 : List Var), as1.length = ps1.length → rs1.length = ps1.length →
+    sinksR (ps1 ++ ps2) (as1 ++ as2) (rs1 ++ rs2) = sinksR ps1 as1 rs1 ++ sinksR ps2 as2 rs2
+  | [], [], [], _, _, _, _, _ => rfl
+  | [], _ :: _, _, _, _, _, h, _ => by simp at h
+  | [], [], _ :: _, _, _, _, _, h => by simp at h
+  | _ :: _, [], _, _, _, _, h, _ => by simp at h
+  | _ :: _, _ :: _, [], _, _, _, _, h => by simp at h
+  | (md, t) :: ps1, a :: as1, r :: rs1, ps2, as2, rs2, h1, h2 => by
+    have ih := sinksR_append (ps1 := ps1) (as1 := as1) (rs1 := rs1) ps2 as2 rs2
+      (by simpa using h1) (by simpa using h2)
+    cases md <;> simp [sinksR, ih]
+
+theorem sinkArgs_append : ∀ {ps1 : List (PMode × Ty)} {as1 : List Var} (ps2 : List (PMode × Ty))
+    (as2 : List Var), as1.length = ps1.length →
+    sinkArgs (ps1 ++ ps2) (as1 ++ as2) = sinkArgs ps1 as1 ++ sinkArgs ps2 as2
+  | [], [], _, _, _ => rfl
+  | [], _ :: _, _, _, h => by simp at h
+  | _ :: _, [], _, _, h => by simp at h
+  | (md, t) :: ps1, a :: as1, ps2, as2, h1 => by
+    have ih := sinkArgs_append (ps1 := ps1) (as1 := as1) ps2 as2 (by simpa using h1)
+    cases md <;> simp [sinkArgs, ih]
+
+theorem sinkOpsR_noSink : ∀ {ps : List (PMode × Ty)} {as rs : List Var},
+    (∀ p ∈ ps, p.1 ≠ .sink) → sinkOpsR ps as rs = []
+  | [], _, _, _ => by simp [sinkOpsR]
+  | _ :: _, [], _, _ => by simp [sinkOpsR]
+  | _ :: _, _ :: _, [], _ => by simp [sinkOpsR]
+  | (md, t) :: ps, a :: as, r :: rs, h => by
+    have hmd : md ≠ .sink := h (md, t) List.mem_cons_self
+    have ih := sinkOpsR_noSink (as := as) (rs := rs) fun p hp => h p (List.mem_cons_of_mem _ hp)
+    cases md with
+    | sink => exact absurd rfl hmd
+    | inp => simpa [sinkOpsR] using ih
+    | inout b => simpa [sinkOpsR] using ih
+
+theorem sinkOpsR_append : ∀ {ps1 : List (PMode × Ty)} {as1 rs1 : List Var} (ps2 : List (PMode × Ty))
+    (as2 rs2 : List Var), as1.length = ps1.length → rs1.length = ps1.length →
+    sinkOpsR (ps1 ++ ps2) (as1 ++ as2) (rs1 ++ rs2) = sinkOpsR ps1 as1 rs1 ++ sinkOpsR ps2 as2 rs2
+  | [], [], [], _, _, _, _, _ => rfl
+  | [], _ :: _, _, _, _, _, h, _ => by simp at h
+  | [], [], _ :: _, _, _, _, _, h => by simp at h
+  | _ :: _, [], _, _, _, _, h, _ => by simp at h
+  | _ :: _, _ :: _, [], _, _, _, _, h => by simp at h
+  | (md, t) :: ps1, a :: as1, r :: rs1, ps2, as2, rs2, h1, h2 => by
+    have ih := sinkOpsR_append (ps1 := ps1) (as1 := as1) (rs1 := rs1) ps2 as2 rs2
+      (by simpa using h1) (by simpa using h2)
+    cases md <;> simp [sinkOpsR, ih]
+
+/-- A package's captures are `in` or `inout`, never `sink` (`PkgsOK`, which
+    the store keeps of every value in it, `MInv.pkgs`). -/
+theorem pkgsOK_noSink {fs : List Nat} {te : Ty} {ms : List Nat} {e : Val} {cs : List (Var × PMode × Ty)}
+    (h : PkgsOK (.pkg fs te ms e cs)) : ∀ c ∈ cs.map (·.2), c.1 ≠ .sink := by
+  intro c hc
+  obtain ⟨ci, hci, rfl⟩ := List.mem_map.mp hc
+  rcases (h fs te ms e cs (.refl _)).2.1 ci hci with h1 | ⟨b, h1, -⟩ <;> rw [h1] <;> simp
+
+/-- **A closure call hands over what its interface does.** The code's
+    parameters are the receiver's (`inp`), the interface's after it, then the
+    captures' (`Implements`), and no capture is `sink` (`PkgsOK`): the
+    loads, sinks, moved arguments and register hand-overs over the code's argument list
+    `n :: zs ++ caps` are the interface's over `zs`. -/
+theorem callc_hand {te : Ty} {ps : List (PMode × Ty)} {cs : List (PMode × Ty)} {n r : Var}
+    {zs rs ys rcs : List Var} (hz : zs.length = ps.length) (hr : rs.length = ps.length)
+    (hcs : ∀ c ∈ cs, c.1 ≠ .sink) :
+    loadsR ((.inp, te) :: (ps ++ cs)) (n :: (zs ++ ys)) (r :: (rs ++ rcs)) = loadsR ps zs rs ∧
+    sinksR ((.inp, te) :: (ps ++ cs)) (n :: (zs ++ ys)) (r :: (rs ++ rcs)) = sinksR ps zs rs ∧
+    sinkArgs ((.inp, te) :: (ps ++ cs)) (n :: (zs ++ ys)) = sinkArgs ps zs ∧
+    sinkOpsR ((.inp, te) :: (ps ++ cs)) (n :: (zs ++ ys)) (r :: (rs ++ rcs)) = sinkOpsR ps zs rs := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · simp only [loadsR]; rw [loadsR_append cs ys rcs hz hr, loadsR_noSink hcs, List.append_nil]
+  · simp only [sinksR]; rw [sinksR_append cs ys rcs hz hr, sinksR_noSink hcs, List.append_nil]
+  · simp only [sinkArgs]; rw [sinkArgs_append cs ys hz, sinkArgs_noSink hcs, List.append_nil]
+  · simp only [sinkOpsR]; rw [sinkOpsR_append cs ys rcs hz hr, sinkOpsR_noSink hcs, List.append_nil]
+
 end D.Tie
