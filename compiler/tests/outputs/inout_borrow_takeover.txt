@@ -5,3 +5,7 @@ OUTPUT
 renamed
 renamed
 3
+renamed
+3
+renamed
+1

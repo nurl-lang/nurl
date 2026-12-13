@@ -6,6 +6,9 @@
 // diag_inout_borrow_replaced shows the copies that may not go so: one of a
 // parameter, a field, a lend, a cursor over a String or a Vec, and the
 // local read after the call.
+// In a loop, or in an arm that a path where the copy took over already
+// meets, each such call takes over again: the paths agree that the copy
+// owns the value (AGORA-1228).
 $ `stdlib/core/string.nu`
 
 : Res {
@@ -34,9 +37,31 @@ $ `stdlib/core/string.nu`
     ^ . r n
 }
 
+@ rounds sink Res start → i {
+    : ~ Res r start
+    : ~ i k 0
+    ~ < k 3 {
+        ( rename r )
+        = k + k 1
+    }
+    ^ . r n
+}
+
+@ arms b c sink Res start → i {
+    : ~ Res r start
+    : ~ i k 0
+    ~ < k 4 {
+        ? | c == k 2 { ( rename r ) } {}
+        = k + k 1
+    }
+    ^ . r n
+}
+
 @ main → i {
     : i a ( run @ Res { ( string_from `parameter` ) 0 } )
     : i b ( local )
     ( nurl_print_int + a b ) ( nurl_print `\n` )
+    ( nurl_print_int ( rounds @ Res { ( string_from `rounds` ) 0 } ) ) ( nurl_print `\n` )
+    ( nurl_print_int ( arms F @ Res { ( string_from `arms` ) 0 } ) ) ( nurl_print `\n` )
     ^ 0
 }
