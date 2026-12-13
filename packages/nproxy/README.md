@@ -165,8 +165,14 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   begins. The answer is `200 purged N` or `404`. Put it on an address
   only operators reach.
 
-Not yet supported in the cache: a disk tier, and ranges answered from a
-stored response (a Range request goes to the upstream).
+  With `path` set, a zone has a disk tier as well: every stored response
+  is also a file there (named by its key's SHA-256, written whole or not
+  at all), its body sent by sendfile. The files are read back at start,
+  so the cache survives a restart, and `max_disk` bounds them (least
+  recently used first). Purges and invalidations remove their files.
+
+Not yet supported in the cache: ranges answered from a stored response
+(a Range request goes to the upstream).
 
 ## Use
 
@@ -204,6 +210,8 @@ max_entries = 65536
 max_object = 8388608                         # a larger response is passed on, not stored
 heuristic_max_s = 86400                      # the longest heuristic freshness (Last-Modified)
 lock_timeout_ms = 5000                       # how long a miss waits for another's fill of its key
+path = "/var/cache/nproxy"                   # optional disk tier: survives a restart
+max_disk = 1073741824                        # bytes of files in it
 
 [[server]]
 listen = ["0.0.0.0:443"]

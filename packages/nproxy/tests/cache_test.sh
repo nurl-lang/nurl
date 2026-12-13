@@ -173,4 +173,44 @@ expect "purge: the prefix reached /c/chunked" "$(body "$H/c/chunked")" "chunked 
 expect "purge: nothing stored" "$(curl -s -o /dev/null -w '%{http_code}' -X PURGE "$H/_purge/c/never")" "404"
 expect "purge: another method" "$(curl -s -o /dev/null -w '%{http_code}' "$H/_purge/c/fresh")" "405"
 
+# the disk tier: a response in a file, back after a restart, purged with it
+P_DISK=$((P_HTTP + 2))
+mkdir -p "$W/cdisk"
+cat > "$W/disk.toml" <<EOT
+[global]
+access_log = "off"
+[[upstream]]
+name = "app"
+servers = ["127.0.0.1:$P_UP"]
+[[cache]]
+name = "d"
+path = "$W/cdisk"
+max_disk = 3000
+[[server]]
+listen = ["127.0.0.1:$P_DISK"]
+location = [
+  { path = "/c/", proxy_pass = "app", cache = "d" },
+  { path = "/_purge/", purge = "d" },
+]
+EOT
+D="http://127.0.0.1:$P_DISK"
+start_disk() {
+    NURL_WORKERS=2 "$W/nproxy" -c "$W/disk.toml" > "$W/disk.log" 2>&1 & DP=$!; PIDS+=($DP)
+    for _ in $(seq 1 100); do curl -s -o /dev/null "$D/_purge/x" && break; sleep 0.05; done
+}
+start_disk
+first="$(body "$D/c/fresh")"
+expect "disk: a file per response" "$(ls "$W/cdisk" | wc -l | tr -d ' ')" "1"
+kill "$DP"; wait "$DP" 2>/dev/null || true
+start_disk
+dh="$(curl -s -D - "$D/c/fresh" | tr -d '\r')"
+contains "disk: after a restart, a hit" "$dh" "Cache-Status: nproxy; hit"
+contains "disk: …with the stored body" "$dh" "$first"
+expect "disk: purge removes the file" "$(curl -s -X PURGE "$D/_purge/c/fresh"; ls "$W/cdisk" | wc -l | tr -d ' ')" "purged 1
+0"
+for r in fresh chunked vary private etag swr; do body "$D/c/$r" > /dev/null; done
+total=$(cat "$W"/cdisk/* 2>/dev/null | wc -c | tr -d ' ')
+[ "$total" -le 3000 ] || fail "disk: max_disk holds ($total bytes)"
+ok "disk: max_disk holds ($total of 3000 bytes in $(ls "$W/cdisk" | wc -l | tr -d ' ') files)"
+
 echo "cache: all ok"

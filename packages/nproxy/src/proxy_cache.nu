@@ -162,9 +162,12 @@ $ `cache.nu`
     ( bytes_extend_bytes o . cx altsvc )
     : ( Vec u ) body ( arc_get [( Vec u )] . e body )
     : b nobody | | notmod == . e status 204 == . e status 304
+    // a disk tier entry: its body is in the file, sent from it
+    : b ondisk > ( string_len . e file ) 0
+    : i blen ? ondisk . e blen ( vec_len [u] body )
     ? ! nobody {
         ( bytes_extend_str o `Content-Length: ` )
-        ( bytes_push_int o ( vec_len [u] body ) )
+        ( bytes_push_int o blen )
         ( bytes_extend_str o `\r\n` )
     } {}
     ? close { ( bytes_extend_str o `Connection: close\r\n` ) } {}
@@ -172,6 +175,21 @@ $ `cache.nu`
     = . cx status ? notmod 304 . e status
     = . cx sent 0
     ? | head_only nobody { ^ ( cx_write cx o ) } {}
+    ? ondisk {
+        // opened before the head goes, so a file the disk tier dropped
+        // meanwhile is a plain 503, not a cut response
+        : PFile f ?? ( pfile_open ( string_data . e file ) PFILE_READ ) {
+            T x → x
+            F _ → {
+                : b _w ( sv_simple cx 503 `` `` T head_only )
+                ^ F
+            }
+        }
+        ? ( cx_write cx o ) {} { ^ F }
+        : i got ?? ( cx_sendfile cx f . e boff blen ) { T x → x F _ → { ^ F } }
+        = . cx sent got
+        ^ == got blen
+    } {}
     // the body goes with the head, in one write, from the connection's
     // own buffer: a write may work on its bytes in place (a TLS record),
     // and the stored body is shared
@@ -407,7 +425,7 @@ $ `cache.nu`
     ( vec_clear [CEntry] . d ne )
     ( vec_push [CEntry] . d ne @ CEntry {
         0 ( arc_new [( Vec u )] head ) ( arc_new [( Vec u )] ( vec_new [u] ) ) . r status . fl req_time now date agev life rc
-        etag lastmod 0 ( string_new ) 0
+        etag lastmod 0 ( string_new ) 0 ( string_new ) 0 0
     } )
     = . fl keep T
     = . fl limit . c max_object
@@ -464,7 +482,7 @@ $ `cache.nu`
                     : i size + + ( vec_len [u] body ) ( vec_len [u] ( arc_get [( Vec u )] . ne head ) ) 256
                     : CEntry e @ CEntry {
                         0 ( arc_clone [( Vec u )] . ne head ) ( arc_new [( Vec u )] body ) . ne status . ne req_time . ne resp_time . ne date
-                        . ne age_value . ne lifetime . ne rc ( string_clone . ne etag ) ( string_clone . ne lastmod ) size ( string_new ) 0
+                        . ne age_value . ne lifetime . ne rc ( string_clone . ne etag ) ( string_clone . ne lastmod ) size ( string_new ) 0 ( string_new ) 0 0
                     }
                     ( ch_store c . d key . fl gen ( bytes_to_str . d nvary ) rks e )
                 }
@@ -520,7 +538,7 @@ $ `cache.nu`
     : i size + + ( vec_len [u] ( arc_get [( Vec u )] . o body ) ) ( vec_len [u] head ) 256
     : CEntry e @ CEntry {
         0 ( arc_new [( Vec u )] head ) ( arc_clone [( Vec u )] . o body ) . o status . fl req_time now date agev life rc
-        etag lastmod size ( string_new ) 0
+        etag lastmod size ( string_new ) 0 ( string_clone . o file ) . o boff . o blen
     }
     ( ch_store_at c . d key ( bytes_to_str . d rkey ) ( ch_dup e ) )
     ^ e
@@ -653,7 +671,7 @@ $ `cache.nu`
 // A share of zone `ci`, for a fiber of its own.
 @ pc_cache_share Rt rt i ci → Cache {
     : Cache c ( vec_at [Cache] . rt caches ci )
-    ^ @ Cache { ( Locked_share [CZone] . c z ) . c max_bytes . c max_object . c heur_max . c lock_ms }
+    ^ @ Cache { ( Locked_share [CZone] . c z ) . c max_bytes . c max_object . c heur_max . c lock_ms ( string_clone . c path ) . c max_disk }
 }
 
 // The revalidation itself, on a fiber of its own: `req` (a whole GET
