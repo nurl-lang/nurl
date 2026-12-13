@@ -669,7 +669,7 @@ theorem FnEmb.Holds.sim_ren {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
       s.noMid ∧ (∀ a ∈ as, a.1 ∈ s.ovars P) ∧ startB fn (ownOf E.own) E.J (s.ovars P) as = true ∧
       ∀ (_hP : ProgOK P) (I : Mem → SK → Prop)
         (_hI : ∀ m s', I m s' → (∀ y ∈ (s.ovars P).map β, y < m.nv) ∧ MemCodes P m ∧
-          TypedAt P m s'.stmt ∧ CatchOK m s'.stmt)
+          InvAt P m s'.stmt ∧ CatchOK m s'.stmt)
         (_hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
         (_hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) →
           I m'.sweepD s2)

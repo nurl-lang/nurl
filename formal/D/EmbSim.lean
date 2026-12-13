@@ -54,7 +54,7 @@ theorem FnEmb.Holds.sim {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Lis
       cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧ (f.cfg.ren sm.φ)[0]? = some b ∧
       runJOps (b.ops.take E.k0) D.JState.init = some st0 ∧ Off E.z0 st0 ∧
       ∀ (_hP : ProgOK P) (I : Mem → SK → Prop)
-        (_hI : ∀ m s', I m s' → (∀ y ∈ s.ovars P, y < m.nv) ∧ MemCodes P m ∧ TypedAt P m s'.stmt ∧
+        (_hI : ∀ m s', I m s' → (∀ y ∈ s.ovars P, y < m.nv) ∧ MemCodes P m ∧ InvAt P m s'.stmt ∧
           CatchOK m s'.stmt)
         (_hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
         (_hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) →
@@ -204,7 +204,7 @@ theorem FnEmb.Holds.sim_lents {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
       ∀ (ps : List Var), b.ops.take E.k0 = ps.map .lent → (∀ p ∈ ps, p ∈ s.ovars P) →
       ∀ (_hP : ProgOK P) (I : Mem → SK → Prop)
         (_hI : ∀ m s', I m s' → (∀ y ∈ s.ovars P, y < m.nv) ∧ MemCodes P m ∧
-          TypedAt P m s'.stmt ∧ CatchOK m s'.stmt)
+          InvAt P m s'.stmt ∧ CatchOK m s'.stmt)
         (_hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
         (_hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) →
           I m'.sweepD s2)
@@ -238,7 +238,7 @@ theorem FnEmb.Holds.sim_empty {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
       cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧
       ∀ (_hP : ProgOK P) (I : Mem → SK → Prop)
         (_hI : ∀ m s', I m s' → (∀ y ∈ s.ovars P, y < m.nv) ∧ MemCodes P m ∧
-          TypedAt P m s'.stmt ∧ CatchOK m s'.stmt)
+          InvAt P m s'.stmt ∧ CatchOK m s'.stmt)
         (_hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
         (_hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) →
           I m'.sweepD s2)
@@ -741,7 +741,7 @@ theorem FnEmb.Holds.sim_args {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
       (∀ a ∈ as, ∀ r, a.2 = some r → r ∈ E.R) → (E.J = false ∨ sinksOf as = []) →
       ∀ (_hP : ProgOK P) (I : Mem → SK → Prop)
         (_hI : ∀ m s', I m s' → (∀ y ∈ s.ovars P, y < m.nv) ∧ MemCodes P m ∧
-          TypedAt P m s'.stmt ∧ CatchOK m s'.stmt)
+          InvAt P m s'.stmt ∧ CatchOK m s'.stmt)
         (_hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
         (_hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) →
           I m'.sweepD s2)
@@ -790,7 +790,7 @@ theorem FnEmb.ok_tied {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List 
       (∃ b, (f.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
       ∀ (_hP : ProgOK P) (I : Mem → SK → Prop)
         (_hI : ∀ m s', I m s' → (∀ y ∈ s.ovars P, y < m.nv) ∧ MemCodes P m ∧
-          TypedAt P m s'.stmt ∧ CatchOK m s'.stmt)
+          InvAt P m s'.stmt ∧ CatchOK m s'.stmt)
         (_hstep : ∀ m s m' s', I m s → Step P m s.stmt (.ok m' s') → m.nv ≤ m'.nv ∧ HeapOK m')
         (_hpres : ∀ m s m' (s2 : SK), I m s → Step P m s.stmt (.ok m' s2.stmt) →
           I m'.sweepD s2)

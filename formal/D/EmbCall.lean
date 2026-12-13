@@ -170,7 +170,7 @@ theorem FnEmb.ok_inflight {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : L
     (fun m sk h => by
       obtain ⟨ξ, Γ, F, Δ, ht, hi, -, hcd, -, -, hS⟩ := h
       obtain ⟨ξ', Γ', F', Δ', ht', hi'⟩ := (hRc sk.stmt).typed ξ Γ F Δ ht hi
-      exact ⟨hS, hcd, ⟨ξ', Γ', F', Δ', ht', hi'.toMInv⟩, hi'.catchOK⟩)
+      exact ⟨hS, hcd, ⟨ξ', Γ', F', Δ', ht', hi'⟩, hi'.catchOK⟩)
     (fun m sk m' s' h hst => h.step hP ((hRc sk.stmt).step hst))
     (fun m sk m' s2 h hst => h.pres hP hPc ((hRc sk.stmt).step hst))
     (by rw [hbody]; exact hrun) hIs
