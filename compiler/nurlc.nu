@@ -38777,7 +38777,7 @@ unsafe @ nurl_sym_free sink i h → v {
     ( nurl_free t )
 }
 
-unsafe @ nurl_sym_def i h s name s type → v {
+unsafe @ __sym_def_n i h s name i nl s type i tl → v {
     : s t # s h
     : i count ( nurl_peek t 0 )
     : i cap ( nurl_peek t 2 )
@@ -38792,8 +38792,6 @@ unsafe @ nurl_sym_def i h s name s type → v {
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
     // Each string is measured once: the hash, both copies and the cached
     // length below share the two lengths.
-    : i nl ( nurl_str_len name )
-    : i tl ( nurl_str_len type )
     : i hn ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     // A name defined again in the scope that already holds it (the
@@ -38846,15 +38844,18 @@ unsafe @ nurl_sym_def i h s name s type → v {
     ( nurl_poke t 0 + count 1 )
     ? > + count 1 * 2 ( nurl_peek t 6 ) { ( __sym_rehash h ) } {}
 }
+// The table entry point: measuring the key here, where it is inlined,
+// lets LLVM fold a literal key's length to a constant (AGORA-1231 perf).
+inline @ nurl_sym_def i h s name s type → v { ( __sym_def_n h name ( nurl_str_len name ) type ( nurl_str_len type ) ) }
 
-unsafe @ nurl_sym_get i h s name → s {
+unsafe @ __sym_get_n i h s name i nl → s {
     : s t # s h
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i hn ( __sym_hash name )
+    : i hn ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     // Walk this name's bucket chain newest-first. Entries are stored as
@@ -38870,6 +38871,9 @@ unsafe @ nurl_sym_get i h s name → s {
     }
     ^ ``
 }
+// The table entry point: measuring the key here, where it is inlined,
+// lets LLVM fold a literal key's length to a constant (AGORA-1231 perf).
+inline @ nurl_sym_get i h s name → s { ^ ( __sym_get_n h name ( nurl_str_len name ) ) }
 
 // Lookup whose key is the CONCATENATION of two parts, without ever
 // building it.
@@ -38883,15 +38887,13 @@ unsafe @ nurl_sym_get i h s name → s {
 // gives exactly the hash of the concatenation; the chain compare comes
 // apart the same way. Same table, same probe order, same result: only
 // the key never exists.
-unsafe @ nurl_sym_get2 i h s base s suffix → s {
+unsafe @ __sym_get2_n i h s base i bl s suffix i sl → s {
     : s t # s h
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i bl ( nurl_str_len base )
-    : i sl ( nurl_str_len suffix )
     : i hn ( __sym_hash2 base bl suffix sl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
@@ -38909,6 +38911,9 @@ unsafe @ nurl_sym_get2 i h s base s suffix → s {
     }
     ^ ``
 }
+// The table entry point: measuring the key here, where it is inlined,
+// lets LLVM fold a literal key's length to a constant (AGORA-1231 perf).
+inline @ nurl_sym_get2 i h s base s suffix → s { ^ ( __sym_get2_n h base ( nurl_str_len base ) suffix ( nurl_str_len suffix ) ) }
 
 // Replace the value of `name` in place instead of shadowing it.
 //
@@ -39075,14 +39080,14 @@ unsafe @ __sym_find_here i h s name → i {
 // Length of the stored value, without copying it out. The idiom
 // `( nurl_sym_len h name )` — 75 sites in this file —
 // allocates a copy of the value just to measure it.
-unsafe @ nurl_sym_len i h s name → i {
+unsafe @ __sym_len_n i h s name i nl → i {
     : s t # s h
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i hn ( __sym_hash name )
+    : i hn ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
@@ -39094,6 +39099,9 @@ unsafe @ nurl_sym_len i h s name → i {
     }
     0
 }
+// The table entry point: measuring the key here, where it is inlined,
+// lets LLVM fold a literal key's length to a constant (AGORA-1231 perf).
+inline @ nurl_sym_len i h s name → i { ^ ( __sym_len_n h name ( nurl_str_len name ) ) }
 
 // The scope depth of the newest entry for `name`; -1 when it has none.
 unsafe @ nurl_sym_depth_of i h s name → i {
@@ -39145,15 +39153,13 @@ unsafe @ __sym_vlen s t * s types i idx → i {
 }
 
 // nurl_sym_len for a two-part key. See nurl_sym_get2.
-unsafe @ nurl_sym_len2 i h s base s suffix → i {
+unsafe @ __sym_len2_n i h s base i bl s suffix i sl → i {
     : s t # s h
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i bl ( nurl_str_len base )
-    : i sl ( nurl_str_len suffix )
     : i hn ( __sym_hash2 base bl suffix sl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
@@ -39170,6 +39176,9 @@ unsafe @ nurl_sym_len2 i h s base s suffix → i {
     }
     0
 }
+// The table entry point: measuring the key here, where it is inlined,
+// lets LLVM fold a literal key's length to a constant (AGORA-1231 perf).
+inline @ nurl_sym_len2 i h s base s suffix → i { ^ ( __sym_len2_n h base ( nurl_str_len base ) suffix ( nurl_str_len suffix ) ) }
 
 // The value of `name` read in place as a decimal number, -1 when absent:
 // a table whose values are numbers (the provenance store's numbering) is
