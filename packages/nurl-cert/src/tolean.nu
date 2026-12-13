@@ -515,6 +515,16 @@ $ `coreir.nu`
     ^ . ( vec_at [CoreVar] . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) vars k ) flags
 }
 
+// AGORA-1243: is variable `id` raw text nurlc binds a literal's constant to,
+// untracked (nurlc.nu's gen_let: only a mutable binding, flag 1, gets an
+// `nurl_strdup` copy of a literal, and CPCOPY 512 marks one codegen copied)?
+// A named binding, `i8*`. (C.Elab's litViewB.)
+@ __lit_view TlMod m i p i id → b {
+    ? ! ( __vhas m p id ) { ^ F } {}
+    : i fl ( __vflags_raw m p id )
+    ^ & & & == ( __vkind m p id ) 1 ( __eq ( __vtyd m p id `` ) `i8*` ) == 0 & fl 1 == 0 & fl 512
+}
+
 // fn["flags"].get(id, 0)
 @ __vflags TlMod m i p i id → i {
     : i k ( core_var_pos ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) id )
@@ -1550,7 +1560,18 @@ $ `coreir.nu`
                             = v ( __pint ( __wd m p l 1 ) )
                             = hit T
                         } {}
-                    } {}
+                    } {
+                        // AGORA-1243: an immutable named binding of a
+                        // literal is a view of the literal's static text:
+                        // nurlc binds the constant, copies it for no one
+                        // and frees nothing (a mutable one, bit 1, or one
+                        // codegen copied, CPCOPY 512, owns a copy)
+                        : i j ( __pint ( __wd m p l 1 ) )
+                        ? & & ( __eq op `c` ) ( __lit_view m p j ) ! g_tl_vals {
+                            = v j
+                            = hit T
+                        } {}
+                    }
                 } {}
             }
             ? & hit ! ( __in . t views v ) {
@@ -2260,6 +2281,10 @@ $ `coreir.nu`
             ? == 0 ( string_len bs ) { ^ @ !String String { F ( __u m p `a literal whose bytes the values IR does not carry` ) } } {}
             ^ @ !String String { T ( __f1 `.text [.lit %]` ( string_data bs ) ) }
         } {}
+        // AGORA-1243: the `let` of an immutable binding, the literal's
+        // static text, lent (`Rhs.slit`, AGORA-980: a block no frame owns
+        // and no step frees), as nurlc binds the constant (__lit_view)
+        ? & ! assign ( __in . t views dest ) { ^ @ !String String { T ( string_from `.slit []` ) } } {}
         ^ @ !String String { T ( string_from `.new .int` ) }
     } {}
     ? & ( __eq k `use` ) ( __has w1 `/` ) {
@@ -4353,6 +4378,9 @@ $ `coreir.nu`
     } {}
     : String args ( string_new )
     : ( Vec i ) texts ( vec_new [i] )
+    : ( Vec i ) slits ( vec_new [i] )
+    : ( Vec i ) rsrc ( vec_new [i] )
+    : ( Vec i ) rdst ( vec_new [i] )
     : ( Vec i ) vsrc ( vec_new [i] )
     : ( Vec i ) vdst ( vec_new [i] )
     : i nw ( __lnw m p r )
@@ -4376,15 +4404,19 @@ $ `coreir.nu`
         ? & ( __eq op `c` ) ( __eq ( __vtyd m fi j `` ) `i8*` ) {
             // AGORA-994: a literal handed to a raw-string parameter is text,
             // a buffer of its own, here the call's (AGORA-1074: and a view of
-            // it where the parameter is one)
+            // it where the parameter is one); AGORA-1243: handed to a view
+            // parameter, nurlc hands the constant, the literal's static text
+            // (`Rhs.slit`), and copies it only for a `sink` (`__nurl_sinkstr`)
             = a ( __fresh t )
-            ( vec_push [i] texts a )
-            ? vp {
-                : i tv ( __fresh t )
-                ( vec_push [i] vsrc a )
-                ( vec_push [i] vdst tv )
-                = a tv
-            } {}
+            ? & vp ! g_tl_vals { ( vec_push [i] slits a ) } {
+                ( vec_push [i] texts a )
+                ? vp {
+                    : i tv ( __fresh t )
+                    ( vec_push [i] vsrc a )
+                    ( vec_push [i] vdst tv )
+                    = a tv
+                } {}
+            }
         } {
             ? ( __eq op `c` ) { = a ( __lit_temp t ) } {
                 ? ( __has op `/` ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a field as an argument (%)` op ) ) ) } } {}
@@ -4417,6 +4449,19 @@ $ `coreir.nu`
                         = a tv
                     } {}
                 } {}
+                // AGORA-1243: raw text the caller holds as a view (a
+                // literal's static text, a `string_data` view) handed to a
+                // `sink` parameter: nurlc hands the callee a copy of it
+                // (`__nurl_sinkstr` with no owner: `nurl_strdup`), read
+                // from the view at the call: a fresh buffer of the call's
+                // own, after a read of the view
+                ? & & ( __in . t views ya ) ( __eq ( __vtyd m fi j `` ) `i8*` ) != 0 & ( __vflags m fi j ) 4 {
+                    : i rd ( __fresh t )
+                    ( vec_push [i] rsrc a )
+                    ( vec_push [i] rdst rd )
+                    = a ( __fresh t )
+                    ( vec_push [i] texts a )
+                } {}
             }
         }
         ? > j 0 { ( string_push_str args `, ` ) } {}
@@ -4429,6 +4474,16 @@ $ `coreir.nu`
     ~ >= qv 0 {
         = st ( __f3 `(.letv % (.view %) %)` ( string_data ( __ns ( vec_at [i] vdst qv ) ) ) ( string_data ( __ns ( vec_at [i] vsrc qv ) ) ) ( string_data st ) )
         = qv - qv 1
+    }
+    : ~ i qs - ( vec_len [i] slits ) 1
+    ~ >= qs 0 {
+        = st ( __f2 `(.letv % (.slit []) %)` ( string_data ( __ns ( vec_at [i] slits qs ) ) ) ( string_data st ) )
+        = qs - qs 1
+    }
+    : ~ i qr - ( vec_len [i] rdst ) 1
+    ~ >= qr 0 {
+        = st ( __f3 `(.letv % (.expr (.slen %)) %)` ( string_data ( __ns ( vec_at [i] rdst qr ) ) ) ( string_data ( __ns ( vec_at [i] rsrc qr ) ) ) ( string_data st ) )
+        = qr - qr 1
     }
     : ~ i q - ( vec_len [i] texts ) 1
     ~ >= q 0 {

@@ -54,6 +54,41 @@ def pWhile : Prog := [
 theorem elab_while : elabIR (encIR irWhile) = some (pWhile, .letcall 0 0 [] .skip) :=
   elabIs_sound _ _ _ (by decide +kernel)
 
+/-- AGORA-1243: literals of raw text, as nurlc compiles them. An immutable
+    binding of a literal (`a`) is the literal's static text, lent (`.slit`):
+    nurlc binds the constant and frees nothing. A mutable one (`b`, flag 1)
+    owns a copy (`.new`), which nurlc makes (`nurl_strdup`) and frees. A
+    literal handed to a view parameter is its static text too, and `a` is
+    handed on as the view it is. -/
+def irLit : SIR := [
+  ["fn", "look", "i64", "1", "3", "litw.nu", "0", ""],
+  ["v", "0", "0", "0", "0", "3", "-1", "x", "i8*"],
+  ["scope"], ["line", "3"], ["eval", "call", "nurl_str_len", "1", "v0"], ["ret", "c"], ["end"], ["endfn"],
+  ["fn", "main", "i64", "0", "5", "litw.nu", "0", ""],
+  ["v", "0", "1", "1", "0", "6", "-1", "a", "i8*"],
+  ["v", "1", "1", "1", "1", "7", "-1", "b", "i8*"],
+  ["scope"], ["line", "6"], ["let", "0", "use", "c"], ["line", "7"], ["let", "1", "use", "c"],
+  ["line", "8"], ["eval", "call", "look", "1", "v0"], ["eval", "call", "look", "1", "c"],
+  ["eval", "scalar", "2", "c", "c"], ["eval", "call", "nurl_str_len", "1", "v1"],
+  ["eval", "scalar", "2", "c", "c"], ["ret", "c"], ["line", "9"], ["end"], ["endfn"],
+  ["sum", "look", "1", "safe=1", "vkeeps=:", "vholds=:", "rviews=:", "body_done=1"],
+  ["sum", "main", "0", "safe=1", "vkeeps=:", "vholds=:", "rviews=:", "body_done=1"]]
+
+/-- The term `nurl-cert translate` prints for it. -/
+def pLit : Prog := [
+  { params := [(.inp, (.slice .int))], resTy := .int, resOwn := false, lends := [], rholds := [],
+    outHolds := [], body := (.block (.seq (.letv 2 (.expr (.slen 0)) (.assign 1 (.expr .any))) (.exit 0))),
+    nvars := 4 },
+  { params := [], resTy := .int, resOwn := false, lends := [], rholds := [], outHolds := [],
+    body := (.block (.seq (.letv 1 (.slit []) (.letv 2 (.new .int) (.letcall 8 0 [1] (.letv 6 (.slit [])
+      (.letcall 7 0 [6] (.letv 5 (.expr (.add .any (.lt (.add (.add (.lit 0) .any) .any) (.lit 0))))
+        (.letv 4 (.expr (.len 2)) (.letv 3 (.expr (.add .any (.lt (.add (.add (.lit 0) .any) .any) (.lit 0))))
+          (.assign 0 (.expr .any)))))))))) (.exit 0))),
+    nvars := 10 }]
+
+theorem elab_lit : elabIR (encIR irLit) = some (pLit, .letcall 0 1 [] .skip) :=
+  elabIs_sound _ _ _ (by decide +kernel)
+
 /-- Outside the subset, `none`: a `Vec` of strings; a call of a library
     function outside it; a statement block left open. -/
 example : (elabS [["fn", "main", "i64", "0", "1", "a.nu", "0", ""],
@@ -300,14 +335,17 @@ example : (elabS (irM (vsVecS ++ [["v", "2", "2", "1", "0", "1", "-1", "", "%Sli
     (bodyVecS ++ [["let", "2", "call", "slice_from_vec__str", "1", "v1"], ["ret", "c"]]) [])).isNone := by
   decide +kernel
 
-/-- Raw text pushed into a `Vec` of raw strings is viewed first (the Vec
-    holds a view of it); a literal is refused, as the translator refuses it. -/
+/-- Raw text pushed into a `Vec` of raw strings is a view (the Vec holds a
+    view of it): here an immutable binding of a literal, the literal's static
+    text (`.slit`, AGORA-1243: nurlc binds the constant and frees nothing),
+    pushed as it is; a literal pushed itself is refused, as the translator
+    refuses it. -/
 def vsNames : SIR := vsVecS ++ [["v", "2", "1", "1", "0", "1", "-1", "a", "i8*"]]
 def pNames : Prog := [
   { params := [], resTy := .int, resOwn := false, lends := [], rholds := [], outHolds := [],
-    body := .block (.seq (.letv 2 (.new (.slice .int)) (.letv 3 (.new .int)
-      (.letv 4 (.view 3) (.seq (.push 2 4) (.assign 0 (.expr .any)))))) (.exit 0)),
-    nvars := 6 }]
+    body := .block (.seq (.letv 2 (.new (.slice .int)) (.letv 3 (.slit [])
+      (.seq (.push 2 3) (.assign 0 (.expr .any))))) (.exit 0)),
+    nvars := 5 }]
 example : elabS (irM vsNames (bodyVecS ++ [["let", "2", "use", "c"],
     ["eval", "call", "vec_push__str", "2", "v1", "v2"], ["ret", "c"]]) []) = some (pNames, .letcall 0 0 [] .skip) :=
   elabLIs_sound _ _ _ (by decide +kernel)

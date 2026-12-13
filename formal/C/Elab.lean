@@ -1967,13 +1967,26 @@ example : maskAfter (strs [["eval", "scalar", "2", "v3/a", "v5"], ["line", "x/v4
 /-- The root of a place (`v3/a`: `v3`) as a variable. -/
 def rootId (w : List Nat) : Option Nat := vIdOf (w.takeWhile (· != 47))
 
+/-- AGORA-1243 (the translator's `__lit_view`): is variable `k` raw text
+    nurlc binds a literal's constant to, untracked: a named binding (kind 1)
+    of `i8*`, not mutable (bit 0: nurlc gives a mutable one an
+    `nurl_strdup` copy of a literal) and not one codegen copied (CPCOPY,
+    bit 9)? -/
+def litViewB (rvs : List (Nat × Nat × Nat × W)) (k : Nat) : Bool :=
+  -- (its last `v` line, `lastVar` below; bits 0 and 9, `bitB` below)
+  match rvs.find? (·.1 == k) with
+  | some (_, kd, fl, t) => kd == 1 && t == kI8p && fl % 2 == 0 && fl / 2 ^ 9 % 2 == 0
+  | none => false
+
 /-- One pass of `__view_vars`: raw text that holds a view, not its own text.
     A `let j call string_data …` or `let j call vec_at__str …` adds `j`; so
-    does a `let j use vK` of such a `k`. (The translator adds `j` too for a
+    does a `let j use vK` of such a `k`, and (AGORA-1243) a `let j use c`
+    of a literal into an immutable binding (`litViewB`): the literal's
+    static text. (The translator adds `j` too for a
     call whose summary says its result is lent, `__borrowed`; the subset
     has no other such call, `letCallOk`: `string_data` and `vec_at__str`
     are such.) -/
-def viewVarStep (body : List (List W)) (out : List Nat) : List Nat :=
+def viewVarStep (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (out : List Nat) : List Nat :=
   body.foldl (fun acc l => match l with
     | w0 :: j :: w2 :: op :: _ =>
       if w0 != kLet then acc
@@ -1986,16 +1999,17 @@ def viewVarStep (body : List (List W)) (out : List Nat) : List Nat :=
       else if w2 == kUse then
         match idOf j, varOf op with
         | some jj, some q => if !acc.contains jj && acc.contains q then jj :: acc else acc
+        | some jj, none => if op == kC && !acc.contains jj && litViewB rvs jj then jj :: acc else acc
         | _, _ => acc
       else acc
     | _ => acc) out
 
 /-- `__view_vars`: passes until one adds nothing. -/
-def viewVars (body : List (List W)) : Nat → List Nat → List Nat
+def viewVars (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) : Nat → List Nat → List Nat
   | 0, out => out
   | n + 1, out =>
-    let o' := viewVarStep body out
-    if o'.length == out.length then out else viewVars body n o'
+    let o' := viewVarStep rvs body out
+    if o'.length == out.length then out else viewVars rvs body n o'
 
 /-- Variable `k`'s last `v` line: the first of `rvs`, the function's
     variables last to first (`CoreFn.rvars`, gathered so by the reader:
@@ -2934,8 +2948,10 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
   if w == kC then
     match dest with
     | some d =>
-      -- a literal into raw text: its own copy of the text
-      if (lastVar c.rvars d).map (·.2.2.2) == some kI8p then pure ([], .new .int)
+      -- a literal into raw text: its own copy of the text; (AGORA-1243)
+      -- the `let` of an immutable binding, the literal's static text, lent
+      if (lastVar c.rvars d).map (·.2.2.2) == some kI8p then
+        (if !asg && c.views.contains d then pure ([], .slit []) else pure ([], .new .int))
       else pure ([], .expr .any)
     | none => pure ([], .expr .any)
   else if hasSlash w then
@@ -3372,41 +3388,65 @@ def viewParamB (sm : Summary) (fn : CoreFn) (j : Nat) : Bool :=
     !(sumHasWord sm kKeeps j || sumHasWord sm kStores j || sumHasWord sm kEscapes j) &&
     !startsB fn.name closureB
 
-/-- A call's arguments (`__call`), each as the variable the call is handed,
-    the text buffer bound for it (if any) and the variable it views (if
-    any): an untracked number is a temporary of its own, bound around the
+/-- One argument of a call (`__call`): the variable the call is handed
+    (`v`), the text buffer bound for it (`buf`), the variable it views
+    (`vw`), whether it is a literal's static text (`slit`), and the read of
+    a view it is copied from (`rd`: the read's variable and the view). -/
+structure ArgS where
+  v : Nat
+  buf : Option Nat
+  vw : Option Nat
+  slit : Bool
+  rd : Option (Nat × Nat)
+
+/-- (`__vflags`' bit 4) Is parameter `j` of `callee` a `sink`: declared so,
+    or by the walk's summary and not `inout`? -/
+def sinkParamB (c : Ctx) (callee : CoreFn) (j : Nat) : Bool :=
+  let fl := match lastVar callee.rvars j with
+    | some (_, _, f, _) => f
+    | none => 0
+  bitB fl 2 || (decide (j < callee.np) && sinkP (sumOf c.tops callee.name) j && !bitB fl 1)
+
+/-- A call's arguments (`__call`), each an `ArgS`: an untracked number is a
+    temporary of its own, bound around the
     call; one handed to a raw-string parameter is text, a buffer of the
     call's own (AGORA-994); (AGORA-1074) handed to a view parameter
-    (`viewParamB`), that buffer, or an owner's text, is viewed and the view
-    handed on; (AGORA-1054) an owned capture handed to a declared `sink` is
+    (`viewParamB`), an owner's text is viewed and the view handed on, and
+    (AGORA-1243) a literal is its static text, as nurlc hands the constant
+    (`.slit`); (AGORA-1243) raw text the caller holds as a view handed to a
+    `sink` parameter is a copy, a buffer of the call's own made after a
+    read of the view, as nurlc copies it (`__nurl_sinkstr`); (AGORA-1054)
+    an owned capture handed to a declared `sink` is
     a copy made first (its binding and loop, bound around the statement:
     `wrapCopies`). -/
 def argsS (c : Ctx) (callee : CoreFn) :
-    Nat → List W → M (List (Nat × Option Nat × Option Nat) × List (Nat × Rhs × Stmt))
+    Nat → List W → M (List ArgS × List (Nat × Rhs × Stmt))
   | _, [] => pure ([], [])
   | j, op :: ops => do
     let vp := viewParamB (sumOf c.tops callee.name) callee j
     let (a, cp) ← (if op == kC then
                (if tyD callee.rvars j kEmpty == kI8p then do
                   let x ← M.fresh
-                  if vp then do
-                    let tv ← M.fresh
-                    pure ((tv, some x, some x), [])
-                  else pure ((x, some x, none), [])
+                  if vp then pure (⟨x, none, none, true, none⟩, [])
+                  else pure (⟨x, some x, none, false, none⟩, [])
                 else do
                   let x ← M.litTemp
-                  pure ((x, none, none), []))
+                  pure (⟨x, none, none, false, none⟩, []))
              else do
                let k ← M.lift (vref op)
                if envOwnSink c callee j k then do
                  let (cc, cp) ← envOwnCopy c k
-                 pure ((cc, none, none), cp)
+                 pure (⟨cc, none, none, false, none⟩, cp)
                else
                  let a := argVar c callee j k
                  if vp && c.vl k == some (.vec .int) then do
                    let tv ← M.fresh
-                   pure ((tv, none, some a), [])
-                 else pure ((a, none, none), []))
+                   pure (⟨tv, none, some a, false, none⟩, [])
+                 else if c.views.contains k && tyD callee.rvars j kEmpty == kI8p && sinkParamB c callee j then do
+                   let rd ← M.fresh
+                   let cp ← M.fresh
+                   pure (⟨cp, some cp, none, false, some (rd, a)⟩, [])
+                 else pure (⟨a, none, none, false, none⟩, []))
     let (as, cps) ← argsS c callee (j + 1) ops
     pure (a :: as, cp ++ cps)
 
@@ -3435,7 +3475,7 @@ def cloToSink (c : Ctx) (callee : CoreFn) (j : Nat) (op : W) : Bool :=
 
 /-- `call f n args…` of a function of the program: its index, and the
     arguments. -/
-def callS (c : Ctx) : List W → M (Nat × List (Nat × Option Nat × Option Nat) × List (Nat × Rhs × Stmt))
+def callS (c : Ctx) : List W → M (Nat × List ArgS × List (Nat × Rhs × Stmt))
   | fname :: n :: args => do
     if natOf n != some args.length then M.fail
     if intrinsicName fname then M.fail
@@ -3447,12 +3487,16 @@ def callS (c : Ctx) : List W → M (Nat × List (Nat × Option Nat × Option Nat
   | _ => M.fail
 
 /-- The call `x := f(args)` then `body`, the text arguments' buffers bound
-    around it, the first outermost, and inside them the views handed to
-    view parameters (AGORA-1074), the first outermost. -/
-def letcallS (x fi : Nat) (as : List (Nat × Option Nat × Option Nat)) (body : Stmt) : Stmt :=
-  as.foldr (fun a acc => match a.2.1 with | some b => .letv b (.new .int) acc | none => acc)
-    (as.foldr (fun a acc => match a.2.2 with | some y => .letv a.1 (.view y) acc | none => acc)
-      (.letcall x fi (as.map (·.1)) body))
+    around it, the first outermost; inside them the reads of the views
+    copied for a `sink` (AGORA-1243), then the literals' static texts handed
+    to view parameters (AGORA-1243), then the views handed to view
+    parameters (AGORA-1074), each the first outermost. -/
+def letcallS (x fi : Nat) (as : List ArgS) (body : Stmt) : Stmt :=
+  as.foldr (fun a acc => match a.buf with | some b => .letv b (.new .int) acc | none => acc)
+    (as.foldr (fun a acc => match a.rd with | some (r, y) => .letv r (.expr (.slen y)) acc | none => acc)
+      (as.foldr (fun a acc => if a.slit then .letv a.v (.slit []) acc else acc)
+        (as.foldr (fun a acc => match a.vw with | some y => .letv a.v (.view y) acc | none => acc)
+          (.letcall x fi (as.map (·.v)) body))))
 
 /-- The call's own variable (`__xf`): `x`, or a fresh one. -/
 def xfS : Option Nat → M Nat
@@ -5098,7 +5142,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   if !(fn.body.all opsOk) then none
   if !(fn.body.all (letCallOk tops)) then none
   if !payloadFresh fn.body then none
-  let views := viewVars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
+  let views := viewVars fn.rvars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
   let items ← match parseB (fn.body.length + 1) fn.body [] with
     | some (its, .eof, _) => some its
     | _ => none
@@ -5316,7 +5360,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- lent (`lentSig`): a borrow of the parameters `lkind` names
   let (own, lends) ← lentSig sm fn own slice
   if slice && own then none
-  let views := viewVars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
+  let views := viewVars fn.rvars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
   let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
     fn.np, none, tops, [], [], [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], []⟩
