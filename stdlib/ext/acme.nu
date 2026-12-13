@@ -432,19 +432,28 @@ $ `stdlib/ext/http.nu`
 }
 
 // The CA's answer to a newOrder for `names` naming `replaces` (when the
-// CA has ARI): if it refuses one that names it (a 4xx), its answer to the
-// same order without it.
+// CA has ARI): if it refuses the replacement — alreadyReplaced (RFC 9773
+// §5), or malformed, as a CA answers a certID it does not know — its
+// answer to the same order without it. Any other refusal (rateLimited,
+// say) is the answer.
 @ __ac_new_order inout Acme a ( Vec String ) names s replaces → !Response String {
     : b named & > ( nurl_str_len replaces ) 0 > ( string_len . a renewal_info ) 0
     : String nou ( string_clone . a new_order )
     ?? ( __ac_post a ( string_data nou ) ( string_data ( __ac_order_payload names ? named replaces `` ) ) `` ) {
-        T r → {
-            : i st ( http_status r )
-            ? ! & & named >= st 400 < st 500 { ^ @ !Response String { T r } } {}
-        }
+        T r → { ? ! & named ( __ac_refused_replaces r ) { ^ @ !Response String { T r } } {} }
         F m → { ^ @ !Response String { F m } }
     }
     ^ ( __ac_post a ( string_data nou ) ( string_data ( __ac_order_payload names `` ) ) `` )
+}
+
+// The CA refused an order for its `replaces`: a 4xx whose problem
+// document says alreadyReplaced or malformed.
+@ __ac_refused_replaces Response r → b {
+    : i st ( http_status r )
+    ? | < st 400 >= st 500 { ^ F } {}
+    : Json j ?? ( __ac_json r ) { T v → v F _ → { ^ F } }
+    : String t ( __ac_str j `type` )
+    ^ | ( string_eq t ( string_from `urn:ietf:params:acme:error:alreadyReplaced` ) ) ( string_eq t ( string_from `urn:ietf:params:acme:error:malformed` ) )
 }
 
 // A certificate for `names` (the first its subject), its key `cert_key`

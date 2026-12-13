@@ -246,7 +246,8 @@ $ `certs.nu`
 // so a pair replaced during the look is looked at again; 0 after an
 // issuance (our own files, looked at once more to take theirs). `calm`:
 // no look before then, changed files or not — ten seconds after an
-// issuance, so no wake orders again at once.
+// issuance, so no wake orders again at once, and the backoff after a
+// failure (one that wrote the key but not the certificate changed them).
 @ __au_tend inout Acme a ( Locked ( Vec String ) ) answers VServer v i retry → AuLook {
     : i now ( now_seconds )
     : i st ( certs_stamp . v tls_cert . v tls_key )
@@ -282,7 +283,7 @@ $ `certs.nu`
             ( string_push_str w `: ` )
             ( string_append w m )
             ( __au_say `no certificate: ` w )
-            ^ @ AuLook { + done retry T st 0 }
+            ^ @ AuLook { + done retry T st + done retry }
         }
     }
 }
