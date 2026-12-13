@@ -84,6 +84,8 @@ $ `stdlib/ext/http_cache.nu`
     = f + f ( eq `Authorization` ( bit ( cache_storable T 200 none ( cc `max-age=60` ) F T F F ) ) 0 )
     = f + f ( eq `Authorization + public` ( bit ( cache_storable T 200 none ( cc `public, max-age=60` ) F T F F ) ) 1 )
     = f + f ( eq `Authorization + s-maxage` ( bit ( cache_storable T 200 none ( cc `s-maxage=60` ) F T F F ) ) 1 )
+    = f + f ( eq `Authorization + an invalid s-maxage` ( bit ( cache_storable T 200 none ( cc `s-maxage="60` ) F T F F ) ) 0 )
+    = f + f ( eq `Authorization + s-maxage=0` ( bit ( cache_storable T 200 none ( cc `s-maxage=0` ) F T F F ) ) 1 )
     = f + f ( eq `Set-Cookie` ( bit ( cache_storable T 200 none ( cc `max-age=60` ) F F T F ) ) 0 )
     = f + f ( eq `Vary: *` ( bit ( cache_storable T 200 none ( cc `max-age=60` ) F F F T ) ) 0 )
     = f + f ( eq `no-cache alone does not allow a 302` ( bit ( cache_storable T 302 none ( cc `no-cache` ) F F F F ) ) 0 )

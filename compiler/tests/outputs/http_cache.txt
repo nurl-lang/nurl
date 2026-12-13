@@ -40,6 +40,8 @@ Storable (§3, §3.5):
   Authorization = 0
   Authorization + public = 1
   Authorization + s-maxage = 1
+  Authorization + an invalid s-maxage = 0
+  Authorization + s-maxage=0 = 1
   Set-Cookie = 0
   Vary: * = 0
   no-cache alone does not allow a 302 = 0

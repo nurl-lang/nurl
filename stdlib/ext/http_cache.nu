@@ -66,6 +66,7 @@ $ `stdlib/std/time.nu`
     b only_if_cached
     b present  // a Cache-Control field was there (even an empty one)
     i seen  // the value directives met so far, one bit each (__hc_bit_*): the first occurrence stands, valid or not
+    b smaxage_ok  // s-maxage was a valid delta-seconds (an invalid one is a 0 lifetime, and no permission)
 }
 
 // the verdicts of cache_decide
@@ -81,7 +82,7 @@ $ `stdlib/std/time.nu`
 @ hc_forever → i { ^ 2147483648 }
 
 @ cc_new → CacheCtl {
-    ^ @ CacheCtl { -1 -1 -1 -1 -1 -1 F F F F F F F F F 0 }
+    ^ @ CacheCtl { -1 -1 -1 -1 -1 -1 F F F F F F F F F 0 F }
 }
 
 @ __hc_ows i c → b { ^ | == c 32 == c 9 }
@@ -210,7 +211,12 @@ $ `stdlib/std/time.nu`
             continue
         } {}
         ? ( __hc_is v na ne `s-maxage` ) {
-            ? ( __hc_first c ( __hc_bit_s_maxage ) ) { = . c s_maxage ( __hc_val v va ve has quoted junk 0 ) } {}
+            ? ( __hc_first c ( __hc_bit_s_maxage ) ) {
+                = . c s_maxage ( __hc_val v va ve has quoted junk -1 )
+                = . c smaxage_ok >= . c s_maxage 0
+                // (invalid: a stale response, §4.2.1 — but no permission)
+                ? ! . c smaxage_ok { = . c s_maxage 0 } {}
+            } {}
             continue
         } {}
         ? ( __hc_is v na ne `max-stale` ) {
@@ -266,7 +272,7 @@ $ `stdlib/std/time.nu`
     ? | | . req no_store . rc no_store . rc private { ^ F } {}
     ? | cookie vary_star { ^ F } {}
     // §3.5: a request with Authorization only where the response says so
-    ? & auth ! | | . rc must_revalidate . rc public >= . rc s_maxage 0 { ^ F } {}
+    ? & auth ! | | . rc must_revalidate . rc public . rc smaxage_ok { ^ F } {}
     : b explicit | | | has_expires >= . rc max_age 0 >= . rc s_maxage 0 . rc public
     ^ | explicit ( cache_heuristic_status status )
 }

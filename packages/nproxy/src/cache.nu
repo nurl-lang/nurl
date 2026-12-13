@@ -100,7 +100,16 @@ $ `config.nu`
         // and the zone goes on in memory only: not a disk tier that
         // silently writes nothing
         ?? ( dir_list ( string_data path ) ) {
-            T _ → { ( __ch_disk_load z path . cfg max_disk . cfg max_mem ) }
+            T _ → {
+                // …and one it cannot write in is said the same way
+                ? ( __ch_can_write path ) { ( __ch_disk_load z path . cfg max_disk . cfg max_mem ) } {
+                    ( nurl_eprint `nproxy: cache zone ` )
+                    ( nurl_eprint ( string_data . cfg name ) )
+                    ( nurl_eprint `: the disk tier is off — cannot write in the directory ` )
+                    ( nurl_eprintln ( string_data path ) )
+                    = path ( string_new )
+                }
+            }
             F e → {
                 ( nurl_eprint `nproxy: cache zone ` )
                 ( nurl_eprint ( string_data . cfg name ) )
@@ -357,8 +366,9 @@ $ `config.nu`
                 ( vec_push [CBusy] . z busy @ CBusy { ( string_clone rks ) now tok F } )
                 = fill T
             } {
-                ? > - now . ( vec_at [CBusy] . z busy bi ) at lock_ms {
-                    // a fill that took too long: this one takes it over
+                ? | > - now . ( vec_at [CBusy] . z busy bi ) at lock_ms . ( vec_at [CBusy] . z busy bi ) dead {
+                    // a fill that took too long, or one an invalidation made
+                    // dead (it can store nothing): this one takes it over
                     = tok . z next_token
                     = . z next_token + tok 1
                     : b _s ( vec_set [CBusy] . z busy bi @ CBusy { ( string_clone rks ) now tok F } )
@@ -400,7 +410,10 @@ $ `config.nu`
     ? < gen ( ch_gen c key ) { ^ } {}
     // to the disk tier first, outside the lock: a file per response
     : ( Vec CEntry ) dhold ( vec_new [CEntry] )
-    ? > ( string_len . c path ) 0 { ( __ch_disk_write c key gen vary rkey e dhold ) } {}
+    // (written under a temporary name; renamed to its own — published,
+    // what a restart reads back — only once the checks below pass)
+    : ( Vec String ) dtmp ( vec_new [String] )
+    ? > ( string_len . c path ) 0 { ( __ch_disk_write c key gen vary rkey e dhold dtmp ) } {}
     : ( Vec CEntry ) hold ( vec_new [CEntry] )
     ( vec_push [CEntry] hold e )
     : ( Vec String ) gone ( vec_new [String] )
@@ -422,7 +435,7 @@ $ `config.nu`
         : i bi ( ch_busy_index z ( string_data bkey ) )
         : b owner & >= bi 0 & == . ( vec_at [CBusy] . z busy bi ) token token ! . ( vec_at [CBusy] . z busy bi ) dead
         ? | < gen cur ! owner {
-            ?? ( vec_pop [CEntry] dhold ) { T de → ( vec_push [String] gone ( string_clone . de file ) ) F → {} }
+            ?? ( vec_pop [String] dtmp ) { T t → ( vec_push [String] gone t ) F → {} }
         } {
             // a new Vary rule retires the responses stored under the old
             // one, in both tiers (a restart must not find them)
@@ -447,17 +460,33 @@ $ `config.nu`
                     F → { break }
                 }
             }
-            ?? ( vec_pop [CEntry] dhold ) { T de → ( __ch_disk_put z rkey de dmax gone ) F → {
-                    // no new file (its write failed): an older one of the
-                    // key's must not answer after memory lets this go
-                    ?? ( lru_remove [CEntry] . z disk ( string_data rkey ) ) {
-                        T old → {
-                            = . z dbytes - . z dbytes . old size
-                            ( vec_push [String] gone ( string_clone . old file ) )
+            : b published ?? ( vec_pop [String] dtmp ) {
+                T t → ?? ( vec_pop [CEntry] dhold ) {
+                    T de → ?? ( fs_rename ( string_data t ) ( string_data . de file ) ) {
+                        T _ → {
+                            ( __ch_disk_put z rkey de dmax gone )
+                            T
                         }
-                        F → {}
+                        F _ → {
+                            ( vec_push [String] gone t )
+                            F
+                        }
                     }
-                } }
+                    F → F
+                }
+                F → F
+            }
+            ? published {} {
+                // no new file (its write failed): an older one of the
+                // key's must not answer after memory lets this go
+                ?? ( lru_remove [CEntry] . z disk ( string_data rkey ) ) {
+                    T old → {
+                        = . z dbytes - . z dbytes . old size
+                        ( vec_push [String] gone ( string_clone . old file ) )
+                    }
+                    F → {}
+                }
+            }
         }
     } )
     : i _f ( __ch_delete_files gone )
@@ -657,6 +686,7 @@ $ `config.nu`
     = . rc immutable != 0 & bits 16
     = . rc private != 0 & bits 32
     = . rc no_store != 0 & bits 64
+    = . rc smaxage_ok >= s_maxage 0
     = . rc present T
     ^ rc
 }
@@ -668,7 +698,7 @@ $ `config.nu`
 
 // The file of entry `e`, written; its index entry (the body left in the
 // file) into `out`. Nothing when the write fails.
-@ __ch_disk_write Cache c ( Vec u ) key i gen String vary String rkey CEntry e ( Vec CEntry ) out → v {
+@ __ch_disk_write Cache c ( Vec u ) key i gen String vary String rkey CEntry e ( Vec CEntry ) out ( Vec String ) tmps → v {
     : ( Vec u ) head ( arc_get [( Vec u )] . e head )
     : ( Vec u ) body ( arc_get [( Vec u )] . e body )
     : ( Vec u ) f ( vec_new [u] )
@@ -708,7 +738,7 @@ $ `config.nu`
     ( string_append tmp ( string_from `.tmp` ) )
     // (a write that fails may leave part of a file: it goes)
     ?? ( write_file_bytes ( string_data tmp ) f ) { T _ → {} F _ → { : !v IoErr _d0 ( file_delete ( string_data tmp ) ) ^ } }
-    ?? ( fs_rename ( string_data tmp ) ( string_data name ) ) { T _ → {} F _ → { : !v IoErr _d ( file_delete ( string_data tmp ) ) ^ } }
+    ( vec_push [String] tmps tmp )
     ( vec_push [CEntry] out @ CEntry {
         0 ( arc_clone [( Vec u )] . e head ) ( arc_new [( Vec u )] ( vec_new [u] ) ) . e status . e req_time . e resp_time . e date
         . e age_value . e lifetime . e rc ( string_clone . e etag ) ( string_clone . e lastmod ) ( vec_len [u] f ) ( string_new ) 0
@@ -904,9 +934,13 @@ $ `config.nu`
 
 // A stored response taken out of both tiers (its file removed): one a
 // revalidation found no longer storable.
-@ ch_drop Cache c String rkey → v {
+@ ch_drop Cache c String rkey String bkey i token → v {
     : ( Vec String ) gone ( vec_new [String] )
     ( locked_update [CZone] . c z \ inout CZone z → v {
+        // (only by the fill that still owns the key: not a response a later
+        // fill stored meanwhile)
+        : i bi ( ch_busy_index z ( string_data bkey ) )
+        ? ! & >= bi 0 & == . ( vec_at [CBusy] . z busy bi ) token token ! . ( vec_at [CBusy] . z busy bi ) dead { ^ } {}
         ?? ( lru_remove [CEntry] . z lru ( string_data rkey ) ) { T old → { = . z bytes - . z bytes . old size } F → {} }
         ?? ( lru_remove [CEntry] . z disk ( string_data rkey ) ) {
             T old → {
@@ -959,4 +993,15 @@ $ `config.nu`
         = q + q 1
     }
     ^ x
+}
+
+// Can this process make and remove a file in `path`? (A probe, as the
+// cache will: a name of ours, so a start-up read leaves it alone.)
+@ __ch_can_write String path → b {
+    : String probe ( string_clone path )
+    ( string_append probe ( string_from `/.nproxy-probe` ) )
+    : ( Vec u ) one ( vec_new [u] )
+    ( vec_push [u] one 0 )
+    ?? ( write_file_bytes ( string_data probe ) one ) { T _ → {} F _ → { : !v IoErr _d ( file_delete ( string_data probe ) ) ^ F } }
+    ?? ( file_delete ( string_data probe ) ) { T _ → { ^ T } F _ → { ^ F } }
 }

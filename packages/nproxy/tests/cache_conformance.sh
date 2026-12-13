@@ -357,6 +357,14 @@ c_reval-304-updates-fields() {
     fetch "$url"
     eq "X-Version on the next hit" "$(hdr X-Version)" 2
 }
+def reval-304-other-etag "a 304 naming another strong ETag does not validate the stored one: the request is asked again (§4.3.4)"
+c_reval-304-other-etag() {
+    local url; url=$(u "$(R 200 'Cache-Control: max-age=1' 'Age: 10' 'ETag: "a"')|$(R 304 'Cache-Control: max-age=3600' 'ETag: "b"')|$(R 200 'Cache-Control: max-age=3600' 'ETag: "b"')")
+    fetch "$url"; fetch "$url"
+    eq status "$ST" 200; eq body "$BD" r3; eq "origin requests" "$(count)" 3
+    fetch "$url"
+    eq "the new response is stored" "$BD" r3; eq "origin requests after" "$(count)" 3
+}
 def reval-304-updates-cc "a 304's Cache-Control is what the client sees after it"
 c_reval-304-updates-cc() {
     local url; url=$(u "$(R 200 'Cache-Control: max-age=1' 'Age: 10' 'ETag: "a"')|$(R 304 'Cache-Control: max-age=3600' 'ETag: "a"')")

@@ -524,7 +524,10 @@ $ `proxy_cache.nu`
         ( sv_simple cx 400 `` `` T ho )
         ^ T
     } {}
-    ? . fl reval { ( pc_add_validators . cx out od ) } {}
+    ? . fl reval {
+        = . fl reqlen - ( vec_len [u] . cx out ) 2
+        ( pc_add_validators . cx out od )
+    } {}
     ( bytes_extend_slice . cx out ( slice_window [u] rbs hl have ) )
     // what the head and the body bytes used of `rb` is spent
     ( bytes_drop_front rb + hl have )
@@ -618,6 +621,16 @@ $ `proxy_cache.nu`
         ? >= got 0 {
             : i r ( __px_response rt cx up h got rb upg offer wskey fl od )
             ( up_end u k )
+            ? != & r 8 0 {
+                // the stale entry could not be validated: the request again,
+                // as it came (the validators taken back out); its answer fills
+                ( vec_truncate [u] . cx out . fl reqlen )
+                ( bytes_extend_str . cx out `\r\n` )
+                = . fl reval F
+                = . fl refuse F
+                = . fl has_old F
+                continue
+            } {}
             // a broken response counts against the server, as a failed
             // connect does (a client that went away does not)
             ? != & r 4 0 { ( up_failed u cfg k ( monotonic_ms ) ) } {}
@@ -742,6 +755,9 @@ $ `proxy_cache.nu`
     // entry, refreshed, answers (RFC 9111 §4.3.4).
     ? & . fl reval == . r status 304 {
         : CEntry e ( pc_refresh ( vec_at [Cache] . rt caches . fl ci ) fl od ( slice_from_vec [u] . cx ub ) r . cx uhs )
+        // a 304 that did not validate the stale entry: px_handle asks again
+        // without the validators (bit 8)
+        ? . fl refuse { ^ 8 } {}
         : i age ( cache_age . e date . e age_value . e req_time . e resp_time ( now_seconds ) )
         : b keep_up & ! . r close == ( vec_len [u] . cx ub ) end
         ? ( pc_serve cx e age F head_req . h close ) { ^ ( __px_bits . h close keep_up ) } { ^ 1 }

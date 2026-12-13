@@ -42,6 +42,8 @@ $ `cache.nu`
     i limit
     i token  // the fill's busy mark
     b inval  // an unsafe method: a final non-error response invalidates CFillD.key
+    b refuse  // the 304 did not validate the stale entry: ask again without validators
+    i reqlen  // the upstream request head's length before the validators went in
     CReq cr
     ChunkScan dcs
 }
@@ -59,7 +61,7 @@ $ `cache.nu`
 }
 
 @ pc_none → CFill {
-    ^ @ CFill { F F F F F -1 0 0 0 0 0 F @ CReq { ( cc_new ) F F F F } ( ck_new ) }
+    ^ @ CFill { F F F F F -1 0 0 0 0 0 F F 0 @ CReq { ( cc_new ) F F F F } ( ck_new ) }
 }
 
 @ pc_data_new → CFillD {
@@ -544,12 +546,24 @@ $ `cache.nu`
     ? ( ch_field b hs . r nhdr `etag` tmp0 ) {
         : ( Slice u ) nt ( slice_from_vec [u] tmp0 )
         : b weak & > ( slice_len [u] nt ) 1 & == ( slice_byte nt 0 ) 87 == ( slice_byte nt 1 ) 47
-        ? & ! weak ! ( slice_bytes_eq nt ( slice_of_str ( string_data . o0 etag ) ) ) { ^ ( ch_dup o0 ) } {}
+        ? & ! weak ! ( slice_bytes_eq nt ( slice_of_str ( string_data . o0 etag ) ) ) {
+            // (the request is asked again without the validators: refuse)
+            = . fl refuse T
+            ^ ( ch_dup o0 )
+        } {}
     } {}
     // a disk entry's body comes into memory first: the refreshed response
     // is stored whole (a new file), and the request is answered from it
     // even when it may no longer be stored
-    : CEntry o ( __pc_in_memory o0 )
+    : CEntry o ?? ( __pc_in_memory o0 ) {
+        T x → x
+        F → {
+            // its file gone (a purge, the budget): nothing to answer with —
+            // asked again without the validators, nothing stored
+            = . fl refuse T
+            ^ ( ch_dup o0 )
+        }
+    }
     // the stored head, its fields updated by the 304's (§3.2): what the
     // 304 says replaces what was stored under the same name
     : ( Vec i ) cn ( vec_new [i] )
@@ -596,21 +610,21 @@ $ `cache.nu`
     // (stored as a fill is: under its key, if this request's fill still
     // owns it and no invalidation came meanwhile — a late 304 cannot put
     // back what a purge took away)
-    ? ok { ( ch_store c . d key . fl gen ovary ( bytes_to_str . d rkey ) ( bytes_to_str . d rkey ) . fl token ( ch_dup e ) ) } { ( ch_drop c ( bytes_to_str . d rkey ) ) }
+    ? ok { ( ch_store c . d key . fl gen ovary ( bytes_to_str . d rkey ) ( bytes_to_str . d rkey ) . fl token ( ch_dup e ) ) } { ( ch_drop c ( bytes_to_str . d rkey ) ( bytes_to_str . d rkey ) . fl token ) }
     ^ e
 }
 
 // An entry with its body in memory: a disk tier entry's read from its
 // file (the entry as it is when that fails).
-@ __pc_in_memory CEntry o → CEntry {
-    ? == 0 ( string_len . o file ) { ^ ( ch_dup o ) } {}
-    : PFile f ?? ( pfile_open ( string_data . o file ) PFILE_READ ) { T x → x F _ → { ^ ( ch_dup o ) } }
-    : ( Vec u ) body ?? ( pfile_read_vec_at f . o boff . o blen ) { T x → x F _ → { ^ ( ch_dup o ) } }
-    ? != ( vec_len [u] body ) . o blen { ^ ( ch_dup o ) } {}
-    ^ @ CEntry {
-        0 ( arc_clone [( Vec u )] . o head ) ( arc_new [( Vec u )] body ) . o status . o req_time . o resp_time . o date
-        . o age_value . o lifetime . o rc ( string_clone . o etag ) ( string_clone . o lastmod ) . o size ( string_new ) 0 ( string_new ) 0 0
-    }
+@ __pc_in_memory CEntry o → ?CEntry {
+    ? == 0 ( string_len . o file ) { ^ @ ?CEntry { T ( ch_dup o ) } } {}
+    : PFile f ?? ( pfile_open ( string_data . o file ) PFILE_READ ) { T x → x F _ → { ^ @ ?CEntry { F } } }
+    : ( Vec u ) body ?? ( pfile_read_vec_at f . o boff . o blen ) { T x → x F _ → { ^ @ ?CEntry { F } } }
+    ? != ( vec_len [u] body ) . o blen { ^ @ ?CEntry { F } } {}
+    ^ @ ?CEntry { T @ CEntry {
+            0 ( arc_clone [( Vec u )] . o head ) ( arc_new [( Vec u )] body ) . o status . o req_time . o resp_time . o date
+            . o age_value . o lifetime . o rc ( string_clone . o etag ) ( string_clone . o lastmod ) . o size ( string_new ) 0 ( string_new ) 0 0
+        } }
 }
 
 // The value of field `lname` in a stored head (its lines joined), "".
@@ -781,7 +795,11 @@ $ `cache.nu`
     // (one chunk scanner for the body, fed only the bytes each read adds)
     : ~ ChunkScan cs0 ( ck_new )
     : ~ i scanned -1
+    // (one deadline for the whole exchange: interim heads sent forever, a
+    // read at a time, do not keep it going)
+    : i deadline + ( monotonic_ms ) rms
     ~ & ! whole < ( vec_len [u] rb ) cap {
+        ? > ( monotonic_ms ) deadline { ^ } {}
         : ~ b eof F
         ?? ( tcp_read_into up rb 65536 ) {
             T _ → {}

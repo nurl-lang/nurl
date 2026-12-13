@@ -245,6 +245,12 @@ expect "disk: a range from the file" "$(curl -s -H 'Range: bytes=0-4' "$D/c/fres
 # the budget: three 4 KB responses do not fit in 10 000 bytes, so the
 # first one's entry goes from the disk tier, its file with it
 for r in 1 2 3; do body "$D/c/k/$r" > /dev/null; done
+# (the client has its answer before the store and the eviction end:
+# polled for, up to 5 s — two files, none temporary)
+for _ in $(seq 1 50); do
+    [ "$(published)" = 2 ] && [ "$(ls "$W/cdisk" | grep -c '\.tmp$' || true)" = 0 ] && break
+    sleep 0.1
+done
 total=$(find "$W/cdisk" -type f -name '*-*' -exec cat {} + | wc -c | tr -d ' ')
 [ "$total" -le 10000 ] || fail "disk: max_disk holds ($total bytes)"
 ok "disk: max_disk holds ($total of 10000 bytes in $(published) files)"
