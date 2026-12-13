@@ -91,6 +91,75 @@ theorem SK.vars_sub : ∀ (s : SK), ∀ v ∈ s.vars, v ∈ s.stmt.vars := by
     exact hv
   | push x y | edit _ x _ => intro v hv; exact hv
   | free x _ => intro v hv; exact hv
+  | letChanNew q k p x _ s ih =>
+    intro v hv
+    simp only [SK.vars, SK.stmt, Stmt.vars, Rhs.vars, List.mem_cons, List.mem_append] at hv ⊢
+    rcases hv with rfl | rfl | rfl | rfl | hs
+    · exact .inl (.inl rfl)
+    · exact .inr (.inl (.inl rfl))
+    · exact .inr (.inr (.inl (.inl rfl)))
+    · exact .inr (.inr (.inr (.inl (.inl rfl))))
+    · exact .inr (.inr (.inr (.inr (ih v hs))))
+  | chanNewMid stg q k p x _ _ c s ih =>
+    intro v hv
+    have fold_sub : ∀ (cs : List Stmt) (r : Stmt), v ∈ r.vars → v ∈ (cs.foldr Stmt.seq r).vars := by
+      intro cs r hr
+      induction cs with
+      | nil => exact hr
+      | cons d ds ihd => exact List.mem_append_right _ ihd
+    simp only [SK.vars, List.mem_cons] at hv
+    cases stg with
+    | zero =>
+      simp only [SK.stmt, Stmt.vars, List.mem_cons]
+      rcases hv with rfl | rfl | rfl | rfl | hs
+      · exact .inl rfl
+      · exact .inr (.inl rfl)
+      · exact .inr (.inr (.inl rfl))
+      · exact .inr (.inr (.inr (fold_sub c _ (by simp [Stmt.vars]))))
+      · exact .inr (.inr (.inr (fold_sub c _ (by simp [Stmt.vars, ih v hs]))))
+    | succ n =>
+      cases n with
+      | zero =>
+        simp only [SK.stmt, Stmt.vars, List.mem_cons]
+        rcases hv with rfl | rfl | rfl | rfl | hs
+        · exact .inl rfl
+        · exact .inr (fold_sub c _ (by simp [Stmt.vars]))
+        · exact .inr (fold_sub c _ (by simp [Stmt.vars]))
+        · exact .inr (fold_sub c _ (by simp [Stmt.vars]))
+        · exact .inr (fold_sub c _ (by simp [Stmt.vars, ih v hs]))
+      | succ n' =>
+        cases n' with
+        | zero =>
+          simp only [SK.stmt, Stmt.vars, List.mem_cons]
+          rcases hv with rfl | rfl | rfl | rfl | hs
+          · exact .inl rfl
+          · exact .inr (.inl rfl)
+          · exact .inr (.inr (fold_sub c _ (by simp [Stmt.vars])))
+          · exact .inr (.inr (fold_sub c _ (by simp [Stmt.vars])))
+          · exact .inr (.inr (fold_sub c _ (by simp [Stmt.vars, ih v hs])))
+        | succ _ =>
+          simp only [SK.stmt, Stmt.vars, List.mem_cons]
+          rcases hv with rfl | rfl | rfl | rfl | hs
+          · exact .inl rfl
+          · exact .inr (.inl rfl)
+          · exact .inr (.inr (.inl rfl))
+          · exact .inr (.inr (.inr (fold_sub c _ (by simp [Stmt.vars]))))
+          · exact .inr (.inr (.inr (fold_sub c _ (by simp [Stmt.vars, ih v hs]))))
+  | letChanSend x a y s ih =>
+    intro v hv
+    simp only [SK.vars, SK.stmt, Stmt.vars, Rhs.vars, List.mem_cons, List.mem_append] at hv ⊢
+    rcases hv with rfl | rfl | rfl | hs
+    · exact .inl (.inl rfl)
+    · exact .inl (.inr (.inl rfl))
+    · exact .inl (.inr (.inr (.inl rfl)))
+    · exact .inr (ih v hs)
+  | letChanRecv x _ a s ih | letChanClose x a s ih =>
+    intro v hv
+    simp only [SK.vars, SK.stmt, Stmt.vars, Rhs.vars, List.mem_cons, List.mem_append] at hv ⊢
+    rcases hv with rfl | rfl | hs
+    · exact .inl (.inl rfl)
+    · exact .inl (.inr (.inl rfl))
+    · exact .inr (ih v hs)
 
 /-- The invariant of a run that `stepsK_low` takes, A2's: the statement
     typed, `Inv`, `Closed`, the store's code and the statement's, `HZ`

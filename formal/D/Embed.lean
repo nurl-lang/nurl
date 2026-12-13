@@ -115,6 +115,20 @@ inductive Emb (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option
   | letMake {x : Var} {mk : Make} {s : SK} {A B C : Nat × Nat} :
       Walk cfg A [.put x] B → Emb P cfg own rv (.scope x s) B C →
       Emb P cfg own rv (.letMake x mk s) A C
+  | letChanNew {q k p x : Var} {el : Ty} {s : SK} {A B C : Nat × Nat} :
+      Walk cfg A [.put q, .put k, .put p, .new x, .jpush x x] B →
+      Emb P cfg own rv (.scope q (.scope k (.scope p (.scope x s)))) B C →
+      Emb P cfg own rv (.letChanNew q k p x el s) A C
+  | letChanSend {x a y : Var} {s : SK} {A B C : Nat × Nat} :
+      Walk cfg A [.put x] B → Emb P cfg own rv (.scope x s) B C →
+      Emb P cfg own rv (.letChanSend x a y s) A C
+  | letChanRecv {x : Var} {w : Bool} {a : Var} {s : SK} {A B C : Nat × Nat} :
+      Walk cfg A (if own x then [.new x, .jpush x x] else [.put x]) B →
+      Emb P cfg own rv (.scope x s) B C →
+      Emb P cfg own rv (.letChanRecv x w a s) A C
+  | letChanClose {x a : Var} {s : SK} {A B C : Nat × Nat} :
+      Walk cfg A [.put x] B → Emb P cfg own rv (.scope x s) B C →
+      Emb P cfg own rv (.letChanClose x a s) A C
   | letVar {x y : Var} {s : SK} {A B C : Nat × Nat} :
       Walk cfg A (if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]) B →
       Emb P cfg own rv (.scope x s) B C → Emb P cfg own rv (.letVar x y s) A C
@@ -161,6 +175,18 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Op
   | letMake _ ih =>
     intro A C he; cases he with
     | letMake hw h2 => exact hw.trans (ih hn h2)
+  | letChanNew _ ih =>
+    intro A C he; cases he with
+    | letChanNew hw h2 => exact hw.trans (ih hn h2)
+  | letChanSend _ ih =>
+    intro A C he; cases he with
+    | letChanSend hw h2 => exact hw.trans (ih hn h2)
+  | letChanRecv _ ih =>
+    intro A C he; cases he with
+    | letChanRecv hw h2 => exact hw.trans (ih hn h2)
+  | letChanClose _ ih =>
+    intro A C he; cases he with
+    | letChanClose hw h2 => exact hw.trans (ih hn h2)
   | letVar ho _ ih =>
     intro A C he; cases he with
     | letVar hw h2 => rw [ho] at hw; exact hw.trans (ih hn h2)
@@ -195,7 +221,7 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Op
       have := hw.trans (ih hn h2)
       simpa [List.append_assoc] using this
   | seqX _ _ | whileX _ _ | blockX _ _ | exit | loopX _ _ => cases hn
-  | mid _ _ | dtor _ _ | block _ _ | blockX0 _ _ | assignExpr | assignVar _ | assignVarB _ | push | free _ | edit
+  | mid _ _ | dtor _ _ | chanNewMid _ _ | block _ _ | blockX0 _ _ | assignExpr | assignVar _ | assignVarB _ | push | free _ | edit
   | loopRound _ _ _ _ | rbind _ _ => intro A C he; cases he
 
 /-- **A run's lowering is an execution of the graph**: a way through a body
@@ -234,6 +260,13 @@ def embB (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var)
   | .letExpr x _ s, .bind B e, A, C => wk cfg n A [.put x] B && embB P cfg own rv n (.scope x s) e B C
   | .letLend x _ s, .bind B e, A, C => wk cfg n A [.put x] B && embB P cfg own rv n (.scope x s) e B C
   | .letMake x _ s, .bind B e, A, C => wk cfg n A [.put x] B && embB P cfg own rv n (.scope x s) e B C
+  | .letChanNew q k p x _ s, .bind B e, A, C =>
+    wk cfg n A [.put q, .put k, .put p, .new x, .jpush x x] B &&
+      embB P cfg own rv n (.scope q (.scope k (.scope p (.scope x s)))) e B C
+  | .letChanSend x _ _ s, .bind B e, A, C => wk cfg n A [.put x] B && embB P cfg own rv n (.scope x s) e B C
+  | .letChanRecv x _ _ s, .bind B e, A, C =>
+    wk cfg n A (if own x then [.new x, .jpush x x] else [.put x]) B && embB P cfg own rv n (.scope x s) e B C
+  | .letChanClose x _ s, .bind B e, A, C => wk cfg n A [.put x] B && embB P cfg own rv n (.scope x s) e B C
   | .letVar x y s, .bind B e, A, C =>
     wk cfg n A (if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]) B &&
       embB P cfg own rv n (.scope x s) e B C
@@ -290,6 +323,24 @@ theorem embB_sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → O
       have h : (wk cfg n A [.put x] B && embB P cfg own rv n (.scope x b) e B C) = true := h
       simp only [Bool.and_eq_true] at h
       exact .letMake (wk_sound h.1) (ih h.2)
+    case letChanNew q k p x el b =>
+      have h : (wk cfg n A [.put q, .put k, .put p, .new x, .jpush x x] B &&
+          embB P cfg own rv n (.scope q (.scope k (.scope p (.scope x b)))) e B C) = true := h
+      simp only [Bool.and_eq_true] at h
+      exact .letChanNew (wk_sound h.1) (ih h.2)
+    case letChanSend x a y b =>
+      have h : (wk cfg n A [.put x] B && embB P cfg own rv n (.scope x b) e B C) = true := h
+      simp only [Bool.and_eq_true] at h
+      exact .letChanSend (wk_sound h.1) (ih h.2)
+    case letChanRecv x w a b =>
+      have h : (wk cfg n A (if own x then [.new x, .jpush x x] else [.put x]) B &&
+          embB P cfg own rv n (.scope x b) e B C) = true := h
+      simp only [Bool.and_eq_true] at h
+      exact .letChanRecv (wk_sound h.1) (ih h.2)
+    case letChanClose x a b =>
+      have h : (wk cfg n A [.put x] B && embB P cfg own rv n (.scope x b) e B C) = true := h
+      simp only [Bool.and_eq_true] at h
+      exact .letChanClose (wk_sound h.1) (ih h.2)
     case letVar x y b =>
       have h : (wk cfg n A (if own x then [.copy x y, .off y, .jpush x x] else [.copy x y, .off y]) B &&
           embB P cfg own rv n (.scope x b) e B C) = true := h

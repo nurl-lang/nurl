@@ -2249,13 +2249,18 @@ def mvOf (c : Ctx) : List (List W) → List Nat
       | _, _, _ => r
     | _, _ => r
 
-/-- A fresh value bound at `x` around `rest` (`.letv x (.new el) rest`), or,
+/-- A fresh value `r` bound at `x` around `rest` (`.letv x r rest`), or,
     `x` a temporary the value only passes through (`mvOf`) and `rest` its
-    move into a binding `y`, bound at `y` (`.letv y (.new el) s`). -/
-def newS (c : Ctx) (x : Nat) (el : Ty) (rest : Stmt) : Stmt :=
+    move into a binding `y`, bound at `y` (`.letv y r s`). -/
+def letvS (c : Ctx) (x : Nat) (r : Rhs) (rest : Stmt) : Stmt :=
   match rest with
-  | .letv y (.var z) s => if z == x && c.mv.contains x then .letv y (.new el) s else .letv x (.new el) rest
-  | _ => .letv x (.new el) rest
+  | .letv y (.var z) s => if z == x && c.mv.contains x then .letv y r s else .letv x r rest
+  | _ => .letv x r rest
+
+/-- A fresh `Vec` bound at `x` around `rest` (`.letv x (.new el) rest`), or
+    folded into its immediate move binding `y` via `letvS`. -/
+def newS (c : Ctx) (x : Nat) (el : Ty) (rest : Stmt) : Stmt :=
+  letvS c x (.new el) rest
 
 /-- Variable `k`'s flags (`__vflags`): its `v` line's, with `sink` (4) for
     a parameter the walk inferred taken over and not `inout` (2). -/
@@ -3822,7 +3827,7 @@ def intrChanP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
       let pp ← M.fresh
       let el ← M.lift (chanElemB (fb.drop 10))
       pure ([], .letv q (.new el) (.letv k (.expr (.lit 0)) (.letv pp (.pair q k)
-        (.letv x (.lockNew (.prod (.vec el) .int) pp) rest))))
+        (letvS c x (.lockNew (.prod (.vec el) .int) pp) rest))))
     | _ => M.fail
   else if prefixN chanSendB fb then
     -- the value moves to the back of the queue (an untracked number a

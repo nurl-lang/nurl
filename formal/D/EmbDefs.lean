@@ -207,6 +207,19 @@ def _root_.A2.Expr.mayF : Expr → Bool
   | .lit n => n == 0
   | _ => true
 
+/-- A type whose values carry no heap addresses (`Val.ids = []`). -/
+def _root_.A2.Ty.isHeapless : Ty → Bool
+  | .int => true
+  | .prod a b => a.isHeapless && b.isHeapless
+  | .sum a b => a.isHeapless && b.isHeapless
+  | .slice _ => true
+  | .arc _ => true
+  | .lk _ => true
+  | .cell _ => true
+  | .rguard _ => true
+  | .dtor _ t => t.isHeapless
+  | _ => false
+
 /-- A body with branches, loops and calls, and a call in flight. -/
 inductive SK where
   | skip
@@ -250,6 +263,25 @@ inductive SK where
       `vec_truncate`, `vec_set` through it, AGORA-1130): the owner's slot is
       given a new value in place, an element taken in owns nothing -/
   | edit (b : Bool) (x : Var) (e : Edit)
+  /-- `chan_new` (AGORA-1242): `tolean` / `C.Elab` desugars `chan_new` into
+      a fresh queue `q`, closed flag `k = 0`, pair `p = (q, k)`, and
+      `lockNew (.prod (.vec el) .int) p` bound to `x`. The compiled code
+      makes the queue inside the channel in one call, so the four bindings
+      step to `[.put q, .put k, .put p, .new x, .jpush x x]` as one chunk. -/
+  | letChanNew (q k p x : Var) (el : Ty) (body : SK)
+  /-- In-flight intermediate stage (`1`, `2`, or `3`) of `letChanNew`, between
+      the queue `.new`, flag `.lit 0`, `.pair`, and `.lockNew` steps (`noMid = false`). -/
+  | chanNewMid (stage : Nat) (q k p x : Var) (el : Ty) (M : Mem) (c : List Stmt) (body : SK)
+  /-- `chan_send a y` (AGORA-1242): sends a heapless value `y` on channel `a`,
+      returning an unowned integer (`put x`). -/
+  | letChanSend (x a y : Var) (body : SK)
+  /-- `chan_recv` / `chan_try_recv` (AGORA-1242): receives an owned option
+      from channel `a`; `put x` when heapless (`own x = false`, channel in `hl`),
+      `[.new x, .jpush x x]` when drop-flagged (`own x = true`). -/
+  | letChanRecv (x : Var) (w : Bool) (a : Var) (body : SK)
+  /-- `chan_close a` (AGORA-1242): closes channel `a`, returning an unowned
+      integer (`put x`). -/
+  | letChanClose (x a : Var) (body : SK)
   /-- `panic` (AGORA-1130): no run through it ends normally, so it has no
       lowering and is placed anywhere -/
   | panic
@@ -277,6 +309,21 @@ def SK.stmt : SK → Stmt
   | .push x y => .push x y
   | .free x _ => .free x
   | .edit b x e => .edit b x e
+  | .letChanNew q k p x el s =>
+      .letv q (.new el) (.letv k (.expr (.lit 0)) (.letv p (.pair q k)
+        (.letv x (.lockNew (.prod (.vec el) .int) p) s.stmt)))
+  | .chanNewMid stage q k p x el _ c s =>
+      let wrap (rest : Stmt) : Stmt := c.foldr Stmt.seq rest
+      match stage with
+      | 1 => .scope q (wrap (.letv k (.expr (.lit 0)) (.letv p (.pair q k)
+        (.letv x (.lockNew (.prod (.vec el) .int) p) s.stmt))))
+      | 2 => .scope q (.scope k (wrap (.letv p (.pair q k)
+        (.letv x (.lockNew (.prod (.vec el) .int) p) s.stmt))))
+      | _ => .scope q (.scope k (.scope p (wrap
+        (.letv x (.lockNew (.prod (.vec el) .int) p) s.stmt))))
+  | .letChanSend x a y s => .letv x (.chanSend a y) s.stmt
+  | .letChanRecv x w a s => .letv x (.chanRecv w a) s.stmt
+  | .letChanClose x a s => .letv x (.chanClose a) s.stmt
   | .panic => .panic
 
 /-- Nothing in flight anywhere: no call, no destructor. -/
@@ -303,6 +350,11 @@ def SK.noMid : SK → Prop
   | .push _ _ => True
   | .free _ _ => True
   | .edit _ _ _ => True
+  | .letChanNew _ _ _ _ _ s => s.noMid
+  | .chanNewMid _ _ _ _ _ _ _ _ _ => False
+  | .letChanSend _ _ _ s => s.noMid
+  | .letChanRecv _ _ _ s => s.noMid
+  | .letChanClose _ _ s => s.noMid
   | .panic => True
 
 /-- The journal registration of a call's result, when the callee hands back
@@ -375,7 +427,16 @@ def SK.ofStmt (regs : Var → List Var) (fregs : Var → Option Var) : Stmt → 
     match SK.ofStmt regs fregs a, SK.ofStmt regs fregs b with
     | some a', some b' => some (.seq a' b')
     | _, _ => none
+  | .letv x (.new t) (.letv kv (.expr (.lit 0)) (.letv p (.pair q' k')
+      (.letv y (.lockNew (.prod (.vec el') .int) p') s0))) =>
+    if x == q' && kv == k' && p == p' && t == el' &&
+        x != kv && x != p && x != y && kv != p && kv != y && p != y then
+      (SK.ofStmt regs fregs s0).map (.letChanNew x kv p y t)
+    else none
   | .letv x (.new t) s => (SK.ofStmt regs fregs s).map (.letNew x t)
+  | .letv x (.chanSend a y) s => (SK.ofStmt regs fregs s).map (.letChanSend x a y)
+  | .letv x (.chanRecv w a) s => (SK.ofStmt regs fregs s).map (.letChanRecv x w a)
+  | .letv x (.chanClose a) s => (SK.ofStmt regs fregs s).map (.letChanClose x a)
   | .letv x (.expr e) s => (SK.ofStmt regs fregs s).map (.letExpr x e)
   | .letv x (.view y) s => (SK.ofStmt regs fregs s).map (.letLend x (.view y))
   | .letv x (.fst y) s => (SK.ofStmt regs fregs s).map (.letLend x (.fst y))
@@ -691,6 +752,10 @@ def SK.noNormal : SK → Bool
   | .letMake _ _ s => s.noNormal
   | .letVar _ _ s => s.noNormal
   | .letcall _ _ _ _ k => k.noNormal
+  | .letChanNew _ _ _ _ _ s => s.noNormal
+  | .letChanSend _ _ _ s => s.noNormal
+  | .letChanRecv _ _ _ s => s.noNormal
+  | .letChanClose _ _ s => s.noNormal
   | _ => false
 
 /-- `EmbE J P cfg own rv Γ s A KA C KC`: the body `s`, inside the blocks `Γ`,
@@ -803,6 +868,33 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
   | edit {Γ : XS} {b : Bool} {x : Var} {e : Edit} {A C : Nat × Nat} {KA KC : SZ}
       {q : List D.JOp} :
       Walk cfg A q C → ShRun J KA [] q KC → EmbE J P cfg own rv Γ (.edit b x e) A KA C KC
+  /-- `chan_new` (AGORA-1242): the queue, flag and pair are unowned temporaries
+      whose drop flags stay off, and the channel slot `x` is a fresh owner. -/
+  | letChanNew {Γ : XS} {q k p x : Var} {el : Ty} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
+      {qs : List D.JOp} :
+      Walk cfg A qs B → ShRun J KA [.put q, .put k, .put p, .new x, .jpush x x] qs KB →
+      EmbE J P cfg own rv Γ (.scope q (.scope k (.scope p (.scope x s)))) B KB C KC →
+      EmbE J P cfg own rv Γ (.letChanNew q k p x el s) A KA C KC
+  /-- `chan_send` of a heapless value (AGORA-1242): unowned int result (`put x`). -/
+  | letChanSend {Γ : XS} {x a y : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
+      {qs : List D.JOp} :
+      Walk cfg A qs B → ShRun J KA [.put x] qs KB →
+      EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
+      EmbE J P cfg own rv Γ (.letChanSend x a y s) A KA C KC
+  /-- `chan_recv` / `chan_try_recv` (AGORA-1242): `[.new x, .jpush x x]` when
+      drop-flagged (`own x = true`), `[.put x]` when heapless (`own x = false`). -/
+  | letChanRecv {Γ : XS} {x : Var} {w : Bool} {a : Var} {s : SK} {A B C : Nat × Nat}
+      {KA KB KC : SZ} {qs : List D.JOp} :
+      Walk cfg A qs B →
+      ShRun J KA (if own x then [.new x, .jpush x x] else [.put x]) qs KB →
+      EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
+      EmbE J P cfg own rv Γ (.letChanRecv x w a s) A KA C KC
+  /-- `chan_close` (AGORA-1242): unowned int result (`put x`). -/
+  | letChanClose {Γ : XS} {x a : Var} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
+      {qs : List D.JOp} :
+      Walk cfg A qs B → ShRun J KA [.put x] qs KB →
+      EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
+      EmbE J P cfg own rv Γ (.letChanClose x a s) A KA C KC
   /-- a panic: no lowering of it ends normally, so it ends anywhere -/
   | panic {Γ : XS} {A C : Nat × Nat} {KA KC : SZ} : EmbE J P cfg own rv Γ .panic A KA C KC
 
@@ -1011,6 +1103,16 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
         chunkB J cfg n A KA (callOps rv fn x args rs) q B KB &&
           embBX J P cfg own rv n Γ (.scope x (.seq .skip k)) e B KB C KC
       | none => false
+    | .letChanNew qv k p x _ s =>
+      chunkB J cfg n A KA [.put qv, .put k, .put p, .new x, .jpush x x] q B KB &&
+        embBX J P cfg own rv n Γ (.scope qv (.scope k (.scope p (.scope x s)))) e B KB C KC
+    | .letChanSend x _ _ s =>
+      chunkB J cfg n A KA [.put x] q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
+    | .letChanRecv x _ _ s =>
+      chunkB J cfg n A KA (if own x then [.new x, .jpush x x] else [.put x]) q B KB &&
+        embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
+    | .letChanClose x _ s =>
+      chunkB J cfg n A KA [.put x] q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
     | _ => false
   | Γ, s, .scope B KB q e, A, KA, C, KC =>
     match s with
@@ -1102,6 +1204,11 @@ def SK.vars : SK → List Var
   | .push x y => [x, y]
   | .free x _ => [x]
   | .edit _ x e => x :: e.vars
+  | .letChanNew q k p x _ s => q :: k :: p :: x :: s.vars
+  | .chanNewMid _ q k p x _ _ _ s => q :: k :: p :: x :: s.vars
+  | .letChanSend x a y s => x :: a :: y :: s.vars
+  | .letChanRecv x _ a s => x :: a :: s.vars
+  | .letChanClose x a s => x :: a :: s.vars
   | .panic => []
 
 /-- The caller's slots whose ownership the body's steps read or change, which
@@ -1137,6 +1244,11 @@ def SK.ovars (P : Prog) : SK → List Var
   | .push _ y => [y]
   | .free x _ => [x]
   | .edit _ x e => x :: e.vars
+  | .letChanNew q k p x _ s => q :: k :: p :: x :: s.ovars P
+  | .chanNewMid _ q k p x _ _ _ s => q :: k :: p :: x :: s.ovars P
+  | .letChanSend x a y s => x :: a :: y :: s.ovars P
+  | .letChanRecv x _ a s => x :: a :: s.ovars P
+  | .letChanClose x a s => x :: a :: s.ovars P
   | .panic => []
 
 theorem SK.ovars_sub (P : Prog) : ∀ (s : SK), ∀ v ∈ s.ovars P, v ∈ s.vars
@@ -1167,45 +1279,88 @@ theorem SK.ovars_sub (P : Prog) : ∀ (s : SK), ∀ v ∈ s.ovars P, v ∈ s.var
     · exact id
   | .exit _, v, h | .assignExpr _ _, v, h | .assignVar _ _, v, h | .edit _ _ _, v, h
   | .free _ _, v, h | .panic, v, h => h
+  | .letChanNew q k p x _ s, v, h | .chanNewMid _ q k p x _ _ _ s, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_cons] at h ⊢
+    exact h.imp id (Or.imp id (Or.imp id (Or.imp id (SK.ovars_sub P s v))))
+  | .letChanSend x a y s, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_cons] at h ⊢
+    exact h.imp id (Or.imp id (Or.imp id (SK.ovars_sub P s v)))
+  | .letChanRecv x _ a s, v, h | .letChanClose x a s, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_cons] at h ⊢
+    exact h.imp id (Or.imp id (SK.ovars_sub P s v))
   | .push x y, v, h => by
     simp only [SK.ovars, SK.vars, List.mem_cons, List.not_mem_nil, or_false] at h ⊢
     exact .inr h
+
+/-- Variables bound to heapless-element channels in `s` (via `letChanNew` /
+    `chanNewMid` with `el.isHeapless = true`). -/
+def SK.hlVars : SK → List Var
+  | .seq a b => a.hlVars ++ b.hlVars
+  | .ite _ a b => a.hlVars ++ b.hlVars
+  | .letChanNew _ _ _ x el s => if el.isHeapless then x :: s.hlVars else s.hlVars
+  | .chanNewMid _ _ _ _ x el _ _ s => if el.isHeapless then x :: s.hlVars else s.hlVars
+  | .scope _ s | .rbind _ s | .while _ s | .block s | .loop s
+  | .letNew _ _ s | .letExpr _ _ s | .letLend _ _ s | .letMake _ _ s
+  | .letVar _ _ s | .letcall _ _ _ _ s | .mid _ _ _ _ s | .dtor _ _ s
+  | .letChanSend _ _ _ s | .letChanRecv _ _ _ s | .letChanClose _ _ s => s.hlVars
+  | _ => []
+
+/-- `SK.Calls` as a check, carrying `hl` (variables known to hold heapless-element
+    channels so `chanRecv` with `own x = false` is sound). -/
+def SK.callsHlB (P : Prog) (S R : List Var) (own : Var → Bool) (hl : List Var) : SK → Bool
+  | .skip => true
+  | .seq a b => a.callsHlB P S R own hl && b.callsHlB P S R own hl &&
+      a.hlVars.all (fun v => !b.vars.contains v)
+  | .letNew x _ s => own x && !hl.contains x && s.callsHlB P S R own hl
+  | .letExpr x _ s => !own x && !hl.contains x && s.callsHlB P S R own hl
+  | .letLend x _ s => !own x && !hl.contains x && s.callsHlB P S R own hl
+  | .letMake x mk s => !own x && !hl.contains x && mk.args.all (fun y => !own y) &&
+      s.callsHlB P S R own hl
+  | .letVar x y s => own x == own y && !hl.contains x && s.callsHlB P S R own hl
+  | .scope _ s => s.callsHlB P S R own hl
+  | .rbind _ s => s.callsHlB P S R own hl
+  | .ite _ a b => a.callsHlB P S R own hl && b.callsHlB P S R own hl
+  | .while _ s => s.callsHlB P S R own hl && s.hlVars.all (fun v => !s.vars.contains v)
+  | .letcall x f args rs k =>
+      !hl.contains x &&
+      (match P[f]? with
+       | some fn => own x == fn.resOwn &&
+           (sinkArgs fn.params args).all own &&
+           (inoutArgsK fn.params args).all (fun a => (!S.contains a || own a) && !hl.contains a)
+       | none => false) &&
+        rs.length == args.length && decide rs.Nodup && rs.all (fun r => R.contains r) &&
+        k.callsHlB P S R own hl
+  | .mid x fn _ _ k => own x == fn.resOwn && !hl.contains x && k.callsHlB P S R own hl
+  | .dtor _ _ k => k.callsHlB P S R own hl
+  | .block s => s.callsHlB P S R own hl
+  | .exit _ => true
+  | .assignExpr x _ => !own x && !hl.contains x
+  | .assignVar x y => x != y && own x == own y && !hl.contains x
+  | .loop s => s.callsHlB P S R own hl && s.hlVars.all (fun v => !s.vars.contains v)
+  | .push _ y => !own y
+  | .free x r => own x && R.contains r
+  | .edit _ _ e => match e with | .push y => !own y | .trunc _ => true | .set _ y => !own y
+  | .letChanNew q k p x el s =>
+      q != k && q != p && q != x && k != p && k != x && p != x &&
+      !hl.contains q && !hl.contains k && !hl.contains p && !hl.contains x &&
+      !own q && !own k && !own p && own x &&
+      s.callsHlB P S R own (if el.isHeapless then x :: hl else hl)
+  | .chanNewMid _ q k p x el _ _ s =>
+      q != k && q != p && q != x && k != p && k != x && p != x &&
+      !hl.contains q && !hl.contains k && !hl.contains p && !hl.contains x &&
+      !own q && !own k && !own p && own x &&
+      s.callsHlB P S R own (if el.isHeapless then x :: hl else hl)
+  | .letChanSend x _ y s => !own x && !own y && !hl.contains x && s.callsHlB P S R own hl
+  | .letChanRecv x _ a s => (own x || hl.contains a) && !hl.contains x && s.callsHlB P S R own hl
+  | .letChanClose x _ s => !own x && !hl.contains x && s.callsHlB P S R own hl
+  | .panic => true
 
 /-- `SK.Calls` as a check: each call names a function of `P` and a register
     per argument, among `R`, the registers distinct; each `sink` argument and
     each `inout` argument in `S` is drop-flagged (`own`); each binding's own
     bit is the one `own` gives it (`D.Tie.SK.callsB_sound`). -/
-def SK.callsB (P : Prog) (S R : List Var) (own : Var → Bool) : SK → Bool
-  | .skip => true
-  | .seq a b => a.callsB P S R own && b.callsB P S R own
-  | .letNew x _ s => own x && s.callsB P S R own
-  | .letExpr x _ s => !own x && s.callsB P S R own
-  | .letLend x _ s => !own x && s.callsB P S R own
-  | .letMake x mk s => !own x && mk.args.all (fun y => !own y) && s.callsB P S R own
-  | .letVar x y s => own x == own y && s.callsB P S R own
-  | .scope _ s => s.callsB P S R own
-  | .rbind _ s => s.callsB P S R own
-  | .ite _ a b => a.callsB P S R own && b.callsB P S R own
-  | .while _ s => s.callsB P S R own
-  | .letcall x f args rs k =>
-      (match P[f]? with
-       | some fn => own x == fn.resOwn &&
-           (sinkArgs fn.params args).all own &&
-           (inoutArgsK fn.params args).all (fun a => !S.contains a || own a)
-       | none => false) &&
-        rs.length == args.length && decide rs.Nodup && rs.all (fun r => R.contains r) &&
-        k.callsB P S R own
-  | .mid x fn _ _ k => own x == fn.resOwn && k.callsB P S R own
-  | .dtor _ _ k => k.callsB P S R own
-  | .block s => s.callsB P S R own
-  | .exit _ => true
-  | .assignExpr x _ => !own x
-  | .assignVar x y => x != y && own x == own y
-  | .loop s => s.callsB P S R own
-  | .push _ y => !own y
-  | .free x r => own x && R.contains r
-  | .edit _ _ e => match e with | .push y => !own y | .trunc _ => true | .set _ y => !own y
-  | .panic => true
+def SK.callsB (P : Prog) (S R : List Var) (own : Var → Bool) (s : SK) : Bool :=
+  s.callsHlB P S R own []
 
 /-- A slot that may differ at the end is a register or off on the ideal side. -/
 def endB (R : List D.Slot) (KC : SZ) : Bool := KC.1.all fun x => R.contains x || KC.2.contains x

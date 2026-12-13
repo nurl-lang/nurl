@@ -943,12 +943,12 @@ def irChan : SIR := [
 def pChan : Prog := [
   { params := [], resTy := .int, resOwn := false, lends := [], rholds := [], outHolds := [],
     body := .block (.seq (.letv 12 (.new .int) (.letv 13 (.expr (.lit 0)) (.letv 14 (.pair 12 13)
-      (.letv 1 (.lockNew (.prod (.vec .int) .int) 14) (.letv 2 (.var 1) (.letv 10 (.expr .any)
+      (.letv 2 (.lockNew (.prod (.vec .int) .int) 14) (.letv 10 (.expr .any)
       (.letv 11 (.chanSend 2 10) (.letv 3 (.chanRecv true 2) (.letv 4 (.var 3) (.letv 5 (.expr .any)
       (.seq (.ite (.isl 4) .skip (.letv 6 (.getr 4) (.assign 5 (.expr (.var 6)))))
         (.letv 7 (.expr .any) (.letv 9 (.chanClose 2)
           (.letv 8 (.expr (.add .any (.lt (.add (.add (.lit 0) (.var 7)) .any) (.lit 0))))
-            (.assign 0 (.expr .any)))))))))))))))) (.exit 0)), nvars := 16 }]
+            (.assign 0 (.expr .any))))))))))))))) (.exit 0)), nvars := 16 }]
 
 theorem elab_chan : elabIR (encIR irChan) = some (pChan, .letcall 0 0 [] .skip) :=
   elabIs_sound _ _ _ (by decide +kernel)
