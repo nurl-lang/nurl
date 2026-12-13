@@ -110,6 +110,7 @@ def SK.WF : SK → Prop
   | .rbind _ s => s.WF
   | .block s => s.WF
   | .mid _ _ _ _ c k => exitFree c = true ∧ k.noMid
+  | .wrapEnd _ _ b => b.WF
   | .dtor _ c k => c.src = false ∧ exitFree c = true ∧ k.noMid
   | .skip => True
   | .letNew _ _ s => s.noMid
@@ -140,11 +141,11 @@ def SK.WF : SK → Prop
   | .dtorEnd _ _ c => exitFree c.stmt = true
   | .panic => True
 
-/-- A wrapper adds no exit: `frozen` has none, `rbind` none of its own. -/
-theorem Wrap.exitFree_wrap {c : Stmt} : ∀ (w : Wrap), exitFree c = true → exitFree (w.wrap c) = true
-  | .none, h => h
-  | .fr _, _ => rfl
-  | .frb _ _, _ => rfl
+/-- A wrapper adds no exit: `frozen` has none. -/
+theorem callWrap_exitFree {c : Stmt} : ∀ (w : Option (List Var × Var)), exitFree c = true →
+    exitFree (callWrap w c) = true
+  | none, h => h
+  | some _, _ => rfl
 
 theorem SK.WF.of_noMid {s : SK} (h : s.noMid) : s.WF := by
   induction s with
@@ -154,6 +155,7 @@ theorem SK.WF.of_noMid {s : SK} (h : s.noMid) : s.WF := by
   | rbind _ _ ih => exact ih h
   | block _ ih => exact ih h
   | mid => exact h.elim
+  | wrapEnd => exact h.elim
   | dtor => exact h.elim
   | chanNewMid => exact h.elim
   | dtorEnd => exact h.elim
@@ -191,6 +193,8 @@ def SK.CallsHl (P : Prog) (S R : List Var) (own : Var → Bool) (hl : List Var) 
         (∀ a ∈ inoutArgsK sig.params.tail zs, (a ∈ S → own a = true) ∧ a ∉ hl)) ∧
       rs.length = zs.length ∧ rs.Nodup ∧ (∀ r ∈ rs, r ∈ R) ∧ k.CallsHl P S R own hl
   | .mid x fn _ _ _ k => own x = fn.resOwn ∧ x ∉ hl ∧ k.CallsHl P S R own hl
+  -- a closure call's receiver binding is the call's own fresh slot
+  | .wrapEnd _ rb b => (∀ q, rb = some q → q ∉ S ∧ q ∉ R) ∧ b.CallsHl P S R own hl
   | .dtor _ _ k => k.CallsHl P S R own hl
   | .block s => s.CallsHl P S R own hl
   | .exit _ => True
@@ -304,6 +308,13 @@ theorem SK.callsHlB_sound {P : Prog} {S R : List Var} {own : Var → Bool} :
     intro hl h
     simp only [SK.callsHlB, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', contains_eq_false_iff] at h
     exact ⟨h.1.1, h.1.2, ih h.2⟩
+  | wrapEnd _ rb b ih =>
+    intro hl h
+    simp only [SK.callsHlB, Bool.and_eq_true] at h
+    refine ⟨fun q hq => ?_, ih h.2⟩
+    subst hq
+    simp only [Bool.and_eq_true, Bool.not_eq_true', contains_eq_false_iff] at h
+    exact h.1
   | dtor _ _ k ih => intro hl h; exact ih h
   | block s ih => intro hl h; exact ih h
   | exit _ => intro _ _; trivial
@@ -444,6 +455,9 @@ theorem SK.CallsHl.weaken {P : Prog} {S R : List Var} {own : Var → Bool} :
       hlen, hnd, hrR,
       ih hk hsub (fun v hv => (hnew v hv).imp id fun hnv hv' =>
         hnv (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_right _ hv'))))⟩
+  | wrapEnd _ _ b ih =>
+    intro hl hl2 ⟨hq, hb⟩ hsub hnew
+    exact ⟨hq, ih hb hsub hnew⟩
   | mid x fn _ _ _ k ih =>
     intro hl hl2 ⟨h1, hxh, hk⟩ hsub hnew
     refine ⟨h1, fun h2 => (hnew x h2).elim hxh fun hnv => hnv List.mem_cons_self,
@@ -513,6 +527,7 @@ def SK.call? : SK → Option (Var × Fn × Mem × Stmt)
   | .rbind _ s => s.call?
   | .block s => s.call?
   | .mid x fn M _ c _ => some (x, fn, M, c)
+  | .wrapEnd _ _ b => b.call?
   | _ => none
 
 /-- The destructor in flight: the store it was reaped at and its frame. -/
@@ -523,6 +538,7 @@ def SK.dt? : SK → Option (Mem × Stmt)
   | .rbind _ s => s.dt?
   | .block s => s.dt?
   | .dtor M c _ => some (M, c)
+  | .wrapEnd _ _ b => b.dt?
   | _ => none
 
 theorem SK.call?_of_noMid {s : SK} (h : s.noMid) : s.call? = none := by
@@ -533,6 +549,7 @@ theorem SK.call?_of_noMid {s : SK} (h : s.noMid) : s.call? = none := by
   | rbind _ _ ih => exact ih h
   | block _ ih => exact ih h
   | mid => exact h.elim
+  | wrapEnd => exact h.elim
   | _ => rfl
 
 theorem SK.dt?_of_noMid {s : SK} (h : s.noMid) : s.dt? = none := by
@@ -543,6 +560,7 @@ theorem SK.dt?_of_noMid {s : SK} (h : s.noMid) : s.dt? = none := by
   | rbind _ _ ih => exact ih h
   | block _ ih => exact ih h
   | dtor => exact h.elim
+  | wrapEnd => exact h.elim
   | _ => rfl
 
 /-- The `chan_new` in flight: stage (1/2/3), queue/flag/pair/channel vars,
@@ -554,6 +572,7 @@ def SK.cn? : SK → Option (Nat × Var × Var × Var × Var × Ty × Mem × List
   | .rbind _ s => s.cn?
   | .block s => s.cn?
   | .chanNewMid stg q k p x el M c _ => some (stg, q, k, p, x, el, M, c)
+  | .wrapEnd _ _ b => b.cn?
   | _ => none
 
 theorem SK.cn?_of_noMid {s : SK} (h : s.noMid) : s.cn? = none := by
@@ -564,6 +583,7 @@ theorem SK.cn?_of_noMid {s : SK} (h : s.noMid) : s.cn? = none := by
   | rbind _ _ ih => exact ih h
   | block _ ih => exact ih h
   | chanNewMid => exact h.elim
+  | wrapEnd => exact h.elim
   | _ => rfl
 
 /-- The in-flight destructor cleanup of a `scopeD`: the variable being closed,
@@ -575,6 +595,7 @@ def SK.de? : SK → Option (Σ x : Var, Mem × DtorC x)
   | .rbind _ s => s.de?
   | .block s => s.de?
   | .dtorEnd x M c => some ⟨x, M, c⟩
+  | .wrapEnd _ _ b => b.de?
   | _ => none
 
 theorem SK.de?_of_noMid {s : SK} (h : s.noMid) : s.de? = none := by
@@ -585,6 +606,7 @@ theorem SK.de?_of_noMid {s : SK} (h : s.noMid) : s.de? = none := by
   | rbind _ _ ih => exact ih h
   | block _ ih => exact ih h
   | dtorEnd => exact h.elim
+  | wrapEnd => exact h.elim
   | _ => rfl
 
 theorem DtorC.src_false {x : Var} : ∀ c : DtorC x, c.stmt.src = false
@@ -604,6 +626,7 @@ theorem SK.noMid_of_src : ∀ {s : SK}, s.WF → s.stmt.src = true → s.noMid :
   | scopeD => intro _ hs; exact (Bool.false_ne_true hs).elim
   | rbind => intro _ hs; exact (Bool.false_ne_true hs).elim
   | mid => intro _ hs; exact (Bool.false_ne_true hs).elim
+  | wrapEnd => intro _ hs; simp [SK.stmt, Stmt.src] at hs
   | dtor _ c k _ =>
     intro h hs
     have hs : (c.src && k.stmt.src) = true := hs
@@ -707,7 +730,10 @@ inductive LowK (P : Prog) (own : Var → Bool) (rv : Var → Option Var) :
       LowK P own rv (.letcall x f args rs k) o
         (loadsR fn.params args rs ++ (sinksR fn.params args rs ++
           .panicPt :: (resOpsO rv fn.resOwn x ++ (resJ fn.resOwn x ++ q))))
-  | mid {x : Var} {fn : Fn} {M : Mem} {w : Wrap} {c : Stmt} {k : SK} {o : Option Nat} {q : List D.JOp} :
+  /-- a returned closure call's wrapper closing: nothing of its own -/
+  | wrapEnd {hd : List Var} {rb : Option Var} {b : SK} {o : Option Nat} {q : List D.JOp} :
+      LowK P own rv b o q → LowK P own rv (.wrapEnd hd rb b) o q
+  | mid {x : Var} {fn : Fn} {M : Mem} {w : Option (List Var × Var)} {c : Stmt} {k : SK} {o : Option Nat} {q : List D.JOp} :
       LowK P own rv (.scope x (.seq .skip k)) o q →
       LowK P own rv (.mid x fn M w c k) o (.panicPt :: (resOpsO rv fn.resOwn x ++ (resJ fn.resOwn x ++ q)))
   | dtor {M : Mem} {c : Stmt} {k : SK} {o : Option Nat} {q : List D.JOp} :
@@ -1887,7 +1913,7 @@ theorem SK.exitAt {P : Prog} {own : Var → Bool} {rv : Var → Option Var} {S R
     | scope h =>
       cases h with
       | seq h =>
-        have h1 := Wrap.exitFree_wrap w hwf.1
+        have h1 := callWrap_exitFree w hwf.1
         rw [exitFree_not_exitAt h] at h1; cases h1
   | dtor =>
     intro n e hwf _ h
@@ -3032,32 +3058,21 @@ theorem letcall_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : V
         obtain ⟨h1, h2⟩ := ho y hy sl0 h0
         exact ⟨fun ht => hso ▸ h1 ht, fun hf hown v hv => h2 hf (hso.symm ▸ hown) v (hval v hv)⟩
 
-/-- **A step of a wrapped call in flight** (AGORA-1248): a step of the
-    call's inside under its wrapper, or — once the inside is done — the
-    wrapper closing: the receiver binding first (`frb` → `fr`, its slot
-    removed), then the frozen frame (`fr` → done). No `reap` lands on a
-    wrapper (it is not source code). -/
-theorem Wrap.step {P : Prog} {m m' : Mem} {c d : Stmt} :
-    ∀ (w : Wrap), Step P m (w.wrap c) (.ok m' d) → w ≠ .none →
-    (∃ c', Step P m c (.ok m' c') ∧ d = w.wrap c') ∨
-    (c = .skip ∧ ((∃ hd p wv, w = .frb hd p ∧ m.st p = some ⟨false, wv⟩ ∧ m' = m.remove p ∧
-        d = Wrap.wrap (.fr hd) .skip) ∨ (∃ hd, w = .fr hd ∧ m' = m ∧ d = .skip)))
-  | .none, _, hne => absurd rfl hne
-  | .fr hd, h, _ => by
-    simp only [Wrap.wrap] at h ⊢
-    cases h with
-    | frozenSkip => exact .inr ⟨rfl, .inr ⟨hd, rfl, rfl, rfl⟩⟩
-    | frozenIn hs => exact .inl ⟨_, hs, rfl⟩
+/-- **A step of a call in flight under a closure call's wrapper**
+    (AGORA-1248) is a step of the callee's frames under the same wrapper:
+    while they run (`c` is not `skip`) the wrapper cannot close, and no
+    `reap` lands on it (it is not source code). -/
+theorem callWrap_step {P : Prog} {m m' : Mem} {c d : Stmt} {hd : List Var} {p : Var}
+    (h : Step P m (callWrap (some (hd, p)) c) (.ok m' d)) (hc : c ≠ .skip) :
+    ∃ c', Step P m c (.ok m' c') ∧ d = callWrap (some (hd, p)) c' := by
+  simp only [callWrap] at h ⊢
+  cases h with
+  | frozenIn hs =>
+    cases hs with
+    | rbindSkip => exact absurd rfl hc
+    | rbindIn hs' => exact ⟨_, hs', rfl⟩
     | reap hs => simp [Stmt.src] at hs
-  | .frb hd p, h, _ => by
-    simp only [Wrap.wrap] at h ⊢
-    cases h with
-    | frozenIn hs =>
-      cases hs with
-      | rbindSkip hp => exact .inr ⟨rfl, .inl ⟨hd, p, _, rfl, hp, rfl, rfl⟩⟩
-      | rbindIn hs' => exact .inl ⟨_, hs', rfl⟩
-      | reap hs => simp [Stmt.src] at hs
-    | reap hs => simp [Stmt.src] at hs
+  | reap hs => simp [Stmt.src] at hs
 
 /-- The step of a call in flight: it runs on, returns (its panic point and
     the result's operations), or unwinds. -/
@@ -5179,15 +5194,11 @@ theorem stepK_low_hl {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → 
           subst hc''_eq
           exact .inr ⟨.mid x fn M .none c'' k, hl, hs2, hwf2, hcl2, hS2, fun _ ha => ha, fun _ ha => .inl ha,
             fun _ hv => hv, hhlS, ops, st', ow', hlow, hrun, hr', ⟨hchM, hbtM', hmc_hl'⟩⟩
-    | fr held =>
-      -- OPEN (AGORA-1248, note agora-1248-callc-wip): an inner step under
-      -- `.frozen held []` (as `none`), or the frame closing (frozenSkip:
-      -- c = .skip, w = fr → the call returns as `none`'s skip case).
-      intro hl m m' s' st ownMap h hwf hcl hS hlt hcd hiv hck hnv hh hr hch hhlS
-    | frb held p =>
-      -- OPEN (AGORA-1248): an inner step under `.frozen held [] (.rbind p _)`,
-      -- or the receiver binding closing (rbindSkip: c = .skip, frb → fr;
-      -- p is the call's fresh slot, not in S: no caller op, frame kept).
+    | some hp =>
+      -- OPEN (AGORA-1248, note agora-1248-callc-wip): a step of the callee's
+      -- frames under `.frozen held [] (.rbind p _)` (callWrap_step), the
+      -- call returning to `.scope x (.seq (.wrapEnd held (some p) .skip) k)`
+      -- when they are done.
       intro hl m m' s' st ownMap h hwf hcl hS hlt hcd hiv hck hnv hh hr hch hhlS
   | dtor M c k =>
     intro hl m m' s' st ownMap h hwf hcl hS hlt hcd hiv hck hnv hh hr hch hhlS
