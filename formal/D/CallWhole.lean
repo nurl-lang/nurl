@@ -286,6 +286,29 @@ theorem callStart_covA {P : Prog} {any : Bool} {m m1 : Mem} {x : Var} {f : Nat} 
     (Or.inl rfl),
     fun h => (nmx_callIn h).elim (fun h => absurd hyb (Nat.not_lt.mpr h)) hyx⟩
 
+/-- **The cover at a closure call's start** (AGORA-1244): A2's `Step.callc`
+    runs the callee's inside `callIn` under the environment's binding
+    (`rbind base`) in a frozen node that lends nothing (`io = []`). A caller
+    slot older than the call but `x` is covered by the inside as by an
+    ordinary call's (`covA_callIn`), and named by it nowhere: the frozen
+    node keeps every name, the environment's binding is `base`, and
+    `callIn` names only `x` and slots from `base + 1`. -/
+theorem callcIn_covA {any : Bool} {M m : Mem} {y : Var} {fn : Fn} (hb : fn.body.src = true)
+    (held args : List Var) (base : Nat) (x : Var)
+    (hio : y ∈ inoutArgs fn.params args → ∃ T, M.st y = some ⟨true, some T⟩ ∧ (any = true ∨ T.ids ≠ []))
+    (hk : KOA any (M.st y) (m.st y)) (hyb : y < base) (hyx : y ≠ x) :
+    CovA any M y m (.frozen held [] (.rbind base (callIn fn args (base + 1) x))) ∧
+      y ∉ (Stmt.frozen held [] (.rbind base (callIn fn args (base + 1) x))).nmx := by
+  refine ⟨⟨fun h => absurd h List.not_mem_nil, .inr (covA_callIn hb args (base + 1) x hio hk)⟩,
+    fun h => ?_⟩
+  simp only [Stmt.nmx, List.mem_filter, List.contains_nil, Bool.not_false, and_true,
+    List.mem_cons] at h
+  rcases h with h | h
+  · exact Nat.lt_irrefl _ (h ▸ hyb)
+  · rcases nmx_callIn h with h' | h'
+    · exact Nat.lt_asymm hyb (Nat.lt_of_succ_le h')
+    · exact hyx h'
+
 theorem callStart_cov {P : Prog} {m m1 : Mem} {x : Var} {f : Nat} {args : List Var}
     {k : Stmt} {fn : Fn} (hP : ProgOK P) (htl : TypedAt P m (.letcall x f args k))
     (hf : P[f]? = some fn) (hx : m.st x = none) (hb : BindParams m fn.params args m.nv 0 m1)
