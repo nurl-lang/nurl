@@ -143,6 +143,32 @@ theorem letcall_args_lt {P : Prog} {m : Mem} {x : Var} {f : Nat} {args : List Va
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
 
+/-- A typed closure call's arguments — the package `c` the call goes
+    through, then `zs` — are slots of the store, as `letcall_args_lt`'s:
+    `callc`'s `CallT` types them against the interface (AGORA-1244). -/
+theorem callc_args_lt {P : Prog} {m : Mem} {x c : Var} {j σ : Nat} {zs : List Var} {k : Stmt}
+    (ht : TypedAt P m (.callc x c j σ zs k)) : ∀ a ∈ c :: zs, a < m.nv := by
+  obtain ⟨_, Γ, F, Δ, ht, hi⟩ := ht
+  have key : ∀ {Γ : Ctx}, MInv m Γ → (∃ fn : Fn, (c :: zs).length = fn.params.length ∧
+      ∀ i (h : i < fn.params.length), ∃ Ea, Γ ((c :: zs).getD i 0) = some Ea) →
+      ∀ a ∈ c :: zs, a < m.nv := by
+    intro Γ hi ⟨fn, hlen, harg⟩ a ha
+    obtain ⟨i, hi', rfl⟩ := List.mem_iff_getElem.mp ha
+    obtain ⟨Ea, hEa⟩ := harg i (hlen ▸ hi')
+    have hg : (c :: zs).getD i 0 = (c :: zs)[i] := by
+      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi']; rfl
+    rw [hg] at hEa
+    obtain ⟨sl, hsl, -⟩ := hi.slot _ Ea hEa
+    exact hi.nvSt _ (by rw [hsl]; rfl)
+  generalize hs : Stmt.callc x c j σ zs k = s0 at ht
+  induction ht with
+  | callc _ _ _ _ _ _ _ _ _ h10 =>
+    cases hs
+    obtain ⟨fn', -, hlen, harg, -⟩ := h10
+    exact key hi ⟨fn', hlen, fun i h => (harg i h).imp fun _ h => h.1⟩
+  | sub hw _ _ ih => exact ih (hi.weaker hw) hs
+  | _ => cases hs
+
 /-- **The call's `inout` arguments own a value when its inside starts**: the
     caller's typing gives it before the call (`letcall_inout_owns`), and
     binding the parameters keeps it (`bindParams_keep`,
@@ -759,6 +785,57 @@ theorem letcall_frameR {S R : List Var} {m m1 : Mem} {fn : Fn} {args : List Var}
     · exact Or.inl hxS)
   have hout : m.nv + fn.params.length ∉ S := fun h =>
     Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) (hlt _ h))
+  exact frameRelR_nv (frameRelR_set h1 (Or.inl hout)) _
+
+/-! ## A closure call's start (AGORA-1244)
+
+A2's `Step.callc` starts a call through a package as `letcall` starts one,
+with two differences in the store: the package's environment is bound
+first, at `m.nv`, as a view that owns nothing (`envMem`), and the
+parameters are bound from `m.nv + 1`, the environment's binding first
+among the arguments (`m.nv :: zs ++ captures`). The caller's frame
+relation survives both: the environment's slot is above every caller
+slot and owns nothing, and the binding is `BindParams` as for any call. -/
+
+/-- Binding a package's environment for a call (`envMem`) keeps the
+    caller's frame relation: the slot it takes, `m.nv`, is above every
+    caller slot, and it owns nothing. -/
+theorem envMem_frameR {S R : List Var} {m : Mem} {st : D.JState} {ownMap : Nat → List Nat}
+    (h : FrameRelR S R m st ownMap) (hlt : ∀ y ∈ S, y < m.nv) (env : Val) :
+    FrameRelR S R (envMem m env) st ownMap := by
+  have h1 := frameRelR_set h (x := m.nv) (sl := ⟨false, some (lendOf env)⟩)
+    (Or.inl (fun hS => Nat.lt_irrefl _ (hlt _ hS)))
+  exact frameRelR_nv h1 _
+
+/-- **A closure call's start** (`Step.callc`), as `letcall_frameR` for an
+    ordinary call: the `sink` hand-overs through the registers `rs` run, and
+    the frame relation holds for the store the call starts in — the
+    environment bound at `m.nv`, the parameters from `m.nv + 1`, the result
+    binding `x` and the callee's own result slot set. -/
+theorem callc_frameR {S R : List Var} {m m1 : Mem} {fn : Fn} {env : Val} {args : List Var}
+    {x : Var} (hx : m.st x = none) (hxv : x ≠ m.nv)
+    (hb : BindParams (envMem m env) fn.params (m.nv :: args) (m.nv + 1) 0 m1)
+    {rs : List Var} (hlen : rs.length = (m.nv :: args).length) (hrR : ∀ r ∈ rs, r ∈ R)
+    (hargs : ∀ a ∈ sinkArgs fn.params (m.nv :: args), a ∈ S) (hlt : ∀ y ∈ S, y < m.nv)
+    {st : D.JState} {ownMap : Nat → List Nat} (hr : FrameRelR S R m st ownMap)
+    (hflg : ∀ p ∈ fn.params.zip (m.nv :: args), p.1.1 = .sink → st.fr.flg p.2 = true) :
+    ∃ st', runJOps (sinkOpsR fn.params (m.nv :: args) rs) st = some st' ∧
+      FrameRelR S R { (m1.set x ⟨fn.resOwn, none⟩).set (m.nv + 1 + fn.params.length)
+          ⟨fn.resOwn, none⟩ with nv := m.nv + 1 + fn.nvars } st' ownMap := by
+  have hlt1 : ∀ y ∈ S, y < m.nv + 1 := fun y hy => Nat.lt_succ_of_lt (hlt y hy)
+  obtain ⟨st', hrun, hr'⟩ :=
+    bindParams_frameR hb hlen hrR hargs hlt1 (envMem_frameR hr hlt env) hflg
+  refine ⟨st', hrun, ?_⟩
+  -- (`x` is the caller's binding, not the environment's: `hxv`)
+  have hxe : (envMem m env).st x = none := by simp [envMem, Mem.set, hxv, hx]
+  have h1 := frameRelR_set hr' (x := x) (sl := ⟨fn.resOwn, none⟩) (by
+    by_cases hxS : x ∈ S
+    · refine Or.inr ⟨fun ho => ?_, fun v h => by injection h with _ h2; cases h2⟩
+      obtain ⟨w, hw⟩ := bindParams_owns hb (hlt1 x hxS) ho
+      rw [hxe] at hw; cases hw
+    · exact Or.inl hxS)
+  have hout : m.nv + 1 + fn.params.length ∉ S := fun h =>
+    Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) (hlt1 _ h))
   exact frameRelR_nv (frameRelR_set h1 (Or.inl hout)) _
 
 /-! ## A call inside the caller's evaluation context
