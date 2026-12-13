@@ -630,7 +630,11 @@ before the call, or a match's payload bound out of the match (`: ~ T x ??
 r { T v → v … }`). A copy of a value with a `% Drop` of its own, taken from
 a local that owns it outright (a `let`, a `sink` parameter), holds that
 local's drop: such a call makes it the owner, and the local is moved there
-— reading it afterwards is a use of a moved value (h370).
+— reading it afterwards is a use of a moved value (h370). Such a call in
+a loop, or in an arm met by a path where the copy took over already,
+takes over again: on every path it is then the owner and the local is
+moved. That holds only while no other move of the local has ended the
+copy's borrow of it (AGORA-1228).
 
 The same holds for any argument a callee may change, `inout` or not —
 what its summary says it mutates, reallocates or drops elements of: that

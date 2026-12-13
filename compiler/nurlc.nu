@@ -903,6 +903,7 @@ $ `stdlib/core/slice.nu`
 : ~ i g_al_seen -1  // the alias sets av_make has met in this function (an im_ map: set → 1)
 : ~ i g_f_aliased -1  // per variable (+ g_f_nv + 1): 1 if a place of it is in one of them (eng_handover)
 : ~ i g_f_gone_at -1  // place -> the line of the statement that first took a part out of it in this function (st_gone_add, AGORA-1118)
+: ~ i g_f_took -1  // vid -> src + 1: a call made vid the owner of what local src held, on some path of this function (takeover_source)
 : ~ i g_f_held_at -1  // (vid, loan) -> the line of the statement that first gave parameter vid a view under that loan to hold: an exit finding about what the caller's storage holds names the store (AGORA-1118)
 : ~ i g_f_readers -1  // per variable (+ g_f_nv + 1): the set of the variables a value naming a place of it was given to (eng_handover)
 : ~ i g_f_readers_over 0  // 1: a place's variable was out of that range - every variable may read every one
@@ -14673,6 +14674,7 @@ unsafe @ eng_keep_fn → v {
     ? >= g_f_held_at 0 { ( wv_drop g_f_held_at ) = g_f_held_at -1 } {}
     = g_f_pbd 0
     ? >= g_f_gone_at 0 { ( wv_drop g_f_gone_at ) = g_f_gone_at -1 } {}
+    ? >= g_f_took 0 { ( wv_drop g_f_took ) = g_f_took -1 } {}
     = g_av_none ( av_make OW_N 0 0 0 F )
 }
 
@@ -21749,10 +21751,22 @@ unsafe @ eng_byte s w i k → i {
 // an enum (no handle: a copy of a String or a Vec is a cursor and stays
 // one) - copied whole and still borrows, where that binding owns its value
 // outright; -1 otherwise.
+// (…or where a call made vid that value's owner on another path - a
+// loop's earlier round, `~ c { ( f r ) }`, or an arm - so that the paths
+// meeting here have vid the copy, src still the owner, and vid the owner,
+// src moved: own OW_O, the copy's one loan, src moved on some paths, OW_X.
+// Taken over again, both agree. Only while that loan is alive - a src
+// ended by anything else ended it too - and src's moving is that
+// takeover's, g_f_took.)
 @ takeover_source i st i vid → i {
     : i av ( st_av st vid )
     : i vty ( fv_ty vid )
-    ? | | | | | | == av 0 != ( av_own av ) OW_L ( av_call av ) != ( sq_len ( av_alias av ) ) 1 != ( sq_len ( av_loans av ) ) 1 != ( fv_kind vid ) VK_LOCAL ! ( fv_mut vid ) { ^ -1 } {}
+    ? == av 0 { ^ -1 } {}
+    // (an owner qualifies only where a takeover was made in this function:
+    // most arguments are owners, and most functions make none)
+    : i own ( av_own av )
+    ? | & != own OW_L != own OW_O & == own OW_O < g_f_took 0 { ^ -1 } {}
+    ? | | | | ( av_call av ) != ( sq_len ( av_alias av ) ) 1 != ( sq_len ( av_loans av ) ) 1 != ( fv_kind vid ) VK_LOCAL ! ( fv_mut vid ) { ^ -1 } {}
     ? | | | == vty ET_NONE != ( et_kind vty ) EK_NAMED ( et_flag vty ETF_HANDLE ) ! ( et_owning vty ) { ^ -1 } {}
     : i sp ( sq_at ( av_alias av ) 0 )
     ? != ( pl_path sp ) 0 { ^ -1 } {}
@@ -21760,10 +21774,12 @@ unsafe @ eng_byte s w i k → i {
     : i cur ( st_av st src )
     : i pi ( fv_pidx src )
     : b sink & >= pi 0 == ( fp_mode pi ) PM_SINK
-    ? | | == cur 0 != ( av_loans cur ) 0 != ( av_own cur ) ? sink OW_P OW_O { ^ -1 } {}
+    ? | == cur 0 != ( av_loans cur ) 0 { ^ -1 } {}
     ? ! | sink & < pi 0 == ( fv_kind src ) VK_LOCAL { ^ -1 } {}
     : i l ( sq_at ( av_loans av ) 0 )
     ? | | ! ( el_is_loan l ) != ( el_place l ) sp != ( el_kind l ) LK_HANDLE { ^ -1 } {}
+    ? == own OW_L { ^ ? == ( av_own cur ) ? sink OW_P OW_O src -1 } {}
+    ? | | | != ( av_own cur ) OW_X < g_f_took 0 != ( im_get g_f_took vid 0 ) + src 1 ( sq_has ( st_dead st ) l ) { ^ -1 } {}
     ^ src
 }
 
@@ -21836,9 +21852,11 @@ unsafe @ eng_byte s w i k → i {
         : i src ( wv_at takes + k 1 )
         : i av ( st_av st vid )
         : i cur ( st_av st src )
-        ? & & & ! ( st_bottom st ) != av 0 != cur 0 | == ( av_own cur ) OW_O == ( av_own cur ) OW_P {
+        ? & & & ! ( st_bottom st ) != av 0 != cur 0 | | == ( av_own cur ) OW_O == ( av_own cur ) OW_P == ( av_own cur ) OW_X {
             ( st_put st vid ( av_make OW_O 0 0 ( sq_union ( av_held av ) ( av_held cur ) ) F ) )
             ( st_put st src ( av_make OW_M 0 0 0 F ) )
+            ? < g_f_took 0 { = g_f_took ( im_new ) } {}
+            ( im_put g_f_took vid + src 1 )
             ( mv_note src line MV_CALL name 0 )
             ( rehome_views st src ( pl_make vid 0 ) )
         } {}

@@ -1,0 +1,3 @@
+### Fixed
+
+- **A `: ~` copy that takes over its local's value now keeps it in a loop.** Take `: ~ T r start`, where `start` is a `sink` parameter or a local that owns a struct outright. Handed `inout` to a callee that gives it a new value, `r` becomes the owner. That worked once, but the same call in a `~` loop, or in an arm that meets a path where the takeover already happened, was refused as "'r' borrows from 'start', which ended". The ownership engine now takes over again there. It still refuses a copy whose local was moved by anything else, and a second copy of the same local. The memory model is unchanged (docs/MEMORY.md §2.4, formal/rules/t1228-takeover-again.md).
