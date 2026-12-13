@@ -23,7 +23,9 @@
 //   ( quic_server_post s key )            → v   from any fiber or thread: wake the
 //                                               loop to run event 4 for that connection
 //   ( quic_server_conn_key c )            → i   the key a connection is posted by
-//   ( quic_server_post_all s )            → v   …for every connection (a graceful stop)
+//   ( quic_server_post_all s )            → v   …for every connection (a graceful stop):
+//                                               two turns each, the second once the
+//                                               first's output has gone out
 //   ( quic_server_post_all_done s )       → b   the loop has run those turns
 //
 // Several loops on one address — one per worker, each with a UDP socket
@@ -352,10 +354,20 @@ $ `stdlib/std/waker.nu`
     : i gen ( __qs_take_post_all s )
     ? > gen 0 {
         : ( Vec i ) _ks ( __qs_take_posted s )
-        : ~ i a 0
-        ~ < a ( vec_len [QuicConn] . s conns ) {
-            ?? ( vec_get [QuicConn] . s conns a ) { T c → { ( __qs_turn s c ) } F → {} }
-            = a + a 1
+        // Two passes: in the first each connection acts on the change (a
+        // GOAWAY written) and its output goes out; the second lets it see
+        // what went out. Without it, a connection learnt that only on its
+        // next datagram or timer — from a peer gone silent, whose
+        // retransmission timer had backed off, seconds later — and a stop
+        // waiting for every GOAWAY to be out waited that long.
+        : ~ i pass 0
+        ~ < pass 2 {
+            : ~ i a 0
+            ~ < a ( vec_len [QuicConn] . s conns ) {
+                ?? ( vec_get [QuicConn] . s conns a ) { T c → { ( __qs_turn s c ) } F → {} }
+                = a + a 1
+            }
+            = pass + pass 1
         }
         ( mutex_lock . s pm )
         = . s all_done gen

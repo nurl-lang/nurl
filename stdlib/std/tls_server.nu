@@ -144,17 +144,18 @@ $ `stdlib/std/arc.nu`
     ^ / ( now_ms ) 21600000
 }
 
-// ticket = epoch(4) ‖ nonce(12) ‖ AEAD(key_epoch, nonce, "", psk(32) ‖ issued_ms(8) ‖ lifetime_s(4))
-@ __tls_ticket_seal ( Vec u ) psk i lifetime → ( Vec u ) {
+// ticket = epoch(4) ‖ nonce(12) ‖ AEAD(key_epoch, nonce, site, psk(32) ‖ issued_ms(8) ‖ lifetime_s(4))
+// `site` is the name the connection was served under (TlsSites, "" for
+// the default): associated data, so the ticket opens only under it.
+@ _tls_ticket_seal ( Vec u ) psk i lifetime ( Vec u ) site → ( Vec u ) {
     : i epoch ( __tls_ticket_epoch_now )
     : ( Vec u ) key ( __tls_ticket_key_for epoch )
     : ( Vec u ) nonce ( __srv_rand 12 )
-    : ( Vec u ) aad ( vec_new [u] )
     : ( Vec u ) plain ( vec_with_cap [u] 44 )
     ( _tls_cat plain psk )
     ( _tls_u64 plain ( now_ms ) )
     ( _tls_u32 plain lifetime )
-    : ( Vec u ) sealed ( aead_encrypt key nonce aad plain )
+    : ( Vec u ) sealed ( aead_encrypt key nonce site plain )
     : ( Vec u ) out ( vec_with_cap [u] + 16 ( vec_len [u] sealed ) )
     ( _tls_u32 out epoch )
     ( _tls_cat out nonce )
@@ -162,10 +163,10 @@ $ `stdlib/std/arc.nu`
     ^ out
 }
 
-// The PSK inside a ticket we issued — or an empty Vec when the ticket is
-// not ours, was altered, is from an epoch we no longer honour, or has
-// outlived its lifetime.
-@ __tls_ticket_open ( Vec u ) ticket → ( Vec u ) {
+// The PSK inside a ticket we issued under `site` — or an empty Vec when
+// the ticket is not ours, was altered, was issued under another name, is
+// from an epoch we no longer honour, or has outlived its lifetime.
+@ _tls_ticket_open ( Vec u ) ticket ( Vec u ) site → ( Vec u ) {
     : i n ( vec_len [u] ticket )
     ? | == g_tls_ticket_master 0 != n 76 { ^ ( vec_new [u] ) } {}
     : i epoch ( _rdint ticket 0 4 )
@@ -174,8 +175,7 @@ $ `stdlib/std/arc.nu`
     : ( Vec u ) key ( __tls_ticket_key_for epoch )
     : ( Vec u ) nonce ( bytes_slice ticket 4 16 )
     : ( Vec u ) ct ( bytes_slice ticket 16 n )
-    : ( Vec u ) aad ( vec_new [u] )
-    : ?( Vec u ) r ( aead_decrypt key nonce aad ct )
+    : ?( Vec u ) r ( aead_decrypt key nonce site ct )
     ?? r {
         F _ → ^ ( vec_new [u] )
         T plain → {
@@ -209,7 +209,7 @@ $ `stdlib/std/arc.nu`
 // hello truncated before the binders list (RFC 8446 §4.2.11.2). Appends
 // the PSK to `out` and returns the selected identity index, or -1 (and
 // leaves `out` empty) — the caller then runs the full handshake.
-@ __srv_psk_offer ( Vec u ) ch i es i ee ( Vec u ) out → i {
+@ __srv_psk_offer ( Vec u ) ch i es i ee ( Vec u ) site ( Vec u ) out → i {
     : i modes ( __srv_find_ext ch es ee 45 )
     ? < modes 0 { ^ -1 } {}
     : i mlen ( _t_bget ch modes )
@@ -242,7 +242,7 @@ $ `stdlib/std/arc.nu`
         ? | > + tend 4 idend >= bp + bstart blen { = p idend } {
             : i bl ( _t_bget ch bp )
             : ( Vec u ) ticket ( bytes_slice ch tstart tend )
-            : ( Vec u ) psk ( __tls_ticket_open ticket )
+            : ( Vec u ) psk ( _tls_ticket_open ticket site )
             ? & == ( vec_len [u] psk ) 32 == bl 32 {
                 : ( Vec u ) early ( _psk_early psk )
                 : ( Vec u ) want ( _psk_binder_over early ch idend )
@@ -513,6 +513,43 @@ $ `stdlib/std/arc.nu`
     ^ cvbody
 }
 
+// Is the identity's key its leaf certificate's? Checked once, when an
+// identity is loaded, so a mismatched pair is refused there instead of
+// failing every handshake. Nothing is signed: the leaf's public key is
+// compared with what the private key determines — P-256: the point d·G;
+// RSA: the modulus; ML-DSA: `tr`, which FIPS 204 keeps in the secret key
+// as H(pk) (Algorithm 6), against H of the leaf's key. (A signature made
+// and verified here held on to the ML-DSA signer's working memory: ~0.4–
+// 0.7 MB more resident for the server's whole life.)
+@ tls_ident_matches ( Arc TlsIdent ) a → b {
+    : TlsIdent id ( arc_get [TlsIdent] a )
+    : ( Vec u ) cb ( vec_new [u] )
+    ( vec_push [u] cb # u 0 )
+    ( _u24 cb ( vec_len [u] . id chain ) )
+    ( _tls_cat cb . id chain )
+    : X509 leaf ( tls_leaf_cert ( __srv_hs_wrap 11 cb ) 0 )
+    ? ! . leaf ok { ^ F } {}
+    ? == . id keytype 0 {
+        ? | != . leaf key_alg 2 != . leaf ec_curve 256 { ^ F } {}
+        ? != ( vec_len [u] . id ec ) 32 { ^ F } {}
+        ^ ( bytes_eq ( p256_ecdh_keygen . id ec ) . leaf ec_point )
+    } {}
+    ? == . id keytype 1 {
+        ? != . leaf key_alg 1 { ^ F } {}
+        ^ ( bytes_eq ( __srv_unsigned ( rsa_key_n . id rsa ) ) ( __srv_unsigned . leaf rsa_n ) )
+    } {}
+    ? | != . leaf key_alg 4 != . leaf ec_curve ( mldsa_key_level . id ml ) { ^ F } {}
+    ^ ( bytes_eq . . id ml tr ( shake256_pure . leaf ec_point 64 ) )
+}
+
+// A big-endian unsigned integer without its leading zero bytes.
+@ __srv_unsigned ( Vec u ) n → ( Vec u ) {
+    : i len ( vec_len [u] n )
+    : ~ i k 0
+    ~ & < k len == ( vec_at [u] n k ) 0 { = k + k 1 }
+    ^ ( bytes_slice n k len )
+}
+
 // Frame one DER certificate as a TLS 1.3 CertificateEntry:
 // [u24 cert_len][DER][u16 extensions_len = 0]. Concatenate these (leaf
 // first, then intermediates) to form the cert_chain argument of
@@ -523,6 +560,244 @@ $ `stdlib/std/arc.nu`
     ( _tls_cat e der )
     ( _tls_u16 e 0 )  // per-cert extensions = empty
     ^ e
+}
+
+// ── many certificates on one address: choosing by name (SNI) ───────
+//
+// One address serves several hosts, each with its certificate: the
+// ClientHello's server_name (RFC 6066 §3) picks it. A TlsCertSet is
+// what one host presents: a classical identity and, optionally, an
+// ML-DSA twin beside it — and between those two the client's
+// signature_algorithms decides as before (`__srv_pick_cert`). TlsSites
+// maps names to sets:
+//
+//   ( tls_cert_set ( Arc TlsIdent ) id ? ( Arc TlsIdent ) pq ) → TlsCertSet
+//   ( tls_sites_new sink TlsCertSet dflt b strict )            → TlsSites   set 0 is the default
+//   ( tls_sites_add TlsSites s sink TlsCertSet set )           → i          the new set's index
+//   ( tls_sites_name TlsSites s i set s name )                 → b          name → set
+//   ( tls_site_name_ok s name )                                → b          a name tls_sites_name takes
+//   ( tls_sites_replace TlsSites s i set sink TlsCertSet c )   → b          set `set` is now `c`
+//   ( tls_sites_lookup TlsSites s ( Vec u ) host )             → i          the set for a host, -1 none
+//   ( tls_sites_find_name TlsSites s s name )                  → i          the set `name` maps to, -1 none
+//   ( tls_sites_copy TlsSites s )                              → TlsSites   to change, sharing the identities
+//
+// A name is a host name ("www.example.com") or a wildcard
+// ("*.example.com": any name under example.com, at any depth, as
+// nproxy's server_name has it). An exact name wins over every
+// wildcard, and a longer wildcard over a shorter one. A client whose
+// name matches nothing, or that sends none, gets the default set — or,
+// with `strict`, an `unrecognized_name` alert (RFC 6066 §3).
+//
+// The names are kept sorted, so a lookup is a binary search per label
+// of the host (an exact search, then one per wildcard suffix) over the
+// ClientHello's own bytes copied once, in lower case.
+//
+// Sites, like identities, are never written once they serve: a server
+// wraps them in an Arc, and each handshake takes a count. Changing
+// certificates (a renewal) is new sites swapped in where the listener
+// keeps them (std/net.nu tcp_listener_set_sites, std/quic_conn.nu
+// quic_creds_set_sites): a handshake under way keeps the sites it began
+// with, and the next one gets the new.
+//
+// A session ticket is bound to the name it was issued under — the
+// matched entry, so one wildcard's hosts share them — as the AEAD's
+// associated data, so a ticket from one host's certificate never
+// resumes a connection to another's (RFC 8446 §4.6.1).
+: TlsCertSet { ( Arc TlsIdent ) id ? ( Arc TlsIdent ) pq }
+
+// One name (lower case, "*.suffix" for a wildcard) and its set.
+: TlsSiteName { ( Vec u ) name i set }
+
+: TlsSites {
+    ( Vec TlsCertSet ) sets  // 0 is the default
+    ( Vec TlsSiteName ) names  // sorted by name, bytewise
+    b strict
+}
+
+@ __srv_opt_ident ? ( Arc TlsIdent ) a → ?( Arc TlsIdent ) {
+    ^ ?? a { T x → @ ?( Arc TlsIdent ) { T ( arc_clone [TlsIdent] x ) } F → @ ?( Arc TlsIdent ) { F } }
+}
+
+// A set of the identities given (each takes a count).
+@ tls_cert_set ( Arc TlsIdent ) id ? ( Arc TlsIdent ) pq → TlsCertSet {
+    ^ @ TlsCertSet { ( arc_clone [TlsIdent] id ) ( __srv_opt_ident pq ) }
+}
+
+@ tls_sites_new sink TlsCertSet dflt b strict → TlsSites {
+    : ( Vec TlsCertSet ) sets ( vec_new [TlsCertSet] )
+    ( vec_push [TlsCertSet] sets dflt )
+    ^ @ TlsSites { sets ( vec_new [TlsSiteName] ) strict }
+}
+
+@ tls_sites_add TlsSites s sink TlsCertSet set → i {
+    ( vec_push [TlsCertSet] . s sets set )
+    ^ - ( vec_len [TlsCertSet] . s sets ) 1
+}
+
+// Set `set` is `c` from now on (its names stay). F: no such set.
+@ tls_sites_replace TlsSites s i set sink TlsCertSet c → b {
+    ? | < set 0 >= set ( vec_len [TlsCertSet] . s sets ) { ^ F } {}
+    ( vec_put [TlsCertSet] . s sets set c )
+    ^ T
+}
+
+// Sites to change without touching `s`, which may be serving: the same
+// sets and names, each identity a count on the same one.
+@ tls_sites_copy TlsSites s → TlsSites {
+    : i ns ( vec_len [TlsCertSet] . s sets )
+    : ( Vec TlsCertSet ) sets ( vec_with_cap [TlsCertSet] ns )
+    : ~ i k 0
+    ~ < k ns {
+        : TlsCertSet c ( vec_at [TlsCertSet] . s sets k )
+        ( vec_push [TlsCertSet] sets ( tls_cert_set . c id . c pq ) )
+        = k + k 1
+    }
+    : i nn ( vec_len [TlsSiteName] . s names )
+    : ( Vec TlsSiteName ) names ( vec_with_cap [TlsSiteName] nn )
+    = k 0
+    ~ < k nn {
+        : TlsSiteName e ( vec_at [TlsSiteName] . s names k )
+        ( vec_push [TlsSiteName] names @ TlsSiteName { ( __srv_copy . e name ) . e set } )
+        = k + k 1
+    }
+    ^ @ TlsSites { sets names . s strict }
+}
+
+// `name` against ("*" when `star`) ++ key[from..]: <0, 0 or >0.
+@ __srv_name_cmp ( Vec u ) name ( Vec u ) key i from b star → i {
+    : i nl ( vec_len [u] name )
+    : i st ? star 1 0
+    : i kl + - ( vec_len [u] key ) from st
+    : i m ? < nl kl nl kl
+    : ~ i k 0
+    ~ < k m {
+        : i a ( _t_bget name k )
+        : i b ? & star == k 0 42 ( _t_bget key - + from k st )
+        ? != a b { ^ - a b } {}
+        = k + k 1
+    }
+    ^ - nl kl
+}
+
+// Where ("*" when `star`) ++ key[from..] is in the sorted names: its
+// index (`hit` T), or where it would go.
+: SrvNamePos { i at b hit }
+
+@ __srv_sites_find TlsSites s ( Vec u ) key i from b star → SrvNamePos {
+    : ~ i lo 0
+    : ~ i hi ( vec_len [TlsSiteName] . s names )
+    ~ < lo hi {
+        : i mid >> + lo hi 1
+        : i c ( __srv_name_cmp . ( vec_at [TlsSiteName] . s names mid ) name key from star )
+        ? == c 0 { ^ @ SrvNamePos { mid T } } {}
+        ? < c 0 { = lo + mid 1 } { = hi mid }
+    }
+    ^ @ SrvNamePos { lo F }
+}
+
+// Map `name` to set `set`. Case does not matter, and a trailing dot is
+// dropped. F: an empty or malformed name (letters, digits, `-` and `.`;
+// a wildcard is `*.` before them), a set that does not exist, or a name
+// mapped already.
+@ tls_sites_name TlsSites s i set s name → b {
+    ? | < set 0 >= set ( vec_len [TlsCertSet] . s sets ) { ^ F } {}
+    : ( Vec u ) key ( vec_new [u] )
+    ? ! ( __srv_site_key name key ) { ^ F } {}
+    : SrvNamePos at ( __srv_sites_find s key 0 F )
+    ? . at hit { ^ F } {}
+    ( vec_insert [TlsSiteName] . s names . at at @ TlsSiteName { key set } )
+    ^ T
+}
+
+// Is `name` one tls_sites_name takes (whether or not it is mapped)?
+@ tls_site_name_ok s name → b {
+    : ( Vec u ) key ( vec_new [u] )
+    ^ ( __srv_site_key name key )
+}
+
+// `name` as the sites keep it, appended to `out`: lower case, without a
+// trailing dot. F when it is malformed.
+@ __srv_site_key s name ( Vec u ) out → b {
+    : ( Slice u ) nv ( slice_of_str name )
+    : ~ i n ( slice_len [u] nv )
+    ? & > n 0 == ( slice_byte nv - n 1 ) 46 { = n - n 1 } {}
+    ? | < n 1 > n 255 { ^ F } {}
+    : i base ( vec_len [u] out )
+    : ~ i k 0
+    ~ < k n {
+        : i c0 ( slice_byte nv k )
+        : i c ? & >= c0 65 <= c0 90 + c0 32 c0
+        : b ok | | | & >= c 97 <= c 122 & >= c 48 <= c 57 == c 45 == c 46
+        // `*` only as the whole first label
+        : b star & & == c 42 == k 0 & > n 2 == ( slice_byte nv 1 ) 46
+        ? ! | ok star { ^ F } {}
+        // no empty label
+        ? & == c 46 | == k 0 == ( _t_bget out - + base k 1 ) 46 { ^ F } {}
+        ( vec_push [u] out # u c )
+        = k + k 1
+    }
+    ^ T
+}
+
+// The entry of `names` a host (lower case, no trailing dot) is served
+// under: its exact name, else the longest wildcard over it; -1: none.
+@ __srv_sites_entry TlsSites s ( Vec u ) host → i {
+    : SrvNamePos e ( __srv_sites_find s host 0 F )
+    ? . e hit { ^ . e at } {}
+    : i n ( vec_len [u] host )
+    : ~ i k 1
+    ~ < k n {
+        ? == ( _t_bget host k ) 46 {
+            : SrvNamePos w ( __srv_sites_find s host k T )
+            ? . w hit { ^ . w at } {}
+        } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
+// The set a name was mapped to by tls_sites_name — exactly that name, a
+// wildcard as written ("*.example.com"), case aside — or -1.
+@ tls_sites_find_name TlsSites s s name → i {
+    : ( Vec u ) key ( vec_new [u] )
+    ? ! ( __srv_site_key name key ) { ^ -1 } {}
+    : SrvNamePos at ( __srv_sites_find s key 0 F )
+    ? ! . at hit { ^ -1 } {}
+    ^ . ( vec_at [TlsSiteName] . s names . at at ) set
+}
+
+// The set a host (lower case, no trailing dot) is served, -1: none of
+// the names (the caller's default, or a refusal when strict).
+@ tls_sites_lookup TlsSites s ( Vec u ) host → i {
+    : i e ( __srv_sites_entry s host )
+    ? < e 0 { ^ -1 } {}
+    ^ . ( vec_at [TlsSiteName] . s names e ) set
+}
+
+// The ClientHello's host_name (RFC 6066 §3), appended to `out` in lower
+// case without a trailing dot. F when there is none, or it is malformed
+// — such a client is served as one that sent no name.
+@ __srv_sni ( Vec u ) ch i es i ee ( Vec u ) out → b {
+    : i p ( __srv_find_ext ch es ee 0 )
+    ? < p 0 { ^ F } {}
+    : i el ( _rdint ch - p 2 2 )
+    ? | < el 5 > + p el ee { ^ F } {}
+    : i ll ( _rdint ch p 2 )
+    ? | < ll 3 > + 2 ll el { ^ F } {}
+    // the first entry, host_name (0): the only name type there is
+    ? != ( _t_bget ch + p 2 ) 0 { ^ F } {}
+    : i nl ( _rdint ch + p 3 2 )
+    ? | == nl 0 > + 3 nl ll { ^ F } {}
+    : ~ i n nl
+    ? == ( _t_bget ch - + + p 5 nl 1 ) 46 { = n - n 1 } {}
+    ? | < n 1 > n 255 { ^ F } {}
+    : ~ i k 0
+    ~ < k n {
+        : i c ( _t_bget ch + + p 5 k )
+        ( vec_push [u] out # u ? & >= c 65 <= c 90 + c 32 c )
+        = k + k 1
+    }
+    ^ T
 }
 
 // ── accept ──────────────────────────────────────────────────────────
@@ -674,6 +949,11 @@ raw : SrvHsImpl {
     // signature_algorithms lists its scheme. F when the caller
     // configured a single certificate.
     ? ( Arc TlsIdent ) pq
+    // The certificates by name (SNI) this handshake chooses from, F for
+    // the one set above; and the entry it was served under (lower case,
+    // "" for the default), which its session ticket is bound to.
+    ? ( Arc TlsSites ) sites
+    ( Vec u ) site
 }
 
 // A SrvHs is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -718,7 +998,25 @@ raw : SrvHsImpl {
     = . h out_hs ( vec_new [u] )
     = . h out_ticket ( vec_new [u] )
     = . h pq @ ?( Arc TlsIdent ) { F }
+    = . h sites @ ?( Arc TlsSites ) { F }
+    = . h site ( vec_new [u] )
     ^ @ SrvHs { h__box }
+}
+
+// A handshake that chooses its certificates by the client's name (SNI)
+// from `sites`: the default set until the ClientHello says otherwise.
+@ _srv_hs_new_sites ( Arc TlsSites ) sites ( Vec u ) alpn_prefs → SrvHs {
+    : TlsSites ss ( arc_get [TlsSites] sites )
+    : TlsCertSet d ( vec_at [TlsCertSet] . ss sets 0 )
+    : SrvHs h__h ( _srv_hs_new . d id alpn_prefs )
+    : *SrvHsImpl h ( __SrvHs_ptr h__h )
+    = . h pq ( __srv_opt_ident . d pq )
+    // No names and nothing to refuse: there is nothing to choose, and the
+    // ClientHello's name is not even read.
+    ? | > ( vec_len [TlsSiteName] . ss names ) 0 . ss strict {
+        = . h sites @ ?( Arc TlsSites ) { T ( arc_clone [TlsSites] sites ) }
+    } {}
+    ^ h__h
 }
 
 // Give the handshake a second, post-quantum identity (tls_ident_mldsa).
@@ -803,25 +1101,47 @@ raw : SrvHsImpl {
 
 @ __srv_sig_scheme_of inout SrvHsImpl h → i { ^ ( __srv_ident_scheme ( arc_get [TlsIdent] . h id ) ) }
 
-@ __srv_pick_cert inout SrvHsImpl h ( Vec u ) ch i es i ee → v {
+// With sites, the client's name picks the set first (exact, wildcard,
+// default; RFC 6066 §3), and the scheme then picks within it. 0, or the
+// alert that refuses the client: unrecognized_name (112) when the sites
+// are strict and the name matches none.
+@ __srv_pick_cert inout SrvHsImpl h ( Vec u ) ch i es i ee → i {
+    ?? . h sites {
+        T st → {
+            : TlsSites ss ( arc_get [TlsSites] st )
+            : ( Vec u ) host ( vec_new [u] )
+            : i e ? ( __srv_sni ch es ee host ) ( __srv_sites_entry ss host ) -1
+            ? < e 0 {
+                ? . ss strict { ^ 112 } {}
+            } {
+                : TlsSiteName nm ( vec_at [TlsSiteName] . ss names e )
+                : TlsCertSet cs ( vec_at [TlsCertSet] . ss sets . nm set )
+                = . h id ( arc_clone [TlsIdent] . cs id )
+                = . h pq ( __srv_opt_ident . cs pq )
+                = . h site ( __srv_copy . nm name )
+            }
+        }
+        F → {}
+    }
     : i want ?? . h pq { T a → ( __srv_ident_scheme ( arc_get [TlsIdent] a ) ) F → 0 }
-    ? == want 0 { ^ } {}
+    ? == want 0 { ^ 0 } {}
     : i sa ( __srv_find_ext ch es ee 13 )
-    ? < sa 0 { ^ } {}
+    ? < sa 0 { ^ 0 } {}
     : i extlen ( _rdint ch - sa 2 2 )
-    ? | < extlen 2 > + sa extlen ee { ^ } {}
+    ? | < extlen 2 > + sa extlen ee { ^ 0 } {}
     : i salen ( _rdint ch sa 2 )
     : i saend + + sa 2 salen
-    ? > saend + sa extlen { ^ } {}
+    ? > saend + sa extlen { ^ 0 } {}
     : ~ i p + sa 2
     : ~ i hit 0
     ~ & < + p 1 saend == hit 0 {
         ? == ( _rdint ch p 2 ) want { = hit 1 } {}
         = p + p 2
     }
-    ? == hit 0 { ^ } {}
+    ? == hit 0 { ^ 0 } {}
     : ( Arc TlsIdent ) chosen ?? . h pq { T a → ( arc_clone [TlsIdent] a ) F → ( arc_clone [TlsIdent] . h id ) }
     = . h id chosen
+    ^ 0
 }
 
 @ _srv_hs_client_hello SrvHs h__h ( Vec u ) ch → i {
@@ -878,7 +1198,8 @@ raw : SrvHsImpl {
 
     // Which identity this connection gets (§4.4.2.2) — decided before
     // anything below reads the identity.
-    ( __srv_pick_cert h ch es ee )
+    : i refuse ( __srv_pick_cert h ch es ee )
+    ? != refuse 0 { ^ ( __srv_hs_fail h refuse ) } {}
 
     // key_share (0x0033): pick x25519 (0x001d) if offered, else secp256r1.
     : i ks ( __srv_find_ext ch es ee 51 )
@@ -949,7 +1270,7 @@ raw : SrvHsImpl {
     // identity, no Certificate / CertificateVerify. The (EC)DHE above
     // still happens (psk_dhe_ke), so the keys are fresh either way.
     : ( Vec u ) psk ( vec_new [u] )
-    : i psk_sel ( __srv_psk_offer ch es ee psk )
+    : i psk_sel ( __srv_psk_offer ch es ee . h site psk )
     ? >= psk_sel 0 { = . h resumed 1 } {}
     = . h can_resume ? ( __srv_client_can_resume ch es ee ) 1 0
 
@@ -1103,7 +1424,7 @@ raw : SrvHsImpl {
     = . h res_master ( derive_secret . h master `res master` th_cf )
     ( vec_clear [u] . h out_ticket )
     ? == . h can_resume 1 {
-        : ( Vec u ) t ( __srv_ticket_msg . h res_master )
+        : ( Vec u ) t ( __srv_ticket_msg . h res_master . h site )
         ( bytes_extend_bytes . h out_ticket t )
     } {}
     = . h state 2
@@ -1113,13 +1434,13 @@ raw : SrvHsImpl {
 // One NewSessionTicket message. PSK = HKDF-Expand-Label(
 // resumption_master_secret, "resumption", nonce, 32) with nonce 0x0000 —
 // one ticket per connection.
-@ __srv_ticket_msg ( Vec u ) res_master → ( Vec u ) {
+@ __srv_ticket_msg ( Vec u ) res_master ( Vec u ) site → ( Vec u ) {
     : i lifetime 7200
     : ( Vec u ) nonce ( vec_with_cap [u] 2 )
     ( vec_push [u] nonce # u 0 )
     ( vec_push [u] nonce # u 0 )
     : ( Vec u ) psk ( hkdf_expand_label res_master `resumption` nonce 32 )
-    : ( Vec u ) ticket ( __tls_ticket_seal psk lifetime )
+    : ( Vec u ) ticket ( _tls_ticket_seal psk lifetime site )
     : ( Vec u ) age_add ( __srv_rand 4 )
     : ( Vec u ) body ( vec_new [u] )
     ( _tls_u32 body lifetime )
@@ -1155,10 +1476,27 @@ raw : SrvHsImpl {
 
 // The server handshake on a connection made over a socket or a transport.
 @ __tls_accept_on sink TlsConn c__h ( Arc TlsIdent ) id ? ( Arc TlsIdent ) pq ( Vec u ) alpn_prefs → !TlsConn TlsErr {
-    : ~ * TlsConnImpl c ( _tls_ptr c__h )
-    // The machine goes with this scope, on every path out of it.
     : SrvHs hs__h ( _srv_hs_new id alpn_prefs )
     ?? pq { T a → ( _srv_hs_set_pq hs__h a ) F → {} }
+    ^ ( __tls_accept_hs c__h hs__h )
+}
+
+// Accept a TLS 1.3 connection choosing its certificates by the client's
+// name (SNI) from `sites` — see "many certificates on one address".
+@ tls_accept_sites i raw ( Arc TlsSites ) sites ( Vec u ) alpn_prefs → !TlsConn TlsErr {
+    ? <= raw 0 { ^ @ !TlsConn TlsErr { F # TlsErr TlsConnect } } {}
+    ^ ( __tls_accept_hs ( _tls_conn_new raw ) ( _srv_hs_new_sites sites alpn_prefs ) )
+}
+
+// The same over another transport (std/tls.nu TlsTransport).
+@ tls_accept_over_sites sink %TlsTransport t ( Arc TlsSites ) sites ( Vec u ) alpn_prefs → !TlsConn TlsErr {
+    ^ ( __tls_accept_hs ( _tls_conn_over t ) ( _srv_hs_new_sites sites alpn_prefs ) )
+}
+
+// The server handshake `hs__h` runs on a connection.
+@ __tls_accept_hs sink TlsConn c__h sink SrvHs hs__h → !TlsConn TlsErr {
+    : ~ * TlsConnImpl c ( _tls_ptr c__h )
+    // The machine goes with this scope, on every path out of it.
     : ~ * SrvHsImpl hs ( __SrvHs_ptr hs__h )
     // The socket's timeout, if it has one, bounds the handshake as a
     // whole, not each read of it: a client that never sends its hello,
@@ -1195,9 +1533,10 @@ raw : SrvHsImpl {
     : ( Vec u ) ch ?? chr { T m → m F _ → ( vec_new [u] ) }
     : i rc ( _srv_hs_client_hello_in hs ch )
     ? != rc 0 {
-        // no_application_protocol is said out loud (RFC 7301 §3.2);
-        // every other refusal closes as it always has.
-        ? == rc 120 { ^ ( __srv_abort_alert c 120 ) } {}
+        // no_application_protocol (RFC 7301 §3.2) and unrecognized_name
+        // (RFC 6066 §3) are said out loud; every other refusal closes as
+        // it always has.
+        ? | == rc 120 == rc 112 { ^ ( __srv_abort_alert c rc ) } {}
         ^ ( __srv_abort c )
     } {}
     = . c cipher . hs cipher

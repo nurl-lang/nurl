@@ -69,17 +69,19 @@
 //   NetClosed       6   peer reset / clean EOF on read
 //   NetTimeout      7   EAGAIN/EWOULDBLOCK after SO_*TIMEO
 //   NetOther        8   anything else / unsupported target (WASI); also
-//                       the TLS-listener features the pure server lacks
-//                       (tcp_tls_add_sni / tcp_tls_reload /
-//                       tcp_tls_require_client_cert)
+//                       the TLS-listener feature the pure server lacks
+//                       (tcp_tls_require_client_cert), and
+//                       tcp_tls_add_sni / tcp_tls_reload on a listener
+//                       that is not TLS or is closed
 //   NetTlsCtxInit   9   not produced by the pure TLS stack — kept so the
 //                       tags still mirror the runtime; only its inert
 //                       nurl_tcp_*_tls* stubs set it, and no .nu calls them
 //   NetTlsCertLoad  10  TLS listener: cert PEM unreadable or has no
 //                       parsable CERTIFICATE block (_load_tls_ident)
 //   NetTlsKeyLoad   11  TLS listener: key PEM is not an EC P-256, RSA or
-//                       ML-DSA PKCS#8 key, or tcp_listen_tls_dual's second
-//                       identity is not ML-DSA
+//                       ML-DSA PKCS#8 key, or not the leaf certificate's
+//                       key, or tcp_listen_tls_dual's second identity is
+//                       not ML-DSA
 //   NetTlsHandshake 12  pure TLS handshake failed — server side on accept
 //                       (tls_server.nu) or client side in tcp_connect_tls*
 //                       / tcp_starttls (tls.nu). A TCP connect that fails
@@ -133,22 +135,22 @@ $ `stdlib/std/waker.nu`
 // Listener and connection are intentionally distinct types — the
 // compiler refuses to mix them at call sites, which catches the
 // classic "passed listener to read" mistake at type-check time.
-// A TLS listener carries its identity — the loaded certificate_list
-// (CertificateEntry blobs, leaf first) and the leaf's private key,
-// prepared for signing when the listener is made (std/tls_server.nu
-// TlsIdent) — so each accept runs the pure handshake (is_tls = 1) with
-// nothing derived from the key on the way. `pq` is an OPTIONAL second
-// identity — an ML-DSA chain and key served beside the classical one to
-// clients that list its scheme (`tcp_listen_tls_dual`). `alpn` is the
+// A TLS listener carries its certificates — std/tls_server.nu TlsSites:
+// certificate sets by the name a client asks for (SNI), each a
+// certificate_list (CertificateEntry blobs, leaf first) with its private
+// key prepared for signing when loaded (TlsIdent), and optionally an
+// ML-DSA twin served to clients that list its scheme
+// (`tcp_listen_tls_dual`) — so each accept runs the pure handshake
+// (is_tls = 1) with nothing derived from a key on the way. `alpn` is the
 // TLS listener's ALPN preference list in wire form ([len:1][name]
 // entries, server order — see tls_alpn_pack), empty when the listener
 // does not negotiate ALPN. The listener is a plain value every accepting
 // worker copies, so the material lives in a table of the module's
 // (g_tls_lcreds below) and `creds` names its slot (0 on a plaintext
-// listener).
+// listener). Credentials are never written once made: new certificates
+// are new credentials in the slot (tcp_listener_set_sites).
 : TlsCreds {
-    ( Arc TlsIdent ) id
-    ? ( Arc TlsIdent ) pq
+    ( Arc TlsSites ) sites
     ( Vec u ) alpn
 }
 
@@ -244,6 +246,37 @@ raw : TcpListenerImpl { i raw i is_tls i creds i nt }
     ( mutex_lock g_tls_lcreds_mu )
     ( vec_put [TlsSlot] g_tls_lcreds - slot 1 @ TlsSlot { @ ?( Arc TlsCreds ) { F } } )
     ( mutex_unlock g_tls_lcreds_mu )
+}
+
+// Change the certificates in `slot`: `f` gets the sites it serves now
+// and answers the ones it serves from the next handshake on (F: leave
+// them). Under the table's lock, so two changes never lose one another;
+// a handshake under way keeps the share it took. F: the slot is closed,
+// or `f` changed nothing.
+@ __tls_lcreds_update i slot ( @ ?( Arc TlsSites ) TlsSites ) f → b {
+    ( mutex_lock g_tls_lcreds_mu )
+    : ?( Arc TlsCreds ) cur ?? . ( vec_at [TlsSlot] g_tls_lcreds - slot 1 ) creds {
+        T a → @ ?( Arc TlsCreds ) { T ( arc_clone [TlsCreds] a ) }
+        F → @ ?( Arc TlsCreds ) { F }
+    }
+    : ~ b done F
+    ?? cur {
+        T a → {
+            : TlsCreds c ( arc_get [TlsCreds] a )
+            ?? ( f ( arc_get [TlsSites] . c sites ) ) {
+                T ns → {
+                    : ( Vec u ) alpn ( bytes_slice . c alpn 0 ( vec_len [u] . c alpn ) )
+                    : ( Arc TlsCreds ) n ( arc_new [TlsCreds] @ TlsCreds { ns alpn } )
+                    ( vec_put [TlsSlot] g_tls_lcreds - slot 1 @ TlsSlot { @ ?( Arc TlsCreds ) { T n } } )
+                    = done T
+                }
+                F → {}
+            }
+        }
+        F → {}
+    }
+    ( mutex_unlock g_tls_lcreds_mu )
+    ^ done
 }
 // kind: 0 = plaintext (raw is the runtime socket handle), 1 = pure TLS
 // client, 2 = pure TLS server, 3 = another transport's socket. For kinds
@@ -408,7 +441,8 @@ raw @ tcp_listener_over sink %NetTransport t sink String local → TcpListener {
 // requires: as tcp_listener_over.
 raw @ tcp_listener_over_tls sink %NetTransport t sink String local ( Arc TlsIdent ) id s alpn_protocols → TcpListener {
     ( _tls_ticket_key_ensure )
-    : ( Arc TlsCreds ) creds ( arc_new [TlsCreds] @ TlsCreds { id @ ?( Arc TlsIdent ) { F } ( tls_alpn_pack alpn_protocols ) } )
+    : ( Arc TlsSites ) sites ( arc_new [TlsSites] ( tls_sites_new ( tls_cert_set id @ ?( Arc TlsIdent ) { F } ) F ) )
+    : ( Arc TlsCreds ) creds ( arc_new [TlsCreds] @ TlsCreds { sites ( tls_alpn_pack alpn_protocols ) } )
     ^ @ TcpListener { ( shared_new [TcpListenerImpl] @ TcpListenerImpl { 0 1 ( __tls_lcreds_add creds ) ( __nt_word t local ) } ) }
 }
 
@@ -627,10 +661,11 @@ unsafe & `c` @ nurl_tcp_listen_opts s host i port i backlog i flags → i
 // record layer, so HttpServer (and any other code that consumed
 // TcpConn) gets HTTPS without changes. Cert and key are loaded once at
 // listener creation. ALPN is negotiated when the listener was made with
-// tcp_listen_tls_with_alpn; SNI cert selection, client-cert auth and
-// live cert reload are not implemented in the pure stack
-// (tcp_tls_add_sni / tcp_tls_reload / tcp_tls_require_client_cert
-// return NetOther).
+// tcp_listen_tls_with_alpn. Several certificates chosen by the client's
+// name (SNI): tcp_listen_tls_sites, or tcp_tls_add_sni on a listener;
+// a certificate replaced while the listener serves: tcp_tls_reload or
+// tcp_listener_set_sites. Client-cert auth is not implemented in the
+// pure stack (tcp_tls_require_client_cert returns NetOther).
 // Frame every `-----BEGIN CERTIFICATE-----` block in `pem` as a TLS 1.3
 // CertificateEntry (tls_cert_entry) and concatenate them, leaf first —
 // the certificate_list the server sends. Supports a single leaf or a
@@ -684,7 +719,21 @@ unsafe & `c` @ nurl_tcp_listen_opts s host i port i backlog i flags → i
 // server whose identity is not in files (a generated one, a test's, one
 // from a secret store). NetTlsCertLoad when no certificate parses,
 // NetTlsKeyLoad when the key does not.
+//
+// The key must be the leaf's: a pair that does not match (a renewal that
+// has written the new certificate but not yet its key) is NetTlsKeyLoad,
+// never an identity every handshake would fail with.
 @ tls_ident_pem String certpem String keypem → !( Arc TlsIdent ) NetErr {
+    ?? ( __tls_ident_pem certpem keypem ) {
+        T a → {
+            ? ! ( tls_ident_matches a ) { ^ @ !( Arc TlsIdent ) NetErr { F ( _net_err_of 11 ) } } {}
+            ^ @ !( Arc TlsIdent ) NetErr { T a }
+        }
+        F e → { ^ @ !( Arc TlsIdent ) NetErr { F e } }
+    }
+}
+
+@ __tls_ident_pem String certpem String keypem → !( Arc TlsIdent ) NetErr {
     : ( Vec u ) chain ( __net_cert_chain certpem )
     ? == ( vec_len [u] chain ) 0 { ^ @ !( Arc TlsIdent ) NetErr { F ( _net_err_of 10 ) } } {}
     // EC first; on failure try RSA (the parsers reject foreign encodings).
@@ -713,30 +762,46 @@ unsafe & `c` @ nurl_tcp_listen_opts s host i port i backlog i flags → i
     ^ ( __tcp_listen_tls_impl host port backlog cert_path key_path `` `` `` )
 }
 
-// Shared body of the TLS listener constructors. `alpn_protocols` is a
-// space-separated server preference list ("h2 http/1.1") or "" for no
-// ALPN; it is packed to wire form once here and parked on the listener
-// like the cert and key. `pq_cert_path` / `pq_key_path` name an optional
-// ML-DSA chain + key to serve beside the classical pair ("" for none).
-@ __tcp_listen_tls_impl s host i port i backlog s cert_path s key_path s alpn_protocols s pq_cert_path s pq_key_path → !TcpListener NetErr {
+// A certificate set from PEM files (std/tls_server.nu TlsCertSet): the
+// classical chain and key, and — when `pq_cert_path` is not "" — an
+// ML-DSA chain and key served beside them to clients that list its
+// scheme. The second one has to BE an ML-DSA key: a classical key there
+// is a configuration mistake, refused as NetTlsKeyLoad rather than
+// silently served as a second ECDSA certificate.
+@ tls_cert_set_load s cert_path s key_path s pq_cert_path s pq_key_path → !TlsCertSet NetErr {
     : ( Arc TlsIdent ) id ?? ( _load_tls_ident cert_path key_path ) {
+        T x → x
+        F e → { ^ @ !TlsCertSet NetErr { F e } }
+    }
+    ? == ( nurl_str_len pq_cert_path ) 0 { ^ @ !TlsCertSet NetErr { T ( tls_cert_set id @ ?( Arc TlsIdent ) { F } ) } } {}
+    : ( Arc TlsIdent ) p2 ?? ( _load_tls_ident pq_cert_path pq_key_path ) {
+        T x → x
+        F e → { ^ @ !TlsCertSet NetErr { F e } }
+    }
+    ? != ( tls_ident_keytype p2 ) 2 { ^ @ !TlsCertSet NetErr { F ( _net_err_of 11 ) } } {}
+    ^ @ !TlsCertSet NetErr { T ( tls_cert_set id @ ?( Arc TlsIdent ) { T p2 } ) }
+}
+
+// Shared body of the file-based TLS listener constructors.
+// `alpn_protocols` is a space-separated server preference list ("h2
+// http/1.1") or "" for no ALPN. `pq_cert_path` / `pq_key_path` name an
+// optional ML-DSA chain + key to serve beside the classical pair ("" for
+// none).
+@ __tcp_listen_tls_impl s host i port i backlog s cert_path s key_path s alpn_protocols s pq_cert_path s pq_key_path → !TcpListener NetErr {
+    : TlsCertSet set ?? ( tls_cert_set_load cert_path key_path pq_cert_path pq_key_path ) {
         T x → x
         F e → { ^ @ !TcpListener NetErr { F e } }
     }
-    // The second identity: it has to BE an ML-DSA key — a classical key
-    // here would be a configuration mistake, and is refused as a key
-    // load error rather than silently served as a second ECDSA cert.
-    : ~ ? ( Arc TlsIdent ) pq @ ?( Arc TlsIdent ) { F }
-    ? > ( nurl_str_len pq_cert_path ) 0 {
-        : ( Arc TlsIdent ) p2 ?? ( _load_tls_ident pq_cert_path pq_key_path ) {
-            T x → x
-            F e → { ^ @ !TcpListener NetErr { F e } }
-        }
-        ? != ( tls_ident_keytype p2 ) 2 {
-            ^ @ !TcpListener NetErr { F ( _net_err_of 11 ) }
-        } {}
-        = pq @ ?( Arc TlsIdent ) { T p2 }
-    } {}
+    ^ ( tcp_listen_tls_sites host port backlog ( arc_new [TlsSites] ( tls_sites_new set F ) ) alpn_protocols )
+}
+
+// A TLS listener serving `sites` (std/tls_server.nu TlsSites): each
+// connection is shown the certificates of the name it asks for (SNI),
+// and between a set's classical and ML-DSA leaf its signature_algorithms
+// decide. `alpn_protocols` as tcp_listen_tls_with_alpn. The listener
+// takes a count on the sites; tcp_listener_set_sites changes them while
+// it serves.
+@ tcp_listen_tls_sites s host i port i backlog ( Arc TlsSites ) sites s alpn_protocols → !TcpListener NetErr {
     : i raw ( nurl_tcp_listen host port backlog )
     ? == raw 0 {
         ^ @ !TcpListener NetErr { F # NetErr NetOther }
@@ -750,9 +815,9 @@ unsafe & `c` @ nurl_tcp_listen_opts s host i port i backlog i flags → i
     // single-threaded, so every worker that later accepts on this
     // listener seals and opens tickets under the same key.
     ( _tls_ticket_key_ensure )
-    // The identities move into the listener's shared credentials.
+    // The certificates go into the listener's shared credentials.
     : ( Vec u ) alpn ( tls_alpn_pack alpn_protocols )
-    : ( Arc TlsCreds ) creds ( arc_new [TlsCreds] @ TlsCreds { id pq alpn } )
+    : ( Arc TlsCreds ) creds ( arc_new [TlsCreds] @ TlsCreds { ( arc_clone [TlsSites] sites ) alpn } )
     ^ @ !TcpListener NetErr { T ( __tcp_listener_make raw 1 ( __tls_lcreds_add creds ) ) }
 }
 
@@ -1075,21 +1140,77 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
     ^ ( nd_dial ( __nd . p w ) host port timeout_ms )
 }
 
-// Register a per-hostname cert/key pair on a TLS listener for Server
-// Name Indication (RFC 6066 §3). NOT YET SUPPORTED on the pure-NURL TLS
-// server (tls_server.nu serves a single default cert) — returns NetOther
-// so callers can detect the gap rather than silently serving the wrong
-// cert. (The old OpenSSL-backed multi-cert SNI path was removed with
-// libssl.) TODO: per-SNI cert selection in tls_accept.
-@ tcp_tls_add_sni TcpListener l s hostname s cert_path s key_path → !v NetErr {
-    ^ @ !v NetErr { F # NetErr NetOther }
+// Serve `sites` on a TLS listener from its next handshake on — renewed
+// certificates, hosts added or removed: a handshake under way finishes
+// with the certificates it began with, and no connection is touched.
+// F: not a TLS listener, or closed.
+@ tcp_listener_set_sites TcpListener l ( Arc TlsSites ) sites → b {
+    : i slot . ( __tli l ) creds
+    ? == slot 0 { ^ F } {}
+    ^ ( __tls_lcreds_update slot \ TlsSites cur → ?( Arc TlsSites ) { ^ @ ?( Arc TlsSites ) { T ( arc_clone [TlsSites] sites ) } } )
 }
 
-// Reload the cert/key on a live TLS listener. NOT YET SUPPORTED on the
-// pure-NURL TLS server — returns NetOther. (Was OpenSSL SSL_CTX hot-swap;
-// removed with libssl.) TODO: atomic cert reload for the pure listener.
+// The certificates a TLS listener serves now (a count on them); F: not
+// a TLS listener, or closed.
+@ tcp_listener_sites TcpListener l → ?( Arc TlsSites ) {
+    : i slot . ( __tli l ) creds
+    ? == slot 0 { ^ @ ?( Arc TlsSites ) { F } } {}
+    ^ ?? ( __tls_lcreds_get slot ) {
+        T a → @ ?( Arc TlsSites ) { T ( arc_clone [TlsSites] . ( arc_get [TlsCreds] a ) sites ) }
+        F → @ ?( Arc TlsSites ) { F }
+    }
+}
+
+// Serve the cert/key pair in `cert_path` / `key_path` to clients that
+// ask for `hostname` (Server Name Indication, RFC 6066 §3; "*.example.com"
+// for every name under example.com) on a live TLS listener, from its
+// next handshake on. Clients asking for a name no pair is registered
+// for get the listener's own certificate. Errors: the files do not load
+// (NetTlsCertLoad / NetTlsKeyLoad), the name is malformed or registered
+// already (NetOther), the listener is not TLS or is closed (NetOther).
+@ tcp_tls_add_sni TcpListener l s hostname s cert_path s key_path → !v NetErr {
+    : i slot . ( __tli l ) creds
+    ? == slot 0 { ^ @ !v NetErr { F # NetErr NetOther } } {}
+    : TlsCertSet set ?? ( tls_cert_set_load cert_path key_path `` `` ) {
+        T x → x
+        F e → { ^ @ !v NetErr { F e } }
+    }
+    : b ok ( __tls_lcreds_update slot \ TlsSites cur → ?( Arc TlsSites ) {
+        : TlsSites ns ( tls_sites_copy cur )
+        : i k ( tls_sites_add ns ( tls_cert_set . set id . set pq ) )
+        ? ! ( tls_sites_name ns k hostname ) { ^ @ ?( Arc TlsSites ) { F } } {}
+        ^ @ ?( Arc TlsSites ) { T ( arc_new [TlsSites] ns ) }
+    } )
+    ? ! ok { ^ @ !v NetErr { F # NetErr NetOther } } {}
+    ^ @ !v NetErr { T 0 }
+}
+
+// Replace a certificate on a live TLS listener — a renewal, without a
+// restart: `hostname` "" is the listener's own (default) certificate,
+// any other the one tcp_tls_add_sni registered for that name. The next
+// handshake gets the new pair; one under way finishes with the old, and
+// no connection is dropped. A pair that does not load changes nothing.
+// Errors: the files do not load (NetTlsCertLoad / NetTlsKeyLoad), no
+// certificate is registered under `hostname`, or the listener is not TLS
+// or is closed (NetOther).
 @ tcp_tls_reload TcpListener l s hostname s cert_path s key_path → !v NetErr {
-    ^ @ !v NetErr { F # NetErr NetOther }
+    : i slot . ( __tli l ) creds
+    ? == slot 0 { ^ @ !v NetErr { F # NetErr NetOther } } {}
+    : TlsCertSet set ?? ( tls_cert_set_load cert_path key_path `` `` ) {
+        T x → x
+        F e → { ^ @ !v NetErr { F e } }
+    }
+    : b ok ( __tls_lcreds_update slot \ TlsSites cur → ?( Arc TlsSites ) {
+        : i k ? == ( nurl_str_len hostname ) 0 0 ( tls_sites_find_name cur hostname )
+        ? < k 0 { ^ @ ?( Arc TlsSites ) { F } } {}
+        : TlsSites ns ( tls_sites_copy cur )
+        // the ML-DSA twin, if any, stays: only the classical pair changes
+        : TlsCertSet old ( vec_at [TlsCertSet] . cur sets k )
+        ( tls_sites_replace ns k ( tls_cert_set . set id . old pq ) )
+        ^ @ ?( Arc TlsSites ) { T ( arc_new [TlsSites] ns ) }
+    } )
+    ? ! ok { ^ @ !v NetErr { F # NetErr NetOther } } {}
+    ^ @ !v NetErr { T 0 }
 }
 
 // Require/request client-cert (mTLS) authentication. NOT YET SUPPORTED on
@@ -1245,12 +1366,9 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
 }
 
 @ __tls_accept_with TcpListener l * TlsCreds c i craw → !TcpConn NetErr {
-    // With a second identity parked on the listener the handshake
-    // chooses between the two per ClientHello (tls_accept_ident_dual).
-    : !TlsConn TlsErr r ?? . c pq {
-        T pq → ( tls_accept_ident_dual craw . c id pq . c alpn )
-        F → ( tls_accept_ident craw . c id . c alpn )
-    }
+    // The handshake chooses the certificates per ClientHello: by its
+    // name, then by its signature_algorithms (tls_accept_sites).
+    : !TlsConn TlsErr r ( tls_accept_sites craw . c sites . c alpn )
     ?? r {
         F _ → ^ @ !TcpConn NetErr { F # NetErr NetTlsHandshake }
         T tc → ^ @ !TcpConn NetErr { T ( __tcp_conn_make 0 2 ( _tls_word tc ) T ) }
@@ -1302,7 +1420,7 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
             : *TlsCreds cr ( arc_ptr [TlsCreds] a )
             : i w ( __tc_take_nt c )
             ? == w 0 { ^ @ !TcpConn NetErr { F # NetErr NetClosed } } {}
-            : !TlsConn TlsErr r ( tls_accept_over ( dyn TlsTransport @ NtTlsStream { w } ) ( arc_clone [TlsIdent] . cr id ) . cr alpn )
+            : !TlsConn TlsErr r ( tls_accept_over_sites ( dyn TlsTransport @ NtTlsStream { w } ) . cr sites . cr alpn )
             ?? r {
                 F _ → ^ @ !TcpConn NetErr { F # NetErr NetTlsHandshake }
                 T tc → ^ @ !TcpConn NetErr { T ( __tcp_conn_make 0 2 ( _tls_word tc ) T ) }

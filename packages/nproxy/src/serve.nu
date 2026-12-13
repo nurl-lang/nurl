@@ -17,6 +17,11 @@
 // finishes (answered with Connection: close), and once none is left —
 // or `drain_ms` has passed — the process ends; the kernel then closes
 // the connections that were waiting for their next request (ctx.nu).
+//
+// Certificates (certs.nu): each TLS address serves its servers'
+// certificates, chosen by the name a client asks for. Files changed on
+// disk are loaded again within a second (at once on SIGHUP) and served
+// from the next handshake on, over TCP and QUIC alike.
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -35,6 +40,7 @@ $ `chunked.nu`
 $ `config.nu`
 $ `upstream.nu`
 $ `log.nu`
+$ `certs.nu`
 $ `ctx.nu`
 $ `proxy.nu`
 $ `static.nu`
@@ -409,14 +415,9 @@ $ `stdlib/std/udp.nu`
     ^ @ !( Vec UdpSocket ) String { T socks }
 }
 
-// The certificate an HTTP/3 listener shows: its server's, as on TCP.
-@ __sv_h3_creds Rt rt i li → !QuicCreds String {
-    : Listen l ( vec_at [Listen] . . rt cfg listens li )
-    : VServer v ( vec_at [VServer] . . rt cfg servers ( vec_at [i] . l servers 0 ) )
-    : QuicCreds creds ( http3_creds_load ( string_data . v tls_cert ) ( string_data . v tls_key ) )
-    ? == 0 # i . creds ctl { ^ @ !QuicCreds String { F ( string_from `cannot load the certificate for HTTP/3` ) } } {}
-    ^ @ !QuicCreds String { T creds }
-}
+// An HTTP/3 address's credentials: TLS listener `li`'s, shared by its
+// QUIC loops, and given new certificates when they are renewed.
+: H3Creds { i li QuicCreds creds }
 
 // One QUIC loop of TLS listener `li` on `sock`.
 @ __sv_h3 ( Arc Rt ) a i li UdpSocket sock QuicCreds creds → !H3Server String {
@@ -489,11 +490,35 @@ $ `stdlib/std/udp.nu`
 
 // ── housekeeping: signals, the log, the stop ───────────────────────
 
-@ __sv_house ( Arc Rt ) a i drain_ms → v {
+// The certificates' files changed (or SIGHUP, `force`): load them again,
+// and give every TLS address — its TCP listener and its HTTP/3
+// credentials — the sites it serves from the next handshake on.
+@ __sv_certs_refresh Rt rt Certs certs ( Vec H3Creds ) h3 b force → v {
+    ? == ( certs_refresh certs force ) 0 { ^ } {}
+    : i nl ( vec_len [TcpListener] . rt listeners )
+    : ~ i li 0
+    ~ < li nl {
+        ? . ( vec_at [Listen] . . rt cfg listens li ) tls {
+            : ( Arc TlsSites ) s ( certs_sites certs . rt cfg li )
+            : b _set ( tcp_listener_set_sites ( vec_at [TcpListener] . rt listeners li ) s )
+            : i nh ( vec_len [H3Creds] h3 )
+            : ~ i k 0
+            ~ < k nh {
+                : H3Creds e ( vec_at [H3Creds] h3 k )
+                ? == . e li li { ( quic_creds_set_sites . e creds s ) } {}
+                = k + k 1
+            }
+        } {}
+        = li + li 1
+    }
+}
+
+@ __sv_house ( Arc Rt ) a i drain_ms Certs certs ( Vec H3Creds ) h3 → v {
     : Rt rt ( arc_get [Rt] a )
     : Drain d . rt drain
     : i sigterm ( signal_constant `SIGTERM` )
     : i sigint ( signal_constant `SIGINT` )
+    : i sighup ( signal_constant `SIGHUP` )
     : ~ i ticks 0
     : ~ i stop_at 0
     ~ T {
@@ -502,11 +527,15 @@ $ `stdlib/std/udp.nu`
         ? == % ticks 10 0 { ( log_tick . rt log ) } {}
         ? == stop_at 0 {
             : ~ b stop F
+            : ~ b hup F
             : ~ i sg ( signal_poll )
             ~ >= sg 0 {
                 ? | == sg sigterm == sg sigint { = stop T } {}
+                ? & > sighup 0 == sg sighup { = hup T } {}
                 = sg ( signal_poll )
             }
+            // renewed certificates: looked for every second, at once on SIGHUP
+            ? | hup == % ticks 10 0 { ( __sv_certs_refresh rt certs h3 hup ) } {}
             ? stop {
                 ( atomic_store . d phase 1 )
                 : i nl ( vec_len [TcpListener] . rt listeners )
@@ -540,32 +569,24 @@ $ `stdlib/std/udp.nu`
 
 // ── start ──────────────────────────────────────────────────────────
 
-@ __sv_listen Config cfg Listen l → !TcpListener NetErr {
+@ __sv_listen Config cfg Certs certs i li → !TcpListener NetErr {
+    : Listen l ( vec_at [Listen] . cfg listens li )
     : s host ( string_data . l host )
     ? ! . l tls { ^ ( tcp_listen_with host . l port ( tcp_listen_opts_default ) ) } {}
-    : VServer v ( vec_at [VServer] . cfg servers ( vec_at [i] . l servers 0 ) )
-    ? > ( string_len . v tls_pq_cert ) 0 {
-        ^ ( tcp_listen_tls_dual host . l port ( tcp_listen_default_backlog ) ( string_data . v tls_cert ) ( string_data . v tls_key )
-        ( string_data . v tls_pq_cert ) ( string_data . v tls_pq_key ) ? . cfg http2 `h2 http/1.1` `http/1.1` )
-    } {}
-    ^ ( tcp_listen_tls_with_alpn host . l port ( tcp_listen_default_backlog ) ( string_data . v tls_cert ) ( string_data . v tls_key ) ? . cfg http2 `h2 http/1.1` `http/1.1` )
+    ^ ( tcp_listen_tls_sites host . l port ( tcp_listen_default_backlog ) ( certs_sites certs cfg li ) ? . cfg http2 `h2 http/1.1` `http/1.1` )
 }
 
 // Bind every listening address of `cfg`. Err: which one failed and why.
-@ sv_bind Config cfg → !( Vec TcpListener ) String {
+@ sv_bind Config cfg Certs certs → !( Vec TcpListener ) String {
     : ( Vec TcpListener ) out ( vec_new [TcpListener] )
     : i n ( vec_len [Listen] . cfg listens )
     : ~ i k 0
     ~ < k n {
         : Listen l ( vec_at [Listen] . cfg listens k )
         : s host ( string_data . l host )
-        : !TcpListener NetErr r ( __sv_listen cfg l )
+        : !TcpListener NetErr r ( __sv_listen cfg certs k )
         ?? r {
-            T lst → {
-                // (one certificate per address: config.nu refuses
-                // servers that would need SNI to choose between theirs)
-                ( vec_push [TcpListener] out lst )
-            }
+            T lst → { ( vec_push [TcpListener] out lst ) }
             F e → {
                 : String m ( string_from `cannot listen on ` )
                 ( string_append m . l host )
@@ -588,7 +609,8 @@ $ `stdlib/std/udp.nu`
     : ?i _fds ( sys_fd_limit_raise )
     ( runtime_init workers )
     : i nw ( runtime_worker_count )
-    : ( Vec TcpListener ) ls ?? ( sv_bind cfg ) { T x → x F m → { ^ @ !v String { F m } } }
+    : Certs certs ?? ( certs_load cfg ) { T x → x F m → { ^ @ !v String { F m } } }
+    : ( Vec TcpListener ) ls ?? ( sv_bind cfg certs ) { T x → x F m → { ^ @ !v String { F m } } }
     : AccessLog log ?? ( log_open ( string_data . cfg access_log ) nw ) { T x → x F m → { ^ @ !v String { F m } } }
     : ( Vec UpRt ) ups ( vec_new [UpRt] )
     : i nu ( vec_len [Upstream] . cfg upstreams )
@@ -626,10 +648,14 @@ $ `stdlib/std/udp.nu`
     // each client's datagrams to one of them), steered by connection ID
     // (quic_server_steer: what a loop gets for another goes to it)
     : Rt rt0 ( arc_get [Rt] a )
+    // each HTTP/3 address's credentials, kept for the certificates' renewal
+    : ( Vec H3Creds ) h3 ( vec_new [H3Creds] )
     = q 0
     ~ < q nl {
         ? & . . rt0 cfg http3 . ( vec_at [Listen] . . rt0 cfg listens q ) tls {
-            : QuicCreds creds ?? ( __sv_h3_creds rt0 q ) { T x → x F m → { ^ @ !v String { F m } } }
+            // the same certificates as the address's TCP listener
+            : QuicCreds creds ( quic_creds_sites ( certs_sites certs . rt0 cfg q ) )
+            ( vec_push [H3Creds] h3 @ H3Creds { q ( QuicCreds_share creds ) } )
             // (two loops a worker: the kernel spreads clients over the
             // sockets by a hash of their addresses, so a few loops get
             // more than their share; twice as many, smaller shares even
@@ -658,6 +684,9 @@ $ `stdlib/std/udp.nu`
     : i sigint ( signal_constant `SIGINT` )
     ( signal_install sigterm \ i sg → v {} )
     ( signal_install sigint \ i sg → v {} )
+    // SIGHUP: the certificates are read again (where the platform has it)
+    : i sighup ( signal_constant `SIGHUP` )
+    ? > sighup 0 { ( signal_install sighup \ i sg → v {} ) } {}
     = k 0
     ~ < k nl {
         : i li k
@@ -670,7 +699,7 @@ $ `stdlib/std/udp.nu`
         = k + k 1
     }
     : ( Arc Rt ) a3 ( arc_clone [Rt] a )
-    ( spawn_owned \ → v { ( __sv_house a3 drain_ms ) } )
+    ( spawn_owned \ → v { ( __sv_house a3 drain_ms certs h3 ) } )
     ( runtime_run )
     ^ @ !v String { T 0 }
 }

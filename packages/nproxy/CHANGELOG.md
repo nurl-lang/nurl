@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Several TLS sites on one address, chosen by SNI** (AGORA-1228).
+  TLS servers sharing a `listen` address no longer need one
+  certificate: each server's pair is shown to clients asking for one of
+  its `server_name`s (exact, then the longest wildcard) over HTTP/1.1,
+  HTTP/2 and HTTP/3; others get the address's first server's, or with
+  `strict_sni = true` an `unrecognized_name` alert. HTTP/3 now also
+  serves a server's ML-DSA twin, as TCP did.
+- **Certificates renewed without a restart** (AGORA-1228). Changed
+  certificate files are read again within a second, at once on SIGHUP.
+  New connections get the new pair and those under way keep theirs. A
+  pair that does not load is logged and the old one stays. `nproxy -t`
+  loads every pair and refuses a key that is not its certificate's.
+
 - **A response cache** (AGORA-1231): `[[cache]]` zones in shared
   memory (LRU within `max_mem` and `max_entries`), named by a proxying
   location's `cache = "zone"`. The RFC 9111 decisions are

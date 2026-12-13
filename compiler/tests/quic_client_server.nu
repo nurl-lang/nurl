@@ -99,7 +99,7 @@ $ `stdlib/ext/env.nu`
     ?? ( write_file kp ( string_data . cert key_pem ) ) { T _ → {} F _ → { ( label `key_write` `FAIL` ) } }
     ( x509_selfsigned_free cert )
     : QuicCreds creds ( http3_creds_load cp kp )
-    ? == 0 # i . creds ctl { ( label `creds` `FAIL` ) ^ } {}
+    ? ! ( http3_creds_ok creds ) { ( label `creds` `FAIL` ) ^ } {}
     : !UdpSocket NetErr sr ( udp_bind `127.0.0.1` 18962 )
     ?? sr {
         T sock → {

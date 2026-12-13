@@ -123,6 +123,17 @@ $ `serve.nu`
         }
     }
     ? ( args_present p `test` ) {
+        // the certificates too: each pair loads, and its key is its own
+        ?? ( certs_load cfg ) {
+            T _ → {}
+            F m → {
+                ( nurl_eprint `nproxy: ` )
+                ( nurl_eprint ( string_data path ) )
+                ( nurl_eprint `: ` )
+                ( nurl_eprintln ( string_data m ) )
+                ^ 1
+            }
+        }
         ( nurl_print `nproxy: ` )
         ( nurl_print ( string_data path ) )
         ( nurl_println `: configuration is valid` )

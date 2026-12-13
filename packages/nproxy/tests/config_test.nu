@@ -146,16 +146,28 @@ servers = ["h:1"]
 keepalive = -2
 [[server]]
 location = [ { path = "/", proxy_pass = "a" } ]` `upstream.keepalive must be a whole number (0 or more)` ) `negative keepalive refused` )
-    ( check ( refused `[[server]]
+    // two certificates on one TLS address: the client's name (SNI) picks
+    ?? ( config_parse `[global]
+strict_sni = true
+[[server]]
 listen = "127.0.0.1:443"
+server_name = "a.test"
 tls_cert = "a.pem"
 tls_key = "a.key"
 location = [ { path = "/", return = 200 } ]
 [[server]]
 listen = "127.0.0.1:443"
+server_name = "b.test"
 tls_cert = "b.pem"
 tls_key = "b.key"
-location = [ { path = "/", return = 200 } ]` `TLS servers with different certificates` ) `two identities on one TLS address refused` )
+location = [ { path = "/", return = 200 } ]` ) {
+        T c2 → {
+            ( check == ( vec_len [Listen] . c2 listens ) 1 `two certificates share one TLS address` )
+            ( check == ( vec_len [i] . ( vec_at [Listen] . c2 listens 0 ) servers ) 2 `both servers on it` )
+            ( check . c2 strict_sni `strict_sni read` )
+        }
+        F m → { ( nurl_eprintln ( string_data m ) ) ( check F `two certificates share one TLS address` ) }
+    }
     ( check ( refused `[[upstream]]
 name = "app group"
 servers = ["h:1"]

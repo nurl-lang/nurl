@@ -3,15 +3,15 @@ LINK OK
 EXIT 0
 OUTPUT
 --- §1 SNI ---
-add_sni_api=NetOther
-add_sni_www=NetOther
-sni_api=subject=CN=localhost
-sni_www=subject=CN=localhost
+add_sni_api=ok
+add_sni_www=ok
+sni_api=subject=CN=api.example.com
+sni_www=subject=CN=www.example.com
 sni_fallback=subject=CN=localhost
 --- §2 live reload ---
 reload_before=subject=CN=localhost
-reload_swap=NetOther
-reload_after=subject=CN=localhost
+reload_swap=ok
+reload_after=subject=CN=reloaded.example.com
 --- §3 mTLS ---
 mtls_setup=NetOther
 mtls_no_cert=not-enforced (mTLS unsupported)
