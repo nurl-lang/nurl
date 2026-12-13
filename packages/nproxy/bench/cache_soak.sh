@@ -65,7 +65,7 @@ while kill -0 "$LOAD" 2>/dev/null; do
     r=$(rss); [ "$r" -gt "$max_rss" ] && max_rss=$r
     # the files' own bytes, as max_disk counts them (not the directory's);
     # files come and go while it counts: a vanished one is no error
-    d=$( (find "$W/disk" -maxdepth 1 -type f -printf '%s\n' 2>/dev/null || true) | awk '{ t += $1 } END { print t + 0 }')
+    d=$( (find "$W/disk" -type f -exec cat {} + 2>/dev/null || true) | wc -c | tr -d ' ')
     [ "$d" -gt "$max_disk" ] && max_disk=$d
     sleep 1
 done

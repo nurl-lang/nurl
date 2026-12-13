@@ -237,7 +237,7 @@ expect "disk: purge removes the file" "$(curl -s -X PURGE "$D/_purge/c/fresh"; p
 body "$D/c/fresh" > /dev/null
 expect "disk: a range from the file" "$(curl -s -H 'Range: bytes=0-4' "$D/c/fresh")" "fresh"
 for r in fresh chunked vary private etag swr; do body "$D/c/$r" > /dev/null; done
-total=$(find "$W/cdisk" -type f -name '*-*' -printf '%s\n' | awk '{ t += $1 } END { print t + 0 }')
+total=$(find "$W/cdisk" -type f -name '*-*' -exec cat {} + | wc -c | tr -d ' ')
 [ "$total" -le 3000 ] || fail "disk: max_disk holds ($total bytes)"
 ok "disk: max_disk holds ($total of 3000 bytes in $(published) files)"
 

@@ -445,8 +445,10 @@ $ `config.nu`
     : String dk ( __ch_dkey key )
     : ( Vec i ) hit ( vec_new [i] )
     : ( Vec String ) gone ( vec_new [String] )
+    : i max . c max_bytes
     ( locked_update [CZone] . c z \ inout CZone z → v {
         ? ( __ch_bump z ( string_data dk ) gone ) { ( vec_push [i] hit 1 ) } {}
+        ( __ch_trim_mem z max )
     } )
     // (a file that would not go would come back after a restart: that
     // is no purge, -1)
@@ -516,6 +518,7 @@ $ `config.nu`
 
 // A purge of every key that starts with `prefix`: the count of keys.
 @ ch_purge_prefix Cache c ( Vec u ) prefix → i {
+    : i max . c max_bytes
     : String dp ( __ch_dkey prefix )
     : ( Vec i ) n ( vec_new [i] )
     : ( Vec String ) gone ( vec_new [String] )
@@ -531,6 +534,7 @@ $ `config.nu`
             ? ( __ch_bump z ( string_data ( vec_at [String] keys j ) ) gone ) { = got + got 1 } {}
             = j + j 1
         }
+        ( __ch_trim_mem z max )
         ( vec_push [i] n got )
     } )
     ? > ( __ch_delete_files gone ) 0 { ^ -1 } {}
@@ -696,11 +700,13 @@ $ `config.nu`
         F → {}
     }
     = . z dbytes + . z dbytes sz
+    // (an entry the budget drops takes its file with it — the one just
+    // written too, when it alone is over the budget)
     ~ > . z dbytes dmax {
         ?? ( lru_pop_oldest [CEntry] . z disk ) {
             T old → {
                 = . z dbytes - . z dbytes . old size
-                ? == 0 ( nurl_str_eq ( string_data . old file ) ( string_data keep ) ) { ( vec_push [String] gone ( string_clone . old file ) ) } {}
+                ( vec_push [String] gone ( string_clone . old file ) )
             }
             F → { break }
         }
@@ -815,6 +821,14 @@ $ `config.nu`
         0 ( arc_new [( Vec u )] head ) ( arc_new [( Vec u )] ( vec_new [u] ) ) ( vec_at [i] nv 3 ) ( vec_at [i] nv 4 ) ( vec_at [i] nv 5 ) ( vec_at [i] nv 6 )
         ( vec_at [i] nv 7 ) ( vec_at [i] nv 8 ) rc etag lastmod fsize ( string_new ) 0 ( string_clone full ) boff blen
     }
+    // of two files of one key (a crash between a replacement and the old
+    // one's removal), the newer stands, whichever is read first
+    : ~ i have_ns -1
+    ?? ( lru_peek [CEntry] . z disk ( string_data rkey ) ) { T o → { = have_ns ( __ch_file_ns . o file ) } F → {} }
+    ? > have_ns ( __ch_file_ns full ) {
+        ( vec_push [String] gone ( string_clone full ) )
+        ^ T
+    } {}
     ( __ch_disk_put z rkey de dmax gone )
     // the key's descriptor: the newest generation its files carry
     : String dk ( __ch_dkey key )
@@ -855,4 +869,32 @@ $ `config.nu`
     }
     ?? ( lru_put [CEntry] . z lru dk d ) { T old → { = . z bytes - . z bytes . old size } F → {} }
     = . z bytes + . z bytes sz
+}
+
+// The memory tier back within its byte budget (the descriptors a purge
+// puts in count too).
+@ __ch_trim_mem inout CZone z i max → v {
+    ~ > . z bytes max {
+        ?? ( lru_pop_oldest [CEntry] . z lru ) {
+            T old → { = . z bytes - . z bytes . old size }
+            F → { break }
+        }
+    }
+}
+
+// The time a disk tier file's name carries (`<sha256>-<ns>`), -1 when
+// it has none: of two files of one key, the larger is the newer.
+@ __ch_file_ns String full → i {
+    : ( Slice u ) f ( slice_of_str ( string_data full ) )
+    : i n ( slice_len [u] f )
+    : ~ i p n
+    ~ & > p 0 & >= ( slice_byte f - p 1 ) 48 <= ( slice_byte f - p 1 ) 57 { = p - p 1 }
+    ? | == p n | == p 0 != ( slice_byte f - p 1 ) 45 { ^ -1 } {}
+    : ~ i x 0
+    : ~ i q p
+    ~ < q n {
+        ? < x 100000000000000000 { = x + * x 10 - ( slice_byte f q ) 48 } {}
+        = q + q 1
+    }
+    ^ x
 }
