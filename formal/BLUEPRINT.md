@@ -3,8 +3,8 @@
 > **Interactive Explorer:** You can also explore this proof interactively (with a step-by-step memory & borrow-checker simulator, clickable theorem dependency graph, and searchable soundness-hole corpus) on **[nurl-lang.org/docs/formal-verification](https://nurl-lang.org/docs/formal-verification)**.
 
 * **Toolchain:** `leanprover/lean4:v4.35.0` (zero external dependencies; standard axioms `propext`, `Classical.choice`, `Quot.sound` only; `0` `sorry`s)
-* **Phase A3 (Threads & Data-Race Freedom):** **41 modules**, **23,884 lines of Lean 4**, **1145 theorems**, **1354 total declarations**
-* **Phase A2 (Full Single-Threaded Calculus + Leak Freedom, destructors):** **125 modules**, **115,524 lines of Lean 4**, **5177 theorems**, **6536 total declarations**
+* **Phase A3 (Threads & Data-Race Freedom):** **41 modules**, **23,947 lines of Lean 4**, **1152 theorems**, **1362 total declarations**
+* **Phase A2 (Full Single-Threaded Calculus + Leak Freedom, destructors):** **125 modules**, **115,547 lines of Lean 4**, **5178 theorems**, **6537 total declarations**
 * **Phase A1 (Core Calculus):** **22 modules**, **9,659 lines of Lean 4**, **449 theorems**, **613 total declarations**
 * **Soundness Corpus (`corpus/map.tsv`):** every hole probe in [`tools/fuzz/holes/`](../tools/fuzz/holes/), with the rule and the proof phase (A1, A2, A3, B) that covers it. The table is generated from the probes' `// map:` lines by `tools/fuzz/holes/map.sh` (build.sh writes it; it is not committed); `tools/fuzz/holes/map.py --counts` gives the totals
 
@@ -267,7 +267,7 @@ flowchart BT
   ThruLiftKinds["ThruLiftKinds<br/>(100L, 8 thms)"]
   ThruPre["ThruPre<br/>(251L, 25 thms)"]
   Typing["Typing<br/>(4693L, 316 thms)"]
-  TypingFacts["TypingFacts<br/>(1423L, 83 thms)"]
+  TypingFacts["TypingFacts<br/>(1446L, 84 thms)"]
   Unfresh["Unfresh<br/>(176L, 15 thms)"]
   UnheldFresh["UnheldFresh<br/>(206L, 16 thms)"]
   Values["Values<br/>(1630L, 86 thms)"]
@@ -467,7 +467,7 @@ flowchart BT
 | 1. Flow-Sensitive Typing | [`A2/Basic.lean`](A2/Basic.lean) | 672 | 49 | 1 | Foundational lemmas for store updates (upd), value subtrees, and contexts. |
 | 1. Flow-Sensitive Typing | [`A2/Ctx.lean`](A2/Ctx.lean) | 497 | 45 | 0 | Algebraic properties and monotonicity of context operations (kill, exitScope, derive). |
 | 1. Flow-Sensitive Typing | [`A2/Typing.lean`](A2/Typing.lean) | 4693 | 316 | 182 | Flow-sensitive context Γ, kill operation, and typing rules for RHS, statements, calls, and functions (RhsT, StmtT, CallT, FnOK). |
-| 1. Flow-Sensitive Typing | [`A2/TypingFacts.lean`](A2/TypingFacts.lean) | 1423 | 83 | 2 | Inversion lemmas and structural properties of well-typed statements (StmtT). |
+| 1. Flow-Sensitive Typing | [`A2/TypingFacts.lean`](A2/TypingFacts.lean) | 1446 | 84 | 2 | Inversion lemmas and structural properties of well-typed statements (StmtT). |
 | 2. Memory Invariant | [`A2/Heap.lean`](A2/Heap.lean) | 213 | 14 | 0 | Preservation of heap disjointness and allocation validity (HeapOK) across store operations. |
 | 2. Memory Invariant | [`A2/Invariant.lean`](A2/Invariant.lean) | 3833 | 230 | 111 | Configuration invariant (Inv, HeapOK, Covers, ValOK, ViewsOK): single ownership and valid borrows/views. |
 | 2. Memory Invariant | [`A2/NameWf.lean`](A2/NameWf.lean) | 1131 | 51 | 3 | Well-formedness and invariants for by-name closure captures (Kind.name). |
