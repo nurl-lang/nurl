@@ -883,6 +883,8 @@ $ `cache.nu`
         } { ( pc_tee fl od body F ) }
     }
     ( pc_finish c fl od )
+    // (a replacement given up as its body came: the stale entry goes)
+    ( pc_retire_late c fl od )
 }
 
 // An unsafe method's final response came, and it is not an error: the
