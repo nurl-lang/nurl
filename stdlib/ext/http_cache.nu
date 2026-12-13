@@ -64,7 +64,8 @@ $ `stdlib/std/time.nu`
     b proxy_revalidate
     b immutable
     b only_if_cached
-    b present
+    b present  // a Cache-Control field was there (even an empty one)
+    i seen  // the value directives met so far, one bit each (__hc_bit_*): the first occurrence stands, valid or not
 }
 
 // the verdicts of cache_decide
@@ -80,7 +81,7 @@ $ `stdlib/std/time.nu`
 @ hc_forever → i { ^ 2147483648 }
 
 @ cc_new → CacheCtl {
-    ^ @ CacheCtl { -1 -1 -1 -1 -1 -1 F F F F F F F F F }
+    ^ @ CacheCtl { -1 -1 -1 -1 -1 -1 F F F F F F F F F 0 }
 }
 
 @ __hc_ows i c → b { ^ | == c 32 == c 9 }
@@ -110,13 +111,18 @@ $ `stdlib/std/time.nu`
 }
 
 // delta-seconds in v[a..e): -1 when it is not all digits (or empty),
-// saturated at hc_forever.
-@ __hc_delta ( Slice u ) v i a i e → i {
+// saturated at hc_forever. `quoted`: the content of a quoted-string,
+// whose quoted-pairs (`\x`) stand for the byte after the backslash.
+@ __hc_delta ( Slice u ) v i a i e b quoted → i {
     ? <= e a { ^ -1 } {}
     : ~ i x 0
     : ~ i p a
     ~ < p e {
-        : i c ( slice_byte v p )
+        : ~ i c ( slice_byte v p )
+        ? & & quoted == c 92 < + p 1 e {
+            = p + p 1
+            = c ( slice_byte v p )
+        } {}
         ? ! ( __hc_digit c ) { ^ -1 } {}
         ? < x ( hc_forever ) { = x + * x 10 - c 48 } {}
         = p + p 1
@@ -124,18 +130,39 @@ $ `stdlib/std/time.nu`
     ^ ? > x ( hc_forever ) ( hc_forever ) x
 }
 
-// A value directive's number, first occurrence kept: an invalid value
-// reads as `bad` (0 for max-age / s-maxage: stale, §4.2.1; -1 for the
-// stale-* extensions: ignored).
-@ __hc_num i cur ( Slice u ) v i a i e b has i bad → i {
-    ? >= cur 0 { ^ cur } {}
-    ? ! has { ^ bad } {}
-    : i d ( __hc_delta v a e )
+// A value directive's number: `bad` when it has no value, a value that
+// is not delta-seconds, or anything after it before the next comma (0
+// for max-age / s-maxage: stale, §4.2.1; -1 for the others: ignored).
+@ __hc_val ( Slice u ) v i a i e b has b quoted b junk i bad → i {
+    ? | ! has junk { ^ bad } {}
+    : i d ( __hc_delta v a e quoted )
     ^ ? < d 0 bad d
+}
+
+@ __hc_bit_max_age → i { ^ 1 }
+
+@ __hc_bit_s_maxage → i { ^ 2 }
+
+@ __hc_bit_max_stale → i { ^ 4 }
+
+@ __hc_bit_min_fresh → i { ^ 8 }
+
+@ __hc_bit_swr → i { ^ 16 }
+
+@ __hc_bit_sie → i { ^ 32 }
+
+// Is this the directive's first occurrence? (It is marked seen.)
+@ __hc_first inout CacheCtl c i bit → b {
+    ? != 0 & . c seen bit { ^ F } {}
+    = . c seen | . c seen bit
+    ^ T
 }
 
 @ cc_parse inout CacheCtl c ( Slice u ) v → v {
     : i n ( slice_len [u] v )
+    // the field is there, directives or not (Pragma is read only
+    // without one, §5.4)
+    = . c present T
     : ~ i p 0
     ~ < p n {
         // separators: commas and whitespace
@@ -146,6 +173,7 @@ $ `stdlib/std/time.nu`
         : i ne p
         ~ & < p n ( __hc_ows ( slice_byte v p ) ) { = p + p 1 }
         : ~ b has F
+        : ~ b quoted F
         : ~ i va p
         : ~ i ve p
         ? & < p n == ( slice_byte v p ) 61 {
@@ -153,7 +181,9 @@ $ `stdlib/std/time.nu`
             = p + p 1
             ~ & < p n ( __hc_ows ( slice_byte v p ) ) { = p + p 1 }
             ? & < p n == ( slice_byte v p ) 34 {
-                // a quoted-string: its content, escapes taken as they come
+                // a quoted-string: its content, quoted-pairs decoded where
+                // it is read (__hc_delta)
+                = quoted T
                 = p + p 1
                 = va p
                 ~ & < p n != ( slice_byte v p ) 34 {
@@ -167,22 +197,37 @@ $ `stdlib/std/time.nu`
                 = ve p
             }
         } {}
-        // anything else up to the next comma is not part of a directive
+        // anything else up to the next comma is not part of a directive:
+        // a value followed by it (`max-age=60/x`) is not a valid one
+        ~ & < p n ( __hc_ows ( slice_byte v p ) ) { = p + p 1 }
+        : b junk & < p n != ( slice_byte v p ) 44
         ~ & < p n != ( slice_byte v p ) 44 { = p + p 1 }
         ? == ne na { continue } {}
-        = . c present T
-        ? ( __hc_is v na ne `max-age` ) { = . c max_age ( __hc_num . c max_age v va ve has 0 ) continue } {}
-        ? ( __hc_is v na ne `s-maxage` ) { = . c s_maxage ( __hc_num . c s_maxage v va ve has 0 ) continue } {}
-        ? ( __hc_is v na ne `max-stale` ) {
-            ? < . c max_stale 0 {
-                // with no value: any staleness (§5.2.1.2)
-                = . c max_stale ? has ( __hc_num -1 v va ve has -1 ) ( hc_forever )
-            } {}
+        ? ( __hc_is v na ne `max-age` ) {
+            ? ( __hc_first c ( __hc_bit_max_age ) ) { = . c max_age ( __hc_val v va ve has quoted junk 0 ) } {}
             continue
         } {}
-        ? ( __hc_is v na ne `min-fresh` ) { = . c min_fresh ( __hc_num . c min_fresh v va ve has -1 ) continue } {}
-        ? ( __hc_is v na ne `stale-while-revalidate` ) { = . c swr ( __hc_num . c swr v va ve has -1 ) continue } {}
-        ? ( __hc_is v na ne `stale-if-error` ) { = . c sie ( __hc_num . c sie v va ve has -1 ) continue } {}
+        ? ( __hc_is v na ne `s-maxage` ) {
+            ? ( __hc_first c ( __hc_bit_s_maxage ) ) { = . c s_maxage ( __hc_val v va ve has quoted junk 0 ) } {}
+            continue
+        } {}
+        ? ( __hc_is v na ne `max-stale` ) {
+            // with no value: any staleness (§5.2.1.2)
+            ? ( __hc_first c ( __hc_bit_max_stale ) ) { = . c max_stale ? | has junk ( __hc_val v va ve has quoted junk -1 ) ( hc_forever ) } {}
+            continue
+        } {}
+        ? ( __hc_is v na ne `min-fresh` ) {
+            ? ( __hc_first c ( __hc_bit_min_fresh ) ) { = . c min_fresh ( __hc_val v va ve has quoted junk -1 ) } {}
+            continue
+        } {}
+        ? ( __hc_is v na ne `stale-while-revalidate` ) {
+            ? ( __hc_first c ( __hc_bit_swr ) ) { = . c swr ( __hc_val v va ve has quoted junk -1 ) } {}
+            continue
+        } {}
+        ? ( __hc_is v na ne `stale-if-error` ) {
+            ? ( __hc_first c ( __hc_bit_sie ) ) { = . c sie ( __hc_val v va ve has quoted junk -1 ) } {}
+            continue
+        } {}
         // (a qualified no-cache or private, `no-cache="Set-Cookie"`, is
         // taken as the unqualified one: §5.2.2.4, §5.2.2.7 allow it)
         ? ( __hc_is v na ne `no-store` ) { = . c no_store T continue } {}
@@ -214,7 +259,7 @@ $ `stdlib/std/time.nu`
     ? | cookie vary_star { ^ F } {}
     // §3.5: a request with Authorization only where the response says so
     ? & auth ! | | . rc must_revalidate . rc public >= . rc s_maxage 0 { ^ F } {}
-    : b explicit | | | | has_expires >= . rc max_age 0 >= . rc s_maxage 0 . rc public . rc no_cache
+    : b explicit | | | has_expires >= . rc max_age 0 >= . rc s_maxage 0 . rc public
     ^ | explicit ( cache_heuristic_status status )
 }
 
@@ -268,7 +313,8 @@ $ `stdlib/std/time.nu`
 
 // RFC 5861 §4, either side's stale-if-error.
 @ cache_stale_if_error CacheCtl req CacheCtl rc i staleness → b {
-    ? ( __hc_strict rc ) { ^ F } {}
+    // (and response no-cache: no reuse without a successful validation)
+    ? | ( __hc_strict rc ) . rc no_cache { ^ F } {}
     ? & >= . rc sie 0 <= staleness . rc sie { ^ T } {}
     ^ & >= . req sie 0 <= staleness . req sie
 }
@@ -284,13 +330,18 @@ $ `stdlib/std/time.nu`
     ( bytes_extend_slice out target )
 }
 
+// Is a member of the Vary list `*` (the whole member: `a*b` is a
+// field name)?
 @ cache_vary_star ( Slice u ) v → b {
     : i n ( slice_len [u] v )
     : ~ i p 0
     ~ < p n {
-        : i c ( slice_byte v p )
-        ? == c 42 { ^ T } {}
-        = p + p 1
+        ~ & < p n | ( __hc_ows ( slice_byte v p ) ) == ( slice_byte v p ) 44 { = p + p 1 }
+        : i a p
+        ~ & < p n != ( slice_byte v p ) 44 { = p + p 1 }
+        : ~ i e p
+        ~ & > e a ( __hc_ows ( slice_byte v - e 1 ) ) { = e - e 1 }
+        ? & == - e a 1 == ( slice_byte v a ) 42 { ^ T } {}
     }
     ^ F
 }
@@ -309,30 +360,21 @@ $ `stdlib/std/time.nu`
     }
 }
 
-// One Vary field into the key: `\n` name (lower case) `:` its value with
-// the whitespace around it and inside runs of it reduced (a stored
-// response matches a request whose value differs only in that, §4.1).
-// `value` may be several field lines joined by the caller with ",".
+// One Vary field into the key: `\n` name (lower case) `:` its value,
+// the whitespace around it trimmed and the rest as it is (a quoted
+// string's spaces are part of its value). `value` may be several field
+// lines joined by the caller with ", ".
 @ cache_key_field ( Vec u ) out ( Slice u ) name ( Slice u ) value → v {
     ( vec_push [u] out # u 10 )
     : i nn ( slice_len [u] name )
     : ~ i k 0
     ~ < k nn { ( vec_push [u] out # u ( __hc_lower ( slice_byte name k ) ) ) = k + k 1 }
     ( vec_push [u] out # u 58 )
-    : i n ( slice_len [u] value )
-    : ~ i p 0
-    : ~ b space F
-    : ~ b any F
-    ~ < p n {
-        : i c ( slice_byte value p )
-        ? ( __hc_ows c ) { = space T } {
-            ? & space any { ( vec_push [u] out # u 32 ) } {}
-            ( vec_push [u] out # u c )
-            = space F
-            = any T
-        }
-        = p + p 1
-    }
+    : ~ i a 0
+    : ~ i e ( slice_len [u] value )
+    ~ & < a e ( __hc_ows ( slice_byte value a ) ) { = a + a 1 }
+    ~ & > e a ( __hc_ows ( slice_byte value - e 1 ) ) { = e - e 1 }
+    ( bytes_extend_slice out ( slice_window [u] value a - e a ) )
 }
 
 // ── Cache-Status (RFC 9211) ────────────────────────────────────────
