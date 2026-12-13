@@ -120,6 +120,7 @@ def SK.WF : SK → Prop
   | .ite _ a b => a.noMid ∧ b.noMid
   | .while _ s => s.noMid
   | .letcall _ _ _ _ k => k.noMid
+  | .callc _ _ _ _ _ _ k => k.noMid
   | .exit _ => True
   | .assignExpr _ _ => True
   | .assignVar _ _ => True
@@ -177,6 +178,12 @@ def SK.CallsHl (P : Prog) (S R : List Var) (own : Var → Bool) (hl : List Var) 
         (∀ a ∈ sinkArgs fn.params args, own a = true) ∧
         (∀ a ∈ inoutArgsK fn.params args, (a ∈ S → own a = true) ∧ a ∉ hl)) ∧
       rs.length = args.length ∧ rs.Nodup ∧ (∀ r ∈ rs, r ∈ R) ∧ k.CallsHl P S R own hl
+  | .callc x _ _ σ zs rs k =>
+      x ∉ hl ∧
+      (∃ sig, P[σ]? = some sig ∧ own x = sig.resOwn ∧
+        (∀ a ∈ sinkArgs sig.params.tail zs, own a = true) ∧
+        (∀ a ∈ inoutArgsK sig.params.tail zs, (a ∈ S → own a = true) ∧ a ∉ hl)) ∧
+      rs.length = zs.length ∧ rs.Nodup ∧ (∀ r ∈ rs, r ∈ R) ∧ k.CallsHl P S R own hl
   | .mid x fn _ _ k => own x = fn.resOwn ∧ x ∉ hl ∧ k.CallsHl P S R own hl
   | .dtor _ _ k => k.CallsHl P S R own hl
   | .block s => s.CallsHl P S R own hl
@@ -268,6 +275,22 @@ theorem SK.callsHlB_sound {P : Prog} {S R : List Var} {own : Var → Bool} :
       simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Bool.or_eq_true,
         Bool.not_eq_true', contains_eq_false_iff] at hf
       refine ⟨fn, rfl, hf.1.1, hf.1.2, fun a ha => ⟨fun haS => ?_, (hf.2 a ha).2⟩⟩
+      rcases (hf.2 a ha).1 with hno | ho
+      · exact absurd haS hno
+      · exact ho
+  | callc x c j σ zs rs k ih =>
+    intro hl h
+    simp only [SK.callsHlB, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true,
+      Bool.not_eq_true', contains_eq_false_iff, List.contains_iff_mem] at h
+    obtain ⟨⟨⟨⟨⟨hxhl, hf⟩, hlen⟩, hn⟩, hr⟩, hk⟩ := h
+    refine ⟨hxhl, ?_, hlen, hn, hr, ih hk⟩
+    cases hP : P[σ]? with
+    | none => rw [hP] at hf; cases hf
+    | some sig =>
+      rw [hP] at hf
+      simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Bool.or_eq_true,
+        Bool.not_eq_true', contains_eq_false_iff] at hf
+      refine ⟨sig, rfl, hf.1.1, hf.1.2, fun a ha => ⟨fun haS => ?_, (hf.2 a ha).2⟩⟩
       rcases (hf.2 a ha).1 with hno | ho
       · exact absurd haS hno
       · exact ho
@@ -407,6 +430,14 @@ theorem SK.CallsHl.weaken {P : Prog} {S R : List Var} {own : Var → Bool} :
       hlen, hnd, hrR,
       ih hk hsub (fun v hv => (hnew v hv).imp id fun hnv hv' =>
         hnv (List.mem_cons_of_mem _ (List.mem_append_right _ hv')))⟩
+  | callc x c j σ zs rs k ih =>
+    intro hl hl2 ⟨hxh, ⟨sig, hf, hro, hsk, hio⟩, hlen, hnd, hrR, hk⟩ hsub hnew
+    refine ⟨fun h2 => (hnew x h2).elim hxh fun hnv => hnv List.mem_cons_self,
+      ⟨sig, hf, hro, hsk, fun a ha => ⟨(hio a ha).1, fun h2 => (hnew a h2).elim (hio a ha).2 fun hnv =>
+        hnv (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_left _ (inoutArgsK_sub ha))))⟩⟩,
+      hlen, hnd, hrR,
+      ih hk hsub (fun v hv => (hnew v hv).imp id fun hnv hv' =>
+        hnv (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_right _ hv'))))⟩
   | mid x fn _ _ k ih =>
     intro hl hl2 ⟨h1, hxh, hk⟩ hsub hnew
     refine ⟨h1, fun h2 => (hnew x h2).elim hxh fun hnv => hnv List.mem_cons_self,
