@@ -99,6 +99,9 @@ theorem LowK.ne_none_of_noNormal {P : Prog} {own : Var → Bool} {rv : Var → O
   | letChanSend _ ih => exact ih
   | letChanRecv _ ih => exact ih
   | letChanClose _ ih => exact ih
+  | letdMake _ ih => exact ih
+  | letdVar _ ih => exact ih
+  | scopeD _ ih => exact ih
   | letVar _ _ ih => exact ih
   | letVarB _ _ ih => exact ih
   | scope _ _ ih => exact ih
@@ -201,6 +204,32 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   | letChanClose _ ih =>
     intro Γ A C KA KC he; cases he with
     | letChanClose hw hs h2 => simpa using (ih h2).pre hw hs
+  | letdMake _ ih =>
+    intro Γ A C KA KC he; cases he with
+    | letdMake hw hs h2 => simpa using (ih h2).pre hw hs
+  | letdVar _ ih =>
+    intro Γ A C KA KC he; cases he with
+    | letdVar hw hs h2 => simpa using (ih h2).pre hw hs
+  | @scopeD x _ b o p hb ih =>
+    intro Γ A C KA KC he
+    cases o with
+    | none =>
+      cases he with
+      | scopeD h1 hw hs =>
+        obtain ⟨B', q1, hB, w1, s1⟩ := ih h1
+        obtain ⟨C', w2, hC⟩ := hw.atEq hB
+        exact ⟨C', _, hC, w1.trans w2, s1.append hs⟩
+      | scopeDX hn _ => exact absurd rfl (hb.ne_none_of_noNormal hn)
+    | some n =>
+      obtain ⟨B, KB, h1⟩ : ∃ B KB, EmbE J P cfg own rv (XS.push x Γ) b A KA B KB := by
+        cases he with
+        | scopeD h1 _ _ => exact ⟨_, _, h1⟩
+        | scopeDX _ h1 => exact ⟨_, _, h1⟩
+      obtain ⟨T, T', KT, q1, ht, hT, w1, s1⟩ := ih h1
+      rw [tgt_push] at ht
+      rw [exitOps_push ht] at s1
+      exact ⟨T, T', KT, q1, ht, hT, w1, by simpa only [List.append_assoc] using s1⟩
+  | dtorEnd => intro Γ A C KA KC he; cases he
   | letVar ho _ ih =>
     intro Γ A C KA KC he; cases he with
     | letVar hw hs h2 =>
