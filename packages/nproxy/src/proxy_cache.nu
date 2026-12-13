@@ -436,6 +436,11 @@ $ `cache.nu`
     ( vec_clear [u] . d nvary )
     ? has_vary { ( bytes_extend_bytes . d nvary tmp ) } {}
     : b vstar & has_vary ( cache_vary_star ( slice_from_vec [u] . d nvary ) )
+    // a Vary naming a field this proxy sets or drops on the way up
+    // (X-Real-IP, X-Forwarded-*, the hop-by-hop ones): the key could hold
+    // only the client's value of it, not the one the origin saw — the
+    // response is passed on, not stored
+    ? & has_vary ( __pc_vary_rewritten ( slice_from_vec [u] . d nvary ) ) { ^ F } {}
     // ignore_cache_control: the zone's default_ttl_s, whatever the response's
     // Cache-Control and Expires say — but a private or no-store one is
     // still never stored
@@ -1043,4 +1048,33 @@ $ `cache.nu`
     = . x no_store . rc no_store
     = . x present T
     ^ x
+}
+
+// Does the Vary value `v` name a field the proxy rewrites or removes?
+@ __pc_vary_rewritten ( Slice u ) v → b {
+    : ( Vec i ) names ( vec_new [i] )
+    ( cache_vary_names v names )
+    : i nn / ( vec_len [i] names ) 2
+    : ~ i j 0
+    ~ < j nn {
+        : i o ( vec_at [i] names * j 2 )
+        : i l ( vec_at [i] names + * j 2 1 )
+        ? ( __pc_rewritten_name v o l ) { ^ T } {}
+        = j + j 1
+    }
+    ^ F
+}
+
+@ __pc_rewritten_name ( Slice u ) v i o i l → b {
+    : s ns `x-real-ip x-forwarded-for x-forwarded-proto x-forwarded-host connection keep-alive proxy-connection te trailer transfer-encoding upgrade `
+    : ( Slice u ) all ( slice_of_str ns )
+    : i n ( slice_len [u] all )
+    : ~ i p 0
+    ~ < p n {
+        : ~ i e p
+        ~ != ( slice_byte all e ) 32 { = e + e 1 }
+        ? & == - e p l ( hd_ci_eq v o l ( string_data ( bytes_to_str ( slice_to_vec [u] ( slice_window [u] all p - e p ) ) ) ) ) { ^ T } {}
+        = p + e 1
+    }
+    ^ F
 }

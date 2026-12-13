@@ -995,13 +995,14 @@ $ `config.nu`
     ^ x
 }
 
-// Can this process make and remove a file in `path`? (A probe, as the
-// cache will: a name of ours, so a start-up read leaves it alone.)
+// Can this process make and remove an entry in `path`? A probe that
+// touches nothing that is there: a directory of a name of its own,
+// which mkdir makes only when nothing has that name (no file truncated,
+// no link followed), removed again.
 @ __ch_can_write String path → b {
     : String probe ( string_clone path )
-    ( string_append probe ( string_from `/.nproxy-probe` ) )
-    : ( Vec u ) one ( vec_new [u] )
-    ( vec_push [u] one 0 )
-    ?? ( write_file_bytes ( string_data probe ) one ) { T _ → {} F _ → { : !v IoErr _d ( file_delete ( string_data probe ) ) ^ F } }
-    ?? ( file_delete ( string_data probe ) ) { T _ → { ^ T } F _ → { ^ F } }
+    ( string_append probe ( string_from `/.nproxy-probe-` ) )
+    ( string_push_int probe ( nurl_realtime_ns ) )
+    ?? ( dir_create ( string_data probe ) ) { T _ → {} F _ → { ^ F } }
+    ?? ( dir_remove ( string_data probe ) ) { T _ → { ^ T } F _ → { ^ F } }
 }
