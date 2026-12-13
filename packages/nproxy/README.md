@@ -75,6 +75,16 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   not load (a key that is not the certificate's, a file half written) is
   logged and the old pair stays. `nproxy -t` loads every pair, so it
   also catches a key that does not match its certificate.
+- **Certificates from an ACME CA (Let's Encrypt).** A server with
+  `tls_acme = true` gets its certificate from the CA named in `[acme]`
+  (RFC 8555): an account (its key made on first start and kept), an order
+  for all of the server's names, each proved over http-01 (answered on
+  the plain address before any location), and the certificate written to
+  the state directory, its key owner-only. It is renewed in the CA's
+  renewal window (ARI, RFC 9773) or two thirds into its life, and served
+  from the next connection on, as any renewal. Until the first one
+  arrives a self-signed certificate is shown. A failure is logged and
+  tried again after a minute, then less often, up to hourly.
 - **Strict HTTP/1.1.** Request smuggling is refused at the parser:
   `Content-Length` together with `Transfer-Encoding`, differing
   `Content-Length`s, unknown codings, whitespace before a colon, line
@@ -251,6 +261,17 @@ location = [
 [[server]]
 listen = ["0.0.0.0:80"]
 location = [ { path = "/", return = 308, location = "https://example.com/" } ]
+
+[acme]                                       # certificates from a CA, for servers with tls_acme
+directory = "https://acme-v02.api.letsencrypt.org/directory"
+email = "ops@example.com"
+state = "/var/lib/nproxy/acme"
+
+[[server]]                                   # its certificate issued and renewed by [acme]
+listen = ["0.0.0.0:443"]
+server_name = ["blog.example.net", "www.blog.example.net"]
+tls_acme = true                              # the CA proves each name on port 80 (http-01)
+location = [ { path = "/", proxy_pass = "app" } ]
 
 [[server]]                                   # another site on the same address: its own certificate (SNI)
 listen = ["0.0.0.0:443"]
@@ -436,6 +457,11 @@ TLS (the hybrid group and the ML-DSA certificate, through
 its own certificate over HTTP/1.1, HTTP/2 and HTTP/3, a certificate
 renewed on disk under a live connection, the access log and the graceful
 stop.
+
+`tests/acme_test.sh` runs nproxy against pebble, Let's Encrypt's test CA
+(`PEBBLE_DIR` names its binaries and test certificates): a certificate
+issued over http-01 for two names, renewed when due by the same process,
+and kept across a restart.
 
 ## Layout
 

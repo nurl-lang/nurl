@@ -13,7 +13,13 @@
 // (and whose key is its certificate's) is served from the next
 // connection on; a handshake under way keeps the one it began with, so
 // nothing is dropped. A pair that does not load is reported and the old
-// one stays until the files change again.
+// one stays until the files change again — reported after a second look
+// a second later, so a renewal caught between writing its key and its
+// certificate is not taken for a broken one.
+//
+// A tls_acme server's pair (acme.nu) not issued yet — its files missing —
+// is a self-signed certificate for its first name, made at start; the
+// issued one replaces it as any renewal does.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -21,6 +27,7 @@ $ `stdlib/std/fs.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/net.nu`
 $ `stdlib/std/tls_server.nu`
+$ `stdlib/std/x509_gen.nu`
 $ `config.nu`
 
 // One pair as configured, the files' state when it was last read
@@ -32,6 +39,7 @@ $ `config.nu`
     String pq_key
     i stamp
     TlsCertSet set
+    i tried  // the files' state when they last failed to load, once, unreported
 }
 
 : Certs {
@@ -85,6 +93,16 @@ $ `config.nu`
     ^ m
 }
 
+// Until a tls_acme server's first certificate is issued: a self-signed
+// one for `name`.
+@ __ct_placeholder String name → !TlsCertSet NetErr {
+    : X509SelfSigned ss ( x509_selfsigned_p256 ( string_data name ) 7 )
+    ?? ( tls_ident_pem . ss cert_pem . ss key_pem ) {
+        T id → { ^ @ !TlsCertSet NetErr { T ( tls_cert_set id @ ?( Arc TlsIdent ) { F } ) } }
+        F e → { ^ @ !TlsCertSet NetErr { F e } }
+    }
+}
+
 @ __ct_load String cert String key String pq_cert String pq_key → !TlsCertSet NetErr {
     ^ ( tls_cert_set_load ( string_data cert ) ( string_data key ) ( string_data pq_cert ) ( string_data pq_key ) )
 }
@@ -101,9 +119,17 @@ $ `config.nu`
         = k + k 1
     }
     : i stamp ( __ct_stamp . v tls_cert . v tls_key . v tls_pq_cert . v tls_pq_key )
-    ?? ( __ct_load . v tls_cert . v tls_key . v tls_pq_cert . v tls_pq_key ) {
+    : !TlsCertSet NetErr r ( __ct_load . v tls_cert . v tls_key . v tls_pq_cert . v tls_pq_key )
+    // (an ACME pair not issued yet: the placeholder, stamp 0 — the issued
+    // files, when they come, are a change)
+    : b wait & . v acme == stamp 0
+    : !TlsCertSet NetErr got ?? r {
+        T set → @ !TlsCertSet NetErr { T set }
+        F e → ? wait ( __ct_placeholder ( vec_at [String] . v names 0 ) ) @ !TlsCertSet NetErr { F e }
+    }
+    ?? got {
         T set → {
-            ( vec_push [CertPair] pairs @ CertPair { ( string_clone . v tls_cert ) ( string_clone . v tls_key ) ( string_clone . v tls_pq_cert ) ( string_clone . v tls_pq_key ) stamp set } )
+            ( vec_push [CertPair] pairs @ CertPair { ( string_clone . v tls_cert ) ( string_clone . v tls_key ) ( string_clone . v tls_pq_cert ) ( string_clone . v tls_pq_key ) stamp set 0 } )
             ^ @ !i String { T n }
         }
         F e → { ^ @ !i String { F ( __ct_load_err . v tls_cert . v tls_key . v tls_pq_cert . v tls_pq_key e ) } }
@@ -198,17 +224,22 @@ $ `config.nu`
                 T set → {
                     ( nurl_eprint `nproxy: certificate reloaded: ` )
                     ( nurl_eprintln ( string_data . p cert ) )
-                    ( vec_put [CertPair] . c pairs k @ CertPair { ( string_clone . p cert ) ( string_clone . p key ) ( string_clone . p pq_cert ) ( string_clone . p pq_key ) st set } )
+                    ( vec_put [CertPair] . c pairs k @ CertPair { ( string_clone . p cert ) ( string_clone . p key ) ( string_clone . p pq_cert ) ( string_clone . p pq_key ) st set 0 } )
                     = changed + changed 1
                 }
                 F e → {
-                    : String m ( __ct_load_err . p cert . p key . p pq_cert . p pq_key e )
-                    ( nurl_eprint `nproxy: ` )
-                    ( nurl_eprint ( string_data m ) )
-                    ( nurl_eprintln `; the one loaded before stays` )
-                    // not again until the files change again
                     : TlsCertSet keep ( tls_cert_set . . p set id . . p set pq )
-                    ( vec_put [CertPair] . c pairs k @ CertPair { ( string_clone . p cert ) ( string_clone . p key ) ( string_clone . p pq_cert ) ( string_clone . p pq_key ) st keep } )
+                    // the first failure of these files: looked at again
+                    // next time, unreported (a renewal between its writes)
+                    : b again & ! force != st . p tried
+                    ? ! again {
+                        : String m ( __ct_load_err . p cert . p key . p pq_cert . p pq_key e )
+                        ( nurl_eprint `nproxy: ` )
+                        ( nurl_eprint ( string_data m ) )
+                        ( nurl_eprintln `; the one loaded before stays` )
+                    } {}
+                    // (reported: not again until the files change again)
+                    ( vec_put [CertPair] . c pairs k @ CertPair { ( string_clone . p cert ) ( string_clone . p key ) ( string_clone . p pq_cert ) ( string_clone . p pq_key ) ? again . p stamp st keep st } )
                 }
             }
         } {}

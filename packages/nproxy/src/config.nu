@@ -35,6 +35,19 @@
 // Inside a quoted string the value is escaped, so it cannot end the
 // string; comments are not looked at.
 //
+//   [acme]                          # certificates from a CA (RFC 8555)
+//   directory = "https://acme-v02.api.letsencrypt.org/directory"
+//   email = "ops@example.com"       # optional: the CA's contact for the account
+//   state = "/var/lib/nproxy/acme"  # the account key and the certificates
+//   # A server with tls_acme = true has its certificate issued, and renewed,
+//   # by this CA: <state>/<first server_name>.crt and .key. Every name of
+//   # the server is proved over http-01, so the CA must reach this proxy on
+//   # port 80 for each name (a plain address; the answers come before any
+//   # location). Until the first certificate arrives, a self-signed one is
+//   # shown. Renewal follows the CA's renewal window (RFC 9773, ARI) when it
+//   # has one, else two thirds into the certificate's life; a renewed pair
+//   # is served from the next connection on.
+//
 //   [[upstream]]
 //   name = "app"
 //   servers = ["127.0.0.1:8081", "127.0.0.1:8082"]
@@ -57,6 +70,7 @@
 //   tls_key = "ec.key"
 //   tls_pq_cert = "mldsa.pem"       # optional ML-DSA leaf beside it
 //   tls_pq_key = "mldsa.key"
+//   # tls_acme = true               # instead of tls_cert / tls_key: from [acme]
 //   # Several servers may share a TLS address, each with its own
 //   # certificate: a client is shown the one whose server_name matches
 //   # the name it asks for (SNI) — exactly, else the longest *.suffix —
@@ -112,6 +126,7 @@ $ `stdlib/ext/env.nu`
     String tls_key
     String tls_pq_cert
     String tls_pq_key
+    b acme  // tls_cert / tls_key are kept by the ACME client (acme.nu)
 }
 
 : UpServer {
@@ -166,6 +181,10 @@ $ `stdlib/ext/env.nu`
     b http3  // HTTP/3: a UDP listener beside every TLS address, offered by Alt-Svc
     i ws_idle_ms  // a WebSocket (upgrade) tunnel with no byte either way this long is closed
     b strict_sni  // TLS: refuse a client whose name (SNI) no server on its address has
+    String acme_directory  // [acme]: the CA's directory URL, "" for no ACME
+    String acme_email
+    String acme_state  // the directory the account key and the certificates are kept in
+    b acme_on  // a server has tls_acme
     ( Vec Upstream ) upstreams
     ( Vec CacheZone ) caches
     ( Vec VServer ) servers
@@ -404,7 +423,9 @@ $ `stdlib/ext/env.nu`
     }
 }
 
-@ __cf_spec_root → s { ^ `global:T upstream:A cache:A server:A ` }
+@ __cf_spec_root → s { ^ `global:T acme:T upstream:A cache:A server:A ` }
+
+@ __cf_spec_acme → s { ^ `directory:s email:s state:s ` }
 
 @ __cf_spec_cache → s { ^ `name:s max_mem:p max_entries:p max_object:p heuristic_max_s:i lock_timeout_ms:p path:s max_disk:p ignore_cache_control:b default_ttl_s:i min_uses:p ` }
 
@@ -414,7 +435,7 @@ $ `stdlib/ext/env.nu`
     ^ `name:s servers:S balance:s keepalive:i keepalive_timeout_ms:p connect_timeout_ms:p read_timeout_ms:p max_fails:i fail_timeout_ms:p `
 }
 
-@ __cf_spec_server → s { ^ `listen:S server_name:S tls_cert:s tls_key:s tls_pq_cert:s tls_pq_key:s location:A ` }
+@ __cf_spec_server → s { ^ `listen:S server_name:S tls_cert:s tls_key:s tls_pq_cert:s tls_pq_key:s tls_acme:b location:A ` }
 
 @ __cf_spec_location → s { ^ `path:s exact:s proxy_pass:s root:s alias:s index:s return:i body:s location:s websocket:b cache:s purge:s ` }
 
@@ -725,6 +746,30 @@ $ `stdlib/ext/env.nu`
     ^ -1
 }
 
+// A tls_acme server's files: "<state>/<first server_name>" (the caller
+// adds .crt and .key). Err: what keeps it from ACME — no [acme], a
+// certificate of its own, no name, or a name http-01 cannot prove.
+@ __cf_acme_server String dir String state ( Vec String ) names String cert String key → !String String {
+    ? == ( string_len dir ) 0 { ^ @ !String String { F ( string_from `tls_acme needs an [acme] table` ) } } {}
+    ? | > ( string_len cert ) 0 > ( string_len key ) 0 { ^ @ !String String { F ( string_from `tls_acme and tls_cert / tls_key: one or the other` ) } } {}
+    : i n ( vec_len [String] names )
+    ? == n 0 { ^ @ !String String { F ( string_from `tls_acme needs a server_name` ) } } {}
+    : ~ i k 0
+    ~ < k n {
+        : String nm ( vec_at [String] names k )
+        ? | ( string_starts_with nm `*` ) ! ( __cf_host_name nm ) {
+            : String m ( string_from `tls_acme: a CA proves each name over http-01, not this one: ` )
+            ( string_append m nm )
+            ^ @ !String String { F m }
+        } {}
+        = k + k 1
+    }
+    : String base ( string_clone state )
+    ? ! ( string_ends_with base `/` ) { ( string_push_str base `/` ) } {}
+    ( string_append base ( vec_at [String] names 0 ) )
+    ^ @ !String String { T base }
+}
+
 @ config_parse s text → !Config String {
     : TomlValue root ?? ( toml_parse text ) {
         T v → v
@@ -737,6 +782,15 @@ $ `stdlib/ext/env.nu`
     // (a deadline the runtime adds to its clock: thirty days is past any
     // tunnel's use and far from overflowing)
     ? > ( __cf_int g `websocket_idle_timeout_ms` 3600000 ) 2592000000 { ^ ( __cf_err `websocket_idle_timeout_ms is at most 2592000000 (30 days)` `` ) } {}
+    : TomlValue am ?? ( toml_get root `acme` ) { T v → v F _ → @ TomlValue { TTable ( vec_new [TomlEntry] ) } }
+    ?? ( __cf_check am ( __cf_spec_acme ) `acme` ) { T _ → {} F m → { ^ @ !Config String { F m } } }
+    : String acme_dir ( __cf_str am `directory` `` )
+    : String acme_state ( __cf_str am `state` `` )
+    ? & ( __cf_has root `acme` ) | == ( string_len acme_dir ) 0 == ( string_len acme_state ) 0 {
+        ^ ( __cf_err `[acme] needs directory (the CA's URL) and state (where its files are kept)` `` )
+    } {}
+    : ~ b any_acme F
+    : ~ b any_plain F
     : ( Vec Upstream ) ups ?? ( __cf_upstreams root ) { T u → u F m → { ^ @ !Config String { F m } } }
     : ( Vec CacheZone ) caches ?? ( __cf_caches root ) { T z → z F m → { ^ @ !Config String { F m } } }
     : ( Vec VServer ) servers ( vec_new [VServer] )
@@ -783,8 +837,21 @@ $ `stdlib/ext/env.nu`
             ( vec_push [String] names nm )
             = j + j 1
         }
-        : String cert ( __cf_str t `tls_cert` `` )
-        : String key ( __cf_str t `tls_key` `` )
+        : b acme ( __cf_bool t `tls_acme` F )
+        : ~ String cert ( __cf_str t `tls_cert` `` )
+        : ~ String key ( __cf_str t `tls_key` `` )
+        ? acme {
+            ?? ( __cf_acme_server acme_dir acme_state names cert key ) {
+                T base → {
+                    = cert ( string_clone base )
+                    ( string_push_str cert `.crt` )
+                    = key base
+                    ( string_push_str key `.key` )
+                }
+                F m → { ^ @ !Config String { F m } }
+            }
+            = any_acme T
+        } {}
         : b tls > ( string_len cert ) 0
         // a certificate and its key, both or neither: half of one would
         // otherwise make an HTTPS address a plain one
@@ -794,9 +861,10 @@ $ `stdlib/ext/env.nu`
         : b pq > ( string_len pq_cert ) 0
         ? != pq > ( string_len pq_key ) 0 { ^ ( __cf_err `tls_pq_cert and tls_pq_key go together` `` ) } {}
         ? & pq ! tls { ^ ( __cf_err `tls_pq_cert needs a classical tls_cert beside it` `` ) } {}
+        = any_plain | any_plain ! tls
         : i sidx ( vec_len [VServer] servers )
         ( vec_push [VServer] servers @ VServer {
-            names ( __cf_order_locs locs ) cert key pq_cert pq_key
+            names ( __cf_order_locs locs ) cert key pq_cert pq_key acme
         } )
         : ( Vec String ) addrs ( __cf_strs t `listen` )
         ? == ( vec_len [String] addrs ) 0 {
@@ -831,6 +899,8 @@ $ `stdlib/ext/env.nu`
         }
         = k + k 1
     }
+    // the CA asks for its http-01 answer over plain HTTP (port 80)
+    ? & any_acme ! any_plain { ^ ( __cf_err `tls_acme needs a plain address (port 80) for the CA's http-01 challenge` `` ) } {}
     ^ @ !Config String { T @ Config {
             ( __cf_str g `access_log` `-` )
             ( __cf_int g `client_idle_timeout_ms` 60000 )
@@ -842,6 +912,7 @@ $ `stdlib/ext/env.nu`
             ( __cf_bool g `http3` T )
             ( __cf_int g `websocket_idle_timeout_ms` 3600000 )
             ( __cf_bool g `strict_sni` F )
+            acme_dir ( __cf_str am `email` `` ) acme_state any_acme
             ups caches servers listens
         } }
 }

@@ -64,6 +64,7 @@ $ `stdlib/std/atomic.nu`
     // an idle one says GOAWAY at once
     ( Locked ( Vec Waker ) ) h2loops
     ( Vec Cache ) caches  // the response cache zones, as Config.caches
+    ( Locked ( Vec String ) ) acme_answers  // http-01 key authorizations an order waits on (autocert.nu)
 }
 
 : Cx {

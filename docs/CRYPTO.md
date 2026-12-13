@@ -40,6 +40,7 @@ Sources live in `stdlib/std/` (with JWT and SSH protocol helpers in `stdlib/ext/
 | X.509 | `x509`, `tls_verify`, `x509_gen`, `csr`, `pkey` | DER parser + chain/host/policy verification; generates self-signed P-256 and ML-DSA certificates; PKCS#10 requests; PEM private-key loading (SEC1 / PKCS#8 P-256, RSA, ML-DSA). `tls_verify` anchors to the system bundle, or to `$SSL_CERT_FILE` when set — which **replaces** the bundle rather than adding to it, matching OpenSSL, and fails closed with "no trust anchor" if the path is unreadable |
 | CSR | `csr` | PKCS#10 (RFC 2986) parser, generator (ECDSA P-256, Ed25519), self-signature verifier (ECDSA P-256, Ed25519, RSA, ML-DSA), and CA certificate issuance |
 | JWT & SSH | `ext/jwt`, `ext/http_jwt`, `ssh`, `ext/ssh_ed25519` | HS256, EdDSA (Ed25519), ES256 (ECDSA P-256 + SHA-256, RFC 7518 §3.1), HTTP bearer-auth middleware, OpenSSH key/signature handling |
+| ACME | `ext/acme` | certificates from a CA such as Let's Encrypt (RFC 8555): account, order, http-01, finalize with a P-256 CSR, the PEM chain; flattened JWS signed ES256; renewal in the CA's ARI window (RFC 9773) or at two thirds of the life; `x509_gen`'s `ec_p256_key_new` / `ec_p256_key_pem` make and keep its keys |
 | TLS | `tls` (client, 1.3 + 1.2 fallback), `tls_server` (1.3) | record layer, key schedule, handshake; the client offers `X25519MLKEM768` first |
 | Randomness | `random` (CSPRNG), `rng` (xoshiro256\*\*, **not** crypto) | |
 | Constant-time | `subtle` | length-independent secret comparison |
