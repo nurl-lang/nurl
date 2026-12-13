@@ -858,7 +858,23 @@ $ `cache.nu`
         } {}
         ? & eof ! whole { ^ } {}
     }
-    ? ! whole { ^ } {}
+    ? ! whole {
+        // stopped at the read cap: a final response proven larger than the
+        // zone takes (its Content-Length, or the chunk sizes announced so
+        // far — not the raw bytes) replaces the stale entry all the same,
+        // which goes
+        ? >= end 0 {
+            ?? ( hd_parse_response ( slice_from_vec [u] rb ) end hs ) {
+                T r2 → {
+                    : b final & >= . r2 status 200 < . r2 status 300
+                    : b big | > . r2 clen . c max_object & . r2 chunked > . cs0 data . c max_object
+                    ? & final big { ?? od { T d → { : b _r ( __pc_retire c fl d ) } F → {} } } {}
+                }
+                F _ → {}
+            }
+        } {}
+        ^
+    } {}
     : ( Slice u ) all ( slice_from_vec [u] rb )
     : RespHead r ?? ( hd_parse_response all end hs ) { T x → x F _ → { ^ } }
     ? & . fl reval == . r status 304 {
