@@ -94,7 +94,12 @@ contains "hit: Age" "$hh" "Age: "
 contains "hit: Content-Length" "$hh" "Content-Length: 8"
 expect "hit: the upstream asked once" "$(stats 0)" "count 1"
 expect "HEAD answered from the GET's entry" "$(curl -s -I "$H/c/fresh" | tr -d '\r' | head -1)" "HTTP/1.1 200 X"
-expect "HEAD: no body" "$(curl -s -I "$H/c/fresh" | tr -d '\r' | tail -c 1 | od -An -c | tr -d ' ')" "\\n"
+# (a raw exchange: nothing may follow the head's blank line)
+exec 3<>"/dev/tcp/127.0.0.1/$P_HTTP"
+printf 'HEAD /c/fresh HTTP/1.1\r\nHost: 127.0.0.1:%s\r\nConnection: close\r\n\r\n' "$P_HTTP" >&3
+raw="$(cat <&3 | od -An -c | tr -d ' \n')"
+exec 3<&-
+case "$raw" in *'\r\n\r\n') ok "HEAD: nothing after the head" ;; *) fail "HEAD: bytes after the head: $raw" ;; esac
 expect "If-None-Match answered from the cache" "$(curl -s -o /dev/null -w '%{http_code}' -H 'If-None-Match: "f"' "$H/c/fresh")" "304"
 expect "…and a weak tag matches" "$(curl -s -o /dev/null -w '%{http_code}' -H 'If-None-Match: W/"f"' "$H/c/fresh")" "304"
 expect "…a tag that differs gets the body" "$(body -H 'If-None-Match: "g"' "$H/c/fresh")" "fresh 1"
@@ -111,12 +116,12 @@ expect "vary: gzip again" "$(body -H 'Accept-Encoding: gzip' "$H/c/vary")" "vary
 expect "vary: br" "$(body -H 'Accept-Encoding: br' "$H/c/vary")" "vary br 2"
 expect "vary: gzip still" "$(body -H 'Accept-Encoding:   gzip ' "$H/c/vary")" "vary gzip 1"
 
-# coalescing: 50 concurrent misses on one key, one upstream request
+# coalescing: 100 concurrent misses on one key, one upstream request
 CP=()
-for i in $(seq 1 50); do curl -s -m 20 -o "$W/slow.$i" "$H/c/slow" & CP+=($!); done
+for i in $(seq 1 100); do curl -s -m 20 -o "$W/slow.$i" "$H/c/slow" & CP+=($!); done
 # (only the clients: a bare wait would wait for the servers too)
 for p in "${CP[@]}"; do wait "$p"; done
-expect "coalescing: one upstream request for 50 misses" "$(stats 3)" "count 1"
+expect "coalescing: one upstream request for 100 misses" "$(stats 3)" "count 1"
 expect "coalescing: every client got the body" "$(cat "$W"/slow.* | sort -u)" "slow 1"
 
 # never stored

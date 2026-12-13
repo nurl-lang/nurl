@@ -82,7 +82,8 @@ $ `../../src/chunked.nu`
         ( bytes_extend_str out `\r\n` )
     } {}
     ( bytes_extend_str out `\r\n` )
-    ( bytes_extend_bytes out body )
+    // (a HEAD's answer, and a 304's, end with the head)
+    ? ! nobody { ( bytes_extend_bytes out body ) } {}
     ?? ( tcp_write_all c out ) { T _ → { ^ T } F _ → { ^ F } }
 }
 

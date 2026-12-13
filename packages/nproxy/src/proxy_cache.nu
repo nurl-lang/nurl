@@ -37,6 +37,8 @@ $ `cache.nu`
     i req_time  // seconds: when the upstream request went
     i rqn  // the kept request head's field count
     i limit
+    i token  // the fill's busy mark
+    b inval  // an unsafe method: a final non-error response invalidates CFillD.key
     CReq cr
     ChunkScan dcs
 }
@@ -54,7 +56,7 @@ $ `cache.nu`
 }
 
 @ pc_none → CFill {
-    ^ @ CFill { F F F F F -1 0 0 0 0 @ CReq { ( cc_new ) F F F F } ( ck_new ) }
+    ^ @ CFill { F F F F F -1 0 0 0 0 0 F @ CReq { ( cc_new ) F F F F } ( ck_new ) }
 }
 
 @ pc_data_new → CFillD {
@@ -66,7 +68,7 @@ $ `cache.nu`
 // A fill's busy mark goes when the request is done with the key, by
 // whichever way it leaves: stored, refused, failed, or a panic. (Empty
 // for a request that fills nothing.)
-: CGuardD { ( Locked CZone ) z String rkey }
+: CGuardD { ( Locked CZone ) z String rkey i token }
 
 : CGuard { ? CGuardD d }
 
@@ -74,8 +76,7 @@ $ `cache.nu`
     ?? . g d {
         T x → {
             ( locked_update [CZone] . x z \ inout CZone z → v {
-                : i bi ( ch_busy_index z ( string_data . x rkey ) )
-                ? >= bi 0 { : ?CBusy _g ( vec_remove [CBusy] . z busy bi ) } {}
+                ( ch_unbusy_in z ( string_data . x rkey ) . x token )
             } )
         }
         F → {}
@@ -87,7 +88,7 @@ $ `cache.nu`
     ^ ?? od {
         T d → {
             : Cache c ( vec_at [Cache] . rt caches . fl ci )
-            @ CGuard { @ ?CGuardD { T @ CGuardD { ( Locked_share [CZone] . c z ) ( bytes_to_str . d rkey ) } } }
+            @ CGuard { @ ?CGuardD { T @ CGuardD { ( Locked_share [CZone] . c z ) ( bytes_to_str . d rkey ) . fl token } } }
         }
         F → @ CGuard { @ ?CGuardD { F } }
     }
@@ -96,13 +97,15 @@ $ `cache.nu`
 // ── answering from the cache ──────────────────────────────────────
 
 // Do the request's conditionals (If-None-Match, else If-Modified-Since)
-// say the client's copy is the stored one (RFC 9110 §13.2.2)?
-@ __pc_not_modified ( Slice u ) b ( Vec i ) hs CEntry e → b {
-    : i inm ( hd_find hs ( hd_kind_if_none_match ) )
-    ? >= inm 0 {
-        : ( Slice u ) v ( slice_window [u] b ( hd_value_off hs inm ) ( hd_value_len hs inm ) )
-        ? == 0 ( string_len . e etag ) { ^ F } {}
-        ^ ( __pc_etag_listed v ( slice_of_str ( string_data . e etag ) ) )
+// say the client's copy is the stored one (RFC 9110 §13.2.2)? Only a
+// stored 200 is answered so (RFC 9111 §4.3.2): a stored 404 or redirect
+// keeps its status.
+@ __pc_not_modified ( Slice u ) b ( Vec i ) hs i n CEntry e → b {
+    ? != . e status 200 { ^ F } {}
+    : ( Vec u ) tmp ( vec_new [u] )
+    // every If-None-Match line, as one list
+    ? ( ch_field b hs n `if-none-match` tmp ) {
+        ^ ( __pc_etag_listed ( slice_from_vec [u] tmp ) ( slice_of_str ( string_data . e etag ) ) )
     } {}
     : i ims ( hd_find hs ( hd_kind_if_modified_since ) )
     ? < ims 0 { ^ F } {}
@@ -112,22 +115,30 @@ $ `cache.nu`
     ^ & & >= since 0 >= lm 0 <= lm since
 }
 
-// Is `tag` in the If-None-Match list `v` (`*`, or a weak match)?
+// Is `tag` in the If-None-Match list `v`: `*` (any representation, with
+// an entity-tag or not), or a weak match? Entity-tags are read whole,
+// so a comma inside one's quotes is part of it.
 @ __pc_etag_listed ( Slice u ) v ( Slice u ) tag → b {
     : ( Slice u ) t ( __pc_opaque tag )
     : i n ( slice_len [u] v )
     : ~ i p 0
     ~ < p n {
         ~ & < p n | | == ( slice_byte v p ) 32 == ( slice_byte v p ) 9 == ( slice_byte v p ) 44 { = p + p 1 }
+        ? >= p n { break } {}
+        ? == ( slice_byte v p ) 42 { ^ T } {}
         : i a p
+        ? & < + p 1 n & == ( slice_byte v p ) 87 == ( slice_byte v + p 1 ) 47 { = p + p 2 } {}
+        ? & < p n == ( slice_byte v p ) 34 {
+            = p + p 1
+            ~ & < p n != ( slice_byte v p ) 34 { = p + p 1 }
+            ? < p n { = p + p 1 } {}
+        } {
+            ~ & < p n != ( slice_byte v p ) 44 { = p + p 1 }
+        }
+        : ( Slice u ) one ( slice_window [u] v a - p a )
+        ? & > ( slice_len [u] t ) 0 ( slice_bytes_eq ( __pc_opaque one ) t ) { ^ T } {}
+        // past anything up to the next comma
         ~ & < p n != ( slice_byte v p ) 44 { = p + p 1 }
-        : ~ i e p
-        ~ & > e a | == ( slice_byte v - e 1 ) 32 == ( slice_byte v - e 1 ) 9 { = e - e 1 }
-        ? > e a {
-            : ( Slice u ) one ( slice_window [u] v a - e a )
-            ? & == ( slice_len [u] one ) 1 == ( slice_byte one 0 ) 42 { ^ T } {}
-            ? ( slice_bytes_eq ( __pc_opaque one ) t ) { ^ T } {}
-        } {}
     }
     ^ F
 }
@@ -238,12 +249,13 @@ $ `cache.nu`
             : i age ( cache_age . e date . e age_value . e req_time . e resp_time ( now_seconds ) )
             : i v ( cache_decide . cr cc . e rc . e lifetime age . cr pragma )
             ? != v ( hc_validate ) {
-                : b bg & == v ( hc_swr ) . l fill
-                ? & . l fill ! bg { ( ch_unbusy c . l rkey ) } {}
+                : b bg & & == v ( hc_swr ) . l fill ! . . cr cc only_if_cached
+                ? & . l fill ! bg { ( ch_unbusy c . l rkey . l token ) } {}
                 ? bg {
                     // stale-while-revalidate (RFC 5861 §3): this request's
                     // fill mark goes to a background revalidation
                     = . fl fill T
+                    = . fl token . l token
                     = . fl has_old T
                     = . fl gen . l gen
                     = . fl reval | > ( string_len . e etag ) 0 > ( string_len . e lastmod ) 0
@@ -252,19 +264,20 @@ $ `cache.nu`
                     ( vec_push [CEntry] . d old ( ch_dup e ) )
                     ( __pc_keep_request fl d b h . cx hs )
                 } {}
-                : b nm & . cr cond ( __pc_not_modified b . cx hs e )
+                : b nm & . cr cond ( __pc_not_modified b . cx hs . h nhdr e )
                 : b w ( pc_serve cx e age nm ho == close 2 )
                 ^ + ? w close 2 ? bg 2 0
             } {}
             // only-if-cached: a stored response that may not answer as it
             // is does not send the request on (§5.2.1.7)
             ? . . cr cc only_if_cached {
-                ? . l fill { ( ch_unbusy c . l rkey ) } {}
+                ? . l fill { ( ch_unbusy c . l rkey . l token ) } {}
                 : b _w5 ( sv_simple cx 504 `` `` T ho )
                 ^ 2
             } {}
             ? . l fill {
                 = . fl fill T
+                = . fl token . l token
                 = . fl has_old T
                 = . fl gen . l gen
                 = . fl reval | > ( string_len . e etag ) 0 > ( string_len . e lastmod ) 0
@@ -278,12 +291,13 @@ $ `cache.nu`
             ? ! want { ^ 0 } {}
         } {}
         ? . . cr cc only_if_cached {
-            ? . l fill { ( ch_unbusy c . l rkey ) } {}
+            ? . l fill { ( ch_unbusy c . l rkey . l token ) } {}
             : b _w ( sv_simple cx 504 `` `` T ho )
             ^ 2
         } {}
         ? & == . l found 0 . l fill {
             = . fl fill T
+            = . fl token . l token
             = . fl gen . l gen
             ( __pc_set_rkey d . l rkey )
             ( __pc_keep_request fl d b h . cx hs )
@@ -540,8 +554,28 @@ $ `cache.nu`
         0 ( arc_new [( Vec u )] head ) ( arc_clone [( Vec u )] . o body ) . o status . fl req_time now date agev life rc
         etag lastmod size ( string_new ) 0 ( string_clone . o file ) . o boff . o blen
     }
-    ( ch_store_at c . d key ( bytes_to_str . d rkey ) ( ch_dup e ) )
+    // stored again only while it may be (§3): a 304 that makes it
+    // private or no-store, sets a cookie, or changes its Vary, takes it out
+    : b cookie ( ch_field mb mhs mn `set-cookie` tmp )
+    : b nv ( ch_field mb mhs mn `vary` tmp )
+    : String nvary ? nv ( bytes_to_str tmp ) ( string_new )
+    : String ovary ( __pc_head_field ( arc_get [( Vec u )] . o head ) `vary` )
+    : b vstar & nv ( cache_vary_star ( slice_of_str ( string_data nvary ) ) )
+    : b ok & ( cache_storable T . o status . . fl cr cc rc has_exp . . fl cr auth cookie vstar ) != 0 ( nurl_str_eq ( string_data nvary ) ( string_data ovary ) )
+    ? ok { ( ch_store_at c . d key ( bytes_to_str . d rkey ) ( ch_dup e ) ) } { ( ch_drop c ( bytes_to_str . d rkey ) ) }
     ^ e
+}
+
+// The value of field `lname` in a stored head (its lines joined), "".
+@ __pc_head_field ( Vec u ) head s lname → String {
+    : ( Vec u ) hb ( vec_new [u] )
+    ( bytes_extend_bytes hb head )
+    ( bytes_extend_str hb `\r\n` )
+    : ( Vec i ) hs ( vec_new [i] )
+    : i n ?? ( hd_parse_response ( slice_from_vec [u] hb ) ( vec_len [u] hb ) hs ) { T x → . x nhdr F _ → 0 }
+    : ( Vec u ) tmp ( vec_new [u] )
+    ? ( ch_field ( slice_from_vec [u] hb ) hs n lname tmp ) { ^ ( bytes_to_str tmp ) } {}
+    ^ ( string_new )
 }
 
 // A stored head (`old`: status line and fields, CRLF each) with a 304's
@@ -663,7 +697,7 @@ $ `cache.nu`
 @ pc_guard_c Cache c CFill fl ? CFillD od → CGuard {
     ? ! . fl fill { ^ @ CGuard { @ ?CGuardD { F } } } {}
     ^ ?? od {
-        T d → @ CGuard { @ ?CGuardD { T @ CGuardD { ( Locked_share [CZone] . c z ) ( bytes_to_str . d rkey ) } } }
+        T d → @ CGuard { @ ?CGuardD { T @ CGuardD { ( Locked_share [CZone] . c z ) ( bytes_to_str . d rkey ) . fl token } } }
         F → @ CGuard { @ ?CGuardD { F } }
     }
 }
@@ -748,4 +782,16 @@ $ `cache.nu`
         } { ( pc_tee fl od body F ) }
     }
     ( pc_finish c fl od )
+}
+
+// An unsafe method's final response came, and it is not an error: the
+// key's stored responses are stale now (RFC 9111 §4.4), before its body
+// is pumped and whatever becomes of it.
+@ pc_invalidate Rt rt inout CFill fl ? CFillD od → v {
+    ? ! . fl inval { ^ } {}
+    = . fl inval F
+    ?? od {
+        T d → { : b _i ( ch_invalidate ( vec_at [Cache] . rt caches . fl ci ) . d key ) }
+        F → {}
+    }
 }

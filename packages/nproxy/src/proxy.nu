@@ -510,10 +510,15 @@ $ `proxy_cache.nu`
     : CGuard _cg ( pc_guard rt fl od )
     // a change through an unsafe method makes the key's entries stale
     // (RFC 9111 §4.4)
+    // (when its final response head comes: __px_response, pc_invalidate)
     : i mt0 . h method
     : b unsafe_m & >= ci 0 | | | == mt0 ( hd_method_post ) == mt0 ( hd_method_put ) == mt0 ( hd_method_delete ) == mt0 ( hd_method_patch )
-    : ( Vec u ) ikey ( vec_new [u] )
-    ? unsafe_m { ( ch_key . cx tls rbs h ikey ) } {}
+    ? unsafe_m {
+        = od @ ?CFillD { T ( pc_data_new ) }
+        ?? od { T d → { ( ch_key . cx tls rbs h . d key ) } F → {} }
+        = . fl inval T
+        = . fl ci ci
+    } {}
     ? ! ( __px_request_head cx rbs h cfg upg ) {
         ( sv_simple cx 400 `` `` T ho )
         ^ T
@@ -569,6 +574,9 @@ $ `proxy_cache.nu`
         }
         ? ! reused { ( tcp_set_timeout up . cfg read_ms ) } {}
         ( up_begin u k )
+        // (when the request went: the stored response's age counts the
+        // whole exchange, RFC 9111 §4.2.3)
+        = . fl req_time ( now_seconds )
         ? ! ( __px_send up . cx out ) {
             ( up_end u k )
             ? ! reused {
@@ -607,10 +615,8 @@ $ `proxy_cache.nu`
         ( vec_clear [u] . cx ub )
         : i got ( __px_read_head cx up )
         ? >= got 0 {
-            = . fl req_time ( now_seconds )
             : i r ( __px_response rt cx up h got rb upg offer wskey fl od )
             ( up_end u k )
-            ? & unsafe_m < . cx status 400 { : b _inv ( ch_invalidate ( vec_at [Cache] . rt caches ci ) ikey ) } {}
             // a broken response counts against the server, as a failed
             // connect does (a client that went away does not)
             ? != & r 4 0 { ( up_failed u cfg k ( monotonic_ms ) ) } {}
@@ -741,10 +747,11 @@ $ `proxy_cache.nu`
     } {}
     // a server error, answered with the stale entry where stale-if-error
     // allows (its body is not read: the upstream connection goes)
-    ? & . fl has_old >= . r status 500 {
+    ? & . fl has_old | | | == . r status 500 == . r status 502 == . r status 503 == . r status 504 {
         ? ( pc_stale_on_error cx fl od head_req ) { ^ 1 } {}
     } {}
     : b no_body | | head_req == . r status 204 == . r status 304
+    ? < . r status 400 { ( pc_invalidate rt fl od ) } {}
     // a body in a transfer coding nproxy does not decode; one with no
     // body may name it (a HEAD's, a 304's: RFC 9112 §6.1)
     ? & . r te_other ! no_body {

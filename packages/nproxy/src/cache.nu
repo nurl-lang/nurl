@@ -62,11 +62,12 @@ $ `config.nu`
 }
 
 // A key with a fill under way, since `at` (monotonic ms).
-: CBusy { String key i at }
+: CBusy { String key i at i token }
 
 : CZone {
     ( LruCache CEntry ) lru
     ( Vec CBusy ) busy
+    i next_token  // the fills' busy marks are told apart by a token
     i bytes
     // the disk tier's index: an entry per file, its body left in the file
     ( LruCache CEntry ) disk
@@ -86,7 +87,7 @@ $ `config.nu`
 
 // A zone, its disk tier read back from the files a run before left.
 @ ch_new CacheZone cfg → Cache {
-    : ~ CZone z @ CZone { ( lru_new [CEntry] . cfg max_entries ) ( vec_new [CBusy] ) 0 ( lru_new [CEntry] . cfg max_entries ) 0 }
+    : ~ CZone z @ CZone { ( lru_new [CEntry] . cfg max_entries ) ( vec_new [CBusy] ) 1 0 ( lru_new [CEntry] . cfg max_entries ) 0 }
     ? > ( string_len . cfg path ) 0 {
         ?? ( dir_create_all ( string_data . cfg path ) ) { T _ → {} F _ → {} }
         ( __ch_disk_load z . cfg path . cfg max_disk )
@@ -193,8 +194,12 @@ $ `config.nu`
     ~ < j nn {
         : ( Slice u ) name ( slice_window [u] vary ( vec_at [i] names * j 2 ) ( vec_at [i] names + * j 2 1 ) )
         : String lname ( ch_lower name )
-        ? ( ch_field b hs n ( string_data lname ) val ) {} { ( vec_clear [u] val ) }
-        ( cache_key_field out name ( slice_from_vec [u] val ) )
+        // (an absent field is not an empty one, §4.1: `!` marks absence)
+        ? ( ch_field b hs n ( string_data lname ) val ) { ( cache_key_field out name ( slice_from_vec [u] val ) ) } {
+            ( vec_push [u] out 10 )
+            ( bytes_extend_str out ( string_data lname ) )
+            ( vec_push [u] out 33 )
+        }
         = j + j 1
     }
 }
@@ -227,6 +232,7 @@ $ `config.nu`
     b fill  // this request fills the key: it was marked busy for it
     String rkey  // the response key (for the fill)
     i gen
+    i token  // the fill's busy mark (ch_unbusy removes only its own)
 }
 
 @ __ch_find CZone z s rk → ?CEntry {
@@ -286,35 +292,43 @@ $ `config.nu`
             }
         }
         : ~ b fill F
+        : ~ i tok 0
         ? want_fill {
             : i bi ( ch_busy_index z ( string_data rks ) )
             ? < bi 0 {
-                ( vec_push [CBusy] . z busy @ CBusy { ( string_clone rks ) now } )
+                = tok . z next_token
+                = . z next_token + tok 1
+                ( vec_push [CBusy] . z busy @ CBusy { ( string_clone rks ) now tok } )
                 = fill T
             } {
                 ? > - now . ( vec_at [CBusy] . z busy bi ) at lock_ms {
                     // a fill that took too long: this one takes it over
-                    : b _s ( vec_set [CBusy] . z busy bi @ CBusy { ( string_clone rks ) now } )
+                    = tok . z next_token
+                    = . z next_token + tok 1
+                    : b _s ( vec_set [CBusy] . z busy bi @ CBusy { ( string_clone rks ) now tok } )
                     = fill T
                 } {
                     ? == found 0 { = found 2 } {}
                 }
             }
         } {}
-        ( vec_push [CLook] res @ CLook { found e fill rks gen } )
+        ( vec_push [CLook] res @ CLook { found e fill rks gen tok } )
     } )
     ^ ?? ( vec_pop [CLook] res ) {
         T l → l
-        F → @ CLook { 0 ( ch_empty_entry ) F ( string_new ) 0 }
+        F → @ CLook { 0 ( ch_empty_entry ) F ( string_new ) 0 0 }
     }
 }
 
-// The fill of `rkey` is over (stored or not): its busy mark goes.
-@ ch_unbusy Cache c String rkey → v {
-    ( locked_update [CZone] . c z \ inout CZone z → v {
-        : i bi ( ch_busy_index z ( string_data rkey ) )
-        ? >= bi 0 { : ?CBusy _g ( vec_remove [CBusy] . z busy bi ) } {}
-    } )
+// The fill of `rkey` is over (stored or not): its busy mark goes — if it
+// is still its own (`token`), not one a later fill took over.
+@ ch_unbusy Cache c String rkey i token → v {
+    ( locked_update [CZone] . c z \ inout CZone z → v { ( ch_unbusy_in z ( string_data rkey ) token ) } )
+}
+
+@ ch_unbusy_in inout CZone z s rkey i token → v {
+    : i bi ( ch_busy_index z rkey )
+    ? & >= bi 0 == . ( vec_at [CBusy] . z busy bi ) token token { : ?CBusy _g ( vec_remove [CBusy] . z busy bi ) } {}
 }
 
 // ── storing ───────────────────────────────────────────────────────
@@ -325,6 +339,9 @@ $ `config.nu`
 @ ch_store Cache c ( Vec u ) key i gen String vary String rkey sink CEntry e → v {
     : i max . c max_bytes
     : String dk ( __ch_dkey key )
+    // a fill that began before the key's last invalidation is not stored:
+    // it would put back what the invalidation took away
+    ? < gen ( ch_gen c key ) { ^ } {}
     // to the disk tier first, outside the lock: a file per response
     : ( Vec CEntry ) dhold ( vec_new [CEntry] )
     ? > ( string_len . c path ) 0 { ( __ch_disk_write c key gen vary rkey e dhold ) } {}
@@ -333,28 +350,48 @@ $ `config.nu`
     : ( Vec String ) gone ( vec_new [String] )
     : i dmax . c max_disk
     ( locked_update [CZone] . c z \ inout CZone z → v {
-        : CEntry d @ CEntry {
-            1 ( arc_new [( Vec u )] ( vec_new [u] ) ) ( arc_new [( Vec u )] ( vec_new [u] ) ) 0 0 0 0 -1 0 ( cc_new )
-            ( string_new ) ( string_new ) 0 ( string_clone vary ) gen ( string_new ) 0 0
-        }
-        ?? ( lru_put [CEntry] . z lru ( string_data dk ) d ) { T old → { = . z bytes - . z bytes . old size } F → {} }
-        ?? ( vec_pop [CEntry] hold ) {
-            T x → {
-                : i sz . x size
-                ?? ( lru_put [CEntry] . z lru ( string_data rkey ) x ) { T old → { = . z bytes - . z bytes . old size } F → {} }
-                = . z bytes + . z bytes sz
+        // (asked again under the lock: an invalidation may have come
+        // while the file was written)
+        : ~ i cur -1
+        ?? ( lru_peek [CEntry] . z lru ( string_data dk ) ) { T d0 → { = cur . d0 gen } F → {} }
+        ? < gen cur {
+            ?? ( vec_pop [CEntry] dhold ) { T de → ( vec_push [String] gone ( string_clone . de file ) ) F → {} }
+        } {
+            ?? ( vec_pop [CEntry] hold ) {
+                T x → {
+                    : i sz . x size
+                    ?? ( lru_put [CEntry] . z lru ( string_data rkey ) x ) { T old → { = . z bytes - . z bytes . old size } F → {} }
+                    = . z bytes + . z bytes sz
+                }
+                F → {}
             }
-            F → {}
-        }
-        ~ > . z bytes max {
-            ?? ( lru_pop_oldest [CEntry] . z lru ) {
-                T old → { = . z bytes - . z bytes . old size }
-                F → { break }
+            // the descriptor after its response: the more recent of the two
+            // in the LRU, so it is not the first to go
+            : CEntry d @ CEntry {
+                1 ( arc_new [( Vec u )] ( vec_new [u] ) ) ( arc_new [( Vec u )] ( vec_new [u] ) ) 0 0 0 0 -1 0 ( cc_new )
+                ( string_new ) ( string_new ) 0 ( string_clone vary ) gen ( string_new ) 0 0
             }
+            ?? ( lru_put [CEntry] . z lru ( string_data dk ) d ) { T old → { = . z bytes - . z bytes . old size } F → {} }
+            ~ > . z bytes max {
+                ?? ( lru_pop_oldest [CEntry] . z lru ) {
+                    T old → { = . z bytes - . z bytes . old size }
+                    F → { break }
+                }
+            }
+            ?? ( vec_pop [CEntry] dhold ) { T de → ( __ch_disk_put z rkey de dmax gone ) F → {} }
         }
-        ?? ( vec_pop [CEntry] dhold ) { T de → ( __ch_disk_put z rkey de dmax gone ) F → {} }
     } )
     ( __ch_delete_files gone )
+}
+
+// The key's generation now (0 when it has no descriptor).
+@ ch_gen Cache c ( Vec u ) key → i {
+    : String dk ( __ch_dkey key )
+    : ( Vec i ) g ( vec_new [i] )
+    ( locked_update [CZone] . c z \ inout CZone z → v {
+        ?? ( lru_peek [CEntry] . z lru ( string_data dk ) ) { T d → { ( vec_push [i] g . d gen ) } F → {} }
+    } )
+    ^ ?? ( vec_pop [i] g ) { T x → x F → 0 }
 }
 
 // A change through an unsafe method (§4.4), or a purge: a new generation
@@ -382,7 +419,10 @@ $ `config.nu`
         }
         F → {}
     }
-    ? < gen 0 { ^ F } {}
+    // (no descriptor — aged out before its responses, or never there: the
+    // responses of generation 0 are what a lookup finds then)
+    : b had >= gen 0
+    ? ! had { = gen 0 } {}
     // the responses of generation `gen`: `r` gen ` ` key…
     : ( Slice u ) dks ( slice_of_str dk )
     : ( Vec u ) pre ( vec_new [u] )
@@ -391,18 +431,21 @@ $ `config.nu`
     ( vec_push [u] pre 32 )
     ( bytes_extend_slice pre ( slice_window [u] dks 1 - ( slice_len [u] dks ) 1 ) )
     : String ps ( bytes_to_str pre )
-    ( __ch_drop_prefix z ( string_data ps ) gone )
+    : i dropped ( __ch_drop_prefix z ( string_data ps ) gone )
+    // (a key with nothing stored under it is left as it is: no descriptor
+    // is made for it)
+    ? & ! had == dropped 0 { ^ F } {}
     : CEntry d @ CEntry {
         1 ( arc_new [( Vec u )] ( vec_new [u] ) ) ( arc_new [( Vec u )] ( vec_new [u] ) ) 0 0 0 0 -1 0 ( cc_new )
         ( string_new ) ( string_new ) 0 vary + gen 1 ( string_new ) 0 0
     }
     : ?CEntry _o ( lru_put [CEntry] . z lru dk d )
-    ^ T
+    ^ | had > dropped 0
 }
 
 // Every response whose key starts with `pre` goes, from both tiers; the
-// files of the disk tier's into `gone`.
-@ __ch_drop_prefix inout CZone z s pre ( Vec String ) gone → v {
+// files of the disk tier's into `gone`. The count.
+@ __ch_drop_prefix inout CZone z s pre ( Vec String ) gone → i {
     : ( Vec String ) mk ( vec_new [String] )
     ( lru_each [CEntry] . z lru \ s k CEntry e → v {
         ? != 0 ( nurl_str_starts k pre ) { ( vec_push [String] mk ( string_from k ) ) } {}
@@ -427,6 +470,7 @@ $ `config.nu`
         }
         = j + j 1
     }
+    ^ + ( vec_len [String] mk ) ( vec_len [String] dkk )
 }
 
 // A purge of every key that starts with `prefix`: the count of keys.
@@ -690,4 +734,21 @@ $ `config.nu`
         : ?CEntry _o ( lru_put [CEntry] . z lru ( string_data dk ) d )
     } {}
     ^ T
+}
+
+// A stored response taken out of both tiers (its file removed): one a
+// revalidation found no longer storable.
+@ ch_drop Cache c String rkey → v {
+    : ( Vec String ) gone ( vec_new [String] )
+    ( locked_update [CZone] . c z \ inout CZone z → v {
+        ?? ( lru_remove [CEntry] . z lru ( string_data rkey ) ) { T old → { = . z bytes - . z bytes . old size } F → {} }
+        ?? ( lru_remove [CEntry] . z disk ( string_data rkey ) ) {
+            T old → {
+                = . z dbytes - . z dbytes . old size
+                ( vec_push [String] gone ( string_clone . old file ) )
+            }
+            F → {}
+        }
+    } )
+    ( __ch_delete_files gone )
 }
