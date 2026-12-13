@@ -2272,6 +2272,7 @@ Four cases are built in:
 | `Cell` | ✓ | ✗ | a raw byte buffer with unsynchronised writes |
 | a library handle (§7.6) | ✓ | ✗ unless asserted | its copies are one state, changed in place |
 | a trait object `%Trait` | ✗ unless `: Send` | ✗ unless `: Send Sync` | its box holds any type implementing the trait |
+| a closure's capture by reference | ✗ | ✗ | a pointer into the frame that built the closure, which may end before another thread or fiber runs it |
 | everything else | ✓ | ✓ | unless a field says otherwise |
 
 A trait object's type does not say what its box holds, so the trait
@@ -2280,7 +2281,10 @@ answers for it: `% Job [T] : Send { … }` holds every type implementing
 and a `%Job` may then move; `: Send Sync` makes it Sync as well (h344).
 
 They are checked where a value crosses: `thread_spawn` and `spawn` (every
-capture must be Send), `chan_send` (the value must be Send), and `Arc T`
+capture must be Send — and a closure parameter a function hands to one,
+under its own name, another binding's or in a closure that captured it, puts
+the same question to each caller's closure where it is built: one that
+captures a binding by reference is refused there, AGORA-1220), `chan_send` (the value must be Send), and `Arc T`
 (T must be Send and Sync; an `ArcWeak T` upgrades to that `Arc` on another
 thread, so it is held to the same, and is as Sync as that `Arc` — a node's
 `?( ArcWeak Node )` back-edge may sit in a shared tree). `[T: Send]` bounds are answered by the
@@ -2837,10 +2841,15 @@ environment copies in what it only viewed: `nurl_closure_adopt` (a
 literal's environment, in place) and `nurl_closure_own_copy` (a binding's,
 in a copy) switch it to a second descriptor, `own`, whose `drop` and
 `clone` cover those captures too (h195). Only a capture with a Clone is
-copied in; one without, and what a captured closure views, stay views of
-the frame's values, which the owner then depends on (§2.11, h680–h688). The descriptor is
+copied in; one without stays a view of the frame's value, which the owner
+then depends on (§2.11, h680–h688). A closure the environment captured is
+adopted with it, in place — it is the environment's own copy — so what that
+closure viewed is copied in too, down the whole tree: a spawned closure that
+captured a borrowed closure parameter no longer reads the caller's
+`String` after the caller returned (AGORA-1220). The descriptor is
 `{ size, drop, clone, trace, own, adopt }`; `own` and `adopt` are null for
-an environment that already owns everything it captured.
+an environment that already owns everything it captured and captured no
+closure.
 
 **A closure binding reached through a pointer is such a place too.** An
 `inout` closure parameter, and a closure binding another closure captured
