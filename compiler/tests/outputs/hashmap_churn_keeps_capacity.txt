@@ -1,0 +1,8 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+live: 10
+capacity: stays small
+grown: 1000
+capacity: doubled to hold them

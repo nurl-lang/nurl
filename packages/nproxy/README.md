@@ -311,9 +311,19 @@ post-quantum handshakes, since oha's TLS stack only negotiates X25519.
 | HTTP, fixed answer, 256 connections | **155 100** (2.1 ms) | 130 600 (3.8 ms) |
 | HTTPS, fixed answer, 256 connections | **131 400** (2.6 ms) | 75 000 (6.5 ms) |
 | HTTPS, proxied, 256 connections | **77 100** (4.2 ms) | 47 300 (9.9 ms) |
+| HTTP, cache hit, 50 connections | **106 100** (1.3 ms) | 67 700 (**1.1 ms**) |
+| HTTP, cache hit, 256 connections | **105 700** (7.6 ms) | 67 900 (**4.3 ms**) |
 | TLS handshakes, X25519 + ECDSA (oha) | **9 580** | 4 510 |
 | TLS handshakes, X25519MLKEM768 + ECDSA | **7 290** | 4 110 |
 | TLS handshakes, X25519MLKEM768 + ML-DSA-65 | 4 310 | — |
+
+The cache rows store one 8-byte response (`max-age=60`) and ask for it
+200 000 times: nproxy's `[[cache]]` zone against nginx's `proxy_cache`,
+both warmed (`bench/cache_vs_nginx.sh`). nproxy answers more requests,
+and nginx's tail latency is lower. `bench/cache_soak.sh` holds the
+budgets under load: 120 s of requests, each for a new key (1.4 million
+misses, fills and evictions), grew nproxy's RSS by 7 MB against an 8 MB
+`max_mem`, and the disk tier stayed under its 16 MB `max_disk`.
 
 Both servers ran at about 300 % CPU in the handshake rows. For
 reference, the upstream alone serves about 146 000 requests a second

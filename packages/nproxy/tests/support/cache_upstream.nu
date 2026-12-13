@@ -17,6 +17,7 @@
 //   /c/big       max-age=60, 300 000 bytes (over the test zone's max_object)
 //   /c/swr       max-age=1, stale-while-revalidate=30, ETag "s" (never 304)
 //   /c/mid       max-age=60, 1 000 bytes: `0123456789` a hundred times (multipart ranges)
+//   /c/k/…       any path under it: max-age=60, 4 096 bytes (a key per path: the soak test)
 //   /stats/N     the count of route N (in the order above, from 0)
 // Any other path: 404.
 
@@ -179,16 +180,23 @@ $ `../../src/chunked.nu`
                 = ok ( __send c 200 `Cache-Control: max-age=60\r\n` big head_req )
             } {}
         } {
-            ? & > . h t_len 7 ( __is_stats t ) {
-                : ~ i which 0
-                : ~ i q 7
-                ~ & < q ( slice_len [u] t ) & >= ( slice_byte t q ) 48 <= ( slice_byte t q ) 57 {
-                    = which + * which 10 - ( slice_byte t q ) 48
-                    = q + q 1
-                }
-                : i got ? < which ( vec_len [Atomic] counts ) ( atomic_load ( vec_at [Atomic] counts which ) ) -1
-                = ok ( __send c 200 `` ( __body `count` got ) head_req )
-            } { = ok ( __send c 404 `` ( vec_new [u] ) head_req ) }
+            ? & > . h t_len 5 ( __is_prefix t `/c/k/` ) {
+                : ( Vec u ) kb ( vec_new [u] )
+                : ~ i q 0
+                ~ < q 4096 { ( vec_push [u] kb 107 ) = q + q 1 }
+                = ok ( __send c 200 `Cache-Control: max-age=60\r\n` kb head_req )
+            } {
+                ? & > . h t_len 7 ( __is_stats t ) {
+                    : ~ i which 0
+                    : ~ i q 7
+                    ~ & < q ( slice_len [u] t ) & >= ( slice_byte t q ) 48 <= ( slice_byte t q ) 57 {
+                        = which + * which 10 - ( slice_byte t q ) 48
+                        = q + q 1
+                    }
+                    : i got ? < which ( vec_len [Atomic] counts ) ( atomic_load ( vec_at [Atomic] counts which ) ) -1
+                    = ok ( __send c 200 `` ( __body `count` got ) head_req )
+                } { = ok ( __send c 404 `` ( vec_new [u] ) head_req ) }
+            }
         }
         ? ! ok { ^ v } {}
         ( bytes_drop_front rb bend )
@@ -203,6 +211,13 @@ $ `../../src/chunked.nu`
         ( vec_push [u] o # u ? < d 10 + 48 d + 87 d )
         = sh - sh 4
     }
+}
+
+@ __is_prefix ( Slice u ) t s pre → b {
+    : ( Slice u ) p ( slice_of_str pre )
+    : i n ( slice_len [u] p )
+    ? < ( slice_len [u] t ) n { ^ F } {}
+    ^ ( slice_bytes_eq ( slice_window [u] t 0 n ) p )
 }
 
 @ __is_stats ( Slice u ) t → b {

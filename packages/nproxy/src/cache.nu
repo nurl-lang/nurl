@@ -382,11 +382,7 @@ $ `config.nu`
             }
             // the descriptor after its response: the more recent of the two
             // in the LRU, so it is not the first to go
-            : CEntry d @ CEntry {
-                1 ( arc_new [( Vec u )] ( vec_new [u] ) ) ( arc_new [( Vec u )] ( vec_new [u] ) ) 0 0 0 0 -1 0 ( cc_new )
-                ( string_new ) ( string_new ) 0 ( string_clone vary ) gen ( string_new ) 0 0
-            }
-            ?? ( lru_put [CEntry] . z lru ( string_data dk ) d ) { T old → { = . z bytes - . z bytes . old size } F → {} }
+            ( __ch_put_desc z ( string_data dk ) ( string_clone vary ) gen )
             ~ > . z bytes max {
                 ?? ( lru_pop_oldest [CEntry] . z lru ) {
                     T old → { = . z bytes - . z bytes . old size }
@@ -450,11 +446,7 @@ $ `config.nu`
     // (a key with nothing stored under it is left as it is: no descriptor
     // is made for it)
     ? & ! had == dropped 0 { ^ F } {}
-    : CEntry d @ CEntry {
-        1 ( arc_new [( Vec u )] ( vec_new [u] ) ) ( arc_new [( Vec u )] ( vec_new [u] ) ) 0 0 0 0 -1 0 ( cc_new )
-        ( string_new ) ( string_new ) 0 vary + gen 1 ( string_new ) 0 0
-    }
-    : ?CEntry _o ( lru_put [CEntry] . z lru dk d )
+    ( __ch_put_desc z dk vary + gen 1 )
     ^ | had > dropped 0
 }
 
@@ -742,11 +734,7 @@ $ `config.nu`
     : ~ i have -1
     ?? ( lru_get [CEntry] . z lru ( string_data dk ) ) { T d → { = have . d gen } F → {} }
     ? > gen have {
-        : CEntry d @ CEntry {
-            1 ( arc_new [( Vec u )] ( vec_new [u] ) ) ( arc_new [( Vec u )] ( vec_new [u] ) ) 0 0 0 0 -1 0 ( cc_new )
-            ( string_new ) ( string_new ) 0 vary gen ( string_new ) 0 0
-        }
-        : ?CEntry _o ( lru_put [CEntry] . z lru ( string_data dk ) d )
+        ( __ch_put_desc z ( string_data dk ) vary gen )
     } {}
     ^ T
 }
@@ -766,4 +754,18 @@ $ `config.nu`
         }
     } )
     ( __ch_delete_files gone )
+}
+
+// A key's descriptor into the LRU. It counts against the byte budget as
+// a response does (its key, its Vary, and what an entry costs besides),
+// so a stream of new keys is held to max_mem too, not only to the entry
+// count. (The caller evicts, as for a response.)
+@ __ch_put_desc inout CZone z s dk String vary i gen → v {
+    : i sz + + ( nurl_str_len dk ) ( string_len vary ) 512
+    : CEntry d @ CEntry {
+        1 ( arc_new [( Vec u )] ( vec_new [u] ) ) ( arc_new [( Vec u )] ( vec_new [u] ) ) 0 0 0 0 -1 0 ( cc_new )
+        ( string_new ) ( string_new ) sz vary gen ( string_new ) 0 0
+    }
+    ?? ( lru_put [CEntry] . z lru dk d ) { T old → { = . z bytes - . z bytes . old size } F → {} }
+    = . z bytes + . z bytes sz
 }

@@ -22,7 +22,8 @@
 // Resize policy:
 //   First insert allocates cap=8.
 //   Resize when (len + tombstones + 1) * 4 ≥ cap * 3   (≈75% load factor).
-//   Resize doubles cap and rehashes only OCCUPIED slots — tombstones evaporate.
+//   Resize rehashes only OCCUPIED slots — tombstones evaporate — into twice the
+//   cap, or the same cap when the live entries fill at most half of it.
 //
 // Ownership:
 //   map_new / map_with_cap → owned HashMap, dropped (with its keys and
@@ -351,12 +352,17 @@ $ `stdlib/core/box.nu`
     ? == . c cap 0
     { ( __map_grow [K V] c 8 hash_fn ) }
     {}
-    // Resize if (len + tomb + 1) * 4 ≥ cap * 3 (≈75% load factor).
+    // Resize if (len + tomb + 1) * 4 ≥ cap * 3 (≈75% load factor) — to
+    // twice the size only when the live entries need it: when they would
+    // fill no more than half the table, the same size, which clears the
+    // tombstones. (Doubling every time, a map whose entries come and go —
+    // a cache, a connection table — grew without bound at a constant
+    // count: its tombstones, not its entries, filled each new table.)
     : i len0 . c len
     : i tomb0 . c tomb
     : i cap0 . c cap
     ? >= * + + len0 tomb0 1 4 * cap0 3
-    { ( __map_grow [K V] c * cap0 2 hash_fn ) }
+    { ( __map_grow [K V] c ? <= * + len0 1 2 cap0 cap0 * cap0 2 hash_fn ) }
     {}
 
     // Probe in (possibly resized) table.

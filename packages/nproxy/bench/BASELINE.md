@@ -389,3 +389,19 @@ Compile (setarch -R, IR only, same nurlc): packages/nproxy/src/main.nu
 9 722 422 860 → 10 321 504 316 instructions (+6.2 %), peak RSS
 95 184 → 100 364 KB, from the code it adds (ext/http_cache.nu,
 cache.nu, proxy_cache.nu, std/lru.nu): the compiler itself is unchanged.
+
+Cache hits against nginx 1.29's proxy_cache (bench/cache_vs_nginx.sh;
+3 workers each on cores 0-2, upstream on 3-5, oha on 6-11, 200 000
+requests for one stored 8-byte response):
+
+| | nproxy | nginx |
+|---|---:|---:|
+| 50 connections: req/s (p99) | 106 096 (1.3 ms) | 67 685 (1.1 ms) |
+| 256 connections: req/s (p99) | 105 694 (7.6 ms) | 67 894 (4.3 ms) |
+
+Soak (bench/cache_soak.sh, SOAK_SECONDS=120, max_mem 8 MB, max_disk
+16 MB, a new 4 KB key per request): 1 424 371 responses at 11 869 req/s;
+RSS 21 MB warm, 28 MB at most (+7 MB); the disk tier 15 MB at most,
+3 903 files. Before std/hashmap.nu cleared tombstones at the same size,
+the LRU's index doubled under the churn and the same run reached
++59 MB (and kept doubling).
