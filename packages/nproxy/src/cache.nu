@@ -95,7 +95,7 @@ $ `config.nu`
     : ~ CZone z @ CZone { ( lru_new [CEntry] . cfg max_entries ) ( vec_new [CBusy] ) 1 0 ( lru_new [CEntry] . cfg max_entries ) 0 ( lru_new [i] ? > . cfg min_uses 1 . cfg max_entries 1 ) }
     ? > ( string_len . cfg path ) 0 {
         ?? ( dir_create_all ( string_data . cfg path ) ) { T _ → {} F _ → {} }
-        ( __ch_disk_load z . cfg path . cfg max_disk )
+        ( __ch_disk_load z . cfg path . cfg max_disk . cfg max_mem )
     } {}
     ^ @ Cache { ( locked_new [CZone] z ) . cfg max_mem . cfg max_object . cfg heur_max . cfg lock_ms ( string_clone . cfg path ) . cfg max_disk . cfg ignore_cc . cfg default_ttl . cfg min_uses }
 }
@@ -351,7 +351,7 @@ $ `config.nu`
 // Store entry `e` under `rkey`, with the descriptor of `key` (Vary value
 // `vary`, generation `gen`). Older entries go until the zone is within
 // its byte budget.
-@ ch_store Cache c ( Vec u ) key i gen String vary String rkey sink CEntry e → v {
+@ ch_store Cache c ( Vec u ) key i gen String vary String rkey String bkey i token sink CEntry e → v {
     : i max . c max_bytes
     : String dk ( __ch_dkey key )
     // a fill that began before the key's last invalidation is not stored:
@@ -368,10 +368,32 @@ $ `config.nu`
         // (asked again under the lock: an invalidation may have come
         // while the file was written)
         : ~ i cur -1
-        ?? ( lru_peek [CEntry] . z lru ( string_data dk ) ) { T d0 → { = cur . d0 gen } F → {} }
-        ? < gen cur {
+        : ~ String curv ( string_new )
+        ?? ( lru_peek [CEntry] . z lru ( string_data dk ) ) {
+            T d0 → {
+                = cur . d0 gen
+                = curv ( string_clone . d0 vary )
+            }
+            F → {}
+        }
+        // …and a fill whose busy mark a later fill took over (past the lock
+        // timeout) is not stored either: that one's response is the newer
+        : i bi ( ch_busy_index z ( string_data bkey ) )
+        : b owner & >= bi 0 == . ( vec_at [CBusy] . z busy bi ) token token
+        ? | < gen cur ! owner {
             ?? ( vec_pop [CEntry] dhold ) { T de → ( vec_push [String] gone ( string_clone . de file ) ) F → {} }
         } {
+            // a new Vary rule retires the responses stored under the old
+            // one, in both tiers (a restart must not find them)
+            ? & >= cur 0 == 0 ( nurl_str_eq ( string_data curv ) ( string_data vary ) ) {
+                : ( Vec u ) pre ( vec_new [u] )
+                ( vec_push [u] pre 114 )
+                ( bytes_push_int pre gen )
+                ( vec_push [u] pre 32 )
+                ( bytes_extend_bytes pre key )
+                : String ps ( bytes_to_str pre )
+                : i _dropped ( __ch_drop_prefix z ( string_data ps ) gone )
+            } {}
             ?? ( vec_pop [CEntry] hold ) {
                 T x → {
                     : i sz . x size
@@ -389,10 +411,20 @@ $ `config.nu`
                     F → { break }
                 }
             }
-            ?? ( vec_pop [CEntry] dhold ) { T de → ( __ch_disk_put z rkey de dmax gone ) F → {} }
+            ?? ( vec_pop [CEntry] dhold ) { T de → ( __ch_disk_put z rkey de dmax gone ) F → {
+                    // no new file (its write failed): an older one of the
+                    // key's must not answer after memory lets this go
+                    ?? ( lru_remove [CEntry] . z disk ( string_data rkey ) ) {
+                        T old → {
+                            = . z dbytes - . z dbytes . old size
+                            ( vec_push [String] gone ( string_clone . old file ) )
+                        }
+                        F → {}
+                    }
+                } }
         }
     } )
-    ( __ch_delete_files gone )
+    : i _f ( __ch_delete_files gone )
 }
 
 // The key's generation now (0 when it has no descriptor).
@@ -409,15 +441,17 @@ $ `config.nu`
 // for the key, and the responses stored under the old one go, from
 // memory and from the disk tier (so they do not come back with the
 // files after a restart). T when the key had any.
-@ ch_invalidate Cache c ( Vec u ) key → b {
+@ ch_invalidate Cache c ( Vec u ) key → i {
     : String dk ( __ch_dkey key )
     : ( Vec i ) hit ( vec_new [i] )
     : ( Vec String ) gone ( vec_new [String] )
     ( locked_update [CZone] . c z \ inout CZone z → v {
         ? ( __ch_bump z ( string_data dk ) gone ) { ( vec_push [i] hit 1 ) } {}
     } )
-    ( __ch_delete_files gone )
-    ^ > ( vec_len [i] hit ) 0
+    // (a file that would not go would come back after a restart: that
+    // is no purge, -1)
+    ? > ( __ch_delete_files gone ) 0 { ^ -1 } {}
+    ^ ? > ( vec_len [i] hit ) 0 1 0
 }
 
 @ __ch_bump inout CZone z s dk ( Vec String ) gone → b {
@@ -499,7 +533,7 @@ $ `config.nu`
         }
         ( vec_push [i] n got )
     } )
-    ( __ch_delete_files gone )
+    ? > ( __ch_delete_files gone ) 0 { ^ -1 } {}
     ^ ?? ( vec_pop [i] n ) { T x → x F → 0 }
 }
 
@@ -603,10 +637,11 @@ $ `config.nu`
     ( bytes_extend_str f ( string_data rkey ) )
     : i boff ( vec_len [u] f )
     ( bytes_extend_bytes f body )
+    // (a name of its own for each file written: an older file of the same
+    // key, deleted late, can never be this one)
     : String name ( __ch_file_of c rkey )
     : String tmp ( string_clone name )
-    ( string_push_char tmp 46 )
-    ( string_push_int tmp ( nurl_realtime_ns ) )
+    ( string_append tmp ( string_from `.tmp` ) )
     ?? ( write_file_bytes ( string_data tmp ) f ) { T _ → {} F _ → { ^ } }
     ?? ( fs_rename ( string_data tmp ) ( string_data name ) ) { T _ → {} F _ → { : !v IoErr _d ( file_delete ( string_data tmp ) ) ^ } }
     ( vec_push [CEntry] out @ CEntry {
@@ -621,7 +656,30 @@ $ `config.nu`
     ( string_push_char name 47 )
     : String h ( sha256_hex ( string_data rkey ) )
     ( string_append name h )
+    ( string_push_char name 45 )
+    ( string_push_int name ( nurl_realtime_ns ) )
     ^ name
+}
+
+// Is `nm` a published file's name (64 hex digits, `-`, digits), or a
+// temporary one of ours (the same and `.tmp`)? 0 neither, 1 published,
+// 2 temporary.
+@ __ch_name_kind ( Slice u ) nm → i {
+    : i n ( slice_len [u] nm )
+    ? < n 66 { ^ 0 } {}
+    : ~ i k 0
+    ~ < k 64 {
+        : i c ( slice_byte nm k )
+        ? ! | & >= c 48 <= c 57 & >= c 97 <= c 102 { ^ 0 } {}
+        = k + k 1
+    }
+    ? != ( slice_byte nm 64 ) 45 { ^ 0 } {}
+    : ~ i p 65
+    ~ & < p n & >= ( slice_byte nm p ) 48 <= ( slice_byte nm p ) 57 { = p + p 1 }
+    ? == p 65 { ^ 0 } {}
+    ? == p n { ^ 1 } {}
+    ? & == - n p 4 ( slice_bytes_eq ( slice_window [u] nm p 4 ) ( slice_of_str `.tmp` ) ) { ^ 2 } {}
+    ^ 0
 }
 
 // An index entry into the disk tier, older ones dropped until it is
@@ -630,7 +688,13 @@ $ `config.nu`
 @ __ch_disk_put inout CZone z String rkey sink CEntry de i dmax ( Vec String ) gone → v {
     : String keep ( string_clone . de file )
     : i sz . de size
-    ?? ( lru_put [CEntry] . z disk ( string_data rkey ) de ) { T old → { = . z dbytes - . z dbytes . old size } F → {} }
+    ?? ( lru_put [CEntry] . z disk ( string_data rkey ) de ) {
+        T old → {
+            = . z dbytes - . z dbytes . old size
+            ? == 0 ( nurl_str_eq ( string_data . old file ) ( string_data keep ) ) { ( vec_push [String] gone ( string_clone . old file ) ) } {}
+        }
+        F → {}
+    }
     = . z dbytes + . z dbytes sz
     ~ > . z dbytes dmax {
         ?? ( lru_pop_oldest [CEntry] . z disk ) {
@@ -643,19 +707,27 @@ $ `config.nu`
     }
 }
 
-@ __ch_delete_files ( Vec String ) gone → v {
+// The files removed; the count of those that would not go and are still
+// there (an absent one is removed already).
+@ __ch_delete_files ( Vec String ) gone → i {
     : i n ( vec_len [String] gone )
     : ~ i k 0
+    : ~ i bad 0
     ~ < k n {
-        : !v IoErr _r ( file_delete ( string_data ( vec_at [String] gone k ) ) )
+        : String f ( vec_at [String] gone k )
+        ?? ( file_delete ( string_data f ) ) {
+            T _ → {}
+            F _ → { ?? ( pfile_open ( string_data f ) PFILE_READ ) { T _ → { = bad + bad 1 } F _ → {} } }
+        }
         = k + k 1
     }
+    ^ bad
 }
 
 // The directory read back: each file's index entry, and its key's
 // descriptor (the newest generation found). A file that does not read
 // as one of ours — a temporary one a crash left — is removed.
-@ __ch_disk_load inout CZone z String path i dmax → v {
+@ __ch_disk_load inout CZone z String path i dmax i max_mem → v {
     : ( Vec String ) names ?? ( dir_list ( string_data path ) ) { T x → x F _ → { ^ } }
     : ( Vec String ) gone ( vec_new [String] )
     : i n ( vec_len [String] names )
@@ -665,10 +737,22 @@ $ `config.nu`
         : String full ( string_clone path )
         ( string_push_char full 47 )
         ( string_append full nm )
-        ? ! ( __ch_disk_load_one z full dmax gone ) { ( vec_push [String] gone ( string_clone full ) ) } {}
+        // only files of ours: a published one is read back (removed when
+        // it does not read), a temporary one a crash left is removed, and
+        // anything else in the directory is left alone
+        : i kind ( __ch_name_kind ( slice_of_str ( string_data nm ) ) )
+        ? == kind 2 { ( vec_push [String] gone ( string_clone full ) ) } {}
+        ? & == kind 1 ! ( __ch_disk_load_one z full dmax gone ) { ( vec_push [String] gone ( string_clone full ) ) } {}
         = k + k 1
     }
-    ( __ch_delete_files gone )
+    // the descriptors read back count against max_mem as any do
+    ~ > . z bytes max_mem {
+        ?? ( lru_pop_oldest [CEntry] . z lru ) {
+            T old → { = . z bytes - . z bytes . old size }
+            F → { break }
+        }
+    }
+    : i _f ( __ch_delete_files gone )
 }
 
 // The numbers of a header line, from `p` on: up to `want` of them.
@@ -710,9 +794,12 @@ $ `config.nu`
     : i hlen ( vec_at [i] nv 16 )
     : i blen ( vec_at [i] nv 17 )
     : i rlen ( vec_at [i] nv 18 )
+    // every length a length, and all of them within the file, before a
+    // byte of it is taken
+    ? | | | | | | < klen 0 < vlen 0 < elen 0 < llen 0 < hlen 0 < blen 0 < rlen 0 { ^ F } {}
     : i mlen + + + + + klen vlen elen llen hlen rlen
     : i boff + hl mlen
-    ? | | < klen 0 < mlen 0 != + boff blen fsize { ^ F } {}
+    ? | > mlen fsize != + boff blen fsize { ^ F } {}
     : ( Vec u ) m ?? ( pfile_read_vec_at f hl mlen ) { T x → x F _ → { ^ F } }
     ? != ( vec_len [u] m ) mlen { ^ F } {}
     : ( Slice u ) ms ( slice_from_vec [u] m )

@@ -156,12 +156,15 @@ $ `../../src/chunked.nu`
             ? == r 6 {
                 : ( Vec u ) out ( vec_new [u] )
                 ( bytes_extend_str out `HTTP/1.1 200 X\r\nCache-Control: max-age=60\r\nTransfer-Encoding: chunked\r\n\r\n` )
-                ( bytes_extend_str out `3\r\nchu\r\n4\r\nnked\r\n` )
-                : ( Vec u ) num ( __body `` n )
-                ( __hex out ( vec_len [u] num ) )
-                ( bytes_extend_str out `\r\n` )
-                ( bytes_extend_bytes out num )
-                ( bytes_extend_str out `\r\n0\r\n\r\n` )
+                // (a HEAD's answer ends with its head)
+                ? ! head_req {
+                    ( bytes_extend_str out `3\r\nchu\r\n4\r\nnked\r\n` )
+                    : ( Vec u ) num ( __body `` n )
+                    ( __hex out ( vec_len [u] num ) )
+                    ( bytes_extend_str out `\r\n` )
+                    ( bytes_extend_bytes out num )
+                    ( bytes_extend_str out `\r\n0\r\n\r\n` )
+                } {}
                 ?? ( tcp_write_all c out ) { T _ → {} F _ → { = ok F } }
             } {}
             ? == r 7 { = ok ( __send c 200 `Cache-Control: private, max-age=60\r\n` ( __body `private` n ) head_req ) } {}

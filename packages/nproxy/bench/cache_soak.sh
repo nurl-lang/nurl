@@ -63,11 +63,13 @@ max_rss=$base
 max_disk=0
 while kill -0 "$LOAD" 2>/dev/null; do
     r=$(rss); [ "$r" -gt "$max_rss" ] && max_rss=$r
-    # (files come and go while it counts: a vanished one is no error)
-    d=$( (du -sb "$W/disk" 2>/dev/null || true) | cut -f1); d=${d:-0}; [ "$d" -gt "$max_disk" ] && max_disk=$d
+    # the files' own bytes, as max_disk counts them (not the directory's);
+    # files come and go while it counts: a vanished one is no error
+    d=$( (find "$W/disk" -maxdepth 1 -type f -printf '%s\n' 2>/dev/null || true) | awk '{ t += $1 } END { print t + 0 }')
+    [ "$d" -gt "$max_disk" ] && max_disk=$d
     sleep 1
 done
-wait "$LOAD" || true
+wait "$LOAD" || { echo "FAIL: the load generator failed"; exit 1; }
 reqs=$(grep -i 'requests/sec' "$W/oha.txt" | awk '{printf "%.0f", $2}')
 codes=$(sed -n "/Status code distribution/,/^$/p" "$W/oha.txt" | tail -n +2 | xargs)
 errs=$(sed -n "/Error distribution/,/^$/p" "$W/oha.txt" | tail -n +2 | xargs)
@@ -76,6 +78,9 @@ grow=$(( (max_rss - base) * 1024 ))
 echo "soak: ${SECS}s at ${reqs} req/s ($codes)${errs:+, client-side errors: $errs}"
 echo "soak: RSS warm $((base / 1024)) MB, at most $((max_rss / 1024)) MB (+$((grow / 1048576)) MB; max_mem $((MAX_MEM / 1048576)) MB)"
 echo "soak: disk at most $((max_disk / 1048576)) MB in $files files at the end (max_disk $((MAX_DISK / 1048576)) MB)"
+# the churn must have been real: misses filled and stored, every answer a 200
+case "$codes" in "[200] "*" responses") ;; *) echo "FAIL: answers other than 200: $codes"; exit 1 ;; esac
+[ "$files" -gt 0 ] || { echo "FAIL: nothing reached the disk tier"; exit 1; }
 [ "$grow" -le $(( MAX_MEM + SLACK_MB * 1048576 )) ] || { echo "FAIL: RSS grew past max_mem + ${SLACK_MB} MB"; exit 1; }
 # (a file is written before the index's budget drops the oldest: at most
 # one object over for each worker)

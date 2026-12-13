@@ -70,8 +70,12 @@ NURL_WORKERS=3 taskset -c 0-2 "$W/nproxy" -c "$W/np.toml" > /dev/null 2>&1 & PID
 docker run -d --rm --name nproxy-bench-nginx --network host --cpuset-cpus 0-2 \
     -v "$W/nginx.conf:/etc/nginx/nginx.conf:ro" nginx:1.29 > /dev/null
 sleep 1
+# both warmed, and the next answer a 200 from the cache, or nothing is measured
 for u in "http://127.0.0.1:$P_NP/c/fresh" "http://127.0.0.1:$P_NG/c/fresh"; do
-    curl -s -o /dev/null "$u"; curl -s -D - -o /dev/null "$u" | tr -d '\r' | grep -i '^cache-status' || true
+    curl -s -o /dev/null "$u"
+    h="$(curl -s -D - -o /dev/null "$u" | tr -d '\r')"
+    case "$h" in "HTTP/1.1 200"*) ;; *) echo "FAIL: $u answers: $(head -1 <<<"$h")"; exit 1 ;; esac
+    grep -qiE '^cache-status: (nproxy; hit|hit)' <<<"$h" || { echo "FAIL: $u is not a cache hit"; exit 1; }
 done
 
 run() { # label url conns
@@ -80,7 +84,9 @@ run() { # label url conns
     local rps p99
     rps="$(grep -i 'requests/sec' <<<"$out" | awk '{printf "%.0f", $2}')"
     p99="$(grep -E '^\s+99\.00%' <<<"$out" | awk '{print $3, $4}')"
-    echo "$1 c=$3: $rps req/s, p99 $p99, $(grep -A1 'Status code' <<<"$out" | tail -1 | xargs)"
+    local codes; codes="$(sed -n '/Status code distribution/,/^$/p' <<<"$out" | tail -n +2 | xargs)"
+    case "$codes" in "[200] $N responses") ;; *) echo "FAIL: $1 c=$3 answered: $codes"; exit 1 ;; esac
+    echo "$1 c=$3: $rps req/s, p99 $p99, $codes"
 }
 for c in 50 256; do
     run "nproxy hit" "http://127.0.0.1:$P_NP/c/fresh" "$c"

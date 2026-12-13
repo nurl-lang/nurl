@@ -507,7 +507,7 @@ $ `cache.nu`
                         0 ( arc_clone [( Vec u )] . ne head ) ( arc_new [( Vec u )] body ) . ne status . ne req_time . ne resp_time . ne date
                         . ne age_value . ne lifetime . ne rc ( string_clone . ne etag ) ( string_clone . ne lastmod ) size ( string_new ) 0 ( string_new ) 0 0
                     }
-                    ( ch_store c . d key . fl gen ( bytes_to_str . d nvary ) rks e )
+                    ( ch_store c . d key . fl gen ( bytes_to_str . d nvary ) rks ( bytes_to_str . d rkey ) . fl token e )
                 }
                 F → {}
             }
@@ -684,16 +684,18 @@ $ `cache.nu`
     : b prefix & > n 0 == ( slice_byte path - n 1 ) 42
     : ( Slice u ) p ? prefix ( slice_window [u] path 0 - n 1 ) path
     : ~ i count 0
+    : ~ b failed F
     : ( Vec u ) key ( vec_new [u] )
     : ~ i s 0
     ~ < s 2 {
         ( vec_clear [u] key )
         ( cache_key_base key == s 1 host p )
-        ? prefix { = count + count ( ch_purge_prefix c key ) } {
-            ? ( ch_invalidate c key ) { = count + count 1 } {}
-        }
+        : i got ? prefix ( ch_purge_prefix c key ) ( ch_invalidate c key )
+        ? < got 0 { = failed T } { = count + count got }
         = s + s 1
     }
+    // a file that would not go comes back after a restart: not purged
+    ? failed { ^ ! ( sv_simple cx 500 `purge incomplete: a disk tier file could not be removed\n` `` . h close ho ) } {}
     ? == count 0 { ^ ! ( sv_simple cx 404 `nothing stored\n` `` . h close ho ) } {}
     : String msg ( string_from `purged ` )
     ( string_push_int msg count )
@@ -802,7 +804,7 @@ $ `cache.nu`
     ? ! . fl inval { ^ } {}
     = . fl inval F
     ?? od {
-        T d → { : b _i ( ch_invalidate ( vec_at [Cache] . rt caches . fl ci ) . d key ) }
+        T d → { : i _i ( ch_invalidate ( vec_at [Cache] . rt caches . fl ci ) . d key ) }
         F → {}
     }
 }

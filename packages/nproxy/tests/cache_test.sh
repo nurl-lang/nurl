@@ -220,20 +220,26 @@ start_disk() {
 }
 start_disk
 first="$(body "$D/c/fresh")"
-expect "disk: a file per response" "$(ls "$W/cdisk" | wc -l | tr -d ' ')" "1"
+published() { ls "$W/cdisk" | grep -cE '^[0-9a-f]{64}-[0-9]+$' || true; }
+expect "disk: a file per response" "$(published)" "1"
 kill "$DP"; wait "$DP" 2>/dev/null || true
+# a temporary file a crash left, and a file that is not the cache's
+cp "$W/cdisk/$(ls "$W/cdisk" | head -1)" "$W/cdisk/$(printf '0%.0s' $(seq 1 64))-1.tmp"
+echo keep > "$W/cdisk/NOTES.txt"
 start_disk
+expect "disk: a temporary file is removed at start" "$(ls "$W/cdisk" | grep -c '\.tmp$' || true)" "0"
+expect "disk: a file that is not the cache's is left alone" "$(cat "$W/cdisk/NOTES.txt")" "keep"
 dh="$(curl -s -D - "$D/c/fresh" | tr -d '\r')"
 contains "disk: after a restart, a hit" "$dh" "Cache-Status: nproxy; hit"
 contains "disk: …with the stored body" "$dh" "$first"
-expect "disk: purge removes the file" "$(curl -s -X PURGE "$D/_purge/c/fresh"; ls "$W/cdisk" | wc -l | tr -d ' ')" "purged 1
+expect "disk: purge removes the file" "$(curl -s -X PURGE "$D/_purge/c/fresh"; published)" "purged 1
 0"
 body "$D/c/fresh" > /dev/null
 expect "disk: a range from the file" "$(curl -s -H 'Range: bytes=0-4' "$D/c/fresh")" "fresh"
 for r in fresh chunked vary private etag swr; do body "$D/c/$r" > /dev/null; done
-total=$(cat "$W"/cdisk/* 2>/dev/null | wc -c | tr -d ' ')
+total=$(find "$W/cdisk" -type f -name '*-*' -printf '%s\n' | awk '{ t += $1 } END { print t + 0 }')
 [ "$total" -le 3000 ] || fail "disk: max_disk holds ($total bytes)"
-ok "disk: max_disk holds ($total of 3000 bytes in $(ls "$W/cdisk" | wc -l | tr -d ' ') files)"
+ok "disk: max_disk holds ($total of 3000 bytes in $(published) files)"
 
 # zone overrides: ignore_cache_control with default_ttl_s, and min_uses
 P_IG=$((P_HTTP + 3))
