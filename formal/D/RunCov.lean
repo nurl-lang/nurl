@@ -212,6 +212,21 @@ theorem inoutArgs_mem_iff {ps : List (PMode × Ty)} {args : List Var} {v : Var}
   | inout b => exact ⟨i, b, t, by rw [List.getElem?_eq_getElem hi, hp], rfl⟩
   | _ => simp at hm
 
+/-- A call's `inout` arguments own a value, read off its `CallT` in a
+    context the store holds (`MInv`): the form `letcall_inout_owns` and a
+    closure call's, opened (`A2.open_pkg`), both take (AGORA-1244). -/
+theorem callT_inout_owns {P : Prog} {m : Mem} {Γ Γ1 : Ctx} {F : List Var} {f : Nat}
+    {args : List Var} {E : Entry} {fn : Fn} (hi : MInv m Γ) (hcT : CallT P Γ F f args E Γ1)
+    (hf : P[f]? = some fn) : ∀ v ∈ inoutArgs fn.params args, Owns m v := by
+  obtain ⟨fn', hf', _, harg, -⟩ := hcT
+  rw [hf] at hf'; cases hf'
+  intro v hv
+  obtain ⟨i, b, t, hp, rfl⟩ := inoutArgs_mem_iff hv
+  have hil : i < fn.params.length := (List.getElem?_eq_some_iff.mp hp).1
+  obtain ⟨Ea, hEa, hl, hpo, -⟩ := harg i hil
+  rw [List.getElem?_eq_some_iff.mp hp |>.2] at hpo
+  exact owns_of_entry hi hEa hpo.2.1.ownSlot hl
+
 /-- A typed call's `inout` arguments own a value. -/
 theorem letcall_inout_owns {P : Prog} {m : Mem} {x : Var} {f : Nat} {args : List Var} {k : Stmt}
     {fn : Fn} (ht : TypedAt P m (.letcall x f args k)) (hf : P[f]? = some fn) :
@@ -219,26 +234,8 @@ theorem letcall_inout_owns {P : Prog} {m : Mem} {x : Var} {f : Nat} {args : List
   obtain ⟨_, Γ, F, Δ, ht, hi⟩ := ht
   generalize hs : Stmt.letcall x f args k = s0 at ht
   induction ht with
-  | letcall _ _ _ h4 =>
-    cases hs
-    obtain ⟨fn', hf', _, harg, -⟩ := h4
-    rw [hf] at hf'; cases hf'
-    intro v hv
-    obtain ⟨i, b, t, hp, rfl⟩ := inoutArgs_mem_iff hv
-    have hil : i < fn.params.length := (List.getElem?_eq_some_iff.mp hp).1
-    obtain ⟨Ea, hEa, hl, hpo, -⟩ := harg i hil
-    rw [List.getElem?_eq_some_iff.mp hp |>.2] at hpo
-    exact owns_of_entry hi hEa hpo.2.1.ownSlot hl
-  | letcallk _ _ _ h4 =>
-    cases hs
-    obtain ⟨fn', hf', _, harg, -⟩ := h4
-    rw [hf] at hf'; cases hf'
-    intro v hv
-    obtain ⟨i, b, t, hp, rfl⟩ := inoutArgs_mem_iff hv
-    have hil : i < fn.params.length := (List.getElem?_eq_some_iff.mp hp).1
-    obtain ⟨Ea, hEa, hl, hpo, -⟩ := harg i hil
-    rw [List.getElem?_eq_some_iff.mp hp |>.2] at hpo
-    exact owns_of_entry hi hEa hpo.2.1.ownSlot hl
+  | letcall _ _ _ h4 => cases hs; exact callT_inout_owns hi h4 hf
+  | letcallk _ _ _ h4 => cases hs; exact callT_inout_owns hi h4 hf
   | sub hw _ _ ih => exact ih (hi.weaker hw) hs
   | _ => cases hs
 
