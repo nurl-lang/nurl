@@ -39950,6 +39950,34 @@ unsafe @ __lex_one i lex i base → v {
         = done T
     } {}
 
+    // ── The commonest tokens first: a paren or a brace. No rule below
+    //    starts with one, and each went through every one of them —
+    //    a string, three kinds of number, an identifier and a dozen
+    //    operators — before it was reached.
+    ? ! done {
+        : i c & # i . src pos 255
+        ? | | | == c 40 == c 41 == c 123 == c 125 {
+            = pos + pos 1
+            ? == c 40 {
+                : i pv ( __lx_pkg_version_end lex pos )
+                ? >= pv 0 {
+                    : s ver ( __pkg_version_for # s ( nurl_peek p LX_FILENAME ) )
+                    ? == 0 ( nurl_str_len ver ) {
+                        // At the `(` itself: the current token is the one before.
+                        : i lstart ? == line 1 0 + 1 ( nurl_peek # s ( nurl_peek p LX_LINETAB ) - line 2 )
+                        ( die_pos lex line + - start lstart 1 ( nurl_str_cat3 `'( pkg_version )' is the version of the package this file belongs to, read from the [package] table of the nearest nurl.toml above it — and no nurl.toml above '` # s ( nurl_peek p LX_FILENAME ) `' names one. Build the file inside its package (a nurl.toml with version = "X.Y.Z" in [package]), or write the version as a literal.` ) )
+                    } {}
+                    = pos pv
+                    ( __tok_write lex base TT_STR ( nurl_strdup ver ) 0 line start )
+                } { ( __tok_fixed lex base TT_LPAREN `(` line start ) }
+                = done T
+            } {}
+            ? & ! done == c 41 { ( __tok_fixed lex base TT_RPAREN `)` line start ) = done T } {}
+            ? & ! done == c 123 { ( __tok_fixed lex base TT_LBRACE `{` line start ) = done T } {}
+            ? & ! done == c 125 { ( __tok_fixed lex base TT_RBRACE `}` line start ) = done T } {}
+        } {}
+    } {}
+
     // ── UTF-8 arrow → (E2 86 92) ──
     ? ! done {
         ? & & & < + pos 2 len
@@ -40400,23 +40428,6 @@ unsafe @ __lex_one i lex i base → v {
         ? & ! done == c 94 { ( __tok_fixed lex base TT_CARET `^` line start ) = done T } {}
         ? & ! done == c 63 { ( __tok_fixed lex base TT_QUEST `?` line start ) = done T } {}
         ? & ! done == c 126 { ( __tok_fixed lex base TT_TILDE `~` line start ) = done T } {}
-        ? & ! done == c 40 {
-            : i pv ( __lx_pkg_version_end lex pos )
-            ? >= pv 0 {
-                : s ver ( __pkg_version_for # s ( nurl_peek p LX_FILENAME ) )
-                ? == 0 ( nurl_str_len ver ) {
-                    // At the `(` itself: the current token is the one before.
-                    : i lstart ? == line 1 0 + 1 ( nurl_peek # s ( nurl_peek p LX_LINETAB ) - line 2 )
-                    ( die_pos lex line + - start lstart 1 ( nurl_str_cat3 `'( pkg_version )' is the version of the package this file belongs to, read from the [package] table of the nearest nurl.toml above it — and no nurl.toml above '` # s ( nurl_peek p LX_FILENAME ) `' names one. Build the file inside its package (a nurl.toml with version = "X.Y.Z" in [package]), or write the version as a literal.` ) )
-                } {}
-                = pos pv
-                ( __tok_write lex base TT_STR ( nurl_strdup ver ) 0 line start )
-            } { ( __tok_fixed lex base TT_LPAREN `(` line start ) }
-            = done T
-        } {}
-        ? & ! done == c 41 { ( __tok_fixed lex base TT_RPAREN `)` line start ) = done T } {}
-        ? & ! done == c 123 { ( __tok_fixed lex base TT_LBRACE `{` line start ) = done T } {}
-        ? & ! done == c 125 { ( __tok_fixed lex base TT_RBRACE `}` line start ) = done T } {}
         ? & ! done == c 46 { ( __tok_fixed lex base TT_DOT `.` line start ) = done T } {}
         ? & ! done == c 35 { ( __tok_fixed lex base TT_HASH `#` line start ) = done T } {}
         ? & ! done == c 33 { ( __tok_fixed lex base TT_BANG `!` line start ) = done T } {}
@@ -97584,7 +97595,16 @@ unsafe @ __bck_made_from s name → s {
             ( nurl_str_cat3 `  %n` k ` = call i8* @nurl_closure_clone(i8* %e` )
             ( nurl_str_cat4 k `)\n  %w` k ( nurl_str_cat4 ` = insertvalue ` ct ` %v` k ) ) )
             = clone_body ( nurl_str_cat4 clone_body `, i8* %n` k
-            ( nurl_str_cat4 `, 1\n  store ` ct ` %w` ( nurl_str_cat4 k `, ` ct ( nurl_str_cat4 `* %p` k ( __al16 ct ) `\n` ) ) ) ) }
+            ( nurl_str_cat4 `, 1\n  store ` ct ` %w` ( nurl_str_cat4 k `, ` ct ( nurl_str_cat4 `* %p` k ( __al16 ct ) `\n` ) ) ) )
+            // A captured closure is this env's own (gen_env_allocation
+            // stored a clone, or moved one in), but what IT views stays a
+            // view of the frame it was made in. An env adopted — spawned,
+            // run by a thread or a signal, stored into an owner — may
+            // outlive that frame, so it adopts each captured closure too,
+            // in place: the whole tree then owns what it captured
+            // (AGORA-1220: a borrowed closure parameter captured by a
+            // spawned closure read the caller's freed String).
+            = adopt_body ( nurl_str_cat4 adopt_body head `  call void @nurl_closure_adopt(i8* %e` ( nurl_str_cat k `)\n` ) ) }
         {}
         // A String / Vec / owning struct a returned closure captured is the
         // env's own (gen_env_allocation moved or copied it in).
@@ -98559,6 +98579,10 @@ unsafe @ __thr_peel s lty → s {
     // `% NotSend Db { }` that they could write `% Send Db { }` is
     // advice to undo their own decision, and reads as the compiler not
     // having noticed it.
+    ? ( seq kind `byref` )
+    { ^ ( nurl_str_cat3
+        `the closure holds '` nm
+        `' by reference (it gives it a new value, or it is a mutable struct), a pointer into the frame that built the closure, and the other thread or fiber may run the closure after that frame has ended. Keep what it changes behind a handle the closure can hold a share of (an 'Atomic', a 'Locked', an 'Arc'), or pass the closure a copy it owns.` ) } {}
     ? ( seq kind `rc` )
     { ^ ( nurl_str_cat
         `it reaches an 'Rc', whose refcount is NOT atomic — two threads cloning or dropping the same Rc race on its control-block count, which is UB. `
@@ -116086,10 +116110,18 @@ unsafe @ __ts_walk_dyn s ty i syms → s {
     ~ != 0 ( nurl_str_len rest ) {
         : s v ( str_first_word rest ) = rest ( str_skip_word rest )
         // (A capture by reference is a pointer into the building frame: it
-        // owns nothing, and closes no cycle.)
+        // owns nothing, and closes no cycle — but it may not cross to
+        // another thread or fiber, which may run the closure after that
+        // frame has ended: `!name@line@name byref`, decided where the
+        // closure crosses, through any parameter it is handed on by
+        // (AGORA-1220).)
         // (What a closure captures it OWNS: a captured handle's value-type
         // atom becomes a capture atom.)
-        ? ! ( __is_capture_byref v syms ) {
+        : b byref ( __is_capture_byref v syms )
+        ? byref {
+            = out ( __bar_add out ( __tilde ( nurl_str_cat4 ( nurl_str_cat `!` v ) `@` ( nurl_str_int line ) ( nurl_str_cat3 `@` v ` byref` ) ) ) )
+        } {}
+        ? ! byref {
             = out ( __bar_union out ( __cc_untag ( __clo_cs_ident syms v ) ) )
             // A capture that may not cross a thread boundary: `!name@line@
             // reason` (spaces as `~`), decided where the closure crosses one.
@@ -117697,7 +117729,7 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
         : s line ( str_first_word r2 )
         : s file ( str_first_word ( str_skip_word r2 ) )
         ( __send_verdict ( __cc_expand ( str_skip_word ( str_skip_word r2 ) ) 0 ) file line
-        ( nurl_str_cat3 `'` fname `' runs this closure on another thread or fiber` ) )
+        ( nurl_str_cat3 `'` fname `' runs this closure on another thread or fiber` ) 0 )
         = j + j 1
     }
     : ~ i i 0
@@ -117711,8 +117743,18 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
             : s line ( str_first_word r4 )
             : s file ( str_first_word ( str_skip_word r4 ) )
             : s vcs ( __cc_expand ( str_skip_word ( str_skip_word r4 ) ) 0 )
-            ( __send_verdict vcs file line why )
+            ( __send_verdict vcs file line why 0 )
             ? ( __sync_crossing syms ns ) { ( __sync_verdict vcs file line why ) } {}
+            // A capture by reference last, and only where the parameter
+            // crosses under another name — handed to a spawn as it is, it
+            // is an escaping parameter, which the escape check refuses a
+            // stack reference already (resolve_pending_escapes).
+            : s cn ( str_first_word rec )
+            : s gn ( str_first_word ( str_skip_word rec ) )
+            : s ks ( str_first_word ( str_skip_word ( str_skip_word rec ) ) )
+            ? ! | ( nurl_sym_has_word g_fn_escapes cn ks ) ( nurl_sym_has_word g_fn_escapes gn ks ) {
+                ( __send_verdict vcs file line why 1 )
+            } {}
         } {}
         = i + i 1
     }
@@ -117939,7 +117981,11 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
     ^ | != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `syncrun##` cn `##` ks ) ) != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `syncrun##` gn `##` ks ) )
 }
 
-@ __send_verdict s cs s file s line s how → v {
+// (`mode` 0: every capture but one by reference; 1: those alone. A
+// closure handed to the detach itself, or to an escaping parameter, is
+// refused a capture by reference by the escape check already:
+// bck_esc_check_call_arg, by its referent depth.)
+@ __send_verdict s cs s file s line s how i mode → v {
     : ~ s r ( nurl_str_cat cs `` )
     ~ != 0 ( nurl_str_len r ) {
         : s u ( __bar_first r ) = r ( __bar_rest r )
@@ -117951,8 +117997,10 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
             : i p2 ( nurl_str_find a2 `@` )
             : s bl ( nurl_str_slice a2 0 p2 )
             : s reason ( nurl_str_slice a2 + p2 1 - - ( nurl_str_len a2 ) p2 1 )
-            ( die_file_pos file ( nurl_str_to_int line ) 0 ( nurl_str_cat4 ( nurl_str_cat3 how `, but the closure built on line ` bl )
-            ( nurl_str_cat3 ` captures '` nm `', which is not Send: ` ) ( __thr_explain reason ) `` ) )
+            ? == mode ? ( seq ( str_skip_word reason ) `byref` ) 1 0 {
+                ( die_file_pos file ( nurl_str_to_int line ) 0 ( nurl_str_cat4 ( nurl_str_cat3 how `, but the closure built on line ` bl )
+                ( nurl_str_cat3 ` captures '` nm `', which is not Send: ` ) ( __thr_explain reason ) `` ) )
+            } {}
         } {}
         ? ( seq u `?` ) {
             ( die_file_pos file ( nurl_str_to_int line ) 0 ( nurl_str_cat how `, and what the closure captures cannot be followed back to where it was built — it comes out of a Vec element, a join of two values, or a call through a closure value — so whether it may run on another thread cannot be decided. Build the closure where it is handed over (a literal, or a binding of one), or take it as a parameter: then each caller's closure is checked where it is built.` ) )

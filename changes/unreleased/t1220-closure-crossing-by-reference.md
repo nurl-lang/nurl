@@ -1,0 +1,9 @@
+### Fixed
+
+- **A spawned closure that captured a borrowed closure parameter no longer outlives what that closure holds** (AGORA-1220). `@ run ( @ v i ) cb → v { : ( @ v i ) h cb ( spawn_owned \ → v { ( h 1 ) } ) }` compiled clean, and the fiber ran the caller's closure after the caller had returned. Two causes, both closed:
+  - The spawn's copy of the environment adopted only its own captures. A closure it captured stayed a view of the frame that built it, so the fiber read the caller's freed `String`. An adopted environment (spawned, run by a thread or a signal handler, stored into an owner) now adopts each closure it captured too, so the whole tree owns what it captured.
+  - A capture by reference (a binding the closure assigns, or a mutable struct) points into the frame that built the closure. The Send check skipped such captures, so a caller could hand one to a function that spawns it under another name: a copy `h`, a closure over it, or a spawn inside a callback. A capture by reference is now not Send, and the caller's closure is refused where it is built: `'run' runs its parameter 1 on another thread or fiber, but the closure built on line N captures 'cnt', which is not Send: the closure holds 'cnt' by reference …`. **Migration:** keep what the closure changes behind a handle it can hold a share of (an `Atomic`, a `Locked`, an `Arc`), or give it a copy it owns. No in-repo code needed it.
+
+### Performance
+
+- **The lexer reads a paren or a brace first** (AGORA-1220). `(`, `)`, `{` and `}` are the commonest tokens, and each one used to pass every other rule first: a string, three kinds of number, an identifier and a dozen operators. They are now dispatched right after the end-of-file check. Output is unchanged. With AGORA-1220's added checks included, a self-compile takes 0.16 % fewer instructions and nproxy 0.11 % fewer (`setarch -R`, `perf stat -e instructions:u`).
