@@ -16,6 +16,7 @@
 //   /c/cookie    max-age=60 with Set-Cookie
 //   /c/big       max-age=60, 300 000 bytes (over the test zone's max_object)
 //   /c/swr       max-age=1, stale-while-revalidate=30, ETag "s" (never 304)
+//   /c/mid       max-age=60, 1 000 bytes: `0123456789` a hundred times (multipart ranges)
 //   /stats/N     the count of route N (in the order above, from 0)
 // Any other path: 404.
 
@@ -31,7 +32,7 @@ $ `stdlib/std/atomic.nu`
 $ `../../src/head.nu`
 $ `../../src/chunked.nu`
 
-@ __routes → s { ^ `/c/fresh /c/etag /c/vary /c/slow /c/nostore /c/sie /c/chunked /c/private /c/cookie /c/big /c/swr ` }
+@ __routes → s { ^ `/c/fresh /c/etag /c/vary /c/slow /c/nostore /c/sie /c/chunked /c/private /c/cookie /c/big /c/swr /c/mid ` }
 
 // The route the target names, or -1.
 @ __route ( Slice u ) t → i {
@@ -165,6 +166,12 @@ $ `../../src/chunked.nu`
             ? == r 7 { = ok ( __send c 200 `Cache-Control: private, max-age=60\r\n` ( __body `private` n ) head_req ) } {}
             ? == r 8 { = ok ( __send c 200 `Cache-Control: max-age=60\r\nSet-Cookie: a=1\r\n` ( __body `cookie` n ) head_req ) } {}
             ? == r 10 { = ok ( __send c 200 `Cache-Control: max-age=1, stale-while-revalidate=30\r\nETag: "s"\r\n` ( __body `swr` n ) head_req ) } {}
+            ? == r 11 {
+                : ( Vec u ) mid ( vec_new [u] )
+                : ~ i q 0
+                ~ < q 1000 { ( vec_push [u] mid # u + 48 % q 10 ) = q + q 1 }
+                = ok ( __send c 200 `Cache-Control: max-age=60\r\nContent-Type: text/plain\r\n` mid head_req )
+            } {}
             ? == r 9 {
                 : ( Vec u ) big ( vec_new [u] )
                 : ~ i k 0
@@ -221,7 +228,7 @@ $ `../../src/chunked.nu`
     }
     : ( Vec Atomic ) counts ( vec_new [Atomic] )
     : ~ i k 0
-    ~ < k 11 { ( vec_push [Atomic] counts ( atomic_new 0 ) ) = k + k 1 }
+    ~ < k 12 { ( vec_push [Atomic] counts ( atomic_new 0 ) ) = k + k 1 }
     ( spawn_owned \ → v {
         ~ T {
             ?? ( tcp_accept_transport l ) {

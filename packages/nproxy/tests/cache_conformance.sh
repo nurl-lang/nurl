@@ -27,7 +27,6 @@
 # | store-private-qualified  | 9111 §5.2.2.7       | private="f" is taken as private: not stored (choice)     |
 # | nocache-qualified        | 9111 §5.2.2.4       | no-cache="f" is taken as no-cache: revalidated (choice)  |
 # | head-stored              | 9110 §9.3.2         | a HEAD response is never stored itself (choice)          |
-# | range-from-stored        | 9111 §3.4, 9110 §14 | a Range request goes to the upstream (not yet)           |
 # | invalidate-location      | 9111 §4.4           | Location of an unsafe method's answer: not invalidated   |
 # | invalidate-content-location | 9111 §4.4        | Content-Location likewise (a MAY)                        |
 #
@@ -59,7 +58,6 @@ declare -A DEVIATION=(
     [store-private-qualified]="qualified private treated as unqualified (deliberate)"
     [nocache-qualified]="qualified no-cache treated as unqualified (deliberate)"
     [head-stored]="a HEAD response is never stored itself (deliberate)"
-    [range-from-stored]="ranges go to the upstream, not answered from a stored response"
     [invalidate-location]="Location of a POST's answer is not invalidated (MAY)"
     [invalidate-content-location]="Content-Location of a POST's answer is not invalidated (MAY)"
 )

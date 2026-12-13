@@ -22,7 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DELETE`, one URL or a `*` prefix).
   A zone's `path` adds a disk tier: a file per stored response (its body
   sent by sendfile), read back at start so the cache survives a
-  restart, within `max_disk`. An RFC 9111 conformance suite
+  restart, within `max_disk`. Byte ranges are answered from a stored
+  `200` (ext/http_range.nu: one range, multipart, `416`, If-Range). An RFC 9111 conformance suite
   (`tests/cache_conformance.sh`, 144 cases ported from cache-tests.fyi,
   deviations in `tests/CONFORMANCE.md`) runs in CI. Vary is
   supported, and HEAD and conditional requests are answered from a

@@ -66,11 +66,10 @@ feature is not there yet:
 | `store-private-qualified` | 9111 §5.2.2.7 | `private="f"` is treated as unqualified `private`, so the response is not stored. This is a choice. |
 | `nocache-qualified` | 9111 §5.2.2.4 | `no-cache="f"` is treated as unqualified `no-cache`, so the response is revalidated before every reuse. This is a choice, and the RFC notes that caches commonly do this. |
 | `head-stored` | 9110 §9.3.2 | A HEAD response is never stored itself. A HEAD is answered from a stored GET. This is a choice. |
-| `range-from-stored` | 9111 §3.4, 9110 §14 | A Range request goes to the upstream and is not answered from a stored complete response. Not implemented yet. |
 | `invalidate-location` | 9111 §4.4 | The Location of an unsafe method's response is not invalidated (the RFC says MAY). |
 | `invalidate-content-location` | 9111 §4.4 | The Content-Location of an unsafe method's response is not invalidated either (MAY). |
 
-There is no disk tier yet, so no case tests one.
+The disk tier is checked by tests/cache_test.sh (a restart, purge, the budget, a range from a file).
 
 ## Known bugs
 

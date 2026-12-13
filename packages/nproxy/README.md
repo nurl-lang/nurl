@@ -171,8 +171,9 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   so the cache survives a restart, and `max_disk` bounds them (least
   recently used first). Purges and invalidations remove their files.
 
-Not yet supported in the cache: ranges answered from a stored response
-(a Range request goes to the upstream).
+  A Range request a stored `200` can answer gets its bytes from it
+  (`206`, multipart for several ranges, `416`, If-Range honoured); one
+  with nothing stored goes to the upstream as it is, and is not stored.
 
 ## Use
 

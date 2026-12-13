@@ -16,6 +16,9 @@ $ `stdlib/std/bytes.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/ext/http_cache.nu`
+$ `stdlib/ext/http_range.nu`
+$ `stdlib/std/random.nu`
+$ `stdlib/std/pfile.nu`
 $ `head.nu`
 $ `chunked.nu`
 $ `config.nu`
@@ -265,7 +268,8 @@ $ `cache.nu`
                     ( __pc_keep_request fl d b h . cx hs )
                 } {}
                 : b nm & . cr cond ( __pc_not_modified b . cx hs . h nhdr e )
-                : b w ( pc_serve cx e age nm ho == close 2 )
+                // a Range request is answered from a stored 200's bytes
+                : b w ? & & . cr range ! nm == . e status 200 ( pc_serve_range cx e age b . cx hs . h nhdr . . rt cfg max_ranges ho == close 2 ) ( pc_serve cx e age nm ho == close 2 )
                 ^ + ? w close 2 ? bg 2 0
             } {}
             // only-if-cached: a stored response that may not answer as it
@@ -793,5 +797,147 @@ $ `cache.nu`
     ?? od {
         T d → { : b _i ( ch_invalidate ( vec_at [Cache] . rt caches . fl ci ) . d key ) }
         F → {}
+    }
+}
+
+// ── ranges from a stored response ─────────────────────────────────
+
+// The stored fields (each `Name: value` CRLF of `head`, the status line
+// left out), less the one named `skip` (lower case; "" for none).
+@ __pc_fields ( Vec u ) o ( Vec u ) head s skip → v {
+    : ( Slice u ) h ( slice_from_vec [u] head )
+    : i n ( slice_len [u] h )
+    : i sl ( nurl_str_len skip )
+    : ~ i p 0
+    ~ & < p n != ( slice_byte h p ) 10 { = p + p 1 }
+    = p + p 1
+    ~ < p n {
+        : i a p
+        ~ & < p n != ( slice_byte h p ) 10 { = p + p 1 }
+        : i e ? < p n + p 1 n
+        : ~ b drop F
+        ? & > sl 0 & < + a sl e == ( slice_byte h + a sl ) 58 { = drop ( hd_ci_eq h a sl skip ) } {}
+        ? ! drop { ( bytes_extend_slice o ( slice_window [u] h a - e a ) ) } {}
+        = p e
+    }
+}
+
+// The body bytes [start, start+len) of entry `e` onto the client: from
+// memory, or by sendfile from its disk tier file (`f`).
+@ __pc_body_part inout Cx cx CEntry e ? PFile f i start i len → b {
+    ?? f {
+        T pf → {
+            : i got ?? ( cx_sendfile cx pf + . e boff start len ) { T x → x F _ → { ^ F } }
+            ^ == got len
+        }
+        F → {
+            : ( Vec u ) part ( vec_new [u] )
+            ( bytes_extend_slice part ( slice_window [u] ( slice_from_vec [u] ( arc_get [( Vec u )] . e body ) ) start len ) )
+            ^ ( cx_write cx part )
+        }
+    }
+}
+
+// A Range request answered from a stored 200 (RFC 9110 §14, with
+// ext/http_range.nu as the static files do): `206` with one range, or
+// several as multipart/byteranges; `416` for none satisfiable; the whole
+// `200` for another unit, too many ranges, or an If-Range that does not
+// match. F: the client went away.
+@ pc_serve_range inout Cx cx CEntry e i age ( Slice u ) b ( Vec i ) hs i n i max_ranges b ho b close → b {
+    : b ondisk > ( string_len . e file ) 0
+    : i size ? ondisk . e blen ( vec_len [u] ( arc_get [( Vec u )] . e body ) )
+    : i rk ( hd_find hs ( hd_kind_range ) )
+    : i ik ( hd_find hs ( hd_kind_if_range ) )
+    // If-Range by date only for a strong Last-Modified: a second or more
+    // before the response's Date (RFC 9110 §8.8.2.2)
+    : i lm ? > ( string_len . e lastmod ) 0 ( cache_date ( slice_of_str ( string_data . e lastmod ) ) ) -1
+    : b lm_strong & >= lm 0 <= + lm 1 . e date
+    : b ok | < ik 0 ( range_if_range_ok ( slice_window [u] b ( hd_value_off hs ik ) ( hd_value_len hs ik ) ) ( slice_of_str ( string_data . e etag ) ) ( slice_of_str ( string_data . e lastmod ) ) lm_strong )
+    : i verdict ? & ok >= rk 0 ( range_eval ( slice_window [u] b ( hd_value_off hs rk ) ( hd_value_len hs rk ) ) size max_ranges . cx rg ) ( range_whole )
+    ? == verdict ( range_whole ) { ^ ( pc_serve cx e age F ho close ) } {}
+    : ( Vec u ) cs ( vec_new [u] )
+    ( cache_status_hit cs `nproxy` - . e lifetime age )
+    : ( Vec u ) o . cx out
+    ( vec_clear [u] o )
+    : ( Vec u ) hd ( arc_get [( Vec u )] . e head )
+    ? == verdict ( range_unsatisfiable ) {
+        ( bytes_extend_str o `HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: ` )
+        ( range_content_range_unsat o size )
+        ( bytes_extend_str o `\r\nCache-Status: ` )
+        ( bytes_extend_bytes o cs )
+        ( bytes_extend_str o `\r\nContent-Length: 0\r\n` )
+        ? close { ( bytes_extend_str o `Connection: close\r\n` ) } {}
+        ( bytes_extend_str o `\r\n` )
+        = . cx status 416
+        = . cx sent 0
+        ^ ( cx_write cx o )
+    } {}
+    : i nr ( vec_len [ByteRange] . cx rg )
+    : b multi > nr 1
+    : String ctype ( __pc_head_field hd `content-type` )
+    : ( Vec u ) bd ( vec_new [u] )
+    ? multi { ( __pc_boundary bd ) } {}
+    ( bytes_extend_str o `HTTP/1.1 206 Partial Content\r\n` )
+    ( __pc_fields o hd ? multi `content-type` `` )
+    ? multi {
+        ( bytes_extend_str o `Content-Type: multipart/byteranges; boundary=` )
+        ( bytes_extend_bytes o bd )
+        ( bytes_extend_str o `\r\n` )
+    } {
+        : ByteRange r0 ( vec_at [ByteRange] . cx rg 0 )
+        ( bytes_extend_str o `Content-Range: ` )
+        ( range_content_range o . r0 start . r0 len size )
+        ( bytes_extend_str o `\r\n` )
+    }
+    : i blen ? multi ( range_multipart_length . cx rg ( vec_len [u] bd ) ( string_len ctype ) size ) . ( vec_at [ByteRange] . cx rg 0 ) len
+    ( bytes_extend_str o `Age: ` )
+    ( bytes_push_int o age )
+    ( bytes_extend_str o `\r\nCache-Status: ` )
+    ( bytes_extend_bytes o cs )
+    ( bytes_extend_str o `\r\nContent-Length: ` )
+    ( bytes_push_int o blen )
+    ( bytes_extend_str o `\r\n` )
+    ( bytes_extend_bytes o . cx altsvc )
+    ? close { ( bytes_extend_str o `Connection: close\r\n` ) } {}
+    ( bytes_extend_str o `\r\n` )
+    = . cx status 206
+    = . cx sent 0
+    : ?PFile f ? ondisk ?? ( pfile_open ( string_data . e file ) PFILE_READ ) { T x → @ ?PFile { T x } F _ → @ ?PFile { F } } @ ?PFile { F }
+    ? & ondisk ! ?? f { T _ → T F → F } {
+        : b _w ( sv_simple cx 503 `` `` T ho )
+        ^ F
+    } {}
+    ? ( cx_write cx o ) {} { ^ F }
+    ? ho { ^ T } {}
+    : ~ i k 0
+    ~ < k nr {
+        : ByteRange r ( vec_at [ByteRange] . cx rg k )
+        ? multi {
+            ( vec_clear [u] o )
+            ( range_part_head o ( slice_from_vec [u] bd ) ( string_data ctype ) r size )
+            ? ( cx_write cx o ) {} { ^ F }
+        } {}
+        ? ( __pc_body_part cx e f . r start . r len ) {} { ^ F }
+        = k + k 1
+    }
+    ? multi {
+        ( vec_clear [u] o )
+        ( range_multipart_end o ( slice_from_vec [u] bd ) )
+        ? ( cx_write cx o ) {} { ^ F }
+    } {}
+    = . cx sent blen
+    ^ T
+}
+
+// A multipart boundary: 24 random hex digits.
+@ __pc_boundary ( Vec u ) bd → v {
+    : ~ i x ( rand_u64 )
+    : ~ i y ( rand_u64 )
+    : ~ i k 0
+    ~ < k 24 {
+        : i d & ? < k 12 x y 15
+        ( vec_push [u] bd # u ? < d 10 + 48 d + 87 d )
+        ? < k 12 { = x >> x 4 } { = y >> y 4 }
+        = k + k 1
     }
 }

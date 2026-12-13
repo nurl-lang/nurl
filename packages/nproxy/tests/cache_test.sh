@@ -105,6 +105,21 @@ expect "…and a weak tag matches" "$(curl -s -o /dev/null -w '%{http_code}' -H 
 expect "…a tag that differs gets the body" "$(body -H 'If-None-Match: "g"' "$H/c/fresh")" "fresh 1"
 expect "still one upstream request" "$(stats 0)" "count 1"
 
+# ranges from the stored response (RFC 9110 §14)
+expect "range: one" "$(curl -s -w ' %{http_code}' -H 'Range: bytes=0-4' "$H/c/fresh")" "fresh 206"
+contains "range: Content-Range" "$(curl -s -D - -o /dev/null -H 'Range: bytes=0-4' "$H/c/fresh" | tr -d '\r')" "Content-Range: bytes 0-4/8"
+contains "range: near ranges coalesce" "$(curl -s -D - -o /dev/null -H 'Range: bytes=0-1,4-5' "$H/c/fresh" | tr -d '\r')" "Content-Range: bytes 0-5/8"
+body "$H/c/mid" > /dev/null
+mp="$(curl -s -D - -H 'Range: bytes=0-9,500-509' "$H/c/mid" | tr -d '\r')"
+contains "range: several, multipart" "$mp" "Content-Type: multipart/byteranges; boundary="
+contains "range: …each part's range" "$mp" "Content-Range: bytes 500-509/1000"
+contains "range: …each part's type" "$mp" "Content-Type: text/plain"
+expect "range: multipart's length is what it says" "$(curl -s -H 'Range: bytes=0-9,500-509' "$H/c/mid" | wc -c | tr -d ' ')" "$(curl -s -D - -o /dev/null -H 'Range: bytes=0-9,500-509' "$H/c/mid" | tr -d '\r' | sed -n 's/^Content-Length: //p')"
+expect "range: unsatisfiable" "$(curl -s -o /dev/null -w '%{http_code}' -H 'Range: bytes=100-' "$H/c/fresh")" "416"
+expect "range: If-Range not matching gets the whole" "$(curl -s -w ' %{http_code}' -H 'Range: bytes=0-4' -H 'If-Range: "other"' "$H/c/fresh")" "fresh 1
+ 200"
+expect "range: still one upstream request" "$(stats 0)" "count 1"
+
 # max-age=0 with a validator: every reuse is a revalidation, answered 304
 expect "revalidate: first" "$(body "$H/c/etag")" "etag 1"
 expect "revalidate: the stored body after a 304" "$(body "$H/c/etag")" "etag 1"
@@ -213,6 +228,8 @@ contains "disk: after a restart, a hit" "$dh" "Cache-Status: nproxy; hit"
 contains "disk: …with the stored body" "$dh" "$first"
 expect "disk: purge removes the file" "$(curl -s -X PURGE "$D/_purge/c/fresh"; ls "$W/cdisk" | wc -l | tr -d ' ')" "purged 1
 0"
+body "$D/c/fresh" > /dev/null
+expect "disk: a range from the file" "$(curl -s -H 'Range: bytes=0-4' "$D/c/fresh")" "fresh"
 for r in fresh chunked vary private etag swr; do body "$D/c/$r" > /dev/null; done
 total=$(cat "$W"/cdisk/* 2>/dev/null | wc -c | tr -d ' ')
 [ "$total" -le 3000 ] || fail "disk: max_disk holds ($total bytes)"
