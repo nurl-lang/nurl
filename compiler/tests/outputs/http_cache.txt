@@ -1,0 +1,80 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+Cache-Control parsing (§5.2):
+  max-age = 60
+  s-maxage (quoted) = 120
+  public = 1
+  case-insensitive max-age = 5
+  no-store = 1
+  qualified private = 1
+  invalid max-age is stale = 0
+  first max-age wins = 10
+  max-age saturates = 2147483648
+  max-stale with no value = 2147483648
+  max-stale=30 = 30
+  unknown directive ignored = 7
+  stale-while-revalidate = 30
+  stale-if-error = 600
+  empty field = 0
+Storable (§3, §3.5):
+  200, no directives = 1
+  POST = 0
+  302 without freshness = 0
+  302 with max-age = 1
+  307 with Expires = 1
+  206 never = 0
+  response no-store = 0
+  request no-store = 0
+  private (shared cache) = 0
+  Authorization = 0
+  Authorization + public = 1
+  Authorization + s-maxage = 1
+  Set-Cookie = 0
+  Vary: * = 0
+Freshness lifetime (§4.2.1, §4.2.2):
+  s-maxage over max-age = 20
+  max-age over Expires = 10
+  Expires - Date = 300
+  Expires before Date = 0
+  invalid Expires = 0
+  heuristic: 10 % of age = 100
+  heuristic capped = 3600
+  no heuristic for 302 = 0
+  heuristic for public 302 = 100
+Age (§4.2.3):
+  resident only = 60
+  Age field + delay = 32
+  apparent age wins = 50
+  clock skew: no negative = 0
+Reuse (§4, RFC 5861):
+  fresh = 0
+  stale = 3
+  response no-cache = 3
+  request no-cache = 3
+  Pragma: no-cache = 3
+  Pragma beside Cache-Control = 0
+  request max-age = 3
+  request min-fresh = 3
+  request max-stale = 1
+  max-stale too short = 3
+  must-revalidate beats max-stale = 3
+  s-maxage beats max-stale = 3
+  stale-while-revalidate = 2
+  past stale-while-revalidate = 3
+  stale-if-error (response) = 1
+  stale-if-error (request) = 1
+  stale-if-error too stale = 0
+  stale-if-error vs must-revalidate = 0
+Keys and Cache-Status:
+  key = https://example.com/a?b=1
+accept-encoding:gzip, br
+  vary names = 2
+  second name at = 19
+  Vary: * = 1
+  hit = nproxy; hit; ttl=42
+  miss = nproxy; fwd=uri-miss; stored
+  date = 784111777
+  bad date = -2
+failures: 0
