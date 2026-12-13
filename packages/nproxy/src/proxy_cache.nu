@@ -43,6 +43,7 @@ $ `cache.nu`
     i token  // the fill's busy mark
     b inval  // an unsafe method: a final non-error response invalidates CFillD.key
     b refuse  // the 304 did not validate the stale entry: ask again without validators
+    b retire  // the stale entry's replacement was not kept: the entry goes
     i reqlen  // the upstream request head's length before the validators went in
     CReq cr
     ChunkScan dcs
@@ -61,7 +62,7 @@ $ `cache.nu`
 }
 
 @ pc_none → CFill {
-    ^ @ CFill { F F F F F -1 0 0 0 0 0 F F 0 @ CReq { ( cc_new ) F F F F } ( ck_new ) }
+    ^ @ CFill { F F F F F -1 0 0 0 0 0 F F F 0 @ CReq { ( cc_new ) F F F F } ( ck_new ) }
 }
 
 @ pc_data_new → CFillD {
@@ -440,15 +441,15 @@ $ `cache.nu`
     // (X-Real-IP, X-Forwarded-*, the hop-by-hop ones): the key could hold
     // only the client's value of it, not the one the origin saw — the
     // response is passed on, not stored
-    ? & has_vary ( __pc_vary_rewritten ( slice_from_vec [u] . d nvary ) ) { ^ F } {}
+    ? & has_vary ( __pc_vary_rewritten ( slice_from_vec [u] . d nvary ) ) { ^ ( __pc_retire c fl d ) } {}
     // ignore_cache_control: the zone's default_ttl_s, whatever the response's
     // Cache-Control and Expires say — but a private or no-store one is
     // still never stored
     : CacheCtl rc2 ? . c ignore_cc ( __pc_ignored rc ) rc
     : b exp2 | has_exp . c ignore_cc
-    ? ! ( cache_storable T . r status . . fl cr cc rc2 exp2 . . fl cr auth cookie vstar ) { ^ F } {}
+    ? ! ( cache_storable T . r status . . fl cr cc rc2 exp2 . . fl cr auth cookie vstar ) { ^ ( __pc_retire c fl d ) } {}
     // a body longer than the zone takes: passed on, not kept
-    ? > . r clen . c max_object { ^ F } {}
+    ? > . r clen . c max_object { ^ ( __pc_retire c fl d ) } {}
     : i now ( now_seconds )
     : i dt ? ( ch_field b hs . r nhdr `date` tmp ) ( cache_date ( slice_from_vec [u] tmp ) ) -1
     : i date ? >= dt 0 dt now
@@ -495,6 +496,9 @@ $ `cache.nu`
             } { ( bytes_extend_slice . d buf s ) }
             ? > ( vec_len [u] . d buf ) . fl limit {
                 = . fl keep F
+                // (a revalidation's replacement given up: the old entry
+                // goes too, when the response ends — __px_cache_done)
+                = . fl retire . fl has_old
                 ( vec_clear [u] . d buf )
             } {}
         }
@@ -1077,4 +1081,20 @@ $ `cache.nu`
         = p + e 1
     }
     ^ F
+}
+
+// A revalidation whose origin sent a whole new response that is not to
+// be stored (not storable, a Vary on a field this proxy sets, too
+// large): the stale entry it replaced goes too — the origin no longer
+// answers with it. F, as a refused store.
+@ __pc_retire Cache c inout CFill fl CFillD d → b {
+    ? . fl has_old { ( ch_drop c ( bytes_to_str . d rkey ) ( bytes_to_str . d rkey ) . fl token ) } {}
+    ^ F
+}
+
+// The same, for a replacement given up as its body came (pc_tee).
+@ pc_retire_late Cache c inout CFill fl ? CFillD od → v {
+    ? ! . fl retire { ^ } {}
+    = . fl retire F
+    ?? od { T d → { : b _r ( __pc_retire c fl d ) } F → {} }
 }

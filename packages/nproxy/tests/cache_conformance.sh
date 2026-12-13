@@ -359,6 +359,14 @@ c_reval-304-updates-fields() {
 }
 def vary-rewritten-field "Vary on a field the proxy sets (X-Real-IP): not stored, the key could not hold the value the origin saw"
 c_vary-rewritten-field() { miss "$(R 200 'Cache-Control: max-age=3600' 'Vary: X-Real-IP')"; }
+def reval-200-nostore-retires "a revalidation answered by a whole 200 that may not be stored takes the old entry out"
+c_reval-200-nostore-retires() {
+    local url; url=$(u "$(R 200 'Cache-Control: max-age=3600' 'ETag: "a"')|$(R 200 'Cache-Control: no-store')|$(R 200 'Cache-Control: max-age=3600')")
+    fetch "$url"; fetch -H 'Cache-Control: no-cache' "$url"
+    eq "the new answer" "$BD" r2
+    fetch "$url"
+    eq "the old entry is gone" "$BD" r3; eq "origin requests" "$(count)" 3
+}
 def reval-304-other-etag "a 304 naming another strong ETag does not validate the stored one: the request is asked again (§4.3.4)"
 c_reval-304-other-etag() {
     local url; url=$(u "$(R 200 'Cache-Control: max-age=1' 'Age: 10' 'ETag: "a"')|$(R 304 'Cache-Control: max-age=3600' 'ETag: "b"')|$(R 200 'Cache-Control: max-age=3600' 'ETag: "b"')")

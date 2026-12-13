@@ -914,6 +914,7 @@ $ `proxy_cache.nu`
 // The kept body has all come: into the zone.
 @ __px_cache_done Rt rt inout CFill fl ? CFillD od → v {
     ? . fl keep { ( pc_finish ( vec_at [Cache] . rt caches . fl ci ) fl od ) } {}
+    ? . fl retire { ( pc_retire_late ( vec_at [Cache] . rt caches . fl ci ) fl od ) } {}
 }
 
 // Cache-Status on a forwarded response (RFC 9211 §2.2): why it went to
