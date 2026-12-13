@@ -460,7 +460,9 @@ for h in a.test b.test c.test; do (cd "$W/sni" && "$W/nproxy" --gen-cert "$h" > 
     printf '[global]\naccess_log = "off"\n'
     for h in a.test b.test c.test; do
         W1=""; [ "$h" = a.test ] && W1=', "*.test"'
-        printf '[[server]]\nlisten = ["127.0.0.1:%s"]\nserver_name = ["%s"%s]\n' "$P_SNI" "$h" "$W1"
+        # (c.test written as an absolute name, in capitals: the same name)
+        N="$h"; [ "$h" = c.test ] && N="C.Test."
+        printf '[[server]]\nlisten = ["127.0.0.1:%s"]\nserver_name = ["%s"%s]\n' "$P_SNI" "$N" "$W1"
         printf 'tls_cert = "%s/sni/%s.pem"\ntls_key = "%s/sni/%s.key"\n' "$W" "$h" "$W" "$h"
         printf 'location = [ { exact = "/who", return = 200, body = "%s\\n" } ]\n' "$h"
     done
@@ -482,6 +484,7 @@ for h in a.test b.test c.test; do
     # host's own certificate alone, so only the right one connects
     contains "SNI h3: $h is shown its own certificate" "$(SSL_CERT_FILE="$W/sni/$h.pem" "$W/h3_probe" --name "$h" --verify "$P_SNI" GET /who)" "body=$h"
 done
+expect "SNI: an absolute Host (trailing dot) is the same server" "$(curl -sk -H 'Host: c.test.' --resolve "a.test:$P_SNI:127.0.0.1" "https://a.test:$P_SNI/who")" "c.test"
 contains "SNI: a name under the first server's wildcard gets its certificate" "$(SUBJ --resolve "z.test:$P_SNI:127.0.0.1" "https://z.test:$P_SNI/who")" "CN=a.test"
 expect "SNI: …and its content" "$(curl -sk --resolve "z.test:$P_SNI:127.0.0.1" "https://z.test:$P_SNI/who")" "a.test"
 contains "SNI: an unknown name gets the first server's certificate" "$(SUBJ --resolve "z.example:$P_SNI:127.0.0.1" "https://z.example:$P_SNI/who")" "CN=a.test"

@@ -563,6 +563,16 @@ $ `stdlib/ext/env.nu`
 
 // ── loading ────────────────────────────────────────────────────────
 
+// A server name as a client's request and TLS name are compared with
+// it: lower case, and without the trailing dot of an absolute name
+// ("Example.COM." is example.com, as std/tls_server.nu reads a TLS name).
+@ __cf_canon_name String n → String {
+    : String low ( string_to_lower n )
+    : i l ( string_len low )
+    ? & > l 1 == ( slice_byte ( string_bytes low ) - l 1 ) 46 { ^ ( string_substr low 0 - l 1 ) } {}
+    ^ low
+}
+
 @ __cf_host_name String n → b {
     : ( Slice u ) b ( string_bytes n )
     : i l ( slice_len [u] b )
@@ -747,7 +757,7 @@ $ `stdlib/ext/env.nu`
         : ( Vec String ) given ( __cf_strs t `server_name` )
         : i gn ( vec_len [String] given )
         : ~ i j 0
-        ~ < j gn { ( vec_push [String] names ( string_to_lower ( vec_at [String] given j ) ) ) = j + j 1 }
+        ~ < j gn { ( vec_push [String] names ( __cf_canon_name ( vec_at [String] given j ) ) ) = j + j 1 }
         : String cert ( __cf_str t `tls_cert` `` )
         : String key ( __cf_str t `tls_key` `` )
         : b tls > ( string_len cert ) 0

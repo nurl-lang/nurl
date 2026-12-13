@@ -546,7 +546,6 @@ $ `stdlib/std/atomic.nu`
 // An ASCII letter in lower case; every other byte as it is.
 @ __sv_lower i c → i { ^ ? & >= c 65 <= c 90 + c 32 c }
 
-// `name` (lower case, maybe "*.suffix") matches host b[off..off+len).
 // How well server name `name` matches the host b[off, off+len): 0 not at
 // all, the suffix's length for a wildcard (*.example.com: any name ending
 // in .example.com), and more than any suffix for the exact name.
@@ -573,7 +572,8 @@ $ `stdlib/std/atomic.nu`
     ^ 65536
 }
 
-// The server for a request on listener `li`, by Host (its port dropped):
+// The server for a request on listener `li`, by Host (its port and an
+// absolute name's trailing dot dropped):
 // the one with that exact name, else the one with the longest wildcard
 // over it, the first in the file on a tie; else the address's first. The
 // same order picks a TLS client's certificate by its name (certs.nu,
@@ -594,6 +594,9 @@ $ `stdlib/std/atomic.nu`
         ? | < c 48 > c 57 { break } {}
         = k - k 1
     }
+    // an absolute name's trailing dot: example.com. is example.com (the
+    // configured names are kept without it, config.nu __cf_canon_name)
+    ? & > len 1 == ( slice_byte b - + off len 1 ) 46 { = len - len 1 } {}
     : ~ i best first
     : ~ i best_rank 0
     : ~ i j 0

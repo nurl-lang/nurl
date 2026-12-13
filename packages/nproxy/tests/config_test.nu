@@ -39,7 +39,7 @@ location = [
 
 [[server]]
 listen = ["127.0.0.1:8080"]
-server_name = "other.org"
+server_name = "Other.ORG."
 location = [ { path = "/", return = 404 } ]
 `
 }
@@ -86,6 +86,8 @@ location = [ { path = "/", return = 404 } ]
             ( check ( cf_eq ( string_data . l1 host ) `0.0.0.0` ) `:9090 binds all` )
             : VServer v0 ( vec_at [VServer] . c servers 0 )
             ( check ( cf_eq ( string_data ( vec_at [String] . v0 names 0 ) ) `example.com` ) `names lower-cased` )
+            : VServer v1 ( vec_at [VServer] . c servers 1 )
+            ( check ( cf_eq ( string_data ( vec_at [String] . v1 names 0 ) ) `other.org` ) `an absolute name's dot dropped` )
             : Location f0 ( vec_at [Location] . v0 locs 0 )
             ( check & . f0 exact ( cf_eq ( string_data . f0 path ) `/health` ) `exact first` )
             : Location f1 ( vec_at [Location] . v0 locs 1 )
