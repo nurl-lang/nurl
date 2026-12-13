@@ -370,6 +370,7 @@ nproxy used the equivalent `nproxy.toml` (`access_log = "off"`,
 ./nurl.sh packages/nproxy/tests/config_test.nu /tmp/t && /tmp/t   # configuration
 packages/nproxy/tests/nproxy_test.sh                              # end to end (needs curl)
 packages/nproxy/tests/cache_test.sh                               # the response cache, end to end
+packages/nproxy/tests/cache_conformance.sh                        # the cache against RFC 9111 (tests/CONFORMANCE.md)
 packages/nproxy/tests/unikernel_test.sh                           # the same program as a unikernel guest (needs qemu)
 ```
 

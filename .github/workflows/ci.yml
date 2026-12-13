@@ -1037,6 +1037,15 @@ jobs:
         # probe table, stdlib names resolve, nothing is left in $TMPDIR.
         run: ./packages/nurl-mcp/tests/stdio_test.sh
 
+      - name: nproxy response cache, RFC 9111 conformance (ported cache-tests.fyi subset)
+        # Builds nproxy and a scripted origin with build/nurlc and runs
+        # every case through a cached location at once (a few seconds
+        # after the two builds). A case outside the deviation and
+        # known-bug tables at the top of the script fails the step, and
+        # so does a listed one that passes now (the table goes stale).
+        timeout-minutes: 5
+        run: ./packages/nproxy/tests/cache_conformance.sh
+
       - name: playground MCP end to end (native builds)
         # nurlapi built from this checkout, run against the repo's own
         # compiler/stdlib/docs, and driven over REST and /mcp: the
