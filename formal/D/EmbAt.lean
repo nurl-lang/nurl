@@ -293,7 +293,7 @@ def SK.ren (β : Var → Var) : SK → SK
   | .ite c a b => .ite (c.rename β) (a.ren β) (b.ren β)
   | .while c s => .while (c.rename β) (s.ren β)
   | .letcall x f args rs k => .letcall (β x) f (args.map β) (rs.map β) (k.ren β)
-  | .mid x fn M c k => .mid (β x) fn M (c.rename β) (k.ren β)
+  | .mid x fn M w c k => .mid (β x) fn M w (c.rename β) (k.ren β)
   | .dtor M c k => .dtor M (c.rename β) (k.ren β)
   | .block s => .block (s.ren β)
   | .exit n => .exit n
@@ -458,7 +458,7 @@ theorem SK.CallsHl.ren {β : Var → Var} (hβ : D.SlotInj β) {P : Prog} {S R :
       · obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm
         exact (hio a0 h0).2 (hβ _ _ he ▸ hv0)
     · obtain ⟨r0, h0, rfl⟩ := List.mem_map.mp hr; exact List.mem_map_of_mem (hR r0 h0)
-  | .mid x _ _ _ k, _, ⟨h1, h2, h3⟩ =>
+  | .mid x _ _ _ _ k, _, ⟨h1, h2, h3⟩ =>
     ⟨by rw [hown]; exact h1, fun hm => by
       obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact h2 (hβ _ _ he ▸ hv0),
      SK.CallsHl.ren hβ hown h3⟩
