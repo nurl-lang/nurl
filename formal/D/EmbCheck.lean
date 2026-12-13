@@ -792,87 +792,112 @@ theorem Walk.atEq {cfg : D.CFG} {A A' B : Nat × Nat} {q : List D.JOp} (hw : Wal
 theorem SK.ofStmt_sound {regs : Var → List Var} {fregs : Var → Option Var} :
     ∀ {t : Stmt} {k : SK}, SK.ofStmt regs fregs t = some k → k.stmt = t ∧ k.noMid := by
   intro t
-  induction t with
-  | skip => intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
-  | seq a b iha ihb =>
+  generalize hn : sizeOf t = n
+  induction n using Nat.strongRecOn generalizing t with
+  | ind n ih =>
     intro k h
-    simp only [SK.ofStmt] at h
-    split at h
-    · rename_i a' b' ha hb
-      simp only [Option.some.injEq] at h; subst h
-      obtain ⟨h1, h2⟩ := iha ha
-      obtain ⟨h3, h4⟩ := ihb hb
-      exact ⟨by simp [SK.stmt, h1, h3], h2, h4⟩
-    · cases h
-  | letv x r s ih =>
-    intro k h
-    cases r <;> simp only [SK.ofStmt] at h <;> try cases h
-    all_goals
+    have ih' {u : Stmt} {ku : SK} (hlt : sizeOf u < sizeOf t)
+        (hu : SK.ofStmt regs fregs u = some ku) : ku.stmt = u ∧ ku.noMid :=
+      ih (sizeOf u) (hn ▸ hlt) rfl hu
+    cases t with
+    | skip => unfold SK.ofStmt at h; simp only [Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
+    | seq a b =>
+      unfold SK.ofStmt at h
+      split at h
+      · rename_i a' b' ha hb
+        simp only [Option.some.injEq] at h; subst h
+        obtain ⟨h1, h2⟩ := ih' (by simp_wf; omega) ha
+        obtain ⟨h3, h4⟩ := ih' (by simp_wf; omega) hb
+        exact ⟨by simp [SK.stmt, h1, h3], h2, h4⟩
+      · cases h
+    | letv x r s =>
+      cases r
+      case new t0 =>
+        have hfall : (∀ kv p q' k' y el' p' s0,
+            s ≠ .letv kv (.expr (.lit 0)) (.letv p (.pair q' k')
+              (.letv y (.lockNew (.prod (.vec el') .int) p') s0))) →
+            k.stmt = Stmt.letv x (Rhs.new t0) s ∧ k.noMid := by
+          intro hne
+          rw [SK.ofStmt] at h
+          · obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
+            obtain ⟨h1, h2⟩ := ih' (by simp_wf; omega) hs
+            exact ⟨by simp [SK.stmt, h1], h2⟩
+          · intro kv p q' k' y el' p' s0 hc; exact hne kv p q' k' y el' p' s0 hc
+        by_cases hpat : ∃ kv p q' k' y el' p' s0,
+            s = .letv kv (.expr (.lit 0)) (.letv p (.pair q' k')
+              (.letv y (.lockNew (.prod (.vec el') .int) p') s0))
+        · obtain ⟨kv, p, q', k', y, el', p', s0, rfl⟩ := hpat
+          rw [SK.ofStmt] at h
+          split at h
+          · rename_i hcond
+            simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+            obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hq, hk⟩, hp⟩, hel⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩ := hcond
+            subst hq hk hp hel
+            obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
+            obtain ⟨h1, h2⟩ := ih' (by simp_wf; omega) hs
+            exact ⟨by simp [SK.stmt, h1], h2⟩
+          · cases h
+        · exact hfall (fun kv p q' k' y el' p' s0 hc => hpat ⟨kv, p, q', k', y, el', p', s0, hc⟩)
+      all_goals
+        unfold SK.ofStmt at h
+        first
+        | cases h
+        | (obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
+           obtain ⟨h1, h2⟩ := ih' (by simp_wf; omega) hs
+           exact ⟨by simp [SK.stmt, Lend.rhs, Make.rhs, h1], h2⟩)
+    | ite c a b =>
+      unfold SK.ofStmt at h
+      split at h
+      · rename_i a' b' ha hb
+        simp only [Option.some.injEq] at h; subst h
+        obtain ⟨h1, h2⟩ := ih' (by simp_wf; omega) ha
+        obtain ⟨h3, h4⟩ := ih' (by simp_wf; omega) hb
+        exact ⟨by simp [SK.stmt, h1, h3], h2, h4⟩
+      · cases h
+    | «while» c s =>
+      unfold SK.ofStmt at h
       obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
-      obtain ⟨h1, h2⟩ := ih hs
-      exact ⟨by simp [SK.stmt, Lend.rhs, Make.rhs, h1], h2⟩
-  | ite c a b iha ihb =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    split at h
-    · rename_i a' b' ha hb
-      simp only [Option.some.injEq] at h; subst h
-      obtain ⟨h1, h2⟩ := iha ha
-      obtain ⟨h3, h4⟩ := ihb hb
-      exact ⟨by simp [SK.stmt, h1, h3], h2, h4⟩
-    · cases h
-  | «while» c s ih =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨h1, h2⟩ := ih hs
-    exact ⟨by simp [SK.stmt, h1], h2⟩
-  | letcall x f args s ih =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨h1, h2⟩ := ih hs
-    exact ⟨by simp [SK.stmt, h1], h2⟩
-  | block s ih =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨h1, h2⟩ := ih hs
-    exact ⟨by simp [SK.stmt, h1], h2⟩
-  | exit n =>
-    intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
-  | assign x r =>
-    intro k h
-    cases r <;> simp only [SK.ofStmt, Option.some.injEq, reduceCtorEq] at h
-    all_goals first | (subst h; exact ⟨rfl, trivial⟩) | cases h
-  | loop s ih =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨h1, h2⟩ := ih hs
-    exact ⟨by simp [SK.stmt, h1], h2⟩
-  | push x y =>
-    intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
-  | free x =>
-    intro k h; simp only [SK.ofStmt, Option.map_eq_some_iff] at h
-    obtain ⟨r, -, rfl⟩ := h; exact ⟨rfl, trivial⟩
-  | edit b x e =>
-    intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
-  | panic =>
-    intro k h; simp only [SK.ofStmt, Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
-  | scope x s ih =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨h1, h2⟩ := ih hs
-    exact ⟨by simp [SK.stmt, h1], h2⟩
-  | rbind p s ih =>
-    intro k h
-    simp only [SK.ofStmt] at h
-    obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨h1, h2⟩ := ih hs
-    exact ⟨by simp [SK.stmt, h1], h2⟩
-  | _ => intro k h; simp [SK.ofStmt] at h
+      obtain ⟨h1, h2⟩ := ih' (by simp_wf; omega) hs
+      exact ⟨by simp [SK.stmt, h1], h2⟩
+    | letcall x f args s =>
+      unfold SK.ofStmt at h
+      obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
+      obtain ⟨h1, h2⟩ := ih' (by simp_wf; omega) hs
+      exact ⟨by simp [SK.stmt, h1], h2⟩
+    | block s =>
+      unfold SK.ofStmt at h
+      obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
+      obtain ⟨h1, h2⟩ := ih' (by simp_wf) hs
+      exact ⟨by simp [SK.stmt, h1], h2⟩
+    | exit n0 =>
+      unfold SK.ofStmt at h; simp only [Option.some.injEq] at h; subst h; exact ⟨rfl, trivial⟩
+    | assign x r =>
+      cases r <;> (unfold SK.ofStmt at h; first | (injection h with h; subst h; exact ⟨rfl, trivial⟩) | cases h)
+    | loop s =>
+      unfold SK.ofStmt at h
+      obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
+      obtain ⟨h1, h2⟩ := ih' (by simp_wf) hs
+      exact ⟨by simp [SK.stmt, h1], h2⟩
+    | push x y =>
+      unfold SK.ofStmt at h; injection h with h; subst h; exact ⟨rfl, trivial⟩
+    | free x =>
+      unfold SK.ofStmt at h
+      obtain ⟨r, -, rfl⟩ := Option.map_eq_some_iff.mp h; exact ⟨rfl, trivial⟩
+    | edit b x e =>
+      unfold SK.ofStmt at h; injection h with h; subst h; exact ⟨rfl, trivial⟩
+    | panic =>
+      unfold SK.ofStmt at h; injection h with h; subst h; exact ⟨rfl, trivial⟩
+    | scope x s =>
+      unfold SK.ofStmt at h
+      obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
+      obtain ⟨h1, h2⟩ := ih' (by simp_wf; omega) hs
+      exact ⟨by simp [SK.stmt, h1], h2⟩
+    | rbind p s =>
+      unfold SK.ofStmt at h
+      obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
+      obtain ⟨h1, h2⟩ := ih' (by simp_wf; omega) hs
+      exact ⟨by simp [SK.stmt, h1], h2⟩
+    | _ => unfold SK.ofStmt at h; cases h
 
 /-! ### From `D.ShadowEmb` -/
 
@@ -1182,6 +1207,35 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
         simp only [Bool.and_eq_true] at h
         obtain ⟨hw, hs⟩ := chunkB_sound h.1
         exact .letcall hf hw hs (ih h.2)
+    case letChanNew qv kv p x el b =>
+      have h : (chunkB J cfg n A KA.toM [.put qv, .put kv, .put p, .new x, .jpush x x] q B KB &&
+          embBX J P cfg own rv n (Γ.map XT.toM)
+            (.scope qv (.scope kv (.scope p (.scope x b)))) e B KB C KC.toM) = true := h
+      rw [← SM.sz_toM KB] at h
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨hw, hs⟩ := chunkB_sound h.1
+      exact .letChanNew hw hs (ih h.2)
+    case letChanSend x a y b =>
+      have h : (chunkB J cfg n A KA.toM [.put x] q B KB &&
+          embBX J P cfg own rv n (Γ.map XT.toM) (.scope x b) e B KB C KC.toM) = true := h
+      rw [← SM.sz_toM KB] at h
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨hw, hs⟩ := chunkB_sound h.1
+      exact .letChanSend hw hs (ih h.2)
+    case letChanRecv x w a b =>
+      have h : (chunkB J cfg n A KA.toM (if own x then [.new x, .jpush x x] else [.put x]) q B KB &&
+          embBX J P cfg own rv n (Γ.map XT.toM) (.scope x b) e B KB C KC.toM) = true := h
+      rw [← SM.sz_toM KB] at h
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨hw, hs⟩ := chunkB_sound h.1
+      exact .letChanRecv hw hs (ih h.2)
+    case letChanClose x a b =>
+      have h : (chunkB J cfg n A KA.toM [.put x] q B KB &&
+          embBX J P cfg own rv n (Γ.map XT.toM) (.scope x b) e B KB C KC.toM) = true := h
+      rw [← SM.sz_toM KB] at h
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨hw, hs⟩ := chunkB_sound h.1
+      exact .letChanClose hw hs (ih h.2)
   | scope B KB q e ih =>
     intro Γ s A C KA KC h
     cases s <;> try exact (Bool.false_ne_true h).elim

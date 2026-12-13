@@ -95,6 +95,10 @@ theorem LowK.ne_none_of_noNormal {P : Prog} {own : Var → Bool} {rv : Var → O
   | letExpr _ ih => exact ih
   | letLend _ ih => exact ih
   | letMake _ ih => exact ih
+  | letChanNew _ ih => exact ih
+  | letChanSend _ ih => exact ih
+  | letChanRecv _ ih => exact ih
+  | letChanClose _ ih => exact ih
   | letVar _ _ ih => exact ih
   | letVarB _ _ ih => exact ih
   | scope _ _ ih => exact ih
@@ -184,6 +188,19 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   | letMake _ ih =>
     intro Γ A C KA KC he; cases he with
     | letMake hw hs h2 => simpa using (ih h2).pre hw hs
+  | letChanNew _ ih =>
+    intro Γ A C KA KC he; cases he with
+    | letChanNew hw hs h2 => simpa using (ih h2).pre hw hs
+  | chanNewMid _ _ => intro Γ A C KA KC he; cases he
+  | letChanSend _ ih =>
+    intro Γ A C KA KC he; cases he with
+    | letChanSend hw hs h2 => simpa using (ih h2).pre hw hs
+  | letChanRecv _ ih =>
+    intro Γ A C KA KC he; cases he with
+    | letChanRecv hw hs h2 => simpa using (ih h2).pre hw hs
+  | letChanClose _ ih =>
+    intro Γ A C KA KC he; cases he with
+    | letChanClose hw hs h2 => simpa using (ih h2).pre hw hs
   | letVar ho _ ih =>
     intro Γ A C KA KC he; cases he with
     | letVar hw hs h2 =>

@@ -3898,7 +3898,10 @@ $ `coreir.nu`
         : String ks ( __ns k )
         : String ps ( __ns pp )
         : String a ( __f6 `(.letv % (.new %) (.letv % (.expr (.lit 0)) (.letv % (.pair % %) ` ( string_data qs ) ( string_data el ) ( string_data ks ) ( string_data ps ) ( string_data qs ) ( string_data ks ) )
-        ^ ( __ok ( __f5 `%(.letv % (.lockNew (.prod (.vec %) .int) %) %))))` ( string_data a ) ( string_data ( __ns x ) ) ( string_data el ) ( string_data ps ) rest ) )
+        : String lr ( __f2 `.lockNew (.prod (.vec %) .int) %` ( string_data el ) ( string_data ps ) )
+        : String body ( __new_s m t x ( string_data lr ) rest )
+        : String res ( __f2 `%%)))` ( string_data a ) ( string_data body ) )
+        ^ ( __ok res )
     } {}
     ? & & ( __sw f `Channel_share__` ) == n 1 ! ( __isc ( __opw m t r off 3 n 0 ) ) {
         = x ( __xf t x )

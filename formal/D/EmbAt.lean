@@ -292,12 +292,42 @@ def SK.ren (β : Var → Var) : SK → SK
   | .push x y => .push (β x) (β y)
   | .free x r => .free (β x) (β r)
   | .edit b x e => .edit b (β x) (e.rename β)
+  | .letChanNew q k p x el s => .letChanNew (β q) (β k) (β p) (β x) el (s.ren β)
+  | .chanNewMid stg q k p x el M c s =>
+      .chanNewMid stg (β q) (β k) (β p) (β x) el M (c.map (Stmt.rename β)) (s.ren β)
+  | .letChanSend x a y s => .letChanSend (β x) (β a) (β y) (s.ren β)
+  | .letChanRecv x w a s => .letChanRecv (β x) w (β a) (s.ren β)
+  | .letChanClose x a s => .letChanClose (β x) (β a) (s.ren β)
   | .panic => .panic
 
 theorem SK.stmt_ren (β : Var → Var) : ∀ s : SK, (s.ren β).stmt = s.stmt.rename β := by
   intro s
-  induction s <;>
-    simp_all [SK.ren, SK.stmt, Stmt.rename, Rhs.rename, Lend.rhs_ren, Make.rhs_ren]
+  have fold_ren : ∀ (cs : List Stmt) (r : Stmt),
+      (cs.map (Stmt.rename β)).foldr Stmt.seq (r.rename β) = (cs.foldr Stmt.seq r).rename β := by
+    intro cs r
+    induction cs with
+    | nil => rfl
+    | cons d ds ih => simp only [List.map_cons, List.foldr_cons, Stmt.rename, ih]
+  induction s with
+  | chanNewMid stg q k p x el M c s ih =>
+    cases stg with
+    | zero =>
+      simp only [SK.ren, SK.stmt, Stmt.rename]
+      rw [← fold_ren]; simp [Stmt.rename, Rhs.rename, ih]
+    | succ n =>
+      cases n with
+      | zero =>
+        simp only [SK.ren, SK.stmt, Stmt.rename]
+        rw [← fold_ren]; simp [Stmt.rename, Rhs.rename, Expr.rename, ih]
+      | succ n' =>
+        cases n' with
+        | zero =>
+          simp only [SK.ren, SK.stmt, Stmt.rename]
+          rw [← fold_ren]; simp [Stmt.rename, Rhs.rename, ih]
+        | succ _ =>
+          simp only [SK.ren, SK.stmt, Stmt.rename]
+          rw [← fold_ren]; simp [Stmt.rename, Rhs.rename, ih]
+  | _ => simp_all [SK.ren, SK.stmt, Stmt.rename, Rhs.rename, Expr.rename, Lend.rhs_ren, Make.rhs_ren]
 
 theorem SK.vars_ren (β : Var → Var) : ∀ s : SK, (s.ren β).vars = s.vars.map β := by
   intro s
@@ -332,44 +362,109 @@ theorem nodup_map_inj {β : Nat → Nat} (hβ : D.SlotInj β) :
     obtain ⟨b, hb, e⟩ := List.mem_map.mp hm
     rw [← hβ _ _ e]; exact hb
 
-theorem SK.Calls.ren {β : Var → Var} (hβ : D.SlotInj β) {P : Prog} {S R : List Var}
+theorem SK.hlVars_ren (β : Var → Var) : ∀ s : SK, (s.ren β).hlVars = s.hlVars.map β := by
+  intro s
+  induction s with
+  | letChanNew _ _ _ x el s ih | chanNewMid _ _ _ _ x el _ _ s ih =>
+    simp only [SK.ren, SK.hlVars, ih]
+    cases el.isHeapless <;> simp
+  | _ => simp_all [SK.ren, SK.hlVars, List.map_append]
+
+theorem SK.CallsHl.ren {β : Var → Var} (hβ : D.SlotInj β) {P : Prog} {S R : List Var}
     {own own' : Var → Bool} (hown : ∀ x, own' (β x) = own x) :
-    ∀ {s : SK}, s.Calls P S R own → (s.ren β).Calls P (S.map β) (R.map β) own'
-  | .skip, h | .exit _, h | .panic, h => h
-  | .push _ y, h => by show own' (β y) = false; rw [hown]; exact h
-  | .free x _, h => ⟨by show own' (β x) = true; rw [hown]; exact h.1, List.mem_map_of_mem h.2⟩
-  | .edit _ _ e, h => by
+    ∀ {s : SK} {hl : List Var}, s.CallsHl P S R own hl →
+      (s.ren β).CallsHl P (S.map β) (R.map β) own' (hl.map β)
+  | .skip, _, h | .exit _, _, h | .panic, _, h => h
+  | .push _ y, _, h => by show own' (β y) = false; rw [hown]; exact h
+  | .free x _, _, h => ⟨by show own' (β x) = true; rw [hown]; exact h.1, List.mem_map_of_mem h.2⟩
+  | .edit _ _ e, _, h => by
     cases e with
     | push y => show own' (β y) = false; rw [hown]; exact h
     | trunc _ => exact trivial
     | set _ y => show own' (β y) = false; rw [hown]; exact h
-  | .seq a b, h | .ite _ a b, h => ⟨SK.Calls.ren hβ hown h.1, SK.Calls.ren hβ hown h.2⟩
-  | .letNew x _ s, h | .letExpr x _ s, h | .letLend x _ s, h =>
-    ⟨by rw [hown]; exact h.1, SK.Calls.ren hβ hown h.2⟩
-  | .letMake x mk s, h =>
-    ⟨by rw [hown]; exact h.1, fun y hy => by
-        rw [Make.args_ren] at hy
-        obtain ⟨y0, h0, rfl⟩ := List.mem_map.mp hy
-        rw [hown]; exact h.2.1 y0 h0,
-      SK.Calls.ren hβ hown h.2.2⟩
-  | .letVar x y s, h => ⟨by rw [hown, hown]; exact h.1, SK.Calls.ren hβ hown h.2⟩
-  | .scope _ s, h | .rbind _ s, h | .while _ s, h | .block s, h | .loop s, h | .dtor _ _ s, h =>
-    SK.Calls.ren hβ hown (s := s) h
-  | .letcall x f args rs k, h => by
-    obtain ⟨⟨fn, hf, ho, hsk, hio⟩, hl, hn, hR, hk⟩ := h
-    refine ⟨⟨fn, hf, by rw [hown]; exact ho, fun a ha => ?_, fun a ha haS => ?_⟩,
-      by simp [hl], nodup_map_inj hβ hn, fun r hr => ?_, SK.Calls.ren hβ hown hk⟩
+  | .seq a b, hl, ⟨ha, hb, hdis⟩ =>
+    ⟨SK.CallsHl.ren hβ hown ha, SK.CallsHl.ren hβ hown hb, fun v hv hvb => by
+      rw [SK.hlVars_ren] at hv; rw [SK.vars_ren] at hvb
+      obtain ⟨v0, hv0, rfl⟩ := List.mem_map.mp hv
+      obtain ⟨v1, hv1, he⟩ := List.mem_map.mp hvb
+      exact hdis v0 hv0 (hβ _ _ he ▸ hv1)⟩
+  | .ite _ a b, _, h => ⟨SK.CallsHl.ren hβ hown h.1, SK.CallsHl.ren hβ hown h.2⟩
+  | .letNew x _ s, _, ⟨h1, h2, h3⟩ | .letExpr x _ s, _, ⟨h1, h2, h3⟩
+  | .letLend x _ s, _, ⟨h1, h2, h3⟩ | .letChanClose x _ s, _, ⟨h1, h2, h3⟩ =>
+    ⟨by rw [hown]; exact h1, fun hm => by
+      obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact h2 (hβ _ _ he ▸ hv0),
+     SK.CallsHl.ren hβ hown h3⟩
+  | .letMake x mk s, _, ⟨h1, h2, h3, h4⟩ =>
+    ⟨by rw [hown]; exact h1, fun hm => by
+      obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact h2 (hβ _ _ he ▸ hv0),
+     fun y hy => by
+      rw [Make.args_ren] at hy
+      obtain ⟨y0, h0, rfl⟩ := List.mem_map.mp hy
+      rw [hown]; exact h3 y0 h0,
+     SK.CallsHl.ren hβ hown h4⟩
+  | .letVar x y s, _, ⟨h1, h2, h3⟩ =>
+    ⟨by rw [hown, hown]; exact h1, fun hm => by
+      obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact h2 (hβ _ _ he ▸ hv0),
+     SK.CallsHl.ren hβ hown h3⟩
+  | .scope _ s, _, h | .rbind _ s, _, h | .block s, _, h | .dtor _ _ s, _, h =>
+    SK.CallsHl.ren hβ hown (s := s) h
+  | .while _ s, _, ⟨hs, hdis⟩ | .loop s, _, ⟨hs, hdis⟩ =>
+    ⟨SK.CallsHl.ren hβ hown hs, fun v hv hvs => by
+      rw [SK.hlVars_ren] at hv; rw [SK.vars_ren] at hvs
+      obtain ⟨v0, hv0, rfl⟩ := List.mem_map.mp hv
+      obtain ⟨v1, hv1, he⟩ := List.mem_map.mp hvs
+      exact hdis v0 hv0 (hβ _ _ he ▸ hv1)⟩
+  | .letcall x f args rs k, hl, h => by
+    obtain ⟨hxh, ⟨fn, hf, ho, hsk, hio⟩, hlen, hn, hR, hk⟩ := h
+    refine ⟨fun hm => by obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact hxh (hβ _ _ he ▸ hv0),
+      ⟨fn, hf, by rw [hown]; exact ho, fun a ha => ?_, fun a ha => ?_⟩,
+      by simp [hlen], nodup_map_inj hβ hn, fun r hr => ?_, SK.CallsHl.ren hβ hown hk⟩
     · rw [sinkArgs_map] at ha
       obtain ⟨a0, h0, rfl⟩ := List.mem_map.mp ha
       rw [hown]; exact hsk a0 h0
     · rw [inoutArgsK_map] at ha
       obtain ⟨a0, h0, rfl⟩ := List.mem_map.mp ha
-      obtain ⟨s0, hs0, he⟩ := List.mem_map.mp haS
-      rw [hown]; exact hio a0 h0 (hβ _ _ he ▸ hs0)
+      refine ⟨fun haS => ?_, fun hm => ?_⟩
+      · obtain ⟨s0, hs0, he⟩ := List.mem_map.mp haS
+        rw [hown]; exact (hio a0 h0).1 (hβ _ _ he ▸ hs0)
+      · obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm
+        exact (hio a0 h0).2 (hβ _ _ he ▸ hv0)
     · obtain ⟨r0, h0, rfl⟩ := List.mem_map.mp hr; exact List.mem_map_of_mem (hR r0 h0)
-  | .mid x _ _ _ k, h => ⟨by rw [hown]; exact h.1, SK.Calls.ren hβ hown h.2⟩
-  | .assignExpr x _, h => by show own' (β x) = false; rw [hown]; exact h
-  | .assignVar x y, h => ⟨fun e => h.1 (hβ _ _ e), by rw [hown, hown]; exact h.2⟩
+  | .mid x _ _ _ k, _, ⟨h1, h2, h3⟩ =>
+    ⟨by rw [hown]; exact h1, fun hm => by
+      obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact h2 (hβ _ _ he ▸ hv0),
+     SK.CallsHl.ren hβ hown h3⟩
+  | .assignExpr x _, _, ⟨h1, h2⟩ =>
+    ⟨by show own' (β x) = false; rw [hown]; exact h1, fun hm => by
+      obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact h2 (hβ _ _ he ▸ hv0)⟩
+  | .assignVar x y, _, ⟨h1, h2, h3⟩ =>
+    ⟨fun e => h1 (hβ _ _ e), by rw [hown, hown]; exact h2, fun hm => by
+      obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact h3 (hβ _ _ he ▸ hv0)⟩
+  | .letChanNew q k p x el s, hl, ⟨hqk, hqp, hqx, hkp, hkx, hpx, hqhl, hkhl, hphl, hxhl, hoq, hok, hop, hox, hs⟩
+  | .chanNewMid _ q k p x el _ _ s, hl, ⟨hqk, hqp, hqx, hkp, hkx, hpx, hqhl, hkhl, hphl, hxhl, hoq, hok, hop, hox, hs⟩ =>
+    ⟨fun e => hqk (hβ _ _ e), fun e => hqp (hβ _ _ e), fun e => hqx (hβ _ _ e),
+     fun e => hkp (hβ _ _ e), fun e => hkx (hβ _ _ e), fun e => hpx (hβ _ _ e),
+     fun hm => by obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact hqhl (hβ _ _ he ▸ hv0),
+     fun hm => by obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact hkhl (hβ _ _ he ▸ hv0),
+     fun hm => by obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact hphl (hβ _ _ he ▸ hv0),
+     fun hm => by obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact hxhl (hβ _ _ he ▸ hv0),
+     by rw [hown]; exact hoq, by rw [hown]; exact hok, by rw [hown]; exact hop, by rw [hown]; exact hox,
+     by
+       have hs' := SK.CallsHl.ren hβ hown hs
+       by_cases hel : el.isHeapless = true <;> simp [hel] at hs' ⊢ <;> exact hs'⟩
+  | .letChanSend x a y s, _, ⟨hox, hoy, hxhl, hs⟩ =>
+    ⟨by rw [hown]; exact hox, by rw [hown]; exact hoy,
+     fun hm => by obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact hxhl (hβ _ _ he ▸ hv0),
+     SK.CallsHl.ren hβ hown hs⟩
+  | .letChanRecv x _ a s, _, ⟨hor, hxhl, hs⟩ =>
+    ⟨hor.imp (fun h1 => by rw [hown]; exact h1) (fun h2 => List.mem_map_of_mem h2),
+     fun hm => by obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact hxhl (hβ _ _ he ▸ hv0),
+     SK.CallsHl.ren hβ hown hs⟩
+
+theorem SK.Calls.ren {β : Var → Var} (hβ : D.SlotInj β) {P : Prog} {S R : List Var}
+    {own own' : Var → Bool} (hown : ∀ x, own' (β x) = own x) :
+    ∀ {s : SK}, s.Calls P S R own → (s.ren β).Calls P (S.map β) (R.map β) own' :=
+  fun h => SK.CallsHl.ren hβ hown h
 
 /-! ## The ideal chunks, renamed -/
 
@@ -454,6 +549,12 @@ theorem EmbE.ren {β γ : Nat → Nat} (h : Bij β γ) {J : Bool} {P : Prog} {cf
   | letExpr hw hs _ ih => exact .letExpr hw.ren (by simpa [D.JOp.ren] using hs.ren h) ih
   | letLend hw hs _ ih => exact .letLend hw.ren (by simpa [D.JOp.ren] using hs.ren h) ih
   | letMake hw hs _ ih => exact .letMake hw.ren (by simpa [D.JOp.ren] using hs.ren h) ih
+  | letChanNew hw hs _ ih => exact .letChanNew hw.ren (by simpa [D.JOp.ren] using hs.ren h) ih
+  | letChanSend hw hs _ ih => exact .letChanSend hw.ren (by simpa [D.JOp.ren] using hs.ren h) ih
+  | letChanRecv hw hs _ ih =>
+    exact .letChanRecv hw.ren (by
+      rw [hown]; split <;> rename_i hox <;> simpa [hox, D.JOp.ren] using hs.ren h) ih
+  | letChanClose hw hs _ ih => exact .letChanClose hw.ren (by simpa [D.JOp.ren] using hs.ren h) ih
   | letVar hw hs _ ih =>
     exact .letVar hw.ren (by rw [varOps_ren hown]; exact hs.ren h) ih
   | scope _ hw hs ih =>
@@ -735,6 +836,20 @@ theorem SK.stmt_ren_congr {β σ : Var → Var} :
       ih hm (fun v hv => h v (.inr hv))]
   | mid => intro hm; exact hm.elim
   | dtor => intro hm; exact hm.elim
+  | chanNewMid => intro hm; exact hm.elim
+  | letChanNew q k p x _ s ih =>
+    intro hm h
+    simp only [SK.stmt, Stmt.rename, Rhs.rename, Expr.rename, Stmt.vars, Rhs.vars, List.mem_append, List.mem_cons] at h ⊢
+    rw [h q (.inl (.inl rfl)),
+      h k (.inr (.inl (.inl rfl))),
+      h p (.inr (.inr (.inl (.inl rfl)))),
+      h x (.inr (.inr (.inr (.inl (.inl rfl))))),
+      ih hm (fun v hv => h v (.inr (.inr (.inr (.inr hv)))))]
+  | letChanSend x a y k ih | letChanRecv x _ a k ih | letChanClose x a k ih =>
+    intro hm h
+    simp only [SK.stmt, Stmt.rename, Stmt.vars, List.mem_append, List.mem_cons] at h ⊢
+    rw [h x (.inl (.inl rfl)), Rhs.rename_congr _ (fun v hv => h v (.inl (.inr hv))),
+      ih hm (fun v hv => h v (.inr hv))]
   | assignExpr x e | assignVar x e =>
     intro _ h
     simp only [SK.stmt, Stmt.rename, Stmt.vars, List.mem_cons] at h ⊢
