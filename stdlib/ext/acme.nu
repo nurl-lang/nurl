@@ -548,9 +548,11 @@ $ `stdlib/ext/http.nu`
 // move it — else two thirds into the certificate's life. Sooner when the
 // CA asks for the window to be fetched again first (Retry-After, §4.3.2;
 // six hours without one): the window is fetched anew then and may have
-// moved. Never later than when a fifth of the life is left: an order can
-// take minutes, and a window that runs to the expiry (a test CA's) would
-// otherwise leave the certificate expired while it is renewed. An expired
+// moved. The point is chosen in the part of the window before a fifth of
+// the life is left, when the window starts before then: an order can take
+// minutes, and a point at the end of a window that runs to the expiry (a
+// test CA's) would leave the certificate expired while it is renewed. A
+// window that starts later is the CA's to decide, and is kept. An expired
 // certificate is due now, before any request (ARI is for certificates
 // still valid, §4.3); 0: the certificate cannot be read (renew now).
 @ acme_renewal_at inout Acme a s cert_pem i now → i {
@@ -576,9 +578,9 @@ $ `stdlib/ext/http.nu`
     // a fixed point of the window per certificate: its serial's bytes
     : ( Vec u ) h ( sha256_pure ( __ac_bytes id ) )
     : i frac & | << # i ( vec_at [u] h 0 ) 8 # i ( vec_at [u] h 1 ) 65535
-    : i pt + ws / * - we ws frac 65536
     : i latest - na / life 5
-    : i at ? < pt latest pt latest
+    : i end ? & > latest ws < latest we latest we
+    : i at + ws / * - end ws frac 65536
     : i again + now ( __ac_retry_after r )
     ^ ? < again at again at
 }

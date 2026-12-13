@@ -295,6 +295,18 @@ server_name = ["a.test", "c.test"]
 tls_acme = true
 location = [ { path = "/", return = 200 } ]` )
     ( check ( refused ( string_data differ ) `tls_acme servers named first a.test share one certificate` ) `tls_acme servers sharing a pair with other names refused` )
+    : String dup ( string_clone acme_hdr )
+    ( string_push_str dup `[[server]]
+listen = "127.0.0.1:443"
+server_name = ["a.test", "b.test", "b.test"]
+tls_acme = true
+location = [ { path = "/", return = 200 } ]
+[[server]]
+listen = "127.0.0.1:8443"
+server_name = ["a.test", "b.test", "c.test"]
+tls_acme = true
+location = [ { path = "/", return = 200 } ]` )
+    ( check ( refused ( string_data dup ) `tls_acme servers named first a.test share one certificate` ) `…a repeated name does not stand in for another` )
     ( nurl_print `all ` )
     ( nurl_print ( nurl_str_int g_n ) )
     ( nurl_println ` checks passed` )

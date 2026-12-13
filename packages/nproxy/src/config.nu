@@ -770,15 +770,21 @@ $ `stdlib/ext/env.nu`
     ^ @ !String String { T base }
 }
 
-// `a` and `b` hold the same names, in any order.
+// `a` and `b` hold the same names, in any order and however often each
+// is repeated: each one's names are all the other's.
 @ __cf_same_names ( Vec String ) a ( Vec String ) b → b {
+    ^ & ( __cf_names_in a b ) ( __cf_names_in b a )
+}
+
+// Every name of `a` is one of `b`'s.
+@ __cf_names_in ( Vec String ) a ( Vec String ) b → b {
     : i na ( vec_len [String] a )
-    ? != na ( vec_len [String] b ) { ^ F } {}
+    : i nb ( vec_len [String] b )
     : ~ i k 0
     ~ < k na {
         : ~ b found F
         : ~ i j 0
-        ~ & ! found < j na {
+        ~ & ! found < j nb {
             = found ( string_eq ( vec_at [String] a k ) ( vec_at [String] b j ) )
             = j + j 1
         }
