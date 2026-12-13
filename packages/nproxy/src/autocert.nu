@@ -192,8 +192,10 @@ $ `certs.nu`
 // ── issuing ─────────────────────────────────────────────────────────
 
 // Issue server `v`'s certificate (replacing `replaces`, a certID, or "")
-// and write its pair.
-@ __au_issue inout Acme a ( Locked ( Vec String ) ) answers VServer v s replaces → !String String {
+// and write its pair — unless the pair on disk changed since the look
+// began (`st`, its stamp then): one put there meanwhile (by hand, say) is
+// kept, and looked at after the backoff like any changed pair.
+@ __au_issue inout Acme a ( Locked ( Vec String ) ) answers VServer v s replaces i st → !String String {
     : ( Locked ( Vec String ) ) pub_to ( Locked_share [( Vec String )] answers )
     : ( @ v s s ) publish \ s token s ka → v {
         : String e ( string_from ka )
@@ -217,6 +219,9 @@ $ `certs.nu`
     : ( Vec u ) ck ( ec_p256_key_new )
     : String chain ?? ( acme_issue a . v names ck publish unpublish replaces ) { T x → x F m → { ^ @ !String String { F m } } }
     : String kp ( ec_p256_key_pem ck )
+    ? != ( certs_stamp . v tls_cert . v tls_key ) st {
+        ^ @ !String String { F ( string_from `the pair changed on disk during the order: kept, the issued one dropped` ) }
+    } {}
     ?? ( write_file_private ( string_data . v tls_key ) ( string_data kp ) ) {
         T _ → {}
         F e → { ^ @ !String String { F ( __au_werr . v tls_key e ) } }
@@ -268,7 +273,7 @@ $ `certs.nu`
     : String id ( acme_cert_id ( string_data old ) )
     // (a CA that will not replace the old one: acme_issue orders afresh;
     // any other failure, the files' writes included, waits its backoff)
-    : !String String r ( __au_issue a answers v ( string_data id ) )
+    : !String String r ( __au_issue a answers v ( string_data id ) st )
     : i done ( now_seconds )
     ?? r {
         T chain → {
