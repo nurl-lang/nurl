@@ -515,6 +515,16 @@ def SK.call? : SK → Option (Var × Fn × Mem × Stmt)
   | .mid x fn M _ c _ => some (x, fn, M, c)
   | _ => none
 
+/-- The wrapper of the call in flight (AGORA-1248), alongside `call?`. -/
+def SK.wr? : SK → Option Wrap
+  | .seq a _ => a.wr?
+  | .scope _ s => s.wr?
+  | .scopeD _ _ s => s.wr?
+  | .rbind _ s => s.wr?
+  | .block s => s.wr?
+  | .mid _ _ _ w _ _ => some w
+  | _ => none
+
 /-- The destructor in flight: the store it was reaped at and its frame. -/
 def SK.dt? : SK → Option (Mem × Stmt)
   | .seq a _ => a.dt?
@@ -1688,8 +1698,13 @@ def RelK (own : Var → Bool) (S R : List Var) (s : SK) (m : Mem) (st : D.JState
   match s.call? with
   | some (x, fn, M, c) =>
       FrameRelR S R M st ownMap ∧ JRegX own S x M st ∧ x ∉ st.jr.map Prod.fst ∧
-        MidCall own S x M m c ∧ ¬ Owns M x ∧ x ∈ S ∧ InCall c ∧
-        M.st x = some ⟨fn.resOwn, none⟩ ∧ XInv M x fn m c ∧ OwnAgree own S M
+        MidCall own S x M m c ∧ ¬ Owns M x ∧ x ∈ S ∧
+        -- the callee's frames run (`InCall`); under a closure call's wrapper
+        -- they may also be done already, with the wrapper still closing
+        (InCall c ∨ (c = .skip ∧ s.wr? ≠ some .none)) ∧
+        M.st x = some ⟨fn.resOwn, none⟩ ∧ XInv M x fn m c ∧ OwnAgree own S M ∧
+        -- a closure call's receiver binding is the call's own fresh slot
+        (∀ hd q, s.wr? = some (.frb hd q) → q ∉ S ∧ q ≠ x)
   | none =>
     match s.dt? with
     | some (M, c) => FrameRelR S R M st ownMap ∧ JReg own S M st ∧ DtRun S M m c ∧ InCall c ∧
@@ -2977,8 +2992,9 @@ theorem letcall_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : V
       have hio : x ∉ inoutArgs fn.params args := fun hm =>
         hnx (letcall_inout_start ht hf hxn hb hal x hm)
       refine ⟨hr', hjM, by rw [hjr]; exact hj.fresh hr hxn, midCall_start hP ht hf hxn hb hlt hioS,
-        hnx, hx, InCall.callIn _ _ _ _, by simp [callStart, Mem.set, upd_ne _ _ hxr],
-        XInv.start (body_src hP hf) (hlt x hx) hio, fun y hy sl hsl => ?_⟩
+        hnx, hx, .inl (InCall.callIn _ _ _ _), by simp [callStart, Mem.set, upd_ne _ _ hxr],
+        XInv.start (body_src hP hf) (hlt x hx) hio, fun y hy sl hsl => ?_,
+        fun _ _ h => by simp [SK.wr?] at h⟩
       by_cases hyx : y = x
       · subst hyx
         simp [callStart, Mem.set, upd_ne _ _ hxr] at hsl
@@ -3032,7 +3048,8 @@ theorem mid_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : Var �
       ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 →
         LowK P own rv (SK.mid x fn M .none c k) o (ops ++ p2)) ∧
         runJOps ops st = some st' ∧ RelK own S R s2 m' st' ownMap' := by
-  obtain ⟨hrM, hjM, hxj, hmc, hnx, hxS, hfc, hMx, hxi, hoM⟩ := hr
+  obtain ⟨hrM, hjM, hxj, hmc, hnx, hxS, hfc0, hMx, hxi, hoM, -⟩ := hr
+  have hfc : InCall c := hfc0.resolve_right (by simp [SK.wr?])
   obtain ⟨c', hs', hc', hmc'⟩ := midCall_stepK hP .hole hfc hcd ht hck h hnv hmc
   simp only [ECtx.plug] at hs'
   subst hs'
@@ -3044,7 +3061,7 @@ theorem mid_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : Var �
   · exact .inr ⟨.mid x fn M .none c' k, rfl, ⟨Step.exitFree hstc rfl hwf.1, hwf.2⟩, hcl, hS,
       .inr ⟨c', rfl⟩, [], st, ownMap,
       fun _ p2 h2 => by cases h2 with | mid hq => exact .mid hq, rfl,
-      hrM, hjM, hxj, hmc', hnx, hxS, hc', hMx, hxi', hoM⟩
+      hrM, hjM, hxj, hmc', hnx, hxS, .inl hc', hMx, hxi', hoM, fun _ _ h => by simp [SK.wr?] at h⟩
   · obtain ⟨-, hpp, -⟩ := tie_panicPt hrM (hjM.comp hrM hnx)
     have hownF : ∀ y ∈ S, y ≠ x → Owns M y → st.fr.flg y = false → own y = false := by
       intro y hy hyx hownM hfy
@@ -5106,7 +5123,8 @@ theorem stepK_low_hl {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → 
         rcases mid_lowK hP hrv h hwf hcl hS hlt hcd ht hck hnv hh hr with
           hd | ⟨s2, hs2, hwf2, hcl2, hS2, hs2_eq, ops, st', ow', hlow, hrun, hr'⟩
         · exact .inl hd
-        obtain ⟨_, _, _, _, _, _, hfc, _, _, _⟩ := hr
+        obtain ⟨_, _, _, _, _, _, hfc0, _, _, _, _⟩ := hr
+        have hfc : InCall c := hfc0.resolve_right (by simp [SK.wr?])
         obtain ⟨c'', he, hstc⟩ := callStmt_step h hfc.src
         have hmc_hl' : MidCall (fun _ => false) hl x M m' c'' := fun a ha hax => by
           obtain ⟨hco, hyn, hly⟩ := hmc_hl a ha hax
@@ -5751,8 +5769,8 @@ theorem RelK.sweepD {S R : List Var} {s : SK} {m : Mem} {st : D.JState}
   | some q =>
     obtain ⟨x, fn, M, c⟩ := q
     simp only [RelK, hq] at h ⊢
-    obtain ⟨hrM, hjM, hxj, hmc, hnx, hxS, hfc, hMx, hxi, hoM⟩ := h
-    exact ⟨hrM, hjM, hxj, midCall_sweepD hmc, hnx, hxS, hfc, hMx, hxi.st (by simp), hoM⟩
+    obtain ⟨hrM, hjM, hxj, hmc, hnx, hxS, hfc, hMx, hxi, hoM, hrcv⟩ := h
+    exact ⟨hrM, hjM, hxj, midCall_sweepD hmc, hnx, hxS, hfc, hMx, hxi.st (by simp), hoM, hrcv⟩
 
 /-- A dead statement stays dead over the settling. -/
 theorem Dead.settle {P : Prog} {m m2 : Mem} {s s2 : Stmt} (h : Settle P m s m2 s2)
