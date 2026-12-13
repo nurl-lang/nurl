@@ -139,7 +139,28 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   tunnel ends: status `101` (`200` on a stream), the bytes sent to the
   client and the tunnel's lifetime.
 
-Not yet supported: response caching.
+- **A response cache** (RFC 9111) per location, in shared memory: a
+  `[[cache]]` zone (a byte budget and an entry count, LRU) that a
+  location names with `cache = "zone"`. What may be stored, for how
+  long, and when a stored response may answer follow RFC 9111 for a
+  shared cache (stdlib/ext/http_cache.nu): `private`, `no-store`,
+  `Set-Cookie` and `Vary: *` are never stored, Authorization only with
+  `public`, `must-revalidate` or `s-maxage`; freshness from s-maxage,
+  max-age, Expires, or a capped heuristic. A stale entry with a
+  validator is revalidated (`If-None-Match` / `If-Modified-Since`), and
+  a `304` refreshes it. stale-while-revalidate, stale-if-error,
+  max-stale, min-fresh, `no-cache` and `Pragma: no-cache` are honoured.
+  Responses vary by their `Vary` fields. HEAD and conditional requests
+  are answered from a stored GET. Concurrent misses on one key make one
+  upstream request; the others wait for it, up to `lock_timeout_ms`. A
+  successful POST, PUT, DELETE or PATCH makes the key's entries stale.
+  Every answer through a cached location carries `Cache-Status`
+  (RFC 9211) and a hit carries `Age`. Bodies are kept as they stream to
+  the client, never gathered first. A response over `max_object` is
+  passed on, not kept.
+
+Not yet supported in the cache: a disk tier, a purge API, and ranges
+answered from a stored response (a Range request goes to the upstream).
 
 ## Use
 
@@ -170,6 +191,14 @@ read_timeout_ms = 60000
 max_fails = 1
 fail_timeout_ms = 10000
 
+[[cache]]                                    # a response cache zone (RFC 9111)
+name = "main"
+max_mem = 67108864                           # bytes of responses held
+max_entries = 65536
+max_object = 8388608                         # a larger response is passed on, not stored
+heuristic_max_s = 86400                      # the longest heuristic freshness (Last-Modified)
+lock_timeout_ms = 5000                       # how long a miss waits for another's fill of its key
+
 [[server]]
 listen = ["0.0.0.0:443"]
 server_name = ["example.com", "*.example.com"]
@@ -179,6 +208,7 @@ tls_pq_cert = "example.com-mldsa.pem"        # optional ML-DSA certificate
 tls_pq_key = "example.com-mldsa.key"
 location = [
   { path = "/", proxy_pass = "app" },
+  { path = "/api/", proxy_pass = "app", cache = "main" },
   { path = "/static/", alias = "/srv/www" },  # /static/a → /srv/www/a
   { path = "/img/", root = "/srv" },          # /img/a → /srv/img/a
   { exact = "/health", return = 200, body = "ok\n" },
@@ -339,6 +369,7 @@ nproxy used the equivalent `nproxy.toml` (`access_log = "off"`,
 ./nurl.sh packages/nproxy/tests/head_test.nu /tmp/t && /tmp/t     # parser, chunked scanner
 ./nurl.sh packages/nproxy/tests/config_test.nu /tmp/t && /tmp/t   # configuration
 packages/nproxy/tests/nproxy_test.sh                              # end to end (needs curl)
+packages/nproxy/tests/cache_test.sh                               # the response cache, end to end
 packages/nproxy/tests/unikernel_test.sh                           # the same program as a unikernel guest (needs qemu)
 ```
 
@@ -358,6 +389,8 @@ TLS (the hybrid group and the ML-DSA certificate, through
 | `src/upstream.nu` | upstream state shared by every worker: picks, pools, health |
 | `src/ctx.nu` | the connection context, path normalisation, server and location choice |
 | `src/proxy.nu` | proxying one request: the forwarded head, bodies, retries |
+| `src/cache.nu` | the response cache's zones: entries, keys, coalescing, the byte budget |
+| `src/proxy_cache.nu` | the cache in the proxy's exchange: lookup, revalidation, keeping a body |
 | `src/static.nu` | static files |
 | `src/log.nu` | the access log |
 | `src/serve.nu` | listeners, the request loop, the stop |

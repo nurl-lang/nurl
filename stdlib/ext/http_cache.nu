@@ -98,11 +98,12 @@ $ `stdlib/std/time.nu`
 
 // Is v[a..e) the directive name `lit` (lower case), in any case?
 @ __hc_is ( Slice u ) v i a i e s lit → b {
-    : i n ( nurl_str_len lit )
+    : ( Slice u ) l ( slice_of_str lit )
+    : i n ( slice_len [u] l )
     ? != - e a n { ^ F } {}
     : ~ i k 0
     ~ < k n {
-        ? != ( __hc_lower ( slice_byte v + a k ) ) ( nurl_str_at lit n k ) { ^ F } {}
+        ? != ( __hc_lower ( slice_byte v + a k ) ) ( slice_byte l k ) { ^ F } {}
         = k + k 1
     }
     ^ T

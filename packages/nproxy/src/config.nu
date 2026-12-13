@@ -79,6 +79,7 @@ $ `stdlib/ext/env.nu`
     String path
     i action
     i upstream  // index into Config.upstreams (act_proxy)
+    i cache  // act_proxy: index into Config.caches, -1: no response cache
     String root  // act_static: the directory
     String index  // act_static: file served for a directory
     i code  // act_return
@@ -114,6 +115,16 @@ $ `stdlib/ext/env.nu`
 }
 
 // One listening address and the servers on it (the first is the default).
+// A response cache zone (cache.nu), named by the locations that use it.
+: CacheZone {
+    String name
+    i max_mem  // bytes of responses held
+    i max_entries
+    i max_object  // a larger response is passed on, not stored
+    i heur_max  // seconds: the most a heuristic freshness lifetime is (RFC 9111 §4.2.2)
+    i lock_ms  // how long a request waits for another's fill of the same key
+}
+
 : Listen {
     String host
     i port
@@ -132,6 +143,7 @@ $ `stdlib/ext/env.nu`
     b http3  // HTTP/3: a UDP listener beside every TLS address, offered by Alt-Svc
     i ws_idle_ms  // a WebSocket (upgrade) tunnel with no byte either way this long is closed
     ( Vec Upstream ) upstreams
+    ( Vec CacheZone ) caches
     ( Vec VServer ) servers
     ( Vec Listen ) listens
 }
@@ -368,7 +380,9 @@ $ `stdlib/ext/env.nu`
     }
 }
 
-@ __cf_spec_root → s { ^ `global:T upstream:A server:A ` }
+@ __cf_spec_root → s { ^ `global:T upstream:A cache:A server:A ` }
+
+@ __cf_spec_cache → s { ^ `name:s max_mem:p max_entries:p max_object:p heuristic_max_s:i lock_timeout_ms:p ` }
 
 @ __cf_spec_global → s { ^ `access_log:s client_idle_timeout_ms:p client_header_timeout_ms:p max_head_bytes:p max_body_bytes:i max_ranges:i http2:b http3:b websocket_idle_timeout_ms:p ` }
 
@@ -378,7 +392,7 @@ $ `stdlib/ext/env.nu`
 
 @ __cf_spec_server → s { ^ `listen:S server_name:S tls_cert:s tls_key:s tls_pq_cert:s tls_pq_key:s location:A ` }
 
-@ __cf_spec_location → s { ^ `path:s exact:s proxy_pass:s root:s alias:s index:s return:i body:s location:s websocket:b ` }
+@ __cf_spec_location → s { ^ `path:s exact:s proxy_pass:s root:s alias:s index:s return:i body:s location:s websocket:b cache:s ` }
 
 // ── errors ─────────────────────────────────────────────────────────
 
@@ -400,7 +414,7 @@ $ `stdlib/ext/env.nu`
     ^ -1
 }
 
-@ __cf_location TomlValue t ( Vec Upstream ) ups → !Location String {
+@ __cf_location TomlValue t ( Vec Upstream ) ups ( Vec CacheZone ) caches → !Location String {
     ?? ( __cf_check t ( __cf_spec_location ) `location` ) { T _ → {} F m → { ^ @ !Location String { F m } } }
     : b exact ( __cf_has t `exact` )
     ? & exact ( __cf_has t `path` ) { ^ @ !Location String { F ( string_from `a location has path or exact, not both` ) } } {}
@@ -455,8 +469,23 @@ $ `stdlib/ext/env.nu`
     } {}
     // a root without its trailing slash, so root + path never doubles it
     : String root ? & > rl 1 == ( string_get given_root - rl 1 ) 47 ( string_substr given_root 0 - rl 1 ) ( string_clone given_root )
+    : ~ i cache -1
+    ? ( __cf_has t `cache` ) {
+        : String cn ( __cf_str t `cache` `` )
+        = cache ( __cf_cache_index caches ( string_data cn ) )
+        ? < cache 0 {
+            : String m ( string_from `cache names no [[cache]] zone: ` )
+            ( string_append m cn )
+            ^ @ !Location String { F m }
+        } {}
+        ? != action ( act_proxy ) {
+            : String m ( string_from `cache is for a proxy_pass location: ` )
+            ( string_append m path )
+            ^ @ !Location String { F m }
+        } {}
+    } {}
     ^ @ !Location String { T @ Location {
-            exact alias ( __cf_bool t `websocket` T ) path action up root ( __cf_str t `index` `index.html` )
+            exact alias ( __cf_bool t `websocket` T ) path action up cache root ( __cf_str t `index` `index.html` )
             code ( __cf_str t `body` `` ) ( __cf_str t `location` `` )
         } }
 }
@@ -562,6 +591,43 @@ $ `stdlib/ext/env.nu`
     ^ @ !( Vec Upstream ) String { T ups }
 }
 
+@ __cf_cache_index ( Vec CacheZone ) zs s name → i {
+    : i n ( vec_len [CacheZone] zs )
+    : ~ i k 0
+    ~ < k n {
+        ? ( cf_eq ( string_data . ( vec_at [CacheZone] zs k ) name ) name ) { ^ k } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
+// The [[cache]] zones: a name each, once.
+@ __cf_caches TomlValue root → !( Vec CacheZone ) String {
+    : ( Vec CacheZone ) zs ( vec_new [CacheZone] )
+    : ( Vec TomlValue ) ts ( __cf_tables root `cache` )
+    : i n ( vec_len [TomlValue] ts )
+    : ~ i k 0
+    ~ < k n {
+        : TomlValue t ( vec_at [TomlValue] ts k )
+        ?? ( __cf_check t ( __cf_spec_cache ) `cache` ) { T _ → {} F m → { ^ @ !( Vec CacheZone ) String { F m } } }
+        : String name ( __cf_str t `name` `` )
+        ? == ( string_len name ) 0 { ^ @ !( Vec CacheZone ) String { F ( string_from `a [[cache]] zone needs a name` ) } } {}
+        ? >= ( __cf_cache_index zs ( string_data name ) ) 0 {
+            : String msg ( string_from `two [[cache]] zones are named ` )
+            ( string_append msg name )
+            ^ @ !( Vec CacheZone ) String { F msg }
+        } {}
+        : i hm ( __cf_int t `heuristic_max_s` 86400 )
+        ? < hm 0 { ^ @ !( Vec CacheZone ) String { F ( string_from `heuristic_max_s is 0 or more` ) } } {}
+        ( vec_push [CacheZone] zs @ CacheZone {
+            name ( __cf_int t `max_mem` 67108864 ) ( __cf_int t `max_entries` 65536 ) ( __cf_int t `max_object` 8388608 )
+            hm ( __cf_int t `lock_timeout_ms` 5000 )
+        } )
+        = k + k 1
+    }
+    ^ @ !( Vec CacheZone ) String { T zs }
+}
+
 @ __cf_listen_index ( Vec Listen ) ls String host i port → i {
     : i n ( vec_len [Listen] ls )
     : ~ i k 0
@@ -586,6 +652,7 @@ $ `stdlib/ext/env.nu`
     // tunnel's use and far from overflowing)
     ? > ( __cf_int g `websocket_idle_timeout_ms` 3600000 ) 2592000000 { ^ ( __cf_err `websocket_idle_timeout_ms is at most 2592000000 (30 days)` `` ) } {}
     : ( Vec Upstream ) ups ?? ( __cf_upstreams root ) { T u → u F m → { ^ @ !Config String { F m } } }
+    : ( Vec CacheZone ) caches ?? ( __cf_caches root ) { T z → z F m → { ^ @ !Config String { F m } } }
     : ( Vec VServer ) servers ( vec_new [VServer] )
     : ( Vec Listen ) listens ( vec_new [Listen] )
     : ( Vec TomlValue ) ts ( __cf_tables root `server` )
@@ -603,7 +670,7 @@ $ `stdlib/ext/env.nu`
                         : i m ( vec_len [TomlValue] items )
                         : ~ i j 0
                         ~ < j m {
-                            ?? ( __cf_location ( vec_at [TomlValue] items j ) ups ) {
+                            ?? ( __cf_location ( vec_at [TomlValue] items j ) ups caches ) {
                                 T loc → { ( vec_push [Location] locs loc ) }
                                 F msg → { ^ @ !Config String { F msg } }
                             }
@@ -693,7 +760,7 @@ $ `stdlib/ext/env.nu`
             ( __cf_bool g `http2` T )
             ( __cf_bool g `http3` T )
             ( __cf_int g `websocket_idle_timeout_ms` 3600000 )
-            ups servers listens
+            ups caches servers listens
         } }
 }
 

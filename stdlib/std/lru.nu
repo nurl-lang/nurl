@@ -17,6 +17,7 @@
 //   ( lru_put      [V] c s key V val )    → ?V       displaced value (replaced
 //                                                    or evicted), owned; None
 //   ( lru_remove   [V] c s key )          → ?V       owned, or None
+//   ( lru_pop_oldest [V] c )              → ?V       the LRU entry, owned; None when empty
 //   ( lru_each     [V] c f )              → v        f:(@ v s V), MRU→LRU
 //   ( lru_free     [V] c )                → v        early release (drops keys and values)
 //   ( lru_free_with[V] c drop )           → v        drop:(@ v V) each value
@@ -243,6 +244,25 @@ $ `stdlib/std/hashmap.nu`  // HashMap, map_*, hash_string, eq_string
         }
         F _ → @ ?V { F }
     }
+}
+
+// The least recently used entry, taken out (its value owned), or None
+// when the cache is empty: for a cache that keeps a budget of its own (a
+// byte count) beside the entry count, and evicts until it holds.
+@ lru_pop_oldest [V] ( LruCache V ) c → ?V {
+    : *LruCtl ctl ( __lru_ctl . c meta )
+    : i t ( __lru_tail ctl )
+    ? < t 0 { ^ @ ?V { F } } {}
+    // (as an eviction: the key dropped here, the value handed back)
+    ?? ( vec_replace [String] . c keys t # String 0 ) {
+        T k → ( __lru_idx_remove . c index ( string_data k ) )
+        F _ → {}
+    }
+    : ?V val ( vec_replace [V] . c vals t # V 0 )
+    ( __lru_detach [V] c ctl t )
+    ( vec_push [i] . c freelist t )
+    ( __lru_set_count ctl - ( __lru_count ctl ) 1 )
+    ^ val
 }
 
 // Visit live entries most-recent first.
