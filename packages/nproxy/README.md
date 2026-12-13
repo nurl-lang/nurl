@@ -148,8 +148,10 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   `public`, `must-revalidate` or `s-maxage`; freshness from s-maxage,
   max-age, Expires, or a capped heuristic. A stale entry with a
   validator is revalidated (`If-None-Match` / `If-Modified-Since`), and
-  a `304` refreshes it. stale-while-revalidate, stale-if-error,
-  max-stale, min-fresh, `no-cache` and `Pragma: no-cache` are honoured.
+  a `304` refreshes it. Within stale-while-revalidate a stale entry
+  answers at once and a fiber revalidates it in the background.
+  stale-if-error, max-stale, min-fresh, `no-cache` and `Pragma: no-cache`
+  are honoured.
   Responses vary by their `Vary` fields. HEAD and conditional requests
   are answered from a stored GET. Concurrent misses on one key make one
   upstream request; the others wait for it, up to `lock_timeout_ms`. A
@@ -157,10 +159,14 @@ A post-quantum web server and reverse proxy, written in pure NURL.
   Every answer through a cached location carries `Cache-Status`
   (RFC 9211) and a hit carries `Age`. Bodies are kept as they stream to
   the client, never gathered first. A response over `max_object` is
-  passed on, not kept.
+  passed on, not kept. A location with `purge = "zone"` is that zone's
+  purge endpoint: `PURGE` (or `DELETE`) of its prefix plus a path makes
+  that URL's entries stale, and a trailing `*` does so for every URL it
+  begins. The answer is `200 purged N` or `404`. Put it on an address
+  only operators reach.
 
-Not yet supported in the cache: a disk tier, a purge API, and ranges
-answered from a stored response (a Range request goes to the upstream).
+Not yet supported in the cache: a disk tier, and ranges answered from a
+stored response (a Range request goes to the upstream).
 
 ## Use
 
@@ -209,6 +215,7 @@ tls_pq_key = "example.com-mldsa.key"
 location = [
   { path = "/", proxy_pass = "app" },
   { path = "/api/", proxy_pass = "app", cache = "main" },
+  { path = "/_purge/", purge = "main" },       # PURGE /_purge/api/x, PURGE /_purge/api/*
   { path = "/static/", alias = "/srv/www" },  # /static/a → /srv/www/a
   { path = "/img/", root = "/srv" },          # /img/a → /srv/img/a
   { exact = "/health", return = 200, body = "ok\n" },

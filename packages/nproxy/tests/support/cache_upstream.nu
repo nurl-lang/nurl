@@ -15,6 +15,7 @@
 //   /c/private   private, max-age=60
 //   /c/cookie    max-age=60 with Set-Cookie
 //   /c/big       max-age=60, 300 000 bytes (over the test zone's max_object)
+//   /c/swr       max-age=1, stale-while-revalidate=30, ETag "s" (never 304)
 //   /stats/N     the count of route N (in the order above, from 0)
 // Any other path: 404.
 
@@ -30,7 +31,7 @@ $ `stdlib/std/atomic.nu`
 $ `../../src/head.nu`
 $ `../../src/chunked.nu`
 
-@ __routes → s { ^ `/c/fresh /c/etag /c/vary /c/slow /c/nostore /c/sie /c/chunked /c/private /c/cookie /c/big ` }
+@ __routes → s { ^ `/c/fresh /c/etag /c/vary /c/slow /c/nostore /c/sie /c/chunked /c/private /c/cookie /c/big /c/swr ` }
 
 // The route the target names, or -1.
 @ __route ( Slice u ) t → i {
@@ -162,6 +163,7 @@ $ `../../src/chunked.nu`
             } {}
             ? == r 7 { = ok ( __send c 200 `Cache-Control: private, max-age=60\r\n` ( __body `private` n ) head_req ) } {}
             ? == r 8 { = ok ( __send c 200 `Cache-Control: max-age=60\r\nSet-Cookie: a=1\r\n` ( __body `cookie` n ) head_req ) } {}
+            ? == r 10 { = ok ( __send c 200 `Cache-Control: max-age=1, stale-while-revalidate=30\r\nETag: "s"\r\n` ( __body `swr` n ) head_req ) } {}
             ? == r 9 {
                 : ( Vec u ) big ( vec_new [u] )
                 : ~ i k 0
@@ -170,8 +172,13 @@ $ `../../src/chunked.nu`
             } {}
         } {
             ? & > . h t_len 7 ( __is_stats t ) {
-                : i which - ( slice_byte t 7 ) 48
-                : i got ? & >= which 0 < which 10 ( atomic_load ( vec_at [Atomic] counts which ) ) -1
+                : ~ i which 0
+                : ~ i q 7
+                ~ & < q ( slice_len [u] t ) & >= ( slice_byte t q ) 48 <= ( slice_byte t q ) 57 {
+                    = which + * which 10 - ( slice_byte t q ) 48
+                    = q + q 1
+                }
+                : i got ? < which ( vec_len [Atomic] counts ) ( atomic_load ( vec_at [Atomic] counts which ) ) -1
                 = ok ( __send c 200 `` ( __body `count` got ) head_req )
             } { = ok ( __send c 404 `` ( vec_new [u] ) head_req ) }
         }
@@ -213,7 +220,7 @@ $ `../../src/chunked.nu`
     }
     : ( Vec Atomic ) counts ( vec_new [Atomic] )
     : ~ i k 0
-    ~ < k 10 { ( vec_push [Atomic] counts ( atomic_new 0 ) ) = k + k 1 }
+    ~ < k 11 { ( vec_push [Atomic] counts ( atomic_new 0 ) ) = k + k 1 }
     ( spawn_owned \ → v {
         ~ T {
             ?? ( tcp_accept_transport l ) {

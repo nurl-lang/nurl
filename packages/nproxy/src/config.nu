@@ -70,6 +70,9 @@ $ `stdlib/ext/env.nu`
 
 @ act_return → i { ^ 2 }
 
+// A cache zone's purge endpoint (proxy_cache.nu pc_purge).
+@ act_purge → i { ^ 3 }
+
 : Location {
     // (the flags side by side: one word for the three, where each took
     // one of its own — the location is copied for every request)
@@ -79,7 +82,7 @@ $ `stdlib/ext/env.nu`
     String path
     i action
     i upstream  // index into Config.upstreams (act_proxy)
-    i cache  // act_proxy: index into Config.caches, -1: no response cache
+    i cache  // act_proxy: index into Config.caches, -1: no response cache; act_purge: the zone purged
     String root  // act_static: the directory
     String index  // act_static: file served for a directory
     i code  // act_return
@@ -392,7 +395,7 @@ $ `stdlib/ext/env.nu`
 
 @ __cf_spec_server → s { ^ `listen:S server_name:S tls_cert:s tls_key:s tls_pq_cert:s tls_pq_key:s location:A ` }
 
-@ __cf_spec_location → s { ^ `path:s exact:s proxy_pass:s root:s alias:s index:s return:i body:s location:s websocket:b cache:s ` }
+@ __cf_spec_location → s { ^ `path:s exact:s proxy_pass:s root:s alias:s index:s return:i body:s location:s websocket:b cache:s purge:s ` }
 
 // ── errors ─────────────────────────────────────────────────────────
 
@@ -439,17 +442,20 @@ $ `stdlib/ext/env.nu`
     : b alias ( __cf_has t `alias` )
     : b has_root ( __cf_has t `root` )
     : b has_ret ( __cf_has t `return` )
-    // one thing to do with a request: proxy it, serve a file, or answer
-    : i acts + + ? >= action 0 1 0 ? | alias has_root 1 0 ? has_ret 1 0
+    : b has_purge ( __cf_has t `purge` )
+    // one thing to do with a request: proxy it, serve a file, answer, or
+    // purge a cache zone
+    : i acts + + + ? >= action 0 1 0 ? | alias has_root 1 0 ? has_ret 1 0 ? has_purge 1 0
     ? | > acts 1 & alias has_root {
-        : String m ( string_from `a location has one of proxy_pass, root, alias or return: ` )
+        : String m ( string_from `a location has one of proxy_pass, root, alias, return or purge: ` )
         ( string_append m path )
         ^ @ !Location String { F m }
     } {}
     ? | alias has_root { = action ( act_static ) } {}
     ? has_ret { = action ( act_return ) } {}
+    ? has_purge { = action ( act_purge ) } {}
     ? < action 0 {
-        : String m ( string_from `a location needs proxy_pass, root, alias or return: ` )
+        : String m ( string_from `a location needs proxy_pass, root, alias, return or purge: ` )
         ( string_append m path )
         ^ @ !Location String { F m }
     } {}
@@ -470,6 +476,15 @@ $ `stdlib/ext/env.nu`
     // a root without its trailing slash, so root + path never doubles it
     : String root ? & > rl 1 == ( string_get given_root - rl 1 ) 47 ( string_substr given_root 0 - rl 1 ) ( string_clone given_root )
     : ~ i cache -1
+    ? has_purge {
+        : String pn ( __cf_str t `purge` `` )
+        = cache ( __cf_cache_index caches ( string_data pn ) )
+        ? < cache 0 {
+            : String m ( string_from `purge names no [[cache]] zone: ` )
+            ( string_append m pn )
+            ^ @ !Location String { F m }
+        } {}
+    } {}
     ? ( __cf_has t `cache` ) {
         : String cn ( __cf_str t `cache` `` )
         = cache ( __cf_cache_index caches ( string_data cn ) )

@@ -324,27 +324,56 @@ $ `config.nu`
     } )
 }
 
-// A change through an unsafe method (§4.4): a new generation for the key.
-@ ch_invalidate Cache c ( Vec u ) key → v {
+// A change through an unsafe method (§4.4), or a purge: a new generation
+// for the key, which makes every response stored under it unreachable
+// (the LRU drops them in time). T when the key had any.
+@ ch_invalidate Cache c ( Vec u ) key → b {
     : String dk ( __ch_dkey key )
+    : ( Vec i ) hit ( vec_new [i] )
     ( locked_update [CZone] . c z \ inout CZone z → v {
-        : ~ i gen -1
-        : ~ String vary ( string_new )
-        ?? ( lru_get [CEntry] . z lru ( string_data dk ) ) {
-            T d → {
-                = gen . d gen
-                = vary ( string_clone . d vary )
-            }
-            F → {}
-        }
-        ? >= gen 0 {
-            : CEntry d @ CEntry {
-                1 ( arc_new [( Vec u )] ( vec_new [u] ) ) ( arc_new [( Vec u )] ( vec_new [u] ) ) 0 0 0 0 -1 0 ( cc_new )
-                ( string_new ) ( string_new ) 0 vary + gen 1
-            }
-            : ?CEntry _o ( lru_put [CEntry] . z lru ( string_data dk ) d )
-        } {}
+        ? ( __ch_bump z ( string_data dk ) ) { ( vec_push [i] hit 1 ) } {}
     } )
+    ^ > ( vec_len [i] hit ) 0
+}
+
+@ __ch_bump inout CZone z s dk → b {
+    : ~ i gen -1
+    : ~ String vary ( string_new )
+    ?? ( lru_get [CEntry] . z lru dk ) {
+        T d → {
+            = gen . d gen
+            = vary ( string_clone . d vary )
+        }
+        F → {}
+    }
+    ? < gen 0 { ^ F } {}
+    : CEntry d @ CEntry {
+        1 ( arc_new [( Vec u )] ( vec_new [u] ) ) ( arc_new [( Vec u )] ( vec_new [u] ) ) 0 0 0 0 -1 0 ( cc_new )
+        ( string_new ) ( string_new ) 0 vary + gen 1
+    }
+    : ?CEntry _o ( lru_put [CEntry] . z lru dk d )
+    ^ T
+}
+
+// A purge of every key that starts with `prefix`: the count of keys.
+@ ch_purge_prefix Cache c ( Vec u ) prefix → i {
+    : String dp ( __ch_dkey prefix )
+    : ( Vec i ) n ( vec_new [i] )
+    ( locked_update [CZone] . c z \ inout CZone z → v {
+        : ( Vec String ) keys ( vec_new [String] )
+        ( lru_each [CEntry] . z lru \ s k CEntry e → v {
+            ? & == . e kind 1 != 0 ( nurl_str_starts k ( string_data dp ) ) { ( vec_push [String] keys ( string_from k ) ) } {}
+        } )
+        : i m ( vec_len [String] keys )
+        : ~ i j 0
+        : ~ i got 0
+        ~ < j m {
+            ? ( __ch_bump z ( string_data ( vec_at [String] keys j ) ) ) { = got + got 1 } {}
+            = j + j 1
+        }
+        ( vec_push [i] n got )
+    } )
+    ^ ?? ( vec_pop [i] n ) { T x → x F → 0 }
 }
 
 // A refreshed entry, stored again under the response key it was found

@@ -185,7 +185,11 @@ $ `cache.nu`
 
 // Look the request up. 0: not answered (go to the upstream; `fl` says
 // whether to fill, revalidate, or keep a stale entry for a failure);
-// 1: answered, the connection stays; 2: answered, it closes.
+// 1: answered, the connection stays; 2: answered, it closes; 3 and 4:
+// the same, answered stale within stale-while-revalidate, and the entry
+// is to be revalidated in the background (`fl` / CFillD set as for a
+// revalidation, the key marked busy for it: px_handle's
+// __px_bg_refresh).
 @ pc_lookup Rt rt inout Cx cx ( Slice u ) b ReqHead h i ci inout CFill fl ? CFillD od b ho → i {
     ^ ?? od {
         T d → ( __pc_lookup rt cx b h ci fl d ho )
@@ -216,9 +220,23 @@ $ `cache.nu`
             : i age ( cache_age . e date . e age_value . e req_time . e resp_time ( now_seconds ) )
             : i v ( cache_decide . cr cc . e rc . e lifetime age . cr pragma )
             ? != v ( hc_validate ) {
-                ? . l fill { ( ch_unbusy c . l rkey ) } {}
+                : b bg & == v ( hc_swr ) . l fill
+                ? & . l fill ! bg { ( ch_unbusy c . l rkey ) } {}
+                ? bg {
+                    // stale-while-revalidate (RFC 5861 §3): this request's
+                    // fill mark goes to a background revalidation
+                    = . fl fill T
+                    = . fl has_old T
+                    = . fl gen . l gen
+                    = . fl reval | > ( string_len . e etag ) 0 > ( string_len . e lastmod ) 0
+                    ( __pc_set_rkey d . l rkey )
+                    ( vec_clear [CEntry] . d old )
+                    ( vec_push [CEntry] . d old ( ch_dup e ) )
+                    ( __pc_keep_request fl d b h . cx hs )
+                } {}
                 : b nm & . cr cond ( __pc_not_modified b . cx hs e )
-                ? ( pc_serve cx e age nm ho == close 2 ) { ^ close } { ^ 2 }
+                : b w ( pc_serve cx e age nm ho == close 2 )
+                ^ + ? w close 2 ? bg 2 0
             } {}
             ? . l fill {
                 = . fl fill T
@@ -484,4 +502,149 @@ $ `cache.nu`
     }
     ( ch_store_at c . d key ( bytes_to_str . d rkey ) ( ch_dup e ) )
     ^ e
+}
+
+// ── purge ─────────────────────────────────────────────────────────
+
+// A purge location (`purge = "zone"`): `PURGE` or `DELETE` of the
+// location's prefix and a path makes that URL's stored responses stale,
+// for either scheme, under the request's Host; a path ending in `*`
+// does so for every URL it begins. The answer: `200` with the count of
+// keys, `404` when none was stored, `405` for another method. (It is an
+// administrative endpoint: put it on an address only operators reach.)
+// T: the connection closes.
+@ pc_purge Rt rt inout Cx cx ( Slice u ) b ReqHead h Location loc b ho → b {
+    : i mt . h method
+    : b purge_m & == mt ( hd_method_other ) ( hd_ci_eq b . h m_off . h m_len `purge` )
+    ? ! | purge_m == mt ( hd_method_delete ) {
+        ^ ! ( sv_simple cx 405 `` `` . h close ho )
+    } {}
+    : Cache c ( vec_at [Cache] . rt caches . loc cache )
+    // the URL's path: the raw target past the location's prefix, so it
+    // is the key's own spelling
+    : i pl ( string_len . loc path )
+    : i tl - + . h t_off . h t_len . h p_off
+    : ( Slice u ) target ( slice_window [u] b . h p_off tl )
+    : ( Slice u ) pre ( slice_of_str ( string_data . loc path ) )
+    ? | < tl pl ! ( slice_bytes_eq ( slice_window [u] target 0 pl ) pre ) {
+        ^ ! ( sv_simple cx 400 `` `` . h close ho )
+    } {}
+    // (the location's prefix ends where the URL's path begins: its slash
+    // stays with the path)
+    : i cut ? & > pl 0 == ( slice_byte pre - pl 1 ) 47 - pl 1 pl
+    : ( Slice u ) path ( slice_window [u] target cut - tl cut )
+    : ( Slice u ) host ? >= . h host_off 0 ( slice_window [u] b . h host_off . h host_len ) ( slice_window [u] b 0 0 )
+    : i n ( slice_len [u] path )
+    : b prefix & > n 0 == ( slice_byte path - n 1 ) 42
+    : ( Slice u ) p ? prefix ( slice_window [u] path 0 - n 1 ) path
+    : ~ i count 0
+    : ( Vec u ) key ( vec_new [u] )
+    : ~ i s 0
+    ~ < s 2 {
+        ( vec_clear [u] key )
+        ( cache_key_base key == s 1 host p )
+        ? prefix { = count + count ( ch_purge_prefix c key ) } {
+            ? ( ch_invalidate c key ) { = count + count 1 } {}
+        }
+        = s + s 1
+    }
+    ? == count 0 { ^ ! ( sv_simple cx 404 `nothing stored\n` `` . h close ho ) } {}
+    : String msg ( string_from `purged ` )
+    ( string_push_int msg count )
+    ( string_push_char msg 10 )
+    ^ ! ( sv_simple cx 200 ( string_data msg ) `` . h close ho )
+}
+
+// ── background revalidation (stale-while-revalidate) ──────────────
+
+// The busy mark a background revalidation holds, for a fiber that has
+// the zone but not the Rt.
+@ pc_guard_c Cache c CFill fl ? CFillD od → CGuard {
+    ? ! . fl fill { ^ @ CGuard { @ ?CGuardD { F } } } {}
+    ^ ?? od {
+        T d → @ CGuard { @ ?CGuardD { T @ CGuardD { ( Locked_share [CZone] . c z ) ( bytes_to_str . d rkey ) } } }
+        F → @ CGuard { @ ?CGuardD { F } }
+    }
+}
+
+// A share of zone `ci`, for a fiber of its own.
+@ pc_cache_share Rt rt i ci → Cache {
+    : Cache c ( vec_at [Cache] . rt caches ci )
+    ^ @ Cache { ( Locked_share [CZone] . c z ) . c max_bytes . c max_object . c heur_max . c lock_ms }
+}
+
+// The revalidation itself, on a fiber of its own: `req` (a whole GET
+// with the entry's validators and `Connection: close`) to `host:port`,
+// the response read to its end (within the zone's object size), and the
+// entry refreshed by a 304 or replaced by a storable response. Anything
+// else — a failure, a 5xx, a response that may not be stored — leaves
+// the stale entry as it was. The busy mark goes at the end, whichever.
+@ pc_bg_fetch Cache c String host i port i cms i rms ( Vec u ) req CFill fl0 ? CFillD od → v {
+    : CGuard _g ( pc_guard_c c fl0 od )
+    : ~ CFill fl fl0
+    = . fl req_time ( now_seconds )
+    : TcpConn up ?? ( tcp_connect_timeout ( string_data host ) port cms ) { T x → x F _ → { ^ } }
+    ( tcp_set_timeout up rms )
+    ?? ( tcp_write_all up req ) { T _ → {} F _ → { ^ } }
+    : ( Vec u ) rb ( vec_new [u] )
+    : i cap + . c max_object 65536
+    : ( Vec i ) hs ( vec_new [i] )
+    // read until the response is whole by its own framing (a server may
+    // keep the connection open whatever Connection says): the head for a
+    // 304 or 204, Content-Length bytes, the last chunk, or else the close
+    : ~ i end -1
+    : ~ b whole F
+    ~ & ! whole < ( vec_len [u] rb ) cap {
+        : ~ b eof F
+        ?? ( tcp_read_into up rb 65536 ) {
+            T _ → {}
+            F e → {
+                ? ?? e { NetClosed → T _ → F } { = eof T } { ^ }
+            }
+        }
+        : ( Slice u ) sv ( slice_from_vec [u] rb )
+        ? < end 0 { = end ( hd_find_end sv 0 ) } {}
+        ? >= end 0 {
+            ?? ( hd_parse_response sv end hs ) {
+                T r0 → {
+                    : i bl0 - ( vec_len [u] rb ) end
+                    ? | == . r0 status 304 == . r0 status 204 { = whole T } {
+                        ? . r0 chunked {
+                            : ~ ChunkScan cs0 ( ck_new )
+                            = whole >= ( ck_scan cs0 ( slice_window [u] sv end bl0 ) 0 ) 0
+                        } {
+                            ? >= . r0 clen 0 { = whole >= bl0 . r0 clen } { = whole eof }
+                        }
+                    }
+                }
+                F _ → { ^ }
+            }
+        } {}
+        ? & eof ! whole { ^ } {}
+    }
+    ? ! whole { ^ } {}
+    : ( Slice u ) all ( slice_from_vec [u] rb )
+    : RespHead r ?? ( hd_parse_response all end hs ) { T x → x F _ → { ^ } }
+    ? & . fl reval == . r status 304 {
+        : CEntry _e ( pc_refresh c fl od all r hs )
+        ^
+    } {}
+    ? | < . r status 200 >= . r status 500 { ^ } {}
+    : ( Vec i ) cn ( vec_new [i] )
+    ? ! ( hd_conn_tokens all hs . r nhdr cn ) { ^ } {}
+    ? ! ( pc_consider c fl od all r hs cn ) { ^ } {}
+    : i bl - ( vec_len [u] rb ) end
+    : ( Slice u ) body ( slice_window [u] all end bl )
+    // only a whole body is stored: its length all there, its last chunk
+    ? . r chunked {
+        : ~ ChunkScan cs ( ck_new )
+        ? < ( ck_scan cs body 0 ) 0 { ^ } {}
+        ( pc_tee fl od body T )
+    } {
+        ? >= . r clen 0 {
+            ? < bl . r clen { ^ } {}
+            ( pc_tee fl od ( slice_window [u] body 0 . r clen ) F )
+        } { ( pc_tee fl od body F ) }
+    }
+    ( pc_finish c fl od )
 }

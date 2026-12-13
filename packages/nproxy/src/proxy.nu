@@ -500,8 +500,9 @@ $ `proxy_cache.nu`
         = od @ ?CFillD { T ( pc_data_new ) }
         : i pl ( pc_lookup rt cx rbs h ci fl od ho )
         ? > pl 0 {
+            ? > pl 2 { ( __px_bg_refresh rt cx rbs h cfg u ci fl od ) } {}
             ( bytes_drop_front rb hl )
-            ^ == pl 2
+            ^ | == pl 2 == pl 4
         } {}
     } {}
     // (whatever this request does with its key, the busy mark it took
@@ -609,7 +610,7 @@ $ `proxy_cache.nu`
             = . fl req_time ( now_seconds )
             : i r ( __px_response rt cx up h got rb upg offer wskey fl od )
             ( up_end u k )
-            ? & unsafe_m < . cx status 400 { ( ch_invalidate ( vec_at [Cache] . rt caches ci ) ikey ) } {}
+            ? & unsafe_m < . cx status 400 { : b _inv ( ch_invalidate ( vec_at [Cache] . rt caches ci ) ikey ) } {}
             // a broken response counts against the server, as a failed
             // connect does (a client that went away does not)
             ? != & r 4 0 { ( up_failed u cfg k ( monotonic_ms ) ) } {}
@@ -645,6 +646,30 @@ $ `proxy_cache.nu`
         }
     }
     ^ T
+}
+
+// A stale entry answered within stale-while-revalidate: its
+// revalidation, on a fiber of its own (pc_bg_fetch), with the request's
+// head as it would go up, the entry's validators, and Connection: close.
+// When that cannot start, the key's busy mark goes now.
+@ __px_bg_refresh Rt rt inout Cx cx ( Slice u ) b ReqHead h Upstream cfg UpRt u i ci CFill fl ? CFillD od → v {
+    : i k ( up_pick u cfg 0 ( monotonic_ms ) )
+    ? | < k 0 ! ( __px_request_head cx b h cfg F ) {
+        : CGuard _g ( pc_guard rt fl od )
+        ^
+    } {}
+    ( pc_add_validators . cx out od )
+    : ( Vec u ) req ( vec_new [u] )
+    ( bytes_extend_slice req ( slice_window [u] ( slice_from_vec [u] . cx out ) 0 - ( vec_len [u] . cx out ) 2 ) )
+    ( bytes_extend_str req `Connection: close\r\n\r\n` )
+    : UpServer srv ( vec_at [UpServer] . cfg servers k )
+    : String host ( string_clone . srv host )
+    : i port . srv port
+    : i cms . cfg connect_ms
+    : i rms . cfg read_ms
+    : Cache c ( pc_cache_share rt ci )
+    : CFill f2 fl
+    ( spawn \ → v { ( pc_bg_fetch c host port cms rms req f2 od ) } )
 }
 
 // An upstream failure, answered with the request's stale entry where

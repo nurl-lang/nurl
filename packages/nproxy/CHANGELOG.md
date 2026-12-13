@@ -15,8 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stdlib/ext/http_cache.nu's. Storability is a shared cache's; freshness
   comes from s-maxage, max-age, Expires, or a heuristic capped at
   `heuristic_max_s`. A stale entry with a validator is revalidated and a
-  `304` refreshes it. stale-while-revalidate, stale-if-error, max-stale,
-  min-fresh, `no-cache` and `Pragma: no-cache` are honoured. Vary is
+  `304` refreshes it. Within stale-while-revalidate the stale entry
+  answers and a fiber revalidates it in the background. stale-if-error,
+  max-stale, min-fresh, `no-cache` and `Pragma: no-cache` are honoured.
+  A `purge = "zone"` location is the zone's purge endpoint (`PURGE` or
+  `DELETE`, one URL or a `*` prefix). Vary is
   supported, and HEAD and conditional requests are answered from a
   stored GET. Concurrent misses make one upstream request
   (`lock_timeout_ms`). An unsafe method invalidates the key. Answers

@@ -181,10 +181,15 @@ $ `stdlib/std/udp.nu`
         // (the call first: `|` would not make it when close is set)
         : b sc ( st_serve cx b hh loc . . rt cfg max_ranges )
         = close | close sc
-    } {
+    } {}
+    ? == . loc action ( act_purge ) {
+        : b pc ( pc_purge rt cx b hh loc head_only )
+        = close | close pc
+    } {}
+    ? == . loc action ( act_return ) {
         : b ok ( sv_simple cx . loc code ( string_data . loc body ) ( string_data . loc redirect ) close head_only )
         = close | close ! ok
-    }
+    } {}
     ( sv_log_end rt cx started )
     ? close { ^ T } {}
     ( bytes_drop_front rb . h len )

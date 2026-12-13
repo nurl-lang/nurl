@@ -62,6 +62,7 @@ lock_timeout_ms = 3000
 listen = ["127.0.0.1:$P_HTTP"]
 location = [
   { path = "/c/", proxy_pass = "app", cache = "main" },
+  { path = "/_purge/", purge = "main" },
   { path = "/", proxy_pass = "app" },
 ]
 EOF
@@ -148,7 +149,28 @@ sleep 2.2
 expect "stale-if-error: a 500 answered with the stale entry" "$(body -w ' %{http_code}' "$H/c/sie")" "sie 1
  200"
 
+# stale-while-revalidate: past max-age the stale entry answers at once,
+# and a background revalidation replaces it
+expect "swr: stored" "$(body "$H/c/swr")" "swr 1"
+# (Age is whole seconds: past 2 s the entry is stale by at least one)
+sleep 2.2
+hh="$(curl -s -D - "$H/c/swr" | tr -d '\r')"
+contains "swr: served stale at once" "$hh" "swr 1"
+contains "swr: a stale hit (negative ttl)" "$hh" "ttl=-"
+sleep 0.5
+expect "swr: refreshed in the background" "$(body "$H/c/swr")" "swr 2"
+
 # HTTP/2 to the client: a hit through the stream
 expect "h2: a hit" "$(curl -s --http2-prior-knowledge "$H/c/fresh")" "fresh 4"
+
+# purge: one URL, then a prefix
+expect "purge: one URL" "$(curl -s -X PURGE "$H/_purge/c/fresh")" "purged 1"
+expect "purge: refetched after" "$(body "$H/c/fresh")" "fresh 5"
+expect "purge: DELETE works too" "$(curl -s -X DELETE "$H/_purge/c/fresh")" "purged 1"
+body "$H/c/chunked" > /dev/null
+expect "purge: a prefix" "$(curl -s -X PURGE "$H/_purge/c/*" | cut -d' ' -f1)" "purged"
+expect "purge: the prefix reached /c/chunked" "$(body "$H/c/chunked")" "chunked 2"
+expect "purge: nothing stored" "$(curl -s -o /dev/null -w '%{http_code}' -X PURGE "$H/_purge/c/never")" "404"
+expect "purge: another method" "$(curl -s -o /dev/null -w '%{http_code}' "$H/_purge/c/fresh")" "405"
 
 echo "cache: all ok"
