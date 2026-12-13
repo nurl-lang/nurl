@@ -91,6 +91,10 @@ int main(void)
     argv_case("myargs= is not the key", "myargs=\"no\"", L("nurl"));
     /* QEMU microvm appends its device list AFTER -append: a program
      * reading "the rest of the line" would get it as arguments. */
+    argv_case("args= inside another token's value is that value",
+              "msg=\"args=wrong\" args=\"right\"", L("nurl", "right"));
+    argv_case("args= after -- is an argument, not the key",
+              "-- args=x y", L("nurl", "args=x", "y"));
     argv_case("no args, devices appended",
               "k=v virtio_mmio.device=512@0xfeb00000:12", L("nurl"));
 
@@ -134,14 +138,32 @@ int main(void)
     argv_case("--x is not the separator", "--x a", L("nurl"));
     argv_case("Unikraft Cloud's line", UKC, L("nurl", "arg1", "arg2"));
 
-    /* ── capacity: never past the buffer, never past the list ───── */
+    /* ── capacity: never past the buffer, never past the list ─────
+     * The environment is configuration, and configuration that does not
+     * fit is an error (-1, and the platform stops the boot), never a
+     * quietly shorter list. */
     {
         char small[16];
         char *envv[9];
-        int n = nl_env_from_cmdline("a=1 bbbbbbbbbbbbbbbbbbbb=2 c=3", small, sizeof small, envv, 8);
-        expect_list("a token that does not fit stops the scan", envv, n, L("a=1"));
+        int n;
+        checks++;
+        n = nl_env_from_cmdline("a=1 bbbbbbbbbbbbbbbbbbbb=2 c=3", small, sizeof small, envv, 8);
+        if (n != -1 || envv[0] != 0) { fails++; printf("FAIL a token that does not fit: %d\n", n); }
+        checks++;
         n = nl_env_from_cmdline("a=1 b=2 c=3", small, sizeof small, envv, 2);
-        expect_list("envmax is a cap", envv, n, L("a=1", "b=2"));
+        if (n != -1 || envv[0] != 0) { fails++; printf("FAIL more settings than the list: %d\n", n); }
+        char big[256];
+        checks++;
+        n = nl_env_from_cmdline("a=1 b=2 netdev.ip=10.0.0.5/24:10.0.0.1", big, sizeof big, envv, 4);
+        if (n != -1) { fails++; printf("FAIL netdev.ip's derived keys do not fit: %d, want -1\n", n); }
+        n = nl_env_from_cmdline("a=1 netdev.ip=10.0.0.5/24:10.0.0.1", big, sizeof big, envv, 4);
+        expect_list("netdev.ip's derived keys exactly fit", envv, n,
+                    L("a=1", "netdev.ip=10.0.0.5/24:10.0.0.1", "ip=10.0.0.5/24", "gw=10.0.0.1"));
+        n = nl_env_from_cmdline("ip=1.2.3.4/8 gw=1.0.0.1 dns=1.0.0.2 netdev.ip=10.0.0.5/24:10.0.0.1:10.0.0.53",
+                                big, sizeof big, envv, 4);
+        expect_list("explicit keys need no room for derived ones", envv, n,
+                    L("ip=1.2.3.4/8", "gw=1.0.0.1", "dns=1.0.0.2",
+                      "netdev.ip=10.0.0.5/24:10.0.0.1:10.0.0.53"));
         char *argv[3];
         n = nl_argv_from_cmdline("-- a b c d", small, sizeof small, argv, 2);
         expect_list("argmax is a cap", argv, n, L("nurl", "a"));

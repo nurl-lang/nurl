@@ -49,6 +49,12 @@
  *                 told address is still told: no DHCP runs.
  *
  * Nothing after `--` is configuration: those tokens are arguments.
+ *
+ * FULL IS AN ERROR. A line with more settings than the platform's list
+ * holds, or more bytes than its buffer, answers -1 and the platform file
+ * stops the boot saying so. Dropping the tail quietly would drop what
+ * the host stated — a `netdev.ip=` whose derived `ip=` no longer fits
+ * becomes a guest that runs DHCP on a network that has none.
  */
 
 /* Everything here runs once, at boot, over a line of a few hundred
@@ -99,8 +105,7 @@ static int is_separator(const char *p)
     return p[0] == '-' && p[1] == '-' && (p[2] == ' ' || p[2] == 0);
 }
 
-/* Append "key=value" built from value[0..n) to the list, if it fits
- * and the key is not already present. */
+/* Is `key` already set in the list? */
 static int env_has_key(char **envv, int n, const char *key)
 {
     for (int i = 0; i < n; i++) {
@@ -112,14 +117,17 @@ static int env_has_key(char **envv, int n, const char *key)
     return 0;
 }
 
+/* Append "key=value" built from val[0..len) unless the value is empty or
+ * the key is already set (an explicit key wins): 1 appended, 0 not
+ * needed, -1 no room. */
 BOOT_ONCE static int env_derive(char *buf, unsigned long bufsz, unsigned long *w,
                       char **envv, int *n, int envmax,
                       const char *key, const char *val, unsigned long len)
 {
-    if (len == 0 || *n >= envmax || env_has_key(envv, *n, key)) return 0;
+    if (len == 0 || env_has_key(envv, *n, key)) return 0;
     unsigned long kl = 0;
     while (key[kl]) kl++;
-    if (*w + kl + 1 + len + 1 > bufsz) return 0;
+    if (*n >= envmax || *w + kl + 1 + len + 1 > bufsz) return -1;   /* full */
     char *d = &buf[*w];
     for (unsigned long i = 0; i < kl; i++) d[i] = key[i];
     d[kl] = '=';
@@ -139,14 +147,14 @@ int nl_env_from_cmdline(const char *cl, char *buf, unsigned long bufsz,
     const char *netdev = 0;          /* the first netdev.ip= value, in buf */
 
     if (cl) {
-        while (*p && n < envmax) {
+        while (*p) {
             while (*p == ' ') p++;
             if (!*p || is_separator(p)) break;
 
             unsigned long before = w;
             int has_eq;
             long tok = take_token(&p, buf, bufsz, &w, &has_eq);
-            if (tok < 0) { w = before; break; }
+            if (tok < 0) { envv[0] = 0; return -1; }
             char *t = &buf[tok];
 
             if (!has_eq || has_prefix(t, "args=")) {
@@ -158,10 +166,12 @@ int nl_env_from_cmdline(const char *cl, char *buf, unsigned long bufsz,
                 const char *q = v;
                 while (*q && *q != '=') q++;
                 if (q == v || *q != '=') { w = before; continue; }
+                if (n >= envmax) { envv[0] = 0; return -1; }
                 envv[n++] = v;
                 continue;
             }
             if (!netdev && has_prefix(t, "netdev.ip=")) netdev = t + 10;
+            if (n >= envmax) { envv[0] = 0; return -1; }
             envv[n++] = t;
         }
     }
@@ -178,10 +188,13 @@ int nl_env_from_cmdline(const char *cl, char *buf, unsigned long bufsz,
             if (*q != ':') { for (int j = i + 1; j < 4; j++) { f[j] = q; fl[j] = 0; } break; }
             q++;
         }
-        env_derive(buf, bufsz, &w, envv, &n, envmax, "ip", f[0], fl[0]);
-        env_derive(buf, bufsz, &w, envv, &n, envmax, "gw", f[1], fl[1]);
-        if (fl[2]) env_derive(buf, bufsz, &w, envv, &n, envmax, "dns", f[2], fl[2]);
-        else       env_derive(buf, bufsz, &w, envv, &n, envmax, "dns", f[3], fl[3]);
+        if (env_derive(buf, bufsz, &w, envv, &n, envmax, "ip", f[0], fl[0]) < 0 ||
+            env_derive(buf, bufsz, &w, envv, &n, envmax, "gw", f[1], fl[1]) < 0 ||
+            (fl[2] ? env_derive(buf, bufsz, &w, envv, &n, envmax, "dns", f[2], fl[2])
+                   : env_derive(buf, bufsz, &w, envv, &n, envmax, "dns", f[3], fl[3])) < 0) {
+            envv[0] = 0;
+            return -1;
+        }
     }
     envv[n] = 0;
     return n;
@@ -215,31 +228,36 @@ int nl_argv_from_cmdline(const char *cl, char *buf, unsigned long bufsz,
     argv[0] = (char *)"nurl";
     if (!cl || bufsz == 0) { argv[argc] = 0; return argc; }
 
-    /* args= first. Scanned character by character rather than token by
-     * token, because under GRUB the key is INSIDE a quoted token that
-     * contains spaces. Only a match at the start of the line, after a
-     * space or just inside an opening quote counts, so `myargs=` is not
-     * this key. */
-    for (const char *p = cl; *p; p++) {
-        if (!has_prefix(p, "args=")) continue;
-        if (p != cl && p[-1] != ' ' && p[-1] != '"') continue;
-
-        char end;
-        const char *q = args_value(cl, p, &end);
-        unsigned long n = 0;
-        while (*q && *q != end && n < bufsz - 1) buf[n++] = *q++;
-        buf[n] = 0;
-        /* Split in place: every run of non-spaces is one argument, and
-         * the terminator goes where the space was. */
-        unsigned long i = 0;
-        while (i < n && argc < argmax) {
-            while (i < n && buf[i] == ' ') buf[i++] = 0;
-            if (i >= n) break;
-            argv[argc++] = &buf[i];
-            while (i < n && buf[i] != ' ') i++;
+    /* args= first, at the START of a token only — `msg="args=x"` is
+     * msg's value, not the key. A token begins after a space (or at the
+     * line's start); GRUB re-quotes a whole token, so a token may also
+     * begin with the quote that opens "args=alpha beta". Tokens are
+     * walked with their quotes, so a space inside a quoted value does
+     * not start one. Nothing after a bare `--` is a key. */
+    for (const char *p = cl; *p;) {
+        while (*p == ' ') p++;
+        if (!*p || is_separator(p)) break;
+        const char *k = (*p == '"') ? p + 1 : p;
+        if (has_prefix(k, "args=")) {
+            char end;
+            const char *q = args_value(cl, k, &end);
+            unsigned long n = 0;
+            while (*q && *q != end && n < bufsz - 1) buf[n++] = *q++;
+            buf[n] = 0;
+            /* Split in place: every run of non-spaces is one argument,
+             * and the terminator goes where the space was. */
+            unsigned long i = 0;
+            while (i < n && argc < argmax) {
+                while (i < n && buf[i] == ' ') buf[i++] = 0;
+                if (i >= n) break;
+                argv[argc++] = &buf[i];
+                while (i < n && buf[i] != ' ') i++;
+            }
+            argv[argc] = 0;
+            return argc;
         }
-        argv[argc] = 0;
-        return argc;
+        int in_quote = 0;
+        while (*p && (in_quote || *p != ' ')) { if (*p == '"') in_quote = !in_quote; p++; }
     }
 
     /* Otherwise the tokens after a bare `--`. */

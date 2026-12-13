@@ -178,8 +178,10 @@ unsafe @ __shim → *Shim {
     ( sock_seed_self . sh st now )
     = g_shim # i sh
     // boot/platform_x86.c already refused a malformed address before
-    // main; the same parser, so the two agree on what was stated.
-    = g_ukp ( nl_parse_addr ( getenv `ukp.boottimer_addr` ) )
+    // main (boot/cmdenv.c nl_parse_addr); this reads it by the same
+    // rule. In NURL rather than through that C function: the Linux
+    // nolibc builds link this file without the guest's boot objects.
+    = g_ukp ( __parse_addr ( getenv `ukp.boottimer_addr` ) )
     // The address comes from the network, and it has to be there
     // before the first bind: a listener with a source address of
     // 0.0.0.0 checksums every segment against the wrong pseudo-header
@@ -201,7 +203,28 @@ unsafe @ __shim → *Shim {
 
 & `c` @ getenv s name → s
 
-& `c` @ nl_parse_addr s text → i
+// `0x` and one to sixteen hex digits, nothing else; 0 for anything
+// malformed or absent (boot/cmdenv.c nl_parse_addr's rule).
+@ __parse_addr s text → i {
+    ? == # i text 0 { ^ 0 } {}
+    : ( Slice u ) v ( slice_of_str text )
+    : i n ( nurl_str_len text )
+    ? | < n 3 > n 18 { ^ 0 } {}
+    ? | != ( slice_byte v 0 ) 48 & != ( slice_byte v 1 ) 120 != ( slice_byte v 1 ) 88 { ^ 0 } {}
+    : ~ i acc 0
+    : ~ i k 2
+    ~ < k n {
+        : i c ( slice_byte v k )
+        : ~ i d -1
+        ? & >= c 48 <= c 57 { = d - c 48 } {}
+        ? & >= c 97 <= c 102 { = d - c 87 } {}
+        ? & >= c 65 <= c 70 { = d - c 55 } {}
+        ? < d 0 { ^ 0 } {}
+        = acc | << acc 4 d
+        = k + k 1
+    }
+    ^ acc
+}
 
 // ── telling the platform which ports are open ───────────────────
 //
@@ -858,28 +881,57 @@ unsafe @ nurl_tcp_close i handle → v {
     ^ ? > l 0 l 0
 }
 
+// One connect to one address: the connected fd, or the error as a
+// NEGATIVE number with nothing left allocated — so trying the next
+// address leaks no handle, and only the final answer becomes an error fd.
+@ __connect_one SockTab st i ip i port i ms i deadline → i {
+    : i fd ( sock_connect st ip port 0 ( __ms ) )
+    : i e0 ( sock_err st fd )
+    ? != e0 0 {
+        ( sock_close st fd ( __ms ) )
+        ^ - 0 e0
+    } {}
+    ~ T {
+        : i s ( sock_status st fd )
+        ? == s ( sock_conn_ready ) { ^ fd } {}
+        ? == s ( sock_conn_failed ) {
+            ( sock_close st fd ( __ms ) )
+            ^ - 0 ( sock_err_closed )
+        } {}
+        // Not there yet. A pending connection becomes writable exactly
+        // when it is established, so the ordinary wait does the job.
+        : i r ( __wait fd 1 ? > ms 0 ( __left_ms deadline ) ( __block_ms ( sock_timeout st fd ) ) )
+        ? != r 1 {
+            ( sock_close st fd ( __ms ) )
+            ^ - 0 ? == r 0 ( sock_err_again ) ( sock_err_closed )
+        } {}
+    }
+    ^ - 0 ( sock_err_other )
+}
+
 // Where a connect goes. The hosted runtime's connect takes a NAME as
 // readily as an address (getaddrinfo inside), and std/net hands the
 // caller's host straight through — so here a name is resolved too, by
-// the same resolver nurl_dns_resolve answers from, first answer first.
-// Without this every `tcp_connect "example.com" …` in a guest failed
-// as if the network were down, while the resolver itself worked.
-@ __connect_ip s host → i {
-    : i lit ( __resolve host )
-    ? >= lit 0 { ^ lit } {}
-    : s answers ( nurl_dns_resolve host )
+// the same resolver nurl_dns_resolve answers from. Every address it
+// answers is tried in order, as the hosted contract says (std/net.nu),
+// and the lookup is inside the caller's deadline: a resolver that does
+// not answer is a NetTimeout, not a NetOther three seconds later.
+@ __resolve_all s host i deadline → ( Vec i ) {
+    : ( Vec i ) ips ( vec_new [i] )
+    : s answers ( __dns_resolve_names host deadline )
     : ( Slice u ) av ( slice_of_str answers )
     : i n ( nurl_str_len answers )
-    : String first ( string_new )
+    : ~ String one ( string_new )
     : ~ i k 0
-    ~ && < k n != ( slice_byte av k ) 10 {
-        ( string_push_char first ( slice_byte av k ) )
+    ~ < k n {
+        : i c ( slice_byte av k )
+        ? == c 10 {
+            ?? ( ipv4_parse ( string_data one ) ) { T a → { ( vec_push [i] ips a ) } F → {} }
+            = one ( string_new )
+        } { ( string_push_char one c ) }
         = k + k 1
     }
-    ?? ( ipv4_parse ( string_data first ) ) {
-        T a → { ^ a }
-        F → { ^ -1 }
-    }
+    ^ ips
 }
 
 // `nurl_tcp_connect` with a deadline over the whole call (`ms` <= 0 =
@@ -889,26 +941,24 @@ unsafe @ nurl_tcp_close i handle → v {
 @ nurl_tcp_connect_ms s host i port i ms → i {
     : i deadline ? > ms 0 + ( __ms ) ms 0
     : SockTab st ( __tab )
-    : i ip ( __connect_ip host )
-    ? < ip 0 { ^ ( sock_err_fd st ( sock_err_other ) ) } {}
-    : i fd ( sock_connect st ip port 0 ( __ms ) )
-    ? != ( sock_err st fd ) 0 { ^ fd } {}
-    ~ T {
-        : i s ( sock_status st fd )
-        ? == s ( sock_conn_ready ) { ^ fd } {}
-        ? == s ( sock_conn_failed ) {
-            ( sock_close st fd ( __ms ) )
-            ^ ( sock_err_fd st ( sock_err_closed ) )
-        } {}
-        // Not there yet. A pending connection becomes writable exactly
-        // when it is established, so the ordinary wait does the job.
-        : i r ( __wait fd 1 ? > ms 0 ( __left_ms deadline ) ( __block_ms ( sock_timeout st fd ) ) )
-        ? != r 1 {
-            ( sock_close st fd ( __ms ) )
-            ^ ( sock_err_fd st ? == r 0 ( sock_err_again ) ( sock_err_closed ) )
-        } {}
+    : i lit ( __resolve host )
+    : ~ ( Vec i ) ips ( vec_new [i] )
+    ? >= lit 0 { ( vec_push [i] ips lit ) } { = ips ( __resolve_all host deadline ) }
+    : i nips ( vec_len [i] ips )
+    ? == nips 0 {
+        ? & > deadline 0 >= ( __ms ) deadline { ^ ( sock_err_fd st ( sock_err_again ) ) } {}
+        ^ ( sock_err_fd st ( sock_err_other ) )
+    } {}
+    : ~ i last ( sock_err_other )
+    : ~ i k 0
+    ~ < k nips {
+        ? & > deadline 0 >= ( __ms ) deadline { ^ ( sock_err_fd st ( sock_err_again ) ) } {}
+        : i r ( __connect_one st ( vec_at [i] ips k ) port ms deadline )
+        ? >= r 0 { ^ r } {}
+        = last - 0 r
+        = k + k 1
     }
-    ^ fd
+    ^ ( sock_err_fd st last )
 }
 
 unsafe @ nurl_tcp_read i conn s buf i cap → i {
@@ -1496,16 +1546,22 @@ unsafe @ nurl_udp_peer_addr i handle → s {
 // Two attempts with a fresh id each: one lost datagram should not turn
 // a resolvable name into a refusal, but this is a stub resolver, not a
 // retry ladder — the second timeout is the answer.
-unsafe @ __dns_query * Shim sh s host → s {
+// `limit`: an absolute `__ms` time the lookup must not run past (a
+// connect's deadline), 0 for none. The socket is CONNECTED to the
+// resolver, so a datagram from anyone else is not read at all — before,
+// any host that guessed the id and the port could answer, and a
+// `tcp_connect` by name would have gone where it said.
+unsafe @ __dns_query * Shim sh s host i limit → s {
     : i dns . sh dns_ip
     ? == dns 0 { ^ ( nurl_str_cat `` `` ) } {}
     : SockTab st . sh st
     : i fd ( sock_udp_bind st 0 0 )
     ? < fd 0 { ^ ( nurl_str_cat `` `` ) } {}
+    : i _c ( sock_udp_connect st fd dns . sh dns_port )
     : ~ s out ( nurl_str_cat `` `` )
     : ~ i attempt 0
     : ~ b answered F
-    ~ && < attempt 2 ! answered {
+    ~ && && < attempt 2 ! answered | == limit 0 < ( __ms ) limit {
         : s idb ( nurl_alloc 2 )
         : i _r ( nurl_rand_fill # *u idb 2 )
         : *u up # *u idb
@@ -1526,7 +1582,8 @@ unsafe @ __dns_query * Shim sh s host → s {
                     // recv first, wait on `again` — the same discipline as
                     // __udp_recv, so the answer that raced ahead of the
                     // first wait is picked up rather than waited past.
-                    : i deadline + ( __ms ) 1500
+                    : i soft + ( __ms ) 1500
+                    : i deadline ? & > limit 0 < limit soft limit soft
                     : ~ b waiting T
                     ~ waiting {
                         : ( Vec u ) resp ( vec_new [u] )
@@ -1573,7 +1630,11 @@ unsafe @ __dns_query * Shim sh s host → s {
     ^ out
 }
 
-unsafe @ nurl_dns_resolve s host → s {
+// The resolver behind both the ABI name and `tcp_connect` (__resolve_all).
+// Not called by its ABI name from inside this file: a program that also
+// imports std/dns.nu sees `nurl_dns_resolve` as that file's FFI
+// declaration, which a safe function may not call.
+unsafe @ __dns_resolve_names s host i limit → s {
     ? ( __dns_is_local host ) { ^ ( nurl_str_cat `127.0.0.1` `\n` ) } {}
     ? ( __dns_is_v6_literal host ) { ^ ( nurl_str_cat host `\n` ) } {}
     ?? ( ipv4_parse host ) {
@@ -1585,11 +1646,13 @@ unsafe @ nurl_dns_resolve s host → s {
     // UDP sockets everything else uses. No resolver, no answer, or a
     // refused response all come back empty, which std/dns.nu turns
     // into the error the caller already handles.
-    ^ ( __dns_query ( __shim ) host )
+    ^ ( __dns_query ( __shim ) host limit )
 }
 
+@ nurl_dns_resolve s host → s { ^ ( __dns_resolve_names host 0 ) }
+
 unsafe @ nurl_dns_resolve_port s host i port → s {
-    : s base ( nurl_dns_resolve host )
+    : s base ( __dns_resolve_names host 0 )
     : ( Slice u ) base_v ( slice_of_str base )
     ? == 0 ( nurl_str_len base ) { ^ base } {}
     // "ip:port\n" — and "[v6]:port", because a colon inside the

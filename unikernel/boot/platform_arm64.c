@@ -722,7 +722,10 @@ void kmain(unsigned long x0) {
         static char *envv[33];
         extern int nl_env_from_cmdline(const char *, char *,
                                        unsigned long, char **, int);
-        nl_env_from_cmdline(cmdline, env_buf, sizeof env_buf, envv, 32);
+        if (nl_env_from_cmdline(cmdline, env_buf, sizeof env_buf, envv, 32) < 0)
+            pf_panic("the kernel command line states more settings than "
+                     "the guest holds (32 keys, 1 KiB) — refusing to boot "
+                     "with some of them silently dropped");
         environ = envv;
     }
 

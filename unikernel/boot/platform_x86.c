@@ -549,7 +549,11 @@ static void split_2m(u64 *pde) {
     u64 frame = *pde & 0x000FFFFFFFE00000ULL;        /* the 2 MiB frame */
     u64 *pt = pt_pool + (unsigned long)pt_pool_used * 512;
     pt_pool_used++;
-    for (int i = 0; i < 512; i++) pt[i] = (frame + (u64)i * 4096) | 0x3;
+    /* The small pages inherit the large one's write permission: a
+     * read-only 2 MiB page (pf_protect_image) split later for a guard
+     * stays read-only rather than quietly becoming writable again. */
+    u64 rw = *pde & 0x2;
+    for (int i = 0; i < 512; i++) pt[i] = (frame + (u64)i * 4096) | 0x1 | rw;
     *pde = ((u64)(unsigned long)pt) | 0x3;           /* present | writable */
 }
 
@@ -616,8 +620,26 @@ BOOT_ONCE static void pf_protect_image(void) {
     unsigned long cr0;
     __asm__ __volatile__("mov %%cr0, %0" : "=r"(cr0));
     __asm__ __volatile__("mov %0, %%cr0" :: "r"(cr0 | (1UL << 16)) : "memory");
-    (void)mprotect((void *)0x100000UL,
-                   (unsigned long)__data_start - 0x100000UL, 0x1);
+    /* Whole 2 MiB pages inside the range lose their write bit as they
+     * are, without splitting: a large baked-in filesystem lives in
+     * .rodata, and splitting every 2 MiB of it would spend the page-
+     * table pool the guard pages and coroutine stacks need. Only the
+     * partial pages at the two ends are split (the first one already is,
+     * for the null-page guard). */
+    u64 va = 0x100000ULL, hi = (u64)(unsigned long)__data_start;
+    while (va < hi) {
+        u64 base = va & ~0x1FFFFFULL, end = base + 0x200000ULL;
+        u64 *pde = pd_entry_for(va);
+        if (pde && (*pde & 1) && (*pde & (1ULL << 7)) && va == base && end <= hi) {
+            *pde &= ~0x2ULL;
+            __asm__ __volatile__("invlpg (%0)" :: "r"((unsigned long)va) : "memory");
+            va = end;
+            continue;
+        }
+        u64 stop = end < hi ? end : hi;
+        (void)mprotect((void *)(unsigned long)va, (unsigned long)(stop - va), 0x1);
+        va = stop;
+    }
 }
 
 /* The other guard page, and the one every C programmer already expects
@@ -952,10 +974,18 @@ BOOT_ONCE static u64 kvm_wallclock_sec(u64 at_tsc) {
     wrmsr(MSR_KVM_SYSTEM_TIME_NEW, 0);
     if (!mul && !sec) return 0;                   /* nothing was written */
 
-    u64 delta = at_tsc > tsc_ts ? at_tsc - tsc_ts : 0;
+    /* system_time is the paravirt clock at tsc_timestamp. The record may
+     * be OLDER than at_tsc (the usual case) or NEWER (the vCPU paused
+     * between sampling at_tsc and KVM writing the record): scale the
+     * distance either way and move system_time to at_tsc, so the result
+     * is the wall time at exactly the TSC value clock_gettime counts
+     * from. */
+    int later = at_tsc >= tsc_ts;
+    u64 delta = later ? at_tsc - tsc_ts : tsc_ts - at_tsc;
     if (shift < 0) delta >>= -shift; else delta <<= shift;
     u64 ns = (u64)(((unsigned __int128)delta * mul) >> 32);
-    return (u64)sec + (sys + ns + nsec) / 1000000000ull;
+    u64 at = later ? sys + ns : (sys > ns ? sys - ns : 0);
+    return (u64)sec + (at + nsec) / 1000000000ull;
 }
 
 #define MSR_APIC_BASE    0x1Bu
@@ -1450,7 +1480,10 @@ BOOT_ONCE void kmain(unsigned long start_info_paddr) {
         static char *envv[33];
         extern int nl_env_from_cmdline(const char *, char *,
                                        unsigned long, char **, int);
-        nl_env_from_cmdline(cmdline, env_buf, sizeof env_buf, envv, 32);
+        if (nl_env_from_cmdline(cmdline, env_buf, sizeof env_buf, envv, 32) < 0)
+            pf_panic("the kernel command line states more settings than "
+                     "the guest holds (32 keys, 1 KiB) — refusing to boot "
+                     "with some of them silently dropped");
         environ = envv;
     }
 

@@ -34,7 +34,14 @@ if [ -z "$RE" ] || [ -z "$NM" ]; then
     exit 0
 fi
 
-seg=$("$RE" -lW "$IMG" | awk '$1 == "TLS" { print $3, $6, $NF; exit }')
+# Inspect first, and a failed inspection is a failure: an image readelf
+# cannot read must not pass as "no TLS segment".
+if ! phdrs=$("$RE" -lW "$IMG" 2>&1); then
+    echo "check_tls: FAIL — $RE could not read $IMG:" >&2
+    printf '%s\n' "$phdrs" | head -3 >&2
+    exit 1
+fi
+seg=$(printf '%s\n' "$phdrs" | awk '$1 == "TLS" { print $3, $6, $NF; exit }')
 if [ -z "$seg" ]; then
     exit 0                                  # no __thread at all: nothing to check
 fi

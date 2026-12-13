@@ -35,7 +35,7 @@ UKC="$W/ukcloud"
 cleanup() {
     if [ "${UKC_KEEP:-0}" != 1 ] && [ -x "$UKC" ]; then
         for n in "$PQ" "$UP" "$NP"; do "$UKC" rm "$n" >/dev/null 2>&1; done
-        for n in "$NP" "$PQ"; do "$UKC" rmi "$n" >/dev/null 2>&1; done
+        for n in "$NP" "$UP" "$PQ"; do "$UKC" rmi "$n" >/dev/null 2>&1; done
         # Prove it: nothing of this run is left.
         if "$UKC" ls 2>/dev/null | grep -q -- "-$SFX"; then echo "WARN: instances of this run remain"; fi
     fi
