@@ -145,12 +145,16 @@ open A2
     (`slice_from_vec`, `string_data`), a field of the struct `y` (`.fst`,
     `.snd`), `y` borrowed (a cursor, a borrowed argument), or an element of
     the `Vec` or slice `y` (`vec_at`, `slice_at`), or the payload of the enum
-    `y` a match lends (`.getl`, `.getr`, AGORA-1196). A2 evaluates each
-    without changing the store, to a value that owns nothing (`EvalR.view`,
-    `.fst`, `.snd`, `.borrowOwn`, `.borrowBor`, `.at`, `.sat`, `.getl`,
-    `.getr`); an element out of range, or an enum in the other variant,
-    panics (`.atOOB`, `.satOOB`, `.getlP`, `.getrP`), and no run through a
-    panic ends normally. -/
+    `y` a match lends (`.getl`, `.getr`, AGORA-1196), or a literal's static
+    text (`.slit`, AGORA-1243: the constant nurlc binds to an immutable raw
+    text, which nothing owns or frees). A2 evaluates each to a value that
+    owns nothing, without changing the store (`EvalR.view`, `.fst`, `.snd`,
+    `.borrowOwn`, `.borrowBor`, `.at`, `.sat`, `.getl`, `.getr`) or, a
+    literal's text, only adding fresh addresses and the static block that
+    holds the text (`EvalR.slit`: no slot changes, `Lend.eval`); an element
+    out of range, or an enum in the other variant, panics (`.atOOB`,
+    `.satOOB`, `.getlP`, `.getrP`), and no run through a panic ends
+    normally. -/
 inductive Lend where
   | view (y : Var)
   | fst (y : Var)
@@ -160,6 +164,7 @@ inductive Lend where
   | sat (y : Var) (i : Expr)
   | getl (y : Var)
   | getr (y : Var)
+  | slit (bs : List Nat)
 
 def Lend.rhs : Lend → Rhs
   | .view y => .view y
@@ -170,6 +175,7 @@ def Lend.rhs : Lend → Rhs
   | .sat y i => .sat y i
   | .getl y => .getl y
   | .getr y => .getr y
+  | .slit bs => .slit bs
 
 /-- A heapless compound value binding (AGORA-1194): a pair (struct literal),
     a closure package (`.pack`), or a sum variant (`.inl`/`.inr`) whose
@@ -480,6 +486,7 @@ def SK.ofStmt (regs : Var → List Var) (fregs : Var → Option Var) : Stmt → 
   | .letv x (.sat y i) s => (SK.ofStmt regs fregs s).map (.letLend x (.sat y i))
   | .letv x (.getl y) s => (SK.ofStmt regs fregs s).map (.letLend x (.getl y))
   | .letv x (.getr y) s => (SK.ofStmt regs fregs s).map (.letLend x (.getr y))
+  | .letv x (.slit bs) s => (SK.ofStmt regs fregs s).map (.letLend x (.slit bs))
   | .letv x (.pair y z) s => (SK.ofStmt regs fregs s).map (.letMake x (.pair y z))
   | .letv x (.pack fs te ms y cs) s => (SK.ofStmt regs fregs s).map (.letMake x (.pack fs te ms y cs))
   | .letv x (.inl y b) s => (SK.ofStmt regs fregs s).map (.letMake x (.inl y b))

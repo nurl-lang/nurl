@@ -1599,7 +1599,7 @@ $ `tolean.nu`
 // C.certOK2B P entry 1 = true` (Cert.verdict's form: the verified checker
 // accepts P, so C.Cert's M.safe and M.leak hold of it).
 @ fm_vterm_text s text i mode → !String String {
-    : String plain \ ( tolean_translate text )
+    : String plain \ ( tolean_translate_vir text )
     : String vals \ ( tolean_translate_values text )
     : ~ String v ( string_replace vals `def fn` `def vfn` )
     = v ( string_replace v `: Fn :=` `: F.VFn :=` )

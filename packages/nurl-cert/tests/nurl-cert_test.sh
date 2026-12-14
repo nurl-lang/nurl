@@ -181,10 +181,12 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     string_grown_by_a_field_byte string_grown_by_a_one_field_struct_byte \
     string_lent_back_by_a_forwarder \
     struct_raw_text_field_viewing_a_string struct_raw_text_field_handed_to_a_reader \
-    struct_raw_text_field_given_owned_text \
+    struct_raw_text_field_given_owned_text literal_copied_to_a_sink_then_read view_copied_to_a_sink \
+    literal_captured_by_a_closure literal_printed_and_measured \
+    literal_alias_captured_by_a_closure \
     | sort | tr '\n' ' ')
-if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 49 accepted certify programs in the subset have Elab.lean (Cert.elab)"
-else bad "exactly the 49 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
+if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 54 accepted certify programs in the subset have Elab.lean (Cert.elab)"
+else bad "exactly the 54 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
 # (since step 10 every certify program is in the subset: none keeps the
 # translator's term; the selftest's own program outside it is part 2's)
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
@@ -2294,7 +2296,7 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
 j22 = json.load(open(os.path.join(root, "joins_each_freeing_a_different_vec", "joins_each_freeing_a_different_vec.cert", "manifest.json"), encoding="utf-8"))
 assert j22["claims"][0]["binary_status"] == "proved-path-model"
 assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["functions"])
-assert acc == 49, f"expected 49 accepted certify programs, got {acc}"
+assert acc == 54, f"expected 54 accepted certify programs, got {acc}"
 assert own_proved >= 54, f"expected >= 54 proved-path-model own functions, got {own_proved}"
 # (string_lent_back_by_a_forwarder's main binds a lent result in a view
 # slot: no drop flag, never released, AGORA-1126. raw_strings_held_in_a_vec's
@@ -2308,7 +2310,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all 49 accepted certify programs verified (>=54 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all 54 accepted certify programs verified (>=54 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
@@ -2582,15 +2584,30 @@ emb_tamper() {  # NAME FROM TO
 }
 emb_tamper end "C := (3, 0)" "C := (1, 0)"
 emb_tamper loop_head ".while (1, 0)" ".while (3, 0)"
-# (a raw text a runtime function makes, `nurl_str_cat`'s, is bound to a new
-# value no slot of the graph is tied to: nurlc drops no raw text)
-RF="$TMP/progs/raw_strings_literal_and_fresh/raw_strings_literal_and_fresh.cert/Drops.lean"
-if grep -q "^-- not embedded: _nurl_main: variable 1 is bound to a new value no slot of the graph makes$" "$RF" \
+# (a Vec of raw strings is released whole, and A2 releases its owner with
+# the journal's `jforget` first: no emitted operation shadows that release)
+RF="$TMP/progs/raw_strings_held_in_a_vec/raw_strings_held_in_a_vec.cert/Drops.lean"
+if grep -q "^-- not embedded: _nurl_main: no positions: no emitted operations shadow \[.jforget 6, .drop 6, .off 6\]$" "$RF" \
     && ! grep -q "drops_embedded :" "$RF" \
     && grep -q "^import D.Rename$" "$RF" \
-    && grep -q "embedded: 0/1 validated LLVM graphs have their function's body placed in them$" "$TMP/progs/raw_strings_literal_and_fresh/certify.out"; then
+    && grep -q "embedded: 0/1 validated LLVM graphs have their function's body placed in them$" "$TMP/progs/raw_strings_held_in_a_vec/certify.out"; then
     ok "Phase D: a function that cannot embed gets no embedding claim, and Drops.lean says why (AGORA-1127)"
-else bad "Phase D: raw_strings_literal_and_fresh's main has no embedding claim"; fi
+else bad "Phase D: raw_strings_held_in_a_vec's main has no embedding claim"; grep -h "embedded" "$RF" 2>/dev/null | sed 's/^/        /'; fi
+# (AGORA-1243) A literal's raw text is its static text (`Rhs.slit`), as
+# nurlc compiles it: an immutable binding of one is bound to the constant
+# and freed by no one, and so is a literal handed to a view parameter.
+# SK.ofStmt reads `.slit` as a lent binding (`Lend.slit`, `put x`), so every
+# function of these programs is placed in its graph. Bound to a fresh
+# buffer A2 frees (`.new .int`), as before, none of their mains was.
+for p in raw_strings_literal_and_fresh:1 view_handed_to_a_raw_text_parameter:2 runtime_text_written_out:2 \
+    runtime_texts_compared:2 struct_raw_text_field_given_owned_text:1; do
+    n="${p%%:*}"; k="${p##*:}"; LD="$TMP/progs/$n/$n.cert/Drops.lean"
+    if grep -q "^-- embedded: _nurl_main " "$LD" && grep -q "drops_embedded :" "$LD" && ! grep -q "not embedded" "$LD" \
+        && grep -q "embedded: $k/$k validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/$n/certify.out" \
+        && grep -q "(.slit \[\])" "$TMP/progs/$n/$n.cert/Program.lean"; then
+        ok "Phase D: $n's literal raw text is its static text (.slit); every function is placed in its graph (AGORA-1243)"
+    else bad "Phase D: $n's functions are placed in their graphs (AGORA-1243)"; grep -h "embedded" "$LD" "$TMP/progs/$n/certify.out" 2>/dev/null | sed 's/^/        /'; fi
+done
 # (AGORA-1242) chan_new's 4-letv desugaring (.new / .lit 0 / .pair / .lockNew)
 # plus .chanSend / .chanRecv / .chanClose are read by SK.ofStmt (letChanNew,
 # letChanSend, letChanRecv, letChanClose), so chan_int_sent_and_received's
@@ -2758,9 +2775,12 @@ else bad "Phase D: fib's calls' registers are registers"; grep "R := " "$SE" | h
 # graph's arrival prelude (`lent 0`, so `k0 := 1`). slice_of_str is a
 # library function taken in (fn0, AGORA-1187), ahead of the program's own:
 # each graph is still paired with its own function's term, numbered as
-# Program.lean numbers it, and llen's view of a literal is bound to a new
-# value no slot makes: no emitted `new` can shadow its ideal one, so the
-# pass before the body is read rules it out. tlen's raw text
+# Program.lean numbers it, and llen's literal, handed to slice_of_str's view
+# parameter, is its static text (`.slit`, a lent binding, AGORA-1243): llen
+# is placed. klen's literal, handed to a `sink`, is a buffer of the call's
+# own, which nurlc copies into a register no slot is: bound to a new value
+# no slot makes, no emitted `new` can shadow its ideal one, so the pass
+# before the body is read rules it out. tlen's raw text
 # (`nurl_str_int`) is released through `__nurl_rawstr_release`, and tlen is
 # placed (AGORA-1206).
 # main's `vec_new` is bound where its value is made (AGORA-1190), and main
@@ -2786,23 +2806,28 @@ $ `stdlib/core/slice.nu`
     ^ ( nurl_str_len d )
 }
 
+@ keep sink s x → i { ^ ( nurl_str_len x ) }
+
+@ klen → i { ^ ( keep `abc` ) }
+
 @ main → i {
     : ( Vec i ) v ( vec_new [i] )
-    ^ + + ( vlen v ) ( llen ) ( tlen )
+    ^ + + + ( vlen v ) ( llen ) ( tlen ) ( klen )
 }
 EOF
 "$C" certify "$EV/view_len.nu" "${CA[@]}" > "$EV/certify.out" 2>&1; rc=$?
 "$C" verify "$EV/view_len.cert" --formal "$ROOT/formal" > "$EV/verify.out" 2>&1; vrc=$?
 ED="$EV/view_len.cert/Drops.lean"
-if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 3/4 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$EV/certify.out" \
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 4/6 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$EV/certify.out" \
     && grep -q "(.letv 2 (.view 0) " "$EV/view_len.cert/Program.lean" \
     && grep -q "^-- embedded: __nurl_fn.vlen (fn1, graph 0)$" "$ED" \
     && grep -q "R := \[\], k0 := 1 }" "$ED" \
-    && grep -q "^-- not embedded: __nurl_fn.llen: variable 4 is bound to a new value no slot of the graph makes$" "$ED" \
+    && grep -q "^-- embedded: __nurl_fn.llen (fn2, graph 1)$" "$ED" \
     && grep -q "^-- embedded: __nurl_fn.tlen (fn3, graph 2)$" "$ED" \
-    && grep -q "^-- embedded: _nurl_main (fn4, graph 3)$" "$ED" \
+    && grep -q "^-- not embedded: __nurl_fn.klen: variable 1 is bound to a new value no slot of the graph makes$" "$ED" \
+    && grep -q "^-- embedded: _nurl_main (fn6, graph 5)$" "$ED" \
     && ! grep -q "SK.ofStmt does not read" "$ED"; then
-    ok "Phase D: vlen, its view binding read and its in parameter entered past the prelude, is placed; a new value no slot makes is ruled out before the body is read; tlen's raw text, released through __nurl_rawstr_release, and main are placed (AGORA-1127, AGORA-1130, AGORA-1187, AGORA-1206)"
+    ok "Phase D: vlen, its view binding read and its in parameter entered past the prelude, is placed; llen's literal, its static text, is placed; a new value no slot makes is ruled out before the body is read; tlen's raw text, released through __nurl_rawstr_release, and main are placed (AGORA-1127, AGORA-1130, AGORA-1187, AGORA-1206, AGORA-1243)"
 else bad "Phase D: view binding, stub and slotless new (certify rc $rc, verify rc $vrc)"; grep "embedded" "$ED" "$EV/certify.out"; fi
 # A division's graph branches twice into a block that panics (by zero, and
 # the least value by -1), which the body's straight line never takes: the

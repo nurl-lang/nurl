@@ -252,6 +252,7 @@ def Lend.ren (β : Var → Var) : Lend → Lend
   | .sat y i => .sat (β y) (i.rename β)
   | .getl y => .getl (β y)
   | .getr y => .getr (β y)
+  | .slit bs => .slit bs
 
 theorem Lend.rhs_ren (β : Var → Var) (l : Lend) : (l.ren β).rhs = l.rhs.rename β := by
   cases l <;> rfl
