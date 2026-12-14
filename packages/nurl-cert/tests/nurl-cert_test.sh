@@ -3675,6 +3675,11 @@ dr = re.search(r"  (%r\d+) = load i1, i1\* " + re.escape(st.group(3)) + r"\n  ca
 b = body.replace(st.group(0), st.group(0).replace("store %Vec__i64 " + st.group(1) + ",", "store %Vec__i64 " + par + ","))
 b = b.replace(dr.group(0), "  %rq = load %Vec__i64, %Vec__i64* " + st.group(2) + "\n  store i1 0, i1* " + st.group(3) + "\n" + dr.group(0).replace("ret %Vec__i64 " + dr.group(3), "ret %Vec__i64 %rq"))
 assert b != body
+# (no sink on the way: the `c` arm's hand-over of the slot to `eat` is taken
+# out, so only the return can refuse it - review of github#2844)
+ek = re.search(r"  (%r\d+) = load %Vec__i64, %Vec__i64\* " + re.escape(st.group(2)) + r"\n  store i1 0, i1\* " + re.escape(st.group(3)) + r"\n  %r\d+ = call i64 @__nurl_fn\.eat\(%Vec__i64 \1\)\n", b)
+b = b.replace(ek.group(0), "")
+assert "@__nurl_fn.eat" not in b
 open(d + "/m_local.ll", "w").write(src[:i] + b + src[j:])
 # …and into touch2's unconditional slot after its release
 src = open(d + "/u.ll").read()
@@ -3694,7 +3699,7 @@ then
     o5=$("$C" tv "$FM/inoutmut/m_uncond.ll" --sums "$FM/inoutmut/u.core" --verbose 2>&1)
     if grep -q "^mismatch: __nurl_fn.halve_all.ctl value handed to sink" <<< "$o1" \
         && grep -q "^mismatch: __nurl_fn.touch returns a parameter it only borrows as its own" <<< "$o2" \
-        && grep -q "^mismatch: __nurl_fn.touch " <<< "$o3" && ! grep -q "touch" <<< "$o4" \
+        && grep -q "^mismatch: __nurl_fn.touch " <<< "$o3" && ! grep -q "value handed to sink" <<< "$o3" && ! grep -q "touch" <<< "$o4" \
         && grep -q "^mismatch: __nurl_fn.touch2 returns a parameter it only borrows as its own" <<< "$o5"; then
         ok "tv: a parameter changed through its handle handed to a sink, back as the callee's own, or back through a local's slot (flagged or not), is refused (AGORA-1269)"
     else bad "tv: a changed parameter handed to a sink or back is refused (AGORA-1269)"; grep -E "halve_all|touch|^validated" <<< "$o1$o2$o3$o4$o5" | head -8; fi
