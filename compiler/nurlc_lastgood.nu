@@ -37381,6 +37381,14 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
     ( nurl_print `  ` ) ( nurl_print r ) ( nurl_print ` = call i8* @__nurl_sinkstr(ptr @.__nurl_argtransfer.` )
     ( nurl_print ( nurl_str_int ( mem_argtransfer_number callee index ) ) ) ( nurl_print `, i8* ` ) ( nurl_print o )
     ( nurl_print `, i8* ` ) ( nurl_print value ) ( nurl_print `)\n` )
+    // (AGORA-1250) Under --slot-names: the copy this call may hand the
+    // callee's argument `index` is the translator's buffer of the call's own
+    // (it makes one per such argument, with no core IR id): `; nurl.slot %rN
+    // ^<index> <line>`, by the call's source line and the argument's position
+    ? != 0 g_slot_names {
+        ( nurl_print `  ; nurl.slot ` ) ( nurl_print r ) ( nurl_print ` ^` ) ( nurl_print ( nurl_str_int index ) )
+        ( nurl_print ` ` ) ( nurl_print ( nurl_str_int g_stmt_line ) ) ( nurl_print `\n` )
+    } {}
     ^ r
 }
 
@@ -132409,7 +132417,7 @@ unsafe @ __dce_print_range i from i to → v {
     : s rhs ( __rv_rhs ( __rv_ln fd ls d ) )
     : s sl ( __rv_load_slot rhs `i64` )
     ? > ( strlen sl ) 0 {
-        ? == ( __rv_nx_def fv nx sl ) g_rv_ivd { ^ ( nurl_sym_get g_rv_ic `#civ` ) } {}
+        ? == ( __rv_nx_def fv nx sl ) g_rv_ivd { ^ ( nurl_str_cat ( nurl_sym_get g_rv_ic `#civ` ) `` ) } {}
         : i ih ( nurl_sym_int g_rv_ic ( nurl_str_cat `#ih` sl ) )
         ? >= ih 0 {
             // (an inner loop's counter, read in that loop's body only)
@@ -132423,7 +132431,7 @@ unsafe @ __dce_print_range i from i to → v {
             : s r ( nurl_sym_get g_rv_ic ( nurl_str_cat `#ivl` x ) )
             ? == 0 ( strlen r ) { ^ `` } {}
             ( __rv_ind_entry sl rhs )
-            ^ r
+            ^ ( nurl_str_cat r `` )
         } {}
         ? | != ( nurl_sym_int g_rv_rst sl ) 1 != ( __rv_nx_nst fv nx sl ) 1 { ^ `` } {}
         ? ! ( __rv_slot_ok fd ls nx fv sl ) { ^ `` } {}
@@ -132547,8 +132555,14 @@ unsafe @ __dce_print_range i from i to → v {
     ? > ( nurl_sym_len g_rv_ic key ) 0 { ^ v } {}
     ( nurl_sym_set g_rv_ic key `1` )
     : s c ( nurl_sym_get g_rv_ic ( nurl_str_cat `#ind` sl ) )
+    // (frozen: a `:` binding of the body has no store ahead of the loop,
+    // and a branch on an undefined value is undefined behaviour; the
+    // range holds whatever the value is, the body storing the slot before
+    // it reads it)
+    : s e0 ( __rv_fresh )
     : s e ( __rv_fresh )
-    ( __rv_pre ( nurl_str_cat3 e ` = ` rd ) )
+    ( __rv_pre ( nurl_str_cat3 e0 ` = ` rd ) )
+    ( __rv_pre ( nurl_str_cat3 e ` = freeze i64 ` e0 ) )
     ( __rv_cmp `sge` e `0` )
     ( __rv_cmp `slt` e c )
 }
@@ -132748,7 +132762,7 @@ unsafe @ __dce_print_range i from i to → v {
 
 // The greater (`sgt`) or the lesser (`slt`) of a and b, in the guard.
 @ __rv_pick s pred s a s b → s {
-    ? ( seq a b ) { ^ a } {}
+    ? ( seq a b ) { ^ ( nurl_str_cat a `` ) } {}
     : s c ( __rv_fresh )
     ( __rv_pre ( nurl_str_cat4 c ` = icmp ` pred ( nurl_str_cat4 ` i64 ` a `, ` b ) ) )
     : s r ( __rv_fresh )
@@ -132775,8 +132789,8 @@ unsafe @ __dce_print_range i from i to → v {
 @ __rv_fapply s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s x s r → s {
     : ~ s lo ( __rv_iv_lo r )
     : ~ s hi ( __rv_iv_hi r )
-    : ~ s fl ( nurl_sym_get g_rv_fc ( nurl_str_cat `#l` x ) )
-    : ~ s fh ( nurl_sym_get g_rv_fc ( nurl_str_cat `#h` x ) )
+    : ~ s fl ( nurl_str_cat ( nurl_sym_get g_rv_fc ( nurl_str_cat `#l` x ) ) `` )
+    : ~ s fh ( nurl_str_cat ( nurl_sym_get g_rv_fc ( nurl_str_cat `#h` x ) ) `` )
     : s sl ( __rv_fslot fd ls nx fv bst x )
     ? > ( strlen sl ) 0 {
         : s gl ( nurl_sym_get g_rv_fc ( nurl_str_cat `#l@` sl ) )
@@ -132784,7 +132798,7 @@ unsafe @ __dce_print_range i from i to → v {
         ? > ( strlen gl ) 0 { = fl ? == 0 ( strlen fl ) gl ( __rv_pick `sgt` fl gl ) } {}
         ? > ( strlen gh ) 0 { = fh ? == 0 ( strlen fh ) gh ( __rv_pick `slt` fh gh ) } {}
     } {}
-    ? & == 0 ( strlen fl ) == 0 ( strlen fh ) { ^ r } {}
+    ? & == 0 ( strlen fl ) == 0 ( strlen fh ) { ^ ( nurl_str_cat r `` ) } {}
     ? > ( strlen fl ) 0 { = lo ( __rv_pick `sgt` lo fl ) } {}
     ? > ( strlen fh ) 0 { = hi ( __rv_pick `slt` hi fh ) } {}
     ^ ( nurl_str_cat3 lo ` ` hi )
@@ -132807,7 +132821,7 @@ unsafe @ __dce_print_range i from i to → v {
 // x's value, when it is fixed where the guard reads it (a number, an
 // invariant); `` for anything else.
 @ __rv_ivpoint s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s x → s {
-    ? ( __rv_is_int x ) { ^ x } {}
+    ? ( __rv_is_int x ) { ^ ( nurl_str_cat x `` ) } {}
     : b fon g_rv_fon
     = g_rv_fon F
     : s r ( __rv_iv fd ls nx fv bst x 0 )
@@ -133022,7 +133036,7 @@ unsafe @ __dce_print_range i from i to → v {
 @ __rv_iv_ctr s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s sl i dep → s {
     : s key ( nurl_str_cat `#iv` sl )
     : s got ( nurl_sym_get g_rv_ic key )
-    ? > ( strlen got ) 0 { ^ got } {}
+    ? > ( strlen got ) 0 { ^ ( nurl_str_cat got `` ) } {}
     : i il ( nurl_sym_int g_rv_ic ( nurl_str_cat `#il` sl ) )
     // (read where the inner loop starts, not where an access is: no fact
     // of an access's way holds there, and the range is kept for others)

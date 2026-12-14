@@ -132555,8 +132555,14 @@ unsafe @ __dce_print_range i from i to → v {
     ? > ( nurl_sym_len g_rv_ic key ) 0 { ^ v } {}
     ( nurl_sym_set g_rv_ic key `1` )
     : s c ( nurl_sym_get g_rv_ic ( nurl_str_cat `#ind` sl ) )
+    // (frozen: a `:` binding of the body has no store ahead of the loop,
+    // and a branch on an undefined value is undefined behaviour; the
+    // range holds whatever the value is, the body storing the slot before
+    // it reads it)
+    : s e0 ( __rv_fresh )
     : s e ( __rv_fresh )
-    ( __rv_pre ( nurl_str_cat3 e ` = ` rd ) )
+    ( __rv_pre ( nurl_str_cat3 e0 ` = ` rd ) )
+    ( __rv_pre ( nurl_str_cat3 e ` = freeze i64 ` e0 ) )
     ( __rv_cmp `sge` e `0` )
     ( __rv_cmp `slt` e c )
 }
