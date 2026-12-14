@@ -191,15 +191,14 @@ What the rows showed when they landed (WSL2 on an i7-11850H, best of 7):
 | `dynamic_method_mix` | 79.9 | 77.4 | 76.1 |
 | `csv_table_pipeline` | 71.7 | 59.7 | 62.0 |
 
-* `captured_closure_queue` is 3x C because NURL **copies the closure's
-  environment on every call**: `vec_at` of a closure element returns
-  `nurl_closure_clone` of the stored env (its body's `. data idx` is
-  returned as an owned copy), and the binding drops it after the call —
-  14.05M runtime allocations for 10M calls (one per call, three for the
-  closure that captured a Vec), `nurl_alloc` + `nurl_free` 32 % of the
-  profile, `__cenv_clone` of the Vec-capturing closure another 6 %. C and
-  Rust allocate only on the 39k refills. A trait object read the same
-  way is lent, not copied, which is why `dynamic_method_mix` is at par.
+* `captured_closure_queue` no longer copies the closure's environment per
+  call: a closure read out of a container and only called stays lent in
+  its binding (agora #552), and since AGORA-1277 the empty release at the
+  binding's end is an inline NULL test instead of a call into the runtime.
+  In callgrind instructions it runs at 1.41x C (322 M vs 229 M); the
+  table's times above predate both. What is left is the dispatch itself
+  (the slot load, the indirect call) and the churn of environments on
+  refill.
 * `payload_state_machine` makes two runtime allocations per fault (the
   String and its buffer) where C and Rust make one.
 

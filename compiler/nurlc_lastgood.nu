@@ -126647,7 +126647,15 @@ unsafe @ __ir_calls_level s ir i set → i {
     // captured); a borrowed closure placed into an owning slot is copied
     // with nurl_closure_clone. nurl_closure_own clones unless `owner` says
     // the env is already the caller's.
-    ( __emit_rt_decl syms `declare void @nurl_closure_drop(i8*) "nurl.raw"="1"` )
+    // nurl_closure_drop is DEFINED here, as nurl_free is below: its NULL
+    // test in front of the runtime's release (nurl_closure_drop_nonnull).
+    // A closure binding lent its value (read out of a container and only
+    // called) keeps an empty owner slot, and its release at the scope's
+    // end is of NULL; inline, that release costs nothing
+    // (bench/captured_closure_queue: −13 % of its instructions).
+    ( emit `declare void @nurl_closure_drop_nonnull(i8*)` )
+    ( __emit_rt_decl_as syms `declare void @nurl_closure_drop(i8*) "nurl.raw"="1"`
+    `define linkonce_odr void @nurl_closure_drop(i8* %e) alwaysinline {\nentry:\n  %cd.n = icmp eq i8* %e, null\n  br i1 %cd.n, label %cd.done, label %cd.go\ncd.go:\n  call void @nurl_closure_drop_nonnull(i8* %e)\n  br label %cd.done\ncd.done:\n  ret void\n}` )
     ( __emit_rt_decl syms `declare i8* @nurl_closure_clone(i8*) "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare void @nurl_closure_cc_trace(i8*, i8*) "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare void @nurl_cc_visit(i8*, i8*, i8*) "nurl.raw"="1"` )

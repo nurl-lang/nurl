@@ -340,6 +340,7 @@ void nurl_closure_handover(void *env);  /* …which the next own_copy takes as i
 void  nurl_free(void *ptr);  /* §9a */
 void  nurl_free_nonnull(void *ptr);
 void  nurl_closure_drop(void *env);  /* closure envs, see nurl_closure_clone */
+void  nurl_closure_drop_nonnull(void *env);
 char *nurl_strdup(const char *s);   /* §9a */
 static char *nurl__xstrdup(const char *s) {
     /* The runtime's own copies stay blocks of their own, never the shared
@@ -4296,11 +4297,22 @@ void nurl_closure_handover(void *env) {
     if (env) *(uintptr_t *)env |= NURL__CENV_HANDED;
 }
 
-void nurl_closure_drop(void *env) {
-    if (!env) return;
+/* nurl_closure_drop past its NULL test. A module carries
+ * nurl_closure_drop as an inline NULL test that calls this (emit_header in
+ * compiler/nurlc.nu), as it does nurl_free: the most common release is of
+ * NULL, a closure binding lent its value (a closure read out of a
+ * container and only called) whose owner slot stays empty, and as a call
+ * each such release reached the runtime's test (bench/
+ * captured_closure_queue: 10M calls, 13 % of its instructions). */
+void nurl_closure_drop_nonnull(void *env) {
     NurlCenvVt *vt = nurl__cenv_vt(env);
     if (vt && vt->drop) vt->drop(env);
     nurl_free((char *)env);
+}
+
+void nurl_closure_drop(void *env) {
+    if (!env) return;
+    nurl_closure_drop_nonnull(env);
 }
 
 void *nurl_closure_clone(void *env) {
