@@ -3564,6 +3564,35 @@ else bad "an integer program's bundle states F.model, proved"; sed 's/^/        
 if "$C" verify "$FM/fm.cert" --formal "$ROOT/formal" --root "$FM" > "$FM/v" 2>&1 && grep -q "ok    Lean proves pv_cert, vp_erase and Prog.model_main_eq" "$FM/v"; then
     ok "verify proves F.model's theorems again"
 else bad "verify proves F.model's theorems again"; grep FAIL "$FM/v" | head -5; fi
+# (AGORA-1253) A mutable cursor (`: ~ s c b`) over an immutable alias of an
+# owned raw text (`: s b a`, a view of it) is a copy of that view in the
+# term: `.borrow` takes a buffer of the binding's own, which a view is not.
+# Certified, its term built by the kernel. (Not a corpus program: tv does not
+# know the null nurlc stores into the cursor's owner slot through a load.)
+mkdir -p "$FM/cursor"; cp packages/nurl-cert/tests/raw_alias_read_through_a_cursor.nu "$FM/cursor/"
+( cd "$FM/cursor" && "$C" certify raw_alias_read_through_a_cursor.nu "${CA[@]}" ) > "$FM/cursor/out" 2>&1; rc=$?
+if [ "$rc" = 0 ] && grep -q "^accepted" "$FM/cursor/out" && grep -q "term: Cert.elab" "$FM/cursor/out" \
+    && "$C" verify "$FM/cursor/raw_alias_read_through_a_cursor.cert" --formal "$ROOT/formal" --root "$FM/cursor" > "$FM/cursor/v" 2>&1; then
+    ok "a mutable cursor over a raw alias (a view) is a copy of the view: certified, Cert.elab (AGORA-1253)"
+else bad "a mutable cursor over a raw alias certifies (AGORA-1253, rc $rc)"; sed 's/^/        /' "$FM/cursor/out" | head -6; fi
+# (AGORA-1253) A literal aliased twice (`: s b a`, `: s c b`): each alias a
+# view of the literal's text, and the copy of a lent view (`c`) runs in F's
+# value layer as A2's `EvalR.copy`, so F.model is proved. With F copying only
+# a flat lent value, as before, its run got stuck and the model was refuted.
+mkdir -p "$FM/alias"; cp tools/ncore/certify/literal_aliased_twice_then_read.nu "$FM/alias/"
+( cd "$FM/alias" && "$C" certify literal_aliased_twice_then_read.nu --model "${CA[@]}" ) > "$FM/alias/out" 2>&1
+if python3 - "$FM/alias/literal_aliased_twice_then_read.cert/manifest.json" <<'EOF'
+import json, sys
+m = json.load(open(sys.argv[1]))
+f = [c for c in m["claims"] if c["id"] == "F.model"]
+sys.exit(0 if len(f) == 1 and f[0]["status"] == "proved" else 1)
+EOF
+then
+    if "$C" verify "$FM/alias/literal_aliased_twice_then_read.cert" --formal "$ROOT/formal" --root "$FM/alias" > "$FM/alias/v" 2>&1 \
+        && grep -q "ok    Lean proves pv_cert, vp_erase and Prog.model_main_eq" "$FM/alias/v"; then
+        ok "a literal aliased twice: F.model proved, the copy of a lent view run by F (AGORA-1253)"
+    else bad "a literal aliased twice: its F.model bundle verifies (AGORA-1253)"; grep FAIL "$FM/alias/v" | head -5; fi
+else bad "a literal aliased twice: F.model proved (AGORA-1253)"; sed 's/^/        /' "$FM/alias/out" | head -12; fi
 fm_fail() {  # NAME CHECK-TEXT: verify of $FM/w fails and names the check
     out="$("$C" verify "$FM/w" --formal "$ROOT/formal" --root "$FM" 2>&1)"; rc=$?
     if [ "$rc" != 0 ] && printf '%s\n' "$out" | grep -q "FAIL  .*$2"; then ok "$1"

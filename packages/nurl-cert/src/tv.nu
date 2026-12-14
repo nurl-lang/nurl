@@ -5358,6 +5358,7 @@ $ `tv_core.nu`
                                                     : TvOp poop @ TvOp { OP_OFF rv 0 }
                                                     ( vec_push [TvOp] ops poop )
                                                     : b _po ( tv_step_abs abs poop )
+                                                    ( __tv_moved_to meta rv si )
                                                     ( ll_map_set . meta reg_slot sv rv )
                                                     ( ll_map_set raw_bound sv 1 )
                                                 } {

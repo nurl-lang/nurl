@@ -3032,7 +3032,10 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
         let fy6 := !bitB fy 1 && !bitB fy 2
         -- (AGORA-1103) an `inout` parameter: no drop flag to hand over from
         let yio := ky == some 0 && bitB fy 1 && !bitB fy 2
-        if !asg && dest.isSome && kd == some 1 && bitB fd 0 && (ky == some 0 || ky == some 1) then
+        -- (AGORA-1253: a cursor over a binding that holds a view is a copy
+        -- of the view: there is no buffer of the binding's own to borrow)
+        if !asg && dest.isSome && kd == some 1 && bitB fd 0 && (ky == some 0 || ky == some 1) &&
+            !c.views.contains y then
           pure ([], .borrow (c.var y))
         -- (bound by `:`, a borrow of the parameter, as codegen builds it)
         else if !asg && dest.isSome && kd == some 1 && yio then

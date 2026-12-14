@@ -2396,7 +2396,10 @@ $ `coreir.nu`
             // (A `: ~` binding of another binding or of a parameter is a
             // cursor, a borrow of it, MEMORY.md §2.3; a temporary's value
             // moves into its holder.)
-            ? & & ! assign != dest ( __nil ) & & == kd 1 != 0 & fd 1 | == ky 0 == ky 1 {
+            // (AGORA-1253: a cursor over a binding that holds a view is a
+            // copy of the view, as a view's binding is: there is no buffer
+            // of the binding's own to borrow)
+            ? & & & ! assign != dest ( __nil ) & & == kd 1 != 0 & fd 1 | == ky 0 == ky 1 ! ( __in . t views y ) {
                 ^ @ !String String { T ( __f1 `.borrow %` ( string_data ( __ns ( __var t y ) ) ) ) }
             } {}
             // (AGORA-1103) an `inout` parameter has no drop flag to hand its
