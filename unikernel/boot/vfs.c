@@ -58,6 +58,7 @@ const unsigned char *ifs_map(int fd, vfs_size_t off);
 int                  ifs_exists(const char *path);
 int                  ifs_kind(const char *path, vfs_size_t *size_out);
 int                  ifs_dirent(const char *path, int index, char *out, int cap, int *is_dir);
+long long            ifs_last_mtime(void);
 
 /* ── the disk, when one is linked ────────────────────────────────── */
 
@@ -88,6 +89,8 @@ __attribute__((weak)) long long nurl_disk_owns(const char *path);
 __attribute__((weak)) long long nurl_disk_stat(const char *path);
 __attribute__((weak)) long long nurl_disk_fstat(long long h);
 __attribute__((weak)) long long nurl_disk_stat_field(long long k);
+__attribute__((weak)) long long nurl_disk_lstat(const char *path);
+__attribute__((weak)) long long nurl_disk_utime(const char *path, long long mtime, long long mtime_ns);
 
 /* Is `path` under a volume's mount point (other than `/`)? Such a path
  * is the volume's, ahead of the archive: a mount hides what is beneath
@@ -854,11 +857,13 @@ int mkstemp(char *tmpl) {
  *  32 st_gid   40 st_rdev 48 st_size   56 st_blksize    64 st_blocks
  *  72 atime    88 mtime  104 ctime                     (144 bytes)
  *
- * The timestamps are ZERO, deliberately: the archive is baked at link
- * time and the FAT layer does not surface a modification time, so `ls
- * -l` shows the epoch. That is the machine saying "I do not know",
- * which is a thing a reader can act on; a boot-time value would be a
- * plausible-looking number that means nothing.
+ * TIMES. An archive file has its tar header's modification time (the
+ * build host's own, which is what a server's Last-Modified should
+ * say). An ext4 volume answers with its inode's times to the
+ * nanosecond (vfs_fill_stat_disk). The FAT layer does not surface a
+ * modification time, so a FAT file's are ZERO: the machine saying "I do
+ * not know", which a reader can act on, where a boot-time value would
+ * be a plausible-looking number that means nothing.
  */
 #define VFS_S_IFREG 0100000
 #define VFS_S_IFDIR 0040000
@@ -908,7 +913,7 @@ static void vfs_fill_stat_disk(void *st, long long kind) {
 
 static int disk_stat_ok(void) { return nurl_disk_stat && nurl_disk_stat_field; }
 
-static long vfs_stat_path(const char *path0, void *st) {
+static long vfs_stat_path(const char *path0, void *st, int follow) {
     char rbuf[VFS_CWD_MAX];
     const char *path;
     vfs_size_t size = 0;
@@ -916,7 +921,7 @@ static long vfs_stat_path(const char *path0, void *st) {
     if (!path0 || !st) return -14 /* EFAULT */;
     path = vfs_resolve(path0, rbuf, sizeof rbuf);
     if (disk_owns(path) && disk_stat_ok()) {
-        long long k = nurl_disk_stat(path);
+        long long k = (!follow && nurl_disk_lstat) ? nurl_disk_lstat(path) : nurl_disk_stat(path);
         if (k < 0) return (long)k;
         if (k == 0) return -2 /* ENOENT */;
         vfs_fill_stat_disk(st, k);
@@ -927,11 +932,15 @@ static long vfs_stat_path(const char *path0, void *st) {
      * something in it; an empty image must not shadow the disk's `/`. */
     if (kind == 2 && nurl_initfs_size() == 0) kind = 0;
     if (kind != 0) {
+        long long mt = ifs_last_mtime();
         vfs_fill_stat(st, kind == 2, (long long)size);
+        vfs_put_u64((char *)st + 72, (unsigned long long)mt);
+        vfs_put_u64((char *)st + 88, (unsigned long long)mt);
+        vfs_put_u64((char *)st + 104, (unsigned long long)mt);
         return 0;
     }
     if (disk_live() && disk_stat_ok()) {
-        long long k = nurl_disk_stat(path);
+        long long k = (!follow && nurl_disk_lstat) ? nurl_disk_lstat(path) : nurl_disk_stat(path);
         if (k > 0) { vfs_fill_stat_disk(st, k); return 0; }
         return k < 0 ? (long)k : -2 /* ENOENT */;
     }
@@ -1056,15 +1065,44 @@ static long vfs_ifs_getdents(int fd, void *buf, unsigned long len) {
 #define VFS_SYS_STAT   4
 #define VFS_SYS_FSTAT  5
 #define VFS_SYS_LSTAT  6
+#define VFS_SYS_UTIMENSAT 280
+
+/* utimensat(2), the modification time only (a volume keeps no access
+ * times: it is mounted noatime). `times` NULL or UTIME_NOW is now;
+ * UTIME_OMIT leaves the time alone. The image's archive is read-only. */
+#define VFS_UTIME_NOW  ((1L << 30) - 1)
+#define VFS_UTIME_OMIT ((1L << 30) - 2)
+int clock_gettime(int clk, void *tsp);
+
+static long vfs_utimensat(const char *path0, const long long *times) {
+    char rbuf[VFS_CWD_MAX];
+    const char *path;
+    long long sec, ns;
+    if (!path0) return -14 /* EFAULT */;
+    path = vfs_resolve(path0, rbuf, sizeof rbuf);
+    if (!disk_live() || !nurl_disk_utime) return ifs_exists(path) ? -30 /* EROFS */ : -2;
+    if (!disk_owns(path) && ifs_kind(path, 0) != 0) return -30;
+    if (times && times[3] == VFS_UTIME_OMIT) return 0;
+    if (!times || times[3] == VFS_UTIME_NOW) {
+        long long ts[2];
+        clock_gettime(0, ts);
+        sec = ts[0]; ns = ts[1];
+    } else {
+        sec = times[2]; ns = times[3];
+    }
+    return (long)nurl_disk_utime(path, sec, ns);
+}
 
 long vfs_syscall(long n, long a, long b, long c) {
     if (n == VFS_SYS_GETDENTS64) {
         if (ifsdir_is_fd((int)a)) return vfs_ifs_getdents((int)a, (void *)b, (unsigned long)c);
         return vfs_getdents64((int)a, (void *)b, (unsigned long)c);
     }
-    /* lstat is stat here: neither the archive nor a FAT volume has
-     * symlinks, so there is nothing for the two to disagree about. */
-    if (n == VFS_SYS_STAT || n == VFS_SYS_LSTAT) return vfs_stat_path((const char *)a, (void *)b);
+    /* lstat differs from stat only on an ext4 volume: the archive and
+     * FAT have no symlinks. */
+    if (n == VFS_SYS_STAT) return vfs_stat_path((const char *)a, (void *)b, 1);
+    if (n == VFS_SYS_LSTAT) return vfs_stat_path((const char *)a, (void *)b, 0);
+    if (n == VFS_SYS_UTIMENSAT) return vfs_utimensat((const char *)b, (const long long *)c);
     if (n == VFS_SYS_FSTAT) return vfs_fstat_fd((int)a, (void *)b);
     return -38;
 }

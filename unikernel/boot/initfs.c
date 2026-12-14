@@ -310,6 +310,14 @@ static int fs_norm_dir(const char *path, char *out, int cap) {
 }
 
 /* 0 = missing, 1 = regular file, 2 = directory. Sets *size for a file. */
+/* The modification time (tar header, seconds) of what the last
+ * ifs_kind call found; 0 for the archive's root, which has no header.
+ * The archive is a tar of the build host's tree, so this is the file's
+ * own time there — what a server's Last-Modified should say. */
+static long long ifs_mtime_found;
+
+long long ifs_last_mtime(void) { return ifs_mtime_found; }
+
 int ifs_kind(const char *path, fs_size_t *size_out) {
     char dir[256];
     char name[256];
@@ -317,6 +325,7 @@ int ifs_kind(const char *path, fs_size_t *size_out) {
     const unsigned char *p = nurl_initfs_start;
     const unsigned char *end = nurl_initfs_end;
 
+    ifs_mtime_found = 0;
     if (dirlen == 0) return 2;                   /* the archive's root */
 
     while (p + 512 <= end) {
@@ -336,6 +345,7 @@ int ifs_kind(const char *path, fs_size_t *size_out) {
             int i = 0;
             while (i < nlen && name[i] == dir[i]) i++;
             if (i == nlen) {
+                ifs_mtime_found = (long long)tar_octal(hdr + 136, 12);
                 if (type == '5') return 2;
                 if (size_out) *size_out = size;
                 return 1;

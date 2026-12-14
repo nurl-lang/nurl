@@ -14,6 +14,8 @@
 //   ukcloud ls
 //   ukcloud rm     NAME
 //   ukcloud rmi    NAME[:TAG]
+//   ukcloud volume create NAME --size MB | ls | rm NAME | import NAME DIR
+//   (deploy takes --volume NAME:/PATH[:ro], repeatable)
 //
 // Credentials: UKC_TOKEN (or UNIKRAFT_API_TOKEN), the API token the
 // console issues; UKC_METRO picks the metro (default `fra`). The token
@@ -36,6 +38,7 @@ $ `stdlib/ext/env.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/ext/json.nu`
 $ `stdlib/ext/tar.nu`
+$ `stdlib/std/process.nu`
 
 @ __die s msg → v {
     ( nurl_eprint `ukcloud: ` )
@@ -651,20 +654,25 @@ $ `stdlib/ext/tar.nu`
 }
 
 @ __cmd_deploy ArgParser p s elf s name ( Vec String ) gargs → i {
+    : b wait ( args_present p `wait` )
+    : String tmo ( args_value_or p `timeout` ? wait `300` `30` )
+    ^ ( __deploy elf name ( args_value_or p `memory` `128` ) wait tmo ( args_values p `env` ) ( args_values p `port` ) ( args_values p `volume` ) gargs )
+}
+
+// Deploy ELF as instance NAME: push it, create the instance (memory,
+// env, published ports, volumes, guest arguments), then wait for it to
+// run — or, with `wait`, to stop, exiting with the guest's own status.
+@ __deploy s elf s name String mem b wait String tmo ( Vec String ) envs ( Vec String ) ports ( Vec String ) vols ( Vec String ) gargs → i {
     ? ! ( __name_ok name ) { ( __die `an instance name is 1-63 of a-z 0-9 - _ .` ) ^ 2 } {}
     ? ! ( __elf_ok elf ) { ( __die `not an x86-64 PVH kernel image (an ELF executable with the Xen PVH note)` ) ^ 2 } {}
     : Json body ( json_obj_new )
     : b _a ( json_obj_set body `name` ( json_str_lit name ) )
-    : String mem ( args_value_or p `memory` `128` )
     ? | ! ( __digits mem ) == ( nurl_str_to_int ( string_data mem ) ) 0 { ( __die `--memory takes a whole number of MB, e.g. 128` ) ^ 2 } {}
     : b _c ( json_obj_set body `memory_mb` ( json_int ( nurl_str_to_int ( string_data mem ) ) ) )
     : b _d ( json_obj_set body `autostart` ( json_bool T ) )
-    : b wait ( args_present p `wait` )
-    : String tmo ( args_value_or p `timeout` ? wait `300` `30` )
     : i tmo_s ( nurl_str_to_int ( string_data tmo ) )
     ? | | ! ( __digits tmo ) == tmo_s 0 > tmo_s 86400 { ( __die `--timeout takes whole seconds, 1-86400` ) ^ 2 } {}
     : Json env ( json_obj_new )
-    : ( Vec String ) envs ( args_values p `env` )
     : i ne ( vec_len [String] envs )
     : ~ i k 0
     ~ < k ne {
@@ -692,7 +700,6 @@ $ `stdlib/ext/tar.nu`
     // --port PUBLIC:GUEST publishes a service. The platform's edge
     // terminates TLS on every public port (443 also speaks HTTP), so the
     // guest port receives the plaintext stream.
-    : ( Vec String ) ports ( args_values p `port` )
     : i np ( vec_len [String] ports )
     ? > np 0 {
         : Json svcs ( json_arr_new )
@@ -725,6 +732,35 @@ $ `stdlib/ext/tar.nu`
         : Json sg ( json_obj_new )
         : b _o ( json_obj_set sg `services` svcs )
         : b _p ( json_obj_set body `service_group` sg )
+    } {}
+    // --volume NAME:/PATH[:ro] attaches a volume, mounted in the guest
+    // at PATH (the platform states it in `vfs.fstab`).
+    : i nv ( vec_len [String] vols )
+    ? > nv 0 {
+        : Json va ( json_arr_new )
+        = k 0
+        ~ < k nv {
+            : String vs ( vec_at [String] vols k )
+            : ( Vec String ) parts ( string_split vs `:` )
+            : i nparts ( vec_len [String] parts )
+            ? | < nparts 2 > nparts 3 { ( __die `--volume takes NAME:/PATH or NAME:/PATH:ro` ) ^ 2 } {}
+            : s vname ( string_data ( vec_at [String] parts 0 ) )
+            : s vat ( string_data ( vec_at [String] parts 1 ) )
+            ? ! ( __name_ok vname ) { ( __die `a volume name is 1-63 of a-z 0-9 - _ .` ) ^ 2 } {}
+            ? | == ( nurl_str_len vat ) 0 != ( nurl_str_get vat 0 ) 47 { ( __die `--volume: the mount path must be absolute, e.g. www:/www` ) ^ 2 } {}
+            : ~ b ro F
+            ? == nparts 3 {
+                ? == 0 ( nurl_str_eq ( string_data ( vec_at [String] parts 2 ) ) `ro` ) { ( __die `--volume: the third field may only be ro` ) ^ 2 } {}
+                = ro T
+            } {}
+            : Json vo ( json_obj_new )
+            : b _v1 ( json_obj_set vo `name` ( json_str_lit vname ) )
+            : b _v2 ( json_obj_set vo `at` ( json_str_lit vat ) )
+            : b _v3 ( json_obj_set vo `readonly` ( json_bool ro ) )
+            : b _v4 ( json_arr_push va vo )
+            = k + k 1
+        }
+        : b _v5 ( json_obj_set body `volumes` va )
     } {}
     // Every argument is checked above; only now does anything go out.
     : ~ String ref ( string_new )
@@ -948,6 +984,186 @@ $ `stdlib/ext/tar.nu`
     }
 }
 
+// ── volumes ────────────────────────────────────────────────────────
+
+// The UUID of the volume called NAME; T "" when there is none.
+@ __volume_uuid s name → !String String {
+    ?? ( __api `GET` `volumes` `` ) {
+        F e → { ^ @ !String String { F e } }
+        T j → {
+            ?? ( json_get j `data.volumes` ) {
+                T arr → {
+                    : i n ( json_arr_len arr )
+                    : ~ i k 0
+                    ~ < k n {
+                        ?? ( json_arr_get arr k ) {
+                            T vo → {
+                                ?? ( json_get vo `name` ) {
+                                    T v → {
+                                        ? != 0 ( nurl_str_eq ( json_as_str v ) name ) {
+                                            ?? ( json_get vo `uuid` ) { T u → { ^ @ !String String { T ( string_from ( json_as_str u ) ) } } F → {} }
+                                        } {}
+                                    }
+                                    F → {}
+                                }
+                            }
+                            F → {}
+                        }
+                        = k + k 1
+                    }
+                }
+                F → {}
+            }
+            ^ @ !String String { T ( string_new ) }
+        }
+    }
+}
+
+@ __cmd_volume_create s name String size → i {
+    ? ! ( __name_ok name ) { ( __die `a volume name is 1-63 of a-z 0-9 - _ .` ) ^ 2 } {}
+    ? | ! ( __digits size ) == ( nurl_str_to_int ( string_data size ) ) 0 { ( __die `--size takes a whole number of MB, e.g. 64` ) ^ 2 } {}
+    : Json body ( json_obj_new )
+    : b _a ( json_obj_set body `name` ( json_str_lit name ) )
+    : b _b ( json_obj_set body `size_mb` ( json_int ( nurl_str_to_int ( string_data size ) ) ) )
+    : String bs ( json_stringify body )
+    ?? ( __api `POST` `volumes` ( string_data bs ) ) {
+        F e → { ( __die ( string_data e ) ) ^ 1 }
+        T j → {
+            ?? ( json_get j `data.volumes.0.state` ) { T st → { ( nurl_print ( json_as_str st ) ) ( nurl_print `\n` ) } F → {} }
+            ^ 0
+        }
+    }
+}
+
+@ __cmd_volume_ls → i {
+    ?? ( __api `GET` `volumes` `` ) {
+        F e → { ( __die ( string_data e ) ) ^ 1 }
+        T j → {
+            ?? ( json_get j `data.volumes` ) {
+                T arr → {
+                    : i n ( json_arr_len arr )
+                    : ~ i k 0
+                    ~ < k n {
+                        ?? ( json_arr_get arr k ) {
+                            T vo → {
+                                ?? ( json_get vo `name` ) { T v → { ( nurl_print ( json_as_str v ) ) } F → {} }
+                                ( nurl_print `\t` )
+                                ?? ( json_get vo `size_mb` ) { T v → { ( nurl_print_int ( json_as_int v ) ) ( nurl_print ` MB` ) } F → {} }
+                                ( nurl_print `\t` )
+                                ?? ( json_get vo `state` ) { T v → { ( nurl_print ( json_as_str v ) ) } F → {} }
+                                ( nurl_print `\n` )
+                            }
+                            F → {}
+                        }
+                        = k + k 1
+                    }
+                }
+                F → {}
+            }
+            ^ 0
+        }
+    }
+}
+
+@ __cmd_volume_rm s name → i {
+    ?? ( __volume_uuid name ) {
+        F e → { ( __die ( string_data e ) ) ^ 1 }
+        T u → {
+            ? == ( string_len u ) 0 { ( __die `no such volume` ) ^ 1 } {}
+            : String path ( string_from `volumes/` )
+            ( string_push_str path ( string_data u ) )
+            ?? ( __api `DELETE` ( string_data path ) `` ) {
+                F e → { ( __die ( string_data e ) ) ^ 1 }
+                T _j → { ^ 0 }
+            }
+        }
+    }
+}
+
+// The toolchain checkout that builds the import guest: --toolchain,
+// else $NURL_HOME, else the first directory upward from here that holds
+// unikernel/build_unikernel.sh.
+@ __toolchain String given → String {
+    ? > ( string_len given ) 0 { ^ ( string_clone given ) } {}
+    ?? ( env_get `NURL_HOME` ) {
+        T h → {
+            : String probe ( string_clone h )
+            ( string_push_str probe `/unikernel/build_unikernel.sh` )
+            ? ( file_exists ( string_data probe ) ) { ^ h } {}
+        }
+        F → {}
+    }
+    : ~ String dir ( string_from `.` )
+    : ~ i up 0
+    ~ < up 12 {
+        : String probe2 ( string_clone dir )
+        ( string_push_str probe2 `/unikernel/build_unikernel.sh` )
+        ? ( file_exists ( string_data probe2 ) ) { ^ dir } {}
+        ( string_push_str dir `/..` )
+        = up + up 1
+    }
+    ^ ( string_new )
+}
+
+// Fill volume NAME with the tree at DIR: build the import guest with DIR
+// baked into its image, run it once with the volume attached at
+// /volume, and remove it again. The exit status is the guest's.
+@ __cmd_volume_import s name s dir String tc_given → i {
+    ? ! ( __name_ok name ) { ( __die `a volume name is 1-63 of a-z 0-9 - _ .` ) ^ 2 } {}
+    ? ! ( file_exists dir ) { ( __die `import: no such directory` ) ^ 2 } {}
+    : String tc ( __toolchain tc_given )
+    ? == ( string_len tc ) 0 { ( __die `import builds a guest with the NURL toolchain: run it inside a checkout, set NURL_HOME, or pass --toolchain DIR` ) ^ 2 } {}
+    ?? ( __volume_uuid name ) {
+        F e → { ( __die ( string_data e ) ) ^ 1 }
+        T u → { ? == ( string_len u ) 0 { ( __die `no such volume (create it first: ukcloud volume create NAME --size MB)` ) ^ 1 } {} }
+    }
+    : String elf ( string_from `/tmp/ukcloud-import-` )
+    ( string_push_str elf name )
+    ( string_push_str elf `.elf` )
+    : String script ( string_clone tc )
+    ( string_push_str script `/unikernel/build_unikernel.sh` )
+    : String guest ( string_clone tc )
+    ( string_push_str guest `/packages/ukcloud/guest/import.nu` )
+    : String odir ( string_clone elf )
+    ( string_push_str odir `.d` )
+    : ( Vec String ) bargs ( vec_new [String] )
+    ( vec_push [String] bargs ( string_clone guest ) )
+    ( vec_push [String] bargs ( string_from `--disk` ) )
+    ( vec_push [String] bargs ( string_from `--fs` ) )
+    ( vec_push [String] bargs ( string_from dir ) )
+    ( vec_push [String] bargs ( string_from `-o` ) )
+    ( vec_push [String] bargs ( string_clone elf ) )
+    ( vec_push [String] bargs ( string_from `--out-dir` ) )
+    ( vec_push [String] bargs ( string_clone odir ) )
+    ( nurl_print `building the import guest…\n` )
+    ?? ( process_run_strings ( string_data script ) bargs `` ) {
+        F _pe → { ( __die `import: could not run build_unikernel.sh` ) ^ 1 }
+        T out → {
+            ? != ( output_exit_code out ) 0 {
+                ( nurl_eprint ( output_stderr out ) )
+                ( __die `import: building the import guest failed` )
+                ^ 1
+            } {}
+        }
+    }
+    // The image is the kernel plus the tree; the guest needs room for
+    // both and for one file at a time.
+    : i esz ?? ( fs_stat ( string_data elf ) ) { T st → . st size F _ → 0 }
+    : i mem_mb + 128 / * esz 3 1048576
+    : String mem ( string_new )
+    ( string_push_int mem ? > mem_mb 4096 4096 mem_mb )
+    : String iname ( string_from `import-` )
+    ( string_push_str iname name )
+    : ( Vec String ) vols ( vec_new [String] )
+    : String vspec ( string_from name )
+    ( string_push_str vspec `:/volume` )
+    ( vec_push [String] vols vspec )
+    : i rc ( __deploy ( string_data elf ) ( string_data iname ) mem T ( string_from `900` ) ( vec_new [String] ) ( vec_new [String] ) vols ( vec_new [String] ) )
+    : i _r ( __cmd_rm ( string_data iname ) )
+    : i _i ( __cmd_rmi ( string_data iname ) )
+    ^ rc
+}
+
 @ __pos ( Vec String ) ps i k → s {
     ? >= k ( vec_len [String] ps ) { ^ `` } {}
     ^ ( string_data ( vec_at [String] ps k ) )
@@ -961,6 +1177,9 @@ $ `stdlib/ext/tar.nu`
     ( args_opt p `env` 101 `K=V` `deploy: environment variable (repeatable)` )
     ( args_flag p `wait` 119 `deploy: wait for the guest to stop; exit with its status` )
     ( args_opt p `timeout` 116 `S` `deploy: seconds to wait (default 30 to start, 300 with --wait)` )
+    ( args_opt p `volume` 118 `NAME:/PATH[:ro]` `deploy: attach a volume at PATH (repeatable)` )
+    ( args_opt p `size` 115 `MB` `volume create: the volume's size in MB` )
+    ( args_opt p `toolchain` 84 `DIR` `volume import: the NURL checkout that builds the import guest` )
     ? ( args_parse_argv p ) {} { ( __die ( args_error p ) ) ^ 2 }
     : ( Vec String ) ps ( args_positionals p )
     : i np ( vec_len [String] ps )
@@ -975,6 +1194,11 @@ commands:
   ls                             instances and their state
   rm     NAME                    delete an instance
   rmi    NAME[:TAG]              delete an image
+  volume create NAME --size MB   a new (blank) volume; a guest formats it
+  volume ls                      volumes, their sizes and states
+  volume rm NAME                 delete a volume (no instance may hold it)
+  volume import NAME DIR         copy DIR into the volume (ext4), with a
+                                 one-off guest that has it attached
 
 environment: UKC_TOKEN (or UNIKRAFT_API_TOKEN), UKC_METRO (default fra)
 ` )
@@ -1009,6 +1233,28 @@ environment: UKC_TOKEN (or UNIKRAFT_API_TOKEN), UKC_METRO (default fra)
     ? ( nurl_str_eq cmd `rmi` ) {
         ? != np 2 { ( __die `rmi NAME[:TAG]` ) ^ 2 } {}
         ^ ( __cmd_rmi ( __pos ps 1 ) )
+    } {}
+    ? != 0 ( nurl_str_eq cmd `volume` ) {
+        : s sub ( __pos ps 1 )
+        ? != 0 ( nurl_str_eq sub `create` ) {
+            ? != np 3 { ( __die `volume create NAME --size MB` ) ^ 2 } {}
+            ? ! ( args_present p `size` ) { ( __die `volume create needs --size MB` ) ^ 2 } {}
+            ^ ( __cmd_volume_create ( __pos ps 2 ) ( args_value_or p `size` `` ) )
+        } {}
+        ? != 0 ( nurl_str_eq sub `ls` ) {
+            ? != np 2 { ( __die `volume ls takes no operands` ) ^ 2 } {}
+            ^ ( __cmd_volume_ls )
+        } {}
+        ? != 0 ( nurl_str_eq sub `rm` ) {
+            ? != np 3 { ( __die `volume rm NAME` ) ^ 2 } {}
+            ^ ( __cmd_volume_rm ( __pos ps 2 ) )
+        } {}
+        ? != 0 ( nurl_str_eq sub `import` ) {
+            ? != np 4 { ( __die `volume import NAME DIR` ) ^ 2 } {}
+            ^ ( __cmd_volume_import ( __pos ps 2 ) ( __pos ps 3 ) ( args_value_or p `toolchain` `` ) )
+        } {}
+        ( __die `volume create | ls | rm | import (try --help)` )
+        ^ 2
     } {}
     ( __die `unknown command (try --help)` )
     ^ 2

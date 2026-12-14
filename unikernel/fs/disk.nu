@@ -154,6 +154,17 @@ unsafe @ nurl_disk_write i h * u buf i n → i { ^ ( fsm_write_raw h buf n ) }
 
 @ nurl_disk_fstat i h → i { ^ ( fsm_fstat h ) }
 
+// lstat: as nurl_disk_stat, but a symlink answers for itself.
+@ nurl_disk_lstat s path → i {
+    ? ! ( __mount_once ) { ^ 0 } {}
+    ^ ( fsm_lstat path )
+}
+
+@ nurl_disk_utime s path i mtime i mtime_ns → i {
+    ? ! ( __mount_once ) { ^ - 0 19 } {}
+    ^ ( fsm_utime path mtime mtime_ns )
+}
+
 @ nurl_disk_stat_field i k → i { ^ ( fsm_stat_field k ) }
 
 @ nurl_disk_exists s path → i {

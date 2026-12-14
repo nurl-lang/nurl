@@ -1014,6 +1014,37 @@ $ `stdlib/fs/ext4.nu`
     ^ ( e4_savepoint v )
 }
 
+// Set inode `path`'s modification (and access) time; its change time
+// becomes the volume's clock. The nanoseconds are kept when the inode
+// has room for them (extra_isize).
+@ __e4fs_utime i vol s path i mtime i mtime_ns → i {
+    : *Ext4Vol v ( e4_vol vol )
+    : i ok ( __e4fs_begin v )
+    ? < ok 0 { ^ ok } {}
+    : E4Res r ( e4_lookup v path T )
+    ? < . r err 0 { ^ . r err } {}
+    ? == . r ino 0 { ^ ( fs_enoent ) } {}
+    : Ext4Get g ( e4_inode_get v . r ino )
+    ? < . g err 0 { ^ . g err } {}
+    : Ext4Ino n . g n
+    ( e4_touch v n )
+    ( e4_iput32 n 8 & mtime 4294967295 )
+    ( e4_iput32 n 16 & mtime 4294967295 )
+    ? >= ( e4_iextra n ) 12 {
+        // extra: (nanoseconds << 2) | epoch bits 32-33
+        : i ex | << & mtime_ns 1073741823 2 & >> mtime 32 3
+        ( e4_iput32 n 136 ex )
+        ( e4_iput32 n 140 ex )
+    } {}
+    ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
+    ^ ( e4_commit v )
+}
+
+@ e4fs_utime i vol s path i mtime i mtime_ns → i {
+    ? ! ( e4_vol_live vol ) { ^ ( fs_ebadf ) } {}
+    ^ ( __e4fs_atomic vol ( __e4fs_utime vol path mtime mtime_ns ) )
+}
+
 // Commit everything on volume `vol`.
 @ e4fs_sync i vol → i {
     ? ! ( e4_vol_live vol ) { ^ ( fs_ebadf ) } {}

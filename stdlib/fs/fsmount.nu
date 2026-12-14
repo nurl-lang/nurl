@@ -600,7 +600,12 @@ $ `stdlib/fs/ext4fmt.nu`
 }
 
 // Stat `path` (following symlinks); its kind, 0 when absent, or -errno.
-@ fsm_stat s path → i {
+@ fsm_stat s path → i { ^ ( __fsm_stat path T ) }
+
+// The same, but a symlink in the last place answers for itself.
+@ fsm_lstat s path → i { ^ ( __fsm_stat path F ) }
+
+@ __fsm_stat s path b follow → i {
     ( __fsm_st_clear )
     : String rel ( string_new )
     : i m ( fsm_resolve path rel )
@@ -623,7 +628,7 @@ $ `stdlib/fs/ext4fmt.nu`
         ( __fsm_st_set 6 1 )
         ^ ? d 2 1
     } {}
-    : E4Stat st ( e4fs_stat ( __fsm_vol m ) ( string_data rel ) T )
+    : E4Stat st ( e4fs_stat ( __fsm_vol m ) ( string_data rel ) follow )
     ? == . st err ( fs_enoent ) { ^ 0 } {}
     ? < . st err 0 { ^ . st err } {}
     ^ ( __fsm_st_e4 st )
@@ -686,6 +691,16 @@ $ `stdlib/fs/ext4fmt.nu`
     ? < m 0 { ^ m } {}
     ? ( __fsm_is_fat m ) { ^ ( fatfs_truncate ( string_data rel ) len ) } {}
     ^ ( e4fs_truncate ( __fsm_vol m ) ( string_data rel ) len )
+}
+
+// Set the modification time (and the change time, to the volume's
+// clock). ext4 only: FAT keeps local times this layer does not write.
+@ fsm_utime s path i mtime i mtime_ns → i {
+    : String rel ( string_new )
+    : i m ( __fsm_rel_call path rel )
+    ? < m 0 { ^ m } {}
+    ? ( __fsm_is_fat m ) { ^ ( fs_eopnotsupp ) } {}
+    ^ ( e4fs_utime ( __fsm_vol m ) ( string_data rel ) mtime mtime_ns )
 }
 
 // A rename stays inside one volume (EXDEV otherwise, as on Linux).
