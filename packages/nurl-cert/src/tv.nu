@@ -2883,7 +2883,8 @@ $ `tv_core.nu`
             : LlAlloca pa1 ( ll_parse_alloca ( string_data al ) )
             ? & == . pa1 status 1 ( nc_is . pa1 ty `i1` ) { ( ll_map_set i1_alloca ( string_data . pa1 reg ) 1 ) } {}
         } {}
-        ? & has_ret_own_get | ( string_contains al `= alloca i8*` ) ( string_contains al `= alloca ptr` ) {
+        // (AGORA-1254: in every function, for an immutable raw alias too)
+        ? | ( string_contains al `= alloca i8*` ) ( string_contains al `= alloca ptr` ) {
             : LlAlloca par ( ll_parse_alloca ( string_data al ) )
             ? & == . par status 1 | ( nc_is . par ty `i8*` ) ( nc_is . par ty `ptr` ) {
                 ( ll_map_set i1_alloca ( string_data . par reg ) 1 )
@@ -4377,7 +4378,7 @@ $ `tv_core.nu`
                             // (AGORA-1209) load from a non-escaping local shuttle
                             // `alloca i8*`: every load aliases the same hand-over
                             // owner (never a fresh value)
-                            ? & has_ret_own_get & | ( nc_is . pl ty `i8*` ) ( nc_is . pl ty `ptr` ) ( ll_map_has . meta shuttle_val ptr ) {
+                            ? & | ( nc_is . pl ty `i8*` ) ( nc_is . pl ty `ptr` ) ( ll_map_has . meta shuttle_val ptr ) {
                                 : i sh_vs ( ll_map_get . meta shuttle_val ptr )
                                 ( ll_map_set . meta reg_slot r sh_vs )
                                 = handled T
@@ -4897,7 +4898,7 @@ $ `tv_core.nu`
                             ( ll_map_del . meta nflag_v fp )
                         }
                     }
-                    ? has_ret_own_get { ( ll_map_del . meta shuttle_val fp ) } {}
+                    ( ll_map_del . meta shuttle_val fp )
                     = handled T
                 } {}
             } {}
@@ -5454,19 +5455,29 @@ $ `tv_core.nu`
                             // owner's virtual slot so every load aliases it; any
                             // other store into it clears the shuttle entry.
                             : ~ b sh_stored F
-                            ? has_ret_own_get {
-                                ? & & ( ll_map_has raw_shuttle_cand dst ) ! ( ll_map_has esc dst ) | ( nc_is . ms ty `i8*` ) ( nc_is . ms ty `ptr` ) {
-                                    : i sh_vs ? sv_reg ( ll_map_get . meta reg_slot sv ) -1
-                                    ? & & & sv_reg >= sh_vs 0 < sh_vs ( vec_len [b] is_ret_own_slot ) ( vec_at [b] is_ret_own_slot sh_vs ) {
-                                        ( ll_map_set . meta shuttle_val dst sh_vs )
-                                        = sh_stored T
-                                    } {
-                                        ( ll_map_del . meta shuttle_val dst )
-                                    }
+                            ? & & ( ll_map_has raw_shuttle_cand dst ) ! ( ll_map_has esc dst ) | ( nc_is . ms ty `i8*` ) ( nc_is . ms ty `ptr` ) {
+                                : i sh_vs ? sv_reg ( ll_map_get . meta reg_slot sv ) -1
+                                // (AGORA-1254) or the value of a raw slot, loaded: an
+                                // immutable alias's slot (`: s b a`) names that value,
+                                // in the loaded copy's group, so the owner's release,
+                                // reassignment or hand-over ends every read of it
+                                : ~ b sh_rawld F
+                                ? & sv_reg >= sh_vs 0 {
+                                    : i sdi ( ll_map_get . pinfo def_idx sv )
+                                    ? >= sdi 0 {
+                                        : s sdr ( string_data ( vec_at [String] . pinfo def_rhs sdi ) )
+                                        ? >= ( nurl_str_find sdr `load` ) 0 { = sh_rawld ( __tv_rhs_names_raw_slot raw_slots raw_alias sdr ) } {}
+                                    } {}
+                                } {}
+                                ? & & sv_reg >= sh_vs 0 | sh_rawld & < sh_vs ( vec_len [b] is_ret_own_slot ) ( vec_at [b] is_ret_own_slot sh_vs ) {
+                                    ( ll_map_set . meta shuttle_val dst sh_vs )
+                                    = sh_stored T
                                 } {
                                     ( ll_map_del . meta shuttle_val dst )
                                 }
-                            } {}
+                            } {
+                                ( ll_map_del . meta shuttle_val dst )
+                            }
                             ? & ! sh_stored sv_reg {
                                 // a register whose value moved into a slot hands on what
                                 // that slot holds (the same block)
