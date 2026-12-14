@@ -85,3 +85,17 @@ $ `stdlib/core/slice.nu`
 @ crc32c ( Slice u ) data → i {
     ^ & ^^ ( __crc32c_run 4294967295 data ) 4294967295 4294967295
 }
+
+// crc32c_raw over the four little-endian bytes of `x` — a field's value
+// folded into a running checksum without a buffer to hold it.
+@ crc32c_raw_u32 i crc0 i x → i {
+    : ( Vec u32 ) tab ( __crc32c_tab )
+    : *u32 t ( vec_data [u32] tab )
+    : ~ i crc & crc0 4294967295
+    : ~ i k 0
+    ~ < k 4 {
+        = crc ^^ # i . t & 255 ^^ crc & >> x * k 8 255 >> crc 8
+        = k + k 1
+    }
+    ^ crc
+}

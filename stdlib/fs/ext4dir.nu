@@ -54,10 +54,13 @@ $ `stdlib/fs/ext4alloc.nu`
 // this directory: a checksum that fails, or a missing tail on a volume
 // that needs one (an index node of an indexed directory excepted — its
 // checksum lives elsewhere, and it holds no names).
-@ e4_dir_limit * Ext4Vol v i slot i iseed b indexed → i {
+@ e4_dir_limit * Ext4Vol v i slot i iseed b indexed i ino → i {
     ? ! . v csum { ^ . v bs } {}
     ? ( __e4_has_dtail v slot ) {
-        ? != ( e4_c32 v slot - . v bs 4 ) ( __e4_dtail_csum v slot iseed ) { ^ - 0 1 } {}
+        ? ! ( e4_slot_checked v slot 1 ino ) {
+            ? != ( e4_c32 v slot - . v bs 4 ) ( __e4_dtail_csum v slot iseed ) { ^ - 0 1 } {}
+            ( e4_slot_mark v slot 1 ino )
+        } {}
         ^ - . v bs 12
     } {}
     ? indexed { ^ . v bs } {}
@@ -117,7 +120,7 @@ $ `stdlib/fs/ext4alloc.nu`
 @ __e4_leaf_find * Ext4Vol v Ext4Ino d i lblk ( Vec u ) name i noff i len i iseed b indexed → E4Dent {
     : i slot ( e4_dir_block v d lblk )
     ? < slot 0 { ^ ( __e4_dent_none slot ) } {}
-    : i limit ( e4_dir_limit v slot iseed indexed )
+    : i limit ( e4_dir_limit v slot iseed indexed . d ino )
     ? < limit 0 { ^ ( __e4_dent_none ( fs_ecorrupt ) ) } {}
     : ~ i off 0
     ~ < off limit {
@@ -170,17 +173,18 @@ $ `stdlib/fs/ext4alloc.nu`
 }
 
 // Validate an index node; its count, or -1.
-@ __e4_dx_check * Ext4Vol v i slot b root i iseed → i {
+@ __e4_dx_check * Ext4Vol v i slot b root i iseed i ino → i {
     : i coff ( __e4_dx_count_off v slot root )
     ? > + coff 8 . v bs { ^ - 0 1 } {}
     : i limit ( e4_c16 v slot coff )
     : i count ( e4_c16 v slot + coff 2 )
     ? != limit ( __e4_dx_limit v coff ) { ^ - 0 1 } {}
     ? | == count 0 > count limit { ^ - 0 1 } {}
-    ? . v csum {
+    ? && . v csum ! ( e4_slot_checked v slot 2 ino ) {
         : i toff + coff * limit 8
         ? > + toff 8 . v bs { ^ - 0 1 } {}
         ? != ( e4_c32 v slot + toff 4 ) ( __e4_dx_csum v slot coff iseed ) { ^ - 0 1 } {}
+        ( e4_slot_mark v slot 2 ino )
     } {}
     ^ count
 }
@@ -255,7 +259,7 @@ $ `stdlib/fs/ext4alloc.nu`
         : i slot ( e4_dir_block v d lblk )
         ? < slot 0 { ^ ( __e4_dent_none slot ) } {}
         : b root == lv 0
-        : i count ( __e4_dx_check v slot root iseed )
+        : i count ( __e4_dx_check v slot root iseed . d ino )
         ? < count 0 { ^ ( __e4_dent_none ( fs_ecorrupt ) ) } {}
         : i coff ( __e4_dx_count_off v slot root )
         : i k ( __e4_dx_pick v slot coff count hash )
@@ -295,7 +299,7 @@ $ `stdlib/fs/ext4alloc.nu`
         ~ <= dl levels {
             : i s2 ( e4_dir_block v d lblk )
             ? < s2 0 { ^ ( __e4_dent_none s2 ) } {}
-            : i c2 ( __e4_dx_check v s2 F iseed )
+            : i c2 ( __e4_dx_check v s2 F iseed . d ino )
             ? < c2 0 { ^ ( __e4_dent_none ( fs_ecorrupt ) ) } {}
             : b _b ( vec_set [i] pblk dl lblk )
             : b _e ( vec_set [i] pent dl 0 )
@@ -355,7 +359,7 @@ $ `stdlib/fs/ext4alloc.nu`
     ~ < . c lblk nb {
         : i slot ( e4_dir_block v d . c lblk )
         ? < slot 0 { ^ slot } {}
-        : i limit ( e4_dir_limit v slot iseed indexed )
+        : i limit ( e4_dir_limit v slot iseed indexed . d ino )
         ? < limit 0 { ^ ( fs_ecorrupt ) } {}
         ~ < . c off limit {
             : i off . c off
@@ -403,7 +407,7 @@ $ `stdlib/fs/ext4alloc.nu`
 @ __e4_leaf_insert * Ext4Vol v Ext4Ino d i lblk ( Vec u ) name i noff i len i ino i ft i iseed → i {
     : i slot ( e4_dir_block v d lblk )
     ? < slot 0 { ^ slot } {}
-    : i limit ( e4_dir_limit v slot iseed ( e4_dir_indexed d ) )
+    : i limit ( e4_dir_limit v slot iseed ( e4_dir_indexed d ) . d ino )
     ? < limit 0 { ^ ( fs_ecorrupt ) } {}
     : i need ( e4_rec_size len )
     : ~ i off 0
@@ -469,6 +473,7 @@ $ `stdlib/fs/ext4alloc.nu`
 // Add `name` → `ino` to directory `d` (which must not hold the name).
 // The caller writes the directory inode back.
 @ e4_dir_add * Ext4Vol v Ext4Ino d ( Vec u ) name i noff i len i ino i ft → i {
+    ( e4_lookups_forget v )
     ? | <= len 0 > len ( e4_name_max ) { ^ ( fs_enametoolong ) } {}
     : i iseed ( e4_iseed v . d ino ( e4_igen d ) )
     ? && ( e4_dir_indexed d ) != 0 & . v fcompat ( e4_compat_dir_index ) {
@@ -498,10 +503,11 @@ $ `stdlib/fs/ext4alloc.nu`
 // Remove the record `de` names (found by e4_dir_find): merged into the
 // record before it, or marked unused when it is the first in its block.
 @ e4_dir_remove * Ext4Vol v Ext4Ino d E4Dent de → i {
+    ( e4_lookups_forget v )
     : i iseed ( e4_iseed v . d ino ( e4_igen d ) )
     : i slot ( e4_dir_block v d . de lblk )
     ? < slot 0 { ^ slot } {}
-    : i limit ( e4_dir_limit v slot iseed ( e4_dir_indexed d ) )
+    : i limit ( e4_dir_limit v slot iseed ( e4_dir_indexed d ) . d ino )
     ? < limit 0 { ^ ( fs_ecorrupt ) } {}
     : ~ i off 0
     : ~ i prev - 0 1
@@ -526,6 +532,7 @@ $ `stdlib/fs/ext4alloc.nu`
 // Point the record `de` names at another inode (rename over an existing
 // name; a moved directory's `..`).
 @ e4_dir_retarget * Ext4Vol v Ext4Ino d E4Dent de i ino i ft → i {
+    ( e4_lookups_forget v )
     : i iseed ( e4_iseed v . d ino ( e4_igen d ) )
     : i slot ( e4_dir_block v d . de lblk )
     ? < slot 0 { ^ slot } {}
@@ -590,7 +597,7 @@ $ `stdlib/fs/ext4alloc.nu`
     ~ <= lv levels {
         : i slot ( e4_dir_block v d lblk )
         ? < slot 0 { ^ slot } {}
-        : i count ( __e4_dx_check v slot == lv 0 iseed )
+        : i count ( __e4_dx_check v slot == lv 0 iseed . d ino )
         ? < count 0 { ^ ( fs_ecorrupt ) } {}
         : i coff ( __e4_dx_count_off v slot == lv 0 )
         : i k ( __e4_dx_pick v slot coff count hash )
@@ -706,7 +713,7 @@ $ `stdlib/fs/ext4alloc.nu`
     : ( Vec u ) names ( vec_new [u] )
     : i slot ( e4_dir_block v d leaf )
     ? < slot 0 { ^ slot } {}
-    : i limit ( e4_dir_limit v slot iseed T )
+    : i limit ( e4_dir_limit v slot iseed T . d ino )
     ? < limit 0 { ^ ( fs_ecorrupt ) } {}
     : ~ i off 0
     ~ < off limit {

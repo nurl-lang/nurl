@@ -187,10 +187,37 @@ $ `stdlib/fs/ext4.nu`
     ^ @ E4Res { cur parent 0 }
 }
 
+// Resolve `path`. The last few answers are remembered (a server asks
+// for the same handful of paths over and over), keyed by the path and
+// whether the last symlink was followed, and forgotten as soon as any
+// directory changes (e4_lookups_forget) — so a remembered answer, found
+// or not found, is exactly what a fresh walk would say.
 @ e4_lookup * Ext4Vol v s path b follow → E4Res {
+    : i n ( vec_len [String] . v pc_key )
+    : ~ i k 0
+    ~ < k n {
+        : String key ( vec_at [String] . v pc_key k )
+        ? && > ( string_len key ) 0 != 0 ( nurl_str_eq ( string_data key ) path ) {
+            ? == ( _e4_vi . v pc_val + * k 3 2 ) ? follow 1 0 {
+                ^ @ E4Res { ( _e4_vi . v pc_val * k 3 ) ( _e4_vi . v pc_val + * k 3 1 ) 0 }
+            } {}
+        } {}
+        = k + k 1
+    }
     : ( Vec u ) pb ( __e4_path_bytes path )
     : ( Vec i ) depth ( vec_zeroed [i] 1 )
-    ^ ( __e4_walk v pb ( e4_root_ino ) follow depth )
+    : E4Res r ( __e4_walk v pb ( e4_root_ino ) follow depth )
+    ? && == . r err 0 > n 0 {
+        : i at . v pc_next
+        = . v pc_next % + at 1 n
+        : String slot ( vec_at [String] . v pc_key at )
+        ( string_clear slot )
+        ( string_push_str slot path )
+        : b _a ( vec_set [i] . v pc_val * at 3 . r ino )
+        : b _b ( vec_set [i] . v pc_val + * at 3 1 . r parent )
+        : b _c ( vec_set [i] . v pc_val + * at 3 2 ? follow 1 0 )
+    } {}
+    ^ r
 }
 
 // The last component of a path (for creating it), as bytes.
@@ -385,7 +412,7 @@ $ `stdlib/fs/ext4.nu`
             : ~ i z 0
             ~ < z chunk { ( slice_put [u] out z # u 0 ) = z + z 1 }
         } {
-            ? && == boff 0 >= chunk . v bs {
+            ? && && == boff 0 >= chunk . v bs > . m len ( e4_data_run_max ) {
                 : i nb >> chunk . v bs_log
                 : i bytes << nb . v bs_log
                 : ( Slice u ) whole ( slice_window [u] dst done bytes )
@@ -395,8 +422,9 @@ $ `stdlib/fs/ext4.nu`
             } {
                 : i room - . v bs boff
                 : i got ? < chunk room chunk room
-                ? ! ( _e4_dev_read v . v scratch 0 . m pblk 1 ) { ^ ? > done 0 done ( fs_eio ) } {}
-                : i _c ( slice_copy [u] ( slice_window [u] dst done got ) ( slice_window [u] ( slice_from_vec [u] . v scratch ) boff got ) )
+                : i ds ( e4_data_slot v . m pblk )
+                ? < ds 0 { ^ ? > done 0 done ( fs_eio ) } {}
+                : i _c ( slice_copy [u] ( slice_window [u] dst done got ) ( slice_window [u] ( slice_from_vec [u] . v dbuf ) + * ds . v bs boff got ) )
                 = done + done got
                 = chunk - 0 1
             }
@@ -597,6 +625,7 @@ $ `stdlib/fs/ext4.nu`
     ? | == . m pblk 0 . m unwritten { ^ 0 } {}
     ? ! ( _e4_dev_read v . v scratch 0 . m pblk 1 ) { ^ ( fs_eio ) } {}
     ( _e4_zero . v scratch boff - . v bs boff )
+    ( e4_data_forget v . m pblk 1 )
     ? ! ( _e4_dev_write v . v scratch 0 . m pblk 1 ) { ^ ( fs_eio ) } {}
     ^ 0
 }
@@ -686,6 +715,7 @@ $ `stdlib/fs/ext4.nu`
         : i span - << run . v bs_log boff
         : i chunk ? < span left span left
         : i nblk >> + + boff chunk - . v bs 1 . v bs_log
+        ( e4_data_forget v pblk nblk )
         // Partial first and last blocks are read, patched and written;
         // a fresh or unwritten block starts from zeros, not from
         // whatever the medium held.

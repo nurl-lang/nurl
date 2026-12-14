@@ -30,6 +30,7 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/rcbox.nu`
+$ `stdlib/core/string.nu`
 $ `stdlib/std/crc32c.nu`
 $ `stdlib/hal/blockdev.nu`
 $ `stdlib/fs/fserr.nu`
@@ -175,7 +176,19 @@ $ `stdlib/fs/fserr.nu`
     ( Vec i ) cblk  // -1 = empty
     ( Vec i ) cdirty
     ( Vec i ) cage
+    ( Vec i ) cver  // what the slot's checksum was verified as (see e4_slot_checked), 0 = not
+    ( Vec i ) cimask  // an inode-table block: which of its inodes have a verified checksum
+    // ── recent path lookups (ext4fs.nu, e4_lookup) ──
+    ( Vec String ) pc_key
+    ( Vec i ) pc_val  // per entry: ino, parent, follow
+    i pc_next
+    // ── the data cache (file contents; see e4_data_slot) ──
+    ( Vec u ) dbuf
+    ( Vec i ) dblk  // -1 = empty
+    ( Vec i ) dage
+    i dclock
     i clock
+    i clast  // the slot the last e4_cache_get answered
     i ndirty
     // ── the journal (ext4jbd.nu) ──
     b jrnl
@@ -250,17 +263,10 @@ $ `stdlib/fs/fserr.nu`
     ^ ( crc32c_raw crc ( slice_window [u] ( slice_from_vec [u] b ) off n ) )
 }
 
-@ _e4_crc_le32 i crc i x → i {
-    : ( Vec u ) w ( vec_zeroed [u] 4 )
-    ( _e4_put32 w 0 x )
-    ^ ( crc32c_raw crc ( slice_from_vec [u] w ) )
-}
+@ _e4_crc_le32 i crc i x → i { ^ ( crc32c_raw_u32 crc x ) }
 
 @ _e4_crc_le64 i crc i x → i {
-    : ( Vec u ) w ( vec_zeroed [u] 8 )
-    ( _e4_put32 w 0 & x 4294967295 )
-    ( _e4_put32 w 4 & >> x 32 4294967295 )
-    ^ ( crc32c_raw crc ( slice_from_vec [u] w ) )
+    ^ ( crc32c_raw_u32 ( crc32c_raw_u32 crc & x 4294967295 ) & >> x 32 4294967295 )
 }
 
 // CRC-16 (ANSI, reflected 0xA001), the gdt_csum checksum: Linux's
@@ -511,11 +517,15 @@ $ `stdlib/fs/fserr.nu`
     = . v cblk ( vec_new [i] )
     = . v cdirty ( vec_new [i] )
     = . v cage ( vec_new [i] )
+    = . v cver ( vec_new [i] )
+    = . v cimask ( vec_new [i] )
     : ~ i k 0
     ~ < k n {
         ( vec_push [i] . v cblk - 0 1 )
         ( vec_push [i] . v cdirty 0 )
         ( vec_push [i] . v cage 0 )
+        ( vec_push [i] . v cver 0 )
+        ( vec_push [i] . v cimask 0 )
         = k + k 1
     }
     = . v clock 0
@@ -546,10 +556,17 @@ $ `stdlib/fs/fserr.nu`
     ? ! ( e4_blk_ok v blk ) { ^ - 0 1 } {}
     : i n ( e4_cache_slots )
     = . v clock + . v clock 1
+    // The block asked for last is the likeliest to be asked for again.
+    : i last . v clast
+    ? == ( _e4_vi . v cblk last ) blk {
+        : b _l ( vec_set [i] . v cage last . v clock )
+        ^ last
+    } {}
     : ~ i k 0
     ~ < k n {
         ? == ( _e4_vi . v cblk k ) blk {
             : b _a ( vec_set [i] . v cage k . v clock )
+            = . v clast k
             ^ k
         } {}
         = k + k 1
@@ -577,6 +594,9 @@ $ `stdlib/fs/fserr.nu`
     } {}
     : b _l ( vec_set [i] . v cblk victim blk )
     : b _g2 ( vec_set [i] . v cage victim . v clock )
+    = . v clast victim
+    : b _cv ( vec_set [i] . v cver victim 0 )
+    : b _cm ( vec_set [i] . v cimask victim 0 )
     ^ victim
 }
 
@@ -606,10 +626,101 @@ $ `stdlib/fs/fserr.nu`
     = . v clock + . v clock 1
     : b _l ( vec_set [i] . v cblk slot blk )
     : b _g ( vec_set [i] . v cage slot . v clock )
+    : b _cv ( vec_set [i] . v cver slot 0 )
+    : b _cm ( vec_set [i] . v cimask slot 0 )
     ^ slot
 }
 
 @ e4_slot_off * Ext4Vol v i slot → i { ^ * slot . v bs }
+
+// ── the data cache ──────────────────────────────────────────────────
+//
+// File contents, read-only and clean: a small LRU of blocks so that a
+// server answering the same small file again does not ask the device
+// each time (what a page cache does for Linux). Every write of a data
+// block goes to the device AND drops the cached copy; a freed or newly
+// allocated block is dropped too, so the cache can never answer with
+// bytes the medium no longer holds. Runs longer than e4_data_run_max go
+// straight to the caller's buffer: streaming a big file must not flush
+// the small ones.
+@ e4_data_slots → i { ^ 64 }
+
+@ e4_data_run_max → i { ^ 16 }
+
+// Every change to a directory (a name added, removed or repointed) and
+// every rollback forgets the recent lookups: a cached answer must never
+// outlive the directory record it came from.
+@ e4_lookups_forget * Ext4Vol v → v {
+    : i n ( vec_len [String] . v pc_key )
+    : ~ i k 0
+    ~ < k n { ( string_clear ( vec_at [String] . v pc_key k ) ) = k + k 1 }
+}
+
+@ __e4_dcache_init * Ext4Vol v → v {
+    = . v pc_key ( vec_new [String] )
+    = . v pc_val ( vec_zeroed [i] * 32 3 )
+    : ~ i q 0
+    ~ < q 32 { ( vec_push [String] . v pc_key ( string_new ) ) = q + q 1 }
+    = . v pc_next 0
+    : i n ( e4_data_slots )
+    = . v dbuf ( vec_zeroed [u] * n . v bs )
+    = . v dblk ( vec_new [i] )
+    = . v dage ( vec_zeroed [i] n )
+    : ~ i k 0
+    ~ < k n { ( vec_push [i] . v dblk - 0 1 ) = k + k 1 }
+    = . v dclock 0
+}
+
+// The data-cache slot holding block `blk`, read in if need be; -1 when
+// the device refused.
+@ e4_data_slot * Ext4Vol v i blk → i {
+    : i n ( e4_data_slots )
+    = . v dclock + . v dclock 1
+    : ~ i k 0
+    : ~ i victim 0
+    : ~ i best - 0 1
+    ~ < k n {
+        : i b ( _e4_vi . v dblk k )
+        ? == b blk { : b _a ( vec_set [i] . v dage k . v dclock ) ^ k } {}
+        : i a ( _e4_vi . v dage k )
+        ? | < best 0 < a best { = best a = victim k } {}
+        = k + k 1
+    }
+    : b _e ( vec_set [i] . v dblk victim - 0 1 )
+    ? ! ( _e4_dev_read v . v dbuf * victim . v bs blk 1 ) { ^ - 0 1 } {}
+    : b _l ( vec_set [i] . v dblk victim blk )
+    : b _g ( vec_set [i] . v dage victim . v dclock )
+    ^ victim
+}
+
+// Drop any cached copy of `n` blocks from `blk`.
+@ e4_data_forget * Ext4Vol v i blk i n → v {
+    : i slots ( e4_data_slots )
+    : ~ i k 0
+    ~ < k slots {
+        : i b ( _e4_vi . v dblk k )
+        ? && >= b blk < b + blk n {
+            : b _a ( vec_set [i] . v dblk k - 0 1 )
+            : b _g ( vec_set [i] . v dage k 0 )
+        } {}
+        = k + k 1
+    }
+}
+
+// A block's checksum is verified when the block comes off the medium,
+// not on every lookup through it: the slot remembers WHAT it was verified
+// as — a kind (1 directory leaf, 2 index node, 3 extent node) and the
+// inode whose seed was used — so the same block reached as something
+// else, or through another inode (a crafted volume can do both), is
+// checked again. The cache clears the mark whenever the slot is filled
+// from the medium; the driver's own writes reseal and keep it.
+@ e4_slot_checked * Ext4Vol v i slot i kind i ino → b {
+    ^ == ( _e4_vi . v cver slot ) + << kind 40 ino
+}
+
+@ e4_slot_mark * Ext4Vol v i slot i kind i ino → v {
+    : b _s ( vec_set [i] . v cver slot + << kind 40 ino )
+}
 
 // How many dirty blocks an operation may leave before the next operation
 // boundary commits them: half the cache, so one more operation (which
@@ -637,6 +748,8 @@ $ `stdlib/fs/fserr.nu`
             : b _a ( vec_set [i] . v cblk k - 0 1 )
             : b _b ( vec_set [i] . v cdirty k 0 )
             : b _c ( vec_set [i] . v cage k 0 )
+            : b _v ( vec_set [i] . v cver k 0 )
+            : b _m ( vec_set [i] . v cimask k 0 )
         } {}
         = k + k 1
     }
@@ -668,19 +781,17 @@ $ `stdlib/fs/fserr.nu`
 
 @ e4_ino_ok * Ext4Vol v i ino → b { ^ && >= ino 1 <= ino . v ninodes }
 
-@ __e4_ino_loc * Ext4Vol v i ino ( Vec i ) out → b {
-    ( vec_clear [i] out )
-    ? ! ( e4_ino_ok v ino ) { ^ F } {}
+// Where inode `ino` lives: its table block (0 when the number or the
+// block is outside the volume) and the byte inside that block.
+@ __e4_ino_blk * Ext4Vol v i ino → i {
+    ? ! ( e4_ino_ok v ino ) { ^ 0 } {}
     : i g / - ino 1 . v ipg
-    : i idx % - ino 1 . v ipg
-    : i tbl ( e4_gd_inode_table v g )
-    : i byte * idx . v isz
-    : i blk + tbl / byte . v bs
-    ? ! ( e4_blk_ok v blk ) { ^ F } {}
-    ( vec_push [i] out blk )
-    ( vec_push [i] out % byte . v bs )
-    ^ T
+    : i byte * % - ino 1 . v ipg . v isz
+    : i blk + ( e4_gd_inode_table v g ) / byte . v bs
+    ^ ? ( e4_blk_ok v blk ) blk 0
 }
+
+@ __e4_ino_off * Ext4Vol v i ino → i { ^ % * % - ino 1 . v ipg . v isz . v bs }
 
 @ e4_i16 Ext4Ino n i off → i { ^ ( _e4_u16 . n raw off ) }
 
@@ -792,32 +903,42 @@ $ `stdlib/fs/fserr.nu`
 }
 
 @ e4_inode_get * Ext4Vol v i ino → Ext4Get {
-    : ( Vec i ) loc ( vec_new [i] )
-    : Ext4Ino none @ Ext4Ino { 0 ( vec_new [u] ) }
-    ? ! ( __e4_ino_loc v ino loc ) { ^ @ Ext4Get { none ( fs_ecorrupt ) } } {}
-    : i slot ( e4_cache_get v ( _e4_vi loc 0 ) )
-    ? < slot 0 { ^ @ Ext4Get { none ( fs_eio ) } } {}
+    : i iblk ( __e4_ino_blk v ino )
+    ? == iblk 0 { ^ @ Ext4Get { @ Ext4Ino { 0 ( vec_new [u] ) } ( fs_ecorrupt ) } } {}
+    : i ioff ( __e4_ino_off v ino )
+    : i slot ( e4_cache_get v iblk )
+    ? < slot 0 { ^ @ Ext4Get { @ Ext4Ino { 0 ( vec_new [u] ) } ( fs_eio ) } } {}
     : ( Vec u ) raw ( vec_zeroed [u] . v isz )
-    ( _e4_copy raw 0 . v cbuf + ( e4_slot_off v slot ) ( _e4_vi loc 1 ) . v isz )
+    ( _e4_copy raw 0 . v cbuf + ( e4_slot_off v slot ) ioff . v isz )
     : Ext4Ino n @ Ext4Ino { ino raw }
     // The extra fields must fit in the inode they claim to extend.
     ? > . v isz 128 {
         : i ex ( e4_iextra n )
         ? | > ex - . v isz 128 != 0 & ex 3 { ^ @ Ext4Get { n ( fs_ecorrupt ) } } {}
     } {}
-    ? ! ( e4_inode_csum_ok v n ) { ^ @ Ext4Get { n ( fs_ecorrupt ) } } {}
+    // Checked once per stay in the cache: the slot remembers which of its
+    // inodes passed (at most 64 a block; past that every read checks).
+    : i bit / ioff . v isz
+    : b remembered && < bit 64 != 0 & ( _e4_vi . v cimask slot ) << 1 bit
+    ? ! remembered {
+        ? ! ( e4_inode_csum_ok v n ) { ^ @ Ext4Get { n ( fs_ecorrupt ) } } {}
+        ? < bit 64 { : b _m ( vec_set [i] . v cimask slot | ( _e4_vi . v cimask slot ) << 1 bit ) } {}
+    } {}
     ^ @ Ext4Get { n 0 }
 }
 
 // Write an inode back into its table block (in the cache, dirty).
 @ e4_inode_put * Ext4Vol v Ext4Ino n → b {
-    : ( Vec i ) loc ( vec_new [i] )
-    ? ! ( __e4_ino_loc v . n ino loc ) { ^ F } {}
-    : i slot ( e4_cache_get v ( _e4_vi loc 0 ) )
+    : i iblk ( __e4_ino_blk v . n ino )
+    ? == iblk 0 { ^ F } {}
+    : i ioff ( __e4_ino_off v . n ino )
+    : i slot ( e4_cache_get v iblk )
     ? < slot 0 { ^ F } {}
     ( e4_inode_seal v n )
-    ( _e4_copy . v cbuf + ( e4_slot_off v slot ) ( _e4_vi loc 1 ) . n raw 0 . v isz )
+    ( _e4_copy . v cbuf + ( e4_slot_off v slot ) ioff . n raw 0 . v isz )
     ( e4_cache_dirty v slot )
+    : i bit / ioff . v isz
+    ? < bit 64 { : b _m ( vec_set [i] . v cimask slot | ( _e4_vi . v cimask slot ) << 1 bit ) } {}
     ^ T
 }
 
@@ -853,13 +974,16 @@ $ `stdlib/fs/fserr.nu`
     ^ ent
 }
 
-@ _e4_ext_tail_ok * Ext4Vol v i slot i iseed → b {
+@ _e4_ext_tail_ok * Ext4Vol v i slot i iseed i ino → b {
     ? ! . v csum { ^ T } {}
+    ? ( e4_slot_checked v slot 3 ino ) { ^ T } {}
     : i max ( e4_c16 v slot 4 )
     : i at + 12 * max 12
     ? > + at 4 . v bs { ^ F } {}
     : i c ( _e4_crc_range iseed . v cbuf ( e4_slot_off v slot ) at )
-    ^ == ( e4_c32 v slot at ) c
+    ? != ( e4_c32 v slot at ) c { ^ F } {}
+    ( e4_slot_mark v slot 3 ino )
+    ^ T
 }
 
 // Map logical block `lblk` of inode `n`.
@@ -908,7 +1032,7 @@ $ `stdlib/fs/fserr.nu`
         = depth - depth 1
         = ent ( _e4_eh_check . v cbuf ( e4_slot_off v slot ) - . v bs 12 depth )
         ? < ent 0 { ^ ( __e4_map_err ( fs_ecorrupt ) ) } {}
-        ? ! ( _e4_ext_tail_ok v slot iseed ) { ^ ( __e4_map_err ( fs_ecorrupt ) ) } {}
+        ? ! ( _e4_ext_tail_ok v slot iseed . n ino ) { ^ ( __e4_map_err ( fs_ecorrupt ) ) } {}
     }
     // A leaf: find the extent holding lblk, or the gap it falls in.
     : ~ i k 0

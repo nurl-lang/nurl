@@ -161,6 +161,7 @@ $ `stdlib/fs/ext4alloc.nu`
     : i r2 ( __e4_read_gdt v )
     ? < r2 0 { ^ r2 } {}
     ( _e4_cache_init v )
+    ( __e4_dcache_init v )
     ^ 0
 }
 

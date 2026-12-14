@@ -595,8 +595,9 @@ $ `stdlib/fs/ext4fmt.nu`
 }
 
 @ __fsm_st_clear → v {
+    ? ! g_fsm_st_made { = g_fsm_st ( vec_zeroed [i] 8 ) = g_fsm_st_made T ^ } {}
     : ~ i k 0
-    ~ < k 8 { ( __fsm_st_set k 0 ) = k + k 1 }
+    ~ < k 8 { : b _s ( vec_set [i] g_fsm_st k 0 ) = k + k 1 }
 }
 
 // Stat `path` (following symlinks); its kind, 0 when absent, or -errno.

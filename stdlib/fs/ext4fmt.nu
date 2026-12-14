@@ -138,6 +138,7 @@ $ `stdlib/fs/ext4jbd.nu`
     = . v jmap ( vec_new [i] )
     = . v hseed ( vec_new [i] )
     ( _e4_cache_init v )
+    ( __e4_dcache_init v )
     : i itb ( __e4f_itb v )
     : i now & ( __e4f_now ) 4294967295
 

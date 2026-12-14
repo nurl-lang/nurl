@@ -611,12 +611,15 @@ $ `stdlib/fs/ext4core.nu`
 }
 
 @ e4_rollback * Ext4Vol v → v {
+    ( e4_lookups_forget v )
     : ~ i k 0
     ~ < k ( e4_cache_slots ) {
         ? != ( _e4_vi . v cdirty k ) 0 {
             : b _a ( vec_set [i] . v cblk k - 0 1 )
             : b _b ( vec_set [i] . v cdirty k 0 )
             : b _c ( vec_set [i] . v cage k 0 )
+            : b _v ( vec_set [i] . v cver k 0 )
+            : b _m ( vec_set [i] . v cimask k 0 )
         } {}
         = k + k 1
     }

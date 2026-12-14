@@ -218,6 +218,7 @@ $ `stdlib/fs/ext4core.nu`
                 // is somebody's data now.
                 = k 0
                 ~ < k . r n { ( e4_cache_forget v + . r start k ) = k + k 1 }
+                ( e4_data_forget v . r start . r n )
                 ^ r
             } {}
         } {}
@@ -244,6 +245,7 @@ $ `stdlib/fs/ext4core.nu`
             ? ! ( __e4_bit_get v slot - k gfirst ) { ^ ( fs_ecorrupt ) } {}
             ( __e4_bit_set v slot - k gfirst F )
             ( e4_cache_forget v k )
+            ( e4_data_forget v k 1 )
             = k + k 1
         }
         ( e4_cache_dirty v slot )
@@ -745,7 +747,7 @@ $ `stdlib/fs/ext4core.nu`
             : i cs ( e4_cache_get v child )
             ? < cs 0 { ^ ( fs_eio ) } {}
             ? < ( _e4_eh_check . v cbuf ( e4_slot_off v cs ) - . v bs 12 - depth 1 ) 0 { ^ ( fs_ecorrupt ) } {}
-            ? ! ( _e4_ext_tail_ok v cs ( e4_iseed v . n ino ( e4_igen n ) ) ) { ^ ( fs_ecorrupt ) } {}
+            ? ! ( _e4_ext_tail_ok v cs ( e4_iseed v . n ino ( e4_igen n ) ) . n ino ) { ^ ( fs_ecorrupt ) } {}
             : i rc ( __e4_ext_walk v n child - depth 1 out tree )
             ? < rc 0 { ^ rc } {}
         }
