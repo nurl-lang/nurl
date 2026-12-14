@@ -59,6 +59,11 @@ $ `shape.nu`
     // are `keeps=` and not `sink=`: the callee keeps the value, which may
     // still be read through the caller's slot while the keeper lives
     ( Vec ( Vec i ) ) keep_idxs
+    // (AGORA-1263) per summary (aligned with sink_arity), the parameters
+    // the function changes through their handle (`drops=`, `reallocs=`,
+    // `ireallocs=`, `mutates=`): A2's `inout` ones, the caller's slot, which
+    // the callee's frame does not hold
+    ( Vec ( Vec i ) ) chg_idxs
     // (--sums, AGORA-1067) the types the core IR's `ty` lines say have
     // something to release: what is owning is read from the hash-bound core,
     // not from the drops present in the LLVM being checked (a type whose
@@ -115,6 +120,7 @@ $ `shape.nu`
         ( map_new [String i] )
         ( map_new [String i] )
         F
+        ( vec_new [( Vec i )] )
         ( vec_new [( Vec i )] )
         ( map_new [String i] )
         ( map_new [String i] )
@@ -403,6 +409,7 @@ $ `shape.nu`
                     : ( Vec i ) idxs ( vec_new [i] )
                     : ( Vec i ) sinks_only ( vec_new [i] )
                     : ( Vec i ) keeps_only ( vec_new [i] )
+                    : ( Vec i ) chg ( vec_new [i] )
                     : ~ b fresh T
                     : ~ i lmask 0
                     : ~ b rdyn F
@@ -430,6 +437,18 @@ $ `shape.nu`
                         ? ( nc_is kv `ret_owned=str` ) { = h_rstr T } {}
                         ? ( nc_is kv `ret_unowned=1` ) { = h_runown T } {}
                         ? & ( string_starts_with kv `rviews=` ) & ! ( nc_is kv `rviews=:` ) ! ( nc_is kv `rviews=` ) { = h_rviews T } {}
+                        // (AGORA-1263) a parameter changed through its handle
+                        ? | | | ( string_starts_with kv `drops=` ) ( string_starts_with kv `reallocs=` ) ( string_starts_with kv `ireallocs=` ) ( string_starts_with kv `mutates=` ) {
+                            : i eqp ?? ( string_index_of kv `=` ) { T q → q F → -1 }
+                            : String cv ( string_substr kv + eqp 1 - ( string_len kv ) + eqp 1 )
+                            : ( Vec String ) cws ( string_split cv ` ` )
+                            : ~ i cwi 0
+                            ~ < cwi ( vec_len [String] cws ) {
+                                : i cx ( _tv_parse_uint ( string_data ( vec_at [String] cws cwi ) ) )
+                                ? & >= cx 0 ! ( tv_vec_has_i chg cx ) { ( vec_push [i] chg cx ) } {}
+                                = cwi + cwi 1
+                            }
+                        } {}
                         : ~ String rest ( string_new )
                         : ~ b is_keep F
                         ? ( string_starts_with kv `sink=` ) {
@@ -520,6 +539,7 @@ $ `shape.nu`
                         = ki + ki 1
                     }
                     ( vec_push [( Vec i )] . ctx keep_idxs kept )
+                    ( vec_push [( Vec i )] . ctx chg_idxs chg )
                 } {}
             } {}
         } {}
@@ -1984,6 +2004,15 @@ $ `shape.nu`
 : i SS_LIVE 4
 : i SS_MAYBE_F 5
 : i SS_MAYBE_T 6
+// (AGORA-1269) the group of an inactive slot (no group: `tv_ss_grp` is -1)
+// whose value is a parameter changed through its handle, A2's `inout`
+// one: the caller's block, which the frame does not hold. The graph has
+// no op for it (D.Tie's arrival of an `inout` parameter has none), so
+// the walk carries the mark: `copy` hands it on with the group, a join
+// keeps it where either side has it, and it is never rendered (an
+// inactive state has no group in Lean). tv refuses a return, a hand-over
+// or a release of such a value, as of a borrowed parameter's (`tv_chg`).
+: i SG_CHG -2
 
 : i OP_NEW 0
 : i OP_PUT 1
@@ -2073,6 +2102,33 @@ $ `shape.nu`
         ( vec_push [i] . a sk SS_EMPTY )
         ( vec_push [i] . a sg -1 )
     }
+}
+
+// (AGORA-1269) Does inactive slot `s` hold a parameter changed through
+// its handle (`SG_CHG`), the caller's block?
+@ tv_chg TvAbs a i s → b {
+    ^ & < ( vec_at [i] . a sk s ) SS_LIVE & != ( vec_at [i] . a sk s ) SS_LENT == ( vec_at [i] . a sg s ) SG_CHG
+}
+
+// (AGORA-1269, review of github#2844) Carry `from`'s changed-parameter
+// marks into `into` where `into`'s slot is inactive and unmarked: a join
+// keeps the mark where either side has it, also when `tv_sub_abs` (which
+// reads no mark) finds the incoming state covered. T when a mark was added.
+@ tv_abs_mark_chg TvAbs into TvAbs from → b {
+    : i n ( vec_len [i] . from sk )
+    : ~ b added F
+    : ~ i s 0
+    ~ < s n {
+        ? & & < s ( vec_len [i] . into sk ) ( tv_chg from s ) ! ( tv_chg into s ) {
+            : i k ( vec_at [i] . into sk s )
+            ? & < k SS_LIVE != k SS_LENT {
+                ( vec_set [i] . into sg s SG_CHG )
+                = added T
+            } {}
+        } {}
+        = s + s 1
+    }
+    ^ added
 }
 
 @ tv_ss_grp TvAbs a i s → i {
@@ -2492,17 +2548,20 @@ $ `shape.nu`
                     ( vec_push [i] jsg fg )
                 } {
                     // Neither active
+                    // (AGORA-1269: a changed parameter's mark kept where
+                    // either side has it, `SG_CHG`)
+                    : i cg ? | == ( vec_at [i] . a sg s ) SG_CHG == ( vec_at [i] . b sg s ) SG_CHG SG_CHG -1
                     ? == ka kb {
                         ( vec_push [i] jsk ka )
-                        ( vec_push [i] jsg -1 )
+                        ( vec_push [i] jsg cg )
                     } {
                         ? | == ka SS_REL == kb SS_REL {
                             ? | == ka SS_LENT == kb SS_LENT { ^ @ ?TvAbs { F } } {}
                             ( vec_push [i] jsk SS_REL )
-                            ( vec_push [i] jsg -1 )
+                            ( vec_push [i] jsg cg )
                         } {
                             ( vec_push [i] jsk SS_CLEARED )
-                            ( vec_push [i] jsg -1 )
+                            ( vec_push [i] jsg cg )
                         }
                     }
                 }
