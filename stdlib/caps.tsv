@@ -272,6 +272,7 @@ nurl_print_buf_start	mem	allocates, shares or releases memory of the process
 nurl_print_buf_stop	mem	allocates, shares or releases memory of the process
 nurl_print_bytes	stdio.out	writes to the process's standard output
 nurl_print_int	stdio.out	writes to the process's standard output
+nurl_print_n	stdio.out	writes to the process's standard output
 nurl_println	stdio.out	writes to the process's standard output
 nurl_println_int	stdio.out	writes to the process's standard output
 nurl_proc_cmdlines	sys.info	reads facts about the host, the user or other processes
