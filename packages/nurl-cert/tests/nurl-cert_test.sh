@@ -1603,6 +1603,25 @@ sys.exit(0 if st.get("code") == "conditional" and st.get("main") == "conditional
 EOF3
 then ok "a function matching a result is translated and checked; only the library function it calls is assumed"
 else bad "a function matching a result is translated and checked (certify rc $crc, verify rc $vrc)"; tail -3 "$NC/rmatch.out"; fi
+# (AGORA-1270) A library function handing back static text (`→ s`,
+# `ret_unowned=1`, `rviews=:`) is a stub whose result is a view lending
+# nothing, and its callers translate: Cert.elab proves the kernel builds the
+# same term.
+cp packages/nurl-cert/tests/static_text_from_a_library_function.nu "$NC/"
+"$C" certify "$NC/static_text_from_a_library_function.nu" "${CA[@]}" > "$NC/stat.out" 2>&1; crc=$?
+"$C" verify "$NC/static_text_from_a_library_function.cert" --formal "$ROOT/formal" > "$NC/stat.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe assumed" "$NC/stat.out" && grep -q "term: Cert.elab" "$NC/stat.out" \
+    && grep -q "assumed-fn:parse_err_msg" "$NC/static_text_from_a_library_function.cert/manifest.json" \
+    && grep -q "assumed-fn:io_err_msg" "$NC/static_text_from_a_library_function.cert/manifest.json" \
+    && [ "$(grep -c "resTy := (.slice .int), resOwn := false, lends := \[\], rholds := \[\]" "$NC/static_text_from_a_library_function.cert/Program.lean")" = 2 ] \
+    && python3 - "$NC/static_text_from_a_library_function.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+st = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
+sys.exit(0 if all(st.get(n) == "conditional" for n in ("show", "both", "main")) else 1)
+EOF3
+then ok "a library function handing back static text is a stub returning a view that lends nothing; its callers translate, Cert.elab (AGORA-1270)"
+else bad "a library function handing back static text: callers translate (AGORA-1270, certify rc $crc, verify rc $vrc)"; tail -4 "$NC/stat.out"; fi
 for n in fwrite netc; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1; vrc=$?
