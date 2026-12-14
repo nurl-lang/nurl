@@ -1,0 +1,24 @@
+; (AGORA-1280) A join whose arm releases its value before the edge: the
+; join's slot would take a released value - refused as a mismatch.
+%String = type { i8* }
+declare %String @__nurl_fn.mk(i64)
+declare void @nurl_free(i8*)
+define %String @__nurl_fn.pick(i64 %a) {
+entry:
+  %c = icmp sgt i64 %a, 1
+  br i1 %c, label %t, label %e
+t:
+  %r1 = call %String @__nurl_fn.mk(i64 1)
+  ; nurl.slot %r1 #2 4
+  %b1 = extractvalue %String %r1, 0
+  call void @nurl_free(i8* %b1)
+  br label %j
+e:
+  %r2 = call %String @__nurl_fn.mk(i64 2)
+  ; nurl.slot %r2 #3 4
+  br label %j
+j:
+  %p = phi %String [ %r1, %t ], [ %r2, %e ]
+  ; nurl.slot %p #1 4
+  ret %String %p
+}

@@ -1551,7 +1551,7 @@ $ `tv_core.nu`
 // Does register `reg` point into memory a tracked value or slot owns? It is
 // followed back through `extractvalue`, `getelementptr`, casts, `load`,
 // `phi` and `select` (not through calls: a call's result is its own).
-@ __tv_derives_tracked TvPtrInfo pi TvMeta meta ( HashMap String i ) slot_idx ( HashMap String i ) dead_slot s reg ( HashMap String i ) seen i depth → b {
+@ __tv_derives_tracked TvCtx ctx TvPtrInfo pi TvMeta meta ( HashMap String i ) slot_idx ( HashMap String i ) dead_slot s reg ( HashMap String i ) seen i depth → b {
     ? ! ( ll_is_reg reg ) { ^ F } {}
     // a register already walked adds no source (a phi cycle); `seen` bounds
     // the walk, the depth only the recursion (fail closed past it)
@@ -1564,6 +1564,12 @@ $ `tv_core.nu`
     ? < di 0 { ^ F } {}
     : String d ( string_trim ( vec_at [String] . pi def_rhs di ) )
     : String fw ( ll_first_word ( string_data d ) )
+    // (AGORA-1280) a call's result the caller owns (its summary says so) is
+    // tracked from the call on, before anything takes it up: the walk gives
+    // it its slot where it is consumed, so a raw free of it before would be
+    // a release the graph does not show (raw text a call hands back is the
+    // raw text protocol's: nurlc frees such a temporary with `nurl_free`)
+    ? & ( __tv_call_fresh ctx pi reg ) ! | ( string_contains d `call i8* ` ) ( string_contains d `call ptr ` ) { ^ T } {}
     : b through | | | ( nc_is fw `extractvalue` ) ( nc_is fw `getelementptr` ) | ( nc_is fw `bitcast` ) ( nc_is fw `addrspacecast` )
     | | ( nc_is fw `load` ) ( nc_is fw `phi` ) | ( nc_is fw `select` ) | ( nc_is fw `inttoptr` ) ( nc_is fw `ptrtoint` )
     ? ! through { ^ F } {}
@@ -1572,7 +1578,7 @@ $ `tv_core.nu`
     : i nr ( vec_len [String] rgs )
     : ~ i k 0
     ~ < k nr {
-        ? ( __tv_derives_tracked pi meta slot_idx dead_slot ( string_data ( vec_at [String] rgs k ) ) seen + depth 1 ) { ^ T } {}
+        ? ( __tv_derives_tracked ctx pi meta slot_idx dead_slot ( string_data ( vec_at [String] rgs k ) ) seen + depth 1 ) { ^ T } {}
         = k + k 1
     }
     ^ F
@@ -2073,6 +2079,32 @@ $ `tv_core.nu`
 // (`; nurl.slot %rN #k <line>`: a call's result), the result of a call the
 // translation binds to that temporary: a function's, not a library call it
 // lowers itself (`tolean_lib_call`), whose result it binds to the binding?
+// (AGORA-1280) Is register `r` a `phi` nurlc notes as the join of a
+// value-producing `?` (`; nurl.slot %rN #<id> <line>` on a `phi`,
+// slot_join_note)? Its value is the core IR's join temporary, which each
+// arm assigns.
+@ __tv_join_noted LlFn f s r → b {
+    : i ns ( vec_len [String] . f slots )
+    : ~ i k 0
+    ~ < k ns {
+        : ( Vec String ) w ( string_split ( vec_at [String] . f slots k ) ` ` )
+        ? & & == ( vec_len [String] w ) 3 ( nc_is ( vec_at [String] w 0 ) r ) ( string_starts_with ( vec_at [String] w 1 ) `#` ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// (AGORA-1280) Is register `r` a call's result whose summary says the
+// caller owns it (ctx.ret_fresh)?
+@ __tv_call_fresh TvCtx ctx TvPtrInfo pi s r → b {
+    : i di ( ll_map_get . pi def_idx r )
+    ? < di 0 { ^ F } {}
+    : LlCall dc ( ll_parse_call ( string_data ( vec_at [String] . pi def_rhs di ) ) )
+    ? | ! . dc has_callee ! ( string_starts_with . dc callee `@` ) { ^ F } {}
+    : String cn ( string_substr . dc callee 1 - ( string_len . dc callee ) 1 )
+    ^ ( ll_map_has . ctx ret_fresh ( string_data cn ) )
+}
+
 @ __tv_tmp_named LlFn f s r → b {
     : String cal ( __tv_def_callee f r )
     ? | == 0 ( string_len cal ) ( tolean_lib_call ( string_data cal ) ) { ^ F } {}
@@ -4133,6 +4165,26 @@ $ `tv_core.nu`
         ( vec_push [( HashMap String i )] blk_use us )
         ( vec_push [( HashMap String i )] blk_def df )
         = bi + bi 1
+    }
+    // (AGORA-1280) the joins the walk reads: an owning `phi` nurlc notes as
+    // a value join, each of whose values is a fresh call result (`jphi`, 1;
+    // a join of anything else stays as before, 0)
+    : ( HashMap String i ) jphi ( map_new [String i] )
+    : ~ b has_jphi F
+    : ~ i jh 0
+    ~ < jh ( vec_len [String] phi_dst ) {
+        : s jhd ( string_data ( vec_at [String] phi_dst jh ) )
+        ? & > ( nurl_str_len jhd ) 0 ( __tv_join_noted f jhd ) {
+            : i jprev ( ll_map_get jphi jhd )
+            : b jfr ( __tv_call_fresh ctx pinfo ( string_data ( vec_at [String] phi_reg jh ) ) )
+            ? != jprev 0 { ( ll_map_set jphi jhd ? jfr 1 0 ) } {}
+        } {}
+        = jh + jh 1
+    }
+    = jh 0
+    ~ < jh ( vec_len [String] phi_dst ) {
+        ? == ( ll_map_get jphi ( string_data ( vec_at [String] phi_dst jh ) ) ) 1 { = has_jphi T } {}
+        = jh + jh 1
     }
     // (AGORA-1106) a phi's result read in a later block is in that block's
     // uses, one read in its own block was recorded above, one read by a
@@ -6656,7 +6708,7 @@ $ `tv_core.nu`
                         : ~ i mri 0
                         ~ < mri nmr {
                             : ( HashMap String i ) dseen ( map_new [String i] )
-                            ? ( __tv_derives_tracked pinfo meta slot_idx dead_slot ( string_data ( vec_at [String] mrg mri ) ) dseen 0 ) {
+                            ? ( __tv_derives_tracked ctx pinfo meta slot_idx dead_slot ( string_data ( vec_at [String] mrg mri ) ) dseen 0 ) {
                                 ^ ( __tv_res_unsup fname `a raw free, copy or destructor call on memory a tracked value owns` )
                             } {}
                             = mri + mri 1
@@ -7368,6 +7420,16 @@ $ `tv_core.nu`
                     ? | < ti 0 < ei 0 {
                         ^ ( __tv_res_unsup fname `a branch to a label that is not read` )
                     } {}
+                    // (AGORA-1280) a join's phi reached over a conditional
+                    // edge: the move would be on one edge only
+                    : ~ i cq ? has_jphi 0 ( vec_len [String] phi_reg )
+                    ~ < cq ( vec_len [String] phi_reg ) {
+                        : s cd ( string_data ( vec_at [String] phi_dst cq ) )
+                        ? & & == ( vec_at [i] phi_pred cq ) cur > ( nurl_str_len cd ) 0 == ( ll_map_get jphi cd ) 1 {
+                            ^ ( __tv_res_unsup fname `a join's phi reached over a conditional branch` )
+                        } {}
+                        = cq + cq 1
+                    }
                     ? != cv 0 { ( vec_push [i] out_succs ti ) } {}
                     ? != cv 1 { ( vec_push [i] out_succs ei ) } {}
                     = term_hit T
@@ -7381,6 +7443,32 @@ $ `tv_core.nu`
                         ? < ti 0 {
                             ^ ( __tv_res_unsup fname `a branch to a label that is not read` )
                         } {}
+                        // (AGORA-1280) the edge into a join nurlc notes: the
+                        // value this block hands the join's `phi` moves into
+                        // the join's slot, as each arm's assignment does
+                        : ~ i jq ? has_jphi 0 ( vec_len [String] phi_reg )
+                        ~ < jq ( vec_len [String] phi_reg ) {
+                            : s jd ( string_data ( vec_at [String] phi_dst jq ) )
+                            ? & & == ( vec_at [i] phi_pred jq ) cur > ( nurl_str_len jd ) 0 == ( ll_map_get jphi jd ) 1 {
+                                : s jr ( string_data ( vec_at [String] phi_reg jq ) )
+                                : ~ i js ( ll_map_get . meta reg_slot jr )
+                                ? < js 0 { = js ( __tv_tmp_slot ctx pinfo vslot_map total_slots tmp_alias tmp_src tmp_roots abs ops meta jr ) } {}
+                                ? < js 0 {
+                                    ^ ( __tv_res_unsup fname `a value a join's phi takes that the walk does not track` )
+                                } {}
+                                : i jp ( __tv_get_vslot vslot_map total_slots jd abs )
+                                : TvOp jcop @ TvOp { OP_COPY jp js }
+                                ( vec_push [TvOp] ops jcop )
+                                ? ! ( tv_step_abs abs jcop ) {
+                                    ^ ( __tv_res_mis_at fname `a join's value moved from a value released or handed on` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                                } {}
+                                : TvOp joop @ TvOp { OP_OFF js 0 }
+                                ( vec_push [TvOp] ops joop )
+                                : b _jo ( tv_step_abs abs joop )
+                                ( __tv_moved_to meta js jp )
+                            } {}
+                            = jq + jq 1
+                        }
                         ( vec_push [i] out_succs ti )
                         = term_hit T
                         = handled T
@@ -7392,6 +7480,25 @@ $ `tv_core.nu`
                 ? ( string_starts_with ( string_trim l ) `unreachable` ) {
                     = is_ret F
                     = term_hit T
+                    = handled T
+                } {}
+            } {}
+
+            // (AGORA-1280) a join nurlc notes: its `phi` names the join's slot,
+            // which every edge into it moved its value into
+            ? & & has_jphi ! handled ( string_contains l ` = phi ` ) {
+                : ( Slice u ) jlt ( slice_of_str ls )
+                : ~ i jrs 0
+                : String jlhs ?? ( ll_lhs_reg jlt jrs ) { T r → r F → ( string_new ) }
+                : ~ b jown F
+                : ~ i jx 0
+                ~ < jx ( vec_len [String] phi_dst ) {
+                    ? ( string_eq ( vec_at [String] phi_dst jx ) jlhs ) { = jown T } {}
+                    = jx + jx 1
+                }
+                ? & & jown > ( string_len jlhs ) 0 == ( ll_map_get jphi ( string_data jlhs ) ) 1 {
+                    : i jp ( __tv_get_vslot vslot_map total_slots ( string_data jlhs ) abs )
+                    ( ll_map_set . meta reg_slot ( string_data jlhs ) jp )
                     = handled T
                 } {}
             } {}

@@ -1,0 +1,12 @@
+; (AGORA-1280) A fresh call result whose buffer is freed raw, then handed
+; back: the walk tracks a call's owned result from the call on - refused.
+%String = type { i8* }
+declare %String @__nurl_fn.mk(i64)
+declare void @nurl_free(i8*)
+define %String @__nurl_fn.pick(i64 %a) {
+entry:
+  %r1 = call %String @__nurl_fn.mk(i64 1)
+  %b1 = extractvalue %String %r1, 0
+  call void @nurl_free(i8* %b1)
+  ret %String %r1
+}
