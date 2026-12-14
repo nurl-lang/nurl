@@ -131674,6 +131674,13 @@ unsafe @ __dce_print_range i from i to → v {
 // that length is not below the one at entry. A body that shrinks the Vec
 // keeps its checks; one that keeps or grows it loses them.
 //
+// An index that is the counter times a stride, m * (IV + c0) + c — a
+// row-major column, `+ * y w x` with y the counter (AGORA-1198) — is one
+// too, m and c0 fixed like c: its guard keeps lo, B, c0 and m in
+// [-2^30, 2^30) and m >= 0, so nothing wraps and the index grows with the
+// counter, and tests the column's first index, at lo, >= 0 and its last,
+// at B - 1, < the length (stride_index_below_length).
+//
 // Only what copies cleanly as text is copied: the loop's blocks, with
 // fresh registers (`%rN` past the function's last) and labels (`.rv`).
 // Not a loop with an alloca, a line with a comment after it, a call that
@@ -132167,6 +132174,19 @@ unsafe @ __dce_print_range i from i to → v {
     ( __rv_conj q )
 }
 
+// A condition of the guard's test: `x` in [-2^30, 2^30), for the values a
+// strided index multiplies: then no product or sum of them wraps
+// (formal/D/RangeVersion.lean, stride_index_below_length).
+@ __rv_inrange30 s x → v {
+    : i p g_rv_nr
+    : i q + g_rv_nr 1
+    = g_rv_nr + g_rv_nr 2
+    ( __rv_pre ( nurl_str_cat3 ( __rv_reg p ) ` = icmp sge i64 ` ( nurl_str_cat x `, -1073741824` ) ) )
+    ( __rv_conj p )
+    ( __rv_pre ( nurl_str_cat3 ( __rv_reg q ) ` = icmp slt i64 ` ( nurl_str_cat x `, 1073741824` ) ) )
+    ( __rv_conj q )
+}
+
 // A condition of the guard's test: `%rN = icmp <pred> i64 x, y`.
 @ __rv_cmp s pred s x s y → v {
     : i r g_rv_nr
@@ -132243,6 +132263,10 @@ unsafe @ __dce_print_range i from i to → v {
 // __rv_inv gives: the counter's read, a slot the loop stores once on
 // every path to the read with such a value, or such a value plus or minus
 // an invariant. Its lines go to the guard; `` when x is not such.
+// …or when x is m * (the counter + c0) + c, a row of a 2-D index (`* y W`
+// with y the counter, AGORA-1198): one multiply by an invariant m on the
+// way, its m and c0 left in g_rv_ic under `#am` and `#ac0` (the caller
+// clears them; `` under `#am` is no multiply, m = 1).
 @ __rv_aff s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s x i dep → s {
     ? > dep 12 { ^ `` } {}
     ? ! ( __rv_is_reg x ) { ^ `` } {}
@@ -132259,6 +132283,23 @@ unsafe @ __dce_print_range i from i to → v {
         ^ ( __rv_aff fd ls nx fv bst ( __rv_store_val ( __rv_ln fd ls si ) ) + dep 1 )
     } {}
     : s op ( __rv_arith rhs )
+    ? ( seq op `mul` ) {
+        // (one multiply: below it the counter plus c0, beside it m)
+        ? > ( nurl_sym_len g_rv_ic `#am` ) 0 { ^ `` } {}
+        : s pa ( __rv_opnd rhs 0 )
+        : s pb ( __rv_opnd rhs 1 )
+        : ~ s c0 ( __rv_aff fd ls nx fv bst pa + dep 1 )
+        : ~ s mv ``
+        ? & > ( strlen c0 ) 0 == 0 ( nurl_sym_len g_rv_ic `#am` ) { = mv ( __rv_inv fd ls nx fv bst pb + dep 1 ) } {
+            ( nurl_sym_set g_rv_ic `#am` `` )
+            = c0 ( __rv_aff fd ls nx fv bst pb + dep 1 )
+            ? & > ( strlen c0 ) 0 == 0 ( nurl_sym_len g_rv_ic `#am` ) { = mv ( __rv_inv fd ls nx fv bst pa + dep 1 ) } {}
+        }
+        ? | == 0 ( strlen c0 ) == 0 ( strlen mv ) { ( nurl_sym_set g_rv_ic `#am` `` ) ^ `` } {}
+        ( nurl_sym_set g_rv_ic `#am` mv )
+        ( nurl_sym_set g_rv_ic `#ac0` c0 )
+        ^ `0`
+    } {}
     ? | ( seq op `add` ) ( seq op `sub` ) {
         : s pa ( __rv_opnd rhs 0 )
         : s pb ( __rv_opnd rhs 1 )
@@ -132271,6 +132312,8 @@ unsafe @ __dce_print_range i from i to → v {
             ^ r
         } {}
         ? ( seq op `add` ) {
+            // (what the try of the other operand left is no answer)
+            ( nurl_sym_set g_rv_ic `#am` `` )
             : s cb ( __rv_aff fd ls nx fv bst pb + dep 1 )
             ? > ( strlen cb ) 0 {
                 : s ia ( __rv_inv fd ls nx fv bst pa + dep 1 )
@@ -132509,6 +132552,7 @@ unsafe @ __dce_print_range i from i to → v {
     ( __rv_inrange lo )
     ( __rv_inrange bval )
     : ~ i nacc 0
+    : ~ b s30 F  // lo and B checked against 2^30 (a strided access)
     = j g_rv_bs
     ~ < j g_rv_be {
         : s ln ( __rv_ln fd ls j )
@@ -132516,7 +132560,11 @@ unsafe @ __dce_print_range i from i to → v {
         ? > ( strlen ix ) 0 {
             : s vty ( __rv_acc ln 0 )
             : s vr ( __rv_acc ln 1 )
+            ( nurl_sym_set g_rv_ic `#am` `` )
+            ( nurl_sym_set g_rv_ic `#ac0` `` )
             : s c ( __rv_aff fd ls nx fv bst ix 0 )
+            : s am ( nurl_sym_get g_rv_ic `#am` )
+            : s ac0 ( nurl_sym_get g_rv_ic `#ac0` )
             : i vd ( __rv_nx_def fv nx vr )
             : ~ s key ``
             : ~ s vrhs ``
@@ -132548,12 +132596,37 @@ unsafe @ __dce_print_range i from i to → v {
                     ( nurl_sym_def g_rv_lc key lnv )
                 } {}
                 ( __rv_inrange c )
-                : s sa ( __rv_fresh )
-                ( __rv_pre ( nurl_str_cat4 sa ` = add i64 ` lo ( nurl_str_cat `, ` c ) ) )
-                ( __rv_cmp `sge` sa `0` )
-                : s sb ( __rv_fresh )
-                ( __rv_pre ( nurl_str_cat4 sb ` = add i64 ` bval ( nurl_str_cat `, ` c ) ) )
-                ( __rv_cmp `sle` sb lnv )
+                ? == 0 ( strlen am ) {
+                    : s sa ( __rv_fresh )
+                    ( __rv_pre ( nurl_str_cat4 sa ` = add i64 ` lo ( nurl_str_cat `, ` c ) ) )
+                    ( __rv_cmp `sge` sa `0` )
+                    : s sb ( __rv_fresh )
+                    ( __rv_pre ( nurl_str_cat4 sb ` = add i64 ` bval ( nurl_str_cat `, ` c ) ) )
+                    ( __rv_cmp `sle` sb lnv )
+                } {
+                    // m * (counter + c0) + c, m >= 0: its least value is
+                    // at lo, its greatest at B - 1 (stride_index_below_length).
+                    ? ! s30 { ( __rv_inrange30 lo ) ( __rv_inrange30 bval ) = s30 T } {}
+                    ( __rv_inrange30 ac0 )
+                    ( __rv_inrange30 am )
+                    ( __rv_cmp `sge` am `0` )
+                    : s t1 ( __rv_fresh )
+                    ( __rv_pre ( nurl_str_cat4 t1 ` = add i64 ` lo ( nurl_str_cat `, ` ac0 ) ) )
+                    : s t2 ( __rv_fresh )
+                    ( __rv_pre ( nurl_str_cat4 t2 ` = mul i64 ` am ( nurl_str_cat `, ` t1 ) ) )
+                    : s t3 ( __rv_fresh )
+                    ( __rv_pre ( nurl_str_cat4 t3 ` = add i64 ` t2 ( nurl_str_cat `, ` c ) ) )
+                    ( __rv_cmp `sge` t3 `0` )
+                    : s u1 ( __rv_fresh )
+                    ( __rv_pre ( nurl_str_cat3 u1 ` = sub i64 ` ( nurl_str_cat bval `, 1` ) ) )
+                    : s u2 ( __rv_fresh )
+                    ( __rv_pre ( nurl_str_cat4 u2 ` = add i64 ` u1 ( nurl_str_cat `, ` ac0 ) ) )
+                    : s u3 ( __rv_fresh )
+                    ( __rv_pre ( nurl_str_cat4 u3 ` = mul i64 ` am ( nurl_str_cat `, ` u2 ) ) )
+                    : s u4 ( __rv_fresh )
+                    ( __rv_pre ( nurl_str_cat4 u4 ` = add i64 ` u3 ( nurl_str_cat `, ` c ) ) )
+                    ( __rv_cmp `slt` u4 lnv )
+                }
                 ( nurl_sym_def g_rv_ax ( nurl_str_int j ) ix )
                 ( nurl_sym_def g_rv_al ( nurl_str_int j ) lnv )
                 = nacc + nacc 1
