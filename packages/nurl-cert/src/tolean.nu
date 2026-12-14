@@ -766,9 +766,11 @@ $ `coreir.nu`
         } {}
         ? < z n { = a + z 1 } { = more F }
     }
-    // a raw string a closure takes or hands back is a view or owned text
-    // by its use, which a closure type does not say
-    ? ( __sin all `i8*` ) { ^ @ !b String { F ( __f1 `closure type %: a raw string argument or result` ty ) } } {}
+    // a raw string a closure hands back is a view or owned text by its use,
+    // which a closure type does not say; one it takes is lent (AGORA-1260:
+    // its interface's `.inp` view, as a function's raw parameter, where its
+    // codes' union says no code takes it over)
+    ? ( __eq ( string_data ( vec_at [String] all 0 ) ) `i8*` ) { ^ @ !b String { F ( __f1 `closure type %: a raw string result` ty ) } } {}
     : i na ( vec_len [String] all )
     : ~ i k 0
     ~ < k na {
@@ -4233,16 +4235,34 @@ $ `coreir.nu`
 // view of a buffer someone else owns, so the parameter is a view
 // (`(.slice .int)`), and a caller hands it a view: its own, or one of the
 // owned text or the literal it passes (AGORA-1074).
-@ __view_param TlMod m i q i j → b {
-    ? >= j ( __np m q ) { ^ F } {}
+@ __view_param TlMod m i q i j → b { ^ ( __view_param_at m q j j ) }
+
+// view_param_at: `__view_param` of the parameter with core id `j` at
+// argument position `pos` (the two differ in a closure's code, whose
+// captures are numbered before its parameters: AGORA-1260). The variable's
+// type and flags are read by its id, the summary by its position.
+@ __view_param_at TlMod m i q i j i pos → b {
+    : s nm ( __name m q )
+    : b clo ( __sw nm `__closure_` )
+    ? & ! clo >= j ( __np m q ) { ^ F } {}
+    ? & clo != ( __vkind m q j ) 0 { ^ F } {}
     ? ! ( __eq ( __vtyd m q j `` ) `i8*` ) { ^ F } {}
     ? != 0 & ( __vflags m q j ) 6 { ^ F } {}
-    ? > ( string_len ( __summary_change m ( __name m q ) j ) ) 0 { ^ F } {}
+    ? > ( string_len ( __summary_change m nm pos ) ) 0 { ^ F } {}
     // (one the callee keeps, stores or lets escape is no borrow: what holds
     // it outlives the call)
-    : s nm ( __name m q )
-    ? | | ( __sum_has_word m nm `keeps` j ) ( __sum_has_word m nm `stores` j ) ( __sum_has_word m nm `escapes` j ) { ^ F } {}
-    ? ( __sw nm `__closure_` ) { ^ F } {}
+    ? | | ( __sum_has_word m nm `keeps` pos ) ( __sum_has_word m nm `stores` pos ) ( __sum_has_word m nm `escapes` pos ) { ^ F } {}
+    // (AGORA-1260) a closure code's parameter is a view only where its
+    // type's argument is (one of the interface's); the type's interface
+    // takes it lent, `.inp`
+    ? clo {
+        ? >= q ( vec_len [i] . m code_cu ) { ^ F } {}
+        : i ci ( vec_at [i] . m code_cu q )
+        ? < ci 0 { ^ F } {}
+        : ( Vec String ) sig ( vec_new [String] )
+        : b ok ?? ( __clo_sig ( string_data ( vec_at [String] . m cu_ty ci ) ) sig ) { T v → v F _e → F }
+        ^ & ok < + pos 1 ( vec_len [String] sig )
+    } {}
     ^ T
 }
 
@@ -4633,13 +4653,39 @@ $ `coreir.nu`
     : i sigma \ ( __fn_sigma ( string_data vl ) )
     : String zs ( string_new )
     : i nw ( __lnw m p r )
+    // (AGORA-1260) the closure type's arguments: a raw string one is lent
+    // text, handed as a direct call hands a view parameter its argument
+    : ( Vec String ) csig ( vec_new [String] )
+    : b _cs \ ( __clo_sig ( __vtyd m p ( __pint_from c0 1 ) `` ) csig )
+    : ( Vec String ) pre ( vec_new [String] )
     : ~ i j 1
     ~ & < j n < + + off 2 j nw {
         : s op ( __rw m t r off + 2 j )
         : ~ i a -1
-        ? ( __eq op `c` ) { = a ( __lit_temp t ) } {
-            ? ( __has op `/` ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a field as an argument (%)` op ) ) ) } } {}
-            = a \ ( __pvar m t op )
+        : b rawa & < j ( vec_len [String] csig ) ( __eq ( string_data ( vec_at [String] csig j ) ) `i8*` )
+        ? & rawa ( __eq op `c` ) {
+            // a literal: its static text (AGORA-1243), or in the values mode
+            // a buffer of the call's own and a view of it (as `__call`)
+            = a ( __fresh t )
+            ? & g_tl_static ! g_tl_vals {
+                ( vec_push [String] pre ( __f1 `(.letv % (.slit [])` ( string_data ( __ns a ) ) ) )
+            } {
+                : i tv ( __fresh t )
+                ( vec_push [String] pre ( __f1 `(.letv % (.new .int)` ( string_data ( __ns a ) ) ) )
+                ( vec_push [String] pre ( __f2 `(.letv % (.view %)` ( string_data ( __ns tv ) ) ( string_data ( __ns a ) ) ) )
+                = a tv
+            }
+        } {
+            ? ( __eq op `c` ) { = a ( __lit_temp t ) } {
+                ? ( __has op `/` ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a field as an argument (%)` op ) ) ) } } {}
+                = a \ ( __pvar m t op )
+                // (a raw string a binding owns: a view of it)
+                ? & rawa ! ( __in . t views ( __pint_from op 1 ) ) {
+                    : i tv ( __fresh t )
+                    ( vec_push [String] pre ( __f2 `(.letv % (.view %)` ( string_data ( __ns tv ) ) ( string_data ( __ns a ) ) ) )
+                    = a tv
+                } {}
+            }
         }
         ? > j 1 { ( string_push_str zs `, ` ) } {}
         ( string_push_int zs a )
@@ -4648,10 +4694,19 @@ $ `coreir.nu`
     : i x ( __xf t x0 )
     // AGORA-1054: a run-once closure's environment is handed over to its
     // code (`callcE`), which takes the capture out of it
+    : ~ String st ( string_new )
     ? ( __in ( vec_at [( Vec i )] . m takev p ) ( __pint_from c0 1 ) ) {
-        ^ @ !String String { T ( __f4 `(.callcE % % 0 [%] %)` ( string_data ( __ns x ) ) ( string_data ( __ns c ) ) ( string_data zs ) rest ) }
-    } {}
-    ^ @ !String String { T ( __f5 `(.callc % % 0 % [%] %)` ( string_data ( __ns x ) ) ( string_data ( __ns c ) ) ( string_data ( __ns sigma ) ) ( string_data zs ) rest ) }
+        = st ( __f4 `(.callcE % % 0 [%] %)` ( string_data ( __ns x ) ) ( string_data ( __ns c ) ) ( string_data zs ) rest )
+    } {
+        = st ( __f5 `(.callc % % 0 % [%] %)` ( string_data ( __ns x ) ) ( string_data ( __ns c ) ) ( string_data ( __ns sigma ) ) ( string_data zs ) rest )
+    }
+    // (the arguments' bindings around the call, the first outermost)
+    : ~ i q - ( vec_len [String] pre ) 1
+    ~ >= q 0 {
+        = st ( __f2 `% %)` ( string_data ( vec_at [String] pre q ) ) ( string_data st ) )
+        = q - q 1
+    }
+    ^ @ !String String { T st }
 }
 
 // closure_lit: `closure __closure_N n caps…`: its environment, the
@@ -6091,11 +6146,22 @@ $ `coreir.nu`
     : String rt \ ( __lean_ty m t ( __ret m p ) )
     = . t res_own ! ( __eq ( string_data rt ) `.int` )
     = . t res_ty rt
-    // (AGORA-1074: a borrowed raw-text parameter is a view)
-    = j 0
-    ~ < j np {
-        ? & ( __view_param m p j ) ! ( __in . t views j ) { ( vec_push [i] . t views j ) } {}
-        = j + j 1
+    // (AGORA-1074: a borrowed raw-text parameter is a view; a closure
+    // code's parameters are its `kind 0` variables, after its captures)
+    ? . t closure {
+        : ( Vec i ) vps ( vec_clone [i] . t prms )
+        = j 0
+        ~ < j ( vec_len [i] vps ) {
+            : i vk ( vec_at [i] vps j )
+            ? & ( __view_param_at m p vk j ) ! ( __in . t views vk ) { ( vec_push [i] . t views vk ) } {}
+            = j + j 1
+        }
+    } {
+        = j 0
+        ~ < j np {
+            ? & ( __view_param m p j ) ! ( __in . t views j ) { ( vec_push [i] . t views j ) } {}
+            = j + j 1
+        }
     }
     ( __view_vars m t )
     ? ( __eq ( __sval m name `retdyn` `` ) `1` ) {
@@ -7866,8 +7932,17 @@ $ `coreir.nu`
         : ( Vec String ) ims ( vec_new [String] )
         : ~ i j 1
         ~ < j ns {
-            : String lt \ ( __lean_ty mm t ( string_data ( vec_at [String] sig j ) ) )
+            : ~ String lt \ ( __lean_ty mm t ( string_data ( vec_at [String] sig j ) ) )
+            // (AGORA-1260) a raw string argument: lent text, a view
+            : b rawa ( __eq ( string_data ( vec_at [String] sig j ) ) `i8*` )
+            ? rawa { = lt ( string_from `(.slice .int)` ) } {}
             : String md ( __cu_mode cmk - j 1 ( string_data lt ) )
+            // (its codes' union read as for owned text, the type it is lent
+            // from: a view's mode is `.inp` whatever the union says)
+            : String rmd ( __cu_mode cmk - j 1 `(.vec .int)` )
+            ? & rawa ! ( __eq ( string_data rmd ) `.inp` ) {
+                ^ @ !String String { F ( __f1 `closure type %: a raw string argument a code takes over or changes` ( string_data ty ) ) }
+            } {}
             ( string_push_str ps ( string_data ( __f2 `, (%, %)` ( string_data md ) ( string_data lt ) ) ) )
             ( vec_push [String] ims md )
             = j + j 1

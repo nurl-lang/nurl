@@ -164,9 +164,11 @@ if [ "$(tl "$TMP/g2.core")" = 0 ]; then ok "a raw string in a field of the progr
 printf 'ty\t%%Tok\t2\t0-------\tTok\tA\t0\tF\t2\ttext\ti8*\tn\ti64\tV\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t2\t1\t0\t1\t-1\t\t%%String\nv\t1\t2\t1\t0\t1\t-1\t\ti8*\nv\t2\t2\t1\t0\t1\t-1\t\t%%Tok\nv\t3\t1\t1\t0\t1\t-1\tt\t%%Tok\nscope\nlet 0 call string_from 1 c\nlet 1 call string_data 1 v0\nlet 2 agg - 2 v1 c\t%%Tok\nlet 3 use v2\ndrop 2\ndrop 1\ndrop 0\neval call nurl_println 1 v3/text\nret c\nend\nendfn\nversion\t3\n' > "$TMP/tv.core"
 expect_unsupported "a struct's view of a temporary, copied, read after its drop" "$TMP/tv.core" "read after its drop"
 
-# A closure whose type takes a raw string.
-printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tf\t{ i64 (i8*, i8*)*, i8* }\nret c\nendfn\nversion\t2\n' > "$TMP/h.core"
-expect_unsupported "a closure type over a raw string" "$TMP/h.core" "a raw string argument or result"
+# A closure whose type hands back a raw string (a view or owned text by its
+# use, which the type does not say). One that takes raw text is lent text,
+# its interface's view (AGORA-1260): tools/ncore/certify/clo_takes_raw_text_*.
+printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tf\t{ i8* (i8*, i64)*, i8* }\nret c\nendfn\nversion\t2\n' > "$TMP/h.core"
+expect_unsupported "a closure type handing back a raw string" "$TMP/h.core" "a raw string result"
 
 # A core IR the reader cannot read: exit 1, no term, no `unsupported`.
 printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\ti64\nlet x use c\nret c\nendfn\nversion\t2\n' > "$TMP/i.core"
