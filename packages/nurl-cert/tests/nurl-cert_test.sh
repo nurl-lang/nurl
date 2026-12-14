@@ -3637,6 +3637,39 @@ if [ "$rc" = 0 ] && grep -q "^-- embedded: __nurl_fn.halve_all.ctl " "$FM/inoutp
     && "$C" verify "$FM/inoutpar/vec_changed_in_place_by_a_loop.cert" --formal "$ROOT/formal" --root "$FM/inoutpar" > "$FM/inoutpar/v" 2>&1; then
     ok "Phase D: a Vec parameter changed in place: its .ctl loop body placed in its graph, the bundle verifies (AGORA-1269)"
 else bad "Phase D: a Vec parameter changed in place embeds (AGORA-1269, rc $rc)"; grep "embedded" "$FM/inoutpar/out" "$FM/inoutpar/vec_changed_in_place_by_a_loop.cert/Drops.lean" 2>/dev/null | head -4; fi
+# (AGORA-1269, review of github#2844) A parameter changed through its handle
+# is no value of the callee's: handed to a sink, or handed back as its own,
+# in a mutant of the compiled code, tv refuses it (as when it was lent).
+mkdir -p "$FM/inoutmut"
+cp packages/nurl-cert/tests/inout_param_handed_to_a_sink.nu packages/nurl-cert/tests/inout_param_handed_back.nu "$FM/inoutmut/"
+if "$NURLC" "$FM/inoutmut/inout_param_handed_to_a_sink.nu" > "$FM/inoutmut/p.ll" 2> /dev/null \
+    && "$NURLC" --emit-core "$FM/inoutmut/inout_param_handed_to_a_sink.nu" > "$FM/inoutmut/p.core" 2> /dev/null \
+    && "$NURLC" "$FM/inoutmut/inout_param_handed_back.nu" > "$FM/inoutmut/q.ll" 2> /dev/null \
+    && "$NURLC" --emit-core "$FM/inoutmut/inout_param_handed_back.nu" > "$FM/inoutmut/q.core" 2> /dev/null \
+    && python3 - "$FM/inoutmut" <<'EOF2'
+import sys
+d = sys.argv[1]
+src = open(d + "/p.ll").read()
+i = src.index("define void @__nurl_fn.halve_all.ctl("); j = src.index("\n}\n", i)
+body = src[i:j]
+assert body.count("  ret void") == 1
+open(d + "/m_sink.ll", "w").write(src[:i] + body.replace("  ret void", "  %xsink = call i64 @__nurl_fn.eat(%Vec__i64 %fb)\n  ret void") + src[j:])
+src = open(d + "/q.ll").read()
+i = src.index("define %Vec__i64 @__nurl_fn.touch("); j = src.index("\n}\n", i)
+body = src[i:j]
+import re
+r = re.search(r"  ret %Vec__i64 (%r\d+)", body)
+slot = re.search(r"store %Vec__i64 %v, %Vec__i64\* (%r\d+)", body).group(1)
+open(d + "/m_back.ll", "w").write(src[:i] + body.replace(r.group(0), "  %rpar = load %Vec__i64, %Vec__i64* " + slot + "\n  ret %Vec__i64 %rpar") + src[j:])
+EOF2
+then
+    o1=$("$C" tv "$FM/inoutmut/m_sink.ll" --sums "$FM/inoutmut/p.core" --verbose 2>&1)
+    o2=$("$C" tv "$FM/inoutmut/m_back.ll" --sums "$FM/inoutmut/q.core" --verbose 2>&1)
+    if grep -q "^mismatch: __nurl_fn.halve_all.ctl value handed to sink" <<< "$o1" \
+        && grep -q "^mismatch: __nurl_fn.touch returns a parameter it only borrows as its own" <<< "$o2"; then
+        ok "tv: a parameter changed through its handle handed to a sink, or back as the callee's own, is refused (AGORA-1269)"
+    else bad "tv: a changed parameter handed to a sink or back is refused (AGORA-1269)"; grep -E "halve_all|touch|^validated" <<< "$o1$o2" | head -4; fi
+else bad "tv: the changed-parameter mutants are made (AGORA-1269)"; fi
 # (AGORA-1258) Slots nurlc gives no drop flag, because it always moves
 # their value out (a local returned on one path, an option's and a result's
 # join slot, a local moved into one, a match arm's payload slot): tv walks

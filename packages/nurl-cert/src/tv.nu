@@ -1971,7 +1971,7 @@ $ `tv_core.nu`
     ^ ( ll_map_get slot_idx ( string_data ( vec_at [String] load_src_ptr lsi ) ) )
 }
 
-// (AGORA-1263) Does function `fk` (its core name's LLVM name) change
+// (AGORA-1269) Does function `fk` (its core name's LLVM name) change
 // parameter `pi` (its LLVM position) through its handle: its summary's
 // `drops=` / `reallocs=` / `ireallocs=` / `mutates=` (a closure's code
 // counted past its environment, `%__env`)?
@@ -3717,6 +3717,10 @@ $ `tv_core.nu`
     : ~ i total_slots n_alloca
     : ( Vec i ) param_slots ( vec_new [i] )
     : ( Vec b ) param_is_lent ( vec_new [b] )
+    // (AGORA-1269) the slots of the parameters changed through their handle
+    // (A2's `inout`): the caller's, neither lent nor owned here; none is an
+    // unsummarized owning parameter a hand-over may make a value for
+    : ( Vec i ) chg_slots ( vec_new [i] )
     // (AGORA-1104) each owning parameter slot's parameter index
     : ( Vec i ) param_index ( vec_new [i] )
     : ~ i pi 0
@@ -3729,10 +3733,14 @@ $ `tv_core.nu`
             ( ll_map_set vslot_map pn ps )
             ( vec_push [i] param_slots ps )
             ( vec_push [i] param_index pi )
-            // (AGORA-1263) a parameter the function changes through its
+            // (AGORA-1269) a parameter the function changes through its
             // handle is A2's `inout` one: the caller's slot, which this
             // frame does not hold (no `lent`, as D.Tie's arrival has none)
-            ( vec_push [b] param_is_lent & ( ll_map_has lent_params pn ) ! ( __tv_param_changed ctx fkey_s pi ) )
+            // (a `sink` one is the callee's own, whatever else its summary
+            // says: A2's mode reads `sink` first)
+            : b pchg & ( ll_map_has lent_params pn ) ( __tv_param_changed ctx fkey_s pi )
+            ? pchg { ( vec_push [i] chg_slots ps ) } {}
+            ( vec_push [b] param_is_lent & ( ll_map_has lent_params pn ) ! pchg )
         } {}
         = pi + pi 1
     }
@@ -4897,7 +4905,7 @@ $ `tv_core.nu`
                                         ? >= psrc 0 {
                                             // Moved/copied from register slot `psrc` (or borrowed param -> stays SS_LENT)
                                             : i psk ( vec_at [i] . abs sk psrc )
-                                            ? & == psk SS_EMPTY & >= psrc n_alloca < psrc n_fixed {
+                                            ? & & == psk SS_EMPTY & >= psrc n_alloca < psrc n_fixed ! ( tv_vec_has_i chg_slots psrc ) {
                                                 // Owning (non-lent) parameter materialized into local slot `si`
                                                 : TvOp nop @ TvOp { OP_NEW psrc 0 }
                                                 ( vec_push [TvOp] ops nop )
@@ -5553,7 +5561,7 @@ $ `tv_core.nu`
                                         } {
                                             ? >= vs 0 {
                                                 : i vsk ( vec_at [i] . abs sk vs )
-                                                ? & == vsk SS_EMPTY & >= vs n_alloca < vs n_fixed {
+                                                ? & & == vsk SS_EMPTY & >= vs n_alloca < vs n_fixed ! ( tv_vec_has_i chg_slots vs ) {
                                                     : TvOp nop @ TvOp { OP_NEW vs 0 }
                                                     ( vec_push [TvOp] ops nop )
                                                     : b _o1 ( tv_step_abs abs nop )
@@ -6219,7 +6227,7 @@ $ `tv_core.nu`
                                     } {}
                                     : i sk ( vec_at [i] . abs sk vs )
                                     // Unsummarized param (SS_EMPTY) handed to sink: allocate & sink once so a second sink fails!
-                                    ? & == sk SS_EMPTY & >= vs n_alloca < vs n_fixed {
+                                    ? & & == sk SS_EMPTY & >= vs n_alloca < vs n_fixed ! ( tv_vec_has_i chg_slots vs ) {
                                         : TvOp nop @ TvOp { OP_NEW vs 0 }
                                         ( vec_push [TvOp] ops nop )
                                         : b _ok ( tv_step_abs abs nop )
@@ -6528,7 +6536,9 @@ $ `tv_core.nu`
                                 : i vs ( ll_map_get . meta reg_slot rr )
                                 ? >= vs 0 {
                                     : i sk ( vec_at [i] . abs sk vs )
-                                    ? == sk SS_LENT {
+                                    // (AGORA-1269: a parameter changed through its handle,
+                                    // the caller's, is handed back as a borrowed one is)
+                                    ? | == sk SS_LENT & == sk SS_EMPTY ( tv_vec_has_i chg_slots vs ) {
                                         // (AGORA-1104) a borrowed parameter handed back where the
                                         // function's summary says its result lends that parameter
                                         // (`lkind`, on every call): a view, which the callers bind
