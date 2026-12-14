@@ -2135,6 +2135,22 @@ $ `tv_core.nu`
     ^ ( __te_ch_bad )
 }
 
+// (AGORA-1263) A call's result made on its register and moved into a
+// binding's slot (`new t` then `copy y t`, `y` a variable's) that the chunk
+// `p` itself does not make: the move is the next chunk's, the binding's.
+@ __te_var_copy TeCtx c ( Vec TvOp ) p TvOp prev TvOp o → b {
+    ? ! & == . o kind OP_COPY < . o a . c nvars { ^ F } {}
+    ? ! & == . prev kind OP_NEW == . prev a . o b { ^ F } {}
+    : i n ( vec_len [TvOp] p )
+    : ~ i k 0
+    ~ < k n {
+        : TvOp q ( vec_at [TvOp] p k )
+        ? & & == . q kind OP_COPY == . q a . o a == . q b . o b { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
 // A failed pick, its reason in `bi`: 1 no prefix shadows the chunk, 2 the
 // sets of the one taken differ from its prefix's, 3 no prefix ends where
 // the body goes on, or keeps its promise there.
@@ -2155,7 +2171,10 @@ $ `tv_core.nu`
     }
     ? < m0 0 { ^ ( __te_ch_why 1 ) } {}
     : ~ i m2 m0
-    ~ & & < m2 ns ( __te_quiet . c j ( vec_at [TvOp] . st ops m2 ) ) ! ( __te_handover_at c . st ops m2 ) { = m2 + m2 1 }
+    // (AGORA-1263: nor past the move of a value just made into a
+    // variable's slot, which the next chunk's own `copy` shadows: a call's
+    // result bound to a temporary and moved into its binding)
+    ~ & & & < m2 ns ( __te_quiet . c j ( vec_at [TvOp] . st ops m2 ) ) ! ( __te_handover_at c . st ops m2 ) ! & > m2 0 ( __te_var_copy c p ( vec_at [TvOp] . st ops - m2 1 ) ( vec_at [TvOp] . st ops m2 ) ) { = m2 + m2 1 }
     // try from the longest down (from the fewest up for a given end)
     : ~ TeCh best ( __te_ch_why 3 )
     : ~ i cur ? want m0 m2
@@ -2659,11 +2678,42 @@ $ `tv_core.nu`
             } {}
             ? ! atend { ^ ra } {}
         } {}
-        ? ! atend {
-            ^ ( __te_bad c `a branch that is not at the end of a block with two successors` )
-        } {}
         : i na ( vec_at [i] . sk a n )
         : i nb ( vec_at [i] . sk b n )
+        ? ! atend {
+            // (AGORA-1263) a branch the graph does not make here: both arms
+            // placed from this point (`EmbE.ite` with walks of no step), as
+            // a branch whose arms make no drop operation compiles to an
+            // empty diamond, which the positions pass straight through
+            ? & ! ( __te_no_normal sk na ) ! ( __te_no_normal sk nb ) {
+                : i mcall0 ( vec_len [i] . c call_x )
+                : i mfree0 ( vec_len [i] . c free_x )
+                : i nwhy0 ( vec_len [String] . c why )
+                : TeR r1 ( __te_emb c sk g na ai ak k1 k2 want wi wk F ( vec_new [i] ) ( vec_new [i] ) )
+                ? . r1 ok {
+                    : TeR r2 ( __te_emb c sk g nb ai ak k1 k2 T . r1 ci . r1 ck F ( vec_new [i] ) ( vec_new [i] ) )
+                    ? & . r2 ok & == . r2 ci . r1 ci == . r2 ck . r1 ck {
+                        : ( Vec i ) c1 ( __te_union . r1 k1 . r2 k1 )
+                        : ( Vec i ) c2 ( __te_inter . r1 k2 . r2 k2 )
+                        : TeR f1 ( __te_emb c sk g na ai ak k1 k2 T . r1 ci . r1 ck T c1 c2 )
+                        ? . f1 ok {
+                            : TeR f2 ( __te_emb c sk g nb ai ak k1 k2 T . r1 ci . r1 ck T c1 c2 )
+                            ? . f2 ok {
+                                : i e ( __te_node c EAN_ITE 0 0 ( vec_new [i] ) ( vec_new [i] ) none . f1 e . f2 e )
+                                ( vec_put [i] . c e_a1i e ai )
+                                ( vec_put [i] . c e_a1k e ak )
+                                ( vec_put [i] . c e_a2i e ai )
+                                ( vec_put [i] . c e_a2k e ak )
+                                ^ @ TeR { T . r1 ci . r1 ck ( __te_copy c1 ) ( __te_copy c2 ) e }
+                            } {}
+                        } {}
+                    } {}
+                } {}
+                ( __te_regs_undo c mcall0 mfree0 )
+                : b _tw ( vec_truncate [String] . c why nwhy0 )
+            } {}
+            ^ ( __te_bad c `a branch that is not at the end of a block with two successors` )
+        } {}
         : b n1 ( __te_no_normal sk na )
         : b n2 ( __te_no_normal sk nb )
         : ~ i ord 0

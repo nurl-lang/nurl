@@ -2345,7 +2345,8 @@ drops = open(os.path.join(b, "Drops.lean"), encoding="utf-8").read()
 mi = re.search(r"def entry : Stmt := \.letcall 0 (\d+)", prog).group(1)
 body = re.search(r"def fn" + mi + r" : Fn :=\n(.*?)(?=\ndef |\Z)", prog, re.S).group(1)
 nvars = int(re.search(r"nvars := (\d+) \}", body).group(1))
-w = int(re.search(r"\.letcall (\d+) \d+ \[\] \(\.letv (\d+) \(\.var \1\)", body).group(2))
+wm = re.search(r"\.letcall (\d+) \d+ \[\] \(\.letv (\d+) \(\.var \1\)", body)
+w, t = int(wm.group(2)), int(wm.group(1))
 u = int(re.search(r"\.letv (\d+) \(\.new \.int\)", body).group(1))
 cfgs = drops.split("def dropCFGs", 1)[1].split("\n]\n", 1)[0]
 names = re.findall(r"^  -- (\S+)$", cfgs, re.M)
@@ -2355,7 +2356,8 @@ assert len(names) == len(sms), (names, sms)
 nv, m = sms[names.index("_nurl_main")]
 nv, m = int(nv), [int(x) for x in m.split(", ")]
 assert nv == nvars, f"the map counts {nv} variables, main's term {nvars}"
-assert sorted(x for x in m if x < nv) == sorted([w, u]), f"map {m}: w is {w}, u is {u}"
+# (AGORA-1263: and the call's temporary, whose register the result is made on)
+assert sorted(x for x in m if x < nv) == sorted([w, u, t]), f"map {m}: w is {w}, u is {u}, the call's temporary {t}"
 assert len(set(m)) == len(m), f"map {m} repeats a number"
 EOF2
 then ok "Phase D: the slot map names main's w and u as Program.lean does, the rest past its nvars (AGORA-1127)"
@@ -2533,11 +2535,14 @@ else bad "Phase D: an assumed function's slot map (certify rc $rc, verify rc $vr
 "$C" verify "$SM/slot_map_none_for_a_split_cursor.cert" --formal "$ROOT/formal" > "$SM/split_verify.out" 2>&1; vrc=$?
 # (AGORA-1258: `mk`'s local returned on one path, a slot with no drop flag,
 # validated too)
+# (AGORA-1263: main, a call's result moved into its binding, embeds beside
+# it; the split cursor's graph still has no map, so no drops_lowered)
 if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (3/3" "$SM/split.out" \
     && grep -q "^theorem drops_safe" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean" \
     && grep -q "^-- not embedded: __nurl_fn.f: its graph has no slot map$" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean" \
-    && ! grep -q "dropMaps\|drops_lowered" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean"; then
-    ok "Phase D: a cursor split at its assign: no slot map, drops_safe alone (AGORA-1127)"
+    && grep -q "^-- embedded: _nurl_main (fn2, graph 2)$" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean" \
+    && ! grep -q "drops_lowered" "$SM/slot_map_none_for_a_split_cursor.cert/Drops.lean"; then
+    ok "Phase D: a cursor split at its assign: no slot map, no drops_lowered; main embeds beside it (AGORA-1127, AGORA-1263)"
 else bad "Phase D: a split cursor's function has no slot map (certify rc $rc, verify rc $vrc)"; fi
 # A graph with no map does not keep the others from embedding: `sum` beside
 # the split cursor's `f` gets its record, `f`'s graph a map with no slot that
@@ -2547,7 +2552,8 @@ cp packages/nurl-cert/tests/slot_map_none_the_rest_embedded.nu "$SM/"
 "$C" verify "$SM/slot_map_none_the_rest_embedded.cert" --formal "$ROOT/formal" > "$SM/rest_verify.out" 2>&1; vrc=$?
 RD="$SM/slot_map_none_the_rest_embedded.cert/Drops.lean"
 if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (4/4" "$SM/rest.out" \
-    && grep -q "embedded: 1/4 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$SM/rest.out" \
+    && grep -q "embedded: 2/4 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$SM/rest.out" \
+    && grep -q "^-- embedded: _nurl_main (fn3, graph 3)$" "$RD" \
     && grep -q "^-- not embedded: __nurl_fn.f: its graph has no slot map$" "$RD" \
     && grep -q "^-- embedded: __nurl_fn.sum (fn2, graph 2)$" "$RD" \
     && grep -q "^  ⟨0, \[\]⟩,$" "$RD" \
@@ -3607,6 +3613,22 @@ if [ "$rc" = 0 ] && grep -q "^accepted" "$FM/cursor/out" && grep -q "term: Cert.
     && "$C" verify "$FM/cursor/raw_alias_read_through_a_cursor.cert" --formal "$ROOT/formal" --root "$FM/cursor" > "$FM/cursor/v" 2>&1; then
     ok "a mutable cursor over a raw alias (a view) is a copy of the view: certified, Cert.elab (AGORA-1253)"
 else bad "a mutable cursor over a raw alias certifies (AGORA-1253, rc $rc)"; sed 's/^/        /' "$FM/cursor/out" | head -6; fi
+# (AGORA-1263) A call's owned result bound to a core temporary and moved
+# into its binding: main is placed in its graph (Cert.drops_embedded).
+mkdir -p "$FM/callmove"; cp packages/nurl-cert/tests/call_result_moved_into_its_binding.nu "$FM/callmove/"
+( cd "$FM/callmove" && "$C" certify call_result_moved_into_its_binding.nu "${CA[@]}" ) > "$FM/callmove/out" 2>&1; rc=$?
+if [ "$rc" = 0 ] && grep -q "^-- embedded: _nurl_main " "$FM/callmove/call_result_moved_into_its_binding.cert/Drops.lean" \
+    && "$C" verify "$FM/callmove/call_result_moved_into_its_binding.cert" --formal "$ROOT/formal" --root "$FM/callmove" > "$FM/callmove/v" 2>&1; then
+    ok "Phase D: a call's result moved into its binding: main placed in its graph, the bundle verifies (AGORA-1263)"
+else bad "Phase D: a call's result moved into its binding embeds (AGORA-1263, rc $rc)"; grep "embedded" "$FM/callmove/out" "$FM/callmove/call_result_moved_into_its_binding.cert/Drops.lean" 2>/dev/null | head -4; fi
+# (AGORA-1263) Branches whose arms change only numbers compile to empty
+# diamonds: placed in place, both arms from the same point.
+mkdir -p "$FM/brs"; cp packages/nurl-cert/tests/branches_with_scalar_arms.nu "$FM/brs/"
+( cd "$FM/brs" && "$C" certify branches_with_scalar_arms.nu "${CA[@]}" ) > "$FM/brs/out" 2>&1; rc=$?
+if [ "$rc" = 0 ] && grep -q "^-- embedded: __nurl_fn.pick " "$FM/brs/branches_with_scalar_arms.cert/Drops.lean" \
+    && "$C" verify "$FM/brs/branches_with_scalar_arms.cert" --formal "$ROOT/formal" --root "$FM/brs" > "$FM/brs/v" 2>&1; then
+    ok "Phase D: branches with arms of numbers only, placed in place: pick in its graph, the bundle verifies (AGORA-1263)"
+else bad "Phase D: branches with arms of numbers only embed (AGORA-1263, rc $rc)"; grep "embedded" "$FM/brs/out" "$FM/brs/branches_with_scalar_arms.cert/Drops.lean" 2>/dev/null | head -4; fi
 # (AGORA-1258) Slots nurlc gives no drop flag, because it always moves
 # their value out (a local returned on one path, an option's and a result's
 # join slot, a local moved into one, a match arm's payload slot): tv walks

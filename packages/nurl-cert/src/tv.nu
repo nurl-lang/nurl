@@ -1971,6 +1971,54 @@ $ `tv_core.nu`
     ^ ( ll_map_get slot_idx ( string_data ( vec_at [String] load_src_ptr lsi ) ) )
 }
 
+// (AGORA-1263) Does nurlc name register `r` as a core temporary
+// (`; nurl.slot %rN #k <line>`: a call's result), the result of a call the
+// translation binds to that temporary: a function's, not a library call it
+// lowers itself (`tolean_lib_call`), whose result it binds to the binding?
+@ __tv_tmp_named LlFn f s r → b {
+    : String cal ( __tv_def_callee f r )
+    ? | == 0 ( string_len cal ) ( tolean_lib_call ( string_data cal ) ) { ^ F } {}
+    : i ns ( vec_len [String] . f slots )
+    : ~ i k 0
+    ~ < k ns {
+        : ( Vec String ) w ( string_split ( vec_at [String] . f slots k ) ` ` )
+        ? & & == ( vec_len [String] w ) 3 ( nc_is ( vec_at [String] w 0 ) r ) ( string_starts_with ( vec_at [String] w 1 ) `#` ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// (AGORA-1263) The core name of the function whose call defines register
+// `r` (`%r = call T @__nurl_fn.NAME(...)`), or ``.
+@ __tv_def_callee LlFn f s r → String {
+    : String pre ( string_from r )
+    ( string_push_str pre ` = ` )
+    : i nb ( vec_len [LlBlock] . f blocks )
+    : ~ i bi 0
+    ~ < bi nb {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks bi )
+        : ~ i li 0
+        ~ < li ( vec_len [String] . blk lines ) {
+            : String ln ( string_trim ( vec_at [String] . blk lines li ) )
+            ? ( string_starts_with ln ( string_data pre ) ) {
+                ?? ( string_index_of ln `@__nurl_fn.` ) {
+                    T at → {
+                        : String rest ( string_substr ln + at 11 - ( string_len ln ) + at 11 )
+                        ?? ( string_index_of rest `(` ) {
+                            T pe → { ^ ( string_substr rest 0 pe ) }
+                            F → { ^ ( string_new ) }
+                        }
+                    }
+                    F → { ^ ( string_new ) }
+                }
+            } {}
+            = li + li 1
+        }
+        = bi + bi 1
+    }
+    ^ ( string_new )
+}
+
 // (AGORA-1258) Is slot `sl` used only as itself: its alloca, whole loads
 // from it and whole stores into it (not of its own address)? Comments are
 // no use.
@@ -5465,9 +5513,27 @@ $ `tv_core.nu`
                                                 ~ < mi nm { ( vec_push [i] extras ( vec_at [i] mems mi ) ) = mi + mi 1 }
                                                 ( vec_set [( Vec i )] . meta slot_members si extras )
                                             } {
-                                                : TvOp nop @ TvOp { OP_NEW si 0 }
-                                                ( vec_push [TvOp] ops nop )
-                                                ? ! ( tv_step_abs abs nop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
+                                                // (AGORA-1263) a call's result nurlc names as a core
+                                                // temporary (`; nurl.slot %rN #k`): made on its
+                                                // register, then moved here, as the term binds it
+                                                // to the temporary and moves it into the binding
+                                                ? & ( __tv_tmp_named f sv ) < ( ll_map_get . meta reg_slot sv ) 0 {
+                                                    : i tvs ( __tv_get_vslot vslot_map total_slots sv abs )
+                                                    : TvOp tnop @ TvOp { OP_NEW tvs 0 }
+                                                    ( vec_push [TvOp] ops tnop )
+                                                    ? ! ( tv_step_abs abs tnop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
+                                                    : TvOp tcop @ TvOp { OP_COPY si tvs }
+                                                    ( vec_push [TvOp] ops tcop )
+                                                    ? ! ( tv_step_abs abs tcop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
+                                                    : TvOp toop @ TvOp { OP_OFF tvs 0 }
+                                                    ( vec_push [TvOp] ops toop )
+                                                    : b _to ( tv_step_abs abs toop )
+                                                    ( __tv_moved_to meta tvs si )
+                                                } {
+                                                    : TvOp nop @ TvOp { OP_NEW si 0 }
+                                                    ( vec_push [TvOp] ops nop )
+                                                    ? ! ( tv_step_abs abs nop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
+                                                }
                                             }
                                         } {
                                             ? >= vs 0 {
@@ -5525,22 +5591,38 @@ $ `tv_core.nu`
                                                         ( ll_map_set . meta reg_slot sv rv )
                                                         ( ll_map_set raw_bound sv 1 )
                                                     } {
-                                                        : TvOp nop @ TvOp { OP_NEW si 0 }
-                                                        ( vec_push [TvOp] ops nop )
-                                                        ? ! ( tv_step_abs abs nop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
-                                                        // (AGORA-1206: owned raw text stored into a slot of
-                                                        // another kind is that slot's owner from here: its
-                                                        // register carries the slot's group, so a later
-                                                        // hand-over of it meets the same owner, not a second)
-                                                        // (a virtual slot of the register's own, copied from the
-                                                        // slot: the slot reused later does not rename it)
-                                                        ? & sv_reg | ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache sv ) ( ll_map_has raw_sink_p sv ) {
-                                                            : i gv ( __tv_get_vslot vslot_map total_slots sv abs )
-                                                            : TvOp gcop @ TvOp { OP_COPY gv si }
-                                                            ( vec_push [TvOp] ops gcop )
-                                                            ? ! ( tv_step_abs abs gcop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
-                                                            ( ll_map_set . meta reg_slot sv gv )
-                                                        } {}
+                                                        // (AGORA-1263) a call's result nurlc names as a core
+                                                        // temporary: made on its register, then moved here
+                                                        ? & & sv_reg ( __tv_tmp_named f sv ) ! | ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache sv ) ( ll_map_has raw_sink_p sv ) {
+                                                            : i tvs ( __tv_get_vslot vslot_map total_slots sv abs )
+                                                            : TvOp tnop @ TvOp { OP_NEW tvs 0 }
+                                                            ( vec_push [TvOp] ops tnop )
+                                                            ? ! ( tv_step_abs abs tnop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
+                                                            : TvOp tcop @ TvOp { OP_COPY si tvs }
+                                                            ( vec_push [TvOp] ops tcop )
+                                                            ? ! ( tv_step_abs abs tcop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
+                                                            : TvOp toop @ TvOp { OP_OFF tvs 0 }
+                                                            ( vec_push [TvOp] ops toop )
+                                                            : b _to ( tv_step_abs abs toop )
+                                                            ( __tv_moved_to meta tvs si )
+                                                        } {
+                                                            : TvOp nop @ TvOp { OP_NEW si 0 }
+                                                            ( vec_push [TvOp] ops nop )
+                                                            ? ! ( tv_step_abs abs nop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
+                                                            // (AGORA-1206: owned raw text stored into a slot of
+                                                            // another kind is that slot's owner from here: its
+                                                            // register carries the slot's group, so a later
+                                                            // hand-over of it meets the same owner, not a second)
+                                                            // (a virtual slot of the register's own, copied from the
+                                                            // slot: the slot reused later does not rename it)
+                                                            ? & sv_reg | ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache sv ) ( ll_map_has raw_sink_p sv ) {
+                                                                : i gv ( __tv_get_vslot vslot_map total_slots sv abs )
+                                                                : TvOp gcop @ TvOp { OP_COPY gv si }
+                                                                ( vec_push [TvOp] ops gcop )
+                                                                ? ! ( tv_step_abs abs gcop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
+                                                                ( ll_map_set . meta reg_slot sv gv )
+                                                            } {}
+                                                        }
                                                     }
                                                 }
                                             }
