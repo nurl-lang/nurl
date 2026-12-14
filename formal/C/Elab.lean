@@ -1597,6 +1597,37 @@ def numIn (v : Option (List Nat)) (j : Nat) : Bool :=
 def sinkP (sm : Summary) (j : Nat) : Bool :=
   numIn (sm.val kSink) j || numIn (sm.val kKeeps) j
 
+/-- The summary's answers that say how a function's result may come from a
+    parameter: handed back as it was given (`ret_alias`, `retpass`,
+    `retptr`), lent from one (`lsrc`, `lkind`, `retlend`, `retpart`,
+    `retread`, `ret_borrow`), a closure or capture of one (`retclo`,
+    `retcap`, `retcloeff`), per call (`retdyn`), or a copy of its views
+    (`vcopies`). -/
+def staticDepKeys : List (List Nat) :=
+  [kRetAlias, [108, 115, 114, 99], kLkind, kRetlend, [114, 101, 116, 112, 97, 114, 116], kRetptr,
+   [114, 101, 116, 112, 97, 115, 115], [114, 101, 116, 114, 101, 97, 100], kRetdyn, kRetclo, [114, 101, 116, 99, 97, 112],
+   [114, 101, 116, 99, 108, 111, 101, 102, 102], [114, 101, 116, 95, 98, 111, 114, 114, 111, 119], [118, 99, 111, 112, 105, 101, 115]]
+
+/-- (AGORA-1270, the translator's `__static_view`) Does the result view
+    nothing the function was handed: `ret_unowned=1`, no `ret_owned`, the
+    walk answered `rviews=:`, no parameter, and the summary records no way
+    the result may come from a parameter (`staticDepKeys`: a raw text
+    handed back as given has `rviews=:` too)? (A global is a constant from
+    a literal: such a result is static text.) -/
+def staticViewB (sm : Summary) : Bool :=
+  (sm.val kRetOwned).isNone && sm.val kRetUnowned == some [49] && sm.val kRviews == some [58]
+    && staticDepKeys.all fun k => (sm.val k).isNone
+
+-- a literal handed back (`parse_err_msg`) is static text; a raw text
+-- handed back as given (`@ ident s x → s { ^ x }`) or lent from a
+-- parameter (`string_data`'s caller) is not, though its `rviews` is `:`
+example : staticViewB [enc "safe=1", enc "rviews=:", enc "ret_unowned=1", enc "body_done=1"] = true := by
+  decide +kernel
+example : staticViewB [enc "rviews=:", enc "ret_alias=0", enc "lsrc=0", enc "retptr=0",
+    enc "retpass=0", enc "ret_unowned=1", enc "lkind=1"] = false := by decide +kernel
+example : staticViewB [enc "rviews=:", enc "lsrc=0", enc "retlend=0", enc "ret_unowned=1"] = false := by
+  decide +kernel
+
 /-- Does `f` hand back a value that views what it was handed
     (`__borrowed`)? -/
 def borrowedB (sm : Summary) : Bool :=
@@ -2036,9 +2067,11 @@ def rawAliasB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (j y 
     of a literal into an immutable binding (`litViewB`): the literal's
     static text. (The translator adds `j` too for a
     call whose summary says its result is lent, `__borrowed`; the subset
-    has no other such call, `letCallOk`: `string_data` and `vec_at__str`
-    are such.) -/
-def viewVarStep (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (out : List Nat) : List Nat :=
+    has no other such call, `letCallOk`, but `string_data`'s and
+    `vec_at__str`'s, and (AGORA-1270) one whose summary says it hands back
+    static text, `stat`: `staticViewB` of the callee's summary.) -/
+def viewVarStep (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (stat : W → Bool)
+    (out : List Nat) : List Nat :=
   body.foldl (fun acc l => match l with
     | w0 :: j :: w2 :: op :: _ =>
       if w0 != kLet then acc
@@ -2046,7 +2079,7 @@ def viewVarStep (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (ou
         match idOf j with
         | some jj =>
           let fb := wordOf op
-          if !acc.contains jj && (fb == stringDataB || fb == vecAtStrB) then jj :: acc else acc
+          if !acc.contains jj && (fb == stringDataB || fb == vecAtStrB || stat op) then jj :: acc else acc
         | none => acc
       else if w2 == kUse then
         match idOf j, varOf op with
@@ -2057,11 +2090,12 @@ def viewVarStep (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (ou
     | _ => acc) out
 
 /-- `__view_vars`: passes until one adds nothing. -/
-def viewVars (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) : Nat → List Nat → List Nat
+def viewVars (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (stat : W → Bool) :
+    Nat → List Nat → List Nat
   | 0, out => out
   | n + 1, out =>
-    let o' := viewVarStep rvs body out
-    if o'.length == out.length then out else viewVars rvs body n o'
+    let o' := viewVarStep rvs body stat out
+    if o'.length == out.length then out else viewVars rvs body stat n o'
 
 /-- Variable `k`'s last `v` line: the first of `rvs`, the function's
     variables last to first (`CoreFn.rvars`, gathered so by the reader:
@@ -4968,13 +5002,16 @@ def opsOk (l : List W) : Bool :=
     `vec_at__…`. So the only calls whose result `__view_vars` and
     `__views_of` take for a view because the summary says so are
     `string_data`'s and `vec_at__str`'s, which both take for one by name
-    too. -/
+    too, and (AGORA-1270) one whose summary says it hands back static
+    text (`staticViewB`): `__view_vars` takes it for a view (`viewVars`'
+    `stat`), `__views_of` for a view of none of its arguments. -/
 def letCallOk (tops : List (List W)) (l : List W) : Bool :=
   match l with
   | kLet :: _ :: kCall :: f :: _ =>
     let fb := wordOf f
     fb == stringDataB || fb == vecAtStrB ||
-      (!(viewOutB.any (prefixN · fb) && !prefixN sliceFromVecB fb) && !borrowedB (sumOf tops f))
+      (!(viewOutB.any (prefixN · fb) && !prefixN sliceFromVecB fb) &&
+        (!borrowedB (sumOf tops f) || staticViewB (sumOf tops f)))
   | _ => true
 
 /-- Does every variable a closure's code names (a word `v<k>`, a `let`'s or
@@ -5257,7 +5294,8 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   if !(fn.body.all opsOk) then none
   if !(fn.body.all (letCallOk tops)) then none
   if !payloadFresh fn.body then none
-  let views := viewVars fn.rvars fn.body (fn.body.length + 1) (viewParamsOf sm fn (cloArgsN cl fn.name))
+  let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f)) (fn.body.length + 1)
+    (viewParamsOf sm fn (cloArgsN cl fn.name))
   let items ← match parseB (fn.body.length + 1) fn.body [] with
     | some (its, .eof, _) => some its
     | _ => none
@@ -5470,12 +5508,19 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
     | _ => false
   let sm := sumOf tops fn.name
   if sm.val kRetdyn == some [49] then none
-  if borrowedB sm then none
+  -- (AGORA-1270) raw text that views nothing the function was handed
+  -- (`ret_unowned=1`, no `rviews`): static or global text, a view that
+  -- depends on no binding (`__static_view`), lending nothing
+  let stat := fn.ret == kI8p && staticViewB sm
+  if borrowedB sm && !stat then none
   -- (AGORA-1193) a slice handed back is assumed only as nurlc marks it
   -- lent (`lentSig`): a borrow of the parameters `lkind` names
   let (own, lends) ← lentSig sm fn own slice
+  if stat && !lends.isEmpty then none
+  let (rt, own) := if stat then (Ty.slice .int, false) else (rt, own)
   if slice && own then none
-  let views := viewVars fn.rvars fn.body (fn.body.length + 1) (viewParamsOf sm fn (cloArgsN cl fn.name))
+  let views := viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f)) (fn.body.length + 1)
+    (viewParamsOf sm fn (cloArgsN cl fn.name))
   let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
     fn.np, none, tops, [], [], [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], []⟩

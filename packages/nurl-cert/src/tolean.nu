@@ -685,6 +685,27 @@ $ `coreir.nu`
     ^ ! | ( __eq rv `:` ) ( __eq rv `` )
 }
 
+// (AGORA-1270) Does `f`'s result view nothing it was handed: its summary
+// says `ret_unowned=1`, no `ret_owned`, and the walk answered `rviews=:`,
+// no parameter (an unanswered `rviews` is not taken), and it records no
+// way the result may come from a parameter (`__static_dep_keys`): a raw
+// text handed back as it was given (`ret_alias`, `retpass`, `retptr`), or
+// lent from one (`lsrc`, `lkind`, `retlend`, `retpart`, …), has `rviews=:`
+// too. A global is a constant from a literal, so such a result is static
+// text. `staticViewB` in C/Elab.lean is the same test.
+@ __static_view TlMod m s f → b {
+    ? ( __shas m f `ret_owned` ) { ^ F } {}
+    ? ! ( __eq ( __sval m f `ret_unowned` `` ) `1` ) { ^ F } {}
+    ? ! ( __eq ( __sval m f `rviews` `` ) `:` ) { ^ F } {}
+    : ( Vec String ) dk ( string_split ( string_from `ret_alias lsrc lkind retlend retpart retptr retpass retread retdyn retclo retcap retcloeff ret_borrow vcopies` ) ` ` )
+    : ~ i k 0
+    ~ < k ( vec_len [String] dk ) {
+        ? ( __shas m f ( string_data ( vec_at [String] dk k ) ) ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
 // view_deps: what `f`'s result may view, as A2 dependencies: `^k` the
 // elements' insides (`inner`), `k` its own buffer or handle (`view`,
 // `self`); `%k` (a copy of argument k's views) is not translated.
@@ -1814,7 +1835,9 @@ $ `coreir.nu`
                         } {}
                         ? ( __eq w2 `call` ) {
                             : s f ( __wd m p l 3 )
-                            ? | | | | ( __sw f `string_data` ) ( __sw f `slice_from_vec__` ) ( __sw f `vec_at__` ) ( __sw f `slice_at__` ) ( __borrowed m f ) {
+                            // (AGORA-1270: static text, `__static_view`,
+                            // views none of the arguments)
+                            ? | | | | ( __sw f `string_data` ) ( __sw f `slice_from_vec__` ) ( __sw f `vec_at__` ) ( __sw f `slice_at__` ) & ( __borrowed m f ) ! ( __static_view m f ) {
                                 ( vec_push [i] out j )
                                 = changed T
                             } {
@@ -6239,7 +6262,11 @@ $ `coreir.nu`
     }
     = lit_only & any_ret lit_only
     : s rv ( __sval m name `rviews` `:` )
-    ? & & bor | ( __eq rv `:` ) ( __eq rv `` ) ! lit_only {
+    // (AGORA-1270) a stub's signature (`check_locals` F) of a function
+    // whose summary says its text views nothing it was handed (static or
+    // global text): its body is not read, the summary is the stub's
+    : b stat_stub & ! check_locals ( __static_view m name )
+    ? & & & bor | ( __eq rv `:` ) ( __eq rv `` ) ! lit_only ! stat_stub {
         // lent, but from no parameter's storage: a copy of a view an
         // argument holds, not translated yet. (AGORA-980: one that hands
         // back only literals lends nothing, `Rhs.slit`.)
@@ -7298,7 +7325,13 @@ $ `coreir.nu`
     // assumes neither (C.Elab's fnStubElab: `.slice`, `borrowedB`). A slice
     // nurlc marks lent (AGORA-1193: `retlend`, `lkind`) is a borrow of the
     // parameters it names (__fn_sig_init), as a result aliasing one is.
-    ? & ( __sw ( string_data . t res_ty ) `(.slice` ) | . t res_own ( __borrowed m snm ) {
+    // (AGORA-1270) A view of nothing the function was handed (its summary's
+    // `ret_unowned=1` and no `rviews`, lending no parameter): static or
+    // global text, `→ s` of a literal. A view that depends on no binding,
+    // as a static block's (`Rhs.slit`, AGORA-1243), is the caller's to keep;
+    // the stub states it (`lends := []`).
+    : b static_view & & ! . t res_own ( __static_view m snm ) == 0 ( string_len ( __fn_lends t ) )
+    ? & ( __sw ( string_data . t res_ty ) `(.slice` ) | . t res_own & ( __borrowed m snm ) ! static_view {
         ^ @ !String String { F ( __u m p `stub: a result that views what the function was handed` ) }
     } {}
     : String params \ ( __fn_params m t )
