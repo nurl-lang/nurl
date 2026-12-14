@@ -670,18 +670,6 @@ $ `stdlib/fs/ext4.nu`
 // Zero bytes [from, end of its block) of the block holding byte `from`
 // in inode `n` (the tail past a new, shorter end of file), so a later
 // extension does not uncover them.
-@ __e4_zero_tail * Ext4Vol v Ext4Ino n i from → i {
-    : i boff & from - . v bs 1
-    ? == boff 0 { ^ 0 } {}
-    : E4Map m ( e4_bmap v n >> from . v bs_log )
-    ? < . m err 0 { ^ . m err } {}
-    ? | == . m pblk 0 . m unwritten { ^ 0 } {}
-    ? ! ( _e4_dev_read v . v scratch 0 . m pblk 1 ) { ^ ( fs_eio ) } {}
-    ( _e4_zero . v scratch boff - . v bs boff )
-    ( e4_data_forget v . m pblk 1 )
-    ? ! ( _e4_dev_write v . v scratch 0 . m pblk 1 ) { ^ ( fs_eio ) } {}
-    ^ 0
-}
 
 // Set the size of inode `ino` to `len`: blocks past the new end are
 // freed (and the tail of the last kept block zeroed); a longer size
@@ -699,17 +687,20 @@ $ `stdlib/fs/ext4.nu`
     : i size ( e4_isize n )
     ? < len size {
         : i keep >> + len - . v bs 1 . v bs_log
-        // The tail of the last kept block is zeroed, and the new size set,
-        // BEFORE any block is freed: a long cut commits in steps, and a
-        // crash between them is finished at the next mount from i_size —
-        // which must already be the size asked for.
-        : i z ( __e4_zero_tail v n len )
-        ? < z 0 { ^ z } {}
+        // The new size is set BEFORE any block is freed: a long cut commits
+        // in steps, and a crash between them is finished at the next mount
+        // from i_size — which must already be the size asked for. (The
+        // mount's orphan pass zeroes the kept tail too.)
         ( e4_iset_size n len )
         // An inode with no links is on the orphan list already (unlinked
         // while open): it stays there, and is not added a second time.
         : i rc ( e4_ext_truncate v n keep == ( e4_ilinks n ) 0 )
         ? < rc 0 { ^ rc } {}
+        // The tail of the last kept block, zeroed only once the cut has
+        // succeeded: a cut that fails and is rolled back must leave the
+        // file's bytes as they were.
+        : i z ( e4_zero_tail v n len )
+        ? < z 0 { ^ z } {}
     } {
         // (Converted or not, this operation ends in a commit.)
         : i rc2 ( e4_ensure_extents v n )
@@ -745,6 +736,11 @@ $ `stdlib/fs/ext4.nu`
 // short count the caller is told must be what a later commit publishes.
 @ __e4_write_at * Ext4Vol v Ext4Ino n i pos ( Slice u ) src → i {
     : i r ( __e4_write_body v n pos src )
+    // Refusals that change nothing (no room, checked before the tree is
+    // touched) leave the inode consistent with what was accepted. A
+    // failure that may have left the tree half-changed stops the volume
+    // (dead: nothing more is committed), so its state is never stored.
+    ? . v dead { ^ ? < r 0 r ( fs_eio ) } {}
     ( e4_touch v n )
     ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
     ^ r
@@ -1161,12 +1157,16 @@ $ `stdlib/fs/ext4.nu`
     ? < cm 0 { ^ cm } {}
     // The rename is on the medium; now the replaced target goes (it is
     // on the orphan list until it has).
+    // A failure there does not undo the rename, which is on the medium:
+    // the freeing is rolled back, the target stays on the orphan list for
+    // the next mount to finish, and the rename reports success.
     ? > later 0 {
         : Ext4Get tg2 ( e4_inode_get v later )
-        ? < . tg2 err 0 { ^ . tg2 err } {}
+        ? < . tg2 err 0 { ( e4_rollback v ) ^ 0 } {}
         : i fr ( __e4_free_ino v . tg2 n T )
-        ? < fr 0 { ^ fr } {}
-        ^ ( e4_commit v )
+        ? < fr 0 { ( e4_rollback v ) ^ 0 } {}
+        : i c2 ( e4_commit v )
+        ? < c2 0 { ( e4_rollback v ) ^ 0 } {}
     } {}
     ^ 0
 }

@@ -642,12 +642,8 @@ $ `stdlib/fs/ext4jbd.nu`
     : i maxlen ? unw 32767 32768
     ? | <= len 0 > len maxlen { ^ ( fs_einval ) } {}
     ? > + lblk len 4294967296 { ^ ( fs_efbig ) } {}
-    // An insert may take a block per level (splits) and one more (a new
-    // root level). Asked for up front, so that running out of room is
-    // refused BEFORE the tree is touched — never half-way, with a node
-    // allocated that nothing points at.
-    ? < ( e4_free_blocks v ) + ( __e4_ndepth v n 0 ) 2 { ^ ( fs_enospc ) } {}
     : ~ i tries 0
+    : ~ b reserved F
     ~ < tries 16 {
         = tries + tries 1
         : E4Path p ( __e4_descend v n lblk )
@@ -692,8 +688,17 @@ $ `stdlib/fs/ext4jbd.nu`
             ? == at 0 { ( __e4_fix_keys v n p lv lblk ) } {}
             ^ 0
         } {}
-        // Full. Split at the deepest level whose parent has room, or grow
-        // the tree when every level up to the root is full.
+        // Full. Splitting may take a block per level and one more for a new
+        // root level: asked for once, before the first block is taken, so
+        // running out of room is refused before the tree is touched —
+        // never half-way, with a node allocated that nothing points at.
+        // (An insert that merges or fits takes no block and needs none.)
+        ? ! reserved {
+            ? < ( e4_free_blocks v ) + ( __e4_ndepth v n 0 ) 2 { ^ ( fs_enospc ) } {}
+            = reserved T
+        } {}
+        // Split at the deepest level whose parent has room, or grow the
+        // tree when every level up to the root is full.
         : ~ i up lv
         ~ & > up 0 >= ( __e4_nent v n ( _e4_vi . p node up ) ) ( __e4_nmax v n ( _e4_vi . p node up ) ) { = up - up 1 }
         ? & == up 0 >= ( __e4_nent v n 0 ) ( __e4_nmax v n 0 ) {
@@ -998,6 +1003,22 @@ $ `stdlib/fs/ext4jbd.nu`
     ^ t
 }
 
+// Zero bytes [from, end of its block) of the block holding byte `from`
+// in inode `n` — the tail past a new, shorter end of file — so a later
+// extension does not uncover them.
+@ e4_zero_tail * Ext4Vol v Ext4Ino n i from → i {
+    : i boff & from - . v bs 1
+    ? == boff 0 { ^ 0 } {}
+    : E4Map m ( e4_bmap v n >> from . v bs_log )
+    ? < . m err 0 { ^ . m err } {}
+    ? | == . m pblk 0 . m unwritten { ^ 0 } {}
+    ? ! ( _e4_dev_read v . v scratch 0 . m pblk 1 ) { ^ ( fs_eio ) } {}
+    ( _e4_zero . v scratch boff - . v bs boff )
+    ( e4_data_forget v . m pblk 1 )
+    ? ! ( _e4_dev_write v . v scratch 0 . m pblk 1 ) { ^ ( fs_eio ) } {}
+    ^ 0
+}
+
 // ── the orphan list ─────────────────────────────────────────────────
 //
 // Inodes whose work is not finished — unlinked while still open, or in
@@ -1053,6 +1074,9 @@ $ `stdlib/fs/ext4jbd.nu`
 // a written one, splitting it into up to three. `cnt` must lie inside
 // one extent (the caller maps first).
 @ e4_ext_mark_written * Ext4Vol v Ext4Ino n i lblk i cnt → i {
+    // It changes an entry and then inserts up to two: the room those may
+    // need is asked for first, so a refusal leaves the tree as it was.
+    ? < ( e4_free_blocks v ) * 2 + ( __e4_ndepth v n 0 ) 2 { ^ ( fs_enospc ) } {}
     : E4Path p ( __e4_descend v n lblk )
     ? < . p err 0 { ^ . p err } {}
     : i lv - ( vec_len [i] . p node ) 1

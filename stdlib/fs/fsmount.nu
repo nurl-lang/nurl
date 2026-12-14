@@ -452,6 +452,9 @@ $ `stdlib/fs/ext4fmt.nu`
         ? ( __fsm_is_fat m ) { : i _c ( fatfs_close fh ) } { : i _d ( e4fs_close fh ) }
         ^ ( fs_emfile )
     } {}
+    // A directory may be listed through this handle: its listing ends
+    // with the mount points below `path`.
+    ( __fsm_set_dirpath h path )
     ^ h
 }
 

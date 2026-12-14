@@ -36,7 +36,10 @@ $ `stdlib/ext/env.nu`
 
 // Copy archive directory `src` into volume directory `dst`.
 @ copy_tree s src s dst → v {
-    : ( Vec String ) names ?? ( dir_list src ) { T v → v F _ → ( vec_new [String] ) }
+    : ~ ( Vec String ) names ( vec_new [String] )
+    : ~ b listed T
+    ?? ( dir_list src ) { T v → { = names v } F _ → { = listed F } }
+    ? ! listed { ( __fail `cannot list` src ) ^ } {}
     : ~ i k 0
     ~ < k ( vec_len [String] names ) {
         : s nm ( string_data ( vec_at [String] names k ) )

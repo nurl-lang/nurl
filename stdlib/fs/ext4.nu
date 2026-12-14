@@ -332,6 +332,8 @@ $ `stdlib/fs/ext4alloc.nu`
             ? ! dir {
                 : i rc2 ( e4_ext_truncate v n keep T )
                 ? < rc2 0 { ^ rc2 } {}
+                : i zt ( e4_zero_tail v n ( e4_isize n ) )
+                ? < zt 0 { ^ zt } {}
             } {}
             ( e4_iput32 n 20 0 )
             ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
