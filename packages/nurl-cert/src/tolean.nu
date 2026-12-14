@@ -7210,6 +7210,10 @@ $ `coreir.nu`
     ^ | | ( __stub_is_thru_intr f ) ( __stub_is_nonthru_intr f ) ( __eq f `thread_spawn_owned` )
 }
 
+// (AGORA-1263) Is core function `f` a library call the translation lowers
+// itself (its result bound to the binding, not to a temporary): tv's test.
+@ tolean_lib_call s f → b { ^ ( __lib_call_name f ) }
+
 // Classify rvalue at word offset `off` of line `l` in function `p` for a stub:
 // records own callees / closure interfaces in `callees` and sets `has_thru`
 // when an intrinsic changes elements through a borrow. Refuses (F) any
