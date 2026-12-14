@@ -458,6 +458,11 @@ $ `coreir.nu`
     // variable, then the variables v1 … v(n-2) of the tag chain
     // (`__dmatch`), innermost last
     ( Vec ( Vec i ) ) mch
+    // (AGORA-1250) each copy nurlc hands a raw-text `sink` parameter
+    // (`__nurl_sinkstr`), the term's buffer of the call's own: its call's
+    // source line, its argument position and its variable, three by three
+    // (`tolean_sink_copies`, for Drops.lean's slot maps)
+    ( Vec i ) scopy
 }
 
 // (temporaries bound before a statement: A2 variable, right-hand side)
@@ -4520,6 +4525,22 @@ $ `coreir.nu`
     ^ ( string_new )
 }
 
+// (AGORA-1250) Note the copy `a` nurlc hands argument `j` of the call on IR
+// row `r` (`__nurl_sinkstr`): the call's source line (the last `line` row
+// above it), `j` and `a`.
+@ __sink_copy_note TlMod m inout TlSt t i r i j i a → v {
+    : i p . t p
+    : ~ i q r
+    : ~ i ln -1
+    ~ & >= q 0 < ln 0 {
+        ? & >= ( __nw m p q ) 2 ( __eq ( __wd m p q 0 ) `line` ) { = ln ( __pint ( __wd m p q 1 ) ) } {}
+        = q - q 1
+    }
+    ( vec_push [i] . t scopy ln )
+    ( vec_push [i] . t scopy j )
+    ( vec_push [i] . t scopy a )
+}
+
 @ __call TlMod m inout TlSt t i r i off s rest i x0 → !String String {
     : i p . t p
     : s f ( __rw m t r off 1 )
@@ -4569,6 +4590,8 @@ $ `coreir.nu`
             = a ( __fresh t )
             ? & & vp g_tl_static ! g_tl_vals { ( vec_push [i] slits a ) } {
                 ( vec_push [i] texts a )
+                // (a `sink` parameter's: nurlc's `__nurl_sinkstr` copy, AGORA-1250)
+                ? != 0 & ( __vflags m fi j ) 4 { ( __sink_copy_note m t r j a ) } {}
                 ? vp {
                     : i tv ( __fresh t )
                     ( vec_push [i] vsrc a )
@@ -4624,6 +4647,7 @@ $ `coreir.nu`
                     = a ( __fresh t )
                     ( vec_push [i] tcdst a )
                     ( vec_push [i] texts a )
+                    ( __sink_copy_note m t r j a )
                 } {}
             }
         }
@@ -7669,7 +7693,7 @@ $ `coreir.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     ^ @ TlSt { ( vec_new [String] ) ( vec_len [i] . mm prog ) ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) }
 }
 
 // (AGORA-1127) Program function `p`'s variables as its term in Program.lean
@@ -7726,6 +7750,19 @@ $ `coreir.nu`
         = j + j 1
     }
     ^ @ A2Num { nm nvars F ids a2 }
+}
+
+// (AGORA-1250) The copies nurlc hands raw-text `sink` parameters in program
+// function `p` (`__nurl_sinkstr`), each its call's source line, its argument
+// position and its variable in `p`'s term, three by three: `p` translated
+// on a state of its own, as Program.lean's translation numbers it (empty
+// where the translation refuses it).
+@ tolean_sink_copies TlMod m i p → ( Vec i ) {
+    : ~ TlSt t ( __st_new m )
+    ?? ( __fn_lean m t p ) {
+        T _ → { ^ ( vec_clone [i] . t scopy ) }
+        F _ → { ^ ( vec_new [i] ) }
+    }
 }
 
 // The module of core IR `ir`, its base alone (`__mod_base`), and a

@@ -2454,6 +2454,8 @@ else bad "tv: a raw alias's slot names its owner's value (AGORA-1254)"; fi
 if tv_rc "$TP/tv_raw_alias_released_twice.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
     && tv_rc "$TP/tv_raw_slot_released_again_empty.llir" 0 "validated 2, unsupported 0, mismatch 0" \
     && tv_rc "$TP/tv_raw_slot_given_a_parameter.llir" 0 "unsupported: __nurl_fn.f: a raw text slot given a value not known to be fresh: %p into %a" \
+    && tv_rc "$TP/tv_raw_slot_given_a_parameter_through_a_forged_sinkstr.llir" 0 "unsupported: __nurl_fn.f: a raw text slot given a value not known to be fresh: %c into %a" \
+    && tv_rc "$TP/tv_raw_slot_given_a_parameter_through_nurlc_sinkstr.llir" 0 "validated 3, unsupported 0, mismatch 0" \
     && tv_rc "$TP/tv_raw_slot_nulled_after_release.llir" 0 "validated 2, unsupported 0, mismatch 0" \
     && tv_rc "$TP/tv_raw_fresh_stored_in_two_slots.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
     && tv_rc "$TP/tv_raw_slot_given_a_global.llir" 0 "a raw text slot given a value not known to be fresh: @byte into %a" \
@@ -2841,9 +2843,12 @@ else bad "Phase D: fib's calls' registers are registers"; grep "R := " "$SE" | h
 # Program.lean numbers it, and llen's literal, handed to slice_of_str's view
 # parameter, is its static text (`.slit`, a lent binding, AGORA-1243): llen
 # is placed. klen's literal, handed to a `sink`, is a buffer of the call's
-# own, which nurlc copies into a register no slot is: bound to a new value
-# no slot makes, no emitted `new` can shadow its ideal one, so the pass
-# before the body is read rules it out. keep, its raw `sink` parameter
+# own, which nurlc copies (`__nurl_sinkstr`) into a register: nurlc names it
+# (`; nurl.slot %rN ^<arg> <line>`, AGORA-1250), its `new` is the copy's
+# slot, read and copied into the argument handed over, and klen is placed.
+# Without those notes it is bound to a new value no slot makes, no emitted
+# `new` can shadow its ideal one, and the pass before the body is read rules
+# it out (the run with a nurlc that drops them). keep, its raw `sink` parameter
 # arriving as an owning parameter does (AGORA-1206), is placed. tlen's raw text
 # (`nurl_str_int`) is released through `__nurl_rawstr_release`, and tlen is
 # placed (AGORA-1206).
@@ -2882,18 +2887,35 @@ EOF
 "$C" certify "$EV/view_len.nu" "${CA[@]}" > "$EV/certify.out" 2>&1; rc=$?
 "$C" verify "$EV/view_len.cert" --formal "$ROOT/formal" > "$EV/verify.out" 2>&1; vrc=$?
 ED="$EV/view_len.cert/Drops.lean"
-if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 5/6 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$EV/certify.out" \
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 6/6 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$EV/certify.out" \
     && grep -q "(.letv 2 (.view 0) " "$EV/view_len.cert/Program.lean" \
     && grep -q "^-- embedded: __nurl_fn.vlen (fn1, graph 0)$" "$ED" \
     && grep -q "R := \[\], k0 := 1 }" "$ED" \
     && grep -q "^-- embedded: __nurl_fn.llen (fn2, graph 1)$" "$ED" \
     && grep -q "^-- embedded: __nurl_fn.tlen (fn3, graph 2)$" "$ED" \
     && grep -q "^-- embedded: __nurl_fn.keep (fn4, graph 3)$" "$ED" \
-    && grep -q "^-- not embedded: __nurl_fn.klen: variable 1 is bound to a new value no slot of the graph makes$" "$ED" \
+    && grep -q "^-- embedded: __nurl_fn.klen (fn5, graph 4)$" "$ED" \
     && grep -q "^-- embedded: _nurl_main (fn6, graph 5)$" "$ED" \
     && ! grep -q "SK.ofStmt does not read" "$ED"; then
-    ok "Phase D: vlen, its view binding read and its in parameter entered past the prelude, is placed; llen's literal, its static text, is placed; a new value no slot makes is ruled out before the body is read; tlen's raw text, released through __nurl_rawstr_release, and main are placed (AGORA-1127, AGORA-1130, AGORA-1187, AGORA-1206, AGORA-1243)"
-else bad "Phase D: view binding, stub and slotless new (certify rc $rc, verify rc $vrc)"; grep "embedded" "$ED" "$EV/certify.out"; fi
+    ok "Phase D: vlen, its view binding read and its in parameter entered past the prelude, is placed; llen's literal, its static text, is placed; klen's literal, copied for its sink, is placed; tlen's raw text, released through __nurl_rawstr_release, and main are placed (AGORA-1127, AGORA-1130, AGORA-1187, AGORA-1206, AGORA-1243, AGORA-1250)"
+else bad "Phase D: view binding, stub and sink copy (certify rc $rc, verify rc $vrc)"; grep "embedded" "$ED" "$EV/certify.out"; fi
+# The same program through a nurlc whose sink copies are not named: klen's
+# copy is a new value no slot makes, ruled out before the body is read.
+printf '#!/bin/sh\n"%s" "$@" | grep -v %s\n' "$NURLC" "'^  ; nurl.slot %r[0-9]* \\^'" > "$EV/nurlc_unnamed"
+chmod +x "$EV/nurlc_unnamed"; mkdir -p "$EV/un"; cp "$EV/view_len.nu" "$EV/un/"
+"$C" certify "$EV/un/view_len.nu" --nurlc "$EV/nurlc_unnamed" --formal "$ROOT/formal" > "$EV/un/certify.out" 2>&1; rc=$?
+if [ "$rc" = 0 ] && grep -q "embedded: 5/6 validated LLVM graphs" "$EV/un/certify.out" \
+    && grep -q "^-- not embedded: __nurl_fn.klen: variable 1 is bound to a new value no slot of the graph makes$" "$EV/un/view_len.cert/Drops.lean"; then
+    ok "Phase D: a sink copy nurlc does not name is a new value no slot makes, ruled out before the body is read (AGORA-1250)"
+else bad "Phase D: unnamed sink copy (certify rc $rc)"; grep "embedded" "$EV/un/certify.out" "$EV/un/view_len.cert/Drops.lean" 2>/dev/null; fi
+# The certify programs whose literal or view is copied for a sink: every
+# graph embeds (AGORA-1250).
+for n in view_copied_to_a_sink literal_copied_to_a_sink_then_read; do
+    if grep -q "embedded: \([0-9]*\)/\1 validated LLVM graphs" "$TMP/progs/$n/certify.out" \
+        && ! grep -q "not embedded" "$TMP/progs/$n/$n.cert/Drops.lean"; then
+        ok "Phase D: $n, its copy for the sink named by nurlc, embeds every graph (AGORA-1250)"
+    else bad "Phase D: $n embeds every graph"; grep "embedded" "$TMP/progs/$n/certify.out" "$TMP/progs/$n/$n.cert/Drops.lean" 2>/dev/null; fi
+done
 # A division's graph branches twice into a block that panics (by zero, and
 # the least value by -1), which the body's straight line never takes: the
 # search goes on into the one successor a returning block is reachable

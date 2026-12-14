@@ -2771,6 +2771,28 @@ $ `shape.nu`
 }
 
 // The core variable slot key `key` stands for in function `lf` / `cf`; -1: none.
+// (AGORA-1250) A register's slot key `r%rN` that nurlc notes `%rN ^<pos>
+// <line>` (`__nurl_sinkstr`'s copy for argument `pos` of a call on source
+// line `line`): line * 1024 + pos; -1 for any other key.
+@ __tv_copy_note String key LlFn lf → i {
+    ? | < ( string_len key ) 2 ! ( string_starts_with key `r` ) { ^ -1 } {}
+    : String rest ( string_substr key 1 - ( string_len key ) 1 )
+    : i ns ( vec_len [String] . lf slots )
+    : ~ i k 0
+    ~ < k ns {
+        : ( Vec String ) w ( string_split ( vec_at [String] . lf slots k ) ` ` )
+        ? & & == ( vec_len [String] w ) 3 ( string_eq ( vec_at [String] w 0 ) rest ) ( string_starts_with ( vec_at [String] w 1 ) `^` ) {
+            : s pw ( string_data ( vec_at [String] w 1 ) )
+            : i pos ( _tv_parse_uint ( nurl_str_slice pw 1 - ( nurl_str_len pw ) 1 ) )
+            : i ln ( _tv_parse_uint ( string_data ( vec_at [String] w 2 ) ) )
+            ? | | < pos 0 >= pos 1024 < ln 0 { ^ -1 } {}
+            ^ + * ln 1024 pos
+        } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
 @ __tv_key_var String key LlFn lf CoreFn cf → i {
     ? == 0 ( string_len key ) { ^ -1 } {}
     : String rest ( string_substr key 1 - ( string_len key ) 1 )
@@ -2883,12 +2905,36 @@ $ `shape.nu`
                 : ~ i fresh nv
                 : ( HashMap String i ) used ( map_new [String i] )
                 : i nsk ( vec_len [String] . r slot_keys )
+                // (AGORA-1250) the buffers the translation makes for nurlc's
+                // `__nurl_sinkstr` copies, read only where a note names one
+                : ~ ( Vec i ) scp ( vec_new [i] )
+                : ~ b scp_read F
                 : ~ i si 0
                 ~ < si nsk {
                     : i cv ( __tv_key_var ( vec_at [String] . r slot_keys si ) lf cf )
                     : i q ( core_bsearch . an ids cv )
                     : ~ i v -1
                     ? >= q 0 { = v ( vec_at [i] . an a2 q ) } {}
+                    // (AGORA-1250) a register nurlc notes `^<pos> <line>`: the
+                    // copy it hands argument `pos` of the call on source line
+                    // `line`, the term's buffer of the call's own
+                    : i cpl ( __tv_copy_note ( vec_at [String] . r slot_keys si ) lf )
+                    ? >= cpl 0 {
+                        ? ! scp_read { = scp ( tolean_sink_copies m p ) = scp_read T } {}
+                        : i ncp / ( vec_len [i] scp ) 3
+                        : ~ i ck 0
+                        : ~ i hits 0
+                        : ~ i cvv -1
+                        ~ < ck ncp {
+                            ? & == ( vec_at [i] scp * ck 3 ) / cpl 1024 == ( vec_at [i] scp + * ck 3 1 ) % cpl 1024 {
+                                = cvv ( vec_at [i] scp + * ck 3 2 )
+                                = hits + hits 1
+                            } {}
+                            = ck + ck 1
+                        }
+                        // (one call per line and position: two would be ambiguous)
+                        ? == hits 1 { = v cvv } {}
+                    } {}
                     : String vk ( string_new )
                     ( string_push_int vk v )
                     ? | < v 0 ( ll_map_has used ( string_data vk ) ) {
