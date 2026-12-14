@@ -145,6 +145,7 @@ nurl_cc_possible_root	mem	allocates, shares or releases memory of the process
 nurl_cc_reclaim_fds	fd	reads, writes, waits on or closes a descriptor or stream the program already holds (what it may reach is the class of the call that opened it)
 nurl_closure_clone	mem	allocates, shares or releases memory of the process
 nurl_closure_drop	mem	allocates, shares or releases memory of the process
+nurl_closure_drop_nonnull	mem	allocates, shares or releases memory of the process
 nurl_cond_wait_ms	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_count_byte	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_cpu_count	sys.info	reads facts about the host, the user or other processes
