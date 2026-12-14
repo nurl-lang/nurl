@@ -17,7 +17,7 @@
 // what the branches on the way to its access say, or by a range the loop
 // keeps.
 // Prints 1000, 45, 3, -1, 190, 20, 21, 480, 4, -1, 1017, 36, 8, -1, 6, 360,
-// 0, 105 and 27.
+// 0, 105, 27, 19 and 630.
 
 $ `stdlib/core/vec.nu`
 
@@ -119,7 +119,8 @@ $ `stdlib/core/vec.nu`
     ^ -1
 }
 
-@ cell_weight i c → i { ^ + c 1 }
+// (a function of the program's, named like the library's Vec helpers)
+@ vec_weight i c → i { ^ + c 1 }
 
 // a nest that calls a function of the program's: not copied whole, its
 // inner loop alone is
@@ -127,7 +128,7 @@ $ `stdlib/core/vec.nu`
     : ~ i s 0
     : ~ i y 0
     ~ < y n {
-        : i wt ( cell_weight y )
+        : i wt ( vec_weight y )
         : ~ i x 0
         ~ < x n {
             = s + s * wt ( vec_at [i] fb + * y w x )
@@ -186,6 +187,34 @@ $ `stdlib/core/vec.nu`
     ^ s
 }
 
+// an access inside a branch whose fact the guard cannot use (x < 2^62: no
+// end of a range reaches it) keeps its check, and the read before it still
+// runs unchecked: a range the guard does not take adds no test to it
+@ gather_guarded ( Vec i ) lut ( Vec i ) idx i n → i {
+    : ~ i s 0
+    : ~ i x 0
+    ~ < x n {
+        : i k ( vec_at [i] idx x )
+        ? < x 4611686018427387904 { = s + s ( vec_at [i] lut k ) } {}
+        = x + x 1
+    }
+    ^ s
+}
+
+// a nest whose outer read the guard cannot bound (an offset read from a
+// Vec): not copied whole; its inner loop is, with that offset fixed
+@ rows_sum ( Vec i ) data ( Vec i ) offs i n i w → i {
+    : ~ i s 0
+    : ~ i y 0
+    ~ < y n {
+        : i base ( vec_at [i] offs y )
+        : ~ i x 0
+        ~ < x w { = s + s ( vec_at [i] data + base x ) = x + x 1 }
+        = y + y 1
+    }
+    ^ s
+}
+
 // a counter that steps by 2: not copied
 @ every_other ( Vec i ) v → i {
     : ~ i s 0
@@ -237,5 +266,9 @@ $ `stdlib/core/vec.nu`
     ( nurl_println ( nurl_str_int ( spread g 10 10 9 -5 ) ) )
     ( nurl_println ( nurl_str_int ( wrap_sum g 3 25 ) ) )
     ( nurl_println ( nurl_str_int ( wrap_sum g 12 3 ) ) )
+    ( nurl_println ( nurl_str_int ( gather_guarded v idx 3 ) ) )
+    : ( Vec i ) offs ( vec_new [i] )
+    ( vec_push [i] offs 10 ) ( vec_push [i] offs 40 ) ( vec_push [i] offs 70 )
+    ( nurl_println ( nurl_str_int ( rows_sum g offs 3 5 ) ) )
     ^ 0
 }

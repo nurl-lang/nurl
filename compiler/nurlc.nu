@@ -132371,11 +132371,37 @@ unsafe @ __dce_print_range i from i to → v {
     ^ ( nurl_str_slice r + sp 1 - - ( strlen r ) sp 1 )
 }
 
+// An access the guard does not take leaves no test in it (CodeRabbit on
+// github#2858): the conditions an access's range adds, and the marks and
+// ranges kept for later accesses with them (`#r`, `#q`, `#iv`, `#ine`), are
+// noted under `#undo` and dropped with the test so far when the access is
+// not taken. The guard's lines stay; nothing reads them.
+@ __rv_undo_note s key → v {
+    ( nurl_sym_set g_rv_ic `#undo` ( nurl_str_cat3 ( nurl_sym_get g_rv_ic `#undo` ) ` ` key ) )
+}
+
+@ __rv_undo → v {
+    : s ks ( nurl_str_cat ( nurl_sym_get g_rv_ic `#undo` ) `` )
+    : i n ( strlen ks )
+    : ( Slice u ) kv ( slice_of_str ks )
+    : ~ i p 0
+    ~ < p n {
+        ? == ( slice_byte kv p ) 32 { = p + p 1 } {
+            : ~ i q p
+            ~ & < q n != ( slice_byte kv q ) 32 { = q + q 1 }
+            ( nurl_sym_set g_rv_ic ( nurl_str_slice ks p - q p ) `` )
+            = p q
+        }
+    }
+    ( nurl_sym_set g_rv_ic `#undo` `` )
+}
+
 // `x` in [-2^62, 2^62), once per value and loop.
 @ __rv_inr s x → v {
     : s key ( nurl_str_cat `#r` x )
     ? > ( nurl_sym_len g_rv_ic key ) 0 { ^ v } {}
     ( nurl_sym_set g_rv_ic key `1` )
+    ( __rv_undo_note key )
     ( __rv_inrange x )
 }
 
@@ -132384,6 +132410,7 @@ unsafe @ __dce_print_range i from i to → v {
     : s key ( nurl_str_cat `#q` x )
     ? > ( nurl_sym_len g_rv_ic key ) 0 { ^ v } {}
     ( nurl_sym_set g_rv_ic key `1` )
+    ( __rv_undo_note key )
     ( __rv_inrange30 x )
 }
 
@@ -132554,6 +132581,7 @@ unsafe @ __dce_print_range i from i to → v {
     : s key ( nurl_str_cat `#ine` sl )
     ? > ( nurl_sym_len g_rv_ic key ) 0 { ^ v } {}
     ( nurl_sym_set g_rv_ic key `1` )
+    ( __rv_undo_note key )
     : s c ( nurl_sym_get g_rv_ic ( nurl_str_cat `#ind` sl ) )
     // (frozen: a `:` binding of the body has no store ahead of the loop,
     // and a branch on an undefined value is undefined behaviour; the
@@ -133056,6 +133084,7 @@ unsafe @ __dce_print_range i from i to → v {
     ? ( seq ( nurl_sym_get g_rv_ic ( nurl_str_cat `#ik` sl ) ) `0` ) { = hi ( __rv_bin `sub` hi `1` ) } {}
     : s r ( nurl_str_cat3 slo ` ` hi )
     ( nurl_sym_set g_rv_ic key r )
+    ( __rv_undo_note key )
     ^ r
 }
 
@@ -133138,6 +133167,30 @@ unsafe @ __dce_print_range i from i to → v {
     ( nurl_sym_set g_rv_ic ( nurl_str_cat `#iB` sl ) bnd )
     ( nurl_sym_set g_rv_ic ( nurl_str_cat `#ik` sl ) kind )
     ^ T
+}
+
+// Does line ln call a function of the program's own (one not defined
+// under the library's stdlib/), as far as the module's names tell? A
+// generic instance, `vec_len__i64`, is read by its name up to the first
+// `__` past its start; a callee whose source is unknown counts as the
+// program's (a nest that calls one is versioned loop by loop: no more).
+@ __rv_user_call s ln → b {
+    : i cf ( nurl_str_find ln `@__nurl_fn.` )
+    ? < cf 0 { ^ F } {}
+    : ( Slice u ) lv ( slice_of_str ln )
+    : i n ( strlen ln )
+    : i p + cf 11
+    : i q ( __rv_name_end lv n p )
+    : s nm ( nurl_str_slice ln p - q p )
+    : ~ s sf ( nurl_sym_get g_vis_syms ( nurl_str_cat nm `__src_file` ) )
+    ? == 0 ( strlen sf ) {
+        : ~ i k 0
+        ~ & < k ( strlen nm ) == ( slice_byte ( slice_of_str nm ) k ) 95 { = k + k 1 }
+        : i us ( nurl_str_find ( nurl_str_slice nm k - ( strlen nm ) k ) `__` )
+        ? >= us 0 { = sf ( nurl_sym_get g_vis_syms ( nurl_str_cat ( nurl_str_slice nm 0 + k us ) `__src_file` ) ) } {}
+    } {}
+    ? == 0 ( strlen sf ) { ^ T } {}
+    ^ < ( nurl_str_find sf `stdlib/` ) 0
 }
 
 // May line ln of a loop be copied as text (see the section's head)?
@@ -133299,15 +133352,15 @@ unsafe @ __dce_print_range i from i to → v {
         ? ( seq ln exlab ) { = go F } {
             ? ! ( __rv_copies ln ) { ^ F } {}
             ? != 0 ( nurl_str_starts ln `loop_check_` ) { = inner T } {}
-            : i cf ( nurl_str_find ln `@__nurl_fn.` )
-            ? & >= cf 0 == 0 ( nurl_str_starts ( nurl_str_slice ln + cf 11 4 ) `vec_` ) { = ucall T } {}
+            ? ( __rv_user_call ln ) { = ucall T } {}
             = e + e 1
         }
     }
     // A loop with loops inside it is copied whole: not one that calls a
-    // function of the program's, which the copy would call twice over (a
-    // function called once is inlined where one called twice may not be,
-    // and the call then keeps the copy's checks: gameoflife's `neighbours`).
+    // function of the program's (__rv_user_call), which the copy would call
+    // twice over (a function called once is inlined where one called twice
+    // may not be, and the call then keeps the copy's checks: gameoflife's
+    // `neighbours`).
     ? & inner ucall { ^ F } {}
     = g_rv_inner inner
     = g_rv_be - e 1
@@ -133397,6 +133450,7 @@ unsafe @ __dce_print_range i from i to → v {
     ( nurl_sym_set g_rv_ic ( nurl_str_cat `#r` bval ) `1` )
     ( nurl_sym_set g_rv_ic `#civ` ( nurl_str_cat3 lo ` ` ( __rv_bin `sub` bval `1` ) ) )
     : ~ i nacc 0
+    : ~ i nall 0  // the accesses, taken or not
     : ~ b s30 F  // lo and B checked against 2^30 (a strided access)
     = j g_rv_bs
     ~ < j g_rv_be {
@@ -133407,6 +133461,9 @@ unsafe @ __dce_print_range i from i to → v {
             : s vr ( __rv_acc ln 1 )
             ( nurl_sym_set g_rv_ic `#am` `` )
             ( nurl_sym_set g_rv_ic `#ac0` `` )
+            ( nurl_sym_set g_rv_ic `#undo` `` )
+            : i acc0 g_rv_acc
+            = nall + nall 1
             : s c ( __rv_aff fd ls nx fv bst ix 0 )
             : s am ( nurl_sym_get g_rv_ic `#am` )
             : s ac0 ( nurl_sym_get g_rv_ic `#ac0` )
@@ -133495,10 +133552,18 @@ unsafe @ __dce_print_range i from i to → v {
                 ( nurl_sym_def g_rv_ax ( nurl_str_int j ) ix )
                 ( nurl_sym_def g_rv_al ( nurl_str_int j ) lnv )
                 = nacc + nacc 1
-            } {}
+            } {
+                // (not taken: its conditions go)
+                = g_rv_acc acc0
+                ( __rv_undo )
+            }
         } {}
         = j + j 1
     }
+    // A nest is copied whole only when the guard takes every access in it:
+    // an access it cannot bound may be one an inner loop's own guard would
+    // (that loop is then versioned alone, AGORA-1267, CodeRabbit).
+    ? & g_rv_inner != nacc nall { ^ F } {}
     ^ > nacc 0
 }
 

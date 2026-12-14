@@ -37,7 +37,9 @@
 #  (sum_to); and an index bounded by what the branches on the way to its
 #  access say, a remainder and an `&&` of compares (spread); and an
 #  index the loop keeps in a range, the guard testing where it starts
-#  (wrap_sum).
+#  (wrap_sum). An access the guard does not take adds no test to it
+#  (gather_guarded: its copy stays at -O2), and a nest whose outer read the
+#  guard cannot bound leaves its inner loop to be copied alone (rows_sum).
 #
 #  Exit 0 iff every assertion holds.
 # ============================================================
@@ -74,7 +76,7 @@ fn() {
 }
 cnt() { grep -cE -- "$2" "$1"; }
 
-for f in fill sum_prev first_at_least gather col_sum col_find paint block_find paint_weighted sum_to spread wrap_sum; do
+for f in fill sum_prev first_at_least gather col_sum col_find paint block_find paint_weighted sum_to spread wrap_sum gather_guarded rows_sum; do
     fn "$WORK/a.ll" "$f" > "$WORK/$f.ll"
     eq "$f: one guard" "$(cnt "$WORK/$f.ll" '^loop_check_[0-9]+\.rvg:$')" 1
     case "$f" in paint|block_find) heads=2 ;; *) heads=1 ;; esac
@@ -96,12 +98,13 @@ for f in paint block_find; do
     eq "$f: the nest's guard is ahead of its outer head" "$(cnt "$WORK/$f.ll" '^loop_check_1\.rvg:$')" 1
     eq "$f: its one access is stated" "$(cnt "$WORK/$f.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
 done
-eq "paint_weighted (calls cell_weight): the guard is the inner loop's" "$(cnt "$WORK/paint_weighted.ll" '^loop_check_1\.rvg:$')" 0
+eq "paint_weighted (calls vec_weight, the program's): the guard is the inner loop's" "$(cnt "$WORK/paint_weighted.ll" '^loop_check_1\.rvg:$')" 0
 eq "paint_weighted: its one access is stated" "$(cnt "$WORK/paint_weighted.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
 eq "sum_to (a ~ <= loop): its one access is stated" "$(cnt "$WORK/sum_to.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
 eq "spread (an index the branches bound): its one access is stated" "$(cnt "$WORK/spread.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
 eq "wrap_sum (an index the loop keeps in [0, 9]): its one access is stated" "$(cnt "$WORK/wrap_sum.ll" '^  call void @llvm.assume\(i1 %r[0-9]+\)$')" 1
 eq "wrap_sum: the guard tests where the index starts" "$(awk '/\.rvg:$/{on=1} on && /^loop_check_[0-9]+\.rv:$/{on=0} on && / = icmp slt i64 %r[0-9]+, 10$/{n++} END{print n+0}' "$WORK/wrap_sum.ll")" 1
+eq "rows_sum (an outer offset read from a Vec): the guard is the inner loop's" "$(cnt "$WORK/rows_sum.ll" '^loop_check_1\.rvg:$')" 0
 eq "spread: the guard narrows by the facts (select)" "$(awk '/\.rvg:$/{on=1} on && /^loop_check_[0-9]+\.rv:$/{on=0} on && / = select i1 /{n++} END{print (n>0)}' "$WORK/spread.ll")" 1
 fn "$WORK/a.ll" every_other > "$WORK/eo.ll"
 eq "every_other (a step of 2): no copy" "$(cnt "$WORK/eo.ll" '\.rvg?:$')" 0
@@ -147,7 +150,7 @@ elif build "$WORK/a.ll" "$WORK/prog"; then
     rc=$?
     out="$(tr '\n' ' ' < "$WORK/out.txt")"
     if [ "$rc" -ne 0 ]; then bad "the program exits 0" "exit $rc: $out"
-    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 480 4 -1 1017 36 8 -1 6 360 0 105 27 "; fi
+    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 480 4 -1 1017 36 8 -1 6 360 0 105 27 19 630 "; fi
 else
     bad "the program builds" "$(tail -3 "$WORK/build.log")"
 fi
@@ -159,7 +162,7 @@ fi
 # copy's: 2, 2, 2 and 4.)
 # shellcheck disable=SC2086  # (a flag list)
 if "$CLANG" -O2 -S -emit-llvm $OPAQUE_FLAGS -Wno-override-module "$WORK/a.ll" -o "$WORK/a.opt.ll" > "$WORK/opt.log" 2>&1; then
-    for e in fill:1 sum_prev:1 first_at_least:1 gather:3 col_sum:1 col_find:1 paint:1 block_find:1 paint_weighted:1 sum_to:1 spread:1 wrap_sum:1; do
+    for e in fill:1 sum_prev:1 first_at_least:1 gather:3 col_sum:1 col_find:1 paint:1 block_find:1 paint_weighted:1 sum_to:1 spread:1 wrap_sum:1 gather_guarded:3 rows_sum:2; do
         fn "$WORK/a.opt.ll" "${e%%:*}" > "$WORK/opt_${e%%:*}.ll"
         eq "${e%%:*} at -O2: the copy keeps no index check" \
             "$(cnt "$WORK/opt_${e%%:*}.ll" 'call .*@__nurl_fn\.__vec_index_panic_at__')" "${e#*:}"
