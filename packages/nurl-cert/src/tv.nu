@@ -5258,7 +5258,9 @@ $ `tv_core.nu`
                             } {}
                         } {}
                         ? >= es 0 {
-                            ? == ( vec_at [i] . abs sk es ) SS_LENT {
+                            // (…or a parameter changed through its handle, the
+                            // caller's as a borrowed one is: AGORA-1269)
+                            ? | == ( vec_at [i] . abs sk es ) SS_LENT ( tv_chg abs es ) {
                                 ^ ( __tv_res_unsup fname `a borrowed parameter moved into an aggregate` )
                             } {}
                             ? ( ll_map_has . meta reg_maybe elt ) {
@@ -5686,7 +5688,11 @@ $ `tv_core.nu`
                                         ( vec_set [i] . meta pend_src si -1 )
                                     } {
                                         ( vec_set [i] pend_agg si -1 )
-                                        ? & >= vs 0 == ( vec_at [i] . abs sk vs ) SS_LENT {
+                                        // (…or a parameter changed through its handle, the
+                                        // caller's: the copy hands its mark on, `SG_CHG`,
+                                        // whether or not the slot's flag is ever set -
+                                        // AGORA-1269, review of github#2844)
+                                        ? & >= vs 0 | == ( vec_at [i] . abs sk vs ) SS_LENT ( tv_chg abs vs ) {
                                             : TvOp cop @ TvOp { OP_COPY si vs }
                                             ( vec_push [TvOp] ops cop )
                                             : b _ok ( tv_step_abs abs cop )
@@ -6387,7 +6393,7 @@ $ `tv_core.nu`
                                         : s nul_s ? == pol 1 ( string_data f_val ) ( string_data t_val )
                                         ? & & != 0 ( nurl_str_eq nul_s `null` ) != 0 ( nurl_str_eq val_s want_v ) ! | ( ll_map_has . pinfo lviews want_v ) ( ll_map_has . pinfo mv_n want_v ) {
                                             : i v_rs ( ll_map_get . meta reg_slot want_v )
-                                            : b v_lent & >= v_rs 0 == ( vec_at [i] . abs sk v_rs ) SS_LENT
+                                            : b v_lent & >= v_rs 0 | == ( vec_at [i] . abs sk v_rs ) SS_LENT ( tv_chg abs v_rs )
                                             ? ! v_lent {
                                                 : ~ i hv ( ll_map_get . meta ret_own_slot want_v )
                                                 ? < hv 0 {
