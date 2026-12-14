@@ -16,9 +16,9 @@ $ `stdlib/fs/fatfs.nu`
 $ `stdlib/fs/fatfmt.nu`
 
 @ main → i {
-    : b c ( blkfile_create `/tmp/nurl_h483_fat.img` 8192 )
-    : b f ( fat_format `PROBE` )
-    : b m ( fat_mount T )
+    : i d ( blkfile_create `/tmp/nurl_h483_fat.img` 8192 )
+    : b f ( fat_format d `PROBE` )
+    : b m ( fat_mount d T )
     : i h ( fatfs_open `/a.bin` | | ( fo_rdwr ) ( fo_creat ) ( fo_trunc ) )
     : ( Vec u ) src ( vec_zeroed [u] 16 )
     : i w ( fatfs_write h src 8 9223372036854775800 )

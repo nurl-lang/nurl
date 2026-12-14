@@ -83,6 +83,7 @@ $ `stdlib/core/rcbox.nu`
     i hint  // where the next free-cluster search starts
     i free_count  // -1 = not known; nobody has counted and nobody lied
     i fsinfo_lba  // FAT32 only, 0 = none
+    i dev  // the block device it lives on (stdlib/hal/blockdev.nu)
     b rw
     b dirty  // FSInfo / metadata needs writing back
     // ── the sector cache ──
@@ -162,7 +163,7 @@ $ `stdlib/core/rcbox.nu`
     ? == ( __ci . v cdirty slot ) 0 { ^ T } {}
     : i lba ( __ci . v clba slot )
     ? < lba 0 { ^ T } {}
-    ? ! ( blk_write . v cbuf * slot ( blk_sector_size ) lba 1 ) { ^ F } {}
+    ? ! ( blk_write . v dev . v cbuf * slot ( blk_sector_size ) lba 1 ) { ^ F } {}
     : b _s ( vec_set [i] . v cdirty slot 0 )
     ^ T
 }
@@ -192,7 +193,7 @@ $ `stdlib/core/rcbox.nu`
         = k + k 1
     }
     ? ! ( __cache_writeback v victim ) { ^ - 0 1 } {}
-    ? ! ( blk_read . v cbuf * victim ( blk_sector_size ) lba 1 ) {
+    ? ! ( blk_read . v dev . v cbuf * victim ( blk_sector_size ) lba 1 ) {
         : b _e ( vec_set [i] . v clba victim - 0 1 )
         : b _g ( vec_set [i] . v cage victim 0 )
         ^ - 0 1
@@ -280,11 +281,11 @@ $ `stdlib/core/rcbox.nu`
 // The BPB, read straight off sector 0 with the block layer rather than
 // the cache — the cache does not exist yet, and the volume it would
 // belong to is what this is computing.
-@ __read_boot ( Vec u ) sec → b {
+@ __read_boot i dev ( Vec u ) sec → b {
     : ~ i k 0
     ( vec_clear [u] sec )
     ~ < k ( blk_sector_size ) { ( vec_push [u] sec # u 0 ) = k + k 1 }
-    ^ ( blk_read sec 0 0 1 )
+    ^ ( blk_read dev sec 0 0 1 )
 }
 
 @ __le16 ( Vec u ) b i off → i {
@@ -303,12 +304,12 @@ $ `stdlib/core/rcbox.nu`
 // half-mounted one: every field below is derived from the BPB, and a
 // BPB that does not describe a FAT volume produces numbers that address
 // arbitrary sectors.
-@ fat_mount b writable → b {
+@ fat_mount i dev b writable → b {
     ( fat_unmount )
-    ? ! ( blk_present ) { ^ F } {}
+    ? ! ( blk_present dev ) { ^ F } {}
 
     : ( Vec u ) sec ( vec_new [u] )
-    ? ! ( __read_boot sec ) { ^ F } {}
+    ? ! ( __read_boot dev sec ) { ^ F } {}
 
     : i bps ( __le16 sec 11 )
     : i spc ( fat_vb sec 13 )
@@ -337,7 +338,7 @@ $ `stdlib/core/rcbox.nu`
     ? == fat_secs 0 { ^ F } {}
     : i tot ? != tot16 0 tot16 tot32
     ? == tot 0 { ^ F } {}
-    ? > tot ( blk_sector_count ) { ^ F } {}
+    ? > tot ( blk_sector_count dev ) { ^ F } {}
 
     : i root_secs / + * root_ents ( fat_ent_size ) - ( blk_sector_size ) 1 ( blk_sector_size )
     : i fat_start rsvd
@@ -394,6 +395,7 @@ $ `stdlib/core/rcbox.nu`
     = . v fsinfo_lba ? && == ftype 32 && >= fsinfo 1 < fsinfo rsvd fsinfo 0
     = . v rw writable
     = . v dirty F
+    = . v dev dev
     ( __cache_init v )
     = g_vol_h vbox
     = g_vol ( shared_addr [FatVol] g_vol_h )
@@ -410,7 +412,7 @@ $ `stdlib/core/rcbox.nu`
     : *FatVol v ( fat_vol )
     : b _i ( fat_write_fsinfo )
     : b _f ( fat_cache_flush )
-    : b _d ( blk_flush )
+    : b _d ( blk_flush . v dev )
     // The mount ends: the global's volume (and its cache) goes.
     = g_vol 0
     = g_vol_h ( shared_null [FatVol] )
@@ -582,7 +584,7 @@ $ `stdlib/core/rcbox.nu`
     ( vec_clear [u] . v scratch )
     : ~ i k 0
     ~ < k nbytes { ( vec_push [u] . v scratch # u 0 ) = k + k 1 }
-    ^ ( blk_write . v scratch 0 lba . v spc )
+    ^ ( blk_write . v dev . v scratch 0 lba . v spc )
 }
 
 // Free a whole chain from `c`. Bounded by the cluster count: a chain
@@ -689,13 +691,13 @@ $ `stdlib/core/rcbox.nu`
 // reason this is not just a `blk_read`.
 @ fat_read_run * FatVol v s buf i lba i nsec → b {
     ? ! ( __cache_drop v lba nsec ) { ^ F } {}
-    ^ ( blk_read_raw buf lba nsec )
+    ^ ( blk_read_raw . v dev buf lba nsec )
 }
 
 @ fat_write_run * FatVol v s buf i lba i nsec → b {
     ? ! . v rw { ^ F } {}
     ? ! ( __cache_drop v lba nsec ) { ^ F } {}
-    ^ ( blk_write_raw buf lba nsec )
+    ^ ( blk_write_raw . v dev buf lba nsec )
 }
 
 // ── partial sectors, through the cache ──────────────────────────────

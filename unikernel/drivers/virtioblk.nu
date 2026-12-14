@@ -86,18 +86,22 @@ unsafe @ __phys ( Vec u ) v → i { ^ # i ( vec_data [u] v ) }
 
 unsafe @ __vq_phys Virtq q i off → i { ^ + # i ( vec_data [u] ( virtq_mem q ) ) off }
 
-// Find the first virtio-blk device the command line names and bring it
-// up. A null pointer means there is no such device — a fact about the
-// machine, not an error.
-unsafe @ vblk_open i qsize → *VirtioBlk {
+// Find the `which`-th virtio-blk device the command line names (from 0,
+// in the order the `virtio_mmio.device=` entries appear — the order
+// Unikraft numbers `bd0`, `bd1`, … in) and bring it up. A null pointer
+// means there is no such device — a fact about the machine, not an
+// error. A device that is there but will not come up still takes its
+// number: renumbering the disks after it would mount the wrong volume.
+unsafe @ vblk_open i which i qsize → *VirtioBlk {
     : s cl ( nurl_boot_cmdline )
     : i n ( virtio_mmio_count cl )
     : ~ i k 0
+    : ~ i seen 0
     ~ < k n {
         : VioMmioDev d ( virtio_mmio_from_cmdline cl k )
         ? == ( virtio_probe . d base ) ( vio_id_block ) {
-            : *VirtioBlk b ( __vblk_bring_up . d base qsize )
-            ? != # i b 0 { ^ b } {}
+            ? == seen which { ^ ( __vblk_bring_up . d base qsize ) } {}
+            = seen + seen 1
         } {}
         = k + k 1
     }

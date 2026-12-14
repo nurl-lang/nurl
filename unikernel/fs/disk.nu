@@ -80,10 +80,10 @@ unsafe @ __wallclock → i {
 
     : s mode ( __env_or `disk` `rw` )
     ? ( __streq mode `off` ) { ^ F } {}
-    ? ! ( blk_present ) { ^ F } {}
+    ? ! ( blk_present 0 ) { ^ F } {}
 
     : b want_rw ! ( __streq mode `ro` )
-    ? ( fat_mount want_rw ) {
+    ? ( fat_mount 0 want_rw ) {
         = g_state 1
         ( fatfs_set_time ( __wallclock ) )
         ^ T
@@ -93,8 +93,8 @@ unsafe @ __wallclock → i {
     // `disk=format` is the one case where writing a filesystem over
     // whatever is there is what the operator meant.
     ? ( __streq mode `format` ) {
-        ? ( fat_format `NURLDISK` ) {
-            ? ( fat_mount T ) {
+        ? ( fat_format 0 `NURLDISK` ) {
+            ? ( fat_mount 0 T ) {
                 = g_state 1
                 ( fatfs_set_time ( __wallclock ) )
                 ^ T
