@@ -103,6 +103,18 @@ theorem prod_bounds (m s : Int) (hm0 : 0 ≤ m) (hm : m < lim30)
   simp only [lim30] at *
   omega
 
+/-- `m · x` with both within `2^30` lies within `2^60`. -/
+theorem prod_bounds_abs (m x : Int) (hm : -lim30 ≤ m ∧ m < lim30) (hx : -lim30 ≤ x ∧ x < lim30) :
+    -(2^61) ≤ m * x ∧ m * x ≤ 2^61 := by
+  have l30 : lim30 = 1073741824 := rfl
+  have hx1 := hx.1; have hx2 := hx.2; have hm1 := hm.1; have hm2 := hm.2
+  rw [l30] at hx1 hx2 hm1 hm2
+  rcases Int.le_total 0 m with h | h
+  · exact prod_bounds m x h hm.2 (by rw [l30]; omega) (by rw [l30]; omega)
+  · have u : m * 1073741824 ≤ m * x := Int.mul_le_mul_of_nonpos_left h (by omega)
+    have l : m * x ≤ m * (-1073741824) := Int.mul_le_mul_of_nonpos_left h (by omega)
+    omega
+
 /-- A strided index `m * (iv + c0) + c1` (AGORA-1198: a row-major column,
 `y * w + x` with `y` the counter) is below the length the guard read. The
 guard tests the counter's first value `lo`, the bound `B`, `c0` and the
@@ -161,5 +173,195 @@ theorem stride_index_below_length (lo B c0 m c1 iv len : BitVec 64)
   by_cases a : 2 * (m * (iv + c0) + c1).toNat < 2 ^ 64 <;>
     by_cases b : 2 * len.toNat < 2 ^ 64 <;>
     simp only [a, b, ite_true, ite_false] at i0 il <;> omega
+
+/-! ## Ranges (AGORA-1267)
+
+An index that is not the counter plus an offset may still have a range the
+guard computes ahead of the loop: two words `lo ≤ x ≤ hi` (`InR`) that hold
+at every read of `x` in the body. A number or an invariant is its own range;
+a counter's is `[its least first value, its greatest bound - 1]`
+(`iv_counter`); a sum's, difference's or product's is computed from its
+operands' (`iv_add`, `iv_sub`, `iv_mul`), with each end a sum or difference
+reads checked within `[-2^62, 2^62)` and each factor and end of a product
+within `[-2^30, 2^30)`, so no end the guard computes wraps, nor does the
+value the loop computes. An index whose range has `lo ≥ 0` and
+`hi < len` (signed) is below `len` (`iv_index_below_length`): the copy's
+`llvm.assume(icmp ult idx, len)` holds. -/
+
+/-- `x` lies in `[lo, hi]`, words read as signed. -/
+def InR (lo hi x : BitVec 64) : Prop := lo.toInt ≤ x.toInt ∧ x.toInt ≤ hi.toInt
+
+/-- What `__rv_inrange` checks: `x` within `[-2^62, 2^62)`. -/
+def InLim (x : BitVec 64) : Prop := -lim ≤ x.toInt ∧ x.toInt < lim
+
+/-- What `__rv_inrange30` checks: `x` within `[-2^30, 2^30)`. -/
+def InLim30 (x : BitVec 64) : Prop := -lim30 ≤ x.toInt ∧ x.toInt < lim30
+
+/-- A number, or a value fixed for the loop, is its own range. -/
+theorem iv_point (x : BitVec 64) : InR x x x := ⟨Int.le_refl _, Int.le_refl _⟩
+
+/-- **A sum's range** is the sums of the ends, which do not wrap. -/
+theorem iv_add (alo ahi blo bhi a b : BitVec 64)
+    (h1 : InLim alo) (h2 : InLim ahi) (h3 : InLim blo) (h4 : InLim bhi)
+    (ha : InR alo ahi a) (hb : InR blo bhi b) :
+    InR (alo + blo) (ahi + bhi) (a + b) := by
+  simp only [InLim, InR, lim] at *
+  rw [toInt_add_exact _ _ (by omega) (by omega), toInt_add_exact _ _ (by omega) (by omega),
+    toInt_add_exact _ _ (by omega) (by omega)]
+  omega
+
+/-- **A difference's range**: the least minus the greatest, the greatest
+minus the least. -/
+theorem iv_sub (alo ahi blo bhi a b : BitVec 64)
+    (h1 : InLim alo) (h2 : InLim ahi) (h3 : InLim blo) (h4 : InLim bhi)
+    (ha : InR alo ahi a) (hb : InR blo bhi b) :
+    InR (alo - bhi) (ahi - blo) (a - b) := by
+  simp only [InLim, InR, lim] at *
+  rw [toInt_sub_exact _ _ (by omega) (by omega), toInt_sub_exact _ _ (by omega) (by omega),
+    toInt_sub_exact _ _ (by omega) (by omega)]
+  omega
+
+/-- A product of a factor and a value, each within `2^30`, as integers. -/
+theorem mul30 (m x : BitVec 64) (hm : InLim30 m) (hx : InLim30 x) :
+    (m * x).toInt = m.toInt * x.toInt := by
+  simp only [InLim30] at hm hx
+  have := prod_bounds_abs m.toInt x.toInt hm hx
+  exact toInt_mul_exact _ _ (by omega) (by omega)
+
+/-- **A product's range**, by a factor `m ≥ 0` fixed for the loop: the ends
+times `m`. -/
+theorem iv_mul (m lo hi x : BitVec 64) (hm : InLim30 m) (hm0 : 0 ≤ m.toInt)
+    (hlo : InLim30 lo) (hhi : InLim30 hi) (hx : InR lo hi x) :
+    InR (m * lo) (m * hi) (m * x) := by
+  have hx30 : InLim30 x := by simp only [InLim30, InR] at *; omega
+  rw [InR, mul30 _ _ hm hlo, mul30 _ _ hm hhi, mul30 _ _ hm hx30]
+  exact ⟨Int.mul_le_mul_of_nonneg_left hx.1 hm0, Int.mul_le_mul_of_nonneg_left hx.2 hm0⟩
+
+/-- **A counter's range.** In the body of a `~ <` loop the counter `i` is at
+least its first value (`step_keeps_start`) and below the bound `B` it is
+checked against; with every first value at least `slo` and every bound at
+most `bhi`, which the guard checks within `[-2^62, 2^62)`, `i` lies in
+`[slo, bhi - 1]`. -/
+theorem iv_counter (slo bhi B i : BitVec 64) (hb : InLim bhi)
+    (h1 : slo.toInt ≤ i.toInt) (h2 : i.toInt < B.toInt) (h3 : B.toInt ≤ bhi.toInt) :
+    InR slo (bhi - 1#64) i := by
+  have one : (1#64 : BitVec 64).toInt = 1 := by decide
+  simp only [InLim, InR, lim] at *
+  rw [toInt_sub_exact _ _ (by rw [one]; omega) (by rw [one]; omega), one]
+  omega
+
+/-- ... and of a `~ <=` loop's, checked `i ≤ B`: `[slo, bhi]`. -/
+theorem iv_counter_le (slo bhi B i : BitVec 64)
+    (h1 : slo.toInt ≤ i.toInt) (h2 : i.toInt ≤ B.toInt) (h3 : B.toInt ≤ bhi.toInt) :
+    InR slo bhi i := ⟨h1, by omega⟩
+
+/-- **An index whose range the guard checks is below the length**: `lo ≥ 0`
+and `hi < len` (both signed). -/
+theorem iv_index_below_length (lo hi x len : BitVec 64) (hx : InR lo hi x)
+    (g1 : 0 ≤ lo.toInt) (g2 : hi.toInt < len.toInt) : x.toNat < len.toNat := by
+  have i0 : 0 ≤ x.toInt := Int.le_trans g1 hx.1
+  have il : x.toInt < len.toInt := Int.lt_of_le_of_lt hx.2 g2
+  have := x.isLt; have := len.isLt
+  simp only [BitVec.toInt_eq_toNat_cond] at i0 il
+  by_cases a : 2 * x.toNat < 2 ^ 64 <;> by_cases b : 2 * len.toNat < 2 ^ 64 <;>
+    simp only [a, b, ite_true, ite_false] at i0 il <;> omega
+
+/-! ## Facts (AGORA-1267)
+
+What the branches on the way to an access say narrows an index's range:
+`? & >= dx 0 < dx W { … }` reaches its body only with `dx` in `[0, W - 1]`.
+A branch on a signed compare with a fixed value is a fact (`fact_slt`,
+`fact_sgt`); a fact on a sum or difference with a fixed value is one on its
+other operand (`fact_add`, `fact_sub`, `fact_rsub`, which hold in the words'
+ring whatever wraps); a range meets its facts (`iv_meet`, the guard's
+`select`s). A remainder by a number `k > 0` lies in `[-(k - 1), k - 1]`
+whatever is divided (`iv_srem`). -/
+
+/-- The greater of two words read as signed: the guard's `select (icmp sgt a b) a b`. -/
+def smax (a b : BitVec 64) : BitVec 64 := if b.toInt < a.toInt then a else b
+/-- The lesser: `select (icmp slt a b) a b`. -/
+def smin (a b : BitVec 64) : BitVec 64 := if a.toInt < b.toInt then a else b
+
+/-- **A fact narrows a range**: `x ∈ [lo, hi]` and `fl ≤ x ≤ fh` (what the
+branches on the way say) give `x ∈ [max lo fl, min hi fh]`. -/
+theorem iv_meet (lo hi fl fh x : BitVec 64) (hx : InR lo hi x)
+    (h1 : fl.toInt ≤ x.toInt) (h2 : x.toInt ≤ fh.toInt) :
+    InR (smax lo fl) (smin hi fh) x := by
+  simp only [InR, smax, smin] at *
+  constructor
+  · split <;> omega
+  · split <;> omega
+
+/-- `a < b` (signed), `b` within `2^62`: `a ≤ b - 1`. -/
+theorem fact_slt (a b : BitVec 64) (hb : InLim b) (h : a.toInt < b.toInt) :
+    a.toInt ≤ (b - 1#64).toInt := by
+  have one : (1#64 : BitVec 64).toInt = 1 := by decide
+  simp only [InLim, lim] at hb
+  rw [toInt_sub_exact _ _ (by rw [one]; omega) (by rw [one]; omega), one]; omega
+
+/-- `a > b` (signed), `b` within `2^62`: `b + 1 ≤ a`. -/
+theorem fact_sgt (a b : BitVec 64) (hb : InLim b) (h : b.toInt < a.toInt) :
+    (b + 1#64).toInt ≤ a.toInt := by
+  have one : (1#64 : BitVec 64).toInt = 1 := by decide
+  simp only [InLim, lim] at hb
+  rw [toInt_add_exact _ _ (by rw [one]; omega) (by rw [one]; omega), one]; omega
+
+/-- **A fact on a sum is one on its operand**: `a + c ∈ [L, H]` gives
+`a ∈ [L - c, H - c]` (`a` is `(a + c) - c` in the words' ring). -/
+theorem fact_add (a c L H : BitVec 64) (hL : InLim L) (hH : InLim H) (hc : InLim c)
+    (h : InR L H (a + c)) : InR (L - c) (H - c) a := by
+  have e : a = (a + c) - c := by bv_omega
+  rw [e]
+  exact iv_sub L H c c (a + c) c hL hH hc hc h (iv_point c)
+
+/-- ... `a - c ∈ [L, H]` gives `a ∈ [L + c, H + c]`. -/
+theorem fact_sub (a c L H : BitVec 64) (hL : InLim L) (hH : InLim H) (hc : InLim c)
+    (h : InR L H (a - c)) : InR (L + c) (H + c) a := by
+  have e : a = (a - c) + c := by bv_omega
+  rw [e]
+  exact iv_add L H c c (a - c) c hL hH hc hc h (iv_point c)
+
+/-- ... `c - a ∈ [L, H]` gives `a ∈ [c - H, c - L]`. -/
+theorem fact_rsub (a c L H : BitVec 64) (hL : InLim L) (hH : InLim H) (hc : InLim c)
+    (h : InR L H (c - a)) : InR (c - H) (c - L) a := by
+  have e : a = c - (c - a) := by bv_omega
+  rw [e]
+  exact iv_sub c c L H c (c - a) hc hc hL hH (iv_point c) h
+
+/-- **A remainder's range**: `x % k` (LLVM's `srem`, the sign of `x`) with
+`0 < k` lies in `[-(k - 1), k - 1]`. -/
+theorem iv_srem (x k : BitVec 64) (hk : 0 < k.toInt) :
+    -(k.toInt - 1) ≤ (x.srem k).toInt ∧ (x.srem k).toInt ≤ k.toInt - 1 := by
+  rw [BitVec.toInt_srem]
+  have a := Int.tmod_lt_of_pos x.toInt hk
+  have b := Int.lt_tmod_of_pos x.toInt hk
+  omega
+
+/-! ## Ranges a loop keeps (AGORA-1267)
+
+A slot the loop stores more than once may still stay in a range: an index
+that steps and wraps, `i + 40` and then `i - L` when `i ≥ L`, is in
+`[0, L - 1]` at the top of every round if it is there at the first. nurlc
+reads one round of the body with the slot in that range where the body
+starts (`__rv_ind`): a store gives the stored value's range (`iv_add`,
+`iv_sub`), a branch on a compare narrows it on each way out (`iv_meet`),
+ways that meet take the hull (`iv_hull`); every way back to the head
+within the range makes the range one each round keeps (`iv_inductive`). -/
+
+/-- **Where two ways meet**: a value in either range lies in their hull. -/
+theorem iv_hull (lo1 hi1 lo2 hi2 x : BitVec 64) (h : InR lo1 hi1 x ∨ InR lo2 hi2 x) :
+    InR (smin lo1 lo2) (smax hi1 hi2) x := by
+  simp only [InR, smin, smax] at *
+  rcases h with h | h <;> constructor <;> split <;> omega
+
+/-- **A range each round keeps** holds at every round: the slot's value at
+the top of round `n`, `f n`, is in `[lo, hi]` at the first round and every
+round that starts there ends there. -/
+theorem iv_inductive (lo hi : BitVec 64) (f : Nat → BitVec 64) (h0 : InR lo hi (f 0))
+    (hs : ∀ n, InR lo hi (f n) → InR lo hi (f (n + 1))) : ∀ n, InR lo hi (f n) := by
+  intro n
+  induction n with
+  | zero => exact h0
+  | succ n ih => exact hs n ih
 
 end D.RangeVersion

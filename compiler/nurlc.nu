@@ -131655,7 +131655,7 @@ unsafe @ __dce_print_range i from i to → v {
 //
 // So each function, as the module is written (__ir_write_function: its
 // flags folded, its looping body split, AGORA-1165), gets a second copy of
-// each such innermost loop, entered when one test ahead of it holds:
+// each such loop, entered when one test ahead of it holds:
 //
 //   br label %loop_check_N.rvg            (the loop's entry, as it was)
 //   loop_check_N.rvg:
@@ -131687,6 +131687,19 @@ unsafe @ __dce_print_range i from i to → v {
 // counter, and tests the column's first index, at lo, >= 0 and its last,
 // at B - 1, < the length (stride_index_below_length).
 //
+// A loop with loops inside it is copied whole, one guard ahead of the
+// nest (AGORA-1267): an inner `~ <` / `~ <=` loop whose counter starts
+// from a value stored just ahead of its head and steps by +1 has that
+// counter in [its least first value, its greatest bound - 1] in its body,
+// and an index that is no counter plus an offset has a range the guard
+// computes from such ranges, numbers and fixed values by sums,
+// differences and products by a fixed m ≥ 0 (__rv_iv): its least value
+// >= 0 and its greatest < the length (iv_index_below_length). gameoflife's
+// cell painting (an 8 × 8 block a cell) had its guard run on every row,
+// which kept LLVM from unrolling the block. A nest that calls a function of
+// the program's is not copied whole: the copy would call it a second time,
+// and a function called twice may no longer be inlined.
+//
 // Only what copies cleanly as text is copied: the loop's blocks, with
 // fresh registers (`%rN` past the function's last) and labels (`.rv`).
 // Not a loop with an alloca, a line with a comment after it, a call that
@@ -131705,6 +131718,9 @@ unsafe @ __dce_print_range i from i to → v {
 : ~ i g_rv_rst 0  // symtab: a slot → its stores in the loop (the step's not counted)
 : ~ i g_rv_rsl 0  // symtab: a slot → the loop line storing it (its last)
 : ~ i g_rv_ic 0  // symtab: an invariant → its value ahead of the loop
+: ~ i g_rv_fc 0  // symtab: an access's facts, `#l` / `#h` + a key → a bound (AGORA-1267)
+: ~ b g_rv_fon F  // __rv_iv narrows by g_rv_fc
+: ~ b g_rv_inner F  // the loop has loops inside it
 : ~ i g_rv_lc 0  // symtab: a Vec → its length ahead of the loop
 : ~ i g_rv_rn 0  // symtab: a loop register or label → its copy's name
 : ~ i g_rv_tyn 0  // symtab: the module's named types (`%T = type`), by name without `%` (__types_first)
@@ -131754,9 +131770,9 @@ unsafe @ __dce_print_range i from i to → v {
     : i q2 ( __fold_next + q1 1 e 10 )
     ? >= q2 e { ^ F } {}
     : ~ i qc q2
-    ? < ( __rv_mfind + q1 1 q2 ` = icmp slt i64 ` 3 ) 0 {
+    ? < ( __rv_mfind + q1 1 q2 ` = icmp sl` 3 ) 0 {
         = qc ( __fold_next + q2 1 e 10 )
-        ? | >= qc e < ( __rv_mfind + q2 1 qc ` = icmp slt i64 ` 3 ) 0 { ^ F } {}
+        ? | >= qc e < ( __rv_mfind + q2 1 qc ` = icmp sl` 3 ) 0 { ^ F } {}
     } {}
     // the branch, `  br i1 %c, label %body, label %exit`: the body runs to
     // the exit's label
@@ -132333,13 +132349,858 @@ unsafe @ __dce_print_range i from i to → v {
     ^ ``
 }
 
+// ── Ranges (AGORA-1267) ──
+// An index that is no counter plus an offset (__rv_aff) may still have a
+// range the guard can compute: lo ≤ x ≤ hi at every read of it in the
+// body, lo and hi values ahead of the loop. A number or an invariant is
+// its own range; the loop's counter lies in [its first value, B - 1]; an
+// inner `~ <` / `~ <=` loop's counter, read in that loop's body, in
+// [the least first value, the greatest bound - 1] (__rv_inner); a slot
+// the loop stores once on every path to the read has the stored value's
+// range; a sum or difference the sum or difference of the ends; a product
+// by a value m ≥ 0 fixed for the loop, the ends times m. Each end a sum or
+// difference reads is checked in [-2^62, 2^62), and each factor and end of
+// a product in [-2^30, 2^30), so no end the guard computes wraps
+// (formal/D/RangeVersion.lean, iv_add / iv_sub / iv_mul).
+
+// The ends of a range `lo hi`.
+@ __rv_iv_lo s r → s { ^ ( nurl_str_slice r 0 ( nurl_str_find r ` ` ) ) }
+
+@ __rv_iv_hi s r → s {
+    : i sp ( nurl_str_find r ` ` )
+    ^ ( nurl_str_slice r + sp 1 - - ( strlen r ) sp 1 )
+}
+
+// An access the guard does not take leaves no test in it (CodeRabbit on
+// github#2858): the conditions an access's range adds, and the marks and
+// ranges kept for later accesses with them (`#r`, `#q`, `#iv`, `#ine`), are
+// noted under `#undo` and dropped with the test so far when the access is
+// not taken. The guard's lines stay; nothing reads them.
+@ __rv_undo_note s key → v {
+    ( nurl_sym_set g_rv_ic `#undo` ( nurl_str_cat3 ( nurl_sym_get g_rv_ic `#undo` ) ` ` key ) )
+}
+
+@ __rv_undo → v {
+    : s ks ( nurl_str_cat ( nurl_sym_get g_rv_ic `#undo` ) `` )
+    : i n ( strlen ks )
+    : ( Slice u ) kv ( slice_of_str ks )
+    : ~ i p 0
+    ~ < p n {
+        ? == ( slice_byte kv p ) 32 { = p + p 1 } {
+            : ~ i q p
+            ~ & < q n != ( slice_byte kv q ) 32 { = q + q 1 }
+            ( nurl_sym_set g_rv_ic ( nurl_str_slice ks p - q p ) `` )
+            = p q
+        }
+    }
+    ( nurl_sym_set g_rv_ic `#undo` `` )
+}
+
+// `x` in [-2^62, 2^62), once per value and loop.
+@ __rv_inr s x → v {
+    : s key ( nurl_str_cat `#r` x )
+    ? > ( nurl_sym_len g_rv_ic key ) 0 { ^ v } {}
+    ( nurl_sym_set g_rv_ic key `1` )
+    ( __rv_undo_note key )
+    ( __rv_inrange x )
+}
+
+// `x` in [-2^30, 2^30), once per value and loop.
+@ __rv_inr30 s x → v {
+    : s key ( nurl_str_cat `#q` x )
+    ? > ( nurl_sym_len g_rv_ic key ) 0 { ^ v } {}
+    ( nurl_sym_set g_rv_ic key `1` )
+    ( __rv_undo_note key )
+    ( __rv_inrange30 x )
+}
+
+// A guard line `%r = op i64 x, y`; its register.
+@ __rv_bin s op s x s y → s {
+    : s r ( __rv_fresh )
+    ( __rv_pre ( nurl_str_cat4 r ` = ` op ( nurl_str_cat4 ` i64 ` x `, ` y ) ) )
+    ^ r
+}
+
+// The range of x where the body reads it (see above), `` when it has none
+// the section reads; narrowed by what the branches on the way to the access
+// say of it (g_rv_fc, __rv_fapply). Its lines go to the guard.
+@ __rv_iv s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s x i dep → s {
+    : s r ( __rv_iv0 fd ls nx fv bst x dep )
+    ? | ! g_rv_fon == 0 ( strlen r ) { ^ r } {}
+    ^ ( __rv_fapply fd ls nx fv bst x r )
+}
+
+@ __rv_iv0 s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s x i dep → s {
+    ? > dep 16 { ^ `` } {}
+    ? ( __rv_is_int x ) { ^ ( nurl_str_cat3 x ` ` x ) } {}
+    ? ! ( __rv_is_reg x ) { ^ `` } {}
+    : i d ( __rv_nx_def fv nx x )
+    ? < d 0 { ^ `` } {}
+    ? | < d g_rv_bs >= d g_rv_be {
+        : s v ( __rv_inv fd ls nx fv bst x 0 )
+        ? == 0 ( strlen v ) { ^ `` } {}
+        ^ ( nurl_str_cat3 v ` ` v )
+    } {}
+    : s rhs ( __rv_rhs ( __rv_ln fd ls d ) )
+    : s sl ( __rv_load_slot rhs `i64` )
+    ? > ( strlen sl ) 0 {
+        ? == ( __rv_nx_def fv nx sl ) g_rv_ivd { ^ ( nurl_str_cat ( nurl_sym_get g_rv_ic `#civ` ) `` ) } {}
+        : i ih ( nurl_sym_int g_rv_ic ( nurl_str_cat `#ih` sl ) )
+        ? >= ih 0 {
+            // (an inner loop's counter, read in that loop's body only)
+            ? | <= d ( nurl_sym_int g_rv_ic ( nurl_str_cat `#ib` sl ) ) >= d ( nurl_sym_int g_rv_ic ( nurl_str_cat `#ie` sl ) ) { ^ `` } {}
+            ^ ( __rv_iv_ctr fd ls nx fv bst sl + dep 1 )
+        } {}
+        : s v ( __rv_inv fd ls nx fv bst x 0 )
+        ? > ( strlen v ) 0 { ^ ( nurl_str_cat3 v ` ` v ) } {}
+        // a slot the loop keeps in a range of its own (__rv_ind)
+        ? ( __rv_ind fd ls nx fv bst sl ) {
+            : s r ( nurl_sym_get g_rv_ic ( nurl_str_cat `#ivl` x ) )
+            ? == 0 ( strlen r ) { ^ `` } {}
+            ( __rv_ind_entry sl rhs )
+            ^ ( nurl_str_cat r `` )
+        } {}
+        ? | != ( nurl_sym_int g_rv_rst sl ) 1 != ( __rv_nx_nst fv nx sl ) 1 { ^ `` } {}
+        ? ! ( __rv_slot_ok fd ls nx fv sl ) { ^ `` } {}
+        : i si ( nurl_sym_int g_rv_rsl sl )
+        ? ! ( __rv_dom fd ls bst si d ) { ^ `` } {}
+        ^ ( __rv_iv fd ls nx fv bst ( __rv_store_val ( __rv_ln fd ls si ) ) + dep 1 )
+    } {}
+    // a remainder by a number k > 0, `x % k` (srem, x's sign): within
+    // [-(k - 1), k - 1] whatever x is (iv_srem)
+    ? != 0 ( nurl_str_starts rhs `srem i64 ` ) {
+        : s ops ( nurl_str_slice rhs 9 - ( strlen rhs ) 9 )
+        : i cm ( nurl_str_find ops `, ` )
+        ? < cm 0 { ^ `` } {}
+        : s k ( nurl_str_slice ops + cm 2 - - ( strlen ops ) cm 2 )
+        ? | ! ( __rv_is_int k ) != 0 ( nurl_str_starts k `-` ) { ^ `` } {}
+        : i kv ( nurl_str_to_int k )
+        ? | < kv 1 > kv 1073741824 { ^ `` } {}
+        ^ ( nurl_str_cat3 ( nurl_str_int - 1 kv ) ` ` ( nurl_str_int - kv 1 ) )
+    } {}
+    : s op ( __rv_arith rhs )
+    ? == 0 ( strlen op ) { ^ `` } {}
+    : s ra ( __rv_iv fd ls nx fv bst ( __rv_opnd rhs 0 ) + dep 1 )
+    ? == 0 ( strlen ra ) { ^ `` } {}
+    : s rb ( __rv_iv fd ls nx fv bst ( __rv_opnd rhs 1 ) + dep 1 )
+    ? == 0 ( strlen rb ) { ^ `` } {}
+    : s alo ( __rv_iv_lo ra )
+    : s ahi ( __rv_iv_hi ra )
+    : s blo ( __rv_iv_lo rb )
+    : s bhi ( __rv_iv_hi rb )
+    : b pa ( seq alo ahi )
+    : b pb ( seq blo bhi )
+    ? ( seq op `mul` ) {
+        // (a factor fixed for the loop, m ≥ 0, times a range)
+        : ~ s m ``
+        : ~ s lo ``
+        : ~ s hi ``
+        ? pa { = m alo = lo blo = hi bhi } {
+            ? pb { = m blo = lo alo = hi ahi } { ^ `` }
+        }
+        ( __rv_inr30 m )
+        ( __rv_cmp `sge` m `0` )
+        ( __rv_inr30 lo )
+        ? ! ( seq lo hi ) { ( __rv_inr30 hi ) } {}
+        : s plo ( __rv_bin `mul` m lo )
+        ? ( seq lo hi ) { ^ ( nurl_str_cat3 plo ` ` plo ) } {}
+        ^ ( nurl_str_cat3 plo ` ` ( __rv_bin `mul` m hi ) )
+    } {}
+    ( __rv_inr alo )
+    ( __rv_inr blo )
+    ? ! pa { ( __rv_inr ahi ) } {}
+    ? ! pb { ( __rv_inr bhi ) } {}
+    ? ( seq op `add` ) {
+        : s slo ( __rv_bin `add` alo blo )
+        ? & pa pb { ^ ( nurl_str_cat3 slo ` ` slo ) } {}
+        ^ ( nurl_str_cat3 slo ` ` ( __rv_bin `add` ahi bhi ) )
+    } {}
+    : s dlo ( __rv_bin `sub` alo bhi )
+    ? & pa pb { ^ ( nurl_str_cat3 dlo ` ` dlo ) } {}
+    ^ ( nurl_str_cat3 dlo ` ` ( __rv_bin `sub` ahi blo ) )
+}
+
+// ── Ranges a loop keeps (AGORA-1267) ──
+// A slot the loop stores more than once may still stay in a range: an index
+// that steps and wraps, `= i + i 40  ? >= i L { = i - i L } {}`, is in
+// [0, L - 1] at the top of every round if it is there at the first. Read
+// over one round of the body, block by block in order, with the slot in
+// [0, C - 1] where the body starts: a read gives the slot's range there; a
+// store, the range of the value it stores (a number, a read, a sum or a
+// difference of such and a number); a branch on a compare of a read made
+// since the last store with a number narrows it on each way out (iv_meet);
+// where ways meet, their ranges' hull (iv_hull). If every way back to the
+// head leaves it in [0, C - 1], each round keeps it there (iv_inductive),
+// and the guard tests only its value where the loop starts. C is the
+// number of a compare of a read of the slot in the body; the body has no
+// loop inside it, and no edge goes back but to the head. Each read's range
+// is kept in g_rv_ic under `#ivl` + its register.
+
+// Keep the slot's range in [0, C - 1]: does each round of the body?
+@ __rv_ind s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s sl → b {
+    : s key ( nurl_str_cat `#ind` sl )
+    : s got ( nurl_sym_get g_rv_ic key )
+    ? > ( strlen got ) 0 { ^ ! ( seq got `0` ) } {}
+    ( nurl_sym_set g_rv_ic key `0` )
+    ? g_rv_inner { ^ F } {}
+    ? | == ( __rv_nx_def fv nx sl ) g_rv_ivd ! ( __rv_slot_ok fd ls nx fv sl ) { ^ F } {}
+    : ~ i j g_rv_bs
+    ~ < j g_rv_be {
+        : s rhs ( __rv_rhs ( __rv_ln fd ls j ) )
+        ? != 0 ( nurl_str_starts rhs `icmp s` ) {
+            : s tl ( nurl_str_slice rhs 5 - ( strlen rhs ) 5 )
+            : i sp ( nurl_str_find tl ` i64 ` )
+            : s ops ? < sp 0 `` ( nurl_str_slice tl + sp 5 - - ( strlen tl ) sp 5 )
+            : i cm ( nurl_str_find ops `, ` )
+            ? >= cm 0 {
+                : s a ( nurl_str_slice ops 0 cm )
+                : s k ( nurl_str_slice ops + cm 2 - - ( strlen ops ) cm 2 )
+                ? & & ( __rv_is_reg a ) ( __rv_is_int k ) == 0 ( nurl_str_starts k `-` ) {
+                    : i ad ( __rv_nx_def fv nx a )
+                    : i kv ( nurl_str_to_int k )
+                    ? & & & >= ad g_rv_bs < ad g_rv_be > kv 0 < kv 1099511627776 {
+                        ? ( seq ( __rv_load_slot ( __rv_rhs ( __rv_ln fd ls ad ) ) `i64` ) sl ) {
+                            ? ( __rv_ind_try fd ls bst sl kv F ) {
+                                ( __rv_ind_try fd ls bst sl kv T )
+                                ( nurl_sym_set g_rv_ic key ( nurl_str_int kv ) )
+                                ^ T
+                            } {}
+                        } {}
+                    } {}
+                } {}
+            } {}
+        } {}
+        = j + j 1
+    }
+    ^ F
+}
+
+// The guard's test of the slot's value where the loop starts: in [0, C - 1].
+// rd: a read of the slot as the body spells it.
+@ __rv_ind_entry s sl s rd → v {
+    : s key ( nurl_str_cat `#ine` sl )
+    ? > ( nurl_sym_len g_rv_ic key ) 0 { ^ v } {}
+    ( nurl_sym_set g_rv_ic key `1` )
+    ( __rv_undo_note key )
+    : s c ( nurl_sym_get g_rv_ic ( nurl_str_cat `#ind` sl ) )
+    // (frozen: a `:` binding of the body has no store ahead of the loop,
+    // and a branch on an undefined value is undefined behaviour; the
+    // range holds whatever the value is, the body storing the slot before
+    // it reads it)
+    : s e0 ( __rv_fresh )
+    : s e ( __rv_fresh )
+    ( __rv_pre ( nurl_str_cat3 e0 ` = ` rd ) )
+    ( __rv_pre ( nurl_str_cat3 e ` = freeze i64 ` e0 ) )
+    ( __rv_cmp `sge` e `0` )
+    ( __rv_cmp `slt` e c )
+}
+
+// The range [lo, hi] of a value in a round (a number, or a register tv
+// holds), as two numbers in vs; F when it has none.
+@ __rv_ind_val i tv s x ( Vec i ) vs → b {
+    ? ( __rv_is_int x ) {
+        : i k ( nurl_str_to_int x )
+        ( vec_put [i] vs 0 k ) ( vec_put [i] vs 1 k )
+        ^ T
+    } {}
+    : s r ( nurl_sym_get tv x )
+    ? == 0 ( strlen r ) { ^ F } {}
+    ( vec_put [i] vs 0 ( nurl_str_to_int ( __rv_iv_lo r ) ) )
+    ( vec_put [i] vs 1 ( nurl_str_to_int ( __rv_iv_hi r ) ) )
+    ^ T
+}
+
+// Does every round of the body keep the slot in [0, c - 1] (see above)?
+// rec: keep each read's range.
+@ __rv_ind_try s fd ( Vec i ) ls ( Vec i ) bst s sl i c b rec → b {
+    : i big 1099511627776  // 2^40: no number the reading adds wraps
+    : i nb ( vec_len [i] bst )
+    : ( Vec i ) elo ( vec_zeroed [i] nb )
+    : ( Vec i ) ehi ( vec_zeroed [i] nb )
+    : ( Vec i ) eset ( vec_zeroed [i] nb )
+    ( vec_put [i] ehi 0 - c 1 )
+    ( vec_put [i] eset 0 1 )
+    : s hd ( __rv_ln fd ls g_rv_k )
+    : s head ( nurl_str_slice hd 0 - ( strlen hd ) 1 )
+    : i tv ( nurl_sym_new )
+    : ( Vec i ) va ( vec_zeroed [i] 2 )
+    : ( Vec i ) vb ( vec_zeroed [i] 2 )
+    : ~ b ok T
+    : ~ i b 0
+    ~ & ok < b nb {
+        ? != 0 ( vec_at [i] eset b ) {
+            : ~ i lo ( vec_at [i] elo b )
+            : ~ i hi ( vec_at [i] ehi b )
+            : ~ s cur ``  // a read of the slot since its last store
+            : i to ? < + b 1 nb ( vec_at [i] bst + b 1 ) + g_rv_be 1
+            : ~ i j + ( vec_at [i] bst b ) 1
+            ~ & ok < j to {
+                : s ln ( __rv_ln fd ls j )
+                : s dv ( __rv_def ln )
+                : s rhs ( __rv_rhs ln )
+                ? > ( strlen dv ) 0 {
+                    ? ( seq ( __rv_load_slot rhs `i64` ) sl ) {
+                        : s rr ( nurl_str_cat3 ( nurl_str_int lo ) ` ` ( nurl_str_int hi ) )
+                        ( nurl_sym_set tv dv rr )
+                        ? rec { ( nurl_sym_set g_rv_ic ( nurl_str_cat `#ivl` dv ) rr ) } {}
+                        = cur dv
+                    } {
+                        : s op ( __rv_arith rhs )
+                        ? | ( seq op `add` ) ( seq op `sub` ) {
+                            ? & ( __rv_ind_val tv ( __rv_opnd rhs 0 ) va ) ( __rv_ind_val tv ( __rv_opnd rhs 1 ) vb ) {
+                                : i l1 ( vec_at [i] va 0 )
+                                : i h1 ( vec_at [i] va 1 )
+                                : i l2 ( vec_at [i] vb 0 )
+                                : i h2 ( vec_at [i] vb 1 )
+                                ? & & & > l1 - 0 big < h1 big > l2 - 0 big < h2 big {
+                                    : i nl ? ( seq op `add` ) + l1 l2 - l1 h2
+                                    : i nh ? ( seq op `add` ) + h1 h2 - h1 l2
+                                    ( nurl_sym_set tv dv ( nurl_str_cat3 ( nurl_str_int nl ) ` ` ( nurl_str_int nh ) ) )
+                                } {}
+                            } {}
+                        } {}
+                    }
+                } {
+                    ? ( seq ( __rv_store_ptr ln ) sl ) {
+                        ? ( __rv_ind_val tv ( __rv_store_val ln ) va ) {
+                            = lo ( vec_at [i] va 0 )
+                            = hi ( vec_at [i] va 1 )
+                            = cur ``
+                        } { = ok F }
+                    } {
+                        ? != 0 ( nurl_str_starts ln `  br label %` ) {
+                            : s t ( nurl_str_slice ln 12 - ( strlen ln ) 12 )
+                            = ok ( __rv_ind_edge bst t head b lo hi c elo ehi eset )
+                        } {
+                            ? != 0 ( nurl_str_starts ln `  br i1 %` ) {
+                                // `  br i1 %cn, label %T, label %F`
+                                : ( Slice u ) lv ( slice_of_str ln )
+                                : i n ( strlen ln )
+                                : i q ( __rv_name_end lv n 9 )
+                                : s cn ( nurl_str_slice ln 8 - q 8 )
+                                : s r1 ( nurl_str_slice ln q - n q )
+                                : ( Slice u ) rv ( slice_of_str r1 )
+                                : i n1 ( strlen r1 )
+                                : i t1 ( __rv_name_end rv n1 9 )
+                                : s tl ( nurl_str_slice r1 9 - t1 9 )
+                                : s r2 ( nurl_str_slice r1 t1 - n1 t1 )
+                                : s fl ( nurl_str_slice r2 9 - ( strlen r2 ) 9 )
+                                // (the compare, when it reads the slot since its last store)
+                                ( vec_put [i] va 0 lo ) ( vec_put [i] va 1 hi )
+                                ( vec_put [i] vb 0 lo ) ( vec_put [i] vb 1 hi )
+                                ? > ( strlen cur ) 0 { ( __rv_ind_split fd ls cn cur va vb ) } {}
+                                = ok & ( __rv_ind_edge bst tl head b ( vec_at [i] va 0 ) ( vec_at [i] va 1 ) c elo ehi eset ) ( __rv_ind_edge bst fl head b ( vec_at [i] vb 0 ) ( vec_at [i] vb 1 ) c elo ehi eset )
+                            } {
+                                // (anything else that ends a block: a return, a panic, leaves the loop)
+                            }
+                        }
+                    }
+                }
+                = j + j 1
+            }
+        } {}
+        = b + b 1
+    }
+    ( nurl_sym_free tv )
+    ^ ok
+}
+
+// A way out of block b to label t with the slot in [lo, hi]: back to the
+// head, within [0, c - 1]; to a later block of the body, met there; out of
+// the body, nothing; an empty range, no way.
+@ __rv_ind_edge ( Vec i ) bst s t s head i b i lo i hi i c ( Vec i ) elo ( Vec i ) ehi ( Vec i ) eset → b {
+    ? > lo hi { ^ T } {}
+    ? ( seq t head ) { ^ & >= lo 0 < hi c } {}
+    : i tb ( nurl_sym_int g_rv_blk t )
+    ? < tb 0 { ^ T } {}
+    ? <= tb b { ^ F } {}
+    ? == 0 ( vec_at [i] eset tb ) {
+        ( vec_put [i] elo tb lo ) ( vec_put [i] ehi tb hi ) ( vec_put [i] eset tb 1 )
+    } {
+        ? < lo ( vec_at [i] elo tb ) { ( vec_put [i] elo tb lo ) } {}
+        ? > hi ( vec_at [i] ehi tb ) { ( vec_put [i] ehi tb hi ) } {}
+    }
+    ^ T
+}
+
+// The slot's range on each way out of a branch on cn, a compare of cur (the
+// slot, read since its last store) with a number: va (true) and vb
+// (false), narrowed.
+@ __rv_ind_split s fd ( Vec i ) ls s cn s cur ( Vec i ) va ( Vec i ) vb → v {
+    : i dl ( __rv_ind_defl fd ls cn )
+    ? < dl 0 { ^ v } {}
+    : s rhs ( __rv_rhs ( __rv_ln fd ls dl ) )
+    ? == 0 ( nurl_str_starts rhs `icmp ` ) { ^ v } {}
+    : s tl ( nurl_str_slice rhs 5 - ( strlen rhs ) 5 )
+    : i sp ( nurl_str_find tl ` i64 ` )
+    ? < sp 0 { ^ v } {}
+    : s pr ( nurl_str_slice tl 0 sp )
+    : s ops ( nurl_str_slice tl + sp 5 - - ( strlen tl ) sp 5 )
+    : i cm ( nurl_str_find ops `, ` )
+    ? < cm 0 { ^ v } {}
+    ? ! ( seq ( nurl_str_slice ops 0 cm ) cur ) { ^ v } {}
+    : s k ( nurl_str_slice ops + cm 2 - - ( strlen ops ) cm 2 )
+    ? ! ( __rv_is_int k ) { ^ v } {}
+    : i kv ( nurl_str_to_int k )
+    ( __rv_ind_narrow pr kv va )
+    ( __rv_ind_narrow ( __rv_pneg pr ) kv vb )
+}
+
+// [v0, v1] narrowed by `x p k`.
+@ __rv_ind_narrow s p i k ( Vec i ) v → v {
+    : i lo ( vec_at [i] v 0 )
+    : i hi ( vec_at [i] v 1 )
+    ? & ( seq p `slt` ) > hi - k 1 { ( vec_put [i] v 1 - k 1 ) } {}
+    ? & ( seq p `sle` ) > hi k { ( vec_put [i] v 1 k ) } {}
+    ? & ( seq p `sgt` ) < lo + k 1 { ( vec_put [i] v 0 + k 1 ) } {}
+    ? & ( seq p `sge` ) < lo k { ( vec_put [i] v 0 k ) } {}
+    ? ( seq p `eq` ) {
+        ? < lo k { ( vec_put [i] v 0 k ) } {}
+        ? > hi k { ( vec_put [i] v 1 k ) } {}
+    } {}
+}
+
+// The line defining register x in the function, -1 if none (a linear
+// look back over the body, which defines it ahead of its use).
+@ __rv_ind_defl s fd ( Vec i ) ls s x → i {
+    : s pre ( nurl_str_cat3 `  ` x ` = ` )
+    : ~ i j g_rv_be
+    ~ >= j g_rv_bs {
+        ? != 0 ( nurl_str_starts ( __rv_ln fd ls j ) pre ) { ^ j } {}
+        = j - j 1
+    }
+    ^ -1
+}
+
+// ── Facts (AGORA-1267) ──
+// What the branches on the way to an access say: `? & >= dst_x 0 < dst_x W
+// { ( vec_put v dst … ) }` reaches the access only with dst_x in [0, W - 1].
+// From the access's block back, one block at a time while a block has one
+// predecessor in the body (the one line that branches to it), a branch on
+// a compare of a value with a number or an invariant is a fact on that
+// value (`a < b`: a ≤ b - 1, fact_slt; `a > b`: a ≥ b + 1, fact_sgt); a
+// branch on an `&&`'s or `||`'s join (a phi whose other incomings are all
+// the constant the branch rules out) follows the one way in that holds. A
+// fact on a sum or difference with an invariant is one on its other
+// operand (fact_add, fact_sub, fact_rsub), and one on a slot the loop
+// stores once ahead of every read is one on its stored value and on every
+// read of it so stored. __rv_iv narrows a range by them (iv_meet). They
+// hold where the access is, so they are an access's own: a counter's range,
+// kept for every access, is read without them.
+
+// The greater (`sgt`) or the lesser (`slt`) of a and b, in the guard.
+@ __rv_pick s pred s a s b → s {
+    ? ( seq a b ) { ^ ( nurl_str_cat a `` ) } {}
+    : s c ( __rv_fresh )
+    ( __rv_pre ( nurl_str_cat4 c ` = icmp ` pred ( nurl_str_cat4 ` i64 ` a `, ` b ) ) )
+    : s r ( __rv_fresh )
+    ( __rv_pre ( nurl_str_cat4 r ` = select i1 ` c ( nurl_str_cat4 `, i64 ` a `, i64 ` b ) ) )
+    ^ r
+}
+
+// A fact: the value under key lies in [lo, hi] (`` for no bound).
+@ __rv_fput s key s lo s hi → v {
+    ? > ( strlen lo ) 0 {
+        : s k ( nurl_str_cat `#l` key )
+        : s o ( nurl_sym_get g_rv_fc k )
+        ( nurl_sym_set g_rv_fc k ? == 0 ( strlen o ) lo ( __rv_pick `sgt` o lo ) )
+    } {}
+    ? > ( strlen hi ) 0 {
+        : s k ( nurl_str_cat `#h` key )
+        : s o ( nurl_sym_get g_rv_fc k )
+        ( nurl_sym_set g_rv_fc k ? == 0 ( strlen o ) hi ( __rv_pick `slt` o hi ) )
+    } {}
+}
+
+// r, the range of x, narrowed by the facts on x and, for a read of a slot
+// the loop stores once ahead of the read, on that slot.
+@ __rv_fapply s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s x s r → s {
+    : ~ s lo ( __rv_iv_lo r )
+    : ~ s hi ( __rv_iv_hi r )
+    : ~ s fl ( nurl_str_cat ( nurl_sym_get g_rv_fc ( nurl_str_cat `#l` x ) ) `` )
+    : ~ s fh ( nurl_str_cat ( nurl_sym_get g_rv_fc ( nurl_str_cat `#h` x ) ) `` )
+    : s sl ( __rv_fslot fd ls nx fv bst x )
+    ? > ( strlen sl ) 0 {
+        : s gl ( nurl_sym_get g_rv_fc ( nurl_str_cat `#l@` sl ) )
+        : s gh ( nurl_sym_get g_rv_fc ( nurl_str_cat `#h@` sl ) )
+        ? > ( strlen gl ) 0 { = fl ? == 0 ( strlen fl ) gl ( __rv_pick `sgt` fl gl ) } {}
+        ? > ( strlen gh ) 0 { = fh ? == 0 ( strlen fh ) gh ( __rv_pick `slt` fh gh ) } {}
+    } {}
+    ? & == 0 ( strlen fl ) == 0 ( strlen fh ) { ^ ( nurl_str_cat r `` ) } {}
+    ? > ( strlen fl ) 0 { = lo ( __rv_pick `sgt` lo fl ) } {}
+    ? > ( strlen fh ) 0 { = hi ( __rv_pick `slt` hi fh ) } {}
+    ^ ( nurl_str_cat3 lo ` ` hi )
+}
+
+// The slot x reads, when x is a read of a slot the loop stores once ahead
+// of it (its value is the store's in that round); `` for anything else.
+@ __rv_fslot s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s x → s {
+    ? ! ( __rv_is_reg x ) { ^ `` } {}
+    : i d ( __rv_nx_def fv nx x )
+    ? | < d g_rv_bs >= d g_rv_be { ^ `` } {}
+    : s sl ( __rv_load_slot ( __rv_rhs ( __rv_ln fd ls d ) ) `i64` )
+    ? == 0 ( strlen sl ) { ^ `` } {}
+    ? | != ( nurl_sym_int g_rv_rst sl ) 1 != ( __rv_nx_nst fv nx sl ) 1 { ^ `` } {}
+    ? ! ( __rv_slot_ok fd ls nx fv sl ) { ^ `` } {}
+    ? ! ( __rv_dom fd ls bst ( nurl_sym_int g_rv_rsl sl ) d ) { ^ `` } {}
+    ^ sl
+}
+
+// x's value, when it is fixed where the guard reads it (a number, an
+// invariant); `` for anything else.
+@ __rv_ivpoint s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s x → s {
+    ? ( __rv_is_int x ) { ^ ( nurl_str_cat x `` ) } {}
+    : b fon g_rv_fon
+    = g_rv_fon F
+    : s r ( __rv_iv fd ls nx fv bst x 0 )
+    = g_rv_fon fon
+    ? == 0 ( strlen r ) { ^ `` } {}
+    : s lo ( __rv_iv_lo r )
+    ? ( seq lo ( __rv_iv_hi r ) ) { ^ lo } {}
+    ^ ``
+}
+
+// e op p for a fact's end, `` for no bound.
+@ __rv_fend s op s e s p → s {
+    ? == 0 ( strlen e ) { ^ `` } {}
+    ( __rv_inr e )
+    ^ ( __rv_bin op e p )
+}
+
+// p - e for a fact's end, `` for no bound.
+@ __rv_frsub s p s e → s {
+    ? == 0 ( strlen e ) { ^ `` } {}
+    ( __rv_inr e )
+    ^ ( __rv_bin `sub` p e )
+}
+
+// The fact x ∈ [lo, hi], and what it says of the values x is made of.
+@ __rv_fadd s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s x s lo s hi i dep → v {
+    ? > dep 12 { ^ v } {}
+    ? ! ( __rv_is_reg x ) { ^ v } {}
+    ( __rv_fput x lo hi )
+    : i d ( __rv_nx_def fv nx x )
+    ? | < d g_rv_bs >= d g_rv_be { ^ v } {}
+    : s rhs ( __rv_rhs ( __rv_ln fd ls d ) )
+    : s sl ( __rv_fslot fd ls nx fv bst x )
+    ? > ( strlen sl ) 0 {
+        ( __rv_fput ( nurl_str_cat `@` sl ) lo hi )
+        ( __rv_fadd fd ls nx fv bst ( __rv_store_val ( __rv_ln fd ls ( nurl_sym_int g_rv_rsl sl ) ) ) lo hi + dep 1 )
+        ^ v
+    } {}
+    : s op ( __rv_arith rhs )
+    ? | ( seq op `add` ) ( seq op `sub` ) {} { ^ v }
+    // Through a sum or difference only with both ends known (each fact so
+    // far on x met): the words wrap, so `a + 1 ≤ -1` alone says nothing of
+    // a (a = 2^63 - 1); a two-sided range within 2^62 does (fact_add).
+    : s fl ( nurl_sym_get g_rv_fc ( nurl_str_cat `#l` x ) )
+    : s fh ( nurl_sym_get g_rv_fc ( nurl_str_cat `#h` x ) )
+    ? | == 0 ( strlen fl ) == 0 ( strlen fh ) { ^ v } {}
+    : s a ( __rv_opnd rhs 0 )
+    : s b ( __rv_opnd rhs 1 )
+    : s pb ( __rv_ivpoint fd ls nx fv bst b )
+    ? > ( strlen pb ) 0 {
+        // a + b ∈ [lo, hi]: a ∈ [lo - b, hi - b]; a - b: a ∈ [lo + b, hi + b]
+        ( __rv_inr pb )
+        : s nop ? ( seq op `add` ) `sub` `add`
+        ( __rv_fadd fd ls nx fv bst a ( __rv_fend nop fl pb ) ( __rv_fend nop fh pb ) + dep 1 )
+        ^ v
+    } {}
+    : s pa ( __rv_ivpoint fd ls nx fv bst a )
+    ? == 0 ( strlen pa ) { ^ v } {}
+    ( __rv_inr pa )
+    ? ( seq op `add` ) {
+        ( __rv_fadd fd ls nx fv bst b ( __rv_fend `sub` fl pa ) ( __rv_fend `sub` fh pa ) + dep 1 )
+    } {
+        // a - b ∈ [lo, hi], a fixed: b ∈ [a - hi, a - lo]
+        ( __rv_fadd fd ls nx fv bst b ( __rv_frsub pa fh ) ( __rv_frsub pa fl ) + dep 1 )
+    }
+}
+
+// The compare's negation: what the branch's other way says.
+@ __rv_pneg s p → s {
+    ? ( seq p `slt` ) { ^ `sge` } {}
+    ? ( seq p `sge` ) { ^ `slt` } {}
+    ? ( seq p `sle` ) { ^ `sgt` } {}
+    ? ( seq p `sgt` ) { ^ `sle` } {}
+    ? ( seq p `eq` ) { ^ `ne` } {}
+    ? ( seq p `ne` ) { ^ `eq` } {}
+    ^ ``
+}
+
+// a p b with its sides swapped: b p' a.
+@ __rv_pswap s p → s {
+    ? ( seq p `slt` ) { ^ `sgt` } {}
+    ? ( seq p `sgt` ) { ^ `slt` } {}
+    ? ( seq p `sle` ) { ^ `sge` } {}
+    ? ( seq p `sge` ) { ^ `sle` } {}
+    ^ p
+}
+
+// The fact `a p b` (signed), b fixed: on a.
+@ __rv_fcmp1 s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s p s a s pb i dep → v {
+    ( __rv_inr pb )
+    ? ( seq p `slt` ) { ( __rv_fadd fd ls nx fv bst a `` ( __rv_bin `sub` pb `1` ) dep ) ^ v } {}
+    ? ( seq p `sle` ) { ( __rv_fadd fd ls nx fv bst a `` pb dep ) ^ v } {}
+    ? ( seq p `sgt` ) { ( __rv_fadd fd ls nx fv bst a ( __rv_bin `add` pb `1` ) `` dep ) ^ v } {}
+    ? ( seq p `sge` ) { ( __rv_fadd fd ls nx fv bst a pb `` dep ) ^ v } {}
+    ? ( seq p `eq` ) { ( __rv_fadd fd ls nx fv bst a pb pb dep ) ^ v } {}
+}
+
+// What the branch on c says, taken its true way (pol) or its false one.
+@ __rv_fcond s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s c b pol i dep → v {
+    ? > dep 24 { ^ v } {}
+    ? ! ( __rv_is_reg c ) { ^ v } {}
+    : i d ( __rv_nx_def fv nx c )
+    ? | < d g_rv_bs >= d g_rv_be { ^ v } {}
+    : s rhs ( __rv_rhs ( __rv_ln fd ls d ) )
+    : i rn ( strlen rhs )
+    ? != 0 ( nurl_str_starts rhs `icmp ` ) {
+        // `icmp p i64 a, b`
+        : s tl ( nurl_str_slice rhs 5 - rn 5 )
+        : i sp ( nurl_str_find tl ` i64 ` )
+        ? < sp 0 { ^ v } {}
+        : s pr0 ( nurl_str_slice tl 0 sp )
+        : s ops ( nurl_str_slice tl + sp 5 - - ( strlen tl ) sp 5 )
+        : i cm ( nurl_str_find ops `, ` )
+        ? < cm 0 { ^ v } {}
+        : s a ( nurl_str_slice ops 0 cm )
+        : s bb ( nurl_str_slice ops + cm 2 - - ( strlen ops ) cm 2 )
+        : s pr ? pol pr0 ( __rv_pneg pr0 )
+        ? | == 0 ( strlen pr ) ( seq pr `ne` ) { ^ v } {}
+        : s pb ( __rv_ivpoint fd ls nx fv bst bb )
+        ? > ( strlen pb ) 0 { ( __rv_fcmp1 fd ls nx fv bst pr a pb + dep 1 ) ^ v } {}
+        : s pa ( __rv_ivpoint fd ls nx fv bst a )
+        ? > ( strlen pa ) 0 { ( __rv_fcmp1 fd ls nx fv bst ( __rv_pswap pr ) bb pa + dep 1 ) } {}
+        ^ v
+    } {}
+    ? == 0 ( nurl_str_starts rhs `phi i1 ` ) { ^ v } {}
+    // `phi i1 [ v, %B ], …`: the one incoming the branch's way allows
+    : s ruled ? pol `0` `1`
+    : ~ s rest ( nurl_str_slice rhs 7 - rn 7 )
+    : ~ s wv ``
+    : ~ s wb ``
+    : ~ i nw 0
+    : ~ i at ( nurl_str_find rest `[ ` )
+    ~ >= at 0 {
+        : s r1 ( nurl_str_slice rest + at 2 - - ( strlen rest ) at 2 )
+        : i cm ( nurl_str_find r1 `, %` )
+        : i en ( nurl_str_find r1 ` ]` )
+        ? | | < cm 0 < en 0 < en cm { ^ v } {}
+        : s iv ( nurl_str_slice r1 0 cm )
+        ? ! ( seq iv ruled ) {
+            = nw + nw 1
+            = wv iv
+            = wb ( nurl_str_slice r1 + cm 3 - - en cm 3 )
+        } {}
+        = rest ( nurl_str_slice r1 en - ( strlen r1 ) en )
+        = at ( nurl_str_find rest `[ ` )
+    }
+    ? != nw 1 { ^ v } {}
+    : i bi ( nurl_sym_int g_rv_blk wb )
+    ? < bi 0 { ^ v } {}
+    ( __rv_fcond fd ls nx fv bst wv pol + dep 1 )
+    ( __rv_facts fd ls nx fv bst bi + dep 1 )
+}
+
+// Does line l branch to the label nm (`label %nm`, the whole name)?
+@ __rv_names_label s l s nm → b {
+    : ( Slice u ) lv ( slice_of_str l )
+    : i n ( strlen l )
+    : s pat ( nurl_str_cat `label %` nm )
+    : ~ i base 0
+    : ~ i at ( nurl_str_find l pat )
+    ~ >= at 0 {
+        : i p + + base at 7
+        ? == ( __rv_name_end lv n p ) + p ( strlen nm ) { ^ T } {}
+        = base + p 1
+        = at ? >= base n -1 ( nurl_str_find ( nurl_str_slice l base - n base ) pat )
+    }
+    ^ F
+}
+
+// The facts on every way into the body's block b (see above), into g_rv_fc.
+@ __rv_facts s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst i b i dep → v {
+    ? | > dep 24 <= b 0 { ^ v } {}
+    : s ll ( __rv_ln fd ls ( vec_at [i] bst b ) )
+    : s nm ( nurl_str_slice ll 0 - ( strlen ll ) 1 )
+    : ~ i p -1
+    : ~ i j g_rv_bs
+    ~ < j g_rv_be {
+        : s l ( __rv_ln fd ls j )
+        ? & != 0 ( nurl_str_starts l `  br ` ) ( __rv_names_label l nm ) {
+            ? >= p 0 { ^ v } {}
+            = p j
+        } {}
+        = j + j 1
+    }
+    ? < p 0 { ^ v } {}
+    : s pl ( __rv_ln fd ls p )
+    ? != 0 ( nurl_str_starts pl `  br i1 %` ) {
+        // `  br i1 %c, label %T, label %F`
+        : ( Slice u ) lv ( slice_of_str pl )
+        : i n ( strlen pl )
+        : i q ( __rv_name_end lv n 9 )
+        : s c ( nurl_str_slice pl 8 - q 8 )
+        : s r1 ( nurl_str_slice pl q - n q )
+        ? == 0 ( nurl_str_starts r1 `, label %` ) { ^ v } {}
+        : ( Slice u ) rv ( slice_of_str r1 )
+        : i n1 ( strlen r1 )
+        : i t1 ( __rv_name_end rv n1 9 )
+        : s tl ( nurl_str_slice r1 9 - t1 9 )
+        : s r2 ( nurl_str_slice r1 t1 - n1 t1 )
+        ? == 0 ( nurl_str_starts r2 `, label %` ) { ^ v } {}
+        : s fl ( nurl_str_slice r2 9 - ( strlen r2 ) 9 )
+        ? ! ( seq tl fl ) { ( __rv_fcond fd ls nx fv bst c ( seq tl nm ) + dep 1 ) } {}
+    } {
+        ? == 0 ( nurl_str_starts pl `  br label %` ) { ^ v } {}
+    }
+    ( __rv_facts fd ls nx fv bst ( __rv_blk bst p ) + dep 1 )
+}
+
+// The range of an inner loop's counter (slot sl) in that loop's body:
+// [the least first value, the greatest bound - 1] (`<=`: the greatest
+// bound). Kept in g_rv_ic under `#iv` + sl.
+@ __rv_iv_ctr s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv ( Vec i ) bst s sl i dep → s {
+    : s key ( nurl_str_cat `#iv` sl )
+    : s got ( nurl_sym_get g_rv_ic key )
+    ? > ( strlen got ) 0 { ^ ( nurl_str_cat got `` ) } {}
+    : i il ( nurl_sym_int g_rv_ic ( nurl_str_cat `#il` sl ) )
+    // (read where the inner loop starts, not where an access is: no fact
+    // of an access's way holds there, and the range is kept for others)
+    : b fon g_rv_fon
+    = g_rv_fon F
+    : s st ( __rv_iv fd ls nx fv bst ( __rv_store_val ( __rv_ln fd ls il ) ) dep )
+    = g_rv_fon fon
+    ? == 0 ( strlen st ) { ^ `` } {}
+    = g_rv_fon F
+    : s bb ( __rv_iv fd ls nx fv bst ( nurl_sym_get g_rv_ic ( nurl_str_cat `#iB` sl ) ) dep )
+    = g_rv_fon fon
+    ? == 0 ( strlen bb ) { ^ `` } {}
+    : s slo ( __rv_iv_lo st )
+    : ~ s hi ( __rv_iv_hi bb )
+    ( __rv_inr slo )
+    ( __rv_inr hi )
+    ? ( seq ( nurl_sym_get g_rv_ic ( nurl_str_cat `#ik` sl ) ) `0` ) { = hi ( __rv_bin `sub` hi `1` ) } {}
+    : s r ( nurl_str_cat3 slo ` ` hi )
+    ( nurl_sym_set g_rv_ic key r )
+    ( __rv_undo_note key )
+    ^ r
+}
+
+// An inner loop of the body, its head `loop_check_N:` at line h, read as
+// __rv_loop reads the loop's own: the counter's read, [the bound's,] an
+// `slt` or `sle` compare, the branch; the body to the exit's label, its
+// last three lines the counter's +1; and the counter's first value, the
+// last store of its slot in the block that enters the head. Its slot
+// is stored there and by the step only. Kept in g_rv_ic under `#ih` + the
+// slot (h), `#ib` / `#ie` (the body's label and back edge), `#il` (the
+// first value's store), `#iB` (the bound), `#ik` (`1` for `sle`). F when
+// the loop is no such loop: its counter then has no range.
+@ __rv_inner s fd ( Vec i ) ls ( Vec i ) nx ( Slice u ) fv i h → b {
+    : s hl ( __rv_ln fd ls h )
+    : s chk ( nurl_str_slice hl 0 - ( strlen hl ) 1 )
+    ? ! ( seq ( __rv_ln fd ls - h 1 ) ( nurl_str_cat `  br label %` chk ) ) { ^ F } {}
+    : s l1 ( __rv_ln fd ls + h 1 )
+    : s ra ( __rv_def l1 )
+    : s sl ( __rv_load_slot ( __rv_rhs l1 ) `i64` )
+    ? | == 0 ( strlen ra ) == 0 ( strlen sl ) { ^ F } {}
+    : ~ i o 0
+    : ~ s bnd ``
+    : s l2 ( __rv_ln fd ls + h 2 )
+    ? > ( strlen ( __rv_load_slot ( __rv_rhs l2 ) `i64` ) ) 0 { = o 1 = bnd ( __rv_def l2 ) } {}
+    : s lc ( __rv_ln fd ls + + h 2 o )
+    : s rc ( __rv_def lc )
+    : s crhs ( __rv_rhs lc )
+    : ~ s kind `0`
+    : ~ s cpre ( nurl_str_cat3 `icmp slt i64 ` ra `, ` )
+    ? == 0 ( nurl_str_starts crhs cpre ) {
+        = cpre ( nurl_str_cat3 `icmp sle i64 ` ra `, ` )
+        = kind `1`
+    } {}
+    ? | == 0 ( strlen rc ) == 0 ( nurl_str_starts crhs cpre ) { ^ F } {}
+    : s bv ( nurl_str_slice crhs ( strlen cpre ) - ( strlen crhs ) ( strlen cpre ) )
+    ? == o 1 { ? ! ( seq bv bnd ) { ^ F } {} } { = bnd bv }
+    ? ! | ( __rv_is_int bnd ) ( __rv_is_reg bnd ) { ^ F } {}
+    : s lb ( __rv_ln fd ls + + h 3 o )
+    : s bpre ( nurl_str_cat3 `  br i1 ` rc `, label %` )
+    ? == 0 ( nurl_str_starts lb bpre ) { ^ F } {}
+    : i lbn ( strlen lb )
+    : i p1 ( strlen bpre )
+    : i q1 ( __rv_name_end ( slice_of_str lb ) lbn p1 )
+    : s body ( nurl_str_slice lb p1 - q1 p1 )
+    : s mid ( nurl_str_slice lb q1 - lbn q1 )
+    ? == 0 ( nurl_str_starts mid `, label %` ) { ^ F } {}
+    : s exlab ( nurl_str_cat ( nurl_str_slice mid 9 - ( strlen mid ) 9 ) `:` )
+    : i ib + + h 4 o
+    ? ! ( seq ( __rv_ln fd ls ib ) ( nurl_str_cat body `:` ) ) { ^ F } {}
+    : ~ i e + ib 1
+    ~ ! ( seq ( __rv_ln fd ls e ) exlab ) {
+        ? >= e g_rv_be { ^ F } {}
+        = e + e 1
+    }
+    : i ie - e 1
+    ? | ! ( seq ( __rv_ln fd ls ie ) ( nurl_str_cat `  br label %` chk ) ) < - ie ib 4 { ^ F } {}
+    : s st1 ( __rv_ln fd ls - ie 3 )
+    : s st2 ( __rv_ln fd ls - ie 2 )
+    : s st3 ( __rv_ln fd ls - ie 1 )
+    : s r1 ( __rv_def st1 )
+    : s r2 ( __rv_def st2 )
+    ? | | == 0 ( strlen r1 ) ! ( seq ( __rv_load_slot ( __rv_rhs st1 ) `i64` ) sl ) == 0 ( strlen r2 ) { ^ F } {}
+    ? ! ( seq ( __rv_rhs st2 ) ( nurl_str_cat3 `add i64 ` r1 `, 1` ) ) { ^ F } {}
+    ? | | == 0 ( nurl_str_starts st3 `  store i64 ` ) ! ( seq ( __rv_store_ptr st3 ) sl ) ! ( seq ( __rv_store_val st3 ) r2 ) { ^ F } {}
+    // (the first value: the last store of the slot in the entering block)
+    : ~ i il - h 2
+    : ~ i found -1
+    ~ & < found 0 > il g_rv_bs {
+        : s ln ( __rv_ln fd ls il )
+        ? ( __rv_is_label ln ) { = il g_rv_bs } {
+            ? ( seq ( __rv_store_ptr ln ) sl ) { = found il } { = il - il 1 }
+        }
+    }
+    ? < found 0 { ^ F } {}
+    ? | != ( nurl_sym_int g_rv_rst sl ) 2 ! ( __rv_slot_ok fd ls nx fv sl ) { ^ F } {}
+    ( nurl_sym_set g_rv_ic ( nurl_str_cat `#ih` sl ) ( nurl_str_int h ) )
+    ( nurl_sym_set g_rv_ic ( nurl_str_cat `#ib` sl ) ( nurl_str_int ib ) )
+    ( nurl_sym_set g_rv_ic ( nurl_str_cat `#ie` sl ) ( nurl_str_int ie ) )
+    ( nurl_sym_set g_rv_ic ( nurl_str_cat `#il` sl ) ( nurl_str_int found ) )
+    ( nurl_sym_set g_rv_ic ( nurl_str_cat `#iB` sl ) bnd )
+    ( nurl_sym_set g_rv_ic ( nurl_str_cat `#ik` sl ) kind )
+    ^ T
+}
+
+// Does line ln call a function of the program's own (one not defined in
+// the selected library's tree, bck_trusted_file: a program's own
+// `…/stdlib/x.nu` is the program's), as far as the module's names tell? A
+// generic instance, `vec_len__i64`, is read by its name up to the first
+// `__` past its start; a callee whose source is unknown counts as the
+// program's (a nest that calls one is versioned loop by loop: no more).
+@ __rv_user_call s ln → b {
+    : i cf ( nurl_str_find ln `@__nurl_fn.` )
+    ? < cf 0 { ^ F } {}
+    : ( Slice u ) lv ( slice_of_str ln )
+    : i n ( strlen ln )
+    : i p + cf 11
+    : i q ( __rv_name_end lv n p )
+    : s nm ( nurl_str_slice ln p - q p )
+    : ~ s sf ( nurl_sym_get g_vis_syms ( nurl_str_cat nm `__src_file` ) )
+    ? == 0 ( strlen sf ) {
+        : ~ i k 0
+        ~ & < k ( strlen nm ) == ( slice_byte ( slice_of_str nm ) k ) 95 { = k + k 1 }
+        : i us ( nurl_str_find ( nurl_str_slice nm k - ( strlen nm ) k ) `__` )
+        ? >= us 0 { = sf ( nurl_sym_get g_vis_syms ( nurl_str_cat ( nurl_str_slice nm 0 + k us ) `__src_file` ) ) } {}
+    } {}
+    ? == 0 ( strlen sf ) { ^ T } {}
+    ^ ! ( bck_trusted_file sf )
+}
+
 // May line ln of a loop be copied as text (see the section's head)?
 @ __rv_copies s ln → b {
     ? == 0 ( strlen ln ) { ^ F } {}
     : ( Slice u ) lv ( slice_of_str ln )
-    ? ( __rv_is_label ln ) {
-        ^ & == 0 ( nurl_str_starts ln `loop_check_` ) == 0 ( nurl_str_starts ln `foreach_check_` )
-    } {}
+    // (an inner `~` loop is copied with the rest, AGORA-1267; a `foreach`
+    // is not)
+    ? ( __rv_is_label ln ) { ^ == 0 ( nurl_str_starts ln `foreach_check_` ) } {}
     // (a comment: the late fold blanks a line it folds away to `;`)
     ? == ( slice_byte lv 0 ) 59 { ^ T } {}
     ? != ( slice_byte lv 0 ) 32 { ^ F } {}
@@ -132457,7 +133318,12 @@ unsafe @ __dce_print_range i from i to → v {
     : s lc ( __rv_ln fd ls + + k 2 o )
     : s rc ( __rv_def lc )
     : s crhs ( __rv_rhs lc )
-    : s cpre ( nurl_str_cat3 `icmp slt i64 ` ra `, ` )
+    : ~ s cpre ( nurl_str_cat3 `icmp slt i64 ` ra `, ` )
+    : ~ b sle F  // `~ <=`: the bound is B - 1
+    ? == 0 ( nurl_str_starts crhs cpre ) {
+        = cpre ( nurl_str_cat3 `icmp sle i64 ` ra `, ` )
+        = sle T
+    } {}
     ? | == 0 ( strlen rc ) == 0 ( nurl_str_starts crhs cpre ) { ^ F } {}
     : s bv ( nurl_str_slice crhs ( strlen cpre ) - ( strlen crhs ) ( strlen cpre ) )
     ? == o 1 { ? ! ( seq bv bnd ) { ^ F } {} } { = bnd bv }
@@ -132479,14 +133345,25 @@ unsafe @ __dce_print_range i from i to → v {
     : s exlab ( nurl_str_cat exl `:` )
     : ~ i e + g_rv_bs 1
     : ~ b go T
+    : ~ b inner F  // a loop inside it (AGORA-1267)
+    : ~ b ucall F  // a call of a function of the program's
     ~ go {
         ? | >= e n > - e k 400 { ^ F } {}
         : s ln ( __rv_ln fd ls e )
         ? ( seq ln exlab ) { = go F } {
             ? ! ( __rv_copies ln ) { ^ F } {}
+            ? != 0 ( nurl_str_starts ln `loop_check_` ) { = inner T } {}
+            ? ( __rv_user_call ln ) { = ucall T } {}
             = e + e 1
         }
     }
+    // A loop with loops inside it is copied whole: not one that calls a
+    // function of the program's (__rv_user_call), which the copy would call
+    // twice over (a function called once is inlined where one called twice
+    // may not be, and the call then keeps the copy's checks: gameoflife's
+    // `neighbours`).
+    ? & inner ucall { ^ F } {}
+    = g_rv_inner inner
     = g_rv_be - e 1
     ? ! ( seq ( __rv_ln fd ls g_rv_be ) ( nurl_str_cat `  br label %` chk ) ) { ^ F } {}
     ? < - g_rv_be g_rv_bs 4 { ^ F } {}
@@ -132547,6 +133424,13 @@ unsafe @ __dce_print_range i from i to → v {
             ? | < bd 0 >= bd k { ^ F } {}
         } {}
     }
+    // The inner loops whose counters have a range (__rv_inner).
+    = j g_rv_bs
+    ~ < j g_rv_be {
+        : s ln ( __rv_ln fd ls j )
+        ? & ( __rv_is_label ln ) != 0 ( nurl_str_starts ln `loop_check_` ) { ( __rv_inner fd ls nx fv j ) } {}
+        = j + j 1
+    }
     // The guard: the counter's first value, the bound, each access's offset.
     : s lo ( __rv_fresh )
     ( __rv_pre ( nurl_str_cat3 lo ` = ` ( __rv_rhs l1 ) ) )
@@ -132557,7 +133441,17 @@ unsafe @ __dce_print_range i from i to → v {
     } {}
     ( __rv_inrange lo )
     ( __rv_inrange bval )
+    ? sle {
+        // (`<= x`, the bound x + 1, checked again: B < 2^62)
+        = bval ( __rv_bin `add` bval `1` )
+        ( __rv_inrange bval )
+    } {}
+    // (the counter's range in the body, for __rv_iv)
+    ( nurl_sym_set g_rv_ic ( nurl_str_cat `#r` lo ) `1` )
+    ( nurl_sym_set g_rv_ic ( nurl_str_cat `#r` bval ) `1` )
+    ( nurl_sym_set g_rv_ic `#civ` ( nurl_str_cat3 lo ` ` ( __rv_bin `sub` bval `1` ) ) )
     : ~ i nacc 0
+    : ~ i nall 0  // the accesses, taken or not
     : ~ b s30 F  // lo and B checked against 2^30 (a strided access)
     = j g_rv_bs
     ~ < j g_rv_be {
@@ -132568,13 +133462,27 @@ unsafe @ __dce_print_range i from i to → v {
             : s vr ( __rv_acc ln 1 )
             ( nurl_sym_set g_rv_ic `#am` `` )
             ( nurl_sym_set g_rv_ic `#ac0` `` )
+            ( nurl_sym_set g_rv_ic `#undo` `` )
+            : i acc0 g_rv_acc
+            = nall + nall 1
             : s c ( __rv_aff fd ls nx fv bst ix 0 )
             : s am ( nurl_sym_get g_rv_ic `#am` )
             : s ac0 ( nurl_sym_get g_rv_ic `#ac0` )
+            // (no counter plus an offset: a range, AGORA-1267)
+            : ~ s ivr ``
+            ? == 0 ( strlen c ) {
+                // (with what the branches on the way to it say)
+                = g_rv_fc ( nurl_sym_new )
+                ( __rv_facts fd ls nx fv bst ( __rv_blk bst j ) 0 )
+                = g_rv_fon T
+                = ivr ( __rv_iv fd ls nx fv bst ix 0 )
+                = g_rv_fon F
+                ( nurl_sym_free g_rv_fc ) = g_rv_fc 0
+            } {}
             : i vd ( __rv_nx_def fv nx vr )
             : ~ s key ``
             : ~ s vrhs ``
-            ? & > ( strlen c ) 0 >= vd 0 {
+            ? & | > ( strlen c ) 0 > ( strlen ivr ) 0 >= vd 0 {
                 ? < vd k { = key vr } {
                     ? & >= vd g_rv_bs < vd g_rv_be {
                         : s vl ( __rv_ln fd ls vd )
@@ -132601,45 +133509,62 @@ unsafe @ __dce_print_range i from i to → v {
                     ( __rv_pre ( nurl_str_cat3 lnv ` = call i64 @nurl_vctl_get(i8* ` ( nurl_str_cat cp `, i64 1)` ) ) )
                     ( nurl_sym_def g_rv_lc key lnv )
                 } {}
-                ( __rv_inrange c )
-                ? == 0 ( strlen am ) {
-                    : s sa ( __rv_fresh )
-                    ( __rv_pre ( nurl_str_cat4 sa ` = add i64 ` lo ( nurl_str_cat `, ` c ) ) )
-                    ( __rv_cmp `sge` sa `0` )
-                    : s sb ( __rv_fresh )
-                    ( __rv_pre ( nurl_str_cat4 sb ` = add i64 ` bval ( nurl_str_cat `, ` c ) ) )
-                    ( __rv_cmp `sle` sb lnv )
+                ? > ( strlen ivr ) 0 {
+                    // lo ≥ 0 and hi < the length (iv_index_below_length);
+                    // and lo ≤ hi: an empty range, which only a way no
+                    // round takes can have, enters the loop as it was
+                    ( __rv_cmp `sge` ( __rv_iv_lo ivr ) `0` )
+                    ( __rv_cmp `slt` ( __rv_iv_hi ivr ) lnv )
+                    ( __rv_cmp `sle` ( __rv_iv_lo ivr ) ( __rv_iv_hi ivr ) )
                 } {
-                    // m * (counter + c0) + c, m >= 0: its least value is
-                    // at lo, its greatest at B - 1 (stride_index_below_length).
-                    ? ! s30 { ( __rv_inrange30 lo ) ( __rv_inrange30 bval ) = s30 T } {}
-                    ( __rv_inrange30 ac0 )
-                    ( __rv_inrange30 am )
-                    ( __rv_cmp `sge` am `0` )
-                    : s t1 ( __rv_fresh )
-                    ( __rv_pre ( nurl_str_cat4 t1 ` = add i64 ` lo ( nurl_str_cat `, ` ac0 ) ) )
-                    : s t2 ( __rv_fresh )
-                    ( __rv_pre ( nurl_str_cat4 t2 ` = mul i64 ` am ( nurl_str_cat `, ` t1 ) ) )
-                    : s t3 ( __rv_fresh )
-                    ( __rv_pre ( nurl_str_cat4 t3 ` = add i64 ` t2 ( nurl_str_cat `, ` c ) ) )
-                    ( __rv_cmp `sge` t3 `0` )
-                    : s u1 ( __rv_fresh )
-                    ( __rv_pre ( nurl_str_cat3 u1 ` = sub i64 ` ( nurl_str_cat bval `, 1` ) ) )
-                    : s u2 ( __rv_fresh )
-                    ( __rv_pre ( nurl_str_cat4 u2 ` = add i64 ` u1 ( nurl_str_cat `, ` ac0 ) ) )
-                    : s u3 ( __rv_fresh )
-                    ( __rv_pre ( nurl_str_cat4 u3 ` = mul i64 ` am ( nurl_str_cat `, ` u2 ) ) )
-                    : s u4 ( __rv_fresh )
-                    ( __rv_pre ( nurl_str_cat4 u4 ` = add i64 ` u3 ( nurl_str_cat `, ` c ) ) )
-                    ( __rv_cmp `slt` u4 lnv )
+                    ( __rv_inrange c )
+                    ? == 0 ( strlen am ) {
+                        : s sa ( __rv_fresh )
+                        ( __rv_pre ( nurl_str_cat4 sa ` = add i64 ` lo ( nurl_str_cat `, ` c ) ) )
+                        ( __rv_cmp `sge` sa `0` )
+                        : s sb ( __rv_fresh )
+                        ( __rv_pre ( nurl_str_cat4 sb ` = add i64 ` bval ( nurl_str_cat `, ` c ) ) )
+                        ( __rv_cmp `sle` sb lnv )
+                    } {
+                        // m * (counter + c0) + c, m >= 0: its least value is
+                        // at lo, its greatest at B - 1 (stride_index_below_length).
+                        ? ! s30 { ( __rv_inrange30 lo ) ( __rv_inrange30 bval ) = s30 T } {}
+                        ( __rv_inrange30 ac0 )
+                        ( __rv_inrange30 am )
+                        ( __rv_cmp `sge` am `0` )
+                        : s t1 ( __rv_fresh )
+                        ( __rv_pre ( nurl_str_cat4 t1 ` = add i64 ` lo ( nurl_str_cat `, ` ac0 ) ) )
+                        : s t2 ( __rv_fresh )
+                        ( __rv_pre ( nurl_str_cat4 t2 ` = mul i64 ` am ( nurl_str_cat `, ` t1 ) ) )
+                        : s t3 ( __rv_fresh )
+                        ( __rv_pre ( nurl_str_cat4 t3 ` = add i64 ` t2 ( nurl_str_cat `, ` c ) ) )
+                        ( __rv_cmp `sge` t3 `0` )
+                        : s u1 ( __rv_fresh )
+                        ( __rv_pre ( nurl_str_cat3 u1 ` = sub i64 ` ( nurl_str_cat bval `, 1` ) ) )
+                        : s u2 ( __rv_fresh )
+                        ( __rv_pre ( nurl_str_cat4 u2 ` = add i64 ` u1 ( nurl_str_cat `, ` ac0 ) ) )
+                        : s u3 ( __rv_fresh )
+                        ( __rv_pre ( nurl_str_cat4 u3 ` = mul i64 ` am ( nurl_str_cat `, ` u2 ) ) )
+                        : s u4 ( __rv_fresh )
+                        ( __rv_pre ( nurl_str_cat4 u4 ` = add i64 ` u3 ( nurl_str_cat `, ` c ) ) )
+                        ( __rv_cmp `slt` u4 lnv )
+                    }
                 }
                 ( nurl_sym_def g_rv_ax ( nurl_str_int j ) ix )
                 ( nurl_sym_def g_rv_al ( nurl_str_int j ) lnv )
                 = nacc + nacc 1
-            } {}
+            } {
+                // (not taken: its conditions go)
+                = g_rv_acc acc0
+                ( __rv_undo )
+            }
         } {}
         = j + j 1
     }
+    // A nest is copied whole only when the guard takes every access in it:
+    // an access it cannot bound may be one an inner loop's own guard would
+    // (that loop is then versioned alone, AGORA-1267, CodeRabbit).
+    ? & g_rv_inner != nacc nall { ^ F } {}
     ^ > nacc 0
 }
 
@@ -132851,6 +133776,10 @@ unsafe @ __dce_print_range i from i to → v {
                     = m + m 1
                 }
                 = pos ( vec_at [i] ls j )
+                // (the loops inside it are copied with it; in the original,
+                // the guard's fallback, they stay as they are: a copy of
+                // one would take the names of its copy in this one)
+                = j g_rv_be
             } {}
             ( __rv_tabs_free )
         } {}
