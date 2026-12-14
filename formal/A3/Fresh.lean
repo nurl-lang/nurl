@@ -123,6 +123,7 @@ theorem Step.grows {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) 
   | seqP _ ih => exact ih
   | letv _ he => exact (EvalR.grows he).trans (Grows.of_eq rfl rfl)
   | letvP _ => exact Grows.refl _
+  | letvU _ => exact Grows.of_eq rfl rfl
   | letcall _ _ hb => exact (BindParams.grows hb).trans (Grows.of_eq rfl rfl)
   | scopeSkip _ hd => exact Grows.shrink (DropSlot.le hd) rfl
   | scopeIn _ ih => exact ih

@@ -78,11 +78,13 @@ theorem skip_no_step {P : Prog} {m : Mem} {r : Res} (hno : ¬ Orphan m) (h : Ste
 theorem letv_owned_no_dtor {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {r : Rhs} {s : Stmt}
     (h : StmtT P ξ Γ F (.letv x r s) Δ) :
     (∃ Γ0 E Γ1, RhsT Γ0 F r E Γ1 ∧ (E.mode = .own → E.ty.holdsDtor = false)) ∨
-      ∃ (sw : Bool) (y z : Var) (Γ0 : Ctx) (Ey : Entry) (u : Ty), r = Rhs.kpair sw y z ∧ Γ0 y = some Ey ∧
-        (Ty.kprod sw Ey.ty (.slice u)).holdsDtor = false := by
+      (∃ (sw : Bool) (y z : Var) (Γ0 : Ctx) (Ey : Entry) (u : Ty), r = Rhs.kpair sw y z ∧ Γ0 y = some Ey ∧
+        (Ty.kprod sw Ey.ty (.slice u)).holdsDtor = false) ∨
+      ∃ t, r = .undef t ∧ t.holdsDtor = false := by
   generalize hst : Stmt.letv x r s = st at h
   induction h with
   | letv _ _ _ hr _ _ hnd => cases hst; exact .inl ⟨_, _, _, hr, hnd⟩
+  | letu _ _ _ _ _ hnd _ _ => cases hst; exact .inr (.inr ⟨_, rfl, hnd⟩)
   | @letk _ Γ Δ F x y z k Ey Ez H zs sw _ _ _ hy hys hz hzl hzk hH hsw _ _ =>
     cases hst
     obtain ⟨_, hr, _⟩ := RhsT.keepPair hy hys.d hz hzl hzk hH hsw
@@ -99,7 +101,7 @@ theorem letv_owned_no_dtor {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {r 
     cases hst
     obtain ⟨Ey', hy', _, _, _, hyd, _⟩ := hys y (by simp)
     rw [hy] at hy'; cases hy'
-    exact .inr ⟨sw, y, z, Γ, Ey, u, rfl, hy, by cases sw <;> simp [Ty.kprod, Ty.holdsDtor, hyd]⟩
+    exact .inr (.inl ⟨sw, y, z, Γ, Ey, u, rfl, hy, by cases sw <;> simp [Ty.kprod, Ty.holdsDtor, hyd]⟩)
   | letak _ _ _ hy hys hty hpl hnc hng _ _ =>
     cases hst
     obtain ⟨_, hr, _⟩ := RhsT.keepArc hy hys hty hpl hnc hng
@@ -1160,14 +1162,18 @@ theorem holdsDtor_deep {a b : Ty} (h : a.holdsDtor = true) :
 theorem letv_owned_dtor_free {P : Prog} {Γ Δ : Ctx} {F : List Var} {x : Var} {r : Rhs} {s : Stmt}
     (h : StmtT P ξ Γ F (.letv x r s) Δ) :
     (∃ Γ0 E Γ1, RhsT Γ0 F r E Γ1 ∧ (E.mode = .own → E.ty.dtorFree = true)) ∨
-      ∃ (sw : Bool) (y z : Var) (Γ0 : Ctx) (Ey : Entry) (u : Ty), r = Rhs.kpair sw y z ∧ Γ0 y = some Ey ∧
-        (Ty.kprod sw Ey.ty (.slice u)).dtorFree = true := by
-  rcases letv_owned_no_dtor h with ⟨Γ0, E, Γ1, hr, hnd⟩ | ⟨sw, y, z, Γ0, Ey, u, hr, hy, hnd⟩
+      (∃ (sw : Bool) (y z : Var) (Γ0 : Ctx) (Ey : Entry) (u : Ty), r = Rhs.kpair sw y z ∧ Γ0 y = some Ey ∧
+        (Ty.kprod sw Ey.ty (.slice u)).dtorFree = true) ∨
+      ∃ t, r = .undef t ∧ t.dtorFree = true := by
+  rcases letv_owned_no_dtor h with ⟨Γ0, E, Γ1, hr, hnd⟩ | ⟨sw, y, z, Γ0, Ey, u, hr, hy, hnd⟩ | ⟨t, hr, hnd⟩
   · refine .inl ⟨Γ0, E, Γ1, hr, fun hm => ?_⟩
     have h1 := hnd hm
     rw [Ty.holdsDtor_eq_not_free] at h1
     simpa using h1
-  · refine .inr ⟨sw, y, z, Γ0, Ey, u, hr, hy, ?_⟩
+  · refine .inr (.inl ⟨sw, y, z, Γ0, Ey, u, hr, hy, ?_⟩)
+    rw [Ty.holdsDtor_eq_not_free] at hnd
+    simpa using hnd
+  · refine .inr (.inr ⟨t, hr, ?_⟩)
     rw [Ty.holdsDtor_eq_not_free] at hnd
     simpa using hnd
 

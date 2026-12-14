@@ -321,6 +321,7 @@ theorem Step.restrict {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s 
     exact ⟨_, .seqP h1, rfl⟩
   | letv hx he => exact ⟨_, .letv hx (EvalR.restrict_ok he hav hb hp hf), rfl, .refl _⟩
   | letvP he => exact ⟨_, .letvP (EvalR.restrict_panic he hav hb hp hf), rfl⟩
+  | letvU hx => exact ⟨_, .letvU hx, rfl, .refl _⟩
   | letcall hP hx hbp => exact ⟨_, .letcall hP hx (BindParams.restrict hbp a2), rfl, .refl _⟩
   | scopeSkip hx hd => exact ⟨_, .scopeSkip hx (DropSlot.restrict hx hd hav), rfl, .refl _⟩
   | scopeIn _ ih =>

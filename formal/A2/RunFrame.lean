@@ -669,6 +669,8 @@ theorem Step.runMem {P : Prog} {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {O : Var �
   | letv _ hev =>
     obtain ⟨hg, hr⟩ := hev.run hi hf.good (fun y hy => hf.kv y (by simp [Stmt.killVars, hy]))
     exact ⟨hr.set (fun _ h' => by cases h'; exact hg), by simp [Res.mem, Mem.set, hev.nv_eq]⟩
+  | letvU _ =>
+    exact ⟨hf.good.set (fun _ h' => by cases h'), by simp [Res.mem, Mem.set]⟩
   | letd _ hev =>
     obtain ⟨hg, hr⟩ := hev.run hi hf.good (fun y hy => hf.kv y (by simp [Stmt.killVars, hy]))
     exact ⟨hr.set (fun _ h' => by cases h'; exact hg), by simp [Res.mem, Mem.set, hev.nv_eq]⟩

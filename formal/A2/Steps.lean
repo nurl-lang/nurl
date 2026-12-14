@@ -4907,4 +4907,167 @@ theorem Steps.noOrphan {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Steps P m 
   | step _ hse _ ih => exact ih hse.noOrphan
   | panic hst => exact (hst.noOrphan hn).sweep
 
+/-! ### Binding a fresh variable, unset (AGORA-1257: here, where `letv`'s step for an owner declared
+    before its value reads it too; from EnvHand) -/
+
+/-- A slot set to hold nothing owns nothing. -/
+theorem HeapOK.set_none {m : Mem} (hh : HeapOK m) (x : Var) (o : Bool) :
+    HeapOK (m.set x ⟨o, none⟩) := by
+  have hown : ∀ o' U, OwnedAt (m.set x ⟨o, none⟩) o' U → OwnedAt m o' U := fun o' U h => by
+    rcases ownedAt_set.mp h with ⟨_, h⟩ | ⟨_, h⟩
+    · cases h
+    · exact h
+  exact ⟨fun o' U h => hh.nodup o' U (hown o' U h),
+    fun o1 o2 U1 U2 hne h1 h2 => hh.disj o1 o2 U1 U2 hne (hown o1 U1 h1) (hown o2 U2 h2),
+    fun o' U h => hh.alloc o' U (hown o' U h),
+    hh.blk.frame rfl (Nat.le_refl _) (fun _ _ => rfl) (fun o' U h i hi => hh.notPay (hown o' U h) hi),
+    hh.views⟩
+
+/-- **Binding a fresh variable, unset**: a dead entry that depends on
+    nothing, over a slot that holds no value (a call's result binding before
+    the call returns, `callX`). -/
+theorem MInv.addUnset {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} (hx : Γ x = none) (hxn : x < m.nv)
+    {E : Entry} (hl : E.live = false) (hp : E.path = []) (hh : E.held = []) (htok : E.ty.ok = true)
+    (hm : E.mode = .own ∨ E.mode = .bor) (hown : E.mode = .own → E.ty.owning = true)
+    (hdt : E.dtor = false) (hdb : E.dbind = false) :
+    MInv (m.set x ⟨E.mode.ownSlot, none⟩) (setE Γ x E) := by
+  have hmx : m.st x = none := by
+    have := hi.dom x; rw [hx] at this; cases h : m.st x <;> simp_all
+  have hext : ∀ o', m.st o' ≠ none → (m.set x ⟨E.mode.ownSlot, none⟩).st o' = m.st o' := by
+    intro o' ho'
+    have : o' ≠ x := fun h => ho' (h ▸ hmx)
+    simp [upd_ne _ _ this]
+  have hroot : ∀ r Er, Γ r = some Er → r ≠ x := fun r Er h hr => by rw [hr, hx] at h; cases h
+  have hrb : E.mode ≠ .rootb := by rcases hm with h | h <;> rw [h] <;> simp
+  have hvd : E.vdeps = [] := by simp [Entry.vdeps, hp, hh]
+  constructor
+  · intro w
+    by_cases hw : w = x
+    · subst hw; simp [setE]
+    · simp only [setE, upd_ne _ _ hw, Mem.set_st]; exact hi.dom w
+  · intro w Ew hw
+    by_cases hwx : w = x
+    · subst hwx
+      simp only [setE, upd_same, Option.some.injEq] at hw
+      subst hw
+      have hl' : ∀ {α : Prop}, E.live = true → α := fun h => by rw [hl] at h; cases h
+      refine ⟨⟨E.mode.ownSlot, none⟩, by simp, htok, SlotOK0.slotOK ⟨rfl, fun hos => ⟨?_, fun T hT => (by cases hT),
+        fun h => hl' h⟩, fun _ h => hl' h⟩⟩
+      rcases hm with h | h
+      · exact hown h
+      · rw [h] at hos; cases hos
+    · simp only [setE, upd_ne _ _ hwx] at hw
+      obtain ⟨sl, hsl, hok, hslot⟩ := hi.slot w Ew hw
+      exact ⟨sl, by simp [upd_ne _ _ hwx, hsl], hok, hslot.ext hext⟩
+  · exact hi.heap.set_none x _
+  · intro w hw
+    by_cases hwx : w = x
+    · subst hwx; exact hxn
+    · simp only [Mem.set_st, upd_ne _ _ hwx] at hw; exact hi.nvSt w hw
+  · intro w Ew b hw
+    by_cases hwx : w = x
+    · subst hwx
+      simp only [setE, upd_same, Option.some.injEq] at hw
+      subst hw
+      rcases hm with h | h <;> rw [h] <;> simp
+    · simp only [setE, upd_ne _ _ hwx] at hw; exact hi.noInout w Ew b hw
+  · intro w Ew hw
+    by_cases hwx : w = x
+    · subst hwx
+      simp only [setE, upd_same, Option.some.injEq] at hw
+      subst hw
+      rcases hm with h | h <;> rw [h] <;> simp
+    · simp only [setE, upd_ne _ _ hwx] at hw; exact hi.noRegion w Ew hw
+  · intro w Ew hw
+    by_cases hwx : w = x
+    · subst hwx
+      simp only [setE, upd_same, Option.some.injEq] at hw
+      subst hw
+      rcases hm with h | h <;> rw [h] <;> simp
+    · simp only [setE, upd_ne _ _ hwx] at hw; exact hi.noDyn w Ew hw
+  · refine ⟨?live, ?dtorc, ?armc, ?viewc⟩
+    case armc =>
+      intro w Ew hw hd
+      by_cases hwx : w = x
+      · subst hwx; simp only [setE, upd_same, Option.some.injEq] at hw; subst hw; rw [hdt] at hd; cases hd
+      · simp only [setE, upd_ne _ _ hwx] at hw; exact hi.wf.arm w Ew hw hd
+    case viewc =>
+      intro w Ew hw hd
+      by_cases hwx : w = x
+      · subst hwx; simp only [setE, upd_same, Option.some.injEq] at hw; subst hw; rw [hdb] at hd; cases hd
+      · simp only [setE, upd_ne _ _ hwx] at hw; exact hi.wf.view w Ew hw hd
+    case dtorc =>
+      intro w Ew hw hd hos hn d hdd hnm
+      by_cases hwx : w = x
+      · subst hwx; simp only [setE, upd_same, Option.some.injEq] at hw; subst hw; rw [hdb] at hd; cases hd
+      · simp only [setE, upd_ne _ _ hwx] at hw
+        obtain ⟨Er, hEr, hro⟩ := hi.wf.dtor w Ew hw hd hos hn d hdd hnm
+        exact ⟨Er, by simp [setE, upd_ne _ _ (hroot d.root Er hEr), hEr], hro⟩
+    intro w Ew hw hlw hn r hr
+    by_cases hwx : w = x
+    · subst hwx; simp only [setE, upd_same, Option.some.injEq] at hw; subst hw; rw [hl] at hlw; cases hlw
+    · simp only [setE, upd_ne _ _ hwx] at hw
+      obtain ⟨Er, hEr, hro⟩ := hi.wf w Ew hw hlw hn r hr
+      exact ⟨Er, by simp [setE, upd_ne _ _ (hroot r Er hEr), hEr], hro⟩
+  · exact noSelf_add hi.wf hi.noSelf hx (fun hl' => by rw [hl] at hl'; cases hl')
+  · intro p Ep hp hmp
+    by_cases hpx : p = x
+    · subst hpx; simp only [setE, upd_same, Option.some.injEq] at hp; subst hp; exact absurd hmp hrb
+    · simp only [setE, upd_ne _ _ hpx] at hp; exact hi.rootbLive p Ep hp hmp
+  · intro p Ep hp hmp
+    by_cases hpx : p = x
+    · subst hpx; simp only [setE, upd_same, Option.some.injEq] at hp; subst hp; exact absurd hmp hrb
+    · simp only [setE, upd_ne _ _ hpx] at hp; exact hi.rootbLt p Ep hp hmp
+  · have hΓ : ∀ r Er, Γ r = some Er → Er.live = true → Er.held = [] → Er.mode.ownSlot = true →
+        ∃ Er', setE Γ x E r = some Er' ∧ Er'.live = true ∧ Er'.held = [] ∧ Er'.ty = Er.ty ∧ Er'.mode = Er.mode :=
+      fun r Er hEr hl hh _ => ⟨Er, by simp [setE, upd_ne _ _ (hroot r Er hEr), hEr], hl, hh, rfl, rfl⟩
+    intro w Ew hw hlw hn
+    by_cases hwx : w = x
+    · subst hwx; simp only [setE, upd_same, Option.some.injEq] at hw; subst hw; rw [hl] at hlw; cases hlw
+    · simp only [setE, upd_ne _ _ hwx] at hw
+      exact (hi.names w Ew hw hlw hn).transport (fun r Er _ => hΓ r Er) (List.Subset.refl _)
+  · exact hi.fresh.bind hx (FreshE.of_live hl)
+  · intro w Ew sl T hw hlw hsl hT
+    by_cases hwx : w = x
+    · subst hwx; simp only [setE, upd_same, Option.some.injEq] at hw; subst hw; rw [hl] at hlw; cases hlw
+    · simp only [setE, upd_ne _ _ hwx] at hw
+      simp only [Mem.set_st, upd_ne _ _ hwx] at hsl
+      exact hi.held w Ew sl T hw hlw hsl hT
+  · intro w sl T hsl hT
+    by_cases hwx : w = x
+    · subst hwx; simp only [Mem.set_st, upd_same, Option.some.injEq] at hsl; subst hsl; exact (by cases hT)
+    · simp only [Mem.set_st, upd_ne _ _ hwx] at hsl
+      exact hi.pkgs w sl T hsl hT
+  · intro w Ew sl T hw hsl hT hfn
+    by_cases hwx : w = x
+    · subst hwx; simp only [Mem.set_st, upd_same, Option.some.injEq] at hsl; subst hsl; exact (by cases hT)
+    · simp only [setE, upd_ne _ _ hwx] at hw
+      simp only [Mem.set_st, upd_ne _ _ hwx] at hsl
+      exact hi.noPkg w Ew sl T hw hsl hT hfn
+  · intro w Ew sl hw hsl
+    by_cases hwx : w = x
+    · subst hwx
+      simp only [setE, upd_same, Option.some.injEq] at hw
+      subst hw
+      intro hd; rw [hdb] at hd; cases hd
+    · simp only [setE, upd_ne _ _ hwx] at hw
+      have hsl0 : m.st w = some sl := by simpa [Mem.set_st, upd_ne _ _ hwx] using hsl
+      exact (hi.armed w Ew sl hw hsl0).keep fun _ _ _ dep _ => (rootKeep_ext hext dep.root).vkeep
+  · intro w Ew sl T hw hsl hown' hT
+    by_cases hwx : w = x
+    · subst hwx; simp only [Mem.set_st, upd_same, Option.some.injEq] at hsl; subst hsl; cases hT
+    · simp only [setE, upd_ne _ _ hwx] at hw
+      have hsl0 : m.st w = some sl := by simpa [Mem.set_st, upd_ne _ _ hwx] using hsl
+      exact (hi.shares w Ew sl T hw hsl0 hown' hT).of_blk rfl
+  · intro k bl hk
+    obtain ⟨h1, h2, h3, h4⟩ := hi.blocks k bl hk
+    exact ⟨h1, h2.of_blk rfl, fun p hp => ⟨(h3 p hp).1, (h3 p hp).2.of_blk rfl⟩, h4⟩
+  · exact hi.pkgFree_addNone hx
+  · intro w Ew T hw hT ho
+    by_cases hwx : w = x
+    · subst hwx; simp at hT
+    · simp only [setE, upd_ne _ _ hwx] at hw
+      rw [Mem.set_st, upd_ne _ _ hwx] at hT
+      exact hi.selfOwn w Ew T hw hT ho
+
 end A2

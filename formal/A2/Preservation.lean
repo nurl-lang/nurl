@@ -3539,21 +3539,20 @@ theorem FrameCaps.wrapSelf {m : Mem} {D : List Var} {w y x : Var} {T : Val} {sw 
   simp [upd_ne _ _ hx'y] at hx'
   exact hhT c hcT' x' t n hx' hsn hnd
 
-/-- The `letv` step's invariant, kept facts and frame clause, from what the
-    right-hand side's run leaves (`RhsPost`), the invariant with `x` bound
-    and the frame clause for its value: `pres_letv_core`'s, and
-    (AGORA-1179) `letks`'s, which no `RhsT` types. -/
-theorem pres_letv_gen {Γ Γ1 : Ctx} {F : List Var} {x : Var} {r : Rhs} {k : Stmt} {E : Entry}
-    {m m1 : Mem} {v : Val} {o : Bool} (hsrc : k.src = true) (hx : Γ x = none) (hxF : x ∉ F)
-    (hi : Inv m Γ F (.letv x r k)) (hmx : m.st x = none)
-    (he : EvalR m r (.ok v o m1)) (Z : Var → List Var) (hz : HeldZ m Γ Z (.letv x r k))
-    (post : RhsPost m m1 Γ Γ1 F) (hx1 : Γ1 x = none) (hm : MInv (m1.set x ⟨o, some v⟩) (setE Γ1 x E))
+/-- AGORA-1257: `pres_letv_gen` over the slot the binding gets, given the
+    store covers its allocations: a right-hand side's value, or an owner
+    declared before its value, whose slot holds none (`Step.letvU`). -/
+theorem pres_letv_genS {Γ Γ1 : Ctx} {F : List Var} {x : Var} {r : Rhs} {k : Stmt} {E : Entry}
+    {m m1 : Mem} {sl : Slot} (hsrc : k.src = true) (hx : Γ x = none) (hxF : x ∉ F)
+    (hi : Inv m Γ F (.letv x r k))
+    (hcov : Covers (m1.set x sl)) (Z : Var → List Var) (hz : HeldZ m Γ Z (.letv x r k))
+    (post : RhsPost m m1 Γ Γ1 F) (hx1 : Γ1 x = none) (hm : MInv (m1.set x sl) (setE Γ1 x E))
     (hnrb : E.mode ≠ .rootb)
     (hfc : ∀ D w, FrameCaps m D w → (∀ y ∈ r.vars, y ∉ D) → (w ∉ r.vars ∨ w ∈ F) →
-      FrameCaps (m1.set x ⟨o, some v⟩) D w) :
-    Inv (m1.set x ⟨o, some v⟩) (setE Γ1 x E) F (.scope x k) ∧ m.nv ≤ (m1.set x ⟨o, some v⟩).nv ∧
-      Keep Γ (setE Γ1 x E) (.letv x r k) (.scope x k) ∧ Frz F m (m1.set x ⟨o, some v⟩) ∧
-      HeldZ (m1.set x ⟨o, some v⟩) (setE Γ1 x E) Z (.scope x k) := by
+      FrameCaps (m1.set x sl) D w) :
+    Inv (m1.set x sl) (setE Γ1 x E) F (.scope x k) ∧ m.nv ≤ (m1.set x sl).nv ∧
+      Keep Γ (setE Γ1 x E) (.letv x r k) (.scope x k) ∧ Frz F m (m1.set x sl) ∧
+      HeldZ (m1.set x sl) (setE Γ1 x E) Z (.scope x k) := by
   have hanchS := hi.leafAnchS rfl
   have hsp : k.spine = [] := src_spine hsrc
   have hanch1 := post.rel.anchS hanchS
@@ -3578,8 +3577,7 @@ theorem pres_letv_gen {Γ Γ1 : Ctx} {F : List Var} {x : Var} {r : Rhs} {k : Stm
       · exact Or.inl fun h => hnk (by simp [Stmt.killVars, h])
   · refine Inv.mk₀ hm (fun v hv => ?_) (fun v hv => ?_) ?_ (by simp [Stmt.spine, hsp])
       (by simp [Stmt.spine, hsp, setE]) (show CatchOK _ k from catchOK_src hsrc)
-      (covers_take (covers_evalR hi.cover he) (fun T h => by
-        unfold OwnedAt at h; rw [evalR_none he hmx] at h; cases h))
+      hcov
       (pinOut_fresh hi.toMInv (fun p Ep hp hmp => by
         have hpx : p ≠ x := fun h => by
           rw [h] at hp; simp [setE] at hp; rw [← hp] at hmp; exact hnrb hmp
@@ -3625,6 +3623,24 @@ theorem pres_letv_gen {Γ Γ1 : Ctx} {F : List Var} {x : Var} {r : Rhs} {k : Stm
       exact ⟨by simp [Stmt.spine], E0, h0⟩
   · have hvx : v ≠ x := fun e => hxF (e ▸ hv)
     simp only [Mem.set_st, upd_ne _ _ hvx]; exact post.frz v hv
+
+/-- The `letv` step's invariant, kept facts and frame clause, from what the
+    right-hand side's run leaves (`RhsPost`), the invariant with `x` bound
+    and the frame clause for its value: `pres_letv_core`'s, and
+    (AGORA-1179) `letks`'s, which no `RhsT` types. -/
+theorem pres_letv_gen {Γ Γ1 : Ctx} {F : List Var} {x : Var} {r : Rhs} {k : Stmt} {E : Entry}
+    {m m1 : Mem} {v : Val} {o : Bool} (hsrc : k.src = true) (hx : Γ x = none) (hxF : x ∉ F)
+    (hi : Inv m Γ F (.letv x r k)) (hmx : m.st x = none)
+    (he : EvalR m r (.ok v o m1)) (Z : Var → List Var) (hz : HeldZ m Γ Z (.letv x r k))
+    (post : RhsPost m m1 Γ Γ1 F) (hx1 : Γ1 x = none) (hm : MInv (m1.set x ⟨o, some v⟩) (setE Γ1 x E))
+    (hnrb : E.mode ≠ .rootb)
+    (hfc : ∀ D w, FrameCaps m D w → (∀ y ∈ r.vars, y ∉ D) → (w ∉ r.vars ∨ w ∈ F) →
+      FrameCaps (m1.set x ⟨o, some v⟩) D w) :
+    Inv (m1.set x ⟨o, some v⟩) (setE Γ1 x E) F (.scope x k) ∧ m.nv ≤ (m1.set x ⟨o, some v⟩).nv ∧
+      Keep Γ (setE Γ1 x E) (.letv x r k) (.scope x k) ∧ Frz F m (m1.set x ⟨o, some v⟩) ∧
+      HeldZ (m1.set x ⟨o, some v⟩) (setE Γ1 x E) Z (.scope x k) :=
+  pres_letv_genS hsrc hx hxF hi (covers_take (covers_evalR hi.cover he) (fun T h => by
+    unfold OwnedAt at h; rw [evalR_none he hmx] at h; cases h)) Z hz post hx1 hm hnrb hfc
 
 /-- The `letv` step's invariant, kept facts and frame clause in the context
     the right-hand side's typing gives, whatever the body is typed in
@@ -3842,6 +3858,25 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       obtain ⟨hnrb, hinv, hnv, hkeep, hfz, hZ⟩ := pres_letv_core hsrc hx hxF hr hi hmx he Z hz
       exact ⟨_, StmtT.scope ⟨r.bindE x E, by simp [setE], hnrb⟩ hxF hs hpx, hinv, hnv, hkeep, hfz, Z, hZ,
         ZKeep.refl _ _, trivial⟩
+    | letvU _ => cases hr
+  | @letu ξ Γ Δ F x t k hsrc hx hxF hok how _ hs hpx =>
+    -- AGORA-1257: an owner declared before its value: a dead entry over a
+    -- slot that owns and holds nothing (`MInv.addUnset`), the store as it was
+    intro m m' s' hcd hi hst Z hz
+    cases hst with
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
+    | letv _ he => cases he
+    | letvU hmx =>
+      have hxn : x < m.nv := hi.nvS x (by simp [Stmt.vars])
+      have hm := hi.toMInv.addUnset hx hxn (E := ⟨t, .own, false, [], [], false, false, false, false⟩)
+        rfl rfl rfl hok (Or.inl rfl) (fun _ => how.1) rfl rfl
+      have hcov : Covers (m.set x ⟨true, none⟩) :=
+        covers_set_none hi.cover (fun T h => by unfold OwnedAt at h; rw [hmx] at h; cases h)
+          (fun T h => by cases h)
+      obtain ⟨hinv, hnv, hkeep, hfz, hZ⟩ := pres_letv_genS (r := .undef t) hsrc hx hxF hi hcov Z hz
+        (RhsPost.same hi.toMInv) hx hm (by simp) (fun D w hcw _ _ => hcw.set_none x true)
+      exact ⟨_, StmtT.scope ⟨⟨t, .own, false, [], [], false, false, false, false⟩, by simp [setE], by simp⟩
+        hxF hs hpx, hinv, hnv, hkeep, hfz, Z, hZ, ZKeep.refl _ _, trivial⟩
   | @letk ξ Γ Δ F x y z k Ey Ez H zs sw hsrc hx hxF hy hys hzz hzl hzk hH hsw hs hpx _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
@@ -3864,9 +3899,15 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         hinv.reshape hmk hsh, hnv, hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _, trivial⟩
   | @letki ξ Γ Δ F x y k Ey a b hsrc hx hxF hy hys ha had hH hs hpx _ =>
     intro m m' s' hcd hi hst Z hz
+    -- (`Rhs.kinj b y a` is stuck on `b`: no step of an undefined owner's
+    -- binding, `Step.letvU`, is ruled out before it is named)
+    generalize hrr : Rhs.kinj b y a = rr at hst
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ =>
+      subst hrr; first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
+    | letvU _ => cases b <;> cases hrr
     | letv hmx he =>
+      subst hrr
       obtain ⟨K, hr, hK⟩ := RhsT.keepInj (F := F) (b := b) hy hys ha had
       obtain ⟨_, hinv, hnv, hkeep, hfz, hZ⟩ := pres_letv_core hsrc hx hxF hr hi hmx he Z hz
       simp only [Rhs.kinj_bindE] at hinv hkeep hZ

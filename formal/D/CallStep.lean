@@ -2655,11 +2655,18 @@ theorem letLend_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : V
         runJOps ops st = some st' ∧ RelK P own S R s2 m' st' ownMap' := by
   have hx : x ∈ S := hS x List.mem_cons_self
   obtain ⟨hr, hj, ho⟩ : FrameRelR S R m st ownMap ∧ JReg own S m st ∧ OwnAgree own S m := hr
+  -- (AGORA-1257: `l.rhs` is stuck on `l`: no step of an undefined
+  -- owner's binding, `Step.letvU`, is ruled out before it is named)
+  replace h : Step P m (.letv x l.rhs body.stmt) (.ok m' s') := h
+  generalize hrr : l.rhs = rr at h
   cases h with
+  | letvU _ => cases l <;> cases hrr
   | reap hs _ _ =>
+    subst hrr
     obtain ⟨s2, hs2, hrest⟩ := reap_low hwf hs hcl hS hlt hr hj ho
     exact .inr ⟨s2, hs2, hrest.1, hrest.2.1, hrest.2.2.1, (fun h0 => by rw [hs2] at h0; cases h0), hrest.2.2.2⟩
   | letv hnone hev =>
+    subst hrr
     obtain ⟨rfl, hsm, -, ha, hbt⟩ := Lend.eval hev
     replace hr := hr.grow hsm ha hbt.1
     replace hj := hj.grow hsm
@@ -2824,11 +2831,18 @@ theorem letMake_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : V
     (List.mem_cons.mp hz).elim (fun e => e ▸ hx) (fun h => hS z (List.mem_cons_of_mem _
       (List.mem_append_right _ h)))
   obtain ⟨hr, hj, ho⟩ : FrameRelR S R m st ownMap ∧ JReg own S m st ∧ OwnAgree own S m := hr
+  -- (AGORA-1257: `mk.rhs` is stuck on `mk`: no step of an undefined
+  -- owner's binding, `Step.letvU`, is ruled out before it is named)
+  replace h : Step P m (.letv x mk.rhs body.stmt) (.ok m' s') := h
+  generalize hrr : mk.rhs = rr at h
   cases h with
+  | letvU _ => cases mk <;> cases hrr
   | reap hs _ _ =>
+    subst hrr
     obtain ⟨s2, hs2, hrest⟩ := reap_low hwf hs hcl hS hlt hr hj ho
     exact .inr ⟨s2, hs2, hrest.1, hrest.2.1, hrest.2.2.1, (fun h0 => by rw [hs2] at h0; cases h0), hrest.2.2.2⟩
   | letv hnone hev =>
+    subst hrr
     rename_i m2 v o
     have hbor := letMake_args_bor_ids_nil ht
     have hstep : o = true ∧ v.ids = [] ∧ FrameRelR S R m2 st ownMap ∧ JReg own S m2 st ∧
@@ -5529,9 +5543,13 @@ theorem stepK_low_hl {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → 
   | letLend x l body =>
     intro hl m m' s' st ownMap h hwf hcl hS hlt _ _ _ _ _ hr hch hhlS
     have hch0 : ChanHl hl m := hch
+    replace h : Step P m (.letv x l.rhs body.stmt) (.ok m' s') := h
+    generalize hrr : l.rhs = rr at h
     cases h with
-    | reap hs hk _ => exact reap_lowK_hl hwf hs hcl hS hlt hr hch hhlS hk
+    | letvU _ => cases l <;> cases hrr
+    | reap hs hk _ => subst hrr; exact reap_lowK_hl hwf hs hcl hS hlt hr hch hhlS hk
     | letv hnone hev =>
+      subst hrr
       rcases letLend_lowK (rv := rv) (.letv hnone hev) hwf hcl hS hlt hr with
         hd | ⟨s2, hs2, hwf2, hcl2, hS2, hsc, ops, st', ow', hlow, hrun, hr'⟩
       · exact .inl hd
@@ -5547,9 +5565,13 @@ theorem stepK_low_hl {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → 
     intro hl m m' s' st ownMap h hwf hcl hS hlt _ hiv _ _ _ hr hch hhlS
     have ht := hiv.typedAt
     have hch0 : ChanHl hl m := hch
+    replace h : Step P m (.letv x mk.rhs body.stmt) (.ok m' s') := h
+    generalize hrr : mk.rhs = rr at h
     cases h with
-    | reap hs hk _ => exact reap_lowK_hl hwf hs hcl hS hlt hr hch hhlS hk
+    | letvU _ => cases mk <;> cases hrr
+    | reap hs hk _ => subst hrr; exact reap_lowK_hl hwf hs hcl hS hlt hr hch hhlS hk
     | letv hnone hev =>
+      subst hrr
       rcases letMake_lowK (rv := rv) (.letv hnone hev) hwf hcl hS hlt ht hr with
         hd | ⟨s2, hs2, hwf2, hcl2, hS2, hsc, ops, st', ow', hlow, hrun, hr'⟩
       · exact .inl hd

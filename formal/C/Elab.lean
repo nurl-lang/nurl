@@ -3021,12 +3021,32 @@ def fieldVarS (c : Ctx) (dest : Nat) (op : W) : M (Nat × List (Nat × Rhs × St
     | some _ => pure (c.var y, [])
     | none => M.fail
 
-/-- `none` (`rhsS`): a number's slot. -/
+/-- AGORA-1257: a type an owner declared before its value may have here: of
+    numbers, `Vec`s, structs and enums alone, so it holds no view and no
+    destructor value (what `StmtT.letu` asks); any other join stays a
+    translation failure, which leaves the function to a stub. -/
+def undefTy : Ty → Bool
+  | .int => true
+  | .vec t => undefTy t
+  | .prod a b => undefTy a && undefTy b
+  | .sum a b => undefTy a && undefTy b
+  | _ => false
+
+-- (a join of text, a `Vec` of numbers, is one; a join that holds a view, a
+-- `Vec` of raw texts, is not: its function is left to a stub)
+example : undefTy (.vec .int) = true := rfl
+example : undefTy (.vec (.slice .int)) = false := rfl
+
+/-- `none` (`rhsS`): a number's slot, or (AGORA-1257) an owner declared
+    before its value, `.undef` of its type (`undefTy`). -/
 def rhsNone (c : Ctx) (dest : Option Nat) : M (List (Nat × Rhs) × Rhs) :=
   match dest with
   | some d =>
-    -- (only a number's slot, `__lean_ty`: a struct of one number field too)
-    if intTy (tyD c.rvars d kI64) || c.ty d == some .int then pure ([], .expr .any) else M.fail
+    -- (a number's slot, `__lean_ty`: a struct of one number field too)
+    if intTy (tyD c.rvars d kI64) || c.ty d == some .int then pure ([], .expr .any) else
+    match c.ty d with
+    | some t => if undefTy t then pure ([], .undef t) else M.fail
+    | none => M.fail
   | none => pure ([], .expr .any)
 
 /-- `use w …` (`rhsS`). -/

@@ -1462,6 +1462,10 @@ inductive Rhs where
   | slit (bs : List Nat)      -- AGORA-980, AGORA-1117: a string literal of bytes bs, handed out as a
                                -- view of the program's static text (a block of kind `static`, kept while a
                                -- slot reaches it)
+  | undef (t : Ty)            -- AGORA-1257: an owner declared before its value (nurlc's `let x none` of an
+                               -- owned type at the join of a value-producing `?`/`??`): its slot owns
+                               -- nothing and holds nothing (`Step.letvU`), its entry is dead, and the first
+                               -- `assign` gives it its value (StmtT.assign revives a dead owner)
 deriving DecidableEq, Repr
 
 /-! ### Memory (here because a run-time form records a snapshot of it) -/

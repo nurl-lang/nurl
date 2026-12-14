@@ -374,6 +374,7 @@ theorem Step.mix {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) {D
   | letv hx he =>
     exact ⟨_, .letv hx (EvalR.mix_ok he (fun i w hi => hD i w (.letv hi)) hfr hpay), rfl, .refl _⟩
   | letvP he => exact ⟨_, .letvP (EvalR.mix_panic he (fun i w hi => hD i w (.letv hi)) hfr hpay), rfl⟩
+  | letvU hx => exact ⟨_, .letvU hx, rfl, .refl _⟩
   | letcall hP hx hbp => exact ⟨_, .letcall hP hx (BindParams.mix hbp D b), rfl, .refl _⟩
   | scopeSkip hx hd =>
     exact ⟨_, .scopeSkip hx (DropSlot.mix hd fun t ht i hi => hD i true (.scopeEnd (ht ▸ hx) hi)), rfl, .refl _⟩
@@ -619,6 +620,7 @@ theorem Step.unwritten {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s
   | seqP _ ih => exact fun i hi hnt => ih i hi fun ht => hnt (.seq ht)
   | letv _ he => exact fun i hi _ => EvalR.below he i hi
   | letvP _ => intro _ _ _; rfl
+  | letvU _ => intro _ _ _; rfl
   | letcall _ _ hbp => intro i _ _; exact congrFun (BindParams.alloc_eq hbp) i
   | scopeSkip hx hd =>
     exact fun i _ hnt => DropSlot.other hd fun T hT hm => hnt (.scopeEnd (hx.trans (congrArg some hT)) hm)

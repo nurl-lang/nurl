@@ -399,6 +399,7 @@ theorem Step.kinds {P : Prog} {κ : Nat → Bool} {m : Mem} {s : Stmt} {r : Res}
     obtain ⟨κ', hag, h1, h2⟩ := EvalR.kinds he hK hk
     exact ⟨κ', hag, h1.set _ (fun w hw => by cases hw; exact h2)⟩
   | letvP _ => exact hk.ext
+  | letvU _ => exact (hk.set _ (fun _ h => by cases h)).ext
   | letcall _ _ hb =>
     have h1 := BindParams.kinds hb hk
     refine MKinds.ext ?_; exact ((h1.set _ (fun _ h => by cases h)).set _ (fun _ h => by cases h)).of_eq rfl rfl rfl

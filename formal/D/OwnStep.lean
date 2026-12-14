@@ -116,6 +116,12 @@ theorem Step.keepOwn {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r
     show KO _ ((m'.set x _).st y); refine Or.inl ?_
     rw [Mem.set_st, upd_ne _ _ hyn.1, EvalR.st_ne he hyn.2.1]
   | letvP _ => intro _ _ _ _; exact ⟨Or.inl rfl, fun _ _ he => by cases he⟩
+  | @letvU x t s hx =>
+    intro y _ hyn _
+    simp only [Stmt.nm, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
+    refine ⟨?_, fun _ _ he' => by cases he'; nm_close⟩
+    show KO _ ((Mem.set _ x _).st y); refine Or.inl ?_
+    rw [Mem.set_st, upd_ne _ _ hyn.1]
   | @letcall m' x f args s fn hf hx hb =>
     intro y _ hyn hlt
     simp only [Stmt.nm, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
@@ -702,6 +708,11 @@ theorem Step.koKeep {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r)
     simp only [Stmt.nmx, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
     show KO _ ((m'.set x _).st y); refine Or.inl ?_
     rw [Mem.set_st, upd_ne _ _ hyn.1, EvalR.st_ne he hyn.2.1]
+  | @letvU x t s hx =>
+    intro y _ hyn _ _
+    simp only [Stmt.nmx, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn
+    show KO _ ((Mem.set _ x _).st y); refine Or.inl ?_
+    rw [Mem.set_st, upd_ne _ _ hyn.1]
   | @letcall m' x f args s fn hf hx hb =>
     intro y _ hyn _ hlt
     simp only [Stmt.nmx, List.cons_append, List.mem_cons, List.mem_append, not_or] at hyn

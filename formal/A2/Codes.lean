@@ -521,6 +521,9 @@ theorem codes_step {P : Prog} (hPc : ProgCodes P) {m : Mem} {s : Stmt} {r : Res}
     intro hm hB hs; refine ⟨fun _ _ h => ?_, fun _ h => ?_⟩ <;> cases h
     obtain ⟨hv, hm1⟩ := he.codes hm hB hs.1
     exact ⟨hm1.set (fun V e => by cases e; exact hv), hs.2⟩
+  | letvU _ =>
+    intro hm _ hs; refine ⟨fun _ _ h => ?_, fun _ h => ?_⟩ <;> cases h
+    exact ⟨hm.set (fun V e => by cases e), hs.2⟩
   | letvP _ =>
     intro hm _ _; refine ⟨fun _ _ h => ?_, fun _ h => ?_⟩ <;> cases h
     exact hm

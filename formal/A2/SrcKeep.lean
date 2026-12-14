@@ -344,6 +344,13 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
     exact CtxRel.bindS (E := keepE Ey (.dtor f (Ty.kprod sw Ey.ty Ez.ty)) H) hanch (by simp [Stmt.killVars]) hx hxF
       (CtxRel.keepPre hanch hys') (by simp [keepE])
       (by simp [keepE]) (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnk) he.1
+  | @letu _ Γ Δ F x t k hks hx hxF _ _ _ _ hpin ih =>
+    intro _ hanch hn
+    have hnx := NameWF.setE (E := ⟨t, .own, false, [], [], false, false, false, false⟩) hn
+      (fun Ex h => by rw [hx] at h; cases h) (fun Ex h => by rw [hx] at h; cases h)
+      (fun _ _ d hd _ _ _ => by simp [Entry.vdeps] at hd)
+    exact CtxRel.bindS hanch (by simp [Stmt.killVars]) hx hxF (CtxRel.refl _) (by simp) (by simp)
+      (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnx) hpin.1
   | @letv _ Γ Γ1 Δ F x r k E hks hx hxF hr _ hpin _ ih =>
     intro _ hanch hn
     obtain ⟨hn1, hE, _⟩ := hr.names hn

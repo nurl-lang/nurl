@@ -47,6 +47,7 @@ theorem Step.slotsCaps {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s
     obtain ⟨hv, hs1⟩ := he.capsInp hM hc (fun h => hw (by simp [Stmt.killVars, h]))
     exact res_ok (hs1.set (fun V e => by cases e; exact hv))
   | letvP _ => intro _ _ _ _ hc; exact res_panic hc
+  | letvU _ => intro _ _ _ _ hc; exact res_ok (hc.set_none _ _)
   | letcall _ _ hb =>
     intro Γ hM w hw hc
     exact res_ok (((hb.slotsCaps hc).set_none _ _).set_none _ _)

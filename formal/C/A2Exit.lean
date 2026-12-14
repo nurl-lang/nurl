@@ -849,6 +849,21 @@ def checkXTc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List V
     else none
   | T, F, .letv x r s =>
     if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F then
+      match r.undefTy with
+      | some t =>
+        -- AGORA-1257: an owner declared before its value (`StmtT.letu`)
+        if decide (t.ok = true ∧ (t.owning = true ∧ t.holdsView = false) ∧ t.holdsDtor = false) then
+          match checkXTc chk P RT C D (T.set x (some ⟨t, .own, false, [], [], false, false, false, false⟩)) F s with
+          | some rs =>
+            match oblUnderT x rs.E with
+            | some E' =>
+              match exitScopeTree rs.Δ x with
+              | some TΔ' => some ⟨TΔ', E', tailUnderT x rs.Δ TΔ' rs.tail⟩
+              | none => none
+            | none => none
+          | none => none
+        else none
+      | none =>
       match RT T F r with
       | some (E, T1) =>
         if decide (E.mode = .own → E.ty.holdsDtor = false) then
@@ -1182,6 +1197,48 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
     · rename_i hc
       obtain ⟨hsrc0, hx, hF⟩ := hc
       have hsrc := chkSrc hsrc0 (srcInh hck (fun h => by simp [Stmt.src] at h; exact h))
+      split at h
+      · -- AGORA-1257: an owner declared before its value
+        rename_i t hu
+        obtain rfl := Rhs.undefTy_some hu
+        split at h
+        · rename_i ht
+          obtain ⟨hok, hown, hnd⟩ := of_decide_eq_true ht
+          split at h
+          · rename_i rs hrs
+            split at h
+            · rename_i E' hE'
+              split at h
+              · rename_i TΔ' hstep
+                simp only [Option.some.injEq] at h; subst h
+                have hset : (T.set x (some ⟨t, .own, false, [], [], false, false, false, false⟩)).get =
+                    setE T.get x ⟨t, .own, false, [], [], false, false, false, false⟩ := set_get_eq_upd
+                have hs2 : Supported2 (T.set x (some ⟨t, .own, false, [], [], false, false, false, false⟩)).get D := by
+                  rw [hset]; exact supported2_setE hs (hD x (by simp [Stmt.vars])) _
+                obtain ⟨s0, e0, t0, tl0⟩ := ih (srcInh hck (fun h => by simp [Stmt.src] at h; exact h))
+                  hs2 (fun v hv => hD v (by simp [Stmt.vars, hv])) hrs
+                obtain ⟨heE', hokE'⟩ := oblUnderT_sound e0 hE'
+                obtain ⟨hend, hΔ⟩ := exitScopeTree_sound hstep
+                unfold XSoundT; simp only [hΔ]
+                refine ⟨supported2_exitScope s0 x, heE', fun ξ hξ => ?_, fun n Te' ht => ?_⟩
+                · have t0' := t0 _ (hokE' ξ hξ)
+                  rw [hset] at t0'
+                  exact .letu hsrc hx hF hok hown hnd t0' hend
+                · obtain ⟨⟨Te, hrt0⟩, hfx, rfl⟩ := tailUnderT_some ht
+                  obtain ⟨_, wT, eT, mT, hre⟩ := tl0 n Te hrt0
+                  rw [eT] at wT mT
+                  obtain ⟨s', w', m', hk⟩ := tail_scope hE' hfx hstep s0 wT mT
+                  refine ⟨s', w', hΔ, m', fun Δ' hp ξ hξ => ?_⟩
+                  obtain ⟨hp', hend', hex⟩ := hk Δ' hp
+                  replace hp' : PanicPrem Te.get (tailCtx rs.Δ.get Δ' x) := by rw [eT]; exact hp'
+                  have t1 := hre _ hp' _ (hokE' ξ hξ)
+                  rw [hset] at t1
+                  have t2 := StmtT.letu (ξ := ξ) hsrc hx hF hok hown hnd t1 hend'
+                  rwa [hex] at t2
+              · cases h
+            · cases h
+          · cases h
+        · cases h
       split at h
       · rename_i E T1 hr
         split at h

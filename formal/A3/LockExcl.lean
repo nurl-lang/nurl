@@ -131,6 +131,7 @@ theorem _root_.A2.StmtT.letv_src {x : Var} {r : Rhs} {s : Stmt} (ht : StmtT P ξ
   generalize hs : Stmt.letv x r s = s0 at ht
   induction ht with
   | letv h1 => cases hs; exact h1
+  | letu h1 => cases hs; exact h1
   | letk h1 => cases hs; exact h1
   | letki h1 => cases hs; exact h1
   | letks h1 => cases hs; exact h1
@@ -326,6 +327,8 @@ theorem Step.lfr {P : Prog} (hP : ProgOK P) {m m' : Mem} {s s' : Stmt} (h : Step
   | seqSkip =>
     cases hr; rintro ⟨_, _, _, _, ht⟩; exact FrStep.nil (lfr_src ht.seq_src)
   | letv _ _ =>
+    cases hr; rintro ⟨_, _, _, _, ht⟩; exact FrStep.nil (by simp [Stmt.lfr, lfr_src ht.letv_src])
+  | letvU _ =>
     cases hr; rintro ⟨_, _, _, _, ht⟩; exact FrStep.nil (by simp [Stmt.lfr, lfr_src ht.letv_src])
   | iteT _ _ =>
     cases hr; rintro ⟨_, _, _, _, ht⟩; exact FrStep.nil (lfr_src ht.ite_src.1)

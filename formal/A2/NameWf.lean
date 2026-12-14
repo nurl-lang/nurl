@@ -940,6 +940,10 @@ theorem StmtT.names {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : St
   | @letak _ Γ Δ F x y k Ey t hks hx _ _ hys _ _ _ _ _ _ ih =>
     intro _ hn
     exact (ih hks (hn.arcKeep hx (hys.names y (by simp)))).exitScope x
+  | @letu _ Γ Δ F x t k hks hx _ _ _ _ _ _ ih =>
+    intro _ hn
+    exact (ih hks (NameWF.setE hn (fun Ex h => by rw [hx] at h; cases h) (fun Ex h => by rw [hx] at h; cases h)
+      (fun _ _ d hd _ _ _ => by simp [Entry.vdeps] at hd))).exitScope x
   | @letv _ Γ Γ1 Δ F x r k E hks hx _ hr _ _ _ ih =>
     intro _ hn
     obtain ⟨hn1, hE, _⟩ := hr.names hn

@@ -71,6 +71,7 @@ theorem Step.keep {P : Prog} {m : Mem} {s : Stmt} {r : Res} (h : Step P m s r) (
   | seqP _ ih => exact ih
   | letv _ he => exact EvalR.keep he hb hav hf
   | letvP _ => intro _ _; rfl
+  | letvU _ => intro _ _; rfl
   | letcall _ _ hbp => intro i _; exact congrFun (BindParams.alloc_eq hbp) i
   | scopeSkip hx hd =>
     exact DropSlot.keep hd (fun T hT i hi => hav i (OwnedId.of_slot (hx.trans (congrArg some hT)) hi))
