@@ -84,6 +84,96 @@ theorem Redex.trans {s r r' : Stmt} {K K' : Stmt → Stmt} (h : Redex s K r) (h'
   | block _ ih => exact .block (ih h')
   | give _ ih => exact .give (ih h')
 
+/-- `A3.Redex.typed` with `HZ` too: the frames type their body in the
+    context they are typed in, and what the context holds reaches nothing
+    else there (`HeldZ`'s inversions, as `A2.preserve` takes them; AGORA-1274). -/
+theorem _root_.A3.Redex.typedZ {s r : Stmt} {K : Stmt → Stmt} (hR : Redex s K r) {P : Prog} {m : Mem} :
+    ∀ ξ Γ F Δ, StmtT P ξ Γ F s Δ → A2.Inv m Γ F s → HZ m Γ s →
+      ∃ ξ' Γ' F' Δ', StmtT P ξ' Γ' F' r Δ' ∧ A2.Inv m Γ' F' r ∧ HZ m Γ' r := by
+  induction hR with
+  | here => exact fun ξ Γ F Δ ht hi hz => ⟨ξ, Γ, F, Δ, ht, hi, hz⟩
+  | @seq a b r K _ ih =>
+    intro ξ Γ F Δ ht hi ⟨Z, hz⟩
+    generalize hS : Stmt.seq a b = S at ht hi hz
+    induction ht with
+    | seq _ ha _ _ _ => cases hS; exact ih _ _ _ _ ha hi.seqIn ⟨Z, hz.seqIn⟩
+    | sub hw _ _ ih0 => exact ih0 hS (hi.weaker hw) (hz.of_rootb hw.rootb_eq)
+    | _ => cases hS
+  | @scope x s r K _ ih =>
+    intro ξ Γ F Δ ht hi ⟨Z, hz⟩
+    generalize hS : Stmt.scope x s = S at ht hi hz
+    induction ht with
+    | scope hxE _ hs _ _ =>
+      cases hS
+      obtain ⟨Ex, hx, hnrb⟩ := hxE
+      exact ih _ _ _ _ hs (hi.scopeIn hx hnrb) ⟨Z, hz.scopeIn⟩
+    | sub hw _ _ ih0 => exact ih0 hS (hi.weaker hw) (hz.of_rootb hw.rootb_eq)
+    | _ => cases hS
+  | @rbind p s r K _ ih =>
+    intro ξ Γ F Δ ht hi ⟨Z, hz⟩
+    generalize hS : Stmt.rbind p s = S at ht hi hz
+    induction ht with
+    | rbind hp _ _ hanch _ hs _ _ =>
+      cases hS
+      have hps : p ∉ s.spine := by
+        have := hi.spineNd; simp only [Stmt.spine, List.nodup_cons] at this; exact this.1
+      exact ih _ _ _ _ hs (hi.rbindIn hp hanch) ⟨Z, hz.rbindIn hps⟩
+    | sub hw _ _ ih0 => exact ih0 hS (hi.weaker hw) (hz.of_rootb hw.rootb_eq)
+    | _ => cases hS
+  | @frozen z io s r K _ ih =>
+    intro ξ Γ F Δ ht hi ⟨Z, hzz⟩
+    generalize hS : Stmt.frozen z io s = S at ht hi hzz
+    induction ht with
+    | frozen hs hz _ _ => cases hS; exact ih _ _ _ _ hs (hi.frozenIn hz) ⟨Z, hzz.frozenIn⟩
+    | sub hw _ _ ih0 => exact ih0 hS (hi.weaker hw) (hzz.of_rootb hw.rootb_eq)
+    | _ => cases hS
+  | @catchR x m0 s r K _ ih =>
+    intro ξ Γ F Δ ht hi ⟨Z, hz⟩
+    generalize hS : Stmt.catchR x m0 s = S at ht hi hz
+    induction ht with
+    | catchR _ hs _ _ _ _ => cases hS; exact ih _ _ _ _ hs hi.catchIn ⟨Z, hz.catchRIn⟩
+    | sub hw _ _ ih0 => exact ih0 hS (hi.weaker hw) (hz.of_rootb hw.rootb_eq)
+    | _ => cases hS
+  | @scopeD x f s r K _ ih =>
+    intro ξ Γ F Δ ht hi ⟨Z, hz⟩
+    generalize hS : Stmt.scopeD x f s = S at ht hi hz
+    induction ht with
+    | scopeD hxE _ hs _ _ _ _ _ _ =>
+      cases hS
+      obtain ⟨Ex, _, hx, hmo, _⟩ := hxE
+      exact ih _ _ _ _ hs ((Inv.scopeD_iff.mp hi).scopeIn hx (by rw [hmo]; simp)) ⟨Z, hz.scopeDIn⟩
+    | sub hw _ _ ih0 => exact ih0 hS (hi.weaker hw) (hz.of_rootb hw.rootb_eq)
+    | _ => cases hS
+  | @scopeL k t x s r K _ ih =>
+    intro ξ Γ F Δ ht hi ⟨Z, hz⟩
+    generalize hS : Stmt.scopeL k t x s = S at ht hi hz
+    induction ht with
+    | scopeL hxE _ hs _ _ =>
+      cases hS
+      obtain ⟨Ex, hx, hnrb, _⟩ := hxE
+      exact ih _ _ _ _ hs (hi.scopeLIn hx hnrb) ⟨Z, hz.scopeLIn⟩
+    | sub hw _ _ ih0 => exact ih0 hS (hi.weaker hw) (hz.of_rootb hw.rootb_eq)
+    | _ => cases hS
+  | @block s r K _ ih =>
+    intro ξ Γ F Δ ht hi ⟨Z, hz⟩
+    generalize hS : Stmt.block s = S at ht hi hz
+    induction ht with
+    | block hs _ =>
+      cases hS
+      exact ih _ _ _ _ hs (hi.respine rfl (fun v hv => hv) hi.catchOK hi.pinIn hi.dtorIn) ⟨Z, hz.blockIn⟩
+    | sub hw _ _ ih0 => exact ih0 hS (hi.weaker hw) (hz.of_rootb hw.rootb_eq)
+    | _ => cases hS
+  | @give w x n s r K _ ih =>
+    intro ξ Γ F Δ ht hi ⟨Z, hz⟩
+    generalize hS : Stmt.give w n x s = S at ht hi hz
+    induction ht with
+    | give _ hs _ _ _ _ =>
+      cases hS
+      exact ih _ _ _ _ hs (hi.respine rfl (fun v hv => by simp [Stmt.vars, hv]) hi.catchOK hi.pinIn hi.dtorIn)
+        ⟨Z, hz.giveIn⟩
+    | sub hw _ _ ih0 => exact ih0 hS (hi.weaker hw) (hz.of_rootb hw.rootb_eq)
+    | _ => cases hS
+
 /-- The frozen node's body, in the caller's frames. -/
 theorem Redex.inFrozen {s : Stmt} {K : Stmt → Stmt} {z io : List Var} {B : Stmt}
     (h : Redex s K (.frozen z io B)) (y : Stmt) :
@@ -171,9 +261,9 @@ theorem FnEmb.ok_inflight {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : L
   obtain ⟨o, b', ow, Dd, h1, h2, h3, h4⟩ := hsim hP
     (fun m sk => RunInvS P S m (K (.frozen z io sk.stmt)))
     (fun m sk h => by
-      obtain ⟨ξ, Γ, F, Δ, ht, hi, -, hcd, -, -, hS⟩ := h
-      obtain ⟨ξ', Γ', F', Δ', ht', hi'⟩ := (hRc sk.stmt).typed ξ Γ F Δ ht hi
-      exact ⟨hS, hcd, ⟨ξ', Γ', F', Δ', ht', hi'⟩, hi'.catchOK⟩)
+      obtain ⟨ξ, Γ, F, Δ, ht, hi, -, hcd, -, hz, hS⟩ := h
+      obtain ⟨ξ', Γ', F', Δ', ht', hi', hz'⟩ := (hRc sk.stmt).typedZ ξ Γ F Δ ht hi hz
+      exact ⟨hS, hcd, ⟨ξ', Γ', F', Δ', ht', hi', hz'⟩, hi'.catchOK⟩)
     (fun m sk m' s' h hst => h.step hP ((hRc sk.stmt).step hst))
     (fun m sk m' s2 h hst => h.pres hP hPc ((hRc sk.stmt).step hst))
     (by rw [hbody]; exact hrun) hIs

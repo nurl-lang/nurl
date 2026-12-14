@@ -252,6 +252,34 @@ theorem frameRel_reown {S : List Var} {m m' : Mem} {fr : D.Fr} {live : List Nat}
     · exact .inr ⟨b, hb, hvb, hf⟩
   · exact (ownIff_of (h.ownIff y hy)).2 (fun ho => hn ((hown y hy).mp ho))
 
+/-- `frameRel_reown`, asking the ownership of each slot to stay only where
+    its flag is set: an unflagged slot may come to own a value, one with no
+    block (`hhl`) -- a heapless call result its binding takes unflagged
+    (AGORA-1255). -/
+theorem frameRel_reown' {S : List Var} {m m' : Mem} {fr : D.Fr} {live : List Nat}
+    {ownMap : Nat → List Nat} (h : FrameRel S m fr live ownMap)
+    (hown : ∀ x ∈ S, fr.flg x = true → (Owns m x ↔ Owns m' x))
+    (hhl : ∀ x ∈ S, fr.flg x = false → ∀ v, m'.st x = some ⟨true, some v⟩ → v.ids = [])
+    (hh : HeapOK m') :
+    ∃ ownMap', FrameRel S m' fr live ownMap' := by
+  have hflg : ∀ y ∈ S, fr.flg y = true → Owns m y := fun y hy hf =>
+    Classical.byContradiction fun hno => by
+      have := (ownIff_of (h.ownIff y hy)).2 hno
+      rw [hf] at this; cases this
+  refine frameRel_mk h.nodup h.liveMade h.valMade h.outside h.uniqOwner (fun b hb => ?_)
+    (fun y hy v hv' => ?_) (fun y hy hn => ?_) hh
+  · obtain ⟨y, hy, v, hyv, hv, hf, _⟩ := h.held b hb
+    exact ⟨y, hy, hv, hf, (hown y hy hf).mp ⟨v, hyv⟩⟩
+  · cases hfy : fr.flg y
+    · exact .inl ⟨hhl y hy hfy v hv', rfl⟩
+    · obtain ⟨v0, hv0⟩ := (hown y hy hfy).mpr ⟨v, hv'⟩
+      rcases (ownIff_of (h.ownIff y hy)).1 v0 hv0 with ⟨_, hf⟩ | ⟨b, hb, hvb, hf, _⟩
+      · rw [hfy] at hf; cases hf
+      · exact .inr ⟨b, hb, hvb, rfl⟩
+  · cases hfy : fr.flg y
+    · rfl
+    · exact absurd ((hown y hy hfy).mp (hflg y hy hfy)) hn
+
 /-- The bridge from A2's typing to `Owns`: a binding whose entry owns and is
     live owns a value in a store A2's invariant holds of (`MInv.slot`,
     `SlotOK`). So `frameRel_reown`'s premise for a slot a call changes in

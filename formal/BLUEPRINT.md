@@ -3,8 +3,8 @@
 > **Interactive Explorer:** You can also explore this proof interactively (with a step-by-step memory & borrow-checker simulator, clickable theorem dependency graph, and searchable soundness-hole corpus) on **[nurl-lang.org/docs/formal-verification](https://nurl-lang.org/docs/formal-verification)**.
 
 * **Toolchain:** `leanprover/lean4:v4.35.0` (zero external dependencies; standard axioms `propext`, `Classical.choice`, `Quot.sound` only; `0` `sorry`s)
-* **Phase A3 (Threads & Data-Race Freedom):** **41 modules**, **23,956 lines of Lean 4**, **1153 theorems**, **1363 total declarations**
-* **Phase A2 (Full Single-Threaded Calculus + Leak Freedom, destructors):** **125 modules**, **115,547 lines of Lean 4**, **5178 theorems**, **6537 total declarations**
+* **Phase A3 (Threads & Data-Race Freedom):** **41 modules**, **23,962 lines of Lean 4**, **1153 theorems**, **1363 total declarations**
+* **Phase A2 (Full Single-Threaded Calculus + Leak Freedom, destructors):** **125 modules**, **115,608 lines of Lean 4**, **5180 theorems**, **6540 total declarations**
 * **Phase A1 (Core Calculus):** **22 modules**, **9,659 lines of Lean 4**, **449 theorems**, **613 total declarations**
 * **Soundness Corpus (`corpus/map.tsv`):** every hole probe in [`tools/fuzz/holes/`](../tools/fuzz/holes/), with the rule and the proof phase (A1, A2, A3, B) that covers it. The table is generated from the probes' `// map:` lines by `tools/fuzz/holes/map.sh` (build.sh writes it; it is not committed); `tools/fuzz/holes/map.py --counts` gives the totals
 
@@ -155,9 +155,9 @@ flowchart BT
   Basic["Basic<br/>(672L, 49 thms)"]
   Bind["Bind<br/>(192L, 4 thms)"]
   Call["Call<br/>(5989L, 252 thms)"]
-  CallInv["CallInv<br/>(1007L, 28 thms)"]
+  CallInv["CallInv<br/>(1012L, 28 thms)"]
   CallKeep["CallKeep<br/>(752L, 16 thms)"]
-  CallKept["CallKept<br/>(595L, 22 thms)"]
+  CallKept["CallKept<br/>(602L, 22 thms)"]
   CallMem["CallMem<br/>(1937L, 66 thms)"]
   CapClause["CapClause<br/>(84L, 4 thms)"]
   CapsEval["CapsEval<br/>(300L, 21 thms)"]
@@ -220,7 +220,7 @@ flowchart BT
   Panic["Panic<br/>(390L, 23 thms)"]
   ParamViewWitness["ParamViewWitness<br/>(461L, 21 thms)"]
   PopWitness["PopWitness<br/>(266L, 13 thms)"]
-  Preservation["Preservation<br/>(6366L, 144 thms)"]
+  Preservation["Preservation<br/>(6403L, 145 thms)"]
   Progress["Progress<br/>(1107L, 14 thms)"]
   Reach["Reach<br/>(904L, 53 thms)"]
   ReachDefs["ReachDefs<br/>(98L, 0 thms)"]
@@ -245,7 +245,7 @@ flowchart BT
   SinkKeepWitness["SinkKeepWitness<br/>(355L, 27 thms)"]
   SliceCopyViewWitness["SliceCopyViewWitness<br/>(196L, 11 thms)"]
   SlotFrame["SlotFrame<br/>(200L, 12 thms)"]
-  Soundness["Soundness<br/>(323L, 18 thms)"]
+  Soundness["Soundness<br/>(335L, 19 thms)"]
   SrcKeep["SrcKeep<br/>(695L, 25 thms)"]
   Stability["Stability<br/>(1693L, 112 thms)"]
   StepCaps["StepCaps<br/>(241L, 4 thms)"]
@@ -481,7 +481,7 @@ flowchart BT
 | 3. Proof Infrastructure | [`A2/ArcPanicWitness.lean`](A2/ArcPanicWitness.lean) | 800 | 52 | 15 |  |
 | 3. Proof Infrastructure | [`A2/ArcSelfWitness.lean`](A2/ArcSelfWitness.lean) | 181 | 7 | 6 |  |
 | 3. Proof Infrastructure | [`A2/CallKeep.lean`](A2/CallKeep.lean) | 752 | 16 | 0 |  |
-| 3. Proof Infrastructure | [`A2/CallKept.lean`](A2/CallKept.lean) | 595 | 22 | 0 |  |
+| 3. Proof Infrastructure | [`A2/CallKept.lean`](A2/CallKept.lean) | 602 | 22 | 0 |  |
 | 3. Proof Infrastructure | [`A2/CapClause.lean`](A2/CapClause.lean) | 84 | 4 | 0 |  |
 | 3. Proof Infrastructure | [`A2/CapsEval.lean`](A2/CapsEval.lean) | 300 | 21 | 0 |  |
 | 3. Proof Infrastructure | [`A2/CapsLive.lean`](A2/CapsLive.lean) | 2082 | 82 | 4 |  |
@@ -569,15 +569,15 @@ flowchart BT
 | 3. Step & Unwinding Lemmas | [`A2/Steps.lean`](A2/Steps.lean) | 4911 | 145 | 7 | Preservation lemmas for individual statement steps (letv, assign, push, free, unpair). |
 | 4. Calls & Closures | [`A2/Bind.lean`](A2/Bind.lean) | 192 | 4 | 1 | Binding call arguments (in, inout, sink) from caller context into callee frame. |
 | 4. Calls & Closures | [`A2/Call.lean`](A2/Call.lean) | 5989 | 252 | 28 | Typing of expanded function calls (callStmt) from function summaries (FnOK + CallT). |
-| 4. Calls & Closures | [`A2/CallInv.lean`](A2/CallInv.lean) | 1007 | 28 | 0 | Full invariant preservation (callCase, recCase) across function call and recover expansion. |
+| 4. Calls & Closures | [`A2/CallInv.lean`](A2/CallInv.lean) | 1012 | 28 | 0 | Full invariant preservation (callCase, recCase) across function call and recover expansion. |
 | 4. Calls & Closures | [`A2/CallMem.lean`](A2/CallMem.lean) | 1937 | 66 | 2 | Store state and owned trees immediately after binding parameters in a call. |
 | 4. Calls & Closures | [`A2/Closure.lean`](A2/Closure.lean) | 3722 | 118 | 7 | Closure and trait-object package calls (callc, cloCase, cloProgress) and by-name capture soundness. |
 | 4. Calls & Closures | [`A2/Codes.lean`](A2/Codes.lean) | 890 | 43 | 6 | Package code-pointer integrity (ProgCodes, MemCodes, codes_step) across execution steps. |
 | 4. Calls & Closures | [`A2/Rename.lean`](A2/Rename.lean) | 12010 | 460 | 29 | Alpha-renaming of function body variables to fresh variables at a call site. |
 | 4. Memory Invariant | [`A2/Layout.lean`](A2/Layout.lean) | 186 | 12 | 5 | Agora #879: a tree's addresses split into its nodes' control blocks and buffers (ctls_datas_perm); no control block of any owned tree, a slot's or a block payload, is a buffer of any owned tree (ctl_ne_data, from HeapOK and BlkOwn), the fact the lowering's Vec TBAA tags assert. |
-| 5. Soundness Theorems | [`A2/Preservation.lean`](A2/Preservation.lean) | 6366 | 144 | 17 | Preservation theorem (preserve): every execution step preserves typing StmtT and memory invariant Inv. |
+| 5. Soundness Theorems | [`A2/Preservation.lean`](A2/Preservation.lean) | 6403 | 145 | 18 | Preservation theorem (preserve): every execution step preserves typing StmtT and memory invariant Inv. |
 | 5. Soundness Theorems | [`A2/Progress.lean`](A2/Progress.lean) | 1107 | 14 | 0 | Progress theorem (progress): a well-typed statement is either .skip or can step (never Stuck). |
-| 5. Soundness Theorems | [`A2/Soundness.lean`](A2/Soundness.lean) | 323 | 18 | 1 | Main theorems: soundness, memory_safe, no_leak_end, and no_leak_panic. |
+| 5. Soundness Theorems | [`A2/Soundness.lean`](A2/Soundness.lean) | 335 | 19 | 1 | Main theorems: soundness, memory_safe, no_leak_end, and no_leak_panic. |
 | 5. Worked Examples | [`A2/DynCell.lean`](A2/DynCell.lean) | 472 | 27 | 20 | Per-call ownership through an owner cell: the pick example typed with A2's rules, and memory_safe and no_leak_end applied to it (pick_ok, main_safe, main_no_leak). |
 | 5. Worked Examples | [`A2/ExitWitness.lean`](A2/ExitWitness.lean) | 386 | 47 | 18 | Agora #871: early exits. A break out of while T that drops a live owned Vec on the way (mainB_typed, breakB_steps), a continue-shaped exit of a loop body, and an early ^ across a scope in a callee checked against its summary (gR_ok) with its caller, each run safe and leak-free (mainB_safe, mainC_no_leak, mainR_safe, mainR_no_leak). |
 | 5. Worked Examples | [`A2/HandOver.lean`](A2/HandOver.lean) | 519 | 33 | 12 | AGORA-885: the by-name owner hand-over as an encoding: the owner is a cell and a borrow, the hand-over a take into the cell. Straight-line and decided at run time (an ite on the flag nurlc reads off the buffer), each run safe and leak-free (main_safe, main_no_leak, mainJ_safe, mainJ_no_leak). |
@@ -594,7 +594,7 @@ flowchart BT
 <!-- BEGIN generated: A2 crown theorems (webdocs/scripts/gen-formal-data.mjs) -->
 ## 6. Crown Theorem Statements in Lean 4
 
-### `A2.memory_safe` ([`A2/Soundness.lean#L222-L227`](A2/Soundness.lean#L222-L227))
+### `A2.memory_safe` ([`A2/Soundness.lean#L234-L239`](A2/Soundness.lean#L234-L239))
 ```lean
 /-- The memory model of stage A2 is sound: a well-typed program, run from
     the empty store, never gets stuck — it finishes, panics, or runs on. -/
@@ -604,7 +604,7 @@ theorem memory_safe {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {s : Stmt} {�
     {m' : Mem} {s' : Stmt} (hr : Steps P (emptyMem nv) s (.ok m' s')) : ¬ Stuck P m' s'
 ```
 
-### `A2.no_leak_end` ([`A2/Soundness.lean#L240-L250`](A2/Soundness.lean#L240-L250))
+### `A2.no_leak_end` ([`A2/Soundness.lean#L252-L262`](A2/Soundness.lean#L252-L262))
 ```lean
 /-- Nothing leaks: when a well-typed program finishes, every allocation it
     made has been freed, and (AGORA-1071) no counted block is left: an `Arc`,
@@ -619,7 +619,7 @@ theorem no_leak_end {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {s : Stmt} {�
     (∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none
 ```
 
-### `A2.no_leak_panic` ([`A2/Soundness.lean#L276-L282`](A2/Soundness.lean#L276-L282))
+### `A2.no_leak_panic` ([`A2/Soundness.lean#L288-L294`](A2/Soundness.lean#L288-L294))
 ```lean
 /-- ... and when a panic no `recover` frame catches ends it, the unwinding
     has freed every allocation too, and no counted block is left. -/

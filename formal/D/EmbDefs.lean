@@ -775,17 +775,19 @@ def dvarOps (own : Var → Bool) (x y : Var) : List D.JOp :=
   if own x && !own y then [.new x, .jpush x x] else varOps own x y
 
 /-- The ideal chunk of a call: the loads, the sinks, the panic point and the
-    result's operations. -/
-def callOps (rv : Var → Option Var) (fn : Fn) (x : Var) (args rs : List Var) : List D.JOp :=
+    result's operations, by the result binding's own bit `o` (the callee's
+    `resOwn`, or `false` for a heapless result, AGORA-1255). -/
+def callOps (rv : Var → Option Var) (fn : Fn) (o : Bool) (x : Var) (args rs : List Var) :
+    List D.JOp :=
   loadsR fn.params args rs ++ (sinksR fn.params args rs ++
-    .panicPt :: (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x))
+    .panicPt :: (resOpsO rv o x ++ resJ o x))
 
 /-- The ideal chunk of a call through a closure package (AGORA-1248): a
     call's, over its interface `sig`'s parameters after the receiver (the
     receiver is `inp` and a capture never `sink`, so the code's own
     parameter list hands over the same, `callc_hand`). -/
 def callcOps (rv : Var → Option Var) (sig : Fn) (x : Var) (zs rs : List Var) : List D.JOp :=
-  callOps rv { sig with params := sig.params.tail } x zs rs
+  callOps rv { sig with params := sig.params.tail } sig.resOwn x zs rs
 
 /-- The ideal chunk of a free: the slot's block handed over through the
     register `r`, as a `sink` argument's (`loadsR`, `sinksR`). -/
@@ -930,7 +932,7 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
       EmbE J P cfg own rv Γ (.loop s) A K C KC
   | letcall {Γ : XS} {x : Var} {f : Nat} {args rs : List Var} {k : SK} {fn : Fn}
       {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
-      P[f]? = some fn → Walk cfg A q B → ShRun J KA (callOps rv fn x args rs) q KB →
+      P[f]? = some fn → Walk cfg A q B → ShRun J KA (callOps rv fn (own x) x args rs) q KB →
       EmbE J P cfg own rv Γ (.scope x (.seq .skip k)) B KB C KC →
       EmbE J P cfg own rv Γ (.letcall x f args rs k) A KA C KC
   | callc {Γ : XS} {x c : Var} {j σ : Nat} {zs rs : List Var} {k : SK} {sig : Fn}
@@ -1211,7 +1213,7 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
     | .letcall x f args rs k =>
       match P[f]? with
       | some fn =>
-        chunkB J cfg n A KA (callOps rv fn x args rs) q B KB &&
+        chunkB J cfg n A KA (callOps rv fn (own x) x args rs) q B KB &&
           embBX J P cfg own rv n Γ (.scope x (.seq .skip k)) e B KB C KC
       | none => false
     | .callc x _ _ σ zs rs k =>
@@ -1480,7 +1482,7 @@ def SK.callsHlB (P : Prog) (S R : List Var) (own : Var → Bool) (hl : List Var)
   | .letcall x f args rs k =>
       !hl.contains x &&
       (match P[f]? with
-       | some fn => own x == fn.resOwn &&
+       | some fn => (own x == fn.resOwn || (!own x && fn.resTy.isHeapless)) &&
            (sinkArgs fn.params args).all own &&
            (inoutArgsK fn.params args).all (fun a => (!S.contains a || own a) && !hl.contains a)
        | none => false) &&
@@ -1495,7 +1497,8 @@ def SK.callsHlB (P : Prog) (S R : List Var) (own : Var → Bool) (hl : List Var)
        | none => false) &&
         rs.length == zs.length && decide rs.Nodup && rs.all (fun r => R.contains r) &&
         k.callsHlB P S R own hl
-  | .mid x fn _ w _ k => own x == fn.resOwn && !hl.contains x && k.callsHlB P S R own hl &&
+  | .mid x fn _ w _ k => (own x == fn.resOwn || (!own x && fn.resTy.isHeapless)) &&
+      !hl.contains x && k.callsHlB P S R own hl &&
       (match w with
        | some (_, q) => !S.contains q
        | none => true)

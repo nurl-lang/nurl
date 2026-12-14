@@ -254,72 +254,78 @@ theorem TypedAt.block {P : Prog} {m : Mem} {s : Stmt} (h : TypedAt P m (.block s
     in, `A2.Inv` beside `StmtT`, where `TypedAt` keeps only the memory part.
     A closure call needs it: opening the package (`A2.open_pkg`) reads the
     invariant of the call statement. `D.RunInv` carries it. -/
-def InvAt (P : Prog) (m : Mem) (s : Stmt) : Prop := ∃ ξ Γ F Δ, StmtT P ξ Γ F s Δ ∧ Inv m Γ F s
+def InvAt (P : Prog) (m : Mem) (s : Stmt) : Prop :=
+  ∃ ξ Γ F Δ, StmtT P ξ Γ F s Δ ∧ Inv m Γ F s ∧ HZ m Γ s
 
 theorem InvAt.typedAt {P : Prog} {m : Mem} {s : Stmt} (h : InvAt P m s) : TypedAt P m s := by
-  obtain ⟨ξ, Γ, F, Δ, ht, hi⟩ := h
+  obtain ⟨ξ, Γ, F, Δ, ht, hi, -⟩ := h
   exact ⟨ξ, Γ, F, Δ, ht, hi.toMInv⟩
 
 theorem InvAt.catchOK {P : Prog} {m : Mem} {s : Stmt} (h : InvAt P m s) : CatchOK m s := by
-  obtain ⟨_, _, _, _, _, hi⟩ := h
+  obtain ⟨_, _, _, _, _, hi, -⟩ := h
   exact hi.catchOK
 
+-- (AGORA-1274: each of these carries `HZ` too, `preserve`'s inversions)
 theorem InvAt.seq {P : Prog} {m : Mem} {a b : Stmt} (h : InvAt P m (.seq a b)) : InvAt P m a := by
-  obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
-  generalize hs : Stmt.seq a b = s at ht hi
+  obtain ⟨_, Γ, F, Δ, ht, hi, Z, hz⟩ := h
+  generalize hs : Stmt.seq a b = s at ht hi hz
   induction ht with
-  | seq _ ha _ _ _ => cases hs; exact ⟨_, _, _, _, ha, hi.seqIn⟩
-  | sub hw _ _ ih => exact ih hs (hi.weaker hw)
+  | seq _ ha _ _ _ => cases hs; exact ⟨_, _, _, _, ha, hi.seqIn, Z, hz.seqIn⟩
+  | sub hw _ _ ih => exact ih hs (hi.weaker hw) (hz.of_rootb hw.rootb_eq)
   | _ => cases hs
 
 theorem InvAt.scope {P : Prog} {m : Mem} {x : Var} {s : Stmt} (h : InvAt P m (.scope x s)) :
     InvAt P m s := by
-  obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
-  generalize hs : Stmt.scope x s = s0 at ht hi
+  obtain ⟨_, Γ, F, Δ, ht, hi, Z, hz⟩ := h
+  generalize hs : Stmt.scope x s = s0 at ht hi hz
   induction ht with
   | scope hE _ hb _ _ =>
     cases hs
     obtain ⟨E, hx, hnrb⟩ := hE
-    exact ⟨_, _, _, _, hb, hi.scopeIn hx hnrb⟩
-  | sub hw _ _ ih => exact ih hs (hi.weaker hw)
+    exact ⟨_, _, _, _, hb, hi.scopeIn hx hnrb, Z, hz.scopeIn⟩
+  | sub hw _ _ ih => exact ih hs (hi.weaker hw) (hz.of_rootb hw.rootb_eq)
   | _ => cases hs
 
 theorem InvAt.scopeD {P : Prog} {m : Mem} {x : Var} {f : Nat} {s : Stmt}
     (h : InvAt P m (.scopeD x f s)) : InvAt P m s := by
-  obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
-  generalize hs : Stmt.scopeD x f s = s0 at ht hi
+  obtain ⟨_, Γ, F, Δ, ht, hi, Z, hz⟩ := h
+  generalize hs : Stmt.scopeD x f s = s0 at ht hi hz
   induction ht with
   | scopeD hE _ hb _ _ _ _ _ _ =>
     cases hs
     obtain ⟨E, _, hx, hown, -⟩ := hE
-    exact ⟨_, _, _, _, hb, (Inv.scopeD_iff.mp hi).scopeIn hx (by rw [hown]; decide)⟩
-  | sub hw _ _ ih => exact ih hs (hi.weaker hw)
+    exact ⟨_, _, _, _, hb, (Inv.scopeD_iff.mp hi).scopeIn hx (by rw [hown]; decide), Z, hz.scopeDIn⟩
+  | sub hw _ _ ih => exact ih hs (hi.weaker hw) (hz.of_rootb hw.rootb_eq)
   | _ => cases hs
 
 theorem InvAt.rbind {P : Prog} {m : Mem} {p : Var} {s : Stmt} (h : InvAt P m (.rbind p s)) :
     InvAt P m s := by
-  obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
-  generalize hs : Stmt.rbind p s = s0 at ht hi
+  obtain ⟨_, Γ, F, Δ, ht, hi, Z, hz⟩ := h
+  generalize hs : Stmt.rbind p s = s0 at ht hi hz
   induction ht with
-  | rbind hp _ _ han _ hb _ _ => cases hs; exact ⟨_, _, _, _, hb, hi.rbindIn hp han⟩
-  | sub hw _ _ ih => exact ih hs (hi.weaker hw)
+  | rbind hp _ _ han _ hb _ _ =>
+    cases hs
+    have hps : p ∉ s.spine := by
+      have := hi.spineNd; simp only [Stmt.spine, List.nodup_cons] at this; exact this.1
+    exact ⟨_, _, _, _, hb, hi.rbindIn hp han, Z, hz.rbindIn hps⟩
+  | sub hw _ _ ih => exact ih hs (hi.weaker hw) (hz.of_rootb hw.rootb_eq)
   | _ => cases hs
 
 theorem InvAt.frozen {P : Prog} {m : Mem} {z io : List Var} {s : Stmt}
     (h : InvAt P m (.frozen z io s)) : InvAt P m s := by
-  obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
-  generalize hs : Stmt.frozen z io s = s0 at ht hi
+  obtain ⟨_, Γ, F, Δ, ht, hi, Z, hzz⟩ := h
+  generalize hs : Stmt.frozen z io s = s0 at ht hi hzz
   induction ht with
-  | frozen hb hz _ _ => cases hs; exact ⟨_, _, _, _, hb, hi.frozenIn hz⟩
-  | sub hw _ _ ih => exact ih hs (hi.weaker hw)
+  | frozen hb hz _ _ => cases hs; exact ⟨_, _, _, _, hb, hi.frozenIn hz, Z, hzz.frozenIn⟩
+  | sub hw _ _ ih => exact ih hs (hi.weaker hw) (hzz.of_rootb hw.rootb_eq)
   | _ => cases hs
 
 theorem InvAt.block {P : Prog} {m : Mem} {s : Stmt} (h : InvAt P m (.block s)) : InvAt P m s := by
-  obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
-  generalize hs : Stmt.block s = s0 at ht hi
+  obtain ⟨_, Γ, F, Δ, ht, hi, Z, hz⟩ := h
+  generalize hs : Stmt.block s = s0 at ht hi hz
   induction ht with
-  | block hb _ => cases hs; exact ⟨_, _, _, _, hb, hi.blockIn⟩
-  | sub hw _ _ ih => exact ih hs (hi.weaker hw)
+  | block hb _ => cases hs; exact ⟨_, _, _, _, hb, hi.blockIn, Z, hz.blockIn⟩
+  | sub hw _ _ ih => exact ih hs (hi.weaker hw) (hz.of_rootb hw.rootb_eq)
   | _ => cases hs
 
 theorem TypedAt.give {P : Prog} {m : Mem} {v x : Var} {n : Nat} {s : Stmt}

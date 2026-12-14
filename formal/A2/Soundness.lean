@@ -32,6 +32,18 @@ theorem preservation {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : S
     preserve (callCase hP) (recCase hP) (cloCase hP) (handCase hP) (srcCase hP) (keptCase hP) ht hcd hi hst Z hz
   exact ⟨Γ', ht', hi', hk, Z', hz'⟩
 
+/-- `preservation`, with what the step keeps of the context: off the
+    running scopes, every binding (`Keep`); at a call's start, its result
+    binding typed by the callee's result type (`CallTy`, AGORA-1274). -/
+theorem preservationC {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
+    (ht : StmtT P ξ Γ F s Δ) {m m' : Mem} {s' : Stmt} (hcd : MemCodes P m) (hi : Inv m Γ F s)
+    (hst : Step P m s (.ok m' s')) (hz : HZ m Γ s) :
+    ∃ Γ', StmtT P ξ Γ' F s' Δ ∧ Inv m' Γ' F s' ∧ Keep Γ Γ' s s' ∧ HZ m' Γ' s' ∧ CallTy P Γ' s s' := by
+  obtain ⟨Z, hz⟩ := hz
+  obtain ⟨Γ', ht', hi', _, hk, _, Z', hz', _, hct⟩ :=
+    preserve (callCase hP) (recCase hP) (cloCase hP) (handCase hP) (srcCase hP) (keptCase hP) ht hcd hi hst Z hz
+  exact ⟨Γ', ht', hi', hk, ⟨Z', hz'⟩, hct⟩
+
 /-- Progress, with the call cases discharged. -/
 theorem progress' {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     (ht : StmtT P .none Γ F s Δ) {m : Mem} (hcd : MemCodes P m) (hi : Inv m Γ F s) :

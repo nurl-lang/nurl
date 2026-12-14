@@ -577,11 +577,12 @@ theorem sinksR_ren (β : Var → Var) :
   | _ :: _, _ :: _, [] => by simp [sinksR]
 
 theorem callOps_ren {β : Var → Var} {rv rv' : Var → Option Var}
-    (hrv : ∀ x, rv' (β x) = (rv x).map β) (fn : Fn) (x : Var) (args rs : List Var) :
-    callOps rv' fn (β x) (args.map β) (rs.map β) = (callOps rv fn x args rs).map (D.JOp.ren β) := by
+    (hrv : ∀ x, rv' (β x) = (rv x).map β) (fn : Fn) (o : Bool) (x : Var) (args rs : List Var) :
+    callOps rv' fn o (β x) (args.map β) (rs.map β) =
+      (callOps rv fn o x args rs).map (D.JOp.ren β) := by
   unfold callOps resOpsO
   rw [hrv, loadsR_ren, sinksR_ren]
-  cases rv x <;> cases fn.resOwn <;> simp [resOps, resOpsV, resJ, D.JOp.ren]
+  cases rv x <;> cases o <;> simp [resOps, resOpsV, resJ, D.JOp.ren]
 
 /-- The blocks around a point, renamed. -/
 def XS.ren (β : Var → Var) (Γ : XS) : XS := Γ.map fun t => ⟨t.pos, t.sz.ren β, t.scopes.map β⟩
@@ -654,7 +655,7 @@ theorem EmbE.ren {β γ : Nat → Nat} (h : Bij β γ) {J : Bool} {P : Prog} {cf
   | «while» hl hw1 _ hw2 ih => exact .while hl.ren hw1.ren ih hw2.ren
   | loop hl hw _ ih => exact .loop hl.ren hw.ren ih
   | letcall hf hw hs _ ih =>
-    exact .letcall hf hw.ren (by rw [callOps_ren hrv]; exact hs.ren h) ih
+    exact .letcall hf hw.ren (by rw [hown, callOps_ren hrv]; exact hs.ren h) ih
   | callc hσ hw hs _ ih =>
     exact .callc hσ hw.ren (by unfold callcOps at hs ⊢; rw [callOps_ren hrv]; exact hs.ren h) ih
   | block _ ih => exact .block ih
@@ -835,7 +836,7 @@ theorem FnEmb.Holds.sim_ren {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
     · exact .inr (by rw [sinksOf_ren, h]; rfl)
   obtain ⟨a0, ownMap, hag, hr⟩ :=
     relStart_argsJ hd' has' hn' har' hst0'' hsk' hdj' hm' hJa' hJm'
-  have hr' : RelK own' ((s.ovars P).map β) (E.R.map β) (s.ren β) m a0 ownMap :=
+  have hr' : RelK P own' ((s.ovars P).map β) (E.R.map β) (s.ren β) m a0 ownMap :=
     (RelK.of_noMid ((SK.noMid_ren β s).mpr hmid)).mpr hr
   obtain ⟨q, b', ow', Dd, hq, hqb, hD, hrel⟩ :=
     stepsK_emb_at hP hrvR I hI hstep hpres hb0' hflags hpre.ren hst0' hoff' he' hKC hJ' hrun'

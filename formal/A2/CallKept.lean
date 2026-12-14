@@ -581,14 +581,21 @@ theorem keptCase {P : Prog} (hP : ProgOK P) : KeptCase P := by
         intro r T hT
         obtain ⟨r', hr'⟩ := hown r T hT
         exact hpf r' T hr')
-    exact ⟨_, hT, hI, Nat.le_add_right _ _,
+    refine ⟨_, hT, hI, Nat.le_add_right _ _,
       h0.keep.reView hG0 (by simp [ghostE, hG0m]) (by simp [ghostE, hG0t]) (by rw [hG0m]; simp) rfl,
       h0.frz hi.toMInv hb, _,
       (h0.heldZ hk hi hb hz).of_rootb (fun p E hp hm => by
         rcases setE_get hp with ⟨rfl, rfl⟩ | ⟨_, hp0⟩
         · simp [ghostE] at hm
         · exact hp0),
-      fun p E hp _ => by simp [Nat.not_le.mpr (h0.domlt p E hp)]⟩
-
+      fun p E hp _ => by simp [Nat.not_le.mpr (h0.domlt p E hp)], ?_⟩
+    -- (AGORA-1274) the result binding is the callee's result type (`callX`)
+    simp only [callStmt, CallTy]
+    intro _ fn' hf'
+    rw [hf] at hf'; cases hf'
+    refine ⟨callX fn, ?_, rfl⟩
+    have hxs : x ≠ sv := fun e => hsvx e.symm
+    simp only [setE, upd_ne _ _ hxs]
+    exact h0.canon_x _
 
 end A2
