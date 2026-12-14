@@ -2998,6 +2998,29 @@ if [ -f "$HD" ] && sed 's/^    fin := some (\[.sink 1, .off 7, .off 1\], (0, 10)
         ok "Phase D: a hand-over that sinks a register instead of the result is refused by the kernel (handB, AGORA-1259)"
     else bad "Phase D: the wrong hand-over: not refused by the check"; head -5 "$HO/md.log"; fi
 else bad "Phase D: the wrong hand-over could not be made"; fi
+# (AGORA-1259, review of github#2863) The same result in an assumed function
+# (`unsafe`, a stub of no variables): its slots are numbered fresh from 0,
+# the result's among them, never the term's result variable, which a fresh
+# number would meet (`D.Lowers`, maps_ok).
+cat > "$HO/umk.nu" <<'EOF'
+$ `stdlib/core/vec.nu`
+
+unsafe @ mk → ( Vec i ) {
+    : ~ ( Vec i ) v ( vec_new [i] )
+    ( vec_push [i] v 7 )
+    ^ v
+}
+
+@ main → i {
+    : ( Vec i ) v ( mk )
+    ^ ( vec_len [i] v )
+}
+EOF
+"$C" certify "$HO/umk.nu" "${CA[@]}" > "$HO/ucertify.out" 2>&1; rc=$?
+if [ "$rc" = 0 ] && grep -q "^  drops: Drops.lean (2/2 own functions proved-path-model)$" "$HO/ucertify.out" \
+    && grep -q "^  ⟨0, \[0, 1, 2\]⟩,$" "$HO/umk.cert/Drops.lean"; then
+    ok "Phase D: an assumed function's result slot is numbered fresh, its slot map lowers (AGORA-1259)"
+else bad "Phase D: an assumed function returning an owned value (certify rc $rc)"; grep "drops\|error" "$HO/ucertify.out" | head -5; fi
 # A division's graph branches twice into a block that panics (by zero, and
 # the least value by -1), which the body's straight line never takes: the
 # search goes on into the one successor a returning block is reachable

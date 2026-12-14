@@ -2938,8 +2938,11 @@ $ `shape.nu`
                     // (AGORA-1259) the value a `ret` hands back: A2's result
                     // variable, the one past the parameters (`D.Tie`'s
                     // `fn.params.length`; a closure's code numbers its
-                    // parameters otherwise, and gets none here)
-                    ? & ( string_eq ( vec_at [String] . r slot_keys si ) ( string_from `res` ) ) ! ( string_starts_with . cf name `__closure_` ) {
+                    // parameters otherwise, and gets none here; an assumed
+                    // stub has no variables, its slots all fresh from 0,
+                    // which the result's number would meet - review of
+                    // github#2863)
+                    ? & & ! stub ( string_eq ( vec_at [String] . r slot_keys si ) ( string_from `res` ) ) ! ( string_starts_with . cf name `__closure_` ) {
                         = v . cf np
                     } {}
                     : String vk ( string_new )
