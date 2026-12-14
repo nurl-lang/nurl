@@ -1548,6 +1548,17 @@ $ `tv_core.nu`
     ( ll_map_set . meta moved_to ( string_data vk ) si )
 }
 
+// (AGORA-1280) Does the call `d` (a definition's right-hand side) hand back
+// a value of a named or aggregate type (`call %T @…`, `call { … } @…`)?
+@ __tv_call_ret_aggr s d → b {
+    : i c ( nurl_str_find d `call ` )
+    ? < c 0 { ^ F } {}
+    : i k + c 5
+    ? >= k ( nurl_str_len d ) { ^ F } {}
+    : i b ( nurl_str_get d k )
+    ^ | == b 37 == b 123
+}
+
 // Does register `reg` point into memory a tracked value or slot owns? It is
 // followed back through `extractvalue`, `getelementptr`, casts, `load`,
 // `phi` and `select` (not through calls: a call's result is its own).
@@ -1569,7 +1580,10 @@ $ `tv_core.nu`
     // it its slot where it is consumed, so a raw free of it before would be
     // a release the graph does not show (raw text a call hands back is the
     // raw text protocol's: nurlc frees such a temporary with `nurl_free`)
-    ? & ( __tv_call_fresh ctx pi reg ) ! | ( string_contains d `call i8* ` ) ( string_contains d `call ptr ` ) { ^ T } {}
+    // (only a result of a named or aggregate type, `%T` / `{ … }`, which
+    // owns memory: a number or a pointer handed back is not - review of
+    // github#2872)
+    ? & ( __tv_call_fresh ctx pi reg ) ( __tv_call_ret_aggr ( string_data d ) ) { ^ T } {}
     : b through | | | ( nc_is fw `extractvalue` ) ( nc_is fw `getelementptr` ) | ( nc_is fw `bitcast` ) ( nc_is fw `addrspacecast` )
     | | ( nc_is fw `load` ) ( nc_is fw `phi` ) | ( nc_is fw `select` ) | ( nc_is fw `inttoptr` ) ( nc_is fw `ptrtoint` )
     ? ! through { ^ F } {}

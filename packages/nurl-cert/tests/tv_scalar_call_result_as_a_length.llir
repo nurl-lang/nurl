@@ -1,0 +1,12 @@
+; (AGORA-1280, review of github#2872) A number a call hands back is not
+; memory a value owns: as the length of a copy between untracked buffers
+; it adds no source the walk tracks - validated.
+%String = type { i8* }
+declare i64 @__nurl_fn.n(i64)
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+define i64 @__nurl_fn.pk(ptr %d, ptr %s) {
+entry:
+  %r1 = call i64 @__nurl_fn.n(i64 1)
+  call void @llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 %r1, i1 false)
+  ret i64 %r1
+}
