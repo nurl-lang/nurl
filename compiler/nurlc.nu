@@ -126499,7 +126499,10 @@ unsafe @ __ir_calls_level s ir i set → i {
     // literal's length is folded where it is printed — nurlc alone prints
     // an IR line as ~8 literal fragments, each one a strlen in the
     // runtime (AGORA-1225).
-    ( emit `declare void @nurl_print_n(i8* nocapture nofree, i64)` )
+    // (Registered like any runtime function, so a program's own
+    // `&`-declaration of it is not a second one. It takes the length on
+    // trust, so only `unsafe` code may call it, as nurl_strdup_n.)
+    ( __emit_rt_decl syms `declare void @nurl_print_n(i8* nocapture nofree, i64) "nurl.value-only"="1" "nurl.raw"="1"` )
     ( __emit_rt_decl_as syms `declare void @nurl_print(i8* nocapture nofree)`
     `define linkonce_odr void @nurl_print(i8* nocapture nofree %s) alwaysinline {\nentry:\n  %pr.z = icmp eq i8* %s, null\n  br i1 %pr.z, label %pr.done, label %pr.go\npr.go:\n  %pr.n = call i64 @strlen(i8* %s)\n  call void @nurl_print_n(i8* %s, i64 %pr.n)\n  br label %pr.done\npr.done:\n  ret void\n}` )
     ( __emit_rt_decl syms `declare void @nurl_println(i8* nocapture nofree)` )
