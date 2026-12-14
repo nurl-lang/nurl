@@ -5767,12 +5767,22 @@ def ifaceFn (tyls : List (List W)) (dts : List (W × Option Nat)) (σ : Nat) (cs
     let (mk, prs) := cuOfB cu cs
     let ms := (idxFrom 0 args).map fun e => cuMode mk e.1 e.2
     -- (AGORA-1260) a raw string argument is lent: no code takes it over or
-    -- changes it
+    -- changes it (its codes' union read as for owned text, the type it is
+    -- lent from: a view's mode is `.inp` whatever the union says)
     let sig ← cloSigB cs
-    if (ms.zip (sig.drop 1)).any (fun (m, a) => a == i8pB && match m with | .inp => false | _ => true) then none
+    if ((idxFrom 0 (sig.drop 1)).any fun e => e.2 == i8pB &&
+        match cuMode mk e.1 (.vec .int) with | .inp => false | _ => true) then none
     pure { params := ((if tk then .inout .replace else .inp), .fn [σ] cls) :: ms.zip args, resTy := rt,
            resOwn := (match rt with | .int => false | _ => true), lends := [], rholds := [],
            outHolds := holdsOf prs ms 1, body := .block (.seq (.assign ns made) (.exit 0)), nvars := ns + 1 }
+
+/-- (AGORA-1260) A closure type's raw string argument is lent text: its
+    interface is refused where the codes' union says a code changes it
+    (mask `[8]`), read as for owned text, and taken with a zero mask. -/
+example : (ifaceFn [] [] 3 (bytesOf "{ i64 (i8*, i8*)*, i8* }")
+      [(enc "{ i64 (i8*, i8*)*, i8* }", [8], [])]).isNone ∧
+    (ifaceFn [] [] 3 (bytesOf "{ i64 (i8*, i8*)*, i8* }")
+      [(enc "{ i64 (i8*, i8*)*, i8* }", [0], [])]).isSome := by decide +kernel
 
 /-! #### The spawn scan (step 10) -/
 

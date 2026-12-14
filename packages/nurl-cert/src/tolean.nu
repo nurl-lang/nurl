@@ -7918,7 +7918,10 @@ $ `coreir.nu`
             : b rawa ( __eq ( string_data ( vec_at [String] sig j ) ) `i8*` )
             ? rawa { = lt ( string_from `(.slice .int)` ) } {}
             : String md ( __cu_mode cmk - j 1 ( string_data lt ) )
-            ? & rawa ! ( __eq ( string_data md ) `.inp` ) {
+            // (its codes' union read as for owned text, the type it is lent
+            // from: a view's mode is `.inp` whatever the union says)
+            : String rmd ( __cu_mode cmk - j 1 `(.vec .int)` )
+            ? & rawa ! ( __eq ( string_data rmd ) `.inp` ) {
                 ^ @ !String String { F ( __f1 `closure type %: a raw string argument a code takes over or changes` ( string_data ty ) ) }
             } {}
             ( string_push_str ps ( string_data ( __f2 `, (%, %)` ( string_data md ) ( string_data lt ) ) ) )
