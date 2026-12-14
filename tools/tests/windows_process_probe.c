@@ -281,6 +281,12 @@ int main(int argc, char **argv) {
         {
             char path[MAX_PATH + 64];
             int running = 0;
+            /* the hold had, before the wait below: <dir>/<tag>.held, so an
+             * early hold is seen at once, not after the wait */
+            snprintf(path, sizeof path, "%s\\%s.held", argv[4], argv[5]);
+            FILE *hf = fopen(path, "wb");
+            check(hf != NULL, "cannot write the held file");
+            check(fclose(hf) == 0, "cannot close the held file");
             snprintf(path, sizeof path, "%s\\%s.pid", argv[4], argv[6]);
             FILE *o = fopen(path, "rb");
             if (o) {
