@@ -10,10 +10,10 @@
 // refuses, and the VFS in `boot/vfs.c` never asks a second question.
 $ `stdlib/hal/blockdev.nu`
 
-@ nurl_blk_sector_count → i { ^ 0 }
+@ nurl_blk_sector_count i dev → i { ^ 0 }
 
-@ nurl_blk_read i lba s buf i nsec → i { ^ - 0 1 }
+@ nurl_blk_read i dev i lba s buf i nsec → i { ^ - 0 1 }
 
-@ nurl_blk_write i lba s buf i nsec → i { ^ - 0 1 }
+@ nurl_blk_write i dev i lba s buf i nsec → i { ^ - 0 1 }
 
-@ nurl_blk_flush → i { ^ - 0 1 }
+@ nurl_blk_flush i dev → i { ^ - 0 1 }

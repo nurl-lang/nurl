@@ -61,18 +61,6 @@ static fs_size_t tar_octal(const char *p, int n) {
     return v;
 }
 
-/* Name comparison, with the archive side BOUNDED: a tar name field
- * is 100 bytes and is only NUL-terminated when the name is shorter than
- * that. A plain `strcmp` against a full-width name walks out of the
- * field and into the mode digits, so a 100-character name would be
- * compared against something that is not a name at all. */
-static int fs_streq_n(const char *hdr, int n, const char *want) {
-    int i = 0;
-    for (; i < n && hdr[i] && want[i] && hdr[i] == want[i]; i++) { }
-    if (i == n) return want[i] == 0;             /* the field ran out */
-    return hdr[i] == want[i];
-}
-
 /* Leading "./" and a leading "/" are the same file: `tar cf` writes
  * "./certs/key.pem" and a program asks for "certs/key.pem" or
  * "/certs/key.pem". Normalising here rather than at every caller is
@@ -84,6 +72,16 @@ static const char *fs_norm(const char *p) {
 }
 
 static int fs_norm_dir(const char *path, char *out, int cap);
+static int fs_hdr_name(const char *hdr, char *out, int cap);
+
+/* Is the header's (full, normalised) name `want`? */
+static int fs_name_is(const char *hdr, const char *want) {
+    char nm[260];
+    int i;
+    fs_hdr_name(hdr, nm, (int)sizeof nm);
+    for (i = 0; nm[i] && nm[i] == want[i]; i++) { }
+    return nm[i] == 0 && want[i] == 0;
+}
 
 /* Find `name` in the archive. Returns its bytes and size, or 0. */
 static const unsigned char *fs_lookup(const char *name, fs_size_t *size_out) {
@@ -117,8 +115,7 @@ static const unsigned char *fs_lookup(const char *name, fs_size_t *size_out) {
          * directory, a symlink) is skipped rather than served, because
          * serving a directory's zero bytes as a file is how a missing
          * certificate becomes an empty one. */
-        if ((type == '0' || type == 0) &&
-            fs_streq_n(fs_norm(hdr), 100 - (int)(fs_norm(hdr) - hdr), want)) {
+        if ((type == '0' || type == 0) && fs_name_is(hdr, want)) {
             if (body + size > end) return 0;    /* truncated archive */
             if (size_out) *size_out = size;
             return body;
@@ -240,16 +237,31 @@ const unsigned char *ifs_map(int fd, fs_size_t off) {
  * directory.
  */
 
-/* Copy the header's name field into `out` (bounded, NUL-terminated),
+/* Copy the header's name into `out` (bounded, NUL-terminated),
  * normalised the same way a lookup normalises the caller's path.
- * Returns the length. */
+ * Returns the length. A ustar header splits a long name into `prefix`
+ * (offset 345, 155 bytes) and `name` (100 bytes): the full path is
+ * prefix "/" name. The build scripts write ustar, which refuses a path
+ * it cannot hold rather than truncating it, so the name read here is
+ * always the whole one. */
 static int fs_hdr_name(const char *hdr, char *out, int cap) {
-    const char *n = fs_norm(hdr);
-    int room = 100 - (int)(n - hdr);
-    int i = 0;
-    while (i < room && i < cap - 1 && n[i]) { out[i] = n[i]; i++; }
-    out[i] = 0;
-    return i;
+    char full[260];
+    int n = 0, i;
+    int ustar = hdr[257] == 'u' && hdr[258] == 's' && hdr[259] == 't' &&
+                hdr[260] == 'a' && hdr[261] == 'r';
+    if (ustar && hdr[345]) {
+        for (i = 0; i < 155 && hdr[345 + i]; i++) full[n++] = hdr[345 + i];
+        full[n++] = '/';
+    }
+    for (i = 0; i < 100 && hdr[i]; i++) full[n++] = hdr[i];
+    full[n] = 0;
+    {
+        const char *m = fs_norm(full);
+        int k = 0;
+        while (m[k] && k < cap - 1) { out[k] = m[k]; k++; }
+        out[k] = 0;
+        return k;
+    }
 }
 
 /* Does `name` sit inside directory `dir`, and if so where does its next
@@ -310,6 +322,24 @@ static int fs_norm_dir(const char *path, char *out, int cap) {
 }
 
 /* 0 = missing, 1 = regular file, 2 = directory. Sets *size for a file. */
+/* The modification time (tar header, seconds) of what the last
+ * ifs_kind call found; 0 for the archive's root, which has no header.
+ * The archive is a tar of the build host's tree, so this is the file's
+ * own time there — what a server's Last-Modified should say. */
+static long long ifs_mtime_found;
+
+long long ifs_last_mtime(void) { return ifs_mtime_found; }
+
+static FsFile *fs_file(int fd);
+
+/* The modification time of an open archive file: its header sits right
+ * before its bytes. 0 for a descriptor that is not one. */
+long long ifs_fd_mtime(int fd) {
+    FsFile *f = fs_file(fd);
+    if (!f) return 0;
+    return (long long)tar_octal((const char *)(f->data - 512) + 136, 12);
+}
+
 int ifs_kind(const char *path, fs_size_t *size_out) {
     char dir[256];
     char name[256];
@@ -317,6 +347,7 @@ int ifs_kind(const char *path, fs_size_t *size_out) {
     const unsigned char *p = nurl_initfs_start;
     const unsigned char *end = nurl_initfs_end;
 
+    ifs_mtime_found = 0;
     if (dirlen == 0) return 2;                   /* the archive's root */
 
     while (p + 512 <= end) {
@@ -336,6 +367,7 @@ int ifs_kind(const char *path, fs_size_t *size_out) {
             int i = 0;
             while (i < nlen && name[i] == dir[i]) i++;
             if (i == nlen) {
+                ifs_mtime_found = (long long)tar_octal(hdr + 136, 12);
                 if (type == '5') return 2;
                 if (size_out) *size_out = size;
                 return 1;

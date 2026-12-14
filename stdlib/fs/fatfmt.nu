@@ -101,16 +101,16 @@ $ `stdlib/core/slice.nu`
     ^ / data spc
 }
 
-// Format the attached device. `label` may be empty. Returns T on
+// Format block device `dev`. `label` may be empty. Returns T on
 // success; the device is left with a filesystem a checker calls clean,
 // or untouched enough that the caller knows it failed.
 //
 // The volume is NOT mounted afterwards: formatting and mounting are two
 // decisions, and a formatter that mounted its result would hide a
 // mount failure behind a format success.
-@ fat_format s label → b {
+@ fat_format i dev s label → b {
     : ( Slice u ) label_v ( slice_of_str label )
-    : i total ( blk_sector_count )
+    : i total ( blk_sector_count dev )
     ? < total ( fatfmt_min_sectors ) { ^ F } {}
 
     : ~ i ftype 0
@@ -210,7 +210,7 @@ $ `stdlib/core/slice.nu`
     }
     ( __put16 bs 510 43605 )
 
-    : ~ b ok ( blk_write bs 0 0 1 )
+    : ~ b ok ( blk_write dev bs 0 0 1 )
 
     // ── FSInfo, and the backup pair ──
     ? && ok == ftype 32 {
@@ -220,9 +220,9 @@ $ `stdlib/core/slice.nu`
         ( __put32 fsi 488 - nclus 1 )  // free clusters
         ( __put32 fsi 492 3 )  // next free hint
         ( __put16 fsi 510 43605 )
-        = ok ( blk_write fsi 0 1 1 )
-        ? ok { = ok ( blk_write bs 0 6 1 ) } {}
-        ? ok { = ok ( blk_write fsi 0 7 1 ) } {}
+        = ok ( blk_write dev fsi 0 1 1 )
+        ? ok { = ok ( blk_write dev bs 0 6 1 ) } {}
+        ? ok { = ok ( blk_write dev fsi 0 7 1 ) } {}
     } {}
     ? ! ok { ^ F } {}
 
@@ -233,13 +233,13 @@ $ `stdlib/core/slice.nu`
     : ( Vec u ) z ( __zsec )
     : ~ i k 0
     ~ && < k * nfats fat_secs ok {
-        = ok ( blk_write z 0 + fat_start k 1 )
+        = ok ( blk_write dev z 0 + fat_start k 1 )
         = k + k 1
     }
     // The fixed root region, for FAT16.
     = k 0
     ~ && < k root_secs ok {
-        = ok ( blk_write z 0 + + rsvd * nfats fat_secs k 1 )
+        = ok ( blk_write dev z 0 + + rsvd * nfats fat_secs k 1 )
         = k + k 1
     }
     ? ! ok { ^ F } {}
@@ -262,7 +262,7 @@ $ `stdlib/core/slice.nu`
     }
     = k 0
     ~ && < k nfats ok {
-        = ok ( blk_write f0 0 + fat_start * k fat_secs 1 )
+        = ok ( blk_write dev f0 0 + fat_start * k fat_secs 1 )
         = k + k 1
     }
     ? ! ok { ^ F } {}
@@ -274,7 +274,7 @@ $ `stdlib/core/slice.nu`
         : ( Vec u ) z2 ( __zsec )
         = k 0
         ~ && < k spc ok {
-            = ok ( blk_write z2 0 + data_start k 1 )
+            = ok ( blk_write dev z2 0 + data_start k 1 )
             = k + k 1
         }
     } {}
@@ -298,8 +298,8 @@ $ `stdlib/core/slice.nu`
         ( __put16 rootsec 22 0 )  // 1980-01-01
         ( __put16 rootsec 24 33 )
         : i root_lba ? == ftype 32 data_start + rsvd * nfats fat_secs
-        = ok ( blk_write rootsec 0 root_lba 1 )
+        = ok ( blk_write dev rootsec 0 root_lba 1 )
     } {}
     ? ! ok { ^ F } {}
-    ^ ( blk_flush )
+    ^ ( blk_flush dev )
 }

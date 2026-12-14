@@ -58,11 +58,13 @@ const unsigned char *ifs_map(int fd, vfs_size_t off);
 int                  ifs_exists(const char *path);
 int                  ifs_kind(const char *path, vfs_size_t *size_out);
 int                  ifs_dirent(const char *path, int index, char *out, int cap, int *is_dir);
+long long            ifs_last_mtime(void);
+long long            ifs_fd_mtime(int fd);
 
 /* ── the disk, when one is linked ────────────────────────────────── */
 
 __attribute__((weak)) long long nurl_disk_ready(void);
-__attribute__((weak)) long long nurl_disk_writable(void);
+__attribute__((weak)) long long nurl_disk_writable(const char *path);
 __attribute__((weak)) long long nurl_disk_open(const char *path, long long flags);
 __attribute__((weak)) long long nurl_disk_read(long long h, void *buf, long long n);
 __attribute__((weak)) long long nurl_disk_write(long long h, const void *buf, long long n);
@@ -82,8 +84,16 @@ __attribute__((weak)) long long nurl_disk_truncate(const char *path, long long l
 __attribute__((weak)) long long nurl_disk_ftruncate(long long h, long long len);
 __attribute__((weak)) long long nurl_disk_opendir(const char *path);
 __attribute__((weak)) long long nurl_disk_readdir_name(long long h, char *buf, long long cap);
+__attribute__((weak)) long long nurl_disk_dir_errno(void);
 __attribute__((weak)) long long nurl_disk_dirent_is_dir(void);
 __attribute__((weak)) long long nurl_disk_closedir(long long h);
+/* The volume layer's half of this file, in boot/vfs_disk.c — linked
+ * only into images built with a disk, so an image without one carries
+ * none of it. Each is asked through its weak address. */
+__attribute__((weak)) int  vfs_disk_owns(const char *path);
+__attribute__((weak)) long vfs_disk_stat(const char *path, void *st, int follow, int owned_only);
+__attribute__((weak)) long vfs_disk_fstat(long long h, void *st);
+__attribute__((weak)) long vfs_disk_utimensat(const char *path, const long long *times);
 
 /* Is a disk layer linked in AND did it find a filesystem? Both, in that
  * order: the null check must come first or an image without the layer
@@ -92,6 +102,7 @@ static int disk_live(void) {
     if (!nurl_disk_ready) return 0;
     return nurl_disk_ready() == 1;
 }
+
 
 /* Descriptors. The archive owns 64..79 (initfs.c's own base and
  * count); the disk owns 128 upward, far enough away that a stray
@@ -117,6 +128,7 @@ typedef struct {
     int       cursor;      /* next archive entry to emit */
     int       archive_done;
     long long disk_h;      /* the disk's own handle, or -1 */
+    int       with_archive; /* the listing includes the archive's names */
     int       used;
 } VfsIfsDir;
 
@@ -143,6 +155,7 @@ static int ifsdir_open(const char *path, int have_archive) {
         vfs_ifsdirs[i].path[n] = 0;
         vfs_ifsdirs[i].cursor = 0;
         vfs_ifsdirs[i].archive_done = !have_archive;
+        vfs_ifsdirs[i].with_archive = have_archive;
         vfs_ifsdirs[i].disk_h = h;
         vfs_ifsdirs[i].used = 1;
         return VFS_IFSDIR_FD_BASE + i;
@@ -401,7 +414,8 @@ int chdir(const char *path) {
     full = vfs_resolve(path, tmp, sizeof tmp);
     /* It has to BE a directory. A `cd` that succeeded onto a file would
      * make every relative path after it fail for no visible reason. */
-    if (ifs_kind(full, 0) != 2) {
+    /* Under a volume's mount point only the volume answers (see nl_open). */
+    if ((vfs_disk_owns && vfs_disk_owns(full)) || ifs_kind(full, 0) != 2) {
         if (!(disk_live() && nurl_disk_is_dir && nurl_disk_is_dir(full) == 1)) {
             nl_errno_slot = 2 /* ENOENT */;
             return -1;
@@ -426,10 +440,12 @@ int nl_open(const char *path0, int flags, int mode) {
     path = vfs_resolve(path0, rbuf, sizeof rbuf);
 
     int wants_write = (flags & VFS_O_ACCMODE) != 0 || (flags & VFS_O_CREAT) != 0;
+    int owned = vfs_disk_owns && vfs_disk_owns(path);
 
     /* A read of something the image holds is served from the image,
-     * before the disk is even asked. See the header. */
-    if (!wants_write && !(flags & VFS_O_DIRECTORY)) {
+     * before the disk is even asked — unless a volume is mounted over
+     * the path. See the header. */
+    if (!owned && !wants_write && !(flags & VFS_O_DIRECTORY)) {
         int fd = ifs_open(path, flags, mode);
         if (fd >= 0) return fd;
     }
@@ -442,7 +458,7 @@ int nl_open(const char *path0, int flags, int mode) {
     if (flags & VFS_O_DIRECTORY) {
         /* An EMPTY archive has no root to speak of — it must not
          * shadow the disk's. */
-        int have_arch = ifs_kind(path, 0) == 2 && nurl_initfs_size() > 0;
+        int have_arch = !owned && ifs_kind(path, 0) == 2 && nurl_initfs_size() > 0;
         int fd = ifsdir_open(path, have_arch);
         if (fd >= 0) return fd;
         if (!disk_live()) { nl_errno_slot = 2 /* ENOENT */; return -1; }
@@ -567,8 +583,10 @@ int fs_exists(const char *path0) {
     /* A directory exists as surely as a file does; `ifs_exists` only
      * answers about regular entries, which made `access` say no about
      * every directory in the image. */
-    if (ifs_kind(path, 0) != 0) return 1;
-    if (ifs_exists(path)) return 1;
+    if (!(vfs_disk_owns && vfs_disk_owns(path))) {
+        if (ifs_kind(path, 0) != 0) return 1;
+        if (ifs_exists(path)) return 1;
+    }
     if (disk_live() && nurl_disk_exists) return nurl_disk_exists(path) == 1;
     return 0;
 }
@@ -705,14 +723,19 @@ int vfs_sync_all(void) {
  * archive lives in the text segment; now it is refused only for a path
  * that exists ONLY there. X_OK (1) stays refused: nothing here is
  * executable, disk or no disk. */
-int access(const char *p, int mode) {
-    if (!p) { nl_errno_slot = 22; return -1; }
+int access(const char *p0, int mode) {
+    char rbuf[VFS_CWD_MAX];
+    const char *p;
+    if (!p0) { nl_errno_slot = 22; return -1; }
     if (mode & 1) { nl_errno_slot = 13 /* EACCES */; return -1; }
+    /* Resolved first: the volume rules and the archive lookup must see
+     * the same path, whatever the working directory. */
+    p = vfs_resolve(p0, rbuf, sizeof rbuf);
     int on_disk = disk_live() && nurl_disk_exists && nurl_disk_exists(p) == 1;
-    int in_image = ifs_exists(p);
+    int in_image = !(vfs_disk_owns && vfs_disk_owns(p)) && ifs_exists(p);
     if (!on_disk && !in_image) { nl_errno_slot = 2 /* ENOENT */; return -1; }
     if ((mode & 2) && !on_disk) { nl_errno_slot = 13; return -1; }
-    if ((mode & 2) && (!nurl_disk_writable || nurl_disk_writable() != 1)) {
+    if ((mode & 2) && (!nurl_disk_writable || nurl_disk_writable(p) != 1)) {
         nl_errno_slot = 30 /* EROFS */;
         return -1;
     }
@@ -765,10 +788,22 @@ long vfs_getdents64(int fd, void *buf, unsigned long len) {
 
         long long n = nurl_disk_readdir_name(h, name, (long long)room + 1);
         if (n == 0) break;                       /* end of directory */
+        if (n == -2) {
+            /* The directory could not be read — not its end. With
+             * records already in the buffer they go out now, and the
+             * next call meets the error again (the cursor did not move). */
+            if (used == 0) {
+                long long e = nurl_disk_dir_errno ? nurl_disk_dir_errno() : 5;
+                nl_errno_slot = (int)e;
+                return -(long)e;
+            }
+            break;
+        }
         if (n < 0) {
-            /* The name did not fit. With nothing written yet that is a
-             * buffer too small to make progress in; with records
-             * already in it, the caller comes back with an empty one. */
+            /* The name did not fit (it stays pending for the next call).
+             * With nothing written yet that is a buffer too small to make
+             * progress in; with records already in it, the caller comes
+             * back with an empty one. */
             if (used == 0) { nl_errno_slot = 22; return -22; }
             break;
         }
@@ -838,11 +873,13 @@ int mkstemp(char *tmpl) {
  *  32 st_gid   40 st_rdev 48 st_size   56 st_blksize    64 st_blocks
  *  72 atime    88 mtime  104 ctime                     (144 bytes)
  *
- * The timestamps are ZERO, deliberately: the archive is baked at link
- * time and the FAT layer does not surface a modification time, so `ls
- * -l` shows the epoch. That is the machine saying "I do not know",
- * which is a thing a reader can act on; a boot-time value would be a
- * plausible-looking number that means nothing.
+ * TIMES. An archive file has its tar header's modification time (the
+ * build host's own, which is what a server's Last-Modified should
+ * say). An ext4 volume answers with its inode's times to the
+ * nanosecond (vfs_fill_stat_disk). The FAT layer does not surface a
+ * modification time, so a FAT file's are ZERO: the machine saying "I do
+ * not know", which a reader can act on, where a boot-time value would
+ * be a plausible-looking number that means nothing.
  */
 #define VFS_S_IFREG 0100000
 #define VFS_S_IFDIR 0040000
@@ -852,7 +889,7 @@ static void vfs_put_u32(char *p, unsigned int v) {
     p[2] = (char)((v >> 16) & 0xff); p[3] = (char)((v >> 24) & 0xff);
 }
 
-static void vfs_fill_stat(void *st, int is_dir, long long size) {
+void vfs_fill_stat(void *st, int is_dir, long long size) {
     char *p = (char *)st;
     unsigned long i;
     for (i = 0; i < 144; i++) p[i] = 0;
@@ -868,26 +905,34 @@ static void vfs_fill_stat(void *st, int is_dir, long long size) {
     vfs_put_u64(p + 64, (unsigned long long)((size + 511) / 512)); /* st_blocks */
 }
 
-static long vfs_stat_path(const char *path0, void *st) {
+static long vfs_stat_path(const char *path0, void *st, int follow) {
     char rbuf[VFS_CWD_MAX];
     const char *path;
     vfs_size_t size = 0;
     int kind;
     if (!path0 || !st) return -14 /* EFAULT */;
     path = vfs_resolve(path0, rbuf, sizeof rbuf);
+    /* A path under a volume's mount point is the volume's, archive or
+     * not; vfs_disk_stat answers 1 for "not mine, ask on". */
+    if (vfs_disk_stat) {
+        long r = vfs_disk_stat(path, st, follow, 1);
+        if (r != 1) return r;
+    }
     kind = ifs_kind(path, &size);
     /* The archive's ROOT is a directory only when the archive has
      * something in it; an empty image must not shadow the disk's `/`. */
     if (kind == 2 && nurl_initfs_size() == 0) kind = 0;
     if (kind != 0) {
+        long long mt = ifs_last_mtime();
         vfs_fill_stat(st, kind == 2, (long long)size);
+        vfs_put_u64((char *)st + 72, (unsigned long long)mt);
+        vfs_put_u64((char *)st + 88, (unsigned long long)mt);
+        vfs_put_u64((char *)st + 104, (unsigned long long)mt);
         return 0;
     }
-    if (disk_live() && nurl_disk_exists && nurl_disk_exists(path) == 1) {
-        int is_dir = nurl_disk_is_dir && nurl_disk_is_dir(path) == 1;
-        long long sz = (!is_dir && nurl_disk_stat_size) ? nurl_disk_stat_size(path) : 0;
-        vfs_fill_stat(st, is_dir, sz < 0 ? 0 : sz);
-        return 0;
+    if (vfs_disk_stat) {
+        long r = vfs_disk_stat(path, st, follow, 0);
+        if (r != 1) return r;
     }
     return -2 /* ENOENT */;
 }
@@ -902,13 +947,15 @@ static long vfs_fstat_fd(int fd, void *st) {
         long long end = ifs_lseek(fd, 0, 2);
         (void)ifs_lseek(fd, cur, 0);
         vfs_fill_stat(st, 0, end < 0 ? 0 : end);
+        {
+            long long mt = ifs_fd_mtime(fd);   /* as stat(path) reports it */
+            vfs_put_u64((char *)st + 72, (unsigned long long)mt);
+            vfs_put_u64((char *)st + 88, (unsigned long long)mt);
+            vfs_put_u64((char *)st + 104, (unsigned long long)mt);
+        }
         return 0;
     }
-    if (disk_is_fd(fd) && nurl_disk_size) {
-        long long sz = nurl_disk_size(fd - VFS_DISK_FD_BASE);
-        vfs_fill_stat(st, 0, sz < 0 ? 0 : sz);
-        return 0;
-    }
+    if (disk_is_fd(fd) && vfs_disk_fstat) return vfs_disk_fstat(fd - VFS_DISK_FD_BASE, st);
     /* stdin/stdout/stderr: a character device, which is what they are. */
     if (fd >= 0 && fd <= 2) {
         char *p = (char *)st;
@@ -959,6 +1006,14 @@ static long vfs_ifs_getdents(int fd, void *buf, unsigned long len) {
             if (room > sizeof name - 1) room = sizeof name - 1;
             got = nurl_disk_readdir_name(d->disk_h, name, (long long)room + 1);
             if (got == 0) break;
+            if (got == -2) {
+                if (used == 0) {
+                    long long e = nurl_disk_dir_errno ? nurl_disk_dir_errno() : 5;
+                    nl_errno_slot = (int)e;
+                    return -(long)e;
+                }
+                break;
+            }
             if (got < 0) {
                 if (used == 0) { nl_errno_slot = 22; return -22; }
                 break;
@@ -968,7 +1023,7 @@ static long vfs_ifs_getdents(int fd, void *buf, unsigned long len) {
             from_disk = 1;
             /* Already listed from the archive: read resolution is
              * archive-first, so the listing must be too. */
-            if (vfs_ifs_has(d->path, name)) continue;
+            if (d->with_archive && vfs_ifs_has(d->path, name)) continue;
         } else {
             break;
         }
@@ -998,15 +1053,26 @@ static long vfs_ifs_getdents(int fd, void *buf, unsigned long len) {
 #define VFS_SYS_STAT   4
 #define VFS_SYS_FSTAT  5
 #define VFS_SYS_LSTAT  6
+#define VFS_SYS_UTIMENSAT 280
 
 long vfs_syscall(long n, long a, long b, long c) {
     if (n == VFS_SYS_GETDENTS64) {
         if (ifsdir_is_fd((int)a)) return vfs_ifs_getdents((int)a, (void *)b, (unsigned long)c);
         return vfs_getdents64((int)a, (void *)b, (unsigned long)c);
     }
-    /* lstat is stat here: neither the archive nor a FAT volume has
-     * symlinks, so there is nothing for the two to disagree about. */
-    if (n == VFS_SYS_STAT || n == VFS_SYS_LSTAT) return vfs_stat_path((const char *)a, (void *)b);
+    /* lstat differs from stat only on an ext4 volume: the archive and
+     * FAT have no symlinks. */
+    if (n == VFS_SYS_STAT) return vfs_stat_path((const char *)a, (void *)b, 1);
+    if (n == VFS_SYS_LSTAT) return vfs_stat_path((const char *)a, (void *)b, 0);
+    if (n == VFS_SYS_UTIMENSAT && vfs_disk_utimensat) {
+        char rbuf[VFS_CWD_MAX];
+        if (!b) return -14 /* EFAULT */;
+        /* A relative name against a directory descriptor: this VFS keeps
+         * no directory fds to resolve it against, so the form is refused
+         * rather than resolved against the working directory instead. */
+        if (((const char *)b)[0] != '/' && a != -100 /* AT_FDCWD */) return -95 /* EOPNOTSUPP */;
+        return vfs_disk_utimensat(vfs_resolve((const char *)b, rbuf, sizeof rbuf), (const long long *)c);
+    }
     if (n == VFS_SYS_FSTAT) return vfs_fstat_fd((int)a, (void *)b);
     return -38;
 }

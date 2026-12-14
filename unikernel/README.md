@@ -307,7 +307,8 @@ rather than guessed:
 | `ip=A.B.C.D/prefix` | the machine's own address | on a network with no DHCP server — a tap with static addresses, for instance. Told beats asked: with this key the guest does not run the DHCP client at all. Stated-but-unparseable exits 127 |
 | `gw=A.B.C.D` | the default route | with `ip=`, when peers are off-subnet. Optional: a machine whose peers are all on its own subnet needs none, and an invented gateway is a first packet sent to a host that is not there |
 | `dns=ip[:port]` | the resolver | when a name must resolve and DHCP's option 6 is absent or wrong; stated-but-unparseable exits 127 rather than resolving against a guessed server |
-| `disk=rw\|ro\|format\|off` | what to do with the block device | only to say something other than `rw`. `ro` refuses every write with EROFS; `format` writes a filesystem **only onto a device that does not mount**, so it is not a reformat-on-every-boot switch; `off` makes the machine behave exactly as one with no disk. A guest with no virtio-blk device ignores the key |
+| `vfs.fstab="bd0:/www:ext4:0:discard:mkmp …"` | where each volume is mounted | Unikraft's spelling, and what Unikraft Cloud writes for an instance with volumes. Entries are `device:mountpoint:fstype[:flags[:options[:ukopts]]]`, separated by spaces: `bdN` is the N-th virtio-blk device, `fstype` is `ext4` (also `ext2`/`ext3`) or `vfat`, `flags` bit 0 means read-only, the options `discard` and `mkmp` are accepted (a mount point always exists here). A BLANK volume (its first 64 KiB zeros: a fresh platform volume) is formatted with the entry's type; a volume that holds something else that does not mount STOPS the program with the reason rather than being formatted over or skipped. A path under a mount point is the volume's, ahead of the image's archive. With this key, `disk=` is not read (stdlib/fs/fsmount.nu) |
+| `disk=rw\|ro\|format\|off` | what to do with the block device, when no `vfs.fstab` says | only to say something other than `rw`. The first disk is mounted at `/`, whatever it holds (ext4 or FAT). `ro` refuses every write with EROFS; `format` writes a FAT filesystem **only onto a device that does not mount**, so it is not a reformat-on-every-boot switch; `off` makes the machine behave exactly as one with no disk. A guest with no virtio-blk device ignores the key |
 
 Every other `key=value` token on the line is the guest's ENVIRONMENT:
 `getenv("key")` answers it (boot/cmdenv.c; plan B7 always promised
@@ -346,9 +347,10 @@ on somebody's Firecracker host.
 | memory | whatever the hypervisor reports; 256 MiB is what the gates run with, 4 MiB is what a server needs (see above) |
 | MTU | 1500. Frames are refused above 2036 bytes rather than truncated |
 | IP fragments | dropped, counted, never reassembled. A datagram over the MTU does not arrive — and the direct leg no longer needs one to: `net/securedgram` chunks its messages under the MTU itself (reassembled above the AEAD), which is what lifted plan B10's "worker pins relay mode" restriction. Chunking removes the MTU limit, not packet loss: with no ARQ one lost chunk loses the message, so the direct leg caps a message at 256 KiB and `net/transport` routes anything larger over the relay leg, where TCP owns segmentation and retransmission |
+| volumes | ext4, read AND write, as many as the machine has disks (`vfs.fstab`): extents, indexed (htree) directories kept valid as they grow (leaf splits, an index level more), metadata_csum, 64bit, flex_bg, symlinks followed, sparse files and unwritten extents, ext2/ext3 block maps read. **Journalled**: every operation commits through jbd2 in ordered mode (data first, then the metadata into the journal, the commit, the checkpoint), a journal a crashed writer left is replayed at mount, and the orphan list is finished off — a power cut at any write leaves a volume e2fsck calls clean, which tools/ext4_gate.sh checks at random cut points against e2fsck's own replay. A blank volume is formatted by the guest. Files read through a 64-block cache; checksums are verified when a block comes off the device, not on every lookup. Volumes are noatime. Refused at mount, with the reason: inline_data, encrypt, casefold, verity, meta_bg, mmp, bigalloc, an external journal, a fast-commit journal that needs replaying; quota, project, orphan_file and a volume without the extents feature (ext2/ext3) mount read-only only — such a volume needs flags bit 0 in its entry (`bd0:/data:ext4:1`); asked for read-write it is refused and the guest stops with the reason. Block sizes up to 32 KiB. Opt-in at build time (`--disk`, which links ext4 and FAT both): **+200 KiB** of image for ext4 over FAT alone. The oracles: mkfs.ext4 images in 18 layouts read back against their source, random operation sequences judged by e2fsck and a host model, power cuts, and mutated images under ASan (tools/ext4_gate.sh); two volumes in a guest across three boots (unikernel/tests/ext4_gate.sh) |
 | storage | a virtio-blk disk, FAT12/16/32, read AND write — long names, subdirectories, rename, truncate, `readdir`, `fsync`. Opt-in at build time (`--disk`), measured at **+72 KiB** of image over the same program without it. The guest can `mkfs` a blank disk itself (`disk=format`); the volume it makes and the volumes it writes are both called clean by `fsck.vfat`. **No journal**: `fsync` orders data and its FAT chain before the directory entry, so a crash loses the newest bytes rather than the file, but a crash between two writes can still leave clusters no directory names — which `fsck.vfat` reclaims. Sectors are 512 bytes and a volume that says otherwise is refused at mount rather than read at the wrong offsets |
-| open files | 16 from the baked-in archive (read-only) plus 32 on the disk. A path the IMAGE holds is served from the image even when the disk has the same name — the archive is part of the program, and a guest whose behaviour depended on what an attached disk happened to contain would be one nobody can reason about |
-| stat on a disk file | `stat`/`lstat`/`fstat` still answer -ENOSYS, so `path_type` does not see the disk. `open`, `lseek`, `access` and `readdir` (with `d_type`) do, which is what `file_exists`, `file_size`, `read_file` and `dir_list` are built on |
+| open files | 16 from the baked-in archive (read-only); 64 through the volume layer (stdlib/fs/fsmount.nu), within each filesystem's own limit (64 ext4 handles, 32 FAT). Which answers a path: a path under a mount point other than `/` is the VOLUME's, archive or not (a mount hides what is beneath it); any other path the IMAGE holds is served from the image even when a disk mounted at `/` has the same name — the archive is part of the program, and a guest whose behaviour depended on what an attached disk happened to contain would be one nobody can reason about |
+| stat on a disk file | `stat`, `lstat` and `fstat` answer from the volume: on ext4 the mode, inode, link count, device (one per volume), modification time to the nanosecond and change time; on FAT the type and size, with zero times (FAT keeps local times this layer does not convert). Archive files report their tar modification time. `utimensat` sets an ext4 file's modification time (a relative name against a directory descriptor other than AT_FDCWD is refused). `..` is resolved by the guest's VFS lexically, before the volume sees the path: `link/..` under a volume names the link's parent, not its target's |
 | TCP | immediate ACKs, no Nagle, fixed 64 KB window (the peer's window scaling is honored), slow start + fast retransmit; **no SACK, no delayed ACK, no cwnd beyond slow start** — and that list is now MEASURED as a non-limit, not assumed: a 4 MiB bulk transfer over virtio moves 1.56 MiB/s under TCG with the guest CPU at 93 % of a core — the interpreter is the ceiling, while the 64 KB window at sub-millisecond RTT allows two orders of magnitude more. SACK pays only on lossy paths, which neither virtio nor this gate's topology has; it returns when a real deployment on one measures a need |
 | sockets | 1024 open at once (`sock_set_max_fds` to change it); past that `accept` refuses and leaves the connection in the backlog rather than the machine running out. Ephemeral ports are per-protocol; TCP and UDP have separate spaces |
 | name resolution | literals, `localhost`, and A records from the resolver the network announced — DHCP option 6, or a `dns=ip[:port]` cmdline key (the same host-states-a-fact contract as `wallclock=`; unparseable = exit 127). The query rides `stdlib/net/dnsclient.nu` over the pure UDP stack: stub-resolver scope, so a TC-bit answer is an error (no TCP retry), CNAMEs are followed only inside the one response, and hostile compression pointers run out of hop budget rather than time. No resolver → a name is refused, not guessed |
@@ -374,6 +376,15 @@ unikernel/build_unikernel.sh myserver.nu --disk -o myserver.elf
 unikernel/run_qemu.sh myserver.elf -t 60 -- \
     -drive file=state.img,format=raw,if=none,id=d0 \
     -device virtio-blk-device,drive=d0
+```
+
+An ext4 volume works the same way, or mounted where `vfs.fstab` says
+(several disks, each at its own path):
+
+```sh
+truncate -s 64M www.img && mkfs.ext4 -d ./site www.img
+NURL_APPEND='vfs.fstab="bd0:/www:ext4:1"' unikernel/run_qemu.sh myserver.elf -t 60 -- \
+    -drive file=www.img,format=raw,if=none,id=d0 -device virtio-blk-device,drive=d0
 ```
 
 Afterwards `fsck.vfat state.img` checks it and anything that reads FAT
@@ -684,6 +695,18 @@ sits behind the edge, which itself negotiates X25519MLKEM768, and proxies
 to an upstream instance by its private name. A pqc guest then probes
 nproxy's own TLS listener and sees X25519MLKEM768. Everything the test
 created is deleted afterwards.
+
+**Volumes.** A volume attached to an instance (`ukcloud deploy …
+--volume www:/www:ro`) is a virtio-blk device, and the platform says
+where to mount it with `vfs.fstab="bd0:/www:ext4:1:discard:mkmp"`. The
+guest mounts it there through its ext4 driver (stdlib/fs/ext4*.nu). A
+fresh volume is blank (`uninitialized`): the first guest to mount it
+formats it ext4. The platform has no upload API, so `ukcloud volume
+import NAME DIR` fills one the way Unikraft's own tooling does, with a
+one-off guest that has the volume attached — here the directory travels
+inside that guest's image (`--fs`), not over a port.
+`packages/nproxy/tests/unikraft_cloud_test.sh` serves its whole site
+from such a volume through the edge.
 
 Not done: the platform's snapshot/scale-to-zero. On a restore the
 platform asks a guest to re-read its address and to take fresh entropy

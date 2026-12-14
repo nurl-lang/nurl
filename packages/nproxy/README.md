@@ -354,9 +354,15 @@ UKC_TOKEN=… ukcloud deploy nproxy.elf web --port 443:8080 \
   --env NPROXY_CONFIG=/nproxy.toml --env UPSTREAM=app.internal:8081
 ```
 
+Static files can live on a volume instead of in the image: the
+platform mounts it where `--volume` says (`ukcloud volume import www
+./site` fills one), and a `root` or `alias` under that path serves it.
+
 `tests/unikraft_cloud_test.sh` is that deployment end to end (opt-in,
-needs a token). It covers a static file and a proxied answer through
-the edge, and a pqc guest that probes nproxy's TLS listener and sees
+needs a token). It imports its site into a fresh volume, then covers
+static files from the volume (a file, a directory index, a 304 on the
+ETag, a byte range, Last-Modified from the import) and a proxied answer
+through the edge, and a pqc guest that probes nproxy's TLS listener and sees
 X25519MLKEM768.
 
 ## Performance

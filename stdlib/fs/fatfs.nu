@@ -1382,7 +1382,7 @@ $ `stdlib/core/slice.nu`
     ? ! ( __flush_meta ( fat_vol ) f ) { ^ ( fe_io ) } {}
     ? ! ( fat_write_fsinfo ) { ^ ( fe_io ) } {}
     ? ! ( fat_cache_flush ) { ^ ( fe_io ) } {}
-    ? ! ( blk_flush ) { ^ ( fe_io ) } {}
+    ? ! ( blk_flush . ( fat_vol ) dev ) { ^ ( fe_io ) } {}
     ^ 0
 }
 
@@ -1398,7 +1398,7 @@ $ `stdlib/core/slice.nu`
     }
     ? ! ( fat_write_fsinfo ) { = rc ( fe_io ) } {}
     ? ! ( fat_cache_flush ) { = rc ( fe_io ) } {}
-    ? ! ( blk_flush ) { = rc ( fe_io ) } {}
+    ? ! ( blk_flush . v dev ) { = rc ( fe_io ) } {}
     ^ rc
 }
 

@@ -111,7 +111,7 @@ $ `stdlib/std/arc.nu`
 //   3  SHA-256 round constants (std/hash_sha256.nu)
 //   4  X25519 niels table (std/x25519.nu)
 //   5  P-256 fixed-base comb table, 37 windows × 64 (std/p256_field.nu)
-//   6  free (was the second P-256 comb table)
+//   6  CRC-32C slicing-by-8 tables (std/crc32c.nu)
 //   7  CRC-32 slicing-by-8 tables (std/deflate.nu)
 //   8, 9  base64 decode tables, standard and URL alphabets (std/encode.nu)
 //   10  Keccak-f[1600] round constants (std/hash_sha3.nu)

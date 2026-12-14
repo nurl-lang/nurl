@@ -133,9 +133,10 @@ unsafe @ run_layout s tag i sectors i want_type → v {
     : String path ( img_path tag )
     : s p ( string_data path )
 
-    ( ck ( blkfile_create p sectors ) `device created` )
-    ( ck ( fat_format `NURLTEST` ) `formatted` )
-    ( ck ( fat_mount T ) `mounted` )
+    : i dev ( blkfile_create p sectors )
+    ( ck >= dev 0 `device created` )
+    ( ck ( fat_format dev `NURLTEST` ) `formatted` )
+    ( ck ( fat_mount dev T ) `mounted` )
     ( ckn ( fat_type ) want_type `FAT type` )
     : i free0 ( fat_free_clusters )
     ( ck > free0 0 `free clusters counted` )
@@ -254,21 +255,21 @@ unsafe @ run_layout s tag i sectors i want_type → v {
     ( ckn ( fatfs_sync ) 0 `sync` )
     ( fat_unmount )
     ( ck ! ( fat_mounted ) `unmounted` )
-    ( ck ( fat_mount T ) `re-mounted` )
+    ( ck ( fat_mount dev T ) `re-mounted` )
     ( ck ( text_is `/victim.txt` `hello` ) `content survived the remount` )
     ( ck ( check_pattern `/big.bin` 4096 ) `the big file survived too` )
     ( ck ( fatfs_is_dir `/var/log` ) `directories survived` )
 
     // ── read-only means read-only ──
     ( fat_unmount )
-    ( ck ( fat_mount F ) `mounted read-only` )
+    ( ck ( fat_mount dev F ) `mounted read-only` )
     ( ck ( text_is `/victim.txt` `hello` ) `read-only still reads` )
     ( ckn ( put `/nope.txt` `x` ) ( fe_rofs ) `read-only refuses a create` )
     ( ckn ( fatfs_unlink `/victim.txt` ) ( fe_rofs ) `read-only refuses an unlink` )
     ( fat_unmount )
 
     // ── deleting everything gives the clusters back ──
-    ( ck ( fat_mount T ) `mounted again` )
+    ( ck ( fat_mount dev T ) `mounted again` )
     ( ckn ( fatfs_unlink `/big.bin` ) 0 `unlink the big file` )
     ( ckn ( fatfs_unlink `/victim.txt` ) 0 `unlink the small one` )
     ( ckn ( fatfs_unlink `/data.lsm.wal` ) 0 `unlink the long name` )
@@ -290,7 +291,7 @@ unsafe @ run_layout s tag i sectors i want_type → v {
     : i free1 ( fat_free_clusters )
     ( ck == free1 free0 `every cluster came back` )
     ( fat_unmount )
-    ( blkfile_close )
+    ( blkfile_close dev )
     ( string_free path )
 }
 
