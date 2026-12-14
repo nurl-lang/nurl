@@ -215,6 +215,7 @@ $ `tv_core.nu`
 : i TC_LETD 37
 : i TC_SLIT 38
 : i TC_CALLC 39
+: i TC_UNDEF 40
 
 // Node `n`'s constructor, as one of `TC_*`.
 @ __te_code TeTerm tm i n → i {
@@ -275,6 +276,7 @@ $ `tv_core.nu`
         ? == c1 98 { = code TC_BLOCK = w `.block` } {}
         ? & == c1 112 == c2 97 { = code TC_PANIC = w `.panic` } {}
         ? & == c1 99 == c2 97 { = code TC_CALLC = w `.callc` } {}
+        ? == c1 117 { = code TC_UNDEF = w `.undef` } {}
     } {}
     ? == m 7 {
         ? == c1 97 { = code TC_ASSIGN = w `.assign` } {}
@@ -597,14 +599,14 @@ $ `tv_core.nu`
                 ? & >= f 0 & < f z == ( slice_byte t f ) 46 {
                     : ~ i g + f 1
                     ~ & < g z ! ( __te_punct ( slice_byte t g ) ) { = g + g 1 }
-                    : b ok ? == kind 3 | | | | | ( __te_at t f `.new ` ) ( __te_at t f `.expr ` ) ( __te_at t f `.var ` ) | | | ( __te_at t f `.view ` ) ( __te_at t f `.fst ` ) ( __te_at t f `.snd ` ) | | ( __te_at t f `.borrow ` ) ( __te_at t f `.at ` ) | | ( __te_at t f `.sat ` ) ( __te_at t f `.getl ` ) | ( __te_at t f `.getr ` ) ( __te_at t f `.slit ` ) | | | ( __te_at t f `.pair ` ) ( __te_at t f `.pack ` ) ( __te_at t f `.inl ` ) ( __te_at t f `.inr ` ) | | | ( __te_at t f `.lockNew ` ) ( __te_at t f `.chanSend ` ) ( __te_at t f `.chanRecv ` ) ( __te_at t f `.chanClose ` ) | ( __te_at t f `.expr ` ) ( __te_at t f `.var ` )
+                    : b ok ? == kind 3 | | | | | | ( __te_at t f `.new ` ) ( __te_at t f `.undef ` ) ( __te_at t f `.expr ` ) ( __te_at t f `.var ` ) | | | ( __te_at t f `.view ` ) ( __te_at t f `.fst ` ) ( __te_at t f `.snd ` ) | | ( __te_at t f `.borrow ` ) ( __te_at t f `.at ` ) | | ( __te_at t f `.sat ` ) ( __te_at t f `.getl ` ) | ( __te_at t f `.getr ` ) ( __te_at t f `.slit ` ) | | | ( __te_at t f `.pair ` ) ( __te_at t f `.pack ` ) ( __te_at t f `.inl ` ) ( __te_at t f `.inr ` ) | | | ( __te_at t f `.lockNew ` ) ( __te_at t f `.chanSend ` ) ( __te_at t f `.chanRecv ` ) ( __te_at t f `.chanClose ` ) | ( __te_at t f `.expr ` ) ( __te_at t f `.var ` )
                     ? ! ok {
                         : String w ( string_from ? == kind 3 `SK.ofStmt does not read its body: a binding of ` `SK.ofStmt does not read its body: an assignment of ` )
                         ( string_push_str w ( string_data ( string_substr text f - g f ) ) )
                         ^ w
                     } {}
                     ? & == kind 3 ( __te_at t f `.lockNew ` ) { = has_locknew T } {}
-                    ? & & == kind 3 ( __te_at t f `.new ` ) == 0 ( string_len noslot ) {
+                    ? & & == kind 3 | ( __te_at t f `.new ` ) ( __te_at t f `.undef ` ) == 0 ( string_len noslot ) {
                         : i x ( __te_num_at t e z )
                         ? & >= x 0 ! ( __te_has vars x ) {
                             = noslot ( string_from `variable ` )
@@ -667,6 +669,7 @@ $ `tv_core.nu`
 
 : i SKN_SKIP 0
 : i SKN_SEQ 1
+// (`SKN_LETNEW` with `y = 1`: `SK.letUndef`, an owner bound to `.undef t`)
 : i SKN_LETNEW 2
 : i SKN_LETEXPR 3
 : i SKN_LETVAR 4
@@ -876,6 +879,13 @@ $ `tv_core.nu`
                 } {}
             } {}
             = kind SKN_LETNEW
+        } {}
+        // `.letv x (.undef t) s` (`SK.letUndef`): an owner declared before
+        // its value; its record is the `letNew` kind's with `y = 1`, the
+        // slot registered for the scope with no value made (AGORA-1280)
+        ? == rc TC_UNDEF {
+            = kind SKN_LETNEW
+            = y 1
         } {}
         ? == rc TC_CHANSEND {
             : i ca ( __te_num tm ( __te_kid tm r 1 ) )
@@ -2515,7 +2525,8 @@ $ `tv_core.nu`
     : i x ( vec_at [i] . sk x n )
     ? == kind SKN_LETNEW {
         : ( Vec TvOp ) o ( vec_new [TvOp] )
-        ( vec_push [TvOp] o ( __te_op OP_NEW x 0 ) )
+        // (`y = 1`: `SK.letUndef`, no value made, only the registration)
+        ? == ( vec_at [i] . sk y n ) 0 { ( vec_push [TvOp] o ( __te_op OP_NEW x 0 ) ) } {}
         ( vec_push [TvOp] o ( __te_op OP_JPUSH x x ) )
         ^ o
     } {}

@@ -4340,6 +4340,9 @@ $ `tv_core.nu`
     // hands back (A2's result variable: `copy RES v; off v` at the load,
     // `sink RES` at the `ret`): the slot map's key `res`; -1: none
     : ( Vec i ) res_slot ( vec_new [i] )
+    // (AGORA-1280) every move-load's virtual slot above: a `ret` of one
+    // hands back the result variable already
+    : ( Vec i ) res_ld ( vec_new [i] )
     // (AGORA-1104) each owning parameter slot's parameter index
     : ( Vec i ) param_index ( vec_new [i] )
     : ~ i pi 0
@@ -5181,6 +5184,7 @@ $ `tv_core.nu`
                             // the value up here, as the term's `copy res v; off v`
                             // (a flagged one's deferred clear below does)
                             ? & > ( string_len ret_reg ) 0 != 0 ( nurl_str_eq r ( string_data ret_reg ) ) {
+                                ( vec_push [i] res_ld vr )
                                 ? == 0 ( vec_len [i] res_slot ) { ( vec_push [i] res_slot vr ) } {
                                     ? != ( vec_at [i] res_slot 0 ) vr { ( vec_set [i] res_slot 0 -2 ) } {}
                                 }
@@ -7285,7 +7289,28 @@ $ `tv_core.nu`
                                         ^ ( __tv_res_unsup fname `returns a value it moved into a slot` )
                                     } {}
                                     ? | == sk SS_REL >= ( tv_ss_grp abs vs ) 0 {
-                                        : TvOp sop @ TvOp { OP_SINK vs 0 }
+                                        // (AGORA-1280) an owned value a variable's own slot holds
+                                        // (a call's fresh result, a join's value) moves into A2's
+                                        // result variable at the `ret`, as the term's
+                                        // `copy res v; off v` (the move-load above does it at
+                                        // the load): one virtual slot, `res`, on every path
+                                        : ~ i svs vs
+                                        ? & & & != sk SS_REL >= vs n_fixed ! ( tv_vec_has_i res_ld vs ) > ( string_len ret_reg ) 0 {
+                                            : i rv ( __tv_get_vslot vslot_map total_slots `%.ret` abs )
+                                            : TvOp rcop @ TvOp { OP_COPY rv vs }
+                                            ( vec_push [TvOp] ops rcop )
+                                            ? ! ( tv_step_abs abs rcop ) {
+                                                ^ ( __tv_res_mis_at fname `returns a value it released or handed on` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                                            } {}
+                                            : TvOp rfop @ TvOp { OP_OFF vs 0 }
+                                            ( vec_push [TvOp] ops rfop )
+                                            : b _rf ( tv_step_abs abs rfop )
+                                            ? == 0 ( vec_len [i] res_slot ) { ( vec_push [i] res_slot rv ) } {
+                                                ? != ( vec_at [i] res_slot 0 ) rv { ( vec_set [i] res_slot 0 -2 ) } {}
+                                            }
+                                            = svs rv
+                                        } {}
+                                        : TvOp sop @ TvOp { OP_SINK svs 0 }
                                         ( vec_push [TvOp] ops sop )
                                         ? ! ( tv_step_abs abs sop ) {
                                             ^ ( __tv_res_mis_at fname `returns a value it released or handed on` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
@@ -7331,7 +7356,25 @@ $ `tv_core.nu`
                                             ? < ts 0 {
                                                 ^ ( __tv_res_unsup fname `returns an owned value that the walk does not track` )
                                             } {}
-                                            : TvOp tsop @ TvOp { OP_SINK ts 0 }
+                                            // (AGORA-1280) moved into the result variable first,
+                                            // as a slot's value is (above)
+                                            : ~ i sts ts
+                                            ? & & >= ts n_fixed ! ( tv_vec_has_i res_ld ts ) > ( string_len ret_reg ) 0 {
+                                                : i rv ( __tv_get_vslot vslot_map total_slots `%.ret` abs )
+                                                : TvOp rcop @ TvOp { OP_COPY rv ts }
+                                                ( vec_push [TvOp] ops rcop )
+                                                ? ! ( tv_step_abs abs rcop ) {
+                                                    ^ ( __tv_res_mis_at fname `returns a value it released or handed on` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                                                } {}
+                                                : TvOp rfop @ TvOp { OP_OFF ts 0 }
+                                                ( vec_push [TvOp] ops rfop )
+                                                : b _rf ( tv_step_abs abs rfop )
+                                                ? == 0 ( vec_len [i] res_slot ) { ( vec_push [i] res_slot rv ) } {
+                                                    ? != ( vec_at [i] res_slot 0 ) rv { ( vec_set [i] res_slot 0 -2 ) } {}
+                                                }
+                                                = sts rv
+                                            } {}
+                                            : TvOp tsop @ TvOp { OP_SINK sts 0 }
                                             ( vec_push [TvOp] ops tsop )
                                             ? ! ( tv_step_abs abs tsop ) {
                                                 ^ ( __tv_res_mis_at fname `returns a value it released or handed on` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )

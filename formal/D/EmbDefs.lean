@@ -253,6 +253,10 @@ inductive SK where
   | skip
   | seq (a b : SK)
   | letNew (x : Var) (t : Ty) (body : SK)
+  /-- AGORA-1280: an owner declared before its value (`Rhs.undef`, A2's
+      `StmtT.letu`): its slot owns and holds nothing, registered as an
+      owner's, until an assignment moves a value in -/
+  | letUndef (x : Var) (t : Ty) (body : SK)
   | letExpr (x : Var) (e : Expr) (body : SK)
   /-- a lent binding (`Lend`): a view, a field read, a borrow. It owns
       nothing, like an expression's -/
@@ -344,6 +348,7 @@ def SK.stmt : SK → Stmt
   | .skip => .skip
   | .seq a b => .seq a.stmt b.stmt
   | .letNew x t s => .letv x (.new t) s.stmt
+  | .letUndef x t s => .letv x (.undef t) s.stmt
   | .letExpr x e s => .letv x (.expr e) s.stmt
   | .letLend x l s => .letv x l.rhs s.stmt
   | .letMake x mk s => .letv x mk.rhs s.stmt
@@ -391,6 +396,7 @@ def SK.noMid : SK → Prop
   | .skip => True
   | .seq a b => a.noMid ∧ b.noMid
   | .letNew _ _ s => s.noMid
+  | .letUndef _ _ s => s.noMid
   | .letExpr _ _ s => s.noMid
   | .letLend _ _ s => s.noMid
   | .letMake _ _ s => s.noMid
@@ -500,6 +506,7 @@ def SK.ofStmt (regs : Var → List Var) (fregs : Var → Option Var) : Stmt → 
       (SK.ofStmt regs fregs s0).map (.letChanNew x kv p y t)
     else none
   | .letv x (.new t) s => (SK.ofStmt regs fregs s).map (.letNew x t)
+  | .letv x (.undef t) s => (SK.ofStmt regs fregs s).map (.letUndef x t)
   | .letv x (.chanSend a y) s => (SK.ofStmt regs fregs s).map (.letChanSend x a y)
   | .letv x (.chanRecv w a) s => (SK.ofStmt regs fregs s).map (.letChanRecv x w a)
   | .letv x (.chanClose a) s => (SK.ofStmt regs fregs s).map (.letChanClose x a)
@@ -835,6 +842,7 @@ def SK.noNormal : SK → Bool
   | .ite _ a b => a.noNormal && b.noNormal
   | .scope _ s => s.noNormal
   | .letNew _ _ s => s.noNormal
+  | .letUndef _ _ s => s.noNormal
   | .letExpr _ _ s => s.noNormal
   | .letLend _ _ s => s.noNormal
   | .letMake _ _ s => s.noNormal
@@ -867,6 +875,13 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
       Walk cfg A q B → ShRun J KA [.new x, .jpush x x] q KB →
       EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
       EmbE J P cfg own rv Γ (.letNew x t s) A KA C KC
+  /-- AGORA-1280: an owner declared before its value: registered, holding
+      nothing -/
+  | letUndef {Γ : XS} {x : Var} {t : Ty} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
+      {q : List D.JOp} :
+      Walk cfg A q B → ShRun J KA [.jpush x x] q KB →
+      EmbE J P cfg own rv Γ (.scope x s) B KB C KC →
+      EmbE J P cfg own rv Γ (.letUndef x t s) A KA C KC
   | letExpr {Γ : XS} {x : Var} {e : Expr} {s : SK} {A B C : Nat × Nat} {KA KB KC : SZ}
       {q : List D.JOp} :
       Walk cfg A q B → ShRun J KA [.put x] q KB →
@@ -1201,6 +1216,9 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
     | .letNew x _ s =>
       chunkB J cfg n A KA [.new x, .jpush x x] q B KB &&
         embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
+    | .letUndef x _ s =>
+      chunkB J cfg n A KA [.jpush x x] q B KB &&
+        embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
     | .letExpr x _ s =>
       chunkB J cfg n A KA [.put x] q B KB && embBX J P cfg own rv n Γ (.scope x s) e B KB C KC
     | .letLend x _ s =>
@@ -1314,6 +1332,7 @@ def SK.vars : SK → List Var
   | .skip => []
   | .seq a b => a.vars ++ b.vars
   | .letNew x _ s => x :: s.vars
+  | .letUndef x _ s => x :: s.vars
   | .letExpr x _ s => x :: s.vars
   | .letLend x _ s => x :: s.vars
   | .letMake x mk s => x :: (mk.args ++ s.vars)
@@ -1357,6 +1376,7 @@ def SK.ovars (P : Prog) : SK → List Var
   | .skip => []
   | .seq a b => a.ovars P ++ b.ovars P
   | .letNew x _ s => x :: s.ovars P
+  | .letUndef x _ s => x :: s.ovars P
   | .letExpr x _ s => x :: s.ovars P
   | .letLend x _ s => x :: s.ovars P
   | .letMake x mk s => x :: (mk.args ++ s.ovars P)
@@ -1400,7 +1420,7 @@ theorem SK.ovars_sub (P : Prog) : ∀ (s : SK), ∀ v ∈ s.ovars P, v ∈ s.var
   | .seq a b, v, h => by
     simp only [SK.ovars, SK.vars, List.mem_append] at h ⊢
     exact h.imp (SK.ovars_sub P a v) (SK.ovars_sub P b v)
-  | .letNew x _ s, v, h | .letExpr x _ s, v, h | .letLend x _ s, v, h | .scope x s, v, h
+  | .letNew x _ s, v, h | .letUndef x _ s, v, h | .letExpr x _ s, v, h | .letLend x _ s, v, h | .scope x s, v, h
   | .rbind x s, v, h | .mid x _ _ _ _ s, v, h => by
     simp only [SK.ovars, SK.vars, List.mem_cons] at h ⊢
     exact h.imp id (SK.ovars_sub P s v)
@@ -1454,7 +1474,7 @@ def SK.hlVars : SK → List Var
   | .letChanNew _ _ _ x el s => if el.isHeapless then x :: s.hlVars else s.hlVars
   | .chanNewMid _ _ _ _ x el _ _ s => if el.isHeapless then x :: s.hlVars else s.hlVars
   | .scope _ s | .rbind _ s | .while _ s | .block s | .loop s
-  | .letNew _ _ s | .letExpr _ _ s | .letLend _ _ s | .letMake _ _ s
+  | .letNew _ _ s | .letUndef _ _ s | .letExpr _ _ s | .letLend _ _ s | .letMake _ _ s
   | .letVar _ _ s | .letcall _ _ _ _ s | .callc _ _ _ _ _ _ s | .mid _ _ _ _ _ s | .wrapEnd _ _ s | .dtor _ _ s
   | .letChanSend _ _ _ s | .letChanRecv _ _ _ s | .letChanClose _ _ s
   | .letdMake _ _ _ s | .letdVar _ _ _ s | .scopeD _ _ s => s.hlVars
@@ -1470,6 +1490,7 @@ def SK.callsHlB (P : Prog) (S R : List Var) (own : Var → Bool) (hl : List Var)
   | .seq a b => a.callsHlB P S R own hl && b.callsHlB P S R own hl &&
       a.hlVars.all (fun v => !b.vars.contains v)
   | .letNew x _ s => own x && !hl.contains x && s.callsHlB P S R own hl
+  | .letUndef x _ s => own x && !hl.contains x && s.callsHlB P S R own hl
   | .letExpr x _ s => !own x && !hl.contains x && s.callsHlB P S R own hl
   | .letLend x _ s => !own x && !hl.contains x && s.callsHlB P S R own hl
   | .letMake x mk s => !own x && !hl.contains x && mk.args.all (fun y => !own y) &&

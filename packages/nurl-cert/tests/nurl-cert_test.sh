@@ -2684,6 +2684,16 @@ if grep -q "^-- not embedded: _nurl_main: no positions: no emitted operations sh
     && grep -q "embedded: 0/1 validated LLVM graphs have their function's body placed in them$" "$TMP/progs/raw_strings_held_in_a_vec/certify.out"; then
     ok "Phase D: a function that cannot embed gets no embedding claim, and Drops.lean says why (AGORA-1127)"
 else bad "Phase D: raw_strings_held_in_a_vec's main has no embedding claim"; grep -h "embedded" "$RF" 2>/dev/null | sed 's/^/        /'; fi
+# (AGORA-1280) pick declares its join before its value (`.letv 2 (.undef t)`,
+# SK.letUndef: the owner registered, no value made) and hands the join back:
+# tv moves a value a variable's slot holds into A2's result variable at the
+# `ret` (`copy res v; off v`), so the body is placed in its graph
+OD="$TMP/progs/owner_declared_before_its_value/owner_declared_before_its_value.cert/Drops.lean"
+if grep -q "^-- embedded: __nurl_fn.pick (fn0, graph 0)$" "$OD" && ! grep -q "not embedded" "$OD" \
+    && grep -q "(.undef " "$TMP/progs/owner_declared_before_its_value/owner_declared_before_its_value.cert/Program.lean" \
+    && grep -q "embedded: 2/2 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/owner_declared_before_its_value/certify.out"; then
+    ok "Phase D: a join declared before its value (SK.letUndef) and handed back is placed in its graph (AGORA-1280)"
+else bad "Phase D: owner_declared_before_its_value's pick is placed in its graph (AGORA-1280)"; grep -h "embedded" "$OD" "$TMP/progs/owner_declared_before_its_value/certify.out" 2>/dev/null | sed 's/^/        /'; fi
 # (AGORA-1243) A literal's raw text is its static text (`Rhs.slit`), as
 # nurlc compiles it: an immutable binding of one is bound to the constant
 # and freed by no one, and so is a literal handed to a view parameter.
