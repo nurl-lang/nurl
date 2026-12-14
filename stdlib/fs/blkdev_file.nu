@@ -34,10 +34,10 @@ $ `stdlib/hal/blockdev.nu`
 
 & `c` @ nurl_fd_sync i32 fd → i
 
-// The attached files, by device number. Eight is more images than any
-// test opens at once; a ninth `blkfile_open` is refused rather than
+// The attached files, by device number. Four is more images than any
+// test opens at once; a fifth `blkfile_open` is refused rather than
 // silently closing one somebody else is using.
-@ blkfile_max → i { ^ 8 }
+@ blkfile_max → i { ^ 4 }
 
 // A power cut, for crash tests: after `n` more sector-run writes (to any
 // device) every write and flush is DROPPED while reporting success —
@@ -60,52 +60,50 @@ $ `stdlib/hal/blockdev.nu`
     ^ F
 }
 
-: ~ ( Vec i ) g_blkfd 0  // -1 = slot free
-: ~ ( Vec i ) g_blksectors 0
-: ~ ( Vec i ) g_blkro 0
-: ~ b g_blk_made F
-
-@ __blkf_init → v {
-    ? g_blk_made { ^ } {}
-    = g_blk_made T
-    = g_blkfd ( vec_new [i] )
-    = g_blksectors ( vec_new [i] )
-    = g_blkro ( vec_new [i] )
-    : ~ i k 0
-    ~ < k ( blkfile_max ) {
-        ( vec_push [i] g_blkfd - 0 1 )
-        ( vec_push [i] g_blksectors 0 )
-        ( vec_push [i] g_blkro 0 )
-        = k + k 1
-    }
-}
-
-@ __blkf_get ( Vec i ) v i dev → i {
-    ? | < dev 0 >= dev ( blkfile_max ) { ^ - 0 1 } {}
-    ^ ?? ( vec_get [i] v dev ) { T x → x F → - 0 1 }
-}
+// Per device number: the fd + 1 (0 = no file attached) and the sector
+// count, in plain words (a table this small needs no Vec), and a
+// read-only bit per device.
+: ~ i g_blk_fd0 0
+: ~ i g_blk_fd1 0
+: ~ i g_blk_fd2 0
+: ~ i g_blk_fd3 0
+: ~ i g_blk_ns0 0
+: ~ i g_blk_ns1 0
+: ~ i g_blk_ns2 0
+: ~ i g_blk_ns3 0
+: ~ i g_blk_ro 0
 
 @ __blkf_fd i dev → i {
-    ? ! g_blk_made { ^ - 0 1 } {}
-    ^ ( __blkf_get g_blkfd dev )
-}
-
-@ __blkf_free_slot → i {
-    ( __blkf_init )
-    : ~ i k 0
-    ~ < k ( blkfile_max ) {
-        ? < ( __blkf_get g_blkfd k ) 0 { ^ k } {}
-        = k + k 1
-    }
+    ? == dev 0 { ^ - g_blk_fd0 1 } {}
+    ? == dev 1 { ^ - g_blk_fd1 1 } {}
+    ? == dev 2 { ^ - g_blk_fd2 1 } {}
+    ? == dev 3 { ^ - g_blk_fd3 1 } {}
     ^ - 0 1
 }
 
+@ __blkf_ns i dev → i {
+    ? == dev 0 { ^ g_blk_ns0 } {}
+    ? == dev 1 { ^ g_blk_ns1 } {}
+    ? == dev 2 { ^ g_blk_ns2 } {}
+    ? == dev 3 { ^ g_blk_ns3 } {}
+    ^ 0
+}
+
+@ __blkf_ro i dev → b { ^ && >= dev 0 != 0 & >> g_blk_ro dev 1 }
+
+@ __blkf_set i dev i fdp1 i ns b ro → v {
+    ? == dev 0 { = g_blk_fd0 fdp1 = g_blk_ns0 ns } {}
+    ? == dev 1 { = g_blk_fd1 fdp1 = g_blk_ns1 ns } {}
+    ? == dev 2 { = g_blk_fd2 fdp1 = g_blk_ns2 ns } {}
+    ? == dev 3 { = g_blk_fd3 fdp1 = g_blk_ns3 ns } {}
+    = g_blk_ro ? ro | g_blk_ro << 1 dev & g_blk_ro ^^ << 1 dev 255
+}
+
 @ __blkf_attach i fd i sectors b ro → i {
-    : i dev ( __blkf_free_slot )
-    ? < dev 0 { : i32 _c ( close # i32 fd ) ^ - 0 1 } {}
-    : b _a ( vec_set [i] g_blkfd dev fd )
-    : b _b ( vec_set [i] g_blksectors dev sectors )
-    : b _c ( vec_set [i] g_blkro dev ? ro 1 0 )
+    : ~ i dev 0
+    ~ & < dev ( blkfile_max ) >= ( __blkf_fd dev ) 0 { = dev + dev 1 }
+    ? >= dev ( blkfile_max ) { : i32 _c ( close # i32 fd ) ^ - 0 1 } {}
+    ( __blkf_set dev + fd 1 sectors ro )
     ^ dev
 }
 
@@ -152,16 +150,13 @@ $ `stdlib/hal/blockdev.nu`
     ? < fd 0 { ^ } {}
     : i _s ( nurl_fd_sync # i32 fd )
     : i32 _c ( close # i32 fd )
-    : b _a ( vec_set [i] g_blkfd dev - 0 1 )
-    : b _b ( vec_set [i] g_blksectors dev 0 )
-    : b _r ( vec_set [i] g_blkro dev 0 )
+    ( __blkf_set dev 0 0 F )
 }
 
 // ── the seam ────────────────────────────────────────────────────────
 
 @ nurl_blk_sector_count i dev → i {
-    ? < ( __blkf_fd dev ) 0 { ^ 0 } {}
-    ^ ( __blkf_get g_blksectors dev )
+    ^ ( __blkf_ns dev )
 }
 
 @ nurl_blk_read i dev i lba * u buf i nsec → i {
@@ -176,7 +171,7 @@ $ `stdlib/hal/blockdev.nu`
 @ nurl_blk_write i dev i lba * u buf i nsec → i {
     : i fd ( __blkf_fd dev )
     ? < fd 0 { ^ - 0 1 } {}
-    ? == ( __blkf_get g_blkro dev ) 1 { ^ - 0 1 } {}
+    ? ( __blkf_ro dev ) { ^ - 0 1 } {}
     = g_blk_writes + g_blk_writes 1
     ? ( __blkf_cut ) { ^ nsec } {}
     : i want * nsec ( blk_sector_size )
@@ -188,7 +183,7 @@ $ `stdlib/hal/blockdev.nu`
 @ nurl_blk_flush i dev → i {
     : i fd ( __blkf_fd dev )
     ? < fd 0 { ^ - 0 1 } {}
-    ? == ( __blkf_get g_blkro dev ) 1 { ^ 0 } {}
+    ? ( __blkf_ro dev ) { ^ 0 } {}
     ? == g_blk_cut_left 0 { ^ 0 } {}
     ^ ( nurl_fd_sync # i32 fd )
 }
