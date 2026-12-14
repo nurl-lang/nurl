@@ -1810,14 +1810,34 @@ $ `tv_core.nu`
     }
 }
 
+// (AGORA-1250) Is register `reg` the result of nurlc's `__nurl_sinkstr`?
+@ __tv_is_sinkstr TvPtrInfo pi s reg → b {
+    : i di ( ll_map_get . pi def_idx reg )
+    ? < di 0 { ^ F } {}
+    : LlCall dc ( ll_parse_call ( string_data ( vec_at [String] . pi def_rhs di ) ) )
+    ^ & . dc has_callee ( nc_is . dc callee `@__nurl_sinkstr` )
+}
+
 @ __tv_is_raw_fresh TvCtx ctx LlMod m TvPtrInfo pi ( HashMap String i ) cache s reg → b {
-    ? == 0 ( map_len [String i] . ctx raw_fresh ) { ^ F } {}
     : i cv ( ll_map_get cache reg )
     ? >= cv 0 { ^ == cv 1 } {}
     : i di ( ll_map_get . pi def_idx reg )
     ? < di 0 { ( ll_map_set cache reg 0 ) ^ F } {}
     : LlCall dc ( ll_parse_call ( string_data ( vec_at [String] . pi def_rhs di ) ) )
     ? | ! . dc has_callee ! ( string_starts_with . dc callee `@` ) { ( ll_map_set cache reg 0 ) ^ F } {}
+    // (AGORA-1250) nurlc's copy for a raw-text `sink` parameter,
+    // `__nurl_sinkstr(@flag, o, v)` with the flag a constant true (the callee
+    // takes it) and no owner (`o` null): `nurl_strdup(v)`, fresh text of the
+    // call's own. A false flag hands `v` itself on, and an owner may be `v`:
+    // neither is fresh.
+    ? & ( nc_is . dc callee `@__nurl_sinkstr` ) & . dc has_args == ( vec_len [String] . dc raw_args ) 3 {
+        : String sf ( ll_last_word ( string_data ( vec_at [String] . dc raw_args 0 ) ) )
+        : String so ( ll_last_word ( string_data ( vec_at [String] . dc raw_args 1 ) ) )
+        : b fresh & & ( ll_map_has . m consts ( string_data sf ) ) == 1 ( ll_map_get . m consts ( string_data sf ) ) != 0 ( nurl_str_eq ( string_data so ) `null` )
+        ( ll_map_set cache reg ? fresh 1 0 )
+        ^ fresh
+    } {}
+    ? == 0 ( map_len [String i] . ctx raw_fresh ) { ( ll_map_set cache reg 0 ) ^ F } {}
     : String cn ( string_substr . dc callee 1 - ( string_len . dc callee ) 1 )
     : s cns ( string_data cn )
     : i rf ( ll_map_get . ctx raw_fresh cns )
@@ -6099,6 +6119,27 @@ $ `tv_core.nu`
                                             ? ! ( tv_step_abs abs gnop ) { ^ ( __tv_res_unsup fname `owned raw text given an identity it already has` ) } {}
                                             ( ll_map_set . meta reg_slot ( string_data ar_s ) gv )
                                             ( ll_map_set raw_bound ( string_data ar_s ) 1 )
+                                            // (AGORA-1250) nurlc's `__nurl_sinkstr` copy: the
+                                            // term binds it (`.letv c (.new .int)`) and the call
+                                            // moves it into its argument register, as a binding
+                                            // handed to a `sink` is: read, copied to a register of
+                                            // the call's own, the binding's flag off, the register
+                                            // handed over (`sink` below)
+                                            ? ( __tv_is_sinkstr pinfo ( string_data ar_s ) ) {
+                                                : TvOp crop @ TvOp { OP_READ gv 0 }
+                                                ( vec_push [TvOp] ops crop )
+                                                : b _cr ( tv_step_abs abs crop )
+                                                : String argk ( string_clone ar_s )
+                                                ( string_push_str argk `#arg` )
+                                                : i ag ( __tv_get_vslot vslot_map total_slots ( string_data argk ) abs )
+                                                : TvOp ccop @ TvOp { OP_COPY ag gv }
+                                                ( vec_push [TvOp] ops ccop )
+                                                ? ! ( tv_step_abs abs ccop ) { ^ ( __tv_res_unsup fname `a raw text copy for a sink moved into a register that holds a value` ) } {}
+                                                : TvOp coop @ TvOp { OP_OFF gv 0 }
+                                                ( vec_push [TvOp] ops coop )
+                                                : b _co ( tv_step_abs abs coop )
+                                                ( ll_map_set . meta reg_slot ( string_data ar_s ) ag )
+                                            } {}
                                         } {}
                                         ( vec_push [String] sink_regs ar_s )
                                     } {}

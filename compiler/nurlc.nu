@@ -37381,6 +37381,14 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
     ( nurl_print `  ` ) ( nurl_print r ) ( nurl_print ` = call i8* @__nurl_sinkstr(ptr @.__nurl_argtransfer.` )
     ( nurl_print ( nurl_str_int ( mem_argtransfer_number callee index ) ) ) ( nurl_print `, i8* ` ) ( nurl_print o )
     ( nurl_print `, i8* ` ) ( nurl_print value ) ( nurl_print `)\n` )
+    // (AGORA-1250) Under --slot-names: the copy this call may hand the
+    // callee's argument `index` is the translator's buffer of the call's own
+    // (it makes one per such argument, with no core IR id): `; nurl.slot %rN
+    // ^<index> <line>`, by the call's source line and the argument's position
+    ? != 0 g_slot_names {
+        ( nurl_print `  ; nurl.slot ` ) ( nurl_print r ) ( nurl_print ` ^` ) ( nurl_print ( nurl_str_int index ) )
+        ( nurl_print ` ` ) ( nurl_print ( nurl_str_int g_stmt_line ) ) ( nurl_print `\n` )
+    } {}
     ^ r
 }
 
