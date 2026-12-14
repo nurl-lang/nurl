@@ -399,7 +399,9 @@ $ `stdlib/fs/ext4alloc.nu`
     ( e4_cput32 v slot off ino )
     ( e4_cput16 v slot + off 4 rl )
     ( e4_cput8 v slot + off 6 len )
-    ( e4_cput8 v slot + off 7 ft )
+    // Without the filetype feature byte 7 is the high byte of a 16-bit
+    // name length, and must stay 0.
+    ( e4_cput8 v slot + off 7 ? != 0 & . v finc ( e4_inc_filetype ) ft 0 )
     ( _e4_copy . v cbuf + + ( e4_slot_off v slot ) off 8 name noff len )
 }
 
@@ -537,7 +539,7 @@ $ `stdlib/fs/ext4alloc.nu`
     : i slot ( e4_dir_block v d . de lblk )
     ? < slot 0 { ^ slot } {}
     ( e4_cput32 v slot . de off ino )
-    ( e4_cput8 v slot + . de off 7 ft )
+    ( e4_cput8 v slot + . de off 7 ? != 0 & . v finc ( e4_inc_filetype ) ft 0 )
     // Block 0 of an indexed directory is the index root, whose checksum
     // covers the `..` record too.
     ? && == . de lblk 0 && ( e4_dir_indexed d ) ! ( __e4_has_dtail v slot ) {

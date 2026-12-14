@@ -63,11 +63,13 @@ static void vd_fill(void *st, long long kind) {
     long long mode = nurl_disk_stat_field(4);
     long long ino = nurl_disk_stat_field(5);
     long long nlink = nurl_disk_stat_field(6);
+    long long dev = nurl_disk_stat_field(7);
     vfs_fill_stat(st, kind == 2, kind == 2 ? 0 : size);
     if (kind == 3) vd_put_u64(p + 48, (unsigned long long)size);
     if (mode) vd_put_u32(p + 24, (unsigned int)mode);
     if (ino) vd_put_u64(p + 8, (unsigned long long)ino);
     if (nlink) vd_put_u64(p + 16, (unsigned long long)nlink);
+    if (dev) vd_put_u64(p, (unsigned long long)dev);       /* st_dev: one per volume */
     vd_put_u64(p + 72, (unsigned long long)mt);    /* atime: noatime, the mtime */
     vd_put_u64(p + 80, (unsigned long long)ns);
     vd_put_u64(p + 88, (unsigned long long)mt);    /* mtime */

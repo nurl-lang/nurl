@@ -182,8 +182,38 @@ else
     echo "  ok htree: 12000 inserts into an indexed directory, the index grew a level, e2fsck clean"
 fi
 
-# ── power cuts ───────────────────────────────────────────────────
 : > "$W/empty.txt"
+# ── creating through a dangling symlink; a truncation long enough to
+# commit in steps (a file scattered over 40 groups of 8 MiB) ───────
+d="$W/special"; mkdir -p "$d/src"; ln -s made_by_the_link "$d/src/dl"
+cp -a "$d/src" "$d/model"; mkdir -p "$d/model/lost+found"
+{ echo "write /dl 0 10 3"
+  for k in $(seq 0 40); do echo "write /big $((k * 8388608)) 4096 $((k + 1))"; done
+  echo "trunc /big 1000"; echo "write /big 50000000 4096 7"; echo "write /keep 0 4096 9"
+  for k in $(seq 0 40); do echo "write /big2 $((k * 8388608)) 4096 $((k + 1))"; done
+  echo "unlink /big2"; } > "$d/ops.txt"
+truncate -s 512M "$d/img"; mkfs.ext4 -q -F -b 1024 -d "$d/src" "$d/img" > /dev/null 2>&1
+python3 -I "$ROOT/tools/ext4/ops_model.py" apply "$d/model" "$d/ops.txt"
+cp "$d/img" "$d/base.img"
+"$W/e4ops" "$d/img" "$d/ops.txt" > "$d/run.log" 2>&1
+python3 -I "$ROOT/tools/ext4/tree_digest.py" "$d/model" > "$d/ref.txt"; "$W/e4ls" "$d/img" | sort > "$d/got.txt"
+if grep -q '^ERR' "$d/run.log" || ! e2fsck -fn "$d/img" > "$d/fsck.log" 2>&1 || ! diff -q "$d/ref.txt" "$d/got.txt" > /dev/null; then
+    fail "special: errors, e2fsck or a differing tree"; grep '^ERR' "$d/run.log" | head -3; head -8 "$d/fsck.log"; diff "$d/ref.txt" "$d/got.txt" | head -5
+else
+    echo "  ok special: create through a dangling symlink, a 41-group truncation and unlink in steps, e2fsck clean"
+fi
+wn=$("$W/e4ops" "$d/base.img" /dev/null | grep '^WRITES' | cut -d' ' -f2)
+cp "$d/base.img" "$d/full.img"; wn=$("$W/e4ops" "$d/full.img" "$d/ops.txt" | grep '^WRITES' | cut -d' ' -f2)
+sbad=0
+for cut in $(python3 -I -c "import random; r=random.Random(77); print(' '.join(str(r.randrange(1, $wn)) for _ in range(12)))"); do
+    cp "$d/base.img" "$d/x.img"
+    "$W/e4ops" "$d/x.img" "$d/ops.txt" "$cut" > /dev/null 2>&1
+    "$W/e4ops" "$d/x.img" "$W/empty.txt" > "$d/r.log" 2>&1
+    grep -q '^DONE' "$d/r.log" && e2fsck -fn "$d/x.img" > /dev/null 2>&1 || { sbad=$((sbad + 1)); echo "       cut $cut: not clean after replay and the orphan pass"; }
+done
+[ "$sbad" -eq 0 ] && echo "  ok special: 12 power cuts through the stepped truncation, clean after replay and the orphan pass" || fail "special: $sbad cuts"
+
+# ── power cuts ───────────────────────────────────────────────────
 crash_case() {  # name seed cuts mkfs-args...
     local name="$1" seed="$2" ncut="$3"; shift 3
     local d="$W/c_$name" bad=0 n=0

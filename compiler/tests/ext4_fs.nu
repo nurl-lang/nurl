@@ -156,6 +156,22 @@ $ `stdlib/fs/fsmount.nu`
     = k 0
     ~ < k got { ? != # i ( vec_at [u] tail k ) 0 { = zero F } {} = k + k 1 }
     ( ck && == got 9999 zero `the regrown tail reads as zeros` )
+    // ── `.` and `..` are not names to remove ──
+    ( ckn ( e4fs_rmdir vol `/var/.` ) ( fs_einval ) `rmdir of . is EINVAL` )
+    ( ckn ( e4fs_unlink vol `/var/..` ) ( fs_einval ) `unlink of .. is EINVAL` )
+    ( ckn ( e4fs_rename vol `/var/.` `/x` ) ( fs_einval ) `rename of . is EINVAL` )
+    // ── a file unlinked while open lives until it closes ──
+    : i fb ( e4fs_free_blocks vol )
+    ( ckn ( put vol `/tmp.bin` 0 200000 9 ) 0 `a scratch file` )
+    : i th ( e4fs_open vol `/tmp.bin` ( e4fs_o_rdwr ) )
+    ( ckn ( e4fs_unlink vol `/tmp.bin` ) 0 `unlinked while open` )
+    ( ck ! ( e4fs_exists vol `/tmp.bin` ) `its name is gone` )
+    : ( Vec u ) tb ( vec_new [u] )
+    ( ckn ( e4fs_read th tb 100 ) 100 `the open handle still reads it` )
+    ( ck == ( vec_at [u] tb 7 ) ( pat 9 7 ) `with its bytes` )
+    ( ck < ( e4fs_free_blocks vol ) fb `its blocks are still held` )
+    ( ckn ( e4fs_close th ) 0 `the last close` )
+    ( ckn ( e4fs_free_blocks vol ) fb `the blocks came back at the close` )
     // ── unlink gives the blocks back ──
     : i free0 ( e4fs_free_blocks vol )
     ( ckn ( e4fs_unlink vol `/sparse.bin` ) 0 `unlink` )

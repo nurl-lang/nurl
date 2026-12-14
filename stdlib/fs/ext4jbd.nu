@@ -28,8 +28,11 @@
 // BLOCKS FREED in a transaction may not be reused for DATA before that
 // transaction commits: the data would be written in place at once, and
 // a crash before the commit would replay the old metadata that still
-// points at it. `ext4alloc.nu` commits right after every operation that
-// frees blocks, which makes that impossible by construction.
+// points at it. `e4_bfree` does not commit; every caller that frees
+// blocks commits before anything can allocate data again — truncation,
+// unlink, rmdir, rename over a file, a block map converted to extents
+// (ext4fs.nu), the orphan list (ext4.nu), and the long truncation's own
+// chunks (e4_ext_truncate). A new caller must do the same.
 //
 // jbd2's structures are BIG-endian, unlike the rest of ext4.
 $ `stdlib/core/vec.nu`
@@ -241,11 +244,14 @@ $ `stdlib/fs/ext4core.nu`
 }
 
 // Is there something to replay? (journal superblock s_start != 0)
-@ e4_jbd_dirty * Ext4Vol v → b {
-    ? ! . v jrnl { ^ F } {}
+// 1 when there is, 0 when not, -errno when the journal superblock would
+// not read — which is NOT "nothing to replay": mounting over committed
+// transactions and then overwriting them would lose them for good.
+@ e4_jbd_dirty * Ext4Vol v → i {
+    ? ! . v jrnl { ^ 0 } {}
     : ( Vec u ) b . v scratch
-    ? ! ( __jbd_read v 0 b ) { ^ F } {}
-    ^ != ( _e4_be32 b 28 ) 0
+    ? ! ( __jbd_read v 0 b ) { ^ ( fs_eio ) } {}
+    ^ ? != ( _e4_be32 b 28 ) 0 1 0
 }
 
 // ── replay ──────────────────────────────────────────────────────────

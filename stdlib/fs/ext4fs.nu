@@ -71,6 +71,18 @@ $ `stdlib/fs/ext4.nu`
     ^ - 0 1
 }
 
+// Is any handle open on inode `ino` of volume `vol`?
+@ __e4f_open_on i vol i ino → b {
+    ? ! g_e4ftab_made { ^ F } {}
+    : ~ i k 0
+    ~ < k ( e4fs_max_open ) {
+        : *E4File f ( __e4f_slot k )
+        ? && . f used && == . f vol vol == . f ino ino { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 // Close every handle on a volume (it is being unmounted).
 @ e4fs_forget_vol i vol → v {
     ? ! g_e4ftab_made { ^ } {}
@@ -150,7 +162,14 @@ $ `stdlib/fs/ext4.nu`
             : E4Dent de ( e4_dir_find v . dg n pb k nlen )
             ? < . de err 0 { ^ @ E4Res { 0 cur . de err } } {}
             ? == . de ino 0 {
-                ? last { ^ @ E4Res { 0 cur 0 } } {}
+                ? last {
+                    // The name a create makes: after a followed symlink it is
+                    // the link TARGET's last component, not the path's.
+                    ( vec_clear [u] . v miss )
+                    : ~ i q k
+                    ~ < q e { ( vec_push [u] . v miss ( vec_at [u] pb q ) ) = q + q 1 }
+                    ^ @ E4Res { 0 cur 0 }
+                } {}
                 ^ @ E4Res { 0 cur ( fs_enoent ) }
             } {}
             : i found . de ino
@@ -190,8 +209,8 @@ $ `stdlib/fs/ext4.nu`
 // Resolve `path`. The last few answers are remembered (a server asks
 // for the same handful of paths over and over), keyed by the path and
 // whether the last symlink was followed, and forgotten as soon as any
-// directory changes (e4_lookups_forget) — so a remembered answer, found
-// or not found, is exactly what a fresh walk would say.
+// directory changes (e4_lookups_forget) — so a remembered answer is
+// exactly what a fresh walk would say.
 @ e4_lookup * Ext4Vol v s path b follow → E4Res {
     : i n ( vec_len [String] . v pc_key )
     : ~ i k 0
@@ -207,7 +226,9 @@ $ `stdlib/fs/ext4.nu`
     : ( Vec u ) pb ( __e4_path_bytes path )
     : ( Vec i ) depth ( vec_zeroed [i] 1 )
     : E4Res r ( __e4_walk v pb ( e4_root_ino ) follow depth )
-    ? && == . r err 0 > n 0 {
+    // Only names that exist are remembered: a miss also leaves behind the
+    // name a create would make (`miss`), which a remembered miss would not.
+    ? && && == . r err 0 != . r ino 0 > n 0 {
         : i at . v pc_next
         = . v pc_next % + at 1 n
         : String slot ( vec_at [String] . v pc_key at )
@@ -218,6 +239,13 @@ $ `stdlib/fs/ext4.nu`
         : b _c ( vec_set [i] . v pc_val + * at 3 2 ? follow 1 0 )
     } {}
     ^ r
+}
+
+@ __e4_is_dots ( Vec u ) b → b {
+    : i n ( vec_len [u] b )
+    ? | == n 0 > n 2 { ^ F } {}
+    ? != # i ( vec_at [u] b 0 ) 46 { ^ F } {}
+    ^ | == n 1 == # i ( vec_at [u] b 1 ) 46
 }
 
 // The last component of a path (for creating it), as bytes.
@@ -343,8 +371,12 @@ $ `stdlib/fs/ext4.nu`
     ? < . r err 0 { ^ . r err } {}
     ? == . r ino 0 {
         ? == 0 & flags ( e4fs_o_creat ) { ^ ( fs_enoent ) } {}
+        // What is missing is what the walk did not find: through a
+        // dangling symlink, the target's name in the target's directory.
         : ( Vec u ) leaf ( vec_new [u] )
-        ? ! ( __e4_leaf path leaf ) { ^ ( fs_einval ) } {}
+        : ~ i q 0
+        ~ < q ( vec_len [u] . v miss ) { ( vec_push [u] leaf ( vec_at [u] . v miss q ) ) = q + q 1 }
+        ? == ( vec_len [u] leaf ) 0 { ^ ( fs_einval ) } {}
         : i made ( e4fs_create_in v . r parent leaf ( e4_s_ifreg ) 420 )
         ? < made 0 { ( e4_rollback v ) ^ made } {}
         ^ ( __e4f_attach vol made flags F )
@@ -372,6 +404,17 @@ $ `stdlib/fs/ext4.nu`
     ? == # i f 0 { ^ ( fs_ebadf ) } {}
     : *Ext4Vol v ( e4_vol . f vol )
     = . f used F
+    // The last handle on a file that was unlinked while open: the inode
+    // goes now.
+    ? && . v rw ! ( __e4f_open_on . f vol . f ino ) {
+        : Ext4Get g ( e4_inode_get v . f ino )
+        ? && == . g err 0 && == ( e4_ilinks . g n ) 0 != ( e4_imode . g n ) 0 {
+            : i ok ( e4_savepoint v )
+            ? < ok 0 { ^ ok } {}
+            : i fr ( __e4_free_ino v . g n T )
+            ? < fr 0 { ( e4_rollback v ) ^ fr } {}
+        } {}
+    } {}
     // A file written through this handle is committed when it closes:
     // what a program wrote and closed is what a crash leaves.
     ? . v rw { ^ ( e4_commit v ) } {}
@@ -451,7 +494,10 @@ $ `stdlib/fs/ext4.nu`
 @ e4fs_read i h ( Vec u ) out i n → i {
     ? < n 0 { ^ ( fs_einval ) } {}
     : i base ( vec_len [u] out )
-    : b _r ( vec_resize_zeroed [u] out + base n )
+    // base + n can wrap; a resize that fails must stop the read, or the
+    // read would land past the buffer.
+    ? > n - 9223372036854775807 base { ^ ( fs_einval ) } {}
+    ? ! ( vec_resize_zeroed [u] out + base n ) { ^ ( fs_enomem ) } {}
     : i got ( e4fs_read_raw h # *u + # i ( vec_data [u] out ) base n )
     : b _t ( vec_set_len [u] out + base ? > got 0 got 0 )
     ^ got
@@ -583,6 +629,10 @@ $ `stdlib/fs/ext4.nu`
     ? < . pg err 0 { ^ . pg err } {}
     : Ext4Ino pd . pg n
     ? ! ( e4_iis_dir pd ) { ^ ( fs_enotdir ) } {}
+    ? ( __e4_is_dots leaf ) { ^ ( fs_eexist ) } {}
+    : E4Dent ex ( e4_dir_find v pd leaf 0 len )
+    ? < . ex err 0 { ^ . ex err } {}
+    ? != . ex ino 0 { ^ ( fs_eexist ) } {}
     : b dir == kind ( e4_s_ifdir )
     : i ino ( e4_ialloc v parent dir )
     ? < ino 0 { ^ ino } {}
@@ -646,7 +696,7 @@ $ `stdlib/fs/ext4.nu`
     : i size ( e4_isize n )
     ? < len size {
         : i keep >> + len - . v bs 1 . v bs_log
-        : i rc ( e4_ext_truncate v n keep )
+        : i rc ( e4_ext_truncate v n keep F )
         ? < rc 0 { ^ rc } {}
         : i z ( __e4_zero_tail v n len )
         ? < z 0 { ^ z } {}
@@ -743,7 +793,14 @@ $ `stdlib/fs/ext4.nu`
         }
         ? fresh {
             : i rc ( e4_ext_insert v n lblk pblk nblk F )
-            ? < rc 0 { ^ ? > done 0 done rc } {}
+            ? < rc 0 {
+                // The run is referenced by nothing: give it back now (it
+                // never held anything a commit published, so it may be
+                // reused at once).
+                : i rb ( e4_bfree v pblk run )
+                ? < rb 0 { ^ rb } {}
+                ^ ? > done 0 done rc
+            } {}
             ( e4_iset_blocks v n + ( e4_iblocks v n ) * nblk . v spb )
             // The run may have been longer than this chunk needed.
             ? > run nblk {
@@ -822,11 +879,33 @@ $ `stdlib/fs/ext4.nu`
         ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
         ^ 0
     } {}
+    // Still open somewhere: the inode lives until its last close, on the
+    // orphan list meanwhile (so a crash before that close frees it at the
+    // next mount). Linux keeps an open unlinked file the same way.
+    ? ( __e4f_open_on . v vid ino ) {
+        ( e4_touch v n )
+        ( e4_orphan_add v n )
+        ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
+        ^ 0
+    } {}
+    ^ ( __e4_free_ino v n F )
+}
+
+// Free a linkless inode: its blocks, its xattr block, the inode itself.
+// `listed`: it is on the orphan list (it was unlinked while open) and is
+// taken off it here.
+@ __e4_free_ino * Ext4Vol v Ext4Ino n b listed → i {
+    : i ino . n ino
+    : b dir ( e4_iis_dir n )
     // A fast symlink keeps its target in i_block: nothing to free there.
     : b fast_link && ( e4_iis_lnk n ) && < ( e4_isize n ) 60 == 0 & ( e4_iflags n ) ( e4_fl_extents )
     ? ! fast_link {
-        : i rc ( e4_ext_truncate v n 0 )
+        : i rc ( e4_ext_truncate v n 0 listed )
         ? < rc 0 { ^ rc } {}
+    } {}
+    ? listed {
+        : i od ( e4_orphan_del v ino )
+        ? < od 0 { ^ od } {}
     } {}
     : i xr ( e4_xattr_release v n )
     ? < xr 0 { ^ xr } {}
@@ -850,6 +929,10 @@ $ `stdlib/fs/ext4.nu`
     ? == . r ino 0 { ^ @ E4Where { . r parent none ( fs_enoent ) } } {}
     : ( Vec u ) leaf ( vec_new [u] )
     ? ! ( __e4_leaf path leaf ) { ^ @ E4Where { 0 none ( fs_ebusy ) } } {}  // the root
+    // `.` and `..` name a directory through another name; removing or
+    // renaming one would unhook a record its directory needs (EINVAL, as
+    // Linux answers).
+    ? ( __e4_is_dots leaf ) { ^ @ E4Where { 0 none ( fs_einval ) } } {}
     : Ext4Get pg ( e4_inode_get v . r parent )
     ? < . pg err 0 { ^ @ E4Where { 0 none . pg err } } {}
     : E4Dent de ( e4_dir_find v . pg n leaf 0 ( vec_len [u] leaf ) )
@@ -957,6 +1040,7 @@ $ `stdlib/fs/ext4.nu`
     ? < . rn err 0 { ^ . rn err } {}
     : ( Vec u ) leaf ( vec_new [u] )
     ? ! ( __e4_leaf newp leaf ) { ^ ( fs_ebusy ) } {}
+    ? ( __e4_is_dots leaf ) { ^ ( fs_einval ) } {}
     : i np . rn parent
     // A directory may not move under itself.
     ? isdir {
@@ -1060,12 +1144,12 @@ $ `stdlib/fs/ext4.nu`
     ( e4_touch v n )
     ( e4_iput32 n 8 & mtime 4294967295 )
     ( e4_iput32 n 16 & mtime 4294967295 )
-    ? >= ( e4_iextra n ) 12 {
-        // extra: (nanoseconds << 2) | epoch bits 32-33
-        : i ex | << & mtime_ns 1073741823 2 & >> mtime 32 3
-        ( e4_iput32 n 136 ex )
-        ( e4_iput32 n 140 ex )
-    } {}
+    // extra: (nanoseconds << 2) | epoch bits 32-33. Each field only
+    // where the inode's extra area reaches it: past it begin in-inode
+    // extended attributes.
+    : i ex | << & mtime_ns 1073741823 2 & >> mtime 32 3
+    ? >= ( e4_iextra n ) 12 { ( e4_iput32 n 136 ex ) } {}
+    ? >= ( e4_iextra n ) 16 { ( e4_iput32 n 140 ex ) } {}
     ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
     ^ ( e4_commit v )
 }

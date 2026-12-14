@@ -42,6 +42,17 @@ truncate down: YES
 what is kept reads the same: YES
 truncate up: YES
 the regrown tail reads as zeros: YES
+rmdir of . is EINVAL: YES
+unlink of .. is EINVAL: YES
+rename of . is EINVAL: YES
+a scratch file: YES
+unlinked while open: YES
+its name is gone: YES
+the open handle still reads it: YES
+with its bytes: YES
+its blocks are still held: YES
+the last close: YES
+the blocks came back at the close: YES
 unlink: YES
 its blocks are free again: YES
 unmounted: YES

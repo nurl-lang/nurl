@@ -413,6 +413,10 @@ $ `stdlib/fs/ext4fmt.nu`
     : ~ i fh 0
     ? ( __fsm_is_fat m ) {
         = fh ( fatfs_open ( string_data rel ) & flags ^^ 65536 4294967295 )
+        // fatfs_open has no O_DIRECTORY of its own: ask the handle.
+        ? && >= fh 0 != 0 & flags 65536 {
+            ? ! ( fatfs_is_dir_handle fh ) { : i _cd ( fatfs_close fh ) ^ ( fs_enotdir ) } {}
+        } {}
     } {
         = fh ( e4fs_open ( __fsm_vol m ) ( string_data rel ) flags )
     }
@@ -528,6 +532,14 @@ $ `stdlib/fs/ext4fmt.nu`
 @ fsm_unmount_all → i {
     ( __fsm_init )
     : ~ i rc 0
+    // Open FAT files are closed while their volume still exists: the FAT
+    // file table outlives the mount, and a handle this table forgets
+    // could never be closed again.
+    : ~ i h 0
+    ~ < h ( fsm_max_open ) {
+        ? == ( __fsm_hk h ) 1 { : i _c ( fatfs_close ( __fsm_hf h ) ) } {}
+        = h + h 1
+    }
     : ~ i k 0
     ~ < k ( vec_len [i] g_fsm_kind ) {
         ? ( __fsm_is_fat k ) {
@@ -570,6 +582,11 @@ $ `stdlib/fs/ext4fmt.nu`
 @ fsm_st_ino → i { ^ 5 }
 
 @ fsm_st_nlink → i { ^ 6 }
+
+// The device a stat's answer is on: the mount's index + 2 (the image's
+// archive is device 1), so two volumes' roots — the same inode number,
+// 2 — are told apart.
+@ fsm_st_dev → i { ^ 7 }
 
 @ __fsm_st_set i k i x → v {
     ? ! g_fsm_st_made { = g_fsm_st ( vec_zeroed [i] 8 ) = g_fsm_st_made T } {}
@@ -627,11 +644,13 @@ $ `stdlib/fs/ext4fmt.nu`
         ( __fsm_st_set 1 ? d 0 ( fatfs_stat_size rp ) )
         ( __fsm_st_set 4 ? d 16749 33060 )  // 040555 / 0100444: FAT has no permissions
         ( __fsm_st_set 6 1 )
+        ( __fsm_st_set 7 + m 2 )
         ^ ? d 2 1
     } {}
     : E4Stat st ( e4fs_stat ( __fsm_vol m ) ( string_data rel ) follow )
     ? == . st err ( fs_enoent ) { ^ 0 } {}
     ? < . st err 0 { ^ . st err } {}
+    ( __fsm_st_set 7 + m 2 )
     ^ ( __fsm_st_e4 st )
 }
 
@@ -645,10 +664,12 @@ $ `stdlib/fs/ext4fmt.nu`
         ( __fsm_st_set 0 ? d 2 1 )
         ( __fsm_st_set 1 ? d 0 ( fatfs_size ( __fsm_hf h ) ) )
         ( __fsm_st_set 4 ? d 16749 33060 )
+        ( __fsm_st_set 7 + ( __fsm_hm h ) 2 )
         ^ ? d 2 1
     } {}
     : E4Stat st ( e4fs_fstat ( __fsm_hf h ) )
     ? < . st err 0 { ^ . st err } {}
+    ( __fsm_st_set 7 + ( __fsm_hm h ) 2 )
     ^ ( __fsm_st_e4 st )
 }
 

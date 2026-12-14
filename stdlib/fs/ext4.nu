@@ -73,6 +73,9 @@ $ `stdlib/fs/ext4alloc.nu`
     ? != ( _e4_u16 raw 56 ) 61267 { ^ ( __e4_fail `ext4: no ext2/3/4 superblock (magic 0xEF53 missing)` ( fs_einval ) ) } {}
     : i logbs ( _e4_u32 raw 24 )
     ? > logbs 6 { ^ ( __e4_fail `ext4: block size out of range` ( fs_ecorrupt ) ) } {}
+    // 64 KiB blocks spell a whole-block directory record's length as 0 or
+    // 65535 (it does not fit 16 bits); this driver does not decode that.
+    ? == logbs 6 { ^ ( __e4_fail `ext4: 64 KiB blocks are not supported (32 KiB is the largest)` ( fs_eopnotsupp ) ) } {}
     : i bs << 1024 logbs
     = . v bs bs
     = . v bs_log + 10 logbs
@@ -194,7 +197,9 @@ $ `stdlib/fs/ext4alloc.nu`
         ? == jr ( fs_eopnotsupp ) { ^ ( __e4_fail `ext4: the journal uses a feature this driver does not implement (external journal device, unknown jbd2 feature)` jr ) } {}
         ^ ( __e4_fail `ext4: the journal is damaged` jr )
     } {}
-    ? ( e4_jbd_dirty v ) {
+    : i jd ( e4_jbd_dirty v )
+    ? < jd 0 { ^ ( __e4_fail `ext4: the journal superblock would not read` jd ) } {}
+    ? > jd 0 {
         ? != 0 & . v fcompat ( e4_compat_fast_commit ) { ^ ( __e4_fail `ext4: the journal needs a fast-commit replay, which this driver does not implement` ( fs_eopnotsupp ) ) } {}
         : i rr ( e4_jbd_replay v )
         ? < rr 0 { ^ ( __e4_fail `ext4: the journal replay failed` rr ) } {}
@@ -230,6 +235,7 @@ $ `stdlib/fs/ext4alloc.nu`
     } {}
     = . v bgoal 0
     = . v igoal 0
+    = . v vid id
     : b _s ( vec_set [i] g_e4_vols id ( shared_into_word [Ext4Vol] vbox ) )
     ( __e4_why `` )
     ^ id
@@ -287,7 +293,7 @@ $ `stdlib/fs/ext4alloc.nu`
         ? == ( e4_ilinks n ) 0 {
             : b fast_link && ( e4_iis_lnk n ) && < ( e4_isize n ) 60 == 0 & ( e4_iflags n ) ( e4_fl_extents )
             ? ! fast_link {
-                : i rc ( e4_ext_truncate v n 0 )
+                : i rc ( e4_ext_truncate v n 0 T )
                 ? < rc 0 { ^ rc } {}
             } {}
             : i xr ( e4_xattr_release v n )
@@ -300,7 +306,7 @@ $ `stdlib/fs/ext4alloc.nu`
         } {
             : i keep >> + ( e4_isize n ) - . v bs 1 . v bs_log
             ? ! dir {
-                : i rc2 ( e4_ext_truncate v n keep )
+                : i rc2 ( e4_ext_truncate v n keep T )
                 ? < rc2 0 { ^ rc2 } {}
             } {}
             ( e4_iput32 n 20 0 )

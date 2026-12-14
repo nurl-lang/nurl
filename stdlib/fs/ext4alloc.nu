@@ -27,6 +27,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/fs/fserr.nu`
 $ `stdlib/fs/ext4core.nu`
+$ `stdlib/fs/ext4jbd.nu`
 
 // ── bitmaps ─────────────────────────────────────────────────────────
 
@@ -366,10 +367,8 @@ $ `stdlib/fs/ext4core.nu`
     : i t & . v now 4294967295
     ( e4_iput32 n 12 t )
     ( e4_iput32 n 16 t )
-    ? >= ( e4_iextra n ) 12 {
-        ( e4_iput32 n 132 0 )  // ctime_extra
-        ( e4_iput32 n 136 0 )  // mtime_extra
-    } {}
+    ? >= ( e4_iextra n ) 8 { ( e4_iput32 n 132 0 ) } {}  // ctime_extra
+    ? >= ( e4_iextra n ) 12 { ( e4_iput32 n 136 0 ) } {}  // mtime_extra
 }
 
 // ── the extent tree, write side ─────────────────────────────────────
@@ -821,7 +820,7 @@ $ `stdlib/fs/ext4core.nu`
 // comes out extent-mapped). The caller writes the inode back and
 // commits; freed blocks must not be reused for data before that commit
 // (ext4jbd.nu).
-@ e4_ext_truncate * Ext4Vol v Ext4Ino n i keep → i {
+@ __e4_trunc_once * Ext4Vol v Ext4Ino n i keep → i {
     : ( Vec i ) ex ( vec_new [i] )
     : ( Vec i ) tree ( vec_new [i] )
     : i rc ( e4_ext_all v n ex tree )
@@ -877,6 +876,146 @@ $ `stdlib/fs/ext4core.nu`
     ^ 0
 }
 
+// How many block groups the blocks past `keep` touch (extents counted by
+// their first and last block), capped at `cap + 1`.
+@ __e4_trunc_groups * Ext4Vol v ( Vec i ) ex i keep i cap → i {
+    : ( Vec i ) seen ( vec_new [i] )
+    : i nq / ( vec_len [i] ex ) 4
+    : ~ i k 0
+    ~ < k nq {
+        : i l ( _e4_vi ex * k 4 )
+        : i pb ( _e4_vi ex + * k 4 1 )
+        : i ln ( _e4_vi ex + * k 4 2 )
+        ? > + l ln keep {
+            : i from ? < l keep + pb - keep l pb
+            : i last + pb - ln 1
+            : ~ i g ( e4_blk_group v from )
+            : i gl ( e4_blk_group v last )
+            ~ <= g gl {
+                : ~ b have F
+                : ~ i j 0
+                ~ < j ( vec_len [i] seen ) { ? == ( _e4_vi seen j ) g { = have T } {} = j + j 1 }
+                ? ! have { ( vec_push [i] seen g ) } {}
+                ? > ( vec_len [i] seen ) cap { ^ + cap 1 } {}
+                = g + g 1
+            }
+        } {}
+        = k + k 1
+    }
+    ^ ( vec_len [i] seen )
+}
+
+// The block groups one truncation step may free into: each is a block
+// bitmap the open transaction holds until it commits.
+@ e4_trunc_groups_max → i { ^ 8 }
+
+// Keep the first `keep` logical blocks of inode `n` and free the rest.
+//
+// A file whose blocks past `keep` lie in few groups is cut in one go: one
+// transaction, which the caller commits. A long, scattered one is cut
+// from its end in steps of at most e4_trunc_groups_max groups, each step
+// committed — one transaction holding every bitmap it touched would not
+// fit the cache. Between steps the inode is on the ORPHAN LIST, so a
+// crash mid-way is finished at the next mount (ext4.nu, e4_orphans)
+// rather than leaving a half-cut file. `orphaned`: the caller already
+// put it there (an unlinked inode, or the mount's own orphan pass) and
+// keeps it there; otherwise this adds it and takes it off at the end.
+@ e4_ext_truncate * Ext4Vol v Ext4Ino n i keep b orphaned → i {
+    : ( Vec i ) ex ( vec_new [i] )
+    : ( Vec i ) tree ( vec_new [i] )
+    : i rc ( e4_ext_all v n ex tree )
+    ? < rc 0 { ^ rc } {}
+    ? <= ( __e4_trunc_groups v ex keep ( e4_trunc_groups_max ) ) ( e4_trunc_groups_max ) {
+        ^ ( __e4_trunc_once v n keep )
+    } {}
+    ? ! orphaned {
+        ( e4_orphan_add v n )
+        ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
+        : i c0 ( e4_commit v )
+        ? < c0 0 { ^ c0 } {}
+    } {}
+    : ~ i guard 0
+    ~ T {
+        : i r1 ( e4_ext_all v n ex tree )
+        ? < r1 0 { ^ r1 } {}
+        // From the end, extents until the step's groups are used up.
+        : i nq / ( vec_len [i] ex ) 4
+        : ~ i k - nq 1
+        : ~ i cut 4294967296
+        ~ >= k 0 {
+            : i l ( _e4_vi ex * k 4 )
+            : i ln ( _e4_vi ex + * k 4 2 )
+            ? <= + l ln keep { = k - 0 1 } {
+                : i c ? < l keep keep l
+                ? > ( __e4_trunc_groups v ex c ( e4_trunc_groups_max ) ) ( e4_trunc_groups_max ) {
+                    // One extent alone may span more groups than a step
+                    // holds: it is cut on its own anyway.
+                    ? == cut 4294967296 { = cut c } {}
+                    = k - 0 1
+                } {
+                    = cut c
+                    = k - k 1
+                }
+            }
+        }
+        ? == cut 4294967296 { = cut keep } {}
+        : i r2 ( __e4_trunc_once v n cut )
+        ? < r2 0 { ^ r2 } {}
+        ? <= cut keep {
+            ? ! orphaned {
+                : i od ( e4_orphan_del v . n ino )
+                ? < od 0 { ^ od } {}
+                ( e4_iput32 n 20 0 )
+            } {}
+            ^ 0
+        } {}
+        ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
+        : i c1 ( e4_commit v )
+        ? < c1 0 { ^ c1 } {}
+        = guard + guard 1
+        ? > guard . v nblocks { ^ ( fs_ecorrupt ) } {}
+    }
+    ^ 0
+}
+
+// ── the orphan list ─────────────────────────────────────────────────
+//
+// Inodes whose work is not finished — unlinked while still open, or in
+// the middle of a long truncation — are chained from s_last_orphan
+// through their i_dtime, as Linux chains them. A mount finishes each.
+
+@ e4_orphan_add * Ext4Vol v Ext4Ino n → v {
+    ( e4_iput32 n 20 ( _e4_sb32 v 232 ) )
+    ( _e4_sbput32 v 232 . n ino )
+}
+
+// Take `ino` off the list. 0, or -errno for a list that does not lead to
+// it within the inode count (a damaged chain).
+@ e4_orphan_del * Ext4Vol v i ino → i {
+    : i head ( _e4_sb32 v 232 )
+    ? == head 0 { ^ 0 } {}
+    : Ext4Get g ( e4_inode_get v ino )
+    ? < . g err 0 { ^ . g err } {}
+    : i next ( e4_i32 . g n 20 )
+    ? == head ino { ( _e4_sbput32 v 232 next ) ^ 0 } {}
+    : ~ i cur head
+    : ~ i steps 0
+    ~ != cur 0 {
+        = steps + steps 1
+        ? > steps . v ninodes { ^ ( fs_ecorrupt ) } {}
+        : Ext4Get cg ( e4_inode_get v cur )
+        ? < . cg err 0 { ^ . cg err } {}
+        : i cn ( e4_i32 . cg n 20 )
+        ? == cn ino {
+            ( e4_iput32 . cg n 20 next )
+            ? ! ( e4_inode_put v . cg n ) { ^ ( fs_eio ) } {}
+            ^ 0
+        } {}
+        = cur cn
+    }
+    ^ 0
+}
+
 // Make a block-mapped inode extent-mapped before it is written (its
 // blocks stay where they are; only the map changes). A no-op for an
 // extent-mapped one.
@@ -885,7 +1024,7 @@ $ `stdlib/fs/ext4core.nu`
 // any of them may be reused for data.
 @ e4_ensure_extents * Ext4Vol v Ext4Ino n → i {
     ? != 0 & ( e4_iflags n ) ( e4_fl_extents ) { ^ 0 } {}
-    : i rc ( e4_ext_truncate v n 4294967296 )
+    : i rc ( __e4_trunc_once v n 4294967296 )
     ? < rc 0 { ^ rc } {}
     ^ 1
 }

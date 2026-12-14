@@ -126,6 +126,7 @@ typedef struct {
     int       cursor;      /* next archive entry to emit */
     int       archive_done;
     long long disk_h;      /* the disk's own handle, or -1 */
+    int       with_archive; /* the listing includes the archive's names */
     int       used;
 } VfsIfsDir;
 
@@ -152,6 +153,7 @@ static int ifsdir_open(const char *path, int have_archive) {
         vfs_ifsdirs[i].path[n] = 0;
         vfs_ifsdirs[i].cursor = 0;
         vfs_ifsdirs[i].archive_done = !have_archive;
+        vfs_ifsdirs[i].with_archive = have_archive;
         vfs_ifsdirs[i].disk_h = h;
         vfs_ifsdirs[i].used = 1;
         return VFS_IFSDIR_FD_BASE + i;
@@ -410,7 +412,8 @@ int chdir(const char *path) {
     full = vfs_resolve(path, tmp, sizeof tmp);
     /* It has to BE a directory. A `cd` that succeeded onto a file would
      * make every relative path after it fail for no visible reason. */
-    if (ifs_kind(full, 0) != 2) {
+    /* Under a volume's mount point only the volume answers (see nl_open). */
+    if ((vfs_disk_owns && vfs_disk_owns(full)) || ifs_kind(full, 0) != 2) {
         if (!(disk_live() && nurl_disk_is_dir && nurl_disk_is_dir(full) == 1)) {
             nl_errno_slot = 2 /* ENOENT */;
             return -1;
@@ -578,8 +581,10 @@ int fs_exists(const char *path0) {
     /* A directory exists as surely as a file does; `ifs_exists` only
      * answers about regular entries, which made `access` say no about
      * every directory in the image. */
-    if (ifs_kind(path, 0) != 0) return 1;
-    if (ifs_exists(path)) return 1;
+    if (!(vfs_disk_owns && vfs_disk_owns(path))) {
+        if (ifs_kind(path, 0) != 0) return 1;
+        if (ifs_exists(path)) return 1;
+    }
     if (disk_live() && nurl_disk_exists) return nurl_disk_exists(path) == 1;
     return 0;
 }
@@ -720,7 +725,7 @@ int access(const char *p, int mode) {
     if (!p) { nl_errno_slot = 22; return -1; }
     if (mode & 1) { nl_errno_slot = 13 /* EACCES */; return -1; }
     int on_disk = disk_live() && nurl_disk_exists && nurl_disk_exists(p) == 1;
-    int in_image = ifs_exists(p);
+    int in_image = !(vfs_disk_owns && vfs_disk_owns(p)) && ifs_exists(p);
     if (!on_disk && !in_image) { nl_errno_slot = 2 /* ENOENT */; return -1; }
     if ((mode & 2) && !on_disk) { nl_errno_slot = 13; return -1; }
     if ((mode & 2) && (!nurl_disk_writable || nurl_disk_writable() != 1)) {
@@ -985,7 +990,7 @@ static long vfs_ifs_getdents(int fd, void *buf, unsigned long len) {
             from_disk = 1;
             /* Already listed from the archive: read resolution is
              * archive-first, so the listing must be too. */
-            if (vfs_ifs_has(d->path, name)) continue;
+            if (d->with_archive && vfs_ifs_has(d->path, name)) continue;
         } else {
             break;
         }
@@ -1029,6 +1034,10 @@ long vfs_syscall(long n, long a, long b, long c) {
     if (n == VFS_SYS_UTIMENSAT && vfs_disk_utimensat) {
         char rbuf[VFS_CWD_MAX];
         if (!b) return -14 /* EFAULT */;
+        /* A relative name against a directory descriptor: this VFS keeps
+         * no directory fds to resolve it against, so the form is refused
+         * rather than resolved against the working directory instead. */
+        if (((const char *)b)[0] != '/' && a != -100 /* AT_FDCWD */) return -95 /* EOPNOTSUPP */;
         return vfs_disk_utimensat(vfs_resolve((const char *)b, rbuf, sizeof rbuf), (const long long *)c);
     }
     if (n == VFS_SYS_FSTAT) return vfs_fstat_fd((int)a, (void *)b);

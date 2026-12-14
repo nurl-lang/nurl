@@ -130,6 +130,11 @@ $ `stdlib/hal/blockdev.nu`
 // structures the new one never wrote and cannot explain.
 @ blkfile_create s path i sectors → i {
     ? <= sectors 0 { ^ - 0 1 } {}
+    // A slot first: refusing AFTER the truncate would have destroyed the
+    // file for nothing.
+    : ~ i free 0
+    ~ & < free ( blkfile_max ) >= ( __blkf_fd free ) 0 { = free + free 1 }
+    ? >= free ( blkfile_max ) { ^ - 0 1 } {}
     : i flags | | | ( posix_const `O_RDWR` ) ( posix_const `O_CREAT` ) ( posix_const `O_TRUNC` ) ( posix_const `O_BINARY` )
     : i fd # i ( open path # i32 flags # i32 420 )
     ? < fd 0 { ^ - 0 1 } {}

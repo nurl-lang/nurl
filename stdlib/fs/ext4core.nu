@@ -138,6 +138,7 @@ $ `stdlib/fs/fserr.nu`
 
 : Ext4Vol {
     i dev
+    i vid  // this volume's id in the mount table (ext4.nu)
     b rw
     i bs  // block size in bytes
     i bs_log  // log2(bs)
@@ -179,6 +180,7 @@ $ `stdlib/fs/fserr.nu`
     ( Vec i ) cver  // what the slot's checksum was verified as (see e4_slot_checked), 0 = not
     ( Vec i ) cimask  // an inode-table block: which of its inodes have a verified checksum
     // ── recent path lookups (ext4fs.nu, e4_lookup) ──
+    ( Vec u ) miss  // the last component a lookup did not find (ext4fs.nu)
     ( Vec String ) pc_key
     ( Vec i ) pc_val  // per entry: ino, parent, follow
     i pc_next
@@ -498,6 +500,11 @@ $ `stdlib/fs/fserr.nu`
 
 @ e4_group_has_super * Ext4Vol v i g → b {
     ? == g 0 { ^ T } {}
+    // sparse_super2 (compat 0x200): backups only in the (at most two)
+    // groups s_backup_bgs names.
+    ? != 0 & . v fcompat 512 {
+        ^ & != g 0 | == g ( _e4_sb32 v 588 ) == g ( _e4_sb32 v 592 )
+    } {}
     ? == 0 & . v fro ( e4_ro_sparse_super ) { ^ T } {}
     ? == g 1 { ^ T } {}
     ^ | | ( __e4_ispow g 3 ) ( __e4_ispow g 5 ) ( __e4_ispow g 7 )
@@ -658,6 +665,7 @@ $ `stdlib/fs/fserr.nu`
 
 @ __e4_dcache_init * Ext4Vol v → v {
     = . v pc_key ( vec_new [String] )
+    = . v miss ( vec_new [u] )
     = . v pc_val ( vec_zeroed [i] * 32 3 )
     : ~ i q 0
     ~ < q 32 { ( vec_push [String] . v pc_key ( string_new ) ) = q + q 1 }
