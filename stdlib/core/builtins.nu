@@ -34,6 +34,12 @@
 // Print a string to stdout with NO trailing newline. Flushes.
 & `c` @ nurl_print s text → v
 
+// nurl_print when the length is already measured: `count` must be the
+// text's strlen. Every module's inline nurl_print calls it, so a
+// literal's length is folded where it is printed.
+// (Raw memory: only an `unsafe` function may call it.)
+& `c` @ nurl_print_n s text i count → v
+
 // Print a string to stdout followed by a newline.
 & `c` @ nurl_println s text → v
 
