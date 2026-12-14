@@ -333,7 +333,12 @@ $ `stdlib/fs/ext4core.nu`
                         : i c ( __jbd_data_csum v data tid )
                         = good ? . v jcsum3 == c tcs == & c 65535 tcs
                     } {}
-                    ? & ! skip good {
+                    // A block the committed transaction needs that fails its
+                    // checksum cannot be replayed, and skipping it would
+                    // leave the volume half-updated with an empty journal:
+                    // the mount is refused, the journal kept as it is.
+                    ? & ! skip ! good { ^ ( fs_ecorrupt ) } {}
+                    ? ! skip {
                         ? != 0 & fl ( jbd_flag_escape ) { ( _e4_putbe32 data 0 ( jbd_magic ) ) } {}
                         ? ! ( _e4_dev_write v data 0 target 1 ) { ^ ( fs_eio ) } {}
                     } {}

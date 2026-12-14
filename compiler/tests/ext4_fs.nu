@@ -306,6 +306,21 @@ $ `stdlib/std/bytes.nu`
     }
     : i _cr ( fsm_close rh )
     ( ck && saw_x saw_idx `ls / shows the volume's file and the mount point's parent` )
+    // Made on the root volume too, `/x` is still listed once, as a
+    // directory; with a mount point below it, it is not empty.
+    ( ckn ( fsm_mkdir `/x` ) 0 `/x made on the root volume` )
+    : i rh2 ( fsm_opendir `/` )
+    : ~ i nx 0
+    : ~ b xdir F
+    ~ > ( fsm_readdir rh2 nm ) 0 {
+        ? != 0 ( nurl_str_eq ( string_data nm ) `x` ) { = nx + nx 1 = xdir ( fsm_dirent_is_dir ) } {}
+    }
+    : i _cr2 ( fsm_close rh2 )
+    ( ck && == nx 1 xdir `ls / gives x once, as a directory` )
+    ( ckn ( fsm_rmdir `/x` ) ( fs_enotempty ) `rmdir of a mount point's parent is ENOTEMPTY` )
+    ( ckn ( fsm_mkdir `/e` ) 0 `an empty directory` )
+    ( ckn ( fsm_rename `/e` `/x` ) ( fs_enotempty ) `nor is it replaced by a rename` )
+    ( ckn ( fsm_rename `/x` `/z` ) ( fs_ebusy ) `nor moved away from its mount` )
     ( ckn ( fsm_unmount_all ) 0 `unmounted` )
     ( ckn ( fsm_fstab `bd0:/a:ext4 bd0:/b:ext4` ) ( fs_ebusy ) `one device twice is EBUSY` )
     ( nurl_print ( fsm_why ) ) ( nurl_print `\n` )

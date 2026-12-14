@@ -140,12 +140,12 @@ write_case() {  # name seed nops mkfs-args...
     e2fsck -fyD "$d/img" > /dev/null 2>&1   # index the directories
     python3 -I "$ROOT/tools/ext4/ops_model.py" gen "$B" "$seed" "$nops" > "$d/ops.txt"
     python3 -I "$ROOT/tools/ext4/ops_model.py" apply "$d/model" "$d/ops.txt" || { fail "write $name: the model refused its own script"; return; }
-    "$W/e4ops" "$d/img" "$d/ops.txt" > "$d/run.log" 2>&1
+    "$W/e4ops" "$d/img" "$d/ops.txt" > "$d/run.log" 2>&1 || echo "ERR exit $?" >> "$d/run.log"
     grep -q '^DONE' "$d/run.log" || { fail "write $name: e4ops did not finish"; tail -5 "$d/run.log" | sed 's/^/       /'; return; }
     if grep -q '^ERR' "$d/run.log"; then fail "write $name: an operation failed"; grep '^ERR' "$d/run.log" | head -3 | sed 's/^/       /'; return; fi
     if ! e2fsck -fn "$d/img" > "$d/fsck.log" 2>&1; then fail "write $name: e2fsck calls the image damaged"; head -12 "$d/fsck.log" | sed 's/^/       /'; return; fi
     python3 -I "$ROOT/tools/ext4/tree_digest.py" "$d/model" > "$d/ref.txt"
-    "$W/e4ls" "$d/img" | sort > "$d/got.txt"
+    { "$W/e4ls" "$d/img" || echo "ERR e4ls exit $?" >> "$d/run.log"; } | sort > "$d/got.txt"
     if diff -q "$d/ref.txt" "$d/got.txt" > /dev/null; then
         echo "  ok write $name ($(grep -c . "$d/ops.txt") operations, e2fsck clean, tree equal)"
     else
@@ -175,9 +175,9 @@ d="$W/htree"; mkdir -p "$d"; cp -r "$B" "$d/model"; mkdir -p "$d/model/lost+foun
 truncate -s 256M "$d/img"; mkfs.ext4 -q -F -b 1024 -d "$B" "$d/img" > /dev/null 2>&1; e2fsck -fyD "$d/img" > /dev/null 2>&1
 for i in $(seq 1 12000); do echo "write /sub/longer_name_for_the_htree_test_$i 0 10 $((i % 900 + 1))"; done > "$d/ops.txt"
 python3 -I "$ROOT/tools/ext4/ops_model.py" apply "$d/model" "$d/ops.txt"
-"$W/e4ops" "$d/img" "$d/ops.txt" > "$d/run.log" 2>&1
+"$W/e4ops" "$d/img" "$d/ops.txt" > "$d/run.log" 2>&1 || echo "ERR exit $?" >> "$d/run.log"
 lv=$(debugfs -R "htree_dump /sub" "$d/img" 2>/dev/null | grep -m1 -o 'Indirect levels: [0-9]')
-python3 -I "$ROOT/tools/ext4/tree_digest.py" "$d/model" > "$d/ref.txt"; "$W/e4ls" "$d/img" | sort > "$d/got.txt"
+python3 -I "$ROOT/tools/ext4/tree_digest.py" "$d/model" > "$d/ref.txt"; { "$W/e4ls" "$d/img" || echo "ERR e4ls exit $?" >> "$d/run.log"; } | sort > "$d/got.txt"
 if grep -q '^ERR' "$d/run.log" || ! e2fsck -fn "$d/img" > /dev/null 2>&1 || ! diff -q "$d/ref.txt" "$d/got.txt" > /dev/null; then
     fail "htree growth: errors, e2fsck or a differing tree"
 elif [ "$lv" != "Indirect levels: 1" ]; then
@@ -199,8 +199,8 @@ cp -a "$d/src" "$d/model"; mkdir -p "$d/model/lost+found"
 truncate -s 512M "$d/img"; mkfs.ext4 -q -F -b 1024 -d "$d/src" "$d/img" > /dev/null 2>&1
 python3 -I "$ROOT/tools/ext4/ops_model.py" apply "$d/model" "$d/ops.txt"
 cp "$d/img" "$d/base.img"
-"$W/e4ops" "$d/img" "$d/ops.txt" > "$d/run.log" 2>&1
-python3 -I "$ROOT/tools/ext4/tree_digest.py" "$d/model" > "$d/ref.txt"; "$W/e4ls" "$d/img" | sort > "$d/got.txt"
+"$W/e4ops" "$d/img" "$d/ops.txt" > "$d/run.log" 2>&1 || echo "ERR exit $?" >> "$d/run.log"
+python3 -I "$ROOT/tools/ext4/tree_digest.py" "$d/model" > "$d/ref.txt"; { "$W/e4ls" "$d/img" || echo "ERR e4ls exit $?" >> "$d/run.log"; } | sort > "$d/got.txt"
 if grep -q '^ERR' "$d/run.log" || ! e2fsck -fn "$d/img" > "$d/fsck.log" 2>&1 || ! diff -q "$d/ref.txt" "$d/got.txt" > /dev/null; then
     fail "special: errors, e2fsck or a differing tree"; grep '^ERR' "$d/run.log" | head -3; head -8 "$d/fsck.log"; diff "$d/ref.txt" "$d/got.txt" | head -5
 else
@@ -230,10 +230,13 @@ echo "write /big 100 10 5" > "$d/ops.txt"
 truncate -s 64M "$d/img"; mkfs.ext3 -q -F -b 1024 -g 1024 -N 128 -d "$d/src" "$d/img" > /dev/null 2>&1
 tune2fs -O extents "$d/img" > /dev/null 2>&1
 python3 -I "$ROOT/tools/ext4/ops_model.py" apply "$d/model" "$d/ops.txt"
-"$W/e4ops" "$d/img" "$d/ops.txt" > "$d/run.log" 2>&1
-python3 -I "$ROOT/tools/ext4/tree_digest.py" "$d/model" > "$d/ref.txt"; "$W/e4ls" "$d/img" | sort > "$d/got.txt"
-if grep -q '^ERR' "$d/run.log" || ! grep -q '^DONE' "$d/run.log" || ! e2fsck -fn "$d/img" > "$d/fsck.log" 2>&1 || ! diff -q "$d/ref.txt" "$d/got.txt" > /dev/null; then
-    fail "convert: errors, e2fsck or a differing tree"; grep -E '^ERR|DONE' "$d/run.log" | head -3; head -8 "$d/fsck.log"; diff "$d/ref.txt" "$d/got.txt" | head -5
+# Both tools must also EXIT cleanly: a sanitizer report at exit (a leak)
+# comes after the output looks complete.
+ops_rc=0; "$W/e4ops" "$d/img" "$d/ops.txt" > "$d/run.log" 2>&1 || ops_rc=$?
+python3 -I "$ROOT/tools/ext4/tree_digest.py" "$d/model" > "$d/ref.txt"
+ls_rc=0; "$W/e4ls" "$d/img" > "$d/got.raw" 2>&1 || ls_rc=$?; sort "$d/got.raw" > "$d/got.txt"
+if [ "$ops_rc" -ne 0 ] || [ "$ls_rc" -ne 0 ] || grep -q '^ERR' "$d/run.log" || ! grep -q '^DONE' "$d/run.log" || ! e2fsck -fn "$d/img" > "$d/fsck.log" 2>&1 || ! diff -q "$d/ref.txt" "$d/got.txt" > /dev/null; then
+    fail "convert: exit $ops_rc/$ls_rc, errors, e2fsck or a differing tree"; grep -E '^ERR|DONE' "$d/run.log" | head -3; head -8 "$d/fsck.log"; diff "$d/ref.txt" "$d/got.txt" | head -5
 else
     echo "  ok convert: a block-mapped file over 40 groups made extent-mapped in one transaction, e2fsck clean"
 fi

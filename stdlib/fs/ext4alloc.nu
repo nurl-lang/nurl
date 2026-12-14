@@ -1092,11 +1092,13 @@ $ `stdlib/fs/ext4jbd.nu`
     : i head - lblk el
     : i tail - + el en + lblk cnt
     // The entry changes, then a head and a tail piece (when there are
-    // any) are inserted: the room those inserts may need is asked for
+    // any) are inserted next to it. Only when the node cannot hold them
+    // may the inserts split it: the room a split needs is asked for
     // first, so a refusal leaves the tree as it was. A conversion of the
-    // whole extent inserts nothing and needs no room.
+    // whole extent, or one whose pieces fit the node, takes no block.
     : i inserts + ? > head 0 1 0 ? > tail 0 1 0
-    ? && > inserts 0 < ( e4_free_blocks v ) * inserts + ( __e4_ndepth v n 0 ) 2 { ^ ( fs_enospc ) } {}
+    : b fits <= + ecnt inserts ( __e4_nmax v n s )
+    ? && ! fits < ( e4_free_blocks v ) * inserts + ( __e4_ndepth v n 0 ) 2 { ^ ( fs_enospc ) } {}
     // The middle replaces the old entry; head and tail are inserted
     // (they cannot merge with it: different written state).
     ? > head 0 {

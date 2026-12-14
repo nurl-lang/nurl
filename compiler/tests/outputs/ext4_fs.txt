@@ -94,6 +94,12 @@ unmounted all again: YES
 a root volume and one at /x/y: YES
 /x, missing on the root volume, is a directory: YES
 ls / shows the volume's file and the mount point's parent: YES
+/x made on the root volume: YES
+ls / gives x once, as a directory: YES
+rmdir of a mount point's parent is ENOTEMPTY: YES
+an empty directory: YES
+nor is it replaced by a rename: YES
+nor moved away from its mount: YES
 unmounted: YES
 one device twice is EBUSY: YES
 vfs.fstab: one device mounted twice, at /b

@@ -71,6 +71,9 @@ $ `stdlib/fs/ext4fmt.nu`
 // Per handle on a REAL directory: where its listing is in the mount
 // points below it (0 = the directory's own entries are not done yet).
 : ~ ( Vec i ) g_fsm_mc 0
+// Per handle: a bit per mount whose name below the directory the
+// handle's own entries already gave.
+: ~ ( Vec i ) g_fsm_mseen 0
 : ~ ( Vec String ) g_fsm_pend 0
 
 @ __fsm_init → v {
@@ -85,6 +88,7 @@ $ `stdlib/fs/ext4fmt.nu`
     = g_fsm_dirpath ( vec_new [String] )
     = g_fsm_pendk ( vec_zeroed [i] ( fsm_max_open ) )
     = g_fsm_mc ( vec_zeroed [i] ( fsm_max_open ) )
+    = g_fsm_mseen ( vec_zeroed [i] ( fsm_max_open ) )
     = g_fsm_pend ( vec_new [String] )
     : ~ i k 0
     ~ < k ( fsm_max_open ) {
@@ -425,6 +429,7 @@ $ `stdlib/fs/ext4fmt.nu`
     ? == ( __fsm_vi g_fsm_h * h 3 ) 0 {
         : b _p ( vec_set [i] g_fsm_pendk h 0 )
         : b _q ( vec_set [i] g_fsm_mc h 0 )
+        : b _r ( vec_set [i] g_fsm_mseen h 0 )
     } {}
     : b _a ( vec_set [i] g_fsm_h * h 3 k )
     : b _b ( vec_set [i] g_fsm_h + * h 3 1 m )
@@ -796,8 +801,11 @@ $ `stdlib/fs/ext4fmt.nu`
     : String rel ( string_new )
     : i m ( __fsm_rel_call path rel )
     ? < m 0 { ^ m } {}
-    // A mount point is not removed through the volume it holds.
+    // A mount point is not removed through the volume it holds; a
+    // directory with a mount point below it is not empty, whatever its
+    // volume holds.
     ? != 0 ( nurl_str_eq ( string_data rel ) `/` ) { ^ ( fs_ebusy ) } {}
+    ? ( fsm_is_mount_parent path ) { ^ ( fs_enotempty ) } {}
     ? ( __fsm_is_fat m ) { ^ ( fatfs_rmdir ( string_data rel ) ) } {}
     ^ ( e4fs_rmdir ( __fsm_vol m ) ( string_data rel ) )
 }
@@ -829,6 +837,13 @@ $ `stdlib/fs/ext4fmt.nu`
     : i mb ( __fsm_rel_call b rb )
     ? < mb 0 { ^ mb } {}
     ? != ma mb { ^ ( fs_exdev ) } {}
+    // A directory with mount points below it neither moves (they would
+    // be left behind) nor is replaced (it is not empty).
+    ? ( fsm_is_mount_parent a ) { ^ ( fs_ebusy ) } {}
+    ? ( fsm_is_mount_parent b ) {
+        ? <= ( fsm_stat a ) 0 { ^ ( fs_enoent ) } {}
+        ^ ? == ( fsm_stat_field ( fsm_st_kind ) ) 2 ( fs_enotempty ) ( fs_eisdir )
+    } {}
     ? ( __fsm_is_fat ma ) { ^ ( fatfs_rename ( string_data ra ) ( string_data rb ) ) } {}
     ^ ( e4fs_rename ( __fsm_vol ma ) ( string_data ra ) ( string_data rb ) )
 }
@@ -871,6 +886,7 @@ $ `stdlib/fs/ext4fmt.nu`
             : s nm ( string_data out )
             ? && == 0 ( nurl_str_eq nm `.` ) == 0 ( nurl_str_eq nm `..` ) {
                 = g_fsm_last_dir ? != 0 & attr ( fat_attr_dir ) 1 0
+                ( __fsm_note_entry h nm )
                 ^ 1
             } {}
         }
@@ -880,6 +896,7 @@ $ `stdlib/fs/ext4fmt.nu`
         ? < t 0 { ^ t } {}
         ? == t 0 { ^ ( __fsm_more_mounts h out ) } {}
         = g_fsm_last_dir ? == t 2 1 0
+        ( __fsm_note_entry h ( string_data out ) )
         ^ 1
     } {}
     // A synthetic directory: the next component of each mount point
@@ -892,9 +909,32 @@ $ `stdlib/fs/ext4fmt.nu`
     ^ 1
 }
 
+// An entry of a real directory that names a mount point (or a directory
+// leading to one) below it is that mount's directory, whatever the volume
+// holds under the name: it is reported as a directory, and the mounts
+// that give the name are recorded as listed, so the mount scan at the end
+// does not give it a second time. Decided by what THIS handle returned,
+// not by a fresh lookup of its path, which a rename may have changed.
+@ __fsm_note_entry i h s nm → v {
+    : i nm_mounts ( vec_len [String] g_fsm_path )
+    ? <= nm_mounts 1 { ^ } {}
+    : String dp ( vec_at [String] g_fsm_dirpath h )
+    : ~ i j 0
+    : String c ( string_new )
+    ~ < j nm_mounts {
+        ( string_clear c )
+        ? ( __fsm_child ( string_data dp ) ( vec_at [String] g_fsm_path j ) c ) {
+            ? != 0 ( nurl_str_eq ( string_data c ) nm ) {
+                : b _s ( vec_set [i] g_fsm_mseen h | ( __fsm_vi g_fsm_mseen h ) << 1 j )
+                = g_fsm_last_dir 1
+            } {}
+        } {}
+        = j + j 1
+    }
+}
+
 // A real directory's own entries are done: the mount points right below
-// it follow, those the volume does not already list (a mount point
-// whose directory exists on the volume below it was listed with it).
+// it follow, those its entries did not already give.
 @ __fsm_more_mounts i h String out → i {
     ( string_clear out )
     : String dp ( vec_at [String] g_fsm_dirpath h )
@@ -907,27 +947,12 @@ $ `stdlib/fs/ext4fmt.nu`
         } {}
         = from + idx 1
         : b _c ( vec_set [i] g_fsm_mc h from )
-        : String child ( string_from ( string_data dp ) )
-        ? != ( string_len child ) 1 { ( string_push_str child `/` ) } {}
-        ( string_push_str child ( string_data out ) )
-        ? ! ( __fsm_in_volume ( __fsm_hm h ) ( string_data child ) ) {
+        ? == 0 & ( __fsm_vi g_fsm_mseen h ) << 1 idx {
             = g_fsm_last_dir 1
             ^ 1
         } {}
     }
     ^ 0
-}
-
-// Does mount `m`'s volume itself hold `path` (a path under its mount
-// point)?
-@ __fsm_in_volume i m s path → b {
-    : String mp ( vec_at [String] g_fsm_path m )
-    : ( Slice u ) pb ( slice_of_str path )
-    : i mn ( string_len mp )
-    : String rel ( string_new )
-    ? == mn 1 { ( string_push_window rel pb 0 ( slice_len [u] pb ) ) } { ( string_push_window rel pb mn - ( slice_len [u] pb ) mn ) }
-    ? ( __fsm_is_fat m ) { ^ ( fatfs_exists ( string_data rel ) ) } {}
-    ^ == . ( e4fs_stat ( __fsm_vol m ) ( string_data rel ) F ) err 0
 }
 
 // The name of the next mount point right below directory `dp`, from
