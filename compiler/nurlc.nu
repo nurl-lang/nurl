@@ -4876,7 +4876,6 @@ unsafe @ note_unsafe_item s pos s what → v {
 // (__drops_close, built when one first asks: __thr_unsync_drop).
 : ~ i g_fn_tdrops 0
 : ~ i g_fn_safe 0
-: ~ s g_fn_safe_list ``
 : ~ s g_cur_params ``
 // The handle bindings of the safe function compiling now that were read
 // out of a parameter — an element (`( vec_at p 0 )`), a field, a copy of
@@ -79970,6 +79969,14 @@ unsafe @ resolve_drop_summaries → v {
     ( __drops_close F )
 }
 
+// `f` joins the safe functions' list, in the order they were marked: the
+// words __drops_close seeds and closes over. The list is g_fn_safe's
+// `#list` entry (no function is named with a `#`), grown in place. As a
+// global string rebuilt by `str_cat3` on every safe function it copied
+// the whole list each time: O(n²) bytes in the function count, 22 KB per
+// function at 8 000 functions (AGORA-1266).
+@ __fn_safe_list_add s f → v { ( nurl_sym_append_word g_fn_safe `#list` f ) }
+
 // A `dyn` call may run any impl of its method: the virtual callee drops
 // what one of them drops of the same argument — an edge `k:impl:k` for each
 // parameter, as its mutation and replacement summaries have them
@@ -80001,7 +80008,7 @@ unsafe @ __dyn_virtual_drop_edges → v {
             ( nurl_sym_def g_drop_edges vn ( __word_union ( nurl_sym_get g_drop_edges vn ) add ) )
             ? == 0 ( nurl_sym_len g_fn_safe vn ) {
                 ( nurl_sym_def g_fn_safe vn `1` )
-                = g_fn_safe_list ? == 0 ( nurl_str_len g_fn_safe_list ) ( nurl_str_cat vn `` ) ( nurl_str_cat3 g_fn_safe_list ` ` vn )
+                ( __fn_safe_list_add vn )
             } {}
         } {}
     }
@@ -80026,7 +80033,7 @@ unsafe @ __dyn_virtual_drop_edges → v {
     // Seeded with the witnessed drops.
     // (Cursor walks: a first/skip_word step copied the whole rest of the
     // list, quadratic in its length.)
-    : s fns ( nurl_str_cat g_fn_safe_list `` )
+    : s fns ( nurl_sym_get g_fn_safe `#list` )
     : i fns_n ( nurl_str_len fns )
     : ~ i r0_p 0
     ~ < r0_p fns_n {
@@ -100121,7 +100128,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
         ( __clo_arity_at_least closure_fn_name ( count_words g_clo_params ) )
         ? & != 0 g_srcx_on == 0 ( nurl_sym_len g_fn_safe closure_fn_name ) {
             ( nurl_sym_def g_fn_safe closure_fn_name `1` )
-            = g_fn_safe_list ? == 0 ( nurl_str_len g_fn_safe_list ) ( nurl_str_cat closure_fn_name `` ) ( nurl_str_cat3 g_fn_safe_list ` ` closure_fn_name )
+            ( __fn_safe_list_add closure_fn_name )
         } {}
     } {}
     = g_clo_cur __cl_cur_saved
@@ -109983,7 +109990,7 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     = g_mplx ``
     ? & != 0 g_srcx_on == 0 ( nurl_sym_len g_fn_safe fname ) {
         ( nurl_sym_def g_fn_safe fname `1` )
-        = g_fn_safe_list ? == 0 ( nurl_str_len g_fn_safe_list ) ( nurl_str_cat fname `` ) ( nurl_str_cat3 g_fn_safe_list ` ` fname )
+        ( __fn_safe_list_add fname )
     } {}
     ? & != 0 g_rpg_on ! ( __rprov_any_param syms ) { = g_rpg_on 0 } {}
     ? != 0 g_rpg_on { ( __rpg_enter fname ) } {}
@@ -116995,7 +117002,7 @@ unsafe @ __clo_nodes_close → v {
         : i n ( __clo_arity nd )
         ? > n 0 {
             ( nurl_sym_def g_fn_safe nd `1` )
-            = g_fn_safe_list ? == 0 ( nurl_str_len g_fn_safe_list ) ( nurl_str_cat nd `` ) ( nurl_str_cat3 g_fn_safe_list ` ` nd )
+            ( __fn_safe_list_add nd )
             : i nf ( __rpg_fn_id nd )
             : ~ s ms ( nurl_str_cat ( nurl_sym_get g_clo_nodes nd ) `` )
             ~ != 0 ( nurl_str_len ms ) {
