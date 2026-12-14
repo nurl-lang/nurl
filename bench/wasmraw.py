@@ -363,7 +363,7 @@ class Toolchain:
         wasmbench.sh builds them)."""
         self.wasmbuilder = os.path.join(build_dir, "wasmbuilder")
         self.nwasm = os.path.join(build_dir, "nwasm")
-        env = dict(os.environ, NURL_SPLIT="0")
+        env = dict(os.environ, NURL_SPLIT="0", NURL_STDLIB=ROOT)
         for name, out in (("wasmbuilder", self.wasmbuilder), ("nwasm", self.nwasm)):
             log("  building packages/%s" % name)
             r = subprocess.run([os.path.join(ROOT, "nurl.sh"),
@@ -377,6 +377,9 @@ class Toolchain:
         # cache ($NURL_HOME/build/wasmbuilder: runtime.wasm.o, keyed by the
         # C source but not by the compiler) starts empty and is filled by
         # this run's zig only.
+        # Native builds: nurlc reads $NURL_STDLIB, pinned to this checkout so
+        # native and wasm cells compile the same standard library.
+        self.native_env = dict(os.environ, NURL_STDLIB=ROOT)
         self.wb_env = dict(os.environ, NURLC=NURLC, NURL_STDLIB=ROOT, NURL_ZIG=self.zig,
                            NURL_HOME=os.path.join(build_dir, "nurl-home"),
                            NURL_WASM_NO_DOWNLOAD="1")
@@ -597,7 +600,8 @@ def build_set(tc, label, sources, out_dir, compile_reps):
             for _ in range(compile_reps):
                 for name, argv, so in steps:
                     times[name].append(timed_build(
-                        argv, env=tc.wb_env if name == "wasmbuilder" else None, stdout_path=so))
+                        argv, env=tc.wb_env if name == "wasmbuilder" else tc.native_env,
+                        stdout_path=so))
         except RuntimeError as e:
             err = str(e)
         arts[(lang, kind)] = {"path": out, "compile_ms": times, "error": err}
@@ -717,7 +721,7 @@ def probe_tiers(tc, build_dir):
     try:
         native = os.path.join(d, "tiers.bin")
         for _, argv, so in artefact_commands(tc, "nurl", "native", src, native):
-            timed_build(argv, stdout_path=so)
+            timed_build(argv, env=tc.native_env, stdout_path=so)
         wasm = os.path.join(d, "tiers.wasm")
         for _, argv, so in artefact_commands(tc, "nurl", "wasm", src, wasm):
             timed_build(argv, env=tc.wb_env, stdout_path=so)
