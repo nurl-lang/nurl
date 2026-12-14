@@ -37,11 +37,18 @@
  *                weak key nobody notices.
  *   exit         a sentinel line on the serial port (the protocol both
  *                hypervisors can carry), then isa-debug-exit as a
- *                QEMU-side cross-check, then triple fault.
+ *                QEMU-side cross-check, then the i8042 reset command
+ *                (Firecracker's stop), then triple fault.
  */
 
 #include "console.h"
 #include "mb2.h"
+
+/* Functions that run once, on the way to main: `cold` has the compiler
+ * optimise them for size rather than speed. A boot is tens of
+ * milliseconds of hypervisor work around them; the image carries their
+ * bytes for ever. */
+#define BOOT_ONCE __attribute__((cold))
 
 /* Forward declarations for the POSIX-named half, which the `nl_*`
  * wrappers below reach before their definitions. */
@@ -110,7 +117,7 @@ static inline void outl(unsigned short port, u32 v) {
     __asm__ __volatile__("outl %0, %1" :: "a"(v), "Nd"(port));
 }
 
-static void uart_init(void) {
+BOOT_ONCE static void uart_init(void) {
     outb(COM1 + 1, 0x00);      /* interrupts off — v1 polls everything */
     outb(COM1 + 3, 0x80);      /* DLAB: the divisor is next            */
     outb(COM1 + 0, 0x01);      /* 115200 baud                          */
@@ -308,7 +315,7 @@ static void idt_set(int n, unsigned long handler, unsigned char ist) {
 /* The TSS descriptor is sixteen bytes in long mode and its base is
  * split across three fields, which is why it is written here rather
  * than in the assembler's table. Type 9 = available 64-bit TSS. */
-static void tss_init(void) {
+BOOT_ONCE static void tss_init(void) {
     unsigned long base  = (unsigned long)tss64;
     unsigned long limit = 104 - 1;
 
@@ -339,7 +346,7 @@ static void tss_init(void) {
     __asm__ __volatile__("ltr %w0" :: "r"((unsigned short)0x18));
 }
 
-static void idt_init(void) {
+BOOT_ONCE static void idt_init(void) {
     for (int n = 0; n < 256; n++) {
         unsigned char ist = (n == 8 || n == 14) ? 1 : 0;
         idt_set(n, (unsigned long)(isr_stubs + 16 * n), ist);
@@ -377,7 +384,7 @@ static u32  pt_pool_used;
  * buys nothing until there is a real allocator to stitch it into. */
 static u64 ram_total;             /* every usable region, added up */
 
-static void mem_init(const struct hvm_start_info *si) {
+BOOT_ONCE static void mem_init(const struct hvm_start_info *si) {
     u64 best_base = 0, best_len = 0;
     u64 img = (u64)(unsigned long)__heap_start;
 
@@ -542,7 +549,11 @@ static void split_2m(u64 *pde) {
     u64 frame = *pde & 0x000FFFFFFFE00000ULL;        /* the 2 MiB frame */
     u64 *pt = pt_pool + (unsigned long)pt_pool_used * 512;
     pt_pool_used++;
-    for (int i = 0; i < 512; i++) pt[i] = (frame + (u64)i * 4096) | 0x3;
+    /* The small pages inherit the large one's write permission: a
+     * read-only 2 MiB page (pf_protect_image) split later for a guard
+     * stays read-only rather than quietly becoming writable again. */
+    u64 rw = *pde & 0x2;
+    for (int i = 0; i < 512; i++) pt[i] = (frame + (u64)i * 4096) | 0x1 | rw;
     *pde = ((u64)(unsigned long)pt) | 0x3;           /* present | writable */
 }
 
@@ -586,8 +597,49 @@ int mprotect(void *p, unsigned long len, int prot) {
  * page-table pool that mem_init reserves. */
 extern unsigned char boot_stack_bottom[];
 
-static void pf_guard_boot_stack(void) {
+BOOT_ONCE static void pf_guard_boot_stack(void) {
     (void)mprotect(boot_stack_bottom, 4096, 0);
+}
+
+/* W^X for the image itself. The boot tables map the low 4 GiB
+ * writable, the image's code and constants included, so a stray store
+ * — a bad index, a device writing where it was not told to — rewrote
+ * an instruction and the machine carried on until it executed the
+ * damage, faulting somewhere that had nothing to do with the cause
+ * (an invalid opcode in the middle of a perfectly good instruction).
+ * Read-only, the same store faults AT the store, and the fault report
+ * names the writer.
+ *
+ * CR0.WP makes the supervisor obey the R/W bit too: without it ring 0
+ * writes straight through a read-only page, and this guest is all
+ * ring 0. From 1 MiB (the load address) up to .data: the PVH note,
+ * .text and .rodata. */
+extern unsigned char __data_start[];
+
+BOOT_ONCE static void pf_protect_image(void) {
+    unsigned long cr0;
+    __asm__ __volatile__("mov %%cr0, %0" : "=r"(cr0));
+    __asm__ __volatile__("mov %0, %%cr0" :: "r"(cr0 | (1UL << 16)) : "memory");
+    /* Whole 2 MiB pages inside the range lose their write bit as they
+     * are, without splitting: a large baked-in filesystem lives in
+     * .rodata, and splitting every 2 MiB of it would spend the page-
+     * table pool the guard pages and coroutine stacks need. Only the
+     * partial pages at the two ends are split (the first one already is,
+     * for the null-page guard). */
+    u64 va = 0x100000ULL, hi = (u64)(unsigned long)__data_start;
+    while (va < hi) {
+        u64 base = va & ~0x1FFFFFULL, end = base + 0x200000ULL;
+        u64 *pde = pd_entry_for(va);
+        if (pde && (*pde & 1) && (*pde & (1ULL << 7)) && va == base && end <= hi) {
+            *pde &= ~0x2ULL;
+            __asm__ __volatile__("invlpg (%0)" :: "r"((unsigned long)va) : "memory");
+            va = end;
+            continue;
+        }
+        u64 stop = end < hi ? end : hi;
+        (void)mprotect((void *)(unsigned long)va, (unsigned long)(stop - va), 0x1);
+        va = stop;
+    }
 }
 
 /* The other guard page, and the one every C programmer already expects
@@ -603,7 +655,7 @@ static void pf_guard_boot_stack(void) {
  * go, and this guest keeps reading the command line long after boot. */
 static const char *cmdline;              /* set in kmain, read for ever after */
 
-static void pf_guard_null_page(const void *si) {
+BOOT_ONCE static void pf_guard_null_page(const void *si) {
     if ((unsigned long)si < 4096) return;
     if (cmdline && (unsigned long)cmdline < 4096) return;
     (void)mprotect((void *)0, 4096, 0);
@@ -692,7 +744,7 @@ static inline void cpuid(u32 leaf, u32 *a, u32 *b, u32 *c, u32 *d) {
 #define PIT_HZ    1193182u
 #define PIT_TICKS (PIT_HZ / 100u)      /* 10 ms */
 
-static u64 pit_calibrate_khz(void) {
+BOOT_ONCE static u64 pit_calibrate_khz(void) {
     unsigned char saved = inb(0x61);
 
     /* Gate on, speaker off. */
@@ -727,7 +779,9 @@ static u64 pit_calibrate_khz(void) {
     return khz > 10000 ? khz : 0;
 }
 
-static void time_init(void) {
+BOOT_ONCE static u64 kvm_wallclock_sec(u64 at_tsc);   /* below the MSR helpers */
+
+BOOT_ONCE static void time_init(void) {
     u32 a, b, c, d;
 
     /* KVM's paravirt leaf: TSC frequency in kHz, stated outright. This
@@ -801,6 +855,12 @@ static void time_init(void) {
 
     wall_base_sec = cmdline_u64("wallclock");
     tsc_base = rdtsc();
+    /* Not stated: ask KVM, which knows. Unikraft Cloud states no
+     * wallclock= and its guests still keep the right time — the
+     * hypervisor publishes it, the same way it publishes the TSC
+     * frequency above. Without either, CLOCK_REALTIME stays obviously
+     * wrong (1970) rather than plausibly wrong. */
+    if (!wall_base_sec) wall_base_sec = kvm_wallclock_sec(tsc_base);
 }
 
 /* CLOCK_MONOTONIC = 1, CLOCK_REALTIME = 0 — the two nolibc asks for.
@@ -855,6 +915,79 @@ static inline void wrmsr(u32 msr, u64 v) {
                          "a"((u32)v), "d"((u32)(v >> 32)));
 }
 
+/* ── the wall clock KVM publishes ──────────────────────────────────
+ *
+ * kvmclock: the guest names two structures by physical address and KVM
+ * fills them in. The wall clock is the epoch of the paravirt clock's
+ * zero; the vCPU time record turns a TSC reading into nanoseconds since
+ * that zero. Their sum, taken at `at_tsc`, is the wall time then.
+ * Only under KVM (the "KVMKVMKVM" signature) and only with the
+ * CLOCKSOURCE2 MSRs (feature bit 3); anything else answers 0, which the
+ * caller reads as "nobody said". The vCPU record is switched off again
+ * afterwards: nothing here keeps reading it, and a live one is a page
+ * the host keeps writing to on every VM entry. */
+struct pvclock_wall { u32 version, sec, nsec; } __attribute__((packed));
+struct pvclock_vcpu {
+    u32 version, pad0;
+    u64 tsc_timestamp, system_time;
+    u32 tsc_to_system_mul;
+    signed char tsc_shift;
+    unsigned char flags, pad[2];
+} __attribute__((packed));
+
+#define MSR_KVM_WALL_CLOCK_NEW  0x4b564d00u
+#define MSR_KVM_SYSTEM_TIME_NEW 0x4b564d01u
+
+BOOT_ONCE static u64 kvm_wallclock_sec(u64 at_tsc) {
+    static volatile struct pvclock_wall wc __attribute__((aligned(64)));
+    static volatile struct pvclock_vcpu vt __attribute__((aligned(64)));
+    u32 a, b, c, d;
+    cpuid(0x40000000, &a, &b, &c, &d);
+    if (b != 0x4b4d564b || c != 0x564b4d56 || d != 0x0000004d) return 0;
+    if (a < 0x40000001) return 0;
+    cpuid(0x40000001, &a, &b, &c, &d);
+    if (!(a & (1u << 3))) return 0;              /* KVM_FEATURE_CLOCKSOURCE2 */
+
+    wrmsr(MSR_KVM_WALL_CLOCK_NEW, (u64)(unsigned long)&wc);
+    wrmsr(MSR_KVM_SYSTEM_TIME_NEW, (u64)(unsigned long)&vt | 1);
+
+    /* Both records are versioned: odd while KVM writes, so a read is
+     * good only between two equal even versions. */
+    u32 v1, v2, sec, nsec;
+    do {
+        v1 = wc.version;
+        __asm__ __volatile__("" ::: "memory");
+        sec = wc.sec; nsec = wc.nsec;
+        __asm__ __volatile__("" ::: "memory");
+        v2 = wc.version;
+    } while ((v1 & 1) || v1 != v2);
+
+    u64 tsc_ts, sys; u32 mul; signed char shift;
+    do {
+        v1 = vt.version;
+        __asm__ __volatile__("" ::: "memory");
+        tsc_ts = vt.tsc_timestamp; sys = vt.system_time;
+        mul = vt.tsc_to_system_mul; shift = vt.tsc_shift;
+        __asm__ __volatile__("" ::: "memory");
+        v2 = vt.version;
+    } while ((v1 & 1) || v1 != v2);
+    wrmsr(MSR_KVM_SYSTEM_TIME_NEW, 0);
+    if (!mul && !sec) return 0;                   /* nothing was written */
+
+    /* system_time is the paravirt clock at tsc_timestamp. The record may
+     * be OLDER than at_tsc (the usual case) or NEWER (the vCPU paused
+     * between sampling at_tsc and KVM writing the record): scale the
+     * distance either way and move system_time to at_tsc, so the result
+     * is the wall time at exactly the TSC value clock_gettime counts
+     * from. */
+    int later = at_tsc >= tsc_ts;
+    u64 delta = later ? at_tsc - tsc_ts : tsc_ts - at_tsc;
+    if (shift < 0) delta >>= -shift; else delta <<= shift;
+    u64 ns = (u64)(((unsigned __int128)delta * mul) >> 32);
+    u64 at = later ? sys + ns : (sys > ns ? sys - ns : 0);
+    return (u64)sec + (at + nsec) / 1000000000ull;
+}
+
 #define MSR_APIC_BASE    0x1Bu
 #define MSR_X2_SVR       0x80Fu
 #define MSR_X2_EOI       0x80Bu
@@ -886,7 +1019,7 @@ void pf_irq(u64 vec) {
 }
 
 void lapic_init(void);
-void lapic_init(void) {
+BOOT_ONCE void lapic_init(void) {
     u32 a, b, c, d;
     cpuid(1, &a, &b, &c, &d);
     if (!(d & (1u << 9))) return;             /* no local APIC at all */
@@ -1168,9 +1301,27 @@ static void pf_shutdown(int code) {
      * rather than a convenience. */
     outl(0xf4, (u32)(code & 0xff));
 
+    /* Firecracker's stop button: the i8042 "pulse reset line" command
+     * (0xFE to the controller's command port). Firecracker emulates
+     * exactly that one i8042 command, and answers it by stopping the
+     * VM with a clean status. Unikraft Cloud runs guests on a
+     * Firecracker-derived VMM and reads anything else — the triple
+     * fault below included — as the guest crashing: the instance
+     * reports `Shutdown(GenericError)` after a perfectly good exit.
+     * Wait (bounded) for the controller's input buffer to drain first,
+     * the way the command is specified. With no controller at all the
+     * port floats to 0xFF, which is "absent", not "busy": no wait, and
+     * the write goes nowhere. On a PC the same command resets the CPU,
+     * which is what the triple fault would have done anyway. */
+    for (int i = 0; i < 100000; i++) {
+        unsigned char st = inb(0x64);
+        if (st == 0xFF || !(st & 0x02)) break;
+    }
+    outb(0x64, 0xFE);
+
     /* Nothing there. Triple fault: load a null IDT and take an
-     * exception. Firecracker treats KVM_EXIT_SHUTDOWN as "the VM
-     * stopped", which is exactly what this means. */
+     * exception — QEMU with -no-reboot and any other loader stop on
+     * KVM_EXIT_SHUTDOWN / a CPU reset. */
     struct { unsigned short limit; unsigned long base; } __attribute__((packed))
         null_idt = { 0, 0 };
     __asm__ __volatile__("lidt %0; int3" :: "m"(null_idt));
@@ -1260,88 +1411,15 @@ extern char **environ;          /* nolibc/misc.c owns the storage */          /*
 extern void nl_tls_init_guest(void);
 extern int main(int argc, char **argv);
 
-/* `args="…"` from the command line, split on spaces into argv.
- *
- * One key, not "everything after the last flag": QEMU's
- * auto-kernel-cmdline APPENDS its virtio entries after -append, so a
- * program that took the tail of the line would receive the
- * hypervisor's device list as arguments (plan B0). The quotes are
- * required for the same reason — they say where the program's
- * arguments end. */
+/* argv and the environment both come from the command line, by the
+ * one grammar in boot/cmdenv.c (shared with the AArch64 and RISC-V
+ * platform files). */
 #define ARGV_MAX 32
 static char *guest_argv[ARGV_MAX + 1];
 static char  argv_buf[1024];
+extern int nl_argv_from_cmdline(const char *, char *, unsigned long, char **, int);
 
-/* Where the value of `args=` starts and what ends it.
- *
- * Two loaders write this key and they do not agree on where the quotes
- * go. QEMU passes `-append` through untouched, so the guest sees
- * exactly what was typed: args="alpha beta". GRUB's script parser
- * consumes the quotes while tokenising and puts them back around the
- * WHOLE token when it builds the Multiboot2 command line, so the guest
- * sees "args=alpha beta" — the same information, a quote earlier.
- * Matching the literal six characters `args="` finds the first and
- * silently misses the second, which is a program that gets no
- * arguments and no explanation.
- *
- * So: find the key, then let the QUOTING decide the end. Opening quote
- * after the '=' or before the 'a', either way the value ends at the
- * next quote; unquoted, it ends at the next space, which also makes
- * `args=solo` mean what it looks like.
- *
- * The end is still an explicit terminator rather than "the rest of the
- * line", and that has not changed: QEMU's auto-kernel-cmdline APPENDS
- * its virtio entries after -append, so a program taking the tail would
- * receive the hypervisor's device list as arguments.
- */
-static const char *args_value(const char *cl, const char *p, char *endc) {
-    const char *v = p + 5;                 /* past "args="            */
-    if (*v == '"')      { *endc = '"'; return v + 1; }
-    if (p > cl && p[-1] == '"') { *endc = '"'; return v; }
-    *endc = ' ';
-    return v;
-}
-
-static int build_argv(const char *cl) {
-    int argc = 1;
-    guest_argv[0] = (char *)"nurl";
-    if (!cl) return argc;
-
-    /* Scanned character by character rather than token by token,
-     * because under GRUB the key is INSIDE a quoted token that contains
-     * spaces — splitting on spaces first would cut "args=alpha beta"
-     * into `"args=alpha` and `beta"` and never see the key at the front
-     * of anything. The boundary test is what a token scan was for: only
-     * a match at the start of the line, after a space or just inside an
-     * opening quote counts, so `myargs=` is not this key. */
-    for (const char *p = cl; *p; p++) {
-        if (p[0] != 'a' || p[1] != 'r' || p[2] != 'g' || p[3] != 's' ||
-            p[4] != '=')
-            continue;
-        if (p != cl && p[-1] != ' ' && p[-1] != '"') continue;
-
-        char end;
-        const char *q = args_value(cl, p, &end);
-        unsigned long n = 0;
-        while (*q && *q != end && n < sizeof argv_buf - 1) argv_buf[n++] = *q++;
-        argv_buf[n] = 0;
-        /* Split in place: every run of non-spaces is one argument, and
-         * the terminator goes where the space was. */
-        unsigned long i = 0;
-        while (i < n && argc < ARGV_MAX) {
-            while (i < n && argv_buf[i] == ' ') argv_buf[i++] = 0;
-            if (i >= n) break;
-            guest_argv[argc++] = &argv_buf[i];
-            while (i < n && argv_buf[i] != ' ') i++;
-        }
-        break;
-    }
-    guest_argv[argc] = 0;
-    return argc;
-}
-
-void kmain(unsigned long start_info_paddr) {
-    static char *no_argv[2];
+BOOT_ONCE void kmain(unsigned long start_info_paddr) {
     const struct hvm_start_info *si =
         (const struct hvm_start_info *)start_info_paddr;
 
@@ -1391,22 +1469,47 @@ void kmain(unsigned long start_info_paddr) {
     mem_init(si);
     pf_guard_boot_stack();
     pf_guard_null_page(si);
+    pf_protect_image();
     time_init();
     nl_tls_init_guest();          /* before the first __thread access */
 
-    /* Plan B7: getenv reads the cmdline's key=value pairs (args="…"
-     * stays argv's). boot/cmdenv.c owns the grammar for all three
-     * platforms. */
+    /* Plan B7: the environment and argv both come from the command
+     * line; boot/cmdenv.c owns the grammar for all three platforms. */
     {
         static char env_buf[1024];
         static char *envv[33];
         extern int nl_env_from_cmdline(const char *, char *,
                                        unsigned long, char **, int);
-        nl_env_from_cmdline(cmdline, env_buf, sizeof env_buf, envv, 32);
+        if (nl_env_from_cmdline(cmdline, env_buf, sizeof env_buf, envv, 32) < 0)
+            pf_panic("the kernel command line states more settings than "
+                     "the guest holds (32 keys, 1 KiB) — refusing to boot "
+                     "with some of them silently dropped");
         environ = envv;
-        (void)no_argv;
     }
 
-    int argc = build_argv(cmdline);
+    /* "Booted." Firecracker's boot-timer device takes one byte, 123, at
+     * the address the host names, and a host that names it is waiting
+     * for that byte: Unikraft Cloud states `ukp.boottimer_addr=` and
+     * keeps the instance `starting` — unreachable from its edge —
+     * until the guest writes it. Written here, once the machine is
+     * ready and before the program runs, which is what Firecracker's
+     * guests mean by it. Only an address the command line states: none
+     * stated, nothing written. The low 4 GiB are identity-mapped, so a
+     * stated address above that is refused out loud rather than
+     * faulted on. */
+    {
+        extern unsigned long nl_parse_addr(const char *);
+        extern char *getenv(const char *);
+        const char *bt_key = getenv("ukp.boottimer_addr");
+        if (bt_key) {
+            unsigned long bt = nl_parse_addr(bt_key);
+            if (bt == 0 || bt >= (1UL << 32))
+                pf_panic("ukp.boottimer_addr= is not an address below 4 GiB");
+            *(volatile unsigned char *)bt = 123;
+        }
+    }
+
+    int argc = nl_argv_from_cmdline(cmdline, argv_buf, sizeof argv_buf,
+                                    guest_argv, ARGV_MAX);
     exit(main(argc, guest_argv));
 }

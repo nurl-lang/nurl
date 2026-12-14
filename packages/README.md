@@ -201,6 +201,20 @@ finds every acknowledged commit and no half of one. See
 [`nurldb/README.md`](nurldb/README.md) for the SQL, the layers and what
 building it changed in the language.
 
+## `ukcloud/` — a NURL unikernel on Unikraft Cloud, no Docker image (installable program)
+
+The PVH kernel `unikernel/build_unikernel.sh` writes is what Unikraft
+Cloud boots. `ukcloud` packs it into the OCI image the platform's own
+tooling uses (one layer holding the kernel), pushes it over the OCI
+distribution API and starts it through the platform's API: `push`,
+`deploy` (ports, environment, guest arguments; `--wait` for a job's exit
+status), `logs`, `ls`, `rm`, `rmi`. Pure NURL. See
+[`ukcloud/README.md`](ukcloud/README.md).
+
+```
+ukcloud deploy nproxy.elf web --port 443:8080 --env NPROXY_CONFIG=/nproxy.toml
+```
+
 ## `pqc/` — post-quantum cryptography, and whether the web is ready (installable program)
 
 Both halves of the migration over

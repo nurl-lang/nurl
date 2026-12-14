@@ -275,4 +275,5 @@ $CC -nostdlib -static -Wl,-T,"$BOOT/link.ld" -Wl,--build-id=none \
     "$OUTDIR/$base.initfs_data.o" \
     "${NL_LINK[@]}"
 
+"$ROOT/unikernel/check_tls.sh" "$OUT" || { rm -f "$OUT"; exit 1; }
 echo "built $OUT"

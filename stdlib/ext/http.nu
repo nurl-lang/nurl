@@ -23,6 +23,8 @@
 //   ( http_patch     s url s body s content_type )   → ! Response HttpErr
 //
 //   ( http_options_default )                         → HttpOptions
+//   ( http_request_bytes_with_opts s method s url ( Vec u ) body s headers_blob HttpOptions opt )
+//                                                    → ! Response HttpErr
 //   ( http_request_with_opts s method s url s body s headers_blob HttpOptions opt )
 //                                                    → ! Response HttpErr
 //   ( http_get_opts  s url HttpOptions opt )         → ! Response HttpErr
@@ -308,6 +310,18 @@ i timeout_ms i connect_timeout_ms → !Response HttpErr {
 
 @ http_request_bytes s method s url ( Vec u ) body s headers_blob → !Response HttpErr {
     ^ ( http_request_bytes_to method url body headers_blob 0 0 )
+}
+
+// Bytes body, every transport knob from `opt` (see HttpOptions): the
+// binary twin of http_request_with_opts. An authenticated upload wants
+// both — the exact byte count, and no redirect, because a followed
+// redirect re-sends the request's headers (its credentials included) to
+// wherever the Location points.
+@ http_request_bytes_with_opts s method s url ( Vec u ) body s headers_blob HttpOptions opt
+→ !Response HttpErr {
+    : s ua_in . opt user_agent
+    : s ua ? & != # i ua_in 0 != ( nurl_str_len ua_in ) 0 ua_in `nurl-http/0.1`
+    ^ ( __http_dispatch ( hp_perform url method ( vec_data [u] body ) ( vec_len [u] body ) headers_blob . opt follow_redirects . opt max_redirects . opt verify_tls ua . opt timeout_ms ) )
 }
 
 @ http_post_bytes s url ( Vec u ) body s content_type → !Response HttpErr {

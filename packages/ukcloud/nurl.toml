@@ -1,0 +1,9 @@
+[package]
+name = "ukcloud"
+version = "0.1.0"
+nurl-version = "0.102.0"
+description = "Run a NURL unikernel on Unikraft Cloud without a Docker image. The PVH kernel unikernel/build_unikernel.sh writes is what the platform boots; ukcloud packs that kernel into the OCI image Unikraft's own tooling lays out (one layer holding unikraft/bin/kernel — no root filesystem, no Dockerfile, no Docker), pushes it over the OCI distribution API and starts it through the platform's REST API. push, deploy (with --port, --env, --memory and guest arguments; --wait runs the guest as a job and exits with its own status), logs, ls, rm, rmi. Pure NURL over the stdlib's HTTP client, TLS, JSON, tar and SHA-256."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nurl-lang/nurl/tree/main/packages/ukcloud"
+
+[dependencies]

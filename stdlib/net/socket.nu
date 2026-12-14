@@ -633,6 +633,11 @@ $ `stdlib/core/mem.nu`
     = . st our_ip ip
 }
 
+@ sock_our_ip SockTab st__h → i {
+    : *SockTabImpl st ( __SockTab_ptr st__h )
+    ^ . st our_ip
+}
+
 // ── binding ──────────────────────────────────────────────────────
 
 // Is `port` already bound — in THIS protocol's port space? TCP and UDP

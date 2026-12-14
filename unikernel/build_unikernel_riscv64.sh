@@ -270,4 +270,5 @@ $ZIG cc -target $TARGET -nostdlib -static -Wl,-T,"$BOOT/link_riscv64.ld" \
     "$OUTDIR/$base.initfs_data.o" \
     "${NL_LINK[@]}"
 
+"$ROOT/unikernel/check_tls.sh" "$OUT" || { rm -f "$OUT"; exit 1; }
 echo "built $OUT"

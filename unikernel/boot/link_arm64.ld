@@ -27,12 +27,24 @@ SECTIONS
 
     .data : ALIGN(4096) { *(.data .data.*) }
 
+    /* The symbols must bound the PT_TLS segment EXACTLY: the thread-
+     * pointer setup copies [start, end) and zeroes up to memsz_end, and
+     * the linker addresses every __thread variable relative to the
+     * segment it emitted. With no initialised TLS the .tdata section is
+     * empty and dropped, and `.` does not move for it — .tbss used to
+     * start 0x30 bytes BELOW __tls_image_start, so the measured image
+     * was short and the lowest __thread variables lived outside the
+     * thread's block, on top of whatever .bss came before it. Aligning
+     * `.` first puts both sections, and the symbols, at one address;
+     * ALIGN(64) on .tbss makes the segment's p_align the 64 the setup
+     * rounds to. build_unikernel*.sh checks the result (check_tls). */
+    . = ALIGN(64);
     .tdata : ALIGN(64) {
         __tls_image_start = .;
         *(.tdata .tdata.*)
         __tls_image_end = .;
     }
-    .tbss : ALIGN(8) {
+    .tbss : ALIGN(64) {
         *(.tbss .tbss.*)
         *(.tcommon)
         __tls_memsz_end = .;

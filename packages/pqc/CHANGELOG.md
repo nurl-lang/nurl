@@ -5,6 +5,17 @@ All notable changes to `pqc` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `pqc probe`: a host name longer than the 34-character column no
+  longer runs into the verdict (`…unikraft.appPQ`); it gets two spaces
+  before the `PQ?` column like every other row.
+- As a unikernel guest, `pqc probe NAME` resolves the name. The fix is
+  in the toolchain's guest socket layer, whose `tcp_connect` took IPv4
+  literals only (AGORA-1247).
+
 ## [0.2.8] — 2026-11-11
 
 ### Changed

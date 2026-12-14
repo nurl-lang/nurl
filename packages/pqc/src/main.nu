@@ -300,11 +300,15 @@ $ `stdlib/core/slice.nu`
     ^ `(none)`
 }
 
+// The host column is 34 wide, and a longer name still gets two spaces
+// after it: a cloud instance's name (`…-z314igp6.fra.unikraft.app`)
+// ran straight into the verdict, `…unikraft.appPQ`.
 @ __pad s host → v {
     ( nurl_print host )
     : i n ( nurl_str_len host )
+    : i width ? > + n 2 34 + n 2 34
     : ~ i k n
-    ~ < k 34 { ( nurl_print ` ` ) = k + k 1 }
+    ~ < k width { ( nurl_print ` ` ) = k + k 1 }
 }
 
 // The probe's question is "does this server negotiate a post-quantum
