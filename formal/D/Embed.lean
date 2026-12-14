@@ -106,6 +106,9 @@ inductive Emb (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option
   | letNew {x : Var} {t : Ty} {s : SK} {A B C : Nat × Nat} :
       Walk cfg A [.new x, .jpush x x] B → Emb P cfg own rv (.scope x s) B C →
       Emb P cfg own rv (.letNew x t s) A C
+  | letUndef {x : Var} {t : Ty} {s : SK} {A B C : Nat × Nat} :
+      Walk cfg A [.jpush x x] B → Emb P cfg own rv (.scope x s) B C →
+      Emb P cfg own rv (.letUndef x t s) A C
   | letExpr {x : Var} {e : Expr} {s : SK} {A B C : Nat × Nat} :
       Walk cfg A [.put x] B → Emb P cfg own rv (.scope x s) B C →
       Emb P cfg own rv (.letExpr x e s) A C
@@ -186,6 +189,9 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Op
   | letNew _ ih =>
     intro A C he; cases he with
     | letNew hw h2 => exact hw.trans (ih hn h2)
+  | letUndef _ ih =>
+    intro A C he; cases he with
+    | letUndef hw h2 => exact hw.trans (ih hn h2)
   | letExpr _ ih =>
     intro A C he; cases he with
     | letExpr hw h2 => exact hw.trans (ih hn h2)
@@ -293,6 +299,8 @@ def embB (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option Var)
   | .seq a b, .seq B ea eb, A, C => embB P cfg own rv n a ea A B && embB P cfg own rv n b eb B C
   | .letNew x _ s, .bind B e, A, C =>
     wk cfg n A [.new x, .jpush x x] B && embB P cfg own rv n (.scope x s) e B C
+  | .letUndef x _ s, .bind B e, A, C =>
+    wk cfg n A [.jpush x x] B && embB P cfg own rv n (.scope x s) e B C
   | .letExpr x _ s, .bind B e, A, C => wk cfg n A [.put x] B && embB P cfg own rv n (.scope x s) e B C
   | .letLend x _ s, .bind B e, A, C => wk cfg n A [.put x] B && embB P cfg own rv n (.scope x s) e B C
   | .letMake x _ s, .bind B e, A, C => wk cfg n A [.put x] B && embB P cfg own rv n (.scope x s) e B C
@@ -353,6 +361,11 @@ theorem embB_sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → O
           embB P cfg own rv n (.scope x b) e B C) = true := h
       simp only [Bool.and_eq_true] at h
       exact .letNew (wk_sound h.1) (ih h.2)
+    case letUndef x t b =>
+      have h : (wk cfg n A [.jpush x x] B &&
+          embB P cfg own rv n (.scope x b) e B C) = true := h
+      simp only [Bool.and_eq_true] at h
+      exact .letUndef (wk_sound h.1) (ih h.2)
     case letExpr x ex b =>
       have h : (wk cfg n A [.put x] B && embB P cfg own rv n (.scope x b) e B C) = true := h
       simp only [Bool.and_eq_true] at h

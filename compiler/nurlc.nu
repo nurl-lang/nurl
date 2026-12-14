@@ -4037,6 +4037,22 @@ unsafe @ dbg_escape_string s text → s {
     ( nurl_print ` ` ) ( nurl_print ( nurl_str_int ( __ct_get CT_VARS + fb 5 ) ) ) ( nurl_print `\n` )
 }
 
+// (AGORA-1280) Under --slot-names: the `phi` that joins a value-producing
+// `?`'s arms is the core IR's join temporary `vid` (`let vid none`, which
+// each arm assigns): `; nurl.slot %rN #<vid> <line>`, so nurl-cert ties the
+// join's value to it. A number's join (of type `ty`) is no slot of the
+// graph's.
+@ slot_join_note s r i vid s ty → v {
+    ? | == g_slot_names 0 < ( nurl_str_len r ) 2 { ^ } {}
+    ? != ( nurl_str_get r 0 ) 37 { ^ } {}
+    // (the join's type: its temporary takes it once the `?` is done,
+    // __core_join_fix)
+    ? ( core_ty_scalar ty ) { ^ } {}
+    : i fb * vid CORE_VW
+    ( nurl_print `  ; nurl.slot ` ) ( nurl_print r ) ( nurl_print ` #` ) ( nurl_print ( nurl_str_int vid ) )
+    ( nurl_print ` ` ) ( nurl_print ( nurl_str_int ( __ct_get CT_VARS + fb 5 ) ) ) ( nurl_print `\n` )
+}
+
 // Allocate + buffer a !DILocation referencing the given subprogram.
 // `line` is the 1-based source line; `col` is the 1-based column
 // (0 = unknown). Returns the metadata id; caller assigns it to
@@ -49984,6 +50000,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
                         ( nurl_print `, %` ) ( nurl_print elbl ) ( nurl_print ` ]\n` ) }
                 }
             }
+            ? & == 1 g_core_live == 0 ( nurl_str_len c_jslot ) { ( slot_join_note res __cj phi_ty ) } {}
             // The temporaries an arm's value may view, carried past the
             // join to the call that consumes it: each one's drop word as
             // a phi, clear on the other arm's edge (mem_join_drop_words).

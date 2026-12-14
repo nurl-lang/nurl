@@ -38,7 +38,7 @@ theorem SK.vars_sub : ∀ (s : SK), ∀ v ∈ s.vars, v ∈ s.stmt.vars := by
     rcases hv with h | h
     · first | exact Or.inl (iha v h) | exact Or.inl (Or.inr (iha v h))
     · exact Or.inr (ihb v h)
-  | letNew x _ k ih | letExpr x _ k ih | letLend x _ k ih =>
+  | letNew x _ k ih | letUndef x _ k ih | letExpr x _ k ih | letLend x _ k ih =>
     intro v hv
     simp only [SK.vars, SK.stmt, Stmt.vars, List.mem_append, List.mem_cons] at hv ⊢
     exact hv.elim (fun h => Or.inl (Or.inl h)) (fun h => Or.inr (ih v h))

@@ -1180,6 +1180,13 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       simp only [Bool.and_eq_true] at h
       obtain ⟨hw, hs⟩ := chunkB_sound h.1
       exact .letNew hw hs (ih h.2)
+    case letUndef x t b =>
+      have h : (chunkB J cfg n A KA.toM [.jpush x x] q B KB &&
+          embBX J P cfg own rv n (Γ.map XT.toM) (.scope x b) e B KB C KC.toM) = true := h
+      rw [← SM.sz_toM KB] at h
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨hw, hs⟩ := chunkB_sound h.1
+      exact .letUndef hw hs (ih h.2)
     case letExpr x e0 b =>
       have h : (chunkB J cfg n A KA.toM [.put x] q B KB &&
           embBX J P cfg own rv n (Γ.map XT.toM) (.scope x b) e B KB C KC.toM) = true := h

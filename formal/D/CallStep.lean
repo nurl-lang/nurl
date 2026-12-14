@@ -114,6 +114,7 @@ def SK.WF : SK → Prop
   | .dtor _ c k => c.src = false ∧ exitFree c = true ∧ k.noMid
   | .skip => True
   | .letNew _ _ s => s.noMid
+  | .letUndef _ _ s => s.noMid
   | .letExpr _ _ s => s.noMid
   | .letLend _ _ s => s.noMid
   | .letMake _ _ s => s.noMid
@@ -169,6 +170,7 @@ def SK.CallsHl (P : Prog) (S R : List Var) (own : Var → Bool) (hl : List Var) 
   | .skip => True
   | .seq a b => a.CallsHl P S R own hl ∧ b.CallsHl P S R own hl ∧ ∀ v ∈ a.hlVars, v ∉ b.vars
   | .letNew x _ s => own x = true ∧ x ∉ hl ∧ s.CallsHl P S R own hl
+  | .letUndef x _ s => own x = true ∧ x ∉ hl ∧ s.CallsHl P S R own hl
   | .letExpr x _ s => own x = false ∧ x ∉ hl ∧ s.CallsHl P S R own hl
   | .letLend x _ s => own x = false ∧ x ∉ hl ∧ s.CallsHl P S R own hl
   | .letMake x mk s => own x = false ∧ x ∉ hl ∧ (∀ y ∈ mk.args, own y = false) ∧ s.CallsHl P S R own hl
@@ -251,6 +253,10 @@ theorem SK.callsHlB_sound {P : Prog} {S R : List Var} {own : Var → Bool} :
       contains_eq_false_iff] at h
     exact ⟨iha h.1.1, ihb h.1.2, h.2⟩
   | letNew x _ s ih =>
+    intro hl h
+    simp only [SK.callsHlB, Bool.and_eq_true, Bool.not_eq_true', contains_eq_false_iff] at h
+    exact ⟨h.1.1, h.1.2, ih h.2⟩
+  | letUndef x _ s ih =>
     intro hl h
     simp only [SK.callsHlB, Bool.and_eq_true, Bool.not_eq_true', contains_eq_false_iff] at h
     exact ⟨h.1.1, h.1.2, ih h.2⟩
@@ -421,7 +427,7 @@ theorem SK.CallsHl.weaken {P : Prog} {S R : List Var} {own : Var → Bool} :
     intro hl hl2 ⟨ha, hb, hdis⟩ hsub hnew
     exact ⟨iha ha hsub (fun v hv => (hnew v hv).imp id fun hnv hv' => hnv (List.mem_append_left _ hv')),
       ihb hb hsub (fun v hv => (hnew v hv).imp id fun hnv hv' => hnv (List.mem_append_right _ hv')), hdis⟩
-  | letNew x _ s ih | letExpr x _ s ih | letLend x _ s ih =>
+  | letNew x _ s ih | letUndef x _ s ih | letExpr x _ s ih | letLend x _ s ih =>
     intro hl hl2 ⟨h1, hxh, hs⟩ hsub hnew
     refine ⟨h1, fun h2 => (hnew x h2).elim hxh fun hnv => hnv List.mem_cons_self,
       ih hs hsub (fun v hv => (hnew v hv).imp id fun hnv hv' => hnv (List.mem_cons_of_mem _ hv'))⟩
@@ -691,6 +697,10 @@ inductive LowK (P : Prog) (own : Var → Bool) (rv : Var → Option Var) :
       LowK P own rv a (some n) p → LowK P own rv (.seq a b) (some n) p
   | letNew {x : Var} {t : Ty} {s : SK} {o : Option Nat} {q : List D.JOp} :
       LowK P own rv (.scope x s) o q → LowK P own rv (.letNew x t s) o (.new x :: .jpush x x :: q)
+  /-- AGORA-1280: an owner declared before its value: registered, holding
+      nothing -/
+  | letUndef {x : Var} {t : Ty} {s : SK} {o : Option Nat} {q : List D.JOp} :
+      LowK P own rv (.scope x s) o q → LowK P own rv (.letUndef x t s) o (.jpush x x :: q)
   | letExpr {x : Var} {e : Expr} {s : SK} {o : Option Nat} {q : List D.JOp} :
       LowK P own rv (.scope x s) o q → LowK P own rv (.letExpr x e s) o (.put x :: q)
   /-- a view: a borrowing slot, as an expression's -/
@@ -2558,6 +2568,54 @@ theorem letNew_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : Va
          by_cases hzx : z = x
          · subst hzx; simp [hcl.1, Owns, Mem.set]
          · simp only [hzx, ite_false]; rw [(hj z hz).2]; simp [Owns, Mem.set, upd_ne _ _ hzx]⟩
+
+/-- AGORA-1280: the step of an owner declared before its value (`Step.letvU`):
+    its slot owns and holds nothing, so the frame is as it was, and the
+    binding is registered (`jpush x x`), as an owner's. -/
+theorem letUndef_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : Var → Option Var}
+    {x : Var} {t : Ty} {body : SK}
+    {m m' : Mem} {s' : Stmt} {st : D.JState} {ownMap : Nat → List Nat}
+    (h : Step P m (SK.letUndef x t body).stmt (.ok m' s')) (hwf : (SK.letUndef x t body).WF)
+    (hcl : (SK.letUndef x t body).CallsHl P S R own hl) (hS : ∀ z ∈ (SK.letUndef x t body).ovars P, z ∈ S)
+    (hlt : ∀ y ∈ S, y < m.nv) (hr : RelK P own S R (SK.letUndef x t body) m st ownMap) :
+    DeadX s' ∨ ∃ s2 : SK, s2.stmt = s' ∧ s2.WF ∧ s2.CallsHl P S R own hl ∧ (∀ z ∈ s2.ovars P, z ∈ S) ∧
+      (s2.stmt = .scope x body.stmt → s2 = .scope x body) ∧
+      ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 →
+        LowK P own rv (SK.letUndef x t body) o (ops ++ p2)) ∧
+        runJOps ops st = some st' ∧ RelK P own S R s2 m' st' ownMap' := by
+  have hx : x ∈ S := hS x List.mem_cons_self
+  obtain ⟨hr, hj, ho⟩ : FrameRelR S R m st ownMap ∧ JReg own S m st ∧ OwnAgree own S m := hr
+  cases h with
+  | reap hs _ _ =>
+    obtain ⟨s2, hs2, hrest⟩ := reap_low hwf hs hcl hS hlt hr hj ho
+    exact .inr ⟨s2, hs2, hrest.1, hrest.2.1, hrest.2.2.1, (fun h0 => by rw [hs2] at h0; cases h0), hrest.2.2.2⟩
+  | letv _ hev => cases hev
+  | letvU hnone =>
+    have hnown : ¬ Owns m x := fun ⟨_, hv⟩ => by rw [hnone] at hv; cases hv
+    have hr1 : FrameRelR S R (m.set x ⟨true, none⟩) st ownMap :=
+      { hr with rel := frameRel_set hr.rel (Or.inr ⟨hnown, fun v h => by cases h⟩) }
+    have hfr := JReg.fresh hr hj hnone
+    obtain ⟨st2, hrun2, -, hjr2, hr2⟩ := tie_jpush hr1 hx hfr
+    -- (an unbound slot's flag is off: `ownIff`, through the register wipe,
+    -- which keeps the flags)
+    have hflg0 : st.fr.flg x = false := by
+      have := hr.rel.ownIff x hx
+      rw [hnone] at this
+      exact this
+    refine .inr ⟨.scope x body, rfl, SK.WF.of_noMid (s := body) hwf, hcl.2.2,
+      fun y hy => hS y hy, fun _ => rfl, [.jpush x x], st2, ownMap,
+      fun _ p2 h2 => .letUndef h2, hrun2, ?_⟩
+    rw [RelK.of_noMid (s := .scope x body) hwf]
+    refine ⟨hr2, hj.x.bind hfr (fun z _ hzx => by simp [Mem.set, upd_ne _ _ hzx])
+      (.inl ⟨by rw [hjr2], by simp [Mem.set], hcl.1⟩) (fun z hz => ?_),
+      ho.set ⟨fun _ => rfl, fun hof => by rw [hcl.1] at hof; cases hof⟩⟩
+    rw [run_jpush_flg hrun2]
+    by_cases hzx : z = x
+    · subst hzx
+      constructor
+      · intro hf; rw [hflg0] at hf; cases hf
+      · rintro ⟨⟨_, hv⟩, _⟩; simp [Mem.set] at hv
+    · rw [(hj z hz).2]; simp [Owns, Mem.set, upd_ne _ _ hzx]
 
 /-- The step of a binding to an expression's value: `put x`. -/
 theorem letExpr_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv : Var → Option Var}
@@ -5522,6 +5580,23 @@ theorem stepK_low_hl {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → 
             (hch0.mono_ty (hbt.trans (BlkTyLe.of_eq (Nat.le_refl _) rfl)) (fun a ha => .inl (by
               have hax : a ≠ x := fun e => hcl.2.1 (by subst e; exact ha)
               simp [Mem.set, upd_ne _ _ hax])))⟩
+  | letUndef x t body =>
+    intro hl m m' s' st ownMap h hwf hcl hS hlt _ _ _ _ _ hr hch hhlS
+    have hch0 : ChanHl hl m := hch
+    cases h with
+    | reap hs hk _ => exact reap_lowK_hl hwf hs hcl hS hlt hr hch hhlS hk
+    | letv _ hev => cases hev
+    | letvU hnone =>
+      rcases letUndef_lowK (rv := rv) (.letvU hnone) hwf hcl hS hlt hr with
+        hd | ⟨s2, hs2, hwf2, hcl2, hS2, hsc, ops, st', ow', hlow, hrun, hr'⟩
+      · exact .inl hd
+      obtain rfl := hsc hs2
+      exact .inr ⟨.scope x body, hl, rfl, hwf2, hcl2, hS2, fun _ ha => ha, fun _ ha => .inl ha,
+        fun _ hv => hv, hhlS, ops, st', ow', hlow, hrun, hr',
+        (RelChanHl.of_noMid (s := .scope x body) hwf).mpr
+          (hch0.mono_ty (BlkTyLe.of_eq (Nat.le_refl _) rfl) (fun a ha => .inl (by
+            have hax : a ≠ x := fun e => hcl.2.1 (by subst e; exact ha)
+            simp [Mem.set, upd_ne _ _ hax])))⟩
   | letExpr x e body =>
     intro hl m m' s' st ownMap h hwf hcl hS hlt _ _ _ _ _ hr hch hhlS
     have hch0 : ChanHl hl m := hch

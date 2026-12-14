@@ -286,6 +286,7 @@ def SK.ren (β : Var → Var) : SK → SK
   | .skip => .skip
   | .seq a b => .seq (a.ren β) (b.ren β)
   | .letNew x t s => .letNew (β x) t (s.ren β)
+  | .letUndef x t s => .letUndef (β x) t (s.ren β)
   | .letExpr x e s => .letExpr (β x) (e.rename β) (s.ren β)
   | .letLend x l s => .letLend (β x) (l.ren β) (s.ren β)
   | .letMake x mk s => .letMake (β x) (mk.ren β) (s.ren β)
@@ -417,7 +418,7 @@ theorem SK.CallsHl.ren {β : Var → Var} (hβ : D.SlotInj β) {P : Prog} {S R :
       obtain ⟨v1, hv1, he⟩ := List.mem_map.mp hvb
       exact hdis v0 hv0 (hβ _ _ he ▸ hv1)⟩
   | .ite _ a b, _, h => ⟨SK.CallsHl.ren hβ hown h.1, SK.CallsHl.ren hβ hown h.2⟩
-  | .letNew x _ s, _, ⟨h1, h2, h3⟩ | .letExpr x _ s, _, ⟨h1, h2, h3⟩
+  | .letNew x _ s, _, ⟨h1, h2, h3⟩ | .letUndef x _ s, _, ⟨h1, h2, h3⟩ | .letExpr x _ s, _, ⟨h1, h2, h3⟩
   | .letLend x _ s, _, ⟨h1, h2, h3⟩ | .letChanClose x _ s, _, ⟨h1, h2, h3⟩ =>
     ⟨by rw [hown]; exact h1, fun hm => by
       obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact h2 (hβ _ _ he ▸ hv0),
@@ -619,6 +620,7 @@ theorem EmbE.ren {β γ : Nat → Nat} (h : Bij β γ) {J : Bool} {P : Prog} {cf
   | skip hl => exact .skip hl.ren
   | seq _ _ iha ihb => exact .seq iha ihb
   | letNew hw hs _ ih => exact .letNew hw.ren (by simpa [D.JOp.ren] using hs.ren h) ih
+  | letUndef hw hs _ ih => exact .letUndef hw.ren (by simpa [D.JOp.ren] using hs.ren h) ih
   | letExpr hw hs _ ih => exact .letExpr hw.ren (by simpa [D.JOp.ren] using hs.ren h) ih
   | letLend hw hs _ ih => exact .letLend hw.ren (by simpa [D.JOp.ren] using hs.ren h) ih
   | letMake hw hs _ ih => exact .letMake hw.ren (by simpa [D.JOp.ren] using hs.ren h) ih
@@ -938,7 +940,7 @@ theorem SK.stmt_ren_congr {β σ : Var → Var} :
     simp only [SK.stmt, Stmt.rename, Stmt.vars, List.mem_append] at h ⊢
     rw [Expr.rename_congr c (fun v hv => h v (.inl (.inl hv))),
       iha hm.1 (fun v hv => h v (.inl (.inr hv))), ihb hm.2 (fun v hv => h v (.inr hv))]
-  | letNew x t k ih | letExpr x _ k ih | letLend x _ k ih | letMake x _ k ih | letVar x _ k ih =>
+  | letNew x t k ih | letUndef x t k ih | letExpr x _ k ih | letLend x _ k ih | letMake x _ k ih | letVar x _ k ih =>
     intro hm h
     simp only [SK.stmt, Stmt.rename, Stmt.vars, List.mem_append, List.mem_cons] at h ⊢
     rw [h x (.inl (.inl rfl)), Rhs.rename_congr _ (fun v hv => h v (.inl (.inr hv))),

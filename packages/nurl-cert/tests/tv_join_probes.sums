@@ -1,0 +1,5 @@
+ty	%String	0	1c-----l	String	A	0	F	1	ctl	i8*	V	0
+sum	mk	1
+sum	pick	1	safe=1
+sum	pk	1
+sum	n	1

@@ -2326,10 +2326,13 @@ assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {
 # slot: no drop flag, never released, AGORA-1126. raw_strings_held_in_a_vec's
 # main releases a raw text vec_at_loc hands over at run time via select on
 # nurl_ret_owned_get through a non-escaping shuttle alloca, AGORA-1209,
-# which an immutable raw alias's slot is too, AGORA-1254. AGORA-1257:
-# owner_declared_before_its_value's pick returns its join, an owner declared
-# before its value, which the walk does not track as returned)
-assert own_unsup <= 13, f"expected <= 13 unsupported own functions, got {own_unsup}"
+# which an immutable raw alias's slot is too, AGORA-1254)
+assert own_unsup <= 12, f"expected <= 12 unsupported own functions, got {own_unsup}"
+# (AGORA-1280) owner_declared_before_its_value's pick hands back its join,
+# the phi of its arms' fresh values, which nurlc notes: proved-path-model
+o1280 = json.load(open(os.path.join(root, "owner_declared_before_its_value", "owner_declared_before_its_value.cert", "manifest.json"), encoding="utf-8"))
+p1280 = [f for f in o1280["coverage"]["functions"] if f["name"] == "pick"]
+assert len(p1280) == 1 and p1280[0]["binary"] == "proved-path-model", f"pick is not proved-path-model: {p1280}"
 s1126 = json.load(open(os.path.join(root, "string_lent_back_by_a_forwarder", "string_lent_back_by_a_forwarder.cert", "manifest.json"), encoding="utf-8"))
 m1126 = [f for f in s1126["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1126) == 1 and m1126[0]["binary"] == "proved-path-model", f"string_lent_back_by_a_forwarder main is not proved-path-model: {m1126}"
@@ -2337,7 +2340,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all 60 accepted certify programs verified (>=58 own proved-path-model, <=13 unsupported, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all 60 accepted certify programs verified (>=58 own proved-path-model, <=12 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
@@ -2452,6 +2455,22 @@ TSCR=$(mktemp); sed 's/$/\r/' "$TS" > "$TSCR"
 # again), is refused, where tv saw no env before and validated both. A
 # callee that keeps the closure keeps a view of its env (nurlc leaves the
 # owner slot set), and one handed to a sink with the slot cleared validates.
+# (AGORA-1280) A value join nurlc notes (`; nurl.slot %p #N line` on the
+# phi of a `?`'s arms): each arm's fresh call result moves into the join's
+# slot on its edge, and the function hands the join back; reached over a
+# conditional branch (the move would be on one edge only) it is refused. A
+# fresh call result freed raw before anything takes it up (an arm's, or a
+# result's) is refused, where tv validated it before: the walk gives it its
+# slot only where it is consumed.
+TJS="$TP/tv_join_probes.sums"
+tvj_rc() { local out rc; out=$("$C" tv "$1" --sums "$TJS" --verbose 2>&1); rc=$?; [ "$rc" = "$2" ] && grep -q -- "$3" <<< "$out"; }
+if tvj_rc "$TP/tv_join_of_fresh_values_returned.llir" 0 "validated 1, unsupported 0, mismatch 0" \
+    && tvj_rc "$TP/tv_join_reached_over_a_conditional_branch.llir" 0 "unsupported: __nurl_fn.pick: a join's phi reached over a conditional branch" \
+    && tvj_rc "$TP/tv_join_of_a_freed_value.llir" 0 "unsupported: __nurl_fn.pick: a raw free, copy or destructor call on memory a tracked value owns" \
+    && tvj_rc "$TP/tv_fresh_result_freed_then_returned.llir" 0 "unsupported: __nurl_fn.pick: a raw free, copy or destructor call on memory a tracked value owns" \
+    && tvj_rc "$TP/tv_scalar_call_result_as_a_length.llir" 0 "validated 1, unsupported 0, mismatch 0"; then
+    ok "tv: a value join's phi takes its arms' fresh values on their edges; over a conditional branch, or of a value freed raw, refused; a number a call hands back is no tracked memory (AGORA-1280)"
+else bad "tv: a value join's phi (AGORA-1280)"; fi
 TCS="$TP/tv_clo_probes.sums"
 tvc_rc() { local out rc; out=$("$C" tv "$1" --sums "$TCS" --verbose 2>&1); rc=$?; [ "$rc" = "$2" ] && grep -q -- "$3" <<< "$out"; }
 if tvc_rc "$TP/tv_clo_env_released_by_its_binding.llir" 0 "validated 1, unsupported 0, mismatch 0" \
@@ -2666,6 +2685,16 @@ if grep -q "^-- not embedded: _nurl_main: no positions: no emitted operations sh
     && grep -q "embedded: 0/1 validated LLVM graphs have their function's body placed in them$" "$TMP/progs/raw_strings_held_in_a_vec/certify.out"; then
     ok "Phase D: a function that cannot embed gets no embedding claim, and Drops.lean says why (AGORA-1127)"
 else bad "Phase D: raw_strings_held_in_a_vec's main has no embedding claim"; grep -h "embedded" "$RF" 2>/dev/null | sed 's/^/        /'; fi
+# (AGORA-1280) pick declares its join before its value (`.letv 2 (.undef t)`,
+# SK.letUndef: the owner registered, no value made) and hands the join back:
+# tv moves a value a variable's slot holds into A2's result variable at the
+# `ret` (`copy res v; off v`), so the body is placed in its graph
+OD="$TMP/progs/owner_declared_before_its_value/owner_declared_before_its_value.cert/Drops.lean"
+if grep -q "^-- embedded: __nurl_fn.pick (fn0, graph 0)$" "$OD" && ! grep -q "not embedded" "$OD" \
+    && grep -q "(.undef " "$TMP/progs/owner_declared_before_its_value/owner_declared_before_its_value.cert/Program.lean" \
+    && grep -q "embedded: 2/2 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/owner_declared_before_its_value/certify.out"; then
+    ok "Phase D: a join declared before its value (SK.letUndef) and handed back is placed in its graph (AGORA-1280)"
+else bad "Phase D: owner_declared_before_its_value's pick is placed in its graph (AGORA-1280)"; grep -h "embedded" "$OD" "$TMP/progs/owner_declared_before_its_value/certify.out" 2>/dev/null | sed 's/^/        /'; fi
 # (AGORA-1243) A literal's raw text is its static text (`Rhs.slit`), as
 # nurlc compiles it: an immutable binding of one is bound to the constant
 # and freed by no one, and so is a literal handed to a view parameter.
