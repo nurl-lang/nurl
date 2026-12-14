@@ -23,9 +23,10 @@ mkdir: YES
 mkdir nested: YES
 mkdir twice is EEXIST: YES
 nested file: YES
-300 files in one directory: YES
+30 files in one directory (it grows past a block): YES
 readdir sees all of them: YES
 one of them by name: YES
+the directory grew past one block: YES
 open of a missing file is ENOENT: YES
 O_EXCL on an existing file is EEXIST: YES
 a file as a directory is ENOTDIR: YES

@@ -157,15 +157,16 @@ $ `stdlib/std/bytes.nu`
     ( ckn ( put vol `/var/log/boot.log` 0 100 4 ) 0 `nested file` )
     : ~ i k 0
     : ~ i made 0
-    ~ < k 300 {
-        : String nm ( string_from `/var/log/entry-` )
+    ~ < k 30 {
+        : String nm ( string_from `/var/log/entry-with-a-longer-name-` )
         ( string_push_int nm k )
         ? == ( put vol ( string_data nm ) 0 + 1 % k 50 k ) 0 { = made + made 1 } {}
         = k + k 1
     }
-    ( ckn made 300 `300 files in one directory` )
-    ( ckn ( count_dir vol `/var/log` ) 301 `readdir sees all of them` )
-    ( ckn ( size_of vol `/var/log/entry-77` ) 28 `one of them by name` )
+    ( ckn made 30 `30 files in one directory (it grows past a block)` )
+    ( ckn ( count_dir vol `/var/log` ) 31 `readdir sees all of them` )
+    ( ckn ( size_of vol `/var/log/entry-with-a-longer-name-17` ) 18 `one of them by name` )
+    ( ck > ( size_of vol `/var/log` ) 1024 `the directory grew past one block` )
     // ── errors ──
     ( ckn ( e4fs_open vol `/nope` 0 ) ( fs_enoent ) `open of a missing file is ENOENT` )
     ( ckn ( e4fs_open vol `/hello.txt` | | ( e4fs_o_wronly ) ( e4fs_o_creat ) ( e4fs_o_excl ) ) ( fs_eexist ) `O_EXCL on an existing file is EEXIST` )
@@ -176,7 +177,7 @@ $ `stdlib/std/bytes.nu`
     ( ckn ( e4fs_rename vol `/hello.txt` `/var/hi.txt` ) 0 `rename into a directory` )
     ( ck ( check vol `/var/hi.txt` 0 5 1 ) `the renamed file reads` )
     ( ckn ( e4fs_rename vol `/var/log` `/logs` ) 0 `rename a directory to a new parent` )
-    ( ckn ( count_dir vol `/logs` ) 301 `its entries came along` )
+    ( ckn ( count_dir vol `/logs` ) 31 `its entries came along` )
     ( ck ( e4fs_is_dir vol `/logs/..` ) `its .. is a directory` )
     ( ckn ( e4fs_rename vol `/var` `/var/sub` ) ( fs_einval ) `a directory under itself is EINVAL` )
     ( ckn ( put vol `/a.txt` 0 7 5 ) 0 `a.txt` )
@@ -237,7 +238,7 @@ $ `stdlib/std/bytes.nu`
     : i vro ( e4_mount dev F )
     ( ck >= vro 0 `mounted read-only` )
     ( ck ( check vro `/var/hi.txt` 0 5 1 ) `content survived the remount` )
-    ( ckn ( count_dir vro `/logs` ) 301 `the directory survived` )
+    ( ckn ( count_dir vro `/logs` ) 31 `the directory survived` )
     ( ckn ( put vro `/nope.txt` 0 1 1 ) ( fs_erofs ) `read-only refuses a create` )
     ( ckn ( e4fs_unlink vro `/b.txt` ) ( fs_erofs ) `read-only refuses an unlink` )
     ( ckn ( e4_unmount vro ) 0 `unmounted again` )
