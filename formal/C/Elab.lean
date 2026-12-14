@@ -1597,12 +1597,36 @@ def numIn (v : Option (List Nat)) (j : Nat) : Bool :=
 def sinkP (sm : Summary) (j : Nat) : Bool :=
   numIn (sm.val kSink) j || numIn (sm.val kKeeps) j
 
+/-- The summary's answers that say how a function's result may come from a
+    parameter: handed back as it was given (`ret_alias`, `retpass`,
+    `retptr`), lent from one (`lsrc`, `lkind`, `retlend`, `retpart`,
+    `retread`, `ret_borrow`), a closure or capture of one (`retclo`,
+    `retcap`, `retcloeff`), per call (`retdyn`), or a copy of its views
+    (`vcopies`). -/
+def staticDepKeys : List (List Nat) :=
+  [kRetAlias, [108, 115, 114, 99], kLkind, kRetlend, [114, 101, 116, 112, 97, 114, 116], kRetptr,
+   [114, 101, 116, 112, 97, 115, 115], [114, 101, 116, 114, 101, 97, 100], kRetdyn, kRetclo, [114, 101, 116, 99, 97, 112],
+   [114, 101, 116, 99, 108, 111, 101, 102, 102], [114, 101, 116, 95, 98, 111, 114, 114, 111, 119], [118, 99, 111, 112, 105, 101, 115]]
+
 /-- (AGORA-1270, the translator's `__static_view`) Does the result view
-    nothing the function was handed: `ret_unowned=1`, no `ret_owned`, and
-    the walk answered `rviews=:`, no parameter? (A global is a constant
-    from a literal: such a result is static text.) -/
+    nothing the function was handed: `ret_unowned=1`, no `ret_owned`, the
+    walk answered `rviews=:`, no parameter, and the summary records no way
+    the result may come from a parameter (`staticDepKeys`: a raw text
+    handed back as given has `rviews=:` too)? (A global is a constant from
+    a literal: such a result is static text.) -/
 def staticViewB (sm : Summary) : Bool :=
   (sm.val kRetOwned).isNone && sm.val kRetUnowned == some [49] && sm.val kRviews == some [58]
+    && staticDepKeys.all fun k => (sm.val k).isNone
+
+-- a literal handed back (`parse_err_msg`) is static text; a raw text
+-- handed back as given (`@ ident s x → s { ^ x }`) or lent from a
+-- parameter (`string_data`'s caller) is not, though its `rviews` is `:`
+example : staticViewB [enc "safe=1", enc "rviews=:", enc "ret_unowned=1", enc "body_done=1"] = true := by
+  decide +kernel
+example : staticViewB [enc "rviews=:", enc "ret_alias=0", enc "lsrc=0", enc "retptr=0",
+    enc "retpass=0", enc "ret_unowned=1", enc "lkind=1"] = false := by decide +kernel
+example : staticViewB [enc "rviews=:", enc "lsrc=0", enc "retlend=0", enc "ret_unowned=1"] = false := by
+  decide +kernel
 
 /-- Does `f` hand back a value that views what it was handed
     (`__borrowed`)? -/

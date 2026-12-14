@@ -687,12 +687,23 @@ $ `coreir.nu`
 
 // (AGORA-1270) Does `f`'s result view nothing it was handed: its summary
 // says `ret_unowned=1`, no `ret_owned`, and the walk answered `rviews=:`,
-// no parameter (an unanswered `rviews` is not taken). A global is a
-// constant from a literal, so such a result is static text.
+// no parameter (an unanswered `rviews` is not taken), and it records no
+// way the result may come from a parameter (`__static_dep_keys`): a raw
+// text handed back as it was given (`ret_alias`, `retpass`, `retptr`), or
+// lent from one (`lsrc`, `lkind`, `retlend`, `retpart`, …), has `rviews=:`
+// too. A global is a constant from a literal, so such a result is static
+// text. `staticViewB` in C/Elab.lean is the same test.
 @ __static_view TlMod m s f → b {
     ? ( __shas m f `ret_owned` ) { ^ F } {}
     ? ! ( __eq ( __sval m f `ret_unowned` `` ) `1` ) { ^ F } {}
-    ^ ( __eq ( __sval m f `rviews` `` ) `:` )
+    ? ! ( __eq ( __sval m f `rviews` `` ) `:` ) { ^ F } {}
+    : ( Vec String ) dk ( string_split ( string_from `ret_alias lsrc lkind retlend retpart retptr retpass retread retdyn retclo retcap retcloeff ret_borrow vcopies` ) ` ` )
+    : ~ i k 0
+    ~ < k ( vec_len [String] dk ) {
+        ? ( __shas m f ( string_data ( vec_at [String] dk k ) ) ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
 }
 
 // view_deps: what `f`'s result may view, as A2 dependencies: `^k` the
