@@ -872,6 +872,11 @@ theorem SK.ofStmt_sound {regs : Var → List Var} {fregs : Var → Option Var} :
       obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
       obtain ⟨h1, h2⟩ := ih' (by simp_wf; omega) hs
       exact ⟨by simp [SK.stmt, h1], h2⟩
+    | callc x c j σ zs s =>
+      unfold SK.ofStmt at h
+      obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
+      obtain ⟨h1, h2⟩ := ih' (by simp_wf; omega) hs
+      exact ⟨by simp [SK.stmt, h1], h2⟩
     | block s =>
       unfold SK.ofStmt at h
       obtain ⟨s', hs, rfl⟩ := Option.map_eq_some_iff.mp h
@@ -1215,6 +1220,18 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
         simp only [Bool.and_eq_true] at h
         obtain ⟨hw, hs⟩ := chunkB_sound h.1
         exact .letcall hf hw hs (ih h.2)
+    case callc x c j σ zs rs k =>
+      have h : (match P[σ]? with
+        | some sig => chunkB J cfg n A KA.toM (callcOps rv sig x zs rs) q B KB &&
+            embBX J P cfg own rv n (Γ.map XT.toM) (.scope x (.seq .skip k)) e B KB C KC.toM
+        | none => false) = true := h
+      cases hσ : P[σ]? with
+      | none => rw [hσ] at h; cases h
+      | some sig =>
+        rw [hσ, ← SM.sz_toM KB] at h
+        simp only [Bool.and_eq_true] at h
+        obtain ⟨hw, hs⟩ := chunkB_sound h.1
+        exact .callc hσ hw hs (ih h.2)
     case letChanNew qv kv p x el b =>
       have h : (chunkB J cfg n A KA.toM [.put qv, .put kv, .put p, .new x, .jpush x x] q B KB &&
           embBX J P cfg own rv n (Γ.map XT.toM)

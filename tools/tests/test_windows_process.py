@@ -114,6 +114,7 @@ class WindowsProcess(unittest.TestCase):
             second = subprocess.Popen([str(self.probe), 'hold', str(lock), str(self.probe), str(d),
                                        'b', 'a', '0', str(inherit)], env=self.env)
             time.sleep(1)
+            self.assertFalse((d / 'b.held').exists(), 'the second runner had the hold beside the first')
             self.assertFalse((d / 'b.start').exists(), 'the second build started beside the first')
         finally:
             first.kill()

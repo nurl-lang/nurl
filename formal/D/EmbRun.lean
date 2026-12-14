@@ -72,7 +72,17 @@ theorem SK.vars_sub : ∀ (s : SK), ∀ v ∈ s.vars, v ∈ s.stmt.vars := by
     · exact Or.inl (Or.inl h)
     · exact Or.inl (Or.inr h)
     · exact Or.inr (ih v h)
-  | mid x _ _ c k ih =>
+  | callc x c _ _ zs _ k ih =>
+    intro v hv
+    have h4 : v = x ∨ v = c ∨ v ∈ zs ∨ v ∈ k.vars := by simpa [SK.vars, or_assoc] using hv
+    have hk : v ∈ k.vars → v ∈ k.stmt.vars := ih v
+    simp only [SK.stmt, Stmt.vars, List.mem_append, List.mem_cons]
+    rcases h4 with h | h | h | h <;> simp [h, hk]
+  | wrapEnd hd rb b ih =>
+    intro v hv
+    have hb := ih v hv
+    cases rb <;> simp [SK.stmt, Stmt.vars, hb]
+  | mid x _ _ _ c k ih =>
     intro v hv
     simp only [SK.vars, SK.stmt, Stmt.vars, List.mem_append, List.mem_cons] at hv ⊢
     exact hv.imp id (fun h => Or.inr (ih v h))

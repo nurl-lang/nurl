@@ -109,6 +109,7 @@ theorem LowK.ne_none_of_noNormal {P : Prog} {own : Var → Bool} {rv : Var → O
   | iteT _ _ ih => intro h; exact ih (Bool.and_eq_true_iff.mp h).1
   | iteF _ _ ih => intro h; exact ih (Bool.and_eq_true_iff.mp h).2
   | letcall _ _ ih => exact ih
+  | callc _ _ ih => exact ih
   | loopRound _ _ _ ih => exact ih
   | seqX | whileX | blockX | exit | loopX => intro _; exact Option.some_ne_none _
   | _ => intro h; cases h
@@ -344,6 +345,13 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       rw [hf] at hf'; cases hf'
       have := (ih h2).pre hw hs
       simpa [callOps, List.append_assoc] using this
+  | callc hσ _ ih =>
+    intro Γ A C KA KC he; cases he with
+    | callc hσ' hw hs h2 =>
+      rw [hσ] at hσ'; cases hσ'
+      have := (ih h2).pre hw hs
+      simpa [callcOps, callOps, List.append_assoc] using this
+  | wrapEnd _ _ => intro Γ A C KA KC he; cases he
   | mid _ _ => intro Γ A C KA KC he; cases he
   | dtor _ _ => intro Γ A C KA KC he; cases he
   | block _ ih =>

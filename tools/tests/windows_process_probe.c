@@ -266,7 +266,12 @@ int main(int argc, char **argv) {
      * <dir> <tag> <other> <ms>`, tied (a kill-on-close job) when <inherit>
      * is 1. The moment the hold is had, before the build starts, it writes
      * <dir>/<tag>.start with whether the build <other> (its <dir>/<other>.pid)
-     * runs at that instant (no wait: an overlap of any length is caught).
+     * still runs. A process killed with its job closes its handles, the
+     * inherited hold among them, before its process object is signalled:
+     * the hold can be had while the other build is already past its last
+     * instruction and only being torn down. So "runs" waits up to 2 s for
+     * that teardown to end; the control's build sleeps 60 s and is still
+     * caught running.
      * `fakelake` stands in for lake: it writes its own pid to <dir>/<tag>.pid
      * and sleeps <ms>. */
     if (argc == 9 && !strcmp(argv[1], "hold")) {
@@ -276,6 +281,12 @@ int main(int argc, char **argv) {
         {
             char path[MAX_PATH + 64];
             int running = 0;
+            /* the hold had, before the wait below: <dir>/<tag>.held, so an
+             * early hold is seen at once, not after the wait */
+            snprintf(path, sizeof path, "%s\\%s.held", argv[4], argv[5]);
+            FILE *hf = fopen(path, "wb");
+            check(hf != NULL, "cannot write the held file");
+            check(fclose(hf) == 0, "cannot close the held file");
             snprintf(path, sizeof path, "%s\\%s.pid", argv[4], argv[6]);
             FILE *o = fopen(path, "rb");
             if (o) {
@@ -283,7 +294,7 @@ int main(int argc, char **argv) {
                 if (fscanf(o, "%lu", &pid) == 1) {
                     HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)pid);
                     if (h) {
-                        running = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+                        running = WaitForSingleObject(h, 2000) == WAIT_TIMEOUT;
                         CloseHandle(h);
                     }
                 }

@@ -294,7 +294,10 @@ def SK.ren (β : Var → Var) : SK → SK
   | .ite c a b => .ite (c.rename β) (a.ren β) (b.ren β)
   | .while c s => .while (c.rename β) (s.ren β)
   | .letcall x f args rs k => .letcall (β x) f (args.map β) (rs.map β) (k.ren β)
-  | .mid x fn M c k => .mid (β x) fn M (c.rename β) (k.ren β)
+  | .callc x c j σ zs rs k => .callc (β x) (β c) j σ (zs.map β) (rs.map β) (k.ren β)
+  | .mid x fn M w c k =>
+      .mid (β x) fn M (w.map (fun hp => (hp.1.map β, β hp.2))) (c.rename β) (k.ren β)
+  | .wrapEnd hd rb b => .wrapEnd (hd.map β) (rb.map β) (b.ren β)
   | .dtor M c k => .dtor M (c.rename β) (k.ren β)
   | .block s => .block (s.ren β)
   | .exit n => .exit n
@@ -343,6 +346,10 @@ theorem SK.stmt_ren (β : Var → Var) : ∀ s : SK, (s.ren β).stmt = s.stmt.re
         | succ _ =>
           simp only [SK.ren, SK.stmt, Stmt.rename]
           rw [← fold_ren]; simp [Stmt.rename, Rhs.rename, ih]
+  | mid x fn M w c k ih =>
+    rcases w with _ | ⟨h, p⟩ <;> simp_all [SK.ren, SK.stmt, callWrap, Stmt.rename]
+  | wrapEnd hd rb b ih =>
+    rcases rb with _ | p <;> simp_all [SK.ren, SK.stmt, Stmt.rename]
   | _ => simp_all [SK.ren, SK.stmt, Stmt.rename, Rhs.rename, Expr.rename, Lend.rhs_ren, Make.rhs_ren, DtorC.stmt_ren]
 
 theorem SK.vars_ren (β : Var → Var) : ∀ s : SK, (s.ren β).vars = s.vars.map β := by
@@ -355,6 +362,10 @@ theorem SK.ovars_ren (P : Prog) (β : Var → Var) :
   intro s
   induction s with
   | letcall x f args rs k ih =>
+    simp only [SK.ren, SK.ovars, ih, List.map_cons, List.map_append]
+    congr 2
+    split <;> simp [sinkArgs_map]
+  | callc x c j σ zs rs k ih =>
     simp only [SK.ren, SK.ovars, ih, List.map_cons, List.map_append]
     congr 2
     split <;> simp [sinkArgs_map]
@@ -459,10 +470,41 @@ theorem SK.CallsHl.ren {β : Var → Var} (hβ : D.SlotInj β) {P : Prog} {S R :
       · obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm
         exact (hio a0 h0).2 (hβ _ _ he ▸ hv0)
     · obtain ⟨r0, h0, rfl⟩ := List.mem_map.mp hr; exact List.mem_map_of_mem (hR r0 h0)
-  | .mid x _ _ _ k, _, ⟨h1, h2, h3⟩ =>
+  | .callc x c j σ zs rs k, hl, h => by
+    obtain ⟨hxh, ⟨sig, hσ, ho, hsk, hio⟩, hlen, hn, hR, hk⟩ := h
+    refine ⟨fun hm => by obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact hxh (hβ _ _ he ▸ hv0),
+      ⟨sig, hσ, by rw [hown]; exact ho, fun a ha => ?_, fun a ha => ?_⟩,
+      by simp [hlen], nodup_map_inj hβ hn, fun r hr => ?_, SK.CallsHl.ren hβ hown hk⟩
+    · rw [sinkArgs_map] at ha
+      obtain ⟨a0, h0, rfl⟩ := List.mem_map.mp ha
+      rw [hown]; exact hsk a0 h0
+    · rw [inoutArgsK_map] at ha
+      obtain ⟨a0, h0, rfl⟩ := List.mem_map.mp ha
+      refine ⟨fun haS => ?_, fun hm => ?_⟩
+      · obtain ⟨s0, hs0, he⟩ := List.mem_map.mp haS
+        rw [hown]; exact (hio a0 h0).1 (hβ _ _ he ▸ hs0)
+      · obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm
+        exact (hio a0 h0).2 (hβ _ _ he ▸ hv0)
+    · obtain ⟨r0, h0, rfl⟩ := List.mem_map.mp hr; exact List.mem_map_of_mem (hR r0 h0)
+  | .mid x _ _ w _ k, _, ⟨h1, h2, h3, h4⟩ =>
     ⟨by rw [hown]; exact h1, fun hm => by
       obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact h2 (hβ _ _ he ▸ hv0),
-     SK.CallsHl.ren hβ hown h3⟩
+     SK.CallsHl.ren hβ hown h3, fun hd q hw hq => by
+      rcases w with _ | ⟨hd0, q0⟩
+      · cases hw
+      · simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hw
+        obtain ⟨-, rfl⟩ := hw
+        obtain ⟨s0, hs0, he⟩ := List.mem_map.mp hq
+        exact h4 hd0 q0 rfl (hβ _ _ he ▸ hs0)⟩
+  | .wrapEnd _ rb b, _, ⟨h1, h2⟩ =>
+    ⟨fun q hr hq => by
+      rcases rb with _ | q0
+      · cases hr
+      · simp only [Option.map_some, Option.some.injEq] at hr
+        subst hr
+        obtain ⟨s0, hs0, he⟩ := List.mem_map.mp hq
+        exact h1 q0 rfl (hβ _ _ he ▸ hs0),
+     SK.CallsHl.ren hβ hown h2⟩
   | .assignExpr x _, _, ⟨h1, h2⟩ =>
     ⟨by show own' (β x) = false; rw [hown]; exact h1, fun hm => by
       obtain ⟨v0, hv0, he⟩ := List.mem_map.mp hm; exact h2 (hβ _ _ he ▸ hv0)⟩
@@ -612,6 +654,8 @@ theorem EmbE.ren {β γ : Nat → Nat} (h : Bij β γ) {J : Bool} {P : Prog} {cf
   | loop hl hw _ ih => exact .loop hl.ren hw.ren ih
   | letcall hf hw hs _ ih =>
     exact .letcall hf hw.ren (by rw [callOps_ren hrv]; exact hs.ren h) ih
+  | callc hσ hw hs _ ih =>
+    exact .callc hσ hw.ren (by unfold callcOps at hs ⊢; rw [callOps_ren hrv]; exact hs.ren h) ih
   | block _ ih => exact .block ih
   | exit ht ha hw hs =>
     refine .exit (by rw [tgt_ren, ht]; rfl) ha.ren hw.ren ?_
@@ -876,7 +920,13 @@ theorem SK.stmt_ren_congr {β σ : Var → Var} :
     simp only [SK.stmt, Stmt.rename, Stmt.vars, List.mem_append, List.mem_cons] at h ⊢
     rw [h x (.inl (.inl rfl)), List.map_congr_left (fun v hv => h v (.inl (.inr hv))),
       ih hm (fun v hv => h v (.inr hv))]
+  | callc x c _ _ zs _ k ih =>
+    intro hm h
+    simp only [SK.stmt, Stmt.rename, Stmt.vars, List.mem_append, List.mem_cons] at h ⊢
+    rw [h x (by simp), h c (by simp), List.map_congr_left (fun v hv => h v (by simp [hv])),
+      ih hm (fun v hv => h v (by simp [hv]))]
   | mid => intro hm; exact hm.elim
+  | wrapEnd => intro hm; exact hm.elim
   | dtor => intro hm; exact hm.elim
   | chanNewMid => intro hm; exact hm.elim
   | letChanNew q k p x _ s ih =>

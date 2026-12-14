@@ -305,6 +305,15 @@ theorem InvAt.rbind {P : Prog} {m : Mem} {p : Var} {s : Stmt} (h : InvAt P m (.r
   | sub hw _ _ ih => exact ih hs (hi.weaker hw)
   | _ => cases hs
 
+theorem InvAt.frozen {P : Prog} {m : Mem} {z io : List Var} {s : Stmt}
+    (h : InvAt P m (.frozen z io s)) : InvAt P m s := by
+  obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
+  generalize hs : Stmt.frozen z io s = s0 at ht hi
+  induction ht with
+  | frozen hb hz _ _ => cases hs; exact ⟨_, _, _, _, hb, hi.frozenIn hz⟩
+  | sub hw _ _ ih => exact ih hs (hi.weaker hw)
+  | _ => cases hs
+
 theorem InvAt.block {P : Prog} {m : Mem} {s : Stmt} (h : InvAt P m (.block s)) : InvAt P m s := by
   obtain ⟨_, Γ, F, Δ, ht, hi⟩ := h
   generalize hs : Stmt.block s = s0 at ht hi

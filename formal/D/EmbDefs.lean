@@ -239,6 +239,15 @@ def DtorC.stmt {x : Var} : DtorC x → Stmt
   | .scopeD f b => .scopeD x f b
   | .unw c => .seq c.stmt .panic
 
+/-- What a call in flight runs inside, around the callee's frames
+    (AGORA-1248): nothing for a direct call (`letcall`, `none`); A2's
+    `.frozen held []` and the receiver's `.rbind p` for a call through a
+    closure package (`callc`, `some (held, p)`). The call returns when the
+    callee's frames are done; the wrapper then closes as `SK.wrapEnd`. -/
+def callWrap : Option (List Var × Var) → Stmt → Stmt
+  | none, c => c
+  | some (h, p), c => .frozen h [] (.rbind p c)
+
 /-- A body with branches, loops and calls, and a call in flight. -/
 inductive SK where
   | skip
@@ -261,7 +270,20 @@ inductive SK where
   | ite (c : Expr) (a b : SK)
   | while (c : Expr) (body : SK)
   | letcall (x : Var) (f : Nat) (args rs : List Var) (k : SK)
-  | mid (x : Var) (fn : Fn) (M : Mem) (c : Stmt) (k : SK)
+  /-- a call through a closure package (A2's `callc`, AGORA-1248): `x` takes
+      the result of the code at index `j` of the package `c` holds, called
+      with `c`'s environment as its receiver and `zs` after it; its interface
+      is `P[σ]`. `rs` are the registers the `sink` arguments among `zs` are
+      loaded into, as `letcall`'s. The captures are `inp`/`inout`, never
+      `sink` (`CapsOK`), so the interface says every hand-over. -/
+  | callc (x c : Var) (j σ : Nat) (zs rs : List Var) (k : SK)
+  | mid (x : Var) (fn : Fn) (M : Mem) (w : Option (List Var × Var)) (c : Stmt) (k : SK)
+  /-- A closure call that has returned, its wrapper still closing
+      (AGORA-1248): the receiver binding, then the frozen frame. These
+      are A2's bookkeeping with nothing of the binary behind them, so
+      they emit nothing; what runs inside (a destructor reaped as the
+      callee ended) is the body `b`'s. -/
+  | wrapEnd (hd : List Var) (rb : Option Var) (b : SK)
   | dtor (M : Mem) (c : Stmt) (k : SK)
   | block (body : SK)
   | exit (n : Nat)
@@ -331,7 +353,9 @@ def SK.stmt : SK → Stmt
   | .ite c a b => .ite c a.stmt b.stmt
   | .while c s => .while c s.stmt
   | .letcall x f args _ k => .letcall x f args k.stmt
-  | .mid x _ _ c k => .scope x (.seq c k.stmt)
+  | .callc x c j σ zs _ k => .callc x c j σ zs k.stmt
+  | .mid x _ _ w c k => .scope x (.seq (callWrap w c) k.stmt)
+  | .wrapEnd hd rb b => .frozen hd [] (match rb with | some p => .rbind p b.stmt | none => b.stmt)
   | .dtor _ c k => .seq c k.stmt
   | .block s => .block s.stmt
   | .exit n => .exit n
@@ -376,7 +400,9 @@ def SK.noMid : SK → Prop
   | .ite _ a b => a.noMid ∧ b.noMid
   | .while _ s => s.noMid
   | .letcall _ _ _ _ k => k.noMid
-  | .mid _ _ _ _ _ => False
+  | .callc _ _ _ _ _ _ k => k.noMid
+  | .mid _ _ _ _ _ _ => False
+  | .wrapEnd _ _ _ => False
   | .dtor _ _ _ => False
   | .block s => s.noMid
   | .exit _ => True
@@ -505,6 +531,7 @@ def SK.ofStmt (regs : Var → List Var) (fregs : Var → Option Var) : Stmt → 
   | .scope x s => (SK.ofStmt regs fregs s).map (.scope x)
   | .rbind p s => (SK.ofStmt regs fregs s).map (.rbind p)
   | .letcall x f args s => (SK.ofStmt regs fregs s).map (.letcall x f args (regs x))
+  | .callc x c j σ zs s => (SK.ofStmt regs fregs s).map (.callc x c j σ zs (regs x))
   | .block s => (SK.ofStmt regs fregs s).map .block
   | .exit n => some (.exit n)
   | .assign x (.expr e) => some (.assignExpr x e)
@@ -753,6 +780,13 @@ def callOps (rv : Var → Option Var) (fn : Fn) (x : Var) (args rs : List Var) :
   loadsR fn.params args rs ++ (sinksR fn.params args rs ++
     .panicPt :: (resOpsO rv fn.resOwn x ++ resJ fn.resOwn x))
 
+/-- The ideal chunk of a call through a closure package (AGORA-1248): a
+    call's, over its interface `sig`'s parameters after the receiver (the
+    receiver is `inp` and a capture never `sink`, so the code's own
+    parameter list hands over the same, `callc_hand`). -/
+def callcOps (rv : Var → Option Var) (sig : Fn) (x : Var) (zs rs : List Var) : List D.JOp :=
+  callOps rv { sig with params := sig.params.tail } x zs rs
+
 /-- The ideal chunk of a free: the slot's block handed over through the
     register `r`, as a `sink` argument's (`loadsR`, `sinksR`). -/
 def freeOps (x r : Var) : List D.JOp := [.read x, .copy r x, .off x, .sink r, .off r]
@@ -804,6 +838,7 @@ def SK.noNormal : SK → Bool
   | .letMake _ _ s => s.noNormal
   | .letVar _ _ s => s.noNormal
   | .letcall _ _ _ _ k => k.noNormal
+  | .callc _ _ _ _ _ _ k => k.noNormal
   | .letChanNew _ _ _ _ _ s => s.noNormal
   | .letChanSend _ _ _ s => s.noNormal
   | .letChanRecv _ _ _ s => s.noNormal
@@ -898,6 +933,11 @@ inductive EmbE (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Va
       P[f]? = some fn → Walk cfg A q B → ShRun J KA (callOps rv fn x args rs) q KB →
       EmbE J P cfg own rv Γ (.scope x (.seq .skip k)) B KB C KC →
       EmbE J P cfg own rv Γ (.letcall x f args rs k) A KA C KC
+  | callc {Γ : XS} {x c : Var} {j σ : Nat} {zs rs : List Var} {k : SK} {sig : Fn}
+      {A B C : Nat × Nat} {KA KB KC : SZ} {q : List D.JOp} :
+      P[σ]? = some sig → Walk cfg A q B → ShRun J KA (callcOps rv sig x zs rs) q KB →
+      EmbE J P cfg own rv Γ (.scope x (.seq .skip k)) B KB C KC →
+      EmbE J P cfg own rv Γ (.callc x c j σ zs rs k) A KA C KC
   /-- a block: its end is where an exit of it lands -/
   | block {Γ : XS} {s : SK} {A C : Nat × Nat} {KA KC : SZ} :
       EmbE J P cfg own rv (⟨C, KC, []⟩ :: Γ) s A KA C KC →
@@ -1174,6 +1214,12 @@ def embBX (J : Bool) (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var →
         chunkB J cfg n A KA (callOps rv fn x args rs) q B KB &&
           embBX J P cfg own rv n Γ (.scope x (.seq .skip k)) e B KB C KC
       | none => false
+    | .callc x _ _ σ zs rs k =>
+      match P[σ]? with
+      | some sig =>
+        chunkB J cfg n A KA (callcOps rv sig x zs rs) q B KB &&
+          embBX J P cfg own rv n Γ (.scope x (.seq .skip k)) e B KB C KC
+      | none => false
     | .letChanNew qv k p x _ s =>
       chunkB J cfg n A KA [.put qv, .put k, .put p, .new x, .jpush x x] q B KB &&
         embBX J P cfg own rv n Γ (.scope qv (.scope k (.scope p (.scope x s)))) e B KB C KC
@@ -1275,7 +1321,9 @@ def SK.vars : SK → List Var
   | .ite _ a b => a.vars ++ b.vars
   | .while _ s => s.vars
   | .letcall x _ args _ k => x :: (args ++ k.vars)
-  | .mid x _ _ _ k => x :: k.vars
+  | .callc x c _ _ zs _ k => x :: c :: (zs ++ k.vars)
+  | .mid x _ _ _ _ k => x :: k.vars
+  | .wrapEnd _ _ b => b.vars
   | .dtor _ _ k => k.vars
   | .block s => s.vars
   | .exit _ => []
@@ -1319,7 +1367,12 @@ def SK.ovars (P : Prog) : SK → List Var
       x :: ((match P[f]? with
         | some fn => sinkArgs fn.params args
         | none => args) ++ k.ovars P)
-  | .mid x _ _ _ k => x :: k.ovars P
+  | .callc x _ _ σ zs _ k =>
+      x :: ((match P[σ]? with
+        | some sig => sinkArgs sig.params.tail zs
+        | none => zs) ++ k.ovars P)
+  | .mid x _ _ _ _ k => x :: k.ovars P
+  | .wrapEnd _ _ b => b.ovars P
   | .dtor _ _ k => k.ovars P
   | .block s => s.ovars P
   | .exit _ => []
@@ -1346,7 +1399,7 @@ theorem SK.ovars_sub (P : Prog) : ∀ (s : SK), ∀ v ∈ s.ovars P, v ∈ s.var
     simp only [SK.ovars, SK.vars, List.mem_append] at h ⊢
     exact h.imp (SK.ovars_sub P a v) (SK.ovars_sub P b v)
   | .letNew x _ s, v, h | .letExpr x _ s, v, h | .letLend x _ s, v, h | .scope x s, v, h
-  | .rbind x s, v, h | .mid x _ _ _ s, v, h => by
+  | .rbind x s, v, h | .mid x _ _ _ _ s, v, h => by
     simp only [SK.ovars, SK.vars, List.mem_cons] at h ⊢
     exact h.imp id (SK.ovars_sub P s v)
   | .letMake x mk s, v, h | .letdMake x _ mk s, v, h => by
@@ -1362,11 +1415,17 @@ theorem SK.ovars_sub (P : Prog) : ∀ (s : SK), ∀ v ∈ s.ovars P, v ∈ s.var
   | .ite _ a b, v, h => by
     simp only [SK.ovars, SK.vars, List.mem_append] at h ⊢
     exact h.imp (SK.ovars_sub P a v) (SK.ovars_sub P b v)
-  | .while _ s, v, h | .dtor _ _ s, v, h | .block s, v, h | .loop s, v, h =>
+  | .while _ s, v, h | .dtor _ _ s, v, h | .block s, v, h | .loop s, v, h | .wrapEnd _ _ s, v, h =>
     SK.ovars_sub P s v h
   | .letcall x f args _ k, v, h => by
     simp only [SK.ovars, SK.vars, List.mem_cons, List.mem_append] at h ⊢
     refine h.imp id (Or.imp ?_ (SK.ovars_sub P k v))
+    split
+    · exact sinkArgs_sub
+    · exact id
+  | .callc x c _ σ zs _ k, v, h => by
+    simp only [SK.ovars, SK.vars, List.mem_cons, List.mem_append] at h ⊢
+    refine h.imp id (fun h' => .inr (h'.imp ?_ (SK.ovars_sub P k v)))
     split
     · exact sinkArgs_sub
     · exact id
@@ -1394,7 +1453,7 @@ def SK.hlVars : SK → List Var
   | .chanNewMid _ _ _ _ x el _ _ s => if el.isHeapless then x :: s.hlVars else s.hlVars
   | .scope _ s | .rbind _ s | .while _ s | .block s | .loop s
   | .letNew _ _ s | .letExpr _ _ s | .letLend _ _ s | .letMake _ _ s
-  | .letVar _ _ s | .letcall _ _ _ _ s | .mid _ _ _ _ s | .dtor _ _ s
+  | .letVar _ _ s | .letcall _ _ _ _ s | .callc _ _ _ _ _ _ s | .mid _ _ _ _ _ s | .wrapEnd _ _ s | .dtor _ _ s
   | .letChanSend _ _ _ s | .letChanRecv _ _ _ s | .letChanClose _ _ s
   | .letdMake _ _ _ s | .letdVar _ _ _ s | .scopeD _ _ s => s.hlVars
   | _ => []
@@ -1427,7 +1486,23 @@ def SK.callsHlB (P : Prog) (S R : List Var) (own : Var → Bool) (hl : List Var)
        | none => false) &&
         rs.length == args.length && decide rs.Nodup && rs.all (fun r => R.contains r) &&
         k.callsHlB P S R own hl
-  | .mid x fn _ _ k => own x == fn.resOwn && !hl.contains x && k.callsHlB P S R own hl
+  | .callc x _ _ σ zs rs k =>
+      !hl.contains x &&
+      (match P[σ]? with
+       | some sig => own x == sig.resOwn &&
+           (sinkArgs sig.params.tail zs).all own &&
+           (inoutArgsK sig.params.tail zs).all (fun a => (!S.contains a || own a) && !hl.contains a)
+       | none => false) &&
+        rs.length == zs.length && decide rs.Nodup && rs.all (fun r => R.contains r) &&
+        k.callsHlB P S R own hl
+  | .mid x fn _ w _ k => own x == fn.resOwn && !hl.contains x && k.callsHlB P S R own hl &&
+      (match w with
+       | some (_, q) => !S.contains q
+       | none => true)
+  | .wrapEnd _ rb b =>
+      (match rb with
+       | some q => !S.contains q
+       | none => true) && b.callsHlB P S R own hl
   | .dtor _ _ k => k.callsHlB P S R own hl
   | .block s => s.callsHlB P S R own hl
   | .exit _ => true

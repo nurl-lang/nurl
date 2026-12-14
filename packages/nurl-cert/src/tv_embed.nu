@@ -214,6 +214,7 @@ $ `tv_core.nu`
 : i TC_CHANCLOSE 36
 : i TC_LETD 37
 : i TC_SLIT 38
+: i TC_CALLC 39
 
 // Node `n`'s constructor, as one of `TC_*`.
 @ __te_code TeTerm tm i n → i {
@@ -273,6 +274,7 @@ $ `tv_core.nu`
         ? == c1 119 { = code TC_WHILE = w `.while` } {}
         ? == c1 98 { = code TC_BLOCK = w `.block` } {}
         ? & == c1 112 == c2 97 { = code TC_PANIC = w `.panic` } {}
+        ? & == c1 99 == c2 97 { = code TC_CALLC = w `.callc` } {}
     } {}
     ? == m 7 {
         ? == c1 97 { = code TC_ASSIGN = w `.assign` } {}
@@ -404,13 +406,14 @@ $ `tv_core.nu`
     : ( Slice u ) w3 ( slice_of_str `.letcall ` )
     : ( Slice u ) w4 ( slice_of_str `.assign ` )
     : ( Slice u ) w5 ( slice_of_str `.letd ` )
+    : ( Slice u ) w6 ( slice_of_str `.callc ` )
     : ~ i n 0
     : ~ i k a
     ~ < k z {
         ? == ( slice_byte t k ) 46 {
             : i c ( slice_byte t + k 1 )
-            ? | | == c 115 == c 108 == c 97 {
-                ? | | | | ( __te_word_at t k w1 ) ( __te_word_at t k w2 ) ( __te_word_at t k w3 ) ( __te_word_at t k w4 ) ( __te_word_at t k w5 ) {
+            ? | | | == c 115 == c 108 == c 97 == c 99 {
+                ? | | | | | ( __te_word_at t k w1 ) ( __te_word_at t k w2 ) ( __te_word_at t k w3 ) ( __te_word_at t k w4 ) ( __te_word_at t k w5 ) ( __te_word_at t k w6 ) {
                     = n + n 1
                     ? > n lim { ^ T } {}
                 } {}
@@ -463,7 +466,9 @@ $ `tv_core.nu`
 // the scan: 0 nothing it looks at; 1 a statement `SK.ofStmt` has no form
 // for; 2 `.push`, a statement if two numbers follow (one: an `.edit`'s
 // operation, met after its `.edit`); 3 `.letv`; 4 `.assign`; 5 `.edit`
-// (`SK.edit`, its record an assignment's), `.free` (`SK.free`) too. The
+// (`SK.edit`, its record an assignment's), `.free` (`SK.free`) too; 6
+// `.letd`; 7 `.callc` (`SK.callc`, its record a call's; `.callcE`, the
+// environment handed over, has no form and is 1, AGORA-1248). The
 // names are A2's statements' (A2/Syntax.lean) that no other constructor a body holds
 // shares (an expression's, a type's, an edit's, a mode's): `push` alone
 // does, hence 2.
@@ -485,7 +490,7 @@ $ `tv_core.nu`
     ? == m 6 {
         ? & == c1 115 == c2 99 { ^ ? ( __te_at t k `.scope` ) 1 0 } {}
         ? & == c1 114 == c2 98 { ^ ? ( __te_at t k `.rbind` ) 1 0 } {}
-        ? & == c1 99 == c2 97 { ^ ? ( __te_at t k `.callc` ) 1 0 } {}
+        ? & == c1 99 == c2 97 { ^ ? ( __te_at t k `.callc` ) 7 0 } {}
         ? & == c1 116 == c2 97 { ^ ? ( __te_at t k `.takeB` ) 1 0 } {}
         ^ 0
     } {}
@@ -566,7 +571,7 @@ $ `tv_core.nu`
             : ~ i e + k 1
             ~ & < e z ! ( __te_punct ( slice_byte t e ) ) { = e + e 1 }
             : i kind ( __te_tag_kind t k - e k )
-            : i w ? | == kind 3 == kind 6 TE_LB_LET ? | == kind 4 == kind 5 TE_LB_ASSIGN ? & == - e k 4 ( __te_at t k `.seq` ) TE_LB_SEQ ? & == - e k 8 ( __te_at t k `.letcall` ) TE_LB_CALL 0
+            : i w ? | == kind 3 == kind 6 TE_LB_LET ? | == kind 4 == kind 5 TE_LB_ASSIGN ? & == - e k 4 ( __te_at t k `.seq` ) TE_LB_SEQ ? & == - e k 8 ( __te_at t k `.letcall` ) TE_LB_CALL ? == kind 7 TE_LB_CALL 0
             ? > w 0 {
                 = lb + lb w
                 ? > lb TE_REC_MAX { ^ ( string_from `its record is too long to state` ) } {}
@@ -708,6 +713,9 @@ $ `tv_core.nu`
 : i SKN_LETDMAKE 24
 // destructor variable binding (`SK.letdVar x f y body`): `y` = source var (AGORA-1245)
 : i SKN_LETDVAR 25
+// call through a closure package (`SK.callc x c j σ zs rs body`, AGORA-1248):
+// `y` = the package, `f` = the interface σ, `args` = zs
+: i SKN_CALLC 26
 
 // The body's nodes. A binding's body is a `scope` node of its variable (a
 // call's, a scope over `seq skip k`), as `D.Tie.embBX` reads it.
@@ -1029,6 +1037,31 @@ $ `tv_core.nu`
         : i sc ( __te_sk_node sk SKN_SCOPE x 0 0 ( vec_new [i] ) sq -1 )
         ^ ( __te_sk_node sk SKN_LETCALL x 0 f args sc -1 )
     } {}
+    ? == c TC_CALLC {
+        // `.callc x c j σ zs s`: as a call's, keyed on the interface σ
+        // (AGORA-1248; `.callcE`, the environment handed over, stays unread)
+        : i x ( __te_num tm ( __te_kid tm n 1 ) )
+        : i pk ( __te_num tm ( __te_kid tm n 2 ) )
+        : i sg ( __te_num tm ( __te_kid tm n 4 ) )
+        : i al ( __te_kid tm n 5 )
+        ? | | | < x 0 < pk 0 < sg 0 < al 0 { ^ ( __te_sk_fail sk ( string_from `a closure call that does not read` ) ) } {}
+        : ( Vec i ) args ( vec_new [i] )
+        : ( Vec i ) ak ( __te_kids tm al )
+        : i na ( vec_len [i] ak )
+        : ~ i j 0
+        ~ < j na {
+            : i v ( __te_num tm ( vec_at [i] ak j ) )
+            ? < v 0 { ^ ( __te_sk_fail sk ( string_from `a closure call that does not read` ) ) } {}
+            ( vec_push [i] args v )
+            = j + j 1
+        }
+        : i s ( __te_sk_of tm sk ( __te_kid tm n 6 ) )
+        ? < s 0 { ^ -1 } {}
+        : i sk0 ( __te_sk_node sk SKN_SKIP 0 0 0 ( vec_new [i] ) -1 -1 )
+        : i sq ( __te_sk_node sk SKN_SEQ 0 0 0 ( vec_new [i] ) sk0 s )
+        : i sc ( __te_sk_node sk SKN_SCOPE x 0 0 ( vec_new [i] ) sq -1 )
+        ^ ( __te_sk_node sk SKN_CALLC x pk sg args sc -1 )
+    } {}
     ? == c TC_EXIT {
         : i k ( __te_num tm ( __te_kid tm n 1 ) )
         ? < k 0 { ^ ( __te_sk_fail sk ( string_from `an exit that does not read` ) ) } {}
@@ -1085,7 +1118,7 @@ $ `tv_core.nu`
     ? | | == k SKN_EXIT == k SKN_LOOP == k SKN_PANIC { ^ T } {}
     ? == k SKN_SEQ { ^ | ( __te_no_normal sk ( vec_at [i] . sk a n ) ) ( __te_no_normal sk ( vec_at [i] . sk b n ) ) } {}
     ? == k SKN_ITE { ^ & ( __te_no_normal sk ( vec_at [i] . sk a n ) ) ( __te_no_normal sk ( vec_at [i] . sk b n ) ) } {}
-    ? | | | | | | | | | | | == k SKN_SCOPE == k SKN_LETNEW == k SKN_LETEXPR == k SKN_LETMAKE == k SKN_LETVAR == k SKN_LETCALL == k SKN_LETCHANNEW == k SKN_LETCHANSEND == k SKN_LETCHANRECV == k SKN_LETCHANCLOSE == k SKN_LETDMAKE == k SKN_LETDVAR {
+    ? | | | | | | | | | | | == k SKN_SCOPE == k SKN_LETNEW == k SKN_LETEXPR == k SKN_LETMAKE == k SKN_LETVAR | == k SKN_LETCALL == k SKN_CALLC == k SKN_LETCHANNEW == k SKN_LETCHANSEND == k SKN_LETCHANRECV == k SKN_LETCHANCLOSE == k SKN_LETDMAKE == k SKN_LETDVAR {
         ^ ( __te_no_normal sk ( vec_at [i] . sk a n ) )
     } {}
     ^ F
@@ -2230,6 +2263,19 @@ $ `tv_core.nu`
     ? >= bb 0 { ( __te_sk_hl_vars sk bb out ) } {}
 }
 
+// A call node's parameters' flags from the program's table `tab`: its
+// callee's, or, for a call through a closure package (`SKN_CALLC`), its
+// interface's after the receiver (`sig.params.tail`, AGORA-1248).
+@ __te_psig ( Vec ( Vec b ) ) tab i kind i f → ( Vec b ) {
+    : ( Vec b ) o ( vec_new [b] )
+    ? | < f 0 >= f ( vec_len [( Vec b )] tab ) { ^ o } {}
+    : ( Vec b ) v ( vec_at [( Vec b )] tab f )
+    : i n ( vec_len [b] v )
+    : ~ i k ? == kind SKN_CALLC 1 0
+    ~ < k n { ( vec_push [b] o ( vec_at [b] v k ) ) = k + k 1 }
+    ^ o
+}
+
 // Whether `v` is in `D.Tie.SK.vars` of subtree `n`.
 @ __te_sk_has_var TeSk sk i n i v → b {
     ? < n 0 { ^ F } {}
@@ -2239,7 +2285,8 @@ $ `tv_core.nu`
     } {}
     ? & | | | | | | | == k SKN_LETVAR == k SKN_ASGV == k SKN_PUSH == k SKN_EDIT == k SKN_LETCHANSEND == k SKN_LETCHANRECV == k SKN_LETCHANCLOSE == k SKN_LETDVAR == ( vec_at [i] . sk y n ) v { ^ T } {}
     ? & == k SKN_LETCHANSEND == ( vec_at [i] . sk f n ) v { ^ T } {}
-    ? | | | | == k SKN_LETCALL == k SKN_EDIT == k SKN_LETMAKE == k SKN_LETCHANNEW == k SKN_LETDMAKE {
+    ? & == k SKN_CALLC == ( vec_at [i] . sk y n ) v { ^ T } {}
+    ? | | | | | == k SKN_LETCALL == k SKN_CALLC == k SKN_EDIT == k SKN_LETMAKE == k SKN_LETCHANNEW == k SKN_LETDMAKE {
         ? ( __te_has ( vec_at [( Vec i )] . sk args n ) v ) { ^ T } {}
     } {}
     : i a ( vec_at [i] . sk a n )
@@ -2336,14 +2383,14 @@ $ `tv_core.nu`
         ? | & ( __te_has . c own y ) ! ( __te_has . c own x ) ( __te_has hl x ) { ^ F } {}
         ^ ( __te_calls_hl_ok c sk a rr hl )
     } {}
-    ? == k SKN_LETCALL {
+    ? | == k SKN_LETCALL == k SKN_CALLC {
         ? ( __te_has hl x ) { ^ F } {}
         : i f ( vec_at [i] . sk f n )
         ? | < f 0 >= f ( vec_len [b] . c fres ) { ^ F } {}
         ? != ( __te_has . c own x ) ( vec_at [b] . c fres f ) { ^ F } {}
         : ( Vec i ) cargs ( vec_at [( Vec i )] . sk args n )
-        : ( Vec b ) csink ( vec_at [( Vec b )] . c fsink f )
-        : ( Vec b ) cinp ( vec_at [( Vec b )] . c finp f )
+        : ( Vec b ) csink ( __te_psig . c fsink k f )
+        : ( Vec b ) cinp ( __te_psig . c finp k f )
         : i nca ( vec_len [i] cargs )
         : ~ i p0 0
         ~ & < p0 nca < p0 ( vec_len [b] csink ) {
@@ -2466,7 +2513,7 @@ $ `tv_core.nu`
     } {}
     // a call
     : i f ( vec_at [i] . sk f n )
-    : ( Vec b ) sink ( vec_at [( Vec b )] . c fsink f )
+    : ( Vec b ) sink ( __te_psig . c fsink kind f )
     : b res_own ( vec_at [b] . c fres f )
     : ( Vec i ) args ( vec_at [( Vec i )] . sk args n )
     : ~ i ci ( __te_call_ix c x )
@@ -2539,7 +2586,7 @@ $ `tv_core.nu`
         ? ! . rb ok { ^ rb } {}
         ^ @ TeR { T . rb ci . rb ck . rb k1 . rb k2 ( __te_node c EAN_SEQ . ra ci . ra ck . ra k1 . ra k2 none . ra e . rb e ) }
     } {}
-    ? | | | | | == kind SKN_LETNEW == kind SKN_LETEXPR == kind SKN_LETMAKE == kind SKN_LETVAR == kind SKN_LETCALL | | | | | == kind SKN_LETCHANNEW == kind SKN_LETCHANSEND == kind SKN_LETCHANRECV == kind SKN_LETCHANCLOSE == kind SKN_LETDMAKE == kind SKN_LETDVAR {
+    ? | | | | | == kind SKN_LETNEW == kind SKN_LETEXPR == kind SKN_LETMAKE == kind SKN_LETVAR | == kind SKN_LETCALL == kind SKN_CALLC | | | | | == kind SKN_LETCHANNEW == kind SKN_LETCHANSEND == kind SKN_LETCHANRECV == kind SKN_LETCHANCLOSE == kind SKN_LETDMAKE == kind SKN_LETDVAR {
         : ( Vec TvOp ) p ( __te_bind_ops c sk n ai ak )
         : TeCh ch ( __te_chunk c ai ak k1 k2 p F 0 0 F ( vec_new [i] ) ( vec_new [i] ) )
         ? ! . ch ok { ^ ( __te_bad c `` ) } {}
@@ -2921,8 +2968,8 @@ $ `tv_core.nu`
         ^ & ( __te_check c sk ( vec_at [i] . sk a n ) g ea ai ak k1 k2 bi bk b1 b2 ) ( __te_check c sk ( vec_at [i] . sk b n ) g eb bi bk b1 b2 ci ck c1 c2 )
     } {}
     ? == ek EAN_BIND {
-        ? ! | | | | | == kind SKN_LETNEW == kind SKN_LETEXPR == kind SKN_LETMAKE == kind SKN_LETVAR == kind SKN_LETCALL | | | | | == kind SKN_LETCHANNEW == kind SKN_LETCHANSEND == kind SKN_LETCHANRECV == kind SKN_LETCHANCLOSE == kind SKN_LETDMAKE == kind SKN_LETDVAR { ^ F } {}
-        ? & == kind SKN_LETCALL >= ( vec_at [i] . sk f n ) ( vec_len [b] . c fres ) { ^ F } {}
+        ? ! | | | | | == kind SKN_LETNEW == kind SKN_LETEXPR == kind SKN_LETMAKE == kind SKN_LETVAR | == kind SKN_LETCALL == kind SKN_CALLC | | | | | == kind SKN_LETCHANNEW == kind SKN_LETCHANSEND == kind SKN_LETCHANRECV == kind SKN_LETCHANCLOSE == kind SKN_LETDMAKE == kind SKN_LETDVAR { ^ F } {}
+        ? & | == kind SKN_LETCALL == kind SKN_CALLC >= ( vec_at [i] . sk f n ) ( vec_len [b] . c fres ) { ^ F } {}
         : ( Vec TvOp ) p ( __te_bind_ops c sk n ai ak )
         ^ & ( __te_chunk_ok c fuel ai ak k1 k2 p q bi bk b1 b2 ) ( __te_check c sk ( vec_at [i] . sk a n ) g ea bi bk b1 b2 ci ck c1 c2 )
     } {}
@@ -3270,6 +3317,7 @@ $ `tv_core.nu`
             ? == c TC_WHILE { ( vec_push [i] ks 2 ) } {}
             ? | == c TC_BLOCK == c TC_LOOP { ( vec_push [i] ks 1 ) } {}
             ? == c TC_LETCALL { ( vec_push [i] ks 4 ) } {}
+            ? == c TC_CALLC { ( vec_push [i] ks 6 ) } {}
             : i nk ( vec_len [i] ks )
             : ~ i k 0
             ~ < k nk {
@@ -3322,16 +3370,16 @@ $ `tv_core.nu`
     : ~ i t 0
     ~ < t n {
         : i kd ( vec_at [i] . sk kind t )
-        ? & | | | | | | | | | | == kd SKN_LETNEW == kd SKN_LETEXPR == kd SKN_LETMAKE == kd SKN_LETVAR == kd SKN_LETCALL == kd SKN_SCOPE == kd SKN_ASGE == kd SKN_ASGV == kd SKN_EDIT == kd SKN_RBIND | | | | | | == kd SKN_FREE == kd SKN_LETCHANNEW == kd SKN_LETCHANSEND == kd SKN_LETCHANRECV == kd SKN_LETCHANCLOSE == kd SKN_LETDMAKE == kd SKN_LETDVAR == ( vec_at [i] . sk x t ) v { ^ T } {}
+        ? & | | | | | | | | | | == kd SKN_LETNEW == kd SKN_LETEXPR == kd SKN_LETMAKE == kd SKN_LETVAR | == kd SKN_LETCALL == kd SKN_CALLC == kd SKN_SCOPE == kd SKN_ASGE == kd SKN_ASGV == kd SKN_EDIT == kd SKN_RBIND | | | | | | == kd SKN_FREE == kd SKN_LETCHANNEW == kd SKN_LETCHANSEND == kd SKN_LETCHANRECV == kd SKN_LETCHANCLOSE == kd SKN_LETDMAKE == kd SKN_LETDVAR == ( vec_at [i] . sk x t ) v { ^ T } {}
         ? & | | | | | | | == kd SKN_LETVAR == kd SKN_ASGV == kd SKN_PUSH == kd SKN_EDIT == kd SKN_LETCHANSEND == kd SKN_LETCHANRECV == kd SKN_LETCHANCLOSE == kd SKN_LETDVAR == ( vec_at [i] . sk y t ) v { ^ T } {}
         ? & == kd SKN_LETCHANSEND == ( vec_at [i] . sk f t ) v { ^ T } {}
         ? | | == kd SKN_LETMAKE == kd SKN_LETCHANNEW == kd SKN_LETDMAKE {
             : ( Vec i ) ma ( vec_at [( Vec i )] . sk args t )
             ? ( __te_has ma v ) { ^ T } {}
         } {}
-        ? == kd SKN_LETCALL {
+        ? | == kd SKN_LETCALL == kd SKN_CALLC {
             : ( Vec i ) av ( vec_at [( Vec i )] . sk args t )
-            : ( Vec b ) ps ( vec_at [( Vec b )] psink ( vec_at [i] . sk f t ) )
+            : ( Vec b ) ps ( __te_psig psink kd ( vec_at [i] . sk f t ) )
             : i na ( vec_len [i] av )
             : ~ i u 0
             ~ & < u na < u ( vec_len [b] ps ) {
@@ -3390,7 +3438,8 @@ $ `tv_core.nu`
         } {}
         ? & | | | | | | | == kd SKN_LETVAR == kd SKN_ASGV == kd SKN_PUSH == kd SKN_EDIT == kd SKN_LETCHANSEND == kd SKN_LETCHANRECV == kd SKN_LETCHANCLOSE == kd SKN_LETDVAR >= ( vec_at [i] . sk y t0 ) nv { = bad ( vec_at [i] . sk y t0 ) } {}
         ? & == kd SKN_LETCHANSEND >= ( vec_at [i] . sk f t0 ) nv { = bad ( vec_at [i] . sk f t0 ) } {}
-        ? | | | | == kd SKN_LETCALL == kd SKN_EDIT == kd SKN_LETMAKE == kd SKN_LETCHANNEW == kd SKN_LETDMAKE {
+        ? & == kd SKN_CALLC >= ( vec_at [i] . sk y t0 ) nv { = bad ( vec_at [i] . sk y t0 ) } {}
+        ? | | | | | == kd SKN_LETCALL == kd SKN_CALLC == kd SKN_EDIT == kd SKN_LETMAKE == kd SKN_LETCHANNEW == kd SKN_LETDMAKE {
             : ( Vec i ) av ( vec_at [( Vec i )] . sk args t0 )
             : i na ( vec_len [i] av )
             : ~ i u 0
@@ -3466,7 +3515,7 @@ $ `tv_core.nu`
     = t 0
     ~ < t nsk {
         : i kd ( vec_at [i] . sk kind t )
-        ? | | | | | | | | == kd SKN_LETNEW == kd SKN_LETEXPR == kd SKN_LETMAKE == kd SKN_LETVAR == kd SKN_LETCALL == kd SKN_SCOPE == kd SKN_ASGE == kd SKN_ASGV | | | | | | | | | == kd SKN_PUSH == kd SKN_EDIT == kd SKN_RBIND == kd SKN_FREE == kd SKN_LETCHANNEW == kd SKN_LETCHANSEND == kd SKN_LETCHANRECV == kd SKN_LETCHANCLOSE == kd SKN_LETDMAKE == kd SKN_LETDVAR {
+        ? | | | | | | | | == kd SKN_LETNEW == kd SKN_LETEXPR == kd SKN_LETMAKE == kd SKN_LETVAR | == kd SKN_LETCALL == kd SKN_CALLC == kd SKN_SCOPE == kd SKN_ASGE == kd SKN_ASGV | | | | | | | | | == kd SKN_PUSH == kd SKN_EDIT == kd SKN_RBIND == kd SKN_FREE == kd SKN_LETCHANNEW == kd SKN_LETCHANSEND == kd SKN_LETCHANRECV == kd SKN_LETCHANCLOSE == kd SKN_LETDMAKE == kd SKN_LETDVAR {
             = z0 ( __te_add z0 ( vec_at [i] . sk x t ) )
         } {}
         ? | | == kd SKN_LETMAKE == kd SKN_LETCHANNEW == kd SKN_LETDMAKE {
@@ -3554,7 +3603,7 @@ $ `tv_core.nu`
     // every call's callee is a function of the program
     = t 0
     ~ < t nsk {
-        ? & == ( vec_at [i] . sk kind t ) SKN_LETCALL >= ( vec_at [i] . sk f t ) ( vec_len [b] . pr res ) {
+        ? & | == ( vec_at [i] . sk kind t ) SKN_LETCALL == ( vec_at [i] . sk kind t ) SKN_CALLC >= ( vec_at [i] . sk f t ) ( vec_len [b] . pr res ) {
             ^ ( __te_no `a call of a function the program does not define` )
         } {}
         = t + t 1
