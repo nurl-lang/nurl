@@ -317,6 +317,27 @@ $ `stdlib/fs/ext4fmt.nu`
 // The mount holding `path` (longest mount point that is `path` or one of
 // its ancestors), or -1. Its path inside the volume goes into `rel`.
 @ fsm_resolve s path String rel → i {
+    // A path spelled with repeated slashes picks its mount by its
+    // canonical form, the way the guest's own resolver spells it.
+    ? ( __fsm_has_double_slash path ) {
+        : String c ( __fsm_norm path )
+        ? > ( string_len c ) 0 { ^ ( __fsm_resolve_canon ( string_data c ) rel ) } {}
+    } {}
+    ^ ( __fsm_resolve_canon path rel )
+}
+
+@ __fsm_has_double_slash s path → b {
+    : ( Slice u ) b ( slice_of_str path )
+    : i n ( slice_len [u] b )
+    : ~ i k 1
+    ~ < k n {
+        ? && == # i ( slice_at [u] b k ) 47 == # i ( slice_at [u] b - k 1 ) 47 { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+@ __fsm_resolve_canon s path String rel → i {
     ( __fsm_init )
     ( string_clear rel )
     : ( Slice u ) pb ( slice_of_str path )
@@ -360,6 +381,14 @@ $ `stdlib/fs/ext4fmt.nu`
 // Is `path` a strict ancestor of some mount point (a synthetic
 // directory)?
 @ fsm_is_mount_parent s path → b {
+    ? ( __fsm_has_double_slash path ) {
+        : String c ( __fsm_norm path )
+        ? > ( string_len c ) 0 { ^ ( __fsm_is_mount_parent_canon ( string_data c ) ) } {}
+    } {}
+    ^ ( __fsm_is_mount_parent_canon path )
+}
+
+@ __fsm_is_mount_parent_canon s path → b {
     ( __fsm_init )
     : ( Slice u ) pb ( slice_of_str path )
     : ~ i pn ( slice_len [u] pb )

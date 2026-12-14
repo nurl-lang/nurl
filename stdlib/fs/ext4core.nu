@@ -132,7 +132,11 @@ $ `stdlib/fs/fserr.nu`
 // How many blocks the metadata cache holds. 32 is 128 KiB at 4 KiB
 // blocks: room for every block one operation dirties (see ext4alloc.nu)
 // twice over, small enough for the 4 MiB guest the README pins.
-@ e4_cache_slots → i { ^ 32 }
+// The metadata cache starts with this many slots, and grows only when an
+// open transaction holds every one of them (e4_cache_grow).
+@ e4_cache_base → i { ^ 32 }
+
+@ e4_cache_slots * Ext4Vol v → i { ^ ( vec_len [i] . v cblk ) }
 
 // ── the volume ──────────────────────────────────────────────────────
 
@@ -519,7 +523,7 @@ $ `stdlib/fs/fserr.nu`
 // they go to the device directly (ordered mode).
 
 @ _e4_cache_init * Ext4Vol v → v {
-    : i n ( e4_cache_slots )
+    : i n ( e4_cache_base )
     = . v cbuf ( vec_zeroed [u] * n . v bs )
     = . v cblk ( vec_new [i] )
     = . v cdirty ( vec_new [i] )
@@ -537,6 +541,30 @@ $ `stdlib/fs/fserr.nu`
     }
     = . v clock 0
     = . v ndirty 0
+}
+
+// Every slot belongs to the open transaction. Callers commit long before
+// (at e4_dirty_high), but one operation may legitimately touch more
+// metadata than the base cache holds — a cut or a conversion that frees
+// blocks in many groups dirties a bitmap and a descriptor block per
+// group. The cache then takes one more slot, as long as the transaction
+// still fits the journal (a descriptor block per few dozen blocks, so
+// half of it is a safe bound). Past that, carrying on would answer reads
+// with stale bytes: the volume stops taking writes (−1), and the medium
+// still holds the last commit, which is consistent.
+@ e4_cache_grow * Ext4Vol v → i {
+    : i n ( e4_cache_slots v )
+    : i room ? > . v jlen 0 / - . v jlen . v jfirst 2 1024
+    ? >= + . v ndirty 1 room { = . v dead T ^ - 0 1 } {}
+    : i b . v bs
+    : ~ i k 0
+    ~ < k b { ( vec_push [u] . v cbuf # u 0 ) = k + k 1 }
+    ( vec_push [i] . v cblk - 0 1 )
+    ( vec_push [i] . v cdirty 0 )
+    ( vec_push [i] . v cage 0 )
+    ( vec_push [i] . v cver 0 )
+    ( vec_push [i] . v cimask 0 )
+    ^ n
 }
 
 @ _e4_dev_read * Ext4Vol v ( Vec u ) buf i off i blk i nblk → b {
@@ -561,7 +589,7 @@ $ `stdlib/fs/fserr.nu`
 // device refused or every slot is held by the open transaction.
 @ e4_cache_get * Ext4Vol v i blk → i {
     ? ! ( e4_blk_ok v blk ) { ^ - 0 1 } {}
-    : i n ( e4_cache_slots )
+    : i n ( e4_cache_slots v )
     = . v clock + . v clock 1
     // The block asked for last is the likeliest to be asked for again.
     : i last . v clast
@@ -588,12 +616,8 @@ $ `stdlib/fs/fserr.nu`
         } {}
         = k + k 1
     }
-    // Every slot belongs to the open transaction. Callers keep far below
-    // that (they commit at e4_dirty_high); reaching it means an operation
-    // grew past what one transaction may hold, and carrying on would
-    // answer reads with stale bytes. The volume stops taking writes: the
-    // medium still holds the last commit, which is consistent.
-    ? < victim 0 { = . v dead T ^ - 0 1 } {}
+    ? < victim 0 { = victim ( e4_cache_grow v ) } {}
+    ? < victim 0 { ^ - 0 1 } {}
     ? ! ( _e4_dev_read v . v cbuf * victim . v bs blk 1 ) {
         : b _e ( vec_set [i] . v cblk victim - 0 1 )
         : b _g ( vec_set [i] . v cage victim 0 )
@@ -610,7 +634,7 @@ $ `stdlib/fs/fserr.nu`
 // A block about to be overwritten whole: no read, just a zeroed slot.
 @ e4_cache_new * Ext4Vol v i blk → i {
     ? ! ( e4_blk_ok v blk ) { ^ - 0 1 } {}
-    : i n ( e4_cache_slots )
+    : i n ( e4_cache_slots v )
     : ~ i k 0
     : ~ i slot - 0 1
     ~ < k n {
@@ -628,7 +652,8 @@ $ `stdlib/fs/fserr.nu`
             = k + k 1
         }
     } {}
-    ? < slot 0 { = . v dead T ^ - 0 1 } {}
+    ? < slot 0 { = slot ( e4_cache_grow v ) } {}
+    ? < slot 0 { ^ - 0 1 } {}
     ( _e4_zero . v cbuf * slot . v bs . v bs )
     = . v clock + . v clock 1
     : b _l ( vec_set [i] . v cblk slot blk )
@@ -733,7 +758,7 @@ $ `stdlib/fs/fserr.nu`
 // How many dirty blocks an operation may leave before the next operation
 // boundary commits them: half the cache, so one more operation (which
 // dirties far fewer than that) always fits.
-@ e4_dirty_high → i { ^ / ( e4_cache_slots ) 2 }
+@ e4_dirty_high → i { ^ / ( e4_cache_base ) 2 }
 
 // Mark a slot changed: it now belongs to the open transaction.
 @ e4_cache_dirty * Ext4Vol v i slot → v {
@@ -748,7 +773,7 @@ $ `stdlib/fs/fserr.nu`
 // no longer metadata, and journaling it would replay stale bytes over
 // whatever the block holds next.
 @ e4_cache_forget * Ext4Vol v i blk → v {
-    : i n ( e4_cache_slots )
+    : i n ( e4_cache_slots v )
     : ~ i k 0
     ~ < k n {
         ? == ( _e4_vi . v cblk k ) blk {

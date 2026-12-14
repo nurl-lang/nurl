@@ -220,6 +220,24 @@ for cut in $(python3 -I -c "import random; r=random.Random(77); print(' '.join(s
 done
 [ "$sbad" -eq 0 ] && echo "  ok special: 12 power cuts through the stepped truncation, clean after replay and the orphan pass" || fail "special: $sbad cuts"
 
+# ── a conversion bigger than the cache: an ext3 file (block-mapped)
+# over 40 groups of 1 MiB is written, so its map becomes extents and its
+# indirect blocks — one bitmap per group — are freed in ONE transaction
+d="$W/convert"; mkdir -p "$d/src" "$d/model"
+python3 -I -c "import sys; open(sys.argv[1],'wb').write(bytes((k * 7 + k // 512) & 255 for k in range(40 << 20)))" "$d/src/big"
+cp -a "$d/src/." "$d/model/"; mkdir -p "$d/model/lost+found"
+echo "write /big 100 10 5" > "$d/ops.txt"
+truncate -s 64M "$d/img"; mkfs.ext3 -q -F -b 1024 -g 1024 -N 128 -d "$d/src" "$d/img" > /dev/null 2>&1
+tune2fs -O extents "$d/img" > /dev/null 2>&1
+python3 -I "$ROOT/tools/ext4/ops_model.py" apply "$d/model" "$d/ops.txt"
+"$W/e4ops" "$d/img" "$d/ops.txt" > "$d/run.log" 2>&1
+python3 -I "$ROOT/tools/ext4/tree_digest.py" "$d/model" > "$d/ref.txt"; "$W/e4ls" "$d/img" | sort > "$d/got.txt"
+if grep -q '^ERR' "$d/run.log" || ! grep -q '^DONE' "$d/run.log" || ! e2fsck -fn "$d/img" > "$d/fsck.log" 2>&1 || ! diff -q "$d/ref.txt" "$d/got.txt" > /dev/null; then
+    fail "convert: errors, e2fsck or a differing tree"; grep -E '^ERR|DONE' "$d/run.log" | head -3; head -8 "$d/fsck.log"; diff "$d/ref.txt" "$d/got.txt" | head -5
+else
+    echo "  ok convert: a block-mapped file over 40 groups made extent-mapped in one transaction, e2fsck clean"
+fi
+
 # ── power cuts ───────────────────────────────────────────────────
 crash_case() {  # name seed cuts mkfs-args...
     local name="$1" seed="$2" ncut="$3"; shift 3

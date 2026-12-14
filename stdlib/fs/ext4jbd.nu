@@ -425,7 +425,7 @@ $ `stdlib/fs/ext4core.nu`
         = k + k 1
     }
     = k 0
-    ~ < k ( e4_cache_slots ) {
+    ~ < k ( e4_cache_slots v ) {
         ? != ( _e4_vi . v cdirty k ) 0 {
             ( vec_push [i] out ( _e4_vi . v cblk k ) )
             ( vec_push [i] out k )
@@ -494,7 +494,7 @@ $ `stdlib/fs/ext4core.nu`
     = k 0
     ~ < k . v gdt_nblk { : b _g ( vec_set [i] . v gdt_dirty k 0 ) = k + k 1 }
     = k 0
-    ~ < k ( e4_cache_slots ) { : b _c ( vec_set [i] . v cdirty k 0 ) = k + k 1 }
+    ~ < k ( e4_cache_slots v ) { : b _c ( vec_set [i] . v cdirty k 0 ) = k + k 1 }
     = . v ndirty 0
     ^ 0
 }
@@ -619,7 +619,7 @@ $ `stdlib/fs/ext4core.nu`
 @ e4_rollback * Ext4Vol v → v {
     ( e4_lookups_forget v )
     : ~ i k 0
-    ~ < k ( e4_cache_slots ) {
+    ~ < k ( e4_cache_slots v ) {
         ? != ( _e4_vi . v cdirty k ) 0 {
             : b _a ( vec_set [i] . v cblk k - 0 1 )
             : b _b ( vec_set [i] . v cdirty k 0 )

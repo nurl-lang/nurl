@@ -288,7 +288,7 @@ $ `stdlib/fs/ext4jbd.nu`
     } {}
     // The inode tables were written through the cache: put them out.
     : ~ i c 0
-    ~ < c ( e4_cache_slots ) {
+    ~ < c ( e4_cache_slots v ) {
         ? != ( _e4_vi . v cdirty c ) 0 {
             ? ! ( _e4_dev_write v . v cbuf ( e4_slot_off v c ) ( _e4_vi . v cblk c ) 1 ) { ^ ( fs_eio ) } {}
         } {}

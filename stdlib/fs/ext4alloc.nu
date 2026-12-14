@@ -52,7 +52,7 @@ $ `stdlib/fs/ext4jbd.nu`
 // Is cache slot `blk` already present (no load)?
 @ __e4_cached * Ext4Vol v i blk → b {
     : ~ i k 0
-    ~ < k ( e4_cache_slots ) {
+    ~ < k ( e4_cache_slots v ) {
         ? == ( _e4_vi . v cblk k ) blk { ^ T } {}
         = k + k 1
     }
@@ -104,7 +104,9 @@ $ `stdlib/fs/ext4jbd.nu`
     : i slot ( e4_cache_get v bb )
     ? < slot 0 { ^ ( fs_eio ) } {}
     ? fresh {
-        ? ! ( __e4_bb_csum_slot_ok v g slot ) { ^ ( fs_ecorrupt ) } {}
+        // A bitmap that fails its check leaves the cache: a retry reads
+        // it again and is refused again, never trusting it unchecked.
+        ? ! ( __e4_bb_csum_slot_ok v g slot ) { ( e4_cache_forget v bb ) ^ ( fs_ecorrupt ) } {}
     } {}
     ^ slot
 }
@@ -157,7 +159,7 @@ $ `stdlib/fs/ext4jbd.nu`
     : i slot ( e4_cache_get v ib )
     ? < slot 0 { ^ ( fs_eio ) } {}
     ? fresh {
-        ? ! ( __e4_ib_csum_slot_ok v g slot ) { ^ ( fs_ecorrupt ) } {}
+        ? ! ( __e4_ib_csum_slot_ok v g slot ) { ( e4_cache_forget v ib ) ^ ( fs_ecorrupt ) } {}
     } {}
     ^ slot
 }
@@ -1124,6 +1126,15 @@ $ `stdlib/fs/ext4jbd.nu`
     : i slot ( e4_cache_get v b )
     ? < slot 0 { ^ ( fs_eio ) } {}
     ? != ( e4_c32 v slot 0 ) 3925999616 { ^ ( fs_ecorrupt ) } {}  // 0xEA020000
+    // The reference count decides whether the block is freed: it is
+    // trusted only when the block's checksum says it is what was written.
+    ? . v csum {
+        : i want ( e4_c32 v slot 16 )
+        ( e4_cput32 v slot 16 0 )
+        : i got ( _e4_crc_range ( _e4_crc_le64 . v seed b ) . v cbuf ( e4_slot_off v slot ) . v bs )
+        ( e4_cput32 v slot 16 want )
+        ? != got want { ( e4_cache_forget v b ) ^ ( fs_ecorrupt ) } {}
+    } {}
     : i refs ( e4_c32 v slot 4 )
     ( e4_iput32 n 104 0 )
     ( e4_iput16 n 118 0 )
