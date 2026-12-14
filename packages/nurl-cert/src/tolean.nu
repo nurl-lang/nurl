@@ -316,6 +316,12 @@ $ `coreir.nu`
 // erases to the plain mode's `Prog` (`F.VProg.erase VP = P`, by `rfl`). Set
 // only for one translation, by `tolean_translate_values`.
 : ~ b g_tl_vals F
+// AGORA-1243: a literal's raw text bound by an immutable binding, or handed
+// to a view parameter, is its static text (`Rhs.slit`), as nurlc compiles
+// it. Off for the plain translation of a values IR (`tolean_translate_vir`),
+// whose value layer has no static block yet (F.NoBlk): there, and in the
+// values mode, a literal keeps a buffer of its own, as before.
+: ~ b g_tl_static T
 // (AGORA-1111) the rvalue just translated is a checked operator of the
 // values IR (`div`, `rem`, `shl`, `shr`): a point where the run may panic,
 // F.guard's `.ite .any .panic .skip` before its binding in the plain term
@@ -518,11 +524,34 @@ $ `coreir.nu`
 // AGORA-1243: is variable `id` raw text nurlc binds a literal's constant to,
 // untracked (nurlc.nu's gen_let: only a mutable binding, flag 1, gets an
 // `nurl_strdup` copy of a literal, and CPCOPY 512 marks one codegen copied)?
-// A named binding, `i8*`. (C.Elab's litViewB.)
+// A named binding, `i8*`, that no closure literal of the function captures:
+// a capture is no view (C.capOKB), so a captured one keeps its owned buffer.
+// (C.Elab's litViewB.)
 @ __lit_view TlMod m i p i id → b {
     ? ! ( __vhas m p id ) { ^ F } {}
     : i fl ( __vflags_raw m p id )
-    ^ & & & == ( __vkind m p id ) 1 ( __eq ( __vtyd m p id `` ) `i8*` ) == 0 & fl 1 == 0 & fl 512
+    ? | ! g_tl_static g_tl_vals { ^ F } {}
+    ^ & & & & == ( __vkind m p id ) 1 ( __eq ( __vtyd m p id `` ) `i8*` ) == 0 & fl 1 == 0 & fl 512 ! ( __lit_captured m p id )
+}
+
+// Does a closure literal of function `p` (`let k closure f n v…`) capture
+// variable `id`? (C.Elab's litCapturedB.)
+@ __lit_captured TlMod m i p i id → b {
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        ? & & > nw 5 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `closure` ) {
+            : ~ i q 5
+            ~ < q nw {
+                : s w ( __wd m p l q )
+                ? ( __vref w ) { ? == ( __pint_from w 1 ) id { ^ T } {} } {}
+                = q + q 1
+            }
+        } {}
+        = l + l 1
+    }
+    ^ F
 }
 
 // fn["flags"].get(id, 0)
@@ -1567,7 +1596,7 @@ $ `coreir.nu`
                         // and frees nothing (a mutable one, bit 1, or one
                         // codegen copied, CPCOPY 512, owns a copy)
                         : i j ( __pint ( __wd m p l 1 ) )
-                        ? & & ( __eq op `c` ) ( __lit_view m p j ) ! g_tl_vals {
+                        ? & ( __eq op `c` ) ( __lit_view m p j ) {
                             = v j
                             = hit T
                         } {}
@@ -4381,6 +4410,8 @@ $ `coreir.nu`
     : ( Vec i ) slits ( vec_new [i] )
     : ( Vec i ) rsrc ( vec_new [i] )
     : ( Vec i ) rdst ( vec_new [i] )
+    : ( Vec i ) tcsrc ( vec_new [i] )
+    : ( Vec i ) tcdst ( vec_new [i] )
     : ( Vec i ) vsrc ( vec_new [i] )
     : ( Vec i ) vdst ( vec_new [i] )
     : i nw ( __lnw m p r )
@@ -4408,7 +4439,7 @@ $ `coreir.nu`
             // parameter, nurlc hands the constant, the literal's static text
             // (`Rhs.slit`), and copies it only for a `sink` (`__nurl_sinkstr`)
             = a ( __fresh t )
-            ? & vp ! g_tl_vals { ( vec_push [i] slits a ) } {
+            ? & & vp g_tl_static ! g_tl_vals { ( vec_push [i] slits a ) } {
                 ( vec_push [i] texts a )
                 ? vp {
                     : i tv ( __fresh t )
@@ -4459,7 +4490,11 @@ $ `coreir.nu`
                     : i rd ( __fresh t )
                     ( vec_push [i] rsrc a )
                     ( vec_push [i] rdst rd )
+                    // (the values mode: a fresh string of the view's bytes,
+                    // which erases to the same buffer, `F.VRhs.text`)
+                    ? g_tl_vals { ( vec_push [i] tcsrc a ) } { ( vec_push [i] tcsrc -1 ) }
                     = a ( __fresh t )
+                    ( vec_push [i] tcdst a )
                     ( vec_push [i] texts a )
                 } {}
             }
@@ -4487,7 +4522,15 @@ $ `coreir.nu`
     }
     : ~ i q - ( vec_len [i] texts ) 1
     ~ >= q 0 {
-        = st ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns ( vec_at [i] texts q ) ) ) ( string_data st ) )
+        : i tq ( vec_at [i] texts q )
+        : ~ i tsrc -1
+        : ~ i tk 0
+        ~ < tk ( vec_len [i] tcdst ) { ? == ( vec_at [i] tcdst tk ) tq { = tsrc ( vec_at [i] tcsrc tk ) } {} = tk + tk 1 }
+        ? >= tsrc 0 {
+            = st ( __f3 `(.letv % (.text [.str %]) %)` ( string_data ( __ns tq ) ) ( string_data ( __ns tsrc ) ) ( string_data st ) )
+        } {
+            = st ( __f2 `(.letv % (.new .int) %)` ( string_data ( __ns tq ) ) ( string_data st ) )
+        }
         = q - q 1
     }
     ^ @ !String String { T st }
@@ -7839,6 +7882,18 @@ $ `coreir.nu`
     : ( Vec TlStub ) stubs ( vec_new [TlStub] )
     : !String String r ( __translate text miss stubs F )
     = g_tl_vals F
+    ^ r
+}
+
+// AGORA-1243: the plain translation of a values IR, for the value layer
+// (fmodel's P, whose erasure VP must be): a literal keeps a buffer of its
+// own, as the values mode's `.text` erases to (g_tl_static).
+@ tolean_translate_vir s text → !String String {
+    = g_tl_static F
+    : ( Vec TlMiss ) miss ( vec_new [TlMiss] )
+    : ( Vec TlStub ) stubs ( vec_new [TlStub] )
+    : !String String r ( __translate text miss stubs F )
+    = g_tl_static T
     ^ r
 }
 

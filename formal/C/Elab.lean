@@ -1967,15 +1967,23 @@ example : maskAfter (strs [["eval", "scalar", "2", "v3/a", "v5"], ["line", "x/v4
 /-- The root of a place (`v3/a`: `v3`) as a variable. -/
 def rootId (w : List Nat) : Option Nat := vIdOf (w.takeWhile (· != 47))
 
+/-- (the translator's `__lit_captured`) Does a closure literal of the body
+    (`let k closure f n v…`) capture variable `k`? -/
+def litCapturedB (body : List (List W)) (k : Nat) : Bool :=
+  body.any fun l => match l with
+    | w0 :: _ :: w2 :: _ :: _ :: caps => w0 == kLet && w2 == kClosure && caps.any (fun w => varOf w == some k)
+    | _ => false
+
 /-- AGORA-1243 (the translator's `__lit_view`): is variable `k` raw text
     nurlc binds a literal's constant to, untracked: a named binding (kind 1)
     of `i8*`, not mutable (bit 0: nurlc gives a mutable one an
     `nurl_strdup` copy of a literal) and not one codegen copied (CPCOPY,
-    bit 9)? -/
-def litViewB (rvs : List (Nat × Nat × Nat × W)) (k : Nat) : Bool :=
+    bit 9), that no closure literal captures (a capture is no view,
+    `C.capOKB`: a captured one keeps its owned buffer)? -/
+def litViewB (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (k : Nat) : Bool :=
   -- (its last `v` line, `lastVar` below; bits 0 and 9, `bitB` below)
   match rvs.find? (·.1 == k) with
-  | some (_, kd, fl, t) => kd == 1 && t == kI8p && fl % 2 == 0 && fl / 2 ^ 9 % 2 == 0
+  | some (_, kd, fl, t) => kd == 1 && t == kI8p && fl % 2 == 0 && fl / 2 ^ 9 % 2 == 0 && !litCapturedB body k
   | none => false
 
 /-- One pass of `__view_vars`: raw text that holds a view, not its own text.
@@ -1999,7 +2007,7 @@ def viewVarStep (rvs : List (Nat × Nat × Nat × W)) (body : List (List W)) (ou
       else if w2 == kUse then
         match idOf j, varOf op with
         | some jj, some q => if !acc.contains jj && acc.contains q then jj :: acc else acc
-        | some jj, none => if op == kC && !acc.contains jj && litViewB rvs jj then jj :: acc else acc
+        | some jj, none => if op == kC && !acc.contains jj && litViewB rvs body jj then jj :: acc else acc
         | _, _ => acc
       else acc
     | _ => acc) out
