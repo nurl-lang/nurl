@@ -4235,25 +4235,33 @@ $ `coreir.nu`
 // view of a buffer someone else owns, so the parameter is a view
 // (`(.slice .int)`), and a caller hands it a view: its own, or one of the
 // owned text or the literal it passes (AGORA-1074).
-@ __view_param TlMod m i q i j → b {
-    ? >= j ( __np m q ) { ^ F } {}
+@ __view_param TlMod m i q i j → b { ^ ( __view_param_at m q j j ) }
+
+// view_param_at: `__view_param` of the parameter with core id `j` at
+// argument position `pos` (the two differ in a closure's code, whose
+// captures are numbered before its parameters: AGORA-1260). The variable's
+// type and flags are read by its id, the summary by its position.
+@ __view_param_at TlMod m i q i j i pos → b {
+    : s nm ( __name m q )
+    : b clo ( __sw nm `__closure_` )
+    ? & ! clo >= j ( __np m q ) { ^ F } {}
+    ? & clo != ( __vkind m q j ) 0 { ^ F } {}
     ? ! ( __eq ( __vtyd m q j `` ) `i8*` ) { ^ F } {}
     ? != 0 & ( __vflags m q j ) 6 { ^ F } {}
-    ? > ( string_len ( __summary_change m ( __name m q ) j ) ) 0 { ^ F } {}
+    ? > ( string_len ( __summary_change m nm pos ) ) 0 { ^ F } {}
     // (one the callee keeps, stores or lets escape is no borrow: what holds
     // it outlives the call)
-    : s nm ( __name m q )
-    ? | | ( __sum_has_word m nm `keeps` j ) ( __sum_has_word m nm `stores` j ) ( __sum_has_word m nm `escapes` j ) { ^ F } {}
+    ? | | ( __sum_has_word m nm `keeps` pos ) ( __sum_has_word m nm `stores` pos ) ( __sum_has_word m nm `escapes` pos ) { ^ F } {}
     // (AGORA-1260) a closure code's parameter is a view only where its
-    // type's argument is (one of the interface's, not a capture by name
-    // after them); the type's interface takes it lent, `.inp`
-    ? ( __sw nm `__closure_` ) {
+    // type's argument is (one of the interface's); the type's interface
+    // takes it lent, `.inp`
+    ? clo {
         ? >= q ( vec_len [i] . m code_cu ) { ^ F } {}
         : i ci ( vec_at [i] . m code_cu q )
         ? < ci 0 { ^ F } {}
         : ( Vec String ) sig ( vec_new [String] )
         : b ok ?? ( __clo_sig ( string_data ( vec_at [String] . m cu_ty ci ) ) sig ) { T v → v F _e → F }
-        ^ & ok < + j 1 ( vec_len [String] sig )
+        ^ & ok < + pos 1 ( vec_len [String] sig )
     } {}
     ^ T
 }
@@ -6138,11 +6146,22 @@ $ `coreir.nu`
     : String rt \ ( __lean_ty m t ( __ret m p ) )
     = . t res_own ! ( __eq ( string_data rt ) `.int` )
     = . t res_ty rt
-    // (AGORA-1074: a borrowed raw-text parameter is a view)
-    = j 0
-    ~ < j np {
-        ? & ( __view_param m p j ) ! ( __in . t views j ) { ( vec_push [i] . t views j ) } {}
-        = j + j 1
+    // (AGORA-1074: a borrowed raw-text parameter is a view; a closure
+    // code's parameters are its `kind 0` variables, after its captures)
+    ? . t closure {
+        : ( Vec i ) vps ( vec_clone [i] . t prms )
+        = j 0
+        ~ < j ( vec_len [i] vps ) {
+            : i vk ( vec_at [i] vps j )
+            ? & ( __view_param_at m p vk j ) ! ( __in . t views vk ) { ( vec_push [i] . t views vk ) } {}
+            = j + j 1
+        }
+    } {
+        = j 0
+        ~ < j np {
+            ? & ( __view_param m p j ) ! ( __in . t views j ) { ( vec_push [i] . t views j ) } {}
+            = j + j 1
+        }
     }
     ( __view_vars m t )
     ? ( __eq ( __sval m name `retdyn` `` ) `1` ) {

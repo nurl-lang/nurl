@@ -3453,16 +3453,30 @@ def envOwnCopy (c : Ctx) (k : Nat) : M (Nat × List (Nat × Rhs × Stmt)) :=
     not kept, stored or let escape (`keeps` / `stores` / `escapes`: what
     holds it outlives the call), in no closure's code? Raw text held without ownership is a view of a
     buffer someone else owns (MEMORY.md §2.13): the parameter is a view. -/
-def viewParamB (sm : Summary) (fn : CoreFn) (j : Nat) (na : Option Nat := none) : Bool :=
+def viewParamB (sm : Summary) (fn : CoreFn) (j : Nat) (na : Option Nat := none) (pos : Nat := j) : Bool :=
   let fl := match lastVar fn.rvars j with
     | some (_, _, f, _) => f
     | none => 0
-  decide (j < fn.np) && tyD fn.rvars j kEmpty == kI8p && !bitB fl 1 && !bitB fl 2 && !sinkP sm j &&
-    (changeOf sm j).isNone &&
-    !(sumHasWord sm kKeeps j || sumHasWord sm kStores j || sumHasWord sm kEscapes j) &&
+  let clo := startsB fn.name closureB
+  -- (AGORA-1260) the variable's type and flags by its id, the summary by its
+  -- argument position (a closure's code numbers its captures first)
+  (if clo then (lastVar fn.rvars j).map (·.2.1) == some 0 else decide (j < fn.np)) &&
+    tyD fn.rvars j kEmpty == kI8p && !bitB fl 1 && !bitB fl 2 && !sinkP sm pos &&
+    (changeOf sm pos).isNone &&
+    !(sumHasWord sm kKeeps pos || sumHasWord sm kStores pos || sumHasWord sm kEscapes pos) &&
     -- (AGORA-1260) in a closure's code, only an argument of its type (`na`
     -- of them), not a capture by name after them
-    (!startsB fn.name closureB || match na with | some n => decide (j < n) | none => false)
+    (!clo || match na with | some n => decide (pos < n) | none => false)
+
+/-- (AGORA-1260) A function's parameters' ids, in argument order: `0 .. np - 1`,
+    or a closure's code's `kind 0` variables (its captures are numbered
+    first). -/
+def paramIds (fn : CoreFn) : List Nat :=
+  if startsB fn.name closureB then (fn.vars.filter (·.2.1 == 0)).map (·.1) else List.range fn.np
+
+/-- (AGORA-1260) The parameters `viewParamB` takes as views. -/
+def viewParamsOf (sm : Summary) (fn : CoreFn) (na : Option Nat) : List Nat :=
+  (paramIds fn).zipIdx.filterMap fun e => if viewParamB sm fn e.1 na e.2 then some e.1 else none
 
 /-- (AGORA-1260) The arguments of closure code `name`'s type (its type the
     first literal's binding's, `cl.cc`), or none. -/
@@ -5243,7 +5257,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   if !(fn.body.all opsOk) then none
   if !(fn.body.all (letCallOk tops)) then none
   if !payloadFresh fn.body then none
-  let views := viewVars fn.rvars fn.body (fn.body.length + 1) ((List.range fn.np).filter (fun j => viewParamB sm fn j (cloArgsN cl fn.name)))
+  let views := viewVars fn.rvars fn.body (fn.body.length + 1) (viewParamsOf sm fn (cloArgsN cl fn.name))
   let items ← match parseB (fn.body.length + 1) fn.body [] with
     | some (its, .eof, _) => some its
     | _ => none
@@ -5461,7 +5475,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- lent (`lentSig`): a borrow of the parameters `lkind` names
   let (own, lends) ← lentSig sm fn own slice
   if slice && own then none
-  let views := viewVars fn.rvars fn.body (fn.body.length + 1) ((List.range fn.np).filter (fun j => viewParamB sm fn j (cloArgsN cl fn.name)))
+  let views := viewVars fn.rvars fn.body (fn.body.length + 1) (viewParamsOf sm fn (cloArgsN cl fn.name))
   let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
     fn.np, none, tops, [], [], [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], []⟩
