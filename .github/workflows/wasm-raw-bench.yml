@@ -1,0 +1,246 @@
+name: wasm-raw-bench
+
+# The raw-measurement wasm/native benchmark: bench/wasmraw.py over the same
+# corpus and sources as wasm-bench.yml (bench/wasmbench.sh), which this
+# workflow neither calls nor changes.
+#
+# One job per row of bench/manifest.tsv, each on its own runner: a row's
+# thirteen cells (NURL / C / Rust native with default flags and with
+# -march=native, NURL native with its CPU dispatch masked, and the three
+# wasm32-wasi modules on wasmtime and on packages/nwasm) and the matching
+# empty-program cells are all measured in that one job, so every number in a
+# row comes from one host. The report job merges the per-row part files into
+#
+#   bench/WASMRAW.md / bench/WASMRAW-xN.md            the report
+#   bench/results/wasmraw.json / wasmraw-xN.json      every sample
+#
+# and publishes them to the bench-data branch when the run is of main.
+#
+# Manual only, like the other benchmark workflows.
+
+on:
+  workflow_dispatch:
+    inputs:
+      scale:
+        description: 'Workload multiplier N written into every source (BENCH_SCALE)'
+        required: false
+        default: '1'
+      reps:
+        description: 'Timed runs per cell'
+        required: false
+        default: '5'
+      benches:
+        description: 'Space-separated rows of bench/manifest.tsv (empty = all)'
+        required: false
+        default: ''
+      timeout:
+        description: 'Per-run timeout, seconds'
+        required: false
+        default: '1800'
+      seed:
+        description: 'Seed of the run-order shuffle (empty = the run id)'
+        required: false
+        default: ''
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: plan the rows
+    runs-on: ubuntu-latest
+    outputs:
+      rows: ${{ steps.plan.outputs.rows }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate the inputs and list the rows
+        id: plan
+        env:
+          SCALE: ${{ inputs.scale }}
+          REPS: ${{ inputs.reps }}
+          BENCHES: ${{ inputs.benches }}
+          TIMEOUT: ${{ inputs.timeout }}
+          SEED: ${{ inputs.seed }}
+        run: |
+          for pair in "scale:${SCALE:-1}" "reps:${REPS:-5}" "timeout:${TIMEOUT:-1800}"; do
+            v="${pair#*:}"
+            if [[ ! "$v" =~ ^[1-9][0-9]{0,8}$ ]]; then
+              echo "::error::${pair%%:*} must be a positive integer below 10^9, got '$v'"
+              exit 1
+            fi
+          done
+          if [[ -n "$SEED" && ! "$SEED" =~ ^[0-9]{1,9}$ ]]; then
+            echo "::error::seed must be a non-negative integer below 10^9, got '$SEED'"
+            exit 1
+          fi
+          rows="$(BENCHES="$BENCHES" python3 - <<'EOF'
+          import json, os, subprocess, sys
+          all_rows = json.loads(subprocess.check_output([sys.executable, "bench/wasmraw.py", "list"]))
+          want = os.environ.get("BENCHES", "").split()
+          bad = [b for b in want if b not in all_rows]
+          if bad:
+              sys.stderr.write("unknown rows: %s\n" % " ".join(bad))
+              sys.exit(1)
+          print(json.dumps([b for b in all_rows if not want or b in want]))
+          EOF
+          )"
+          echo "rows: $rows"
+          echo "rows=$rows" >> "$GITHUB_OUTPUT"
+
+  measure:
+    name: ${{ matrix.bench }}
+    needs: plan
+    runs-on: ubuntu-latest
+    # GitHub-hosted jobs stop at 360 minutes.
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        bench: ${{ fromJSON(needs.plan.outputs.rows) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # `git describe` for the NURL version
+
+      - name: Install build deps (clang + FFI libs)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            zstd pkg-config libcurl4-openssl-dev libssl-dev libsqlite3-dev \
+            libpq-dev zlib1g-dev libzstd-dev
+          sudo ./tools/install-llvm.sh --link /usr/local/bin
+
+      - name: Install Rust (stable, minimal profile) + the wasm target
+        run: |
+          RUSTUP_VER=1.29.1
+          RUSTUP_SHA=dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/rustup-init \
+            "https://static.rust-lang.org/rustup/archive/${RUSTUP_VER}/x86_64-unknown-linux-gnu/rustup-init"
+          echo "$RUSTUP_SHA  /tmp/rustup-init" | sha256sum -c -
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --default-toolchain stable --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" target add wasm32-wasip1
+
+      - name: Install zig
+        run: |
+          ZIG_VER=0.17.1
+          ZIG_SHA=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "https://ziglang.org/download/${ZIG_VER}/zig-x86_64-linux-${ZIG_VER}.tar.xz" -o /tmp/zig.tar.xz
+          echo "$ZIG_SHA  /tmp/zig.tar.xz" | sha256sum -c -
+          mkdir -p "$HOME/zig-toolchain"
+          tar -xf /tmp/zig.tar.xz -C "$HOME/zig-toolchain" --strip-components=1
+          echo "$HOME/zig-toolchain" >> "$GITHUB_PATH"
+
+      - name: Install wasmtime
+        run: |
+          WASMTIME_VER=v48.0.2
+          WASMTIME_SHA=f2b0ad1ce9253f2f9a38793c2c42cd1cba4e90b27dc40d685eaf723dc8438d94
+          WASMTIME_DIR="wasmtime-${WASMTIME_VER}-x86_64-linux"
+          curl -fsSL --retry 5 -o /tmp/wasmtime.tar.xz \
+            "https://github.com/bytecodealliance/wasmtime/releases/download/${WASMTIME_VER}/${WASMTIME_DIR}.tar.xz"
+          echo "$WASMTIME_SHA  /tmp/wasmtime.tar.xz" | sha256sum -c -
+          mkdir -p "$HOME/.wasmtime/bin"
+          tar -xf /tmp/wasmtime.tar.xz -C /tmp
+          install -m755 "/tmp/${WASMTIME_DIR}/wasmtime" "$HOME/.wasmtime/bin/wasmtime"
+          echo "WASMTIME=$HOME/.wasmtime/bin/wasmtime" >> "$GITHUB_ENV"
+
+      - name: Build nurlc (bootstrap fixed point + runtime.o)
+        run: ./build.sh --no-tests
+
+      - name: Measure the row
+        env:
+          BENCH: ${{ matrix.bench }}
+          SCALE: ${{ inputs.scale }}
+          REPS: ${{ inputs.reps }}
+          TIMEOUT: ${{ inputs.timeout }}
+          SEED: ${{ inputs.seed }}
+          BENCH_HOST_LABEL: GitHub Actions ubuntu-latest runner
+          BENCH_JOB_LABEL: ${{ matrix.bench }}
+          BENCH_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          seed="${SEED:-$(( ${{ github.run_id }} % 2147483648 ))}"
+          mkdir -p parts
+          python3 bench/wasmraw.py run --bench "$BENCH" \
+            --scale "${SCALE:-1}" --reps "${REPS:-5}" --timeout "${TIMEOUT:-1800}" \
+            --seed "$seed" --out "parts/part-$BENCH.json"
+
+      - name: Upload the part file
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasmraw-part-${{ matrix.bench }}
+          path: parts/part-${{ matrix.bench }}.json
+          if-no-files-found: warn
+          retention-days: 90
+
+  report:
+    name: report
+    needs: [plan, measure]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write      # to publish the report to the bench-data branch
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the part files
+        uses: actions/download-artifact@v4
+        with:
+          pattern: wasmraw-part-*
+          path: parts
+          merge-multiple: true
+
+      - name: Merge the parts into the report
+        id: report
+        env:
+          SCALE: ${{ inputs.scale }}
+        run: |
+          SCALE="${SCALE:-1}"
+          if [[ "$SCALE" == 1 ]]; then
+            md=bench/WASMRAW.md; json=bench/results/wasmraw.json
+          else
+            md="bench/WASMRAW-x$SCALE.md"; json="bench/results/wasmraw-x$SCALE.json"
+          fi
+          echo "REPORT_MD=$md" >> "$GITHUB_ENV"
+          echo "REPORT_JSON=$json" >> "$GITHUB_ENV"
+          echo "SCALE=$SCALE" >> "$GITHUB_ENV"
+          ls parts
+          # Exits non-zero, after writing both files, when any cell is not ok
+          # (build failure, different output, non-zero exit, timeout); the
+          # publish step below then does not run.
+          python3 bench/wasmraw.py report parts/part-*.json --md "$md" --json "$json"
+
+      - name: Publish the report to the run summary
+        if: always()
+        run: |
+          if [[ -f "$REPORT_MD" ]]; then
+            cat "$REPORT_MD" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No report was produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the report as a workflow artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasmraw-report-${{ github.run_id }}
+          path: |
+            ${{ env.REPORT_JSON }}
+            ${{ env.REPORT_MD }}
+          retention-days: 90
+
+      - name: Publish the report to the bench-data branch
+        # Only a complete run of main's code publishes: every row measured
+        # and every cell ok.
+        if: success() && needs.measure.result == 'success' && github.ref == 'refs/heads/main'
+        run: |
+          scale_tag=""
+          [[ "$SCALE" == 1 ]] || scale_tag=" x$SCALE"
+          tools/bench_data.sh publish "bench: refresh WASMRAW$scale_tag ($(date -u +%Y-%m-%d))" "$REPORT_JSON" "$REPORT_MD"
