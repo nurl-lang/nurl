@@ -2140,9 +2140,460 @@ $ `tv_core.nu`
     ^ T
 }
 
-@ tv_check_fn LlFn f LlMod m TvCtx ctx b journal → TvFnRes {
+// ── (AGORA-1261) A closure binding's environment, read as a drop flag ──
+//
+// nurlc keeps the environment a closure binding owns with an owner slot
+// beside the binding's own (`<name>__envown`, mem_clo_slot_new): an `i8*`
+// alloca that holds the environment pointer while the binding owns it, and
+// null while it does not. Its release (mem_emit_cenv_drop_key) frees the
+// environment of the binding's CURRENT value, gated by that slot not being
+// null:
+//
+//     %o  = load i8*, i8** %O
+//     %cv = load T, T* %V
+//     %e  = extractvalue T %cv, 1
+//     %nz = icmp ne i8* %o, null
+//     %r  = select i1 %nz, i8* %e, i8* null
+//     store i8* null, i8** %O
+//     call void @nurl_closure_drop(i8* %r)
+//
+// (Never the owner slot's own pointer: an `inout` callee may replace the
+// closure out of that slot's sight, h297.) That is the protocol of a drop
+// flag: %V owns its value while %O is not null. So, where every use of %O
+// is one of nurlc's own forms below, the function is read with %O as %V's
+// drop flag and the release as `__dropif` of %V - the walk then follows the
+// closure as it follows any owned slot. Anything else, and the function is
+// read as it stands.
+//
+// The flag is set (`store i8* %x, i8** %O` -> `store i1 true`) only where %x
+// is the environment of the value stored into %V on the line before, and
+// every store into %V is followed by a store into %O: so the flag is true
+// exactly where %O holds the environment of %V's value. The one difference:
+// a closure with no environment (%x null) sets the flag where %O stays
+// null; the release then frees %V's environment where nurlc frees nothing,
+// which is no release at all while %V holds that value (closure_drop of
+// null returns at once) - the reading frees at most what nurlc frees, never
+// less, and a graph that releases each block at most once stays so with
+// fewer releases.
+//
+// nurlc's closure frame table (`%__jc`, `;jcs`): the pairs the panic journal
+// releases on unwinding. Where the function never registers it (the
+// journal-elision pass dropped the registration: no panic reaches it), its
+// lines are dead stores and are left out; a registered table is not read
+// here (the function stays as it stands).
+
+// `w` (a register) in `line` as a whole word.
+@ __tv_cn_has s line s w → b {
+    : ( Slice u ) lv ( slice_of_str line )
+    : i n ( slice_len [u] lv )
+    : i wn ( nurl_str_len w )
+    : ~ i p ( nurl_str_find line w )
+    ~ >= p 0 {
+        : i z + p wn
+        ? | >= z n ! ( ll_is_reg_ch ( slice_byte lv z ) ) { ^ T } {}
+        = p ( nurl_str_find_from line + p 1 w )
+    }
+    ^ F
+}
+
+// The text `a b c` joined.
+@ __tv_cn_cat3 s a s b s c → String {
+    : String o ( string_from a )
+    ( string_push_str o b )
+    ( string_push_str o c )
+    ^ o
+}
+
+// A line of the closure frame table nurlc writes and never registers:
+// its alloca, its size word, an entry's address, an entry's store. -1 not
+// one of these; else the entry number stored (0 for the others), and the
+// stored register in `ent`.
+@ __tv_cn_jc_line s l inout String ent → i {
+    ? & ( string_starts_with ( string_from l ) `%__jc = alloca [` ) ( string_ends_with ( string_from l ) ` x ptr]` ) { ^ 0 } {}
+    ? & ( string_starts_with ( string_from l ) `store ptr inttoptr (i64 ` ) ( string_ends_with ( string_from l ) ` to ptr), ptr %__jc` ) { ^ 0 } {}
+    ? ( string_starts_with ( string_from l ) `%__jc` ) {
+        : i q ( nurl_str_find l ` = getelementptr inbounds [` )
+        : i c ( nurl_str_find l `, ptr %__jc, i64 0, i64 ` )
+        ? & > q 5 > c q {
+            : String k1 ( string_substr ( string_from l ) 5 - q 5 )
+            : String k2 ( string_substr ( string_from l ) + c 24 - - ( nurl_str_len l ) c 24 )
+            ? & > ( string_len k1 ) 0 ( string_eq k1 k2 ) { ^ 0 } {}
+        } {}
+        ^ -1
+    } {}
+    ? ( string_starts_with ( string_from l ) `store ptr %` ) {
+        : i c ( nurl_str_find l `, ptr %__jc` )
+        ? < c 0 { ^ -1 } {}
+        : String r ( string_substr ( string_from l ) 10 - c 10 )
+        : String k ( string_substr ( string_from l ) + c 11 - - ( nurl_str_len l ) c 11 )
+        ? | ! ( ll_is_reg ( string_data r ) ) == 0 ( string_len k ) { ^ -1 } {}
+        : ( Slice u ) kv ( slice_of_str ( string_data k ) )
+        : ~ i v 0
+        : ~ i j 0
+        ~ < j ( slice_len [u] kv ) {
+            : i ch ( slice_byte kv j )
+            ? | < ch 48 > ch 57 { ^ -1 } {}
+            = v + * v 10 - ch 48
+            = j + j 1
+        }
+        ? < v 1 { ^ -1 } {}
+        = ent r
+        ^ v
+    } {}
+    ^ -1
+}
+
+// The release at line `k` of `ls` (all in one block, `bl`): its owner
+// slot in `o_out`, the binding's slot in `v_out`, its type in `t_out`, and
+// the five registers it defines pushed to `tmp`.
+@ __tv_cn_release ( Vec String ) ls ( Vec i ) bl i k inout String o_out inout String v_out inout String t_out ( Vec String ) tmp → b {
+    : i n ( vec_len [String] ls )
+    ? > + k 7 n { ^ F } {}
+    ? != ( vec_at [i] bl k ) ( vec_at [i] bl + k 6 ) { ^ F } {}
+    : s l0 ( string_data ( vec_at [String] ls k ) )
+    : LlLoad p0 ( ll_parse_load l0 )
+    ? | != . p0 status 1 ! ( nc_is . p0 ty `i8*` ) { ^ F } {}
+    : String ex0 ( __tv_cn_cat3 ( string_data . p0 reg ) ` = load i8*, i8** ` ( string_data . p0 ptr ) )
+    ? ! ( nc_is ex0 l0 ) { ^ F } {}
+    : s l1 ( string_data ( vec_at [String] ls + k 1 ) )
+    : LlLoad p1 ( ll_parse_load l1 )
+    ? != . p1 status 1 { ^ F } {}
+    // (the type as written, `%cv = load T, T* %V`: the parsed one has its
+    // spaces taken out)
+    : i hd + ( string_len . p1 reg ) 8
+    : i tl - - - ( nurl_str_len l1 ) hd 4 ( string_len . p1 ptr )
+    ? | < tl 2 != 0 % tl 2 { ^ F } {}
+    : String ty ( string_substr ( string_from l1 ) hd / tl 2 )
+    : String ex1 ( __tv_cn_cat3 ( string_data . p1 reg ) ` = load ` ( string_data ty ) )
+    ( string_push_str ex1 `, ` )
+    ( string_push_str ex1 ( string_data ty ) )
+    ( string_push_str ex1 `* ` )
+    ( string_push_str ex1 ( string_data . p1 ptr ) )
+    ? ! ( nc_is ex1 l1 ) { ^ F } {}
+    // (a closure's type: `{ <code>*, i8* }`)
+    ? | ! ( string_starts_with ty `{ ` ) ! ( string_ends_with ty `*, i8* }` ) { ^ F } {}
+    : s l2 ( string_data ( vec_at [String] ls + k 2 ) )
+    : String e ( ll_first_word l2 )
+    : String ex2 ( __tv_cn_cat3 ( string_data e ) ` = extractvalue ` ( string_data ty ) )
+    ( string_push_str ex2 ` ` )
+    ( string_push_str ex2 ( string_data . p1 reg ) )
+    ( string_push_str ex2 `, 1` )
+    ? | ! ( ll_is_reg ( string_data e ) ) ! ( nc_is ex2 l2 ) { ^ F } {}
+    : s l3 ( string_data ( vec_at [String] ls + k 3 ) )
+    : String nz ( ll_first_word l3 )
+    : String ex3 ( __tv_cn_cat3 ( string_data nz ) ` = icmp ne i8* ` ( string_data . p0 reg ) )
+    ( string_push_str ex3 `, null` )
+    ? | ! ( ll_is_reg ( string_data nz ) ) ! ( nc_is ex3 l3 ) { ^ F } {}
+    : s l4 ( string_data ( vec_at [String] ls + k 4 ) )
+    : String r ( ll_first_word l4 )
+    : String ex4 ( __tv_cn_cat3 ( string_data r ) ` = select i1 ` ( string_data nz ) )
+    ( string_push_str ex4 `, i8* ` )
+    ( string_push_str ex4 ( string_data e ) )
+    ( string_push_str ex4 `, i8* null` )
+    ? | ! ( ll_is_reg ( string_data r ) ) ! ( nc_is ex4 l4 ) { ^ F } {}
+    : String ex5 ( __tv_cn_cat3 `store i8* null, i8** ` ( string_data . p0 ptr ) `` )
+    ? ! ( nc_is ex5 ( string_data ( vec_at [String] ls + k 5 ) ) ) { ^ F } {}
+    : String ex6 ( __tv_cn_cat3 `call void @nurl_closure_drop(i8* ` ( string_data r ) `)` )
+    ? ! ( nc_is ex6 ( string_data ( vec_at [String] ls + k 6 ) ) ) { ^ F } {}
+    // (its registers, which these lines alone may read: __tv_clo_norm)
+    ( vec_push [String] tmp ( string_clone . p0 reg ) )
+    ( vec_push [String] tmp ( string_clone . p1 reg ) )
+    ( vec_push [String] tmp e )
+    ( vec_push [String] tmp nz )
+    ( vec_push [String] tmp r )
+    = o_out ( string_clone . p0 ptr )
+    = v_out ( string_clone . p1 ptr )
+    = t_out ty
+    ^ T
+}
+
+// `f` read with each closure binding's owner slot as its drop flag, and
+// the bindings' slots in `clo_own`; none where the function has no such
+// binding, or a use of one not as nurlc writes it.
+@ __tv_clo_norm LlFn f ( HashMap String i ) clo_own → ?LlFn {
+    : i nb ( vec_len [LlBlock] . f blocks )
+    // (a pre-screen: no environment released here, nothing to read)
+    : ~ b any F
+    : ~ i bi 0
+    ~ & < bi nb ! any {
+        : LlBlock b0 ( vec_at [LlBlock] . f blocks bi )
+        : ~ i li 0
+        ~ & < li ( vec_len [String] . b0 lines ) ! any {
+            : String l0 ( vec_at [String] . b0 lines li )
+            // (bytes 2 and 18 first: `  call void @nurl_closure_drop(`)
+            ? & & == ( string_get l0 18 ) 99 == ( string_get l0 2 ) 99 ( string_starts_with l0 `  call void @nurl_closure_drop(` ) { = any T } {}
+            = li + li 1
+        }
+        = bi + bi 1
+    }
+    ? ! any { ^ @ ?LlFn { F } } {}
+    // The lines, trimmed, in one list with their blocks.
+    : ( Vec String ) ls ( vec_new [String] )
+    : ( Vec i ) bl ( vec_new [i] )
+    : ( HashMap String i ) def ( map_new [String i] )
+    = bi 0
+    ~ < bi nb {
+        : LlBlock b1 ( vec_at [LlBlock] . f blocks bi )
+        : ~ i li 0
+        ~ < li ( vec_len [String] . b1 lines ) {
+            : String t ( string_trim ( vec_at [String] . b1 lines li ) )
+            ? & ( string_starts_with t `%` ) >= ( nurl_str_find ( string_data t ) ` = ` ) 0 {
+                ( ll_map_set def ( string_data ( ll_first_word ( string_data t ) ) ) ( vec_len [String] ls ) )
+            } {}
+            ( vec_push [String] ls t )
+            ( vec_push [i] bl bi )
+            = li + li 1
+        }
+        = bi + bi 1
+    }
+    : i n ( vec_len [String] ls )
+    // 1. The releases: their owner slots, each with one binding's slot.
+    // (per line: 0 as it stands, 1 dropped, 2 the release's load, 3 its
+    // clear, 4 its call, 5 a flag false, 6 a flag true, 7 the alloca)
+    : ( Vec i ) act ( vec_new [i] )
+    : ~ i k 0
+    // (the owner slot each line is of, -1 for none)
+    : ( Vec i ) own_of ( vec_new [i] )
+    ~ < k n { ( vec_push [i] act 0 ) ( vec_push [i] own_of -1 ) = k + k 1 }
+    : ( HashMap String i ) o_ix ( map_new [String i] )
+    : ( Vec String ) os ( vec_new [String] )
+    : ( Vec String ) vs ( vec_new [String] )
+    : ( Vec String ) ts ( vec_new [String] )
+    // (each release's registers, with the release's first line)
+    : ( Vec String ) tmp ( vec_new [String] )
+    : ( Vec i ) tmp_k ( vec_new [i] )
+    = k 0
+    ~ < k n {
+        ? >= ( nurl_str_find ( string_data ( vec_at [String] ls k ) ) `@nurl_closure_drop(` ) 0 {
+            : i k0 - k 6
+            : ~ String o ( string_new )
+            : ~ String v ( string_new )
+            : ~ String t ( string_new )
+            ? | < k0 0 ! ( __tv_cn_release ls bl k0 o v t tmp ) { ^ @ ?LlFn { F } } {}
+            ~ < ( vec_len [i] tmp_k ) ( vec_len [String] tmp ) { ( vec_push [i] tmp_k k0 ) }
+            : i oi0 ( ll_map_get o_ix ( string_data o ) )
+            : i oi ? >= oi0 0 oi0 ( vec_len [String] os )
+            ? < oi0 0 {
+                ( ll_map_set o_ix ( string_data o ) oi )
+                ( vec_push [String] os ( string_clone o ) )
+                ( vec_push [String] vs ( string_clone v ) )
+                ( vec_push [String] ts ( string_clone t ) )
+            } {
+                ? | ! ( string_eq ( vec_at [String] vs oi ) v ) ! ( string_eq ( vec_at [String] ts oi ) t ) { ^ @ ?LlFn { F } } {}
+            }
+            ( vec_set [i] act k0 2 )
+            ( vec_set [i] act + k0 1 1 )
+            ( vec_set [i] act + k0 2 1 )
+            ( vec_set [i] act + k0 3 1 )
+            ( vec_set [i] act + k0 4 1 )
+            ( vec_set [i] act + k0 5 3 )
+            ( vec_set [i] act k 4 )
+            : ~ i kr k0
+            ~ <= kr k { ( vec_set [i] own_of kr oi ) = kr + kr 1 }
+        } {}
+        = k + k 1
+    }
+    // Each release's registers are read by its own lines alone, each in
+    // two places (its definition and its one use): one pass over the
+    // function's words.
+    : ( HashMap String i ) tmp_ix ( map_new [String i] )
+    : i ntm ( vec_len [String] tmp )
+    : ( Vec i ) tmp_n ( vec_new [i] )
+    : ~ i ti 0
+    ~ < ti ntm {
+        ? ( ll_map_has tmp_ix ( string_data ( vec_at [String] tmp ti ) ) ) { ^ @ ?LlFn { F } } {}
+        ( ll_map_set tmp_ix ( string_data ( vec_at [String] tmp ti ) ) ti )
+        ( vec_push [i] tmp_n 0 )
+        = ti + ti 1
+    }
+    = k 0
+    ~ < k n {
+        : ( Slice u ) lv ( slice_of_str ( string_data ( vec_at [String] ls k ) ) )
+        : i ln ( slice_len [u] lv )
+        : ~ i p 0
+        ~ < p ln {
+            ? == ( slice_byte lv p ) 37 {
+                : ~ i z + p 1
+                ~ & < z ln ( ll_is_reg_ch ( slice_byte lv z ) ) { = z + z 1 }
+                : String w ( string_new )
+                ( string_push_window w lv p - z p )
+                : i wi ( ll_map_get tmp_ix ( string_data w ) )
+                ? >= wi 0 {
+                    : i wk ( vec_at [i] tmp_k wi )
+                    ? | < k wk > k + wk 6 { ^ @ ?LlFn { F } } {}
+                    ( vec_set [i] tmp_n wi + ( vec_at [i] tmp_n wi ) 1 )
+                } {}
+                = p z
+            } { = p + p 1 }
+        }
+        = k + k 1
+    }
+    = ti 0
+    ~ < ti ntm { ? != ( vec_at [i] tmp_n ti ) 2 { ^ @ ?LlFn { F } } {} = ti + ti 1 }
+    : i no ( vec_len [String] os )
+    // (a slot both an owner and a binding's: not nurlc's)
+    : ~ i oj 0
+    ~ < oj no {
+        ? ( ll_map_has o_ix ( string_data ( vec_at [String] vs oj ) ) ) { ^ @ ?LlFn { F } } {}
+        = oj + oj 1
+    }
+    // 2. The frame table: never registered, its entries the slots above.
+    = k 0
+    ~ < k n {
+        : s l ( string_data ( vec_at [String] ls k ) )
+        ? >= ( nurl_str_find l `%__jc` ) 0 {
+            : ~ String ent ( string_new )
+            : i e ( __tv_cn_jc_line l ent )
+            ? < e 0 { ^ @ ?LlFn { F } } {}
+            ? > e 0 {
+                : ~ b known ( ll_map_has o_ix ( string_data ent ) )
+                : ~ i vj 0
+                ~ & < vj no ! known { ? ( string_eq ( vec_at [String] vs vj ) ent ) { = known T } {} = vj + vj 1 }
+                ? ! known { ^ @ ?LlFn { F } } {}
+            } {}
+            ( vec_set [i] act k 1 )
+        } {}
+        = k + k 1
+    }
+    // 3. Every other use of an owner slot, and every store into a binding's.
+    = oj 0
+    ~ < oj no {
+        : s o ( string_data ( vec_at [String] os oj ) )
+        : s v ( string_data ( vec_at [String] vs oj ) )
+        : s t ( string_data ( vec_at [String] ts oj ) )
+        : String al_o ( __tv_cn_cat3 o ` = alloca i8*` `` )
+        : String al_v ( __tv_cn_cat3 v ` = alloca ` t )
+        : String st_null ( __tv_cn_cat3 `store i8* null, i8** ` o `` )
+        : String st_pfx ( string_from `store i8* ` )
+        : String st_sfx ( __tv_cn_cat3 `, i8** ` o `` )
+        : ~ b seen_o F
+        : ~ b seen_v F
+        = k 0
+        ~ < k n {
+            : s l ( string_data ( vec_at [String] ls k ) )
+            : i a ( vec_at [i] act k )
+            ? ( __tv_cn_has l o ) {
+                ? & == a 0 ! ( nc_is al_o l ) {
+                    ( vec_set [i] own_of k oj )
+                    ? ( nc_is st_null l ) { ( vec_set [i] act k 5 ) } {
+                        // `store i8* %x, i8** %O`: %x the environment of the
+                        // value stored into %V on the line before
+                        ? ! & != 0 ( nurl_str_starts l `store i8* %` ) != 0 ( nurl_str_ends l ( string_data st_sfx ) ) { ^ @ ?LlFn { F } } {}
+                        : String x ( string_substr ( string_from l ) 10 - - ( nurl_str_len l ) 10 ( string_len st_sfx ) )
+                        ? | | ! ( ll_is_reg ( string_data x ) ) < k 1 != ( vec_at [i] bl - k 1 ) ( vec_at [i] bl k ) { ^ @ ?LlFn { F } } {}
+                        : LlStore ps ( ll_parse_store ( string_data ( vec_at [String] ls - k 1 ) ) )
+                        ? | != . ps status 1 ! ( nc_is . ps ptr v ) { ^ @ ?LlFn { F } } {}
+                        : String sv ( ll_last_word ( string_data . ps val ) )
+                        : i xd ( ll_map_get def ( string_data x ) )
+                        ? < xd 0 { ^ @ ?LlFn { F } } {}
+                        : String exx ( __tv_cn_cat3 ( string_data x ) ` = extractvalue ` t )
+                        ( string_push_str exx ` ` )
+                        ( string_push_str exx ( string_data sv ) )
+                        ( string_push_str exx `, 1` )
+                        ? ! ( string_eq exx ( vec_at [String] ls xd ) ) { ^ @ ?LlFn { F } } {}
+                        ( vec_set [i] act k 6 )
+                    }
+                } {}
+                ? & == a 0 ( nc_is al_o l ) { ( vec_set [i] act k 7 ) ( vec_set [i] own_of k oj ) = seen_o T } {}
+                ? & == a 1 == 0 ( nurl_str_starts l `store ptr ` ) { ^ @ ?LlFn { F } } {}
+            } {}
+            ? ( nc_is al_v l ) { = seen_v T } {}
+            ? == a 0 {
+                : LlStore pv ( ll_parse_store l )
+                ? & == . pv status 1 ( nc_is . pv ptr v ) {
+                    // (the next line sets the owner slot)
+                    ? | >= + k 1 n != ( vec_at [i] bl + k 1 ) ( vec_at [i] bl k ) { ^ @ ?LlFn { F } } {}
+                    : s nl ( string_data ( vec_at [String] ls + k 1 ) )
+                    ? ! | ( nc_is st_null nl ) & != 0 ( nurl_str_starts nl ( string_data st_pfx ) ) != 0 ( nurl_str_ends nl ( string_data st_sfx ) ) { ^ @ ?LlFn { F } } {}
+                } {}
+                ? & == . pv status -1 ( __tv_cn_has l v ) { ^ @ ?LlFn { F } } {}
+            } {}
+            = k + k 1
+        }
+        ? ! & seen_o seen_v { ^ @ ?LlFn { F } } {}
+        = oj + oj 1
+    }
+    // An owner slot no store gives an environment (a closure with no
+    // captures: nurlc stores null only) has nothing to follow: its lines
+    // stay as they stand, and its binding's slot owns nothing.
+    : ( Vec b ) live_o ( vec_new [b] )
+    = oj 0
+    ~ < oj no { ( vec_push [b] live_o F ) = oj + oj 1 }
+    : ~ b any_live F
+    = k 0
+    ~ < k n {
+        ? == ( vec_at [i] act k ) 6 { ( vec_set [b] live_o ( vec_at [i] own_of k ) T ) = any_live T } {}
+        = k + k 1
+    }
+    ? ! any_live { ^ @ ?LlFn { F } } {}
+    // 4. The function as read: the owner slots `i1` flags, each release a
+    // drop-if of the binding's slot under its flag, cleared after; the
+    // frame table, never registered, left out.
+    : ( Vec LlBlock ) nbs ( vec_new [LlBlock] )
+    = bi 0
+    ~ < bi nb {
+        ( vec_push [LlBlock] nbs @ LlBlock { ( string_clone . ( vec_at [LlBlock] . f blocks bi ) label ) ( vec_new [String] ) } )
+        = bi + bi 1
+    }
+    : ~ i ri 0
+    = k 0
+    ~ < k n {
+        : i ow ( vec_at [i] own_of k )
+        : i a ? & >= ow 0 ! ( vec_at [b] live_o ow ) 0 ( vec_at [i] act k )
+        : LlBlock nbk ( vec_at [LlBlock] nbs ( vec_at [i] bl k ) )
+        : s l ( string_data ( vec_at [String] ls k ) )
+        ? == a 0 { ( vec_push [String] . nbk lines ( __tv_cn_cat3 `  ` l `` ) ) } {}
+        ? == a 2 {
+            : LlLoad pl ( ll_parse_load l )
+            : String w ( __tv_cn_cat3 `  ` ( string_data . pl reg ) ` = load i1, i1* ` )
+            ( string_push_str w ( string_data . pl ptr ) )
+            ( vec_push [String] . nbk lines w )
+        } {}
+        ? == a 3 {
+            // (the drop-if, under the flag the release's first line loaded)
+            : i k0 - k 5
+            : LlLoad pl ( ll_parse_load ( string_data ( vec_at [String] ls k0 ) ) )
+            : i oi ( ll_map_get o_ix ( string_data . pl ptr ) )
+            : String w ( __tv_cn_cat3 `  call void @__dropif___nurl_cloenv(i1 ` ( string_data . pl reg ) `, ptr ` )
+            ( string_push_str w ( string_data ( vec_at [String] vs oi ) ) )
+            ( string_push_str w `)` )
+            ( vec_push [String] . nbk lines w )
+        } {}
+        ? == a 4 {
+            // (the clear, but where only the block's `ret` follows with no
+            // use of the flag: the frame is gone, and the store with it)
+            : i k0 - k 6
+            : LlLoad pl ( ll_parse_load ( string_data ( vec_at [String] ls k0 ) ) )
+            : ~ b dead F
+            : i k1 + k 1
+            ? & < k1 n == ( vec_at [i] bl k1 ) ( vec_at [i] bl k ) {
+                = dead & ( string_starts_with ( vec_at [String] ls k1 ) `ret ` ) | >= + k1 1 n != ( vec_at [i] bl + k1 1 ) ( vec_at [i] bl k )
+            } {}
+            ? ! dead { ( vec_push [String] . nbk lines ( __tv_cn_cat3 `  store i1 false, i1* ` ( string_data . pl ptr ) `` ) ) } {}
+        } {}
+        ? | == a 5 == a 6 {
+            : String o ( ll_last_word l )
+            ( vec_push [String] . nbk lines ( __tv_cn_cat3 ? == a 5 `  store i1 false, i1* ` `  store i1 true, i1* ` ( string_data o ) `` ) )
+        } {}
+        ? == a 7 {
+            ( vec_push [String] . nbk lines ( __tv_cn_cat3 `  ` ( string_data ( ll_first_word l ) ) ` = alloca i1` ) )
+        } {}
+        = k + k 1
+    }
+    = oj 0
+    ~ < oj no {
+        ? ( vec_at [b] live_o oj ) { ( ll_map_set clo_own ( string_data ( vec_at [String] vs oj ) ) 1 ) } {}
+        = oj + oj 1
+    }
+    ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread nbs ( vec_clone [String] . f slots ) } }
+}
+
+@ tv_check_fn LlFn f0 LlMod m TvCtx ctx b journal → TvFnRes {
+    // (AGORA-1261) a closure binding's owner slot read as its drop flag
+    : ( HashMap String i ) clo_own ( map_new [String i] )
+    : LlFn f ?? ( __tv_clo_norm f0 clo_own ) { T g → g F → f0 }
     : ~ String lax ( string_new )
-    : TvFnRes r ( __tv_check_fn_lax f m ctx journal lax )
+    : TvFnRes r ( __tv_check_fn_lax f m ctx journal clo_own lax )
     // (AGORA-1106) refused: the same paths with each guarded join's region
     // copied per predecessor (__tv_tail_dup) are walked again, and that
     // graph is the one certified where it validates; a refusal of it, or
@@ -2152,7 +2603,7 @@ $ `tv_core.nu`
         ?? ( __tv_tail_dup f ) {
             T g → {
                 : ~ String lax2 ( string_new )
-                : TvFnRes r2 ( __tv_check_fn_lax g m ctx journal lax2 )
+                : TvFnRes r2 ( __tv_check_fn_lax g m ctx journal clo_own lax2 )
                 ? & == . r2 status 0 == 0 ( string_len lax2 ) { ^ r2 } {}
             }
             F → {}
@@ -2163,7 +2614,7 @@ $ `tv_core.nu`
         ?? pfn {
             T g → {
                 : ~ String lax3 ( string_new )
-                : TvFnRes r3 ( __tv_check_fn_lax g m ctx journal lax3 )
+                : TvFnRes r3 ( __tv_check_fn_lax g m ctx journal clo_own lax3 )
                 ? & == . r3 status 0 == 0 ( string_len lax3 ) { ^ r3 } {}
             }
             F → {}
@@ -2176,7 +2627,7 @@ $ `tv_core.nu`
     ? & & == . r status 1 == 0 ( string_len lax ) ( string_contains . r reason ` with no drop flag` ) {
         = g_tv_flagless T
         : ~ String laxf ( string_new )
-        : TvFnRes rf ( __tv_check_fn_lax f m ctx journal laxf )
+        : TvFnRes rf ( __tv_check_fn_lax f m ctx journal clo_own laxf )
         = g_tv_flagless F
         ? & == . rf status 0 == 0 ( string_len laxf ) { ^ rf } {}
     } {}
@@ -2923,7 +3374,7 @@ $ `tv_core.nu`
     ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread bs ( vec_clone [String] . f slots ) } }
 }
 
-@ __tv_check_fn_lax LlFn f LlMod m TvCtx ctx b journal inout String lax_mis → TvFnRes {
+@ __tv_check_fn_lax LlFn f LlMod m TvCtx ctx b journal ( HashMap String i ) clo_own inout String lax_mis → TvFnRes {
     : s fname ( string_data . f name )
     // (what the core IR says of it is keyed by the function this is a
     // definition of: a `.ctl` body's or a simd tier's is the function's)
@@ -2984,28 +3435,46 @@ $ `tv_core.nu`
                 ^ ( __tv_res_unsup fname `a switch` )
             } {}
             // Fail-closed parse checks
-            : LlAlloca pa ( ll_parse_alloca ls )
-            : LlLoad pl ( ll_parse_load ls )
-            : LlStore ps ( ll_parse_store ls )
-            : LlPair pd ( ll_dropif ls )
-            : LlPair pdv ( ll_dropifv ls )
-            : LlClone pc0 ( ll_cloneif ls F )
-            : LlClone pc1 ( ll_cloneif ls T )
-            ? | | | == . pa status -1 == . pl status -1 | == . ps status -1 == . pd status -1
-            | == . pdv status -1 | == . pc0 status -1 == . pc1 status -1 {
-                ^ ( __tv_res_unsup fname `a line whose types are not read` )
+            // (each parser answers a line of its own kind only - an alloca
+            // is of kind 0, a store `__tv_is_store`'s, a release or a clone
+            // a call - so each is asked of such a line alone: the others
+            // would answer `status 0`, each with empty texts made and freed)
+            : i plk ( __tv_line_kind ls )
+            : ~ b rel_read F
+            ? == plk 3 {
+                : LlPair pd ( ll_dropif ls )
+                : LlPair pdv ( ll_dropifv ls )
+                : LlClone pc0 ( ll_cloneif ls F )
+                : LlClone pc1 ( ll_cloneif ls T )
+                ? | | == . pd status -1 == . pdv status -1 | == . pc0 status -1 == . pc1 status -1 {
+                    ^ ( __tv_res_unsup fname `a line whose types are not read` )
+                } {}
+                = rel_read | | != . pd status 0 != . pdv status 0 | != . pc0 status 0 != . pc1 status 0
             } {}
-            ? & | | ( string_contains l `@__dropif_` ) ( string_contains l `@__dropifv_` )
-            | ( string_contains l `@__nurl_cloneif_` ) ( string_contains l `@__nurl_cloneifk_` )
-            & & == . pd status 0 == . pdv status 0 & == . pc0 status 0 == . pc1 status 0 {
+            ? == plk 1 {
+                : LlLoad pl ( ll_parse_load ls )
+                ? == . pl status -1 { ^ ( __tv_res_unsup fname `a line whose types are not read` ) } {}
+            } {}
+            ? ( __tv_is_store ls ) {
+                : LlStore ps ( ll_parse_store ls )
+                ? == . ps status -1 { ^ ( __tv_res_unsup fname `a line whose types are not read` ) } {}
+            } {}
+            ? & ! rel_read | | ( string_contains l `@__dropif_` ) ( string_contains l `@__dropifv_` )
+            | ( string_contains l `@__nurl_cloneif_` ) ( string_contains l `@__nurl_cloneifk_` ) {
                 ^ ( __tv_res_unsup fname `a release or clone not read` )
             } {}
-            ? == . pa status 1 {
-                ( ll_map_set local ( string_data . pa reg ) 1 )
-                ? ( tv_owns ctx m ( string_data . pa ty ) ) {
-                    ? ! ( ll_map_has own_slots ( string_data . pa reg ) ) {
-                        ( ll_map_set own_slots ( string_data . pa reg ) 1 )
-                        ( vec_push [String] own_slot_list ( string_clone . pa reg ) )
+            ? == plk 0 {
+                : LlAlloca pa ( ll_parse_alloca ls )
+                ? == . pa status -1 { ^ ( __tv_res_unsup fname `a line whose types are not read` ) } {}
+                ? == . pa status 1 {
+                    ( ll_map_set local ( string_data . pa reg ) 1 )
+                    // (AGORA-1261: a closure binding's slot whose owner slot is
+                    // read as its drop flag, __tv_clo_norm)
+                    ? | ( tv_owns ctx m ( string_data . pa ty ) ) ( ll_map_has clo_own ( string_data . pa reg ) ) {
+                        ? ! ( ll_map_has own_slots ( string_data . pa reg ) ) {
+                            ( ll_map_set own_slots ( string_data . pa reg ) 1 )
+                            ( vec_push [String] own_slot_list ( string_clone . pa reg ) )
+                        } {}
                     } {}
                 } {}
             } {}
@@ -3082,21 +3551,26 @@ $ `tv_core.nu`
         : s ls ( string_data ( vec_at [String] . pinfo all_lines li ) )
         ? & ! has_ret_own_get >= ( nurl_str_find ls `@nurl_ret_owned_get(` ) 0 { = has_ret_own_get T } {}
         // (one parse of the line: a flag load is a load of an `i1` through a
-        // register, `ll_load_flag`'s answer)
-        : LlLoad pl ( ll_parse_load ls )
-        ? ( __tv_is_flag_load pl ) {
-            ( ll_map_set load_f_idx ( string_data . pl reg ) ( vec_len [String] load_f_ptr ) )
-            ( vec_push [String] load_f_ptr ( string_clone . pl ptr ) )
+        // register, `ll_load_flag`'s answer; a load or a store parsed only
+        // where the line is one, as above)
+        ? == ( __tv_line_kind ls ) 1 {
+            : LlLoad pl ( ll_parse_load ls )
+            ? ( __tv_is_flag_load pl ) {
+                ( ll_map_set load_f_idx ( string_data . pl reg ) ( vec_len [String] load_f_ptr ) )
+                ( vec_push [String] load_f_ptr ( string_clone . pl ptr ) )
+            } {}
+            ? == . pl status 1 {
+                ( ll_map_set load_src_idx ( string_data . pl reg ) ( vec_len [String] load_src_ptr ) )
+                ( vec_push [String] load_src_ptr . pl ptr )
+            } {}
         } {}
-        ? == . pl status 1 {
-            ( ll_map_set load_src_idx ( string_data . pl reg ) ( vec_len [String] load_src_ptr ) )
-            ( vec_push [String] load_src_ptr . pl ptr )
-        } {}
-        : LlStore ps ( ll_parse_store ls )
-        ? == . ps status 1 {
-            ( ll_map_set stored ( string_data . ps ptr ) 1 )
-            ( vec_push [String] st_ptr ( string_clone . ps ptr ) )
-            ( vec_push [String] st_val ( string_clone . ps val ) )
+        ? ( __tv_is_store ls ) {
+            : LlStore ps ( ll_parse_store ls )
+            ? == . ps status 1 {
+                ( ll_map_set stored ( string_data . ps ptr ) 1 )
+                ( vec_push [String] st_ptr ( string_clone . ps ptr ) )
+                ( vec_push [String] st_val ( string_clone . ps val ) )
+            } {}
         } {}
         = li + li 1
     }
@@ -3253,6 +3727,9 @@ $ `tv_core.nu`
     : ( HashMap String i ) flag_idx ( map_new [String i] )
     // (AGORA-1258) the slots registered with no drop flag
     : ( HashMap String i ) fl_slots ( map_new [String i] )
+    // (AGORA-1261) the registers of calls' named temporaries pending in a
+    // flagged slot (`pend_tk`)
+    : ( Vec String ) treg_names ( vec_new [String] )
 
     = li 0
     ~ < li nall {
@@ -4223,10 +4700,14 @@ $ `tv_core.nu`
         // not track: a view of a value something else owns (a closure's
         // environment), unless the slot comes to own it
         : ( Vec b ) pend_view ( vec_new [b] )
+        // (AGORA-1261) the slot's pending value a call's named temporary
+        // (its register's place in `treg_names`, or -1)
+        : ( Vec i ) pend_tk ( vec_new [i] )
         : ( Vec b ) def_off ( vec_new [b] )
         : ~ i pdi 0
         ~ < pdi n_alloca {
             ( vec_push [b] pend_view F )
+            ( vec_push [i] pend_tk -1 )
             ( vec_push [i] pend_agg -1 )
             ( vec_push [b] def_off F )
             = pdi + pdi 1
@@ -5005,12 +5486,31 @@ $ `tv_core.nu`
                                     } {}
                                 } {
                                     ? == psrc -1 {
-                                        // Fresh value stored into slot `si` now owned
-                                        : TvOp nop @ TvOp { OP_NEW si 0 }
-                                        ( vec_push [TvOp] ops nop )
-                                        ? ! ( tv_step_abs abs nop ) {
-                                            ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
-                                        } {}
+                                        : i tk ( vec_at [i] pend_tk si )
+                                        ? >= tk 0 {
+                                            : String tr ( string_clone ( vec_at [String] treg_names tk ) )
+                                            // (AGORA-1261) a call's named temporary: made on
+                                            // its register, moved into slot `si`
+                                            : i tvs ( __tv_get_vslot vslot_map total_slots ( string_data tr ) abs )
+                                            : TvOp tnop @ TvOp { OP_NEW tvs 0 }
+                                            ( vec_push [TvOp] ops tnop )
+                                            ? ! ( tv_step_abs abs tnop ) { ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` ) } {}
+                                            : TvOp tcop @ TvOp { OP_COPY si tvs }
+                                            ( vec_push [TvOp] ops tcop )
+                                            ? ! ( tv_step_abs abs tcop ) { ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` ) } {}
+                                            : TvOp toop @ TvOp { OP_OFF tvs 0 }
+                                            ( vec_push [TvOp] ops toop )
+                                            : b _to ( tv_step_abs abs toop )
+                                            ( __tv_moved_to meta tvs si )
+                                        } {
+                                            // Fresh value stored into slot `si` now owned
+                                            : TvOp nop @ TvOp { OP_NEW si 0 }
+                                            ( vec_push [TvOp] ops nop )
+                                            ? ! ( tv_step_abs abs nop ) {
+                                                ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` )
+                                            } {}
+                                        }
+                                        ( vec_set [i] pend_tk si -1 )
                                         ( vec_set [b] . meta slot_unk si ! ( vec_at [b] . meta pend_call si ) )
                                     } {
                                         ? >= psrc 0 {
@@ -5791,11 +6291,20 @@ $ `tv_core.nu`
                                             ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
                                         } {}
                                     } {}
+                                    ( vec_set [i] pend_tk si -1 )
                                     ? & sv_reg ( ll_map_has . meta agg_of sv ) {
                                         ( vec_set [i] pend_agg si ( ll_map_get . meta agg_of sv ) )
                                         ( vec_set [i] . meta pend_src si -1 )
                                     } {
                                         ( vec_set [i] pend_agg si -1 )
+                                        // (AGORA-1261) a call's result nurlc names as a core
+                                        // temporary: made on its register, then moved here
+                                        // once the flag is set, as for a slot with no flag
+                                        // (AGORA-1263)
+                                        ? & & & sv_reg < vs 0 ( __tv_tmp_named f sv ) ! | ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache sv ) ( ll_map_has raw_sink_p sv ) {
+                                            ( vec_set [i] pend_tk si ( vec_len [String] treg_names ) )
+                                            ( vec_push [String] treg_names ( string_from sv ) )
+                                        } {}
                                         // (…or a parameter changed through its handle, the
                                         // caller's: the copy hands its mark on, `SG_CHG`,
                                         // whether or not the slot's flag is ever set -
@@ -6177,7 +6686,14 @@ $ `tv_core.nu`
                                     : String ar_s ( string_clone ( vec_at [String] . pc arg_regs ai ) )
                                     // (a raw text its slot keeps, given to a callee that
                                     // keeps it: a view kept, nothing handed on)
-                                    : b ar_lent & ( tv_vec_has_i kidxs ai ) == raw_call_no ( ll_map_get raw_lent ( string_data ar_s ) )
+                                    // (AGORA-1261) …and a closure of a slot that owns its
+                                    // environment, given to a callee that keeps it: nurlc
+                                    // leaves the owner slot set, so the callee keeps a
+                                    // view of the environment and the slot still
+                                    // releases it (__tv_clo_norm)
+                                    : i ar_ls ? & & ( tv_vec_has_i kidxs ai ) > ( map_len [String i] clo_own ) 0 > ( string_len ar_s ) 0 ( __tv_load_slot pinfo slot_idx ( string_data ar_s ) 0 ) -1
+                                    : b ar_clo & >= ar_ls 0 ( ll_map_has clo_own ( string_data ( vec_at [String] slot_names ar_ls ) ) )
+                                    : b ar_lent | ar_clo & ( tv_vec_has_i kidxs ai ) == raw_call_no ( ll_map_get raw_lent ( string_data ar_s ) )
                                     ? & > ( string_len ar_s ) 0 ! ar_lent {
                                         ? ( tv_vec_has_i kidxs ai ) { ( vec_push [String] kept_regs ( string_clone ar_s ) ) } {}
                                         // (only owned raw text: a `ret_owned=str` result or a
