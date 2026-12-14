@@ -1076,16 +1076,23 @@ def nestedOrPtrB (x : List Nat) : Bool :=
   x.contains 123 || x.contains 40 || (x.contains 42 && x != i8pB)
 
 /-- A closure type's result and arguments as A2's types: no raw string
-    among them (the translator refuses one: owned text or a view by its use,
-    which a closure type does not say), no nested or pointer type (the
+    result (the translator refuses one: owned text or a view by its use,
+    which a closure type does not say), a raw string argument lent text, a
+    view (AGORA-1260), no nested or pointer type (the
     translator refuses one, before it reads a type: so a `%P*` is no struct
     here even where the IR has a `ty %P*` line), each a type `cloArgTy`
     takes. -/
 def cloTysB (tyls : List (List W)) (dts : List (W × Option Nat)) (cs : List Nat) : Option (List Ty) := do
   let sig ← cloSigB cs
-  if sig.any (· == i8pB) then none
-  if sig.any nestedOrPtrB then none
-  sig.mapM (cloArgTy tyls dts)
+  match sig with
+  | [] => none
+  | r :: args =>
+    if r == i8pB then none
+    if sig.any nestedOrPtrB then none
+    let rt ← cloArgTy tyls dts r
+    -- (AGORA-1260) a raw string argument: lent text, a view
+    let ats ← args.mapM (fun a => if a == i8pB then some (.slice .int) else cloArgTy tyls dts a)
+    pure (rt :: ats)
 
 /-- The closure types `t` adds, met as a variable's or a result's type: a
     well-formed one not met before. (Any other type that starts `{` is
@@ -1130,10 +1137,12 @@ example : cloSigB (bytesOf "{ i64 (i8*, i64, %Vec__i64)*, i8* }") =
     cloSigB (bytesOf "{ void (i8*)*, i8* }") = some [bytesOf "void"] ∧
     cloTysB [] [] (bytesOf "{ i64 (i8*, i64, %Vec__i64)*, i8* }") = some [.int, .int, .vec .int] := by
   decide +kernel
-/-- Refused: a raw string argument (the translator refuses it); an argument
+/-- Refused: a raw string result (the translator refuses it); an argument
     list spelled other than nurlc prints it (stricter: the translator splits
-    it at its commas); no ` (i8*` in the head (the translator refuses it). -/
-example : cloTysB [] [] (bytesOf "{ i64 (i8*, i8*)*, i8* }") = none ∧
+    it at its commas); no ` (i8*` in the head (the translator refuses it). A
+    raw string argument is lent text, a view (AGORA-1260). -/
+example : cloTysB [] [] (bytesOf "{ i64 (i8*, i8*)*, i8* }") = some [.int, .slice .int] ∧
+    cloTysB [] [] (bytesOf "{ i8* (i8*, i64)*, i8* }") = none ∧
     cloSigB (bytesOf "{ i64 (i8*,i64)*, i8* }") = none ∧
     cloSigB (bytesOf "{ i64 (i8*, , i64)*, i8* }") = none ∧
     cloSigB (bytesOf "{ (i8*)*, i8* }") = none := by decide +kernel
@@ -3444,14 +3453,23 @@ def envOwnCopy (c : Ctx) (k : Nat) : M (Nat × List (Nat × Rhs × Stmt)) :=
     not kept, stored or let escape (`keeps` / `stores` / `escapes`: what
     holds it outlives the call), in no closure's code? Raw text held without ownership is a view of a
     buffer someone else owns (MEMORY.md §2.13): the parameter is a view. -/
-def viewParamB (sm : Summary) (fn : CoreFn) (j : Nat) : Bool :=
+def viewParamB (sm : Summary) (fn : CoreFn) (j : Nat) (na : Option Nat := none) : Bool :=
   let fl := match lastVar fn.rvars j with
     | some (_, _, f, _) => f
     | none => 0
   decide (j < fn.np) && tyD fn.rvars j kEmpty == kI8p && !bitB fl 1 && !bitB fl 2 && !sinkP sm j &&
     (changeOf sm j).isNone &&
     !(sumHasWord sm kKeeps j || sumHasWord sm kStores j || sumHasWord sm kEscapes j) &&
-    !startsB fn.name closureB
+    -- (AGORA-1260) in a closure's code, only an argument of its type (`na`
+    -- of them), not a capture by name after them
+    (!startsB fn.name closureB || match na with | some n => decide (j < n) | none => false)
+
+/-- (AGORA-1260) The arguments of closure code `name`'s type (its type the
+    first literal's binding's, `cl.cc`), or none. -/
+def cloArgsN (cl : CloTab) (name : W) : Option Nat := do
+  let (_, ty) ← cl.cc.find? (·.1 == name)
+  let sig ← cloSigB (wordOf ty)
+  pure (sig.length - 1)
 
 /-- One argument of a call (`__call`): the variable the call is handed
     (`v`), the text buffer bound for it (`buf`), the variable it views
@@ -4502,11 +4520,29 @@ def callindS (c : Ctx) (ws : List W) (x0 : Option Nat) (rest : Stmt) : M Stmt :=
     else do
       let k ← M.lift (vref c0)
       let σ ← M.lift (sigmaOf (c.vl k))
-      let zs ← args.mapM (argvarS c)
+      -- (AGORA-1260) the closure type's arguments: a raw string one is lent
+      -- text, handed as a direct call hands a view parameter its argument:
+      -- a literal its static text, a binding's owned text a view of it
+      let csig := (cloSigB (wordOf (tyD c.rvars k kEmpty))).getD []
+      let (pre, zs) ← (idxFrom 1 args).foldlM (fun (acc : List (Nat × Rhs) × List Nat) e => do
+          let raw := csig[e.1]? == some i8pB
+          if raw && e.2 == kC then do
+            let a ← M.fresh
+            pure (acc.1 ++ [(a, Rhs.slit [])], acc.2 ++ [a])
+          else do
+            let a ← argvarS c e.2
+            match vref e.2 with
+            | some y =>
+              if raw && !c.views.contains y then do
+                let tv ← M.fresh
+                pure (acc.1 ++ [(tv, Rhs.view a)], acc.2 ++ [tv])
+              else pure (acc.1, acc.2 ++ [a])
+            | none => pure (acc.1, acc.2 ++ [a])) ([], [])
       let x ← xfS x0
       -- (AGORA-1054) through a run-once closure: its environment handed over
-      if c.tv.contains k then pure (.callcE x (c.var k) 0 zs rest)
-      else pure (.callc x (c.var k) 0 σ zs rest)
+      let st : Stmt := if c.tv.contains k then .callcE x (c.var k) 0 zs rest
+        else .callc x (c.var k) 0 σ zs rest
+      pure (pre.foldr (fun (b : Nat × Rhs) acc => .letv b.1 b.2 acc) st)
   | _ => M.fail
 
 /-- A `let`/`assign … use vY` of a closure the translator refuses: a closure
@@ -5207,7 +5243,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   if !(fn.body.all opsOk) then none
   if !(fn.body.all (letCallOk tops)) then none
   if !payloadFresh fn.body then none
-  let views := viewVars fn.rvars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
+  let views := viewVars fn.rvars fn.body (fn.body.length + 1) ((List.range fn.np).filter (fun j => viewParamB sm fn j (cloArgsN cl fn.name)))
   let items ← match parseB (fn.body.length + 1) fn.body [] with
     | some (its, .eof, _) => some its
     | _ => none
@@ -5425,7 +5461,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- lent (`lentSig`): a borrow of the parameters `lkind` names
   let (own, lends) ← lentSig sm fn own slice
   if slice && own then none
-  let views := viewVars fn.rvars fn.body (fn.body.length + 1) ((List.range fn.np).filter (viewParamB sm fn))
+  let views := viewVars fn.rvars fn.body (fn.body.length + 1) ((List.range fn.np).filter (fun j => viewParamB sm fn j (cloArgsN cl fn.name)))
   let lh := lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, eachIds fn.body, viewEdges fn.body fn.rvars views lh, cl,
     fn.np, none, tops, [], [], [], !own, lh, lentEdges tops fn.rvars lh fn.body, [], []⟩
@@ -5730,6 +5766,10 @@ def ifaceFn (tyls : List (List W)) (dts : List (W × Option Nat)) (σ : Nat) (cs
     -- its codes' (the type's union)
     let (mk, prs) := cuOfB cu cs
     let ms := (idxFrom 0 args).map fun e => cuMode mk e.1 e.2
+    -- (AGORA-1260) a raw string argument is lent: no code takes it over or
+    -- changes it
+    let sig ← cloSigB cs
+    if (ms.zip (sig.drop 1)).any (fun (m, a) => a == i8pB && match m with | .inp => false | _ => true) then none
     pure { params := ((if tk then .inout .replace else .inp), .fn [σ] cls) :: ms.zip args, resTy := rt,
            resOwn := (match rt with | .int => false | _ => true), lends := [], rholds := [],
            outHolds := holdsOf prs ms 1, body := .block (.seq (.assign ns made) (.exit 0)), nvars := ns + 1 }
