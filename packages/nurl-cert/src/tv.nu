@@ -2045,6 +2045,18 @@ $ `tv_core.nu`
     ^ ( ll_map_get slot_idx ( string_data ( vec_at [String] load_src_ptr lsi ) ) )
 }
 
+// (AGORA-1259) The register block `blk`'s `ret` hands back, where it hands
+// back an owning value (`tv_owns` of its type); empty else.
+@ __tv_blk_owned_ret TvCtx ctx LlMod m LlBlock blk → String {
+    : i nl ( vec_len [String] . blk lines )
+    ? == nl 0 { ^ ( string_new ) } {}
+    : s ls ( string_data ( vec_at [String] . blk lines - nl 1 ) )
+    : ( Vec String ) w ( string_split ( string_trim ( string_from ls ) ) ` ` )
+    ? | != ( vec_len [String] w ) 3 ! ( nc_is ( vec_at [String] w 0 ) `ret` ) { ^ ( string_new ) } {}
+    ? ! ( tv_owns ctx m ( string_data ( vec_at [String] w 1 ) ) ) { ^ ( string_new ) } {}
+    ^ ( string_clone ( vec_at [String] w 2 ) )
+}
+
 // (AGORA-1269) Does function `fk` (its core name's LLVM name) change
 // parameter `pi` (its LLVM position) through its handle: its summary's
 // `drops=` / `reallocs=` / `ireallocs=` / `mutates=` (a closure's code
@@ -3795,6 +3807,10 @@ $ `tv_core.nu`
     // (A2's `inout`): the caller's, neither lent nor owned here; marked
     // `SG_CHG` at entry, a mark the walk carries with the value (`tv_chg`)
     : ( Vec i ) chg_slots ( vec_new [i] )
+    // (AGORA-1259) the virtual slot of the load a `ret` of an owning value
+    // hands back (A2's result variable: `copy RES v; off v` at the load,
+    // `sink RES` at the `ret`): the slot map's key `res`; -1: none
+    : ( Vec i ) res_slot ( vec_new [i] )
     // (AGORA-1104) each owning parameter slot's parameter index
     : ( Vec i ) param_index ( vec_new [i] )
     : ~ i pi 0
@@ -4216,6 +4232,9 @@ $ `tv_core.nu`
             = pdi + pdi 1
         }
         : ~ b term_hit F
+        // (AGORA-1259) the register this block's `ret` hands back, where
+        // the function's result is an owning value (`tv_owns`); empty else
+        : String ret_reg ( __tv_blk_owned_ret ctx m blk )
         : ~ i k 0
         ~ & < k nl ! term_hit {
             : String l ( vec_at [String] . blk lines k )
@@ -4623,6 +4642,21 @@ $ `tv_core.nu`
                                 ^ ( __tv_res_unsup fname `load copy failed` )
                             } {}
                             ( ll_map_set . meta reg_slot r vr )
+                            // (AGORA-1259) the move-load of the value an owning
+                            // `ret` hands back: its virtual slot is A2's result
+                            // variable (`res`), and a slot with no drop flag gives
+                            // the value up here, as the term's `copy res v; off v`
+                            // (a flagged one's deferred clear below does)
+                            ? & > ( string_len ret_reg ) 0 != 0 ( nurl_str_eq r ( string_data ret_reg ) ) {
+                                ? == 0 ( vec_len [i] res_slot ) { ( vec_push [i] res_slot vr ) } {
+                                    ? != ( vec_at [i] res_slot 0 ) vr { ( vec_set [i] res_slot 0 -2 ) } {}
+                                }
+                                ? & g_tv_flagless ( ll_map_has fl_slots ptr ) {
+                                    : TvOp roop @ TvOp { OP_OFF si 0 }
+                                    ( vec_push [TvOp] ops roop )
+                                    : b _ro ( tv_step_abs abs roop )
+                                } {}
+                            } {}
                             // Complete deferred `store i1 0, %flag` that preceded this move-load
                             ? ( vec_at [b] def_off si ) {
                                 ( vec_set [b] def_off si F )
@@ -7205,6 +7239,10 @@ $ `tv_core.nu`
         } {}
         = vki + vki 1
     }
+    // (AGORA-1259) the `ret`'s value, one virtual slot on every path
+    ? & == 1 ( vec_len [i] res_slot ) >= ( vec_at [i] res_slot 0 ) n_fixed {
+        ( vec_set [String] regk ( vec_at [i] res_slot 0 ) ( string_from `res` ) )
+    } {}
     : ~ i ski 0
     ~ < ski total_slots {
         : String ky ( string_new )

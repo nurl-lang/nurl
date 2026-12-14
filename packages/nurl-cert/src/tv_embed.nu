@@ -1889,6 +1889,9 @@ $ `tv_core.nu`
     ( Vec ( Vec i ) ) r_k2
     ( Vec i ) ctr
     ( Vec String ) why
+    // (AGORA-1259) the result's slot where the function hands an owned
+    // result over (`D.Tie.finB`), else -1
+    i resv
 }
 
 // The blocks around a point, innermost first: a block's end and promise
@@ -2153,6 +2156,22 @@ $ `tv_core.nu`
     ^ T
 }
 
+// (AGORA-1259) The move of the returned value into the result's slot
+// (`copy RES v`) that the chunk `p` itself does not make: the move is the
+// assignment's, the next chunk's, so the result's slot does not differ
+// where the body ends and its hand-over begins (`D.Tie.finB`, `endB`).
+@ __te_res_copy TeCtx c ( Vec TvOp ) p TvOp o → b {
+    ? | < . c resv 0 ! & == . o kind OP_COPY == . o a . c resv { ^ F } {}
+    : i n ( vec_len [TvOp] p )
+    : ~ i k 0
+    ~ < k n {
+        : TvOp q ( vec_at [TvOp] p k )
+        ? & == . q kind OP_COPY == . q a . c resv { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
 // A failed pick, its reason in `bi`: 1 no prefix shadows the chunk, 2 the
 // sets of the one taken differ from its prefix's, 3 no prefix ends where
 // the body goes on, or keeps its promise there.
@@ -2176,7 +2195,7 @@ $ `tv_core.nu`
     // (AGORA-1263: nor past the move of a value just made into a
     // variable's slot, which the next chunk's own `copy` shadows: a call's
     // result bound to a temporary and moved into its binding)
-    ~ & & & < m2 ns ( __te_quiet . c j ( vec_at [TvOp] . st ops m2 ) ) ! ( __te_handover_at c . st ops m2 ) ! & > m2 0 ( __te_var_copy c p ( vec_at [TvOp] . st ops - m2 1 ) ( vec_at [TvOp] . st ops m2 ) ) { = m2 + m2 1 }
+    ~ & & & & < m2 ns ( __te_quiet . c j ( vec_at [TvOp] . st ops m2 ) ) ! ( __te_handover_at c . st ops m2 ) ! & > m2 0 ( __te_var_copy c p ( vec_at [TvOp] . st ops - m2 1 ) ( vec_at [TvOp] . st ops m2 ) ) ! ( __te_res_copy c p ( vec_at [TvOp] . st ops m2 ) ) { = m2 + m2 1 }
     // try from the longest down (from the fewest up for a given end)
     : ~ TeCh best ( __te_ch_why 3 )
     : ~ i cur ? want m0 m2
@@ -3668,10 +3687,12 @@ $ `tv_core.nu`
             = t - t 1
         }
     }
+    : i nps ( vec_len [b] psink )
+    : i rsv ? & & ! j ( vec_at [b] . pr res p ) ( __te_has own_s nps ) nps -1
     : TeCtx c @ TeCtx { cfg preds live j own_s nv . pr sink . pr inp . pr res . pr hl ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec TvOp )] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ctr ( vec_new [String] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ctr ( vec_new [String] ) rsv }
     // every call's callee is a function of the program
     = t 0
     ~ < t nsk {
@@ -3687,9 +3708,21 @@ $ `tv_core.nu`
         ( string_push_str w ? > ( vec_len [String] . c why ) 0 ( string_data ( vec_at [String] . c why 0 ) ) `` )
         ^ @ TeEmb { F ( string_new ) w }
     } {}
-    // the end: a returning block's end (`retAtB`: no successor, `isRet`)
+    // the end: a returning block's end (`retAtB`: no successor, `isRet`),
+    // or (AGORA-1259) a point of it the result's hand-over follows
+    // (`D.Tie.finB`, checked below): the rest of the block is then `fin`
     : TvBlock eb ( vec_at [TvBlock] . c cfg . r ci )
-    ? | | ! . eb is_ret > ( vec_len [i] . eb succs ) 0 != . r ck ( vec_len [TvOp] . eb ops ) { ^ ( __te_no `the body does not end where the function returns` ) } {}
+    ? | ! . eb is_ret > ( vec_len [i] . eb succs ) 0 { ^ ( __te_no `the body does not end where the function returns` ) } {}
+    : i neb ( vec_len [TvOp] . eb ops )
+    : b fin != . r ck neb
+    : i resv ( vec_len [b] psink )
+    ? fin {
+        // (an owned result, owning, where no journal is compared, handed
+        // over first: `sink res`)
+        ? | | | j ! ( vec_at [b] . pr res p ) ! ( __te_has . c own resv ) ! ( __te_ovar sk . pr sink resv ) { ^ ( __te_no `the body does not end where the function returns` ) } {}
+        : TvOp h0 ( vec_at [TvOp] . eb ops . r ck )
+        ? | != . h0 kind OP_SINK != . h0 a resv { ^ ( __te_no `the body does not end where the function returns` ) } {}
+    } {}
     // the registers: the graph's slots that are no variable of the term
     : ( Vec i ) regs ( vec_new [i] )
     = t 0
@@ -3715,12 +3748,29 @@ $ `tv_core.nu`
         = t + t 1
     }
     : ( Vec i ) rr ( __te_sorted regs )
-    // (`D.Tie.endB`)
+    // (AGORA-1259, `D.Tie.finB`) the hand-over: after `sink res`, only
+    // `off`s, of the result's slot or a register (`handB`), and every slot
+    // the body's frame holds but the result's promised off at its end, so
+    // the block `sink res` hands over is the result's
+    ? fin {
+        : ~ i u + . r ck 1
+        ~ < u neb {
+            : TvOp ho ( vec_at [TvOp] . eb ops u )
+            ? | != . ho kind OP_OFF ! | == . ho a resv ( __te_has rr . ho a ) { ^ ( __te_no `the result's hand-over is not a sink of it and offs of it or of registers` ) } {}
+            = u + u 1
+        }
+        = t 0
+        ~ < t nv {
+            ? & & != t resv ( __te_ovar sk . pr sink t ) ! ( __te_has . r k2 t ) { ^ ( __te_no `a slot of the body's frame other than the result's is not promised off where it is handed over` ) } {}
+            = t + t 1
+        }
+    } {}
+    // (`D.Tie.endB`, of the result's slot too where it is handed over)
     : i nk ( vec_len [i] . r k1 )
     = t 0
     ~ < t nk {
         : i x ( vec_at [i] . r k1 t )
-        ? ! | ( __te_has rr x ) ( __te_has . r k2 x ) { ^ ( __te_no `a slot that may differ at the end is neither a register nor off` ) } {}
+        ? ! | | ( __te_has rr x ) ( __te_has . r k2 x ) & fin == x resv { ^ ( __te_no `a slot that may differ at the end is neither a register nor off` ) } {}
         = t + t 1
     }
     // (no register is a variable of the body: each is past `nvars`, which
@@ -3846,6 +3896,17 @@ $ `tv_core.nu`
             = t + t 1
         }
         ( string_push_char o 93 )
+    } {}
+    // (AGORA-1259) the result's hand-over, the rest of the returning block
+    ? fin {
+        : ( Vec TvOp ) fq ( vec_new [TvOp] )
+        = t . r ck
+        ~ < t neb { ( vec_push [TvOp] fq ( vec_at [TvOp] . eb ops t ) ) = t + t 1 }
+        ( string_push_str o `,\n    fin := some (` )
+        ( __te_ops_text o fq )
+        ( string_push_str o `, ` )
+        ( __te_pos o . r ci neb )
+        ( string_push_char o 41 )
     } {}
     ( string_push_str o ` }` )
     ^ @ TeEmb { T o ( string_new ) }

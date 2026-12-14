@@ -2567,13 +2567,15 @@ if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (3/3" "$SM/spli
 else bad "Phase D: a split cursor's function has no slot map (certify rc $rc, verify rc $vrc)"; fi
 # A graph with no map does not keep the others from embedding: `sum` beside
 # the split cursor's `f` gets its record, `f`'s graph a map with no slot that
-# no record reads, and still no `drops_lowered`.
+# no record reads, and still no `drops_lowered`. (AGORA-1259: `mk`, which
+# hands its owned result over, is placed too.)
 cp packages/nurl-cert/tests/slot_map_none_the_rest_embedded.nu "$SM/"
 "$C" certify "$SM/slot_map_none_the_rest_embedded.nu" "${CA[@]}" > "$SM/rest.out" 2>&1; rc=$?
 "$C" verify "$SM/slot_map_none_the_rest_embedded.cert" --formal "$ROOT/formal" > "$SM/rest_verify.out" 2>&1; vrc=$?
 RD="$SM/slot_map_none_the_rest_embedded.cert/Drops.lean"
 if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "drops: Drops.lean (4/4" "$SM/rest.out" \
-    && grep -q "embedded: 2/4 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$SM/rest.out" \
+    && grep -q "embedded: 3/4 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$SM/rest.out" \
+    && grep -q "^-- embedded: __nurl_fn.mk (fn0, graph 0)$" "$RD" \
     && grep -q "^-- embedded: _nurl_main (fn3, graph 3)$" "$RD" \
     && grep -q "^-- not embedded: __nurl_fn.f: its graph has no slot map$" "$RD" \
     && grep -q "^-- embedded: __nurl_fn.sum (fn2, graph 2)$" "$RD" \
@@ -2955,6 +2957,70 @@ for n in view_copied_to_a_sink literal_copied_to_a_sink_then_read; do
         ok "Phase D: $n, its copy for the sink named by nurlc, embeds every graph (AGORA-1250)"
     else bad "Phase D: $n embeds every graph"; grep "embedded" "$TMP/progs/$n/certify.out" "$TMP/progs/$n/$n.cert/Drops.lean" 2>/dev/null; fi
 done
+# (AGORA-1259) A function returning an owned value it made: the binary's
+# `ret` hands the result over (`sink RES`, then `off`s of it and of a
+# register), past where the body ends. tv moves the returned value into
+# RES as the assignment does (`copy RES w; off w`), keyed to the term's
+# result variable, and tv_embed places that move in the assignment's chunk,
+# so the result's slot does not differ where the body ends, then states
+# the hand-over (`FnEmb.fin`, `D.Tie.finB`, AGORA-1271). mk is placed; a
+# record whose hand-over sinks a register instead of the result is
+# refused by the kernel (`handB`).
+HO="$TMP/handover"; mkdir -p "$HO/mut"
+cat > "$HO/mk.nu" <<'EOF'
+$ `stdlib/core/string.nu`
+
+@ mk i k → String {
+    : String w ( string_from `hello` )
+    ( string_push_char w 33 )
+    ^ w
+}
+
+@ main → i {
+    : String s ( mk 1 )
+    ^ ( string_len s )
+}
+EOF
+"$C" certify "$HO/mk.nu" "${CA[@]}" > "$HO/certify.out" 2>&1; rc=$?
+"$C" verify "$HO/mk.cert" --formal "$ROOT/formal" > "$HO/verify.out" 2>&1; vrc=$?
+HD="$HO/mk.cert/Drops.lean"
+if [ "$rc" = 0 ] && [ "$vrc" = 0 ] && grep -q "embedded: 2/2 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$HO/certify.out" \
+    && grep -q "^-- embedded: __nurl_fn.mk (fn0, graph 0)$" "$HD" \
+    && grep -q "^    fin := some (\[.sink 1, .off 7, .off 1\], (0, 10)) }$" "$HD"; then
+    ok "Phase D: a function returning an owned value it made is placed, its hand-over to the caller stated (FnEmb.fin, AGORA-1259)"
+else bad "Phase D: an owned result handed over (certify rc $rc, verify rc $vrc)"; grep "embedded\|fin :=" "$HO/certify.out" "$HD" 2>/dev/null | head -5; fi
+if [ -f "$HD" ] && sed 's/^    fin := some (\[.sink 1, .off 7, .off 1\], (0, 10)) }$/    fin := some ([.sink 7, .off 1, .off 7], (0, 10)) }/' "$HD" > "$HO/mut/Drops.lean" \
+    && grep -q "fin := some (\[.sink 7" "$HO/mut/Drops.lean"; then
+    ( cd "$ROOT/formal" && lake env lean --root="$HO/mk.cert" -o "$HO/mut/Program.olean" "$HO/mk.cert/Program.lean" > "$HO/mp.log" 2>&1 )
+    if ( cd "$ROOT/formal" && LEAN_PATH="$HO/mut" lake env lean "$HO/mut/Drops.lean" > "$HO/md.log" 2>&1 ); then
+        bad "Phase D: a hand-over that sinks a register instead of the result is accepted"
+    elif grep -q "Tactic \`decide\` proved that the proposition" "$HO/md.log"; then
+        ok "Phase D: a hand-over that sinks a register instead of the result is refused by the kernel (handB, AGORA-1259)"
+    else bad "Phase D: the wrong hand-over: not refused by the check"; head -5 "$HO/md.log"; fi
+else bad "Phase D: the wrong hand-over could not be made"; fi
+# (AGORA-1259, review of github#2863) The same result in an assumed function
+# (`unsafe`, a stub of no variables): its slots are numbered fresh from 0,
+# the result's among them, never the term's result variable, which a fresh
+# number would meet (`D.Lowers`, maps_ok).
+cat > "$HO/umk.nu" <<'EOF'
+$ `stdlib/core/vec.nu`
+
+unsafe @ mk → ( Vec i ) {
+    : ~ ( Vec i ) v ( vec_new [i] )
+    ( vec_push [i] v 7 )
+    ^ v
+}
+
+@ main → i {
+    : ( Vec i ) v ( mk )
+    ^ ( vec_len [i] v )
+}
+EOF
+"$C" certify "$HO/umk.nu" "${CA[@]}" > "$HO/ucertify.out" 2>&1; rc=$?
+if [ "$rc" = 0 ] && grep -q "^  drops: Drops.lean (2/2 own functions proved-path-model)$" "$HO/ucertify.out" \
+    && grep -q "^  ⟨0, \[0, 1, 2\]⟩,$" "$HO/umk.cert/Drops.lean"; then
+    ok "Phase D: an assumed function's result slot is numbered fresh, its slot map lowers (AGORA-1259)"
+else bad "Phase D: an assumed function returning an owned value (certify rc $rc)"; grep "drops\|error" "$HO/ucertify.out" | head -5; fi
 # A division's graph branches twice into a block that panics (by zero, and
 # the least value by -1), which the body's straight line never takes: the
 # search goes on into the one successor a returning block is reachable
