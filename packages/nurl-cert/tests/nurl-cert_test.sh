@@ -1400,9 +1400,10 @@ printf '@ main → i {\n    : i a 40\n    ^ + a 2\n}\n' > "$NC/pure.nu"
 printf '@ main → i {\n    ( nurl_println `hello` )\n    ^ 0\n}\n' > "$NC/prints.nu"
 printf '@ main → i {\n    : ( @ v ) say \\ → v { ( nurl_println `from a closure` ) }\n    ( say )\n    ^ 0\n}\n' > "$NC/closure.nu"
 printf '@ say → v { ( nurl_println `never` ) }\n\n@ main → i {\n    : i a 40\n    ^ + a 2\n}\n' > "$NC/unreached.nu"
+printf '@ main → i {\n    : ( @ v ) say \\ → v { ( nurl_println `from a closure` ) }\n    ( nurl_println `not called` )\n    ^ 0\n}\n' > "$NC/uncalled.nu"
 printf '$ `stdlib/std/thread.nu`\n\n@ main → i {\n    : ( @ v ) body \\ → v { ( nurl_println_int 7 ) }\n    : !Thread ThreadErr r ( thread_spawn_owned body )\n    ^ ?? r { T t → ( thread_join t ) F _ → 1 }\n}\n' > "$NC/thread.nu"
 cp tools/ncore/certify/destructor_reads_a_view_of_a_live_source.nu "$NC/dtor.nu"
-for n in pure prints closure unreached thread dtor; do
+for n in pure prints closure uncalled unreached thread dtor; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1 || true
 done
 if python3 - "$NC" <<'EOF2'
@@ -1436,7 +1437,7 @@ sys.exit(1 if bad else 0)
 EOF2
 then ok "seeded programs: a print in main, a closure, a destructor and a thread is claimed; one nothing calls is not"
 else bad "seeded programs get exactly the classes their reachable calls reach"; fi
-for n in pure prints closure unreached thread dtor; do
+for n in pure prints closure uncalled unreached thread dtor; do
     "$C" verify "$NC/$n.cert" --formal "$ROOT/formal" > "$NC/$n.vout" 2>&1 \
         || { bad "$n's N.cap bundle verifies"; grep -v '^  ok' "$NC/$n.vout" | head -5; }
 done
@@ -1724,12 +1725,14 @@ if [ "$rc" != 0 ] && [ "$rc" != 124 ] && printf '%s\n' "$out" | grep -q "FAIL  L
     && printf '%s\n' "$out" | grep -q "FAIL  the capabilities can be made again from the bundle: .*\(out of order\|not run: the bundle failed the checks above\)"; then
     ok "a def fn<k> with a huge index: refused at once, the capabilities not made"
 else bad "a def fn<k> with a huge index: refused at once, the capabilities not made (rc $rc)"; printf '%s\n' "$out" | grep -v "^  ok" | head -5; fi
-# (i1) the capabilities' own order check: the closure program's last
-# definition (its closure type's interface, no function of the program's,
-# so no Drops.lean graph) renumbered past the next index, its hash
-# updated. Drops.lean's maps read the definitions before it and agree; the
+# (i1) the capabilities' own order check: the last definition of a
+# program that makes a closure and never calls it (its closure type's
+# interface, no function of the program's, so no Drops.lean graph, and no
+# call through the closure reads it: a called one's is read by the call's
+# embedding, AGORA-1248) renumbered past the next index, its hash updated.
+# Drops.lean's maps read the definitions before it and agree; the
 # capabilities refuse the order.
-rm -rf "$NC/k"; cp -r "$KB" "$NC/k"
+rm -rf "$NC/k"; cp -r "$NC/uncalled.cert" "$NC/k"
 python3 - "$NC/k/Program.lean" <<'EOF3'
 import re, sys
 p = sys.argv[1]; s = open(p).read()
@@ -2634,6 +2637,22 @@ if grep -q "^-- embedded: _nurl_main (fn0, graph 0)$" "$CI" && grep -q "drops_em
     && grep -q "embedded: 1/1 validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/chan_int_sent_and_received/certify.out"; then
     ok "Phase D: chan_int_sent_and_received's main (chan_new/send/recv/close) is placed in its graph (AGORA-1242)"
 else bad "Phase D: chan_int_sent_and_received's main is placed in its graph"; grep -h "embedded" "$CI" 2>/dev/null | sed 's/^/        /'; fi
+# (AGORA-1248) A call through a closure package (.callc x c j σ zs s) is read by
+# SK.ofStmt (SK.callc), lowered on its interface σ (sig.params.tail over zs):
+# each of these closure programs has every validated function placed in its graph.
+for spec in "clo_called_in_a_loop:_nurl_main (fn1, graph 0):2/2" \
+            "clo_changes_a_captured_vec:_nurl_main (fn1, graph 0):1/1" \
+            "clo_no_captures_two_arguments:_nurl_main (fn1, graph 0):2/2" \
+            "clo_number_capture_called:_nurl_main (fn1, graph 0):2/2" \
+            "clo_string_captured_and_read_after:_nurl_main (fn1, graph 0):1/1" \
+            "clo_two_captures_passed_to_a_function:__nurl_fn.twice (fn0, graph 0):3/3"; do
+    cn="${spec%%:*}"; rest="${spec#*:}"; cfn="${rest%:*}"; ccount="${rest##*:}"
+    CD="$TMP/progs/$cn/$cn.cert/Drops.lean"
+    if grep -qF -- "-- embedded: $cfn" "$CD" && grep -q "drops_embedded :" "$CD" \
+        && grep -q "embedded: $ccount validated LLVM graphs have their function's body placed in them (Cert.drops_embedded)$" "$TMP/progs/$cn/certify.out"; then
+        ok "Phase D: $cn's call through a closure (.callc) is placed in its graph (AGORA-1248)"
+    else bad "Phase D: $cn's call through a closure is placed in its graph"; grep -h "embedded" "$CD" 2>/dev/null | sed 's/^/        /'; fi
+done
 # (AGORA-1245) Destructor-bearing bindings (.letd x f r s with .pair/.pack/.inl/.inr/.var)
 # are read by SK.ofStmt (letdMake, letdVar, scopeD), so both destructor certify
 # programs have every validated function placed in its graph.
