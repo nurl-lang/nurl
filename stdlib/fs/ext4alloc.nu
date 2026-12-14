@@ -1074,9 +1074,6 @@ $ `stdlib/fs/ext4jbd.nu`
 // a written one, splitting it into up to three. `cnt` must lie inside
 // one extent (the caller maps first).
 @ e4_ext_mark_written * Ext4Vol v Ext4Ino n i lblk i cnt → i {
-    // It changes an entry and then inserts up to two: the room those may
-    // need is asked for first, so a refusal leaves the tree as it was.
-    ? < ( e4_free_blocks v ) * 2 + ( __e4_ndepth v n 0 ) 2 { ^ ( fs_enospc ) } {}
     : E4Path p ( __e4_descend v n lblk )
     ? < . p err 0 { ^ . p err } {}
     : i lv - ( vec_len [i] . p node ) 1
@@ -1092,6 +1089,12 @@ $ `stdlib/fs/ext4jbd.nu`
     ? > + lblk cnt + el en { ^ ( fs_einval ) } {}
     : i head - lblk el
     : i tail - + el en + lblk cnt
+    // The entry changes, then a head and a tail piece (when there are
+    // any) are inserted: the room those inserts may need is asked for
+    // first, so a refusal leaves the tree as it was. A conversion of the
+    // whole extent inserts nothing and needs no room.
+    : i inserts + ? > head 0 1 0 ? > tail 0 1 0
+    ? && > inserts 0 < ( e4_free_blocks v ) * inserts + ( __e4_ndepth v n 0 ) 2 { ^ ( fs_enospc ) } {}
     // The middle replaces the old entry; head and tail are inserted
     // (they cannot merge with it: different written state).
     ? > head 0 {

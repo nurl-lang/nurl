@@ -458,18 +458,19 @@ $ `stdlib/fs/ext4fmt.nu`
     ^ h
 }
 
+// The path is kept canonical (no repeated or trailing slashes), so the
+// mount points below it are found however the caller spelled it.
 @ __fsm_set_dirpath i h s path → v {
     : String dp ( vec_at [String] g_fsm_dirpath h )
     ( string_clear dp )
-    ( string_push_str dp path )
+    : String c ( __fsm_norm path )
+    ? > ( string_len c ) 0 { ( string_push_str dp ( string_data c ) ) } { ( string_push_str dp path ) }
 }
 
 @ __fsm_synthetic_dir s path → i {
     : i h ( __fsm_hnew 3 - 0 1 0 )
     ? < h 0 { ^ ( fs_emfile ) } {}
-    : String dp ( vec_at [String] g_fsm_dirpath h )
-    ( string_clear dp )
-    ( string_push_str dp path )
+    ( __fsm_set_dirpath h path )
     ^ h
 }
 
@@ -833,6 +834,8 @@ $ `stdlib/fs/ext4fmt.nu`
     } {}
     : i k ( __fsm_hk h )
     ? == k 1 {
+        // A FAT FILE handle has no entries — and no mount points below it.
+        ? ! ( fatfs_is_dir_handle ( __fsm_hf h ) ) { ^ ( fs_enotdir ) } {}
         ~ T {
             : i attr ( fatfs_readdir_attr ( __fsm_hf h ) out )
             ? < attr 0 { ^ ( __fsm_more_mounts h out ) } {}
