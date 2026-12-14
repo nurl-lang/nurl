@@ -2301,11 +2301,9 @@ assert own_proved >= 54, f"expected >= 54 proved-path-model own functions, got {
 # (string_lent_back_by_a_forwarder's main binds a lent result in a view
 # slot: no drop flag, never released, AGORA-1126. raw_strings_held_in_a_vec's
 # main releases a raw text vec_at_loc hands over at run time via select on
-# nurl_ret_owned_get through a non-escaping shuttle alloca, AGORA-1209.
-# runtime_text_aliased_then_read's main reads `b`, a slot holding a copy of
-# `a`'s pointer, which tv does not follow: raw text borrowed from memory the
-# model does not track, AGORA-1253)
-assert own_unsup <= 13, f"expected <= 13 unsupported own functions, got {own_unsup}"
+# nurl_ret_owned_get through a non-escaping shuttle alloca, AGORA-1209,
+# which an immutable raw alias's slot is too, AGORA-1254)
+assert own_unsup <= 12, f"expected <= 12 unsupported own functions, got {own_unsup}"
 s1126 = json.load(open(os.path.join(root, "string_lent_back_by_a_forwarder", "string_lent_back_by_a_forwarder.cert", "manifest.json"), encoding="utf-8"))
 m1126 = [f for f in s1126["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1126) == 1 and m1126[0]["binary"] == "proved-path-model", f"string_lent_back_by_a_forwarder main is not proved-path-model: {m1126}"
@@ -2416,6 +2414,18 @@ TP="packages/nurl-cert/tests"; TS="$TP/tv_raw_probes.sums"
 tv_rc() { local out rc; out=$("$C" tv "$1" --sums "$TS" --verbose 2>&1); rc=$?; [ "$rc" = "$2" ] && grep -q -- "$3" <<< "$out"; }
 # (the same sums with CRLF line ends, made here: git would store them as LF)
 TSCR=$(mktemp); sed 's/$/\r/' "$TS" > "$TSCR"
+# (AGORA-1254) An immutable raw alias's slot (`: s b a`, a non-escaping
+# local given a value loaded from a raw slot) names that value, in the
+# loaded copy's group: read while the owner holds it, it is validated; read
+# after the owner's release, reassignment or hand-over, or after a join where
+# one path did not set it, it is refused.
+if tv_rc "$TP/tv_raw_alias_read_while_its_owner_lives.llir" 0 "validated 3, unsupported 0, mismatch 0" \
+    && tv_rc "$TP/tv_raw_alias_read_after_its_owner_is_released.llir" 0 "unsupported: _nurl_main: a value used after it may have been released or handed on" \
+    && tv_rc "$TP/tv_raw_alias_read_after_its_owner_is_reassigned.llir" 0 "unsupported: _nurl_main: a value used after it may have been released or handed on" \
+    && tv_rc "$TP/tv_raw_alias_read_after_its_owner_is_handed_over.llir" 0 "unsupported: _nurl_main: a value used after it may have been released or handed on" \
+    && tv_rc "$TP/tv_raw_alias_set_on_one_path_read_after_the_join.llir" 0 "unsupported: _nurl_main: raw text borrowed from memory the model does not track"; then
+    ok "tv: a raw alias's slot names its owner's value: read while it lives, refused after its release, reassignment, hand-over or a join (AGORA-1254)"
+else bad "tv: a raw alias's slot names its owner's value (AGORA-1254)"; fi
 if tv_rc "$TP/tv_raw_alias_released_twice.llir" 3 "mismatch: _nurl_main unconditional drop of released" \
     && tv_rc "$TP/tv_raw_slot_released_again_empty.llir" 0 "validated 2, unsupported 0, mismatch 0" \
     && tv_rc "$TP/tv_raw_slot_given_a_parameter.llir" 0 "unsupported: __nurl_fn.f: a raw text slot given a value not known to be fresh: %p into %a" \
