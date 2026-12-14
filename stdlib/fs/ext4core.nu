@@ -1222,8 +1222,8 @@ $ `stdlib/fs/fserr.nu`
 }
 
 @ __e4_dx_hack ( Vec u ) name i off i len b signed_ → i {
-    : ~ i h0 305397293  // 0x12a3fe2d
-    : ~ i h1 933996793  // 0x37abe8f9
+    : ~ i h0 312737325  // 0x12a3fe2d
+    : ~ i h1 934013177  // 0x37abe8f9
     : ~ i k 0
     ~ < k len {
         : i c ( __e4_hbyte name + off k signed_ )

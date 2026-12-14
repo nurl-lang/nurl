@@ -132,7 +132,7 @@ write_case() {  # name seed nops mkfs-args...
     rm -rf "$d"; mkdir -p "$d"
     cp -r "$B" "$d/model"; mkdir -p "$d/model/lost+found"
     truncate -s 256M "$d/img"
-    mkfs.ext4 -q -F -d "$B" "$@" "$d/img" > /dev/null 2>&1 || { fail "write $name: mkfs.ext4 failed"; return; }
+    MKE2FS_CONFIG="${CONF:-/etc/mke2fs.conf}" mkfs.ext4 -q -F -d "$B" "$@" "$d/img" > /dev/null 2>&1 || { fail "write $name: mkfs.ext4 failed"; return; }
     e2fsck -fyD "$d/img" > /dev/null 2>&1   # index the directories
     python3 -I "$ROOT/tools/ext4/ops_model.py" gen "$B" "$seed" "$nops" > "$d/ops.txt"
     python3 -I "$ROOT/tools/ext4/ops_model.py" apply "$d/model" "$d/ops.txt" || { fail "write $name: the model refused its own script"; return; }
@@ -152,6 +152,9 @@ write_case() {  # name seed nops mkfs-args...
 write_case default 21 600
 write_case bs1024 22 600 -b 1024
 write_case no_csum 23 600 -O ^metadata_csum
+# Inserts into directories indexed with the other two hashes.
+CONF="$W/mke2fs_tea.conf" write_case hash_tea 24 400
+CONF="$W/mke2fs_legacy.conf" write_case hash_legacy 34 400
 if [ "$QUICK" != 1 ]; then
     write_case bs2048_nouninit 25 1000 -b 2048 -O ^metadata_csum,^uninit_bg
     write_case no_journal 26 600 -O ^has_journal
