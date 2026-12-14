@@ -24,6 +24,15 @@ def Keep (Γ Γ' : Ctx) (s s' : Stmt) : Prop :=
   -- A2-drop.2: a destructor binding outside the running scopes gains no view
   DKeep Γ Γ' s'.spine
 
+/-- AGORA-1274: a call's start binds its result binding `x` with the
+    callee's result type: the in-flight call's result is typed by its
+    function's `resTy`, which `Keep` then keeps through the callee's run
+    (`x` is on none of its scopes). -/
+def CallTy (P : Prog) (Γ' : Ctx) : Stmt → Stmt → Prop
+  | .letcall x f _ _, .scope y _ =>
+      y = x → ∀ fn, P[f]? = some fn → ∃ E, Γ' x = some E ∧ E.ty = fn.resTy
+  | _, _ => True
+
 /-- A borrowed parameter outside the running scopes after a step was one
     before, with the same entry, outside the old scopes. -/
 theorem Keep.rootb_back {Γ Γ' : Ctx} {s s' : Stmt} (hk : Keep Γ Γ' s s') {p : Var} {E : Entry}
@@ -868,7 +877,8 @@ def CallCase (P : Prog) : Prop :=
     ¬ IsReap m (.letcall x f args k) m' s' →
     ∀ (Z : Var → List Var), HeldZ m Γ Z (.letcall x f args k) →
     ∃ Γ', StmtT P ξ Γ' F s' (exitScope x Δ) ∧ Inv m' Γ' F s' ∧ m.nv ≤ m'.nv ∧
-      Keep Γ Γ' (.letcall x f args k) s' ∧ Frz F m m' ∧ ∃ Z', HeldZ m' Γ' Z' s' ∧ ZKeep Γ Z Z'
+      Keep Γ Γ' (.letcall x f args k) s' ∧ Frz F m m' ∧ ∃ Z', HeldZ m' Γ' Z' s' ∧ ZKeep Γ Z Z' ∧
+      CallTy P Γ' (.letcall x f args k) s'
 
 /-- The `recover` case, proven with the call case. -/
 def RecCase (P : Prog) : Prop :=
@@ -893,7 +903,8 @@ def KeptCase (P : Prog) : Prop :=
     ¬ IsReap m (.letcall x f args k) m' s' →
     ∀ (Z : Var → List Var), HeldZ m Γ Z (.letcall x f args k) →
     ∃ Γ', StmtT P ξ Γ' F s' (exitScope x Δ) ∧ Inv m' Γ' F s' ∧ m.nv ≤ m'.nv ∧
-      Keep Γ Γ' (.letcall x f args k) s' ∧ Frz F m m' ∧ ∃ Z', HeldZ m' Γ' Z' s' ∧ ZKeep Γ Z Z'
+      Keep Γ Γ' (.letcall x f args k) s' ∧ Frz F m m' ∧ ∃ Z', HeldZ m' Γ' Z' s' ∧ ZKeep Γ Z Z' ∧
+      CallTy P Γ' (.letcall x f args k) s'
 
 /-- The case of a call through a package, proven with the call case
     (`Closure.lean`).  It reads which code the package holds from memory. -/
@@ -1296,6 +1307,26 @@ theorem pres_reap {P : Prog} {Γ Δ : Ctx} {F : List Var} {r : Stmt} (ht : StmtT
       exact ⟨by rw [hsp]; simp, Ev, hv⟩
   · have hvz : v ≠ m.nv := fun e => hzF (e ▸ hv)
     simp only [Mem.set_st, upd_ne _ _ hvz]
+
+
+/-- `pres_reap`, with `CallTy`: a reap starts no call (AGORA-1274). -/
+theorem pres_reapT {P : Prog} {Γ Δ : Ctx} {F : List Var} {r : Stmt} (ht : StmtT P ξ Γ F r Δ)
+    (hsrc : r.src = true) {m : Mem} {k n f : Nat} {u : Ty} {p : Val} (hcd : MemCodes P m)
+    (hi : Inv m Γ F r) (hk : m.blk k = some ⟨Ty.nest n (.dtor f u), .dead, some p⟩)
+    (Z : Var → List Var) (hz : HeldZ m Γ Z r) :
+    ∃ Γ', StmtT P ξ Γ' F (.seq (.scopeD m.nv f .skip) r) Δ ∧
+      Inv { (m.set m.nv ⟨true, some p⟩) with
+              nv := m.nv + 1, blk := upd m.blk k (some ⟨Ty.nest n (.dtor f u), .dead, none⟩) } Γ' F
+        (.seq (.scopeD m.nv f .skip) r) ∧
+      m.nv ≤ m.nv + 1 ∧ Keep Γ Γ' r (.seq (.scopeD m.nv f .skip) r) ∧
+      Frz F m { (m.set m.nv ⟨true, some p⟩) with
+              nv := m.nv + 1, blk := upd m.blk k (some ⟨Ty.nest n (.dtor f u), .dead, none⟩) } ∧
+      ∃ Z', HeldZ { (m.set m.nv ⟨true, some p⟩) with
+              nv := m.nv + 1, blk := upd m.blk k (some ⟨Ty.nest n (.dtor f u), .dead, none⟩) } Γ' Z'
+        (.seq (.scopeD m.nv f .skip) r) ∧ ZKeep Γ Z Z' ∧
+      CallTy P Γ' r (.seq (.scopeD m.nv f .skip) r) := by
+  obtain ⟨Γ', h1, h2, h3, h4, h5, Z', h6, h7⟩ := pres_reap ht hsrc hcd hi hk Z hz
+  exact ⟨Γ', h1, h2, h3, h4, h5, Z', h6, h7, by cases r <;> trivial⟩
 
 /-- `unpair`: the struct moves apart into its fields. -/
 theorem pres_unpair {P : Prog} {Γ Δ : Ctx} {F : List Var} {y x z : Var} {s : Stmt} {E : Entry} {a b : Ty}
@@ -2814,7 +2845,8 @@ theorem pres_unwindD {P : Prog} {Γ Δ1 : Ctx} {F : List Var} {x : Var} {f : Nat
     ∃ Γ', StmtT P ξ Γ' F (.seq (.scopeD x f .skip) .panic) (exitScope x Δ1) ∧
       Inv m' Γ' F (.seq (.scopeD x f .skip) .panic) ∧ m.nv ≤ m'.nv ∧
       Keep Γ Γ' (.scope x k) (.seq (.scopeD x f .skip) .panic) ∧ Frz F m m' ∧
-      ∃ Z', HeldZ m' Γ' Z' (.seq (.scopeD x f .skip) .panic) ∧ ZKeep Γ Z Z' := by
+      ∃ Z', HeldZ m' Γ' Z' (.seq (.scopeD x f .skip) .panic) ∧ ZKeep Γ Z Z' ∧
+        CallTy P Γ' (.scope x k) (.seq (.scopeD x f .skip) .panic) := by
   have hxsp : x ∉ k.spine := by
     have := hiS.spineNd; simp only [Stmt.spine, List.nodup_cons] at this; exact this.1
   have hos : Ex.mode.ownSlot = true := by rw [hmo]; rfl
@@ -2954,7 +2986,8 @@ theorem pres_unwindD {P : Prog} {Γ Δ1 : Ctx} {F : List Var} {x : Var} {f : Nat
   refine ⟨setE (unwindCtx k.spine x Γ) x (Ex.reviveD x), StmtT.seq rfl hsc hpan, ?_,
     by show m.nv ≤ m'.nv; rw [hnv1]; exact Nat.le_refl _,
     ⟨?_, ?_, (DKeep.unwind _ fun w hw h => hw (by simp [Stmt.spine, h])).setE
-      fun _ _ _ h => absurd (by simp [Stmt.spine]) h⟩, ?_, Z, ?_, ZKeep.refl _ _⟩
+      fun _ _ _ h => absurd (by simp [Stmt.spine]) h⟩, ?_, Z, ?_, ZKeep.refl _ _,
+      trivial⟩
   rotate_right
   · -- (AGORA-937 B4: the panicking step writes no slot, `Step.panic_st`; the
     -- unwound context's borrowed parameters are old ones, off the body's spine)
@@ -3755,7 +3788,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     ∀ {m m' : Mem} {s' : Stmt}, MemCodes P m → Inv m Γ F s → Step P m s (.ok m' s') →
       ∀ (Z : Var → List Var), HeldZ m Γ Z s →
       ∃ Γ', StmtT P ξ Γ' F s' Δ ∧ Inv m' Γ' F s' ∧ m.nv ≤ m'.nv ∧ Keep Γ Γ' s s' ∧ Frz F m m' ∧
-        ∃ Z', HeldZ m' Γ' Z' s' ∧ ZKeep Γ Z Z' := by
+        ∃ Z', HeldZ m' Γ' Z' s' ∧ ZKeep Γ Z Z' ∧ CallTy P Γ' s s' := by
   -- Agora #610: `Step.reap` fires from any source statement; its case is
   -- `pres_reap`, from the typing of the whole statement (`ht0`)
   have ht0 := ht
@@ -3763,27 +3796,27 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
   | skip =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => exact pres_reapT ht0 hrs hcd hi hrk Z hz
   | sub hw hsub ho ih =>
     intro m m' s' hcd hi hst Z hz
     -- (a weaker context's borrowed parameters are the context's, fixed entries)
-    obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk⟩ := ih hsub hcd (hi.weaker hw) hst Z (hz.of_rootb hw.rootb_eq)
-    exact ⟨Γ', ht'.weakenOut hi'.wf hi'.names ho, hi', hnv, hk.weaker hw, hfz, Z', hz', hzk.back hw.rootb_fwd⟩
+    obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk, hcty⟩ := ih hsub hcd (hi.weaker hw) hst Z (hz.of_rootb hw.rootb_eq)
+    exact ⟨Γ', ht'.weakenOut hi'.wf hi'.names ho, hi', hnv, hk.weaker hw, hfz, Z', hz', hzk.back hw.rootb_fwd, hcty⟩
   | seq hbsrc ha hb iha ihb =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | seqSkip =>
       refine ⟨_, ?_, ?_, Nat.le_refl _, (CtxRel.refl _).keep rfl (src_spine hbsrc), fun _ _ => rfl,
         Z, hz.restmt rfl (src_spine hbsrc) (fun v hv => by simp [Stmt.killVars, hv])
-          (fun c hc => by rw [Stmt.catchFrames_src hbsrc] at hc; cases hc), ZKeep.refl _ _⟩
+          (fun c hc => by rw [Stmt.catchFrames_src hbsrc] at hc; cases hc), ZKeep.refl _ _, trivial⟩
       · rcases skip_inv ha with rfl | hw
         · exact hb
         · exact hb.weakenIn hw
       · exact hi.respine (by rw [src_spine hbsrc]; rfl) (fun v hv => by simp [Stmt.vars, hv])
           (catchOK_src hbsrc) (PinOK.of_spine_nil (src_spine hbsrc)) (DtorPinOK.of_spine_nil (src_spine hbsrc))
     | seqL hst' =>
-      obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk⟩ := iha ha hcd hi.seqIn hst' Z hz.seqIn
+      obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk, hcty⟩ := iha ha hcd hi.seqIn hst' Z hz.seqIn
       refine ⟨Γ', StmtT.seq hbsrc ht' hb,
         { hi' with
           nvS := fun v hv => ?_
@@ -3796,7 +3829,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
               simp [Stmt.killVars, hv]) }, hnv, hk, hfz, Z', hz'.seqOut fun p E hp hm hps v hv => by
           obtain ⟨h0, hps0⟩ := hk.rootb_back hp hm hps
           rw [hzk p E h0 hm]
-          exact hz.reach p E h0 hm v (by rw [Stmt.under_off (s := Stmt.seq _ _) hps0]; simp [Stmt.killVars, hv]), hzk⟩
+          exact hz.reach p E h0 hm v (by rw [Stmt.under_off (s := Stmt.seq _ _) hps0]; simp [Stmt.killVars, hv]), hzk, trivial⟩
       simp only [Stmt.vars, List.mem_append] at hv
       rcases hv with hv | hv
       · exact hi'.nvS v hv
@@ -3804,15 +3837,15 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
   | @letv ξ Γ Γ1 Δ F x r k E hsrc hx hxF hr hs hpx _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | letv hmx he =>
       obtain ⟨hnrb, hinv, hnv, hkeep, hfz, hZ⟩ := pres_letv_core hsrc hx hxF hr hi hmx he Z hz
       exact ⟨_, StmtT.scope ⟨r.bindE x E, by simp [setE], hnrb⟩ hxF hs hpx, hinv, hnv, hkeep, hfz, Z, hZ,
-        ZKeep.refl _ _⟩
+        ZKeep.refl _ _, trivial⟩
   | @letk ξ Γ Δ F x y z k Ey Ez H zs sw hsrc hx hxF hy hys hzz hzl hzk hH hsw hs hpx _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | letv hmx he =>
       obtain ⟨K, hr, hK⟩ := RhsT.keepPair (F := F) hy hys.d hzz hzl hzk hH hsw
       obtain ⟨_, hinv, hnv, hkeep, hfz, hZ⟩ := pres_letv_core hsrc hx hxF hr hi hmx he Z hz
@@ -3828,11 +3861,11 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         (fun w hw => by obtain ⟨_, _, _, _, _, _, _, hend, _⟩ := hys w hw; exact hend.2.2)
         hi.rootbLive post.rel.rootb
       exact ⟨keepCtx (y :: zs) x Γ Ey (Ty.kprod sw Ey.ty Ez.ty) H, StmtT.scope ⟨keepE Ey (Ty.kprod sw Ey.ty Ez.ty) H, keepCtx_x, by simp [keepE]⟩ hxF hs hpx,
-        hinv.reshape hmk hsh, hnv, hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _⟩
+        hinv.reshape hmk hsh, hnv, hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _, trivial⟩
   | @letki ξ Γ Δ F x y k Ey a b hsrc hx hxF hy hys ha had hH hs hpx _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | letv hmx he =>
       obtain ⟨K, hr, hK⟩ := RhsT.keepInj (F := F) (b := b) hy hys ha had
       obtain ⟨_, hinv, hnv, hkeep, hfz, hZ⟩ := pres_letv_core hsrc hx hxF hr hi hmx he Z hz
@@ -3848,11 +3881,11 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         (fun w hw => by obtain ⟨_, _, _, _, _, _, _, hend, _⟩ := hys w hw; exact hend.2.2)
         hi.rootbLive post.rel.rootb
       exact ⟨keepCtx [y] x Γ Ey (Ty.ksum b Ey.ty a) [], StmtT.scope ⟨keepE Ey (Ty.ksum b Ey.ty a) [], keepCtx_x, by simp [keepE]⟩ hxF hs hpx,
-        hinv.reshape hmk hsh, hnv, hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _⟩
+        hinv.reshape hmk hsh, hnv, hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _, trivial⟩
   | @letks ξ Γ Δ F x y z k Ey Ez u sw hsrc hx hxF hy hys hzz hzl hzv hH hs hpx _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | letv hmx he =>
       have hanch := hi.leafAnch rfl
       have hanchS := hi.leafAnchS rfl
@@ -3875,11 +3908,11 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         hi.rootbLive post.rel.rootb
       exact ⟨selfCtx y x Γ Ey (Ty.kprod sw Ey.ty (.slice u)),
         StmtT.scope ⟨keepEB Ey (Ty.kprod sw Ey.ty (.slice u)) [⟨x, .own⟩] _, keepCtx_xB, by simp [keepEB]⟩ hxF hs hpx,
-        hinv.reshape hmk hsh, hnv, hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _⟩
+        hinv.reshape hmk hsh, hnv, hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _, trivial⟩
   | @letak ξ Γ Δ F x y k Ey t hsrc hx hxF hy hys hty hpl hnc hng hs hpx _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | letv hmx he =>
       obtain ⟨K, hr, hK⟩ := RhsT.keepArc (F := F) hy hys hty hpl hnc hng
       obtain ⟨_, hinv, hnv, hkeep, hfz, hZ⟩ := pres_letv_core hsrc hx hxF hr hi hmx he Z hz
@@ -3897,11 +3930,11 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         (by obtain ⟨_, _, _, _, _, _, _, hend, _⟩ := hys y (by simp); exact hend.2.2)
         hi.rootbLive post.rel.rootb
       exact ⟨arcKeepCtx y x Γ t, StmtT.scope ⟨arcOwnE t, arcKeepCtx_x, by simp [arcOwnE]⟩ hxF hs hpx,
-        hinv.reshape hmk hsh, hnv, hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _⟩
+        hinv.reshape hmk hsh, hnv, hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _, trivial⟩
   | @withLock ξ Γ Δ F a x k Ea t hsrc hx hxF ha hla hta hs hpx _ _ hlive _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | @withLock _ _ _ kk t' v ha' hk hmx hnv =>
       -- the share names a lock block of the payload's type (A3.5: a cell's too)
       obtain ⟨ob, hk0⟩ := hi.lockOf_val ha hla hta ha'
@@ -3925,7 +3958,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       refine ⟨setE Γ x (lockE t), StmtT.scopeL ⟨lockE t, by simp [setE], hnrb, lockE_ty t, hdl⟩ hxF hs hpx
         (by rw [hsp]; exact hKOd) hWd hNd hFd hSd, ?_,
         by simp, ?_,
-        fun v hv => ?_, Z, ?_, ZKeep.refl _ _⟩
+        fun v hv => ?_, Z, ?_, ZKeep.refl _ _, trivial⟩
       rotate_right
       · -- (AGORA-937 B4: the payload taken from the lock block holds no names, no handle)
         refine hz.leaf rfl (by simp [Stmt.catchFrames, Stmt.catchFrames_src hsrc]) (by simp)
@@ -3994,7 +4027,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
   | @letd ξ Γ Γ1 Δ F x f r k E t H τ hsrc hx hxF hr hmo hty hstr hfn hdtor hH hs hpx _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | letd hmx he =>
       rename_i m1 v o
       obtain ⟨hinv, hnv, hkeep, hfz, hZ, hanchx, hself⟩ :=
@@ -4020,11 +4053,11 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           (by rw [show E2.arm.mode = E2.mode from rfl, hmo2]; rfl) (by simp)
         rw [hE'] at h2; cases h2; exact hd2
       exact ⟨setE Γ1 x E2.arm, StmtT.scopeD ⟨E2.arm, t, by simp [setE], hmo2, hsd2, hfn2, hdtor.1.1, hstr⟩ hxF hs hpx
-        (by rw [hsp]; exact hKOd) hWd hNd hΔd hself hFd hSd, hinv, hnv, hkeep, hfz, Z, hZ, ZKeep.refl _ _⟩
+        (by rw [hsp]; exact hKOd) hWd hNd hΔd hself hFd hSd, hinv, hnv, hkeep, hfz, Z, hZ, ZKeep.refl _ _, trivial⟩
   | @letdk ξ Γ Δ F x y z f k Ey Ez H zs Hz sw hsrc hx hxF hy hys hzz hzl hzk hH hsw hfn hup hdf hs hpx _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | letd hmx he =>
       rename_i m1 v o
       -- AGORA-1174: `letd`'s step in the move-and-kill context, reshaped to
@@ -4093,28 +4126,28 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         rw [hdx, hx] at hEr; cases hEr
       exact ⟨_, StmtT.scopeD ⟨keepE Ey (.dtor f (Ty.kprod sw Ey.ty Ez.ty)) H, Ty.kprod sw Ey.ty Ez.ty, keepCtx_x, rfl, hsd,
           hsd.hasFn hfn, hdf.1, Ty.kprod_isStruct _ _ _⟩ hxF hs hpx (by rw [hsp]; exact hKOd) hWd hNd hΔd hself hFd hSd,
-        hinv', hnv', hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _⟩
+        hinv', hnv', hkeep.reshape hsh, hfz, Z, hZ.of_rootb hsh.rootb, ZKeep.refl _ _, trivial⟩
   | letcall hsrc hx hxF hc hs hpx _ hnrp _ =>
     intro m m' s' hcd hi hst Z hz
     rcases reap_or hst with ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ | hnr
-    · exact pres_reap ht0 hrs hcd hi hrk Z hz
+    · exact pres_reapT ht0 hrs hcd hi hrk Z hz
     exact hcall hsrc hx hxF hc hs hpx hnrp hi hst hnr Z hz
   | letcallk hsrc hx hxF hc hkc hs hpx hnrp _ =>
     intro m m' s' hcd hi hst Z hz
     rcases reap_or hst with ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ | hnr
-    · exact pres_reap ht0 hrs hcd hi hrk Z hz
+    · exact pres_reapT ht0 hrs hcd hi hrk Z hz
     exact hkept hsrc hx hxF hc hkc hs hpx hnrp hi hst hnr Z hz
   | assign hx hxF hmodes hr hty hxd _ hpin hds =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | assign _ he hsl hd =>
       have hanch := hi.leafAnch rfl
       have hanchS := hi.leafAnchS rfl
       have post := step_assign hi.toMInv hanch hx hxF (NoHeld.of_anchS hanchS (by simp [Stmt.killVars]) hxF) (fun _ hy hyF => NoHeld.of_anchS hanchS (by simp [Stmt.killVars, hy]) hyF) hmodes hr hty hxd he hsl hd hpin hds
       refine ⟨_, StmtT.skip, Inv.ofLeaf hi post.inv (by rw [post.nv]; simp) (by simp [Stmt.vars])
         (post.rel.anchS hanchS |>.anti fun _ h => by simp [Stmt.killVars] at h) rfl (covers_assign (covers_evalR hi.cover he) hsl hd) trivial,
-        by rw [post.nv]; simp, post.rel.keep rfl rfl, post.frz, Z, ?_, ZKeep.refl _ _⟩
+        by rw [post.nv]; simp, post.rel.keep rfl rfl, post.frz, Z, ?_, ZKeep.refl _ _, trivial⟩
       -- (AGORA-937 B4: the value stored, read from the frame, keeps the frame clause)
       refine hz.leaf rfl rfl (by rw [post.nv]; simp) (fun p Ep hp hmp => post.rel.rootb_back hp hmp) (by simp [Stmt.spine])
         (fun v hv => by simp [Stmt.killVars] at hv) (fun p Ep w hp hmp hW hD hcw => ?_)
@@ -4127,7 +4160,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
   | @assignk ξ Γ F x y z Ex Ey Ez H zs sw hx hxl hxm hxF hxt hxd hxb hxn hend hy hys hzz hzl hzk hH hsw =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | assign _ he hsl hd =>
       have hanch := hi.leafAnch rfl
       have hanchS := hi.leafAnchS rfl
@@ -4167,7 +4200,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         (show Inv _ _ F .skip from Inv.ofLeaf hi post.inv (by rw [post.nv]; simp) (by simp [Stmt.vars])
           (post.rel.anchS hanchS |>.anti fun _ h => by simp [Stmt.killVars] at h) rfl
           (covers_assign (covers_evalR hi.cover he) hsl hd) trivial).reshape hmk hsh,
-        by rw [post.nv]; simp, (post.rel.keep rfl rfl).reshape hsh, post.frz, Z, ?_, ZKeep.refl _ _⟩
+        by rw [post.nv]; simp, (post.rel.keep rfl rfl).reshape hsh, post.frz, Z, ?_, ZKeep.refl _ _, trivial⟩
       refine (hz.leaf rfl rfl (by rw [post.nv]; simp) (fun p Ep hp hmp => post.rel.rootb_back hp hmp)
         (by simp [Stmt.spine]) (fun v hv => by simp [Stmt.killVars] at hv) (fun p Ep w hp hmp hW hD hcw => ?_)).of_rootb
         hsh.rootb
@@ -4180,7 +4213,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
   | @assignm ξ Γ F x y Ex Ey hx hxl hxm hxF hxt hxd hxb hxn hend hy hys hH =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | assign _ he hsl hd =>
       have hanch := hi.leafAnch rfl
       have hanchS := hi.leafAnchS rfl
@@ -4225,7 +4258,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         (show Inv _ _ F .skip from Inv.ofLeaf hi post.inv (by rw [post.nv]; simp) (by simp [Stmt.vars])
           (post.rel.anchS hanchS |>.anti fun _ h => by simp [Stmt.killVars] at h) rfl
           (covers_assign (covers_evalR hi.cover he) hsl hd) trivial).reshape hmk hsh,
-        by rw [post.nv]; simp, (post.rel.keep rfl rfl).reshape hsh, post.frz, Z, ?_, ZKeep.refl _ _⟩
+        by rw [post.nv]; simp, (post.rel.keep rfl rfl).reshape hsh, post.frz, Z, ?_, ZKeep.refl _ _, trivial⟩
       refine (hz.leaf rfl rfl (by rw [post.nv]; simp) (fun p Ep hp hmp => post.rel.rootb_back hp hmp)
         (by simp [Stmt.spine]) (fun v hv => by simp [Stmt.killVars] at hv) (fun p Ep w hp hmp hW hD hcw => ?_)).of_rootb
         hsh.rootb
@@ -4238,21 +4271,21 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
   | ite hsa hsb _ ha hb _ _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | iteT _ _ =>
       exact ⟨_, ha, hi.respine (by rw [src_spine hsa]; rfl) (fun v hv => by
         simp [Stmt.vars, hv]) (catchOK_src hsa) (PinOK.of_spine_nil (src_spine hsa)) (DtorPinOK.of_spine_nil (src_spine hsa)), Nat.le_refl _, (CtxRel.refl _).keep rfl (src_spine hsa), fun _ _ => rfl,
         Z, hz.restmt rfl (src_spine hsa) (fun v hv => by simp [Stmt.killVars, hv])
-          (fun c hc => by rw [Stmt.catchFrames_src hsa] at hc; cases hc), ZKeep.refl _ _⟩
+          (fun c hc => by rw [Stmt.catchFrames_src hsa] at hc; cases hc), ZKeep.refl _ _, trivial⟩
     | iteF _ =>
       exact ⟨_, hb, hi.respine (by rw [src_spine hsb]; rfl) (fun v hv => by
         simp [Stmt.vars, hv]) (catchOK_src hsb) (PinOK.of_spine_nil (src_spine hsb)) (DtorPinOK.of_spine_nil (src_spine hsb)), Nat.le_refl _, (CtxRel.refl _).keep rfl (src_spine hsb), fun _ _ => rfl,
         Z, hz.restmt rfl (src_spine hsb) (fun v hv => by simp [Stmt.killVars, hv])
-          (fun c hc => by rw [Stmt.catchFrames_src hsb] at hc; cases hc), ZKeep.refl _ _⟩
+          (fun c hc => by rw [Stmt.catchFrames_src hsb] at hc; cases hc), ZKeep.refl _ _, trivial⟩
   | «while» hsrc hc hs _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | «while» =>
       refine ⟨_, StmtT.ite (by simp [Stmt.src, hsrc]) rfl hc
         (StmtT.seq (by simp [Stmt.src, hsrc]) hs (StmtT.while hsrc hc hs)) StmtT.skip,
@@ -4262,7 +4295,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         (CtxRel.refl _).keep rfl rfl, fun _ _ => rfl,
         Z, hz.restmt rfl rfl (fun v hv => by
           simp only [Stmt.killVars, List.mem_append, List.not_mem_nil, or_false] at hv ⊢; grind)
-          (fun c hc => by simp [Stmt.catchFrames] at hc), ZKeep.refl _ _⟩
+          (fun c hc => by simp [Stmt.catchFrames] at hc), ZKeep.refl _ _, trivial⟩
       simp only [Stmt.vars, List.mem_append, List.not_mem_nil, or_false] at hv ⊢
       grind
   | @push ξ Γ Γ1 F x y Ex Ey Ex1 t D hx hl hty hcan hxF hy hly htyy hyx hpa hxD hx1 hl1 hds hdbp hofx =>
@@ -4279,7 +4312,8 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           ∀ D' w, x ∉ D' → y ∉ D' → FrameCaps m D' w → FrameCaps m' D' w) →
         ∃ Γ', StmtT P ξ Γ' F .skip (setE (kill .realloc t.holdsView x Γ1) x
             (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D, heldFresh := Ex1.heldFresh && !t.holdsView })) ∧ Inv m' Γ' F .skip ∧ m.nv ≤ m'.nv ∧
-          Keep Γ Γ' (.push x y) .skip ∧ Frz F m m' ∧ ∃ Z', HeldZ m' Γ' Z' .skip ∧ ZKeep Γ Z Z' := by
+          Keep Γ Γ' (.push x y) .skip ∧ Frz F m m' ∧ ∃ Z', HeldZ m' Γ' Z' .skip ∧ ZKeep Γ Z Z' ∧
+          CallTy P Γ' (.push x y) .skip := by
       intro m1 m' v htk hinv hnv hcov hst1 hsc
       obtain ⟨post, _⟩ := hgo htk
       have hanch1 := post.rel.anchS hanchS
@@ -4314,7 +4348,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         Z, hz.leaf rfl rfl (by rw [hnv, post.nv]; exact Nat.le_refl _) (fun p Ep hp hmp => hrel.rootb_back hp hmp) (by simp [Stmt.spine])
           (fun v hv => by simp [Stmt.killVars] at hv)
           (fun _ _ _ _ _ _ hD hcw => hsc hinv _ _ (hD x (by simp [Stmt.killVars])) (hD y (by simp [Stmt.killVars])) hcw),
-        ZKeep.refl _ _⟩
+        ZKeep.refl _ _, trivial⟩
     have prep : ∀ {m1 : Mem} {v : Val}, TakeVal m y v m1 →
         Pushed m1 Γ1 t v D ∧ MInv m1 Γ1 ∧ canDo Ex1.mode .realloc ∧ Ex1.ty = .vec t ∧
         (RootbAnchS Γ1 F (Stmt.push x y).killVars) := by
@@ -4363,7 +4397,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           (List.mem_append.mpr ((List.mem_append.mp hd).imp id (ownHeld_sub _ _ _ ·))) hnm)
       rwa [setE_setE_same] at hpe
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | push htk hT _ _ =>
       obtain ⟨hp, hinv1, hcan1, hty1, hanch1⟩ := prep htk
       exact fin htk (pushMove htk rfl (push_grow hinv1 hanch1.toH hx1 hl1 hcan1 hxF hty1 hT hp.ownHeld (fun h => hxD (ownHeld_roots h))
@@ -4402,7 +4436,8 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           FrameCaps m'' D' w) →
         ∃ Γ', StmtT P ξ Γ' F .skip (setE (killThru op Ex.ty Ex.path Γ1) x Ex) ∧ Inv m'' Γ' F .skip ∧
           m.nv ≤ m''.nv ∧ Keep Γ Γ' (.edit true x op) .skip ∧ Frz F m m'' ∧
-          ∃ Z', HeldZ m'' Γ' Z' .skip ∧ ZKeep Γ Z Z' :=
+          ∃ Z', HeldZ m'' Γ' Z' .skip ∧ ZKeep Γ Z Z' ∧
+          CallTy P Γ' (.edit true x op) .skip :=
       -- (AGORA-963 step 3: the tree changed through the borrow, and the value
       -- stored into it, were the store's)
       fun hinv hnv hcov hfz hsc => ⟨_, StmtT.skip, Inv.ofLeaf hi hinv (by rw [hnv]; exact Nat.le_refl _)
@@ -4410,14 +4445,14 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         hrel.keep rfl rfl, hfz,
         Z, hz.leaf rfl rfl (by rw [hnv]; exact Nat.le_refl _) (fun p Ep hp hmp => hrel.rootb_back hp hmp) (by simp [Stmt.spine])
           (fun v hv => by simp [Stmt.killVars] at hv) (fun _ _ _ _ _ _ hD hcw => hsc hinv _ _ hD hcw),
-        ZKeep.refl _ _⟩
+        ZKeep.refl _ _, trivial⟩
     have hbE : LiveBack Γ1 (setE (killThru op Ex.ty Ex.path Γ1) x Ex) :=
       (LiveBack.killThru _ _ _ _).setLive hx1 hl1 _
     cases harg with
     | @push y Ey _ _ _ hy hly htyy hpa =>
       have hyx' : y ≠ x := hyx y rfl
       cases hst with
-      | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+      | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
       | editPush htk hno hr =>
         obtain ⟨post, hp⟩ := push_take hi.toMInv hanch hy hly htyy (fun h => NoHeld.of_anchS hanchS (by simp [Stmt.killVars, Edit.vars]) h) hpa htk
         obtain ⟨dep, hdm, _, _, _, _, _, _, _, _, _, _, _, _, huniq, _⟩ :=
@@ -4459,7 +4494,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
               (fun c hc => hinv.slot_no_href (x := dep.root) (by simp [Mem.set, upd]) hc))
     | trunc _ =>
       cases hst with
-      | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+      | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
       | editTrunc _ hno hfr hr =>
         obtain ⟨dep, hdm, _, _, _, _, _, _, _, _, _, _, _, _, huniq, _⟩ :=
           hi.toMInv.thru_owner hx1 hmx hl1 hty hro hthru.noShare
@@ -4473,7 +4508,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
               (fun e he => Or.inl (List.mem_of_mem_take he)) (fun c hc => hinv.slot_no_href (x := dep.root) (by simp [Mem.set, upd]) hc))
     | @set i y Ey _ _ _ _ hy hly htyy hpa =>
       cases hst with
-      | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+      | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
       | editSet hn _ htk hno hfr hr =>
         obtain ⟨post, hp⟩ := push_take hi.toMInv hanch hy hly htyy (fun h => NoHeld.of_anchS hanchS (by simp [Stmt.killVars, Edit.vars]) h) hpa htk
         obtain ⟨dep, hdm, _, _, _, _, _, _, _, _, _, _, _, _, huniq, _⟩ :=
@@ -4533,7 +4568,8 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         ∃ Γ', StmtT P ξ Γ' F .skip (setE (holdThru (memDeps D) Ex.path (killThruV op Ex.ty Ex.path Γ1)) x
           { Ex with held := Ex.held ++ memDeps D }) ∧ Inv m'' Γ' F .skip ∧
           m.nv ≤ m''.nv ∧ Keep Γ Γ' (.edit true x op) .skip ∧ Frz F m m'' ∧
-          ∃ Z', HeldZ m'' Γ' Z' .skip ∧ ZKeep Γ Z Z' :=
+          ∃ Z', HeldZ m'' Γ' Z' .skip ∧ ZKeep Γ Z Z' ∧
+          CallTy P Γ' (.edit true x op) .skip :=
       -- (AGORA-963 step 3: the tree changed through the borrow, and the value
       -- stored into it, were the store's)
       fun hinv hnv hcov hfz hsc => ⟨_, StmtT.skip, Inv.ofLeaf hi hinv (by rw [hnv]; exact Nat.le_refl _)
@@ -4541,7 +4577,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         hrel.keep rfl rfl, hfz,
         Z, hz.leaf rfl rfl (by rw [hnv]; exact Nat.le_refl _) (fun p Ep hp hmp => hrel.rootb_back hp hmp) (by simp [Stmt.spine])
           (fun v hv => by simp [Stmt.killVars] at hv) (fun _ _ _ _ _ _ hD hcw => hsc hinv _ _ hD hcw),
-        ZKeep.refl _ _⟩
+        ZKeep.refl _ _, trivial⟩
     have hbE : LiveBack Γ1 (setE (holdThru (memDeps D) Ex.path (killThruV op Ex.ty Ex.path Γ1)) x
           { Ex with held := Ex.held ++ memDeps D }) := by
       refine LiveBack.setLive ((LiveBack.killThruV _ _ _ _).trans (LiveBack.holdThru _ _ _)) hx1 hl1 _
@@ -4549,7 +4585,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     | @push y Ey _ _ _ hy hly htyy hpa =>
       have hyx' : y ≠ x := hyx y rfl
       cases hst with
-      | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+      | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
       | editPush htk hno hr =>
         obtain ⟨post, hp⟩ := push_take hi.toMInv hanch hy hly htyy (fun h => NoHeld.of_anchS hanchS (by simp [Stmt.killVars, Edit.vars]) h) hpa htk
         obtain ⟨dep, hdm, _, _, _, _, _, _, _, _, _, _, _, _, huniq, _⟩ :=
@@ -4592,7 +4628,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
               (fun c hc => hinv.slot_no_href (x := dep.root) (by simp [Mem.set, upd]) hc))
     | trunc _ =>
       cases hst with
-      | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+      | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
       | editTrunc _ hno hfr hr =>
         obtain ⟨dep, hdm, _, _, _, _, _, _, _, _, _, _, _, _, huniq, _⟩ :=
           hi.toMInv.thru_owner hx1 hmx hl1 hty hro hthru.noShare
@@ -4606,7 +4642,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
               (fun e he => Or.inl (List.mem_of_mem_take he)) (fun c hc => hinv.slot_no_href (x := dep.root) (by simp [Mem.set, upd]) hc))
     | @set i y Ey _ _ _ _ hy hly htyy hpa =>
       cases hst with
-      | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+      | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
       | editSet hn _ htk hno hfr hr =>
         obtain ⟨post, hp⟩ := push_take hi.toMInv hanch hy hly htyy (fun h => NoHeld.of_anchS hanchS (by simp [Stmt.killVars, Edit.vars]) h) hpa htk
         obtain ⟨dep, hdm, _, _, _, _, _, _, _, _, _, _, _, _, huniq, _⟩ :=
@@ -4643,7 +4679,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     -- element `n` moves out to `x`, as a pop of it moved to the end (`elem_pres`)
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | @withElem _ _ _ _ t c d n es hn hT hc hd _ hmx =>
       have hyF : y ∉ F := by cases hr; assumption
       have hxy : x ≠ y := fun e => by
@@ -4663,7 +4699,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       have hsp : k.spine = [] := src_spine hsrc
       refine ⟨setE Γ1 x E, StmtT.scope ⟨E, by simp [setE], hnrb⟩ hxF
         (StmtT.give hyF hs hpush hnix) hpx, ?_, by simp, ?_, fun v hv => ?_,
-        Z, ?_, ZKeep.refl _ _⟩
+        Z, ?_, ZKeep.refl _ _, trivial⟩
       rotate_right
       · -- (AGORA-937 B4: the element and the rest of the frame's `Vec` were the `Vec`'s)
         refine hz.leaf rfl (by simp [Stmt.catchFrames, Stmt.catchFrames_src hsrc]) (by simp)
@@ -4755,7 +4791,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     -- the body runs in `y`'s scope, as a `letv`'s does
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | @takeB _ _ o _ _ n T T' t' c d es hn _ hno hmx' hr =>
       have hanch := hi.leafAnch rfl
       have hanchS := hi.leafAnchS rfl
@@ -4774,7 +4810,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       have hsp : k.spine = [] := src_spine hsrc
       have hyo : y ≠ o := fun e => by subst e; rw [hno.2.2.1] at hmx'; cases hmx'
       refine ⟨setE Γ1 y (compE Ex t), StmtT.scope ⟨compE Ex t, by simp [setE], hnrb⟩ hyF hs hend, ?_,
-        by simp, ?_, fun v hv => ?_, Z, ?_, ZKeep.refl _ _⟩
+        by simp, ?_, fun v hv => ?_, Z, ?_, ZKeep.refl _ _, trivial⟩
       rotate_right
       · -- (AGORA-937 B4: the element and the rewritten tree were the tree's; the
         -- node is reached through the frame's borrow `x`, so clean)
@@ -4856,7 +4892,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     -- the body runs in `y`'s scope, as a `letv`'s does
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | @takeB _ _ o _ _ n T T' t' c d es hn _ hno hmx' hr =>
       have hanch := hi.leafAnch rfl
       have hanchS := hi.leafAnchS rfl
@@ -4875,7 +4911,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       have hsp : k.spine = [] := src_spine hsrc
       have hyo : y ≠ o := fun e => by subst e; rw [hno.2.2.1] at hmx'; cases hmx'
       refine ⟨setE Γ1 y (compE Ex t), StmtT.scope ⟨compE Ex t, by simp [setE], hnrb⟩ hyF hs hend, ?_,
-        by simp, ?_, fun v hv => ?_, Z, ?_, ZKeep.refl _ _⟩
+        by simp, ?_, fun v hv => ?_, Z, ?_, ZKeep.refl _ _, trivial⟩
       rotate_right
       · -- (AGORA-937 B4: the element and the rewritten tree were the tree's; the
         -- node is reached through the frame's borrow `x`, so clean)
@@ -4955,14 +4991,14 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     -- a push, and its element moved to index `n` (`MInv.perm`)
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | @insert m1 _ _ _ n w t c d es _ htk hT hc hd =>
       have hi0 : Inv m Γ F (.push x y) :=
         hi.respine rfl (fun v hv => by
           rcases List.mem_cons.mp hv with h | h
           · simp [Stmt.vars, h]
           · simp only [List.mem_singleton] at h; simp [Stmt.vars, h]) trivial trivial trivial
-      obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk⟩ := ih hpu hcd hi0 (Step.push htk hT hc hd) Z
+      obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk, hcty⟩ := ih hpu hcd hi0 (Step.push htk hT hc hd) Z
         (hz.restmt rfl rfl (fun v hv => by
           simp only [Stmt.killVars, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hv ⊢
           rcases hv with h | h <;> simp [h]) (fun c hc => by simp [Stmt.catchFrames] at hc))
@@ -4980,7 +5016,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       have hc' := hi'.cover.perm hT' hp
       rw [Mem.set_set] at hm hc'
       refine ⟨Δ, .skip, Inv.ofLeaf hi' hm (by simp) (by simp [Stmt.vars]) (hi'.leafAnchS rfl) rfl hc' trivial,
-        by simpa using hnv, hk, fun v hv => ?_, Z', ?_, hzk⟩
+        by simpa using hnv, hk, fun v hv => ?_, Z', ?_, hzk, trivial⟩
       rotate_right
       · -- (AGORA-937 B4: the node keeps its handle, its elements reordered)
         have hno : NodeOf (m1.set x ⟨true, some (.node t c d (es ++ [w]))⟩) x x (.node t c d (es ++ [w]))
@@ -4999,7 +5035,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
   | @free ξ Γ F x E t hx hl hm hty hxF hpin =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | free ht hf =>
       have hanch := hi.leafAnch rfl
       have hanchS := hi.leafAnchS rfl
@@ -5016,14 +5052,14 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         by simp, hrel.keep rfl rfl, fun w hw => by simp [upd_ne _ _ (show w ≠ x from fun e => hxF (e ▸ hw))],
         Z, hz.leaf rfl rfl (by simp) (fun p Ep hp hmp => hrel.rootb_back hp hmp) (by simp [Stmt.spine])
           (fun v hv => by simp [Stmt.killVars] at hv)
-          (fun _ _ _ _ _ _ _ hcw => (hcw.of_st rfl).set_none x true), ZKeep.refl _ _⟩
+          (fun _ _ _ _ _ _ _ hcw => (hcw.of_st rfl).set_none x true), ZKeep.refl _ _, trivial⟩
   | @scope ξ Γ Δ1 F x k hxE hxF hs hpx ihs =>
     intro m m' s' hcd hi hst Z hz
     obtain ⟨Ex, hx, hnrb⟩ := hxE
     have hxsp : x ∉ k.spine := by
       have := hi.spineNd; simp only [Stmt.spine, List.nodup_cons] at this; exact this.1
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | scopeSkip hsl hd =>
       have hanchS : RootbAnchS Γ F _ := fun p E hp hm => hi.anch p E hp hm (by
         simp only [Stmt.spine, List.mem_cons, List.not_mem_nil, or_false]
@@ -5050,7 +5086,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           obtain ⟨_, E, hE, rfl⟩ := hrel p E' hp
           rw [killE_mode] at hm
           rw [killE_rootb hanch hxF _ _ hmn (HeldSpared.of_none (NoHeld.of_anchS hanchS (by simp [Stmt.killVars]) hxF) _ _) hE hm]
-          exact hE) (fun _ _ hcw => (hcw.of_st rfl).remove x) (by simp), ZKeep.refl _ _⟩
+          exact hE) (fun _ _ hcw => (hcw.of_st rfl).remove x) (by simp), ZKeep.refl _ _, trivial⟩
       · rcases skip_inv hs with rfl | hw
         · exact StmtT.skip
         · exact StmtT.skip.weakenOut hinv.wf hinv.names (Or.inr (hw.exitScope x hpx.2.2))
@@ -5069,13 +5105,13 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         exact ⟨by simp [Stmt.spine, hvx], E, hE⟩
     | scopeIn hst' =>
       have hi0 : Inv m Γ F k := hi.scopeIn hx hnrb
-      obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk⟩ := ihs hs hcd hi0 hst' Z hz.scopeIn
+      obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk, hcty⟩ := ihs hs hcd hi0 hst' Z hz.scopeIn
       obtain ⟨hxsp', Ex', hx', hm', ht'', _⟩ := hk.1 x Ex hx hxsp
       refine ⟨Γ', StmtT.scope ⟨Ex', hx', by rw [hm']; exact hnrb⟩ hxF ht' hpx, ?_, hnv,
         ⟨?_, ?_, hk.2.2.mono fun v hv h => hv (List.mem_cons_of_mem _ h)⟩, hfz, Z', hz'.scopeOut (fun q E hq hmq hqk => by
           obtain ⟨h0, hqk0⟩ := hk.rootb_back hq hmq hqk
           rw [hzk q E h0 hmq]
-          exact hz.reach q E h0 hmq _ (by simp [Stmt.under, hqk0, Stmt.killVars])), hzk⟩
+          exact hz.reach q E h0 hmq _ (by simp [Stmt.under, hqk0, Stmt.killVars])), hzk, trivial⟩
       · exact
         { toMInv := hi'.toMInv
           nvS := fun v hv => by
@@ -5121,7 +5157,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     have hxsp : x ∉ k.spine := by
       have := hi.spineNd; simp only [Stmt.spine, List.nodup_cons] at this; exact this.1
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | scopeLSkip hrl _ =>
       have hanchS : RootbAnchS Γ F _ := fun p E hp hm => hi.anch p E hp hm (by
         simp only [Stmt.spine, List.mem_cons, List.not_mem_nil, or_false]
@@ -5155,7 +5191,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           obtain ⟨_, E, hE, rfl⟩ := hrel p E' hp
           rw [killE_mode] at hm
           rw [killE_rootb hanch hxF _ _ hmn (HeldSpared.of_none (NoHeld.of_anchS hanchS (by simp [Stmt.killVars]) hxF) _ _) hE hm]
-          exact hE) (fun _ _ hcw => (hcw.remove x).of_st hrl.st) (by rw [hrl.nv]; exact Nat.le_refl _), ZKeep.refl _ _⟩
+          exact hE) (fun _ _ hcw => (hcw.remove x).of_st hrl.st) (by rw [hrl.nv]; exact Nat.le_refl _), ZKeep.refl _ _, trivial⟩
       · rcases skip_inv hs with rfl | hw
         · exact StmtT.skip
         · exact StmtT.skip.weakenOut hinv.wf hinv.names (Or.inr (hw.exitScope x hpx.2.2))
@@ -5183,7 +5219,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           DKeep.refl _ _⟩, fun _ _ => rfl,
         Z, (hz.scopeLIn.restmt rfl rfl (fun v hv => by simp [Stmt.killVars] at hv)
           (fun c hc => by simp [Stmt.catchFrames] at hc)).scopeLOut (fun q E hq hmq _ =>
-            hz.reach q E hq hmq _ (by simp [Stmt.under, Stmt.spine, Stmt.killVars])), ZKeep.refl _ _⟩
+            hz.reach q E hq hmq _ (by simp [Stmt.under, Stmt.spine, Stmt.killVars])), ZKeep.refl _ _, trivial⟩
     | @scopeLPD _ _ _ _ _ sl n f u hp hck hteq hsl hng =>
       -- Agora #803: a destructor payload that fails the give-back's check:
       -- the check-out's frame becomes `x`'s destructor frame, at its end
@@ -5231,14 +5267,14 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           hz.reach q E hq hmq _ (by simp [Stmt.under, hqk, Stmt.killVars]))
     | scopeLIn hst' =>
       have hi0 : Inv m Γ F k := hi.scopeLIn hx hnrb
-      obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk⟩ := ihs hs hcd hi0 hst' Z hz.scopeLIn
+      obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk, hcty⟩ := ihs hs hcd hi0 hst' Z hz.scopeLIn
       obtain ⟨hxsp', Ex', hx', hm', ht'', _⟩ := hk.1 x Ex hx hxsp
       refine ⟨Γ', StmtT.scopeL ⟨Ex', hx', by rw [hm']; exact hnrb, by rw [ht'']; exact hty,
           ⟨fun hne => by rw [hm']; exact hdl.1 hne, hdl.2⟩⟩ hxF ht' hpx (hKO.step hk) hWd hNd hFd hSd, ?_, hnv,
         ⟨?_, ?_, hk.2.2.mono fun v hv h => hv (List.mem_cons_of_mem _ h)⟩, hfz, Z', hz'.scopeLOut (fun q E hq hmq hqk => by
           obtain ⟨h0, hqk0⟩ := hk.rootb_back hq hmq hqk
           rw [hzk q E h0 hmq]
-          exact hz.reach q E h0 hmq _ (by simp [Stmt.under, hqk0, Stmt.killVars])), hzk⟩
+          exact hz.reach q E h0 hmq _ (by simp [Stmt.under, hqk0, Stmt.killVars])), hzk, trivial⟩
       · exact
         { toMInv := hi'.toMInv
           nvS := fun v hv => by
@@ -5300,10 +5336,10 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     have hSx : k.spine = [] → ∀ d ∈ (Ex.revive x).vdeps, d.kind.isName = false → (d.kind = .own → d.root ≠ x) → NoReachX Γ x d :=
       fun hk d hd _ _ => ⟨revive_ne hiS.wf hx hos hself d hd, fun Ep hp hm hl => hiS.scope_noReach hk hx hnrb Ep hp hm hl⟩
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | scopeDIn hst' =>
       have hi0 : Inv m Γ F k := hiS.scopeIn hx hnrb
-      obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk⟩ := ihs hs hcd hi0 hst' Z hz.scopeDIn
+      obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk, hcty⟩ := ihs hs hcd hi0 hst' Z hz.scopeDIn
       obtain ⟨hxsp', Ex', hx', hm', ht'', _⟩ := hk.1 x Ex hx hxsp
       -- Agora #633: the binding gains no view (`DKeep`), of itself neither
       have hself' : DSelf Γ' x := by
@@ -5315,7 +5351,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         ⟨?_, ?_, hk.2.2.mono fun v hv h => hv (List.mem_cons_of_mem _ h)⟩, hfz, Z', hz'.scopeDOut (fun q E hq hmq hqk => by
           obtain ⟨h0, hqk0⟩ := hk.rootb_back hq hmq hqk
           rw [hzk q E h0 hmq]
-          exact hz.reach q E h0 hmq _ (by simp [Stmt.under, hqk0, Stmt.killVars])), hzk⟩
+          exact hz.reach q E h0 hmq _ (by simp [Stmt.under, hqk0, Stmt.killVars])), hzk, trivial⟩
       · exact
         { toMInv := hi'.toMInv
           nvS := fun v hv => by
@@ -5382,7 +5418,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           obtain ⟨_, E, hE, rfl⟩ := hrel p E' hp
           rw [killE_mode] at hm
           rw [killE_rootb hanch hxF _ _ hmn (HeldSpared.of_none (NoHeld.of_anchS hanchS (by simp [Stmt.killVars]) hxF) _ _) hE hm]
-          exact hE) (fun _ _ hcw => (hcw.of_st rfl).remove x) (by simp), ZKeep.refl _ _⟩
+          exact hE) (fun _ _ hcw => (hcw.of_st rfl).remove x) (by simp), ZKeep.refl _ _, trivial⟩
       · rcases skip_inv hs with rfl | hw
         · exact StmtT.skip
         · exact StmtT.skip.weakenOut hinv.wf hinv.names (Or.inr (hw.exitScope x hpx.2.2))
@@ -5555,7 +5591,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         hm1.of_st rfl ⟨hm1.heap.nodup, hm1.heap.disj, hm1.heap.alloc, hm1.heap.blk, hm1.heap.views⟩ (Nat.le_succ _)
       refine ⟨setE Γ x (Ex.revive x), hfin, ?_, Nat.le_succ _,
         ⟨?_, ?_, (DKeep.refl Γ _).setE fun _ _ _ h => absurd (by simp [Stmt.spine]) h⟩,
-        fun _ _ => rfl, Z, ?_, ZKeep.refl _ _⟩
+        fun _ _ => rfl, Z, ?_, ZKeep.refl _ _, trivial⟩
       rotate_right
       · -- (AGORA-937 B4: the slots kept; `x` is no borrowed parameter)
         have hxnr : ∀ p E, Γ p = some E → E.mode = .rootb → p ≠ x := fun p E hp hm h => by
@@ -5763,7 +5799,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         hm1.of_st rfl ⟨hm1.heap.nodup, hm1.heap.disj, hm1.heap.alloc, hm1.heap.blk, hm1.heap.views⟩ (Nat.le_succ _)
       refine ⟨setE Γ x (Ex.reviveD x), hfin, Inv.scopeD_iff.mpr ?_, Nat.le_succ _,
         ⟨?_, ?_, (DKeep.refl Γ _).setE fun _ _ _ h => absurd (by simp [Stmt.spine]) h⟩,
-        fun _ _ => rfl, Z, ?_, ZKeep.refl _ _⟩
+        fun _ _ => rfl, Z, ?_, ZKeep.refl _ _, trivial⟩
       rotate_right
       · -- (AGORA-937 B4: the slots kept; `x` is no borrowed parameter)
         have hxnr : ∀ p E, Γ p = some E → E.mode = .rootb → p ≠ x := fun p E hp hm h => by
@@ -5849,7 +5885,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         · exact h0.weakenOut hiS.wf hiS.names (Or.inr (hw.exitScope x hpx.2.2))
       refine ⟨Γ, hsc, hiS, Nat.le_refl _, ⟨?_, ?_, DKeep.refl Γ _⟩, fun _ _ => rfl,
         Z, hz.scopeDIn.scopeOut (fun q E hq hmq _ =>
-          hz.reach q E hq hmq _ (by simp [Stmt.under, Stmt.spine, Stmt.killVars])), ZKeep.refl _ _⟩
+          hz.reach q E hq hmq _ (by simp [Stmt.under, Stmt.spine, Stmt.killVars])), ZKeep.refl _ _, trivial⟩
       · intro w E hw hws
         exact ⟨by simpa [Stmt.spine] using hws, E, hw, rfl, rfl, fun _ => rfl⟩
       · intro w E' hw hws
@@ -5874,7 +5910,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     have hpn : ∀ q E, Γ q = some E → E.mode = .rootb → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ p :=
       fun q E hq hmq => (hi.names q E hq (hi.rootbLive q E hq hmq) (Or.inr hmq)).not_root hpo
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | rbindSkip hsl =>
       have hanchS : RootbAnchS Γ F _ :=
         fun q E hq hmq => hanchk q E hq hmq (by simp [Stmt.spine])
@@ -5900,7 +5936,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           have hmq' : E0.mode = .rootb := by simpa [rerootE] using hmq
           rw [rerootE_rootb hanch hpF (NoHeld.of_anchS hanchS (by simp [Stmt.killVars]) hpF) _ h0 hmq'
             (hpn q E0 h0 hmq')]
-          exact h0) (fun _ _ hcw => hcw.remove p) (by simp), ZKeep.refl _ _⟩
+          exact h0) (fun _ _ hcw => hcw.remove p) (by simp), ZKeep.refl _ _, trivial⟩
       · rcases skip_inv hs with rfl | hw
         · exact StmtT.skip
         · refine StmtT.skip.weakenOut hinv.wf hinv.names (Or.inr (hw.exitRoot p (Ep.path ++ Ep.held)
@@ -5943,7 +5979,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         exact ⟨by simp [Stmt.spine, hvp], E, hE⟩
     | rbindIn hst' =>
       have hi0 : Inv m Γ F k := hi.rbindIn hp hroots
-      obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk⟩ := ihs hs hcd hi0 hst' Z (hz.rbindIn hpsp)
+      obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk, hcty⟩ := ihs hs hcd hi0 hst' Z (hz.rbindIn hpsp)
       obtain ⟨hpsp', Ep', hp', _, _, hrb⟩ := hk.1 p Ep hp hpsp
       have hEp : Ep' = Ep := hrb hm
       subst hEp
@@ -5957,7 +5993,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           (fun q E hq hmq hqp hqk => by
             obtain ⟨h0, hqk0⟩ := hk.rootb_back hq hmq hqk
             rw [hzk q E h0 hmq]
-            exact hz.reach q E h0 hmq _ (by simp [Stmt.under, Ne.symm hqp, hqk0, Stmt.killVars])), hzk⟩
+            exact hz.reach q E h0 hmq _ (by simp [Stmt.under, Ne.symm hqp, hqk0, Stmt.killVars])), hzk, trivial⟩
       · exact
         { toMInv := hi'.toMInv
           nvS := fun v hv => by
@@ -5997,20 +6033,20 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
   | @frozen ξ Γ Δ F z z' io k hs hz hio hioF ihs =>
     intro m m' s' hcd hi hst Z hzz
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hzz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hzz
     | frozenSkip =>
       refine ⟨Γ, ?_, hi.respine rfl (by simp [Stmt.vars]) trivial trivial trivial, Nat.le_refl _,
         (CtxRel.refl Γ).keep rfl rfl, fun _ _ => rfl,
         Z, hzz.restmt rfl rfl (fun v hv => by simp [Stmt.killVars] at hv) (fun c hc => by simp [Stmt.catchFrames] at hc),
-        ZKeep.refl _ _⟩
+        ZKeep.refl _ _, trivial⟩
       rcases skip_inv hs with rfl | hw
       · exact StmtT.skip
       · exact StmtT.skip.weakenOut hi.wf hi.names (Or.inr hw)
     | frozenIn hst' =>
       have hi0 : Inv m Γ (F ++ z') k := hi.frozenIn hz
-      obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk⟩ := ihs hs hcd hi0 hst' Z hzz.frozenIn
+      obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk, hcty⟩ := ihs hs hcd hi0 hst' Z hzz.frozenIn
       refine ⟨Γ', StmtT.frozen ht' hz hio hioF, ?_, hnv, hk, fun v hv => hfz v (List.mem_append_left _ hv),
-        Z', hz'.frozenOut, hzk⟩
+        Z', hz'.frozenOut, hzk, trivial⟩
       exact
         { toMInv := hi'.toMInv
           nvS := fun v hv => by
@@ -6048,22 +6084,22 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
   | panic =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => exact pres_reapT ht0 hrs hcd hi hrk Z hz
   | exit =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => exact pres_reapT ht0 hrs hcd hi hrk Z hz
   | @block ξ Γ Δ F k hk ih =>
     intro m m' s' hcd hi hst Z hz
     have hik : Inv m Γ F k := hi.respine rfl (fun v hv => hv) hi.catchOK hi.pinIn hi.dtorIn
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | blockIn hst' =>
-      obtain ⟨Γ', ht', hi', hnv, hk', hfz, Z', hz', hzk⟩ := ih hk hcd hik hst' Z hz.blockIn
+      obtain ⟨Γ', ht', hi', hnv, hk', hfz, Z', hz', hzk, hcty⟩ := ih hk hcd hik hst' Z hz.blockIn
       exact ⟨Γ', StmtT.block ht', hi'.respine rfl (fun v hv => hv) hi'.catchOK hi'.pinIn hi'.dtorIn,
-        hnv, hk', hfz, Z', hz'.blockOut, hzk⟩
+        hnv, hk', hfz, Z', hz'.blockOut, hzk, trivial⟩
     | blockSkip =>
-      refine ⟨Γ, ?_, hik, Nat.le_refl _, (CtxRel.refl _).keep rfl rfl, fun _ _ => rfl, Z, hz.blockIn, ZKeep.refl _ _⟩
+      refine ⟨Γ, ?_, hik, Nat.le_refl _, (CtxRel.refl _).keep rfl rfl, fun _ _ => rfl, Z, hz.blockIn, ZKeep.refl _ _, trivial⟩
       rcases skip_inv hk with rfl | hw
       · exact StmtT.skip
       · exact StmtT.skip.weakenOut hi.wf hi.names (Or.inr hw)
@@ -6074,7 +6110,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         hik.respine he.spine he.vars (he.catchOK hik.catchOK) (he.pinOK hik.pinIn) (he.dtorPinOK hik.dtorIn) he.killVars,
         Nat.le_refl _, ⟨fun v E hv hvs => ⟨by rw [he.spine]; exact hvs, E, hv, rfl, rfl, fun _ => rfl⟩,
         fun v E' hv hvs => ⟨by show v ∉ k.spine; rw [← he.spine]; exact hvs, E', hv⟩, DKeep.refl _ _⟩,
-        fun _ _ => rfl, Z, hz.blockIn.exitAt he, ZKeep.refl _ _⟩
+        fun _ _ => rfl, Z, hz.blockIn.exitAt he, ZKeep.refl _ _, trivial⟩
   | @give ξ Γ Δ1 Δ F w x n k hwF hk hpush hnix ihk _ =>
     -- AGORA-1058: an element's frame: its body steps inside it, and at the
     -- body's end the give-back runs
@@ -6083,7 +6119,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     cases hst with
     | reap hrs hrk _ => exact Bool.noConfusion hrs
     | giveIn hst' =>
-      obtain ⟨Γ', ht', hi', hnv, hkp, hfz, Z', hz', hzk⟩ := ihk hk hcd hik hst' Z hz.giveIn
+      obtain ⟨Γ', ht', hi', hnv, hkp, hfz, Z', hz', hzk, hcty⟩ := ihk hk hcd hik hst' Z hz.giveIn
       refine ⟨Γ', StmtT.give hwF ht' hpush hnix,
         { hi' with
           nvS := fun v hv => ?_
@@ -6101,7 +6137,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           obtain ⟨h0, hps0⟩ := hkp.rootb_back hp hm hps
           rw [hzk p E h0 hm]
           exact ⟨hz.reach p E h0 hm w (by rw [Stmt.under_off (s := Stmt.give _ _ _ _) hps0]; simp [Stmt.killVars]),
-            hz.reach p E h0 hm x (by rw [Stmt.under_off (s := Stmt.give _ _ _ _) hps0]; simp [Stmt.killVars])⟩, hzk⟩
+            hz.reach p E h0 hm x (by rw [Stmt.under_off (s := Stmt.give _ _ _ _) hps0]; simp [Stmt.killVars])⟩, hzk, trivial⟩
       simp only [Stmt.vars, List.mem_cons] at hv
       rcases hv with rfl | rfl | hv
       · exact Nat.lt_of_lt_of_le (hi.nvS _ (by simp [Stmt.vars])) hnv
@@ -6116,11 +6152,11 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         hi.respine rfl (fun v hv => by simpa [Stmt.vars, Expr.vars, or_comm] using hv) trivial trivial trivial,
         Nat.le_refl _, (CtxRel.refl _).keep rfl rfl, fun _ _ => rfl,
         Z, hz.restmt rfl rfl (fun v hv => by simpa [Stmt.killVars, Expr.vars] using hv)
-          (fun c hc => by simp [Stmt.catchFrames] at hc), ZKeep.refl _ _⟩
+          (fun c hc => by simp [Stmt.catchFrames] at hc), ZKeep.refl _ _, trivial⟩
   | @loop ξ Γ Δ F k hsrc hb hwf hnw hdom hmode hdk hds hfΔ hsΔ _ =>
     intro m m' s' hcd hi hst Z hz
     cases hst with
-    | reap hrs hrk _ => exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | loop =>
       -- Agora #871: `while T` runs its body, then itself again
       have hsk : (Stmt.seq k (.loop k)).src = true := by simp [Stmt.src, hsrc]
@@ -6130,22 +6166,22 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
         Nat.le_refl _, (CtxRel.refl _).keep rfl (src_spine hsk), fun _ _ => rfl,
         Z, hz.restmt rfl (src_spine hsk) (fun v hv => by
           simp only [Stmt.killVars, List.mem_append] at hv ⊢; rcases hv with h | h <;> exact h)
-          (fun c hc => by rw [Stmt.catchFrames_src hsk] at hc; cases hc), ZKeep.refl _ _⟩
+          (fun c hc => by rw [Stmt.catchFrames_src hsk] at hc; cases hc), ZKeep.refl _ _, trivial⟩
   | letrec hsrc hx hxF hf hp hty ho hc hs hpx _ =>
     intro m m' s' hcd hi hst Z hz
     rcases reap_or hst with ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ | hnr
-    · exact pres_reap ht0 hrs hcd hi hrk Z hz
-    exact hrec hsrc hx hxF hf hp hty ho hc hs hpx hi hst hnr Z hz
+    · exact pres_reapT ht0 hrs hcd hi hrk Z hz
+    exact (hrec hsrc hx hxF hf hp hty ho hc hs hpx hi hst hnr Z hz).imp fun _ ⟨a, b, c, d, e, Z', f, g⟩ => ⟨a, b, c, d, e, Z', f, g, trivial⟩
   | callc hk hx hxF hc htc hj hσ hhd hout hcT hnz hkT hpx _ hnrz =>
     intro m m' s' hcd hi hst Z hz
     rcases reap_or hst with ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ | hnr
-    · exact pres_reap ht0 hrs hcd hi hrk Z hz
-    exact hclo hk hx hxF hc htc hj hσ hhd hout hcT hnz hkT hpx hnrz hcd hi hst hnr Z hz
+    · exact pres_reapT ht0 hrs hcd hi hrk Z hz
+    exact (hclo hk hx hxF hc htc hj hσ hhd hout hcT hnz hkT hpx hnrz hcd hi hst hnr Z hz).imp fun _ ⟨a, b, c, d, e, Z', f, g⟩ => ⟨a, b, c, d, e, Z', f, g, trivial⟩
   | callcE hk hx hxF hc htc hcan _ hj hσ hsp hsl hsr hso hny hdc hcT hkT hpx _ _ hnrE hofc =>
     intro m m' s' hcd hi hst Z hz
     rcases reap_or hst with ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ | hnr
-    · exact pres_reap ht0 hrs hcd hi hrk Z hz
-    exact hhand hk hx hxF hc htc hcan hj hσ hsp hsl hsr hso hny hdc hofc hcT hkT hpx hnrE hcd hi hst hnr Z hz
+    · exact pres_reapT ht0 hrs hcd hi hrk Z hz
+    exact (hhand hk hx hxF hc htc hcan hj hσ hsp hsl hsr hso hny hdc hofc hcT hkT hpx hnrE hcd hi hst hnr Z hz).imp fun _ ⟨a, b, c, d, e, Z', f, g⟩ => ⟨a, b, c, d, e, Z', f, g, trivial⟩
   | @catchR ξ Γ Δ F x m0 s hxF hs hM hanchΔ hKO hds ih =>
     intro m m' s' hcd hi hst Z hz
     obtain ⟨hfr, hxs, hnv0, hb0, hck⟩ := hi.catchOK
@@ -6160,10 +6196,10 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     obtain ⟨Ex, hEx⟩ : ∃ Ex, Δ x = some Ex := by
       have := hM.dom x; simp at this; exact Option.isSome_iff_exists.mp this
     cases hst with
-    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reap ht0 hrs hcd hi hrk Z hz
+    | reap hrs hrk _ => first | exact Bool.noConfusion hrs | exact pres_reapT ht0 hrs hcd hi hrk Z hz
     | catchIn hst' =>
       rename_i s'
-      obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk⟩ := ih hs hcd hi.catchIn hst' Z hz.catchRIn
+      obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk, hcty⟩ := ih hs hcd hi.catchIn hst' Z hz.catchRIn
       have hKO' : KeepOut Γ' Δ s'.spine := by
         refine ⟨fun v E' hv hvs => ?_, fun v E' hv => ?_⟩
         · obtain ⟨hvs0, E0, h0⟩ := hk.2.1 v E' hv hvs
@@ -6193,7 +6229,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           (fun q E hq hmq hqs hlt w hW => by
             obtain ⟨h0, hqs0⟩ := hk.rootb_back hq hmq hqs
             rw [hzk q E h0 hmq] at hW ⊢
-            exact hz.frames x m0 s (by simp [Stmt.catchFrames]) q E h0 hmq hqs0 hlt w hW), hzk⟩
+            exact hz.frames x m0 s (by simp [Stmt.catchFrames]) q E h0 hmq hqs0 hlt w hW), hzk, trivial⟩
       exact
         { toMInv := hi'.toMInv
           nvS := fun v hv => by
@@ -6247,7 +6283,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
       refine ⟨Γ, ?_, hi.respine rfl (by simp [Stmt.vars]) trivial trivial trivial, Nat.le_refl _,
         (CtxRel.refl Γ).keep rfl rfl, fun _ _ => rfl,
         Z, hz.catchRIn.restmt rfl rfl (fun v hv => by simp [Stmt.killVars] at hv)
-          (fun c hc => by simp [Stmt.catchFrames] at hc), ZKeep.refl _ _⟩
+          (fun c hc => by simp [Stmt.catchFrames] at hc), ZKeep.refl _ _, trivial⟩
       rcases skip_inv hs with rfl | hw
       · exact StmtT.skip
       · exact StmtT.skip.weakenOut hi.wf hi.names (Or.inr hw)
@@ -6322,7 +6358,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           fun v E' hv _ => hKO.2 v E' hv,
           -- the body gave no `letd` binding outside it a new view
           fun v E hv hd hos hn _ => StmtT.dkeep hs hi.dtorOut hi.dtorIn v E hv hd hos hn (hKO.2 v E hv).1⟩,
-        fun v hv => ?_, Z, ?_, fun q E hq hmq => rfl⟩
+        fun v hv => ?_, Z, ?_, fun q E hq hmq => rfl, trivial⟩
       rotate_right
       · -- (AGORA-937 B4: the frame's end restores its start's slots, `hsteq`, which
         -- the frame's record covers)
@@ -6359,7 +6395,8 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
   | unpair hsrc hy hl hm hty hyF hx hz hxz hxF hzF hs hny hdy hpz hpx _ _ hof _ =>
     intro m m' s' hcd hi hst Z hzz
     rcases reap_or hst with ⟨_, _, _, _, _, hrs, hrk, rfl, rfl⟩ | hnr
-    · exact pres_reap ht0 hrs hcd hi hrk Z hzz
-    exact pres_unpair hsrc hy hl hm (hty.imp id fun ⟨f, h, _⟩ => ⟨f, h⟩) hyF hx hz hxz hxF hzF hs hny hdy hpz hpx hof hi hst hnr Z hzz
+    · exact pres_reapT ht0 hrs hcd hi hrk Z hzz
+    exact (pres_unpair hsrc hy hl hm (hty.imp id fun ⟨f, h, _⟩ => ⟨f, h⟩) hyF hx hz hxz hxF hzF hs hny hdy hpz hpx hof hi hst hnr Z hzz).imp fun _ ⟨a, b, c, d, e, Z', f, g⟩ => ⟨a, b, c, d, e, Z', f, g,
+      trivial⟩
 
 end A2

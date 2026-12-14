@@ -353,7 +353,7 @@ theorem stepsK_emitted {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var �
     {cfg : D.CFG} (hchk : ∀ ops, D.PathPre cfg 0 ops → D.runJCPreF ops D.JState.init = true)
     {J : Bool} {m m' : Mem} {s : SK} (hrun : Steps P m s.stmt (.ok m' .skip))
     (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P S R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
-    {ownMap : Nat → List Nat} (hr : RelK own S R s m D.JState.init ownMap)
+    {ownMap : Nat → List Nat} (hr : RelK P own S R s m D.JState.init ownMap)
     (hem : ∀ p, LowK P own rv s none p → ∃ q Z0 K' Z', D.PathPre cfg 0 q ∧ Shadow J [] Z0 p q K' Z' ∧
       (∀ x ∈ K', x ∈ R ∨ x ∈ Z') ∧ (J = true ∨ ∀ o ∈ q, ∀ s f, o ≠ .jpush s f)) :
     ∃ q b' ownMap' Dd, D.PathPre cfg 0 q ∧ runJOps q D.JState.init = some b' ∧

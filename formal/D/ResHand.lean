@@ -205,7 +205,7 @@ theorem stepsK_emb_hand {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var �
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
     (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P S R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
     {a0 : D.JState} (hag : Ag false [] a0 st0)
-    {ownMap : Nat → List Nat} (hr : RelK own S R s m a0 ownMap)
+    {ownMap : Nat → List Nat} (hr : RelK P own S R s m a0 ownMap)
     {res : Var} {offs : List D.Slot} {C' : Nat × Nat}
     (hw : Walk cfg C (handOps res offs) C') (hoffs : ∀ r ∈ offs, r = res ∨ r ∈ R)
     (hres : res ∈ S) (hoth : ∀ x ∈ S, x ≠ res → x ∈ KC.2) :

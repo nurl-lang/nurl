@@ -441,7 +441,7 @@ theorem stepsK_emb {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bo
     (hJ : J = true ∨ ∀ ops, D.PathPre cfg 0 ops → ∀ o ∈ ops, ∀ s f, o ≠ .jpush s f)
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
     (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P S R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
-    {ownMap : Nat → List Nat} (hr : RelK own S R s m D.JState.init ownMap) :
+    {ownMap : Nat → List Nat} (hr : RelK P own S R s m D.JState.init ownMap) :
     ∃ q b' ownMap' Dd, D.PathPre cfg 0 q ∧ runJOps q D.JState.init = some b' ∧
       (∀ d ∈ Dd, d ∉ R) ∧ FrameRelR S R m' (regsOff R (wipeSt Dd b')) ownMap' := by
   obtain ⟨p, a', ow', hlow, hpa, hra, -⟩ :=
@@ -481,7 +481,7 @@ theorem stepsK_emb_at {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var →
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
     (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P S R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
     {a0 : D.JState} (hag : Ag J [] a0 st0)
-    {ownMap : Nat → List Nat} (hr : RelK own S R s m a0 ownMap) :
+    {ownMap : Nat → List Nat} (hr : RelK P own S R s m a0 ownMap) :
     ∃ q b' ownMap' Dd, D.PathPre cfg 0 (pre ++ q) ∧ runJOps (pre ++ q) D.JState.init = some b' ∧
       (∀ d ∈ Dd, d ∉ R) ∧ FrameRelR S R m' (regsOff R (wipeSt Dd b')) ownMap' := by
   obtain ⟨p, a', ow', hlow, hpa, hra, -⟩ :=
@@ -559,7 +559,7 @@ theorem stepsK_cert {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → B
     (hJ : (J || noJpushB cfg) = true)
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
     (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P S R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
-    {ownMap : Nat → List Nat} (hr : RelK own S R s m D.JState.init ownMap) :
+    {ownMap : Nat → List Nat} (hr : RelK P own S R s m D.JState.init ownMap) :
     ∃ q b' ownMap' Dd, D.PathPre cfg 0 q ∧ runJOps q D.JState.init = some b' ∧
       (∀ d ∈ Dd, d ∉ R) ∧ FrameRelR S R m' (regsOff R (wipeSt Dd b')) ownMap' := by
   obtain ⟨b0, hb0⟩ := checkCFG_entry hchk
@@ -642,7 +642,7 @@ theorem stepsK_lowered {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var �
     (hend : endB R KC = true) (hJ : (J || noJpushB (cfg.ren sm.φ)) = true)
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
     (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P S R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
-    {ownMap : Nat → List Nat} (hr : RelK own S R s m D.JState.init ownMap) :
+    {ownMap : Nat → List Nat} (hr : RelK P own S R s m D.JState.init ownMap) :
     ∃ o b' ownMap' Dd, D.PathPre cfg 0 o ∧
       runJOps (o.map (D.JOp.ren sm.φ)) D.JState.init = some b' ∧
       (∀ d ∈ Dd, d ∉ R) ∧ FrameRelR S R m' (regsOff R (wipeSt Dd b')) ownMap' := by
@@ -682,7 +682,7 @@ theorem stepsK_lowered_at {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var
     {m m' : Mem} (hrun : Steps P m s.stmt (.ok m' .skip))
     (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P S R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
     {a0 : D.JState} (hag : Ag J [] a0 st0)
-    {ownMap : Nat → List Nat} (hr : RelK own S R s m a0 ownMap) :
+    {ownMap : Nat → List Nat} (hr : RelK P own S R s m a0 ownMap) :
     ∃ o b' ownMap' Dd, D.PathPre cfg 0 o ∧
       runJOps (o.map (D.JOp.ren sm.φ)) D.JState.init = some b' ∧
       (∀ d ∈ Dd, d ∉ R) ∧ FrameRelR S R m' (regsOff R (wipeSt Dd b')) ownMap' := by

@@ -835,7 +835,7 @@ theorem FnEmb.Holds.sim_ren {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG}
     · exact .inr (by rw [sinksOf_ren, h]; rfl)
   obtain ⟨a0, ownMap, hag, hr⟩ :=
     relStart_argsJ hd' has' hn' har' hst0'' hsk' hdj' hm' hJa' hJm'
-  have hr' : RelK own' ((s.ovars P).map β) (E.R.map β) (s.ren β) m a0 ownMap :=
+  have hr' : RelK P own' ((s.ovars P).map β) (E.R.map β) (s.ren β) m a0 ownMap :=
     (RelK.of_noMid ((SK.noMid_ren β s).mpr hmid)).mpr hr
   obtain ⟨q, b', ow', Dd, hq, hqb, hD, hrel⟩ :=
     stepsK_emb_at hP hrvR I hI hstep hpres hb0' hflags hpre.ren hst0' hoff' he' hKC hJ' hrun'

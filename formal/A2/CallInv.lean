@@ -805,8 +805,13 @@ theorem callCase {P : Prog} (hP : ProgOK P) : CallCase P := by
     have hc' : CallT P Γ F f args (callRes Γ fn args) (callPost Γ fn args) :=
       ⟨fn, hf, hlen, hargs, hnf, hds, rfl, rfl, hg⟩
     have h := callH_of hP hf hx hxF hc' hnrp hi
-    exact ⟨_, h.typed (StmtT.ctxRel hP) hk hkT hpx, h.inv hi hb, Nat.le_add_right _ _, h.keep, h.frz hi.toMInv hb,
-      _, h.heldZ hk hi hb hz, fun p E hp _ => by simp [Nat.not_le.mpr (h.domlt p E hp)]⟩
+    refine ⟨_, h.typed (StmtT.ctxRel hP) hk hkT hpx, h.inv hi hb, Nat.le_add_right _ _, h.keep, h.frz hi.toMInv hb,
+      _, h.heldZ hk hi hb hz, fun p E hp _ => by simp [Nat.not_le.mpr (h.domlt p E hp)], ?_⟩
+    -- (AGORA-1274) the result binding is the callee's result type (`callX`)
+    simp only [callStmt, CallTy]
+    intro _ fn' hf'
+    rw [hf] at hf'; cases hf'
+    exact ⟨_, h.canon_x _, rfl⟩
 
 
 /-! ### `recover`: a call of a function without parameters, in a `recover` frame -/
