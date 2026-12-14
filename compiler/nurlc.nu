@@ -39307,7 +39307,26 @@ unsafe @ nurl_sym_has_word i h s name s word → b {
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ F } {}
-        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) { ^ >= ( __str_word_at . types idx word ) 0 } {}
+        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) {
+            // (A long value is asked about its last 128 bytes first, from
+            // the first word that starts there, and only then searched
+            // whole: a list that grows at its tail — a scope's drop list,
+            // mem_own_add_user_drop — is asked most about what was just
+            // added to it, which a search from the head reaches last: the
+            // whole list once per binding a function registers, AGORA-1265.
+            // A word found in the window is a whole word of the value, which
+            // begins after a space and ends where the value does. Not found
+            // there, the answer is the whole search's, as before. The cached
+            // length is exact, 0 where it was not taken.)
+            : *i32 lens # *i32 # s ( nurl_peek t 11 )
+            : i vn # i . lens idx
+            ? > vn 2048 {
+                : s from # s + # i . types idx - vn 128
+                : i sp ( nurl_str_find from ` ` )
+                ? & >= sp 0 >= ( __str_word_at # s + # i from + sp 1 word ) 0 { ^ T } {}
+            } {}
+            ^ >= ( __str_word_at . types idx word ) 0
+        } {}
         = cur # i . prev idx
     }
     F
@@ -39360,7 +39379,15 @@ unsafe @ nurl_sym_has_word2 i h s base s suffix s word → b {
         ? && && == # i32 hn . hashes idx == ( __in_len # i cand ) + bl sl
         && == 0 # i ( memcmp cand base bl )
         == 0 # i ( memcmp # s + # i # *u cand bl suffix sl )
-        { ^ >= ( __str_word_at . types idx word ) 0 }
+        {  // (The last 128 bytes first, as nurl_sym_has_word: AGORA-1265.)
+            : *i32 lens # *i32 # s ( nurl_peek t 11 )
+            : i vn # i . lens idx
+            ? > vn 2048 {
+                : s from # s + # i . types idx - vn 128
+                : i sp ( nurl_str_find from ` ` )
+                ? & >= sp 0 >= ( __str_word_at # s + # i from + sp 1 word ) 0 { ^ T } {}
+            } {}
+            ^ >= ( __str_word_at . types idx word ) 0 }
         { = cur # i . prev idx }
     }
     F
@@ -48349,10 +48376,21 @@ unsafe @ gen_call_body i lex i syms i cg → s {
 @ mem_arm_exit_open i syms i cg s old_user s old_structs s old_slices s ty s hown00 s xhown i tt0 b lends → s {
     : s usnap ( nurl_sym_get g_fn_escapes `__dsnap_udrop__` )
     : ~ s udelta ``
-    : ~ s urest ( nurl_sym_get syms `__user_drops__` )
-    ~ != 0 ( nurl_str_len urest ) {
-        : s ptr ( str_first_word urest ) = urest ( str_skip_word urest )
-        : s vt ( str_first_word urest ) = urest ( str_skip_word urest )
+    // (Newest first, a cursor back over the tail the arm added: the list
+    // grows at its tail, so where it still begins with the parent's
+    // snapshot that head is old entries only, which the test below passes
+    // over. Walked whole by first/skip_word, every arm copied the rest of
+    // the function's list at each word: O(L²) per arm, AGORA-1265.)
+    : s urest ( nurl_sym_get syms `__user_drops__` )
+    : ( Slice u ) urestv ( slice_of_str urest )
+    : i urest_n ( nurl_str_len urest )
+    : i urest_first ( __old_words_end urest urest_n old_user )
+    : ~ i urest_e urest_n
+    ~ > urest_e urest_first {
+        : i urest_v ( __word_start_back urestv urest_e ) : s vt ( __span_dup urest urest_v urest_e )
+        : i urest_pe ? > urest_v 0 - urest_v 1 0
+        : i urest_pb ( __word_start_back urestv urest_pe ) : s ptr ( __span_dup urest urest_pb urest_pe )
+        = urest_e ? > urest_pb 0 - urest_pb 1 0
         ? | | ( str_contains_word old_user ptr ) ( str_contains_word usnap ptr )
         == 0 ( nurl_sym_len2 g_impl_name_syms `drop##` vt )
         { ? ( str_contains_word old_user ptr ) {} { ( mem_dkeep_mark ptr ) } }
@@ -53533,9 +53571,10 @@ unsafe @ gen_match i lex i syms i cg → s {
             : s nb ( __lc_new syms cu user 2 T )
             ? != 0 ( nurl_str_len nb ) {
                 : s nt ( __lc_new syms cu user 2 F )
-                ( nurl_sym_set_deep syms `__user_drops__` ( __lc_join nb user ) )
+                // (Oldest first: the round's records after the outer list.)
+                ( nurl_sym_set_deep syms `__user_drops__` ( __lc_join user nb ) )
                 ( mem_drop_new_user_drops syms cg user )
-                ( nurl_sym_set_deep syms `__user_drops__` ( __lc_join nt user ) )
+                ( nurl_sym_set_deep syms `__user_drops__` ( __lc_join user nt ) )
             } {}
         } {}
         ? & != 0 g_fn_slice_decls ! ( seq slices ( nurl_sym_get syms `__slice_decls__` ) ) {
@@ -56618,7 +56657,12 @@ unsafe @ mem_path_to_indices s path → s {
 // statement at a time, are released in the reverse of their order, as
 // one `;` below them all would have had them (agora #655).
 @ __dsnap_union i syms s src_key s dst_key i recsz → v {
-    : ~ s rest ( nurl_sym_get syms src_key )
+    ( __dsnap_union_list syms ( nurl_sym_get syms src_key ) dst_key recsz )
+}
+
+// …of the records of `list`, in its order.
+@ __dsnap_union_list i syms s list s dst_key i recsz → v {
+    : ~ s rest ( nurl_str_cat list `` )
     : ~ s chunk ``
     ~ != 0 ( nurl_str_len rest ) {
         : s key ( str_first_word rest )
@@ -56682,18 +56726,24 @@ unsafe @ mem_path_to_indices s path → s {
 @ __defer_snap_take i syms i cg → v {
     ( __dsnap_union syms `__owned_strings__` `__dsnap_str__` 1 )
     ( __dsnap_union syms `__owned_struct_fields__` `__dsnap_sfield__` 6 )
-    ( __dsnap_union syms `__user_drops__` `__dsnap_udrop__` 2 )
+    // (The drop list newest first, the order the snapshot keeps.)
+    : s __du ( __udrops_newest_first syms )
+    ( __dsnap_union_list syms __du `__dsnap_udrop__` 2 )
     // (…each with its "left to the cleanup" flag, above: a value with a
     // destructor, a raw string, a struct's owned fields — and a slice,
     // below. Without one, a raw string or a struct of slices released at a
     // `^` between its binding and the `;` was released again by the
     // cleanup: agora #653.)
-    : ~ s __dk_rest ( nurl_sym_get syms `__user_drops__` )
-    ~ != 0 ( nurl_str_len __dk_rest ) {
-        ( __dkeep_new cg ( str_first_word __dk_rest ) )
-        = __dk_rest ( str_skip_word ( str_skip_word __dk_rest ) )
+    // (Cursor walks of the drop list, newest first, its entries two words
+    // each: AGORA-1265.)
+    : i __du_n ( nurl_str_len __du )
+    : ~ i __du_p 0
+    ~ < __du_p __du_n {
+        : i __du_e ( __word_end __du __du_n __du_p )
+        ( __dkeep_new cg ( __span_dup __du __du_p __du_e ) )
+        = __du_p + ( __word_end __du __du_n + __du_e 1 ) 1
     }
-    = __dk_rest ( nurl_sym_get syms `__owned_strings__` )
+    : ~ s __dk_rest ( nurl_sym_get syms `__owned_strings__` )
     ~ != 0 ( nurl_str_len __dk_rest ) {
         ( __dkeep_new cg ( str_first_word __dk_rest ) )
         = __dk_rest ( str_skip_word __dk_rest )
@@ -56708,10 +56758,12 @@ unsafe @ mem_path_to_indices s path → s {
     // the scope that named the flag — an arm the defer sat in — is gone,
     // and a defer body's owner that never ran keeps its flag clear, agora
     // #432.)
-    : ~ s __dl_rest ( nurl_sym_get syms `__user_drops__` )
     : ~ s __dl_acc ( nurl_sym_get g_fn_escapes `__dsnap_live__` )
-    ~ != 0 ( nurl_str_len __dl_rest ) {
-        : s __dl_p ( str_first_word __dl_rest ) = __dl_rest ( str_skip_word ( str_skip_word __dl_rest ) )
+    = __du_p 0
+    ~ < __du_p __du_n {
+        : i __dl_e ( __word_end __du __du_n __du_p )
+        : s __dl_p ( __span_dup __du __du_p __dl_e )
+        = __du_p + ( __word_end __du __du_n + __dl_e 1 ) 1
         : s __dl_f ( nurl_sym_get2 syms __dl_p `__live` )
         ? & != 0 ( nurl_str_len __dl_f ) ! ( str_contains_word __dl_acc ( nurl_str_cat3 __dl_p `=` __dl_f ) ) {
             = __dl_acc ? == 0 ( nurl_str_len __dl_acc ) ( nurl_str_cat3 __dl_p `=` __dl_f ) ( nurl_str_cat4 __dl_acc ` ` __dl_p ( nurl_str_cat `=` __dl_f ) )
@@ -60520,16 +60572,20 @@ unsafe @ mem_own_add_user_drop i syms i cg s ptr s vt → v {
     ( nurl_sym_def syms ( nurl_str_cat ptr `__depth` ) ( nurl_str_int ( nurl_peek # s syms 1 ) ) )
     // …and the innermost loop it was made in (__clo_detach_moves).
     ( nurl_sym_def syms ( nurl_str_cat ptr `__lserial` ) ( nurl_sym_get syms `__loop_depth__` ) )
-    // Newest first: every scope end walks the list from its head, so the
-    // values with a destructor are dropped in the reverse of the order they
-    // were made, as a stack — one made from a view of another is dropped
-    // before it (bck_scope_end walks the scope the same way).
-    : s cur ( nurl_sym_get syms `__user_drops__` )
+    // Oldest first, as the values were made: every scope end walks the
+    // list back from its tail, so the values with a destructor are dropped
+    // in the reverse of the order they were made, as a stack — one made
+    // from a view of another is dropped before it (bck_scope_end walks the
+    // scope the same way). The scope's own entry grows in place; only its
+    // first registration copies the enclosing scope's list into it. Kept
+    // newest first, every registration rebuilt the whole list and interned
+    // that copy for the rest of the compile: O(n²) time and memory in a
+    // function's owned bindings, 2.3 GB at 16 000 (AGORA-1265).
     : s entry ( nurl_str_cat3 ptr ` ` vt )
-    : s new ? == 0 ( nurl_str_len cur )
-    ( nurl_str_cat entry `` )
-    ( nurl_str_cat3 entry ` ` cur )
-    ( nurl_sym_def syms `__user_drops__` new )
+    ? >= ( __sym_find_here syms `__user_drops__` ) 0
+    { ( nurl_sym_append_word syms `__user_drops__` entry ) }
+    { : s cur ( nurl_sym_get syms `__user_drops__` )
+        ( nurl_sym_def syms `__user_drops__` ? == 0 ( nurl_str_len cur ) entry ( nurl_str_cat3 cur ` ` entry ) ) }
     ? != 0 g_udrop_tmpown { = g_udrop_tmpown 0 ^ v } {}
     ( mem_journal_push_handle syms cg ptr vt )
 }
@@ -62785,10 +62841,17 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     // stack pops in the reverse of its pushes.
     : b hold & != 0 ( nurl_str_len skip_ptr ) ( mem_exit_drops_run_code syms skip_ptr )
     : ~ s held_vt ``
-    : ~ s rest ( nurl_sym_get syms `__user_drops__` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s ptr ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s vt ( str_first_word rest ) = rest ( str_skip_word rest )
+    // (Newest first: the list walked back from its tail, in place. A walk
+    // by first/skip_word copied the rest of the list at every word, O(L²)
+    // bytes at each `^` of a function with L bytes of drops — AGORA-1265.)
+    : s rest ( nurl_sym_get syms `__user_drops__` )
+    : ( Slice u ) restv ( slice_of_str rest )
+    : ~ i rest_e ( nurl_str_len rest )
+    ~ > rest_e 0 {
+        : i rest_v ( __word_start_back restv rest_e ) : s vt ( __span_dup rest rest_v rest_e )
+        : i rest_pe ? > rest_v 0 - rest_v 1 0
+        : i rest_pb ( __word_start_back restv rest_pe ) : s ptr ( __span_dup rest rest_pb rest_pe )
+        = rest_e ? > rest_pb 0 - rest_pb 1 0
         // A snapshot entry is dropped (and journal-forgotten) by
         // fn_cleanup after the defer chain runs — skip it entirely here,
         // and say so (mem_dkeep_mark; the returned binding is the caller's).
@@ -62923,16 +62986,37 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     ^ ! | | | != 0 ( nurl_sym_len2 syms p `__pname` ) != 0 ( nurl_sym_len2 syms p `__outer_owned` ) != 0 ( nurl_sym_len2 syms p `__alias` ) ( seq ( nurl_sym_get2 syms p `__sborrow` ) `1` )
 }
 
+// The drop list's entries (`ptr vt`, two words each) newest first, as a
+// fresh string: the order the walks that are not a scope's end read it in
+// (the defer snapshot, a returned slice field's takes). The list itself
+// is kept oldest first and grown in place (mem_own_add_user_drop).
+@ __udrops_newest_first i syms → s {
+    : s l ( nurl_sym_get syms `__user_drops__` )
+    ( nurl_sym_set g_fn_escapes `__udrops_nf__` `` )
+    : ( Slice u ) lv ( slice_of_str l )
+    : ~ i e ( nurl_str_len l )
+    ~ > e 0 {
+        : i v ( __word_start_back lv e )
+        : i pe ? > v 0 - v 1 0
+        : i pb ( __word_start_back lv pe )
+        ( nurl_sym_append_word g_fn_escapes `__udrops_nf__` ( __span_dup l pb e ) )
+        = e ? > pb 0 - pb 1 0
+    }
+    ^ ( nurl_sym_get g_fn_escapes `__udrops_nf__` )
+}
+
 // Does a binding this exit drops — any in `__user_drops__` but the one
 // handed back, `skip_ptr` — run code of the program's own when it is
 // dropped (__drop_runs_code)? Then a panic can start between the result's
 // evaluation and the `ret`.
 @ mem_exit_drops_run_code i syms s skip_ptr → b {
     : s snap ( nurl_sym_get g_fn_escapes `__dsnap_udrop__` )
-    : ~ s rest ( nurl_sym_get syms `__user_drops__` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s ptr ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s vt ( str_first_word rest ) = rest ( str_skip_word rest )
+    : s rest ( nurl_sym_get syms `__user_drops__` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : i rest_e0 ( __word_end rest rest_n rest_p ) : s ptr ( __span_dup rest rest_p rest_e0 ) = rest_p + rest_e0 1
+        : i rest_e1 ( __word_end rest rest_n rest_p ) : s vt ( __span_dup rest rest_p rest_e1 ) = rest_p + rest_e1 1
         ? & & ! ( seq ptr skip_ptr ) ! ( str_contains_word snap ptr ) ( __drop_runs_code vt ) { ^ T } {}
     }
     ^ F
@@ -63259,21 +63343,22 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 
 @ mem_drop_new_user_drops i syms i cg s old_list → v {
     : s snap ( nurl_sym_get g_fn_escapes `__dsnap_udrop__` )
-    : ~ s rest ( nurl_sym_get syms `__user_drops__` )
-    // (The list grows at its head, newest first: where it still ends with
-    // the scope's old list, that tail is old entries only, each of which
-    // the walk below skips. Only the head is walked, in the same order.
-    // Walked whole, each scope's end searched the old list once per entry
-    // of the function's: 0.5 G instructions of nurl-cert's compile.)
-    : i __ol ( nurl_str_len old_list )
-    : i __rl ( nurl_str_len rest )
-    ? & > __ol 0 != 0 ( nurl_str_ends rest old_list ) {
-        ? == __rl __ol { ^ v } {}
-        ? == ( nurl_str_get rest - - __rl __ol 1 ) 32 { = rest ( nurl_str_slice rest 0 - - __rl __ol 1 ) } {}
-    } {}
-    ~ != 0 ( nurl_str_len rest ) {
-        : s ptr ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s vt ( str_first_word rest ) = rest ( str_skip_word rest )
+    // (The list grows at its tail, oldest first: where it still begins with
+    // the scope's old list, that head is old entries only, each of which
+    // the walk below skips. Only the tail is walked, newest first, back to
+    // the old head — in place, a cursor (AGORA-1265). Walked whole, each
+    // scope's end searched the old list once per entry of the function's:
+    // 0.5 G instructions of nurl-cert's compile.)
+    : s rest ( nurl_sym_get syms `__user_drops__` )
+    : ( Slice u ) restv ( slice_of_str rest )
+    : i rest_n ( nurl_str_len rest )
+    : i rest_first ( __old_words_end rest rest_n old_list )
+    : ~ i rest_e rest_n
+    ~ > rest_e rest_first {
+        : i rest_v ( __word_start_back restv rest_e ) : s vt ( __span_dup rest rest_v rest_e )
+        : i rest_pe ? > rest_v 0 - rest_v 1 0
+        : i rest_pb ( __word_start_back restv rest_pe ) : s ptr ( __span_dup rest rest_pb rest_pe )
+        = rest_e ? > rest_pb 0 - rest_pb 1 0
         ? ( str_contains_word old_list ptr ) {} {
             ? ( str_contains_word snap ptr ) { ( mem_dkeep_mark ptr ) } {
                 ? == 0 ( nurl_sym_len2 g_impl_name_syms `drop##` vt ) {} {
@@ -121070,10 +121155,16 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
             } {}
         } {}
     }
-    = rest ( nurl_sym_get syms `__user_drops__` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s p ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s vt ( str_first_word rest ) = rest ( str_skip_word rest )
+    // (The drop list newest first: walked back from its tail, in place —
+    // AGORA-1265.)
+    : s ud ( nurl_sym_get syms `__user_drops__` )
+    : ( Slice u ) udv ( slice_of_str ud )
+    : ~ i ud_e ( nurl_str_len ud )
+    ~ > ud_e 0 {
+        : i ud_v ( __word_start_back udv ud_e ) : s vt ( __span_dup ud ud_v ud_e )
+        : i ud_pe ? > ud_v 0 - ud_v 1 0
+        : i ud_pb ( __word_start_back udv ud_pe ) : s p ( __span_dup ud ud_pb ud_pe )
+        = ud_e ? > ud_pb 0 - ud_pb 1 0
         : i vn ( nurl_str_len vt )
         ? & & & & > vn 1 == 37 ( nurl_str_get vt 0 ) != 42 ( nurl_str_get vt - vn 1 ) == 37 ( nurl_str_get p 0 ) == 0 ( nurl_sym_len2 syms p `__pname` ) {
             : s sname ( nurl_str_slice vt 1 - vn 1 )
