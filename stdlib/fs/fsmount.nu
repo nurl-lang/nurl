@@ -521,21 +521,18 @@ $ `stdlib/fs/ext4fmt.nu`
         ? ! ( fsm_is_mount_parent path ) { ^ ( fs_enoent ) } {}
         ^ ( __fsm_synthetic_dir path )
     } {}
+    ? && ( fsm_is_mount_parent path ) ! ( __fsm_backing_dir path ) { ^ ( __fsm_synthetic_dir path ) } {}
     ? ( __fsm_is_fat m ) {
         : i fh ( fatfs_open ( string_data rel ) 0 )
         ? < fh 0 { ^ fh } {}
-        ? ! ( fatfs_is_dir_handle fh ) {
-            : i _c ( fatfs_close fh )
-            ? ( fsm_is_mount_parent path ) { ^ ( __fsm_synthetic_dir path ) } {}
-            ^ ( fs_enotdir )
-        } {}
+        ? ! ( fatfs_is_dir_handle fh ) { : i _c ( fatfs_close fh ) ^ ( fs_enotdir ) } {}
         : i h1 ( __fsm_hnew 1 m fh )
         ? < h1 0 { : i _c2 ( fatfs_close fh ) ^ ( fs_emfile ) } {}
         ( __fsm_set_dirpath h1 path )
         ^ h1
     } {}
     : i eh ( e4fs_open ( __fsm_vol m ) ( string_data rel ) ( e4fs_o_directory ) )
-    ? && | == eh ( fs_enoent ) == eh ( fs_enotdir ) ( fsm_is_mount_parent path ) { ^ ( __fsm_synthetic_dir path ) } {}
+
     ? < eh 0 { ^ eh } {}
     : i h2 ( __fsm_hnew 2 m eh )
     ? < h2 0 { : i _c3 ( e4fs_close eh ) ^ ( fs_emfile ) } {}
@@ -726,6 +723,9 @@ $ `stdlib/fs/ext4fmt.nu`
 @ fsm_lstat s path → i { ^ ( __fsm_stat path F ) }
 
 @ __fsm_stat s path b follow → i {
+    // A mount point's ancestor is a directory: the volume's own directory
+    // when it has one under that name, a synthetic one otherwise.
+    ? && ( fsm_is_mount_parent path ) ! ( __fsm_backing_dir path ) { ^ ( __fsm_st_synthetic ) } {}
     ( __fsm_st_clear )
     : String rel ( string_new )
     : i m ( fsm_resolve path rel )
@@ -737,9 +737,6 @@ $ `stdlib/fs/ext4fmt.nu`
         : s rp ( string_data rel )
         ? ! ( fatfs_exists rp ) { ^ 0 } {}
         : b d ( fatfs_is_dir rp )
-        // A mount point's ancestor is a directory, whatever the volume
-        // holds under its name — as its listing and its opendir say.
-        ? && ! d ( fsm_is_mount_parent path ) { ^ ( __fsm_st_synthetic ) } {}
         ( __fsm_st_set 0 ? d 2 1 )
         ( __fsm_st_set 1 ? d 0 ( fatfs_stat_size rp ) )
         ( __fsm_st_set 4 ? d 16749 33060 )  // 040555 / 0100444: FAT has no permissions
@@ -756,9 +753,7 @@ $ `stdlib/fs/ext4fmt.nu`
     } {}
     ? < . st err 0 { ^ . st err } {}
     ( __fsm_st_set 7 + m 2 )
-    : i kind ( __fsm_st_e4 st )
-    ? && != kind 2 ( fsm_is_mount_parent path ) { ^ ( __fsm_st_synthetic ) } {}
-    ^ kind
+    ^ ( __fsm_st_e4 st )
 }
 
 @ fsm_fstat i h → i {
@@ -801,10 +796,17 @@ $ `stdlib/fs/ext4fmt.nu`
 }
 
 // Is the mount point's ancestor `path` a real directory of the volume
-// above it (not a synthetic one standing over a missing name or a file)?
+// above it — not a synthetic one standing over a missing name, a file or
+// a symlink? Asked of the volume itself, the last name not followed (a
+// symlink there is hidden like a file, its target never opened).
 @ __fsm_backing_dir s path → b {
-    ? != ( fsm_stat path ) 2 { ^ F } {}
-    ^ != ( fsm_stat_field ( fsm_st_ino ) ) 0
+    : String rel ( string_new )
+    : i m ( fsm_resolve path rel )
+    ? < m 0 { ^ F } {}
+    ? ( __fsm_is_fat m ) { ^ ( fatfs_is_dir ( string_data rel ) ) } {}
+    : E4Stat st ( e4fs_stat ( __fsm_vol m ) ( string_data rel ) F )
+    ? < . st err 0 { ^ F } {}
+    ^ == & . st mode ( e4_s_ifmt ) ( e4_s_ifdir )
 }
 
 // A file operation on a mount point's ancestor: it is a directory (EISDIR)

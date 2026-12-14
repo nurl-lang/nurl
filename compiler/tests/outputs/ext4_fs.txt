@@ -121,6 +121,14 @@ the root volume alone again: YES
 the hidden file is still a file: YES
 with its bytes: YES
 unmounted: YES
+bd2 is device 2: YES
+a blank FAT volume at /: YES
+a real FAT directory /srv: YES
+unmounted: YES
+and a volume at /srv/data: YES
+the FAT directory is writable: YES
+its times are FAT's to refuse: YES
+unmounted: YES
 one device twice is EBUSY: YES
 vfs.fstab: one device mounted twice, at /b
 and the first is unmounted: YES

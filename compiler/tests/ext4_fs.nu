@@ -352,6 +352,18 @@ $ `stdlib/std/bytes.nu`
     ( ckn ( fsm_stat `/srv` ) 1 `the hidden file is still a file` )
     ( ckn ( fsm_stat_field ( fsm_st_size ) ) 6 `with its bytes` )
     ( ckn ( fsm_unmount_all ) 0 `unmounted` )
+    // A REAL directory of a FAT volume above a mount point stays the
+    // volume's: writable, and its times FAT's business (EOPNOTSUPP).
+    : String pc ( img rd `fat` )
+    : i dc ( blkfile_create ( string_data pc ) 32768 )
+    ( ckn dc 2 `bd2 is device 2` )
+    ( ckn ( fsm_fstab `bd2:/:vfat` ) 1 `a blank FAT volume at /` )
+    ( ckn ( fsm_mkdir `/srv` ) 0 `a real FAT directory /srv` )
+    ( ckn ( fsm_unmount_all ) 0 `unmounted` )
+    ( ckn ( fsm_fstab `bd2:/:vfat bd1:/srv/data:ext4` ) 2 `and a volume at /srv/data` )
+    ( ck ( fsm_writable `/srv` ) `the FAT directory is writable` )
+    ( ckn ( fsm_utime `/srv` 5 0 ) ( fs_eopnotsupp ) `its times are FAT's to refuse` )
+    ( ckn ( fsm_unmount_all ) 0 `unmounted` )
     ( ckn ( fsm_fstab `bd0:/a:ext4 bd0:/b:ext4` ) ( fs_ebusy ) `one device twice is EBUSY` )
     ( nurl_print ( fsm_why ) ) ( nurl_print `\n` )
     ( ckn ( fsm_unmount_all ) 0 `and the first is unmounted` )
