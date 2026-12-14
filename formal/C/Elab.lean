@@ -1967,11 +1967,34 @@ example : maskAfter (strs [["eval", "scalar", "2", "v3/a", "v5"], ["line", "x/v4
 /-- The root of a place (`v3/a`: `v3`) as a variable. -/
 def rootId (w : List Nat) : Option Nat := vIdOf (w.takeWhile (· != 47))
 
+/-- One pass of `__lit_aliases`: a `let j use vM` of an `M` of `s` adds `j`. -/
+def litAliasStep (body : List (List W)) (s : List Nat) : List Nat :=
+  body.foldl (fun acc l => match l with
+    | w0 :: j :: w2 :: op :: _ =>
+      if w0 == kLet && w2 == kUse then
+        match idOf j, varOf op with
+        | some jj, some q => if acc.contains q && !acc.contains jj then jj :: acc else acc
+        | _, _ => acc
+      else acc
+    | _ => acc) s
+
+/-- (`__lit_aliases`) `s` and the bindings a `let … use` chain gives their
+    value, passes until one adds nothing. -/
+def litAliases (body : List (List W)) : Nat → List Nat → List Nat
+  | 0, s => s
+  | n + 1, s =>
+    let s' := litAliasStep body s
+    if s'.length == s.length then s else litAliases body n s'
+
 /-- (the translator's `__lit_captured`) Does a closure literal of the body
-    (`let k closure f n v…`) capture variable `k`? -/
+    (`let k closure f n v…`) capture variable `k`, or a binding a `let …
+    use` chain gives `k`'s value (which shares its classification as a
+    view, `viewVarStep`)? -/
 def litCapturedB (body : List (List W)) (k : Nat) : Bool :=
+  let al := litAliases body (body.length + 1) [k]
   body.any fun l => match l with
-    | w0 :: _ :: w2 :: _ :: _ :: caps => w0 == kLet && w2 == kClosure && caps.any (fun w => varOf w == some k)
+    | w0 :: _ :: w2 :: _ :: _ :: caps => w0 == kLet && w2 == kClosure &&
+        caps.any (fun w => match varOf w with | some v => al.contains v | none => false)
     | _ => false
 
 /-- AGORA-1243 (the translator's `__lit_view`): is variable `k` raw text

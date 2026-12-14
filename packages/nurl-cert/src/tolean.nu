@@ -534,9 +534,39 @@ $ `coreir.nu`
     ^ & & & & == ( __vkind m p id ) 1 ( __eq ( __vtyd m p id `` ) `i8*` ) == 0 & fl 1 == 0 & fl 512 ! ( __lit_captured m p id )
 }
 
+// `id` and the bindings a `let j use vM` chain gives its value, passes
+// until one adds nothing. (C.Elab's litAliases.)
+@ __lit_aliases TlMod m i p i id → ( Vec i ) {
+    : ( Vec i ) al ( vec_new [i] )
+    ( vec_push [i] al id )
+    : i nl ( __nl m p )
+    : ~ b changed T
+    ~ changed {
+        = changed F
+        : ~ i l 0
+        ~ < l nl {
+            ? & & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) {
+                : s op ( __wd m p l 3 )
+                ? ( __vref op ) {
+                    : i j ( __pint ( __wd m p l 1 ) )
+                    ? & ( __in al ( __pint_from op 1 ) ) ! ( __in al j ) {
+                        ( vec_push [i] al j )
+                        = changed T
+                    } {}
+                } {}
+            } {}
+            = l + l 1
+        }
+    }
+    ^ al
+}
+
 // Does a closure literal of function `p` (`let k closure f n v…`) capture
-// variable `id`? (C.Elab's litCapturedB.)
+// variable `id`, or a binding a `let … use` chain gives `id`'s value (which
+// shares its classification as a view, __view_vars)? (C.Elab's
+// litCapturedB.)
 @ __lit_captured TlMod m i p i id → b {
+    : ( Vec i ) al ( __lit_aliases m p id )
     : i nl ( __nl m p )
     : ~ i l 0
     ~ < l nl {
@@ -545,7 +575,7 @@ $ `coreir.nu`
             : ~ i q 5
             ~ < q nw {
                 : s w ( __wd m p l q )
-                ? ( __vref w ) { ? == ( __pint_from w 1 ) id { ^ T } {} } {}
+                ? ( __vref w ) { ? ( __in al ( __pint_from w 1 ) ) { ^ T } {} } {}
                 = q + q 1
             }
         } {}

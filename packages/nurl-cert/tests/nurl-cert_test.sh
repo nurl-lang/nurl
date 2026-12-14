@@ -183,9 +183,10 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     struct_raw_text_field_viewing_a_string struct_raw_text_field_handed_to_a_reader \
     struct_raw_text_field_given_owned_text literal_copied_to_a_sink_then_read view_copied_to_a_sink \
     literal_captured_by_a_closure literal_printed_and_measured \
+    literal_alias_captured_by_a_closure \
     | sort | tr '\n' ' ')
-if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 53 accepted certify programs in the subset have Elab.lean (Cert.elab)"
-else bad "exactly the 53 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
+if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 54 accepted certify programs in the subset have Elab.lean (Cert.elab)"
+else bad "exactly the 54 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
 # (since step 10 every certify program is in the subset: none keeps the
 # translator's term; the selftest's own program outside it is part 2's)
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
@@ -2295,7 +2296,7 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
 j22 = json.load(open(os.path.join(root, "joins_each_freeing_a_different_vec", "joins_each_freeing_a_different_vec.cert", "manifest.json"), encoding="utf-8"))
 assert j22["claims"][0]["binary_status"] == "proved-path-model"
 assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["functions"])
-assert acc == 53, f"expected 53 accepted certify programs, got {acc}"
+assert acc == 54, f"expected 54 accepted certify programs, got {acc}"
 assert own_proved >= 54, f"expected >= 54 proved-path-model own functions, got {own_proved}"
 # (string_lent_back_by_a_forwarder's main binds a lent result in a view
 # slot: no drop flag, never released, AGORA-1126. raw_strings_held_in_a_vec's
@@ -2309,7 +2310,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all 53 accepted certify programs verified (>=54 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all 54 accepted certify programs verified (>=54 own proved-path-model, <=12 unsupported, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
