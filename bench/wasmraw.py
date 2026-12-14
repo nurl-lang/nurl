@@ -142,26 +142,32 @@ def measure(argv, env, timeout_s, capture=False):
         fd, tmp = tempfile.mkstemp(prefix="wasmraw-out-")
         os.close(fd)
         outpath = tmp
-    r = subprocess.run([SPAWN, str(int(timeout_s)), outpath, "--"] + list(argv),
-                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                       stderr=subprocess.PIPE, env=env, cwd=ROOT)
-    fields = r.stdout.decode().split()
-    if r.returncode != 0 or len(fields) != 6:
-        die("wasmraw_spawn failed on %s: %s" % (argv, r.stderr.decode("utf-8", "replace")))
-    st, code, wall_ns, user_us, sys_us, rss = fields
-    res = {
-        "status": st,
-        "exit": int(code),
-        "wall_ms": int(wall_ns) / 1e6,
-        "user_ms": int(user_us) / 1000.0,
-        "sys_ms": int(sys_us) / 1000.0,
-        "maxrss_kib": int(rss),
-    }
-    if capture:
-        with open(tmp, "rb") as f:
-            res["stdout"] = f.read().decode("utf-8", "replace")
-        os.unlink(tmp)
-    return res
+    try:
+        r = subprocess.run([SPAWN, str(int(timeout_s)), outpath, "--"] + list(argv),
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, env=env, cwd=ROOT)
+        fields = r.stdout.decode().split()
+        if r.returncode != 0 or len(fields) != 6:
+            die("wasmraw_spawn failed on %s: %s" % (argv, r.stderr.decode("utf-8", "replace")))
+        st, code, wall_ns, user_us, sys_us, rss = fields
+        res = {
+            "status": st,
+            "exit": int(code),
+            "wall_ms": int(wall_ns) / 1e6,
+            "user_ms": int(user_us) / 1000.0,
+            "sys_ms": int(sys_us) / 1000.0,
+            "maxrss_kib": int(rss),
+        }
+        if capture:
+            with open(tmp, "rb") as f:
+                res["stdout"] = f.read().decode("utf-8", "replace")
+        return res
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 def timed_build(argv, env=None, stdout_path=None):
@@ -319,9 +325,15 @@ class Toolchain:
         self.clang = which("clang") or missing.append("clang")
         self.rustc = which("rustc") or missing.append("rustc")
         home = os.environ.get("NURL_HOME", os.path.expanduser("~/.nurl"))
-        self.zig = os.environ.get("NURL_ZIG") or (
-            os.path.join(home, "zig", "zig") if os.access(os.path.join(home, "zig", "zig"), os.X_OK)
-            else which("zig"))
+        # Resolved once; wasmbuilder is handed the same path as $NURL_ZIG, so
+        # the C and NURL wasm columns are linked by one zig. An empty or
+        # non-executable $NURL_ZIG falls through to the next candidate.
+        self.zig = None
+        for cand in (os.environ.get("NURL_ZIG") or "", os.path.join(home, "zig", "zig"),
+                     which("zig") or ""):
+            if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
+                self.zig = os.path.abspath(cand)
+                break
         if not self.zig:
             missing.append("zig")
         self.wasmtime = os.environ.get("WASMTIME") or which("wasmtime") or (
@@ -360,12 +372,19 @@ class Toolchain:
             if r.returncode != 0:
                 sys.stderr.write(r.stdout.decode("utf-8", "replace")[-4000:])
                 die("failed to build packages/%s" % name)
-        os.environ["NURLC"] = NURLC
-        os.environ["NURL_STDLIB"] = ROOT
+        # wasmbuilder's environment: this checkout's nurlc and stdlib, the zig
+        # resolved above, and a NURL_HOME private to this run, so its object
+        # cache ($NURL_HOME/build/wasmbuilder: runtime.wasm.o, keyed by the
+        # C source but not by the compiler) starts empty and is filled by
+        # this run's zig only.
+        self.wb_env = dict(os.environ, NURLC=NURLC, NURL_STDLIB=ROOT, NURL_ZIG=self.zig,
+                           NURL_HOME=os.path.join(build_dir, "nurl-home"),
+                           NURL_WASM_NO_DOWNLOAD="1")
+        os.makedirs(self.wb_env["NURL_HOME"], exist_ok=True)
         # First use compiles runtime.c to runtime.wasm.o and caches it; done
         # here so no compile timing carries it.
         subprocess.run([self.wasmbuilder, "--doctor"], stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, cwd=ROOT)
+                       stderr=subprocess.DEVNULL, cwd=ROOT, env=self.wb_env)
 
     def versions(self):
         return {
@@ -504,6 +523,12 @@ def read_manifest():
     return rows
 
 
+# The largest scale each row's sources represent; the global limit otherwise.
+MAX_SCALE_ANY = 10 ** 9 - 1
+MAX_SCALE = {"json_parse": (2 ** 31 - 1) // 20}
+MAX_SCALE_WHY = {"json_parse": "its C and Rust loop bounds are 20 * BENCH_SCALE in a 32-bit int"}
+
+
 FLOOR_SOURCES = {
     "nu": "@ main → i {\n    ^ 0\n}\n",
     "c": "int main(void) { return 0; }\n",
@@ -571,7 +596,8 @@ def build_set(tc, label, sources, out_dir, compile_reps):
         try:
             for _ in range(compile_reps):
                 for name, argv, so in steps:
-                    times[name].append(timed_build(argv, stdout_path=so))
+                    times[name].append(timed_build(
+                        argv, env=tc.wb_env if name == "wasmbuilder" else None, stdout_path=so))
         except RuntimeError as e:
             err = str(e)
         arts[(lang, kind)] = {"path": out, "compile_ms": times, "error": err}
@@ -694,7 +720,7 @@ def probe_tiers(tc, build_dir):
             timed_build(argv, stdout_path=so)
         wasm = os.path.join(d, "tiers.wasm")
         for _, argv, so in artefact_commands(tc, "nurl", "wasm", src, wasm):
-            timed_build(argv, stdout_path=so)
+            timed_build(argv, env=tc.wb_env, stdout_path=so)
     except RuntimeError as e:
         res["error"] = str(e)
         return res
@@ -715,11 +741,15 @@ def cmd_run(args, write_to=None):
     for b in selected:
         if b not in names:
             die("unknown benchmark %r (not in bench/manifest.tsv)" % b)
+        if args.scale > MAX_SCALE.get(b, MAX_SCALE_ANY):
+            die("%s supports --scale up to %d (%s)" % (b, MAX_SCALE[b], MAX_SCALE_WHY[b]))
     if not os.path.isfile(os.path.join(BENCH, "data.json")):
         subprocess.run([sys.executable, os.path.join(BENCH, "gen_data.py")], cwd=ROOT, check=True)
     seed = args.seed if args.seed is not None else time.time_ns() % (1 << 31)
     rng = random.Random(seed)
-    build_dir = os.path.join(BENCH, "_wasmraw", "x%d" % args.scale)
+    # A directory of its own per run: two runs never share a build file.
+    build_dir = os.path.join(BENCH, "_wasmraw", "x%d-%s-%d" % (
+        args.scale, time.strftime("%Y%m%dT%H%M%S"), os.getpid()))
     src_dir = os.path.join(build_dir, "src")
     os.makedirs(src_dir, exist_ok=True)
 
@@ -881,8 +911,10 @@ def emit_json(parts, rows):
                                   "wall_ms": stats(c["samples"], "wall_ms"),
                                   "cpu_ms": cpu_stats(c["samples"]),
                                   "maxrss_kib": stats(c["samples"], "maxrss_kib"),
-                                  "floor_wall_ms": stats(r["floor_cells"].get(cid, {}).get(
-                                      "samples", []), "wall_ms")}
+                                  "floor_status": r["floor_cells"].get(cid, {}).get("status"),
+                                  "floor_wall_ms": (stats(r["floor_cells"][cid]["samples"], "wall_ms")
+                                                    if r["floor_cells"].get(cid, {}).get("status")
+                                                    == "ok" else None)}
         rr["winners"] = {}
         for name, cells in COMPARISONS:
             w, best, second = winners(r, cells)
@@ -911,10 +943,17 @@ def emit_md(parts, rows, json_rel):
     urls = sorted({p["run_url"] for p in parts if p["run_url"]})
     if urls:
         w("| CI run | %s |" % ", ".join(urls))
+    def per_part(key, fmt):
+        vals = [p["settings"][key] for p in parts]
+        if len(set(vals)) == 1:
+            return fmt % vals[0]
+        return "; ".join(("part %d: " + fmt) % (i, v) for i, v in enumerate(vals))
+
     w("| Workload scale | ×%d (`BENCH_SCALE` in every source) |" % s["scale"])
-    w("| Timed runs per cell | %d |" % s["reps"])
-    w("| Timed compiles per artefact | %d |" % s["compile_reps"])
-    w("| Per-run timeout | %d s |" % s["timeout_s"])
+    w("| Timed runs per cell | %s |" % per_part("reps", "%d"))
+    w("| Timed compiles per artefact | %s |" % per_part("compile_reps", "%d"))
+    w("| Per-run timeout | %s |" % per_part("timeout_s", "%d s"))
+    w("| Run-order seed | %s |" % per_part("seed", "%d"))
     w("| Jobs (one per part file) | %d |" % len(parts))
     present = {r["name"] for r in rows}
     absent = [m["name"] for m in read_manifest() if m["name"] not in present]
@@ -935,7 +974,8 @@ def emit_md(parts, rows, json_rel):
     w("  more than half of the row's cells is the row's output. A cell that printed")
     w("  anything else, exited non-zero or timed out is not timed and takes no part in")
     w("  any comparison. Floor cells must exit 0 and print nothing.")
-    w("* Timed rounds: %d. In every round every remaining cell, row and floor alike," % s["reps"])
+    w("* Timed rounds: %s. In every round every remaining cell, row and floor alike,"
+      % per_part("reps", "%d"))
     w("  runs once, in an order shuffled with Python's `random.Random(seed)`; the seed and")
     w("  every round's order are in the JSON.")
     w("* One sample: `bench/wasmraw_spawn.c` reads `CLOCK_MONOTONIC` immediately before")
@@ -1278,7 +1318,8 @@ def cmd_report(args):
     log("wrote %s" % json_path)
     log("wrote %s" % md_path)
     bad = [r["name"] for r in rows
-           if any(c["status"] != "ok" for c in r["cells"].values())]
+           if any(c["status"] != "ok" for c in list(r["cells"].values())
+                  + list(r["floor_cells"].values()))]
     if bad:
         log("cells not ok in: %s" % ", ".join(bad))
         return 1
@@ -1319,12 +1360,15 @@ def main(argv):
             die("--scale wants a positive integer below 10^9")
         if args.reps < 1 or args.compile_reps < 1:
             die("--reps and --compile-reps want at least 1")
+        if not 1 <= args.timeout < 10 ** 9:
+            die("--timeout wants a positive number of seconds below 10^9")
     if args.cmd == "run":
         cmd_run(args)
         return 0
     if args.cmd == "report":
         return cmd_report(args)
-    part = os.path.join(BENCH, "_wasmraw", "x%d" % args.scale, "part.json")
+    part = os.path.join(BENCH, "_wasmraw", "part-x%d-%s-%d.json" % (
+        args.scale, time.strftime("%Y%m%dT%H%M%S"), os.getpid()))
     cmd_run(args, write_to=part)
     args.parts = [part]
     return cmd_report(args)

@@ -47,7 +47,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write          # to publish the report to the bench-data branch
+  contents: read
 
 jobs:
   plan:
@@ -185,6 +185,8 @@ jobs:
     needs: [plan, measure]
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write      # to publish the report to the bench-data branch
     steps:
       - uses: actions/checkout@v4
 

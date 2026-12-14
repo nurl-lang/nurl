@@ -12,9 +12,9 @@
 //
 //   <status> <exit> <wall_ns> <user_us> <sys_us> <maxrss_kib>
 //
-// status: ok (exit 0), fail (any other exit or a signal), timeout (killed
-// after TIMEOUT_S seconds). wall_ns: CLOCK_MONOTONIC read immediately before
-// fork(2) and immediately after wait4(2) returns. user_us, sys_us,
+// status: ok (exit 0), fail (any other exit or a signal), timeout (ended by
+// the SIGKILL sent after TIMEOUT_S seconds). wall_ns: CLOCK_MONOTONIC read
+// immediately before fork(2) and immediately after wait4(2) returns. user_us, sys_us,
 // maxrss_kib: the child's rusage from that wait4(2).
 //
 // It exists because a child forked from the Python harness itself inherits
@@ -91,12 +91,17 @@ int main(int argc, char **argv) {
   }
   clock_gettime(CLOCK_MONOTONIC, &t1);
   alarm(0);
+  child = 0;
 
   long long wall_ns = (long long)(t1.tv_sec - t0.tv_sec) * 1000000000LL + (t1.tv_nsec - t0.tv_nsec);
   long long user_us = (long long)ru.ru_utime.tv_sec * 1000000LL + ru.ru_utime.tv_usec;
   long long sys_us = (long long)ru.ru_stime.tv_sec * 1000000LL + ru.ru_stime.tv_usec;
   int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
-  const char *st = timed_out ? "timeout" : (WIFEXITED(status) && code == 0 ? "ok" : "fail");
+  // A timeout is the deadline's SIGKILL ending the child. An alarm that
+  // fires after the child has already exited on its own changes nothing.
+  int killed_by_deadline = timed_out && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL;
+  const char *st = killed_by_deadline ? "timeout"
+                                      : (WIFEXITED(status) && code == 0 ? "ok" : "fail");
   printf("%s %d %lld %lld %lld %ld\n", st, code, wall_ns, user_us, sys_us, ru.ru_maxrss);
   return 0;
 }
