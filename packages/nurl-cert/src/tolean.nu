@@ -2184,6 +2184,29 @@ $ `coreir.nu`
 
 // rhs: an rvalue (the words of statement `r` from `off`) as an A2
 // right-hand side, bound to core variable `dest` (`__nil`: none).
+// (AGORA-1257) A type an owner declared before its value may have, as
+// C.Elab's `undefTy`: a Lean type of numbers, `Vec`s, structs and enums
+// alone (`.int`, `.vec`, `.prod`, `.sum`), which holds no view and no
+// destructor value, as A2's `StmtT.letu` asks; any other join is refused
+// here, which leaves the function to a stub.
+@ __undef_ty s lt → b {
+    : ( Slice u ) t ( slice_of_str lt )
+    : i n ( slice_len [u] t )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte t k )
+        ? | | == c 40 == c 41 == c 32 { = k + k 1 } {
+            : ~ i z k
+            ~ & < z n & & != ( slice_byte t z ) 40 != ( slice_byte t z ) 41 != ( slice_byte t z ) 32 { = z + z 1 }
+            : String w ( string_new )
+            ( string_push_window w t k - z k )
+            ? ! | | ( nc_is w `.int` ) ( nc_is w `.vec` ) | ( nc_is w `.prod` ) ( nc_is w `.sum` ) { ^ F } {}
+            = k z
+        }
+    }
+    ^ T
+}
+
 @ __rhs TlMod m inout TlSt t i r i off i dest b has_pre Pre pre b assign → !String String {
     = g_tl_chk F
     : i p . t p
@@ -2394,7 +2417,7 @@ $ `coreir.nu`
         ? != dest ( __nil ) {
             : String lt \ ( __lean_ty m t ( __vtyd m p dest `i64` ) )
             ? ! ( __eq ( string_data lt ) `.int` ) {
-                ? g_tl_vals { ^ @ !String String { F ( __u m p `an owner bound before its value` ) } } {}
+                ? | g_tl_vals ! ( __undef_ty ( string_data lt ) ) { ^ @ !String String { F ( __u m p `an owner bound before its value` ) } } {}
                 ^ @ !String String { T ( __f1 `.undef %` ( string_data lt ) ) }
             } {}
         } {}
