@@ -3629,6 +3629,14 @@ if [ "$rc" = 0 ] && grep -q "^-- embedded: __nurl_fn.pick " "$FM/brs/branches_wi
     && "$C" verify "$FM/brs/branches_with_scalar_arms.cert" --formal "$ROOT/formal" --root "$FM/brs" > "$FM/brs/v" 2>&1; then
     ok "Phase D: branches with arms of numbers only, placed in place: pick in its graph, the bundle verifies (AGORA-1263)"
 else bad "Phase D: branches with arms of numbers only embed (AGORA-1263, rc $rc)"; grep "embedded" "$FM/brs/out" "$FM/brs/branches_with_scalar_arms.cert/Drops.lean" 2>/dev/null | head -4; fi
+# (AGORA-1269) A Vec parameter changed in place (A2's `inout`) is no
+# borrow the callee's graph holds: its `.ctl` loop body is placed.
+mkdir -p "$FM/inoutpar"; cp packages/nurl-cert/tests/vec_changed_in_place_by_a_loop.nu "$FM/inoutpar/"
+( cd "$FM/inoutpar" && "$C" certify vec_changed_in_place_by_a_loop.nu "${CA[@]}" ) > "$FM/inoutpar/out" 2>&1; rc=$?
+if [ "$rc" = 0 ] && grep -q "^-- embedded: __nurl_fn.halve_all.ctl " "$FM/inoutpar/vec_changed_in_place_by_a_loop.cert/Drops.lean" \
+    && "$C" verify "$FM/inoutpar/vec_changed_in_place_by_a_loop.cert" --formal "$ROOT/formal" --root "$FM/inoutpar" > "$FM/inoutpar/v" 2>&1; then
+    ok "Phase D: a Vec parameter changed in place: its .ctl loop body placed in its graph, the bundle verifies (AGORA-1269)"
+else bad "Phase D: a Vec parameter changed in place embeds (AGORA-1269, rc $rc)"; grep "embedded" "$FM/inoutpar/out" "$FM/inoutpar/vec_changed_in_place_by_a_loop.cert/Drops.lean" 2>/dev/null | head -4; fi
 # (AGORA-1258) Slots nurlc gives no drop flag, because it always moves
 # their value out (a local returned on one path, an option's and a result's
 # join slot, a local moved into one, a match arm's payload slot): tv walks

@@ -59,6 +59,11 @@ $ `shape.nu`
     // are `keeps=` and not `sink=`: the callee keeps the value, which may
     // still be read through the caller's slot while the keeper lives
     ( Vec ( Vec i ) ) keep_idxs
+    // (AGORA-1263) per summary (aligned with sink_arity), the parameters
+    // the function changes through their handle (`drops=`, `reallocs=`,
+    // `ireallocs=`, `mutates=`): A2's `inout` ones, the caller's slot, which
+    // the callee's frame does not hold
+    ( Vec ( Vec i ) ) chg_idxs
     // (--sums, AGORA-1067) the types the core IR's `ty` lines say have
     // something to release: what is owning is read from the hash-bound core,
     // not from the drops present in the LLVM being checked (a type whose
@@ -115,6 +120,7 @@ $ `shape.nu`
         ( map_new [String i] )
         ( map_new [String i] )
         F
+        ( vec_new [( Vec i )] )
         ( vec_new [( Vec i )] )
         ( map_new [String i] )
         ( map_new [String i] )
@@ -403,6 +409,7 @@ $ `shape.nu`
                     : ( Vec i ) idxs ( vec_new [i] )
                     : ( Vec i ) sinks_only ( vec_new [i] )
                     : ( Vec i ) keeps_only ( vec_new [i] )
+                    : ( Vec i ) chg ( vec_new [i] )
                     : ~ b fresh T
                     : ~ i lmask 0
                     : ~ b rdyn F
@@ -430,6 +437,18 @@ $ `shape.nu`
                         ? ( nc_is kv `ret_owned=str` ) { = h_rstr T } {}
                         ? ( nc_is kv `ret_unowned=1` ) { = h_runown T } {}
                         ? & ( string_starts_with kv `rviews=` ) & ! ( nc_is kv `rviews=:` ) ! ( nc_is kv `rviews=` ) { = h_rviews T } {}
+                        // (AGORA-1263) a parameter changed through its handle
+                        ? | | | ( string_starts_with kv `drops=` ) ( string_starts_with kv `reallocs=` ) ( string_starts_with kv `ireallocs=` ) ( string_starts_with kv `mutates=` ) {
+                            : i eqp ?? ( string_index_of kv `=` ) { T q → q F → -1 }
+                            : String cv ( string_substr kv + eqp 1 - ( string_len kv ) + eqp 1 )
+                            : ( Vec String ) cws ( string_split cv ` ` )
+                            : ~ i cwi 0
+                            ~ < cwi ( vec_len [String] cws ) {
+                                : i cx ( _tv_parse_uint ( string_data ( vec_at [String] cws cwi ) ) )
+                                ? & >= cx 0 ! ( tv_vec_has_i chg cx ) { ( vec_push [i] chg cx ) } {}
+                                = cwi + cwi 1
+                            }
+                        } {}
                         : ~ String rest ( string_new )
                         : ~ b is_keep F
                         ? ( string_starts_with kv `sink=` ) {
@@ -520,6 +539,7 @@ $ `shape.nu`
                         = ki + ki 1
                     }
                     ( vec_push [( Vec i )] . ctx keep_idxs kept )
+                    ( vec_push [( Vec i )] . ctx chg_idxs chg )
                 } {}
             } {}
         } {}

@@ -1971,6 +1971,18 @@ $ `tv_core.nu`
     ^ ( ll_map_get slot_idx ( string_data ( vec_at [String] load_src_ptr lsi ) ) )
 }
 
+// (AGORA-1263) Does function `fk` (its core name's LLVM name) change
+// parameter `pi` (its LLVM position) through its handle: its summary's
+// `drops=` / `reallocs=` / `ireallocs=` / `mutates=` (a closure's code
+// counted past its environment, `%__env`)?
+@ __tv_param_changed TvCtx ctx String fk i pi → b {
+    : i si ( ll_map_get . ctx sink_of ( string_data fk ) )
+    ? | < si 0 >= si ( vec_len [( Vec i )] . ctx chg_idxs ) { ^ F } {}
+    : i off ? ( string_starts_with fk `__closure_` ) 1 0
+    ? < pi off { ^ F } {}
+    ^ ( tv_vec_has_i ( vec_at [( Vec i )] . ctx chg_idxs si ) - pi off )
+}
+
 // (AGORA-1263) Does nurlc name register `r` as a core temporary
 // (`; nurl.slot %rN #k <line>`: a call's result), the result of a call the
 // translation binds to that temporary: a function's, not a library call it
@@ -3717,7 +3729,10 @@ $ `tv_core.nu`
             ( ll_map_set vslot_map pn ps )
             ( vec_push [i] param_slots ps )
             ( vec_push [i] param_index pi )
-            ( vec_push [b] param_is_lent ( ll_map_has lent_params pn ) )
+            // (AGORA-1263) a parameter the function changes through its
+            // handle is A2's `inout` one: the caller's slot, which this
+            // frame does not hold (no `lent`, as D.Tie's arrival has none)
+            ( vec_push [b] param_is_lent & ( ll_map_has lent_params pn ) ! ( __tv_param_changed ctx fkey_s pi ) )
         } {}
         = pi + pi 1
     }
