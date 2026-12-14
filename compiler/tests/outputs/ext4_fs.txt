@@ -85,6 +85,9 @@ the other volume is writable: YES
 a rename across volumes is EXDEV: YES
 ls / shows the two mount points: YES
 unmounted all again: YES
+one device twice is EBUSY: YES
+vfs.fstab: one device mounted twice, at /b
+and the first is unmounted: YES
 a relative mount point: YES
 vfs.fstab: the mount point must be an absolute path without . or ..: www
 a device that is not bdN: YES

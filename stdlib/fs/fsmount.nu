@@ -159,6 +159,7 @@ $ `stdlib/fs/ext4fmt.nu`
         = k + k 1
     }
     ? ! ( blk_present dev ) { ^ ( __fsm_fail `vfs.fstab: no block device for the volume at ` path ( fs_enodev ) ) } {}
+    ? | ( e4_dev_mounted dev ) && ( fat_mounted ) == . ( fat_vol ) dev dev { ^ ( __fsm_fail `vfs.fstab: one device mounted twice, at ` path ( fs_ebusy ) ) } {}
     : ~ i kind ( fsm_device_kind dev )
     ? && == kind 0 format_blank {
         ? ( fsm_device_blank dev ) {

@@ -174,8 +174,22 @@ $ `stdlib/fs/ext4alloc.nu`
 // transactions is replayed first — which writes, so it needs a writable
 // device even for a read-only mount (Linux does the same; refusing to
 // replay would mean reading a filesystem known to be stale).
+// Is block device `dev` already mounted here?
+@ e4_dev_mounted i dev → b {
+    ( __e4_tab_init )
+    : ~ i k 0
+    ~ < k ( e4_max_vols ) {
+        ? && != ( _e4_vi g_e4_vols k ) 0 == . ( e4_vol k ) dev dev { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 @ e4_mount i dev b writable → i {
     ( __e4_tab_init )
+    // Two mounts of one device would be two writers that know nothing of
+    // each other: two caches, two sets of counters, one journal.
+    ? ( e4_dev_mounted dev ) { ^ ( __e4_fail `ext4: the device is mounted already` ( fs_ebusy ) ) } {}
     : ~ i id 0
     ~ & < id ( e4_max_vols ) != ( _e4_vi g_e4_vols id ) 0 { = id + id 1 }
     ? >= id ( e4_max_vols ) { ^ ( __e4_fail `ext4: too many volumes mounted` ( fs_emfile ) ) } {}
@@ -264,6 +278,16 @@ $ `stdlib/fs/ext4alloc.nu`
     : b _s ( vec_set [i] g_e4_vols id 0 )
     ( Shared_drop [Ext4Vol] h )
     ^ rc
+}
+
+// Drop volume `id` from the table WITHOUT writing anything: what the
+// medium sees is what a power cut at this moment would leave. For crash
+// tests (the device is gone, or about to be reopened as a new one).
+@ e4_abandon i id → v {
+    ? ! ( e4_vol_live id ) { ^ } {}
+    : ( Shared Ext4Vol ) h ( shared_from_word [Ext4Vol] ( _e4_vi g_e4_vols id ) )
+    : b _s ( vec_set [i] g_e4_vols id 0 )
+    ( Shared_drop [Ext4Vol] h )
 }
 
 @ e4_set_time i id i epoch → v {

@@ -208,6 +208,8 @@ $ `stdlib/fs/fsmount.nu`
     ( ckn ( put vc `/before.txt` 0 4000 7 ) 0 `written before the cut` )
     ( blkfile_cut_after 3 )
     : i _p ( put vc `/during.txt` 0 50000 8 )
+    ( e4fs_forget_vol vc )
+    ( e4_abandon vc )
     ( blkfile_close dev )
     ( blkfile_cut_after - 0 1 )
     : i dev2 ( blkfile_open ( string_data p1 ) T )
@@ -247,6 +249,9 @@ $ `stdlib/fs/fsmount.nu`
     : i _cd ( fsm_close dh )
     ( ckn seen 2 `ls / shows the two mount points` )
     ( ckn ( fsm_unmount_all ) 0 `unmounted all again` )
+    ( ckn ( fsm_fstab `bd0:/a:ext4 bd0:/b:ext4` ) ( fs_ebusy ) `one device twice is EBUSY` )
+    ( nurl_print ( fsm_why ) ) ( nurl_print `\n` )
+    ( ckn ( fsm_unmount_all ) 0 `and the first is unmounted` )
     // Refusals, each with its reason.
     ( ckn ( fsm_fstab `bd0:www:ext4` ) ( fs_einval ) `a relative mount point` )
     ( nurl_print ( fsm_why ) ) ( nurl_print `\n` )
