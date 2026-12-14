@@ -107821,9 +107821,11 @@ unsafe @ emit_vabi s ir → v {
     : ~ i k 0
     ~ < k n {
         : ~ i e k
-        ~ & < e n != ( slice_byte v e ) 10 { = e + e 1 }
-        : b dcl & < + k 8 e ( __bsv_at v k `declare ` )
-        ? | dcl & < + k 7 e ( __bsv_at v k `define ` ) {
+        // (both words start with a `d`: most lines are refused on one byte)
+        : b d0 == ( slice_byte v k ) 100
+        : b dcl & d0 ( __bsv_at v k `declare ` )
+        ? | dcl & d0 ( __bsv_at v k `define ` ) {
+            ~ & < e n != ( slice_byte v e ) 10 { = e + e 1 }
             : ~ i q + k 7
             ~ & < q e != ( slice_byte v q ) 64 { = q + q 1 }
             : ~ i r + q 1
@@ -107845,21 +107847,56 @@ unsafe @ emit_vabi s ir → v {
         } {
             // a function named other than as a direct call's callee: its
             // address taken, an indirect call (which keeps the aggregate)
-            // may reach it (a global's name marked too: never a function)
-            : ~ i j k
-            ~ < j e {
-                ? & == ( slice_byte v j ) 64 & < + j 1 e ( __bsv_idb ( slice_byte v + j 1 ) ) {
-                    : ~ i r + j 1
-                    ~ & < r e ( __bsv_idb ( slice_byte v r ) ) { = r + r 1 }
+            // may reach it (a global's name marked too: never a function).
+            // One walk to the line's end finds both, from one `@` to the
+            // next (__bsv_scan): nearly every line of a module is one of
+            // these, and a pass over each byte to find its end, then
+            // another for its `@`s, was most of what this cost
+            // (nurllama, AGORA-1279).
+            = e ( __bsv_scan v e n )
+            : ~ i c ( slice_byte v e )
+            ~ & < e n != c 10 {
+                // (c is an `@`)
+                ? & < + e 1 n ( __bsv_idb ( slice_byte v + e 1 ) ) {
+                    : ~ i r + e 1
+                    : ~ i b ( slice_byte v r )
+                    ~ & < r n ( __bsv_idb b ) { = r + r 1 = b ( slice_byte v r ) }
                     // (`@.…` is a private global, `@.str.N` and the like: no
                     // function's name starts with a dot, nurlc's nor C's)
-                    ? & | >= r e != ( slice_byte v r ) 40 != ( slice_byte v + j 1 ) 46 { ( nurl_sym_def g_bsv_ext ( __bsv_text + j 1 r ) `1` ) } {}
-                    = j r
-                } { = j + j 1 }
+                    ? & | | >= r n == b 10 != b 40 != ( slice_byte v + e 1 ) 46 { ( nurl_sym_def g_bsv_ext ( __bsv_text + e 1 r ) `1` ) } {}
+                    = e r
+                } { = e + e 1 }
+                = e ( __bsv_scan v e n )
+                = c ( slice_byte v e )
             }
         }
         = k + e 1
     }
+}
+
+// The first byte of v at or after k that is a line break or an `@`; n
+// (v's length) when there is none. Eight bytes at a time while a word
+// fits (slice_u64_le): a word holds one of the two where x ^ 0x0a…0a or
+// x ^ 0x40…40 has a zero byte, which (y - 0x01…01) & ~y & 0x80…80 says
+// — and then byte by byte from that word's start. A byte loop over a
+// module of 33 MB (nurllama) was 13 instructions a byte.
+@ __bsv_scan ( Slice u ) v i k0 i n → i {
+    : ~ i k k0
+    : ~ b go T
+    ~ & go <= + k 8 n {
+        : i x ( slice_u64_le v k )
+        : i a ^^ x 723401728380766730
+        : i b ^^ x 4629771061636907072
+        : i za & & - a 72340172838076673 ^^ a -1 -9187201950435737472
+        : i zb & & - b 72340172838076673 ^^ b -1 -9187201950435737472
+        ? == 0 | za zb { = k + k 8 } { = go F }
+    }
+    ~ < k n {
+        : i c ( slice_byte v k )
+        ? | == c 10 == c 64 { ^ k } {}
+        = k + k 1
+    }
+    ^ n
 }
 
 // Whether `t` (LLVM type text) is a large type.
