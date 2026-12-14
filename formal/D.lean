@@ -33,6 +33,7 @@ public import D.EmbSim
 public import D.EmbRun
 public import D.EmbAt
 public import D.EmbCall
+public import D.ResHand
 
 @[expose] public section
 
@@ -413,6 +414,15 @@ public import D.EmbCall
   A2's soundness starts from at a settled store, every state the run reaches whose redex is
   a call of one of them steps to the call's inside with no reap, and every ending run of the
   callee's body from there matches a path prefix of its extracted graph.
+- **D/ResHand.lean (AGORA-1271)**: an owned result handed to the caller. A record may end
+  with a hand-over (`FnEmb.fin`): after the body's end, the emitted `sink res` and `off`s of
+  `res` and registers (`D.Tie.handOps`), a walk to a returning block's end, with every other
+  slot of the frame promised off at the body's end (`D.Tie.finB`). The live block the `sink`
+  takes is then `res`'s, the one flagged slot that can hold it (`FrameRel.held`), and the
+  store is related to the state the hand-over leaves with `res` out of the frame and wiped
+  like a register (`D.Tie.frameRelR_handOver`, `D.Tie.stepsK_emb_hand`). `sim_ren`,
+  `ok_run_at`, `ok_call`, `ok_inflight`, `ok_at_call` and `ok_program` state it for a record
+  with a hand-over (`D.Tie.HandRun`); with none, their conclusions are as before.
 - **D/EmbDefs.lean (AGORA-1127)**: the definitions `FnEmb.ok` and `FnEmb.Holds` reach, moved
   out of the modules that prove things of them (`D.CallStep`, `D.Embed`, `D.Shadow`,
   `D.ShadowEmb`, `D.HandOver`, `D.CallWhole`, `D.ForceFlag`, `D.TieReg`) with their names and

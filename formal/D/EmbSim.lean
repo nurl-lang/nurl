@@ -70,7 +70,7 @@ theorem FnEmb.Holds.sim {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Lis
           FrameRelR (s.ovars P) E.R m' (regsOff E.R (wipeSt Dd b')) ownMap' := by
   obtain ⟨s, hs, hst, hmid, ⟨b, st0, hb, hpre, hst0, hoff⟩, -, he, hret, hend, hJ, hc, hrv, -⟩ :=
     hH
-  obtain ⟨f, sm, hf, hsm, hcfg⟩ := embCfg_some hret
+  obtain ⟨f, sm, hf, hsm, hcfg⟩ := embCfg_some hret.retAt.choose_spec
   rw [hcfg] at hb hpre he hJ
   have hfc : D.checkCFG f.slots f.cfg f.invs = true := by
     have hm : f ∈ cfgs := List.mem_iff_getElem?.mpr ⟨ix, hf⟩
@@ -812,7 +812,7 @@ theorem FnEmb.ok_tied {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List 
     hR
   obtain ⟨s, f, sm, b, hs, hst, hf, hsm, hb, hsim⟩ := hH.sim_args hchk hl
   rw [hs0] at hs; cases hs
-  obtain ⟨f', sm', hf', hsm', hcfg⟩ := embCfg_some hret
+  obtain ⟨f', sm', hf', hsm', hcfg⟩ := embCfg_some hret.retAt.choose_spec
   rw [hf] at hf'; cases hf'
   rw [hsm] at hsm'; cases hsm'
   rw [hcfg, hb] at hb0
