@@ -642,6 +642,11 @@ $ `stdlib/fs/ext4jbd.nu`
     : i maxlen ? unw 32767 32768
     ? | <= len 0 > len maxlen { ^ ( fs_einval ) } {}
     ? > + lblk len 4294967296 { ^ ( fs_efbig ) } {}
+    // An insert may take a block per level (splits) and one more (a new
+    // root level). Asked for up front, so that running out of room is
+    // refused BEFORE the tree is touched — never half-way, with a node
+    // allocated that nothing points at.
+    ? < ( e4_free_blocks v ) + ( __e4_ndepth v n 0 ) 2 { ^ ( fs_enospc ) } {}
     : ~ i tries 0
     ~ < tries 16 {
         = tries + tries 1
@@ -976,6 +981,21 @@ $ `stdlib/fs/ext4jbd.nu`
         ? > guard . v nblocks { ^ ( fs_ecorrupt ) } {}
     }
     ^ 0
+}
+
+// The deletion time to stamp on a freed inode. e2fsck calls a deleted
+// inode with dtime 0 damaged, and reads a dtime below the inode count as
+// an orphan-list link — so without a clock it is the latest time the
+// superblock itself records (last write, mkfs), and never below the
+// inode count.
+@ e4_dtime * Ext4Vol v → i {
+    : ~ i t & . v now 4294967295
+    : i wt ( _e4_sb32 v 48 )
+    : i mk ( _e4_sb32 v 264 )
+    ? < t wt { = t wt } {}
+    ? < t mk { = t mk } {}
+    ? <= t . v ninodes { = t + . v ninodes 1 } {}
+    ^ t
 }
 
 // ── the orphan list ─────────────────────────────────────────────────

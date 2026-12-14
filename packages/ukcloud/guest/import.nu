@@ -15,6 +15,7 @@ $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/fs.nu`
+$ `stdlib/ext/env.nu`
 
 : ~ i g_files 0
 : ~ i g_dirs 0
@@ -47,11 +48,20 @@ $ `stdlib/std/fs.nu`
             ?? ( fs_stat ( string_data sp ) ) {
                 T st → {
                     ? ( stat_is_dir st ) {
-                        ? ! ( file_exists ( string_data dp ) ) {
-                            ?? ( dir_create ( string_data dp ) ) { T _ → {} F _ → ( __fail `cannot create directory` ( string_data dp ) ) }
+                        : ~ b ok T
+                        ? ( file_exists ( string_data dp ) ) {
+                            // Merged into an existing directory — but a
+                            // FILE of that name is a conflict, not a
+                            // directory to merge into.
+                            : b isd ?? ( fs_stat ( string_data dp ) ) { T ds → ( stat_is_dir ds ) F _ → F }
+                            ? ! isd { ( __fail `a file is in the way of directory` ( string_data dp ) ) = ok F } {}
+                        } {
+                            ?? ( dir_create ( string_data dp ) ) { T _ → {} F _ → { ( __fail `cannot create directory` ( string_data dp ) ) = ok F } }
+                        }
+                        ? ok {
+                            = g_dirs + g_dirs 1
+                            ( copy_tree ( string_data sp ) ( string_data dp ) )
                         } {}
-                        = g_dirs + g_dirs 1
-                        ( copy_tree ( string_data sp ) ( string_data dp ) )
                     } {
                         ?? ( read_file_bytes ( string_data sp ) ) {
                             T b → {
@@ -77,7 +87,13 @@ $ `stdlib/std/fs.nu`
 }
 
 @ main → i {
-    ? ! ( file_exists `/.ukcloud-import/volume` ) { ( nurl_print `import: no volume at /.ukcloud-import/volume\n` ) ^ 2 } {}
+    ? ! ( file_exists `/.ukcloud-import/volume` ) {
+        // Say what the guest DID get, so a refusal can be acted on.
+        ( nurl_print `import: no volume at /.ukcloud-import/volume (vfs.fstab: ` )
+        ?? ( env_get `vfs.fstab` ) { T f → ( nurl_print ( string_data f ) ) F → ( nurl_print `none` ) }
+        ( nurl_print `)\n` )
+        ^ 2
+    } {}
     ( copy_tree `/` `/.ukcloud-import/volume` )
     ( nurl_print `import: ` ) ( nurl_print_int g_files ) ( nurl_print ` files, ` )
     ( nurl_print_int g_dirs ) ( nurl_print ` directories, ` )

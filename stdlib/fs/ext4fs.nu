@@ -699,10 +699,17 @@ $ `stdlib/fs/ext4.nu`
     : i size ( e4_isize n )
     ? < len size {
         : i keep >> + len - . v bs 1 . v bs_log
-        : i rc ( e4_ext_truncate v n keep F )
-        ? < rc 0 { ^ rc } {}
+        // The tail of the last kept block is zeroed, and the new size set,
+        // BEFORE any block is freed: a long cut commits in steps, and a
+        // crash between them is finished at the next mount from i_size —
+        // which must already be the size asked for.
         : i z ( __e4_zero_tail v n len )
         ? < z 0 { ^ z } {}
+        ( e4_iset_size n len )
+        // An inode with no links is on the orphan list already (unlinked
+        // while open): it stays there, and is not added a second time.
+        : i rc ( e4_ext_truncate v n keep == ( e4_ilinks n ) 0 )
+        ? < rc 0 { ^ rc } {}
     } {
         // (Converted or not, this operation ends in a commit.)
         : i rc2 ( e4_ensure_extents v n )
@@ -730,10 +737,20 @@ $ `stdlib/fs/ext4.nu`
     ^ ( __e4fs_atomic . f vol ( e4fs_truncate_ino ( e4_vol . f vol ) . f ino len ) )
 }
 
-// Write `src` at byte `pos` of inode `n`. Blocks are allocated as runs;
-// data goes to the device at once (ordered mode: it is on the medium
-// before the commit that makes it reachable). Returns bytes written.
+// Write `src` at byte `pos` of inode `n`; bytes written. Blocks are
+// allocated as runs; data goes to the device at once (ordered mode: it
+// is on the medium before the commit that makes it reachable). However
+// it ends — all of it, a prefix (the volume filled up half-way), or
+// nothing — the inode is written back with exactly what was accepted: a
+// short count the caller is told must be what a later commit publishes.
 @ __e4_write_at * Ext4Vol v Ext4Ino n i pos ( Slice u ) src → i {
+    : i r ( __e4_write_body v n pos src )
+    ( e4_touch v n )
+    ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
+    ^ r
+}
+
+@ __e4_write_body * Ext4Vol v Ext4Ino n i pos ( Slice u ) src → i {
     : i want ( slice_len [u] src )
     ? > + pos want * 4294967296 . v bs { ^ ( fs_efbig ) } {}
     : i er ( e4_ensure_extents v n )
@@ -894,6 +911,28 @@ $ `stdlib/fs/ext4.nu`
     ^ ( __e4_free_ino v n F )
 }
 
+// As __e4_unlink_ino, but an inode left with no links is only put on the
+// orphan list and its number returned (0 when it keeps links): rename
+// frees a replaced target AFTER the whole rename has committed — a long
+// free commits in steps, and none of them may publish a half-done
+// rename (two names on an inode that counts one link).
+@ __e4_unlink_later * Ext4Vol v i ino → i {
+    : Ext4Get g ( e4_inode_get v ino )
+    ? < . g err 0 { ^ . g err } {}
+    : Ext4Ino n . g n
+    : b dir ( e4_iis_dir n )
+    ? dir { ( e4_iput16 n 26 0 ) } { ( __e4_link_less n ) }
+    ( e4_touch v n )
+    ? > ( e4_ilinks n ) 0 {
+        ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
+        ^ 0
+    } {}
+    ( e4_orphan_add v n )
+    ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
+    ? ( __e4f_open_on . v vid ino ) { ^ 0 } {}  // freed at its last close
+    ^ ino
+}
+
 // Free a linkless inode: its blocks, its xattr block, the inode itself.
 // `listed`: it is on the orphan list (it was unlinked while open) and is
 // taken off it here.
@@ -913,7 +952,7 @@ $ `stdlib/fs/ext4.nu`
     : i xr ( e4_xattr_release v n )
     ? < xr 0 { ^ xr } {}
     ( e4_iset_size n 0 )
-    ( e4_iput32 n 20 & . v now 4294967295 )  // dtime
+    ( e4_iput32 n 20 ( e4_dtime v ) )  // dtime
     ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
     ^ ( e4_ifree v ino dir )
 }
@@ -1028,6 +1067,7 @@ $ `stdlib/fs/ext4.nu`
 }
 
 @ __e4fs_rename i vol s oldp s newp → i {
+    : ~ i later 0  // a replaced target freed after the rename commits
     ? ! ( e4_vol_live vol ) { ^ ( fs_ebadf ) } {}
     : *Ext4Vol v ( e4_vol vol )
     : i ok ( __e4fs_begin v )
@@ -1076,8 +1116,8 @@ $ `stdlib/fs/ext4.nu`
         ? && tdir == np . wo parent { ( __e4_link_less . ng n ) } {}
         ( e4_touch v . ng n )
         ? ! ( e4_inode_put v . ng n ) { ^ ( fs_eio ) } {}
-        : i ul ( __e4_unlink_ino v . rn ino )
-        ? < ul 0 { ^ ul } {}
+        = later ( __e4_unlink_later v . rn ino )
+        ? < later 0 { ^ later } {}
     } {
         : Ext4Get ng2 ( e4_inode_get v np )
         ? < . ng2 err 0 { ^ . ng2 err } {}
@@ -1117,7 +1157,18 @@ $ `stdlib/fs/ext4.nu`
     ? < . cg err 0 { ^ . cg err } {}
     ( e4_touch v . cg n )
     ? ! ( e4_inode_put v . cg n ) { ^ ( fs_eio ) } {}
-    ^ ( e4_commit v )
+    : i cm ( e4_commit v )
+    ? < cm 0 { ^ cm } {}
+    // The rename is on the medium; now the replaced target goes (it is
+    // on the orphan list until it has).
+    ? > later 0 {
+        : Ext4Get tg2 ( e4_inode_get v later )
+        ? < . tg2 err 0 { ^ . tg2 err } {}
+        : i fr ( __e4_free_ino v . tg2 n T )
+        ? < fr 0 { ^ fr } {}
+        ^ ( e4_commit v )
+    } {}
+    ^ 0
 }
 
 // Run a metadata operation fail-atomically: it started from a committed

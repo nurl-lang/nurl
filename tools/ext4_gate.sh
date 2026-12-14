@@ -202,8 +202,11 @@ if grep -q '^ERR' "$d/run.log" || ! e2fsck -fn "$d/img" > "$d/fsck.log" 2>&1 || 
 else
     echo "  ok special: create through a dangling symlink, a 41-group truncation and unlink in steps, e2fsck clean"
 fi
-wn=$("$W/e4ops" "$d/base.img" /dev/null | grep '^WRITES' | cut -d' ' -f2)
 cp "$d/base.img" "$d/full.img"; wn=$("$W/e4ops" "$d/full.img" "$d/ops.txt" | grep '^WRITES' | cut -d' ' -f2)
+# Cuts are placed inside a measured run; a run that did not report its
+# write count would place them all at 0 and test nothing.
+case "$wn" in ''|*[!0-9]*) wn=0 ;; esac
+[ "$wn" -gt 10 ] || fail "special: the measuring run reported no write count"
 sbad=0
 for cut in $(python3 -I -c "import random; r=random.Random(77); print(' '.join(str(r.randrange(1, $wn)) for _ in range(12)))"); do
     cp "$d/base.img" "$d/x.img"

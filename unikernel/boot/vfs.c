@@ -723,9 +723,14 @@ int vfs_sync_all(void) {
  * archive lives in the text segment; now it is refused only for a path
  * that exists ONLY there. X_OK (1) stays refused: nothing here is
  * executable, disk or no disk. */
-int access(const char *p, int mode) {
-    if (!p) { nl_errno_slot = 22; return -1; }
+int access(const char *p0, int mode) {
+    char rbuf[VFS_CWD_MAX];
+    const char *p;
+    if (!p0) { nl_errno_slot = 22; return -1; }
     if (mode & 1) { nl_errno_slot = 13 /* EACCES */; return -1; }
+    /* Resolved first: the volume rules and the archive lookup must see
+     * the same path, whatever the working directory. */
+    p = vfs_resolve(p0, rbuf, sizeof rbuf);
     int on_disk = disk_live() && nurl_disk_exists && nurl_disk_exists(p) == 1;
     int in_image = !(vfs_disk_owns && vfs_disk_owns(p)) && ifs_exists(p);
     if (!on_disk && !in_image) { nl_errno_slot = 2 /* ENOENT */; return -1; }

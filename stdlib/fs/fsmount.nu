@@ -68,6 +68,9 @@ $ `stdlib/fs/ext4fmt.nu`
 // caller had no room for it — 0 none, 1 a file, 2 a directory — and its
 // name.
 : ~ ( Vec i ) g_fsm_pendk 0
+// Per handle on a REAL directory: where its listing is in the mount
+// points below it (0 = the directory's own entries are not done yet).
+: ~ ( Vec i ) g_fsm_mc 0
 : ~ ( Vec String ) g_fsm_pend 0
 
 @ __fsm_init → v {
@@ -81,6 +84,7 @@ $ `stdlib/fs/ext4fmt.nu`
     = g_fsm_h ( vec_zeroed [i] * ( fsm_max_open ) 3 )
     = g_fsm_dirpath ( vec_new [String] )
     = g_fsm_pendk ( vec_zeroed [i] ( fsm_max_open ) )
+    = g_fsm_mc ( vec_zeroed [i] ( fsm_max_open ) )
     = g_fsm_pend ( vec_new [String] )
     : ~ i k 0
     ~ < k ( fsm_max_open ) {
@@ -389,7 +393,10 @@ $ `stdlib/fs/ext4fmt.nu`
 @ __fsm_hf i h → i { ^ ( __fsm_vi g_fsm_h + * h 3 2 ) }
 
 @ __fsm_hset i h i k i m i f → v {
-    ? == ( __fsm_vi g_fsm_h * h 3 ) 0 { : b _p ( vec_set [i] g_fsm_pendk h 0 ) } {}
+    ? == ( __fsm_vi g_fsm_h * h 3 ) 0 {
+        : b _p ( vec_set [i] g_fsm_pendk h 0 )
+        : b _q ( vec_set [i] g_fsm_mc h 0 )
+    } {}
     : b _a ( vec_set [i] g_fsm_h * h 3 k )
     : b _b ( vec_set [i] g_fsm_h + * h 3 1 m )
     : b _c ( vec_set [i] g_fsm_h + * h 3 2 f )
@@ -448,6 +455,12 @@ $ `stdlib/fs/ext4fmt.nu`
     ^ h
 }
 
+@ __fsm_set_dirpath i h s path → v {
+    : String dp ( vec_at [String] g_fsm_dirpath h )
+    ( string_clear dp )
+    ( string_push_str dp path )
+}
+
 @ __fsm_synthetic_dir s path → i {
     : i h ( __fsm_hnew 3 - 0 1 0 )
     ? < h 0 { ^ ( fs_emfile ) } {}
@@ -470,6 +483,7 @@ $ `stdlib/fs/ext4fmt.nu`
         ? ! ( fatfs_is_dir_handle fh ) { : i _c ( fatfs_close fh ) ^ ( fs_enotdir ) } {}
         : i h1 ( __fsm_hnew 1 m fh )
         ? < h1 0 { : i _c2 ( fatfs_close fh ) ^ ( fs_emfile ) } {}
+        ( __fsm_set_dirpath h1 path )
         ^ h1
     } {}
     : i eh ( e4fs_open ( __fsm_vol m ) ( string_data rel ) ( e4fs_o_directory ) )
@@ -477,6 +491,7 @@ $ `stdlib/fs/ext4fmt.nu`
     ? < eh 0 { ^ eh } {}
     : i h2 ( __fsm_hnew 2 m eh )
     ? < h2 0 { : i _c3 ( e4fs_close eh ) ^ ( fs_emfile ) } {}
+    ( __fsm_set_dirpath h2 path )
     ^ h2
 }
 
@@ -694,12 +709,13 @@ $ `stdlib/fs/ext4fmt.nu`
     ( __fsm_st_clear )
     ? ! ( __fsm_hok h ) { ^ ( fs_ebadf ) } {}
     : i k ( __fsm_hk h )
-    ? == k 3 { ( __fsm_st_set 0 2 ) ( __fsm_st_set 4 16877 ) ^ 2 } {}
+    ? == k 3 { ( __fsm_st_set 0 2 ) ( __fsm_st_set 4 16877 ) ( __fsm_st_set 6 2 ) ^ 2 } {}
     ? == k 1 {
         : b d ( fatfs_is_dir_handle ( __fsm_hf h ) )
         ( __fsm_st_set 0 ? d 2 1 )
         ( __fsm_st_set 1 ? d 0 ( fatfs_size ( __fsm_hf h ) ) )
         ( __fsm_st_set 4 ? d 16749 33060 )
+        ( __fsm_st_set 6 1 )
         ( __fsm_st_set 7 + ( __fsm_hm h ) 2 )
         ^ ? d 2 1
     } {}
@@ -816,7 +832,7 @@ $ `stdlib/fs/ext4fmt.nu`
     ? == k 1 {
         ~ T {
             : i attr ( fatfs_readdir_attr ( __fsm_hf h ) out )
-            ? < attr 0 { ^ 0 } {}
+            ? < attr 0 { ^ ( __fsm_more_mounts h out ) } {}
             : s nm ( string_data out )
             ? && == 0 ( nurl_str_eq nm `.` ) == 0 ( nurl_str_eq nm `..` ) {
                 = g_fsm_last_dir ? != 0 & attr ( fat_attr_dir ) 1 0
@@ -826,38 +842,82 @@ $ `stdlib/fs/ext4fmt.nu`
     } {}
     ? == k 2 {
         : i t ( e4fs_readdir ( __fsm_hf h ) out T )
-        ? <= t 0 { ^ t } {}
+        ? < t 0 { ^ t } {}
+        ? == t 0 { ^ ( __fsm_more_mounts h out ) } {}
         = g_fsm_last_dir ? == t 2 1 0
         ^ 1
     } {}
     // A synthetic directory: the next component of each mount point
     // below it, each once.
     : String dp ( vec_at [String] g_fsm_dirpath h )
-    : ~ i cur ( __fsm_hf h )
+    : i idx ( __fsm_next_child ( string_data dp ) ( __fsm_hf h ) out )
+    ? < idx 0 { ( __fsm_hset h 3 - 0 1 ( vec_len [String] g_fsm_path ) ) ^ 0 } {}
+    ( __fsm_hset h 3 - 0 1 + idx 1 )
+    = g_fsm_last_dir 1
+    ^ 1
+}
+
+// A real directory's own entries are done: the mount points right below
+// it follow, those the volume does not already list (a mount point
+// whose directory exists on the volume below it was listed with it).
+@ __fsm_more_mounts i h String out → i {
+    ( string_clear out )
+    : String dp ( vec_at [String] g_fsm_dirpath h )
+    : ~ i from ( __fsm_vi g_fsm_mc h )
+    ~ T {
+        : i idx ( __fsm_next_child ( string_data dp ) from out )
+        ? < idx 0 {
+            : b _e ( vec_set [i] g_fsm_mc h ( vec_len [String] g_fsm_path ) )
+            ^ 0
+        } {}
+        = from + idx 1
+        : b _c ( vec_set [i] g_fsm_mc h from )
+        : String child ( string_from ( string_data dp ) )
+        ? != ( string_len child ) 1 { ( string_push_str child `/` ) } {}
+        ( string_push_str child ( string_data out ) )
+        ? ! ( __fsm_in_volume ( __fsm_hm h ) ( string_data child ) ) {
+            = g_fsm_last_dir 1
+            ^ 1
+        } {}
+    }
+    ^ 0
+}
+
+// Does mount `m`'s volume itself hold `path` (a path under its mount
+// point)?
+@ __fsm_in_volume i m s path → b {
+    : String mp ( vec_at [String] g_fsm_path m )
+    : ( Slice u ) pb ( slice_of_str path )
+    : i mn ( string_len mp )
+    : String rel ( string_new )
+    ? == mn 1 { ( string_push_window rel pb 0 ( slice_len [u] pb ) ) } { ( string_push_window rel pb mn - ( slice_len [u] pb ) mn ) }
+    ? ( __fsm_is_fat m ) { ^ ( fatfs_exists ( string_data rel ) ) } {}
+    ^ == . ( e4fs_stat ( __fsm_vol m ) ( string_data rel ) F ) err 0
+}
+
+// The name of the next mount point right below directory `dp`, from
+// mount `from` on, skipping names an earlier mount point already gave:
+// its index, the name in `out`; -1 when there is none.
+@ __fsm_next_child s dp i from String out → i {
+    : ~ i cur from
     ~ < cur ( vec_len [String] g_fsm_path ) {
-        : String nm ( string_new )
-        ? ( __fsm_child ( string_data dp ) ( vec_at [String] g_fsm_path cur ) nm ) {
-            // Skip a name an earlier mount point already gave.
+        ( string_clear out )
+        ? ( __fsm_child dp ( vec_at [String] g_fsm_path cur ) out ) {
             : ~ b dup F
             : ~ i j 0
             ~ < j cur {
                 : String n2 ( string_new )
-                ? ( __fsm_child ( string_data dp ) ( vec_at [String] g_fsm_path j ) n2 ) {
-                    ? != 0 ( nurl_str_eq ( string_data n2 ) ( string_data nm ) ) { = dup T } {}
+                ? ( __fsm_child dp ( vec_at [String] g_fsm_path j ) n2 ) {
+                    ? != 0 ( nurl_str_eq ( string_data n2 ) ( string_data out ) ) { = dup T } {}
                 } {}
                 = j + j 1
             }
-            ? ! dup {
-                ( __fsm_hset h 3 - 0 1 + cur 1 )
-                ( string_push_str out ( string_data nm ) )
-                = g_fsm_last_dir 1
-                ^ 1
-            } {}
+            ? ! dup { ^ cur } {}
         } {}
         = cur + cur 1
     }
-    ( __fsm_hset h 3 - 0 1 cur )
-    ^ 0
+    ( string_clear out )
+    ^ - 0 1
 }
 
 // The component of mount point `mp` right below directory `dir`, if

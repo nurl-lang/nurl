@@ -293,6 +293,20 @@ $ `stdlib/std/bytes.nu`
     : i _cd ( fsm_close dh )
     ( ckn seen 2 `ls / shows the two mount points` )
     ( ckn ( fsm_unmount_all ) 0 `unmounted all again` )
+    // A volume at `/` and another below a directory the first lacks: the
+    // root's listing shows its own names AND the mount point's parent.
+    ( ckn ( fsm_fstab `bd0:/:ext4 bd1:/x/y:ext4` ) 2 `a root volume and one at /x/y` )
+    ( ckn ( fsm_stat `/x` ) 2 `/x, missing on the root volume, is a directory` )
+    : i rh ( fsm_opendir `/` )
+    : ~ b saw_x F
+    : ~ b saw_idx F
+    ~ > ( fsm_readdir rh nm ) 0 {
+        ? != 0 ( nurl_str_eq ( string_data nm ) `x` ) { = saw_x T } {}
+        ? != 0 ( nurl_str_eq ( string_data nm ) `index.html` ) { = saw_idx T } {}
+    }
+    : i _cr ( fsm_close rh )
+    ( ck && saw_x saw_idx `ls / shows the volume's file and the mount point's parent` )
+    ( ckn ( fsm_unmount_all ) 0 `unmounted` )
     ( ckn ( fsm_fstab `bd0:/a:ext4 bd0:/b:ext4` ) ( fs_ebusy ) `one device twice is EBUSY` )
     ( nurl_print ( fsm_why ) ) ( nurl_print `\n` )
     ( ckn ( fsm_unmount_all ) 0 `and the first is unmounted` )

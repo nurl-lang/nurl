@@ -238,7 +238,10 @@ $CC $KFLAGS -Wno-override-module -c "$OUTDIR/$base.ll" -o "$OUTDIR/$base.o"
 # program: two concurrent builds must not share a tar.
 : > "$OUTDIR/$base.initfs.tar"
 if [ -n "$FSDIR" ]; then
-    tar cf "$OUTDIR/$base.initfs.tar" -C "$FSDIR" .
+    # ustar: a path it cannot hold is an error here, never a truncated
+    # name in the image (boot/initfs.c reads prefix + name); hard links
+    # become their own copies (the archive reader serves regular files).
+    tar --format=ustar --hard-dereference -cf "$OUTDIR/$base.initfs.tar" -C "$FSDIR" .
 fi
 # The archive becomes an object with two symbols around it — the same
 # .incbin spelling the arm64/riscv64 scripts use, rather than the old

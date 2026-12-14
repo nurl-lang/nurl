@@ -69,7 +69,7 @@ static void vd_fill(void *st, long long kind) {
     if (kind == 3) vd_put_u64(p + 48, (unsigned long long)size);
     if (mode) vd_put_u32(p + 24, (unsigned int)mode);
     if (ino) vd_put_u64(p + 8, (unsigned long long)ino);
-    if (nlink) vd_put_u64(p + 16, (unsigned long long)nlink);
+    vd_put_u64(p + 16, (unsigned long long)nlink);   /* 0 is real: unlinked, still open */
     if (dev) vd_put_u64(p, (unsigned long long)dev);       /* st_dev: one per volume */
     vd_put_u64(p + 72, (unsigned long long)mt);    /* atime: noatime, the mtime */
     vd_put_u64(p + 80, (unsigned long long)ns);

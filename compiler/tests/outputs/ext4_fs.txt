@@ -91,6 +91,10 @@ the other volume is writable: YES
 a rename across volumes is EXDEV: YES
 ls / shows the two mount points: YES
 unmounted all again: YES
+a root volume and one at /x/y: YES
+/x, missing on the root volume, is a directory: YES
+ls / shows the volume's file and the mount point's parent: YES
+unmounted: YES
 one device twice is EBUSY: YES
 vfs.fstab: one device mounted twice, at /b
 and the first is unmounted: YES

@@ -323,7 +323,7 @@ $ `stdlib/fs/ext4alloc.nu`
             : i xr ( e4_xattr_release v n )
             ? < xr 0 { ^ xr } {}
             ( e4_iset_size n 0 )
-            ( e4_iput32 n 20 & . v now 4294967295 )
+            ( e4_iput32 n 20 ( e4_dtime v ) )
             ? ! ( e4_inode_put v n ) { ^ ( fs_eio ) } {}
             : i fr ( e4_ifree v ino dir )
             ? < fr 0 { ^ fr } {}

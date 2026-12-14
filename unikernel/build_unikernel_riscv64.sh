@@ -132,7 +132,7 @@ cache_inputs() {
         "$NOLIBC"/dtoa.c "$NOLIBC"/math.c "$NOLIBC"/misc.c \
         "$NOLIBC"/setjmp_riscv64.S \
         "$BOOT"/platform_riscv64.c "$BOOT"/initfs.c "$BOOT"/pagealloc.c \
-        "$BOOT"/nosys.c "$BOOT"/vfs.c "$BOOT"/fdt.c "$BOOT"/cmdenv.c "$BOOT"/virtio_rng.c \
+        "$BOOT"/nosys.c "$BOOT"/vfs.c "$BOOT"/vfs_disk.c "$BOOT"/fdt.c "$BOOT"/cmdenv.c "$BOOT"/virtio_rng.c \
         "$BOOT"/tls_guest_riscv64.c "$BOOT"/boot_riscv64.S \
         "$ROOT/stdlib/cuda_stubs.c" "$ROOT/stdlib/nvrtc_stubs.c" \
         "$ROOT/unikernel/cache_trust.sh" "${BASH_SOURCE[0]}"
@@ -151,6 +151,7 @@ cache_build() {
     $ZIG cc $KFLAGS -c "$BOOT/pagealloc.c"       -o "$CACHE/boot_pagealloc.o"
     $ZIG cc $KFLAGS -c "$BOOT/nosys.c"           -o "$CACHE/boot_nosys.o"
     $ZIG cc $KFLAGS -c "$BOOT/vfs.c"           -o "$CACHE/boot_vfs.o"
+    $ZIG cc $KFLAGS -c "$BOOT/vfs_disk.c"      -o "$CACHE/boot_vfs_disk.o"
     # CUDA/NVRTC driver-API stubs — the same no-GPU answers nurl.sh links
     # on a host with no NVIDIA driver (see build_unikernel.sh).
     $ZIG cc $KFLAGS -c "$ROOT/stdlib/cuda_stubs.c"  -o "$CACHE/cuda_stubs.o"
@@ -225,7 +226,10 @@ $ZIG cc $KFLAGS -Wno-override-module -c "$OUTDIR/$base.ll" -o "$OUTDIR/$base.o"
 
 : > "$OUTDIR/$base.initfs.tar"
 if [ -n "$FSDIR" ]; then
-    tar cf "$OUTDIR/$base.initfs.tar" -C "$FSDIR" .
+    # ustar: a path it cannot hold is an error here, never a truncated
+    # name in the image (boot/initfs.c reads prefix + name); hard links
+    # become their own copies (the archive reader serves regular files).
+    tar --format=ustar --hard-dereference -cf "$OUTDIR/$base.initfs.tar" -C "$FSDIR" .
 fi
 # The archive becomes an object with two symbols around it. `ld -r -b
 # binary` is x86-only output; the portable spelling is a tiny .S that
@@ -268,6 +272,7 @@ $ZIG cc -target $TARGET -nostdlib -static -Wl,-T,"$BOOT/link_riscv64.ld" \
     "$CACHE/boot_fdt.o" "$CACHE/boot_virtio_rng.o" "$CACHE/boot_cmdenv.o" \
     "$CACHE/cuda_stubs.o" "$CACHE/nvrtc_stubs.o" \
     "$OUTDIR/$base.initfs_data.o" \
+    ${DISK:+"$CACHE/boot_vfs_disk.o"} \
     "${NL_LINK[@]}"
 
 "$ROOT/unikernel/check_tls.sh" "$OUT" || { rm -f "$OUT"; exit 1; }
